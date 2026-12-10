@@ -145,11 +145,12 @@ export function finalizeTableAfterPay(m, method, ch, paidNow, isCredit) {
     return;
   }
 
-  m.t.status = 'pending_clear';
+  // 6.3 母本：结清直接回空台，没有"待清台"这一步（联台的那一张也一样）
+  m.t.status = 'empty'; m.t.guests = 0; m.t.staff = ''; m.t.openedAt = '';
   m.t.vipHint = isCredit ? `已签单 ${fmt(paidNow)}` : `已结清 ${fmt(paidNow + m.persistedPaid)}`;
   m.t.subBills = []; m.t.deposit = 0;
   if (m.linkedT) {
-    m.linkedT.status = 'pending_clear';
+    m.linkedT.status = 'empty'; m.linkedT.guests = 0; m.linkedT.staff = ''; m.linkedT.openedAt = '';
     m.linkedT.vipHint = `随 ${m.t.id} 联台结清`;
     m.linkedT.subBills = []; m.linkedT.linkedTo = null;
     m.t.linkedTo = null;

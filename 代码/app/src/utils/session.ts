@@ -27,6 +27,8 @@ export interface Perms {
   discountFloor: number
   canRefund: boolean
   canShift: boolean
+  /** 0.6.0 经手现金和挂账：手工收现金、签单、交班盲盘。只有岗位上明确关掉的人是假 */
+  canCash: boolean
   /** 看营业数：老板版工作台、出品、小结、业绩排行、每人卖了多少、以前的交班单。界面上看 view.sales */
   canSeeSales: boolean
   /** 看账和提成：记账、房租工资、全员的提成。界面上看 view.books */
@@ -49,6 +51,7 @@ export const noPerms = (): Perms => ({
   discountFloor: 100,
   canRefund: false,
   canShift: false,
+  canCash: true,
   canSeeSales: false,
   canSeeBooks: false,
   canPromo: false,

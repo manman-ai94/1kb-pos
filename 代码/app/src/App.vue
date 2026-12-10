@@ -11,6 +11,7 @@ onShow(() => followScreen())
 
 <style>
 @import "./styles/tw62.css";
+@import "./styles/k63.css";
 /* Outfit（Google Fonts，OFL 许可）：跟 Gemini 原型用的是同一个文件（latin 那一份，可变字重 400 到 700），管的字符范围也照它写；范围以外的字落到后面的字体 */
 @font-face {
   font-family: 'Outfit';

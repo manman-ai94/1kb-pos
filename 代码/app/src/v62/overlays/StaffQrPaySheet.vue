@@ -1,0 +1,53 @@
+<script setup lang="ts">
+// 小程序里组件外面会多一层壳，弹性排法传不进去；virtualHost 让这一层不存在（跟网页版一样）
+defineOptions({ options: { virtualHost: true } })
+// 6.3 服务员亮码请客人扫码买单：照母本 openStaffQrPaySheet(tid) 里 renderOverlay 的那一段原样搬的（白底高对比收款码）。
+// 打开：openOverlay('StaffQrPaySheet', { tid })（logic/tables63.ts 的 openStaffQrPaySheet）。
+// 现金隔离：这里没有任何手工收现的入口，客人要付现金只能"呼吧台"。
+import { computed } from 'vue'
+import { state as coreState, fmt, closeOverlay, subBillUnpaid, tableUnpaidSpend } from '../core'
+import { openTableDetail } from '../logic/tables'
+import { simulateGuestQrSettle, requestCashierForCash } from '../logic/tables63'
+
+const props = defineProps<{ tid: string }>()
+const state = coreState as any
+
+// openStaffQrPaySheet() 里拼 HTML 之前先算好的那几个
+const t = computed(() => state.tables.find((x: any) => x.id === props.tid))
+const sb = computed(() => (t.value ? (t.value.subBills || [])[state.activeSubBillIdx] || (t.value.subBills || [])[0] : null))
+const unpaid = computed(() => (sb.value ? subBillUnpaid(sb.value) : t.value ? tableUnpaidSpend(t.value) : 0))
+
+// 母本画的示意码：7×7，1 是黑、0 是白
+const QR = [1,1,1,0,1,1,1, 1,0,1,1,1,0,1, 1,1,1,0,1,1,1, 0,1,0,1,0,1,0, 1,1,1,1,0,1,1, 1,0,1,0,1,0,1, 1,1,1,0,1,1,0]
+</script>
+
+<template>
+  <view v-if="t" class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
+    <view class="absolute inset-0 bg-black/82 backdrop-blur-sm" @click="closeOverlay()"></view>
+    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-4">
+      <view class="flex items-center justify-between">
+        <view>
+          <view class="text-sm font-semibold text-[#F4F6FA]">{{ t.id }} 桌 · 亮码请客人扫码买单</view>
+          <view class="text-[11px] text-[#9298AA] mt-0.5">客人扫码直进系统通道 · 业绩提成 100% 归属 {{ t.staff || state.currentStaff }}</view>
+        </view>
+        <view class="w-8 h-8 rounded-full btn-dark text-xs flex items-center justify-center" data-qa="staff-qr-close" @click="openTableDetail(t.id)">✕</view>
+      </view>
+
+      <!-- Dark-room high-contrast pure white QR card (GEMINI.md iron rule) -->
+      <view class="rounded-2xl bg-white p-5 flex flex-col items-center gap-2.5 text-[#060609]" data-qa="staff-qr-card">
+        <view class="font-mono-num text-2xl font-semibold tracking-tight">{{ fmt(unpaid) }}</view>
+        <view style="width:152px;height:152px;padding:10px;border-radius:12px;background:#FFFFFF;border:1.5px solid #060609;display:grid;grid-template-columns:repeat(7,1fr);gap:3px;">
+          <view v-for="(v, i) in QR" :key="i" :style="'background:' + (v ? '#060609' : '#FFFFFF') + ';border-radius:2px;'"></view>
+        </view>
+        <view class="text-[11px] font-medium" style="color:#3A3E4A;">微信 / 支付宝扫一扫 · 绑定 {{ t.id }} 桌自动核销</view>
+      </view>
+
+      <view class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center" data-qa="staff-qr-sim-paid" @click="simulateGuestQrSettle(t.id)">模拟客人已扫码付款（自动到账）</view>
+
+      <view class="pt-1 border-t border-white/[0.06] flex items-center justify-between gap-2">
+        <view class="text-[10.5px] text-[#8E93A4]">服务员无手工收现权限 · 现金交吧台</view>
+        <view class="as-btn px-3.5 py-2 rounded-full btn-dark text-[11px] text-[#FF8DA3] text-center" data-qa="staff-qr-call-cashier" @click="requestCashierForCash(t.id)">客人付现金 · 呼吧台</view>
+      </view>
+    </view>
+  </view>
+</template>

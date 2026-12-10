@@ -172,11 +172,12 @@ export function finishAlreadyPaidSubBill() {
     showToast(`${t.id} · ${label} 已付清结束（其余搭台继续在座）`);
     renderTableDetailSheet();
   } else {
-    t.status = 'pending_clear';
-    t.vipHint = '扫码已全额付清';
+    // 6.3 母本：结清直接回空台，没有"待清台"这一步
+    t.status = 'empty';
+    t.guests = 0; t.staff = ''; t.openedAt = ''; t.vipHint = '';
     t.subBills = [];
     closeOverlay();
-    showToast(`${t.id} 已结束并转入待清台`);
+    showToast(`${t.id} 已结清并恢复空台`);
   }
 }
 

@@ -9,6 +9,7 @@ import Shell from './Shell.vue'
 import { leaveLive } from './live'
 import * as core from './core'
 import * as tables from './logic/tables'
+import * as tables63 from './logic/tables63'
 import * as ordering from './logic/ordering'
 import * as checkout from './logic/checkout'
 import * as orders from './logic/orders'
@@ -16,6 +17,7 @@ import * as boss from './logic/boss'
 import * as more from './logic/more'
 import * as lockers from './logic/lockers'
 import * as guest from './logic/guest'
+import * as board63 from './logic/board63'
 // 网页版里画原型的假状态栏、假胶囊（跟原型并排比用）；小程序、App 里是系统和微信自己的，只让出状态栏的高
 let fake = false
 let top = 0
@@ -25,7 +27,7 @@ fake = true
 // #ifndef H5
 top = uni.getSystemInfoSync().statusBarHeight || 0
 // #endif
-const ALL = { ...core, ...tables, ...ordering, ...checkout, ...orders, ...boss, ...more, ...lockers, ...guest }
+const ALL = { ...core, ...tables, ...tables63, ...ordering, ...checkout, ...orders, ...boss, ...more, ...lockers, ...guest, ...board63 }
 onMounted(() => {
   leaveLive() // 刚从真数据页过来的话，把原型的演示数据放回去
   // 小程序里：挂在 getApp() 上，自动化脚本用 evalApp 调（getApp().__v62.switchRole('boss')）

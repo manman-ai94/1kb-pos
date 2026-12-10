@@ -1173,8 +1173,8 @@ export interface CreditTab {
   repaidAt?: number | null
 }
 /** 6.2 签单挂账：把这张单单点部分还差的钱全部签掉，就此结清。签单不算实收 */
-export const signCredit = (orderId: number, signer: string, note?: string, requestId?: string) =>
-  request<number>('POST', '/bar/pay/credit-sign', { orderId, signer, note: note || undefined, requestId: requestId || undefined })
+export const signCredit = (orderId: number, signer: string, note?: string, requestId?: string, clearTable?: boolean) =>
+  request<number>('POST', '/bar/pay/credit-sign', { orderId, signer, note: note || undefined, requestId: requestId || undefined, clearTable: clearTable || undefined })
 /** 6.2 签单回款：按回款的方式（1 微信 2 支付宝 3 现金）补一笔真的收款，并入今天的实收。要交班权限 */
 export const repayCredit = (id: number, method: number, requestId?: string) =>
   request<boolean>('POST', '/bar/pay/credit-repay', { id, method, requestId: requestId || undefined })
@@ -1186,6 +1186,36 @@ export const refundAll = (orderId: number, reason: string, requestId?: string) =
 /** 6.2 订单里原位改收款方式：已结清的单某一笔在现金、微信、支付宝之间改（method：1 微信 2 支付宝 3 现金）。要岗位能退款 */
 export const changePayMethod = (paymentId: number, method: number, requestId?: string) =>
   request<boolean>('POST', '/bar/pay/change-method', { paymentId, method, requestId: requestId || undefined })
+// ---------- 0.6.0 外场呼吧台收现金（现金收口到吧台） ----------
+/** 待收现金的一条。金额单位：分（现在该收多少，不是呼叫那一刻的数） */
+export interface CashCall { id: number; orderId: number; tableNo: string; amount: number; calledAt: number; calledBy: string }
+/** 客人要付现金，呼吧台来收。人人能点；一张单同时只挂一条 */
+export const callCashier = (orderId: number) => request<number>('POST', '/bar/pay/call-cashier', { orderId })
+/** 待收现金的清单。要能经手现金（岗位上的 canCash） */
+export const getCashCalls = () => request<CashCall[]>('GET', '/bar/pay/cash-calls')
+/** 吧台确认现金入箱：收这张单现在还差的数（现金），收齐就结清、桌子空出来。回收了多少分。要能经手现金 */
+export const cashConfirm = (id: number, requestId?: string) => request<number>('POST', '/bar/pay/cash-confirm', { id, requestId: requestId || undefined })
+export const cashCallCancel = (id: number) => request<boolean>('POST', '/bar/pay/cash-call-cancel', { id })
+
+// ---------- 0.6.0 存酒到期唤醒（老板看板） ----------
+export interface WakeBottle { id: number; productName: string; locker?: string | null; remain: number; expireAt: any; daysLeft: number }
+/** 一位客人一行。segment：d3 三天内、d7 七天内、expired 已过期、woke 已唤醒（3 天之内联系过） */
+export interface WakeGuest { phone: string; name: string; segment: 'd3' | 'd7' | 'expired' | 'woke'; daysLeft: number; lastRemindAt?: number | null; wines: WakeBottle[] }
+export const getWakeList = () => request<WakeGuest[]>('GET', '/bar/wine/wake-list')
+/** 记一次联系：1 打电话 2 发短信（现在没开通，会报错）3 复制话术 */
+export const wakeMark = (phone: string, channel: number) => request<boolean>('POST', '/bar/wine/wake-mark', { phone, channel })
+/** 批量续期：days 只能 7、15、30、60。只有店主 */
+export const extendWineBatch = (ids: number[], days: number) => request<number>('POST', '/bar/wine/extend-batch', { ids, days })
+
+// ---------- 0.6.0 会员储值（模块 member） ----------
+export interface MemberCard { id: number; phone: string; phoneTail: string; name: string; principalBalance: number; giftBalance: number; balance: number; totalTopup: number; totalSpend: number; status: number }
+export const findMemberCard = (phone: string) => request<MemberCard | null>('GET', '/bar/member/find', { phone })
+export const getMemberCards = (q?: string) => request<MemberCard[]>('GET', '/bar/member/list', q ? { q } : {})
+/** 充值（没有卡就建卡）。金额单位：分；payMethod 1 微信 2 支付宝 3 现金 */
+export const memberTopup = (body: { phone: string; name?: string; principal: number; gift?: number; payMethod: number; requestId?: string }) => request<number>('POST', '/bar/member/topup', body)
+export const memberPay = (orderId: number, cardId: number, amount: number, clearTable?: boolean, requestId?: string) =>
+  request<number>('POST', '/bar/member/pay', { orderId, cardId, amount, clearTable: clearTable || undefined, requestId: requestId || undefined })
+
 /** 桌台页一次取齐：所有还占着桌、没结清的单的详情（每一张跟 getOrder 回的一样）。0.6.0-Prep 加的，省得一张单调一次 */
 export const getOpenDetails = () => request<any[]>('GET', '/bar/order/open-details')
 export const getClosedOrders = (date?: string) => request<ClosedOrder[]>('GET', '/bar/order/closed-list', date ? { date } : {})
@@ -2459,7 +2489,7 @@ export const arriveReservation = (id: number) => request<number>('POST', '/bar/r
 /** 取消预订、释台。forfeit 假：退定金（不动钱）；真：爽约没收，定金算进今天的实收 */
 export const cancelReservation = (id: number, forfeit: boolean) => request<boolean>('POST', '/bar/reserve/cancel', { id, forfeit })
 /** 带着定金的单结清：定金比消费多的，把多的那一截退回去再结清。回退了多少分 */
-export const settleDeposit = (orderId: number) => request<number>('POST', '/bar/pay/settle-deposit', { orderId })
+export const settleDeposit = (orderId: number, clearTable?: boolean) => request<number>('POST', '/bar/pay/settle-deposit', { orderId, clearTable: clearTable || undefined })
 
 /** 已经付掉的一行酒（客人扫码自付、按品分账付掉的）原路退：钱从付它的那一笔里退回去，这一行退掉。回退了多少分。要退款权限和退单权限 */
 export const refundPaidItem = (itemId: number, reason?: string) => request<number>('POST', '/bar/pay/refund-item', { itemId, reason: reason || undefined })

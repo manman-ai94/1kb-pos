@@ -2,6 +2,7 @@
 // 小程序里组件外面会多一层壳，弹性排法传不进去；virtualHost 让这一层不存在（跟网页版一样）
 defineOptions({ options: { virtualHost: true } })
 // 6.2 桌台详情面板：照 Gemini 原型 renderTableDetailSheet() 里那一段 HTML 原样搬的（结构、类名、文字都不改）。
+// 6.3（2026-12-10）照母本改了底下那一排：结清直接回空台（文字）、服务员只有"加单"和"让客人扫码买单"。别的跟 6.2 一样（母本这一段没变）。
 // 打开：openOverlay('TableDetailSheet', {})（logic/tables.ts 的 openTableDetail / renderTableDetailSheet），
 // 哪张桌、哪张子单、展开哪一行、哪一行高亮都看 state（activeTableId / activeSubBillIdx / selectedItemUid / highlightedItemUid）。
 import { computed } from 'vue'
@@ -24,6 +25,9 @@ const minGap = computed(() => (t.value ? Math.max(0, t.value.minSpend - spend.va
 const hasAnyItems = computed(() => !!sb.value && sb.value.items.length > 0)
 const canQuickFinish = computed(() => hasAnyItems.value && unpaid.value === 0 && minGap.value === 0 && !t.value.linkedTo)
 import { live as liveOn, openCustomerNote } from '../live'
+import { openStaffQrPaySheet, canCash } from '../logic/tables63'
+// 6.3：母本这里是 state.role === 'staff'；真数据下看这个人能不能经手现金（见 6.3-桌台数据约定.md）
+const qrOnly = computed(() => !canCash())
 </script>
 
 <template>
@@ -107,9 +111,11 @@ import { live as liveOn, openCustomerNote } from '../live'
       </scroll-view>
 
       <view class="px-5 py-4 border-t border-white/[0.08] bg-[#0B0B10] grid grid-cols-3 gap-2">
-        <view class="as-btn py-3 rounded-full btn-dark text-xs font-medium text-[#F3F4F8] text-center" @click="startOrdering()">加单</view>
-        <view v-if="canQuickFinish" class="as-btn col-span-2 py-3 rounded-full btn-silver text-xs text-center" @click="finishAlreadyPaidSubBill()">已付清 · {{ t.subBills.length > 1 ? '结束本子单' : '结束并待清台' }}</view>
-        <view v-else class="as-btn col-span-2 py-3 rounded-full btn-vapor text-xs text-center" @click="startCheckout()">去结账 {{ unpaid > 0 ? '· ' + fmt(unpaid) : '· ¥0' }}</view>
+        <view class="as-btn py-3 rounded-full btn-dark text-xs font-medium text-[#F3F4F8] text-center" data-qa="table-detail-add" @click="startOrdering()">加单</view>
+        <view v-if="canQuickFinish" class="as-btn col-span-2 py-3 rounded-full btn-silver text-xs text-center" data-qa="table-detail-finish" @click="finishAlreadyPaidSubBill()">已付清 · {{ t.subBills.length > 1 ? '结束本子单' : '结束并恢复空台' }}</view>
+        <!-- 6.3 现金隔离：不能经手现金的人（母本里的服务员）这里只有"让客人扫码买单"，没有去结账（手工收银）的入口 -->
+        <view v-else-if="qrOnly" class="as-btn col-span-2 py-3 rounded-full btn-vapor text-xs text-center" data-qa="table-detail-staff-qr" @click="openStaffQrPaySheet(t.id)">让客人扫码买单 {{ unpaid > 0 ? '· ' + fmt(unpaid) : '' }}</view>
+        <view v-else class="as-btn col-span-2 py-3 rounded-full btn-vapor text-xs text-center" data-qa="table-detail-checkout" @click="startCheckout()">去结账 {{ unpaid > 0 ? '· ' + fmt(unpaid) : '· ¥0' }}</view>
       </view>
     </view>
   </view>

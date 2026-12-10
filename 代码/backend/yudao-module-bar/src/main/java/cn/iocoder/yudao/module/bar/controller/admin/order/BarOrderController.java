@@ -63,6 +63,8 @@ import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.ORDER_NOT_EXI
 public class BarOrderController {
 
     @Resource
+    private cn.iocoder.yudao.module.bar.service.BarCashCallService cashCallService;
+    @Resource
     private cn.iocoder.yudao.module.bar.service.BarMinSpendService minSpendService;
     @Resource
     private BarOrderService orderService;
@@ -280,12 +282,15 @@ public class BarOrderController {
         Map<String, Integer> visits = orderService.visitCounts(orders.stream().map(BarOrderDO::getCustomerTail).filter(Objects::nonNull).collect(Collectors.toSet()));
         Map<Long, BarOrderDO> partners = BarOrderService.linkedPartners(orders);
         Map<Long, String> names = new HashMap<>();
+        // 0.6.0 哪几张单挂着"待吧台收现金"（外场呼了吧台、吧台还没确认入箱）：人人看得到这个标，清单和确认只给能经手现金的人
+        Set<Long> cashCalled = new HashSet<>(cashCallService.calledOrderIds());
         return success(orders.stream().map(order -> {
             List<BarOrderBatchDO> own = batches.getOrDefault(order.getId(), List.of());
             OrderRespVO vo = toOrderVO(order, names, reopenable);
             vo.setItemCount(own.stream().mapToInt(BarOrderBatchDO::getItemCount).sum());
             vo.setPendingBatchCount(pending.getOrDefault(order.getId(), 0));
             vo.setRecent(recent.contains(order.getId()));
+            vo.setCashCall(cashCalled.contains(order.getId()));
             BarOrderDO partner = partners.get(order.getId());
             vo.setLinkedOrderId(partner == null ? null : partner.getId());
             vo.setLinkedTableNo(partner == null ? null : partner.getTableNo());
@@ -802,6 +807,8 @@ public class BarOrderController {
          * 营业日在最近 7 天以内（今天往前 7 天，含今天，跟今日订单一样）：进行中的（含反结账中）都是；已结清的看结清那天。
          * 在单上存酒只认这种单，"存酒"入口只对它出现
          */
+        /** 0.6.0 外场呼了吧台来收现金、吧台还没确认入箱（只有桌台列表带） */
+        private Boolean cashCall;
         private Boolean recent;
         /** 占着这张桌：进行中的，或者结清了还没清台的 */
         private Boolean onTable;

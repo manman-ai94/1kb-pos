@@ -70,6 +70,17 @@ def conv_rule(rule, root_vars):
 def classes_in_css(text):
     return set(re.findall(r'\.(-?[A-Za-z_][\w-]*)', re.sub(r'\{[^{}]*\}', '{}', text)))
 
+def classes_in_page(html):
+    # 母本 <script> 里拼页面的那些 class="..."：${...} 外面的词全要；${...} 里面只要引号里像 Tailwind 类的词（带 - 或 [ 的）
+    m = re.search(r'<script>(.*)</script>', html, re.S)
+    js, words = (m.group(1) if m else ''), set()
+    for v in re.findall(r'class="((?:[^"$]|\$\{[^}]*\}|\$)*)"', js):
+        for q in re.findall(r'\$\{([^}]*)\}', v):
+            for s in re.findall(r"'([^']*)'", q):
+                words.update(w for w in s.split() if ('-' in w or '[' in w))
+        words.update(re.sub(r'\$\{[^}]*\}', ' ', v).split())
+    return set(w for w in words if re.match(r'^-?[a-z][\w\-\[\]#/.%:!]*$', w) and not w.endswith(('-', ':')))
+
 def build():
     html = io.open(SRC, encoding='utf-8').read()
     have = io.open(TW62, encoding='utf-8').read()
@@ -86,6 +97,12 @@ def build():
             if not c or norm(c) in have_rules: continue
             part.append(c)
         if part: out.append('/* ---- 来自 %s ---- */\n' % bid + '\n'.join(part))
+    # 母本的页面里写了、可母本自己三段样式里一条规则都没有的类（比如 text-[16px]、bg-black/82、py-12）：
+    # 在母本里它们就不起作用（基准图也是这么出来的）。照样不起作用：出成空规则，模板里类名照母本原样写，门禁也认得。
+    # 不替母本补样式：补了反而跟母本、跟基准图不一样。
+    made = classes_in_css(have + '\n'.join(out))
+    noop = sorted(w for w in classes_in_page(html) if safe(w) not in made)
+    if noop: out.append('/* ---- 母本页面里用了、母本自己没有样式的类：照母本不起作用（空规则） ---- */\n' + '\n'.join('.v62 .%s{}' % safe(w) for w in noop))
     vars_ = ';'.join(x.strip().rstrip(';') for x in root_vars if x.strip())
     vars_ = ';\n  '.join(v.strip() for v in re.sub(r'/\*.*?\*/', '', vars_, flags=re.S).split(';') if v.strip().startswith('--k63'))
     head = '''/*

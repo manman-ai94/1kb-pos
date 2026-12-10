@@ -4,6 +4,7 @@
 // 原型里"改完数据再整页重画"（renderApp）在这里不需要：state 是响应式的，页面自己跟着变。
 import { reactive } from 'vue'
 export { fmt } from './fmt'
+import { board63Demo } from './board63.demo'
 
 export const uid = () => 'id_' + Math.random().toString(36).slice(2, 8)
 
@@ -139,13 +140,15 @@ export const state = reactive({
       ]
     },
     { id: 'A4', area: '大厅', seats: 6, status: 'reserved', guests: 4, staff: '阿杰', openedAt: '', minSpend: 1000, deposit: 200, reserveName: '陈小姐', reserveTime: '23:30', linkedTo: null, vipHint: '预订留台 · 已预收 ¥200', subBills: [] },
+    // 6.3 母本的演示桌台（2026-12-10 对上的）：B1 已开台待点酒、B2 空台（没有"待清台"了）、T1 已付消费中、多一张 T2
     {
-      id: 'B1', area: '吧台', seats: 2, status: 'precheck', guests: 2, staff: '阿杰', openedAt: '21:10', minSpend: 0, deposit: 0, linkedTo: null, vipHint: '',
-      subBills: [{ label: '主单', partialPaid: 0, partialLogs: [], items: [{ uid: 'i7', name: '迷迭香金汤力', spec: '标准冰', qty: 2, price: 78, state: 'served', gifted: false, paidOnline: false, isBottle: false, isGroupPkg: false, rushed: false }] }]
+      id: 'B1', area: '吧台', seats: 2, status: 'occupied', guests: 2, staff: '阿杰', openedAt: '23:12', minSpend: 0, deposit: 0, linkedTo: null, vipHint: '',
+      subBills: [{ label: '主单', partialPaid: 0, partialLogs: [], items: [] }]
     },
-    { id: 'B2', area: '吧台', seats: 2, status: 'pending_clear', guests: 2, staff: '林夕', openedAt: '20:30', minSpend: 0, deposit: 0, linkedTo: null, vipHint: '已结清 ¥340', subBills: [] },
-    { id: 'T1', area: '露台', seats: 4, status: 'empty', guests: 0, staff: '', openedAt: '', minSpend: 0, deposit: 0, linkedTo: null, vipHint: '', subBills: [] },
-    { id: 'V1', area: '包厢', seats: 8, status: 'empty', guests: 0, staff: '', openedAt: '', minSpend: 2000, deposit: 0, linkedTo: null, vipHint: '', subBills: [] }
+    { id: 'B2', area: '吧台', seats: 2, status: 'empty', guests: 0, staff: '', openedAt: '', minSpend: 0, deposit: 0, linkedTo: null, vipHint: '', subBills: [] },
+    { id: 'T1', area: '露台', seats: 4, status: 'occupied', guests: 2, staff: '小陈', openedAt: '22:18', minSpend: 0, deposit: 0, linkedTo: null, vipHint: '', subBills: [{ label: '主单', partialPaid: 0, partialLogs: [], items: [{ uid: 't1_i1', name: '桂花尼格罗尼', spec: '老冰球 · 客人扫码', qty: 2, price: 88, state: 'served', gifted: false, paidOnline: true, isBottle: false, isGroupPkg: false, rushed: false }, { uid: 't1_i2', name: '松露薯条', spec: '热食 · 客人扫码', qty: 1, price: 92, state: 'served', gifted: false, paidOnline: true, isBottle: false, isGroupPkg: false, rushed: false }] }] },
+    { id: 'V1', area: '包厢', seats: 8, status: 'empty', guests: 0, staff: '', openedAt: '', minSpend: 2000, deposit: 0, linkedTo: null, vipHint: '', subBills: [] },
+    { id: 'T2', area: '露台', seats: 4, status: 'empty', guests: 0, staff: '', openedAt: '', minSpend: 0, deposit: 0, linkedTo: null, vipHint: '', subBills: [] }
   ],
 
   orders: [
@@ -194,6 +197,9 @@ state.copilot = [
   { kind: 'copy', text: 'A02 周女士《响》3 天后到期，可发微醺唤醒问候', copy: '' }
 ]
 
+// 6.3 老板看板的演示数据（四档的数、两条对比基线、营销业绩、存酒到期唤醒的名单）：照 6.3 母本原样，放在 board63.demo.ts
+Object.assign(state, board63Demo())
+
 // 原型里挂在 window 上的那些临时值（window._specChosen 这类），统一放这里：window._xxx → tmp.xxx
 export const tmp = reactive({})
 
@@ -225,6 +231,9 @@ export function adjustRevenue(channel, delta, orderDelta = 0) {
     else d.wxRev = Math.max(0, d.wxRev + delta);
     d.points[d.points.length - 1].rev = d.rev;
     d.points[d.points.length - 1].orders = d.orders;
+    // 6.3 母本多的两句：近几晚的小柱子、营销业绩第一名跟着动
+    if (d.recent7 && d.recent7.length) d.recent7[d.recent7.length - 1] = d.rev;
+    if (d.team && d.team.length) { d.team[0].amt = Math.max(0, d.team[0].amt + delta); d.team[0].orders = Math.max(0, d.team[0].orders + orderDelta); }
   });
 }
 export function tableTotalSpend(t) {

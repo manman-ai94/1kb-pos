@@ -35,6 +35,15 @@ import TableDetailSheet from './overlays/TableDetailSheet.vue'
 import TargetTablePicker from './overlays/TargetTablePicker.vue'
 import VoidRefundPrompt from './overlays/VoidRefundPrompt.vue'
 import WhiteQrPaymentModal from './overlays/WhiteQrPaymentModal.vue'
+// 6.3 桌台：服务员亮码、吧台待收现金
+import StaffQrPaySheet from './overlays/StaffQrPaySheet.vue'
+import PendingCashSheet from './overlays/PendingCashSheet.vue'
+// 6.3 老板看板的五块弹层（对账、营销业绩明细、存酒到期唤醒的列表 / 一位客人的详情 / 续期）
+import V63ReconModal from './overlays/V63ReconModal.vue'
+import V63TeamModal from './overlays/V63TeamModal.vue'
+import LockerExpiringModal from './overlays/LockerExpiringModal.vue'
+import LockerGuestDetailSheet from './overlays/LockerGuestDetailSheet.vue'
+import RenewLockerModal from './overlays/RenewLockerModal.vue'
 const o = computed(() => (ui as any).overlay)
 </script>
 
@@ -69,4 +78,11 @@ const o = computed(() => (ui as any).overlay)
   <TargetTablePicker v-else-if="o && o.name === 'TargetTablePicker'" v-bind="o.props" />
   <VoidRefundPrompt v-else-if="o && o.name === 'VoidRefundPrompt'" v-bind="o.props" />
   <WhiteQrPaymentModal v-else-if="o && o.name === 'WhiteQrPaymentModal'" v-bind="o.props" />
+  <StaffQrPaySheet v-else-if="o && o.name === 'StaffQrPaySheet'" v-bind="o.props" />
+  <PendingCashSheet v-else-if="o && o.name === 'PendingCashSheet'" v-bind="o.props" />
+  <V63ReconModal v-else-if="o && o.name === 'V63ReconModal'" v-bind="o.props" />
+  <V63TeamModal v-else-if="o && o.name === 'V63TeamModal'" v-bind="o.props" />
+  <LockerExpiringModal v-else-if="o && o.name === 'LockerExpiringModal'" v-bind="o.props" />
+  <LockerGuestDetailSheet v-else-if="o && o.name === 'LockerGuestDetailSheet'" v-bind="o.props" />
+  <RenewLockerModal v-else-if="o && o.name === 'RenewLockerModal'" v-bind="o.props" />
 </template>
