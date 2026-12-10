@@ -1,0 +1,111 @@
+package cn.iocoder.yudao.module.bar.service;
+
+import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarShopSettingDO;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarShopSettingMapper;
+import jakarta.annotation.Resource;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.SHOP_FLOAT_INVALID;
+
+/**
+ * 门店设置。
+ *
+ * 门店设置是核心，不属于任何增值模块（交班是免费的核心，关掉记账也得能用），所以不跟记账的设置放在一起。
+ * 现在只有两样：固定备用金（自动开班直接用它，手动开班时先填好它）、新店自带的岗位补过没有。
+ *
+ * 读的时候不插行：没有那一行就当默认值（备用金 0、岗位没补过）。开台、收款这些收银的事务里只读它，
+ * 免得两个人同时第一次操作撞唯一键，插行本身也会带来间隙锁。插行只在两处，都不在收银的事务里：
+ * 店主保存设置（{@link #saveFloat}）、第一次补岗位（{@link #seedPositionsOnce}）。
+ */
+@Service
+public class BarShopSettingService {
+
+    /** 固定备用金最多 10 万元，单位：分 */
+    public static final int FLOAT_MAX = 100_000_00;
+
+    @Resource
+    private BarShopSettingMapper settingMapper;
+    @Resource
+    private TransactionTemplate transactionTemplate;
+
+    /** 这家店的设置。只读：没有那一行就返回默认值（不存进数据库，编号是空） */
+    public BarShopSettingDO get() {
+        BarShopSettingDO row = find();
+        if (row != null) {
+            return row;
+        }
+        BarShopSettingDO defaults = new BarShopSettingDO();
+        defaults.setFloatAmount(0);
+        defaults.setPositionsSeeded(false);
+        return defaults;
+    }
+
+    /** 固定备用金，单位：分。只读，没设过是 0 */
+    public int fixedFloat() {
+        Integer amount = get().getFloatAmount();
+        return amount == null ? 0 : amount;
+    }
+
+    /** 店主保存固定备用金（0 到 10 万元）。权限由调用的接口管（只有店主） */
+    public void saveFloat(int amount) {
+        if (amount < 0 || amount > FLOAT_MAX) {
+            throw exception(SHOP_FLOAT_INVALID);
+        }
+        BarShopSettingDO row = ensureRow();
+        BarShopSettingDO update = new BarShopSettingDO();
+        update.setId(row.getId());
+        update.setFloatAmount(amount);
+        settingMapper.updateById(update);
+    }
+
+    /**
+     * 新店自带的岗位只补一次。seeder 是"补岗位"那一段（建哪几个岗位由调用的人定），只在没补过时跑一次，
+     * 跟"记成补过了"在同一个事务里：补到一半出错，下次还会再补。
+     * 两个人同时第一次打开员工页：都要先锁住门店设置这一行，后来的那个锁到时已经记成补过了，不会补两遍。
+     * 店主把岗位删光了也不会再补回来。
+     */
+    public void seedPositionsOnce(Runnable seeder) {
+        // 先确保这一行存在（没有就插，撞唯一键就算了），再开一个短事务锁住它
+        ensureRow();
+        transactionTemplate.executeWithoutResult(tx -> {
+            // 按店铺编号等值锁（唯一索引，只锁这一行）
+            BarShopSettingDO locked = settingMapper.selectOne(new LambdaQueryWrapperX<BarShopSettingDO>().last("FOR UPDATE"));
+            if (locked == null || Boolean.TRUE.equals(locked.getPositionsSeeded())) {
+                return;
+            }
+            seeder.run();
+            BarShopSettingDO update = new BarShopSettingDO();
+            update.setId(locked.getId());
+            update.setPositionsSeeded(true);
+            settingMapper.updateById(update);
+        });
+    }
+
+    private BarShopSettingDO find() {
+        // 不用带条件：底座会自动加上"只看本店"
+        return settingMapper.selectOne(new LambdaQueryWrapperX<BarShopSettingDO>());
+    }
+
+    /** 这家店的设置那一行，没有就插一行默认的 */
+    private BarShopSettingDO ensureRow() {
+        BarShopSettingDO row = find();
+        if (row != null) {
+            return row;
+        }
+        BarShopSettingDO created = new BarShopSettingDO();
+        created.setFloatAmount(0);
+        created.setPositionsSeeded(false);
+        try {
+            settingMapper.insert(created);
+            return created;
+        } catch (DuplicateKeyException e) {
+            // 别人刚插了。重查用加锁读：要是在事务里，普通读可能看不到别人刚提交的那一行
+            return settingMapper.selectOne(new LambdaQueryWrapperX<BarShopSettingDO>().last("FOR SHARE"));
+        }
+    }
+
+}

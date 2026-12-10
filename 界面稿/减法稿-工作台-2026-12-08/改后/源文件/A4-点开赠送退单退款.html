@@ -1,0 +1,1834 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+/*
+ * 整个应用共用的界面规矩（照定稿：黑银底、银色主按钮、点缀色只管状态）。
+ * 数值来自 界面稿/第三轮/gen_v2.py 和 gen_tablet.py，要改先改设计规范。
+ * 每个页面最外层的 view 都加上 class="bp"，颜色这些变量才生效。
+ */
+.m-page {
+  background: #09090a;
+}
+.bp {
+  --bg: #09090a;
+  --surf: #141416;
+  --txt: #f3f3f5;
+  --txt2: #b9b9c0;
+  --mute: #85858c;
+  --hair: rgba(255, 255, 255, 0.08);
+  --amber: #f2b544;
+  --green: #3dd68c;
+  --red: #ff6b57;
+  --blue: #5b9dff;
+  --violet: #a98bff;
+
+  min-height: 844.00px;
+  box-sizing: border-box;
+  background: var(--bg);
+  color: var(--txt);
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Microsoft YaHei', sans-serif;
+  font-size: 14px;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+}
+.bp view,
+.bp text,
+.bp input,
+.bp button {
+  box-sizing: border-box;
+}
+.serif {
+  font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif;
+}
+.mute {
+  color: var(--mute);
+}
+.txt2 {
+  color: var(--txt2);
+}
+.tap {
+  transition: opacity 0.12s ease;
+}
+.tap:active {
+  opacity: 0.6;
+}
+
+/* 卡片、毛玻璃、银色 */
+.card {
+  background: linear-gradient(180deg, #1e1e21 0%, #151517 100%);
+  border: 0.5px solid rgba(255, 255, 255, 0.09);
+  border-radius: 20px;
+}
+.glass {
+  background: rgba(38, 38, 42, 0.86);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  backdrop-filter: blur(22px) saturate(160%);
+  border: 0.5px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.3);
+}
+.silver {
+  background: linear-gradient(180deg, #fcfcfd 0%, #c4c6cd 100%);
+  color: #0b0b0c;
+}
+.silver-text {
+  background: linear-gradient(180deg, #ffffff 25%, #a2a4ad 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* 按钮 */
+.btn {
+  height: 56px;
+  border-radius: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+.btn-silver {
+  background: linear-gradient(180deg, #fcfcfd 0%, #c4c6cd 100%);
+  color: #0b0b0c;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+.btn-ghost {
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--txt);
+  font-size: 16px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.btn-off {
+  opacity: 0.5;
+}
+
+/* 小圆点和小标题 */
+.dot {
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 7px;
+  background: var(--mute);
+}
+.dot-amber {
+  background: var(--amber);
+}
+.dot-green {
+  background: var(--green);
+}
+.dot-red {
+  background: var(--red);
+}
+/* 圆点的五种点缀色，各管一个意思：绿（收到钱、微信）、琥珀（已开台、现金）、红（提醒）、蓝（支付宝）、紫（团购券） */
+.tone-green {
+  background: var(--green);
+}
+.tone-amber {
+  background: var(--amber);
+}
+.tone-red {
+  background: var(--red);
+}
+.tone-blue {
+  background: var(--blue);
+}
+.tone-violet {
+  background: var(--violet);
+}
+.lab {
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0.12em;
+  color: var(--mute);
+}
+.money-sign {
+  font-size: 0.6em;
+  margin-right: 2px;
+}
+
+/* 筛选用的小胶囊 */
+.chip {
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 18px;
+  border: 0.5px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.04);
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  font-size: 15px;
+  color: var(--txt2);
+  white-space: nowrap;
+}
+.chip.is-on {
+  border-color: transparent;
+  background: linear-gradient(180deg, #fcfcfd 0%, #c4c6cd 100%);
+  color: #0b0b0c;
+  font-weight: 600;
+}
+/*
+ * 两行的小胶囊：上面一行名字，下面一行小字 chip-sub。结账页的预设优惠用：
+ *   <view class="chip is-two"><text>欢乐时光</text><text class="chip-sub">8 折 · 19:00–21:00</text></view>
+ * 用着的（is-on）下面也写规则（让了多少只在合计里写一次，用户 12-01 定）；用着但一分没让的写原因，送过酒的写"已送"；
+ * 名字跟规则一字不差的只写一行（不放 chip-sub）
+ */
+.chip.is-two {
+  height: auto;
+  min-height: 48px;
+  padding: 4px 16px;
+  border-radius: 24px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  line-height: 20px;
+}
+.chip-sub {
+  display: block;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+  color: var(--mute);
+}
+.chip.is-on .chip-sub {
+  color: rgba(11, 11, 12, 0.6);
+}
+/*
+ * 要点两下才做的小胶囊，点了第一下、等第二下的样子：银色描边、白字，字由页面换成"确认换"，
+ * 3 秒不点页面自己恢复原样。只表示"再点一下就做"，不上点缀色（红色留给下面那句后端的话）
+ */
+.chip.is-confirm {
+  border: 1px solid #c4c6cd;
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  font-weight: 600;
+}
+.chip.is-confirm .chip-sub {
+  color: var(--txt2);
+}
+
+/* 加减号 */
+.stepper {
+  display: flex;
+  align-items: center;
+}
+.st-btn {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.st-plus {
+  border: 0;
+  background: #f3f3f5;
+}
+.st-icon {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+.st-num {
+  width: 34px;
+  text-align: center;
+  font-size: 18px;
+  font-weight: 600;
+}
+.stepper-sm .st-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 15px;
+}
+.stepper-sm .st-icon {
+  width: 13px;
+  height: 13px;
+}
+.stepper-sm .st-num {
+  width: 28px;
+  font-size: 16px;
+}
+.stepper-lg .st-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 22px;
+}
+.stepper-lg .st-icon {
+  width: 18px;
+  height: 18px;
+}
+.stepper-lg .st-num {
+  width: 56px;
+  font-size: 26px;
+}
+
+/* 工作台：店员版和老板版共用的几样 */
+.wk-head {
+  margin-top: 22px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+}
+.wk-title {
+  font-size: 19px;
+  line-height: 26px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: #fff;
+}
+.wk-count {
+  margin-left: 10px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 11px;
+  background: var(--red);
+  color: #0b0b0c;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+}
+.wk-more {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+  color: var(--mute);
+}
+.wk-more-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.wk-list {
+  margin-top: 10px;
+  padding: 4px 18px;
+}
+.wk-todo {
+  min-height: 64px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.wk-todo-info {
+  flex: 1;
+  min-width: 0;
+}
+.wk-todo-title {
+  display: block;
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 600;
+  color: #fff;
+}
+.wk-todo-no {
+  margin-right: 8px;
+  font-size: 18px;
+}
+.wk-todo-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--mute);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wk-made {
+  height: 34px;
+  padding: 0 18px;
+  border-radius: 17px;
+  background: var(--red);
+  color: #0b0b0c;
+  display: flex;
+  align-items: center;
+  flex: none;
+  font-size: 14px;
+  font-weight: 700;
+}
+.wk-empty {
+  display: block;
+  padding: 26px 0;
+  text-align: center;
+  font-size: 14px;
+  color: var(--mute);
+}
+.wk-stats {
+  margin-top: 10px;
+  padding: 16px 18px;
+  display: flex;
+}
+.wk-stat {
+  flex: 1;
+}
+.wk-stat-lab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--txt2);
+}
+.wk-stat-num {
+  display: block;
+  margin-top: 6px;
+  font-size: 24px;
+  line-height: 30px;
+  font-weight: 600;
+  color: #fff;
+}
+.wk-big {
+  font-weight: 600;
+}
+.wk-big-yen {
+  font-size: 20px;
+  margin-right: 4px;
+  color: var(--txt2);
+}
+.wk-big-num {
+  font-size: 44px;
+  line-height: 52px;
+}
+/* 工作台最下面的"本班" */
+.wk-shift {
+  margin-top: 10px;
+  min-height: 72px;
+  padding: 0 14px 0 18px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.wk-shift-btn {
+  width: 96px;
+  height: 44px;
+  flex: none;
+  border-radius: 22px;
+  font-size: 15px;
+}
+/* 手机上第一块紧贴着上面，不用再空一截 */
+.wk > view:first-child > .wk-head:first-child {
+  margin-top: 4px;
+}
+/* 平板横屏：左边是主要的几块，右边一列是待办 */
+.wk.wide {
+  display: flex;
+  align-items: flex-start;
+  gap: 20px;
+}
+.wk.wide .wk-main-col {
+  flex: 1;
+  min-width: 0;
+  order: 1;
+}
+.wk.wide .wk-todo-col {
+  width: 400px;
+  flex: none;
+  order: 2;
+}
+.wk.wide > view > .wk-head:first-child {
+  margin-top: 0;
+}
+
+/* 滑出面板里的表单：标题、小标题、输入框、一排小胶囊、报错、主按钮。几个面板共用 */
+.fm-title {
+  display: block;
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 600;
+  color: #fff;
+}
+.fm-lab {
+  display: block;
+  margin-top: 18px;
+}
+.fm-input {
+  margin-top: 8px;
+  height: 46px;
+  padding: 0 14px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 0.5px solid rgba(255, 255, 255, 0.14);
+  font-size: 16px;
+  color: var(--txt);
+}
+/* 填金额的大输入框：前面一个 ¥ */
+.fm-money {
+  margin-top: 8px;
+  height: 64px;
+  padding: 0 16px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 0.5px solid rgba(255, 255, 255, 0.14);
+  display: flex;
+  align-items: center;
+}
+.fm-money-sign {
+  font-size: 20px;
+  color: var(--txt2);
+  margin-right: 8px;
+}
+.fm-money-input {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  font-size: 30px;
+  font-weight: 600;
+  color: #fff;
+}
+.fm-chips {
+  margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.fm-err {
+  display: block;
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--red);
+}
+/* 跟报错同一个位置，但不是出错、只是告诉一声的（"已按改之前填的存入""刚才已经取过了"）：灰字，不用红色 */
+.fm-note {
+  display: block;
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--txt2);
+}
+.fm-go {
+  margin-top: 20px;
+  height: 54px;
+  border-radius: 27px;
+  flex: none;
+}
+
+/* 遮罩和从底部滑出的面板 */
+.mask {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.55);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+  z-index: 10;
+}
+.mask.is-open {
+  opacity: 1;
+  pointer-events: auto;
+}
+.sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  min-height: 300px;
+  max-height: 742.72px;
+  padding: 10px 22px calc(22px + 34px);
+  border-radius: 26px 26px 0 0;
+  transform: translateY(105%);
+  transition: transform 0.36s cubic-bezier(0.32, 0.72, 0, 1);
+  z-index: 11;
+  display: flex;
+  flex-direction: column;
+}
+.sheet.is-open {
+  transform: translateY(0);
+}
+.sheet.is-tall {
+  height: 658.32px;
+}
+.sheet-bar {
+  align-self: center;
+  width: 36px;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.22);
+  margin-bottom: 14px;
+  flex: none;
+}
+/* 平板上，这类面板改成屏幕中间的一块 */
+.sheet.is-center {
+  left: 50%;
+  right: auto;
+  bottom: auto;
+  top: 50%;
+  width: 520px;
+  height: auto;
+  max-height: 708.96px;
+  border-radius: 26px;
+  padding: 26px 24px 24px;
+  transform: translate(-50%, -46%);
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 0.28s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.2s ease;
+}
+.sheet.is-center.is-open {
+  transform: translate(-50%, -50%);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/*
+ * 确认面板：先看清金额再点确认（现金、团购券收款这类）。套在 .mask 和 .sheet.card 里：手机从底部滑出，平板加 is-center 在屏幕中间。
+ * 里面从上往下：cf-title 标题、cf-big 大金额（¥ 用 cf-big-yen，数字用 silver-text cf-big-num）、cf-sub 一行小字、cf-err 报错、cf-actions 按钮。
+ * 按钮放 cf-actions 里，一个就占满一排，两个就左右各半（次要的 btn-ghost 在左，主按钮 btn-silver 在右）
+ */
+.cf-title {
+  display: block;
+  margin-top: 6px;
+  text-align: center;
+  font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif;
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 600;
+  color: #fff;
+}
+.cf-big {
+  margin-top: 16px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif;
+  font-weight: 600;
+}
+.cf-big-yen {
+  font-size: 22px;
+  line-height: 46px;
+  margin-right: 6px;
+  color: var(--txt2);
+}
+.cf-big-num {
+  font-size: 56px;
+  line-height: 64px;
+}
+.cf-sub {
+  display: block;
+  margin-top: 8px;
+  text-align: center;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--mute);
+}
+.cf-err {
+  display: block;
+  margin-top: 14px;
+  text-align: center;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--red);
+}
+.cf-actions {
+  margin-top: auto;
+  padding-top: 28px;
+  display: flex;
+  gap: 10px;
+  flex: none;
+}
+.cf-actions .btn {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 段切换：两段到四段，比如"微信 | 支付宝"、"订单 · 退单 · 赠送 · 退款"。外层 seg，每一段 seg-item，选中的加 is-on。段里可以放小圆点 */
+.seg {
+  height: 44px;
+  padding: 4px;
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.06);
+  display: flex;
+}
+.seg-item {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font-size: 14px;
+  color: var(--txt2);
+  white-space: nowrap;
+}
+.seg-item.is-on {
+  background: rgba(255, 255, 255, 0.16);
+  font-weight: 600;
+  color: #fff;
+}
+
+/* 删掉的那一行（比如删掉的现金支出）：整行变淡；金额那一格再加 struck-amt，划一道线。删掉的照样留在列表里，谁几点删的写在旁边 */
+.is-struck {
+  opacity: 0.45;
+}
+.is-struck .struck-amt {
+  text-decoration: line-through;
+}
+
+/*
+ * 点开才展开的"明细"：外层 fold（展开时加 is-open），点 fold-head 开关，内容放 fold-body（用 v-if 控制有没有）。
+ * fold-head 里：fold-title 写什么、fold-count 几条、最右边一个箭头 <image class="fold-arrow" src="/static/icons/chevron.svg" />。
+ * 几个 fold 挨着放，中间自动一条细线
+ */
+.fold + .fold {
+  border-top: 0.5px solid var(--hair);
+}
+.fold-head {
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.fold-title {
+  font-size: 15px;
+  color: var(--txt2);
+}
+.fold-count {
+  font-size: 13px;
+  color: var(--mute);
+}
+.fold-arrow {
+  margin-left: auto;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  transform: rotate(90deg);
+  transition: transform 0.2s ease;
+}
+.fold.is-open .fold-title {
+  font-weight: 600;
+  color: #fff;
+}
+.fold.is-open .fold-arrow {
+  transform: rotate(-90deg);
+}
+.fold-body {
+  padding-bottom: 10px;
+}
+
+/*
+ * 明细的一行：dt-main 写什么事（"A3 · 金汤力 × 1 · 熟客"），dt-sub 小字写谁几点，右边 dt-amt 金额。
+ * 今日订单、结账页、交班单的明细共用；放在 dt-info 里的两行左对齐，几行挨着放中间一条细线
+ */
+.dt-row {
+  min-height: 60px;
+  padding: 9px 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.dt-row + .dt-row {
+  border-top: 0.5px solid var(--hair);
+}
+.dt-info {
+  flex: 1;
+  min-width: 0;
+}
+.dt-main {
+  display: block;
+  font-size: 15px;
+  line-height: 21px;
+  color: var(--txt);
+}
+.dt-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--mute);
+}
+.dt-amt {
+  flex: none;
+  font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif;
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--txt);
+}
+
+/*
+ * 一行"名目 · 值"：左边 kv-key 写什么，右边 kv-val 一个值。提成规则、优惠用量这种几行的清单用，几行挨着放中间一条细线。
+ *   <view class="kv-row"><text class="kv-key">酒水</text><text class="kv-val">按折后实收 5%</text></view>
+ * 名目和值中间要夹一小截淡字的（优惠用量的"2 次"），在 kv-val 前面放一个 kv-note；最后一行合计加 is-total
+ */
+.kv-row {
+  min-height: 48px;
+  padding: 8px 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 15px;
+  line-height: 21px;
+  color: var(--txt2);
+}
+.kv-row + .kv-row {
+  border-top: 0.5px solid var(--hair);
+}
+.kv-key {
+  flex: 1;
+  min-width: 0;
+}
+.kv-note {
+  flex: none;
+  font-size: 13px;
+  color: var(--mute);
+}
+.kv-val {
+  flex: none;
+  text-align: right;
+  color: #fff;
+}
+.kv-row.is-total {
+  font-weight: 600;
+  color: #fff;
+}
+
+/*
+ * 往前往后翻的一行"‹ 11月28日 周四 ›"：今日订单翻日子，出品翻日、班、周、月。
+ *   <view class="pager">
+ *     <view class="pager-btn tap" :class="{ 'is-off': !canPrev }" @click="prev"><image class="pager-icon pager-prev" src="/static/icons/chevron.svg" /></view>
+ *     <text class="pager-text">今天</text>
+ *     <view class="pager-btn tap" :class="{ 'is-off': !canNext }" @click="next"><image class="pager-icon" src="/static/icons/chevron.svg" /></view>
+ *   </view>
+ * 翻到头的那一边加 is-off（变淡；点了不动由页面管）
+ */
+.pager {
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.pager-btn {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.pager-btn.is-off {
+  opacity: 0.3;
+}
+.pager-icon {
+  width: 18px;
+  height: 18px;
+}
+.pager-prev {
+  transform: rotate(180deg);
+}
+.pager-text {
+  min-width: 128px;
+  text-align: center;
+  font-size: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--txt);
+}
+
+/*
+ * 小标签：反结账、已结清、未交班、已退、优惠这类状态。淡淡一层颜色加细边；颜色各管一个意思：红提醒、绿收到钱、琥珀已开台、灰其他。
+ * 只写 tg 不加颜色的是中性的：赠送、含赠 1、记为未出品 · 小周、已删除（"赠送"不用琥珀，琥珀管在座、现金、现在）。
+ * 出品后退、已出品用 tg-red。退单赠送明细上的几个标签由 api/bar.ts 的 adjustTags() 给
+ */
+.tg {
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 10px;
+  border: 0.5px solid rgba(255, 255, 255, 0.22);
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  font-size: 11px;
+  line-height: 20px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--txt2);
+}
+.tg-red {
+  border-color: rgba(255, 107, 87, 0.5);
+  background: rgba(255, 107, 87, 0.12);
+  color: var(--red);
+}
+.tg-green {
+  border-color: rgba(61, 214, 140, 0.5);
+  background: rgba(61, 214, 140, 0.12);
+  color: var(--green);
+}
+.tg-amber {
+  border-color: rgba(242, 181, 68, 0.5);
+  background: rgba(242, 181, 68, 0.12);
+  color: var(--amber);
+}
+.tg-mute {
+  border-color: rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--mute);
+}
+
+/*
+ * 团购的小标签：写平台（"美团""抖音"），跟在套餐名、团购券后面。淡紫底、细紫边、紫字（紫色只表示团购券），平台靠字区分。
+ * 桌台详情、点单页、结账页、交班页共用
+ */
+.gp-tag {
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 10px;
+  border: 0.5px solid rgba(169, 139, 255, 0.5);
+  background: rgba(169, 139, 255, 0.12);
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  font-size: 12px;
+  line-height: 20px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--violet);
+}
+
+/*
+ * 照片格子（存酒、取酒、编辑存酒时拍一张留底）：64×64、圆角 12，底色和细边跟输入框一样。
+ * 没照片：中间一个相机图标和"拍照"
+ *   <view class="ph tap" @click="pick"><image class="ph-icon" src="/static/icons/camera.svg" /><text class="ph-text">拍照</text></view>
+ * 有照片（正在传时先放本机那张）：缩略图铺满，右下角一小块写"重拍"；传的时候写"上传中"、图变淡（is-busy）
+ *   <view class="ph tap" :class="{ 'is-busy': uploading }" @click="pick">
+ *     <image class="ph-img" :src="thumb" mode="aspectFill" />
+ *     <text class="ph-tag">{{ uploading ? '上传中' : '重拍' }}</text>
+ *   </view>
+ * 字不直接压在照片上：右下角那一小块是实的深色底。选、传照片用 utils/upload.ts 的 choosePhoto、api/bar.ts 的 uploadWinePhoto；
+ * 后端回的地址显示时套 utils/format.ts 的 img()
+ */
+.ph {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  flex: none;
+  border-radius: 12px;
+  border: 0.5px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.ph-icon {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  display: block;
+}
+.ph-text {
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--mute);
+}
+.ph-img {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.ph-tag {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 8px 0 0 0;
+  background: rgba(9, 9, 10, 0.78);
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--txt);
+  white-space: nowrap;
+}
+.ph.is-busy .ph-img {
+  opacity: 0.45;
+}
+
+/*
+ * 点两下才做的按钮（取完、作废、撤销上次取酒……），点了第一下、等第二下的样子：淡淡一层红、红边、红字，
+ * 字由页面换成"确认取完""确认作废"，3 秒不点页面自己恢复原样。银色主按钮、细线按钮都能加：
+ *   <view class="btn btn-silver tap" :class="{ 'is-sure': armed }" @click="take">{{ armed ? '确认取完' : '取完' }}</view>
+ * 小胶囊的"确认换"不用它，用 chip.is-confirm（那个不上红色）
+ */
+.btn.is-sure {
+  background: rgba(255, 107, 87, 0.12);
+  border: 1px solid rgba(255, 107, 87, 0.6);
+  box-shadow: none;
+  color: var(--red);
+}
+
+/*
+ * "更多"点开的一小块菜单：次要的操作收在这里（存酒详情的编辑、延 30 天、作废、撤销上次取酒；桌台详情的存酒、反结账）。
+ * 外层 mo 包住"更多"那个按钮和菜单；菜单 mo-menu 默认在按钮上方、跟按钮右边对齐，is-down 改成在按钮下方，is-left 改成跟按钮左边对齐。
+ * 每一行 mo-item，几行中间一条细线；要点两下的那一行第一下加 is-sure（红字，字换成"确认撤销"）。
+ * 点菜单外面关掉：菜单开着时放一个 mo-catch（铺满的透明层）接住这一下。
+ *   <view class="mo">
+ *     <view class="btn btn-ghost tap" @click="more = true">更多</view>
+ *     <view v-if="more" class="mo-catch" @click="more = false"></view>
+ *     <view v-if="more" class="mo-menu is-left glass">
+ *       <view class="mo-item tap" @click="edit">编辑</view>
+ *       <view class="mo-item tap" :class="{ 'is-sure': armed }" @click="undo">{{ armed ? '确认撤销' : '撤销上次取酒' }}</view>
+ *     </view>
+ *   </view>
+ * 放在滑出面板（sheet）里时，mo-catch 只铺满这块面板（面板外面点的是遮罩，本来就关面板）
+ */
+.mo {
+  position: relative;
+  flex: none;
+}
+.mo-catch {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 50;
+}
+.mo-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  min-width: 168px;
+  padding: 4px 0;
+  border-radius: 16px;
+  z-index: 51;
+}
+.mo-menu.is-down {
+  bottom: auto;
+  top: calc(100% + 8px);
+}
+.mo-menu.is-left {
+  right: auto;
+  left: 0;
+}
+.mo-item {
+  height: 48px;
+  padding: 0 18px;
+  display: flex;
+  align-items: center;
+  font-size: 15px;
+  color: var(--txt);
+  white-space: nowrap;
+}
+.mo-item + .mo-item {
+  border-top: 0.5px solid var(--hair);
+}
+.mo-item.is-sure {
+  font-weight: 600;
+  color: var(--red);
+}
+
+
+/* ---------- 手机竖屏 ---------- */
+.band {
+  padding: 14px 20px 0;
+}
+.band-small {
+  display: block;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--mute);
+  /* 店名长的时候不换行、放不下用省略号（小程序上右边还要给微信的胶囊让位置，见 utils/device.ts 的 capRight） */
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.band-row {
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+}
+.band-title {
+  font-size: 30px;
+  line-height: 38px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: #fff;
+}
+.band-date {
+  margin-left: 16px;
+  font-size: 14px;
+  color: var(--mute);
+}
+/* 手机上标题右边的头像（"我的"）：圆是 34，点得到的地方是 44（上下左右各多 5，用负的外边距收回去，不把这一行撑高） */
+.band-me {
+  margin: -5px -5px -5px auto;
+  align-self: flex-end;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.band-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 17px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 0.5px solid var(--hair);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--txt);
+}
+/* 正在"我的"里：亮一点 */
+.band-avatar.is-on {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.4);
+  color: #fff;
+}
+/* 桌台面板：有多少内容就多高（不设最矮 300），里面的排法见 TableDetail 的 is-fit */
+.sheet.is-fit {
+  min-height: 0;
+}
+.panel {
+  margin-top: 18px;
+  min-height: calc(844.00px - 110px);
+  padding: 16px 16px 130px;
+  border-radius: 22px 22px 0 0;
+  background: var(--surf);
+}
+.stats {
+  padding: 14px 18px;
+  display: flex;
+}
+.stat {
+  flex: 1;
+}
+.stat-lab {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0.06em;
+  color: var(--mute);
+}
+.stat-num {
+  display: block;
+  margin-top: 5px;
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 600;
+  color: var(--txt);
+}
+.tabs {
+  margin-top: 8px;
+  height: 46px;
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  padding: 0 6px;
+}
+.tab {
+  position: relative;
+  height: 46px;
+  display: flex;
+  align-items: center;
+  font-size: 16px;
+  color: var(--mute);
+}
+.tab.is-on {
+  font-weight: 600;
+  color: #fff;
+}
+.tab-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 6px;
+  height: 2px;
+  border-radius: 1px;
+  background: transparent;
+}
+.tab.is-on .tab-line {
+  background: linear-gradient(90deg, #ffffff, #9a9ca5);
+}
+.grid {
+  margin-top: 6px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+.tile {
+  height: 108px;
+  border-radius: 18px;
+  background: #18181b;
+  border: 0.5px solid var(--hair);
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+}
+.tile-no {
+  font-size: 22px;
+  line-height: 26px;
+  font-weight: 600;
+  color: var(--txt2);
+}
+.tile-free {
+  margin-top: auto;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--mute);
+}
+.tile.is-open {
+  background: linear-gradient(180deg, rgba(242, 181, 68, 0.24) 0%, rgba(242, 181, 68, 0.07) 100%);
+  border-color: rgba(242, 181, 68, 0.55);
+}
+.tile.is-open .tile-no {
+  color: #fff;
+}
+/* 已结清还没清台：绿色的一层，写"已结清"和应收 */
+.tile.is-settled {
+  background: linear-gradient(180deg, rgba(61, 214, 140, 0.2) 0%, rgba(61, 214, 140, 0.06) 100%);
+  border-color: rgba(61, 214, 140, 0.5);
+}
+.tile.is-settled .tile-no {
+  color: #fff;
+}
+.tile-paid {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--green);
+}
+.tile-sub .tg {
+  height: 18px;
+  line-height: 18px;
+  padding: 0 7px;
+  font-size: 10px;
+}
+.tile-sub {
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 16px;
+  color: rgba(255, 255, 255, 0.62);
+}
+.tile-amt {
+  margin-top: auto;
+  font-size: 18px;
+  line-height: 22px;
+  font-weight: 600;
+  color: #fff;
+}
+.tile.is-sel {
+  box-shadow: 0 0 0 2px #f3f3f5;
+}
+.tile {
+  position: relative;
+}
+.tile-tag {
+  position: absolute;
+  right: 10px;
+  top: 13px;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 10px;
+  background: var(--red);
+  color: #0b0b0c;
+  font-size: 11px;
+  line-height: 20px;
+  font-weight: 700;
+}
+
+/* 我的 */
+.profile {
+  padding: 18px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.profile-avatar {
+  width: 52px;
+  height: 52px;
+  border-radius: 26px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 0.5px solid var(--hair);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+  font-weight: 600;
+}
+.profile-name {
+  display: block;
+  font-size: 20px;
+  font-weight: 600;
+  color: #fff;
+}
+.profile-sub {
+  display: block;
+  margin-top: 3px;
+  font-size: 13px;
+  color: var(--mute);
+}
+/* "这台是我自己的"、"修改密码"：一行一样，中间一条细线 */
+.mine-list {
+  margin-top: 12px;
+  padding: 0 18px;
+}
+.mine-row {
+  min-height: 56px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.mine-row + .mine-row {
+  border-top: 0.5px solid var(--hair);
+}
+.mine-row-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 16px;
+  color: var(--txt);
+}
+.mine-row-arrow {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+/* 开关：关着是空的、开着是银色（跟店铺后台员工页的开关一个样子） */
+.mine-sw {
+  position: relative;
+  width: 44px;
+  height: 26px;
+  flex: none;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 0.5px solid rgba(255, 255, 255, 0.14);
+  transition: background-color 0.18s ease;
+}
+.mine-sw-knob {
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  width: 21px;
+  height: 21px;
+  border-radius: 11px;
+  background: #85858c;
+  transition: transform 0.18s ease, background-color 0.18s ease;
+}
+.mine-sw.is-on {
+  background: linear-gradient(180deg, #fcfcfd 0%, #c4c6cd 100%);
+  border-color: transparent;
+}
+.mine-sw.is-on .mine-sw-knob {
+  transform: translateX(18px);
+  background: #0b0b0c;
+}
+.logout {
+  margin-top: 16px;
+}
+/* 页面最底下一个很淡的小标志和口号。小尺寸版标志的长宽比是 223.8 : 118.4 */
+.brand-foot {
+  margin-top: 44px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  opacity: 0.4;
+}
+.brand-foot-logo {
+  width: 49px;
+  height: 26px;
+}
+.brand-foot-slogan {
+  margin-top: 10px;
+  padding-left: 0.3em;
+  font-size: 11px;
+  line-height: 16px;
+  letter-spacing: 0.3em;
+  color: var(--txt2);
+}
+
+/* 底部悬浮的导航 */
+.nav {
+  position: fixed;
+  left: 50%;
+  bottom: calc(18px + 34px);
+  transform: translateX(-50%);
+  height: 64px;
+  padding: 0 8px;
+  border-radius: 32px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  z-index: 5;
+}
+.nav-item {
+  width: 76px;
+  height: 50px;
+  border-radius: 25px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--mute);
+}
+/* 五项的时候每项窄一点，一排放得下 */
+.nav.is-five .nav-item {
+  width: 66px;
+}
+.nav.is-six .nav-item {
+  width: 56px;
+}
+.nav-item.is-on {
+  background: rgba(255, 255, 255, 0.12);
+  font-weight: 600;
+  color: #fff;
+}
+.nav-icon {
+  width: 24px;
+  height: 24px;
+  display: block;
+}
+
+/* ---------- 平板横屏 ---------- */
+.rail {
+  position: fixed;
+  left: 16px;
+  top: 16px;
+  bottom: 16px;
+  width: 76px;
+  border-radius: 26px;
+  padding: 16px 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  z-index: 5;
+}
+.rail-mark {
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+  font-weight: 700;
+  margin-bottom: 14px;
+}
+.rail-item {
+  width: 60px;
+  height: 60px;
+  border-radius: 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--mute);
+}
+.rail-item.is-on {
+  background: rgba(255, 255, 255, 0.12);
+  font-weight: 600;
+  color: #fff;
+}
+.rail-avatar {
+  margin-top: auto;
+  width: 44px;
+  height: 44px;
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 0.5px solid var(--hair);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  font-weight: 600;
+}
+.wide .band {
+  margin: 0 432px 0 116px;
+  padding: 16px 0 0;
+  height: 80px;
+}
+.wide .band-row {
+  margin-top: 0;
+  height: 64px;
+}
+/* 工作台和"我的"没有右边那一栏，内容铺到右边 */
+.wide .band.is-full,
+.wide .panel.is-full {
+  margin-right: 24px;
+}
+.wide .panel {
+  margin: 0 432px 0 116px;
+  min-height: 0;
+  padding: 0 0 24px;
+  border-radius: 0;
+  background: transparent;
+}
+.wide .stats {
+  height: 80px;
+  padding: 0 22px;
+  align-items: center;
+}
+.wide .grid {
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+}
+.wide .tile {
+  height: 120px;
+  padding: 14px;
+}
+.wide .profile,
+.wide .mine-list,
+.wide .logout {
+  max-width: 420px;
+}
+.wide .brand-foot {
+  max-width: 420px;
+}
+.side {
+  position: fixed;
+  right: 16px;
+  top: 16px;
+  bottom: 16px;
+  width: 400px;
+  border-radius: 24px;
+  padding: 26px 24px 24px;
+  display: flex;
+  flex-direction: column;
+}
+
+
+.wb-income {
+  padding: 18px 20px 18px;
+}
+.wb-income-head {
+  display: flex;
+  align-items: center;
+  margin-bottom: 10px;
+}
+.wb-periods {
+  margin-left: auto;
+  height: 32px;
+  padding: 3px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.06);
+  display: flex;
+}
+.wb-period {
+  height: 26px;
+  padding: 0 13px;
+  border-radius: 13px;
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+  color: var(--txt2);
+}
+.wb-period.is-on {
+  background: rgba(255, 255, 255, 0.16);
+  font-weight: 600;
+  color: #fff;
+}
+.wb-compare {
+  display: block;
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--mute);
+}
+.wb-compare.is-up {
+  color: var(--green);
+}
+.wb-bars {
+  margin-top: 18px;
+  height: 56px;
+  display: flex;
+  align-items: flex-end;
+  gap: 5px;
+}
+.wb-bar {
+  flex: 1;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.2);
+}
+.wb-bar.is-last {
+  background: linear-gradient(180deg, #fcfcfd 0%, #c4c6cd 100%);
+}
+/* 超过 12 个钟头：柱子多了，缝和圆角跟着收小（48 根在手机上每根还有四五个像素宽） */
+.wb-bars.is-dense {
+  gap: 2px;
+}
+.wb-bars.is-dense .wb-bar {
+  border-radius: 2px;
+}
+.wb-bars-foot {
+  margin-top: 8px;
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--mute);
+}
+.wb-ledger {
+  margin-top: 12px;
+  display: flex;
+  gap: 12px;
+}
+.wb-ledger-cell {
+  flex: 1;
+  min-width: 0;
+  min-height: 78px;
+  border-radius: 18px;
+  padding: 14px 16px;
+}
+.wb-ledger-lab {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0.06em;
+  color: var(--mute);
+}
+.wb-ledger-num {
+  display: block;
+  margin-top: 6px;
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 600;
+}
+/* 今日结余下面那行"含固定开销 ¥2,200" */
+.wb-ledger-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--mute);
+}
+.wb-methods {
+  padding: 18px 20px 8px;
+}
+.wb-ratio {
+  height: 8px;
+  border-radius: 4px;
+  overflow: hidden;
+  display: flex;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+.wb-ratio-seg {
+  flex-basis: 0;
+  min-width: 4px;
+  border-radius: 2px;
+}
+.wb-method {
+  height: 46px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.wb-method-name {
+  font-size: 15px;
+  color: var(--txt2);
+}
+.wb-method-amt {
+  margin-left: auto;
+  font-size: 17px;
+  font-weight: 500;
+}
+.wb-todo-amt {
+  font-size: 17px;
+  font-weight: 600;
+}
+.wb-staff {
+  min-height: 62px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.wb-avatar {
+  width: 38px;
+  height: 38px;
+  flex: none;
+  border-radius: 19px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 0.5px solid var(--hair);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  font-weight: 600;
+}
+.wb-staff-amt {
+  font-size: 18px;
+  font-weight: 600;
+}
+.wb-loss {
+  margin-top: 16px;
+  padding: 16px 20px 4px;
+}
+.wb-loss-cells {
+  display: flex;
+  padding-bottom: 12px;
+}
+.wb-loss-cell {
+  flex: 1;
+  min-width: 0;
+  padding-right: 6px;
+}
+.wb-loss-num {
+  display: block;
+  margin-top: 6px;
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 600;
+}
+.wb-loss-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--mute);
+}
+/* 卡片下面的几行：出品后退（一人一行）、优惠。上面一条细线隔开 */
+.wb-loss-row {
+  min-height: 48px;
+  border-top: 0.5px solid var(--hair);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.wb-loss-row-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+  color: var(--txt2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-loss-row-note {
+  flex: none;
+  font-size: 13px;
+  color: var(--mute);
+}
+.wb-loss-row-amt {
+  flex: none;
+  font-size: 17px;
+  font-weight: 500;
+  color: var(--txt);
+}
+
+
+.dg {
+  margin-top: 12px;
+  border-radius: 20px;
+  padding: 12px 10px 16px 18px;
+}
+.dg-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+.dg-date {
+  font-size: 12px;
+  color: var(--mute);
+}
+.dg-arrows {
+  margin-left: auto;
+  display: flex;
+}
+.dg-arrow {
+  width: 34px;
+  height: 34px;
+  text-align: center;
+  line-height: 32px;
+  font-size: 20px;
+  color: var(--txt2);
+}
+.dg-arrow.is-off {
+  opacity: 0.25;
+}
+.dg-line {
+  display: block;
+  padding-right: 8px;
+  margin-top: 6px;
+  font-size: 15px;
+  line-height: 23px;
+  color: var(--txt2);
+}
+/* 第一句是最要紧的：收了多少 */
+.dg-line.is-first {
+  margin-top: 0;
+  font-size: 17px;
+  line-height: 26px;
+  font-weight: 600;
+  color: #fff;
+}
+
+html, body { margin: 0; background: #000; }
+#phone { position: relative; width: 390px; overflow: hidden; transform: translateZ(0); background: #09090a; }
+view { display: block; } text { display: inline; } img { display: block; }
+/* 状态栏、胶囊：真截图上抠下来盖在上面；底下那条横杠照着画 */
+.m-chrome { position: fixed; pointer-events: none; z-index: 999; background-image: url(file:///Users/man/%E9%85%92%E5%90%A7%E6%94%B6%E9%93%B6%E7%B3%BB%E7%BB%9F/%E7%95%8C%E9%9D%A2%E7%A8%BF/%E5%87%8F%E6%B3%95%E7%A8%BF-%E5%B7%A5%E4%BD%9C%E5%8F%B0-2026-12-08/%E6%94%B9%E5%89%8D/B0.png); background-size: 390px 844px; background-repeat: no-repeat; mix-blend-mode: lighten; filter: contrast(1.6); }
+.m-sb { left: 0; top: 0; width: 390px; height: 46px; background-position: 0 0; }
+.m-cap { left: 290px; top: 48px; width: 100px; height: 42px; background-position: -290px -48px; }
+.m-hi { position: fixed; z-index: 999; left: 137px; bottom: 8px; width: 116px; height: 5px; box-sizing: border-box; border-radius: 3px; background: #0b0b0c; border: 1px solid rgba(255, 255, 255, 0.38); }
+
+/* ======== 改后才有的几样。数值都照现成的样式配（字号、行高、间距、颜色用的是 06 设计规范里的值） ======== */
+/* 钱：实收、支出、结余合成一张卡片。大数字照规范放到 56；走势矮一点（56 → 30），第一屏好放下待办 */
+.m-money { padding: 18px 20px 0; }
+.m-money .wb-income-head { margin-bottom: 6px; }
+.m-money .wk-big-num { font-size: 56px; line-height: 60px; }
+.m-money .wk-big-yen { font-size: 24px; margin-right: 5px; }
+.m-money .wb-bars { margin-top: 12px; height: 30px; }
+.m-money .wb-bars-foot { margin-top: 5px; }
+.m-ledger { margin-top: 12px; border-top: 0.5px solid var(--hair); padding: 10px 0 12px; display: flex; align-items: flex-start; gap: 12px; }
+.m-ledger-cell { flex: 1; min-width: 0; }
+.m-ledger .wb-ledger-num { margin-top: 4px; font-size: 20px; line-height: 26px; }
+.m-ledger .wk-more-icon { align-self: center; }
+/* 小结：平时只露第一句，点开看全文。箭头在小标题那一行的右边，句子占满整行（最多两行） */
+.m-dg { margin-top: 12px; padding: 14px 14px 14px 18px; }
+.m-dg-head { display: flex; align-items: center; gap: 10px; }
+.m-dg-head .wk-more-icon { margin-left: auto; }
+.m-dg-line { margin-top: 6px; padding-right: 4px; font-size: 15px; line-height: 22px; color: var(--txt); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+/* 其余的收成一列，一行一样 */
+.m-more { margin-top: 12px; padding: 0 14px 0 18px; }
+.m-row { min-height: 56px; display: flex; align-items: center; gap: 10px; }
+.m-row + .m-row { border-top: 0.5px solid var(--hair); }
+.m-row-name { flex: none; font-size: 16px; color: var(--txt); }
+.m-row-val { margin-left: auto; font-size: 15px; color: var(--mute); white-space: nowrap; }
+.m-row-bar { margin-left: auto; width: 150px; margin-bottom: 0; height: 6px; border-radius: 3px; }
+.m-loss-cell { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.m-loss-lab { font-size: 14px; color: var(--txt2); }
+.m-loss-num { font-size: 17px; font-weight: 500; color: var(--txt); }
+/* 从底下滑出的面板：有多少内容就多高 */
+.m-fit { min-height: 0; }
+.m-sheet-title { display: block; font-size: 26px; line-height: 34px; font-weight: 600; color: #fff; }
+.m-sheet-head { display: flex; align-items: center; }
+.m-sheet-sub { display: block; margin-top: 4px; font-size: 13px; color: var(--mute); }
+.m-sheet .dg-arrows { margin-right: -8px; }
+.m-sheet .dg-line.is-first { margin-top: 14px; }
+.m-sheet .wb-ratio { margin-top: 18px; }
+.m-sheet .wb-loss-cells { padding-top: 8px; }
+</style></head><body><div id="phone" style="height: 844px"><div style="margin-top: -391px"><view class="bp home">
+  <view class="band is-full" style="padding-top: 61px">
+    <text class="band-small" style="padding-right: 82px">二楼小酒馆 · 12月7日 周一</text>
+    <view class="band-row"><text class="band-title serif">工作台</text><view class="band-me" style="transform: translateY(3px)"><view class="band-avatar serif">小</view></view></view>
+  </view>
+  <view class="panel is-full"><view class="wk"><view class="card wb-income m-money"><view class="wb-income-head"><text class="lab">实收</text><view class="wb-periods"><view class="wb-period is-on">今天</view><view class="wb-period">本周</view><view class="wb-period">本月</view></view></view><view class="serif wk-big"><text class="wk-big-yen">¥</text><text class="silver-text wk-big-num">3,252.60</text></view><text class="wb-compare is-up">较上周一 +48%</text><view class="wb-bars"><view class="wb-bar" style="height: 3px"></view><view class="wb-bar" style="height: 3px"></view><view class="wb-bar" style="height: 4px"></view><view class="wb-bar" style="height: 8px"></view><view class="wb-bar" style="height: 5px"></view><view class="wb-bar" style="height: 30px"></view><view class="wb-bar" style="height: 8px"></view><view class="wb-bar" style="height: 5px"></view><view class="wb-bar" style="height: 3px"></view><view class="wb-bar" style="height: 3px"></view><view class="wb-bar" style="height: 3px"></view><view class="wb-bar is-last" style="height: 3px"></view></view><view class="wb-bars-foot"><text>17:00</text><text>现在</text></view><view class="m-ledger"><view class="m-ledger-cell"><view class="wb-ledger-lab"><view class="dot dot-red"></view><text>今日支出</text></view><text class="wb-ledger-num serif"><text class="money-sign">¥</text>2,124.36</text></view><view class="m-ledger-cell"><view class="wb-ledger-lab"><view class="dot dot-green"></view><text>今日结余</text></view><text class="wb-ledger-num serif"><text class="money-sign">¥</text>1,128.24</text><text class="wb-ledger-sub">含固定开销 ¥1,219.36</text></view><img class="wk-more-icon" src="file:///Users/man/%E9%85%92%E5%90%A7%E6%94%B6%E9%93%B6%E7%B3%BB%E7%BB%9F/%E4%BB%A3%E7%A0%81/app/src/static/icons/chevron.svg"></view></view><view class="wk-head"><text class="wk-title serif">待办</text><text class="wk-count">3</text></view><view class="card wk-list"><view class="wk-todo"><view class="dot dot-amber"></view><view class="wk-todo-info"><text class="wk-todo-title">未结 3 桌</text><text class="wk-todo-sub">A1、B2、C4</text></view><text class="wb-todo-amt serif"><text class="money-sign">¥</text>370</text><img class="wk-more-icon" src="file:///Users/man/%E9%85%92%E5%90%A7%E6%94%B6%E9%93%B6%E7%B3%BB%E7%BB%9F/%E4%BB%A3%E7%A0%81/app/src/static/icons/chevron.svg"></view><view class="wk-todo"><view class="dot dot-red"></view><view class="wk-todo-info"><text class="wk-todo-title">待出品 2 桌</text><text class="wk-todo-sub">B2、C4</text></view><img class="wk-more-icon" src="file:///Users/man/%E9%85%92%E5%90%A7%E6%94%B6%E9%93%B6%E7%B3%BB%E7%BB%9F/%E4%BB%A3%E7%A0%81/app/src/static/icons/chevron.svg"></view><view class="wk-todo"><view class="dot dot-red"></view><view class="wk-todo-info"><text class="wk-todo-title">存酒即将到期 2 瓶</text><text class="wk-todo-sub">7 天内到期或已经过期</text></view><img class="wk-more-icon" src="file:///Users/man/%E9%85%92%E5%90%A7%E6%94%B6%E9%93%B6%E7%B3%BB%E7%BB%9F/%E4%BB%A3%E7%A0%81/app/src/static/icons/chevron.svg"></view></view><view class="card m-dg"><view class="m-dg-head"><text class="lab">昨日小结</text><text class="dg-date">12月6日 周日</text><img class="wk-more-icon" src="file:///Users/man/%E9%85%92%E5%90%A7%E6%94%B6%E9%93%B6%E7%B3%BB%E7%BB%9F/%E4%BB%A3%E7%A0%81/app/src/static/icons/chevron.svg"></view><text class="m-dg-line">收了 2,250 元，结了 13 单，平均一单 173 元。</text></view><view class="card m-more"><view class="m-row"><text class="m-row-name">今日订单</text><text class="m-row-val">15 单</text><img class="wk-more-icon" src="file:///Users/man/%E9%85%92%E5%90%A7%E6%94%B6%E9%93%B6%E7%B3%BB%E7%BB%9F/%E4%BB%A3%E7%A0%81/app/src/static/icons/chevron.svg"></view><view class="m-row"><view class="m-loss-cell"><text class="m-loss-lab">赠送</text><text class="m-loss-num serif"><text class="money-sign">¥</text>68</text></view><view class="m-loss-cell"><view class="dot dot-red"></view><text class="m-loss-lab">退单</text><text class="m-loss-num serif"><text class="money-sign">¥</text>120</text></view><view class="m-loss-cell"><text class="m-loss-lab">退款</text><text class="m-loss-num serif"><text class="money-sign">¥</text>20</text></view><img class="wk-more-icon" src="file:///Users/man/%E9%85%92%E5%90%A7%E6%94%B6%E9%93%B6%E7%B3%BB%E7%BB%9F/%E4%BB%A3%E7%A0%81/app/src/static/icons/chevron.svg"></view><view class="m-row"><text class="m-row-name">收款方式</text><view class="wb-ratio m-row-bar"><view class="wb-ratio-seg tone-green" style="flex-grow: 832"></view><view class="wb-ratio-seg tone-blue" style="flex-grow: 103"></view><view class="wb-ratio-seg tone-amber" style="flex-grow: 48"></view><view class="wb-ratio-seg tone-violet" style="flex-grow: 18"></view></view><img class="wk-more-icon" src="file:///Users/man/%E9%85%92%E5%90%A7%E6%94%B6%E9%93%B6%E7%B3%BB%E7%BB%9F/%E4%BB%A3%E7%A0%81/app/src/static/icons/chevron.svg"></view><view class="m-row"><text class="m-row-name">出品</text><text class="m-row-val">40 份</text><img class="wk-more-icon" src="file:///Users/man/%E9%85%92%E5%90%A7%E6%94%B6%E9%93%B6%E7%B3%BB%E7%BB%9F/%E4%BB%A3%E7%A0%81/app/src/static/icons/chevron.svg"></view><view class="m-row"><text class="m-row-name">本班</text><text class="m-row-val">18:30 开班 · 小周</text><img class="wk-more-icon" src="file:///Users/man/%E9%85%92%E5%90%A7%E6%94%B6%E9%93%B6%E7%B3%BB%E7%BB%9F/%E4%BB%A3%E7%A0%81/app/src/static/icons/chevron.svg"></view></view></view></view>
+  <view class="nav glass is-five"><view class="nav-item is-on"><img class="nav-icon" src="file:///Users/man/%E9%85%92%E5%90%A7%E6%94%B6%E9%93%B6%E7%B3%BB%E7%BB%9F/%E4%BB%A3%E7%A0%81/app/src/static/icons/work-on.svg"><text>工作台</text></view><view class="nav-item"><img class="nav-icon" src="file:///Users/man/%E9%85%92%E5%90%A7%E6%94%B6%E9%93%B6%E7%B3%BB%E7%BB%9F/%E4%BB%A3%E7%A0%81/app/src/static/icons/tables-off.svg"><text>桌台</text></view><view class="nav-item"><img class="nav-icon" src="file:///Users/man/%E9%85%92%E5%90%A7%E6%94%B6%E9%93%B6%E7%B3%BB%E7%BB%9F/%E4%BB%A3%E7%A0%81/app/src/static/icons/wine-off.svg"><text>存酒</text></view><view class="nav-item"><img class="nav-icon" src="file:///Users/man/%E9%85%92%E5%90%A7%E6%94%B6%E9%93%B6%E7%B3%BB%E7%BB%9F/%E4%BB%A3%E7%A0%81/app/src/static/icons/ledger-off.svg"><text>记账</text></view><view class="nav-item"><img class="nav-icon" src="file:///Users/man/%E9%85%92%E5%90%A7%E6%94%B6%E9%93%B6%E7%B3%BB%E7%BB%9F/%E4%BB%A3%E7%A0%81/app/src/static/icons/perf-off.svg"><text>业绩</text></view></view>
+  <view class="mask is-open"></view><view class="sheet card is-open m-fit m-sheet"><view class="sheet-bar"></view><view class="wb-loss-cells"><view class="wb-loss-cell"><text class="lab">赠送</text><text class="wb-loss-num serif"><text class="money-sign">¥</text>68</text><text class="wb-loss-sub">1 份</text></view><view class="wb-loss-cell"><text class="lab">退单</text><text class="wb-loss-num serif"><text class="money-sign">¥</text>120</text><text class="wb-loss-sub">2 份</text><text class="wb-loss-sub">出品后 1 份</text></view><view class="wb-loss-cell"><text class="lab">退款</text><text class="wb-loss-num serif"><text class="money-sign">¥</text>20</text><text class="wb-loss-sub">1 笔</text></view></view><view class="wb-loss-row"><view class="dot dot-red"></view><text class="wb-loss-row-name">出品后退 · 小林</text><text class="wb-loss-row-note">1 份</text><text class="wb-loss-row-amt serif">¥58</text><img class="wk-more-icon" src="file:///Users/man/%E9%85%92%E5%90%A7%E6%94%B6%E9%93%B6%E7%B3%BB%E7%BB%9F/%E4%BB%A3%E7%A0%81/app/src/static/icons/chevron.svg"></view><view class="wb-loss-row"><text class="wb-loss-row-name">优惠</text><text class="wb-loss-row-note">2 次</text><text class="wb-loss-row-amt serif">¥45.40</text><img class="wk-more-icon" src="file:///Users/man/%E9%85%92%E5%90%A7%E6%94%B6%E9%93%B6%E7%B3%BB%E7%BB%9F/%E4%BB%A3%E7%A0%81/app/src/static/icons/chevron.svg"></view></view>
+</view></div><div class="m-chrome m-sb"></div><div class="m-chrome m-cap"></div><div class="m-hi"></div></div><script>addEventListener("load", () => { document.title = "H=" + Math.ceil(document.querySelector(".bp").getBoundingClientRect().height) })</script></body></html>

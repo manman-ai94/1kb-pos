@@ -1,0 +1,40 @@
+package cn.iocoder.yudao.module.bar.dal.dataobject;
+
+import cn.iocoder.yudao.framework.mybatis.core.dataobject.BaseDO;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
+import com.baomidou.mybatisplus.annotation.TableField;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
+
+/**
+ * 员工在哪个岗位，和几样跟着人走的记录。账号、名字、手机号、密码、是否停用都在底座的用户表里。
+ *
+ * 改这一行要小心：positionId 是"总是写"的（换岗位时要能写成空）。拿一个只填了编号和别的栏的新对象去 updateById，
+ * 会把这个人的岗位清成空。所以改岗位以外的栏（下次登录先改密码、赠送计数），一律用 LambdaUpdateWrapper 只 set 那几栏，
+ * 不能用 updateById。
+ */
+@TableName("bar_staff")
+@Data
+@EqualsAndHashCode(callSuper = true)
+public class BarStaffDO extends BaseDO {
+
+    @TableId
+    private Long id;
+    /** 底座用户表里的编号 */
+    private Long userId;
+    /** 岗位。空着表示还没分岗位 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Long positionId;
+    /** 下次登录先改密码：店主或管后台的人建账号、给别人重设密码以后是 true，员工自己改过密码以后是 false */
+    private Boolean mustChangePwd;
+    /** 下面这个赠送计数是哪一班的。跟进行中的班对不上，就当这一班还没送过 */
+    private Long giftShiftId;
+    /**
+     * 这一班手动送出去、还没被退掉的，按原价，单位：分。预设优惠送的不算，店主不记。
+     * 算每班赠送上限时锁住这一行读、当场判断、当场加（见 BarAdjustService），不拿普通查询去加总赠送记录
+     */
+    private Integer giftUsed;
+
+}

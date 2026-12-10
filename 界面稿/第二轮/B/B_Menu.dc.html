@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>B 精品酒单派：客人端酒单页</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400..700;1,6..96,400..700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.press{transition:transform .2s ease,opacity .2s ease}
+.press:active{transform:scale(.96);opacity:.86}
+@media (prefers-reduced-motion:reduce){
+.press{transition:none}
+}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: #F6F3ED; color: #1C1B18; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Inter', 'Microsoft YaHei', sans-serif; -webkit-font-smoothing: antialiased">
+
+<div aria-hidden="true" style="position: absolute; top: 0; left: 0; right: 0; height: 47px; box-sizing: border-box; padding: 0 30px 11px 36px; display: flex; align-items: flex-end; justify-content: space-between; z-index: 5">
+<span style="font-size: 16px; line-height: 20px; font-weight: 600; letter-spacing: -0.01em">22:12</span>
+<svg width="70" height="13" viewBox="0 0 70 13" fill="#1C1B18" style="display: block; margin-bottom: 3px">
+<rect x="0" y="8.5" width="3" height="4" rx="0.8"></rect>
+<rect x="5" y="6" width="3" height="6.5" rx="0.8"></rect>
+<rect x="10" y="3.5" width="3" height="9" rx="0.8"></rect>
+<rect x="15" y="1" width="3" height="11.5" rx="0.8"></rect>
+<path d="M24.6 5.2a9.6 9.6 0 0 1 13.2 0M27.1 8a6 6 0 0 1 8.2 0" fill="none" stroke="#1C1B18" stroke-width="1.7" stroke-linecap="round"></path>
+<circle cx="31.2" cy="11" r="1.5"></circle>
+<rect x="44.5" y="1" width="22" height="11.5" rx="3.6" fill="none" stroke="#1C1B18" stroke-opacity="0.4"></rect>
+<rect x="46.5" y="3" width="18" height="7.5" rx="1.8"></rect>
+<rect x="67.8" y="4.8" width="1.6" height="4" rx="0.8" fill-opacity="0.4"></rect>
+</svg>
+</div>
+
+<div style="position: absolute; top: 54px; left: 24px; height: 32px; font-size: 15px; line-height: 32px; font-weight: 500; color: #66615A">A3 桌</div>
+
+<div aria-hidden="true" style="position: absolute; top: 54px; right: 7px; width: 87px; height: 32px; box-sizing: border-box; border-radius: 16px; border: 1px solid rgba(28,27,24,0.1); background: rgba(255,255,255,0.6); z-index: 6">
+<svg width="85" height="30" viewBox="0 0 85 30" style="display: block">
+<circle cx="14.5" cy="15" r="1.7" fill="#1C1B18"></circle>
+<circle cx="21.5" cy="15" r="2.7" fill="#1C1B18"></circle>
+<circle cx="28.5" cy="15" r="1.7" fill="#1C1B18"></circle>
+<path d="M42.5 8v14" stroke="#1C1B18" stroke-opacity="0.14" stroke-width="1"></path>
+<circle cx="63.5" cy="15" r="7" fill="none" stroke="#1C1B18" stroke-width="2.2"></circle>
+<circle cx="63.5" cy="15" r="2.4" fill="#1C1B18"></circle>
+</svg>
+</div>
+
+<h1 style="position: absolute; top: 98px; left: 24px; margin: 0; font-size: 34px; line-height: 41px; font-weight: 700; letter-spacing: 0.01em">拾光小酒馆</h1>
+
+<div role="tablist" aria-label="酒水分类" style="position: absolute; top: 157px; left: 24px; right: 24px; height: 44px; box-sizing: border-box; padding: 0 4px; border-radius: 22px; background: #ECE8DF; display: flex">
+<button class="press" role="tab" aria-selected="true" style="flex: 1; height: 44px; padding: 0; border: 0; background: transparent; font: inherit; color: inherit; cursor: pointer; display: flex; align-items: center">
+<span style="flex: 1; height: 36px; border-radius: 18px; background: #FCFAF6; box-shadow: 0 1px 2px rgba(28,27,24,0.08), 0 2px 8px rgba(28,27,24,0.06); display: flex; align-items: center; justify-content: center; font-size: 15px; font-weight: 600">鸡尾酒</span>
+</button>
+<button class="press" role="tab" aria-selected="false" style="flex: 1; height: 44px; padding: 0; border: 0; background: transparent; font: inherit; color: inherit; cursor: pointer; display: flex; align-items: center">
+<span style="flex: 1; height: 36px; border-radius: 18px; display: flex; align-items: center; justify-content: center; font-size: 15px; color: #66615A">威士忌</span>
+</button>
+<button class="press" role="tab" aria-selected="false" style="flex: 1; height: 44px; padding: 0; border: 0; background: transparent; font: inherit; color: inherit; cursor: pointer; display: flex; align-items: center">
+<span style="flex: 1; height: 36px; border-radius: 18px; display: flex; align-items: center; justify-content: center; font-size: 15px; color: #66615A">啤酒</span>
+</button>
+<button class="press" role="tab" aria-selected="false" style="flex: 1; height: 44px; padding: 0; border: 0; background: transparent; font: inherit; color: inherit; cursor: pointer; display: flex; align-items: center">
+<span style="flex: 1; height: 36px; border-radius: 18px; display: flex; align-items: center; justify-content: center; font-size: 15px; color: #66615A">小食</span>
+</button>
+</div>
+
+<ul style="position: absolute; top: 225px; left: 24px; right: 24px; margin: 0; padding: 0; list-style: none; z-index: 1">
+
+<li style="display: flex; gap: 20px; height: 132px; margin-bottom: 20px">
+<div style="flex: none; width: 132px; aspect-ratio: 1 / 1; border-radius: 24px; overflow: hidden; background: radial-gradient(120% 90% at 50% 35%, #F1EDE5 0%, #E6E1D7 100%)">
+<svg aria-hidden="true" width="132" height="132" viewBox="0 0 140 140" style="display: block">
+<defs>
+<radialGradient id="bm_gt_s" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#3C3426" stop-opacity="0.3"></stop><stop offset="1" stop-color="#3C3426" stop-opacity="0"></stop></radialGradient>
+<linearGradient id="bm_gt_l" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#E7EEE0"></stop><stop offset="1" stop-color="#C2D1BB"></stop></linearGradient>
+</defs>
+<ellipse cx="70" cy="112" rx="38" ry="6" fill="url(#bm_gt_s) rgba(60,52,38,0.08)"></ellipse>
+<path d="M49 31L91 31L88.4 106Q88.2 110 84.2 110L55.8 110Q51.8 110 51.6 106Z" fill="rgba(255,255,255,0.45)" stroke="rgba(70,62,48,0.16)" stroke-width="0.8"></path>
+<path d="M51 43L89 43L87 101Q86.8 104 83.8 104L56.2 104Q53.2 104 53 101Z" fill="url(#bm_gt_l) #D3DECB"></path>
+<ellipse cx="70" cy="43" rx="19" ry="1.6" fill="rgba(255,255,255,0.55)"></ellipse>
+<circle cx="76.5" cy="88" r="10" fill="#9DB565"></circle>
+<circle cx="76.5" cy="88" r="8.7" fill="#E6ECC4"></circle>
+<circle cx="76.5" cy="88" r="7.6" fill="#C3D48A"></circle>
+<path d="M76.5 80.4V95.6M68.9 88H84.1M71.1 82.6L81.9 93.4M81.9 82.6L71.1 93.4" stroke="#E6ECC4" stroke-width="0.8"></path>
+<rect x="55" y="47" width="17" height="17" rx="3.2" transform="rotate(-8 63.5 55.5)" fill="rgba(255,255,255,0.42)" stroke="rgba(255,255,255,0.9)" stroke-width="0.8"></rect>
+<rect x="68" y="60" width="17" height="17" rx="3.2" transform="rotate(10 76.5 68.5)" fill="rgba(255,255,255,0.42)" stroke="rgba(255,255,255,0.9)" stroke-width="0.8"></rect>
+<rect x="55.5" y="78" width="16" height="16" rx="3" transform="rotate(-5 63.5 86)" fill="rgba(255,255,255,0.42)" stroke="rgba(255,255,255,0.9)" stroke-width="0.8"></rect>
+<circle cx="60" cy="70" r="1.1" fill="rgba(255,255,255,0.9)"></circle>
+<circle cx="84" cy="55" r="1" fill="rgba(255,255,255,0.9)"></circle>
+<circle cx="72" cy="100" r="1.2" fill="rgba(255,255,255,0.9)"></circle>
+<rect x="54.6" y="37" width="2.6" height="60" rx="1.3" transform="rotate(-1.8 56 67)" fill="rgba(255,255,255,0.65)"></rect>
+<ellipse cx="70" cy="31" rx="21" ry="2" fill="rgba(255,255,255,0.35)" stroke="rgba(255,255,255,0.95)" stroke-width="0.9"></ellipse>
+</svg>
+</div>
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; padding-top: 6px">
+<div>
+<h2 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: 0.01em">金汤力</h2>
+<div style="margin-top: 2px; font-family: 'Bodoni Moda', 'Bodoni 72', Didot, 'Times New Roman', serif; font-style: italic; font-size: 17px; line-height: 24px; color: #66615A">Gin &amp; Tonic</div>
+</div>
+<div style="display: flex; align-items: center; justify-content: space-between; margin: 0 -4px -4px 0">
+<span style="font-family: 'Bodoni Moda', 'Bodoni 72', Didot, 'Times New Roman', serif; font-size: 20px; line-height: 44px; font-weight: 500; font-variant-numeric: lining-nums tabular-nums">¥68</span>
+<button class="press" aria-label="加入金汤力" style="flex: none; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center">
+<span style="width: 36px; height: 36px; border-radius: 18px; background: #ECE8DF; display: flex; align-items: center; justify-content: center">
+<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#1C1B18" stroke-width="1.8" stroke-linecap="round"><path d="M12 5.5v13M5.5 12h13"></path></svg>
+</span>
+</button>
+</div>
+</div>
+</li>
+
+<li style="display: flex; gap: 20px; height: 132px; margin-bottom: 20px">
+<div style="flex: none; width: 132px; aspect-ratio: 1 / 1; border-radius: 24px; overflow: hidden; background: radial-gradient(120% 90% at 50% 35%, #F1EDE5 0%, #E6E1D7 100%)">
+<svg aria-hidden="true" width="132" height="132" viewBox="0 0 140 140" style="display: block">
+<defs>
+<radialGradient id="bm_ng_s" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#3C3426" stop-opacity="0.3"></stop><stop offset="1" stop-color="#3C3426" stop-opacity="0"></stop></radialGradient>
+<linearGradient id="bm_ng_l" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#C4553B"></stop><stop offset="1" stop-color="#9B3524"></stop></linearGradient>
+</defs>
+<ellipse cx="70" cy="112" rx="42" ry="6" fill="url(#bm_ng_s) rgba(60,52,38,0.08)"></ellipse>
+<path d="M43 60L97 60L93.8 104Q93.4 110 87.4 110L52.6 110Q46.6 110 46.2 104Z" fill="rgba(255,255,255,0.45)" stroke="rgba(70,62,48,0.16)" stroke-width="0.8"></path>
+<path d="M45.9 73L94.1 73L92.2 98.4Q91.9 102 88.3 102L51.7 102Q48.1 102 47.8 98.4Z" fill="url(#bm_ng_l) #B0452F"></path>
+<ellipse cx="70" cy="73" rx="24" ry="1.6" fill="rgba(255,255,255,0.28)"></ellipse>
+<rect x="57" y="63" width="26" height="26" rx="4.5" transform="rotate(8 70 76)" fill="rgba(255,255,255,0.3)" stroke="rgba(255,255,255,0.8)" stroke-width="0.8"></rect>
+<path d="M79 66C84 57.5 93 57.5 96 64" fill="none" stroke="#E9A24E" stroke-width="4.4" stroke-linecap="round"></path>
+<rect x="49.6" y="65" width="2.6" height="34" rx="1.3" transform="rotate(-3.6 51 82)" fill="rgba(255,255,255,0.6)"></rect>
+<ellipse cx="70" cy="60" rx="27" ry="2.2" fill="rgba(255,255,255,0.35)" stroke="rgba(255,255,255,0.95)" stroke-width="0.9"></ellipse>
+</svg>
+</div>
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; padding-top: 6px">
+<div>
+<h2 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: 0.01em">尼格罗尼</h2>
+<div style="margin-top: 2px; font-family: 'Bodoni Moda', 'Bodoni 72', Didot, 'Times New Roman', serif; font-style: italic; font-size: 17px; line-height: 24px; color: #66615A">Negroni</div>
+</div>
+<div style="display: flex; align-items: center; justify-content: space-between; margin: 0 -4px -4px 0">
+<span style="font-family: 'Bodoni Moda', 'Bodoni 72', Didot, 'Times New Roman', serif; font-size: 20px; line-height: 44px; font-weight: 500; font-variant-numeric: lining-nums tabular-nums">¥78</span>
+<button class="press" aria-label="加入尼格罗尼" style="flex: none; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center">
+<span style="width: 36px; height: 36px; border-radius: 18px; background: #ECE8DF; display: flex; align-items: center; justify-content: center">
+<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#1C1B18" stroke-width="1.8" stroke-linecap="round"><path d="M12 5.5v13M5.5 12h13"></path></svg>
+</span>
+</button>
+</div>
+</div>
+</li>
+
+<li style="display: flex; gap: 20px; height: 132px; margin-bottom: 20px">
+<div style="flex: none; width: 132px; aspect-ratio: 1 / 1; border-radius: 24px; overflow: hidden; background: radial-gradient(120% 90% at 50% 35%, #F1EDE5 0%, #E6E1D7 100%)">
+<svg aria-hidden="true" width="132" height="132" viewBox="0 0 140 140" style="display: block">
+<defs>
+<radialGradient id="bm_ws_s" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#3C3426" stop-opacity="0.3"></stop><stop offset="1" stop-color="#3C3426" stop-opacity="0"></stop></radialGradient>
+<linearGradient id="bm_ws_l" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#EDCB78"></stop><stop offset="1" stop-color="#D6A344"></stop></linearGradient>
+</defs>
+<ellipse cx="70" cy="112" rx="30" ry="5" fill="url(#bm_ws_s) rgba(60,52,38,0.08)"></ellipse>
+<ellipse cx="70" cy="109.5" rx="17" ry="2.4" fill="rgba(255,255,255,0.6)" stroke="rgba(70,62,48,0.16)" stroke-width="0.8"></ellipse>
+<rect x="68.9" y="79" width="2.2" height="30" rx="1.1" fill="rgba(255,255,255,0.8)" stroke="rgba(70,62,48,0.12)" stroke-width="0.6"></rect>
+<path d="M39 48C39.5 70 54 80 70 80C86 80 100.5 70 101 48Z" fill="rgba(255,255,255,0.45)" stroke="rgba(70,62,48,0.16)" stroke-width="0.8"></path>
+<path d="M42.3 58C45.5 71 57 77 70 77C83 77 94.5 71 97.7 58Z" fill="url(#bm_ws_l) #E0B65A"></path>
+<path d="M41 52L99 52C98.8 54.2 98.4 56.2 97.7 58.4L42.3 58.4C41.6 56.2 41.2 54.2 41 52Z" fill="#F8F3E6"></path>
+<path d="M84 50.5C87 44 94 43.5 96 49" fill="none" stroke="#E9CB62" stroke-width="3.4" stroke-linecap="round"></path>
+<path d="M45.5 61C47.5 67.5 52 72 58 74.5" fill="none" stroke="rgba(255,255,255,0.65)" stroke-width="1.8" stroke-linecap="round"></path>
+<ellipse cx="70" cy="48" rx="31" ry="2.2" fill="rgba(255,255,255,0.35)" stroke="rgba(255,255,255,0.95)" stroke-width="0.9"></ellipse>
+</svg>
+</div>
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; padding-top: 6px">
+<div>
+<h2 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: 0.01em">威士忌酸</h2>
+<div style="margin-top: 2px; font-family: 'Bodoni Moda', 'Bodoni 72', Didot, 'Times New Roman', serif; font-style: italic; font-size: 17px; line-height: 24px; color: #66615A">Whiskey Sour</div>
+</div>
+<div style="display: flex; align-items: center; justify-content: space-between; margin: 0 -4px -4px 0">
+<span style="font-family: 'Bodoni Moda', 'Bodoni 72', Didot, 'Times New Roman', serif; font-size: 20px; line-height: 44px; font-weight: 500; font-variant-numeric: lining-nums tabular-nums">¥72</span>
+<button class="press" aria-label="加入威士忌酸" style="flex: none; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center">
+<span style="width: 36px; height: 36px; border-radius: 18px; background: #ECE8DF; display: flex; align-items: center; justify-content: center">
+<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#1C1B18" stroke-width="1.8" stroke-linecap="round"><path d="M12 5.5v13M5.5 12h13"></path></svg>
+</span>
+</button>
+</div>
+</div>
+</li>
+
+<li style="display: flex; gap: 20px; height: 132px; margin-bottom: 20px">
+<div style="flex: none; width: 132px; aspect-ratio: 1 / 1; border-radius: 24px; overflow: hidden; background: radial-gradient(120% 90% at 50% 35%, #F1EDE5 0%, #E6E1D7 100%)">
+<svg aria-hidden="true" width="132" height="132" viewBox="0 0 140 140" style="display: block">
+<defs>
+<radialGradient id="bm_mj_s" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#3C3426" stop-opacity="0.3"></stop><stop offset="1" stop-color="#3C3426" stop-opacity="0"></stop></radialGradient>
+<linearGradient id="bm_mj_l" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#E0EBCB"></stop><stop offset="1" stop-color="#BCD29E"></stop></linearGradient>
+</defs>
+<ellipse cx="70" cy="112" rx="38" ry="6" fill="url(#bm_mj_s) rgba(60,52,38,0.08)"></ellipse>
+<path d="M49 31L91 31L88.4 106Q88.2 110 84.2 110L55.8 110Q51.8 110 51.6 106Z" fill="rgba(255,255,255,0.45)" stroke="rgba(70,62,48,0.16)" stroke-width="0.8"></path>
+<path d="M51 41L89 41L87 101Q86.8 104 83.8 104L56.2 104Q53.2 104 53 101Z" fill="url(#bm_mj_l) #CFDFB5"></path>
+<path d="M56 93a8 8 0 0 0 16 0Z" fill="#9DB565"></path>
+<path d="M58 93a6 6 0 0 0 12 0Z" fill="#D5E0A8"></path>
+<ellipse cx="80" cy="88" rx="5.4" ry="2.8" transform="rotate(-32 80 88)" fill="#6D9A61"></ellipse>
+<rect x="55" y="46" width="10" height="9" rx="2" transform="rotate(-12 60 50.5)" fill="rgba(255,255,255,0.42)" stroke="rgba(255,255,255,0.9)" stroke-width="0.7"></rect>
+<rect x="67" y="45" width="11" height="10" rx="2" transform="rotate(8 72.5 50)" fill="rgba(255,255,255,0.42)" stroke="rgba(255,255,255,0.9)" stroke-width="0.7"></rect>
+<rect x="77.5" y="50" width="9" height="9" rx="2" transform="rotate(-6 82 54.5)" fill="rgba(255,255,255,0.42)" stroke="rgba(255,255,255,0.9)" stroke-width="0.7"></rect>
+<rect x="57" y="60" width="11" height="10" rx="2" transform="rotate(10 62.5 65)" fill="rgba(255,255,255,0.42)" stroke="rgba(255,255,255,0.9)" stroke-width="0.7"></rect>
+<rect x="71" y="63" width="10" height="10" rx="2" transform="rotate(-9 76 68)" fill="rgba(255,255,255,0.42)" stroke="rgba(255,255,255,0.9)" stroke-width="0.7"></rect>
+<rect x="60" y="75" width="10" height="9" rx="2" transform="rotate(6 65 79.5)" fill="rgba(255,255,255,0.42)" stroke="rgba(255,255,255,0.9)" stroke-width="0.7"></rect>
+<rect x="54.6" y="37" width="2.6" height="60" rx="1.3" transform="rotate(-1.8 56 67)" fill="rgba(255,255,255,0.65)"></rect>
+<ellipse cx="70" cy="31" rx="21" ry="2" fill="rgba(255,255,255,0.35)" stroke="rgba(255,255,255,0.95)" stroke-width="0.9"></ellipse>
+<path d="M73 40C73 35 73.5 31 74.5 27" fill="none" stroke="#5F8D55" stroke-width="1.2" stroke-linecap="round"></path>
+<ellipse cx="66.5" cy="27" rx="6.6" ry="3.6" transform="rotate(28 66.5 27)" fill="#5F8D55"></ellipse>
+<ellipse cx="75" cy="22" rx="6.4" ry="3.6" transform="rotate(-78 75 22)" fill="#6E9C62"></ellipse>
+<ellipse cx="82.5" cy="27.5" rx="6.2" ry="3.4" transform="rotate(-30 82.5 27.5)" fill="#5F8D55"></ellipse>
+</svg>
+</div>
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; padding-top: 6px">
+<div>
+<h2 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: 0.01em">莫吉托</h2>
+<div style="margin-top: 2px; font-family: 'Bodoni Moda', 'Bodoni 72', Didot, 'Times New Roman', serif; font-style: italic; font-size: 17px; line-height: 24px; color: #66615A">Mojito</div>
+</div>
+<div style="display: flex; align-items: center; justify-content: space-between; margin: 0 -4px -4px 0">
+<span style="font-family: 'Bodoni Moda', 'Bodoni 72', Didot, 'Times New Roman', serif; font-size: 20px; line-height: 44px; font-weight: 500; font-variant-numeric: lining-nums tabular-nums">¥68</span>
+<button class="press" aria-label="加入莫吉托" style="flex: none; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center">
+<span style="width: 36px; height: 36px; border-radius: 18px; background: #ECE8DF; display: flex; align-items: center; justify-content: center">
+<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#1C1B18" stroke-width="1.8" stroke-linecap="round"><path d="M12 5.5v13M5.5 12h13"></path></svg>
+</span>
+</button>
+</div>
+</div>
+</li>
+
+<li style="display: flex; gap: 20px; height: 132px; margin-bottom: 20px">
+<div style="flex: none; width: 132px; aspect-ratio: 1 / 1; border-radius: 24px; overflow: hidden; background: radial-gradient(120% 90% at 50% 35%, #F1EDE5 0%, #E6E1D7 100%)">
+<svg aria-hidden="true" width="132" height="132" viewBox="0 0 140 140" style="display: block">
+<defs>
+<radialGradient id="bm_of_s" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#3C3426" stop-opacity="0.3"></stop><stop offset="1" stop-color="#3C3426" stop-opacity="0"></stop></radialGradient>
+<linearGradient id="bm_of_l" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#D38F38"></stop><stop offset="1" stop-color="#A9661F"></stop></linearGradient>
+</defs>
+<ellipse cx="70" cy="112" rx="42" ry="6" fill="url(#bm_of_s) rgba(60,52,38,0.08)"></ellipse>
+<path d="M43 60L97 60L93.8 104Q93.4 110 87.4 110L52.6 110Q46.6 110 46.2 104Z" fill="rgba(255,255,255,0.45)" stroke="rgba(70,62,48,0.16)" stroke-width="0.8"></path>
+<path d="M45.9 76L94.1 76L92.2 98.4Q91.9 102 88.3 102L51.7 102Q48.1 102 47.8 98.4Z" fill="url(#bm_of_l) #BE7A2B"></path>
+<ellipse cx="70" cy="76" rx="24" ry="1.6" fill="rgba(255,255,255,0.28)"></ellipse>
+<circle cx="57" cy="93" r="3.4" fill="#8F2D2D"></circle>
+<rect x="60" y="64" width="26" height="26" rx="4.5" transform="rotate(-7 73 77)" fill="rgba(255,255,255,0.3)" stroke="rgba(255,255,255,0.8)" stroke-width="0.8"></rect>
+<path d="M46 68C49 59 58 58 62 65" fill="none" stroke="#E9A24E" stroke-width="4.4" stroke-linecap="round"></path>
+<rect x="49.6" y="72" width="2.6" height="27" rx="1.3" transform="rotate(-3.6 51 85)" fill="rgba(255,255,255,0.6)"></rect>
+<ellipse cx="70" cy="60" rx="27" ry="2.2" fill="rgba(255,255,255,0.35)" stroke="rgba(255,255,255,0.95)" stroke-width="0.9"></ellipse>
+</svg>
+</div>
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; padding-top: 6px">
+<div>
+<h2 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: 0.01em">古典</h2>
+<div style="margin-top: 2px; font-family: 'Bodoni Moda', 'Bodoni 72', Didot, 'Times New Roman', serif; font-style: italic; font-size: 17px; line-height: 24px; color: #66615A">Old Fashioned</div>
+</div>
+<div style="display: flex; align-items: center; justify-content: space-between; margin: 0 -4px -4px 0">
+<span style="font-family: 'Bodoni Moda', 'Bodoni 72', Didot, 'Times New Roman', serif; font-size: 20px; line-height: 44px; font-weight: 500; font-variant-numeric: lining-nums tabular-nums">¥88</span>
+<button class="press" aria-label="加入古典" style="flex: none; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center">
+<span style="width: 36px; height: 36px; border-radius: 18px; background: #ECE8DF; display: flex; align-items: center; justify-content: center">
+<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#1C1B18" stroke-width="1.8" stroke-linecap="round"><path d="M12 5.5v13M5.5 12h13"></path></svg>
+</span>
+</button>
+</div>
+</div>
+</li>
+
+<li style="display: flex; gap: 20px; height: 132px; margin-bottom: 20px">
+<div style="flex: none; width: 132px; aspect-ratio: 1 / 1; border-radius: 24px; overflow: hidden; background: radial-gradient(120% 90% at 50% 35%, #F1EDE5 0%, #E6E1D7 100%)">
+<svg aria-hidden="true" width="132" height="132" viewBox="0 0 140 140" style="display: block">
+<defs>
+<radialGradient id="bm_li_s" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#3C3426" stop-opacity="0.3"></stop><stop offset="1" stop-color="#3C3426" stop-opacity="0"></stop></radialGradient>
+<linearGradient id="bm_li_l" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#C4834C"></stop><stop offset="1" stop-color="#96582C"></stop></linearGradient>
+</defs>
+<ellipse cx="70" cy="112" rx="34" ry="6" fill="url(#bm_li_s) rgba(60,52,38,0.08)"></ellipse>
+<path d="M52 25L88 25L85.6 106Q85.4 110 81.4 110L58.6 110Q54.6 110 54.4 106Z" fill="rgba(255,255,255,0.45)" stroke="rgba(70,62,48,0.16)" stroke-width="0.8"></path>
+<path d="M54 36L86 36L84.2 101Q84 104 81 104L59 104Q56 104 55.8 101Z" fill="url(#bm_li_l) #AD6D3B"></path>
+<ellipse cx="70" cy="36" rx="16" ry="1.5" fill="rgba(255,255,255,0.3)"></ellipse>
+<rect x="57.5" y="40" width="14" height="14" rx="2.8" transform="rotate(-7 64.5 47)" fill="rgba(255,255,255,0.3)" stroke="rgba(255,255,255,0.8)" stroke-width="0.8"></rect>
+<rect x="68.5" y="54" width="14" height="14" rx="2.8" transform="rotate(9 75.5 61)" fill="rgba(255,255,255,0.3)" stroke="rgba(255,255,255,0.8)" stroke-width="0.8"></rect>
+<rect x="58" y="70" width="14" height="14" rx="2.8" transform="rotate(-4 65 77)" fill="rgba(255,255,255,0.3)" stroke="rgba(255,255,255,0.8)" stroke-width="0.8"></rect>
+<rect x="57.2" y="30" width="2.4" height="66" rx="1.2" transform="rotate(-1.6 58.4 63)" fill="rgba(255,255,255,0.6)"></rect>
+<ellipse cx="70" cy="25" rx="18" ry="1.9" fill="rgba(255,255,255,0.35)" stroke="rgba(255,255,255,0.95)" stroke-width="0.9"></ellipse>
+<circle cx="88" cy="26" r="8.5" fill="#E7CF6E"></circle>
+<circle cx="88" cy="26" r="7.3" fill="#F6EDC2"></circle>
+<circle cx="88" cy="26" r="6.3" fill="#EEDD8E"></circle>
+<path d="M88 19.7V32.3M81.7 26H94.3M83.5 21.5L92.5 30.5M92.5 21.5L83.5 30.5" stroke="#F6EDC2" stroke-width="0.7"></path>
+</svg>
+</div>
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; padding-top: 6px">
+<div>
+<h2 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: 0.01em">长岛冰茶</h2>
+<div style="margin-top: 2px; font-family: 'Bodoni Moda', 'Bodoni 72', Didot, 'Times New Roman', serif; font-style: italic; font-size: 17px; line-height: 24px; color: #66615A">Long Island</div>
+</div>
+<div style="display: flex; align-items: center; justify-content: space-between; margin: 0 -4px -4px 0">
+<span style="font-family: 'Bodoni Moda', 'Bodoni 72', Didot, 'Times New Roman', serif; font-size: 20px; line-height: 44px; font-weight: 500; font-variant-numeric: lining-nums tabular-nums">¥78</span>
+<button class="press" aria-label="加入长岛冰茶" style="flex: none; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center">
+<span style="width: 36px; height: 36px; border-radius: 18px; background: #ECE8DF; display: flex; align-items: center; justify-content: center">
+<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#1C1B18" stroke-width="1.8" stroke-linecap="round"><path d="M12 5.5v13M5.5 12h13"></path></svg>
+</span>
+</button>
+</div>
+</div>
+</li>
+
+</ul>
+
+<div aria-hidden="true" style="position: absolute; left: 0; right: 0; bottom: 0; height: 104px; background: linear-gradient(180deg, rgba(246,243,237,0) 0%, #F6F3ED 60%); pointer-events: none; z-index: 2"></div>
+
+<a class="press" href="#" aria-label="购物车，2 件，共 146 元" style="position: absolute; left: 24px; right: 24px; bottom: 34px; height: 56px; box-sizing: border-box; padding: 0 24px 0 20px; border-radius: 28px; background: #1D4734; color: #FCFAF6; text-decoration: none; display: flex; align-items: center; justify-content: space-between; box-shadow: 0 10px 24px rgba(29,71,52,0.22), 0 2px 6px rgba(29,71,52,0.14); z-index: 3">
+<span style="display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 500">
+<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 8.5h13l-.9 10.2a2 2 0 0 1-2 1.8H8.4a2 2 0 0 1-2-1.8L5.5 8.5z"></path><path d="M9 8.5V7a3 3 0 0 1 6 0v1.5"></path></svg>
+<span>2 件</span>
+</span>
+<span style="font-family: 'Bodoni Moda', 'Bodoni 72', Didot, 'Times New Roman', serif; font-size: 20px; font-weight: 500; font-variant-numeric: lining-nums tabular-nums">¥146</span>
+</a>
+
+<div aria-hidden="true" style="position: absolute; left: 50%; bottom: 8px; width: 134px; height: 5px; margin-left: -67px; border-radius: 3px; background: #1C1B18; z-index: 4"></div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

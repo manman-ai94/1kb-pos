@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>第三轮：服务员端桌台</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:inherit;text-decoration:none}
+.tap{transition:opacity .12s ease}
+.tap:active{opacity:.6}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: #121212; color: #111111; font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Microsoft YaHei', sans-serif; -webkit-font-smoothing: antialiased">
+<div style="position: absolute; left: 0; top: 0; width: 390px; height: 844px">
+<div style="position: absolute; left: 20px; top: 56px; font-size: 15px; line-height: 20px; color: rgba(255, 255, 255, 0.62)">拾光小酒馆</div>
+<div style="position: absolute; left: 20px; right: 20px; top: 98px; display: flex; align-items: center; justify-content: space-between">
+<div style="display: flex; align-items: baseline"><span style="font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-size: 26px; line-height: 34px; font-weight: 600; letter-spacing: 0.08em; color: #FFFFFF">桌台</span></div>
+<div style="box-sizing: border-box; height: 26px; padding: 0 11px; border: 0.5px solid rgba(255, 255, 255, 0.5); border-radius: 13px; font-size: 12px; line-height: 25px; color: #FFFFFF; letter-spacing: 0.04em; white-space: nowrap">小周 · 当班中</div>
+</div>
+<div style="position: absolute; left: 0; right: 0; top: 152px; bottom: 0; background: #FFFFFF; border-radius: 20px 20px 0 0; overflow: hidden">
+<div style="padding: 0 16px">
+<div style="height: 78px; display: flex; align-items: center; padding: 0 6px">
+<div style="flex: 1"><div style="font-size: 12px; line-height: 16px; letter-spacing: 0.08em; color: #6B6B6B">在座</div><div style="margin-top: 4px; line-height: 28px"><span style="font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-size: 22px; font-weight: 600">3</span></div></div>
+<div style="flex: 1"><div style="font-size: 12px; line-height: 16px; letter-spacing: 0.08em; color: #6B6B6B">空桌</div><div style="margin-top: 4px; line-height: 28px"><span style="font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-size: 22px; font-weight: 600">9</span></div></div>
+<div style="flex: 1"><div style="font-size: 12px; line-height: 16px; letter-spacing: 0.08em; color: #6B6B6B">还没结</div><div style="margin-top: 4px; line-height: 28px"><span style="font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-weight: 600; color: #111111"><span style="font-size: 13px; margin-right: 2px">¥</span><span style="font-size: 22px">1,146</span></span></div></div>
+</div>
+<div style="height: 50px; display: flex; align-items: center; gap: 26px; padding: 0 6px; border-bottom: 1px solid #EDEDED">
+<a href="#" class="tap" style="position: relative; height: 50px; display: flex; align-items: center; font-size: 15px; font-weight: 600; color: #111111">全部<span aria-hidden="true" style="position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: #111111"></span></a>
+<a href="#" class="tap" style="height: 50px; display: flex; align-items: center; font-size: 15px; color: #6B6B6B">大厅</a>
+<a href="#" class="tap" style="height: 50px; display: flex; align-items: center; font-size: 15px; color: #6B6B6B">吧台</a>
+<a href="#" class="tap" style="height: 50px; display: flex; align-items: center; font-size: 15px; color: #6B6B6B">露台</a>
+</div>
+<div style="margin-top: 14px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px">
+<a href="#" class="tap" style="position: relative; height: 100px; box-sizing: border-box; border-radius: 12px; background: #F5F5F5; padding: 12px; display: flex; flex-direction: column"><span style="font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-size: 20px; line-height: 24px; font-weight: 600; color: #111111">A1</span><span style="margin-top: auto; font-size: 12px; line-height: 16px; color: #6B6B6B">空</span></a>
+<a href="#" class="tap" style="position: relative; height: 100px; box-sizing: border-box; border-radius: 12px; background: #F5F5F5; padding: 12px; display: flex; flex-direction: column"><span style="font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-size: 20px; line-height: 24px; font-weight: 600; color: #111111">A2</span><span style="margin-top: auto; font-size: 12px; line-height: 16px; color: #6B6B6B">空</span></a>
+<a href="#" class="tap" style="position: relative; height: 100px; box-sizing: border-box; border-radius: 12px; background: #121212; padding: 12px; display: flex; flex-direction: column; color: #FFFFFF"><span style="font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-size: 20px; line-height: 24px; font-weight: 600">A3</span><span style="margin-top: 2px; font-size: 11px; line-height: 14px; color: rgba(255, 255, 255, 0.62)">1 小时 12 分</span><span style="margin-top: auto; line-height: 20px"><span style="font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-weight: 600; color: #FFFFFF"><span style="font-size: 11px; margin-right: 2px">¥</span><span style="font-size: 16px">386</span></span></span><span style="position: absolute; right: 8px; top: 10px; height: 18px; padding: 0 7px; border-radius: 9px; background: #B5402E; color: #FFFFFF; font-size: 10px; line-height: 18px; font-weight: 600">新单</span></a>
+<a href="#" class="tap" style="position: relative; height: 100px; box-sizing: border-box; border-radius: 12px; background: #F5F5F5; padding: 12px; display: flex; flex-direction: column"><span style="font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-size: 20px; line-height: 24px; font-weight: 600; color: #111111">A4</span><span style="margin-top: auto; font-size: 12px; line-height: 16px; color: #6B6B6B">空</span></a>
+<a href="#" class="tap" style="position: relative; height: 100px; box-sizing: border-box; border-radius: 12px; background: #121212; padding: 12px; display: flex; flex-direction: column; color: #FFFFFF"><span style="font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-size: 20px; line-height: 24px; font-weight: 600">A5</span><span style="margin-top: 2px; font-size: 11px; line-height: 14px; color: rgba(255, 255, 255, 0.62)">48 分钟</span><span style="margin-top: auto; line-height: 20px"><span style="font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-weight: 600; color: #FFFFFF"><span style="font-size: 11px; margin-right: 2px">¥</span><span style="font-size: 16px">520</span></span></span></a>
+<a href="#" class="tap" style="position: relative; height: 100px; box-sizing: border-box; border-radius: 12px; background: #F5F5F5; padding: 12px; display: flex; flex-direction: column"><span style="font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-size: 20px; line-height: 24px; font-weight: 600; color: #111111">A6</span><span style="margin-top: auto; font-size: 12px; line-height: 16px; color: #6B6B6B">空</span></a>
+<a href="#" class="tap" style="position: relative; height: 100px; box-sizing: border-box; border-radius: 12px; background: #F5F5F5; padding: 12px; display: flex; flex-direction: column"><span style="font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-size: 20px; line-height: 24px; font-weight: 600; color: #111111">B1</span><span style="margin-top: auto; font-size: 12px; line-height: 16px; color: #6B6B6B">空</span></a>
+<a href="#" class="tap" style="position: relative; height: 100px; box-sizing: border-box; border-radius: 12px; background: #121212; padding: 12px; display: flex; flex-direction: column; color: #FFFFFF"><span style="font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-size: 20px; line-height: 24px; font-weight: 600">B2</span><span style="margin-top: 2px; font-size: 11px; line-height: 14px; color: rgba(255, 255, 255, 0.62)">25 分钟</span><span style="margin-top: auto; line-height: 20px"><span style="font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-weight: 600; color: #FFFFFF"><span style="font-size: 11px; margin-right: 2px">¥</span><span style="font-size: 16px">240</span></span></span></a>
+<a href="#" class="tap" style="position: relative; height: 100px; box-sizing: border-box; border-radius: 12px; background: #F5F5F5; padding: 12px; display: flex; flex-direction: column"><span style="font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-size: 20px; line-height: 24px; font-weight: 600; color: #111111">B3</span><span style="margin-top: auto; font-size: 12px; line-height: 16px; color: #6B6B6B">空</span></a>
+<a href="#" class="tap" style="position: relative; height: 100px; box-sizing: border-box; border-radius: 12px; background: #F5F5F5; padding: 12px; display: flex; flex-direction: column"><span style="font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-size: 20px; line-height: 24px; font-weight: 600; color: #111111">B4</span><span style="margin-top: auto; font-size: 12px; line-height: 16px; color: #6B6B6B">空</span></a>
+<a href="#" class="tap" style="position: relative; height: 100px; box-sizing: border-box; border-radius: 12px; background: #F5F5F5; padding: 12px; display: flex; flex-direction: column"><span style="font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-size: 20px; line-height: 24px; font-weight: 600; color: #111111">C1</span><span style="margin-top: auto; font-size: 12px; line-height: 16px; color: #6B6B6B">空</span></a>
+<a href="#" class="tap" style="position: relative; height: 100px; box-sizing: border-box; border-radius: 12px; background: #F5F5F5; padding: 12px; display: flex; flex-direction: column"><span style="font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-size: 20px; line-height: 24px; font-weight: 600; color: #111111">C2</span><span style="margin-top: auto; font-size: 12px; line-height: 16px; color: #6B6B6B">空</span></a>
+</div>
+</div>
+</div>
+<nav style="position: absolute; left: 40px; right: 40px; bottom: 28px; height: 58px; box-sizing: border-box; border-radius: 29px; background: rgba(255, 255, 255, 0.86); -webkit-backdrop-filter: blur(20px) saturate(160%); backdrop-filter: blur(20px) saturate(160%); border: 0.5px solid rgba(0, 0, 0, 0.08); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.06); padding: 0 7px; display: flex; align-items: center; justify-content: space-between">
+<a href="#" class="tap" style="height: 44px; width: 74px; border-radius: 22px; background: #111111; display: flex; align-items: center; justify-content: center; font-size: 15px; font-weight: 600; color: #FFFFFF">桌台</a>
+<a href="#" class="tap" style="height: 44px; width: 74px; display: flex; align-items: center; justify-content: center; font-size: 15px; color: #6B6B6B">存酒</a>
+<a href="#" class="tap" style="height: 44px; width: 74px; display: flex; align-items: center; justify-content: center; font-size: 15px; color: #6B6B6B">交班</a>
+<a href="#" class="tap" style="height: 44px; width: 74px; display: flex; align-items: center; justify-content: center; font-size: 15px; color: #6B6B6B">我的</a>
+</nav>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

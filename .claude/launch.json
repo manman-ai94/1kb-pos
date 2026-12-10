@@ -1,0 +1,49 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "ui-samples",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8765",
+        "--directory",
+        "界面稿/风格样稿/project"
+      ],
+      "port": 8765
+    },
+    {
+      "name": "backend",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "代码/scripts/start-backend.sh"
+      ],
+      "port": 48080
+    },
+    {
+      "name": "admin-web",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "代码/scripts/start-admin-web.sh"
+      ],
+      "port": 5180
+    },
+    {
+      "name": "app",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "代码/scripts/start-app.sh"
+      ],
+      "port": 5190
+    },
+    {
+      "name": "gemini-62",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "界面稿/6.2-终极重画/工具/serve.py"
+      ],
+      "port": 8766
+    }
+  ]
+}

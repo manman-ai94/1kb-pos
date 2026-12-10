@@ -1,0 +1,37 @@
+{
+  "v": 3,
+  "createdOnFiles": { "v": 1, "at": "2026-11-29T09:10:00Z" },
+  "title": "酒吧收银 UI 风格样稿",
+  "launch": { "view": "canvas", "page": "r2" },
+  "pages": [
+    { "id": "r2", "name": "第二轮：三个方向" },
+    { "id": "r1", "name": "第一轮和规范样张（旧）" }
+  ],
+  "boards": {
+    "A_Menu.dc.html": { "x": 0, "y": 0, "w": 390, "h": 844, "title": "A · 客人端酒单", "radius": 44, "page": "r2" },
+    "A_Sheet.dc.html": { "x": 470, "y": 0, "w": 390, "h": 844, "title": "A · 客人端单品面板", "radius": 44, "page": "r2" },
+    "A_Boss.dc.html": { "x": 940, "y": 0, "w": 390, "h": 844, "title": "A · 老板首页", "radius": 44, "page": "r2" },
+    "B_Menu.dc.html": { "x": 0, "y": 1264, "w": 390, "h": 844, "title": "B · 客人端酒单", "radius": 44, "page": "r2" },
+    "B_Sheet.dc.html": { "x": 470, "y": 1264, "w": 390, "h": 844, "title": "B · 客人端单品面板", "radius": 44, "page": "r2" },
+    "B_Boss.dc.html": { "x": 940, "y": 1264, "w": 390, "h": 844, "title": "B · 老板首页", "radius": 44, "page": "r2" },
+    "C_Menu.dc.html": { "x": 0, "y": 2528, "w": 390, "h": 844, "title": "C · 客人端酒单", "radius": 44, "page": "r2" },
+    "C_Sheet.dc.html": { "x": 470, "y": 2528, "w": 390, "h": 844, "title": "C · 客人端单品面板", "radius": 44, "page": "r2" },
+    "C_Boss.dc.html": { "x": 940, "y": 2528, "w": 390, "h": 844, "title": "C · 老板首页", "radius": 44, "page": "r2" },
+    "Main.dc.html": { "x": 0, "y": 0, "w": 390, "h": 844, "title": "老板首页 A · 渐变点缀", "radius": 32, "page": "r1" },
+    "BossB.dc.html": { "x": 470, "y": 0, "w": 390, "h": 844, "title": "老板首页 B · 蓝色粗体", "radius": 32, "page": "r1" },
+    "BossC.dc.html": { "x": 940, "y": 0, "w": 390, "h": 844, "title": "老板首页 C · 黑白克制", "radius": 32, "page": "r1" },
+    "BarLight.dc.html": { "x": 0, "y": 1264, "w": 1180, "h": 820, "title": "吧台桌台页 · 白色", "radius": 20, "page": "r1" },
+    "BarDark.dc.html": { "x": 1260, "y": 1264, "w": 1180, "h": 820, "title": "吧台桌台页 · 深色", "radius": 20, "page": "r1" },
+    "Spec.dc.html": { "x": 0, "y": 2504, "w": 1440, "h": 1180, "title": "设计规范样张（已作废）", "radius": 20, "page": "r1" }
+  },
+  "order": ["Main.dc.html", "BossB.dc.html", "BossC.dc.html", "BarLight.dc.html", "BarDark.dc.html", "Spec.dc.html", "A_Menu.dc.html", "A_Sheet.dc.html", "A_Boss.dc.html", "B_Menu.dc.html", "B_Sheet.dc.html", "B_Boss.dc.html", "C_Menu.dc.html", "C_Sheet.dc.html", "C_Boss.dc.html"],
+  "notes": {
+    "a": { "x": 0, "y": -300, "text": "A 苹果原生派", "kind": "title1", "maxW": 1330, "page": "r2" },
+    "b": { "x": 0, "y": 964, "text": "B 精品酒单派", "kind": "title1", "maxW": 1330, "page": "r2" },
+    "c": { "x": 0, "y": 2228, "text": "C 暗夜吧台派", "kind": "title1", "maxW": 1330, "page": "r2" },
+    "t1": { "x": 0, "y": -300, "text": "老板手机首页：三种点缀方式", "kind": "title1", "maxW": 1330, "page": "r1" },
+    "t2": { "x": 0, "y": 964, "text": "吧台平板桌台页：白色和深色", "kind": "title1", "maxW": 2440, "page": "r1" },
+    "t3": { "x": 0, "y": 2204, "text": "设计规范样张（已作废）", "kind": "title1", "maxW": 1440, "page": "r1" }
+  },
+  "designSystems": []
+}

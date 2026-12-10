@@ -1,0 +1,49 @@
+package cn.iocoder.yudao.module.bar.dal.dataobject;
+
+import cn.iocoder.yudao.framework.mybatis.core.dataobject.BaseDO;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+
+/**
+ * 订单的一轮下单：客人每点一次（加一次单）是一轮。吧台按轮出品。
+ */
+@TableName("bar_order_batch")
+@Data
+@EqualsAndHashCode(callSuper = true)
+public class BarOrderBatchDO extends BaseDO {
+
+    @TableId
+    private Long id;
+    private Long orderId;
+    /** 这张单的第几轮 */
+    private Integer batchNo;
+    /** 备注 */
+    private String remark;
+    /** 这一轮一共几份 */
+    private Integer itemCount;
+    /** 这一轮的金额，单位：分 */
+    private Integer amount;
+    /** 出品了没有 */
+    private Boolean made;
+    private Long madeBy;
+    private LocalDateTime madeAt;
+    /** 是不是反结账时的补单：补记账，酒早就上过了，下单时直接记成已出品 */
+    private Boolean backfill;
+    /** 6.2 客人扫码自己点的这一轮 */
+    private Boolean selfOrder;
+    /** 谁下的单 */
+    private Long orderedBy;
+    private LocalDateTime orderedAt;
+    /** 下单时属于哪一班（出品的"本班"按这个数） */
+    private Long shiftId;
+    /** 下单时属于哪个营业日 */
+    private LocalDate bizDate;
+    /** 操作编号：前端每次点下单带一个，同一个编号只下一次（防连点、防重试） */
+    private String requestId;
+
+}

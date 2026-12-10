@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>A 苹果原生派：老板端首页</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.press{transition:transform .2s cubic-bezier(.2,.7,.2,1)}
+.press:active{transform:scale(.97)}
+@media (prefers-reduced-motion:reduce){
+.press{transition:none}
+}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: #F4F3EF; color: #1C1C1E; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Inter', 'Microsoft YaHei', sans-serif; -webkit-font-smoothing: antialiased">
+
+<div aria-hidden="true" style="position: absolute; left: 0; top: 0; width: 390px; height: 47px; box-sizing: border-box; padding: 6px 30px 0 38px; display: flex; align-items: center; justify-content: space-between">
+<span style="font-size: 16px; line-height: 21px; font-weight: 600; font-variant-numeric: tabular-nums">23:12</span>
+<span style="display: flex; align-items: center; gap: 6px">
+<svg width="17" height="11" viewBox="0 0 17 11" fill="#1C1C1E"><rect x="0" y="7" width="3" height="4" rx="1"></rect><rect x="4.6" y="4.8" width="3" height="6.2" rx="1"></rect><rect x="9.2" y="2.4" width="3" height="8.6" rx="1"></rect><rect x="13.8" y="0" width="3" height="11" rx="1"></rect></svg>
+<svg width="26" height="12" viewBox="0 0 26 12" fill="none"><rect x="0.5" y="0.5" width="22" height="11" rx="3.4" stroke="#1C1C1E" stroke-opacity="0.4"></rect><rect x="2" y="2" width="16" height="8" rx="2" fill="#1C1C1E"></rect><rect x="23.6" y="4" width="1.6" height="4" rx="0.8" fill="#1C1C1E" fill-opacity="0.45"></rect></svg>
+</span>
+</div>
+
+<div style="position: absolute; left: 20px; top: 54px; width: 354px; height: 44px; display: flex; align-items: center">
+<span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 4px; background: #23654D"></span>
+<span style="margin-left: 8px; font-size: 15px; line-height: 20px; font-weight: 500">营业中</span>
+<button class="press" aria-label="更多" style="margin-left: auto; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; display: flex; align-items: center; justify-content: center; cursor: pointer"><span style="width: 36px; height: 36px; border-radius: 18px; background: #FFFFFF; box-shadow: 0 1px 2px rgba(0,0,0,0.04), 0 4px 12px rgba(0,0,0,0.05); display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="#1C1C1E"><circle cx="5.5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="18.5" cy="12" r="1.8"></circle></svg></span></button>
+</div>
+
+<main style="position: absolute; left: 20px; top: 118px; width: 350px">
+
+<h1 style="margin: 0; font-size: 34px; line-height: 41px; font-weight: 700">今天收了</h1>
+
+<div style="margin: 6px 0 0 -3px; height: 96px; display: flex; align-items: baseline; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums">
+<span style="margin-right: 4px; font-size: 48px; line-height: 48px">¥</span>
+<span style="font-size: 96px; line-height: 96px">6,280</span>
+</div>
+
+<div style="margin-top: 12px; font-size: 17px; line-height: 22px; color: #5E5E63">比上周日多 12%</div>
+
+<p style="margin: 48px 0 0; font-size: 20px; line-height: 28px; font-weight: 500">
+<span style="display: block">金汤力卖得最好，</span>
+<span style="display: block">今天进货让开销偏高。</span>
+</p>
+<div style="margin-top: 10px; display: flex">
+<span style="height: 18px; padding: 0 7px; border-radius: 9px; background: rgba(118,118,128,0.12); font-size: 11px; line-height: 18px; color: #5E5E63">AI 生成</span>
+</div>
+
+<section style="margin-top: 40px; border-radius: 24px; background: #FFFFFF; box-shadow: 0 1px 2px rgba(0,0,0,0.03), 0 8px 24px rgba(0,0,0,0.04)">
+<div style="height: 64px; padding: 0 20px; display: flex; align-items: center">
+<span style="font-size: 17px; line-height: 22px">花了</span>
+<span style="margin-left: auto; font-size: 17px; line-height: 22px; font-weight: 500; font-variant-numeric: tabular-nums">¥2,150</span>
+</div>
+<div aria-hidden="true" style="height: 1px; margin-left: 20px; background: #EEEDE9"></div>
+<div style="height: 64px; padding: 0 20px; display: flex; align-items: center">
+<span style="font-size: 17px; line-height: 22px">还剩</span>
+<span style="margin-left: auto; font-size: 17px; line-height: 22px; font-weight: 500; font-variant-numeric: tabular-nums">¥4,130</span>
+</div>
+</section>
+
+<a class="press" href="#" style="margin-top: 16px; height: 64px; box-sizing: border-box; padding: 0 14px 0 20px; border-radius: 24px; background: #FFFFFF; box-shadow: 0 1px 2px rgba(0,0,0,0.03), 0 8px 24px rgba(0,0,0,0.04); display: flex; align-items: center; color: inherit; text-decoration: none">
+<span style="font-size: 17px; line-height: 22px">还没结</span>
+<span style="margin-left: 10px; font-size: 17px; line-height: 22px; color: #5E5E63">3 桌</span>
+<span style="margin-left: auto; font-size: 17px; line-height: 22px; font-weight: 500; font-variant-numeric: tabular-nums">¥1,146</span>
+<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8E8E93" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="margin-left: 6px"><path d="M9.5 5.5l6.5 6.5-6.5 6.5"></path></svg>
+</a>
+
+</main>
+
+<div aria-hidden="true" style="position: absolute; left: 128px; bottom: 8px; width: 134px; height: 5px; border-radius: 3px; background: #1C1C1E"></div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

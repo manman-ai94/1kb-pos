@@ -1,0 +1,95 @@
+# 1Kb 体验环境：后端、数据库、缓存各一个容器。放在服务器的 /opt/1kb-pos/，在那个文件夹里用
+#   sudo docker compose up -d      启动（或者改了这个文件以后让它生效）
+#   sudo docker compose ps         看三个容器的状态
+#   sudo docker compose logs -f onekb-pos-api   看后端的日志
+# 镜像都是官方的，按校验码（sha256）取，不会被悄悄换掉。
+# 对外不开任何端口：数据库、缓存只在自己的内部网络里；后端另外接到现有的转发（Caddy）所在的网络上，由它转发 pos.1kb2027.com。
+# 密码都在同一个文件夹的 .env 里（服务器上随机生成的，只有这台机器上有），这里只引用名字。
+name: onekb-pos
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  onekb-pos-mysql:
+    image: mysql@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5 # mysql:8.4（8.4.13，跟本机开发用的一样）
+    container_name: onekb-pos-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${BARPOS_DB_NAME}
+      MYSQL_USER: ${BARPOS_DB_USER}
+      MYSQL_PASSWORD: ${BARPOS_DB_PASSWORD}
+      TZ: Asia/Shanghai
+    volumes:
+      - ./data/mysql:/var/lib/mysql
+      - ./mysql.cnf:/etc/mysql/conf.d/1kb.cnf:ro
+    mem_limit: 768m
+    logging: *logging
+    networks: [inner]
+    healthcheck:
+      # 第一次启动时数据库要先初始化，那段时间只开本机套接字、不开网络口，这里走网络口去问，所以初始化完了才算好
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysqladmin ping -h 127.0.0.1 -uroot --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 90s
+
+  onekb-pos-redis:
+    image: redis@sha256:87c61606a75b9881ae72965b6c1e3a6d676294877cad108035812c34b06b7434 # redis:8-alpine
+    container_name: onekb-pos-redis
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+    volumes:
+      - ./data/redis:/data
+    mem_limit: 128m
+    logging: *logging
+    networks: [inner]
+
+  onekb-pos-api:
+    image: eclipse-temurin@sha256:6685f53f44eb3e4878625c6995e05384066e9d400df2eb18fcc7888740492ec7 # eclipse-temurin:21-jre
+    container_name: onekb-pos-api
+    restart: unless-stopped
+    user: "1000:1001" # 服务器上的 ubuntu 用户，日志文件夹是它的；不用 root 跑
+    depends_on:
+      onekb-pos-mysql:
+        condition: service_healthy
+      onekb-pos-redis:
+        condition: service_started
+    working_dir: /tmp
+    environment:
+      TZ: Asia/Shanghai
+      BARPOS_DB_NAME: ${BARPOS_DB_NAME}
+      BARPOS_DB_USER: ${BARPOS_DB_USER}
+      BARPOS_DB_PASSWORD: ${BARPOS_DB_PASSWORD}
+      SBA_PASSWORD: ${SBA_PASSWORD}
+    command:
+      - java
+      - -Xms256m
+      - -Xmx768m
+      - -XX:+ExitOnOutOfMemoryError # 内存真不够时直接退出，由 restart 拉起来，不半死不活地挂着
+      - -Duser.timezone=Asia/Shanghai
+      - -Dfile.encoding=UTF-8
+      - -jar
+      - /app/jar/yudao-server.jar
+      - --spring.profiles.active=tiyan # 不能用 local：那一套开着模拟登录、接口文档、数据库监控台
+      - --bar.fake-pay=true # "模拟顾客已付"：用户 2026-12-06 定了体验环境也开（这里只有演示数据、没接真支付）。要关就删掉这一行再 up -d
+      - --spring.config.additional-location=file:/app/config/
+    volumes:
+      - ./app:/app/jar:ro
+      - ./config:/app/config:ro
+      - ./logs:/app/logs
+    mem_limit: 1400m
+    logging: *logging
+    networks: [inner, edge]
+
+networks:
+  inner:
+    internal: true # 数据库、缓存只在这里面，连不到外网，外面也连不进来
+  edge:
+    external: true
+    name: creator_store_default # 现有的转发（Caddy）所在的网络。以后把旧项目清掉、给 1Kb 单独配转发时，这里要跟着改

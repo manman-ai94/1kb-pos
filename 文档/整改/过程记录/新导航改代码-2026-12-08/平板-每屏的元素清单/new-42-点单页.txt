@@ -1,0 +1,100 @@
+uni-app||0|0|1180|820|||rgb(0, 0, 0)|rgba(0, 0, 0, 0)|16px|400|1|visible|static|auto|
+uni-page||0|0|1180|820|||rgb(0, 0, 0)|rgba(0, 0, 0, 0)|16px|400|1|visible|static|auto|
+uni-page-wrapper||0|0|1180|820|||rgb(0, 0, 0)|rgba(0, 0, 0, 0)|16px|400|1|visible|relative|auto|
+uni-page-body||0|0|1180|820|||rgb(0, 0, 0)|rgb(9, 9, 10)|16px|400|1|visible|static|auto|
+uni-view|bp.op.wide|0|0|1180|820|||rgb(243, 243, 245)|rgb(9, 9, 10)|14px|400|1|visible|static|auto|
+uni-view|op-main|16|0|732|387|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|op-head|16|0|732|80|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|op-back.tap|16|28|40|40|||rgb(243, 243, 245)|rgba(255, 255, 255, 0.07)|14px|400|1|visible|static|auto|
+uni-image|op-back-icon|26|38|20|20|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|relative|auto|
+div||26|38|20|20|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+span||26|58|0|0|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+img||26|38|20|20||back.svg|rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|0|visible|absolute|auto|
+uni-text|op-title.serif|68|29|110|38|||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|30px|600|1|visible|static|auto|
+span||68|27|110|43|A1 点单||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|30px|600|1|visible|static|auto|
+uni-text|op-sub|190|39|95|18|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|13px|400|1|visible|static|auto|
+span||190|40|95|15|2 人 · 已点 ¥146||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|13px|400|1|visible|static|auto|
+uni-text|op-soldout.tap|706|26|42|44|||rgb(185, 185, 192)|rgba(0, 0, 0, 0)|15px|400|1|visible|static|auto|
+span||718|39|30|18|沽清||rgb(185, 185, 192)|rgba(0, 0, 0, 0)|15px|400|1|visible|static|auto|
+uni-scroll-view|op-chips|16|94|732|36|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+div|uni-scroll-view|16|94|732|36|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|relative|auto|
+div|uni-scroll-view.uni-scroll-view-scrollbar-hidden|16|94|732|36|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|relative|auto|
+div|uni-scroll-view-content|16|94|732|36|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|op-chips-row|16|94|732|36|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|chip.is-on.tap|16|94|63|36|招牌||rgb(11, 11, 12)|rgba(0, 0, 0, 0)|15px|600|1|visible|static|auto|
+uni-view|chip.tap|89|94|78|36|威士忌||rgb(185, 185, 192)|rgba(255, 255, 255, 0.04)|15px|400|1|visible|static|auto|
+uni-view|op-list|16|148|732|215|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|op-item|16|148|235|215|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-image|op-pic|17|149|234|124|||rgb(243, 243, 245)|rgb(17, 17, 17)|14px|400|1|visible|relative|auto|
+div||17|149|234|124|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+span||250|149|0|124|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+img||17|149|234|124||gt.jpg|rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|0|visible|absolute|auto|
+uni-view|op-info|17|273|234|90|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-text|op-name.serif|31|285|206|22|||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|17px|600|1|visible|static|auto|
+span||31|283|51|25|金汤力||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|17px|600|1|visible|static|auto|
+uni-view|op-foot|31|313|206|36|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-text|op-price.serif|31|318|29|25|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|18px|500|1|visible|static|auto|
+span||31|317|29|26|68||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|18px|500|1|visible|static|auto|
+uni-text|money-sign|31|325|6|16|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|10.8px|500|1|visible|static|auto|
+span||31|325|6|16|¥||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|10.8px|500|1|visible|static|auto|
+uni-view|stepper|200|313|36|36|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|st-btn.st-plus.tap|200|313|36|36|||rgb(243, 243, 245)|rgb(243, 243, 245)|14px|400|1|visible|static|auto|
+uni-image|st-icon|210|323|16|16|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|relative|auto|
+div||210|323|16|16|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+span||210|339|0|0|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+img||210|323|16|16||plus-dark.svg|rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|0|visible|absolute|auto|
+uni-view|op-item|265|148|235|215|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|op-pic.op-pic-blank.serif|265|149|234|124|古||rgb(185, 185, 192)|rgba(255, 255, 255, 0.05)|18px|400|1|visible|static|auto|
+uni-view|op-info|265|273|234|90|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-text|op-name.serif|279|285|206|22|||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|17px|600|1|visible|static|auto|
+span||279|283|34|25|古典||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|17px|600|1|visible|static|auto|
+uni-view|op-foot|279|313|206|36|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-text|op-price.serif|279|318|28|25|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|18px|500|1|visible|static|auto|
+span||279|317|28|26|78||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|18px|500|1|visible|static|auto|
+uni-text|money-sign|279|325|6|16|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|10.8px|500|1|visible|static|auto|
+span||279|325|6|16|¥||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|10.8px|500|1|visible|static|auto|
+uni-view|stepper|449|313|36|36|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|st-btn.st-plus.tap|449|313|36|36|||rgb(243, 243, 245)|rgb(243, 243, 245)|14px|400|1|visible|static|auto|
+uni-image|st-icon|459|323|16|16|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|relative|auto|
+div||459|323|16|16|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+span||459|339|0|0|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+img||459|323|16|16||plus-dark.svg|rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|0|visible|absolute|auto|
+uni-view|op-item|513|148|235|215|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|op-pic.op-pic-blank.serif|514|149|234|124|盐||rgb(185, 185, 192)|rgba(255, 255, 255, 0.05)|18px|400|1|visible|static|auto|
+uni-view|op-info|514|273|234|90|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-text|op-name.serif|528|285|206|22|||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|17px|600|1|visible|static|auto|
+span||528|283|68|25|盐烤坚果||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|17px|600|1|visible|static|auto|
+uni-view|op-foot|528|313|206|36|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-text|op-price.serif|528|318|29|25|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|18px|500|1|visible|static|auto|
+span||528|317|29|26|28||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|18px|500|1|visible|static|auto|
+uni-text|money-sign|528|325|6|16|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|10.8px|500|1|visible|static|auto|
+span||528|325|6|16|¥||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|10.8px|500|1|visible|static|auto|
+uni-view|stepper|698|313|36|36|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|st-btn.st-plus.tap|698|313|36|36|||rgb(243, 243, 245)|rgb(243, 243, 245)|14px|400|1|visible|static|auto|
+uni-image|st-icon|708|323|16|16|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|relative|auto|
+div||708|323|16|16|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+span||708|339|0|0|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+img||708|323|16|16||plus-dark.svg|rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|0|visible|absolute|auto|
+uni-view|card.op-side|764|16|400|788|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|fixed|auto|
+uni-view|op-side-head|789|43|351|34|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-text|op-side-title.serif|789|43|104|34|||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|26px|600|1|visible|static|auto|
+span||789|41|104|38|本次点单||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|26px|600|1|visible|static|auto|
+uni-text|op-side-count|905|56|26|20|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+span||905|57|26|17|0 杯||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-scroll-view|op-lines|789|87|351|547|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+div|uni-scroll-view|789|87|351|547|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|relative|auto|
+div|uni-scroll-view|789|87|351|547|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|relative|auto|
+div|uni-scroll-view-content|789|87|351|547|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|op-total|789|645|351|79|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-text|lab|789|684|27|24|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+span||789|685|27|14|本次||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+uni-view|op-total-amt.serif|1103|662|36|46|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|600|1|visible|static|auto|
+uni-text|op-yen|1103|681|10|26|||rgb(185, 185, 192)|rgba(0, 0, 0, 0)|18px|600|1|visible|static|auto|
+span||1103|681|10|26|¥||rgb(185, 185, 192)|rgba(0, 0, 0, 0)|18px|600|1|visible|static|auto|
+uni-text|op-total-num.silver-text|1116|656|23|58|||rgba(0, 0, 0, 0)|rgba(0, 0, 0, 0)|40px|600|1|visible|static|auto|
+span||1116|656|23|58|0||rgba(0, 0, 0, 0)|rgba(0, 0, 0, 0)|40px|600|1|visible|static|auto|
+uni-view|btn.btn-off.btn-silver.tap|789|724|351|56|下单||rgb(11, 11, 12)|rgba(0, 0, 0, 0)|17px|600|0.5|visible|static|auto|
+uni-view|mask|0|0|1180|820|||rgb(243, 243, 245)|rgba(0, 0, 0, 0.55)|14px|400|0|visible|fixed|20|
+uni-view|card.is-center.pick.sheet|330|272|520|300|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|0|visible|fixed|21|matrix(1, 0, 0, 1, -260, -138)
+uni-view|mask|0|0|1180|820|||rgb(243, 243, 245)|rgba(0, 0, 0, 0.55)|14px|400|0|visible|fixed|20|
+uni-view|card.is-center.sheet.sp|330|272|520|300|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|0|visible|fixed|21|matrix(1, 0, 0, 1, -260, -138)

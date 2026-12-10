@@ -1,0 +1,1749 @@
+package cn.iocoder.yudao.module.bar.service;
+
+import cn.hutool.core.collection.CollUtil;
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
+import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
+import cn.iocoder.yudao.module.bar.dal.dataobject.*;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO.ChosenSpec;
+import cn.iocoder.yudao.module.bar.dal.mysql.*;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import jakarta.annotation.Resource;
+import lombok.Data;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeParseException;
+import java.util.*;
+import java.util.stream.Collectors;
+
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.*;
+
+/**
+ * 订单：开台、撤台、点单和加单、出品、换桌、并台、清台、反结账。收钱在 BarPayService。
+ *
+ * 三条要守住的：
+ * 1. 所有查询都由底座自动加上"只看本店"的条件，这里不用、也不许自己绕开。
+ * 2. 钱由后端自己算：单价取酒单上的价格加规格加价，前端传来的任何价格都不认。
+ * 3. 凡是要改一张单的操作，先把这张单锁住再改，免得两个人同时操作把账算乱。锁单是这次操作在数据库里做的第一件事。
+ *
+ * 清台（结清不等于空桌）：
+ * - 收齐、结清以后单子是"已结账"，桌子还占着（open_key 仍是桌号），店员点"清台"才空。
+ *   业绩、提成、交班都按结清那一刻算，跟清不清台无关。
+ * - 清台只对已结清的单：把 open_key 清空，记下谁几点清的，单子本身不动。已经清过的再点也算成功（两台手机同时点不冒红字）。
+ * - 没清台时客人再点：在这张已结清的桌上点"加单"，下单时在同一个事务里把旧单清台、在这张桌接一张新单
+ *   （人数照旧单，开台人是下单的人），这一轮落在新单上。两个人同时这样点，后一个锁到旧单时它已经不占桌了，
+ *   报"A3 刚有变动，刷新后再点"，只多出一张新单。
+ * - 开台碰上已结清没清台的桌：拦住，报"A3 已结清，先清台"（桌台图没刷新的手机不能把还坐着客人的桌开给新客人）。换桌的目标桌也一样。
+ * - 结清并清台：先喝后结的店收钱时可以一步到位（见 BarPayService）。
+ * - 一键清台（交班页，打烊时用，简报以后加的）：把已结清没清台的桌一次清掉，每张单照清台的写法锁、不开班（见 clearSettled）。
+ * - 跟撤台的区别：撤台只对进行中、没酒没钱的单，单子作废；清台只对已结清的单，单子不动，只把桌腾出来。
+ *   撤掉的是已结清的桌上客人再点时接出来的新单：退回接新单之前，旧单回到桌上，还是已结清、没清台（见 cancelOrder）。
+ *
+ * 2026-12-09 起取消了"待出品"（用户定）：下单就记成已出品（见 placeOrder），吧台凭小票做、上；商家端不再有"出品"按钮、
+ * 待出品清单、桌上的标、清台前多问的那一下。下面这一段待办的算法、pending-batches 接口、pendingBatchCount、batch-made 接口都留着：
+ * 只对 12-09 以前下的、没点过出品的老轮次还有数，手机上还没更新的老体验包也还在调。新下的单这里都是 0。
+ *
+ * 待办（待出品，用户 2026-12-01 定的第 5 件）：吧台待办只算还占着桌的单（open_key 不空）上没出品的轮次。
+ * - 清了台（清台、结清并清台、一键清台），单上没出品的那几轮就从待办里拿掉：店员工作台的待办、老板待办和桌台页顶上的
+ *   "待出品 N 桌"、桌台格子上的"待出品"都不再算它。不记成出品（酒没做出来）：这几轮的 made 不动，出品数照旧按点单记录数
+ *   （BarOutputService 不看出没出品）。清台前那一下"N 轮待出品 · 确认清台"照留（界面上）。
+ * - 不占桌的反结账中的单（清了台以后才反结账的）也不算：它清台时已经拿掉了。以前清了台的老单上没出品的轮次一样不再显示。
+ * - 例外：已结清没清台的桌上客人再点、接了新单（takeOver），旧单清台了、但客人还坐着，旧单上没出品的几轮要接着做。
+ *   旧单记下接到了哪张新单（next_order_id），待办顺着它（新单后来被并走的，再顺着 merged_into）找到还占着桌的那一张：
+ *   这几轮照算，桌号写那一张的，算进那一张的"几轮待出品"；那一张清了台，这几轮跟着拿掉。见 getPendingBatches、pendingCounts。
+ *   接出来的新单点的酒全退掉、撤了台：旧单回到桌上（已结清没清台），这几轮照旧挂着，等清台时再提醒、再拿掉（见 cancelOrder）。
+ * - 待出品还能点"出品"（不管单子占不占桌），点了照常记出品。
+ *
+ * 反结账（已结清的单重新打开来改，改完再结清）：
+ * - 谁能做：看这张单最近一次结清在哪一班。那一班还开着，店主和岗位开了退款的人能做；交了（老数据没班次的也按交了算），只有店主。
+ *   这个判断要在按住班次之后做：先查后按的话，查完到按住之间那一班可能被交掉（见 BarPermService.requireReopen）。
+ * - 不能反结账的：没结清的；结清后退过款的（不然结清后退给客人的钱会被当成"还差"，店员会找客人再收一次）。
+ * - 做了什么：写一条反结账记录冲掉最近那次结清（见 BarSettleService），单子改回进行中，反结账次数加一。桌子不动：
+ *   还占着桌的留在这张桌上；已经清了台的（桌上可能已经是新客人）不占桌，改完重新结清也不回桌。
+ * - 反结账期间：收过钱也能改优惠；可以先多收着（要先退款才能结清）；退单赠送改到正好不自动结清，要点"结清"；
+ *   不能换桌、并台、撤台；从结账页"补单"下的那一轮直接算已出品（补记账，酒早就上过了），桌台详情上"加单"的照常进待出品。
+ *   重新结清时提成照旧按第一次结清那一刻的规则算。
+ *
+ * 防重复：点单可以带一个操作编号（requestId），同一个编号只下一次单，重试原样返回上次那一轮（写法见 BarPayService 开头）。
+ *
+ * 出品和并台（整改 D）：
+ * - 出品先锁单：先在事务外查出这一轮是哪张单，事务里先锁这张单（不限状态），锁住之后再读一遍这一轮，单号变了（刚被并到别的单上）
+ *   报"刚并了台，刷新后再点"。这样退单锁住单子以后读到的"出没出品"一定是对的（出品后退照数据算，见 BarAdjustService）。
+ * - 并台多三道，都在核心里查（用单上的栏和存下的样子，不读预设优惠的表）：被并走的用着打折满减类的预设优惠不能并（先取消）；
+ *   两张都用过预设优惠（挂着打折满减，或者按明细有按优惠送的酒）不能并；并进打过手动折扣、用着预设优惠的单，要并的人得有那个权限
+ *   （见 mergeOrder）。"没打折的单可以并进打过折的单"照留，只是收紧成有权限的人才能这么并。
+ *
+ * 团购套餐怎么进单（整改 C，团购是免费核心）：
+ * - 点一份套餐，单上是一行"套餐"（kind 1）带钱：单价是团购价，金额 = 团购价 × 份数，商品编号是 0，抄下哪个团购项目、哪个平台、名字，
+ *   规格那一栏抄一份内容摘要（"金汤力 · 莫吉托 · 盐烤坚果"），没有图。
+ *   下面几行"杯"（kind 2，parent_id 指向套餐那一行）不带钱、只管出品：真的酒款编号，名字、图片照抄，单价和金额都是 0，
+ *   set_qty 是每份套餐里有几杯，份数 = set_qty × 点了几份。这一轮"几份"加的是杯数（吧台要做的就是这几杯）。
+ * - 价钱只认团购项目上的团购价，前端不传价钱；下单时抄下来，以后改了团购价，已经点的不变。
+ * - 规格：固定的那一组指定了规格的照它（酒单上已经没有这个规格了报 GROUPON_SPEC_GONE，先在后台改套餐）；
+ *   没指定的组、任选的组按默认规格：每组取第一个不加价的选项，没有不加价的就取第一个。加价一律不收（杯的规格里加价记 0）。
+ *   要少冰这类，写在这一轮的备注里。
+ * - 任选：一组几款酒，店员挑够这一组的杯数（可以重复挑同一款）；点 n 份时 n 份按同一种挑法，客人要不同挑法就分开加。
+ *   同一款酒、同一个规格在几组里都出现的，合成一行杯，set_qty 相加。
+ * - 核对（锁单之后）：项目在、启用着、是套餐；固定的和挑中的每一款都在酒单上（删了报 GROUPON_PRODUCT_GONE）、在售（沽清、下架的
+ *   整份点不了，报 PRODUCT_NOT_ON_SALE）；任选挑的酒在这一组里、杯数刚好（不对报 GROUPON_PICK_INVALID）。
+ * - 单上的套餐部分（订单的 groupon_amount）= 没退的套餐行金额之和，合计（total_amount）里照样含它。改了它（点套餐、退套餐、并台）
+ *   要先把内存里的 order 也设好（合计、套餐部分），再通知"合计变了"：预设优惠重算、后面算应收都按 order 里的数。
+ * - 单子收过钱时，点单、并台之后让代金券重新算抵多少（BarVoucherFit）：单点部分变多了，抵不满的代金券能抵回去。
+ *   这两样只会让单子变多、不会多收，所以不走 BarPayService.afterTotalChanged。反结账打开以后也算一遍（防御，正常不变）。
+ *
+ * 以后所有读订单明细的代码都照这张表分（BarOrderItemDO.kind）：
+ *   管钱的（应收、业绩、提成、结清记录、预设优惠、退款摊到谁头上）：看 kind 0 和 1。kind 1 的金额之和就是套餐部分；
+ *     kind 2 金额是 0，不进结清记录
+ *   管活的（待出品、吧台单子、出品统计、从单上选酒存酒）：看 kind 0 和 2。kind 1 不算份数
+ *   退单、赠送：kind 0 照旧；kind 1 只能整份退、不能送；kind 2 不能单独动（跟着套餐退，见 BarAdjustService）
+ */
+@Service
+public class BarOrderService {
+
+    /** 今日订单最多往前翻几天 */
+    public static final int DAY_LOG_MAX_DAYS = 7;
+    /** 订单明细的规格那一栏最长几个字（数据库 varchar(200)） */
+    private static final int SPEC_TEXT_MAX = 200;
+
+    @Resource
+    private BarTotalChangeNotifier totalNotifier;
+    @Resource
+    private BarOrderMapper orderMapper;
+    @Resource
+    private cn.iocoder.yudao.module.bar.dal.mysql.BarStaffMapper staffMapper;
+    @Resource
+    private cn.iocoder.yudao.module.bar.dal.mysql.BarReservationMapper reservationMapper;
+    @Resource
+    private BarStaffNameService staffNameService;
+    @Resource
+    private BarOrderBatchMapper batchMapper;
+    @Resource
+    private BarOrderItemMapper itemMapper;
+    @Resource
+    private BarTableMapper tableMapper;
+    @Resource
+    private BarProductMapper productMapper;
+    @Resource
+    private BarPaymentMapper paymentMapper;
+    @Resource
+    private BarRefundMapper refundMapper;
+    @Resource
+    private BarOrderSettleMapper settleMapper;
+    @Resource
+    private BarShiftMapper shiftMapper;
+    @Resource
+    private BarShiftLock shiftLock;
+    @Resource
+    private BarSettleService settleService;
+    @Resource
+    private BarPermService permService;
+    @Resource
+    private BarBizDayService bizDayService;
+    @Resource
+    private BarGrouponMapper grouponMapper;
+    @Resource
+    private BarVoucherFit voucherFit;
+    @Resource
+    private BarOrderAdjustMapper adjustMapper;
+    @Resource
+    private BarPayService payService;
+    @Resource
+    private TransactionTemplate transactionTemplate;
+
+    // ========== 开台、撤台、清台 ==========
+
+    /**
+     * 开台。一张桌同时只挂一张单（进行中的，或者结清了还没清台的）：先普通读看这张桌挂着谁，再靠数据库的唯一索引兜底
+     * （两个人同时点开台时只有一个成功）。开成了才按住班次，没班时自动开一班。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Long openOrder(Long tableId, Integer guests) {
+        return openOrder(tableId, guests, null, null, null);
+    }
+
+    /**
+     * 6.2 开台：可以带负责员工（这张桌的业绩归谁，必须是这家店的人）、熟客的手机尾号（4 位数字）和称呼。都可以不带。
+     * 一个事务：按住班次那一步不成（比如上一班等老板验收），刚插的这张单要一起撤掉。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Long openOrder(Long tableId, Integer guests, Long staffId, String customerTail, String customerName) {
+        return openOrder(tableId, guests, staffId, customerTail, customerName, null);
+    }
+
+    /** 6.2 开台：再多一样低消（分，0 或不带是没有） */
+    @Transactional(rollbackFor = Exception.class)
+    public Long openOrder(Long tableId, Integer guests, Long staffId, String customerTail, String customerName, Integer minSpend) {
+        // 6.2 预订锁着的桌不能直接开台（到店、没收定金时，预订那边会先把锁放掉再来开）
+        BarTableDO table = lockFreeTable(tableId);
+        rejectOccupied(table, orderMapper.selectOne(BarOrderDO::getOpenKey, tableId));
+        BarOrderDO order = newOrder(table, guests);
+        if (staffId != null) {
+            if (!staffOptions().containsKey(staffId)) {
+                throw exception(ORDER_STAFF_INVALID);
+            }
+            order.setStaffId(staffId);
+        }
+        if (minSpend != null && minSpend != 0) {
+            if (minSpend < 0 || minSpend > 10_000_000) {
+                throw exception(MIN_SPEND_INVALID);
+            }
+            order.setMinSpend(minSpend);
+        }
+        String tail = customerTail == null || customerTail.isBlank() ? null : customerTail.trim();
+        if (tail != null) {
+            if (!tail.matches("\\d{4}")) {
+                throw exception(ORDER_TAIL_INVALID);
+            }
+            order.setCustomerTail(tail);
+        }
+        // 称呼没有尾号也记（预订到店的客人只留了称呼）
+        String name = customerName == null || customerName.isBlank() ? null : customerName.trim();
+        order.setCustomerName(name == null ? null : name.substring(0, Math.min(32, name.length())));
+        try {
+            orderMapper.insert(order);
+        } catch (DuplicateKeyException e) {
+            // 别人刚在这张桌开了台。重查用加锁读：普通读可能看不到别人刚提交的那一行
+            rejectOccupied(table, lockTableOrder(tableId));
+            throw exception(TABLE_ALREADY_OPEN, table.getNo());
+        }
+        shiftLock.hold("开台");
+        return order.getId();
+    }
+
+    /**
+     * 6.2 开一张不占桌的单（只有爽约没收定金用）：单上记着是哪张桌、谁的预订，但不上桌（open_key 是空），
+     * 所以那张桌今晚正坐着人、或者锁着别的预订，都不碍事。调的人接着往上记定金、当场结清。
+     * 以前没收也走 openOrder 去占桌：没收的是过期的、以后日子的预订，而那张桌今晚正坐着人，就报"已经开台"（Gemini 复验查出来的）
+     */
+    Long openOffTable(Long tableId, Integer guests, Long staffId, String customerName, Integer minSpend) {
+        BarTableDO table = tableId == null ? null : tableMapper.selectById(tableId);
+        if (table == null) {
+            throw exception(TABLE_NOT_EXISTS);
+        }
+        BarOrderDO order = newOrder(table, guests);
+        order.setOpenKey(null);
+        if (staffId != null && staffOptions().containsKey(staffId)) {
+            order.setStaffId(staffId);
+        }
+        order.setMinSpend(minSpend);
+        String name = customerName == null || customerName.isBlank() ? null : customerName.trim();
+        order.setCustomerName(name == null ? null : name.substring(0, Math.min(32, name.length())));
+        orderMapper.insert(order);
+        shiftLock.hold("没收定金");
+        return order.getId();
+    }
+
+    // ========== 6.2 桌上的事：负责员工、熟客、待买单、挂起叫起、催单 ==========
+
+    /** 这家店里能当负责员工的人：员工表里的人，加上现在登录的这个人（店主不一定在员工表里）。编号 → 名字 */
+    public Map<Long, String> staffOptions() {
+        Map<Long, String> out = new LinkedHashMap<>();
+        Long me = SecurityFrameworkUtils.getLoginUserId();
+        if (me != null) {
+            out.put(me, staffNameService.getNickname(me));
+        }
+        staffMapper.selectList().forEach(st -> out.putIfAbsent(st.getUserId(), staffNameService.getNickname(st.getUserId())));
+        return out;
+    }
+
+    /** 6.2 客人扫码在空台上自己开的桌：1 位客人、没有负责员工，标成"客人自己开的"。返回单号 */
+    @Transactional(rollbackFor = Exception.class)
+    public Long openSelf(Long tableId) {
+        Long id = openOrder(tableId, 1, null, null, null, null);
+        orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>().eq(BarOrderDO::getId, id).set(BarOrderDO::getSelfOpened, true));
+        return id;
+    }
+
+    /** 6.2 几张单各是什么来路：1 预订到店开的 2 爽约没收定金记成的（今日订单列表用）。普通的不在里面 */
+    public Map<Long, Integer> reserveKinds(Collection<Long> orderIds) {
+        Map<Long, Integer> out = new HashMap<>();
+        if (orderIds == null || orderIds.isEmpty()) {
+            return out;
+        }
+        orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>().in(BarOrderDO::getId, orderIds).gt(BarOrderDO::getReserveKind, 0))
+                .forEach(o -> out.put(o.getId(), o.getReserveKind()));
+        return out;
+    }
+
+    /** 这个尾号以前结清过几张单（"第 N 次来"是它加一）。几张桌一起问 */
+    public Map<String, Integer> visitCounts(Collection<String> tails) {
+        Map<String, Integer> out = new HashMap<>();
+        if (tails == null || tails.isEmpty()) {
+            return out;
+        }
+        orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+                        .in(BarOrderDO::getCustomerTail, tails).eq(BarOrderDO::getStatus, BarOrderDO.STATUS_PAID)
+                        .isNull(BarOrderDO::getOpenKey).select(BarOrderDO::getId, BarOrderDO::getCustomerTail))
+                .forEach(o -> out.merge(o.getCustomerTail(), 1, Integer::sum));
+        return out;
+    }
+
+    /** 认领本桌：把这张进行中的单的负责员工改成我（客人自己扫码开的桌、同事转给我的桌）。之后点的酒记在我名下，已经点了的不动 */
+    public void claim(Long id) {
+        transactionTemplate.executeWithoutResult(tx -> {
+            BarOrderDO order = lockOpenOrder(id);
+            Long me = SecurityFrameworkUtils.getLoginUserId();
+            BarOrderDO upd = new BarOrderDO();
+            upd.setId(order.getId());
+            upd.setStaffId(me);
+            upd.setSelfOpened(false);
+            orderMapper.updateById(upd);
+            // 客人扫码点的、还没人名下的酒，归认领的人（"认领即绑定业绩归属"）
+            itemMapper.update(null, new LambdaUpdateWrapper<BarOrderItemDO>()
+                    .eq(BarOrderItemDO::getOrderId, order.getId()).isNull(BarOrderItemDO::getOrderedBy)
+                    .set(BarOrderItemDO::getOrderedBy, me));
+        });
+    }
+
+    // ---------- 搭台 ----------
+    // 同一张桌上几拨客人各记各的单：子单就是同一张桌上的另一张单（sub_no 第几张，主单是 0），各点各的、各结各的。
+    // 主单的 open_key 是桌台编号（"一张桌只挂一张单"的唯一索引照旧管着它），子单的 open_key = 桌台编号 + sub_no × SUB_KEY_BASE。
+    // 结清其中一张、别的还没结：结清的那张自己离桌；它要是主单，主单的位置让给还没结的里最早的一张（BarPayService.close 里做）。
+    // 有子单的时候，主单和子单都不能转台、并到别的桌、撤主单（先合并或结清子单）；空的子单可以撤（就是"撤除空子单"）。
+
+    public static final long SUB_KEY_BASE = 1_000_000_000_000L;
+    private static final int SUB_MAX = 6;
+
+    /** 这张桌上还占着桌的别的单 */
+    public List<BarOrderDO> siblings(BarOrderDO order) {
+        return orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+                .eq(BarOrderDO::getTableId, order.getTableId()).isNotNull(BarOrderDO::getOpenKey)
+                .ne(BarOrderDO::getId, order.getId()).orderByAsc(BarOrderDO::getId));
+    }
+
+    /** 新增搭台子单：在这张单的桌上再开一张单。返回子单的编号 */
+    public Long openSub(Long orderId) {
+        return transactionTemplate.execute(tx -> {
+            BarOrderDO main = lockOpenOrder(orderId);
+            if (main.getOpenKey() == null) {
+                throw exception(ORDER_TABLE_CHANGED, main.getTableNo());
+            }
+            if (BarSettleService.inReopen(main)) {
+                throw exception(ORDER_IN_REOPEN, "搭台");
+            }
+            BarTableDO table = requireUsableTable(main.getTableId());
+            List<BarOrderDO> others = siblings(main);
+            if (others.size() >= SUB_MAX) {
+                throw exception(SUB_TOO_MANY);
+            }
+            int n = Math.max(nz(main.getSubNo()), others.stream().mapToInt(o -> nz(o.getSubNo())).max().orElse(0)) + 1;
+            BarOrderDO sub = newOrder(table, 0);
+            sub.setSubNo(n);
+            sub.setOpenKey(table.getId() + n * SUB_KEY_BASE);
+            sub.setStaffId(main.getStaffId());
+            // 同一拨：主单第一次搭台时把自己的编号记成 sit_id，子单跟着记（低消按整桌算，见 BarMinSpendService）
+            Long sit = main.getSitId() != null ? main.getSitId() : main.getId();
+            if (main.getSitId() == null) {
+                orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>().eq(BarOrderDO::getId, main.getId()).set(BarOrderDO::getSitId, sit));
+            }
+            sub.setSitId(sit);
+            orderMapper.insert(sub);
+            shiftLock.hold("搭台");
+            return sub.getId();
+        });
+    }
+
+    /** 合并搭台子单：这张桌上别的进行中的单都并进主单（占着主单位置的那一张）。每一张照并台的规矩（打过折、收过钱的并不了） */
+    public void mergeSubs(Long orderId) {
+        BarOrderDO seen = orderId == null ? null : orderMapper.selectById(orderId);
+        if (seen == null || seen.getOpenKey() == null) {
+            throw exception(ORDER_NOT_OPEN);
+        }
+        List<BarOrderDO> all = new ArrayList<>(siblings(seen));
+        all.add(seen);
+        BarOrderDO main = all.stream().filter(o -> o.getTableId().equals(o.getOpenKey())).findFirst()
+                .orElse(all.stream().min(Comparator.comparing(BarOrderDO::getId)).get());
+        transactionTemplate.executeWithoutResult(tx -> {
+            for (BarOrderDO o : all) {
+                if (!o.getId().equals(main.getId()) && o.getStatus() == BarOrderDO.STATUS_OPEN) {
+                    mergeOrder(o.getId(), main.getId(), true);
+                }
+            }
+        });
+    }
+
+    // ---------- 联台 ----------
+    // 两张在座的桌互相指着（linked_order_id），各记各的单。算不算数在读的时候看（linkedPartner）：两张单都占着桌、互相指着才算。
+    // 所以一边清了台、并走了、撤了台，另一边的指针自动不算数，不会留下孤儿联台；这里几个写的地方顺手把指针清掉只是为了干净。
+
+    /** 联台：两张进行中、在座的单互相指上。各自原来联着别的桌的，先解掉。按编号从小到大锁 */
+    public void linkOrders(Long aId, Long bId) {
+        if (aId == null || aId.equals(bId)) {
+            throw exception(LINK_SELF);
+        }
+        transactionTemplate.executeWithoutResult(tx -> {
+            BarOrderDO first = lockOpenOrder(Math.min(aId, bId));
+            BarOrderDO second = lockOpenOrder(Math.max(aId, bId));
+            if (first.getOpenKey() == null || second.getOpenKey() == null) {
+                throw exception(LINK_NOT_ON_TABLE);
+            }
+            dropLinks(aId);
+            dropLinks(bId);
+            orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>().eq(BarOrderDO::getId, aId).set(BarOrderDO::getLinkedOrderId, bId));
+            orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>().eq(BarOrderDO::getId, bId).set(BarOrderDO::getLinkedOrderId, aId));
+        });
+    }
+
+    /** 解除联台：这张单和指着它的单，指针都清掉 */
+    public void unlinkOrder(Long id) {
+        transactionTemplate.executeWithoutResult(tx -> {
+            lockOrder(id);
+            dropLinks(id);
+        });
+    }
+
+    /** 把这张单的联台指针、和所有指着这张单的指针清掉 */
+    private void dropLinks(Long id) {
+        orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                .and(w -> w.eq(BarOrderDO::getId, id).or().eq(BarOrderDO::getLinkedOrderId, id))
+                .isNotNull(BarOrderDO::getLinkedOrderId)
+                .set(BarOrderDO::getLinkedOrderId, null));
+    }
+
+    /**
+     * 这几张占着桌的单里，谁跟谁真的联着：两张都在这个名单里（都占着桌）、而且互相指着。返回 单号 → 联着的那张单
+     */
+    public static Map<Long, BarOrderDO> linkedPartners(Collection<BarOrderDO> onTable) {
+        Map<Long, BarOrderDO> byId = new HashMap<>();
+        onTable.forEach(o -> { if (o.getOpenKey() != null) { byId.put(o.getId(), o); } });
+        Map<Long, BarOrderDO> out = new HashMap<>();
+        byId.values().forEach(o -> {
+            BarOrderDO partner = o.getLinkedOrderId() == null ? null : byId.get(o.getLinkedOrderId());
+            if (partner != null && o.getId().equals(partner.getLinkedOrderId())) {
+                out.put(o.getId(), partner);
+            }
+        });
+        return out;
+    }
+
+    /** 待买单：客人叫了买单、还没付，桌台上标出来。on 假是取消 */
+    public void setPrecheck(Long id, boolean on) {
+        transactionTemplate.executeWithoutResult(tx -> {
+            BarOrderDO order = lockOpenOrder(id);
+            BarOrderDO upd = new BarOrderDO();
+            upd.setId(order.getId());
+            upd.setPrecheck(on);
+            orderMapper.updateById(upd);
+        });
+    }
+
+    /** 叫起：挂起的一样酒现在让吧台做。先在事务外查出单号，再锁单 */
+    public void fireItem(Long itemId) {
+        BarOrderItemDO seen = itemId == null ? null : itemMapper.selectById(itemId);
+        if (seen == null) {
+            throw exception(ITEM_GONE);
+        }
+        transactionTemplate.executeWithoutResult(tx -> {
+            lockOpenOrder(seen.getOrderId());
+            BarOrderItemDO item = itemMapper.selectById(itemId);
+            if (item == null || nz(item.getQuantity()) - nz(item.getVoidQuantity()) <= 0) {
+                throw exception(ITEM_GONE);
+            }
+            if (!Boolean.TRUE.equals(item.getHeld())) {
+                throw exception(ITEM_NOT_HELD);
+            }
+            BarOrderItemDO upd = new BarOrderItemDO();
+            upd.setId(itemId);
+            upd.setHeld(false);
+            itemMapper.updateById(upd);
+        });
+    }
+
+    /** 催单：记下催的时间（接上吧台打印机以后，这里重打一张加急票）。挂起的不能催，先叫起 */
+    public void rushItem(Long itemId) {
+        BarOrderItemDO seen = itemId == null ? null : itemMapper.selectById(itemId);
+        if (seen == null) {
+            throw exception(ITEM_GONE);
+        }
+        transactionTemplate.executeWithoutResult(tx -> {
+            lockOpenOrder(seen.getOrderId());
+            BarOrderItemDO item = itemMapper.selectById(itemId);
+            if (item == null || nz(item.getQuantity()) - nz(item.getVoidQuantity()) <= 0) {
+                throw exception(ITEM_GONE);
+            }
+            BarOrderItemDO upd = new BarOrderItemDO();
+            upd.setId(itemId);
+            upd.setRushedAt(LocalDateTime.now());
+            itemMapper.updateById(upd);
+        });
+    }
+
+    /**
+     * 撤台：开了台又不坐了。单上还有酒的不能撤；点了又全部退掉的可以撤。反结账中的不能撤。
+     * 这张单是已结清没清台的桌上客人再点时接出来的（旧单的 next_order_id 指着它，见 takeOver）：撤台就是退回到接新单之前，
+     * 旧单回到桌上，还是已结清、没清台（见 backOnTable），旧单上没出品的轮次照旧挂在待办里，清台时再提醒"N 轮待出品"、再拿掉（第 5 件）。
+     * 不然撤了台，旧单上收了钱、没出品的那几轮就从待办里悄悄没了，桌子也空了出来。
+     * 只有旧单还是已结清、不占桌、next_order_id 正好指着这张单才放回去（中间被反结账了的不放，照类开头"已经清了台的改完也不回桌"）。
+     * 锁：旧单编号比这张小。先在事务外查出旧单号（接新单时同一个事务里记下的，以后不会改指别的单），事务里按编号从小到大
+     * 先锁旧单、再锁这张单（跟并台、一键清台同一个顺序，免得互相卡死）。一个事务做完、只写数据库（控制器带死锁自动重做）
+     */
+    public void cancelOrder(Long id) {
+        BarOrderDO prev = id == null ? null : orderMapper.selectFirstOne(BarOrderDO::getNextOrderId, id);
+        Long prevId = prev != null && prev.getId() < id ? prev.getId() : null;
+        transactionTemplate.executeWithoutResult(tx -> {
+            // 锁单是第一件事：编号小的旧单先锁（锁不到就当没有）
+            BarOrderDO old = prevId == null ? null : orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
+                    .eq(BarOrderDO::getId, prevId).last("FOR UPDATE"));
+            BarOrderDO order = lockOpenOrder(id);
+            if (BarSettleService.inReopen(order)) {
+                throw exception(ORDER_IN_REOPEN, "撤台");
+            }
+            // 6.2 搭台：主单（占着主单位置的）在还有子单时不能撤；子单自己可以撤
+            if (order.getTableId().equals(order.getOpenKey()) && !siblings(order).isEmpty()) {
+                throw exception(SUB_BLOCKS, "撤台");
+            }
+            List<BarOrderBatchDO> batches = batchMapper.selectList(BarOrderBatchDO::getOrderId, id);
+            int live = batches.stream().mapToInt(BarOrderBatchDO::getItemCount).sum();
+            if (live > 0 || order.getPaidAmount() - order.getRefundAmount() > 0) {
+                throw exception(ORDER_HAS_ITEMS);
+            }
+            // 点过酒、全退掉又撤台的，交班单上算"整单作废"：有班就记在这一班；没班不开班（撤台不动钱）
+            Long shiftId = null;
+            if (!batches.isEmpty()) {
+                BarShiftLock.Held held = shiftLock.holdIfOpen();
+                shiftId = held == null ? null : held.id();
+            }
+            closeOrder(id, BarOrderDO.STATUS_CANCELED, null, shiftId);
+            if (old != null && id.equals(old.getNextOrderId()) && old.getStatus() == BarOrderDO.STATUS_PAID
+                    && old.getOpenKey() == null && order.getOpenKey() != null) {
+                backOnTable(old.getId(), order);
+            }
+        });
+    }
+
+    /** 清台：已结清的单把桌腾出来，单子不动。已经清过的直接算成功；没结清的报"这张单还没结清" */
+    @Transactional(rollbackFor = Exception.class)
+    public void clearOrder(Long id) {
+        BarOrderDO order = lockOrder(id);
+        if (order.getStatus() != BarOrderDO.STATUS_PAID) {
+            throw exception(ORDER_NOT_SETTLED);
+        }
+        if (order.getOpenKey() == null) {
+            return;
+        }
+        clearTable(id, SecurityFrameworkUtils.getLoginUserId());
+    }
+
+    /**
+     * 一键清台（交班页，打烊时用）：把已结清没清台的桌一次清掉，回清了几桌。人人能点（跟清台一样），平台进店拦在 BarVisitGuard。
+     * orderIds 是界面上点第二下"确认清台 N 桌"时看到的那几张：只清这几张里现在还已结清、还占着桌的（这几秒里刚结清的桌不跟着清；
+     * 别家店的编号锁不到，跳过）；传空（null）就是现在所有已结清没清台的。
+     * 每张单照清台的写法：先在事务外查出是哪几张，事务里按编号从小到大一张张锁（跟并台一次锁两张同一个顺序，免得互相卡死），
+     * 锁住以后再看一遍还是不是已结清、还占着桌，是才清。不碰班次（清台不开班）；没出品的轮次照类开头"待办"从待办里拿掉，不改它们。
+     * 一个事务做完、只写数据库（控制器带死锁自动重做）
+     */
+    public int clearSettled(Collection<Long> orderIds) {
+        List<Long> ids;
+        if (orderIds == null) {
+            ids = orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+                            .select(BarOrderDO::getId)
+                            .eq(BarOrderDO::getStatus, BarOrderDO.STATUS_PAID)
+                            .isNotNull(BarOrderDO::getOpenKey))
+                    .stream().map(BarOrderDO::getId).sorted().toList();
+        } else {
+            ids = orderIds.stream().filter(Objects::nonNull).distinct().sorted().toList();
+        }
+        if (ids.isEmpty()) {
+            return 0;
+        }
+        Long userId = SecurityFrameworkUtils.getLoginUserId();
+        Integer cleared = transactionTemplate.execute(tx -> {
+            int count = 0;
+            for (Long id : ids) {
+                // 锁单是第一件事；锁不到的（别家店的、不存在的）跳过
+                BarOrderDO order = orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
+                        .eq(BarOrderDO::getId, id).last("FOR UPDATE"));
+                if (order == null || order.getStatus() != BarOrderDO.STATUS_PAID || order.getOpenKey() == null) {
+                    continue;
+                }
+                clearTable(id, userId);
+                count++;
+            }
+            return count;
+        });
+        return cleared == null ? 0 : cleared;
+    }
+
+    /**
+     * 这张单的营业日在不在最近 7 天以内（今天往前 7 天，含今天；跟今日订单能往回翻的天数一样，DAY_LOG_MAX_DAYS）：
+     * 已结清的看最后那次还没被冲掉的结清记的营业日（老单没有结清记录的按结清时间往前推 6 小时）；
+     * 进行中的（含反结账中）是正在做的单，算在内；撤台、并走的不算。在单上存酒只认这种单（BarWineService，简报以后的小事 5）
+     */
+    public boolean isRecent(BarOrderDO order) {
+        return order != null && recentIds(List.of(order)).contains(order.getId());
+    }
+
+    /** 这几张单里哪几张的营业日在最近 7 天以内（同 isRecent，已结清的结清记录一次查完） */
+    public Set<Long> recentIds(Collection<BarOrderDO> orders) {
+        Set<Long> result = new HashSet<>();
+        List<BarOrderDO> paid = new ArrayList<>();
+        for (BarOrderDO order : orders) {
+            if (order == null) {
+                continue;
+            }
+            if (Objects.equals(order.getStatus(), BarOrderDO.STATUS_OPEN)) {
+                result.add(order.getId());
+            } else if (Objects.equals(order.getStatus(), BarOrderDO.STATUS_PAID)) {
+                paid.add(order);
+            }
+        }
+        if (paid.isEmpty()) {
+            return result;
+        }
+        LocalDate from = bizDayService.today().minusDays(DAY_LOG_MAX_DAYS);
+        Map<Long, BarOrderSettleDO> latest = latestSettles(paid.stream().map(BarOrderDO::getId).toList());
+        for (BarOrderDO order : paid) {
+            BarOrderSettleDO settle = latest.get(order.getId());
+            LocalDateTime at = order.getClosedAt() != null ? order.getClosedAt() : order.getOpenedAt();
+            LocalDate day = settle != null && settle.getBizDate() != null ? settle.getBizDate()
+                    : at == null ? null : BarBizDayService.naturalDate(at);
+            if (day != null && !day.isBefore(from)) {
+                result.add(order.getId());
+            }
+        }
+        return result;
+    }
+
+    // ========== 点单、加单 ==========
+
+    /**
+     * 下一轮单。返回这一轮的编号。
+     * items 里每一样是一款酒（productId、几份、规格），或者一份团购套餐（grouponId、几份、任选的组挑了哪几杯），两样只能有一样。
+     * orderId 是已结清还占着桌的单：在这张桌接一张新单，这一轮落在新单上（返回的仍是这一轮的编号）。
+     * backfill：反结账时从结账页"补单"下的这一轮，直接记成已出品；只有反结账中的单认。
+     * requestId：操作编号，同一个编号只下一次，重试原样返回上次那一轮；换了参数报"操作编号重复了"。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Long placeOrder(Long orderId, List<PlaceItem> items, String remark, String requestId, boolean backfill) {
+        return placeOrder(orderId, items, remark, requestId, backfill, false);
+    }
+
+    /**
+     * selfOrder：客人扫码自己点的。这一轮的酒记在这张桌的负责员工名下；没有负责员工就空着（客人自助，等人认领）。
+     * 别的跟店员点单一样（"现在登录的人"由客人端那边临时设成负责员工或者店主，只用来填"谁下的这一轮"这类技术栏）
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Long placeOrder(Long orderId, List<PlaceItem> items, String remark, String requestId, boolean backfill, boolean selfOrder) {
+        if (CollUtil.isEmpty(items)) {
+            throw exception(ORDER_ITEMS_EMPTY);
+        }
+        // 每一样要么是一款酒、要么是一份团购套餐（只看传来的参数，不碰数据库）
+        for (PlaceItem item : items) {
+            if (item == null || (item.getProductId() == null && item.getGrouponId() == null)) {
+                throw exception(PRODUCT_NOT_EXISTS);
+            }
+            if (item.getProductId() != null && item.getGrouponId() != null) {
+                throw exception(GROUPON_PICK_INVALID, "酒和团购套餐要分开点");
+            }
+        }
+        // 锁单是第一件事。不限状态，锁完再判断：已结清还占着桌的单再点要接新单
+        BarOrderDO order = lockOrder(orderId);
+        // 防重复：要在判断状态之前查（上一次接了新单，旧单已经不占桌了，重试也要原样返回）
+        if (requestId != null) {
+            BarOrderBatchDO done = batchMapper.selectOne(BarOrderBatchDO::getRequestId, requestId);
+            if (done != null) {
+                if (samePlace(done, order, items, backfill)) {
+                    return done.getId();
+                }
+                throw exception(REQUEST_ID_REUSED);
+            }
+        }
+        Long userId = SecurityFrameworkUtils.getLoginUserId();
+        if (order.getStatus() == BarOrderDO.STATUS_PAID) {
+            if (order.getOpenKey() == null) {
+                // 已经不占桌了：刚被别人清台，或者刚被别人接了新单
+                throw exception(ORDER_TABLE_CHANGED, order.getTableNo());
+            }
+            if (backfill) {
+                throw exception(BACKFILL_NOT_IN_REOPEN);
+            }
+            order = takeOver(order, userId);
+        } else if (order.getStatus() != BarOrderDO.STATUS_OPEN) {
+            throw exception(ORDER_NOT_OPEN);
+        } else if (backfill && !BarSettleService.inReopen(order)) {
+            throw exception(BACKFILL_NOT_IN_REOPEN);
+        }
+        Long target = order.getId();
+        // 6.2：这张桌有负责员工，点的酒都记在他名下；没有就记在点单的人名下
+        Long owner = order.getStaffId() != null ? order.getStaffId() : selfOrder ? null : userId;
+        // 每一样先在内存里拼好：一款酒是一行；一份套餐是套餐那一行加下面几杯（规矩见类开头）
+        List<Entry> entries = new ArrayList<>();
+        Map<Long, BarProductDO> products = new HashMap<>();
+        int amount = 0;
+        int setAmount = 0;
+        int count = 0;
+        for (PlaceItem item : items) {
+            Entry entry = item.getGrouponId() != null
+                    ? setEntry(item, target, owner, products)
+                    : new Entry(normalRow(item, target, owner), List.of());
+            // 6.2 挂起：先下单、晚点再叫吧台做（套餐不挂）
+            if (Boolean.TRUE.equals(item.getHold()) && !entry.isSet()) {
+                entry.row().setHeld(true);
+            }
+            entries.add(entry);
+            amount = Math.addExact(amount, entry.row().getAmount());
+            if (entry.isSet()) {
+                setAmount = Math.addExact(setAmount, entry.row().getAmount());
+                // 这一轮"几份"说的是要出品的份数：套餐那一行不算，算下面的杯
+                for (BarOrderItemDO cup : entry.cups()) {
+                    count = Math.addExact(count, cup.getQuantity());
+                }
+            } else {
+                count = Math.addExact(count, item.getQuantity());
+            }
+        }
+        // 点单真做成了才按住班次；没班时自动开一班。这一轮记下属于哪一班、哪个营业日（出品的"本班"按这个数）
+        BarShiftLock.Held held = shiftLock.hold("点单");
+        LocalDateTime now = LocalDateTime.now();
+        BarOrderBatchDO batch = new BarOrderBatchDO();
+        batch.setOrderId(target);
+        batch.setBatchNo(nextBatchNo(target));
+        batch.setRemark(remark == null || remark.isBlank() ? null : remark.trim());
+        batch.setItemCount(count);
+        batch.setAmount(amount);
+        // 下单就算交给吧台（2026-12-09 用户定，取消"待出品"）：一律记成已出品，吧台凭小票做、上。
+        // 补单那一轮本来就是这样（补记账，酒早就上过了），backfill 照记，退掉它不算出品后退（见 BarAdjustService）
+        batch.setBackfill(backfill);
+        batch.setSelfOrder(selfOrder);
+        batch.setMade(true);
+        batch.setMadeBy(userId);
+        batch.setMadeAt(now);
+        batch.setOrderedBy(userId);
+        batch.setOrderedAt(now);
+        batch.setShiftId(held.id());
+        batch.setBizDate(held.bizDate());
+        batch.setRequestId(requestId);
+        try {
+            batchMapper.insert(batch);
+        } catch (DuplicateKeyException e) {
+            // 同一个编号同时在别的单上用：同一张单上的重试已经被锁单排好队，到不了这里
+            throw exception(REQUEST_ID_REUSED);
+        }
+        // 按点的先后插（明细按编号排，界面上的顺序就是点的顺序）：单点的攒着一起插；
+        // 碰到套餐，先插套餐那一行拿到编号，再插下面几杯（parent_id 指向它）
+        List<BarOrderItemDO> pending = new ArrayList<>();
+        for (Entry entry : entries) {
+            entry.row().setBatchId(batch.getId());
+            if (!entry.isSet()) {
+                pending.add(entry.row());
+                continue;
+            }
+            insertRows(pending);
+            itemMapper.insert(entry.row());
+            for (BarOrderItemDO cup : entry.cups()) {
+                cup.setBatchId(batch.getId());
+                cup.setParentId(entry.row().getId());
+            }
+            insertRows(new ArrayList<>(entry.cups()));
+        }
+        insertRows(pending);
+        // 这张单已经锁住了，直接在原来的总额上加；有套餐的，套餐部分一起加
+        BarOrderDO update = new BarOrderDO();
+        update.setId(target);
+        update.setTotalAmount(Math.addExact(order.getTotalAmount(), amount));
+        if (setAmount > 0) {
+            update.setGrouponAmount(Math.addExact(nz(order.getGrouponAmount()), setAmount));
+        }
+        orderMapper.updateById(update);
+        // 内存里的 order 先同步好（合计、套餐部分），再喊"合计变了"：按分类打的折、满减这类预设优惠要跟着重算
+        order.setTotalAmount(update.getTotalAmount());
+        if (setAmount > 0) {
+            order.setGrouponAmount(update.getGrouponAmount());
+        }
+        totalNotifier.changed(order);
+        // 单子收过钱：单点部分变多了，抵不满的代金券抵回去
+        if (paidNet(order) > 0) {
+            voucherFit.fit(order);
+        }
+        return batch.getId();
+    }
+
+    /** 插几行明细，插完清空列表（空的不插） */
+    private void insertRows(List<BarOrderItemDO> rows) {
+        if (rows.isEmpty()) {
+            return;
+        }
+        itemMapper.insertBatch(rows);
+        rows.clear();
+    }
+
+    /** 一款酒的一行：单价按酒单的价格加规格加价算，前端传什么价格都不认 */
+    private BarOrderItemDO normalRow(PlaceItem item, Long orderId, Long userId) {
+        BarProductDO product = productMapper.selectById(item.getProductId());
+        if (product == null) {
+            throw exception(PRODUCT_NOT_EXISTS);
+        }
+        if (product.getStatus() != BarProductDO.STATUS_ON_SALE) {
+            throw exception(PRODUCT_NOT_ON_SALE, product.getName());
+        }
+        List<ChosenSpec> chosen = resolveSpecs(product, item.getSpecs());
+        int unitPrice = product.getPrice();
+        for (ChosenSpec spec : chosen) {
+            unitPrice = Math.addExact(unitPrice, spec.getPriceDelta());
+        }
+        BarOrderItemDO row = new BarOrderItemDO();
+        row.setOrderId(orderId);
+        row.setKind(BarOrderItemDO.KIND_NORMAL);
+        row.setProductId(product.getId());
+        row.setProductName(product.getName());
+        row.setPicUrl(product.getPicUrl());
+        row.setSpecs(chosen);
+        row.setSpecText(chosen.stream().map(ChosenSpec::getOption).collect(Collectors.joining(" · ")));
+        row.setUnitPrice(unitPrice);
+        row.setQuantity(item.getQuantity());
+        row.setVoidQuantity(0);
+        row.setGiftQuantity(0);
+        row.setAmount(Math.multiplyExact(unitPrice, item.getQuantity()));
+        row.setOrderedBy(userId);
+        return row;
+    }
+
+    /**
+     * 一份团购套餐拼成几行：套餐那一行（带钱）和下面几杯（不带钱）。规矩见类开头。
+     * 只直接读团购项目和酒单（不经过 BarGrouponService）；products 是这一次下单已经查过的酒，省得重复查
+     */
+    private Entry setEntry(PlaceItem item, Long orderId, Long userId, Map<Long, BarProductDO> products) {
+        BarGrouponDO groupon = grouponMapper.selectById(item.getGrouponId());
+        if (groupon == null) {
+            throw exception(GROUPON_NOT_EXISTS);
+        }
+        if (!Boolean.TRUE.equals(groupon.getEnabled())) {
+            throw exception(GROUPON_DISABLED, groupon.getName());
+        }
+        if (!Integer.valueOf(BarGrouponDO.TYPE_SET).equals(groupon.getType())) {
+            throw exception(GROUPON_PICK_INVALID, groupon.getName() + " 是代金券，结账时用");
+        }
+        List<BarGrouponDO.Line> lines = groupon.getContents() == null ? List.of() : groupon.getContents();
+        if (lines.isEmpty() || groupon.getPrice() == null || groupon.getPrice() <= 0
+                || lines.stream().anyMatch(l -> l == null || l.getQty() == null || l.getQty() < 1 || CollUtil.isEmpty(l.getProductIds()))) {
+            throw exception(GROUPON_PICK_INVALID, groupon.getName() + " 的内容不对，先在后台改套餐");
+        }
+        // 任选的组挑了哪几杯：按组归好，挑的酒要在这一组里
+        Map<Integer, List<Pick>> picksByLine = new HashMap<>();
+        if (item.getPicks() != null) {
+            for (Pick pick : item.getPicks()) {
+                Integer at = pick == null ? null : pick.getLine();
+                if (at == null || at < 0 || at >= lines.size() || !isChoice(lines.get(at))) {
+                    throw exception(GROUPON_PICK_INVALID, "挑的组不对，刷新后再点");
+                }
+                if (pick.getProductId() == null || pick.getQuantity() == null || pick.getQuantity() < 1) {
+                    throw exception(GROUPON_PICK_INVALID, "任选的杯数不对");
+                }
+                if (!lines.get(at).getProductIds().contains(pick.getProductId())) {
+                    BarProductDO other = product(pick.getProductId(), products);
+                    throw exception(GROUPON_PICK_INVALID, (other == null ? "这款酒" : other.getName()) + "不在这一组里");
+                }
+                picksByLine.computeIfAbsent(at, k -> new ArrayList<>()).add(pick);
+            }
+        }
+        // 每一组的杯：固定的照套餐里存的规格；任选的照挑的，按默认规格。同一款酒、同一个规格合成一行，set_qty 相加。
+        // labels 是每一杯在内容摘要里怎么写：酒名，套餐里指定了规格的后面跟规格（"麦卡伦 12 年 整瓶"）
+        Map<String, BarOrderItemDO> cups = new LinkedHashMap<>();
+        Map<String, String> labels = new HashMap<>();
+        for (int i = 0; i < lines.size(); i++) {
+            BarGrouponDO.Line line = lines.get(i);
+            if (!isChoice(line)) {
+                BarProductDO product = requireSetProduct(line.getProductIds().get(0), savedName(line, 0), products);
+                String fixedSpecs = line.getSpecs() == null ? "" : line.getSpecs().stream()
+                        .filter(s -> s != null && s.getOption() != null).map(s -> " " + s.getOption()).collect(Collectors.joining());
+                addCup(cups, labels, product, resolveSetSpecs(product, line.getSpecs()), product.getName() + fixedSpecs, line.getQty());
+                continue;
+            }
+            List<Pick> picks = picksByLine.getOrDefault(i, List.of());
+            int picked = 0;
+            for (Pick pick : picks) {
+                picked = Math.addExact(picked, pick.getQuantity());
+            }
+            if (picked < line.getQty()) {
+                throw exception(GROUPON_PICK_INVALID, "任选还差 " + (line.getQty() - picked) + " 杯");
+            }
+            if (picked > line.getQty()) {
+                throw exception(GROUPON_PICK_INVALID, "任选只能挑 " + line.getQty() + " 杯");
+            }
+            for (Pick pick : picks) {
+                int at = line.getProductIds().indexOf(pick.getProductId());
+                BarProductDO product = requireSetProduct(pick.getProductId(), savedName(line, at), products);
+                addCup(cups, labels, product, resolveSetSpecs(product, null), product.getName(), pick.getQuantity());
+            }
+        }
+        int sets = item.getQuantity();
+        BarOrderItemDO row = new BarOrderItemDO();
+        row.setOrderId(orderId);
+        row.setKind(BarOrderItemDO.KIND_SET);
+        row.setGrouponId(groupon.getId());
+        row.setGrouponPlatform(groupon.getPlatform());
+        row.setProductId(0L);
+        row.setProductName(groupon.getName());
+        row.setSpecs(new ArrayList<>());
+        row.setSpecText(contentText(cups, labels));
+        // 价钱只认团购项目上的团购价，下单时抄下来
+        row.setUnitPrice(groupon.getPrice());
+        row.setQuantity(sets);
+        row.setVoidQuantity(0);
+        row.setGiftQuantity(0);
+        row.setAmount(Math.multiplyExact(groupon.getPrice(), sets));
+        row.setOrderedBy(userId);
+        List<BarOrderItemDO> cupRows = new ArrayList<>(cups.values());
+        for (BarOrderItemDO cup : cupRows) {
+            cup.setOrderId(orderId);
+            cup.setQuantity(Math.multiplyExact(cup.getSetQty(), sets));
+            cup.setOrderedBy(userId);
+        }
+        return new Entry(row, cupRows);
+    }
+
+    /** 这一组是不是任选：几款酒就是任选，一款就是固定的 */
+    private static boolean isChoice(BarGrouponDO.Line line) {
+        return line.getProductIds() != null && line.getProductIds().size() > 1;
+    }
+
+    /** 套餐里存的酒名（保存套餐时抄下的）；找不到写"这款酒" */
+    private static String savedName(BarGrouponDO.Line line, int at) {
+        List<String> names = line.getNames();
+        return names != null && at >= 0 && at < names.size() && names.get(at) != null ? names.get(at) : "这款酒";
+    }
+
+    /** 套餐里的一款酒：要还在酒单上（删了报"已经不在酒单上了"，用套餐里存的名字说）、在售（沽清、下架的，整份套餐点不了） */
+    private BarProductDO requireSetProduct(Long productId, String savedName, Map<Long, BarProductDO> products) {
+        BarProductDO product = product(productId, products);
+        if (product == null) {
+            throw exception(GROUPON_PRODUCT_GONE, savedName);
+        }
+        if (product.getStatus() != BarProductDO.STATUS_ON_SALE) {
+            throw exception(PRODUCT_NOT_ON_SALE, product.getName());
+        }
+        return product;
+    }
+
+    /** 按编号取一款酒（本店的，删了的取不到），这一次下单里查过的直接用 */
+    private BarProductDO product(Long productId, Map<Long, BarProductDO> cache) {
+        if (productId == null) {
+            return null;
+        }
+        BarProductDO product = cache.get(productId);
+        if (product == null) {
+            product = productMapper.selectById(productId);
+            if (product != null) {
+                cache.put(productId, product);
+            }
+        }
+        return product;
+    }
+
+    /**
+     * 套餐里一杯的规格：fixed 是固定的那一组在套餐里指定的规格，指定了的照它（酒单上已经没有这个规格了报 GROUPON_SPEC_GONE）；
+     * 没指定的组（任选的组全都没指定）取第一个不加价的选项，没有不加价的就取第一个。加价一律不收，记成 0
+     */
+    private static List<ChosenSpec> resolveSetSpecs(BarProductDO product, List<BarGrouponDO.SpecPick> fixed) {
+        Map<String, String> wanted = new LinkedHashMap<>();
+        if (fixed != null) {
+            for (BarGrouponDO.SpecPick pick : fixed) {
+                if (pick != null && pick.getGroup() != null && pick.getOption() != null) {
+                    wanted.putIfAbsent(pick.getGroup(), pick.getOption());
+                }
+            }
+        }
+        List<ChosenSpec> chosen = new ArrayList<>();
+        if (product.getSpecs() != null) {
+            for (BarProductDO.SpecGroup group : product.getSpecs()) {
+                if (CollUtil.isEmpty(group.getOptions())) {
+                    continue;
+                }
+                String want = wanted.remove(group.getName());
+                BarProductDO.SpecOption option = want != null
+                        ? group.getOptions().stream().filter(o -> want.equals(o.getName())).findFirst()
+                                .orElseThrow(() -> exception(GROUPON_SPEC_GONE, product.getName(), want))
+                        : group.getOptions().stream().filter(o -> o.getPriceDelta() == null || o.getPriceDelta() == 0).findFirst()
+                                .orElse(group.getOptions().get(0));
+                ChosenSpec spec = new ChosenSpec();
+                spec.setGroup(group.getName());
+                spec.setOption(option.getName());
+                spec.setPriceDelta(0);
+                chosen.add(spec);
+            }
+        }
+        if (!wanted.isEmpty()) {
+            // 指定的那一组，酒单上这款酒已经没有了
+            throw exception(GROUPON_SPEC_GONE, product.getName(), wanted.values().iterator().next());
+        }
+        return chosen;
+    }
+
+    /**
+     * 加一杯到套餐的杯里：同一款酒、同一个规格的合成一行，set_qty（每份几杯）相加。
+     * label 是这一杯在内容摘要里怎么写，合成一行的用先加进来的那个
+     */
+    private static void addCup(Map<String, BarOrderItemDO> cups, Map<String, String> labels, BarProductDO product,
+                               List<ChosenSpec> specs, String label, int qty) {
+        String key = product.getId() + specs.stream().map(s -> "|" + s.getGroup() + "=" + s.getOption()).collect(Collectors.joining());
+        labels.putIfAbsent(key, label);
+        BarOrderItemDO cup = cups.computeIfAbsent(key, k -> {
+            BarOrderItemDO c = new BarOrderItemDO();
+            c.setKind(BarOrderItemDO.KIND_IN_SET);
+            c.setProductId(product.getId());
+            c.setProductName(product.getName());
+            c.setPicUrl(product.getPicUrl());
+            c.setSpecs(specs);
+            c.setSpecText(specs.stream().map(ChosenSpec::getOption).collect(Collectors.joining(" · ")));
+            c.setUnitPrice(0);
+            c.setVoidQuantity(0);
+            c.setGiftQuantity(0);
+            c.setAmount(0);
+            c.setSetQty(0);
+            return c;
+        });
+        cup.setSetQty(Math.addExact(cup.getSetQty(), qty));
+    }
+
+    /**
+     * 套餐那一行的内容摘要（抄在它的规格那一栏），写的是这一份实际有哪几杯（任选的写挑中的）：
+     * "金汤力 · 莫吉托 × 2 · 盐烤坚果""麦卡伦 12 年 整瓶 · 古典"。太长的截到 200 个字
+     */
+    private static String contentText(Map<String, BarOrderItemDO> cups, Map<String, String> labels) {
+        String text = cups.entrySet().stream().map(e -> {
+            String label = labels.getOrDefault(e.getKey(), e.getValue().getProductName());
+            return e.getValue().getSetQty() > 1 ? label + " × " + e.getValue().getSetQty() : label;
+        }).collect(Collectors.joining(" · "));
+        if (text.codePointCount(0, text.length()) <= SPEC_TEXT_MAX) {
+            return text;
+        }
+        return text.substring(0, text.offsetByCodePoints(0, SPEC_TEXT_MAX - 1)) + "…";
+    }
+
+    /**
+     * 已结清还占着桌的单再点：旧单清台（清台人是我），在这张桌接一张新单（人数照旧单，开台人是我）。
+     * 调用前旧单已经锁住。旧单那一项是这个事务刚清掉的，新单插得进；别人要接新单得先锁旧单，到时它已经不占桌了。
+     */
+    private BarOrderDO takeOver(BarOrderDO old, Long userId) {
+        BarTableDO table = requireUsableTable(old.getTableId());
+        clearTable(old.getId(), userId);
+        BarOrderDO order = newOrder(table, old.getGuests());
+        // 6.2：客人还是那一桌，负责员工、熟客照旧
+        order.setStaffId(old.getStaffId());
+        order.setCustomerTail(old.getCustomerTail());
+        order.setCustomerName(old.getCustomerName());
+        // 低消是这一桌客人的：旧单结的时候已经按它算过了，接出来的新单不再带
+        try {
+            orderMapper.insert(order);
+        } catch (DuplicateKeyException e) {
+            throw exception(ORDER_TABLE_CHANGED, table.getNo());
+        }
+        // 记下旧单接到了哪张新单：客人还坐着，旧单上没出品的几轮跟着新单留在待办里（见 pendingOwners）
+        orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                .eq(BarOrderDO::getId, old.getId())
+                .set(BarOrderDO::getNextOrderId, order.getId()));
+        return order;
+    }
+
+    /**
+     * 上一次用这个编号下的那一轮，跟这一次是不是同一件事：同一张单（或者上一次在这张已结清的桌上接的新单）、同样的酒和套餐、同样的份数。
+     * 套餐比的是哪个团购项目、几份（套餐里的杯不比）
+     */
+    private boolean samePlace(BarOrderBatchDO done, BarOrderDO order, List<PlaceItem> items, boolean backfill) {
+        if (Boolean.TRUE.equals(done.getBackfill()) != backfill) {
+            return false;
+        }
+        if (!done.getOrderId().equals(order.getId())) {
+            BarOrderDO placed = orderMapper.selectById(done.getOrderId());
+            if (placed == null || order.getStatus() != BarOrderDO.STATUS_PAID || !Objects.equals(placed.getTableId(), order.getTableId())) {
+                return false;
+            }
+        }
+        List<String> want = items.stream()
+                .map(i -> i.getGrouponId() != null ? "g" + i.getGrouponId() + "x" + i.getQuantity() : "p" + i.getProductId() + "x" + i.getQuantity())
+                .sorted().toList();
+        List<String> had = itemMapper.selectList(BarOrderItemDO::getBatchId, done.getId()).stream()
+                .filter(i -> BarOrderItemDO.kindOf(i.getKind()) != BarOrderItemDO.KIND_IN_SET)
+                .map(i -> BarOrderItemDO.kindOf(i.getKind()) == BarOrderItemDO.KIND_SET
+                        ? "g" + i.getGrouponId() + "x" + i.getQuantity() : "p" + i.getProductId() + "x" + i.getQuantity())
+                .sorted().toList();
+        return want.equals(had);
+    }
+
+    /** 把前端选的规格对一遍：每一组只能选酒单上有的选项；没选的组按第一个选项算 */
+    private List<ChosenSpec> resolveSpecs(BarProductDO product, List<SpecInput> inputs) {
+        Map<String, String> wanted = new LinkedHashMap<>();
+        if (inputs != null) {
+            for (SpecInput input : inputs) {
+                if (input.getGroup() == null || input.getOption() == null || wanted.put(input.getGroup(), input.getOption()) != null) {
+                    throw exception(SPEC_INVALID, product.getName(), String.valueOf(input.getGroup()));
+                }
+            }
+        }
+        List<ChosenSpec> chosen = new ArrayList<>();
+        if (product.getSpecs() != null) {
+            for (BarProductDO.SpecGroup group : product.getSpecs()) {
+                if (CollUtil.isEmpty(group.getOptions())) {
+                    continue;
+                }
+                String want = wanted.remove(group.getName());
+                BarProductDO.SpecOption option = want == null ? group.getOptions().get(0)
+                        : group.getOptions().stream().filter(o -> want.equals(o.getName())).findFirst()
+                        .orElseThrow(() -> exception(SPEC_INVALID, product.getName(), want));
+                ChosenSpec spec = new ChosenSpec();
+                spec.setGroup(group.getName());
+                spec.setOption(option.getName());
+                spec.setPriceDelta(option.getPriceDelta() == null ? 0 : option.getPriceDelta());
+                chosen.add(spec);
+            }
+        }
+        if (!wanted.isEmpty()) {
+            throw exception(SPEC_INVALID, product.getName(), wanted.keySet().iterator().next());
+        }
+        return chosen;
+    }
+
+    private int nextBatchNo(Long orderId) {
+        return batchMapper.selectList(BarOrderBatchDO::getOrderId, orderId).stream()
+                .mapToInt(BarOrderBatchDO::getBatchNo).max().orElse(0) + 1;
+    }
+
+    // ========== 出品 ==========
+
+    /**
+     * 这一轮出品了。已结清没清台的桌照样能出品（先付后喝的店常见）。不碰班次。
+     * 先锁单再改（整改 D）：先在事务外面查出这一轮是哪张单，事务里先锁这张单（不限状态），锁住之后再读一遍这一轮：
+     * 它的单号跟锁住的不一样（刚好被并到别的单上）报"刚并了台，刷新后再点"（BATCH_MOVED）。
+     * 这样退单锁住单子以后读到的"出没出品"一定是对的（出品后退照数据算，见 BarAdjustService）
+     */
+    public void markBatchMade(Long batchId) {
+        BarOrderBatchDO found = batchId == null ? null : batchMapper.selectById(batchId);
+        if (found == null) {
+            throw exception(BATCH_NOT_EXISTS);
+        }
+        if (Boolean.TRUE.equals(found.getMade())) {
+            return;
+        }
+        Long orderId = found.getOrderId();
+        transactionTemplate.executeWithoutResult(tx -> {
+            // 锁单是第一件事
+            lockOrder(orderId);
+            BarOrderBatchDO batch = batchMapper.selectById(batchId);
+            if (batch == null) {
+                throw exception(BATCH_NOT_EXISTS);
+            }
+            if (!orderId.equals(batch.getOrderId())) {
+                throw exception(BATCH_MOVED);
+            }
+            if (Boolean.TRUE.equals(batch.getMade())) {
+                return;
+            }
+            BarOrderBatchDO update = new BarOrderBatchDO();
+            update.setId(batchId);
+            update.setMade(true);
+            update.setMadeBy(SecurityFrameworkUtils.getLoginUserId());
+            update.setMadeAt(LocalDateTime.now());
+            batchMapper.updateById(update);
+        });
+    }
+
+    /**
+     * 吧台待办：还占着桌的单上没出品的轮次，早下的在前（规矩见类开头"待办"）。整轮都退掉了的不算。
+     * 回的 tables 是每一轮该写哪张桌：键是这一轮所在的单，值是现在占着桌的那张单（接过新单的旧单写新单的桌号）
+     */
+    public PendingBatches getPendingBatches() {
+        Map<Long, BarOrderDO> owners = pendingOwners(orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+                .isNotNull(BarOrderDO::getOpenKey)));
+        return new PendingBatches(pendingBatchesOf(owners.keySet()), owners);
+    }
+
+    /**
+     * 这几张单各有几轮待出品（桌台格子、老板待办"待出品 N 桌"、清台前"N 轮待出品 · 确认清台"用）：
+     * 占着桌的单算它自己的，加上一层层接到它的旧单上的；不占桌的（清了台、反结账中不占桌的）一律是 0，不在结果里。键是订单编号
+     */
+    public Map<Long, Integer> pendingCounts(Collection<BarOrderDO> orders) {
+        Map<Long, BarOrderDO> owners = pendingOwners(orders);
+        Map<Long, Integer> counts = new HashMap<>();
+        for (BarOrderBatchDO batch : pendingBatchesOf(owners.keySet())) {
+            counts.merge(owners.get(batch.getOrderId()).getId(), 1, Integer::sum);
+        }
+        return counts;
+    }
+
+    /**
+     * 待办算哪几张单上的轮次：heads 里还占着桌的单（open_key 不空），加上一层层接到它们的旧单
+     * （已结清没清台的桌上再点接了新单，旧单的 next_order_id 指着新单；新单后来被并走的，顺着 merged_into 接着找）。
+     * 回：键是这几张单的编号，值是现在占着桌的那一张。heads 里不占桌的不算
+     */
+    private Map<Long, BarOrderDO> pendingOwners(Collection<BarOrderDO> heads) {
+        Map<Long, BarOrderDO> owners = new HashMap<>();
+        for (BarOrderDO head : heads) {
+            if (head != null && head.getOpenKey() != null) {
+                owners.put(head.getId(), head);
+            }
+        }
+        Map<Long, BarOrderDO> frontier = new HashMap<>(owners);
+        // 接几层就找几层；最多找 20 层（防万一数据成了环）
+        for (int depth = 0; depth < 20 && !frontier.isEmpty(); depth++) {
+            Set<Long> ids = frontier.keySet();
+            List<BarOrderDO> before = orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+                    .select(BarOrderDO::getId, BarOrderDO::getStatus, BarOrderDO::getNextOrderId, BarOrderDO::getMergedInto)
+                    .and(w -> w.in(BarOrderDO::getNextOrderId, ids)
+                            .or(o -> o.eq(BarOrderDO::getStatus, BarOrderDO.STATUS_MERGED).in(BarOrderDO::getMergedInto, ids))));
+            Map<Long, BarOrderDO> next = new HashMap<>();
+            for (BarOrderDO old : before) {
+                if (owners.containsKey(old.getId())) {
+                    continue;
+                }
+                BarOrderDO head = old.getNextOrderId() != null && frontier.containsKey(old.getNextOrderId())
+                        ? frontier.get(old.getNextOrderId()) : frontier.get(old.getMergedInto());
+                if (head != null) {
+                    owners.put(old.getId(), head);
+                    next.put(old.getId(), head);
+                }
+            }
+            frontier = next;
+        }
+        return owners;
+    }
+
+    /** 这几张单上没出品的轮次（整轮退掉了的不算），早下的在前 */
+    private List<BarOrderBatchDO> pendingBatchesOf(Collection<Long> orderIds) {
+        if (CollUtil.isEmpty(orderIds)) {
+            return new ArrayList<>();
+        }
+        return batchMapper.selectList(new LambdaQueryWrapperX<BarOrderBatchDO>()
+                .in(BarOrderBatchDO::getOrderId, orderIds)
+                .eq(BarOrderBatchDO::getMade, false)
+                .gt(BarOrderBatchDO::getItemCount, 0)
+                .orderByAsc(BarOrderBatchDO::getOrderedAt).orderByAsc(BarOrderBatchDO::getId));
+    }
+
+    // ========== 换桌、并台 ==========
+
+    /** 换桌：把这张单挪到一张空闲的桌上。反结账中的单不能换 */
+    @Transactional(rollbackFor = Exception.class)
+    public void moveOrder(Long orderId, Long tableId) {
+        BarOrderDO order = lockOpenOrder(orderId);
+        if (BarSettleService.inReopen(order)) {
+            throw exception(ORDER_IN_REOPEN, "换桌");
+        }
+        if (order.getTableId().equals(tableId)) {
+            return;
+        }
+        // 6.2 搭台：这张桌上还有别的单的，不能转台
+        if (!siblings(order).isEmpty()) {
+            throw exception(SUB_BLOCKS, "转台");
+        }
+        // 6.2 预订锁着的桌也不能换过去
+        BarTableDO table = lockFreeTable(tableId);
+        rejectOccupied(table, orderMapper.selectOne(BarOrderDO::getOpenKey, tableId));
+        BarOrderDO update = new BarOrderDO();
+        update.setId(orderId);
+        update.setTableId(tableId);
+        update.setTableNo(table.getNo());
+        update.setOpenKey(tableId);
+        try {
+            orderMapper.updateById(update);
+        } catch (DuplicateKeyException e) {
+            rejectOccupied(table, lockTableOrder(tableId));
+            throw exception(TABLE_ALREADY_OPEN, table.getNo());
+        }
+    }
+
+    /**
+     * 并台：把 from 这张单上点的酒全部挪到 to 这张单上，from 那张桌空出来。任何一头在反结账中都不行。
+     * 团购套餐跟着点单记录整轮挪过去：to 的套餐部分加上 from 的（from 收过钱就不能并走，套餐券、团购优惠都是 0，不用加）。
+     * 锁完两张单之后、挪轮次之前要过这几道（整改 D 加了后三道，都在核心里查，用的是单上的栏和存下的样子）：
+     * 1. 被并走的那张打过折、减免过、抹过零、收过钱、用着预设优惠（打折、满减）的，不能并走（先取消）。
+     * 2. 两张单都用过预设优惠（挂着打折满减，或者有按优惠送的酒，后者按明细查）：报"A3 和 A5 都用过优惠"。
+     *    只有一张用过的能并；并完之后送酒记录跟着那杯酒到了新单上，新单就算用过了，不能再用别的。
+     * 3. 并进打过手动折扣的单：并进来的酒会跟着打折，所以要并的人自己就能给这个折扣：店主；或者这份手动折扣里每一样都是我给的；
+     *    或者照我的岗位查得过（我自己就能在这张单上给出这个折扣，按 to 的单点部分算）。不然报"A7 有 8 折 · 需相应权限"。
+     * 4. 并进用着预设优惠的单：要能动这条优惠（BarPayService.requirePromoHolder 那一关）。不然报"A7 用着「熟客 9 折」 · 需相应权限"。
+     * 并进来的轮次带着自己的下单时间和营业日，时段优惠照样按它们自己的时间算（预设优惠模块重算）
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void mergeOrder(Long fromId, Long toId) {
+        mergeOrder(fromId, toId, false);
+    }
+
+    /** sameTable：合并搭台子单（同一张桌上的并进主单），不查"有子单不能并台" */
+    @Transactional(rollbackFor = Exception.class)
+    public void mergeOrder(Long fromId, Long toId, boolean sameTable) {
+        if (fromId == null || fromId.equals(toId)) {
+            throw exception(ORDER_MERGE_SELF);
+        }
+        // 两张单按编号从小到大锁，免得两个人反着并的时候互相卡死
+        BarOrderDO first = lockOpenOrder(Math.min(fromId, toId));
+        BarOrderDO second = lockOpenOrder(Math.max(fromId, toId));
+        BarOrderDO from = first.getId().equals(fromId) ? first : second;
+        BarOrderDO to = first.getId().equals(toId) ? first : second;
+        if (BarSettleService.inReopen(from) || BarSettleService.inReopen(to)) {
+            throw exception(ORDER_IN_REOPEN, "并台");
+        }
+        // 6.2 搭台：这张桌上还有别的单的，不能并到别的桌去
+        if (!sameTable && !siblings(from).isEmpty()) {
+            throw exception(SUB_BLOCKS, "并台");
+        }
+        // 1. 被并走的那张干不干净（用着打折满减类的预设优惠也算不干净：先取消）
+        if (rateOf(from) != 100 || nz(from.getReduceAmount()) != 0 || Boolean.TRUE.equals(from.getWipeZero())
+                || from.getPromoId() != null
+                || nz(from.getPaidAmount()) != 0 || paymentMapper.selectCount(BarPaymentDO::getOrderId, fromId) > 0) {
+            throw exception(ORDER_MERGE_DIRTY);
+        }
+        // 2. 两张都用过预设优惠的不能并
+        if (hasPromoGift(fromId) && (to.getPromoId() != null || hasPromoGift(toId))) {
+            throw exception(ORDER_MERGE_PROMO, from.getTableNo(), to.getTableNo());
+        }
+        // 3、4. 并进打过折、用着预设优惠的单，要有那个权限
+        requireMergeInto(to);
+        // 挪过去的轮次接着排号
+        int no = nextBatchNo(toId);
+        List<BarOrderBatchDO> batches = batchMapper.selectList(new LambdaQueryWrapperX<BarOrderBatchDO>()
+                .eq(BarOrderBatchDO::getOrderId, fromId).orderByAsc(BarOrderBatchDO::getBatchNo));
+        for (BarOrderBatchDO batch : batches) {
+            BarOrderBatchDO update = new BarOrderBatchDO();
+            update.setId(batch.getId());
+            update.setOrderId(toId);
+            update.setBatchNo(no++);
+            batchMapper.updateById(update);
+        }
+        itemMapper.update(null, new LambdaUpdateWrapper<BarOrderItemDO>()
+                .eq(BarOrderItemDO::getOrderId, fromId).set(BarOrderItemDO::getOrderId, toId));
+        BarOrderDO update = new BarOrderDO();
+        update.setId(toId);
+        update.setTotalAmount(Math.addExact(to.getTotalAmount(), from.getTotalAmount()));
+        update.setGrouponAmount(Math.addExact(nz(to.getGrouponAmount()), nz(from.getGrouponAmount())));
+        update.setGuests(Math.min(99, to.getGuests() + from.getGuests()));
+        orderMapper.updateById(update);
+        closeOrder(fromId, BarOrderDO.STATUS_MERGED, toId, null);
+        // 并进来之后合计变了：内存里的 to 先同步好（合计、套餐部分），再让预设优惠跟着重算
+        to.setTotalAmount(update.getTotalAmount());
+        to.setGrouponAmount(update.getGrouponAmount());
+        to.setGuests(update.getGuests());
+        totalNotifier.changed(to);
+        // to 收过钱：单点部分变多了，抵不满的代金券抵回去
+        if (paidNet(to) > 0) {
+            voucherFit.fit(to);
+        }
+    }
+
+    /**
+     * 并进 to 这张单的那两道（见 mergeOrder 的第 3、4 道）：to 有手动折扣，要并的人是店主、或者每一样都是他给的、或者照他的岗位
+     * 能在 to 上给出这个折扣（按 to 的单点部分算）；to 用着预设优惠，要能动这条优惠。调用前 to 已经锁住
+     */
+    private void requireMergeInto(BarOrderDO to) {
+        BarPermService.Perms me = permService.current();
+        Long meId = SecurityFrameworkUtils.getLoginUserId();
+        int rate = rateOf(to);
+        int reduce = nz(to.getReduceAmount());
+        if ((rate != 100 || reduce != 0) && !me.isOwner()) {
+            boolean mine = (rate == 100 || Objects.equals(meId, to.getRateBy())) && (reduce == 0 || Objects.equals(meId, to.getReduceBy()));
+            if (!mine) {
+                int normal = nz(to.getTotalAmount()) - nz(to.getGrouponAmount());
+                long after = Math.max(0L, (long) BarGrouponMath.afterRate(normal, rate) - reduce);
+                try {
+                    permService.requireDiscount(normal, rate, reduce, after);
+                } catch (ServiceException e) {
+                    String text = BarDiscountLogService.manualText(rate, reduce);
+                    // "A7 有 8 折"：数字开头的前面空一格
+                    throw exception(ORDER_MERGE_DISCOUNT, to.getTableNo(), Character.isDigit(text.charAt(0)) ? " " + text : text);
+                }
+            }
+        }
+        if (to.getPromoId() != null && !payService.canTouchPromo(to)) {
+            throw exception(ORDER_MERGE_PROMO_DENIED, to.getTableNo(), BarDiscountLogService.promoText(to.getPromoName()));
+        }
+    }
+
+    /**
+     * 这张单上（按明细查：并台带过来的酒也算）有没有按预设优惠送的记录。送了又退的也算（用过就是用过）。
+     * 并台、预设优惠模块（一张单一条：送酒和打折满减互斥）都用它
+     */
+    public boolean hasPromoGift(Long orderId) {
+        return !getPromoGifts(orderId).isEmpty();
+    }
+
+    /** 这张单上（按明细查）按预设优惠送的记录，晚送的在前。没有是空列表 */
+    public List<BarOrderAdjustDO> getPromoGifts(Long orderId) {
+        if (orderId == null) {
+            return new ArrayList<>();
+        }
+        List<Long> itemIds = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                        .eq(BarOrderItemDO::getOrderId, orderId).select(BarOrderItemDO::getId))
+                .stream().map(BarOrderItemDO::getId).toList();
+        if (itemIds.isEmpty()) {
+            return new ArrayList<>();
+        }
+        return adjustMapper.selectList(new LambdaQueryWrapperX<BarOrderAdjustDO>()
+                .in(BarOrderAdjustDO::getItemId, itemIds)
+                .eq(BarOrderAdjustDO::getType, BarOrderAdjustDO.TYPE_GIFT)
+                .isNotNull(BarOrderAdjustDO::getPromoId)
+                .orderByDesc(BarOrderAdjustDO::getId));
+    }
+
+    // ========== 反结账 ==========
+
+    /**
+     * 反结账：已结清的单改回进行中，改完再结清。写一条反结账记录冲掉最近那次结清，原来那天那班的数一分不动。
+     * 谁能做、不能反结账的、反结账期间能做什么，见类开头。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void reopenOrder(Long id) {
+        // 1. 锁单是第一件事
+        BarOrderDO order = lockOrder(id);
+        // 2. 核对：已结账；结清后没退过款
+        if (order.getStatus() != BarOrderDO.STATUS_PAID) {
+            throw exception(ORDER_NOT_SETTLED);
+        }
+        if (hasRefundAfterSettle(id)) {
+            throw exception(REOPEN_HAS_REFUND);
+        }
+        // 6.2：有签单还没回款的不能反结账
+        if (order.getCreditAmount() != null && order.getCreditAmount() > 0) {
+            throw exception(CREDIT_BLOCKS_REOPEN);
+        }
+        // 3. 最近那次还没被冲掉的结清（补老数据之前结清的单可能没有记录，当没结清处理）
+        BarOrderSettleDO settle = settleService.latestSettle(id);
+        if (settle == null) {
+            throw exception(ORDER_NOT_SETTLED);
+        }
+        // 4. 按住班次（没班自动开一班，差额要落在某一班里）
+        BarShiftLock.Held held = shiftLock.hold("反结账");
+        // 5. 查权限：那次结清的那一班就是现在按住的这一班，说明它还开着（交班要等这次做完）；不是就只放行店主。
+        //    不够就报错，整个事务回滚，第 4 步顺手开的班也一起撤掉
+        permService.requireReopen(settle.getShiftId() != null && settle.getShiftId().equals(held.id()));
+        // 6. 写反结账记录：把那次结清原样抄一份冲掉，班次、营业日、谁、几点是这一次的
+        settleService.reverse(settle, held);
+        // 7. 单子改回进行中。桌子不动（open_key 不改）
+        int reopenCount = (order.getReopenCount() == null ? 0 : order.getReopenCount()) + 1;
+        LocalDateTime now = LocalDateTime.now();
+        Long me = SecurityFrameworkUtils.getLoginUserId();
+        orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                .eq(BarOrderDO::getId, id)
+                .set(BarOrderDO::getStatus, BarOrderDO.STATUS_OPEN)
+                .set(BarOrderDO::getPayAmount, null)
+                .set(BarOrderDO::getClosedAt, null)
+                .set(BarOrderDO::getClosedShiftId, null)
+                .set(BarOrderDO::getReopenCount, reopenCount)
+                .set(BarOrderDO::getReopenedAt, now)
+                .set(BarOrderDO::getReopenedBy, me));
+        // 8. 代金券按改回进行中的样子重算一遍抵多少（防御：结清后退过款的单不能反结账，正常算出来跟结清时一样，什么都不改）。
+        //    内存里的 order 先改成进行中，不然 BarVoucherFit 当它是结清的单，不算
+        order.setStatus(BarOrderDO.STATUS_OPEN);
+        order.setPayAmount(null);
+        order.setClosedAt(null);
+        order.setClosedShiftId(null);
+        order.setReopenCount(reopenCount);
+        order.setReopenedAt(now);
+        order.setReopenedBy(me);
+        voucherFit.fit(order);
+    }
+
+    /**
+     * 这几张单里，现在登录的人能反结账哪几张（给界面藏按钮用；真做的时候以 reopenOrder 事务里的判断为准）。
+     * 只看已结清的：结清后退过款的不行；最近那次结清所在的那一班还开着，店主和能退款的能做；交了的只有店主。
+     */
+    public Set<Long> getReopenableIds(Collection<BarOrderDO> orders) {
+        List<Long> paidIds = orders.stream().filter(o -> o.getStatus() == BarOrderDO.STATUS_PAID).map(BarOrderDO::getId).toList();
+        if (paidIds.isEmpty()) {
+            return new HashSet<>();
+        }
+        BarPermService.Perms perms = permService.current();
+        if (!perms.isOwner() && !perms.isCanRefund()) {
+            return new HashSet<>();
+        }
+        BarShiftDO open = shiftMapper.selectOne(BarShiftDO::getStatus, BarShiftDO.STATUS_OPEN);
+        Set<Long> refunded = refundMapper.selectList(new LambdaQueryWrapperX<BarRefundDO>()
+                        .in(BarRefundDO::getOrderId, paidIds).eq(BarRefundDO::getAfterSettle, true))
+                .stream().map(BarRefundDO::getOrderId).collect(Collectors.toSet());
+        Map<Long, BarOrderSettleDO> latest = latestSettles(paidIds);
+        Set<Long> result = new HashSet<>();
+        for (Long id : paidIds) {
+            BarOrderSettleDO settle = latest.get(id);
+            if (settle == null || refunded.contains(id)) {
+                continue;
+            }
+            boolean stillOpen = open != null && settle.getShiftId() != null && settle.getShiftId().equals(open.getId());
+            if (BarPermService.canReopen(perms, stillOpen)) {
+                result.add(id);
+            }
+        }
+        return result;
+    }
+
+    /** 这几张单各自最近一次还没被冲掉的结清记录（同 BarSettleService.latestSettle，一次查完） */
+    private Map<Long, BarOrderSettleDO> latestSettles(Collection<Long> orderIds) {
+        Map<Long, List<BarOrderSettleDO>> byOrder = settleMapper.selectList(new LambdaQueryWrapperX<BarOrderSettleDO>()
+                        .in(BarOrderSettleDO::getOrderId, orderIds).orderByAsc(BarOrderSettleDO::getId))
+                .stream().collect(Collectors.groupingBy(BarOrderSettleDO::getOrderId));
+        Map<Long, BarOrderSettleDO> result = new HashMap<>();
+        byOrder.forEach((orderId, list) -> {
+            Set<Long> reversed = list.stream().filter(BarSettleService::isReopen).map(BarOrderSettleDO::getRefId).collect(Collectors.toSet());
+            for (int i = list.size() - 1; i >= 0; i--) {
+                BarOrderSettleDO s = list.get(i);
+                if (BarSettleService.isSettle(s) && !reversed.contains(s.getId())) {
+                    result.put(orderId, s);
+                    return;
+                }
+            }
+        });
+        return result;
+    }
+
+    private boolean hasRefundAfterSettle(Long orderId) {
+        return refundMapper.selectCount(new LambdaQueryWrapperX<BarRefundDO>()
+                .eq(BarRefundDO::getOrderId, orderId).eq(BarRefundDO::getAfterSettle, true)) > 0;
+    }
+
+    // ========== 查 ==========
+
+    public BarOrderDO getOrder(Long id) {
+        return orderMapper.selectById(id);
+    }
+
+    /** 几张单，按编号 */
+    public Map<Long, BarOrderDO> getOrderMap(Collection<Long> ids) {
+        if (CollUtil.isEmpty(ids)) {
+            return new HashMap<>();
+        }
+        return orderMapper.selectByIds(new HashSet<>(ids)).stream().collect(Collectors.toMap(BarOrderDO::getId, o -> o));
+    }
+
+    /** 几笔收款，按编号（今日订单的退款那几行要写退的是哪种团购券） */
+    public Map<Long, BarPaymentDO> getPaymentMap(Collection<Long> ids) {
+        Set<Long> wanted = ids == null ? new HashSet<>() : ids.stream().filter(Objects::nonNull).collect(Collectors.toSet());
+        if (wanted.isEmpty()) {
+            return new HashMap<>();
+        }
+        return paymentMapper.selectByIds(wanted).stream().collect(Collectors.toMap(BarPaymentDO::getId, p -> p));
+    }
+
+    /**
+     * 桌台上的单：进行中的（含反结账中不占桌的）、已结清还占着桌的。早开的在前。
+     * 桌台图只画占着桌的（open_key 不是空）；反结账中不占桌的只在未结里出现。
+     */
+    public List<BarOrderDO> getTableOrderList() {
+        return orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+                .and(w -> w.eq(BarOrderDO::getStatus, BarOrderDO.STATUS_OPEN)
+                        .or(o -> o.eq(BarOrderDO::getStatus, BarOrderDO.STATUS_PAID).isNotNull(BarOrderDO::getOpenKey)))
+                .orderByAsc(BarOrderDO::getOpenedAt).orderByAsc(BarOrderDO::getId));
+    }
+
+    public List<BarOrderBatchDO> getBatchList(Collection<Long> orderIds) {
+        if (CollUtil.isEmpty(orderIds)) {
+            return Collections.emptyList();
+        }
+        return batchMapper.selectList(new LambdaQueryWrapperX<BarOrderBatchDO>()
+                .in(BarOrderBatchDO::getOrderId, orderIds).orderByAsc(BarOrderBatchDO::getBatchNo));
+    }
+
+    public List<BarOrderItemDO> getItemListByBatchIds(Collection<Long> batchIds) {
+        if (CollUtil.isEmpty(batchIds)) {
+            return Collections.emptyList();
+        }
+        return itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                .in(BarOrderItemDO::getBatchId, batchIds).orderByAsc(BarOrderItemDO::getId));
+    }
+
+    /**
+     * 今日订单能看的那一天：不填是今天的营业日；形如 2026-11-29，最多往前 7 天，不能看以后的。
+     * 不对的报"只能看最近 7 天的"
+     */
+    public LocalDate requireRecentDay(String date) {
+        LocalDate today = bizDayService.today();
+        if (date == null || date.isBlank()) {
+            return today;
+        }
+        LocalDate day;
+        try {
+            day = LocalDate.parse(date.trim());
+        } catch (DateTimeParseException e) {
+            throw exception(ORDER_DAY_INVALID);
+        }
+        if (day.isAfter(today) || day.isBefore(today.minusDays(DAY_LOG_MAX_DAYS))) {
+            throw exception(ORDER_DAY_INVALID);
+        }
+        return day;
+    }
+
+    // ========== 内部用的 ==========
+
+    /** 锁住一张单，不管它是什么状态。要在事务里调用，事务结束时自动放开 */
+    private BarOrderDO lockOrder(Long id) {
+        BarOrderDO order = id == null ? null : orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
+                .eq(BarOrderDO::getId, id).last("FOR UPDATE"));
+        if (order == null) {
+            throw exception(ORDER_NOT_EXISTS);
+        }
+        return order;
+    }
+
+    /** 锁住一张进行中的单。要在事务里调用，事务结束时自动放开 */
+    private BarOrderDO lockOpenOrder(Long id) {
+        BarOrderDO order = lockOrder(id);
+        if (order.getStatus() != BarOrderDO.STATUS_OPEN) {
+            throw exception(ORDER_NOT_OPEN);
+        }
+        return order;
+    }
+
+    /** 加锁读这张桌现在挂着的单（插不进、改不过去之后重查用：普通读可能看不到别人刚提交的那一行） */
+    private BarOrderDO lockTableOrder(Long tableId) {
+        return orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
+                .eq(BarOrderDO::getOpenKey, tableId).last("FOR SHARE"));
+    }
+
+    /** 这张桌挂着单就拦住：已结清没清台的报"A3 已结清，先清台"，进行中的报"A3 已经开台了" */
+    private static void rejectOccupied(BarTableDO table, BarOrderDO hanging) {
+        if (hanging == null) {
+            return;
+        }
+        if (hanging.getStatus() == BarOrderDO.STATUS_PAID) {
+            throw exception(ORDER_TABLE_SETTLED, table.getNo());
+        }
+        throw exception(TABLE_ALREADY_OPEN, table.getNo());
+    }
+
+    private static BarOrderDO newOrder(BarTableDO table, Integer guests) {
+        BarOrderDO order = new BarOrderDO();
+        order.setTableId(table.getId());
+        order.setTableNo(table.getNo());
+        order.setGuests(guests);
+        order.setTotalAmount(0);
+        order.setGrouponAmount(0);
+        order.setGrouponPaid(0);
+        order.setGrouponOff(0);
+        order.setDiscountRate(100);
+        order.setReduceAmount(0);
+        order.setWipeZero(false);
+        order.setPaidAmount(0);
+        order.setRefundAmount(0);
+        order.setStatus(BarOrderDO.STATUS_OPEN);
+        order.setOpenKey(table.getId());
+        order.setOpenedBy(SecurityFrameworkUtils.getLoginUserId());
+        order.setOpenedAt(LocalDateTime.now());
+        return order;
+    }
+
+    /** 清台：已结清的单从桌上拿下来，记下谁几点清的。调用前这张单已经锁住 */
+    private void clearTable(Long id, Long userId) {
+        orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                .eq(BarOrderDO::getId, id)
+                .set(BarOrderDO::getOpenKey, null)
+                .set(BarOrderDO::getClearedAt, LocalDateTime.now())
+                .set(BarOrderDO::getClearedBy, userId));
+    }
+
+    /**
+     * 撤掉接出来的新单以后，旧单回到桌上（已结清没清台）：占回新单刚腾出来的那张桌。桌号写新单的：接了新单以后换过桌的，
+     * 客人坐在新桌上，旧单上没出品的轮次在待办里本来就写新桌（见 pendingOwners）。清台记录、接到哪张新单都清掉
+     * （以后客人再点，照样从这张已结清的单接新单）。调用前两张单都锁住了，新单已经腾出了桌（同一个事务里，不会撞上开台的唯一索引）
+     */
+    private void backOnTable(Long oldId, BarOrderDO from) {
+        orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                .eq(BarOrderDO::getId, oldId)
+                .set(BarOrderDO::getOpenKey, from.getOpenKey())
+                .set(BarOrderDO::getTableId, from.getTableId())
+                .set(BarOrderDO::getTableNo, from.getTableNo())
+                .set(BarOrderDO::getNextOrderId, null)
+                .set(BarOrderDO::getClearedAt, null)
+                .set(BarOrderDO::getClearedBy, null));
+    }
+
+    /** 结束一张单（撤台、并台）：改状态、把桌腾出来、记下结束时间。撤台有班时记下是哪一班 */
+    private void closeOrder(Long id, int status, Long mergedInto, Long shiftId) {
+        orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                .eq(BarOrderDO::getId, id)
+                .set(BarOrderDO::getStatus, status)
+                .set(BarOrderDO::getOpenKey, null)
+                .set(BarOrderDO::getMergedInto, mergedInto)
+                .set(BarOrderDO::getClosedShiftId, shiftId)
+                .set(BarOrderDO::getClosedAt, LocalDateTime.now()));
+    }
+
+    /**
+     * 6.2 要往一张桌上放单（开台、换桌过去）之前：先锁住这张桌的那一行，再看它今晚有没有被预订锁着，锁着就报错
+     * （只看今晚的预订；订了以后哪一天的不拦，见 BarReservationService）。
+     * 新建预订（BarReservationService.create）也先锁这一行，所以"锁台"和"开台"同时来只有一个成。
+     * 看预订用的是加锁的读：这次操作前面可能已经读过别的东西，普通的读看不到刚提交的预订。
+     */
+    BarTableDO lockFreeTable(Long tableId) {
+        BarTableDO table = requireUsableTable(tableId);
+        tableMapper.selectOne(new LambdaQueryWrapperX<BarTableDO>().eq(BarTableDO::getId, tableId).last("FOR UPDATE"));
+        if (!reservationMapper.selectList(new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarReservationDO>()
+                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarReservationDO::getOpenKey, BarReservationService.keyOf(tableId, BarReservationService.today())).last("FOR SHARE")).isEmpty()) {
+            throw exception(RESERVE_LOCKED, table.getNo());
+        }
+        return table;
+    }
+
+    private BarTableDO requireUsableTable(Long tableId) {
+        BarTableDO table = tableId == null ? null : tableMapper.selectById(tableId);
+        if (table == null) {
+            throw exception(TABLE_NOT_EXISTS);
+        }
+        if (table.getStatus() != BarTableDO.STATUS_ENABLED) {
+            throw exception(TABLE_DISABLED);
+        }
+        return table;
+    }
+
+    /** 已收净额 = 收到过的 − 退回去的 */
+    private static int paidNet(BarOrderDO order) {
+        return nz(order.getPaidAmount()) - nz(order.getRefundAmount());
+    }
+
+    /** 手动折扣，空的当不打折 */
+    private static int rateOf(BarOrderDO order) {
+        return order.getDiscountRate() == null ? 100 : order.getDiscountRate();
+    }
+
+    private static int nz(Integer value) {
+        return value == null ? 0 : value;
+    }
+
+    /**
+     * 吧台待办（getPendingBatches）：batches 是没出品的轮次，早下的在前；tables 的键是轮次所在的单，值是现在占着桌的那张单
+     * （桌号写它的：接过新单的旧单、后来换了桌的，写客人现在坐的那张桌）
+     */
+    public record PendingBatches(List<BarOrderBatchDO> batches, Map<Long, BarOrderDO> tables) {
+    }
+
+    /** 拼好、还没插的一样：一款酒（cups 是空的）；或者一份套餐，row 是套餐那一行，cups 是下面几杯 */
+    private record Entry(BarOrderItemDO row, List<BarOrderItemDO> cups) {
+        boolean isSet() {
+            return BarOrderItemDO.kindOf(row.getKind()) == BarOrderItemDO.KIND_SET;
+        }
+    }
+
+    /**
+     * 下单时的一样：一款酒（productId、几份、选了哪些规格），或者一份团购套餐（grouponId、几份、任选的组挑了哪几杯），两样只能有一样。
+     * 注意这里没有价格，价格由后端自己算（酒按酒单，套餐按团购项目上的团购价）
+     */
+    @Data
+    public static class PlaceItem {
+        private Long productId;
+        /** 团购套餐：哪个团购项目 */
+        private Long grouponId;
+        /** 几份 */
+        private Integer quantity;
+        /** 6.2 挂起：先下单、晚点再叫吧台做 */
+        private Boolean hold;
+        private List<SpecInput> specs;
+        /** 团购套餐里任选的组挑了哪几杯。只给任选的组；固定的组不用传 */
+        private List<Pick> picks;
+    }
+
+    @Data
+    public static class SpecInput {
+        private String group;
+        private String option;
+    }
+
+    /** 套餐里任选的一组挑了一款：line 是第几组（从 0 数起，跟团购项目 contents 的顺序一样）、哪款酒、几杯（每份套餐里） */
+    @Data
+    public static class Pick {
+        private Integer line;
+        private Long productId;
+        private Integer quantity;
+    }
+
+}

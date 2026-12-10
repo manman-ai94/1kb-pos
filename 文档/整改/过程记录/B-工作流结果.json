@@ -1,0 +1,905 @@
+{
+ "pkgResults": [
+  {
+   "name": "WP-B0 地基",
+   "changed": [
+    "代码/backend/sql/bar/020_position_perms.sql（新）：岗位表加 gift_cap、can_see_sales、can_see_books、can_promo、can_admin；can_see_shop 留着只改注释；把原来的“看全店的数”迁成“看营业数”；所有叫“店长”的岗位开上后台管理和建优惠（照方案 2.2）",
+    "代码/backend/sql/bar/021_staff_password.sql（新）：员工表加 must_change_pwd，老账号补 0",
+    "代码/backend/sql/bar/022_promo_positions.sql（新）：优惠表加 position_ids，老优惠补成这家店当时所有的岗位",
+    "代码/backend/sql/bar/023_gift_quota.sql（新）：员工表加 gift_shift_id、gift_used；退单记录加 from_gift、ref_id、split_of 三栏，加 idx_tenant_ref、idx_tenant_item、idx_tenant_split 三个索引；进行中那一班已经送出去的补进计数",
+    "代码/backend/yudao-module-bar/.../dal/dataobject/BarPositionDO.java：加 giftCap（总是写）、canSeeSales、canSeeBooks、canPromo、canAdmin；canSeeShop 不再跟数据库对应，只留一对过渡用的读写方法（读写的其实是 canSeeSales），联调时删",
+    "代码/backend/yudao-module-bar/.../dal/dataobject/BarStaffDO.java：加 mustChangePwd、giftShiftId、giftUsed；类注释写明岗位那一栏是总是写的，改别的栏不能用 updateById",
+    "代码/backend/yudao-module-bar/.../dal/dataobject/BarPromoDO.java：加 positionIds（List<Long>，JacksonTypeHandler）",
+    "代码/backend/yudao-module-bar/.../dal/dataobject/BarOrderAdjustDO.java：加 fromGift、refId、splitOf",
+    "代码/backend/yudao-module-bar/.../enums/BarRoles.java：OWNER（店主）、ADMIN（@barPermService.canAdmin()）；CAN_MANAGE 标作废，值等于 OWNER",
+    "代码/backend/yudao-module-bar/.../enums/ErrorCodeConstants.java：新加 1_100_007_011 到 030 共 20 个错误码",
+    "代码/backend/yudao-module-bar/.../service/BarPermService.java：重写。Perms 加了 positionId、giftCap、canSeeSales、canSeeBooks、canPromo、canAdmin、readOnly，还有 platformView()；新加 visiting()，current() 第一步先认出是不是平台进店；新加 canAdmin()、requireSeeSales/SeeBooks/Admin/Promo、requireShiftOrSales（返回这个人的权限）、within/requireWithin、promoWithin/requirePromoWithin(me, promo, existing)、canUsePromo 和静态的 canUsePromoPositions、floorText/yuanText；requireOwner、requireReopen 确认读的都是 current()；留着作废的 requireSeeShop() 和 Perms.isCanSeeShop()；类开头注释照方案 3.3",
+    "代码/backend/yudao-module-bar/.../framework/BarAccountRules.java（新）：在底座方法上加的切面，一共切六处：建店、createUser、updateUser、registerUser 之前查账号名全平台不重名；updateUserStatus 启用之前查在职名额；handleTenantInfo 外面包一层，让停用的账号不占名额",
+    "代码/backend/yudao-module-bar/.../framework/BarVisitGuard.java（新）：平台带 visit-tenant-id 进店时，不是 GET、HEAD、OPTIONS 的请求一律报 PLATFORM_VIEW_ONLY；登录人不是平台账号却带了别家店的进店头，不管看还是改都拒绝；常量 PLATFORM_TENANT_ID=1",
+    "代码/backend/yudao-module-bar/.../framework/BarBaseApiGuard.java（新）：底座的 /admin-api/system/user/import 一律报 ACCOUNT_IMPORT_OFF",
+    "代码/backend/yudao-module-bar/.../framework/BarWebConfig.java（新）：两个拦截器排在最前面挂上。BarVisitGuard 挂在 /admin-api/** 上，跳过 yudao.tenant.ignore-visit-urls 里那几条",
+    "代码/tests/lib.mjs：call 多一个 headers；addPosition 改成发新字段（不传 giftCap 就是不限）；新加 visit(root, shop)、pwd(who, old, new)（原样返回接口结果）、quota(who)（返回 data，出错直接报错）、clearRoleCache(userId)（删 Redis 里的 user_role_ids:{编号}）；addPosition 里有两处标了“过渡，联调时删掉”"
+   ],
+   "deviations": [
+    "方案说 BarPositionDO 去掉 canSeeShop。我让它不再跟数据库对应，但留了一对作废的读写方法（读写的都是 canSeeSales）。原因：WP-B1 的 BarStaffService.preset 现在还在调 setCanSeeShop，不留就编译不过，交付标准要求能编译；A 的岗位接口 PositionVO 里 canSeeShop 是必填，留着它，老接口照样把“看全店的数”存成“看营业数”，跟 020 的迁移是一个意思。联调时删。",
+    "方案 4.2 说 /bar/shop/me 的 perms 去掉 canSeeShop。过渡期我还让它带着这个字段（值等于 canSeeSales）。原因：商家端的 home/index.vue 和 shift/index.vue（归 WP-B5a、B5b）还在用 me.perms.canSeeShop 区分老板版和店员版，不带的话，过渡期店主会看到店员版。联调删掉 Perms.isCanSeeShop() 之后，这个字段自动没了。",
+    "tests/lib.mjs 的 addPosition 加了两处过渡：老测试传的 canSeeShop 照 020 的迁移当成 canSeeSales；请求体里另外带上 canSeeShop。原因：方案的新写法只发新字段，可在 WP-B1 改 PositionVO 之前，A 的接口必须收到 canSeeShop，否则报“请选能不能看全店的数”，测试里所有建岗位、加员工都会失败。B1 改完以后，后端不认这个字段。",
+    "交付标准原本预计 bar-staff、bar-digest、bar-ledger、bar-output、bar-perf 那几条会失败。有上面几处过渡，这几条现在都过。198 条里只有 bar-login 的“同一个账号名在两家店都有”失败：底座建用户已经建不出同名账号了，这是 B 改了规矩、本来就该变的（归 WP-B1 改测试）。",
+    "方案要在写进店拦截器之前，先跑 WP-B1 的 scripts/probe-visit.mjs。拦截器在我这一包，所以我先用一个临时脚本（放在临时目录，没进项目）对着 A 做完的后端调了同一串接口，结果写在 checks 里，跟方案 3.0.6 读代码得出的结论一致。B1 照样要写 probe-visit.mjs，只是它现在跑出来的是装了拦截器以后的样子。",
+    "补了三处方案没写到的细节（Claude 定）：自己“不能优惠”的人给别人开任何折扣，报 PERM_GRANT_SWITCH「打折和减免」，不报“最多优惠到 10 折”；自己不能优惠的人建打折、满减的优惠，报 PERM_DENIED“打折和减免”；不认识的优惠方式只有店主能建、能改（报 PROMO_ABOVE_ME）。",
+    "requireShiftOrSales() 返回这个人的 Perms，方便 WP-B2 直接替掉 BarShiftController.requireView()。另外加了静态方法 canUsePromoPositions(me, 岗位名单)，canUsePromo 也是调它；D 方案要“按单上存下来的名单查”，可以直接用。还加了 floorText、yuanText 两个把数变成给人看的文字的小工具。",
+    "两个拦截器排在最前面（HIGHEST_PRECEDENCE），比底座的进店拦截器先跑。这样店主带别家店的进店头时，报的是我们的 PLATFORM_VIEW_ONLY（方案要求用同一个错误码），而不是底座的“您无权切换租户”。",
+    "BarAccountRules 没注入 TenantService，改用 TenantMapper 查店：TenantService 自己就被这个切面切着，注入它容易在启动时绕成圈。",
+    "STAFF_SELF_EDIT 文字里的引号改成了「我的」，跟这个文件里别的错误文字一样用「」，字本身没改。"
+   ],
+   "needOthers": [
+    "WP-B1 BarStaffService：preset 现在靠 BarPositionDO 的过渡方法 setCanSeeShop 才编译得过，按 3.0.1 改用新字段时把它去掉。createStaff 要把 userService.createUser 包进 DataPermissionUtils.executeIgnore：底座数名额的 selectCount 受数据范围限制，店长来调时只数得到他自己。原来那段全平台重名检查删掉（切面已经管了）。",
+    "WP-B1 BarShopController：平台进店时 /bar/shop/me 现在还是报“系统异常”（拿平台账号去那家店查用户，查到的是空），照 3.0.6 第 3 步改。BarAuthController 可以改用 BarVisitGuard.PLATFORM_TENANT_ID。",
+    "WP-B1 tests/bar-login.test.mjs：“同一个账号名在两家店都有”这一条现在失败，照方案 7.3 改。",
+    "联调：tests/bar-shift-report.test.mjs 第 39 行 addStaff(A, '店长', { canSeeShop: true }) 要改成 { canSeeSales: true }。这是 A 新加的测试，B 方案的几个包里都没列它；现在靠 lib.mjs 的过渡在过，联调删掉过渡以后会失败。",
+    "联调要删的过渡件：BarPositionDO 的 canSeeShop 字段和那两个方法；BarPermService.requireSeeShop() 和 Perms.isCanSeeShop()；tests/lib.mjs addPosition 里两处标了“过渡，联调时删掉”的。删完再 grep 一遍 canSeeShop。BarRoles.CAN_MANAGE 等 E 改完 BarWineController 以后，收尾时再删。",
+    "WP-B5a：app/src/components/PerfPanel.vue 里负数显示成“¥−”的问题，任务里写了这个文件在 B5a 那一包，我没动。",
+    "WP-B3：B3 改好 BarPromoService 之前，用 A 的接口新建的优惠 position_ids 是空的，按 B 的规矩等于只有店主能用；B3 的新建在不传 positionIds 时要补成当时所有的岗位。退单记录和员工表的新栏都已经有了，赠送计数照 3.0.7 用 LambdaUpdateWrapper 只改那两栏。"
+   ],
+   "unfinished": [
+    "文档（05 的 B 完成记录、CLAUDE.md、02、03）不归这一包，没写。平台进店的实测结果写在 checks 里，留给写 05 的人用。"
+   ],
+   "checks": "1) 后端构建：bash 代码/scripts/build-locked.sh 能过，打出来的包里有新的类。\n2) 副本库：把 数据库备份/barpos-20261130-210833.sql.gz 恢复到临时库 barpos_b0_check，按顺序跑 020 到 023，都通过。跑完 219 个开着“看全店的数”的岗位都迁成了“看营业数”，69 个店长开上了后台管理和建优惠，208 条优惠都补上了岗位，197 个员工补上了赠送计数。查完把临时库删了。\n3) 本机库：迁移前又备份了一次（数据库备份/barpos-20261130-212557.sql.gz），再跑 restart-backend.sh --build，四个脚本执行成功，后端起来了。演示店二楼酒馆迁完的样子：店长开了退单、赠送、7 折、退款、交班、看营业数、建优惠、后台管理，没开看账和提成；调酒师、服务员两个新开关都是关的；5 条优惠都是 [48, 49, 50]；小周、阿杰不用改密码、赠送计数是 0（开着的那一班还没送过）。顺手查了重名账号（只看没改）：真店里没有重名。重名的只有测试留下的“same……”（在已经删掉的测试店里），还有“test”（平台里底座自带的示例账号，加上已删掉的示例店“小租户”里同名的一个）。\n4) 自动测试 node --test tests/ 一共跑了 5 遍：第一遍在过渡改动之前，后面 4 遍是最终代码（lib.mjs 改动前后各连跑两遍）。每遍都是 198 条过 197 条，只有 bar-login 的“同一个账号名在两家店都有”失败（B 改了规矩，归 WP-B1 改）。\n5) 这一包的自查（临时脚本，没进项目），全过：平台进店时看分类、老板工作台、房租工资都能看；POST、PUT、DELETE、底座建用户、开台都报 1100007026，分类数没变；/system/auth/** 不拦；不带进店头时平台照常开关模块。店主带别家店的进店头，看和改都报 1100007026。导入用户对店主和平台都报 1100007030。建店时店主账号名撞了别家店的（只是大小写不同也算）报 1100007007，那家店也没建出来；用底座在 B 店建 A 店已有的账号名、用底座把账号名改成别人的，都报 1100007007。名额上限 3 时：第四个建不了；停用一个以后能再加；满了再启用报 1100007018，那个人还是停用的；停掉另一个以后能启用。老岗位接口传的 canSeeShop 落到了“看营业数”；/bar/shop/me 里有新字段；clearRoleCache 以后进店再回来都照常。\n6) 平台进店实测（装拦截器之前，对着 A 做完的后端）：GET /bar/shop/me 报 500“系统异常”。/bar/category/list、/bar/staff/list、/bar/staff/position-list 能看。/bar/work/boss 报 1100007000“不能看全店的数”。/bar/category/create、/bar/product/create、/bar/table/create、/bar/staff/position-create、/bar/staff/create、/system/user/create、/bar/order/open、/bar/order/place、/bar/pay/pay（现金）、/bar/promo/create、/bar/perf/rule-save、/bar/ledger/fixed-save、/bar/wine/store 全都做成了，店里的分类、商品、桌台、岗位、账号、单、收款、优惠、提成规则、房租工资、存酒都多了。/bar/pay/discount 报 1100005000“已经收过钱”：前面那笔现金先收成了，所以没测到权限这一层。/bar/order/gift-item 报 1100007000“不能赠送”。/bar/shift/open 报“已经开班了”。跟方案读代码得出的结论一致。\n7) 没有改商家端和店铺后台的文件，所以没跑这两边的类型检查。"
+  },
+  {
+   "name": "WP-B4 商家端共用",
+   "changed": [
+    "/Users/man/酒吧收银系统/代码/app/src/utils/device.ts（新）：device = {pad, wide, top}。pad 看屏幕短边 ≥ 600（手机横过来不算，电脑浏览器算）；wide = 平板 + 窗口横着 + 宽 ≥ 900；top = 状态栏高度 + 14。measure()：页面在 onShow 里调一次就行。它自己挂一个全局的窗口尺寸监听，页面不用再 on/offWindowResize（页面 offWindowResize(measure) 也摘不掉它）。isOwnDevice(shopId, userId)、setOwnDevice(shopId, userId, on)：存本地键 barpos-own-device，值是 {\"店铺:账号\": true}，内存里留一份能触发界面更新的副本；退出登录不清，换人不沿用",
+    "/Users/man/酒吧收银系统/代码/app/src/utils/session.ts：Perms 去掉 canSeeShop，加 positionId、giftCap（空 = 不限）、canSeeSales、canSeeBooks、canPromo、canAdmin、readOnly；导出 noPerms()。me 多 readOnly、mustChangePassword、ownDevice。ownDevice 读出来就是这台设备上记的，写 me.ownDevice = on 就记下或去掉，界面马上换版。新 view：ownOrPhone、sales、books，另有 ownSwitch，管\"我的\"里显不显示\"这台是我自己的\"那一行。setSession（新登录，整份 me、营业日、pendingPassword 清空）和新 setTokens（续期只换凭证）。markStale()：300 毫秒合并成一次；两次至少隔 5 秒，隔不够的挪到 5 秒后再取，不丢。setStaleLoader()；dropModule(key)：从 me.modules 拿掉并 markStale。pendingPassword（ref，只在内存）；sessionGen()：换一次人加一。营业日那一套原样保留",
+    "/Users/man/酒吧收银系统/代码/app/src/utils/request.ts：续期改调 setTokens（修 3a-4 续期那一刻工作台整块变空）。回了错误码、而且不是 0 也不是 401 的，一律 markStale()；/bar/shop/me 自己、连不上服务器、不带凭证的登录请求除外。请求在路上时换了人：不拿新登录的人的凭证去续期、重发，也不把新登录的人踢回登录页（refresh 多了参数 gen）",
+    "/Users/man/酒吧收银系统/代码/app/src/api/bar.ts：常量 PERM_DENIED、MODULE_OFF（方案里的），另加 GIFT_CAP_EXCEEDED、PRODUCT_OFF_SHELF。类型 LoginResult、MeInfo、GiftQuota、PerfBoardLine（排行和合计里提成那几栏可空；PerfMine 不变）。login() 回 mustChangePassword，为真时把刚填的密码放进 pendingPassword。loadMe()：perms 按 noPerms 补齐；取的时候换了人的、先发后到的旧结果都不用；登记成 markStale 的取法。新 changePassword(old, new)（成功后清掉 mustChangePassword 和 pendingPassword）、soldOut(id, on)（发 {id, soldOut}）、getGiftQuota()。各接口的注释改成 B 之后的门：看营业数、看账和提成、交班或看营业数、要开通业绩和提成、优惠只回能用的"
+   ],
+   "deviations": [
+    "me.ownDevice 做成读写都行的属性：读就是这台设备上记的，写就是记下来。没照方案写成\"loadMe 取完顺手赋值\"。理由：只有一处真数据，不会对不上。me.ownDevice = on 和 device.ts 的 setOwnDevice(...) 两种写法都马上换版；退出、换人、再登录自己就对。所以 B5a 不用在 loadMe 里赋值，开关直接写 me.ownDevice = on",
+    "setSession（新登录）把整份 me 清空，营业日、pendingPassword 一起清。方案写的是照旧只把 me.loaded 置假。理由：取回\"我是谁\"之前，不显示上一个人的导航和开通的模块",
+    "login() 自己在 mustChangePassword 为真时把密码放进 pendingPassword；changePassword() 成功后自己清掉 me.mustChangePassword 和 pendingPassword。方案写的是登录页、改密码页去做。理由：放在接口这一层，页面忘不了；页面再做一遍也不碍事",
+    "加了\"换人计数\"（sessionGen），方案里没有，Claude 定的小保护：请求在路上时有人退出又登录，旧请求不会拿新人的凭证续期、重发，不会把新人踢回登录页，回来的旧\"我是谁\"也不会盖掉新人的。另外先发后到的\"我是谁\"不盖新的。注意：E 方案以后要把续期那一段导出来给上传照片用，现在它要带上 sessionGen()",
+    "多导出了几样方案没点名的，因为 B5a、B5b 改不了这两个文件：view.ownOrPhone、view.ownSwitch（\"我的\"那一行的条件）、dropModule(key)（5.3 里\"把模块从开通名单里拿掉\"）、noPerms、sessionGen、setStaleLoader，常量 GIFT_CAP_EXCEEDED、PRODUCT_OFF_SHELF，类型 LoginResult、MeInfo、GiftQuota、PerfBoardLine",
+    "measure() 自己挂一个全局的窗口尺寸监听。方案没说怎么挂。理由：几个页面挂同一个函数，一个页面摘掉就全没了；现在各页挂了不摘，监听越积越多",
+    "markStale：5 秒内第二次碰壁不丢掉，挪到上次重取 5 秒后再取一次（方案只写了至少隔 5 秒）"
+   ],
+   "needOthers": [
+    "/Users/man/酒吧收银系统/代码/app/src/pages/home/index.vue（WP-B5a）：第 33、34、82、278 行用了已经去掉的 me.perms.canSeeShop，现在报类型错。照方案 5.3 改：导航里记账 = me.modules.includes('ledger') && view.books，业绩 = me.modules.includes('perf') && view.sales；loadWork 和 WorkBoss 的 v-if 改成 view.sales。另外：wide、top、measure 换成 device.ts 的 device 和 measure()；\"我的\"那一行用 v-if=\"view.ownSwitch\"，开关写 me.ownDevice = !me.ownDevice；工作台哪一样报 MODULE_OFF 就 dropModule(模块)",
+    "/Users/man/酒吧收银系统/代码/app/src/components/PerfPanel.vue（WP-B5a）：排行的提成几栏现在可能是空，第 45、63 行的 yuan(l.commission)、yuan(board.total.commission) 报类型错。照方案 5.7 改成只在 view.books 时显示提成。任务里交代的\"¥−\"小毛病也在这个文件，归 B5a，我没动：第 59、63、93 行是先写 ¥ 再接 yuan()，第 97 行是 ¥{{ r.commission }}、¥{{ r.clawback }}，改用 format.ts 的 money() 或 minusSign()",
+    "/Users/man/酒吧收银系统/代码/app/src/pages/shift/index.vue（WP-B5b）：第 76 行 me.perms.canSeeShop 报类型错，改成 me.perms.canShift || view.sales；自己算宽窄那几行换成 device.ts 的 measure()、device"
+   ],
+   "unfinished": [
+    "我测的时候本机后端还是 A 的样子（B 的后端没改完、没重启），所以 /bar/auth/password、/bar/product/sold-out、/bar/order/gift-quota、/bar/shop/me 的新字段、登录回的 mustChangePassword，都只用造的回包测过。等后端接上，要在联调时真点一遍",
+    "各页面还没改用 device、view（B5a、B5b 的活），所以商家端整体类型检查现在有 7 个错，都在上面列的三个文件里"
+   ],
+   "checks": "[\"商家端类型检查（vue-tsc）：我的 4 个文件 0 个错。整体 7 个错：home/index.vue 4 个、PerfPanel.vue 2 个、shift/index.vue 1 个，都是方案要 B5a、B5b 改的地方（改之前整体是 0 个）\", \"小程序编译（uni build -p mp-weixin）通过，编译产物刷新在 /Users/man/酒吧收银系统/代码/app/dist/build/mp-weixin\", \"自己写了一个测试（/private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/wpb4/harness.mjs）：用 app 自带的 esbuild 把这 4 个文件打包，在 Node 里假装成 uni，请求真打到本机后端（只读：登录、我是谁、本班、查不存在的单），61 条全过。测试账号的密码由程序从本机测试账号.md 读，没打印。覆盖：认平板（手机竖横、平板竖横、短边 599/600、电脑窄窗、监听只挂一个且页面摘不掉）；\\\"这台是我自己的\\\"（按账号记、马上换版、退出不清、换人不沿用、两种写法都对）；view 的几种组合；\\\"我是谁\\\"缺的权限补成\\\"不能\\\"；续期后工作台不变空、不退回登录页；碰壁重取（三个请求同时报只取一次、5 秒内的挪后不丢、\\\"我是谁\\\"自己出错/连不上/登录失败都不取、退出后不取）；dropModule；换人和先发后到的保护；首次改密码的 pendingPassword（只在内存，不进存储）；沽清和赠送额度的请求路径和参数\", \"浏览器窗格里打开网页版 http://localhost:5190 ：登录页正常显示，控制台没有报错；模拟手机（375×812）认成手机，电脑屏幕认成平板；不刷新直接改窗口大小，共用监听会自己重算。中途有一次没更新，是因为窗格从\\\"手机模拟\\\"切到自定尺寸时，改窗口的那一刻屏幕还报 375×812；真设备不会这样。测完窗口大小已恢复，我开的标签已关\", \"没构建、没重启后端（这一包没有后端文件）；只改了自己这一包的 4 个文件（对比 备份/整改A后 确认过）\"]"
+  },
+  {
+   "name": "WP-B6a 后台框架",
+   "changed": [
+    "代码/admin-web/src/views/shop/guard.ts：门禁重写。每次进 /shop 下的页面先重取\"我是谁\"，放进共用的 shopMe（1 秒内、同时发的只取一次）。判断顺序：改密码页放行 → 要改密码的送 /shop/password → \"没有权限\"页（有能进的页就送过去）→ /shop 下打错的地址送到第一个能进的页 → 平台只读放行 → 按 meta.need 判断。店铺账号点到 /shop 以外的页面送回 /shop（原来写死 /shop/menu）。导出 allows、firstAllowed、canEdit(me, need)、decide、shopPages、loadShopMe、logoutShop、shopMe、Need",
+    "代码/admin-web/src/views/shop/ShopLayout.vue：直接 provide 门禁取好的 shopMe，不再自己取，各页也不用等。导航按路由表的顺序和 meta.need、用 allows 生成。左下角写岗位名，店主写\"店主\"，平台进店写\"平台 · 只读\"。退出走 logoutShop（退出接口失败也照样回登录页）。门禁那一下没取到\"我是谁\"时，挂上后补取一次，再按 decide 看这一页能不能待",
+    "代码/admin-web/src/router/modules/remaining.ts：/shop 各页的 meta 加 need（酒单、桌台、员工 admin；优惠 promo；提成 books；门店设置 owner）。优惠挪到提成前面，跟导航和\"第一个能进的页\"顺序一致。加子路由 /shop/none（ShopNone）；加跟 /shop 平级、不套外框的 /shop/password（ShopPassword）",
+    "代码/admin-web/src/views/shop/none/index.vue（新）：正中一行\"没有店铺后台的权限\"，下面一个银色\"退出\"按钮，类名 nx-",
+    "代码/admin-web/src/views/shop/password/index.vue（新）：版式照登录页（标志、胶囊输入框、银色按钮），类名 pw-。被要求改密码时标题\"设置新密码\"，否则\"修改密码\"。三栏：原密码、新密码、确认新密码。页上先查：请填原密码、密码 6 到 16 位、两次密码不一致、新密码不能跟原来的一样；后端的错也显示在页上。改好后先在本地清掉标记、重取\"我是谁\"、进 /shop，不清登录状态。最下面一行小字：被要求时\"退出登录\"，自己打开的\"返回\"",
+    "代码/admin-web/src/views/shop/Login.vue：登录回 mustChangePassword 时不跳走，当场换成\"设置新密码\"两栏（原密码用刚填的那个，只放在内存里），用刚存下的凭证调 changePassword，改好进 /shop。店铺账号登录后进 /shop，落到哪一页由门禁定。这一屏底下一行\"退出登录\"",
+    "代码/admin-web/src/api/bar/index.ts：新 Perms 类型（十样，加 positionId、giftCap、readOnly，字段名跟 WP-B0 已写好的 BarPermService.Perms 逐个对过）。Me 加 readOnly、mustChangePassword、bizDate。新 LoginResp。Position 加 giftLimited、giftCap、canSeeSales、canSeeBooks、canPromo、canAdmin、editable、assignable，去掉 canSeeShop。新 PositionSave（整条覆盖、所有字段必填），createPosition、updatePosition 改收它（update 要带 id）。Staff 的 monthAmount 可空，加 editable。Promo 加 positionIds、positionText、editable，monthCount、monthAmount 可空。新 PositionOption、getPromoPositionOptions、changePassword（出错不弹框，由页面显示）、errorText"
+   ],
+   "deviations": [
+    "loadShopMe 1 秒内复用、同时发出的请求合并，方案写的是\"每次都重取\"。原因：底座首次加载完会把同一页再跳一次，进不了的页还要再送一次，不合并的话进一次页要取 2 到 3 次。人点下一页总要隔一会儿，照样会重取。实测首次进页只取了 1 次；改完密码用 force 强制重取",
+    "门禁比方案多了两条。一是 /shop 下打错的地址送到第一个能进的页，不给用户看底座的 404（CLAUDE.md 的教训）。二是\"没有权限\"页只要有能进的页就送过去，平台只读也一样：方案的\"平台只读一律放行\"不包括停在\"没有权限\"页上",
+    "/shop/password 最下面那行字：被要求改密码时是\"退出登录\"（照方案）；没被要求、自己打开的写\"返回\"（回 /shop），免得想走的人被登出",
+    "登录页当场\"设置新密码\"那一屏，底下也放了一行\"退出登录\"（方案没写），跟 /shop/password 一致。标题放在口号的位置，同样用细体；没加\"首次登录\"小字，因为店主重设密码后也会要求改，不一定是首次",
+    "\"没有权限\"页放在 /shop 下面、套外框，侧栏能看出是谁登录的。方案只点名 /shop/password 不套外框",
+    "guard.ts 除了方案要的 allows、firstAllowed，还导出了 canEdit(me, need)：不是平台只读、而且这一页能进。C 方案说的\"B 的 canEdit\"就是它，酒单、桌台用 'admin'，门店设置、提成规则用 'owner'。另外导出 decide、shopPages、loadShopMe、logoutShop、shopMe。各页的顺序、名字、谁能进只写在 remaining.ts 一处，外框只管图标",
+    "createPosition、updatePosition 收严格的 PositionSave（所有字段必填，update 必须带 id），而且去掉了 canSeeShop，所以旧员工页类型检查报 5 个错（见 needOthers 第 1 条）。没有为了让旧页面不报错去放宽类型：B1 之后后端要求整条覆盖，旧页面那两个请求本来就会被拒。类型报错正好标出 B6b 要改的地方，方案第 11 节评审第 3 条防的就是少带字段",
+    "原密码没填、新密码跟原密码一样，页上先拦一道（后端照样查）"
+   ],
+   "needOthers": [
+    "WP-B6b views/shop/staff/index.vue：类型检查现在报 5 个错（第 118、140、227 行），因为岗位类型按 4.2 改成了整条覆盖、去掉了 canSeeShop。savePos 和新建岗位要发全部字段：PositionSave 里的 name、canVoid、canGift、giftLimited、giftCap、discountFloor、canRefund、canShift、canSeeSales、canSeeBooks、canPromo、canAdmin；updatePosition 要传 id: number。\"看全店的数\"那一列删掉。这些本来就是 6.2 要重写的。另外 load() 里的 if (!me.value.owner) return 要换成 allows(me.value, 'admin')（店长、平台只读也要取数）；能不能改看后端回的 editable、assignable，再加 !me.readOnly",
+    "WP-B6b views/shop/settings/index.vue：整页挂在 v-if=\"me.owner\" 上，取数也只在 owner 变成真时做。平台进店时 me.owner 是假，现在会显示\"只有店主能改门店设置\"（浏览器里模拟过）。要改成 allows(me, 'owner') 时显示和取数，保存按钮看 canEdit(me, 'owner')",
+    "WP-B6b views/shop/promo/index.vue：现在是 if (on.value && me.value.owner) await load() 和 v-if=\"on && me.owner\"，要换成 allows(me.value, 'promo')，建优惠的人、平台只读也能进",
+    "WP-B6b views/shop/menu/index.vue、tables/index.vue、commission/index.vue：me.owner 换成从 '../guard' 引的 canEdit。酒单、桌台用 canEdit(me, 'admin')，提成规则用 canEdit(me, 'owner')。各页等 me.value.shopId 的循环可留可删，门禁在进页前已经取好"
+   ],
+   "unfinished": [
+    "登录页当场\"设置新密码\"那一屏没在浏览器里看过：要用真账号登录（我不能替用户输密码），而且后端 WP-B1 还没回 mustChangePassword。联调时照方案 7.4 第 7 步点",
+    "真改密码、真平台进店都没测：POST /bar/auth/password，以及 /bar/shop/me 回的 readOnly、mustChangePassword 是 WP-B1 的，还没写完。只用\"在页面内存里换成假身份\"测了门禁和外框",
+    "定稿里没有的两页（/shop/password、/shop/none）要截图请用户看，留到联调后照 7.4 统一截",
+    "PerfPanel.vue 的\"¥−\"在 WP-B5a 的文件里，不在本包清单，没动"
+   ],
+   "checks": "[\"店铺后台类型检查（vue-tsc）：一共 14 个错，其中底座原有 9 个，另外 5 个在 views/shop/staff/index.vue（WP-B6b 的文件，原因见 needOthers 第 1 条）。本包 7 个文件 0 错。\", \"eslint 查了本包 7 个文件，0 个问题。guard.ts 用 prettier 排过版；其余文件照原来的写法，原文件本来就没按 prettier 排。\", \"浏览器实测：本机 5180，内置浏览器里本来就登着二楼酒馆店主。只看不改：没输任何密码，没点退出，没提交表单。\", \"首次打开 /shop 只取了 1 次 /bar/shop/me，落到酒单，导航六项，左下角\\\"店主\\\"；/index 会被送回 /shop/menu。\", \"在页面内存里把\\\"我是谁\\\"换成假身份测门禁，不碰后端：服务员 → /shop/none（导航空，左下角\\\"服务员\\\"）；店长（后台管理+建优惠）去门店设置、提成或打错的地址 → 酒单，导航是\\\"酒单、桌台、员工、优惠\\\"；只开看账和提成 → /shop/commission；要改密码的去任何页（包括 /index）→ /shop/password，标题\\\"设置新密码\\\"；平台只读能进门店设置，进\\\"没有权限\\\"页或打错的地址 → 酒单，左下角\\\"平台 · 只读\\\"；店主进\\\"没有权限\\\"页 → 酒单。\", \"allows、firstAllowed、canEdit 对十种身份的结果跟方案 6.1 的表对得上。\", \"看了 /shop/password（1440×900）和 /shop/none 两屏的样子。测完把浏览器恢复成真店主，关掉了自己开的标签。\", \"测的时候后端被别人重启过一次、连不上，门禁照设计放行，页面照常显示，没卡死。\"]"
+  },
+  {
+   "name": "WP-B1 员工、账号、平台",
+   "changed": [
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarStaffService.java：新店自带三个岗位改成 3.0.1 的十样（店长除'看账和提成'都开、7 折、赠送不限；调酒师、服务员全关）；平台进店（visiting）时 getPositionList 不补岗位、只读；createPosition/updatePosition 改成 (岗位, giftLimited)，加'不超过自己'检查（POSITION_IS_MINE、POSITION_ABOVE_ME、requireWithin），validatePosition 加每班赠送额度（不限存空，限额 1 分到 10 万元，否则 GIFT_CAP_INVALID）；deletePosition 同样检查；createStaff：岗位不超过自己、在职账号数（停用的不算）满了报 STAFF_QUOTA_FULL、删掉自己的全平台重名检查（交给切面）、包 DataPermissionUtils.executeIgnore 调 createUser、插员工行时 must_change_pwd=1；updateStaff：非店主不能改店主/自己/比自己大的、换去的岗位不能超过自己，查手机号重复、改名字手机号、重设密码都绕开数据范围，给别人重设密码置 must_change_pwd=1（LambdaUpdateWrapper 只改这一栏）并踢下线；updateStaffStatus：加'对方岗位不超过自己'，调底座绕开数据范围，启用名额交给切面；新 changeOwnPassword（新旧一样报 PASSWORD_SAME，底座原密码不对换成 PASSWORD_OLD_WRONG，改完清标记、不踢别的设备）、mustChangePassword、enabledCount、positionFlags（record PositionFlags）、staffEditable；类开头注释按 3.3 重写",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/staff/BarStaffController.java：类上 CAN_MANAGE 换 BarRoles.ADMIN；PositionVO 十样全部 @NotNull（多 giftLimited、giftCap、canSeeSales、canSeeBooks、canPromo、canAdmin，去掉 canSeeShop），返回多 giftLimited、editable、assignable；StaffVO 的 monthAmount 只在开通业绩和提成且看的人能看营业数时才算（否则空），多 editable；请求里只抄要存的字段",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/auth/BarAuthController.java：登录回 mustChangePassword（在那家店查员工行，平台、店主是假）；新 POST /bar/auth/password（PasswordVO：原密码不为空、新密码 6 到 16 位）",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/shop/BarShopController.java：/bar/shop/me 先认平台进店：名字用 TenantUtils+DataPermissionUtils.executeIgnore 去平台查，owner=false、platform=true、readOnly=true、perms=平台只读，不对平台账号查角色（修掉以前的空指针 500）；不进店时 owner 取自 permService.current()，多回 readOnly=false、mustChangePassword；bizDate 照留；setting-save 的 CAN_MANAGE 换 OWNER",
+    "/Users/man/酒吧收银系统/代码/scripts/probe-visit.mjs（新）：建一家测试店（全模块），平台带 visit-tenant-id 挨个调 3.0.6 第 6 步那串查看和改的接口，打印每个回的代码和字，再数店里的数有没有被改、查看接口有没有顺手补岗位，最后删店；支持 BARPOS_API 指向别的端口",
+    "/Users/man/酒吧收银系统/代码/scripts/seed-demo.mjs：新 hireDemo：员工页建账号后马上用他自己的身份调 /bar/auth/password 换一个新随机密码再记进本机测试账号.md（失败就记初始密码并提示）；阿杰（全新库时）改用它；新加店长老王（laowang，店长岗位）；本机测试账号.md 路径收成一个常量",
+    "/Users/man/酒吧收银系统/代码/本机测试账号.md：由 seed-demo 追加了一行 二楼酒馆 | laowang | （密码） | 店长（老王），密码没有出现在对话或别的文件里；改之前在 scratchpad/b1/本机测试账号.md.bak 备份过",
+    "/Users/man/酒吧收银系统/代码/tests/fix-b-manager.test.mjs（新，12 条）：方案 7.2 的 ①到⑫",
+    "/Users/man/酒吧收银系统/代码/tests/fix-b-account.test.mjs（新，6 条）：①到⑥（另加了大写账号名也算重名、传真表格的导入也被拦、平台调导入也被拦）",
+    "/Users/man/酒吧收银系统/代码/tests/fix-b-visit.test.mjs（新，6 条）：①到⑥（②里另加了 PUT、DELETE、/bar/auth/password、底座 update-status）",
+    "/Users/man/酒吧收银系统/代码/tests/bar-staff.test.mjs：NONE 换成全字段；第一条查服务员和店长的十样；'自己的业绩人人能看'改成没开通业绩和提成时 /bar/work/mine 不行；店长那条改成能看员工页、能在自己岗位上加人、改不了自己岗位（并核对没改到）",
+    "/Users/man/酒吧收银系统/代码/tests/bar-login.test.mjs：店主登录多查 mustChangePassword=false、readOnly=false；同名账号那条先断言 B 店建不出同名账号（1100007007），再在 B 店建别的名字、用 sql() 改成同名，模拟以前留下来的"
+   ],
+   "deviations": [
+    "probe-visit.mjs 的'改之前'怎么跑：拦截器 BarVisitGuard 是 WP-B0 写的，在我动手前已经编进了共享的 48080 后端，没法在它上面测'没拦之前'。我把 备份/整改A后/代码/backend 拷到 scratchpad 单独构建，在私有端口 48093 起了 A 做完那一版跑探针，拿到真实的'现状'；再对着我的构建（48094）跑一遍'改之后'。两次结果都在 checks 里，跟方案 3.0.6 查代码推的结论一致，没有意外",
+    "自查测试跑在私有端口 48094 上（用 build-locked.sh 构建出的 jar，包含当时所有人的代码），没有重启共享的 48080（任务说只有明确要求才重启）。跑 seed-demo 也是对着 48094，因为 48080 还是 B1 之前的构建，没有 /bar/auth/password",
+    "BarStaffService.createPosition、updatePosition 多一个参数 giftLimited（岗位表没有这一栏，'不限'要从接口传进来）；staffEditable 的参数是 (我, 我的编号, 对方编号, 对方是不是店主, 对方岗位)，positionFlags 回一个 record。方案只写了方法名",
+    "自己改密码时先查'新旧一样'，再交给底座核对原密码：原密码填错而且新密码跟填的原密码一样时，报的是'新密码不能跟原来的一样'。方案没定先后，这样少一次查库",
+    "/bar/shop/me 不进店时，owner 从 permService.current() 取（意思跟原来一样：tenant_admin 或 super_admin），platform 仍然用 hasAnyRoles('super_admin')（要分开平台和店主）；进店那一支完全不查角色",
+    "probe-visit.mjs 建岗位的请求同时带了旧的 canSeeShop 和新的十样字段，这样对着 A 那一版和 B 之后的后端都能跑。联调要 grep 的目录是 backend app admin-web tests，scripts 不在里面，所以不影响那条检查",
+    "fix-b-manager ② 里的'合伙人'岗位开了退单、赠送、5 折、退款、交班、看营业数、看账和提成，不是只开看账和提成。它照样比店长大，测的东西不变",
+    "跑 seed-demo 时它照常把演示店一张已结清还没清台的桌清了台（seed 本来就会这样做；进度记录里提到 A6 挂着已结清）"
+   ],
+   "needOthers": [
+    "tests/bar-clear.test.mjs 第 204 行'结清了还没清台……'现在会挂：/bar/work/mine 要开通业绩和提成了（WP-B2 的门），C 店要在 before 里加 setModules(ctx.root, C, ['perf'])，跟 7.3 给 bar-adjust 的改法一样。这是 A 的测试文件，不在任何 B 包的清单里，由 WP-B2 或联调改",
+    "tests/bar-reopen.test.mjs 第 401 行'今日订单……'现在会挂：没给任何权限的 jie 去取 /bar/order/day-log，这个接口已经改成要有交班权限或能看营业数（WP-B3 的门）。改成用店主 L 取，或者给 jie 开交班。由 WP-B3 或联调改",
+    "共享后端 48080 还在跑 B1 之前的构建（21:27 起的），联调前要跑 bash 代码/scripts/restart-backend.sh --build，再在 48080 上跑全量测试",
+    "tests/lib.mjs（WP-B0）：addPosition 里给后端多带的过渡字段 canSeeShop 联调时可以删了，我的岗位接口已经不读它（不报错，直接忽略）",
+    "收尾写文档：05 的 B 完成记录要写进 probe-visit 改之前、改之后两次实测的结果（原文在 checks 里，scratchpad 的副本可能会被清掉）；本机测试账号.md 多了店长老王（laowang）；CLAUDE.md 里演示店的账号从三个变成四个（店主 erlou、店长 laowang、调酒师 xiaozhou、服务员 ajie）",
+    "app/src/components/PerfPanel.vue 先写'¥'再接 yuan() 的问题：文件在 WP-B5a，我没碰。看过现在的代码，已经改成用 format.ts 的 minusSign 和 money 了"
+   ],
+   "unfinished": [],
+   "checks": "一、构建：bash 代码/scripts/build-locked.sh 跑了两遍（最后一遍在所有人最新代码上），都没有编译错，我的文件里没有错，也没有改到别人在用的接口（BarStaffService 改了签名的两个方法，全工程只有我的控制器在调）。没改商家端、店铺后台的文件，所以不用跑那两个类型检查。\n\n二、平台进店实测（scripts/probe-visit.mjs）。\n改之前（A 做完那一版，从备份构建后起在 48093 上）：\nGET /bar/shop/me → 500 系统异常（BarShopController 第 65 行 user.getNickname() 空指针，日志里确认过）\nGET /bar/category/list → 0；GET /bar/work/boss → 1100007000 你的岗位不能看全店的数；GET /bar/staff/list → 0；GET /bar/staff/position-list → 0（3 条）\n店主还没打开过员工页，平台看完员工页以后这家店有了 3 个岗位：查看接口顺手写了库\nPOST /bar/shift/open、/bar/category/create、/bar/product/create、/bar/table/create、/bar/staff/position-create、/bar/staff/create、/system/user/create、/bar/order/open、/bar/order/place、/bar/pay/pay、/bar/promo/create、/bar/perf/rule-save、/bar/ledger/fixed-save、/bar/wine/store → 全部 0（成功）\nPOST /bar/pay/discount → 1100007000 你的岗位不能打折和减免；POST /bar/order/gift-item → 1100007000 你的岗位不能赠送\n店里的数被平台改了：分类 1→2、商品 1→2、桌台 2→3、岗位 3→4、账号 1→3、单 1→2、下单 1→2、收款 0→1、优惠 0→1、提成规则 0→1、房租工资 0→4、存酒 0→1\n这跟方案 3.0.6 查代码推的完全一样：只靠 CAN_MANAGE 拦的和不看权限的都能做，走 BarPermService 的被拦，me 报错。\n改之后（我的构建，48094）：me → 0 {owner:false, platform:true, readOnly:true, nickname 取得到, positionName:'平台', modules:6}；分类、员工名单、老板工作台都能看；岗位表 0 条，没有顺手写库；上面 16 个写接口全部 1100007026 平台进店只能看，不能改；店里的数一条没变。\n两次的原始输出在 /private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/b1/probe-before.txt 和 probe-after.txt。\n\n三、自动测试（私有后端 48094，最新构建）：我这一包的 5 个文件（fix-b-manager 12 条、fix-b-account 6 条、fix-b-visit 6 条、bar-staff 9 条、bar-login 7 条，共 40 条）连跑三遍都全过。全量 node --test tests/ 一共 252 条，过 250 条，挂 2 条，都不在我的包里（见 needOthers 第 1、2 条：bar-clear 的 /bar/work/mine 要开通业绩和提成、bar-reopen 的 day-log 要有交班或看营业数权限）。\n\n四、演示数据：对着 48094 跑了 seed-demo，建了店长老王，他自己改过一次密码。用程序读出本机测试账号.md 里的密码去登录（没打印密码）：登录成功、mustChangePassword=false、岗位是店长、后台管理是开的、看账和提成是关的。\n\n五、只读查了一遍有没有重名账号：一共 50 组，全都牵涉已经删掉的测试店，两家没删的店之间没有重名的，所以没有要报给用户的真店重名。\n\n六、收尾：48093、48094 两个私有后端都停了，共享的 48080 没碰过。"
+  },
+  {
+   "name": "WP-B2 各处的门",
+   "changed": [
+    "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarCatalogService.java：新 setSoldOut(id, soldOut)。只用一句带条件的更新（WHERE id=? AND status IN (0,1)），不先查再改；改到 0 行再查一次：不存在（含别家店的）报 PRODUCT_NOT_EXISTS，已下架报 PRODUCT_OFF_SHELF。类开头注释写清谁能改什么",
+    "代码/backend/.../controller/admin/catalog/BarProductController.java：增改删和 update-status 换成 BarRoles.ADMIN；新 POST /bar/product/sold-out（入参是内部类 SoldOutVO {id, soldOut}，两个都必填），登录了就能用",
+    "代码/backend/.../controller/admin/catalog/BarCategoryController.java、floor/BarAreaController.java、floor/BarTableController.java：所有写接口 CAN_MANAGE 换成 ADMIN，查的接口不变；补了类注释",
+    "代码/backend/.../controller/admin/work/BarWorkController.java：/mine 第一行 moduleService.require(BarModules.PERF)；/boss 改用 requireSeeSales()，没开通业绩和提成时 staff 回空列表（只读模块开关，不调业绩模块代码）；类注释",
+    "代码/backend/.../controller/admin/perf/BarPerfController.java：/rule 的 monthQuantity 要看营业数、monthCommission 要看账和提成，没有就是空；/rule-save 换成 OWNER；/board 改用 requireSeeSales()，没有看账和提成的人每一行和合计的提成几栏回空；/month、/month-export 改用 requireSeeBooks()；类注释和 VO 注释",
+    "代码/backend/.../controller/admin/ledger/BarLedgerController.java：/summary、/entries 改用 requireSeeBooks()；/fixed、/fixed-save 换成 OWNER；注释",
+    "代码/backend/.../service/BarLedgerService.java：deleteExpense 里的 isCanSeeShop() 换成 isCanSeeBooks()（能看账和提成的人谁记的都能删）；注释",
+    "代码/backend/.../controller/admin/output/BarOutputController.java：requireSeeShop() 换成 requireSeeSales()",
+    "代码/backend/.../controller/admin/digest/BarDigestController.java：requireSeeShop() 换成 requireSeeSales()，并把 current().isCanSeeBooks() 传给服务",
+    "代码/backend/.../service/BarDigestService.java：签名改成 digest(date, withBooks)。第 2、3 句（花了多少、哪类开销比平时高）和 expense、balance 只在开通了记账、而且 withBooks 时才有；第 5 句「谁卖得最多」只在开通了业绩和提成时写；类注释写明能不能看账的人看到的不一样，以后存生成的文字要注意",
+    "代码/backend/.../controller/admin/shift/BarShiftController.java：删掉私有的 requireView()，list、get 改用 permService.requireShiftOrSales()（交班或看营业数）；注释。没加写接口",
+    "代码/tests/fix-b-split.test.mjs（新，6 条）：只开看营业数、只开看账和提成、两样都没开、店主，各能看什么（含小结有没有「花了」那句、排行和规则里的提成栏、导出、交班记录、day-log）；关掉业绩和提成后 /bar/work/mine 报 MODULE_OFF、老板工作台 staff 为空、员工名单 monthAmount 为空、小结不写谁卖得最多、交班单上每个人的业绩照有；沽清（人人能点、能恢复，沽清了点不了；下架要后台管理，否则报 403；已下架的沽清报 PRODUCT_OFF_SHELF；B 店报 PRODUCT_NOT_EXISTS）",
+    "代码/tests/bar-adjust.test.mjs：C 店在 before 里先开通 perf，数不变；改了说明文字",
+    "代码/tests/bar-digest.test.mjs：店长改成 {canSeeSales, canSeeBooks}；只开小结那条去掉「阿杰卖得最多」；开记账和出品那条一起开 perf，句子照旧；改了说明文字",
+    "代码/tests/bar-ledger.test.mjs：店长改成 {canSeeSales, canSeeBooks}；说明改成「看账和提成」",
+    "代码/tests/bar-output.test.mjs：店长改成 {canSeeSales: true}；说明改成「看营业数」",
+    "代码/tests/bar-perf.test.mjs：店长改成 {canSeeSales, canSeeBooks}；最后一条改成：关掉后 /bar/work/mine 报 1100009000、老板工作台 staff 为空、/bar/shift/current 交班单上阿杰 134800 照有，开回来 /bar/work/mine 照常；改了说明文字",
+    "代码/tests/isolation.test.mjs：新加一组「沽清也串不了店」：B 店沽清、恢复 A 店的酒都报 PRODUCT_NOT_EXISTS，A 店那款的状态不变",
+    "代码/tests/bar-catalog.test.mjs：没改（方案说照理不用改），跑过，全过"
+   ],
+   "deviations": [
+    "/bar/perf/board 回空的提成栏，比方案列的五栏多一栏 reopenCommission（反结账冲回的提成）。这一栏是 A 新加的，也是提成数；方案是照 A 之前的代码写的，所以没列它。LineVO 这几栏本来就是 Integer，类型不用改",
+    "BarDigestService 改成 digest(date, withBooks)：「看的人能不能看账」由控制器传进来，服务不自己调 permService.current()。这样服务不认人，以后接大模型要同时生成两种版本时好用。E 方案写的「BarDigestController 不改」照样成立",
+    "（Claude 定，方案没写）对不能看账的人，hasData 只算他看得到的数，所以某一天只有开销时，他看到的是「这一天没有营业记录」。已写进类注释",
+    "setSoldOut 比方案多两处兜底：一、改到 0 行，再查发现状态本来就是要的那个，按成功处理（防数据库连接只数真改了的行）；二、改到 0 行，再查却是在售或沽清（说明这中间有人把下架的重新上架了），就再做一遍，两遍都不行按「已下架」报",
+    "setSoldOut 的带条件更新带了实体（只放 status），底座照常填 update_time、updater，跟原来的 update-status 一样。「不记是谁点的沽清」我理解为不加业务记录，底座自带的「最后修改人」栏照写",
+    "沽清接口的入参用控制器里的内部类 SoldOutVO，没新建 VO 文件：新文件不在本包的文件清单里",
+    "任务说 PerfPanel.vue 的「¥−」归我顺手改，但任务原文也写了这个文件在 WP-B5a 里，按「只改本包文件」我没动。查过现在的 PerfPanel.vue 已经改用 minusSign()、money() 了"
+   ],
+   "needOthers": [
+    "tests/bar-clear.test.mjs 第 204 行「结清了还没清台：工作台的业绩……」：C 店没开通业绩和提成，/bar/work/mine 现在报 1100009000，全量跑时实测这一条不过。这是本包改动直接带出来的。改法：import 加 setModules，before 里加 await setModules(ctx.root, C, ['perf'])",
+    "tests/bar-shift-report.test.mjs 第 39 行店长的 { canSeeShop: true } 要换成 { canSeeSales: true }，第 155–164 行说明里的「看全店的数」改成「看营业数」。现在靠 lib.mjs 的过渡写法还能过，联调删掉过渡写法后，这个店长会变成什么权限都没有",
+    "tests/bar-dedupe.test.mjs 第 128 行（小周取 /bar/order/day-log）和 tests/bar-reopen.test.mjs 第 422 行（阿杰取 day-log）：WP-B3 给 day-log 加了「交班或看营业数」的门，这两人都没有，实测报 1100007000。改法：改用店主去取，或者给岗位开 canShift。归 WP-B3 或联调",
+    "tests/bar-staff.test.mjs（7 条）和 tests/bar-login.test.mjs（1 条）全量跑时不过，是 WP-B1 方案本来就要改的。其中 bar-staff 第 97 行「自己的业绩人人能看」跟本包把 /bar/work/mine 改成要开通有关，方案 7.3 已经列给 WP-B1",
+    "联调删 BarPermService.requireSeeShop、Perms.isCanSeeShop 时：本包文件一处都不用了。整个后端还在用 CAN_MANAGE 的只剩 BarWineController（方案说先留着）"
+   ],
+   "unfinished": [],
+   "checks": "后端：bash scripts/build-locked.sh 构建三次都过，最后一次在 21:51，带着当时所有包的代码，本包文件没有编译错。grep 确认本包文件里已经没有 requireSeeShop、isCanSeeShop、CAN_MANAGE。测试：没有重启共用的 48080 后端，而是把 21:49 那次构建出的 jar 拷到草稿目录，在 48081 起了一个私有后端（跑完已关）。本包 8 个测试文件共 71 条，连跑两遍都全过（fix-b-split 6 条，加上 bar-adjust、bar-digest、bar-ledger、bar-output、bar-perf、bar-catalog、isolation）。另外用一个小脚本确认：开了「后台管理」的员工能建分类、区域、批量桌台、商品、改商品状态，没开的回 403。在同一个私有后端上跑全量 205 条：194 过、11 不过。不过的是 bar-clear 1 条（本包带出来的，写在 needOthers 里）、bar-dedupe 1 条和 bar-reopen 1 条（WP-B3 加的 day-log 门）、bar-login 1 条和 bar-staff 7 条（WP-B1 本来要改的）。fix-b-split 里依赖 WP-B1（员工名单 monthAmount 为空）和 WP-B3（day-log 的门）的断言，在当时的构建上也都过了；最终要以联调时全量跑的结果为准。本包没有商家端和店铺后台文件，所以没跑那两个类型检查。"
+  },
+  {
+   "name": "WP-B3 赠送上限、预设优惠",
+   "changed": [
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarAdjustService.java：每班赠送上限。手动赠送（不是店主、不是预设优惠）在按住班次之后，锁住自己那一行员工记录（FOR UPDATE），当场判断、当场加计数，超了报 GIFT_CAP_EXCEEDED「可赠 X 元」。退单退到送出去的那几份时，用 reverseGifts 从最近的赠送往前找、扣掉已经被退过的，记录拆成几条：退收钱的一条，退送的每条赠送一条（from_gift、ref_id）；操作编号只写在第一条，后面几条用 split_of 串起来。查重改成按第一条加上串着的几条、份数加起来比。送在这一班、手动送的、送的人不是店主，就把送的人的额度冲回来（几个人时按账号从小到大锁）。改员工行一律只 set gift_shift_id、gift_used 两栏。新加 giftQuota()（回 cap、used、left、bizDate、overdue）。类开头注释按方案 3.3 写了：按人按班、按原价、按净数、为什么记在员工行上锁住读、怎么拆记录、上锁顺序",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarPromoService.java：优惠按岗位勾选。clean 校验 positionIds 必须是本店现有的、去重，不对报 PROMO_POSITION_INVALID。create 不传就勾上当时所有的岗位（取 staffService.getPositionList()）；update 不传就不动，传 [] 是仅店主。create、update、setEnabled、delete 加上「建优惠的人不能超过自己」：原来那条超了报 PROMO_ABOVE_ME，新的超了报 PROMO_BEYOND_FLOOR 或 PROMO_GIFT_DENIED。apply 在查完停用和时段之后查 canUsePromo，不能用报 PROMO_POSITION_DENIED。新加 usableFor、getPositionOptions、getPositions（只读，不补岗位）、positionText（全部岗位 / 仅店主 / 店长、调酒师）。类开头注释改了",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/order/BarOrderController.java：/day-log 第一行加 permService.requireShiftOrSales()。新加 GET /bar/order/gift-quota 和 GiftQuotaRespVO（bizDate 回成 2026-11-29 这样的字符串，跟别的接口一样）。类注释、接口说明改了",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/promo/BarPromoController.java：list、create、update、enable、delete 去掉 @PreAuthorize(CAN_MANAGE)，第一行查模块、第二行 permService.requirePromo()。list 多回 positionIds、positionText、editable（平台只读时是假）；monthCount、monthAmount 只给店主和能看营业数的人，别人回空。usable 只列这个人能用的。SaveVO 加 positionIds。新加 GET /bar/promo/position-options（回 id 和名字）。去掉了没用的 BarRoles、PreAuthorize、BarCategoryDO 引用",
+    "/Users/man/酒吧收银系统/代码/tests/fix-b-gift-cap.test.mjs（新）：方案 ①到⑬ 共 13 条（上限、同岗位各算各的、预设优惠和店主不算、交班从 0 算、不限额照记、中途设上限、送了又退额度回来加拆记录加操作编号、5 张单同时送正好成功 2 次、跨店、上一班送这一班退、两人同时送不卡、冲回的是送的人、冲回最近送的那个人、未交班）",
+    "/Users/man/酒吧收银系统/代码/tests/fix-b-promo.test.mjs（新）：方案 ①到⑨ 共 10 条。⑦「模块没开通」分两段：开头查看和建，最后关掉模块查用、改、停、删、选项，再开回来查数据还在",
+    "/Users/man/酒吧收银系统/代码/tests/bar-dedupe.test.mjs：第 128 行数退单记录条数的那句，改成店主 A 去取 day-log。原来是小周取，小周没有交班和看营业数权限，B 之后取不到了。条数 3 不变（这三次都没退到送的那杯，不拆记录）"
+   ],
+   "deviations": [
+    "giftQuota 不带参数（方案写的是 giftQuota(userId)）：里面用 permService.current() 和登录人。照方案 3.0.6「问现在这个人一律走 current()」，平台进店时也对。回的东西跟方案一样",
+    "BarAdjustService 没有注入 BarPositionMapper 和 BarBizDayService：上限直接用 current().getGiftCap()；进行中的班用 BarShiftMapper 按 status=0 普通读（跟 BarShiftService.getOpen、BarBizDayService.today 同一句），营业日和未交班用 BarBizDayService 的静态方法 bizDateOf、overdue",
+    "方案没写到的一个边角，Claude 定：reverseGifts 找到的赠送记录凑不够要退的份数时（老数据：整改 B 之前退掉送的那几份没记是哪一条），剩下的照样记成「退的是送出去的」（from_gift=1），ref_id 留空，不冲回谁的额度。正常情况下到不了这里",
+    "店主调 gift-quota 时，used 回 0（方案只写了 cap、left 是空）。「店主不记」，这样更一致",
+    "冲回额度时「送的人不是店主」用 permService.isOwner(送的人) 判断：方案允许的用法（问店里某个员工是不是店主）",
+    "新建优惠不传 positionIds 时，「当时所有的岗位」取 staffService.getPositionList()：跟后台「适用岗位」的选项是同一份。新店第一次会顺手补出三个常见岗位，跟 position-options 一样；B1 那边平台进店时不补。补岗位是在 insert 之前的一个短事务里做的，可以重复做、没有对外的副作用，所以 create 碰上死锁自动重做也安全。list 接口写 positionText 用的是只读查岗位，GET 不写库",
+    "usable 回的每一条也带 positionIds（toVO 统一填的），没有坏处",
+    "PerfPanel.vue 的「¥−」我没动：这个文件归 WP-B5a。我看的时候（21:42 那一版）已经改成用 minusSign() 和 money() 了，第 80、84、114 行都是「−¥」的写法",
+    "自测没有重启 48080 上大家共用的后端：把最新构建出来的 jar 拷到 scratchpad，在 127.0.0.1:48091 另起了一个副本跑测试（BARPOS_API 指过去），跑完已经停掉、删了拷贝。共用的后端没碰"
+   ],
+   "needOthers": [
+    "/Users/man/酒吧收银系统/代码/tests/bar-reopen.test.mjs 第 422 行：`get(jie, '/bar/order/day-log')` 要改成 `get(L, '/bar/order/day-log')`（L 是那家店的店主）。原因是 B3 给 day-log 加了「交班或看营业数」的门，这家店的阿杰什么权限都没有，现在报 1100007000。这一行查的是退款明细，不是退单记录条数，所以不在我的文件清单里，也没有别的包认领 bar-reopen"
+   ],
+   "unfinished": [],
+   "checks": "1. 构建：bash /Users/man/酒吧收银系统/代码/scripts/build-locked.sh。第一次只有 BarStaffController 两个错，是 B1 改了 BarStaffService 签名、控制器还没跟上，我的文件没有错；第二次整个后端构建通过（exit 0）。我加的接口没有让别人编译不过。\n\n2. 运行测试：用刚构建的 jar 在 48091 另起一个后端（建表脚本 020 到 023 已经在本机库跑过，栏都在），对着它跑：\n- fix-b-gift-cap：13/13 通过，又连跑 3 次都是 13/13（里面有并发的条）\n- fix-b-promo：10/10 通过\n- bar-promo、bar-dedupe、bar-adjust、bar-shift、bar-shift-report、bar-autoshift、bar-bizday、isolation 一起：73/73 通过。bar-promo 照理不用改，确认没改\n\n3. 全量跑一遍（当时的整合构建，约 21:55）：246 条，236 过，10 条没过：\n- 1 条由我引起：bar-reopen:401 那条的第 422 行，阿杰取 day-log 被新门挡住，见 needOthers\n- bar-clear:204：/bar/work/mine 现在要开通业绩和提成（B2 改的），bar-clear 的那家店没开，要么开通 perf、要么改断言，归 B2 或联调\n- bar-login 1 条、bar-staff 7 条：B1 正在改的范围（全平台账号不重名、老字段 canSeeShop 等）\n\nA 的测试里数退单记录条数的地方都对过：bar-shift [2,1]、bar-shift-report、isolation [1,1]、bar-reopen 第 176 行，都没有退到送出去的那杯，不拆记录，不用改。只有 bar-dedupe 第 128 行因为取明细的权限改了。\n\n4. 这一包没有商家端和店铺后台的文件，类型检查不适用。新测试里没有用到 canSeeShop。"
+  },
+  {
+   "name": "WP-B5a 商家端主页面",
+   "changed": [
+    "/Users/man/酒吧收银系统/代码/app/src/pages/home/index.vue：导航改看 view.books（记账）、view.sales（业绩）；工作台按 view.sales 分老板版、店员版；正停着的那一项从导航里没了自动回工作台；回到主页（onShow）、点导航回工作台先重取「我是谁」，要先改密码的 reLaunch 到 /pages/password/index?first=1，凭证失效就停；15 秒轮询不重取（一次都没取到的除外）；工作台每一样数各取各的（本班、存酒到期、老板看板、出品、记账、待出品、我的业绩、提成），一样出错留着上一次的，报「还没开通」就 dropModule 把模块拿掉；加序号，先发后到的旧数不盖新数；「我是谁」里的版本、开通情况变了，工作台马上重取一遍；做一件事成功后重新取数出错不再当成没做成（出品那一行会走）；打开赠送面板时取本班可赠额度（能赠送、不是店主、岗位有上限才取），报超额度后强制再取一次；「我的」加「这台是我自己的」开关（mine-sw，平板上能看营业数或账的人才有）和「修改密码 ›」；尺寸改用 utils/device.ts（不再自己挂 onWindowResize）；平板上先选中第一张桌挪到取单之前",
+    "/Users/man/酒吧收银系统/代码/app/src/components/WorkStaff.vue：快捷入口最后加「沽清」（emit soldout，四个按钮时缝和字收小，375 宽放得下）；新 prop perfOn：没开通业绩和提成不显示「我的业绩」那一块，「今日订单 ›」单独一行；注释改",
+    "/Users/man/酒吧收银系统/代码/app/src/components/WorkBoss.vue：新 prop perfOn：没开通不显示「店员业绩」，「今日订单 ›」挪到「收款方式」标题右边；赠送、退单、退款三个数负号放在 ¥ 前面；注释写明谁看到这一版、今日支出结余要看账和提成",
+    "/Users/man/酒吧收银系统/代码/app/src/components/ItemAdjust.vue：新 prop giftLeft（分，空=不显示）、giftNote；切到赠送时数量下面一行「本班可赠 ¥32」，giftNote 不空接红字「 · 11月29日 未交班」；这一次（单价×份数）超了那几个字变红、按钮变灰；pay 页不传也照旧",
+    "/Users/man/酒吧收银系统/代码/app/src/components/PerfPanel.vue：提成的数（上面第二个数、每行「提成 ¥… · 退款扣回 ¥…」）只在 view.books 而且后端给了数时显示；修 A 留下的「¥−」：业绩、提成、扣回改用 minusSign/money，单数负数写「−1 单」；报「还没开通」时 dropModule('perf')；切今天/本周/本月只认最后一次取回来的",
+    "/Users/man/酒吧收银系统/代码/app/src/pages/login/index.vue：登录回 mustChangePassword 为真时 reLaunch 到 /pages/password/index?first=1（刚填的密码由 WP-B4 的 login() 记进 pendingPassword），否则照旧进主页",
+    "/Users/man/酒吧收银系统/代码/app/src/pages/password/index.vue（新）：改密码页。first=1 时标题「设置新密码」+小字「首次登录」、没有返回，改好 reLaunch 主页；从「我的」进来标题「修改密码」、有返回。有 pendingPassword 就不显示原密码栏。页面上先查「请填原密码」「密码 6 到 16 位」「两次密码不一致」，后端的错照显示。样式照登录页胶囊输入框，自己写一份（pw- 开头），平板上居中一列",
+    "/Users/man/酒吧收银系统/代码/app/src/pages.json：加 pages/soldout/index、pages/password/index（自定义导航）"
+   ],
+   "deviations": [
+    "赠送面板先打开、本班可赠额度取回来再填上（不等它，免得点一样酒要等一次网络）；送的时候报「超出本班赠送额度」时，不看手里的 giftCap 照样再取一次：手里的权限可能是旧的（店主刚设了上限），按方案的条件就取不了。平时打开面板照方案：能赠送、不是店主、岗位有上限才取",
+    "首次登录的改密码页最底下加了一行小字「退出登录」（方案 5.6 没写，后台那页 6.5 有）：这一页没有返回，主页又会送回来，吧台平板上换个人登录就卡死在这一页（Claude 定）",
+    "从「我的」进来改好密码后，按钮上写「已修改」0.6 秒再返回：商家端不用系统弹窗，不然改好了没有任何反馈（Claude 定）",
+    "首次登录用内存里记的密码当原密码，后端报「原密码不对」时把原密码那一栏放出来让他自己填（方案没写，防卡住）；原密码空着时提示「请填原密码」（照登录页「请填账号」的说法，方案 5.8 没列这一句）",
+    "「原密码不对」的错误码 1100007028 api/bar.ts 里没导出，改密码页里自己写了一个常量（照后端 ErrorCodeConstants.PASSWORD_OLD_WRONG），联调时愿意的话可以挪进 api/bar.ts",
+    "方案 5.3 只写了回到工作台时重取「我是谁」、15 秒轮询不重取；另加了一条：手里的「我是谁」变了（碰壁后重取、点了「这台是我自己的」、开通情况变了），工作台马上照新的取一遍数（不重取「我是谁」），不然换了版要等 15 秒才有数，等于又停住一下",
+    "WP-B4 实际做法跟方案 5.1 有一处不一样，照实际代码用：me.ownDevice 是按账号现读的 getter/setter（不是 loadMe 里赋值），「我的」里的开关直接写 me.ownDevice；开关这一行用 WP-B4 的 view.ownSwitch",
+    "顺手：老板工作台赠送、退单、退款三个数也改成负号在 ¥ 前（防以后按净数出现负数时显示成「¥−」）；PerfPanel 的单数负数用「−」；工作台各样数从一个接一个改成同时取"
+   ],
+   "needOthers": [],
+   "unfinished": [
+    "没有接真后端点过：查了后端源码，/bar/order/gift-quota、/bar/auth/password、mustChangePassword、/bar/product/sold-out 还没写（WP-B1、B3 在做），真点留给联调（照方案 7.4）"
+   ],
+   "checks": "商家端类型检查 vue-tsc --noEmit：0 个错（整个商家端都是 0，改之前 home、PerfPanel 有 6 个错是 canSeeShop 和提成可空引起的）。小程序编译 mp-weixin：通过，app.json 里有 soldout、password 两页（soldout/index.vue 是 WP-B5b 写的，已经在）；pay 页 WP-B5b 已经给 ItemAdjust 传 gift-left、gift-note，名字对得上。改了 pages.json，用 restart-app.sh 重启了商家端网页版，日志没有报错。在内置浏览器里只用自己开的标签（127.0.0.1:5190，不碰别人在用的 localhost:5190）点了一遍，没登录、没用任何账号密码：改密码页两种样子、手机和平板尺寸、页面上的几条校验都对；再把页面里的请求函数换成假数据点：店员工作台四个快捷入口在 375 宽放得下、没开通业绩时「今日订单」单独一行；赠送面板「本班可赠 ¥32 · 11月29日 未交班」超了变红、按钮灰，额度够时是灰字，送的时候报超额度后自动重取成 ¥32；手机「我的」没有开关，平板上店主默认店员版、导航没有记账业绩，打开「这台是我自己的」后导航多出记账、业绩，工作台换成老板版（今日结余 −¥80、阿杰 −¥122.40 负号都在 ¥ 前）；出品接口报「还没开通」时出品那块当场消失、别的照常刷新，重取「我是谁」后业绩也没了、「今日订单」挪到收款方式右边；停在记账页时被收回看账和提成，自动回到工作台。测完恢复了请求函数、清掉了临时存的登录信息和「这台是我自己的」、关掉了标签。中间有一次点击落到了别的会话刚打开的后台登录页空白处（没有点到任何东西），之后都指定了自己的标签。提醒联调：浏览器「mobile」预设会把屏幕也模拟成 375×812（算手机），自定义尺寸（比如 1180×820）报的是电脑真实屏幕（算平板），点「手机尺寸用店主登录→老板版」要用 mobile 预设。没跑后端测试（这一包只有商家端文件），没 git commit。"
+  },
+  {
+   "name": "WP-B5b 商家端其他页",
+   "changed": [
+    "代码/app/src/pages/soldout/index.vue（新）：沽清页。标题\"沽清\"，旁边小字\"沽清 N 款\"（没有沽清的不显示）；上面一排分类（跟点单页一样），下面一行一款：酒名、价格、右边小胶囊\"在售\"（绿点）/\"沽清\"（红点、淡红底，酒名价格变淡）。点胶囊就切，不用确认；切换中整行变灰、点不了；没切成就切回去、顶上红字写原因，再重取一遍酒单（刚被下架的就不列了）。下架的不列。平板横屏两列。调 Api.soldOut；类名 so- 开头；不用 svg、Transition、showModal",
+    "代码/app/src/pages/order/index.vue：measure 换成 utils/device.ts（wide、top 改成跟着 device 的 computed，去掉自己挂的 onWindowResize）；标题行最右边加文字按钮\"沽清\"进沽清页（点的范围 44 高）；取单子和酒单从 onLoad 挪到 onShow，第一次进来和从沽清页回来都重取，回来时先清掉上一次的报错",
+    "代码/app/src/pages/pay/index.vue：measure 换 device.ts（onShow 里调）；能用的优惠抽成 loadPromos：出错不显示、当成没有，报\"还没开通\"时 dropModule('promo')；回到这一页、用优惠被拦之后都重取一遍；反结账时点一样酒打开赠送面板时取本班额度（能赠送、不是店主、岗位有上限才取），把 left 传给 ItemAdjust 的 giftLeft，overdue 时 giftNote 写\"11月29日 未交班\"；送的时候报 GIFT_CAP_EXCEEDED 就不看手里的权限强制重取一次（为此 act() 记下最近的错误码 lastCode）",
+    "代码/app/src/pages/shift/index.vue：measure 换 device.ts；交班记录的条件从\"交班或看全店的数\"换成 me.perms.canShift || view.sales；页面里原来叫 view 的函数（点交班记录进交班单）跟 session.ts 的 view 重名，改名 goReport；开头注释跟着改",
+    "代码/app/src/pages/output/index.vue：measure 换 device.ts；开头注释\"看全店的数\"改成\"看营业数\"；报\"还没开通\"时 dropModule('output')",
+    "代码/app/src/pages/orders/index.vue：顶上的 top 换 device.ts；退单、赠送、退款三段只给 me.perms.canShift || view.sales 的人（showLog），别人没有切换、只列订单，day-log 也只给这些人取；订单那一段顶上的\"12 单 · ¥3,860\"只在 view.sales 时显示；权限被关时正在看的那一段自动回到订单（shown）；day-log 出错不挡订单、当成没有；开头注释跟着改"
+   ],
+   "deviations": [
+    "沽清页\"平板上两列\"：按 device.wide（平板、横着、窗口宽 ≥ 900）切两列，跟点单、结账、交班、出品切平板排法用同一个开关；平板竖着时一列。理由：各页一致，竖着两列会挤",
+    "沽清页\"标题下一行小字\"：放在标题右边同一行，跟今日订单\"7 单 · ¥978.40\"、点单页\"2 人 · 新单\"同一个位置；没有沽清时不显示这行。理由：跟别的二级页一致、做减法",
+    "结账页取赠送额度：面板先打开、额度取回来再填上（方案写\"打开面板前先调\"）。跟 WP-B5a 在主页面的写法一样，店员不用多等一下；没取到之前不显示\"本班可赠\"，后端照样拦。另外报超额度时不看手里的权限强制重取一次（手里的权限可能还是旧的），也跟主页面一致",
+    "结账页的优惠：方案只写\"出错不显示、当成没有\"；另外加了报\"还没开通\"时 dropModule('promo')，回到结账页、用优惠被拦（比如 PROMO_POSITION_DENIED）之后重取能用的优惠，岗位刚被去掉的那条马上消失。都是小改，按 5.1、5.3 的思路做的",
+    "出品页：方案只写 measure 换 device.ts；另外加了报\"还没开通\"时 dropModule('output')（一行）",
+    "今日订单：day-log 跟订单分开容错（day-log 出错当成没有，不清空订单），权限被关后自动回到\"订单\"那一段；顶上的 top 也换成 device.ts（5.1 说各页的 measure 都换）",
+    "点单页：取数挪到 onShow 以后，onLoad 只读地址参数；回到这一页时先清掉上一次的报错，免得从沽清页回来还挂着过时的\"已沽清或下架\"",
+    "任务里说的 PerfPanel.vue 负数显示\"¥−\"：那个文件在 WP-B5a 的清单里，我没改；看过当前代码，WP-B5a 已经改成 minusSign()/money() 了"
+   ],
+   "needOthers": [],
+   "unfinished": [
+    "没有对着真后端点：我查的时候后端还没有 /bar/product/sold-out（WP-B2）和 /bar/order/gift-quota（WP-B3）。联调后照方案 7.4 第 4、5、6 步点一遍：小周送酒看\"本班可赠\"（结账页反结账那条路也点）、阿杰沽清金汤力再恢复、阿杰看今日订单没有合计和三段；沽清页、点单页右上角\"沽清\"要截图请用户看",
+    "沽清页的路由是 WP-B5a 在 pages.json 登记的（已登记 pages/soldout/index）。加了 pages.json 页面后，网页版要用 restart-app.sh 重启才认，这一步留给联调的人"
+   ],
+   "checks": "商家端类型检查（vue-tsc --noEmit）：最后一次整个商家端 0 个错（中途只有 WP-B5a 的 home/index.vue 有错，后来他们改好了；我的 6 个文件一直 0 错）。小程序编译：把当前 app/src（含 WP-B5a 登记了沽清页、改密码页的 pages.json）拷到我的临时文件夹编译 mp-weixin，通过，soldout 页编进去了；网页版（H5）也编译通过。没碰后端文件，不用构建后端。另外在临时文件夹里用假数据（不连真后端、不登录、不碰项目）编了一份网页版，在内置浏览器里看过：沽清页手机一列、平板横屏两列；点\\\"在售\\\"整行变灰再变成沽清、顶上计数跟着变；模拟\\\"刚被下架\\\"时切回去、顶上红字\\\"已下架的酒不能沽清\\\"、重取后那一款不见了；点单页右上角\\\"沽清\\\"→沽清页→改一款→返回，点单页那一款变成沽清；今日订单：没权限的店员没有切换、没有合计，店长手机上有切换和\\\"1 单 · ¥184.40\\\"，店长在平板（没点\\\"这台是我自己的\\\"）上有切换、没有合计；结账页反结账时调酒师（每班 100 元）点金汤力切到赠送，显示\\\"本班可赠 ¥32 · 11月29日 未交班\\\"、按钮变灰；优惠模块报\\\"还没开通\\\"时优惠那一行不出、也不报错。看完已关掉标签页、停掉临时服务、删掉临时编译的文件；项目里的 dist 和 pages.json 没动。"
+  },
+  {
+   "name": "WP-B6b 后台各页",
+   "changed": [
+    "/Users/man/酒吧收银系统/代码/admin-web/src/views/shop/staff/index.vue：整页重写（旧版在 备份/整改A后/代码 里）。能进的人改成店主和后台管理（guard 的 allows(me,'admin')），平台进店只能看。员工名单：本月业绩一列要开通业绩和提成而且能看营业数，本月提成一列要开通而且能看账和提成；只有 editable 的行有“编辑”；负数写成 −¥。岗位权限表：表头分“收银”（退单、赠送、每班赠送、最多优惠到、退款、交班）和“管理”（看营业数、看账和提成、建优惠、后台管理）两组，最后一列删除。去掉“看全店的数”一列和表头那句说明小字。表格最小 1000 宽，窄了自己横着滚。每班赠送是一个小胶囊输入框：按元填，空着显示“不限”，赠送没开时这一格是“—”，离开输入框或按回车就存。下拉补了 7.5 折、6 折，比自己深的那几档灰着。editable 为假的整行灰着，名字不能点着改。每次拨开关、改下拉、改额度、改名，都把这一行全部字段一起发（giftLimited 和 giftCap 都在里面）；一行一次只存一样，存不进去就恢复原样。删岗位点两下（3 秒不点自己恢复）。添加员工：岗位下拉只列 assignable 的，默认选权限最少的岗位；一个岗位都没有时那一栏写“先添加岗位”，保存按钮灰着；密码提示“6 到 16 位 · 首次登录需改”。编辑员工：只有 editable 的能打开；停用点两下（第一下变红色“确认停用”，3 秒不点自己恢复），启用不用确认；接口不弹框时（SilentRequestError）把后端那句话写在面板里。类名改成 sf- 开头",
+    "/Users/man/酒吧收银系统/代码/admin-web/src/views/shop/promo/index.vue：能进的人改成开通了预设优惠的店主或建优惠的人（allows(me,'promo')），平台进店只能看。“本月使用”“本月让利”两列和右边详情的两个大数，只在后端回了数时显示。详情多一行“适用岗位”（positionText）。editable 为假的那条：开关灰着，详情底下没有“停用”“编辑”，面板也打不开。新增、编辑面板加一栏“适用岗位”：一排胶囊“全部”加每个岗位，从 position-options 取，每次打开面板都重取；新建默认全勾，编辑照原来勾的，已删的岗位去掉；一个都不勾就写“仅店主”；存的时候发 positionIds。建优惠的人（不是店主）：打几折的提示写“最低 9 折”；不能建的方式（送酒，或者他自己不能优惠时的打折、满减）胶囊灰着；页面上先查折扣深浅和满减（跟后端同一句话）。删除按钮没动（是 D 的）",
+    "/Users/man/酒吧收银系统/代码/admin-web/src/views/shop/menu/index.vue：所有 me.owner 换成 canEdit（computed，就是 guard 的 canEdit(me,'admin')：不是平台进店，而且是店主或开了后台管理），管新增商品、加分类、编辑、在售和沽清切换。名字叫 canEdit，C 方案的团购面板要用这个名字。顶上注释也改了",
+    "/Users/man/酒吧收银系统/代码/admin-web/src/views/shop/tables/index.vue：三处 me.owner 换成 canEdit（同上），管批量新增、新增桌台、加区域、停用启用、编辑；平台进店照样能下载桌码",
+    "/Users/man/酒吧收银系统/代码/admin-web/src/views/shop/commission/index.vue：能进的人改成看账和提成（allows(me,'books')）；改规则只有店主，而且不是平台进店（canEdit(me,'owner')，换掉原来所有的 me.owner）。顺手把带 ¥ 的负数改成 −¥300（原来显示成 ¥−300）。提成表取不到时那句话改成“没取到提成表”；没权限时写“没有看账和提成的权限”",
+    "/Users/man/酒吧收银系统/代码/admin-web/src/views/shop/settings/index.vue：平台进店（只读）也能进：输入框灰着，没有保存按钮。保存按钮只在 canEdit(me,'owner') 时有，也就是店主而且不是平台进店；取设置的 watch 从看 me.owner 改成看“能不能进这一页”"
+   ],
+   "deviations": [
+    "员工页：自己每班赠送有上限的人（比如上限 200 元的店长）给别人开赠送时，如果这个岗位不限额、或者额度比他自己的大，页面在同一次请求里把额度填成跟他一样。理由：后端 within 规定，有上限的人给别人开赠送，岗位必须也限额而且不比他大；方案又定了赠送没开时额度那一格是“—”。不这样做，有上限的店长永远开不了别人的赠送：开关存不进去，额度框也填不了。（Claude 定）",
+    "员工页：能改的岗位上，管后台的人自己没有的开关灰着点不动（关着的打不开；开着的随时能关）。方案只写了“最多优惠到比自己深的那几档灰着”，开关是按同一个道理补的；后端照样拦",
+    "员工页：一个岗位都没有时，除了岗位那一栏写“先添加岗位”，“保存”也灰着，底下不再重复一行红字（06 第 1.5 节：一屏不出现重复的信息）",
+    "员工页：每班赠送填错了（0、超过 10 万、不是数），岗位表底下出一行红字“每班赠送额度 0.01 到 100000 元”（跟后端 GIFT_CAP_INVALID 同一句话），框里恢复原样。后端拦下的错照旧由接口弹出通知。方案只写了“存不进去恢复原样”",
+    "员工页：一行一次只存一样：正在存时，这一行的开关点了不算，下拉和额度框灰着。因为岗位接口是整条覆盖，同一行两样同时存会互相盖掉",
+    "员工页：添加岗位、改岗位名冒出来的输入框，光标用页面自己的 v-focus 放进去。原来的 autofocus 只在页面刚加载时管用，后来才出现的输入框上不起作用",
+    "优惠页：已经全勾上时再点“全部”，就变成一个都不勾（仅店主）。方案只写了“点全部就把现有的岗位都勾上”",
+    "优惠页：建优惠的人如果自己“不能优惠”，“打折”“满减”两个胶囊也灰着（方案只点名了送酒）；新建时默认选第一种他能建的方式",
+    "优惠页：岗位选项取不到时，“适用岗位”这一栏不显示，存的时候也不传 positionIds（新建就是当时所有的岗位，编辑就是不变）。编辑时，已经删掉的岗位编号先去掉再发，不然后端报 PROMO_POSITION_INVALID",
+    "优惠页：两列统计显不显示，看后端回没回数（只要有一条的 monthCount 不是空就显示）。列表一条都没有时，这两列不显示",
+    "提成页：任务点名的 PerfPanel“¥−”是同一类毛病，提成页里也有：退了以前月份结的单，这个月的业绩、提成会是负的，原来显示成“¥−300”。这一页在我的包里，就顺手改成“−¥300”",
+    "对照了实际代码：WP-B6a 已经交的 api/bar/index.ts、guard.ts（allows、canEdit、shopMe），和 WP-B1、B3 正在写的 BarStaffController、BarPromoController（giftLimited、giftCap、editable、assignable、staffCount、positionIds、positionText、/bar/promo/position-options）都跟方案第 4 节对得上，没有要照实际代码改名的地方"
+   ],
+   "needOthers": [
+    "/Users/man/酒吧收银系统/代码/admin-web/src/api/bar/index.ts（WP-B6a）：createStaff、updateStaff、updateStaffStatus 三个请求加 silent: true（跟 changePassword 一样）。员工页已经在 catch 里认 SilentRequestError，会把后端那句话（在职账号已满、账号名或手机号被占用、岗位比你大……）写进面板，这是方案 6.2“名额满了，后端的错显示在面板里”。不加的话，这些错照旧弹在右上角，功能不受影响，只是不在面板里",
+    "/Users/man/酒吧收银系统/代码/app/src/components/PerfPanel.vue（方案第 9 节归 WP-B5a）：任务里说的“先写 ¥ 再接 yuan()，负数显示成 ¥−”，要改成 format.ts 的 money() 或 minusSign()。这个文件不在我这一包，我没动；WP-B5a 已经改了就不用管"
+   ],
+   "unfinished": [
+    "没对着 WP-B1、B3 的新后端真点：正在跑的后端是 21:27 启动的，B1、B3 的代码 21:44 以后才写完，还没重启。按规矩我没重启后端，所以 editable、assignable、position-options、positionIds 这些在真接口上还没跑过。真点（方案 7.4 第 2、3、7、8、9 步，店长老王、平台进店）留给联调",
+    "界面截图没存进 界面稿/开发截图/。员工页岗位表分“收银”“管理”两组、优惠页的“适用岗位”这两样要请用户看（方案第 10 节第 14、16 条），由联调点一遍时统一截"
+   ],
+   "checks": "店铺后台类型检查（vue-tsc --noEmit）：views/shop 里 0 个错；全项目 9 个错，都是底座自带页面原来就有的。eslint 跑了这 6 个文件，没有报错。\n没有后端文件、没有商家端文件，所以没跑后端构建，也没跑商家端类型检查。\n在内置浏览器里看过（localhost:5180，用里面已登录的店主会话，没输密码）：\n- 员工页在 1440×900 下整张表放得下；在 1180×820 下表格自己横着滚，整页不横滚，额度框和下拉之间留着 12px。\n- 写请求都在浏览器里拦下、造了假回应，用本地注入的 B1、B3 形状的数据点过下面这些。\n- 员工页，店长视角：自己的岗位和比自己大的岗位整行灰；没有的开关灰；6 折、5 折、不限三档灰。上限 200 的人开服务员赠送，请求体是全部字段，giftLimited 为真、giftCap 是 20000。额度改成 300 后端拒了，框里回到 100，弹出后端那句话。额度填 0 出红字，没发请求。下拉存失败回到原值。删岗位第一下变红色“确认删除”，3 秒不点自己恢复。添加员工只列 assignable 的，默认选到权限最少的服务员。没有岗位时写“先添加岗位”，保存灰着。停用第一下变红色“确认停用”，3 秒不点自己恢复；点两下才发 /bar/staff/status。\n- 优惠页：适用岗位“全部”、单个勾选、“仅店主”的来回切换都对，update 的请求体里 positionIds 是 []。建优惠的人视角：提示“最低 9 折”，送酒灰着；8 折、满 100 减 20 都被页面拦下，满 300 减 30 能发，请求体里是全部 4 个岗位；两列统计不显示；超过他权限的那条开关灰着，详情底下没有按钮。\n- 酒单、桌台、门店设置、提成四页模拟平台只读时，改的按钮都没了，输入框灰着，桌码照样能下载，侧栏写“平台 · 只读”。\n- 提成表注入负数，显示成 −¥300、−¥15。\n点完刷新了页面、复原了视口、关掉了我自己开的标签页，没有往后端写任何数据。"
+  }
+ ],
+ "integ": {
+  "testsTotal": 252,
+  "testsPassed": 252,
+  "allGreen": true,
+  "changed": [
+   "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/dal/dataobject/BarPositionDO.java：删掉过渡用的 canSeeShop 字段和那一对读写方法（连带没用了的 lombok 引用），留一行注释：数据库里的 can_see_shop 那一栏代码不再读写，收尾时删",
+   "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarPermService.java：删掉过渡用的 requireSeeShop() 和 Perms.isCanSeeShop()，/bar/shop/me 回的 perms 里也就没有 canSeeShop 了。删完全量构建一次就过，说明各包都改完了；grep canSeeShop 在 backend、app、admin-web、tests 里一条都没有。staffMapper.updateById 只剩 BarStaffService.setPosition 一处，新对象只填了编号和岗位，别的栏都是包装类型、空着不写，不会清岗位",
+   "/Users/man/酒吧收银系统/代码/tests/lib.mjs：addPosition 删掉两处标了“过渡，联调时删掉”的写法（不再把 canSeeShop 当成看营业数，也不再给后端多带这一栏）",
+   "/Users/man/酒吧收银系统/代码/tests/bar-shift-report.test.mjs：第 39 行店长从 { canSeeShop: true } 改成 { canSeeSales: true }，“谁能看哪一班”那条的名字和几句说明里的“看全店的数”改成“看营业数”",
+   "/Users/man/酒吧收银系统/代码/tests/bar-clear.test.mjs：import 里加上 setModules，C 店在 before 里开通 perf（/bar/work/mine 现在要开通业绩和提成），断言的数不变",
+   "/Users/man/酒吧收银系统/代码/tests/bar-reopen.test.mjs：今日订单那条（第 422 行）的 day-log 改由店主 L 去取。阿杰没有交班权限，也不能看营业数，B 之后取不到了；这一句查的是退款明细，跟谁去取没关系",
+   "/Users/man/酒吧收银系统/代码/admin-web/src/api/bar/index.ts：createStaff、updateStaff、updateStaffStatus 加上 silent: true（WP-B6b 要的）。员工页本来就认 SilentRequestError，在职账号已满、账号名或手机号被占用、岗位比你大这些后端的错写在面板里，不再弹到右上角。eslint 没报错",
+   "/Users/man/酒吧收银系统/代码/app/src/api/bar.ts 和 /Users/man/酒吧收银系统/代码/app/src/pages/password/index.vue：改密码页自己写的“原密码不对”错误码（1100007028）挪进 api/bar.ts，名字 PASSWORD_OLD_WRONG，跟 PERM_DENIED 那几个放在一起（WP-B5a 留的“联调时可以挪”）",
+   "联调核对（没有改文件）：restart-backend.sh --build 构建、启动都成功（建表脚本 020 到 023 之前已经跑过，这次显示“数据库结构是最新的”，16 秒起来）。自动测试 node --test tests/ 连跑三遍，每遍都是 252 条全过。商家端 vue-tsc 0 个错；小程序编译通过，app.json 里有 soldout、password 两页。店铺后台 vue-tsc 一共 9 个错，都是底座自带页面原来就有的，views/shop 和 api/bar 里 0 个。seed-demo.mjs 跑通：数据已经有了，全部跳过；本机测试账号.md 里二楼酒馆的 erlou、laowang、xiaozhou、ajie 各一行。测试期间后端日志里没有 500、没有空指针、没有死锁；只有 4 行 ERROR，都是防串店测试故意越权、被底座拒绝的",
+   "probe-visit.mjs 在联调后对着 48080 又跑了一次，结果原文在 /private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/probe-after-integration.txt。看的接口：/bar/shop/me 回 0（platform:true、readOnly:true、岗位“平台”、6 个模块）；分类、老板工作台、员工名单都能看；岗位表回 0 条，没有顺手写库。改的 16 个接口全部回 1100007026，店里的数一条没变。WP-B1 拦截之前那一次的原文在同一个 scratchpad 的 b1/probe-before.txt：me 报 500，14 个写接口都做成了，打折、赠送被拦",
+   "用演示店四个账号（程序从本机测试账号.md 读密码，不打印）对着真后端只调登录和 GET 接口，核对前端要的字段和权限，跟方案对得上。四个人登录都回 mustChangePassword=false。/bar/shop/me 的字段跟商家端 MeInfo 一致，perms 的字段跟 Perms 一致。店长老王：能看营业数，不能看账和提成，有后台管理和建优惠，7 折。他取记账报“不能看账和提成”，业绩排行里提成栏是空。岗位表里店长那一行 editable 是假、调酒师和服务员是真，三行 assignable 都是真。员工名单里店主和他自己 editable 是假。优惠都能改，都是“全部岗位”。阿杰取 day-log 报“不能看交班记录”，进员工页报 403。小周取老板工作台报“不能看营业数”。gift-quota 回 {cap, used, left, bizDate, overdue}，跟 GiftQuota 类型一致",
+   "跟方案或规矩不完全一样的地方：一，scripts/probe-visit.mjs 建岗位时还带着 canSeeShop，故意留的，这样它对着 A 那一版和 B 之后的后端都能跑；方案第 9 节 grep 的范围是 backend、app、admin-web、tests，不含 scripts。二，A 的规矩 (a)：B 没往订单、结账、交班、优惠四个控制器加写接口，只加了 GET gift-quota 和 GET position-options。WP-B3 改的优惠 create 在没传 positionIds 时会调 getPositionList，新店第一次会在一个单独的短事务里补出三个岗位，然后再插优惠。补岗位是锁住门店设置那一行、只补一次的，死锁自动重做时再来一遍也不会多补，所以照留。三，规矩 (b) 在 BarAdjustService.adjust 里核对过：事务里第一句是锁单，锁单之后第一次普通读就是查操作编号（连 split_of 串着的几条一起取）。四，没有重启商家端网页版：pages.json 最后一次改是 21:47:30，5190 上的网页版是 21:48:05 由 WP-B5a 重启的，我没改 pages.json"
+  ],
+  "problems": [
+   "方案 7.4 第 4 条“四个账号在手机、平板、电脑三种尺寸点一遍”还没做，截图也没截。定稿里没有的五样要单独截给用户看：沽清页、商家端改密码页、后台改密码页 /shop/password、后台“没有权限”页、店员工作台第四个快捷按钮“沽清”和点单页右上角的“沽清”。WP-B4、B5a、B5b、B6a、B6b 留下的“对着真后端点一遍”也归这一步，包括后台登录页当场“设置新密码”、在那一屏按刷新落到 /shop/password。接口这一头我已经用四个演示账号只读核对过，字段和权限都对。这一步要用真账号登录界面，留给“点一遍”那一步去做",
+   "文档没写，留给收尾。要写的有：05 的 B 完成记录，写进 probe-visit 改之前、改之后两次实测的原文，scratchpad 里的两个文件可能会被清掉，结论已经写在本次和 WP-B1 的返回里。CLAUDE.md 要改的：岗位从五样改成十样；BarRoles.OWNER 和 ADMIN；问现在这个人一律走 current()；认平板看屏幕短边，加“这台是我自己的”；首次登录改密码，后台在 /shop/password；平台进店只读；账号名全平台唯一、停用的不占名额靠 BarAccountRules；底座导入账号已关；店长管员工要绕开底座的数据范围；改员工行不能 updateById；赠送额度记在员工行上；演示店变成四个账号，多了店长 laowang；测试现在 252 条。另外还有 02 第 3 节、03 决策记录（方案第 10 节末尾那张清单，标“待用户过目”）、代码/说明.md 里的测试条数",
+   "收尾还要删两样：BarRoles.CAN_MANAGE，BarWineController 还在用，等 E 改完再删；数据库 bar_position.can_see_shop 那一栏，代码已经不读写了，方案说收尾时删，要另写一个建表脚本",
+   "平台管理员账号的名字还是底座自带的“芋道源码”。平台进店时 /bar/shop/me 回的 nickname 就是它，店铺后台左下角会显示“芋道源码 / 平台 · 只读”，违背“不让用户看到底座自带的东西”。这是平台账号的数据，不是 B 的代码，我没改；要不要改成“平台”之类，留给用户定或第 5 批平台后台一起做",
+   "提醒 D：D 的 042 要删掉 from_gift、ref_id、split_of 三栏和 idx_tenant_ref、idx_tenant_item、idx_tenant_split 三个索引，这六样 B 的 023 已经加了，不删会报重复的栏。canUsePromoPositions 里名单空着或者是 [] 就是只有店主能用。退掉送出去的那几份一律走 BarAdjustService 的 reverseGifts、releaseGiftQuota；赠送额度按净数算，以 B 为准"
+  ]
+ },
+ "findingsCount": 9,
+ "findings": [
+  {
+   "severity": "小问题",
+   "where": "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarAdjustService.java:236（拆记录）；controller/admin/order/BarOrderController.java:293、service/BarShiftService.java:558（拼 AdjustLine 时没带 fromGift、splitOf）；代码/app/src/pages/shift/index.vue:251（count: voids.length）",
+   "problem": "一次退单退到了送出去的那几份时，现在会拆成几条退单记录（份数、金额加起来不变，这一点没问题）。但给界面的 AdjustLine 没有 fromGift、splitOf 两栏，交班单、今日订单的“退单”一段、结账页的明细都把拆出来的几条当成几次不相干的退单，一条一行地列。交班单“退单”折叠头上的数字是 voids.length，数的是记录条数，不是退了几次。",
+   "scenario": "点 2 杯古典（78 元），送 1 杯，客人走时店长一次“退 2 杯”。原来交班单折叠头是“退单 1”，一行“A3 · 古典 × 2 · 客人不要了 ¥156”。现在折叠头是“退单 2”，两行一模一样：“A3 · 古典 × 1 · 客人不要了 · 老王 21:40 · ¥78”。合计（2 份、¥156）是对的，但两行同一个人、同一分钟、同一样酒、同样的钱，看着像点了两下退了两次。整改 A 花力气防的正是这种重复退单，老板对账时会当成出了问题；同时也看不出哪一杯是送出去的。交班单在交班时整份存下（BarShiftService.java:375），之后补不回来。今日订单“退单”一段（pages/orders/index.vue:135）、结账页明细（pages/pay/index.vue:241）也一样。",
+   "fix": "AdjustLine 加 fromGift、splitOf 两栏，toAdjustLine 和 BarShiftService 拼 AdjustLine 时带上。界面二选一：按 splitOf 把同一次的几条合成一行（“古典 × 2”，其中送的那份标“含送 1”）；或者至少给 fromGift 的那一行加一个“送的”小标签。交班单“退单”折叠头改成数 splitOf 为空的条数（也就是退了几次），不数记录条数。",
+   "lens": "钱和数"
+  },
+  {
+   "severity": "小问题",
+   "where": "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarAdjustService.java:287-319（reverseGifts）",
+   "problem": "注释说，整改 B 之前的老数据对不上时，会记成“退的是送出去的，只是不知道是哪一条，也不冲回谁的额度”（left > 0 那一支）。实际上这一支走不到：老退单没有 ref_id，不会算进 taken，所以每条老赠送都还当没退过，加起来的剩余份数总是 ≥ 这样酒现在的 giftQuantity。结果是，被整改 B 之前的退单退掉过的那条赠送，会被当成还在，再“退”一次：ref_id 指错一条，额度也冲回给错的人。",
+   "scenario": "只影响整改 B 上线时还开着的那一班（现在只有演示店）。例子：同一样酒点 3 份，20:00 小周送 1 份（G1），21:00 店主送 1 份（G2）。整改 B 之前退过 2 份：先退收钱的 1 份，再退送的 1 份，照“从最近的往前”算，退的是 G2。上线后再退最后那 1 份送的（其实是 G1），reverseGifts 照旧挑最近的 G2，于是 ref_id 记成 G2；又因为 G2 是店主送的，不冲回任何人。小周这一班的额度一直多占 ¥78。D 以后照 ref_id 做“送了又退只算一次”的报表时，会算成 G2 退了两次、G1 一直没退。",
+   "fix": "在 reverseGifts 里按这样酒现在的 item.getGiftQuantity() 封顶：如果各条赠送剩余份数加起来比 giftQuantity 多，多出来的就是老退单已经退掉的，照“从最近的往前”从最新的那几份里先扣掉，再往下挑；或者把 left > 0 改成“剩余总数和 giftQuantity 对不上时，整次都记成 ref_id 为空、不冲回额度”。另外改掉现在那句不成立的注释。",
+   "lens": "钱和数"
+  },
+  {
+   "severity": "必须改",
+   "where": "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/framework/BarVisitGuard.java:50",
+   "problem": "\"平台进店只能看\"这道拦截只看请求方法，GET 一律放行。可是底座在平台进店时会跳过所有权限检查（SecurityFrameworkServiceImpl.hasAnyPermissions、hasAnyRoles 里的 skipPermissionCheck）。结果底座的 GET /admin-api/system/oauth2-token/page 会把这家店所有账号正在用的登录凭证（accessToken、refreshToken）原样回给平台。平台拿到店主的凭证，不带 visit-tenant-id 去调接口，后端就当是店主本人在操作，BarVisitGuard 完全管不到，\"平台进店只能看\"（1f-20）被绕开了。",
+   "scenario": "我用只读探针实测过（没改任何数据，没打印凭证）：平台账号带 visit-tenant-id=二楼酒馆 调 GET /system/oauth2-token/page，回 code 0、共 9 条，每条都带 accessToken 和 refreshToken；不带进店头时看到的是平台自己的。拿到店主那条以后，/bar/pay/refund、/bar/staff/update（给员工重设密码）、/bar/staff/position-update 这些写接口都能直接调。续期凭证 30 天有效，可以一直续下去。平台上只开了\"租户切换\"一项权限的账号（比如以后的客服账号）也能这样拿到店主身份。fix-b-visit 只测了写方法被拦，没测到这一条。",
+   "fix": "BarVisitGuard 在平台进店时，GET 也改成白名单：只放行 /admin-api/bar/**（店铺后台的页面只调这些），再加上底座外壳确实要用的几条只读接口。最少也要把 /admin-api/system/oauth2-token/** 一律拒掉（报 PLATFORM_VIEW_ONLY）。fix-b-visit 补一条测试：进店取 /system/oauth2-token/page 被拒，拿不到任何凭证。",
+   "lens": "权限和安全"
+  },
+  {
+   "severity": "建议改",
+   "where": "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarStaffService.java:395",
+   "problem": "首次登录改密码（/bar/auth/password 调到的 changeOwnPassword）只换了密码、清了标记，没有作废这个账号以前签发的登录凭证（方案定的是\"自己改密码不踢别的设备\"）。问题是临时密码是建账号或重设密码的那个人定的。他可以赶在员工改密码之前，先用临时密码登录（后端别的接口不管\"要先改密码\"）。拿到的会话在员工改完密码以后照样能用。本机默认客户端的续期凭证是 30 天（system_oauth2_client 表里 default 那一行，refresh_token_validity_seconds = 2592000），可以一直续。这样 1f-21 想要的\"密码只有员工自己知道\"并没有做到。B 又让管后台的人能给同岗位的人重设密码（第 355–361 行），这条路就从店主一个人扩到了每个店长。",
+   "scenario": "店长老王给同岗位的另一个店长（或一个调酒师）重设密码，对方被踢下线。老王马上用临时密码登录对方的账号。对方下次登录被要求设新密码，照做了，但老王手里那份会话还有效，最长能续 30 天。这段时间里老王可以用对方的名义送酒（占对方的每班额度）、退单、看对方能看的数。之后店主给对方升了岗位，这份会话也会跟着拿到新权限（权限每次请求都现查）。",
+   "fix": "changeOwnPassword 里，如果这个人改之前 must_change_pwd 是 1（刚建的账号、刚被重设的），改完就调 tokenService.removeAdminUserTokens(List.of(userId))，把他所有旧会话都作废。两个界面手上本来就有新密码，用它自动重新登录一次。要更稳，就不管是不是首次，只要自己改密码就作废其余会话。fix-b-account ④ 补一条测试：先用临时密码登录拿到的那份凭证，在员工改完密码后再调接口，应该回 401。",
+   "lens": "权限和安全"
+  },
+  {
+   "severity": "小问题",
+   "where": "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarStaffService.java:332（同样的判断在 378、287）",
+   "problem": "管后台的人能不能动一个账号，只比 bar 的岗位；没有员工行、没分岗位的人一律当\"什么都没开\"（within(me, null) 回真）。可是底座的账号还能挂底座角色。店铺用的普通套餐 111 里有 system:role:create、system:permission:assign-role-menu、system:permission:assign-user-role（只读查过本机库），店主能用底座接口自建一个角色，分给某个账号。这样的人不是 tenant_admin（isOwner 为假），也没有岗位，店长却能给他重设密码、停用他、给他换岗位。",
+   "scenario": "店主用底座接口给会计小刘分了一个自建角色\"财务\"，带\"分配用户角色\"的权限。店长在员工页给小刘重设密码，用临时密码登录小刘的账号，再调底座的 /system/permission/assign-user-role，把 tenant_admin 分给自己，店长就变成了店主。前提是店主动过底座的角色接口（我们的界面没有这个入口），所以列为小问题，但这条链是通的。",
+   "fix": "不是店主的人改别人时（updateStaff、updateStaffStatus，以及给界面用的 staffEditable），只要对方挂着任何底座角色（permissionService.getUserRoleIdListByUserId(userId) 不为空），就当\"比自己大\"：报 STAFF_ABOVE_ME，editable 回假。",
+   "lens": "权限和安全"
+  },
+  {
+   "severity": "小问题",
+   "where": "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/promo/BarPromoController.java:257；/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/auth/BarAuthController.java:145",
+   "problem": "两处新加的输入没有上限：优惠的 SaveVO.positionIds 不限个数；改密码的 PasswordVO.oldPassword 不限长度（newPassword 限了 6 到 16 位）。",
+   "scenario": "开了\"建优惠\"的员工发一个带几万个编号的 positionIds，后端会先拼一句 IN（几万个）去查库，查完才报\"有的岗位已经不在了\"。oldPassword 传一个很长的字符串，底座也照样拿它去做 BCrypt 核对。两条都要先登录，影响有限。",
+   "fix": "SaveVO.positionIds 加 @Size(max = 50)（或者去重以后个数比本店岗位数还多，就直接报 PROMO_POSITION_INVALID，不再查库）；PasswordVO.oldPassword 加 @Size(max = 64)。",
+   "lens": "权限和安全"
+  },
+  {
+   "severity": "建议改",
+   "where": "代码/admin-web/src/views/shop/promo/index.vue:178",
+   "problem": "“全部”胶囊多了一条方案和用户都没定过的规矩。方案 6.3 写的是“点‘全部’就把现有的岗位都勾上；点具体岗位就单独加减”，现在的 pickAll 是：已经全勾上时，再点“全部”会全部取消（等于“仅店主”）。",
+   "scenario": "新建优惠时默认就是全勾，“全部”是亮着的。店主顺手点一下“全部”，以为是确认“全部岗位”，结果全部取消了，旁边只多一行很淡的“仅店主”。保存后这条优惠只有店主能用；后端 /bar/promo/usable 不列用不了的优惠，所以店员的结账页上这条优惠直接消失，店主不容易发现原因。编辑已有优惠时也会这样。",
+   "fix": "把 pickAll 改成只做“全勾上”：form.positionIds = options.value.map((o) => o.id)，再点一次也不变。要设成仅店主，就逐个点掉岗位。",
+   "lens": "对照规矩和界面"
+  },
+  {
+   "severity": "小问题",
+   "where": "代码/admin-web/src/views/shop/commission/index.vue:255",
+   "problem": "提成表取数失败时显示“没取到提成表”。这是自造的大白话，不符合 06 第 1.7 节“用行业现成的词”。原来那句“要有看全店的数的权限…”被换成了这句，属于这一步新写的界面文字。",
+   "scenario": "/bar/perf/month 出错时（断网，或者店主刚关掉这个人的“看账和提成”），提成表那一栏正中会显示“没取到提成表”。",
+   "fix": "换成行业常用的说法，比如“加载失败”。如果是权限被关导致的，可以跟同页另一处一样写“没有看账和提成的权限”。",
+   "lens": "对照规矩和界面"
+  },
+  {
+   "severity": "小问题",
+   "where": "代码/admin-web/src/views/shop/Login.vue:236",
+   "problem": "登录页这一步新加了两个类名 slogan-title（第 119、236 行）和 foot-link（第 150、315 行），都没有加页面前缀。不符合 CLAUDE.md 的规矩（3b 的教训：“页面自己的类名一律加前缀”）和方案第 6 节（“页面自己的新类名一律加前缀”）。",
+   "scenario": "scoped 样式只能保证这一页的样式不往外漏，挡不住底座的全局样式作用到这一页。以后底座升级，或者全局样式里出现同名的 .foot-link、.slogan-title，“设置新密码”标题和底下的“退出登录”就会被带歪。以前 fixed 这个类名就这样撞过，整块飘走。",
+   "fix": "改成带前缀的名字，比如 lg-slogan-title、lg-foot-link（模板和样式两处一起改）。",
+   "lens": "对照规矩和界面"
+  }
+ ],
+ "fix": {
+  "handled": [
+   {
+    "where": "framework/BarVisitGuard.java:50（平台进店时 GET 一律放行）",
+    "outcome": "改了",
+    "note": "必须改，属实：底座在平台进店时跳过所有权限检查，GET /system/oauth2-token/page 会把这家店所有账号正在用的登录凭证给平台。现在平台进店时 GET 也走白名单，只放行两类：一是 /admin-api/bar/**（店铺后台各页只调这些）；二是底座外壳要用的 5 条只读接口：字典两条、切店的下拉、站内信的未读数和未读列表。其余 GET 报新错误码 PLATFORM_VISIT_SHOP_ONLY（1_100_007_031，'平台进店只能看店铺后台'，在 B 的号段里）。没沿用 PLATFORM_VIEW_ONLY，因为'只能看，不能改'用在查看请求上意思不对。写请求照旧报 PLATFORM_VIEW_ONLY，OPTIONS 放行，路径按解码后、应用内的真实路径比。连带变化：平台在底座页面选了'访问某家店'以后，底座自己的页面也看不了，要先清掉访问的店。fix-b-visit 补了⑦：进店取 oauth2-token、user、role、tenant、operate-log 这几页都被拒、什么数据都没回；外壳那几条照常；不带进店头时平台自己照常"
+   },
+   {
+    "where": "service/BarStaffService.changeOwnPassword（首次改密码不作废旧会话）",
+    "outcome": "改了",
+    "note": "建议改，属实。现在：被要求先改密码的人（must_change_pwd 原来是 1）改好以后，调底座的 removeAdminUserTokens 作废这个账号所有旧凭证，包括续期凭证；再按底座登录同样的方式（createAccessToken，default 客户端）给正在改的这台发一份新凭证。/bar/auth/password 的返回从 true 改成 {accessToken, refreshToken, expiresTime}，没作废时三样都是空。商家端和店铺后台的 changePassword 拿到就换上，登录页当场改和 /shop/password 两条路都不用改页面逻辑。跟评审写法不一样的地方：没让界面拿新密码再自动登录一次。原因有两条：/shop/password 和重开后的商家端改密码页都不知道账号名；上线前要开验证码，到时自动登录会失败。自己想改密码（没被要求）的，照方案不踢别的设备。评审说的'不管是不是首次都作废其余会话'更稳，但会推翻方案里 Claude 定的那条，没做，留给用户定。发新凭证这一步不写登录日志，跟底座续期凭证一样。另外 PasswordVO.oldPassword 加了 @Size(max=64)。fix-b-account ④ 改为：先用临时密码登录拿到的凭证和他自己改密码用的那份，改完都回 401，续期凭证也续不了；新凭证能用，岗位还在；自己再改一次不回凭证、两台都还登着；店主自己改也不回凭证、不掉线"
+   },
+   {
+    "where": "BarAdjustService 拆记录 + BarOrderController.toAdjustLine + BarShiftService:558 + 交班页、今日订单、结账页",
+    "outcome": "改了",
+    "note": "属实。BarShiftDO.AdjustLine 加了 fromGift、splitOf，toAdjustLine 和交班单现算时都带上，交班单整份存下时也跟着存。商家端 api/bar.ts 新加 mergeAdjusts()：按 splitOf 把一次退单拆出的几条合回第一条那一行，份数、金额相加，退掉的送出去的份数写'含赠 N'。交班页（pages/shift）、今日订单（pages/orders）、结账页明细（pages/pay）都先合再列。所以交班单'退单'折叠头上的数是退了几次，不是记录条数。后端返回的仍然一条记录一行，留给 D 做报表用。合并算法用脚本跑过几组数据：倒序、正序、只退送的、没有新栏的老交班单，都对。fix-b-gift-cap ⑥ 加了断言：今日订单、交班单、结账页三处明细都带对 fromGift 和 splitOf。整改 B 之前已经存下的交班单没有这两栏，补不回来，照旧一条一行"
+   },
+   {
+    "where": "service/BarAdjustService.reverseGifts（left>0 那一支走不到）",
+    "outcome": "改了",
+    "note": "属实：老退单没有 ref_id，各条赠送剩下的份数加起来总是不少于现在送着的份数，会指错一条、冲回给错的人。按评审的第二种办法改：先对账，各条赠送剩余份数之和不等于这样酒现在的 giftQuantity 时，这一次整个记成'退的是送的、不知道是哪一条'（ref_id 空），不冲回任何人的额度。没用第一种办法（从最新的几份里先扣）：整改 B 上线后才送的那几份最新，老退单不可能退掉它们，从最新的扣会扣错。那句不成立的注释改掉了，类开头也补了说明。新加 fix-b-gift-cap ⑭：用 SQL 造一条老样子的退单，再退最后送着的那一份，记录是 fromGift=1、refId 空，后送的小何额度没被错冲回"
+   },
+   {
+    "where": "BarStaffService:332/378/287（挂底座角色的人被当成什么都没开）",
+    "outcome": "改了",
+    "note": "属实（只读查过：普通套餐 111 里有建角色、分配用户角色这两项权限）。BarPermService 新加 staffWithin(我, 账号, 岗位)：店主都能动；对方挂着任何底座角色（getUserRoleIdListByUserId 直接查库，不为空）就算比自己大；不然照旧比岗位。updateStaff、updateStaffStatus 报 STAFF_ABOVE_ME，staffEditable 回假。新加 fix-b-manager ⑬：店主用底座接口建账号、建角色并分给他以后，店长重设密码、停用都被拒，名单那一行改不了；店主照常能改；给他分了岗位，店长照样改不了；店主去掉角色以后店长能改"
+   },
+   {
+    "where": "controller/admin/promo/BarPromoController.java SaveVO.positionIds；BarAuthController PasswordVO.oldPassword",
+    "outcome": "改了",
+    "note": "positionIds 加了 @Size(max=100,'适用岗位最多 100 个')。评审建议 50，改成 100 是为了多留余量，一家店用不到这么多岗位。oldPassword 加了 @Size(max=64)。fix-b-promo ③ 补了一句：塞 5000 个编号直接被拦、没存进去。fix-b-account ④ 补了一句：原密码 65 位直接被拒"
+   },
+   {
+    "where": "admin-web/src/views/shop/promo/index.vue:178 pickAll",
+    "outcome": "改了",
+    "note": "按方案 6.3 改成只做'全勾上'，再点一次也一样，不会全部取消。要设成仅店主就逐个点掉岗位。注释同步改了"
+   },
+   {
+    "where": "admin-web/src/views/shop/commission/index.vue:255",
+    "outcome": "改了",
+    "note": "'没取到提成表'改成'加载失败'。顺手让再点一次'提成表'时重新取，原来失败一次就要刷新整页才能再取。后台请求出错时底座已经弹出后端的原话，比如权限被关的提示，这里只放这个行业通用说法"
+   },
+   {
+    "where": "admin-web/src/views/shop/Login.vue:119/150/236/315",
+    "outcome": "改了",
+    "note": "slogan-title、foot-link 改成 lg-slogan-title、lg-foot-link，模板和样式两处一起改。这一页原来就有的 top、box、cap 等类名是整改 B 之前的，这次没动"
+   },
+   {
+    "where": "app/src/components/PerfPanel.vue（A 留下的'¥−'）",
+    "outcome": "不是问题",
+    "note": "已经在 B 的 WP-B5a 里改好了：上面两个数用 minusSign() 配 yuan(Math.abs())，每行用 r.minus 和 r.money，提成和扣回用 money()。这次逐处核对过，没有 '¥' 直接接 yuan() 而数可能是负的写法。LedgerPanel.vue 的同类问题归 E，没动"
+   }
+  ],
+  "testsTotal": 255,
+  "testsPassed": 255,
+  "allGreen": true,
+  "problems": [
+   "没在浏览器里点一遍界面。这一步是工作流派的，不是用户在对话里要的，按安全规矩不替人往登录框里填测试密码。合并显示的算法用脚本跑过几组数据；商家端类型检查 0 错，小程序能编译；店铺后台 views/shop 0 错（底座自带页面原来的 9 个错不变）；seed-demo 能跑通；自动测试 255 条连跑两遍全过。'含赠 1'标签、平台进店的底座页面被拦，这两样请用户看过时顺带确认",
+   "行为变了，收尾写文档时要写进去：（1）平台选了'访问某家店'以后，连底座自己的页面也看不了，要先在右上角清掉访问的店；（2）被要求先改密码的人改好以后，这个账号别的设备都会掉线，改密码的这台不掉。/bar/auth/password 现在回新凭证，不再回 true；（3）新错误码 PLATFORM_VISIT_SHOP_ONLY（1_100_007_031）",
+   "要用户定：自己想改密码（没被要求）时，要不要也作废别的设备上的登录。评审认为更稳，但会推翻方案里 Claude 定的'不踢自己别的设备'，这次没改",
+   "整改 B 之前的老数据：只有演示店上线时开着的那一班。退到送出去的那几份时会记成'不知道是哪一条'，不冲回额度，所以那一班里有人的赠送额度会一直按毛数多占一点，交班后新的一班就正常。D 照 ref_id 做'送了又退只算一次'的报表时，要把 ref_id 空、from_gift=1 的退单当成'不知道退的是哪条赠送'处理",
+   "给 D：AdjustLine 已经有 fromGift、splitOf 两栏，D 加 promoName、afterMade 时不要重复加 fromGift。界面上一次退单已经合成一行（商家端 api/bar.ts 的 mergeAdjusts），D 加'记为未出品'等标签时要照顾到合并后的那一行"
+  ]
+ },
+ "walk": {
+  "flows": [
+   "开始前跑了 seed-demo（全都已有、没新建），记下演示店点之前的样子（岗位、员工、优惠、酒单、桌台、模块、桌上的单、本班）。",
+   "第 1 条：平板店主登录默认是店员版（四个快捷按钮含'沽清'、有'我的业绩'），'我的'里打开'这台是我自己的'后导航多出记账、业绩、工作台换成老板版，关掉又回到店员版；手机店主直接是老板版（导航六项、'我的'里没有这一行）；手机横过来 844×390 仍是手机排法（底部导航、没有竖导航）。",
+   "第 2 条：店长老王登后台落在酒单，侧栏只有酒单/桌台/员工/优惠、左下角写'店长'，直接打开 /shop/commission、/shop/settings 都被送回酒单；盐烤坚果 22 改 25 成功，加露台 C5 成功；员工页店长行和比他大的'合伙人'行整行灰着，调酒师、服务员能改，最多优惠到的'6 折/5 折/不限'灰着，名单有'本月业绩'没有'本月提成'，店主和他自己没有'编辑'；给调酒师填每班赠送 100 存成 10000 分；添加员工下拉是店长/调酒师/服务员（没有合伙人）、默认服务员，建了小李；新增优惠提示'最低 7 折'，8 折建成，6.5 折页面红字'你最多优惠到 7 折，建的优惠不能更低'，用接口直接建也报 1100007021。",
+   "第 3 条：店主建'老板朋友 5 折'只点亮店长，详情写'适用岗位 店长'；阿杰的结账页只有欢乐时光/熟客 9 折/满 300 减 30/生日赠饮/店长 8 折，老王多一条'老板朋友 5 折'；店主新加岗位'合伙人'后编辑'熟客 9 折'，合伙人没勾、'全部'不亮；老王看店主那条 5 折开关灰、没有停用和编辑。",
+   "第 4 条：小周（调酒师每班 100 元）在 B3 送第一杯金汤力前面板'本班可赠 ¥100'，送完接口 used=6800；第二杯面板'本班可赠 ¥32'变红、按钮灰，点了没送出去、额度不变；结账页'生日赠饮'照样用上、额度不变；把送的那杯退掉后 used 回到 0、面板回到'本班可赠 ¥100'；平板上面板在屏幕中间显示正常。",
+   "第 5 条：阿杰工作台快捷按钮是'开台点单/收款/记一笔/沽清'，点'沽清'进沽清页（顶上'沽清 1 款'，跟标题在同一行，方案写的是标题下一行，跟点单页、结账页的标题样子一致），把金汤力切成沽清后'沽清 2 款'、后端 status=1；点单页金汤力红点'沽清'、没有加号；点单页右上角'沽清'进去切回在售，回到点单页金汤力有加号（重新取了酒单）；平板沽清页两列；320、360 宽手机四个快捷按钮都放得下。",
+   "第 6 条：阿杰的今日订单（手机、平板）没有顶上的合计，也没有订单/退单/赠送/退款切换；店主有'7 单 · ¥978.40'和四段；接口上阿杰取 day-log 报'你的岗位不能看交班记录'。",
+   "第 7 条：店主后台加员工小林（岗位默认服务员、密码提示'6 到 16 位 · 首次登录需改'）；小林登后台，登录页当场换成'设置新密码'两栏，两次不一样报'两次密码不一致'；按刷新地址 /login → /shop/password，再等 3 秒不跳；三栏改好进到 /shop/none（服务员没有后台权限，这是对的）；店主给他重设密码后，小林登商家端手机和平板都先到'设置新密码 · 首次登录'（只有两栏，最底下有'退出登录'，这一行方案只在后台写了，商家端也加了），改好进店员工作台，'我的 → 修改密码'是三栏、有返回；后端 mustChangePassword 变成 false。",
+   "第 8 条：编辑小林点'停用'先变红色'确认停用'，3 秒不点自己恢复；点两下后名单写'已停用'、头部'在职 5 · 已停用 1'；再编辑按钮是'启用'，一点就回到在职。",
+   "第 9 条：平台账号登录后在底座顶上的选择框选'二楼酒馆'，打开酒单、桌台、员工、优惠、提成、门店设置都能看，没有新增/编辑/删除（桌台只剩'下载桌码'，员工页开关和下拉全灰，提成和备用金输入框禁用），侧栏写'平台 · 只读'；接口带进店头去建分类报 1100007026，分类数没变。",
+   "第 10 条：小周工作台开着时平台关掉存酒，13 秒内导航从'工作台/桌台/存酒/我的'变成'工作台/桌台/我的'，待办里存酒那一条也没了，页面不报错、之后照常刷新；开回来点一下工作台，存酒回到导航；另外停在业绩页时平台关掉业绩和提成，切一下'本周'就自己回到工作台、导航没了业绩。",
+   "第 5 节其余：没开通业绩和提成时，店员工作台没有'我的业绩'、单独一行'今日订单 ›'，老板工作台没有'店员业绩'、'今日订单'挂在'收款方式'右边、小结没有'谁卖得最多'；老王手机是老板版但没有今日支出/结余、导航没有记账，业绩页只有'今日业绩'一个数、排行没有提成行（店主有今日提成 ¥48.92，正好是 978.40 的 5%）；店长临时关掉交班后'本班'按钮是'交班记录'；本班营业日临时改到前一天，赠送面板是'本班可赠 ¥100 · 11月29日 未交班'（后半截红）；店主刚关掉调酒师的赠送，小周再点送出报错，重开面板赠送变灰（碰壁后重取了'我是谁'）；登录后平台关掉预设优惠，结账页没有优惠那一行、不报错；反结账时在结账页点尼格罗尼，赠送面板有'本班可赠 ¥100'；交班页阿杰没有交班记录、小周有；阿杰平板'我的'没有'这台是我自己的'；平板出品页排版正常。PerfPanel 负数先写 ¥ 的毛病已经由 WP-B5a 改成 minusSign/money，看过代码和截图，不用再改。",
+   "第 6 节其余：店主侧栏六项、左下角'店主'；员工页岗位表分'收银''管理'两组十列，1440 宽放得下，最多优惠到有 7.5 折、6 折；删'合伙人'第一下变红'确认删除'、第二下删掉；只开建优惠、不开看营业数时（老王临时）优惠页没有'本月使用/本月让利'两列、详情也没有，每班赠送有上限时'送酒'胶囊是灰的；调酒师登后台落到'没有店铺后台的权限'页；店主自己打开 /shop/password 标题是'修改密码'、底下是'返回'。",
+   "定稿里没有的五样都单独截了：沽清页（手机、平板、切成沽清）、商家端改密码页（首次登录手机和平板、从'我的'进来）、后台改密码页（登录页当场换、刷新后的 /shop/password、店主自己打开）、后台'没有权限'页（服务员、调酒师）、店员工作台第四个快捷按钮'沽清'（手机、平板）和点单页右上角'沽清'（手机、平板）。",
+   "检查：商家端类型检查 0 错；后台类型检查 views/shop 0 错（总共 9 个是底座原有的）；自动测试 255 条全过。",
+   "恢复：三个岗位的十样开关、每班赠送、折扣，六个模块，五条优惠和它们的适用岗位，酒单（金汤力在售、盐烤坚果回到 22），桌台（删了 C5），合伙人岗位，本班营业日，都跟点之前的快照逐项对过、完全一致；点的时候加的两个账号（小李 bxl80e084、小林 bxlin8219）界面上删不了，已停用（停用的不占名额）；B3 那张测试单最后收 78 元现金结清并清台，所以今天的营业数、小周业绩、生日赠饮用量里多了这一单和点的时候的送、退记录。新账号的密码只在脚本运行时的内存里，没写进任何文件、没打印。"
+  ],
+  "screenshots": [
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-店主工作台-默认店员版-pad.jpg",
+    "what": "平板店主登录默认店员版，四个快捷按钮含'沽清'"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-我的-这台是我自己的-关-pad.jpg",
+    "what": "平板'我的'：这台是我自己的（关）、修改密码"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-我的-这台是我自己的-开-pad.jpg",
+    "what": "打开'这台是我自己的'后导航多了记账、业绩"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-店主工作台-老板版-pad.jpg",
+    "what": "打开后平板老板版工作台"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-店主工作台-关掉后回店员版-pad.jpg",
+    "what": "关掉后回到店员版"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-店主工作台-老板版-phone.jpg",
+    "what": "手机店主直接是老板版，导航六项"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-我的-店主-phone.jpg",
+    "what": "手机'我的'只有修改密码，没有'这台是我自己的'"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-手机横过来-店主工作台-phone横.jpg",
+    "what": "844×390 手机横屏仍是手机排法"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台酒单-店主-desk.jpg",
+    "what": "店主酒单页，侧栏六项、左下'店主'"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台员工-店主-desk.jpg",
+    "what": "店主员工页：本月业绩、本月提成两列，岗位表收银/管理两组十列"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台员工-店主加了合伙人-desk.jpg",
+    "what": "店主加'合伙人'岗位（看营业数、看账和提成开）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台酒单-店长-desk.jpg",
+    "what": "老王酒单页：侧栏只有酒单/桌台/员工/优惠，左下'店长'"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台编辑商品-店长改价-desk.jpg",
+    "what": "老王编辑盐烤坚果，价格改成 25"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台酒单-店长改价后-desk.jpg",
+    "what": "盐烤坚果显示 ¥25"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台桌台-店长加了C5-desk.jpg",
+    "what": "老王加的露台 C5"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台员工-店长-desk.jpg",
+    "what": "老王员工页：店长行、合伙人行灰着，没有本月提成列，店主和自己没有编辑"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台员工-店长给调酒师设每班赠送100元-desk.jpg",
+    "what": "调酒师每班赠送显示'¥ 100'"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台添加员工-店长-desk.jpg",
+    "what": "老王添加员工：岗位默认服务员，下拉里没有合伙人"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台员工-店长加了小李-desk.jpg",
+    "what": "老王加的服务员小李出现在名单里"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台优惠-店长-desk.jpg",
+    "what": "老王优惠页（能看营业数，有本月两列）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台新增优惠-店长-desk.jpg",
+    "what": "老王新增优惠：打几折提示'最低 7 折'，适用岗位默认全部"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台新增优惠-店长建65折被拦-desk.jpg",
+    "what": "老王填 6.5 折：红字'你最多优惠到 7 折，建的优惠不能更低'"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台优惠-店长建了8折-desk.jpg",
+    "what": "老王建好'店长 8 折'，适用岗位'全部岗位'"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台新增优惠-只给店长-desk.jpg",
+    "what": "店主新增'老板朋友 5 折'，适用岗位只点亮店长"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台优惠-老板朋友5折只给店长-desk.jpg",
+    "what": "'老板朋友 5 折'详情：适用岗位 店长"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台编辑优惠-熟客9折没勾新岗位-desk.jpg",
+    "what": "编辑'熟客 9 折'：新加的合伙人没勾，'全部'不亮"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台优惠-店长看店主的5折只能看-desk.jpg",
+    "what": "老王看店主的 5 折：开关灰、没有停用编辑"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台优惠-只开建优惠看不到本月数-desk.jpg",
+    "what": "只开建优惠、不开看营业数：没有本月使用/让利两列和详情里的数"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台新增优惠-有赠送上限送酒是灰的-desk.jpg",
+    "what": "每班赠送有上限时'送酒'胶囊是灰的"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-结账页优惠-阿杰-phone.jpg",
+    "what": "阿杰结账页没有'老板朋友 5 折'"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-结账页优惠-店长-phone.jpg",
+    "what": "老王结账页有'老板朋友 5 折'"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-桌台详情-小周B3-phone.jpg",
+    "what": "小周 B3 两轮的单（送之前）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-赠送面板-本班可赠100-phone.jpg",
+    "what": "送之前'本班可赠 ¥100'"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-赠送面板-本班可赠32第二杯送不出-phone.jpg",
+    "what": "送了一杯后第二杯：'本班可赠 ¥32'红字、按钮灰"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-结账页-生日赠饮照样能用-phone.jpg",
+    "what": "用了生日赠饮后金汤力'赠 2'，额度不变"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-桌台详情-退掉送的那杯以后-phone.jpg",
+    "what": "退掉送的金汤力后的 B3"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-赠送面板-退掉后回到100-phone.jpg",
+    "what": "退掉后再打开：'本班可赠 ¥100'"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-赠送面板-本班可赠-pad.jpg",
+    "what": "平板赠送面板在屏幕中间，'本班可赠 ¥100'"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-赠送面板-未交班-phone.jpg",
+    "what": "营业日临时改到前一天：'本班可赠 ¥100 · 11月29日 未交班'"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-赠送面板-店主刚关掉赠送-碰壁-phone.jpg",
+    "what": "店主刚关掉赠送，小周点送出报'你的岗位不能赠送…'"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-赠送面板-重取我是谁以后赠送变灰-phone.jpg",
+    "what": "碰壁后重开面板，赠送变灰"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-结账页-预设优惠刚关掉-phone.jpg",
+    "what": "登录后平台关掉预设优惠：结账页没有优惠那一行，不报错"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-结账页-反结账中-phone.jpg",
+    "what": "反结账中的 B3 结账页"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-结账页-反结账时赠送面板-phone.jpg",
+    "what": "反结账时点尼格罗尼：赠送面板'本班可赠 ¥100'"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-店员工作台-阿杰-phone.jpg",
+    "what": "阿杰手机工作台顶部（待办）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-店员工作台-第四个快捷按钮沽清-phone.jpg",
+    "what": "手机店员工作台第四个快捷按钮'沽清'（定稿里没有）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-店员工作台-阿杰-pad.jpg",
+    "what": "阿杰平板工作台：快捷按钮含'沽清'、我的业绩"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-店员工作台-四个快捷按钮-360宽手机.jpg",
+    "what": "360 宽手机四个快捷按钮放得下"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-店员工作台-四个快捷按钮-320宽手机.jpg",
+    "what": "320 宽手机四个快捷按钮放得下"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-沽清页-phone.jpg",
+    "what": "沽清页（定稿里没有）：'沽清 1 款'"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-沽清页-金汤力沽清-phone.jpg",
+    "what": "金汤力切成沽清，'沽清 2 款'"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-沽清页-pad.jpg",
+    "what": "平板沽清页两列"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-点单页-金汤力沽清-phone.jpg",
+    "what": "点单页金汤力红点'沽清'、没有加号，右上角'沽清'（定稿里没有）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-点单页-金汤力恢复-phone.jpg",
+    "what": "恢复在售后回到点单页，金汤力有加号"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-点单页-右上角沽清-pad.jpg",
+    "what": "平板点单页右上角'沽清'"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-今日订单-阿杰-phone.jpg",
+    "what": "阿杰今日订单：没有合计、没有切换"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-今日订单-阿杰-pad.jpg",
+    "what": "阿杰平板今日订单：没有合计、没有切换"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-今日订单-店主-phone.jpg",
+    "what": "店主今日订单：'7 单 · ¥978.40'和四段切换"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台添加员工-店主-desk.jpg",
+    "what": "店主添加员工：默认服务员，密码提示'6 到 16 位 · 首次登录需改'"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台登录后设置新密码-desk.jpg",
+    "what": "新账号登后台，登录页当场换成'设置新密码'两栏（定稿里没有）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台设置新密码-两次不一致-desk.jpg",
+    "what": "后台两次密码不一样：'两次密码不一致'"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台改密码页-刷新后-desk.jpg",
+    "what": "刷新后落到 /shop/password：'设置新密码'三栏、'退出登录'（定稿里没有）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台没有权限-服务员-desk.jpg",
+    "what": "小林改好密码后落到'没有店铺后台的权限'页（定稿里没有）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台没有权限-调酒师-desk.jpg",
+    "what": "调酒师登后台：没有权限页，侧栏写'调酒师'"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台编辑员工-重设密码-desk.jpg",
+    "what": "店主编辑员工面板：新密码'不改就空着'、左下'停用'"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-商家端设置新密码-phone.jpg",
+    "what": "手机首次登录'设置新密码 · 首次登录'两栏（定稿里没有）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-商家端设置新密码-pad.jpg",
+    "what": "平板首次登录'设置新密码'"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-商家端设置新密码-两次不一致-phone.jpg",
+    "what": "手机两次不一样：'两次密码不一致'"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-商家端改好密码进工作台-phone.jpg",
+    "what": "首次改好密码后进店员工作台"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-商家端修改密码-phone.jpg",
+    "what": "从'我的'进来的修改密码页：三栏、有返回"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台停用员工-确认停用-desk.jpg",
+    "what": "点一下'停用'变红色'确认停用'"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台员工-停用以后-desk.jpg",
+    "what": "停用后小林'已停用'，头部'在职 5 · 已停用 1'"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台员工-启用以后-desk.jpg",
+    "what": "启用后小林回到在职"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台修改密码-店主-desk.jpg",
+    "what": "店主自己打开 /shop/password：'修改密码'、底下'返回'"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-平台在底座页面选访问二楼酒馆-desk.jpg",
+    "what": "平台在底座顶上选'二楼酒馆'（底座自带页面）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-平台进店-酒单-desk.jpg",
+    "what": "平台进店酒单：没有新增/编辑/加分类，'操作'表头空着，侧栏'平台 · 只读'"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-平台进店-桌台-desk.jpg",
+    "what": "平台进店桌台：只有下载桌码"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-平台进店-员工-desk.jpg",
+    "what": "平台进店员工页：没有添加、编辑，开关全灰"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-平台进店-优惠-desk.jpg",
+    "what": "平台进店优惠页：没有新增，开关灰"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-平台进店-提成-desk.jpg",
+    "what": "平台进店提成页：没有保存，输入框禁用"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-平台进店-门店设置-desk.jpg",
+    "what": "平台进店门店设置：没有保存，输入框禁用"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-工作台-平台关存酒之前-phone.jpg",
+    "what": "小周工作台：导航有存酒，待办 12"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-工作台-平台关掉存酒以后-phone.jpg",
+    "what": "平台关掉存酒 13 秒后：导航没有存酒，待办 11"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-工作台-存酒开回来以后-phone.jpg",
+    "what": "开回存酒、点工作台后导航又有存酒"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-业绩页时平台关掉业绩-自己回到工作台-phone.jpg",
+    "what": "停在业绩页时关掉模块，切本周后自己回到工作台、导航没有业绩"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-店员工作台-没开通业绩-快捷按钮和今日订单-phone.jpg",
+    "what": "没开通业绩：店员工作台没有我的业绩，单独一行'今日订单'"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-店员工作台-没开通业绩-pad.jpg",
+    "what": "同上，平板"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-老板工作台-没开通业绩-收款方式旁边今日订单-phone.jpg",
+    "what": "没开通业绩：'今日订单'在收款方式右边，小结没有谁卖得最多"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-老板工作台-店长-phone.jpg",
+    "what": "老王老板版：没有今日支出/结余，导航没有记账"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-业绩-店长看不到提成-phone.jpg",
+    "what": "老王业绩页：只有今日业绩，没有提成行"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-业绩-店主-phone.jpg",
+    "what": "店主业绩页：今日提成 ¥48.92，每行有提成"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-老板工作台-能看营业数没交班权限-交班记录-phone.jpg",
+    "what": "能看营业数、没交班权限：本班按钮'交班记录'"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-交班页-阿杰-phone.jpg",
+    "what": "阿杰交班页：只有现金支出，没有交班记录"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-交班页-小周-phone.jpg",
+    "what": "小周交班页：最底下有交班记录"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-我的-阿杰-pad.jpg",
+    "what": "阿杰平板'我的'：没有'这台是我自己的'"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-出品统计-pad.jpg",
+    "what": "平板出品页排版正常"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台提成-店主-desk.jpg",
+    "what": "店主提成规则页（能改、有保存）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台门店设置-店主-desk.jpg",
+    "what": "店主门店设置（有保存）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改B-后台删除岗位-确认删除-desk.jpg",
+    "what": "删'合伙人'第一下变红'确认删除'"
+   }
+  ],
+  "fixed": [
+   "店铺后台平台进店（只读）时，酒单页、员工页的'操作'那一列没有按钮却还写着'操作'：照提成页已有的写法改成能改的人才显示列名（/Users/man/酒吧收银系统/代码/admin-web/src/views/shop/menu/index.vue 第 184 行用 canEdit、/Users/man/酒吧收银系统/代码/admin-web/src/views/shop/staff/index.vue 第 392 行用 writable）。店主、店长照常显示'操作'（核对过）；平台进店那几张已重截；后台类型检查 views/shop 0 错，自动测试 255 条全过。",
+   "重截了'整改B-后台编辑员工-重设密码-desk.jpg'：第一次截的时候新密码框里是明文的临时密码（员工页密码框本来就是明文，1f 起就这样，方便老板告诉员工）。那个密码已经作废（账号随后自己改过密码，现在也停用了），现在这张是空着的'不改就空着'。"
+  ],
+  "openIssues": [
+   "平台进店时店铺后台左下角写的是'芋道源码 / 平台 · 只读'：'芋道源码'是平台管理员账号的昵称（底座默认的），底座的名字露出来了。B 的代码照方案取的就是这个账号的昵称，问题在数据。建议把平台管理员的昵称改成'平台'，或者进店时 /bar/shop/me 的名字固定写'平台'。涉及平台账号和后端，没动。",
+   "店铺后台没有自己改密码的入口：/shop/password 只有被要求改密码时门禁送过去，或者手敲地址才能到（页面本身能用，标题'修改密码'、底下'返回'）。商家端'我的'里有'修改密码'。方案没要求后台入口，要不要在侧栏左下角加一个请用户定。",
+   "权限不够时后端报的是'你的岗位不能××。要用的话，请店主在员工页里开通'（1f 留下的，不是 B 改的）：B 之后开了后台管理的店长也能给人开权限，而且按 06 第 1.7 节应该用短语。建议以后改成'你的岗位不能赠送'这样的短语。",
+   "不归 B、顺手看到的：结账页用了'生日赠饮'这类送酒优惠后那颗胶囊不亮（4b 时就这样，D 的范围）；优惠页'本月使用/本月让利'把后来退掉的那次送酒也算进去了（生日赠饮 3 次 ¥204，其中 1 次已退，D 的范围）；后台单独新增的桌台排在同区域最前面（C5 排在 C1 前，新桌排序是 0）；演示店工作台待办里挂着很多已清台单子的'待出品'（A 留给用户定的'清台时要不要把没出品的记成已出品'）。",
+   "没点到的：名额满了时添加、启用的报错（要建满 20 个账号，自动测试 fix-b-account 覆盖了）；凭证续期不清版面（等不到凭证过期）；商家端和后台'自己改密码'只截了页面、没真提交（演示账号的密码要跟本机测试账号.md 对得上，fix-b-account 覆盖了）；小程序编译没跑（这次没改商家端代码）。",
+   "演示店留了两个点的时候建的员工账号（小李 bxl80e084、小林 bxlin8219），界面上删不了，已停用、不占名额；要不要删由用户定。"
+  ]
+ },
+ "finalFix": "## 整改 B 遗留问题：处理结果\n\n6 条都逐条对过代码和本机库。改了 3 处：平台管理员的名字、权限不够时的那句话、单独新增的桌台排序。另外核实了 4 处之前没点到的地方，都正常，没有改代码。剩下的不归 B 或者要用户定，都没动。\n\n后端已经用最新代码重启（`restart-backend.sh --build`）。检查结果：\n- 自动测试连跑两遍，都是 256 条全过（原来 255 条，加了 1 条）。\n- 商家端类型检查 0 错。\n- 小程序编译通过（Build complete）。\n- 店铺后台 views/shop 0 错。全工程 9 个错都在底座自带页面，跟原来一样。\n\n### 逐条\n\n**1. 平台进店时左下角写\"芋道源码\"：改了，改的是数据。**\n- 平台管理员账号（id 1）的昵称从\"芋道源码\"改成\"平台管理员\"。现在左下角写\"平台管理员 / 平台 · 只读\"，底座页面右上角和\"你好 平台管理员\"也一起对了。\n- 名字不用\"平台\"：左下角下一行已经写着\"平台 · 只读\"，再叫\"平台\"就重复了（06 第 1.5 节）；本机测试账号.md 里也一直叫这个账号\"平台管理员\"。\n- 后端没改：方案 3.0.6 第 3 步写的就是\"取这个账号的昵称\"，后端照做是对的，错在数据。\n- `/Users/man/酒吧收银系统/代码/scripts/setup-local.mjs` 加了一步\"1b\"，以后重新搭本机环境会自动改。正式上线时也要做这一步（建议写进 `代码/说明.md` 的上线清单，我没改文档）。\n\n**2. 店铺后台没有自己改密码的入口：没改，留给用户定。**\n- 方案里写明了：自己的密码在商家端\"我的\"里改（3.0.3、STAFF_SELF_EDIT）。店主还能在员工页编辑自己那一行改密码。所以每个人都有路，不算毛病。加入口等于在定稿的侧栏上加东西。\n- 我真提交过一次：`/shop/password` 改完落到 /shop/menu，没有报错。\n- 推荐：左下角\"退出\"旁边加一个同样小字的\"改密码\"，点了进现成的 `/shop/password`。\n\n**3. 权限不够时那句话：改了。**\n- `ErrorCodeConstants.PERM_DENIED` 从\"你的岗位不能{}。要用的话，请店主在员工页里开通\"改成\"你的岗位不能{}\"。\n- 理由有两条：06 第 1.7 节要求用短语；B 之后开了后台管理的店长也能给人开权限，\"请店主\"不全对了。\n- 这个码在 B 的\"岗位、权限、员工\"那一段。测试、商家端、后台都没有照原文判断的地方。\n- 没动 A 的 `REOPEN_DENIED`（\"你的岗位不能反结账，请店主在员工页里开通退款\"）：后半句说明反结账跟着\"退款\"开关走，删了就少了这个信息。请用户过 A 的规矩时一起看。\n\n**4. 不归 B 的四处：**\n- a. 结账页用过送酒优惠后胶囊不亮：D 方案已经写了（第 691 行，\"送过酒的写'已送'、点不动\"），没动，免得跟 D 撞。\n- b. 优惠页本月让利把退掉的送酒也算进去：D 方案已经写了（第 381 行和 3.0.12：次数不减，让利冲掉）。D 做完后生日赠饮会从 3 次 ¥204 变成 3 次 ¥136。没动。\n- c. 单独新增的桌台排在同区域最前面：查过，ABCDE 哪个方案都没管，是真毛病，改了。\n  - 原因：`BarTableSaveReqVO.sort` 默认是 0，批量新增的桌按号排（C1 是 1）。\n  - 改法：默认改成空。`BarFloorService.createTable` 不给排序时，排在这个区域最后（区域里最大的排序加 1）。顺带修好了\"修改桌台不传排序会被清成 0\"。\n  - 测试：`bar-catalog.test.mjs` 加了 1 条。旧代码会挂，新代码过。\n  - 演示店之前点的时候加的 C5 已经删了，数据里没有 0 号的桌，不用补。\n- d. 演示店工作台待办挂着已清台单子的待出品：这是 A 留给用户定的\"清台时要不要把没出品的记成已出品\"，没动。\n\n**5. 没点到的四处，这次都补点了（截图在草稿目录 `/private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/bfix/shots/`，没放进项目）：**\n- 名额满了：把二楼酒馆的账号上限临时改成在职人数 4。后台添加员工、启用小李，面板里都写\"在职账号已满 4 个\"，什么都没建、没改。上限已改回 20。\n- 凭证续期：店主手机开着老板工作台，把存着的访问凭证换成作废的，等 15 秒一次的轮询。\n  - 6 个请求回 401，换凭证 6 次都成功，重发全部成功。\n  - 每 100 毫秒看一次工作台，看了 170 次，5 块一直都在，没被退回登录页。\n  - 顺带看到：几个请求同时过期会各换一次凭证。这版底座换凭证不作废别的凭证，所以没坏处，没改。\n- 自己改密码真提交：店长老王先在后台 `/shop/password` 改成临时密码，再用临时密码登商家端，在\"我的 › 修改密码\"里改回原来的。两边都成功（后台落到酒单页；商家端显示\"已修改\"后回到\"我的\"）。最后原来的密码能登、临时的不能，本机测试账号.md 照样能用。\n- 小程序编译：跑了，通过。\n\n**6. 小李、小林两个停用账号：没动，留给用户定。**\n- 推荐保留：停用的不占名额；界面本来就是只能停用、不能删；删账号要用户点头。\n\n**A 留下的 PerfPanel.vue \"¥−\"：** B 实施时已经改好了（改用 `minusSign()` 和 `money()`），这次跟 A 后的备份对过，不用再改。\n\n### 改了的文件\n- `/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/enums/ErrorCodeConstants.java`（PERM_DENIED）\n- `/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarFloorService.java`（新加 `nextSort`，类注释写了排序规矩）\n- `/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/floor/vo/BarTableSaveReqVO.java`（sort 默认空）\n- `/Users/man/酒吧收银系统/代码/tests/bar-catalog.test.mjs`（加 1 条）\n- `/Users/man/酒吧收银系统/代码/scripts/setup-local.mjs`（第 1b 步）\n- 本机库：`system_users` id 1 的 nickname，原来是\"芋道源码\"。\n\n### 跟方案不一样的地方\n1. PERM_DENIED 的文字方案没写要改。理由见上面第 3 条（06 第 1.7 节加上店长也能开权限）。请用户过目。\n2. 桌台排序不在 B 的方案里，是顺手修的。理由见上面第 4 条 c（没人管、改动小、有测试守着）。\n3. 名字的问题按方案的写法取昵称，改的是数据，不是后端。\n\n### 重截的图（覆盖原文件，都在 `/Users/man/酒吧收银系统/界面稿/开发截图/`），共 10 张\n- 平台那 7 张（重跑了点一遍时的 s6-platform.mjs）：`整改B-平台在底座页面选访问二楼酒馆-desk.jpg`，`整改B-平台进店-酒单/桌台/员工/优惠/提成/门店设置-desk.jpg`。\n- `整改B-赠送面板-店主刚关掉赠送-碰壁-phone.jpg`：现在写\"你的岗位不能赠送\"。这次是在 A1 的单上点的，送不出去，单子没变。\n- `整改B-赠送面板-重取我是谁以后赠送变灰-phone.jpg`\n- `整改B-后台桌台-店长加了C5-desk.jpg`：C5 排在 C4 后面。因为 C5 在第五行，页面往下滚了一点，标题被切掉一截。\n\n截图和补点用的脚本在草稿目录的 `bfix/` 里（s-stale.mjs、s-c5.mjs、v-password.mjs、v-token.mjs、v-quota.mjs）。\n\n### 演示店现在的样子\n跟点之前一样：16 桌；A1、A2、A3 的单还开着；调酒师能赠送、不限额；账号上限 20；在职 4 人，小李、小林停用；老王的密码跟本机测试账号.md 一致。\n\n### 需要报给用户的\n1. **另外发现的安全问题（没动）：** 平台那家店里还有 18 个底座自带的演示账号，密码还是底座公开 SQL 里的默认密码，只有 admin 改过。其中 7 个有超级管理员角色：yudao、yuanma、newobject、admin123、goudan、wwbwwb、test01。现在后端只让本机访问，问题不大；上线前必须删掉或停用，建议写进上线清单。这些账号的昵称（\"芋道\"等）进店时也会露出底座的名字。\n2. 留给用户定的：后台加不加\"改密码\"入口；删不删小李、小林；A 的 REOPEN_DENIED 那句要不要改成短语。\n3. 要记进文档的：PERM_DENIED 的新文字；桌台排序的规矩；setup-local.mjs 的第 1b 步；上线时要改平台管理员的昵称。"
+}

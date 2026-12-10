@@ -1,0 +1,67 @@
+// 存酒页（手机，店主）：列表、新增存酒（自带酒）、点一瓶看详情、取酒（剩 5 成）、更多里延 30 天
+import { start, check, say, sleep, OUT, viaMore } from './walk-lib.mjs'
+const { mp, api, end } = await start('存酒页：新增存酒、详情、取酒、延期')
+const wines = async (q) => (await api.get('/bar/wine/list', q)).list || []
+try {
+  await mp.go('/pages/home/index'); await sleep(600)
+  // 新导航（2026-12-08）：存酒不在底下了，从"更多"里"存酒"那一行点进去（单独的一页，里面还是原来那一块）
+  check('（新导航）从"更多"点"存酒"那一行进存酒页', await viaMore(mp, 'wine', 'pages/wine/index'), (await mp.page()).path); await sleep(1200)
+  let wp = await mp.inside('WinePanel')
+  let rows0 = await wines()
+  check('（补上一段）从单上只存进了一瓶', rows0.length === 1, String(rows0.length))
+  say('存酒页：', (await wp.texts('.wn-stats')).join(' ').replace(/\s+/g, ' '), '｜', (await wp.texts('.wn-row')).join(' / '))
+  check('列表上有刚存的麦卡伦', (await wp.texts('.wn-row')).some((t) => t.includes('麦卡伦 12 年') && t.includes('王先生')))
+  await mp.shot(OUT + '63-存酒页-列表.png')
+  // 新增存酒：自带酒
+  await wp.tap('.wn-new'); await sleep(1000)
+  let ws = await wp.inside('WineStore')
+  say('新增存酒面板：', (await ws.texts('.fm-title')).join(''), '｜能点的：', (await ws.taps()).join(' | '))
+  await ws.tap('.wst-wine'); await sleep(800)
+  say('选酒：', (await ws.texts('.wst-group')).join('、'), '｜', (await ws.texts('.wst-opt')).join(' / '))
+  await mp.shot(OUT + '64-新增存酒-选酒.png')
+  await ws.tap('.wst-own'); await sleep(800)
+  say('选了自带酒：输入框', await ws.has('.fm-input'), '个')
+  await ws.input('.fm-input', '山崎 12 年', 0); await sleep(300)
+  await ws.input('.wst-field .fm-input', '李女士', 0); await sleep(300)
+  await ws.input('.wst-field .fm-input', '13900000001', 1); await sleep(300)
+  await ws.tapText('.fm-chips .chip', '7 成'); await sleep(300)
+  await ws.tapText('.fm-chips .chip', '30 天'); await sleep(300)
+  await mp.shot(OUT + '65-新增存酒-自带酒填好.png')
+  await ws.tap('.fm-go'); await sleep(2200)
+  say('点存入以后：', (await ws.texts('.fm-err')).join(''), (await ws.texts('.fm-note')).join(''))
+  let rows = await wines()
+  const yam = rows.find((w) => w.productName === '山崎 12 年')
+  check('"新增存酒"存入自带酒：后端有了山崎 12 年，李女士，剩 7 成', rows.length === 2 && !!yam && yam.customerName === '李女士' && yam.remain === 70, rows.map((w) => `${w.productName} ${w.customerName} 剩${w.remain}%`).join('、'))
+  wp = await mp.inside('WinePanel')
+  check('列表上马上多了这一瓶，在存 2 瓶', (await wp.texts('.wn-row')).length === 2 && (await wp.texts('.wn-stats')).join('').replace(/\s+/g, '').includes('在存2瓶'), (await wp.texts('.wn-stats')).join('').replace(/\s+/g, ''))
+  await mp.shot(OUT + '66-存酒页-两瓶.png')
+  // 点山崎那一行看详情
+  const names = await wp.texts('.wn-name')
+  await wp.tap('.wn-row', names.findIndex((n) => n.includes('山崎'))); await sleep(1000)
+  say('详情：', (await wp.texts('.wn-d-head')).join(' ').replace(/\s+/g, ' '), '｜', (await wp.texts('.wn-kv')).join(' / '), '｜记录：', (await wp.texts('.wn-log')).join(' / '))
+  say('详情底下的按钮：', (await wp.texts('.wn-d-actions .btn')).join(' | '))
+  await mp.shot(OUT + '67-存酒详情.png')
+  // 取酒：剩 5 成
+  await wp.tap('.wn-d-main'); await sleep(900)
+  say('取酒面板：', (await wp.texts('.wn-line')).join(' / '), '｜选项：', (await wp.texts('.sheet .fm-chips .chip')).join(' | '))
+  await wp.input('.wn-phone', '13900000001'); await sleep(300)
+  await wp.tapText('.sheet .fm-chips .chip', '剩 5 成'); await sleep(400)
+  await mp.shot(OUT + '68-取酒-剩5成.png')
+  const goIdx = (await wp.texts('.sheet .fm-go')).findIndex((t) => t === '取酒')
+  say('取酒面板的按钮：', (await wp.texts('.sheet .fm-go')).join(' | '), '点第', goIdx, '个')
+  await wp.tap('.sheet .fm-go', goIdx); await sleep(2000)
+  rows = await wines()
+  check('取酒（剩 5 成）：后端山崎剩 50%', rows.find((w) => w.productName === '山崎 12 年')?.remain === 50, rows.map((w) => `${w.productName} 剩${w.remain}%`).join('、'))
+  wp = await mp.inside('WinePanel')
+  say('取完回来：', (await wp.texts('.wn-err')).join(''), '｜记录：', (await wp.texts('.wn-log')).join(' / '))
+  // 更多：延 30 天
+  const before = rows.find((w) => w.productName === '山崎 12 年').expireAt
+  await wp.tapText('.wn-d-actions .btn', '更多'); await sleep(500)
+  check('店主的"更多"里有 编辑、延 30 天、作废、撤销上次取酒', (await wp.texts('.mo-item')).join('|') === '编辑|延 30 天|作废|撤销上次取酒', (await wp.texts('.mo-item')).join('|'))
+  await mp.shot(OUT + '69-存酒详情-更多.png')
+  await wp.tapText('.mo-item', '延 30 天'); await sleep(1800)
+  rows = await wines()
+  const afterAt = rows.find((w) => w.productName === '山崎 12 年').expireAt
+  check('"延 30 天"：后端到期日往后挪了 30 天', Math.round((new Date(afterAt) - new Date(before)) / 86400000) === 30, `${before} → ${afterAt}`)
+} catch (e) { check('走完这一段', false, e.message) }
+end()

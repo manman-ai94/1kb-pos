@@ -1,0 +1,353 @@
+uni-app||0|0|1180|820|||rgb(0, 0, 0)|rgba(0, 0, 0, 0)|16px|400|1|visible|static|auto|
+uni-page||0|0|1180|820|||rgb(0, 0, 0)|rgba(0, 0, 0, 0)|16px|400|1|visible|static|auto|
+uni-page-wrapper||0|0|1180|820|||rgb(0, 0, 0)|rgba(0, 0, 0, 0)|16px|400|1|visible|relative|auto|
+uni-page-body||0|0|1180|820|||rgb(0, 0, 0)|rgb(9, 9, 10)|16px|400|1|visible|static|auto|
+uni-view|bp.home.wide|0|0|1180|820|||rgb(243, 243, 245)|rgb(9, 9, 10)|14px|400|1|visible|static|auto|
+uni-view|glass.rail|16|16|76|788|||rgb(243, 243, 245)|rgba(38, 38, 42, 0.86)|14px|400|1|visible|fixed|5|
+uni-view|rail-mark.serif.silver|32|33|44|44|小||rgb(11, 11, 12)|rgba(0, 0, 0, 0)|20px|700|1|visible|static|auto|
+uni-view|rail-item.tap|24|99|60|60|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|11px|400|1|visible|static|auto|
+uni-image|nav-icon|42|108|24|24|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|11px|400|1|visible|relative|auto|
+div||42|108|24|24|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|11px|400|1|visible|static|auto|
+span||42|132|0|0|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|11px|400|1|visible|static|auto|
+img||42|108|24|24||work-off.svg|rgb(133, 133, 140)|rgba(0, 0, 0, 0)|11px|400|0|visible|absolute|auto|
+uni-text||38|136|33|14|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|11px|400|1|visible|static|auto|
+span||38|136|33|13|工作台||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|11px|400|1|visible|static|auto|
+uni-view|is-on.rail-item.tap|24|167|60|60|||rgb(255, 255, 255)|rgba(255, 255, 255, 0.12)|11px|600|1|visible|static|auto|
+uni-image|nav-icon|42|176|24|24|||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|11px|600|1|visible|relative|auto|
+div||42|176|24|24|||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|11px|600|1|visible|static|auto|
+span||42|200|0|0|||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|11px|600|1|visible|static|auto|
+img||42|176|24|24||tables-on.svg|rgb(255, 255, 255)|rgba(0, 0, 0, 0)|11px|600|0|visible|absolute|auto|
+uni-text||43|204|22|14|||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|11px|600|1|visible|static|auto|
+span||43|204|22|13|桌台||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|11px|600|1|visible|static|auto|
+uni-view|rail-item.tap|24|235|60|60|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|11px|400|1|visible|static|auto|
+uni-image|nav-icon|42|244|24|24|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|11px|400|1|visible|relative|auto|
+div||42|244|24|24|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|11px|400|1|visible|static|auto|
+span||42|268|0|0|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|11px|400|1|visible|static|auto|
+img||42|244|24|24||wine-off.svg|rgb(133, 133, 140)|rgba(0, 0, 0, 0)|11px|400|0|visible|absolute|auto|
+uni-text||43|272|22|14|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|11px|400|1|visible|static|auto|
+span||43|272|22|13|存酒||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|11px|400|1|visible|static|auto|
+uni-view|rail-item.tap|24|303|60|60|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|11px|400|1|visible|static|auto|
+uni-image|nav-icon|42|312|24|24|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|11px|400|1|visible|relative|auto|
+div||42|312|24|24|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|11px|400|1|visible|static|auto|
+span||42|336|0|0|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|11px|400|1|visible|static|auto|
+img||42|312|24|24||mine-off.svg|rgb(133, 133, 140)|rgba(0, 0, 0, 0)|11px|400|0|visible|absolute|auto|
+uni-text||43|340|22|14|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|11px|400|1|visible|static|auto|
+span||43|340|22|13|我的||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|11px|400|1|visible|static|auto|
+uni-view|rail-avatar.serif|32|744|44|44|自||rgb(243, 243, 245)|rgba(255, 255, 255, 0.08)|16px|600|1|visible|static|auto|
+uni-view|band|116|0|632|80|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|band-row|116|16|632|64|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-text|band-title.serif|116|29|65|38|||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|30px|600|1|visible|static|auto|
+span||116|27|65|43|桌台||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|30px|600|1|visible|static|auto|
+uni-text|band-date|197|38|292|20|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+span||197|40|292|17|小程序走查店A-mxewx4fx47eb · 12月8日 周二||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|panel|116|80|632|416|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|card.stats|116|80|632|80|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|stat|139|96|147|49|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|stat-lab|139|96|147|16|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+uni-view|dot.dot-amber|139|100|7|7|||rgb(133, 133, 140)|rgb(242, 181, 68)|12px|400|1|visible|static|auto|
+uni-text||153|96|38|16|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+span||153|97|38|14|已开台||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+uni-text|serif.stat-num|139|117|147|28|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|22px|600|1|visible|static|auto|
+span||139|115|13|32|2||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|22px|600|1|visible|static|auto|
+uni-view|stat|285|96|147|49|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|stat-lab|285|96|147|16|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+uni-view|dot.dot-red|285|100|7|7|||rgb(133, 133, 140)|rgb(255, 107, 87)|12px|400|1|visible|static|auto|
+uni-text||299|96|38|16|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+span||299|97|38|14|待出品||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+uni-text|serif.stat-num|285|117|147|28|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|22px|600|1|visible|static|auto|
+span||285|115|13|32|2||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|22px|600|1|visible|static|auto|
+uni-view|stat|432|96|147|49|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|stat-lab|432|96|147|16|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+uni-text||432|96|25|16|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+span||432|97|25|14|空闲||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+uni-text|serif.stat-num|432|117|147|28|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|22px|600|1|visible|static|auto|
+span||432|115|13|32|3||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|22px|600|1|visible|static|auto|
+uni-view|stat|579|94|147|53|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|stat-lab|579|94|147|16|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+uni-text||579|94|25|16|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+span||579|95|25|14|未结||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+uni-text|serif.stat-num|579|115|147|32|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|22px|600|1|visible|static|auto|
+span||579|113|45|32|310||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|22px|600|1|visible|static|auto|
+uni-text|money-sign|579|123|8|19|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|13.2px|600|1|visible|static|auto|
+span||579|123|8|19|¥||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|13.2px|600|1|visible|static|auto|
+uni-view|tabs|116|168|632|46|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|is-on.tab.tap|122|168|32|46|||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|16px|600|1|visible|relative|auto|
+uni-text||122|180|32|22|||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|16px|600|1|visible|static|auto|
+span||122|181|32|19|全部||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|16px|600|1|visible|static|auto|
+uni-view|tab-line|122|206|32|2|||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|16px|600|1|visible|absolute|auto|
+uni-view|tab.tap|182|168|32|46|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|16px|400|1|visible|relative|auto|
+uni-text||182|180|32|22|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|16px|400|1|visible|static|auto|
+span||182|181|32|19|大厅||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|16px|400|1|visible|static|auto|
+uni-view|tab-line|182|206|32|2|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|16px|400|1|visible|absolute|auto|
+uni-view|grid|116|220|632|252|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|is-open.is-sel.tap.tile|116|220|149|120|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|relative|auto|
+uni-text|serif.tile-no|131|235|120|26|||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|22px|600|1|visible|static|auto|
+span||131|232|26|32|A1||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|22px|600|1|visible|static|auto|
+uni-text|tile-tag|206|234|49|20|||rgb(11, 11, 12)|rgb(255, 107, 87)|11px|700|1|visible|absolute|auto|
+span||214|237|33|13|待出品||rgb(11, 11, 12)|rgba(0, 0, 0, 0)|11px|700|1|visible|static|auto|
+uni-text|tile-sub|131|264|120|16|||rgba(255, 255, 255, 0.62)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+span||131|265|35|14|5 分钟||rgba(255, 255, 255, 0.62)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+uni-text|serif.tile-amt|131|301|120|25|||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|18px|600|1|visible|static|auto|
+span||131|299|37|26|146||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|18px|600|1|visible|static|auto|
+uni-text|money-sign|131|307|6|16|||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|10.8px|600|1|visible|static|auto|
+span||131|307|6|16|¥||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|10.8px|600|1|visible|static|auto|
+uni-view|is-settled.tap.tile|277|220|149|120|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|relative|auto|
+uni-text|serif.tile-no|292|235|120|26|||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|22px|600|1|visible|static|auto|
+span||292|232|29|32|A2||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|22px|600|1|visible|static|auto|
+uni-view|tile-paid.tile-sub|292|264|120|16|||rgba(255, 255, 255, 0.62)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+uni-view|dot.dot-green|292|268|7|7|||rgba(255, 255, 255, 0.62)|rgb(61, 214, 140)|12px|400|1|visible|static|auto|
+uni-text||305|264|36|16|||rgba(255, 255, 255, 0.62)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+span||305|265|36|14|已结清||rgba(255, 255, 255, 0.62)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+uni-text|serif.tile-amt|292|301|120|25|||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|18px|600|1|visible|static|auto|
+span||292|299|54|26|1,280||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|18px|600|1|visible|static|auto|
+uni-text|money-sign|292|307|6|16|||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|10.8px|600|1|visible|static|auto|
+span||292|307|6|16|¥||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|10.8px|600|1|visible|static|auto|
+uni-view|is-open.tap.tile|438|220|149|120|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|relative|auto|
+uni-text|serif.tile-no|453|235|120|26|||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|22px|600|1|visible|static|auto|
+span||453|232|29|32|A3||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|22px|600|1|visible|static|auto|
+uni-text|tile-tag|528|234|49|20|||rgb(11, 11, 12)|rgb(255, 107, 87)|11px|700|1|visible|absolute|auto|
+span||536|237|33|13|待出品||rgb(11, 11, 12)|rgba(0, 0, 0, 0)|11px|700|1|visible|static|auto|
+uni-text|tile-sub|453|264|120|16|||rgba(255, 255, 255, 0.62)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+span||453|265|35|14|5 分钟||rgba(255, 255, 255, 0.62)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+uni-text|serif.tile-amt|453|301|120|25|||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|18px|600|1|visible|static|auto|
+span||453|299|37|26|164||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|18px|600|1|visible|static|auto|
+uni-text|money-sign|453|307|6|16|||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|10.8px|600|1|visible|static|auto|
+span||453|307|6|16|¥||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|10.8px|600|1|visible|static|auto|
+uni-view|tap.tile|599|220|149|120|||rgb(243, 243, 245)|rgb(24, 24, 27)|14px|400|1|visible|relative|auto|
+uni-text|serif.tile-no|614|235|120|26|||rgb(185, 185, 192)|rgba(0, 0, 0, 0)|22px|600|1|visible|static|auto|
+span||614|232|29|32|A4||rgb(185, 185, 192)|rgba(0, 0, 0, 0)|22px|600|1|visible|static|auto|
+uni-text|tile-free|614|310|120|16|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+span||614|311|24|14|空闲||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+uni-view|tap.tile|116|352|149|120|||rgb(243, 243, 245)|rgb(24, 24, 27)|14px|400|1|visible|relative|auto|
+uni-text|serif.tile-no|131|367|120|26|||rgb(185, 185, 192)|rgba(0, 0, 0, 0)|22px|600|1|visible|static|auto|
+span||131|364|29|32|A5||rgb(185, 185, 192)|rgba(0, 0, 0, 0)|22px|600|1|visible|static|auto|
+uni-text|tile-free|131|442|120|16|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+span||131|443|24|14|空闲||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+uni-view|tap.tile|277|352|149|120|||rgb(243, 243, 245)|rgb(24, 24, 27)|14px|400|1|visible|relative|auto|
+uni-text|serif.tile-no|292|367|120|26|||rgb(185, 185, 192)|rgba(0, 0, 0, 0)|22px|600|1|visible|static|auto|
+span||292|364|29|32|A6||rgb(185, 185, 192)|rgba(0, 0, 0, 0)|22px|600|1|visible|static|auto|
+uni-text|tile-free|292|442|120|16|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+span||292|443|24|14|空闲||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+uni-view|card.side|764|16|400|788|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|fixed|auto|
+uni-view|td|789|43|351|737|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|td-head|789|43|351|44|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-text|serif.td-no|789|43|43|44|||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|36px|600|1|visible|static|auto|
+span||789|39|43|52|A1||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|36px|600|1|visible|static|auto|
+uni-text|td-sub|846|65|66|20|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+span||846|67|66|17|大厅 · 4 人||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-text|tap.td-link|1072|65|68|20|||rgb(185, 185, 192)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+span||1072|67|68|17|换桌 · 并台||rgb(185, 185, 192)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|td-state|789|95|351|18|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|13px|400|1|visible|static|auto|
+uni-view|dot.dot-amber|789|100|7|7|||rgb(243, 243, 245)|rgb(242, 181, 68)|13px|400|1|visible|static|auto|
+uni-text||802|95|87|18|||rgb(242, 181, 68)|rgba(0, 0, 0, 0)|13px|400|1|visible|static|auto|
+span||802|96|87|15|已开台 · 5 分钟||rgb(242, 181, 68)|rgba(0, 0, 0, 0)|13px|400|1|visible|static|auto|
+uni-text|mute|895|95|141|18|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|13px|400|1|visible|static|auto|
+span||895|96|141|15|· 2 人 · 08:27 · 自动测试||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|13px|400|1|visible|static|auto|
+uni-scroll-view|td-scroll|789|125|351|525|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+div|uni-scroll-view|789|125|351|525|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|relative|auto|
+div|uni-scroll-view|789|125|351|525|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|relative|auto|
+div|uni-scroll-view-content|789|125|351|525|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|td-batch|789|125|351|158|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|td-batch-head|789|125|351|40|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-text|lab|789|137|167|16|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+span||789|138|167|14|第 1 轮 · 08:27 · 自动测试||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+uni-view|tap.td-made|1082|130|58|30|出品||rgb(11, 11, 12)|rgb(255, 107, 87)|13px|700|1|visible|static|auto|
+uni-view||789|165|351|56|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|tap.td-item|789|165|351|56|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-image|td-pic|789|172|42|42|||rgb(243, 243, 245)|rgb(17, 17, 17)|14px|400|1|visible|relative|auto|
+div||789|172|42|42|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+span||789|214|0|0|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+img||789|172|42|42||gt.jpg|rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|0|visible|absolute|auto|
+uni-view|td-item-info|843|181|191|22|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-text|serif.td-item-name|843|181|191|22|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|16px|600|1|visible|static|auto|
+span||843|181|48|23|金汤力||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|16px|600|1|visible|static|auto|
+uni-text|td-item-qty|1046|183|18|18|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|13px|400|1|visible|static|auto|
+span||1046|185|18|15|× 1||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|13px|400|1|visible|static|auto|
+uni-text|serif.td-item-amt|1076|181|64|22|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|16px|500|1|visible|static|auto|
+span||1114|181|26|23|68||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|16px|500|1|visible|static|auto|
+uni-text|money-sign|1114|188|5|14|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|9.6px|500|1|visible|static|auto|
+span||1114|188|5|14|¥||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|9.6px|500|1|visible|static|auto|
+uni-view||789|221|351|56|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|tap.td-item|789|221|351|56|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|serif.td-pic.td-pic-blank|789|228|42|42|古||rgb(185, 185, 192)|rgba(255, 255, 255, 0.06)|15px|400|1|visible|static|auto|
+uni-view|td-item-info|843|237|191|22|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-text|serif.td-item-name|843|237|191|22|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|16px|600|1|visible|static|auto|
+span||843|237|32|23|古典||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|16px|600|1|visible|static|auto|
+uni-text|td-item-qty|1046|239|18|18|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|13px|400|1|visible|static|auto|
+span||1046|241|18|15|× 1||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|13px|400|1|visible|static|auto|
+uni-text|serif.td-item-amt|1076|237|64|22|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|16px|500|1|visible|static|auto|
+span||1114|237|25|23|78||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|16px|500|1|visible|static|auto|
+uni-text|money-sign|1114|244|5|14|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|9.6px|500|1|visible|static|auto|
+span||1114|244|5|14|¥||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|9.6px|500|1|visible|static|auto|
+uni-view|td-total|789|649|351|61|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-text|lab|789|686|27|24|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+span||789|687|27|14|还差||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+uni-view|serif.td-amt|1061|664|78|46|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|600|1|visible|static|auto|
+uni-text|td-yen|1061|683|10|26|||rgb(185, 185, 192)|rgba(0, 0, 0, 0)|18px|600|1|visible|static|auto|
+span||1061|683|10|26|¥||rgb(185, 185, 192)|rgba(0, 0, 0, 0)|18px|600|1|visible|static|auto|
+uni-text|silver-text.td-num|1075|658|65|58|||rgba(0, 0, 0, 0)|rgba(0, 0, 0, 0)|40px|600|1|visible|static|auto|
+span||1075|658|65|58|146||rgba(0, 0, 0, 0)|rgba(0, 0, 0, 0)|40px|600|1|visible|static|auto|
+uni-view|td-actions|789|724|351|56|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|btn.btn-ghost.tap.td-side-btn|789|724|124|56|加单||rgb(243, 243, 245)|rgba(255, 255, 255, 0.05)|16px|500|1|visible|static|auto|
+uni-view|btn.btn-silver.tap.td-main-btn|925|724|215|56|结账 ¥146||rgb(11, 11, 12)|rgba(0, 0, 0, 0)|17px|600|1|visible|static|auto|
+uni-view|mask|0|0|1180|820|||rgb(243, 243, 245)|rgba(0, 0, 0, 0.55)|14px|400|0|visible|fixed|30|
+uni-view|card.is-center.sheet|330|272|520|300|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|0|visible|fixed|31|matrix(1, 0, 0, 1, -260, -138)
+uni-view|ex|0|496|1180|0|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|is-open.mask|0|0|1180|820|||rgb(243, 243, 245)|rgba(0, 0, 0, 0.55)|14px|400|1|visible|fixed|40|
+uni-view|card.ex-sheet.is-center.is-open.sheet|330|85|520|650|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|fixed|41|matrix(1, 0, 0, 1, -260, -324.898)
+uni-view|ex-body|355|112|471|599|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-text|fm-title.serif|355|112|471|32|||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|24px|600|1|visible|static|auto|
+span||355|110|72|35|记一笔||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|24px|600|1|visible|static|auto|
+uni-view|fm-money|355|152|471|64|||rgb(243, 243, 245)|rgba(255, 255, 255, 0.05)|14px|400|1|visible|static|auto|
+uni-text|fm-money-sign.serif|371|170|11|28|||rgb(185, 185, 192)|rgba(0, 0, 0, 0)|20px|400|1|visible|static|auto|
+span||371|169|11|29|¥||rgb(185, 185, 192)|rgba(0, 0, 0, 0)|20px|400|1|visible|static|auto|
+uni-input|fm-money-input.serif|390|162|419|44|||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|30px|600|1|visible|static|auto|
+div|uni-input-wrapper|390|162|419|44|||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|30px|600|1|visible|relative|auto|
+div|input-placeholder.uni-input-placeholder|390|163|419|42|0||rgb(85, 87, 94)|rgba(0, 0, 0, 0)|30px|600|1|visible|absolute|auto|
+input|uni-input-input|390|162|419|44|||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|30px|600|1|visible|relative|auto|
+uni-text|fm-lab.lab|355|234|471|16|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+span||355|235|27|14|类别||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+uni-view|fm-chips|355|260|471|36|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|chip.tap|355|260|63|36|进货||rgb(185, 185, 192)|rgba(255, 255, 255, 0.04)|15px|400|1|visible|static|auto|
+uni-view|chip.tap|426|260|93|36|冰块水果||rgb(185, 185, 192)|rgba(255, 255, 255, 0.04)|15px|400|1|visible|static|auto|
+uni-view|chip.tap|527|260|63|36|维修||rgb(185, 185, 192)|rgba(255, 255, 255, 0.04)|15px|400|1|visible|static|auto|
+uni-view|chip.tap|598|260|63|36|其他||rgb(185, 185, 192)|rgba(255, 255, 255, 0.04)|15px|400|1|visible|static|auto|
+uni-text|fm-lab.lab|355|314|471|16|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+span||355|315|54|14|付款方式||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+uni-view|fm-chips|355|340|471|36|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|chip.tap|355|340|93|36|现金支出||rgb(185, 185, 192)|rgba(255, 255, 255, 0.04)|15px|400|1|visible|static|auto|
+uni-text|fm-lab.lab|355|394|471|16|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+span||355|395|54|14|哪天花的||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+uni-view|fm-chips|355|420|471|36|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|chip.is-on.tap|355|420|63|36|今天||rgb(11, 11, 12)|rgba(0, 0, 0, 0)|15px|600|1|visible|static|auto|
+uni-view|chip.tap|426|420|63|36|昨天||rgb(185, 185, 192)|rgba(255, 255, 255, 0.04)|15px|400|1|visible|static|auto|
+uni-input|fm-input|355|474|471|46|||rgb(243, 243, 245)|rgba(255, 255, 255, 0.05)|16px|400|1|visible|static|auto|
+div|uni-input-wrapper|369|474|442|45|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|16px|400|1|visible|relative|auto|
+div|input-placeholder.uni-input-placeholder|369|485|442|22|说明，可以不填||rgb(111, 111, 118)|rgba(0, 0, 0, 0)|16px|400|1|visible|absolute|auto|
+input|uni-input-input|369|474|442|45|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|16px|400|1|visible|relative|auto|
+uni-view|btn.btn-silver.fm-go.tap|355|540|471|54|记下||rgb(11, 11, 12)|rgba(0, 0, 0, 0)|17px|600|1|visible|static|auto|
+uni-text|ex-hint|355|606|471|17|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+span||506|607|168|14|交班页记过的现金支出不用再记||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+uni-text|fm-lab.lab|355|640|471|16|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+span||355|641|54|14|今天记的||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+uni-view|ex-mine|355|660|471|50|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|ex-row|355|660|471|50|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|ex-info|355|667|381|38|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-text|ex-name|355|667|381|21|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|15px|400|1|visible|static|auto|
+span||355|668|102|18|冰块水果 · 冰块||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|15px|400|1|visible|static|auto|
+uni-text|ex-time|355|688|381|17|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+span||355|689|33|14|08:27||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+uni-text|ex-amt.serif|748|674|28|24|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|17px|600|1|visible|static|auto|
+span||748|673|28|25|86||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|17px|600|1|visible|static|auto|
+uni-text|money-sign|748|681|6|15|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|10.2px|600|1|visible|static|auto|
+span||748|681|6|15|¥||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|10.2px|600|1|visible|static|auto|
+uni-text|ex-del.tap|788|670|38|30|||rgb(185, 185, 192)|rgba(0, 0, 0, 0)|13px|400|1|visible|static|auto|
+span||800|678|13|15|删||rgb(185, 185, 192)|rgba(0, 0, 0, 0)|13px|400|1|visible|static|auto|
+uni-view|mask|0|0|1180|820|||rgb(243, 243, 245)|rgba(0, 0, 0, 0.55)|14px|400|0|visible|fixed|30|
+uni-view|card.is-center.sheet|330|256|520|335|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|0|visible|fixed|31|matrix(1, 0, 0, 1, -260, -154.1)
+uni-view|tp-head|355|282|471|34|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-text|serif.tp-title|355|282|126|34|||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|26px|600|1|visible|static|auto|
+span||355|280|126|38|换桌 · 并台||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|26px|600|1|visible|static|auto|
+uni-text|tp-sub|492|295|15|20|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+span||492|297|15|17|A1||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-scroll-view|tp-scroll|355|330|471|166|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+div|uni-scroll-view|355|330|471|166|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|relative|auto|
+div|uni-scroll-view|355|330|471|166|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|relative|auto|
+div|uni-scroll-view-content|355|330|471|166|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|tp-grid|355|330|471|166|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|is-off.tp-tile|357|332|109|76|||rgb(243, 243, 245)|rgb(24, 24, 27)|14px|400|0.38|visible|static|auto|
+uni-text|serif.tp-no|369|343|84|22|||rgb(185, 185, 192)|rgba(0, 0, 0, 0)|18px|600|1|visible|static|auto|
+span||369|341|24|26|A2||rgb(185, 185, 192)|rgba(0, 0, 0, 0)|18px|600|1|visible|static|auto|
+uni-text|tp-free|369|381|84|17|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+span||369|382|36|14|已结清||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+uni-view|is-open.tap.tp-tile|476|332|109|76|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-text|serif.tp-no|488|343|84|22|||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|18px|600|1|visible|static|auto|
+span||488|341|24|26|A3||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|18px|600|1|visible|static|auto|
+uni-text|serif.tp-amt|488|377|84|21|||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|15px|600|1|visible|static|auto|
+span||488|376|32|22|164||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|15px|600|1|visible|static|auto|
+uni-text|money-sign|488|383|5|13|||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|9px|600|1|visible|static|auto|
+span||488|383|5|13|¥||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|9px|600|1|visible|static|auto|
+uni-view|tap.tp-tile|595|332|109|76|||rgb(243, 243, 245)|rgb(24, 24, 27)|14px|400|1|visible|static|auto|
+uni-text|serif.tp-no|608|343|84|22|||rgb(185, 185, 192)|rgba(0, 0, 0, 0)|18px|600|1|visible|static|auto|
+span||608|341|24|26|A4||rgb(185, 185, 192)|rgba(0, 0, 0, 0)|18px|600|1|visible|static|auto|
+uni-text|tp-free|608|381|84|17|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+span||608|382|24|14|空闲||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+uni-view|tap.tp-tile|714|332|109|76|||rgb(243, 243, 245)|rgb(24, 24, 27)|14px|400|1|visible|static|auto|
+uni-text|serif.tp-no|727|343|84|22|||rgb(185, 185, 192)|rgba(0, 0, 0, 0)|18px|600|1|visible|static|auto|
+span||727|341|24|26|A5||rgb(185, 185, 192)|rgba(0, 0, 0, 0)|18px|600|1|visible|static|auto|
+uni-text|tp-free|727|381|84|17|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+span||727|382|24|14|空闲||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+uni-view|tap.tp-tile|357|418|109|76|||rgb(243, 243, 245)|rgb(24, 24, 27)|14px|400|1|visible|static|auto|
+uni-text|serif.tp-no|369|429|84|22|||rgb(185, 185, 192)|rgba(0, 0, 0, 0)|18px|600|1|visible|static|auto|
+span||369|427|24|26|A6||rgb(185, 185, 192)|rgba(0, 0, 0, 0)|18px|600|1|visible|static|auto|
+uni-text|tp-free|369|467|84|17|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+span||369|468|24|14|空闲||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+uni-view|btn.btn-off.btn-silver.tap|355|510|471|56|选一张桌||rgb(11, 11, 12)|rgba(0, 0, 0, 0)|17px|600|0.5|visible|static|auto|
+uni-view|wst|0|496|1180|0|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|mask|0|0|1180|820|||rgb(243, 243, 245)|rgba(0, 0, 0, 0.55)|14px|400|0|visible|fixed|40|
+uni-view|card.is-center.sheet|330|109|520|655|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|0|visible|fixed|41|matrix(1, 0, 0, 1, -260, -301.3)
+uni-text|fm-title.serif|355|135|471|32|||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|24px|600|1|visible|static|auto|
+span||355|134|96|35|新增存酒||rgb(255, 255, 255)|rgba(0, 0, 0, 0)|24px|600|1|visible|static|auto|
+uni-scroll-view|wst-scroll|355|173|471|492|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+div|uni-scroll-view|355|173|471|492|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|relative|auto|
+div|uni-scroll-view|355|173|471|492|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|relative|auto|
+div|uni-scroll-view-content|355|183|471|518|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|tap.wst-wine|355|183|471|52|||rgb(243, 243, 245)|rgba(255, 255, 255, 0.05)|14px|400|1|visible|static|auto|
+uni-text|wst-wine-ph|365|198|424|22|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|16px|400|1|visible|static|auto|
+span||369|199|32|19|选酒||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|16px|400|1|visible|static|auto|
+uni-image|wst-chev|799|202|14|14|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|relative|auto|
+div||799|202|14|14|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+span||799|216|0|0|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+img||799|202|14|14||chevron.svg|rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|0|visible|absolute|auto|
+uni-view|wst-two|355|235|471|92|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|wst-field|355|253|230|74|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-text|lab|355|257|54|14|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+span||355|257|54|14|客人称呼||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+uni-input|fm-input|355|281|230|46|||rgb(243, 243, 245)|rgba(255, 255, 255, 0.05)|16px|400|1|visible|static|auto|
+div|uni-input-wrapper|369|281|201|45|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|16px|400|1|visible|relative|auto|
+div|input-placeholder.uni-input-placeholder|369|293|201|22|王先生||rgb(111, 111, 118)|rgba(0, 0, 0, 0)|16px|400|1|visible|absolute|auto|
+input|uni-input-input|369|281|201|45|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|16px|400|1|visible|relative|auto|
+uni-view|wst-field|596|253|230|74|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-text|lab|596|257|40|14|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+span||596|257|40|14|手机号||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+uni-input|fm-input|596|281|230|46|||rgb(243, 243, 245)|rgba(255, 255, 255, 0.05)|16px|400|1|visible|static|auto|
+div|uni-input-wrapper|611|281|201|45|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|16px|400|1|visible|relative|auto|
+div|input-placeholder.uni-input-placeholder|611|293|201|22|11 位||rgb(111, 111, 118)|rgba(0, 0, 0, 0)|16px|400|1|visible|absolute|auto|
+input|uni-input-input|611|281|201|45|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|16px|400|1|visible|relative|auto|
+uni-text|fm-lab.lab|355|345|471|16|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+span||355|346|54|14|还剩多少||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+uni-view|fm-chips|355|371|471|80|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|chip.tap|355|371|78|36|未开封||rgb(185, 185, 192)|rgba(255, 255, 255, 0.04)|15px|400|1|visible|static|auto|
+uni-view|chip.tap|441|371|61|36|9 成||rgb(185, 185, 192)|rgba(255, 255, 255, 0.04)|15px|400|1|visible|static|auto|
+uni-view|chip.tap|510|371|61|36|8 成||rgb(185, 185, 192)|rgba(255, 255, 255, 0.04)|15px|400|1|visible|static|auto|
+uni-view|chip.tap|579|371|60|36|7 成||rgb(185, 185, 192)|rgba(255, 255, 255, 0.04)|15px|400|1|visible|static|auto|
+uni-view|chip.tap|647|371|61|36|6 成||rgb(185, 185, 192)|rgba(255, 255, 255, 0.04)|15px|400|1|visible|static|auto|
+uni-view|chip.tap|717|371|61|36|5 成||rgb(185, 185, 192)|rgba(255, 255, 255, 0.04)|15px|400|1|visible|static|auto|
+uni-view|chip.tap|355|415|61|36|4 成||rgb(185, 185, 192)|rgba(255, 255, 255, 0.04)|15px|400|1|visible|static|auto|
+uni-view|chip.tap|424|415|61|36|3 成||rgb(185, 185, 192)|rgba(255, 255, 255, 0.04)|15px|400|1|visible|static|auto|
+uni-view|chip.tap|493|415|61|36|2 成||rgb(185, 185, 192)|rgba(255, 255, 255, 0.04)|15px|400|1|visible|static|auto|
+uni-view|chip.tap|562|415|59|36|1 成||rgb(185, 185, 192)|rgba(255, 255, 255, 0.04)|15px|400|1|visible|static|auto|
+uni-text|fm-lab.lab|355|469|471|16|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+span||355|470|40|14|存多久||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+uni-view|fm-chips|355|495|471|36|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-view|chip.tap|355|495|70|36|30 天||rgb(185, 185, 192)|rgba(255, 255, 255, 0.04)|15px|400|1|visible|static|auto|
+uni-view|chip.tap|433|495|71|36|60 天||rgb(185, 185, 192)|rgba(255, 255, 255, 0.04)|15px|400|1|visible|static|auto|
+uni-view|chip.tap|511|495|71|36|90 天||rgb(185, 185, 192)|rgba(255, 255, 255, 0.04)|15px|400|1|visible|static|auto|
+uni-view|chip.tap|590|495|63|36|半年||rgb(185, 185, 192)|rgba(255, 255, 255, 0.04)|15px|400|1|visible|static|auto|
+uni-text|fm-lab.lab|355|549|471|16|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+span||355|550|54|14|酒柜格子||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+uni-input|fm-input|355|573|471|46|||rgb(243, 243, 245)|rgba(255, 255, 255, 0.05)|16px|400|1|visible|static|auto|
+div|uni-input-wrapper|369|573|442|45|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|16px|400|1|visible|relative|auto|
+div|input-placeholder.uni-input-placeholder|369|585|442|22|可以不填，比如 A-3||rgb(111, 111, 118)|rgba(0, 0, 0, 0)|16px|400|1|visible|absolute|auto|
+input|uni-input-input|369|573|442|45|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|16px|400|1|visible|relative|auto|
+uni-view|wst-photo.wst-row|355|637|471|64|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+uni-text|lab|355|661|27|16|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+span||355|662|27|14|照片||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|12px|400|1|visible|static|auto|
+uni-view|ph.tap|762|637|64|64|||rgb(243, 243, 245)|rgba(255, 255, 255, 0.05)|14px|400|1|visible|relative|auto|
+uni-image|ph-icon|783|649|22|22|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|relative|auto|
+div||783|649|22|22|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+span||783|671|0|0|||rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|1|visible|static|auto|
+img||783|649|22|22||camera.svg|rgb(243, 243, 245)|rgba(0, 0, 0, 0)|14px|400|0|visible|absolute|auto|
+uni-text|ph-text|783|675|22|14|||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|11px|400|1|visible|static|auto|
+span||783|675|22|13|拍照||rgb(133, 133, 140)|rgba(0, 0, 0, 0)|11px|400|1|visible|static|auto|
+uni-view|btn.btn-silver.fm-go.tap|355|685|471|54|存入||rgb(11, 11, 12)|rgba(0, 0, 0, 0)|17px|600|1|visible|static|auto|

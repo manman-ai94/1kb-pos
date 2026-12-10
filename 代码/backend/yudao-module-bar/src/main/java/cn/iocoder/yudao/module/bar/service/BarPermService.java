@@ -1,0 +1,493 @@
+package cn.iocoder.yudao.module.bar.service;
+
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.framework.security.core.LoginUser;
+import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarPositionDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarPromoDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffDO;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarPositionMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarStaffMapper;
+import cn.iocoder.yudao.module.system.service.permission.PermissionService;
+import jakarta.annotation.Resource;
+import lombok.Data;
+import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
+import java.util.Collection;
+import java.util.Objects;
+
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.*;
+
+/**
+ * 一个人能做什么。"谁能做什么"只在这一处算。
+ *
+ * 一、基本的三条
+ * 1. 店主什么都能做，不受任何上限。
+ * 2. 员工能做什么，看他的岗位；岗位能做什么，由店主（或者管后台的人，只能给不超过自己的）在员工页里开关。
+ * 3. 还没分岗位的员工，这里管着的事一样都不能做。
+ * 开台、点单、收款、出品、换桌、并台、开班、记现金支出、沽清这些每天的基本活不在这里管，登录了就能做。
+ *
+ * 二、岗位上能设的十样
+ * - 退单、赠送、退款、交班：同字面。反结账跟着退款走：那张单结清时的那一班还开着，店主和能退款的能反结账；那一班交了，只有店主能。
+ *   交班管的是看这一班的账、交班、按编号取进行中的班。
+ * - 每班赠送（giftCap）：每人每班手动送出去、还没被退掉的（按原价）不能超过它；空着是不限；预设优惠送的不算。数记在员工自己那一行上（见 BarAdjustService）。
+ * - 最多优惠到（discountFloor）：整单打折加减免以后不能低于"合计 × 它"；100 是不能优惠，10 是不限。
+ *   折扣本身也不能比它深（空单上先打折、再点酒绕不过去，见 {@link #requireDiscount}）。
+ * - 看营业数（canSeeSales）：老板版工作台的实收、走势、收款方式、单数；出品；小结；业绩排行；每人卖了多少；以前的交班单和交班记录；今日订单里的退送和退款。
+ * - 看账和提成（canSeeBooks）：记账（支出、结余、每一笔开销）、月度提成表和导出、业绩排行里的提成数、小结里花了多少的那两句。
+ * - 建优惠（canPromo）：建、改、停用、删预设优惠（还要开通了预设优惠），建出来的不能超过自己（见 {@link #promoWithin}）。
+ * - 后台管理（canAdmin）：酒单、桌台、员工和岗位（{@link cn.iocoder.yudao.module.bar.enums.BarRoles#ADMIN}）。
+ *   门店设置、改备用金、提成规则、房租工资只有店主（BarRoles.OWNER、{@link #requireOwner}）。
+ * 原来的"看全店的数"拆成了"看营业数"和"看账和提成"两样。
+ *
+ * 三、给别人开的不能超过自己（{@link #within}）：管后台的人加岗位、改岗位、加人、换人的岗位，都要过这一道。
+ * 1. 我是店主：一律不超过。
+ * 2. 八个开关（退单、赠送、退款、交班、看营业数、看账和提成、建优惠、后台管理）：岗位开着的，我也得开着。
+ * 3. 最多优惠到：岗位的数不能比我的小（数小就是优惠深）。我是"不限"就不管。
+ * 4. 每班赠送：岗位开了赠送时，我不限额就不管；我限额的话，岗位也必须限额，而且额度不比我的大。
+ * 改别人的账号（名字、手机号、岗位、重设密码、停用启用）多一条（{@link #staffWithin}）：对方挂着任何底座角色的，只有店主能动。
+ *
+ * 四、预设优惠
+ * - 谁能用（{@link #canUsePromo}）：店主都能用；有岗位、而且这条优惠勾了他的岗位才能用；没勾任何岗位的只有店主能用；没分岗位的人一律不能用。
+ *   用的时候不看他的"最多优惠到"和"赠送"开关（这就是预设优惠的意思），改由岗位勾选管。
+ *   单上正在用的那一条，谁能取消、换掉、并进来（整改 D）：照同一个规矩，按单上存下的岗位名单查（{@link #canUsePromoPositions}），
+ *   不去读预设优惠的表，所以模块关了、优惠删了照样查得对。
+ * - 建优惠的人建的、改出来的不能超过自己（{@link #promoWithin}）：打折不能比他的"最多优惠到"深；满减按刚好满额那一刻算；
+ *   送酒要他的岗位能赠送而且每班不限额（预设送酒不算在赠送上限里，有上限的人建了就等于给自己开了一条不限额的赠送）。
+ *   改、停用、删一条已有的优惠，这条优惠本来就得不超过他。
+ *
+ * 五、问"现在登录的这个人"一律走 {@link #current()}
+ * 平台账号带 visit-tenant-id 进店时（{@link #visiting()}），current() 第一件事就认出来，直接给"平台只读"（{@link Perms#platformView()}）：
+ * 只给店主看的平台也看得到；改的请求在 BarVisitGuard 就被拦下了。这时不能拿登录人的编号去调 isOwner、of：
+ * 那两样按那家店去查平台账号，答案是错的。所以 isOwner、of 只用来问"店里的某个员工"。
+ *
+ * 平板上默认店员版、"这台是我自己的"只决定界面上显示哪一版；后端不认设备，照样按人给数。
+ * 界面会按权限把按钮藏起来，但真正拦人的是这里：前端不藏，后端也照样拦。
+ */
+@Service
+public class BarPermService {
+
+    @Resource
+    private PermissionService permissionService;
+    @Resource
+    private BarStaffMapper staffMapper;
+    @Resource
+    private BarPositionMapper positionMapper;
+
+    /**
+     * 店里的某个账号是不是店主。只用来问"店里的某个员工"（比如员工名单上这一行是不是店主）；
+     * 问"现在登录的这个人"用 {@link #current()}，平台进店时这里查的是那家店，答案不对
+     */
+    public boolean isOwner(Long userId) {
+        return permissionService.hasAnyRoles(userId, "tenant_admin", "super_admin");
+    }
+
+    /** 店里某个人的权限。问"现在登录的这个人"用 {@link #current()} */
+    public Perms of(Long userId) {
+        if (isOwner(userId)) {
+            return Perms.all();
+        }
+        BarStaffDO staff = staffMapper.selectOne(BarStaffDO::getUserId, userId);
+        BarPositionDO position = staff == null || staff.getPositionId() == null ? null : positionMapper.selectById(staff.getPositionId());
+        return position == null ? Perms.none() : Perms.of(position);
+    }
+
+    /**
+     * 店里某个人现在岗位的"最多优惠到几折"，百分数（整改 D）：店主是 10（不限），没分岗位的（含已经删掉的员工）是 100（不能优惠）。
+     * 用来比"权限不低于给折扣的那个人"：我的 ≤ 他的，就能改、撤、替换他给的折扣（见 BarPayService）。
+     * userId 是空（老数据没记给的人）也回 100：谁都能改，跟原来一样。问"现在登录的这个人"用 current().getDiscountFloor()
+     */
+    public int floorOf(Long userId) {
+        if (userId == null) {
+            return BarPositionDO.FLOOR_NONE;
+        }
+        return of(userId).getDiscountFloor();
+    }
+
+    /**
+     * 现在是不是平台账号带着 visit-tenant-id 进了别家店。底座的进店拦截器在进到控制器之前就把 visitTenantId 设好了；
+     * 登录、个人资料那几个底座接口（yudao.tenant.ignore-visit-urls）不切店，这里也是 false
+     */
+    public boolean visiting() {
+        LoginUser user = SecurityFrameworkUtils.getLoginUser();
+        return user != null && user.getVisitTenantId() != null && !Objects.equals(user.getVisitTenantId(), user.getTenantId());
+    }
+
+    /** 现在登录的这个人的权限。平台进店时是"平台只读" */
+    public Perms current() {
+        if (visiting()) {
+            return Perms.platformView();
+        }
+        return of(SecurityFrameworkUtils.getLoginUserId());
+    }
+
+    /** 店主，或者岗位开了"后台管理"的人。给 BarRoles.ADMIN（@PreAuthorize）用 */
+    public boolean canAdmin() {
+        return current().isCanAdmin();
+    }
+
+    public void requireVoid() {
+        if (!current().isCanVoid()) {
+            throw exception(PERM_DENIED, "退单");
+        }
+    }
+
+    public void requireGift() {
+        if (!current().isCanGift()) {
+            throw exception(PERM_DENIED, "赠送");
+        }
+    }
+
+    public void requireRefund() {
+        if (!current().isCanRefund()) {
+            throw exception(PERM_DENIED, "退款");
+        }
+    }
+
+    public void requireShift() {
+        if (!current().isCanShift()) {
+            throw exception(PERM_DENIED, "交班");
+        }
+    }
+
+    /** 看营业数 */
+    public void requireSeeSales() {
+        if (!current().isCanSeeSales()) {
+            throw exception(PERM_DENIED, "看营业数");
+        }
+    }
+
+    /** 看账和提成 */
+    public void requireSeeBooks() {
+        if (!current().isCanSeeBooks()) {
+            throw exception(PERM_DENIED, "看账和提成");
+        }
+    }
+
+    /** 后台管理 */
+    public void requireAdmin() {
+        if (!current().isCanAdmin()) {
+            throw exception(PERM_DENIED, "后台管理");
+        }
+    }
+
+    /** 建优惠（建、改、停用、删预设优惠）。建出来的不能超过自己，另外用 {@link #requirePromoWithin} 查 */
+    public void requirePromo() {
+        if (!current().isCanPromo()) {
+            throw exception(PERM_DENIED, "建优惠");
+        }
+    }
+
+    /** 看以前的交班单、交班记录、今日订单里的退送和退款：有交班权限或者能看营业数。回这个人的权限，接着用 */
+    public Perms requireShiftOrSales() {
+        Perms perms = current();
+        if (!perms.isCanShift() && !perms.isCanSeeSales()) {
+            throw exception(PERM_DENIED, "看交班记录");
+        }
+        return perms;
+    }
+
+    /** 只有店主能做的事。what 是给人看的这件事，比如"改备用金"。读的是 current()：平台进店时能看店主才能看的 */
+    public void requireOwner(String what) {
+        if (!current().isOwner()) {
+            throw exception(OWNER_ONLY, what);
+        }
+    }
+
+    /**
+     * 能不能反结账一张单。shiftStillOpen：这张单最近那次结清所在的那一班还开着，而且被这次操作按住了
+     * （所以必须在按住班次之后判断：先查后按的话，查完到按住之间那一班可能被交掉）。
+     * 店主放行；那一班还开着，岗位开了退款的也放行；那一班还开着但没有退款权限的，报"不能反结账"；那一班交了的，只有店主能。
+     * 以后要给反结账单独加一个开关，只改这里和 {@link #canReopen}。
+     */
+    public void requireReopen(boolean shiftStillOpen) {
+        Perms perms = current();
+        if (canReopen(perms, shiftStillOpen)) {
+            return;
+        }
+        throw exception(shiftStillOpen ? REOPEN_DENIED : REOPEN_OWNER_ONLY);
+    }
+
+    /** 同 {@link #requireReopen}，只回答能不能，不报错。给界面藏按钮用（真做的时候以事务里的判断为准） */
+    public static boolean canReopen(Perms perms, boolean shiftStillOpen) {
+        return perms.isOwner() || (shiftStillOpen && perms.isCanRefund());
+    }
+
+    /**
+     * 这个人能不能把一张单优惠成这样。
+     * 只看打折和减免：合计 total 分（单点部分），打完折再减免之后剩 after 分，不能低于"合计 × 他的最低折扣"。抹零不管（抹掉的不到一块钱）。
+     * 另外两条（整改 D 核对时补的）：折扣存在单上是个比例、减免是个死数，之后点的酒照样按它们算，所以不能只看现在的合计——
+     * 空单（还没点酒、全退了、全送了、只有套餐）的合计是 0，上面那个不等式两边都是 0，什么都拦不住：先在空单上打个 1 折再点酒，就绕过去了。
+     * 所以折扣本身比他的"最多优惠到几折"深的，一律算超了（不管合计是多少）；合计是 0 还要减免的，也算超了。
+     * 结账页改折扣、并台并进打过折的单（BarOrderService）都走这里。
+     * 不打折也不减免（把优惠去掉）谁都可以。
+     */
+    public void requireDiscount(int total, int rate, int reduce, long after) {
+        if (rate == 100 && reduce == 0) {
+            return;
+        }
+        int floor = current().getDiscountFloor();
+        // "不限"就是真的不限：整单全免也可以
+        if (floor <= BarPositionDO.FLOOR_ANY) {
+            return;
+        }
+        if (floor >= BarPositionDO.FLOOR_NONE) {
+            throw exception(PERM_DENIED, "打折和减免");
+        }
+        if (rate < floor || (total <= 0 && reduce > 0) || after * 100 < (long) total * floor) {
+            throw exception(PERM_DISCOUNT_FLOOR, floorText(floor));
+        }
+    }
+
+    // ========== 给别人开的不能超过自己 ==========
+
+    /**
+     * 这个岗位的权限不超过 me（见类开头第三部分的四条）。position 是空（没分岗位）的当成什么都没开，一律不超过。
+     * 用在：管后台的人新加岗位（新的样子）、改岗位（改之前和改之后都要不超过）、删岗位、加人和换人的岗位（分到的岗位、对方现在的岗位）
+     */
+    public boolean within(Perms me, BarPositionDO position) {
+        return beyond(me, position) == null;
+    }
+
+    /**
+     * 管后台的人能不能动店里的这个账号（改名字、手机号、岗位、重设密码、停用启用）。店主都能。
+     * 不是店主的：对方挂着任何底座角色的，一律算比自己大（只有店主能动）；不然看他现在的岗位不超过自己（{@link #within}，没分岗位的当什么都没开）。
+     * 为什么看底座角色：底座的账号还能挂底座的角色（店主用底座的接口自建的角色，比如带"分配用户角色"），那些权限不在我们的岗位上。
+     * 要是只比岗位，店长能给这样的人重设密码、用临时密码登进去，再拿他的底座权限把自己升成店主。
+     * 2026-12-01 简报小事 8 起店用"店铺"套餐，里面没有底座的建角色、分角色权限，店里造不出这种账号了；这一条照样留着兜底
+     * （哪天有店建在了带这些权限的套餐上），tests/fix-b-manager ⑬ 用"普通套餐"的店守着。
+     * position 是这个账号现在的岗位，没分岗位是空
+     */
+    public boolean staffWithin(Perms me, Long userId, BarPositionDO position) {
+        if (me.isOwner()) {
+            return true;
+        }
+        if (!permissionService.getUserRoleIdListByUserId(userId).isEmpty()) {
+            return false;
+        }
+        return within(me, position);
+    }
+
+    /**
+     * 同 {@link #within}，超了就报错，按哪一条不满足报：PERM_GRANT_SWITCH（开关，"打折和减免"也算开关：我自己不能优惠，就不能给别人开任何折扣）、
+     * PERM_GRANT_FLOOR（最多优惠到）、PERM_GRANT_GIFT_CAP（每班赠送）
+     */
+    public void requireWithin(Perms me, BarPositionDO position) {
+        ServiceException e = beyond(me, position);
+        if (e != null) {
+            throw e;
+        }
+    }
+
+    private static ServiceException beyond(Perms me, BarPositionDO p) {
+        if (me.isOwner() || p == null) {
+            return null;
+        }
+        String sw = switchBeyond(me, p);
+        if (sw != null) {
+            return exception(PERM_GRANT_SWITCH, sw);
+        }
+        int myFloor = me.getDiscountFloor();
+        int floor = p.getDiscountFloor() == null ? BarPositionDO.FLOOR_NONE : p.getDiscountFloor();
+        if (myFloor > BarPositionDO.FLOOR_ANY && floor < myFloor) {
+            return myFloor >= BarPositionDO.FLOOR_NONE ? exception(PERM_GRANT_SWITCH, "打折和减免")
+                    : exception(PERM_GRANT_FLOOR, floorText(myFloor));
+        }
+        if (on(p.getCanGift()) && me.getGiftCap() != null && (p.getGiftCap() == null || p.getGiftCap() > me.getGiftCap())) {
+            return exception(PERM_GRANT_GIFT_CAP, yuanText(me.getGiftCap()));
+        }
+        return null;
+    }
+
+    /** 岗位开着、我没开的第一个开关，给人看的名字；都没超是空 */
+    private static String switchBeyond(Perms me, BarPositionDO p) {
+        if (on(p.getCanVoid()) && !me.isCanVoid()) {
+            return "退单";
+        }
+        if (on(p.getCanGift()) && !me.isCanGift()) {
+            return "赠送";
+        }
+        if (on(p.getCanRefund()) && !me.isCanRefund()) {
+            return "退款";
+        }
+        if (on(p.getCanShift()) && !me.isCanShift()) {
+            return "交班";
+        }
+        if (on(p.getCanSeeSales()) && !me.isCanSeeSales()) {
+            return "看营业数";
+        }
+        if (on(p.getCanSeeBooks()) && !me.isCanSeeBooks()) {
+            return "看账和提成";
+        }
+        if (on(p.getCanPromo()) && !me.isCanPromo()) {
+            return "建优惠";
+        }
+        if (on(p.getCanAdmin()) && !me.isCanAdmin()) {
+            return "后台管理";
+        }
+        return null;
+    }
+
+    // ========== 预设优惠 ==========
+
+    /** 这个人能不能用这条预设优惠（见类开头第四部分） */
+    public boolean canUsePromo(Perms me, BarPromoDO promo) {
+        return canUsePromoPositions(me, promo.getPositionIds());
+    }
+
+    /**
+     * 按一份岗位名单判断能不能用（单上存下来的那份也用这个）：店主能；没分岗位的不能；
+     * 名单是空或者空列表就只有店主能；名单里有我的岗位才能
+     */
+    public static boolean canUsePromoPositions(Perms me, Collection<Long> positionIds) {
+        if (me.isOwner()) {
+            return true;
+        }
+        if (me.getPositionId() == null || positionIds == null || positionIds.isEmpty()) {
+            return false;
+        }
+        return positionIds.contains(me.getPositionId());
+    }
+
+    /** 这条优惠（新建的、改出来的、已有的都行）不超过 me（见类开头第四部分）。店主不管 */
+    public boolean promoWithin(Perms me, BarPromoDO promo) {
+        return promoBeyond(me, promo) == null;
+    }
+
+    /**
+     * 同 {@link #promoWithin}，超了就报错。existing 是"查的是一条已有的优惠（改、停用、删之前原来的样子）"：
+     * 是的话一律报 PROMO_ABOVE_ME（这条优惠超出了你的权限，只有店主能改）；
+     * 不是（新建的、改出来的样子）按哪一条超了报：PROMO_BEYOND_FLOOR、PROMO_GIFT_DENIED；他自己不能优惠还要建打折、满减的报 PERM_DENIED（打折和减免）
+     */
+    public void requirePromoWithin(Perms me, BarPromoDO promo, boolean existing) {
+        ServiceException e = promoBeyond(me, promo);
+        if (e != null) {
+            throw existing ? exception(PROMO_ABOVE_ME) : e;
+        }
+    }
+
+    private static ServiceException promoBeyond(Perms me, BarPromoDO promo) {
+        if (me.isOwner()) {
+            return null;
+        }
+        Integer type = promo.getType();
+        if (Objects.equals(type, BarPromoDO.TYPE_GIFT)) {
+            return me.isCanGift() && me.getGiftCap() == null ? null : exception(PROMO_GIFT_DENIED);
+        }
+        boolean discount = Objects.equals(type, BarPromoDO.TYPE_DISCOUNT);
+        if (!discount && !Objects.equals(type, BarPromoDO.TYPE_FULL_REDUCE)) {
+            // 不认识的方式：只有店主能建、能改
+            return exception(PROMO_ABOVE_ME);
+        }
+        int floor = me.getDiscountFloor();
+        if (floor <= BarPositionDO.FLOOR_ANY) {
+            return null;
+        }
+        if (floor >= BarPositionDO.FLOOR_NONE) {
+            return exception(PERM_DENIED, "打折和减免");
+        }
+        boolean ok;
+        if (discount) {
+            // 打折（整单或者只对几个分类）：不能比他的"最多优惠到"深
+            ok = promo.getRate() != null && promo.getRate() >= floor;
+        } else {
+            // 满减：按刚好满额那一刻算，(满 − 减) × 100 ≥ 满 × 最多优惠到
+            Integer threshold = promo.getThreshold();
+            Integer reduce = promo.getReduce();
+            ok = threshold != null && reduce != null && (long) (threshold - reduce) * 100 >= (long) threshold * floor;
+        }
+        return ok ? null : exception(PROMO_BEYOND_FLOOR, floorText(floor));
+    }
+
+    // ========== 给人看的数 ==========
+
+    /** 几折，给人看的：70 是"7"，75 是"7.5" */
+    public static String floorText(int floor) {
+        return floor % 10 == 0 ? String.valueOf(floor / 10) : String.valueOf(floor / 10.0);
+    }
+
+    /** 分换成元，给人看的：20000 是"200"，3250 是"32.5"，5 是"0.05" */
+    public static String yuanText(long cents) {
+        return BigDecimal.valueOf(cents, 2).stripTrailingZeros().toPlainString();
+    }
+
+    private static boolean on(Boolean b) {
+        return Boolean.TRUE.equals(b);
+    }
+
+    /** 一个人能做什么。/bar/shop/me 原样回给界面（界面按这个藏按钮） */
+    @Data
+    public static class Perms {
+        /** 是不是店主。平台进店时也是 true：只给店主看的平台也看得到（改的请求在 BarVisitGuard 就被拦下了） */
+        private boolean owner;
+        /** 岗位编号。店主、平台、没分岗位的是空 */
+        private Long positionId;
+        /** 岗位名。店主是"店主"，平台进店是"平台"，没分岗位的是空字符串 */
+        private String positionName;
+        private boolean canVoid;
+        private boolean canGift;
+        /** 每班最多送多少，单位：分。空着是不限（店主、平台也是空） */
+        private Integer giftCap;
+        /** 整单优惠最低能到几折，百分数：100 是不能优惠，10 是不限 */
+        private int discountFloor;
+        private boolean canRefund;
+        private boolean canShift;
+        /** 看营业数 */
+        private boolean canSeeSales;
+        /** 看账和提成 */
+        private boolean canSeeBooks;
+        /** 建优惠 */
+        private boolean canPromo;
+        /** 后台管理 */
+        private boolean canAdmin;
+        /** 只能看：平台带 visit-tenant-id 进店时是 true */
+        private boolean readOnly;
+
+        /** 店主：什么都能做，不限 */
+        public static Perms all() {
+            Perms p = new Perms();
+            p.owner = true;
+            p.positionName = "店主";
+            p.canVoid = p.canGift = p.canRefund = p.canShift = true;
+            p.canSeeSales = p.canSeeBooks = p.canPromo = p.canAdmin = true;
+            p.discountFloor = BarPositionDO.FLOOR_ANY;
+            return p;
+        }
+
+        /** 没分岗位的：什么都不能做 */
+        public static Perms none() {
+            Perms p = new Perms();
+            p.positionName = "";
+            p.discountFloor = BarPositionDO.FLOOR_NONE;
+            return p;
+        }
+
+        public static Perms of(BarPositionDO position) {
+            Perms p = new Perms();
+            p.positionId = position.getId();
+            p.positionName = position.getName();
+            p.canVoid = on(position.getCanVoid());
+            p.canGift = on(position.getCanGift());
+            p.giftCap = position.getGiftCap();
+            p.discountFloor = position.getDiscountFloor() == null ? BarPositionDO.FLOOR_NONE : position.getDiscountFloor();
+            p.canRefund = on(position.getCanRefund());
+            p.canShift = on(position.getCanShift());
+            p.canSeeSales = on(position.getCanSeeSales());
+            p.canSeeBooks = on(position.getCanSeeBooks());
+            p.canPromo = on(position.getCanPromo());
+            p.canAdmin = on(position.getCanAdmin());
+            return p;
+        }
+
+        /** 平台带 visit-tenant-id 进店：跟店主一样什么都看得到，但只能看 */
+        public static Perms platformView() {
+            Perms p = all();
+            p.positionName = "平台";
+            p.readOnly = true;
+            return p;
+        }
+    }
+
+}

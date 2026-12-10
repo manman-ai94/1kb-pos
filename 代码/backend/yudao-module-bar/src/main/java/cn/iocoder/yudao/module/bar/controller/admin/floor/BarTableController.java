@@ -1,0 +1,85 @@
+package cn.iocoder.yudao.module.bar.controller.admin.floor;
+
+import cn.iocoder.yudao.framework.common.pojo.CommonResult;
+import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
+import cn.iocoder.yudao.module.bar.controller.admin.catalog.vo.BarStatusReqVO;
+import cn.iocoder.yudao.module.bar.controller.admin.floor.vo.BarTableBatchReqVO;
+import cn.iocoder.yudao.module.bar.controller.admin.floor.vo.BarTableRespVO;
+import cn.iocoder.yudao.module.bar.controller.admin.floor.vo.BarTableSaveReqVO;
+import cn.iocoder.yudao.module.bar.enums.BarRoles;
+import cn.iocoder.yudao.module.bar.service.BarFloorService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.annotation.Resource;
+import jakarta.validation.Valid;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+
+import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
+
+/**
+ * 桌台的接口。看人人能看；增改删、批量加、启用停用要"后台管理"（店主或者岗位开了后台管理的人，BarRoles.ADMIN）。
+ */
+@Tag(name = "酒吧 - 桌台")
+@RestController
+@RequestMapping("/bar/table")
+@Validated
+public class BarTableController {
+
+    @Resource
+    private BarFloorService floorService;
+
+    @PostMapping("/create")
+    @Operation(summary = "新增桌台")
+    @PreAuthorize(BarRoles.ADMIN)
+    public CommonResult<Long> create(@Valid @RequestBody BarTableSaveReqVO reqVO) {
+        return success(floorService.createTable(reqVO));
+    }
+
+    @PostMapping("/batch-create")
+    @Operation(summary = "批量新增桌台")
+    @PreAuthorize(BarRoles.ADMIN)
+    public CommonResult<List<Long>> batchCreate(@Valid @RequestBody BarTableBatchReqVO reqVO) {
+        return success(floorService.createTableBatch(reqVO));
+    }
+
+    @PutMapping("/update")
+    @Operation(summary = "修改桌台")
+    @PreAuthorize(BarRoles.ADMIN)
+    public CommonResult<Boolean> update(@Valid @RequestBody BarTableSaveReqVO reqVO) {
+        floorService.updateTable(reqVO);
+        return success(true);
+    }
+
+    @PutMapping("/update-status")
+    @Operation(summary = "启用或停用桌台")
+    @PreAuthorize(BarRoles.ADMIN)
+    public CommonResult<Boolean> updateStatus(@Valid @RequestBody BarStatusReqVO reqVO) {
+        floorService.updateTableStatus(reqVO.getId(), reqVO.getStatus() == 0 ? 0 : 1);
+        return success(true);
+    }
+
+    @DeleteMapping("/delete")
+    @Operation(summary = "删除桌台")
+    @PreAuthorize(BarRoles.ADMIN)
+    public CommonResult<Boolean> delete(@RequestParam("id") Long id) {
+        floorService.deleteTable(id);
+        return success(true);
+    }
+
+    @GetMapping("/get")
+    @Operation(summary = "一张桌台")
+    public CommonResult<BarTableRespVO> get(@RequestParam("id") Long id) {
+        return success(BeanUtils.toBean(floorService.getTable(id), BarTableRespVO.class));
+    }
+
+    @GetMapping("/list")
+    @Operation(summary = "桌台列表，可按区域筛")
+    public CommonResult<List<BarTableRespVO>> list(@RequestParam(value = "areaId", required = false) Long areaId) {
+        return success(BeanUtils.toBean(floorService.getTableList(areaId), BarTableRespVO.class));
+    }
+
+}

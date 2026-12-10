@@ -1,0 +1,59 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+html, body { margin: 0; background: #0b0b0c; }
+body { width: 900px; font-family: -apple-system, 'PingFang SC', sans-serif; color: #f3f3f5; -webkit-font-smoothing: antialiased; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.bd { box-sizing: border-box; width: 900px; padding: 56px 44px 56px; background: #0b0b0c; }
+.kicker { font-size: 23px; line-height: 30px; color: #85858c; }
+h1 { margin: 10px 0 0; font: 600 56px/70px 'Songti SC', 'STSong', serif; letter-spacing: 0.04em; color: #fff; }
+.sum { margin-top: 12px; font-size: 30px; line-height: 44px; color: #b9b9c0; }
+.sum b { color: #fff; font-weight: 600; white-space: nowrap; }
+.pair { margin-top: 36px; display: flex; gap: 28px; justify-content: center; align-items: flex-start; }
+.pair.is-3 { gap: 22px; }
+.tag { height: 40px; display: flex; align-items: center; gap: 10px; font-size: 25px; color: #85858c; margin-bottom: 14px; white-space: nowrap; }
+.is-3 .tag { font-size: 22px; }
+.tag .d { width: 10px; height: 10px; border-radius: 5px; background: #55575e; flex: none; }
+.tag.is-after { color: #f3f3f5; font-weight: 600; }
+.tag.is-after .d { background: #3dd68c; }
+.tag.is-now .d { background: #f3f3f5; }
+.ph { width: 390px; border-radius: 44px; overflow: hidden; border: 1px solid #2c2c30; background: #000; }
+.ph img { display: block; width: 100%; aspect-ratio: 390 / 844; }
+.is-3 .ph { width: 256px; border-radius: 30px; }
+/* 总览：两张从头到尾的长图并排，中间一条虚线标出第一屏到哪 */
+.longs { margin-top: 36px; position: relative; display: flex; gap: 36px; justify-content: center; align-items: flex-start; }
+.longs .ph { width: 260px; border-radius: 30px; }
+.longs .ph img { aspect-ratio: auto; }
+.fold { position: absolute; left: 0; right: 0; border-top: 2px dashed rgba(242, 181, 68, 0.75); }
+.fold span { position: absolute; right: 0; bottom: 8px; font-size: 20px; line-height: 26px; color: #f2b544; }
+.stats { margin-top: 30px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.stat { padding: 18px 16px 20px; border-radius: 20px; background: linear-gradient(180deg, #1e1e21 0%, #151517 100%); border: 1px solid rgba(255, 255, 255, 0.09); }
+.stat-l { font-size: 21px; line-height: 28px; color: #85858c; }
+.stat-v { margin-top: 8px; font: 600 31px/40px 'Songti SC', 'STSong', serif; color: #fff; white-space: nowrap; }
+.stat-v s { text-decoration: none; font-weight: 400; color: #85858c; }
+.stat-v i { font-style: normal; font-size: 20px; margin: 0 5px; color: #55575e; }
+.stat-v small { font: 400 20px -apple-system, 'PingFang SC', sans-serif; margin-left: 4px; color: #b9b9c0; }
+.notes { margin-top: 34px; }
+.n { display: flex; gap: 16px; font-size: 29px; line-height: 43px; color: #d9d9de; padding: 9px 0; }
+.n i { flex: none; width: 38px; height: 38px; margin-top: 3px; border-radius: 19px; background: rgba(255, 255, 255, 0.1); font: normal 600 21px/38px -apple-system, sans-serif; text-align: center; color: #fff; }
+.cost { margin-top: 20px; padding: 18px 24px; border-radius: 20px; background: rgba(242, 181, 68, 0.1); border: 1px solid rgba(242, 181, 68, 0.35); font-size: 27px; line-height: 40px; color: #f2b544; }
+.strip-note { margin-top: 22px; font-size: 23px; line-height: 34px; color: #85858c; }
+.h2 { margin-top: 44px; font: 600 34px/46px 'Songti SC', 'STSong', serif; letter-spacing: 0.04em; color: #fff; }
+.q { margin-top: 26px; padding: 26px 28px; border-radius: 24px; background: linear-gradient(180deg, #1e1e21 0%, #151517 100%); border: 1px solid rgba(255, 255, 255, 0.09); }
+.q-t { font: 600 34px/46px 'Songti SC', 'STSong', serif; color: #fff; }
+.q-p { margin-top: 12px; font-size: 28px; line-height: 43px; color: #b9b9c0; }
+.q-r { margin-top: 16px; padding-top: 16px; border-top: 1px solid rgba(255, 255, 255, 0.08); font-size: 28px; line-height: 43px; color: #f3f3f5; }
+.pdf .bd { page-break-after: always; overflow: hidden; }
+
+/* 点进去的那两页只截了上面一段：底下淡出去，不画成一整屏 */
+.ph.is-cut { border-bottom: 0; border-radius: 44px 44px 0 0; -webkit-mask-image: linear-gradient(180deg, #000 84%, transparent 100%); mask-image: linear-gradient(180deg, #000 84%, transparent 100%); }
+.ph.is-cut img { aspect-ratio: 390 / 700; }
+/* 底下那一条放大一倍看：每张图只取最下面 200 点 */
+.zwrap { margin-top: 22px; }
+.zwrap .tag { margin: 0 16px 12px; }
+.zoom { width: 780px; height: 400px; margin: 0 auto; border-radius: 30px 30px 88px 88px; overflow: hidden; border: 1px solid #2c2c30; background-color: #000; background-repeat: no-repeat; background-size: 780px auto; background-position: 0 100%; }
+.h2 + .zwrap { margin-top: 16px; }
+.pair + .pair { margin-top: 30px; }
+.li { margin-top: 10px; font-size: 28px; line-height: 43px; color: #b9b9c0; padding-left: 26px; position: relative; }
+.li::before { content: ''; position: absolute; left: 4px; top: 18px; width: 8px; height: 8px; border-radius: 4px; background: #55575e; }
+.n.is-mark i { background: #f2b544; color: #141416; }
+.notes + .lis { margin-top: 6px; }
+.lis .li { font-size: 29px; color: #d9d9de; }
+</style></head><body><div class="bd"><div class="kicker">1Kb · 减法稿 · 导航和两版首页 · 2026-12-08 · 1 / 4</div><h1>工作台和看板</h1><div class="sum">同一个应用，两种首页：店员进来是<b>工作台</b>，老板进来是<b>看板</b>。底下那一条所有人一样，<b>最多三个</b>。</div><div class="pair"><div><div class="tag"><span class="d"></span>现在 · 店员版</div><div class="ph"><img src="file:///Users/man/%E9%85%92%E5%90%A7%E6%94%B6%E9%93%B6%E7%B3%BB%E7%BB%9F/%E7%95%8C%E9%9D%A2%E7%A8%BF/%E5%87%8F%E6%B3%95%E7%A8%BF-%E5%B7%A5%E4%BD%9C%E5%8F%B0-2026-12-08/%E6%94%B9%E5%89%8D/S0.png"></div></div><div><div class="tag"><span class="d"></span>现在 · 老板版</div><div class="ph"><img src="file:///Users/man/%E9%85%92%E5%90%A7%E6%94%B6%E9%93%B6%E7%B3%BB%E7%BB%9F/%E7%95%8C%E9%9D%A2%E7%A8%BF/%E5%87%8F%E6%B3%95%E7%A8%BF-%E5%B7%A5%E4%BD%9C%E5%8F%B0-2026-12-08/%E6%94%B9%E5%89%8D/B0.png"></div></div></div><div class="pair"><div><div class="tag is-after"><span class="d"></span>改后 · 店员的工作台</div><div class="ph"><img src="file:///Users/man/%E9%85%92%E5%90%A7%E6%94%B6%E9%93%B6%E7%B3%BB%E7%BB%9F/%E7%95%8C%E9%9D%A2%E7%A8%BF/%E5%87%8F%E6%B3%95%E7%A8%BF-%E5%B7%A5%E4%BD%9C%E5%8F%B0-2026-12-08/%E6%94%B9%E5%90%8E/N2-%E5%B7%A5%E4%BD%9C%E5%8F%B0-%E7%AC%AC%E4%B8%80%E5%B1%8F.png"></div></div><div><div class="tag is-after"><span class="d"></span>改后 · 老板的看板</div><div class="ph"><img src="file:///Users/man/%E9%85%92%E5%90%A7%E6%94%B6%E9%93%B6%E7%B3%BB%E7%BB%9F/%E7%95%8C%E9%9D%A2%E7%A8%BF/%E5%87%8F%E6%B3%95%E7%A8%BF-%E5%B7%A5%E4%BD%9C%E5%8F%B0-2026-12-08/%E6%94%B9%E5%90%8E/N0-%E7%9C%8B%E6%9D%BF-%E7%AC%AC%E4%B8%80%E5%B1%8F.png"></div></div></div><div class="notes"><div class="n"><i>1</i><div>底下所有人一样：首页、桌台、存酒。没开存酒的店是两个，不会再多</div></div><div class="n"><i>2</i><div>首页叫开：店员的还叫“工作台”，放要干的活；老板的叫“看板”，放店里的钱和账。大标题、底下第一格的名字和图标都跟着换</div></div><div class="n"><i>3</i><div>记账、业绩不占底下的位置了，从看板点进去（第 3 张）。以后再加功能也一样：首页多一行，底下不变</div></div><div class="n"><i>4</i><div>导航后面垫了一层渐隐：上面不压字，下面不露字（第 2 张）</div></div><div class="n"><i>5</i><div>工作台里面的东西一样没动。看板里面照上一版稿子（钱、待办、小结、其余一列），多一行“业绩”</div></div></div><div class="strip-note">“现在”两张是模拟器里的真截图。“改后”的工作台是在真截图上只改了底下那一条；看板是用应用自己的样式拼出来的图，还没做成能点的。</div></div><script>addEventListener("load", () => { document.title = "H=" + Math.ceil(document.querySelector(".bd").getBoundingClientRect().height) })</script></body></html>

@@ -1,0 +1,106 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+html, body { margin: 0; background: #0b0b0c; }
+body { width: 900px; font-family: -apple-system, 'PingFang SC', sans-serif; color: #f3f3f5; -webkit-font-smoothing: antialiased; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.bd { box-sizing: border-box; width: 900px; padding: 56px 44px 56px; background: #0b0b0c; }
+.kicker { font-size: 23px; line-height: 30px; color: #85858c; }
+h1 { margin: 10px 0 0; font: 600 56px/70px 'Songti SC', 'STSong', serif; letter-spacing: 0.04em; color: #fff; }
+.sum { margin-top: 12px; font-size: 30px; line-height: 44px; color: #b9b9c0; }
+.sum b { color: #fff; font-weight: 600; white-space: nowrap; }
+.pair { margin-top: 36px; display: flex; gap: 28px; justify-content: center; align-items: flex-start; }
+.pair.is-3 { gap: 22px; }
+.tag { height: 40px; display: flex; align-items: center; gap: 10px; font-size: 25px; color: #85858c; margin-bottom: 14px; white-space: nowrap; }
+.is-3 .tag { font-size: 22px; }
+.tag .d { width: 10px; height: 10px; border-radius: 5px; background: #55575e; flex: none; }
+.tag.is-after { color: #f3f3f5; font-weight: 600; }
+.tag.is-after .d { background: #3dd68c; }
+.tag.is-now .d { background: #f3f3f5; }
+.ph { width: 390px; border-radius: 44px; overflow: hidden; border: 1px solid #2c2c30; background: #000; }
+.ph img { display: block; width: 100%; aspect-ratio: 390 / 844; }
+.is-3 .ph { width: 256px; border-radius: 30px; }
+/* 总览：两张从头到尾的长图并排，中间一条虚线标出第一屏到哪 */
+.longs { margin-top: 36px; position: relative; display: flex; gap: 36px; justify-content: center; align-items: flex-start; }
+.longs .ph { width: 260px; border-radius: 30px; }
+.longs .ph img { aspect-ratio: auto; }
+.fold { position: absolute; left: 0; right: 0; border-top: 2px dashed rgba(242, 181, 68, 0.75); }
+.fold span { position: absolute; right: 0; bottom: 8px; font-size: 20px; line-height: 26px; color: #f2b544; }
+.stats { margin-top: 30px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.stat { padding: 18px 16px 20px; border-radius: 20px; background: linear-gradient(180deg, #1e1e21 0%, #151517 100%); border: 1px solid rgba(255, 255, 255, 0.09); }
+.stat-l { font-size: 21px; line-height: 28px; color: #85858c; }
+.stat-v { margin-top: 8px; font: 600 31px/40px 'Songti SC', 'STSong', serif; color: #fff; white-space: nowrap; }
+.stat-v s { text-decoration: none; font-weight: 400; color: #85858c; }
+.stat-v i { font-style: normal; font-size: 20px; margin: 0 5px; color: #55575e; }
+.stat-v small { font: 400 20px -apple-system, 'PingFang SC', sans-serif; margin-left: 4px; color: #b9b9c0; }
+.notes { margin-top: 34px; }
+.n { display: flex; gap: 16px; font-size: 29px; line-height: 43px; color: #d9d9de; padding: 9px 0; }
+.n i { flex: none; width: 38px; height: 38px; margin-top: 3px; border-radius: 19px; background: rgba(255, 255, 255, 0.1); font: normal 600 21px/38px -apple-system, sans-serif; text-align: center; color: #fff; }
+.cost { margin-top: 20px; padding: 18px 24px; border-radius: 20px; background: rgba(242, 181, 68, 0.1); border: 1px solid rgba(242, 181, 68, 0.35); font-size: 27px; line-height: 40px; color: #f2b544; }
+.strip-note { margin-top: 22px; font-size: 23px; line-height: 34px; color: #85858c; }
+.h2 { margin-top: 44px; font: 600 34px/46px 'Songti SC', 'STSong', serif; letter-spacing: 0.04em; color: #fff; }
+.q { margin-top: 26px; padding: 26px 28px; border-radius: 24px; background: linear-gradient(180deg, #1e1e21 0%, #151517 100%); border: 1px solid rgba(255, 255, 255, 0.09); }
+.q-t { font: 600 34px/46px 'Songti SC', 'STSong', serif; color: #fff; }
+.q-p { margin-top: 12px; font-size: 28px; line-height: 43px; color: #b9b9c0; }
+.q-r { margin-top: 16px; padding-top: 16px; border-top: 1px solid rgba(255, 255, 255, 0.08); font-size: 28px; line-height: 43px; color: #f3f3f5; }
+.pdf .bd { page-break-after: always; overflow: hidden; }
+
+/* 点进去的那两页只截了上面一段：底下淡出去，不画成一整屏 */
+.ph.is-cut { border-bottom: 0; border-radius: 44px 44px 0 0; -webkit-mask-image: linear-gradient(180deg, #000 84%, transparent 100%); mask-image: linear-gradient(180deg, #000 84%, transparent 100%); }
+.ph.is-cut img { aspect-ratio: 390 / 700; }
+/* 底下那一条放大一倍看：每张图只取最下面 200 点 */
+.zwrap { margin-top: 22px; }
+.zwrap .tag { margin: 0 16px 12px; }
+.zoom { width: 780px; height: 400px; margin: 0 auto; border-radius: 30px 30px 88px 88px; overflow: hidden; border: 1px solid #2c2c30; background-color: #000; background-repeat: no-repeat; background-size: 780px auto; background-position: 0 100%; }
+.h2 + .zwrap { margin-top: 16px; }
+.pair + .pair { margin-top: 30px; }
+.li { margin-top: 10px; font-size: 28px; line-height: 43px; color: #b9b9c0; padding-left: 26px; position: relative; }
+.li::before { content: ''; position: absolute; left: 4px; top: 18px; width: 8px; height: 8px; border-radius: 4px; background: #55575e; }
+.n.is-mark i { background: #f2b544; color: #141416; }
+.notes + .lis { margin-top: 6px; }
+.lis .li { font-size: 29px; color: #d9d9de; }
+
+/* 底下那一条的示意：只写名字，不画图标。亮着的那一格是进来落在哪 */
+.bars { margin-top: 22px; }
+.bar { display: flex; align-items: center; gap: 18px; padding: 13px 0; }
+.bar + .bar { border-top: 1px solid rgba(255, 255, 255, 0.07); }
+.bar-l { flex: none; width: 196px; font-size: 25px; line-height: 33px; color: #d9d9de; }
+.bar-l small { display: block; font-size: 20px; line-height: 27px; color: #85858c; }
+.bar-p { display: inline-flex; gap: 4px; padding: 6px; border-radius: 34px; background: rgba(38, 38, 42, 0.86); border: 1px solid rgba(255, 255, 255, 0.12); }
+.bar-p span { padding: 0 17px; height: 50px; line-height: 50px; border-radius: 25px; font-size: 23px; color: #85858c; white-space: nowrap; }
+.bar-p span.on { background: rgba(255, 255, 255, 0.12); color: #fff; font-weight: 600; }
+.bar-p span.hot { color: #f2b544; }
+.bars.is-wide .bar { display: block; padding: 16px 0 18px; }
+.bars.is-wide .bar-l { width: auto; margin-bottom: 10px; display: flex; align-items: baseline; gap: 12px; }
+.bars.is-wide .bar-l small { display: inline; }
+.bar-n { margin-top: 9px; font-size: 22px; line-height: 32px; color: #85858c; }
+/* 别人家的那一条：上面一行是中文意思，下面一行小字是它们界面上的原文 */
+.bar-p.is-2 { border-radius: 32px; }
+.bar-p.is-2 span { height: auto; padding: 8px 17px 9px; border-radius: 26px; text-align: center; font-size: 24px; line-height: 31px; color: #d9d9de; }
+.bar-p.is-2 span em { display: block; font-style: normal; font-size: 17px; line-height: 22px; font-weight: 400; color: #85858c; }
+.bar-p.is-2 span.on { color: #fff; }
+.bar-p.is-2 span.on em { color: #b9b9c0; }
+.bar-t { font-size: 25px; line-height: 37px; color: #b9b9c0; }
+.bars.is-wide .bar-l b { font-weight: 600; color: #f3f3f5; }
+/* 每个功能放哪：一组一张卡片，标题是以后放的地方，一行一样功能，右边写它现在在哪 */
+.map { margin-top: 20px; border-radius: 24px; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.09); background: linear-gradient(180deg, #1e1e21 0%, #151517 100%); }
+.map-h { padding: 18px 24px 14px; display: flex; align-items: baseline; gap: 14px; }
+.map-h b { font: 600 32px/42px 'Songti SC', 'STSong', serif; letter-spacing: 0.04em; color: #fff; }
+.map-h span { font-size: 22px; color: #85858c; }
+.map-r { display: flex; gap: 18px; padding: 13px 24px; border-top: 1px solid rgba(255, 255, 255, 0.07); font-size: 26px; line-height: 37px; }
+.map-r .f { flex: 1; min-width: 0; color: #f3f3f5; }
+.map-r .w { flex: none; max-width: 310px; text-align: right; color: #85858c; font-size: 23px; white-space: nowrap; }
+.map-r.is-moved .w { color: #f2b544; }
+.map-key { margin-top: 18px; font-size: 23px; line-height: 34px; color: #85858c; }
+.map-key i { font-style: normal; color: #f2b544; }
+.pair.is-3 .tag { margin-bottom: 10px; }
+.h2 small { font: 400 23px/32px -apple-system, 'PingFang SC', sans-serif; letter-spacing: 0; color: #85858c; margin-left: 12px; }
+
+/* 从头到尾的整页：照图自己的高度 */
+.ph.is-tall img { aspect-ratio: auto; }
+.pair.is-3 .ph.is-cut { border-radius: 30px 30px 0 0; }
+.h2 + .pair, .h2 + .longs { margin-top: 20px; }
+.h2 + .lis { margin-top: 12px; }
+.h2 + .map { margin-top: 18px; }
+.map.is-rule .map-r .w { max-width: 500px; color: #b9b9c0; }
+.map.is-rule .map-r .f { flex: none; width: 300px; }
+.map.is-rule .map-r .w { flex: 1; text-align: left; white-space: normal; }
+.cost + .strip-note { margin-top: 16px; }
+</style></head><body><div class="bd"><div class="kicker">1Kb · 新导航 · 完整稿 · 2026-12-08 · 1 / 7</div><h1>新导航</h1><div class="sum">底下的格数定死。店员三格：<b>桌台</b>、<b>订单</b>、<b>更多</b>；能看营业数的人前面多一格<b>看板</b>。每一页里面的东西不动，只动它放在哪。</div><div class="bars"><div class="bar"><div class="bar-l">老板 · 现在<small>五格</small></div><div><div class="bar-p"><span class="on">工作台</span><span class="">桌台</span><span class="">存酒</span><span class="">记账</span><span class="">业绩</span></div></div></div><div class="bar"><div class="bar-l">老板 · 以后<small>四格</small></div><div><div class="bar-p"><span class="on">看板</span><span class="">桌台</span><span class="">订单</span><span class="">更多</span></div></div></div><div class="bar"><div class="bar-l">店员 · 现在<small>三格</small></div><div><div class="bar-p"><span class="on">工作台</span><span class="">桌台</span><span class="">存酒</span></div></div></div><div class="bar"><div class="bar-l">店员 · 以后<small>三格</small></div><div><div class="bar-p"><span class="on">桌台</span><span class="">订单</span><span class="">更多</span></div></div></div></div><div class="h2">老板<small>岗位开了“看营业数”的人</small></div><div class="pair"><div><div class="tag is-after"><span class="d"></span>看板 · 进来落在这</div><div class="ph"><img src="file:///Users/man/%E9%85%92%E5%90%A7%E6%94%B6%E9%93%B6%E7%B3%BB%E7%BB%9F/%E7%95%8C%E9%9D%A2%E7%A8%BF/%E5%87%8F%E6%B3%95%E7%A8%BF-%E6%96%B0%E5%AF%BC%E8%88%AA-2026-12-08/%E6%94%B9%E5%90%8E/K0-%E7%9C%8B%E6%9D%BF-%E7%AC%AC%E4%B8%80%E5%B1%8F.png"></div></div><div><div class="tag is-after"><span class="d"></span>桌台</div><div class="ph"><img src="file:///Users/man/%E9%85%92%E5%90%A7%E6%94%B6%E9%93%B6%E7%B3%BB%E7%BB%9F/%E7%95%8C%E9%9D%A2%E7%A8%BF/%E5%87%8F%E6%B3%95%E7%A8%BF-%E6%96%B0%E5%AF%BC%E8%88%AA-2026-12-08/%E6%94%B9%E5%90%8E/Z0-%E8%80%81%E6%9D%BF-%E6%A1%8C%E5%8F%B0.png"></div></div></div><div class="pair"><div><div class="tag is-after"><span class="d"></span>订单</div><div class="ph"><img src="file:///Users/man/%E9%85%92%E5%90%A7%E6%94%B6%E9%93%B6%E7%B3%BB%E7%BB%9F/%E7%95%8C%E9%9D%A2%E7%A8%BF/%E5%87%8F%E6%B3%95%E7%A8%BF-%E6%96%B0%E5%AF%BC%E8%88%AA-2026-12-08/%E6%94%B9%E5%90%8E/D0-%E8%80%81%E6%9D%BF-%E8%AE%A2%E5%8D%95.png"></div></div><div><div class="tag is-after"><span class="d"></span>更多</div><div class="ph"><img src="file:///Users/man/%E9%85%92%E5%90%A7%E6%94%B6%E9%93%B6%E7%B3%BB%E7%BB%9F/%E7%95%8C%E9%9D%A2%E7%A8%BF/%E5%87%8F%E6%B3%95%E7%A8%BF-%E6%96%B0%E5%AF%BC%E8%88%AA-2026-12-08/%E6%94%B9%E5%90%8E/M0-%E8%80%81%E6%9D%BF-%E6%9B%B4%E5%A4%9A.png"></div></div></div><div class="h2">店员</div><div class="pair is-3"><div><div class="tag is-after"><span class="d"></span>桌台 · 进来落在这</div><div class="ph"><img src="file:///Users/man/%E9%85%92%E5%90%A7%E6%94%B6%E9%93%B6%E7%B3%BB%E7%BB%9F/%E7%95%8C%E9%9D%A2%E7%A8%BF/%E5%87%8F%E6%B3%95%E7%A8%BF-%E6%96%B0%E5%AF%BC%E8%88%AA-2026-12-08/%E6%94%B9%E5%90%8E/Z1-%E5%BA%97%E5%91%98-%E6%A1%8C%E5%8F%B0.png"></div></div><div><div class="tag is-after"><span class="d"></span>订单</div><div class="ph"><img src="file:///Users/man/%E9%85%92%E5%90%A7%E6%94%B6%E9%93%B6%E7%B3%BB%E7%BB%9F/%E7%95%8C%E9%9D%A2%E7%A8%BF/%E5%87%8F%E6%B3%95%E7%A8%BF-%E6%96%B0%E5%AF%BC%E8%88%AA-2026-12-08/%E6%94%B9%E5%90%8E/D1-%E5%BA%97%E5%91%98-%E8%AE%A2%E5%8D%95.png"></div></div><div><div class="tag is-after"><span class="d"></span>更多</div><div class="ph"><img src="file:///Users/man/%E9%85%92%E5%90%A7%E6%94%B6%E9%93%B6%E7%B3%BB%E7%BB%9F/%E7%95%8C%E9%9D%A2%E7%A8%BF/%E5%87%8F%E6%B3%95%E7%A8%BF-%E6%96%B0%E5%AF%BC%E8%88%AA-2026-12-08/%E6%94%B9%E5%90%8E/M1-%E5%BA%97%E5%91%98-%E6%9B%B4%E5%A4%9A.png"></div></div></div><div class="notes"><div class="n"><i>1</i><div>两版只差一格“看板”：老板进来先看钱，店员进来就是桌台</div></div><div class="n"><i>2</i><div>“订单”顶替了“存酒”：今晚结清的单都在这，查单、退款、反结账从这里进</div></div><div class="n"><i>3</i><div>“更多”装其余的：最上面是自己，下面分当班、客人、经营三组</div></div><div class="n"><i>4</i><div>“工作台”这个名字不用了。右上角的头像也不要了，并进“更多”最上面</div></div></div><div class="strip-note">桌台是模拟器里的真截图，只换了底下那一条、去了头像、“待出品”那个数后面加了一个小箭头。看板、订单、更多是用应用自己的样式拼出来的图，上面的数照临时测试店的接口和真截图写。都还没做成能点的。</div></div><script>addEventListener("load", () => { document.title = "H=" + Math.ceil(document.querySelector(".bd").getBoundingClientRect().height) })</script></body></html>

@@ -1,0 +1,95 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+html, body { margin: 0; background: #0b0b0c; }
+body { width: 900px; font-family: -apple-system, 'PingFang SC', sans-serif; color: #f3f3f5; -webkit-font-smoothing: antialiased; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.bd { box-sizing: border-box; width: 900px; padding: 56px 44px 56px; background: #0b0b0c; }
+.kicker { font-size: 23px; line-height: 30px; color: #85858c; }
+h1 { margin: 10px 0 0; font: 600 56px/70px 'Songti SC', 'STSong', serif; letter-spacing: 0.04em; color: #fff; }
+.sum { margin-top: 12px; font-size: 30px; line-height: 44px; color: #b9b9c0; }
+.sum b { color: #fff; font-weight: 600; white-space: nowrap; }
+.pair { margin-top: 36px; display: flex; gap: 28px; justify-content: center; align-items: flex-start; }
+.pair.is-3 { gap: 22px; }
+.tag { height: 40px; display: flex; align-items: center; gap: 10px; font-size: 25px; color: #85858c; margin-bottom: 14px; white-space: nowrap; }
+.is-3 .tag { font-size: 22px; }
+.tag .d { width: 10px; height: 10px; border-radius: 5px; background: #55575e; flex: none; }
+.tag.is-after { color: #f3f3f5; font-weight: 600; }
+.tag.is-after .d { background: #3dd68c; }
+.tag.is-now .d { background: #f3f3f5; }
+.ph { width: 390px; border-radius: 44px; overflow: hidden; border: 1px solid #2c2c30; background: #000; }
+.ph img { display: block; width: 100%; aspect-ratio: 390 / 844; }
+.is-3 .ph { width: 256px; border-radius: 30px; }
+/* 总览：两张从头到尾的长图并排，中间一条虚线标出第一屏到哪 */
+.longs { margin-top: 36px; position: relative; display: flex; gap: 36px; justify-content: center; align-items: flex-start; }
+.longs .ph { width: 260px; border-radius: 30px; }
+.longs .ph img { aspect-ratio: auto; }
+.fold { position: absolute; left: 0; right: 0; border-top: 2px dashed rgba(242, 181, 68, 0.75); }
+.fold span { position: absolute; right: 0; bottom: 8px; font-size: 20px; line-height: 26px; color: #f2b544; }
+.stats { margin-top: 30px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.stat { padding: 18px 16px 20px; border-radius: 20px; background: linear-gradient(180deg, #1e1e21 0%, #151517 100%); border: 1px solid rgba(255, 255, 255, 0.09); }
+.stat-l { font-size: 21px; line-height: 28px; color: #85858c; }
+.stat-v { margin-top: 8px; font: 600 31px/40px 'Songti SC', 'STSong', serif; color: #fff; white-space: nowrap; }
+.stat-v s { text-decoration: none; font-weight: 400; color: #85858c; }
+.stat-v i { font-style: normal; font-size: 20px; margin: 0 5px; color: #55575e; }
+.stat-v small { font: 400 20px -apple-system, 'PingFang SC', sans-serif; margin-left: 4px; color: #b9b9c0; }
+.notes { margin-top: 34px; }
+.n { display: flex; gap: 16px; font-size: 29px; line-height: 43px; color: #d9d9de; padding: 9px 0; }
+.n i { flex: none; width: 38px; height: 38px; margin-top: 3px; border-radius: 19px; background: rgba(255, 255, 255, 0.1); font: normal 600 21px/38px -apple-system, sans-serif; text-align: center; color: #fff; }
+.cost { margin-top: 20px; padding: 18px 24px; border-radius: 20px; background: rgba(242, 181, 68, 0.1); border: 1px solid rgba(242, 181, 68, 0.35); font-size: 27px; line-height: 40px; color: #f2b544; }
+.strip-note { margin-top: 22px; font-size: 23px; line-height: 34px; color: #85858c; }
+.h2 { margin-top: 44px; font: 600 34px/46px 'Songti SC', 'STSong', serif; letter-spacing: 0.04em; color: #fff; }
+.q { margin-top: 26px; padding: 26px 28px; border-radius: 24px; background: linear-gradient(180deg, #1e1e21 0%, #151517 100%); border: 1px solid rgba(255, 255, 255, 0.09); }
+.q-t { font: 600 34px/46px 'Songti SC', 'STSong', serif; color: #fff; }
+.q-p { margin-top: 12px; font-size: 28px; line-height: 43px; color: #b9b9c0; }
+.q-r { margin-top: 16px; padding-top: 16px; border-top: 1px solid rgba(255, 255, 255, 0.08); font-size: 28px; line-height: 43px; color: #f3f3f5; }
+.pdf .bd { page-break-after: always; overflow: hidden; }
+
+/* 点进去的那两页只截了上面一段：底下淡出去，不画成一整屏 */
+.ph.is-cut { border-bottom: 0; border-radius: 44px 44px 0 0; -webkit-mask-image: linear-gradient(180deg, #000 84%, transparent 100%); mask-image: linear-gradient(180deg, #000 84%, transparent 100%); }
+.ph.is-cut img { aspect-ratio: 390 / 700; }
+/* 底下那一条放大一倍看：每张图只取最下面 200 点 */
+.zwrap { margin-top: 22px; }
+.zwrap .tag { margin: 0 16px 12px; }
+.zoom { width: 780px; height: 400px; margin: 0 auto; border-radius: 30px 30px 88px 88px; overflow: hidden; border: 1px solid #2c2c30; background-color: #000; background-repeat: no-repeat; background-size: 780px auto; background-position: 0 100%; }
+.h2 + .zwrap { margin-top: 16px; }
+.pair + .pair { margin-top: 30px; }
+.li { margin-top: 10px; font-size: 28px; line-height: 43px; color: #b9b9c0; padding-left: 26px; position: relative; }
+.li::before { content: ''; position: absolute; left: 4px; top: 18px; width: 8px; height: 8px; border-radius: 4px; background: #55575e; }
+.n.is-mark i { background: #f2b544; color: #141416; }
+.notes + .lis { margin-top: 6px; }
+.lis .li { font-size: 29px; color: #d9d9de; }
+
+/* 底下那一条的示意：只写名字，不画图标。亮着的那一格是进来落在哪 */
+.bars { margin-top: 22px; }
+.bar { display: flex; align-items: center; gap: 18px; padding: 13px 0; }
+.bar + .bar { border-top: 1px solid rgba(255, 255, 255, 0.07); }
+.bar-l { flex: none; width: 196px; font-size: 25px; line-height: 33px; color: #d9d9de; }
+.bar-l small { display: block; font-size: 20px; line-height: 27px; color: #85858c; }
+.bar-p { display: inline-flex; gap: 4px; padding: 6px; border-radius: 34px; background: rgba(38, 38, 42, 0.86); border: 1px solid rgba(255, 255, 255, 0.12); }
+.bar-p span { padding: 0 17px; height: 50px; line-height: 50px; border-radius: 25px; font-size: 23px; color: #85858c; white-space: nowrap; }
+.bar-p span.on { background: rgba(255, 255, 255, 0.12); color: #fff; font-weight: 600; }
+.bar-p span.hot { color: #f2b544; }
+.bars.is-wide .bar { display: block; padding: 16px 0 18px; }
+.bars.is-wide .bar-l { width: auto; margin-bottom: 10px; display: flex; align-items: baseline; gap: 12px; }
+.bars.is-wide .bar-l small { display: inline; }
+.bar-n { margin-top: 9px; font-size: 22px; line-height: 32px; color: #85858c; }
+/* 别人家的那一条：上面一行是中文意思，下面一行小字是它们界面上的原文 */
+.bar-p.is-2 { border-radius: 32px; }
+.bar-p.is-2 span { height: auto; padding: 8px 17px 9px; border-radius: 26px; text-align: center; font-size: 24px; line-height: 31px; color: #d9d9de; }
+.bar-p.is-2 span em { display: block; font-style: normal; font-size: 17px; line-height: 22px; font-weight: 400; color: #85858c; }
+.bar-p.is-2 span.on { color: #fff; }
+.bar-p.is-2 span.on em { color: #b9b9c0; }
+.bar-t { font-size: 25px; line-height: 37px; color: #b9b9c0; }
+.bars.is-wide .bar-l b { font-weight: 600; color: #f3f3f5; }
+/* 每个功能放哪：一组一张卡片，标题是以后放的地方，一行一样功能，右边写它现在在哪 */
+.map { margin-top: 20px; border-radius: 24px; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.09); background: linear-gradient(180deg, #1e1e21 0%, #151517 100%); }
+.map-h { padding: 18px 24px 14px; display: flex; align-items: baseline; gap: 14px; }
+.map-h b { font: 600 32px/42px 'Songti SC', 'STSong', serif; letter-spacing: 0.04em; color: #fff; }
+.map-h span { font-size: 22px; color: #85858c; }
+.map-r { display: flex; gap: 18px; padding: 13px 24px; border-top: 1px solid rgba(255, 255, 255, 0.07); font-size: 26px; line-height: 37px; }
+.map-r .f { flex: 1; min-width: 0; color: #f3f3f5; }
+.map-r .w { flex: none; max-width: 310px; text-align: right; color: #85858c; font-size: 23px; white-space: nowrap; }
+.map-r.is-moved .w { color: #f2b544; }
+.map-key { margin-top: 18px; font-size: 23px; line-height: 34px; color: #85858c; }
+.map-key i { font-style: normal; color: #f2b544; }
+.pair.is-3 .tag { margin-bottom: 10px; }
+.h2 small { font: 400 23px/32px -apple-system, 'PingFang SC', sans-serif; letter-spacing: 0; color: #85858c; margin-left: 12px; }
+</style></head><body><div class="bd"><div class="kicker">1Kb · 功能梳理 · 2026-12-08 · 2 / 3</div><h1>每个功能放哪</h1><div class="sum">一样一样对过。<b>每一页里面的东西不动</b>，只动它放在哪。</div><div class="map"><div class="map-h"><b>桌台</b><span>底下第一格 · 店员进来落在这</span></div><div class="map-r"><div class="f">开台点单、加单、出品、结账收款、清台</div><div class="w">没动</div></div><div class="map-r"><div class="f">换桌、并台、撤台、退单、赠送</div><div class="w">没动</div></div><div class="map-r is-moved"><div class="f">待出品的清单（点顶上“待出品”那个数）</div><div class="w">原在店员工作台</div></div></div><div class="map"><div class="map-h"><b>订单</b><span>底下第二格</span></div><div class="map-r is-moved"><div class="f">今晚结清的单，往前能翻 7 天</div><div class="w">原在工作台上一行小字</div></div><div class="map-r"><div class="f">退款、反结账（点进那张单）</div><div class="w">没动</div></div><div class="map-r"><div class="f">退单、赠送、退款的记录</div><div class="w">没动</div></div></div><div class="map"><div class="map-h"><b>看板</b><span>老板才有 · 进来落在这</span></div><div class="map-r"><div class="f">今日实收、走势、支出和结余</div><div class="w">原在老板工作台</div></div><div class="map-r"><div class="f">待办、每日小结</div><div class="w">原在老板工作台</div></div><div class="map-r"><div class="f">收款方式；赠送、退单、退款</div><div class="w">原在老板工作台</div></div></div><div class="map"><div class="map-h"><b>更多 · 当班</b><span>每班都要碰的</span></div><div class="map-r is-moved"><div class="f">交班：开班、交班、现金盘点、一键清台</div><div class="w">原在工作台最下面</div></div><div class="map-r is-moved"><div class="f">沽清</div><div class="w">原在店员工作台的按钮</div></div><div class="map-r is-moved"><div class="f">记一笔</div><div class="w">原在店员工作台的按钮</div></div></div><div class="map"><div class="map-h"><b>更多 · 客人</b><span>以后的会员、预订也放这</span></div><div class="map-r is-moved"><div class="f">存酒：存、取、延期、查历史</div><div class="w">原在底下一格</div></div></div><div class="map"><div class="map-h"><b>更多 · 经营</b><span>有权限的人才看得到</span></div><div class="map-r is-moved"><div class="f">记账</div><div class="w">原在底下一格</div></div><div class="map-r is-moved"><div class="f">业绩和提成</div><div class="w">原在底下一格</div></div><div class="map-r is-moved"><div class="f">出品统计</div><div class="w">原在老板工作台一行</div></div></div><div class="map"><div class="map-h"><b>更多 · 最上面的名片</b><span>我自己的</span></div><div class="map-r is-moved"><div class="f">我的业绩、提成规则</div><div class="w">原在店员工作台</div></div><div class="map-r is-moved"><div class="f">改密码、退出登录</div><div class="w">原在右上角的头像</div></div></div><div class="map-key"><i>黄字</i>是挪了位置的。点单页里的“沽清”、结账页和已结清桌上的“存酒”、记账页里的“记一笔”、看板钱那张卡片点进记账，这几条近路都留着。</div><div class="h2">代价</div><div class="notes"><div class="n"><i>1</i><div>存酒、记账、业绩从点一下变成点两下（更多 → 那一行）。从单上存酒的近路没动，远的是取酒；取酒多的店，可以照酒吧管家、乐点那样在桌台面板上再留一条近路，这一版先不加</div></div><div class="n"><i>2</i><div>店员没有“工作台”那一页了：我的业绩从第一屏挪到“更多”最上面；待出品的清单现在一进来就看得到，以后要在桌台页点一下才出来（桌上的红标照旧）</div></div><div class="n"><i>3</i><div>这次动的比前两版大：首页、订单、更多三处都要改，改完整套重新走查</div></div><div class="n"><i>4</i><div>挪入口，用熟了的人要重新找（虎斑有用户在应用商店说，更新以后取酒的入口不见了）。现在只有你和何吉在用，这时候挪代价最小</div></div></div><div class="h2">没动的</div><div class="sum" style="margin-top: 10px">每一页里面的东西、钱的规矩、谁能看什么、黑银的样子；平板横屏；电脑上的店铺后台（酒单、桌台、员工、优惠、提成规则、门店设置都还在那边）。</div></div><script>addEventListener("load", () => { document.title = "H=" + Math.ceil(document.querySelector(".bd").getBoundingClientRect().height) })</script></body></html>

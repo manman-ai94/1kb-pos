@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>美化版：服务员端结账</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:inherit;text-decoration:none}
+.tap{transition:opacity .12s ease}
+.tap:active{opacity:.6}
+@keyframes vPulse{0%,100%{box-shadow:0 0 0 0 rgba(61,214,140,.5)}60%{box-shadow:0 0 0 6px rgba(61,214,140,0)}}
+.v-pulse{animation:vPulse 2.4s infinite ease-out}
+@media (prefers-reduced-motion:reduce){.v-pulse{animation:none}}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: #09090A; color: #F3F3F5; font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Microsoft YaHei', sans-serif; -webkit-font-smoothing: antialiased">
+<div aria-hidden="true" style="position: absolute; left: 14px; right: 14px; top: 22px; height: 120px; border-radius: 18px 18px 0 0; background: #151517"><div style="position: absolute; left: 20px; top: 12px; font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-size: 18px; font-weight: 600; letter-spacing: 0.08em; color: rgba(255, 255, 255, 0.3)">桌台</div></div>
+<section style="position: absolute; left: 0; right: 0; top: 66px; bottom: 0; background: #141416; border-radius: 22px 22px 0 0; border-top: 0.5px solid rgba(255, 255, 255, 0.14); overflow: hidden">
+<div aria-hidden="true" style="position: absolute; left: 50%; top: 8px; width: 36px; height: 5px; margin-left: -18px; border-radius: 3px; background: rgba(255, 255, 255, 0.28)"></div>
+<div style="padding: 0 16px">
+<div style="padding: 0 6px"><div style="margin-top: 26px; display: flex; align-items: center; justify-content: space-between"><button type="button" aria-label="关闭" class="tap" style="width: 34px; height: 34px; border: 0; border-radius: 17px; background: rgba(255, 255, 255, 0.09); padding: 0; display: flex; align-items: center; justify-content: center; cursor: pointer"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="#F3F3F5" stroke-width="1.6" stroke-linecap="round"><path d="M1.5 1.5l9 9M10.5 1.5l-9 9"></path></svg></button><a href="#" class="tap" style="font-size: 14px; line-height: 20px; color: #B9B9C0; text-decoration: underline; text-underline-offset: 4px">打折 · 抹零</a></div>
+<div style="margin-top: 22px; font-size: 13px; line-height: 18px; letter-spacing: 0.1em; color: #85858C">A3 桌 · 应收</div><div style="margin-top: 4px; display: flex; align-items: flex-end"><span style="font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-size: 26px; line-height: 51px; font-weight: 600; color: #B9B9C0; margin-right: 5px">¥</span><span style="font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-size: 72px; line-height: 78px; font-weight: 600; letter-spacing: -0.01em; background: linear-gradient(180deg, #FFFFFF 25%, #A2A4AD 100%); -webkit-background-clip: text; background-clip: text; color: transparent">386</span></div></div>
+<div style="margin-top: 14px; border-radius: 20px; background: linear-gradient(180deg, #1E1E21 0%, #151517 100%); border: 0.5px solid rgba(255, 255, 255, 0.09); padding: 6px 16px"><div style="height: 40px; display: flex; align-items: center; font-size: 14px; color: #B9B9C0"><span>金汤力</span><span style="margin-left: 8px; color: #85858C">× 2</span><span style="margin-left: auto"><span style="font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-weight: 500; color: #F3F3F5"><span style="font-size: 11px; margin-right: 2px">¥</span><span style="font-size: 15px">136</span></span></span></div><div style="height: 40px; display: flex; align-items: center; font-size: 14px; color: #B9B9C0"><span>古典</span><span style="margin-left: 8px; color: #85858C">× 2</span><span style="margin-left: auto"><span style="font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-weight: 500; color: #F3F3F5"><span style="font-size: 11px; margin-right: 2px">¥</span><span style="font-size: 15px">156</span></span></span></div><div style="height: 40px; display: flex; align-items: center; font-size: 14px; color: #B9B9C0"><span>三叶草俱乐部</span><span style="margin-left: 8px; color: #85858C">× 1</span><span style="margin-left: auto"><span style="font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-weight: 500; color: #F3F3F5"><span style="font-size: 11px; margin-right: 2px">¥</span><span style="font-size: 15px">72</span></span></span></div><div style="height: 40px; display: flex; align-items: center; font-size: 14px; color: #B9B9C0"><span>盐烤坚果</span><span style="margin-left: 8px; color: #85858C">× 1</span><span style="margin-left: auto"><span style="font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-weight: 500; color: #F3F3F5"><span style="font-size: 11px; margin-right: 2px">¥</span><span style="font-size: 15px">22</span></span></span></div></div>
+<button type="button" class="tap" style="margin-top: 16px; width: 100%; height: 58px; border: 0; border-radius: 29px; background: linear-gradient(180deg, #FCFCFD 0%, #C4C6CD 100%); color: #0B0B0C; font-family: inherit; font-size: 17px; font-weight: 600; letter-spacing: 0.06em; padding: 0; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 12px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 2px 8px rgba(0, 0, 0, 0.35)">出收款码<span style="display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; letter-spacing: 0"><span aria-hidden="true" style="display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 7px; background: #1FA35B"></span>微信<span aria-hidden="true" style="display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 7px; background: #2F6FE0"></span>支付宝</span></button>
+<div style="margin-top: 14px; border-radius: 20px; background: linear-gradient(180deg, #1E1E21 0%, #151517 100%); border: 0.5px solid rgba(255, 255, 255, 0.09); padding: 0 16px"><a href="#" class="tap" style="border-bottom: 0.5px solid rgba(255, 255, 255, 0.08); height: 54px; display: flex; align-items: center; gap: 10px; font-size: 16px"><span aria-hidden="true" style="display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 7px; background: #F2B544"></span><span>现金</span><span style="margin-left: auto; display: flex"><svg aria-hidden="true" width="7" height="12" viewBox="0 0 7 12" fill="none" stroke="#85858C" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="margin-left: 10px"><path d="M1 1l5 5-5 5"></path></svg></span></a><a href="#" class="tap" style="border-bottom: 0.5px solid rgba(255, 255, 255, 0.08); height: 54px; display: flex; align-items: center; gap: 10px; font-size: 16px"><span aria-hidden="true" style="display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 7px; background: #A98BFF"></span><span>团购券</span><span style="margin-left: auto; display: flex"><svg aria-hidden="true" width="7" height="12" viewBox="0 0 7 12" fill="none" stroke="#85858C" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="margin-left: 10px"><path d="M1 1l5 5-5 5"></path></svg></span></a><a href="#" class="tap" style="height: 54px; display: flex; align-items: center; gap: 10px; font-size: 16px"><span aria-hidden="true" style="display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 7px; background: #85858C"></span><span>登记存酒</span><span style="margin-left: 10px; font-size: 13px; color: #85858C">没喝完的酒</span><span style="margin-left: auto; display: flex"><svg aria-hidden="true" width="7" height="12" viewBox="0 0 7 12" fill="none" stroke="#85858C" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="margin-left: 10px"><path d="M1 1l5 5-5 5"></path></svg></span></a></div>
+</div>
+</section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>A 苹果原生派：客人端单品面板</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.press{transition:transform .2s cubic-bezier(.2,.7,.2,1)}
+.press:active{transform:scale(.97)}
+.dip{transition:opacity .2s ease}
+.dip:active{opacity:.55}
+@media (prefers-reduced-motion:reduce){
+.press,.dip{transition:none}
+}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: #F4F3EF; color: #1C1C1E; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Inter', 'Microsoft YaHei', sans-serif; -webkit-font-smoothing: antialiased">
+
+<div aria-hidden="true" style="position: absolute; left: 0; top: 0; width: 390px; height: 844px">
+<div style="position: absolute; left: 0; top: 0; width: 390px; height: 47px; box-sizing: border-box; padding: 6px 30px 0 38px; display: flex; align-items: center; justify-content: space-between">
+<span style="font-size: 16px; line-height: 21px; font-weight: 600; font-variant-numeric: tabular-nums">21:47</span>
+<span style="display: flex; align-items: center; gap: 6px">
+<svg width="17" height="11" viewBox="0 0 17 11" fill="#1C1C1E"><rect x="0" y="7" width="3" height="4" rx="1"></rect><rect x="4.6" y="4.8" width="3" height="6.2" rx="1"></rect><rect x="9.2" y="2.4" width="3" height="8.6" rx="1"></rect><rect x="13.8" y="0" width="3" height="11" rx="1"></rect></svg>
+<svg width="26" height="12" viewBox="0 0 26 12" fill="none"><rect x="0.5" y="0.5" width="22" height="11" rx="3.4" stroke="#1C1C1E" stroke-opacity="0.4"></rect><rect x="2" y="2" width="16" height="8" rx="2" fill="#1C1C1E"></rect><rect x="23.6" y="4" width="1.6" height="4" rx="0.8" fill="#1C1C1E" fill-opacity="0.45"></rect></svg>
+</span>
+</div>
+<div style="position: absolute; left: 20px; top: 54px; height: 32px; display: flex; align-items: center; font-size: 17px; font-weight: 500; color: #5E5E63">A3 桌</div>
+<div style="position: absolute; left: 20px; top: 94px; font-size: 34px; line-height: 41px; font-weight: 700">拾光小酒馆</div>
+<div style="position: absolute; left: 20px; top: 155px; width: 350px; height: 44px; box-sizing: border-box; padding: 4px; border-radius: 22px; background: rgba(118,118,128,0.1); display: flex">
+<span style="flex: 1 1 0; display: flex; align-items: center; justify-content: center; height: 36px; border-radius: 18px; background: #FFFFFF; box-shadow: 0 1px 4px rgba(0,0,0,0.1), 0 0 0 1px rgba(0,0,0,0.03); font-size: 15px; font-weight: 600">鸡尾酒</span>
+<span style="flex: 1 1 0; display: flex; align-items: center; justify-content: center; height: 36px; font-size: 15px">威士忌</span>
+<span style="flex: 1 1 0; display: flex; align-items: center; justify-content: center; height: 36px; font-size: 15px">啤酒</span>
+<span style="flex: 1 1 0; display: flex; align-items: center; justify-content: center; height: 36px; font-size: 15px">小食</span>
+</div>
+</div>
+
+<div aria-hidden="true" style="position: absolute; left: 0; top: 0; width: 390px; height: 844px; background: rgba(0,0,0,0.4)"></div>
+
+<div aria-hidden="true" style="position: absolute; top: 54px; right: 7px; width: 87px; height: 32px; box-sizing: border-box; border: 1px solid rgba(0,0,0,0.08); border-radius: 16px; background: rgba(255,255,255,0.6); display: flex; align-items: center">
+<span style="flex: 1 1 0; display: flex; justify-content: center"><svg width="20" height="8" viewBox="0 0 20 8" fill="#1C1C1E"><circle cx="3" cy="4" r="1.6"></circle><circle cx="10" cy="4" r="2.6"></circle><circle cx="17" cy="4" r="1.6"></circle></svg></span>
+<span style="width: 1px; height: 18px; background: rgba(0,0,0,0.12)"></span>
+<span style="flex: 1 1 0; display: flex; justify-content: center"><svg width="18" height="18" viewBox="0 0 18 18" fill="none"><circle cx="9" cy="9" r="7" stroke="#1C1C1E" stroke-width="2"></circle><circle cx="9" cy="9" r="2.6" fill="#1C1C1E"></circle></svg></span>
+</div>
+
+<div role="dialog" aria-modal="true" aria-label="金汤力" style="position: absolute; left: 0; top: 146px; width: 390px; height: 698px; box-sizing: border-box; border-radius: 28px 28px 0 0; background: #FFFFFF; box-shadow: 0 -10px 40px rgba(0,0,0,0.18)">
+
+<div aria-hidden="true" style="width: 36px; height: 5px; margin: 0 auto; position: relative; top: 8px; border-radius: 3px; background: #C6C6C8"></div>
+
+<div style="margin: 19px 8px 0; width: 374px; height: 388px; border-radius: 20px; overflow: hidden; background: linear-gradient(180deg, #F3F1EC 0%, #E6E3DB 100%)">
+<svg aria-hidden="true" width="374" height="388" viewBox="0 0 374 388" fill="none" style="display: block">
+<defs>
+<radialGradient id="dirA-hero-sh" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#2A2925" stop-opacity="0.2"></stop><stop offset="1" stop-color="#2A2925" stop-opacity="0"></stop></radialGradient>
+<radialGradient id="dirA-hero-ct" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#2A2925" stop-opacity="0.32"></stop><stop offset="1" stop-color="#2A2925" stop-opacity="0"></stop></radialGradient>
+<linearGradient id="dirA-hero-gl" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#FFFFFF" stop-opacity="0.7"></stop><stop offset="0.4" stop-color="#FFFFFF" stop-opacity="0.18"></stop><stop offset="1" stop-color="#FFFFFF" stop-opacity="0.45"></stop></linearGradient>
+<linearGradient id="dirA-hero-lq" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#E8F1EA"></stop><stop offset="1" stop-color="#B9D6C4"></stop></linearGradient>
+</defs>
+<g transform="translate(-18.7 -31.2) scale(1.1)">
+<ellipse cx="187" cy="316" rx="104" ry="14" fill="url(#dirA-hero-sh) rgba(42,41,37,0.07)"></ellipse>
+<ellipse cx="187" cy="313.5" rx="62" ry="5.5" fill="url(#dirA-hero-ct) rgba(42,41,37,0.1)"></ellipse>
+<path d="M129 86 L137.6 296 Q138.3 312 154 312 H220 Q235.7 312 236.4 296 L245 86 Z" fill="url(#dirA-hero-gl) rgba(255,255,255,0.4)"></path>
+<path d="M135.2 116 L141.8 286 Q142.4 298 154.5 298 H219.5 Q231.6 298 232.2 286 L238.8 116 Z" fill="url(#dirA-hero-lq) #D3E5D9"></path>
+<ellipse cx="187" cy="116" rx="51.8" ry="7" fill="#F4F9F5"></ellipse>
+<rect x="149" y="206" width="44" height="44" rx="9" transform="rotate(5 171 228)" fill="#FFFFFF" fill-opacity="0.36" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1.5"></rect>
+<rect x="155" y="212" width="26" height="26" rx="6" transform="rotate(5 171 228)" fill="#FFFFFF" fill-opacity="0.22"></rect>
+<rect x="186" y="246" width="40" height="40" rx="9" transform="rotate(-12 206 266)" fill="#FFFFFF" fill-opacity="0.36" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1.5"></rect>
+<rect x="192" y="252" width="23" height="23" rx="6" transform="rotate(-12 206 266)" fill="#FFFFFF" fill-opacity="0.22"></rect>
+<rect x="147" y="128" width="44" height="44" rx="9" transform="rotate(-9 169 150)" fill="#FFFFFF" fill-opacity="0.36" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1.5"></rect>
+<rect x="153" y="134" width="26" height="26" rx="6" transform="rotate(-9 169 150)" fill="#FFFFFF" fill-opacity="0.22"></rect>
+<rect x="184" y="168" width="42" height="42" rx="9" transform="rotate(11 205 189)" fill="#FFFFFF" fill-opacity="0.36" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1.5"></rect>
+<rect x="190" y="174" width="25" height="25" rx="6" transform="rotate(11 205 189)" fill="#FFFFFF" fill-opacity="0.22"></rect>
+<circle cx="212" cy="147" r="22" fill="#9FC25C"></circle>
+<circle cx="212" cy="147" r="19.6" fill="#F0F5D3"></circle>
+<circle cx="212" cy="147" r="17.6" fill="#D3E392"></circle>
+<path d="M194.4 147 H229.6 M212 129.4 V164.6 M199.6 134.6 L224.4 159.4 M224.4 134.6 L199.6 159.4" stroke="#F0F5D3" stroke-width="1.8" stroke-linecap="round"></path>
+<circle cx="212" cy="147" r="2.8" fill="#F0F5D3"></circle>
+<path d="M194.5 139 A19.5 19.5 0 0 1 206 128.4" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="1.6" stroke-linecap="round"></path>
+<circle cx="161" cy="192" r="2.2" fill="#FFFFFF" fill-opacity="0.8"></circle>
+<circle cx="176" cy="266" r="2.6" fill="#FFFFFF" fill-opacity="0.8"></circle>
+<circle cx="229" cy="222" r="2" fill="#FFFFFF" fill-opacity="0.8"></circle>
+<circle cx="223" cy="238" r="1.5" fill="#FFFFFF" fill-opacity="0.8"></circle>
+<circle cx="152" cy="270" r="1.8" fill="#FFFFFF" fill-opacity="0.8"></circle>
+<circle cx="166" cy="288" r="2.2" fill="#FFFFFF" fill-opacity="0.8"></circle>
+<circle cx="198" cy="226" r="1.6" fill="#FFFFFF" fill-opacity="0.8"></circle>
+<circle cx="180" cy="184" r="1.4" fill="#FFFFFF" fill-opacity="0.8"></circle>
+<path d="M141.5 104 L147 282" stroke="#FFFFFF" stroke-opacity="0.8" stroke-width="6.5" stroke-linecap="round"></path>
+<path d="M151.5 128 L154.5 240" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="2.4" stroke-linecap="round"></path>
+<path d="M233 128 L229 270" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="3.2" stroke-linecap="round"></path>
+<path d="M153 305.5 H221" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="3.5" stroke-linecap="round"></path>
+<path d="M129 86 L137.6 296 Q138.3 312 154 312 H220 Q235.7 312 236.4 296 L245 86" stroke="#565C60" stroke-opacity="0.3" stroke-width="1.4"></path>
+<ellipse cx="187" cy="86" rx="58" ry="8" fill="#FFFFFF" fill-opacity="0.32" stroke="#565C60" stroke-opacity="0.3" stroke-width="1.4"></ellipse>
+<path d="M139 89.8 Q187 98 235 89.8" stroke="#FFFFFF" stroke-opacity="0.8" stroke-width="1.6" stroke-linecap="round"></path>
+</g>
+</svg>
+</div>
+
+<div style="margin: 24px 24px 0; display: flex; align-items: center; justify-content: space-between">
+<div>
+<h2 style="margin: 0; font-size: 28px; line-height: 34px; font-weight: 700">金汤力</h2>
+<p style="margin: 4px 0 0; font-size: 17px; line-height: 22px; color: #5E5E63">金酒、汤力水、青柠</p>
+</div>
+<div role="group" aria-label="数量" style="display: flex; align-items: center; height: 44px; border-radius: 22px; background: rgba(118,118,128,0.1)">
+<button aria-label="减少一杯" aria-disabled="true" style="width: 44px; height: 44px; padding: 0; border: 0; background: transparent; display: flex; align-items: center; justify-content: center; cursor: default"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#A1A1A6" stroke-width="2.2" stroke-linecap="round"><path d="M5.5 12h13"></path></svg></button>
+<span style="min-width: 26px; text-align: center; font-size: 17px; line-height: 22px; font-weight: 600; font-variant-numeric: tabular-nums">1</span>
+<button class="dip" aria-label="增加一杯" style="width: 44px; height: 44px; padding: 0; border: 0; background: transparent; display: flex; align-items: center; justify-content: center; cursor: pointer"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#1C1C1E" stroke-width="2.2" stroke-linecap="round"><path d="M12 5.5v13M5.5 12h13"></path></svg></button>
+</div>
+</div>
+
+<div role="radiogroup" aria-label="冰量" style="margin: 28px 24px 0; height: 44px; box-sizing: border-box; padding: 0 4px; border-radius: 22px; background: rgba(118,118,128,0.1); display: flex">
+<button role="radio" aria-checked="true" style="flex: 1 1 0; min-width: 0; height: 44px; box-sizing: border-box; padding: 4px 0; border: 0; background: transparent; font: inherit; color: inherit; cursor: pointer"><span style="display: flex; align-items: center; justify-content: center; height: 36px; border-radius: 18px; background: #FFFFFF; box-shadow: 0 1px 4px rgba(0,0,0,0.1), 0 0 0 1px rgba(0,0,0,0.03); font-size: 15px; font-weight: 600">正常冰</span></button>
+<button class="dip" role="radio" aria-checked="false" style="flex: 1 1 0; min-width: 0; height: 44px; box-sizing: border-box; padding: 4px 0; border: 0; background: transparent; font: inherit; color: inherit; cursor: pointer"><span style="display: flex; align-items: center; justify-content: center; height: 36px; font-size: 15px">少冰</span></button>
+<button class="dip" role="radio" aria-checked="false" style="flex: 1 1 0; min-width: 0; height: 44px; box-sizing: border-box; padding: 4px 0; border: 0; background: transparent; font: inherit; color: inherit; cursor: pointer"><span style="display: flex; align-items: center; justify-content: center; height: 36px; font-size: 15px">去冰</span></button>
+</div>
+
+<button class="press" style="margin: 28px 24px 0; width: 342px; height: 56px; padding: 0; border: 0; border-radius: 28px; background: #23654D; color: #FFFFFF; font: inherit; font-size: 17px; font-weight: 600; display: flex; align-items: center; justify-content: center; cursor: pointer"><span>加入购物车</span><span style="margin-left: 10px; font-variant-numeric: tabular-nums">¥68</span></button>
+
+</div>
+
+<div aria-hidden="true" style="position: absolute; left: 128px; bottom: 8px; width: 134px; height: 5px; border-radius: 3px; background: #1C1C1E"></div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,54 @@
+package cn.iocoder.yudao.module.bar.dal.dataobject;
+
+import cn.iocoder.yudao.framework.mybatis.core.dataobject.BaseDO;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
+import com.baomidou.mybatisplus.annotation.TableField;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
+
+/**
+ * 岗位和它的权限。岗位由每家店的老板自己定，每个岗位能做什么由老板（或者管后台的人，只能给不超过自己的）开关。
+ * 店主不属于任何岗位，什么都能做。各样权限管什么，见 BarPermService 开头的注释。
+ */
+@TableName("bar_position")
+@Data
+@EqualsAndHashCode(callSuper = true)
+public class BarPositionDO extends BaseDO {
+
+    /** 不能优惠 */
+    public static final int FLOOR_NONE = 100;
+    /** 不限（系统最低就是 1 折） */
+    public static final int FLOOR_ANY = 10;
+
+    @TableId
+    private Long id;
+    private String name;
+    private Integer sort;
+    /** 能不能退单 */
+    private Boolean canVoid;
+    /** 能不能赠送 */
+    private Boolean canGift;
+    /**
+     * 每班最多送多少，单位：分。空着是不限。按原价算，每人各算各的，预设优惠送的不算；岗位开了赠送才有用。
+     * 总是写：改成"不限"时要能写回空（改岗位是整条覆盖，见 BarStaffService）
+     */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Integer giftCap;
+    /** 整单优惠最低能到几折，百分数：100 是不能优惠，90 是最多优惠到 9 折，10 是不限 */
+    private Integer discountFloor;
+    /** 能不能退款（反结账也看它） */
+    private Boolean canRefund;
+    /** 能不能交班、看这一班的账（开班和记现金支出人人能做） */
+    private Boolean canShift;
+    /** 看营业数：老板版工作台、出品、小结、业绩排行、每人卖了多少、以前的交班单 */
+    private Boolean canSeeSales;
+    /** 看账和提成：记账、房租工资、全员的提成 */
+    private Boolean canSeeBooks;
+    /** 建优惠：建、改、停用、删预设优惠，不能超过自己的权限 */
+    private Boolean canPromo;
+    /** 后台管理：酒单、桌台、员工和岗位，只能给别人开不超过自己的权限 */
+    private Boolean canAdmin;
+
+}

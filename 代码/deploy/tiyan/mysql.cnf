@@ -1,0 +1,14 @@
+# 1Kb 体验环境的数据库设置。机器只有 4G 内存，往小里设。
+[mysqld]
+# 表名不分大小写（本机是苹果电脑，本来就不分；这一项只能在第一次建库时定）
+lower_case_table_names = 1
+default-time-zone = '+08:00'
+character-set-server = utf8mb4
+collation-server = utf8mb4_0900_ai_ci
+innodb_buffer_pool_size = 256M
+performance_schema = OFF
+max_connections = 100
+table_open_cache = 400
+table_definition_cache = 600
+# 体验环境不用主从、不做按时间点恢复，关掉二进制日志省硬盘
+skip-log-bin

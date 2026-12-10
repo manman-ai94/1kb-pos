@@ -1,0 +1,48 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+html, body { margin: 0; background: #0b0b0c; }
+body { width: 900px; font-family: -apple-system, 'PingFang SC', sans-serif; color: #f3f3f5; -webkit-font-smoothing: antialiased; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.bd { box-sizing: border-box; width: 900px; padding: 56px 44px 56px; background: #0b0b0c; }
+.kicker { font-size: 23px; line-height: 30px; color: #85858c; }
+h1 { margin: 10px 0 0; font: 600 56px/70px 'Songti SC', 'STSong', serif; letter-spacing: 0.04em; color: #fff; }
+.sum { margin-top: 12px; font-size: 30px; line-height: 44px; color: #b9b9c0; }
+.sum b { color: #fff; font-weight: 600; white-space: nowrap; }
+.pair { margin-top: 36px; display: flex; gap: 28px; justify-content: center; align-items: flex-start; }
+.pair.is-3 { gap: 22px; }
+.tag { height: 40px; display: flex; align-items: center; gap: 10px; font-size: 25px; color: #85858c; margin-bottom: 14px; white-space: nowrap; }
+.is-3 .tag { font-size: 22px; }
+.tag .d { width: 10px; height: 10px; border-radius: 5px; background: #55575e; flex: none; }
+.tag.is-after { color: #f3f3f5; font-weight: 600; }
+.tag.is-after .d { background: #3dd68c; }
+.tag.is-now .d { background: #f3f3f5; }
+.ph { width: 390px; border-radius: 44px; overflow: hidden; border: 1px solid #2c2c30; background: #000; }
+.ph img { display: block; width: 100%; aspect-ratio: 390 / 844; }
+.is-3 .ph { width: 256px; border-radius: 30px; }
+/* 总览：两张从头到尾的长图并排，中间一条虚线标出第一屏到哪 */
+.longs { margin-top: 36px; position: relative; display: flex; gap: 36px; justify-content: center; align-items: flex-start; }
+.longs .ph { width: 260px; border-radius: 30px; }
+.longs .ph img { aspect-ratio: auto; }
+.fold { position: absolute; left: 0; right: 0; border-top: 2px dashed rgba(242, 181, 68, 0.75); }
+.fold span { position: absolute; right: 0; bottom: 8px; font-size: 20px; line-height: 26px; color: #f2b544; }
+.stats { margin-top: 30px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.stat { padding: 18px 16px 20px; border-radius: 20px; background: linear-gradient(180deg, #1e1e21 0%, #151517 100%); border: 1px solid rgba(255, 255, 255, 0.09); }
+.stat-l { font-size: 21px; line-height: 28px; color: #85858c; }
+.stat-v { margin-top: 8px; font: 600 31px/40px 'Songti SC', 'STSong', serif; color: #fff; white-space: nowrap; }
+.stat-v s { text-decoration: none; font-weight: 400; color: #85858c; }
+.stat-v i { font-style: normal; font-size: 20px; margin: 0 5px; color: #55575e; }
+.stat-v small { font: 400 20px -apple-system, 'PingFang SC', sans-serif; margin-left: 4px; color: #b9b9c0; }
+.notes { margin-top: 34px; }
+.n { display: flex; gap: 16px; font-size: 29px; line-height: 43px; color: #d9d9de; padding: 9px 0; }
+.n i { flex: none; width: 38px; height: 38px; margin-top: 3px; border-radius: 19px; background: rgba(255, 255, 255, 0.1); font: normal 600 21px/38px -apple-system, sans-serif; text-align: center; color: #fff; }
+.cost { margin-top: 20px; padding: 18px 24px; border-radius: 20px; background: rgba(242, 181, 68, 0.1); border: 1px solid rgba(242, 181, 68, 0.35); font-size: 27px; line-height: 40px; color: #f2b544; }
+.strip-note { margin-top: 22px; font-size: 23px; line-height: 34px; color: #85858c; }
+.h2 { margin-top: 44px; font: 600 34px/46px 'Songti SC', 'STSong', serif; letter-spacing: 0.04em; color: #fff; }
+.q { margin-top: 26px; padding: 26px 28px; border-radius: 24px; background: linear-gradient(180deg, #1e1e21 0%, #151517 100%); border: 1px solid rgba(255, 255, 255, 0.09); }
+.q-t { font: 600 34px/46px 'Songti SC', 'STSong', serif; color: #fff; }
+.q-p { margin-top: 12px; font-size: 28px; line-height: 43px; color: #b9b9c0; }
+.q-r { margin-top: 16px; padding-top: 16px; border-top: 1px solid rgba(255, 255, 255, 0.08); font-size: 28px; line-height: 43px; color: #f3f3f5; }
+.pdf .bd { page-break-after: always; overflow: hidden; }
+
+.q-li { display: flex; gap: 14px; margin-top: 14px; font-size: 28px; line-height: 42px; color: #f3f3f5; }
+.q-li i { flex: none; width: 36px; height: 36px; margin-top: 3px; border-radius: 18px; background: rgba(61, 214, 140, 0.16); font: normal 600 20px/36px -apple-system, sans-serif; text-align: center; color: #3dd68c; }
+.q-li span { color: #85858c; }
+</style></head><body><div class="bd"><div class="kicker">1Kb · 减法稿 · 老板工作台 · 2026-12-08 · 补</div><h1>现在的两版</h1><div class="sum">同一个应用，照权限给两种首页。分不清，是因为它们现在确实长得太像；底下乱，一半是个数多，一半是内容从导航条上下露出来。</div><div class="pair"><div><div class="tag"><span class="d"></span>店员版 · 普通店员看到的</div><div class="ph"><img src="file:///Users/man/%E9%85%92%E5%90%A7%E6%94%B6%E9%93%B6%E7%B3%BB%E7%BB%9F/%E7%95%8C%E9%9D%A2%E7%A8%BF/%E5%87%8F%E6%B3%95%E7%A8%BF-%E5%B7%A5%E4%BD%9C%E5%8F%B0-2026-12-08/%E6%94%B9%E5%89%8D/S0.png"></div></div><div><div class="tag"><span class="d"></span>老板版 · 你和何吉看到的</div><div class="ph"><img src="file:///Users/man/%E9%85%92%E5%90%A7%E6%94%B6%E9%93%B6%E7%B3%BB%E7%BB%9F/%E7%95%8C%E9%9D%A2%E7%A8%BF/%E5%87%8F%E6%B3%95%E7%A8%BF-%E5%B7%A5%E4%BD%9C%E5%8F%B0-2026-12-08/%E6%94%B9%E5%89%8D/B0.png"></div></div></div><div class="notes"><div class="n"><i>1</i><div>手机上给哪一版只看一个开关：岗位上开没开“看营业数”。你和何吉的账号权限全开，所以一直是右边这一版，左边这一版你们在手机上还没见过</div></div><div class="n"><i>2</i><div>两版顶上一模一样，都叫“工作台”，屏幕上没有一处写着这是哪一版</div></div><div class="n"><i>3</i><div>老板版底下五个：桌台、存酒是干活用的，工作台、记账、业绩是看数用的，混在一排。底下有几个，还跟着店里开通了哪些功能变，两个到五个不等</div></div><div class="n"><i>4</i><div>底下那条浮在内容上：上面压着字，下面还露出半行字</div></div></div><div class="q"><div class="q-t">建议（还没画，你点头了再出图）</div><div class="q-li"><i>1</i><div>底下所有人一样，最多三个：首页、桌台、存酒。记账、业绩收进老板的首页：钱那张卡片点进记账，加一行“业绩”。<span>以后再加功能，也只是首页多一行</span></div></div><div class="q-li"><i>2</i><div>两版的首页叫开：店员的还叫“工作台”，放我要干的活；老板的改叫“看板”，放店里的钱和账</div></div><div class="q-li"><i>3</i><div>导航条后面垫一层渐隐，内容到它跟前就淡掉，上下都不露字。<span>悬浮的样子不变</span></div></div></div></div><script>addEventListener("load", () => { document.title = "H=" + Math.ceil(document.querySelector(".bd").getBoundingClientRect().height) })</script></body></html>

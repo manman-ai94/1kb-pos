@@ -1,0 +1,1294 @@
+{
+ "pkgResults": [
+  {
+   "name": "E0 地基",
+   "changed": [
+    "代码/backend/sql/bar/050_wine_more.sql（新）：bar_wine 加 order_id、table_no、photo_url、phone_miss（默认 0）、request_id、bottle_no，remain 改说明，加 idx_tenant_order(tenant_id,order_id,product_id)、uk_tenant_request(tenant_id,request_id,bottle_no)；bar_wine_log 加 photo_url、undone_by、undone_at、remain_before（tinyint），type 改说明（5 编辑 6 撤销取酒），note 改成 varchar(200)；新表 bar_wine_setting（default_days 默认 90，uk_tenant）。没用 AFTER",
+    "代码/backend/sql/bar/051_photo.sql（新）：新表 bar_photo（biz、ref_id、mime、size、content mediumblob、token char(32)、uploaded_by，带 tenant_id 和底座几栏），索引 idx_tenant_ref(tenant_id,biz,ref_id)",
+    "代码/backend/sql/bar/052_ledger_more.sql（新）：bar_ledger_expense 加 record_date（一直可空）、removed_by、removed_at、request_id，索引 idx_tenant_recorder(tenant_id,spent_by,record_date)、uk_tenant_request(tenant_id,request_id)",
+    "代码/backend/sql/bar-later/053_backfill_e.sql（新，联调时才挪进 sql/bar/）：还存着的酒余量换成最近的几成（75→80、67→70、33→30、25→30）；零散开销 record_date 补成创建时间往前推 6 小时的日期。两句都只补没补过的",
+    "dal/dataobject/BarWineDO.java：加 orderId、tableNo、photoUrl、phoneMiss、requestId、bottleNo；remain 说明改成几成",
+    "dal/dataobject/BarWineLogDO.java：加 photoUrl、undoneBy、undoneAt、remainBefore；常量 TYPE_EDIT = 5、TYPE_UNDO_TAKE = 6",
+    "dal/dataobject/BarLedgerExpenseDO.java：加 recordDate、removedBy、removedAt、requestId",
+    "dal/dataobject/BarPhotoDO.java（新）：对应 bar_photo，常量 BIZ_WINE = \"wine\"；toString 不带照片内容和随机串",
+    "dal/dataobject/BarWineSettingDO.java（新）：对应 bar_wine_setting，常量 DEFAULT_DAYS = 90",
+    "dal/mysql/BarPhotoMapper.java、BarWineSettingMapper.java（新）",
+    "enums/ErrorCodeConstants.java：存酒段加 1_100_011_005–018（WINE_EXPIRED、WINE_PHONE_WRONG、WINE_PHONE_LOCKED、WINE_ORDER_INVALID、WINE_ORDER_PRODUCT_INVALID、WINE_ORDER_EXCEEDED、WINE_CUSTOMER_INVALID、WINE_UNDO_INVALID、WINE_HISTORY_PHONE_INVALID、WINE_DAYS_INVALID、WINE_PHOTO_ONE_BOTTLE、PHOTO_TYPE_INVALID、PHOTO_TOO_BIG、PHOTO_NOT_EXISTS）；记账段加 1_100_014_007 LEDGER_MONTH_BEFORE_START、008 LEDGER_EXPENSE_REMOVED。文字照方案 3.4，用前查过没被占（原来 011 到 004、014 到 006）",
+    "service/BarModuleService.java：新 everOn(module)、requireEverOn(module)（跟 require 同一个错误码 MODULE_OFF）、getDisabledList()；set() 在表里没有这一行、点的又是关时直接返回不插行；类开头注释补上\"关了以后还能做什么由模块自己定、核心只说哪些开过\"",
+    "service/BarPhotoService.java（新，核心）：MAX_BYTES = 4 MB；static checkSize(long)；record Saved(id, url)；save(biz, bytes)（空的、超 4 MB、按内容认出来不是 jpeg/png/webp 的拒；SecureRandom 生成 32 位十六进制随机串）；attach(photoId, biz, refId)（带条件 ref_id IS NULL、本店、同用途的更新，挂不上报 PHOTO_NOT_EXISTS，回地址，只读编号和随机串两栏）；read(id, token)（不分店查，定长比较随机串，对不上回空）；static fileName(photo)；static urlOf(photo) = /bar/photo/view?id=..&k=..（相对地址）",
+    "controller/admin/photo/BarPhotoController.java（新，核心）：GET /admin-api/bar/photo/view，@PermitAll、@TenantIgnore；查不到、串不对、参数缺或写错一律回空 404；用 FileTypeUtils.writeAttachment 输出（inline、nosniff），加 Cache-Control: private, max-age=86400、Content-Length；访问日志不记 k",
+    "controller/admin/shop/BarShopController.java：/bar/shop/me 多回 modulesOff（moduleService.getDisabledList()），平台进店时也回",
+    "代码/tests/lib.mjs：加 TINY_JPG（8×8、640 字节的真 JPG，base64）、bigJpg(n)、uploadPhoto(who, bytes, name, type)、viewPhoto(url)、setFirstPayDate(shop, date)；A–D 加的帮手都没动",
+    "代码/tests/global-tables.txt：只改 infra_file 那几行的注释（存酒照片不走底座上传，存在 bar_photo）"
+   ],
+   "deviations": [
+    "053 第一句在方案的 ROUND(remain/10)*10 外面套了 LEAST(90, GREATEST(10, …))。理由：开过的酒只有 10 到 90 九档；老代码只写得出 75、67、50、33、25，套不套结果一样（副本库上对过），但万一有人用 SQL 写过 96、3 这种数，不套会变成 100（像没开封）或 0（存着却是空瓶、取不了）。副本库上试过：96→90、3→10、45→50",
+    "bar_photo.token 用 char(32) CHARACTER SET ascii COLLATE ascii_bin（方案只写 char(32)）。理由：库默认的 utf8mb4_unicode_ci 不分大小写，以后谁用 SQL 按随机串查会大小写不分。服务里本来就用定长比较按原样比，实测大写的 k 也是 404",
+    "看图接口的 id、k 改成可不传的字符串，缺了、不是数字、太长都回空 404（方案说\"查不到或串不对回 404\"；按底座写法写成必填的 Long，缺参数会回底座的 JSON 报错而不是 404）",
+    "看图接口撤掉了回包类型后面的\";charset=UTF-8\"。原因：全局配置 server.servlet.encoding.force=true 让每个回包都带 UTF-8，实测回的是 image/jpeg;charset=UTF-8，方案测试 ⑪ 要的是\"类型是 image/jpeg\"。现在回的就是 image/jpeg。另外加了 Content-Length 和 @ApiAccessLog(sanitizeKeys = \"k\")（底座访问日志打开时不把随机串记进日志；本机访问日志是关的）",
+    "BarPhotoService 比方案多三样公开的：MAX_BYTES、static checkSize(long)（给 E1 的上传接口在读文件之前先拒超 4 MB 的）、static fileName(photo)；save 收到空文件报 PHOTO_TYPE_INVALID。read 在服务里自己也包了一层\"不分店\"（TenantUtils.executeIgnore），不光靠控制器上的 @TenantIgnore",
+    "常量名（方案没写名字，E1 照这个用）：BarWineLogDO.TYPE_EDIT = 5、TYPE_UNDO_TAKE = 6；BarPhotoDO.BIZ_WINE = \"wine\"；BarWineSettingDO.DEFAULT_DAYS = 90",
+    "测试帮手：bigJpg(n) = TINY_JPG 后面接 n 个 0 字节（总长 TINY_JPG.length + n，所以 bigJpg(4*1024*1024) 一定超）；多一个 viewPhoto(url)（不登录、不带店铺编号打开照片，回 {status, type, cache, bytes}），方案 ⑪ 用得上；uploadPhoto 的 who 也接受 visit() 回的平台进店（带 headers），不传 who 就是不登录；setFirstPayDate 回改的那笔收款编号，没有到账的收款直接报错",
+    "备份：副本库照交代用 barpos-20261201-082423.sql.gz；在本机库跑 050–052 之前另备份了一份 数据库备份/barpos-20261201-084032.sql.gz（16 份，没超 30 份，没删旧的）"
+   ],
+   "needOthers": [
+    "E1（BarWineController 的 photo-upload）：读文件之前先调 BarPhotoService.checkSize(file.getSize())，再 photoService.save(BarPhotoDO.BIZ_WINE, bytes)，直接回 Saved 就是 {id, url}；挂照片用 photoService.attach(photoId, BarPhotoDO.BIZ_WINE, 记录编号)，回的地址写进 bar_wine.photo_url 和这条记录的 photo_url。存酒设置照方案\"第一次读时没有就插一行\"，默认值用 BarWineSettingDO.DEFAULT_DAYS。模块关了还能用的接口第一行换成 moduleService.requireEverOn(BarModules.WINE)",
+    "E6（scripts/backup-db.sh、scripts/restore-check.sh）：方案已列，提醒一句：bar_photo 已经在本机库建好（现在是空的），E1 能存照片以后，备份就靠 --hex-blob 和恢复检查比 bar_photo 的条数、总字节数、CRC32 合计",
+    "联调：把 backend/sql/bar-later/053_backfill_e.sql 挪进 backend/sql/bar/，restart-backend.sh 会先停老后端再跑它。本机库现在有 851 条零散开销 record_date 是空的（831 条老的，加上跑 A–D 测试新记的 20 条，A–D 版的\"记一笔\"不写这一栏），53 跑过以后都会补上；还存着的 91 瓶老余量（75、67、25）同样到那时才换"
+   ],
+   "unfinished": [],
+   "checks": "1）副本库：把 barpos-20261201-082423.sql.gz 恢复到临时库 barpos_e0_trial（88 张表），050、051、052 都跑通，五张表的结构逐一看过；053 第一遍改了 91 瓶酒、831 条零散开销，跑完\\\"还存着、余量不是整十的酒\\\"和\\\"record_date 是空的零散开销\\\"都是 0，record_date 跟\\\"创建时间往前推 6 小时\\\"全部一致；第二遍两句都改到 0 行；另外插了几条怪数验证了 053 里\\\"夹在 10 到 90 之间\\\"那一处。查完临时库已删。2）构建：build-locked.sh 通过，没有编译错（这一批只有我动后端）。3）本机库：先跑 backup-db.sh（barpos-20261201-084032.sql.gz），再 restart-backend.sh --build，执行了 050、051、052，后端正常起来，日志里没有报错；053 留在 bar-later、没在本机库跑。4）自查脚本（/private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/e0/smoke.mjs，跑之前临时建两家店、跑完删掉）全过：A 店开过又关了存酒，me.modules=[]、modulesOff=['wine']；B 店从没开过点\\\"关\\\"，modulesOff=[]、开关表里 0 行；平台进店看到的是 A 店的；照片用 SQL 插一行：不登录能打开，回 200，类型就是 image/jpeg，带 nosniff、inline、Cache-Control: private, max-age=86400、Content-Length 640，内容一字不差；随机串改一位、换成大写、少一位、多一位，缺 k、缺 id，id 不是数字、超长、不存在，照片删掉以后，这些一律回空的 404；平台带进店头能看（200）；别家店的人拿到地址也能看（地址本身就是凭证）；不登录发 POST、PUT、DELETE 到这个地址，都回 401 账号未登录；平台进店发 POST 回 405，碰不到任何接口；存酒接口还是照 A–D 的写法。5）自动测试 node --test tests/ 连跑两遍，都是 375 条全过、0 条失败（schema.test 认得新加的 bar_photo、bar_wine_setting，这两张表都带店铺编号）。6）Tika（底座同一个版本 3.3.1）按内容认：小 JPG 认成 image/jpeg、PNG 认成 image/png、WEBP 认成 image/webp；SVG、HTML、HEIC、GIF、纯文字、空文件都不在收的三种里。7）跟 整改D后 的备份比过，改到的文件都在 E0 的清单里。没动商家端和店铺后台，所以没跑那两个类型检查。"
+  },
+  {
+   "name": "E4-0 商家端共用",
+   "changed": [
+    "/Users/man/酒吧收银系统/代码/app/src/api/bar.ts：存酒部分照方案第 4 节重写。Wine 多了 phoneTail、photoUrl、tableNo、expired、phoneLocked、canTake、canUndo；customerPhone 改成 string | null（只有店主拿得到）；expireAt 改成字符串；记录拆成 WineLog 类型，多了 id、photoUrl、undone、undoneByName、undoneAt。WineList 多了 readonly。新增 WineStoreBody、WineEditBody、WineOrderItems（含 WineOrderProduct、WineOrderCustomer）和 WineSetting 几个类型。storeWine(body) 支持 orderId、copyCustomerFrom、photoId、requestId，days 可以不传；takeWine(id, remainAfter, customerPhone, photoId?)，手机号必填。新函数：getWineHistory(phone)、editWine(body)、undoWineTake(id)、getWineOrderItems(orderId)、getWineSetting()、uploadWinePhoto(filePath)。新常量：WINE_STORED/TAKEN/VOIDED、WINE_STATUS_NAMES、WINE_LOG_STORE…UNDO(1–6)、WINE_LOG_NAMES",
+    "/Users/man/酒吧收银系统/代码/app/src/api/bar.ts：记账部分照方案改。LedgerPart 多了 fixed；LedgerSummary 多了 startDate、firstMonth、beforeStart、fixedFrom、needFixed，daysCounted 的意思改成实际摊了几天；LedgerEntry 换成新形状 {id, source:'ledger'|'cash', key, amount, note, date, spentAt, spentByName, removed, removedByName, removedAt, canDelete}；LedgerFixed 多了 fromMonth；addLedgerExpense 能带 requestId；新函数 deleteLedgerEntry(e)，按 source 分别调记账或交班的删除接口；addShiftExpense 的注释写明“记一笔”选现金支出时也调它，以及后端查重比的是哪几样",
+    "/Users/man/酒吧收银系统/代码/app/src/api/bar.ts：其余改动。Digest 多了 income、orderCount、expense、balance、monthBalance、offAmount、grouponOff、unpaidCount、unpaidAmount、unpaidAtClose；MeInfo 多了 modulesOff，loadMe 会把它写进 me；新增几个错误码常量，页面要按它们多做一步：WINE_NOT_EXISTS=1100011000、WINE_NOT_STORED=1100011001、WINE_EXPIRED=1100011005、WINE_PHONE_WRONG=1100011006、WINE_PHONE_LOCKED=1100011007、WINE_ORDER_EXCEEDED=1100011010、PHOTO_NOT_EXISTS=1100011018、LEDGER_EXPENSE_REMOVED=1100014008、SHIFT_EXPENSE_REMOVED=1100008005。A、B、C、D 加的东西都没动",
+    "/Users/man/酒吧收银系统/代码/app/src/utils/session.ts：me 加了 modulesOff: string[]，clearSession（resetMe）时一起清掉；dropModule 把刚被关掉的模块从 modules 移到 modulesOff",
+    "/Users/man/酒吧收银系统/代码/app/src/utils/request.ts：导出三样给上传照片用：authHeader()（带登录凭证和店铺编号的请求头，不带 Content-Type）、refresh(gen)（续期，B 改完的那一版原样导出）、unwrap(json, path, gen, withAuth)（401 退回登录页、业务报错让“我是谁”重取、抛 ApiError）。request() 改成调用这三样，行为跟原来一样",
+    "/Users/man/酒吧收银系统/代码/app/src/utils/upload.ts（新）：choosePhoto() 拍照或从相册选一张，回本机临时地址，点取消回 null；uploadPhoto(path, filePath) 先压再用 uni.uploadFile 上传，表单字段名是 file，请求头跟其他接口一样，遇到 401 换一次凭证重传，回 {id, url}；导出 PhotoSaved 类型。怎么压：小程序和 App 先用 uni.getImageInfo 量尺寸（照片转过 90 度的把宽高对调），长边超过 1280 才缩，质量 70；网页版用浏览器画布重画成 JPG；压失败或超过 10 秒就传原图；网页版压出来的 blob 地址传完就释放",
+    "/Users/man/酒吧收银系统/代码/app/src/utils/format.ts：img() 认得 /bar/photo/ 开头的地址，前面接上 API_BASE，参数也收 null。新增 remainText(r)：100 是“未开封”，0 是“已取完”，整十是“剩余约 7 成”，老数据 75/67/33/25 写成“剩余约 3/4”这样，其他数兜底写百分比。新增 WINE_REMAIN_OPTIONS（未开封、9 成……1 成）、wineTakeOptions(remain)（取完，加上比现在少的“剩 N 成”）、customerText(name, phoneTail)（写成“王先生 · 尾号 6621”）",
+    "/Users/man/酒吧收银系统/代码/app/src/utils/ledger.ts：bizDate 只改了注释（A 已经改成从 bizToday 往前推，符合方案）；LEDGER_NAMES 里的 cash 留着，注释写明只给老数据用；SPEND_OPTIONS 注释写明记账和现金支出用的是同一套类别编号；新增 entryKey(e)，返回 source-id，给 v-for 当 key（零散开销和现金支出是两张表，编号会重）",
+    "/Users/man/酒吧收银系统/代码/app/src/App.vue：新增照片格子 ph、ph-icon、ph-text、ph-img、ph-tag，传的时候加 is-busy（64×64、圆角 12，底色和细边跟输入框一样，“重拍/上传中”写在右下角的实心深色小块上）；新增 .btn.is-sure（点两下的按钮第一下的样子：淡红底、红边、红字）；新增“更多”小菜单 mo、mo-catch、mo-menu（is-down 向下展开，is-left 左对齐）、mo-item（is-sure 是红字）。每样都在注释里写了用法示例",
+    "/Users/man/酒吧收银系统/代码/app/src/static/icons/camera.svg（新）：相机图标，自己画的，照现有图标的画法（24 格、线宽 1.6、颜色 #85858C），没有引外部图标库"
+   ],
+   "deviations": [
+    "App.vue 比方案 5.1 多加了两样共用样式：.btn.is-sure（点两下的按钮第一下变红）和 mo-（“更多”小菜单）。理由：E4a 的 WinePanel（取完、作废、撤销；详情里的“更多”）和 TableDetail（右上角的“更多”）都要用；小程序里组件的样式互相隔离，共用的只能放 App.vue。不叫 is-armed，是因为结账页和 GrouponSheet 已经在本组件里给 .btn.is-armed 写了样式，全局再定义一份会改变 D 做好的那几个按钮的样子",
+    "format.ts 比方案多加了 WINE_REMAIN_OPTIONS、wineTakeOptions()、customerText()（方案只写了 remainText）。理由：WinePanel 的取酒和编辑、WineStore 的存入都要用余量的几档和“称呼 · 尾号”这种写法，放一处才能保证几个地方写法一样，也跟后端的“只能选比现在少”对得上",
+    "api/bar.ts 比方案多加了：存酒状态和记录种类的常量及叫法、9 个错误码常量、deleteLedgerEntry()（按 source 分开删，免得把现金支出交给记账的接口去删）、uploadWinePhoto()。storeWine、editWine 会把空字符串换成不传，免得后端的手机号格式校验去检查空串；只有 editWine 的 locker 传空串是有意思的（清空格子），原样发出去",
+    "takeWine 的写法是 (id, remainAfter, customerPhone, photoId?)，手机号故意设成必填参数：WinePanel 里老的两个参数的调用会编译报错，E4a 不会漏掉“取酒要报手机号”。取酒、编辑、撤销不带操作编号，因为方案第 4 节没给这三个接口定 requestId，重复点靠后端的规矩挡住（余量只能比现在少、什么都没改就不记、只能撤销最近一次）",
+    "request.ts 除了方案说的请求头、续期两样，还多导出了 unwrap()。这样上传照片碰到 401 退回登录页、碰到业务报错重取“我是谁”，跟其他接口用的是同一段代码，不用另写一份",
+    "网页版（H5）也压照片：用浏览器画布重画成 JPG，长边 1280、质量 70，画不出来再传原图。方案原来写的是 H5 不压、直接传原图。理由：05 第 7 节写着“吧台平板用其中的 App 或网页版”，平板拍的照片常常超过 4 MB，不压的话在网页版上存酒拍照大多会被后端拒掉。另外多做了几样：choosePhoto()；先量尺寸，长边超过 1280 才缩（不会把小图放大），照片转过 90 度的把宽高对调；压超过 10 秒就传原图",
+    "session.ts 的 dropModule 会把刚被关掉的模块从 modules 移到 modulesOff（方案没写）。理由：存酒被关掉时，如果某个接口先报了“还没开通”，导航里的“存酒”会先消失，等“我是谁”重取回来又出现，闪一下。这样处理以后，跟重取回来的结果是一样的",
+    "照片格子右下角“重拍/上传中”的字号是 11px，底下垫一块实心深色小块。方案只写了“右下角小字”；设计规范 1.6 节说不把文字直接压在照片上，所以加了这块底",
+    "ledger.ts 的 bizDate 方案要求从最近取到的营业日往前后推，A 已经这样写好了（addDays(bizToday(), offset)），我没改代码，只改了注释"
+   ],
+   "needOthers": [
+    "E4a：/Users/man/酒吧收银系统/代码/app/src/components/WinePanel.vue 现在有 3 个类型错误，都是方案定的接口改动造成的。第 62、69 行 tail(w.customerPhone)：customerPhone 现在可能是 null（店员拿到的就是 null），要改成 customerText(w.customerName, w.phoneTail)（utils/format）；第 149 行 Api.takeWine(id, takeTo.value)：要加上客人手机号，写成 takeWine(id, remainAfter, customerPhone, photoId?)。顺手可以用这些共用的东西：remainText、WINE_REMAIN_OPTIONS、wineTakeOptions 换掉本地那套老的几分之几；WINE_LOG_NAMES 换掉本地的 LOG；被撤销的记录用 is-struck 划掉；“更多”用 mo-；“确认取完/确认作废/确认撤销”用 .btn.is-sure / .mo-item.is-sure；照片用 ph- 加 choosePhoto + uploadWinePhoto，显示时套 img()；刷新详情碰到 WINE_NOT_EXISTS 时清掉选中、只刷名单",
+    "E4a：/Users/man/酒吧收银系统/代码/app/src/pages/home/index.vue 的导航“存酒”改成 me.modules.includes('wine') || me.modulesOff.includes('wine')，后一种情况给 WinePanel 传 readonly（WineList.readonly 也是这个意思）；碰到存酒接口报 MODULE_OFF 时可以调 dropModule('wine')，存酒会移到 modulesOff，导航里不会闪",
+    "E4b：/Users/man/酒吧收银系统/代码/app/src/components/LedgerPanel.vue 和 ExpenseSheet.vue 现在能编译，但老写法有两个问题：v-for 的 key 用的是 e.id，零散开销和现金支出会重号，要改成 entryKey(e)（utils/ledger）；删除用的是 deleteLedgerExpense(id)，会把现金支出交给记账的接口去删，要改成 deleteLedgerEntry(e)，删按钮看 e.canDelete。“记一笔”选了现金支出时调 addShiftExpense(amount, category, note, requestId)，没选时调 addLedgerExpense({..., requestId})；删过的再删会报 LEDGER_EXPENSE_REMOVED 或 SHIFT_EXPENSE_REMOVED，刷新列表就行",
+    "E1（存酒后端）：商家端是照这些字段名和格式写的，请对上。WineVO：phoneTail 是 4 位数字的字符串，比如 \"6621\"，不带“尾号”两个字；customerPhone 不是店主时给 null；还有 photoUrl、tableNo、expired、phoneLocked、canTake、canUndo；expireAt 一定要是字符串 \"2026-12-12\"，不能用 LocalDate。原因：本项目的 Jackson 配置开了 write-dates-as-timestamps，LocalDate 会被写成 [2026,12,12] 数组，A 的接口里 bizDate 也都是用 String。logs 每条多 id、photoUrl、undone（布尔值）、undoneByName、undoneAt，按新到旧排。ListVO 多 readonly。order-items 回 {orderId, tableNo, products:[{productId, productName, picUrl, quantity, stored}], customer:{wineId, customerName, phoneTail} 或 null}。setting 回 {defaultDays}。photo-upload 的表单字段名是 file，回 {id, url}，E0 的 Saved(id, url) 已经对上了。store 在带 copyCustomerFrom 时，商家端不发 customerName 和 customerPhone（发出去是 null），手机号的格式校验要允许 null",
+    "E2（记账后端）：EntryVO 是 {id, source(\"ledger\"或\"cash\"), key(stock/fresh/repair/other), amount, note, date, spentAt, spentByName, removed, removedByName, removedAt, canDelete}，其中 date 要是字符串 \"2026-11-29\"，不能是 LocalDate（会变成数组）；现在 EntryVO 里 id 可以是空，要改成每一笔都有编号。summary 返回的是 BarLedgerService.Summary 本身，新加的 startDate 要用字符串 \"2026-11-15\" 或 null，fixedFrom 用 \"2026-10\" 或 null，另外还有 firstMonth、beforeStart、needFixed；Part 多一个 fixed。FixedVO 多 fromMonth（\"2026-10\" 或 null）。ExpenseAddVO 多 requestId",
+    "E3（小结后端）：Digest 多这几个字段，名字请照写：monthBalance（Integer，看不了账时是 null）、offAmount、grouponOff、unpaidCount、unpaidAmount、unpaidAtClose（布尔值）",
+    "E6 或联调（上线清单 代码/说明.md）：存酒拍照要补三件事，不是这一包的文件。① 打苹果 App 之前，/Users/man/酒吧收银系统/代码/app/src/manifest.json 的 app-plus.distribute.ios 里要加相机和相册的用途说明（privacyDescription 里的 NSCameraUsageDescription、NSPhotoLibraryUsageDescription），现在是空的，安卓那边已经有 CAMERA 权限；② 微信小程序后台的“用户隐私保护指引”要声明“选中的照片”；③ 后端域名要配进 uploadFile 合法域名"
+   ],
+   "unfinished": [
+    "没在真机上试过：微信小程序（这台电脑没装微信开发者工具）、安卓和苹果 App、平板浏览器上的拍照、压缩和上传。压缩的两个数（质量 70、长边 1280）、苹果的 HEIC 照片压完是不是 JPG、旧版微信基础库认不认 compressedWidth，都要以真机为准。网页版的画布压缩只在 Node 里用假的浏览器零件测过，没在真浏览器里拍照试过",
+    "上传照片的代码现在没有页面调用（E4a 还没接），打包时会被摇树删掉。所以小程序和网页版打包只证明它能编译，它的实际行为是用 esbuild 单独打包、配假的 uni 测的"
+   ],
+   "checks": "商家端类型检查（vue-tsc --noEmit）：改之前 0 个错，现在 3 个，全在 E4a 要重写的 WinePanel.vue 里（第 62、69 行 customerPhone 可能是 null，第 149 行 takeWine 少了手机号），都是方案定的接口改动，已写进 needOthers；我改的文件 0 个错。小程序编译（uni build -p mp-weixin）通过，app.wxss 里有新加的 ph-tag、btn.is-sure、mo-menu.is-left 这些类，camera.svg 也拷进去了；网页版也编译通过（uni build，产物在 dist/build/h5，dist 在 .gitignore 里）。用 esbuild 把 upload、request、session、format、ledger 按小程序和网页版两种条件编译各打一个包，api/bar.ts 换成假的 request 再打一个，配假的 uni 跑了 15 组断言，全过：上传的请求头、表单字段名和地址；横拍、竖拍、转过 90 度、小图、量不出尺寸时的压法；压失败、没有 compressImage、压超时就传原图；401 换一次凭证再传成功，换不了就清掉登录、回登录页；后端报错原样抛出，413、502、连不上各有说法；选照片成功、取消、没权限三种情况；网页版用画布压（长边 1280、质量 0.7、先铺白底）、传完释放 blob 地址、图打不开就传原图；余量的说法和几档；img() 的几种地址；loadMe 带回 modulesOff、老后端没回时当空、dropModule 移到 modulesOff、退出清空；bizDate 往前推和 entryKey；存酒、记账几个接口发出去的路径和参数（空串不发，编辑的 locker 空串照发）。新样式拿 App.vue 的真样式放进一个临时网页，用本机的无头 Chromium 截图看过：照片格子三种状态、点两下的红按钮、“更多”向上开和向下开都正常。跟正在写的 E0 后端对过：错误码编号和文字一样（LEDGER_EXPENSE_REMOVED 是 1_100_014_008），me 里的 modulesOff、照片地址 /bar/photo/view?id=..&k=..、Saved(id, url) 都对得上；E1、E2、E3 的接口还没改到，要对的字段写在 needOthers 里。这一包没有后端和店铺后台的文件，所以没跑 build-locked.sh 和后台类型检查。改之前的原样在 /Users/man/酒吧收银系统/备份/整改D后/代码/app/src（核对过，跟改前一致）。测试脚本放在 scratchpad 的 e40 文件夹（/private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/e40），没有放进项目"
+  },
+  {
+   "name": "E5 店铺后台",
+   "changed": [
+    "/Users/man/酒吧收银系统/代码/admin-web/src/api/bar/index.ts：照方案 4.1 加了存酒设置：类型 WineSetting {defaultDays}、getWineSetting（GET /bar/wine/setting）、saveWineSetting（POST /bar/wine/setting-save，入参 {defaultDays}）。saveShopSetting 和 saveWineSetting 出错改成不弹框（silent），由门店设置页把后端那句话写进卡片里。文件开头的说明补了一句。",
+    "/Users/man/酒吧收银系统/代码/admin-web/src/views/shop/settings/index.vue：开通着存酒（me.modules 里有 wine）时，在“交班”卡片下面加一张“存酒”卡片：一行“默认存放天数”，后面四个胶囊“30 天 / 60 天 / 90 天 / 半年”，选中的是银色；底下小字“新增存酒时默认选这一项”。页面顶上还是只有 A 那一个银色“保存”：哪张改了存哪张，备用金调 A 的接口，存酒调 setting-save。能不能改照旧看 canEdit(me,'owner')：平台进店时胶囊和备用金框都灰着、点不动，也没有保存按钮。店员进不了这一页（A 原样）。类名都带 st- 前缀（st-days、st-note）。文件开头的注释重写了。"
+   ],
+   "deviations": [
+    "两张卡片保存出错时不再弹模板的提示框，错写在出错的那张卡片里（A 原来备用金存不上是弹框）。理由：在浏览器里点出来，那个框出在右上角，正好盖住“保存”；两张卡片共用一个保存按钮，错写在卡片里才看得出是哪张没存上。打开页面时取设置失败，照旧由接口弹错。",
+    "两张各存各的（Claude 定，方案只写了“一起存两张卡片”）：先存交班、再存存酒，一张没存上不耽误另一张。存上的那张不再算“改了”；没存上的保持店主填的、选的样子，再点“保存”只存它。两张都存上才出“已保存”。",
+    "备用金存上以后不再重取一次（A 原来存完会调 load() 重取），直接把存进去的数当成后端的数。理由：要是重取那一下失败，就会挡住后面存酒那张、也不出“已保存”，可实际上已经存上了。后端照收到的数原样存，两种做法显示出来的一样。存的那一下框里又改了的，留着新改的。",
+    "取存酒设置失败时（比如后端还没有这个接口，或者刚好被平台关了存酒），卡片照样显示，四个胶囊都不选，店主选了再保存。这是照 A 备用金“取不到就框留空”的做法。",
+    "四个胶囊用的是 button（能用键盘点；平台进店时直接设成不能点），样式还是店铺后台共用的 chip，在浏览器里量过高度、圆角、字号、颜色，跟别的页的胶囊一样。别的页用的是 a，不能用键盘点。"
+   ],
+   "needOthers": [],
+   "unfinished": [
+    "没在真后端上存过。现在跑着的后端还没有 E1 的 /bar/wine/setting 和 /bar/wine/setting-save（BarWineController 里还没写；E0 的 BarWineSettingDO 已经有了，字段名是 defaultDays，跟页面对得上）。在 E1 构建、联调重启之前，打开门店设置会先弹一次接口报错，存酒卡片四个胶囊都不选。联调时要做两件事：用店主 erlou 真改一次默认存放天数，并到商家端新增存酒看是不是默认选中它；用平台进店看一眼只读。"
+   ],
+   "checks": "店铺后台类型检查：一共 9 个错，都是底座自带页面原来就有的；views/shop 和 api/bar 里 0 个。没改后端和商家端，所以没跑构建、商家端类型检查和自动测试。prettier 没管（这两个文件改之前就不合 prettier）。\n\n浏览器里点过一遍：用的是内置浏览器里已登录的店主 erlou（陈老板），在自己开的标签里点，点完关掉了。因为后端还没有接口，存酒设置的取和存、备用金的保存都在这个页面里拦下、给了假回包，没写演示店任何数据。看到的：\n1. 两张卡片都出来，备用金 ¥500（真取的），存酒选中 90 天，保存按钮灰着；\n2. 改成 60 天再存：只发了存酒那一个请求，出“已保存”；\n3. 备用金改 600、存酒选半年，让存酒那一下失败：错写在存酒卡片里，没弹框；备用金那张存上了、不再算改了；再点一次只存存酒，出“已保存”；\n4. 让备用金那一下失败：错写在交班卡片里，存酒照样存上；\n5. 把“我是谁”临时改成平台只读：没有保存按钮，框和胶囊灰着、点不动；\n6. 名单里去掉 wine：只剩交班一张卡片。"
+  },
+  {
+   "name": "E1 存酒后端",
+   "changed": [
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarWineService.java：在 A 改完的版本上重写，开头注释照方案 3.3 重写。余量改成 100 加 10–90 整十，老数据 75/67/33/25 照认（remainText 跟商家端同一个说法）。存酒加了：从酒单选或手填；在单上存（先锁单，再查操作编号，再看单子状态，只取 kind 0、2，不超过单上份数，作废的不算）；沿用同一张单上的客人（copyCustomerFrom，后端抄号码）；默认天数；照片只挂单瓶；requestId 防重复（有唯一索引；撞了就回滚，到事务外查出来比）。取酒：用 TransactionTemplate，先锁瓶，再查过期（谁都取不了，也不加错误次数），再核完整手机号。店员报错时先提交加一次错误次数，出了事务再报错；连错 5 次锁住，店主报对能取，报对就清零。记下 remainBefore，剩的不是 0 时能挂照片。新加：edit、undoTake（都是店主用，都走 holdIfOpen，不开班）、history（按完整号码，所有状态）、orderItems、defaultDays/saveDefaultDays、latestLogs（给 canUndo 用）、tailOf、canUndo。搜索：4 位按尾号；11 位店主按完整号码、店员只拿最后 4 位；其余按称呼。get(id, owner)：店员只取得到存着的。存、取、延期、作废、编辑、撤销都用 holdIfOpen",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/wine/BarWineController.java：store、photo-upload、order-items、setting、setting-save 第一行 require(WINE)；其余第一行 requireEverOn(WINE)。延期、作废去掉了 @PreAuthorize(CAN_MANAGE)；延期、作废、编辑、撤销、历史、设默认天数都在模块检查后调 permService.requireOwner。是不是店主一律问 permService.current()。新接口：history、edit、undo-take、order-items、photo-upload（先看大小再读）、setting、setting-save。WineVO 新加 phoneTail、photoUrl、tableNo、expired、phoneLocked、canTake、canUndo；customerPhone 只给店主；expireAt 改成字符串。名单多回 readonly。记录多回 id、photoUrl、undone、undoneByName、undoneAt。StoreVO、TakeVO 照方案加字段，新加 EditVO。开头注释写明模块关了哪些接口还能用、为什么",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarWineShiftPart.java：这一班有存酒记录就填，不再看模块开没开。多两种行：编辑、撤销取酒。被撤销的取酒照列，后面写「（已撤销）」，不算进「取几次」。余量用 BarWineService.remainText 拼（「剩余约 5 成」）",
+    "/Users/man/酒吧收银系统/代码/tests/fix-e-wine.test.mjs（新）：17 条，照方案 7.2 的 ①–⑭ 写全，含两个人同时从同一张单存、同时撤销、同一个编号五个请求同时发、老数据 75→80 再撤销、团购套餐里的杯。另加：并台以后的份数和沿用客人；撤销取酒时照片换回之前那张；不登录传不了照片；平台进店能看历史，但传不了照片、存不了酒、改不了设置",
+    "/Users/man/酒吧收银系统/代码/tests/bar-wine.test.mjs：余量换成新档位（剩多少只有那几档用 55，33→30，75→80，40→45）；取酒都带手机号；店员按编号取不到取完、作废的，改用店主看；「关掉模块」改成关了还能查能取、不能新存，再开回来照常；B 店带对手机号也取不走",
+    "/Users/man/酒吧收银系统/代码/tests/bar-output.test.mjs：「存酒的客人来取酒」那一步取酒带上手机号",
+    "/Users/man/酒吧收银系统/代码/tests/bar-shift-report.test.mjs：⑤ 取酒带手机号；存入那一行的字从「剩余约 1/2」改成「剩余约 5 成」",
+    "/Users/man/酒吧收银系统/代码/tests/bar-bizday.test.mjs：⑤ expireAt 直接按字符串比，删掉不再用的 ymd 小工具。另外两条记账断言照 E2 的新规矩（第一个月从第一笔收款那天摊，这家测试店的第一笔收款就在那一天）把 daysCounted 改成 1，加了注释",
+    "/Users/man/酒吧收银系统/代码/tests/bar-autoshift.test.mjs：③ 取酒带手机号",
+    "/Users/man/酒吧收银系统/代码/tests/isolation.test.mjs：新加一组「存酒也串不了店」，5 条：B 店拿 A 店的照片编号存酒挂不上，也存不进去；存酒设置各管各的；B 店按 A 店客人的手机号查不到历史；B 店用 A 店的单 order-items 和存酒都报「这张单不能存酒」；A 店关了存酒，B 店的 modulesOff 里没有。import 加了 uploadPhoto、TINY_JPG"
+   ],
+   "deviations": [
+    "并台：在单上存时，「已存几瓶」和「能沿用的客人」把并进来的单（按 merged_into 一层层往前找）也算进去。理由：并台时那张单的酒都挪到这张单上了，不算的话，先在 A 单存一瓶、再把 A 并进 B，B 单上能多存一瓶。方案只说「同一张单」",
+    "店主报错手机号：不加错误次数，报同一个错误码 WINE_PHONE_WRONG，文字只写「手机号不对」（用 exception0 换了文字，没加新错误码）。方案没写店主报错怎么办；店主看得到完整号码，不存在一个个试，算进次数反而会把店员锁住",
+    "撤销取酒时，取酒那次拍的照片跟着撤掉，这一瓶的照片换回之前最近的一张，没有就空。方案没写；不换的话照片跟余量对不上",
+    "GET /bar/wine/setting 只读，没设过直接回 90，不往库里插行；店主保存时才插（撞了唯一键就改那一行）。方案写的是照 bar_ledger_setting 的做法「第一次读时没有就插一行」。理由：平台进店只能看，GET 不该往库里写",
+    "存酒防重复比的是这几样（方案没写）：同一个人、同一张单、同一款酒（手填的比酒名）、余量、瓶数、客人（沿用的照那一瓶的称呼和手机号比）。不比酒柜、存多久、照片。比的是库里现在的值：重试之前这几瓶已经被取过、改过的话，会报「操作编号重复了」，不会多存",
+    "取酒、编辑、撤销不收操作编号（方案接口里没有，表里也没这一栏）。同一个请求再来一次，会被余量、状态、「最近一条记录」挡住，不会做两遍。已知小毛病：带照片的编辑回包丢了再点一次，会报「照片没传上，请重拍」（不会多记一条）",
+    "编辑记录的说明按这个顺序写：称呼、手机号、酒、余量、酒柜、照片（写「新照片」）。跟方案的例子一致（「手机号 尾号6621→尾号8888；余量 约5成→约7成；酒柜 A-3→B-1」）。酒柜清空写「无」，超过 200 字截断",
+    "交班单的存取酒那一块：编辑、撤销取酒只列行，不加格子（方案没要求）。「撤销取酒」那一行写成「撤销取酒 · 王先生 · 麦卡伦 12 年 · 撤销 11-29 20:02 阿杰的取酒」（说明照方案原样拼进去）",
+    "order-items 里全退光了（份数 ≤ 0）的酒不列；酒名取单上第一次点的那一行，图片优先取有图的那一行",
+    "历史接口不填 phone 也报「查历史要填完整的 11 位手机号」，不回 400",
+    "requireOwner 的文字：延期、作废、编辑存酒、撤销取酒、查存酒历史、改默认存放天数（报出来是「只有店主能××」）",
+    "测试 ④「第二次存（开过的一瓶）沿用客人」用的是单上的山崎：那时麦卡伦已经存满了。测试 ⑭ 没班时的顺序改成「取→撤销→编辑」：方案规定只能撤最近一条取酒，编辑在前就撤不了",
+    "wine 控制器没加 @BarRetryOnDeadlock（方案没要求）。同一个编号同时来的，靠唯一索引挡住，回滚后到事务外查出第一次存的那几瓶",
+    "方案对 A–D 的引用跟代码核对过，名字都对得上（requireOwner、holdIfOpen、BarBizDayService.today/naturalDate、BarOrderItemDO.kindOf、E0 的 requireEverOn、BarPhotoService.attach/checkSize/save、lib.mjs 的帮手）。另外用到了 E0 新加的 viewPhoto 帮手，方案里没写"
+   ],
+   "needOthers": [
+    "E6 /Users/man/酒吧收银系统/代码/scripts/seed-demo.mjs：存酒那段的余量 33、75、25、67 现在会被拒（只收 100 和整十），要照方案改成 50、30、80、30、100、70、100；以后加取酒要带 customerPhone。现在演示店里已经有存酒，会跳过这段，重跑暂时不会出错",
+    "E4a 商家端：(1) 存酒面板的「签名」照后端比的那几样取：orderId、productId（手填的取酒名）、remain、count、客人（copyCustomerFrom，或称呼加手机号）。回包丢了刷新时，不要自动选上或改掉「沿用客人」，签名一变就换编号，会多存一瓶。(2) 取酒、编辑、撤销后端不收操作编号，不用带。(3) 店主报错手机号时文字只有「手机号不对」，错误码还是 1_100_011_006。(4) 店员取完后按编号取详情报 WINE_NOT_EXISTS（照方案 5.2 接住）；店员再取一瓶已取完的，报 WINE_NOT_STORED。(5) 编辑以后最近一条记录是「编辑」，canUndo 就变成 false，撤不了上次取酒",
+    "核心 /Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarShiftReportHook.java 的注释写着「这家店没开通这个模块……就什么都不做」，跟存酒「这一班有记录就填」对不上，收尾时改成「这一班跟自己无关就什么都不做」（只改注释）",
+    "联调：48080 上的后端我没有重启（照规矩不打断别人），是把 jar 拷出来在 48081 上起了一份跑测试，跑完已停。联调时要用最新代码重启 48080，再跑一遍全套",
+    "E2 和联调注意：bar-bizday.test.mjs 里两条记账断言的 daysCounted，是照 E2 写到一半时的代码改成 1 的（第一笔收款就在那一天）。E2 要是再改 daysCounted 的意思，这两条要跟着看"
+   ],
+   "unfinished": [],
+   "checks": "后端用 bash 代码/scripts/build-locked.sh 构建了三次，都编译通过（最后一次在改完注释之后），别人的文件当时也编得过。自动测试：没动 48080 上别人在用的后端，把刚构建的 jar 拷到暂存区，在 127.0.0.1:48081 上起了一份（同一个本机库和 Redis），用 BARPOS_API=http://localhost:48081/admin-api 跑。fix-e-wine 17 条全过。E1 管的 7 个测试文件一起跑：76 条里 bar-bizday 红了 3 条（2 条记账 daysCounted 是 E2 的新规矩，1 条是前一条失败带出来的），改完 bar-bizday 后 8 条全过。整套 node --test tests/ 405 条全过（含其他包当时写到一半的代码）。fix-e-wine、bar-wine、isolation 又连跑两遍，46 条都过（并发那几条稳定）。跑完已停掉 48081。商家端、店铺后台的文件没改，所以没跑类型检查。"
+  },
+  {
+   "name": "E2 记账后端",
+   "changed": [
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarLedgerService.java：照方案 3.0.1–3.0.5、3.2、3.3 重写。类开头注释重写，C 写的团购收入口径那一段原样保留（跟备份逐字比过）。新的公开方法：startDate()（已到账的收款里营业日最早的那一笔，同一天取编号小的，跟 lib.mjs 的 setFirstPayDate 查法一致）；fixedOf(YearMonth) 和 record Fixed(amounts, filled, from)（没填的月份沿用最近一次填的那个月，往前最多找 24 个月）；requireFixedMonth(YearMonth)（能填能查的月份：开始用的那个月，没收过钱的店是本月，到下个月，最多往前 5 年；更早的报 LEDGER_MONTH_BEFORE_START）；part(DateRange)（不能跨月，跨月抛 IllegalArgumentException）；firstSpendDate()；static keyOf(Integer)；SOURCE_LEDGER/SOURCE_CASH。fill 改成从开始那天摊起（effFrom/effTo 公式）、手续费按本月累计取差额（费率是 0 时不多查）、现金支出按类别并进 stock/fresh/repair/other（kind=manual，笔数一起算，不再有 cash 一类）、Part 多 fixed。summary 多回 startDate、firstMonth、beforeStart、fixedFrom、needFixed，daysCounted 改成实际摊了几天。saveFixed 先查月份，撞唯一索引后改用加锁读（FOR UPDATE）。addExpense 多 requestId：先查，撞唯一索引后用 FOR SHARE 查出那一笔；每次写 record_date。deleteExpense 不真删，带条件更新 removed_at IS NULL：店主都能删，记的人只能删自己今天动手记的（record_date 为空的老数据按创建时间往前推 6 小时算，跟 053 一样），别人记的只有店主能删。getMineToday、getEntries 回零散开销加现金支出，删掉的也列，每笔带 source、类别、删的人和时间、canDelete（现金支出照 A 的规矩：进行中这一班的，记的人或店主能删；交了的班只有店主；平台只读进店一律 false）。保留 day(date)（改成调 part）、spending(range)（并类后没有 cash 键）、hasSpendingBefore(date)（改用 firstSpendDate），E3 换掉以前小结照样能用。为了取进行中那一班，注入了 BarShiftService（方向是记账 → 交班）",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/ledger/BarLedgerController.java：控制器加 @BarRetryOnDeadlock，每个写接口只调一次服务，一个事务或一句 SQL 做完。entries 和 expense-mine 回新的 EntryVO：{id, source, key, amount, note, date(字符串), spentAt, spentByName, removed, removedByName, removedAt, canDelete}。fixed 先过 requireFixedMonth（能查的月份同能填的），带出的数用 fixedOf，多回 fromMonth，权限照旧是 OWNER。expense-add 多收 requestId（最长 36）。summary、entries 的门照 B（requireSeeBooks）。接口说明和类注释跟着改",
+    "/Users/man/酒吧收银系统/代码/tests/fix-e-ledger.test.mjs（新建）：8 条，对应方案 7.2 的 ①–⑨，其中 ④ 并进 ①。① 没收过钱时不摊、不提醒、不能填和查上个月（错误文字是“本月之前还没开始用，不用填”）；今天收第一笔只摊今天；挪到本月 1 号跟原来的算法一样；挪到上个月 15 号，上个月 daysCounted 和金额都对、本月全摊；再往前一个月 beforeStart、报“11月15日之前……”。② 沿用最近一次填的，跳过没填的上个月；needFixed、fixedFrom、fromMonth 都对；全填 0 也用自己的。③ 提前填下个月；summary、fixed、fixed-save 都不能超过下个月。⑤ 补记昨天的那笔进“今天记的”，库里 record_date 是今天、biz_date 是昨天；删掉划线、不算钱；店员删不了别人的和以前动手记的，能看账的店长也删不了别人的，店主都能删；两人同时删只成功一个；库里 record_date 没有空的。⑥ 现金支出并进冰块水果、source=cash；店长不能删别人的；记的人的“今天记的”里有这一笔；交班后记的人删不了、店主能删；删掉划线；没开班报 SHIFT_NOT_OPEN；关掉记账交班照常扣，开回来照算。⑦ 0.38% 费率，收在一天、退在第二天，各 +57、−38 分，整月 19 分（今天是 1 号或 2 号时用上个月最后两天）。⑧ 同一个编号只记一笔；换金额、类别、日子、人都报 REQUEST_ID_REUSED；同时发 5 次只落一笔；B 店同编号各记各的。⑨ B 店删不了、看不到",
+    "/Users/man/酒吧收银系统/代码/tests/bar-ledger.test.mjs：照 7.3 改。before 先收一笔、马上交班，再用 setFirstPayDate 挪到上个月 1 号。补查 startDate、needFixed、fixed、fromMonth。零散开销改成店长删不了别人的、店主能删，删掉的照列、写删的人。现金支出那条改查 cats(s).fresh 和 source=cash，id 是现金支出的编号，删掉后照列、划线",
+    "/Users/man/酒吧收银系统/代码/tests/bar-float-expense.test.mjs：⑤ 补查现金支出并进 fresh、没有 cash 一类；小结“比平时高”那句从“现金支出”开头改成“冰块水果”开头（删掉的照旧不算进“平时”）"
+   ],
+   "deviations": [
+    "记账控制器加了 @BarRetryOnDeadlock（方案没写，任务说明允许）。理由：两个人同时第一次存同一个月的固定开销，后面两个等锁的人都拿着唯一键的共享锁，再去要排它锁，会被数据库判死锁，重做一遍就好。几个写接口都守“只调一次服务、一个事务或一句做完、只写数据库”",
+    "顺手修了 saveFixed 原有的一个毛病：撞唯一索引以后，原来是在同一个事务里普通读再查一次，可重复读隔离级别下看不到别人刚提交的那一行，会空指针。改成 FOR UPDATE 加锁读",
+    "还没收过钱的店填以前的月份，报 LEDGER_MONTH_BEFORE_START，占位填“本月”，读出来是“本月之前还没开始用，不用填”。方案只给了“11月15日之前……”这一种写法",
+    "“记一笔”的防重复：方案只写了“先查；插不进就查出那一笔返回”。我定成比对：谁记的、金额、类别、说明（去掉首尾空白，空的算没有）、记在哪个营业日（“今天/昨天”算出来的那一天）。一样就回原来那一笔，不一样报 REQUEST_ID_REUSED。不包事务，只插一句；撞唯一索引后用 FOR SHARE 查（照 A 现金支出的写法）",
+    "“今天记的”按动手记的时间（create_time）排，晚记的在前，所以刚补记的“昨天”那笔排最上面；记账页每一笔照旧按花钱时间排",
+    "canDelete 在平台只读进店时一律是 false。A 的交班控制器没这么做，写操作反正会被 BarVisitGuard 拦下，加上只是不让平台界面上出现“删”",
+    "EntryVO 不另回数字的 category，只回 key，跟方案 4.2 的形状和 E4-0 已写的 api.ts 一致（3.2 提到的 category 只放在服务层的 Entry 里）",
+    "测试 ④（今日结余含今天摊的）并进了 ①；⑦ 每天的手续费用小结接口的 expense 看，因为只有它能按天取记账的数。这依赖 E3 改完以后，店主看小结时 Digest.expense 仍是 ledgerService.day(date).getExpense()"
+   ],
+   "needOthers": [
+    "/Users/man/酒吧收银系统/代码/tests/bar-bizday.test.mjs（A 的测试，方案 7.3 把它分给 E1，联调时改也行）：第 100–101 行 ① 的 ledger.daysCounted 期望从 dayOf(D) 改成 1；第 136 行 ② 的 daysCounted 从 dayOf(L) 改成 1。原因是规矩变了（第 12 题）：这两家测试店的第一笔收款就在那一天，第一个月只摊那 1 天，daysCounted 现在是“实际摊了几天”。也可以先 setFirstPayDate 挪到当月 1 号，保住原来的数。⑦“今日订单带日期能往前翻 7 天”是连带失败（要用 ① 最后才设的 s.day），① 改好就过",
+    "E4b（ExpenseSheet.vue、LedgerPanel.vue、WorkBoss.vue）一定要做的几样：(1)“今天记的”和记账页的列表里现在混着现金支出，两张表的编号会重。删除必须按 source 分（api.ts 已有 deleteLedgerEntry）。A–D 版 ExpenseSheet 一律调 deleteLedgerExpense(id)，不改的话可能把同编号的另一笔零散开销删掉。(2) 是否显示“删”只看 canDelete。(3) /bar/ledger/fixed 对开始用之前的月份会报“……之前还没开始用，不用填”：summary.beforeStart 为真时不要打开固定开销面板。(4)“记一笔”操作编号的签名取：金额、类别、说明（trim）、今天/昨天，这几样就是后端查重比的",
+    "E3（BarDigestService）可以直接用：part(new DateRange(那天所在月 1 号, 那天)) 就是记账页本月（或当月）到那天的数，可用作本月累计（第一个月从开始那天摊、沿用、手续费的新算法都在里面）；Part.getFixed() 是摊到这段的固定开销；firstSpendDate() 是最早一笔没删的零散开销或现金支出的营业日；spending(range) 已经没有 cash 键，SPEND_NAMES 里的“现金支出”可以删；day(date)、hasSpendingBefore(date) 照旧能用"
+   ],
+   "unfinished": [
+    "没有重启共用的后端（48080 端口，任务没明确让我重启），它现在跑的还是旧的记账代码。联调的人 restart-backend.sh --build 以后，新的记账才在 48080 上生效"
+   ],
+   "checks": "bash /Users/man/酒吧收银系统/代码/scripts/build-locked.sh 构建了两次，都成功，没有编译错误（最后一次 09:15:39 编出 BarLedgerService.class 和 BarLedgerController.class）。我改了 addExpense、getMineToday、getEntries 的签名和返回类型，全后端只有我自己的控制器在调，小结用的 day、spending、hasSpendingBefore 签名没变，不会害别人编译不过。\n\n为了不打断别人，没有重启 48080。我把刚构建的 jar 拷到暂存目录，在 48082 端口另起了一份后端（同一个本机库，local 配置，假收款开着），跑测试时设 BARPOS_API=http://localhost:48082/admin-api，跑完已经停掉。结果：\n- fix-e-ledger.test.mjs 8/8 过，连跑两遍都过\n- bar-ledger 6/6、bar-float-expense 6/6、bar-shift-amend、bar-digest、fix-b-split、fix-c-groupon-pay 一共 59/59 过；fix-b-manager、fix-b-visit、isolation、schema 也都过\n- 全量 node --test tests/：405 条，401 过，4 条不过\n  - bar-bizday 3 条：2 条是第一个月新规矩下 daysCounted 的期望值没改，1 条是被 ① 连带，改法写在 needOthers\n  - fix-e-wine ⑭ 1 条：E1 正在写的撤销取酒，报“只能撤销最近一次取酒”，跟记账无关\n\n今天是 12-01（1 号），测试里“今天是 1 号就用上个月”的分支实际跑到了，别的日子走的分支没跑过。前端文件一个都没动，所以没跑商家端和后台的类型检查。改动前的四个旧文件跟 /Users/man/酒吧收银系统/备份/整改D后/代码 里的备份逐个比过，完全一样，原样都在。"
+  },
+  {
+   "name": "E4a 商家端存酒",
+   "changed": [
+    "代码/app/src/components/WineStore.vue（新建）：新增存酒面板，存酒页、结账页、桌台页共用。选酒（存酒页：酒单按分类加搜索、下架的不列，最下面\"自带酒\"；从单上存：只列这张单上的酒，写\"可存 N 瓶\"\"已存满\"）。客人（同一张单存过的默认沿用\"王先生 · 尾号 6621\"，可点\"其他客人\"）。还剩多少不默认选中。几瓶最多 20（从单上存最多到可存数）。存多久默认店里设的天数。还有酒柜格子；只存一瓶时有照片格子。标题\"新增存酒\"或\"A3 存酒\"。同一个面板加了 edit 参数，管店主的\"编辑\"（共用选酒、余量、照片，只传改了的几样，什么都没改就直接关掉）。操作编号和没做成那一次填的东西，按\"哪个登录的人 + 哪张单（或存酒页）\"放在模块级 drafts 里",
+    "代码/app/src/components/WinePanel.vue：整份重写。readonly 参数（以后端名单回的 readonly 为准）：没有\"新增存酒\"、换成\"已停用\"，取酒、编辑都不能拍照。名单和详情一律用 phoneTail。搜索占位字按身份不同，店主多一个\"历史\"（填满 11 位才查，每瓶标在存、已取完、已作废）。名单右边按钮：取酒；过期的店员灰\"已过期\"、店主\"延期\"；锁住的灰\"已锁定\"。详情只有照片、主按钮、店主的\"更多\"三种能点（更多里有编辑、延 30 天、作废、撤销上次取酒，撤销点两下）。记录用新的类型名，有\"照片\"链接，被撤销的划线并标\"已撤销\"。取酒面板：客人手机号、取完之后、剩几成时可拍照，取完点两下。作废点两下。店员取完后清掉选中、关面板、只刷名单；碰上\"这瓶存酒不存在\"不报错。新增和编辑都改用 WineStore",
+    "代码/app/src/components/TableDetail.vue：已结清没清台的桌，右上角加\"存酒\"（店里开通了存酒才有）。跟 A 的\"反结账\"两样都有时，右上角写\"更多\"，点开是\"存酒\"\"反结账\"两行（反结账照旧点两下）；只有一样就直接显示那一样。新加 wine 事件。底下按钮不动",
+    "代码/app/src/pages/home/index.vue：导航里的\"存酒\"改成开通着或 me.modulesOff 里有都显示，给 WinePanel 传 readonly=!has('wine')。工作台取存酒名单时回 readonly，就从开通名单里拿掉存酒、不再提醒到期（没加新的接口调用）。接住桌台详情的 wine 事件，在页面这一层放一个 WineStore（带单号和桌号）",
+    "代码/app/src/pages/pay/index.vue：开通了存酒、单子是进行中（含反结账中）或已结清时，账单那块顶上多一行：左边\"账单\"，右边小字\"存酒\"，点了打开带 orderId 的 WineStore，存完关掉。D 改过的东西都没动",
+    "代码/app/src/pages/shift/index.vue：只改了一句注释。存取酒那一块本来就只看交班单 parts 里有没有逐条记录，不看店里现在开没开存酒，代码不用改"
+   ],
+   "deviations": [
+    "编辑面板做进了 WineStore.vue（edit 参数），没有在 WinePanel 里另写。方案要求编辑和新增\"用同一个选酒面板\"，这样共用一份选酒、余量、照片，不用另建文件，也不会写出两份",
+    "操作编号：方案 5.3 写的是\"打开面板时生成\"，照规矩 (f) 改成第一次点\"存入\"时生成，只在存成了、或者报\"操作编号重复了\"时换；关面板再开、离开页面再回来都不换。没做成的那一次连同填的东西放在模块级：结账页和桌台页从同一张单存，用的是同一份。店员改了填的东西也不换编号，不做\"签名一变就换\"：E1 查重时比的是人、单、酒、余量、瓶数、客人，改了这几样后端会报\"重复了\"，比悄悄换编号再存一次稳。报\"重复了\"以后换新编号，并重取一次\"可存几瓶\"",
+    "取酒、作废面板直接盖在详情上面，关掉就回到详情；从名单上点\"取酒\"进来的，关掉回名单。原来的写法是先收起详情、关面板时再打开详情",
+    "方案没写、Claude 补的样子：店员手机号错 5 次被锁住的，名单右边是灰的\"已锁定\"，详情主按钮是灰的\"已锁定 · 找店主取\"。店主查历史看到的取完、作废的瓶：主按钮是灰的\"已取完\"\"已作废\"，\"更多\"里只在能撤销时有一项；名单那一行写\"11-29 存入\"，不写到期。这几处新用的词要请用户看一眼",
+    "手机上搜索框单独一行，筛选胶囊另起一行。店主多了个\"历史\"以后，一行放不下\"尾号、手机号或称呼\"。平板上照旧一行",
+    "选酒时下架的酒不列（跟点单页一样），沽清的照列。从存酒页存完：平板上选中新存的那一瓶；手机上照旧只关面板、刷新名单，不自动弹出详情",
+    "\"存多久\"取不到店里的默认天数时一个都不选，不传天数，由后端用店里的默认。编辑时余量是老数据的几分之几（比如 75），一个都不选，不点就是不改；手机号没改就不校验",
+    "从单上存时，\"几瓶\"的加号到了\"可存\"就点不动；刷新回来可存变少了，也不自动把店员选的瓶数改小（后端会报\"最多还能存 N 瓶\"），只在店员自己换酒时才收",
+    "交班页只改了注释（见 changed）"
+   ],
+   "needOthers": [],
+   "unfinished": [
+    "没在浏览器里点过。后端 48080 是 08:42 起的，那时 E1 的存酒改动（09:07 写的）还没进去，按规矩我不重启；内置浏览器几个包在共用，也没本地无头浏览器，又不能装依赖。照 7.4 点一遍、截图留给联调。联调时要特别看几处：小程序上 WineStore 的两段 script（模块级 drafts）跑起来对不对；mo 菜单在手机滑出面板里的层级；照片上传和 uni.previewImage 在真机上能不能用",
+    "新出现的词要请用户过目（收尾时补进 06 第 1.7 节对照表或完成记录）：已锁定、已锁定 · 找店主取，存酒页的已停用，桌台详情右上角的\"更多\""
+   ],
+   "checks": "跑了什么、结果：\n- 商家端类型检查 vue-tsc --noEmit：0 个错（整个商家端，包括别的包在改的文件）。\n- 小程序编译 mp-weixin：通过，跑了两次，第二次在最后一处改动之后。查了产物：WineStore 的 drafts 在组件外面（模块级）；模板里 v-if 守着的 copyFrom 表达式编译后也带着同样的判断；详情主按钮、更多菜单、详情容器的 class 绑定都编译对了。\n- H5 编译：通过（输出放在 scratchpad 的 h5-check 文件夹，没碰 dist）。\n- 核对了 E1 刚写的 BarWineController、BarWineService：接口路径、WineVO 和 LogVO 的字段、ListVO.readonly、各个错误码，跟前端用的一致；查重时比哪几样也看了（见 deviations 第 2 条）。\n- 查过删掉的 wn- 旧样式类，别的文件都没用到。新类名各有前缀：wn-、wst-、td-more、pp-bill-。\n- 没在浏览器里点（原因见 unfinished）。"
+  },
+  {
+   "name": "E4b 商家端记账",
+   "changed": [
+    "/Users/man/酒吧收银系统/代码/app/src/components/ExpenseSheet.vue：记一笔在“类别”下面加一行“付款方式”，里面一个“现金支出”胶囊（点一下选上，再点取消）。选上后走交班的 addShiftExpense（金额、类别、说明、操作编号），不走记账接口；“哪天花的”一排和“交班页记过的现金支出不用再记”都收起。没选时走 addLedgerExpense，带操作编号。没开班时后端报“现在没有进行中的班”，写在按钮上面；请求没回来时按钮变灰。操作编号照规矩 (f)：签名只取后端查重比的那几样，现金支出是 金额+类别+说明，零散开销再加“记在哪天”，跟 E2 已写好的 sameOrReused 一致；只在记成、或报“操作编号重复了”时才清掉。没记成时，填的东西和编号一直留着，关掉面板再开、切到别的页面再回来都还在，再点“记下”还是同一次；换人登录时清掉。“今天记的”列出零散开销加现金支出：补记成昨天的写“昨天”，现金支出写“现金支出”，删掉的整行变淡、金额划线、写“22:10 删”；只有 canDelete 的才有“删”，要点两下，按 source 调记账或交班的删除接口；删失败的话写在列表上面，并刷新列表。金额负号用 minusSign 写法。面板里的内容多包一层 ex-body，放不下时整块面板能上下滑。头部注释重写。",
+    "/Users/man/酒吧收银系统/代码/app/src/components/LedgerPanel.vue：提醒卡片只看 needFixed（且是店主），沿用着的副标题写“暂按 10 月的数算”。支出明细下面那行小字分几种：第一个月写“固定开销 15 日起摊 · 已摊 16 天”；沿用着的写“固定开销暂按 10 月的数算”（只给不是店主的人看）；开始用之前写“开始使用前，不算固定开销”；别的月份照旧。每一笔开销的 key 用 entryKey；现金支出在副标题后面加“· 现金支出”（去掉原来的“交班页记的”）；删掉的整行变淡、金额划线，副标题换成“阿杰 22:10 删”。“删”只在 canDelete 时有，要点两下，调 deleteLedgerEntry（按 source 分开）；删失败写在“每一笔”下面。“N 笔”不算删掉的。固定开销面板看的是本月时，顶上两个胶囊“11 月 | 12 月”，点 12 月就是提前填下个月；带出的数那行小字写“带出了 10 月的数，对的话直接保存”，按 fromMonth 写真实月份；存的是胶囊选中的那个月。“固定开销”入口：店主在这个月能填、又没有提醒卡片时才显示。收入、支出、明细、结余都改成 minusSign/yuan(abs) 写法，原来的“¥−”都没了。翻月份、切胶囊时只认最后一次取回来的数。头部注释重写。",
+    "/Users/man/酒吧收银系统/代码/app/src/components/WorkBoss.vue：“今日结余”数字下面加一行小字“含固定开销 ¥2,200”（ledger.today.fixed 大于 0 才有，用 money()）。“今日支出”改用负号写法。待办“N 月固定开销未填写”改看 ledger.needFixed（且是店主），沿用着的副标题写“暂按 10 月的数算”。.wb-ledger-cell 的高度从固定 78px 改成至少 78px，加了 .wb-ledger-sub。D 改过的部分（优惠那一行、三格点进今日订单等）一处没动，跟备份做过 diff。头部注释补了这两条。"
+   ],
+   "deviations": [
+    "“记一笔”原来每次打开都是一张空的，现在改成：有没记成的那一笔时，打开还是那一笔（填的东西和操作编号都在）。理由是任务规矩 (f) 要求“关面板再开不换编号”：如果只保留编号、表单却清空，店员重填时说明多打一个字，签名就变了，后端会当成新的一次照记。记成了以后再开，照旧是一张空的。",
+    "草稿、编号和签名放在 ExpenseSheet.vue 里另一个普通的 `<script lang=\"ts\">` 块（模块级），记账页和店员工作台的两个“记一笔”面板共用。理由：切走“记账”标签时 LedgerPanel 会整个销毁，状态放在组件里的话，切一次页面编号就丢了。这是商家端第一次用双 script 块，vue-tsc 和小程序编译都过了，编译产物里这几样确实在模块作用域。",
+    "方案没写，我加的：面板内容多包一层 ex-body，放不下时整块面板能上下滑。加了“付款方式”一行以后，在 375×667 的手机上“今天记的”被挤到只剩 27px 高，说明框也被压扁；原来在 390×844 的手机上说明框也被压掉了约 4px。改完以后列表保持 150px 高，说明框保持 46px。",
+    "固定开销面板有月份胶囊时，标题只写“固定开销”（月份已经在胶囊上，同一件事不说两遍，照 06 第 1.5 节）；看以前的月份时照旧写“2026 年 10 月固定开销”。胶囊只写“12 月”，不带年份。",
+    "支出明细头上的“固定开销”入口，改成店主在“这个月能填、又没有提醒卡片”时显示（原来只在填过时才显示）。理由：还没收过钱的店本月不提醒，没有这个入口就没法先填（规矩 344“本月和下个月可以先填”），方案没写这个入口。有提醒卡片时不再重复显示入口。",
+    "第一个月那行小字，只在这个月有可摊的数（自己填过或沿用着）时才写。不是店主的人看第一个月、又正好沿用着时，两句合成一行：“固定开销暂按 10 月的数算 · 15 日起摊 · 已摊 16 天”（方案里是分开列的两种情况）。",
+    "记账页删掉的那一笔写“阿杰 22:10 删”；删的那天跟记的那天不是同一天时，带上日子，写成“阿杰 11月30日 22:10 删”。",
+    "每一笔前面的日子，改用后端给的营业日（date），原来用的是记下那一刻的日历日。这样凌晨 1:30 记的现金支出会写在前一个营业日，跟列表按营业日取数一致。",
+    "“今天记的”里补记成昨天的那笔，只写“昨天”，不写几点：E2 后端把补记的时间存成那天中午 12:00，写出来会误导。删掉的那笔不写几点记的，只写“22:10 删”。",
+    "删失败时（已经删过了、这一班刚交了等）提示写在“每一笔”或“今天记的”下面，并刷新列表。原来记账页删失败不出声。",
+    "记账页的“N 笔”不算删掉的那几笔。",
+    "支出明细里金额不是正数的类别不写占比。原来金额为 0 时会写“<1%”。",
+    "沿用或带出的月份跟正在看的不是同一年时，带上年份，比如“暂按 2025 年 12 月的数算”。",
+    "老板工作台“今日支出”也改用负号写法：某一天手续费冲回来，当天支出可能是负的（方案 3.0.5）。"
+   ],
+   "needOthers": [],
+   "unfinished": [
+    "没在真后端上点过：E2、E3 的后端还没构建重启（任务没让我重启后端）。我自查用的是全假后端，假数据照 E4-0 的类型和 E2 已写好的 Summary、EntryVO、FixedVO 造（字段已对过，一致）。联调时要照方案 7.4，用店主、店长、服务员在真数据上点一遍：记账页、记一笔（现金支出在没开班时的提示；补记昨天的一笔再删掉）、老板工作台“含固定开销”。",
+    "小程序和 App 没在真机上跑过，只确认能编译。"
+   ],
+   "checks": "1）商家端类型检查（vue-tsc）：我改的三个文件 0 错。中途 WinePanel.vue 有 E4a 还没改完的错，最后一次跑时整个商家端 0 错。\n2）小程序编译（mp-weixin）：通过。看过编译产物：记一笔的草稿、编号、签名都在模块作用域；“删”按钮拿到的是那一笔；新加的类都在 wxss 里，没用标签选择器。\n3）网页版界面自查：用本机已有的 playwright-core（/Users/man/Projects/1kb-workbench 里的，没装任何东西）驱动缓存里的无头 Chromium，打开 5190。所有接口在浏览器里拦下、回假数据，不登录、不碰数据库。69 条断言全过，覆盖：\n- 工作台：“含固定开销 ¥2,200”；结余写成“−¥2,267”；待办“11 月固定开销未填写 · 暂按 10 月的数算”；开始用之前不提醒、不写“含固定开销”。\n- 记账页：提醒卡片副标题；四种小字（第一个月、店长看沿用、开始使用前、平常月份）；收入负数写成“−¥20”，没有“¥−”；不单列现金支出；“· 现金支出”；删掉的变淡、划线、写“阿杰 11月30日 22:10 删”；只有能删的两笔有“删”；点两下才删；按 source 分别调交班、记账的删除接口（编号相同的两笔分得清）；删过了的提示；“3 笔”不算删掉的。\n- 固定开销面板：“11 月 | 12 月”两个胶囊，带出了 10 月的数，切到 12 月后取的和存的都是 12 月。\n- 记一笔：选现金支出时“哪天花的”和提示收起；调交班接口，说明去掉了两头空格；没开班提示在按钮上面；没记成再点、关了再开、切走页面再回来，都是同一个编号；改了金额就换编号；报“操作编号重复了”后换编号；记成了再开是空的。\n- 今天记的：四种写法，点两下删，两种删除接口。\n另外截了 375×667、390×844 手机和 1180×820 平板的图。控制台只有脚本故意掐断的 4 个请求，没有 Vue 警告。\n脚本和截图在 /private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/e4b/ （ui-check.cjs、small.cjs、pad.cjs，截图在 shots/）。\n4）后端合同核对：读了 E2 新写的 BarLedgerService.addExpense：查重比的是 谁记的、金额、类别、说明、营业日，跟前端签名一致。BarLedgerController 的 EntryVO、FixedVO 字段跟前端 LedgerEntry、LedgerFixed 一致；Summary 里有 needFixed、fixedFrom、startDate、firstMonth、beforeStart、daysCounted、today.fixed。\n5）这一包没有后端文件和店铺后台文件，所以没跑后端构建，也没跑后台类型检查。"
+  },
+  {
+   "name": "E3 小结后端",
+   "changed": [
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarDigestService.java：在 A、B、D 改完的版本上照方案 3.0.11 改了六处。①支出那句后面接本月累计（BarLedgerService.part，范围是这个月 1 号到这一天），看今天写「本月累计」、看以前的日子写「当月累计」，加「单看一天不准，以月累计为准」；房租工资水电那部分改读 Part.fixed。②看今天时，比上周只比到这个钟点：用 BarStatsService.receivedBefore（老板工作台用的就是它），写「比上周同一天这个时候」；看以前的日子还是整天比整天。③「平时一天」改成按记账天数平均：从 firstSpendDate 起算，不满 30 天按实际天数，写「近 N 天平均每天 X 元」；「现金支出」那一类去掉了。④送退那句前面加让利：打折、减免、抹零取自 discounts 的算法，优惠取 promoUsage 各条的合计，有数的几样合成一个数，合计不大于 0 不写；团购优惠另起一个分句，取结清记录的 groupon_off，结清记正、反结账记负。⑤没结的桌：看今天又开着班时，调 BarShiftService.unpaidNow 现算，写「还有 N 桌没结，共 X 元」；关了店的日子取那天最后交的那一班存下的数，写「关店时还有……」；有这一句也算有营业记录。⑥出品那句改成「全店送了 K 份」，K 用 giftQuantity。另外「谁卖得最多」跳过 0 号「客人自助」；Digest 多了 monthBalance、offAmount、grouponOff、unpaidCount、unpaidAmount、unpaidAtClose 六栏；类开头的注释照 3.3 重写；不再用 BarOrderMapper",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarShiftService.java：把 compute() 里算「没结的单」那一段抽成公开方法 unpaidNow()，回 record Unpaid(count, amount, lines)。交班单改调它，算法一字没改，数不变（交班单相关的测试全过）",
+    "/Users/man/酒吧收银系统/代码/tests/fix-e-digest.test.mjs：新文件，7 条，对应方案 7.2 的①到⑦。①本月累计等于记账页本月的结余，昨天写「当月累计」（今天是 1 号，跨月那条路实际跑到了）。②用 SQL 把收款挪到上周同一天这个钟点前、后各一笔，再挪一笔到两周前：今天写「比上周同一天这个时候多 67%」，并跟工作台的 lastWeekSameTime 核对；以前的日子整天比整天。③记账 10 天写「近 10 天」，记满 30 天以上写「近 30 天」。④只有抹零时写「抹零 0.50 元」；「打折、抹零共」「打折、抹零、优惠共」各等于交班单那四格之和；代金券的团购优惠单独一个分句，跟交班单 grouponOffAmount 一样。⑤开着班写「还有 1 桌没结，共 68 元」，刚开台没点酒的不算，跟交班单一样；交班后用 setShiftBizDate 挪到昨天，写「关店时……」，第二天结了也不变；有这一句就算有营业记录。⑥「全店送了 2 份」含按优惠送的，跟出品统计一样。⑦只开了看营业数的人：没有账的那两句，expense、balance、monthBalance 是空；只有客人自助加一个员工时不写谁卖得最多，两个员工时写员工，不会写「客人自助」",
+    "/Users/man/酒吧收银系统/代码/tests/bar-digest.test.mjs：照方案 7.3 改了期望的原文：「还有 1 桌没结，共 78 元。」；开了记账的那组第二句接本月累计（多核对 monthBalance）；「全店送了 1 份」；「近 10 天平均每天 30 元」。关店后今天的小结多核对一句「关店时还有 1 桌没结，共 78 元。」和 unpaidCount、unpaidAmount、unpaidAtClose。送退那条变成「优惠 68 元，赠送 68 元，退单 156 元，退款 20 元。」，并核对 offAmount 等于工作台的 promoAmount"
+   ],
+   "deviations": [
+    "没改 BarStatsService：receivedBefore(LocalDate, LocalDateTime) 已经是公开方法，老板工作台在用，直接调它",
+    "BarShiftService 的 Unpaid 比方案多一栏 lines（逐张的单）：方案写的是 record Unpaid(int count, int amount)。多这一栏是为了让交班单的逐张列表也走同一个方法，免得两处各写一遍",
+    "「没结的桌」的口径照 A 实际的代码，不照方案的字面：方案写的是「还差大于 0 的进行中的单」，A 的交班单实际还把反结账中、还差 0 的单也算一单（只是不加进金额）。小结跟交班单用的是同一个方法，所以也这样算。这种单只剩它们、金额是 0 时，不写「共 0 元」，只写「还有 1 桌没结。」。另外商家端 api/bar.ts 里 Digest.unpaidCount 的注释（E4-0 写的）跟方案一样，没提反结账中的单，不影响使用",
+    "「关店时」取那个营业日最后交的那一班：按交班时间倒排，交班时间一样再按编号倒排。那一班交班单里存下的 unpaidCount、unpaidAmount 直接用，不现算。只要这几个数取自交了的班，unpaidAtClose 就是真，没结的是 0 也一样",
+    "打折、减免、抹零调的是 BarStatsService.discountsOf(这一天的结清记录)，没调 discounts(day)。discounts 自己就是拿同一批结清记录调 discountsOf，这里直接用第 1 句已经取出来的那一批，少查一次，也保证跟单数用的是同一批记录。「优惠」照方案用 promoUsage(day) 各条的合计，discounts 里的预设优惠那一项不加",
+    "没调 E2 的 BarLedgerService.hasSpendingBefore：先取一次 firstSpendDate()，再自己判断记账满没满一个星期，「近几天」也从它算。这样 hasSpendingBefore 现在没人调用了，联调时可以删，也可以留着",
+    "「谁卖得最多」先把客人自助剔掉再排名，所以「两个人以上有业绩」只数员工：客人自助加一个员工时不写这一句（⑦ 测了）",
+    "「哪类开销比平时高」碰上一样高时，按进货、冰块水果、维修、其他的先后挑，不再按 HashMap 的顺序；数不变",
+    "「有营业记录」除了方案说的「没结的桌」，让利合计不是 0、团购优惠不是 0 也算。这种情况其实一定有结清记录，单数或收入早就不是 0 了，只是写全一点"
+   ],
+   "needOthers": [
+    "/Users/man/酒吧收银系统/代码/tests/fix-b-split.test.mjs（B 的测试，方案 7.3 漏列了）：第 131 行、第 158 行的 '花了 50 元，这一天净剩 1,366 元。' 都要改成 '花了 50 元，这一天净剩 1,366 元；本月累计净剩 1,366 元，单看一天不准，以月累计为准。'。这不是代码改错，是规矩变了：方案 3.0.11 第 1 条要求支出那句后面接本月累计。这两条在全量测试里是仅有的两条红"
+   ],
+   "unfinished": [],
+   "checks": "构建：bash 代码/scripts/build-locked.sh 跑了三次，每次退出码都是 0，没有编译错。构建的是当时整个模块，E1、E2 正在写的代码也在里面。\n\n测试：任务没让我重启 48080 上大家共用的后端，所以我把刚构建出来的 jar 拷到 scratchpad，在 48093 端口另起了一个后端。这个后端用的是同一个本机数据库，050 到 052 已经执行过；本机配置里定时任务是关的。测试用 BARPOS_API 指到这个端口来跑。\n- 全量 node --test tests/ 跑了两次（第二次用最后一次构建的 jar 重新起的后端）：两次都是 412 条里过 410 条。红的只有 fix-b-split 的两条，原因见 needOthers，是规矩变了。\n- fix-e-digest、bar-digest、bar-shift-report 又单独连跑了两遍，22 条全过。\n- 交班单相关的测试全过：bar-shift-report、bar-shift、bar-reopen、bar-shift-amend、bar-clear，说明把 unpaidNow 抽出来以后数没变。\n- 小结相关的测试全过：bar-bizday、bar-float-expense、fix-e-ledger。\n\n跑完已经把 48093 的进程停掉，48080 上的进程（pid 88354）没碰。\n\n没做到的一点：48080 现在跑的还是 08:42 的旧代码，新测试还没在它上面跑过。联调时用 restart-backend.sh --build 重启以后，要在 48080 上再跑一遍。\n\n这一包没有商家端和店铺后台的文件，所以没跑那两种类型检查。"
+  },
+  {
+   "name": "E6 演示数据、备份脚本、上线清单",
+   "changed": [
+    "/Users/man/酒吧收银系统/代码/scripts/seed-demo.mjs：存酒那段的余量换成新的几档（50、30、80、30、100、70、100），跟 053 补老数据换算出来的数一样；第一次存演示的酒之前，先调 POST /bar/wine/setting-save 把默认存放天数设成 90；注释写明余量有哪几档、为什么按手填酒名存（麦卡伦这些整瓶酒要到后面提成那段才建进酒单）、以后加取酒要带 customerPhone。A–D 加的演示数据（团购项目、欢乐时光、金汤力特价、员工、提成规则、记账）一行没动",
+    "/Users/man/酒吧收银系统/代码/scripts/backup-db.sh：mysqldump 加了 --hex-blob；开头注释写明照片存在库里、为什么按十六进制导出、备份会跟着照片变大",
+    "/Users/man/酒吧收银系统/代码/scripts/restore-check.sh：逐表比完行数以后，再对 bar_photo 两边各算一遍条数、总字节数、CRC32 合计（删掉的行也算），用的是方案里那句 SQL。对不上时单独报“存酒照片的内容对不上”，列出两边的数，退出码 1；通过时在那句话后面加“存酒照片 N 张、X KB，内容一致”；库里没有照片表时注明没比照片",
+    "/Users/man/酒吧收银系统/代码/说明.md：“上线之前必须做的事”末尾加了两条。一是存酒照片现在存在本机库的 bar_photo，上线前要接正式的图片存储（要花钱，先问用户），接的时候只改 BarPhotoService。二是底座文件配置的主存储还是模板作者的七牛演示桶，底座自带页面的上传会传过去，上线前要换掉：收尾时最好先换成“数据库（示例）”，不花钱；以后换成自己的对象存储要花钱，先问用户。另外“怎么备份数据库”那两行跟着改了：照片一起备份、按十六进制导出、恢复检查要比照片内容、要紧跟着备份跑"
+   ],
+   "deviations": [
+    "默认存放天数 90 只在演示店第一次存演示的酒时设（跟那 7 瓶一起），不是每次跑都强设成 90。理由：这个脚本的规矩是“已经有数据就跳过”，店主后来在后台改过的，重跑脚本不该被改回去。没设过时后端本来就回 90（BarWineSettingDO.DEFAULT_DAYS；读的时候不插行）。本机演示店已经有酒，跑脚本时不会写这一行，看到的还是 90",
+    "“取酒带手机号”这一条没东西可改：seed-demo.mjs 从整改前到 D 做完一直没有取酒这一步。没有为这条新加取酒（演示数据不多加），只在注释里写明以后加取酒要带 customerPhone",
+    "说明.md 除了方案说的上线清单两条，还改了“怎么备份数据库”那两行，不改就跟脚本对不上。照片那一条里，顺手带上了方案第 10 节第 9 条：小程序上线时，后端域名要配进“uploadFile 合法域名”。七牛那一条按本机库实查补了一句：别的存储配置（几条“（示例）”，还有一条名字就叫“1”的）都带着密钥或密码，要一起清掉。只查了有没有，没把值读出来"
+   ],
+   "needOthers": [
+    "收尾（方案第 8 节“文档”已经列了，这里提醒一下）：CLAUDE.md“要记住的几件事”和 05 的 E 完成记录里写上三件事：备份按十六进制导出（--hex-blob），restore-check.sh 会比照片的条数、总字节数和 CRC32 合计，restore-check 要紧跟着备份跑"
+   ],
+   "unfinished": [
+    "完整的 seed-demo.mjs 没在演示店二楼酒馆上跑，留给联调。原因有两个。一是 48080 上的共用后端现在是坏的：进程是 08:42 起的，09:23 jar 被别人重新构建换掉了，之后登录回 HTTP 500，日志里是 ClassNotFoundException（ApplicationContext$DispatchData）。二是现在跑会改演示店的数据：会把已结清没清台的桌清台；今天是 12-01，记账那段会给 12 月填上固定开销、记 3 笔零散开销（这是脚本原来就有的做法，不是 E6 加的）。联调时先把 053 挪进 sql/bar/，跑 restart-backend.sh --build，再跑这个脚本。本机演示店已经有 7 瓶酒，存酒那段会跳过；老的几分之几由 053 换成几成，换完正好是脚本里的 50、30、80、30、100、70、100"
+   ],
+   "checks": "[\"语法：bash -n 检查 backup-db.sh、restore-check.sh，node --check 检查 seed-demo.mjs，都通过。\", \"存酒那段：48080 是坏的，又不能重启它，所以照别的包的做法，把当前 jar 拷到临时文件夹的 e6/ 里，在 48082 单独起了一个后端。在一家临时测试店里把脚本存酒那段原样走了一遍：setting-save 90 回成功，读回来是 90；7 瓶按新的几档都存进去了，名单按到期排；老的 33 被拒（1_100_011_002“剩多少填得不对”），说明不改脚本这里会失败。跑完测试店已删，48082 已停。\", \"备份和恢复检查：先在测试店传了一张内容是随机字节的照片（640 字节的小 JPG 后面接 64 KB 随机字节，打开地址拿回来的 md5 跟传上去的一样），然后跑 backup-db.sh，接着跑 restore-check.sh，结果通过：“90 张表、2438680 行，恢复出来和正式库逐表一致；存酒照片 41 张、89.6 KB，内容一致”。备份文件里照片写成了 0xFFD8FF… 这样的十六进制。\", \"反过来试了一次：备份以后，把那张测试照片中间改掉一个字节（条数、字节数都不变），restore-check 报“存酒照片的内容对不上”，列出两边的 CRC32 合计，退出码 1，行数那块没报错。改回原样（CRC32 回到原值）再跑，通过。改动是先备份一次、再按新的报错样子重跑一遍，两次结果一样。\", \"另外手工把最新备份恢复到一个临时库，逐张比 md5：41 张全一样，临时库已删。本机现在只剩 barpos 这一个库。\", \"对照试了一下：不加 --hex-blob 时，本机 MySQL 8.4 的 mysqldump 会给二进制内容加 _binary 前缀，单导照片表这一次也恢复得一样。--hex-blob 不依赖版本和客户端的字符集，照方案留着。\", \"新跑出两份备份：barpos-20261201-093454.sql.gz、barpos-20261201-093752.sql.gz，各 21M（08:40 那份是 19M，变大主要是库里测试数据多了）。现在一共 18 份，不到 30 份，没删旧备份。\", \"留在库里的东西：两家临时测试店（都已删）、7 瓶测试用的存酒、1 张随机内容的照片（43 号），跟别的测试留下的一样。演示店一条没动。说明.md 里写的七牛主存储（第 22 条，S3 类型、ruoyi-vue-pro 桶）、底座上传走 /infra/file/upload 并存到主存储（FileServiceImpl、admin-web 的 VITE_UPLOAD_TYPE=server），都是读代码和只读查库核实过的，密钥的值没读出来。\", \"这一包没有后端、商家端、店铺后台的文件，不用构建，也不用做类型检查。自查用的两个小脚本放在临时文件夹的 e6/ 里（probe-wine-seed.mjs、upload-random.mjs）。\"]"
+  }
+ ],
+ "integ": {
+  "testsTotal": 412,
+  "testsPassed": 412,
+  "allGreen": true,
+  "changed": [
+   "挪了 053：/Users/man/酒吧收银系统/代码/backend/sql/bar-later/053_backfill_e.sql 挪到 /Users/man/酒吧收银系统/代码/backend/sql/bar/053_backfill_e.sql，内容没改，bar-later 文件夹现在是空的。restart-backend.sh --build 先停老后端再跑它：本机库 93 瓶还存着的老余量换成了整成（原来 90 瓶是 75、2 瓶 25、1 瓶 67），851 条零散开销补上了 record_date，跑完这两项都是 0。手动再跑一遍，两句都是 Rows matched 0。bar_schema_migration 里记下了 053。演示店二楼酒馆还存着 10 瓶，余量现在是 50、30、80、100、70 这几档",
+   "/Users/man/酒吧收银系统/代码/tests/fix-b-split.test.mjs（E3 的 needOthers，方案 7.3 漏列了这个文件）：第 131、158 行小结支出那句的期望改成带本月累计，即“花了 50 元，这一天净剩 1,366 元；本月累计净剩 1,366 元，单看一天不准，以月累计为准。”。这是规矩变了（方案 3.0.11 第 1 条），不是代码改错；这家测试店今天才开始用，本月累计就等于这一天",
+   "BarShiftReportHook.java（E1 的 needOthers）：注释“这家店没开通这个模块……就什么都不做”改成“这一班跟自己无关就什么都不做；填不填看这一班有没有记录，不看现在开没开”。BarShiftService.compute 里调这些块的那行注释原来写“关掉的模块自己什么都不填”，也一起改了。两处都只改注释",
+   "BarLedgerService.java：删掉了没人调用的 hasSpendingBefore（E3 改用 firstSpendDate 以后就没人用了，E3 说联调时可以删）。另外几处注释里写的 bar-later/053，改成现在的位置 sql/bar/053_backfill_e.sql：BarLedgerService 的类注释和 recordDateOf、BarWineService 的类注释、BarLedgerExpenseDO.recordDate。已经执行过的 SQL 文件里的注释没动（A–D 也是这样留的）",
+   "/Users/man/酒吧收银系统/代码/app/src/api/bar.ts：Digest.unpaidCount 的注释照 A 实际的口径补了一句：反结账中的单也算一桌，还差 0 的不加进金额（E3 指出的）。只改注释",
+   "/Users/man/酒吧收银系统/代码/说明.md 上线清单的存酒照片那一条，补上 E4-0 needOthers 里 E6 没写的两件：一是小程序后台的“用户隐私保护指引”要声明用到“选中的照片”；二是打苹果 App 之前，app/src/manifest.json 的 app-plus → distribute → ios 要写相机、相册的用途说明（NSCameraUsageDescription、NSPhotoLibraryUsageDescription），现在是空的。“uploadFile 合法域名”那件 E6 已经写了。manifest.json 本身没改，到打苹果包时再写",
+   "备份：联调动手前，代码另存了一份到 /Users/man/酒吧收银系统/备份/整改E联调前/代码（不含 node_modules、target、dist、logs 和密码文件）。数据库在跑 053 之前备份了 barpos-20261201-094738.sql.gz；联调做完又备份了 barpos-20261201-095553.sql.gz，紧跟着跑 restore-check.sh，结果通过：90 张表、2633094 行逐表一致，存酒照片 66 张、105.2 KB，条数、总字节数、CRC32 合计都对上（7.4 第二条）。数据库备份现在一共 20 份，没删旧的",
+   "跑过的检查：(1) restart-backend.sh --build 跑了三次，最后一次用的是最终代码，日志里没有 ERROR。(2) node --test tests/ 跑了四遍，每遍都是 412 条全过（7.4 第一条要求连跑两遍）。412 条是原来的 375 条加 E 新加的 37 条：fix-e-wine 17、fix-e-ledger 8、fix-e-digest 7、isolation 5。(3) 商家端 vue-tsc：0 个错（改完最后一处注释以后又跑了一遍）。(4) 小程序编译通过，utils/upload.js 已经打进包里。(5) 店铺后台 vue-tsc 一共 9 个错，都是底座自带页面原来就有的；views/shop 和 api/bar 里 0 个。(6) seed-demo.mjs 跑了两遍，退出码都是 0。(7) 商家端改过的页面让网页版开发服务器编译了一遍，都回 200。pages.json 没改，所以没重启商家端",
+   "联调自查：在演示店只发 GET（不改数据），核对了这些接口的回包字段：me 的 modulesOff、存酒的名单、详情和设置、记账的汇总、每一笔、固定开销、今天记的，还有小结。字段跟商家端 api/bar.ts 的类型全部对得上：expireAt、date、startDate、fixedFrom 都是字符串；服务员拿不到完整手机号；店长看不到支出和本月累计；记账每一笔都有编号。演示店 11 月是第一个月，startDate=2026-11-29，已摊 2/30 天，跟方案 2.3 节预计的一样",
+   "E5 的 unfinished：在内置浏览器里，用已经登录的店主 erlou 打开店铺后台的门店设置页。真后端上存酒卡片正常显示，默认选中 90 天，没弹接口报错。改成 60 天点保存，只发了 setting-save 一个请求，页面显示“已保存”；库里和商家端取到的（店主、调酒师）都是 60。之后又改回 90 存好。演示店的存酒设置表因此多了一行 90，效果跟没设过时一样。自己开的标签页已关掉"
+  ],
+  "problems": [
+   "方案 7.4 第三条（店主、调酒师、服务员三个账号，在手机、平板、电脑上点一遍并截图）不在这一步的范围，没做。所以商家端的存酒、在单上存酒、记账、记一笔、老板工作台，还没在真后端上点过：E4a、E4b 只做过编译和假数据自查，这一步也只做了接口字段核对。商家端登录要输测试账号的密码，这一步按安全规矩没在浏览器里输。点的时候要特别看：小程序上 WineStore 的模块级草稿、手机滑出面板里“更多”菜单的层级、照片上传和看大图。另外，平台进店时门店设置页是只读的，这一点后端有测试守着，但界面只用假数据看过",
+   "没在真机上试过：微信小程序、安卓、苹果上的拍照、压缩、上传都没跑过（这台电脑没装微信开发者工具，也没有真机）。压缩的两个参数（质量 70、长边 1280）、苹果的 HEIC 照片压完是不是 JPG，都要等真机确认",
+   "要请用户过目的新词：已锁定、已锁定 · 找店主取、存酒页的“已停用”、桌台详情右上角的“更多”（这几个是 E4a 补的）；加上方案 5.10 节点名的“付款方式 · 现金支出”和“当月累计”",
+   "演示店二楼酒馆还挂着 11-30 营业日开的那一班（C 点一遍时留下的，没交班），所以演示店的“今天”现在是 11-30。seed-demo 的记账那段按 11 月算，判断为“已经填过”，跳过了；存酒那段因为已经有酒，也跳过了。E 在 seed 里新加的两样（设默认存放天数 90 天、按新几档存 7 瓶），只在 E6 的临时测试店里跑过，没在演示店跑",
+   "收尾要做的：(1) CLAUDE.md 和 05 的 E 完成记录要写上：照片存在 bar_photo、上线前要换存储；备份用 --hex-blob；restore-check 会比照片，要紧跟着备份跑；me.modulesOff；“记一笔”选现金支出时走交班的接口，记账不另记；测试 412 条。(2) BarRoles.CAN_MANAGE 现在已经没有地方用了，可以删。(3) 06 第 1.7 节对照表里“剩余约 1/2”那个例子，改成“剩余约 5 成”。(4) 02 第 2.3、2.6 节和第 3 节。(5) 说明.md 里的测试条数（现在写的还是 2026-11-29 的 123 条）",
+   "E1 留下的已知小毛病：带照片的“编辑”回包丢了以后再点一次，会报“照片没传上，请重拍”。不会多记一条，但店主会以为没改成"
+  ]
+ },
+ "findingsCount": 30,
+ "findings": [
+  {
+   "severity": "建议改",
+   "where": "代码/app/src/components/WineStore.vue:389（说明在 17–18 行）；代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarWineService.java:308-321（sameStore）",
+   "problem": "前端和后端对\"同一个编号再来一次\"的理解对不上，结果是回包丢了以后容易多存一瓶。前端（17–18 行的说明，也是方案 3.2 存酒第 2 步的写法）以为后端只认编号，\"存过就原样回那几瓶\"，所以回包丢了以后店员改了填的东西，编号也不换。后端的 sameStore 实际上还要比瓶数、余量、酒、客人，而且比的是这几瓶现在的样子：取过、被编辑过就对不上了。对不上就报\"操作编号重复了，刷新后再试\"。389–391 行收到这个错只是换个新编号、填的东西原样留着，店员再点一下，后端就当成新的一次又存一遍。",
+   "scenario": "店员在存酒页给王先生存 1 瓶，手机号输错了一位，点\"存入\"回包丢了（其实已经存进去了）。店员把号码改对再点，后端比出客人不一样，报\"操作编号重复了，刷新后再试\"；前端换了新编号，店员照提示再点一次，又存进去一瓶。结果名单上\"在存\"多 1 瓶，交班单写\"存 2 瓶\"，其中一瓶挂着错号码，谁也取不了。从单上存时，只要单上份数还有剩（比如单上 2 瓶、这次存 1 瓶），一样会多存。回包丢了以后这瓶被人取过一部分、或者店主改过称呼，再点也会走到这一步。",
+   "fix": "两种改法选一种。（1）前端：WineStore 的编号只在这一份草稿上用过，收到\"操作编号重复了\"就说明上一次已经存进去了。这时删掉草稿、关面板、刷新名单，提示\"上一次已经存进去了，要改请用编辑\"，不要换新编号让店员再存一次；17–18 行的说明一起改对。（2）后端照方案 3.2 第 2 步：同一个人带同一个编号来，原样回上次那几瓶。至少不要拿这几瓶现在的余量、客人、酒去比，比的话用存入那条记录上的 remain_after。",
+   "lens": "钱和数",
+   "round": 1
+  },
+  {
+   "severity": "小问题",
+   "where": "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarLedgerService.java:243-260、289-292（addExpense / sameOrReused）；代码/app/src/components/ExpenseSheet.vue:112",
+   "problem": "\"记一笔\"记今天的开销时不带 date，后端查重比的是\"这一次算出来的今天\"（bizDateOf(done) 对 bizDate）。如果回包丢了、营业日又换了（交了班、过了早上 6 点，或者开了新的一班）再点，同一个编号会被判成\"操作编号重复了\"。ExpenseSheet 收到这个错就清掉签名和编号，填的东西留着，再点一次就换新编号又记一笔。草稿是放在模块里的，关了面板还在；吧台平板一般整晚开着，第二天打开\"记一笔\"看到的还是昨晚那一笔。",
+   "scenario": "11-30 晚上 23:50 记\"冰块水果 50 元\"，回包丢了（其实已经记进 11-30）。之后交班。12-01 下午打开\"记一笔\"，草稿还在，点\"记下\"报\"操作编号重复了，刷新后再试\"，再点一次，12-01 又记了 50。记账页的支出、老板工作台的今日支出、小结的\"花了\"和本月累计都多了 50。",
+   "fix": "后端 sameOrReused：请求里没带 date（记今天）时，判断条件改成\"那一笔当时也是记在动手那天\"（biz_date = record_date），不跟现在的今天比。或者前端收到\"操作编号重复了\"时，提示\"这一笔已经记上了\"并清掉草稿，不让店员再点出第二笔。还可以在营业日变了以后，打开面板时把上一天没确认的草稿清掉。",
+   "lens": "钱和数",
+   "round": 1
+  },
+  {
+   "severity": "必须改",
+   "where": "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarPhotoService.java:115-126（第 119 行；入口 controller/admin/photo/BarPhotoController.java:40-59）",
+   "problem": "不用登录的看图接口先把整张照片读进内存，然后才比随机串。read() 用 selectById 取整行，BarPhotoDO.content（mediumblob，一张最多 4 MB）跟着一起读出来，读完才比 k。k 不对，照片也已经整张读过了。BarPhotoMapper 的注释写的是\"只有看图时才整行读\"，可随机串对不上的请求也整行读了。",
+   "scenario": "上线以后，任何人都不用登录，按自增编号发 GET /admin-api/bar/photo/view?id=1…N&k=随便填的32位：每个请求只回一个空的 404，服务器却要从 MySQL 读出一整张照片（最多 4 MB）放进 Java 内存再丢掉。请求很小、回包是空的，几十到上百个并发就能把数据库读盘和后端内存打满，所有店一起变慢甚至内存溢出，这是以小博大的放大攻击。编号是自增的，很好猜。现在后端只监听 127.0.0.1，暂时碰不到，一上线就暴露。",
+   "fix": "read() 第一步像 attach() 那样只查需要的几栏（.select(BarPhotoDO::getId, BarPhotoDO::getToken, BarPhotoDO::getMime)，不带 content），定长比较对上了，再按编号把 content 读出来；或者直接用 WHERE id=? AND token=? 查整行，对不上就查不到，也就不读照片。另外在 代码/说明.md 的上线清单加一条：这个免登录接口要在网关限流。",
+   "lens": "权限和安全",
+   "round": 1
+  },
+  {
+   "severity": "建议改",
+   "where": "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarWineService.java:308-326（sameStore，第 312、321 行；调用处 209-212、189-193）",
+   "problem": "同一个操作编号再来一次时，sameStore 拿请求里现填的完整手机号，去比库里那一瓶的完整手机号：一样就原样回那几瓶的编号，不一样就报\"操作编号重复了\"（1_100_017_001）。用\"沿用客人\"（copyCustomerFrom）存进去的那一瓶，店员本来只知道尾号，这里却给了他一个不限次数、也不加错误次数的\"手机号对不对\"判断。结果是取酒那里的\"错 5 次锁住\"、搜索那里的\"店员只能按尾号找\"都被绕开，3a-25\"店员手机只拿尾号\"守不住。另外第 312 行 copiedCustomer(c.copyCustomerFrom(), null) 不检查是不是同一张单，拿店里任何一瓶的编号，都能比出两瓶的号码是否相同。",
+   "scenario": "服务员阿杰（岗位权限一样都没开）在 A3 那张单上给王先生存第二瓶，用的是界面默认选中的\"沿用客人\"。请求里带的操作编号 R 他自己拿得到（网页版的开发者工具能看到，也可以自己写脚本发、编号自己定）。这一瓶 stored_by 是阿杰，手机号是王先生的完整号码，阿杰手里只有尾号 6621。之后他用自己的登录凭证反复发 POST /admin-api/bar/wine/store，内容是 {orderId: A3 那张单, productId: 同一款, remain: 现在的余量, count: 1, customerName: \"王先生\", customerPhone: 猜的号码, requestId: R}：猜对回编号，猜错报\"操作编号重复了\"。查重放在判断单子状态、可存几瓶之前，单子结清、清台以后照样能试；整个过程不碰 phone_miss，没有次数限制。开头的 1 和尾号已知，只剩中间 6 位，按号段算几十万种，写个脚本几个小时就能试出完整号码。fix-e-wine ⑬ 那条\"编号用过、客人不一样 → 操作编号重复了\"的断言，测的正好就是这个分叉。",
+   "fix": "查重的结果不能取决于店员不知道的完整号码。推荐做法：给 bar_wine 加一栏，记\"客人是从哪一瓶沿用来的\"（或者记在这一瓶的存入记录上）。sameStore 里，原来是沿用的，重试必须带同一个 copyCustomerFrom，只比编号、不比号码；原来是现填的，才比现填的号码（那是店员自己填的，本来就知道）。请求带了 copyCustomerFrom 的那一边也只比编号，不再去读别的瓶的号码。退一步的做法是只比称呼和尾号，但商家端 WineStore 改了表单不换编号，现填号码中间改错一位再重试，会被当成同一次、悄悄留下错号，所以不推荐。再补一条测试：店员沿用客人存一瓶后，用同一个编号换着手机号重发，回的结果不能因号码对错而不同。",
+   "lens": "权限和安全",
+   "round": 1
+  },
+  {
+   "severity": "建议改",
+   "where": "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/wine/BarWineController.java:153-164（photo-upload）；/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarPhotoService.java:71-89（save）、115-126（read）",
+   "problem": "传照片只限单张 4 MB，不限张数也不限频率。传了没挂到记录上的照片（ref_id 为空）永远留在库里，没有任何清理，而且照样能用不登录、不过期的地址打开。",
+   "scenario": "① 任何一家开了存酒的店，任何一个店员账号（包括什么权限都没开的服务员，或者离职还没停用的账号），写个循环一直传接近 4 MB 的 JPG：传 1000 次就是 4 GB，进的是所有店共用的那一个 MySQL；备份脚本留 30 份，每份都带着这些照片。磁盘满了，全平台一起停。② 传上去不挂到存酒上，拿到的 /admin-api/bar/photo/view?id=..&k=.. 不用登录、永不过期，可以当免费图床，把任意图片挂在平台的域名下往外发，内容合规的风险落在平台头上。商家端自己用不着看没挂上的照片：WineStore 和取酒面板的缩略图用的都是本机地址（photoPath），不走这个地址。",
+   "fix": "① 后端限量：每个人（或每家店）没挂上的照片超过一定张数（比如一天 30 张）就报错；② read() 只放行已经挂上的照片（ref_id 不为空），或者没挂上的只在上传后一小时内能看。fix-e-wine ⑪ 现在先看的是一张还没挂上的照片，要跟着改成挂上以后再看；③ 加定时清理：没挂上、超过一天的删掉；④ 这几条写进 代码/说明.md 的上线清单。",
+   "lens": "权限和安全",
+   "round": 1
+  },
+  {
+   "severity": "小问题",
+   "where": "/Users/man/酒吧收银系统/代码/tests/isolation.test.mjs:332-409；/Users/man/酒吧收银系统/代码/tests/bar-wine.test.mjs:133-141",
+   "problem": "E 新加的几个改存酒的写操作，没有补\"别家店改不了\"的测试：edit、undo-take 没有\"B 店拿 A 店那一瓶的编号去改、去撤\"的用例；store 带 copyCustomerFrom（拿 A 店那一瓶的编号沿用客人）、take 或 edit 带 A 店的 photoId，也都没测。眼下代码靠框架自动加店铺编号，是拦得住的（lockStored/lockAny、copiedCustomer、attach 走的都是带店铺过滤的查询），只是没有测试守着。项目规矩是每加一类改数据的操作，都要补\"互相看不到、查不到、改不了、删不了\"的测试。",
+   "scenario": "以后要是有人把 lockAny 改成不带店铺过滤的写法（比如学看图接口那样包一层 TenantUtils.executeIgnore），B 店店主就能改 A 店客人的手机号、撤销 A 店的取酒，而现在的 375 条测试照样全过，没人发现。",
+   "fix": "在 bar-wine.test.mjs 的\"别家店碰不到\"或者 isolation.test.mjs 的\"存酒也串不了店\"里补几条：B 店店主 edit A 店那一瓶（改手机号），应报\"这瓶存酒不存在\"，A 店那一瓶不变；B 店店主 undo-take A 店刚取过的那一瓶，应报错，余量不回去；B 店在自己的单上存酒、copyCustomerFrom 填 A 店那一瓶的编号，应报\"只能沿用同一张单上的客人\"；B 店取自己的酒、编辑自己的酒时带 A 店的 photoId，应报\"照片没传上，请重拍\"，A 店那张照片仍能被 A 店挂上。",
+   "lens": "权限和安全",
+   "round": 1
+  },
+  {
+   "severity": "建议改",
+   "where": "代码/app/src/components/WinePanel.vue:353（takeOptions）、410-436（submitTake 出错后的 load()）、363-370（openTakePanel 把 takeTo 清成 -1）；代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/wine/BarWineController.java:50",
+   "problem": "取酒（剩几成）没有操作编号，靠\"只能往少里取\"防重做（控制器第 50 行、WinePanel 开头第 19-20 行都这么写）。但回包丢了以后面板会 load() 刷新详情，\"取完之后\"那排胶囊是按刷新回来的余量现算的（wineTakeOptions 只列比现在少的几档），店员选过的\"剩 5 成\"从面板上消失：takeTo 还是 50，可一个胶囊都不亮；关了面板再开，takeTo 直接清成 -1。这跟规矩 (f)\"回包丢了以后刷新，面板上店员选的东西不要被刷新回来的数据自动改掉\"是同一类问题。后端会拦，只在店员原样再点同一档时成立，面板却让他点不到那一档。",
+   "scenario": "一瓶剩 8 成，店员选\"剩 5 成\"点取酒。后端取成了，但回包丢了（店里 WiFi 断一下），面板写\"连不上服务器\"。刷新后余量已经是 5 成，胶囊只剩\"取完、剩 4 成……\"，刚才选的那一档看不到了。店员以为没取成，再选一档（比如\"剩 4 成\"，或者点两下\"取完\"），后端照做。同一次取酒记成了两次，客人剩下的酒少记了。只能靠店主\"撤销上次取酒\"补，而且只能撤最近一次。",
+   "fix": "最好照存酒的写法给取酒加操作编号：锁住这一瓶之后，第一次普通读就按编号查取酒记录，同一个编号直接回成功。面板上的编号只在取成了、或者报\"操作编号重复了\"时换，关面板再开也不换。最少也要做到两点：胶囊按打开面板那一刻的余量算，不跟着刷新变；刷新后发现余量已经等于店员选的那一档（或更少），就当取成了，关掉面板。",
+   "lens": "对照规矩和界面",
+   "round": 1
+  },
+  {
+   "severity": "建议改",
+   "where": "代码/app/src/utils/upload.ts:28-30（#ifdef H5 设 onWeb）、96-112（shrink 按 onWeb 分两路）、151-176（shrinkOnWeb）、182（release）",
+   "problem": "方案第 5 节写的是\"三端一份代码，只用 uni 自带的接口（uni.chooseImage、uni.compressImage、uni.uploadFile、uni.previewImage）\"，5.1 节写\"失败或 H5 不支持就用原图\"。实现却给网页版单独写了一套浏览器画布压缩（document.createElement('canvas')、new Image、URL.createObjectURL、revokeObjectURL），用条件编译切换。这是只有网页版才有的写法，跟 CLAUDE.md\"商家端只写一份代码……不依赖某个平台才有的东西\"相冲，方案和规矩清单里也没给用户过目。项目里原有的 scan.ts 用条件编译只是在网页版关掉一个功能，不是另写一套实现。",
+   "scenario": "以后调照片的质量、长边，或者查\"传上去的照片不对\"时，网页版和小程序、App 走的是两套代码：网页版会把 PNG、WEBP 一律转成 JPG，透明的地方铺白；只在一端出的问题，另外两端测不出来。小程序、App 的包里也带着用不到的浏览器代码。",
+   "fix": "照方案删掉 shrinkOnWeb 那一段，网页版原图上传，超过 4 MB 由后端报\"照片太大了，最多 4 MB\"。要是确实需要（吧台平板用网页版），写进 E 的\"跟方案不一样\"，等用户拍板后再留。",
+   "lens": "对照规矩和界面",
+   "round": 1
+  },
+  {
+   "severity": "小问题",
+   "where": "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarWineService.java:481-485（店主报错不计次数、只说\"手机号不对\"）、656-659（撤销取酒连照片一起撤回）、423-437 和 55-58（不能多存、沿用客人都把并台并进来的单算进去）；代码/app/src/components/WinePanel.vue:105、170（新词\"已锁定\"\"已锁定 · 找店主取\"）",
+   "problem": "这几条方案和规矩清单里都没有，都是做的时候 Claude 自己定的：\n- 方案 3.2 的 take 写的是\"手机号不对：次数加一\"，没有区分店主；实现里店主报错不计次数，提示也换成不带次数的\"手机号不对\"。\n- 方案只说撤销时余量回到取之前、取完的回到在存；实现里这一瓶显示的照片也换回上一张。\n- 方案写\"只能沿用同一张单上的\"；实现里并台并进来的单也算同一张单。\n- 5.10 用词表里没有\"已锁定\"。\n这几样单看都说得通，但店里用的时候都感觉得到。",
+   "scenario": "用户正在手机上逐条核对《待你核对的规矩》（第 304、313、314、331、335 条），这几样他看不到。以后照清单改规矩时，这几处会漏改，或者跟他以为的不一样。",
+   "fix": "写进 E 的\"跟方案不一样\"，补进《待你核对的规矩》请用户过目（如果交付记录里已经列了，这条可以忽略）。\"已锁定\"\"已锁定 · 找店主取\"照 06 第 1.7 节对一遍用词，跟\"已过期 · 找店主延期\"放在一起给用户看。",
+   "lens": "对照规矩和界面",
+   "round": 1
+  },
+  {
+   "severity": "小问题",
+   "where": "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/dal/dataobject/BarWineSettingDO.java:10；代码/backend/sql/bar/050_wine_more.sql:7",
+   "problem": "这两处说明还写着\"照记账设置的写法：第一次读时没有就插一行，插不进就重查\"。实际代码不是这样：BarWineService.defaultDays()（第 749-753 行）只读、不插行（为了平台进店只读），只有店主保存时才插一行，没有这一行就按 90 天。这本身也是跟方案 2.2 不一样的地方，但注释还是方案的说法，两边对不上。",
+   "scenario": "以后有人照这两处说明，以为每家店都有一行存酒设置，直接 selectOne 后取 getDefaultDays()。没设过的店是空，会出空指针，或者存出没有到期日的酒。",
+   "fix": "两处说明都改成\"只在店主保存时插一行；没有这一行按 90 天，读的时候不插（平台进店只读）\"，并把这一处写进 E 的\"跟方案不一样\"。",
+   "lens": "对照规矩和界面",
+   "round": 1
+  },
+  {
+   "severity": "小问题",
+   "where": "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarWineService.java:308-326（sameStore）；代码/app/src/components/WineStore.vue:17-18（操作编号的说明）",
+   "problem": "同一个操作编号再来时，sameStore 拿那几瓶\"现在\"的余量、客人、酒去比。可这几样存进去以后会被取酒、编辑、撤销改掉，拿来判断\"是不是同一次\"不稳。WineStore 开头的说明\"改了填的东西也不换（回包丢了以后改了再点，后端照样认出存过了，不会多存）\"也跟实际不符：\n- 改了酒、余量、瓶数、客人：后端报\"操作编号重复了，刷新后再试\"，面板换新编号，再点一次就多存一份。\n- 改了酒柜、存多久、照片：后端原样回上次那几瓶，面板当成功关掉，新填的那几样连同照片都悄悄没存上，照片也一直挂不上。",
+   "scenario": "存一瓶未开封的，回包丢了，草稿和编号都留着（关面板也在）。这瓶随后被取了一部分，余量变成 5 成。店员再打开\"新增存酒\"，草稿原样恢复，点\"存入\"：后端比余量对不上，报\"操作编号重复了，刷新后再试\"，面板换了编号；店员照提示再点一次，同一瓶酒在库里存成了两条。",
+   "fix": "查重只比存进去那一刻就定下、以后不会变的东西：比如这几瓶存入记录上的余量（bar_wine_log 的存入那条）、存的人、单号、瓶数。客人、酒要比的话，比存入时的样子，不比现在的。WineStore 开头的说明改成实际行为，写清改了酒柜、存多久、照片再点会被当成同一次。",
+   "lens": "对照规矩和界面",
+   "round": 1
+  },
+  {
+   "severity": "建议改",
+   "where": "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarWineService.java:308-321（sameStore；doStore 在 :208-212 调它，排在判断单子状态和可存几瓶之前）",
+   "problem": "存酒查重比客人时，拿重发请求里手填的手机号去跟上一次沿用来的完整号码比：对上就回成功，对不上就报\"操作编号重复了\"。店员用沿用客人的方式存一瓶以后，可以用同一个操作编号反复重发，每次换一个手机号，看回包就知道号码对不对。这样试不加错误次数、不受 5 次锁限制、不多存一瓶，单子存满、清台以后也照样能试。等于绕开了\"店员只拿尾号\"和取酒那里的 5 次锁，跟评审第 3 条\"搜索框能试出号码\"是同一类口子。反过来也能试：先手填一个猜的号码存一瓶，再用 copyCustomerFrom 指向任意一瓶重发去比（sameStore 里沿用时不查是不是同一张单），只是每猜一次要多存一瓶，动静大一些。",
+   "scenario": "在新建的测试店里试过（脚本是 scratchpad/ereview/oracle.mjs，跑完店已删）：店主从单上给王先生（13812345678）存一瓶。店员调 order-items 只看到尾号 5678，用沿用客人的方式再存一瓶（操作编号 R）。店员带着 R 重发，客人改成手填\"王先生 + 猜的号码\"：猜 13800005678、13811115678、13812340000 都回 1100017001，猜 13812345678 回 0 和那一瓶的编号。单上存满以后再猜对，照样回 0。两瓶的 phone_miss 都还是 0。写个脚本把中间 6 位挨个试，最多一百万次就能拿到完整号码。",
+   "fix": "存酒时记下客人是不是沿用来的。比如 bar_wine 加一栏 customer_from，记源那一瓶的编号，放进新的建表脚本 054；也可以记在存入那条记录上。sameStore 比客人时分两种：原来是沿用的，只认同样带 copyCustomerFrom、而且源是同一瓶的重发，带手填号码的一律报\"操作编号重复了\"，不去比号码；原来是手填的，照现在比（号码是这个人自己填的，不泄露），但重发带 copyCustomerFrom 的一律报重复。fix-e-wine ⑬ 补两条：沿用存一瓶以后，用同一个编号带手填的正确号码重发，要报 REQUEST_ID_REUSED；手填存一瓶以后，用同一个编号带 copyCustomerFrom 重发，也要报。",
+   "lens": "并发、防重、老数据和照片",
+   "round": 1
+  },
+  {
+   "severity": "建议改",
+   "where": "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarWineService.java:627-664（undoTake 只按\"这一瓶现在最近的一条\"撤）；BarWineController.java:204（undo-take 入参只有 id）；代码/app/src/components/WinePanel.vue:473-479（undo 只传 w.id）",
+   "problem": "撤销接口不带\"要撤的是哪一条取酒\"，后端撤的永远是锁住那一刻最近的一条。店主看的详情是打开时取回来的，不会自己刷新。他看着\"阿杰 20:02 取到 5 成\"点撤销，如果中间有人又取了一次，撤掉的就是那个人的。回包丢了再点也一样：中间有人取过，就会连撤两次。WinePanel 开头注释和控制器注释里写的\"撤销只能撤最近一次，回包丢了再点一次后端会拦（不会多撤）\"，只在中间没人取过时成立。",
+   "scenario": "测试店里试过（scratchpad/ereview/undo-race.mjs）：阿杰把一瓶取到 5 成，店主打开详情（canUndo=true，最近一条是阿杰那次）。这时小周在另一台手机上取到 2 成。店主照刚才看到的点撤销，回 0，撤掉的却是小周那次：记录写\"撤销 12-01 10:21 小周的取酒\"，余量回到 5 成，阿杰那次没撤。同一个客人一晚上倒好几次的瓶子，就会碰上这种情况。",
+   "fix": "undo-take 多带一个 logId（店主看到的那一条，就是详情的 logs[0].id）。后端锁住这一瓶以后，核对最近一条的编号是不是 logId，不是就报 WINE_UNDO_INVALID，或者加一个新码\"这瓶刚有人取过，刷新后再看\"。WinePanel 的 undo 改成传 w.logs[0].id。补一条测试：店主看过详情以后别人又取了一次，带旧的 logId 撤销要被拒；回包丢了再点也要被拒。",
+   "lens": "并发、防重、老数据和照片",
+   "round": 1
+  },
+  {
+   "severity": "小问题",
+   "where": "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarWineService.java:598-603（edit 改余量时直接用传来的数盖掉）；代码/app/src/components/WineStore.vue:434-437（拿打开面板那一刻的余量判断改没改）",
+   "problem": "店主编辑余量时，前端拿打开面板那一刻的余量判断改没改，后端直接用传来的数盖掉，不看这期间有没有人取过。店主照旧画面改余量，会把别人刚取掉的又加回去。回包丢了再点一次保存，也会把中间那次取酒盖掉。界面上没有任何提示，只有记录里能看出来。",
+   "scenario": "店主打开编辑时这瓶是 8 成，想改成 7 成。这时店员把这瓶取到 5 成。店主点保存，后端照收到的 70 写回，余量从 5 成变回 7 成，客人白多了两成。记录写的是\"余量 约5成→约7成\"。",
+   "fix": "编辑时多带一个\"打开时看到的余量\"（比如 remainSeen，前端取 editing.value.remain）。后端锁住这一瓶以后，如果这次要改余量，而现在的余量不等于 remainSeen，就报\"这瓶刚有人取过，刷新后再改\"。别的几样（称呼、手机号、酒柜）不受影响。",
+   "lens": "并发、防重、老数据和照片",
+   "round": 1
+  },
+  {
+   "severity": "小问题",
+   "where": "代码/app/src/components/WineStore.vue:386-393（收到 REQUEST_ID_REUSED 就换新编号），注释在 :17-18",
+   "problem": "注释写的是\"改了填的东西也不换（回包丢了以后改了再点，后端照样认出存过了，不会多存）\"，但后端只在酒、余量、瓶数、客人都一样时才认得出。改了其中一样，后端报\"操作编号重复了，刷新后再试\"，这时说明上一次其实已经存进去了。前端随手换一个新编号，店员照提示再点一下，就又存了一瓶。另外后端比的是这几瓶\"现在\"的余量和客人：上一次存成以后马上有人取了一点、或者店主改了称呼，原样重发也会走到这一步。",
+   "scenario": "存酒页新增存酒：王先生、未开封 1 瓶，点存入，回包丢了（其实已经存进去了）。店员发现称呼写错，改成\"王总\"再点，报\"操作编号重复了，刷新后再试\"。再点一下就存成第二瓶。名单里多出一瓶，两瓶都能取。从单上存的会被\"可存几瓶\"挡住，从存酒页存的没有挡。",
+   "fix": "在这个面板里，收到 REQUEST_ID_REUSED 就说明这个编号已经存成了。不要换个编号让下一下变成新的一次，改成提示\"上一次已经存进去了\"，清掉草稿，关掉面板，刷新名单（从单上存的刷新可存几瓶）。真要再存一瓶，让店员重新打开面板。:17-18 的注释同步改掉。",
+   "lens": "并发、防重、老数据和照片",
+   "round": 1
+  },
+  {
+   "severity": "小问题",
+   "where": "代码/app/src/components/WinePanel.vue:426-435（取酒报错后只刷新、面板留着），:353（takeOptions 跟着刷新回来的余量变）",
+   "problem": "只取一部分时回包丢了（其实已经取成了），报错后会刷新详情，余量变成取完以后的数，\"取完之后\"那一排按新余量重排。店员选的那一档不在里面了，一个都不亮，按钮却还亮着。再点一下报\"取完之后剩的要比现在少\"，店员以为没取成，换一档再取，就多取了一次。后端\"只能往少里取\"拦得住原样重发，拦不住换一档。",
+   "scenario": "一瓶 8 成的酒取到 5 成，回包丢了。面板上那一排变成\"取完、剩 4 成……剩 1 成\"，没有选中的。点\"取酒\"报错，店员改选\"剩 4 成\"再点，又取了一次（5 成到 4 成），这瓶记少了一成，交班单上也多一次取酒。",
+   "fix": "取酒报的不是手机号不对、锁住、过期、照片这几种错时，刷新完先看一眼：这一瓶已经不在存了，或者余量已经小于等于选的那一档（takeTo > 0 时），就当上一次取成了，关掉面板，提示\"刚才已经取过了\"。另外，选的那一档不在新的选项里时，把 takeTo 清成 -1，让按钮变灰。",
+   "lens": "并发、防重、老数据和照片",
+   "round": 1
+  },
+  {
+   "severity": "建议改",
+   "where": "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarLedgerService.java:243-261, 289-292（前端接法在 代码/app/src/components/ExpenseSheet.vue:112-114）",
+   "problem": "零散开销（记一笔，没选现金支出）按操作编号查重时，会比较“记在哪个营业日”。没选日子的请求（记今天），这个营业日用的是重试那一刻的“今天”（第 244 行 bizDate = today）。第一次请求和重试之间营业日一换天，同一次记账就会被判成“操作编号重复了”（第 292 行）。前端收到这个错误码就作废编号、清掉签名（ExpenseSheet.vue 第 112–114 行），店员再点一次“记下”就换新编号，又记一笔。同一笔开销在账上记了两遍，记账、老板工作台的今日支出、小结的支出和本月累计都多算这一笔。现金支出没有这个问题：BarShiftService.insertExpense 没指定班次时不比班次。",
+   "scenario": "已在一家新建的测试店里照下面的步骤走了一遍，确认会出错：早上 7 点，隔夜的班还开着（营业日 11-30）。店员在“记一笔”里记 120 元进货，没选日子，后端记在 11-30，但回包丢了。接着有人交了班，“今天”变成 12-01；没开班时过了早上 6 点也会这样换天。店员用同一个编号、同样的内容再点“记下”，后端这次算出的营业日是 12-01，跟库里那笔的 11-30 对不上，返回 1100017001“操作编号重复了，刷新后再试”，库里此时只有 1 笔。前端作废编号后，店员再点就记成 12-01 的第二笔。第一笔的“哪天动手记的”是 11-30，不会出现在 12-01 的“今天记的”里，店员没办法发现已经记过了。结果这 120 元在 11-30 和 12-01 各算一次。",
+   "fix": "后端查重改成：请求没带日子（记今天）时不比营业日，只核对库里那一笔当时也是“记今天”的，即 bizDateOf(done) 等于 recordDateOf(done)；带了日子的照旧比日子，fix-e-ledger ⑧ 的“换了日子报操作编号重复了”仍然成立。具体做法：sameOrReused 改为接收原始的 date（可为空）。date 为空时，要求 Objects.equals(bizDateOf(done), recordDateOf(done))；date 不为空时，比 bizDateOf(done) 和 date。第 260、284 行两处调用都要跟着改。补一条测试：开一班，把营业日改成昨天（setShiftBizDate），记一笔（不带日子）；交班后用同一个编号、同样的内容重试，应返回同一笔，库里仍只有 1 笔。",
+   "lens": "账对得上",
+   "round": 1
+  },
+  {
+   "severity": "建议改",
+   "where": "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarWineService.java:236-248（doStore 数单上的份数和已存瓶数）、404-417（orderItems 按酒款合并）、464-470（drinkItems 只按 productId 取）；代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/wine/BarWineController.java:360-369（OrderProductVO 不带规格）",
+   "problem": "在单上存酒时，\"可存几瓶\"只按酒款（productId）合并，不看规格。整改 C 明确支持同一款酒用规格分\"单杯\"\"整瓶\"（BarGrouponService 开头注释），所以单上\"麦卡伦 12 年 · 单杯\"和\"整瓶\"是同一个 productId。drinkItems、orderItems 把两种都算成可存的份数；面板上只写\"麦卡伦 12 年 可存 2 瓶\"，看不出客人是按杯点的；存进去的那一瓶，酒名里也没有规格。E 新加的\"不能多存\"（存进去的瓶数不能超过单上的份数），碰到按规格卖的酒就管不住了：按杯点的份数被当成了整瓶数。",
+   "scenario": "酒单上的麦卡伦 12 年有两个规格：单杯 ¥88、整瓶 ¥1280。客人只点了 2 单杯，结清后在桌台详情点\"存酒\"，列表显示\"麦卡伦 12 年 可存 2 瓶\"。店员选\"未开封 × 2\"存入，后端算出 left = 2 − 0，放行。之后客人报对手机号就能取走 2 整瓶，单上只收了 176 元。从团购套餐里的杯（kind 2，规格是\"整瓶\"）和单点的单杯混在同一张单上时，两种份数也会加在一起算。",
+   "fix": "orderItems 和 doStore 的分组键改成\"productId + specText\"：份数只数同一规格的那几行，已存瓶数也按同一规格数（bar_wine 加一栏规格，存的时候写上）。OrderProductVO、StoreCmd 带上规格，面板每一行写出规格。按杯卖的规格算不算能存，要问用户；在用户定之前，最少也要把规格显示出来，让店员看得到是按杯点的，别让同名的整瓶把份数混在一起。",
+   "lens": "钱和数",
+   "round": 2
+  },
+  {
+   "severity": "小问题",
+   "where": "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarDigestService.java:208-211（让利那句：names 取的是 value != 0 的几样，offAmount 是四样正负相加）",
+   "problem": "小结里让利那句，列名字时取的是\"不等于 0\"的几样，负数也列进去了；合计却是四样正负相加。反结账那天，被冲回的那一样是负数（比如冲回前一天的打折），句子照样写成\"打折、抹零、优惠共 X 元\"。读起来像这一天给过打折，X 也比这一天真正让出去的少。合计本身跟交班单四格之和一致，错在列出来的名目和数对不上。",
+   "scenario": "11-30，A3 打 9 折结清，让了 13.60。12-01 反结账 A3，还没重新结清；同一天别的单抹零 0.50，还用了一条让 30 元的预设优惠。12-01 的小结：打折 −13.60、减免 0、抹零 0.50、优惠 30，合计 16.90，大于 0，于是写成\"打折、抹零、优惠共 16.90 元。\"实际上这一天没给过打折，真正让出去的是 30.50 元。",
+   "fix": "names 只列大于 0 的几样。合计要继续等于四样之和（跟交班单对得上）的话，有负数时在后面补一句，比如\"（已减去反结账冲回的打折 13.60 元）\"；或者名字和合计都只算大于 0 的，负数另起一个分句\"反结账冲回 13.60 元\"。选哪种都要同步改 fix-e-digest ④ 里对四格之和的断言和类开头的说明。",
+   "lens": "钱和数",
+   "round": 2
+  },
+  {
+   "severity": "小问题",
+   "where": "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarWineService.java:428-435（orderItems 里 wines 查询和 last、customer 那几行）；同文件 375-381（copiedCustomer）、440-442（storable）；入口 controller/admin/wine/BarWineController.java:129-154（order-items 只看模块开没开）",
+   "problem": "在单上存酒之前取\"这张单上能沿用的客人\"时，后端从这张单（含并进来的单）存过的所有酒里取最新那一瓶，不看它的状态：已取完、已作废的那一瓶也照样回它的称呼、手机尾号和编号。而且 storable() 只要求单子是进行中或已结账，清台很久的老单也算；这个接口除了\"开通了存酒\"不查别的权限，店里任何人（包括什么权限都没开的服务员）都能调。这跟 3a-20\"已取完、已作废的只给店主\"对不上：店员按编号取不到取完、作废的那几瓶（get 报\"这瓶存酒不存在\"），名单里也没有，但从这里能拿到那几位客人是谁。",
+   "scenario": "订单编号是挨着的，/bar/order/get 也是谁都能看。一个店员（比如要离职的）照着编号把 /bar/wine/order-items?orderId=1、2、3…… 挨个调一遍，就能把以前所有在单上存过酒的客人（称呼、手机尾号，再加上 order/get 里的桌号、喝了什么）整理成一张单子，包括早就把酒取走、或者被作废了的。拿到的 wineId 还能当 copyCustomerFrom 用（copiedCustomer 也不看那一瓶的状态），在那张单上给这位客人再建一瓶。完整手机号拿不到，所以只是小问题。",
+   "fix": "orderItems 里算 customer 时只从还存着的那几瓶里挑最新的（wines 过滤 status = STATUS_STORED 以后再取第一瓶，都没有就回空）；copiedCustomer 也加一条\"那一瓶必须还存着\"，不是就报 WINE_CUSTOMER_INVALID。商家端不用改：没得沿用时本来就显示\"客人称呼、手机号\"两个框。要不要再给\"在单上存\"限一个时间（比如跟今日订单一样最多往前 7 天，或者只到清台后若干天），属于改规矩，先问用户。fix-e-wine ④ 补一条：单上那一瓶取完（或作废）以后，店员调 order-items 回的 customer 是空，拿它的编号 copyCustomerFrom 被拒。",
+   "lens": "权限和安全",
+   "round": 2
+  },
+  {
+   "severity": "小问题",
+   "where": "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarWineService.java:696-706（edit：有 photoId 就记\"新照片\"再 attach）、:722-730（undoTake：先判 canUndo，再比 logId）；代码/app/src/components/WineStore.vue:460-463（报 PHOTO_NOT_EXISTS 就 dropPhoto）；代码/app/src/components/WinePanel.vue:550-558（撤销走 act，报错原样写出来）",
+   "problem": "编辑和撤销都没有操作编号。控制器第 53 行的说法是\"别的几样改两遍结果一样\"，靠这个防回包丢了再点。但照片这一样不是这样：同一张照片第二次 attach 一定挂不上（ref_id IS NULL 的条件不成立），整个编辑回滚，报\"照片没传上，请重拍\"。撤销也一样：第一次撤成了，最近一条已经是\"撤销取酒\"，再点一次报\"只能撤销最近一次取酒\"。两种情况都是上一次已经做成了，界面上却显示没做成。规矩 (f) 把编辑、撤销都列进了\"回包丢了要能再点\"的面板。",
+   "scenario": "店主在编辑里改了手机号，又拍了一张新照片，点保存。后端已经改好，照片也挂上了，但回包丢了，面板显示\"连不上服务器\"。店主再点一次保存：手机号已经是新的，不算改；photoId 还在，又记一次\"新照片\"，attach 挂不上，整个回滚，报\"照片没传上，请重拍\"。前端 dropPhoto 把缩略图换回旧照片。店主以为新照片没存上，重拍一张再保存，记录里就多一条\"编辑 · 新照片\"，库里多一张照片（第一张其实已经是这瓶现在的照片）。撤销：回包丢了再点，详情里出红字\"只能撤销最近一次取酒\"，其实已经撤了。",
+   "fix": "后端 edit：photoId 已经挂在这一瓶自己的某条记录上（bar_photo.ref_id 指向的 bar_wine_log.wine_id 就是这一瓶），就当照片没改，不记\"新照片\"，也不再 attach。undoTake：logId 指的那条取酒已经撤销了，而且最近一条就是撤它的\"撤销取酒\"，直接回成功。也可以在前端改：碰上这两种报错先刷新，刷新后已经是做完的样子就当成功，跟取酒的 tookAlready 一个写法。",
+   "lens": "对照规矩和界面",
+   "round": 2
+  },
+  {
+   "severity": "小问题",
+   "where": "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarDigestService.java:149-158",
+   "problem": "支出那句后面一律接\"本月（当月）累计…，单看一天不准，以月累计为准\"。看的是 1 号时，本月累计就是这一天，同一个数在同一句里写了两遍，\"以月累计为准\"也说不通。店刚开始用的第一天，前面又没记过开销的，也是这样。这违反 06 第 1.5 节\"同一个数、同一个状态，一屏只出现一次\"。",
+   "scenario": "每个月 1 号看小结，第二句是\"花了 2,350 元（其中摊到这一天的房租工资水电 2,200 元），这一天亏 150 元；本月累计亏 150 元，单看一天不准，以月累计为准。\"fix-b-split 测试里断言的也是\"这一天净剩 1,366 元；本月累计净剩 1,366 元，单看一天不准……\"。",
+   "fix": "date 是 1 号（这个月 1 号到这一天只有一天）时，不接本月累计那半句，monthBalance 照填。也可以更宽一点：月累计的收入、支出、结余跟这一天的完全一样时不写。",
+   "lens": "对照规矩和界面",
+   "round": 2
+  },
+  {
+   "severity": "小问题",
+   "where": "代码/app/src/components/WinePanel.vue:160-165（logText）",
+   "problem": "后端给\"撤销取酒\"那条记录写了说明\"撤销 11-29 20:02 阿杰的取酒\"，交班单也照这句写。商家端存酒详情的记录里只写\"撤销取酒 · 剩余约 8 成\"，说明没显示出来。规矩第 331 条给用户看的原话是\"另记一条'撤销 11-29 20:02 阿杰的取酒'\"，用户照这条去核对，在存酒详情里看不到这句话。编辑记录写了说明，撤销记录不写，前后也不一致。",
+   "scenario": "店主撤销了阿杰 20:02 那次取酒，打开这瓶的详情：那条取酒划了线、标\"已撤销\"，下面新多一条\"撤销取酒 · 剩余约 8 成\"，看不出撤的是谁哪一次。只有翻交班单才看得到\"撤销 11-29 20:02 阿杰的取酒\"。",
+   "fix": "logText 里撤销取酒（WINE_LOG_UNDO）也写 note，比如\"撤销取酒 · 撤销 11-29 20:02 阿杰的取酒\"，或者直接用 note。没有 note 的才写余量。",
+   "lens": "对照规矩和界面",
+   "round": 2
+  },
+  {
+   "severity": "小问题",
+   "where": "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarPhotoService.java:39-46、61、96-104、148；enums/ErrorCodeConstants.java（PHOTO_TOO_MANY、WINE_UNDO_STALE、WINE_EDIT_STALE）；代码/app/src/components/WineStore.vue:397-402；代码/app/src/components/WinePanel.vue:500-505；代码/backend/sql/bar/054_wine_dedupe.sql",
+   "problem": "前几轮核对后改代码时，新加了几条店里用得着、碰得到的规矩。方案里没有，《待你核对的规矩》里也没有，有的跟方案原话相反：\n① 一个人一天里传了、没挂上的照片最多 30 张，再传报\"没存的照片太多了，明天再拍\"。没挂上的照片过一天真删掉。没挂上的照片地址打不开。方案 3.0.6 写的是\"拍了没存的照片留在表里，接正式存储时一起清\"，7.2⑪ 写的是\"传完不带登录直接打开能看到\"。\n② 存酒回包丢了以后改了填的再点，报\"上一次已经存进去了\"，主按钮变成\"关闭\"。这时存进去的是改之前那一版（比如手机号填错的那一版），面板不说存的是哪一版，名单里也不选中那一瓶。\n③ 取酒回包丢了、刷新后看到已经取过，就关掉面板，用红字（wn-err）写\"刚才已经取过了\"，看着像报错。\n④ 编辑改余量要带上打开时的余量，不对报\"余量刚变过，刷新后再改\"。撤销要带上看着的那一条，不对报\"这瓶刚有人取过，刷新后再看\"。\n⑤ 多了 054 建表脚本（方案只到 053）。",
+   "scenario": "用户核对规矩时看不到这几条。等到店员在店里碰上\"没存的照片太多了，明天再拍\"\"上一次已经存进去了\"，或者存进去的是改之前那一版，客人来取酒时手机号对不上，用户才第一次知道有这些规矩。",
+   "fix": "写进 E 的返回\"跟方案不一样的地方\"，说清理由。收尾时接着编号补进《待你核对的规矩》，请用户过目。②里的提示建议写明\"按改之前填的存进去了\"。③的\"刚才已经取过了\"不要用红色的报错样式。",
+   "lens": "对照规矩和界面",
+   "round": 2
+  },
+  {
+   "severity": "建议改",
+   "where": "代码/app/src/components/WineStore.vue:198-211（loadItems 里 fresh && !customerTouched 才默认沿用），290-294（只有点胶囊才把 customerTouched 置真），557-566（称呼、手机号两个框）；说明在第 23 行",
+   "problem": "只有点\"沿用某某／其他客人\"胶囊才算动过客人，在\"客人称呼\"\"手机号\"两个框里打字不算。在单上存、这张单已经存过一瓶时，如果 getWineOrderItems 晚回来，店员先填好的新客人会被它改掉：面板自动切成\"王先生 · 尾号 6621\"（沿用），两个框收起来，填的称呼和手机号不再发给后端。这跟第 23 行说明\"取回来的数不改店员选过的东西\"对不上，也是规矩 (f) 说的那类问题：取回来的数改掉了店员填的。",
+   "scenario": "吧台信号差，同一桌两位客人各存一瓶。存第二瓶时，店员一打开面板就先填第二位客人的称呼和手机号（酒要等单上的酒取回来才能选）。这时回包到了，面板切成沿用上一位客人。店员没留意，选好酒点\"存入\"，这瓶记到了第一位客人名下（copyCustomerFrom）。第二位客人来取时报自己的手机号，取不了，只能找店主改。",
+   "fix": "两个输入框加 @input=\"customerTouched = true\"。也可以改成两个框都还空着时才默认沿用。",
+   "lens": "并发、防重、老数据和照片",
+   "round": 2
+  },
+  {
+   "severity": "小问题",
+   "where": "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarWineService.java:696-707（edit 里只要带了 photoId 就算\"新照片\"，再去 attach）；代码/app/src/components/WineStore.vue:460-463、349-353（编辑收到 PHOTO_NOT_EXISTS 就 dropPhoto，换回打开时的旧照片）；BarWineController.java:53 注释",
+   "problem": "编辑没有操作编号，靠\"改两遍结果一样\"防重做，但照片不是这样。第一次编辑已经把这张照片挂上了，原样再发一次，attach 带条件 ref_id IS NULL 挂不上，整个编辑回滚，报\"照片没传上，请重拍\"。我建了一家临时店核实过：同一个编辑请求，第一次回 0，原样再发回 1100011018，库里照片和\"编辑\"记录都只有第一次那一份。前端收到后把缩略图换回打开面板时的旧照片，提示重拍，其实第一次连同照片早已存上。控制器第 53 行说\"别的几样改两遍结果一样\"，对照片不成立。",
+   "scenario": "店主编辑一瓶酒（比如改称呼、拍一张新照片），点保存后回包丢了，他再点一次保存，就看到旧照片和\"照片没传上，请重拍\"。照提示重拍再存，这瓶又挂一张照片，多一条\"编辑 · 新照片\"记录。只改了照片的，再点保存就直接关面板，店主不知道到底存上没有。",
+   "fix": "后端二选一：edit 里这张照片已经挂在这一瓶自己的记录上（或者这一瓶现在的 photoUrl 就是这张的地址），就当照片没改，不报错。或者前端编辑时收到 PHOTO_NOT_EXISTS，先重取这一瓶：photoUrl 已经是刚传的那张，就当存上了，关面板。",
+   "lens": "并发、防重、老数据和照片",
+   "round": 2
+  },
+  {
+   "severity": "小问题",
+   "where": "代码/app/src/components/WinePanel.vue:397-412（openTakePanel：有草稿就 takeFrom = d.from、takeTo = d.to、takePhone = d.phone）；说明在第 19-23 行",
+   "problem": "没取成的那一次只要后端报了别的错，草稿就一直留着：手机号报错、被锁住、过期、这瓶刚被取完或作废，都不删。只有取成了、报\"操作编号重复了\"、刷新后认出已经取过，才删草稿。下次打开同一瓶，\"取完之后\"那一排还照草稿里的旧余量排。余量变少了，能靠后端报\"取完之后剩的要比现在少\"重新排。余量变多了（店主编辑改多、店主撤销了一次取酒）就没法纠正：选项被卡在旧余量下面，上次选的那一档、上次报错的手机号也照样预先填着。",
+   "scenario": "店员取一瓶剩 5 成的酒，客人报错手机号，没取成，客人走了。后来店主发现余量记错了，编辑成 8 成。客人下次来，店员打开取酒，头上写着\"剩余约 8 成\"，下面却只有\"取完、剩 4 成……剩 1 成\"，而且\"剩 4 成\"已经选上了。客人只喝了一点，店员只能选 4 成，余量记少了。这个草稿只有取成一次才会消失。",
+   "fix": "takeFrom.value = d ? Math.max(d.from, w.remain) : w.remain，只往上调，不往下调。回包丢了、其实取成的那种，余量只会变少，不影响选中的那一档还在。也可以在重新打开时，看这一瓶现在的余量比草稿记的多，就把旧草稿清掉。",
+   "lens": "并发、防重、老数据和照片",
+   "round": 2
+  },
+  {
+   "severity": "小问题",
+   "where": "代码/app/src/components/WinePanel.vue:126-131（店主名单上\"延期\"一点就延）、522（extend 直接 act）；代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarWineService.java:593-606（每调一次，就在现在的到期日上再加 30 天）",
+   "problem": "延期不带操作编号，也不带\"店主看到的到期日\"，回包丢了再点一次就延了两回。这个毛病原来就有，不是 E 新加的。但 E 起过期的酒连店主也要先延期才能取，延期成了取酒的一步，客人在吧台等着。E 又在名单上加了店主一点就延、不用确认的\"延期\"。延多了没法改回来：编辑改不了到期日。",
+   "scenario": "客人来取过期的酒，店主在名单上点\"延期\"。回包丢了，act() 报\"连不上服务器\"；刷新也没成功，名单上还是\"延期\"。店主再点一下，这瓶延了 60 天，记录里两条\"延期\"。刷新成功了也一样：详情里错误提示还留着，店主可能又从\"更多\"里点\"延 30 天\"。",
+   "fix": "照编辑余量 remainSeen 的写法，延期带上店主看到的到期日（expireSeen），跟现在的对不上就报\"刚延过，刷新后再看\"。或者给延期也带操作编号。",
+   "lens": "并发、防重、老数据和照片",
+   "round": 2
+  },
+  {
+   "severity": "建议改",
+   "where": "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarShiftService.java:247-249（addExpense 不带 shiftId 时先 requireOpen，后按操作编号查重；这是 A 的接口，E 的\"记一笔\"选现金支出就走它）；代码/app/src/components/ExpenseSheet.vue:111-125（submit 出错后留着草稿，换了付款方式就换新编号）",
+   "problem": "\"记一笔\"选了现金支出，第一次其实已经记上了，只是回包丢了；如果这期间这一班被交掉，用同一个操作编号再点时，后端会先查\"有没有进行中的班\"，直接报\"现在没有进行中的班\"（1_100_008_001），根本走不到按编号查重那一步。店员看到的意思是\"没开班、没记上\"，很自然会把\"现金支出\"点掉，改成普通的零散开销再记一次（签名变了，前端换新编号）。结果同一笔钱在记账里算了两遍：钱箱那笔记在刚交掉的那一班里，零散开销又记一笔。这违反\"现金支出在交班单和记账里只算一次\"。",
+   "scenario": "已实测：新建测试店，脚本是 /private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/ereview/r3-cash-retry.mjs。步骤：开班；阿杰用编号 R 记一笔现金支出，冰块 60 元，成功（当作回包丢了）；交班；再用编号 R 点一次，回 [1100008001, \"现在没有进行中的班\"]；照提示改成不选现金支出、新编号，再记 60 元。结果记账今天\"冰块水果\"是 120 元、2 笔，钱箱实际只拿了 60 元。交班单那一班扣 60 元是对的，但记账页、老板工作台的今日支出和今日结余、小结的支出、结余和本月累计都多算了 60 元。前提是\"回包丢了\"加上\"这期间交了班\"，不常见，但打烊交班时网络一卡就会碰上。",
+   "fix": "在 BarShiftService.addExpense 不带 shiftId 的那条路上：requireOpen 报 SHIFT_NOT_OPEN 时，如果带了操作编号，就在事务外面按编号查一次，比法跟 insertExpense 撞唯一索引后一样（同一个人，金额、类别、说明都一样，不比班次）。查到了就原样回那一笔的编号（它记在刚交掉的那一班里）；查不到再照旧报\"现在没有进行中的班\"。这样前端收到的是\"记成了\"，草稿会清掉，不会再被改成零散开销重记一遍。照 store 撞唯一索引后在事务外面查的写法做，不违反规矩 (b)：这条路上没有可锁的东西。补一条测试：记现金支出 → 交班 → 同一个编号再点，回同一个编号，记账里只有一笔。",
+   "lens": "账对得上",
+   "round": 2
+  },
+  {
+   "severity": "小问题",
+   "where": "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarDigestService.java:208-211（让利那句的名单用 filter(e -> e.getValue() != 0)）",
+   "problem": "小结让利那句列名字时，取的是打折、减免、抹零、优惠里\"不等于 0\"的几样。当天因为反结账冲回、变成负数的那一样，也被列进\"……共 X 元\"。读起来像这一天也给了这一样优惠，其实是冲回去了。合计数本身没错，等于交班单四格之和，只是名字会误导。另一个方向：当天有正有负、合计不大于 0 时（照方案\"合计不大于 0 就不写\"），这一天实际给出去的打折就一个字都不提。",
+   "scenario": "已实测（脚本同目录下的 r3-crossday.mjs）：昨天一单抹零 0.50 元已结清；今天反结账、取消抹零、补收 0.50 元，今天另一单打 9 折让了 13.60 元。今天的小结写\"打折、抹零共 13.10 元，退款 68 元。\"；交班单上是打折 13.60 元、抹零 −0.50 元。老板会读成\"今天打折加抹零一共让了 13.10 元\"，以为今天也抹了零。反过来：今天打折 6.80 元，同时反结账昨天一单\"熟客 8 折\"（优惠 −13.60 元），合计是负的，整句不写，今天打的那 6.80 元折小结里看不到。",
+   "fix": "名字只列大于 0 的几样。有负数的那几样另外写一个分句，比如\"打折 13.60 元，反结账冲回抹零 0.50 元\"；或者有正有负时不并成一个\"共 X 元\"，分开写。合计不大于 0、但有正数的那几样，至少把正数的写出来。这是 Claude 定的用词，改之前放进\"待你核对的规矩\"，等用户定。数还是照交班单四格，不动算法。",
+   "lens": "账对得上",
+   "round": 2
+  }
+ ],
+ "fix": {
+  "handled": [
+   {
+    "where": "代码/app/src/components/WineStore.vue:389（说明 17–18 行）；BarWineService.java sameStore",
+    "outcome": "改了",
+    "note": "确实是问题。后端：同一个编号再来时，只跟存进去那一刻记下的\"请求签名\"比。新加的建表脚本 054 给 bar_wine 加了 request_sig 一栏，签名是操作编号以外填的每一样（酒、余量、几瓶、哪张单、客人、酒柜、存多久、照片）取 SHA-256。同一个人、签名一样，原样回原来那几瓶；有一样不一样就报\"操作编号重复了\"。前端：收到这个报错不再换编号再存，改成写\"上一次已经存进去了\"，清掉草稿，主按钮变成\"关闭\"（点了发 done，存酒页刷新名单）。开头说明照实际行为重写。跟方案 3.2 第 2 步不一样：方案写的是\"存过就原样回\"，那样回包丢了以后改了手机号再点，会悄悄留下错号，所以改成比签名，前端认作\"已经存进去了\"。测试在 fix-e-wine 新加的⑬。"
+   },
+   {
+    "where": "BarLedgerService.java addExpense / sameOrReused；ExpenseSheet.vue",
+    "outcome": "改了",
+    "note": "确实是问题。后端：记今天的（没带日子，或带的就是今天）查重时，只看那一笔当时也是记今天的（biz_date 等于 record_date），不跟现在的今天比；补记的照旧比那一天。前端顺手补了同类的口子：选\"昨天\"时，补记哪一天在第一次点\"记下\"时就定下来，跟编号一起留着。不然过了营业日再点，\"昨天\"会重算成另一天，签名一变就换了编号，多记一笔。测试在 fix-e-ledger 末尾新加一条。"
+   },
+   {
+    "where": "BarPhotoService.java read()（入口 BarPhotoController）",
+    "outcome": "改了",
+    "note": "确实是问题。read() 先只查 id、token、ref_id 三栏，不带照片本身。随机串用定长比较对上、并且照片已经挂到记录上，才按编号读出照片。BarPhotoMapper 和 BarPhotoController 的注释跟着改了。代码/说明.md 的上线清单加了一条：看图、传图这两个地址要在网关按来源限流、限请求体大小。"
+   },
+   {
+    "where": "BarWineService.java sameStore（沿用客人时比完整手机号，可以拿来试号码）",
+    "outcome": "改了",
+    "note": "确实是问题。改成比签名以后：沿用的客人只记\"沿用的是哪一瓶\"，手填的记填的称呼和号码。比的时候不读任何一瓶的号码，换着手机号重发，回的永远是\"操作编号重复了\"，试不出号码。sameStore 里也不再去读别的瓶（不检查是不是同一张单的那个调用删掉了）。跟意见给的做法不一样：没加 customer_from 一栏，用的是一栏签名，同时解决了第 11 条\"拿现在的样子比不稳\"。测试：沿用存一瓶以后，用同一个编号换三个手填号码（包括正确的那个）重发都报重复，错误次数没变；手填存的改成沿用重发也报重复。"
+   },
+   {
+    "where": "BarWineController photo-upload；BarPhotoService save/read",
+    "outcome": "改了",
+    "note": "确实是问题，做了四样：① 一个人最近 24 小时里传了、没挂上的最多 30 张，再传报新错误码 1_100_011_021 PHOTO_TOO_MANY\"没存的照片太多了，明天再拍\"。② 看图只放行已经挂上的照片。③ 每次传之前，真删本店 24 小时前传的、一直没挂上的照片（mapper 里用写好的 DELETE，框架自动加店铺编号；底座的删除只打\"已删除\"标记，腾不出地方）。④ 写进说明.md 的上线清单。054 给 bar_photo 加了索引 idx_tenant_uploader。跟方案 3.0.6\"没挂上的留在表里，接正式存储时一起清\"不一样。没做定时任务，原因：在传照片时顺手清，不用另起定时任务，多台机器也不会重复跑；代价是一直没人传照片的店，最多留每人 30 张。测试：⑪ 改成挂上以后再打开，没挂上的打开是 404；新加一条防乱传的测试；isolation 新加\"只清本店的\"（已经验证 B 店传照片不会删掉 A 店的）。"
+   },
+   {
+    "where": "tests/isolation.test.mjs、tests/bar-wine.test.mjs（别家店改不了的测试）",
+    "outcome": "改了",
+    "note": "确实缺。在 isolation.test.mjs 的\"存酒也串不了店\"里补了一条：B 店店主改 A 店那一瓶、带 logId 撤 A 店刚取过的那一瓶，都报\"这瓶存酒不存在\"，A 店那一瓶没被改、没被撤；B 店在自己的单上沿用 A 店那一瓶的客人，报\"只能沿用同一张单上的客人\"，一瓶都没存进去；B 店取自己的酒、编辑自己的酒时带 A 店的照片，报\"照片没传上，请重拍\"，B 店那一瓶什么都没改，A 店照样能把这张挂到自己的酒上。另外加了\"清没挂上的照片只清本店的\"。"
+   },
+   {
+    "where": "WinePanel.vue takeOptions / submitTake / openTakePanel；BarWineController take",
+    "outcome": "改了",
+    "note": "确实是问题，照推荐的做法给取酒加了操作编号。后端：TakeVO 加 requestId；054 给 bar_wine_log 加 request_id 一栏和唯一索引。锁住这一瓶以后的第一次普通读按编号查：同一个人、同一瓶、取完之后剩的一样，什么都不做、回成功（取完的那瓶也认得出）；不一样报重复。同一个编号同时取两瓶、撞唯一索引时，到事务外面查出来再比。前端：编号和选的、填的按瓶记在模块里，只在取成了、报重复、换了\"剩几成\"时换，关了面板再开会恢复。\"取完之后\"那一排按打开面板那一刻的余量排。回包丢了或后端出错，刷新后发现已经是取完之后的样子，就关掉面板，写\"刚才已经取过了\"。跟方案\"取酒不带编号\"不一样。测试在新加的⑮：原样重发、取完以后重发、五个请求同时发都只取一次；换了剩几成、换了瓶、换了人都报重复；报错手机号的那一次，同一个编号报对了照样能取。"
+   },
+   {
+    "where": "代码/app/src/utils/upload.ts（网页版单独一套画布压缩）",
+    "outcome": "改了",
+    "note": "确实跟\"一份代码、不依赖某个平台才有的东西\"冲突。照方案删掉了 shrinkOnWeb、release、onWeb：三端只用 uni 自带的接口，网页版没有 compressImage 就传原图，大于 4 MB 由后端拒。api/bar.ts 里 uploadWinePhoto 的说明跟着改了。"
+   },
+   {
+    "where": "BarWineService.java 481-485、656-659、423-437、55-58；WinePanel.vue 105、170",
+    "outcome": "改了",
+    "note": "代码没改，这几样写进这次返回，请收尾时补进清单：店主报错手机号不算次数，提示只写\"手机号不对\"；撤销取酒时，这一瓶显示的照片也换回上一张；在单上存时，\"不能多存\"和\"沿用客人\"都把并台并进来的单算作同一张单；新词\"已锁定\"\"已锁定 · 找店主取\"。这两个词对过 06 第 1.7 节，是行业现成的词、短语，跟\"已过期 · 找店主延期\"一个写法，没改。没直接改《待你核对的规矩》：用户正在手机上逐条核对，照 D 的做法，收尾时补到清单末尾、编号接着排（见 problems）。"
+   },
+   {
+    "where": "BarWineSettingDO.java:10；050_wine_more.sql:7",
+    "outcome": "改了",
+    "note": "确实对不上。两处说明都改成：只在店主保存时插一行；读的时候不插（平台进店只能看），没有这一行就按 90 天算；取数一律走 defaultDays()，不要直接 selectOne 再取 getDefaultDays()。050 已经执行过，migrate-db 只按文件名记，改注释不会重跑。跟方案 2.2\"第一次读时插一行\"不一样（为了平台进店只读），已写进返回。"
+   },
+   {
+    "where": "BarWineService.java sameStore（拿现在的样子比，不稳）；WineStore.vue 17-18",
+    "outcome": "改了",
+    "note": "确实是问题，跟第 1、4 条一起改的：只比存进去那一刻记下的签名，不比这几瓶现在的余量、客人、酒。存进去以后被取过一部分、店主改过称呼，原样重发照样回原来那一瓶（测试在新⑬）。改了酒柜、存多久、照片现在也算不一样，报重复，前端说\"上一次已经存进去了\"，不再悄悄丢掉新填的东西。WineStore 开头的说明照实际行为重写。"
+   },
+   {
+    "where": "BarWineService.java sameStore（并发防重那一路报的同一个口子）",
+    "outcome": "改了",
+    "note": "同第 4 条（用签名一栏代替意见里的 customer_from）。fix-e-wine 新⑬ 照意见补了两条：沿用存一瓶以后，用同一个编号带手填的正确号码重发，报\"操作编号重复了\"；手填存一瓶以后，用同一个编号带 copyCustomerFrom 重发，也报。"
+   },
+   {
+    "where": "BarWineService.java undoTake；BarWineController undo-take；WinePanel.vue undo",
+    "outcome": "改了",
+    "note": "确实是问题。undo-take 改用 UndoVO，必须带 logId（不带报参数错）。锁住这一瓶以后，先照旧看最近一条是不是没撤销过的取酒（不是就报\"只能撤销最近一次取酒\"）；再看它是不是 logId，不是就报新错误码 1_100_011_019 WINE_UNDO_STALE\"这瓶刚有人取过，刷新后再看\"。WinePanel 撤销时传 w.logs[0].id。测试：店主看过以后别人又取了一次，带旧的 logId 撤被拒，什么都没撤；撤成以后同一个 logId 再点，报\"只能撤销最近一次取酒\"；不带 logId 报参数错。"
+   },
+   {
+    "where": "BarWineService.java edit；WineStore.vue submitEdit",
+    "outcome": "改了",
+    "note": "确实是问题。EditVO、EditCmd 加 remainSeen（打开时看到的余量），改余量就必须带（不带报参数错）。锁住以后，这次真要改余量、而现在的余量跟 remainSeen 不一样，报新错误码 1_100_011_020 WINE_EDIT_STALE\"余量刚变过，刷新后再改\"。别的几样照改。WineStore 编辑时带打开那一刻的余量；WinePanel 在编辑面板关掉时刷新详情，重新打开看到的是新余量。测试在新加的⑧。"
+   },
+   {
+    "where": "WineStore.vue:386-393（收到\"操作编号重复了\"就换新编号）",
+    "outcome": "改了",
+    "note": "同第 1 条。收到\"操作编号重复了\"不再换编号，改成写\"上一次已经存进去了\"，清掉草稿，按钮变成\"关闭\"。点了以后：存酒页刷新名单，结账页、桌台页直接关掉。说明改对了。"
+   },
+   {
+    "where": "WinePanel.vue 426-435、353（取酒报错后刷新，选的那一档消失）",
+    "outcome": "改了",
+    "note": "同第 7 条。回包丢了或后端出错时：刷新后店员这边取完的那瓶不在了、店主这边是\"已取完\"，或者余量已经不比选的那一档多，就关掉面板，写\"刚才已经取过了\"。\"取完之后\"那一排按打开面板那一刻的余量排，店员选的不会消失。只有后端报\"取完之后剩的要比现在少\"（别人刚取过）时才按新余量重排；选的那一档不在新的选项里，就清成没选（按钮变灰）。"
+   },
+   {
+    "where": "BarLedgerService.java 243-261、289-292；ExpenseSheet.vue:112-114",
+    "outcome": "改了",
+    "note": "同第 2 条，照意见给的做法改了 sameOrReused。补了意见要的测试：开一班，把营业日挪到昨天（setShiftBizDate），记一笔不带日子的；交班以后用同一个编号原样重发，回的是同一笔，库里只有 1 笔；带上那一天重发也认得出；换成别的日子报\"操作编号重复了\"。原来的\"换了日子报重复\"那条照样过。"
+   }
+  ],
+  "testsTotal": 420,
+  "testsPassed": 420,
+  "allGreen": true,
+  "problems": [
+   "商家端这次改的几处，只过了类型检查（0 错）和小程序编译，没在浏览器和真机上点过：存酒面板\"上一次已经存进去了\"和\"关闭\"按钮；取酒面板关了再开恢复，以及\"刚才已经取过了\"；撤销、编辑的两个新提示。点一遍时要看。",
+   "《待你核对的规矩》没直接改（用户正在核对）。收尾时要补到清单末尾、请用户过目的有：① 店主报错手机号不算次数，提示只写\"手机号不对\"；② 撤销取酒时，这一瓶显示的照片换回上一张；③ 在单上存的\"不能多存\"\"沿用客人\"把并台并进来的单算作同一张单；④ 新词\"已锁定\"\"已锁定 · 找店主取\"；⑤ 存酒的操作编号只认\"填的一模一样\"（改了酒柜、存多久、照片也算不一样），回包丢了以后改了再点，写\"上一次已经存进去了\"，要改请店主编辑；⑥ 取酒也带操作编号，回包丢了再点不会多取，刷新后已经取过的写\"刚才已经取过了\"；⑦ 撤销要带上看着的那一次，看过以后又有人取过，报\"这瓶刚有人取过，刷新后再看\"；⑧ 店主改余量时，打开以后有人取过，报\"余量刚变过，刷新后再改\"；⑨ 存酒照片挂到记录上以后才能打开；一个人一天里传了没存的最多 30 张，没存的过一天自动删掉（方案原来是留着，接正式存储时一起清）；⑩ 存酒设置读的时候不插行（方案 2.2 写的是第一次读时插一行）。",
+   "跟方案不一样的地方（理由见各条）：新加建表脚本 054_wine_dedupe.sql（bar_wine.request_sig、bar_wine_log.request_id 和唯一索引、bar_photo 新索引），超出了任务定的 050–053；新加三个错误码 1_100_011_019、020、021；网页版照片不压缩、传原图（删掉了画布压缩，回到方案 5.1）。",
+   "店主编辑时带了新照片，回包丢了再点保存，会报\"照片没传上，请重拍\"（照片第一次其实已经挂上了），再点一次保存就好，数和记录都对。不在这次的意见里，没改。",
+   "054 之前用操作编号存的几瓶（只有本机的测试数据）没有签名，同一个编号再来一律报\"操作编号重复了\"。",
+   "没挂上的照片只在本店有人再传照片时才清；一直没人传的店里，最多留每人 30 张。上线清单已经写了网关限流。"
+  ]
+ },
+ "fixes": [
+  {
+   "handled": [
+    {
+     "where": "代码/app/src/components/WineStore.vue:389（说明 17–18 行）；BarWineService.java sameStore",
+     "outcome": "改了",
+     "note": "确实是问题。后端：同一个编号再来时，只跟存进去那一刻记下的\"请求签名\"比。新加的建表脚本 054 给 bar_wine 加了 request_sig 一栏，签名是操作编号以外填的每一样（酒、余量、几瓶、哪张单、客人、酒柜、存多久、照片）取 SHA-256。同一个人、签名一样，原样回原来那几瓶；有一样不一样就报\"操作编号重复了\"。前端：收到这个报错不再换编号再存，改成写\"上一次已经存进去了\"，清掉草稿，主按钮变成\"关闭\"（点了发 done，存酒页刷新名单）。开头说明照实际行为重写。跟方案 3.2 第 2 步不一样：方案写的是\"存过就原样回\"，那样回包丢了以后改了手机号再点，会悄悄留下错号，所以改成比签名，前端认作\"已经存进去了\"。测试在 fix-e-wine 新加的⑬。"
+    },
+    {
+     "where": "BarLedgerService.java addExpense / sameOrReused；ExpenseSheet.vue",
+     "outcome": "改了",
+     "note": "确实是问题。后端：记今天的（没带日子，或带的就是今天）查重时，只看那一笔当时也是记今天的（biz_date 等于 record_date），不跟现在的今天比；补记的照旧比那一天。前端顺手补了同类的口子：选\"昨天\"时，补记哪一天在第一次点\"记下\"时就定下来，跟编号一起留着。不然过了营业日再点，\"昨天\"会重算成另一天，签名一变就换了编号，多记一笔。测试在 fix-e-ledger 末尾新加一条。"
+    },
+    {
+     "where": "BarPhotoService.java read()（入口 BarPhotoController）",
+     "outcome": "改了",
+     "note": "确实是问题。read() 先只查 id、token、ref_id 三栏，不带照片本身。随机串用定长比较对上、并且照片已经挂到记录上，才按编号读出照片。BarPhotoMapper 和 BarPhotoController 的注释跟着改了。代码/说明.md 的上线清单加了一条：看图、传图这两个地址要在网关按来源限流、限请求体大小。"
+    },
+    {
+     "where": "BarWineService.java sameStore（沿用客人时比完整手机号，可以拿来试号码）",
+     "outcome": "改了",
+     "note": "确实是问题。改成比签名以后：沿用的客人只记\"沿用的是哪一瓶\"，手填的记填的称呼和号码。比的时候不读任何一瓶的号码，换着手机号重发，回的永远是\"操作编号重复了\"，试不出号码。sameStore 里也不再去读别的瓶（不检查是不是同一张单的那个调用删掉了）。跟意见给的做法不一样：没加 customer_from 一栏，用的是一栏签名，同时解决了第 11 条\"拿现在的样子比不稳\"。测试：沿用存一瓶以后，用同一个编号换三个手填号码（包括正确的那个）重发都报重复，错误次数没变；手填存的改成沿用重发也报重复。"
+    },
+    {
+     "where": "BarWineController photo-upload；BarPhotoService save/read",
+     "outcome": "改了",
+     "note": "确实是问题，做了四样：① 一个人最近 24 小时里传了、没挂上的最多 30 张，再传报新错误码 1_100_011_021 PHOTO_TOO_MANY\"没存的照片太多了，明天再拍\"。② 看图只放行已经挂上的照片。③ 每次传之前，真删本店 24 小时前传的、一直没挂上的照片（mapper 里用写好的 DELETE，框架自动加店铺编号；底座的删除只打\"已删除\"标记，腾不出地方）。④ 写进说明.md 的上线清单。054 给 bar_photo 加了索引 idx_tenant_uploader。跟方案 3.0.6\"没挂上的留在表里，接正式存储时一起清\"不一样。没做定时任务，原因：在传照片时顺手清，不用另起定时任务，多台机器也不会重复跑；代价是一直没人传照片的店，最多留每人 30 张。测试：⑪ 改成挂上以后再打开，没挂上的打开是 404；新加一条防乱传的测试；isolation 新加\"只清本店的\"（已经验证 B 店传照片不会删掉 A 店的）。"
+    },
+    {
+     "where": "tests/isolation.test.mjs、tests/bar-wine.test.mjs（别家店改不了的测试）",
+     "outcome": "改了",
+     "note": "确实缺。在 isolation.test.mjs 的\"存酒也串不了店\"里补了一条：B 店店主改 A 店那一瓶、带 logId 撤 A 店刚取过的那一瓶，都报\"这瓶存酒不存在\"，A 店那一瓶没被改、没被撤；B 店在自己的单上沿用 A 店那一瓶的客人，报\"只能沿用同一张单上的客人\"，一瓶都没存进去；B 店取自己的酒、编辑自己的酒时带 A 店的照片，报\"照片没传上，请重拍\"，B 店那一瓶什么都没改，A 店照样能把这张挂到自己的酒上。另外加了\"清没挂上的照片只清本店的\"。"
+    },
+    {
+     "where": "WinePanel.vue takeOptions / submitTake / openTakePanel；BarWineController take",
+     "outcome": "改了",
+     "note": "确实是问题，照推荐的做法给取酒加了操作编号。后端：TakeVO 加 requestId；054 给 bar_wine_log 加 request_id 一栏和唯一索引。锁住这一瓶以后的第一次普通读按编号查：同一个人、同一瓶、取完之后剩的一样，什么都不做、回成功（取完的那瓶也认得出）；不一样报重复。同一个编号同时取两瓶、撞唯一索引时，到事务外面查出来再比。前端：编号和选的、填的按瓶记在模块里，只在取成了、报重复、换了\"剩几成\"时换，关了面板再开会恢复。\"取完之后\"那一排按打开面板那一刻的余量排。回包丢了或后端出错，刷新后发现已经是取完之后的样子，就关掉面板，写\"刚才已经取过了\"。跟方案\"取酒不带编号\"不一样。测试在新加的⑮：原样重发、取完以后重发、五个请求同时发都只取一次；换了剩几成、换了瓶、换了人都报重复；报错手机号的那一次，同一个编号报对了照样能取。"
+    },
+    {
+     "where": "代码/app/src/utils/upload.ts（网页版单独一套画布压缩）",
+     "outcome": "改了",
+     "note": "确实跟\"一份代码、不依赖某个平台才有的东西\"冲突。照方案删掉了 shrinkOnWeb、release、onWeb：三端只用 uni 自带的接口，网页版没有 compressImage 就传原图，大于 4 MB 由后端拒。api/bar.ts 里 uploadWinePhoto 的说明跟着改了。"
+    },
+    {
+     "where": "BarWineService.java 481-485、656-659、423-437、55-58；WinePanel.vue 105、170",
+     "outcome": "改了",
+     "note": "代码没改，这几样写进这次返回，请收尾时补进清单：店主报错手机号不算次数，提示只写\"手机号不对\"；撤销取酒时，这一瓶显示的照片也换回上一张；在单上存时，\"不能多存\"和\"沿用客人\"都把并台并进来的单算作同一张单；新词\"已锁定\"\"已锁定 · 找店主取\"。这两个词对过 06 第 1.7 节，是行业现成的词、短语，跟\"已过期 · 找店主延期\"一个写法，没改。没直接改《待你核对的规矩》：用户正在手机上逐条核对，照 D 的做法，收尾时补到清单末尾、编号接着排（见 problems）。"
+    },
+    {
+     "where": "BarWineSettingDO.java:10；050_wine_more.sql:7",
+     "outcome": "改了",
+     "note": "确实对不上。两处说明都改成：只在店主保存时插一行；读的时候不插（平台进店只能看），没有这一行就按 90 天算；取数一律走 defaultDays()，不要直接 selectOne 再取 getDefaultDays()。050 已经执行过，migrate-db 只按文件名记，改注释不会重跑。跟方案 2.2\"第一次读时插一行\"不一样（为了平台进店只读），已写进返回。"
+    },
+    {
+     "where": "BarWineService.java sameStore（拿现在的样子比，不稳）；WineStore.vue 17-18",
+     "outcome": "改了",
+     "note": "确实是问题，跟第 1、4 条一起改的：只比存进去那一刻记下的签名，不比这几瓶现在的余量、客人、酒。存进去以后被取过一部分、店主改过称呼，原样重发照样回原来那一瓶（测试在新⑬）。改了酒柜、存多久、照片现在也算不一样，报重复，前端说\"上一次已经存进去了\"，不再悄悄丢掉新填的东西。WineStore 开头的说明照实际行为重写。"
+    },
+    {
+     "where": "BarWineService.java sameStore（并发防重那一路报的同一个口子）",
+     "outcome": "改了",
+     "note": "同第 4 条（用签名一栏代替意见里的 customer_from）。fix-e-wine 新⑬ 照意见补了两条：沿用存一瓶以后，用同一个编号带手填的正确号码重发，报\"操作编号重复了\"；手填存一瓶以后，用同一个编号带 copyCustomerFrom 重发，也报。"
+    },
+    {
+     "where": "BarWineService.java undoTake；BarWineController undo-take；WinePanel.vue undo",
+     "outcome": "改了",
+     "note": "确实是问题。undo-take 改用 UndoVO，必须带 logId（不带报参数错）。锁住这一瓶以后，先照旧看最近一条是不是没撤销过的取酒（不是就报\"只能撤销最近一次取酒\"）；再看它是不是 logId，不是就报新错误码 1_100_011_019 WINE_UNDO_STALE\"这瓶刚有人取过，刷新后再看\"。WinePanel 撤销时传 w.logs[0].id。测试：店主看过以后别人又取了一次，带旧的 logId 撤被拒，什么都没撤；撤成以后同一个 logId 再点，报\"只能撤销最近一次取酒\"；不带 logId 报参数错。"
+    },
+    {
+     "where": "BarWineService.java edit；WineStore.vue submitEdit",
+     "outcome": "改了",
+     "note": "确实是问题。EditVO、EditCmd 加 remainSeen（打开时看到的余量），改余量就必须带（不带报参数错）。锁住以后，这次真要改余量、而现在的余量跟 remainSeen 不一样，报新错误码 1_100_011_020 WINE_EDIT_STALE\"余量刚变过，刷新后再改\"。别的几样照改。WineStore 编辑时带打开那一刻的余量；WinePanel 在编辑面板关掉时刷新详情，重新打开看到的是新余量。测试在新加的⑧。"
+    },
+    {
+     "where": "WineStore.vue:386-393（收到\"操作编号重复了\"就换新编号）",
+     "outcome": "改了",
+     "note": "同第 1 条。收到\"操作编号重复了\"不再换编号，改成写\"上一次已经存进去了\"，清掉草稿，按钮变成\"关闭\"。点了以后：存酒页刷新名单，结账页、桌台页直接关掉。说明改对了。"
+    },
+    {
+     "where": "WinePanel.vue 426-435、353（取酒报错后刷新，选的那一档消失）",
+     "outcome": "改了",
+     "note": "同第 7 条。回包丢了或后端出错时：刷新后店员这边取完的那瓶不在了、店主这边是\"已取完\"，或者余量已经不比选的那一档多，就关掉面板，写\"刚才已经取过了\"。\"取完之后\"那一排按打开面板那一刻的余量排，店员选的不会消失。只有后端报\"取完之后剩的要比现在少\"（别人刚取过）时才按新余量重排；选的那一档不在新的选项里，就清成没选（按钮变灰）。"
+    },
+    {
+     "where": "BarLedgerService.java 243-261、289-292；ExpenseSheet.vue:112-114",
+     "outcome": "改了",
+     "note": "同第 2 条，照意见给的做法改了 sameOrReused。补了意见要的测试：开一班，把营业日挪到昨天（setShiftBizDate），记一笔不带日子的；交班以后用同一个编号原样重发，回的是同一笔，库里只有 1 笔；带上那一天重发也认得出；换成别的日子报\"操作编号重复了\"。原来的\"换了日子报重复\"那条照样过。"
+    }
+   ],
+   "testsTotal": 420,
+   "testsPassed": 420,
+   "allGreen": true,
+   "problems": [
+    "商家端这次改的几处，只过了类型检查（0 错）和小程序编译，没在浏览器和真机上点过：存酒面板\"上一次已经存进去了\"和\"关闭\"按钮；取酒面板关了再开恢复，以及\"刚才已经取过了\"；撤销、编辑的两个新提示。点一遍时要看。",
+    "《待你核对的规矩》没直接改（用户正在核对）。收尾时要补到清单末尾、请用户过目的有：① 店主报错手机号不算次数，提示只写\"手机号不对\"；② 撤销取酒时，这一瓶显示的照片换回上一张；③ 在单上存的\"不能多存\"\"沿用客人\"把并台并进来的单算作同一张单；④ 新词\"已锁定\"\"已锁定 · 找店主取\"；⑤ 存酒的操作编号只认\"填的一模一样\"（改了酒柜、存多久、照片也算不一样），回包丢了以后改了再点，写\"上一次已经存进去了\"，要改请店主编辑；⑥ 取酒也带操作编号，回包丢了再点不会多取，刷新后已经取过的写\"刚才已经取过了\"；⑦ 撤销要带上看着的那一次，看过以后又有人取过，报\"这瓶刚有人取过，刷新后再看\"；⑧ 店主改余量时，打开以后有人取过，报\"余量刚变过，刷新后再改\"；⑨ 存酒照片挂到记录上以后才能打开；一个人一天里传了没存的最多 30 张，没存的过一天自动删掉（方案原来是留着，接正式存储时一起清）；⑩ 存酒设置读的时候不插行（方案 2.2 写的是第一次读时插一行）。",
+    "跟方案不一样的地方（理由见各条）：新加建表脚本 054_wine_dedupe.sql（bar_wine.request_sig、bar_wine_log.request_id 和唯一索引、bar_photo 新索引），超出了任务定的 050–053；新加三个错误码 1_100_011_019、020、021；网页版照片不压缩、传原图（删掉了画布压缩，回到方案 5.1）。",
+    "店主编辑时带了新照片，回包丢了再点保存，会报\"照片没传上，请重拍\"（照片第一次其实已经挂上了），再点一次保存就好，数和记录都对。不在这次的意见里，没改。",
+    "054 之前用操作编号存的几瓶（只有本机的测试数据）没有签名，同一个编号再来一律报\"操作编号重复了\"。",
+    "没挂上的照片只在本店有人再传照片时才清；一直没人传的店里，最多留每人 30 张。上线清单已经写了网关限流。"
+   ]
+  },
+  {
+   "handled": [
+    {
+     "where": "BarWineService.java doStore/orderItems/drinkItems；BarWineController.java OrderProductVO、StoreVO、WineVO；新脚本 代码/backend/sql/bar/055_wine_spec.sql；BarWineDO.specText；BarWineShiftPart；商家端 WineStore.vue、WinePanel.vue、utils/format.ts(wineName)、api/bar.ts",
+     "outcome": "改了",
+     "note": "建议改，属实。在单上存改成按\"酒款 + 规格\"分组：单上份数只数同一规格的几行（单点的和套餐里的杯，规格一样才合在一起），已存瓶数也只数同一规格。bar_wine 新加一栏 spec_text（055 脚本，存的时候照单上那一行抄）；order-items 每行多回 specText，存酒带 specText 回来；签名里加规格（只有带规格时才加，老签名不变）。界面上酒名后面跟规格写（\"麦卡伦 12 年 · 单杯\"）：名单、详情、取酒、作废、交班单、选酒列表都改了。店主换酒时规格一起清掉。按杯卖的规格能不能存，用户还没定，现在照样能存，只是分开数、写出规格（见 problems）。新测试 fix-e-wine ⑯；④ 里一处 deepEqual 加了 specText:null。"
+    },
+    {
+     "where": "BarDigestService.java 第 6 句（让利）；类开头注释第 6 条",
+     "outcome": "改了",
+     "note": "属实，跟第 13 条是同一件事，一起改。当天为正的几样写\"{顿号连起来}共 X 元\"（X 只加正的），为负的几样另起一个分句\"反结账冲回{那一样} Y 元\"。负数不列进前面那串，也不跟正数相抵，所以合计不大于 0 时也会写出正的那几样。offAmount 还是四样正负相加，等于交班单四格之和，算法没动。hasData 改成\"有任何一样不是 0\"。新测试 fix-e-digest ④（店 R）：昨晚那一班 9 折加抹零，今天反结账取消打折，另一单抹零，结果写\"抹零 0.50 元，反结账冲回打折 13.60 元。\"，offAmount 是 -1310，等于交班单四格之和。用词是 Claude 定的，收尾时放进《待你核对的规矩》。"
+    },
+    {
+     "where": "BarWineService.java orderItems（customer）、copiedCustomer",
+     "outcome": "改了",
+     "note": "属实。能沿用的客人只从还存着的瓶里挑最新那一瓶，都没有就回 null。copyCustomerFrom 指向的那一瓶必须还存着，不然报 WINE_CUSTOMER_INVALID。商家端 WineStore 收到这个错时切换成两个输入框（这一次什么都没存，编号照用），再重新取一次能沿用的客人，不替店员选中。新测试 fix-e-wine ④-沿用：取完的那一瓶更新时，回的是更早那一瓶；作废以后回 null；两种拿来沿用都被拒。\"在单上存要不要限时间\"属于改规矩，没做，见 problems。"
+    },
+    {
+     "where": "BarWineService.edit（photoOfThisWine）、undoTake（undoneAlready）；BarPhotoService.refOf",
+     "outcome": "改了",
+     "note": "属实，改在后端。编辑时，带的照片如果已经挂在这一瓶自己的记录上（bar_photo.ref_id 对应的 bar_wine_log.wine_id 就是这一瓶），就当照片没改：不再挂，也不记\"新照片\"。撤销时，logId 那次已经撤了、最近一条正是撤它的那条（撤销记录紧跟在被撤的取酒后面），直接回成功。跟方案不同的地方：方案 3.0.10 和 7.2⑨ 说两个请求同时撤销时后一个报错，现在后一个也回成功，但只撤一次。旧测试已改成断言\"都成功、只有一条撤销、前一次取酒没被撤\"，⑨ 的重发那条也改成 ok。新测试 fix-e-wine ⑧-编辑重发。"
+    },
+    {
+     "where": "BarDigestService.java 第 2 句",
+     "outcome": "改了",
+     "note": "属实，按宽一点的规则改：本月累计的支出、结余跟这一天完全一样时（1 号，或者本月前面什么都没有），不接累计那半句，monthBalance 照填。连带改了 bar-digest（第一笔收款在今天的那组）、fix-b-split 两处、fix-e-digest ①⑦ 的期望文字。fix-e-digest ① 按\"今天是不是 1 号\"决定期望。新加店 M 的测试，验证以前的日子写\"当月累计\"、累计跟当天一样时不写。"
+    },
+    {
+     "where": "代码/app/src/components/WinePanel.vue logText",
+     "outcome": "改了",
+     "note": "属实。撤销取酒那条有说明时，写成\"撤销 11-29 20:02 阿杰的取酒 · 剩余约 8 成\"（跟交班单同一句话，再加撤完剩多少）；没有说明的老记录照旧。"
+    },
+    {
+     "where": "WineStore.vue（notice、fm-note）、WinePanel.vue（notice、wn-err.is-note）、App.vue（.fm-note）；这一轮的说明",
+     "outcome": "改了",
+     "note": "② 提示改成灰字\"已按改之前填的存入\"（App.vue 新加共用类 fm-note）。名单里选不中那一瓶，因为报重复时后端不回编号。③\"刚才已经取过了\"改成灰字。①④⑤ 是前几轮加的规矩，没改代码，理由如下。① 每人每天最多 30 张没挂上的照片，一天以前没挂上的真删，没挂上的打不开：因为看图地址不用登录、不过期，不限就能被拿去当图床、塞满数据库。方案 3.0.6 原话是\"留在表里\"、7.2⑪ 原话是\"能打开\"，这里跟方案相反。④ 编辑带 remainSeen、撤销带 logId：防止拿旧画面把别人刚取的那一下盖掉或撤掉。⑤ 054 是存酒签名、取酒编号、照片索引，这一轮又加了 055（规格）。这几条和这一轮新定的都要在收尾时补进《待你核对的规矩》，清单见 problems。"
+    },
+    {
+     "where": "代码/app/src/components/WineStore.vue（touchCustomer、两个输入框 @input）",
+     "outcome": "改了",
+     "note": "属实。在\"客人称呼\"\"手机号\"里打字也算动过客人（customerTouched），晚回来的能沿用客人不会再把店员填好的新客人换掉。"
+    },
+    {
+     "where": "同第 4 条（BarWineService.edit）",
+     "outcome": "改了",
+     "note": "跟第 4 条编辑照片那一半是同一件事，后端已改。重发时回成功，前端走正常的 done，不会 dropPhoto。测试见 fix-e-wine ⑧-编辑重发：重发回 0，记录条数不变；拿这一瓶的照片去编辑另一瓶，照样报 PHOTO_NOT_EXISTS。"
+    },
+    {
+     "where": "代码/app/src/components/WinePanel.vue openTakePanel；BarWineService.sameTake",
+     "outcome": "改了",
+     "note": "属实，做法跟建议不同：打开时如果这一瓶现在的余量比草稿记的\"打开那一刻\"多，就把草稿连同操作编号一起扔掉，不用 Math.max。理由：余量变多只会是店主改多了或撤销了一次取酒，这时旧编号可能对应一次已经取成、又被撤掉的取酒，接着用它会被当成\"取过了\"。后端也顺带补了一条：编号对应的那次取酒已被撤销时，原样重发报\"操作编号重复了\"，不当成取过、也不再取一次。新测试 fix-e-wine ⑮-撤后重发。"
+    },
+    {
+     "where": "BarWineService.extend(id, days, expireSeen)；BarWineController.ExtendVO.expireSeen；ErrorCodeConstants 新码 WINE_EXTEND_STALE 1_100_011_022；WinePanel.vue extend；api/bar.ts extendWine",
+     "outcome": "改了",
+     "note": "属实。延期带上店主看着的到期日 expireSeen，跟现在的对不上就报\"到期日刚变过，刷新后再看\"，不会延两回。不带就不核对，老的调用方照常能用。没用操作编号：用编号的话，刷新后店主真想再延一次也会被当成重发，什么都不做。新测试 fix-e-wine ⑥-延期重发。"
+    },
+    {
+     "where": "BarShiftService.addExpense（catch SHIFT_NOT_OPEN → doneWhileClosed）、sameExpense",
+     "outcome": "改了",
+     "note": "建议改，属实。不带 shiftId、又碰上\"现在没有进行中的班\"时，如果带了操作编号，就在事务外按编号查一次（这条路上没有能锁的东西，不违反规矩 b）。比法跟撞唯一索引后一样：同一个人，金额、类别、说明一样，不比班次。是同一次就回那一笔的编号；不一样报\"操作编号重复了\"；没查到照旧报没开班。比较逻辑抽成了 sameExpense，insertExpense 也改用它。新测试 fix-e-ledger ⑥-交班后重发：记现金支出，交班，同一编号再点回同一笔；换金额、换人报重复；新编号照旧报没开班；没开出新班；记账今天只多一笔；交班单那一班扣 6000。"
+    },
+    {
+     "where": "同第 2 条（BarDigestService 让利那句）",
+     "outcome": "改了",
+     "note": "跟第 2 条一起改。数照交班单四格，算法没动；合计不大于 0 但有正数时，正的照写。团购优惠照方案不变（不大于 0 不写），见 problems。"
+    }
+   ],
+   "testsTotal": 428,
+   "testsPassed": 428,
+   "allGreen": true,
+   "problems": [
+    "按杯卖的规格算不算能存，要用户定。现在照样能存，只是按规格分开数、写出规格；选酒列表上单杯那一行仍写\"可存 N 瓶\"。",
+    "\"在单上存\"要不要限时间（比如跟今日订单一样最多往前 7 天）属于改规矩，没做，等用户定。",
+    "收尾时要补进《待你核对的规矩》的几条：照片每人每天 30 张、一天以前没挂上的真删、没挂上的打不开（跟方案 3.0.6、7.2⑪ 相反）；编辑带 remainSeen、撤销带 logId；存酒报重复时的提示\"已按改之前填的存入\"；在单上存按酒款 + 规格分开数；能沿用的客人只从还存着的瓶里挑；延期带 expireSeen（新错误码 1_100_011_022\"到期日刚变过，刷新后再看\"）；撤销、编辑重发都回成功（方案 3.0.10、7.2⑨ 原写后一个报错）；取酒编号对应的那次已被撤销时报重复；取酒草稿在余量变多时作废；小结累计跟当天一样时不写；让利句正负分开写（\"反结账冲回……\"）。",
+    "跟方案不一样的地方：数据库多了 055_wine_spec.sql（方案只到 053，054 是上一轮加的）；新错误码 1_100_011_022；方案 3.0.11 第 1 条\"累计一律接\"、第 4 条\"合计不大于 0 整句不写\"都已改，理由见 handled。",
+    "团购优惠为负（反结账冲回团购优惠）照方案仍然不写，跟这次让利句的写法不一致。核对意见没提，没改，可在核对规矩时一起问。",
+    "本机老数据：055 之前从单上存的瓶 spec_text 是空，单上那一行如果有规格，这些瓶会算进\"无规格\"那一组。只影响本机测试数据，正式上线一开始就有这一栏。",
+    "商家端改动（WineStore、WinePanel）只过了类型检查和小程序编译，没在浏览器或真机上点过。"
+   ]
+  }
+ ],
+ "walk": {
+  "flows": [
+   "准备：跑了 seed-demo（全部跳过，演示店本来就有数据），记下点之前的样子（岗位权限、六个模块、酒单 11 款、16 桌、6 条优惠、门店设置备用金 500、默认存放天数 90、固定开销只有 11 月、在存 10 瓶、进行中的班 2896、营业日 11-30）；A4 的开台点单（麦卡伦 ×2、百富 ×1）和后来的现金收款结清是用接口做的准备，没截图。",
+   "① 结账页从单上存两瓶（小周，手机）：账单顶上一行\"账单 … 存酒\"；面板标题\"A4 存酒\"，选酒只列单上的酒（可存 2 瓶 / 可存 1 瓶），余量不默认、没选点存入提示\"请选还剩多少\"，存多久默认 90 天；第一瓶填王先生·试，第二瓶默认沿用\"王先生·试 · 尾号 5678\"并拍了一张照片（电脑上用一张小 JPG），两瓶都存上，到期 = 营业日 11-30 + 90 = 02-28，单号、桌号记在瓶上，第二瓶带照片地址。",
+   "② 已结清没清台的 A4：店主手机、平板右上角是\"更多\"（存酒、反结账），小周（不能反结账）右上角直接\"存酒\"；麦卡伦灰着\"已存满\"、百富\"可存 1 瓶\"，客人默认沿用，存了百富 7 成；存完面板关掉、桌台详情还在。",
+   "③ 存酒页（小周）：从酒单搜\"百富\"存一瓶（李女士·试，6 成，B-9）；酒单最下面\"自带酒\"手填\"轩尼诗 VSOP·试\"（张先生·试，未开封，60 天，到期 01-29）；在存从 13 变 15。",
+   "④ 阿杰取酒：按尾号 0002 找到，先报错号码提示\"手机号不对，还能试 4 次\"（选剩几成时有拍照格子），再报对，取到剩 3 成、面板关掉；另把张先生·试那瓶连错 5 次，提示\"手机号连着错了 5 次，请店主来取\"，名单灰\"已锁定\"、详情\"已锁定 · 找店主取\"，库里错误次数 5。",
+   "⑤ 阿杰取完王先生·试的百富（第一下变红\"确认取完\"，第二下取）：取酒面板和详情都关掉，名单里没这瓶，没有报错。",
+   "⑥ 阿杰输客人报的整个号码 13912345678，搜到王先生·试那两瓶麦卡伦（店员搜索框占位\"尾号或称呼\"，没有\"历史\"）。",
+   "⑦ 只用 SQL 改了 2680 那一瓶的到期日（11-27）：阿杰名单红字\"已过期 3 天\"、灰按钮\"已过期\"，详情灰\"已过期 · 找店主延期\"；接口上阿杰、店主报对号码都被拒\"已过期 3 天，请店主先延期\"，错误次数不加；店主名单上是\"延期\"，点了延到 12-30（今天起 30 天），之后阿杰报对号码取到剩 8 成。后来另存一瓶\"过期样品·试\"、同样只改它的到期日，补截店主详情主按钮\"延 30 天\"，点了以后作废。",
+   "⑦→⑧ 之间：为了做\"没开班\"那几步，用店主把 11-30 那一班（2896）交了（实点现金照应有现金 ¥5,541.91 填，一致），交班单里\"存取酒\"一块写\"存 5 瓶 · 取 3 次 · 延期 1 次\"。",
+   "⑧ 没开班时店主从\"更多\"：编辑张先生·试的手机号（记录\"编辑 · 手机号 尾号9999→尾号8888\"，错误次数清零）；撤销阿杰取到 8 成那次（回到未开封，原记录划线标\"已撤销\"，多一条\"撤销 12-01 12:07 阿杰的取酒 · 未开封\"，第一下变红\"确认撤销\"）；\"历史\"占位\"完整手机号\"，查 13912345678 列出在存和已取完，取完那瓶也撤销回到在存；查不存在的号码写\"没有找到\"。做完 shift/current 还是空、交班页\"未开班\"，这三条记录班次为空、营业日 12-01——没有凭空开出一班。已交的 2896 交班单不跟着撤销变（方案 3.0.10）。",
+   "⑨ 平台关存酒（没有平台的开关界面，用平台账号调 /bar/module/set）：阿杰的 me.modulesOff = [\"wine\"]，导航照样有\"存酒\"，顶上\"已停用\"、没有新增，接口新存被拒\"这家店还没开通存酒取酒\"；照样能查能取（李女士·试取到剩 1 成，取酒面板没有拍照格子）；店员工作台不再有\"存酒即将到期\"；交班记录里翻开 2896，\"存取酒\"一块照样在；店铺后台门店设置没有存酒卡片。平台再开回来，modulesOff 变空、工作台的到期提醒回来了。",
+   "⑩ 记一笔（小周，从工作台）：选\"现金支出\"时\"哪天花的\"和底下小字收起，没开班点记下提示\"现在没有进行中的班\"；取消现金支出、选\"昨天\"补记 28 元（柠檬·试）记上，\"今天记的\"写\"昨天\"，点两下删掉后划线\"昨天 · 12:15 删\"（库里 biz_date 11-30、record_date 12-01、有删的人和时间、有操作编号）。",
+   "⑪ 店主看记账页（手机、平板）：12 月提醒卡片\"12 月固定开销未填写 / 暂按 11 月的数算\"，本月结余\"−¥2,251.61\"（负号在 ¥ 前）；11 月小字\"固定开销 29 日起摊 · 已摊 2 天\"，支出明细没有\"现金支出\"一类（现金支出并进进货、冰块水果、其他），每一笔现金支出标\"· 现金支出\"、删掉的划线写\"小周 12月1日 12:15 删\"；10 月写\"开始使用前，不算固定开销\"；固定开销面板顶上\"12 月 | 1 月\"，切到 1 月\"带出了 11 月的数\"，保存成功（看完把 1 月那 4 行用 SQL 删掉恢复）。数都核过：11 月固定开销 2 天 = 房租 2,000 + 工资 2,400 + 水电 253.34，12 月一天 2,251.61。临时给店长岗位开\"看账和提成\"，老王看到小字\"固定开销暂按 11 月的数算\"、没有提醒卡片、别人记的都没有\"删\"，看完岗位改回原样（逐项比过一样）。",
+   "⑫ 老板工作台（手机、平板）：今日结余\"−¥2,251.61\"下面一行\"含固定开销 ¥2,251.61\"；待办\"12 月固定开销未填写 / 暂按 11 月的数算\"。",
+   "⑬ 小结翻了 11-30、11-29、12-01：11-30\"打折、抹零、优惠共 289.80 元，团购优惠 32 元，赠送 84 元，退单 1,053 元，退款 276.49 元\"，289.80 = 当天两张交班单（2894、2896）打折+减免+抹零+优惠四格之和，团购优惠 = 交班单 3200 分，\"全店送了 4 份\" = 出品统计 giftQuantity 4，\"当月累计净剩 3,970.97 元，单看一天不准，以月累计为准\" = 记账页 11 月结余，\"关店时还有 3 桌没结，共 372 元\" = 2896 交班单存下的未结；11-29、12-01 当月累计跟当天一样，按 E 实现的规矩不重复写（代码注释里有）。开班后看今天写\"还有 3 桌没结，共 372 元\"。",
+   "⑭ 店铺后台门店设置（电脑）：店主看到\"存酒 · 默认存放天数 30 天/60 天/90 天/半年\"和小字\"新增存酒时默认选这一项\"，改成 60 天保存显示\"已保存\"，商家端新增存酒\"存多久\"默认选中 60 天，再改回 90；店长老王打开 /shop/settings 被送回酒单（侧栏也没有门店设置，照 canEdit 只给店主）；平台进店能看，胶囊灰着点不动、没有保存按钮。",
+   "看图地址（接口核对 3.0.6）：不登录 GET 回 200 image/jpeg、Cache-Control private, max-age=86400；随机串改一位 404；同一地址 POST 回 401；不登录传照片 401；平台进店 GET 照片 200，但改存酒、设默认天数都被拦\"平台进店只能看，不能改\"。商家端点缩略图能看大图。",
+   "补点\"今天记的\"里的现金支出：小周在交班页开班（15628，备用金 500），记一笔选现金支出 36 元（冰块·试）记成了——\"今天记的\"写\"12:25 · 现金支出\"，交班页现金支出里是同一笔（应有现金扣了），店主记账页 12 月\"冰块水果 1 笔 ¥36\"、每一笔标\"现金支出\"；再在\"今天记的\"里点两下删掉，划线\"现金支出 · 12:25 删\"。",
+   "收尾：阿杰取完两瓶\"·试\"、店主从\"更多\"作废三瓶（原因三选一，第一下变红\"确认作废\"），作废后主按钮灰\"已作废\"、记录\"作废 · 存错了\"；店主历史里取完、作废都能查到；A4 清台（还有待出品，点两下\"确认清台\"）。点完对比：岗位权限、模块、酒单、桌台、优惠配置、门店设置、默认天数、固定开销、在存的 10 瓶都跟点之前一样；后端日志点的这段时间没有 ERROR。"
+  ],
+  "screenshots": [
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-结账页-账单上的存酒-phone.jpg",
+    "what": "结账页（A4 进行中）账单顶上一行\"账单 … 存酒\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-新增存酒面板-从单上进来-空的-phone.jpg",
+    "what": "从单上进来的\"A4 存酒\"面板：选酒、客人两个框、还剩多少不默认、存多久默认 90 天"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-新增存酒面板-单上的酒-可存几瓶-phone.jpg",
+    "what": "选酒只列单上的酒：可存 2 瓶、可存 1 瓶"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-新增存酒面板-没选还剩多少-phone.jpg",
+    "what": "没选余量点存入：\"请选还剩多少\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-新增存酒面板-第一瓶填好-phone.jpg",
+    "what": "第一瓶：未开封、几瓶 1（最多 2）、酒柜 A-8"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-新增存酒面板-第二瓶沿用客人带照片-phone.jpg",
+    "what": "第二瓶默认沿用\"王先生·试 · 尾号 5678\"，照片格子显示缩略图和\"重拍\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-桌台详情-已结清-更多里有存酒和反结账-phone.jpg",
+    "what": "店主看已结清的 A4，右上角\"更多\"展开\"存酒\"\"反结账\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-桌台详情-已结清-更多里有存酒和反结账-pad.jpg",
+    "what": "同上，平板右栏"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-新增存酒面板-已结清的桌-沿用客人-pad.jpg",
+    "what": "平板居中的存酒面板，默认沿用客人胶囊"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-新增存酒面板-单上的酒-已存满-pad.jpg",
+    "what": "平板选酒：麦卡伦灰着\"已存满\"、百富\"可存 1 瓶\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-桌台详情-已结清-右上角存酒-phone.jpg",
+    "what": "小周（不能反结账）右上角直接\"存酒\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-新增存酒面板-已结清的桌-存百富7成-phone.jpg",
+    "what": "已结清的桌存百富 7 成，客人沿用"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-存酒页-店员-phone.jpg",
+    "what": "店员存酒页：搜索框\"尾号或称呼\"，筛选只有全部、即将到期"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-新增存酒面板-从酒单选酒-phone.jpg",
+    "what": "从存酒页进来选酒：按分类列酒单，顶上搜索"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-新增存酒面板-选酒搜索-phone.jpg",
+    "what": "选酒搜\"百富\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-新增存酒面板-从酒单存一瓶填好-phone.jpg",
+    "what": "从酒单存：李女士·试、6 成、B-9"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-新增存酒面板-酒单最下面自带酒-phone.jpg",
+    "what": "酒单最下面一行\"自带酒\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-新增存酒面板-自带酒填好-phone.jpg",
+    "what": "自带酒填酒名\"轩尼诗 VSOP·试\"、未开封、60 天"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-存酒页-店员-存完三瓶-phone.jpg",
+    "what": "存完以后在存 15 瓶"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-取酒面板-店员-phone.jpg",
+    "what": "取酒面板：酒名 · 客人 · 尾号 · 余量一行、客人手机号、取完之后一排"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-取酒面板-手机号不对-还能试几次-phone.jpg",
+    "what": "报错号码：\"手机号不对，还能试 4 次\"；选了剩几成多一个拍照格子"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-存酒页-报对号码取到剩3成-phone.jpg",
+    "what": "报对号码后取到剩余约 3 成，面板关掉"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-取酒面板-错了5次锁住-phone.jpg",
+    "what": "连错 5 次：\"手机号连着错了 5 次，请店主来取\"，按钮变灰"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-存酒页-店员-已锁定-phone.jpg",
+    "what": "名单按钮灰\"已锁定\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-存酒详情-店员-已锁定找店主取-phone.jpg",
+    "what": "详情主按钮\"已锁定 · 找店主取\"（修\"到期\"写法之前截的，到期那行还是\"01-29 到期\"）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-存酒页-店员按尾号找-phone.jpg",
+    "what": "店员按尾号 5678 找到三瓶"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-存酒详情-店员-来自A4-phone.jpg",
+    "what": "店员看详情：来自 A4 · 12-01、没有完整手机号、记录里划线的取酒；到期写\"02-28\"（修过以后重截）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-取酒面板-取完点两下-phone.jpg",
+    "what": "选\"取完\"第一下变红\"确认取完\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-存酒页-店员取完以后名单里没这瓶-phone.jpg",
+    "what": "取完以后面板、详情都关掉，名单里没这瓶，没有报错"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-存酒页-店员照整个号码搜-phone.jpg",
+    "what": "店员输整个号码 13912345678 搜到两瓶"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-存酒页-店员-已过期灰的-phone.jpg",
+    "what": "过期的那瓶：红字\"已过期 3 天\"、灰按钮\"已过期\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-存酒详情-店员-已过期找店主延期-phone.jpg",
+    "what": "店员详情主按钮灰\"已过期 · 找店主延期\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-存酒页-店主-过期的是延期-phone.jpg",
+    "what": "店主名单：过期的按钮是\"延期\"，筛选多一个\"历史\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-存酒页-店主延期以后-phone.jpg",
+    "what": "延期以后到期 12-30，按钮变回\"取酒\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-存酒页-延期以后店员取到剩8成-phone.jpg",
+    "what": "延期以后阿杰取到剩 8 成"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-存酒页-店主-pad.jpg",
+    "what": "平板店主存酒页：左名单右详情，\"更多\"+\"取酒\"，到期\"3 天后\"（修过以后重截）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-存酒详情-带照片-pad.jpg",
+    "what": "带照片那瓶：右上缩略图、店主看到手机号、记录后面\"照片\"（修过以后重截）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-存酒详情-点照片看大图-pad.jpg",
+    "what": "点缩略图看大图（uni.previewImage）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-存酒详情-店主更多-pad.jpg",
+    "what": "平板\"更多\"：编辑、延 30 天、作废（演示店原有的酒，只打开没点；修过以后重截）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-取酒面板-pad.jpg",
+    "what": "平板取酒面板在屏幕中间"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-交班页-本班存取酒那一块-phone.jpg",
+    "what": "交班单\"存取酒\"展开：存 5 瓶 · 取 3 次 · 延期 1 次和每一条"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-交班页-交完班-phone.jpg",
+    "what": "交完 2896（实点现金\"一致\"）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-存酒详情-店主更多-phone.jpg",
+    "what": "店主\"更多\"：编辑、延 30 天、作废；锁住的那瓶店主主按钮照样\"取酒\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-编辑面板-店主-phone.jpg",
+    "what": "编辑面板：酒、称呼、完整手机号、还剩多少、酒柜、照片，\"保存\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-存酒详情-编辑以后有一条编辑记录-phone.jpg",
+    "what": "记录\"编辑 · 手机号 尾号9999→尾号8888\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-存酒详情-撤销上次取酒点两下-phone.jpg",
+    "what": "\"更多\"里\"撤销上次取酒\"第一下变红\"确认撤销\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-存酒详情-撤销以后划线已撤销-phone.jpg",
+    "what": "撤销以后：原取酒划线标\"已撤销\"，多一条\"撤销 12-01 12:07 阿杰的取酒 · 未开封\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-存酒详情-历史里取完的那瓶-phone.jpg",
+    "what": "历史里取完的那瓶：主按钮灰\"已取完\"，\"更多\"只有撤销"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-存酒详情-撤销取完回到在存-phone.jpg",
+    "what": "撤销取完以后回到在存 7 成"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-存酒页-店主历史-完整手机号-phone.jpg",
+    "what": "点\"历史\"后搜索框占位\"完整手机号\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-交班页-没开班-phone.jpg",
+    "what": "编辑、撤销、查历史以后交班页仍是\"未开班\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-店员工作台-存酒关了不提醒到期-phone.jpg",
+    "what": "存酒关着：店员工作台待办里没有存酒到期"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-存酒页-关了以后已停用-phone.jpg",
+    "what": "存酒关着：导航照样有存酒，顶上\"已停用\"，没有新增存酒"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-取酒面板-关了以后没有拍照-phone.jpg",
+    "what": "关着时取酒：没有拍照格子"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-存酒页-关了以后照样能取-phone.jpg",
+    "what": "关着时照样取到剩 1 成"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-交班单-存酒关了照样有存取酒那一块-phone.jpg",
+    "what": "关着时翻开 2896 交班单，\"存取酒\"一块照样在"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-后台门店设置-存酒关着没有存酒卡片-desk.jpg",
+    "what": "关着时后台门店设置只有交班卡片"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-记一笔-店员-打开-phone.jpg",
+    "what": "店员工作台打开\"记一笔\"：多一行\"付款方式 · 现金支出\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-记一笔-现金支出-没开班的提示-phone.jpg",
+    "what": "选现金支出、没开班：\"现在没有进行中的班\"，\"哪天花的\"和底下小字收起"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-记一笔-补记昨天-phone.jpg",
+    "what": "取消现金支出、选\"昨天\"（修之前截的：上一句红字还挂着，已修，见\"不再挂着报错\"那张）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-记一笔-今天记的里有昨天那笔-phone.jpg",
+    "what": "今天记的：\"冰块水果 · 柠檬·试 / 昨天\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-记一笔-删点两下-phone.jpg",
+    "what": "\"删\"第一下变\"确认删\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-记一笔-删了划线-phone.jpg",
+    "what": "删了以后划线\"昨天 · 12:15 删\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-记一笔-取消现金支出以后不再挂着报错-phone.jpg",
+    "what": "修过以后：取消现金支出，\"现在没有进行中的班\"不再挂着"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-记账页-店主-本月沿用提醒和负结余-phone.jpg",
+    "what": "12 月：提醒卡片\"暂按 11 月的数算\"，本月结余\"−¥2,251.61\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-记账页-店主-11月第一个月-phone.jpg",
+    "what": "11 月当月结余和支出明细（没有\"现金支出\"一类）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-记账页-店主-11月第一个月小字-phone.jpg",
+    "what": "小字\"固定开销 29 日起摊 · 已摊 2 天\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-记账页-店主-11月每一笔现金支出和划线-phone.jpg",
+    "what": "每一笔：现金支出标记、删掉的划线\"小周 12月1日 12:15 删\"、店主有\"删\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-记账页-店主-10月开始使用前-phone.jpg",
+    "what": "10 月：\"开始使用前，不算固定开销\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-固定开销面板-本月下个月两个胶囊-phone.jpg",
+    "what": "固定开销面板\"12 月 | 1 月\"，带出 11 月的数"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-固定开销面板-提前填下个月-phone.jpg",
+    "what": "切到 1 月提前填"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-记账页-店主-12月-pad.jpg",
+    "what": "平板记账页 12 月"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-记账页-店主-11月-pad.jpg",
+    "what": "平板记账页 11 月，每一笔在右栏"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-记一笔-选了现金支出-pad.jpg",
+    "what": "平板记一笔选了现金支出"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-记账页-店长-沿用小字-phone.jpg",
+    "what": "店长（临时开看账）看 12 月：小字\"固定开销暂按 11 月的数算\"，没有提醒卡片"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-记账页-店长-别人记的删不了-phone.jpg",
+    "what": "店长看 11 月：别人记的都没有\"删\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-老板工作台-今日结余含固定开销-phone.jpg",
+    "what": "今日结余\"−¥2,251.61\"下面\"含固定开销 ¥2,251.61\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-老板工作台-待办固定开销暂按11月-phone.jpg",
+    "what": "待办\"12 月固定开销未填写 / 暂按 11 月的数算\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-小结-11月30日-让利团购优惠全店送了-phone.jpg",
+    "what": "11-30 小结：当月累计、全店送了 4 份、让利那句带\"优惠\"、团购优惠单列、关店时还有 3 桌没结"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-小结-11月29日-phone.jpg",
+    "what": "11-29 小结"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-小结-12月1日今天-phone.jpg",
+    "what": "12-01 今天（没开班）只有收入和支出两句"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-老板工作台-含固定开销和小结-pad.jpg",
+    "what": "平板老板工作台：含固定开销、小结、待办"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-后台门店设置-存酒默认存放天数-desk.jpg",
+    "what": "后台门店设置的存酒卡片，默认 90 天"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-后台门店设置-改成60天保存-desk.jpg",
+    "what": "改成 60 天，\"已保存\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-新增存酒面板-默认选店里设的60天-phone.jpg",
+    "what": "商家端新增存酒\"存多久\"默认选 60 天"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-后台门店设置-店长进不了-desk.jpg",
+    "what": "店长打开门店设置被送回酒单，侧栏没有门店设置"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-后台门店设置-平台进店只能看-desk.jpg",
+    "what": "平台进店：存酒胶囊灰着点不动，没有保存"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-记一笔-开班后选现金支出-phone.jpg",
+    "what": "开班后记一笔选现金支出"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-记一笔-今天记的里有现金支出-phone.jpg",
+    "what": "今天记的\"冰块水果 · 冰块·试 / 12:25 · 现金支出\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-交班页-记一笔的现金支出在这一班-phone.jpg",
+    "what": "交班页现金支出里是同一笔，应有现金扣了 36"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-小结-今天开着班-还有3桌没结-phone.jpg",
+    "what": "今天开着班：\"还有 3 桌没结，共 372 元\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-记账页-店主-12月现金支出并进冰块水果-phone.jpg",
+    "what": "12 月\"冰块水果 1 笔 ¥36\"，那一笔标\"现金支出\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-记一笔-今天记的现金支出删了划线-phone.jpg",
+    "what": "现金支出删了划线\"现金支出 · 12:25 删\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-作废面板-选原因-phone.jpg",
+    "what": "作废面板：原因三选一"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-作废面板-确认作废点两下-phone.jpg",
+    "what": "第一下变红\"确认作废\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-存酒详情-作废以后-phone.jpg",
+    "what": "作废以后主按钮灰\"已作废\"，记录\"作废 · 存错了\""
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-存酒页-店主查历史-phone.jpg",
+    "what": "店主按完整号码查历史：已取完（不再重复写\"已取完\"）、已作废 ×2（修过以后重截）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-存酒详情-店员-快到期几天后-phone.jpg",
+    "what": "修过以后：快到期的到期那行写\"3 天后\"（红）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改E-存酒详情-店主过期的主按钮延30天-phone.jpg",
+    "what": "店主看过期的那瓶：到期\"已过期 3 天\"，主按钮\"延 30 天\""
+   }
+  ],
+  "fixed": [
+   "存酒详情\"到期\"那一行不再写成\"到期 · 01-29 到期\"：右边改成只写日期\"01-29\"，快到期写\"3 天后\"\"今天\"，过期写\"已过期 3 天\"（名单行照旧\"01-29 到期\"）。文件 /Users/man/酒吧收银系统/代码/app/src/components/WinePanel.vue（新加 dueText）。这之前截的几张详情图（已锁定、店主更多、编辑以后、撤销那几张）到期那行还是旧写法，平板两张和店员详情已重截。",
+   "店主查历史时，取完的那瓶副标题不再先写\"已取完\"（右边小标签已经写了），改成只写\"12-01 存入\"。同一个文件 WinePanel.vue。",
+   "\"记一笔\"选现金支出报\"现在没有进行中的班\"以后，取消\"现金支出\"改记零散开销时，这句红字不再挂着（点上、取消现金支出时清掉报错）。文件 /Users/man/酒吧收银系统/代码/app/src/components/ExpenseSheet.vue（新加 toggleCash）。",
+   "改完以后：商家端类型检查 0 错；小程序编译通过；后端没动，自动测试 428 条全过（node --test tests/）。"
+  ],
+  "openIssues": [
+   "交班单里存取酒那一块，延期那一行写\"延到 2026-12-30\"，手机上整行太长，折行正好折在日期中间（\"2026-12-\" / \"30\"）。这句是 A 写进存酒记录里的原文，测试和老记录都在用，没改。建议收尾时改成\"延到 12-30\"，或者显示时换成不断行的连字符。",
+   "存酒的\"存入\"显示的是日历日期，到期日却按营业日算。前一天的班没交、或者过了半夜存的酒，会出现\"存入 12-01、到期 01-29\"这种情况（选的是 60 天，看着像 59 天）。酒吧半夜正是忙的时候，老板可能会问。要不要把\"存入\"和\"来自 A4 · 日期\"也改成写营业日，请用户定。",
+   "（小建议）新增存酒的选酒列表是整个酒单，鸡尾酒、盐烤坚果也在里面（方案就是这样写的）。要不要只列威士忌这类能整瓶存的分类，请用户定。",
+   "（小样式）平板上居中的新增存酒面板，滚动区最高是屏幕高度的 60%，照片那一行只露出半截，要往下滑才看到。不算错，没改。",
+   "演示店点完恢复不了的（照实说明）：A4 多了一张单，麦卡伦 ×2、百富 ×1，现金 ¥3,540，营业日 11-30，已结清、已清台。这张单和这笔收款删不掉，所以 11-30 的收入、出品、小周的业绩和提成都多了这一单。",
+   "演示店点完恢复不了的：原来没交的 11-30 那一班（2896）被交掉了，为的是做\"没开班\"那几步；实点现金按应有现金 ¥5,541.91 填，一致。点完小周开了今天的新班 15628（备用金 500），现在还开着。新班里有一笔已删、划线的现金支出\"冰块·试\" ¥36，还有\"过期样品·试\"的存入、延期、作废记录。因为\"今天\"从 11-30 变成了 12-01，优惠、提成页上\"本月用了几次\"显示成 12 月的数（都是 0），配置本身没变。",
+   "演示店点完恢复不了的：6 瓶名字带\"·试\"的存酒（2 瓶取完、4 瓶作废）和它们的存取记录、1 张照片（存在 bar_photo 里，挂在 2681 的存入记录上），都删不掉，只能留着。在存的 10 瓶跟原来逐项一样。记账里留下两条划掉的\"·试\"：11-30 的零散开销\"柠檬·试\" ¥28，12-01 的现金支出\"冰块·试\" ¥36，都不算钱，界面上划线显示。",
+   "演示店用 SQL 改过的地方：提前填的 1 月固定开销，界面上没有删除入口，用 SQL 删了那 4 行，恢复成没填、沿用 11 月；2680、2772 两瓶\"·试\"的到期日是照规矩只改那一瓶。其余都是点界面改回来的：默认存放天数 60 改回 90，店长岗位临时开的\"看账和提成\"已关掉、逐项比过一样，存酒模块平台关了又开回。"
+  ]
+ },
+ "finalFix": "## 结论\n8 条都核实过了。代码问题 2 条，都改了：第 1 条交班单里日期从中间断行，第 2 条\"存入\"写日历日、到期按营业日。第 3、4 条照方案没改。第 5–8 条是演示店留下的数据，我用只读 SQL 逐项对过，跟描述一致，没有代码要改。\n\n检查结果：\n- 后端用 `restart-backend.sh --build` 重启过，没有新的建表脚本（\"数据库结构是最新的\"）。\n- 自动测试 429 条（原来 428 条，加了 1 条），连跑两遍都全过。\n- 商家端类型检查 0 错，小程序能编译，后台 views/shop 0 错。\n- 没装依赖，没 commit，没删文件，没加错误码。\n\n## 逐条处理\n\n**1. 交班单里\"延到 2026-12-30\"在日期中间断行：改了，两处一起改**\n- 后端：`BarWineService` 新加 `static noteText(log)`。库里记的原文不动，还是带年份的\"延到 2026-12-30\"，A 的测试和老记录照旧。给人看的地方写成\"延到 12-30\"，跟 06 第 1.7 节\"12-12 到期\"、撤销记录\"撤销 11-29 20:02 …\"的写法一样。用到它的有两处：`BarWineShiftPart.text()`（交班单那一行）和 `BarWineController.toLogVO`（存酒详情的记录）。\n- 商家端 `pages/shift/index.vue`：存取酒那一块的每一行，按日期（\"2026-12-30\"\"12-30\"\"11-29 20:02\"）拆成几段，日期那段不断行（新加的类 `sf-nobr`）。只给模块那一块用，用的是 A 已有的\"文字里套文字\"写法；编译出的小程序代码我看过，是对的。\n- 为什么两处都要：短了的\"延到 12-30\"在长酒名、长称呼时一样可能断在\"12-\"后面。另外，以前交了的班，交班单是存死的，里面还是长日期。\n\n**2. \"存入\"写日历日、到期按营业日：改了，\"存入\"和\"来自 A4 · 日期\"都改成写营业日**\n- 后端：\n  - 新加 `BarWineService.storedDates(瓶)`，取每瓶存入记录上的营业日；找不到时退回\"存的那一刻往前推 6 小时\"。\n  - `WineVO` 多一栏 `storedDate`（\"2026-11-30\"），名单、详情、历史三个接口都回。\n- 商家端 `WinePanel.vue`：详情的\"存入\"、\"来自 A4 · 日期\"、历史名单的\"11-30 存入\"都用它。记录下面那行小字照旧是真的几号几点（\"12-01 12:00\"）。`api/bar.ts` 的类型跟着加。\n- 依据：A 的营业日规矩第 2 条（存取酒记营业日），方案 3.0.8（到期日 = 营业日 + 天数）。这条原来写的是\"请用户定\"，用户不在，我照这两条定了，要请用户过目。\n- 另外两点：\n  - 前一班过了早上 6 点没交时存的酒，\"存入\"会写前一天（演示店 2681 是 12-01 中午存的，现在写\"存入 11-30\"）。这跟交班单、记账、今日订单的算法一样。\n  - \"来自\"那个日期用的是存酒那一次的营业日，不是订单自己的营业日。订单表没有营业日这一栏，正常都是同一晚。\n\n**3. 选酒列表是整个酒单：没改。** 方案 5.3 写的就是整个酒单按分类排，顶上有搜索。要不要只列能整瓶存的，要用户定。我的建议：先不动；真要的话，以后在后台分类上加一个\"能存酒\"开关，这是新功能，要先问。\n\n**4. 平板新增存酒面板，照片那一行露半截：没改，不算错。** 内容比滚动区长时，总会在某一行截住；露半行正好提示下面还能滑。调高度只是换个地方截，换了\"几瓶\"\"其他客人\"这些状态又会截在别处。\n\n**5–8. 演示店数据：核实，跟描述一致，没有代码要改**\n- A4 单 31891：¥3,540，已结清，已清台。收款 19921 现金，营业日 11-30。\n- 班次：2896（11-30）已交，交班时间 12-01 12:09；15628（12-01）开着，备用金 500。\n- 现金支出\"冰块·试\" ¥36 已删；零散开销\"柠檬·试\" ¥28，营业日 11-30，已删。\n- 6 瓶\"·试\"：2 瓶取完（2682、2683），4 瓶作废（2680、2681、2684、2772）。照片 411 挂在 2681 的存入记录 4829 上。在存 10 瓶。\n- 固定开销只剩 11 月 4 行；默认存放天数 90；店长没开\"看账和提成\"。\n- 顺带一提：提前填错的下个月固定开销没有\"恢复沿用\"的入口，只能改数。方案没要，算新功能，留给用户定。\n\n## 改的文件\n- `/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarWineService.java`（`noteText`、`storedDates`，类开头注释第四、六部分）\n- `/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarWineShiftPart.java`\n- `/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/wine/BarWineController.java`\n- `/Users/man/酒吧收银系统/代码/app/src/api/bar.ts`、`/Users/man/酒吧收银系统/代码/app/src/components/WinePanel.vue`、`/Users/man/酒吧收银系统/代码/app/src/pages/shift/index.vue`\n- `/Users/man/酒吧收银系统/代码/tests/bar-bizday.test.mjs`：存酒那条加了\"存入 = 那一班的营业日\"，详情、名单、历史都查。\n- `/Users/man/酒吧收银系统/代码/tests/fix-e-wine.test.mjs`：⑭ 没班时，\"存入\"是今天的营业日；新加 1 条：延期给人看的是\"延到 MM-DD\"，详情和交班单一个说法，库里照旧带年份。\n\n## 截图（`/Users/man/酒吧收银系统/界面稿/开发截图/`）\n- 覆盖了 5 张：\n  - `整改E-交班页-本班存取酒那一块-phone.jpg`：2896 已交，现在拍的是本班 15628，\"延到 12-31\"在一行里。\n  - `整改E-交班单-存酒关了照样有存取酒那一块-phone.jpg`：平台临时关掉存酒，拍完马上开回，六个模块已查过都开着。交了的 11-30 那一班里存死的\"延到 2026-12-30\"现在整个换到下一行，不再从中间断。\n  - `整改E-存酒页-店主查历史-phone.jpg`\n  - `整改E-存酒详情-历史里取完的那瓶-phone.jpg`\n  - `整改E-存酒详情-作废以后-phone.jpg`\n- 新加 2 张：`整改E-存酒详情-延期记录只写月日-phone.jpg`、`整改E-存酒详情-历史里带照片的那瓶-pad.jpg`。\n- 没重拍的 10 张：拍的是 2680、2681、2682、2684 当时在存的样子，这几瓶已经取完或作废，同样的画面拍不出来了。画面里\"存入\"\"来自\"还是旧的\"12-01\"。新写法看上面几张。\n  - 店员-来自A4、带照片-pad、点照片看大图-pad\n  - 店员-已锁定找店主取、店员-已过期找店主延期\n  - 店主更多-phone、编辑以后有一条编辑记录\n  - 撤销上次取酒点两下、撤销以后划线已撤销、撤销取完回到在存\n\n点的时候只看没改，唯一动过的是存酒模块关了又开，演示店数据没变。截图脚本在 `/private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/efix/`。\n\n## 请用户过目、留给用户定的\n- 过目（Claude 定）：\"存入\"\"来自\"改写营业日；延期写\"延到 12-30\"，库里照旧带年份。\n- 定：第 3 条选酒列表要不要只列能整瓶存的；下个月固定开销要不要加\"恢复沿用\"的入口。"
+}

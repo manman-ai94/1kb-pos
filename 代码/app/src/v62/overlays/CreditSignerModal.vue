@@ -1,0 +1,33 @@
+<script setup lang="ts">
+// 小程序里组件外面会多一层壳，弹性排法传不进去；virtualHost 让这一层不存在（跟网页版一样）
+defineOptions({ options: { virtualHost: true } })
+// 6.2 结账页的"选择签单挂账人"面板：照 Gemini 原型 openCreditSignerModal() 里 renderOverlay 的那一段原样搬的。
+import { fmt, closeOverlay } from '../core'
+import { commitCreditTab } from '../logic/checkout'
+
+defineProps<{ due: number; signers: string[] }>()
+import { ref } from 'vue'
+import { live } from '../live'
+const name = ref('')
+</script>
+
+<template>
+  <view class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
+    <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @click="closeOverlay()"></view>
+    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3">
+      <view class="flex items-center justify-between">
+        <view>
+          <view class="text-sm font-semibold">选择签单挂账人 · {{ fmt(due) }}</view>
+          <view class="text-[10px] text-[#8E93A4] mt-0.5">签单记入未回款账本，绝不计入今日实收与结余</view>
+        </view>
+        <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center" @click="closeOverlay()">✕</view>
+      </view>
+      <view v-for="s in signers" :key="s" class="w-full py-3 px-4 rounded-xl btn-dark text-left text-xs flex justify-between" @click="commitCreditTab(s, due)"><text>{{ s }}</text><text class="text-[#CFD6E6]">确认签单</text></view>
+      <!-- 新增签单人：原型没有这一行（它的名单是写死的）。新店只有"老板本人"，要能签给新的股东、协议客（Gemini 验收第 3 项） -->
+      <view v-if="live.on" class="flex items-center gap-2">
+        <input :value="name" placeholder="+ 新增签单人（称呼）" placeholder-style="color:#6A6E80" :maxlength="16" class="flex-1 px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8]" @input="name = ($event as any).detail.value" />
+        <view class="as-btn px-4 py-2.5 rounded-full text-xs text-center" :class="name.trim() ? 'btn-silver' : 'btn-dark'" @click="name.trim() && commitCreditTab(name.trim(), due)">签给他</view>
+      </view>
+    </view>
+  </view>
+</template>

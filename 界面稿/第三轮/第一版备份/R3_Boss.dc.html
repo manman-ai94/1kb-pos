@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>第三轮：老板首页</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:inherit;text-decoration:none}
+.tap{transition:opacity .12s ease}
+.tap:active{opacity:.6}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: #FFFFFF; color: #111111; font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Microsoft YaHei', sans-serif; -webkit-font-smoothing: antialiased">
+
+<header style="position: absolute; left: 24px; right: 24px; top: 64px; display: flex; align-items: baseline; justify-content: space-between">
+<span style="font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-size: 16px; line-height: 22px; font-weight: 600; letter-spacing: 0.1em">拾光小酒馆</span>
+<span style="font-size: 13px; line-height: 18px; color: #6B6B6B">11月29日 周日</span>
+</header>
+
+<div style="position: absolute; left: 24px; right: 24px; top: 142px">
+<div style="font-size: 13px; line-height: 18px; letter-spacing: 0.14em; color: #6B6B6B">今日实收</div>
+<div style="margin-top: 10px; display: flex; align-items: flex-start; font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-weight: 600">
+<span style="font-size: 28px; line-height: 40px; margin: 14px 6px 0 0">¥</span>
+<span style="font-size: 88px; line-height: 96px; letter-spacing: -0.01em; font-variant-numeric: lining-nums">6,280</span>
+</div>
+</div>
+
+<div style="position: absolute; left: 24px; right: 24px; top: 300px">
+<div aria-hidden="true" style="height: 1px; background: #111111"></div>
+<div style="height: 62px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #EDEDED">
+<span style="font-size: 15px; line-height: 20px; color: #4A4A4A">花了</span>
+<span style="font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-size: 22px; line-height: 28px; font-weight: 500"><span style="font-size: 13px; margin-right: 2px">¥</span>2,150</span>
+</div>
+<div style="height: 62px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #EDEDED">
+<span style="font-size: 15px; line-height: 20px; color: #4A4A4A">还剩</span>
+<span style="font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-size: 22px; line-height: 28px; font-weight: 700"><span style="font-size: 13px; margin-right: 2px">¥</span>4,130</span>
+</div>
+</div>
+
+<div style="position: absolute; left: 24px; right: 24px; top: 466px">
+<div style="font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-size: 18px; line-height: 32px; font-weight: 500; letter-spacing: 0.02em">比上周日多收一成。<br>金汤力卖得最好，一共 23 杯。</div>
+</div>
+
+<a href="#" class="tap" style="position: absolute; left: 24px; right: 24px; top: 600px; height: 64px; box-sizing: border-box; border-top: 1px solid #EDEDED; border-bottom: 1px solid #EDEDED; display: flex; align-items: center">
+<span style="font-size: 15px; line-height: 20px; color: #111111">还没结</span>
+<span style="margin-left: 10px; font-size: 13px; line-height: 18px; color: #6B6B6B">3 桌</span>
+<span style="margin-left: auto; font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-size: 20px; line-height: 26px; font-weight: 500"><span style="font-size: 12px; margin-right: 2px">¥</span>1,146</span>
+<svg aria-hidden="true" width="8" height="14" viewBox="0 0 8 14" fill="none" stroke="#111111" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" style="margin-left: 12px"><path d="M1 1l6 6-6 6"></path></svg>
+</a>
+
+<nav style="position: absolute; left: 0; right: 0; bottom: 0; height: 84px; box-sizing: border-box; border-top: 1px solid #EDEDED; background: #FFFFFF">
+<div style="height: 60px; display: flex; align-items: center; justify-content: space-around; padding: 0 12px">
+<a href="#" class="tap" style="height: 44px; min-width: 60px; display: flex; align-items: center; justify-content: center; font-size: 16px; font-weight: 600; color: #111111">今天</a>
+<a href="#" class="tap" style="height: 44px; min-width: 60px; display: flex; align-items: center; justify-content: center; font-size: 16px; color: #6B6B6B">记账</a>
+<a href="#" class="tap" style="height: 44px; min-width: 60px; display: flex; align-items: center; justify-content: center; font-size: 16px; color: #6B6B6B">业绩</a>
+<a href="#" class="tap" style="height: 44px; min-width: 60px; display: flex; align-items: center; justify-content: center; font-size: 16px; color: #6B6B6B">我的</a>
+</div>
+</nav>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

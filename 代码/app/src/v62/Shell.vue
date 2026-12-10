@@ -1,0 +1,100 @@
+<script setup lang="ts">
+// 小程序里组件外面会多一层壳，弹性排法传不进去；virtualHost 让这一层不存在（跟网页版一样）
+defineOptions({ options: { virtualHost: true } })
+// 6.2 的外壳：照 Gemini 原型的"手机框"里面那一层搬的（顶上一抹绯烟、内容区、底部导航、弹层、提示条），
+// 哪一屏在前面照原型的 renderApp() 分。fake 为真时把原型画的假状态栏、假胶囊也画上（只给对照页用，真页面里是系统和微信自己的）。
+import { computed } from 'vue'
+import { state, ui, switchTab } from './core'
+import { live } from './live'
+import BottomNav from './BottomNav.vue'
+import OverlayHost from './OverlayHost.vue'
+import TablesView from './views/TablesView.vue'
+import OrderingView from './views/OrderingView.vue'
+import CheckoutView from './views/CheckoutView.vue'
+import OrdersView from './views/OrdersView.vue'
+import BossDashboard from './views/BossDashboard.vue'
+import MoreView from './views/MoreView.vue'
+import LockersView from './views/LockersView.vue'
+import CommissionsView from './views/CommissionsView.vue'
+import ReservationsView from './views/ReservationsView.vue'
+import GuestView from './views/GuestView.vue'
+
+const props = defineProps<{ fake?: boolean; top?: number }>()
+// 提示条：原型里在假状态栏（高 34）下面 14 的地方（top-12）；真机上状态栏高不一样，跟着它走
+const s = state as any
+const tabs = computed(() =>
+  s.role === 'boss'
+    ? [{ id: 'dashboard', label: '看板' }, { id: 'tables', label: '桌台' }, { id: 'orders', label: '订单' }, { id: 'more', label: '更多' }]
+    : [{ id: 'tables', label: '桌台' }, { id: 'orders', label: '订单' }, { id: 'more', label: '更多' }]
+)
+// 照 renderApp()：客人端、点单、结账、存酒柜、提成这几屏不出底部导航
+const screen = computed(() => {
+  if (s.role === 'guest') return 'guest'
+  if (['ordering', 'checkout', 'lockers', 'commissions', 'reservations'].includes(s.subScreen)) return s.subScreen
+  if (s.tab === 'dashboard') return 'dashboard'
+  if (s.tab === 'tables') return 'tables'
+  if (s.tab === 'orders') return 'orders'
+  return 'more'
+})
+const hasNav = computed(() => ['dashboard', 'tables', 'orders', 'more'].includes(screen.value))
+</script>
+
+<template>
+  <!-- 最外面一层只管挂 .v62（样式都写成 .v62 里面的…，所以 .v62 自己身上的类不生效），真正的"手机框"是里面这一层 -->
+  <view class="v62">
+  <view class="flex flex-col" style="position: relative; height: 100vh; overflow: hidden; background: linear-gradient(180deg, #0d090c 0%, #07070a 22%, #060609 100%)">
+    <view class="vapor-horizon"></view>
+
+    <template v-if="fake">
+      <view class="relative z-20 flex items-center justify-between px-6 pt-3 pb-1 shrink-0 select-none">
+        <text class="font-mono-num text-[12px] font-medium text-[#F3F4F8]">23:18</text>
+        <view class="w-24 h-5 bg-black rounded-full border border-white/[0.06]"></view>
+        <view class="flex items-center gap-1.5 text-[11px] text-[#CFD2DC]">
+          <text>5G</text>
+          <view class="w-5 h-2.5 rounded-[3px] border border-white/40 p-[1px] flex items-center">
+            <view class="w-3/4 h-full bg-[#E5E8F0] rounded-[1px]"></view>
+          </view>
+        </view>
+      </view>
+      <view class="absolute top-10 right-4 z-30 flex items-center h-7 px-2.5 rounded-full bg-black/55 border border-white/[0.14] backdrop-blur-md pointer-events-none">
+        <text class="text-[11px] tracking-widest text-white/90 mr-2">•••</text>
+        <view class="w-[1px] h-3 bg-white/20 mr-2"></view>
+        <view class="w-3.5 h-3.5 rounded-full border border-white/85 flex items-center justify-center">
+          <view class="w-1.5 h-1.5 rounded-full bg-white"></view>
+        </view>
+      </view>
+    </template>
+    <view v-else class="shrink-0" :style="`height: ${top || 0}px`"></view>
+
+    <view class="relative z-10 flex-1 flex flex-col overflow-hidden">
+      <GuestView v-if="screen === 'guest'" />
+      <OrderingView v-else-if="screen === 'ordering'" />
+      <CheckoutView v-else-if="screen === 'checkout'" />
+      <LockersView v-else-if="screen === 'lockers'" />
+      <CommissionsView v-else-if="screen === 'commissions'" />
+      <ReservationsView v-else-if="screen === 'reservations'" />
+      <BossDashboard v-else-if="screen === 'dashboard'" />
+      <TablesView v-else-if="screen === 'tables'" />
+      <OrdersView v-else-if="screen === 'orders'" />
+      <MoreView v-else />
+    </view>
+    <!-- 原型里这一层一直在（没有导航的那几屏它是空的，但上下的留白还占着），照原样 -->
+    <view class="relative z-20 px-5 pb-4 pt-1 shrink-0">
+      <BottomNav v-if="hasNav" :tabs="tabs" :active="s.tab" :dot="live.on && s.liveEvents && s.liveEvents.length ? 'tables' : ''" @go="switchTab" />
+    </view>
+
+    <view class="absolute inset-0 z-40 pointer-events-none">
+      <OverlayHost />
+    </view>
+
+    <view
+      id="toast-bar"
+      class="absolute top-12 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-full bg-[#181820]/95 border border-white/[0.14] shadow-2xl text-[11px] text-[#F3F4F8] whitespace-nowrap pointer-events-none transition-all duration-200 flex items-center gap-2"
+      :style="(fake ? '' : `top: ${(top || 0) + 14}px;`) + (ui.toast.on ? 'opacity: 1; transform: translate(-50%, 0)' : ui.toast.ever ? 'opacity: 0; transform: translate(-50%, -6px)' : 'opacity: 0')"
+    >
+      <view class="w-1.5 h-1.5 rounded-full" :class="ui.toast.alert ? 'bg-[#C4253D]' : 'bg-[#E5E8F0]'"></view>
+      <text>{{ ui.toast.msg }}</text>
+    </view>
+  </view>
+  </view>
+</template>

@@ -1,0 +1,42 @@
+# 本机的密码和账号，不进版本库
+/代码/.env.local
+/代码/本机测试账号.md
+# 体验环境（服务器上给何吉试用的那一套）的平台管理员账号、店铺账号
+/代码/.env.tiyan
+/代码/体验环境账号.md
+# 发给何吉的留言成品（里面带他那个体验账号的密码），由 deploy/tiyan/make-heji-note.mjs 生成
+/代码/给何吉的留言.txt
+.claude/settings.local.json
+
+# 依赖和构建产物
+node_modules/
+/代码/backend/**/target/
+/代码/admin-web/dist/
+
+# 运行时产生的
+/代码/logs/
+*.log
+
+# 数据库备份（里面是真实数据，另外保管）
+/数据库备份/
+
+# 大改之前的整份备份（2026-11-30 整改前）
+/备份/
+
+# 系统和编辑器
+.DS_Store
+.idea/
+.vscode/
+
+# 走查脚本建临时测试店时写下的账号（带密码），不进版本库
+文档/整改/过程记录/**/shop.json
+
+# 商家端编译出来的包（小程序、网页版），随时能重新编
+/代码/app/dist/
+/代码/app/unpackage/
+# 账号、密钥一类：不管放在哪都不进（双保险）
+.env.local
+.env.tiyan.local
+*账号.md
+*.pem
+*.jar

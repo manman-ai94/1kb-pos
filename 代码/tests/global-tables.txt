@@ -1,0 +1,51 @@
+# 全平台共用、不按店铺隔离的表。一行一张。
+# 这里的表是底座自带的（2026-11-29 取的那一版），都是系统自己用的东西，不是哪一家店的数据。
+# 规矩：我们自己新建的业务表（酒单、桌台、订单、存酒……）一律带店铺编号，不许加进这份名单。
+# 真有全平台共用的新表（比如图片库、酒单模板），加进来之前先在 文档/03-决策记录.md 里记一笔为什么。
+
+# 代码生成、参数配置、数据源、定时任务
+infra_codegen_column
+infra_codegen_table
+infra_config
+infra_data_source_config
+infra_job
+infra_job_log
+QRTZ_BLOB_TRIGGERS
+QRTZ_CALENDARS
+QRTZ_CRON_TRIGGERS
+QRTZ_FIRED_TRIGGERS
+QRTZ_JOB_DETAILS
+QRTZ_LOCKS
+QRTZ_PAUSED_TRIGGER_GRPS
+QRTZ_SCHEDULER_STATE
+QRTZ_SIMPLE_TRIGGERS
+QRTZ_SIMPROP_TRIGGERS
+QRTZ_TRIGGERS
+
+# 底座自带的上传文件。注意：这三张表不分店铺，店里的东西不要存在这里。
+# 存酒的照片不走底座的上传，存在我们自己的 bar_photo（带店铺编号，见 BarPhotoService）
+infra_file
+infra_file_config
+infra_file_content
+
+# 字典、菜单、登录客户端
+system_dict_data
+system_dict_type
+system_menu
+system_oauth2_client
+
+# 邮件、短信、站内信的账号和模板
+system_mail_account
+system_mail_log
+system_mail_template
+system_notify_template
+system_sms_channel
+system_sms_log
+system_sms_template
+
+# 店铺本身和店铺套餐
+system_tenant
+system_tenant_package
+
+# 记录执行过哪些建表脚本（给 scripts/migrate-db.sh 用，不是哪家店的数据）
+bar_schema_migration

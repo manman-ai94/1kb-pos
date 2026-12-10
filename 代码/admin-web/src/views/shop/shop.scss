@@ -1,0 +1,195 @@
+// 店铺后台的界面规矩（照定稿：黑银底、银色主按钮、点缀色只管状态）。
+// 颜色、字号、圆角的数都来自 界面稿/第三轮/gen_admin.py，要改先改设计规范。
+.shop {
+  --bg: #09090a;
+  --txt: #f3f3f5;
+  --txt2: #b9b9c0;
+  --mute: #85858c;
+  --hair: rgba(255, 255, 255, 0.08);
+  --amber: #f2b544;
+  --green: #3dd68c;
+  --red: #ff6b57;
+  --serif: 'Noto Serif SC', 'Songti SC', 'STSong', serif;
+  --sans: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Microsoft YaHei', sans-serif;
+
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  overflow: auto;
+  background: var(--bg);
+  color: var(--txt);
+  font-family: var(--sans);
+  font-size: 14px;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+
+  *, *::before, *::after { box-sizing: border-box; }
+  a { color: inherit; text-decoration: none; cursor: pointer; }
+  button { font-family: inherit; }
+  .tap { transition: opacity 0.12s ease; }
+  .tap:active { opacity: 0.6; }
+
+  .serif { font-family: var(--serif); }
+  .mute { color: var(--mute); }
+  .txt2 { color: var(--txt2); }
+
+  .card {
+    background: linear-gradient(180deg, #1e1e21 0%, #151517 100%);
+    border: 0.5px solid rgba(255, 255, 255, 0.09);
+    border-radius: 22px;
+  }
+  .glass {
+    background: rgba(38, 38, 42, 0.86);
+    -webkit-backdrop-filter: blur(22px) saturate(160%);
+    backdrop-filter: blur(22px) saturate(160%);
+    border: 0.5px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.3);
+  }
+  .silver {
+    background: linear-gradient(180deg, #fcfcfd 0%, #c4c6cd 100%);
+    color: #0b0b0c;
+  }
+
+  // ---- 版式：左边悬浮导航，右边内容
+  .side {
+    position: fixed;
+    left: 16px;
+    top: 16px;
+    bottom: 16px;
+    width: 212px;
+    border-radius: 24px;
+    padding: 22px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    z-index: 2;
+  }
+  .side-brand { display: flex; align-items: center; gap: 12px; padding: 0 8px 18px; }
+  .side-mark {
+    width: 40px; height: 40px; border-radius: 12px; flex: none;
+    display: flex; align-items: center; justify-content: center;
+    font-family: var(--serif); font-size: 18px; font-weight: 700;
+  }
+  .side-name { font-family: var(--serif); font-size: 17px; font-weight: 600; letter-spacing: 0.06em; color: #fff; }
+  .side-link {
+    height: 44px; border-radius: 14px; display: flex; align-items: center; gap: 12px; padding: 0 12px;
+    font-size: 15px; color: var(--txt2);
+    svg { stroke: var(--mute); }
+    &.is-on { background: rgba(255, 255, 255, 0.12); font-weight: 600; color: #fff; svg { stroke: #fff; } }
+  }
+  // 侧栏底部一个很淡的产品小标志和口号，在店员信息上面
+  .side-foot {
+    margin: auto 0 14px 8px; display: flex; align-items: center; gap: 10px; opacity: 0.4;
+    img { height: 20px; width: auto; flex: none; }
+    span { font-size: 11px; letter-spacing: 0.22em; color: var(--txt2); white-space: nowrap; }
+  }
+  .side-foot + .side-user { margin-top: 0; }
+  .side-user { margin-top: auto; display: flex; align-items: center; gap: 10px; padding: 12px 8px 0; border-top: 0.5px solid var(--hair); }
+  .avatar {
+    width: 36px; height: 36px; border-radius: 18px; flex: none; background: rgba(255, 255, 255, 0.08);
+    display: flex; align-items: center; justify-content: center; font-family: var(--serif); font-size: 15px; font-weight: 600;
+  }
+  .main { position: relative; min-height: 100%; min-width: 1028px; padding: 16px 24px 24px 252px; }
+  .head { height: 72px; display: flex; align-items: center; gap: 16px; }
+  .head-title { font-family: var(--serif); font-size: 32px; line-height: 40px; font-weight: 600; letter-spacing: 0.08em; color: #fff; }
+  .head-right { margin-left: auto; display: flex; gap: 10px; }
+  .with-aside { padding-right: 376px; }
+  .aside {
+    position: fixed; right: 24px; top: 104px; bottom: 16px; width: 352px; border-radius: 24px; padding: 24px;
+    display: flex; flex-direction: column; overflow: auto;
+  }
+
+  // ---- 按钮、筛选、输入
+  .btn {
+    height: 42px; padding: 0 22px; border: 0; border-radius: 21px; font-size: 14px; font-weight: 600; letter-spacing: 0.04em;
+    cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center;
+    &:disabled { opacity: 0.5; cursor: default; }
+  }
+  .btn-silver { background: linear-gradient(180deg, #fcfcfd 0%, #c4c6cd 100%); color: #0b0b0c; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 2px 8px rgba(0, 0, 0, 0.35); }
+  .btn-ghost { border: 1px solid rgba(255, 255, 255, 0.24); background: rgba(255, 255, 255, 0.05); color: var(--txt); font-weight: 400; letter-spacing: 0; padding: 0 18px; }
+  .btn-sm { height: 34px; padding: 0 14px; border-radius: 17px; font-size: 13px; }
+  .btn-block { width: 100%; }
+  .btn-danger { color: var(--red); border-color: rgba(255, 107, 87, 0.5); }
+
+  .chips { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .chip {
+    height: 34px; padding: 0 15px; border-radius: 17px; border: 0.5px solid rgba(255, 255, 255, 0.16); background: rgba(255, 255, 255, 0.04);
+    display: inline-flex; align-items: center; font-size: 14px; color: var(--txt2); cursor: pointer; white-space: nowrap;
+    &.is-on { border-color: transparent; background: linear-gradient(180deg, #fcfcfd 0%, #c4c6cd 100%); color: #0b0b0c; font-weight: 600; }
+  }
+  .chip-input {
+    height: 34px; width: 120px; padding: 0 14px; border-radius: 17px; border: 1px solid rgba(255, 255, 255, 0.3); background: rgba(255, 255, 255, 0.05);
+    color: var(--txt); font-size: 14px; font-family: inherit; outline: none;
+  }
+  .search {
+    margin-left: auto; width: 240px; height: 36px; border-radius: 18px; background: rgba(255, 255, 255, 0.06); border: 0.5px solid var(--hair);
+    display: flex; align-items: center; padding: 0 14px; gap: 8px;
+    input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: var(--txt); font-size: 13px; font-family: inherit; }
+    input::placeholder { color: var(--mute); }
+  }
+  .lab { font-size: 12px; line-height: 16px; letter-spacing: 0.12em; color: var(--mute); }
+  .field { display: block; margin-top: 18px; }
+  .field > span { display: block; font-size: 12px; letter-spacing: 0.08em; color: var(--mute); }
+  .input, .field input, .field select, .field textarea {
+    margin-top: 8px; width: 100%; height: 46px; padding: 0 14px; border-radius: 12px; background: rgba(255, 255, 255, 0.05);
+    border: 0.5px solid rgba(255, 255, 255, 0.14); font-size: 15px; color: var(--txt); font-family: inherit; outline: none;
+    &:focus { border-color: rgba(255, 255, 255, 0.5); }
+    &::placeholder { color: var(--mute); }
+  }
+  .field textarea { height: 96px; padding: 12px 14px; line-height: 22px; resize: vertical; }
+  .field select { appearance: none; -webkit-appearance: none; }
+  .field select option { background: #1e1e21; color: var(--txt); }
+  .row2 { display: flex; gap: 14px; > * { flex: 1; min-width: 0; } }
+  .seg { margin-top: 8px; display: flex; gap: 8px; }
+  .err { margin-top: 14px; font-size: 13px; color: var(--red); }
+
+  // ---- 表格
+  .tbl { display: block; width: 100%; margin-top: 16px; overflow: hidden; }
+  .tr { display: grid; align-items: center; padding: 0 22px; border-bottom: 0.5px solid var(--hair); }
+  .tr:last-child { border-bottom: 0; }
+  .th { height: 44px; font-size: 12px; letter-spacing: 0.08em; color: var(--mute); }
+  .td { height: 68px; font-size: 14px; color: var(--txt2); }
+  .name { font-family: var(--serif); font-size: 16px; font-weight: 600; color: #fff; }
+  .thumb { width: 44px; height: 44px; flex: none; object-fit: cover; border-radius: 10px; background: #111; display: block; }
+  .thumb-blank {
+    width: 44px; height: 44px; flex: none; border-radius: 10px; background: rgba(255, 255, 255, 0.05); border: 1px dashed rgba(255, 255, 255, 0.28);
+    display: flex; align-items: center; justify-content: center; font-family: var(--serif); font-size: 15px; color: var(--mute);
+  }
+  .tag-new { margin-left: 8px; height: 16px; padding: 0 5px; border-radius: 8px; background: rgba(255, 107, 87, 0.16); font-size: 10px; line-height: 16px; font-weight: 600; color: var(--red); }
+  .money { font-family: var(--serif); font-weight: 500; color: var(--txt); font-size: 16px; i { font-style: normal; font-size: 11px; margin-right: 2px; } }
+  .state { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--txt2); }
+  .state.is-red { color: var(--red); }
+  .state.is-amber { color: var(--amber); }
+  .dot { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 7px; background: var(--mute); }
+  .dot.green { background: var(--green); }
+  .dot.red { background: var(--red); }
+  .dot.amber { background: var(--amber); }
+  .link { color: var(--txt); text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
+  .pager { height: 56px; display: flex; align-items: center; padding: 0 22px; font-size: 13px; color: var(--mute); }
+  .pager-nums { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+  .pg { width: 32px; height: 32px; border-radius: 16px; display: flex; align-items: center; justify-content: center; font-size: 13px; color: var(--txt2); cursor: pointer; }
+  .pg.is-on { background: rgba(255, 255, 255, 0.14); color: #fff; font-weight: 600; }
+  .pg.is-off { opacity: 0.3; cursor: default; }
+  .empty { padding: 56px 0; text-align: center; color: var(--mute); }
+
+  // ---- 右边的详情栏
+  .frow { height: 46px; display: flex; align-items: center; border-bottom: 0.5px solid var(--hair); font-size: 14px; color: var(--txt2); }
+  .frow > :last-child { margin-left: auto; color: #fff; }
+  .aside-foot { margin-top: auto; padding-top: 16px; display: flex; gap: 10px; }
+
+  // ---- 从右边滑出的表单
+  .sheet-mask { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55); z-index: 20; }
+  .sheet {
+    position: fixed; right: 16px; top: 16px; bottom: 16px; width: 420px; border-radius: 24px; padding: 26px 24px 24px; z-index: 21;
+    display: flex; flex-direction: column; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+  }
+  .sheet-head { display: flex; align-items: baseline; gap: 12px; }
+  .sheet-title { font-family: var(--serif); font-size: 26px; font-weight: 600; color: #fff; }
+  .sheet-close { margin-left: auto; width: 36px; height: 36px; border-radius: 18px; background: rgba(255, 255, 255, 0.07); border: 0.5px solid var(--hair); color: var(--txt); font-size: 16px; cursor: pointer; }
+  .sheet-body { flex: 1; overflow: auto; margin: 4px -6px 0; padding: 0 6px; }
+  .sheet-foot { padding-top: 16px; display: flex; gap: 10px; }
+  .sheet-enter-active, .sheet-leave-active { transition: transform 0.32s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.2s ease; }
+  .sheet-enter-from, .sheet-leave-to { transform: translateX(24px); opacity: 0; }
+  .mask-enter-active, .mask-leave-active { transition: opacity 0.2s ease; }
+  .mask-enter-from, .mask-leave-to { opacity: 0; }
+}

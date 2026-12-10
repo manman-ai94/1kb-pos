@@ -1,0 +1,26 @@
+// 存酒页：历史要输完整手机号才查
+import { start, check, say, sleep, OUT } from './walk-lib.mjs'
+const { mp, api, end } = await start('存酒页：历史（按完整手机号查）')
+try {
+  await mp.go('/pages/home/index'); await sleep(600)
+  await mp.tapText('.nav-item', '存酒'); await sleep(1500)
+  let wp = await mp.inside('WinePanel')
+  check('没有在存的酒时写"还没有存酒"', (await wp.texts('.wn-empty')).join('') === '还没有存酒', (await wp.texts('.wn-empty')).join(''))
+  await wp.tapText('.wn-filters .chip', '历史'); await sleep(900)
+  check('点"历史"：这一格亮了，还没输手机号时列表是空的', (await wp.classOf('.wn-filters .chip', 2)).includes('is-on') && (await wp.has('.wn-row')) === 0, await wp.classOf('.wn-filters .chip', 2))
+  await wp.input('.wn-search-input', '13900000001'); await sleep(1800)
+  let rows = await wp.texts('.wn-row')
+  check('输李女士的完整手机号：查到山崎，标着已作废', rows.length === 1 && rows[0].includes('山崎 12 年') && rows[0].includes('已作废'), rows.join(' / '))
+  await mp.shot(OUT + '74-存酒页-历史-按手机号查.png')
+  await wp.input('.wn-search-input', '13800000000'); await sleep(1800)
+  rows = await wp.texts('.wn-row')
+  check('换成王先生的手机号：查到麦卡伦，标着已取完', rows.length === 1 && rows[0].includes('麦卡伦 12 年') && rows[0].includes('已取完'), rows.join(' / '))
+  await wp.tap('.wn-row', 0); await sleep(1000)
+  say('历史里点开详情：', (await wp.texts('.wn-d-head')).join(' ').replace(/\s+/g, ' '), '｜按钮：', (await wp.texts('.wn-d-actions .btn')).join(' | '), '｜记录', (await wp.texts('.wn-log')).length, '条')
+  await mp.shot(OUT + '75-存酒-历史详情.png')
+  await wp.input('.wn-search-input', '13800000009'); await sleep(1800)
+  check('输一个没存过酒的手机号：写"没有找到"', (await wp.has('.wn-row')) === 0 && (await wp.texts('.wn-empty')).join('') === '没有找到', (await wp.texts('.wn-empty')).join(''))
+  await wp.input('.wn-search-input', ''); await sleep(600)
+  await wp.tapText('.wn-filters .chip', '全部'); await sleep(900)
+} catch (e) { check('走完这一段', false, e.message) }
+end()

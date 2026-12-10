@@ -1,0 +1,95 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+html, body { margin: 0; background: #0b0b0c; }
+body { width: 900px; font-family: -apple-system, 'PingFang SC', sans-serif; color: #f3f3f5; -webkit-font-smoothing: antialiased; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.bd { box-sizing: border-box; width: 900px; padding: 56px 44px 56px; background: #0b0b0c; }
+.kicker { font-size: 23px; line-height: 30px; color: #85858c; }
+h1 { margin: 10px 0 0; font: 600 56px/70px 'Songti SC', 'STSong', serif; letter-spacing: 0.04em; color: #fff; }
+.sum { margin-top: 12px; font-size: 30px; line-height: 44px; color: #b9b9c0; }
+.sum b { color: #fff; font-weight: 600; white-space: nowrap; }
+.pair { margin-top: 36px; display: flex; gap: 28px; justify-content: center; align-items: flex-start; }
+.pair.is-3 { gap: 22px; }
+.tag { height: 40px; display: flex; align-items: center; gap: 10px; font-size: 25px; color: #85858c; margin-bottom: 14px; white-space: nowrap; }
+.is-3 .tag { font-size: 22px; }
+.tag .d { width: 10px; height: 10px; border-radius: 5px; background: #55575e; flex: none; }
+.tag.is-after { color: #f3f3f5; font-weight: 600; }
+.tag.is-after .d { background: #3dd68c; }
+.tag.is-now .d { background: #f3f3f5; }
+.ph { width: 390px; border-radius: 44px; overflow: hidden; border: 1px solid #2c2c30; background: #000; }
+.ph img { display: block; width: 100%; aspect-ratio: 390 / 844; }
+.is-3 .ph { width: 256px; border-radius: 30px; }
+/* 总览：两张从头到尾的长图并排，中间一条虚线标出第一屏到哪 */
+.longs { margin-top: 36px; position: relative; display: flex; gap: 36px; justify-content: center; align-items: flex-start; }
+.longs .ph { width: 260px; border-radius: 30px; }
+.longs .ph img { aspect-ratio: auto; }
+.fold { position: absolute; left: 0; right: 0; border-top: 2px dashed rgba(242, 181, 68, 0.75); }
+.fold span { position: absolute; right: 0; bottom: 8px; font-size: 20px; line-height: 26px; color: #f2b544; }
+.stats { margin-top: 30px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.stat { padding: 18px 16px 20px; border-radius: 20px; background: linear-gradient(180deg, #1e1e21 0%, #151517 100%); border: 1px solid rgba(255, 255, 255, 0.09); }
+.stat-l { font-size: 21px; line-height: 28px; color: #85858c; }
+.stat-v { margin-top: 8px; font: 600 31px/40px 'Songti SC', 'STSong', serif; color: #fff; white-space: nowrap; }
+.stat-v s { text-decoration: none; font-weight: 400; color: #85858c; }
+.stat-v i { font-style: normal; font-size: 20px; margin: 0 5px; color: #55575e; }
+.stat-v small { font: 400 20px -apple-system, 'PingFang SC', sans-serif; margin-left: 4px; color: #b9b9c0; }
+.notes { margin-top: 34px; }
+.n { display: flex; gap: 16px; font-size: 29px; line-height: 43px; color: #d9d9de; padding: 9px 0; }
+.n i { flex: none; width: 38px; height: 38px; margin-top: 3px; border-radius: 19px; background: rgba(255, 255, 255, 0.1); font: normal 600 21px/38px -apple-system, sans-serif; text-align: center; color: #fff; }
+.cost { margin-top: 20px; padding: 18px 24px; border-radius: 20px; background: rgba(242, 181, 68, 0.1); border: 1px solid rgba(242, 181, 68, 0.35); font-size: 27px; line-height: 40px; color: #f2b544; }
+.strip-note { margin-top: 22px; font-size: 23px; line-height: 34px; color: #85858c; }
+.h2 { margin-top: 44px; font: 600 34px/46px 'Songti SC', 'STSong', serif; letter-spacing: 0.04em; color: #fff; }
+.q { margin-top: 26px; padding: 26px 28px; border-radius: 24px; background: linear-gradient(180deg, #1e1e21 0%, #151517 100%); border: 1px solid rgba(255, 255, 255, 0.09); }
+.q-t { font: 600 34px/46px 'Songti SC', 'STSong', serif; color: #fff; }
+.q-p { margin-top: 12px; font-size: 28px; line-height: 43px; color: #b9b9c0; }
+.q-r { margin-top: 16px; padding-top: 16px; border-top: 1px solid rgba(255, 255, 255, 0.08); font-size: 28px; line-height: 43px; color: #f3f3f5; }
+.pdf .bd { page-break-after: always; overflow: hidden; }
+
+/* 点进去的那两页只截了上面一段：底下淡出去，不画成一整屏 */
+.ph.is-cut { border-bottom: 0; border-radius: 44px 44px 0 0; -webkit-mask-image: linear-gradient(180deg, #000 84%, transparent 100%); mask-image: linear-gradient(180deg, #000 84%, transparent 100%); }
+.ph.is-cut img { aspect-ratio: 390 / 700; }
+/* 底下那一条放大一倍看：每张图只取最下面 200 点 */
+.zwrap { margin-top: 22px; }
+.zwrap .tag { margin: 0 16px 12px; }
+.zoom { width: 780px; height: 400px; margin: 0 auto; border-radius: 30px 30px 88px 88px; overflow: hidden; border: 1px solid #2c2c30; background-color: #000; background-repeat: no-repeat; background-size: 780px auto; background-position: 0 100%; }
+.h2 + .zwrap { margin-top: 16px; }
+.pair + .pair { margin-top: 30px; }
+.li { margin-top: 10px; font-size: 28px; line-height: 43px; color: #b9b9c0; padding-left: 26px; position: relative; }
+.li::before { content: ''; position: absolute; left: 4px; top: 18px; width: 8px; height: 8px; border-radius: 4px; background: #55575e; }
+.n.is-mark i { background: #f2b544; color: #141416; }
+.notes + .lis { margin-top: 6px; }
+.lis .li { font-size: 29px; color: #d9d9de; }
+
+/* 底下那一条的示意：只写名字，不画图标。亮着的那一格是进来落在哪 */
+.bars { margin-top: 22px; }
+.bar { display: flex; align-items: center; gap: 18px; padding: 13px 0; }
+.bar + .bar { border-top: 1px solid rgba(255, 255, 255, 0.07); }
+.bar-l { flex: none; width: 196px; font-size: 25px; line-height: 33px; color: #d9d9de; }
+.bar-l small { display: block; font-size: 20px; line-height: 27px; color: #85858c; }
+.bar-p { display: inline-flex; gap: 4px; padding: 6px; border-radius: 34px; background: rgba(38, 38, 42, 0.86); border: 1px solid rgba(255, 255, 255, 0.12); }
+.bar-p span { padding: 0 17px; height: 50px; line-height: 50px; border-radius: 25px; font-size: 23px; color: #85858c; white-space: nowrap; }
+.bar-p span.on { background: rgba(255, 255, 255, 0.12); color: #fff; font-weight: 600; }
+.bar-p span.hot { color: #f2b544; }
+.bars.is-wide .bar { display: block; padding: 16px 0 18px; }
+.bars.is-wide .bar-l { width: auto; margin-bottom: 10px; display: flex; align-items: baseline; gap: 12px; }
+.bars.is-wide .bar-l small { display: inline; }
+.bar-n { margin-top: 9px; font-size: 22px; line-height: 32px; color: #85858c; }
+/* 别人家的那一条：上面一行是中文意思，下面一行小字是它们界面上的原文 */
+.bar-p.is-2 { border-radius: 32px; }
+.bar-p.is-2 span { height: auto; padding: 8px 17px 9px; border-radius: 26px; text-align: center; font-size: 24px; line-height: 31px; color: #d9d9de; }
+.bar-p.is-2 span em { display: block; font-style: normal; font-size: 17px; line-height: 22px; font-weight: 400; color: #85858c; }
+.bar-p.is-2 span.on { color: #fff; }
+.bar-p.is-2 span.on em { color: #b9b9c0; }
+.bar-t { font-size: 25px; line-height: 37px; color: #b9b9c0; }
+.bars.is-wide .bar-l b { font-weight: 600; color: #f3f3f5; }
+/* 每个功能放哪：一组一张卡片，标题是以后放的地方，一行一样功能，右边写它现在在哪 */
+.map { margin-top: 20px; border-radius: 24px; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.09); background: linear-gradient(180deg, #1e1e21 0%, #151517 100%); }
+.map-h { padding: 18px 24px 14px; display: flex; align-items: baseline; gap: 14px; }
+.map-h b { font: 600 32px/42px 'Songti SC', 'STSong', serif; letter-spacing: 0.04em; color: #fff; }
+.map-h span { font-size: 22px; color: #85858c; }
+.map-r { display: flex; gap: 18px; padding: 13px 24px; border-top: 1px solid rgba(255, 255, 255, 0.07); font-size: 26px; line-height: 37px; }
+.map-r .f { flex: 1; min-width: 0; color: #f3f3f5; }
+.map-r .w { flex: none; max-width: 310px; text-align: right; color: #85858c; font-size: 23px; white-space: nowrap; }
+.map-r.is-moved .w { color: #f2b544; }
+.map-key { margin-top: 18px; font-size: 23px; line-height: 34px; color: #85858c; }
+.map-key i { font-style: normal; color: #f2b544; }
+.pair.is-3 .tag { margin-bottom: 10px; }
+.h2 small { font: 400 23px/32px -apple-system, 'PingFang SC', sans-serif; letter-spacing: 0; color: #85858c; margin-left: 12px; }
+</style></head><body><div class="bd"><div class="kicker">1Kb · 功能梳理 · 2026-12-08 · 3 / 3</div><h1>别人怎么分</h1><div class="sum">看了国外十几款、国内二十几款收银在手机上怎么分入口（只看公开资料）。各家放得差不多：<b>干活的地方</b>两三个，加一个<b>装其余东西的口袋</b>。</div><div class="h2">国外 · 餐饮、酒吧收银<small>店员手里那一台</small></div><div class="bars is-wide"><div class="bar"><div class="bar-l"><b>Lightspeed 餐饮版</b><small>iPhone</small></div><div><div class="bar-p is-2"><span class="">桌位图<em>Floor plan</em></span><span class="">订单<em>Orders</em></span><span class="">设置<em>Settings</em></span></div><div class="bar-n">iPad 上导航条还有 Customers（客人）、Receipts（小票），到手机上收进了 Settings。进来先到哪一屏（点单、桌位图、订单），由经理定。它的新版导航把 Settings 换成了 More</div></div></div><div class="bar"><div class="bar-l"><b>Square 餐饮版</b><small>iPad、柜台机</small></div><div><div class="bar-p is-2"><span class="">桌位图<em>Floor plans</em></span><span class="">菜单<em>Menus</em></span><span class="">账单<em>Checks</em></span><span class="">更多<em>More</em></span></div><div class="bar-n">这几个能在 More 里自己换。手机上用不了餐饮模式，手持点单用专用的手持机，点单从桌位图开始</div></div></div><div class="bar"><div class="bar-l"><b>Arryved</b><small>精酿酒馆专用 · 这一条在屏幕顶上</small></div><div><div class="bar-p is-2"><span class="on">挂单<em>TAB</em></span><span class="">沽清<em>INV</em></span><span class="">员工<em>STAFF</em></span></div><div class="bar-n">交班、当天报表、押金、礼品卡查询都在 STAFF 里</div></div></div><div class="bar"><div class="bar-l"><b>Toast</b><small>手持机</small></div><div class="bar-t">没有底下那一条。堂食的主屏是桌位图，右上四个按钮：+ New order（开单）、All checks（全部账单）、Lookup（查单）、Switch user（换人）。输完密码先到哪一屏，官方文章没写</div></div></div><div class="h2">国外 · 通用的手机收银<small>零售、小店用的</small></div><div class="bars is-wide"><div class="bar"><div class="bar-l"><b>Square</b><small>手机</small></div><div><div class="bar-p is-2"><span class="on">收款<em>Checkout</em></span><span class="">交易记录<em>Transactions</em></span><span class="">通知<em>Notifications</em></span><span class="">更多<em>More</em></span></div><div class="bar-n">商品、顾客、报表、设置都在 More 里，商家可以自己挑几样钉到底下。这四个是从几篇官方文档拼出来的</div></div></div><div class="bar"><div class="bar-l"><b>Shopify POS</b><small>手机</small></div><div><div class="bar-p is-2"><span class="on">主屏<em>Home</em></span><span class="">订单<em>Orders</em></span><span class="">商品<em>Products</em></span><span class="">顾客<em>Customers</em></span><span class="">更多<em>More</em></span></div><div class="bar-n">More 里是看数（Analytics）、班次和钱箱（Register）、员工、设置，按权限出。顺序是从几篇官方更新日志拼出来的</div></div></div><div class="bar"><div class="bar-l"><b>SumUp、Zettle、Loyverse</b></div><div class="bar-t">SumUp 底下查到 Checkout（收款）、Sales（销售记录）、Tools（工具）三个。Zettle、Loyverse 平时停在收款那一屏，其余从左上角的菜单进</div></div></div><div class="h2">国内<small>商家手机上用的那一端</small></div><div class="bars is-wide"><div class="bar"><div class="bar-l"><b>美团管家、银豹</b><small>老板端 · 美团是 2019 年的旧截图，银豹 2024</small></div><div><div class="bar-p"><span class="on">首页</span><span class="">报表</span><span class="">消息</span><span class="">工作台</span><span class="">我的</span></div><div class="bar-n">首页看数，功能入口在“工作台”那一格。天财商龙（2025）少一格“消息”；收钱吧（2025）是 首页、工作台、消息、老板圈、我的</div></div></div><div class="bar"><div class="bar-l"><b>啤啤掌柜</b><small>精酿小酒吧 · 2026</small></div><div><div class="bar-p"><span class="on">桌台</span><span class="">酒单</span><span class="">经营</span><span class="">通知</span><span class="">更多</span></div><div class="bar-n">干活的和看数的在同一条里。没有存酒；售罄在“酒单”里面</div></div></div><div class="bar"><div class="bar-l"><b>微喵 · 虎斑</b><small>酒吧 · 2024</small></div><div><div class="bar-p"><span class="">首页</span><span class="">订单</span><span class="">业绩</span><span class="hot">接单</span><span class="hot">存取</span></div><div class="bar-n">“接单”“存取”两格都是存酒：客人在小程序上自己申请存酒、取酒，店员要接单。它给小酒馆做的“呵几杯”是 首页、订单、接单、存取</div></div></div><div class="bar"><div class="bar-l"><b>酒吧管家</b><small>酒吧、清吧</small></div><div><div class="bar-p"><span class="on">台情</span><span class="">记录</span><span class="">我的</span></div><div class="bar-n">存酒要先点一张桌才出来</div></div></div><div class="bar"><div class="bar-l"><b>星秀魔方</b><small>酒吧 · 2026</small></div><div><div class="bar-p"><span class="">工作台</span><span class="">我的</span></div><div class="bar-n">工作台里分组：收银、团购券、日常服务、存取酒、会员、维客……</div></div></div><div class="bar"><div class="bar-l"><b>店员用的那一端</b><small>客如云点餐宝、银豹中餐手机版、歌德点单、乐点</small></div><div class="bar-t">没有底下那一条：打开就是桌台图，或者一屏大按钮</div></div></div><div class="strip-note">国内这些读的是各家挂在苹果应用商店的截图，是厂商自己挑的几屏，不是全貌，有的是旧图；哪一格亮着是看第一张截图，算推断。一共看了二十几款，哗啦啦、思迅没查到。</div><div class="h2">共同点</div><div class="notes"><div class="n"><i>1</i><div>底下只放卖东西时来回切的地方：桌位图（或收款）、单子，加一个装其余东西的口袋。店员那一台顶层只有 2 到 4 个；国内的店员端多数连这一条都不要，打开就是桌台</div></div><div class="n"><i>2</i><div>“单子”摆在最外面一层：国外读到的餐饮收银，单子的列表家家都在；查旧单、重打、退款多数也从它进（Lightspeed 在 iPhone 上例外，查历史的 Receipts 收进了 Settings）。Square、Shopify、SumUp 的记录也在底下，Zettle、Loyverse 收在菜单里。国内微喵两款底下有“订单”，酒吧管家有一格“记录”（里面是什么没看到）</div></div><div class="n"><i>3</i><div>看数的（报表这些）在国外不占最外面一层：收进口袋，或者老板另用一个 App。国内不一样：大厂的老板端第一格就是看数的“首页”；酒吧 App 里啤啤掌柜有“经营”、零点点单有“营业”，跟干活的并排在底下</div></div><div class="n"><i>4</i><div>交班跟着“人”走（Toast 在“我的账户”里，Lightspeed 在打卡按钮里）。沽清是在酒水上长按，或者单独一页。退单、赠送、折扣在单子上点，靠权限管</div></div><div class="n"><i>5</i><div>存酒：国内看得到入口的 7 款酒吧系统，放在底下的只有微喵的两款，另外 5 款在工作台的图标里，或者点了桌以后才出来。国外读到的产品里没看到这个功能</div></div><div class="n"><i>6</i><div>给小店用的在往一个 App 里合（美团管家轻享版、啤啤掌柜、零点点单），按岗位权限出入口。没看到哪一家让人手动“切换成老板 / 店员”</div></div></div><div class="h2">设计规范怎么说</div><div class="lis"><div class="li">苹果：底下放的是“去哪儿”，不放“做什么”；越少越好找</div><div class="li">谷歌：3 到 5 个，要同等重要、每一屏都在</div><div class="li">微信小程序：2 到 5 个，建议不超过 4 个</div><div class="li">NN/g（做可用性研究的机构，2016 年测的是网站）：手机上导航全收起来，用到它的人是 57%；露一部分，是 86%。4 个以内全露出来；多了就露几个、其余收起来，并在页面里留近路</div></div><div class="strip-note">要留意的一条：苹果不赞成拿“更多”装放不下的入口（收起来的不好找）。收银厂商用“更多”用得很普遍，办法是给收起来的功能留近路，第 2 张写了我们留哪几条。没查到的：哪种分法更好的公开数据（各家讲的都是道理，没有数）；Square、Shopify 现在手机底下完整的几项和顺序；交班在国内各家手机端放哪。每一条的出处在调研报告里。</div></div><script>addEventListener("load", () => { document.title = "H=" + Math.ceil(document.querySelector(".bd").getBoundingClientRect().height) })</script></body></html>

@@ -1,0 +1,1323 @@
+package cn.iocoder.yudao.module.bar.service;
+
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
+import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
+import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
+import cn.iocoder.yudao.module.bar.dal.dataobject.*;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO.PromoRule;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarPromoDO.ScopeItem;
+import cn.iocoder.yudao.module.bar.dal.mysql.*;
+import cn.iocoder.yudao.module.bar.service.BarBizDayService.DateRange;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import jakarta.annotation.Resource;
+import lombok.Data;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.format.DateTimeParseException;
+import java.util.*;
+import java.util.stream.Collectors;
+
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDiscountLogDO.*;
+import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.*;
+
+/**
+ * 预设优惠（增值模块）：老板预先建好几条常用的优惠，店员结账时点一下就用上。
+ *
+ * 一、三种方式
+ * - 打折：能用的酒打几折。
+ * - 满减：能用的酒满多少减多少。
+ * - 送一杯指定的酒：这款酒要先点在单上，用了之后其中一杯不收钱（照常出品，算赠送；赠送记录上写着按哪条优惠送的、当时叫什么）。
+ * 打折、满减都能限定范围（scope）：几个分类、几款酒，都不选就是整单。送酒不用范围（送哪款酒就是那一款）。
+ * 只看单点的酒（kind 0）：团购套餐那一行、套餐里的杯一律不碰（整改 C：套餐按团购价卖定，不参加任何优惠；订单明细的三种见 BarOrderService 开头）。
+ *
+ * 二、打折、满减按每一样酒算（整改 D）
+ * 1. 先挑"能用的酒"：单点；还在收钱（金额大于 0）；在范围里（酒款在选的酒款里，或者它现在的分类在选的分类里；范围空就是整单。
+ *    已经点在单上的酒后来从酒单上删了，照样按编号认它的分类，见 OrderCtx.categoryOf）；
+ *    在时段里（这样酒那一轮的营业日是选的星期几，那一轮的下单时间在几点到几点之间：开始那一刻算、结束那一刻不算，可以跨过半夜）。
+ * 2. 这些酒一共 E 分。打折让掉 E − round(E × 几折 ÷ 100)；满减的门槛看 E（"精酿满 200 减 20"只看精酿），让多少见 {@link #thresholdOff}。
+ * 3. 让掉的按每样酒的金额摊开（BarShareService.allocate，分毫不差），每样记在明细的 promo_off，合计记在单上的 promo_off。
+ *    核心算应收只看单上的合计（见 BarPayService）；结清时每样酒的 promo_off 抄进结清记录，业绩、提成按它摊，所以预设优惠只落在打了折的那几杯上。
+ * 4. 时段看每一轮的下单时间和营业日：结账时什么时候点"用"都行、过了时段也能用，只给时段里下单的那几轮打折。
+ *    并进来的轮次带着自己的下单时间。下了单时间就不变，不用到点去重算。
+ * 5. 满减不够门槛了（用户不在时照推荐定的"封顶"，请用户过目）：够门槛减全额；差一点的，应收封顶在"门槛 − 减额"；
+ *    差得多（不到"门槛 − 减额"）就不减。所以退了酒应收只会变少、不会反而变多，加回门槛以上自动又减满。点"用"的那一刻仍然要够门槛。
+ * 6. 用上以后不自动去掉：单子变了（加单、退单、赠送、并台、反结账里的补单，都会喊 BarTotalChangedHook）就按新的单子重算，
+ *    算出来是 0 就是 0，结账页写为什么（"还差 ¥20 才满 300"）；单子再变回够条件，自动又有了。
+ * 7. 点"用"的那一刻把这条优惠的样子（方式、几折、范围、门槛、时段、能用的岗位）存在单上（promo_rule），以后重算都按它：
+ *    老板之后改了、停了、删了，正在用的单照旧按原样算，单上的名字也是用的时候的。"谁能取消它"也按存下的岗位查（核心里查，见下面）。
+ *    没存样子的老单（045、047 补过老数据以后不会再有，留着兜底）按现在这条优惠算，这条已经删了才去掉，记一条"已删除"。
+ *
+ * 三、一张单一条
+ * - 打折、满减之间直接换：点另一条就换成新的，不用先取消。换掉的那条是别人用的，要过 BarPayService.requirePromoHolder：
+ *   店主、点"用"的那个人、岗位能用这一条的人（按单上存的样子查，模块关了、优惠删了照样查得对）。取消也过这一关。
+ * - 送酒和打折满减互斥：单上任何一样酒有按优惠送的记录（按明细查、不按单号查，所以并台带过来的也算；送了又退照样算用过），
+ *   就不能再用打折满减，也不能再送；单上挂着打折满减，就不能用送酒。只有这两种情况叫"已经用了别的"（结账页 blocked）。
+ * - 手动折扣和预设优惠二选一：单上有手动折扣（打折、减免）时先由核心查能不能动它（BarPayService.requireManualHolder）：
+ *   换掉的是别人给的手动折扣，要店主、给的人本人，或者"最多优惠到几折"不高于给的人现在岗位的
+ *   （跟手动改别人的折扣是同一条，PAY_DISCOUNT_NOT_YOURS，动不了的不问要不要换）；
+ *   能动才报 PROMO_REPLACES_MANUAL（"替换店长的 8 折 · 应收 ¥122.40"），确认了才换（BarPayService.clearManual）：
+ *   清掉手动的那一份，记一条"互相换掉"。
+ *   抹零是单独一个位置，跟谁都不冲突。送酒的不占单上的位置，能跟手动折扣同时有。
+ * - 单点部分收过钱、或者正在等客人扫码，打折、满减不能用、换、取消；反结账中收过钱也能（正在等扫码照样不能）。
+ *   只收了团购套餐券的单照样能动（套餐券跟单点部分的优惠互不影响）。送酒只在等扫码时拦（赠送那边查）。
+ *   用、换、取消之后照结账的规矩看一遍（BarPayService.afterTotalChanged）：正好收齐的自动结清，代金券抵多少跟着重算。
+ * - 这张单上一样能用的酒都没有，不让用，写原因（"没有 19:00–21:00 点的招牌"）；满减不够门槛写差多少（"还差 ¥26 才满 300"）。
+ * - 送一杯：挑这款酒里还在收钱、在时段里的单点那几行，送单价最低的一杯；一样便宜的送最后点的那杯。
+ * - 每用、换、取消一次（还有老单的优惠被删掉自动取消）记一条优惠记录（BarDiscountLogService），结账页能翻。
+ * - 这里的写操作都只写数据库（预设优惠的控制器带死锁自动重做，见 BarRetryOnDeadlock）。
+ *
+ * 四、谁能用、谁能建（整改 B）
+ * - 每条优惠勾上哪些岗位能用，存的是具体的岗位编号（position_ids）。新建时不传就勾上当时所有的岗位；
+ *   以后新加的岗位不会自动加进来（新岗位默认什么都没开），要在优惠里勾上。一个都不勾就是"仅店主"。
+ *   勾的岗位后来删了，它的编号不再算；一个都不剩时只有店主能用。
+ * - 店主都能用；有岗位、而且这条勾了他的岗位才能用；没分岗位的人一律不能用（见 BarPermService.canUsePromo）。
+ *   结账页列他能用的、启用着的，再加上这张单正在用的、用过的那条（不管他能不能用，见 {@link #usableFor}）；"用"的时候锁单之后再查一遍。
+ * - 用的时候不看他岗位的"最多优惠到"和"赠送"开关，预设优惠送的酒也不算赠送额度：这就是"老板事先批准"的意思，改由岗位勾选管着。
+ * - 谁能建、改、停用、删：店主，或者岗位开了"建优惠"的人（还要开通了预设优惠）。建优惠的人建的、改出来的不能超过他自己
+ *   （见 BarPermService.promoWithin：只对某几个分类、某几款酒打折，跟整单打折一样比折扣深浅；满减按刚好满额那一刻算；
+ *   送一杯要他的岗位能赠送、而且每班不限额）。改、停用、删一条已有的，这一条本来就得不超过他。
+ * - 新建时可以先停用（先建好、先不用）；不填是启用。满减的减额要比门槛少。
+ *
+ * 五、用了多少
+ * 不另外记，在核心里数（BarStatsService.promoUsage，交班单、老板工作台、优惠页用的是同一个数）：
+ * 打折、满减从结清记录数（结清加一次、反结账减一次，挂着让了 0 元的不算）；送酒从赠送记录数（送了又退的冲掉钱、次数不减）。
+ * 结清后退款不改用量。只给店主和能看营业数的人看（接口上管）。
+ *
+ * 六、酒单上删掉的分类、酒款
+ * 不在删酒的那一刻去改优惠：范围里存着保存时的名字，读的时候标"已删除"，保存时只自动去掉"原来就有、现在酒单上删掉"的那几项
+ * （回给页面说一声）；新传进来、本店查不到的编号照旧报错（乱填的、别家店的不会被悄悄去掉）。去掉以后一个都不剩、而原来限定了范围的，
+ * 报 PROMO_SCOPE_EMPTY（不会悄悄变成整单打折）。送的那款酒删了：存不进、用不了（PROMO_GIFT_PRODUCT_GONE），换一款再存。
+ * 正在用的单按存下的样子算。删掉的酒新点不了，可已经点在单上的照样在：重算时按编号认它的分类（删没删都查，见 OrderCtx.categoryOf），
+ * 不然营业中删一款酒，下一次加单、退单时那几杯原来让的钱整笔没了，退了酒应收反而变多（整改 D 核对时查出来的）。
+ */
+@Service
+public class BarPromoService implements BarTotalChangedHook {
+
+    private static final int LIMIT = 30;
+    private static final int NAME_MAX = 12;
+    private static final int AMOUNT_MAX = 100_000_000;
+    /** 原因里最多写几个范围的名字，多了写"等" */
+    private static final int REASON_NAMES = 3;
+    private static final String[] DAY_NAMES = {"", "周一", "周二", "周三", "周四", "周五", "周六", "周日"};
+    /** 等客人扫码时，结账页上灰着的原因 */
+    private static final String PENDING_HINT = "扫码支付中";
+
+    /** 结账页上一条优惠在这张单上的样子（见 {@link #usableFor}）：用着（打折、满减） */
+    public static final String STATE_ON = "on";
+    /** 已送（这张单用过这条送酒的） */
+    public static final String STATE_GIFTED = "gifted";
+    /** 能用 */
+    public static final String STATE_OK = "ok";
+    /** 不能用（hint 写原因） */
+    public static final String STATE_NO = "no";
+    /** 已经用了别的（只在送酒和打折满减互斥时） */
+    public static final String STATE_BLOCKED = "blocked";
+
+    @Resource
+    private BarPromoMapper promoMapper;
+    @Resource
+    private BarOrderMapper orderMapper;
+    @Resource
+    private BarOrderItemMapper itemMapper;
+    @Resource
+    private BarOrderBatchMapper batchMapper;
+    @Resource
+    private BarOrderAdjustMapper adjustMapper;
+    @Resource
+    private BarProductMapper productMapper;
+    @Resource
+    private BarCategoryMapper categoryMapper;
+    @Resource
+    private BarPositionMapper positionMapper;
+    @Resource
+    private BarPayService payService;
+    @Resource
+    private BarAdjustService adjustService;
+    @Resource
+    private BarPermService permService;
+    @Resource
+    private BarStaffService staffService;
+    @Resource
+    private BarStaffNameService staffNameService;
+    @Resource
+    private BarDiscountLogService discountLogService;
+    @Resource
+    private BarStatsService statsService;
+    @Resource
+    private TransactionTemplate transactionTemplate;
+
+    // ========== 建、改、删 ==========
+
+    public List<BarPromoDO> getList() {
+        return promoMapper.selectList(new LambdaQueryWrapperX<BarPromoDO>().orderByAsc(BarPromoDO::getId));
+    }
+
+    /**
+     * 新增一条。建优惠的人（不是店主）建的不能超过自己。positionIds 不传（空）就勾上当时所有的岗位：
+     * 跟优惠页"适用岗位"的选项是同一份（新店第一次会先补出三个常见岗位，见 BarStaffService.getPositionList）。
+     * enabled 不填是启用，传 false 是先建好、先不用
+     */
+    public Long create(PromoInput input) {
+        if (promoMapper.selectCount() >= LIMIT) {
+            throw exception(PROMO_TOO_MANY);
+        }
+        BarPermService.Perms me = permService.current();
+        BarPromoDO row = clean(input, null).row();
+        permService.requirePromoWithin(me, row, false);
+        if (row.getPositionIds() == null) {
+            row.setPositionIds(getPositionOptions().stream().map(BarPositionDO::getId).toList());
+        }
+        row.setEnabled(!Boolean.FALSE.equals(input.getEnabled()));
+        promoMapper.insert(row);
+        return row.getId();
+    }
+
+    /**
+     * 改一条，整条覆盖（换了方式的话，别的方式留下的数要清掉）。positionIds 不传（空）就是勾的岗位不变，传 [] 是仅店主。
+     * 建优惠的人（不是店主）：原来那条得不超过他，改出来的也不能超过他。启用、停用不在这里改（见 setEnabled）。
+     * 回自动去掉的那几项的名字（范围里原来就有、现在酒单上删掉的），没有是空列表
+     */
+    public List<String> update(PromoInput input) {
+        BarPromoDO old = require(input.getId());
+        BarPermService.Perms me = permService.current();
+        permService.requirePromoWithin(me, old, true);
+        Cleaned cleaned = clean(input, old);
+        BarPromoDO row = cleaned.row();
+        permService.requirePromoWithin(me, row, false);
+        LambdaUpdateWrapper<BarPromoDO> update = new LambdaUpdateWrapper<BarPromoDO>().eq(BarPromoDO::getId, old.getId())
+                .set(BarPromoDO::getName, row.getName()).set(BarPromoDO::getType, row.getType())
+                .set(BarPromoDO::getRate, row.getRate())
+                // JSON 栏用 wrapper 写不走 typeHandler：先转成字符串，清空写 null（见 BarPromoDO 开头）
+                .set(BarPromoDO::getScope, row.getScope() == null ? null : JsonUtils.toJsonString(row.getScope()))
+                .set(BarPromoDO::getThreshold, row.getThreshold()).set(BarPromoDO::getReduce, row.getReduce())
+                .set(BarPromoDO::getGiftProductId, row.getGiftProductId()).set(BarPromoDO::getGiftProductName, row.getGiftProductName())
+                .set(BarPromoDO::getDays, row.getDays()).set(BarPromoDO::getStartTime, row.getStartTime()).set(BarPromoDO::getEndTime, row.getEndTime());
+        if (row.getPositionIds() != null) {
+            update.set(BarPromoDO::getPositionIds, toJson(row.getPositionIds()));
+        }
+        promoMapper.update(null, update);
+        return cleaned.dropped();
+    }
+
+    /** 启用或停用。建优惠的人（不是店主）动不了超过自己的那条 */
+    public void setEnabled(Long id, boolean enabled) {
+        BarPromoDO old = require(id);
+        permService.requirePromoWithin(permService.current(), old, true);
+        BarPromoDO update = new BarPromoDO();
+        update.setId(old.getId());
+        update.setEnabled(enabled);
+        promoMapper.updateById(update);
+    }
+
+    /** 删一条。建优惠的人（不是店主）删不了超过自己的那条。正在用它的单照旧按存下的样子算 */
+    public void delete(Long id) {
+        BarPromoDO old = require(id);
+        permService.requirePromoWithin(permService.current(), old, true);
+        promoMapper.deleteById(old.getId());
+    }
+
+    // ========== 岗位 ==========
+
+    /** "适用岗位"能选的：本店的岗位，按排序。新店第一次会先补出三个常见岗位；平台进店时只读，不补（见 BarStaffService.getPositionList） */
+    public List<BarPositionDO> getPositionOptions() {
+        return staffService.getPositionList();
+    }
+
+    /** 本店现有的岗位，按排序。只读，不补岗位（列表上写"适用岗位"用） */
+    public List<BarPositionDO> getPositions() {
+        return positionMapper.selectList(new LambdaQueryWrapperX<BarPositionDO>()
+                .orderByAsc(BarPositionDO::getSort).orderByAsc(BarPositionDO::getId));
+    }
+
+    /**
+     * 适用岗位写成给人看的：勾了本店现有的每一个岗位写"全部岗位"，一个都没有（含勾的岗位都删了）写"仅店主"，
+     * 不然按岗位的排序写"店长、调酒师"。positions 是本店现有的岗位
+     */
+    public static String positionText(BarPromoDO promo, List<BarPositionDO> positions) {
+        Set<Long> ticked = promo.getPositionIds() == null ? Set.of() : new HashSet<>(promo.getPositionIds());
+        List<String> names = positions.stream().filter(p -> ticked.contains(p.getId())).map(BarPositionDO::getName).toList();
+        if (names.isEmpty()) {
+            return "仅店主";
+        }
+        return names.size() == positions.size() ? "全部岗位" : String.join("、", names);
+    }
+
+    private BarPromoDO require(Long id) {
+        BarPromoDO promo = id == null ? null : promoMapper.selectById(id);
+        if (promo == null) {
+            throw exception(PROMO_NOT_EXISTS);
+        }
+        return promo;
+    }
+
+    private static String toJson(List<Long> ids) {
+        return ids.stream().map(String::valueOf).collect(Collectors.joining(",", "[", "]"));
+    }
+
+    /** 把填进来的一条优惠查一遍、理干净：只留下它那种方式用得上的数。old 是改之前的样子（新建是空） */
+    private Cleaned clean(PromoInput in, BarPromoDO old) {
+        String name = in.getName() == null ? "" : in.getName().trim();
+        if (name.isEmpty() || name.length() > NAME_MAX) {
+            throw exception(PROMO_INVALID, "名称填 1 到 " + NAME_MAX + " 个字");
+        }
+        BarPromoDO same = promoMapper.selectOne(BarPromoDO::getName, name);
+        if (same != null && (old == null || !same.getId().equals(old.getId()))) {
+            throw exception(PROMO_NAME_DUPLICATE);
+        }
+        if (in.getType() == null) {
+            throw exception(PROMO_INVALID, "请选优惠方式");
+        }
+        BarPromoDO row = new BarPromoDO();
+        row.setName(name);
+        row.setType(in.getType());
+        List<String> dropped = new ArrayList<>();
+        switch (in.getType()) {
+            case BarPromoDO.TYPE_DISCOUNT -> {
+                if (in.getRate() == null || in.getRate() < 10 || in.getRate() > 99) {
+                    throw exception(PROMO_INVALID, "折扣填 1 折到 9.9 折之间");
+                }
+                row.setRate(in.getRate());
+                row.setScope(cleanScope(in, old, dropped));
+            }
+            case BarPromoDO.TYPE_FULL_REDUCE -> {
+                // 减额要比门槛少：等于门槛就是满多少免多少，满额那一刻应收变成 0
+                if (in.getThreshold() == null || in.getThreshold() <= 0 || in.getThreshold() > AMOUNT_MAX
+                        || in.getReduce() == null || in.getReduce() <= 0 || in.getReduce() >= in.getThreshold()) {
+                    throw exception(PROMO_INVALID, "满多少、减多少都要填，减的要比满的少");
+                }
+                row.setThreshold(in.getThreshold());
+                row.setReduce(in.getReduce());
+                row.setScope(cleanScope(in, old, dropped));
+            }
+            case BarPromoDO.TYPE_GIFT -> {
+                BarProductDO product = in.getGiftProductId() == null ? null : productMapper.selectById(in.getGiftProductId());
+                if (product == null) {
+                    // 原来送的就是这一款、现在酒单上删了：换一款再存。新选的查不到（乱填的、别家店的）照旧报"请选"
+                    if (old != null && in.getGiftProductId() != null && in.getGiftProductId().equals(old.getGiftProductId())) {
+                        throw exception(PROMO_GIFT_PRODUCT_GONE);
+                    }
+                    throw exception(PROMO_INVALID, "请选送哪款酒");
+                }
+                row.setGiftProductId(product.getId());
+                row.setGiftProductName(product.getName());
+            }
+            default -> throw exception(PROMO_INVALID, "没有这种优惠方式");
+        }
+        // 星期几：1 到 7，理成从小到大。七天全选跟不选一样，都是每天
+        if (in.getDays() != null && !in.getDays().isBlank()) {
+            TreeSet<Integer> days = new TreeSet<>();
+            for (String d : in.getDays().split(",")) {
+                try {
+                    int day = Integer.parseInt(d.trim());
+                    if (day < 1 || day > 7) {
+                        throw new NumberFormatException();
+                    }
+                    days.add(day);
+                } catch (NumberFormatException e) {
+                    throw exception(PROMO_INVALID, "星期几选得不对");
+                }
+            }
+            if (days.size() < 7) {
+                row.setDays(days.stream().map(String::valueOf).collect(Collectors.joining(",")));
+            }
+        }
+        boolean hasStart = in.getStartTime() != null && !in.getStartTime().isBlank();
+        boolean hasEnd = in.getEndTime() != null && !in.getEndTime().isBlank();
+        if (hasStart != hasEnd) {
+            throw exception(PROMO_INVALID, "时段要么开始和结束都填，要么都不填");
+        }
+        if (hasStart) {
+            LocalTime start = parseTime(in.getStartTime());
+            LocalTime end = parseTime(in.getEndTime());
+            if (start.equals(end)) {
+                throw exception(PROMO_INVALID, "开始和结束不能是同一个时间");
+            }
+            row.setStartTime(String.format("%02d:%02d", start.getHour(), start.getMinute()));
+            row.setEndTime(String.format("%02d:%02d", end.getHour(), end.getMinute()));
+        }
+        // 勾哪些岗位：没传就留空（新建时由 create 填成当时所有的岗位，改的时候不动）；传了要都是本店现有的，去重
+        if (in.getPositionIds() != null) {
+            List<Long> ids = in.getPositionIds().stream().filter(Objects::nonNull).distinct().toList();
+            // 别家店的、删掉的在这里查不到
+            if (!ids.isEmpty() && positionMapper.selectCount(new LambdaQueryWrapperX<BarPositionDO>().in(BarPositionDO::getId, ids)) != ids.size()) {
+                throw exception(PROMO_POSITION_INVALID);
+            }
+            row.setPositionIds(ids);
+        }
+        return new Cleaned(row, dropped);
+    }
+
+    /**
+     * 打折、满减的范围：分类和酒款都要是本店酒单上现在有的，存的时候带上现在的名字。都没选是整单（回空）。
+     * 酒单上查不到的：原来（改之前的范围）就有的，是酒单上删掉了，自动去掉、名字记进 dropped；不是原来就有的（新传进来的、别家店的）照旧报错。
+     * 去掉以后一个不剩（传来的都是删掉的）报 PROMO_SCOPE_EMPTY，不会悄悄变成整单
+     */
+    private List<ScopeItem> cleanScope(PromoInput in, BarPromoDO old, List<String> dropped) {
+        List<Long> categoryIds = distinct(in.getCategoryIds());
+        List<Long> productIds = distinct(in.getProductIds());
+        if (categoryIds.isEmpty() && productIds.isEmpty()) {
+            return null;
+        }
+        Map<String, String> before = new HashMap<>();
+        if (old != null && old.getScope() != null) {
+            for (ScopeItem s : old.getScope()) {
+                before.put(scopeKey(s.getKind(), s.getId()), s.getName());
+            }
+        }
+        // 别家店的、删掉的在这里查不到（底座自动带上"只看本店""没删的"）
+        Map<Long, String> categories = categoryIds.isEmpty() ? Map.of() : categoryMapper.selectList(
+                new LambdaQueryWrapperX<BarCategoryDO>().in(BarCategoryDO::getId, categoryIds)).stream()
+                .collect(Collectors.toMap(BarCategoryDO::getId, BarCategoryDO::getName, (a, b) -> a));
+        Map<Long, String> products = productIds.isEmpty() ? Map.of() : productMapper.selectList(
+                new LambdaQueryWrapperX<BarProductDO>().in(BarProductDO::getId, productIds)).stream()
+                .collect(Collectors.toMap(BarProductDO::getId, BarProductDO::getName, (a, b) -> a));
+        List<ScopeItem> scope = new ArrayList<>();
+        for (Long id : categoryIds) {
+            keepOrDrop(scope, dropped, before, BarPromoDO.KIND_CATEGORY, id, categories.get(id), "有的分类已经不在酒单上了，刷新后再试");
+        }
+        for (Long id : productIds) {
+            keepOrDrop(scope, dropped, before, BarPromoDO.KIND_PRODUCT, id, products.get(id), "有的酒已经不在酒单上了，刷新后再试");
+        }
+        if (scope.isEmpty()) {
+            throw exception(PROMO_SCOPE_EMPTY);
+        }
+        return scope;
+    }
+
+    private static void keepOrDrop(List<ScopeItem> scope, List<String> dropped, Map<String, String> before,
+                                   int kind, Long id, String liveName, String notFound) {
+        if (liveName != null) {
+            ScopeItem item = new ScopeItem();
+            item.setKind(kind);
+            item.setId(id);
+            item.setName(liveName);
+            scope.add(item);
+            return;
+        }
+        String oldName = before.get(scopeKey(kind, id));
+        if (oldName == null) {
+            throw exception(PROMO_INVALID, notFound);
+        }
+        dropped.add(oldName);
+    }
+
+    private static String scopeKey(Integer kind, Long id) {
+        return kind + ":" + id;
+    }
+
+    private static List<Long> distinct(List<Long> ids) {
+        return ids == null ? List.of() : ids.stream().filter(Objects::nonNull).distinct().toList();
+    }
+
+    private static LocalTime parseTime(String text) {
+        try {
+            return LocalTime.parse(text.trim());
+        } catch (DateTimeParseException e) {
+            throw exception(PROMO_INVALID, "时间填成 19:00 这样");
+        }
+    }
+
+    // ========== 给人看的：方式、时段、范围 ==========
+
+    /** 方式写成给人看的一句话，比如"8 折""满 300 减 30""送金汤力 1 杯" */
+    public static String ruleText(BarPromoDO promo) {
+        return ruleText(promo.getType(), promo.getRate(), promo.getThreshold(), promo.getReduce(), promo.getGiftProductName());
+    }
+
+    private static String ruleText(Integer type, Integer rate, Integer threshold, Integer reduce, String giftName) {
+        if (Objects.equals(type, BarPromoDO.TYPE_DISCOUNT)) {
+            int r = rate == null ? 100 : rate;
+            return (r % 10 == 0 ? String.valueOf(r / 10) : r / 10 + "." + r % 10) + " 折";
+        }
+        if (Objects.equals(type, BarPromoDO.TYPE_FULL_REDUCE)) {
+            return "满 " + yuan(nz(threshold)) + " 减 " + yuan(nz(reduce));
+        }
+        return "送" + (giftName == null ? "" : giftName) + " 1 杯";
+    }
+
+    /** 时段写成给人看的一句话，比如"每天 19:00–21:00""周五、周六""不限" */
+    public static String timeText(BarPromoDO promo) {
+        return timeText(promo.getDays(), promo.getStartTime(), promo.getEndTime());
+    }
+
+    public static String timeText(String daysText, String startTime, String endTime) {
+        String days = "";
+        if (daysText != null && !daysText.isBlank()) {
+            List<Integer> list = Arrays.stream(daysText.split(",")).map(String::trim).map(Integer::parseInt).sorted().toList();
+            days = list.stream().map(d -> DAY_NAMES[d]).collect(Collectors.joining("、"));
+            // 连着三天以上的写成"周日至周四"这样（一周是转着圈的，周日后面接周一）
+            if (list.size() >= 3) {
+                for (int start : list) {
+                    boolean run = true;
+                    for (int i = 0; i < list.size() && run; i++) {
+                        run = list.contains((start - 1 + i) % 7 + 1);
+                    }
+                    if (run && !list.contains((start + 5) % 7 + 1)) {
+                        days = DAY_NAMES[start] + "至" + DAY_NAMES[(start - 2 + list.size()) % 7 + 1];
+                        break;
+                    }
+                }
+            }
+        }
+        String time = startTime == null || endTime == null ? "" : startTime + "–" + endTime;
+        if (days.isEmpty() && time.isEmpty()) {
+            return "不限";
+        }
+        return ((days.isEmpty() ? "每天" : days) + " " + time).trim();
+    }
+
+    /**
+     * 酒单上现在还有的分类、酒款（标"已删除"用）。一次把这几条优惠范围里的、要送的酒都查出来，别家店的、删掉的查不到
+     */
+    public Live live(Collection<BarPromoDO> promos) {
+        Set<Long> categoryIds = new HashSet<>();
+        Set<Long> productIds = new HashSet<>();
+        for (BarPromoDO p : promos) {
+            if (p.getScope() != null) {
+                for (ScopeItem s : p.getScope()) {
+                    if (s.getId() != null) {
+                        (isCategory(s) ? categoryIds : productIds).add(s.getId());
+                    }
+                }
+            }
+            if (p.getGiftProductId() != null) {
+                productIds.add(p.getGiftProductId());
+            }
+        }
+        Set<Long> categories = categoryIds.isEmpty() ? Set.of() : categoryMapper.selectList(new LambdaQueryWrapperX<BarCategoryDO>()
+                .in(BarCategoryDO::getId, categoryIds)).stream().map(BarCategoryDO::getId).collect(Collectors.toSet());
+        Set<Long> products = productIds.isEmpty() ? Set.of() : productMapper.selectList(new LambdaQueryWrapperX<BarProductDO>()
+                .in(BarProductDO::getId, productIds)).stream().map(BarProductDO::getId).collect(Collectors.toSet());
+        return new Live(categories, products);
+    }
+
+    /**
+     * 适用，给人看的："招牌、金汤力"，酒单上删掉的后面写"（已删除）"；不限范围的打折写"整单"，不限范围的满减、送酒是空。
+     * live 是 {@link #live} 查出来的（空就不标"已删除"）
+     */
+    public static String scopeText(BarPromoDO promo, Live live) {
+        if (Objects.equals(promo.getType(), BarPromoDO.TYPE_GIFT)) {
+            return "";
+        }
+        List<ScopeItem> scope = promo.getScope();
+        if (scope == null || scope.isEmpty()) {
+            return Objects.equals(promo.getType(), BarPromoDO.TYPE_DISCOUNT) ? "整单" : "";
+        }
+        return scope.stream().map(s -> live == null || live.has(s) ? s.getName() : s.getName() + "（已删除）")
+                .collect(Collectors.joining("、"));
+    }
+
+    /** 酒单上删掉的那几项，给人看的："小食已删除"；送的那款酒删了："金汤力已删除"。没有删掉的是空 */
+    public static String removedText(BarPromoDO promo, Live live) {
+        if (live == null) {
+            return null;
+        }
+        if (Objects.equals(promo.getType(), BarPromoDO.TYPE_GIFT)) {
+            return promo.getGiftProductId() != null && !live.productIds().contains(promo.getGiftProductId())
+                    ? promo.getGiftProductName() + "已删除" : null;
+        }
+        if (promo.getScope() == null) {
+            return null;
+        }
+        String gone = promo.getScope().stream().filter(s -> !live.has(s)).map(ScopeItem::getName).collect(Collectors.joining("、"));
+        return gone.isEmpty() ? null : gone + "已删除";
+    }
+
+    /** 范围里某一种（分类 1、酒款 2）的编号，含酒单上删掉的。没有是空列表 */
+    public static List<Long> scopeIds(BarPromoDO promo, int kind) {
+        if (promo.getScope() == null) {
+            return List.of();
+        }
+        return promo.getScope().stream().filter(s -> Objects.equals(s.getKind(), kind) && s.getId() != null)
+                .map(ScopeItem::getId).toList();
+    }
+
+    private static boolean isCategory(ScopeItem s) {
+        return Objects.equals(s.getKind(), BarPromoDO.KIND_CATEGORY);
+    }
+
+    // ========== 时段、样子、满减封顶 ==========
+
+    /**
+     * 在不在能用的时段里：星期几看营业日 bizDate，几点看钟点 time（开始那一刻算、结束那一刻不算；结束比开始早就是跨过半夜）。
+     * 按每一轮传：那一轮的营业日、下单的钟点。周五晚上 22 点到凌晨 2 点的优惠，营业日周五、凌晨 1 点下的那一轮算；营业日周六的不算
+     */
+    public static boolean inTime(String days, String startTime, String endTime, LocalDate bizDate, LocalTime time) {
+        if (days != null && !days.isBlank()) {
+            String day = String.valueOf(bizDate.getDayOfWeek().getValue());
+            if (Arrays.stream(days.split(",")).map(String::trim).noneMatch(day::equals)) {
+                return false;
+            }
+        }
+        if (startTime == null || endTime == null) {
+            return true;
+        }
+        LocalTime start = LocalTime.parse(startTime);
+        LocalTime end = LocalTime.parse(endTime);
+        return start.isBefore(end) ? !time.isBefore(start) && time.isBefore(end) : !time.isBefore(start) || time.isBefore(end);
+    }
+
+    /** 同上，按单上存的样子 */
+    public static boolean inTime(PromoRule rule, LocalDate bizDate, LocalTime time) {
+        return inTime(rule.getDays(), rule.getStartTime(), rule.getEndTime(), bizDate, time);
+    }
+
+    /** 一条打折、满减用的那一刻的样子（存在单上，以后重算、"谁能取消"都按它） */
+    public static PromoRule snapshot(BarPromoDO promo) {
+        PromoRule rule = new PromoRule();
+        rule.setType(promo.getType());
+        rule.setRate(promo.getRate());
+        rule.setScope(promo.getScope() == null ? null : new ArrayList<>(promo.getScope()));
+        rule.setThreshold(promo.getThreshold());
+        rule.setReduce(promo.getReduce());
+        rule.setDays(promo.getDays());
+        rule.setStartTime(promo.getStartTime());
+        rule.setEndTime(promo.getEndTime());
+        rule.setPositionIds(promo.getPositionIds() == null ? List.of() : new ArrayList<>(promo.getPositionIds()));
+        return rule;
+    }
+
+    /**
+     * 满减让多少：能用的酒一共 e 分、满 threshold 减 reduce。
+     * 够门槛减全额；不够门槛的封顶：应收最多是"门槛 − 减额"（让 e − (门槛 − 减额)），差得多（e 不到"门槛 − 减额"）就不减。
+     * e 越少应收越少，所以退了酒应收只会变少、不会反而变多；加回门槛以上自动又减满。
+     * 例：满 300 减 30。310 让 30（应收 280）；290 让 20（应收 270）；222 不让（应收 222）；358 让 30（应收 328）
+     */
+    public static int thresholdOff(int e, int threshold, int reduce) {
+        if (e >= threshold) {
+            return reduce;
+        }
+        return Math.max(0, Math.min(reduce, e - (threshold - reduce)));
+    }
+
+    // ========== 用、换、取消 ==========
+
+    /**
+     * 在一张单上用一条优惠（规矩见类开头第三部分）。confirmReplace：单上有手动折扣时要带 true 才换（不带先报 PROMO_REPLACES_MANUAL；
+     * 别人给的、我动不了的手动折扣，带不带都先报 PAY_DISCOUNT_NOT_YOURS）。
+     * 这条优惠没勾这个人的岗位报 PROMO_POSITION_DENIED（店主都能用）。已经用着这一条的，什么都不做
+     */
+    public void apply(Long orderId, Long promoId, boolean confirmReplace) {
+        transactionTemplate.executeWithoutResult(tx -> {
+            // 锁单是这次操作在数据库里做的第一件事
+            BarOrderDO order = payService.lockOpenOrder(orderId);
+            BarPromoDO promo = require(promoId);
+            if (!Boolean.TRUE.equals(promo.getEnabled())) {
+                throw exception(PROMO_DISABLED);
+            }
+            BarPermService.Perms me = permService.current();
+            if (!permService.canUsePromo(me, promo)) {
+                throw exception(PROMO_POSITION_DENIED);
+            }
+            Long myId = SecurityFrameworkUtils.getLoginUserId();
+            OrderCtx ctx = load(order);
+            // 一张单一条：按明细查有没有按优惠送过的酒（并台带过来的也算；送了又退照样算用过）
+            List<BarOrderAdjustDO> gifts = ctx.promoGifts();
+            if (!gifts.isEmpty()) {
+                throw exception(PROMO_ONE_PER_ORDER, giftName(gifts.get(0)));
+            }
+            if (promo.getType() == BarPromoDO.TYPE_GIFT) {
+                if (order.getPromoId() != null) {
+                    throw exception(PROMO_ONE_PER_ORDER, order.getPromoName());
+                }
+                GiftPick pick = pickGift(ctx, promo);
+                if (pick.gone()) {
+                    throw exception(PROMO_GIFT_PRODUCT_GONE);
+                }
+                if (pick.item() == null) {
+                    throw exception(PROMO_NOT_QUALIFIED, pick.reason());
+                }
+                // 赠送那边锁单、按住班次、记一条赠送（写上优惠名），再喊"合计变了"、照结账的规矩看一遍
+                adjustService.giftItemByPromo(pick.item().getId(), promo.getId(), promo.getName());
+                return;
+            }
+            // 打折、满减：单点部分收过钱或者正在等客人扫码的单不能再动，跟手动打折一样（反结账中的单收过钱也能动）
+            requireDiscountOpen(order);
+            if (promo.getId().equals(order.getPromoId())) {
+                return;
+            }
+            // 打折、满减之间直接换；换掉的那条是别人用的，要店主、他本人或者岗位能用那一条的人
+            if (order.getPromoId() != null) {
+                payService.requirePromoHolder(order);
+            }
+            PromoRule rule = snapshot(promo);
+            Deal deal = compute(ctx, rule, true);
+            if (deal.reason != null) {
+                throw exception(PROMO_NOT_QUALIFIED, deal.reason);
+            }
+            // 单上有手动折扣：先由核心查"别人给的折扣能不能动"（PAY_DISCOUNT_NOT_YOURS；动不了的不问要不要换），
+            // 再确认替换（跟手动折扣换预设优惠那个方向一样）；确认了清掉手动的那一份、记一条"互相换掉"（"8 折 → 熟客 9 折"），这时不再另记"用"
+            boolean manual = hasManual(order);
+            if (manual) {
+                payService.requireManualHolder(order);
+                if (!confirmReplace) {
+                    String text = BarDiscountLogService.manualText(order.getDiscountRate(), order.getReduceAmount());
+                    throw exception(PROMO_REPLACES_MANUAL, manualGivers(order), spaced(text), yuan(payableAfter(order, deal.off)));
+                }
+                payService.clearManual(order, myId, promo.getName());
+            }
+            String before = order.getPromoId() == null ? BarDiscountLogService.NONE : order.getPromoName();
+            writeApplied(ctx, promo, rule, deal, myId);
+            if (!manual) {
+                discountLogService.log(order.getId(), ACTION_PROMO_APPLY, before, promo.getName(), myId);
+            }
+            // 应收变了：照结账的规矩看一遍（只收了套餐券的单可能正好收齐；代金券抵多少跟着重算）
+            payService.afterTotalChanged(order);
+        });
+    }
+
+    /**
+     * 把一张单上用的打折、满减取消掉。别人用的，要店主、他本人或者岗位能用这一条的人（PROMO_REMOVE_DENIED）。没用着就什么都不做。
+     * 清掉（含每样酒让的）、记一条"取消"都在核心里做（BarPayService.clearPromo）
+     */
+    public void remove(Long orderId) {
+        transactionTemplate.executeWithoutResult(tx -> {
+            BarOrderDO order = payService.lockOpenOrder(orderId);
+            if (order.getPromoId() == null) {
+                return;
+            }
+            requireDiscountOpen(order);
+            payService.clearPromo(order, SecurityFrameworkUtils.getLoginUserId());
+            payService.afterTotalChanged(order);
+        });
+    }
+
+    /**
+     * 单上的合计变了（加单、退单、赠送、并台、补单）：用着的打折、满减按存下的样子重算，只写变了的；算出来是 0 也照样挂着。
+     * 没存样子的老单按现在这条优惠算，这条已经删了才去掉（记一条"已删除"）。调用时这张单已经锁住
+     */
+    @Override
+    public void onTotalChanged(BarOrderDO order) {
+        if (order.getPromoId() == null) {
+            return;
+        }
+        PromoRule rule = order.getPromoRule();
+        if (rule == null) {
+            BarPromoDO promo = promoMapper.selectById(order.getPromoId());
+            if (promo == null || promo.getType() == BarPromoDO.TYPE_GIFT) {
+                // 系统做的：清掉、记一条"删掉的优惠自动取消"
+                payService.clearPromo(order, null);
+                return;
+            }
+            rule = snapshot(promo);
+        }
+        OrderCtx ctx = load(order);
+        Deal deal = compute(ctx, rule, false);
+        writeItems(ctx, deal.perItem);
+        if (nz(order.getPromoOff()) != deal.off) {
+            orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>().eq(BarOrderDO::getId, order.getId())
+                    .set(BarOrderDO::getPromoOff, deal.off));
+            order.setPromoOff(deal.off);
+        }
+    }
+
+    /**
+     * 打折、满减还能不能动：正在等客人扫码的不能；单点部分收过钱的不能（跟手动打折一样），反结账中的单例外。
+     * 只收了团购套餐券的单照样能动：已收净额减掉套餐券收的，才是单点部分收的（整改 C）。调用前这张单已经锁住
+     */
+    private void requireDiscountOpen(BarOrderDO order) {
+        payService.requireNoPending(order.getId());
+        if (!BarSettleService.inReopen(order) && normalPaid(order) > 0) {
+            throw exception(PAY_DISCOUNT_LOCKED);
+        }
+    }
+
+    /** 单点部分收了多少（净）：已收 − 退回去的 − 套餐券收的 */
+    private static int normalPaid(BarOrderDO order) {
+        return nz(order.getPaidAmount()) - nz(order.getRefundAmount()) - nz(order.getGrouponPaid());
+    }
+
+    private static boolean hasManual(BarOrderDO order) {
+        return (order.getDiscountRate() != null && order.getDiscountRate() < 100) || nz(order.getReduceAmount()) > 0;
+    }
+
+    /** 手动折扣是谁给的，给人看的："店长"，两样是两个人给的写"店长、小周"；老数据没记的写"手动" */
+    private String manualGivers(BarOrderDO order) {
+        LinkedHashSet<Long> givers = new LinkedHashSet<>();
+        if (order.getDiscountRate() != null && order.getDiscountRate() < 100 && order.getRateBy() != null) {
+            givers.add(order.getRateBy());
+        }
+        if (nz(order.getReduceAmount()) > 0 && order.getReduceBy() != null) {
+            givers.add(order.getReduceBy());
+        }
+        String names = givers.stream().map(staffNameService::getNickname).filter(n -> n != null && !n.isEmpty())
+                .collect(Collectors.joining("、"));
+        return names.isEmpty() ? "手动" : names;
+    }
+
+    /** 换完以后的应收：手动折扣清掉、预设优惠让 promoOff，别的照这张单现在的样子（抹零、套餐、团购优惠） */
+    private static int payableAfter(BarOrderDO order, int promoOff) {
+        return BarPayService.payable(nz(order.getTotalAmount()), nz(order.getGrouponAmount()), 100, 0, promoOff,
+                Boolean.TRUE.equals(order.getWipeZero()), nz(order.getGrouponOff()));
+    }
+
+    /** 把这一条写到单上（库里和 order 对象里都写），每样酒让多少写到明细上（只更新变了的那几行） */
+    private void writeApplied(OrderCtx ctx, BarPromoDO promo, PromoRule rule, Deal deal, Long by) {
+        BarOrderDO order = ctx.order;
+        orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>().eq(BarOrderDO::getId, order.getId())
+                .set(BarOrderDO::getPromoId, promo.getId()).set(BarOrderDO::getPromoName, promo.getName())
+                // JSON 栏用 wrapper 写不走 typeHandler：先转成字符串（见 BarOrderDO 开头）
+                .set(BarOrderDO::getPromoRule, JsonUtils.toJsonString(rule))
+                .set(BarOrderDO::getPromoBy, by).set(BarOrderDO::getPromoOff, deal.off));
+        order.setPromoId(promo.getId());
+        order.setPromoName(promo.getName());
+        order.setPromoRule(rule);
+        order.setPromoBy(by);
+        order.setPromoOff(deal.off);
+        writeItems(ctx, deal.perItem);
+    }
+
+    /** 每样酒让多少写到明细上：不在 perItem 里的是 0。只更新变了的那几行 */
+    private void writeItems(OrderCtx ctx, Map<Long, Integer> perItem) {
+        for (BarOrderItemDO item : ctx.items) {
+            int want = perItem.getOrDefault(item.getId(), 0);
+            if (nz(item.getPromoOff()) == want) {
+                continue;
+            }
+            itemMapper.update(null, new LambdaUpdateWrapper<BarOrderItemDO>().eq(BarOrderItemDO::getId, item.getId())
+                    .set(BarOrderItemDO::getPromoOff, want));
+            item.setPromoOff(want);
+        }
+    }
+
+    // ========== 算 ==========
+
+    /**
+     * 一条打折、满减用在这张单上，每样酒让多少（类开头第二部分）。strict：点"用"的那一刻，满减要够门槛才算数（不够写差多少）；
+     * 重算时不 strict，满减照封顶算。reason：用不了的原因，重算时是"让 0 元、满减不够门槛"的说明
+     */
+    private Deal compute(OrderCtx ctx, PromoRule rule, boolean strict) {
+        Deal deal = new Deal();
+        Set<Long> categories = new HashSet<>();
+        Set<Long> products = new HashSet<>();
+        if (rule.getScope() != null) {
+            for (ScopeItem s : rule.getScope()) {
+                if (s.getId() != null) {
+                    (isCategory(s) ? categories : products).add(s.getId());
+                }
+            }
+        }
+        boolean scoped = !categories.isEmpty() || !products.isEmpty();
+        Map<Long, Integer> weights = new LinkedHashMap<>();
+        long e = 0;
+        for (BarOrderItemDO item : ctx.items) {
+            if (BarOrderItemDO.kindOf(item.getKind()) != BarOrderItemDO.KIND_NORMAL || nz(item.getAmount()) <= 0) {
+                continue;
+            }
+            if (scoped && !products.contains(item.getProductId())
+                    && (categories.isEmpty() || !categories.contains(ctx.categoryOf(item.getProductId())))) {
+                continue;
+            }
+            BarOrderBatchDO batch = ctx.batches.get(item.getBatchId());
+            if (!inTime(rule, bizDateOf(batch), timeOf(batch))) {
+                continue;
+            }
+            weights.put(item.getId(), item.getAmount());
+            e += item.getAmount();
+        }
+        deal.eligible = Math.toIntExact(e);
+        if (e == 0) {
+            deal.reason = noneText(ctx, rule);
+            return deal;
+        }
+        if (Objects.equals(rule.getType(), BarPromoDO.TYPE_DISCOUNT)) {
+            deal.off = deal.eligible - BarGrouponMath.afterRate(deal.eligible, rule.getRate() == null ? 100 : rule.getRate());
+        } else {
+            int threshold = nz(rule.getThreshold());
+            if (deal.eligible < threshold) {
+                // 单上有套餐、又不限范围时说"单点还差"：套餐不算在满多少里
+                boolean setOnly = ctx.order.getGrouponAmount() != null && ctx.order.getGrouponAmount() > 0 && !scoped;
+                deal.reason = (setOnly ? "单点还差 ¥" : "还差 ¥") + yuan(threshold - deal.eligible) + " 才满 " + yuan(threshold);
+                if (strict) {
+                    return deal;
+                }
+            }
+            deal.off = thresholdOff(deal.eligible, threshold, nz(rule.getReduce()));
+        }
+        if (deal.off > 0) {
+            deal.perItem.putAll(BarShareService.allocate(deal.off, weights));
+        }
+        return deal;
+    }
+
+    /** 一样能用的酒都没有时的原因："没有 19:00–21:00 点的招牌""没有招牌""团购套餐不参加优惠" */
+    private static String noneText(OrderCtx ctx, PromoRule rule) {
+        String time = timePhrase(rule.getDays(), rule.getStartTime(), rule.getEndTime());
+        String what = namesText(rule.getScope());
+        if (time.isEmpty() && what.isEmpty()) {
+            return nz(ctx.order.getGrouponAmount()) > 0 ? "团购套餐不参加优惠" : "没有要收钱的酒";
+        }
+        return withSpace("没有", time + (what.isEmpty() ? "酒" : what));
+    }
+
+    /** 时段写成"……点的"："19:00–21:00 点的""周五 22:00–02:00 点的""周五、周六点的"；不限是空 */
+    private static String timePhrase(String days, String startTime, String endTime) {
+        String text = timeText(days, startTime, endTime);
+        if ("不限".equals(text)) {
+            return "";
+        }
+        if (text.startsWith("每天 ")) {
+            text = text.substring(3);
+        }
+        return text + (startTime == null ? "" : " ") + "点的";
+    }
+
+    /** 范围的名字：最多写三个，多了写"等" */
+    private static String namesText(List<ScopeItem> scope) {
+        if (scope == null || scope.isEmpty()) {
+            return "";
+        }
+        String names = scope.stream().limit(REASON_NAMES).map(ScopeItem::getName).collect(Collectors.joining("、"));
+        return scope.size() > REASON_NAMES ? names + "等" : names;
+    }
+
+    /** 送一杯：挑这款酒里还在收钱、在时段里的单点那几行，送单价最低的一杯；一样便宜的送最后点的那杯（编号大的） */
+    private GiftPick pickGift(OrderCtx ctx, BarPromoDO promo) {
+        BarProductDO product = promo.getGiftProductId() == null ? null : productMapper.selectById(promo.getGiftProductId());
+        if (product == null) {
+            return new GiftPick(null, PROMO_GIFT_PRODUCT_GONE.getMsg(), true);
+        }
+        String name = promo.getGiftProductName() != null ? promo.getGiftProductName() : product.getName();
+        List<BarOrderItemDO> same = ctx.items.stream()
+                .filter(i -> BarOrderItemDO.kindOf(i.getKind()) == BarOrderItemDO.KIND_NORMAL && product.getId().equals(i.getProductId()))
+                .toList();
+        if (same.isEmpty()) {
+            return new GiftPick(null, "单上没有" + name, false);
+        }
+        BarOrderItemDO best = null;
+        for (BarOrderItemDO item : same) {
+            if (item.getQuantity() - nz(item.getVoidQuantity()) - nz(item.getGiftQuantity()) <= 0) {
+                continue;
+            }
+            BarOrderBatchDO batch = ctx.batches.get(item.getBatchId());
+            if (!inTime(promo.getDays(), promo.getStartTime(), promo.getEndTime(), bizDateOf(batch), timeOf(batch))) {
+                continue;
+            }
+            if (best == null || nz(item.getUnitPrice()) < nz(best.getUnitPrice())
+                    || (nz(item.getUnitPrice()) == nz(best.getUnitPrice()) && item.getId() > best.getId())) {
+                best = item;
+            }
+        }
+        if (best == null) {
+            String time = timePhrase(promo.getDays(), promo.getStartTime(), promo.getEndTime());
+            return new GiftPick(null, time.isEmpty() ? "没有要收钱的" + name : withSpace("没有", time + name), false);
+        }
+        return new GiftPick(best, null, false);
+    }
+
+    /** 那一轮的营业日；老数据没记的按下单时间往前推 6 小时 */
+    private static LocalDate bizDateOf(BarOrderBatchDO batch) {
+        if (batch != null && batch.getBizDate() != null) {
+            return batch.getBizDate();
+        }
+        return BarBizDayService.naturalDate(batch != null && batch.getOrderedAt() != null ? batch.getOrderedAt() : LocalDateTime.now());
+    }
+
+    /** 那一轮下单的钟点 */
+    private static LocalTime timeOf(BarOrderBatchDO batch) {
+        return batch != null && batch.getOrderedAt() != null ? batch.getOrderedAt().toLocalTime() : LocalTime.now();
+    }
+
+    /** 读一张单算优惠要用的：明细（含三种）、每一轮；酒款现在的分类、按优惠送的记录用到时才查 */
+    private OrderCtx load(BarOrderDO order) {
+        List<BarOrderItemDO> items = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                .eq(BarOrderItemDO::getOrderId, order.getId()).orderByAsc(BarOrderItemDO::getId));
+        Set<Long> batchIds = items.stream().map(BarOrderItemDO::getBatchId).filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, BarOrderBatchDO> batches = batchIds.isEmpty() ? Map.of() : batchMapper.selectList(
+                new LambdaQueryWrapperX<BarOrderBatchDO>().in(BarOrderBatchDO::getId, batchIds)).stream()
+                .collect(Collectors.toMap(BarOrderBatchDO::getId, b -> b, (a, b) -> a));
+        return new OrderCtx(order, items, batches);
+    }
+
+    /** 按优惠送的那条赠送记录当时叫什么（老记录没记的，查现在的优惠；删了写"送酒"） */
+    private String giftName(BarOrderAdjustDO gift) {
+        if (gift.getPromoName() != null && !gift.getPromoName().isBlank()) {
+            return gift.getPromoName();
+        }
+        BarPromoDO promo = gift.getPromoId() == null ? null : promoMapper.selectById(gift.getPromoId());
+        return promo != null ? promo.getName() : "送酒";
+    }
+
+    // ========== 结账页能选的 ==========
+
+    /**
+     * 结账页能选的优惠，按编号排。orderId 是空：这个人的岗位能用的、启用着的（店主都能用），没有状态。
+     * 带 orderId：再加上这张单正在用的打折满减、用过的送酒（不管他能不能用、这条停没停、删没删），每条带上在这张单上的样子：
+     * - on 用着：名字、方式、范围、时段都按单上存的样子写；off 是现在让的，让 0 元、满减不够门槛时 hint 写为什么；canTouch 是他能不能取消、换掉
+     * - gifted 已送：off 是送出去的（扣掉送了又退的）
+     * - ok 能用：off 是用上会让多少（送酒是那一杯的价钱）
+     * - no 不能用：hint 写原因（差多少、时段里没酒、收过钱了、在等扫码……）
+     * - blocked 已经用了别的：只在送酒和打折满减互斥时，hint 写"已用「熟客 9 折」"
+     * 只读，不锁单；真用的时候以锁单之后的判断为准
+     */
+    public List<Offer> usableFor(BarPermService.Perms me, Long orderId) {
+        List<BarPromoDO> all = getList();
+        if (orderId == null) {
+            return all.stream().filter(p -> Boolean.TRUE.equals(p.getEnabled()) && permService.canUsePromo(me, p))
+                    .map(Offer::new).toList();
+        }
+        BarOrderDO order = orderMapper.selectById(orderId);
+        if (order == null) {
+            throw exception(ORDER_NOT_EXISTS);
+        }
+        OrderCtx ctx = load(order);
+        Map<Long, BarPromoDO> byId = all.stream().collect(Collectors.toMap(BarPromoDO::getId, p -> p, (a, b) -> a));
+        Map<Long, List<BarOrderAdjustDO>> giftsByPromo = ctx.promoGifts().stream()
+                .collect(Collectors.groupingBy(BarOrderAdjustDO::getPromoId, LinkedHashMap::new, Collectors.toList()));
+        BarOrderAdjustDO firstGift = ctx.promoGifts().isEmpty() ? null : ctx.promoGifts().get(0);
+        Long onId = order.getPromoId();
+
+        TreeMap<Long, Offer> shown = new TreeMap<>();
+        for (BarPromoDO p : all) {
+            if (Boolean.TRUE.equals(p.getEnabled()) && permService.canUsePromo(me, p)) {
+                shown.put(p.getId(), new Offer(p));
+            }
+        }
+        if (onId != null) {
+            BarPromoDO view = appliedView(order, byId.get(onId));
+            if (view != null) {
+                shown.put(onId, new Offer(view));
+            }
+        }
+        for (Map.Entry<Long, List<BarOrderAdjustDO>> e : giftsByPromo.entrySet()) {
+            if (!shown.containsKey(e.getKey())) {
+                BarPromoDO p = byId.get(e.getKey());
+                shown.put(e.getKey(), new Offer(p != null ? p : giftView(ctx, e.getValue().get(0))));
+            }
+        }
+
+        // 送酒不能用的原因、打折满减不能用的原因（跟 apply 里查的一样）
+        boolean open = Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(order.getStatus());
+        String giftLock = !open ? ORDER_NOT_OPEN.getMsg() : hasPending(orderId) ? PENDING_HINT : null;
+        String discountLock = giftLock != null ? giftLock
+                : !BarSettleService.inReopen(order) && normalPaid(order) > 0 ? PAY_DISCOUNT_LOCKED.getMsg() : null;
+        for (Offer o : shown.values()) {
+            BarPromoDO p = o.getPromo();
+            if (p.getId().equals(onId)) {
+                o.setState(STATE_ON);
+                o.setOff(nz(order.getPromoOff()));
+                PromoRule rule = order.getPromoRule() != null ? order.getPromoRule() : snapshot(p);
+                o.setHint(compute(ctx, rule, false).reason);
+                // 跟真取消、换掉时查的是同一关（BarPayService.requirePromoHolder）
+                o.setCanTouch(payService.canTouchPromo(order));
+            } else if (giftsByPromo.containsKey(p.getId())) {
+                o.setState(STATE_GIFTED);
+                o.setOff(netGift(giftsByPromo.get(p.getId())));
+            } else if (p.getType() == BarPromoDO.TYPE_GIFT) {
+                if (onId != null) {
+                    o.block(order.getPromoName());
+                } else if (firstGift != null) {
+                    o.block(giftName(firstGift));
+                } else if (giftLock != null) {
+                    o.no(giftLock);
+                } else {
+                    GiftPick pick = pickGift(ctx, p);
+                    if (pick.item() == null) {
+                        o.no(pick.reason());
+                    } else {
+                        o.setState(STATE_OK);
+                        o.setOff(nz(pick.item().getUnitPrice()));
+                    }
+                }
+            } else if (firstGift != null) {
+                o.block(giftName(firstGift));
+            } else if (discountLock != null) {
+                o.no(discountLock);
+            } else {
+                Deal deal = compute(ctx, snapshot(p), true);
+                if (deal.reason != null) {
+                    o.no(deal.reason);
+                } else {
+                    o.setState(STATE_OK);
+                    o.setOff(deal.off);
+                }
+            }
+        }
+        return new ArrayList<>(shown.values());
+    }
+
+    /**
+     * 单上正在用的那条按存下的样子写（名字是用的时候的，方式、范围、时段是存下的）。启用着没有看现在这条。
+     * 老单没存样子：照现在这条写，这条删了就不列（重算时会自动去掉）
+     */
+    private static BarPromoDO appliedView(BarOrderDO order, BarPromoDO current) {
+        PromoRule rule = order.getPromoRule();
+        if (rule == null) {
+            return current;
+        }
+        BarPromoDO view = new BarPromoDO();
+        view.setId(order.getPromoId());
+        view.setName(order.getPromoName());
+        view.setType(rule.getType());
+        view.setRate(rule.getRate());
+        view.setScope(rule.getScope());
+        view.setThreshold(rule.getThreshold());
+        view.setReduce(rule.getReduce());
+        view.setDays(rule.getDays());
+        view.setStartTime(rule.getStartTime());
+        view.setEndTime(rule.getEndTime());
+        view.setPositionIds(rule.getPositionIds());
+        view.setEnabled(current != null && Boolean.TRUE.equals(current.getEnabled()));
+        return view;
+    }
+
+    /** 这张单用过、但已经删掉的送酒优惠：按赠送记录写（当时的名字、送的那款酒） */
+    private BarPromoDO giftView(OrderCtx ctx, BarOrderAdjustDO gift) {
+        BarPromoDO view = new BarPromoDO();
+        view.setId(gift.getPromoId());
+        view.setName(giftName(gift));
+        view.setType(BarPromoDO.TYPE_GIFT);
+        BarOrderItemDO item = ctx.items.stream().filter(i -> i.getId().equals(gift.getItemId())).findFirst().orElse(null);
+        view.setGiftProductId(item == null ? null : item.getProductId());
+        view.setGiftProductName(item != null ? item.getProductName() : gift.getProductName());
+        view.setEnabled(false);
+        return view;
+    }
+
+    /** 有没有一笔扫码在等客人付（跟真用的时候查的是同一处：BarPayService.requireNoPending） */
+    private boolean hasPending(Long orderId) {
+        try {
+            payService.requireNoPending(orderId);
+            return false;
+        } catch (ServiceException e) {
+            return true;
+        }
+    }
+
+    /** 按这条优惠送出去的，扣掉送了又退的（退单记录 ref_id 指向这几条赠送的） */
+    private int netGift(List<BarOrderAdjustDO> gifts) {
+        int sum = gifts.stream().mapToInt(g -> nz(g.getAmount())).sum();
+        List<Long> ids = gifts.stream().map(BarOrderAdjustDO::getId).toList();
+        int back = adjustMapper.selectList(new LambdaQueryWrapperX<BarOrderAdjustDO>()
+                        .in(BarOrderAdjustDO::getRefId, ids).eq(BarOrderAdjustDO::getType, BarOrderAdjustDO.TYPE_VOID))
+                .stream().mapToInt(a -> nz(a.getAmount())).sum();
+        return sum - back;
+    }
+
+    // ========== 用了多少 ==========
+
+    /**
+     * 一段营业日里（两头都含）每条优惠用了多少次、让了多少钱，键是优惠的编号。在核心里数（BarStatsService.promoUsage，
+     * 交班单、老板工作台用的是同一个数）：打折满减按结清记录（反结账的减掉，让了 0 元的不算），送酒按赠送记录（送了又退的冲掉钱、次数不减）
+     */
+    public Map<Long, Usage> usage(DateRange range) {
+        Map<Long, Usage> map = new LinkedHashMap<>();
+        statsService.promoUsage(range).forEach((id, u) -> {
+            Usage x = new Usage();
+            x.setName(u.getName());
+            x.setCount(Math.toIntExact(u.getCount()));
+            x.setAmount(Math.toIntExact(u.getAmount()));
+            map.put(id, x);
+        });
+        return map;
+    }
+
+    /** 一段营业日里预设优惠一共用了几次、让了多少，每一条一行（让得多的在前；名字是用的时候的，方式写现在的样子，删掉的是空） */
+    public UsageSummary usageSummary(DateRange range) {
+        Map<Long, BarPromoDO> promos = getList().stream().collect(Collectors.toMap(BarPromoDO::getId, p -> p, (a, b) -> a));
+        UsageSummary summary = new UsageSummary();
+        usage(range).forEach((id, u) -> {
+            if (u.getCount() == 0 && u.getAmount() == 0) {
+                return;
+            }
+            BarPromoDO promo = promos.get(id);
+            UsageLine line = new UsageLine();
+            line.setPromoId(id);
+            line.setName(u.getName() != null ? u.getName() : promo != null ? promo.getName() : "");
+            line.setRuleText(promo == null ? "" : ruleText(promo));
+            line.setCount(u.getCount());
+            line.setAmount(u.getAmount());
+            summary.getList().add(line);
+            summary.setCount(summary.getCount() + u.getCount());
+            summary.setAmount(summary.getAmount() + u.getAmount());
+        });
+        summary.getList().sort(Comparator.comparingInt(UsageLine::getAmount).reversed()
+                .thenComparing(Comparator.comparingInt(UsageLine::getCount).reversed())
+                .thenComparing(UsageLine::getPromoId));
+        return summary;
+    }
+
+    // ========== 小工具 ==========
+
+    /** 后半截是数字开头时，前面空一格（"没有 19:00–21:00 点的招牌""没有周五点的酒"） */
+    private static String withSpace(String head, String tail) {
+        return head + (!tail.isEmpty() && Character.isDigit(tail.charAt(0)) ? " " : "") + tail;
+    }
+
+    /** 数字开头的前面空一格（"替换店长的 8 折"） */
+    private static String spaced(String text) {
+        return !text.isEmpty() && Character.isDigit(text.charAt(0)) ? " " + text : text;
+    }
+
+    private static String yuan(int fen) {
+        String sign = fen < 0 ? "-" : "";
+        int abs = Math.abs(fen);
+        return sign + (abs % 100 == 0 ? String.valueOf(abs / 100) : String.format("%d.%02d", abs / 100, abs % 100));
+    }
+
+    private static int nz(Integer value) {
+        return value == null ? 0 : value;
+    }
+
+    /** 读一张单算优惠要用的东西。酒款现在的分类、按优惠送的记录用到时才查，查一次 */
+    private final class OrderCtx {
+        final BarOrderDO order;
+        final List<BarOrderItemDO> items;
+        final Map<Long, BarOrderBatchDO> batches;
+        private Map<Long, Long> categories;
+        private List<BarOrderAdjustDO> gifts;
+
+        OrderCtx(BarOrderDO order, List<BarOrderItemDO> items, Map<Long, BarOrderBatchDO> batches) {
+            this.order = order;
+            this.items = items;
+            this.batches = batches;
+        }
+
+        /**
+         * 单点的酒款现在属于哪个分类。酒单上删掉的也查（BarProductMapper.selectCategoriesWithDeleted）：
+         * 已经点在单上的酒后来从酒单上删了，照样认得它的分类，那几杯让的钱不会在下一次重算时没掉
+         */
+        Long categoryOf(Long productId) {
+            if (categories == null) {
+                categories = new HashMap<>();
+                Set<Long> ids = items.stream().filter(i -> BarOrderItemDO.kindOf(i.getKind()) == BarOrderItemDO.KIND_NORMAL)
+                        .map(BarOrderItemDO::getProductId).filter(Objects::nonNull).collect(Collectors.toSet());
+                if (!ids.isEmpty()) {
+                    productMapper.selectCategoriesWithDeleted(ids).forEach(p -> categories.put(p.getId(), p.getCategoryId()));
+                }
+            }
+            return categories.get(productId);
+        }
+
+        /** 这张单上（按明细，并台带过来的也算）按预设优惠送的记录，先送的在前 */
+        List<BarOrderAdjustDO> promoGifts() {
+            if (gifts == null) {
+                List<Long> ids = items.stream().map(BarOrderItemDO::getId).toList();
+                gifts = ids.isEmpty() ? List.of() : adjustMapper.selectList(new LambdaQueryWrapperX<BarOrderAdjustDO>()
+                        .in(BarOrderAdjustDO::getItemId, ids).eq(BarOrderAdjustDO::getType, BarOrderAdjustDO.TYPE_GIFT)
+                        .isNotNull(BarOrderAdjustDO::getPromoId).orderByAsc(BarOrderAdjustDO::getId));
+            }
+            return gifts;
+        }
+    }
+
+    /** 一条打折、满减用在一张单上算出来的 */
+    private static final class Deal {
+        /** 每样酒让多少（只有能用的那几样里让了钱的），键是明细编号 */
+        final Map<Long, Integer> perItem = new HashMap<>();
+        /** 一共让多少 */
+        int off;
+        /** 能用的酒一共多少 */
+        int eligible;
+        /** 用不了的原因；重算时是"让 0 元、满减不够门槛"的说明。能用是空 */
+        String reason;
+    }
+
+    /** 送一杯挑中的那一样；挑不到写原因，gone 是要送的那款酒在酒单上删了 */
+    private record GiftPick(BarOrderItemDO item, String reason, boolean gone) {
+    }
+
+    /** 一次保存理出来的：要存的那一条，和自动去掉的那几项（酒单上删掉了）的名字 */
+    private record Cleaned(BarPromoDO row, List<String> dropped) {
+    }
+
+    /** 酒单上现在还有的分类、酒款的编号（见 {@link #live}） */
+    public record Live(Set<Long> categoryIds, Set<Long> productIds) {
+
+        public boolean has(ScopeItem s) {
+            return isCategory(s) ? categoryIds.contains(s.getId()) : productIds.contains(s.getId());
+        }
+
+    }
+
+    /** 建、改一条优惠时填进来的。金额单位：分 */
+    @Data
+    public static class PromoInput {
+        /** 改的时候要带 */
+        private Long id;
+        private String name;
+        /** 1 打折 2 满减 3 送一杯指定的酒 */
+        private Integer type;
+        /** 打几折，百分数：80 是 8 折 */
+        private Integer rate;
+        /** 打折、满减只对哪几个分类的酒算。跟 productIds 都空就是整单 */
+        private List<Long> categoryIds;
+        /** 打折、满减只对哪几款酒算 */
+        private List<Long> productIds;
+        private Integer threshold;
+        private Integer reduce;
+        private Long giftProductId;
+        /** 星期几能用，比如 "1,2,3"（1 是周一）。空就是每天 */
+        private String days;
+        private String startTime;
+        private String endTime;
+        /** 哪些岗位能用。新建时空是当时所有的岗位；改的时候空是不变；[] 是仅店主 */
+        private List<Long> positionIds;
+        /** 新建时启用不启用：空是启用。改的时候不看 */
+        private Boolean enabled;
+    }
+
+    /** 结账页上的一条优惠和它在这张单上的样子（见 {@link #usableFor}） */
+    @Data
+    public static class Offer {
+        /** 这条优惠。单上正在用的那条是按存下的样子拼出来的；删掉的送酒是按赠送记录拼出来的 */
+        private final BarPromoDO promo;
+        /** on、gifted、ok、no、blocked（见 STATE_ 开头的几个）。不带单号取的是空 */
+        private String state;
+        /** 不能用、已经用了别的的原因；用着但让 0 元、满减不够门槛时的说明 */
+        private String hint;
+        /** on 是现在让的，gifted 是送出去的，ok 是用上会让多少，单位：分 */
+        private Integer off;
+        /** on 的那条：我能不能取消、换掉 */
+        private Boolean canTouch;
+
+        void no(String reason) {
+            this.state = STATE_NO;
+            this.hint = reason;
+        }
+
+        void block(String usedName) {
+            this.state = STATE_BLOCKED;
+            this.hint = "已用「" + usedName + "」";
+        }
+    }
+
+    @Data
+    public static class Usage {
+        /** 优惠的名字（用的那一刻存下的） */
+        private String name;
+        /** 用了几次 */
+        private int count;
+        /** 一共让了多少，单位：分 */
+        private int amount;
+    }
+
+    /** 一段时间里预设优惠的用量。金额单位：分 */
+    @Data
+    public static class UsageSummary {
+        /** 一共用了几次 */
+        private int count;
+        /** 一共让了多少 */
+        private int amount;
+        /** 每一条一行，让得多的在前 */
+        private List<UsageLine> list = new ArrayList<>();
+    }
+
+    @Data
+    public static class UsageLine {
+        private Long promoId;
+        /** 名字（用的那一刻存下的） */
+        private String name;
+        /** 方式，给人看的：9 折、满 300 减 30、送金汤力 1 杯。优惠删了是空 */
+        private String ruleText;
+        private int count;
+        private int amount;
+    }
+
+}

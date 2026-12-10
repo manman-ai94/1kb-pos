@@ -1,0 +1,77 @@
+[
+ {
+  "tag": "C",
+  "what": "合伙人：老板工作台（打烊以后）",
+  "win": {
+   "w": 390,
+   "h": 844,
+   "sh": 844
+  },
+  "pageH": 2185,
+  "blocks": [
+   {
+    "name": "实收",
+    "top": 155,
+    "bottom": 406
+   },
+   {
+    "name": "今日支出、今日结余",
+    "top": 418,
+    "bottom": 518
+   },
+   {
+    "name": "小结",
+    "top": 530,
+    "bottom": 880
+   },
+   {
+    "name": "收款方式",
+    "top": 932,
+    "bottom": 1159
+   },
+   {
+    "name": "待办",
+    "top": 1221,
+    "bottom": 1294
+   },
+   {
+    "name": "店员业绩",
+    "top": 1356,
+    "bottom": 1551
+   },
+   {
+    "name": "赠送、退单、退款",
+    "top": 1567,
+    "bottom": 1787
+   },
+   {
+    "name": "出品",
+    "top": 1849,
+    "bottom": 1921
+   },
+   {
+    "name": "本班",
+    "top": 1983,
+    "bottom": 2055
+   }
+  ],
+  "shots": [
+   {
+    "name": "C0",
+    "scrollTop": 0
+   },
+   {
+    "name": "C1",
+    "scrollTop": 600
+   },
+   {
+    "name": "C2",
+    "scrollTop": 1200
+   },
+   {
+    "name": "C3",
+    "scrollTop": 1341
+   }
+  ]
+ }
+]

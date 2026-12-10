@@ -1,0 +1,399 @@
+package cn.iocoder.yudao.module.bar.enums;
+
+import cn.iocoder.yudao.framework.common.exception.ErrorCode;
+
+/**
+ * 酒吧业务的错误码，使用 1-100-000-000 段
+ */
+public interface ErrorCodeConstants {
+
+    // ========== 酒单分类 1-100-000-000 ==========
+    ErrorCode CATEGORY_NOT_EXISTS = new ErrorCode(1_100_000_000, "分类不存在");
+    ErrorCode CATEGORY_NAME_DUPLICATE = new ErrorCode(1_100_000_001, "已经有同名的分类");
+    ErrorCode CATEGORY_HAS_PRODUCT = new ErrorCode(1_100_000_002, "分类下还有商品，不能删除");
+
+    // ========== 商品 1-100-001-000 ==========
+    ErrorCode PRODUCT_NOT_EXISTS = new ErrorCode(1_100_001_000, "商品不存在");
+
+    // ========== 区域 1-100-002-000 ==========
+    ErrorCode AREA_NOT_EXISTS = new ErrorCode(1_100_002_000, "区域不存在");
+    ErrorCode AREA_NAME_DUPLICATE = new ErrorCode(1_100_002_001, "已经有同名的区域");
+    ErrorCode AREA_HAS_TABLE = new ErrorCode(1_100_002_002, "区域下还有桌台，不能删除");
+
+    // ========== 桌台 1-100-003-000 ==========
+    ErrorCode TABLE_NOT_EXISTS = new ErrorCode(1_100_003_000, "桌台不存在");
+    ErrorCode TABLE_NO_DUPLICATE = new ErrorCode(1_100_003_001, "桌号 {} 已经存在");
+    ErrorCode TABLE_DISABLED = new ErrorCode(1_100_003_002, "这张桌已停用");
+
+    // ========== 订单 1-100-004-000 ==========
+    ErrorCode ORDER_NOT_EXISTS = new ErrorCode(1_100_004_000, "订单不存在");
+    ErrorCode TABLE_ALREADY_OPEN = new ErrorCode(1_100_004_001, "{} 已经开台了");
+    ErrorCode ORDER_NOT_OPEN = new ErrorCode(1_100_004_002, "这张单已经结束了");
+    ErrorCode ORDER_HAS_ITEMS = new ErrorCode(1_100_004_003, "已经点了酒，不能撤台");
+    ErrorCode ORDER_ITEMS_EMPTY = new ErrorCode(1_100_004_004, "还没选酒");
+    ErrorCode PRODUCT_NOT_ON_SALE = new ErrorCode(1_100_004_005, "{} 已沽清或下架");
+    ErrorCode SPEC_INVALID = new ErrorCode(1_100_004_006, "{} 没有这个规格：{}");
+    ErrorCode BATCH_NOT_EXISTS = new ErrorCode(1_100_004_007, "这一轮下单不存在");
+    ErrorCode ORDER_MERGE_SELF = new ErrorCode(1_100_004_008, "不能并到自己这张单上");
+    ErrorCode ORDER_MERGE_DIRTY = new ErrorCode(1_100_004_009, "这张单已经打过折或收过钱，不能并到别的单上");
+    ErrorCode ORDER_TABLE_SETTLED = new ErrorCode(1_100_004_010, "{} 已结清，先清台");
+    ErrorCode ORDER_NOT_SETTLED = new ErrorCode(1_100_004_011, "这张单还没结清");
+    ErrorCode ORDER_IN_REOPEN = new ErrorCode(1_100_004_012, "反结账的单不能{}");
+    ErrorCode ORDER_TABLE_CHANGED = new ErrorCode(1_100_004_013, "{} 刚有变动，刷新后再点");
+    ErrorCode ORDER_DAY_INVALID = new ErrorCode(1_100_004_014, "只能看最近 7 天的");
+    ErrorCode REOPEN_OWNER_ONLY = new ErrorCode(1_100_004_015, "这一班已经交了，只有店主能反结账");
+    ErrorCode REOPEN_DENIED = new ErrorCode(1_100_004_016, "你的岗位不能反结账，请店主在员工页里开通退款");
+    ErrorCode REOPEN_HAS_REFUND = new ErrorCode(1_100_004_017, "结清后退过款的单不能反结账");
+    ErrorCode BACKFILL_NOT_IN_REOPEN = new ErrorCode(1_100_004_018, "只有反结账的单能补单");
+    // 整改 D 用每一段尾号 040–049（跟整改 A 的 010–018、整改 C 的 030 段错开）。文字只写短语（06 第 1.7 节）
+    /** 两张单都用过预设优惠（挂着打折满减，或者有按优惠送的酒）不能并。比如"A3 和 A5 都用过优惠" */
+    ErrorCode ORDER_MERGE_PROMO = new ErrorCode(1_100_004_040, "{} 和 {} 都用过优惠");
+    /** 并进打过折的单，要并的人自己就能给这个折扣。比如"A7 有 8 折 · 需相应权限"（第二个 {} 是"8 折""减 ¥20"这样的字） */
+    ErrorCode ORDER_MERGE_DISCOUNT = new ErrorCode(1_100_004_041, "{} 有{} · 需相应权限");
+    /** 并进用着预设优惠的单，要能动这条优惠的人来并。比如"A7 用着「熟客 9 折」 · 需相应权限" */
+    ErrorCode ORDER_MERGE_PROMO_DENIED = new ErrorCode(1_100_004_042, "{} 用着「{}」 · 需相应权限");
+    /** 出品时这一轮刚被并到别的单上 */
+    ErrorCode BATCH_MOVED = new ErrorCode(1_100_004_043, "刚并了台，刷新后再点");
+
+    // ========== 结账 1-100-005-000 ==========
+    ErrorCode PAY_DISCOUNT_LOCKED = new ErrorCode(1_100_005_000, "已经收过钱，优惠不能再改");
+    ErrorCode PAY_DISCOUNT_INVALID = new ErrorCode(1_100_005_001, "优惠填得不对：{}");
+    ErrorCode PAY_NOTHING_TO_PAY = new ErrorCode(1_100_005_002, "这张单没有要收的钱");
+    ErrorCode PAY_AMOUNT_TOO_MUCH = new ErrorCode(1_100_005_003, "收多了，只差 {} 元");
+    ErrorCode PAY_METHOD_INVALID = new ErrorCode(1_100_005_004, "没有这种收款方式");
+    ErrorCode PAY_HAS_PENDING = new ErrorCode(1_100_005_005, "有一笔扫码在等客人支付，先等它完成或取消");
+    ErrorCode PAYMENT_NOT_EXISTS = new ErrorCode(1_100_005_006, "这笔收款不存在");
+    ErrorCode PAYMENT_NOT_PENDING = new ErrorCode(1_100_005_007, "这笔收款不是等待支付的状态");
+    ErrorCode PAY_FAKE_DISABLED = new ErrorCode(1_100_005_008, "这里不能模拟支付");
+    ErrorCode PAY_NOT_SETTLED = new ErrorCode(1_100_005_009, "还差 {} 元没收");
+    ErrorCode PAY_OVERPAID = new ErrorCode(1_100_005_010, "多收了 {} 元，先退款");
+    /**
+     * 手动改折扣要替换单上的预设优惠，先确认（整改 D）。商家端认这个编号，把按钮变成"确认换"，再点带 confirmReplace。
+     * 比如"替换「满 300 减 30」 · 应收 ¥290"
+     */
+    ErrorCode PAY_REPLACES_PROMO = new ErrorCode(1_100_005_040, "替换「{}」 · 应收 ¥{}");
+    /** 别人给的折扣，只有他本人、店主、"最多优惠到几折"不高于他的人能改。{} 是给的人，比如"店长给的折扣" */
+    ErrorCode PAY_DISCOUNT_NOT_YOURS = new ErrorCode(1_100_005_041, "{}给的折扣");
+
+    // ========== 退单、赠送、退款 1-100-006-000 ==========
+    ErrorCode ADJUST_ITEM_NOT_EXISTS = new ErrorCode(1_100_006_000, "这样酒不在这张单上");
+    ErrorCode ADJUST_QUANTITY_INVALID = new ErrorCode(1_100_006_001, "数量不对，最多 {} 份");
+    ErrorCode ADJUST_OVERPAID = new ErrorCode(1_100_006_002, "已经收了 {} 元，改完之后应收只有 {} 元。先把多收的钱退掉");
+    ErrorCode REFUND_ORDER_INVALID = new ErrorCode(1_100_006_003, "这张单不能退款");
+    ErrorCode REFUND_PAYMENT_NOT_RECEIVED = new ErrorCode(1_100_006_004, "这笔钱没有收到，不用退");
+    ErrorCode REFUND_AMOUNT_INVALID = new ErrorCode(1_100_006_005, "这笔最多能退 {} 元");
+    ErrorCode REFUND_CHANNEL_NOT_READY = new ErrorCode(1_100_006_006, "扫码收的钱，要等接通支付通道之后才能退");
+    // 整改 D：退单选退送的那几份；结清后的退款勾杯
+    /** 退单选了"赠送"，份数比送出去的多。{} 是还能退的赠送份数 */
+    ErrorCode ADJUST_GIFT_PART_INVALID = new ErrorCode(1_100_006_040, "赠送的只有 {} 份");
+    /** 勾的酒不在那次结清里、不是单点的酒、杯数不对、重复了 */
+    ErrorCode REFUND_ITEMS_INVALID = new ErrorCode(1_100_006_041, "选的酒不对，刷新后再试");
+    /** 退款金额比勾的这几杯一共值的多。比如"这几杯最多退 ¥61.20" */
+    ErrorCode REFUND_ITEMS_TOO_MUCH = new ErrorCode(1_100_006_042, "这几杯最多退 ¥{}");
+    /** 没结清（含反结账中）的退款是"收错了改回来"，不扣业绩、不分杯 */
+    ErrorCode REFUND_ITEMS_NOT_SETTLED = new ErrorCode(1_100_006_043, "结清前退款不分杯");
+
+    // ========== 岗位、权限、员工 1-100-007-000 ==========
+    // 只写短语（06 第 1.7 节）。2026-11-30 整改 B 去掉了后半句"要用的话，请店主在员工页里开通"：开了后台管理的店长也能给人开权限了
+    ErrorCode PERM_DENIED = new ErrorCode(1_100_007_000, "你的岗位不能{}");
+    ErrorCode PERM_DISCOUNT_FLOOR = new ErrorCode(1_100_007_001, "你的岗位最多只能优惠到 {} 折");
+    ErrorCode POSITION_NOT_EXISTS = new ErrorCode(1_100_007_002, "岗位不存在");
+    ErrorCode POSITION_NAME_DUPLICATE = new ErrorCode(1_100_007_003, "已经有同名的岗位");
+    ErrorCode POSITION_HAS_STAFF = new ErrorCode(1_100_007_004, "还有员工在这个岗位上，先把他们换到别的岗位");
+    ErrorCode POSITION_FLOOR_INVALID = new ErrorCode(1_100_007_005, "优惠最低到几折，只能填 1 折到不能优惠之间");
+    ErrorCode STAFF_NOT_EXISTS = new ErrorCode(1_100_007_006, "这个员工不存在");
+    ErrorCode STAFF_USERNAME_TAKEN = new ErrorCode(1_100_007_007, "这个账号名已经有人用了，换一个");
+    ErrorCode STAFF_MOBILE_TAKEN = new ErrorCode(1_100_007_008, "这个手机号已经有人用了");
+    ErrorCode STAFF_IS_OWNER = new ErrorCode(1_100_007_009, "店主的账号不能在这里改岗位、停用");
+    ErrorCode STAFF_IS_SELF = new ErrorCode(1_100_007_010, "不能停用自己");
+    // 整改 B 用 1_100_007_011 到 1_100_007_049（跟优惠、商品有关的也放这一段，免得跟别的整改撞号）
+    ErrorCode PERM_GRANT_SWITCH = new ErrorCode(1_100_007_011, "你自己没有「{}」，不能给别人开");
+    ErrorCode PERM_GRANT_FLOOR = new ErrorCode(1_100_007_012, "你自己最多优惠到 {} 折，给别人的不能更低");
+    ErrorCode PERM_GRANT_GIFT_CAP = new ErrorCode(1_100_007_013, "你自己每班最多送 {} 元，给别人的不能更多");
+    ErrorCode POSITION_IS_MINE = new ErrorCode(1_100_007_014, "不能改自己所在岗位的权限");
+    ErrorCode POSITION_ABOVE_ME = new ErrorCode(1_100_007_015, "这个岗位的权限比你大，只有店主能改");
+    ErrorCode STAFF_ABOVE_ME = new ErrorCode(1_100_007_016, "这个员工所在岗位的权限比你大，只有店主能改");
+    ErrorCode STAFF_SELF_EDIT = new ErrorCode(1_100_007_017, "自己的资料请店主改，密码在「我的」里改");
+    ErrorCode STAFF_QUOTA_FULL = new ErrorCode(1_100_007_018, "在职账号已满 {} 个");
+    ErrorCode GIFT_CAP_INVALID = new ErrorCode(1_100_007_019, "每班赠送额度 0.01 到 100000 元");
+    ErrorCode GIFT_CAP_EXCEEDED = new ErrorCode(1_100_007_020, "超出本班赠送额度，可赠 {} 元");
+    ErrorCode PROMO_BEYOND_FLOOR = new ErrorCode(1_100_007_021, "你最多优惠到 {} 折，建的优惠不能更低");
+    ErrorCode PROMO_GIFT_DENIED = new ErrorCode(1_100_007_022, "送酒的优惠，要岗位能赠送而且每班不限额才能建");
+    ErrorCode PROMO_ABOVE_ME = new ErrorCode(1_100_007_023, "这条优惠超出了你的权限，只有店主能改");
+    ErrorCode PROMO_POSITION_DENIED = new ErrorCode(1_100_007_024, "你的岗位不能用这条优惠");
+    ErrorCode PROMO_POSITION_INVALID = new ErrorCode(1_100_007_025, "有的岗位已经不在了，刷新后再试");
+    ErrorCode PLATFORM_VIEW_ONLY = new ErrorCode(1_100_007_026, "平台进店只能看，不能改");
+    ErrorCode PRODUCT_OFF_SHELF = new ErrorCode(1_100_007_027, "已下架的酒不能沽清");
+    ErrorCode PASSWORD_OLD_WRONG = new ErrorCode(1_100_007_028, "原密码不对");
+    ErrorCode PASSWORD_SAME = new ErrorCode(1_100_007_029, "新密码不能跟原来的一样");
+    ErrorCode ACCOUNT_IMPORT_OFF = new ErrorCode(1_100_007_030, "不支持批量导入账号");
+    ErrorCode PLATFORM_VISIT_SHOP_ONLY = new ErrorCode(1_100_007_031, "平台进店只能看店铺后台");
+    // 收尾时补的：关掉底座里我们用不到、又不用登录就能调的口子（BarBaseApiGuard），和只该平台用的底座接口（BarPlatformApiGuard）
+    /** 底座的自助注册（/system/auth/register）：员工账号由店主、管后台的人在员工页里建 */
+    ErrorCode ACCOUNT_REGISTER_OFF = new ErrorCode(1_100_007_032, "不支持自己注册账号");
+    /** 底座的短信登录、发短信验证码、短信找回密码 */
+    ErrorCode SMS_AUTH_OFF = new ErrorCode(1_100_007_033, "不支持短信登录和短信找回密码");
+    /** 店铺、套餐、菜单、系统参数、文件存储这些全平台共用的底座接口，店里的账号一律不能调 */
+    ErrorCode PLATFORM_API_ONLY = new ErrorCode(1_100_007_034, "只有平台能用");
+
+    // ========== 交班 1-100-008-000 ==========
+    ErrorCode SHIFT_ALREADY_OPEN = new ErrorCode(1_100_008_000, "已经开班了");
+    ErrorCode SHIFT_NOT_OPEN = new ErrorCode(1_100_008_001, "现在没有进行中的班");
+    ErrorCode SHIFT_NOT_EXISTS = new ErrorCode(1_100_008_002, "这一班不存在");
+    ErrorCode SHIFT_EXPENSE_NOT_EXISTS = new ErrorCode(1_100_008_003, "这笔现金支出不存在");
+    ErrorCode SHIFT_EXPENSE_NOT_YOURS = new ErrorCode(1_100_008_004, "只能删自己记的");
+    ErrorCode SHIFT_EXPENSE_REMOVED = new ErrorCode(1_100_008_005, "这笔已经删过了");
+    ErrorCode SHIFT_FLOAT_OWNER_ONLY = new ErrorCode(1_100_008_006, "开班以后备用金只有店主能改");
+    ErrorCode SHIFT_CHANGED = new ErrorCode(1_100_008_007, "这一班已经交了，刷新后再看");
+    ErrorCode SHIFT_NOT_CLOSED = new ErrorCode(1_100_008_008, "这一班还没交");
+    ErrorCode SHIFT_BUSY = new ErrorCode(1_100_008_009, "正在交班，再点一次");
+    // 2026-12-10 起不再用（验收不卡开班了）。码留着占位，别拿去给别的错误用
+    ErrorCode SHIFT_WAIT_ACCEPT = new ErrorCode(1_100_008_020, "上一班的交班单等老板验收，验收后才能开下一班");
+    ErrorCode SHIFT_NOT_PENDING = new ErrorCode(1_100_008_021, "这一班不用验收，或者已经验收过了");
+
+    // ========== 模块 1-100-009-000 ==========
+    ErrorCode MODULE_OFF = new ErrorCode(1_100_009_000, "这家店还没开通{}");
+    ErrorCode MODULE_UNKNOWN = new ErrorCode(1_100_009_001, "没有这个模块");
+
+    // ========== 存酒 1-100-011-000 ==========
+    ErrorCode WINE_NOT_EXISTS = new ErrorCode(1_100_011_000, "这瓶存酒不存在");
+    ErrorCode WINE_NOT_STORED = new ErrorCode(1_100_011_001, "这瓶酒已经取完或作废了");
+    ErrorCode WINE_REMAIN_INVALID = new ErrorCode(1_100_011_002, "剩多少填得不对");
+    ErrorCode WINE_TAKE_INVALID = new ErrorCode(1_100_011_003, "取完之后剩的要比现在少");
+    ErrorCode WINE_COUNT_INVALID = new ErrorCode(1_100_011_004, "开过的酒一次存一瓶；没开封的一次最多存 20 瓶");
+    // 整改 E：在存酒原有的号段里往后排（005 起）。编辑碰上取完、作废的沿用 WINE_NOT_STORED，余量填错沿用 WINE_REMAIN_INVALID
+    /** 过期的谁都取不了（包括店主），要店主先延期。{} 是过期几天 */
+    ErrorCode WINE_EXPIRED = new ErrorCode(1_100_011_005, "已过期 {} 天，请店主先延期");
+    /** 取酒报的手机号跟这一瓶的对不上。{} 是还能试几次 */
+    ErrorCode WINE_PHONE_WRONG = new ErrorCode(1_100_011_006, "手机号不对，还能试 {} 次");
+    /** 同一瓶连着报错 5 次，店员取不了（店主报对了照样能取） */
+    ErrorCode WINE_PHONE_LOCKED = new ErrorCode(1_100_011_007, "手机号连着错了 5 次，请店主来取");
+    /** 在单上存酒：单子撤台、并走了，或者不是这家店的 */
+    ErrorCode WINE_ORDER_INVALID = new ErrorCode(1_100_011_008, "这张单不能存酒");
+    ErrorCode WINE_ORDER_PRODUCT_INVALID = new ErrorCode(1_100_011_009, "这张单上没有这款酒");
+    /** 同一张单同一款酒，存进去的瓶数（作废的不算）不能超过单上的份数。{} 是还能存几瓶 */
+    ErrorCode WINE_ORDER_EXCEEDED = new ErrorCode(1_100_011_010, "这款酒最多还能存 {} 瓶");
+    ErrorCode WINE_CUSTOMER_INVALID = new ErrorCode(1_100_011_011, "只能沿用同一张单上的客人");
+    ErrorCode WINE_UNDO_INVALID = new ErrorCode(1_100_011_012, "只能撤销最近一次取酒");
+    ErrorCode WINE_HISTORY_PHONE_INVALID = new ErrorCode(1_100_011_013, "查历史要填完整的 11 位手机号");
+    ErrorCode WINE_DAYS_INVALID = new ErrorCode(1_100_011_014, "默认存放天数只能选 30、60、90 或 180 天");
+    /** 一张照片只对一瓶 */
+    ErrorCode WINE_PHOTO_ONE_BOTTLE = new ErrorCode(1_100_011_015, "一次存好几瓶时不能挂照片");
+    // 照片（BarPhotoService，核心）：现在只有存酒用，先放在存酒的号段里；以后别的模块也用照片，再挪到自己的号段
+    /** 按文件内容认出来不是 JPG、PNG、WEBP（HEIC、SVG、HTML 一律拒） */
+    ErrorCode PHOTO_TYPE_INVALID = new ErrorCode(1_100_011_016, "照片只能是 JPG、PNG 或 WEBP");
+    ErrorCode PHOTO_TOO_BIG = new ErrorCode(1_100_011_017, "照片太大了，最多 4 MB");
+    /** 挂照片时查不到（编号不对、别家店的、已经挂在别的记录上） */
+    ErrorCode PHOTO_NOT_EXISTS = new ErrorCode(1_100_011_018, "照片没传上，请重拍");
+    // 整改 E 核对以后补的（019 起）
+    /** 撤销上次取酒：店主看着的那一次取酒（带着它的编号）已经不是最近一次了，这期间又有人取过 */
+    ErrorCode WINE_UNDO_STALE = new ErrorCode(1_100_011_019, "这瓶刚有人取过，刷新后再看");
+    /** 编辑改余量：打开编辑时看到的余量跟现在的对不上（这期间有人取过、撤销过），照旧画面改会把那一下盖掉 */
+    ErrorCode WINE_EDIT_STALE = new ErrorCode(1_100_011_020, "余量刚变过，刷新后再改");
+    /** 一个人最近一天里传了、没挂到记录上的照片太多了（防有人拿来当图床、把数据库塞满） */
+    ErrorCode PHOTO_TOO_MANY = new ErrorCode(1_100_011_021, "没存的照片太多了，明天再拍");
+    /** 延期：店主看着的到期日跟现在的对不上（刚延过：回包丢了再点、或者另一台手机上延过），不再延一次 */
+    ErrorCode WINE_EXTEND_STALE = new ErrorCode(1_100_011_022, "到期日刚变过，刷新后再看");
+    // 收尾时补的（023 起）：在单上存了酒以后，同一张单上再退这款酒（退单问存酒，见 BarVoidCheckHook）
+    /**
+     * 退完单上的份数比存起来的瓶数少，多出来的还存着。{} 是酒名（带规格）、客人（"王先生 · 尾号 6621"）、
+     * 作废那一步：能作废存酒的人（现在只有店主）是"先在存酒里作废"，别的人是"请店主在存酒里作废后"（BarWineService.voidStep）
+     */
+    ErrorCode WINE_VOID_STORED = new ErrorCode(1_100_011_023, "{} 存着酒（{}），{}再退单");
+    /** 同上，但要让出来的瓶里有已经取走的（取完的作废不了）。{} 是酒名（带规格）。只给退单用；退款、退券取走了的见 027、028 */
+    ErrorCode WINE_VOID_TAKEN = new ErrorCode(1_100_011_024, "{} 存的酒已经取走了，退不了这么多");
+    // 收尾后补的（025 起）：存了酒以后，已结清的单上按杯退满存着那瓶的钱、退套餐券退到存着的那一杯（退款问存酒，见 BarVoidCheckHook.beforeRefund）
+    /**
+     * 按杯退完，单上的份数比存起来的瓶数少，多出来的还存着。{} 是酒名（带规格）、客人（"王先生 · 尾号 6621"）、作废那一步（同 023）。
+     * 只有把一杯的钱按杯退满才算拿掉（2026-12-02 用户照推荐定的）：少退一点（补偿）不拦，
+     * 所以原来后半句"只退一部分选按比例"去掉了（按杯少退一点就能退，再叫人改选按比例是误导）
+     */
+    ErrorCode WINE_REFUND_STORED = new ErrorCode(1_100_011_025, "{} 存着酒（{}），{}再退款");
+    /** 同上，退的是套餐券（券只能整张退，没有按比例）。{} 是套餐里的哪一杯（"威士忌套餐里的麦卡伦 12 年"）、客人、作废那一步 */
+    ErrorCode WINE_COUPON_STORED = new ErrorCode(1_100_011_026, "{} 存着酒（{}），{}再退券");
+    // 核对后补的（027 起）：退款、退券退到已经取走的那瓶（取完的作废不了），各用一个码，不跟退单共用 024
+    /**
+     * 按杯退满已经取走的那瓶的钱。{} 是酒名（带规格）。
+     * 2026-12-02 起只有把一杯的钱按杯退满才算拿掉：少退一点（补偿）、少勾一杯都照常能退，所以跟退单（024）说同一句"退不了这么多"
+     * （原来按杯退过一分钱就算拿掉，改金额没用，才写成"取走的那瓶不能按杯退；只退一部分选按比例"）。码照旧分开
+     */
+    ErrorCode WINE_REFUND_TAKEN = new ErrorCode(1_100_011_027, "{} 存的酒已经取走了，退不了这么多");
+    /** 退套餐券退到已经取走的那一杯（一张券就是一份，金额也定死了）。{} 是"威士忌套餐里的麦卡伦 12 年" */
+    ErrorCode WINE_COUPON_TAKEN = new ErrorCode(1_100_011_028, "{} 存的酒已经取走了，退不了券");
+    // 整改简报以后（2026-12-01，用户定的小事 5）
+    /** 在单上存酒只认营业日在最近 7 天以内的单（跟今日订单能往回翻的天数一样）。{} 是天数（BarOrderService.DAY_LOG_MAX_DAYS） */
+    ErrorCode WINE_ORDER_TOO_OLD = new ErrorCode(1_100_011_029, "超过 {} 天的单，请从存酒页新增");
+
+    // ========== 业绩和提成 1-100-012-000 ==========
+    ErrorCode COMMISSION_RATE_INVALID = new ErrorCode(1_100_012_000, "提成比例填 0 到 50%，一次半个点");
+    ErrorCode COMMISSION_PRODUCT_NOT_EXISTS = new ErrorCode(1_100_012_001, "有的酒款已经不在酒单上了，刷新后再试");
+    ErrorCode COMMISSION_PRODUCT_DUPLICATE = new ErrorCode(1_100_012_002, "同一款酒只能设一次");
+    ErrorCode COMMISSION_AMOUNT_INVALID = new ErrorCode(1_100_012_003, "每份提成填 0 到 10000 元之间");
+    ErrorCode COMMISSION_TOO_MANY = new ErrorCode(1_100_012_004, "指定酒款最多 200 款");
+    ErrorCode PERF_RANGE_INVALID = new ErrorCode(1_100_012_005, "时间范围不对");
+    /** 存过规则以后，再选"本月已结的单也算"（整改 D） */
+    ErrorCode COMMISSION_BACKDATE_DENIED = new ErrorCode(1_100_012_040, "已设过规则，不能从 1 号算起");
+
+    // ========== 出品数量统计 1-100-013-000 ==========
+    ErrorCode OUTPUT_RANGE_INVALID = new ErrorCode(1_100_013_000, "时间范围不对");
+    /** 出品页翻到以后、翻到 5 年以前，或者日期、月份写得不对（整改 D） */
+    ErrorCode OUTPUT_DATE_INVALID = new ErrorCode(1_100_013_040, "日期不对");
+
+    // ========== 记账 1-100-014-000 ==========
+    ErrorCode LEDGER_MONTH_INVALID = new ErrorCode(1_100_014_000, "月份不对");
+    ErrorCode LEDGER_AMOUNT_INVALID = new ErrorCode(1_100_014_001, "金额填得不对");
+    ErrorCode LEDGER_CATEGORY_INVALID = new ErrorCode(1_100_014_002, "类别不对");
+    ErrorCode LEDGER_DATE_INVALID = new ErrorCode(1_100_014_003, "日期只能填今天或之前两个月以内的");
+    ErrorCode LEDGER_EXPENSE_NOT_EXISTS = new ErrorCode(1_100_014_004, "这笔开销不存在");
+    ErrorCode LEDGER_EXPENSE_NOT_YOURS = new ErrorCode(1_100_014_005, "只能删自己今天记的；别的请店主来删");
+    ErrorCode LEDGER_FEE_INVALID = new ErrorCode(1_100_014_006, "费率填 0 到 10% 之间");
+    // 整改 E：在记账原有的号段里往后排（007 起）
+    /** 开始用（第一笔收款那天的营业日所在的月）之前的月份，固定开销不摊、也不让填。{} 是开始那天，比如"11月15日" */
+    ErrorCode LEDGER_MONTH_BEFORE_START = new ErrorCode(1_100_014_007, "{}之前还没开始用，不用填");
+    /** 删掉的零散开销不真删、划线留痕；删过的再删 */
+    ErrorCode LEDGER_EXPENSE_REMOVED = new ErrorCode(1_100_014_008, "这笔已经删过了");
+
+    // ========== 预设优惠 1-100-015-000 ==========
+    ErrorCode PROMO_NOT_EXISTS = new ErrorCode(1_100_015_000, "这条优惠不存在");
+    ErrorCode PROMO_INVALID = new ErrorCode(1_100_015_001, "{}");
+    ErrorCode PROMO_NAME_DUPLICATE = new ErrorCode(1_100_015_002, "已经有同名的优惠");
+    ErrorCode PROMO_TOO_MANY = new ErrorCode(1_100_015_003, "优惠最多建 30 条");
+    ErrorCode PROMO_DISABLED = new ErrorCode(1_100_015_004, "这条优惠已经停用了");
+    /** 整改 D 起不再用（时段看每一轮的下单时间，结账时随时能点），留着不删 */
+    ErrorCode PROMO_OUT_OF_TIME = new ErrorCode(1_100_015_005, "这条优惠现在不在能用的时段：{}");
+    /** 不够条件的具体一句，比如"还差 ¥26 才满 300""没有 19:00–21:00 点的招牌" */
+    ErrorCode PROMO_NOT_QUALIFIED = new ErrorCode(1_100_015_006, "{}");
+    /** 送酒和打折满减互斥时（整改 D 压成短语，跟结账页优惠按钮下面的提示一样）。比如"已用「熟客 9 折」" */
+    ErrorCode PROMO_ONE_PER_ORDER = new ErrorCode(1_100_015_007, "已用「{}」");
+    // 整改 D
+    /**
+     * 用预设优惠要替换单上的手动折扣，先确认。商家端认这个编号，把按钮变成"确认换"，再点带 confirmReplace。
+     * 比如"替换店长的 8 折 · 应收 ¥122.40"（第一个 {} 是给的人，第二个是"8 折""减 ¥20"这样的字）
+     */
+    ErrorCode PROMO_REPLACES_MANUAL = new ErrorCode(1_100_015_040, "替换{}的{} · 应收 ¥{}");
+    /** 别人用的预设优惠，只有店主、点"用"的人、岗位能用这一条的人能取消、换掉。{} 是用的人，比如"小周用的优惠 · 需相应权限" */
+    ErrorCode PROMO_REMOVE_DENIED = new ErrorCode(1_100_015_041, "{}用的优惠 · 需相应权限");
+    /** 改优惠时选的分类和酒款在酒单上都删了，去掉以后一个不剩（不会悄悄变成整单打折） */
+    ErrorCode PROMO_SCOPE_EMPTY = new ErrorCode(1_100_015_042, "选的分类和酒款都已删除");
+    /** 送酒的优惠，要送的那款酒在酒单上删了 */
+    ErrorCode PROMO_GIFT_PRODUCT_GONE = new ErrorCode(1_100_015_043, "要送的酒已删除");
+
+    // ========== 每日经营小结 1-100-016-000 ==========
+    ErrorCode DIGEST_DATE_INVALID = new ErrorCode(1_100_016_000, "只能看今天和之前 60 天以内的小结");
+
+    // ========== 登录 1-100-010-000 ==========
+    ErrorCode ACCOUNT_IN_MULTIPLE_SHOPS = new ErrorCode(1_100_010_000, "这个账号在不止一家店里有，请再填上店铺名");
+
+    // ========== 通用、门店设置 1-100-017-000 ==========
+    ErrorCode OWNER_ONLY = new ErrorCode(1_100_017_000, "只有店主能{}");
+    ErrorCode REQUEST_ID_REUSED = new ErrorCode(1_100_017_001, "操作编号重复了，刷新后再试");
+    ErrorCode SHOP_FLOAT_INVALID = new ErrorCode(1_100_017_002, "固定备用金填 0 到 10 万元");
+
+    // ========== 团购项目、团购券 1-100-030-000（整改 C，号段跟建表脚本 030–039 对应） ==========
+    // 团购项目
+    ErrorCode GROUPON_NOT_EXISTS = new ErrorCode(1_100_030_000, "这个团购项目不存在");
+    /** 填写检查的具体一句，比如"团购价要大于 0""券面不能比售价低""麦卡伦 12 年 没有这个规格：整瓶" */
+    ErrorCode GROUPON_INVALID = new ErrorCode(1_100_030_001, "{}");
+    /** {} 是平台，比如"美团上已经有同名的团购项目" */
+    ErrorCode GROUPON_NAME_DUPLICATE = new ErrorCode(1_100_030_002, "{}上已经有同名的团购项目");
+    ErrorCode GROUPON_TOO_MANY = new ErrorCode(1_100_030_003, "团购项目最多建 100 个");
+    ErrorCode GROUPON_DISABLED = new ErrorCode(1_100_030_004, "{} 已经停用了");
+    ErrorCode GROUPON_PRODUCT_GONE = new ErrorCode(1_100_030_005, "套餐里的 {} 已经不在酒单上了，先在后台改套餐");
+    /** 任选挑得不对的具体一句，比如"任选还差 1 杯""古典不在这一组里" */
+    ErrorCode GROUPON_PICK_INVALID = new ErrorCode(1_100_030_006, "{}");
+    ErrorCode GROUPON_PRODUCT_IN_USE = new ErrorCode(1_100_030_007, "{} 在团购套餐「{}」里，先从套餐里去掉再删");
+    ErrorCode GROUPON_SPEC_GONE = new ErrorCode(1_100_030_008, "套餐里 {} 的规格「{}」已经没有了，先在后台改套餐");
+    // 单上的套餐
+    ErrorCode GROUPON_ITEM_LOCKED = new ErrorCode(1_100_030_010, "套餐里的酒跟着套餐退，点套餐那一行");
+    ErrorCode GROUPON_NO_GIFT = new ErrorCode(1_100_030_011, "团购套餐不能赠送");
+    ErrorCode GROUPON_VOID_RECORDED = new ErrorCode(1_100_030_012, "这份套餐已经收了团购券，先退券再退单");
+    ErrorCode GROUPON_NO_DISCOUNT = new ErrorCode(1_100_030_013, "团购套餐不参加打折和减免");
+    // 收券、退券
+    /** 收款接口不收团购券。结账页那个按钮 2026-12-01 起叫"团购券"（原来叫"团购核销"：系统只记下券、不去平台核销，怕新店员以为验过了） */
+    ErrorCode GROUPON_USE_PANEL = new ErrorCode(1_100_030_020, "请点「团购券」来记");
+    ErrorCode GROUPON_SET_FULL = new ErrorCode(1_100_030_021, "这份套餐最多还能收 {} 张券");
+    ErrorCode GROUPON_SET_OVER = new ErrorCode(1_100_030_022, "还差 {} 元，记不下 {} 张套餐券；先把单点多收的钱退掉");
+    ErrorCode GROUPON_SET_PENDING = new ErrorCode(1_100_030_023, "{} 还没收券");
+    ErrorCode GROUPON_PAY_OVER_NORMAL = new ErrorCode(1_100_030_024, "最多收 {} 元，{} 还没收券");
+    /**
+     * 代金券一张都放不下：假设单上已有的代金券都缩回售价，单点部分还能收的也比一张的售价少（见 BarPayService.planVoucher）。
+     * 第一个 {} 单上有套餐时是"单点"，没有是空："还差 50 元，不够用 1 张（售价 58 元）；要记就用手填"
+     */
+    ErrorCode GROUPON_VOUCHER_SHORT = new ErrorCode(1_100_030_025, "{}还差 {} 元，不够用 {} 张（售价 {} 元）；要记就用手填");
+    ErrorCode GROUPON_VOUCHER_UNCOVERED = new ErrorCode(1_100_030_026, "代金券收了 {} 元，改完单点只有 {} 元，先退券");
+    ErrorCode GROUPON_NORMAL_OVERPAID = new ErrorCode(1_100_030_027, "单点已经收了 {} 元，改完只有 {} 元。先把多收的钱退掉");
+    /** 比如"这张券 …789012 在 11-29 A3 收过" */
+    ErrorCode GROUPON_CODE_USED = new ErrorCode(1_100_030_028, "这张券 {} 在 {} 收过");
+    ErrorCode GROUPON_CODE_DUP = new ErrorCode(1_100_030_029, "同一张券码填了两次：{}");
+    ErrorCode GROUPON_REFUND_WHOLE = new ErrorCode(1_100_030_030, "团购券只能整张退：{} 元");
+    /** 代金券放得下几张、放不下这么多张（结账页的张数已经封了顶，一般碰不到）。比如"58 代 100 最多还能收 1 张" */
+    ErrorCode GROUPON_VOUCHER_FEW = new ErrorCode(1_100_030_031, "{} 最多还能收 {} 张");
+    // 提成规则里的团购套餐。具体一句，比如"同一个套餐只能设一次""每份提成填 0 到 10000 元""团购套餐最多 100 个"
+    ErrorCode COMMISSION_GROUPON_INVALID = new ErrorCode(1_100_030_040, "{}");
+
+    // ========== 6.2 订单里原位处理 1_100_031_xxx ==========
+    ErrorCode INPLACE_NOT_SETTLED = new ErrorCode(1_100_031_001, "这张单还没结清，在结账页处理");
+    ErrorCode INPLACE_METHOD_INVALID = new ErrorCode(1_100_031_002, "只能在现金、微信、支付宝之间改");
+    ErrorCode INPLACE_METHOD_SAME = new ErrorCode(1_100_031_003, "已经是这种收款方式了");
+    ErrorCode INPLACE_METHOD_REFUNDED = new ErrorCode(1_100_031_004, "这一笔退过款，不能改收款方式");
+    ErrorCode INPLACE_METHOD_CHANNEL = new ErrorCode(1_100_031_005, "扫码收的钱走的是支付通道，不能改收款方式");
+    ErrorCode INPLACE_METHOD_SHIFT = new ErrorCode(1_100_031_006, "这一笔所在的班已经交班，不能改收款方式");
+    ErrorCode INPLACE_NOTHING_TO_REFUND = new ErrorCode(1_100_031_007, "这张单已经全部退掉了");
+
+    // ========== 6.2 桌上的事 1_100_032_xxx ==========
+    ErrorCode ORDER_STAFF_INVALID = new ErrorCode(1_100_032_001, "负责员工不在这家店里");
+    ErrorCode ORDER_TAIL_INVALID = new ErrorCode(1_100_032_002, "手机尾号是 4 位数字");
+    ErrorCode ITEM_NOT_HELD = new ErrorCode(1_100_032_003, "这一样没有挂起");
+    ErrorCode ITEM_GONE = new ErrorCode(1_100_032_004, "这一样已经退掉了");
+
+    // ========== 6.2 签单挂账 1_100_033_xxx ==========
+    ErrorCode CREDIT_SIGNER_EMPTY = new ErrorCode(1_100_033_001, "请选谁签的单");
+    ErrorCode CREDIT_NOTHING = new ErrorCode(1_100_033_002, "这张单没有要签的钱");
+    ErrorCode CREDIT_SET_FIRST = new ErrorCode(1_100_033_003, "团购套餐不能签单，先核销团购券");
+    ErrorCode CREDIT_NOT_EXISTS = new ErrorCode(1_100_033_004, "这笔签单不存在");
+    ErrorCode CREDIT_NOT_UNPAID = new ErrorCode(1_100_033_005, "这笔签单已经回款或者作废了");
+    ErrorCode CREDIT_BLOCKS_REOPEN = new ErrorCode(1_100_033_006, "这张单有签单还没回款，不能反结账");
+
+    // ========== 6.2 按品分账 1_100_034_xxx ==========
+    ErrorCode SPLIT_ITEMS_EMPTY = new ErrorCode(1_100_034_001, "请先勾选要分账结算的酒水");
+    ErrorCode SPLIT_ITEMS_INVALID = new ErrorCode(1_100_034_002, "选的酒不对（退掉了、送掉了、付过了，或者是团购套餐），刷新后再试");
+    ErrorCode SPLIT_NOTHING_DUE = new ErrorCode(1_100_034_003, "这几样酒已经不用再付钱了");
+    ErrorCode SPLIT_ITEM_NOT_PAID = new ErrorCode(1_100_034_004, "这一行不是已经付掉的酒（或者已经退了），走普通退品");
+
+    // ========== 6.2 联台 1_100_035_xxx ==========
+    ErrorCode LINK_SELF = new ErrorCode(1_100_035_001, "不能跟自己联台");
+    ErrorCode LINK_NOT_ON_TABLE = new ErrorCode(1_100_035_002, "两张桌都要在座才能联台");
+
+    // ========== 6.2 低消 1_100_036_xxx ==========
+    ErrorCode MIN_SPEND_INVALID = new ErrorCode(1_100_036_001, "低消填 0 到 100000 元");
+
+    // ========== 6.2 搭台 1_100_037_xxx ==========
+    ErrorCode SUB_BLOCKS = new ErrorCode(1_100_037_001, "这桌有搭台子单，先合并或结清子单再{}");
+    ErrorCode SUB_TOO_MANY = new ErrorCode(1_100_037_002, "一张桌最多 6 张搭台子单");
+
+    // ========== 6.2 客人端 1_100_038_xxx ==========
+    ErrorCode GUEST_TABLE_INVALID = new ErrorCode(1_100_038_001, "桌码不对，请重新扫桌上的码");
+    ErrorCode GUEST_CALL_TOO_MANY = new ErrorCode(1_100_038_002, "已经通知店员了，请稍等一下");
+    ErrorCode GUEST_CALL_EMPTY = new ErrorCode(1_100_038_003, "请选要什么服务");
+    ErrorCode GUEST_WINE_INVALID = new ErrorCode(1_100_038_004, "这瓶酒不在这一桌名下，请找店员");
+    ErrorCode GUEST_PAY_NOT_READY = new ErrorCode(1_100_038_005, "扫码付款还没开通，请找店员点单");
+
+    ErrorCode GUEST_GIFT_TARGET = new ErrorCode(1_100_038_006, "那一桌现在不在座，换一桌试试");
+    ErrorCode GUEST_GIFT_ITEM = new ErrorCode(1_100_038_007, "这一行不是邻桌赠酒，或者已经处理过了");
+
+    // ========== 6.2 预订锁台 1_100_039_xxx ==========
+    ErrorCode RESERVE_NAME_EMPTY = new ErrorCode(1_100_039_001, "请填客人怎么称呼");
+    ErrorCode RESERVE_TIME_INVALID = new ErrorCode(1_100_039_002, "到店时间填成 23:30 这样");
+    ErrorCode RESERVE_DEPOSIT_INVALID = new ErrorCode(1_100_039_003, "定金填 0 到 100000 元");
+    ErrorCode RESERVE_METHOD_INVALID = new ErrorCode(1_100_039_004, "定金只收微信或支付宝");
+    ErrorCode RESERVE_TABLE_BUSY = new ErrorCode(1_100_039_005, "{} 现在有人或者已经锁了，不能再锁");
+    ErrorCode RESERVE_NOT_LOCKED = new ErrorCode(1_100_039_006, "这个预订已经处理过了，刷新后再看");
+    ErrorCode RESERVE_LOCKED = new ErrorCode(1_100_039_007, "{} 锁着（有预订），点这张桌处理预订");
+    ErrorCode RESERVE_DATE_INVALID = new ErrorCode(1_100_039_008, "预订日期从今晚起，最远订到 90 天以后");
+    ErrorCode RESERVE_DAY_TAKEN = new ErrorCode(1_100_039_009, "{} 这一天已经有一个预订了");
+
+    // ========== 6.2 熟客小抄 1_100_040_xxx ==========
+    ErrorCode CUSTOMER_TAIL_INVALID = new ErrorCode(1_100_040_001, "手机尾号填 4 位数字");
+    ErrorCode CUSTOMER_NOTE_TOO_LONG = new ErrorCode(1_100_040_002, "称呼最多 32 个字，口味最多 60 个字");
+
+}

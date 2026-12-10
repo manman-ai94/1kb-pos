@@ -1,0 +1,1348 @@
+package cn.iocoder.yudao.module.bar.service;
+
+import cn.hutool.core.util.StrUtil;
+import cn.iocoder.yudao.framework.common.exception.ErrorCode;
+import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
+import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarPhotoDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarProductDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarWineDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarWineLogDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarWineSettingDO;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderItemMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarProductMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarWineLogMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarWineMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarWineSettingMapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import jakarta.annotation.Resource;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
+import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception0;
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException;
+import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.*;
+
+/**
+ * 存酒取酒（增值模块）。核心的点单、结账不依赖这里：关掉这个模块，别的照常用；存着的酒照样能查能取（哪些接口关了还能用，见 BarWineController）。
+ *
+ * 一瓶一条。没开封的可以一次存好几瓶，就是好几条。
+ * 余量按"大概剩几成"记：100 是没开封；开过的只有 10、20……90 九档（"剩余约 7 成"）；0 是取完了。
+ * 整改 E 之前记的是几分之几（75、67、50、33、25）：还存着的那几瓶补老数据时换成了最近的几成（sql/bar/053_backfill_e.sql），
+ * 记录里的老数照留，说法照认（{@link #remainText}："剩余约 3/4"，跟商家端 utils/format 的 remainText 一个说法）。
+ * 每次存、取、延期、作废、编辑、撤销取酒都记一条记录：谁、什么时候、做完还剩多少。记录只增不改，
+ * 唯一的例外是取酒被撤销时，在那条取酒上标"谁、几点撤销的"（界面上划线）。
+ * 取酒不算新的出品，也不算业绩：这瓶酒卖的时候已经算过了。
+ *
+ * 一、存
+ * 1. 酒从酒单里选（名字、图片照酒单抄），或者手填客人自带的酒（不在酒单上的）。
+ * 2. 在单上存（结账页、已结清没清台的桌上点"存酒"，带 orderId）：
+ *    - 酒只能是这张单上点过的：单点的和团购套餐里的杯（kind 0、2），套餐那一行（kind 1）没有酒款、不算；名字和图片照单上那一样抄（下单时存的那份）。
+ *    - 按"酒款 + 规格"分开（同一款酒可以用规格分"单杯""整瓶"，整改 C）：单上"麦卡伦 12 年 · 单杯"和"整瓶"是两样，
+ *      份数各数各的，存的时候带上选的是哪个规格（specText），这一瓶记下规格，界面上酒名后面跟着写（{@link #nameOf}），
+ *      店员看得到客人是按杯还是按瓶点的。套餐里的杯和单点的，规格一样的才合在一起数。
+ *      按杯卖的规格算不算能存，用户还没定：现在照样能存，只是分开数、写出规格（不让按杯点的份数混进整瓶里）。
+ *    - 不能多存：同一张单同一款酒同一个规格，存进去的瓶数（作废的不算，取完的算）不能超过单上的份数
+ *      （点的 − 退的 − 结清后退款拿掉的，送的也算客人的，{@link #roomOf}）；开过的算一瓶。
+ *      并台并进来的单上存过的也算在里面（并台以后那张单的酒都挪到这张单上了）。
+ *      "结清后退款拿掉的"（收尾后补，用户定的"照推荐堵上"）：已结清的单上按杯退满了钱的杯（同一杯分几笔退，几笔加起来退满了才算一杯）、
+ *      退了券的那几份套餐下面的杯（份数 × 每份几杯），由核心数（BarPayService.refundTakenCups），这里不自己算：
+ *      先按杯退满这瓶的钱、再从单上存，存不进（"可存几瓶"也扣掉它；扣到 0 的那一样照样列着，商家端灰着写"已退款"）。
+ *      按杯只退一部分（补偿）的不算（2026-12-02 用户照推荐定的）：补偿过的照样能存，"可存几瓶"不扣、不写"已退款"。
+ *      按比例的退款不算（退的是一部分钱，不对应哪一瓶）。
+ *      存完以后在单上退这款酒，也要守这一条（收尾时加，{@link #beforeVoid}）：先在存酒里作废，才退得掉。
+ *      已结清的单上按杯退满存着那瓶的钱、退套餐券退到存着的那一杯，也一样（收尾后补，{@link #beforeRefund}）：
+ *      先在存酒里作废，才退得了款、退得了券；按杯少退一点（补偿）不拦，酒照样存着。
+ *      作废只有店主能做（{@link #canVoid}），别人被拦时报错里写"请店主在存酒里作废后再退款"。
+ *      取走了的作废不了：退单、按杯退都报"…存的酒已经取走了，退不了这么多"（按杯退少退一点照常能退），退券报"…退不了券"。
+ *    - 只堵了从单上存这一个入口：存酒页的"新增存酒"（不带单号，从酒单选、自带酒手填）不管这张单退没退过款都能存，
+ *      靠交班单和存酒记录事后查（2026-12-02 用户照推荐定的，不改代码）。
+ *    - 客人：订单上没有客人的资料。同一张单上已经存过一瓶、而且那一瓶还存着的，可以沿用那一位（copyCustomerFrom 带那一瓶的编号，
+ *      后端照它抄称呼和手机号，店员手里始终拿不到完整号码）；只能沿用同一张单上的（含并进来的单）。第一瓶要现填。
+ *      已取完、已作废的那几瓶不拿来沿用，也不回它的客人：那几瓶只给店主看（第三部分第 3 条），不能从这里绕过去拿到客人是谁。
+ *    - 撤台、并走的单不能存；进行中、已结账（含反结账中）的能。
+ *    - 只认营业日在最近 7 天以内的单（今天往前 7 天，含今天，跟今日订单能往回翻的天数一样；用户 2026-12-01 定的小事 5）：
+ *      已结清的看结清那天，进行中的（含反结账中）都算（BarOrderService.isRecent）。超过的存和"这张单上能存什么"都报
+ *      "超过 7 天的单，请从存酒页新增"（WINE_ORDER_TOO_OLD）；商家端看单上的 recent，超过的不出"存酒"入口。
+ *      存的时候放在查过操作编号之后：上一次存成了、重发时刚好过了 7 天，照样原样回上次那几瓶。
+ *    - 先锁这张单（这次在数据库里的第一件事），再查操作编号、数、存，最后按住班次：顺序"先订单、后班次"，跟别处一样。
+ *      两个人同时从同一张单存，后一个要等前一个提交了才锁得到这张单，数的时候已经算上前一个存的，不会超。
+ *      同一张单上同时存酒和退款（退单、按杯退、退券）也一样：退的那边也是先锁这张单，两边排着队，要么存成了退不了，要么退成了存不了。
+ * 3. 存多久不传就用店主设的默认天数（30、60、90、180 选一个，没设过是 90，见 {@link #defaultDays}）。
+ * 4. 照片只挂单瓶：一次存好几瓶没开封的不能挂（一张照片只对一瓶）；同一张照片只能挂一次（见 BarPhotoService.attach）。
+ * 5. 防重复：带操作编号（requestId），一瓶一行，几瓶写同一个编号和"第几瓶"，库里 (店, 编号, 第几瓶) 唯一。
+ *    每瓶还记下这一次请求的签名（requestSig：除了编号以外填的每一样，见 {@link #sigOf}）。
+ *    查重是锁单之后的第一次普通读（不是在单上存的，就是事务里的第一次读）：这个编号存过、是同一个人、签名一样（填的一模一样），
+ *    原样回那几瓶的编号；有一样不一样报"操作编号重复了"（商家端收到就灰字写"已按改之前填的存入"、主按钮变"关闭"，不再换个编号多存一份）。
+ *    只跟存进去那一刻记下的签名比，不跟这几瓶现在的样子比：存进去以后被取过、被店主改过，原样重发照样认得出；
+ *    也不去读沿用来的那一瓶的完整手机号比（不然店员拿同一个编号换着手机号重发，看回的是成功还是"重复了"，就能试出号码，
+ *    绕开取酒那里的 5 次锁）。签名对不对只取决于这个人自己这两次填的，不取决于他不知道的东西。
+ *    两个请求同时带同一个编号：后插的撞唯一索引、整个回滚，到事务外面按编号查出先存的那几瓶，照上面比。
+ *
+ * 二、取
+ * 1. 要报对完整手机号（11 位），后端跟这一瓶的比。不对：店员的错误次数加一（这一步照样提交，出了事务再报
+ *    "手机号不对，还能试 N 次"，不然一回滚就白记了）；同一瓶连着错 5 次，店员取不了（"请店主来取"），店主报对了照样能取；
+ *    报对一次、店主改了手机号，就清零。店主报错不算次数（店主看得到完整号码，不存在一个个试），只报"手机号不对"。
+ *    为什么要锁：店员手里只有尾号，中间几位要客人报；不锁的话，在取酒这里一个个号码去试，就能试出全号。
+ * 2. 过期的（到期日早于今天的营业日）谁都取不了，连店主也要先延期（"已过期 N 天，请店主先延期"），到期当天照旧能取。
+ *    先查过期、再核手机号：过期的瓶子拿来试号码也试不了，也不加错误次数。
+ * 3. 可以只取一部分：取完之后填还剩几成，必须比原来少；剩 0 就是取完了。剩的不是 0 时能挂一张照片。
+ *    取酒记录上记下"取之前还剩多少"（remainBefore），撤销时照它回。
+ * 4. 防重复：带操作编号（requestId），记在取酒记录上，库里 (店, 编号) 唯一。锁住这一瓶之后的第一次普通读按编号查：
+ *    取过、而且是同一个人取同一瓶、取完之后剩的一样，什么都不做、回成功（回包丢了再点一次不会多取）；不一样报"操作编号重复了"。
+ *    在"必须是存着的"之前查：上一次取完了，这一瓶已经不在存，重发照样认得出。手机号、照片不比（上一次报对了才取得成）。
+ *    上一次取成了、后来又被店主撤销了的，也报"操作编号重复了"：不当成"取过了"回成功（那样店员以为取成了，其实已经撤掉），
+ *    也不照原样再取一次（店主刚撤掉的不能被一次重发又做回去），让店员刷新后看清楚再取。
+ *
+ * 三、查
+ * 1. 店员手里只有尾号：名单、详情、在单上存的"沿用客人"都只回尾号，完整号码只回给店主（见 BarWineController）。
+ * 2. 搜索（{@link #getStoredList}）：称呼里包含；4 位数字按尾号；11 位数字店主按完整号码（完全一样才算），
+ *    店员只拿最后 4 位当尾号找（照客人报的整个号码输也搜得到，但不比前面几位）；别的长度的数字只按称呼找。
+ *    店员不能按完整号码找：搜得出就说明号码对，搜索又没有次数限制，等于在搜索框里绕开取酒那里的 5 次锁。
+ * 3. 已取完、已作废的只给店主：店员按编号取不到（报"这瓶存酒不存在"）；历史（{@link #history}）只给店主按完整手机号查。
+ *
+ * 四、店主改错用的（控制器里拦，只有店主）
+ * 1. 编辑：只有存着的能改（过期的也算存着）。能改称呼、手机号、酒（换成酒单上的另一款，或改成手填的酒名）、酒柜格子（传空串是清空）、
+ *    余量（100 或整十，可以改多，用来改正记错的；不能改成 0：取完要走取酒、留下取酒记录）、照片。
+ *    改余量要带上打开编辑时看到的余量（remainSeen）：跟现在的对不上（这期间有人取过、撤销过）就拒，报"余量刚变过，刷新后再改"，
+ *    不拿旧画面上的数把别人刚取的那一下盖掉（回包丢了再点也一样）。别的几样不受影响。
+ *    换了酒（换成酒单上的另一款、改成手填的酒名），原来的规格跟着清掉。
+ *    记一条"编辑"，说明里写改了什么，手机号只写尾号（店员在记录里看不到完整号码）；什么都没改就不记。改了手机号，错误次数清零。
+ *    编辑没有操作编号，回包丢了再点保存靠"改两遍结果一样"：照片也一样——带的这张已经挂在这一瓶自己的记录上
+ *    （上一次其实存上了），就当照片没改，不再挂（挂第二次一定挂不上，整个回滚、报"照片没传上"）、也不再记"新照片"。
+ * 2. 撤销最近一次取酒：这一瓶最新的一条记录是没撤销过的取酒才能撤（"撤销取酒"不能再撤）。
+ *    要带上店主看着的是哪一条取酒（logId，详情里最新的那条）：最近一次已经不是它（这期间又有人取过）就拒，
+ *    报"这瓶刚有人取过，刷新后再看"，不撤成别人那一次。余量回到取酒记录上的"取之前还剩多少"
+ *    （整改 E 之前的老取酒记录没有这一栏，用它前一条记录的"做完还剩多少"），取完的那瓶回到存着；取酒时拍的照片跟着撤掉。
+ *    那条取酒标上谁几点撤销的（带条件），再记一条"撤销取酒"（紧跟在那条取酒后面：锁着这一瓶，中间插不进别的记录）。
+ *    回包丢了再点（或者两个请求同时撤同一次）：后一个要等前一个做完才锁得到这一瓶，那时 logId 那一次已经撤了、
+ *    最近一条就是撤它的那条"撤销取酒"，什么都不做、回成功（已经是店主要的样子，界面上不该显示没撤成），不会撤两次。
+ * 3. 延期：一次延 30 天（控制器管天数）。要带上店主看着的到期日（expireSeen，商家端每次都带）：跟现在的对不上
+ *    （回包丢了再点、另一台手机上刚延过）就拒，报"到期日刚变过，刷新后再看"，不会延两回。不带就不核对（老的调用方）。
+ *    延期记录的说明库里记的是带年份的"延到 2026-12-30"（整改 A 起就这样记），给人看的写"延到 12-30"（{@link #noteText}）。
+ *
+ * 五、记在哪一班
+ * 存、取、延期、作废、编辑、撤销取酒都用 BarShiftLock.holdIfOpen()：有进行中的班就按住它、记下班次和营业日（交班要等它做完），
+ * 交班单上列出来（见 BarWineShiftPart）；没开班时不开班（不动钱；店主白天在家改个手机号，不该凭空开出一班），
+ * 记录上没有班次，营业日按那一刻往前推 6 小时算。交了的班里的取酒被撤销：那一班的交班单不变，撤销记在当时进行中的那一班。
+ *
+ * 六、到期跟营业日走，不按日历半夜 12 点换天：到期日 = 存的那一次的营业日 + 存几天；到期日当天还能取，过了那一天算过期；
+ * 还剩几天 = 到期日 − 今天的营业日（过了半夜还是同一个营业晚上）。延期从"到期日和今天的营业日里晚的那个"往后加。
+ * 界面上"存入""来自 A3 · 11-29"写的也是存的那一次的营业日（{@link #storedDates}），不写日历上的日子：
+ * 不然过了半夜存的、头一班还没交时存的，会写成"存入 12-01、到期 01-29"，选的 60 天看着像 59 天。
+ *
+ * 七、锁：改一瓶酒的，锁住这一瓶是这次在数据库里做的第一件事（两个人同时取同一瓶，只有一个成功）；在单上存的先锁那张单。
+ * 读写只碰数据库（照片也在数据库里），可以放进会自动重做的事务里。
+ */
+@Service
+public class BarWineService implements BarVoidCheckHook {
+
+    /** 开过的酒大概还剩几成，只有这几档 */
+    private static final Set<Integer> OPENED = Set.of(10, 20, 30, 40, 50, 60, 70, 80, 90);
+    /** 整改 E 之前的老数据里的几分之几（50 就是 5 成，不在这里） */
+    private static final Map<Integer, String> OLD_REMAIN = Map.of(75, "3/4", 67, "2/3", 33, "1/3", 25, "1/4");
+    /** 快到期：几天之内 */
+    public static final int SOON_DAYS = 7;
+    /** 默认存放天数只能选这几个（跟存酒面板上的四个胶囊一样） */
+    public static final Set<Integer> DEFAULT_DAYS_OPTIONS = Set.of(30, 60, 90, 180);
+    /** 同一瓶连着报错几次，店员就取不了 */
+    public static final int PHONE_MISS_MAX = 5;
+    /** 一次最多存几瓶 */
+    private static final int COUNT_MAX = 20;
+    /** 错误次数记到这个数就不再往上加（库里是 tinyint） */
+    private static final int PHONE_MISS_CAP = 99;
+    /** 完整手机号：1 开头、11 位 */
+    private static final Pattern PHONE = Pattern.compile("^1\\d{10}$");
+    private static final Pattern DIGITS = Pattern.compile("^\\d+$");
+    /** 记录的说明最多几个字（数据库 varchar(200)） */
+    private static final int NOTE_MAX = 200;
+    /** 撤销取酒的说明里，被撤的那一次取酒的时间："11-29 20:02" */
+    private static final DateTimeFormatter TAKE_AT = DateTimeFormatter.ofPattern("MM-dd HH:mm");
+    /** 延期记录的说明在库里记的样子："延到 2026-12-30"（整改 A 起就这样记）。给人看的只留月日，见 {@link #noteText} */
+    private static final Pattern EXTEND_NOTE = Pattern.compile("^延到 \\d{4}-(\\d{2}-\\d{2})$");
+
+    @Resource
+    private BarWineMapper wineMapper;
+    @Resource
+    private BarWineLogMapper logMapper;
+    @Resource
+    private BarWineSettingMapper settingMapper;
+    @Resource
+    private BarProductMapper productMapper;
+    @Resource
+    private BarOrderMapper orderMapper;
+    @Resource
+    private BarOrderItemMapper itemMapper;
+    @Resource
+    private BarShiftLock shiftLock;
+    @Resource
+    private BarBizDayService bizDayService;
+    @Resource
+    private BarPhotoService photoService;
+    @Resource
+    private BarPermService permService;
+    @Resource
+    private BarStaffNameService staffNameService;
+    @Resource
+    private TransactionTemplate transactionTemplate;
+    /** 结清后的退款从单上拿掉了哪几杯（核心数，见 BarPayService.refundTakenCups）。模块用核心可以，核心不认识这里 */
+    @Resource
+    private BarPayService payService;
+    /** 这张单的营业日在不在最近 7 天以内（核心算，见 BarOrderService.isRecent） */
+    @Resource
+    private BarOrderService orderService;
+
+    // ========== 存 ==========
+
+    /**
+     * 存酒要的东西。productId（从酒单选、从单上选）或 productName（手填客人自带的酒）给一个；orderId 是从哪张单上存（不是从单上存的空着）；
+     * specText 是从单上存时选的是单上哪个规格（order-items 回的原样带回来，没有规格的空着；不是从单上存的不看它）；
+     * copyCustomerFrom 是沿用同一张单上哪一瓶的客人（给了就不看 customerName、customerPhone）；days 空着用默认天数；
+     * photoId 是传好的照片（只存一瓶时才能带）；requestId 是操作编号（防重复）
+     */
+    public record StoreCmd(Long productId, String productName, String specText, Long orderId, Long copyCustomerFrom,
+                           String customerName, String customerPhone, int remain, int count,
+                           String locker, Integer days, Long photoId, String requestId) {
+    }
+
+    /** 存酒。返回新存的每一瓶的编号（同一个操作编号重复来的，回上次那几瓶） */
+    public List<Long> store(StoreCmd c) {
+        if (c.remain() != 100 && !OPENED.contains(c.remain())) {
+            throw exception(WINE_REMAIN_INVALID);
+        }
+        if (c.count() < 1 || c.count() > COUNT_MAX || (c.remain() != 100 && c.count() != 1)) {
+            throw exception(WINE_COUNT_INVALID);
+        }
+        if (c.photoId() != null && c.count() != 1) {
+            throw exception(WINE_PHOTO_ONE_BOTTLE);
+        }
+        String rid = StrUtil.blankToDefault(StrUtil.trim(c.requestId()), null);
+        String sig = rid == null ? null : sigOf(c);
+        Long userId = SecurityFrameworkUtils.getLoginUserId();
+        try {
+            return transactionTemplate.execute(tx -> doStore(c, rid, sig, userId));
+        } catch (DuplicateKeyException e) {
+            if (rid == null) {
+                throw e;
+            }
+            // 同一个编号同时来了两次，后插的撞了唯一索引、整个回滚了。到事务外面查（读到的是最新提交的），照第一次的比
+            List<BarWineDO> done = byRequest(rid);
+            if (done.isEmpty()) {
+                throw e;
+            }
+            return sameStore(done, sig, c.count(), userId);
+        }
+    }
+
+    private List<Long> doStore(StoreCmd c, String rid, String sig, Long userId) {
+        // ① 在单上存：先锁这张单，是这次在数据库里的第一件事
+        BarOrderDO order = null;
+        if (c.orderId() != null) {
+            order = lockOrder(c.orderId());
+            if (order == null) {
+                throw exception(WINE_ORDER_INVALID);
+            }
+        }
+        // ② 查重：锁单之后的第一次普通读（不是在单上存的，就是事务里的第一次读）。要在判断单子状态之前：
+        //    上一次可能已经存成了、单子随后又被撤台并走，重试也要原样回上次那几瓶
+        if (rid != null) {
+            List<BarWineDO> done = byRequest(rid);
+            if (!done.isEmpty()) {
+                return sameStore(done, sig, c.count(), userId);
+            }
+        }
+        if (order != null && !storable(order)) {
+            throw exception(WINE_ORDER_INVALID);
+        }
+        // 只认营业日在最近 7 天以内的单（类开头第一部分第 2 条），老单从存酒页新增
+        if (order != null && !orderService.isRecent(order)) {
+            throw exception(WINE_ORDER_TOO_OLD, BarOrderService.DAY_LOG_MAX_DAYS);
+        }
+        // ③ 酒：从单上存的照单上那一样抄（按酒款 + 规格），不能超过单上这个规格的份数；从酒单选的照酒单抄；都没有就是手填的
+        Set<Long> family = order == null ? Set.of() : orderFamily(order.getId());
+        String spec = order == null ? null : specOf(c.specText());
+        String name;
+        String pic = null;
+        if (order != null) {
+            List<BarOrderItemDO> items = c.productId() == null ? List.of() : drinkItems(order.getId(), c.productId(), spec);
+            if (items.isEmpty()) {
+                throw exception(WINE_ORDER_PRODUCT_INVALID);
+            }
+            // 单上这个规格还算客人的几份：点的 − 退的 − 结清后退款拿掉的（先退掉这瓶的钱再存，存不进）
+            int quantity = roomOf(items, payService.refundTakenCups(order.getId()));
+            LambdaQueryWrapperX<BarWineDO> sameSpec = new LambdaQueryWrapperX<>();
+            sameSpec.in(BarWineDO::getOrderId, family);
+            sameSpec.eq(BarWineDO::getProductId, c.productId());
+            sameSpec.ne(BarWineDO::getStatus, BarWineDO.STATUS_VOID);
+            if (spec == null) {
+                sameSpec.isNull(BarWineDO::getSpecText);
+            } else {
+                sameSpec.eq(BarWineDO::getSpecText, spec);
+            }
+            long stored = wineMapper.selectCount(sameSpec);
+            int left = (int) Math.max(0, quantity - stored);
+            if (c.count() > left) {
+                throw exception(WINE_ORDER_EXCEEDED, left);
+            }
+            BarOrderItemDO first = items.get(0);
+            name = first.getProductName();
+            pic = items.stream().map(BarOrderItemDO::getPicUrl).filter(StrUtil::isNotBlank).findFirst().orElse(null);
+        } else if (c.productId() != null) {
+            BarProductDO product = productMapper.selectById(c.productId());
+            if (product == null) {
+                throw exception(PRODUCT_NOT_EXISTS);
+            }
+            name = product.getName();
+            pic = product.getPicUrl();
+        } else {
+            name = StrUtil.trim(c.productName());
+            if (StrUtil.isBlank(name)) {
+                throw invalidParamException("请选是哪款酒，或者填上酒名");
+            }
+        }
+        // ④ 客人：沿用同一张单上那一瓶的（店员手里拿不到完整号码），或者现填的
+        String[] customer = customerOf(c, family);
+        int days = c.days() != null ? c.days() : defaultDays();
+        // ⑤ 按住班次（有班记在这一班，没班不开），到期日 = 这一次的营业日 + 存几天
+        BarShiftLock.Held held = shiftLock.holdIfOpen();
+        LocalDateTime now = LocalDateTime.now();
+        LocalDate bizDate = bizDateOf(held, now);
+        String locker = StrUtil.trimToNull(c.locker());
+        List<Long> ids = new ArrayList<>();
+        BarWineLogDO firstLog = null;
+        for (int i = 0; i < c.count(); i++) {
+            BarWineDO wine = new BarWineDO();
+            wine.setCustomerName(customer[0]);
+            wine.setCustomerPhone(customer[1]);
+            wine.setProductId(c.productId());
+            wine.setProductName(name);
+            wine.setSpecText(spec);
+            wine.setPicUrl(pic);
+            wine.setRemain(c.remain());
+            wine.setLocker(locker);
+            wine.setStatus(BarWineDO.STATUS_STORED);
+            wine.setStoredBy(userId);
+            wine.setStoredAt(now);
+            wine.setExpireAt(bizDate.plusDays(days));
+            wine.setOrderId(order == null ? null : order.getId());
+            wine.setTableNo(order == null ? null : order.getTableNo());
+            wine.setPhoneMiss(0);
+            wine.setRequestId(rid);
+            wine.setBottleNo(rid == null ? null : i + 1);
+            wine.setRequestSig(sig);
+            // 同一个编号同时来了两次：后插的在第一瓶这里撞唯一索引（DuplicateKeyException），整个回滚，见 store
+            wineMapper.insert(wine);
+            BarWineLogDO log = log(wine.getId(), BarWineLogDO.TYPE_STORE, c.remain(), null, null, held, now);
+            if (firstLog == null) {
+                firstLog = log;
+            }
+            ids.add(wine.getId());
+        }
+        // ⑥ 照片挂在这一瓶的存入记录上（只有一瓶），地址也记在这一瓶上
+        if (c.photoId() != null) {
+            String url = attachPhoto(c.photoId(), firstLog);
+            BarWineDO update = new BarWineDO();
+            update.setId(ids.get(0));
+            update.setPhotoUrl(url);
+            wineMapper.updateById(update);
+        }
+        return ids;
+    }
+
+    /** 这个操作编号存过的那几瓶，按第几瓶排 */
+    private List<BarWineDO> byRequest(String rid) {
+        return wineMapper.selectList(new LambdaQueryWrapperX<BarWineDO>()
+                .eq(BarWineDO::getRequestId, rid).orderByAsc(BarWineDO::getBottleNo));
+    }
+
+    /**
+     * 同一个操作编号又来了：同一个人、同样瓶数、签名一样（填的一模一样），原样回上次那几瓶；不一样报"操作编号重复了"。
+     * 只跟存进去那一刻记下的签名比（类开头第一部分第 5 条）：不读这几瓶现在的样子，也不读别的瓶（沿用来的那一瓶）的手机号。
+     * 签名是空的（加签名那一栏之前存的）认不出是不是同一次，一律当不一样
+     */
+    private static List<Long> sameStore(List<BarWineDO> done, String sig, int count, Long userId) {
+        boolean same = sig != null && done.size() == count
+                && done.stream().allMatch(w -> Objects.equals(w.getStoredBy(), userId) && sig.equals(w.getRequestSig()));
+        if (!same) {
+            throw exception(REQUEST_ID_REUSED);
+        }
+        return done.stream().map(BarWineDO::getId).toList();
+    }
+
+    /**
+     * 这一次存酒请求的签名：除了操作编号以外填的每一样（酒和规格、余量、几瓶、哪张单、客人、酒柜格子、存多久、照片），
+     * 照后端认的样子拼起来（去掉首尾空格；有酒单编号就不看手填的酒名；沿用客人只记沿用的是哪一瓶，不看称呼和手机号；
+     * 规格只有从单上存、单上那一行有规格时才拼进去，没有规格的签名跟加规格以前一样），
+     * 取 SHA-256 写成 64 位十六进制。存的时候记在每一瓶上，同一个编号再来只跟它比
+     */
+    static String sigOf(StoreCmd c) {
+        String product = c.productId() != null ? "p:" + c.productId() : "n:" + StrUtil.trim(c.productName());
+        String customer = c.copyCustomerFrom() != null ? "c:" + c.copyCustomerFrom()
+                : "t:" + StrUtil.trim(c.customerName()) + "\u0001" + StrUtil.trim(c.customerPhone());
+        String spec = c.orderId() == null ? null : specOf(c.specText());
+        String text = String.join("\u0002", product, String.valueOf(c.remain()), String.valueOf(c.count()),
+                String.valueOf(c.orderId()), customer, String.valueOf(StrUtil.trimToNull(c.locker())),
+                String.valueOf(c.days()), String.valueOf(c.photoId()));
+        if (spec != null) {
+            text += "\u0002s:" + spec;
+        }
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * 这一次存的客人：{称呼, 手机号}。沿用的照那一瓶抄：必须是同一张单上的（family 是这张单和并进来的单；不是从单上存的 family 是空），
+     * 不然报"只能沿用同一张单上的客人"
+     */
+    private String[] customerOf(StoreCmd c, Set<Long> family) {
+        if (c.copyCustomerFrom() != null) {
+            String[] copied = family.isEmpty() ? null : copiedCustomer(c.copyCustomerFrom(), family);
+            if (copied == null) {
+                throw exception(WINE_CUSTOMER_INVALID);
+            }
+            return copied;
+        }
+        // 接口上已经查过（称呼必填、手机号 11 位），这里兜一道
+        String name = StrUtil.trim(c.customerName());
+        String phone = StrUtil.trim(c.customerPhone());
+        if (StrUtil.isBlank(name) || phone == null || !PHONE.matcher(phone).matches()) {
+            throw invalidParamException("请填客人的称呼和 11 位手机号");
+        }
+        return new String[]{name, phone};
+    }
+
+    /**
+     * 照存过的那一瓶抄客人：{称呼, 手机号}。那一瓶必须是从这几张单（family：这张单和并进来的单）上存的、而且还存着
+     * （已取完、已作废的只给店主看，不拿来沿用：类开头第一部分第 2 条）；查不到、对不上回空
+     */
+    private String[] copiedCustomer(Long wineId, Set<Long> family) {
+        BarWineDO src = wineMapper.selectById(wineId);
+        if (src == null || src.getOrderId() == null || !family.contains(src.getOrderId())
+                || !Objects.equals(src.getStatus(), BarWineDO.STATUS_STORED)) {
+            return null;
+        }
+        return new String[]{src.getCustomerName(), src.getCustomerPhone()};
+    }
+
+    // ========== 在单上存之前：这张单上能存什么 ==========
+
+    /**
+     * 单上能存的一样：一款酒的一个规格（specText，没有规格是空）、单上这个规格的份数（点的 − 退的 − 结清后退款拿掉的，送的也算，
+     * 见 {@link #roomOf}）、已经从这张单存了几瓶这个规格的（作废的不算）、结清后退款拿掉了几份（refunded：按杯退满了钱的杯、
+     * 退了券的套餐杯，这几份不能再存；quantity 已经扣掉了。按杯只退一部分的补偿不算）。还能存 quantity − stored 瓶。
+     * 退过款、份数扣到 0 的照样列出来（商家端灰着写"已退款"，不让它从列表里消失、店员不知道为什么存不进）；全退单了的不列
+     */
+    public record OrderProduct(Long productId, String productName, String specText, String picUrl, int quantity, int stored,
+                               int refunded) {
+    }
+
+    /** 这张单上最近存过、还存着的那一位客人：那一瓶的编号、称呼、手机尾号（店员只拿得到尾号） */
+    public record OrderCustomer(Long wineId, String customerName, String phoneTail) {
+    }
+
+    /** 在单上存酒之前看的：这张单的桌号、单上能存的酒（单点的和套餐里的杯按酒款 + 规格合在一起）、能沿用的客人（没有是空） */
+    public record OrderItems(Long orderId, String tableNo, List<OrderProduct> products, OrderCustomer customer) {
+    }
+
+    /** 单上的一样酒怎么分组：酒款 + 规格（没有规格是空） */
+    private record DrinkKey(Long productId, String spec) {
+    }
+
+    public OrderItems orderItems(Long orderId) {
+        BarOrderDO order = orderId == null ? null : orderMapper.selectById(orderId);
+        if (order == null || !storable(order)) {
+            throw exception(WINE_ORDER_INVALID);
+        }
+        if (!orderService.isRecent(order)) {
+            throw exception(WINE_ORDER_TOO_OLD, BarOrderService.DAY_LOG_MAX_DAYS);
+        }
+        Set<Long> family = orderFamily(order.getId());
+        // 单上的酒，按酒款 + 规格合并（套餐那一行不算），按第一次点的先后排；份数扣掉结清后退款拿掉的（跟在单上存一个口径）。
+        // 每样记两个数：[0] 扣掉退款拿掉的以后还算客人的几份，[1] 点的 − 退的（还在单上的几份），两个之差就是退款拿掉的
+        Map<DrinkKey, int[]> quantity = new LinkedHashMap<>();
+        Map<DrinkKey, BarOrderItemDO> firstItem = new HashMap<>();
+        Map<Long, Integer> taken = payService.refundTakenCups(order.getId());
+        List<BarOrderItemDO> items = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                .eq(BarOrderItemDO::getOrderId, order.getId()).orderByAsc(BarOrderItemDO::getId));
+        for (BarOrderItemDO item : items) {
+            if (!isDrink(item)) {
+                continue;
+            }
+            DrinkKey key = new DrinkKey(item.getProductId(), specOf(item.getSpecText()));
+            int[] q = quantity.computeIfAbsent(key, k -> new int[2]);
+            q[0] += roomOf(item, taken);
+            q[1] += Math.max(0, netQuantity(item));
+            BarOrderItemDO seen = firstItem.get(key);
+            if (seen == null || (StrUtil.isBlank(seen.getPicUrl()) && StrUtil.isNotBlank(item.getPicUrl()))) {
+                firstItem.put(key, item);
+            }
+        }
+        // 从这张单（和并进来的单）存过的：每款每个规格几瓶（作废的不算），最近存的、还存着的那一瓶是谁
+        List<BarWineDO> wines = wineMapper.selectList(new LambdaQueryWrapperX<BarWineDO>()
+                .in(BarWineDO::getOrderId, family).orderByDesc(BarWineDO::getId));
+        Map<DrinkKey, Long> stored = wines.stream()
+                .filter(w -> w.getProductId() != null && !Objects.equals(w.getStatus(), BarWineDO.STATUS_VOID))
+                .collect(Collectors.groupingBy(w -> new DrinkKey(w.getProductId(), specOf(w.getSpecText())), Collectors.counting()));
+        List<OrderProduct> products = new ArrayList<>();
+        quantity.forEach((key, q) -> {
+            // 全退单了（单上已经没有了）的不列；退过款、份数扣到 0 的照样列（商家端写"已退款"）
+            if (q[1] <= 0) {
+                return;
+            }
+            BarOrderItemDO item = firstItem.get(key);
+            products.add(new OrderProduct(key.productId(), item.getProductName(), key.spec(), item.getPicUrl(), q[0],
+                    stored.getOrDefault(key, 0L).intValue(), q[1] - q[0]));
+        });
+        // 能沿用的客人只从还存着的那几瓶里挑（已取完、已作废的只给店主看，不从这里回它的客人）
+        BarWineDO last = wines.stream().filter(w -> Objects.equals(w.getStatus(), BarWineDO.STATUS_STORED)).findFirst().orElse(null);
+        OrderCustomer customer = last == null ? null
+                : new OrderCustomer(last.getId(), last.getCustomerName(), tailOf(last.getCustomerPhone()));
+        return new OrderItems(order.getId(), order.getTableNo(), products, customer);
+    }
+
+    /** 单子能不能存酒：进行中（含反结账中）、已结账的能；撤台、并走的不能 */
+    private static boolean storable(BarOrderDO order) {
+        return Objects.equals(order.getStatus(), BarOrderDO.STATUS_OPEN) || Objects.equals(order.getStatus(), BarOrderDO.STATUS_PAID);
+    }
+
+    /**
+     * 这张单，加上并台并进来的单（一层层往前找）。并台时那张单的酒都挪到了这张单上，从那张单存过的酒也算这张单的：
+     * 数"已经存了几瓶"、沿用客人都按这几张单算
+     */
+    private Set<Long> orderFamily(Long orderId) {
+        Set<Long> family = new LinkedHashSet<>();
+        family.add(orderId);
+        List<Long> frontier = List.of(orderId);
+        // 并台并几层就找几层；最多找 20 层（防万一数据成了环）
+        for (int depth = 0; depth < 20 && !frontier.isEmpty(); depth++) {
+            List<Long> next = orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+                            .select(BarOrderDO::getId)
+                            .eq(BarOrderDO::getStatus, BarOrderDO.STATUS_MERGED)
+                            .in(BarOrderDO::getMergedInto, frontier))
+                    .stream().map(BarOrderDO::getId).filter(family::add).toList();
+            frontier = next;
+        }
+        return family;
+    }
+
+    /** 这张单上某一款酒某一个规格（spec 空是没有规格的那几行）的明细：单点的和套餐里的杯（套餐那一行没有酒款，不算） */
+    private List<BarOrderItemDO> drinkItems(Long orderId, Long productId, String spec) {
+        return itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                        .eq(BarOrderItemDO::getOrderId, orderId).eq(BarOrderItemDO::getProductId, productId)
+                        .orderByAsc(BarOrderItemDO::getId))
+                .stream().filter(BarWineService::isDrink)
+                .filter(item -> Objects.equals(specOf(item.getSpecText()), spec)).toList();
+    }
+
+    /** 规格怎么比：去掉首尾空格，空的（没有规格）一律当 null。单上那一行抄的、前端带回来的、存在这一瓶上的都照这个比 */
+    private static String specOf(String specText) {
+        return StrUtil.trimToNull(specText);
+    }
+
+    /** 能从单上存的一样：单点的和套餐里的杯，有酒款（套餐那一行的酒款是 0） */
+    private static boolean isDrink(BarOrderItemDO item) {
+        return BarOrderItemDO.kindOf(item.getKind()) != BarOrderItemDO.KIND_SET
+                && item.getProductId() != null && item.getProductId() > 0;
+    }
+
+    /** 单上的份数：点的 − 退的（送的也算客人的） */
+    private static int netQuantity(BarOrderItemDO item) {
+        return nz(item.getQuantity()) - nz(item.getVoidQuantity());
+    }
+
+    /**
+     * 单上这一行还算客人的几份（存酒的口径，在单上存、可存几瓶、退单和退款之前的核对都用它）：
+     * 点的 − 退的 − 结清后退款拿掉的（taken：按杯退满了钱的杯、退了券的套餐杯，核心数的，见 BarPayService.refundTakenCups）。送的也算客人的
+     */
+    private static int roomOf(BarOrderItemDO item, Map<Long, Integer> taken) {
+        return Math.max(0, netQuantity(item) - taken.getOrDefault(item.getId(), 0));
+    }
+
+    /** 这几行加起来还算客人的几份（同 {@link #roomOf(BarOrderItemDO, Map)}） */
+    private static int roomOf(List<BarOrderItemDO> items, Map<Long, Integer> taken) {
+        return items.stream().mapToInt(item -> roomOf(item, taken)).sum();
+    }
+
+    // ========== 从单上拿掉酒之前（核心的退单、退款问过来，见 BarVoidCheckHook） ==========
+
+    /**
+     * 退单之前：这次退完，单上每款酒每个规格剩下的份数，不能比从这张单（和并进来的单）存起来的瓶数少（作废的不算，取完的算），
+     * 跟存的时候"不能多存"是同一条（类开头第一部分第 2 条）。按"酒款 + 规格"比；套餐下面的杯跟单点的规格一样的合在一起数。
+     * 多出来的那几瓶还存着：报"麦卡伦 12 年 存着酒（王先生 · 尾号 6621），先在存酒里作废再退单"（客人是最近存的那一瓶的；
+     * 作废不了存酒的人看到的是"请店主在存酒里作废后再退单"，见 {@link #voidStep}）；
+     * 要让出来的瓶里有已经取走的（取完的作废不了）：报"麦卡伦 12 年 存的酒已经取走了，退不了这么多"。
+     * 不看这家店现在开没开存酒：关了以后存着的酒照样能取，照样要拦。这张单从来没存过酒就什么都不做。
+     * 调用时这张单已经锁住（从单上存也是先锁这张单，两边排着队，不会漏），这里只读
+     */
+    @Override
+    public void beforeVoid(BarOrderDO order, List<BarVoidCheckHook.Cut> cuts) {
+        requireRoom(order, cuts, null, WINE_VOID_STORED, WINE_VOID_TAKEN);
+    }
+
+    /**
+     * 已结清的单上退款之前（收尾后补，类开头第一部分第 2 条）：按杯退勾到的杯、退套餐券那一份下面的杯算从单上拿掉了，
+     * 跟退单守同一条：退完单上这款酒这个规格剩的份数（点的 − 退的 − 以前退款拿掉的 − 这一次的），不能比存起来的瓶数少。
+     * - 按杯退满了钱的杯，多出来的还存着："麦卡伦 12 年 存着酒（王先生 · 尾号 6621），先在存酒里作废再退款"
+     *   （按杯只退一部分的补偿不算拿掉，核心不问到这里）；取走了的："麦卡伦 12 年 存的酒已经取走了，退不了这么多"
+     *   （少退一点、或者少勾一杯，照常能退）。
+     * - 退套餐券写清是哪个套餐里的哪一杯（setName 是套餐名）："威士忌套餐里的麦卡伦 12 年 存着酒（…），先在存酒里作废再退券"；
+     *   取走了的："威士忌套餐里的麦卡伦 12 年 存的酒已经取走了，退不了券"（券只能整张退，没有按比例，也改不了金额）。
+     * - 作废不了存酒的人（现在店主以外的人）看到的"先在存酒里作废"换成"请店主在存酒里作废后"（{@link #voidStep}）。
+     * 按比例的退款、没结清的单上的退款，核心不问到这里。不看开没开存酒；调用时这张单已经锁住，这里只读
+     */
+    @Override
+    public void beforeRefund(BarOrderDO order, List<BarVoidCheckHook.Cut> cuts, String setName) {
+        if (setName == null) {
+            requireRoom(order, cuts, null, WINE_REFUND_STORED, WINE_REFUND_TAKEN);
+        } else {
+            requireRoom(order, cuts, StrUtil.isBlank(setName) ? "团购套餐" : setName.trim(), WINE_COUPON_STORED, WINE_COUPON_TAKEN);
+        }
+    }
+
+    /**
+     * 退单、退款共用的核对：这一次从单上拿掉 cuts 以后，每款酒每个规格还算客人的份数（{@link #roomOf}：点的 − 退的 − 以前退款拿掉的，
+     * 再减这一次的），不能比从这张单（和并进来的单）存起来的瓶数少（作废的不算，取完的算）。
+     * 多出来的那几瓶还存着报 storedCode（酒名、客人：最近存的那一瓶的，作废那一步看是谁在做，见 {@link #voidStep}）；
+     * 要让出来的瓶里有已经取走的报 takenCode（酒名）。
+     * setName 不是空时酒名写成"威士忌套餐里的麦卡伦 12 年"（退券）。这张单从来没存过这几款酒就什么都不做
+     */
+    private void requireRoom(BarOrderDO order, List<BarVoidCheckHook.Cut> cuts, String setName,
+                             ErrorCode storedCode, ErrorCode takenCode) {
+        Map<DrinkKey, Integer> less = new LinkedHashMap<>();
+        Map<DrinkKey, String> names = new HashMap<>();
+        for (BarVoidCheckHook.Cut cut : cuts) {
+            BarOrderItemDO item = cut.item();
+            if (cut.quantity() <= 0 || !isDrink(item)) {
+                continue;
+            }
+            DrinkKey key = new DrinkKey(item.getProductId(), specOf(item.getSpecText()));
+            less.merge(key, cut.quantity(), Integer::sum);
+            String drink = key.spec() == null ? item.getProductName() : item.getProductName() + " · " + key.spec();
+            names.putIfAbsent(key, setName == null ? drink : setName + "里的" + drink);
+        }
+        if (less.isEmpty()) {
+            return;
+        }
+        Set<Long> family = orderFamily(order.getId());
+        List<BarWineDO> wines = wineMapper.selectList(new LambdaQueryWrapperX<BarWineDO>()
+                .in(BarWineDO::getOrderId, family)
+                .in(BarWineDO::getProductId, less.keySet().stream().map(DrinkKey::productId).collect(Collectors.toSet()))
+                .ne(BarWineDO::getStatus, BarWineDO.STATUS_VOID)
+                .orderByDesc(BarWineDO::getId));
+        if (wines.isEmpty()) {
+            return;
+        }
+        // 以前的退款拿掉的杯（结清后按杯退满了钱的、退了券的套餐杯），核心数的
+        Map<Long, Integer> taken = payService.refundTakenCups(order.getId());
+        for (Map.Entry<DrinkKey, Integer> e : less.entrySet()) {
+            DrinkKey key = e.getKey();
+            List<BarWineDO> kept = wines.stream()
+                    .filter(w -> Objects.equals(w.getProductId(), key.productId()) && Objects.equals(specOf(w.getSpecText()), key.spec()))
+                    .toList();
+            if (kept.isEmpty()) {
+                continue;
+            }
+            int left = roomOf(drinkItems(order.getId(), key.productId(), key.spec()), taken) - e.getValue();
+            int over = kept.size() - left;
+            if (over <= 0) {
+                continue;
+            }
+            List<BarWineDO> stored = kept.stream().filter(w -> Objects.equals(w.getStatus(), BarWineDO.STATUS_STORED)).toList();
+            if (stored.size() >= over) {
+                throw exception(storedCode, names.get(key), customerLabel(stored.get(0)), voidStep());
+            }
+            throw exception(takenCode, names.get(key));
+        }
+    }
+
+    /**
+     * 被存酒拦下时，报错里"作废那一步"怎么写：这个人能作废存酒（{@link #canVoid}）就是"先在存酒里作废"，
+     * 不能的（现在是店主以外的人：存酒详情里没有作废，后端也不让）是"请店主在存酒里作废后"，免得照着去找、找不到。
+     * 只在要报错时才问（问权限要查库）；调用时锁单、查操作编号都做完了，这一读不碍事
+     */
+    private String voidStep() {
+        return canVoid() ? "先在存酒里作废" : "请店主在存酒里作废后";
+    }
+
+    /** 给店员看的客人："王先生 · 尾号 6621"（店员手里只有尾号）；没填称呼的只写尾号 */
+    private static String customerLabel(BarWineDO wine) {
+        String tail = "尾号 " + tailOf(wine.getCustomerPhone());
+        return StrUtil.isBlank(wine.getCustomerName()) ? tail : wine.getCustomerName().trim() + " · " + tail;
+    }
+
+    // ========== 谁能作废 ==========
+
+    /**
+     * 现在登录的这个人能不能作废存酒：现在只有店主（"要不要让店长也能作废"还在等用户定）。
+     * 作废接口拦人（{@link #requireCanVoid}，BarWineController.voidWine）、退单退款被存酒拦下时报错里怎么写（{@link #voidStep}）都照它，
+     * 以后放开给别的岗位只改这里，两边一起跟着变（商家端存酒详情"更多"里的作废按 me.owner 显示，到时一起改）
+     */
+    public boolean canVoid() {
+        return permService.current().isOwner();
+    }
+
+    /** 作废之前：不能作废的报"只有店主能作废" */
+    public void requireCanVoid() {
+        if (!canVoid()) {
+            throw exception(OWNER_ONLY, "作废");
+        }
+    }
+
+    // ========== 取 ==========
+
+    /**
+     * 取酒。phone 是客人报的完整手机号；remainAfter 是取完之后还剩多少：0 是全取走，其余必须比现在少；
+     * photoId 是剩的不是 0 时挂的照片（剩 0 的不挂）；requestId 是操作编号（防重复，类开头第二部分第 4 条），可以不带
+     */
+    public void take(Long id, String phone, int remainAfter, Long photoId, String requestId) {
+        if (remainAfter != 0 && !OPENED.contains(remainAfter)) {
+            throw exception(WINE_REMAIN_INVALID);
+        }
+        String asked = StrUtil.trim(phone);
+        String rid = StrUtil.blankToDefault(StrUtil.trim(requestId), null);
+        Long userId = SecurityFrameworkUtils.getLoginUserId();
+        // 在事务外面问：锁这一瓶得是事务里的第一件事
+        boolean owner = permService.current().isOwner();
+        Integer missed;
+        try {
+            missed = transactionTemplate.execute(tx -> doTake(id, asked, remainAfter, photoId, rid, userId, owner));
+        } catch (DuplicateKeyException e) {
+            if (rid == null) {
+                throw e;
+            }
+            // 同一个编号同时取两瓶（不是同一瓶，锁不到一起）：后插的取酒记录撞了唯一索引、整个回滚了。
+            // 到事务外面查先取成的那一条（读到的是最新提交的），照它比：不是这一瓶，就报"操作编号重复了"
+            BarWineLogDO done = logByRequest(rid);
+            if (done == null) {
+                throw e;
+            }
+            sameTake(done, id, remainAfter, userId);
+            return;
+        }
+        if (missed != null) {
+            throw missed >= PHONE_MISS_MAX ? exception(WINE_PHONE_LOCKED) : exception(WINE_PHONE_WRONG, PHONE_MISS_MAX - missed);
+        }
+    }
+
+    /** 取酒，在事务里。店员报错了手机号回报错以后的次数（这一步照样提交，出了事务再报错）；别的回空 */
+    private Integer doTake(Long id, String asked, int remainAfter, Long photoId, String rid, Long userId, boolean owner) {
+        // 锁住这一瓶（不限状态：上一次取完的也要能认出来），是这次在数据库里的第一件事
+        BarWineDO wine = lockAny(id);
+        // 查重：锁住之后的第一次普通读。同一个编号取过了（回包丢了再点）：同一次就什么都不做、回成功
+        if (rid != null) {
+            BarWineLogDO done = logByRequest(rid);
+            if (done != null) {
+                sameTake(done, wine.getId(), remainAfter, userId);
+                return null;
+            }
+        }
+        if (!Objects.equals(wine.getStatus(), BarWineDO.STATUS_STORED)) {
+            throw exception(WINE_NOT_STORED);
+        }
+        LocalDate today = bizDayService.today();
+        if (wine.getExpireAt().isBefore(today)) {
+            throw exception(WINE_EXPIRED, ChronoUnit.DAYS.between(wine.getExpireAt(), today));
+        }
+        int miss = nz(wine.getPhoneMiss());
+        if (!owner && miss >= PHONE_MISS_MAX) {
+            throw exception(WINE_PHONE_LOCKED);
+        }
+        if (!Objects.equals(asked, wine.getCustomerPhone())) {
+            if (owner) {
+                // 店主报错不算次数，也不说"还能试几次"（店主不受这个限制）
+                throw exception0(WINE_PHONE_WRONG.getCode(), "手机号不对");
+            }
+            // 店员报错：次数加一，这一步正常提交，出了事务再报错（一回滚就白记了）
+            int now = Math.min(miss + 1, PHONE_MISS_CAP);
+            wineMapper.update(null, new LambdaUpdateWrapper<BarWineDO>()
+                    .set(BarWineDO::getPhoneMiss, now).eq(BarWineDO::getId, wine.getId()));
+            return now;
+        }
+        if (remainAfter >= wine.getRemain()) {
+            throw exception(WINE_TAKE_INVALID);
+        }
+        BarShiftLock.Held held = shiftLock.holdIfOpen();
+        // 同一个编号同时取两瓶：后一个在这里撞唯一索引（DuplicateKeyException），整个回滚，见 take
+        BarWineLogDO log = log(wine.getId(), BarWineLogDO.TYPE_TAKE, remainAfter, wine.getRemain(), null, held,
+                LocalDateTime.now(), rid);
+        BarWineDO update = new BarWineDO();
+        update.setId(wine.getId());
+        update.setRemain(remainAfter);
+        update.setPhoneMiss(0);
+        if (remainAfter == 0) {
+            update.setStatus(BarWineDO.STATUS_TAKEN);
+        } else if (photoId != null) {
+            update.setPhotoUrl(attachPhoto(photoId, log));
+        }
+        wineMapper.updateById(update);
+        return null;
+    }
+
+    /** 这个操作编号的那一条取酒记录，没有是空 */
+    private BarWineLogDO logByRequest(String rid) {
+        return logMapper.selectOne(new LambdaQueryWrapperX<BarWineLogDO>().eq(BarWineLogDO::getRequestId, rid).last("LIMIT 1"));
+    }
+
+    /**
+     * 同一个操作编号又来取：同一个人取的同一瓶、取完之后剩的一样，就是同一次（什么都不做）；不一样报"操作编号重复了"。
+     * 手机号、照片不比：上一次报对了手机号才取得成。
+     * 上一次那一下后来被店主撤销了的也报"操作编号重复了"（类开头第二部分第 4 条）：不回成功、也不再取一次，让店员刷新后看清楚
+     */
+    private static void sameTake(BarWineLogDO done, Long wineId, int remainAfter, Long userId) {
+        boolean same = Objects.equals(done.getType(), BarWineLogDO.TYPE_TAKE) && Objects.equals(done.getWineId(), wineId)
+                && Objects.equals(done.getOperatedBy(), userId) && Objects.equals(done.getRemainAfter(), remainAfter)
+                && done.getUndoneAt() == null;
+        if (!same) {
+            throw exception(REQUEST_ID_REUSED);
+        }
+    }
+
+    // ========== 延期、作废（只有店主，控制器里拦） ==========
+
+    /**
+     * 延期：从"到期日和今天的营业日里晚的那个"往后加几天。expireSeen 是店主看着的到期日（类开头第四部分第 3 条）：
+     * 跟现在的对不上（刚延过）报"到期日刚变过，刷新后再看"，回包丢了再点不会延两回；空的不核对
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void extend(Long id, int days, LocalDate expireSeen) {
+        BarWineDO wine = lockStored(id);
+        if (expireSeen != null && !expireSeen.equals(wine.getExpireAt())) {
+            throw exception(WINE_EXTEND_STALE);
+        }
+        BarShiftLock.Held held = shiftLock.holdIfOpen();
+        LocalDateTime now = LocalDateTime.now();
+        LocalDate today = bizDateOf(held, now);
+        LocalDate base = wine.getExpireAt().isBefore(today) ? today : wine.getExpireAt();
+        LocalDate expireAt = base.plusDays(days);
+        BarWineDO update = new BarWineDO();
+        update.setId(id);
+        update.setExpireAt(expireAt);
+        wineMapper.updateById(update);
+        log(id, BarWineLogDO.TYPE_EXTEND, wine.getRemain(), null, "延到 " + expireAt, held, now);
+    }
+
+    /** 作废：过期没人来取、客人不要了 */
+    @Transactional(rollbackFor = Exception.class)
+    public void voidWine(Long id, String reason) {
+        BarWineDO wine = lockStored(id);
+        BarShiftLock.Held held = shiftLock.holdIfOpen();
+        BarWineDO update = new BarWineDO();
+        update.setId(id);
+        update.setStatus(BarWineDO.STATUS_VOID);
+        wineMapper.updateById(update);
+        log(id, BarWineLogDO.TYPE_VOID, wine.getRemain(), null, reason.trim(), held, LocalDateTime.now());
+    }
+
+    // ========== 编辑、撤销最近一次取酒（只有店主，控制器里拦） ==========
+
+    /**
+     * 编辑一瓶存酒要的东西。不改的那一样传空：customerName、customerPhone、productName 空串也当不改；
+     * productId 和 productName 都给了按 productId；locker 传空串（或全是空格）是清空、传 null 是不改；remain 只收 100 和 10–90 的整十；
+     * remainSeen 是打开编辑时看到的余量，传了 remain 就要带上
+     */
+    public record EditCmd(Long id, String customerName, String customerPhone, Long productId, String productName,
+                          String locker, Integer remain, Integer remainSeen, Long photoId) {
+    }
+
+    /** 编辑（类开头第四部分第 1 条）。什么都没改就不记 */
+    @Transactional(rollbackFor = Exception.class)
+    public void edit(EditCmd c) {
+        if (c.remain() != null && c.remain() != 100 && !OPENED.contains(c.remain())) {
+            throw exception(WINE_REMAIN_INVALID);
+        }
+        if (c.remain() != null && c.remainSeen() == null) {
+            // 接口上的约定（商家端每次都带），这里兜一道
+            throw invalidParamException("改余量要带上打开时看到的余量");
+        }
+        String name = StrUtil.trimToNull(c.customerName());
+        String phone = StrUtil.trimToNull(c.customerPhone());
+        if (phone != null && !PHONE.matcher(phone).matches()) {
+            // 接口上已经查过，这里兜一道
+            throw invalidParamException("手机号填 11 位");
+        }
+        // 锁住这一瓶，是这次在数据库里的第一件事；只有存着的能改（过期的也算）
+        BarWineDO wine = lockStored(c.id());
+        LambdaUpdateWrapper<BarWineDO> update = new LambdaUpdateWrapper<BarWineDO>().eq(BarWineDO::getId, wine.getId());
+        List<String> changes = new ArrayList<>();
+        if (name != null && !name.equals(wine.getCustomerName())) {
+            update.set(BarWineDO::getCustomerName, name);
+            changes.add("称呼 " + wine.getCustomerName() + "→" + name);
+        }
+        if (phone != null && !phone.equals(wine.getCustomerPhone())) {
+            // 换了号码，以前报错的次数作废
+            update.set(BarWineDO::getCustomerPhone, phone).set(BarWineDO::getPhoneMiss, 0);
+            changes.add("手机号 尾号" + tailOf(wine.getCustomerPhone()) + "→尾号" + tailOf(phone));
+        }
+        // 换了酒：原来的规格（从单上存时抄的）跟着清掉
+        if (c.productId() != null) {
+            if (!c.productId().equals(wine.getProductId())) {
+                BarProductDO product = productMapper.selectById(c.productId());
+                if (product == null) {
+                    throw exception(PRODUCT_NOT_EXISTS);
+                }
+                update.set(BarWineDO::getProductId, product.getId()).set(BarWineDO::getProductName, product.getName())
+                        .set(BarWineDO::getPicUrl, product.getPicUrl()).set(BarWineDO::getSpecText, null);
+                changes.add("酒 " + nameOf(wine) + "→" + product.getName());
+            }
+        } else if (StrUtil.isNotBlank(c.productName())) {
+            String productName = c.productName().trim();
+            if (wine.getProductId() != null || !productName.equals(wine.getProductName())) {
+                // 改成手填的酒名（客人自带的酒）：不再挂酒单上的那一款，图片也不用了
+                update.set(BarWineDO::getProductId, null).set(BarWineDO::getProductName, productName)
+                        .set(BarWineDO::getPicUrl, null).set(BarWineDO::getSpecText, null);
+                changes.add("酒 " + nameOf(wine) + "→" + productName);
+            }
+        }
+        int remain = wine.getRemain();
+        if (c.remain() != null && c.remain() != remain) {
+            // 打开编辑以后有人取过、撤销过：照旧画面改，会把那一下盖掉（客人白多出几成），不改，让店主刷新后再看
+            if (c.remainSeen() != remain) {
+                throw exception(WINE_EDIT_STALE);
+            }
+            update.set(BarWineDO::getRemain, c.remain());
+            changes.add("余量 " + remainShort(remain) + "→" + remainShort(c.remain()));
+            remain = c.remain();
+        }
+        if (c.locker() != null) {
+            String locker = StrUtil.trimToNull(c.locker());
+            if (!Objects.equals(locker, wine.getLocker())) {
+                update.set(BarWineDO::getLocker, locker);
+                changes.add("酒柜 " + orNone(wine.getLocker()) + "→" + orNone(locker));
+            }
+        }
+        // 照片：这张已经挂在这一瓶自己的记录上（上一次编辑其实存上了，回包丢了再点），当照片没改：不再挂、不记"新照片"
+        boolean newPhoto = c.photoId() != null && !photoOfThisWine(c.photoId(), wine.getId());
+        if (newPhoto) {
+            changes.add("新照片");
+        }
+        if (changes.isEmpty()) {
+            return;
+        }
+        BarShiftLock.Held held = shiftLock.holdIfOpen();
+        BarWineLogDO log = log(wine.getId(), BarWineLogDO.TYPE_EDIT, remain, null, noteOf(changes), held, LocalDateTime.now());
+        if (newPhoto) {
+            update.set(BarWineDO::getPhotoUrl, attachPhoto(c.photoId(), log));
+        }
+        wineMapper.update(null, update);
+    }
+
+    /** 这张照片是不是已经挂在这一瓶自己的某一条记录上（本店的；还没挂上、挂在别的瓶上的都不算） */
+    private boolean photoOfThisWine(Long photoId, Long wineId) {
+        Long ref = photoService.refOf(photoId, BarPhotoDO.BIZ_WINE);
+        if (ref == null) {
+            return false;
+        }
+        BarWineLogDO log = logMapper.selectById(ref);
+        return log != null && wineId.equals(log.getWineId());
+    }
+
+    /**
+     * 撤销最近一次取酒（类开头第四部分第 2 条）。logId 是店主看着要撤的那一条取酒（详情里最新的那条），
+     * 最近一次已经不是它（这期间又有人取过）就不撤
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void undoTake(Long id, Long logId) {
+        if (logId == null) {
+            // 接口上的约定（商家端每次都带），这里兜一道
+            throw invalidParamException("请刷新后再撤销");
+        }
+        // 锁住这一瓶（不限状态：取完的也能撤），是这次在数据库里的第一件事
+        BarWineDO wine = lockAny(id);
+        List<BarWineLogDO> last = logMapper.selectList(new LambdaQueryWrapperX<BarWineLogDO>()
+                .eq(BarWineLogDO::getWineId, wine.getId()).orderByDesc(BarWineLogDO::getId).last("LIMIT 2"));
+        BarWineLogDO take = last.isEmpty() ? null : last.get(0);
+        if (undoneAlready(last, logId)) {
+            // 回包丢了再点（或者两个请求同时撤同一次，这是后一个）：logId 那一次已经撤了，最近一条就是撤它的那条。
+            // 已经是店主要的样子，什么都不做、回成功
+            return;
+        }
+        if (!canUndo(take)) {
+            throw exception(WINE_UNDO_INVALID);
+        }
+        if (!take.getId().equals(logId)) {
+            throw exception(WINE_UNDO_STALE);
+        }
+        // 取之前还剩多少：取酒记录上记着；整改 E 之前的老取酒没有这一栏，用它前一条记录的"做完还剩多少"
+        Integer before = take.getRemainBefore() != null ? take.getRemainBefore()
+                : last.size() > 1 ? last.get(1).getRemainAfter() : null;
+        if (before == null || before <= 0) {
+            throw exception(WINE_UNDO_INVALID);
+        }
+        BarShiftLock.Held held = shiftLock.holdIfOpen();
+        LocalDateTime now = LocalDateTime.now();
+        int marked = logMapper.update(null, new LambdaUpdateWrapper<BarWineLogDO>()
+                .set(BarWineLogDO::getUndoneBy, SecurityFrameworkUtils.getLoginUserId())
+                .set(BarWineLogDO::getUndoneAt, now)
+                .eq(BarWineLogDO::getId, take.getId())
+                .isNull(BarWineLogDO::getUndoneAt));
+        if (marked == 0) {
+            throw exception(WINE_UNDO_INVALID);
+        }
+        LambdaUpdateWrapper<BarWineDO> update = new LambdaUpdateWrapper<BarWineDO>()
+                .eq(BarWineDO::getId, wine.getId())
+                .set(BarWineDO::getRemain, before)
+                .set(BarWineDO::getStatus, BarWineDO.STATUS_STORED);
+        // 取酒时拍的照片跟着撤掉：换回之前最近的一张（没有就空）
+        if (take.getPhotoUrl() != null && take.getPhotoUrl().equals(wine.getPhotoUrl())) {
+            update.set(BarWineDO::getPhotoUrl, previousPhoto(wine.getId(), take.getId()));
+        }
+        wineMapper.update(null, update);
+        String who = staffNameService.getNickname(take.getOperatedBy());
+        log(wine.getId(), BarWineLogDO.TYPE_UNDO_TAKE, before, null,
+                "撤销 " + take.getOperatedAt().format(TAKE_AT) + " " + who + "的取酒", held, now);
+    }
+
+    /** 能不能撤销：这一瓶最新的一条记录（latest）是取酒、而且没撤销过。只有店主能撤，由调用的人管 */
+    public static boolean canUndo(BarWineLogDO latest) {
+        return latest != null && Objects.equals(latest.getType(), BarWineLogDO.TYPE_TAKE) && latest.getUndoneAt() == null;
+    }
+
+    /**
+     * logId 那一次取酒是不是已经撤了、而且最近一条就是撤它的那条"撤销取酒"。last 是这一瓶最近的两条记录（晚的在前）：
+     * 撤销记录紧跟在被撤的那条取酒后面（撤的时候锁着这一瓶，中间插不进别的记录），所以看"最近一条是撤销、前一条就是它、它标着撤销了"
+     */
+    private static boolean undoneAlready(List<BarWineLogDO> last, Long logId) {
+        if (last.size() < 2) {
+            return false;
+        }
+        BarWineLogDO latest = last.get(0);
+        BarWineLogDO before = last.get(1);
+        return Objects.equals(latest.getType(), BarWineLogDO.TYPE_UNDO_TAKE)
+                && Objects.equals(before.getType(), BarWineLogDO.TYPE_TAKE)
+                && before.getId().equals(logId) && before.getUndoneAt() != null;
+    }
+
+    /** 这一瓶最近一张还算数的照片（没被撤销的记录上的），撤销掉的那一条不算 */
+    private String previousPhoto(Long wineId, Long undoneLogId) {
+        BarWineLogDO log = logMapper.selectOne(new LambdaQueryWrapperX<BarWineLogDO>()
+                .eq(BarWineLogDO::getWineId, wineId)
+                .ne(BarWineLogDO::getId, undoneLogId)
+                .isNotNull(BarWineLogDO::getPhotoUrl)
+                .isNull(BarWineLogDO::getUndoneAt)
+                .orderByDesc(BarWineLogDO::getId).last("LIMIT 1"));
+        return log == null ? null : log.getPhotoUrl();
+    }
+
+    // ========== 查 ==========
+
+    /**
+     * 还存着的酒，快到期的排前面。keyword 怎么找见类开头第三部分第 2 条；owner 是看的人是不是店主（只有店主能按完整号码找）
+     */
+    public List<BarWineDO> getStoredList(String keyword, boolean owner) {
+        LambdaQueryWrapperX<BarWineDO> wrapper = new LambdaQueryWrapperX<BarWineDO>().eq(BarWineDO::getStatus, BarWineDO.STATUS_STORED);
+        String kw = StrUtil.trim(keyword);
+        if (StrUtil.isNotEmpty(kw)) {
+            if (DIGITS.matcher(kw).matches() && kw.length() == 4) {
+                wrapper.likeLeft(BarWineDO::getCustomerPhone, kw);
+            } else if (DIGITS.matcher(kw).matches() && kw.length() == 11) {
+                if (owner) {
+                    wrapper.eq(BarWineDO::getCustomerPhone, kw);
+                } else {
+                    // 店员输满 11 位：只拿最后 4 位当尾号找，不比前面几位
+                    wrapper.likeLeft(BarWineDO::getCustomerPhone, kw.substring(7));
+                }
+            } else {
+                wrapper.like(BarWineDO::getCustomerName, kw);
+            }
+        }
+        return wineMapper.selectList(wrapper.orderByAsc(BarWineDO::getExpireAt).orderByAsc(BarWineDO::getId));
+    }
+
+    /** 一瓶存酒。店主取得到各种状态的；别人只取得到存着的，取完、作废的报"这瓶存酒不存在" */
+    public BarWineDO get(Long id, boolean owner) {
+        BarWineDO wine = id == null ? null : wineMapper.selectById(id);
+        if (wine == null || (!owner && !Objects.equals(wine.getStatus(), BarWineDO.STATUS_STORED))) {
+            throw exception(WINE_NOT_EXISTS);
+        }
+        return wine;
+    }
+
+    /** 历史（只有店主，控制器里拦）：按完整手机号查这位客人所有的酒（在存、已取完、已作废），晚存的在前 */
+    public List<BarWineDO> history(String phone) {
+        String p = StrUtil.trim(phone);
+        if (p == null || !PHONE.matcher(p).matches()) {
+            throw exception(WINE_HISTORY_PHONE_INVALID);
+        }
+        return wineMapper.selectList(new LambdaQueryWrapperX<BarWineDO>()
+                .eq(BarWineDO::getCustomerPhone, p).orderByDesc(BarWineDO::getId));
+    }
+
+    /** 一瓶的存取记录，晚的在前 */
+    public List<BarWineLogDO> getLogList(Long wineId) {
+        return logMapper.selectList(new LambdaQueryWrapperX<BarWineLogDO>()
+                .eq(BarWineLogDO::getWineId, wineId).orderByDesc(BarWineLogDO::getId));
+    }
+
+    /**
+     * 这几瓶各是哪个营业日存进来的，编号 → 营业日：存入那一条记录上记的营业日（有班是那一班的，没班是那一刻往前推 6 小时的日期）。
+     * 到期日就是从这一天往后数的（类开头第六部分），界面上"存入""来自 A3 · 11-29"写这一天。
+     * 找不到存入记录的（不该有）按存的那一刻往前推 6 小时算
+     */
+    public Map<Long, LocalDate> storedDates(Collection<BarWineDO> wines) {
+        if (wines.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, LocalDate> dates = new HashMap<>();
+        List<BarWineLogDO> logs = logMapper.selectList(new LambdaQueryWrapperX<BarWineLogDO>()
+                .eq(BarWineLogDO::getType, BarWineLogDO.TYPE_STORE)
+                .in(BarWineLogDO::getWineId, wines.stream().map(BarWineDO::getId).toList())
+                .orderByAsc(BarWineLogDO::getId));
+        for (BarWineLogDO log : logs) {
+            if (log.getBizDate() != null) {
+                dates.putIfAbsent(log.getWineId(), log.getBizDate());
+            }
+        }
+        for (BarWineDO w : wines) {
+            if (!dates.containsKey(w.getId()) && w.getStoredAt() != null) {
+                dates.put(w.getId(), BarBizDayService.naturalDate(w.getStoredAt()));
+            }
+        }
+        return dates;
+    }
+
+    /** 这几瓶各自最近的一条记录（看能不能撤销上次取酒），编号 → 记录 */
+    public Map<Long, BarWineLogDO> latestLogs(Collection<Long> wineIds) {
+        if (wineIds.isEmpty()) {
+            return Map.of();
+        }
+        List<Long> ids = logMapper.selectObjs(new QueryWrapper<BarWineLogDO>()
+                        .select("MAX(id)").in("wine_id", wineIds).groupBy("wine_id"))
+                .stream().filter(Objects::nonNull).map(o -> ((Number) o).longValue()).toList();
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        return logMapper.selectList(BarWineLogDO::getId, ids).stream()
+                .collect(Collectors.toMap(BarWineLogDO::getWineId, l -> l, (a, b) -> a.getId() > b.getId() ? a : b));
+    }
+
+    // ========== 存酒的设置 ==========
+
+    /** 新存的酒默认存几天（店主在店铺后台设，没设过是 90）。只读：平台进店看的时候也不往库里插行 */
+    public int defaultDays() {
+        BarWineSettingDO setting = findSetting();
+        return setting == null || setting.getDefaultDays() == null ? BarWineSettingDO.DEFAULT_DAYS : setting.getDefaultDays();
+    }
+
+    /** 店主设默认存放天数：30、60、90、180 选一个。这家店还没有设置那一行就插一行（同时插撞了唯一键就改那一行） */
+    public void saveDefaultDays(int days) {
+        if (!DEFAULT_DAYS_OPTIONS.contains(days)) {
+            throw exception(WINE_DAYS_INVALID);
+        }
+        BarWineSettingDO setting = findSetting();
+        if (setting == null) {
+            BarWineSettingDO created = new BarWineSettingDO();
+            created.setDefaultDays(days);
+            try {
+                settingMapper.insert(created);
+                return;
+            } catch (DuplicateKeyException e) {
+                setting = findSetting();
+            }
+        }
+        BarWineSettingDO update = new BarWineSettingDO();
+        update.setId(setting.getId());
+        update.setDefaultDays(days);
+        settingMapper.updateById(update);
+    }
+
+    private BarWineSettingDO findSetting() {
+        // 不用带条件：底座会自动加上"只看本店"，每家店只有一行
+        return settingMapper.selectOne(new LambdaQueryWrapperX<BarWineSettingDO>().last("LIMIT 1"));
+    }
+
+    // ========== 给人看的字 ==========
+
+    /**
+     * 这一瓶给人看的酒名：有规格的跟在后面，"麦卡伦 12 年 · 整瓶"（从单上存的，单上那一行是什么规格就写什么），没有规格的就是酒名。
+     * 交班单上存取酒那一块用它；商家端照接口回的 productName、specText 自己拼，一个写法
+     */
+    public static String nameOf(BarWineDO wine) {
+        String spec = specOf(wine.getSpecText());
+        return spec == null ? wine.getProductName() : wine.getProductName() + " · " + spec;
+    }
+
+    /**
+     * 余量怎么说：未开封、剩余约 7 成、已取完；整改 E 之前的老记录写"剩余约 3/4"。
+     * 跟商家端 utils/format 的 remainText 一个说法；交班单上存取酒那一块用它拼字（见 BarWineShiftPart）
+     */
+    public static String remainText(int remain) {
+        if (remain >= 100) {
+            return "未开封";
+        }
+        if (remain <= 0) {
+            return "已取完";
+        }
+        if (remain % 10 == 0) {
+            return "剩余约 " + remain / 10 + " 成";
+        }
+        String old = OLD_REMAIN.get(remain);
+        return "剩余约 " + (old != null ? old : remain + "%");
+    }
+
+    /**
+     * 一条记录的说明给人看的样子。存酒详情的记录、交班单上存取酒那一块都用它，一个说法。
+     * 只改延期这一种：库里记的"延到 2026-12-30"写成"延到 12-30"，跟界面上别的日子一样只写月日
+     * （06 第 1.7 节"12-12 到期"；撤销取酒的说明"撤销 11-29 20:02 阿杰的取酒"也只写月日）。
+     * 带年份的日子长，手机上交班单那一行放不下时，会从日子中间断开（"2026-12-"和"30"分在两行）。
+     * 作废的原因、编辑改了什么、撤销的是哪一次，照原样
+     */
+    public static String noteText(BarWineLogDO log) {
+        String note = log.getNote();
+        if (note == null || !Objects.equals(log.getType(), BarWineLogDO.TYPE_EXTEND)) {
+            return note;
+        }
+        Matcher m = EXTEND_NOTE.matcher(note);
+        return m.matches() ? "延到 " + m.group(1) : note;
+    }
+
+    /** 余量的短说法，编辑记录里用："约5成"、"未开封"、老数据"约3/4" */
+    private static String remainShort(int remain) {
+        if (remain >= 100) {
+            return "未开封";
+        }
+        if (remain <= 0) {
+            return "取完";
+        }
+        if (remain % 10 == 0) {
+            return "约" + remain / 10 + "成";
+        }
+        String old = OLD_REMAIN.get(remain);
+        return "约" + (old != null ? old : remain + "%");
+    }
+
+    /** 手机尾号：最后 4 位（店员手里只有这个） */
+    public static String tailOf(String phone) {
+        if (phone == null) {
+            return "";
+        }
+        return phone.length() <= 4 ? phone : phone.substring(phone.length() - 4);
+    }
+
+    private static String orNone(String s) {
+        return StrUtil.isBlank(s) ? "无" : s;
+    }
+
+    /** 编辑记录的说明：改了的几样用"；"连起来，太长截掉 */
+    private static String noteOf(List<String> changes) {
+        String note = String.join("；", changes);
+        return note.length() <= NOTE_MAX ? note : note.substring(0, NOTE_MAX - 1) + "…";
+    }
+
+    // ========== 锁、记录、照片 ==========
+
+    /** 锁住一瓶还存着的酒。必须是这次操作在数据库里做的第一件事（两个人同时取同一瓶，只有一个成功） */
+    private BarWineDO lockStored(Long id) {
+        BarWineDO wine = lockAny(id);
+        if (!Objects.equals(wine.getStatus(), BarWineDO.STATUS_STORED)) {
+            throw exception(WINE_NOT_STORED);
+        }
+        return wine;
+    }
+
+    /** 锁住一瓶酒，不管什么状态 */
+    private BarWineDO lockAny(Long id) {
+        BarWineDO wine = id == null ? null : wineMapper.selectOne(new LambdaQueryWrapperX<BarWineDO>()
+                .eq(BarWineDO::getId, id).last("FOR UPDATE"));
+        if (wine == null) {
+            throw exception(WINE_NOT_EXISTS);
+        }
+        return wine;
+    }
+
+    private BarOrderDO lockOrder(Long id) {
+        return orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
+                .eq(BarOrderDO::getId, id).last("FOR UPDATE"));
+    }
+
+    /** 这一次算哪个营业日：按住了班就是那一班的；没班就是这一刻往前推 6 小时的日期 */
+    private static LocalDate bizDateOf(BarShiftLock.Held held, LocalDateTime now) {
+        return held != null ? held.bizDate() : BarBizDayService.naturalDate(now);
+    }
+
+    /** 记一条记录。remainBefore 只有取酒记（取之前还剩多少，撤销时照它回） */
+    private BarWineLogDO log(Long wineId, int type, int remainAfter, Integer remainBefore, String note,
+                             BarShiftLock.Held held, LocalDateTime now) {
+        return log(wineId, type, remainAfter, remainBefore, note, held, now, null);
+    }
+
+    /** 记一条记录，带上操作编号（只有取酒带：同一家店里一个编号只落下一条） */
+    private BarWineLogDO log(Long wineId, int type, int remainAfter, Integer remainBefore, String note,
+                             BarShiftLock.Held held, LocalDateTime now, String requestId) {
+        BarWineLogDO log = new BarWineLogDO();
+        log.setRequestId(requestId);
+        log.setWineId(wineId);
+        log.setType(type);
+        log.setRemainAfter(remainAfter);
+        log.setRemainBefore(remainBefore);
+        log.setNote(note);
+        log.setOperatedBy(SecurityFrameworkUtils.getLoginUserId());
+        log.setOperatedAt(now);
+        log.setShiftId(held == null ? null : held.id());
+        log.setBizDate(bizDateOf(held, now));
+        logMapper.insert(log);
+        return log;
+    }
+
+    /** 把传好的照片挂到这一条记录上（挂不上报"照片没传上，请重拍"），地址也记在这一条上，回地址 */
+    private String attachPhoto(Long photoId, BarWineLogDO log) {
+        String url = photoService.attach(photoId, BarPhotoDO.BIZ_WINE, log.getId());
+        BarWineLogDO update = new BarWineLogDO();
+        update.setId(log.getId());
+        update.setPhotoUrl(url);
+        logMapper.updateById(update);
+        log.setPhotoUrl(url);
+        return url;
+    }
+
+    private static int nz(Integer v) {
+        return v == null ? 0 : v;
+    }
+
+    // ========== 6.2 开台顺手取酒 ==========
+
+    /** 把这瓶存着的酒标成在某张单的桌上饮用中；orderId 空是取消。那张单得是这家店里占着桌的单 */
+    public void useAt(Long wineId, Long orderId) {
+        BarWineDO wine = wineId == null ? null : wineMapper.selectById(wineId);
+        if (wine == null || !Integer.valueOf(BarWineDO.STATUS_STORED).equals(wine.getStatus())) {
+            throw exception(WINE_NOT_EXISTS);
+        }
+        if (orderId != null && inUseTableNo(orderId) == null) {
+            throw exception(ORDER_NOT_OPEN);
+        }
+        wineMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BarWineDO>()
+                .eq(BarWineDO::getId, wineId).set(BarWineDO::getInUseOrderId, orderId));
+    }
+
+    /** 这张单还占着桌的话，回它的桌号；不占了（清台、撤台、并走）回空 */
+    public String inUseTableNo(Long orderId) {
+        cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO o = orderId == null ? null : useOrderMapper.selectById(orderId);
+        return o == null || o.getOpenKey() == null ? null : o.getTableNo();
+    }
+
+    @Resource
+    private cn.iocoder.yudao.module.bar.dal.mysql.BarOrderMapper useOrderMapper;
+
+}

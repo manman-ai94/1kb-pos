@@ -1,0 +1,55 @@
+// 已结清的那张单：按杯退款（这一笔现金不够退满一瓶）→ 结清后退过款的单没有"反结账"（定好的规矩）→ 账单下面"存酒"那一行出存酒面板
+// 2026-12-08 照减法以后的排法改过。原来后半截（反结账、点一样酒退单赠送）12-06 就走不下去（退过款的单不能反结账），那一段在 flowG4、flowG5 里验
+import { start, check, say, sleep, OUT, dockBtns } from './walk-lib.mjs'
+const { mp, api, end } = await start('结账页：按杯退款、反结账后的退单赠送和存酒入口')
+const y = (fen) => (fen / 100).toFixed(2).replace(/\.00$/, '')
+const valOf = async (selector, i = 0) => { const l = await mp.els(selector); if (!l[i]) return null; return (await mp.send('Element.getDOMProperties', { elementId: l[i].elementId, pageId: l[i].pageId, names: ['value'] })).properties[0] }
+const clsOf = async (selector, i = 0) => { const l = await mp.els(selector); if (!l[i]) return ''; return (await mp.send('Element.getAttributes', { elementId: l[i].elementId, pageId: l[i].pageId, names: ['class'] })).attributes[0] || '' }
+try {
+  const orderId = (await mp.page()).query.orderId
+  const info = async () => api.get('/bar/pay/info', { orderId })
+  let i = await info()
+  const mac = i.settleItems.find((s) => s.productName.includes('麦卡伦'))
+  say('开始：已收', y(i.paid), '退过', y(i.refunded), '｜能按杯退的：', i.settleItems.map((s) => `${s.productName} 分到 ${y(s.share)} 还能退 ${y(s.refundable)} 还能勾 ${s.refundableQty} 杯`).join('、'))
+  await mp.go('/pages/pay/index?orderId=' + orderId); await sleep(1500)
+  check('（减法）进来就已经结清的单：面板不弹，底下那一块写"已结清"', (await mp.els('.sheet.is-open')).length === 0 && (await mp.texts('.pp-dock-lab')).join('').includes('已结清'), '开着 ' + (await mp.els('.sheet.is-open')).length + ' 个；' + (await mp.texts('.pp-dock-top')).join(' ').replace(/\s+/g, ' '))
+  const rows = await mp.texts('.pp-paid-row')
+  const ci = rows.findIndex((t) => t.includes('现金'))
+  check('已收里有现金那一行，带"退款"', ci >= 0 && rows[ci].includes('退款'), rows[ci])
+  await mp.tap('.pp-paid-row', ci); await sleep(900)
+  say('退款面板：', (await mp.texts('.sheet.is-open .pp-rf-title')).join(''), '｜', (await mp.texts('.pp-rf-sub')).join(' / '), '｜能勾的：', (await mp.texts('.pp-cup')).join(' / '), '｜按钮：', (await mp.texts('.pp-rf-go')).join(''), await clsOf('.pp-rf-go'))
+  check('点现金那一行：出来"退款"，列着麦卡伦这一样，什么都没选时按钮是灰的', (await mp.texts('.sheet.is-open .pp-rf-title'))[0] === '退款' && (await mp.texts('.pp-cup')).some((t) => t.includes('麦卡伦')) && (await clsOf('.pp-rf-go')).includes('btn-off'))
+  await mp.tap('.pp-ratio'); await sleep(400)
+  check('点"按比例"：亮起来', (await clsOf('.pp-ratio')).includes('is-on'), await clsOf('.pp-ratio'))
+  await mp.tap('.pp-ratio'); await sleep(400)
+  check('再点一下：回到按杯退', !(await clsOf('.pp-ratio')).includes('is-on'))
+  await mp.tap('.pp-cup .st-plus'); await sleep(600)
+  const want = Math.min(mac.refundable, 110000)
+  const typed = await mp.value('.pp-amount-input', (await mp.els('.pp-amount-input')).length - 1)
+  say('勾了 1 杯："退多少"自己填成', typed, '｜小字：', (await mp.texts('.pp-cups-note')).join(''))
+  check('勾 1 杯麦卡伦："退多少"填成这一笔现金最多能退的 1100', String(typed) === y(want), `填的 ${typed}，该是 ${y(want)}`)
+  check('一笔现金不够退满这一瓶：写"还差 ¥138 · 其他收款接着退"', ((await mp.texts('.pp-cups-note'))[0] || '') === `还差 ¥${y(mac.refundable - want)} · 其他收款接着退`, (await mp.texts('.pp-cups-note')).join(''))
+  await mp.tapText('.pp-rf-reasons .chip', '客人不满意'); await sleep(400)
+  await mp.shot(OUT + '112-退款面板-按杯退.png')
+  await mp.tap('.pp-rf-go'); await sleep(2400)
+  i = await info()
+  const mac2 = (i.settleItems || []).find((s) => s.productName.includes('麦卡伦'))
+  say('退完：已收', y(i.paid), '退过', y(i.refunded), '｜麦卡伦还能退', mac2 ? y(mac2.refundable) + ' 还能勾 ' + mac2.refundableQty + ' 杯' : '（不在列表里了）', '｜页面报错：', (await mp.texts('.pp-err')).join(''))
+  check('确认退款：后端这张单多退了 1100，麦卡伦还能退 138、还能勾 1 杯（钱没退满，不算拿掉）', i.refunds.some((r) => r.amount === want) && mac2 && mac2.refundable === mac.refundable - want && mac2.refundableQty === 1, `退款记录 ${i.refunds.map((r) => y(r.amount)).join('、')}`)
+  say('已收：', (await mp.texts('.pp-paid-row')).join(' / '))
+  check('现金那一行写着"已退 ¥1,100"', (await mp.texts('.pp-paid-row')).some((t) => t.includes('现金') && t.includes('已退 ¥1,100')), (await mp.texts('.pp-paid-row')).find((t) => t.includes('现金')))
+  await mp.shot(OUT + '113-结账页-按杯退以后.png')
+  // ---- 结清后退过款的单不能再反结账（定好的规矩）：底下那一块没有"反结账" ----
+  i = await info()
+  check('（减法）结清后退过款的单：后端不让反结账，底下那一块也没有"反结账"', i.canReopen === false && !(await dockBtns(mp)).some((t) => t.includes('反结账')), `canReopen ${i.canReopen}；按钮 ` + (await dockBtns(mp)).join('|'))
+  // 账单下面的"存酒"那一行
+  check('（减法）账单下面有"存酒"那一行', (await mp.texts('.pp-row')).some((t) => t.includes('存酒')), (await mp.texts('.pp-row')).join(' | '))
+  await mp.tapText('.pp-row', '存酒'); await sleep(1500)
+  const ws = await mp.inside('WineStore')
+  say('存酒面板：', (await ws.texts('.fm-title')).join(''), '｜能点的：', (await ws.taps()).join(' | '))
+  check('点"存酒"：存酒面板出来了', (await ws.has('.sheet.is-open')) === 1)
+  await ws.tap('.wst-wine').catch(() => {}); await sleep(800)
+  say('选酒那一层：', (await ws.texts('.wst-opt')).join(' / '))
+  await mp.shot(OUT + '115-结账页-在单上存酒.png')
+} catch (e) { check('走完这一段', false, e.message) }
+end()

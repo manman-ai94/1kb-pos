@@ -1,0 +1,236 @@
+package cn.iocoder.yudao.module.bar.service;
+
+import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
+import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarPaymentDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarReservationDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarTableDO;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarReservationMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarTableMapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import jakarta.annotation.Resource;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.*;
+
+/**
+ * 预订锁台和定金（6.2，用户 2026-12-09 定"新建预订的入口放空台面板"）。
+ *
+ * 接预订：哪张桌、哪一天、称呼、几位、几点到、定金。一张桌同一天只有一个还没处理的预订，不同的日子可以各有一个。
+ * 按日期隔离（2026-12-10 照 Gemini 验收第 5 项改的；以前不记哪一天，给明天的客人锁了、今天这张桌就用不了）：
+ * - 只有"今晚"的预订锁桌：锁着的桌不能直接开台、不能换桌换过去（BarOrderService.lockFreeTable 会拦）。
+ * - 订了明后天的不锁今晚的桌，到那一天才锁。那一天到了、桌上正好有人：锁不上，这条预订留在"订台管理"里等人处理（客人到了换一张桌，或者退定金）。
+ * - 过了那一天还没处理的（爽约了没人点）：不再锁桌，留在"订台管理"里标"已过期"，等人点退定金或者没收。
+ * "今晚"是营业日：现在往前推 6 小时的日期（过了零点、早上 6 点以前还算前一天）。不跟着班走——班可能好几天没交，客人订的是日历上的哪一天。
+ * 定金只收微信、支付宝：现金进了钱箱要算进这一班的应有现金，这一版先不做（Claude 定的，等用户核对）。
+ * 现在没有真的支付通道，定金是店员收到以后在这里记一笔；接上通道以后要改成出收款码、到账了才锁。
+ *
+ * 钱的规矩：收定金的时候不记收款（钱还不是店里的，是替客人拿着）。之后三条出路：
+ * - 到店开台（arrive）：在这张桌开单，带上预订时定的人数、负责员工、低消；定金这时才记成这张单的一笔收款（实收算在到店那天、那一班），
+ *   结账时自然就抵掉了。定金比这桌的消费还多：结清时把多的那一截退回去（BarPayService.settleWithDeposit）。
+ * - 退定金释台（cancel，不没收）：只把预订记成"退了"。定金从头到尾没进过实收，这里不动钱；钱由店员原路退给客人。
+ * - 爽约没收（cancel，没收）：定金记成一张只有钱、没有酒的单：在这张桌开一张单，低消定成定金那么多（所以应收正好是定金），
+ *   记一笔收款，当场结清清台。实收算在没收那天，今日订单里看得到这一行（reserve_kind = 2）。没有酒，所以不算任何人的业绩。
+ * 每一步都先锁住这张桌的那一行、再锁这条预订（两个人同时点只有一个成；开台、换桌过来也先锁桌，见 BarOrderService.lockFreeTable）；
+ * 到店、没收先把预订的锁放掉（open_key 清空），再去开单。
+ */
+@Service
+public class BarReservationService {
+
+    @Resource
+    private BarReservationMapper reservationMapper;
+    @Resource
+    private BarTableMapper tableMapper;
+    @Resource
+    private BarOrderMapper orderMapper;
+    @Resource
+    private BarOrderService orderService;
+    @Resource
+    private BarPayService payService;
+    @Resource
+    private TransactionTemplate transactionTemplate;
+
+    /** 一张桌同一天只有一个还没处理的预订：桌台编号 × 一亿 + 年月日 */
+    public static long keyOf(Long tableId, LocalDate day) {
+        return tableId * 100_000_000L + day.getYear() * 10000L + day.getMonthValue() * 100L + day.getDayOfMonth();
+    }
+
+    /** 今晚是哪个营业日（现在往前推 6 小时的日期） */
+    public static LocalDate today() {
+        return BarBizDayService.naturalDate(LocalDateTime.now());
+    }
+
+    /** 接预订。reserveDate 不带就是今晚；今晚的要这张桌现在空着（当场锁上），以后的不看桌上有没有人。返回预订的编号 */
+    public Long create(Long tableId, String name, Integer guests, String arriveTime, Integer deposit, Integer method,
+                       Long staffId, Integer minSpend, LocalDate reserveDate, String requestId) {
+        String who = name == null ? "" : name.trim();
+        if (who.isEmpty()) {
+            throw exception(RESERVE_NAME_EMPTY);
+        }
+        String time = arriveTime == null ? "" : arriveTime.trim();
+        if (!time.matches("([01]\\d|2[0-3]):[0-5]\\d")) {
+            throw exception(RESERVE_TIME_INVALID);
+        }
+        int money = deposit == null ? 0 : deposit;
+        if (money < 0 || money > 10_000_000) {
+            throw exception(RESERVE_DEPOSIT_INVALID);
+        }
+        if (money > 0 && (method == null || (method != BarPaymentDO.METHOD_WECHAT && method != BarPaymentDO.METHOD_ALIPAY))) {
+            throw exception(RESERVE_METHOD_INVALID);
+        }
+        int min = minSpend == null ? 0 : minSpend;
+        if (min < 0 || min > 10_000_000) {
+            throw exception(MIN_SPEND_INVALID);
+        }
+        if (staffId != null && !orderService.staffOptions().containsKey(staffId)) {
+            throw exception(ORDER_STAFF_INVALID);
+        }
+        LocalDate now = today();
+        LocalDate day = reserveDate == null ? now : reserveDate;
+        if (day.isBefore(now) || day.isAfter(now.plusDays(90))) {
+            throw exception(RESERVE_DATE_INVALID);
+        }
+        return transactionTemplate.execute(tx -> {
+            // 先锁住这张桌的那一行（开台、换桌过来也先锁它），"锁台"和"开台"同时来只有一个成
+            if (tableId != null) {
+                tableMapper.selectOne(new LambdaQueryWrapperX<BarTableDO>().eq(BarTableDO::getId, tableId).last("FOR UPDATE"));
+            }
+            if (requestId != null) {
+                BarReservationDO done = reservationMapper.selectOne(BarReservationDO::getRequestId, requestId);
+                if (done != null) {
+                    if (done.getTableId().equals(tableId)) {
+                        return done.getId();
+                    }
+                    throw exception(REQUEST_ID_REUSED);
+                }
+            }
+            BarTableDO table = tableId == null ? null : tableMapper.selectById(tableId);
+            if (table == null || !Integer.valueOf(BarTableDO.STATUS_ENABLED).equals(table.getStatus())) {
+                throw exception(TABLE_NOT_EXISTS);
+            }
+            // 订今晚的：这张桌上有单（进行中的、结清了没清台的、搭台的子单）就不能锁。订以后的不看
+            if (day.equals(now) && orderMapper.selectCount(new LambdaQueryWrapperX<BarOrderDO>()
+                    .eq(BarOrderDO::getTableId, tableId).isNotNull(BarOrderDO::getOpenKey)) > 0) {
+                throw exception(RESERVE_TABLE_BUSY, table.getNo());
+            }
+            BarReservationDO r = new BarReservationDO();
+            r.setTableId(tableId);
+            r.setTableNo(table.getNo());
+            r.setOpenKey(keyOf(tableId, day));
+            r.setReserveDate(day);
+            r.setName(who.substring(0, Math.min(32, who.length())));
+            r.setGuests(guests == null || guests < 1 ? 2 : Math.min(99, guests));
+            r.setArriveTime(time);
+            r.setDeposit(money);
+            r.setDepositMethod(money > 0 ? method : null);
+            r.setStaffId(staffId);
+            r.setMinSpend(min);
+            r.setStatus(BarReservationDO.STATUS_LOCKED);
+            r.setCreatedBy(SecurityFrameworkUtils.getLoginUserId());
+            r.setRequestId(requestId);
+            try {
+                reservationMapper.insert(r);
+            } catch (DuplicateKeyException e) {
+                throw exception(day.equals(now) ? RESERVE_TABLE_BUSY : RESERVE_DAY_TAKEN, table.getNo());
+            }
+            return r.getId();
+        });
+    }
+
+    /** 还没处理的预订（今晚的、以后的、过了期没人处理的都在），按日期、几点到、桌号排 */
+    public List<BarReservationDO> locked() {
+        return reservationMapper.selectList(new LambdaQueryWrapperX<BarReservationDO>()
+                .eq(BarReservationDO::getStatus, BarReservationDO.STATUS_LOCKED)
+                .orderByAsc(BarReservationDO::getReserveDate).orderByAsc(BarReservationDO::getArriveTime).orderByAsc(BarReservationDO::getTableNo));
+    }
+
+    /** 这张桌今晚是不是锁着 */
+    public boolean isLocked(Long tableId) {
+        return tableId != null && reservationMapper.selectCount(BarReservationDO::getOpenKey, keyOf(tableId, today())) > 0;
+    }
+
+    /** 客人到店：开台，定金记成这张单的一笔收款。返回开的那张单的编号 */
+    public Long arrive(Long id) {
+        Long tableId = tableOf(id);
+        return transactionTemplate.execute(tx -> {
+            BarReservationDO r = lock(id, tableId);
+            release(r, BarReservationDO.STATUS_ARRIVED);
+            Long orderId = orderService.openOrder(r.getTableId(), r.getGuests(), r.getStaffId(), null, r.getName(), r.getMinSpend());
+            Long paymentId = r.getDeposit() > 0 ? payService.recordDeposit(orderId, r.getDepositMethod(), r.getDeposit(), 1) : null;
+            link(id, orderId, paymentId);
+            return orderId;
+        });
+    }
+
+    /** 取消预订。forfeit 假：退定金释台（不动钱）；真：爽约没收，定金记成一张只有钱的单、算进今天的实收 */
+    public void cancel(Long id, boolean forfeit) {
+        Long tableId = tableOf(id);
+        transactionTemplate.executeWithoutResult(tx -> {
+            BarReservationDO r = lock(id, tableId);
+            release(r, forfeit ? BarReservationDO.STATUS_FORFEITED : BarReservationDO.STATUS_REFUNDED);
+            if (forfeit && r.getDeposit() > 0) {
+                // 不占桌：那张桌今晚正坐着人也照样能没收（过期的、以后日子的预订常常是这样）
+                Long orderId = orderService.openOffTable(r.getTableId(), r.getGuests(), r.getStaffId(), r.getName(), r.getDeposit());
+                Long paymentId = payService.recordDeposit(orderId, r.getDepositMethod(), r.getDeposit(), 2);
+                payService.settle(orderId, true);
+                link(id, orderId, paymentId);
+            }
+        });
+    }
+
+    /** 某个营业日里处理掉的预订（退定金的、没收的），风控日志用。按处理的时间落在这一天的 6 点到第二天 6 点算 */
+    public List<BarReservationDO> canceledOn(LocalDate day) {
+        LocalDateTime from = day.atTime(BarBizDayService.CUT_HOUR, 0);
+        return reservationMapper.selectList(new LambdaQueryWrapperX<BarReservationDO>()
+                .in(BarReservationDO::getStatus, BarReservationDO.STATUS_REFUNDED, BarReservationDO.STATUS_FORFEITED)
+                .ge(BarReservationDO::getHandledAt, from).lt(BarReservationDO::getHandledAt, from.plusDays(1))
+                .orderByDesc(BarReservationDO::getId));
+    }
+
+    /** 这个预订锁的是哪张桌（在事务外面先查出来，事务里好先锁桌） */
+    private Long tableOf(Long id) {
+        BarReservationDO r = id == null ? null : reservationMapper.selectById(id);
+        if (r == null) {
+            throw exception(RESERVE_NOT_LOCKED);
+        }
+        return r.getTableId();
+    }
+
+    /** 先锁桌、再锁这条预订：跟新建预订、开台同一个顺序 */
+    private BarReservationDO lock(Long id, Long tableId) {
+        tableMapper.selectOne(new LambdaQueryWrapperX<BarTableDO>().eq(BarTableDO::getId, tableId).last("FOR UPDATE"));
+        BarReservationDO r = id == null ? null : reservationMapper.selectOne(new LambdaQueryWrapperX<BarReservationDO>()
+                .eq(BarReservationDO::getId, id).last("FOR UPDATE"));
+        if (r == null || r.getStatus() != BarReservationDO.STATUS_LOCKED) {
+            throw exception(RESERVE_NOT_LOCKED);
+        }
+        return r;
+    }
+
+    /** 把锁放掉，记下怎么处理的、谁、几点 */
+    private void release(BarReservationDO r, int status) {
+        reservationMapper.update(null, new LambdaUpdateWrapper<BarReservationDO>()
+                .eq(BarReservationDO::getId, r.getId())
+                .set(BarReservationDO::getOpenKey, null)
+                .set(BarReservationDO::getStatus, status)
+                .set(BarReservationDO::getHandledBy, SecurityFrameworkUtils.getLoginUserId())
+                .set(BarReservationDO::getHandledAt, LocalDateTime.now()));
+    }
+
+    private void link(Long id, Long orderId, Long paymentId) {
+        reservationMapper.update(null, new LambdaUpdateWrapper<BarReservationDO>()
+                .eq(BarReservationDO::getId, id)
+                .set(BarReservationDO::getOrderId, orderId)
+                .set(BarReservationDO::getPaymentId, paymentId));
+    }
+
+}

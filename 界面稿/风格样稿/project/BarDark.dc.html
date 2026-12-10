@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>吧台桌台页：深色</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#8FA8FF}a:hover{color:#B4C4FF}
+@keyframes rise{from{opacity:.35;transform:translateY(12px)}to{opacity:1;transform:none}}
+@keyframes pulseB{0%{box-shadow:0 0 0 0 rgba(143,168,255,.55)}100%{box-shadow:0 0 0 10px rgba(143,168,255,0)}}
+@keyframes arrive{0%{opacity:.5;transform:scale(.94)}60%{opacity:1;transform:scale(1.02)}100%{opacity:1;transform:none}}
+.rise{animation:rise .6s cubic-bezier(.2,.7,.2,1) both}
+.live{animation:pulseB 1.6s ease-out infinite}
+.arrive{animation:arrive .7s cubic-bezier(.2,.7,.2,1) .5s both}
+.tile{transition:transform .2s cubic-bezier(.2,.7,.2,1),box-shadow .2s ease}
+.tile:hover{box-shadow:0 0 0 3px rgba(143,168,255,.18)}
+.tile:active{transform:scale(.98)}
+.press{transition:transform .2s cubic-bezier(.2,.7,.2,1)}
+.press:active{transform:scale(.98)}
+@media (prefers-reduced-motion:reduce){.rise,.live,.arrive{animation:none}}
+</style>
+</helmet>
+<div style="width: 1180px; height: 820px; box-sizing: border-box; display: flex; overflow: hidden; background: #0C0C0E; color: #F2F2F5; font-family: 'Outfit', 'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei', sans-serif">
+
+<nav aria-label="功能" style="width: 88px; box-sizing: border-box; flex-shrink: 0; border-right: 1px solid #232327; padding: 20px 0; display: flex; flex-direction: column; align-items: center; gap: 8px">
+<div aria-hidden="true" style="width: 40px; height: 40px; margin-bottom: 14px; display: flex; align-items: center; justify-content: center">
+<svg width="30" height="30" viewBox="0 0 24 24" fill="#8FA8FF"><path d="M12 2c.6 5.2 4.8 9.4 10 10-5.2.6-9.4 4.8-10 10-.6-5.2-4.8-9.4-10-10 5.2-.6 9.4-4.8 10-10z"></path></svg>
+</div>
+<button class="press" aria-current="page" style="width: 64px; height: 64px; border: 0; border-radius: 18px; background: #161B33; color: #8FA8FF; font: inherit; font-size: 12px; font-weight: 600; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; cursor: pointer">
+<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="7" height="7" rx="2"></rect><rect x="13" y="4" width="7" height="7" rx="2"></rect><rect x="4" y="13" width="7" height="7" rx="2"></rect><rect x="13" y="13" width="7" height="7" rx="2"></rect></svg>
+桌台
+</button>
+<button class="press" style="width: 64px; height: 64px; border: 0; border-radius: 18px; background: transparent; color: #A3A7AE; font: inherit; font-size: 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; cursor: pointer">
+<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h12l-1 6a5 5 0 0 1-10 0z"></path><path d="M12 15v5"></path><path d="M8 20h8"></path></svg>
+点单
+</button>
+<button class="press" style="width: 64px; height: 64px; border: 0; border-radius: 18px; background: transparent; color: #A3A7AE; font: inherit; font-size: 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; cursor: pointer">
+<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3h4v4l2 3v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V10l2-3z"></path><path d="M8 14h8"></path></svg>
+存酒
+</button>
+<button class="press" style="width: 64px; height: 64px; border: 0; border-radius: 18px; background: transparent; color: #A3A7AE; font: inherit; font-size: 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; cursor: pointer">
+<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4h10a1 1 0 0 1 1 1v15l-3-2-3 2-3-2-3 2V5a1 1 0 0 1 1-1z"></path><path d="M9 9h6"></path><path d="M9 13h4"></path></svg>
+交班
+</button>
+<div style="flex-grow: 1"></div>
+<div style="display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 12px; color: #A3A7AE">
+<span style="width: 40px; height: 40px; border-radius: 50%; background: #1C1C21; color: #F2F2F5; display: flex; align-items: center; justify-content: center; font-size: 15px; font-weight: 600">周</span>
+小周
+</div>
+</nav>
+
+<main style="flex-grow: 1; min-width: 0; box-sizing: border-box; padding: 28px 32px; display: flex; flex-direction: column; gap: 22px">
+
+<div class="rise" style="display: flex; align-items: flex-end; justify-content: space-between">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<h1 style="margin: 0; font-size: 30px; line-height: 1; font-weight: 600; letter-spacing: -0.02em">桌台</h1>
+<div style="font-size: 14px; color: #A3A7AE">今晚这一班 · 已开 4 小时 12 分</div>
+</div>
+<div style="display: flex; align-items: center; gap: 20px">
+<div style="display: flex; align-items: baseline; gap: 8px">
+<span style="font-size: 14px; color: #A3A7AE">已收</span>
+<span style="font-size: 24px; font-weight: 500; letter-spacing: -0.02em; font-variant-numeric: tabular-nums">¥6,280</span>
+</div>
+<span class="arrive" style="height: 36px; padding: 0 14px; border-radius: 999px; background: #161B33; color: #8FA8FF; display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600">
+<span class="live" style="width: 8px; height: 8px; border-radius: 50%; background: #8FA8FF; display: inline-block"></span>
+新单 1
+</span>
+</div>
+</div>
+
+<section class="rise" style="animation-delay: .06s; display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; align-items: baseline; gap: 10px">
+<h2 style="margin: 0; font-size: 15px; font-weight: 600">吧台</h2>
+<span style="font-size: 13px; color: #A3A7AE">8 个位 · 1 位有人</span>
+</div>
+<div style="display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 10px">
+<button class="tile" aria-label="吧台 1 号位，空" style="height: 68px; border: 1px solid #2A2A30; border-radius: 16px; background: #121215; color: #A3A7AE; font: inherit; font-size: 16px; cursor: pointer">1</button>
+<button class="tile" aria-label="吧台 2 号位，空" style="height: 68px; border: 1px solid #2A2A30; border-radius: 16px; background: #121215; color: #A3A7AE; font: inherit; font-size: 16px; cursor: pointer">2</button>
+<button class="tile" aria-label="吧台 3 号位，空" style="height: 68px; border: 1px solid #2A2A30; border-radius: 16px; background: #121215; color: #A3A7AE; font: inherit; font-size: 16px; cursor: pointer">3</button>
+<button class="tile" aria-label="吧台 4 号位，空" style="height: 68px; border: 1px solid #2A2A30; border-radius: 16px; background: #121215; color: #A3A7AE; font: inherit; font-size: 16px; cursor: pointer">4</button>
+<button class="tile" aria-label="吧台 5 号位，挂单 268 元" style="height: 68px; border: 1px solid #8A8E96; border-radius: 16px; background: #17171B; color: #F2F2F5; font: inherit; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px">
+<span style="font-size: 13px; color: #A3A7AE">5</span>
+<span style="font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums">¥268</span>
+</button>
+<button class="tile" aria-label="吧台 6 号位，空" style="height: 68px; border: 1px solid #2A2A30; border-radius: 16px; background: #121215; color: #A3A7AE; font: inherit; font-size: 16px; cursor: pointer">6</button>
+<button class="tile" aria-label="吧台 7 号位，空" style="height: 68px; border: 1px solid #2A2A30; border-radius: 16px; background: #121215; color: #A3A7AE; font: inherit; font-size: 16px; cursor: pointer">7</button>
+<button class="tile" aria-label="吧台 8 号位，空" style="height: 68px; border: 1px solid #2A2A30; border-radius: 16px; background: #121215; color: #A3A7AE; font: inherit; font-size: 16px; cursor: pointer">8</button>
+</div>
+</section>
+
+<section class="rise" style="animation-delay: .12s; display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; align-items: baseline; gap: 10px">
+<h2 style="margin: 0; font-size: 15px; font-weight: 600">桌</h2>
+<span style="font-size: 13px; color: #A3A7AE">7 张 · 3 张有人</span>
+</div>
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px">
+
+<button class="tile arrive" style="height: 138px; box-sizing: border-box; padding: 16px; border: 1.5px solid #8FA8FF; border-radius: 20px; background: #161B33; color: #F2F2F5; font: inherit; text-align: left; cursor: pointer; display: flex; flex-direction: column; justify-content: space-between">
+<span style="display: flex; align-items: center; justify-content: space-between">
+<span style="font-size: 20px; font-weight: 600">A1</span>
+<span class="live" style="width: 10px; height: 10px; border-radius: 50%; background: #8FA8FF; display: inline-block"></span>
+</span>
+<span style="display: flex; flex-direction: column; gap: 4px">
+<span style="font-size: 28px; line-height: 1; font-weight: 500; letter-spacing: -0.02em; font-variant-numeric: tabular-nums">¥156</span>
+<span style="font-size: 13px; color: #8FA8FF; font-weight: 600">扫码已付，待出酒</span>
+</span>
+</button>
+
+<button class="tile" style="height: 138px; box-sizing: border-box; padding: 16px; border: 1px solid #2A2A30; border-radius: 20px; background: #121215; color: #A3A7AE; font: inherit; text-align: left; cursor: pointer; display: flex; flex-direction: column; justify-content: space-between">
+<span style="font-size: 20px; font-weight: 600">A2</span>
+<span style="font-size: 13px">空桌</span>
+</button>
+
+<button class="tile" aria-pressed="true" style="height: 138px; box-sizing: border-box; padding: 16px; border: 2px solid #F2F2F5; border-radius: 20px; background: #17171B; color: #F2F2F5; font: inherit; text-align: left; cursor: pointer; display: flex; flex-direction: column; justify-content: space-between">
+<span style="font-size: 20px; font-weight: 600">A3</span>
+<span style="display: flex; flex-direction: column; gap: 4px">
+<span style="font-size: 28px; line-height: 1; font-weight: 500; letter-spacing: -0.02em; font-variant-numeric: tabular-nums">¥486</span>
+<span style="font-size: 13px; color: #A3A7AE">挂单 2 小时 10 分</span>
+</span>
+</button>
+
+<button class="tile" style="height: 138px; box-sizing: border-box; padding: 16px; border: 1px solid #2A2A30; border-radius: 20px; background: #121215; color: #A3A7AE; font: inherit; text-align: left; cursor: pointer; display: flex; flex-direction: column; justify-content: space-between">
+<span style="font-size: 20px; font-weight: 600">A4</span>
+<span style="font-size: 13px">空桌</span>
+</button>
+
+<button class="tile" style="height: 138px; box-sizing: border-box; padding: 16px; border: 1px solid #8A8E96; border-radius: 20px; background: #17171B; color: #F2F2F5; font: inherit; text-align: left; cursor: pointer; display: flex; flex-direction: column; justify-content: space-between">
+<span style="font-size: 20px; font-weight: 600">B1</span>
+<span style="display: flex; flex-direction: column; gap: 4px">
+<span style="font-size: 28px; line-height: 1; font-weight: 500; letter-spacing: -0.02em; font-variant-numeric: tabular-nums">¥392</span>
+<span style="font-size: 13px; color: #A3A7AE">挂单 1 小时 5 分</span>
+</span>
+</button>
+
+<button class="tile" style="height: 138px; box-sizing: border-box; padding: 16px; border: 1px solid #2A2A30; border-radius: 20px; background: #121215; color: #A3A7AE; font: inherit; text-align: left; cursor: pointer; display: flex; flex-direction: column; justify-content: space-between">
+<span style="font-size: 20px; font-weight: 600">B2</span>
+<span style="font-size: 13px">空桌</span>
+</button>
+
+<button class="tile" style="height: 138px; box-sizing: border-box; padding: 16px; border: 1px solid #2A2A30; border-radius: 20px; background: #121215; color: #A3A7AE; font: inherit; text-align: left; cursor: pointer; display: flex; flex-direction: column; justify-content: space-between">
+<span style="font-size: 20px; font-weight: 600">B3</span>
+<span style="font-size: 13px">空桌</span>
+</button>
+
+<button class="tile" style="height: 138px; box-sizing: border-box; padding: 16px; border: 1px dashed #4A4D55; border-radius: 20px; background: transparent; color: #A3A7AE; font: inherit; font-size: 14px; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px">
+<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14"></path><path d="M5 12h14"></path></svg>
+开一张散客单
+</button>
+
+</div>
+</section>
+
+<section class="rise" style="animation-delay: .18s; display: flex; flex-direction: column; gap: 4px">
+<h2 style="margin: 0 0 4px; font-size: 15px; font-weight: 600">刚刚</h2>
+<div style="display: flex; align-items: center; gap: 14px; height: 40px; font-size: 14px; border-bottom: 1px solid #232327">
+<span style="width: 48px; color: #A3A7AE; font-variant-numeric: tabular-nums">00:11</span>
+<span style="flex-grow: 1"><span style="font-weight: 600">A1</span> 客人扫码下单，长岛冰茶 ×2</span>
+<span style="color: #8FA8FF; font-weight: 600; font-variant-numeric: tabular-nums">已付 ¥156</span>
+</div>
+<div style="display: flex; align-items: center; gap: 14px; height: 40px; font-size: 14px; border-bottom: 1px solid #232327">
+<span style="width: 48px; color: #A3A7AE; font-variant-numeric: tabular-nums">23:58</span>
+<span style="flex-grow: 1"><span style="font-weight: 600">吧 5</span> 小周加单，威士忌酸 ×1</span>
+<span style="color: #A3A7AE; font-variant-numeric: tabular-nums">挂单 ¥268</span>
+</div>
+<div style="display: flex; align-items: center; gap: 14px; height: 40px; font-size: 14px">
+<span style="width: 48px; color: #A3A7AE; font-variant-numeric: tabular-nums">23:40</span>
+<span style="flex-grow: 1"><span style="font-weight: 600">B2</span> 结账，微信</span>
+<span style="color: #A3A7AE; font-variant-numeric: tabular-nums">已收 ¥312</span>
+</div>
+</section>
+
+</main>
+
+<aside aria-label="A3 这张单" class="rise" style="animation-delay: .1s; width: 340px; box-sizing: border-box; flex-shrink: 0; border-left: 1px solid #232327; background: #101013; padding: 28px 24px 24px; display: flex; flex-direction: column">
+<div style="display: flex; align-items: center; justify-content: space-between">
+<h2 style="margin: 0; font-size: 34px; line-height: 1; font-weight: 600; letter-spacing: -0.02em">A3</h2>
+<span style="height: 28px; padding: 0 12px; border-radius: 999px; background: #1C1C21; color: #F2F2F5; display: inline-flex; align-items: center; font-size: 13px; font-weight: 500">挂单中</span>
+</div>
+<div style="margin-top: 8px; font-size: 13px; color: #A3A7AE">开了 2 小时 10 分 · 小周开的单</div>
+
+<div style="margin-top: 18px; display: flex; flex-direction: column">
+<div style="display: flex; align-items: center; gap: 10px; height: 44px; font-size: 15px; border-bottom: 1px solid #232327"><span style="flex-grow: 1">金汤力</span><span style="color: #A3A7AE">×2</span><span style="width: 56px; text-align: right; font-variant-numeric: tabular-nums">¥136</span></div>
+<div style="display: flex; align-items: center; gap: 10px; height: 44px; font-size: 15px; border-bottom: 1px solid #232327"><span style="flex-grow: 1">长岛冰茶</span><span style="color: #A3A7AE">×1</span><span style="width: 56px; text-align: right; font-variant-numeric: tabular-nums">¥78</span></div>
+<div style="display: flex; align-items: center; gap: 10px; height: 44px; font-size: 15px; border-bottom: 1px solid #232327"><span style="flex-grow: 1">精酿 IPA</span><span style="color: #A3A7AE">×3</span><span style="width: 56px; text-align: right; font-variant-numeric: tabular-nums">¥144</span></div>
+<div style="display: flex; align-items: center; gap: 10px; height: 44px; font-size: 15px; border-bottom: 1px solid #232327"><span style="flex-grow: 1">威士忌酸</span><span style="color: #A3A7AE">×1</span><span style="width: 56px; text-align: right; font-variant-numeric: tabular-nums">¥72</span></div>
+<div style="display: flex; align-items: center; gap: 10px; height: 44px; font-size: 15px; border-bottom: 1px solid #232327"><span style="flex-grow: 1">薯条</span><span style="color: #A3A7AE">×1</span><span style="width: 56px; text-align: right; font-variant-numeric: tabular-nums">¥38</span></div>
+<div style="display: flex; align-items: center; gap: 10px; height: 44px; font-size: 15px"><span style="flex-grow: 1">花生</span><span style="color: #A3A7AE">×1</span><span style="width: 56px; text-align: right; font-variant-numeric: tabular-nums">¥18</span></div>
+</div>
+
+<div style="flex-grow: 1"></div>
+
+<div style="display: flex; align-items: baseline; justify-content: space-between; padding: 16px 0">
+<span style="font-size: 14px; color: #A3A7AE">合计</span>
+<span style="font-size: 36px; line-height: 1; font-weight: 500; letter-spacing: -0.03em; font-variant-numeric: tabular-nums">¥486</span>
+</div>
+<div style="display: flex; flex-direction: column; gap: 10px">
+<button class="press" style="height: 56px; border: 0; border-radius: 999px; background: #8FA8FF; color: #0C0C0E; font: inherit; font-size: 17px; font-weight: 600; cursor: pointer">结账出码</button>
+<button class="press" style="height: 56px; border: 1px solid #3A3A42; border-radius: 999px; background: transparent; color: #F2F2F5; font: inherit; font-size: 17px; font-weight: 500; cursor: pointer">加单</button>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px">
+<button class="press" style="height: 44px; border: 0; border-radius: 12px; background: transparent; color: #A3A7AE; font: inherit; font-size: 14px; cursor: pointer">换桌</button>
+<button class="press" style="height: 44px; border: 0; border-radius: 12px; background: transparent; color: #A3A7AE; font: inherit; font-size: 14px; cursor: pointer">并单</button>
+<button class="press" style="height: 44px; border: 0; border-radius: 12px; background: transparent; color: #A3A7AE; font: inherit; font-size: 14px; cursor: pointer">存酒</button>
+</div>
+</div>
+</aside>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1180,"height":820}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

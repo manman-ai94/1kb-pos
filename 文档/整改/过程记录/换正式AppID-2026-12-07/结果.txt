@@ -1,0 +1,22 @@
+换正式 AppID 以后在微信开发者工具里验的两段（原样输出）
+时间：北京时间 2026-12-07 19:50（本机 2026-12-07 03:50 PST）
+
+== 一、连体验环境的包（app/dist/tiyan/mp-weixin，域名校验开着，端口 9421）：脚本/check-tiyan-mp.mjs ==
+AppID： wxcc359084a4ef3c59 develop ｜现在在： pages/login/index
+直接发请求： {"ok":false,"errMsg":"request:fail url not in domain list"}
+登录页上的提示： 连不上服务器 ｜还在： pages/login/index
+警告和报错： 1 {"type":"warn","args":["wx.getSystemInfoSync is deprecated.Please use wx.getSystemSetting/wx.getAppAuthorizeSetting/wx.getDeviceInfo/wx.getWindowInfo/wx.getAppBaseInfo instead."]}
+
+== 二、连本机后端的包（app/dist/build/mp-weixin，端口 9420）：脚本/check-local.mjs ==
+模拟器里这个小程序的 AppID： wxcc359084a4ef3c59 版本类型： develop
+现在在： pages/login/index
+用本机演示店店主登录以后在： pages/home/index
+导航： 工作台、桌台、存酒、记账、业绩、我的
+报错条数： 0 
+退回登录页： pages/login/index
+
+== 三、用户在小程序后台存上服务器域名以后，连体验环境的包再试一次（北京时间 2026-12-08 00:23）：脚本/check-tiyan-mp.mjs ==
+AppID： wxcc359084a4ef3c59 develop ｜现在在： pages/login/index
+直接发请求： {"ok":true,"status":200,"code":1002000000,"msg":"登录失败，账号密码不正确"}
+登录页上的提示： 账号或密码不正确 ｜还在： pages/login/index
+警告和报错： 1 {"type":"warn","args":["wx.getSystemInfoSync is deprecated.Please use wx.getSystemSetting/wx.getAppAuthorizeSetting/wx.getDeviceInfo/wx.getWindowInfo/wx.getAppBaseInfo instead."]}

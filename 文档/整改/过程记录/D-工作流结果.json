@@ -1,0 +1,1265 @@
+{
+ "pkgResults": [
+  {
+   "name": "D0 地基",
+   "changed": [
+    "/Users/man/酒吧收银系统/代码/backend/sql/bar/040_promo_scope.sql（新）：bar_promo 加 scope（json，[{kind 1 分类/2 酒款, id, name}]，空=整单，打折满减都能用）；category_ids 只改说明（整改 D 起不再读写）",
+    "/Users/man/酒吧收银系统/代码/backend/sql/bar/041_order_discount.sql（新）：bar_order 加 rate_by、reduce_by、wipe_by、manual_floor、promo_off、promo_by、promo_rule（json）；bar_order_item 加 promo_off；bar_order_settle 加 promo_off、rate_by、reduce_by、wipe_by、promo_by；discount_by（两张表）、wipe_off、groupon_off、items 只改说明；新表 bar_order_discount_log（带 tenant_id 等六栏，idx_tenant_order）",
+    "/Users/man/酒吧收银系统/代码/backend/sql/bar/042_adjust_made.sql（新）：bar_order_item 加 void_made_quantity，ordered_by 改可空；bar_order_adjust 加 promo_name、after_made、made_set_by。from_gift、ref_id、split_of 和三个索引是 B 的 023 已经加的（SHOW COLUMNS/SHOW INDEX 查过），没再加",
+    "/Users/man/酒吧收银系统/代码/backend/sql/bar/043_refund_item.sql（新）：新表 bar_refund_item（refund_id、order_id、settle_id、item_id、product_id、product_name、ordered_by 可空、quantity、amount；idx_tenant_refund、idx_tenant_settle）；bar_refund 加 share_mode",
+    "/Users/man/酒吧收银系统/代码/backend/sql/bar/044_commission_backdate.sql（新）：bar_commission_rule 加 backdated",
+    "/Users/man/酒吧收银系统/代码/backend/sql/bar-later/045_backfill_d.sql（新，联调时挪进 sql/bar/）：照方案 2.2 六步补老数据（category_ids→scope、赠送记录补优惠名、用着预设优惠的单挪到 promo_off、进行中的补 promo_rule、手动三个位置记给 discount_by、结清记录同样拆开），每句都带“没补过”的条件",
+    "dal/dataobject/BarOrderDO.java：@TableName 加 autoResultMap；加 rateBy、reduceBy、wipeBy、manualFloor、promoOff、promoBy、promoRule（JacksonTypeHandler）和内部类 PromoRule{type, rate, scope(List<BarPromoDO.ScopeItem>), threshold, reduce, days, startTime, endTime, positionIds}；discountBy 标“不再读写”；类注释写三个位置、应收公式、JSON 栏写法",
+    "dal/dataobject/BarOrderItemDO.java：加 voidMadeQuantity、promoOff；orderedBy 说明加“客人自助是空”",
+    "dal/dataobject/BarOrderAdjustDO.java：加 promoName、afterMade、madeSetBy（fromGift、refId、splitOf 是 B 加的）",
+    "dal/dataobject/BarPromoDO.java：加 scope（List<ScopeItem>，JacksonTypeHandler）、内部类 ScopeItem{kind, id, name}、常量 KIND_CATEGORY=1、KIND_PRODUCT=2；categoryIds 留着标 @Deprecated",
+    "dal/dataobject/BarOrderSettleDO.java：加 promoOff、rateBy、reduceBy、wipeBy、promoBy；Item 加 promoOff、specText、unitPrice",
+    "dal/dataobject/BarRefundDO.java：加 shareMode 和常量 SHARE_BY_ITEM=1、SHARE_PRORATE=2",
+    "dal/dataobject/BarCommissionRuleDO.java：加 backdated",
+    "dal/dataobject/BarShiftDO.java：Report 加 promoOffCount/promoOffAmount、promoCount/promoAmount、promos（List<PromoLine>，初值空列表）、voidMadeCount/voidMadeAmount，giftCount/giftAmount、discountAmount 改说明；OperatorLine 加 promoOff、promoAmount、voidMadeAmount；AdjustLine 加 promoName、afterMade、madeSetByName；新内部类 PromoLine{promoId, name, count, amount}",
+    "dal/dataobject/BarOrderDiscountLogDO.java（新）：ACTION_RATE…ACTION_PROMO_GONE 八个常量",
+    "dal/dataobject/BarRefundItemDO.java（新）",
+    "dal/mysql/BarOrderDiscountLogMapper.java、BarRefundItemMapper.java（新，BaseMapperX 写法）",
+    "enums/ErrorCodeConstants.java：照方案 3.4 加 16 个（004_040–043、005_040–041、006_040–043、012_040、013_040、015_040–043，用前查过没被占）；PROMO_ONE_PER_ORDER 文字压成“已用「{}」”；PROMO_OUT_OF_TIME 标“不再用”",
+    "service/BarPermService.java：只加 floorOf(userId)（店主 10、没分岗位 100、空也回 100）；类注释第四部分补一句“单上正在用的那条按存下的岗位名单查”",
+    "service/BarBizDayService.java：只加 static weekOf(day)（周一到周日）",
+    "service/BarShareService.java（新）：allocate（照 BarStatsService 原样一份）、split、replay（静态四参带收款；实例三参自己取收款）、replayOf(s)、linesOf、paymentsOf、lineValues、key、userOf、SELF_ORDER；结果用 record：Line、ItemShare、Split、Replay；类开头注释照 3.3",
+    "service/BarDiscountLogService.java（新）：log(orderId, action, before, after, byUserId[, held])（班次只普通读一下，不按住不开班）、list(orderId)（晚的在前）、rateText/reduceText/manualText/wipeText/promoText/text",
+    "/Users/man/酒吧收银系统/代码/tests/lib.mjs：加 wipe(who, orderId, wipeZero)、setBatchTime(shop, batchId, orderedAt, bizDate?)、setOrderedByNull(shop, itemId)；A、B、C 加的帮手都没动",
+    "/Users/man/酒吧收银系统/代码/tests/fix-d-isolation.test.mjs（新）：5 条——两张新表带 tenant_id；优惠记录、按杯退款、退单预览 B 店碰不到 A 店（这 3 条要 D1 的接口，没接上时自己标跳过）；出品、业绩排行、提成表里没有 A 店的人和班（现在就能跑）"
+   ],
+   "deviations": [
+    "新加的栏写了 AFTER，按意思排在一起（比如 promo_off 排在 promo_name 后面）。方案说不写 AFTER，理由是 A、B、C 也在同时改这几张表。现在 A、B、C 都做完了，栏的位置已经定了，那个理由不成立了。顺手改了几栏的说明（category_ids、两张表的 discount_by、wipe_off、groupon_off、items），只改说明不动数据",
+    "BarShiftDO 比方案多三个字段：Report 加 promoOffCount、promoOffAmount（预设优惠里打折满减让的那部分），OperatorLine 加 promoOff。原因：方案里的 promoAmount 把按优惠送的酒也算进去了，而 discountAmount 只含打折满减那部分。商家端认老交班单靠的是“打折+减免+抹零 ≠ discountAmount”，D 做完以后会把新交班单错认成老的。有了这几个字段，可以改成 打折+减免+抹零+promoOffAmount = discountAmount 来认",
+    "BarShareService 的接口跟方案不完全一样，以实际代码为准：(1) C 的实际做法是“退套餐券只扣它付的那一行套餐”（fix-c-groupon-perf 测的就是这个），要用到收款，所以 replay 多一个 payments 参数（静态四参）；同时保留方案的三参写法（实例方法，自己从库里取收款）；另加 replayOf(s)、linesOf、paymentsOf 三个取数的小方法。(2) split、replay、lineValues、allocate 都写成静态的，不查库。(3) Split 里多给了 weights（单数用）和 setPart；ItemShare 多了 key、specText、grouponId。(4) Replay 多给了每笔退款之后的累计（cumulativeBefore、cumulativeAfter），D2 按行扣回提成要用",
+    "lineValues 自己检查勾的杯，不对就报 REFUND_ITEMS_INVALID（没勾、明细不在那次结清里、不是单点的酒、杯数不对、重复了）。另外：勾的是这样酒剩下的全部杯数时，值就是还剩的全部钱，不再用 round(分到的×杯数÷份数)。原因：照方案的公式一杯一杯退，最后会剩几分钱退不出来（100 分 3 杯就差 1 分）",
+    "单数：方案 3.0.8 写的是“分到大于 0 的人 +1”，整单免成 0 元的单就会少数。Split 照原来的口径给了 weights（收钱的酒的原价，大于 0 就算一单），这样数出来跟原来一样。用哪个由 D2 定，写在 needOthers 里",
+    "canUsePromoPositions 是 B 已经写好的静态方法 (Perms, Collection<Long>)，canUsePromo 本来就转调它，所以 D0 只加了 floorOf。floorOf(空) 回 100（谁都能改），对应方案里“老数据没记给的人，照原来谁都能改”",
+    "BarDiscountLogService 比方案多：一个带 BarShiftLock.Held 的 log 重载（这次操作已经按住了班的，比如退单后自动降减免，就记那一班）；几个写字的小方法 manualText、wipeText、promoText、text（照方案的例子“打折 无 → 8 折”“减 ¥13.60 → 减 ¥6.80”）",
+    "KIND_CATEGORY、KIND_PRODUCT 两个常量放在 BarPromoDO 上（方案没说放哪）。单上存的样子 PromoRule.scope 直接用 BarPromoDO.ScopeItem，D3 照抄就行，不用转换。核心的 BarPermService 本来就引用了 BarPromoDO，所以没有多出新的依赖方向",
+    "lib.mjs 的 setBatchTime：bizDate 可以不传，不传就按下单时间往前推 6 小时算营业日（跟后端没有班时的算法一样）",
+    "fix-d-isolation：要 D1 接口的那 3 条，接口没接上（报 404）时自己标“跳过”，不算失败，所以现在跑全部测试照样是绿的；联调时会自动真跑。另外加了出品、提成表那条现在就能跑的。退单预览那条把 {ok:false} 也算作拦住了：方案说预览遇到做不了的回原因，不一定报错；只要求不能带出 A 店的应收"
+   ],
+   "needOthers": [
+    "D2（BarShiftService.report）：要填 Report.promoOffCount、promoOffAmount 和 OperatorLine.promoOff，保证 discountAmount = 打折+减免+抹零+promoOffAmount，个人那一行同理。不填的话，用了预设优惠的新交班单会被商家端当成老交班单",
+    "D4-0（app/src/api/bar.ts）：ShiftReport 加上面这些新字段，再加 promoCount、promoAmount、promos、voidMadeCount、voidMadeAmount；OperatorLine 加 promoOff、promoAmount、voidMadeAmount；AdjustLine 加 afterMade、madeSetByName、promoName。认老交班单的判断改成 r.rateAmount + r.reduceAmount + r.wipeAmount + (r.promoOffAmount || 0) !== r.discountAmount",
+    "D2（BarStatsService、BarPerfService）：换成 BarShareService 时，退款一律用 shareService.replay(s, refunds, lines)（会自己取收款）或静态四参版带上收款，不然退套餐券会被当成按比例退。单数要跟原来一样，就按 Split.weights 大于 0 数。另外：按方案改成“按行扣回提成”以后，fix-c-groupon-perf 里阿强那一条（一份套餐加一杯金汤力，退套餐券）的扣回会从 13.87 变成 20.00（套餐那一行全扣回），跟“fix-c-groupon-perf 要照样过”冲突，D2 要定是保留按人扣回，还是按规矩变了改测试并写进完成记录",
+    "D3（BarPromoService）：保存 scope 时把 category_ids 一起清成空（LambdaUpdateWrapper.set(BarPromoDO::getCategoryIds, null)），或者整单存成 []。不然从现在到联调这段时间，要是有人用新代码把一条老的“按分类打折”改成了整单，联调跑 045 第 1 步时会照留下的 category_ids 把分类范围又补回去。PROMO_ONE_PER_ORDER 的文字已经改成“已用「{}」”。写 promo_rule、scope 照 DO 注释：用 wrapper 写时先 JsonUtils.toJsonString",
+    "D1：BarSettleService.record 要写结清记录的新栏和 items 每一行的 promoOff、specText、unitPrice，BarShareService 才算得出“预设优惠只落在打了折的那几杯上”。按杯退款的流程：查完操作编号以后调 shareService.replayOf(结清记录) → BarShareService.lineValues(...)（勾的不对它会报 REFUND_ITEMS_INVALID）→ 退款金额不能超过这几样加起来（REFUND_ITEMS_TOO_MUCH）→ BarShareService.allocate(退款金额, values) 摊开，每样写一条 BarRefundItemDO，share_mode 用 BarRefundDO.SHARE_BY_ITEM、SHARE_PRORATE。优惠改动记录用 BarDiscountLogService.log（这次已经按住了班的，把 held 传进去）",
+    "联调：把 /Users/man/酒吧收银系统/代码/backend/sql/bar-later/045_backfill_d.sql 挪进 sql/bar/，要跟 D3 的新代码同一次上（restart-backend 会先跑它）。在 045 跑之前，按老写法用着预设优惠的进行中的单（打折记在 discount_rate 里），被新代码重算时会让两遍。测试都是新建的店，碰不到，但本机库里别的老单会有这个情况。另外要删掉 BarPromoDO.categoryIds；跑 fix-d-isolation 时确认输出里没有“跳过”"
+   ],
+   "unfinished": [
+    "fix-d-isolation 里要 D1 接口的 3 条（优惠记录、按杯退款、退单预览）现在是“跳过”，要等联调时真跑",
+    "045 按方案只在副本库上跑过，本机库没跑，联调时才跑"
+   ],
+   "checks": "【构建】build-locked.sh 通过，新加的类都在 jar 里。\n【副本库】把 数据库备份/barpos-20261201-033124.sql.gz 恢复到临时库 barpos_d0_check：\n- 改之前的底数：结清记录四样之和对不上 0 条；用了预设优惠的结清记录 357 条（其中反结账 62 条），单 509 张（进行中 276 张）。\n- 040–044 都跑通了。\n- 045 第一遍改到的行数：scope 90 条、赠送优惠名 198 条、挪到 promo_off 的单 509 张、补 promo_rule 276 张、手动的 rate_by/reduce_by/wipe_by 1040/422/102 张、结清记录挪了 357 条、结清记录的三个人 877/420/63 条。第二遍 11 句全是 0 行，7 张表的 CHECKSUM 和行数一样。\n- 跑完核对：8108 条结清记录五样加起来全等于合计 − 应收，没有负数；照 D 的公式重算应收、重拆五样，全跟存的一样；6622 张进行中的单（276 张用着预设优惠）新公式算的应收跟补之前老公式算的 0 张不一样，15189 张单全比也是 0；90 条优惠的 scope 都搬全了，没有找不到的分类。\n- 查完临时库已删。\n【本机库】先 backup-db.sh（数据库备份/barpos-20261201-040224.sql.gz），restore-check 通过（86 张表、1533111 行逐表一致）；再 restart-backend.sh --build 跑了 040–044，后端起来了。本机库表结构跟副本库逐栏一样；10 个数据对象的字段跟表的栏一一对上。\n【BarShareService 对真数据】在副本库上逐条比整改 C 的老算法：8108 条结清记录，每个人、每一行分到的全跟 BarStatsService.allocateOrder / BarPerfService.rowShares 一样，加起来都等于应收；1520 笔结清后退款，每个人扣的全跟 allocateRefund 一样（0 处不同）。方案里的例子都对：3.0.8 业绩 54.40/30.00；3.0.9 按杯退只扣小周 68、按比例扣阿杰 64.57/小周 3.43、先按杯再按比例不会扣过头；C 的 o5、o6 四种退款各扣对的人；100 分 3 杯一杯一杯退完正好 100；套餐那一行勾不了。\n【JSON 栏】在一家临时店里照 045 的写法写进 promo_rule 和 scope，再走 /bar/pay/info、/bar/order/get、/bar/order/open-list、/bar/promo/list 都读得回来、不报错，查完删店。\n【测试帮手】在一家临时店里试过：setBatchTime（凌晨下的算前一天、传了营业日照传的、改不了别家店的、格式不对报错）、setOrderedByNull 都对；wipe 现在回 404（等 D1）。\n【自动测试】node --test tests/ 连跑两遍：308 条，305 过、0 失败、3 跳过（就是 fix-d-isolation 里要 D1 的那 3 条）。原来的 303 条全过。\n【没跑的】这一包没改商家端和店铺后台的文件，所以没跑那两个类型检查。\n【顺带看到的老数据（没动）】老测试店 tenant 347 里：单 251 的合计是 −340 元；单 250 一笔 78 元的收款被退了 4 次 78（A 修好之前的并发老毛病）。BarShareService 跟 C 的老算法在这张单上扣的一样多（都扣过头 234 元），不是 D 带来的。"
+  },
+  {
+   "name": "D4-0 商家端共用",
+   "changed": [
+    "/Users/man/酒吧收银系统/代码/app/src/api/bar.ts：OrderItem 加 promoOff、voidMadeQuantity；新错误码常量 PAY_REPLACES_PROMO=1100005040、PROMO_REPLACES_MANUAL=1100015040（另加 BATCH_MOVED=1100004043）；Payment 补 grouponItemId",
+    "/Users/man/酒吧收银系统/代码/app/src/api/bar.ts：PayInfo 的 discountRate、reduceAmount 改成只算手动的，discount 含预设优惠；加 promoOff、promoByName/rateByName/reduceByName/wipeByName、giftPromo、logs、settleItems；新类型 GiftPromo、DiscountLog、SettleItem，新函数 cupValue()（按杯退时勾几杯值多少，算法跟方案 3.0.9 一样）",
+    "/Users/man/酒吧收银系统/代码/app/src/api/bar.ts：AdjustLog 加 afterMade、madeSetByName、promoName；加 ADJUST_VOID/ADJUST_GIFT；AdjustRow 加 afterMadeQuantity；mergeAdjusts 把拆开的几条合成一行时一并合这几样（B 的写法保留）；新 adjustTags()，今日订单、交班单、结账页明细共用的小标签（出品后退用红、赠送/含赠 N、记为未出品 · 小周、优惠）",
+    "/Users/man/酒吧收银系统/代码/app/src/api/bar.ts：setDiscount(orderId, rate, reduce, confirmReplace?) 不再传抹零；新 setWipe(orderId, wipeZero)；新类型 AdjustPart，voidItem 加 part、notMade；新 previewAdjust(itemId, 'void'|'gift', quantity, part?, notMade?) 和 AdjustPreview；refund 加 lines、prorate，新类型 RefundPick",
+    "/Users/man/酒吧收银系统/代码/app/src/api/bar.ts：BossBoard 加 voidMadeCount/Amount、voidMadeBy、promoCount/Amount；新常量 SELF_ORDER=0（客人自助）；ShiftReport 加 promoOffCount/Amount、promoCount/Amount、promos、voidMadeCount/Amount，operators 加 promoOff、promoAmount、voidMadeAmount；isOldReport 改成跟 D0 的 BarShiftDO 一样的认法",
+    "/Users/man/酒吧收银系统/代码/app/src/api/bar.ts：PerfLine 加 owner；PerfBoard、PerfMine 加 grouponCount?；新 PerfRule/PerfRuleProduct/PerfRuleGroupon 和 getPerfRule()（给 RuleSheet 用）",
+    "/Users/man/酒吧收银系统/代码/app/src/api/bar.ts：OutputRange 改成 day/shift/week/month；新 OutputQuery；OutputRow 加 voidMadeQuantity；OutputBoard 加 shiftId、shiftText、prevShiftId、nextShiftId、promoGiftQuantity、voidMadeQuantity；getOutputBoard 收 OutputQuery，也收单个 range，老的 'today' 当 'day'",
+    "/Users/man/酒吧收银系统/代码/app/src/api/bar.ts：Promo 去掉 inTime，加 scopeText、state（新类型 PromoState：on/gifted/ok/no/blocked）、hint、off、canTouch；getUsablePromos(orderId?)；applyPromo 加 confirmReplace?；新 getPromoUsage(range)，类型 PromoUsage/PromoUseLine/PromoUsageRange；A/B/C 加的 mergeAdjusts、赠送额度、改密码、团购类型和接口都保留",
+    "/Users/man/酒吧收银系统/代码/app/src/App.vue：两行胶囊 chip is-two 加 chip-sub（选中时小字变深）；点两下确认 chip.is-confirm（银色描边、白字）；kv-row/kv-key/kv-note/kv-val/is-total（规则摘要、优惠用量这种几行的清单）；pager/pager-btn/pager-icon/pager-prev/pager-text（‹ 今天 › 翻页）；tg 的说明补上中性用法（赠送、含赠、记为未出品、已删除）和 tg-red 用法（出品后退、已出品）"
+   ],
+   "deviations": [
+    "setDiscount 第 4 个参数类型只收 true（confirmReplace?: true），不收 boolean。原因：这个位置原来是抹零（布尔），收 boolean 的话结账页老写法 setDiscount(…, wipe) 照样能编译，但意思会悄悄变成“确认换”，抹零开着时就跳过确认。改成只收 true 以后老写法会编译报错。手里是布尔变量的写 x || undefined",
+    "ShiftReport 按 D0 已经写好的 BarShiftDO 多加了 promoOffCount、promoOffAmount 和 operators.promoOff（方案 3.2、4.2 里没有）；isOldReport 改成“打折 + 减免 + 抹零 + promoOffAmount ≠ 合计”，跟 BarShiftDO 注释里写的一样。原因：方案的 promoAmount 含按优惠送的酒，拿它做不了这个等式",
+    "方案 5.1 没列、我加了的：BATCH_MOVED、ADJUST_VOID/ADJUST_GIFT、SELF_ORDER 三个常量；getPerfRule 和 PerfRule 类型（RuleSheet 要用 /bar/perf/rule，5.1 漏了）；cupValue()（结账页填“退多少”的默认值，跟后端同一个算法，免得填多了被拒）；adjustTags()（今日订单归 D4a、交班单归 D4b，标签写法收在一处，两边才一致）；App.vue 的 kv-row 和 pager（PerfPanel、RuleSheet、PromoUsageSheet 和出品页翻页都要用，小程序里组件之间不能共用组件自己的样式）",
+    "PerfBoard/PerfMine.grouponCount 这个字段名是我起的（照 fixedCount 的叫法）。任务里只说“接口没回套餐的个数，归 D2”，方案里没写名字。设成可选，没回就当 0",
+    "getOutputBoard 除了 OutputQuery，也收单个 range 字和老的 'today'（当 'day' 发出去），跟后端“老的 today 当 day”一个意思。这样 home/index.vue 里现有的 getOutputBoard('today') 照样能编译。OutputRange 类型本身已经去掉了 'today'",
+    "previewAdjust 的 type 收 'void' | 'gift'（跟 ItemAdjust 发出来的值一样），发给后端前换成 1 / 2",
+    "两行胶囊要写成 <view class=\"chip is-two\"><text>名字</text><text class=\"chip-sub\">…</text></view>，比方案多一个 is-two。原因：原来的 chip 是固定 36 高的单行胶囊，小程序不支持 :has()，没法只靠 chip-sub 自动变成两行",
+    "mergeAdjusts 合出来那一行的 fromGift 改成“退掉的全是送出去的”。B 原来取的是先碰到的那一条的值，现在的页面都没读它",
+    "PayInfo.logs、settleItems 定成可选（后端可能回空）；OrderItem、BossBoard、ShiftReport、OutputBoard 新加的数字栏照后端“一定回”定成必有",
+    "方案 0.1（满减封顶）和第 11 节第 21 条（赠送额度）跟这一包无关，没有动"
+   ],
+   "needOthers": [
+    "D4a /Users/man/酒吧收银系统/代码/app/src/pages/pay/index.vue 第 506 行：Api.setDiscount(orderId, rate, reduce, wipe) 现在编译报错（第 4 个参数改成了 confirmReplace?: true）。要改成：抹零单独调 Api.setWipe；setDiscount 只传手动的折扣和减免；后端回 PAY_REPLACES_PROMO 时按钮变“确认换”，第二下再带 true",
+    "D4a 同一个文件第 534、855 行用了已经去掉的 p.inTime（编译报错）。要改成 getUsablePromos(orderId) 带订单号，用 state、hint、off、canTouch。两行胶囊用 chip is-two 加 chip-sub，确认换用 chip.is-confirm；送过酒的那条 state 是 gifted，照方案 5.2 亮着写“已送”",
+    "D4b /Users/man/酒吧收银系统/代码/app/src/pages/output/index.vue 第 17–23 行：RANGES 和 range 用了 'today'，已经不在 OutputRange 里（编译报错）。改成日/班/周/月（'day'/'shift'/'week'/'month'），翻页用 OutputQuery 和后端回的 prevShiftId、nextShiftId；翻页那一行可以用 App.vue 的 pager",
+    "D4a /Users/man/酒吧收银系统/代码/app/src/components/ItemAdjust.vue：操作编号的签名要加上 part（后端查重比的是哪一样、退单、几份、part）；notMade 和原因不算进签名",
+    "D2 后端 BarPerfController 的 /bar/perf/board 和 /mine：团购套餐提成的个数请用 grouponCount 这个名字（商家端已经按它写了）；起了别的名字的话，联调时改 api/bar.ts 里 PerfBoard/PerfMine 的那一栏",
+    "D1/D3 后端回的字段名要跟 api/bar.ts 对上（全照方案第 4 节起的名）。PayInfo：promoOff、promoByName、rateByName、reduceByName、wipeByName、giftPromo{promoId,name,productName}、logs[{action,text,operatorName,operatedAt}]、settleItems[{itemId,productName,specText,orderedByName,chargeQty,share,refundableQty,refundable}]。预览回 {ok,message,payableBefore,payableAfter,afterMade,notes}。usable 每条多 scopeText、state、hint、off、canTouch；预设优惠用着但让 0 元时，“还差 ¥X 才满 300”这类原因也放在 hint 里。用量回 {count,amount,list[{promoId,name,ruleText,count,amount}]}。工作台 voidMadeBy 回 [{userId,name,count,amount}]"
+   ],
+   "unfinished": [],
+   "checks": "商家端类型检查（vue-tsc --noEmit）：改之前 0 个错，现在 5 个，全在 D4a、D4b 的文件里：pay/index.vue 3 个（inTime 去掉了，setDiscount 第 4 个参数），output/index.vue 2 个（'today' 不在 OutputRange 里了），都是方案里定好的接口改动，已写进 needOthers。api/bar.ts 和 App.vue 0 个错。小程序编译（uni build -p mp-weixin）通过，新加的类名都进了 app.wxss；uni 运行时给组件开了 addGlobalClass，组件里也用得上。用 esbuild 把 api/bar.ts 单独打包（request 换成假的）跑了两组断言，全过：一组测 mergeAdjusts、adjustTags（拆成三条再合回一行、老数据、赠送）、cupValue（四舍五入、不超过还能退的）、isOldReport（A 之前、A 到 D 之间、D 之后、老接口）；一组测 setDiscount、setWipe、voidItem、previewAdjust、refund、applyPromo、getUsablePromos、getPromoUsage、getOutputBoard（含老的 'today'）、getPerfRule 发出去的路径和参数。跟正在写的 D0 后端核对过：三个错误码的编号和文字一样，BarShiftDO 的 Report、OperatorLine、AdjustLine、PromoLine 字段名一样，BarOrderItemDO 的 promoOff、voidMadeQuantity 一样。跟 D5 后台接口的 PerfRule（effectiveFrom、canBackdate、backdated）、PerfLine.owner 也一样。新样式抽成一个临时网页，在无头浏览器截图看过：两行胶囊、确认换、标签、几行清单、翻页都正常。这一包没有后端和店铺后台的文件，所以没跑 build-locked.sh 和后台类型检查。改之前的原样在 /Users/man/酒吧收银系统/备份/整改C后/代码/app/src（已核对跟改前一致）。"
+  },
+  {
+   "name": "D5 店铺后台",
+   "changed": [
+    "/Users/man/酒吧收银系统/代码/admin-web/src/api/bar/index.ts：新函数 getAllProducts()：把整个酒单一页一页取完，每页 200 款，按编号去重，最多取 100 页，提成页和优惠页都用它。Promo 多了：productIds；removedText；scope（可选，每项 {kind, id, name}，新类型叫 PromoScopeItem）；enabled（新增时不传就是启用）。categoryIds 的说明改成：打折、满减都能限，返回时含酒单上已删掉的。monthCount/monthAmount 的说明补了：送了又退次数不减、让的钱冲掉，数可能是负的。createPromo、updatePromo、deletePromo 改成 silent（出错写在面板里），createPromo 标成回 Promise<number>。PerfRule 多了 canBackdate、backdated、effectiveFrom（毫秒，后端本来就回）。新类型 PerfRuleSaved{dropped}。savePerfRule 多收 fromMonthStart，回 PerfRuleSaved。PerfLine 多了 owner，name 的说明改成“客人自助”。PerfRuleProduct 写明：本月售出含店主、本月提成不含店主",
+    "/Users/man/酒吧收银系统/代码/admin-web/src/views/shop/promo/index.vue（整份重写，B 的岗位勾选、editable、建优惠的人不能超过自己都照留）：(1) 编辑面板的“适用（不选就是整单）”打折、满减都有。上面一排分类胶囊（多选）；下面是选着的酒款胶囊（带 ✕，点一下去掉），后面跟一个“添加酒款”。添加酒款打开第二个面板：搜酒名，显示分类和售价，点一款加一款，酒单整个取完。(2) 酒单上删掉的分类、酒款照样列出来：划线、带中性小标签“已删除”，名字取后端回的 scope。下面一行小字“N 个已删除，保存时去掉”。保存时照样发给后端。删掉的胶囊点一下就拿掉。只剩删掉的、没有一项还在酒单上时，页面先拦，写“选的分类和酒款都已删除”。酒单取到之前不认“已删除”。(3) 送的酒删掉了：下拉里写“麦卡伦 12 年（已删除）”（灰的选不了）；保存先拦，写“要送的酒已删除”。(4) 新增时多一栏“状态”：启用 / 停用，默认启用，存的时候发 enabled。(5) 满减“减多少”大于或等于“满多少”时拦，写“减的要比满的少”。(6) 删除点两下：第一下变“确认删除”，3 秒不点自己恢复；关面板也恢复。(7) 列表的“方式”下面加一行小字写范围（限定了范围的才写，有删掉的接在后面）；右边详情的“适用”打折、满减都显示，不限范围写“整单”，送的酒删了在方式后面写“（已删除）”。(8) 本月使用、本月让利、顶上“本月让利”是负数时写成 −1 次、−¥30。(9) 建、改、删出错，后端那句话写在面板里，并翻到看得见的地方",
+    "/Users/man/酒吧收银系统/代码/admin-web/src/views/shop/commission/index.vue（整份重写，C 的团购套餐一块和它的保存逻辑照留）：(1) 计算口径：“退款由原店员扣回”改成“退款按杯扣回”，“扫码点单不计个人业绩”改成“客人自助不计个人业绩”，新加“店主不计提成”。(2) 酒单上删掉的酒、后台删掉的套餐，那一行写“已删除 · 保存时去掉”，输入框灰着、淡一点；有这样的行时保存按钮就能点。删掉的酒照样发给后端；删掉的套餐不发（跟 C 一样），名字页面自己记着。保存后按钮旁边写“已保存 · 已去掉：麦卡伦 12 年”，名单是后端回的 dropped 加上页面自己记的套餐名，8 秒后消失。(3) 后端回 canBackdate 时，比例下面多一个勾选“本月已结的单也算（从 11 月 1 日起）”，月份取我是谁里的 bizDate；勾了，保存时带 fromMonthStart。backdated 时顶上那行字多写“· 从 11 月 1 日起”，月份按 effectiveFrom 往前推 6 小时算。(4) 添加酒款：整个酒单取完；取到之前不写“都加过了”，没取到写“加载失败”。(5) 提成表：店主那一行（owner）的提成几栏合成一格写“不计提成”。客人自助那一行头像写“客”，名字用后端给的。全是 0 的行，字淡一点（分隔线不淡）。有人有数才显示合计那一行，不然写“这个月没有结清的单”。单数是负的写成 −1"
+   ],
+   "deviations": [
+    "新增时的“启用开关”做成了“状态：启用 / 停用”两个胶囊，默认启用，只在新增时出现。理由：C 的团购面板就是这样做的，同一个后台里保持一个样子；改的时候照旧用列表上的开关",
+    "优惠的建、改、删改成 silent 请求，后端的错写在面板里并翻到看得见的地方，不再弹在右上角。理由：D 新加的错（选的分类和酒款都已删除、要送的酒已删除、减额要小于门槛）都对应面板里的某一项。团购、员工面板也是这样。原来写的“出错时把红字翻到眼前”在后端回错时不生效（时机问题，点一遍时发现），改成写完字、等页面画完再翻",
+    "页面上先拦两种情况，跟后端是同一句话：只剩删掉的分类和酒款（PROMO_SCOPE_EMPTY）、送的酒删掉了（PROMO_GIFT_PRODUCT_GONE）。删掉的那一项能点一下拿掉。理由：不拿掉的话，存的时候一直会被后端拦，就改不成整单了；拿掉以后改成整单，是人自己点的",
+    "优惠的接口类型多加了一个 scope（可选，[{kind, id, name}]），方案 6.3 没写。理由：编辑面板要写出删掉的那一项叫什么，名字只存在 scope 里（D0 的 BarPromoDO.scope 就是这个结构）。后端不回的话，删掉的胶囊只写“已删除”",
+    "列表上的“适用”不加新的一列，写成“方式”下面一行小字（整单的不写）。理由：照定稿的列，不让表变挤",
+    "提成规则保存时，删掉的套餐行不发给后端（照 C），名字页面自己记着，跟后端回的 dropped 合在一起写成“已去掉：…”。删掉的酒款行照方案原样发。理由：C 的后端碰到删掉的套餐是悄悄去掉，不一定回名字",
+    "提成页有删掉的行时，保存按钮就能点。理由：不然这一行写着“保存时去掉”，按钮却是灰的，非得先改点别的才存得了",
+    "“从 11 月 1 日起”的月份：方案没给专门的字段，用后端已经回的 effectiveFrom 往前推 6 小时（跟 BarBizDayService.CUT_HOUR 一样）算出营业月；勾选那一行的月份用我是谁里的 bizDate。“本月已结的单也算”只是这一次保存的选项，单勾它不算改了规则，不会让保存按钮变亮",
+    "提成表列了全员以后，用“列表有没有行”已经判断不了有没有数。改成有人有数才显示合计那一行，全是 0 时写“这个月没有结清的单”。客人自助那一行的头像在页面上写死“客”，名字照用后端给的",
+    "保存提成规则回 dropped 时，按钮旁边那句话写成“已保存 · 已去掉：麦卡伦 12 年”（方案写的是“已去掉：麦卡伦 12 年”），前面多“已保存”，让人知道已经存上了。勾了从 1 号算起的写“已保存，从 11 月 1 日起按新规则”"
+   ],
+   "needOthers": [
+    "D3：BarPromoController 的 list（PromoVO）。除了方案约定的 productIds、removedText，请再回 scope（就是 BarPromoDO.scope：[{kind, id, name}]），面板拿它写删掉的那几项叫什么。不回也能用，只是删掉的胶囊只写“已删除”",
+    "D3：list 回的 categoryIds、productIds 要含酒单上已经删掉的那几项，直接从 scope 取，不要滤掉。面板会把它们原样发回，后端才能按“原来就有、现在删掉”去掉，全删光时报 PROMO_SCOPE_EMPTY。要是滤掉了，面板发回的就少了这几项，全删光的会被存成整单，这正是方案要防的",
+    "D3：removedText 请写成“小食、百富 12 年双桶已删除”这样。页面的兼容：没带“已删除”会自己补上，并接在 scopeText 后面的括号里；scopeText 里已经有“已删除”就不再接。SaveVO 要收 productIds（打折、满减）和 enabled（新增）。减额大于或等于门槛时，页面写的是“减的要比满的少”，后端那句话最好意思一致",
+    "D2：BarPerfController。rule 要回 canBackdate、backdated（effectiveFrom 已经有了，页面靠它算“从 M 月 1 日起”）。rule-save 要收 fromMonthStart，回 {dropped: string[]}：页面会把删掉的酒款行原样发过去，删掉的套餐行不发。month 和导出每行要有 owner、要列全员、客人自助那一行叫“客人自助”。都是方案第 4 节的约定，页面照它写好了",
+    "顺带发现，不是非改不可：admin-web/src/views/shop/menu/index.vue 的酒单页也只取前 200 款（跟 3b-24 同一个毛病，不在 D 的范围）。要改的话换成 BarApi.getAllProducts() 就行"
+   ],
+   "unfinished": [
+    "没在真的 D2、D3 后端上点过：它们这时还在同时写，共用后端是 D 改之前的接口。新字段（scope、removedText、productIds、canBackdate、backdated、dropped、owner、全员）是在隔离的无头浏览器里拦截接口返回补上的。联调时要照方案 7.4 用真后端点一遍，重点看四处：删掉的分类、酒款保存时自动去掉；dropped；从 1 号算起；生日赠饮是不是变成“3 次 ¥136”（这个数归 D3 的用量算法，页面只负责显示）",
+    "prettier、stylelint 这两项没过。整改 C 后的原版也不过（同样的写法，项目里没有拿它们当关），所以没改；要是改，整份文件的格式都会动"
+   ],
+   "checks": "[\"店铺后台类型检查：一共 9 个错，跟改之前一样，全在底座自带的页面，views/shop 和 api/bar 里是 0 个。三个文件跑 eslint：0 个问题。没动后端和商家端的文件，所以没构建后端、没跑商家端检查。\", \"页面实测：脚本 check.mjs 用 tests/lib.mjs 建一家临时店（账号密码程序随机生成，不经过对话），开通预设优惠和业绩提成，建好分类、酒、4 条优惠、一版提成规则，再删掉一个分类和一款酒。在隔离的无头 Chromium 里打开（用的是这台电脑上已缓存的官方 playwright，没装任何东西，也不碰共用的浏览器面板），后端还没回的 D 字段靠拦截接口补上。最后一遍全过，页面没有报错：\", \"优惠页：列表第二行写着范围；−1 次、−¥30、本月让利 ¥202 都对；面板显示“2 个已删除，保存时去掉”，两个划线胶囊；添加酒款只列没加过的；老后端的报错写在面板里、而且看得见；“确认删除”3 秒后恢复；只剩删掉的时拦下“选的分类和酒款都已删除”，点掉删掉的胶囊后那行小字消失；减额等于门槛时拦下；下拉显示“麦卡伦 12 年（已删除）”、保存拦下；新增面板有“状态”一栏。\", \"提成页：删掉的行写“已删除 · 保存时去掉”，保存按钮能点；计算口径七条对；勾上“从 1 号算起”后保存，发出去的是 {rateBp, products（含删掉的那款）, groupons, fromMonthStart: true}，按钮旁写“已保存 · 已去掉：麦卡伦 12 年”；backdated 时顶上写“· 从 11 月 1 日起”、不再出勾选；提成表里店主那一行写“不计提成”，客人自助那一行写“不计个人业绩”、头像“客”，全 0 的老王那一行淡显，合计行对。\", \"截图在 /private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/d5check/shots/，用的是模拟数据，所以没放进界面稿/开发截图。中间有一遍是因为别的包在 04:02:57 重启了共用后端才失败，不是代码的问题。\", \"收尾：脚本前后跑了 8 遍，建了 8 家临时店，都已删掉（跟 node --test 一样是标记删除），查过库里没有留下没删的。为了对比格式检查，我在 admin-web/src 下临时拷过三份原版文件，几分钟后自己删掉了，别的文件一个都没删。\"]"
+  },
+  {
+   "name": "D1 收银",
+   "changed": [
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarPayService.java：应收加上预设优惠一项（新 7 参 payable、normalPayable；C 的 6 参 payable 留着转调，标 @Deprecated）；Quote 多 promoOff，优惠=打折+减免+预设+抹零；setDiscount 改成只管手动折扣：用着预设优惠先报 PAY_REPLACES_PROMO、带 confirmReplace 过 requirePromoHolder 后整个清掉预设（含每样酒 promo_off）；改哪样看哪样是谁给的（PAY_DISCOUNT_NOT_YOURS，店主给的只有店主能改）；改浅不查最多几折，改深/深度不变照查并把 manual_floor 换成我的；写 rate_by/reduce_by，每改一样记一条（换掉预设记一条“互相换掉”）；新 setWipe（谁都能点、只改 wipe_zero/wipe_by、记一条）；新 requirePromoHolder、canTouchPromo（实例+静态）、requireManualHolder、clearPromo、clearManual（2 参和带换上优惠名的 3 参）；afterTotalChanged 第一步做“退单后减免自动降”（在 voucherFit.fit 之前，记 action 7），加 afterTotalChanged(order, preview) 预览时不结清；refund 加 lines/prorate：结清前带杯报 REFUND_ITEMS_NOT_SETTLED，按杯的用 BarShareService.lineValues 核杯、超了报 REFUND_ITEMS_TOO_MUCH、按值摊写 bar_refund_item，记 share_mode（1 按杯 2 按比例，都不带当按比例），套餐券不分杯；退款查重也比勾的杯；新 getSettleItems（结账页按杯退用）；类开头注释按 3.3 重写",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarAdjustService.java：在 B 的拆条、reverseGifts/releaseGiftQuota 和 C 的退套餐上加：part（charged 先退收钱的 / gift 只退送的，ADJUST_GIFT_PART_INVALID）；出品后退（这一轮 made 且不是 backfill → after_made=1、明细 void_made_quantity 加；退套餐时记到下面每杯“份数×set_qty”，套餐那一行是 0）；反结账中 notMade → 不算出品后退、记 made_set_by；按优惠送的和退掉它的记 promo_name（退单不写 promo_id）；done() 多比“只退送的”；新 preview()：一个最后 setRollbackOnly 的事务里照真走一遍，holdIfOpen 不开班、不写操作编号、不结清，回 ok/message/payableBefore/payableAfter/afterMade/notes（出品后退、减免降到 ¥X、满减封顶、满减不满 ¥X）；giftItemByPromo(itemId, promoId, promoName)（老的 (itemId, reason, promoId) 留着标 @Deprecated）；takeGiftQuota/releaseGiftQuota 兼容没班的预览；类开头注释加出品后退、选退哪种、预览、“路径里不许有数据库以外的动作”",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarOrderService.java：markBatchMade 改成事务外查单号→事务里先锁单（不限状态）→再读这一轮、单号变了报 BATCH_MOVED；mergeOrder 锁完两张单后加三道：被并走的用着打折满减照旧 ORDER_MERGE_DIRTY、两张都用过优惠 ORDER_MERGE_PROMO、并进手动折扣的单要有权限 ORDER_MERGE_DISCOUNT（店主/每样都是我给的/照我的岗位 requireDiscount 按 to 的单点部分）、并进用着预设优惠的单 ORDER_MERGE_PROMO_DENIED（canTouchPromo，按单上存的样子）；新 hasPromoGift、getPromoGifts（按明细查按优惠送的记录）；类开头注释",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarSettleService.java：record 多写 promo_off、rate_by/reduce_by/wipe_by/promo_by（不再写 discount_by），items 每样带 promoOff/specText/unitPrice（明细合计对不上单上 promo_off 时按金额摊到收钱的单点上兜底）；offs 拆五样（打折、减免、预设、抹零、团购优惠，加起来=合计−应收），Offs record 多 promoOff 一项，C 的 7 参 offs 留着转调；reverse 改成整条对象拷贝（BeanUtils.copyProperties + clean）再改 id/type/ref_id/班次/营业日/谁/几点",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/pay/BarPayController.java：新 POST /bar/pay/wipe；/discount 收 confirmReplace（wipeZero 改成可不传）；/refund 收 lines[{itemId,quantity}]、prorate；/info 多 promoOff、rateBy/reduceBy/wipeBy/promoBy 和对应 *ByName、giftPromo{promoId,name,productName}、logs[{action,text,operatorName,operatedAt}]（系统做的写“系统”）、settleItems[{itemId,productName,specText,orderedByName,chargeQty,share,refundableQty,refundable}]、refunds[].shareMode",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/order/BarOrderController.java：void-item 收 part（charged|gift）、notMade；新 POST /bar/order/adjust-preview（type 1 要退单权限、2 要赠送权限，只调一次服务）；/get 明细多 promoOff、voidMadeQuantity、orderedBy；toAdjustLine（day-log、结账页明细）多 afterMade、madeSetByName、promoName",
+    "/Users/man/酒吧收银系统/代码/tests/bar-pay.test.mjs：照 7.3：discount 帮手不再带 wipeZero；8.5 折再抹零改调 wipe；取消折扣后抹零还开着（应收 68），再 wipe(false) 回到 68.50",
+    "/Users/man/酒吧收银系统/代码/tests/bar-staff.test.mjs：照 7.3：抹零、取消抹零改调 wipe；9.5 折减 6.8 和抹零拆两步；“员工可以把店主给的优惠去掉”改成阿杰撤不了、店主本人能撤",
+    "/Users/man/酒吧收银系统/代码/tests/fix-d-discount.test.mjs：新，8 条（三个位置各记是谁+反结账整条照抄+交班单按人；服务员在用着优惠的单上抹零；两个方向的确认换；撤别人的/店主的只有店主/改浅不查；退单后自动降减免；改动记录；收过钱锁住；有套餐只打单点）",
+    "/Users/man/酒吧收银系统/代码/tests/fix-d-merge.test.mjs：新，5 条（两张都用过优惠；送过酒的并到干净桌后不能再用别的；并进店长 8 折的单；并进用着预设优惠的单按存下的岗位查、删了关了照拦；被并走的用着打折满减先取消）",
+    "/Users/man/酒吧收银系统/代码/tests/fix-d-made-void.test.mjs：新，10 条（没出品就退；出品后退+工作台/交班单/出品页；选退赠送；送了又退只算一次；跨班赠送 −1；反结账记为未出品和补单；预览不改账、不开班、回原因；出品和退单同时点+并台时 BATCH_MOVED；拆条防重复；套餐出品后退）",
+    "/Users/man/酒吧收银系统/代码/tests/fix-d-refund-items.test.mjs：新，6 条（方案例子按杯只扣小周；按比例/都不带；先按杯再按比例不扣过头；勾杯值多少和各种勾错；有套餐的单；按杯退过的单不能反结账），每步核工作台/员工页/交班单/业绩排行的业绩相等"
+   ],
+   "deviations": [
+    "/bar/pay/discount 还认 wipeZero（改成选填）：传了就跟着改抹零（谁都能点、记 wipe_by），不传不动抹零。方案写“wipeZero 不再看”，但 A 的 bar-shift-report 第 54 行、C 的 fix-c-groupon-order ⑥ 和 fix-c-groupon-pay ⑪ 还用它抹零，任务要求 C 的测试照样过；新界面不传它就是方案的样子",
+    "“改浅不查最多几折”比的是手动折扣本身（用着预设优惠时手动的算“无”），所以拿手动折扣换掉预设优惠一律按“改深”查岗位：按应收比的话，没有折扣权限的人能先挂一条小的预设优惠、再“改浅”成整单手动折扣。另外手动折扣两样都没变（老调用只是跟着改抹零）时不查也不换 manual_floor",
+    "“撤别人的”按方案 3.0.4 的例子加了一条：给的人是店主的只有店主能动（只按“我的 floor ≤ 他的”的话，最多优惠到不限的员工也能改店主的）",
+    "clearManual 多一个 3 参版 clearManual(order, byUserId, replacedBy)，记一条“8 折 → 熟客 9 折”；clearManual、clearPromo 在 byUserId 不是空时自己也过 requireManualHolder / requirePromoHolder（D3 现在的代码正好这样用、不再另记“用”）",
+    "多加的公开方法：BarPayService.canTouchPromo（D3 的 usable.canTouch 在用）、requireManualHolder、getSettleItems；BarOrderService.getPromoGifts（结账页 giftPromo 用）；afterTotalChanged(order, preview) 重载（预览不结清：结清要按住班次，没班会开出一班）",
+    "预览的说明除了方案举的“出品后退”“减免降到 ¥X”“满减封顶”，满减退到 0 元时写“满减不满 ¥X”；说明按单上存的 promo_rule 判断，不读模块的表",
+    "退单查重比“退哪种”时：选了只退送的，第一条必须是退送的；选先退收钱的不比（收钱的那时已经退光时第一条也会是退送的）",
+    "/info 除了方案的 *ByName 还回了 rateBy/reduceBy/wipeBy/promoBy 编号（页面好判断是不是自己）、refunds[].shareMode；/get 明细多回 orderedBy（选杯、测试用）",
+    "退款：套餐券那一笔、没有结清记录的老单带杯报 REFUND_ITEMS_INVALID；同一个操作编号的查重也比勾的杯（不然换了杯的重发会被当成同一次）",
+    "giftItemByPromo 的老写法 (itemId, reason, promoId) 留着标 @Deprecated（从“优惠：名字”里取名），BarSettleService 老的 7 参 offs 也留着转调，联调时删",
+    "测试是在一个隔离副本上跑的（scratch 里拷一份后端、端口 48089、同一个库），没有重启 48080（任务没要我重启）"
+   ],
+   "needOthers": [
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarVoucherFit.java 第 80 行（谁的包都不是，联调改）：算单点应收 nw 时没减预设优惠，改成 BarGrouponMath.normalAfter(total - setPart, rate, nz(order.getReduceAmount()) + nz(order.getPromoOff()), wipe)（或调 BarPayService.normalPayable(total - setPart, rate, reduce, promoOff, wipe)）。已复现：100 元的单用“九折”预设优惠（应收 90）再记一张“58 代 100”，代金券抵 100（应该 90），应收 48、已收 58，单子卡在“多收 10 元”结不了；最好在 fix-d-promo 或 fix-c-groupon-pay 补一条",
+    "/Users/man/酒吧收银系统/代码/app/src/api/bar.ts 和结账页（D4-0/D4a）：/bar/pay/discount 不要再带 wipeZero（带了会照它改抹零，带 false 会把别人点的抹零取消），抹零改调 /bar/pay/wipe；面板操作编号的“签名”照后端查重比的几样：退单=明细、退单/赠送、份数、是否“只退送的”，退款=收款、金额、勾的杯（itemId→杯数）",
+    "联调要改的旧测试（被 D2/D3 改的规矩弄红，不是 D1 的代码）：fix-c-groupon-order ⑦（满减让的钱从 reduceAmount 挪到 promoOff、提示文字改了）；fix-c-groupon-perf“结清之后退款…”最后一句（按行扣回后退套餐券扣回 2000、剩 340，原来是 1387/953）及后一条连带；bar-bizday“只在某个星期几能用的优惠”（usable 不再回 inTime）；bar-promo 照 7.3（D3）。在合起来的代码上全量跑 366 条只红这 4 条",
+    "bar-shift、bar-shift-report 里“每个人那一行的打折”要靠 D2 的 BarShiftService 按结清记录的 rate_by/reduce_by/wipe_by/promo_by 记（D1 已不写 discount_by）；D2 现在的代码已经这样做，合起来跑是过的"
+   ],
+   "unfinished": [
+    "BarVoucherFit 那一行修之前，同一张单既用预设优惠又记代金券时代金券会多抵（见 needOthers 第 1 条）",
+    "没有重启共用的 48080 后端，也没在 48080 上跑测试；D1 的验证是在隔离副本（48089，同库同 Redis，跑完已停）上做的",
+    "新测试里依赖 D2、D3 的断言（交班单/工作台/出品页/业绩、预设优惠存样子和替换）只对着 D2、D3 约 05:00 时还在写的代码验过，他们之后再改要联调时再跑一遍"
+   ],
+   "checks": "构建：bash 代码/scripts/build-locked.sh 最后一次 exit 0（合着 D0、D2、D3 当时的代码一起编译通过）；中间一次 D2 的 BarPerfController 有错时，我的 6 个文件的 class 都正常生成，没有我的编译错。运行验证（隔离副本，端口 48089，跟 48080 同一个库和 Redis，没碰 48080）：① D0+D1+整改C后原样的 D2/D3：bar-pay、bar-staff、bar-adjust、bar-ordering、fix-b-gift-cap、bar-dedupe 70/70 过；fix-c-groupon-pay/order/item/perf 44 条全过；fix-b-split、bar-reopen、bar-clear、isolation、fix-d-isolation（没有跳过）全过；当时红的只有 D2/D3 还没接上的东西（交班单按人、bar-promo 7.3、D2/D3 自己的新测试）。② D0+D1+D2、D3 当时的代码：我写的 4 个新测试 29/29 过；全量 366 条过 362，红的 4 条是 C、A 的旧测试被 D2/D3 改的规矩弄红（见 needOthers）。另外用一个临时脚本复现了预设优惠+代金券多抵的问题（BarVoucherFit）。没有改商家端、后台文件，没装依赖、没 git commit、没删文件。"
+  },
+  {
+   "name": "D2 报表",
+   "changed": [
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarStatsService.java：业绩只调 BarShareService（结清用 split、结清后退款用 replay），新加 refundCuts（工作台和提成表共用的结清后退款扣法：按挂的那条结清，把前前后后的退款一路扣下来）；allocate、allocateOrder 改成转调 BarShareService（标 @Deprecated，联调时删），老的 allocateRefund、setsFirst、refundPayments 等自己摊的方法去掉；新加 losses / lossesOfShift / lossesOf（手动赠送净数、按优惠送的次数和净额、退单全部、出品后退、退款，各按人拆：赠送和冲抵记原来送的人，退单和出品后退记动手的人，退款记退的人）、promoUsage / promoUsageOfShift / promoUsageOf（Usage{promoId,name,count,amount}：结清记录 promo_off>0 的正负计，送酒按赠送记录，送了又退冲钱不减次数，让得多的在前）、discounts / discountsOf（打折、减免、预设优惠、抹零各几单多少，交班单和 E 用）；receivedBefore 改成公开（E 的小结要）；bossBoard 赠送改成手动净数，多 voidMadeCount/Amount、voidMadeBy、promoCount/Amount；类开头注释照 3.3 重写",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarPerfService.java：改成在 BarShareService.split 摊好的每一行上算提成（按比例的按人算一次再按分到的钱摊回每一行；指定酒款、C 的套餐按份给）；结清后退款用 statsService.refundCuts，提成按行扣回（每一行累计被扣的 ÷ 它分到的，扣完为止）；店主只算业绩和份数、提成全 0（Line 多 owner）；saveRule 多 fromMonthStart、回 dropped（只自动去掉上一版里就有、酒单上已删的酒款，后台删掉的套餐名字也回），比例只收 0–5000 且 50 的倍数；新 canBackdate()、rosterOf(YearMonth)；类开头注释补冲红、按行扣回、店主不算提成、第 9 题那一句、列全员、从 1 号算起",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarOutputService.java：出品份数 = 点的 − 退的 + 出品后退的；每款酒、每个人多 voidMadeQuantity；店员那一栏份数按点单的人，赠送、出品后退按动手的人（送了又退冲回原来送的人，套餐出品后退按每份几杯折成杯）；board 多 promoGiftQuantity、voidMadeQuantity；新 shiftNav（这一班起止、前一班后一班编号）；照旧跳过套餐那一行；注释重写",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarShiftService.java：交班单打折、减免、抹零、预设优惠的合计用 BarStatsService.discountsOf，每个人那一行按结清记录的 rate_by / reduce_by / wipe_by / promo_by 记（D 之前的老记录退回 discount_by），discountAmount = 四样之和；赠送、退单、出品后退和按人拆从 lossesOf 来；优惠那一格和 promos 明细从 promoUsageOf 来，每人 promoAmount = 他用的打折满减让的 + 他按优惠送出去的酒；退单赠送明细带 afterMade、madeSetByName、promoName；客人自助叫法统一、排最后；类开头注释补整改 D 一段",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarStaffNameService.java：getNickname(0) 回「客人自助」（SELF_ORDER_NAME），工作台、交班单、排行、提成表、出品都从这里取名字",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/perf/BarPerfController.java：rule 多 canBackdate、backdated；rule-save 收 fromMonthStart、出参改成 {dropped}；mine、board 多 grouponCount（团购套餐几个，配合 rateBp、fixedCount 做规则摘要）；每行多 owner；提成表和导出列全员（没卖的一行全 0，排在有数的人后面，客人自助最后）；导出第一页多一列「备注」（店主那一行写店主不计提成）；名字统一叫客人自助",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/output/BarOutputController.java：range 收 day / shift / week / month（老的 today 当 day），加 date、shiftId、month 参数；回 range、fromDate、toDate、shiftId、shiftText（11月28日 18:00–02:10，开着的写几点开班）、prevShiftId、nextShiftId、promoGiftQuantity、voidMadeQuantity，每行多 voidMadeQuantity；翻到以后、5 年以前、写错的报 OUTPUT_DATE_INVALID；这一周、本月只算到今天；客人自助那一行",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/work/BarWorkController.java：boss 多 voidMadeCount、voidMadeAmount、voidMadeBy[{userId,name,count,amount}]、promoCount、promoAmount；赠送是手动净数；员工业绩里客人自助（0 号）排最后；注释补整改 D",
+    "/Users/man/酒吧收银系统/代码/tests/fix-d-perf.test.mjs（新，8 条）：①分类打折、时段优惠只摊到打了折的那几杯（54.40 / 30.00）②店主只算业绩不算提成（排行、提成表、导出备注、我的业绩、规则页本月售出含店主提成不含）③提成表列全员（没卖的店长阿杰一行 0、停用没数的不列、停用有数的照列、上个月表没有本月新账号）④第一次设规则从本月 1 号算起（上个月那单不受影响、第二次报 COMMISSION_BACKDATE_DENIED）⑤删掉的酒保存时去掉回 dropped、乱填和别家店的照旧报错 ⑥客人自助各处不报错、排最后、没提成 ⑦分类优惠+时段优惠+按杯退款+按比例退款+反结账+套餐加分类优惠加代金券，工作台、员工页、交班单、排行、提成表、我的业绩每人一样，按杯退只扣小周 68 / 3.40 ⑧比例 5001、25、10000、-50、549 存不进，0、50、5000 存得进。①⑦要等 D1、D3，没接上时自己标成跳过",
+    "/Users/man/酒吧收银系统/代码/tests/fix-d-output.test.mjs（新，5 条）：①按天看昨天有今天没有、按周、按月翻到上个月、交班后按班翻上一班、前后班编号接得上 ②赠送挂在动手送的人那一行、按优惠送的单独数出含优惠、送了又退冲回原来送的人 ③出品后退照算单列（每款酒、每个人，套餐折成杯，没出品就退的不算，要等 D1）④客人自助那一行 ⑤以后、6 年前、写错日期、下个月、没有按年报错，4 年前的能翻，B 店拿 A 店班号看不到",
+    "/Users/man/酒吧收银系统/代码/tests/bar-perf.test.mjs：两处规则整块比较加 canBackdate: false, backdated: false；月度提成表多一行没卖的店长 ['店长', 0, 0, 0, 0, 0, 0, 0] 排最后，并核 owner",
+    "/Users/man/酒吧收银系统/代码/tests/bar-output.test.mjs：按人看那一行改成 [['阿杰', 5, 0], ['小周', 2, 1]]（赠挪到动手送的小周那一行）"
+   ],
+   "deviations": [
+    "结清后退款提成按行扣回（方案 3.0.8、第 11 节第 15 条），C 的 fix-c-groupon-perf 里阿强那一处（第 243、302 行）对不上：他点了双人特调（每份提 20）和一杯金汤力（5% 是 3.40），退套餐券 99 时 C 写的是按人按比例扣 13.87、剩 9.53；按行扣回是套餐那一行的 20 元全扣回、金汤力的 3.40 不动，剩 3.40。C 方案 8.3 自己也写了「退套餐券时等于自动勾了它付的那一行套餐」，所以照方案做，任务说的「fix-c-groupon-perf 要照样过」这一处做不到（同一个原因红两条），改期望写在 needOthers。别的 C 测试全过",
+    "提成表列全员用的是底座账号表（BarStaffService.getUserList：在职 = 账号没停用，建账号时间 = 账号的 create_time，按营业日算到月底），没用 bar_staff.create_time：用底座接口建的没分岗位的账号没有 bar_staff 那一行，账号表更全；店主不补零行（照方案 7.3 bar-perf 的期望，只补员工），店主这个月有数照列",
+    "提成表排序：有数的人业绩高的在前 → 没卖的全 0 行 → 客人自助最后（方案只说没卖的排后面、客人自助排最后，两条都满足）",
+    "backdated 只在真把生效时间往前挪了才记 true；本月还没开过班时照常往后推一两秒，不标 backdated（不然页面会写从 1 号算起但其实没有）。平台进店只读时 canBackdate 也是 false",
+    "按周：往前的周是完整的周一到周日；本周只算到今天（toDate = 今天，跟原来本周一样，bar-bizday 的测试照旧过）",
+    "不知道退的是哪一条赠送的退单（ref_id 空，B 之前老账对不上时才有）不冲赠送：分不清谁送的、是不是按优惠送的，照方案 2.3「老的赠送没有冲抵」，也跟 B 不冲额度一致",
+    "出品接口别家店的班号报「这一班不存在」（SHIFT_NOT_EXISTS，走 shiftService.get），没用 OUTPUT_DATE_INVALID",
+    "店员看规则（/bar/perf/rule）C 已经回了每个套餐每份多少；「接口没回套餐的个数」补在 /bar/perf/mine 和 /board 的 grouponCount 上（D4-0 的类型已经按这个名字写了）",
+    "bossBoard 没改成方案写的 bossBoard(now) 签名，照旧无参（控制器只调这一处）；E 要的 receivedBefore(LocalDate, LocalDateTime) 顺手改成公开",
+    "Losses、Usage、Discounts、VoidMadeLine 的字段名方案没写死，按 D4-0 已写的前端类型和 E 方案的用法取的（Usage 多一个 promoId；D3 已经在用 getName/getCount/getAmount，能编译）",
+    "提成扣回明细：业绩和提成都是 0 的行不再列（老代码可能列出 0 元的行）；店主的退款扣回、反结账冲回照列，提成那一栏是 0",
+    "fix-d-perf ④ 在上个月那单结清和开下一班之间等 1.1 秒：规则按每张单第一次结清那一刻挑、库里时间只存到秒，自动测试几百毫秒内做完会落在同一秒（真开店不会），不等就会偶尔红",
+    "测试里等 D1、D3 的几条照 fix-d-isolation 的写法：接口还没有（404）就标成跳过；我跑的时候 D1、D3 的接口已经在，没有跳过、都跑过了"
+   ],
+   "needOthers": [
+    "/Users/man/酒吧收银系统/代码/tests/fix-c-groupon-perf.test.mjs（C 的测试）：第 243 行和第 302 行阿强那一行的期望改成 [6800, 1, 340, 0, 0, 2000, 1, 2000, 340]；第 234–235 行注释改成「同一个人点了套餐又点了单点：阿强一份双人特调加一杯金汤力，应收 167，提成 20 + 3.40 = 23.40。退套餐券 99：只扣他，提成按行扣回：套餐那一行的 20 元全扣回，金汤力的 3.40 不动（整改 D）」。原因见跟方案不一样的第 1 条",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/enums/ErrorCodeConstants.java（D0 的）：COMMISSION_RATE_INVALID 的文字「提成比例填 0 到 100 之间」已经不对了（现在只收 0–50%、半个点一档），建议改成「提成比例填 0 到 50%，一次半个点」"
+   ],
+   "unfinished": [
+    "BarStatsService 里两个 @Deprecated 的转调 allocate、allocateOrder 按方案留到联调时删（现在没有任何地方调它们）",
+    "演示店有几条按优惠送的老赠送记录 promo_name 是空（要等联调时挪进去的 045 补），之前交班单 promos 里那一条名字是空，045 跑完就有；优惠页那边 D3 用自己的表取名字，不受影响"
+   ],
+   "checks": "后端：bash 代码/scripts/build-locked.sh 最后一次全模块编译通过（含 D1、D3 当时写到一半的代码，我的接口没有害别人编译不过；D3 已经在调 statsService.promoUsage，编得过）。没改商家端、店铺后台文件，没跑那两个类型检查。没重启 48080：把构建出的 jar 拷到临时目录，在 48081 起了一个自己的后端（同一个库），用 BARPOS_API 指过去跑测试，跑完已停掉，48080 一直在跑。全量 node --test tests/：345 条，340 过、5 红——2 条是 fix-c-groupon-perf 阿强那一处（按行扣回，方案改的，见 needOthers）；另外 3 条不是我这一包的：bar-bizday 第 163 行（D3 去掉了 usable 的 inTime）、fix-c-groupon-order ⑦（D3 把满减提示改成「单点还差 ¥60 才满 200」）、fix-d-discount ③（D1 自己的，报的是店长老王给的折扣）。我的四个测试文件加报表相关的 bar-shift-report、bar-adjust、bar-reopen、fix-b-split、fix-d-isolation、isolation、bar-digest、fix-c-groupon-pay 一起再跑一遍：114 条全过；fix-d-perf 单独连跑两遍全过。另外用演示店二楼酒馆的真数据（老记录）查了一遍：老板工作台、本班交班单、出品按天/班/周/月、提成表、排行、规则、优惠用量都不报错；生日赠饮本月 3 次 ¥136（任务里说的那一处对上了：送了又退那杯冲掉了钱、次数不减）；店主那一行 owner 是真、提成 0；没卖的店长老王有一行 0；按班翻有开班时间和上一班编号。"
+  },
+  {
+   "name": "D3 预设优惠",
+   "changed": [
+    "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarPromoService.java：整个重写（类开头注释照 3.3 重写）。范围 scope（分类加某一款酒，打折满减都能限，带保存时的名字）；只看单点酒（kind 0），不碰套餐；compute 按每样酒算、时段按每一轮的营业日和下单时间（开始那一刻算、结束不算、可跨半夜），让的钱用 BarShareService.allocate 摊到每样酒，写明细 promo_off 和单上 promo_off（只更新变了的行）；thresholdOff 照封顶写；apply（锁单→启用→canUsePromo→按明细查按优惠送过的→送酒挑时段里最便宜、一样便宜送最后点的→打折满减：收钱/等扫码拦、同一条不动、换别人用的走 requirePromoHolder、算不出来报原因、有手动折扣先报 PROMO_REPLACES_MANUAL 确认后调 clearManual→存样子 promo_rule（JsonUtils 转字符串写）→记一条→afterTotalChanged）；remove 走 payService.clearPromo 再 afterTotalChanged；onTotalChanged 按存下的样子重算，不再自动去掉，没样子的老单按现在这条算、删了才 clearPromo(order,null)；usableFor 带 orderId 时加上正在用/用过的那条并给 state(on/gifted/ok/no/blocked)、hint、off、canTouch；clean 照 3.0.11 只去掉原来就有、酒单上删掉的并回 dropped，全删光报 PROMO_SCOPE_EMPTY，送的酒删了报 PROMO_GIFT_PRODUCT_GONE，满减减额必须小于门槛；create 收 enabled；usage 转调 D2 的 BarStatsService.promoUsage，新 usageSummary；scopeText/removedText/live/scopeIds 给页面用",
+    "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/promo/BarPromoController.java：create/update 收 productIds（categoryIds 满减也能填，各最多 500），create 收 enabled；update 回 {dropped}；list 多 productIds、scope、removedText，限范围的满减也有 scopeText，本月用量走新算法；usable 收 orderId、回 state/hint/off/canTouch，去掉 inTime；apply 收 confirmReplace；新 GET /bar/promo/usage?range=today|week|month（模块 + requireSeeSales），回 {count, amount, list:[{promoId,name,ruleText,count,amount}]}；B 的门全照留",
+    "代码/tests/fix-d-happy-hour.test.mjs（新，6 条）：①3.0.2 例子每个数（290.80、13.60/15.60、退一杯后 236.40、之后 20:30 打 22:00 不打）②营业日周五/周六、开始那一刻算结束不算 ③限时段满减'还差 ¥20 才满 300' ④限时段送酒、送最便宜最后点的 ⑤并台按自己的时间 ⑥没能用的酒写原因、usable 同一句",
+    "代码/tests/fix-d-promo.test.mjs（新，10 条）：①只给金汤力 8 折、精酿满 200 减 20、有套餐不碰套餐 ②封顶（310→280、290→270、222、358→328，先收 50 再退一样，一杯杯退应收不变多）③存样子（改、删后照旧；scope、promo_rule 存进读回一样）④删掉的分类酒款（标已删除、回 dropped、别家店照旧拦、全删光拦、送的酒删了存不进用不了）⑤减额等于门槛拦、新建停用 ⑥usable 各种状态、店主换成阿杰岗位不能用的那条也列着 canTouch=false ⑦本人/店主/岗位能用的能取消换掉，删了优惠、关了模块照样拦 ⑧用量今天本周本月、0 元不算、送了又退钱冲掉、反结账只算一次 ⑩用优惠换手动折扣先确认、确认时查别人给的、只记一条互相换掉 ⑨B 店看不到",
+    "代码/tests/bar-promo.test.mjs：照 7.3 改。state() 多 promoOff；每条期望照新数（9 折、分类打折、满减都记在 promoOff，折扣 100、减免 0）；退到不满 300 满减还挂着让 0；店主改 9.5 折先报 PAY_REPLACES_PROMO 再带 confirmReplace；usable 不带单号只比名字（state 为空）；'晚点才有'照样用不了，原因'没有 HH:MM–HH:MM 点的酒'；去掉 wipeZero"
+   ],
+   "deviations": [
+    "照实际代码（D1、D2 这时已写好）对齐，做法不变：取消用 payService.clearPromo(order, 我)（里面已含 requirePromoHolder 和记'取消'），老单的优惠被删用 clearPromo(order, null)（记 action 8），模块里不另写清空；换掉手动折扣用 D1 的 clearManual(order, 我, 优惠名)（里面查 requireManualHolder、记一条'互相换掉'如'8 折 → 熟客 9 折'），所以这时 apply 不再另记'用'，跟 D1 的 setDiscount 换预设只记一条对称；canTouch 用 D1 的 payService.canTouchPromo(order)；用量用 D2 的 BarStatsService.promoUsage（Usage{promoId,name,count,amount}）；送酒调 D1 新签名 giftItemByPromo(itemId, promoId, promoName)",
+    "apply 里先 compute：没能用的酒、满减不够门槛先报 PROMO_NOT_QUALIFIED，再报 PROMO_REPLACES_MANUAL（方案 3.2 顺序是先确认后 compute；提示里要带'换完的应收'本来就得先算，不够条件还让人先确认没有意义）。'撤别人的折扣'仍照方案在确认那一下查（D1 的 fix-d-discount ③ 就照这个测，我一度提前查导致它红，已改回）",
+    "同一条优惠再点'用'：直接回成功、什么都不改（方案没写；不重存样子，免得老板改过以后再点一下悄悄换成新规矩，也防连点）",
+    "/bar/promo/update 出参从 true 改成 {dropped: [...]}（4.2 没写，7.2 fix-d-promo ④ 要'回提示'，跟提成 rule-save 一样；D5 的后台页没用这个返回值）",
+    "usable 的 no 多三种原因：单点收过钱'已经收过钱，优惠不能再改'、等扫码'扫码支付中'、单子结束'这张单已经结束了'（结账页点了也用不了，灰着写原因）；on 让 0 元或满减不够门槛时 hint 写为什么（D4-0 类型注释要的）；gifted 的 off 是送出去的扣掉送了又退的",
+    "原因文字（Claude 定，照 1.7 短语）：单上有套餐且不限范围的满减写'单点还差 ¥60 才满 200'（留 C 的'单点'），别的'还差 ¥X 才满 Y'；只有套餐的整单打折'团购套餐不参加优惠'；范围名最多写三个、多了加'等'；送酒：单上没这款'单上没有金汤力'、有但都不收钱'没有要收钱的金汤力'、限时段'没有 19:00–21:00 点的金汤力'；时段只限星期几的写'没有周五点的酒'",
+    "送的酒查不到：原来送的就是这款、现在删了才报 PROMO_GIFT_PRODUCT_GONE；新选的查不到照旧 PROMO_INVALID'请选送哪款酒'（跟 3.0.11 只自动处理'原来就有'一致）",
+    "scopeText 照 3.2 把删掉的写成'小食（已删除）'跟在后面，另回 removedText'小食已删除'（送的酒删了是'金汤力已删除'）；D4-0、D5 两种都认",
+    "入参改用 Service 里新加的 PromoInput（含 categoryIds、productIds、enabled），不再借 BarPromoDO 传 categoryIds；D3 代码已不读写 BarPromoDO.categoryIds，字段照方案留到联调删；范围的分类、酒款各最多 500（照 B 的 positionIds 防一次塞几千个编号）",
+    "自测没重启共用的 48080：把构建出的 jar 复制到 scratchpad、在 48093 另起一个（同一个库），用 BARPOS_API 跑测试，跑完关掉"
+   ],
+   "needOthers": [
+    "tests/fix-c-groupon-order.test.mjs ⑦（C 的测试，规矩变了，归联调）：第 389 行 assert.ok(r.msg.includes('单点还差 60 元'), r.msg) 改成 assert.equal(r.msg, '单点还差 ¥60 才满 200')；第 393 行、第 403 行的 [i.reduceAmount, i.payable] 改成 [i.promoOff, i.payable]（期望数不变：[3000, …]、[1560, …]）。改好的副本在私有后端跑过，⑦ 全过",
+    "tests/bar-bizday.test.mjs '只在某个星期几能用的优惠'（A 的测试）：usable 照方案 4.2 去掉了 inTime，第 170–171 行改成先开台点单、再带 orderId 取 usable，比 [x.name, x.state] = [['前一天的','ok'],['今天的','no']]；第 177–178 行改成交班后另开一张单点一杯、带它的 orderId 取，比 [['前一天的','no'],['今天的','ok']]。改好的副本跑过，全过",
+    "联调顺序：一定要先把 bar-later/045 挪进 sql/bar 再重启。045 跑之前，老优惠（演示店'欢乐时光'只有 category_ids、scope 是空）在新代码里按整单显示和计算；老结清记录的预设优惠钱还在 rate_off 里，优惠页本月次数是 0。联调时可删 BarPromoDO.categoryIds 字段和 BarAdjustService.giftItemByPromo(itemId, reason, promoId) 老写法（D3 都不用了）",
+    "D4a 结账页：取 usable 一定带 orderId；apply 报 PROMO_REPLACES_MANUAL（1100015040）时按钮变'确认换'，再点带 confirmReplace: true，这一下可能报 PAY_DISCOUNT_NOT_YOURS（'老王给的折扣'）；on 的那条看 canTouch、hint；gifted 写'已送'点不动",
+    "顺带看到、不归 D3：全套测试里 fix-c-groupon-perf 有 2 条红（'提成表和导出多了套餐两栏'、'结清之后退款……提成照比例扣回'，提成数 2000/340 对不上 1387），在 D2 改的 BarPerfService 范围里，跟预设优惠无关"
+   ],
+   "unfinished": [],
+   "checks": "构建：bash 代码/scripts/build-locked.sh 最后一次整个后端 0 个错（我两份 Java 文件中途也只单独编过，没有错）。测试：没碰共用的 48080，复制最新 jar 在 48093 起了一个私有后端（同一个库），BARPOS_API 指过去跑：fix-d-happy-hour 6/6、fix-d-promo 10/10、bar-promo 7/7；连同 D1 的 fix-d-discount、fix-d-merge 和 fix-b-promo、bar-reopen 一共 56/56 全过。全套 360 条过 356 条：红的 4 条里 2 条是规矩变了的旧测试（fix-c-groupon-order ⑦、bar-bizday 星期几那条，改好的副本在 scratchpad 跑过全过，改法写在 needOthers），另 2 条是 fix-c-groupon-perf 的提成数（D2 范围）。演示店二楼酒馆（私有后端上看）：优惠页'生日赠饮'本月 3 次 ¥136，/bar/promo/usage 也是 3 次 ¥136，跟任务要对上的数一致。测完已关掉 48093，48080 一直在跑、没动过。这一包没有商家端、后台文件，不用跑 vue-tsc。"
+  },
+  {
+   "name": "D4a 结账和退送",
+   "changed": [
+    "/Users/man/酒吧收银系统/代码/app/src/components/ItemAdjust.vue：退单赠送面板整个重写（保留 B 的本班可赠、C 的套餐整份退/先退券）。新 props made、backfill、reopened；有送有收钱时数量上面一排“正价 N · 赠送 M”（默认正价）；这一轮已出品且不是补单：名字旁红色“已出品”、按钮“退掉 1 份 · 出品后退”；反结账中多一排“已出品 · 未出品”；按钮上面一行“退后应收 ¥270　原 ¥280”（赠送写“送后应收”），选完停 300 毫秒调 previewAdjust，有说明接在后面，后端说做不了就写原因（红）、按钮变灰，取不到不显示；操作编号挪到外面页面管（照 C 的团购核销面板），面板 submit 改成交出 (type, quantity, reason, part, notMade)，打开面板不再清编号",
+    "/Users/man/酒吧收银系统/代码/app/src/components/TableDetail.vue：点一样酒时 emit('adjust', item, made, backfill)，把那一轮出没出品、是不是补单带出去；开头注释补整改 D",
+    "/Users/man/酒吧收银系统/代码/app/src/pages/home/index.vue：接 TableDetail 的新 adjust；退单面板传 made、backfill、reopened（选中那张单在反结账中），面板上的这样酒按编号从最新的单里找（每次重新取单跟着变）；退单赠送的操作编号在这里管：签名 = 哪一样|退还是送|几份|退哪种，只在做成或报 REQUEST_ID_REUSED 时换，关面板再开不换；提交带 part、notMade",
+    "/Users/man/酒吧收银系统/代码/app/src/pages/pay/index.vue：在 A、B、C 改过的结账页上加整改 D：预设优惠胶囊改两行（名字 + “招牌 8 折 · 19:00–21:00”），按 usable(orderId) 的 state 画：用着的亮着写“−¥29.20”（让 0 元写 hint）、送过的亮着写“已送”且点不动、用不了的灰着点一下在这一排下面写原因、别人用的我动不了时写“小周用的优惠 · 需相应权限”，打折满减之间直接换，再点用着的是取消，每做完一件事重新取 usable；PROMO_REPLACES_MANUAL / PAY_REPLACES_PROMO 时那一格变“确认换”、下面红字写后端那句话，3 秒内再点带 confirmReplace；手动折扣只传手动的数，用着预设优惠时折扣格不亮，“其他”和减免框点两下先清掉预设优惠再填；抹零改调 setWipe、谁都能点；别人给的打折/减免在标签下写给的人；合计下多一行“生日赠饮 · 送金汤力 1 杯”；账单行下“欢乐时光 −¥13.60”（合成一行的加起来）；优惠那块最下面“优惠记录 N”折叠（“21:05 · 店长 · 打折 无 → 8 折”，系统写“系统”）；明细的小标签改用 adjustTags（出品后退红、赠送/含赠 N、记为未出品 · 小周、优惠），原因后接优惠名；已结清单的退款面板加“按杯退”（每样单点酒一行 + 加减号，右上角“按比例”，勾杯自动填金额、只有一样能勾时自动勾一杯、两样都没选按钮灰），提交带 lines / prorate；反结账时退单面板传 made、backfill、reopened，提交带 part、notMade，退单赠送操作编号同 home 的规矩；锁住时只淡化优惠几排（优惠记录照样能看）；开头注释补整改 D",
+    "/Users/man/酒吧收银系统/代码/app/src/pages/orders/index.vue：退单、赠送两段的小标签改用 api/bar.ts 的 adjustTags（出品后退 tg-red、赠送/含赠 N、记为未出品 · 小周、优惠，中性的用普通 tg）；按优惠送的、退掉这种送的，原因后面写优惠名（原因里已有的不重复）；1/2 改用 ADJUST_VOID/ADJUST_GIFT 常量；开头注释补整改 D"
+   ],
+   "deviations": [
+    "退单面板的操作编号：照任务说的 C 团购核销面板写法，从面板挪到两个外面页面（home、结账页）管，面板的 submit 签名从 (type, quantity, reason, requestId) 改成 (type, quantity, reason, part, notMade)。签名照 api/bar.ts（D4-0）写的“后端比哪一样、退单、几份、part”取：退单 = 编号|void|几份|part，赠送 = 编号|gift|几份；原因、notMade 不进签名",
+    "“正价 · 赠送”两档的上限：方案只说“上限跟着变”。正价照后端 charged 的意思（先退收钱的、不够再退送的），上限是还在单上的全部份数；赠送上限是送着的份数。正价退到了送的那几份时按钮写“含赠 1”（全是送的写“赠送”），这样“点 2 送 1、全退”还能一次退完，字样跟 B 合并行的“含赠 N”一致。只剩送的、没有收钱的不出这一排，按钮写“赠送”",
+    "退后应收那一行：后端说明里以“出品后退”开头的不再写（按钮上已有“出品后退”，06 第 1.5 节不重复）；按钮上的“出品后退”以预演回来的 afterMade 为准，没回来前照这一轮 made/backfill/未出品算；换了数量、种类还没取回来时上一次的那一行先变淡（不跳版式），淡着的“做不了”不挡按钮",
+    "“已出品”红标签只要这一轮已出品且不是补单就显示（赠送时也显示，是这样酒的事实）；“已出品 · 未出品”那一排只在退单、反结账中、已出品、不是补单时出现",
+    "结账页优惠那几排（预设优惠、折扣、减免、抹零）做事报的错写在那一排下面，不写在页面最下面（方案只规定了“确认换”的红字和原因写在下面，报错位置没说；页面最下面在手机上离得太远）",
+    "“其他”在用着预设优惠时也照减免框的做法：点两下先用 setDiscount(100, 0, confirmReplace) 把预设优惠清成没有折扣，清掉了才出输入框（方案只写明了减免框；“其他”没有几折可传，只能这样）。第一下不带 confirmReplace 调 setDiscount(100, 0)，拿后端那句“替换「X」 · 应收 ¥Y”当红字",
+    "胶囊第二行的时段把 timeText 开头的“每天 ”去掉（方案例子写“8 折 · 19:00–21:00”），“不限”不写；scopeText 是“整单”的不写",
+    "“别人给的”判断：PayInfo 只回名字（rateByName/reduceByName），跟我的昵称比，一样就不写",
+    "退券（团购券整张退）在已结清的单上不出“按杯退”这一块，两样都不带（后端照方案当按比例）；已结清但后端没给能勾的酒（全是套餐、杯都退完）时带 prorate=true；按杯那一块还去掉了钱已经被扣完（refundable 是 0）的酒",
+    "退款的操作编号签名照旧只比“哪一笔、退多少”（现在后端查重只比这两样），勾的杯不进签名，免得多出一个后端不比的字段、换了杯就当新的一次退两次",
+    "面板上的这样酒（home、结账页）按编号从最新取回的单里找，每次重新取单都换成新的；结账页退单赠送失败时也重新取一遍单，回包丢了其实已经退了的，面板份数马上变",
+    "今日订单、结账页明细里中性的小标签用普通 tg（原来是 tg-mute），照 D4-0 在 App.vue 写的规矩（中性：赠送、含赠、记为未出品）",
+    "结账页 act() 每做完一件事（含收款、退款）都重新取一次 usable（方案 4b-26 说“每做完一件事”）；锁住时只淡化优惠那几排，优惠记录不淡、照样能点开"
+   ],
+   "needOthers": [
+    "D1 BarPayService.setDiscount：单上用着预设优惠、没带 confirmReplace 时，要先报 PAY_REPLACES_PROMO，不能在它前面放“跟原来一样就直接返回”的捷径——结账页减免框和“其他”第一下调的是 setDiscount(100, 0)，靠这个错拿“替换「X」 · 应收 ¥Y”；要是先返回了成功，减免框会一直点不开（方案 3.2 的顺序本来就是这样，联调时核一下）",
+    "D1 BarAdjustService 查重（done）：商家端签名里有 part（照 api/bar.ts 的约定），后端要把 part 也比进去（方案 3.0.6“同一个 part”）；后端要是不比 part，联调时告诉商家端把签名里的 part 去掉",
+    "D1 预演 /bar/order/adjust-preview：notes 里要写出品后退的话请用“出品后退”开头，商家端按这个开头过滤掉（按钮上已经写了）；payableBefore/payableAfter 是分的整数",
+    "D1 /bar/pay/info：settleItems、logs、giftPromo、promoByName/rateByName/reduceByName、promoOff 照 api/bar.ts 回；/bar/order/get 明细回 promoOff；day-log 的 adjusts 回 afterMade、madeSetByName、promoName（商家端用 adjustTags 画）",
+    "D3 /bar/promo/usable 带 orderId 时回 state/hint/off/canTouch/scopeText（商家端没 state 时按老样子降级：单上用着的当 on，别的当 ok）"
+   ],
+   "unfinished": [
+    "没有真点：D1（BarPayService、BarAdjustService、BarOrderService 和两个控制器）、D3（BarPromoService、BarPromoController）还没写完，结账页的新优惠胶囊、确认换、抹零、退后应收预演、按杯退款、出品后退都要等后端接上，在联调时照方案 7.4 用店主、调酒师、服务员三个账号、手机平板电脑三种尺寸点一遍",
+    "没有在浏览器里看版式（商家端要登录，这一包不替用户输密码）；只用 H5 开发服务器确认了五个文件都能编译"
+   ],
+   "checks": "商家端类型检查 cd 代码/app && node_modules/.bin/vue-tsc --noEmit：退出码 0，整个商家端 0 个错（我的五个文件和别人的都没有错）。小程序编译：node node_modules/@dcloudio/vite-plugin-uni/bin/uni.js build -p mp-weixin --outDir 到我自己的临时目录（没碰共用的 dist，免得跟 D4b 同时编译打架），Build complete；看了编译出来的 ItemAdjust.wxml 和结账页里新加的类，都在。H5 开发服务器（5190，已在跑）现编译这五个文件都回 200，日志里没有报错。查过这五个文件里没有残留 pickPromo、inTime、旧的 requestId 签名，没有 uni.showModal、内嵌 svg、Transition。这一包没改后端和店铺后台，不用构建后端、不用后台类型检查。"
+  },
+  {
+   "name": "D4b 报表页",
+   "changed": [
+    "/Users/man/酒吧收银系统/代码/app/src/pages/output/index.vue：出品页改成『日 · 班 · 周 · 月』四个胶囊，下面一行‘‹ 今天 ›’往前往后翻（日：今天 / 11月28日 周四；班：本班 18:00 开班 / 后端给的 shiftText，用 prevShiftId、nextShiftId 翻，翻到进行中那一班就回到‘本班’；周：本周 / 11月17日–23日，周一到周日；月：本月 / 2026年10月）。到今天、本班、本周、本月不能再往后，往前最多 5 年；不是今年的日子带年份；再点一次胶囊回到‘现在’。顶上两个数之外，有出品后退时多一格‘出品后退 N 份’（红点）；‘其中赠送’下面小字‘含优惠 N 份’。单品排行和店员都多一个红色‘退 N’（琥珀‘赠 N’照旧）。客人自助头像写‘客’。翻到的那一段取不到时清掉旧数，只显示原因。后端的 date、shiftId、month 参数走 D4-0 的 getOutputBoard(OutputQuery)",
+    "/Users/man/酒吧收银系统/代码/app/src/pages/shift/index.vue：格子里用过预设优惠时多一格‘优惠’（promoAmount，小字‘N 次’）；退单格份数下面加一行‘出品后 N 份’，跟‘其中整单作废’一样一行一样（Cell.extra 改成 extras 数组）；赠送份数负数写‘−1 份’。明细加一项‘优惠’，每条‘熟客 9 折 · 2 次’，右边是金额。退单、赠送明细的小标签改用 api/bar.ts 的 adjustTags()（出品后退用红、赠送 / 含赠 N、记为未出品 · 某人、优惠），标签挪到第二行‘谁几点’后面，放不下就换行；原因后面接优惠名，原因里已经有优惠名的不再接。每个人那一行多‘优惠 ¥X’（promoAmount）和‘出品后退 ¥X’（voidMadeAmount）。C 的团购那一块原样保留",
+    "/Users/man/酒吧收银系统/代码/app/src/components/WorkBoss.vue：送退那张卡片的退单格份数下面加一行‘出品后 N 份’；赠送份数用负号写法；赠送、退单、退款三格点了进今日订单对应的那一段（uni.navigateTo('/pages/orders/index?kind=gift|void|refund')）。卡片下面按 voidMadeBy 一人一行‘出品后退 · 小周　1 份　¥68’（红点）。开通了 promo 而且今天用过（promoCount 或 promoAmount 不为 0）时，最下面一行‘优惠　N 次　¥X ›’，点开 PromoUsageSheet。店员业绩里 userId 为 SELF_ORDER 的头像写‘客’",
+    "/Users/man/酒吧收银系统/代码/app/src/components/WorkStaff.vue：‘我的业绩’标题右边加‘提成规则’，点开 RuleSheet，后面仍是‘今日订单 ›’。店主（me.owner 或 perf.month.owner）的本班小字和本月提成写‘不计提成’。C 的 pendingText（同一款合并）原样保留",
+    "/Users/man/酒吧收银系统/代码/app/src/components/PerfPanel.vue：排行里店主那一行写‘不计提成’（只在能看提成时显示），客人自助头像从‘码’改成‘客’。规则摘要改成按行列出：酒水 · 按折后实收 5%（比例是 0 写‘不计提成’）；指定酒款 N 款（没有写‘无’）；团购套餐 N 个（读 board.grouponCount，大于 0 才有这一行）；退款 · 按杯扣回；店主 · 不计提成。摘要点一下打开 RuleSheet 看每一款",
+    "/Users/man/酒吧收银系统/代码/app/src/components/RuleSheet.vue（新）：提成规则面板。手机从底部滑出，平板居中（复用 mask、sheet、kv-row）。行：酒水 · 按折后实收 X%；每款指定酒款‘每份 ¥X’，填 0 的写‘不计提成’；C 的团购套餐每个一行，名字后面带平台小标签 gp-tag，写‘每份 ¥X’；退款 · 按杯扣回；店主 · 不计提成。最下面小字‘11月1日起’（effectiveFrom）。从没设过规则写‘暂无’；已删除的酒和套餐不列。每次打开重新取 /bar/perf/rule，碰到 MODULE_OFF 就 dropModule('perf')",
+    "/Users/man/酒吧收银系统/代码/app/src/components/PromoUsageSheet.vue（新）：优惠用量面板。标题‘优惠’，seg 三段‘今天 · 本周 · 本月’。一行一条‘名字　N 次　¥X’，按让利多少从大到小排，最下面‘合计　N 次　¥X’，没有写‘暂无’。次数、金额是负数时写‘−’。每次打开回到‘今天’重新取 /bar/promo/usage，碰到 MODULE_OFF 就 dropModule('promo')"
+   ],
+   "deviations": [
+    "退单格‘3 份 · 出品后 1 份’改成两行（‘3 份’，下面一行‘出品后 1 份’），交班页、老板工作台都这样。理由：手机上一格只有约 95px，算下来写成一行刚好放满，两位数就会从‘1’和‘份’中间折开；内容跟方案一样",
+    "老板工作台：方案只说退单格点了进今日订单的退单，现在赠送、退款两格也点得进，各自进对应那一段，三格行为一致。跳转是 WorkBoss 自己调 uni.navigateTo 带 ?kind=，不走 emit，这样不用改 D4a 的 home/index.vue。今日订单页读这个参数之前，点了照样进今日订单，只是停在‘订单’那一段",
+    "老板工作台：方案 5.7 没写版式，照总览第 2 条‘工作台单列谁退了几杯、多少钱’和接口的 voidMadeBy，在送退卡片下面一人一行列出品后退的人（红点）。没有出品后退就没有这几行",
+    "业绩页：方案 5.9 没写摘要能点开，现在规则摘要点一下打开 RuleSheet，老板在手机上就能看每款酒、每个套餐每份提多少。这是 C 联调时发现的问题：摘要只写‘指定酒款 N 款’，看不出提了多少。‘团购套餐 N 个’只在大于 0 时显示（做减法）；‘指定酒款 没有’改成‘无’；退款那行从‘原店员扣回’改成‘按杯扣回’，跟 RuleSheet 和后台 BASIS 一致",
+    "店员工作台：店主在这一版（吧台平板）看到自己的提成时写‘不计提成’，不写‘¥0’。方案没写这一处，是 3.0.10‘店主只算业绩不算提成’的同一条规矩",
+    "RuleSheet：酒单上删掉的酒、后台删掉的套餐不列，因为店员已经点不到了；从没设过规则写‘暂无’；全店比例是 0 写‘酒水 · 不计提成’；生效日不是今年时带年份。这几样方案都没写",
+    "出品页：原来标题旁的‘18:00 开班’挪进翻页那一行（‘本班 18:00 开班’）；翻到的那一段取不到时不留上一段的数，免得跟翻页上写的日子对不上；过去的日、班、周、月没有出品写‘暂无出品’，现在那一段照旧写‘今天还没有出品’",
+    "交班页明细：小标签从行右边挪到第二行‘谁几点’后面，因为一行可能同时有出品后退、含赠、记为未出品三个标签，放右边会把正文挤没。中性标签改用 tg（D4-0 的约定），原来是 tg tg-mute",
+    "交班页：按优惠送的酒照旧列在‘赠送’明细里，带‘优惠’标签；赠送格只算手动送的（后端算）。新加的‘优惠’明细按每条优惠汇总。原因后面接优惠名之前，先看原因里有没有这个名字，因为后端按优惠送的原因写的是‘优惠：生日赠饮’，直接接会重复",
+    "PromoUsageSheet：合计那一行也写次数（‘合计　5 次　¥96’），跟上面每行对齐；前端按金额再排一次序，金额一样的保持后端给的顺序"
+   ],
+   "needOthers": [
+    "D4a 的 app/src/pages/orders/index.vue：在 onLoad 里读页面参数 kind（'void' | 'gift' | 'refund'，是 KINDS 里的就设给 kind）。老板工作台送退卡片的三格会带 ?kind= 跳过来；没改之前，点了照样进今日订单，只是停在‘订单’那一段",
+    "D2 的 BarPerfController：/bar/perf/board 和 /bar/perf/mine 要回 grouponCount（规则里单设了每份提成的团购套餐有几个）。前端 PerfPanel 读 board.grouponCount，没回就当 0，不显示‘团购套餐’那一行。现在 BarPerfController 还是 C 的版本，没有这一栏",
+    "D2 的 BarWorkController：/bar/work/boss 的 voidMadeBy 每行要带 name（照 api/bar.ts 约定的 {userId, name, count, amount}）。BarStatsService.VoidMadeLine 现在只有 userId、count、amount；不带 name 的话，工作台会显示成‘出品后退 · ’",
+    "D2 的 BarOutputController：照 api/bar.ts 收 range=day|shift|week|month、date、shiftId、month，回 fromDate、toDate、shiftId、shiftText、prevShiftId、nextShiftId、promoGiftQuantity、voidMadeQuantity。现在后端还是 C 的版本，只认 today、shift、week、month，出品页选‘日’会报错，要等 D2 改完"
+   ],
+   "unfinished": [
+    "没有在浏览器里登录真点：D2、D3 的后端还没改完（出品、交班单、工作台、优惠用量的新字段和新接口都还没上），要等联调时用店主、店长、调酒师、服务员几个账号，在手机、平板两种尺寸点一遍再看效果"
+   ],
+   "checks": "[\"商家端类型检查（node_modules/.bin/vue-tsc --noEmit）：最后一次整体 0 个错。中途 pay/index.vue 有 D4a 正在改的错，我的 7 个文件始终没有错。另外故意在 RuleSheet 模板里写错一个字段，vue-tsc 报了错，说明模板也在检查范围内，查完已改回、对比过一字不差\", \"小程序编译（uni.js build -p mp-weixin）：DONE Build complete。看过产出：RuleSheet、PromoUsageSheet 的 wxml 正常生成，WorkBoss、WorkStaff、PerfPanel 的 usingComponents 已登记新组件，组件开了 addGlobalClass，App.vue 里的共用类在组件里有效\", \"网页版开发服务器（5190）逐个请求 7 个改过的文件，都回 200，编译通过\", \"用临时脚本核对出品页的日子推算：周一算对，比如 2026-12-01 所在周从 11-30 开始，2026-01-01 所在周从 2025-12-29 开始；跨月写成‘12月29日–1月4日’；按月往前往后推、5 年下限都对\", \"没有改后端，也没有改店铺后台，所以不用构建后端，也不用做后台类型检查\"]"
+  }
+ ],
+ "integ": {
+  "testsTotal": 367,
+  "testsPassed": 367,
+  "allGreen": true,
+  "changed": [
+   "动手前备份：代码拷到 /Users/man/酒吧收银系统/备份/整改D联调前/代码；数据库 数据库备份/barpos-20261201-050144.sql.gz，restore-check 通过（88 张表、1790994 行逐表一致）",
+   "/Users/man/酒吧收银系统/代码/backend/sql/bar/045_backfill_d.sql：从 sql/bar-later/ 挪进来（bar-later 文件夹照原样留空），开头说明照 018、034 的写法改成“联调时挪进来、正式上线跟 040–044 跑一次”。7.4 第一条：先在本机库的副本上跑了三遍，第一遍 11 句改到 106/206/555/308/1076/434/108/378/907/432/65 行，第二、三遍每句 0 行、7 张表 CHECKSUM 不变；跑完核对：结清记录五样之和全等于合计−应收、没有负数，9736 条结清记录照新公式重拆五样全对得上，用着预设优惠的单不再有折扣/减免，进行中的都有 promo_rule，分类优惠都有 scope，按优惠送的都有 promo_name，18297 张单新旧公式算应收只有 1 张不一样（见 problems）。然后 restart-backend.sh --build 在本机库跑了 045（本机库跟副本一样），再手动跑第二遍：每句 0 行、CHECKSUM 不变",
+   "删掉联调时该删的老写法：BarPromoDO.categoryIds 字段（表里的栏留着，说明写进 scope 的注释）；BarStatsService 的 allocate、allocateOrder 转调；BarPayService 没有 promoOff 的 6 参 payable；另外照 D1、D3 的说明一起删了 BarSettleService 的老 7 参 offs、BarAdjustService.giftItemByPromo(itemId, reason, promoId) 老写法；BarSettleService、BarShareService 里提到这几个方法的注释跟着改。全量编译通过",
+   "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarVoucherFit.java：修 D1 查出的毛病——算单点应收时没减预设优惠让的，改成调 BarPayService.normalPayable（含 promoOff，静态方法，不形成循环依赖）。原来“100 元的单用 9 折预设优惠再记一张 58 代 100”会抵 100、卡在多收 10 元结不了，现在抵 90、应收 58、自动结清；补了测试 fix-d-promo ⑪",
+   "BarPayService.setDiscount、BarPayController /bar/pay/discount：照方案 4.2 改回“wipeZero 不再看”（D1 为了让 A、C 的老测试不改照收 wipeZero，跟方案不一样）。理由：抹零只走 /bar/pay/wipe 一条路，老调用带 wipeZero:false 也不会把别人点的抹零取消；入参里留着这个字段只是不报错。跟着把三处老测试改调 lib.mjs 的 wipe：bar-shift-report 第 54 行（拆成 9.5 折 + 抹零两步，期望不变）、fix-c-groupon-order ⑥、fix-c-groupon-pay ⑪",
+   "ErrorCodeConstants.COMMISSION_RATE_INVALID 文字改成“提成比例填 0 到 50%，一次半个点”（D2 的 needOthers）",
+   "/Users/man/酒吧收银系统/代码/tests/fix-c-groupon-perf.test.mjs：阿强那两处（第 243、302 行）改成 [6800, 1, 340, 0, 0, 2000, 1, 2000, 340]，注释改成“退套餐券等于勾了它付的那一行套餐，那一行 20 元全扣回，金汤力 3.40 不动”。规矩变了（方案 3.0.8 按行扣回、C 方案 8.3“退套餐券时等于自动勾了它付的那一行套餐”），不是放松",
+   "/Users/man/酒吧收银系统/代码/tests/fix-c-groupon-order.test.mjs ⑦：照 D3 的改法，原因比成“单点还差 ¥60 才满 200”，满减、分类打折让的钱从 reduceAmount 改看 promoOff（数不变）",
+   "/Users/man/酒吧收银系统/代码/tests/bar-bizday.test.mjs“只在某个星期几能用的优惠”：照 D3 的改法，usable 带单号比 state（这一轮营业日是前一天：前一天的 ok、今天的 no；交班后新开一单反过来）",
+   "/Users/man/酒吧收银系统/代码/tests/fix-c-groupon-pay.test.mjs：核对用的单点应收算式加上 promoOff（跟后端 normalPayable 一样）",
+   "/Users/man/酒吧收银系统/代码/tests/fix-d-promo.test.mjs：新加 ⑪ 用着预设优惠的单上记代金券（上面 BarVoucherFit 那条）",
+   "/Users/man/酒吧收银系统/代码/tests/fix-d-isolation.test.mjs、fix-d-output.test.mjs、fix-d-perf.test.mjs：去掉“D1、D3 接口没接上就跳过”的判断，现在每一条都真跑，以后接口坏了会报红而不是悄悄跳过。全量 0 跳过",
+   "7.3 要改的旧测试逐行核过：bar-promo、bar-staff、bar-pay、bar-perf、bar-output 已由 D1/D2/D3 照表改好，跟 7.3 一致；A 的 bar-shift-report ① 那条没用预设优惠，只改了抹零的调法",
+   "/Users/man/酒吧收银系统/代码/scripts/seed-demo.mjs：建优惠改成按名字认、已经有的不重复建；欢乐时光只给 19:00–21:00 下单的招牌打 8 折；新加“金汤力特价”只给金汤力打 8.5 折（名字和几折是 Claude 定的）；另外熟客 9 折、满 300 减 30、生日赠饮照旧。演示店里原来这个脚本建的欢乐时光是“招牌、经典”两个分类，原样没改过的才收成只给招牌（适用岗位、星期几不动）。跑了三遍：第一遍改了欢乐时光、建了金汤力特价，后两遍都跳过",
+   "/Users/man/酒吧收银系统/代码/app/src/pages/orders/index.vue：onLoad 读 ?kind=void|gift|refund，老板工作台三格点进来直接停在那一段（D4b 的 needOthers）",
+   "/Users/man/酒吧收银系统/代码/app/src/pages/pay/index.vue：退款的操作编号签名加上勾的杯（itemId:杯数，排好序）。理由：D1 的后端查重也比勾的杯，照规矩 (f)“签名只取后端查重比的那几样”；不加的话换了杯再点会先报一次“操作编号重复了”。D4a 写的时候后端还只比收款和金额",
+   "联调核对（没改文件）：在临时店里把整改 D 的接口全走一遍，拿真返回跟商家端 api/bar.ts、后台 api/bar/index.ts 的类型逐字段比（PayInfo、logs、settleItems、giftPromo、预览、usable、usage、交班单含 operators/adjusts/promos、工作台含 voidMadeBy、出品日班周月、提成 rule/board/mine/month、后台 Promo/PerfRule/PerfLine），类型里写了的后端都回了；演示店老数据在新代码下取进行中的单、以前的交班单、今日订单、结清单的按杯退都不报错；生日赠饮本月 3 次 ¥136（B、C 点一遍要对上的那处）；送过酒的单上生日赠饮回 gifted、结账页画成亮着“已送”；后端日志没有空指针、SQL 错这类意外异常",
+   "检查结果：restart-backend.sh --build 构建、启动都通（等了 16 秒）；node --test tests/ 连跑两遍 367/367 全过、0 跳过（最后一次改测试之后又连跑两遍）；商家端 vue-tsc 0 错；小程序 build -p mp-weixin 通过（改完结账页又编了一遍）；后台 vue-tsc 一共 9 个错全在底座页面，views/shop 和 api/bar 0 个；网页版开发服务器上改过的 15 个文件都能编译；app/src/pages.json 没改，没重启商家端网页版"
+  ],
+  "problems": [
+   "方案第 9 节联调那一段最后的“照 7.4 用店主、调酒师、服务员三个账号，手机、平板、电脑点一遍”这一步没做（任务列的事里没有，A–C 都是单独一步）：商家端和后台只过了类型检查、编译和接口字段核对，界面效果要在点一遍时看",
+   "方案第 11 节（Claude 定、请用户过目）那张表，加上各包的 deviations、联调这一步的几处（discount 不再收 wipeZero、退款编号签名加杯、种子里的“金汤力特价”和欢乐时光只给招牌），都还没给用户过目；0.1 满减封顶是替用户定的",
+   "文档没改（归收尾）：05 的 D 完成记录、02 第 2.5/2.7/2.9 节、CLAUDE.md 第 8.6 节那几句、代码/说明.md 的测试条数（现在 367 条）",
+   "本机库里 D0 留下的一家已删掉的测试店（JSON核对A，tenant 5214）有一张人工造的单 15624：同时写了减免 40.80 和 promo_off 27.20，045 第 3 步把它挪成 promo_off 40.80，应收从 136 变成 163.20。真代码写不出这种单（手动和预设二选一），整个库只有这一张，没管",
+   "后台酒单页 admin-web/src/views/shop/menu/index.vue 也只取前 200 款（D5 顺带发现，不在 D 的范围，没改）",
+   "退单查重比“退哪种”是单向的：同一个操作编号先用“只退送的”做成、再带“先退收钱的”重发，会当成同一次原样返回。商家端换了退哪种就换编号，界面上走不到；要收紧的话改 BarAdjustService 查重那一处",
+   "小程序、App 没在真机上跑过（这台电脑没装微信开发者工具），只确认了能编译",
+   "店铺后台两页 prettier/stylelint 没过（整改 C 后的原版也不过，项目没拿它们当关），没动"
+  ]
+ },
+ "findingsCount": 21,
+ "findings": [
+  {
+   "severity": "建议改",
+   "where": "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarDigestService.java:158-168",
+   "problem": "小结里\"赠送 X 元，退单 Y 元\"还是老口径：把 bar_order_adjust 直接加起来。赠送把按预设优惠送的、送了又退的都算进去，那杯退掉的又在退单里算了一遍。D 的新规矩是\"赠送只算手动送的；送了又退只算一次，算退单；按优惠送的算在优惠里\"，老板工作台（BarStatsService.losses）已经照新规矩算了，小结没跟着改。小结卡片就放在老板工作台上，打烊后显示的是当天的小结，所以同一屏上会出现两个对不上的数。",
+   "scenario": "今天一桌点了 2 杯古典（78 一杯），小周送了 1 杯，客人走时两杯都退掉；另一桌用\"生日赠饮\"送了一杯 68。老板工作台显示：赠送 ¥0 · 0 份、退单 ¥156、优惠 1 次 ¥68。打烊后同一屏的\"今日小结\"却写\"赠送 146 元，退单 156 元\"：多算了 78（送了又退的那杯）和 68（按优惠送的那杯）。",
+   "fix": "方案 8.4 已经写明这一块归 E：E 要的 adjustTotals 就是 D 的 losses(区间)。把第 6 段改成调 statsService.losses(day)，赠送用 giftAmount（手动送的净数，可能是负的），退单用 voidAmount，退款用 refundAmount。按优惠送的要写的话放进\"优惠\"，或者不写。E 动手之前先把这一条记进 E 的待办，免得漏掉；E 的小结测试也要照这个改。",
+   "lens": "钱和数",
+   "round": 1
+  },
+  {
+   "severity": "小问题",
+   "where": "代码/app/src/api/bar.ts:573-576（cupValue），对照 代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarShareService.java:411",
+   "problem": "按杯退时，结账页算\"勾的这几杯值多少\"跟后端不是同一个算法，几分钱的零头对不上。后端 lineValues 的规矩是：勾的是这样酒剩下的全部杯数，值就是这一行\"还剩的全部\"（left），免得分几次退完差几分。前端 cupValue 一律按 round(share × 杯数 ÷ 收钱的份数) 算，再夹到 refundable，不认\"剩下全部杯数就退还剩的全部\"。结果是\"退多少\"自动填的数可能比后端允许的少 1 分（零头更大时会更多）。",
+   "scenario": "一样酒 3 杯，结清时分到 183.07（份额除不尽 3，后端每杯 roundDiv 都是 61.02）。按杯退第 1 杯、第 2 杯各 61.02，前后端一致，退完还剩 61.03。退最后 1 杯时，后端最多能退 61.03，结账页却自动填 61.02（\"只有一样能勾的酒时自动勾 1 杯\"那条路也一样）。店员照默认点确认后，这样酒\"还能勾\"变成 0 杯，剩下的 1 分钱一直挂在点单人的业绩里（提成也按比例少扣），客人也少退 1 分。",
+   "fix": "cupValue 里加一句：qty === s.refundableQty 时直接回 s.refundable；别的情况照旧 min(refundable, round(share × qty ÷ chargeQty))。这样就跟 BarShareService.lineValues 第 411 行一致了。",
+   "lens": "钱和数",
+   "round": 1
+  },
+  {
+   "severity": "小问题",
+   "where": "代码/app/src/pages/orders/index.vue:189-191（summary 计算），入口在 代码/app/src/components/WorkBoss.vue 的 goLog('gift')",
+   "problem": "D 让老板工作台的\"赠送\"格点进今日订单的\"赠送\"那一段。但那一段标题旁边的合计\"N 份 · ¥X\"是把当天所有赠送记录直接加起来，含按预设优惠送的、后来又退掉的。工作台那一格是新口径（只算手动送的，扣掉送了又退的）。点进来以后，标题上的数跟刚才那一格对不上。",
+   "scenario": "跟第一条同一天：工作台\"赠送 ¥0 · 0 份\"，一点进今日订单的赠送段，标题写\"2 份 · ¥146\"（小周送后又退的古典 78，加上生日赠饮 68）。老板会以为两边有一边算错了。",
+   "fix": "有两种改法。一是标题合计改用后端给的数：day-log 里带上 statsService.losses(当天) 的 giftCount、giftAmount（手动净数），赠送段标题用它，按优惠送的单独写\"含优惠 N 份\"。二是赠送段标题只写\"N 次\"、不写金额。前端自己算不准：退掉的是不是手动赠送要看 ref_id 指向的那条赠送，那条可能在前一天，前端拿不到。所以推荐第一种。",
+   "lens": "钱和数",
+   "round": 1
+  },
+  {
+   "severity": "必须改",
+   "where": "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarPermService.java:222-236（requireDiscount）；触发点 /Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarPayService.java:340-346（setDiscount）、/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarOrderService.java:808-819（requireMergeInto，并台新加的第 3 道）",
+   "problem": "requireDiscount 判断“最多优惠到几折”只用一个不等式：折后×100 < 单点部分×floor 就拦。单点部分 N 是 0 时两边都是 0，这个不等式不成立，所以任何折扣都放行。手动折扣是按比例存在单上的，之后加的酒照样按这个折扣打。D 的“退单后自动降”只降减免、不动折扣（BarPayService.java:563-566），兜不住。D 新加的并台第 3 道（并进打过折的单，要并的人自己就能给这个折扣）用的是同一个函数，同样会被绕过。setDiscount 这一处整改 C 时就有，D 重写时没有堵上；并台那一处是 D 新加的。",
+   "scenario": "一、调酒师小周（最多 9 折）开台，还没点酒；或者把单上的酒全部退掉、全部送掉，单点部分变成 0。这时直接调 POST /bar/pay/discount {orderId, discountRate: 10, reduceAmount: 0}，会成功（rate_by 记小周，manual_floor 记 90）。之后正常点 ¥1000 的酒，应收是 ¥100，等于给了 1 折，“最多 9 折”没管住。二、店主在一张空桌上先打了 5 折（或者照上面的办法打出来），小周把另一桌并进来：requireMergeInto 里调 requireDiscount(0, 50, 0, 0) 放行，并进来的酒全部按 5 折算。这正是 D 第七部分第 1 条“借并台借折扣”要堵的口子。",
+   "fix": "在 BarPermService.requireDiscount 里，判断完“不限/不能优惠”之后、算比例之前加一句：rate < floor 就直接报 PERM_DISCOUNT_FLOOR。折扣本身是个比例，比“最多几折”深，不管单点部分是多少都已经超了权限，所以这一句不会误伤正常操作，setDiscount 和并台两处一起堵上。setDiscount 里还可以再加一道：单点部分是 0 时，不是“无”的手动折扣一律拒绝，写法照“只有套餐的单报 GROUPON_NO_DISCOUNT”。补两条测试：空单上“最多 9 折”的人打 1 折被拦；店主在空单上打 5 折后，“最多 9 折”的人并台被拦（ORDER_MERGE_DISCOUNT）。",
+   "lens": "权限和安全",
+   "round": 1
+  },
+  {
+   "severity": "小问题",
+   "where": "/Users/man/酒吧收银系统/代码/backend/sql/bar/045_backfill_d.sql:47-51（第 4 步只补 status = 0 的单）；/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarPayService.java:440-444（canTouchPromo 在没存样子时只看“有没有岗位”）；/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarPromoService.java:695-703",
+   "problem": "045 第 4 步只给进行中（status = 0）的单补优惠的样子（promo_rule）。整改 D 之前已经结清、用过打折满减的单，promo_id 还在，promo_rule 是空的；反结账以后单子变回进行中，就走“没存样子的老单”那一支。一是“谁能取消、换掉、并进来”退回成“有岗位的都能”：不看这条优惠勾了哪些岗位，B 定的“名单空着只有店主能用”也不管。二是每次加单、退单都按老板现在改过的那条优惠重算。方案说这一支“只有补老数据之前才会碰上”，其实反结账的老单以后也会碰上。另外，045 这几句是跨所有店直接跑的 SQL，三处 JOIN（第 21-26 行的 bar_category、第 32 行和第 47 行的 bar_promo）都没带“两边 tenant_id 相等”的条件。现在库里的编号都是程序按本店写进去的，不会真串店，只是少了一道兜底。",
+   "scenario": "拿演示店里 D 之前结清、用过“熟客 9 折”（只勾了店长）的一张单。店主反结账后，服务员阿杰有岗位，但这条优惠没勾他，他在结账页点取消或者换成别的优惠，也能做成，后端不会报 PROMO_REMOVE_DENIED。之后老板把“熟客 9 折”改成 8 折，这张单只要一加单、退单，就按 8 折重算。正式环境要是从 D 上线以后才有数据，就碰不上这一支；本机演示库里现在就有这样的单。",
+   "fix": "045 已经跑过，改了它也不会重跑，所以另加一个补数据脚本：把 status 不是 0、promo_id 不空、promo_rule 为空的单，照 045 第 4 步的写法补上样子（含 positionIds）。或者让 canTouchPromo 在没存样子时，改按现在那条优惠的 position_ids 去查（优惠已经删了的，只放行店主和 promo_by）。顺手给 045 那三处 JOIN 加上 tenant_id 相等的条件（比如 p.tenant_id = o.tenant_id），以后别人照着这个写法写补数据脚本时，也不会串店。",
+   "lens": "权限和安全",
+   "round": 1
+  },
+  {
+   "severity": "建议改",
+   "where": "代码/tests/fix-c-groupon-perf.test.mjs:243、302",
+   "problem": "D 改了 C 测试的期望值。退一张套餐券时，提成扣回从 13.87（按这个人的总提成按比例扣）变成 20.00（只扣套餐那一行，整行扣回）。阿强点了双人特调 99 加金汤力 68，提成原来是 20 + 3.40，退券后剩下的从 9.53 变成 3.40。这是方案 3.0.8“按行扣回”带来的结果，算法照方案没错。但交代里明说 fix-c-groupon-perf 要照样过；C 原来写的规矩（BarPerfService 旧注释第 9 条）是“提成照第 4 条按比例扣回”；方案 7.3 列的要改的旧测试里也没有这两行。",
+   "scenario": "结清后退套餐券，同一张单少给店员 6.13 元提成（扣回从 13.87 变 20.00）。如果返回和第 11 节过目表里没写这一条，用户会以为 C 的提成扣法没变。",
+   "fix": "代码不用改。在 D 的返回和完成记录里写明“规矩变了，改了 C 的测试期望”，并列进请用户过目的表：退套餐券扣回那一行套餐的全部提成，单点那杯的提成不扣。",
+   "lens": "对照规矩和界面",
+   "round": 1
+  },
+  {
+   "severity": "小问题",
+   "where": "代码/app/src/api/bar.ts:573（cupValue），注释在 551、571 行；对照后端 代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarShareService.java:411",
+   "problem": "商家端算“勾的这几杯值多少”跟后端不一样。后端 lineValues 多了一条方案里没有的规矩：勾的是这样酒剩下的全部杯数时，值就是它还剩的全部（不再按“分到的 × 杯数 ÷ 份数”四舍五入）。前端 cupValue 只做四舍五入再封顶，注释却写“跟后端一个算法”。结账页“退多少”的默认值和“¥xx / 杯”都用它。",
+   "scenario": "一样酒分到的钱除不尽时（比如打折、抹零后 3 杯一共分到 193.03 元），一杯一杯按杯退：前两杯各 64.34，最后一杯前端默认填 64.34，后端其实允许 64.35。照默认值退完，客人少退 1 分，这样酒的业绩也少扣 1 分。之后这一行能勾的杯数是 0，按杯退的列表里不再出现，剩下那 1 分再也按杯退不出来。",
+   "fix": "cupValue 里加一句：qty >= s.refundableQty 时直接回 s.refundable，跟后端第 411 行一样。另外把后端多加的这条“退剩下全部杯数就退还剩的全部”写进返回。",
+   "lens": "对照规矩和界面",
+   "round": 1
+  },
+  {
+   "severity": "小问题",
+   "where": "代码/app/src/pages/pay/index.vue:267（byOther）、268–269",
+   "problem": "“折扣”“减免”下面写给折扣的人时，判断“是不是我自己给的”用的是名字跟 me.nickname 比，不是比编号。后端 /bar/pay/info 已经回了 rateBy、reduceBy 编号，但商家端 PayInfo 类型里没有这两项，没用上。",
+   "scenario": "店里有两个人同名（比如两个“小王”），一个小王打了 8 折，另一个小王打开结账页，看不到“小王”这行小字，会以为是自己给的。去改的时候才被后端拦下，报“小王给的折扣”。",
+   "fix": "PayInfo 加上 rateBy、reduceBy（编号），byOther 改成跟 me.userId 比，名字只用来显示。",
+   "lens": "对照规矩和界面",
+   "round": 1
+  },
+  {
+   "severity": "必须改",
+   "where": "代码/app/src/components/ItemAdjust.vue:127（watch(max) 自动收份数）、:82（usePart）；代码/app/src/pages/home/index.vue:363、371-374；代码/app/src/pages/pay/index.vue:891、895-898、901-904、912",
+   "problem": "退单、赠送面板现在用的是“重新取单后最新的那样酒”（adjustCur），而且份数超了会被 watch(max) 自动收小、“正价 · 赠送”那一排没了时 usePart 自动变回 charged。外面的页面按“哪一样、退还是送、几份、退哪种”算签名，签名一变就换新的操作编号。所以回包丢了、页面刷新以后，签名被刷新“自动改”了，再点一次就换了新编号，后端认不出是同一次。整改 C 时面板用的是点开时那一份（:item=\"adjustItem\"），也没有自动收份数，这个漏洞是 D 带进来的。代码注释里写的“回包丢了再点一次，后端认出做过了，不会多退一份”在这几种情况下不成立。",
+   "scenario": "(1) 一样酒 3 杯，选“退掉 2 份”，后端已经退了但回包丢了（超时、断网）。桌台页 act 报错以后马上 loadOrders 重新取单，面板上只剩 1 杯，watch(max) 把份数改成 1，按钮变成“退掉 1 份”。店员再点，签名从 …|void|2|charged 变成 …|void|1|charged，换了新编号，又退 1 杯，一共退了 3 杯（客人少付一杯的钱）。赠送同理，会多送一杯、多占额度。(2) 点 2 杯送 1 杯，店员选“赠送 1”，回包丢了；刷新后这样酒没有送的了，那一排消失，usePart 变成 charged，签名从 …|gift 变成 …|charged，换新编号，再点就把一杯收钱的退掉了。(3) 结账页（反结账时）更容易碰上：submitAdjust 把 loadOrder 放在 act 的 fn 里，退单已经成功、紧跟着取单失败也算“没做成”，编号不换；但 912 行随后的 loadOrder 一刷新，就变成 (1)(2) 那样。",
+   "fix": "一次提交结果不明（网络错误、超时，或者成功了但后面取单失败）以后，再点要用上一次的份数、退哪种和编号原样重发；只有店员自己动过份数、种类才换编号。具体可以选一种：submitAdjust 记下上一次失败的参数，店员没改就照它发；或者 ItemAdjust 去掉 watch(max) 的自动收份数（份数超了没关系，后端先查编号，认出是同一次就原样返回），签名用店员自己点的 part.value，不用推算出来的 usePart。另外结账页把 loadOrder 移出 act 的 fn，跟桌台页一样，“做成了就算做成了”。",
+   "lens": "并发、防重和老数据",
+   "round": 1
+  },
+  {
+   "severity": "小问题",
+   "where": "代码/backend/sql/bar/045_backfill_d.sql:45-51（第 4 步 WHERE o.status = 0）；BarPromoService.java:694-703；BarPayService.java:440-444",
+   "problem": "045 第 4 步只给进行中的单补了“用的那一刻的样子”（promo_rule）。升级前就已经结清的、用过预设优惠的老单，promo_rule 一直是空。以后被反结账、再加单或退单时，走的是“没存样子的老单”这条路：按现在这条优惠重算，优惠删了就整条自动取消；“谁能取消”也按“全部岗位”查。方案 3.0.5 说“没存样子的单只有补老数据之前才会碰上”，这个说法不对。",
+   "scenario": "已经用新建的测试店核实过：用“熟客 9 折”结清一张 2 杯 68 的单，收 122.40。照 045 的结果把它的 promo_rule 置空，老板把这条改成 8 折，再反结账退一杯：退后应收是 54.40（照当时的 9 折应是 61.20），名字还写着“熟客 9 折”。如果老板是把这条删了，反结账退一杯时优惠被自动取消，退后应收是 68。本机库里这样的老单有 246 张，都在测试店里，演示店二楼酒馆没有；正式库上线时是空库。",
+   "fix": "第 4 步去掉 o.status = 0：凡是 promo_id 有、promo_rule 空的单都补上样子（JOIN 不带删除条件，删掉的优惠照样取得到）。本机库的 045 已经跑过了，另加一个只有这一句的补数据脚本（比如 046）。同时把方案 3.0.5 那句改掉。",
+   "lens": "并发、防重和老数据",
+   "round": 1
+  },
+  {
+   "severity": "小问题",
+   "where": "代码/scripts/restart-backend.sh:15（先跑 migrate-db.sh）、:17-24（再停老进程）；代码/backend/sql/bar/045_backfill_d.sql:38-43",
+   "problem": "045 是改数据的脚本，但重启脚本的顺序是先跑建表、补数据，再停老后端。从 045 跑起来到老进程被停掉，中间有几秒到几十秒，老代码还在接请求。第 3 步已经把某张单的折扣、减免挪进了 promo_off，这时老代码要是又写这张单（加单、退单触发老的 onTotalChanged，把满减写回减免；或者有人点预设优惠写折扣），这张单就同时带着 promo_off 和老写法的折扣、减免。新代码两样都减，变成双重优惠，而 045 只补“没补过的”，不会再改回来。方案 2.1 把 045 推迟到联调才放进去，防的就是这一类“老代码在补完以后又写老样子”，但重启的这个窗口没防住。",
+   "scenario": "一张用着“满 300 减 30”的老单，045 第 3 步跑完：减免 0、promo_off 30。这时老后端还没停，正好收到这张桌的加单请求，老的 onTotalChanged 把减免写回 30。新后端起来以后，应收 = N − 30（减免）− 30（预设优惠），客人少付 30。本机这次重启没有留下这种单（查过：用着预设优惠又带折扣或减免的单是 0 张）；正式上线时是空库，也碰不上。以后有店在用时升级，或者再有哪一批补老数据，就会碰上。",
+   "fix": "补数据的脚本要在停掉老后端之后、起新后端之前跑：restart-backend.sh 改成先停老进程、再跑 migrate-db.sh、再启动；至少把“补老数据的脚本先停老后端再跑”写进 代码/说明.md 的“上线之前必须做的事”。",
+   "lens": "并发、防重和老数据",
+   "round": 1
+  },
+  {
+   "severity": "小问题",
+   "where": "BarAdjustService.java:499-500（done 里的 samePart）",
+   "problem": "一次退单拆成几条时，查重比“退哪种”只比了一个方向：这一次选的是“只退送的”，才要求第一条是退送的；这一次选的是“先退收钱的”就不比。所以同一个编号，第一次“只退送的”、第二次“先退收钱的”，后端会当成同一次原样返回成功，其实什么都没做。方案 3.0.6 写的是“同一个 part……不一样 → REQUEST_ID_REUSED”，任务里也要求换了参数要报“操作编号重复了”。",
+   "scenario": "已经用新建的测试店核实过：古典点 3 杯、送 1 杯，用编号 R 发“只退送的 1 杯”，成功；再用同一个 R 发“先退收钱的 1 杯”，回的是成功（code 0），但明细上还是退 1、送 0，那杯收钱的没退，也没报“操作编号重复了”。现在商家端换了“退哪种”就会换编号，这条暂时碰不到；但别的调用方带同一个编号换了种类，会拿到一个“假成功”。",
+   "fix": "在第一条记录上记下这一次选的是哪种（加一栏，或者用现有的栏标出“这一次选的是只退送的”），查重时两个方向都严格比。改之前先照第 1 条把商家端改成“结果不明就原样重发”，不然严格比以后，刷新后自动变成 charged 的那次重试会被报“操作编号重复了”，然后换号，又会多退一杯。",
+   "lens": "并发、防重和老数据",
+   "round": 1
+  },
+  {
+   "severity": "小问题",
+   "where": "代码/backend/sql/bar/045_backfill_d.sql:31-34（第 2 步）",
+   "problem": "第 2 步给老的按优惠送的赠送记录补 promo_name，用的是优惠现在的名字（p.name），不是送的时候的名字；当时的名字其实存在原因里（“优惠：生日赠饮”）。另外，整改 B 时代“退掉按优惠送的那杯”的退单记录（from_gift=1、ref_id 指向那条优惠赠送）没补 promo_name。D 新写的这种退单会抄上优惠名，老的不会，所以今日订单（day-log）和交班单明细里，这一行后面没有优惠名。",
+   "scenario": "演示店 11-30 的退单记录 2384 退掉的是“生日赠饮”送的那杯（ref_id=2382），它的 promo_name 是空的，今日订单往前翻到 11-30 时这一行不带“生日赠饮”。优惠改过名的店，老的赠送记录会显示成新名字。只影响显示，用量和让利按赠送记录的 promo_id 算，不受影响。",
+   "fix": "第 2 步先从原因里取名字（原因以“优惠：”开头的取后面那段），取不到再用 p.name。再加一句按 ref_id 给退单补名字：UPDATE bar_order_adjust v JOIN bar_order_adjust g ON g.id = v.ref_id SET v.promo_name = g.promo_name WHERE v.type = 1 AND v.from_gift = 1 AND v.promo_name IS NULL AND g.promo_id IS NOT NULL。本机库的 045 已经跑过，这两句放进另加的补数据脚本里。",
+   "lens": "并发、防重和老数据",
+   "round": 1
+  },
+  {
+   "severity": "必须改",
+   "where": "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarPromoService.java:807-808（compute 判断\"在不在范围里\"），:1177-1187（OrderCtx.categoryOf）；类开头注释 :93 的前提\"删掉的酒反正也点不了了\"不成立",
+   "problem": "预设优惠每次重算时，按分类限范围的那几条是用\"这款酒现在属于哪个分类\"来判断的，而 categoryOf 用的是普通的 productMapper.selectList，底座会自动去掉已删除的酒。所以一款已经点在单上的酒，只要在酒单上被删掉，下一次重算（加单、退单、赠送、并台、补单都会重算）它就查不到分类，被当成\"不在范围里\"，这一杯原来让的钱整笔消失。结果是\"退了酒应收反而变多\"，正好违反用户已同意直接修的那条规矩，也违背方案说的\"正在用的单照旧按存下的样子算\"。同一个原因还有一种情况：酒在单上时被改到别的分类，下一次重算也会掉优惠（方案写的是\"现在的分类\"，算有意为之，但钱的效果一样）。",
+   "scenario": "已在新建的店里复现过（临时脚本 /private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/dreview/money4.test.mjs）：一张单点了一瓶招牌分类的整瓶 ¥1280 和一份坚果 ¥30，用\"招牌 8 折\"，应收 ¥1054。营业中老板在后台把这款整瓶从酒单上删掉（后端不拦），店员再退掉那份 ¥30 的坚果：应收变成 ¥1280，退了一份酒反而多收 ¥226，单上 promoOff 从 25600 变成 0。退单预览照样显示\"退后应收 ¥1280 原 ¥1054\"，不给任何原因。小一点的例子（money1 P2）：季节特调 88、金汤力 68、坚果 30，8 折应收 154.80，删掉季节特调后退坚果，应收只少了 12.40（应少 30）。",
+   "fix": "让重算认得已删除的酒：在 BarProductMapper 加一个不带\"已删除\"过滤的查分类方法（例如 @Select(\"SELECT id, category_id FROM bar_product WHERE id IN (...)\")，店铺编号过滤由底座的拦截器照样加上），OrderCtx.categoryOf 改用它。更稳的做法是下单时把分类抄到 bar_order_item 上（加一栏 category_id，老数据按现在的分类补），compute 按抄下的分类判断，这样改分类也不影响正在用的单。改完补一条测试：用分类优惠以后删掉单上的一款酒再退别的，应收只少退掉的那部分。类开头注释第 93 行跟着改。",
+   "lens": "几步叠在一起的钱",
+   "round": 1
+  },
+  {
+   "severity": "小问题",
+   "where": "/Users/man/酒吧收银系统/代码/app/src/pages/orders/index.vue:189-191（\"赠送\"那一段标题旁的合计）；入口在 /Users/man/酒吧收银系统/代码/app/src/components/WorkBoss.vue:160、308（整改 D 新加的从工作台\"赠送\"格跳过来）",
+   "problem": "今日订单\"赠送\"那一段的合计（N 份 · ¥X）是把这一天所有赠送记录直接加起来，按预设优惠送的、后来又退掉的都算在里面。老板工作台\"赠送\"格照方案 3.0.7 只算手动送的，并且扣掉送了又退的。整改 D 让工作台的\"赠送\"格点进这一段，两个数在同一条路上就对不上。方案 3.0.7 要求凡是数\"赠送多少\"的地方都只算手动送的、扣掉送了又退的。",
+   "scenario": "演示店 11-30 这一天有 2 次\"生日赠饮\"（按预设优惠送）、2 次手动赠送，其中 1 杯手动送的、1 杯按优惠送的后来又退掉了。工作台\"赠送\"格显示手动净数（1 份 ¥68）；点进今日订单，\"赠送\"段标题旁写的是 4 份 ¥272。只送了一杯生日赠饮的那一天，工作台赠送是 ¥0，点进去却是\"1 份 · ¥68\"。",
+   "fix": "这一段的合计只加手动送的那几条（a.promo 为假），再减去当天\"退单里退掉的是送出去的\"那几条（fromGift 为真、并且是手动赠送）的份数和金额，跟工作台一样都用净数。或者把这个合计改成明确写\"含优惠送的、含后来退掉的\"的毛数。逐条列出的明细不用改。",
+   "lens": "几步叠在一起的钱",
+   "round": 1
+  },
+  {
+   "severity": "必须改",
+   "where": "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarShareService.java:231（replay 里 refundedQty 按勾的杯数直接加，不管这笔退了多少钱）、:407（lineValues 杯数超过 refundableQty 就报 REFUND_ITEMS_INVALID）、:584-587（refundableQty = 收钱的份数 − 按杯退过的杯数）；商家端 代码/app/src/pages/pay/index.vue:936-941（fillCups 把“退多少”默默压到这一笔还能退的）、:927（cupItems 把 refundableQty 为 0 的酒藏掉）、openRefund 里“只剩一样能勾的酒自动勾上一杯”",
+   "problem": "按杯退款一次只能从一笔收款里退，钱又不能超过这一笔还能退的。可是只要勾过，这几杯就算“按杯退完了”，不管实际退的钱够不够这几杯的值。如果一杯酒的钱分在几笔收款里（各付各的、AA），或者店员先少退一点，这几杯的杯数就被这一笔用光了。剩下的钱再也不能按杯退，只能按比例退，于是摊到全桌每个人还没被扣的业绩上。结果是“按杯的只扣点这几杯的人”在这种情况下做不到，业绩和提成会扣到没点这杯酒的人头上。",
+   "scenario": "阿杰点了一瓶麦卡伦 1280，小周点了 4 杯金汤力 272，合计 1552。4 位客人 AA，各付现金 388（用户定过“客人各付各的，分几次收”）。结清后客人退麦卡伦。第一笔收款的退款面板勾上“麦卡伦 × 1”，fillCups 把“退多少”自动填成 min(1280, 388) = 388，后端照收：refund_item 记了 1 杯、388 元，这一行 refundedQty 变成 1，refundableQty 变成 0。剩下的 892 只能从第 2、3、4 笔收款退（388、388、116）。这三笔的面板里麦卡伦已经不在“按杯退”里，只剩小周的金汤力；因为只剩一样能勾，还会被自动勾上 1 杯、自动填 68。店员只能改点“按比例”，钱就按“还没被扣的”摊给麦卡伦和金汤力两行。按 allocate 逐笔算下来，阿杰一共只扣了约 1071.56，小周没点这瓶酒却被扣了约 208.44 的业绩；全店 5% 时，小周的提成也被按行扣回约 10.42。工作台、员工页、交班单、提成表上每个人的数都是这个错的分法（两边一致，但都错了）。另一种情况：客人投诉金汤力，店员先按杯勾 1 杯只退 30 作补偿，之后客人又要退全款。这杯的杯数已经用掉，剩下的 38 只能按比例摊给全桌。",
+   "fix": "让“这一杯还能不能勾”看钱，不只看杯数。办法一（改动最小）：lineValues 只限“勾的杯数 ≤ 结清时收钱的份数”，值仍按 min(分到的 × 杯数 ÷ 份数, 这一行还剩的) 算，钱由 left 兜着，不会多退。refundableQty 只给界面提示用（或者改成“还剩的钱 > 0 的杯数”）。办法二：refundedQty 只数钱已经退满的杯，也就是按杯退过的钱 ÷ 每杯的值，取整；没退满的那一杯还能接着勾，值是它还剩的钱。商家端另外两处：fillCups 被这一笔还能退的压小时，提示“这几杯还差 ¥X，可在下一笔收款里接着按杯退”；下一笔打开时不要把别人的酒自动勾上。另外在 fix-d-refund-items 补一条：几笔收款分退同一瓶酒，每个人扣的业绩都对。",
+   "lens": "钱和数",
+   "round": 2
+  },
+  {
+   "severity": "建议改",
+   "where": "代码/app/src/pages/pay/index.vue:958-972（openRefund 每次清空勾杯，只有一样能勾的酒时自动勾 1 杯、fillCups 重算金额）、:936-942（fillCups）、:1031-1036（签名 `${id}|${fen}|${picked}` 里的 fen 是自动填出来的）；算法在 代码/app/src/api/bar.ts 的 cupValue（勾到最后几杯时等于 refundable）",
+   "problem": "整改 D 新加的“按杯退”会自动填“退多少”：金额由 cupValue 按 settleItems 的 refundable、refundableQty 和这一笔还能退的（refundLeft）现算。第一次退款在后端已经做成、只是回包丢了的时候，这几样数在 refresh() 后都变了。关面板再开（openRefund 会清空勾杯、重新自动勾、重新填金额），或者在面板里点一下加减号（stepCup 会调 fillCups），自动填出来的金额就跟第一次不一样。签名里带着这个金额，一变就 refundRid.fresh() 换了新编号，后端当成另一笔退款照做。这违反了 (f)“关面板再开不换”。改动前退款金额是人自己填的，再开面板重填同样的数，签名不变；现在是界面自己把数改了，换编号不是人的本意。",
+   "scenario": "例一：一张单只有金汤力 2 杯，这一行分到 12921 分（奇数），一笔现金收齐。打开退款面板，自动勾 1 杯、填 64.61（round(12921÷2)），点确认。后端退成功了，回包丢了，面板报错。店员关掉面板再点这笔收款：自动勾 1 杯，这时是最后一杯，cupValue 回 refundable = 64.60。签名从 …|6461|… 变成 …|6460|…，换了新编号，后端又退了 64.60，两杯都退了。例二：同样 2 杯共 136 元，分两笔收（现金 100、扫码 36）。从现金那笔退 1 杯，填 68，做成了但回包丢了。再开面板，refundLeft 只剩 32，自动填成 32，签名变了，后端又从现金退了 32，一共退出 100。偶数分到的钱、份数多于 2 杯时不会出问题，所以联调测试测不出来。",
+   "fix": "在 refundRid 还没做成（没 done）时，按收款编号记下上一次提交的勾杯和金额。openRefund 打开同一笔收款时原样恢复这两样，不清空、不自动勾、不重算金额；只有做成、后端报“操作编号重复了”，或者店员自己动了勾杯、改了金额，才换编号。也可以把自动填的金额只在第一次打开时算一次并记住，之后 refresh 不再改它。另外补一条测试：按杯退做成后，用同一个编号、同样的杯、按刷新后的数重新填的金额再发一次，确认不会多退。不要反过来让后端查重不比金额（那样人改金额后会报“操作编号重复了”，界面换编号再点又会退第二次）。",
+   "lens": "权限和安全",
+   "round": 2
+  },
+  {
+   "severity": "小问题",
+   "where": "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarPayService.java:350（改浅时 manualFloor 照抄原来的），配合 :564-597（autoLower 按 manualFloor 降减免）",
+   "problem": "setDiscount 在“改浅”这一支（改完客人付的比原来多）把 manualFloor 原样留着，不管这次动手的人是谁。可这次可能顺手新加了一笔减免，减免的人（reduceBy）换成了这次动手的人。之后退单时，autoLower 还按原来那个更严的 manualFloor 去降这笔减免。结果是：店主给的减免也会被自动降，跟方案 3.0.4 的“店主给的减免不降”和 5d“退单后减免超出给的人的权限才自动降”对不上。这一句是照方案“改浅不换 manual_floor”写的，但方案这两条在这里互相打架。",
+   "scenario": "小周（最多 9 折）给一张单打 9 折，manualFloor 记成 90。店主把它改成 9.5 折，同时加减免 ¥2，总的比原来浅：不查“最多几折”，manualFloor 还是 90，reduceBy 记成店主。后来退到只剩一杯 18 元：打折后 17.10，最低要 16.20，17.10 − 2 = 15.10 不够，减免被系统降到 ¥0.90，还记一条“系统 · 减 ¥2 → 减 ¥0.90”。店长（最多 7 折）改小周的折扣时同理：店长给的减免会被按小周的 9 折去降。",
+   "fix": "改浅那一支不要原样照抄，取原来的和这次动手的人里更宽的那个：manualFloor = (原来是空) ? 空 : Math.min(原来的 manualFloor, me.getDiscountFloor())。能改浅的人一定过了“撤别人的”那一关（他的 floor ≤ 给的人的），而改浅之后单上的深度本来就在原来那个人批的范围里，所以放宽到他的 floor 是安全的；店主改过的就是 10，不会再自动降。在 fix-d-discount ⑤ 补一条：店主把别人的折扣改浅、同时加一笔减免，之后退单，店主的减免不降。",
+   "lens": "对照规矩和界面",
+   "round": 2
+  },
+  {
+   "severity": "必须改",
+   "where": "代码/app/src/pages/pay/index.vue:927-932（cupItems、shareNeeded、cupsPicked）、:1019（refundReady）、:1027-1036（doRefund 里 lines、byRatio、sig）；触发点是 :585（act 失败后 refresh() 换掉 info）",
+   "problem": "结清后\"按杯退\"面板交出去的勾选不是店员点的原样，而是拿刷新后的数据重新过滤过的。cupItems 只留 settleItems 里 refundableQty>0 且 refundable>0 的酒，cupsPicked 再从 cupItems 里挑 cups[itemId]>0 的，lines 就从 cupsPicked 来；byRatio 用的是 !lines.length，不看店员有没有点\"按比例\"。所以回包丢了以后，act 的 catch 里 refresh() 一换 info，刚勾的那几杯如果已经退光（refundableQty 变成 0），就从 cupsPicked 里没了。lines 变空、sig 变了，refundRid.fresh() 换新编号，请求也从\"按杯\"变成\"按比例\"。后端查重比的是 paymentId、金额和勾的杯（sameLines），新编号认不出是同一次，就当新的一笔退款做了。整改 D 修 ItemAdjust（份数、退哪种只认店员自己点的）用的是同一个道理，但退款面板没跟着改，不符合 A–C 定的规矩 (f)：退款面板的编号只在做成、或者报\"操作编号重复了\"时换。",
+   "scenario": "一、完全自动的：已结清的单只有一样单点 金汤力×2（136），现金一笔 136。店员按杯退\"金汤力×2\"，把\"退多少\"往小改成 50（面板允许往小改），点确认。后端已经退成了，但回包丢了（网络超时，或者退成了但后面取账失败，act 照样当失败）。refresh 以后金汤力 refundableQty=0，被滤掉。没有别的能勾的酒，shareNeeded 变 false，\"按杯退\"那一块消失，确认按钮还亮着，金额和原因都没变。店员照\"结果不明再点一次\"又点确认：lines=[]，byRatio=true，sig 变了，换了新编号。后端这笔收款还能退 86 ≥ 50，按比例再退 50，一共退了 100。\n二、更常见的：一桌现金一笔 300，按杯退\"金汤力×1\"（单上只有这一杯金汤力）68，回包丢了。刷新后金汤力从列表里没了，按钮变灰；店员以为没退成，点\"按比例\"（或者勾别的酒）再确认，新编号、新的一笔，又退了 68。两种情况客人都多拿了一倍的退款，现金是从钱箱里出去的。",
+   "fix": "勾选和\"按杯 / 按比例\"都只认店员自己点的，不跟着刷新回来的数据变：1）lines 直接从 cups 这个 map 里取（几杯大于 0 的全带上），不要用按刷新后的 settleItems 过滤过的 cupsPicked；2）\"按比例\"只看 prorate.value 这个明确的选择，不要用 !lines.length 去推；3）刷新后，已经勾了、但现在退完了的那一行照样显示（标\"已退\"之类），refundReady 也认它，好让店员原样重发。这样再点一次，发出去的 paymentId、金额、lines 和编号都跟第一次一样，后端 sameLines 认出做过了，原样返回第一笔，不会退第二次。只有店员自己点了加减号、点了\"按比例\"、改了金额，才算新的一次、换新编号。",
+   "lens": "并发、防重和老数据",
+   "round": 2
+  },
+  {
+   "severity": "小问题",
+   "where": "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarPayService.java:318-324（setDiscount：先报 PAY_REPLACES_PROMO，确认了才查 requirePromoHolder）；代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarPromoService.java:653-660（apply：先报 PROMO_REPLACES_MANUAL，确认了才在 clearManual 里查 requireManualHolder）；前端 代码/app/src/pages/pay/index.vue:596-639（applyDiscount、pickRate、tapReduceSwap 没看 canTouch）",
+   "problem": "两个方向的“替换要确认”都是先让人点“确认换”，点了第二下才查这个人能不能动别人给的那份优惠。按这个顺序，没权限的人会先看到一个能点的“确认换”，第二下才被拒。结账页手里其实有能不能动的信息：usable 回的 canTouch 就是。",
+   "scenario": "店长用了“熟客 9 折”，这条优惠只勾了店长岗位。调酒师小周（最多 9 折）点“9 折”，后端回“替换「熟客 9 折」 · 应收 ¥X”，按钮变成“确认换”；他再点一下，才报“店长用的优惠 · 需相应权限”。反过来也一样：店长手动打了 8 折，小周点一条他能用的预设优惠，先出“替换店长的 8 折 · 应收 ¥X”，确认了才报“店长给的折扣”。钱不会算错，只是让人白点一次确认、看到误导的提示。",
+   "fix": "后端把“能不能动”提到“要确认”前面：setDiscount 里 hadPromo 时先调 requirePromoHolder(order) 再判断 confirmReplace；apply 里 manual 为真时先调 payService.requireManualHolder(order)，再报 PROMO_REPLACES_MANUAL。前端可以顺手在用着优惠、而 usable 里那条 canTouch 为假时，点手动折扣 chip、减免框就直接写“X用的优惠 · 需相应权限”，跟点那颗优惠胶囊的写法一样。",
+   "lens": "几步叠在一起的钱",
+   "round": 2
+  },
+  {
+   "severity": "小问题",
+   "where": "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/perf/BarPerfController.java:260-266（RuleCounts 数的是规则里的全部酒款、套餐）；代码/app/src/components/PerfPanel.vue:91、94（摘要写“指定酒款 N 款”“团购套餐 N 个”）；代码/app/src/components/RuleSheet.vue:67、70（点开只列没删掉的）",
+   "problem": "业绩页的规则摘要用后端的 fixedCount、grouponCount，这两个数把酒单上已删的酒款、后台已删的套餐也算进去了（规则重新保存之前，它们还留在规则里）。点开 RuleSheet 时这些行被 !removed 过滤掉，不显示。同一个入口，摘要的个数和点开后的行数对不上。",
+   "scenario": "实测：规则里设了麦卡伦、金汤力两款，双人特调、单人特调两个套餐。在酒单上删掉麦卡伦、在后台删掉单人特调以后，/bar/perf/board 和 /mine 回 fixedCount 2、grouponCount 2，业绩页写“指定酒款 2 款 · 团购套餐 2 个”；点开“提成规则”，酒款、套餐各只列 1 行。店主再保存一次规则以后才对得上。",
+   "fix": "RuleCounts 只数还在的：酒款按本店酒单现在还有的数（跟 /rule 判 removed 一样，一次 in 查询），套餐按本店还在的数。另一种改法是让 RuleSheet 把删掉的那几行也列出来，标“已删除”。两边选一种，规则摘要的个数要跟点开后列的一致。",
+   "lens": "几步叠在一起的钱",
+   "round": 2
+  }
+ ],
+ "fix": {
+  "handled": [
+   {
+    "where": "代码/backend/.../service/BarDigestService.java 第 6 段（送了、退了多少）",
+    "outcome": "改了",
+    "note": "第 6 句改成调 statsService.losses(day)，跟老板工作台、交班单同一个算法。赠送用 giftAmount（手动送的净数，送了又退只算一次；是负数时不写），退单用 voidAmount，退款用 refundAmount；按优惠送的不写（E 加让利那半句时放进“优惠”）。只按优惠送过酒的一天也算有营业记录。去掉了不再用的 adjustMapper、refundMapper。E 方案本来就要求用 losses，这一句 E 不用再改，E 加让利时在这个基础上写。bar-digest 加 1 条测试：一杯送了又退、一杯“生日赠饮”，小结写“赠送 68 元，退单 156 元，退款 20 元。”，跟工作台一致（老算法会写“赠送 214 元”）。"
+   },
+   {
+    "where": "代码/app/src/api/bar.ts cupValue（对照 BarShareService.lineValues 第 411 行）",
+    "outcome": "改了",
+    "note": "加了一句：勾的杯数 ≥ refundableQty 时直接回 refundable，跟后端“勾的是剩下的全部杯数，就退还剩的全部”一致，最后一杯不再少退 1 分。注释改成写明这条规矩。"
+   },
+   {
+    "where": "代码/app/src/pages/orders/index.vue 赠送段的合计（入口是 WorkBoss.vue 的 goLog('gift')）",
+    "outcome": "改了",
+    "note": "用了核对意见推荐的第一种。后端 /bar/order/day-log 多回 giftCount、giftAmount（用 statsService.lossesOf 对同一批记录算，跟工作台“赠送”那一格是同一个数）和 promoGiftTimes。赠送段标题改用这几个数：负数写成“−1 份 · −¥68”；按优惠送的另写“优惠 N 次”。下面逐条的明细不变。fix-d-made-void ④ 加了断言：day-log 的赠送合计等于工作台的赠送。"
+   },
+   {
+    "where": "BarPermService.requireDiscount（触发点 BarPayService.setDiscount、BarOrderService.requireMergeInto）",
+    "outcome": "改了",
+    "note": "加了两条：折扣本身比这个人的“最多几折”深的，一律报 PERM_DISCOUNT_FLOOR；单点部分是 0 还要减免的也报（店主减免后把酒全退光，空单上会留着这笔减免）。setDiscount 和并台第 3 道（并台会把它转成 ORDER_MERGE_DISCOUNT）一起堵上了。没加“单点部分是 0 时手动折扣一律拒绝”：店主或不限折扣的人在空桌上先打好折是正常用法，权限的口子已经由上面两条堵住。新测试两条。fix-d-discount ⑨：空单上小周打 1 折、8.5 折被拦，9 折能过，之后点的酒按 9 折算；酒全送掉的单上小周打 5 折被拦，不限折扣的人能打。fix-d-merge ⑥：店主在空单上打 5 折，小周并台报“A? 有 5 折 · 需相应权限”，店主能并，并进来的酒按 5 折；店主减 20 元后把酒全退光，小周、店长都并不进来，店主能。照方案 3.0.5 按被并进那张单的单点部分算，所以空单留着减免时，连店长（最多 7 折）也不能并。"
+   },
+   {
+    "where": "045_backfill_d.sql 第 4 步只补进行中的单；BarPayService.canTouchPromo 没存样子时的处理；045 三处 JOIN 没带 tenant_id",
+    "outcome": "改了",
+    "note": "新加 047_backfill_d2.sql。第 1 步：凡是 promo_id 有、promo_rule 空的单都补上样子（含 positionIds），不分进行中还是已结清，JOIN 带两边 tenant_id 相等。本机库补了 248 张，现在一张都不剩。canTouchPromo 在没存样子时改照 B 的“名单空着只有店主能用”：只放行店主和 promo_by，不再“有岗位就能”。核心不去读模块的表，所以没用“按现在那条优惠的 position_ids 查”。045 的三处 JOIN 加了 tenant_id 相等（结果不变；本机库不会重跑这个文件，文件开头写了说明），改之前的原文件备份在 scratchpad。新测试 fix-d-promo ⑬：用 SQL 把 promo_rule 置空后，岗位在名单里的老王取消不了，canTouch 是假；小周本人和店主能取消。方案文档 3.0.5 那句“没存样子的单只有补老数据之前才会碰上、按全部岗位算”没有改方案文件，以代码为准，收尾写完成记录时更正。"
+   },
+   {
+    "where": "代码/tests/fix-c-groupon-perf.test.mjs 第 243、302 行",
+    "outcome": "不是问题",
+    "note": "代码不用改：这是照方案 3.0.8“提成按行扣回”算出来的。规矩变了，要写进 D 的完成记录，并列进请用户过目的表：退一张套餐券，扣回的是那一行套餐的全部提成（例子里 20 元），点单那杯的 3.40 不扣；C 原来是按这个人的总提成按比例扣（13.87），所以剩下的提成从 9.53 变成 3.40。D 改了 C 测试里这两行的期望值，方案 7.3 的清单里没列这一处。"
+   },
+   {
+    "where": "代码/app/src/api/bar.ts cupValue（注释说“跟后端一个算法”）",
+    "outcome": "改了",
+    "note": "跟第 2 条是同一处，一起改了。返回里写明后端比方案多一条规矩：按杯退时，勾的是这样酒剩下的全部杯数，就退它还剩的全部（不再按“分到的 × 杯数 ÷ 份数”四舍五入）。现在前端也照这条算。"
+   },
+   {
+    "where": "代码/app/src/pages/pay/index.vue byOther",
+    "outcome": "改了",
+    "note": "PayInfo 加了 rateBy、reduceBy（顺手也加了 wipeBy、promoBy）这几个编号。byOther 改成拿编号跟 me.userId 比，名字只用来显示，两个同名的人不会再被认成同一个。"
+   },
+   {
+    "where": "代码/app/src/components/ItemAdjust.vue（watch(max)、usePart）；pages/home/index.vue、pages/pay/index.vue 的 submitAdjust",
+    "outcome": "改了",
+    "note": "用的是核对意见给的第二种改法。去掉了 watch(max) 自动收份数。交出去的“退哪种”改用店员自己点的 part，不再用推算出来的 usePart；选着“赠送”时，“正价 · 赠送”那一排一直留着（赠送 0），好让店员自己点回正价。份数超出可退份数时照样能点（后端先查编号），加减号一点就回到范围里；“含赠 N”只在份数没超时才推算。这样回包丢了、刷新后再点，签名和编号都不变，请求原样重发，后端认出做过了，原样返回。结账页没有把 loadOrder 挪出 act：退成了但取单失败时当“结果不明”，面板留着、编号不换，再点一次由后端认出是同一次。这比“做成了就算做成了”稳：账单没刷新就关面板，店员可能以为没退成又退一次。面板不再被刷新自动改掉以后，核对意见里第 (3) 条那条路也不会再发生。两个页面的注释都更新了。只做了类型检查和小程序编译，没有在浏览器里模拟“回包丢了”点一遍。"
+   },
+   {
+    "where": "045_backfill_d.sql:45-51 第 4 步（WHERE o.status = 0）",
+    "outcome": "改了",
+    "note": "跟第 5 条一起处理：047 第 1 步去掉了“只补进行中”的限制。本机库 247 张已结清的老单，加上核对时造的那 1 张进行中的单，都补上了样子。补的是那条优惠现在的样子，用的那一刻是什么样已经查不到了。"
+   },
+   {
+    "where": "代码/scripts/restart-backend.sh（先跑 migrate-db 再停老进程）",
+    "outcome": "改了",
+    "note": "顺序改成：构建 → 停老后端 → 跑建表脚本 → 起新后端。建表脚本出错时后端是停着的，提示里写明了。代码/说明.md 两处跟着改：启动说明里的顺序，以及“上线之前必须做的事”加了一条“升级时先停老后端，再跑补老数据的脚本”。这次重启就是按新顺序跑的 046、047。"
+   },
+   {
+    "where": "BarAdjustService.done 里的 samePart",
+    "outcome": "改了",
+    "note": "新加 046_adjust_part.sql，给 bar_order_adjust 加了 void_part 一栏（1 先退收钱的，2 只退送出去的；一次退单拆成几条的，每条都记同一个值）。done() 遇到有 void_part 的记录，两个方向都严格比；老退单这一栏是空，照原来的比法。商家端已经按第 9 条改成原样重发，所以严格比不会把真的重试挡掉。fix-d-made-void ⑨ 加了测试：同一个编号先“只退送的”，再用“先退收钱的”（不填 part、写明 charged 都试了）都报 REQUEST_ID_REUSED；原样重发只算一次；查库确认 void_part 记对了。"
+   },
+   {
+    "where": "045_backfill_d.sql:31-34 第 2 步（优惠名用现在的名字；退掉按优惠送的那杯的退单没补名字）",
+    "outcome": "改了",
+    "note": "放进 047。第 2 步：按优惠送的赠送记录，优惠名改从原因“优惠：xx”里取，跟现在的名字不一样的改回送的那一刻的名字。第 3 步：退掉按优惠送的那杯的退单（from_gift=1，ref_id 指向按优惠送的那条赠送），抄上那条赠送的优惠名。JOIN 都带两边 tenant_id 相等。演示店的记录 2384 补上了“生日赠饮”。047 先在恢复出来的副本库上跑了三遍，第二、三遍每一句都改到 0 行，然后才在本机库跑。"
+   },
+   {
+    "where": "BarPromoService.compute / OrderCtx.categoryOf（酒单上删掉的酒查不到分类）",
+    "outcome": "改了",
+    "note": "BarProductMapper 加了 selectCategoriesWithDeleted：手写的 SQL 只查 id 和 category_id，不带“没删的”条件；只看本店照样由多租户拦截器加上。OrderCtx.categoryOf 改用它，类开头注释的两处（第二部分第 1 条、第六部分最后一句）跟着改了。新测试 fix-d-promo ⑫：招牌整瓶 1280 加坚果 20，用“招牌 8 折”，应收 1044；把整瓶从酒单上删掉后退掉坚果，应收变 1024，整瓶让的 256 还在；再点一杯金汤力照样打折。没做“下单时把分类抄到明细上”：方案 3.0.2 定的是按“现在的分类”算，营业中改分类会影响正在用的单是有意这样定的（核对意见也这么说）；抄分类要多加一栏、再补老数据，这一轮不扩大范围。"
+   },
+   {
+    "where": "代码/app/src/pages/orders/index.vue:189-191（赠送段合计），入口 WorkBoss.vue:160、308",
+    "outcome": "改了",
+    "note": "跟第 3 条是同一处，一起改了：赠送段合计改用后端给的手动净数（扣掉送了又退的），跟工作台“赠送”那一格对得上；按优惠送的另写“优惠 N 次”。核对人举的那一天（工作台 1 份 ¥68）点进来，标题现在也是“1 份 · ¥68 · 优惠 2 次”，不再是 4 份 ¥272。"
+   }
+  ],
+  "testsTotal": 372,
+  "testsPassed": 372,
+  "allGreen": true,
+  "problems": [
+   "第 9 条（退单面板改成原样重发）只做了商家端类型检查（0 错）和小程序编译，没有在浏览器里模拟“回包丢了”点一遍；判断它能防住重复退单，依据的是代码逻辑和后端的防重复测试。",
+   "方案文档 3.0.5 那句“没存样子的单只有补老数据之前才会碰上、按全部岗位算”没改方案文件。代码已经改成“没存样子的只有店主和点用的人能动”，047 补完后本机库已经没有这种单；收尾写 05 完成记录时以代码为准。",
+   "这一轮新出现、要列进请用户过目表的 Claude 自定做法：①空单上的折扣也按“最多几折”查：折扣比他深一律拦，单点部分是 0 还要减免的也拦；并台按被并进那张单算，所以空单上留着店主减免时，店长也并不进来；②没存样子的老单只有店主和点“用”的人能取消；③退单面板的份数和退哪种不再跟着刷新自动变；④小结第 6 句赠送改成手动净数，是负数时不写；⑤今日订单赠送段的合计改成手动净数，另写“优惠 N 次”；⑥重启脚本改成先停老后端再跑建表脚本；⑦退套餐券时按行扣回提成，C 测试里的期望值改了（见第 6 条）。",
+   "本次跑了新建表脚本 046、047（重启前备份了数据库：数据库备份/barpos-20261201-060138.sql.gz）；045 文件改了三处 JOIN 条件，本机库不会重跑，正式上线时用的是改过的版本，结果一样。"
+  ]
+ },
+ "fixes": [
+  {
+   "handled": [
+    {
+     "where": "代码/backend/.../service/BarDigestService.java 第 6 段（送了、退了多少）",
+     "outcome": "改了",
+     "note": "第 6 句改成调 statsService.losses(day)，跟老板工作台、交班单同一个算法。赠送用 giftAmount（手动送的净数，送了又退只算一次；是负数时不写），退单用 voidAmount，退款用 refundAmount；按优惠送的不写（E 加让利那半句时放进“优惠”）。只按优惠送过酒的一天也算有营业记录。去掉了不再用的 adjustMapper、refundMapper。E 方案本来就要求用 losses，这一句 E 不用再改，E 加让利时在这个基础上写。bar-digest 加 1 条测试：一杯送了又退、一杯“生日赠饮”，小结写“赠送 68 元，退单 156 元，退款 20 元。”，跟工作台一致（老算法会写“赠送 214 元”）。"
+    },
+    {
+     "where": "代码/app/src/api/bar.ts cupValue（对照 BarShareService.lineValues 第 411 行）",
+     "outcome": "改了",
+     "note": "加了一句：勾的杯数 ≥ refundableQty 时直接回 refundable，跟后端“勾的是剩下的全部杯数，就退还剩的全部”一致，最后一杯不再少退 1 分。注释改成写明这条规矩。"
+    },
+    {
+     "where": "代码/app/src/pages/orders/index.vue 赠送段的合计（入口是 WorkBoss.vue 的 goLog('gift')）",
+     "outcome": "改了",
+     "note": "用了核对意见推荐的第一种。后端 /bar/order/day-log 多回 giftCount、giftAmount（用 statsService.lossesOf 对同一批记录算，跟工作台“赠送”那一格是同一个数）和 promoGiftTimes。赠送段标题改用这几个数：负数写成“−1 份 · −¥68”；按优惠送的另写“优惠 N 次”。下面逐条的明细不变。fix-d-made-void ④ 加了断言：day-log 的赠送合计等于工作台的赠送。"
+    },
+    {
+     "where": "BarPermService.requireDiscount（触发点 BarPayService.setDiscount、BarOrderService.requireMergeInto）",
+     "outcome": "改了",
+     "note": "加了两条：折扣本身比这个人的“最多几折”深的，一律报 PERM_DISCOUNT_FLOOR；单点部分是 0 还要减免的也报（店主减免后把酒全退光，空单上会留着这笔减免）。setDiscount 和并台第 3 道（并台会把它转成 ORDER_MERGE_DISCOUNT）一起堵上了。没加“单点部分是 0 时手动折扣一律拒绝”：店主或不限折扣的人在空桌上先打好折是正常用法，权限的口子已经由上面两条堵住。新测试两条。fix-d-discount ⑨：空单上小周打 1 折、8.5 折被拦，9 折能过，之后点的酒按 9 折算；酒全送掉的单上小周打 5 折被拦，不限折扣的人能打。fix-d-merge ⑥：店主在空单上打 5 折，小周并台报“A? 有 5 折 · 需相应权限”，店主能并，并进来的酒按 5 折；店主减 20 元后把酒全退光，小周、店长都并不进来，店主能。照方案 3.0.5 按被并进那张单的单点部分算，所以空单留着减免时，连店长（最多 7 折）也不能并。"
+    },
+    {
+     "where": "045_backfill_d.sql 第 4 步只补进行中的单；BarPayService.canTouchPromo 没存样子时的处理；045 三处 JOIN 没带 tenant_id",
+     "outcome": "改了",
+     "note": "新加 047_backfill_d2.sql。第 1 步：凡是 promo_id 有、promo_rule 空的单都补上样子（含 positionIds），不分进行中还是已结清，JOIN 带两边 tenant_id 相等。本机库补了 248 张，现在一张都不剩。canTouchPromo 在没存样子时改照 B 的“名单空着只有店主能用”：只放行店主和 promo_by，不再“有岗位就能”。核心不去读模块的表，所以没用“按现在那条优惠的 position_ids 查”。045 的三处 JOIN 加了 tenant_id 相等（结果不变；本机库不会重跑这个文件，文件开头写了说明），改之前的原文件备份在 scratchpad。新测试 fix-d-promo ⑬：用 SQL 把 promo_rule 置空后，岗位在名单里的老王取消不了，canTouch 是假；小周本人和店主能取消。方案文档 3.0.5 那句“没存样子的单只有补老数据之前才会碰上、按全部岗位算”没有改方案文件，以代码为准，收尾写完成记录时更正。"
+    },
+    {
+     "where": "代码/tests/fix-c-groupon-perf.test.mjs 第 243、302 行",
+     "outcome": "不是问题",
+     "note": "代码不用改：这是照方案 3.0.8“提成按行扣回”算出来的。规矩变了，要写进 D 的完成记录，并列进请用户过目的表：退一张套餐券，扣回的是那一行套餐的全部提成（例子里 20 元），点单那杯的 3.40 不扣；C 原来是按这个人的总提成按比例扣（13.87），所以剩下的提成从 9.53 变成 3.40。D 改了 C 测试里这两行的期望值，方案 7.3 的清单里没列这一处。"
+    },
+    {
+     "where": "代码/app/src/api/bar.ts cupValue（注释说“跟后端一个算法”）",
+     "outcome": "改了",
+     "note": "跟第 2 条是同一处，一起改了。返回里写明后端比方案多一条规矩：按杯退时，勾的是这样酒剩下的全部杯数，就退它还剩的全部（不再按“分到的 × 杯数 ÷ 份数”四舍五入）。现在前端也照这条算。"
+    },
+    {
+     "where": "代码/app/src/pages/pay/index.vue byOther",
+     "outcome": "改了",
+     "note": "PayInfo 加了 rateBy、reduceBy（顺手也加了 wipeBy、promoBy）这几个编号。byOther 改成拿编号跟 me.userId 比，名字只用来显示，两个同名的人不会再被认成同一个。"
+    },
+    {
+     "where": "代码/app/src/components/ItemAdjust.vue（watch(max)、usePart）；pages/home/index.vue、pages/pay/index.vue 的 submitAdjust",
+     "outcome": "改了",
+     "note": "用的是核对意见给的第二种改法。去掉了 watch(max) 自动收份数。交出去的“退哪种”改用店员自己点的 part，不再用推算出来的 usePart；选着“赠送”时，“正价 · 赠送”那一排一直留着（赠送 0），好让店员自己点回正价。份数超出可退份数时照样能点（后端先查编号），加减号一点就回到范围里；“含赠 N”只在份数没超时才推算。这样回包丢了、刷新后再点，签名和编号都不变，请求原样重发，后端认出做过了，原样返回。结账页没有把 loadOrder 挪出 act：退成了但取单失败时当“结果不明”，面板留着、编号不换，再点一次由后端认出是同一次。这比“做成了就算做成了”稳：账单没刷新就关面板，店员可能以为没退成又退一次。面板不再被刷新自动改掉以后，核对意见里第 (3) 条那条路也不会再发生。两个页面的注释都更新了。只做了类型检查和小程序编译，没有在浏览器里模拟“回包丢了”点一遍。"
+    },
+    {
+     "where": "045_backfill_d.sql:45-51 第 4 步（WHERE o.status = 0）",
+     "outcome": "改了",
+     "note": "跟第 5 条一起处理：047 第 1 步去掉了“只补进行中”的限制。本机库 247 张已结清的老单，加上核对时造的那 1 张进行中的单，都补上了样子。补的是那条优惠现在的样子，用的那一刻是什么样已经查不到了。"
+    },
+    {
+     "where": "代码/scripts/restart-backend.sh（先跑 migrate-db 再停老进程）",
+     "outcome": "改了",
+     "note": "顺序改成：构建 → 停老后端 → 跑建表脚本 → 起新后端。建表脚本出错时后端是停着的，提示里写明了。代码/说明.md 两处跟着改：启动说明里的顺序，以及“上线之前必须做的事”加了一条“升级时先停老后端，再跑补老数据的脚本”。这次重启就是按新顺序跑的 046、047。"
+    },
+    {
+     "where": "BarAdjustService.done 里的 samePart",
+     "outcome": "改了",
+     "note": "新加 046_adjust_part.sql，给 bar_order_adjust 加了 void_part 一栏（1 先退收钱的，2 只退送出去的；一次退单拆成几条的，每条都记同一个值）。done() 遇到有 void_part 的记录，两个方向都严格比；老退单这一栏是空，照原来的比法。商家端已经按第 9 条改成原样重发，所以严格比不会把真的重试挡掉。fix-d-made-void ⑨ 加了测试：同一个编号先“只退送的”，再用“先退收钱的”（不填 part、写明 charged 都试了）都报 REQUEST_ID_REUSED；原样重发只算一次；查库确认 void_part 记对了。"
+    },
+    {
+     "where": "045_backfill_d.sql:31-34 第 2 步（优惠名用现在的名字；退掉按优惠送的那杯的退单没补名字）",
+     "outcome": "改了",
+     "note": "放进 047。第 2 步：按优惠送的赠送记录，优惠名改从原因“优惠：xx”里取，跟现在的名字不一样的改回送的那一刻的名字。第 3 步：退掉按优惠送的那杯的退单（from_gift=1，ref_id 指向按优惠送的那条赠送），抄上那条赠送的优惠名。JOIN 都带两边 tenant_id 相等。演示店的记录 2384 补上了“生日赠饮”。047 先在恢复出来的副本库上跑了三遍，第二、三遍每一句都改到 0 行，然后才在本机库跑。"
+    },
+    {
+     "where": "BarPromoService.compute / OrderCtx.categoryOf（酒单上删掉的酒查不到分类）",
+     "outcome": "改了",
+     "note": "BarProductMapper 加了 selectCategoriesWithDeleted：手写的 SQL 只查 id 和 category_id，不带“没删的”条件；只看本店照样由多租户拦截器加上。OrderCtx.categoryOf 改用它，类开头注释的两处（第二部分第 1 条、第六部分最后一句）跟着改了。新测试 fix-d-promo ⑫：招牌整瓶 1280 加坚果 20，用“招牌 8 折”，应收 1044；把整瓶从酒单上删掉后退掉坚果，应收变 1024，整瓶让的 256 还在；再点一杯金汤力照样打折。没做“下单时把分类抄到明细上”：方案 3.0.2 定的是按“现在的分类”算，营业中改分类会影响正在用的单是有意这样定的（核对意见也这么说）；抄分类要多加一栏、再补老数据，这一轮不扩大范围。"
+    },
+    {
+     "where": "代码/app/src/pages/orders/index.vue:189-191（赠送段合计），入口 WorkBoss.vue:160、308",
+     "outcome": "改了",
+     "note": "跟第 3 条是同一处，一起改了：赠送段合计改用后端给的手动净数（扣掉送了又退的），跟工作台“赠送”那一格对得上；按优惠送的另写“优惠 N 次”。核对人举的那一天（工作台 1 份 ¥68）点进来，标题现在也是“1 份 · ¥68 · 优惠 2 次”，不再是 4 份 ¥272。"
+    }
+   ],
+   "testsTotal": 372,
+   "testsPassed": 372,
+   "allGreen": true,
+   "problems": [
+    "第 9 条（退单面板改成原样重发）只做了商家端类型检查（0 错）和小程序编译，没有在浏览器里模拟“回包丢了”点一遍；判断它能防住重复退单，依据的是代码逻辑和后端的防重复测试。",
+    "方案文档 3.0.5 那句“没存样子的单只有补老数据之前才会碰上、按全部岗位算”没改方案文件。代码已经改成“没存样子的只有店主和点用的人能动”，047 补完后本机库已经没有这种单；收尾写 05 完成记录时以代码为准。",
+    "这一轮新出现、要列进请用户过目表的 Claude 自定做法：①空单上的折扣也按“最多几折”查：折扣比他深一律拦，单点部分是 0 还要减免的也拦；并台按被并进那张单算，所以空单上留着店主减免时，店长也并不进来；②没存样子的老单只有店主和点“用”的人能取消；③退单面板的份数和退哪种不再跟着刷新自动变；④小结第 6 句赠送改成手动净数，是负数时不写；⑤今日订单赠送段的合计改成手动净数，另写“优惠 N 次”；⑥重启脚本改成先停老后端再跑建表脚本；⑦退套餐券时按行扣回提成，C 测试里的期望值改了（见第 6 条）。",
+    "本次跑了新建表脚本 046、047（重启前备份了数据库：数据库备份/barpos-20261201-060138.sql.gz）；045 文件改了三处 JOIN 条件，本机库不会重跑，正式上线时用的是改过的版本，结果一样。"
+   ]
+  },
+  {
+   "handled": [
+    {
+     "where": "BarShareService.java（replay 的 refundedQty、lineValues、Replay.refundableQty）；商家端 pay/index.vue 的 fillCups、cupItems、openRefund 自动勾杯；api/bar.ts 的 cupValue",
+     "outcome": "改了",
+     "note": "核实属实：勾过的杯就算用完，AA 分几笔退同一瓶酒时后几笔只能按比例，会扣到没点这瓶的人。按办法二做成\"杯账\"：每一行记按杯退过几杯、按杯退过多少钱；钱已经按杯退满的杯 f = min(勾过的杯数, 按杯退过的钱够几杯)；还能勾几杯 = 收钱的份数 − f；再勾 q 杯值 = 头 f+q 杯值（cupsWorth：分到的×k÷份数四舍五入，k 到份数就是全部）− 按杯退过的钱，再不超过这一行还剩的。所以没退满的那一杯下一笔还能接着勾，值是它没退的那部分；一杯一杯退完不差几分。结账页 settleItems 多回 cupRefunded，商家端 cupValue 用同一个算法。商家端：这一笔不够退勾的杯时写\"还差 ¥504 · 其他收款接着退\"；退过一部分的那一行写\"已退 ¥388\"；自动勾一杯改成只在结清记录里只有一样单点酒时（几样里别的退完、只剩一样的不自动勾）。跟方案 3.0.9 不一样的三处（请收尾时写进 05）：①每样能勾几杯从\"份数 − 按杯退过的杯数\"改成\"份数 − 钱已经按杯退满的杯\"；②勾的杯值多少从\"分到的×杯数÷份数\"改成按累计算（头 f+q 杯值 − 已按杯退的钱），效果相同但不丢零头、也认得部分退过的杯；③\"只有一样能勾的酒时自动选上\"收紧成\"单上只有一样单点的酒\"。理由都是核对意见里的 AA 场景。测试：fix-d-refund-items ④ 期望改成\"钱没退满的那一杯还能接着勾\"并接着退完；新加 ⑦（阿杰麦卡伦 1280、小周 4 杯金汤力，4 笔各 388，每笔都按杯勾麦卡伦，阿杰业绩 −1280、提成 −30，小周 0，各处业绩一致）。浏览器里用临时店走过：第二笔收款的面板里麦卡伦照样能勾、写\"已退 ¥388\"，勾上后自动填 388、写\"还差 ¥504\"。"
+    },
+    {
+     "where": "商家端 代码/app/src/pages/pay/index.vue（openRefund、fillCups、stepCup、doRefund 的签名和操作编号）",
+     "outcome": "改了",
+     "note": "核实属实：自动填的金额按刷新后的数重算，回包丢了以后关面板再开或点加减号，金额一变签名就变、换了新编号，后端当成新的一笔。改法：现金、收款码的退款按每一笔收款记一份\"没做成的那一次\"（勾的杯、按比例、金额、原因、发出去的签名和操作编号，refundDrafts）；关面板再开同一笔原样恢复，不清勾杯、不自动勾、不重算金额；勾杯回到跟那一次一样时也恢复那一次的金额；编号跟着这份记录走，中间去退别的收款也不丢。只有做成、或报\"操作编号重复了\"才清。签名只取后端查重比的几样（哪一笔、金额、勾的杯）。退券照旧用原来的编号管理。后端查重照旧比金额（没按核对说的反过来放松）。测试：fix-d-refund-items 新加 ⑧（135.99 两杯：同一编号原样重发回同一笔；按刷新后的 67.99 再发报\"操作编号重复了\"；一共只退一次）。浏览器里拦掉退款回包实测两次：同一面板再点、和关掉再开同一笔再点，都回原来那一笔退款编号，没多退。"
+    },
+    {
+     "where": "BarPayService.java setDiscount 改浅那一支的 manualFloor（配合 autoLower）",
+     "outcome": "改了",
+     "note": "核实属实：店主把小周的 9 折改成 9.5 折、顺手减免，之后退单还按小周的 9 折去降店主的减免。改成：改浅时 manualFloor = 原来是空就空，否则 min(原来的, 我的最多几折)；改深照旧换成我的。跟方案 3.0.4\"改浅不换 manual_floor\"不一样，理由：能改浅的人动别人那一样时已过\"撤别人的\"关，剩下的深度本来就在原来的人批的范围里，放宽到他的不会多让；店主改过的就是 10，不再自动降。类开头注释已同步。测试：fix-d-discount ⑤ 补一条（小周 9 折→店主改 9.5 折减 5 元→退一杯，减免不降、没有自动降记录；改之前会降到 3.40）。"
+    },
+    {
+     "where": "商家端 pay/index.vue 的 cupItems、cupsPicked、refundReady、doRefund 的 lines 和 byRatio",
+     "outcome": "改了",
+     "note": "核实属实：退成了但回包丢了，刷新后那几杯退完被滤掉，lines 变空、byRatio 变真、签名变了，再点会按比例再退一次。改法：lines 直接从店员点的 cups 取（pickedLines，不按刷新回来的数过滤）；按比例只看店员点没点\"按比例\"；这次面板上已经勾着、刷新后退完了的那一行照样列出、写\"已退完\"（只能往下减），refundReady 也认它。浏览器里实测：勾 4 杯金汤力退 272、拦掉回包，刷新后金汤力写\"小周 · 已退完\"、仍勾着 4 杯、按钮能点，再点回原来那一笔，没有多退。"
+    },
+    {
+     "where": "BarPayService.java setDiscount；BarPromoService.java apply；商家端 pay/index.vue applyDiscount",
+     "outcome": "改了",
+     "note": "核实属实：两个方向都是先出\"确认换\"、点第二下才查能不能动。改成能不能做先查、再问要不要换：setDiscount 先过 requirePromoHolder，再过\"撤别人的\"和\"最多几折\"，都过了才报 PAY_REPLACES_PROMO（\"最多几折\"也一并提前，免得给不出的折扣先出确认）；apply 里单上有手动折扣时先调 payService.requireManualHolder，能动才报 PROMO_REPLACES_MANUAL。都在锁单之后，不涉及操作编号，死锁重做的规矩照守。商家端：单上用着的预设优惠 canTouch 为假时，点折扣格、其他、减免框直接在那一排下面写\"X用的优惠 · 需相应权限\"，跟点那颗胶囊一样（promoHeld、heldText）。跟方案 3.0.1 的先后顺序不一样（方案写先报替换、确认时再查），理由是核对意见。测试：fix-d-discount ③ 改写并补\"动不了的直接报 PROMO_REMOVE_DENIED、给不出的直接报最多几折、给得出才问\"；fix-d-promo ⑩ 改成小周第一下就是\"老王给的折扣\"，\"替换老王的 8 折 · 应收 ¥122.40\"改由老王本人触发。商家端这一句提示没在浏览器里点过（见 problems）。"
+    },
+    {
+     "where": "BarPerfController.java RuleCounts（/bar/perf/mine、/bar/perf/board 的 fixedCount、grouponCount）",
+     "outcome": "改了",
+     "note": "核实属实：摘要数着已删的酒款、套餐，点开 RuleSheet 却不列。按第一种改法：新的 ruleCounts() 只数还在的（跟 /rule 判 removed 一样，各一次 in 查询，标记删除和别家店的都查不到），摘要个数和点开后的行数一致；PerfPanel、RuleSheet 不用改。测试：fix-d-perf ⑤ 补\"删掉柠檬水前 2 款、删掉后 1 款\"（我的业绩、业绩排行两处）；fix-c-groupon-perf 补\"删掉临时套餐后团购套餐 2 个\"。"
+    }
+   ],
+   "testsTotal": 374,
+   "testsPassed": 374,
+   "allGreen": true,
+   "problems": [
+    "结账页\"单上用着别人用的、我动不了的预设优惠时，点折扣格、减免框直接写原因\"（promoHeld）只过了类型检查和小程序编译，没在浏览器里用店员账号点过；后端这一关有测试",
+    "跟 D 方案不一样的地方没改方案文档本身，留给收尾写进 05：3.0.9 的\"能勾几杯\"\"勾的杯值多少\"\"自动勾一杯\"三处（改成按杯账算），3.0.4 的\"改浅不换 manual_floor\"（改成取原来的和我的里更宽的），3.0.1 的\"先报替换、确认时再查权限\"（改成先查再问）"
+   ]
+  }
+ ],
+ "walk": {
+  "flows": [
+   "点之前记下演示店二楼酒馆的样子：3 个岗位（店长/调酒师/服务员，权限原样）、6 个员工（小李小林停用）、6 个模块全开、酒单 7 分类 11 款、16 张桌、6 条优惠、门店设置备用金 ¥500、提成规则 5% + 麦卡伦/百富每份 ¥30、没有套餐提成；桌上只有 A1、A2、A3 开着；班 2896（11月30日营业日）没交。",
+   "后台优惠页（店主，电脑）：生日赠饮本月 3 次 ¥136（不是 ¥204），对上了。之后新建了两条：「欢乐时光·试」（只给金汤力打 8 折，19:00–21:00；添加酒款面板写 11 款可选，搜金汤力）和「招牌满减·试」（满 200 减 20，只看招牌）。减额先填 200，前端拦住，提示「减的要比满的少」；新增时选「停用」，存好后在列表上打开。",
+   "开台点几轮（B1）：第 1 轮小周点金汤力和尼格罗尼，下单时间改成 20:30（在时段里）；第 2 轮阿杰点金汤力，改成 21:40；第 3 轮老王在手机上用「加单」点了金汤力和盐烤坚果（现在点的，在时段外）。盐烤坚果的点单人改成空，当作「客人自助」。桌台详情里三轮的时间和谁点的都对。",
+   "结账时小周点「欢乐时光·试」：只给 20:30 那一轮的金汤力打了 8 折。胶囊亮着写「−¥13.60」，账单上金汤力 × 3 那一行写「欢乐时光·试 −¥13.60」，应收 ¥290.40。点之前每颗胶囊是两行，比如「金汤力 8 折 · 19:00–21:00」「招牌 满 200 减 20」。这里发现点完以后账单那一行的小字不出来，已修。",
+   "服务员阿杰（没有折扣权限）点抹零：¥290.40 变成 ¥290，欢乐时光·试还挂着。阿杰点 8 折是灰的、没反应；点生日赠饮，下面写「已用「欢乐时光·试」」。合计那一行现在写「优惠 − ¥14」（修好的写法，见 fixed 第 2 条）。",
+   "老王在 B1 点 9 折：那一格变成「确认换」，红字写「替换「欢乐时光·试」 · 应收 ¥273」，3 秒不点自己恢复。点减免框也一样出「确认换」（应收 ¥304）。优惠记录 2 条：「07:21 · 阿杰 · 抹零」「07:21 · 小周 · 用「欢乐时光·试」」。",
+   "店长老王打折、调酒师小周撤不了（B2：古典、莫吉托、金汤力，共 208）：老王打 8 折，应收 ¥166.40。小周打开时，「折扣」下面写着「老王」；小周点「无」，红字「老王给的折扣」；小周点熟客 9 折想换掉也直接被拦，提示「老王给的折扣」，不先出确认换。另外，欢乐时光·试灰着，点了写「没有 19:00–21:00 点的金汤力」；招牌满减·试写「还差 ¥54 才满 200」。",
+   "用优惠替换老王的折扣要「确认换」（B3：金汤力 × 3、古典、盐烤坚果，共 304，老王先打了 9 折）：店主点「满 300 减 30」，变成「确认换」，红字「替换老王的 9 折 · 应收 ¥274」；再点一下才换上，胶囊写「−¥30」。账单三行马上各写让了多少：−¥20.13、−¥7.70、−¥2.17，加起来 ¥30。",
+   "满减的单退一杯先看预览（封顶）：老王在手机和平板上点盐烤坚果，面板写「退后应收 ¥270　原 ¥274 · 满减封顶」。在平板上退掉以后，满 300 减 30 还挂着，胶囊写「−¥12」，合计 ¥282，应收 ¥270，跟封顶规则一致。",
+   "出品后退一杯、退赠送的那杯（B4：古典 × 3，小周出品，小周送了 1 杯）。阿杰点古典没反应（既不能退单也不能赠送）。老王点开面板：名字旁边红色「已出品」，下面「正价 2 · 赠送 1」；默认正价，按钮写「退掉 1 份 · 出品后退」，预览「退后应收 ¥78　原 ¥156」。选「赠送」退掉送出去的那杯（预览 ¥156 → ¥156），再退 1 杯正价。库里两条退单都记了出品后退，退赠送那条标着「退的是送出去的」。",
+   "用了「生日赠饮」（B5，小周点的）：胶囊亮着写「已送」，点不动；合计多一行「生日赠饮 · 送金汤力 1 杯」；再点熟客 9 折，写「已用「生日赠饮」」。",
+   "并台被拦：阿杰把 B5（用过生日赠饮）并到 B1（用着欢乐时光·试），提示「B5 和 B1 都用过优惠」；阿杰把 C2 并到 B2（老王打的 8 折），提示「B2 有 8 折 · 需相应权限」。",
+   "有套餐的单（B6：美团双人特调 99、金汤力 68、古典 78）：小周在平板上点熟客 9 折，只打金汤力和古典（−¥6.80、−¥7.80），双人特调那一行不变；应收 ¥230.40，其中「待收券 ¥99」。",
+   "别人用的优惠（A4）：先把招牌满减·试的适用岗位改成只有店长，老王用上。小周的岗位用不了这条，但它照样列着、亮着写「−¥20」；小周点它、点 9 折，都写「老王用的优惠 · 需相应权限」。",
+   "结清后的退款（B1）：店主收现金 ¥290，正好收齐自动结清。按杯退列出每样单点的酒、谁点的、每杯多少：金汤力小周 ¥54.33、阿杰 ¥67.91、老王 ¥67.90，尼格罗尼小周 ¥77.89，盐烤坚果客人自助 ¥21.97。勾尼格罗尼 1 杯，「退多少」自动填 ¥77.89，退掉后库里记的是按杯退（只扣小周）。老王在平板上点「按比例」退 ¥10，记的是按比例，摊到剩下 4 样。阿杰点那一笔收款，点不开退款。",
+   "反结账一张（C1：金汤力 × 2 已出品，结清 ¥136）：老王在平板上反结账，补单一杯尼格罗尼（补单那一轮直接算已出品）。点金汤力：面板默认「已出品」，按钮写出品后退；改成「未出品」后，按钮只写「退掉 1 份」，预览「退后应收 ¥146　原 ¥214」；库里记成不算出品后退，并记下是老王改的。在手机上退补单那一轮的尼格罗尼：面板没有「已出品」标签，也不算出品后退。之后多收了 ¥68，先退款（结清前的退款，面板里没有按杯那一块），再结清。",
+   "交班单（店主，手机和平板，只看没交班）：多一格「优惠 ¥176.20 · 6 次」；退单格三行「13 份 / 出品后 2 份 / 其中整单作废 3 单」；赠送 0 份（同一班里送了又退的冲掉了）。明细里多「优惠 4」：生日赠饮 3 次 ¥136、熟客 9 折 ¥14.60、欢乐时光·试 ¥13.60、满 300 减 30 ¥12。退单明细带「出品后退」「赠送」「记为未出品 · 老王」标签。每个人那一行：老王「打折 ¥69.60 · 退单 ¥523 · 出品后退 ¥156 · 退款 ¥78」，小周有「优惠 ¥164.20」，阿杰有「抹零 ¥0.40」；业绩列表里客人自助排在最后。这些数都用 SQL 逐项核过。",
+   "老板工作台（手机；平板要先在「我的」里点开「这台是我自己的」才是老板版）：退单格写「15 份 / 出品后 2 份」，下面「出品后退 · 老王 2 份 ¥156」「优惠 6 次 ¥176.20」。点「优惠」出用量面板：今天、本周都是 6 次 ¥176.20；本月 7 次 ¥244.20（生日赠饮 4 次 ¥204）。员工业绩里客人自助头像写「客」、排最后。点退单格进今日订单的退单那一段。",
+   "今日订单：退单那一段的小标签都在（这里修了长标签把原因挤成「…」的问题）；赠送那一段的标题写「2 份 · ¥84 · 优惠 3 次」。",
+   "出品页：日：今天 68 份，其中赠送 4 份（含优惠 2 份），出品后退 2 份；往前翻到昨天 11月29日 周日，35 份。班：本班「20:21 开班」，往前翻到上一班「11月30日 20:05–20:19」，21 份。周：本周 68 份。月：本月 103 份，往前翻到「2026年10月」，暂无出品。店员那一栏：小周「赠 4」、老王「退 2」，记在动手的人头上；客人自助头像写「客」。",
+   "店员看提成规则（带团购套餐）：先在后台给双人特调设了每份 ¥10。小周的工作台「我的业绩」标题右边有「提成规则」，点开面板：酒水按折后实收 5%、麦卡伦每份 ¥30、百富每份 ¥30、双人特调（美团）每份 ¥10、退款按杯扣回、店主不计提成，最下面「12月1日起」。店主的业绩页：规则摘要多一行「团购套餐 1 个」，点开是同一个面板；切到本月，店主那一行写「不计提成」，客人自助写「不计个人业绩」。老王看营业数、看不了账：排行里没有提成那几栏。",
+   "后台提成表（11 月）：列出小周、阿杰、陈老板（不计提成）、老王、客人自助（不计个人业绩），合计里的提成不含店主。规则页「计算口径」那一排有「退款按杯扣回」「客人自助不计个人业绩」「店主不计提成」。",
+   "后台对删掉的酒的处理：在酒单上临时加了一款「试饮·试」，放进欢乐时光·试的适用范围和提成规则（每份 ¥5），再从酒单上删掉。优惠列表写「金汤力、试饮·试（已删除）」；编辑面板里那一项划线、标「已删除」，下面写「1 个已删除，保存时去掉」，保存后只剩金汤力。提成规则那一行写「已删除 · 保存时去掉」，保存后顶上写「已保存 · 已去掉：试饮·试」。",
+   "第一次设规则能从本月 1 号算起：演示店早就设过规则，看不到，所以另建了一家临时测试店，点完已删。比例下面多一个勾选「本月已结的单也算（从 12 月 1 日起）」，要先把比例调到 5% 才能保存；勾上保存后顶上写「从 12 月 1 日起」，勾选也消失了。提成表里没卖东西的店员小林一行全是 0、字是淡的，店主写「不计提成」。",
+   "平台进店只能看：D 新加、改过的查询接口（优惠用量、出品、提成规则、结账信息）都能看；抹零、退单预览、用预设优惠、存提成规则这几个写接口都报「平台进店只能看，不能改」。",
+   "收尾：两条「·试」优惠在后台删掉了，删除要点两下（第一下变「确认删除」）；提成规则去掉双人特调，存回原样；点一遍开的单都点了出品、结清、清台（C2 撤台）；临时酒款「试饮·试」已删。再和点之前比一遍：岗位和权限、模块开关、酒单、桌台、优惠、门店设置、团购项目、正在生效的提成规则都一样；桌上还是 A1、A2、A3；班 2896 照旧没交。",
+   "检查：商家端类型检查 0 错，小程序能编译，自动测试 374 条全过。后端代码没改，店铺后台的代码也没改，所以没跑后台的类型检查。后端日志里没有 ERROR。"
+  ],
+  "screenshots": [
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-后台优惠-生日赠饮3次136-desk.jpg",
+    "what": "后台优惠页点之前：生日赠饮本月 3 次 ¥136"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-后台优惠-添加酒款搜金汤力-desk.jpg",
+    "what": "新增优惠里的「添加酒款」面板：整个酒单 11 款可选，搜金汤力"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-后台优惠-新建只给金汤力的欢乐时光-desk.jpg",
+    "what": "新建「欢乐时光·试」：8 折，酒款只选金汤力，19:00–21:00"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-后台优惠-满减减额等于门槛被拦-desk.jpg",
+    "what": "满 200 减 200 被前端拦：「减的要比满的少」"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-后台优惠-新建限招牌的满减-先停用-desk.jpg",
+    "what": "新建「招牌满减·试」：只看招牌，状态选「停用」"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-后台优惠-新建后列表-满减停用着-desk.jpg",
+    "what": "存好后列表：满减那一条是停用的，「方式」下面一行写适用范围"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-后台优惠-欢乐时光试详情-desk.jpg",
+    "what": "右边详情：适用 金汤力、时段 每天 19:00–21:00"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-后台优惠-适用里有删掉的酒-列表和详情-desk.jpg",
+    "what": "酒单上删掉的酒在列表和详情里写「金汤力、试饮·试（已删除）」"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-后台优惠-编辑面板-已删除划线-保存时去掉-desk.jpg",
+    "what": "编辑面板：删掉的酒款划线、标「已删除」，下面写「1 个已删除，保存时去掉」"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-后台优惠-保存后去掉了删掉的酒-desk.jpg",
+    "what": "保存后只剩金汤力"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-后台优惠-删除点两下-确认删除-desk.jpg",
+    "what": "删除要点两下：第一下按钮变「确认删除」"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-后台优惠-点完删掉试的两条-desk.jpg",
+    "what": "收尾后的优惠列表：两条「·试」已删，剩下的跟点之前一样"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-后台提成-规则-计算口径-desk.jpg",
+    "what": "提成规则页的计算口径：退款按杯扣回、客人自助不计个人业绩、店主不计提成"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-后台提成-规则-团购套餐每份10-desk.jpg",
+    "what": "团购套餐一块：给双人特调设每份 ¥10"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-后台提成-规则-已删除保存时去掉-desk.jpg",
+    "what": "规则里删掉的酒标「已删除 · 保存时去掉」"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-后台提成-规则-已去掉-desk.jpg",
+    "what": "保存后顶上写「已保存 · 已去掉：试饮·试」"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-后台提成-提成表-全员和店主-desk.jpg",
+    "what": "11 月提成表：全员，店主「不计提成」，客人自助「不计个人业绩」"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-后台提成-第一次设规则-本月已结的单也算-desk.jpg",
+    "what": "临时测试店第一次设规则：比例下面多出勾选「本月已结的单也算（从 12 月 1 日起）」"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-后台提成-第一次设规则-勾上本月已结的单也算-desk.jpg",
+    "what": "调到 5%，勾上"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-后台提成-从本月1号算起-顶上写明-desk.jpg",
+    "what": "存好后顶上写「从 12 月 1 日起」，勾选消失"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-后台提成-提成表-没卖的店员字淡-desk.jpg",
+    "what": "提成表：没卖东西的店员一行全是 0、字淡，店主「不计提成」"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-桌台详情-三轮-时段里外-phone.jpg",
+    "what": "B1 三轮：20:30 小周、21:40 阿杰、07:20 老王"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-结账页-优惠一排两行-点之前-小周-phone.jpg",
+    "what": "优惠胶囊两行：名字 + 「金汤力 8 折 · 19:00–21:00」等"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-结账页-欢乐时光试-用上了-phone.jpg",
+    "what": "用上欢乐时光·试：胶囊「−¥13.60」，应收 ¥290.40"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-结账页-欢乐时光试-账单每行让了多少-phone.jpg",
+    "what": "账单金汤力那一行「欢乐时光·试 −¥13.60」（修好后重截，这时单已结清）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-结账页-阿杰抹零-优惠还在-phone.jpg",
+    "what": "阿杰抹零以后预设优惠还在，折扣几格是灰的"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-结账页-阿杰点生日赠饮-已用欢乐时光试-phone.jpg",
+    "what": "点生日赠饮写「已用「欢乐时光·试」」"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-结账页-抹零以后合计-phone.jpg",
+    "what": "合计：抹零以后写「优惠 − ¥14」（修好的写法）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-结账页-手动折扣换预设优惠-确认换-phone.jpg",
+    "what": "老王点 9 折：那一格变「确认换」，红字「替换「欢乐时光·试」 · 应收 ¥273」"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-结账页-减免框确认换-phone.jpg",
+    "what": "用着预设优惠时点减免框：变「确认换」"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-结账页-优惠记录-phone.jpg",
+    "what": "优惠记录展开：几点 · 谁 · 做了什么"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-结账页-老王打8折-phone.jpg",
+    "what": "老王给 B2 打 8 折，应收 ¥166.40"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-结账页-小周撤不了老王的8折-phone.jpg",
+    "what": "小周看「折扣」下面写老王，点「无」红字「老王给的折扣」"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-结账页-小周用优惠换老王的折扣-被拦-phone.jpg",
+    "what": "小周点熟客 9 折想换掉老王的折扣：直接被拦"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-结账页-欢乐时光试用不了写原因-phone.jpg",
+    "what": "灰着的优惠点一下写原因：「没有 19:00–21:00 点的金汤力」"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-结账页-招牌满减试还差多少-phone.jpg",
+    "what": "限范围的满减：「还差 ¥54 才满 200」"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-结账页-优惠换老王的9折-确认换-phone.jpg",
+    "what": "店主点满 300 减 30：「确认换」，红字「替换老王的 9 折 · 应收 ¥274」"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-结账页-满300减30用上-账单每行-phone.jpg",
+    "what": "换上后账单三行马上各写满减让了多少"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-结账页-满300减30用上-合计-phone.jpg",
+    "what": "合计「优惠 · 满 300 减 30 − ¥30」，应收 ¥274"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-退单面板-满减封顶预览-phone.jpg",
+    "what": "退盐烤坚果前先看结果：「退后应收 ¥270　原 ¥274 · 满减封顶」（手机）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-退单面板-满减封顶预览-pad.jpg",
+    "what": "同上（平板）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-结账页-满减封顶以后-pad.jpg",
+    "what": "退掉以后满减还挂着，「−¥12」，应收 ¥270（平板结账页）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-桌台详情-阿杰点古典没反应-phone.jpg",
+    "what": "阿杰（不能退单也不能赠送）点古典没反应"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-退单面板-出品后退-正价赠送两种-phone.jpg",
+    "what": "红色「已出品」、「正价 2 · 赠送 1」、按钮「退掉 1 份 · 出品后退」、退后应收"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-退单面板-退赠送的那杯-phone.jpg",
+    "what": "选「赠送」，退送出去的那杯"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-退单面板-出品后退一杯正价-phone.jpg",
+    "what": "再退一杯正价，出品后退"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-桌台详情-出品后退以后-phone.jpg",
+    "what": "B4 退完：古典 × 1，标「退 2」"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-结账页-生日赠饮已送-phone.jpg",
+    "what": "生日赠饮胶囊亮着写「已送」"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-结账页-生日赠饮已送-账单-phone.jpg",
+    "what": "账单金汤力标「赠 1」，¥0"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-结账页-送过酒以后打折写已用生日赠饮-phone.jpg",
+    "what": "送过酒以后点打折：「已用「生日赠饮」」"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-结账页-生日赠饮已送-合计-phone.jpg",
+    "what": "合计多一行「生日赠饮 · 送金汤力 1 杯」"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-并台被拦-两张都用过优惠-phone.jpg",
+    "what": "并台被拦：「B5 和 B1 都用过优惠」"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-并台被拦-并进老王打8折的单-phone.jpg",
+    "what": "并台被拦：「B2 有 8 折 · 需相应权限」"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-结账页-有套餐的单熟客9折只打单点-pad.jpg",
+    "what": "有套餐的单用熟客 9 折：只打金汤力、古典，双人特调那一行不变（平板，点完马上就有每行小字）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-结账页-有套餐的单熟客9折只打单点-phone.jpg",
+    "what": "同上（手机）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-结账页-有套餐的单熟客9折-合计-phone.jpg",
+    "what": "合计 ¥245、优惠 · 熟客 9 折 − ¥14.60、应收 ¥230.40"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-结账页-别人用的优惠我动不了-phone.jpg",
+    "what": "小周的岗位用不了的那条也列着、亮着，点了写「老王用的优惠 · 需相应权限」"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-结账页-别人用的优惠-点手动折扣也写需相应权限-phone.jpg",
+    "what": "点手动 9 折也写同一句"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-结账页-已结清-店主-phone.jpg",
+    "what": "B1 收现金 ¥290，已结清"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-退款面板-按杯退-没选之前-phone.jpg",
+    "what": "结清后的退款面板：按杯退列表、右上角「按比例」，没选的时候确认按钮是灰的（修列表高度之前截的）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-退款面板-按杯退-勾了尼格罗尼-phone.jpg",
+    "what": "勾尼格罗尼 1 杯，退多少自动填 ¥77.89（修列表高度之前截的）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-结账页-按杯退了一笔-phone.jpg",
+    "what": "按杯退了一笔：已退 ¥77.89，反结账按钮没了"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-退款面板-按比例-pad.jpg",
+    "what": "老王平板上点「按比例」退 ¥10（修列表高度之前截的）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-结账页-已结清退过两笔-pad.jpg",
+    "what": "平板：退过两笔，已收 ¥202.11"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-退款面板-按杯退-phone.jpg",
+    "what": "修好后：列表露出三行半，每行写「已退 ¥x」（手机）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-退款面板-按杯退-pad.jpg",
+    "what": "修好后：平板四行全露出来"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-结账页-阿杰点不开退款-phone.jpg",
+    "what": "阿杰看已结清的单：那一笔收款点不开退款"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-补单-尼格罗尼-pad.jpg",
+    "what": "反结账中补单（平板）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-结账页-反结账中补了一单-pad.jpg",
+    "what": "反结账中的账单，逐样能点，有「＋ 补单」"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-退单面板-反结账中-已出品默认出品后退-pad.jpg",
+    "what": "反结账中退已出品的那一轮：多一排「已出品 · 未出品」，默认出品后退"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-退单面板-反结账中-改成未出品-pad.jpg",
+    "what": "改成「未出品」：按钮只写「退掉 1 份」，退后应收 ¥146（原 ¥214）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-退单面板-反结账中-退补单那一轮-phone.jpg",
+    "what": "退补单那一轮：没有「已出品」，不算出品后退"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-结账页-反结账退完多收了-phone.jpg",
+    "what": "退完多收了 ¥68，按钮是「先退款」"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-退款面板-反结账中不分杯-phone.jpg",
+    "what": "结清前的退款面板里没有按杯那一块"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-结账页-反结账改完结清-phone.jpg",
+    "what": "反结账改完重新结清，已结清 ¥68"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-交班页-本班-上半-phone.jpg",
+    "what": "交班页上半：本班实收、收款方式"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-交班页-格子-优惠和出品后退-phone.jpg",
+    "what": "格子：「优惠 ¥176.20 6 次」，退单格「13 份 / 出品后 2 份 / 其中整单作废 3 单」，赠送 0 份"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-交班页-明细-优惠-phone.jpg",
+    "what": "明细「优惠 4」：每条几次、让了多少"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-交班页-明细-退单带标签-phone.jpg",
+    "what": "退单明细的小标签：出品后退、赠送、记为未出品 · 老王"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-交班页-每个人-phone.jpg",
+    "what": "每个人：业绩（客人自助排最后），打折、抹零、优惠、出品后退、退单、退款"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-交班页-pad.jpg",
+    "what": "平板交班页上半"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-交班页-明细展开-pad.jpg",
+    "what": "平板交班页明细展开（优惠、退单）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-交班页-每个人-pad.jpg",
+    "what": "平板交班页每个人"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-老板工作台-退单出品后和优惠一行-phone.jpg",
+    "what": "老板工作台：退单格「出品后 2 份」，「出品后退 · 老王 2 份 ¥156」，「优惠 6 次 ¥176.20」"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-老板工作台-员工业绩客人自助排最后-phone.jpg",
+    "what": "员工业绩：客人自助头像「客」、排在最后"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-优惠用量-今天-phone.jpg",
+    "what": "优惠用量面板 今天：6 次 ¥176.20"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-优惠用量-本月-phone.jpg",
+    "what": "本月：7 次 ¥244.20（生日赠饮 4 次 ¥204）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-老板工作台-pad.jpg",
+    "what": "平板老板工作台（点开「这台是我自己的」以后）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-老板工作台-退单出品后和优惠一行-pad.jpg",
+    "what": "平板：送了、退了那张卡片，出品后退、优惠两行"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-优惠用量-今天-pad.jpg",
+    "what": "平板：优惠用量面板在屏幕中间"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-店员工作台-店主在吧台平板上-不计提成-pad.jpg",
+    "what": "吧台平板默认店员版：店主「我的业绩」写「不计提成」，右上角有「提成规则」"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-今日订单-退单-小标签-phone.jpg",
+    "what": "今日订单退单段（修好后）：小标签跟在「谁几点」后面，原因不再被挤成「…」"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-今日订单-退单-小标签-pad.jpg",
+    "what": "同上（平板）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-今日订单-退单-退掉优惠送的那杯-phone.jpg",
+    "what": "退掉优惠送的那杯：原因后面接「生日赠饮」，折行显示"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-今日订单-赠送-phone.jpg",
+    "what": "赠送段：「2 份 · ¥84 · 优惠 3 次」；按优惠送的折行，优惠名不再截掉"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-今日订单-订单-phone.jpg",
+    "what": "订单段：「已退」「已反结账」标签挪到第二行"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-出品页-今天-phone.jpg",
+    "what": "出品页 日·今天：68 份、赠送 4 份（含优惠 2 份）、出品后退 2 份，排行带「赠」「退」"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-出品页-今天-店员-phone.jpg",
+    "what": "店员那一栏：赠、退挂在动手的人那一行，客人自助头像「客」"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-出品页-昨天-phone.jpg",
+    "what": "翻到昨天：11月29日 周日 35 份"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-出品页-本班-phone.jpg",
+    "what": "班：本班 20:21 开班"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-出品页-上一班-phone.jpg",
+    "what": "上一班：11月30日 20:05–20:19，21 份"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-出品页-本周-phone.jpg",
+    "what": "周：本周"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-出品页-本月-phone.jpg",
+    "what": "月：本月 103 份"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-出品页-上个月-phone.jpg",
+    "what": "上个月：2026年10月，暂无出品"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-出品页-今天-pad.jpg",
+    "what": "平板出品页"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-店员工作台-我的业绩-提成规则入口-phone.jpg",
+    "what": "小周工作台「我的业绩」标题右边的「提成规则」入口"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-提成规则面板-店员-带团购套餐-phone.jpg",
+    "what": "提成规则面板：酒水按折后实收 5%、两款酒每份 ¥30、双人特调（美团）每份 ¥10、退款按杯扣回、店主不计提成、12月1日起"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-提成规则面板-店员-pad.jpg",
+    "what": "平板：提成规则面板在屏幕中间"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-提成规则面板-店主从业绩页点开-phone.jpg",
+    "what": "店主从业绩页规则摘要点开，是同一个面板"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-业绩页-店主-phone.jpg",
+    "what": "店主业绩页 今天：客人自助「不计个人业绩」"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-业绩页-规则摘要-店主-phone.jpg",
+    "what": "规则摘要：多一行「团购套餐 1 个」，还有「店主 不计提成」"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-业绩页-本月-店主不计提成-phone.jpg",
+    "what": "业绩页本月：店主那一行「不计提成」"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-业绩页-店长老王-phone.jpg",
+    "what": "老王（看不了账）的业绩页：排行没有提成那几栏"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改D-业绩页-规则摘要-店长老王-phone.jpg",
+    "what": "老王看到的规则摘要"
+   }
+  ],
+  "fixed": [
+   "结账页：用、换、取消打折或满减类的预设优惠以后，账单上每一行的「欢乐时光 −¥13.60」不出来（换掉以后也不消失），要重新进页面才对。原因是页面只在送酒类优惠后重新取单。改成：用、换、取消预设优惠都重新取一遍单；打折、满减取单失败不算没做成（不然店员以为没用上，再点一下就成了取消）。用手动折扣换掉预设优惠以后也重新取单。B3、B6 上点完马上就对了。文件 /Users/man/酒吧收银系统/代码/app/src/pages/pay/index.vue（tapPromo、applyDiscount）。",
+   "结账页合计：「优惠 · 欢乐时光·试 − ¥14」把抹零的 ¥0.40 也算在优惠名下，跟上面胶囊的「−¥13.60」对不上。改成只有让的钱全是预设优惠让的，才写「优惠 · 名字」；还有抹零（或老数据里的手动折扣）一起算在里面时，只写「优惠」。同一个文件，新加 discountLabel，开头注释同步改了。",
+   "结账后退款的「按杯退」列表：最多显示三行，高度正好是三行，第四行（比如客人自助的盐烤坚果）整行藏在下面，看不出还能往下滑。改成手机露出三行半、平板露出五行半（.pp-cups-list 改成 182px，平板 286px），已重截。",
+   "今日订单：小标签原来叠在金额下面。D 加的「记为未出品 · 老王」比较长，把第一行的原因挤成了「金汤力 × 1 · …」。改成小标签跟在「谁几点」后面，放不下就折行，跟交班单的写法一样；订单那一段的「已退 ¥x」「已反结账」也一起挪了。这一处改了 B、C 定的「小标签叠在金额下面」，理由同上。文件 /Users/man/酒吧收银系统/代码/app/src/pages/orders/index.vue。",
+   "今日订单：按优惠送的那杯、退掉这种送的那杯，原因后面带着优惠名，第一行放不下，被截成「优惠：生日赠…」。这几行改成折到第二行，并且尽量在空格、冒号处折，「生日赠饮」不会被拆开。同一个文件，开头注释同步改了。",
+   "以上改完：商家端类型检查 0 错，小程序编译通过，自动测试 374 条全过；相关截图都重截了。"
+  ],
+  "openIssues": [
+   "结清后的退款面板一打开，「退多少」就预填这一笔还能退的全部（A 原来的做法）。点「按比例」以后照旧是全额，店员不改就确认，就是整笔按比例退了。方案写的是点按比例后「退多少自己填」。要不要点「按比例」时把金额清空、让店员自己填，请用户定；没改。",
+   "生日赠饮的本月用量：点之前是 3 次 ¥136，有截图。点一遍时在 B5 用了一次，现在后台和老板工作台都是 4 次 ¥204（送 4 杯 × 68，减掉后来退掉的 1 杯）。数字碰巧又是 204，但这次是对的，不是原来那个多算的错。",
+   "点一遍在演示店 11月30日营业日留下了数据，删不掉：9 张单（8 张结清、C2 撤台），几条退单、退款和 1 次反结账；C1 上还有一笔脚本写错了方式开出来、马上取消的微信收款；提成规则多了 4 个版本，现在生效的跟原来一样。另外为了造时段里外的轮次，直接改了库：B1 那张单的开台时间、第 1、2 轮的下单时间（20:30、21:40）；还把 B1 盐烤坚果的点单人改成空，当作「客人自助」，因为扫码点单要到第 2 批才有，现在没有别的办法出现这一行。所以 11 月的交班单、出品、提成表里会多出「客人自助 ¥20.93」这一行。",
+   "提成规则面板最下面写「12月1日起」：营业日其实还是 11月30日（班没交，已经过了早上 6 点），面板按规则生效那一刻的日历日写。这种跨营业日的时候，看的人会以为是 12 月 1 日的规则。小问题，要不要改成按营业日写，请用户看；没改。",
+   "按方案的顺序，小周用预设优惠去换老王的手动折扣，应该先出「确认换」再查权限；实际后端第一下就报「老王给的折扣」，不出确认换。比方案少一步、更顺手，不算错，记一笔。",
+   "跟 D 无关、点的时候看到的：桌台格子和换桌并台面板上的金额是合计，不是应收（B3 用了满减还写 ¥304）；工作台待办里还有 A、B、C 点一遍时留下的 11 个没点出品的旧轮次（单号 4853–4860、8527 等，大多已结清清台）。这是 A 留下的「清台时要不要顺手记成已出品」那个问题，点之前就有。",
+   "演示店后台优惠页在点一遍时，「本月使用」的停用优惠右边详情写「0 / ¥0」，列表上写「—」，两处写法不一样。整改前就这样，没改。",
+   "以下几样不是演示店上点的：「第一次设规则从本月 1 号算起」和「没卖的店员字淡」是在临时测试店上点的（演示店早就设过规则、在职的人都有业绩，看不到），截完测试店已删。平板上的老板工作台，要先在「我的」里点开「这台是我自己的」（B 的规矩），截图是点开以后截的；这个开关只存在那次的浏览器里，演示店没有留下设置。"
+  ]
+ },
+ "finalFix": "## 结论\n8 条逐条核实过：改了 3 条（第 1、4、7 条），另外 5 条不改（第 2 条数是对的；第 3、8 条只是记录；第 5 条是第 2 轮核对时特意定的顺序；第 6 条整改前就这样，跟 D 无关）。\n\n- 后端用 `bash 代码/scripts/restart-backend.sh --build` 重启过了，没有新的建表脚本。\n- 自动测试 375 条全过，连跑了两遍（35.8 秒、29.0 秒）。\n- 商家端类型检查 0 错，小程序编译成功。\n- 后台类型检查一共 9 个错，都是底座自带页面原来就有的，views/shop 下 0 错。\n- 日志里只有隔离测试故意越权留下的 4 条 ERROR。\n\n## 逐条\n**1. 结清后退款点\"按比例\"仍是全额：是问题，已改。**\n- 方案 5.2 写的是\"点了按比例，杯数清零、退多少自己填\"。原来的代码是打开面板就预填全额，点按比例时只在\"退多少\"空着才填，等于没清。\n- 改法（`/Users/man/酒吧收银系统/代码/app/src/pages/pay/index.vue`）：\n  - 已结清、要先选按杯还是按比例的面板，打开时\"退多少\"空着（占位 0）。\n  - 勾杯照旧自动填。\n  - 点\"按比例\"清掉勾的杯、清空金额，店员自己填。\n  - \"退多少\"空着时确认按钮是灰的（退券不受影响）。\n  - 没结清的单（反结账中先退多收的那部分）、退券、结清了但没有能勾的酒，照旧预填（A 的做法）。上一次没做成那次的原样恢复也不变。\n- 实点结果：打开时金额空、按钮灰；勾一杯填 51.77；点按比例清空；填 10 按钮亮（没点确认）。\n- \"打开时先空着\"\"金额空着按钮灰\"两处是 Claude 补的细节。\n\n**2. 生日赠饮本月 4 次 ¥204：数是对的，不改。** 库里本月照这条优惠送了 4 杯（11-29 一杯、11-30 两杯、B5 一杯），11-30 有一杯后来退了（退单 2384 的 ref_id 指向赠送 2382）。照方案 3.0.12 次数不减，让利是 4×68−68 = 204。\n\n**3. 演示店 11-30 留下的数据：不是代码问题，没改也没删。**\n- 我这次为了照原样重截提成规则面板，又给演示店存了 2 版规则：先临时加\"双人特调 每份 ¥10\"，截完马上存回原样。\n- 临时那一版 08:20:04 到 08:20:34 期间演示店没有结过单。现在生效的版本（1140）跟原来（1090）一模一样。\n- 提成规则因此一共多了 6 个版本。\n\n**4. 提成规则面板写\"12月1日起\"：是问题，已改。**\n- 原因：全系统的\"哪一天\"都按营业日，只有这一处按日历日，所以班没交、过了早上 6 点改规则时会差一天。\n- 改法：`/bar/perf/rule` 多回一个 `effectiveDate`，就是生效那一刻正开着的那一班的营业日；那一刻没有班，就按往前推 6 小时的日期。\n- 演示店现在显示\"11月30日起\"。后台提成页\"从 11 月 1 日起\"也改用这个字段，正常情况下结果跟原来一样。\n- 改到的文件：\n  - `/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarPerfService.java`（新方法 `effectiveDate`）\n  - `/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/perf/BarPerfController.java`（RuleVO 加 effectiveDate）\n  - `/Users/man/酒吧收银系统/代码/app/src/components/RuleSheet.vue`\n  - `/Users/man/酒吧收银系统/代码/app/src/api/bar.ts`\n  - `/Users/man/酒吧收银系统/代码/admin-web/src/api/bar/index.ts`\n  - `/Users/man/酒吧收银系统/代码/admin-web/src/views/shop/commission/index.vue`\n- 测试：\n  - `/Users/man/酒吧收银系统/代码/tests/bar-perf.test.mjs` 第 61、228 行的整块比较加了 `effectiveDate: null`（接口多了字段）。\n  - `/Users/man/酒吧收银系统/代码/tests/fix-d-perf.test.mjs` 新加 ⑨：把开着的班的营业日改成昨天再存规则，回的是昨天；交班后再存，回往前推 6 小时的日期。\n- \"按营业日写\"是 Claude 定的，请用户过目时顺带提一句。\n\n**5. 小周用预设优惠换老王的折扣，先报\"老王给的折扣\"、不出\"确认换\"：不改。**\n- 这是 D 第 2 轮核对时特意定的顺序，BarPayService 开头注释里写着\"能不能做先查，再问要不要换……免得没权限的人先看到'确认换'\"。\n- 两个方向一致：改手动折扣去换预设优惠时，也是先过 requirePromoHolder、\"撤别人的\"、\"最多几折\"，都过了才报 PAY_REPLACES_PROMO。\n- 跟方案 3.2\"没确认先报换、确认了才查\"的顺序不一样。理由：没权限的人不该点了第二下才被拦。\n\n**6. 桌台格子、换桌并台面板写合计不写应收：跟 D 无关，没改。**\n- 整改前就这样：BarOrderController 一直回 total_amount，home/index.vue 用的是 order.amount，备份\"整改C后\"里一模一样。\n- 要不要改成应收，请用户定。\n- 待办里的旧轮次是 A 留下的\"清台时要不要顺手记成已出品\"，没动。\n\n**7. 后台优惠页本月用量两处写法不一样：是小问题，已改。** `/Users/man/酒吧收银系统/代码/admin-web/src/views/shop/promo/index.vue`：右边详情本月没用过、没让利的写\"—\"（淡色），跟左边列表和定稿一致。\n\n**8. 不是问题，不改。**\n\n## 重截的图（覆盖原文件，都在 /Users/man/酒吧收银系统/界面稿/开发截图/）\n- 退款面板四张（打开时\"退多少\"空着、按钮灰）：\n  - 整改D-退款面板-按杯退-没选之前-phone.jpg\n  - 整改D-退款面板-按杯退-phone.jpg\n  - 整改D-退款面板-按杯退-pad.jpg\n  - 整改D-退款面板-按比例-pad.jpg：改成截老王点完按比例、金额清空、按钮灰的那一刻（原来那张是填了 10 以后截的）\n- 提成规则面板三张（带\"双人特调 美团 每份 ¥10\"，最下面\"11月30日起\"）：\n  - 整改D-提成规则面板-店员-带团购套餐-phone.jpg\n  - 整改D-提成规则面板-店员-pad.jpg\n  - 整改D-提成规则面板-店主从业绩页点开-phone.jpg\n- 整改D-后台优惠-点完删掉试的两条-desk.jpg（详情写\"—\"）\n\n没重截的：整改D-后台优惠-新建后列表-满减停用着-desk.jpg、整改D-后台优惠-欢乐时光试详情-desk.jpg 等几张，是用两条\"·试\"优惠截的，那两条已删，重截要再建测试数据，所以图里详情还是旧的\"0 / ¥0\"。\n\n截图脚本：\n- /private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/dfix-shots.mjs\n- /private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/dfix-rule-shots.mjs\n\n没装新依赖，没存版本（git commit），没删文件，文档没改（留给收尾那一步）。"
+}

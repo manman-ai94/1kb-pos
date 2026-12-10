@@ -1,0 +1,789 @@
+{
+ "pkgResults": [
+  {
+   "name": "WP0 地基",
+   "changed": [
+    "/Users/man/酒吧收银系统/代码/backend/sql/bar/013_shop_setting.sql：新表 bar_shop_setting（固定备用金 float_amount、岗位补过没有 positions_seeded，uk_tenant），带 tenant_id 等六栏",
+    "/Users/man/酒吧收银系统/代码/backend/sql/bar/014_biz_date.sql：bar_shift 加 biz_date、auto_action；收款、退款、退单赠送、每一轮下单、现金支出、存酒记录、零散开销加 biz_date；每一轮下单、存酒记录加 shift_id；各加 idx_tenant_biz / idx_tenant_shift",
+    "/Users/man/酒吧收银系统/代码/backend/sql/bar/015_order_settle.sql：bar_order 加清台、反结账五栏并改 open_key 说明；bar_order_batch 加 backfill；新表 bar_order_settle（结清记录，四个索引含 uk_tenant_ref）；bar_refund 加 settle_id；bar_payment 加 clear_table",
+    "/Users/man/酒吧收银系统/代码/backend/sql/bar/016_shift_trace.sql：新表 bar_shift_change_log；bar_cash_expense 加 category（默认 4）、note 改可空、加 removed_by/removed_at",
+    "/Users/man/酒吧收银系统/代码/backend/sql/bar/017_request_id.sql：五张表加 request_id 和 uk_tenant_request",
+    "/Users/man/酒吧收银系统/代码/backend/sql/bar-later/018_backfill_a.sql（新文件夹）：补老数据八步，全部只补空的，可重跑",
+    "dal/dataobject（都在 /Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/ 下）BarShiftDO：加 bizDate、autoAction；Report 加打折/减免/抹零各两栏、cancelCount、reopenCount、reopens/unpaid/adjusts/refunds/changes/parts 六个列表（空列表初值）及对应的内部类 ReopenLine/UnpaidLine/AdjustLine/RefundLine/ChangeLine/Part/Cell/Row；OperatorLine 加 rateOff/reduceOff/wipeOff",
+    "dal/dataobject/BarOrderDO：加 clearedAt、clearedBy、reopenCount、reopenedAt、reopenedBy，openKey 说明改成占着桌",
+    "dal/dataobject/BarPaymentDO（bizDate、clearTable、requestId）、BarRefundDO（bizDate、settleId、requestId）、BarOrderAdjustDO（bizDate、requestId）、BarOrderBatchDO（shiftId、bizDate、backfill、requestId）、BarWineLogDO（shiftId、bizDate）、BarLedgerExpenseDO（bizDate）",
+    "dal/dataobject/BarCashExpenseDO：加 category、bizDate、removedBy、removedAt、requestId，类别常量 CATEGORY_STOCK/FRESH/REPAIR/OTHER 放在这里",
+    "dal/dataobject 新建 BarOrderSettleDO（items 用 JacksonTypeHandler、autoResultMap，内部类 Item，常量 TYPE_SETTLE/TYPE_REOPEN）、BarShopSettingDO、BarShiftChangeLogDO（常量 FIELD_FLOAT/FIELD_CASH_COUNTED、STAGE_OPEN/RUNNING/CLOSED）",
+    "dal/mysql 新建 BarOrderSettleMapper、BarShopSettingMapper、BarShiftChangeLogMapper",
+    "enums/ErrorCodeConstants.java：加第 3.4 节 18 个错误码，另加 SHOP_FLOAT_INVALID（1_100_017_002）",
+    "service/BarBizDayService.java（新）：CUT_HOUR=6、naturalDate、bizDateOf、today、todayRange/weekRange/monthRange、static monthRange(YearMonth)、day、currentMonth、overdue、record DateRange（两头都含，带 contains）",
+    "service/BarShopSettingService.java（新）：get/fixedFloat 只读不插行；saveFloat（先查、没有就插、撞键加锁重查、再改）；seedPositionsOnce（先确保有行，短事务 FOR UPDATE 锁这一行，没补过才补、补完记 1）",
+    "service/BarSettleService.java（新）：record(order, held) 和 record(order, held, at)、reverse、latestSettle、firstRuleAt、listByDates/listByShift/listByOrder、reversed、refundsAgainst、static inReopen/isSettle/isReopen/sign/offs/weights、record Offs",
+    "service/BarShiftReportHook.java（新）：fill(shift, report) 接口",
+    "service/BarShiftLock.java：照 3.0.2 重写：hold(action)、hold(action, openerId)、holdIfOpen()、requireOpen()、record Held(id, bizDate)；普通读→按编号 FOR SHARE；没班直接插（备用金读 fixedFloat、写 auto_action、biz_date、开班人）；撞键用 open_key 等值 FOR SHARE；最多 3 次后 SHIFT_BUSY；老的 Long hold() 加 @Deprecated 转调 hold(\"其他\")；类开头注释照 3.3 改写",
+    "service/BarPermService.java：加 requireOwner(what)、requireReopen(shiftStillOpen)、static canReopen(perms, shiftStillOpen)；类开头注释补反结账和只有店主能做的；requireShift 的提示从\"开班和交班\"改成\"交班\"",
+    "/Users/man/酒吧收银系统/代码/tests/lib.mjs：加 sql、rid、bizToday、addDays、setShiftBizDate、setSettleBizDate（改之前先确认这家店有这一行）、currentShiftId"
+   ],
+   "deviations": [
+    "多加了一个错误码 SHOP_FLOAT_INVALID（1_100_017_002，\"固定备用金填 0 到 10 万元\"）：BarShopSettingService.saveFloat 里自己再挡一道。这个数会进每一个自动开的班，所以不想只靠接口那一层的校验",
+    "BarPermService.requireShift 的提示从\"开班和交班\"改成\"交班\"：A 以后开班人人都能点，原来那句会误导。测试里没有人查这句文字",
+    "交班单里打折、减免、抹零那几个数（Report 六个、OperatorLine 三个）照原来的写法用 int，没用可空的 Integer。老交班单读出来是 0。认老交班单的办法：三样加起来不等于 discountAmount 的就是老的，写进了 Report 的注释。用可空的话，WP2 一累加就空指针；老交班单又只在本机演示数据里有",
+    "比方案多了几个小帮手：BarBizDayService.bizDateOf(shift)（老班没有营业日时按开班那一刻算，所以 Held.bizDate 不会是空）、DateRange.contains；BarSettleService.record(order, held, at) 重载（结清时刻可以跟写进订单的 closed_at 用同一个）、isSettle/isReopen/sign、record Offs、SELF_ORDER=0；BarPermService.canReopen(perms, shiftStillOpen) 静态方法（给 open-list/get/pay-info 的 canReopen 用，不用抓异常）；lib.mjs 的 addDays",
+    "DateRange 两头有空值时直接报错，免得拿去查的时候变成不限日期、把全部数据查出来；开头比结尾晚的照样能建，查出来就是空",
+    "BarSettleService.record 里的应收：order.payAmount 调用的人设好了就用它，没设就用 BarPayService.payable(total, rate, reduce, wipe) 现算（同一个包里的静态方法），保证跟写进订单的是同一个数",
+    "offs(total, rate, reduce, wipe, pay)：不抹零的单抹零让掉记 0，减免让掉 = 打折后 − 应收；抹零的单抹零让掉 = 减免后 − 应收。三样加起来一定等于合计 − 应收。018 的 SQL 不分抹不抹零，一律用减免后 − 应收，数据一致时两边一样；在副本库上 352 张老单核过，没有对不上的、没有负数",
+    "018 比方案多兜了三处：收款、退款、退单赠送、现金支出先按班次补，剩下的空值一律按老规矩补（不只补班次为空的那些）；每一轮下单和存酒记录要是已经有班次、没有营业日，就跟着那一班；结清记录里的应收用 COALESCE 防 pay_amount 是空（现在的数据里没有）",
+    "结清记录的 items 留下全部明细，退光的（chargeQty=0）也留，Java 和 018 都这样，算的是当时每样酒的样子。BarOrderSettleDO.items 不给初值：只填了编号的对象拿去 updateById，会把它冲成空",
+    "方案 7.1 说把 sql() 从 schema.test.mjs 挪到 lib.mjs：lib.mjs 已经加了，schema.test.mjs 不归这一包，它自己那一份没动（两份一样，不冲突）",
+    "holdIfOpen/requireOpen 完全照方案：普通读没读到、或者读到的班加锁时已经交了，就直接返回空或报错，不再加锁读兜一下（那一步会在\"没有班\"时带来间隙锁）"
+   ],
+   "needOthers": [
+    "WP2 BarShiftService.report：新算的交班单里 discountAmount 必须等于 rateAmount + reduceAmount + wipeAmount，OperatorLine.discountAmount 也要等于 rateOff + reduceOff + wipeOff。界面靠这个认老交班单（老交班单这三样读出来都是 0）。discountCount 照原意数\"有优惠的单有几张\"",
+    "WP4b pages/shift/index.vue：交班单里 rateAmount + reduceAmount + wipeAmount 不等于 discountAmount 的是老交班单，打折、减免、抹零三格不显示，只显示合计；新加的列表在老交班单里是空列表",
+    "WP2 BarShiftService.close：现在按 status 加 FOR UPDATE，扫的是这家店整段班次索引；bar-shift 测试\"同时点五次只交一次\"里另外 4 个其实是撞死锁失败的，每跑一遍后端日志里有 4 条 DeadlockLoserDataAccessException（测试只数成功几个，所以照样过）。原来就这样，不是 WP0 带来的。照方案改成按编号 FOR UPDATE 就好",
+    "WP2 BarShiftService：老的 open()、ensureOpen() 开的班没写 biz_date 和 auto_action（BarBizDayService.bizDateOf 会按开班时间兜着，联调跑 018 会补上）。照方案重写时，手动开班要写 biz_date；没班时现金支出用 shiftLock.requireOpen()，拿到的 Held.bizDate() 直接写进支出",
+    "WP1 BarPayService：BarSettleService.record 会用到 BarPayService.payable(int,int,int,boolean)，这个静态方法的签名和包内可见要留着；close() 里最好调 settleService.record(order, held, 写进 closed_at 的同一个时刻)",
+    "联调：照方案把 backend/sql/bar-later/018_backfill_a.sql 挪进 backend/sql/bar/；删掉 BarShiftLock 里 @Deprecated 的 Long hold()（现在 BarPayService、BarAdjustService 还在用，删了编译报错的地方就是还没换的）"
+   ],
+   "unfinished": [],
+   "checks": "【备份】backup-db.sh 跑了两次：数据库备份/barpos-20261130-175640.sql.gz（试跑前，restore-check 通过：82 张表、169910 行，逐表一致）和 barpos-20261130-180600.sql.gz（在本机库上跑之前）。\n【副本库】把最新备份恢复到临时库 barpos_wp0_trial：013–017 全部跑通。018 第一遍后核对：班、已到账的收款、退款、退单赠送、每一轮下单、现金支出、存酒记录、零散开销，营业日为空的都是 0；已结账 352 单对 352 条 type=1 结清记录，每单一条，没有多出来的；让利三样之和全部等于合计 − 应收，没有负数；应收、结清班次跟单上一致；明细金额之和等于合计；结清后的退款都挂上了结清记录；已结清单都标了清台；门店设置 117 行，正好对上建过岗位的 117 家店；演示店开着的 135 号班营业日补成 11-29（跟方案 2.4 说的一样）。018 第二遍：所有表的行数和补过的那几栏校验和都没变。试完临时库已删。\n【本机库】bash 代码/scripts/restart-backend.sh --build 执行了 013–017，后端起来了。018 照方案没在本机库跑。逐栏核对：新加的栏和索引都在，12 个数据对象的每个字段跟表的每一栏一一对上，两边都没有多的。\n【编译】bash 代码/scripts/build-locked.sh 通过，新类都打进了 jar。\n【测试】node --test tests/ 连跑两遍，都是 123/123 通过（约 10 秒、7.5 秒）。\n【自测新代码（脚本在 scratchpad，测完删店）】\n1. 交班以后没有班，同时发 4 个退单、4 个赠送，连跑三轮：每轮 8 个全部成功；只开出一班，班次编号每轮跳 8，说明 7 个走了撞键后加锁重查那条路；新班的 auto_action 是\\\"其他\\\"，备用金是写进门店设置的 500 元，营业日等于 bizToday()，开班人对，8 条都记在这一班。\n2. 交班和 3 次退单赠送同时发：全部成功，都有班次。\n3. 0 元单在没有班时结清：自动开了班。\n4. 后端日志里新代码没有任何死锁，那 8 次死锁都是老的 close()。\n5. lib.mjs 新帮手：bizToday 在 5:59 和 6:00、跨月、跨年都对，跟数据库算的一样；addDays、rid 对；setShiftBizDate 改得了本店的、改不了别家店的，日期格式不对或编号不存在会报错；currentShiftId 对。\n【没在运行时测到的】BarSettleService、BarShopSettingService（saveFloat、seedPositionsOnce）、BarBizDayService.today/overdue、requireOpen/holdIfOpen、BarPermService 两个新方法，现在还没有接口调得到。只做了编译、字段对表栏、JSqlParser 能不能解析 field/stage 这两个栏名、EXPLAIN 看走的索引（开着的班走 uk_tenant_open 等值，按编号锁走主键），要等 WP1、WP2 接上以后在联调里测。没有新前端文件，不用跑商家端和后台的类型检查。"
+  },
+  {
+   "name": "WP4-0 商家端共用",
+   "changed": [
+    "/Users/man/酒吧收银系统/代码/app/src/api/bar.ts：照方案第 4 节改了类型和函数。Order 多了 status、onTable、settled、reopened、canReopen、payAmount、paid、closedAt。OrderDetail 改成 Omit<Order,'payAmount'|'paid'|'closedAt'> 再加 batches，因为 get 接口的约定里没有这三样。Batch 多了 backfill。PayInfo 多了 reopened、reopenCount、onTable、canReopen、adjusts、reopens，remaining 可以是负数。Refund 多了可选的 afterSettle。新类型 AdjustLog、RefundLog、ReopenLog、DayLog、WorkMine、UnpaidLine、ShiftChange、ReportPart、CashExpense、ShopSetting。ClosedOrder 换成新形状（settleId、kind、operatorName、amount、reopened……）。ShiftReport 多了打折/减免/抹零分开、cancelCount、reopenCount 和 reopens/unpaid/adjusts/refunds/changes/parts 几个列表，operators 多了 rateOff/reduceOff/wipeOff。Shift 多了 bizDate、overdue、autoAction、canEditFloat、canAmend、changes、laterReopens。BossBoard 多了 bizDate、weekday，dayStart 可以是空。PerfMine 多了 shift，PerfLine 多了反结账三栏，OutputBoard 多了 fromDate/toDate。函数：placeOrder(orderId, items, remark?, requestId?, backfill?)、pay(orderId, method, amount, clearTable?, requestId?)、fakeConfirm(id, method)、settle(orderId, clearTable?)、voidItem/giftItem/refund 多可选 requestId；新加 clearOrder、reopenOrder、getDayLog(date?)、getShopSetting、amendShift(shiftId, field, amount)；getClosedOrders(date?)、getShiftList(beforeId?)、openShift(floatAmount?)、closeShift(shiftId, cashCounted)、setShiftFloat(shiftId, amount)、addShiftExpense(amount, category, note?, requestId?, shiftId?)。loadMe、getWorkBoss、getShiftCurrent 取回来时顺手记下营业日。另外加了几个常量：错误码 ORDER_TABLE_SETTLED、ORDER_TABLE_CHANGED、PAY_OVERPAID、SHIFT_NOT_OPEN、SHIFT_CHANGED、SHIFT_BUSY、REQUEST_ID_REUSED；改动记录的 FIELD_FLOAT/FIELD_CASH_COUNTED、STAGE_OPEN/RUNNING/CLOSED；还有认老交班单的 isOldReport(r)。空字符串的 requestId 不往后端发。",
+    "/Users/man/酒吧收银系统/代码/app/src/utils/rid.ts（新）：rid() 生成操作编号（36 进制时间 + 20 位随机，约 29 位，不超过 36，不用 crypto，小程序也能跑）；ridKeeper() 让一次操作只用一个编号：fresh() 开始一次操作，get() 发请求时取编号，done() 做成了或参数变了才换新的。这样网络断了再点一次用的还是同一个编号。",
+    "/Users/man/酒吧收银系统/代码/app/src/utils/session.ts：me 多了 bizDate；另存一份最近取到的营业日（bizDay），提供 noteBizDate(date)、noteShift(shift|null)、bizToday()、naturalBizDate(ms?)。我是谁、老板工作台、本班回来时更新它，me.bizDate 同步成最新的。只认 2026-11-29 这种字符串，别的格式不认。clearSession 时一起清掉。",
+    "/Users/man/酒吧收银系统/代码/app/src/utils/format.ts：today() 改成显示今天的营业日（bizToday）。新加 addDays、weekday、monthDay、dayText（11月29日 周日）、dayClock（11-30 20:10）、METHOD_NAMES、METHOD_TONES。yuan() 负数前面用减号 − 而不是短横。",
+    "/Users/man/酒吧收银系统/代码/app/src/App.vue：加了几个页面共用的样式。确认面板 cf-title/cf-big/cf-big-yen/cf-big-num/cf-sub/cf-err/cf-actions，套在现有的 sheet、mask 里用：手机从底部滑出，平板加 is-center 在屏幕中间。段切换 seg/seg-item/is-on，两到四段都能用。删掉的行 is-struck 整行变淡，金额那一格再加 struck-amt 划线。点开才展开的明细 fold/fold-head/fold-title/fold-count/fold-arrow/fold-body/is-open。另外加了明细的一行 dt-row/dt-info/dt-main/dt-sub/dt-amt，和小标签 tg、tg-red/green/amber/mute。"
+   ],
+   "deviations": [
+    "营业日：方案说今天的营业日用最近取到的那个。我多做了一条：问本班回来是空（确定没有进行中的班）时，今天就按手机时间往前推 6 小时算，过了早上 6 点自己换天。理由：不这样的话，吧台平板交班后一直开着，顶上的日期会停在旧班那天，直到开新班或重开应用。这跟后端 3.0.1 的规矩一致（没班就是现在往前推 6 小时）。",
+    "me.bizDate 不只在\"我是谁\"回来时更新，老板工作台、本班回来时也同步成最新的。理由：E 的方案打算让 utils/ledger.ts 从 me.bizDate 推日子，同步了它拿到的就是最新的。",
+    "App.vue 除了方案列的四样，多加了明细的一行（dt-）和小标签（tg）。理由：交班单、结账页、今日订单的明细，还有反结账、已结清、未交班这些红绿小标签，分属 WP4a 和 WP4b 好几个页面，放共用里免得各写一遍。小标签的名字跟 D 方案打算加的 tg、tg-amber、tg-red、tg-mute 对得上，D 到时候接着用。is-struck 要在金额那一格另加 struck-amt 才划线，因为没法通用地认出哪一格是金额。",
+    "段切换做成 44 高（里面每段 36），照设计规范\"能点的东西至少 44\"，比老板工作台现有的切换（32）高一点。",
+    "方案没写名字的几处列表字段，照 WP0 已经写进 BarShiftDO.Report 的类来起名：反结账一行是 beforeAmount/afterAmount（没有编号），未结一行是 remaining，改动记录是 fromAmount/toAmount/changedByName/changedAt。新交班单字段后端是 int 和空列表，所以前端也写成一定有；老交班单用 isOldReport() 认（三样加起来不等于 discountAmount）。",
+    "多加了几样方案没列的小工具：ridKeeper、format 里的日期工具和收款方式叫法、错误码常量、FIELD_/STAGE_ 常量。BossBoard.weekday 我按 Java 的 DayOfWeek 写成 1–7 的数字，页面上建议用 weekday(board.bizDate) 自己算字，就不依赖后端回什么格式。",
+    "OrderDetail 不再带 payAmount、paid、closedAt：方案第 4 节只写了 open-list 有这三样。桌台详情要的已收、结清时间从 open-list 的 Order 里取。",
+    "getOpenOrders 名字没改（接口地址没变，后端只是把方法改名成 getTableOrderList）；商家端只加了 getShopSetting，保存设置的函数没加，那是店铺后台（WP5）的事。"
+   ],
+   "needOthers": [
+    "WP4a（代码/app/src/pages/pay/index.vue 第 183 行）：fakeConfirm 现在要传第二个参数 method（1 微信 2 支付宝，照收款码那一屏选的）。现在这里类型检查报错，要照方案 5.4 改。",
+    "WP4b（代码/app/src/pages/shift/index.vue 第 114、120、135 行）：setShiftFloat(shiftId, amount)、addShiftExpense(amount, category, note?, requestId?, shiftId?)、closeShift(shiftId, cashCounted) 的参数变了。现在类型检查报错。WP4b 改完之前，交班页的改备用金、记现金支出、交班在页面上也会出错（参数位置对不上）。",
+    "WP4b（代码/app/src/components/WorkBoss.vue 第 45、56 行）：BossBoard.dayStart 现在可以是空，new Date(b.dayStart) 类型检查报错。要照方案 5.7 改：今天还没开过班时不画走势；较上周X 的星期用 weekday(board.bizDate)（format.ts 里）或者 board.weekday。",
+    "可选，没有包负责（建议联调时顺手改）：代码/app/src/utils/ledger.ts 的 bizDate(offset) 还是按手机时间往前推 6 小时。有未交班的班时，它跟后端的今天差一天，影响 DigestCard 翻天和 ExpenseSheet 补记昨天。改成 return addDays(bizToday(), offset) 就对了（E 方案的 E4-0 本来也要改它）。",
+    "给写后端的 WP1、WP2、WP3 和联调的人对字段：商家端按下面这些名字取，名字不一样要么后端改、要么联调时改 api/bar.ts。(1) /bar/pay/info 的 reopens 和 /bar/shift/get 的 laterReopens 用 BarShiftDO.ReopenLine 的形状：orderId、tableNo、operatorName、operatedAt、beforeAmount、afterAmount。(2) /bar/pay/info 的 adjusts、/bar/order/day-log 的 adjusts 用 AdjustLine 的形状；day-log 的 refunds 用 RefundLine 的形状。(3) ShiftVO 的 changes 用 ChangeLine 的形状；expenses 每笔是 {id, amount, category, note, spentByName, spentAt, removedByName, removedAt, canDelete}。(4) me、work/boss、shift/current、ShiftVO 的 bizDate 必须回 2026-11-29 这样的字符串，回数组的话前端不认，会退回按手机时间算。(5) perf/mine 的 shift 没有进行中的班时回空；work/mine 回 shiftId。(6) 结账页的 refunds 最好带上 afterSettle，明细里好标结清后。"
+   ],
+   "unfinished": [
+    "没跟新后端实际连过：WP1–3 还在写，新字段和新接口要等联调时真点一遍。",
+    "新加的共用样式（cf-、seg、fold、dt-、tg、is-struck）还没有页面在用，等 WP4a、WP4b 接上。我在暂存区用无头浏览器照手机 390 宽和平板 1180 宽把它们渲染出来看过，样子对。"
+   ],
+   "checks": "商家端类型检查（vue-tsc --noEmit）：我改的 5 个文件里 0 个错。整个商家端现在有 6 个错，都在别人的文件里，都是方案要求的接口改动带出来的：pay/index.vue 1 个（fakeConfirm 少了 method）、shift/index.vue 3 个（setShiftFloat、addShiftExpense、closeShift 参数变了）、WorkBoss.vue 2 个（dayStart 可以是空）。WP4a、WP4b 照方案改页面时会一起消掉。小程序编译（uni build -p mp-weixin）通过，新样式在 app.wxss 里都有。用 app 自带的 esbuild 打包、uni 用假的顶替，在 Node 里跑了 39 条行为检查，全过：yuan 正负数和千位逗号；addDays 跨月、闰年、跨年；星期和日期文字；早 6 点换天；记营业日、本班回空、坏格式不认、退出登录清空；rid 生成 20 万个不重复、都不超过 36 位；ridKeeper 换不换编号。本机 5190 的网页版能正常编译这几个改过的文件（都回 200）。用已缓存的 Playwright 无头 Chromium（单独的临时浏览器目录、只开本地文件、没装任何东西）渲染了共用样式的样稿：手机底部滑出的确认面板、平板居中的确认面板、段切换、展开收起的明细、明细行、划掉的行、小标签，看过截图，颜色和排版都对。没改后端文件，所以不用跑 build-locked.sh；没改 pages.json，商家端网页版不用重启。没碰数据库、没装依赖、没存版本、没删文件；对过整改前的备份，request.ts、ledger.ts 和别的包的页面都没动。"
+  },
+  {
+   "name": "WP5 店铺后台",
+   "changed": [
+    "/Users/man/酒吧收银系统/代码/admin-web/src/views/shop/settings/index.vue（新建）：门店设置页，类名都带 st- 前缀。照定稿 V2_AdminSettings 的版式：标题\"门店设置\"，右上一个银色主按钮\"保存\"（没改动时变灰）；一张\"交班\"卡片，一行\"固定备用金\"加一个 ¥ 输入框，没有说明小字。输入框里填元，限 0 到 10 万元、最多两位小数，填错了在卡片里显示红字\"固定备用金填 0 到 10 万元，最多两位小数\"，不发请求；不填当 0。保存成功后重新读一遍，旁边绿点\"已保存\"，4 秒后消失。数据走 GET /bar/shop/setting 和 POST /bar/shop/setting-save，金额按分传。不是店主的人直接打开这个地址，只看到\"只有店主能改门店设置\"",
+    "/Users/man/酒吧收银系统/代码/admin-web/src/router/modules/remaining.ts：/shop 下面加了 settings 这一页（路由名 ShopSettings，标题\"门店设置\"）",
+    "/Users/man/酒吧收银系统/代码/admin-web/src/views/shop/ShopLayout.vue：导航在\"提成\"后面加了\"门店设置\"，图标用定稿里那个。导航项加了 owner 标记，只给店主看（me.owner）。导航项改成有明确类型的 NavItem。顶上那句\"还没做的页面\"注释里去掉了门店设置",
+    "/Users/man/酒吧收银系统/代码/admin-web/src/api/bar/index.ts：加了 ShopSetting 类型（floatAmount，单位分），以及 getShopSetting、saveShopSetting 两个函数。照 4.2 改了提成表的类型：PerfLine 加 reopenCount、reopenAmount、reopenCommission 三项，并注明 业绩 = 结清的 − 退款扣回的 − 反结账冲回的、提成同理；PerfDeduction 加 kind（'refund' 或 'reopen'）；PerfMonth 加 fromDate、toDate（营业日字符串）。文件开头的注释补全了",
+    "/Users/man/酒吧收银系统/代码/admin-web/src/views/shop/commission/index.vue：只要有一行带反结账冲回的钱（reopenAmount 或 reopenCommission 不是 0），提成表就在\"退款扣回\"和\"提成\"之间多一列\"反结账冲回\"。这一格上面一行是冲回的提成（红色 −¥），下面一行灰色小字\"业绩 −¥X\"，合计行也一样；这样一行里 按比例 + 指定酒款 − 退款扣回 − 反结账冲回 = 提成，对得上。没有冲回就不显示这一列。扫码点单那一行的\"不计个人业绩\"跟着列数横跨 4 列或 5 列。\"退款扣回\"明细里 kind 是 reopen 的行，原因写\"反结账\"。新加的类名是 cm-stack、cm-note。文件开头的注释补了这几条"
+   ],
+   "deviations": [
+    "方案说提成页要\"from/to 换成新字段\"，但这个页面原来就没用过 from/to，前端类型里也没有这两项。所以页面上没有要换的，只在 PerfMonth 类型里加了 fromDate、toDate",
+    "\"退款扣回\"明细表的第一列，表头从\"退款时间\"改成了\"时间\"。有反结账的行时，副标题从\"N 笔 · 记在退款那天\"改成\"N 笔 · 记在退款、反结账那天\"。理由：反结账那一行的时间不是退款时间，原来的字会说错。大标题\"退款扣回\"没改，跟导出表第二页的名字\"退款扣回明细\"保持一致",
+    "方案写\"一列'反结账冲回'（业绩和提成）\"，我的做法是：一格里提成做主数字，业绩作为下面一行灰色小字。理由：这一列夹在几列提成中间，主数字用提成，整行加减才对得上；业绩那一栏本来显示的就是扣完以后的净数",
+    "要不要显示这一列，看的是有没有冲回的钱，不看 reopenCount。理由：只反结账过 0 元单的话，什么也没冲回，多一列全是\"—\"等于没用，照 06 的减法规矩不显示",
+    "门店设置页上的小决定：不是店主的人直接打开地址，显示\"只有店主能改门店设置\"（跟员工页、优惠页的做法一样）；输入框不填就按 0 保存；卡片宽 600px，放在标题下面。取设置的时机改成监听\"是不是店主\"，等确认是店主了再去取一次，没有照别的页面那样等 2 秒轮询。这样\"我是谁\"晚到了也能取到"
+   ],
+   "needOthers": [
+    "WP3（/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/perf/BarPerfController.java）：现在合计行是在 fill() 里一项一项手动加出来的，要把 reopenCount、reopenAmount、reopenCommission 也加进去。LineVO 和 toVO() 也要带上这三项。否则页面合计行的\"反结账冲回\"会显示\"—\"，但合计的提成已经是扣过的净数，看上去对不上",
+    "WP3（BarPerfService 的 Deduction 和 BarPerfController 的 DeductionVO）：反结账冲回的明细行要带 kind = \"reopen\"（退款的是 \"refund\"，全小写），反结账的那个时刻放在 refundedAt 里，页面把它当作这一行的时间。原因不用后端填，页面看到 kind = reopen 就写\"反结账\"",
+    "WP2（BarShopController）：照第 4 节的接口约定做就行，前端已经按这个写好。GET /bar/shop/setting 回 {floatAmount}，单位分；POST /bar/shop/setting-save 收 {floatAmount}，范围 0 到 10000000，加 @PreAuthorize(BarRoles.CAN_MANAGE)"
+   ],
+   "unfinished": [
+    "没有连真后端点一遍：门店设置的两个接口要等 WP2 做好，提成表的反结账字段要等 WP3 做好。联调时要在店铺后台真点一次：保存固定备用金，再在商家端看开班时备用金框里有没有先填好这个数；反结账再结清一张单以后，提成表要多出\"反结账冲回\"一列，明细里也要有\"反结账\"那一行"
+   ],
+   "checks": "店铺后台类型检查（vue-tsc --noEmit）：改之前 9 个错，改之后还是同样的 9 个，逐行对比完全一样，都在底座自带的页面里，views/shop 里 0 个。eslint 查了改动的 5 个文件，0 个问题。正在跑的 Vite 开发服务能把这 5 个文件和两个页面的 scoped scss 都编译出来（HTTP 200）。\n\n在浏览器面板里看了一遍。用的是浏览器里本来就登着的演示店二楼酒馆店主账号，没有输入任何密码。后端还没有的门店设置读、存两个接口，以及提成表的月度数据，在页面内存里用假数据回，保存也被拦在页面里，后端一条数据都没写；其余请求都是只读的真请求。\n\n门店设置：导航里有\\\"门店设置\\\"，点进去卡片显示 ¥ 500。填 500.555 点保存，出红字、没有发请求。填 800.5 点保存，发出去的是 {floatAmount: 80050}，框里变成 800.50，出现\\\"已保存\\\"，按钮变灰。把\\\"是不是店主\\\"改成否：导航里没了门店设置，页面显示\\\"只有店主能改门店设置\\\"。再改回店主：页面自己把设置取回来。\n\n提成表：用带反结账的假数据，出来 8 列。阿杰那一行显示 −¥6.12，下面一行\\\"业绩 −¥122.40\\\"；合计行 100 + 60 − 1 − 6.12 = 152.88，对得上；扫码点单那一格横跨 5 列。明细里\\\"反结账\\\"那一行、副标题\\\"2 笔 · 记在退款、反结账那天\\\"都对。换成现在后端回的老格式（没有反结账字段），这一列自动不显示。真后端 10 月、11 月的数据照常显示。\n\n最后关掉了测试用的标签页，窗口尺寸也恢复了。后端和商家端都没改，所以没跑后端构建、商家端类型检查和自动测试。"
+  },
+  {
+   "name": "WP1 收银",
+   "changed": [
+    "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarOrderService.java：开台加事务，碰上已结清没清台的桌报\"A3 已结清，先清台\"，开成了才 hold(\"开台\")；新 clearOrder（清台，清过的再清算成功）、reopenOrder（锁单→核对已结账且结清后没退过款→找最近一条结清→hold(\"反结账\")→按那次结清的班次判断权限→写反结账记录→单子改回进行中，桌子不动）；placeOrder 收 requestId、backfill：已结清还占着桌的单在同一事务里旧单清台、接一张新单，旧单已不占桌报\"刚有变动\"，补单那一轮直接算已出品，每一轮记 shift_id、biz_date；撤台拦反结账中的单，点过酒的单 holdIfOpen 记 closed_shift_id；换桌碰上已结清的桌报 ORDER_TABLE_SETTLED，换桌、并台拦反结账中的单；getOpenOrderList 改成 getTableOrderList，删 getClosedOrderList；新 getReopenableIds（给界面估 canReopen）、getOrderMap、requireRecentDay（最多往前 7 天）；类开头注释写了清台、反结账、防重复的规矩",
+    "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarPayService.java：收款 hold(\"收款\")、扫码到账 hold(\"到账\", 出码的人)、退款 hold(\"退款\")、结清 hold(\"结清\")，都写营业日；结清不再空桌，带 clearTable 而且还占着桌时顺手清台，结清时写一条结清记录；扫码的\"结清并清台\"记在那一笔收款上；结清后的退款挂 settle_id；收款、退款带 requestId 防重复；反结账中的单收过钱也能改优惠；settle 多收着报 PAY_OVERPAID；afterTotalChanged 对反结账中的单不拦多收、不自动结清；启动时 fake-pay 开着而配置里没有 local 就拒绝启动，开着时打一行醒目的警告；新 getRefundListByDate；类开头注释重写",
+    "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarAdjustService.java：voidItem、giftItem 多收 requestId（锁单不限状态，先查编号再判断状态，重试原样返回）；hold(\"退单\"/\"赠送\") 写 shift_id、biz_date；giftItemByPromo 签名不变（不带编号，BarPromoService 不用跟着改）；新 getAdjustListByDate",
+    "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/order/BarOrderController.java：开台去掉 ensureOpen；新 /clear、/reopen、/day-log；place 收 requestId、backfill（出参不变）；void-item、gift-item 收 requestId；open-list 多 onTable、settled、reopened、canReopen、payAmount、paid、closedAt；closed-list 收 date，改成从结清记录取（一行一次结清或反结账，字段照方案 4.2）；get 多 onTable、settled、reopened、canReopen，每一轮多 backfill；退单赠送、退款的明细用交班单里的 AdjustLine、RefundLine 同一个样子",
+    "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/pay/BarPayController.java：删掉 pay、fake-confirm、refund 里的三处 ensureOpen；pay 收 clearTable、requestId；settle 收 clearTable；refund 收 requestId；info 多 reopened、reopenCount、onTable、canReopen、adjusts（带原因）、reopens（谁、几点、改前应收、改后应收），退款多 afterSettle",
+    "代码/backend/yudao-server/src/main/resources/application.yaml：删掉默认的 spring.profiles.active: local（加了一句说明为什么）",
+    "代码/backend/yudao-server/src/main/resources/application-local.yaml：删掉 bar.fake-pay: true，换成一句说明开关改在 .env.local",
+    "代码/scripts/start-backend.sh：加 --bar.fake-pay=\"${BAR_FAKE_PAY:-false}\"，不写死 true",
+    "代码/scripts/setup-local.mjs：.env.local 里没有 BAR_FAKE_PAY 时写上 true",
+    "代码/scripts/seed-demo.mjs：开头先把演示店挂着的已结清的桌清台；演示收款带 clearTable: true",
+    "代码/.env.local：末尾加了一行 BAR_FAKE_PAY=true（没打印别的行，权限还是 600；改之前的备份在 备份/整改前-2026-11-30/env.local.bak）",
+    "代码/说明.md：\"怎么启动\"补一句 .env.local 要有 BAR_FAKE_PAY=true；上线清单换成三条（用正式配置不要用 local、mock-enable 必须关、服务器上不要设 BAR_FAKE_PAY）；tests 那一行补上清台、反结账、防重复、正式环境配置",
+    "代码/tests/bar-clear.test.mjs（新，7 条）：方案 7.2 的 ①到⑦",
+    "代码/tests/bar-reopen.test.mjs（新，10 条）：方案 7.2 的 ①到⑩，四家店分开对数（例子、提成表各列、改规则、优惠用量、跨月、今日订单）",
+    "代码/tests/bar-dedupe.test.mjs（新，7 条）：点单、收现金、退款、退单、赠送的同编号重试和并发，换参数报 REQUEST_ID_REUSED，出码取消再出码是新的一笔，另加一条\"同一家店几张桌同时收款、各带新编号都成功\"",
+    "代码/tests/config.test.mjs（新，4 条，不用启动后端）：方案 3.0.9 第 5 步那四样",
+    "代码/tests/bar-pay.test.mjs：收齐后单子还挂在桌上（settled），没清台不能再开、清台后才能开；\"结清后不能点单\"改成清了台的单点不了；新加\"收款码选支付宝\"一条（新建 C 店对交班单和老板工作台上的支付宝）",
+    "代码/tests/bar-adjust.test.mjs：工作台\"我的业绩\"现在多回 shiftId，只对 amount、orderCount",
+    "bar-order.test.mjs、bar-ordering.test.mjs 没改（照方案说的跑过一遍，都过）"
+   ],
+   "deviations": [
+    "防重复查\"这个编号做过没有\"用普通读，没用方案写的 FOR SHARE。理由：用加锁读去查一个还不存在的编号，会把唯一索引上的一段空隙锁住；同一家店两张桌同时收款（前端每次都带新编号）时，两边都拿着这段空隙锁、又都要往里插，数据库会判死锁回滚一个（就是方案 3.0.2 说的那种间隙锁死锁）。同一张单上的重试已经被锁单排好了队，锁单之后的第一次普通读读到的就是最新提交的，所以普通读足够；不同单撞同一个编号由唯一索引兜底，报\"操作编号重复了\"。这个要求（查重必须是锁单后第一次普通读）写进了 BarPayService 开头的注释。bar-dedupe 里加了一条\"几张桌同时收款各带新编号都成功\"守着它",
+    "方案没写的细节，Claude 定的：补老数据（018）之前结清的单没有结清记录，反结账时报\"这张单还没结清\"；018 联调时跑过以后就不会有这种单",
+    "方案没写的细节，Claude 定的：在已结清的桌上\"加单\"接新单，跟开台一样要求这张桌还启用着，停用了报\"这张桌已停用\"",
+    "防重复时\"参数一样\"的具体比法（方案只写了原则）：收款比单子、金额、方式，扫码的微信和支付宝算同一种（到账时可能被改成另一家）；退款比哪一笔收款和金额；退单赠送比哪样酒、退还是送、份数；点单比同一张单（或者上一次在这张已结清的桌上接的那张新单）、同样的酒和份数、是不是补单",
+    "测试里多用了一个小帮手 setPaymentBizDate（用 lib.mjs 的 sql，只改测试自己建的店）：方案的例子和跨月、今日订单要把那笔收款也挪到昨天或上个月，方案 7.1 只列了改班次和结清记录的两个"
+   ],
+   "needOthers": [
+    "联调时可以删掉：BarShiftService.ensureOpen()（WP2 留着加了 @Deprecated）和 BarShiftLock 里老的 hold()，我的 5 个 Java 文件都已经不调用它们了",
+    "联调时要把 backend/sql/bar-later/018_backfill_a.sql 挪进 sql/bar/（方案本来就这么写）：不跑的话老的已结清单没有结清记录，今日订单里看不到，反结账会报\"这张单还没结清\"",
+    "商家端（WP4a）留意：多收时后端的话是两位小数，比如\"多收了 21.40 元，先退款\"；closed-list 不再回 openedAt（方案 4.2 的字段里没有）"
+   ],
+   "unfinished": [
+    "seed-demo.mjs 没真跑：它会把演示店二楼酒馆挂着的已结清的桌清台、改演示数据，留给联调时跑，只做了语法检查",
+    "没处理的理论风险：两个人几乎同时在不同的已结清桌上\"加单\"接新单（或者\"结清并清台\"），而另一边正好在给店里编号最小的那张桌开台，数据库在极少数时机可能判死锁、回滚其中一个，前端会看到报错、再点一次就好，钱和单子不会错。老代码里撤台和开台同时发生也有同样的情况。没为这个改写法"
+   ],
+   "checks": "[\"bash 代码/scripts/build-locked.sh：通过（最后一次 exit 0），我的文件没有编译错；中途另用 javac 单独编过整个酒吧模块，也没有错。\", \"因为不能重启 48080 上大家在用的后端，我把构建出来的 jar 拷到自己的临时文件夹，在 48091 端口起了一个私有后端（本机配置，共用本机库，没碰 48080），用 BARPOS_API 指过去跑测试：node --test tests/ 全部 190 条连跑两遍都过（含当时 WP2、WP3 已经写好的代码和测试）；其中 WP1 的新测试 bar-clear 7 条、bar-reopen 10 条、bar-dedupe 7 条、config 4 条全过，改过的 bar-pay、bar-adjust 和没改的 bar-order、bar-ordering 也全过。跑完已经把 48091 关掉。\", \"验证了启动检查：用一套不叫 local 的配置、带 fake-pay=true 启动，后端报\\\"bar.fake-pay 只能在本机开发用……拒绝启动\\\"起不来；用 local 启动时打出警告日志、能正常用。\", \"config.test 的四条用改之前的配置文件试过，能抓出原来的 profiles.active: local、fake-pay: true、mock-enable: true。\", \"没有商家端、店铺后台文件，所以没跑 vue-tsc。\", \"汇报给用户时要说一声：顺带把底座的\\\"模拟登录\\\"也挡在正式环境外面了（打包的总配置不再默认用本机那套，上线清单写明 mock-enable 必须关）。\"]"
+  },
+  {
+   "name": "WP2 交班",
+   "changed": [
+    "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarShiftService.java：整份重写。open(Integer) 人人能点、不填用固定备用金、填得不一样同一事务记一条 stage=1 改动、写营业日；删掉 ensureOpen()（WP1 已经把四处调用删光了，联调前就能删）；setFloat(shiftId, amount)、close(shiftId, cashCounted) 按编号 FOR UPDATE 锁那一班，已交报 SHIFT_CHANGED；新 amend(shiftId, field, amount)：只能改已交的班（进行中报 SHIFT_NOT_CLOSED），记 stage=3 改动，重算存下的交班单里现金那一块和 cash_diff；addExpense(amount, category, note, requestId, shiftId)：不带 shiftId 用 requireOpen() 人人能记，带已交班次只有店主、锁那一班、记完重算，requestId 撞键后加锁读核对参数，不一样报 REQUEST_ID_REUSED；deleteExpense 不真删，UPDATE … WHERE removed_at IS NULL，改到 0 行报 SHIFT_EXPENSE_REMOVED；进行中的班只有自己或店主能删，已交的班只有店主能删并重算；getClosedList(beforeId) 按编号倒序一次 20 班；report/compute：单数和打折减免抹零从结清记录算（结清记正、反结账记负），另有逐条反结账、整单作废只数单数、未结逐张列（反结账中的也列）、退单赠送退款明细、改动记录、只算没删的现金支出，最后调 BarShiftReportHook；新 getChangeList、laterReopens；类开头注释照 3.3 改写",
+    "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/shift/BarShiftController.java：open 去掉权限、floatAmount 可空；float 只有店主（SHIFT_FLOAT_OWNER_ONLY），要带 shiftId；新 /amend（requireOwner）；expense-add 去掉权限，收 category（1–4 必填）、note（可空）、requestId、shiftId；expense-delete 去掉权限，权限放在服务里判断；close 要带 shiftId；list 收 beforeId；get 取进行中的班要交班权限；current 对没有交班权限的人只回自己记的支出、不回账；ShiftVO 多 bizDate、overdue、autoAction、canEditFloat、canAmend、changes、laterReopens；每笔支出多 category、removedByName、removedAt、canDelete",
+    "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/shop/BarShopController.java：/me 多回 bizDate（今天的营业日，字符串）；新 GET /setting（登录了就能看，回 {floatAmount}）；新 POST /setting-save（@PreAuthorize CAN_MANAGE，0 到 10 万元）",
+    "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarStaffService.java：getPositionList 改走 BarShopSettingService.seedPositionsOnce，岗位只补一次；已经补过的先用只读判断直接跳过",
+    "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarWineService.java：存、取、延期、作废都用 holdIfOpen()，记录写 shift_id（没班时为空）和 biz_date，不开班；存酒时先按住班次（这次事务里的第一次读）；到期日 = 这一次的营业日 + 天数；延期从到期日和今天的营业日里晚的那个往后加；类开头注释补上",
+    "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarWineShiftPart.java（新）：实现 BarShiftReportHook，存酒模块开着才填通用格式的 Part：module=wine、title「存取酒」、格子「存 N 瓶」「取 N 次」（延期、作废大于 0 才列），逐条记录晚的在前，例如「取 · 王先生 · 麦卡伦 12 年 · 取完」、「存 · … · 剩余约 1/2」，带谁、几点",
+    "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/wine/BarWineController.java：list、get 的「今天」改用 bizDayService.today()",
+    "代码/tests/bar-autoshift.test.mjs（新，7 条）：①到⑦ 照方案 7.2（固定备用金、开台自动开班、没做成的不开班、点单退单赠送结清反结账的 autoAction、现金支出报 SHIFT_NOT_OPEN、撤台和存取酒不开班也不记班次、开班人人能点和五人并发、没班时 10 个请求并发连跑三遍只开一班、到账时开班人是出码的人、B 店固定备用金不串）",
+    "代码/tests/bar-float-expense.test.mjs（新，6 条）：①到⑥ 照方案 7.2（含两人同时删、没交班权限的人只看得到自己记的、记账只算没删的、小结「比平时高」不算删掉的、requestId 重放和五个并发请求）",
+    "代码/tests/bar-shift-amend.test.mjs（新，7 条）：①到⑥ 照方案 7.2（改实点现金、改备用金、补记和删现金支出后应有现金和差额跟着变、记账当天的支出跟着变、收银和服务员改不了、进行中的班报 SHIFT_NOT_CLOSED、B 店改不了）",
+    "代码/tests/bar-shift-report.test.mjs（新，9 条）：①到⑨ 照方案 7.2",
+    "代码/tests/bar-shift.test.mjs：照 7.3 改。查 autoAction 和固定备用金；服务员能开班；服务员能记支出、要带类别；改备用金换成店主、带 shiftId；删掉的那笔还在并写明谁删的；另查 rateAmount、changes、unpaid；交班带 shiftId，并发交班其余几次报 SHIFT_CHANGED；交班记录查 beforeId；B 店改不了",
+    "代码/tests/bar-staff.test.mjs：服务员「不能开班」换成「不能改备用金」，交班带 shiftId（用 currentShiftId 取）；多建一家店 C，新加一条「岗位只补一次：五个请求同时打开只补三个，删光后不再补回」",
+    "代码/tests/bar-wine.test.mjs：加一句断言：没开班时存酒不会替人开班",
+    "代码/tests/isolation.test.mjs：末尾加 describe「收银和交班也串不了店」，6 条：门店设置；清台和反结账；拿别家单号点单报 ORDER_NOT_EXISTS 且桌上不多出新单；两家店同一个 requestId；今日订单和 day-log；现金支出、改动记录、交了的班；存取酒不进别家交班单"
+   ],
+   "deviations": [
+    "岗位只补一次：除了照方案看 positions_seeded，补的那一段还会先看店里有没有岗位，一个都没有才补三个（同时也记成补过）。理由：老代码本来就是「一个都没有才补」。方案字面上只看 positions_seeded，那样先建了岗位、后打开员工页的店会多出三个预设岗位（还包括全开、7 折的店长）。现在仍然只补一次、并发也只补一遍，删光后不会补回。",
+    "expense-add 带的 shiftId 如果正是进行中的这一班，就当作没带处理（人人能记）。方案只规定了「带已交的班＝店主补记」，停在当前班页面上的手机带了编号也不该被拦。",
+    "deleteExpense 用 holdIfOpen() 按住进行中的班，再核对是不是这一笔所在的班，没有用 requireOpen()。效果相同；多一种情况：这一笔所在的班刚好被交掉了，会转去走「交了的班（只有店主、锁住重算）」那条路，而不是报「没有进行中的班」。",
+    "setFloat 改成跟原来一样的数时不记改动，也不写库（方案只对 amend 写了「一样的数不记」，这里照同一个规矩）。",
+    "交班单的一些细节方案没写，由 Claude 定：退单赠送、退款、反结账三份明细晚的在前；未结按开台时间排；改动记录按先后排；unpaidCount 等于列出的张数（反结账中、还差 0 的也算一桌），unpaidAmount 只加大于 0 的还差；同一班里结清又反结账、净额为 0 的人，不出现在「每个人」和「谁给了多少」里；performanceOfShift 回来的 SELF_ORDER（0）显示成「客人自助」。",
+    "存酒那一块由 Claude 定：店里开着存酒就总有这一块（这一班没存取也有，格子是「存 0 瓶」「取 0 次」）；延期、作废次数大于 0 才列格子；每行文字照 06 第 1.7 节写「剩余约 1/2」「未开封」「取完」，不带客人手机号。",
+    "amend 的金额上限：备用金最多 10 万元（跟开班、改备用金一致），实点现金最多 100 万元（跟交班一致），放在 AmendVO 里校验。"
+   ],
+   "needOthers": [],
+   "unfinished": [
+    "48080 上那个后端没有重启（任务说明不让重启）。上面的测试是在我自己临时起的 48089 实例上跑的，用的是当时各包的代码。WP1、WP3 后来如果还有改动，联调时要在 48080 上用 restart-backend.sh --build 重启（会先跑 018），再跑一遍 node --test tests/。"
+   ],
+   "checks": "1）bash 代码/scripts/build-locked.sh：退出码 0，整个后端编译通过，包括 WP1、WP3 当时的代码。之前 WP3 的文件还没写完、构建失败时，我在临时目录用 javac 加 -XDshould-stop.ifError=FLOW 把整个 bar 模块编译了一遍，确认我的文件里没有编译错误。javac 加 -Xlint:deprecation 检查也没有报告，说明 ensureOpen() 和老的 hold() 已经没有人调用了。\n2）没有重启 48080 上的共用后端。我把刚构建好的 jar 拷到临时目录，在 127.0.0.1:48089 起了一个自己的实例（local 配置、模拟到账开着，日志写到临时目录）来跑测试，测完已经停掉；48080 那个进程没动。\n3）在这个整合了当时各包代码的实例上，测试结果：bar-autoshift 7/7、bar-float-expense 6/6、bar-shift-amend 7/7、bar-shift-report 9/9、bar-shift 5/5、bar-staff 9/9、bar-wine 7/7、isolation 13/13（其中新加 6 条），全部通过；node --test tests/ 全套 196/196，连跑两遍都过。带并发的几个文件又单独多跑了两遍，也都过。\n4）更早还用「WP0 + 我的改动 + 整改前的收银和报表代码」跑过一次：失败的只有依赖 WP1 或 WP3 的断言，原因是那时还没有结清记录、反结账接口，撤台不记班次，记账也不过滤删掉的支出。这说明新测试确实能抓到这些问题。\n5）测试里直接改库的 SQL 都带 tenant_id，只改测试自己建的店。没有存版本，没有删项目里的文件，没有装新依赖。这一包没有商家端和店铺后台的文件。"
+  },
+  {
+   "name": "WP3 营业日和报表",
+   "changed": [
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarStatsService.java：实收 received/receivedByMethod(DateRange) 改按 biz_date；performance(DateRange) 和 performanceOfShift(Long)（签名不变）改按结清记录算（S 正、V 负、结清后退款 R 按它挂的那次结清扣）；bossBoard() 改成无参，多回 bizDate、weekday，单数 = S − V，上周同一营业日只比到同一钟点，dayStart = 今天最早那一班的开班钟头（没有就是空、hourly 空）；老的 dayStart/dayEnd/weekStart/monthStart/DAY_START_HOUR 加 @Deprecated（6 点改引用 BarBizDayService.CUT_HOUR）；新加包内共用的 afterSettleRefunds、afterSettleRefundsOfShift、refundTargets（BarPerfService 也用，保证两边一模一样）；类注释改写",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarPerfService.java：sheet(DateRange) 和新 sheetOfShift(Long) 改按结清记录算：S 用自己存下的样子和 rule_at 那一版规则；V 把单数、指定酒款份数、每款酒份数和提成直接减，钱记进新的 reopenAmount/reopenCommission，reopenCount+1，明细加 kind=reopen 的行（原因\"反结账\"）；R 按挂的那次结清累计扣回；Line.getAmount/getCommission 减反结账冲回；Deduction 多 kind、settleId、orderId；类注释补冲红算法和第 9 题那句",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarLedgerService.java：summary/day/spending(DateRange)/hasSpendingBefore(LocalDate)/getEntries/expenses/cashExpenses 全改营业日；现金支出只算没删的（removed_at 为空）；addExpense 写 biz_date（今天的营业日或补记那天）；deleteExpense、getMineToday 按营业日认\"今天\"；currentMonth/parseMonth 改实例方法；类别常量改用 BarCashExpenseDO.CATEGORY_*（删掉了 SPEND_*）；类注释改写",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarOutputService.java：board(DateRange) 按每一轮下单的 biz_date；新 boardOfShift(Long) 按每一轮的 shift_id；类注释改成按下单时那一班",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarDigestService.java：latestDate（今天的营业日有交过的班且现在没班才给今天）和 digest 全改营业日；单数 = S − V；收入、出品、业绩、开销、送退都按营业日",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarPromoService.java：inTime 改成 (promo, LocalDate 营业日, LocalTime 钟点)；apply/remove 反结账中的单收过钱也能用、换、取消（有扫码在等照样拦）；usage(DateRange) 打折满减从结清记录数（S+1、V−1，让利 = rate_off + reduce_off），送酒按赠送记录的 biz_date；类注释补营业日和反结账例外",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/work/BarWorkController.java：mine 改本班，回 {amount, orderCount, shiftId}，没班是 0 和空；boss 多回 bizDate（字符串）、weekday，dayStart 可空",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/staff/BarStaffController.java：员工名单的本月业绩改用营业日的本月",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/perf/BarPerfController.java：今天/本周/本月/某月改营业日；mine 多回 shift（没班是空）；月度表 from/to 换成 fromDate/toDate 字符串（本月 1 号到今天，过完的月是整月）；每行和合计多 reopenCount/reopenAmount/reopenCommission；deductions 多 kind、orderId；导出第一页多\"反结账冲回的业绩\"\"反结账冲回的提成\"两列，第二页多反结账冲回的行；规则页本月份数按营业日",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/ledger/BarLedgerController.java：跟着 parseMonth 改实例方法；类别常量改用 BarCashExpenseDO；说明文字改营业日",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/output/BarOutputController.java：今天/本周/本月按营业日（多回 fromDate/toDate），本班按每一轮的班次",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/digest/BarDigestController.java：只改说明（60 天、不给明天的规则在服务里按营业日算）",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/promo/BarPromoController.java：list 的本月用量、list/usable 的\"现在能不能用\"改按营业日（星期几看今天的营业日）",
+    "/Users/man/酒吧收银系统/代码/tests/bar-bizday.test.mjs（新）：8 条，照方案 7.2 的 ①–⑧：进行中那一班营业日改到前几天后工作台/今日订单/本班/出品/记账/排行都算那天；上个月最后一天进上个月提成表和记账；overdue；优惠按营业日星期几；存酒到期和还剩几天；小结给哪一天；今日订单往前翻 7 天和别家店；本周从周一、本月从 1 号。每个场景一家自己的店",
+    "/Users/man/酒吧收银系统/代码/tests/bar-perf.test.mjs：多查 perf/mine 的 shift（同一班里跟 today 一样）；月度表查 fromDate/toDate、冲回三栏为 0、明细 kind；上个月改按营业日推",
+    "/Users/man/酒吧收银系统/代码/tests/bar-ledger.test.mjs：交班页记现金支出带类别；删掉的现金支出不进账、不在每一笔里",
+    "/Users/man/酒吧收银系统/代码/tests/bar-output.test.mjs：交班带 shiftId（currentShiftId 取）；去掉\"隔一秒再开下一班\"（本班改按班次数，不会串）；查今天的 fromDate/toDate",
+    "/Users/man/酒吧收银系统/代码/tests/bar-digest.test.mjs：交班带 shiftId"
+   ],
+   "deviations": [
+    "导出提成表第二页第一列的表头从\"退款时间\"改成\"时间\"：这一页现在也有反结账冲回的行（原因写\"反结账\"），页名照旧\"退款扣回明细\"",
+    "老板工作台走势：方案只说\"今天没开过班就是空\"。另外补了两种情况：没有今天营业日的班却有钱进出（只有补老数据前的老数据会这样）时从第一笔钱的钟头画起，保证各钟头加起来等于今天的实收；一班忘了交、开了超过 48 小时，只画最近 48 个钟头，更早的并进第一格（dayStart 跟着挪），免得数组无限长",
+    "结清后的退款没记 settle_id 时（补老数据之前的老退款），挂到那张单最后一条结清记录上，跟 018 的补法一致；BarStatsService 和 BarPerfService 共用同一个 refundTargets，两边扣法一样",
+    "出品接口原有的 from 字段：今天/本周/本月给头一个营业日的早上 6 点（只是个标签，前端只在本班用它）；本班照旧是开班时刻",
+    "小结的\"有没有营业记录\"：单数不等于 0 就算有（反结账那天单数可能是负的），原来是大于 0",
+    "提成明细排序改成按时间先后（同一秒里退款在前、再按编号、再按金额），原来按退款编号；退款之间的顺序不变。明细多给了 settleId、orderId 两个字段，前端不用也不影响",
+    "老板工作台的本周、本月从同一个\"今天\"推（今天只查一次），没有分别调 bizDayService.weekRange()/monthRange()，规则一样（周一到今天、1 号到今天），免得中途有人开班交班几个数各算各的"
+   ],
+   "needOthers": [
+    "不是非改不可，给联调参考：WP1 的 tests/bar-reopen.test.mjs 第 166 行期望\"多收了 21.4 元，先退款\"，BarPayService 现在报\"多收了 21.40 元，先退款\"，测试和代码要对一下（这是全部测试里唯一失败的一条，跟 WP3 无关）",
+    "BarPromoService 调用 BarAdjustService.giftItemByPromo(itemId, reason, promoId)，这个签名请保持不变（现在就是这样，requestId 在里面传空）"
+   ],
+   "unfinished": [
+    "联调时删 BarStatsService 里 @Deprecated 的 dayStart/dayEnd/weekStart/monthStart 和 DAY_START_HOUR：现在全模块 grep 过已经没有别处在用",
+    "018 补老数据要等联调挪进 sql/bar/：在那之前本机库里老的收款、退款、开销、每一轮下单没有 biz_date，老的已结清单没有结清记录，工作台、提成、记账、出品、小结里看不到这些老数据（新数据正常）",
+    "共用的 48080 后端没重启（还是 18:06 的老代码），联调时照规矩 restart-backend.sh --build 后在它上面再跑一遍全部测试"
+   ],
+   "checks": "build-locked.sh 跑了两次，exit 0，整个模块（含 WP0、WP1、WP2 当时的代码）一起编译无错误，之后没有比这次编译更新的 java 源文件。查过服务之间的注入没有循环。6 个测试文件 node --check 语法通过。因为不能重启共用的 48080 后端，我把当时构建出的 jar 拷到 scratchpad，另起一个只听 127.0.0.1:48091 的实例（Quartz 本机本来就关着、没有消息队列，日志写到 scratchpad，不碰 48080 那个），用 BARPOS_API 指过去跑测试：我这一包 6 个文件 40 条全过（新的 bar-bizday 8 条全过，bar-promo 没改也全过）；WP1 的 bar-reopen 里依赖我这包的几条（方案 3.0.5 周五周六那个例子、提成表各列、跨月、改规则后重新结清、优惠用量只算一次、今日订单两行一负一正、反结账中能用和取消预设优惠）都过；整个 tests/ 167 条过 166 条，唯一失败是 bar-reopen 第 166 行 WP1 自己的\\\"21.40/21.4\\\"文字格式。测完已把 48091 实例停掉，48080 一直在跑、没动。"
+  },
+  {
+   "name": "WP4a 商家端收银页",
+   "changed": [
+    "/Users/man/酒吧收银系统/代码/app/src/pages/home/index.vue：桌台格子只画占着桌的单（onTable），三种样子：空闲、已开台（琥珀）、已结清（绿色一层＋绿点“已结清”＋应收）；反结账中还占着桌的在已开台样子上加红色“反结账”小标签。顶上的数改成：已开台＝占着桌的进行中单，空闲＝启用的桌里没被占的（已结清没清台的不算空闲），未结＝进行中单只加 unpaid>0 的，待出品照旧；这几个数同样传给店员工作台。新增清台（clearOrder）、反结账（reopenOrder 成功后进结账页）；退单赠送带操作编号；act 改成返回成没成；mine 的类型改成 WorkMine。",
+    "/Users/man/酒吧收银系统/代码/app/src/components/TableDetail.vue：进行中的单底下改成“还差 ¥X”（order.unpaid），多收写“多收 ¥X”（红），按钮“结账 ¥还差多少”（不差钱时只写“结账”）；反结账中标题行加红色“反结账”，不显示换桌并台和撤台。已结清的：状态行绿点“已结清 · 21:40”，每一轮照样能出品，点酒不弹退单赠送，底下“已收”，右上角“反结账”（canReopen 才有，点两下），按钮“加单”＋主按钮“清台”（有待出品时第一下变“N 轮待出品 · 确认清台”）。撤台、清台、反结账三个两下确认都是 3 秒不点自己恢复；重置用的 watch 改成比一串字（修了每 15 秒刷新一次就把“确认……”冲掉的老毛病）。补单的那一轮写“补单”而不是“已出品”。",
+    "/Users/man/酒吧收银系统/代码/app/src/components/TablePicker.vue：已结清的桌灰着写“已结清”、反结账中的灰着写“反结账”，都选不了。",
+    "/Users/man/酒吧收银系统/代码/app/src/components/ItemAdjust.vue：提交时多带一个操作编号（submit 多一个参数 requestId）。面板打开后第一次提交时生成；没做成再点一次还是同一个；改了份数、退单还是赠送就换新的，只改原因不换（跟后端比的字段一致）。重置 watch 改成比一串字。",
+    "/Users/man/酒吧收银系统/代码/app/src/pages/order/index.vue：从已结清的桌点“加单”进来，副标题写“{几} 人 · 新单”；地址带 backfill=1 时标题“A3 补单”、按钮“补单”，下单带 backfill:true。下单带操作编号（点的酒、份数变了才换新的，只改备注不换），点了就变灰防连点；报“操作编号重复了”时换编号；出错后重新取一遍单和酒单。",
+    "/Users/man/酒吧收银系统/代码/app/src/pages/pay/index.vue（整页重写，样式沿用）：①收款码：出码时按这台设备上次选的微信或支付宝（存在 barpos-qr-method），等客人付那一屏顶上“微信 | 支付宝”两段切换，“模拟顾客已付”照选的传 method；每次出码是新编号。②现金、团购券先弹确认面板（标题、大金额、“A3 · 还差 ¥X”、确认收款；正好收齐且占着桌时多一个“结清并清台”），点外面关掉，带操作编号。③0 元单（还差 0）：结清＋占着桌时的“结清并清台”。④已结清那一屏：大字“已结清 ¥X”，主按钮“清台”（占着桌才有，有待出品时两下确认，清完返回上一页），次按钮“反结账”（canReopen 才有，点两下，做完留在本页变成反结账的样子），都没有时主按钮“返回”。⑤反结账中：标题后红色“反结账”；收过钱也能改优惠（有扫码在等时照样锁）；账单逐样列，点一样弹 ItemAdjust 退单赠送；最后一行“＋ 补单”去点单页；多收时底部条“多收 ¥X”（红）、按钮“先退款”，面板里“先退款”打开最后一笔还能退的收款并先填多收的数；不差钱时主按钮“结清”。⑥退单、赠送、退款（带原因、结清前后）、反结账记录收进页面最下面“明细 N”，点开才展开。⑦退款带操作编号；从补单回来（onShow）重新取单和账。",
+    "/Users/man/酒吧收银系统/代码/app/src/pages/orders/index.vue（整页重写）：顶上日期切换“‹ 11月29日 周五 ›”，最多往前 7 天、今天往后不能翻，标题今天叫“今日订单”、别的日子叫“订单”；今天不带 date 请求（后端按它的今天），进页面先 loadMe 拿最新营业日。四段切换“订单 · 退单 · 赠送 · 退款”。订单一行一条记录：结清行写应收减结清后退款，标“已退 ¥X”“已反结账”；反结账行“20:10 反结账 · 店主”，金额“−¥122.40”红色；顶上“N 单 · ¥X”（单数＝结清行−反结账行，金额＝各行相加）。退单、赠送：“金汤力 × 1 · 熟客”＋“小周 21:30”＋金额，预设优惠送的标“优惠”；退款：“现金 · 客人不满意”＋“店主 22:05 · 结清后”。"
+   ],
+   "deviations": [
+    "收款码的“结清并清台”开关放在出码前那一屏（填“本次收”那一屏，贴在“收款码”按钮上面，只在这一笔正好收齐、单子还占着桌时出现，只管这一笔、不记在设备上），等客人付那一屏只显示一个只读的“结清并清台”小标签。方案 5.4 写的是放在等客人付那一屏。理由：接口约定里 clearTable 是出码（POST /bar/pay/pay）时记到这一笔上的，没有给“已经在等的那一笔”改这个标记的接口；放在等待那一屏就只能取消再重新出码，接真支付后会换码、客人可能正在扫。要照方案原样做，需要 WP1 加一个改等待中那一笔 clear_table 的接口。",
+    "现金、团购券确认面板的操作编号：方案说“打开确认面板时生成”。实际做法是：方式和金额都没变、上一次又没记成的，重新打开面板还用同一个编号；记成了或者金额变了才换新的。这样“网络断了其实已经收了、店员关掉面板再点一次”也不会收两次。退款、退单赠送、点单换编号的条件也跟 WP1 后端比对的字段一致：退款只看退哪一笔、退多少，退单赠送只看哪一样、退还是送、几份，点单只看点了什么、几份；只改原因或备注不换编号，免得重复退、重复下单。",
+    "反结账中还占着桌的格子，红色“反结账”标签放在原来写“开了多久”的那一行（格子太小，右上角已经给“待出品”占了），所以这种格子不显示开了多久。已结清的格子除了绿点和“已结清”，整块用了淡绿色一层加细边（照定稿 V2_StaffTables 里“扫码已付”那种格子）。",
+    "比方案多做的几处小地方：选桌面板里反结账中的桌也灰着选不了（后端并台会报 ORDER_IN_REOPEN）；桌台详情里反结账中的单不显示“换桌 · 并台”和“撤台”（后端都会拦）；撤台、清台、反结账的两下确认都是 3 秒不点自己恢复（照交班页“删”的做法）；结账页“先退款”直接打开最后一笔还能退的收款，金额先填多收的那部分；今日订单里退单、赠送、退款那几行也能点进那张单的结账页，标题旁边的合计按当前那一段算（退单赠送写几份、退款写几笔），空的时候写“暂无订单/暂无退单/暂无赠送/暂无退款”；桌台详情里补单的那一轮写“补单”。"
+   ],
+   "needOthers": [
+    "（可选，不做也能用）WP1 的 BarPayController.PaymentRespVO 加 clearTable，WP4-0 的 api/bar.ts 里 Payment 类型加可选的 clearTable?: boolean：这样换一台设备或者刷新页面后，等客人付那一屏也能显示“结清并清台”小标签。结账页已经写好了：后端回了就照后端的，没回就看是不是这台设备出码时点开的。",
+    "（只有要照方案原样把“结清并清台”开关放到等客人付那一屏时才需要）WP1 加一个改等待中那一笔 bar_payment.clear_table 的接口，结账页再把开关挪过去。"
+   ],
+   "unfinished": [
+    "没有接真后端点一遍：本机正在跑的后端是 18:06 起的（WP1 的改动还没构建上去），按规矩没重启。新出现的几种样子都是在网页版里把接口换成假数据点的，真点要等联调重启后端后照方案 7.4 再走一遍。",
+    "店员工作台、老板工作台（WP4b）用的空闲数、已开台数、未结钱数由 home/index.vue 算好传过去，已经跟 WP4b 现在的 props 对上了；联调时看一眼两边有没有再改。"
+   ],
+   "checks": "商家端类型检查（vue-tsc --noEmit）：0 个错，整个商家端都是 0（改之前那次跑出来的错在 WP4b 的文件和我的 pay 页，WP4b 也已经改好了）。小程序编译（uni build -p mp-weixin）：通过，看过生成的 wxml，没有小程序不认的写法。另外在网页版（localhost:5190）里只在自己开的标签页里把 uni.request 换成假数据（没碰登录凭证、没连真后端写东西，测完删掉了测出来的那一个本地存储项、关了标签页），用手机竖屏和平板横屏点了一遍，都对：桌台三种格子和顶上的数（未结只加大于 0 的、反结账不占桌的单不画）；已结清桌的详情、清台两下确认（“1 轮待出品 · 确认清台”）、3 秒恢复、反结账两下后发 reopen {orderId} 并进结账页；反结账结账页（红标签、逐样账单、补单、优惠没锁、明细折叠）、多收（红字、先退款预填 13.60、退款带 requestId、退完变还差 0）；普通单的现金确认面板、收款码前的结清并清台开关、等客人付那一屏的微信/支付宝切换和只读标签、模拟到账照选的传 method:2 并记在设备上、已结清并清台后只剩“返回”；点单页“新单”副标题、连点两下只发一次、补单页标题按钮和 backfill:true、从补单回来重新取数；今日订单四段切换、往前翻带 date、最多翻到 7 天前、标题变“订单”。点的过程中查出并修了两个毛病：桌台详情的“确认……”会被每 15 秒的刷新冲掉（watch 比的是新数组，已改成比一串字，ItemAdjust 同样改了）；今日订单两个小标签并排时把中间一栏挤得换行（改成叠在金额下面）。没改别人负责的文件，没装依赖，没存版本，没删文件。"
+  },
+  {
+   "name": "WP4b 商家端交班和工作台",
+   "changed": [
+    "/Users/man/酒吧收银系统/代码/app/src/pages/shift/index.vue：交班页重写，四种样子。① 未开班：大字「未开班」，备用金框先填好门店设置里的固定备用金，不填就用固定的，人人能点开班，不再写「开台、收款时会自动开班」那句。② 有班但没有交班权限：一张小卡片「18:00 开班 · 小周」，下面现金支出卡片只列自己记的，能记一笔、删自己的（点两下），看不到钱。③ 有交班权限，看交班单：实收和四种收款方式；九格（订单、未结、打折、减免、抹零、赠送、退单、退款，有反结账多一格「反结账 N 次」），整单作废写在退单那格下面「其中整单作废 N 单」，只数单数；没结的桌逐张列，反结账的打红标签，多收写红字，点一行进结账页；退单、赠送、退款、反结账、存取酒（按 report.parts 通用格式画）收进点开才展开的明细，每行带原因、谁、几点，按预设优惠送的打「优惠」小标签；每个人那块把优惠拆成打折、减免、抹零；现金盘点：备用金店主有「改」，改动记录一行行写在下面（开班、营业中、交班后三种写法），现金支出逐笔「冰块水果 · 买冰块 / 小周 21:30」，删掉的划线并写谁几点删的；记一笔选四个类别胶囊、填金额和备注（可不填），按「记上」时带操作编号（失败重试用同一个编号，填的东西变了就换新编号，后端报编号重复也换新的）；交班点两下，有未结的桌时第一下变成「3 桌未结 · 确认交班」，请求带 shiftId。④ 看交了的交班单：最上面红字列出后来被反结账的单（「A5 11-30 20:10 店主 反结账」）；店主能改实点现金和备用金（底部小面板，平板上居中），能补记（带 shiftId）、能删现金支出，补记的写「交班后补记」，交班后的动作写日期加钟点。老交班单只显示合计的「优惠」格，没有的明细不显示。另外：交班记录有交班权限或能看全店数的人一直显示在最下面（有班时也显示），一次 20 班，「更多」带 beforeId 往前翻。标题行写营业日，自动开班写「18:03 自动开班 · 阿杰开台」，没交班打红标签「未交班」。页面停在旧班上、后端报「这一班已经交了」或「现在没有进行中的班」时，把话显示出来并刷新。修掉了改接口后原来的 3 个类型错",
+    "/Users/man/酒吧收银系统/代码/app/src/components/WorkStaff.vue：「我的业绩」改看本班：大字是本班业绩，小字「本班 · 20 单 · 提成 ¥143」，提成用 perf.shift，没开班写「未开班」。本班那块：没班只写小字「未开班」，配人人能点的「开班」；有班写「18:00 开班」或「18:03 自动开班」，下面一行写谁（自动开的带动作，如「阿杰开台」）；有交班权限的按钮是「交班」，没有的是「现金支出」，都进交班页；没交班时小字变红「11月29日 未交班」。mine 的类型加了可选的 shiftId，各 prop 注释改成新口径。",
+    "/Users/man/酒吧收银系统/代码/app/src/components/WorkBoss.vue：待办最上面加一条「11月29日 未交班」，红点，小字「18:03 自动开班 · 阿杰开台」，点了进交班页，也算进待办数。「未结」把反结账中的单也算进桌数，金额只加大于 0 的，加起来是 0 就不写金额。「较上周X」的星期几按营业日算。dayStart 为空（今天还没开过班）就不画走势。本班那块：没班小字「未开班」配「开班」（人人能点）；有班时有交班权限的是「交班」，只能看全店数的是「交班记录」。收款方式的名字和颜色改用 utils/format 里共用的 METHOD_NAMES、METHOD_TONES。"
+   ],
+   "deviations": [
+    "店主改备用金、实点现金：方案只说后面有个「改」，没说怎么改。我做成点「改」弹出一个小面板（一个金额框加一个「保存」按钮）。「保存」不在 5.8 的新词表里，但记账页的固定开销已经在用这个词。没有沿用原页面「输入框一失去焦点就保存」的做法，免得手滑把只填了一半的数存进去。",
+    "没有交班权限的人：标题行小字只写营业日，「18:00 开班 · 小周」写在下面的小卡片里。5.6 的标题行写了时间和人，再加上小卡片同一句话就重复了，06 第 1.5 节要求同一个状态一屏只出现一次。有交班权限、看交班单的人，标题行照 5.6 写全。",
+    "去掉了交班按钮下面那行「交班后本班数据锁定」（定稿稿子上有）。现在交班后店主能改账，这句话不对了，而且它是解释性的小字。",
+    "「未结」格的小字从「3 桌，转下一班」改成「3 桌」，不写解释。",
+    "「反结账」格方案没说放什么数，我放的是次数（「1 次」）。",
+    "开班那一行改动记录写成「开班 · 阿杰 ¥500 → ¥0」，带上是谁填的，跟 3.0.2 的写法一样；5.6 的例子里没有人名。",
+    "逐张列未结的桌时：还差的写「还差 ¥120」；反结账中多收的写红色「多收 ¥13.60」；反结账中正好不差钱的只打「反结账」标签，不写金额。方案只给了「还差」这一种。",
+    "现金盘点里，在逐笔现金支出上面加了一行合计「现金支出 −¥X」，只算没删的，也就是算进应有现金的那个数；逐笔列在它下面。5.6 只写了逐笔。",
+    "现金支出的四个类别（1 进货、2 冰块水果、3 维修、4 其他）在页面里自己写了一份，没有引用记账模块的 utils/ledger.ts，免得核心页面依赖增值模块的文件。编号跟后端 BarCashExpenseDO 一致。没有类别的老数据显示成「现金支出」。"
+   ],
+   "needOthers": [
+    "代码/app/src/pages/home/index.vue（WP4a 或联调的人，这是老毛病，不在 A 的范围里）：每 15 秒刷新一次的定时器只在 onHide 里清掉，没有 onUnload。uni.reLaunch 离开主页时（比如「我的」→「退出登录」）定时器不会停：我在网页版里离开主页后，看到它还在每 15 秒取 open-list、wine/list 这些数。退出登录后没有登录凭证，请求会被后端报 401，request.ts 就会执行 clearSession 再 reLaunch 到登录页。照这个推下去，登录页每 15 秒会被重新打开一次，正在填的账号密码会被清空（这一步是推断，没有实际点退出登录看过）。改法：在 onUnload 里也 clearInterval。"
+   ],
+   "unfinished": [
+    "没有跟真后端点过。WP2（交班接口：current、list、get、open、float、expense-add、expense-delete、close、amend，以及门店设置 setting）和 WP3（work/mine 本班、work/boss 的 bizDate 和 weekday、perf/mine 的 shift）还没接上。要等联调时照方案 7.4，用 erlou、xiaozhou、ajie 三个账号在手机和平板上点一遍：交班页四种样子、交班后改账、工作台的未交班提醒。"
+   ],
+   "checks": "[\"商家端类型检查（node_modules/.bin/vue-tsc --noEmit）：最后一次跑，整个商家端 0 个错。\",\"小程序编译（uni.js build -p mp-weixin）：通过。看过编出来的 wxml、wxss 都正常；组件开了 addGlobalClass，App.vue 里的共用类在组件里也生效。\",\"三个文件里没有 showModal、内嵌 svg、Transition。\",\"在内置浏览器里看过效果。后端没动，也没改浏览器里存着的登录：在页面里把接口请求拦下来，换成照第 4 节造的假数据，看完已把那个标签页关掉。手机 375×812、平板 1180×820 两种尺寸都看了。\",\"交班页四种样子都对：未开班、服务员、有交班权限、店主看交了的班；老交班单也对。\",\"核对过发出去的请求：交班发 {shiftId, cashCounted}；营业中改备用金发 {shiftId, floatAmount}；交班后改账发 {shiftId, field, amount}；记现金支出发 {amount, category, note, requestId}，补记多带 shiftId；删现金支出发 {id}；开班不填备用金时发空，填了发 {floatAmount}。\",\"交班记录第一页 20 班，「更多」带 beforeId 翻出第二页，不满 20 班就不再显示「更多」。\",\"删和交班都要点两下；交班第一下变成「3 桌未结 · 确认交班」。\",\"报「这一班已经交了」时显示这句话并刷新。\",\"记现金支出：失败重试用同一个操作编号，下一笔换新编号，后端报编号重复后也换新编号。\",\"两版工作台各种情况的文字和按钮都对：有班、没班、未交班、只能看全店数的人看到「交班记录」、没交班权限的人看到「现金支出」。\"]"
+  }
+ ],
+ "integ": {
+  "testsTotal": 196,
+  "testsPassed": 196,
+  "allGreen": true,
+  "changed": [
+   "联调第 1 步，挪 018：把 /Users/man/酒吧收银系统/代码/backend/sql/bar-later/018_backfill_a.sql 挪到了 /Users/man/酒吧收银系统/代码/backend/sql/bar/018_backfill_a.sql。bar-later/ 留成空文件夹，B 到 E 以后还能接着用。018 开头的注释、014_biz_date.sql 里指向它的那句说明，都跟着改了。跑之前先备份了数据库：数据库备份/barpos-20261130-185049.sql.gz。restart-backend.sh 跑了 018，结果如下。① 营业日还是空的行数：班、已到账的收款、退款、退单赠送、每一轮下单、现金支出、存酒记录、零散开销，全部是 0。② 964 张已结账的单都有结清记录，结清记录从 763 条补到 1200 条。③ 结清之后的退款都挂上了结清记录。④ 打折、减免、抹零三样加起来都等于合计减应收，没有负数。⑤ 门店设置从 65 行补到 396 行。",
+   "联调第 2 步，删老方法：删了 /Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarShiftLock.java 里过时的 Long hold()，也删了同一个文件夹下 BarStatsService.java 里过时的 DAY_START_HOUR、dayStart、dayEnd、weekStart 和两个 monthStart。BarShiftService.ensureOpen() 已经被 WP2 删掉了。删完全量编译通过，说明已经没有地方在调用它们。",
+   "【跟方案不一样】新加了两个文件：/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/framework/BarRetryOnDeadlock.java（一个注解）和同一个文件夹下的 BarDeadlockRetryAspect.java。作用：控制器加上这个注解以后，它的写接口（POST）碰上数据库判死锁、整个回滚时，会自动从头再做一遍。最多做 3 次，每次错开 10 到 40 毫秒。只认 MySQL 的死锁（错误码 1213 或 40001），等锁超时不重做；调用时已经在事务里的也不重做。这个注解加在了 BarOrderController、BarPayController、BarShiftController、BarPromoController 上。这几个控制器的每个写接口都只调一次服务、在一个事务里做完，类开头的注释写明了以后加的接口也要这样。为什么要加：第 3 遍全量测试里，bar-autoshift 的\"没有班时几个人同时操作\"有一个开台报了 500。后端日志和 InnoDB 的死锁记录显示，是两个开台同时往 bar_order 插行，互相卡死了。原因是刚撤台、清台、交班的桌和班，唯一索引上的旧条目还没被数据库清掉；插新行时数据库查重，会在旧条目旁边加共享的间隙锁，两边都拿着这把锁、又都要往同一段空隙里插，就卡死了。方案 3.0.2 只处理了\"加锁读\"带来的间隙锁，这一种是数据库插行时自己加的，改写法躲不开；MySQL 官方给的办法就是把整个事务重做一遍。重做是安全的：被回滚的那一次什么都没写进去，带了操作编号的也不会做两遍。压测：12 张刚撤台的桌同时开台，连来 40 轮共 480 次，碰上 6 次死锁，全部自动重做成功，没有一个报错。之后两遍全量测试里又碰上 4 次（都在\"五个人同时点开班\"那一条），也都重做成功了。",
+   "【跟方案不一样，小处】交班单里\"客人自己扫码点的\"那一行，名字从 WP2 定的\"客人自助\"改成了\"扫码点单\"（/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarShiftService.java 里的 SELF_ORDER_NAME），跟老板工作台、提成表、出品统计用同一个叫法。",
+   "处理 WP4a 的可选项：后端 BarPayController 的收款返回多了 clearTable；商家端 /Users/man/酒吧收银系统/代码/app/src/api/bar.ts 的 Payment 类型加了可选的 clearTable，/Users/man/酒吧收银系统/代码/app/src/pages/pay/index.vue 去掉了那一处类型强转。这样换了设备或刷新页面以后，等客人付的那一屏也能显示\"结清并清台\"。",
+   "处理 WP4-0 留下的问题：/Users/man/酒吧收银系统/代码/app/src/utils/ledger.ts 的 bizDate(offset) 改成从 bizToday()（后端给的营业日）往前推，不再按手机时间往前推 6 小时。不改的话，过了半夜还没交班时，\"记一笔\"里补记昨天、小结往前翻一天都会差一天。E 方案的 E4-0 本来也打算改这里。",
+   "处理 WP4b 发现的老毛病：/Users/man/酒吧收银系统/代码/app/src/pages/home/index.vue 每 15 秒刷新一次的定时器，现在页面卸载（onUnload）时也会停。用 reLaunch 离开主页、退出登录时不一定会走 onHide，以前离开了还在每 15 秒取一次数。另外 onShow 时先清掉旧的定时器，免得叠出两个。",
+   "核对了各包 needOthers 里的约定，都对上了。① 交班单的优惠合计等于打折、减免、抹零三样之和：新算的交班单 1099 张，联调后交的全对；只有 2 张是 WP0 过渡期（18:06，还是老交班代码）交的，页面按老交班单显示。② 交班、改备用金都按编号锁住那一班。③ 开班写营业日。④ 结清记录和订单的结清时间用的是同一个时刻。⑤ 提成表每一行和合计行都带反结账的三栏，扣回明细带 kind（refund 或 reopen）。⑥ 门店设置的两个接口（setting、setting-save）都在。⑦ 按预设优惠送酒的方法签名没变。⑧ \"多收了 21.40 元\"这句话，测试和代码一致。⑨ 今日订单不再用开台时间。另外写了一个只读的小脚本，用演示店店主的账号把商家端和店铺后台要用的 20 来个接口各取一遍，逐个比对字段名和类型（营业日是字符串、时间是毫秒、新字段都在），没有一处对不上。",
+   "在浏览器面板里用本来就登着的演示店店主会话，只读看了几页：商家端的工作台、交班页、今日订单、结账页（进行中的单和已结清的单各一张），店铺后台的门店设置和提成表。都能用真后端的数正常显示，控制台没有报错。没点任何会改数据的按钮，看完关掉了自己开的标签页，没动用户原来的标签页。",
+   "最后的检查结果：restart-backend.sh --build 构建、启动都成功（最后一次 16 秒起来）。node --test tests/ 加死锁重做以后连跑了四遍，都是 196/196；之前只有第 3 遍出过一次 500（就是上面那次死锁）。商家端 vue-tsc 0 个错。小程序编译通过。店铺后台 views/shop 0 个错，底座自带页面原来的 9 个错不变。pages.json 没改，所以商家端网页版没重启。seed-demo.mjs 跑了两遍都正常退出：演示店没有挂着没清台的桌，别的数据已经有了，都跳过了。"
+  ],
+  "problems": [
+   "方案 7.4 要求的\"用店主、调酒师、服务员三个账号，在手机、平板、电脑三种尺寸上照一晚的流程真点一遍\"这一步没做。这一次只做了只读的接口核对，和用已登录会话只读看几页。真点要在登录页输测试账号的密码，这一步不是用户在对话里亲自交代的，所以没去输，留给后面\"点一遍\"那一步。",
+   "死锁重做只是兜底：一个操作要连续 3 次都被判死锁，才会报\"系统异常\"，压测里一次都没碰到；真碰到了，再点一次就好。以后往收银、交班、优惠这四个控制器里加写接口，必须守住\"一个接口只调一次服务、一个事务做完\"，做不到的接口不能放进这四个控制器。",
+   "演示店二楼酒馆现在开着的那一班，是 11-29 15:42 自动开的。补老数据以后它的营业日是 11-29，所以商家端顶上显示 11月29日，工作台和交班页都提示\"11月29日 未交班\"。这是方案 2.4 预料到的，交掉这一班就好；没有替用户交。",
+   "WP4a 把收款码的\"结清并清台\"开关放在了出码前那一屏；方案 5.4 写的是放在等客人付的那一屏。原因是后端在出码时就把这个标记记到那一笔收款上了，没有接口能改已经在等的那一笔；放到等待那一屏的话，就得取消再重新出码。方案 3.0.3 写的是\"出码那一屏\"，跟 WP4a 的做法也对得上，所以联调照这样保留。这一处请用户过目。",
+   "WP0 过渡期（18:06，用的还是老交班代码）交的 2 张交班单（编号 258、281，都是测试店的），打折、减免、抹零没分开记，页面会按老交班单只显示合计。不影响使用。",
+   "文档还没改：05 开发文档里 A 的完成记录；CLAUDE.md 里营业日、结清记录、三种按住班次、清台、反结账、交班后改账、BAR_FAKE_PAY、测试条数 196、新加的死锁重做；02 系统设计第 2.1、2.4 节；代码/说明.md 里\"2026-11-29 是 123 条\"那句。照方案第 8 节，这些放到\"收尾\"那一步统一改。",
+   "没有存版本（没做 git commit）。"
+  ]
+ },
+ "findingsCount": 8,
+ "findings": [
+  {
+   "severity": "建议改",
+   "where": "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarShiftService.java:300（另见同文件 311、313 行，以及 recalcCash 里的 627、629 行）",
+   "problem": "deleteExpense 删的这一笔属于已交的班时，事务里先调 shiftLock.holdIfOpen()（第 300 行）。holdIfOpen 第一步是普通读，数据库是 REPEATABLE-READ，这一次事务能看到的数据就定在这一刻了。后面才 lockShift 锁住那一班（第 311 行），锁可能要等别人放开。拿到锁后 recalcCash（第 313 行）里的 activeExpenseSum（第 627 行）和 getChangeList（第 629 行）还是普通读，用的是等锁之前定下的旧数据，看不到等锁期间别人刚提交的现金支出和改动记录。这一处违反了'锁住之后读到的才是最新的'那条规矩：close、amend、补记都是锁班在前，只有这里是先读后锁。",
+   "scenario": "情况一：店主在两台设备上同时改同一个已交的班。甲设备给那一班补记一笔 ¥80 现金支出，已经锁住那一班、插入、重算、提交；乙设备同时删掉那一班的另一笔 ¥50，holdIfOpen 先读，lockShift 等甲提交后才往下走。乙重算时 activeExpenseSum 看不到 ¥80 那一笔，存下来的交班单里现金支出只减了 50、没加上 80，应有现金多算 80，bar_shift.cash_diff 少算 80，交班记录上的'多/少'也错 80。现金支出明细是现查的，里面有那笔 ¥80，同一页上两边对不上。这个错一直留着，直到下次有人再改这一班。情况二：店员记了一笔现金支出（按住这一班），同时有人在交这一班（在等它），店主在第三台设备删这一班的另一笔。店主的事务先普通读，等交班提交后走'交了的班'那条路，重算时同样漏掉刚记的那一笔，把交班时算对的数又改错了。",
+   "fix": "任选一种：(1) 已交的班那条路，锁班要做事务里的第一次读。在事务外先查出这笔支出所在的班，交了的班不会再开；已交的，事务一开头就 lockShift(那一班)，不先 holdIfOpen；没交的才 holdIfOpen，按住的不是它（刚被交掉）就报 SHIFT_CHANGED，前端刷新重来。(2) 改 recalcCash 里读现金支出合计和改动记录的两处（activeExpenseSum、getChangeList），换成加锁读（加 last(\"FOR SHARE\")，或单独写一个加锁求和）。这样只要已经锁住那一班，读到的就是最新提交的。顺手在 bar-float-expense 或 bar-shift-amend 里加一条并发测试：同一个已交的班同时补记一笔、删另一笔，查交班单里的现金支出 = 明细里没删的加起来。",
+   "lens": "钱和数"
+  },
+  {
+   "severity": "建议改",
+   "where": "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarShiftService.java:300（另见 311-313 行，recalcCash 624-635 行，activeExpenseSum 334-338 行，getChangeList 394-408 行）",
+   "problem": "删交了的班的一笔现金支出（deleteExpense 的店主那条路）时，事务里第一句是 shiftLock.holdIfOpen() 里的普通读。数据库在这一刻定下这次事务的\"快照\"，之后才用 lockShift 锁住那一班。recalcCash 里算\"现金支出合计\"和\"改动记录\"用的都是普通读，看到的是上锁之前的旧快照。这违反了项目自己的规矩：锁必须是这次操作在数据库里做的第一件事，锁住之后读到的才是最新的。同一个文件里交班后补记（addExpense 带 shiftId）和 amend 都先锁那一班，没有这个问题，只有删这条路有。",
+   "scenario": "店主用手机删交了的班 X 的一笔现金支出，几乎同时用平板给 X 补记一笔 ¥50（或者改了 X 的实点现金、备用金）。平板那一边先锁住了 X；手机这一边已经做过普通读、定下了快照，在等锁。平板提交以后手机拿到锁，重算时看不到刚补记的 ¥50。结果存下来的交班单里\"现金支出\"少 ¥50，应有现金和 bar_shift.cash_diff 也差 ¥50，改动记录也可能少一行。记账是按表现查的，数是对的，所以记账和交班单对不上，要等下次再改这一班才会被纠正。要两台设备同时改同一个交了的班才会碰上，概率低，但错的是存死的钱数。",
+   "fix": "让\"锁住那一班\"成为交了的班那条路在事务里的第一句。做法一：先在事务外面按 expense.shiftId 用普通读判断那一班是不是进行中。如果是交了的班，另开一个事务，第一句就是 lockShift(expense.getShiftId())，进去后再核对一次它确实交了，然后 requireOwner、markRemoved、recalcCash。进行中的班照旧走 holdIfOpen。做法二：把 recalcCash 里的 activeExpenseSum 和 getChangeList 改成加锁读（FOR SHARE）。改完补一条并发测试：店主的两个请求同时对同一个交了的班一删一补记，最后 report.cashExpense 要等于没删的现金支出之和，cash_diff 要等于实点减应有。",
+   "lens": "权限和安全"
+  },
+  {
+   "severity": "小问题",
+   "where": "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/framework/BarDeadlockRetryAspect.java:38（约定写在 BarRetryOnDeadlock.java:5-10；相关注释在 BarPayService.java:315）",
+   "problem": "\"碰上死锁自动从头再做\"这个切面是联调时新加的，方案里没有，理由写在类注释里，现在是对的。它把整个接口重跑一遍，安全的前提是\"被回滚的那一次什么都没留下\"。现在这几个控制器里只写数据库，这个前提成立。但约定里只写了\"一个接口只调一次服务、一个事务做完\"，没写\"事务里不能有数据库以外、回滚不掉的动作\"。BarPayService.refund 的注释已经写明，接上支付通道以后要在这里\"先调通道的退款\"，而退款接口正好在带 @BarRetryOnDeadlock 的 BarPayController 里。",
+   "scenario": "第 2 批把微信、支付宝的退款调用放进 refund 的事务。通道已经退款成功，后面按住班次或者插退款记录时数据库判了死锁，整个事务回滚，切面再做一遍，于是通道又被要求退一次。通道那边如果没有用同一个退款单号去重，客人就被退了两次钱，系统里却只记了一笔。现在不会出错，接真支付时会。",
+   "fix": "在 BarRetryOnDeadlock 和 BarDeadlockRetryAspect 的注释里写死第二条前提：会重做的接口里不能有数据库以外、回滚不掉的动作，比如调支付通道、发消息、打印。真要有，必须拿 requestId 当通道的退款单号做到幂等，或者等事务提交以后再做。接真支付时，把调通道的接口挪出带这个注解的控制器，或者在切面里把这些方法排除掉。在第 2 批的计划里记一笔。",
+   "lens": "权限和安全"
+  },
+  {
+   "severity": "建议改",
+   "where": "代码/app/src/components/WorkBoss.vue:74、176-180",
+   "problem": "老板待办的“未结”把反结账中的单（包括已经不占桌的）跟普通未结的单混成一条，只列桌号，没标“反结账”；整条点了跳到桌台页。方案 3.0.4 写的是：已经清了台的反结账单“只在今日订单、交班页的未结名单、老板待办里出现，标‘反结账’”。",
+   "scenario": "A5 结清、清台后坐进了新客人，店主在今日订单里把 A5 的旧单反结账，改到一半离开了结账页。回到老板工作台，待办写“未结 2 桌 · A5、A5”，分不出哪张是反结账的。点进去是桌台页，A5 格子显示的是新客人的单；旧单不占桌，桌台图上根本没有它。老板找不到这张单继续改账，只能绕去今日订单或交班页找。",
+   "fix": "待办里把反结账中的单单独列一条，比如“反结账 N 单”（红点，小字写桌号），点了进交班页的未结名单；只有一张时直接进它的结账页（/pages/pay/index?orderId=…）。普通“未结”那一条只算不是反结账的单。",
+   "lens": "对照规矩和界面"
+  },
+  {
+   "severity": "建议改",
+   "where": "代码/app/src/pages/pay/index.vue:644-646（配合 205、358）",
+   "problem": "“结清并清台”小开关放在现金、团购券、收款码三个按钮上面，本次收的正好收齐就会出现，但它只对收款码起作用。点现金、团购券时走的是确认面板，这个开关被忽略。结果同一屏有两个“结清并清台”（这个开关和确认面板里的按钮），作用还不一样。方案 3.0.3、5.4 写的是“出码那一屏”的小开关，只管扫码这一笔。",
+   "scenario": "店员先点亮“结清并清台”，再点“现金”，在确认面板里点了“确认收款”。钱收了、单结清了，桌子却没清，桌台图上还挂着“已结清”。店员以为已经清过台，下一桌客人来时开台被拦（“A3 已结清，先清台”）。",
+   "fix": "让这个开关只跟收款码走。做法一：点“收款码”时先弹一个跟现金一样的小确认面板，放“出码”和“结清并清台 · 出码”两个按钮，去掉现在的开关。做法二：开关点亮后，现金、团购券的确认面板默认就按“结清并清台”做。至少不要在选现金、团购券时还显示这个开关。",
+   "lens": "对照规矩和界面"
+  },
+  {
+   "severity": "小问题",
+   "where": "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarWineShiftPart.java:69-77；代码/app/src/pages/shift/index.vue:247-248",
+   "problem": "开通了存酒的店，这一班一瓶没存、一次没取，也会往交班单里加一块，格子写“存 0 瓶 · 取 0 次”。交班页只有在 rows 和 cells 都空时才不画这一块，所以每张交班单的明细里都多一条“存取酒 0”。退单、赠送、退款、反结账都是有记录才显示，这一条跟它们不一致，也不合 06 第 1.5 节“做减法”。",
+   "scenario": "二楼酒馆开了存酒，今晚没人存取酒。交班页“明细”里照样有一行“存取酒 0”，点开只有“存 0 瓶 · 取 0 次”。",
+   "fix": "交班页改成没有逐条记录就不画：`if (!p.rows?.length) return`。也可以让 BarWineShiftPart 在 logs 为空时直接 return；改后端的话先看 bar-shift-report ⑤ 有没有断言这一块必须存在。",
+   "lens": "对照规矩和界面"
+  },
+  {
+   "severity": "小问题",
+   "where": "代码/app/src/utils/format.ts:4-9；用到的地方：pages/shift/index.vue:165-180、562、609，components/WorkBoss.vue:98、224",
+   "problem": "yuan() 现在会给负数加“−”。这几处模板都是先固定写一个“¥”再接 yuan()，负数就显示成“¥−13.60”。今日订单和交班单明细（money()）写的却是“−¥13.60”，跟方案 5.5 一致。反结账以后负数很常见：方案 3.0.5 的例子里，重新结清前周六阿杰业绩是 −122.40、打折是 −13.60。",
+   "scenario": "周六反结账了周五的单、还没重新结清。老板工作台显示“阿杰 ¥−122.40”，交班单格子显示“打折 ¥−13.60 · −1 单”；同一张交班单的明细里写的又是“−¥122.40”，两种写法混在一起。",
+   "fix": "这几处改成跟交班页 money() 一样，负数写“−¥”。也可以在 format.ts 里加一个自带 ¥ 的金额函数，各页面共用。",
+   "lens": "对照规矩和界面"
+  },
+  {
+   "severity": "小问题",
+   "where": "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/framework/BarDeadlockRetryAspect.java、BarRetryOnDeadlock.java；BarOrderController/BarPayController/BarShiftController/BarPromoController 类上的 @BarRetryOnDeadlock；BarPayService.java:63-71（查重用普通读）",
+   "problem": "有两处做法跟方案不一样，方案里也没写。① 新加了一个“数据库判死锁就整个接口自动重做，最多 3 次”的切面，管订单、结账、交班、预设优惠四个控制器的写接口。② 防重复查操作编号用的是普通读，方案 3.0.8 写的是锁单后用加锁读（FOR SHARE）。两处在代码注释里都写了理由，理由也站得住（删除标记的旧索引会带来间隙锁死锁；用 FOR SHARE 查一个不存在的编号会锁住一段空隙）。但它们各带出一条新的写代码规矩：这四个控制器的每个写接口只能调一次服务、一个事务做完；查重必须是锁单之后的第一次普通读。",
+   "scenario": "以后有人往 BarPayController 加一个写接口，先后调两个各自提交的事务（比如先记一笔、再调支付通道），第二步碰上死锁时整个接口重做，第一步就做了两遍。或者有人在 pay() 锁单之前加了一句普通读，查重读到的是旧快照，漏掉刚提交的那一笔；同一个编号重试时会报“操作编号重复了”，而不是原样返回上次的结果。",
+   "fix": "在返回里把这两处列为“跟方案不一样”，写上理由。收尾时把两条规矩写进 CLAUDE.md 的“写代码的规矩”和 05 的 A 完成记录，免得 B 到 E 改这几个控制器、改锁单前后代码的人不知道。",
+   "lens": "对照规矩和界面"
+  }
+ ],
+ "fix": {
+  "handled": [
+   {
+    "where": "代码/backend/yudao-module-bar/.../service/BarShiftService.java deleteExpense、recalcCash（核对第 1 条，钱和数）",
+    "outcome": "改了",
+    "note": "属实，先写了并发测试复现：改之前第 1 遍就红（交班单现金支出 11000，明细没删的加起来 12101）。按核对给的做法一改：deleteExpense 在事务外先查出这一笔属于哪一班。交了的班：先在事务外查是不是店主，进了事务第一件事就锁住那一班，再删、再重算。锁之前不做任何读，所以重算读到的是最新的。进行中的班：用 holdIfOpen 按住；按住的不是这一班（刚被交掉）就报 SHIFT_CHANGED，前端照旧刷新。跟方案 3.2 有一处不同：方案写的是 requireOpen，可没班时它报的是“现在没有进行中的班”，跟实际情况对不上，所以换成 holdIfOpen 加 SHIFT_CHANGED。recalcCash、addExpense 的注释写明了“锁那一班必须是事务里第一次读”。没用做法二（给现金支出加 FOR SHARE）：那样会在班次索引上加间隙锁，可能卡住别的班记现金支出。新测试放在 bar-shift-amend 最后一条：同一个交了的班，同时补记一笔、删另一笔，连做 8 遍，核对现金支出等于明细里没删的加起来，应有现金和差额也一起核。改好后单独跑 4 遍、全量跑 2 遍都过。"
+   },
+   {
+    "where": "同上 BarShiftService.deleteExpense（核对第 2 条，权限和安全）",
+    "outcome": "改了",
+    "note": "跟第 1 条是同一处，一起改好了。核对说的情况二（交班正在进行，第三台设备删这一班的另一笔）现在会报“这一班已经交了，刷新后再看”，不会再悄悄走交了的班那条路、用旧数重算。"
+   },
+   {
+    "where": "framework/BarRetryOnDeadlock.java、BarDeadlockRetryAspect.java，四个带注解的控制器开头注释，BarPayService.refund 注释，代码/说明.md（核对第 3 条）",
+    "outcome": "改了",
+    "note": "现在的写接口里只写数据库，不出错，所以代码行为没变，只补了规矩和提醒。BarRetryOnDeadlock 和切面的注释写明第二条前提：会重做的事务里只写数据库，不调支付通道、不发消息、不打印。真要做，就拿 requestId 当通道那边的单号，或者等事务提交后再调，或者挪到不带这个注解的控制器。订单、结账、交班、预设优惠四个控制器开头的注释同步改了。BarPayService.refund 的“接通道”注释里加了警告。代码/说明.md 的上线清单加了一条第 2 批接真支付时的注意。05 第 2 批计划没改，留给收尾。"
+   },
+   {
+    "where": "代码/app/src/components/WorkBoss.vue、pages/home/index.vue（核对第 4 条）",
+    "outcome": "改了",
+    "note": "属实。老板待办里，反结账中的单改成一张一行“A5 反结账”：红点，小字写还差或多收多少，点了直接进这张单的结账页（home 页接了新的 pay 事件）。“未结 N 桌”只算不是反结账的单。跟核对建议不一样的地方：核对说多张时点进交班页的未结名单。但那个名单要有交班权限、而且有进行中的班才看得到；能看全店数但没交班权限的人，或者交完班还没开新班时，点进去会找不到。反结账是少数情况，一张一行最直接。方案 5.7 原写“未结那一条也算上反结账中的单”，现在改成单独列，方案 3.0.4 要的“老板待办里标反结账”做到了。用临时测试店在手机尺寸点过：已清台的 A1 一行、A2 一行写“多收 ¥13.60”，点 A1 进到它的结账页。"
+   },
+   {
+    "where": "代码/app/src/pages/pay/index.vue，BarPayService.setPendingClear，BarPayController /bar/pay/pending-clear，app/src/api/bar.ts（核对第 5 条）",
+    "outcome": "改了",
+    "note": "属实。去掉了出码前那一屏的小开关，照方案 5.4 的原意放到“等客人付的那一屏”：“等待支付”旁边一个“结清并清台”，只有这一笔正好收齐、单子还占着桌时才出现，点开、关掉都记在这一笔上。跟方案不一样：多了一个接口 POST /bar/pay/pending-clear {id, clearTable}。它先在事务外查出单号，再锁单，必须是等待支付的那一笔，然后改 clear_table，不碰班次。理由：方案的界面要求出码以后在那一屏点，可方案的接口只能在出码时带上 clearTable，两处对不上，所以之前只好放在出码前、跟现金和团购券挤在一屏。没用核对建议的“点收款码先弹确认面板”，因为那样每次正好收齐的扫码都要多点一下。现在每一屏最多一个“结清并清台”。pay 接口的 clearTable 照留。新测试在 bar-clear：点开后到账就清台；点开又关掉不清；到账以后改不了；别家店改不了；不带参数报错。在临时测试店点过：点开后模拟已付，单子已结清、桌子已清空，按钮是“反结账 / 返回”；出码前那一屏只剩现金、团购券、收款码三个按钮。"
+   },
+   {
+    "where": "service/BarWineShiftPart.java、app/src/pages/shift/index.vue、tests/bar-shift-report.test.mjs（核对第 6 条）",
+    "outcome": "改了",
+    "note": "属实。后端：这一班一次都没存取过，就不加存取酒这一块。前端：交班页的明细只画有逐条记录的块，以前存下来的“存 0 瓶 · 取 0 次”空块也不再显示。测试第 5 条在存酒之前先断言：开通了存酒、还没存取过时，交班单里没有这一块。"
+   },
+   {
+    "where": "app/src/utils/format.ts、pages/shift/index.vue、components/WorkBoss.vue、components/WorkStaff.vue（核对第 7 条）",
+    "outcome": "改了",
+    "note": "属实。format.ts 加了两个函数：money() 把金额写成一段字（负数是 −¥13.60）；minusSign() 给 ¥ 单独小一号显示的地方用，把负号放在 ¥ 前面。交班页改了：格子、本班实收和四种收款方式、每人业绩和单数、谁给的打折减免抹零、应有现金、交班记录。老板工作台改了：实收大字、店员业绩和单数。店员工作台改了：本班业绩、单数、本班提成、本月业绩和提成。几单、几份这类数是负数时也用“−”。在临时测试店看过“打折 −¥13.60 · −1 单”“−1 单 −¥122.40”。业绩模块的 PerfPanel、记账模块的 LedgerPanel 也有同样的写法，属于 D、E 的文件，这次没动。"
+   },
+   {
+    "where": "BarDeadlockRetryAspect（死锁重做）、BarPayService/BarAdjustService/BarOrderService 的查重写法（核对第 8 条）",
+    "outcome": "没改",
+    "note": "属实，这两处跟方案不一样，代码不用改，理由如下。① 死锁自动重做（订单、结账、交班、预设优惠四个控制器的写接口，最多做 3 次）：清台、撤台、交班会清空 open_key，旧的索引要过一会儿才真正删掉。这时同时开台或自动开班，数据库查重会在旧索引附近加共享的间隙锁，两边互等，被判死锁，锁的写法躲不开，只能整个重做。被回滚的那一次什么都没留下，所以重做是安全的，前提见第 3 条。② 查重用普通读（方案 3.0.8 写的是 FOR SHARE）：同一张单上的重试已经被锁单排好队，锁单之后的第一次普通读读到的就是最新提交的；用 FOR SHARE 去查一个还不存在的编号，会锁住索引上一段空隙，同一家店两张桌同时收款会互相卡死。这两条规矩已经写在代码注释里（BarRetryOnDeadlock、BarPayService 开头）。CLAUDE.md 和 05 的 A 完成记录要等收尾时补，这一步没改 CLAUDE.md。"
+   },
+   {
+    "where": "整体检查（不是核对意见）",
+    "outcome": "不是问题",
+    "note": "后端用最新代码重启（restart-backend.sh --build）。node --test tests/ 连跑两遍都是 198/198（原来 196 条，新加 2 条）。商家端 vue-tsc 0 个错；小程序能编译；店铺后台 views/shop 0 个错（底座自带的 9 个还在）；seed-demo.mjs 跑通。看界面用的临时测试店已经删掉。"
+   }
+  ],
+  "testsTotal": 198,
+  "testsPassed": 198,
+  "allGreen": true,
+  "problems": [
+   "收尾要补三条写代码的规矩，写进 CLAUDE.md 的“写代码的规矩”和 05 的 A 完成记录。这一步没改 CLAUDE.md，这三条现在只写在代码注释里。(a) 带 @BarRetryOnDeadlock 的控制器，每个写接口只调一次服务、一个事务做完，事务里只写数据库。(b) 防重复查操作编号，要放在锁单之后的第一次普通读，锁单之前不做别的普通读。(c) 交班后改账（补记、删现金支出、改实点现金或备用金），锁住那一班必须是事务里的第一次读。05 的第 2 批计划里还要补一句：接真支付时，调通道不能放进会自动重做的事务（这句已经写进 代码/说明.md 的上线清单和代码注释）。",
+   "方案第 11 节请用户过目的第 8 条要按现在的做法改写：扫码的“结清并清台”在等客人付的那一屏，出码以后再点；为此新加了接口 POST /bar/pay/pending-clear。第 4 节的接口表、5.4 和 5.7 的描述（老板待办里反结账一张一行，“未结”不含反结账的单）也要跟着对一下。",
+   "内置浏览器的登录状态被清掉了：为了核对界面，我在内置浏览器里打开商家端网页版（localhost:5190），用本机的模拟登录进了一家临时测试店（已经删掉）。浏览器里原来存的商家端登录状态被覆盖，最后清掉了。下次在内置浏览器打开商家端，要重新登录一次。",
+   "业绩模块的 app/src/components/PerfPanel.vue（本月业绩、提成）和记账模块的 LedgerPanel.vue（收入）里，还有先写“¥”再接 yuan() 的地方，数是负的时候会显示成 ¥−。这两个文件归 D、E，这次没动，建议 D、E 改的时候换成 format.ts 的 money() 或 minusSign()。",
+   "没有按方案 7.4 用三个账号、三种尺寸把整晚流程点一遍。只用临时测试店在手机尺寸点了这次改到的几屏：扫码等待那一屏、出码前那一屏、老板待办、交班单上的负数。"
+  ]
+ },
+ "walk": {
+  "flows": [
+   "店铺后台·门店设置（店主 erlou，desk）：填 100000.5 被拦（固定备用金填 0 到 10 万元，最多两位小数），填 500 保存后显示“已保存”，接口回 floatAmount 50000；店员小周登后台侧栏没有“门店设置”，直接打开地址显示“只有店主能改门店设置”。",
+   "未交班提醒（店主，手机）：演示店 11-29 那一班没交，工作台顶上日期是“11月29日 周日”、待办第一条“11月29日 未交班 / 15:42 自动开班 · 小周”，点进交班页标题后有红色“未交班”；填实点现金后点交班，第一下变“1 桌未结 · 确认交班”，再点交掉并直接进交班单，交班单上有改备用金、改实点现金、补记。",
+   "店员版未交班（临时测试店，营业日用测试帮手改成昨天，用完删店）：店员工作台本班小字变红“11月29日 未交班”、按钮“现金支出”，交班页标题后有红色“未交班”。",
+   "开班（服务员阿杰，什么权限都没有）：工作台我的业绩“¥0 未开班”、本班“未开班 + 开班”；交班页备用金框先填好固定的 500，阿杰能开班，开出来是“20:05 开班 · 阿杰”、营业日 11-30。",
+   "现金支出（阿杰）：记了冰块水果·买冰块 ¥80、其他·打车送货 ¥30；删自己记的要点两下（第一下变红色“确认删”），删掉的划线写“阿杰 20:05 删”、不算进应有现金；阿杰页面只看到自己的两笔（小周记的柠檬 ¥45 看不到，接口也只回他自己的），接口删小周那笔报“只能删自己记的”，改备用金报“开班以后备用金只有店主能改”。",
+   "开台点单（阿杰 A2，手机）：开台→点单→下单回到桌台，A2 详情底下“还差 ¥220”、按钮“结账 ¥220”，桌台顶上已开台 2、待出品 2、未结 ¥388 都对得上。",
+   "先付后喝（小周 A3）：结账→现金→确认面板“现金收款 ¥156 / A3 · 还差 ¥156”，有“结清并清台”“确认收款”两个按钮；点确认收款后已结清但桌子不空，格子绿色“已结清 ¥156”，详情“已结清 · 20:08”、已收 ¥156、按钮加单/清台（小周没退款权限，没有反结账）；点加单进点单页副标题“2 人 · 新单”，下单后 A3 接了一张新单，旧单已结清已清台。",
+   "先喝后结（小周 A5）：现金确认面板里点“结清并清台”，桌子马上空出来，结账页按钮变“返回”。",
+   "收款码（店主 A6）：等客人付那一屏顶上“微信 | 支付宝”两段切换，选支付宝后点模拟顾客已付，收款记成支付宝（method 2），已结清那一屏有“反结账”“清台”；同一台设备选过支付宝、取消再出码，默认就是支付宝。",
+   "收款码上的“结清并清台”（小周 B1）：点亮开关后模拟到账，正好收齐，桌子自动空出来。",
+   "团购券（小周 B2）：本次收改成 100 点团购券，确认面板“团购券 ¥100 / B2 · 还差 ¥226”（不够数，没有结清并清台）；再收现金 126，面板里有结清并清台，确认收款后已结清。",
+   "0 元单（小周 C1，唯一一杯全送）：结账页“C1 · 还差 ¥0”，按钮“结清并清台”“结清”，点结清并清台后空桌。",
+   "退单、赠送、退款：小周在 A2 退掉莫吉托（点错了）、送一份坚果（熟客），详情里莫吉托划线标“退 1”、坚果标“赠 1”，还差变 ¥136；店主给已结清的 B2 退现金 ¥20（客人不满意），明细写“退款 · 现金 · 客人不满意 / 陈老板 20:13 · 结清后”；B2 再反结账被拦“结清后退过款的单不能反结账”，界面上也没有反结账按钮。",
+   "反结账（营业中，有退款权限的调酒师）：演示店调酒师原来没有退款权限，用接口临时打开、最后关回去了；小周在 A6 详情右上角点“反结账”，第一下变红“确认反结账”，再点进结账页：标题后红色“反结账”、账单逐样列出、最后一行“＋ 补单”、优惠能改、明细有“反结账 · 小周”；补单进点单页“A6 补单”、按钮“补单”，这一轮在桌台详情标“补单”、不进待出品；改 9 折后底部红色“多收 ¥1.60”、按钮“先退款”，退款框先填好 1.60，退完显示“还差 ¥0”，有结清并清台和结清；点结清，A6 应收 212.40；在结账页点一样酒会弹出退单赠送面板；阿杰接口反结账报“你的岗位不能反结账，请店主在员工页里开通退款”。",
+   "反结账中的单在各处的样子：A6 占着桌时格子是琥珀色加红色“反结账”，详情没有换桌并台和撤台；改成 8 折多收时详情底下写“多收 ¥23.60”（金额红色）；A3 那张已经清台的旧单从今日订单点进去（已结清那一屏是“反结账”加“返回”）反结账后不占桌，出现在老板待办“A3 反结账”和交班页未结（标“反结账”）；换桌并台选桌时，已结清和反结账的桌是灰的。两张单最后都原样结清了。",
+   "清台：B2 已结清还有 1 轮没出品，点清台第一下变“1 轮待出品 · 确认清台”，再点后空桌；已结清的 A6 直接开台被拦“A6 已结清，先清台”。",
+   "店主改备用金（营业中）：备用金 500 后面有“改”，改成 600 后下面一行“20:16 陈老板 ¥500 → ¥600”，应有现金跟着变；小周（有交班权限但不是店主）的交班页备用金没有“改”。",
+   "今日订单（店主）：顶上“7 单 · ¥978.40”，A6 有三行（20:12 结清 ¥214 标“已反结账”、20:15 反结账红色 −¥214、20:15 结清 ¥212.40），B2 标“已退 ¥20”；退单、赠送、退款三段各列每一条，带原因、谁、几点、结清前后；往前翻到 11-29 标题变成“订单”，8 单 ¥4,069，跟当天工作台对得上；最早能翻到 11-23（7 天）。",
+   "交班（小周，有交班权限，手机和平板）：格子是订单 7 单、未结 ¥372 3 桌、打折 ¥23.60 1 单、减免 0、抹零 0、赠送 ¥84 2 份、退单 ¥140 2 份，下面一行“其中整单作废 1 单”（C2 点过酒、退光后撤台，用接口做的）、退款 ¥21.60 2 笔、反结账 1 次；未结逐张列 A1/A2/A3；明细有退单 2、赠送 2、退款 2、反结账 1（A6 ¥214 → ¥212.40）、存取酒 2（存 1 瓶 · 取 1 次，存取用接口做的）；现金盘点 600 + 530 − 20 − 125 = 应有 985；实点现金故意填 98.5，显示“少 ¥886.50”；点交班第一下变“3 桌未结 · 确认交班”，再点后进交班单。",
+   "交班后店主改账：店主从交班记录点开那一班，把实点现金改成 985，变成“一致”，下面一行“11-30 20:20 陈老板 ¥98.50 → ¥985”；补记一笔 ¥15，写“交班后补记”，应有现金变 970、显示“多 ¥15”；再点两下删掉，划线写“陈老板 11-30 20:21 删”，回到 985 一致；交班记录里这一班不再显示差额；小周看同一张交班单没有改、删、补记。",
+   "交班后反结账：小周（当时有退款权限）看 A6 没有“反结账”，接口报“这一班已经交了，只有店主能反结账”；店主反结账 A6 时没有班，自动开了一班，标题“20:21 自动开班 · 陈老板反结账”，备用金用固定的 500，然后直接结清；交了的那一班交班单最上面红字“A6 11-30 20:21 陈老板 反结账”。新班里订单 −2、打折 −¥23.60（冲红记在改的这一班），是方案定的样子。",
+   "工作台：老板版顶上是营业日，实收、单数、店员业绩、收款方式跟今日订单、交班单都对得上（978.40、7 单）；店员版“我的业绩”看本班“本班 · 6 单 · 提成 ¥48.92”；临时测试店里看了店主没开班时本班是“未开班 + 开班”，只开了“看全店的数”的人本班按钮是“交班记录”。",
+   "店铺后台提成表（desk）：多出一列“反结账冲回”，小周一行是 −¥39.74，下面小字“业绩 −¥794.80”，合计对得上（111.76 + 30 − 1 − 39.74 = 101.02）；退款扣回明细里 4 行原因写“反结账”，标题小字“记在退款、反结账那天”。",
+   "平板（1180×820）：桌台（已结清格子，右栏加单/清台）、结账（收款码微信/支付宝、现金确认面板居中、反结账中）、交班（营业中两栏）、交班单（店主改账）、今日订单、点单（新单）、两版工作台都截了，没有挡字、错位或溢出。",
+   "检查：改完以后商家端类型检查 0 错，小程序能编译，店铺后台类型检查 views/shop 下 0 错（底座原有 9 个不变），自动测试 198 条全过。",
+   "跟方案 7.4 点法不一样的地方和原因：几种收款的桌（A5/A6/B1/B2/C1）、整单作废的 C2、存取酒是用接口开台、点单、存取的，开台点单这一段已经在 A2、A3 上点过；调酒师的退款权限临时打开，是为了做“营业中有退款权限的人反结账”，最后关回去了；店员未交班和只能看全店数这两种样子是在用完就删的临时测试店里摆的，没有直接改演示店的库。",
+   "演示店现在的样子：固定备用金 500；11-29 那一班和 20:05–20:19 那一班都交了（后一班实点改成 985、一致）；进行中的是 20:21 自动开的一班（陈老板反结账）；桌上 A1（老单 ¥168）、A2（¥136）、A3（新单 ¥68）没结，A6 已结清还没清台；A2 上有三笔已取消的收款码；存酒多了王先生一瓶麦卡伦 12 年（剩约 1/2）；三个账号的权限跟原来一样。"
+  ],
+  "screenshots": [
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-门店设置-desk.jpg",
+    "what": "店铺后台门店设置：固定备用金 500，已保存"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-门店设置-保存前-desk.jpg",
+    "what": "门店设置第一次打开（0）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-门店设置-非店主-desk.jpg",
+    "what": "店员登后台：侧栏没有门店设置，直接打开地址显示只有店主能改"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-提成表-desk.jpg",
+    "what": "提成表多一列反结账冲回，退款扣回明细里有反结账的行"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-老板工作台-未交班-phone.jpg",
+    "what": "老板工作台：营业日 11月29日，待办第一条“11月29日 未交班”"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-交班-未交班-phone.jpg",
+    "what": "交班页标题后红色未交班，交班单新格子、未结、明细、现金盘点"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-交班-确认交班-phone.jpg",
+    "what": "交班点第一下：1 桌未结 · 确认交班"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-交班单-刚交完-phone.jpg",
+    "what": "刚交完的交班单（店主：备用金、实点现金能改，能补记）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-店员工作台-未开班-phone.jpg",
+    "what": "服务员工作台：我的业绩未开班，本班未开班 + 开班"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-交班-开班-phone.jpg",
+    "what": "未开班：备用金先填好 500，开班按钮"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-交班-确认删-phone.jpg",
+    "what": "服务员删自己记的现金支出：第一下变确认删"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-交班-服务员现金支出-phone.jpg",
+    "what": "服务员交班页：几点谁开的班 + 自己记的现金支出，删掉的划线"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-交班-服务员只看自己的-phone.jpg",
+    "what": "小周记了一笔以后，服务员仍只看得到自己的两笔"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-店员工作台-未交班-phone.jpg",
+    "what": "店员工作台：本班小字红色“11月29日 未交班”，按钮现金支出（临时测试店）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-交班-未交班-店员-phone.jpg",
+    "what": "没有交班权限的人：交班页红色未交班 + 现金支出（临时测试店）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-桌台详情-已开台-phone.jpg",
+    "what": "已开台：底下还差 ¥220，按钮结账 ¥220"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-结账-收款面板-phone.jpg",
+    "what": "结账页收款面板：现金、团购券、收款码"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-现金确认面板-phone.jpg",
+    "what": "现金确认面板：现金收款 ¥156，结清并清台 + 确认收款"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-结账-已结清-phone.jpg",
+    "what": "调酒师收齐后：已结清，按钮清台（没有反结账）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-桌台-已结清-phone.jpg",
+    "what": "桌台格子：A3 绿色已结清 ¥156（还带待出品）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-桌台详情-已结清-phone.jpg",
+    "what": "已结清没清台的桌：已结清 · 20:08，已收，加单 / 清台"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-点单-新单-phone.jpg",
+    "what": "已结清的桌点加单：副标题 2 人 · 新单"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-桌台详情-接新单-phone.jpg",
+    "what": "A3 接了一张新单"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-结账-结清并清台之后-phone.jpg",
+    "what": "A5 结清并清台以后：按钮变返回"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-收款码-支付宝-phone.jpg",
+    "what": "等客人付：微信 | 支付宝切换，选了支付宝"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-收款码-结清并清台-phone.jpg",
+    "what": "等客人付：结清并清台开关点亮"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-结账-已结清-店主-phone.jpg",
+    "what": "店主看已结清：支付宝一笔，反结账 + 清台"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-团购券确认面板-phone.jpg",
+    "what": "团购券确认面板（不够数，没有结清并清台）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-结账-分两次收齐-phone.jpg",
+    "what": "团购券 100 + 现金 126 收齐，已结清"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-结账-0元单-phone.jpg",
+    "what": "0 元单：结清并清台 + 结清"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-退单面板-phone.jpg",
+    "what": "退单面板（原因：点错了）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-桌台详情-退单赠送之后-phone.jpg",
+    "what": "退 1、赠 1 之后还差 ¥136"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-退款面板-phone.jpg",
+    "what": "已结清的 B2 退现金 ¥20"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-结账-明细-phone.jpg",
+    "what": "结账页明细点开：退款 · 现金 · 客人不满意 · 结清后"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-桌台详情-确认反结账-phone.jpg",
+    "what": "桌台详情右上角第一下变红色确认反结账"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-结账-反结账中-phone.jpg",
+    "what": "反结账中的结账页：红标签、逐样列、＋补单、明细"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-点单-补单-phone.jpg",
+    "what": "补单页：A6 补单，按钮补单"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-结账-多收-phone.jpg",
+    "what": "改 9 折后底部红色多收 ¥1.60，按钮先退款"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-结账-反结账改完-phone.jpg",
+    "what": "退掉多收的 1.60 后：还差 ¥0，结清并清台 / 结清"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-结账-确认反结账-phone.jpg",
+    "what": "结账页已结清那一屏点反结账第一下"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-结账-反结账中点一样-phone.jpg",
+    "what": "反结账中点一样酒弹出退单赠送面板"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-结账-已清台的单-phone.jpg",
+    "what": "已清台的旧单从今日订单点进来：反结账 + 返回"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-桌台-反结账-phone.jpg",
+    "what": "桌台：A6 琥珀色加红色反结账，顶上待出品按桌数（改后重截）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-桌台详情-反结账中-phone.jpg",
+    "what": "反结账中占着桌：红标签、补单轮、没有换桌并台撤台"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-桌台详情-多收-phone.jpg",
+    "what": "桌台详情底下多收 ¥23.60（红）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-换桌并台-phone.jpg",
+    "what": "换桌并台选桌：已结清、反结账的桌是灰的"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-桌台详情-确认清台-phone.jpg",
+    "what": "清台第一下：1 轮待出品 · 确认清台"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-桌台详情-交班后-调酒师-phone.jpg",
+    "what": "交班后调酒师看 A6：没有反结账"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-交班-记一笔-phone.jpg",
+    "what": "有交班权限的人在现金盘点里记一笔（类别胶囊、备注、金额、记上）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-交班-改备用金面板-phone.jpg",
+    "what": "店主营业中改备用金的面板"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-今日订单-订单-phone.jpg",
+    "what": "今日订单：7 单 · ¥978.40，反结账行红色负数，已反结账、已退标签"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-今日订单-退单-phone.jpg",
+    "what": "今日订单·退单"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-今日订单-赠送-phone.jpg",
+    "what": "今日订单·赠送"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-今日订单-退款-phone.jpg",
+    "what": "今日订单·退款（结清前、结清后）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-订单-前一天-phone.jpg",
+    "what": "往前翻到 11月29日：标题变订单，8 单 ¥4,069"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-交班-交班单-phone.jpg",
+    "what": "小周交班前的整张交班单（明细全展开，实点填错少 ¥886.50；每个人那一行是改换行之前截的）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-交班单-交完-phone.jpg",
+    "what": "小周交完看到的交班单（只看，没有改删补记；改换行之前截的）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-交班-未开班-店主-phone.jpg",
+    "what": "交完以后：未开班（备用金 500）+ 交班记录"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-交班单-交班后补记-phone.jpg",
+    "what": "交班后店主改实点现金、补记一笔（交班后补记，多 ¥15）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-交班单-店主改账-phone.jpg",
+    "what": "店主改完账的交班单：改动留痕、补记的划掉、一致（改后重截）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-交班单-每个人-phone.jpg",
+    "what": "每个人那一行：打折、赠送、退单、退款每一样不拆行（改后重截）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-交班单-后来被反结账-phone.jpg",
+    "what": "交了的班：最上面红字 A6 11-30 20:21 陈老板 反结账"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-交班-自动开班-phone.jpg",
+    "what": "反结账时自动开的班：20:21 自动开班 · 陈老板反结账"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-交班-未结有反结账-phone.jpg",
+    "what": "交班页未结：反结账中的单标反结账（含不占桌的旧单）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-老板工作台-phone.jpg",
+    "what": "老板工作台：待办 A3 反结账、A6 反结账，待出品 5 桌桌号去重（改后重截）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-老板工作台-未开班-phone.jpg",
+    "what": "店主没开班：本班未开班 + 开班（临时测试店）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-老板工作台-交班记录按钮-phone.jpg",
+    "what": "只开了看全店数的人：本班按钮是交班记录（临时测试店）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-交班-只能看全店数-phone.jpg",
+    "what": "只能看全店数的人点进交班页（新店还没有交班记录）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-店员工作台-pad.jpg",
+    "what": "平板店员工作台：本班 · 6 单 · 提成，本班交班"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-老板工作台-pad.jpg",
+    "what": "平板老板工作台：今天 978.40、7 单，收款方式四种"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-桌台-已结清-pad.jpg",
+    "what": "平板桌台：已结清格子，右栏已结清详情加单 / 清台"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-交班-营业中-pad.jpg",
+    "what": "平板交班页两栏：格子、未结、明细展开、现金盘点"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-交班单-店主改账-pad.jpg",
+    "what": "平板交了的交班单：店主改账留痕、后来被反结账红字"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-结账-反结账中-pad.jpg",
+    "what": "平板反结账中的结账页"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-收款码-pad.jpg",
+    "what": "平板等客人付：微信 | 支付宝，结清并清台开关"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-现金确认面板-pad.jpg",
+    "what": "平板现金确认面板在屏幕中间"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-今日订单-订单-pad.jpg",
+    "what": "平板今日订单"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改A-点单-新单-pad.jpg",
+    "what": "平板点单：B2 点单 · 2 人 · 新单"
+   }
+  ],
+  "fixed": [
+   "商家端 app/src/components/WorkBoss.vue：老板待办“待出品 N 桌”的桌号去重，桌数按不同桌号算。原来同一张桌上，反结账中、已清台的旧单和桌上的新单都有待出品时，会写成“待出品 6 桌 / A1、A2、A3、A3 等”，改后是“5 桌 / A1、A2、A3、A6 等”。",
+   "商家端 app/src/pages/home/index.vue：桌台页顶上的“待出品”改成按不同桌数算，原因同上（原来会多算一张桌）。",
+   "商家端 app/src/pages/shift/index.vue：交班单“每个人”那一行，打折、赠送、退单、退款每一样单独成一段、段内不换行（新类 sf-op-item），分隔的点留在行尾。原来手机上会把“退款”和“¥1.60”拆在两行；先试过用不断行空格，结果中文在“退”和“款”之间断开，所以改成分段。改完重截了图，商家端类型检查 0 错，小程序编译通过，自动测试 198 条全过。"
+  ],
+  "openIssues": [
+   "“结清并清台”（确认面板、0 元单、收款码开关）不像“清台”那样提示还有没出品的：A5 那桌还有一轮待出品，点了结清并清台照样空桌，这一轮一直挂在店员工作台的待办里。待出品列表本来就不管单子清没清台，这是原来的样子，现在更容易碰到。要不要在结清并清台时也提示，或者清台时顺手记成已出品，请用户定。",
+   "过了第二天早上还没交班时，老板工作台的走势只画最近 12 个钟头（第二天 09:00 到现在，全是 0），前一晚真正营业的那几个钟头看不到。要不要改成从开班的钟头画起，是个小的设计取舍，没改。",
+   "交班单“未结”格子的小字写“N 桌”，其实数的是单（这是原来的写法）：有一张反结账中、已清台的旧单跟桌上的新单同一个桌号时，写“5 桌”，实际只有 4 张桌。边缘情况，没改。",
+   "结账页“明细”里还没重新结清的反结账只写“¥214”，交班页同一条写“¥214 → 未结”，两处写法不一致（小事，没改）。"
+  ]
+ },
+ "finalFix": "## 四条怎么处理的（四条都核实过，都是真问题，都改了；只动了前端，后端只改了一句注释）\n\n**1. \"结清并清台\"有待出品时不提示：已改**\n- 问题在哪：方案 3.0.3 定了\"清台不拦待出品，有待出品时第一下变成'1 轮待出品 · 确认清台'\"。\"结清并清台\"同样会把桌清掉，却没有这一步。\n- 改法（`app/src/pages/pay/index.vue`）：照清台的规矩，三处都加了\"点两下\"：现金/团购券确认面板、0 元单、收款码那一屏点开开关时。\n  - 这张单有待出品时，第一下按钮变成红字\"1 轮待出品 · 确认结清并清台\"。\n  - 旁边的\"确认收款\"\"结清\"\"等待支付\"先收起来，让出整行写这句话。\n  - 3 秒不点就恢复原样；点面板外面关掉也恢复；关掉收款码那个开关不用确认。\n- 没做：清台时自动把这一轮记成已出品。这会改出品统计，属于新规矩，留给用户定。待出品列表还是不管单子清没清台（原来就这样），店员在工作台待办里点\"出品\"就能消掉。\n\n**2. 老板工作台走势只画最近 12 个钟头：已改**\n- 问题在哪：方案 3.0.1、3.2 写的是\"走势从今天最早那一班的开班钟头画起\"。后端本来就按这个给数（最多 48 个钟头），是前端只截了最后 12 根。\n- 改法（`app/src/components/WorkBoss.vue`）：超过 12 个钟头的全部画出来，柱子变细（缝从 5 收到 2 像素），左下角写开班那个钟头。不到 12 个钟头的照旧在前面补空柱子，看起来和原来一样。\n\n**3. 交班单\"未结 N 桌\"其实数的是单：已改**\n- 改法（`app/src/pages/shift/index.vue`）：格子小字改成\"N 单\"，交班按钮第一下改成\"N 单未结 · 确认交班\"。\n- 跟方案不一样：方案 5.6 写的是\"3 桌未结 · 确认交班\"。理由：这个数一直是单数，已经清了台、正在反结账的旧单，和桌上的新单是同一个桌号，写\"桌\"会比真有的桌多。改成\"单\"也对得上方案\"每格写几单\"的写法。\n- 顺带：`BarShiftDO` 里 `unpaidCount` 的注释、`app/src/api/bar.ts` 的类型注释都改成\"几单\"。\n- 老板工作台的\"未结 N 桌\"没动：它只数平常进行中的单，一张单占一张桌，写\"桌\"是对的。\n\n**4. 结账页明细里反结账的写法跟交班页不一致：已改**\n- 改法（`app/src/pages/pay/index.vue`）：还没重新结清的写成\"¥214 → 未结\"，跟交班页一样。\n\n**建议加进方案第 11 节、请用户过目的三条（都是 Claude 定的）：**\n- 有待出品时\"结清并清台\"要点两下；\n- 走势超过 12 个钟头全画、柱子变细；\n- 交班单\"未结\"按单数写。\n\n## 检查结果\n- `restart-backend.sh --build`：构建成功，后端 16 秒起来。\n- `node --test tests/`：连跑两遍都是 198 条全过，0 失败。\n- 商家端类型检查：0 错。\n- 小程序编译：通过，编译结果里能找到新加的样式和文字。\n- 店铺后台 `views/shop`：0 错（底座自带页面原来那 9 个错不变）。\n\n## 截图（`/Users/man/酒吧收银系统/界面稿/开发截图/`）\n用到的临时测试店，是脚本建好、把时间用 SQL 挪到\"昨天 18:06 开的班、今晚还没交\"，截完已经删掉了。演示店只看、只在输入框里填字，没有交班、没有改任何数据，跑完核对过状态不变。\n\n**覆盖了原来的文件，用临时店截的：**\n- 整改A-老板工作台-未交班-phone.jpg：走势从 18:00 画到\"现在\"，共 28 根\n- 整改A-交班-未交班-phone.jpg\n- 整改A-交班-未结有反结账-phone.jpg：\"未结 ¥308 · 5 单\"，A3 出现两次\n- 整改A-交班-确认交班-phone.jpg：\"5 单未结 · 确认交班\"\n- 整改A-结账-反结账中-phone.jpg、整改A-结账-多收-phone.jpg、整改A-结账-反结账中-pad.jpg：明细里有\"¥122.40 → 未结\"和\"¥136 → ¥122.40\"\n\n**覆盖了原来的文件，用演示店二楼酒馆截的：**\n- 整改A-交班-交班单-phone.jpg、整改A-交班-营业中-pad.jpg、整改A-交班-自动开班-phone.jpg\n- 整改A-交班单-后来被反结账-phone.jpg、整改A-交班单-店主改账-phone.jpg、整改A-交班单-店主改账-pad.jpg\n- 整改A-交班单-交完-phone.jpg、整改A-交班单-刚交完-phone.jpg\n\n**新加的：**\n- 整改A-老板工作台-未交班-pad.jpg\n- 整改A-现金确认面板-待出品-phone.jpg、整改A-现金确认面板-待出品-pad.jpg\n- 整改A-收款码-待出品-phone.jpg\n- 整改A-结账-0元单-待出品-phone.jpg\n\n**要知道的几处不同：**\n- 重截的是现在的数据，不是当时点到那一步的样子。比如\"交班单-交完\"那一班后来店主改过账，现在会带着改账的留痕；\"交班-交班单\"\"营业中\"截的是现在开着的那一班（20:21 自动开的），不是当时 20:05 那一班。\n- 临时店截的图，顶上店名是\"界面核对V-mx48a0315dc2\"，也没开增值模块，所以比原来的图少几块。\n\n## 改了哪些文件\n- /Users/man/酒吧收银系统/代码/app/src/pages/pay/index.vue\n- /Users/man/酒吧收银系统/代码/app/src/components/WorkBoss.vue\n- /Users/man/酒吧收银系统/代码/app/src/pages/shift/index.vue\n- /Users/man/酒吧收银系统/代码/app/src/api/bar.ts（只改注释）\n- /Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/dal/dataobject/BarShiftDO.java（只改注释）\n\n截图用的脚本放在 /private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/fix4/ ：setup.mjs、retime.mjs、shots-temp.mjs、shots-demo.mjs、cleanup.mjs。"
+}

@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>C 暗夜吧台 · 老板端首页</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.c-press{transition:transform .2s ease,opacity .2s ease}
+.c-press:active{transform:scale(.97);opacity:.86}
+@media (prefers-reduced-motion:reduce){
+.c-press{transition:none}
+}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: #14110F; color: #F2ECE3; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Inter', 'Microsoft YaHei', sans-serif; font-size: 17px; line-height: 22px; -webkit-font-smoothing: antialiased">
+
+<div aria-hidden="true" style="position: absolute; left: 0; top: 0; width: 390px; height: 54px; box-sizing: border-box; padding: 8px 32px 0 40px; display: flex; align-items: center; justify-content: space-between; z-index: 6; pointer-events: none">
+<span style="font-size: 16px; line-height: 20px; font-weight: 600; font-variant-numeric: tabular-nums">23:12</span>
+<svg aria-hidden="true" width="54" height="14" viewBox="0 0 54 14" fill="none"><rect x="0" y="9" width="3" height="4" rx="1" fill="#F2ECE3"></rect><rect x="5" y="6.5" width="3" height="6.5" rx="1" fill="#F2ECE3"></rect><rect x="10" y="4" width="3" height="9" rx="1" fill="#F2ECE3"></rect><rect x="15" y="1.5" width="3" height="11.5" rx="1" fill="#F2ECE3"></rect><rect x="27.6" y="1.6" width="22.8" height="10.8" rx="3.4" stroke="#F2ECE3" stroke-opacity="0.45" stroke-width="1.1"></rect><rect x="29.6" y="3.6" width="16" height="6.8" rx="1.8" fill="#F2ECE3"></rect><rect x="51.6" y="5" width="1.6" height="4" rx="0.8" fill="#F2ECE3" fill-opacity="0.45"></rect></svg>
+</div>
+
+<header style="position: absolute; left: 24px; top: 54px; width: 346px; height: 44px; display: flex; align-items: center; justify-content: space-between">
+<div>
+<div style="font-size: 17px; line-height: 22px; font-weight: 600">拾光小酒馆</div>
+<div style="font-size: 13px; line-height: 18px; color: #B8AEA2">已营业 4 小时 12 分</div>
+</div>
+<button class="c-press" aria-label="更多" style="box-sizing: border-box; width: 44px; height: 44px; margin: 0; padding: 0; border: 0; border-radius: 22px; background: #231E1A; display: flex; align-items: center; justify-content: center; cursor: pointer">
+<svg aria-hidden="true" width="22" height="22" viewBox="0 0 22 22" fill="#F2ECE3"><circle cx="5" cy="11" r="1.7"></circle><circle cx="11" cy="11" r="1.7"></circle><circle cx="17" cy="11" r="1.7"></circle></svg>
+</button>
+</header>
+
+<main style="position: absolute; left: 24px; top: 204px; width: 342px">
+<h1 style="margin: 0; font-size: 34px; line-height: 41px; font-weight: 700">今天收了</h1>
+<div style="margin: 6px 0 0 -3px; font-size: 80px; line-height: 88px; font-weight: 600; letter-spacing: -1.5px; font-variant-numeric: tabular-nums">¥6,280</div>
+<p style="margin: 10px 0 0; font-size: 17px; line-height: 24px; color: #B8AEA2">比上周日多 12%</p>
+<p style="margin: 40px 0 0; font-size: 20px; line-height: 30px"><span style="display: block">金汤力卖得最好，</span><span style="display: block">今天进货让开销偏高。<span style="display: inline-block; vertical-align: 2px; margin-left: 8px; padding: 0 7px; border-radius: 10px; background: #231E1A; font-size: 12px; line-height: 20px; font-weight: 500; color: #9A9186">AI 生成</span></span></p>
+</main>
+
+<section aria-label="今天的明细" style="position: absolute; left: 16px; bottom: 42px; width: 358px; border-radius: 24px; background: #231E1A; overflow: hidden">
+<div style="box-sizing: border-box; height: 60px; padding: 0 20px; display: flex; align-items: center; justify-content: space-between">
+<span style="font-size: 17px; color: #B8AEA2">花了</span>
+<span style="font-size: 17px; font-weight: 500; font-variant-numeric: tabular-nums">¥2,150</span>
+</div>
+<div aria-hidden="true" style="height: 1px; margin-left: 20px; background: rgba(255, 244, 230, 0.07)"></div>
+<div style="box-sizing: border-box; height: 60px; padding: 0 20px; display: flex; align-items: center; justify-content: space-between">
+<span style="font-size: 17px; color: #B8AEA2">还剩</span>
+<span style="font-size: 17px; font-weight: 600; color: #E0B47A; font-variant-numeric: tabular-nums">¥4,130</span>
+</div>
+<div aria-hidden="true" style="height: 1px; margin-left: 20px; background: rgba(255, 244, 230, 0.07)"></div>
+<a class="c-press" href="#" aria-label="3 桌还没结，共 1146 元，点开看是哪几桌" style="box-sizing: border-box; height: 60px; padding: 0 16px 0 20px; display: flex; align-items: center; color: inherit; text-decoration: none">
+<span style="font-size: 17px; color: #B8AEA2">3 桌还没结</span>
+<span style="margin-left: auto; font-size: 17px; font-weight: 500; font-variant-numeric: tabular-nums">¥1,146</span>
+<svg aria-hidden="true" width="8" height="14" viewBox="0 0 8 14" fill="none" stroke="#9A9186" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="margin-left: 10px"><path d="M1.2 1.2L6.8 7l-5.6 5.8"></path></svg>
+</a>
+</section>
+
+<div aria-hidden="true" style="position: absolute; left: 128px; bottom: 8px; width: 134px; height: 5px; border-radius: 3px; background: rgba(242, 236, 227, 0.34); z-index: 5; pointer-events: none"></div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

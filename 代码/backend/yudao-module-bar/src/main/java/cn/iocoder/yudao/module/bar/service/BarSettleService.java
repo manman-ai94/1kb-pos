@@ -1,0 +1,382 @@
+package cn.iocoder.yudao.module.bar.service;
+
+import cn.hutool.core.collection.CollUtil;
+import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
+import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
+import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderSettleDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarRefundDO;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderItemMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderSettleMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarRefundMapper;
+import cn.iocoder.yudao.module.bar.service.BarBizDayService.DateRange;
+import jakarta.annotation.Resource;
+import org.springframework.stereotype.Service;
+
+import java.time.LocalDateTime;
+import java.util.*;
+import java.util.stream.Collectors;
+
+/**
+ * 结清记录：一张单每结清一次记一条（S，正），每反结账一次记一条（V，负）。只增不改。
+ *
+ * 记什么：
+ * - 结清时写 S：当时的合计、整单优惠、套餐部分、团购优惠、应收，每样酒的样子（谁点的、收钱的几份、多少钱、单价、规格、
+ *   被预设优惠让掉多少），提成按哪一刻的规则算（这张单第一次结清的时刻），班次、营业日、谁、几点。
+ * - 整单优惠拆成五样，各让了多少（见 {@link #offs}）：手动打折、手动减免、预设优惠（打折、满减，整改 D）、抹零、团购优惠（整改 C），
+ *   五样加起来 = 合计 − 应收。打折、减免、预设优惠、抹零只算在单点部分上，套餐部分不打折（见 BarPayService）。
+ * - 四个位置各记是谁给的（整改 D）：rate_by 谁打的折、reduce_by 谁减的、wipe_by 谁抹的零、promo_by 谁用的预设优惠。
+ *   交班单上每个人那一行按这四个人记（店长打了 7 折、店主顺手点了抹零：7 折记店长，抹掉的几毛记店主）。discount_by 不再写。
+ * - 每样酒只存管钱的两种：单点（kind 0）和团购套餐那一行（kind 1，带上是哪个团购项目）；套餐里的杯（kind 2）金额是 0，不进来。
+ *   整改 C 之前的老记录没有 kind，按单点算；没有套餐部分、团购优惠，读出来是 0。整改 D 之前的老记录每样酒没有 promoOff，当 0。
+ * - 每样酒的 promoOff 从订单明细抄；明细上加起来不等于单上的 promo_off（老单补数据时只补了单上的合计），
+ *   就把单上的按金额摊到每样收钱的单点上再抄（分毫不差）。
+ * - 反结账时写 V：把被冲掉的那条 S 整条照抄（整个对象拷一份，再改编号、类型、指向谁、班次、营业日、谁、几点），ref_id 指向它。
+ *   以后谁再给结清记录加栏，反结账自动跟着抄，不用改这里：不然反结账再结清后，优惠用量会多算一次、每个人的打折冲不掉。
+ *   一条 S 只能被冲一次。
+ * - 结清之后才退的款不在这张表里，记在退款上（bar_refund.settle_id），挂在这张单最后一条没被冲掉的 S 上。
+ *
+ * 为什么要存当时的样子：反结账之后单上的酒、优惠都会变，原来那天那班的数必须按当时的样子算，才能一分不动。
+ * 所以每一条记录给了谁多少，只看它自己存下的样子，不看单子现在的样子。每个人、每一行分到多少只在 BarShareService 里摊。
+ *
+ * 业绩、提成、单数、份数、打折减免抹零、预设优惠用了几次，一律从这里算：
+ * S 加，V 把它冲掉的那条 S 给的每一样都减掉，结清后的退款 R 按它挂的那条 S 的样子扣；各按自己的营业日或班次落在哪一段。
+ * 结果：原来那天那班的数不动，差额（−V + 新的 S）正好落在改的那天那班；一张单一生加起来 = 最后那次结清 − 它之后的退款。
+ * 结清后退过款的单不能反结账，所以 V 冲的就是 S 给的全部。
+ */
+@Service
+public class BarSettleService {
+
+    /** 客人自己扫码点的酒（以后才有）不算任何人的，记在这个编号下，跟提成那边一致 */
+    public static final long SELF_ORDER = 0L;
+
+    @Resource
+    private BarMinSpendService minSpendService;
+    @Resource
+    private BarOrderSettleMapper settleMapper;
+    @Resource
+    private BarOrderItemMapper itemMapper;
+    @Resource
+    private BarRefundMapper refundMapper;
+
+    // ========== 写 ==========
+
+    /** 结清时写一条 S，时间是现在。见 {@link #record(BarOrderDO, BarShiftLock.Held, LocalDateTime)} */
+    public BarOrderSettleDO record(BarOrderDO order, BarShiftLock.Held held) {
+        return record(order, held, LocalDateTime.now());
+    }
+
+    /**
+     * 结清时写一条 S。调用前这张单已经锁住，order 里的合计、套餐部分、折扣、减免、预设优惠、抹零、团购优惠是结清那一刻的；
+     * 应收用 order 里的 payAmount（调用的人设好了就用它），没设就照 BarPayService 的算法现算，跟写进订单的是同一个数。
+     * held 是这次结清按住的那一班（没班时是空，营业日按 at 往前推 6 小时）。at 是结清的时刻，最好跟写进订单的结清时间用同一个。
+     * 提成规则按这张单第一次结清的时刻（反结账后重新结清，照旧用第一次的）。返回写下的这一条。
+     */
+    public BarOrderSettleDO record(BarOrderDO order, BarShiftLock.Held held, LocalDateTime at) {
+        int total = nz(order.getTotalAmount());
+        int setPart = nz(order.getGrouponAmount());
+        int grouponOff = nz(order.getGrouponOff());
+        int rate = order.getDiscountRate() == null ? 100 : order.getDiscountRate();
+        int reduce = nz(order.getReduceAmount());
+        int promoOff = nz(order.getPromoOff());
+        boolean wipe = Boolean.TRUE.equals(order.getWipeZero());
+        int pay = order.getPayAmount() != null ? order.getPayAmount()
+                : BarPayService.payable(total, setPart, rate, reduce, promoOff, wipe, grouponOff);
+        // 6.2 低消补差含在应收里，但它不是优惠：倒推各项优惠时先拿掉
+        // 现算（这张单正在结清，还没有它自己的结清记录）；搭台的按整桌算，见 BarMinSpendService
+        int minDiff = minSpendService.live(order);
+        Offs offs = offs(total, setPart, rate, reduce, promoOff, wipe, grouponOff, pay - minDiff);
+        LocalDateTime first = firstRuleAt(order.getId());
+
+        BarOrderSettleDO s = new BarOrderSettleDO();
+        s.setOrderId(order.getId());
+        s.setType(BarOrderSettleDO.TYPE_SETTLE);
+        s.setTableNo(order.getTableNo());
+        s.setGuests(order.getGuests());
+        s.setOpenedBy(order.getOpenedBy());
+        s.setTotalAmount(total);
+        s.setMinDiff(minDiff);
+        // 6.2：这张单上有签了没回款的钱，这一条先不算数（单数、业绩、提成），回款那天另记一条
+        s.setCreditPending(order.getCreditAmount() != null && order.getCreditAmount() > 0);
+        s.setDiscountRate(rate);
+        s.setReduceAmount(reduce);
+        s.setWipeZero(wipe);
+        s.setRateOff(offs.rateOff());
+        s.setReduceOff(offs.reduceOff());
+        s.setPromoOff(offs.promoOff());
+        s.setWipeOff(offs.wipeOff());
+        s.setGrouponAmount(setPart);
+        s.setGrouponOff(offs.grouponOff());
+        s.setPayAmount(pay);
+        // 四个位置各记是谁给的（discount_by 不再写）
+        s.setRateBy(order.getRateBy());
+        s.setReduceBy(order.getReduceBy());
+        s.setWipeBy(order.getWipeBy());
+        s.setPromoBy(order.getPromoBy());
+        s.setPromoId(order.getPromoId());
+        s.setPromoName(order.getPromoName());
+        s.setItems(snapshot(order.getId(), promoOff));
+        s.setRuleAt(first != null ? first : at);
+        s.setShiftId(held == null ? null : held.id());
+        s.setBizDate(held == null ? BarBizDayService.naturalDate(at) : held.bizDate());
+        s.setOperatedBy(SecurityFrameworkUtils.getLoginUserId());
+        s.setOperatedAt(at);
+        settleMapper.insert(s);
+        return s;
+    }
+
+    /**
+     * 反结账时写一条 V：把 settle（这张单最后一条没被冲掉的 S）整条照抄一份冲掉它（含套餐部分、团购优惠、预设优惠、四个给优惠的人、
+     * 每样酒的全部项）。只改编号（清空，插的时候新给）、类型、ref_id，班次、营业日、谁、几点是这一次的：
+     * held 是这次反结账按住的那一班（没班时是空，营业日按现在往前推 6 小时）。以后给结清记录加栏，这里不用跟着改。
+     * 调用前这张单已经锁住。同一条 S 冲第二次会撞唯一索引（整个事务回滚）。返回写下的这一条。
+     */
+    public BarOrderSettleDO reverse(BarOrderSettleDO settle, BarShiftLock.Held held) {
+        if (settle == null || !Integer.valueOf(BarOrderSettleDO.TYPE_SETTLE).equals(settle.getType())) {
+            throw new IllegalArgumentException("只能冲掉结清记录");
+        }
+        LocalDateTime now = LocalDateTime.now();
+        BarOrderSettleDO v = new BarOrderSettleDO();
+        BeanUtils.copyProperties(settle, v);
+        // 创建人、创建时间这几样由底座在插的时候填；删除标记照新记录
+        v.clean();
+        v.setDeleted(null);
+        v.setId(null);
+        v.setType(BarOrderSettleDO.TYPE_REOPEN);
+        v.setRefId(settle.getId());
+        v.setGrouponAmount(nz(settle.getGrouponAmount()));
+        v.setGrouponOff(nz(settle.getGrouponOff()));
+        v.setPromoOff(nz(settle.getPromoOff()));
+        v.setItems(settle.getItems() == null ? new ArrayList<>() : new ArrayList<>(settle.getItems()));
+        v.setShiftId(held == null ? null : held.id());
+        v.setBizDate(held == null ? BarBizDayService.naturalDate(now) : held.bizDate());
+        v.setOperatedBy(SecurityFrameworkUtils.getLoginUserId());
+        v.setOperatedAt(now);
+        settleMapper.insert(v);
+        return v;
+    }
+
+    /**
+     * 这张单现在每样酒的样子：收钱的份数 = 点的 − 退的 − 送的，金额 = 单价 × 收钱的份数，单价、规格、被预设优惠让掉多少照抄。
+     * 只要管钱的两种：单点和团购套餐那一行（带上 kind、哪个团购项目）；套餐里的杯金额是 0，不进来。套餐那一行的 promoOff 是 0。
+     * orderPromoOff 是单上的预设优惠合计：明细上的加起来对不上（老单补数据时只补了单上的合计、还没重算过），
+     * 就把它按金额摊到每样收钱的单点上（分毫不差，BarShareService.allocate）
+     */
+    private List<BarOrderSettleDO.Item> snapshot(Long orderId, int orderPromoOff) {
+        List<BarOrderSettleDO.Item> items = new ArrayList<>();
+        for (BarOrderItemDO row : itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                .eq(BarOrderItemDO::getOrderId, orderId).orderByAsc(BarOrderItemDO::getId))) {
+            int kind = BarOrderItemDO.kindOf(row.getKind());
+            if (kind == BarOrderItemDO.KIND_IN_SET) {
+                continue;
+            }
+            int chargeQty = row.getQuantity() - nz(row.getVoidQuantity()) - nz(row.getGiftQuantity());
+            int amount = Math.multiplyExact(row.getUnitPrice(), chargeQty);
+            BarOrderSettleDO.Item item = new BarOrderSettleDO.Item();
+            item.setItemId(row.getId());
+            item.setProductId(row.getProductId());
+            item.setProductName(row.getProductName());
+            item.setSpecText(row.getSpecText());
+            item.setUnitPrice(row.getUnitPrice());
+            item.setOrderedBy(row.getOrderedBy());
+            item.setChargeQty(chargeQty);
+            item.setAmount(amount);
+            // 预设优惠只落在单点上，夹在 0 和金额之间
+            item.setPromoOff(kind == BarOrderItemDO.KIND_NORMAL ? Math.max(0, Math.min(nz(row.getPromoOff()), Math.max(amount, 0))) : 0);
+            item.setKind(kind);
+            item.setGrouponId(kind == BarOrderItemDO.KIND_SET ? row.getGrouponId() : null);
+            items.add(item);
+        }
+        long sum = items.stream().mapToLong(i -> nz(i.getPromoOff())).sum();
+        if (sum != Math.max(orderPromoOff, 0)) {
+            // 兜底：按金额摊到每样收钱的单点上（摊不出去的就都是 0）
+            Map<Long, Integer> weights = new HashMap<>();
+            for (int i = 0; i < items.size(); i++) {
+                BarOrderSettleDO.Item item = items.get(i);
+                if (BarOrderItemDO.kindOf(item.getKind()) == BarOrderItemDO.KIND_NORMAL && nz(item.getAmount()) > 0) {
+                    weights.put((long) i, item.getAmount());
+                }
+            }
+            int spread = (int) Math.min(Math.max(orderPromoOff, 0), weights.values().stream().mapToLong(Integer::longValue).sum());
+            Map<Long, Integer> shares = BarShareService.allocate(spread, weights);
+            for (int i = 0; i < items.size(); i++) {
+                BarOrderSettleDO.Item item = items.get(i);
+                if (BarOrderItemDO.kindOf(item.getKind()) == BarOrderItemDO.KIND_NORMAL) {
+                    item.setPromoOff(Math.min(shares.getOrDefault((long) i, 0), Math.max(nz(item.getAmount()), 0)));
+                }
+            }
+        }
+        return items;
+    }
+
+    // ========== 查 ==========
+
+    /** 这张单最后一条还没被冲掉的结清记录。没结清过、或者最后那次已经被反结账冲掉了（反结账中），就是空 */
+    public BarOrderSettleDO latestSettle(Long orderId) {
+        List<BarOrderSettleDO> list = listByOrder(orderId);
+        Set<Long> reversed = list.stream().filter(BarSettleService::isReopen)
+                .map(BarOrderSettleDO::getRefId).collect(Collectors.toSet());
+        for (int i = list.size() - 1; i >= 0; i--) {
+            BarOrderSettleDO s = list.get(i);
+            if (isSettle(s) && !reversed.contains(s.getId())) {
+                return s;
+            }
+        }
+        return null;
+    }
+
+    /** 这张单第一次结清的时刻：提成按这一刻生效的规则算。没结清过是空 */
+    public LocalDateTime firstRuleAt(Long orderId) {
+        BarOrderSettleDO first = settleMapper.selectOne(new LambdaQueryWrapperX<BarOrderSettleDO>()
+                .eq(BarOrderSettleDO::getOrderId, orderId).eq(BarOrderSettleDO::getType, BarOrderSettleDO.TYPE_SETTLE)
+                .orderByAsc(BarOrderSettleDO::getId).last("LIMIT 1"));
+        if (first == null) {
+            return null;
+        }
+        return first.getRuleAt() != null ? first.getRuleAt() : first.getOperatedAt();
+    }
+
+    /**
+     * 一段营业日里（两头都含）算数的结清和反结账记录，按先后。算单数、业绩、提成、优惠都用它。
+     * 签单没回款的那一条不在里面（2026-12-10，Gemini 验收第 3 项）：回款那天另记的那一条才在。
+     */
+    public List<BarOrderSettleDO> listByDates(DateRange range) {
+        return settleMapper.selectList(new LambdaQueryWrapperX<BarOrderSettleDO>()
+                .ge(BarOrderSettleDO::getBizDate, range.from()).le(BarOrderSettleDO::getBizDate, range.to())
+                .eq(BarOrderSettleDO::getCreditPending, false)
+                .orderByAsc(BarOrderSettleDO::getId));
+    }
+
+    /** 同上，但签单没回款的那一条也带上：只给"今日订单"用（单子要看得到、找得到），算数的地方别用 */
+    public List<BarOrderSettleDO> listByDatesAll(DateRange range) {
+        return settleMapper.selectList(new LambdaQueryWrapperX<BarOrderSettleDO>()
+                .ge(BarOrderSettleDO::getBizDate, range.from()).le(BarOrderSettleDO::getBizDate, range.to())
+                .orderByAsc(BarOrderSettleDO::getId));
+    }
+
+    /** 某一班里算数的结清和反结账记录，按先后（签单没回款的那一条不在里面） */
+    public List<BarOrderSettleDO> listByShift(Long shiftId) {
+        if (shiftId == null) {
+            return new ArrayList<>();
+        }
+        return settleMapper.selectList(new LambdaQueryWrapperX<BarOrderSettleDO>()
+                .eq(BarOrderSettleDO::getShiftId, shiftId).eq(BarOrderSettleDO::getCreditPending, false).orderByAsc(BarOrderSettleDO::getId));
+    }
+
+    /** 一张单的全部结清和反结账记录，按先后 */
+    public List<BarOrderSettleDO> listByOrder(Long orderId) {
+        if (orderId == null) {
+            return new ArrayList<>();
+        }
+        return settleMapper.selectList(new LambdaQueryWrapperX<BarOrderSettleDO>()
+                .eq(BarOrderSettleDO::getOrderId, orderId).orderByAsc(BarOrderSettleDO::getId));
+    }
+
+    /** 这几条结清记录里，后来被反结账冲掉了的是哪几条 */
+    public Set<Long> reversed(Collection<Long> settleIds) {
+        if (CollUtil.isEmpty(settleIds)) {
+            return new HashSet<>();
+        }
+        return settleMapper.selectList(new LambdaQueryWrapperX<BarOrderSettleDO>()
+                        .eq(BarOrderSettleDO::getType, BarOrderSettleDO.TYPE_REOPEN).in(BarOrderSettleDO::getRefId, settleIds))
+                .stream().map(BarOrderSettleDO::getRefId).collect(Collectors.toSet());
+    }
+
+    /** 这几条结清记录，各自之后又退掉了多少（结清之后的退款挂在哪一次结清上）。键是结清记录的编号，没退过的不在里面 */
+    public Map<Long, Integer> refundsAgainst(Collection<Long> settleIds) {
+        Map<Long, Integer> sums = new HashMap<>();
+        if (CollUtil.isEmpty(settleIds)) {
+            return sums;
+        }
+        refundMapper.selectList(new LambdaQueryWrapperX<BarRefundDO>().in(BarRefundDO::getSettleId, settleIds))
+                .forEach(r -> sums.merge(r.getSettleId(), r.getAmount(), Integer::sum));
+        return sums;
+    }
+
+    // ========== 算 ==========
+
+    /** 这张单是不是反结账中：进行中，而且反结账过 */
+    public static boolean inReopen(BarOrderDO order) {
+        return order != null && Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(order.getStatus())
+                && order.getReopenCount() != null && order.getReopenCount() > 0;
+    }
+
+    public static boolean isSettle(BarOrderSettleDO s) {
+        return Integer.valueOf(BarOrderSettleDO.TYPE_SETTLE).equals(s.getType());
+    }
+
+    public static boolean isReopen(BarOrderSettleDO s) {
+        return Integer.valueOf(BarOrderSettleDO.TYPE_REOPEN).equals(s.getType());
+    }
+
+    /** 结清记录算数时的正负：结清 +1，反结账 −1 */
+    public static int sign(BarOrderSettleDO s) {
+        return isReopen(s) ? -1 : 1;
+    }
+
+    /**
+     * 打折、减免、预设优惠、抹零、团购优惠各让掉多少（算法跟 BarPayService 一样：先乘后加 50 再整除 100）。
+     * 前四样只算在单点部分 N = 合计 − 套餐部分 上，按这个先后：打折后 = N × 折扣；减完减免（最少到 0）；减完预设优惠让的（最少到 0）；
+     * 抹零。各让掉的是实际减下去的（减免、预设优惠减到 0 就不再减）；团购优惠照抄。
+     * 五样加起来正好 = 合计 − 应收：单点应收从应收倒推（应收 − 套餐部分 + 团购优惠）。抹零的单，抹零让掉的是减完预设优惠后到单点应收的差；
+     * 不抹零的单，抹零让掉 0，最后那一样（有预设优惠时是它，没有时是减免）补齐对不上的零头（照理是 0）。
+     * 没有预设优惠的单，跟整改 D 之前一样；没有套餐、没有代金券的单，跟整改 C 之前一样。
+     */
+    public static Offs offs(int total, int grouponAmount, int rate, int reduce, int promoOff, boolean wipe, int grouponOff, int pay) {
+        long normal = (long) total - grouponAmount;
+        long afterRate = (Math.multiplyExact(normal, rate) + 50) / 100;
+        long afterReduce = Math.max(0, afterRate - reduce);
+        long afterPromo = Math.max(0, afterReduce - Math.max(promoOff, 0));
+        long normalPay = (long) pay - grouponAmount + grouponOff;
+        long rateOff = normal - afterRate;
+        long reduceOff;
+        long promo;
+        long wipeOff;
+        if (wipe) {
+            reduceOff = afterRate - afterReduce;
+            promo = afterReduce - afterPromo;
+            wipeOff = afterPromo - normalPay;
+        } else if (promoOff > 0) {
+            reduceOff = afterRate - afterReduce;
+            promo = afterReduce - normalPay;
+            wipeOff = 0;
+        } else {
+            reduceOff = afterRate - normalPay;
+            promo = 0;
+            wipeOff = 0;
+        }
+        return new Offs(Math.toIntExact(rateOff), Math.toIntExact(reduceOff), Math.toIntExact(promo), Math.toIntExact(wipeOff), grouponOff);
+    }
+
+    /**
+     * 一条结清记录里，每个人收钱的酒一共多少钱（BarShareService.split 的单数按它数）。
+     * 只看这条记录存下的样子。键是点单的人；客人自己扫码点的记在 {@link #SELF_ORDER} 下。金额是 0 的人也在里面（单数只算大于 0 的）
+     */
+    public static Map<Long, Integer> weights(BarOrderSettleDO settle) {
+        Map<Long, Integer> weights = new HashMap<>();
+        if (settle.getItems() != null) {
+            for (BarOrderSettleDO.Item item : settle.getItems()) {
+                long userId = item.getOrderedBy() == null ? SELF_ORDER : item.getOrderedBy();
+                weights.merge(userId, nz(item.getAmount()), Integer::sum);
+            }
+        }
+        return weights;
+    }
+
+    private static int nz(Integer value) {
+        return value == null ? 0 : value;
+    }
+
+    /** 手动打折、手动减免、预设优惠（打折、满减）、抹零、团购优惠各让掉多少，单位：分 */
+    public record Offs(int rateOff, int reduceOff, int promoOff, int wipeOff, int grouponOff) {
+
+        /** 优惠：打折、减免、预设优惠、抹零四样（团购优惠单独算，不在里面） */
+        public int total() {
+            return rateOff + reduceOff + promoOff + wipeOff;
+        }
+
+    }
+
+}

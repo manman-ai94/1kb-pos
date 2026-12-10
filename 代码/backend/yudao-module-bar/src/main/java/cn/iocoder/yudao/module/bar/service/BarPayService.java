@@ -1,0 +1,2309 @@
+package cn.iocoder.yudao.module.bar.service;
+
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
+import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarGrouponDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDiscountLogDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderSettleDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarPaymentDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarPayMethodLogDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarCreditTabMapper;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarPositionDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarRefundDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarRefundItemDO;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarGrouponMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderBatchMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderItemMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarPaymentMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarPayMethodLogMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarRefundItemMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarRefundMapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.Resource;
+import lombok.Data;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationContext;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.*;
+import java.util.stream.Collectors;
+
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.*;
+
+/**
+ * 结账：整单优惠、分几次收款、收齐结清、退款，还有团购券（整改 C）。
+ *
+ * 钱是这么算的（全部用"分"的整数算，不出现小数；算法在 BarGrouponMath，预设优惠那一项在这里的 payable 里加上）：
+ *   合计         = 这张单上每一样的金额之和（团购套餐那一行也在里面；套餐里的杯金额是 0）
+ *   套餐部分 G   = 单上没退的团购套餐行金额之和（订单的 grouponAmount）。不参加打折、减免、抹零、预设优惠
+ *   单点部分 N   = 合计 − G
+ *   打折后       = N × 手动折扣 ÷ 100，四舍五入到分
+ *   减完         = 打折后 − 手动减免 − 预设优惠让的（订单的 promoOff），最少到 0
+ *   单点应收 Nw  = 抹零时把减完的"角、分"抹掉，否则就是减完
+ *   应收         = Nw + G − 团购优惠（订单的 grouponOff：还有效的代金券"抵掉的 − 售价"之和，见 BarVoucherFit）
+ *   已收         = 收到过的钱 − 退回去的钱
+ *   还差         = 应收 − 已收 = 套餐待收 U + 单点还差 D
+ *   套餐待收 U   = G − 套餐券收了多少（订单的 grouponPaid），一定 ≥ 0
+ *   单点还差 D   = 还差 − U。平常 ≥ 0；反结账中单点多收着时是负数
+ * 结账页的"优惠" = 打折 + 减免 + 预设优惠 + 抹零（= N − Nw）；"团购优惠"单独一行。没有套餐、没有代金券、没有预设优惠的单，
+ * 算出来跟整改 C、D 之前一样。还差到 0、单点又没多收时自动结清。
+ *
+ * 为什么套餐不打折：团购价是平台上卖定的，一张券正好付一份套餐；再打折，套餐那部分就比券价少，券记不进去。
+ * 所以打折、减免、预设优惠、抹零只管单点部分，岗位的"最多优惠到几折"也按单点部分查；只有套餐的单打折、减免报"团购套餐不参加打折和减免"。
+ *
+ * 单上的优惠分三个位置（整改 D），各记是谁给的：
+ * - 手动：折扣 discountRate、减免 reduceAmount（/discount）。谁打的折 rateBy、谁减的 reduceBy；manualFloor 是最后一次把手动折扣
+ *   改深（或深度不变）的人当时的"最多优惠到几折"。看岗位的"最多优惠到几折"，打折加减免合起来算。
+ * - 预设优惠（打折、满减）：promoId、promoName、promoRule（用的那一刻的样子，含能用的岗位）、promoOff（等于每样酒的 promoOff 之和），
+ *   谁用的 promoBy。由预设优惠模块写（BarPromoService），看岗位勾选，不看"最多几折"。送酒的预设优惠不占位置（是一条赠送记录）。
+ * - 抹零：wipeZero（/wipe），谁抹的 wipeBy。谁都能点，不看折扣权限：抹掉的只是角和分；也就不会顶掉原来给折扣的人。
+ * 手动和预设同一时间只有一个在起作用（用着预设优惠时折扣是 100、减免是 0；用着手动的时 promoOff 是 0），换的时候先确认：
+ * - 用着预设优惠时改手动折扣，先报"替换「满 300 减 30」 · 应收 ¥290"（PAY_REPLACES_PROMO），界面上按钮变"确认换"，
+ *   再点带 confirmReplace 才换：预设优惠整个清掉（每样酒的 promoOff 也清零），只留这次填的手动折扣。
+ * - 反过来，用预设优惠替换手动折扣（PROMO_REPLACES_MANUAL）由预设优惠模块报，确认后调 clearManual。
+ * 谁能动谁给的（Claude 定）：
+ * - 手动折扣改哪一样看哪一样是谁给的（打折看 rateBy，减免看 reduceBy）。自己给的随便改；别人给的，要改、撤、或者用预设优惠换掉，
+ *   得是店主，或者自己的"最多优惠到几折"不高于给的人现在岗位的（我的 ≤ 他的，BarPermService.floorOf）；店主给的只有店主能动。
+ *   不然报"店长给的折扣"（PAY_DISCOUNT_NOT_YOURS）。老数据没记给的人，照原来谁都能改。
+ * - 把手动折扣改浅（改完客人付的比原来多：折扣改浅、减免改小、改回"无"）不查"最多几折"，只查上面那条；
+ *   manualFloor 取原来的和我的里更宽的那个（核对第 2 轮改的：原来照方案"改浅不换"，店主把小周的 9 折改成 9.5 折、顺手加减免 ¥2，
+ *   之后退单还按小周的 9 折去降店主的减免）。改深或深度不变照旧按我的岗位查（requireDiscount，按单点部分），manualFloor 换成我的。
+ *   比较的是手动折扣本身：用着预设优惠时手动的是"无"，所以拿手动折扣去换预设优惠一律按"改深"查
+ *   （不然没有折扣权限的人能先挂一条小优惠、再换成整单折扣）。
+ * - 能不能做先查，再问要不要换：用着预设优惠时改手动折扣，先过 requirePromoHolder、"撤别人的"、"最多几折"，都过了才报 PAY_REPLACES_PROMO；
+ *   反过来用预设优惠换手动折扣，也是先查"别人给的折扣能不能动"再报 PROMO_REPLACES_MANUAL（核对第 2 轮改的：免得没权限的人先看到"确认换"）。
+ * - 别人用的预设优惠（requirePromoHolder）：店主、点"用"的那个人（promoBy）、岗位能用这一条的人（按单上存的 promoRule.positionIds 查，
+ *   BarPermService.canUsePromoPositions）能取消、换掉、并进来；不然报"小周用的优惠 · 需相应权限"。按单上存的样子查，
+ *   不读预设优惠的表，所以模块关了、优惠删了照样查得对。没存样子的老单（补数据以后不会再有）照"名单空着"算：只有店主和点"用"的人。
+ * 退单后减免自动降：退单、赠送让合计变少以后（afterTotalChanged 的第一步，在代金券重算之前），打完折再减免不能低于
+ *   "N × manualFloor ÷ 100"（往上取整到分）。超了就把减免降到正好够，记一条（系统做的，谁改的是空）。manualFloor 是 10（不限）或空的不降。
+ * 每改一次留一条（BarDiscountLogService）：打折、减免、抹零、手动和预设互相换掉、自动降；用和取消预设优惠由模块记。结账页能翻。
+ *
+ * 一张单分两部分收钱：
+ * - 套餐部分只收它自己的套餐券：单上一行套餐的券只付这一行，张数 ≤ 这一行没退的份数 − 已收券的张数，钱 ≤ 整单还差。
+ * - 现金、收款码、代金券、手填只收单点部分：现金、收款码、手填每次最多收 D（收款码在出码那一下就查），结账页的"本次收"默认填 D；
+ *   代金券 D 是 0 就不收，记完还差最多减到 0（售价比 D 多的，先记的代金券往回缩，见下面"代金券"）。
+ *   不然按团购价把套餐卖给没券的客人，等于不用折扣权限打折；店员还能把客人的现金按套餐记、揣走差价。
+ * - 所以收齐的时候，每一份套餐都收了自己的券。结清（自动的、点"结清"的）都要单点不多收、没有套餐待收。
+ * - 客人没券、拿错了平台的券：退掉套餐重点（要退单权限）。手填也不收套餐部分（分不出一笔手填是替哪部分收的）。
+ * - "收过钱就锁优惠"只看单点部分：只收了套餐券的单照样能改单点部分的优惠（套餐不打折，券照样对得上）。
+ *
+ * 团购券（method = 4）只走结账页的"团购券"（payGroupon；2026-12-01 用户定从"团购核销"改叫"团购券"：这里只记下这张券，
+ * 不去美团、抖音核销，叫"核销"新店员会以为验过了。以后真接上自动核销再叫回），/pay 再收到 4 一律拦住。一张券记一笔，同一次记的几张
+ * groupon_batch_id 都写第一张的编号。收券不看任何权限，记在点确认的人名下（跟现金一样）。三种记法：
+ * - 套餐：点单上哪一行套餐，每张记这一行下单时的团购价（不看项目现在的价）。单上的套餐后来停用了照样能收。
+ * - 代金券：点店里启用着的代金券，每张记售价（这就是收入）；券面抄下来，抵多少跟着单子重算（BarVoucherFit），
+ *   抵掉的 − 售价是团购优惠，在应收里最后减，不看折扣权限。单点部分收齐了就不收了。能记几张看"单点应收 − 单点已收"
+ *   （代金券按售价算，也就是假设单上已有的代金券都缩回售价，单点部分还能收多少 = 单点还差 + 已有代金券多抵的那部分）：
+ *   售价合计比它还多的不能用（不然客人付的券价比单点应收还多），一张都放不下的提示改记手填。
+ *   一张一张记跟一次记几张结果一样：单点还差不够新记的售价时，先记的那几张往回缩（最少到售价）给它让地方。
+ * - 手填：没建项目的券。选平台、填张数和一共多少，几张平分、零头放第一张；没有团购优惠。
+ * 券码选填：去掉所有空白再存、原样比（不用 LIKE）。同一家店同一个码没退之前记不了第二次：先普通读查一遍，好说出在哪天哪桌收过；
+ *   两张桌同时记同一个码时两边都查不到，靠唯一索引兜底（后插的撞键，再用加锁读找出先记的那一张，报同一句）。
+ *   同一次的几个码按字排好再插，免得两边反着插互相卡死。
+ *
+ * 退券：只能整张退（一笔就是一张，整笔退）。
+ * - 没结清的（含反结账中）当"收错改回"：套餐券退了，订单的"套餐券收了多少"减回去，这份套餐变回没收券（能重收、能退单）；
+ *   代金券退了，团购优惠、还差跟着变（别的代金券可能抵回去）。
+ * - 结清了的照"结清后退款"：单子仍是已结清，应收和团购优惠都不动；套餐券照样减"套餐券收了多少"（只是记账，结清的单不拿它算还差）。
+ * - 退了的券 coupon_active 改成空，同一个码以后能再记。以前记的团购券（补成了手填）照同样的规矩；以前退过一部分的不能再退。
+ *
+ * 结清：单子改成已结账，记下结清时的应收、哪一班、几点，写一条结清记录（见 BarSettleService，业绩、提成都从那里算）。
+ *   结清了桌子还占着，要点"清台"才空（见 BarOrderService）。先喝后结的店可以一步"结清并清台"：
+ *   现金、团购券在确认收款时带上，这一笔正好收齐就顺手清台；扫码的记在这一笔等待支付的收款上（只管这一笔，
+ *   收款码那一屏上点开、关掉，见 setPendingClear），到账、正好收齐时照它清台；0 元单点"结清并清台"。
+ *   单子已经不占桌（反结账、桌上换了新单）的不清。
+ *
+ * 退款：把一笔已经收到的钱退回去，现金、扫码可以只退一部分，原路退回。
+ *   没结清的单退了款，"还差"会变多，可以接着收；单上的代金券跟着重算（单点部分空出来了，代金券可能抵回去）。不扣业绩、不分杯
+ *   （带了杯报"结清前退款不分杯"）。
+ *   已经结清的单退了款，单子还是结清的，这笔退款挂在这张单最后一次结清上，从业绩、提成里扣回。先选"按杯退"还是"按比例"（整改 D）：
+ *   - 按杯退：勾了哪几杯（只能勾单点的酒，每样最多"结清时收钱的份数 − 钱已经按杯退满的杯"），这几杯值多少按 BarShareService.lineValues 算，
+ *     退的钱不能比它多（"这几杯最多退 ¥61.20"）；按这几杯的值摊开，每样酒记一条 bar_refund_item，只扣点这几杯的人。
+ *     一杯的钱分在几笔收款里（客人各付各的）：第一笔只退得了一部分，这一杯在下一笔里还能接着勾，值是它还没退的那部分，
+ *     所以分几笔退同一瓶酒照样只扣点它的人。
+ *   - 按比例：只摊单点的酒（团购套餐不参加），按每个人、每样酒还没被扣掉的摊（见 BarShareService）。两样都不带的当按比例。
+ *   退款上记 share_mode（1 按杯、2 按比例）。出品数不变：退款只退钱，单上的酒不动。
+ *   存了酒以后退钱（收尾后补，用户定的"照推荐堵上"）：已结清的单上，按杯退把一杯的钱退满了、退套餐券那一份套餐下面的杯
+ *   （一张券一份，份数 × 每份几杯），算从单上"拿掉"了。2026-12-02 用户照推荐定的：按杯只退一部分（补偿）的那杯不算拿掉，
+ *   存着的照常能补偿、酒照样存着，补偿过的照样能从单上存；同一杯分几笔退（客人各付各的），几笔加起来退满了才算一杯，
+ *   退满的那一笔才拦（按杯账数，跟"还能勾几杯"同一个数，见 BarShareService 第三部分最后一段）。
+ *   代金券、手填的券不对应哪样酒，整张退也不算。
+ *   - 退之前问增值模块（{@link BarVoidCheckHook#beforeRefund}，跟退单同一个钩子，现在只有存酒；位置在锁单、查过操作编号之后，
+ *     写任何东西之前）：退完单上这款酒、这个规格还剩的份数（点的 − 退单的 − 以前按杯退满了钱的杯 − 以前退了券的套餐杯 − 这一次的），
+ *     不能比从这张单存起来的瓶数少，要先在存酒里作废，才退得了款、退得了券（"麦卡伦 12 年 存着酒（王先生 · 尾号 6621），
+ *     先在存酒里作废再退款"，不是店主的写"请店主在存酒里作废后再退款"；取走了的作废不了，按杯退报"…存的酒已经取走了，
+ *     退不了这么多"（少退一点就是补偿，照常能退）、退券报"…退不了券"，说法都由存酒定）。
+ *     退款没有预览，拦下就是报错；钱一分没动，作废以后原样再点（同一个操作编号）就能退。
+ *   - 拿掉了的杯也不能再从单上存（存酒照 {@link #refundTakenCups} 扣掉）：先按杯退满这瓶的钱，再从单上存，存不进。
+ *     不带单号的"新增存酒"（存酒页）不管退没退过款都能存：只堵了从单上存这一个入口，靠交班单和存酒记录事后查（2026-12-02 用户定的）。
+ *   - 按比例退不拦：退的是一部分钱，不对应哪一瓶（有退款权限的人本来就能退钱）。
+ *   - 没结清的单（含反结账中）退款、退券不拦：那是收错改回，单子没结清，客人还得付（退单那条路照样拦着）。
+ *   结清后退过款的单不能再反结账，所以拿掉了的杯以后也不会再被退单。
+ *
+ * 反结账中的单（结清过、又打开来改的，见 BarOrderService）跟平常不一样的三处：
+ * - 收过钱也能改优惠（打折、减免、抹零、预设优惠），岗位的"最多优惠到几折"照查，别人给的折扣照样只有本人、店主、权限不低于他的人能改
+ *   （所以有退款权限的人反结账去改一个店主给的折扣会被拦，要店主来改）；有扫码在等时照样不让改。
+ * - 改完单点部分多收了（D 是负数）可以先停着；要先退款才能结清（点结清报"多收了 X 元，先退款"），收款也收不进。
+ * - 退单、赠送改到正好时不自动结清，要点"结清"（免得人还没改完单子就关了）；收款收齐照样自动结清。
+ *
+ * 凡是要动钱的操作，先把这张单锁住再做，免得两个人同时收款收重了。
+ * 锁单必须是这一次操作在数据库里做的第一件事：锁住之后读到的才是最新的。要是先读了别的再锁，
+ * 读到的可能是别人改之前的旧数（测试抓到过：六个人同时退同一笔钱，退成功了四次）。
+ * 所以那几个"只知道是哪笔收款、不知道是哪张单"的操作，都是先在事务外面查出单号，再开事务锁单。
+ * 锁单之后按住班次（见 BarShiftLock）：钱落在哪一班、哪个营业日，交班要等这笔做完才算账。没班时收款、退款、结清会自动开一班。
+ *
+ * 防重复：同一个人连点两下、或者网络重试，不能当成两次（"确认退款 30"点了两下就退了 60）。
+ * 收款、团购券、退款、退单、赠送、点单可以带一个操作编号（requestId），存在那一行上，数据库的唯一索引兜底。
+ * - 锁单之后先查这个编号做过没有：做过、而且参数一样（同一张单、同一笔收款、同一样酒，同一个金额、份数、方式；
+ *   团购券是同一种记法、同一行套餐或同一个项目、同一个平台、同样张数和金额），原样返回上次的结果，不再做一遍；
+ *   参数不一样报"操作编号重复了，刷新后再试"。一次记几张团购券的，编号只写在第一张上。
+ * - 要在判断单子状态之前查：上一次可能已经把单子结清了，重试也要原样返回，不能报"这张单已经结束了"。
+ * - 查的时候用普通读，不用加锁读：同一张单上的重试已经被锁单排好了队，锁单之后的第一次普通读读到的就是最新提交的；
+ *   加锁去查一个还不存在的编号会锁住索引上的一段空隙，同一家店两张桌同时收款（各带一个新编号）会互相卡死。
+ *   所以查重必须是锁单之后的第一次普通读，前面不能先做别的普通读。
+ * - 同一个编号同时用在别的单上（插的时候撞了唯一索引）：报"操作编号重复了"。
+ * - 收款码每次点"出码"都是新编号，取消了再出码不会拿回那笔已取消的。
+ *
+ * 模拟"客人已经扫码付了"（bar.fake-pay）只能在两个地方用：本机开发（配置 local）、体验环境（配置 tiyan）。
+ * 打包进程序的配置里没有这一项，默认关着；本机由启动脚本从 代码/.env.local 的 BAR_FAKE_PAY 读进来。
+ * 开着而启用的配置里 local、tiyan 一个都没有时拒绝启动（checkFakePay），所以正式环境开不了。
+ * 体验环境是服务器上给合作方在小程序里试用的那一套（代码/deploy/tiyan/），里面只有演示数据、没接真支付；
+ * 用户 2026-12-06 定了在那里也开（原话"开"）：不开的话"出收款码等客人扫"这一步走不通。它的开关写在那边的 docker-compose.yml 的启动参数里。
+ */
+@Slf4j
+@Service
+public class BarPayService {
+
+    /** 一次最多记几张团购券 */
+    public static final int COUPON_MAX = 20;
+    /** 券码去掉空白以后最短、最长几个字 */
+    private static final int CODE_MIN = 4;
+    private static final int CODE_MAX = 100;
+    /** 团购项目名字最多几个字（收款上抄的名字跟它一样长） */
+    private static final int GROUPON_NAME_MAX = 16;
+    /** 唯一索引 (店、券码、还有效) 的名字：撞了它就是这张券刚在别的桌收过 */
+    private static final String COUPON_KEY = "uk_tenant_coupon";
+    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("MM-dd");
+
+    @Resource
+    private BarOrderMapper orderMapper;
+    @Resource
+    private BarPaymentMapper paymentMapper;
+    @Resource
+    private BarRefundMapper refundMapper;
+    @Resource
+    private BarPayMethodLogMapper methodLogMapper;
+    @Resource
+    private BarCreditTabMapper creditMapper;
+    @Resource
+    private BarOrderItemMapper itemMapper;
+    @Resource
+    private BarOrderBatchMapper batchMapper;
+    @Resource
+    private BarGrouponMapper grouponMapper;
+    @Resource
+    private BarCouponQuery couponQuery;
+    @Resource
+    private BarVoucherFit voucherFit;
+    @Resource
+    private TransactionTemplate transactionTemplate;
+    @Resource
+    private BarPermService permService;
+    @Resource
+    private BarShiftLock shiftLock;
+    @Resource
+    private BarSettleService settleService;
+    @Resource
+    private BarShareService shareService;
+    @Resource
+    private BarRefundItemMapper refundItemMapper;
+    @Resource
+    private BarDiscountLogService discountLogService;
+    @Resource
+    private BarStaffNameService staffNameService;
+    @Resource
+    private Environment environment;
+    /** 退款之前问增值模块（BarVoidCheckHook）：用到的时候才去找，启动时不接好，免得核心和模块绕成一个圈 */
+    @Resource
+    private ApplicationContext applicationContext;
+
+    /** 能不能模拟"客人已经扫码付了"。只在本机开发、体验环境打开（见类开头）；正式环境没有这一项，默认关着 */
+    @Value("${bar.fake-pay:false}")
+    private boolean fakePay;
+
+    /**
+     * 只有启用了这两套配置之一，才许开模拟到账：local 是本机开发，tiyan 是体验环境（见类开头）。
+     * 往这里加名字之前先问用户：加进来的那套配置，不付钱就能把扫码标成已付（tests/config.test.mjs 守着这份名单）
+     */
+    static final String[] FAKE_PAY_PROFILES = {"local", "tiyan"};
+
+    public boolean isFakePayEnabled() {
+        return fakePay;
+    }
+
+    /** 启动时检查：模拟到账开着，启用的配置里却没有 local、tiyan 当中的一个，就拒绝启动 */
+    @PostConstruct
+    public void checkFakePay() {
+        if (!fakePay) {
+            return;
+        }
+        if (!environment.acceptsProfiles(Profiles.of(FAKE_PAY_PROFILES))) {
+            throw new IllegalStateException("bar.fake-pay 只能在本机开发（local）和体验环境（tiyan）用：现在启用的配置里这两个都没有，拒绝启动。正式的服务器上不要设 BAR_FAKE_PAY");
+        }
+        log.warn("==================== 注意：模拟到账（bar.fake-pay）开着，不付钱也能把扫码标成已付。只能在本机开发和体验环境用 ====================");
+    }
+
+    // ========== 算钱 ==========
+
+    /** 一张单现在的账（只算，不查数据库：桌台、交班单这类一次列很多张单的地方也用它） */
+    public Quote quote(BarOrderDO order) {
+        Quote q = new Quote();
+        int total = nz(order.getTotalAmount());
+        int setPart = nz(order.getGrouponAmount());
+        int setPaid = nz(order.getGrouponPaid());
+        int grouponOff = nz(order.getGrouponOff());
+        q.setTotal(total);
+        q.setDiscountRate(order.getDiscountRate() == null ? 100 : order.getDiscountRate());
+        q.setReduceAmount(nz(order.getReduceAmount()));
+        q.setPromoOff(nz(order.getPromoOff()));
+        q.setWipeZero(Boolean.TRUE.equals(order.getWipeZero()));
+        q.setGrouponAmount(setPart);
+        q.setGrouponPaid(setPaid);
+        q.setGrouponOff(grouponOff);
+        q.setRefunded(nz(order.getRefundAmount()));
+        q.setPaid(nz(order.getPaidAmount()) - nz(order.getRefundAmount()));
+        q.setCredit(nz(order.getCreditAmount()));
+        q.setDeposit(nz(order.getDepositAmount()));
+        boolean settled = Integer.valueOf(BarOrderDO.STATUS_PAID).equals(order.getStatus());
+        // 6.2 低消补差：合计不到低消、又没免的，差的那一截补进应收
+        int minDiff = minSpendService.of(order);
+        q.setMinSpend(nz(order.getMinSpend()));
+        q.setMinWaived(Boolean.TRUE.equals(order.getMinWaived()));
+        q.setMinDiff(minDiff);
+        if (settled && order.getPayAmount() != null) {
+            // 已经结清的单，应收以结清那一刻记下的为准（团购优惠跟它一起定死）
+            q.setPayable(order.getPayAmount());
+        } else {
+            q.setPayable(payable(total, setPart, q.getDiscountRate(), q.getReduceAmount(), q.getPromoOff(), q.isWipeZero(), grouponOff) + minDiff);
+        }
+        // 优惠是打折、减免、预设优惠、抹零四样；团购优惠单独一样（低消补差不是优惠，先拿掉再算）
+        q.setDiscount(total - (q.getPayable() - minDiff) - grouponOff);
+        if (settled) {
+            // 已经结清的单不再有"还差"：结清之后退的钱是退款，不是欠款
+            q.setRemaining(0);
+            q.setSetDue(0);
+            q.setNormalDue(0);
+        } else {
+            // 6.2：签了单还没回款的那部分算已经"收了"（不然永远结不清），但它不在已收里、不算实收
+            q.setRemaining(q.getPayable() - q.getPaid() - q.getCredit());
+            q.setSetDue(setPart - setPaid);
+            q.setNormalDue(q.getRemaining() - q.getSetDue());
+        }
+        return q;
+    }
+
+    /**
+     * 应收 = 单点应收 + 套餐部分 − 团购优惠（算法见类开头）：
+     * 单点应收 = 抹零(max(0, round(N × 折扣 ÷ 100) − 减免 − 预设优惠让的))，N = 合计 − 套餐部分
+     */
+    public static int payable(int total, int grouponAmount, int rate, int reduce, int promoOff, boolean wipeZero, int grouponOff) {
+        // 预设优惠让的跟手动减免一样，都是打完折以后再减，最少减到 0
+        return BarGrouponMath.payable(total, grouponAmount, rate, Math.addExact(reduce, Math.max(promoOff, 0)), wipeZero, grouponOff);
+    }
+
+    /** 单点应收 Nw = 抹零(max(0, round(N × 折扣) − 减免 − 预设优惠让的))。n 是单点部分 */
+    public static int normalPayable(int n, int rate, int reduce, int promoOff, boolean wipeZero) {
+        return BarGrouponMath.normalAfter(n, rate, Math.addExact(reduce, Math.max(promoOff, 0)), wipeZero);
+    }
+
+    // ========== 整单优惠：手动折扣、抹零 ==========
+
+    /**
+     * 改手动折扣（打折、减免）。只打单点部分（套餐不参加），岗位的"最多优惠到几折"也按单点部分查；
+     * 只有套餐的单打折、减免报"团购套餐不参加打折和减免"。规矩见类开头"单上的优惠分三个位置"：
+     * 1. 单点部分收过钱的不能改，反结账中的除外；只收了套餐券的照样能改。有扫码在等时不能改。不碰班次。
+     * 2. 单上用着预设优惠：先过 requirePromoHolder（不能动的直接报"小周用的优惠 · 需相应权限"），下面 3、4 也都过了，
+     *    没带 confirmReplace 才报"替换「熟客 9 折」 · 应收 ¥X"（PAY_REPLACES_PROMO）；带了把预设优惠整个清掉，只留这次填的手动折扣
+     *    （这次填的是"无"就是光把预设优惠去掉）。
+     * 3. 改哪一样就看哪一样是谁给的：别人给的要过"撤别人的"那一关（PAY_DISCOUNT_NOT_YOURS）。
+     * 4. 改浅不查"最多几折"，manualFloor 取原来的和我的里更宽的那个；改深或深度不变照旧查，manualFloor 换成我的。
+     *    但改浅时折扣本身比原来深的（拿一个深折扣换掉别人留下的减免），折扣本身照样查"最多几折"（收尾时补）：
+     *    折扣是个比例，之后点的酒照样按它打，不然给减免的人被调岗、降了权限以后，谁都能把他的减免换成一个比自己权限深的折扣。
+     * 5. 变了的那一样记是我给的；改成"无"的那一样谁给的清空。每改一样记一条（换掉预设优惠的记一条"互相换掉"）。
+     * 抹零不在这里改（整改 D 起只走 setWipe），这里不动抹零。
+     * 改完走 afterTotalChanged：代金券跟着重算（反结账中）；只收了套餐券、改到正好收齐的单自动结清
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void setDiscount(Long orderId, Integer rate, Integer reduceAmount, Boolean confirmReplace) {
+        BarOrderDO order = lockOpenOrder(orderId);
+        requireDiscountOpen(order);
+        if (rate == null || rate < 10 || rate > 100) {
+            throw exception(PAY_DISCOUNT_INVALID, "折扣要在 1 折到不打折之间");
+        }
+        int setPart = nz(order.getGrouponAmount());
+        int normal = nz(order.getTotalAmount()) - setPart;
+        if (setPart > 0 && normal <= 0 && (rate != 100 || (reduceAmount != null && reduceAmount != 0))) {
+            throw exception(GROUPON_NO_DISCOUNT);
+        }
+        int afterRate = BarGrouponMath.afterRate(normal, rate);
+        if (reduceAmount == null || reduceAmount < 0 || reduceAmount > afterRate) {
+            throw exception(PAY_DISCOUNT_INVALID, "减免不能比打折后的金额还多");
+        }
+        boolean wipe = Boolean.TRUE.equals(order.getWipeZero());
+        // 用着预设优惠：先看能不能动它，能动、这次的折扣也给得出，才问要不要换（不然白点一次"确认换"才被拦）
+        boolean hadPromo = order.getPromoId() != null;
+        if (hadPromo) {
+            requirePromoHolder(order);
+        }
+        BarPermService.Perms me = permService.current();
+        Long meId = SecurityFrameworkUtils.getLoginUserId();
+        int oldRate = rateOf(order);
+        int oldReduce = nz(order.getReduceAmount());
+        boolean rateChanged = rate != oldRate;
+        boolean reduceChanged = reduceAmount != oldReduce;
+        // 别人给的那一样，要能动它（老数据没记给的人，谁都能改）
+        if (rateChanged && oldRate != 100) {
+            requireMine(order.getRateBy(), me, meId);
+        }
+        if (reduceChanged && oldReduce != 0) {
+            requireMine(order.getReduceBy(), me, meId);
+        }
+        // 比的是手动折扣本身（用着预设优惠时手动的是"无"）：改完客人付的比原来多就是改浅，不查"最多几折"；
+        // 手动折扣一样都没变也不查、也不换 manualFloor
+        long newAfter = Math.max(0L, (long) afterRate - reduceAmount);
+        long oldAfter = Math.max(0L, (long) BarGrouponMath.afterRate(normal, oldRate) - oldReduce);
+        boolean none = rate == 100 && reduceAmount == 0;
+        boolean deeper = !none && (rateChanged || reduceChanged) && newAfter <= oldAfter;
+        if (deeper) {
+            // 这个人的岗位能不能优惠到这么低（按单点部分算）
+            permService.requireDiscount(normal, rate, reduceAmount, newAfter);
+        } else if (rate < oldRate) {
+            // 改浅了、但折扣本身改深了（比如把别人留下的减免 50 换成 5.5 折）：折扣存在单上是个比例，之后点的酒照样按它打，
+            // 所以折扣本身也不能比自己的"最多优惠到几折"深（收尾时补）。减免改少的那部分照旧不查
+            permService.requireDiscount(normal, rate, 0, afterRate);
+        }
+        // 都能做，才问要不要换掉预设优惠
+        if (hadPromo && !Boolean.TRUE.equals(confirmReplace)) {
+            int after = payable(nz(order.getTotalAmount()), setPart, rate, reduceAmount, 0, wipe, nz(order.getGrouponOff()));
+            throw exception(PAY_REPLACES_PROMO, BarDiscountLogService.promoText(order.getPromoName()), yuan(after));
+        }
+        Long rateBy = rate == 100 ? null : (rateChanged ? meId : order.getRateBy());
+        Long reduceBy = reduceAmount == 0 ? null : (reduceChanged ? meId : order.getReduceBy());
+        // manualFloor：改深（或深度不变）换成我的；改浅取原来的和我的里更宽的那个（数小的）：剩下的深度本来就在原来那个人批的范围里，
+        // 我动得了别人给的那一样（过了"撤别人的"那一关），这一下我顺手加的减免也不该再按原来那个更严的人去自动降（店主改过的就是 10，不再降）
+        Integer manualFloor = none ? null : deeper ? Integer.valueOf(me.getDiscountFloor())
+                : order.getManualFloor() == null ? null : Integer.valueOf(Math.min(order.getManualFloor(), me.getDiscountFloor()));
+        String promoBefore = BarDiscountLogService.promoText(order.getPromoName());
+        if (hadPromo) {
+            clearPromoFields(order);
+        }
+        LambdaUpdateWrapper<BarOrderDO> update = new LambdaUpdateWrapper<BarOrderDO>()
+                .eq(BarOrderDO::getId, orderId)
+                .set(BarOrderDO::getDiscountRate, rate)
+                .set(BarOrderDO::getReduceAmount, reduceAmount)
+                .set(BarOrderDO::getRateBy, rateBy)
+                .set(BarOrderDO::getReduceBy, reduceBy)
+                .set(BarOrderDO::getManualFloor, manualFloor);
+        orderMapper.update(null, update);
+        order.setDiscountRate(rate);
+        order.setReduceAmount(reduceAmount);
+        order.setRateBy(rateBy);
+        order.setReduceBy(reduceBy);
+        order.setManualFloor(manualFloor);
+        // 每改一样记一条；换掉预设优惠的只记一条"互相换掉"
+        if (hadPromo) {
+            discountLogService.log(orderId, BarOrderDiscountLogDO.ACTION_REPLACE, promoBefore,
+                    BarDiscountLogService.manualText(rate, reduceAmount), meId);
+        } else {
+            if (rateChanged) {
+                discountLogService.log(orderId, BarOrderDiscountLogDO.ACTION_RATE,
+                        BarDiscountLogService.rateText(oldRate), BarDiscountLogService.rateText(rate), meId);
+            }
+            if (reduceChanged) {
+                discountLogService.log(orderId, BarOrderDiscountLogDO.ACTION_REDUCE,
+                        BarDiscountLogService.reduceText(oldReduce), BarDiscountLogService.reduceText(reduceAmount), meId);
+            }
+        }
+        afterTotalChanged(order);
+    }
+
+    /**
+     * 抹零或者取消抹零。只改抹零这一个位置，不碰手动折扣和预设优惠，也不查折扣权限（谁都能点）：
+     * 所以没有折扣权限的服务员在用着优惠的单上也能抹零，优惠还在、加单退单照样重算。只抹单点部分；只有套餐的单点了也不变。
+     * 收过钱照旧不能点（单点部分收过钱的，反结账中除外；有扫码在等时也不能）。没变就什么都不做。不碰班次。
+     * 改完走 afterTotalChanged（反结账中抹零让单点部分变少，代金券跟着少抵）
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void setWipe(Long orderId, Boolean wipeZero) {
+        BarOrderDO order = lockOpenOrder(orderId);
+        requireDiscountOpen(order);
+        boolean oldWipe = Boolean.TRUE.equals(order.getWipeZero());
+        boolean wipe = Boolean.TRUE.equals(wipeZero);
+        if (wipe == oldWipe) {
+            return;
+        }
+        Long meId = SecurityFrameworkUtils.getLoginUserId();
+        orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                .eq(BarOrderDO::getId, orderId)
+                .set(BarOrderDO::getWipeZero, wipe)
+                .set(BarOrderDO::getWipeBy, wipe ? meId : null));
+        order.setWipeZero(wipe);
+        order.setWipeBy(wipe ? meId : null);
+        discountLogService.log(orderId, BarOrderDiscountLogDO.ACTION_WIPE,
+                BarDiscountLogService.wipeText(oldWipe), BarDiscountLogService.wipeText(wipe), meId);
+        afterTotalChanged(order);
+    }
+
+    /**
+     * 单上的优惠还能不能动：正在等客人扫码的不能；单点部分收过钱的不能，反结账中的单例外；只收了套餐券的照样能动。
+     * 调用前这张单已经锁住
+     */
+    private void requireDiscountOpen(BarOrderDO order) {
+        if (hasPending(order.getId()) || (normalPaid(order) > 0 && !BarSettleService.inReopen(order))) {
+            throw exception(PAY_DISCOUNT_LOCKED);
+        }
+    }
+
+    // ========== 谁能动谁给的优惠（给结账、预设优惠模块、并台用） ==========
+
+    /**
+     * 单上正在用的预设优惠（打折、满减），现在登录的人能不能取消、换掉、并进来（规矩见类开头）：
+     * 店主、点"用"的那个人、岗位能用这一条的人（按单上存的样子里的岗位名单查）。没用预设优惠的单回 true
+     */
+    public boolean canTouchPromo(BarOrderDO order) {
+        return canTouchPromo(order, permService.current(), SecurityFrameworkUtils.getLoginUserId());
+    }
+
+    /** 同 {@link #canTouchPromo(BarOrderDO)}，me、meId 由调用的人给 */
+    public static boolean canTouchPromo(BarOrderDO order, BarPermService.Perms me, Long meId) {
+        if (order.getPromoId() == null || me.isOwner()) {
+            return true;
+        }
+        if (order.getPromoBy() != null && order.getPromoBy().equals(meId)) {
+            return true;
+        }
+        BarOrderDO.PromoRule rule = order.getPromoRule();
+        // 没存样子的老单（045、047 补过以后不会再有）照 B 的"名单空着只有店主能用"：只有店主和点"用"的那个人能动，
+        // 不再当成"全部岗位"（那样反结账的老单谁都能取消、换掉）
+        return BarPermService.canUsePromoPositions(me, rule == null ? null : rule.getPositionIds());
+    }
+
+    /**
+     * 别人用的预设优惠那一关：取消（/bar/promo/remove）、点另一条打折满减把它换掉、用手动折扣把它换掉、并台并进用着它的单，都要过。
+     * 不能动报"小周用的优惠 · 需相应权限"（PROMO_REMOVE_DENIED）。没用预设优惠的单直接过
+     */
+    public void requirePromoHolder(BarOrderDO order) {
+        if (!canTouchPromo(order)) {
+            throw exception(PROMO_REMOVE_DENIED, nameOf(order.getPromoBy()));
+        }
+    }
+
+    /**
+     * 单上的手动折扣（打折、减免）现在登录的人能不能整个撤掉或者换掉：两样里别人给的那一样，要过"撤别人的"那一关
+     * （PAY_DISCOUNT_NOT_YOURS）。预设优惠替换手动折扣时用（确认替换的那一下）；没有手动折扣的单直接过
+     */
+    public void requireManualHolder(BarOrderDO order) {
+        BarPermService.Perms me = permService.current();
+        Long meId = SecurityFrameworkUtils.getLoginUserId();
+        if (rateOf(order) != 100) {
+            requireMine(order.getRateBy(), me, meId);
+        }
+        if (nz(order.getReduceAmount()) != 0) {
+            requireMine(order.getReduceBy(), me, meId);
+        }
+    }
+
+    /**
+     * 别人给的那一样折扣，我能不能动：自己给的、老数据没记给的人能；我是店主能；给的人是店主的只有店主能；
+     * 别的看"最多优惠到几折"：我的不高于他现在岗位的（数小就是深）才能。不能报"店长给的折扣"
+     */
+    private void requireMine(Long giverId, BarPermService.Perms me, Long meId) {
+        if (giverId == null || giverId.equals(meId) || me.isOwner()) {
+            return;
+        }
+        if (!permService.isOwner(giverId) && me.getDiscountFloor() <= permService.floorOf(giverId)) {
+            return;
+        }
+        throw exception(PAY_DISCOUNT_NOT_YOURS, nameOf(giverId));
+    }
+
+    /**
+     * 把单上的预设优惠（打折、满减）整个清掉：promoId、promoName、promoRule、promoBy、promoOff 和每样酒的 promoOff
+     * （库里和 order 对象里都清），记一条。byUserId 是谁做的：是人的话先过 requirePromoHolder、记"取消"；
+     * 系统做的（老单碰上优惠被删了）传空、记"删掉的优惠自动取消"。没用预设优惠的单什么都不做。调用前这张单已经锁住
+     */
+    public void clearPromo(BarOrderDO order, Long byUserId) {
+        if (order.getPromoId() == null && nz(order.getPromoOff()) == 0) {
+            return;
+        }
+        if (byUserId != null) {
+            requirePromoHolder(order);
+        }
+        String before = BarDiscountLogService.promoText(order.getPromoName());
+        clearPromoFields(order);
+        discountLogService.log(order.getId(), byUserId == null ? BarOrderDiscountLogDO.ACTION_PROMO_GONE
+                : BarOrderDiscountLogDO.ACTION_PROMO_REMOVE, before, BarDiscountLogService.NONE, byUserId);
+    }
+
+    /** 同 {@link #clearManual(BarOrderDO, Long, String)}，换上的写"优惠" */
+    public void clearManual(BarOrderDO order, Long byUserId) {
+        clearManual(order, byUserId, null);
+    }
+
+    /**
+     * 预设优惠替换手动折扣时，把单上的手动折扣（打折、减免和谁给的、manualFloor）整个清掉（库里和 order 对象里都清），
+     * 记一条"互相换掉"（改之前写手动折扣，改之后写 replacedBy，比如换上的那条优惠的名字；空就写"优惠"）。
+     * byUserId 是谁做的：是人的话先过 requireManualHolder（别人给的折扣要能动）。没有手动折扣的单什么都不做。抹零不动。
+     * 调用前这张单已经锁住
+     */
+    public void clearManual(BarOrderDO order, Long byUserId, String replacedBy) {
+        int rate = rateOf(order);
+        int reduce = nz(order.getReduceAmount());
+        if (rate == 100 && reduce == 0) {
+            return;
+        }
+        if (byUserId != null) {
+            requireManualHolder(order);
+        }
+        orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                .eq(BarOrderDO::getId, order.getId())
+                .set(BarOrderDO::getDiscountRate, 100)
+                .set(BarOrderDO::getReduceAmount, 0)
+                .set(BarOrderDO::getRateBy, null)
+                .set(BarOrderDO::getReduceBy, null)
+                .set(BarOrderDO::getManualFloor, null));
+        order.setDiscountRate(100);
+        order.setReduceAmount(0);
+        order.setRateBy(null);
+        order.setReduceBy(null);
+        order.setManualFloor(null);
+        discountLogService.log(order.getId(), BarOrderDiscountLogDO.ACTION_REPLACE, BarDiscountLogService.manualText(rate, reduce),
+                replacedBy == null || replacedBy.isBlank() ? "优惠" : replacedBy, byUserId);
+    }
+
+    /** 清掉预设优惠的几栏和每样酒的 promoOff（库里和 order 对象里都清），不记 */
+    private void clearPromoFields(BarOrderDO order) {
+        orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                .eq(BarOrderDO::getId, order.getId())
+                .set(BarOrderDO::getPromoId, null)
+                .set(BarOrderDO::getPromoName, null)
+                .set(BarOrderDO::getPromoRule, null)
+                .set(BarOrderDO::getPromoBy, null)
+                .set(BarOrderDO::getPromoOff, 0));
+        itemMapper.update(null, new LambdaUpdateWrapper<BarOrderItemDO>()
+                .eq(BarOrderItemDO::getOrderId, order.getId())
+                .ne(BarOrderItemDO::getPromoOff, 0)
+                .set(BarOrderItemDO::getPromoOff, 0));
+        order.setPromoId(null);
+        order.setPromoName(null);
+        order.setPromoRule(null);
+        order.setPromoBy(null);
+        order.setPromoOff(0);
+    }
+
+    /**
+     * 退单后减免自动降（规矩见类开头）：手动折扣打完折再减免不能低于"N × manualFloor ÷ 100"（往上取整到分），
+     * 超了把减免降到正好够（最少到 0），记一条（系统做的）。manualFloor 是 10（不限）或空的不降；只降减免，折扣不动。
+     * 回降了没有。调用前这张单已经锁住，order 里的合计、套餐部分是改完之后的
+     */
+    private boolean autoLower(BarOrderDO order) {
+        Integer floor = order.getManualFloor();
+        int reduce = nz(order.getReduceAmount());
+        if (floor == null || floor <= BarPositionDO.FLOOR_ANY || reduce <= 0) {
+            return false;
+        }
+        int normal = Math.max(0, nz(order.getTotalAmount()) - nz(order.getGrouponAmount()));
+        int afterRate = BarGrouponMath.afterRate(normal, rateOf(order));
+        long min = ((long) normal * floor + 99) / 100;
+        if ((long) afterRate - reduce >= min) {
+            return false;
+        }
+        int lowered = (int) Math.max(0L, afterRate - min);
+        if (lowered >= reduce) {
+            return false;
+        }
+        boolean none = lowered == 0 && rateOf(order) == 100;
+        LambdaUpdateWrapper<BarOrderDO> update = new LambdaUpdateWrapper<BarOrderDO>()
+                .eq(BarOrderDO::getId, order.getId())
+                .set(BarOrderDO::getReduceAmount, lowered);
+        if (lowered == 0) {
+            update.set(BarOrderDO::getReduceBy, null);
+            order.setReduceBy(null);
+        }
+        if (none) {
+            update.set(BarOrderDO::getManualFloor, null);
+            order.setManualFloor(null);
+        }
+        orderMapper.update(null, update);
+        order.setReduceAmount(lowered);
+        discountLogService.log(order.getId(), BarOrderDiscountLogDO.ACTION_AUTO_LOWER,
+                BarDiscountLogService.reduceText(reduce), BarDiscountLogService.reduceText(lowered), null);
+        return true;
+    }
+
+    // ========== 收款 ==========
+
+    /**
+     * 收一笔钱：现金当场算收到；微信、支付宝先记成"等待支付"，等客人扫码付了才算。返回这笔收款的编号。
+     * 团购券（4）不走这里，报"请点「团购券」来记"（见 payGroupon）。
+     * 只收单点部分：最多收单点还差（收款码在出码这一下就查）；单上有套餐还没收券时，超了报"最多收 X 元，双人特调 还没收券"。
+     * clearTable：结清并清台。这一笔正好收齐、单子还占着桌时顺手清台；扫码的记在这一笔上，到账时照它办。
+     * requestId：操作编号，同一个编号只收一次（见类开头）。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Long pay(Long orderId, Integer method, Integer amount, String remark, boolean clearTable, String requestId) {
+        // 锁单是第一件事。不限状态：上一次可能已经收齐结清了，重试要原样返回
+        BarOrderDO order = lockOrder(orderId);
+        if (requestId != null) {
+            BarPaymentDO done = paymentMapper.selectOne(BarPaymentDO::getRequestId, requestId);
+            if (done != null) {
+                if (done.getOrderId().equals(orderId) && done.getAmount().equals(amount) && sameMethod(done.getMethod(), method)) {
+                    return done.getId();
+                }
+                throw exception(REQUEST_ID_REUSED);
+            }
+        }
+        requireOpen(order);
+        if (Integer.valueOf(BarPaymentDO.METHOD_GROUPON).equals(method)) {
+            throw exception(GROUPON_USE_PANEL);
+        }
+        if (method == null || method < BarPaymentDO.METHOD_WECHAT || method > BarPaymentDO.METHOD_CASH) {
+            throw exception(PAY_METHOD_INVALID);
+        }
+        if (hasPending(orderId)) {
+            throw exception(PAY_HAS_PENDING);
+        }
+        Quote q = quote(order);
+        if (q.getRemaining() <= 0) {
+            throw exception(PAY_NOTHING_TO_PAY);
+        }
+        if (amount == null || amount <= 0 || amount > q.getNormalDue()) {
+            throw normalTooMuch(order, q);
+        }
+        boolean scan = isScan(method);
+        BarPaymentDO payment = new BarPaymentDO();
+        payment.setOrderId(orderId);
+        payment.setMethod(method);
+        payment.setAmount(amount);
+        payment.setStatus(scan ? BarPaymentDO.STATUS_PENDING : BarPaymentDO.STATUS_RECEIVED);
+        payment.setRemark(remark == null || remark.isBlank() ? null : remark.trim());
+        // 扫码的"结清并清台"只管这一笔，记在这一笔上；现金当场就办了，不用记
+        payment.setClearTable(scan && clearTable);
+        payment.setReceivedBy(SecurityFrameworkUtils.getLoginUserId());
+        payment.setRequestId(requestId);
+        if (!scan) {
+            // 钱当场到了：按住班次（没班自动开一班），记下这笔钱属于哪一班、哪个营业日
+            BarShiftLock.Held held = shiftLock.hold("收款");
+            payment.setPaidAt(LocalDateTime.now());
+            payment.setShiftId(held.id());
+            payment.setBizDate(held.bizDate());
+        }
+        try {
+            paymentMapper.insert(payment);
+        } catch (DuplicateKeyException e) {
+            throw exception(REQUEST_ID_REUSED);
+        }
+        if (!scan) {
+            received(order, amount, clearTable);
+        }
+        return payment.getId();
+    }
+
+    /**
+     * 记团购券（结账页的"团购券"）。一张券记一笔，返回第一张那一笔的编号。规矩见类开头"团购券"。
+     * type：1 套餐（itemId 是单上哪一行套餐）2 代金券（grouponId 是哪个代金券）3 手填（platform 平台，amount 一共多少，分）。
+     * count：几张，1 到 20，不传是 1。codes：券码，选填，最多 count 个，第 k 张配排好序的第 k 个。
+     * clearTable：这一下正好收齐、单子还占着桌时顺手清台（结清并清台）。requestId：操作编号，同一个编号只记一次（只写在第一张上）。
+     * 不看任何权限，记在现在登录的人名下
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Long payGroupon(Long orderId, Integer type, Long itemId, Long grouponId, Integer platform, Integer count,
+                           Integer amount, List<String> codes, boolean clearTable, String requestId) {
+        // 1. 锁单是第一件事。不限状态：上一次可能已经收齐结清了，重试要原样返回
+        BarOrderDO order = lockOrder(orderId);
+        int n = count == null ? 1 : count;
+        // 2. 防重复：锁单之后的第一次普通读
+        if (requestId != null) {
+            BarPaymentDO done = paymentMapper.selectOne(BarPaymentDO::getRequestId, requestId);
+            if (done != null) {
+                if (sameGroupon(done, orderId, type, itemId, grouponId, platform, n, amount)) {
+                    return done.getId();
+                }
+                throw exception(REQUEST_ID_REUSED);
+            }
+        }
+        // 3. 单子还能收
+        requireOpen(order);
+        if (hasPending(orderId)) {
+            throw exception(PAY_HAS_PENDING);
+        }
+        Quote q = quote(order);
+        if (q.getRemaining() <= 0) {
+            throw exception(PAY_NOTHING_TO_PAY);
+        }
+        if (n < 1 || n > COUPON_MAX) {
+            throw exception(GROUPON_INVALID, "张数 1 到 " + COUPON_MAX + " 张");
+        }
+        // 4. 按记法核对，算出每一张记多少
+        CouponPlan plan;
+        if (Integer.valueOf(BarPaymentDO.GROUPON_SET).equals(type)) {
+            plan = planSet(order, q, itemId, n);
+        } else if (Integer.valueOf(BarPaymentDO.GROUPON_VOUCHER).equals(type)) {
+            plan = planVoucher(order, q, grouponId, n);
+        } else if (Integer.valueOf(BarPaymentDO.GROUPON_MANUAL).equals(type)) {
+            plan = planManual(order, q, platform, amount, n);
+        } else {
+            throw exception(GROUPON_INVALID, "没有这种记法");
+        }
+        // 5. 券码：洗过、查过重复，按字排好（两张桌同时记同一批码时插的先后一样，不会互相卡死）
+        List<String> clean = cleanCodes(codes, n);
+        for (String code : clean) {
+            BarPaymentDO used = couponQuery.findActiveCode(code);
+            if (used != null) {
+                throw codeUsed(code, used);
+            }
+        }
+        // 6. 做成了：按住班次（没班自动开一班），记下这几张属于哪一班、哪个营业日
+        BarShiftLock.Held held = shiftLock.hold("收款");
+        // 7. 一张一笔
+        Long me = SecurityFrameworkUtils.getLoginUserId();
+        LocalDateTime now = LocalDateTime.now();
+        Long firstId = null;
+        int sum = 0;
+        for (int k = 0; k < n; k++) {
+            int each = plan.amounts()[k];
+            BarPaymentDO p = new BarPaymentDO();
+            p.setOrderId(orderId);
+            p.setMethod(BarPaymentDO.METHOD_GROUPON);
+            p.setGrouponType(plan.type());
+            p.setGrouponPlatform(plan.platform());
+            p.setGrouponId(plan.grouponId());
+            p.setGrouponItemId(plan.itemId());
+            p.setGrouponName(plan.name());
+            p.setGrouponBatchId(firstId);
+            if (plan.type() == BarPaymentDO.GROUPON_VOUCHER) {
+                p.setCouponFace(plan.face());
+                // 新记的代金券先按售价放着，下面 BarVoucherFit 再按单子算它抵多少
+                p.setCouponOffset(each);
+            }
+            p.setCouponCode(k < clean.size() ? clean.get(k) : null);
+            p.setCouponActive(BarPaymentDO.COUPON_ACTIVE);
+            p.setAmount(each);
+            p.setStatus(BarPaymentDO.STATUS_RECEIVED);
+            // 团购券当场就办了，"结清并清台"不用记在这一笔上
+            p.setClearTable(false);
+            p.setReceivedBy(me);
+            p.setPaidAt(now);
+            p.setShiftId(held.id());
+            p.setBizDate(held.bizDate());
+            // 操作编号有唯一索引，只写在第一张上
+            p.setRequestId(k == 0 ? requestId : null);
+            try {
+                paymentMapper.insert(p);
+            } catch (DuplicateKeyException e) {
+                if (p.getCouponCode() != null && isCouponKey(e)) {
+                    throw codeClash(p.getCouponCode());
+                }
+                throw exception(REQUEST_ID_REUSED);
+            }
+            if (k == 0) {
+                firstId = p.getId();
+                // 同一次记的几张都连到第一张上，第一张自己也写（插的时候还不知道自己的编号）
+                BarPaymentDO first = new BarPaymentDO();
+                first.setId(firstId);
+                first.setGrouponBatchId(firstId);
+                paymentMapper.updateById(first);
+            }
+            sum = Math.addExact(sum, each);
+        }
+        // 8. 订单：已收加上去；套餐券另记"套餐券收了多少"（数据库和 order 都改）
+        int paid = Math.addExact(nz(order.getPaidAmount()), sum);
+        LambdaUpdateWrapper<BarOrderDO> update = new LambdaUpdateWrapper<BarOrderDO>()
+                .eq(BarOrderDO::getId, orderId)
+                .set(BarOrderDO::getPaidAmount, paid);
+        if (plan.type() == BarPaymentDO.GROUPON_SET) {
+            int setPaid = Math.addExact(nz(order.getGrouponPaid()), sum);
+            update.set(BarOrderDO::getGrouponPaid, setPaid);
+            order.setGrouponPaid(setPaid);
+        }
+        orderMapper.update(null, update);
+        order.setPaidAmount(paid);
+        // 9. 代金券：单上每张抵多少、团购优惠跟着算。单点还差不够新记的售价时，先记的那几张往回缩给它让地方
+        if (plan.type() == BarPaymentDO.GROUPON_VOUCHER) {
+            voucherFit.fitAfterRecord(order);
+        }
+        // 10. 收齐了就结清（带了"结清并清台"、还占着桌的顺手清台）
+        closeIfDone(order, clearTable);
+        return firstId;
+    }
+
+    /**
+     * 模拟"客人已经扫码付了"。只有本机开发和体验环境能用；接上真的支付通道之后，这一步由通道的到账通知来做。
+     * method：客人用的是微信还是支付宝（1、2），收款码那一屏选的；接上真支付以后由通道告诉
+     */
+    public void fakeConfirm(Long paymentId, Integer method) {
+        if (!fakePay) {
+            throw exception(PAY_FAKE_DISABLED);
+        }
+        Long orderId = requirePayment(paymentId).getOrderId();
+        transactionTemplate.executeWithoutResult(tx -> {
+            BarOrderDO order = lockOpenOrder(orderId);
+            BarPaymentDO payment = requirePayment(paymentId);
+            if (payment.getStatus() != BarPaymentDO.STATUS_PENDING) {
+                throw exception(PAYMENT_NOT_PENDING);
+            }
+            // 没班时自动开的班，开班人记出码的人：接上真支付以后，到账通知里没有登录的人
+            BarShiftLock.Held held = shiftLock.hold("到账", payment.getReceivedBy());
+            BarPaymentDO update = new BarPaymentDO();
+            update.setId(paymentId);
+            update.setStatus(BarPaymentDO.STATUS_RECEIVED);
+            update.setPaidAt(LocalDateTime.now());
+            update.setShiftId(held.id());
+            update.setBizDate(held.bizDate());
+            if (method != null && isScan(method)) {
+                update.setMethod(method);
+            }
+            paymentMapper.updateById(update);
+            // 6.2 按品分账：到账了，把这一笔付的那几行标成已付
+            markPaidItems(payment.getMarkItems());
+            if (payment.getMarkItems() != null) {
+                KEEP_OPEN.set(true);
+            }
+            try {
+                received(order, payment.getAmount(), Boolean.TRUE.equals(payment.getClearTable()));
+            } finally {
+                KEEP_OPEN.remove();
+            }
+        });
+    }
+
+    /**
+     * 等客人扫码付的那一笔，点开或关掉"结清并清台"（只管这一笔，不带到下一笔）：到账、正好收齐时照它清台。
+     * 收款码那一屏上点的，出码以后才点也行；这一笔还在等支付才改得了（客人刚付了、单子刚结清的，报错，页面刷新）。不碰班次
+     */
+    public void setPendingClear(Long paymentId, boolean clearTable) {
+        Long orderId = requirePayment(paymentId).getOrderId();
+        transactionTemplate.executeWithoutResult(tx -> {
+            // 锁单是第一件事：跟到账排好队，到账那一刻读到的就是改完的
+            lockOpenOrder(orderId);
+            BarPaymentDO payment = requirePayment(paymentId);
+            if (payment.getStatus() != BarPaymentDO.STATUS_PENDING) {
+                throw exception(PAYMENT_NOT_PENDING);
+            }
+            BarPaymentDO update = new BarPaymentDO();
+            update.setId(paymentId);
+            update.setClearTable(clearTable);
+            paymentMapper.updateById(update);
+        });
+    }
+
+    /** 出了收款码客人没付，取消这一笔。不碰班次 */
+    public void cancelPending(Long paymentId) {
+        Long orderId = requirePayment(paymentId).getOrderId();
+        transactionTemplate.executeWithoutResult(tx -> {
+            lockOpenOrder(orderId);
+            BarPaymentDO payment = requirePayment(paymentId);
+            if (payment.getStatus() != BarPaymentDO.STATUS_PENDING) {
+                throw exception(PAYMENT_NOT_PENDING);
+            }
+            BarPaymentDO update = new BarPaymentDO();
+            update.setId(paymentId);
+            update.setStatus(BarPaymentDO.STATUS_CANCELED);
+            paymentMapper.updateById(update);
+        });
+    }
+
+    /**
+     * 不差钱了，点结清：应收是 0 的单（比如全免了），反结账中改到正好的单。
+     * 单点多收着报"多收了 X 元，先退款"；有套餐还没收券报"双人特调 还没收券"；还差钱报"还差 X 元没收"。clearTable：结清并清台
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void settle(Long orderId, boolean clearTable) {
+        BarOrderDO order = lockOpenOrder(orderId);
+        if (hasPending(orderId)) {
+            throw exception(PAY_HAS_PENDING);
+        }
+        Quote q = quote(order);
+        if (q.getNormalDue() < 0) {
+            throw exception(PAY_OVERPAID, yuan(-q.getNormalDue()));
+        }
+        if (q.getSetDue() > 0) {
+            throw exception(GROUPON_SET_PENDING, pendingSetName(orderId));
+        }
+        if (q.getRemaining() > 0) {
+            throw exception(PAY_NOT_SETTLED, yuan(q.getRemaining()));
+        }
+        close(order, clearTable);
+    }
+
+    // ========== 退款 ==========
+
+    /**
+     * 退一笔已经收到的钱，返回这笔退款的编号。
+     * 现金：把钱还给客人，这里记一笔，可以只退一部分。
+     * 团购券：只能整张退（一笔就是一张，退的金额必须等于这一笔），退了的券码以后能再记；记得去美团经营宝、抖音来客撤销。
+     * 微信、支付宝：现在是模拟的（只在本机开发），可以只退一部分。接上支付通道之后，这里要先调通道的退款，通道说退成功了才记。
+     *   注意：结账的接口碰上死锁会整个从头再做（BarRetryOnDeadlock），通道的退款一旦放进这个事务，重做时通道会被要求再退一次。
+     *   所以调通道时拿 requestId 当退款单号（通道认出是同一次，不会退两次），或者挪到事务提交之后再调，见 BarRetryOnDeadlock 第 2 条。
+     * 没结清的单（含反结账中）：收错改回，不扣业绩、不分杯（带了杯报 REFUND_ITEMS_NOT_SETTLED）；套餐券退了这份套餐变回没收券，
+     * 单上的代金券跟着重算。
+     * 已结清的单退的款挂在这张单最后一次结清上（从那次结清的业绩、提成里扣），应收、团购优惠不动。requestId：操作编号，同一个编号只退一次
+     * （同一笔收款、同样的金额、同样勾的杯才算同一次）。
+     * lines：结清后的按杯退，勾了哪几杯（明细编号、几杯）；prorate：结清后的按比例。两样都不带的当按比例。规矩见类开头"退款"。
+     * 已结清的单按杯退、退套餐券，写之前先问增值模块（存了酒的要先在存酒里作废，见类开头"存了酒以后退钱"）
+     */
+    public Long refund(Long paymentId, Integer amount, String reason, String requestId,
+                       List<BarShareService.Line> lines, Boolean prorate) {
+        Long orderId = requirePayment(paymentId).getOrderId();
+        boolean byItem = lines != null && !lines.isEmpty();
+        return transactionTemplate.execute(tx -> {
+            // 锁单是第一件事。不限状态：结清的单也能退
+            BarOrderDO order = orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
+                    .eq(BarOrderDO::getId, orderId).last("FOR UPDATE"));
+            if (order == null) {
+                throw exception(REFUND_ORDER_INVALID);
+            }
+            // 操作编号放在锁单之后的第一次普通读去查
+            if (requestId != null) {
+                BarRefundDO done = refundMapper.selectOne(BarRefundDO::getRequestId, requestId);
+                if (done != null) {
+                    if (done.getPaymentId().equals(paymentId) && done.getAmount().equals(amount) && sameLines(done, lines)) {
+                        return done.getId();
+                    }
+                    throw exception(REQUEST_ID_REUSED);
+                }
+            }
+            if (order.getStatus() != BarOrderDO.STATUS_OPEN && order.getStatus() != BarOrderDO.STATUS_PAID) {
+                throw exception(REFUND_ORDER_INVALID);
+            }
+            boolean settled = order.getStatus() == BarOrderDO.STATUS_PAID;
+            if (!settled && hasPending(orderId)) {
+                throw exception(PAY_HAS_PENDING);
+            }
+            // 结清前的退款是"收错了改回来"，不扣业绩、不分杯
+            if (!settled && byItem) {
+                throw exception(REFUND_ITEMS_NOT_SETTLED);
+            }
+            BarPaymentDO payment = requirePayment(paymentId);
+            if (payment.getStatus() != BarPaymentDO.STATUS_RECEIVED) {
+                throw exception(REFUND_PAYMENT_NOT_RECEIVED);
+            }
+            if (isScan(payment.getMethod()) && !fakePay) {
+                throw exception(REFUND_CHANNEL_NOT_READY);
+            }
+            int max = payment.getAmount() - payment.getRefundedAmount();
+            if (amount == null || amount <= 0 || amount > max) {
+                throw exception(REFUND_AMOUNT_INVALID, yuan(max));
+            }
+            boolean coupon = Integer.valueOf(BarPaymentDO.METHOD_GROUPON).equals(payment.getMethod());
+            // 团购券只能整张退：这一笔一分没退过，退的就是这一笔的全部
+            if (coupon && (nz(payment.getRefundedAmount()) != 0 || !amount.equals(payment.getAmount()))) {
+                throw exception(GROUPON_REFUND_WHOLE, yuan(payment.getAmount()));
+            }
+            // 结清之后才退的：挂在这张单最后一次没被冲掉的结清上
+            BarOrderSettleDO settle = settled ? settleService.latestSettle(orderId) : null;
+            // 按杯退：核对勾的杯，算这几杯值多少，退的钱不能比它多；退款按这几杯各自的值摊开（分毫不差）
+            BarShareService.Replay replay = null;
+            Map<Long, Integer> parts = null;
+            if (byItem) {
+                // 套餐券付的是套餐那一行，不分杯（套餐要退：反结账、退券、退单）；没有结清记录的老单也不能分杯
+                if (settle == null || (coupon && Integer.valueOf(BarPaymentDO.GROUPON_SET).equals(payment.getGrouponType()))) {
+                    throw exception(REFUND_ITEMS_INVALID);
+                }
+                replay = shareService.replayOf(settle);
+                Map<Long, Integer> values = BarShareService.lineValues(settle, replay, lines);
+                int worth = values.values().stream().mapToInt(Integer::intValue).sum();
+                if (amount > worth) {
+                    throw exception(REFUND_ITEMS_TOO_MUCH, yuan(worth));
+                }
+                parts = BarShareService.allocate(amount, values);
+            }
+            // 已结清的单：按杯退把钱退满的杯（补偿不算）、退套餐券那一份下面的杯算从单上拿掉了，先问增值模块（现在只有存酒：存着的要先作废）。
+            // 锁单、查过操作编号之后，写任何东西之前（按住班次可能会开一班）；没结清的单（含反结账中）不问（类开头"存了酒以后退钱"）
+            if (settled) {
+                checkRefund(order, payment, replay, lines, parts);
+            }
+            // 钱真的退出去了：按住班次（没班自动开一班），记下属于哪一班、哪个营业日
+            BarShiftLock.Held held = shiftLock.hold("退款");
+            // 这一笔记上退了多少；团购券同时标成"不再有效"，同一个码以后能再记（改成空要用 set，updateById 不写空值）
+            paymentMapper.update(null, new LambdaUpdateWrapper<BarPaymentDO>()
+                    .eq(BarPaymentDO::getId, paymentId)
+                    .set(BarPaymentDO::getRefundedAmount, Math.addExact(payment.getRefundedAmount(), amount))
+                    .set(coupon, BarPaymentDO::getCouponActive, null));
+            // 订单：退回去的加上；退的是套餐券，"套餐券收了多少"减回去（结清的单只是记账，不再拿它算还差）
+            int refunded = Math.addExact(nz(order.getRefundAmount()), amount);
+            LambdaUpdateWrapper<BarOrderDO> orderUpdate = new LambdaUpdateWrapper<BarOrderDO>()
+                    .eq(BarOrderDO::getId, orderId)
+                    .set(BarOrderDO::getRefundAmount, refunded);
+            if (coupon && Integer.valueOf(BarPaymentDO.GROUPON_SET).equals(payment.getGrouponType())) {
+                int setPaid = Math.max(0, nz(order.getGrouponPaid()) - amount);
+                orderUpdate.set(BarOrderDO::getGrouponPaid, setPaid);
+                order.setGrouponPaid(setPaid);
+            }
+            // 6.2 退的是预订定金那一笔：单上"定金带进来多少"跟着减（它一直等于定金还留在这张单里的那部分）
+            if (DEPOSIT_REMARK.equals(payment.getRemark()) && nz(order.getDepositAmount()) > 0) {
+                int deposit = Math.max(0, nz(order.getDepositAmount()) - amount);
+                orderUpdate.set(BarOrderDO::getDepositAmount, deposit);
+                order.setDepositAmount(deposit);
+            }
+            orderMapper.update(null, orderUpdate);
+            order.setRefundAmount(refunded);
+            BarRefundDO refund = new BarRefundDO();
+            refund.setOrderId(orderId);
+            refund.setPaymentId(paymentId);
+            refund.setMethod(payment.getMethod());
+            refund.setAmount(amount);
+            refund.setReason(reason.trim());
+            refund.setAfterSettle(settled);
+            refund.setSettleId(settle == null ? null : settle.getId());
+            // 结清之后的退款：按杯还是按比例（两样都不带的当按比例）；结清前的是空
+            refund.setShareMode(settled ? (byItem ? BarRefundDO.SHARE_BY_ITEM : BarRefundDO.SHARE_PRORATE) : null);
+            refund.setRefundedBy(SecurityFrameworkUtils.getLoginUserId());
+            refund.setRefundedAt(LocalDateTime.now());
+            refund.setShiftId(held.id());
+            refund.setBizDate(held.bizDate());
+            refund.setRequestId(requestId);
+            try {
+                refundMapper.insert(refund);
+            } catch (DuplicateKeyException e) {
+                throw exception(REQUEST_ID_REUSED);
+            }
+            // 按杯退：退款金额按勾的这几样各自的值摊开（上面算好的 parts），每样酒记一条，记下点单人（扣谁的业绩）
+            if (byItem) {
+                for (BarShareService.Line line : lines) {
+                    BarShareService.ItemShare x = replay.split().byKey().get(line.itemId());
+                    BarRefundItemDO row = new BarRefundItemDO();
+                    row.setRefundId(refund.getId());
+                    row.setOrderId(orderId);
+                    row.setSettleId(settle.getId());
+                    row.setItemId(line.itemId());
+                    row.setProductId(x.productId() == null ? 0L : x.productId());
+                    row.setProductName(x.productName() == null ? "" : x.productName());
+                    row.setOrderedBy(x.userId() == BarShareService.SELF_ORDER ? null : x.userId());
+                    row.setQuantity(line.quantity());
+                    row.setAmount(parts.getOrDefault(line.itemId(), 0));
+                    refundItemMapper.insert(row);
+                }
+            }
+            // 没结清的单：单点部分空出来了（或者少了一张代金券），单上的代金券跟着重算。结清的单不动（团购优惠跟应收一起定死）
+            if (!settled) {
+                voucherFit.fit(order);
+            }
+            return refund.getId();
+        });
+    }
+
+    /** 不分杯的退款（整改 D 之前的写法，结清后的当按比例） */
+    public Long refund(Long paymentId, Integer amount, String reason, String requestId) {
+        return refund(paymentId, amount, reason, requestId, null, null);
+    }
+
+    /**
+     * 防重复时算不算同一次退款的勾杯：上一次按杯退的，勾的杯（明细编号、几杯）要一模一样；上一次不是按杯退的，这一次也不能带杯。
+     * done 是那个操作编号的那一笔退款
+     */
+    private boolean sameLines(BarRefundDO done, List<BarShareService.Line> lines) {
+        Map<Long, Integer> want = new HashMap<>();
+        if (lines != null) {
+            for (BarShareService.Line line : lines) {
+                if (line == null || line.itemId() == null || line.quantity() == null || want.put(line.itemId(), line.quantity()) != null) {
+                    return false;
+                }
+            }
+        }
+        if (!Integer.valueOf(BarRefundDO.SHARE_BY_ITEM).equals(done.getShareMode())) {
+            return want.isEmpty();
+        }
+        Map<Long, Integer> had = new HashMap<>();
+        for (BarRefundItemDO row : refundItemMapper.selectList(BarRefundItemDO::getRefundId, done.getId())) {
+            had.merge(row.getItemId(), nz(row.getQuantity()), Integer::sum);
+        }
+        return had.equals(want);
+    }
+
+    /**
+     * 已结清的单退款之前，问一下增值模块能不能退（BarVoidCheckHook.beforeRefund，现在只有存酒；规矩见类开头"存了酒以后退钱"）。
+     * 告诉它这一次从单上拿掉了哪几杯：
+     * - 按杯退（replay、lines、parts 都有）：勾到的每样单点酒新拿掉几杯 = 这一笔退完以后杯账上钱按杯退满的杯 − 退之前的
+     *   （parts 是这一笔摊到每样酒上的钱；只退了一部分的那杯不算，补偿不拦；以前退过一部分、这一笔接着退满了的这时才算）；
+     * - 退套餐券：一张券一份套餐，那一份下面的每一杯拿掉"每份几杯"（set_qty），setName 带上套餐名；
+     * - 按比例、代金券和手填的券（不带杯）：没有要问的。
+     * 调用时这张单已经锁住、操作编号查过了，这次退款还没写任何东西；没有模块要管就不多查
+     */
+    private void checkRefund(BarOrderDO order, BarPaymentDO payment, BarShareService.Replay replay,
+                             List<BarShareService.Line> lines, Map<Long, Integer> parts) {
+        Collection<BarVoidCheckHook> hooks = applicationContext.getBeansOfType(BarVoidCheckHook.class).values();
+        if (hooks.isEmpty()) {
+            return;
+        }
+        List<BarVoidCheckHook.Cut> cuts = new ArrayList<>();
+        String setName = null;
+        if (replay != null && parts != null && lines != null && !lines.isEmpty()) {
+            Map<Long, BarOrderItemDO> rows = itemMapper.selectList(BarOrderItemDO::getId,
+                            lines.stream().map(BarShareService.Line::itemId).toList())
+                    .stream().collect(Collectors.toMap(BarOrderItemDO::getId, i -> i, (a, b) -> a));
+            for (BarShareService.Line line : lines) {
+                BarShareService.ItemShare x = replay.split().byKey().get(line.itemId());
+                BarOrderItemDO item = rows.get(line.itemId());
+                if (x == null || item == null) {
+                    continue;
+                }
+                int more = replay.takenCupsAfter(x.key(), line.quantity(), parts.getOrDefault(line.itemId(), 0))
+                        - replay.takenCups(x.key());
+                if (more > 0) {
+                    cuts.add(new BarVoidCheckHook.Cut(item, more));
+                }
+            }
+        } else if (Integer.valueOf(BarPaymentDO.METHOD_GROUPON).equals(payment.getMethod())
+                && Integer.valueOf(BarPaymentDO.GROUPON_SET).equals(payment.getGrouponType()) && payment.getGrouponItemId() != null) {
+            setName = payment.getGrouponName() == null || payment.getGrouponName().isBlank() ? "团购套餐" : payment.getGrouponName();
+            for (BarOrderItemDO cup : itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                    .eq(BarOrderItemDO::getOrderId, order.getId()).eq(BarOrderItemDO::getParentId, payment.getGrouponItemId()))) {
+                int cups = nz(cup.getSetQty());
+                if (cups > 0) {
+                    cuts.add(new BarVoidCheckHook.Cut(cup, cups));
+                }
+            }
+        }
+        if (cuts.isEmpty()) {
+            return;
+        }
+        String name = setName;
+        hooks.forEach(hook -> hook.beforeRefund(order, cuts, name));
+    }
+
+    public List<BarRefundDO> getRefundList(Long orderId) {
+        return refundMapper.selectList(new LambdaQueryWrapperX<BarRefundDO>()
+                .eq(BarRefundDO::getOrderId, orderId).orderByAsc(BarRefundDO::getId));
+    }
+
+    /** 某个营业日的退款，晚退的在前 */
+    public List<BarRefundDO> getRefundListByDate(LocalDate bizDate) {
+        return refundMapper.selectList(new LambdaQueryWrapperX<BarRefundDO>()
+                .eq(BarRefundDO::getBizDate, bizDate)
+                .orderByDesc(BarRefundDO::getRefundedAt).orderByDesc(BarRefundDO::getId));
+    }
+
+    // ========== 给退单、赠送、预设优惠用的 ==========
+
+    /** 有扫码在等客人付的时候，单上的东西不能动 */
+    public void requireNoPending(Long orderId) {
+        if (hasPending(orderId)) {
+            throw exception(PAY_HAS_PENDING);
+        }
+    }
+
+    /**
+     * 一张单的合计或优惠变了之后（退单、赠送，改优惠、抹零、用和取消预设优惠）要做的四件事：
+     * 0. 退单后减免自动降（整改 D，见类开头）：手动减免超出给的人的权限了，降到正好够，记一条。要在代金券重算之前做完。
+     * 1. 单上的代金券跟着单子重算抵多少（BarVoucherFit；反结账中也算）。
+     * 2. 单点部分不能变成"收多了"：只有代金券的报"代金券收了 X 元，改完单点只有 Y 元，先退券"；
+     *    还有现金、扫码、手填的，单上没有套餐报"已经收了 X 元，改完之后应收只有 Y 元"，有套餐报"单点已经收了 X 元，改完只有 Y 元"。
+     *    现金、手填收多了要先退款，不拿代金券去顶（见 BarVoucherFit）。
+     * 3. 要是正好收齐了，就结清。
+     * 反结账中的单只做第 0、1 件：可以先多收着（要先退款才能结清），改到正好也要点"结清"。
+     * 调用前这张单必须已经锁住，order 里的合计、套餐部分、折扣、减免、预设优惠、抹零是改完之后的（预设优惠由 totalNotifier 先重算好）。
+     */
+    public void afterTotalChanged(BarOrderDO order) {
+        afterTotalChanged(order, false);
+    }
+
+    /**
+     * 同 {@link #afterTotalChanged(BarOrderDO)}。preview 是"退单赠送的预览"（BarAdjustService.preview，最后整个回滚）：
+     * 正好收齐时不结清（结清要按住班次，没班会开出一班来，预览不开班），别的照做（收多了照样报错，预览把它当原因回出去）
+     */
+    public void afterTotalChanged(BarOrderDO order, boolean preview) {
+        autoLower(order);
+        voucherFit.fit(order);
+        if (BarSettleService.inReopen(order)) {
+            return;
+        }
+        Quote q = quote(order);
+        if (q.getNormalDue() < 0) {
+            throw overpaidAfterChange(order, q);
+        }
+        if (q.getRemaining() == 0 && q.getPaid() > 0 && !preview) {
+            close(order, false);
+        }
+    }
+
+    /**
+     * 已结清的单最后一次结清里每样单点的酒，退款选杯用（结账页的"按杯退"）：结清时收钱的份数、分到多少、还能勾几杯、还剩多少没被扣。
+     * 套餐那一行和套餐里的杯不列（套餐要退：反结账、退券、退单）。没结清的、没有结清记录的老单回空列表
+     */
+    public List<SettleItem> getSettleItems(BarOrderDO order) {
+        List<SettleItem> list = new ArrayList<>();
+        if (order == null || !Integer.valueOf(BarOrderDO.STATUS_PAID).equals(order.getStatus())) {
+            return list;
+        }
+        BarOrderSettleDO settle = settleService.latestSettle(order.getId());
+        if (settle == null) {
+            return list;
+        }
+        BarShareService.Replay replay = shareService.replayOf(settle);
+        for (BarShareService.ItemShare x : replay.split().items()) {
+            if (!x.isNormal() || x.itemId() == null || x.chargeQty() <= 0) {
+                continue;
+            }
+            SettleItem item = new SettleItem();
+            item.setItemId(x.itemId());
+            item.setProductName(x.productName());
+            item.setSpecText(x.specText());
+            item.setOrderedBy(x.userId());
+            item.setChargeQty(x.chargeQty());
+            item.setShare(x.share());
+            item.setRefundableQty(replay.refundableQty(x.key()));
+            item.setRefundable(Math.max(0, replay.left(x.key())));
+            item.setCupRefunded(replay.cupMoneyOf(x.key()));
+            list.add(item);
+        }
+        return list;
+    }
+
+    /**
+     * 结清后的退款从单上"拿掉"了哪几杯（存酒用：拿掉了的不能再从单上存；规矩见类开头"存了酒以后退钱"）。键是订单明细的编号，值是几杯：
+     * - 按杯退满了钱的单点酒：最后一次结清的杯账里，这一行有几杯的钱已经按杯退满了（BarShareService.Replay.takenCups，
+     *   跟"还能勾几杯"用的 fullCups 同一个数：只退了一部分的补偿不算；同一杯分几笔退，退满了才算一杯）；
+     * - 退了券的套餐：结清后退掉的每一张套餐券是一份套餐，下面每一杯拿掉"每份几杯"（set_qty）。
+     * 按比例退的、代金券和手填的券不算（不对应哪样酒）。没有结清记录的（没结清、反结账中）回空：结清前的退款是收错改回，客人还得付。
+     * 存酒用它扣"单上还剩几份"（BarWineService：在单上存、可存几瓶、退单和退款之前的核对），跟这里一个口径。
+     * 在事务里用时，放在查操作编号之后（锁单之后的第一次普通读要留给查操作编号）
+     */
+    public Map<Long, Integer> refundTakenCups(Long orderId) {
+        Map<Long, Integer> taken = new HashMap<>();
+        BarOrderSettleDO settle = orderId == null ? null : settleService.latestSettle(orderId);
+        if (settle == null) {
+            return taken;
+        }
+        BarShareService.Replay replay = shareService.replayOf(settle);
+        // 套餐那一行编号 → 退掉了几份
+        Map<Long, Integer> sets = new HashMap<>();
+        for (BarShareService.ItemShare x : replay.split().items()) {
+            if (x.itemId() == null) {
+                continue;
+            }
+            if (x.isNormal()) {
+                int cups = replay.takenCups(x.key());
+                if (cups > 0) {
+                    taken.merge(x.itemId(), cups, Integer::sum);
+                }
+            } else if (x.isSet()) {
+                int n = replay.couponSetsOf(x.key());
+                if (n > 0) {
+                    sets.merge(x.itemId(), n, Integer::sum);
+                }
+            }
+        }
+        if (!sets.isEmpty()) {
+            for (BarOrderItemDO cup : itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                    .eq(BarOrderItemDO::getOrderId, orderId).in(BarOrderItemDO::getParentId, sets.keySet()))) {
+                int cups = Math.multiplyExact(sets.getOrDefault(cup.getParentId(), 0), nz(cup.getSetQty()));
+                if (cups > 0) {
+                    taken.merge(cup.getId(), cups, Integer::sum);
+                }
+            }
+        }
+        return taken;
+    }
+
+    public List<BarPaymentDO> getPaymentList(Long orderId) {
+        return paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                .eq(BarPaymentDO::getOrderId, orderId).orderByAsc(BarPaymentDO::getId));
+    }
+
+    /**
+     * 单上的团购套餐（给结账页的团购券面板用）：每一行套餐的团购价、还剩几份没退、收了几张还有效的券、第几轮点的。
+     * 全退掉了的不列。按点的先后排
+     */
+    public List<SetLine> getSetLines(Long orderId) {
+        List<SetLine> lines = new ArrayList<>();
+        if (orderId == null) {
+            return lines;
+        }
+        List<BarOrderItemDO> sets = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                .eq(BarOrderItemDO::getOrderId, orderId)
+                .eq(BarOrderItemDO::getKind, BarOrderItemDO.KIND_SET)
+                .orderByAsc(BarOrderItemDO::getId));
+        if (sets.isEmpty()) {
+            return lines;
+        }
+        Set<Long> batchIds = sets.stream().map(BarOrderItemDO::getBatchId).filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, Integer> batchNos = batchIds.isEmpty() ? new HashMap<>() : batchMapper.selectList(BarOrderBatchDO::getId, batchIds)
+                .stream().collect(Collectors.toMap(BarOrderBatchDO::getId, b -> nz(b.getBatchNo()), (a, b) -> a));
+        Map<Long, Integer> recorded = couponQuery.recordedByItem(orderId);
+        for (BarOrderItemDO item : sets) {
+            int live = nz(item.getQuantity()) - nz(item.getVoidQuantity());
+            if (live <= 0) {
+                continue;
+            }
+            SetLine line = new SetLine();
+            line.setItemId(item.getId());
+            line.setGrouponId(item.getGrouponId());
+            line.setPlatform(item.getGrouponPlatform());
+            line.setName(item.getProductName());
+            line.setUnitPrice(nz(item.getUnitPrice()));
+            line.setLiveQty(live);
+            line.setCouponCount(recorded.getOrDefault(item.getId(), 0));
+            line.setBatchNo(batchNos.get(item.getBatchId()));
+            lines.add(line);
+        }
+        return lines;
+    }
+
+    // ========== 内部用的 ==========
+
+    /** 一笔钱到账了：已收加上去，收齐了就结清（clearTable 时顺手清台）。调用前这张单必须已经锁住 */
+    private void received(BarOrderDO order, int amount, boolean clearTable) {
+        int paid = Math.addExact(nz(order.getPaidAmount()), amount);
+        BarOrderDO update = new BarOrderDO();
+        update.setId(order.getId());
+        update.setPaidAmount(paid);
+        orderMapper.updateById(update);
+        order.setPaidAmount(paid);
+        // 6.2 按品分账、客人扫码自己付的：收齐了也不自动结清（客人还坐着、还会再点），等店员点"已付清 · 结束"
+        if (Boolean.TRUE.equals(KEEP_OPEN.get())) {
+            return;
+        }
+        closeIfDone(order, clearTable);
+    }
+
+    /** 这一次收款收齐了也先不结清（按品分账、客人扫码自己付）。只在当前这一次调用里有效 */
+    private static final ThreadLocal<Boolean> KEEP_OPEN = new ThreadLocal<>();
+
+    /** 收齐了（还差是 0、单点没多收，也就是每一份套餐都收了自己的券）就结清。调用前这张单必须已经锁住 */
+    private void closeIfDone(BarOrderDO order, boolean clearTable) {
+        Quote q = quote(order);
+        if (q.getRemaining() == 0 && q.getNormalDue() >= 0) {
+            close(order, clearTable);
+        }
+    }
+
+    /**
+     * 结清：按住班次（没班自动开一班），状态改成已结账，记下结清时的应收、哪一班、几点，写一条结清记录（带上套餐部分、团购优惠）。
+     * 桌子还占着，要点"清台"才空；clearTable 而且还占着桌时顺手清台（结清并清台）。调用前这张单必须已经锁住
+     */
+    private void close(BarOrderDO order, boolean clearTable) {
+        Quote q = quote(order);
+        // 防御：每一份套餐都要收了自己的券才能结（调用的地方都先查过了）
+        if (q.getSetDue() != 0) {
+            throw exception(GROUPON_SET_PENDING, pendingSetName(order.getId()));
+        }
+        BarShiftLock.Held held = shiftLock.hold("结清");
+        LocalDateTime now = LocalDateTime.now();
+        int payable = q.getPayable();
+        LambdaUpdateWrapper<BarOrderDO> update = new LambdaUpdateWrapper<BarOrderDO>()
+                .eq(BarOrderDO::getId, order.getId())
+                .set(BarOrderDO::getStatus, BarOrderDO.STATUS_PAID)
+                .set(BarOrderDO::getPayAmount, payable)
+                .set(BarOrderDO::getClosedShiftId, held.id())
+                .set(BarOrderDO::getClosedAt, now);
+        if (clearTable && order.getOpenKey() != null) {
+            update.set(BarOrderDO::getOpenKey, null)
+                    .set(BarOrderDO::getClearedAt, now)
+                    .set(BarOrderDO::getClearedBy, SecurityFrameworkUtils.getLoginUserId());
+            order.setOpenKey(null);
+        }
+        orderMapper.update(null, update);
+        // 6.2 搭台：这张桌上还有别的单没结的，结清的这一张自己离桌（不进待清台）；它占着主单的位置就让给还没结的里最早的一张
+        if (order.getOpenKey() != null) {
+            List<BarOrderDO> others = orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+                    .eq(BarOrderDO::getTableId, order.getTableId()).isNotNull(BarOrderDO::getOpenKey)
+                    .ne(BarOrderDO::getId, order.getId()).eq(BarOrderDO::getStatus, BarOrderDO.STATUS_OPEN)
+                    .orderByAsc(BarOrderDO::getId));
+            if (!others.isEmpty()) {
+                boolean wasMain = order.getTableId().equals(order.getOpenKey());
+                orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                        .eq(BarOrderDO::getId, order.getId())
+                        .set(BarOrderDO::getOpenKey, null)
+                        .set(BarOrderDO::getClearedAt, now)
+                        .set(BarOrderDO::getClearedBy, SecurityFrameworkUtils.getLoginUserId()));
+                order.setOpenKey(null);
+                if (wasMain) {
+                    orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                            .eq(BarOrderDO::getId, others.get(0).getId())
+                            .set(BarOrderDO::getOpenKey, order.getTableId()));
+                }
+            }
+        }
+        order.setStatus(BarOrderDO.STATUS_PAID);
+        order.setPayAmount(payable);
+        order.setClosedShiftId(held.id());
+        order.setClosedAt(now);
+        // 结清记录按结清那一刻的样子写：合计、优惠、套餐部分、团购优惠、应收、每样酒，班次、营业日、几点
+        settleService.record(order, held, now);
+    }
+
+    /** 单点部分收了多少（净）：已收 − 套餐券收的。代金券、现金、扫码、手填都在这里 */
+    private static int normalPaid(BarOrderDO order) {
+        return nz(order.getPaidAmount()) - nz(order.getRefundAmount()) - nz(order.getGrouponPaid());
+    }
+
+    /**
+     * 现金、收款码、手填（还有单点还差不够用的代金券）要收的比单点还差多：说清楚为什么收不进。
+     * 单点多收着（只在反结账中）："多收了 X 元，先退款"；单点收齐了、有套餐还没收券："双人特调 还没收券"；
+     * 单点还差一些、有套餐还没收券："最多收 X 元，双人特调 还没收券"；单上没有套餐待收："收多了，只差 X 元"
+     */
+    private ServiceException normalTooMuch(BarOrderDO order, Quote q) {
+        int d = q.getNormalDue();
+        if (d < 0) {
+            return exception(PAY_OVERPAID, yuan(-d));
+        }
+        if (q.getSetDue() > 0) {
+            String name = pendingSetName(order.getId());
+            return d == 0 ? exception(GROUPON_SET_PENDING, name) : exception(GROUPON_PAY_OVER_NORMAL, yuan(d), name);
+        }
+        return exception(PAY_AMOUNT_TOO_MUCH, yuan(d));
+    }
+
+    /** 退单、赠送、改优惠之后单点部分多收了，说清楚为什么这一下做不了（见 afterTotalChanged） */
+    private ServiceException overpaidAfterChange(BarOrderDO order, Quote q) {
+        int voucherPrice = couponQuery.activeVouchers(order.getId()).stream().mapToInt(v -> nz(v.getAmount())).sum();
+        int normalPaid = q.getPaid() - q.getGrouponPaid();
+        int nw = normalPayable(q.getTotal() - q.getGrouponAmount(), q.getDiscountRate(), q.getReduceAmount(), q.getPromoOff(), q.isWipeZero());
+        // 单点部分只收了代金券：售价都抵不满了，只能先退券
+        if (voucherPrice > 0 && normalPaid - voucherPrice <= 0) {
+            return exception(GROUPON_VOUCHER_UNCOVERED, yuan(voucherPrice), yuan(nw));
+        }
+        if (q.getGrouponAmount() == 0) {
+            return exception(ADJUST_OVERPAID, yuan(q.getPaid()), yuan(q.getPayable()));
+        }
+        return exception(GROUPON_NORMAL_OVERPAID, yuan(normalPaid), yuan(nw - q.getGrouponOff()));
+    }
+
+    /** 单上第一份还没收满券的套餐叫什么（"双人特调 还没收券"用）。找不到就写"团购套餐" */
+    private String pendingSetName(Long orderId) {
+        return getSetLines(orderId).stream()
+                .filter(s -> s.getCouponCount() < s.getLiveQty())
+                .map(SetLine::getName)
+                .filter(Objects::nonNull)
+                .findFirst().orElse("团购套餐");
+    }
+
+    /** 这一次要记的几张团购券：记法、平台、项目、套餐那一行、名字、券面（代金券才有），每张多少钱 */
+    private record CouponPlan(int type, Integer platform, Long grouponId, Long itemId, String name, Integer face, int[] amounts) {
+    }
+
+    /** 套餐券：单上这一行套餐，每张记这一行下单时的团购价。张数不超过没退的份数 − 已收的；钱不超过整单还差 */
+    private CouponPlan planSet(BarOrderDO order, Quote q, Long itemId, int n) {
+        BarOrderItemDO item = itemId == null ? null : itemMapper.selectById(itemId);
+        if (item == null || !order.getId().equals(item.getOrderId())) {
+            throw exception(ADJUST_ITEM_NOT_EXISTS);
+        }
+        if (BarOrderItemDO.kindOf(item.getKind()) != BarOrderItemDO.KIND_SET) {
+            throw exception(GROUPON_INVALID, "这一行不是团购套餐");
+        }
+        int left = nz(item.getQuantity()) - nz(item.getVoidQuantity()) - couponQuery.recordedOf(order.getId(), itemId);
+        if (n > left) {
+            throw exception(GROUPON_SET_FULL, Math.max(0, left));
+        }
+        int unit = nz(item.getUnitPrice());
+        if ((long) unit * n > q.getRemaining()) {
+            throw exception(GROUPON_SET_OVER, yuan(q.getRemaining()), n);
+        }
+        int[] amounts = new int[n];
+        Arrays.fill(amounts, unit);
+        return new CouponPlan(BarPaymentDO.GROUPON_SET, item.getGrouponPlatform(), item.getGrouponId(), itemId,
+                cut(item.getProductName()), null, amounts);
+    }
+
+    /**
+     * 代金券：店里启用着的代金券，每张记售价。单点部分收齐了（或者多收着）就不收了。
+     * 能放下几张看"单点应收 − 单点已收"（单点已收里代金券按售价算）= 单点还差 + 已有代金券多抵的那部分（订单的团购优惠）：
+     * 也就是假设单上已有的代金券都缩回售价，单点部分还能按售价收多少。售价合计比它多的不能用（不然客人付的券价比单点应收还多）：
+     * 一张都放不下的提示改记手填，放得下几张的说最多几张。放得下的，记完先记的那几张往回缩给它让地方（BarVoucherFit.fitAfterRecord），
+     * 所以一张一张记跟一次记几张结果一样（单点 130 两张 58 代 100：一次记两张，或者先记一张、还差 30 再记一张，都是抵 72、58）
+     */
+    private CouponPlan planVoucher(BarOrderDO order, Quote q, Long grouponId, int n) {
+        BarGrouponDO g = grouponId == null ? null : grouponMapper.selectById(grouponId);
+        if (g == null) {
+            throw exception(GROUPON_NOT_EXISTS);
+        }
+        if (!Boolean.TRUE.equals(g.getEnabled())) {
+            throw exception(GROUPON_DISABLED, g.getName());
+        }
+        if (!Integer.valueOf(BarGrouponDO.TYPE_VOUCHER).equals(g.getType())) {
+            throw exception(GROUPON_INVALID, g.getName() + " 不是代金券");
+        }
+        int price = nz(g.getPrice());
+        int d = q.getNormalDue();
+        // 单点部分已经收齐（只剩套餐待收）或者多收着：跟现金一样说清楚
+        if (d <= 0) {
+            throw normalTooMuch(order, q);
+        }
+        // 单点部分还能按售价收多少 = 单点还差 + 已有代金券多抵的那部分（= 单点应收 − 单点已收，代金券按售价算）
+        long room = (long) d + q.getGrouponOff();
+        if ((long) price * n > room) {
+            long fits = room / price;
+            if (fits >= 1) {
+                throw exception(GROUPON_VOUCHER_FEW, g.getName(), fits);
+            }
+            throw exception(GROUPON_VOUCHER_SHORT, q.getGrouponAmount() > 0 ? "单点" : "", yuan(d), n, yuan(price));
+        }
+        int[] amounts = new int[n];
+        Arrays.fill(amounts, price);
+        int face = g.getFace() == null ? price : Math.max(price, g.getFace());
+        return new CouponPlan(BarPaymentDO.GROUPON_VOUCHER, g.getPlatform(), g.getId(), null, cut(g.getName()), face, amounts);
+    }
+
+    /** 手填：没建项目的券。平台、张数、一共多少由店员填；几张平分，零头放第一张。只收单点部分 */
+    private CouponPlan planManual(BarOrderDO order, Quote q, Integer platform, Integer amount, int n) {
+        if (platform == null || (platform != BarGrouponDO.PLATFORM_MEITUAN && platform != BarGrouponDO.PLATFORM_DOUYIN)) {
+            throw exception(GROUPON_INVALID, "请选美团或抖音");
+        }
+        if (amount == null || amount <= 0) {
+            throw exception(GROUPON_INVALID, "金额要大于 0");
+        }
+        if (amount < n) {
+            throw exception(GROUPON_INVALID, "每张至少 0.01 元");
+        }
+        if (amount > q.getNormalDue()) {
+            throw normalTooMuch(order, q);
+        }
+        return new CouponPlan(BarPaymentDO.GROUPON_MANUAL, platform, null, null, null, null, BarGrouponMath.splitEven(amount, n));
+    }
+
+    /**
+     * 券码洗一遍：去掉所有空白，洗完是空的不算；最多 n 个，每个 4 到 100 个字，同一次里不能重复。按字排好返回
+     */
+    private static List<String> cleanCodes(List<String> raw, int n) {
+        List<String> codes = new ArrayList<>();
+        if (raw != null) {
+            for (String r : raw) {
+                String code = BarGrouponMath.cleanCode(r);
+                if (code != null) {
+                    codes.add(code);
+                }
+            }
+        }
+        if (codes.size() > n) {
+            throw exception(GROUPON_INVALID, "券码最多填 " + n + " 个");
+        }
+        Set<String> seen = new HashSet<>();
+        for (String code : codes) {
+            int length = code.codePointCount(0, code.length());
+            if (length < CODE_MIN || length > CODE_MAX) {
+                throw exception(GROUPON_INVALID, "券码要 " + CODE_MIN + " 到 " + CODE_MAX + " 位：" + BarGrouponMath.codeTail(code));
+            }
+            if (!seen.add(code)) {
+                throw exception(GROUPON_CODE_DUP, BarGrouponMath.codeTail(code));
+            }
+        }
+        Collections.sort(codes);
+        return codes;
+    }
+
+    /** "这张券 …789012 在 11-29 A3 收过"：哪个营业日、哪张桌 */
+    private ServiceException codeUsed(String code, BarPaymentDO used) {
+        LocalDate day = used.getBizDate() != null ? used.getBizDate()
+                : used.getPaidAt() != null ? used.getPaidAt().toLocalDate()
+                : used.getCreateTime() != null ? used.getCreateTime().toLocalDate() : null;
+        BarOrderDO where = used.getOrderId() == null ? null : orderMapper.selectById(used.getOrderId());
+        String table = where == null || where.getTableNo() == null ? "" : where.getTableNo();
+        String text = ((day == null ? "" : day.format(DAY)) + " " + table).trim();
+        return exception(GROUPON_CODE_USED, BarGrouponMath.codeTail(code), text.isEmpty() ? "别的桌" : text);
+    }
+
+    /**
+     * 插的时候撞了券码的唯一索引：别的桌刚记了同一张券（普通读看不到别人刚提交的）。
+     * 用加锁读找出那一张（唯一索引保证还有效的最多一张），报跟先查到时同一句；万一找不到（刚又被退掉了），写"别的桌"
+     */
+    private ServiceException codeClash(String code) {
+        BarPaymentDO other = paymentMapper.selectOne(new LambdaQueryWrapperX<BarPaymentDO>()
+                .eq(BarPaymentDO::getCouponCode, code)
+                .eq(BarPaymentDO::getCouponActive, BarPaymentDO.COUPON_ACTIVE)
+                .last("FOR SHARE"));
+        return other != null ? codeUsed(code, other) : exception(GROUPON_CODE_USED, BarGrouponMath.codeTail(code), "别的桌");
+    }
+
+    /** 撞的是不是券码那个唯一索引（不是操作编号那个） */
+    private static boolean isCouponKey(DuplicateKeyException e) {
+        for (Throwable t = e; t != null; t = t.getCause() == t ? null : t.getCause()) {
+            if (t.getMessage() != null && t.getMessage().contains(COUPON_KEY)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 防重复时算不算同一次团购券：同一张单、同一种记法、同样张数；套餐是同一行、代金券是同一个项目、手填是同一个平台同样金额。
+     * done 是那个操作编号所在的那一笔（同一次的第一张）
+     */
+    private boolean sameGroupon(BarPaymentDO done, Long orderId, Integer type, Long itemId, Long grouponId,
+                                Integer platform, int n, Integer amount) {
+        if (!orderId.equals(done.getOrderId()) || !Integer.valueOf(BarPaymentDO.METHOD_GROUPON).equals(done.getMethod())
+                || type == null || !type.equals(done.getGrouponType())) {
+            return false;
+        }
+        List<BarPaymentDO> batch = couponQuery.batch(done.getId());
+        if (batch.size() != n) {
+            return false;
+        }
+        if (type == BarPaymentDO.GROUPON_SET) {
+            return Objects.equals(itemId, done.getGrouponItemId());
+        }
+        if (type == BarPaymentDO.GROUPON_VOUCHER) {
+            return Objects.equals(grouponId, done.getGrouponId());
+        }
+        return Objects.equals(platform, done.getGrouponPlatform()) && amount != null
+                && amount == batch.stream().mapToInt(p -> nz(p.getAmount())).sum();
+    }
+
+    // ========== 6.2：订单里原位处理（不回桌台、不反结账） ==========
+
+    /**
+     * 原位全退冲回：把一张已结清的单收到的钱，按原来的方式全部退回去，单子还是已结清。返回这次一共退了多少分。
+     * 每一笔照 refund 的规矩走（按比例扣业绩和提成、团购券整张退、存了酒的先作废、扫码的没有通道时不能退），
+     * 一个事务做完：有一笔退不了，整个不退。requestId 是这次操作的编号，每一笔退款用它派生出自己的编号，重做不会多退。
+     */
+    public int refundAll(Long orderId, String reason, String requestId) {
+        Integer total = transactionTemplate.execute(tx -> {
+            // 锁单是第一件事
+            BarOrderDO order = orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
+                    .eq(BarOrderDO::getId, orderId).last("FOR UPDATE"));
+            if (order == null) {
+                throw exception(REFUND_ORDER_INVALID);
+            }
+            if (order.getStatus() != BarOrderDO.STATUS_PAID) {
+                throw exception(INPLACE_NOT_SETTLED);
+            }
+            List<BarPaymentDO> list = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                    .eq(BarPaymentDO::getOrderId, orderId).eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
+                    .orderByAsc(BarPaymentDO::getId));
+            int sum = 0;
+            for (BarPaymentDO p : list) {
+                int left = p.getAmount() - nz(p.getRefundedAmount());
+                if (left <= 0) {
+                    continue;
+                }
+                refund(p.getId(), left, reason, derivedRequestId(requestId, p.getId()), null, true);
+                sum += left;
+            }
+            // 这张单上签了还没回款的，一起作废（单子都冲回了，不用再回款）
+            if (nz(order.getCreditAmount()) > 0) {
+                creditMapper.update(null, new LambdaUpdateWrapper<BarCreditTabDO>()
+                        .eq(BarCreditTabDO::getOrderId, orderId).eq(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_UNPAID)
+                        .set(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_VOID));
+                orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                        .eq(BarOrderDO::getId, orderId).set(BarOrderDO::getCreditAmount, 0));
+            }
+            return sum;
+        });
+        return total == null ? 0 : total;
+    }
+
+    /** 从一次操作的编号派生出其中一笔的编号（不超过 36 个字，同一次操作同一笔永远是同一个） */
+    private static String derivedRequestId(String requestId, Long paymentId) {
+        if (requestId == null) {
+            return null;
+        }
+        String tail = requestId.length() > 24 ? requestId.substring(requestId.length() - 24) : requestId;
+        return tail + "-" + Long.toString(paymentId, 36);
+    }
+
+    /**
+     * 原位改收款方式：结清了的单，某一笔手滑点错了现金、微信、支付宝，直接改过来。
+     * 渠道实收、现金账、交班单都是照收款记录上的方式现算的，改了这一笔就都跟着对了；改一次记一行（bar_pay_method_log）。
+     * 规矩（Claude 照交接文档定的，等用户核对）：只在现金、微信、支付宝之间改；退过款的不改；这一笔所在的班交了就不能改
+     * （交了的班的应有现金不能被悄悄改掉）；接上真支付通道以后，通道收的钱、要改成通道收的都不行（钱真的从通道走了）。
+     */
+    public void changeMethod(Long paymentId, Integer method, String requestId) {
+        Long orderId = requirePayment(paymentId).getOrderId();
+        transactionTemplate.executeWithoutResult(tx -> {
+            BarOrderDO order = orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
+                    .eq(BarOrderDO::getId, orderId).last("FOR UPDATE"));
+            if (order == null) {
+                throw exception(REFUND_ORDER_INVALID);
+            }
+            if (requestId != null) {
+                BarPayMethodLogDO done = methodLogMapper.selectOne(BarPayMethodLogDO::getRequestId, requestId);
+                if (done != null) {
+                    if (done.getPaymentId().equals(paymentId) && done.getToMethod().equals(method)) {
+                        return;
+                    }
+                    throw exception(REQUEST_ID_REUSED);
+                }
+            }
+            if (order.getStatus() != BarOrderDO.STATUS_PAID) {
+                throw exception(INPLACE_NOT_SETTLED);
+            }
+            BarPaymentDO payment = requirePayment(paymentId);
+            if (payment.getStatus() != BarPaymentDO.STATUS_RECEIVED) {
+                throw exception(REFUND_PAYMENT_NOT_RECEIVED);
+            }
+            if (!changeable(payment.getMethod()) || !changeable(method)) {
+                throw exception(INPLACE_METHOD_INVALID);
+            }
+            if (payment.getMethod().equals(method)) {
+                throw exception(INPLACE_METHOD_SAME);
+            }
+            if (nz(payment.getRefundedAmount()) != 0) {
+                throw exception(INPLACE_METHOD_REFUNDED);
+            }
+            if (!fakePay && (isScan(payment.getMethod()) || isScan(method))) {
+                throw exception(INPLACE_METHOD_CHANNEL);
+            }
+            BarShiftLock.Held held = shiftLock.holdIfOpen();
+            if (held == null || !held.id().equals(payment.getShiftId())) {
+                throw exception(INPLACE_METHOD_SHIFT);
+            }
+            BarPayMethodLogDO log = new BarPayMethodLogDO();
+            log.setOrderId(orderId);
+            log.setPaymentId(paymentId);
+            log.setFromMethod(payment.getMethod());
+            log.setToMethod(method);
+            log.setAmount(payment.getAmount());
+            log.setChangedBy(SecurityFrameworkUtils.getLoginUserId());
+            log.setChangedAt(LocalDateTime.now());
+            log.setShiftId(held.id());
+            log.setRequestId(requestId);
+            methodLogMapper.insert(log);
+            BarPaymentDO upd = new BarPaymentDO();
+            upd.setId(paymentId);
+            upd.setMethod(method);
+            paymentMapper.updateById(upd);
+        });
+    }
+
+    private static boolean changeable(Integer method) {
+        return method != null && (method == BarPaymentDO.METHOD_CASH || isScan(method));
+    }
+
+    /** 6.2 低消补差怎么算只在这一处（搭台的按整桌算） */
+    @Resource
+    private BarMinSpendService minSpendService;
+
+    // ========== 6.2：预订定金 ==========
+
+    /** 预订定金那一笔收款的备注：靠它认出哪一笔是定金 */
+    static final String DEPOSIT_REMARK = "预订定金";
+
+    /**
+     * 把预订定金记成这张单的一笔收款（预订到店开台、爽约没收时由 BarReservationService 调）。返回这一笔收款的编号。
+     * 定金是早先收的微信、支付宝，这里直接记成已收到（不出码）；实收算在现在这一班、这个营业日。不触发自动结清。
+     * kind：1 到店开的单 2 爽约没收记成的单，记在单上（reserve_kind）。
+     * 单上的 deposit_amount 一直等于定金还留在这张单里的那部分：定金那一笔退了多少，它跟着减多少（见 refund）。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Long recordDeposit(Long orderId, Integer method, int amount, int kind) {
+        BarOrderDO order = lockOrder(orderId);
+        requireOpen(order);
+        BarShiftLock.Held held = shiftLock.hold(DEPOSIT_REMARK);
+        BarPaymentDO payment = new BarPaymentDO();
+        payment.setOrderId(orderId);
+        payment.setMethod(method);
+        payment.setAmount(amount);
+        payment.setStatus(BarPaymentDO.STATUS_RECEIVED);
+        payment.setRemark(DEPOSIT_REMARK);
+        payment.setClearTable(false);
+        payment.setReceivedBy(SecurityFrameworkUtils.getLoginUserId());
+        payment.setPaidAt(LocalDateTime.now());
+        payment.setShiftId(held.id());
+        payment.setBizDate(held.bizDate());
+        paymentMapper.insert(payment);
+        orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                .eq(BarOrderDO::getId, orderId)
+                .set(BarOrderDO::getPaidAmount, nz(order.getPaidAmount()) + amount)
+                .set(BarOrderDO::getDepositAmount, nz(order.getDepositAmount()) + amount)
+                .set(BarOrderDO::getReserveKind, kind));
+        return payment.getId();
+    }
+
+    /**
+     * 带着定金的单结清：定金比消费还多的（单点多收了），把多的那一截从定金那一笔里退回去，再结清。返回退了多少分（不用退是 0）。
+     * 多收的不是定金造成的（单上没有定金、定金那一笔不够退），照旧报"多收了 X 元，先退款"。人人能点（退的只能是定金多出来的那一截）。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public int settleWithDeposit(Long orderId) {
+        BarOrderDO order = lockOpenOrder(orderId);
+        if (hasPending(orderId)) {
+            throw exception(PAY_HAS_PENDING);
+        }
+        Quote q = quote(order);
+        int excess = Math.max(0, -q.getNormalDue());
+        if (excess > 0) {
+            BarPaymentDO dep = nz(order.getDepositAmount()) <= 0 ? null : paymentMapper.selectOne(new LambdaQueryWrapperX<BarPaymentDO>()
+                    .eq(BarPaymentDO::getOrderId, orderId).eq(BarPaymentDO::getRemark, DEPOSIT_REMARK)
+                    .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED).orderByDesc(BarPaymentDO::getId).last("LIMIT 1"));
+            if (dep == null || dep.getAmount() - nz(dep.getRefundedAmount()) < excess) {
+                throw exception(PAY_OVERPAID, yuan(excess));
+            }
+            refund(dep.getId(), excess, "定金退余款", null, null, null);
+        }
+        settle(orderId, false);
+        return excess;
+    }
+
+    // ========== 6.2：低消 ==========
+
+    /** 免低消、取消免低消。跟打折一样是让利，要岗位"最多优惠到"不是不许优惠的人（店主一定行）：这里用退款权限把关（Claude 定的，等用户核对） */
+    @Transactional(rollbackFor = Exception.class)
+    public void waiveMinSpend(Long orderId, boolean waived) {
+        BarOrderDO order = lockOrder(orderId);
+        requireOpen(order);
+        orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                .eq(BarOrderDO::getId, orderId)
+                .set(BarOrderDO::getMinWaived, waived)
+                .set(BarOrderDO::getMinWaivedBy, waived ? SecurityFrameworkUtils.getLoginUserId() : null));
+    }
+
+    // ========== 6.2：按品分账 ==========
+
+    /**
+     * 按品分账：勾几样酒先付掉（几个人各付各的）。返回这一笔收款的编号。
+     * 钱的算法不变：这一笔就是一笔普通的收款，金额是这几行现在收钱的那部分（单价 × 没退没送的份数，减掉预设优惠让的），
+     * 比单点还差的多就只收还差的（打过折、收过一部分的单会这样）。现金当场把这几行标成已付；扫码的等到账再标。
+     * 收齐了也不自动结清（客人还坐着、还会再点）：等店员点"已付清 · 结束"（/bar/pay/settle）。
+     * 只能勾单点的、没付过的、还在收钱的行；团购套餐不行（它只收自己的券）。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Long payItems(Long orderId, Integer method, List<Long> itemIds, String requestId) {
+        BarOrderDO order = lockOrder(orderId);
+        if (itemIds == null || itemIds.isEmpty()) {
+            throw exception(SPLIT_ITEMS_EMPTY);
+        }
+        List<Long> ids = itemIds.stream().distinct().sorted().toList();
+        String mark = ids.stream().map(String::valueOf).collect(Collectors.joining(","));
+        if (requestId != null) {
+            BarPaymentDO done = paymentMapper.selectOne(BarPaymentDO::getRequestId, requestId);
+            if (done != null) {
+                if (done.getOrderId().equals(orderId) && mark.equals(done.getMarkItems())) {
+                    return done.getId();
+                }
+                throw exception(REQUEST_ID_REUSED);
+            }
+        }
+        requireOpen(order);
+        int sum = 0;
+        for (Long id : ids) {
+            BarOrderItemDO item = itemMapper.selectById(id);
+            int charge = item == null ? 0 : nz(item.getQuantity()) - nz(item.getVoidQuantity()) - nz(item.getGiftQuantity());
+            if (item == null || !orderId.equals(item.getOrderId()) || BarOrderItemDO.kindOf(item.getKind()) != BarOrderItemDO.KIND_NORMAL
+                    || Boolean.TRUE.equals(item.getPaidMark()) || charge <= 0) {
+                throw exception(SPLIT_ITEMS_INVALID);
+            }
+            sum += nz(item.getUnitPrice()) * charge - nz(item.getPromoOff());
+        }
+        Quote q = quote(order);
+        int amount = Math.min(sum, q.getNormalDue());
+        if (amount <= 0) {
+            throw exception(SPLIT_NOTHING_DUE);
+        }
+        Long paymentId;
+        KEEP_OPEN.set(true);
+        try {
+            paymentId = pay(orderId, method, amount, null, false, requestId);
+        } finally {
+            KEEP_OPEN.remove();
+        }
+        BarPaymentDO upd = new BarPaymentDO();
+        upd.setId(paymentId);
+        upd.setMarkItems(mark);
+        paymentMapper.updateById(upd);
+        if (!isScan(method)) {
+            markPaidItems(mark);
+        }
+        return paymentId;
+    }
+
+    private void markPaidItems(String mark) {
+        if (mark == null || mark.isBlank()) {
+            return;
+        }
+        for (String id : mark.split(",")) {
+            BarOrderItemDO upd = new BarOrderItemDO();
+            upd.setId(Long.valueOf(id));
+            upd.setPaidMark(true);
+            itemMapper.updateById(upd);
+        }
+    }
+
+    // ========== 6.2：签单挂账 ==========
+    // 签单 ≠ 实收。签的时候不记收款，只在签单账本（bar_credit_tab）里记一条、单上记着签了多少（credit_amount），这张单照常结清；
+    // 回款时才在这张单上补一笔真的收款（方式是回款用的，营业日、班次是回款那天的）。所以实收、各渠道、交班单、记账都只在回款那天多出这笔钱。
+    // 业绩、提成、单数：签单那天不算，回款那天才算（2026-12-10 照 Gemini 验收第 3 项改的；原来是签单那天就算，老板看板上实收和业绩对不上）。
+    // 一张单先收了一部分再签的：收到的那部分当天算实收，但整张单的业绩等回款那天一起算。团购套餐不能签单（要先收它自己的券）。
+    // 有签单没回款的单不能反结账（先回款，或者原位全退把签单一起作废）。
+
+    /**
+     * 签单挂账：把这张单单点部分还差的钱全部签掉，这张单就此结清（不清台）。返回签单的编号。
+     * signer：谁签的（称呼）；note：备注。人人能点（签了谁、多少、谁经手的都记着，老板在看板"签单未回"里看得到）。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Long signCredit(Long orderId, String signer, String note, String requestId) {
+        BarOrderDO order = lockOrder(orderId);
+        if (requestId != null) {
+            BarCreditTabDO done = creditMapper.selectOne(BarCreditTabDO::getRequestId, requestId);
+            if (done != null) {
+                if (done.getOrderId().equals(orderId)) {
+                    return done.getId();
+                }
+                throw exception(REQUEST_ID_REUSED);
+            }
+        }
+        requireOpen(order);
+        String who = signer == null ? "" : signer.trim();
+        if (who.isEmpty()) {
+            throw exception(CREDIT_SIGNER_EMPTY);
+        }
+        if (hasPending(orderId)) {
+            throw exception(PAY_HAS_PENDING);
+        }
+        Quote q = quote(order);
+        if (q.getSetDue() > 0) {
+            throw exception(CREDIT_SET_FIRST);
+        }
+        int amount = q.getNormalDue();
+        if (amount <= 0) {
+            throw exception(CREDIT_NOTHING);
+        }
+        BarShiftLock.Held held = shiftLock.hold("签单");
+        BarCreditTabDO tab = new BarCreditTabDO();
+        tab.setOrderId(orderId);
+        tab.setTableNo(order.getTableNo());
+        tab.setSigner(who.substring(0, Math.min(32, who.length())));
+        tab.setAmount(amount);
+        tab.setNote(note == null || note.isBlank() ? null : note.trim().substring(0, Math.min(100, note.trim().length())));
+        tab.setStatus(BarCreditTabDO.STATUS_UNPAID);
+        tab.setSignedBy(SecurityFrameworkUtils.getLoginUserId());
+        tab.setSignedAt(LocalDateTime.now());
+        tab.setShiftId(held.id());
+        tab.setBizDate(held.bizDate());
+        tab.setRequestId(requestId);
+        try {
+            creditMapper.insert(tab);
+        } catch (DuplicateKeyException e) {
+            throw exception(REQUEST_ID_REUSED);
+        }
+        int credit = nz(order.getCreditAmount()) + amount;
+        orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                .eq(BarOrderDO::getId, orderId).set(BarOrderDO::getCreditAmount, credit));
+        order.setCreditAmount(credit);
+        close(order, false);
+        return tab.getId();
+    }
+
+    /**
+     * 签单回款：按回款的方式（1 微信 2 支付宝 3 现金）在那张单上补一笔真的收款，今天的实收、这一班的账就多了这笔钱。
+     * 要交班权限（管钱的人）。扫码的现在是直接记到账（没有通道）；接上真支付通道以后，微信、支付宝的回款要走通道的收款码。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void repayCredit(Long tabId, Integer method, String requestId) {
+        BarCreditTabDO seen = tabId == null ? null : creditMapper.selectById(tabId);
+        if (seen == null) {
+            throw exception(CREDIT_NOT_EXISTS);
+        }
+        BarOrderDO order = lockOrder(seen.getOrderId());
+        BarCreditTabDO tab = creditMapper.selectById(tabId);
+        if (requestId != null) {
+            BarPaymentDO done = paymentMapper.selectOne(BarPaymentDO::getRequestId, requestId);
+            if (done != null) {
+                if (done.getId().equals(tab.getRepaidPaymentId())) {
+                    return;
+                }
+                throw exception(REQUEST_ID_REUSED);
+            }
+        }
+        if (tab.getStatus() != BarCreditTabDO.STATUS_UNPAID) {
+            throw exception(CREDIT_NOT_UNPAID);
+        }
+        if (method == null || method < BarPaymentDO.METHOD_WECHAT || method > BarPaymentDO.METHOD_CASH) {
+            throw exception(PAY_METHOD_INVALID);
+        }
+        BarShiftLock.Held held = shiftLock.hold("签单回款");
+        LocalDateTime now = LocalDateTime.now();
+        BarPaymentDO payment = new BarPaymentDO();
+        payment.setOrderId(order.getId());
+        payment.setMethod(method);
+        payment.setAmount(tab.getAmount());
+        payment.setStatus(BarPaymentDO.STATUS_RECEIVED);
+        payment.setRemark("签单回款 · " + tab.getSigner());
+        payment.setClearTable(false);
+        payment.setReceivedBy(SecurityFrameworkUtils.getLoginUserId());
+        payment.setPaidAt(now);
+        payment.setShiftId(held.id());
+        payment.setBizDate(held.bizDate());
+        payment.setRequestId(requestId);
+        try {
+            paymentMapper.insert(payment);
+        } catch (DuplicateKeyException e) {
+            throw exception(REQUEST_ID_REUSED);
+        }
+        orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                .eq(BarOrderDO::getId, order.getId())
+                .set(BarOrderDO::getPaidAmount, nz(order.getPaidAmount()) + tab.getAmount())
+                .set(BarOrderDO::getCreditAmount, Math.max(0, nz(order.getCreditAmount()) - tab.getAmount())));
+        order.setPaidAmount(nz(order.getPaidAmount()) + tab.getAmount());
+        order.setCreditAmount(Math.max(0, nz(order.getCreditAmount()) - tab.getAmount()));
+        // 6.2（2026-12-10，Gemini 验收第 3 项）：签的钱都回来了，这张单从今天起才算数：
+        // 另记一条结清记录（营业日、班次是回款这一刻的），单数、业绩、提成都算在今天。签单那天记的那一条带着"没回款"的标记，一直不算
+        if (order.getCreditAmount() == 0 && Integer.valueOf(BarOrderDO.STATUS_PAID).equals(order.getStatus())) {
+            settleService.record(order, held, now);
+        }
+        BarCreditTabDO upd = new BarCreditTabDO();
+        upd.setId(tabId);
+        upd.setStatus(BarCreditTabDO.STATUS_REPAID);
+        upd.setRepaidPaymentId(payment.getId());
+        upd.setRepaidMethod(method);
+        upd.setRepaidBy(SecurityFrameworkUtils.getLoginUserId());
+        upd.setRepaidAt(now);
+        creditMapper.updateById(upd);
+    }
+
+    /** 签单账本：没回款的在前、新的在前；最多 200 条 */
+    public List<BarCreditTabDO> creditTabs() {
+        return creditMapper.selectList(new LambdaQueryWrapperX<BarCreditTabDO>()
+                .ne(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_VOID)
+                .orderByAsc(BarCreditTabDO::getStatus).orderByDesc(BarCreditTabDO::getId).last("LIMIT 200"));
+    }
+
+    /** 以前签过单的人（最近的在前，最多 12 个），结账页选"谁签的"用 */
+    public List<String> creditSigners() {
+        List<String> out = new ArrayList<>();
+        creditMapper.selectList(new LambdaQueryWrapperX<BarCreditTabDO>().orderByDesc(BarCreditTabDO::getId).last("LIMIT 300"))
+                .forEach(t -> {
+                    if (!out.contains(t.getSigner()) && out.size() < 12) {
+                        out.add(t.getSigner());
+                    }
+                });
+        return out;
+    }
+
+    /** 6.2 风控：某个营业日里改过收款方式的记录（按改的时间落在这一天的 6 点到第二天 6 点算），新的在前 */
+    public List<BarPayMethodLogDO> methodLogsOn(LocalDate day) {
+        LocalDateTime from = day.atTime(BarBizDayService.CUT_HOUR, 0);
+        return methodLogMapper.selectList(new LambdaQueryWrapperX<BarPayMethodLogDO>()
+                .ge(BarPayMethodLogDO::getChangedAt, from).lt(BarPayMethodLogDO::getChangedAt, from.plusDays(1))
+                .orderByDesc(BarPayMethodLogDO::getId));
+    }
+
+    /** 6.2 风控：某个营业日签的单（作废的也在里面），新的在前 */
+    public List<BarCreditTabDO> creditTabsOn(LocalDate day) {
+        return creditMapper.selectList(new LambdaQueryWrapperX<BarCreditTabDO>()
+                .eq(BarCreditTabDO::getBizDate, day).orderByDesc(BarCreditTabDO::getId));
+    }
+
+    /** 几张单各自还有多少签单没回款 */
+    public Map<Long, Integer> creditOf(Collection<Long> orderIds) {
+        Map<Long, Integer> out = new HashMap<>();
+        if (orderIds == null || orderIds.isEmpty()) {
+            return out;
+        }
+        creditMapper.selectList(new LambdaQueryWrapperX<BarCreditTabDO>()
+                        .in(BarCreditTabDO::getOrderId, orderIds).eq(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_UNPAID))
+                .forEach(t -> out.merge(t.getOrderId(), t.getAmount(), Integer::sum));
+        return out;
+    }
+
+    /** 几张单各自一共签过多少（没回款的、回了款的都算，作废的不算），单位：分。今日订单里"签单"那一行用 */
+    public Map<Long, Integer> signedOf(Collection<Long> orderIds) {
+        Map<Long, Integer> out = new HashMap<>();
+        if (orderIds == null || orderIds.isEmpty()) {
+            return out;
+        }
+        creditMapper.selectList(new LambdaQueryWrapperX<BarCreditTabDO>()
+                        .in(BarCreditTabDO::getOrderId, orderIds).ne(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_VOID))
+                .forEach(t -> out.merge(t.getOrderId(), t.getAmount(), Integer::sum));
+        return out;
+    }
+
+    /** 几张单各自收到的钱是哪几种方式（收到了、没退完的；钱多的在前）。今日订单列表用 */
+    public Map<Long, List<Integer>> methodsOf(Collection<Long> orderIds) {
+        Map<Long, List<Integer>> out = new HashMap<>();
+        if (orderIds == null || orderIds.isEmpty()) {
+            return out;
+        }
+        List<BarPaymentDO> list = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                .in(BarPaymentDO::getOrderId, orderIds).eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED));
+        Map<Long, Map<Integer, Integer>> sums = new HashMap<>();
+        for (BarPaymentDO p : list) {
+            sums.computeIfAbsent(p.getOrderId(), k -> new HashMap<>()).merge(p.getMethod(), p.getAmount(), Integer::sum);
+        }
+        sums.forEach((orderId, byMethod) -> out.put(orderId, byMethod.entrySet().stream()
+                .sorted((a, b) -> b.getValue() - a.getValue()).map(Map.Entry::getKey).toList()));
+        return out;
+    }
+
+    private boolean hasPending(Long orderId) {
+        return paymentMapper.selectCount(new LambdaQueryWrapperX<BarPaymentDO>()
+                .eq(BarPaymentDO::getOrderId, orderId).eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_PENDING)) > 0;
+    }
+
+    private BarPaymentDO requirePayment(Long paymentId) {
+        BarPaymentDO payment = paymentId == null ? null : paymentMapper.selectById(paymentId);
+        if (payment == null) {
+            throw exception(PAYMENT_NOT_EXISTS);
+        }
+        return payment;
+    }
+
+    private static boolean isScan(Integer method) {
+        return method != null && (method == BarPaymentDO.METHOD_WECHAT || method == BarPaymentDO.METHOD_ALIPAY);
+    }
+
+    /** 防重复时算不算同一种收款方式：扫码的微信、支付宝算一种（客人用哪家由到账时定，出码时选的可能被改过） */
+    private static boolean sameMethod(Integer had, Integer want) {
+        return had != null && want != null && (had.equals(want) || (isScan(had) && isScan(want)));
+    }
+
+    /** 锁住一张单，不管它是什么状态。要在事务里调用，事务结束时自动放开 */
+    private BarOrderDO lockOrder(Long id) {
+        BarOrderDO order = id == null ? null : orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
+                .eq(BarOrderDO::getId, id).last("FOR UPDATE"));
+        if (order == null) {
+            throw exception(ORDER_NOT_EXISTS);
+        }
+        return order;
+    }
+
+    private static void requireOpen(BarOrderDO order) {
+        if (order.getStatus() != BarOrderDO.STATUS_OPEN) {
+            throw exception(ORDER_NOT_OPEN);
+        }
+    }
+
+    /** 锁住一张进行中的单。要在事务里调用，事务结束时自动放开 */
+    public BarOrderDO lockOpenOrder(Long id) {
+        BarOrderDO order = lockOrder(id);
+        requireOpen(order);
+        return order;
+    }
+
+    /** 收款上抄的项目名字不超过 16 个字（跟团购项目的名字一样长） */
+    private static String cut(String name) {
+        if (name == null || name.codePointCount(0, name.length()) <= GROUPON_NAME_MAX) {
+            return name;
+        }
+        return name.substring(0, name.offsetByCodePoints(0, GROUPON_NAME_MAX));
+    }
+
+    private static int nz(Integer value) {
+        return value == null ? 0 : value;
+    }
+
+    /** 手动折扣，空的当不打折 */
+    private static int rateOf(BarOrderDO order) {
+        return order.getDiscountRate() == null ? 100 : order.getDiscountRate();
+    }
+
+    /** 店里某个人的名字（提示里"店长给的折扣""小周用的优惠"用）；没记是谁、或者取不到名字的写"别人" */
+    private String nameOf(Long userId) {
+        String name = userId == null ? "" : staffNameService.getNickname(userId);
+        return name == null || name.isBlank() ? "别人" : name;
+    }
+
+    /** 把"分"写成给人看的"元"，只用在提示文字里 */
+    private static String yuan(int fen) {
+        String sign = fen < 0 ? "-" : "";
+        int abs = Math.abs(fen);
+        return sign + (abs % 100 == 0 ? String.valueOf(abs / 100) : String.format("%d.%02d", abs / 100, abs % 100));
+    }
+
+    /** 一张单的账。金额单位都是分 */
+    @Data
+    public static class Quote {
+        /** 合计（含套餐部分） */
+        private int total;
+        /** 手动整单折扣，百分数。只打单点部分。用着预设优惠时是 100 */
+        private int discountRate;
+        /** 手动减免。只减单点部分。用着预设优惠时是 0 */
+        private int reduceAmount;
+        /** 预设优惠（打折、满减）让掉多少（整改 D）。只让单点部分；用着手动折扣时是 0 */
+        private int promoOff;
+        /** 抹零。只抹单点部分 */
+        private boolean wipeZero;
+        /** 优惠 = 打折 + 减免 + 预设优惠 + 抹零（= 单点部分 − 单点应收），团购优惠不算在里面 */
+        private int discount;
+        /** 套餐部分：单上没退的团购套餐行金额之和 */
+        private int grouponAmount;
+        /** 套餐券收了多少（还有效的） */
+        private int grouponPaid;
+        /** 团购优惠：还有效的代金券"抵掉的 − 售价"之和 */
+        private int grouponOff;
+        /** 应收 = 合计 − 优惠 − 团购优惠 */
+        private int payable;
+        /** 已收 = 收到过的 − 退回去的 */
+        private int paid;
+        /** 6.2 签单还没回款的 */
+        private int credit;
+        /** 6.2 预订定金带进来多少（已经在已收里） */
+        private int deposit;
+        /** 6.2 低消、免没免、低消补差（已经含在应收里） */
+        private int minSpend;
+        private boolean minWaived;
+        private int minDiff;
+        /** 退回去的 */
+        private int refunded;
+        /** 还差 = 套餐待收 + 单点还差。反结账中单点多收时可以是负数；结清的单是 0 */
+        private int remaining;
+        /** 套餐待收 U = 套餐部分 − 套餐券收了多少。结清的单是 0 */
+        private int setDue;
+        /**
+         * 单点还差 D = 还差 − 套餐待收：现金、收款码、手填最多收这么多；是 0 时代金券也不收（代金券能记几张见 planVoucher）。
+         * 反结账中单点多收时是负数；结清的单是 0
+         */
+        private int normalDue;
+    }
+
+    /** 已结清的单最后一次结清里的一样单点的酒（结账页"按杯退"用）。金额单位是分 */
+    @Data
+    public static class SettleItem {
+        /** 订单明细的编号：按杯退时带它 */
+        private Long itemId;
+        private String productName;
+        /** 规格，老结清记录是空 */
+        private String specText;
+        /** 谁点的；客人自助是 BarShareService.SELF_ORDER（0） */
+        private Long orderedBy;
+        /** 结清时收钱的份数 */
+        private int chargeQty;
+        /** 这样酒在那次结清里分到多少（业绩按它） */
+        private int share;
+        /** 还能勾几杯 = 收钱的份数 − 钱已经按杯退满的杯（只勾了、钱没退满的那一杯还能接着勾，见 BarShareService） */
+        private int refundableQty;
+        /** 还剩多少没被之前的退款扣掉（勾完剩下的全部杯数时就退这么多） */
+        private int refundable;
+        /** 按杯退过多少钱（杯账）：再勾 q 杯值 = 头"收钱的份数 − 还能勾的 + q"杯的值 − 它，不超过 refundable */
+        private int cupRefunded;
+    }
+
+    /** 单上的一行团购套餐（结账页团购券面板用） */
+    @Data
+    public static class SetLine {
+        /** 套餐那一行的编号（记套餐券时带它） */
+        private Long itemId;
+        /** 哪个团购项目 */
+        private Long grouponId;
+        /** 1 美团 2 抖音 */
+        private Integer platform;
+        /** 套餐名（下单时抄的） */
+        private String name;
+        /** 团购价，单位：分 */
+        private int unitPrice;
+        /** 还剩几份没退 */
+        private int liveQty;
+        /** 收了几张还有效的券 */
+        private int couponCount;
+        /** 第几轮点的 */
+        private Integer batchNo;
+    }
+
+}

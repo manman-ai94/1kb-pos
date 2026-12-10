@@ -1,0 +1,126 @@
+<script setup lang="ts">
+// 小程序里组件外面会多一层壳，弹性排法传不进去；virtualHost 让这一层不存在（跟网页版一样）
+defineOptions({ options: { virtualHost: true } })
+// 6.2 客人端小程序的酒单页：照 Gemini 原型 renderGuestView() 原样搬的（结构、类名、文字都不改）。
+import { live } from '../live'
+import { computed } from 'vue'
+import { state as _state, fmt } from '../core'
+import {
+  guestCartTotals,
+  guestMenuQty as _guestMenuQty,
+  openGuestDrinkDetailModal,
+  guestAddCart,
+  guestSubCartDefault,
+  guestPayCart,
+  openGuestTableBillModal,
+  openGuestLockerModal,
+  openGuestCallModal,
+  openFlavorRadarModal,
+  openCrossTableGiftModal
+} from '../logic/guest'
+
+const state = _state as any
+// 逻辑文件不做类型检查，这两个函数回来的数在这里说明一下是数字
+const guestMenuQty = _guestMenuQty as (menuId: string) => number
+
+// 原型里分类是写死的；真数据用店里酒单自己的分类
+const cats = computed<string[]>(() => (live.on ? ['全部', ...(state.menuCats || [])] : ['全部', '特调', '整瓶', '小食']))
+const list = computed(() =>
+  state.menu
+    .filter((m: any) => !m.isGroupPkg && (state.guestCategory === '全部' || m.cat === state.guestCategory))
+    .sort((a: any, b: any) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0))
+)
+const lastDrink = computed(() => state.menu.find((m: any) => m.id === state.lastGuestDrinkId))
+const cart = computed(() => guestCartTotals() as { entries: any[]; cnt: number; sum: number })
+const cartCnt = computed(() => cart.value.cnt)
+const cartSum = computed(() => cart.value.sum)
+</script>
+
+<template>
+  <view class="flex-1 flex flex-col overflow-hidden fade-in">
+    <view class="px-5 pt-1 pb-2.5 pr-28">
+      <view class="flex items-center gap-2">
+        <text class="font-serif-bar text-xl text-[#F3F4F8]">{{ state.shopName }}</text>
+        <text class="px-2 py-0.5 rounded-full bg-white/[0.08] font-mono-num text-[10px] text-[#CFD6E6]">{{ state.guestTableId }} 座</text>
+      </view>
+      <view class="flex items-center gap-2 mt-1.5">
+        <view @click="openGuestTableBillModal()" class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-center">本桌已点</view>
+        <view @click="openGuestLockerModal()" class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-center">我的存酒</view>
+        <view @click="openGuestCallModal()" class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-center">呼叫服务</view>
+      </view>
+    </view>
+
+    <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
+      <view class="px-5 space-y-3.5 pb-28">
+        <view class="grid grid-cols-3 gap-2">
+          <view @click="openFlavorRadarModal()" class="col-span-2 p-3 rounded-2xl card-crimson text-left flex items-center justify-between">
+            <view><view class="font-serif-bar text-xs text-[#F3F4F8]">帮我选一杯</view><view class="text-[10px] text-[#8E93A4] mt-0.5">3 秒风味选酒雷达</view></view>
+            <text class="text-xs text-[#E06478]">›</text>
+          </view>
+          <view @click="openCrossTableGiftModal()" class="p-3 rounded-2xl card-metal text-left flex flex-col justify-between">
+            <view class="text-xs text-[#F3F4F8]">请邻桌喝</view><view class="text-[10px] text-[#8E93A4]">跨桌赠酒</view>
+          </view>
+        </view>
+
+        <view v-if="lastDrink && !lastDrink.soldOut" class="p-3 rounded-2xl card-metal flex items-center justify-between gap-2">
+          <view class="min-w-0">
+            <view class="text-[10px] text-[#8E93A4]">刚才喝过</view>
+            <view class="font-serif-bar text-xs text-[#F3F4F8] truncate mt-0.5">{{ lastDrink.name }} · {{ fmt(lastDrink.price) }}</view>
+          </view>
+          <view @click="guestAddCart(lastDrink.id)" class="as-btn px-3 py-1.5 rounded-full btn-silver text-[11px] shrink-0 text-center">一键续杯</view>
+        </view>
+
+        <view class="flex gap-4 border-b border-white/[0.06]">
+          <view
+            v-for="c in cats"
+            :key="c"
+            @click="state.guestCategory = c"
+            class="as-btn pb-1.5 text-xs text-center"
+            :class="state.guestCategory === c ? 'text-[#F3F4F8] font-semibold border-b border-[#C4253D]' : 'text-[#6A6E80]'"
+          >{{ c }}</view>
+        </view>
+
+        <view class="space-y-3">
+          <view
+            v-for="m in list"
+            :key="m.id"
+            class="pb-3 border-b border-white/[0.06] flex items-center justify-between gap-3"
+            :class="m.soldOut ? 'opacity-45' : ''"
+          >
+            <view @click="m.soldOut ? null : openGuestDrinkDetailModal(m.id)" class="min-w-0 flex-1" :class="m.soldOut ? '' : 'cursor-pointer'">
+              <view class="flex items-center gap-1.5">
+                <text class="font-serif-bar text-[15px] text-[#F3F4F8]">{{ m.name }}</text>
+                <text v-if="m.featured" class="text-[9px] px-1.5 py-0.5 rounded bg-[#C4253D]/25 text-[#E06478]">主理人推荐</text>
+                <text v-if="m.soldOut" class="text-[9px] px-1.5 py-0.5 rounded bg-white/[0.08] text-[#8E93A4]">今日售罄</text>
+              </view>
+              <view class="text-[10px] text-[#6A6E80] tracking-wide mt-0.5">{{ m.en }}</view>
+              <view class="text-[11px] text-[#8E93A4] mt-1">{{ m.desc }}</view>
+              <view class="flex items-center gap-3 mt-1.5 font-mono-num text-[11px]">
+                <text class="text-[#F3F4F8] text-sm font-medium">{{ fmt(m.price) }}</text>
+                <text v-if="m.abv > 0" class="text-[10px] text-[#6A6E80]">酒感 {{ '●'.repeat(m.abv) }}{{ '○'.repeat(5 - m.abv) }}</text>
+                <text v-if="!m.soldOut" class="text-[10px] text-[#8E93A4]">选规格 ›</text>
+              </view>
+            </view>
+            <view class="shrink-0">
+              <template v-if="!m.soldOut">
+                <view v-if="guestMenuQty(m.id) > 0" class="flex items-center gap-2">
+                  <view @click="guestSubCartDefault(m.id)" class="w-7 h-7 rounded-full btn-dark font-mono-num flex items-center justify-center">−</view>
+                  <text class="font-mono-num text-xs">{{ guestMenuQty(m.id) }}</text>
+                  <view @click="guestAddCart(m.id)" class="w-7 h-7 rounded-full btn-silver font-mono-num flex items-center justify-center">+</view>
+                </view>
+                <view v-else @click="guestAddCart(m.id)" class="w-8 h-8 rounded-full btn-silver text-base leading-none flex items-center justify-center">+</view>
+              </template>
+            </view>
+          </view>
+        </view>
+      </view>
+    </scroll-view>
+
+    <view v-if="cartCnt > 0" class="absolute bottom-5 left-5 right-5 z-20 floating-nav rounded-full p-2 pl-4 flex items-center justify-between bump">
+      <view>
+        <text class="font-mono-num text-base font-medium silver-text">{{ fmt(cartSum) }}</text> <text class="text-[10px] text-[#8E93A4] ml-1.5">{{ cartCnt }}杯 · 付款即出酒</text>
+      </view>
+      <view @click="guestPayCart()" class="as-btn px-5 py-2.5 rounded-full btn-vapor text-xs text-center">微信支付</view>
+    </view>
+  </view>
+</template>

@@ -1,0 +1,21 @@
+# 加到服务器 /opt/creator-store/Caddyfile 末尾的那一段（加之前先备份那个文件）。
+# 对外只放小程序用得到的接口：酒吧自己的 /admin-api/bar/，加上续登录用的那一个。底座别的接口、监控、接口文档一律 404。
+# 路径里带分号、反斜杠的也一律 404，不往后端送：这是绕过上面那份名单的常见写法（后端自己也会拒，这里多挡一道），小程序不会发这种地址。
+# 请求体最大 6MB（存酒照片一张最多 4MB）。
+pos.1kb2027.com {
+	encode zstd gzip
+	request_body {
+		max_size 6MB
+	}
+	@odd path_regexp [;\\]
+	handle @odd {
+		respond "Not Found" 404
+	}
+	@api path /admin-api/bar/* /admin-api/system/auth/refresh-token
+	handle @api {
+		reverse_proxy onekb-pos-api:48080
+	}
+	handle {
+		respond "Not Found" 404
+	}
+}

@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>B 精品酒单派：客人端单品面板</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400..700;1,6..96,400..700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+@keyframes rise{
+from{transform:translateY(28px)}
+to{transform:none}
+}
+.sheet{animation:rise .28s cubic-bezier(.2,.8,.2,1) both}
+.press{transition:transform .2s ease,opacity .2s ease}
+.press:active{transform:scale(.96);opacity:.86}
+@media (prefers-reduced-motion:reduce){
+.sheet{animation:none}
+.press{transition:none}
+}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: #F6F3ED; color: #1C1B18; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Inter', 'Microsoft YaHei', sans-serif; -webkit-font-smoothing: antialiased">
+
+<div aria-hidden="true">
+<div style="position: absolute; top: 54px; left: 24px; height: 32px; font-size: 15px; line-height: 32px; font-weight: 500; color: #66615A">A3 桌</div>
+<div style="position: absolute; top: 98px; left: 24px; font-size: 34px; line-height: 41px; font-weight: 700; letter-spacing: 0.01em">拾光小酒馆</div>
+<div style="position: absolute; top: 157px; left: 24px; right: 24px; height: 44px; box-sizing: border-box; padding: 4px; border-radius: 22px; background: #ECE8DF; display: flex">
+<span style="flex: 1; height: 36px; border-radius: 18px; background: #FCFAF6; box-shadow: 0 1px 2px rgba(28,27,24,0.08), 0 2px 8px rgba(28,27,24,0.06); display: flex; align-items: center; justify-content: center; font-size: 15px; font-weight: 600">鸡尾酒</span>
+<span style="flex: 1; height: 36px; display: flex; align-items: center; justify-content: center; font-size: 15px; color: #66615A">威士忌</span>
+<span style="flex: 1; height: 36px; display: flex; align-items: center; justify-content: center; font-size: 15px; color: #66615A">啤酒</span>
+<span style="flex: 1; height: 36px; display: flex; align-items: center; justify-content: center; font-size: 15px; color: #66615A">小食</span>
+</div>
+</div>
+
+<div aria-hidden="true" style="position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: rgba(22,20,16,0.46); z-index: 7"></div>
+
+<div aria-hidden="true" style="position: absolute; top: 0; left: 0; right: 0; height: 47px; box-sizing: border-box; padding: 0 30px 11px 36px; display: flex; align-items: flex-end; justify-content: space-between; z-index: 8">
+<span style="font-size: 16px; line-height: 20px; font-weight: 600; letter-spacing: -0.01em">22:12</span>
+<svg width="70" height="13" viewBox="0 0 70 13" fill="#1C1B18" style="display: block; margin-bottom: 3px">
+<rect x="0" y="8.5" width="3" height="4" rx="0.8"></rect>
+<rect x="5" y="6" width="3" height="6.5" rx="0.8"></rect>
+<rect x="10" y="3.5" width="3" height="9" rx="0.8"></rect>
+<rect x="15" y="1" width="3" height="11.5" rx="0.8"></rect>
+<path d="M24.6 5.2a9.6 9.6 0 0 1 13.2 0M27.1 8a6 6 0 0 1 8.2 0" fill="none" stroke="#1C1B18" stroke-width="1.7" stroke-linecap="round"></path>
+<circle cx="31.2" cy="11" r="1.5"></circle>
+<rect x="44.5" y="1" width="22" height="11.5" rx="3.6" fill="none" stroke="#1C1B18" stroke-opacity="0.4"></rect>
+<rect x="46.5" y="3" width="18" height="7.5" rx="1.8"></rect>
+<rect x="67.8" y="4.8" width="1.6" height="4" rx="0.8" fill-opacity="0.4"></rect>
+</svg>
+</div>
+
+<div aria-hidden="true" style="position: absolute; top: 54px; right: 7px; width: 87px; height: 32px; box-sizing: border-box; border-radius: 16px; border: 1px solid rgba(28,27,24,0.1); background: rgba(255,255,255,0.6); z-index: 8">
+<svg width="85" height="30" viewBox="0 0 85 30" style="display: block">
+<circle cx="14.5" cy="15" r="1.7" fill="#1C1B18"></circle>
+<circle cx="21.5" cy="15" r="2.7" fill="#1C1B18"></circle>
+<circle cx="28.5" cy="15" r="1.7" fill="#1C1B18"></circle>
+<path d="M42.5 8v14" stroke="#1C1B18" stroke-opacity="0.14" stroke-width="1"></path>
+<circle cx="63.5" cy="15" r="7" fill="none" stroke="#1C1B18" stroke-width="2.2"></circle>
+<circle cx="63.5" cy="15" r="2.4" fill="#1C1B18"></circle>
+</svg>
+</div>
+
+<section class="sheet" role="dialog" aria-modal="true" aria-label="金汤力" style="position: absolute; left: 0; right: 0; bottom: 0; height: 694px; box-sizing: border-box; padding: 8px 8px 0; border-radius: 32px 32px 0 0; background: #FCFAF6; box-shadow: 0 -12px 40px rgba(22,20,16,0.16); z-index: 10">
+
+<div aria-hidden="true" style="position: absolute; top: 16px; left: 50%; width: 36px; height: 5px; margin-left: -18px; border-radius: 3px; background: rgba(28,27,24,0.22); z-index: 1"></div>
+
+<div style="width: 374px; aspect-ratio: 1 / 1; border-radius: 24px; overflow: hidden; background: radial-gradient(120% 90% at 50% 35%, #F1EDE5 0%, #E6E1D7 100%)">
+<svg aria-hidden="true" width="374" height="374" viewBox="0 0 280 280" style="display: block">
+<defs>
+<radialGradient id="bs_gt_s" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#3C3426" stop-opacity="0.3"></stop><stop offset="1" stop-color="#3C3426" stop-opacity="0"></stop></radialGradient>
+<linearGradient id="bs_gt_l" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#E7EEE0"></stop><stop offset="1" stop-color="#C2D1BB"></stop></linearGradient>
+</defs>
+<ellipse cx="140" cy="224" rx="78" ry="12" fill="url(#bs_gt_s) rgba(60,52,38,0.08)"></ellipse>
+<path d="M98 62L182 62L176.8 212Q176.4 220 168.4 220L111.6 220Q103.6 220 103.2 212Z" fill="rgba(255,255,255,0.45)" stroke="rgba(70,62,48,0.16)" stroke-width="1.2"></path>
+<path d="M102 86L178 86L174 202Q173.6 208 167.6 208L112.4 208Q106.4 208 106 202Z" fill="url(#bs_gt_l) #D3DECB"></path>
+<ellipse cx="140" cy="86" rx="38" ry="3" fill="rgba(255,255,255,0.55)"></ellipse>
+<circle cx="153" cy="176" r="20" fill="#9DB565"></circle>
+<circle cx="153" cy="176" r="17.6" fill="#E6ECC4"></circle>
+<circle cx="153" cy="176" r="15.6" fill="#C3D48A"></circle>
+<path d="M153 160.4V191.6M137.4 176H168.6M142 165L164 187M164 165L142 187" stroke="#E6ECC4" stroke-width="1.4"></path>
+<circle cx="153" cy="176" r="2" fill="#E6ECC4"></circle>
+<rect x="110" y="94" width="34" height="34" rx="6.4" transform="rotate(-8 127 111)" fill="rgba(255,255,255,0.42)" stroke="rgba(255,255,255,0.9)" stroke-width="1.4"></rect>
+<path d="M117 104.5L126 102.8" fill="none" stroke="rgba(255,255,255,0.85)" stroke-width="1.4" stroke-linecap="round"></path>
+<rect x="136" y="120" width="34" height="34" rx="6.4" transform="rotate(10 153 137)" fill="rgba(255,255,255,0.42)" stroke="rgba(255,255,255,0.9)" stroke-width="1.4"></rect>
+<path d="M144 128L153 129.8" fill="none" stroke="rgba(255,255,255,0.85)" stroke-width="1.4" stroke-linecap="round"></path>
+<rect x="111" y="156" width="32" height="32" rx="6" transform="rotate(-5 127 172)" fill="rgba(255,255,255,0.42)" stroke="rgba(255,255,255,0.9)" stroke-width="1.4"></rect>
+<path d="M118 165.6L126 164.6" fill="none" stroke="rgba(255,255,255,0.85)" stroke-width="1.4" stroke-linecap="round"></path>
+<circle cx="120" cy="142" r="2.2" fill="rgba(255,255,255,0.9)"></circle>
+<circle cx="168" cy="110" r="2" fill="rgba(255,255,255,0.9)"></circle>
+<circle cx="117" cy="198" r="1.8" fill="rgba(255,255,255,0.9)"></circle>
+<circle cx="143" cy="200" r="2.4" fill="rgba(255,255,255,0.9)"></circle>
+<circle cx="150" cy="97" r="1.6" fill="rgba(255,255,255,0.9)"></circle>
+<circle cx="128" cy="148" r="1.4" fill="rgba(255,255,255,0.9)"></circle>
+<rect x="109.2" y="74" width="5" height="120" rx="2.5" transform="rotate(-1.8 112 134)" fill="rgba(255,255,255,0.65)"></rect>
+<rect x="169" y="98" width="2" height="72" rx="1" transform="rotate(1.8 170 134)" fill="rgba(255,255,255,0.4)"></rect>
+<path d="M114 214.5H166" fill="none" stroke="rgba(255,255,255,0.7)" stroke-width="1.6" stroke-linecap="round"></path>
+<ellipse cx="140" cy="62" rx="42" ry="3.8" fill="rgba(255,255,255,0.35)" stroke="rgba(255,255,255,0.95)" stroke-width="1.5"></ellipse>
+</svg>
+</div>
+
+<div style="padding: 28px 20px 0">
+
+<div style="display: flex; align-items: baseline; gap: 12px">
+<h2 style="margin: 0; font-size: 28px; line-height: 36px; font-weight: 700; letter-spacing: 0.01em">金汤力</h2>
+<span style="font-family: 'Bodoni Moda', 'Bodoni 72', Didot, 'Times New Roman', serif; font-style: italic; font-size: 20px; line-height: 36px; color: #66615A">Gin &amp; Tonic</span>
+</div>
+<p style="margin: 10px 0 0; font-size: 16px; line-height: 22px; color: #66615A">金酒、汤力水、青柠</p>
+
+<div role="radiogroup" aria-label="冰量" style="margin-top: 36px; height: 44px; box-sizing: border-box; padding: 0 4px; border-radius: 22px; background: #ECE8DF; display: flex">
+<button class="press" role="radio" aria-checked="true" style="flex: 1; height: 44px; padding: 0; border: 0; background: transparent; font: inherit; color: inherit; cursor: pointer; display: flex; align-items: center">
+<span style="flex: 1; height: 36px; border-radius: 18px; background: #FCFAF6; box-shadow: 0 1px 2px rgba(28,27,24,0.08), 0 2px 8px rgba(28,27,24,0.06); display: flex; align-items: center; justify-content: center; font-size: 15px; font-weight: 600">正常冰</span>
+</button>
+<button class="press" role="radio" aria-checked="false" style="flex: 1; height: 44px; padding: 0; border: 0; background: transparent; font: inherit; color: inherit; cursor: pointer; display: flex; align-items: center">
+<span style="flex: 1; height: 36px; border-radius: 18px; display: flex; align-items: center; justify-content: center; font-size: 15px; color: #66615A">少冰</span>
+</button>
+<button class="press" role="radio" aria-checked="false" style="flex: 1; height: 44px; padding: 0; border: 0; background: transparent; font: inherit; color: inherit; cursor: pointer; display: flex; align-items: center">
+<span style="flex: 1; height: 36px; border-radius: 18px; display: flex; align-items: center; justify-content: center; font-size: 15px; color: #66615A">去冰</span>
+</button>
+</div>
+
+<div style="margin-top: 36px; height: 56px; display: flex; gap: 12px">
+
+<div role="group" aria-label="数量" style="flex: none; width: 132px; height: 56px; border-radius: 28px; background: #ECE8DF; display: flex; align-items: center">
+<button class="press" aria-label="减少" aria-disabled="true" style="flex: none; width: 44px; height: 56px; padding: 0; border: 0; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center">
+<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#1C1B18" stroke-opacity="0.3" stroke-width="1.8" stroke-linecap="round"><path d="M5.5 12h13"></path></svg>
+</button>
+<span style="flex: 1; text-align: center; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums">1</span>
+<button class="press" aria-label="增加" style="flex: none; width: 44px; height: 56px; padding: 0; border: 0; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center">
+<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#1C1B18" stroke-width="1.8" stroke-linecap="round"><path d="M12 5.5v13M5.5 12h13"></path></svg>
+</button>
+</div>
+
+<button class="press" style="flex: 1; height: 56px; box-sizing: border-box; padding: 0 22px; border: 0; border-radius: 28px; background: #1D4734; color: #FCFAF6; font: inherit; cursor: pointer; display: flex; align-items: center; justify-content: space-between">
+<span style="font-size: 17px; font-weight: 600">加入购物车</span>
+<span style="font-family: 'Bodoni Moda', 'Bodoni 72', Didot, 'Times New Roman', serif; font-size: 20px; font-weight: 500; font-variant-numeric: lining-nums tabular-nums">¥68</span>
+</button>
+
+</div>
+
+</div>
+
+</section>
+
+<div aria-hidden="true" style="position: absolute; left: 50%; bottom: 8px; width: 134px; height: 5px; margin-left: -67px; border-radius: 3px; background: #1C1B18; z-index: 11"></div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

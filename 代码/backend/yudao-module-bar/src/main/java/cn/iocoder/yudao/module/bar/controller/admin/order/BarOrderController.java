@@ -1,0 +1,993 @@
+package cn.iocoder.yudao.module.bar.controller.admin.order;
+
+import cn.iocoder.yudao.framework.common.pojo.CommonResult;
+import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderAdjustDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderSettleDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarPaymentDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarRefundDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarShiftDO.AdjustLine;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarShiftDO.RefundLine;
+import cn.iocoder.yudao.module.bar.framework.BarRetryOnDeadlock;
+import cn.iocoder.yudao.module.bar.service.BarAdjustService;
+import cn.iocoder.yudao.module.bar.service.BarBizDayService;
+import cn.iocoder.yudao.module.bar.service.BarCouponQuery;
+import cn.iocoder.yudao.module.bar.service.BarOrderService;
+import cn.iocoder.yudao.module.bar.service.BarPayService;
+import cn.iocoder.yudao.module.bar.service.BarPermService;
+import cn.iocoder.yudao.module.bar.service.BarSettleService;
+import cn.iocoder.yudao.module.bar.service.BarStaffNameService;
+import cn.iocoder.yudao.module.bar.service.BarStatsService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.annotation.Resource;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.*;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.*;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.*;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
+import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.ORDER_NOT_EXISTS;
+
+/**
+ * 订单的接口。开台、点单、出品、换桌、并台、清台、一键清台（交班页，/clear-all），登录了就能做。
+ * 桌台列表、单的详情回应收（payable，跟结账页同一个算法）；几轮待出品、吧台待办只算还占着桌的单（规矩见 BarOrderService 开头"待办"）。
+ * 退单和赠送要看岗位：老板在员工页里给这个岗位开了才行。每做一次都记着是谁、为什么。
+ * 退单可以选退哪种（正价、赠送），出品以后退的单独记成出品后退，退单时能改成"未出品"（整改 D；12-09 以前只有反结账中能改，见 BarAdjustService 开头）；
+ * 退单、赠送之前可以先预览（/adjust-preview）：在一个最后回滚的事务里照真的走一遍，回退后应收和原因，不改任何东西、不开班。
+ * 赠送还有每班上限（岗位上的"每班赠送"，按原价，每人各算各的，送了又退额度回来，店主不受限），超了送不了；
+ * 赠送面板上的"本班可赠"从 /gift-quota 取（见 BarAdjustService 开头）。
+ * 反结账：没交班的那一班里结的单，店主和岗位能退款的能做；交了班的只有店主（服务里判断，见 BarOrderService）。
+ * 今日订单：登录了就能看，能往前翻 7 天。退单赠送退款明细（/day-log）：有交班权限或者能看营业数的人才能看，跟交班记录同一个门。
+ * 写接口碰上数据库判死锁会自动从头再做一遍（BarRetryOnDeadlock）：这里每个写接口只调一次服务、一个事务做完，事务里只写数据库（不调支付通道、不发消息这类回滚不掉的），以后加的也要这样。
+ * 团购套餐（整改 C）：点单时一样可以是一份套餐（grouponId、几份、任选的组挑了哪几杯）；单上一行套餐带钱、下面几行杯管出品，
+ * 明细回 kind（0 单点 1 套餐 2 套餐里的一杯）、parentId、setQty，套餐那一行多回已经收了几张券（couponCount）。规矩见 BarOrderService 开头。
+ */
+@Tag(name = "酒吧 - 订单")
+@RestController
+@RequestMapping("/bar/order")
+@BarRetryOnDeadlock
+@Validated
+public class BarOrderController {
+
+    @Resource
+    private cn.iocoder.yudao.module.bar.service.BarMinSpendService minSpendService;
+    @Resource
+    private BarOrderService orderService;
+    @Resource
+    private BarAdjustService adjustService;
+    @Resource
+    private BarPayService payService;
+    @Resource
+    private BarPermService permService;
+    @Resource
+    private BarSettleService settleService;
+    @Resource
+    private BarStaffNameService staffNameService;
+    @Resource
+    private BarCouponQuery couponQuery;
+    @Resource
+    private BarStatsService statsService;
+
+    @PostMapping("/open")
+    @Operation(summary = "开台。桌上挂着已结清的单报\"A3 已结清，先清台\"")
+    public CommonResult<Long> open(@Valid @RequestBody OpenReqVO reqVO) {
+        return success(orderService.openOrder(reqVO.getTableId(), reqVO.getGuests(), reqVO.getStaffId(), reqVO.getCustomerTail(), reqVO.getCustomerName(), reqVO.getMinSpend()));
+    }
+
+    @PostMapping("/cancel")
+    @Operation(summary = "撤台。已结清的桌上客人再点时接出来的新单撤台：旧单回到桌上，还是已结清没清台（没出品的照旧在待办里）")
+    public CommonResult<Boolean> cancel(@Valid @RequestBody IdReqVO reqVO) {
+        orderService.cancelOrder(reqVO.getId());
+        return success(true);
+    }
+
+    @PostMapping("/clear")
+    @Operation(summary = "清台：已结清的单把桌腾出来。已经清过的也回 true")
+    public CommonResult<Boolean> clear(@Valid @RequestBody OrderIdReqVO reqVO) {
+        orderService.clearOrder(reqVO.getOrderId());
+        return success(true);
+    }
+
+    @PostMapping("/reopen")
+    @Operation(summary = "反结账：已结清的单重新打开来改")
+    public CommonResult<Boolean> reopen(@Valid @RequestBody OrderIdReqVO reqVO) {
+        orderService.reopenOrder(reqVO.getOrderId());
+        return success(true);
+    }
+
+    @GetMapping("/staff-options")
+    @Operation(summary = "6.2 开台时能选的负责员工：这家店的人。人人能看")
+    public CommonResult<List<StaffOptionVO>> staffOptions() {
+        return success(orderService.staffOptions().entrySet().stream().map(e -> {
+            StaffOptionVO vo = new StaffOptionVO();
+            vo.setId(e.getKey());
+            vo.setName(e.getValue());
+            return vo;
+        }).toList());
+    }
+
+    @PostMapping("/sub-open")
+    @Operation(summary = "6.2 新增搭台子单：在这张单的桌上再开一张单（各点各的、各结各的）。回子单的编号")
+    public CommonResult<Long> subOpen(@Valid @RequestBody IdReqVO reqVO) {
+        return success(orderService.openSub(reqVO.getId()));
+    }
+
+    @PostMapping("/sub-merge")
+    @Operation(summary = "6.2 合并搭台子单：这张桌上别的进行中的单都并进主单")
+    public CommonResult<Boolean> subMerge(@Valid @RequestBody IdReqVO reqVO) {
+        orderService.mergeSubs(reqVO.getId());
+        return success(true);
+    }
+
+    @PostMapping("/link")
+    @Operation(summary = "6.2 联台：两张在座的桌互相指上（各记各的单，结账时可以合在一起结）")
+    public CommonResult<Boolean> link(@Valid @RequestBody LinkReqVO reqVO) {
+        orderService.linkOrders(reqVO.getOrderId(), reqVO.getTargetId());
+        return success(true);
+    }
+
+    @PostMapping("/unlink")
+    @Operation(summary = "6.2 解除联台")
+    public CommonResult<Boolean> unlink(@Valid @RequestBody IdReqVO reqVO) {
+        orderService.unlinkOrder(reqVO.getId());
+        return success(true);
+    }
+
+    @Data
+    public static class LinkReqVO {
+        @NotNull(message = "请选这一桌")
+        private Long orderId;
+        @NotNull(message = "请选联哪一桌")
+        private Long targetId;
+    }
+
+    @PostMapping("/claim")
+    @Operation(summary = "6.2 认领本桌：把这张进行中的单的负责员工改成我")
+    public CommonResult<Boolean> claim(@Valid @RequestBody IdReqVO reqVO) {
+        orderService.claim(reqVO.getId());
+        return success(true);
+    }
+
+    @PostMapping("/precheck")
+    @Operation(summary = "6.2 待买单：客人叫了买单、还没付，桌台上标出来。on 假是取消")
+    public CommonResult<Boolean> precheck(@Valid @RequestBody PrecheckReqVO reqVO) {
+        orderService.setPrecheck(reqVO.getId(), Boolean.TRUE.equals(reqVO.getOn()));
+        return success(true);
+    }
+
+    @PostMapping("/item-fire")
+    @Operation(summary = "6.2 叫起：挂起的一样酒现在让吧台做")
+    public CommonResult<Boolean> itemFire(@Valid @RequestBody IdReqVO reqVO) {
+        orderService.fireItem(reqVO.getId());
+        return success(true);
+    }
+
+    @PostMapping("/item-rush")
+    @Operation(summary = "6.2 催单：记下催的时间")
+    public CommonResult<Boolean> itemRush(@Valid @RequestBody IdReqVO reqVO) {
+        orderService.rushItem(reqVO.getId());
+        return success(true);
+    }
+
+    @Data
+    public static class StaffOptionVO {
+        private Long id;
+        private String name;
+    }
+
+    @Data
+    public static class PrecheckReqVO {
+        @NotNull(message = "编号不能为空")
+        private Long id;
+        private Boolean on;
+    }
+
+    @PostMapping("/place")
+    @Operation(summary = "点单、加单：下一轮。一样是一款酒（productId）或者一份团购套餐（grouponId、picks）。已结清还没清台的单再点，在这张桌接一张新单")
+    public CommonResult<Long> place(@Valid @RequestBody PlaceReqVO reqVO) {
+        List<BarOrderService.PlaceItem> items = BeanUtils.toBean(reqVO.getItems(), BarOrderService.PlaceItem.class);
+        return success(orderService.placeOrder(reqVO.getOrderId(), items, reqVO.getRemark(),
+                requestId(reqVO.getRequestId()), Boolean.TRUE.equals(reqVO.getBackfill())));
+    }
+
+    @PostMapping("/batch-made")
+    @Operation(summary = "这一轮出品了")
+    public CommonResult<Boolean> batchMade(@Valid @RequestBody IdReqVO reqVO) {
+        orderService.markBatchMade(reqVO.getId());
+        return success(true);
+    }
+
+    @PostMapping("/void-item")
+    @Operation(summary = "退单：把一样酒退掉几份。part 选退哪种（charged 先退收钱的，gift 只退送的）；notMade 把已出品的这一轮记为还没做（不算出品后退）")
+    public CommonResult<Boolean> voidItem(@Valid @RequestBody AdjustReqVO reqVO) {
+        permService.requireVoid();
+        adjustService.voidItem(reqVO.getItemId(), reqVO.getQuantity(), reqVO.getReason(), requestId(reqVO.getRequestId()),
+                reqVO.getPart(), reqVO.getNotMade());
+        return success(true);
+    }
+
+    @PostMapping("/adjust-preview")
+    @Operation(summary = "退单、赠送之前先看结果：退后应收、原应收、算不算出品后退、几句说明；做不了的回原因。不改任何东西。退单要退单权限，赠送要赠送权限")
+    public CommonResult<PreviewRespVO> adjustPreview(@Valid @RequestBody PreviewReqVO reqVO) {
+        if (reqVO.getType() == BarOrderAdjustDO.TYPE_GIFT) {
+            permService.requireGift();
+        } else {
+            permService.requireVoid();
+        }
+        BarAdjustService.Preview p = adjustService.preview(reqVO.getItemId(), reqVO.getType(), reqVO.getQuantity(),
+                reqVO.getPart(), reqVO.getNotMade());
+        return success(BeanUtils.toBean(p, PreviewRespVO.class));
+    }
+
+    @PostMapping("/gift-item")
+    @Operation(summary = "赠送：把一样酒里的几份送给客人。超了这一班的赠送额度报\"超出本班赠送额度，可赠 X 元\"")
+    public CommonResult<Boolean> giftItem(@Valid @RequestBody AdjustReqVO reqVO) {
+        permService.requireGift();
+        adjustService.giftItem(reqVO.getItemId(), reqVO.getQuantity(), reqVO.getReason(), requestId(reqVO.getRequestId()));
+        return success(true);
+    }
+
+    @GetMapping("/gift-quota")
+    @Operation(summary = "我这一班还能送多少：每班上限、这一班手动送出去还没被退掉的、还剩多少（不限是空）、这一班的营业日、是不是过了第二天早上 6 点还没交班")
+    public CommonResult<GiftQuotaRespVO> giftQuota() {
+        BarAdjustService.GiftQuota quota = adjustService.giftQuota();
+        GiftQuotaRespVO vo = new GiftQuotaRespVO();
+        vo.setCap(quota.getCap());
+        vo.setUsed(quota.getUsed());
+        vo.setLeft(quota.getLeft());
+        vo.setBizDate(quota.getBizDate() == null ? null : quota.getBizDate().toString());
+        vo.setOverdue(quota.isOverdue());
+        return success(vo);
+    }
+
+    @PostMapping("/move")
+    @Operation(summary = "换桌")
+    public CommonResult<Boolean> move(@Valid @RequestBody MoveReqVO reqVO) {
+        orderService.moveOrder(reqVO.getOrderId(), reqVO.getTableId());
+        return success(true);
+    }
+
+    @PostMapping("/merge")
+    @Operation(summary = "并台：把 fromId 这张单并到 toId 上")
+    public CommonResult<Boolean> merge(@Valid @RequestBody MergeReqVO reqVO) {
+        orderService.mergeOrder(reqVO.getFromId(), reqVO.getToId());
+        return success(true);
+    }
+
+    @GetMapping("/open-list")
+    @Operation(summary = "桌台上的单：进行中的、已结清还没清台的、反结账中不占桌的。每张带应收（payable，跟结账页同一个算法）；"
+            + "几轮待出品只算占着桌的单（含这张桌上接新单之前那几张没出品的），不占桌的是 0")
+    public CommonResult<List<OrderRespVO>> openList() {
+        List<BarOrderDO> orders = orderService.getTableOrderList();
+        Map<Long, List<BarOrderBatchDO>> batches = orderService.getBatchList(orders.stream().map(BarOrderDO::getId).toList())
+                .stream().collect(Collectors.groupingBy(BarOrderBatchDO::getOrderId));
+        Set<Long> reopenable = orderService.getReopenableIds(orders);
+        Map<Long, Integer> pending = orderService.pendingCounts(orders);
+        Set<Long> recent = orderService.recentIds(orders);
+        Map<String, Integer> visits = orderService.visitCounts(orders.stream().map(BarOrderDO::getCustomerTail).filter(Objects::nonNull).collect(Collectors.toSet()));
+        Map<Long, BarOrderDO> partners = BarOrderService.linkedPartners(orders);
+        Map<Long, String> names = new HashMap<>();
+        return success(orders.stream().map(order -> {
+            List<BarOrderBatchDO> own = batches.getOrDefault(order.getId(), List.of());
+            OrderRespVO vo = toOrderVO(order, names, reopenable);
+            vo.setItemCount(own.stream().mapToInt(BarOrderBatchDO::getItemCount).sum());
+            vo.setPendingBatchCount(pending.getOrDefault(order.getId(), 0));
+            vo.setRecent(recent.contains(order.getId()));
+            BarOrderDO partner = partners.get(order.getId());
+            vo.setLinkedOrderId(partner == null ? null : partner.getId());
+            vo.setLinkedTableNo(partner == null ? null : partner.getTableNo());
+            if (order.getCustomerTail() != null) {
+                vo.setVisitNo(visits.getOrDefault(order.getCustomerTail(), 0) + 1);
+            }
+            return vo;
+        }).toList());
+    }
+
+    @PostMapping("/clear-all")
+    @Operation(summary = "一键清台（交班页）：把已结清没清台的桌一次清掉，回清了几桌。带 orderIds 只清这几张里还已结清、还占着桌的；"
+            + "不带是所有已结清没清台的。人人能点，不开班")
+    public CommonResult<Integer> clearAll(@Valid @RequestBody(required = false) ClearAllReqVO reqVO) {
+        return success(orderService.clearSettled(reqVO == null ? null : reqVO.getOrderIds()));
+    }
+
+    @GetMapping("/closed-list")
+    @Operation(summary = "某个营业日的订单：一行是一次结清或一次反结账，晚的在前。不填日期是今天，最多往前 7 天")
+    public CommonResult<List<ClosedOrderRespVO>> closedList(@RequestParam(value = "date", required = false) String date) {
+        LocalDate day = orderService.requireRecentDay(date);
+        // 签单没回款的那一条也要列出来（单子要看得到、找得到）。同一天里签了又回了款的：只留回款那一条，免得一张单两行
+        List<BarOrderSettleDO> records = new ArrayList<>(settleService.listByDatesAll(BarBizDayService.day(day)));
+        Set<Long> countedOrders = records.stream().filter(r -> BarSettleService.isSettle(r) && !Boolean.TRUE.equals(r.getCreditPending()))
+                .map(BarOrderSettleDO::getOrderId).collect(java.util.stream.Collectors.toSet());
+        records.removeIf(r -> Boolean.TRUE.equals(r.getCreditPending()) && countedOrders.contains(r.getOrderId()));
+        List<Long> settleIds = records.stream().filter(BarSettleService::isSettle).map(BarOrderSettleDO::getId).toList();
+        // 结清之后退掉的（不管哪天退的），后来被反结账冲掉的
+        Map<Long, Integer> refunded = settleService.refundsAgainst(settleIds);
+        Set<Long> reversed = settleService.reversed(settleIds);
+        records.sort(Comparator.comparing(BarOrderSettleDO::getOperatedAt).thenComparing(BarOrderSettleDO::getId).reversed());
+        Map<Long, List<Integer>> methods = payService.methodsOf(records.stream().map(BarOrderSettleDO::getOrderId).collect(java.util.stream.Collectors.toSet()));
+        Map<Long, Integer> credits = payService.creditOf(records.stream().map(BarOrderSettleDO::getOrderId).collect(java.util.stream.Collectors.toSet()));
+        Map<Long, Integer> signed = payService.signedOf(records.stream().filter(r -> Boolean.TRUE.equals(r.getCreditPending())).map(BarOrderSettleDO::getOrderId).collect(java.util.stream.Collectors.toSet()));
+        Map<Long, Integer> reserveKinds = orderService.reserveKinds(records.stream().map(BarOrderSettleDO::getOrderId).collect(java.util.stream.Collectors.toSet()));
+        Map<Long, String> names = new HashMap<>();
+        return success(records.stream().map(r -> {
+            boolean settle = BarSettleService.isSettle(r);
+            ClosedOrderRespVO vo = new ClosedOrderRespVO();
+            vo.setId(r.getOrderId());
+            vo.setSettleId(r.getId());
+            vo.setKind(settle ? "settle" : "reopen");
+            vo.setTableNo(r.getTableNo());
+            vo.setGuests(r.getGuests());
+            vo.setOpenedByName(userName(r.getOpenedBy(), names));
+            vo.setOperatorName(r.getOperatedBy() == null ? null : userName(r.getOperatedBy(), names));
+            vo.setClosedAt(r.getOperatedAt());
+            vo.setPayAmount(r.getPayAmount());
+            int after = settle ? refunded.getOrDefault(r.getId(), 0) : 0;
+            vo.setRefundAmount(after);
+            vo.setAmount(settle ? r.getPayAmount() - after : -r.getPayAmount());
+            vo.setReopened(settle && reversed.contains(r.getId()));
+            vo.setMethods(methods.getOrDefault(r.getOrderId(), List.of()));
+            // 签单那一刻记的那一行：credit 是当时签了多少（回没回款都是这个数，这一行的实收 = 应收 − 它）；
+            // 回了款的标上 creditRepaid。回款那天另记的那一行是真收到钱的，credit 是 0
+            boolean pending = Boolean.TRUE.equals(r.getCreditPending());
+            int unpaid = credits.getOrDefault(r.getOrderId(), 0);
+            vo.setCredit(!settle ? 0 : pending ? Math.max(unpaid, signed.getOrDefault(r.getOrderId(), 0)) : unpaid);
+            vo.setCreditRepaid(pending && unpaid == 0);
+            vo.setReserveKind(reserveKinds.getOrDefault(r.getOrderId(), 0));
+            vo.setLines(r.getItems() == null ? List.of() : r.getItems().stream()
+                    .filter(i -> i.getKind() == null || i.getKind() != BarOrderItemDO.KIND_IN_SET)
+                    .map(i -> { ClosedLine l = new ClosedLine(); l.setName(i.getProductName()); l.setQuantity(i.getChargeQty()); l.setAmount(i.getAmount()); return l; })
+                    .toList());
+            return vo;
+        }).toList());
+    }
+
+    @GetMapping("/day-log")
+    @Operation(summary = "某个营业日的退单、赠送、退款明细，晚的在前。不填日期是今天，最多往前 7 天。要有交班权限或者能看营业数")
+    public CommonResult<DayLogRespVO> dayLog(@RequestParam(value = "date", required = false) String date) {
+        permService.requireShiftOrSales();
+        LocalDate day = orderService.requireRecentDay(date);
+        return success(dayLogOf(adjustService.getAdjustListByDate(day), payService.getRefundListByDate(day)));
+    }
+
+    @GetMapping("/range-log")
+    @Operation(summary = "6.2 老板看板翻到过去时用：一段营业日（两头都含，最多 62 天）的退单、赠送、退款明细，晚的在前。要看营业数")
+    public CommonResult<DayLogRespVO> rangeLog(@RequestParam("from") String from, @RequestParam("to") String to) {
+        permService.requireSeeSales();
+        LocalDate first, last;
+        try {
+            first = LocalDate.parse(from.trim());
+            last = LocalDate.parse(to.trim());
+        } catch (java.time.format.DateTimeParseException e) {
+            throw exception(cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.OUTPUT_DATE_INVALID);
+        }
+        if (first.isAfter(last) || last.isAfter(orderService.requireRecentDay(null)) || java.time.temporal.ChronoUnit.DAYS.between(first, last) > 62) {
+            throw exception(cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.OUTPUT_DATE_INVALID);
+        }
+        List<BarOrderAdjustDO> adjusts = new ArrayList<>();
+        List<BarRefundDO> refunds = new ArrayList<>();
+        // 晚的那一天在前（每一天里面本来就是晚的在前）
+        for (LocalDate d = last; !d.isBefore(first); d = d.minusDays(1)) {
+            adjusts.addAll(adjustService.getAdjustListByDate(d));
+            refunds.addAll(payService.getRefundListByDate(d));
+        }
+        return success(dayLogOf(adjusts, refunds));
+    }
+
+    private DayLogRespVO dayLogOf(List<BarOrderAdjustDO> adjusts, List<BarRefundDO> refunds) {
+        Set<Long> orderIds = new HashSet<>();
+        adjusts.forEach(a -> orderIds.add(a.getOrderId()));
+        refunds.forEach(r -> orderIds.add(r.getOrderId()));
+        Map<Long, BarOrderDO> orders = orderService.getOrderMap(orderIds);
+        // 退的是团购券的，要写是哪个平台、哪种、哪个项目：从它退的那一笔收款上取
+        Map<Long, BarPaymentDO> payments = orderService.getPaymentMap(refunds.stream()
+                .filter(r -> Integer.valueOf(BarPaymentDO.METHOD_GROUPON).equals(r.getMethod())).map(BarRefundDO::getPaymentId).toList());
+        Map<Long, String> names = new HashMap<>();
+        Function<Long, String> name = userId -> userName(userId, names);
+        DayLogRespVO vo = new DayLogRespVO();
+        vo.setAdjusts(adjusts.stream().map(a -> toAdjustLine(a, orders.get(a.getOrderId()), name)).toList());
+        vo.setRefunds(refunds.stream().map(r -> toDayRefundLine(r, orders.get(r.getOrderId()), payments.get(r.getPaymentId()), name)).toList());
+        // "赠送"那一段标题上的合计：跟老板工作台"赠送"那一格同一个算法（手动送的，扣掉送了又退的；同一批记录算的）。
+        // 送了又退要看退掉的是哪一条赠送，那条可能在前一天，界面上自己加不准，所以后端给
+        BarStatsService.Losses losses = statsService.lossesOf(adjusts, refunds);
+        vo.setGiftCount(losses.getGiftCount());
+        vo.setGiftAmount(losses.getGiftAmount());
+        vo.setPromoGiftTimes(losses.getPromoGiftTimes());
+        return vo;
+    }
+
+    @GetMapping("/get")
+    @Operation(summary = "一张单的详情：每一轮点了什么")
+    public CommonResult<OrderDetailRespVO> get(@RequestParam("id") Long id) {
+        BarOrderDO order = orderService.getOrder(id);
+        if (order == null) {
+            throw exception(ORDER_NOT_EXISTS);
+        }
+        Map<Long, String> names = new HashMap<>();
+        OrderDetailRespVO vo = BeanUtils.toBean(toOrderVO(order, names, orderService.getReopenableIds(List.of(order))), OrderDetailRespVO.class);
+        vo.setBatches(toBatchVOs(orderService.getBatchList(List.of(id)), Map.of(id, order), names));
+        vo.setItemCount(vo.getBatches().stream().mapToInt(BatchRespVO::getItemCount).sum());
+        // 几轮待出品跟桌台列表一个数：占着桌的算上这张桌接新单之前那几张没出品的，不占桌的是 0
+        vo.setPendingBatchCount(orderService.pendingCounts(List.of(order)).getOrDefault(id, 0));
+        vo.setRecent(orderService.isRecent(order));
+        return success(vo);
+    }
+
+    @GetMapping("/pending-batches")
+    @Operation(summary = "吧台待办：还占着桌的单上没出品的轮次，早下的在前。清了台的单上没出品的不在里面；接过新单的旧单上的照算，桌号写客人现在坐的那张桌")
+    public CommonResult<List<BatchRespVO>> pendingBatches() {
+        BarOrderService.PendingBatches pending = orderService.getPendingBatches();
+        return success(toBatchVOs(pending.batches(), pending.tables(), new HashMap<>()));
+    }
+
+    // ========== 拼返回的数据 ==========
+
+    /** 操作编号：空的当没带 */
+    public static String requestId(String requestId) {
+        return requestId == null || requestId.isBlank() ? null : requestId.trim();
+    }
+
+    private String userName(Long userId, Map<Long, String> cache) {
+        return cache.computeIfAbsent(userId, staffNameService::getNickname);
+    }
+
+    private OrderRespVO toOrderVO(BarOrderDO order, Map<Long, String> names, Set<Long> reopenable) {
+        OrderRespVO vo = BeanUtils.toBean(order, OrderRespVO.class);
+        // 联台的指针要两边核对过才算数：这里先清掉，桌台列表（open-list）核对完再填
+        vo.setLinkedOrderId(null);
+        vo.setAmount(order.getTotalAmount());
+        // 应收、还差跟结账页同一个算法（BarPayService.quote）：已结清的是结清时记下的应收
+        BarPayService.Quote quote = payService.quote(order);
+        vo.setPayable(quote.getPayable());
+        vo.setMinDiff(quote.getMinDiff());
+        if (order.getSitId() != null) {
+            int[] t = minSpendService.table(order);
+            vo.setSitMinSpend(t[0]);
+            vo.setSitSpend(t[1]);
+        }
+        vo.setUnpaid(quote.getRemaining());
+        vo.setPaid(order.getPaidAmount() - order.getRefundAmount());
+        vo.setOpenedByName(userName(order.getOpenedBy(), names));
+        vo.setStaffName(order.getStaffId() == null ? null : userName(order.getStaffId(), names));
+        vo.setPrecheck(Boolean.TRUE.equals(order.getPrecheck()));
+        boolean onTable = order.getOpenKey() != null;
+        vo.setOnTable(onTable);
+        vo.setSettled(order.getStatus() == BarOrderDO.STATUS_PAID && onTable);
+        vo.setReopened(BarSettleService.inReopen(order));
+        vo.setCanReopen(reopenable.contains(order.getId()));
+        if (order.getStatus() != BarOrderDO.STATUS_PAID) {
+            vo.setPayAmount(null);
+            vo.setClosedAt(null);
+        }
+        return vo;
+    }
+
+    private List<BatchRespVO> toBatchVOs(List<BarOrderBatchDO> batches, Map<Long, BarOrderDO> orders, Map<Long, String> names) {
+        List<BarOrderItemDO> all = orderService.getItemListByBatchIds(batches.stream().map(BarOrderBatchDO::getId).toList());
+        Map<Long, List<BarOrderItemDO>> items = all.stream().collect(Collectors.groupingBy(BarOrderItemDO::getBatchId));
+        // 团购套餐那一行已经收了几张券：有套餐才去查，这几张单一次查完
+        Map<Long, Integer> coupons = all.stream().anyMatch(i -> BarOrderItemDO.kindOf(i.getKind()) == BarOrderItemDO.KIND_SET)
+                ? couponQuery.recordedByItem(batches.stream().map(BarOrderBatchDO::getOrderId).collect(Collectors.toSet()))
+                : Map.of();
+        return batches.stream().map(batch -> {
+            BatchRespVO vo = BeanUtils.toBean(batch, BatchRespVO.class);
+            vo.setMade(Boolean.TRUE.equals(batch.getMade()));
+            vo.setBackfill(Boolean.TRUE.equals(batch.getBackfill()));
+            vo.setSelfOrder(Boolean.TRUE.equals(batch.getSelfOrder()));
+            vo.setOrderedByName(userName(batch.getOrderedBy(), names));
+            BarOrderDO order = orders.get(batch.getOrderId());
+            vo.setTableNo(order != null ? order.getTableNo() : "");
+            vo.setItems(items.getOrDefault(batch.getId(), List.of()).stream().map(i -> toItemVO(i, coupons)).toList());
+            return vo;
+        }).toList();
+    }
+
+    /** 一样明细。kind 空的（老数据）当单点；套餐那一行多回已经收了几张还有效的套餐券，别的是空 */
+    private static ItemRespVO toItemVO(BarOrderItemDO item, Map<Long, Integer> coupons) {
+        ItemRespVO vo = BeanUtils.toBean(item, ItemRespVO.class);
+        int kind = BarOrderItemDO.kindOf(item.getKind());
+        vo.setKind(kind);
+        vo.setCouponCount(kind == BarOrderItemDO.KIND_SET ? coupons.getOrDefault(item.getId(), 0) : null);
+        return vo;
+    }
+
+    /** 一条退单或赠送，照交班单里的样子。order 是它那张单（取桌号），name 按编号取员工的名字 */
+    public static AdjustLine toAdjustLine(BarOrderAdjustDO a, BarOrderDO order, Function<Long, String> name) {
+        AdjustLine line = new AdjustLine();
+        line.setId(a.getId());
+        line.setOrderId(a.getOrderId());
+        line.setTableNo(order != null ? order.getTableNo() : "");
+        line.setType(a.getType());
+        line.setProductName(a.getProductName());
+        line.setQuantity(a.getQuantity());
+        line.setAmount(a.getAmount());
+        line.setReason(a.getReason());
+        line.setPromo(a.getPromoId() != null);
+        // 按预设优惠送的（和退掉这种送的）：当时那条优惠的名字（老记录没记名字的从原因里取）
+        line.setPromoName(a.getPromoName() != null ? a.getPromoName() : BarAdjustService.promoNameOf(a));
+        line.setFromGift(Boolean.TRUE.equals(a.getFromGift()));
+        line.setSplitOf(a.getSplitOf());
+        // 出品后退；退单时被改成"未出品"的，记下是谁改的
+        line.setAfterMade(Boolean.TRUE.equals(a.getAfterMade()));
+        line.setMadeSetByName(a.getMadeSetBy() == null ? null : name.apply(a.getMadeSetBy()));
+        line.setOperatorName(name.apply(a.getOperatedBy()));
+        line.setOperatedAt(a.getOperatedAt());
+        return line;
+    }
+
+    /** 一笔退款，照交班单里的样子。order 是它那张单（取桌号），name 按编号取员工的名字 */
+    public static RefundLine toRefundLine(BarRefundDO r, BarOrderDO order, Function<Long, String> name) {
+        return fillRefundLine(new RefundLine(), r, order, name);
+    }
+
+    /**
+     * 今日订单里的一笔退款：照交班单的样子，退的是团购券的多写是哪种、哪个平台、哪个项目（从它退的那一笔收款上取）。
+     * payment 是它退的那一笔收款，不是团购券或取不到的是空
+     */
+    private static DayRefundLine toDayRefundLine(BarRefundDO r, BarOrderDO order, BarPaymentDO payment, Function<Long, String> name) {
+        DayRefundLine line = fillRefundLine(new DayRefundLine(), r, order, name);
+        if (payment != null && Integer.valueOf(BarPaymentDO.METHOD_GROUPON).equals(payment.getMethod())) {
+            line.setGrouponType(payment.getGrouponType());
+            line.setGrouponPlatform(payment.getGrouponPlatform());
+            line.setGrouponName(payment.getGrouponName());
+        }
+        return line;
+    }
+
+    private static <T extends RefundLine> T fillRefundLine(T line, BarRefundDO r, BarOrderDO order, Function<Long, String> name) {
+        line.setId(r.getId());
+        line.setOrderId(r.getOrderId());
+        line.setTableNo(order != null ? order.getTableNo() : "");
+        line.setMethod(r.getMethod());
+        line.setAmount(r.getAmount());
+        line.setReason(r.getReason());
+        line.setAfterSettle(Boolean.TRUE.equals(r.getAfterSettle()));
+        line.setRefundedByName(name.apply(r.getRefundedBy()));
+        line.setRefundedAt(r.getRefundedAt());
+        return line;
+    }
+
+    // ========== 收的数据 ==========
+
+    @Data
+    public static class OpenReqVO {
+        @NotNull(message = "请选桌台")
+        private Long tableId;
+        @NotNull(message = "请填人数")
+        @Min(value = 1, message = "人数至少是 1") @Max(value = 99, message = "人数最多 99")
+        private Integer guests;
+        /** 6.2 负责员工（这张桌的业绩归谁）。可以不带 */
+        private Long staffId;
+        /** 6.2 熟客手机尾号（4 位数字）和称呼。可以不带 */
+        private String customerTail;
+        private String customerName;
+        /** 6.2 低消，单位：分。0 或不带是没有 */
+        private Integer minSpend;
+    }
+
+    @Data
+    public static class IdReqVO {
+        @NotNull(message = "编号不能为空")
+        private Long id;
+    }
+
+    @Data
+    public static class OrderIdReqVO {
+        @NotNull(message = "请选订单")
+        private Long orderId;
+    }
+
+    @Data
+    public static class PlaceReqVO {
+        @NotNull(message = "请选订单")
+        private Long orderId;
+        @NotEmpty(message = "还没选酒")
+        @Size(max = 100, message = "一次最多点 100 样")
+        @Valid
+        private List<PlaceItemVO> items;
+        @Size(max = 200, message = "备注最多 200 个字")
+        private String remark;
+        /** 操作编号，同一个编号只下一次单。可以不带 */
+        @Size(max = 36, message = "操作编号最多 36 位")
+        private String requestId;
+        /** 补单：反结账时从结账页下的这一轮，直接算已出品。只有反结账中的单认 */
+        private Boolean backfill;
+    }
+
+    /**
+     * 一样：一款酒（productId、规格），或者一份团购套餐（grouponId、任选的组挑了哪几杯），两样只能填一样（服务里查）。
+     * 注意：这里故意没有价格。价格由后端自己算（酒按酒单，套餐按团购项目上的团购价），前端传什么都不认
+     */
+    @Data
+    public static class PlaceItemVO {
+        /** 哪款酒。点团购套餐时不填 */
+        private Long productId;
+        /** 团购套餐：哪个团购项目。点酒时不填 */
+        private Long grouponId;
+        @NotNull(message = "请填数量")
+        @Min(value = 1, message = "数量至少是 1") @Max(value = 99, message = "数量最多 99")
+        private Integer quantity;
+        @Valid
+        private List<SpecVO> specs;
+        /** 6.2 挂起：先下单、晚点再叫吧台做 */
+        private Boolean hold;
+        /** 团购套餐里任选的组挑了哪几杯，只给任选的组 */
+        @Size(max = 200, message = "任选挑得太多了")
+        @Valid
+        private List<PickVO> picks;
+    }
+
+    /** 套餐里任选的一组挑了一款 */
+    @Data
+    public static class PickVO {
+        /** 第几组：从 0 数起，跟 /bar/groupon/list 回的 contents 的顺序一样 */
+        @NotNull(message = "任选挑得不对")
+        @Min(value = 0, message = "任选挑得不对")
+        private Integer line;
+        @NotNull(message = "任选挑得不对")
+        private Long productId;
+        /** 每份套餐里挑几杯 */
+        @NotNull(message = "任选挑得不对")
+        @Min(value = 1, message = "任选挑得不对") @Max(value = 20, message = "任选挑得不对")
+        private Integer quantity;
+    }
+
+    @Data
+    public static class SpecVO {
+        @NotBlank(message = "规格不完整")
+        private String group;
+        @NotBlank(message = "规格不完整")
+        private String option;
+    }
+
+    @Data
+    public static class AdjustReqVO {
+        @NotNull(message = "请选是哪样酒")
+        private Long itemId;
+        @NotNull(message = "请填数量")
+        @Min(value = 1, message = "数量至少是 1")
+        private Integer quantity;
+        @NotBlank(message = "请选原因")
+        @Size(max = 50, message = "原因最多 50 个字")
+        private String reason;
+        /** 操作编号，同一个编号只做一次。可以不带 */
+        @Size(max = 36, message = "操作编号最多 36 位")
+        private String requestId;
+        /** 退单退哪种：charged 先退收钱的、不够再退送的（不填就是它）；gift 只退送出去的那几份。赠送不用填 */
+        @Pattern(regexp = "charged|gift", message = "退哪种只能选正价或赠送")
+        private String part;
+        /** 这一轮已出品、不是补单时：记为还没做（这次不算出品后退，记下是谁改的）。别的时候传了也不管。12-09 以前只有反结账中能用 */
+        private Boolean notMade;
+    }
+
+    @Data
+    public static class PreviewReqVO {
+        @NotNull(message = "请选是哪样酒")
+        private Long itemId;
+        /** 1 退单 2 赠送 */
+        @NotNull(message = "请选退单还是赠送")
+        @Min(value = 1, message = "没有这种操作")
+        @Max(value = 2, message = "没有这种操作")
+        private Integer type;
+        @NotNull(message = "请填数量")
+        @Min(value = 1, message = "数量至少是 1")
+        private Integer quantity;
+        /** 同退单的 part */
+        @Pattern(regexp = "charged|gift", message = "退哪种只能选正价或赠送")
+        private String part;
+        /** 同退单的 notMade */
+        private Boolean notMade;
+    }
+
+    @Data
+    public static class MoveReqVO {
+        @NotNull(message = "请选订单")
+        private Long orderId;
+        @NotNull(message = "请选桌台")
+        private Long tableId;
+    }
+
+    @Data
+    public static class MergeReqVO {
+        @NotNull(message = "请选要并走的单")
+        private Long fromId;
+        @NotNull(message = "请选并到哪张单")
+        private Long toId;
+    }
+
+    /** 一键清台 */
+    @Data
+    public static class ClearAllReqVO {
+        /** 点第二下"确认清台 N 桌"时看到的那几张已结清没清台的单（桌台列表里 settled 的）。不带是所有已结清没清台的 */
+        @Size(max = 500, message = "一次最多清 500 桌")
+        private List<Long> orderIds;
+    }
+
+    // ========== 回的数据 ==========
+
+    @Data
+    public static class OrderRespVO {
+        private Long id;
+        private Long tableId;
+        private String tableNo;
+        private Integer guests;
+        /** 0 进行中（反结账中的也是 0） 1 已结账（结清了还没清台） */
+        private Integer status;
+        private Long openedBy;
+        private String openedByName;
+        private LocalDateTime openedAt;
+        /** 6.2 负责员工（这张桌的业绩归谁）。没指定是空 */
+        private Long staffId;
+        private String staffName;
+        /** 6.2 熟客手机尾号、称呼、这是第几次来（以前结清过几张加一）。没填尾号都是空 */
+        private String customerTail;
+        private String customerName;
+        private Integer visitNo;
+        /** 6.2 待买单 */
+        private Boolean precheck;
+        /** 6.2 签单还没回款的，单位：分 */
+        private Integer creditAmount;
+        /** 6.2 搭台：这张桌上的第几张子单。主单是 0 */
+        private Integer subNo;
+        /** 6.2 预订定金带进来多少（已经在已收里），单位：分；1 预订到店开的单 */
+        private Integer depositAmount;
+        private Integer reserveKind;
+        /** 6.2 客人扫码自己开的桌（没有负责员工时桌台上显示待认领） */
+        private Boolean selfOpened;
+        /** 6.2 低消（分，0 是没有）、免没免、现在的低消补差（已经含在应收、还差里） */
+        private Integer minSpend;
+        private Boolean minWaived;
+        private Integer minDiff;
+        /** 6.2 搭过台的桌：整桌的低消、整桌已消费（已经结清离桌的子单也算），单位：分。没搭过台是空 */
+        private Integer sitMinSpend;
+        private Integer sitSpend;
+        /** 6.2 联台：真的联着的那张单（两张都占着桌、互相指着）和它的桌号。没有是空。只有桌台列表（open-list）回 */
+        private Long linkedOrderId;
+        private String linkedTableNo;
+        /** 这张单现在的金额（合计），单位：分 */
+        private Integer amount;
+        /**
+         * 应收，单位：分：打折、减免、预设优惠、抹零、团购优惠都扣掉以后客人要付的，跟结账页同一个算法（BarPayService.quote）。
+         * 已结清的是结清时记下的应收（跟 payAmount 一样）。桌台格子、换桌并台选桌面板上写这个数
+         */
+        private Integer payable;
+        /** 还差多少没收（算上优惠和已经收的），单位：分。已结清的是 0；反结账中多收时是负数 */
+        private Integer unpaid;
+        /** 一共点了几份 */
+        private Integer itemCount;
+        /**
+         * 还有几轮没出品（吧台待办）：只算占着桌的单，含这张桌上接新单之前那几张单上没出品的；不占桌的（清了台的、反结账中不占桌的）是 0。
+         * 桌台页"待出品 N 桌"、老板待办、清台前"N 轮待出品 · 确认清台"都用它
+         */
+        private Integer pendingBatchCount;
+        /**
+         * 营业日在最近 7 天以内（今天往前 7 天，含今天，跟今日订单一样）：进行中的（含反结账中）都是；已结清的看结清那天。
+         * 在单上存酒只认这种单，"存酒"入口只对它出现
+         */
+        private Boolean recent;
+        /** 占着这张桌：进行中的，或者结清了还没清台的 */
+        private Boolean onTable;
+        /** 已结清、还没清台 */
+        private Boolean settled;
+        /** 反结账中 */
+        private Boolean reopened;
+        /** 已结清的单，现在登录的人能不能反结账（给界面藏按钮；真做时以后端的判断为准） */
+        private Boolean canReopen;
+        /** 已结清的应收，单位：分。进行中的是空 */
+        private Integer payAmount;
+        /** 已收 = 收到的 − 退掉的，单位：分 */
+        private Integer paid;
+        /** 结清的时间。进行中的是空 */
+        private LocalDateTime closedAt;
+    }
+
+    @Data
+    public static class OrderDetailRespVO {
+        private Long id;
+        private Long tableId;
+        private String tableNo;
+        private Integer guests;
+        private Integer status;
+        private Long openedBy;
+        private String openedByName;
+        private LocalDateTime openedAt;
+        private Integer amount;
+        /** 应收，同桌台列表的 payable */
+        private Integer payable;
+        private Integer unpaid;
+        private Integer itemCount;
+        /** 同桌台列表的 pendingBatchCount：只算占着桌的，含接新单之前那几张的，不占桌的是 0 */
+        private Integer pendingBatchCount;
+        /** 同桌台列表的 recent */
+        private Boolean recent;
+        private Boolean onTable;
+        private Boolean settled;
+        private Boolean reopened;
+        private Boolean canReopen;
+        private List<BatchRespVO> batches;
+    }
+
+    /** 今日订单的一行：一次结清，或者一次反结账。金额单位是分 */
+    @Data
+    public static class ClosedOrderRespVO {
+        /** 订单编号，点进去看这张单用 */
+        private Long id;
+        /** 这条结清（反结账）记录的编号 */
+        private Long settleId;
+        /** settle 结清、reopen 反结账 */
+        private String kind;
+        private String tableNo;
+        private Integer guests;
+        private String openedByName;
+        /** 谁结清的、谁反结账的。老数据是空 */
+        private String operatorName;
+        /** 这条记录的时间（结清或反结账的时间） */
+        private LocalDateTime closedAt;
+        /** 应收 */
+        private Integer payAmount;
+        /** 结清行：这次结清之后退掉的；反结账行：0 */
+        private Integer refundAmount;
+        /** 结清行 = 应收 − 之后退掉的；反结账行 = −应收 */
+        private Integer amount;
+        /** 这次结清后来被反结账了 */
+        private Boolean reopened;
+        /** 6.2：这张单收到的钱是哪几种方式（1 微信 2 支付宝 3 现金 4 团购券），钱多的在前。是现在的样子，不是结清那一刻的 */
+        private List<Integer> methods;
+        /** 6.2：签单的那一行签了多少，单位：分（不在这一行的实收里）。没有是 0 */
+        private Integer credit;
+        /** 6.2：签单的那一行，钱后来回了（或者作废了）。回款那天另有一行 */
+        private Boolean creditRepaid;
+        /** 6.2：1 预订到店开的单 2 爽约没收定金记成的单（只有钱、没有酒）。普通的是 0 */
+        private Integer reserveKind;
+        /** 6.2：结清那一刻单上收钱的几行（酒名、几份、多少钱），订单详情直接用 */
+        private List<ClosedLine> lines;
+    }
+
+    @Data
+    public static class ClosedLine {
+        private String name;
+        private Integer quantity;
+        private Integer amount;
+    }
+
+    /** 某个营业日的退单、赠送、退款明细，晚的在前 */
+    @Data
+    public static class DayLogRespVO {
+        private List<AdjustLine> adjusts;
+        private List<DayRefundLine> refunds;
+        /**
+         * 这一天的手动赠送：几份、多少钱，扣掉送了又退的（那杯算退单），跟老板工作台"赠送"那一格一样（整改 D）。
+         * 送在前一天、退在这一天的是负的。按优惠送的不在里面
+         */
+        private Integer giftCount;
+        private Integer giftAmount;
+        /** 这一天按预设优惠送了几次（送了又退不减） */
+        private Integer promoGiftTimes;
+    }
+
+    /** 今日订单里的一笔退款：交班单那几样，退的是团购券的再多三样。不是团购券的（或者以前没记的）这三样是空 */
+    @Data
+    @EqualsAndHashCode(callSuper = true)
+    public static class DayRefundLine extends RefundLine {
+        /** 团购券怎么记的：1 套餐 2 代金券 3 手填 */
+        private Integer grouponType;
+        /** 1 美团 2 抖音。以前记的团购券是空（平台未记） */
+        private Integer grouponPlatform;
+        /** 记的时候团购项目的名字。手填的是空 */
+        private String grouponName;
+    }
+
+    /** 退单、赠送的预览。金额单位都是分 */
+    @Data
+    public static class PreviewRespVO {
+        /** 做得了没有 */
+        private Boolean ok;
+        /** 做不了的原因（跟真做时报的那一句一样）。做得了是空 */
+        private String message;
+        /** 原来的应收 */
+        private Integer payableBefore;
+        /** 退后（送后）应收 */
+        private Integer payableAfter;
+        /** 这次退单算出品后退 */
+        private Boolean afterMade;
+        /** 几句说明：出品后退、减免降到 ¥6.80、满减封顶、满减不满 ¥300 */
+        private List<String> notes;
+    }
+
+    /** 我这一班还能送多少。金额单位都是分 */
+    @Data
+    public static class GiftQuotaRespVO {
+        /** 岗位的每班上限。空是不限（店主也是空） */
+        private Integer cap;
+        /** 这一班我手动送出去、还没被退掉的，按原价。预设优惠送的不算 */
+        private Integer used;
+        /** 还能送多少 = cap − used，不小于 0。不限是空 */
+        private Integer left;
+        /** 进行中那一班的营业日，形如 2026-11-29。没有进行中的班是空 */
+        private String bizDate;
+        /** 那一班过了第二天早上 6 点还没交（额度是这几晚合用的） */
+        private Boolean overdue;
+    }
+
+    @Data
+    public static class BatchRespVO {
+        private Long id;
+        private Long orderId;
+        private String tableNo;
+        private Integer batchNo;
+        private String remark;
+        private Integer itemCount;
+        /** 这一轮的金额，单位：分 */
+        private Integer amount;
+        private Boolean made;
+        /** 反结账时从结账页"补单"下的这一轮：补记账，直接算已出品 */
+        private Boolean backfill;
+        /** 6.2 客人扫码自己点的这一轮 */
+        private Boolean selfOrder;
+        private Long orderedBy;
+        private String orderedByName;
+        private LocalDateTime orderedAt;
+        private List<ItemRespVO> items;
+    }
+
+    @Data
+    public static class ItemRespVO {
+        private Long id;
+        /** 6.2 挂起（先下单、晚点再叫吧台做）、催单的时间 */
+        private Boolean held;
+        private LocalDateTime rushedAt;
+        /** 6.2 按品分账付过了 */
+        private Boolean paidMark;
+        /** 6.2 跨桌赠酒：来自谁、附言。不是赠酒是空 */
+        private String crossFrom;
+        private String crossNote;
+        /** 0 单点 1 团购套餐（这一行带钱，不算出品份数） 2 套餐里的一杯（出品用，金额 0，只画在它的套餐下面） */
+        private Integer kind;
+        /** 套餐里的一杯：属于哪一行套餐 */
+        private Long parentId;
+        /** 团购套餐那一行：哪个团购项目 */
+        private Long grouponId;
+        /** 团购套餐那一行：1 美团 2 抖音 */
+        private Integer grouponPlatform;
+        /** 套餐里的一杯：每份套餐里有几杯 */
+        private Integer setQty;
+        /** 团购套餐那一行：已经收了几张还有效的套餐券。别的行是空 */
+        private Integer couponCount;
+        /** 哪款酒。团购套餐那一行是 0 */
+        private Long productId;
+        /** 酒名；团购套餐那一行是套餐的名字 */
+        private String productName;
+        private String picUrl;
+        /** 选的规格；团购套餐那一行是内容摘要（"金汤力 · 莫吉托 · 盐烤坚果"） */
+        private String specText;
+        /** 单价（含规格加价），单位：分。团购套餐那一行是团购价；套餐里的杯是 0 */
+        private Integer unitPrice;
+        /** 点了几份。套餐里的杯 = 每份几杯 × 点了几份套餐 */
+        private Integer quantity;
+        /** 退掉了几份 */
+        private Integer voidQuantity;
+        /** 退掉的里面有几份是出品后退的（整改 D）。团购套餐那一行是 0，记在下面几杯上 */
+        private Integer voidMadeQuantity;
+        /** 送了几份 */
+        private Integer giftQuantity;
+        /** 金额 = 单价 × 要收钱的份数，单位：分 */
+        private Integer amount;
+        /** 被预设优惠（打折、满减）让掉多少，单位：分（整改 D）。不在时段、不在范围的，套餐那一行和杯都是 0 */
+        private Integer promoOff;
+        /** 谁点的。客人自己扫码点的是空 */
+        private Long orderedBy;
+    }
+
+}

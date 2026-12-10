@@ -1,0 +1,339 @@
+{
+ "board": {
+  "bizDate": "2026-12-07",
+  "weekday": 1,
+  "dayStart": 1796695200000,
+  "today": 362260,
+  "lastWeekSameTime": 219200,
+  "week": 362260,
+  "month": 2040060,
+  "hourly": [
+   0,
+   19400,
+   42340,
+   24600,
+   155200,
+   39720,
+   25200,
+   13600,
+   5200,
+   0,
+   37000
+  ],
+  "orderCount": 18,
+  "methods": [
+   {
+    "method": 1,
+    "amount": 307460
+   },
+   {
+    "method": 2,
+    "amount": 33400
+   },
+   {
+    "method": 3,
+    "amount": 15600
+   },
+   {
+    "method": 4,
+    "amount": 5800
+   }
+  ],
+  "staff": [
+   {
+    "userId": 32482,
+    "name": "小周",
+    "amount": 191200,
+    "orderCount": 5
+   },
+   {
+    "userId": 32484,
+    "name": "阿杰",
+    "amount": 102060,
+    "orderCount": 6
+   },
+   {
+    "userId": 32483,
+    "name": "小林",
+    "amount": 69000,
+    "orderCount": 7
+   }
+  ],
+  "giftCount": 1,
+  "giftAmount": 6800,
+  "voidCount": 2,
+  "voidAmount": 12000,
+  "voidMadeCount": 1,
+  "voidMadeAmount": 5800,
+  "voidMadeBy": [
+   {
+    "userId": 32483,
+    "name": "小林",
+    "count": 1,
+    "amount": 5800
+   }
+  ],
+  "promoCount": 2,
+  "promoAmount": 4540,
+  "refundCount": 1,
+  "refundAmount": 2000
+ },
+ "digest": {
+  "date": [
+   2026,
+   12,
+   7
+  ],
+  "today": true,
+  "daysAgo": 0,
+  "dateText": "12月7日 周一",
+  "hasData": true,
+  "lines": [
+   "收了 3,622.60 元，结了 18 单，平均一单 201 元，比上周同一天这个时候多 65%。",
+   "花了 2,124.36 元（其中摊到这一天的房租工资水电 1,219.36 元），这一天净剩 1,498.24 元；本月累计净剩 4,880.13 元，单看一天不准，以月累计为准。",
+   "出了 40 份，金汤力最多（8 份），全店送了 1 份。",
+   "小周卖得最多，1,912 元。",
+   "优惠 45.40 元，团购优惠 42 元，赠送 68 元，退单 120 元，退款 20 元。"
+  ],
+  "income": 362260,
+  "orderCount": 18,
+  "expense": 212436,
+  "balance": 149824,
+  "monthBalance": 488013,
+  "offAmount": 4540,
+  "grouponOff": 4200,
+  "unpaidCount": 0,
+  "unpaidAmount": 0,
+  "unpaidAtClose": true
+ },
+ "output": {
+  "range": "day",
+  "from": 1796652000000,
+  "fromDate": "2026-12-07",
+  "toDate": "2026-12-07",
+  "shiftId": null,
+  "shiftText": null,
+  "prevShiftId": null,
+  "nextShiftId": null,
+  "quantity": 40,
+  "giftQuantity": 1,
+  "promoGiftQuantity": 0,
+  "voidMadeQuantity": 1,
+  "products": [
+   {
+    "id": 32460,
+    "name": "金汤力",
+    "picUrl": "/demo/gt.jpg",
+    "quantity": 8,
+    "giftQuantity": 1,
+    "voidMadeQuantity": 0,
+    "selfOrder": null
+   },
+   {
+    "id": 32464,
+    "name": "莫吉托",
+    "picUrl": "/demo/mojito.jpg",
+    "quantity": 7,
+    "giftQuantity": 0,
+    "voidMadeQuantity": 0,
+    "selfOrder": null
+   },
+   {
+    "id": 32462,
+    "name": "古典",
+    "picUrl": "/demo/oldfashioned.jpg",
+    "quantity": 5,
+    "giftQuantity": 0,
+    "voidMadeQuantity": 0,
+    "selfOrder": null
+   },
+   {
+    "id": 32465,
+    "name": "威士忌嗨棒",
+    "picUrl": "/demo/highball.jpg",
+    "quantity": 5,
+    "giftQuantity": 0,
+    "voidMadeQuantity": 1,
+    "selfOrder": null
+   },
+   {
+    "id": 32463,
+    "name": "三叶草俱乐部",
+    "picUrl": "/demo/clover.jpg",
+    "quantity": 4,
+    "giftQuantity": 0,
+    "voidMadeQuantity": 0,
+    "selfOrder": null
+   },
+   {
+    "id": 32461,
+    "name": "尼格罗尼",
+    "picUrl": "/demo/negroni.jpg",
+    "quantity": 3,
+    "giftQuantity": 0,
+    "voidMadeQuantity": 0,
+    "selfOrder": null
+   },
+   {
+    "id": 32467,
+    "name": "浓缩马天尼",
+    "picUrl": "/demo/espresso.jpg",
+    "quantity": 3,
+    "giftQuantity": 0,
+    "voidMadeQuantity": 0,
+    "selfOrder": null
+   },
+   {
+    "id": 32466,
+    "name": "威士忌酸",
+    "picUrl": "/demo/sour.jpg",
+    "quantity": 2,
+    "giftQuantity": 0,
+    "voidMadeQuantity": 0,
+    "selfOrder": null
+   },
+   {
+    "id": 32468,
+    "name": "盐烤坚果",
+    "picUrl": null,
+    "quantity": 2,
+    "giftQuantity": 0,
+    "voidMadeQuantity": 0,
+    "selfOrder": null
+   },
+   {
+    "id": 32469,
+    "name": "麦卡伦 12 年",
+    "picUrl": null,
+    "quantity": 1,
+    "giftQuantity": 0,
+    "voidMadeQuantity": 0,
+    "selfOrder": null
+   }
+  ],
+  "staff": [
+   {
+    "id": 32484,
+    "name": "阿杰",
+    "picUrl": null,
+    "quantity": 17,
+    "giftQuantity": 0,
+    "voidMadeQuantity": 0,
+    "selfOrder": false
+   },
+   {
+    "id": 32482,
+    "name": "小周",
+    "picUrl": null,
+    "quantity": 13,
+    "giftQuantity": 1,
+    "voidMadeQuantity": 0,
+    "selfOrder": false
+   },
+   {
+    "id": 32483,
+    "name": "小林",
+    "picUrl": null,
+    "quantity": 10,
+    "giftQuantity": 0,
+    "voidMadeQuantity": 1,
+    "selfOrder": false
+   }
+  ]
+ },
+ "ledger": {
+  "income": 2040060,
+  "expense": 1552047,
+  "balance": 488013,
+  "fixed": 853547,
+  "categories": [
+   {
+    "key": "stock",
+    "kind": "manual",
+    "amount": 646000,
+    "count": 3
+   },
+   {
+    "key": "salary",
+    "kind": "fixed",
+    "amount": 474193,
+    "count": 0
+   },
+   {
+    "key": "rent",
+    "kind": "fixed",
+    "amount": 338709,
+    "count": 0
+   },
+   {
+    "key": "utility",
+    "kind": "fixed",
+    "amount": 40645,
+    "count": 0
+   },
+   {
+    "key": "repair",
+    "kind": "manual",
+    "amount": 30000,
+    "count": 1
+   },
+   {
+    "key": "fresh",
+    "kind": "manual",
+    "amount": 22500,
+    "count": 3
+   }
+  ],
+  "month": "2026-12",
+  "current": true,
+  "days": 31,
+  "daysCounted": 7,
+  "fixedFilled": true,
+  "fixedFrom": null,
+  "startDate": "2026-11-30",
+  "firstMonth": false,
+  "beforeStart": false,
+  "needFixed": false,
+  "feeRateBp": 0,
+  "today": {
+   "income": 362260,
+   "expense": 212436,
+   "balance": 149824,
+   "fixed": 121936,
+   "categories": [
+    {
+     "key": "stock",
+     "kind": "manual",
+     "amount": 86000,
+     "count": 1
+    },
+    {
+     "key": "salary",
+     "kind": "fixed",
+     "amount": 67742,
+     "count": 0
+    },
+    {
+     "key": "rent",
+     "kind": "fixed",
+     "amount": 48387,
+     "count": 0
+    },
+    {
+     "key": "utility",
+     "kind": "fixed",
+     "amount": 5807,
+     "count": 0
+    },
+    {
+     "key": "fresh",
+     "kind": "manual",
+     "amount": 4500,
+     "count": 1
+    }
+   ]
+  }
+ },
+ "shift": null,
+ "orders": []
+}

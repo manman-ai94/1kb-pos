@@ -1,0 +1,278 @@
+package cn.iocoder.yudao.module.bar.controller.admin.staff;
+
+import cn.iocoder.yudao.framework.common.pojo.CommonResult;
+import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
+import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarPositionDO;
+import cn.iocoder.yudao.module.bar.enums.BarModules;
+import cn.iocoder.yudao.module.bar.enums.BarRoles;
+import cn.iocoder.yudao.module.bar.service.BarBizDayService;
+import cn.iocoder.yudao.module.bar.service.BarModuleService;
+import cn.iocoder.yudao.module.bar.service.BarPermService;
+import cn.iocoder.yudao.module.bar.service.BarStaffService;
+import cn.iocoder.yudao.module.bar.service.BarStatsService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.annotation.Resource;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.*;
+import lombok.Data;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.*;
+
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
+
+/**
+ * 员工和岗位的接口。店主，或者岗位开了"后台管理"的人能用（BarRoles.ADMIN）。
+ * 管后台的人只能给别人开不超过自己的权限、管不了比自己大的人和岗位、改不了自己（见 BarStaffService 开头的注释）。
+ * 每个岗位、每个员工都回"看的人能不能改"（editable、assignable），界面按它变灰；后端照样拦。平台进店时一律是假。
+ */
+@Tag(name = "酒吧 - 员工和岗位")
+@RestController
+@RequestMapping("/bar/staff")
+@Validated
+@PreAuthorize(BarRoles.ADMIN)
+public class BarStaffController {
+
+    @Resource
+    private BarStaffService staffService;
+    @Resource
+    private BarPermService permService;
+    @Resource
+    private BarStatsService statsService;
+    @Resource
+    private BarBizDayService bizDayService;
+    @Resource
+    private BarModuleService moduleService;
+
+    // ========== 岗位 ==========
+
+    @GetMapping("/position-list")
+    @Operation(summary = "这家店的岗位，和每个岗位能做什么、有几个人、看的人能不能改")
+    public CommonResult<List<PositionVO>> positionList() {
+        BarPermService.Perms me = permService.current();
+        Map<Long, Long> counts = staffService.getPositionIdMap().values().stream()
+                .collect(Collectors.groupingBy(Function.identity(), Collectors.counting()));
+        return success(staffService.getPositionList().stream().map(p -> {
+            PositionVO vo = BeanUtils.toBean(p, PositionVO.class);
+            vo.setGiftLimited(p.getGiftCap() != null);
+            vo.setStaffCount(counts.getOrDefault(p.getId(), 0L).intValue());
+            BarStaffService.PositionFlags flags = staffService.positionFlags(me, p);
+            vo.setEditable(flags.editable());
+            vo.setAssignable(flags.assignable());
+            return vo;
+        }).toList());
+    }
+
+    @PostMapping("/position-create")
+    @Operation(summary = "加一个岗位。所有字段都要带")
+    public CommonResult<Long> positionCreate(@Valid @RequestBody PositionVO reqVO) {
+        return success(staffService.createPosition(toPosition(reqVO), reqVO.getGiftLimited()));
+    }
+
+    @PostMapping("/position-update")
+    @Operation(summary = "改一个岗位的名字和权限。整条覆盖：所有字段都要带，少一个报错、什么都不改")
+    public CommonResult<Boolean> positionUpdate(@Valid @RequestBody PositionVO reqVO) {
+        staffService.updatePosition(toPosition(reqVO), reqVO.getGiftLimited());
+        return success(true);
+    }
+
+    @PostMapping("/position-delete")
+    @Operation(summary = "删一个岗位。上面还有人的删不掉")
+    public CommonResult<Boolean> positionDelete(@Valid @RequestBody IdVO reqVO) {
+        staffService.deletePosition(reqVO.getId());
+        return success(true);
+    }
+
+    /** 只抄要存的那几栏（排序、几个人、能不能改都不是存的） */
+    private static BarPositionDO toPosition(PositionVO reqVO) {
+        BarPositionDO p = new BarPositionDO();
+        p.setId(reqVO.getId());
+        p.setName(reqVO.getName());
+        p.setCanVoid(reqVO.getCanVoid());
+        p.setCanGift(reqVO.getCanGift());
+        p.setGiftCap(reqVO.getGiftCap());
+        p.setDiscountFloor(reqVO.getDiscountFloor());
+        p.setCanRefund(reqVO.getCanRefund());
+        p.setCanShift(reqVO.getCanShift());
+        p.setCanSeeSales(reqVO.getCanSeeSales());
+        p.setCanSeeBooks(reqVO.getCanSeeBooks());
+        p.setCanPromo(reqVO.getCanPromo());
+        p.setCanAdmin(reqVO.getCanAdmin());
+        return p;
+    }
+
+    // ========== 员工 ==========
+
+    @GetMapping("/list")
+    @Operation(summary = "这家店所有的人：店主、员工、已停用的")
+    public CommonResult<List<StaffVO>> list() {
+        BarPermService.Perms me = permService.current();
+        Long myId = SecurityFrameworkUtils.getLoginUserId();
+        // 本月业绩（营业日的 1 号到今天）："每人卖了多少"收在业绩和提成模块里，要开通了、而且看的人能看营业数才算
+        Map<Long, BarStatsService.Perf> perf = moduleService.isOn(BarModules.PERF) && me.isCanSeeSales()
+                ? statsService.performance(bizDayService.monthRange()) : null;
+        Map<Long, Long> positionIds = staffService.getPositionIdMap();
+        Map<Long, BarPositionDO> positions = staffService.getPositionList().stream()
+                .collect(Collectors.toMap(BarPositionDO::getId, Function.identity()));
+        return success(staffService.getUserList().stream().map(u -> {
+            boolean owner = permService.isOwner(u.getId());
+            BarPositionDO position = positions.get(positionIds.get(u.getId()));
+            StaffVO vo = new StaffVO();
+            vo.setUserId(u.getId());
+            vo.setUsername(u.getUsername());
+            vo.setNickname(u.getNickname());
+            vo.setMobile(u.getMobile());
+            vo.setStatus(u.getStatus());
+            vo.setLoginDate(u.getLoginDate());
+            vo.setOwner(owner);
+            vo.setPositionId(positionIds.get(u.getId()));
+            vo.setPositionName(owner ? "店主" : position == null ? "" : position.getName());
+            if (perf != null) {
+                vo.setMonthAmount(perf.containsKey(u.getId()) ? perf.get(u.getId()).getAmount() : 0);
+            }
+            vo.setEditable(staffService.staffEditable(me, myId, u.getId(), owner, position));
+            return vo;
+        }).toList());
+    }
+
+    @PostMapping("/create")
+    @Operation(summary = "添加员工：建一个能登录的账号，并分好岗位。首次登录要先改密码")
+    public CommonResult<Long> create(@Valid @RequestBody CreateVO reqVO) {
+        return success(staffService.createStaff(reqVO.getUsername(), reqVO.getPassword(), reqVO.getNickname(), reqVO.getMobile(), reqVO.getPositionId()));
+    }
+
+    @PostMapping("/update")
+    @Operation(summary = "改员工的名字、手机号、岗位；填了新密码就顺便重设密码（他下次登录要先改密码）")
+    public CommonResult<Boolean> update(@Valid @RequestBody UpdateVO reqVO) {
+        staffService.updateStaff(reqVO.getUserId(), reqVO.getNickname(), reqVO.getMobile(), reqVO.getPositionId(), reqVO.getPassword());
+        return success(true);
+    }
+
+    @PostMapping("/status")
+    @Operation(summary = "停用或启用一个员工。停用之后他马上掉线；在职账号满了不能启用")
+    public CommonResult<Boolean> status(@Valid @RequestBody StatusVO reqVO) {
+        staffService.updateStaffStatus(reqVO.getUserId(), reqVO.getStatus());
+        return success(true);
+    }
+
+    @Data
+    public static class IdVO {
+        @NotNull(message = "请选岗位")
+        private Long id;
+    }
+
+    /**
+     * 岗位和它的权限（十样）。新建、改都用它：整条覆盖、所有字段必填（少一个报"请选……"、什么都不改）。
+     * 不再"不填当关"：改岗位是整条写回去的，没带的开关会被当成"不变"、没带的每班赠送却会被写成不限，同一个接口两种意思。
+     */
+    @Data
+    public static class PositionVO {
+        private Long id;
+        @NotBlank(message = "请填岗位名")
+        @Size(max = 10, message = "岗位名最多 10 个字")
+        private String name;
+        @NotNull(message = "请选能不能退单")
+        private Boolean canVoid;
+        @NotNull(message = "请选能不能赠送")
+        private Boolean canGift;
+        /** 每班赠送限不限额。假是不限（giftCap 不管，存空） */
+        @NotNull(message = "请选每班赠送限不限额")
+        private Boolean giftLimited;
+        /** 每班最多送多少，单位：分。限额时必填，1 分到 10 万元；按原价算，每人各算各的，预设优惠送的不算 */
+        private Integer giftCap;
+        /** 整单优惠最低能到几折，百分数：100 是不能优惠，90 是最多优惠到 9 折，10 是不限 */
+        @NotNull(message = "请选最多能优惠到几折")
+        private Integer discountFloor;
+        @NotNull(message = "请选能不能退款")
+        private Boolean canRefund;
+        @NotNull(message = "请选能不能交班")
+        private Boolean canShift;
+        /** 看营业数：老板版工作台、出品、小结、业绩排行、每人卖了多少、以前的交班单 */
+        @NotNull(message = "请选能不能看营业数")
+        private Boolean canSeeSales;
+        /** 看账和提成：记账、房租工资、全员的提成 */
+        @NotNull(message = "请选能不能看账和提成")
+        private Boolean canSeeBooks;
+        /** 建优惠：建、改、停用、删预设优惠，不能超过自己的权限 */
+        @NotNull(message = "请选能不能建优惠")
+        private Boolean canPromo;
+        /** 后台管理：酒单、桌台、员工和岗位，只能给别人开不超过自己的权限 */
+        @NotNull(message = "请选能不能后台管理")
+        private Boolean canAdmin;
+        /** 这个岗位上有几个人。只在返回时有 */
+        private Integer staffCount;
+        /** 看的人能不能改这个岗位（开关、改名、删）。只在返回时有 */
+        private Boolean editable;
+        /** 看的人能不能把人分进这个岗位（添加员工、换岗位）。只在返回时有 */
+        private Boolean assignable;
+    }
+
+    @Data
+    public static class StaffVO {
+        private Long userId;
+        private String username;
+        private String nickname;
+        private String mobile;
+        /** 0 在职 1 已停用 */
+        private Integer status;
+        private LocalDateTime loginDate;
+        private Boolean owner;
+        private Long positionId;
+        private String positionName;
+        /** 本月业绩（营业日的 1 号到今天），单位：分。没开通业绩和提成、或者看的人不能看营业数时是空 */
+        private Integer monthAmount;
+        /** 看的人能不能改他（名字、手机号、岗位、重设密码、停用启用）。平台进店时是假 */
+        private Boolean editable;
+    }
+
+    @Data
+    public static class CreateVO {
+        @NotBlank(message = "请填姓名")
+        @Size(max = 20, message = "姓名最多 20 个字")
+        private String nickname;
+        @NotBlank(message = "请填账号")
+        @Pattern(regexp = "^[a-zA-Z0-9]{4,30}$", message = "账号用 4 到 30 位的字母或数字")
+        private String username;
+        @NotBlank(message = "请填密码")
+        @Size(min = 6, max = 16, message = "密码 6 到 16 位")
+        private String password;
+        @Pattern(regexp = "^$|^1\\d{10}$", message = "手机号填 11 位，也可以不填")
+        private String mobile;
+        @NotNull(message = "请选岗位")
+        private Long positionId;
+    }
+
+    @Data
+    public static class UpdateVO {
+        @NotNull(message = "请选员工")
+        private Long userId;
+        @NotBlank(message = "请填姓名")
+        @Size(max = 20, message = "姓名最多 20 个字")
+        private String nickname;
+        @Pattern(regexp = "^$|^1\\d{10}$", message = "手机号填 11 位，也可以不填")
+        private String mobile;
+        /** 店主不用填 */
+        private Long positionId;
+        /** 不改密码就不填。给别人重设的，他下次登录要先改密码 */
+        @Pattern(regexp = "^$|^.{6,16}$", message = "密码 6 到 16 位")
+        private String password;
+    }
+
+    @Data
+    public static class StatusVO {
+        @NotNull(message = "请选员工")
+        private Long userId;
+        @NotNull(message = "请选停用还是启用")
+        @Min(value = 0, message = "状态不对") @Max(value = 1, message = "状态不对")
+        private Integer status;
+    }
+
+}

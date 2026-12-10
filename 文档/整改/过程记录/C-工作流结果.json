@@ -1,0 +1,708 @@
+{
+ "pkgResults": [
+  {
+   "name": "C0 地基",
+   "changed": [
+    "/Users/man/酒吧收银系统/代码/backend/sql/bar/030_groupon.sql：新表 bar_groupon（团购项目：platform、type、name、price、face、contents json、enabled、sort），带 tenant_id 和底座那几栏，索引 idx_tenant",
+    "/Users/man/酒吧收银系统/代码/backend/sql/bar/031_groupon_order.sql：bar_order_item 加 kind（batch_id 后，默认 0）、parent_id、groupon_id、groupon_platform、set_qty（gift_quantity 后），product_id 只改说明，另加索引 idx_tenant_parent；bar_order 加 groupon_amount、groupon_paid（total_amount 后）、groupon_off（reduce_amount 后），都是 NOT NULL DEFAULT 0",
+    "/Users/man/酒吧收银系统/代码/backend/sql/bar/032_groupon_payment.sql：bar_payment 加团购十栏 groupon_type（method 后）、groupon_platform、groupon_id、groupon_item_id、groupon_name、groupon_batch_id、coupon_face、coupon_offset、coupon_code（utf8mb4_bin）、coupon_active，唯一索引 uk_tenant_coupon (tenant_id, coupon_code, coupon_active)",
+    "/Users/man/酒吧收银系统/代码/backend/sql/bar/033_groupon_report.sql：bar_order_settle 加 groupon_amount、groupon_off（wipe_off 后），改 wipe_off、items 两栏的说明（数据不动）；bar_commission_rule 加 groupons json（products 后）",
+    "/Users/man/酒吧收银系统/代码/backend/sql/bar-later/034_backfill_c.sql（新，放 bar-later，联调时挪进 sql/bar/）：method=4 且 groupon_type 为空的老团购券补成手填（3），一分没退的 coupon_active=1，退过一部分或退完的为空",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/dal/dataobject/BarGrouponDO.java（新）：PLATFORM_MEITUAN/DOUYIN、TYPE_SET/VOUCHER，内部类 Line{qty, productIds, names, specs}、SpecPick{group, option}，contents 用 JacksonTypeHandler（autoResultMap）",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/dal/dataobject/BarOrderItemDO.java：加 kind、parentId、grouponId、grouponPlatform、setQty，常量 KIND_NORMAL/KIND_SET/KIND_IN_SET，静态 kindOf(Integer)（空按单点），类开头写了三种行谁看哪几种",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/dal/dataobject/BarOrderDO.java：加 grouponAmount、grouponPaid、grouponOff（没给初值，免得 updateById 把它们冲成 0）",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/dal/dataobject/BarPaymentDO.java：加 grouponType、grouponPlatform、grouponId、grouponItemId、grouponName、grouponBatchId、couponFace、couponOffset、couponCode、couponActive；常量 GROUPON_SET/GROUPON_VOUCHER/GROUPON_MANUAL、COUPON_ACTIVE=1；注释写明改成空要用 LambdaUpdateWrapper.set(…, null)",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/dal/dataobject/BarCommissionRuleDO.java：加 List<FixedSet> groupons，FixedSet{grouponId, name, platform, amount}",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/dal/dataobject/BarOrderSettleDO.java：加 grouponAmount、grouponOff；Item 加 kind、grouponId（老记录是空，按单点算）",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/dal/dataobject/BarShiftDO.java：Report 加 grouponRows、grouponRefundCount/Amount、grouponOffCount/Amount、groupons（列表都给空列表初值）；OperatorLine 加 couponCount、couponManualCount；新内部类 GrouponRow{platform, manual, count, amount}、GrouponLine{batchId, orderId, tableNo, platform, type, name, count, amount, offset, codeTails, receivedByName, receivedAt, refundedCount}",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/dal/mysql/BarGrouponMapper.java（新）：照 BaseMapperX 写法",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarGrouponMath.java（新，只有静态方法）：afterRate、afterReduce、normalAfter（单点应收）、payable(total, grouponAmount, rate, reduce, wipe, grouponOff)、splitEven（手填拆张）、fitOffsets（3.0.6 的①②）、cleanCode（去所有空白）、codeTail（\"…567812\"）",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarCouponQuery.java（新，只读）：recordedByItem(orderId)、recordedByItem(Collection orderIds)、recordedOf(orderId, itemId)、activeVouchers(orderId)（按编号排）、findActiveCode(code)（原样比、LIMIT 1）、batch(firstId)；\"还有效\" = method=4 且 coupon_active=1",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarVoucherFit.java（新）：int fit(BarOrderDO order)，读还有效的代金券，按 3.0.6 重算，只写变了的几张 coupon_offset 和订单的 groupon_off（库和 order 对象都改），回单点还差 D；不是进行中的单不动、回 0。只依赖 BarOrderMapper、BarPaymentMapper、BarCouponQuery、BarGrouponMath",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/enums/ErrorCodeConstants.java：加 1_100_030_xxx 一段，照方案 3.4 共 25 个（GROUPON_NOT_EXISTS … GROUPON_REFUND_WHOLE、COMMISSION_GROUPON_INVALID）",
+    "/Users/man/酒吧收银系统/代码/tests/lib.mjs：加 addGroupon(shop, body)（建不成直接报错，回编号）、payGroupon(who, body)（自动带 rid()，body 里给了 requestId 用给的；原样回接口结果）"
+   ],
+   "deviations": [
+    "031 多加了一个索引 idx_tenant_parent (tenant_id, parent_id)：C2 退套餐要按 parent_id 找下面几杯并改 void_quantity，没有索引的话按 parent_id 的 UPDATE 会扫表、把整张明细表的行都锁上，并发时容易卡死",
+    "032 的 coupon_code 用 utf8mb4_bin：表默认的 utf8mb4_unicode_ci 不分大小写、全角半角，唯一索引和等值查都会把不一样的码当成同一个；方案要的是\"去掉空白以后一模一样\"、原样比",
+    "033 顺手改了 bar_order_settle.wipe_off、items 两栏的说明（\"四样加起来 = 合计 − 应收\"，items 带 kind、grouponId、杯不进来），只改说明，数据不动",
+    "BarGrouponMath 比方案多四个静态方法：afterRate、afterReduce（C3 改 BarSettleService.offs 要用中间数）、cleanCode（去掉所有空白，含全角空格和不换行空格）、codeTail（长的写成\"…567812\"，交班单明细和\"这张券 …789012 在…收过\"用），存、查、显示都用同一处，免得几个包各写一套",
+    "splitEven 的拆法：方案写\"X ÷ n，零头放第一张\"，测试例子又写\"3 张 100 元拆成 34、33、33\"，两句对不上。做法是：一共是整元、而且够每张 1 元的按整元拆（10000 分 3 张 → 3400、3300、3300），不然按分拆（每张至少 1 分，9950 分 2 张 → 4975、4975），零头都放第一张。两句都满足，C3 写测试照这个",
+    "BarPaymentDO 多一个常量 COUPON_ACTIVE = 1；BarOrderItemDO 多一个静态 kindOf(Integer)（空按单点）：刚 new 出来没设 kind 的对象、老结清记录的 items 读出来 kind 是空",
+    "BarCouponQuery 多一个 recordedByItem(Collection<Long> orderIds)（待出品跨好几张单一次取全）；batch() 带上单号查，走 (店、单号) 索引，传同一次里任何一张的编号都行，没有批次的老团购券回它自己一张",
+    "BarShiftDO.GrouponLine 的栏名是我定的（方案只用文字列了内容），另多了 batchId、orderId 两栏，方便界面合行、点进单子",
+    "GROUPON_USE_PANEL 的字写成\"团购券要点「团购核销」来记\"：方案里是直引号，照现有错误提示的写法（「我的」「{}」）用直角引号",
+    "BarVoucherFit.fit 对不是进行中的单直接回 0、什么都不写（方案说\"进行中的单才算\"、\"结清的单不调\"，这里做成调了也不动）；它不加事务注解，跟 BarShiftLock 一样靠注释要求在事务里、锁单之后调",
+    "lib.mjs 的 payGroupon 不报错、原样回结果：C3 的测试大多是在查被拒的错误码，照 pwd() 的写法"
+   ],
+   "needOthers": [
+    "C3 · BarSettleService.reverse：抄 S 写 V 时要把 grouponAmount、grouponOff 也抄过去（现在的代码一样样手抄，新栏不会自动带上），不然反结账冲不平交班单的团购优惠；record 写 S 时设这两样，items 跳过 kind 2、写上 kind 和 grouponId",
+    "C3 · BarShiftService.compute：最后过滤 operators 那一句（只留打折、赠送、退单、退款不为 0 的人）要把 couponCount > 0 的也留下，不然只收了团购券的人不会出现在交班单的\"每个人\"里",
+    "C2 · BarOrderService.newOrder（开台、已结清的桌接新单 takeOver）：新 order 对象没设 grouponAmount、grouponPaid、grouponOff（内存里是空，库里默认 0）。placeOrder 做加法前要在 newOrder 里设 0 或者用 nz，不然接新单以后点套餐会空指针",
+    "C2/C3：退券把 coupon_active 改成空，要用 LambdaUpdateWrapper.set(BarPaymentDO::getCouponActive, null)，updateById 不写空值（写进 BarPaymentDO 注释了）",
+    "C3：收券时先用 BarGrouponMath.cleanCode 洗码，再用 BarCouponQuery.findActiveCode 查；新记的代金券插的时候 coupon_offset 先填售价，再调 BarVoucherFit.fit（算法默认新的那张从售价起、排在最后）"
+   ],
+   "unfinished": [],
+   "checks": "【副本库】把 数据库备份/barpos-20261201-001018.sql.gz 恢复到临时库 barpos_c0_check，按顺序跑 030–033 全成功，逐栏核对了类型、可空、默认值、排序规则和索引。唯一索引实测：同一家店、同一个码再插一张有效的会撞键；已退的、没填码的、别家店的、大小写不同的都能插；等值查只查到大小写一样的。034 第一遍改了 61 行（备份里的老团购券都是一分没退的），第二遍 0 行，整表校验和不变。又插了 3 条假的老团购券（没退、退一部分、退完）和 1 条现金再跑：只改了那 3 条，分别补成 有效、空、空；再跑一遍 0 行，校验和不变。查完临时库已删，现在只剩 barpos。\n【本机库】先跑了 backup-db.sh（数据库备份/barpos-20261201-002544.sql.gz），再用 restart-backend.sh --build 跑了 030–033，后端起来了。034 照方案留在 bar-later/，本机库没跑。\n【编译】build-locked.sh 通过，新类都在包里。\n【算法核对（jshell）】BarGrouponMath：方案 3.0.5、3.0.6 的例子全对（168 抵 100、80 抵 80、130 两张抵 72 和 58、退到 68 少抵、加单抵回 100、现金多收不顶、退一张另一张抵回、售价都抵不满停在售价）。没有套餐、没有代金券时，新 payable 跟老算法随机比 20 万组全一样；\\\"应收 = 合计 − 打折 − 减免 − 抹零 − 团购优惠 = Nw + G − 团购优惠\\\" 随机 20 万组全成立；splitEven、cleanCode、codeTail 的例子都对。BarVoucherFit.fit 用假的 mapper 跑了 12 种情形全对，包括没变就不写库、新单内存是空值、结清的单不动。\n【自动测试】256 条连跑 4 遍全过，最后一遍是最终代码重启后跑的。没有哪条因为 C 改规矩而要改。日志里没有 SQL、映射、JSON 类的错误，只有测试故意造出来的业务报错和参数报错。\n【名字核对】方案里 C0 用到的 A、B 的名字跟实际代码都对得上，没有要改名的：BarSettleService.offs 是五个参数；BarPayService.payable 是四个参数、包内可见的静态方法；lockOpenOrder 是 public；BarShiftLock.hold(动作)；BarRoles.ADMIN、OWNER；BarPermService.current()；错误码 REQUEST_ID_REUSED、REOPEN_HAS_REFUND、PAY_OVERPAID；测试帮手 sql、rid、bizToday、setShiftBizDate、addStaff。\n【没跑的】这一包没有商家端、店铺后台的文件，所以没跑那两个类型检查。"
+  },
+  {
+   "name": "C1 团购项目",
+   "changed": [
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarGrouponService.java：新建。团购项目的查、建、改、停用、删和校验（照 3.0.1：名称 1–16 字、同平台不重名、团购价/售价/券面大于 0 且最多 10 万元、券面不低于售价、套餐 1–10 组、每组 1–20 杯、任选最多 20 款且不重复、酒必须是本店酒单上的、固定的组能指定规格且要核对酒单上真有、任选的组不能指定、最多 100 条（停用的算、删的不算）、类型不能改、删除是标记删除）；setsUsing(productId)（哪些没删的套餐用到这款酒，停用的也算）；productsOf；静态 platformName、contentText（\"金汤力 · 莫吉托 · 盐烤坚果\"\"麦卡伦 12 年 整瓶 · 任选 2 杯\"\"58 代 100\"）、listPrice（原价最低到最高）。类开头照 3.3 写了规矩（含免费核心、谁能管、停用和删除、删酒时拦）",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/groupon/BarGrouponController.java：新建。/bar/groupon/ 下五个接口：GET list（登录了就能看，回 id、platform、type、name、price、face、enabled、sort、contents[{qty, productIds, names, specs}]、text、listMin、listMax，按平台、排序、编号排）、POST create、PUT update、PUT update-enabled、DELETE delete?id=；增删改都是 @PreAuthorize(BarRoles.ADMIN)。收发的 VO 写在类里（照 BarPromoController）。不是那四个带死锁重做的控制器，没加 @BarRetryOnDeadlock",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarCatalogService.java：deleteProduct 先调 grouponService.setsUsing，在没删的套餐里（停用的也算）就报 GROUPON_PRODUCT_IN_USE「{酒名} 在团购套餐「双人特调」「威士忌之夜」里，先从套餐里去掉再删」；沽清、下架、改名、改价、改规格不拦。类开头注释加了团购那一段",
+    "/Users/man/酒吧收银系统/代码/tests/fix-c-groupon-item.test.mjs：新建，7 条：① 建套餐（固定组带「整瓶」、任选组）和代金券，按分存、内容规格原样存取、text 和原价对，酒单改价后原价跟着变；② 填错的 23 种情况逐条核对错误码和提示句、带小数的被拒、同平台重名（含全角空格）、不同平台可同名、上限本身能存、任选 21 款被拒；② 最多 100 个（停用的算、删的不算）；③ 类型改不了、别的整条覆盖、启用排序不传不变、不存在的报 GROUPON_NOT_EXISTS；④ 没开后台管理的店员四个写接口都 403 但能看列表，开了的店长能建改停删，平台进店写接口报 PLATFORM_VIEW_ONLY、能看列表；⑤ 停用后点不了（GROUPON_DISABLED）、停用的代金券记不了、删掉后列表没有且点不了、旧单上的套餐行照样显示名字和平台；⑥ 删在套餐里的酒被拦并说出两个套餐名，停用的套餐也拦，沽清下架不拦，套餐删了或从套餐里去掉以后能删",
+    "/Users/man/酒吧收银系统/代码/tests/isolation.test.mjs：import 加 payGroupon；末尾加一组「团购也串不了店」3 条：B 店列表里没有 A 店的、按编号改停删 A 店的都报 GROUPON_NOT_EXISTS 且 A 店原样；B 店用 A 店的酒建不了套餐、点不了 A 店的套餐；B 店在 A 店的单上收不了券（套餐券、手填都报 ORDER_NOT_EXISTS）、退不了 A 店的券，同一个券码两家店各收各的，B 店交班单上只有自己的一张"
+   ],
+   "deviations": [
+    "券面也限最多 10 万元（方案只给团购价、售价写了上限）：免得加起来溢出，跟团购价用同一个上限",
+    "原价 listMin/listMax 算上了规格加价：固定组指定了规格的按那个选项，其余按默认规格（第一个不加价的，没有就第一个），跟点套餐时给杯子定的规格一致；套餐里有酒已经不在酒单上时回空，免得显示错的数。方案只写了「按现在的酒单价算」。C6 的 GrouponPanel 也是这么算的，两边对得上",
+    "PUT update 不传 type 就当原来的类型（传了不一样才报「建好以后不能改类型，删了重建」）；enabled、sort 不传就不变。方案只写了「同上加 id」",
+    "名称前后的空白（含全角空格）去掉再存、再比；重名按数据库的排序规则比（大小写不同也算同名）。方案只写了「同一个平台不重名」",
+    "删酒被拦时，在几个套餐里就把几个套餐名都说出来（「双人特调」「威士忌之夜」），同名的只说一次。方案的提示句只带一个套餐名",
+    "代金券传了 contents、套餐传了 face 都直接不存，不报错；列表里代金券的 contents、没指定规格的组的 specs 回空列表（不是 null），前端不用判空",
+    "规格的组名和选项原样比、原样存（不去空格），跟 C2 点套餐时拿它对酒单的做法一致",
+    "校验的提示句是我定的（「团购价要大于 0」「团购价最多 10 万元」「请填券面」「券面不能比售价低」「套餐里至少要有一组酒」「套餐最多 10 组」「每组 1 到 20 杯」「每组至少选一款酒」「任选一组最多 20 款」「同一组里 金汤力 选了两次」「有的酒已经不在酒单上了，刷新后再试」「任选的组不能指定规格」「麦卡伦 12 年 没有这个规格：一扎」「麦卡伦 12 年 的「规格」只能选一个」「名称填 1 到 16 个字」「请选美团还是抖音」「请选套餐还是代金券」），收尾时写进完成记录请用户过目",
+    "测试 ⑤ 的「结账面板里没有」是前端按 enabled 筛的，测试里改成查列表标着停用，加上记停用的代金券报 GROUPON_DISABLED（C3 的规矩）",
+    "测试比方案多测了几样：④ 平台进店的建、改、停用、删报 PLATFORM_VIEW_ONLY，列表照样能看；① 酒单改价后原价跟着变、团购价不变；② 上限本身能存（一组 20 杯、16 个字、任选 20 款）、任选 21 款被拒、同平台的代金券和套餐也不能同名",
+    "方案里引用的 A、B 的名字（BarRoles.ADMIN、BarVisitGuard 拦写请求、addStaff(shop, 名字, {canAdmin})、visit()、@PreAuthorize 没过回 403）跟现在的代码一致，没有要改名的地方"
+   ],
+   "needOthers": [],
+   "unfinished": [],
+   "checks": "1) 编译：最开始跑 build-locked.sh 时，报错只在 C2 正在改的 BarOrderService.java 里（20 条），我的三个类都编出了 class 文件；最后一次在 00:50 跑 build-locked.sh，整棵树编译通过（EXIT=0），里面包括我最新的 Java 代码。我没有改任何别人在用的接口，也没改方法签名。2) 没碰 48080 上大家共用的后端，自己在 48181 端口起了一个私有后端来跑测试，跑完已经停掉。先在草稿目录拷了一份后端，把 C2–C4 的文件换回整改 B 之后的版本（也就是 B + C0 + C1）做了一次完整构建：fix-c-groupon-item 7 条过 6 条，没过的 ⑤ 要等 C2 的点套餐；isolation 17 条过 15 条，没过的 2 条要等 C2/C3；别的旧测试 234 条全过（只去掉了被 C4 改过的 bar-perf 和上面两个文件），bar-catalog、schema、fix-b-visit、fix-b-split、fix-b-manager 这几个也全过。然后用 00:50 构建出来的共用 jar（里面已经有 C2、C3 正在写的代码）拷一份起在 48181 上跑：fix-c-groupon-item 加 isolation 一共 24 条，连跑两遍都全过，私有后端的日志里没有 ERROR。⑤ 和 isolation 里团购那 2 条要靠 C2、C3 最后的版本，联调时要再跑一遍。3) 这一包没有商家端、店铺后台的文件，所以没跑类型检查。对过 C6 的 admin-web/src/api/bar/index.ts、GrouponPanel.vue 和 C5a 的 app/src/api/bar.ts：接口路径、字段名、specs 的传法（空选项不传）、原价的算法都跟我对得上。"
+  },
+  {
+   "name": "C2 单上的套餐",
+   "changed": [
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarOrderService.java：点单支持团购套餐。PlaceItem 加了 grouponId、picks，新加内部类 Pick{line, productId, quantity}。点一份套餐，单上写一行套餐（kind 1，商品编号 0，单价是团购价，抄下项目、平台、名字，规格栏放内容摘要），下面写几行杯（kind 2，用 parent_id 挂在套餐那一行下，单价和金额都是 0，set_qty 是每份几杯，份数 = set_qty × 份数）。固定的组照套餐里指定的规格出杯，酒单上没了这个规格报 GROUPON_SPEC_GONE；没指定的组和任选的组取第一个不加价的选项，没有不加价的就取第一个；加价一律不收。任选要挑够杯数；同一款酒、同一个规格合成一行杯。核对项：项目在不在、停用、是不是代金券、酒删了没有（GROUPON_PRODUCT_GONE）、有没有沽清下架（PRODUCT_NOT_ON_SALE）、挑得对不对（GROUPON_PICK_INVALID）。明细按点的先后插入，先插套餐那一行拿到编号，再插它的杯。这一轮的份数加的是杯数。合计和 groupon_amount 一起加，先把内存里的 order 对上，再通知合计变了；单子收过钱的再调一次 voucherFit.fit。防重复改成按「酒或套餐 × 份数」比对。并台时 to 加上 from 的 groupon_amount，内存同步后再通知，to 收过钱也调 fit。反结账先把内存里的 order 改成进行中，再调 fit。新单的 groupon 三栏初值设为 0。新加 getPaymentMap。类开头注释写了套餐怎么进单，以及「谁看哪几种明细」那张表",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarAdjustService.java：退单和赠送按明细种类分开处理。动套餐里的杯报 GROUPON_ITEM_LOCKED；送套餐报 GROUPON_NO_GIFT；退完剩下的套餐份数少于已收券张数（BarCouponQuery.recordedOf）报 GROUPON_VOID_RECORDED。退套餐时，下面每杯的 void_quantity 加「份数 × set_qty」（新方法 voidCups），这一轮的份数减掉这些杯，合计和 groupon_amount 一起减；内存里的 order 对上之后，照旧调 totalNotifier.changed 和 afterTotalChanged。退单记录还是一条，记在套餐那一行，按团购价算。类开头注释加了第三节「团购套餐」",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarOutputService.java：board 和 boardOfShift 共用的 count() 跳过套餐那一行，杯照单点的数。注释写明以后改这里也要留着这条",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarPromoService.java：deal 的满减门槛和整单打折只看单点部分（合计 − groupon_amount），按分类打折只取单点的行；送一杯只从单点的行里挑。「收过钱就锁优惠」改成只看单点部分（已收净额 − groupon_paid），只收了套餐券的单照样能用、换、取消优惠。apply 和 remove 写完后调 payService.afterTotalChanged。类开头注释加了「预设优惠不碰团购套餐」",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/order/BarOrderController.java：PlaceItemVO 的 productId 改成可空，加了 grouponId 和 picks（PickVO：line 从 0 数起，另有 productId、quantity，都带校验）。ItemRespVO 加了 kind、parentId、grouponId、grouponPlatform、setQty、couponCount；couponCount 只在套餐那一行有，单上有套餐时才用 BarCouponQuery.recordedByItem 一次查完。/get 和 /pending-batches 都会回这几项。day-log 的退款行换成新的 DayRefundLine（继承 BarShiftDO.RefundLine，多 grouponType、grouponPlatform、grouponName，从它退的那笔收款上取）。toRefundLine、toAdjustLine、requestId 三个公开方法的签名没变（BarPayController 在用）",
+    "/Users/man/酒吧收银系统/代码/tests/fix-c-groupon-order.test.mjs（新）：11 条测试，覆盖方案 ① 到 ⑧，另加 ⑩：反结账有套餐的单，以及已结清的桌再点套餐时接一张新单。每一步都用 check() 核对 ⑨：每行的钱、每轮的钱和份数、合计、groupon_amount（直接查库）、应收 = 合计 − 优惠 − 团购优惠。④ 还核对了交班单、工作台的退单数，以及今日订单里退券那一行的团购三栏"
+   ],
+   "deviations": [
+    "picks 里的 line 方案没写从几数起，我定成从 0 数起，对应 /bar/groupon/list 回的 contents 的下标。只给任选的组传；给固定的组传会报「挑的组不对，刷新后再点」",
+    "套餐那一行规格栏的内容摘要，没照搬 C1 的 BarGrouponService.contentText（它对任选写「任选 2 杯」），改成写这一份实际有哪几杯：任选的写挑中的酒；套餐指定了规格的跟上规格，比如「麦卡伦 12 年 整瓶」；一份里不止一杯的写「× 2」。固定套餐写出来跟方案的例子「金汤力 · 莫吉托 · 盐烤坚果」一样。理由：方案要求点单只读 mapper、不调 BarGrouponService；账单和小票上写挑中的酒更有用",
+    "杯的规格里，加价记成 0（实际不收），这样单价 0 和规格对得上",
+    "方案没点名错误码的几种情况，我用了这些。① grouponId 指向代金券：GROUPON_PICK_INVALID「58 代 100 是代金券，结账时用」。② 套餐内容是空的、某组杯数小于 1：GROUPON_PICK_INVALID「{名字} 的内容不对，先在后台改套餐」。③ 同一样里酒和套餐都填了：GROUPON_PICK_INVALID「酒和团购套餐要分开点」。④ 两样都没填：PRODUCT_NOT_EXISTS。原来 productId 带 @NotNull，没填会报 400「请选商品」，现在改成报这个业务错误码。⑤ 挑多了：「任选只能挑 N 杯」。⑥ 挑的杯数不对：「任选的杯数不对」",
+    "预设优惠不够条件时的提示：单上有套餐时，满减写「单点还差 X 元才满 Y」；只有套餐的单用整单打折，写「团购套餐不参加打折」",
+    "day-log 退款要多回三栏，可 RefundLine 在 C0 的 BarShiftDO 里，不归我改，所以在控制器里新建 DayRefundLine 继承它，没有改 BarShiftDO",
+    "反结账调 voucherFit.fit 之前，先把内存里的 order 改成进行中，并清掉结清的几栏。不这样的话 fit 会把它当成结清的单直接跳过，这一步就白做了",
+    "防重复（同一个 requestId 的点单）比对的是「哪款酒或哪个套餐 × 份数」，不比任选挑了什么",
+    "测试比方案多一条 ⑩（反结账、已结清的桌接新单）。④ 多核对了今日订单退券那一行的 grouponType、grouponPlatform、grouponName",
+    "自查没有重启 48080 的共享后端。我把最新构建的 jar 拷到 scratchpad，单独起在 127.0.0.1:48091，测试用 BARPOS_API 指过去跑，跑完已经停掉"
+   ],
+   "needOthers": [
+    "C5a（app/src/api/bar.ts、components/SetPicker.vue、pages/order/index.vue）：点套餐传 {grouponId, quantity, picks:[{line, productId, quantity}]}。line 是 /bar/groupon/list 回的 contents 下标，从 0 数起。只给任选的组（productIds 不止一款）传 picks，固定的组不要传。明细里套餐那一行 kind=1、productId=0、couponCount 是已收几张；它的杯 kind=2，parentId 指向套餐那一行",
+    "C5b（pages/orders/index.vue）：/bar/order/day-log 的 refunds 每行多了 grouponType、grouponPlatform、grouponName，不是团购券的这三栏是空",
+    "C3（BarPayService）：BarPromoService.apply 和 remove 现在写完会调 payService.afterTotalChanged(order)，要保证对任何已锁住、进行中的单都能安全调用。照现在的代码测试是过的，联调时别改坏",
+    "联调和收尾的人：照方案 8.6 改 CLAUDE.md「要记住的几件事」、05、02（订单明细三种 kind 和「谁看哪几种」、picks 的 line 从 0 数起等）。这些不在 C2 的文件里"
+   ],
+   "unfinished": [
+    "48080 的共享后端没重启，现在跑的还不是新代码（没被要求重启）。联调时要用 restart-backend.sh --build 重启，再在 48080 上把 node --test tests/ 连跑两遍"
+   ],
+   "checks": "[\"一、编译：bash 代码/scripts/build-locked.sh 跑了三次，都成功。最后一次编进了 C1、C3、C4 当时的代码；我的文件没有编译错，也没有让别人的代码编译不过。\", \"二、测试：没有重启 48080，而是把最新构建的 yudao-server.jar 拷到 scratchpad，单独起在 127.0.0.1:48091，用 BARPOS_API=http://localhost:48091/admin-api 跑：\", \"（1）tests/fix-c-groupon-order.test.mjs：11/11 全过。\", \"（2）全部测试（node --test tests/）：第一次 284 条里 bar-pay.test.mjs 红了 2 条，都不是我的：一条是第 95 行还在用 /bar/pay/pay 收团购券，方案 7.3 归 C3 改；另一条是它连带的。换成最新构建的 jar 再跑，284/284 全过。\", \"（3）跟我改的类相关的 8 个文件（fix-c-groupon-order、bar-adjust、bar-promo、bar-output、bar-ordering、bar-dedupe、bar-reopen、fix-b-split，共 74 条）连跑两遍，全过。\", \"跑完已停掉 48091。\", \"三、类型检查：这一包没有商家端和店铺后台的文件，不用跑。\"]"
+  },
+  {
+   "name": "C3 收券、退券、交班单",
+   "changed": [
+    "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarPayService.java：照 3.0.3 改了应收算法。quote 多出 grouponAmount、grouponPaid、grouponOff、setDue（套餐待收 U）、normalDue（单点还差 D），而且不查库；discount 只算打折、减免、抹零三样。新加 6 个参数的 payable，4 个参数的老写法留成转调（@Deprecated）。setDiscount 改成：按单点部分算、按单点部分查权限；只有单点部分收过钱才锁；只有套餐的单打折或减免报 GROUPON_NO_DISCOUNT；最后走 afterTotalChanged。pay 收到 method=4 报 GROUPON_USE_PANEL，上限从整单还差改成 D，超了照 3.0.4 报错（收款码在出码那一下就查）。新加 payGroupon：套餐、代金券、手填三种记法；一张券记一笔，同一次的几张写同一个 groupon_batch_id；requestId 只写在第一张上，重试原样返回；券码去掉空白、查重、按字排好再插，撞唯一索引时用加锁读找出先记的那张，报同一句；套餐券加 groupon_paid；代金券走 BarVoucherFit；收齐自动结清，带 clearTable 的顺手清台。settle 加两道检查：D<0 报 PAY_OVERPAID，有套餐待收报 GROUPON_SET_PENDING。refund：团购券只能整张退（GROUPON_REFUND_WHOLE），退后 coupon_active 清空；套餐券退了减 groupon_paid；没结清的单退任何一笔钱后都调 voucherFit.fit。afterTotalChanged 先 fit；不是反结账的单 D<0 时，照 3.0.6 按三种情况报错（VOUCHER_UNCOVERED、ADJUST_OVERPAID、NORMAL_OVERPAID）；收齐就结清。received 和新加的 closeIfDone 要求 D≥0 才结清。close 加了防御：套餐待收不是 0 就报错。新加 getSetLines，给结账页的 sets 用。类开头注释重写",
+    "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarSettleService.java：record 多存 groupon_amount、groupon_off；items 只写 kind 0 和 1，每项带 kind、grouponId，套餐里的杯不进来。reverse 把这两栏原样抄过去。offs 改成 7 个参数（打折、减免、抹零只算在单点部分上；单点应收从应收倒推，四样加起来正好 = 合计 − 应收），Offs 多一项 grouponOff。5 个参数的老写法留成转调（@Deprecated）。类开头注释也改了",
+    "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarShiftService.java：compute 里加了 fillGroupon，算交班单团购那一块：grouponRows 按（平台，是不是手填）列本班收的减本班退的净数，结清后在本班退的旧券记负数，没记平台的平台是空；grouponRefundCount、grouponRefundAmount 是退券的毛数；grouponOffCount、grouponOffAmount 按结清记录算，结清记正、反结账记负；groupons 是明细，同一次记的几张按 groupon_batch_id 合成一行（桌号、平台、记法、名字、张数、金额、抵掉的、券码尾号、谁收的、几点、后来退了几张）；OperatorLine 记每人 couponCount 和其中手填几张。operators 原来会过滤掉没有优惠、赠送、退单、退款的人，现在只要收过团购券也列出来。类开头注释也改了",
+    "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarLedgerService.java：只改开头注释，加了 3.0.8 的团购收入口径",
+    "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/pay/BarPayController.java：新加 POST /bar/pay/groupon（GrouponReqVO：orderId、type、itemId、grouponId、platform、count 1–20、amount、codes 最多 20 个、clearTable、requestId），一个接口只调一次服务、一个事务。/info 多回 grouponAmount、grouponPaid、grouponOff、setDue、normalDue 和 sets[{itemId, grouponId, platform, name, unitPrice, liveQty, couponCount, batchNo}]。PaymentRespVO 多团购那几栏（grouponType、grouponPlatform、grouponId、grouponItemId、grouponName、grouponBatchId、couponFace、couponOffset、couponCode、couponActive）。注释也改了",
+    "代码/tests/fix-c-groupon-pay.test.mjs（新）：17 条，测方案 C3 的 ①–⑭ 和别家店碰不到；每一步都用 check() 核对 ⑮ 那几个式子（应收、还差 = 套餐待收 + 单点还差、groupon_paid、groupon_off、每行套餐收了几张、代金券抵的数在售价和券面之间）",
+    "代码/tests/bar-pay.test.mjs：checkBooks 改成\"优惠 = 合计 − 应收 − 团购优惠（没有就当 0）\"；原来第 100 行用 /bar/pay/pay 收团购券，现在先断言它报 GROUPON_USE_PANEL，再改走 /bar/pay/groupon 记手填、美团、1 张、5000。第 111 行\"三笔各是谁收的\"照旧成立"
+   ],
+   "deviations": [
+    "代金券在单点还差 D ≤ 0 时，不报 GROUPON_VOUCHER_SHORT，改成跟现金同一套：D=0（单点收齐了、只剩套餐待收）报 GROUPON_SET_PENDING\"双人特调 还没收券\"，D<0（反结账中单点多收着）报 PAY_OVERPAID。理由：这时手填也收不进，提示里\"要记就用手填\"会误导人；D 是负数时还会写出\"还差 -32 元\"。D>0 而售价合计超过 D 时，照方案报 VOUCHER_SHORT",
+    "方案里两处说法打架，测试照第 3.4 节的错误码表写：单上有没收券的套餐、单点还差 50 时记 58 的代金券，断言 GROUPON_VOUCHER_SHORT\"单点还差 50 元，不够用 1 张（售价 58 元）；要记就用手填\"。第 7.2 节 C3 ② 写的是\"现金、收款码、代金券、手填都报 GROUPON_PAY_OVER_NORMAL\"，没照它：C0 已经把 VOUCHER_SHORT 落成\"单上有套餐时前面带单点\"，说明这种情况本来就该报它。现金、收款码、手填照方案报 PAY_OVER_NORMAL",
+    "方案没给错误码的几种填错，都用 GROUPON_INVALID 带一句短语：张数不在 1–20、没有这种记法、手填没选平台、金额不大于 0、每张不到 1 分、券码比张数多、券码不是 4–100 位、拿套餐的编号当代金券记。套餐那一行不在这张单上（包括别家店的）报 ADJUST_ITEM_NOT_EXISTS\"这样酒不在这张单上\"。没有新加错误码，ErrorCodeConstants 归 C0",
+    "两张桌同时记同一个券码、撞了唯一索引时，用加锁读（FOR SHARE）找出先记的那一张，报的话跟普通读查到时一字不差，比如\"这张券 …789012 在 12-01 A3 收过\"（日期用那一笔的营业日）。方案写的是\"报同一句（刚在别的桌收过）\"。找不到那一张时才写\"在 别的桌 收过\"。GROUPON_CODE_DUP 里写券码尾号，不写全码",
+    "交班单上退券的张数：只有整张退的才算 1 张（退款金额 = 那一笔的金额，整改 C 以后的退券都是这样）。以前退过一部分的老团购券只减钱、不减张数，这样老数据上\"张数就是笔数\"也不会多数。张数和金额都是 0 的平台行不列出来。这两条方案没细说，是我定的",
+    "PaymentRespVO 比方案 4.2 多回一栏 grouponItemId（套餐券付的是哪一行套餐）。只加不改，前端按行合并显示、测试核对每行套餐收了几张都要用",
+    "照方案，setDiscount 最后走 afterTotalChanged，于是有一个附带效果：一张单只收了套餐券、单点部分被优惠到 0 时，会当场自动结清。A 原来的 0 元单要手动点\"结清\"。这跟\"收齐自动结清\"是同一条规矩，写在这里提醒一下",
+    "A、B 的实际代码跟方案里引用的名字都对得上，照原样用了，没有要改名的地方：hold(\"收款\"/\"退款\"/\"结清\")、requestId、clearTable、lockOrder/lockOpenOrder、BarSettleService.inReopen/latestSettle、REQUEST_ID_REUSED、REOPEN_HAS_REFUND，以及 PERM_DENIED\"你的岗位不能退款\"（由控制器里的 permService.requireRefund 报出）"
+   ],
+   "needOthers": [
+    "联调：BarPayService.payable（4 个参数）和 BarSettleService.offs（5 个参数）这两个 @Deprecated 转调，现在整个模块已经没人调用（grep 过），联调时照方案删掉再全量编译。backend/sql/bar-later/034_backfill_c.sql 也照方案在联调时挪进 sql/bar/，我没有动它",
+    "C5a（app/src/api/bar.ts）要照后端补类型。PayInfo 加 grouponAmount、grouponPaid、grouponOff、setDue、normalDue，还有 sets[{itemId, grouponId, platform, name, unitPrice, liveQty, couponCount, batchNo}]。Payment 加 grouponType、grouponPlatform、grouponId、grouponItemId、grouponName、grouponBatchId、couponFace、couponOffset、couponCode、couponActive。ShiftReport 加 grouponRows[{platform, manual, count, amount}]、grouponRefundCount、grouponRefundAmount、grouponOffCount、grouponOffAmount，以及 groupons[{batchId, orderId, tableNo, platform, type, name, count, amount, offset, codeTails, receivedByName, receivedAt, refundedCount}]；OperatorLine 加 couponCount、couponManualCount。payGroupon 的入参是 {orderId, type(1 套餐 2 代金券 3 手填), itemId?, grouponId?, platform?, count?, amount?, codes?, clearTable?, requestId?}，回第一张那一笔收款的编号。后端的 JSON 设置像是不输出空值的栏（没核实），所以空值的栏回来时可能整栏没有，前端都按可选处理",
+    "C5b（结账页、交班页）：\"本次收\"默认填 normalDue；normalDue 是 0 而 setDue>0 时，现金和收款码置灰，\"还差\"下面写\"待收券 ¥setDue\"；normalDue<0 时写\"多收 ¥X\"。团购核销面板的套餐选项取 sets 里 couponCount < liveQty 的那几行，batchNo 用来写\"第 2 轮\"。代金券的\"抵 ¥X\"在记完以后看那一笔的 couponOffset。退券时金额必须等于那一笔的 amount。交班页的团购那一块用上面那几栏，平台是空的写\"平台未记\""
+   ],
+   "unfinished": [
+    "方案 C3 ⑨ 的\"几天合起来一分不差\"没写成测试，只测了：结清后退券，单子仍是已结清、应收不变，当天实收、团购那一项、业绩跟着减，之后反结账报 REOPEN_HAS_REFUND。跨营业日冲红的算法没变，A 的 bar-reopen 测试已经测过它；套餐那一行的业绩扣法归 C4"
+   ],
+   "checks": "[\"bash 代码/scripts/build-locked.sh 跑了两次，都是 exit 0。整个 yudao-module-bar 是连同 C1、C2、C4 当时写到一半的代码一起编译通过的\",\"没有重启 48080 上大家共用的后端。做法是：把这次构建出的 jar 拷到 scratchpad，在 127.0.0.1:48090 起了一个私有后端（连同一个库和 Redis；local 配置本来就没开 Quartz 定时任务），测试用 BARPOS_API 指过去跑。跑完已经关掉，48080 一直在跑、没动过\",\"结果：tests/fix-c-groupon-pay.test.mjs 17 条全过。它和 tests/bar-pay.test.mjs 一起又连跑两遍，两遍都是 30/30。全量 node --test tests/（当时已经包含 C1、C2、C4 的测试文件）301 条全过\",\"这一包没有商家端和店铺后台的文件，所以没跑那两个类型检查\"]"
+  },
+  {
+   "name": "C4 业绩和提成",
+   "changed": [
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarStatsService.java：新 allocateOrder(pay, items)（有套餐且应收不少于套餐部分时，套餐那一行按自己的金额整份给点它的人，剩下的按单点金额比例摊给点单点的人；没有套餐的老记录、应收比套餐部分少时整单按比例，跟原来一模一样）、allocateRefund(settle, refund, payment)（退套餐券只摊在它付的那一行套餐上；现金、扫码、代金券、手填只摊在那次结清的单点行，没有就摊全部）、refundPayments（一次查出退款对应的收款），另有包内静态的 setsFirst/setPart/isSet/isNormal/userOf；performance（工作台、交班单、小结、员工名单共用的那个）改用它们；类开头注释加套餐业绩和结清后退款按部分扣的规矩",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarPerfService.java：calc 用 allocateOrder，再分到每一行时套餐那一行就是自己的金额（新 rowShares，跟 allocateOrder 走同一条路）；规则里单设的套餐按份给（0 是不算、没设的按全店比例），套餐里的杯万一混进结清记录也跳过；kind 1 不进 products，另记进 Sheet.groupons（每个套餐卖了几份、提了多少）；结清之后的退款改用 allocateRefund；StaffCalc、Line 加 setCommission、setQuantity，commission()/getCommission() 和退款扣回、反结账冲回都算上套餐提成，反结账减套餐份数；saveRule(rateBp, products, groupons)：最多 100 个、同一个只能设一次、每份 0 到 1 万元（报 COMMISSION_GROUPON_INVALID 带具体一句），删掉的、别家店的、不存在的、代金券直接去掉不报错，存的时候抄名字和平台；类开头注释加第 7–10 条",
+    "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/perf/BarPerfController.java：/rule 多回 groupons [{grouponId, name, platform, price, amount, removed, monthQuantity, monthCommission}]（删掉的标 removed、名字平台用保存时抄的、price 空；monthQuantity 只给看营业数、monthCommission 只给看账和提成；从没设过是 []）；/rule-save 多收 groupons [{grouponId, amount}]（不传就是空）；/mine、/board、/month 每行和合计多 setCommission、setQuantity（排行里没有看账和提成的人这两栏回空）；导出第一页在“指定酒款的提成”后面加“套餐份数”“套餐提成”两列；规则页拆成 fillProducts、fillGroupons 两个方法",
+    "/Users/man/酒吧收银系统/代码/tests/fix-c-groupon-perf.test.mjs（新）：7 条，照方案 7.2 C4 ①–⑦：套餐整份给点它的人、8 折不碰套餐、代金券团购优惠只摊单点、工作台/排行/交班单/提成表同一个数；单设按份给、设 0 不算、没设按比例、套餐里的麦卡伦不另给 30、改规则只管之后结的单；结清后退现金/代金券/手填只扣单点、退套餐券只扣点套餐的人且提成按比例扣回（含同一个人既点套餐又点单点）；规则里删掉的标已删除、再存去掉，别家店的/代金券/不存在的去掉，设两次/负数/超 1 万/101 个/小数/没选套餐/非店主被拒，B 店写 A 店套餐编号被去掉；提成表两栏和合计、导出 xlsx 表头位置；规则页和排行的权限；反结账（单独一家店 R：交班、挪到昨天、反结账改 9 折、退多收、再结清，今天的差额和月表/上月表）",
+    "/Users/man/酒吧收银系统/代码/tests/bar-perf.test.mjs：两处整块比较 /bar/perf/rule 的期望值加 groupons: []（实际是第 61、224 行）"
+   ],
+   "deviations": [
+    "allocateOrder 照方案是 (pay, items)，返回每人一份的 Map；为了 BarPerfService 把每人的份额再分到每一行时跟它走同一条路，另加了包内静态方法 setsFirst/setPart/isSet/isNormal/userOf（方案没写，做法不变）",
+    "多了两处防御（方案没写，照理碰不到）：套餐先拿走自己的金额后剩下的不是 0、单点却全是 0 元时，剩下的按全部金额摊；退套餐券时在它挂的结清记录里找不到它付的那一行，按全部金额摊（跟方案给现金类写的“没有单点行时摊给全部”同一个思路）",
+    "规则里传了代金券的编号也一并去掉不报错（方案写“必须是本店没删的套餐”，代金券不是套餐）；没填套餐编号的报 COMMISSION_GROUPON_INVALID“请选套餐”（接口层也加了 @NotNull）",
+    "/board 里没有“看账和提成”的人，新加的 setCommission、setQuantity 也回空（方案只写了 /month 加两栏；照 B 对 fixedCommission、fixedQuantity 的做法，免得从排行里看出提成）",
+    "导出的两列放在“指定酒款的提成”后面、“退款扣回的提成”前面，不管规则里有没有套餐都输出（方案只说界面上没有套餐时不显示，导出没说；跟其余几列一样总是输出，免得某个月的数来自旧规则时漏掉）",
+    "测试 ④ 反结账单独建一家店 R 做（要交班、把营业日挪到昨天，放在 A 店会打乱别几条的今天和本班）；⑥ 导出用 node 自带的 zlib 拆 xlsx 查表头位置，没装新依赖",
+    "bar-perf.test.mjs 方案写的是第 60、213 行，B 改过这个文件，实际改的是第 61、224 行；方案里 A、B 的名字（BarRoles.OWNER、BarPermService.current()、Perms.isCanSeeSales/isCanSeeBooks、BarSettleService.weights/sign/isReopen、ruleAt、after_settle/settle_id、refundTargets）跟实际代码都对得上，没有要改名的"
+   ],
+   "needOthers": [
+    "C6（admin-web/src/views/shop/commission/index.vue、admin-web/src/api/bar/index.ts）：/bar/perf/rule-save 不传 groupons 就当“没有单设的套餐”（方案定的）。现在后台提成页保存时只发 {rateBp, products}，C6 做完之前在后台点一次保存会把规则里的套餐冲掉；C6 照方案 6.2 把 groupons 原样带回去，PerfRule 加 groupons，PerfLine 加 setCommission、setQuantity"
+   ],
+   "unfinished": [
+    "共用后端（48080，00:30 起的那个进程）的 jar 后来被构建覆盖了，backend.log 从 00:51 起有 EOFException / ClassNotFoundException，系统登录接口报 500。我没动它（不归我重启）；联调的人要先 bash 代码/scripts/restart-backend.sh --build 再跑测试",
+    "商家端 PerfPanel.vue 的规则摘要只写“指定酒款 N 款”，套餐提成已经算在 commission 里，但没有“团购套餐 N 个”这一行，/mine、/board 也没回套餐个数；方案没列这一处，没做，要不要加留给联调或用户定"
+   ],
+   "checks": "[\"bash 代码/scripts/build-locked.sh：第一次因为别人的 BarOrderController.java 第 342 行（DayRefundLine 找不到）编译失败，那时我自己的三个文件用 javac 对着 C0 的 jar 单独编译通过；第二次全量构建通过（exit 0）。\", \"在 scratchpad 里写了临时程序（不进项目），直接调 allocateOrder、allocateRefund 和 BarPerfService.calc 核了 28 个例子，全对：老记录（没有 kind）跟原来整单按比例一模一样，还有 8 折、代金券、设 0 和没设、杯混进结清记录、四种退款、几个防御分支。\", \"48080 那个后端坏了又不能重启，我把刚构建好的 jar 拷一份，在 48081 起了一个临时后端（用同一个库，跑完已经停掉；48080 没碰）。对着它跑：fix-c-groupon-perf + bar-perf 一共 15 条，全过。\", \"全量测试 301 条，过了 298 条。没过的 3 条都在 C3 的 fix-c-groupon-pay.test.mjs，断言的是 /bar/pay/info 收款里的 grouponBatchId（是 undefined）和每一行套餐收了几张，跟这一包的文件无关。\", \"跟业绩有关的 7 个文件又跑了一遍，54 条全过：fix-c-groupon-perf、bar-perf、bar-reopen、fix-b-split、bar-shift-report、bar-digest、bar-staff。\", \"xlsx 解析的帮手用同样的 Fesod 写法在本地生成了一份表格试过，表头能找到、位置也对。\", \"没改商家端和店铺后台的文件，所以那两个类型检查没跑。\"]"
+  },
+  {
+   "name": "C5a 商家端·共用、点单、桌台",
+   "changed": [
+    "/Users/man/酒吧收银系统/代码/app/src/api/bar.ts：照方案第 4 节加团购的类型和接口，A、B 加的东西（mergeAdjusts、赠送额度、改密码等）都原样保留。OrderItem 加 kind、parentId、grouponId、grouponPlatform、setQty、couponCount，另加常量 KIND_NORMAL/KIND_SET/KIND_IN_SET。PlaceItem 的 productId 改成可选，加 grouponId、picks（新类型 SetPick {line, productId, quantity}）。新加 SetGroup、Groupon、GROUPON_SET/GROUPON_VOUCHER/GROUPON_MANUAL、getGroupons()。Payment 加 9 栏团购字段。PayInfo 加 grouponAmount、grouponPaid、grouponOff、setDue、normalDue、sets（新类型 PaySet）。新加 PayGrouponBody 和 payGroupon()（空的 codes、clearTable、requestId 不发）。RefundLog（今日订单的退款）加 grouponType、grouponPlatform、grouponName。ShiftReport 加 grouponRows（GrouponRow）、grouponRefundCount/Amount、grouponOffCount/Amount、groupons（GrouponLog），operators 加 couponCount、couponManualCount。setDiscount、pay、settle、refund 的注释照 C 的新规矩改了",
+    "/Users/man/酒吧收银系统/代码/app/src/utils/groupon.ts（新）：PLATFORM、PLATFORM_APP、platformName()（没平台写\"平台未记\"）、voucherText(g)（\"58 代 100\"）、couponLabel(p, count)（\"美团 · 双人特调 ×2\"，手填写\"手填\"，1 张不写 ×1）、codeTail()（跟后端一样，长于 6 位写\"…567812\"）、cleanCode()（去掉所有空白，跟后端 BarGrouponMath.cleanCode 一样）",
+    "/Users/man/酒吧收银系统/代码/app/src/utils/scan.ts（新）：canScan 用条件编译，H5 是 false，App 和小程序是 true；scanCode() 调 uni.scanCode({onlyFromCamera: true, scanType: ['qrCode','barCode']})，回扫出来的字。点了取消、或者在网页版上，回空字；别的失败报错",
+    "/Users/man/酒吧收银系统/代码/app/src/App.vue：加共用的类 gp-tag（淡紫底、细紫边、紫字、12px 的小标签）",
+    "/Users/man/酒吧收银系统/代码/app/src/components/SetPicker.vue（新，类名用 sp- 开头）：选杯面板，手机从底部滑出、平板居中。从上往下：名字、平台标签、团购价；固定的几杯只写字（\"麦卡伦 12 年 · 整瓶 × 1\"）；任选的组先一行\"任选 2 杯\"，下面每款一行，带小加减号，挑满了加号变灰，沽清的灰掉写\"沽清\"，下架的不列；份数用加减号；主按钮写\"加入 ¥99\"，没挑够时是灰的，写\"还差 N 杯\"。点了加入，把 picks 和份数交给点单页",
+    "/Users/man/酒吧收银系统/代码/app/src/pages/order/index.vue：进页面多取一次 getGroupons()，只留启用的套餐；取不到不影响点酒。分类最后多一个\"团购\"（紫色小圆点）。套餐卡片：图的位置放\"团\"，名字旁边是平台标签，口味那一行换成内容摘要，下面是价钱和加减号；固定的酒沽清或下架、或者某一组任选全都点不了，整张卡片标\"沽清\"、点不了。只有固定酒的套餐点加号直接加进\"本次\"，有任选的弹 SetPicker。\"本次\"里的套餐行写\"美团 · 双人特调\"，下一行是挑中的酒，平板上的图位放\"团\"；\"本次 N 杯\"按套餐里的杯数算。下单时套餐发 {grouponId, quantity, picks}（没有任选就不发 picks）。原来的点酒、规格、减号、操作编号这些做法都没变",
+    "/Users/man/酒吧收银系统/代码/app/src/components/TableDetail.vue：套餐那一行画成：\"团\"、套餐名、平台标签、\"× 份数\"、金额，有退的照旧标\"退 N\"；每一份都收了券时，名字后面加灰色小字\"已收券\"。下面缩进几行小字是它的几杯（\"金汤力 × 2\"，后面灰字是规格），不写钱，点了没反应。套餐里的杯只画在套餐下面。全退掉的套餐连同它的几杯一起变灰。点套餐那一行发 adjust（弹退单面板）；岗位不能退单的人点了没反应（读 me.perms.canVoid）",
+    "/Users/man/酒吧收银系统/代码/app/src/components/ItemAdjust.vue：传进来的是套餐那一行时，标题写\"美团 · 双人特调\"，下面写\"¥99 × 2\"，收了一部分券的后面加\"· 已收券 1\"。不显示\"赠送\"，退单最多退\"没退的份数 − 已收券的张数\"。一份都退不了时，数量那一行换成\"已收券，先退券\"，原因和按钮也收起来；全退完的写\"已全部退掉\"。另加一道保险：岗位不能做的那一样，按钮是灰的（ready 多查一个 allowed）。普通酒的行为没变",
+    "/Users/man/酒吧收银系统/代码/app/src/components/WorkStaff.vue：待办里\"这一轮还在单上的酒\"跳过套餐那一行（kind 1），只列里面的杯"
+   ],
+   "deviations": [
+    "picks.line 的约定：方案只写了 [{line, productId, quantity}]，没说 line 从几数起。我定成套餐 contents 数组的下标、从 0 开始；quantity 是每份套餐里这一款挑几杯。写在 api/bar.ts 的 SetPick 注释里，浏览器里实测发出去的是 picks:[{line:2,productId:2,quantity:1}]。C2 要照这个约定解析",
+    "退单面板：方案只写了\"¥99 × 2\"。我在套餐收了一部分券时多加了\"· 已收券 1\"，不然店员会奇怪为什么数量加不上去。全退完的套餐写\"已全部退掉\"，这句方案没写，用的是短语",
+    "桌台详情：方案写的是\"点套餐那一行弹退单面板\"。我多加了一条：岗位不能退单的人点套餐没反应。理由：套餐只能退单，这跟主页原来\"什么都做不了就点了没反应\"的规矩一致，不然会弹出一个什么都点不了的面板",
+    "选杯面板：方案写的是\"沽清的灰掉\"。沽清的我照做（灰掉，加号的位置写\"沽清\"）；下架的、酒单上已经删掉的干脆不列，跟点单页本来就不显示下架酒的做法一致。卡片整张标沽清的判断照方案：任选的某一组一款都点不了才标",
+    "\"本次 N 杯\"按套餐里的杯数算（一份双人特调算 3 杯），跟后端\"这一轮几份 = 杯数\"一致。方案没写这一条",
+    "couponLabel 的写法：方案写的是 couponLabel(p)。我做成 couponLabel(p, count)：p 用收款上的 grouponPlatform、grouponName；count 是同一次记了几张，1 张不写。代金券写项目名，\"抵 ¥100\"由用的人自己拼。另外加了 platformName()",
+    "类型名照实际代码对齐：交班单那一块照 C0 写好的 BarShiftDO.GrouponRow、GrouponLine 来。前端叫 GrouponRow、GrouponLog（\"Log\"是照 AdjustLog、RefundLog 的叫法），字段名照 C0 的实际字段（batchId、orderId、tableNo、platform、type、name、count、amount、offset、codeTails[]、receivedByName、receivedAt、refundedCount）。其中 type 允许是空（034 补老数据之前，老团购券没有记法）。套餐里的一组叫 SetGroup，结账页的套餐行叫 PaySet",
+    "常量：项目类型和收券的记法共用 GROUPON_SET=1、GROUPON_VOUCHER=2、GROUPON_MANUAL=3，跟后端 BarPaymentDO.GROUPON_* 的值一样"
+   ],
+   "needOthers": [
+    "C2（BarOrderController 的 ItemRespVO、place）：picks.line 按 contents 下标从 0 数。/bar/order/get 和 /pending-batches 的每一行都要回 kind（WorkStaff 待办靠它跳过套餐行，桌台详情靠它分开画），还有 parentId、grouponId、grouponPlatform、setQty；套餐那一行要回 couponCount，productName 填套餐名，productId 填 0，unitPrice 填团购价",
+    "C2 或联调的人（/bar/order/day-log）：今日订单的退款行要多回 grouponType、grouponPlatform、grouponName。现在 day-log 用的是 C0 的 BarShiftDO.RefundLine，这个类里还没有这三栏，要在 RefundLine 上加，或者另做一个 VO。前端已经在 RefundLog 上加了这三项（可选）",
+    "C5b（pay/index.vue）：反结账时逐样点用的也是 ItemAdjust。列单上的酒时要跳过 kind 2，套餐那一行原样传给 ItemAdjust（面板自己会处理成只能退单、扣掉收了券的份数）。岗位不能退单时，最好照 TableDetail 不弹面板（不跳过也只是按钮灰着）。账单里的套餐行、团购核销面板、退券用 api/bar.ts 的 PayInfo.sets、Payment 的团购字段、payGroupon()，utils/groupon.ts，utils/scan.ts（scanCode() 点取消回空字）",
+    "C1（/bar/groupon/list）：前端要用 text（套餐写内容摘要，代金券写\"58 代 100\"）、contents[].names、contents[].specs[{group, option}]、enabled、type、platform；listMin、listMax 点单页没用",
+    "C3（/bar/pay/info）：照方案 4.2 回 grouponAmount、grouponPaid、grouponOff、setDue、normalDue，sets[{itemId, grouponId, platform, name, unitPrice, liveQty, couponCount, batchNo}]，payments 每笔带 9 栏团购字段。前端的类型已经按这个写好了"
+   ],
+   "unfinished": [
+    "没有接真后端点过：正在跑的后端是 00:30 启动的，C1、C2、C3 的新代码（00:40 以后写的）不在里面。照要求没有重启后端，所以点单、退套餐、待办这几样只用模拟数据在网页版上点过。联调重启以后，要用 erlou、xiaozhou、ajie 三个账号照方案 7.4 真点一遍",
+    "扫码没在真机上试过：这台电脑没装微信开发者工具；条件编译已经用 uni 自己的预处理确认过"
+   ],
+   "checks": "商家端类型检查：在 /Users/man/酒吧收银系统/代码/app 跑 node_modules/.bin/vue-tsc --noEmit，退出码 0，0 个错。用 --listFiles 确认过，我改的和新建的文件都在检查范围里。\n\n小程序编译：uni.js build -p mp-weixin 通过（DONE）。产出里点单页的 json 注册了 set-picker；gp-tag 进了 app.wxss；TableDetail 的 td-cups、ItemAdjust 的\\\"已收券，先退券\\\"都编出来了。scan.ts 还没有页面引用，被打包时去掉了，所以另外用 uni 自己的条件编译预处理单独跑了一遍：H5 保留 can = false，mp-weixin 和 app 都去掉了这一句。\n\n网页版实测：在内置浏览器里开了一个自己的标签页（localhost:5190）。所有接口都用页面里的模拟数据回，没模拟到的一律回假的错误，不发到真后端；假登录凭证只放在内存里，没写进本地存储。测完已关掉这个标签页、恢复了视口。测的尺寸是手机 375×812 和平板 1180×820，看到的结果：\n- 分类最后出现\\\"团购\\\"。卡片上有平台标签和内容摘要；代金券、停用的套餐不出现；固定的酒沽清了，整张卡片标沽清。\n- 只有固定酒的套餐点加号直接加进\\\"本次\\\"。任选套餐弹出选杯面板：下架的不列，沽清的灰掉；挑满了加号变灰，多点也加不上；没挑够写\\\"还差 2 杯\\\"，挑够写\\\"加入 ¥108\\\"；份数加到 2 变成 ¥216。平板上面板居中。\n- \\\"本次\\\"写\\\"美团 · 双人特调\\\"，下一行是挑中的酒；杯数和金额都对（12 杯，¥1,251）。\n- 下单发出去的内容：{grouponId:201,quantity:1}、{grouponId:204,quantity:1,picks:[{line:2,productId:2,quantity:1}]}、{productId:1,quantity:1,specs:[]}。\n- 桌台详情（手机和平板）：套餐行带平台标签和\\\"已收券\\\"，几杯缩进列在下面，全退掉的整块变灰，点其中一杯没反应。\n- 退单面板：收了 1 张券的双人特调写\\\"¥99 × 2 · 已收券 1\\\"，只有\\\"退单\\\"，数量最多 1，退单请求发的是套餐那一行（itemId 1001）、1 份；全收了券的写\\\"已收券，先退券\\\"；全退完的写\\\"已全部退掉\\\"。把模拟账号的退单权限关掉后，点套餐没反应，点普通酒照样能赠送。\n- 店员工作台的待办只列\\\"古典 × 1、威士忌酸 × 1\\\"，跳过了套餐行。\n\n这一包没有改后端和店铺后台的文件，所以没跑后端构建和后台类型检查，也没跑自动测试。"
+  },
+  {
+   "name": "C6 店铺后台",
+   "changed": [
+    "/Users/man/酒吧收银系统/代码/admin-web/src/api/bar/index.ts：加团购项目的类型 Groupon、GrouponLine、GrouponSpecPick、GrouponSave，平台和类型的名字表 GROUPON_PLATFORM、GROUPON_TYPE（两页共用），五个接口 getGrouponList(silent)、createGroupon、updateGroupon、updateGrouponEnabled、deleteGroupon（建、改、删用 silent，面板里显示后端那句话）；提成加 PerfRuleGroupon、PerfRule.groupons，PerfLine 加 setCommission、setQuantity（提成的注释跟着改），savePerfRule 多发 groupons",
+    "/Users/man/酒吧收银系统/代码/admin-web/src/views/shop/menu/GrouponPanel.vue（新）：团购那张表，列是项目、平台、类型、内容、价格（套餐下面小字写原价，任选的写区间）、状态、操作；按名字筛，每页 8 条。启用点一下；停用点两下，第一下变“停用后选不到 · 确认”，3 秒不点自己恢复。编辑面板（ShopSheet）：平台“美团 | 抖音”；类型（编辑时锁住）；名称；套餐填团购价和内容，代金券填售价、券面，下面预览“58 代 100”；状态。套餐内容一组一块：“固定 | 任选”、杯数加减、删这一组。固定的是选酒下拉（按分类分组），有规格的每个规格组再出一个下拉，不选就是默认；任选的是小胶囊带 ✕，加一个“加一款”下拉。下面是“加一组”，再下面按填着的内容现算原价。删除点两下。出错时把红字翻到看得见的地方。不能改的人只看得到只读的表。把 total、enabledCount、openNew 交给酒单页",
+    "/Users/man/酒吧收银系统/代码/admin-web/src/views/shop/menu/index.vue：分类那一排“＋”后面加“团购”（前面一个紫色小圆点 #A98BFF，scoped 类 mn-violet）。选了它：顶上那行字换成“团购 N 项 · 启用 M”，右边按钮换成“新增团购项目”，搜索框提示换成“搜索团购项目”，下面换成 GrouponPanel（把 B 的 canEdit、搜索字、酒单、分类传过去）。别的分类照旧",
+    "/Users/man/酒吧收银系统/代码/admin-web/src/views/shop/commission/index.vue：规则页右边一栏在“指定酒款”下面加“团购套餐”一块，店里有套餐或者规则里已经设了才显示。每行写“美团 · 双人特调”、团购价、每份提成、本月售出、本月提成、移除；删掉的套餐标“已删除”，输入框灰掉，保存时去掉。“添加套餐”面板照“添加酒款”的做，停用的套餐也列出来，后面写“已停用”。顶上小字加“· 团购套餐 N 个”。保存时 groupons 一起发，规则里已有的原样带回去；店里的套餐取不到时不弹框，也不会冲掉已有的设置。提成表多一列“套餐”（提成，下面小字写份数），合计行一样加；“不计个人业绩”那一行跨的格数跟着改"
+   ],
+   "deviations": [
+    "提成表的“套餐”一列：方案写“规则里有套餐时”才显示，我改成规则里有套餐、或者这个月有人拿了套餐提成都显示。理由：月中把套餐从规则里去掉以后，前面结的单还有套餐提成，不显示这一列合计就对不上",
+    "规格下拉：方案写固定那一组“旁边再出一个规格下拉”。实际是这款酒有几个规格组就出几个下拉（比如冰量、基酒各一个），第一项是“{组名} · 默认”，放在选酒下拉的下一行，因为 420 宽的面板放不下一排。存着的规格这款酒已经没有了的，下拉里写“大瓶（已没有）”，让人看得见；不改就保存的话，后端会拦",
+    "任选的组前端要求至少两款（提示“第 N 组任选至少两款”）。后端把只有一款的组当成固定的，不拦的话，选了“任选”只挑一款会悄悄变成固定",
+    "两个“确认”都是 3 秒不点自己恢复：停用的“停用后选不到 · 确认”和删除的“确认删除”，照员工页的写法（方案只写了点两下）。编辑面板里的“启用 | 停用”点一下就行，保存那一下就是确认",
+    "删掉的套餐：前端保存时就不发（后端也会去掉），那一行的输入框灰掉，免得里面填错的字挡住保存",
+    "方案没写、我加的几处：团购表照酒单表的样子每页 8 条、带翻页；选酒下拉里沽清、下架的酒后面写“（沽清）”“（下架）”；添加套餐的面板里停用的套餐也能加（停用的套餐单上照样能结清、照样算提成）",
+    "表里的原价用后端回的 listMin、listMax，后端没回才自己算。算法已经跟 C1 写好的 BarGrouponService.listPrice 对过，完全一样：固定那一组按指定规格加价，没指定的按默认规格（第一个不加价的选项，没有就第一个），任选的取最低到最高。内容摘要也一样，后端没回 text 才照它的格式自己拼",
+    "getGrouponList 多一个 silent 参数：提成页取不到套餐时不弹框"
+   ],
+   "needOthers": [],
+   "unfinished": [
+    "没连真后端点过。48080 上跑着的后端现在是坏的：日志里 Tomcat 报 NoClassDefFoundError，像是后端还在跑的时候 jar 被重新构建了。照规矩我没去重启。另外 C1 的团购接口已经写好，C4 还没改 BarPerfController（/rule 还没有 groupons，/month 还没有 setCommission、setQuantity）。联调时要用最新代码重启后端，用 erlou 在后台真点一遍：建套餐（含整瓶规格、任选）、建代金券、停用点两下、删除点两下、删一款在套餐里的酒被拦、提成页加套餐存规则、提成表的套餐一列"
+   ],
+   "checks": "店铺后台类型检查跑了两遍，最后一遍在所有改动之后：views/shop 和 api/bar 都是 0 个错。全量 9 个错，都是底座自带页面原来就有的 ElMessageBox、ElTree。没有后端文件和商家端文件，所以没跑后端构建和商家端检查。后端坏着，我在浏览器里把这个页面的 XMLHttpRequest 换成假数据（只在页面里换，没改代码，请求没到后端），按店主身份点了一遍：酒单页的团购表：后端给的原价、自己算的原价（¥1240）、区间（¥116–156）、停用的名字变淡、自己拼的摘要“麦卡伦 12 年 整瓶 · 盐烤坚果 × 2”都对。启用点一下、停用点两下，发出的 PUT update-enabled 对，顶上“启用 N”跟着变（3→4）。新建套餐（固定麦卡伦 12 年选整瓶，加任选金汤力、莫吉托 ×2）：原价显示 ¥1304–1324；发出的 contents 是 [{qty:1,productIds:[105],specs:[{group:规格,option:整瓶}]},{qty:2,productIds:[101,102]}]，金额按分。编辑套餐：类型锁住；规格没了显示“大瓶（已没有）”；后端报错（假数据回“美团上已经有同名的团购项目”）写在面板里，翻到看得见，不弹框。编辑代金券：预览“58 代 100”；券面比售价低被拦；改好以后发的 PUT update 带 id、face。删除点两下。平台只读：没有＋、新增、编辑，点状态不发请求。提成页：团购套餐那一块、已删除那一行、添加套餐面板（2 个可选，停用的写“已停用”）都对；没填每份提成的报错写在套餐那一块；保存发的是 groupons [{grouponId:1,amount:1000},{grouponId:2,amount:800}]，删掉的那条没发。提成表多一列“套餐”，合计对得上（210+120+120=450）；跟反结账冲回那一列同时出现时，“不计个人业绩”跨的格对；店里没有套餐、规则也没回 groupons 时，页面跟原来一模一样。控制台没有这两页的报错。点完已经刷新页面去掉假数据，窗口大小也恢复了"
+  },
+  {
+   "name": "C5b 商家端·结账、交班、今日订单",
+   "changed": [
+    "/Users/man/酒吧收银系统/代码/app/src/components/GrouponSheet.vue（新）：团购核销面板。标题、美团|抖音两段、选项（这个平台单上没收满券的套餐，写\"¥99 · 待收 1 张\"，同一套餐点在两轮里的加\"第 N 轮\"；启用的代金券；最后一行手填；只剩手填时这一排不显示）、选中那一项右边\"1 张\"再点一下才出加减号、手填才出金额框、大数是这次收入、代金券下面一行\"抵 ¥100 · 团购优惠 ¥42\"（按单点还差先估，抵不满写实际抵的）、左下角\"券码\"点开才出输入框/加上/扫码（scan.ts 的 canScan，网页版没有扫码）、券码去空白查重、最多跟张数一样多、主按钮\"确认 ¥58\"、正好收齐且占桌时多一个\"结清并清台\"（两下确认由结账页管）、错误写在按钮上面面板不关。平台默认第一份没收券套餐的平台，否则本机上次选的。类名前缀 gs-",
+    "/Users/man/酒吧收银系统/代码/app/src/pages/pay/index.vue：在 A、B 的结账页上加 C。账单里套餐按\"项目+团购价\"合成一行（名字+gp-tag+份数+金额，下面一行灰字是它的几杯），kind 2 不单独列；反结账逐样列时套餐只能点开退单（要退单权限），杯不能点。优惠：单上只有套餐时折扣、减免两排变灰；\"收过钱就锁\"改看单点部分（已收−grouponPaid）。合计下多一行\"团购优惠\"。收钱：本次收默认填 normalDue；单点还差为 0 时现金、收款码变灰、不出本次收；还差下面\"待收券 ¥X\"；多收改按 normalDue<0 判断（显示 −normalDue）；按钮改名\"团购核销\"，打开 GrouponSheet，原来给团购券的确认面板只留给现金；团购券有自己的操作编号（打开面板清掉、内容变了换新、REQUEST_ID_REUSED 时重置）。已收：团购券按 grouponBatchId 合成一行，下面小字\"美团 · 双人特调 ×2 · …789012\"/\"美团 · 58 代 100 · 抵 ¥100\"，退掉的那几张单独一行划线；有退款权限的写\"退券\"，退券面板：几张里点选一张（默认最后一张）、\"美团 · 双人特调 · 21:05 收\"、金额不能改、原因四个、\"去美团经营宝撤销验券\"/\"去抖音来客撤销核销 · 验后 1 小时内\"、\"确认退券\"（整张金额）。明细里退券写\"退券 · 平台 · 项目 · 原因\"。先退款优先挑现金/收款码，没有再挑代金券、手填。",
+    "/Users/man/酒吧收银系统/代码/app/src/pages/shift/index.vue：收款方式\"团购券\"下面缩进小字按 grouponRows 列\"美团 3 张 ¥255\"\"手填 · 抖音 1 张\"\"手填 · 平台未记\"，负数照写，再一行\"其中退券 N 张\"；格子里有团购优惠时多一格\"团购优惠 · N 单\"；明细多一项\"团购券 N\"（A3 · 双人特调 ×2（退 1） · 美团，小字\"阿杰 21:05 · 抵 ¥100 · …789012\"，全退了的划线）；每个人多一样\"团购券 3 张（手填 1）\"。老交班单没这些字段的不显示",
+    "/Users/man/酒吧收银系统/代码/app/src/pages/orders/index.vue：退款那一段里团购券的行写\"团购券 · 美团 · 双人特调 · 原因\"（用 day-log 的 grouponType/Platform/Name，手填写\"手填\"、没平台写\"平台未记\"），这一行字长允许折行不截掉原因；其余照 A"
+   ],
+   "deviations": [
+    "代金券的加减号上限是\"单点还差够用几张\"（最少 1），不是方案写的\"别的最多 20\"：超过的张数后端反正会拒，这样就点不出来。一张都不够时照样能选，点确认由后端说\"…要记就用手填\"",
+    "操作编号：方案写\"打开面板时生成\"，做法是打开面板时清掉、第一次确认时生成，记的东西（记法、哪一行或哪个项目、平台、张数、金额、券码）变了才换，跟 ItemAdjust 和现金那条一个写法，效果一样",
+    "只剩\"手填\"一项、选项那一排不显示时，\"1 张\"跟在金额框后面（点一下出加减号）。方案没写这种情况下张数放哪",
+    "退券面板只有一张还有效的时候不列\"一张一行\"那排（只有一行没得选，做减法），多张时才列，每行写券码尾号（没填的写\"第 N 张\"）、代金券加\"抵 ¥X\"",
+    "已收里同一次记的几张退了一部分时，还有效的一行、退掉的另一行划线（\"退掉的那几张用 is-struck 划掉\"的落法）",
+    "方案没提、顺手加的三处：结账页明细里退券写\"退券 · 美团 · 双人特调 · 原因\"；\"先退款\"先挑现金/收款码、没有才挑代金券和手填（套餐券退了顶不了单点多收）；平板右栏的已收列表去掉 200px 高度上限（团购券一行占两行高，平板右栏空着很多）",
+    "\"待收券 ¥X\"放在收钱面板\"还差\"下面（方案写在合计那一块，但页面上\"还差\"本来就在收钱面板里）；字用紫色（紫色只表示团购券）。退券提醒那行不上色（点缀色不用在文字上，红色留给报错）",
+    "单上只有套餐时，\"减免\"那一排连同抹零一起变灰（方案说折扣、减免两排是灰的；抹零在减免那一排里，单点部分是 0 时点了也没变化）",
+    "交班单\"退款\"明细里退券那一行只写\"团购券 · 原因\"，没写平台和项目：后端交班单的 RefundLine 没这几栏，方案也没要求，没动"
+   ],
+   "needOthers": [],
+   "unfinished": [
+    "没在真后端上点过：现在跑的后端是 00:30 启动的，还没有 C1–C4 的接口（/bar/groupon/list 回 500）。按规矩没重启。要等联调重启后端以后，照方案 7.4 用三个真账号点一遍（套餐券两下收完、代金券、手填、退券、交班单团购那一块）",
+    "小程序、App 上的扫码没在真机试过（这台电脑没有微信开发者工具）；只确认小程序包能编译、包里 canScan 是 true"
+   ],
+   "checks": "商家端类型检查（vue-tsc --noEmit）：0 个错。小程序编译（uni build -p mp-weixin）：通过，产物里 utils/scan.js 是 canScan=true，GrouponSheet 组件正常生成。另外在网页版上做了一轮界面检查：没有登录，用的是 127.0.0.1:5190（跟别人用的 localhost:5190 不是一个域名，不会碰到他们的登录状态）。页面里所有 /admin-api 请求都由自己写的假数据接住，不会发到后端。看过的情况：手机 375×812、375×667，平板 1180×820 —— 账单里套餐那一行和下面几杯、团购优惠、待收券、本次收默认填单点还差、单点还差为 0 时现金和收款码变灰、只有套餐的单折扣减免两排变灰、团购核销面板（默认平台、第 1/2 轮、代金券\\\"抵 ¥100 · 团购优惠 ¥42\\\"、两张代金券\\\"抵 ¥130 · 团购优惠 ¥14\\\"并出现结清并清台、有待出品时要点两下、只剩手填时选项那一排藏起来、券码去空白查重、加号到上限变灰）、已收合并和划线、退券面板选一张、反结账多收\\\"先退款\\\"填 ¥50、反结账时点套餐弹的是只能退单的面板（不取赠送额度）、明细文字、交班页团购那一块（平台行、负数、手填、平台未记、其中退券、团购优惠格子、团购券明细划线、每人张数）、今日订单退券行折行。发出去的请求体都核对过：手填 {type:3, platform:1, count:3, amount:10000, codes:[洗过的两个码], requestId}；代金券结清并清台 {type:2, grouponId:13, count:2, clearTable:true, requestId}；退券 {paymentId:102, amount:9900（整张）, reason, requestId}。小手机上券码点开、选项多的时候面板会超出底部一点，已改成先缩短选项列表，改完放得下。测试完已经清掉假的登录信息，关了测试用的标签页，窗口大小也恢复了。后端代码没动，不需要编译后端；自动测试要先用最新代码重启后端才能跑，按规矩没跑。"
+  }
+ ],
+ "integ": {
+  "testsTotal": 302,
+  "testsPassed": 302,
+  "allGreen": true,
+  "changed": [
+   "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarPayService.java：删掉了 4 个参数的 payable 旧写法（原来只是转调）",
+   "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarSettleService.java：删掉了 5 个参数的 offs 旧写法（原来只是转调）。删完整个后端重新编译，没有报错，说明各包都已改成新写法，没有漏的地方",
+   "/Users/man/酒吧收银系统/代码/backend/sql/bar/034_backfill_c.sql：从 sql/bar-later/ 挪进了 sql/bar/，文件开头的说明改成『2026-12-01 联调时挪进了 sql/bar/』。挪之前做了三件事：先跑 backup-db.sh 备份（数据库备份/barpos-20261201-013402.sql.gz，恢复检查通过：86 张表、118 万行逐表一致）；再把这份备份恢复到一个临时库，在临时库上跑两遍 034——第一遍补了 66 行，第二遍 0 行，整张收款表的校验和没变；最后删掉临时库。之后 restart-backend.sh --build 在本机库上跑了 034。现在本机库里 method=4 的 649 笔团购券没有一笔缺记法，别的收款方式也没有被误填团购栏",
+   "bash 代码/scripts/restart-backend.sh --build：构建、跑建表脚本、重启都成功，48080 用的是最新代码。原来那个后端坏着（jar 被覆盖），这次重启已修好。日志里只有串店测试故意造出来的 6 条『越权访问』，没有 SQL、映射或空指针之类的错",
+   "/Users/man/酒吧收银系统/代码/scripts/seed-demo.mjs：末尾加了『团购项目』一段，店里一个团购项目都没有时才建，有了就跳过。建三个：美团『双人特调』套餐 99 元（金汤力、莫吉托、盐烤坚果各 1 杯）；抖音『微醺两杯』套餐 108 元（招牌分类里的酒任选 2 杯）；美团『58 代 100』代金券。连跑两遍：第一遍建好三个，第二遍跳过。演示店二楼酒馆现在有这三个项目，原价算出来是 152、136–156",
+   "/Users/man/酒吧收银系统/代码/tests/fix-c-groupon-pay.test.mjs：补上了 C3 没写的『⑨ 结清后隔天退券，几天合起来一分不差』，这条测试单独建一家店。场景：昨天一张单收了套餐券 99、代金券（抵 100，团购优惠 42）、现金 58，应收 215，结清后交班，再把班次、结清记录、收款都挪到昨天；今天在已结清的单上退掉两张券。核对的结果：单子仍是已结清，应收和团购优惠不变；今天这一班的实收和团购券都是 −157，平台那一行是『美团 −2 张』；套餐券只扣点套餐的店主（−99），代金券只扣点单点的小周（−58）；昨天的交班单一个数都没变；两天加起来实收剩 58，店主业绩 0、小周 58；提成表按月对得上（跨月时分两个月对）",
+   "/Users/man/酒吧收银系统/代码/app/src/api/bar.ts：只改了一句注释。PerfLine.commission 的说明加上『+ 团购套餐的』，和后端现在的算法一致",
+   "自动测试：最新后端上全量跑了三遍。第一遍 301/301（那时还没补上面那条新测试）；补上以后又连跑两遍，都是 302/302。另外 C1–C4 的新测试第一次在 48080 共用后端上跑，全过",
+   "前后端字段核对：写了一个临时脚本（放在草稿目录，不进项目），建一家临时店，把建套餐、点任选套餐、记代金券（带空格的券码）、记套餐券、退券、交班单、今日订单、提成规则、提成表都走了一遍，再把各接口实际返回的字段，跟商家端 api/bar.ts、店铺后台 api/bar/index.ts 里的类型逐项对照：都对得上；跑完临时店已删。顺带确认了：任选的组号从 0 数起；套餐那一行 productId 是 0，couponCount 只在这一行有；今日订单的退款多了团购那三栏；/pay/info 的 sets、normalDue、setDue 都有；提成规则的 groupons 能存能取。另外，商家端网页版（5190）、店铺后台（5180）的开发服务器里，这次改过的页面和组件都能正常编译（都返回 200）",
+   "各包留给别人的事都核过了：C0 提的四件，C3/C2 都已做到——反结账记录抄了套餐部分和团购优惠；交班单的『每个人』会列出只收过团购券的人；接新单时三个团购数先设成 0；退券用 set(null) 清掉有效标记。C4 提的事 C6 已做：提成页保存规则时带上 groupons。C5a、C5b 和 C2、C3 之间约定的字段，都在实际返回里找到了；C5b 合并退单的显示也是用的 mergeAdjusts，没有另写一套",
+   "方案 7.3：bar-pay、bar-perf 两个旧测试照方案改过了（收款接口收团购券改成先断言报 GROUPON_USE_PANEL，再走 /bar/pay/groupon 手填美团 1 张 50 元；checkBooks 减去团购优惠；/perf/rule 的期望值加了 groupons: []）。其余旧测试一条都不用改",
+   "方案 7.4 的前两条：建表脚本——030–033 由 C0 在临时库和本机库都跑过，034 我在当前数据的临时库和本机库都跑过；小程序编译通过——scan.js 里 canScan 是 true，#ifdef H5 那段被去掉了；网页版开发服务器里 canScan 是 false",
+   "类型检查：商家端 vue-tsc 0 个错；店铺后台一共 9 个错，全在底座自带的页面（ai1、bpm、iot、mes、pms），views/shop 和 api/bar 0 个错；小程序 uni build -p mp-weixin 编译通过。pages.json 没改，所以没重启商家端网页版",
+   "跟方案不一样的地方：① 演示的『微醺两杯』任选范围用的是招牌分类里的全部酒（现在 4 款，最多取 20 款），招牌分类不到 2 款就不建；『双人特调』要三款酒都在酒单上才建。这是照方案『招牌任选 2 杯』的意思落下来的，加了点防御，免得演示店酒单被改过时脚本报错。② 隔天退券那条测试单独开一家店，因为要把班次挪到昨天，放在共用的店里会打乱别的测试『今天』的数。③ 文档（方案 8.6）这次没改，照 A、B 的做法留到最后收尾统一改"
+  ],
+  "problems": [
+   "方案 7.4 第三条（用 erlou、xiaozhou、ajie 三个账号，在手机、平板、电脑三种尺寸真点一遍并截图）这次没做，不在这一步的任务里。C5a、C5b、C6 的界面之前只在假数据上点过；这次我核对了接口字段，也确认开发服务器能编译这些页面，但还没有接真后端在界面上点过",
+   "扫码只确认了能编译（小程序里能扫、网页版不出扫码），没在真机上试过：这台电脑没装微信开发者工具",
+   "方案 8.6 的文档还没改，留给收尾：05 的 C 完成记录（照抄 1.2 那张 12 条规矩表和第 11 节那张 18 条表，再加上各包『跟方案不一样』的条目，请用户过目）；02 第 2.1、2.4、2.5、2.6 节和第 3 节数据表；CLAUDE.md『要记住的几件事』（订单明细的三种 kind、应收新算法、一张单分两部分收钱、团购券只走 /bar/pay/groupon、代金券靠 BarVoucherFit、错误码号段 1_100_030_xxx、测试条数 302）；代码/说明.md 里的测试条数",
+   "方案没写、C4 也提过的一处：商家端业绩页（PerfPanel.vue）的规则摘要只写『指定酒款 N 款』，没有『团购套餐 N 个』；/bar/perf/mine 和 /board 也不回套餐的个数。提成数里已经算上了套餐提成，只是摘要里看不出来。要不要加，留给用户定",
+   "商家端 api/bar.ts 的 Payment 类型里没有 grouponItemId（后端会回，这笔套餐券付的是哪一行）。现在界面上用不到，不影响使用",
+   "各包『Claude 定』的做法（方案第 11 节 18 条、1.2 节 12 条，加上各包返回里『跟方案不一样』的条目）都还没给用户过目",
+   "演示店二楼酒馆只建了三个团购项目，没有带套餐的演示订单；要在界面上看效果，得先在店里点一单"
+  ]
+ },
+ "findingsCount": 2,
+ "findings": [
+  {
+   "severity": "建议改",
+   "where": "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarPayService.java:901（planVoucher 的上限判断）；相关：BarGrouponMath.java:84（① 只缩到 Nw）、app/src/components/GrouponSheet.vue:120-126（代金券张数上限、预览）、ErrorCodeConstants.java:197（提示\"要记就用手填\"）",
+   "problem": "同一桌的两张代金券，一次记两张和一张一张记，结果不一样。原因是记券时的上限用的是单点还差 D，而 D 是按前面那张已经抵到券面算出来的；记新券时前面那张不会往回缩，所以第二张被拦。被拦以后提示让店员\"用手填\"，手填只能填进剩下的单点还差，比平台按售价结给店里的钱少。",
+   "scenario": "单点 130，客人拿两张美团\"58 代 100\"。一次记 2 张：两张分别抵 72、58，收入 116，团购优惠 14，正好收齐、自动结清（测试 ④ 就是这么测的）。一张一张记（店员扫一张、确认一张，面板每次回到 1 张，这是最常见的点法）：第一张抵 100，单点还差 30；第二张报\"还差 30 元，不够用 1 张（售价 58 元）；要记就用手填\"。照提示手填 30 以后，系统记的收入是 58+30=88。可两张券都已经在经营宝验过，平台按售价给店里结 116，账上少了 28；交班单平台那几行写\"美团 1 张 ¥58 · 手填 · 美团 1 张 ¥30\"，跟经营宝的\"2 张 ¥116\"对不上。另一条路是退掉第一张、两张一起重记，但这要退款权限，服务员做不了。只要单点在 116 到 158 元之间、用两张 58 代 100，就会碰上。代码是照方案 3.0.5\"售价 × n ≤ D\"写的，方案只举了一次记两张的例子，没考虑一张一张记。",
+   "fix": "推荐改成跟一次记几张同一个结果：(1) planVoucher 的上限改成\"新券售价 × n ≤ Nw − CM − 已有代金券的售价合计\"，也就是假设已有的代金券都缩回售价、还剩多少，等于 D 加上已有代金券多抵的那部分。(2) 只在记代金券这一下，让 BarVoucherFit 的 ① 往回缩到 Nw − CM（从后往前缩，新券已经是售价，缩的是前面那张）。退单、打折这些情况照旧只缩到 Nw，现金收多了还是先退款，不拿代金券去顶。这样一张一张记的结果是 72、58，跟一次记两张一样，客人付的券价合计也不会超过单点应收，方案\"不然客人多付\"的保护还在。(3) 前端 GrouponSheet 的张数上限和\"抵多少\"预览照新的上限算。(4) 补一条测试：单点 130 一张一张记两张 58 代 100，结果跟一次记两张一样，都是 72、58，团购优惠 14，结清。如果不想动算法，最少也要把提示里的\"要记就用手填\"换掉，比如改成\"跟上一张一起记\"，不要引导店员把券按比售价少的钱记进去。",
+   "lens": "钱和数"
+  },
+  {
+   "severity": "建议改",
+   "where": "代码/app/src/pages/pay/index.vue:608-616（openGroupon）、619-629（submitGroupon 里的 sig）",
+   "problem": "团购核销面板每次打开都把操作编号清掉重来（openGroupon 里 gpRid.done(); gpSig = ''），签名 sig = JSON.stringify(body) 还把 codes 也算了进去。A 给现金定的做法是“同一个金额还没记成，重开面板还是同一个操作编号”（同一文件 collect 里 paySig 关面板不清），团购券同样是收钱，这里却比现金松。代金券、没填券码的手填，后端除了操作编号没有别的防重：后端 sameGroupon 不比券码，金额上限只看单点还差。",
+   "scenario": "单点还差 200，记一张“58 代 100”：后端已经记上（抵 100，单点还差剩 100），但回包丢了（吧台 Wi-Fi 断了一下或超时），面板上报错。店员关掉面板，再点“团购核销”，点确认，这时换了新编号。还剩的 100 ≥ 售价 58，后端照记第二张，同一张券记了两笔：团购券收入多记 58，单子多抵一次券面。只补填券码再点也一样：签名变了，换新编号；第一笔没填码，唯一索引拦不住。套餐券不受影响，后端按“没退的份数 − 已收张数”会拦。",
+   "fix": "openGroupon 里不要清 gpRid、gpSig，只在记成功、或者报 REQUEST_ID_REUSED 时清（act 里已经有），跟现金那条路一样。签名只取后端 sameGroupon 认的几样：type、itemId 或 grouponId、platform、count、amount，不放 codes。真的没记成时（比如报“不够用 1 张”），后端查不到这个编号，照常处理；回包丢了的重试，原样回第一张的编号，不会记两次。方案 5.4 写的是“打开面板时生成”，这样改比方案收紧，要写进返回。",
+   "lens": "对照规矩和界面"
+  }
+ ],
+ "fix": {
+  "handled": [
+   {
+    "where": "代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarPayService.java planVoucher；BarGrouponMath.java fitOffsets；BarVoucherFit.java；enums/ErrorCodeConstants.java；app/src/components/GrouponSheet.vue；tests/fix-c-groupon-pay.test.mjs（钱和数：代金券一张一张记）",
+    "outcome": "改了",
+    "note": "核实属实：照旧代码算，单点 130 先记一张抵 100、还差 30，第二张因为售价 58 比还差 30 多被拦，可一次记两张却能记成 72、58。照意见改：(1) planVoucher 的上限从“售价×张数 ≤ 单点还差”改成“≤ 单点还差 + 团购优惠”，也就是单点应收减去单点已收（代金券按售价算）。单点还差 ≤ 0 照旧拦（跟现金一样）。一张都放不下照旧报 GROUPON_VOUCHER_SHORT，文字不变，这是方案第 11 节第 6 条。放得下几张、放不下这么多张的，报新错误码 GROUPON_VOUCHER_FEW 1_100_030_031“{} 最多还能收 {} 张”，不再叫店员去手填。(2) fitOffsets 加了 recording 参数，BarVoucherFit 加了 fitAfterRecord，只有 payGroupon 记代金券那一步用：① 往回缩到“单点应收 − 现金扫码手填”，缩的是前面那几张多抵的部分。退单、打折、退款仍用 fit，只缩到单点应收，现金收多了照旧先退款。以前能记上的情况结果一模一样（只有售价比单点还差多时才会缩）。(3) GrouponSheet 的张数上限和“抵多少”改按新上限算：抵多少 = 单点还差和这几张券面取小的，就是还差减少的钱。例子里写“抵 ¥30”，正好收齐时会出“结清并清台”。(4) 补了一条测试：单点 130 一张一张记，结果是 72、58，团购优惠 14，自动结清，跟一次记两张一样，第二步试 2 张报“58 代 100 最多还能收 1 张”；留一份套餐、单点 230，一张一张记三张和一次记三张都是 100、72、58，第四张报“双人特调 还没收券”；单点 112 第二张照旧被拦“还差 12 元，不够用 1 张……”，一次记两张报只放得下 1 张。跟方案 3.0.5“售价×n ≤ D”不一样，理由是两种记法要一样；“客人付的券价不超过单点应收”这道保护还在。另外顺手把几处还写着“单点还差也是代金券上限”的注释改准了：BarPayService 类开头和 Quote.normalDue、BarPayController 的 normalDue、api/bar.ts、pay/index.vue。有意留着的一处：单点已经收齐（单点还差是 0，只剩套餐待收）时不再收代金券。一次记几张在这种边界上还能多记一张（比如单点 200 一次记三张 58 代 100），那一张不抵任何钱，只让客人多付 58；没有套餐的单这时已经自动结清，本来也记不了。"
+   },
+   {
+    "where": "代码/app/src/pages/pay/index.vue openGroupon、submitGroupon（对照规矩和界面：团购核销的操作编号）",
+    "outcome": "改了",
+    "note": "核实属实：openGroupon 每次打开都清掉操作编号，签名还把券码算进去。回包丢了以后，关了面板再开、或者补填券码再点，都会换新编号；代金券、没填券码的手填，后端除了操作编号没有别的防重，会记成两笔。照意见改：openGroupon 不再清编号；签名只取后端 sameGroupon 比的几样（记法、套餐那一行、代金券项目、平台、张数、金额），不放券码。只有记成功、或者报“操作编号重复了”（act 里已有）才换编号，跟现金一样。顶上说明和函数注释跟着改了。跟方案 5.4 第 8 条“打开面板时生成”不一样，是收紧，理由是团购券也是收钱，应该跟 A 给现金定的做法一致。代价跟现金一样：上一次其实已经记上（回包丢了），店员又要记一张一模一样的新券时，第一下会原样返回旧的那一笔，不多记；再点一次就是新编号，不会重复记账。"
+   }
+  ],
+  "testsTotal": 303,
+  "testsPassed": 303,
+  "allGreen": true,
+  "problems": [
+   "不在这次两条意见里、没有改，A 留下的同类问题：商家端退单、赠送面板 app/src/components/ItemAdjust.vue 每次打开都清操作编号（watch show|item.id 里调 rid.done()）。退单回包丢了以后，关掉面板再开、再点，会换新编号、多退一份。跟这次团购面板是同一个毛病，建议以后照现金、团购券的写法改（编号只在做成或者报“操作编号重复了”时换）。",
+   "请用户过目（方案第 11 节第 6 条，Claude 定的）：就算单上先记的代金券都缩回售价也放不下一张时（比如单点 50 用 58 代 100），照旧拦住并提示“要记就用手填”。如果店员已经在经营宝验过这张券，手填只能记单点还差，比平台按售价结给店里的钱少。",
+   "没在浏览器或真机上点过结账页：这次只做了类型检查和小程序编译，团购核销面板的张数上限、“抵 ¥30”的预览、关了面板再开不换操作编号，都没有点一遍看。登录要输测试账号的密码，用户没有直接让我输，所以没登。"
+  ]
+ },
+ "walk": {
+  "flows": [
+   "开始前跑了 seed-demo（都已存在、全跳过），用 SQL 和接口各记了一份演示店的样子（岗位权限、6 个模块、酒单 11 款含威士忌酸沽清、16 张桌、7 条优惠、门店设置、3 个团购项目、提成规则、桌上 A1/A2/A3 三张单、进行中的班 2896），存在 scratchpad/cclick/before*.txt|json。",
+   "店主在后台酒单页点“团购”（紫点）：演示的三个项目都在，套餐价格下写“原价 ¥152”、任选写“原价 ¥136–156”；另建“双人特调·试”（固定三组，金汤力出现“冰量 · 默认 / 基酒 · 默认”两个规格下拉，选了添加利，原价跟着算成 ¥162）、“微醺两杯·试”（抖音，招牌任选 2 杯）、“58 代 100·试”（代金券，预览“58 代 100”），都存上；编辑时类型灰着改不了，存的规格原样带出。",
+   "停用点两下：第一下变红“停用后选不到 · 确认”，第二下才停用；只点一下等 3 秒自己恢复“启用”；三个“·试”点完都停用了，后面点单、结账只用演示的三个。",
+   "删一款在套餐里的酒：后台编辑莫吉托点两下删除，被拦并提示“莫吉托 在团购套餐「双人特调·试」「双人特调」里，先从套餐里去掉再删”，酒单 11 款一款没少。",
+   "阿杰（服务员）手机上给 A4 开台点两种套餐：双人特调点加号直接进“本次”，微醺两杯弹选杯面板（没挑够按钮灰着写“还差 2 杯”，挑够后加号变灰、按钮变“加入 ¥108”），本次“5 杯 ¥207”；下单后桌台详情套餐一行带平台标签和金额、下面缩进列杯和规格；阿杰点套餐行没反应（不能退单）；后端套餐行单价=团购价、杯金额 0、set_qty 1、这一轮 5 杯。",
+   "小周工作台待办里 A4 只列杯（金汤力×1、莫吉托×1、盐烤坚果×1、金汤力×1、古典×1），点出品后从待办消失。",
+   "A4 结账（只有套餐，阿杰）：现金、收款码是灰的，还差 ¥207 下面“待收券 ¥207”，折扣减免两排灰；团购核销默认美团“双人特调 ¥99 · 待收 1 张”，点确认就记上（两下）；再开面板默认切到抖音“微醺两杯”，这一下正好收齐多出“结清并清台”，点确认自动结清；已收两行团购券，阿杰没有“退券”。",
+   "另一桌 B1 单点 168，阿杰用一张美团“58 代 100”：面板大数 ¥58、下面“抵 ¥100 · 团购优惠 ¥42”；记上后合计 168、团购优惠 −42、应收 126、已收 58、还差 68，本次收默认 68。",
+   "阿杰在 B1 点古典没反应；店长老王退掉古典（78）后代金券自动少抵到 90、团购优惠 32、应收 58 = 已收，单子自动结清，已收写“美团 · 58 代 100 · 抵 ¥90”。",
+   "B2 手填：美团下点“手填”出金额框（不预填，按钮灰着写“确认”）；换抖音后只剩手填、选项那一排不显示；填 84、点“1 张”出加减号改成 2 张；点“券码”网页版只有输入框和“加上”、没有“扫码”；填“1234 5678 9012”变成胶囊“…789012”；正好收齐出“结清并清台”；确认后后端拆成 42+42 两笔同一批、码洗成 123456789012，已收合成一行“抖音 · 手填 ×2 · …789012”。",
+   "有套餐的单打 8 折（A5：双人特调×2 + 尼格罗尼 78 + 莫吉托 62）：阿杰的折扣胶囊全灰、点 8 折没反应；店长老王在吧台平板上点套餐行弹退单面板（“美团 · 双人特调 ¥99 × 2”，没有赠送），退 1 份后每杯也少 1；打 8 折只打单点 140→112，应收 211；平板团购核销面板居中，记上套餐券后折扣没锁；再点套餐显示“已收券，先退券”；现金收 112（本次收默认 112）结清。",
+   "B3（双人特调 + 尼格罗尼 78）：本次收默认只填单点 78、待收券 ¥99；现金收 78 后现金、收款码变灰；团购核销点“结清并清台”一步结清并清台，页面显示已结清和“返回”。",
+   "店主从今日订单进已结清的 A4：抖音那张退券面板写“去抖音来客撤销核销 · 验后 1 小时内”（只看没退），美团那张写“去美团经营宝撤销验券”，确认退券后单子仍是已结清、应收 207 不变、已收 108、已退 99，那一行划掉、反结账按钮没了，明细“退券 · 美团 · 双人特调 · 收错了 · 结清后”；今日订单退款栏写“团购券 · 美团 · 双人特调 · 收错了”，退单栏有“A5 双人特调 × 1”；B2 同一次记的两张退券面板一张一行、默认最后一张（只看没退）。",
+   "交班页（小周，只看没交班）：团购券 ¥349 下面“美团 2 张 ¥157、抖音 1 张 ¥108、手填 · 抖音 2 张 ¥84、其中退券 1 张”（加起来正好 349）；格子多“团购优惠 ¥32 · 1 单”；明细“团购券 5”逐次列出，A4 退掉那张划线，代金券写“抵 ¥90”、手填带券码尾号；每个人“老王 团购券 1 张”“阿杰 团购券 5 张（手填 2）”；跟接口 grouponRows 等数一致。",
+   "后台提成页：规则页多一块“团购套餐”，添加套餐面板列 4 个套餐（停用的标“已停用”），给美团 · 双人特调设每份 ¥10 保存，提示“已保存，之后结的单按新规则”；之后小周结一单双人特调（C1，准备数据用接口），规则页这一行本月售出 3、本月提成 ¥10，提成表多一列“套餐”：小周 ¥10 · 1 份，合计对得上。",
+   "记账：本月收入 ¥5,747.40（团购券按团购价、售价、手填数算进来），今日收入 1,678.40 跟老板工作台实收一致；工作台收款方式“团购券 ¥548”跟库里对上（今天收 647 − 退 99）。",
+   "店长老王（开了后台管理）在后台能看到“新增团购项目”和“编辑”：建了抖音代金券“50 代 80·试”（停用着建），再把券面改成 90，列表变“50 代 90”。",
+   "平台进店看酒单页“团购”：只读的表，没有新增、编辑，点“启用”没反应；接口上平台进店建团购项目、收团购券都被拦（1_100_007_026 平台进店只能看，不能改），查列表能查，店里项目数没变。",
+   "手机上小周给 C2 点了一份微醺两杯，点套餐行弹退单面板（“抖音 · 微醺两杯 ¥108 × 1”）整份退掉，下面两杯都变 ×0、这一轮“已退”，点两下撤台，桌子空出来。",
+   "收尾恢复：A4、B1、B2、A5 清台（C1、B3 结账时已清台，C2 已撤台），桌上只剩原来的 A1、A2、A3；四个“·试”团购项目在后台点两下删除（第一下“确认删除”）；提成规则去掉双人特调后保存，生效的回到 5% + 两款整瓶威士忌每瓶 30、没有套餐；岗位权限、模块、酒单（含沽清）、桌台、优惠、门店设置跟开始前逐项对比一致；本班 2896 没交班。",
+   "改了两处小样式后：商家端类型检查 0 错，小程序编译通过；自动测试第一次全跑 303 条有 10 条红（全在 fix-b-promo 准备阶段“加员工失败：账号名已经有人用了”，测试帮手的随机账号名撞上库里已有的），单独重跑这两个文件 17 条全过，再全跑一遍 303 条全过。"
+  ],
+  "screenshots": [
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-后台酒单团购-店主-desk.jpg",
+    "what": "后台酒单页“团购”一类：演示的三个项目、原价小字、紫点胶囊、“新增团购项目”"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-后台新增团购项目-空白-desk.jpg",
+    "what": "新增团购项目面板（空白）：平台、类型、名称、团购价、内容一组、加一组、状态"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-后台新增套餐-规格下拉默认-desk.jpg",
+    "what": "固定选金汤力后出现两个规格下拉“冰量 · 默认”“基酒 · 默认”，原价 ¥68"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-后台新增套餐-固定带规格-desk.jpg",
+    "what": "双人特调·试：基酒选了添加利，三组固定酒"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-后台新增套餐-任选-desk.jpg",
+    "what": "微醺两杯·试：抖音、任选一组四款胶囊、×2、原价 ¥136–156"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-后台新增代金券-desk.jpg",
+    "what": "58 代 100·试：售价、券面、预览“58 代 100”"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-后台酒单团购-加了三个试-desk.jpg",
+    "what": "建好三个“·试”后列表 6 项"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-后台团购-停用第一下-desk.jpg",
+    "what": "停用点第一下：红字“停用后选不到 · 确认”"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-后台团购-停用一个-desk.jpg",
+    "what": "第二下停用了；只点一下的 3 秒后恢复启用"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-后台编辑团购项目-desk.jpg",
+    "what": "编辑团购项目：类型灰着改不了，存的规格“添加利”带出"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-后台团购-三个试都停用了-desk.jpg",
+    "what": "三个“·试”都停用，启用 3"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-后台删酒被拦-莫吉托在套餐里-desk.jpg",
+    "what": "删莫吉托被拦，提示说出两个套餐名"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-点单页团购-阿杰-phone.jpg",
+    "what": "点单页分类最后的“团购”（改后重截：滑到最右边右侧留 16px），两张套餐卡片带平台标签、内容摘要"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-选杯面板-还差2杯-phone.jpg",
+    "what": "选杯面板（手机）：任选 2 杯、按钮灰“还差 2 杯”"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-选杯面板-挑够了-phone.jpg",
+    "what": "挑够两杯：加号变灰、按钮“加入 ¥108”"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-点单页团购-加了两种套餐-phone.jpg",
+    "what": "两种套餐加进本次，底部“¥207 本次 5 杯”"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-点单页本次-两种套餐-phone.jpg",
+    "what": "本次点单：“美团 · 双人特调”“抖音 · 微醺两杯 / 金汤力 · 古典”"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-桌台详情-套餐和杯-阿杰-phone.jpg",
+    "what": "桌台详情：套餐行带平台和金额，下面缩进列杯和规格"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-桌台详情-阿杰点套餐没反应-phone.jpg",
+    "what": "阿杰点套餐行没弹退单面板"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-工作台待办-套餐按杯列-小周-phone.jpg",
+    "what": "小周待办：A4 只列杯，不列套餐行"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-结账页-两种套餐-阿杰-phone.jpg",
+    "what": "A4 结账页：套餐合成一行加平台标签，折扣减免两排灰（套餐下面那一行是改之前的“·”写法）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-结账页收款-现金收款码灰-待收券-phone.jpg",
+    "what": "只有套餐时：现金、收款码灰，“待收券 ¥207”"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-团购核销-套餐-美团-phone.jpg",
+    "what": "团购核销面板：默认美团“双人特调 ¥99 · 待收 1 张”、1 张、¥99、券码链接、确认 ¥99"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-团购核销-套餐-抖音-正好收齐-phone.jpg",
+    "what": "再开面板默认抖音微醺两杯，正好收齐多“结清并清台”"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-结账页-套餐券收齐已结清-阿杰-phone.jpg",
+    "what": "套餐券收齐自动结清，已收两行团购券，阿杰没有退券"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-团购核销-代金券-phone.jpg",
+    "what": "代金券：¥58、“抵 ¥100 · 团购优惠 ¥42”"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-结账页-代金券团购优惠-收款面板-phone.jpg",
+    "what": "记了代金券后还差 68、本次收 68、已收“美团 · 58 代 100 · 抵 ¥100”"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-结账页-代金券团购优惠-phone.jpg",
+    "what": "合计 168、团购优惠 −42、应收 126、已收 58"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-桌台详情-阿杰点酒没反应-代金券桌-phone.jpg",
+    "what": "阿杰在 B1 点古典没弹退单面板（不能退单也不能赠送）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-退单面板-店长退古典-phone.jpg",
+    "what": "店长老王退古典的退单面板"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-桌台详情-退一杯后代金券少抵自动结清-phone.jpg",
+    "what": "退掉古典后 B1 自动结清，已收 ¥58"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-结账页-退一杯后代金券少抵-phone.jpg",
+    "what": "合计 90、团购优惠 −32、应收 58 = 已收"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-结账页-退一杯后代金券少抵-已结清-phone.jpg",
+    "what": "已收“美团 · 58 代 100 · 抵 ¥90”，店长有“退券”"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-团购核销-手填-美团-phone.jpg",
+    "what": "美团下选手填：出金额框（不预填），按钮灰“确认”"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-团购核销-手填-抖音两张带券码-网页版没有扫码-phone.jpg",
+    "what": "抖音只剩手填（选项排不显示）：¥84、2 张、券码框只有“加上”没有“扫码”、胶囊“…789012”、结清并清台 + 确认 ¥84"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-结账页-手填两张已结清-phone.jpg",
+    "what": "手填两张合成一行“抖音 · 手填 ×2 · …789012”"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-点单页团购-pad.jpg",
+    "what": "平板点单页团购：双人特调 ×2"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-选杯面板-挑了1杯-pad.jpg",
+    "what": "平板选杯面板居中，挑了 1 杯、按钮“还差 1 杯”"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-点单页本次-套餐加单点-pad.jpg",
+    "what": "平板本次点单：套餐 + 单点，8 杯 ¥338"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-桌台详情-套餐和杯-pad.jpg",
+    "what": "平板桌台详情右栏：套餐行和杯"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-结账页-阿杰不能打折-有套餐-phone.jpg",
+    "what": "阿杰结账页折扣胶囊全灰，点 8 折应收不变"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-退单面板-套餐-店长-pad.jpg",
+    "what": "平板套餐退单面板：“美团 · 双人特调 ¥99 × 2”，只有退单没有赠送"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-桌台详情-套餐退掉1份杯跟着少-pad.jpg",
+    "what": "退 1 份后套餐 ×1、每杯 ×1、“退 1”"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-结账页-8折只打单点-店长-pad.jpg",
+    "what": "平板结账页：8 折只打单点，优惠 −28、应收 211，右栏待收券 ¥99、本次收 112"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-团购核销-套餐-pad.jpg",
+    "what": "平板团购核销面板居中"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-结账页-收了套餐券还差单点-pad.jpg",
+    "what": "只收了套餐券：还差 112，折扣没锁"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-退单面板-套餐已收券先退券-pad.jpg",
+    "what": "收了券的套餐点开：“已收券，先退券”；桌台详情套餐后“已收券”"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-结账页-套餐加单点已结清-pad.jpg",
+    "what": "平板现金收 112 后已结清"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-结账页-套餐加单点-阿杰-phone.jpg",
+    "what": "B3 结账页（套餐 + 单点），套餐下面一行用“、”隔开"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-结账页收款-套餐加单点-本次收只填单点-phone.jpg",
+    "what": "还差 177、待收券 ¥99、本次收默认 78"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-结账页收款-单点收齐现金灰-待收券-phone.jpg",
+    "what": "现金收了单点后：现金、收款码灰，还差 99、待收券 ¥99"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-结清并清台以后-阿杰-phone.jpg",
+    "what": "核销面板点“结清并清台”后：已结清、按钮“返回”"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-结账页账单-套餐加单点-改后-phone.jpg",
+    "what": "改后重截：套餐下面一行“金汤力 正常冰 · 哥顿 × 1、莫吉托 正常冰 × 1、盐烤坚果 × 1”，× 1 不拆行"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-结账页账单-两种套餐-改后-phone.jpg",
+    "what": "改后重截 A4 两种套餐的账单"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-结账页账单-套餐加单点-改后-pad.jpg",
+    "what": "改后重截平板账单"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-今日订单-退券之前-店主-phone.jpg",
+    "what": "今日订单（退券之前）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-结账页-已结清有两张套餐券-店主-phone.jpg",
+    "what": "店主看已结清的 A4：两张套餐券都有“退券”"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-退券面板-抖音-phone.jpg",
+    "what": "退券面板（抖音）：金额不能改、四个原因、“去抖音来客撤销核销 · 验后 1 小时内”"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-退券面板-美团-phone.jpg",
+    "what": "退券面板（美团）：“去美团经营宝撤销验券”"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-结账页-结清的单退了一张券仍是已结清-phone.jpg",
+    "what": "退券后仍是已结清，那一行划掉，反结账按钮没了"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-结账页-退券后合计和明细-phone.jpg",
+    "what": "合计 207、应收 207、已收 108、已退 99（明细被底部条挡住半行，滚到底的见下一张）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-结账页-退券后的明细-phone.jpg",
+    "what": "明细“退券 · 美团 · 双人特调 · 收错了 · 结清后 ¥99”"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-今日订单-有退券-店主-phone.jpg",
+    "what": "今日订单：A4 ¥108、“已退 ¥99”"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-今日订单-退款-有退券-phone.jpg",
+    "what": "今日订单退款栏：“团购券 · 美团 · 双人特调 · 收错了”"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-今日订单-退单-有套餐-phone.jpg",
+    "what": "今日订单退单栏：“A5 双人特调 × 1 · 客人不要了 ¥99”"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-退券面板-同一次记了两张选一张-phone.jpg",
+    "what": "同一次记的两张：一张一行点选，默认最后一张（只看没退）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-交班页-团购券按平台-phone.jpg",
+    "what": "交班页：团购券 ¥349 下面按平台的几行和“其中退券 1 张”"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-交班页-团购优惠格子-phone.jpg",
+    "what": "格子多一格“团购优惠 ¥32 · 1 单”"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-交班页-明细团购券-phone.jpg",
+    "what": "明细“团购券 5”，退掉的那张划线"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-交班页-每个人团购券张数-phone.jpg",
+    "what": "每个人：老王团购券 1 张、阿杰团购券 5 张（手填 2）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-后台提成规则-团购套餐一块-desk.jpg",
+    "what": "提成规则页多“团购套餐”一块（还没设）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-后台提成-添加套餐面板-desk.jpg",
+    "what": "添加套餐面板，停用的标“已停用”"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-后台提成规则-双人特调每份10元-desk.jpg",
+    "what": "双人特调每份 ¥10 保存后“已保存，之后结的单按新规则”"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-后台提成规则-套餐本月售出-desk.jpg",
+    "what": "套餐这一行本月售出 3、本月提成 ¥10"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-后台提成表-套餐一列-desk.jpg",
+    "what": "提成表多一列“套餐”：小周 ¥10 · 1 份，合计对得上"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-老板工作台-有团购券-phone.jpg",
+    "what": "老板工作台今日实收 ¥1,678.40"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-记账-收入含团购券-phone.jpg",
+    "what": "记账本月收入 ¥5,747.40（含团购券）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-后台酒单团购-店长-desk.jpg",
+    "what": "店长老王的后台团购：有“新增团购项目”和编辑"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-后台新增代金券-店长-desk.jpg",
+    "what": "老王建抖音代金券“50 代 80·试”（停用）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-后台酒单团购-店长改了券面-desk.jpg",
+    "what": "老王改券面后列表“50 代 90”"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-后台酒单团购-平台进店只读-desk.jpg",
+    "what": "平台进店：团购表只读，没有新增和编辑，侧栏“平台 · 只读”"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-退单面板-套餐-小周-phone.jpg",
+    "what": "手机套餐退单面板：“抖音 · 微醺两杯 ¥108 × 1”"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-桌台详情-套餐整份退掉杯跟着退-phone.jpg",
+    "what": "整份退掉后杯都 ×0、这一轮“已退”，可以撤台"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-后台团购-删除点两下-desk.jpg",
+    "what": "收尾删“·试”：第一下变“确认删除”"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-后台酒单团购-收拾好了-desk.jpg",
+    "what": "收尾后团购回到 3 项 · 启用 3"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/整改C-后台提成规则-收拾好了-desk.jpg",
+    "what": "收尾后提成规则：5%、指定酒款 2 款、团购套餐 0 个"
+   }
+  ],
+  "fixed": [
+   "点单页分类那一排多了“团购”以后手机（390 宽）放不下，滑到最右边时“团购”贴着屏幕边（flex 容器右边的 padding 算不进能滑的宽度）：/Users/man/酒吧收银系统/代码/app/src/pages/order/index.vue 给 .op-chips-row 加了一个 ::after 空块（6px，加上 10px 间距共 16px），量过滑到底右边留白 0 → 16px，平板（不留边）不受影响，已重截。",
+   "结账页账单上套餐下面那一行，几杯之间原来用“·”隔开，跟杯的规格里的“·”混在一起（“金汤力 正常冰 · 哥顿 × 1 · 莫吉托…”里“哥顿 × 1”看着像单独一杯），手机上还会把“×”和杯数拆到两行：/Users/man/酒吧收银系统/代码/app/src/pages/pay/index.vue 的 cupsText 改成几杯之间用“、”（跟工作台待办一样），“×”前后用不断行空格（ ），反结账逐样列也用同一个函数；手机两张、平板一张已重截。",
+   "两处改完：商家端类型检查 0 错，小程序能编译（看过产物里 ::after 那条样式在），自动测试 303 条全过（第一次全跑有 10 条随机撞名的红，见 openIssues 第 1 条，重跑全过）。没改后端、店铺后台、测试文件。"
+  ],
+  "openIssues": [
+   "测试偶发红：/Users/man/酒吧收银系统/代码/tests/lib.mjs 的 addStaff 账号名是 'staff' + randomBytes(3)（6 位十六进制），B 以后账号名全平台唯一，库里已有约 4,900 个 staff 开头的账号，一次全跑大约有几个百分点会撞上，整个文件的准备阶段就红了（这次 fix-b-promo 10 条，报“账号名已经有人用了”，重跑全过）。建议改成 randomBytes(5)；共享的测试帮手，怕跟别人同时改冲突，没动。",
+   "要用户定（样式取舍）：结账页手机上套餐下面那一行带着每杯的默认规格（“金汤力 正常冰 · 哥顿 × 1、莫吉托 正常冰 × 1、盐烤坚果 × 1”），要折三行；方案只写“下面一行灰字是它的几杯”。可以考虑结账页只写杯名和杯数、只带指定了的规格（如“整瓶”）；桌台详情一杯一行带规格，不受影响。",
+   "要用户定（小改进）：工作台待办里同一轮两份套餐都有金汤力时写成“金汤力 × 1、…、金汤力 × 1”，没合并成“金汤力 × 2”（单点同一款不同规格本来也是分开列）。",
+   "微信小程序、App 上的“扫码”没在真机上试过（这台电脑没有微信开发者工具），只确认了网页版没有“扫码”、小程序能编译。",
+   "收尾删不掉、留下的痕迹：四个“·试”团购项目是标记删除（列表里已没有）；提成规则多了两版（加套餐那一版、去掉套餐恢复的那一版，现在生效的跟原来一样，只是生效时间变成 12-01 凌晨）；点的时候结的 6 张单（A4、B1、B2、A5、C1、B3）和撤台的 C2 留在 11-30 营业日的实收、交班单、提成表、记账里，A4 退过一张美团券 ¥99；本班 2896 没交班。",
+   "顺带看到、不是这一步的问题：工作台待办里还挂着 A5、A6、B1、B2、C1、B3 这些早已清台的单的“待出品”（A、B 点一遍时没出品就清台留下的），A 的进度记录里已列为留给用户定的“清台时要不要顺手记成已出品”。"
+  ]
+ },
+ "finalFix": "## 结论\n六条都核实过了。真有问题的三条已经改好（第 1、2、3 条）。第 4、5、6 条不用改代码，或者改不了。收尾检查全过：\n- 后端用 `restart-backend.sh --build` 重启过（数据库结构是最新的，等了 16 秒起来）。这次没改后端代码。\n- 自动测试 303 条，连跑两遍都全过（24.8 秒、20.5 秒）。\n- 商家端类型检查 0 个错。\n- 小程序能编译（改完样式后又编了一遍，也过了）。\n- 后台 views/shop 0 个错（整个项目 9 个错，都是底座自带页面原来就有的）。\n\n## 逐条\n\n**1. 测试偶发红：确实是问题，已改**\n- 核实：本机库里在用的 `staff` + 6 位十六进制账号有 4,989 个。账号名全平台不能重复，每建一个员工大约有万分之三的机会撞名，一次全跑要建一两百个，所以会有几个百分点的机会红。上一轮 fix-b-promo 报的\"账号名已经有人用了\"就是这个原因。\n- 改法：`tests/lib.mjs` 的 `addStaff` 账号名改成 `'staff' + randomBytes(5)`，也就是 10 位。岗位名还用原来的 6 位，因为岗位名最多 10 个字，换成 10 位会超长。\n- 另外三个测试文件里自己建店员的那一行也是同一个写法，一起改成 5 字节：`bar-catalog.test.mjs` 第 138 行、`bar-ordering.test.mjs` 第 42 行、`bar-order.test.mjs` 第 22 行。\n\n**2. 结账页套餐下面一行折三行：确实是问题，已改**\n- 理由：方案 5.4 写的是\"下面一行灰字是它的几杯\"，现在每杯都带默认规格，手机上要折三行，还把\"哥顿\"拆成两行，也不符合 06 第 1.5 节的减法。\n- 改法（`app/src/pages/pay/index.vue`）：\n  - 套餐下面那行灰字直接用套餐那一行自己的 specText。这个内容摘要是下单时后端抄好的，写的是一份里有哪几杯，任选的写挑中的。只带套餐里指定了的规格（比如\"整瓶\"），默认规格不写；一份里同一款有两杯才写\"× 2\"，份数照旧写在右边。\n  - 反结账时逐样列的那一版也一样改。原来按杯汇总、带每杯规格的 cupsOf、addCups、cupsText 都删了。\n  - 每杯的规格照旧只在桌台详情里一杯一行显示（给吧台看），桌台详情没改。\n- 跟方案不一样的一处：账单合并的依据从\"项目 + 团购价\"改成\"项目 + 团购价 + 内容摘要\"。理由是任选的套餐两轮挑得不一样时，合在一起就没法写\"一份里有哪几杯\"，分两行列，跟同一款酒不同规格分开列是一个道理。固定内容的套餐照旧合成一行。\n- 另外给 `.pp-line-spec` 加了 `word-break: keep-all; overflow-wrap: anywhere`：放不下要折行时只在空格处折，不把酒名拆开。\n- 效果：平板上一行；手机上（390 宽）\"金汤力 · 莫吉托 ·\"换行\"盐烤坚果\"，两行，原来是三行。\n\n**3. 工作台待办同一款没合并：是问题，已改**\n- 改法（`app/src/components/WorkStaff.vue`，新函数 `pendingText`）：一轮里同一款酒（按酒款编号）合成一个数，比如 A4 现在显示\"金汤力 × 2、莫吉托 × 1、盐烤坚果 × 1、古典 × 1\"。\n- 单点的同一款不同规格也一起合并了。待办这一行本来就不写规格，原来那样分开列，看起来像重复。\n\n**4. 小程序、App 扫码没在真机试过：这台电脑改不了，照旧没试**\n没有微信开发者工具，模拟器也没有相机。只能静态确认三点：小程序编出来的扫码开关是开着的，扫码只许用相机；网页版不出\"扫码\"。\n\n**5. 点一遍留下的痕迹：核实属实，不是代码问题，没动**\n- 四个\"·试\"项目已经停用，并且标记删除了。\n- 提成规则多了 561（加套餐）、562（恢复）两版，562 的内容跟原来一样。\n- 6 张结了的单和撤台的 C2 都在 11-30 营业日里。\n- 本班 2896（11-30 20:21 开）没交班。A 的时候就留着这一班，这次照留。\n\n**6. 早已清台的单还挂\"待出品\"：核实属实，不是 C 的问题，没改**\n- 挂着的是清了台的单上没出品的 8 轮：A3 一轮、A5 两轮、A6、B1、B2、C1、B3，都是 11-30 A、B 点一遍时留下的。A1、A2、A3 另有还开着的单，挂着是正常的。\n- \"清台时要不要顺手记成已出品\"在 A 的进度记录里已经列为留给用户定，没有替用户定。\n\n## 截图（用 shotlib.mjs 重截，覆盖原文件，都在 `/Users/man/酒吧收银系统/界面稿/开发截图/`）\n- 账单三张：`整改C-结账页账单-套餐加单点-改后-phone.jpg`、`整改C-结账页账单-两种套餐-改后-phone.jpg`、`整改C-结账页账单-套餐加单点-改后-pad.jpg`\n- 单子现在还是同一个状态的四张：\n  - `整改C-结账页-结清的单退了一张券仍是已结清-phone.jpg`：A4 后来清了台，底下按钮从\"清台\"变成了\"返回\"\n  - `整改C-结账页-退券后合计和明细-phone.jpg`\n  - `整改C-结账页-退券后的明细-phone.jpg`\n  - `整改C-结账页-套餐加单点已结清-pad.jpg`：老王，按钮变成\"反结账 / 返回\"\n- 待办：`整改C-工作台待办-套餐按杯列-小周-phone.jpg`。为了截回 A4 没出品时的样子，用 SQL 临时把二楼酒馆 A4 那一轮（编号 14012）改成没出品，截完把出品人、出品时间、更新者、更新时间原样改回去了，核对过跟原来一样。\n- 没重截的：结账中途的那几张过程截图（没收钱、收了一半、退券之前、核销面板、收款面板），状态回不去了，里面套餐下面还是旧写法。\n- 页面没有报错，只有网页版开发服务器自己的 /favicon.ico 404，跟这次无关。\n\n## 请用户过目（Claude 定的）\n1. 结账页套餐下面一行写内容摘要，默认规格不写；任选的套餐挑得不一样就分两行列。\n2. 工作台待办同一款酒合成一个数，单点不同规格的也合并。\n\n改之前的四个文件副本临时放在 `/private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/cfix/before/`。重截用的脚本在同一个文件夹的 `cfix/` 里（bill.mjs、more.mjs、detail.mjs、todo.mjs）。没有存版本，没有删文件，没有装依赖。"
+}

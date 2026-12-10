@@ -1,0 +1,819 @@
+{
+  "v": 3,
+  "createdOnFiles": {
+    "v": 1,
+    "at": "2026-11-29T09:10:00Z"
+  },
+  "title": "酒吧收银 UI 风格样稿",
+  "launch": {
+    "view": "canvas",
+    "page": "v2"
+  },
+  "pages": [
+    {
+      "id": "v2",
+      "name": "美化版：黑银加点缀色（最新）"
+    },
+    {
+      "id": "r3d",
+      "name": "第三轮深色加金色（旧）"
+    },
+    {
+      "id": "r3",
+      "name": "第三轮浅色（旧）"
+    },
+    {
+      "id": "r2",
+      "name": "第二轮：三个方向"
+    },
+    {
+      "id": "r1",
+      "name": "第一轮和规范样张（旧）"
+    }
+  ],
+  "boards": {
+    "R3_Menu.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "客人端 · 酒单",
+      "radius": 44,
+      "page": "r3"
+    },
+    "R3_Sheet.dc.html": {
+      "x": 470,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "客人端 · 单品面板",
+      "radius": 44,
+      "page": "r3"
+    },
+    "R3_Motion.dc.html": {
+      "x": 940,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "客人端 · 加购动效（会动）",
+      "radius": 44,
+      "page": "r3"
+    },
+    "R3_StaffTables.dc.html": {
+      "x": 0,
+      "y": 1264,
+      "w": 390,
+      "h": 844,
+      "title": "服务员端 · 桌台",
+      "radius": 44,
+      "page": "r3"
+    },
+    "R3_StaffOrder.dc.html": {
+      "x": 470,
+      "y": 1264,
+      "w": 390,
+      "h": 844,
+      "title": "服务员端 · 点单",
+      "radius": 44,
+      "page": "r3"
+    },
+    "R3_StaffPay.dc.html": {
+      "x": 940,
+      "y": 1264,
+      "w": 390,
+      "h": 844,
+      "title": "服务员端 · 结账",
+      "radius": 44,
+      "page": "r3"
+    },
+    "R3_Boss.dc.html": {
+      "x": 0,
+      "y": 2528,
+      "w": 390,
+      "h": 844,
+      "title": "老板端 · 首页",
+      "radius": 44,
+      "page": "r3"
+    },
+    "R3_BossLedger.dc.html": {
+      "x": 470,
+      "y": 2528,
+      "w": 390,
+      "h": 844,
+      "title": "老板端 · 记账",
+      "radius": 44,
+      "page": "r3"
+    },
+    "A_Menu.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "A · 客人端酒单",
+      "radius": 44,
+      "page": "r2"
+    },
+    "A_Sheet.dc.html": {
+      "x": 470,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "A · 客人端单品面板",
+      "radius": 44,
+      "page": "r2"
+    },
+    "A_Boss.dc.html": {
+      "x": 940,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "A · 老板首页",
+      "radius": 44,
+      "page": "r2"
+    },
+    "B_Menu.dc.html": {
+      "x": 0,
+      "y": 1264,
+      "w": 390,
+      "h": 844,
+      "title": "B · 客人端酒单",
+      "radius": 44,
+      "page": "r2"
+    },
+    "B_Sheet.dc.html": {
+      "x": 470,
+      "y": 1264,
+      "w": 390,
+      "h": 844,
+      "title": "B · 客人端单品面板",
+      "radius": 44,
+      "page": "r2"
+    },
+    "B_Boss.dc.html": {
+      "x": 940,
+      "y": 1264,
+      "w": 390,
+      "h": 844,
+      "title": "B · 老板首页",
+      "radius": 44,
+      "page": "r2"
+    },
+    "C_Menu.dc.html": {
+      "x": 0,
+      "y": 2528,
+      "w": 390,
+      "h": 844,
+      "title": "C · 客人端酒单",
+      "radius": 44,
+      "page": "r2"
+    },
+    "C_Sheet.dc.html": {
+      "x": 470,
+      "y": 2528,
+      "w": 390,
+      "h": 844,
+      "title": "C · 客人端单品面板",
+      "radius": 44,
+      "page": "r2"
+    },
+    "C_Boss.dc.html": {
+      "x": 940,
+      "y": 2528,
+      "w": 390,
+      "h": 844,
+      "title": "C · 老板首页",
+      "radius": 44,
+      "page": "r2"
+    },
+    "Main.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "老板首页 A · 渐变点缀",
+      "radius": 32,
+      "page": "r1"
+    },
+    "BossB.dc.html": {
+      "x": 470,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "老板首页 B · 蓝色粗体",
+      "radius": 32,
+      "page": "r1"
+    },
+    "BossC.dc.html": {
+      "x": 940,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "老板首页 C · 黑白克制",
+      "radius": 32,
+      "page": "r1"
+    },
+    "BarLight.dc.html": {
+      "x": 0,
+      "y": 1264,
+      "w": 1180,
+      "h": 820,
+      "title": "吧台桌台页 · 白色",
+      "radius": 20,
+      "page": "r1"
+    },
+    "BarDark.dc.html": {
+      "x": 1260,
+      "y": 1264,
+      "w": 1180,
+      "h": 820,
+      "title": "吧台桌台页 · 深色",
+      "radius": 20,
+      "page": "r1"
+    },
+    "Spec.dc.html": {
+      "x": 0,
+      "y": 2504,
+      "w": 1440,
+      "h": 1180,
+      "title": "设计规范样张（已作废）",
+      "radius": 20,
+      "page": "r1"
+    },
+    "R3_Cart.dc.html": {
+      "x": 1410,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "客人端 · 确认下单",
+      "radius": 44,
+      "page": "r3"
+    },
+    "R3_Paid.dc.html": {
+      "x": 1880,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "客人端 · 付款成功",
+      "radius": 44,
+      "page": "r3"
+    },
+    "R3_MyWine.dc.html": {
+      "x": 2350,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "客人端 · 我的存酒",
+      "radius": 44,
+      "page": "r3"
+    },
+    "R3_StaffQR.dc.html": {
+      "x": 1410,
+      "y": 1264,
+      "w": 390,
+      "h": 844,
+      "title": "服务员端 · 出收款码",
+      "radius": 44,
+      "page": "r3"
+    },
+    "R3_StaffWine.dc.html": {
+      "x": 1880,
+      "y": 1264,
+      "w": 390,
+      "h": 844,
+      "title": "服务员端 · 存酒",
+      "radius": 44,
+      "page": "r3"
+    },
+    "R3_StaffShift.dc.html": {
+      "x": 2350,
+      "y": 1264,
+      "w": 390,
+      "h": 844,
+      "title": "服务员端 · 交班",
+      "radius": 44,
+      "page": "r3"
+    },
+    "R3_BossStaff.dc.html": {
+      "x": 940,
+      "y": 2528,
+      "w": 390,
+      "h": 844,
+      "title": "老板端 · 业绩和提成",
+      "radius": 44,
+      "page": "r3"
+    },
+    "R3_BossModules.dc.html": {
+      "x": 1410,
+      "y": 2528,
+      "w": 390,
+      "h": 844,
+      "title": "老板端 · 功能开通",
+      "radius": 44,
+      "page": "r3"
+    },
+    "D_Menu.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "客人端 · 酒单",
+      "radius": 44,
+      "page": "r3d"
+    },
+    "D_Sheet.dc.html": {
+      "x": 470,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "客人端 · 单品面板",
+      "radius": 44,
+      "page": "r3d"
+    },
+    "D_Motion.dc.html": {
+      "x": 940,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "客人端 · 加购动效（会动）",
+      "radius": 44,
+      "page": "r3d"
+    },
+    "D_StaffTables.dc.html": {
+      "x": 0,
+      "y": 1264,
+      "w": 390,
+      "h": 844,
+      "title": "服务员端 · 桌台",
+      "radius": 44,
+      "page": "r3d"
+    },
+    "D_StaffOrder.dc.html": {
+      "x": 470,
+      "y": 1264,
+      "w": 390,
+      "h": 844,
+      "title": "服务员端 · 点单",
+      "radius": 44,
+      "page": "r3d"
+    },
+    "D_StaffPay.dc.html": {
+      "x": 940,
+      "y": 1264,
+      "w": 390,
+      "h": 844,
+      "title": "服务员端 · 结账",
+      "radius": 44,
+      "page": "r3d"
+    },
+    "D_Boss.dc.html": {
+      "x": 0,
+      "y": 2528,
+      "w": 390,
+      "h": 844,
+      "title": "老板端 · 首页",
+      "radius": 44,
+      "page": "r3d"
+    },
+    "D_BossLedger.dc.html": {
+      "x": 470,
+      "y": 2528,
+      "w": 390,
+      "h": 844,
+      "title": "老板端 · 记账",
+      "radius": 44,
+      "page": "r3d"
+    },
+    "D_Cart.dc.html": {
+      "x": 1410,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "客人端 · 确认下单",
+      "radius": 44,
+      "page": "r3d"
+    },
+    "D_Paid.dc.html": {
+      "x": 1880,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "客人端 · 付款成功",
+      "radius": 44,
+      "page": "r3d"
+    },
+    "D_MyWine.dc.html": {
+      "x": 2350,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "客人端 · 我的存酒",
+      "radius": 44,
+      "page": "r3d"
+    },
+    "D_StaffQR.dc.html": {
+      "x": 1410,
+      "y": 1264,
+      "w": 390,
+      "h": 844,
+      "title": "服务员端 · 出收款码",
+      "radius": 44,
+      "page": "r3d"
+    },
+    "D_StaffWine.dc.html": {
+      "x": 1880,
+      "y": 1264,
+      "w": 390,
+      "h": 844,
+      "title": "服务员端 · 存酒",
+      "radius": 44,
+      "page": "r3d"
+    },
+    "D_StaffShift.dc.html": {
+      "x": 2350,
+      "y": 1264,
+      "w": 390,
+      "h": 844,
+      "title": "服务员端 · 交班",
+      "radius": 44,
+      "page": "r3d"
+    },
+    "D_BossStaff.dc.html": {
+      "x": 940,
+      "y": 2528,
+      "w": 390,
+      "h": 844,
+      "title": "老板端 · 业绩和提成",
+      "radius": 44,
+      "page": "r3d"
+    },
+    "D_BossModules.dc.html": {
+      "x": 1410,
+      "y": 2528,
+      "w": 390,
+      "h": 844,
+      "title": "老板端 · 功能开通",
+      "radius": 44,
+      "page": "r3d"
+    },
+    "V2_Menu.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "客人端 · 酒单",
+      "radius": 44,
+      "page": "v2"
+    },
+    "V2_StaffTables.dc.html": {
+      "x": 0,
+      "y": 1264,
+      "w": 390,
+      "h": 844,
+      "title": "服务员端 · 桌台",
+      "radius": 44,
+      "page": "v2"
+    },
+    "V2_Boss.dc.html": {
+      "x": 0,
+      "y": 2528,
+      "w": 390,
+      "h": 844,
+      "title": "老板端 · 首页",
+      "radius": 44,
+      "page": "v2"
+    },
+    "V2_Sheet.dc.html": {
+      "x": 470,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "客人端 · 单品面板",
+      "radius": 44,
+      "page": "v2"
+    },
+    "V2_Motion.dc.html": {
+      "x": 940,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "客人端 · 加购动效（会动）",
+      "radius": 44,
+      "page": "v2"
+    },
+    "V2_StaffOrder.dc.html": {
+      "x": 470,
+      "y": 1264,
+      "w": 390,
+      "h": 844,
+      "title": "服务员端 · 点单",
+      "radius": 44,
+      "page": "v2"
+    },
+    "V2_StaffPay.dc.html": {
+      "x": 940,
+      "y": 1264,
+      "w": 390,
+      "h": 844,
+      "title": "服务员端 · 结账",
+      "radius": 44,
+      "page": "v2"
+    },
+    "V2_BossLedger.dc.html": {
+      "x": 470,
+      "y": 2528,
+      "w": 390,
+      "h": 844,
+      "title": "老板端 · 记账",
+      "radius": 44,
+      "page": "v2"
+    },
+    "V2_Cart.dc.html": {
+      "x": 1410,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "客人端 · 确认下单",
+      "radius": 44,
+      "page": "v2"
+    },
+    "V2_Paid.dc.html": {
+      "x": 1880,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "客人端 · 付款成功",
+      "radius": 44,
+      "page": "v2"
+    },
+    "V2_MyWine.dc.html": {
+      "x": 2350,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "客人端 · 我的存酒",
+      "radius": 44,
+      "page": "v2"
+    },
+    "V2_StaffQR.dc.html": {
+      "x": 1410,
+      "y": 1264,
+      "w": 390,
+      "h": 844,
+      "title": "服务员端 · 出收款码",
+      "radius": 44,
+      "page": "v2"
+    },
+    "V2_StaffWine.dc.html": {
+      "x": 1880,
+      "y": 1264,
+      "w": 390,
+      "h": 844,
+      "title": "服务员端 · 存酒",
+      "radius": 44,
+      "page": "v2"
+    },
+    "V2_StaffShift.dc.html": {
+      "x": 2350,
+      "y": 1264,
+      "w": 390,
+      "h": 844,
+      "title": "服务员端 · 交班",
+      "radius": 44,
+      "page": "v2"
+    },
+    "V2_BossStaff.dc.html": {
+      "x": 940,
+      "y": 2528,
+      "w": 390,
+      "h": 844,
+      "title": "老板端 · 业绩和提成",
+      "radius": 44,
+      "page": "v2"
+    },
+    "V2_BossModules.dc.html": {
+      "x": 1410,
+      "y": 2528,
+      "w": 390,
+      "h": 844,
+      "title": "老板端 · 功能开通",
+      "radius": 44,
+      "page": "v2"
+    },
+    "V2_PadTables.dc.html": {
+      "x": 0,
+      "y": 3792,
+      "w": 1180,
+      "h": 820,
+      "title": "吧台平板 · 桌台",
+      "radius": 24,
+      "page": "v2"
+    },
+    "V2_PadOrder.dc.html": {
+      "x": 1260,
+      "y": 3792,
+      "w": 1180,
+      "h": 820,
+      "title": "吧台平板 · 点单",
+      "radius": 24,
+      "page": "v2"
+    }
+  },
+  "order": [
+    "Main.dc.html",
+    "BossB.dc.html",
+    "BossC.dc.html",
+    "BarLight.dc.html",
+    "BarDark.dc.html",
+    "Spec.dc.html",
+    "A_Menu.dc.html",
+    "A_Sheet.dc.html",
+    "A_Boss.dc.html",
+    "B_Menu.dc.html",
+    "B_Sheet.dc.html",
+    "B_Boss.dc.html",
+    "C_Menu.dc.html",
+    "C_Sheet.dc.html",
+    "C_Boss.dc.html",
+    "R3_Menu.dc.html",
+    "R3_Sheet.dc.html",
+    "R3_Motion.dc.html",
+    "R3_StaffTables.dc.html",
+    "R3_StaffOrder.dc.html",
+    "R3_StaffPay.dc.html",
+    "R3_Boss.dc.html",
+    "R3_BossLedger.dc.html",
+    "R3_Cart.dc.html",
+    "R3_Paid.dc.html",
+    "R3_MyWine.dc.html",
+    "R3_StaffQR.dc.html",
+    "R3_StaffWine.dc.html",
+    "R3_StaffShift.dc.html",
+    "R3_BossStaff.dc.html",
+    "R3_BossModules.dc.html",
+    "D_Menu.dc.html",
+    "D_Sheet.dc.html",
+    "D_Motion.dc.html",
+    "D_StaffTables.dc.html",
+    "D_StaffOrder.dc.html",
+    "D_StaffPay.dc.html",
+    "D_Boss.dc.html",
+    "D_BossLedger.dc.html",
+    "D_Cart.dc.html",
+    "D_Paid.dc.html",
+    "D_MyWine.dc.html",
+    "D_StaffQR.dc.html",
+    "D_StaffWine.dc.html",
+    "D_StaffShift.dc.html",
+    "D_BossStaff.dc.html",
+    "D_BossModules.dc.html",
+    "V2_Menu.dc.html",
+    "V2_Sheet.dc.html",
+    "V2_Motion.dc.html",
+    "V2_StaffTables.dc.html",
+    "V2_StaffOrder.dc.html",
+    "V2_StaffPay.dc.html",
+    "V2_Boss.dc.html",
+    "V2_BossLedger.dc.html",
+    "V2_Cart.dc.html",
+    "V2_Paid.dc.html",
+    "V2_MyWine.dc.html",
+    "V2_StaffQR.dc.html",
+    "V2_StaffWine.dc.html",
+    "V2_StaffShift.dc.html",
+    "V2_BossStaff.dc.html",
+    "V2_BossModules.dc.html",
+    "V2_PadTables.dc.html",
+    "V2_PadOrder.dc.html"
+  ],
+  "notes": {
+    "a": {
+      "x": 0,
+      "y": -300,
+      "text": "A 苹果原生派",
+      "kind": "title1",
+      "maxW": 1330,
+      "page": "r2"
+    },
+    "b": {
+      "x": 0,
+      "y": 964,
+      "text": "B 精品酒单派",
+      "kind": "title1",
+      "maxW": 1330,
+      "page": "r2"
+    },
+    "c": {
+      "x": 0,
+      "y": 2228,
+      "text": "C 暗夜吧台派",
+      "kind": "title1",
+      "maxW": 1330,
+      "page": "r2"
+    },
+    "t1": {
+      "x": 0,
+      "y": -300,
+      "text": "老板手机首页：三种点缀方式",
+      "kind": "title1",
+      "maxW": 1330,
+      "page": "r1"
+    },
+    "t2": {
+      "x": 0,
+      "y": 964,
+      "text": "吧台平板桌台页：白色和深色",
+      "kind": "title1",
+      "maxW": 2440,
+      "page": "r1"
+    },
+    "t3": {
+      "x": 0,
+      "y": 2204,
+      "text": "设计规范样张（已作废）",
+      "kind": "title1",
+      "maxW": 1440,
+      "page": "r1"
+    },
+    "r3t": {
+      "x": 0,
+      "y": -300,
+      "text": "客人端（小程序）",
+      "kind": "title1",
+      "maxW": 2740,
+      "page": "r3"
+    },
+    "r3s": {
+      "x": 0,
+      "y": 964,
+      "text": "服务员端（手机）",
+      "kind": "title1",
+      "maxW": 2740,
+      "page": "r3"
+    },
+    "r3b": {
+      "x": 0,
+      "y": 2228,
+      "text": "老板端（手机）",
+      "kind": "title1",
+      "maxW": 2740,
+      "page": "r3"
+    },
+    "r3dt": {
+      "x": 0,
+      "y": -300,
+      "text": "客人端（小程序）",
+      "kind": "title1",
+      "maxW": 2740,
+      "page": "r3d"
+    },
+    "r3ds": {
+      "x": 0,
+      "y": 964,
+      "text": "服务员端（手机）",
+      "kind": "title1",
+      "maxW": 2740,
+      "page": "r3d"
+    },
+    "r3db": {
+      "x": 0,
+      "y": 2228,
+      "text": "老板端（手机）",
+      "kind": "title1",
+      "maxW": 2740,
+      "page": "r3d"
+    },
+    "v2c": {
+      "x": 0,
+      "y": -300,
+      "text": "客人端（小程序）",
+      "kind": "title1",
+      "maxW": 2740,
+      "page": "v2"
+    },
+    "v2s": {
+      "x": 0,
+      "y": 964,
+      "text": "服务员端（手机）",
+      "kind": "title1",
+      "maxW": 2740,
+      "page": "v2"
+    },
+    "v2b": {
+      "x": 0,
+      "y": 2228,
+      "text": "老板端（手机）",
+      "kind": "title1",
+      "maxW": 2740,
+      "page": "v2"
+    },
+    "v2p": {
+      "x": 0,
+      "y": 3492,
+      "text": "吧台平板（横屏）",
+      "kind": "title1",
+      "maxW": 2440,
+      "page": "v2"
+    }
+  },
+  "designSystems": []
+}

@@ -1,0 +1,30 @@
+<!doctype html><meta charset="utf-8"><title>6.2 并排对比：左原型 右我们</title>
+<style>body{margin:0;background:#1b1b22;color:#fff;font:14px -apple-system,"PingFang SC"}
+.row{display:flex;gap:16px;padding:12px 16px 0;justify-content:center}.c{text-align:center}.c div{padding:6px 0;font-size:14px}
+iframe{width:375px;height:812px;border:0;border-radius:12px;display:block;background:#000}#name{text-align:center;padding:8px;font-size:13px;color:#aab}</style>
+<div id="name">—</div>
+<div class="row"><div class="c"><div>Gemini 原型</div><iframe id="p" src="/1kb_pos_redesign_studio.html"></iframe></div>
+<div class="c"><div>我们的代码（本机）</div><iframe id="o" src="http://localhost:5190/#/pages/demo62/index"></iframe></div></div>
+<script>
+// 用法：页面开着以后在控制台 await go('05')（场景名开头，场景就是 量/harness.js 里那一份）
+const P = document.getElementById('p'), O = document.getElementById('o')
+let S = {}, psnap = null
+async function init() {
+  const src = await (await fetch('/%E5%B9%B6%E6%8E%92%E5%AF%B9%E6%AF%94/%E9%87%8F/harness.js')).text()
+  for (const m of src.matchAll(/^\s*'([^']+)': \(\) => \{ (.*) \},?$/gm)) S[m[1]] = m[2]
+  const w = P.contentWindow, d = P.contentDocument
+  d.querySelector('header').style.display = 'none'; d.body.style.padding = '0'
+  const f = d.querySelector('.phone-frame'); f.style.height = '100vh'; f.style.maxHeight = 'none'; f.style.borderRadius = '0'; f.style.border = '0'; f.style.width = '100vw'
+  psnap = w.eval('JSON.stringify(state)')
+  return Object.keys(S).length
+}
+async function go(prefix) {
+  const name = Object.keys(S).find((k) => k.startsWith(prefix)); if (!name) return '没有这个场景'
+  const code = S[name], w = P.contentWindow
+  w.eval(`(()=>{const F=window; const o=JSON.parse(${JSON.stringify(psnap)}); Object.keys(state).forEach(k=>{if(!(k in o)) delete state[k]}); Object.assign(state,o); closeOverlay(); renderApp(); const R=()=>renderApp(); const item=(tid,i)=>state.tables.find(t=>t.id===tid).subBills[0].items[i].uid; ${code}})()`)
+  O.contentWindow.postMessage({ v62: code, reset: psnap }, 'http://localhost:5190')
+  document.getElementById('name').textContent = name
+  await new Promise((r) => setTimeout(r, 1200))
+  return name
+}
+</script>

@@ -1,0 +1,162 @@
+package cn.iocoder.yudao.module.bar.controller.admin.shop;
+
+import cn.iocoder.yudao.framework.common.pojo.CommonResult;
+import cn.iocoder.yudao.framework.datapermission.core.util.DataPermissionUtils;
+import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
+import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
+import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
+import cn.iocoder.yudao.module.bar.enums.BarRoles;
+import cn.iocoder.yudao.module.bar.service.BarBizDayService;
+import cn.iocoder.yudao.module.bar.service.BarModuleService;
+import cn.iocoder.yudao.module.bar.service.BarPermService;
+import cn.iocoder.yudao.module.bar.service.BarShopSettingService;
+import cn.iocoder.yudao.module.bar.service.BarStaffService;
+import cn.iocoder.yudao.module.system.dal.dataobject.tenant.TenantDO;
+import cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO;
+import cn.iocoder.yudao.module.system.service.permission.PermissionService;
+import cn.iocoder.yudao.module.system.service.tenant.TenantService;
+import cn.iocoder.yudao.module.system.service.user.AdminUserService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.annotation.Resource;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
+import lombok.Data;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.*;
+
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
+import static cn.iocoder.yudao.module.system.enums.ErrorCodeConstants.TENANT_NOT_EXISTS;
+
+/**
+ * 当前店铺、登录人，和门店设置。
+ * 门店设置是核心（不属于任何增值模块）：登录了就能看（开班时备用金框里先填好固定备用金），只有店主能改。
+ *
+ * "我是谁"在平台带 visit-tenant-id 进店时（BarPermService.visiting）单独处理：平台账号不在这家店里，
+ * 按这家店去查他的资料、角色都查不到（以前这里会空指针），查出来的答案也是错的。所以一进来先认出是不是进店，
+ * 是的话名字不按店去查、不对他查角色，直接给"平台只读"（readOnly）：哪一页都能看，改的请求在 BarVisitGuard 就被拦下了。
+ */
+@Tag(name = "酒吧 - 当前店铺和登录人")
+@RestController
+@RequestMapping("/bar/shop")
+@Validated
+public class BarShopController {
+
+    @Resource
+    private TenantService tenantService;
+    @Resource
+    private AdminUserService userService;
+    @Resource
+    private PermissionService permissionService;
+    @Resource
+    private BarPermService permService;
+    @Resource
+    private BarModuleService moduleService;
+    @Resource
+    private BarBizDayService bizDayService;
+    @Resource
+    private BarShopSettingService shopSettingService;
+    @Resource
+    private BarStaffService staffService;
+
+    @GetMapping("/me")
+    @Operation(summary = "我是谁、在哪家店、是不是店主、能做什么、要不要先改密码")
+    public CommonResult<MeRespVO> me() {
+        Long userId = SecurityFrameworkUtils.getLoginUserId();
+        TenantDO tenant = tenantService.getTenant(TenantContextHolder.getRequiredTenantId());
+        // 这家店刚被删掉（底座是打标记，查出来是空）：平台进店的浏览器里还记着它的编号，或者店里的人在删店后一分钟内
+        // （底座对店铺的校验有一分钟缓存）。照常报"店铺不存在"，不要空指针成"系统异常"
+        if (tenant == null) {
+            throw exception(TENANT_NOT_EXISTS);
+        }
+        MeRespVO vo = new MeRespVO();
+        vo.setShopId(tenant.getId());
+        vo.setShopName(tenant.getName());
+        vo.setUserId(userId);
+        // 平台进店时 current() 第一件事就认出来，回"平台只读"，不对平台账号查角色
+        BarPermService.Perms perms = permService.current();
+        if (permService.visiting()) {
+            // 平台进店：只能看。名字到平台那边去查（不按这家店过滤）
+            AdminUserDO user = TenantUtils.executeIgnore(() -> DataPermissionUtils.executeIgnore(() -> userService.getUser(userId)));
+            vo.setNickname(user == null ? "" : user.getNickname());
+            vo.setOwner(false);
+            vo.setPlatform(true);
+            vo.setReadOnly(true);
+            vo.setMustChangePassword(false);
+        } else {
+            AdminUserDO user = userService.getUser(userId);
+            vo.setNickname(user == null ? "" : user.getNickname());
+            vo.setOwner(perms.isOwner());
+            vo.setPlatform(permissionService.hasAnyRoles(userId, "super_admin"));
+            vo.setReadOnly(false);
+            // 店主、平台没有员工行，不用查
+            vo.setMustChangePassword(!vo.getOwner() && !vo.getPlatform() && staffService.mustChangePassword(userId));
+        }
+        vo.setPerms(perms);
+        vo.setModules(moduleService.getEnabledList());
+        vo.setModulesOff(moduleService.getDisabledList());
+        vo.setBizDate(bizDayService.today().toString());
+        return success(vo);
+    }
+
+    @GetMapping("/setting")
+    @Operation(summary = "门店设置：固定备用金。登录了就能看")
+    public CommonResult<SettingVO> setting() {
+        SettingVO vo = new SettingVO();
+        vo.setFloatAmount(shopSettingService.fixedFloat());
+        return success(vo);
+    }
+
+    @PostMapping("/setting-save")
+    @Operation(summary = "保存门店设置。只有店主")
+    @PreAuthorize(BarRoles.OWNER)
+    public CommonResult<Boolean> settingSave(@Valid @RequestBody SettingVO reqVO) {
+        shopSettingService.saveFloat(reqVO.getFloatAmount());
+        return success(true);
+    }
+
+    @Data
+    public static class MeRespVO {
+        private Long shopId;
+        private String shopName;
+        private Long userId;
+        private String nickname;
+        /** 是不是店主：店主能改店里的设置，店员只能看。平台进店时是假（看 readOnly） */
+        private Boolean owner;
+        /** 是不是平台管理员 */
+        private Boolean platform;
+        /** 只能看：平台带 visit-tenant-id 进店时是真，哪一页都能进、改的按钮都不显示 */
+        private Boolean readOnly;
+        /** 要先改密码：店主或管后台的人给他建账号、重设密码以后，他自己还没改过。改完才往下走（只在界面上管） */
+        private Boolean mustChangePassword;
+        /**
+         * 我能做什么：岗位上的十样（退单、赠送、每班赠送、最多优惠到、退款、交班、看营业数、看账和提成、建优惠、后台管理），
+         * 加岗位编号、岗位名、只读。平台进店时是"平台只读"（什么都看得到，readOnly）。界面按这个藏按钮，真正拦人的是后端
+         */
+        private BarPermService.Perms perms;
+        /** 这家店开了哪些增值模块：wine 存酒取酒、perf 业绩和提成、output 出品数量统计……界面按这个决定显示哪些入口 */
+        private java.util.List<String> modules;
+        /**
+         * 开通过、现在关着的模块（整改 E）。有的模块关了以后还能用一部分（存酒关了还能查能取），
+         * 界面按这个留着入口、标"已停用"。从没开过的不在这里
+         */
+        private java.util.List<String> modulesOff;
+        /** 今天的营业日，形如 2026-11-29：有进行中的班就是这一班的营业日，没有就是现在往前推 6 小时的日期 */
+        private String bizDate;
+    }
+
+    /** 门店设置。金额单位是分 */
+    @Data
+    public static class SettingVO {
+        /** 固定备用金：自动开班直接用它；手动开班时备用金框里先填好它。0 到 10 万元 */
+        @NotNull(message = "请填固定备用金")
+        @Min(value = 0, message = "固定备用金不能是负数")
+        @Max(value = BarShopSettingService.FLOAT_MAX, message = "固定备用金最多 10 万元")
+        private Integer floatAmount;
+    }
+
+}

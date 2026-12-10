@@ -1,0 +1,779 @@
+package cn.iocoder.yudao.module.bar.service;
+
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
+import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderAdjustDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarPromoDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarShiftDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffDO;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderAdjustMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderBatchMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderItemMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarShiftMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarStaffMapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import jakarta.annotation.Resource;
+import lombok.Data;
+import org.springframework.context.ApplicationContext;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.*;
+
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.*;
+
+/**
+ * 退单和赠送。都只能在还没结清的单上做（反结账中的单也是没结清的，能做）。
+ *
+ * 退单：这份酒不要了。不收钱。出品前退的不算出品；出品后退的照算出品、单独记（见下面"出品后退"）。
+ * 赠送：这份酒照出，不收钱。不算业绩，但算出品，老板能看到今天送出去多少。
+ *
+ * 一样酒点了几份不改，另记"退了几份、送了几份"：要收钱的份数 = 点的 − 退的 − 送的。
+ * 每做一次都留记录：谁、什么时候、哪样酒、几份、为什么，属于哪一班、哪个营业日。记录只增不改。
+ * 做成了才按住班次，没班时自动开一班（退掉、送掉的酒要落在某一班的交班单上）。
+ *
+ * 跟收钱的关系：
+ * - 有扫码在等客人付的时候不能动单上的东西。
+ * - 改完之后应收不能比已经收的还少（那样就是多收了客人的钱），要先退款。
+ * - 改完之后要是正好收齐了，这张单自动结清。
+ * - 反结账中的单不管后两条：可以先多收着，改到正好也不自动结清，要点"结清"（见 BarPayService.afterTotalChanged）。
+ * - 改完先让预设优惠跟着重算（totalNotifier），再走 BarPayService.afterTotalChanged：手动减免超出给的人的权限了自动降、
+ *   代金券跟着重算、看收没收多、正好收齐就结清。
+ *
+ * 防重复：可以带一个操作编号（requestId），同一个编号只做一次，重试原样返回（写法见 BarPayService 开头）。
+ *
+ * 路径里不许有数据库以外的动作（打印、推送、语音提示……）：退单、赠送的接口碰上死锁会整个从头再做（BarRetryOnDeadlock），
+ * 预览（preview）是在一个最后一定回滚的事务里照真的走一遍。数据库以外的动作重做不掉、回滚不掉，要加就放到事务提交之后
+ * （TransactionSynchronization.afterCommit），预览回滚了自然不会做。第 2 批接云打印、语音提示时照这个写。
+ *
+ * 一、每班赠送上限（整改 B）
+ * - 每人每班手动送出去、还没被退掉的（按原价，也就是赠送记录上的金额）不能超过他岗位上的"每班赠送"（BarPositionDO.giftCap，空着是不限）。
+ *   每人各算各的；反结账中的单上送的照算。预设优惠送的不算（那条优惠勾了哪些岗位管着）；店主不受限，也不记。
+ * - 按净数：送了又退，额度回来（那杯算退单，不再算赠送）。送在上一班、退在这一班，这一班的额度不变（上一班的事）。新的一班从 0 算。
+ * - 数记在员工自己那一行上（bar_staff.gift_shift_id、gift_used）：送的时候锁住这一行读（FOR UPDATE）、当场判断、当场加；
+ *   gift_shift_id 跟按住的这一班对不上，就当这一班还没送过。不限额的也照记（店主中途给他设了上限，这一班已经送的照算）。
+ * - 为什么不现场去加总赠送记录：数据库是"可重复读"，一个事务里第一次普通查询那一刻看到的数就定住了。这里锁单之后马上就有普通查询
+ *   （操作编号、有没有在等扫码、读明细、按住班次的第一步），之后再去加总，看不到排在前面的人刚提交的赠送：
+ *   5 张单同时各送一杯 68、上限 200，5 次都会成功。锁住员工行读（加锁读）读到的一定是最新提交的数，当场判断、当场加，就不会超。
+ *   也不用"加锁读去加总赠送记录"（FOR SHARE）：它会把这一班的记录连同后面的间隙一起锁住，两个人同时各送一杯，
+ *   会各自拿着间隙锁再各自插记录，互相等，被数据库判死锁。这跟 1e 测出来的"先读再锁，六个人同时退款成功四次"是同一类坑。
+ * - 改员工行一律只 set 这两栏（LambdaUpdateWrapper），不用 updateById：岗位那一栏是"总是写"的，拿新对象去 updateById 会把他的岗位清空。
+ * - 以后谁加新的"送"或者"退掉送出去的"路，都要走这里的 takeGiftQuota、releaseGiftQuota，不然额度会对不上。
+ *
+ * 二、退收钱的还是送的（整改 B 拆条，整改 D 加了"选退哪种"）
+ * - 退单可以选退哪种（part）：charged（不填就是它）先退收钱的、不够再退送出去的（照原来）；gift 只退送出去的那几份
+ *   （份数比送着的多报"赠送的只有 N 份"）。界面上这样酒既有送的又有收钱的，才出现"正价 2 · 赠送 1"两个选项，默认正价。
+ * - 找退的是哪几条赠送（{@link #reverseGifts}）：这样酒的赠送记录从最近的往前，每条扣掉已经被退过的（退单记录里 ref_id 指向它的份数），
+ *   还剩几份就从它退几份，直到退够。读这些记录用普通查询没问题：动同一样酒都要先锁它所在的那张单（并台以后酒在新单上，也是先锁新单），
+ *   锁到之后才有第一次普通查询，所以这样酒以前的退送都看得到。只有"同一个人在好几张单上送了多少"要靠锁员工行。
+ *   各条赠送还剩的份数加起来对不上这样酒现在送着的份数（整改 B 之前的退单退掉过送的那几份、没记是哪一条），
+ *   就分不清了：这一次整个记成"退的是送出去的，不知道是哪一条"（ref_id 空），不冲回谁的额度。
+ * - 记录拆开：退收钱的那部分一条（from_gift = 0）；退送出去的，每碰到一条赠送拆一条（from_gift = 1、ref_id = 那条赠送）。
+ *   份数、金额加起来跟不拆一样，工作台、交班单的合计不变。同一次操作用同一个时间。
+ *   退掉按预设优惠送的那杯，记录上抄上那条优惠的名字（promo_name），不写 promo_id（优惠用了几次从赠送记录数，免得混）。
+ * - 操作编号有唯一索引，所以只写在第一条上，后面几条 split_of 记第一条的编号。核对"这个编号做过没有"时按编号找到第一条，
+ *   再把 split_of 指向它的几条一起取出来：同一样酒、同是退单、份数加起来一样、退的种类一样（每条退单记着这一次选的是哪种，void_part，
+ *   "先退收钱的"和"只退送的"两个方向都严格比）才算同一次，原样返回；不一样报"操作编号重复了"。
+ *   最常见的"点 2 杯送 1 杯、退 2 杯"连点两下也只退一次。
+ * - 冲回额度：退掉的那条赠送是手动的、送的人不是店主、而且送在按住的这一班，就从送的人那一行的计数里减掉（不小于 0）。
+ *   冲回的是原来送的那个人的，不是动手退的人的。一次冲回好几个人的，按账号编号从小到大锁。
+ * - 送了又退只算一次：这杯算退单、不再算赠送。数"赠送多少"的地方（BarStatsService 等）一律用"赠送记录 − 退掉的送出去的那几份"，
+ *   靠这里记下的 from_gift、ref_id 找回原来那条赠送、记回原来送的人。
+ *
+ * 三、出品后退（整改 D）
+ * - 退单那一刻这一轮已出品（made），而且不是反结账时的补单那一轮（backfill：补记账的酒，退掉是改记错的账），就算出品后退：
+ *   这次的退单记录 after_made = 1，明细的 void_made_quantity 加上这几份（退的是送出去的那几份也算：送的酒照样出过品）。
+ *   出品统计照算（出品份数 = 点的 − 退的 + 出品后退的），交班单、工作台单列；钱跟普通退单一样。
+ * - 2026-12-09 起取消了"待出品"：下单就记成已出品（BarOrderService.placeOrder），所以退单默认都算出品后退。
+ *   退单时店员可以改成"还没做"（notMade，比如点错了马上退、或者结完才发现多记了一杯），这次就不算出品后退，
+ *   记录上记下是谁改的（made_set_by），今日订单、交班单的明细里带"记为未出品"和人名。原来只有反结账中能改，12-09 起所有退单都能改。
+ *   12-09 以前下的、没点过出品的老轮次，退掉照旧算出品前退。
+ * - 出品先锁单（见 BarOrderService.markBatchMade），所以退单锁住单子之后读到的"出没出品"一定是对的。
+ * - 退团购套餐那一行时，这一轮算出品后退的话，退单记录 after_made = 1，下面每一杯的 void_made_quantity 加上"退的份数 × set_qty"
+ *   （出品统计按杯数）；套餐那一行自己的 void_made_quantity 是 0。
+ *
+ * 四、团购套餐（整改 C，订单明细的三种见 BarOrderService 开头）
+ * - 套餐只能整份退：点套餐那一行退，退几份，下面每一杯就跟着退"几份 × set_qty"杯（杯的金额本来是 0）；这一轮"几份"减掉这些杯；
+ *   单上的合计、套餐部分（groupon_amount）一起减"团购价 × 几份"，内存里的 order 也先设好再通知"合计变了"。
+ *   退单记录照旧一条，记在套餐那一行，金额按这一行的单价（团购价）算。要退单权限，原因照旧。
+ * - 套餐不能送（GROUPON_NO_GIFT）：它是客人用券买的。
+ * - 套餐里的一杯不能单独退、送（GROUPON_ITEM_LOCKED）：客人只要换一杯的，退掉整份套餐再点（任选的重挑）。
+ * - 这一行已经收了团购券的那几份不能退（GROUPON_VOID_RECORDED），要先退券：跟"多收了要先退款再退单"同一个道理。
+ *   退完剩下的份数不能少于这一行还有效的套餐券张数。
+ * - 从单上存起来的酒（存酒模块）也一样：退完单上这款酒剩的份数，不能比存起来的瓶数少，要先在存酒里作废（收尾时加，
+ *   核心不认识存酒，退单之前问一下模块，见 BarVoidCheckHook；套餐按下面的杯算）。
+ *
+ * 五、退之前先看结果（预览，整改 D，{@link #preview}）
+ * - 在一个最后一定回滚的事务里，把这次退单、赠送照真的走一遍（锁单、重算预设优惠、自动降减免、算多收、赠送上限、代金券），
+ *   回出"退后应收 ¥X（原 ¥Y）"和几句说明（出品后退、减免降到多少、满减封顶）；做不了的（要先退款、超了赠送上限、要先退券）回原因。
+ * - 不带操作编号；班次用"有班按住、没班不开"（BarShiftLock.holdIfOpen），正好收齐也不结清：回滚之后数据库什么都没变，
+ *   也不会开出新班、不会在班次那一行上占着唯一键。会短暂锁住这张单（跟真退单一样）、用掉几个自增编号，别的没有影响。
+ *
+ * 上锁顺序：订单 → 班次（共享锁）→ 员工行（按账号编号从小到大）。员工页改员工行别的栏（换岗位、改密码标记）只锁员工行，
+ * 不碰订单和班次，不会互相卡死。
+ */
+@Service
+public class BarAdjustService {
+
+    /** 退单退哪种：先退收钱的，不够再退送出去的（不填就是这个） */
+    public static final String PART_CHARGED = "charged";
+    /** 退单退哪种：只退送出去的那几份 */
+    public static final String PART_GIFT = "gift";
+    /** 按预设优惠送的那条赠送记录，原因写成"优惠：生日赠饮" */
+    private static final String PROMO_REASON = "优惠：";
+    /** 预览时记录上写的原因（整个事务最后回滚，不会留下） */
+    private static final String PREVIEW_REASON = "预览";
+    /** 优惠名最多几个字（跟 bar_order_adjust.promo_name 一样长） */
+    private static final int PROMO_NAME_MAX = 12;
+
+    @Resource
+    private BarOrderMapper orderMapper;
+    @Resource
+    private BarOrderBatchMapper batchMapper;
+    @Resource
+    private BarOrderItemMapper itemMapper;
+    @Resource
+    private BarOrderAdjustMapper adjustMapper;
+    @Resource
+    private BarStaffMapper staffMapper;
+    @Resource
+    private BarShiftMapper shiftMapper;
+    @Resource
+    private BarPayService payService;
+    @Resource
+    private BarPermService permService;
+    @Resource
+    private TransactionTemplate transactionTemplate;
+    @Resource
+    private BarShiftLock shiftLock;
+    @Resource
+    private BarTotalChangeNotifier totalNotifier;
+    @Resource
+    private BarCouponQuery couponQuery;
+    /** 退单之前问增值模块（BarVoidCheckHook）：用到的时候才去找，启动时不接好，免得核心和模块绕成一个圈 */
+    @Resource
+    private ApplicationContext applicationContext;
+
+    /** 退单：把一样酒退掉几份。先退收钱的，不够再退送出去的。requestId 是操作编号，可以不带 */
+    public void voidItem(Long itemId, Integer quantity, String reason, String requestId) {
+        voidItem(itemId, quantity, reason, requestId, null, null);
+    }
+
+    /**
+     * 退单：把一样酒退掉几份。part 是退哪种：charged（空也是它）先退收钱的、不够再退送的；gift 只退送出去的那几份。
+     * notMade：这一轮已出品、不是补单时，店员改成"还没做"（这次就不算出品后退，记下是谁改的）；别的时候传了也不管。
+     * requestId 是操作编号，可以不带
+     */
+    public void voidItem(Long itemId, Integer quantity, String reason, String requestId, String part, Boolean notMade) {
+        execute(new Req(itemId, quantity, reason, BarOrderAdjustDO.TYPE_VOID, null, null, requestId, part, Boolean.TRUE.equals(notMade)));
+    }
+
+    /** 赠送：把一样酒里的几份送给客人。超了这一班的赠送额度报 GIFT_CAP_EXCEEDED。requestId 是操作编号，可以不带 */
+    public void giftItem(Long itemId, Integer quantity, String reason, String requestId) {
+        execute(new Req(itemId, quantity, reason, BarOrderAdjustDO.TYPE_GIFT, null, null, requestId, null, false));
+    }
+
+    /**
+     * 按一条预设优惠送出一份（"送一杯指定的酒"那种）。记录里写上是按哪条优惠送的（编号和当时的名字，原因写"优惠：名字"），
+     * 不算赠送额度。不带操作编号。调用前预设优惠模块已经锁住这张单（同一个事务里再锁一次不要紧）
+     */
+    public void giftItemByPromo(Long itemId, Long promoId, String promoName) {
+        String name = cutName(promoName);
+        execute(new Req(itemId, 1, PROMO_REASON + (name == null ? "" : name), BarOrderAdjustDO.TYPE_GIFT, promoId, name, null, null, false));
+    }
+
+    /**
+     * 退之前先看结果（见类开头第五部分）：type 1 退单、2 赠送；part、notMade 同退单。不改任何东西。
+     * 做得了回 ok、改之前和改之后的应收、算不算出品后退、几句说明；做不了回 ok = false 和原因（拿别家店的明细也是这样，不带出应收）
+     */
+    public Preview preview(Long itemId, Integer type, Integer quantity, String part, Boolean notMade) {
+        Preview result = new Preview();
+        int t = type == null ? 0 : type;
+        if (t != BarOrderAdjustDO.TYPE_VOID && t != BarOrderAdjustDO.TYPE_GIFT) {
+            result.setMessage("没有这种操作");
+            return result;
+        }
+        Req req = new Req(itemId, quantity, PREVIEW_REASON, t, null, null, null, part, Boolean.TRUE.equals(notMade));
+        try {
+            Long orderId = orderOf(itemId);
+            Outcome out = transactionTemplate.execute(tx -> {
+                // 不管做没做成，最后都回滚
+                tx.setRollbackOnly();
+                return adjust(orderId, req, true);
+            });
+            if (out == null) {
+                result.setMessage("这样酒不在这张单上");
+                return result;
+            }
+            result.setOk(true);
+            result.setPayableBefore(out.payableBefore());
+            result.setPayableAfter(out.payableAfter());
+            result.setAfterMade(out.afterMade());
+            result.setNotes(out.notes());
+        } catch (ServiceException e) {
+            result.setOk(false);
+            result.setMessage(e.getMessage());
+        }
+        return result;
+    }
+
+    public List<BarOrderAdjustDO> getAdjustList(Long orderId) {
+        return adjustMapper.selectList(new LambdaQueryWrapperX<BarOrderAdjustDO>()
+                .eq(BarOrderAdjustDO::getOrderId, orderId).orderByAsc(BarOrderAdjustDO::getId));
+    }
+
+    /** 某个营业日的退单、赠送，晚做的在前 */
+    public List<BarOrderAdjustDO> getAdjustListByDate(LocalDate bizDate) {
+        return adjustMapper.selectList(new LambdaQueryWrapperX<BarOrderAdjustDO>()
+                .eq(BarOrderAdjustDO::getBizDate, bizDate)
+                .orderByDesc(BarOrderAdjustDO::getOperatedAt).orderByDesc(BarOrderAdjustDO::getId));
+    }
+
+    /**
+     * 现在登录的这个人这一班还能送多少（给赠送面板看的，不加锁；真送的时候以 takeGiftQuota 为准）。
+     * 没有进行中的班：这一班还没送过，营业日是空。店主（平台进店也当店主看）：不受限，上限和还剩都是空，送了多少是 0。
+     */
+    public GiftQuota giftQuota() {
+        BarPermService.Perms me = permService.current();
+        BarShiftDO open = shiftMapper.selectOne(BarShiftDO::getStatus, BarShiftDO.STATUS_OPEN);
+        GiftQuota quota = new GiftQuota();
+        if (open != null) {
+            quota.setBizDate(BarBizDayService.bizDateOf(open));
+            quota.setOverdue(BarBizDayService.overdue(open, LocalDateTime.now()));
+        }
+        if (me.isOwner()) {
+            return quota;
+        }
+        BarStaffDO row = open == null ? null : staffMapper.selectOne(BarStaffDO::getUserId, SecurityFrameworkUtils.getLoginUserId());
+        int used = row != null && Objects.equals(row.getGiftShiftId(), open.getId()) ? nz(row.getGiftUsed()) : 0;
+        quota.setUsed(used);
+        quota.setCap(me.getGiftCap());
+        quota.setLeft(me.getGiftCap() == null ? null : Math.max(0, me.getGiftCap() - used));
+        return quota;
+    }
+
+    /** 真退、真送：一个事务做完 */
+    private void execute(Req req) {
+        Long orderId = orderOf(req.itemId());
+        transactionTemplate.executeWithoutResult(tx -> adjust(orderId, req, false));
+    }
+
+    /** 在事务外面先查出这样酒是哪张单的；进了事务第一件事就是锁单，锁住之后读到的才是最新的 */
+    private Long orderOf(Long itemId) {
+        BarOrderItemDO found = itemId == null ? null : itemMapper.selectById(itemId);
+        if (found == null) {
+            throw exception(ADJUST_ITEM_NOT_EXISTS);
+        }
+        return found.getOrderId();
+    }
+
+    /**
+     * 退单或赠送照真的走一遍。preview 是预览：不查、不记操作编号，班次有班才按住、没班不开，正好收齐不结清（整个事务由调用的人回滚）。
+     * 回这一次的结果（预览用）；操作编号做过的（重试）回空
+     */
+    private Outcome adjust(Long orderId, Req req, boolean preview) {
+        boolean isVoid = req.type() == BarOrderAdjustDO.TYPE_VOID;
+        // 1. 锁单不限状态：上一次可能已经把单子结清了，重试要原样返回，锁完再判断状态
+        BarOrderDO order = orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
+                .eq(BarOrderDO::getId, orderId).last("FOR UPDATE"));
+        if (order == null) {
+            throw exception(ORDER_NOT_EXISTS);
+        }
+        // 2. 操作编号放在锁单之后的第一次普通读去查（预览不带编号）
+        if (!preview && req.requestId() != null && done(req)) {
+            return null;
+        }
+        // 3. 单子还能动、这样酒还在这张单上
+        if (order.getStatus() != BarOrderDO.STATUS_OPEN) {
+            throw exception(ORDER_NOT_OPEN);
+        }
+        payService.requireNoPending(orderId);
+        BarOrderItemDO item = itemMapper.selectById(req.itemId());
+        // 刚好在这一瞬间被并台挪到别的单上去了
+        if (item == null || !orderId.equals(item.getOrderId())) {
+            throw exception(ADJUST_ITEM_NOT_EXISTS);
+        }
+        // 团购套餐：套餐里的杯不能单独动，套餐不能送（规矩见类开头）
+        int kind = BarOrderItemDO.kindOf(item.getKind());
+        if (kind == BarOrderItemDO.KIND_IN_SET) {
+            throw exception(GROUPON_ITEM_LOCKED);
+        }
+        boolean set = kind == BarOrderItemDO.KIND_SET;
+        if (set && !isVoid) {
+            throw exception(GROUPON_NO_GIFT);
+        }
+        int payableBefore = payService.quote(order).getPayable();
+        int reduceBefore = nz(order.getReduceAmount());
+        int promoOffBefore = nz(order.getPromoOff());
+
+        // 4. 这次退几份收钱的、几份送的
+        int voided = nz(item.getVoidQuantity());
+        int gifted = nz(item.getGiftQuantity());
+        int oldCharged = item.getQuantity() - voided - gifted;
+        Integer quantity = req.quantity();
+        boolean giftPart = isVoid && PART_GIFT.equals(req.part());
+        if (giftPart) {
+            if (quantity == null || quantity < 1) {
+                throw exception(ADJUST_QUANTITY_INVALID, gifted);
+            }
+            if (quantity > gifted) {
+                throw exception(ADJUST_GIFT_PART_INVALID, gifted);
+            }
+        } else {
+            // 退单最多退到一份不剩（送出去的也能退）；赠送只能送还在收钱的那几份
+            int max = isVoid ? item.getQuantity() - voided : oldCharged;
+            if (quantity == null || quantity < 1 || quantity > max) {
+                throw exception(ADJUST_QUANTITY_INVALID, max);
+            }
+        }
+        // 套餐收了券的那几份不能退，要先退券：退完剩下的份数不能少于这一行还有效的套餐券张数（普通读，这张单已经锁住）
+        if (set && item.getQuantity() - voided - quantity < couponQuery.recordedOf(orderId, item.getId())) {
+            throw exception(GROUPON_VOID_RECORDED);
+        }
+        // 退单之前问一下增值模块（现在只有存酒：从单上存起来的那几瓶不能退，要先在存酒里作废，见 BarVoidCheckHook）
+        if (isVoid) {
+            checkVoid(order, item, set, quantity);
+        }
+        // 退单先退要收钱的，不够退的从送出去的里面退；选了"只退送的"就全从送出去的里面退
+        int fromGift = !isVoid ? 0 : giftPart ? quantity : Math.max(0, quantity - oldCharged);
+
+        // 5. 出品后退：这一轮已出品、不是补单；店员可以改成"还没做"（记下是谁）。2026-12-09 起下单就算出品，所以退单默认都算出品后退
+        Long me = SecurityFrameworkUtils.getLoginUserId();
+        BarOrderBatchDO batch = batchMapper.selectById(item.getBatchId());
+        boolean afterMade = false;
+        Long madeSetBy = null;
+        if (isVoid && batch != null && Boolean.TRUE.equals(batch.getMade()) && !Boolean.TRUE.equals(batch.getBackfill())) {
+            if (req.notMade()) {
+                madeSetBy = me;
+            } else {
+                afterMade = true;
+            }
+        }
+
+        // 6. 退到送出去的：退的是哪几条赠送（普通读，这张单已经锁住）
+        List<GiftPart> parts = fromGift > 0 ? reverseGifts(item, fromGift) : List.of();
+        // 7. 做成了：按住班次（没班自动开一班），这次的记录属于哪一班、哪个营业日。预览有班才按住、没班不开（回空）
+        BarShiftLock.Held held = preview ? shiftLock.holdIfOpen() : shiftLock.hold(isVoid ? "退单" : "赠送");
+        // 8. 班次之后锁员工行：手动赠送占自己的额度；退掉这一班送出去的，送的人额度回来
+        if (!isVoid && req.promoId() == null) {
+            BarPermService.Perms perms = permService.current();
+            if (!perms.isOwner()) {
+                takeGiftQuota(me, perms.getGiftCap(), held, Math.multiplyExact(item.getUnitPrice(), quantity));
+            }
+        }
+        releaseGiftQuota(parts, held);
+
+        // 9. 明细：退的、送的、金额；出品后退的份数（套餐那一行记在下面几杯上）
+        if (isVoid) {
+            voided += quantity;
+            gifted -= fromGift;
+        } else {
+            gifted += quantity;
+        }
+        int newCharged = item.getQuantity() - voided - gifted;
+        int less = Math.multiplyExact(item.getUnitPrice(), oldCharged - newCharged);
+        BarOrderItemDO itemUpdate = new BarOrderItemDO();
+        itemUpdate.setId(item.getId());
+        itemUpdate.setVoidQuantity(voided);
+        itemUpdate.setGiftQuantity(gifted);
+        itemUpdate.setAmount(Math.multiplyExact(item.getUnitPrice(), newCharged));
+        if (afterMade && !set) {
+            itemUpdate.setVoidMadeQuantity(Math.addExact(nz(item.getVoidMadeQuantity()), quantity));
+        }
+        itemMapper.updateById(itemUpdate);
+        // 退套餐：下面每一杯跟着退"几份 × set_qty"杯（杯的金额本来是 0，不用改钱）；出品后退的，杯上一起记
+        int cupsVoided = set ? voidCups(orderId, item.getId(), quantity, afterMade) : 0;
+
+        // 10. 这一轮"几份"说的是要出品的份数：退掉的不用出，送的照出。退套餐减的是下面跟着退的杯数（套餐那一行本来就不算份数）
+        if (batch != null) {
+            BarOrderBatchDO batchUpdate = new BarOrderBatchDO();
+            batchUpdate.setId(batch.getId());
+            int lessCount = isVoid ? (set ? cupsVoided : quantity) : 0;
+            batchUpdate.setItemCount(batch.getItemCount() - lessCount);
+            batchUpdate.setAmount(batch.getAmount() - less);
+            batchMapper.updateById(batchUpdate);
+        }
+
+        // 11. 合计（有套餐的，套餐部分跟着减）
+        int total = order.getTotalAmount() - less;
+        BarOrderDO orderUpdate = new BarOrderDO();
+        orderUpdate.setId(orderId);
+        orderUpdate.setTotalAmount(total);
+        if (set) {
+            orderUpdate.setGrouponAmount(Math.subtractExact(nz(order.getGrouponAmount()), less));
+        }
+        orderMapper.updateById(orderUpdate);
+
+        // 12. 记录：退收钱的（或者送的）一条；退送出去的，每碰到一条赠送拆一条。同一次操作用同一个时间
+        LocalDateTime now = LocalDateTime.now();
+        String reason = req.reason();
+        List<BarOrderAdjustDO> logs = new ArrayList<>();
+        if (quantity - fromGift > 0) {
+            logs.add(newLog(item, req.type(), quantity - fromGift, reason, me, now, held, req.promoId(),
+                    isVoid ? null : req.promoName(), null, afterMade, madeSetBy));
+        }
+        for (GiftPart part : parts) {
+            logs.add(newLog(item, BarOrderAdjustDO.TYPE_VOID, part.quantity(), reason, me, now, held, null,
+                    part.gift() == null ? null : promoNameOf(part.gift()), part, afterMade, madeSetBy));
+        }
+        // 退单记下这一次选的是哪种（拆成几条的每条都记），核对操作编号时严格比（见 done）
+        if (isVoid) {
+            int voidPart = giftPart ? BarOrderAdjustDO.VOID_PART_GIFT : BarOrderAdjustDO.VOID_PART_CHARGED;
+            logs.forEach(log -> log.setVoidPart(voidPart));
+        }
+        // 操作编号只写在第一条上（唯一索引），后面几条串到第一条。预览不写编号
+        BarOrderAdjustDO first = logs.get(0);
+        first.setRequestId(preview ? null : req.requestId());
+        try {
+            adjustMapper.insert(first);
+        } catch (DuplicateKeyException e) {
+            // 同一个编号同时用在别的单上：同一张单上的重试已经被锁单排好队，到不了这里
+            throw exception(REQUEST_ID_REUSED);
+        }
+        for (BarOrderAdjustDO log : logs.subList(1, logs.size())) {
+            log.setSplitOf(first.getId());
+            adjustMapper.insert(log);
+        }
+
+        // 13. 内存里的 order 先同步好（合计、套餐部分），再喊"合计变了"：预设优惠要跟着重算；
+        //     然后减免自动降、代金券重算、看收没收多、正好收齐了没有（预览不结清）
+        order.setTotalAmount(total);
+        if (set) {
+            order.setGrouponAmount(orderUpdate.getGrouponAmount());
+        }
+        totalNotifier.changed(order);
+        payService.afterTotalChanged(order, preview);
+        if (!preview) {
+            return new Outcome(payableBefore, 0, afterMade, List.of());
+        }
+        // 14. 预览：改完的应收和几句说明
+        List<String> notes = new ArrayList<>();
+        if (afterMade) {
+            notes.add("出品后退");
+        }
+        int reduceAfter = nz(order.getReduceAmount());
+        if (reduceAfter < reduceBefore) {
+            notes.add("减免降到 ¥" + BarDiscountLogService.yuan(reduceAfter));
+        }
+        BarOrderDO.PromoRule rule = order.getPromoRule();
+        if (order.getPromoId() != null && rule != null && Integer.valueOf(BarPromoDO.TYPE_FULL_REDUCE).equals(rule.getType())) {
+            int off = nz(order.getPromoOff());
+            if (off > 0 && off < nz(rule.getReduce())) {
+                notes.add("满减封顶");
+            } else if (off == 0 && promoOffBefore > 0) {
+                notes.add("满减不满 ¥" + BarDiscountLogService.yuan(nz(rule.getThreshold())));
+            }
+        }
+        return new Outcome(payableBefore, payService.quote(order).getPayable(), afterMade, notes);
+    }
+
+    /**
+     * 退单之前问一下增值模块能不能退（BarVoidCheckHook，现在只有存酒）。告诉它这次退完单上哪几行各少几份：
+     * 单点退的就是这一行；退套餐时是套餐下面的每一杯，"几份 × set_qty"杯（跟 voidCups 一样算）。
+     * 调用时这张单已经锁住，还没改任何东西；没有模块要管就不多查
+     */
+    private void checkVoid(BarOrderDO order, BarOrderItemDO item, boolean set, int quantity) {
+        Collection<BarVoidCheckHook> hooks = applicationContext.getBeansOfType(BarVoidCheckHook.class).values();
+        if (hooks.isEmpty()) {
+            return;
+        }
+        List<BarVoidCheckHook.Cut> cuts = new ArrayList<>();
+        if (set) {
+            for (BarOrderItemDO cup : itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                    .eq(BarOrderItemDO::getOrderId, order.getId()).eq(BarOrderItemDO::getParentId, item.getId()))) {
+                int cups = Math.multiplyExact(quantity, nz(cup.getSetQty()));
+                if (cups > 0) {
+                    cuts.add(new BarVoidCheckHook.Cut(cup, cups));
+                }
+            }
+        } else {
+            cuts.add(new BarVoidCheckHook.Cut(item, quantity));
+        }
+        if (cuts.isEmpty()) {
+            return;
+        }
+        hooks.forEach(hook -> hook.beforeVoid(order, cuts));
+    }
+
+    /**
+     * 退掉几份套餐时，下面每一杯跟着退"几份 × set_qty"杯。afterMade：这次算出品后退，杯上的出品后退份数一起加。
+     * 回一共退了几杯（这一轮"几份"要减掉的）。调用前这张单已经锁住；杯只在套餐那一行下面（parent_id），跟套餐在同一张单、同一轮
+     */
+    private int voidCups(Long orderId, Long setItemId, int sets, boolean afterMade) {
+        int total = 0;
+        for (BarOrderItemDO cup : itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                .eq(BarOrderItemDO::getOrderId, orderId).eq(BarOrderItemDO::getParentId, setItemId))) {
+            int cups = Math.multiplyExact(sets, nz(cup.getSetQty()));
+            if (cups <= 0) {
+                continue;
+            }
+            BarOrderItemDO cupUpdate = new BarOrderItemDO();
+            cupUpdate.setId(cup.getId());
+            cupUpdate.setVoidQuantity(Math.addExact(nz(cup.getVoidQuantity()), cups));
+            if (afterMade) {
+                cupUpdate.setVoidMadeQuantity(Math.addExact(nz(cup.getVoidMadeQuantity()), cups));
+            }
+            itemMapper.updateById(cupUpdate);
+            total = Math.addExact(total, cups);
+        }
+        return total;
+    }
+
+    /**
+     * 这个操作编号做过没有。做过而且是同一次回 true，调用的原样返回；做过但不是同一次报 REQUEST_ID_REUSED；没做过回 false。
+     * 同一次：同一样酒、同一种（退单、赠送）、份数加起来一样；退单还要退的种类一样（"先退收钱的"还是"只退送的"，
+     * 两个方向都严格比：记录上记着那一次选的是哪种，void_part）。一次退单拆成了几条的，编号只在第一条上，
+     * 后面几条用 split_of 串着，一起取出来把份数加起来比。
+     * 记 void_part 之前的老退单（空）照原来比：选了"只退送的"的，第一条要是退送的；选"先退收钱的"的不比
+     * （收钱的那时已经退光了，第一条也会是退送的，分不出来）。
+     * 商家端"结果不明再点一次"原样重发同样的份数、种类和编号（见 ItemAdjust.vue），所以严格比不会把真的重试挡掉
+     */
+    private boolean done(Req req) {
+        BarOrderAdjustDO first = adjustMapper.selectOne(BarOrderAdjustDO::getRequestId, req.requestId());
+        if (first == null) {
+            return false;
+        }
+        int total = nz(first.getQuantity());
+        for (BarOrderAdjustDO split : adjustMapper.selectList(BarOrderAdjustDO::getSplitOf, first.getId())) {
+            total += nz(split.getQuantity());
+        }
+        boolean wantGift = PART_GIFT.equals(req.part());
+        boolean samePart;
+        if (req.type() != BarOrderAdjustDO.TYPE_VOID) {
+            samePart = true;
+        } else if (first.getVoidPart() != null) {
+            samePart = first.getVoidPart() == (wantGift ? BarOrderAdjustDO.VOID_PART_GIFT : BarOrderAdjustDO.VOID_PART_CHARGED);
+        } else {
+            samePart = !wantGift || Boolean.TRUE.equals(first.getFromGift());
+        }
+        if (req.itemId().equals(first.getItemId()) && Integer.valueOf(req.type()).equals(first.getType())
+                && req.quantity() != null && req.quantity() == total && samePart) {
+            return true;
+        }
+        throw exception(REQUEST_ID_REUSED);
+    }
+
+    /**
+     * 退到送出去的那几份时，退的是哪几条赠送：这样酒的赠送记录从最近的往前，每条扣掉已经被退过的（退单记录里 ref_id 指向它的份数），
+     * 还剩几份就从它退几份，直到退够 count 份。调用前这样酒所在的那张单已经锁住；item 是这次改之前的样子。
+     * 先对一遍账：各条赠送还剩的份数加起来，应该正好是这样酒现在送着的份数（item 上的 giftQuantity）。
+     * 对不上，说明以前有退单退掉过送的那几份、却没记退的是哪一条（整改 B 之前的退单都没记）：这时分不清还剩的是哪几条，
+     * 这一次整个记成"退的是送出去的，不知道是哪一条"（ref_id 空），也不冲回谁的额度，免得指错一条、冲回给错的人。
+     * "只退送的"（整改 D）也用它。
+     */
+    private List<GiftPart> reverseGifts(BarOrderItemDO item, int count) {
+        List<BarOrderAdjustDO> logs = adjustMapper.selectList(new LambdaQueryWrapperX<BarOrderAdjustDO>()
+                .eq(BarOrderAdjustDO::getItemId, item.getId()).orderByDesc(BarOrderAdjustDO::getId));
+        // 每条赠送已经被退掉了几份
+        Map<Long, Integer> taken = new HashMap<>();
+        for (BarOrderAdjustDO log : logs) {
+            if (Integer.valueOf(BarOrderAdjustDO.TYPE_VOID).equals(log.getType()) && log.getRefId() != null) {
+                taken.merge(log.getRefId(), nz(log.getQuantity()), Integer::sum);
+            }
+        }
+        // 每条赠送还剩几份，从最近的往前排
+        List<BarOrderAdjustDO> gifts = new ArrayList<>();
+        List<Integer> remains = new ArrayList<>();
+        int remainTotal = 0;
+        for (BarOrderAdjustDO log : logs) {
+            if (!Integer.valueOf(BarOrderAdjustDO.TYPE_GIFT).equals(log.getType())) {
+                continue;
+            }
+            int remain = Math.max(0, nz(log.getQuantity()) - taken.getOrDefault(log.getId(), 0));
+            gifts.add(log);
+            remains.add(remain);
+            remainTotal += remain;
+        }
+        if (remainTotal != nz(item.getGiftQuantity())) {
+            return List.of(new GiftPart(null, count, Math.multiplyExact(item.getUnitPrice(), count)));
+        }
+        List<GiftPart> parts = new ArrayList<>();
+        int left = count;
+        for (int i = 0; i < gifts.size() && left > 0; i++) {
+            int take = Math.min(remains.get(i), left);
+            if (take > 0) {
+                parts.add(new GiftPart(gifts.get(i), take, Math.multiplyExact(item.getUnitPrice(), take)));
+                left -= take;
+            }
+        }
+        if (left > 0) {
+            // 对得上账就退得够（count 不会比送着的多）；万一不够，剩下的同样记成不知道是哪一条
+            parts.add(new GiftPart(null, left, Math.multiplyExact(item.getUnitPrice(), left)));
+        }
+        return parts;
+    }
+
+    /**
+     * 手动赠送占额度：锁住送的人自己那一行（按店铺 + 账号的唯一索引等值锁，只锁这一行），读到的是最新提交的数；
+     * 这一班已经送的 + 这次的超过上限就报错（整个事务回滚，什么都不留）；没超就当场加上。cap 空着是不限，照样记。
+     * 调用前订单、班次都已经按住。held 是空（预览、没有进行中的班）：真送的时候会开一班、从 0 算，这里只判断、不记
+     */
+    private void takeGiftQuota(Long userId, Integer cap, BarShiftLock.Held held, int amount) {
+        BarStaffDO row = lockStaff(userId);
+        int used = row != null && held != null && Objects.equals(row.getGiftShiftId(), held.id()) ? nz(row.getGiftUsed()) : 0;
+        if (cap != null && (long) used + amount > cap) {
+            throw exception(GIFT_CAP_EXCEEDED, BarPermService.yuanText(Math.max(0, cap - used)));
+        }
+        if (row == null || held == null) {
+            // 没有员工那一行的（没分岗位）本来就不能赠送，这里记不下，也不用记
+            return;
+        }
+        staffMapper.update(null, new LambdaUpdateWrapper<BarStaffDO>()
+                .eq(BarStaffDO::getId, row.getId())
+                .set(BarStaffDO::getGiftShiftId, held.id())
+                .set(BarStaffDO::getGiftUsed, Math.addExact(used, amount)));
+    }
+
+    /**
+     * 退掉了送出去的那几份：送在按住的这一班、手动送的（不是按预设优惠送的）、送的人不是店主，就把送的人的额度冲回来。
+     * 冲回的是原来送的那个人的，不是动手退的人的。几个人的按账号编号从小到大锁；送的人那一行记的已经不是这一班了，就不动。
+     * held 是空（预览、没有进行中的班）：送的那一班已经交了，不冲
+     */
+    private void releaseGiftQuota(List<GiftPart> parts, BarShiftLock.Held held) {
+        if (held == null) {
+            return;
+        }
+        TreeMap<Long, Integer> back = new TreeMap<>();
+        for (GiftPart part : parts) {
+            BarOrderAdjustDO gift = part.gift();
+            if (gift == null || gift.getPromoId() != null || !Objects.equals(gift.getShiftId(), held.id())) {
+                continue;
+            }
+            back.merge(gift.getOperatedBy(), part.amount(), Math::addExact);
+        }
+        back.keySet().removeIf(permService::isOwner);
+        for (Map.Entry<Long, Integer> e : back.entrySet()) {
+            BarStaffDO row = lockStaff(e.getKey());
+            if (row == null || !Objects.equals(row.getGiftShiftId(), held.id())) {
+                continue;
+            }
+            staffMapper.update(null, new LambdaUpdateWrapper<BarStaffDO>()
+                    .eq(BarStaffDO::getId, row.getId())
+                    .set(BarStaffDO::getGiftUsed, Math.max(0, nz(row.getGiftUsed()) - e.getValue())));
+        }
+    }
+
+    /** 加锁读某个人的员工那一行（本店的，按店铺 + 账号的唯一索引等值锁）。没有那一行是空 */
+    private BarStaffDO lockStaff(Long userId) {
+        return staffMapper.selectOne(new LambdaQueryWrapperX<BarStaffDO>()
+                .eq(BarStaffDO::getUserId, userId).last("FOR UPDATE"));
+    }
+
+    /**
+     * 一条退单或赠送记录。part 不是空的就是"退掉的是送出去的那几份"。promoName：按预设优惠送的（和退掉这种送的）那条优惠的名字。
+     * afterMade、madeSetBy 只有退单用（见类开头第三部分）。held 是空（预览、没有进行中的班）：班次是空，营业日按现在往前推 6 小时
+     */
+    private static BarOrderAdjustDO newLog(BarOrderItemDO item, int type, int quantity, String reason, Long operator,
+                                           LocalDateTime at, BarShiftLock.Held held, Long promoId, String promoName,
+                                           GiftPart part, boolean afterMade, Long madeSetBy) {
+        BarOrderAdjustDO log = new BarOrderAdjustDO();
+        log.setOrderId(item.getOrderId());
+        log.setBatchId(item.getBatchId());
+        log.setItemId(item.getId());
+        log.setType(type);
+        log.setProductName(item.getProductName());
+        log.setQuantity(quantity);
+        log.setAmount(Math.multiplyExact(item.getUnitPrice(), quantity));
+        log.setReason(reason.trim());
+        log.setOperatedBy(operator);
+        log.setOperatedAt(at);
+        log.setShiftId(held == null ? null : held.id());
+        log.setBizDate(held == null ? BarBizDayService.naturalDate(at) : held.bizDate());
+        log.setPromoId(promoId);
+        log.setPromoName(cutName(promoName));
+        log.setFromGift(part != null);
+        log.setRefId(part == null || part.gift() == null ? null : part.gift().getId());
+        boolean isVoid = type == BarOrderAdjustDO.TYPE_VOID;
+        log.setAfterMade(isVoid && afterMade);
+        log.setMadeSetBy(isVoid ? madeSetBy : null);
+        return log;
+    }
+
+    /** 一条赠送记录是按哪条预设优惠送的：记下的名字；老记录没记名字的，从原因（"优惠：生日赠饮"）里取。手动送的是空 */
+    public static String promoNameOf(BarOrderAdjustDO gift) {
+        if (gift.getPromoName() != null && !gift.getPromoName().isBlank()) {
+            return gift.getPromoName();
+        }
+        return gift.getPromoId() == null ? null : promoNameFromReason(gift.getReason());
+    }
+
+    /** 原因写成"优惠：生日赠饮"的，取出优惠名；不是这样写的回空 */
+    private static String promoNameFromReason(String reason) {
+        if (reason == null || !reason.startsWith(PROMO_REASON)) {
+            return null;
+        }
+        return cutName(reason.substring(PROMO_REASON.length()).trim());
+    }
+
+    /** 优惠名截到 12 个字；空的回空 */
+    private static String cutName(String name) {
+        if (name == null || name.isBlank()) {
+            return null;
+        }
+        String trimmed = name.trim();
+        return trimmed.codePointCount(0, trimmed.length()) <= PROMO_NAME_MAX ? trimmed
+                : trimmed.substring(0, trimmed.offsetByCodePoints(0, PROMO_NAME_MAX));
+    }
+
+    private static int nz(Integer value) {
+        return value == null ? 0 : value;
+    }
+
+    /**
+     * 一次退单或赠送要做的：哪样酒、几份、为什么、退单还是赠送；按预设优惠送的带优惠编号和名字；
+     * 操作编号；退哪种（charged、gift）；改成"未出品"（还没做）
+     */
+    private record Req(Long itemId, Integer quantity, String reason, int type, Long promoId, String promoName,
+                       String requestId, String part, boolean notMade) {
+    }
+
+    /** 做完的结果（预览用）：改之前、改之后的应收，算不算出品后退，几句说明 */
+    private record Outcome(int payableBefore, int payableAfter, boolean afterMade, List<String> notes) {
+    }
+
+    /** 退掉送出去的几份：退的是哪一条赠送（对不上的是空）、几份、按原价多少钱 */
+    private record GiftPart(BarOrderAdjustDO gift, int quantity, int amount) {
+    }
+
+    /** 这一班还能送多少。金额单位都是分 */
+    @Data
+    public static class GiftQuota {
+        /** 岗位的每班上限。空着是不限（店主也是空） */
+        private Integer cap;
+        /** 这一班我手动送出去、还没被退掉的，按原价 */
+        private int used;
+        /** 还能送多少 = cap − used，不小于 0。不限是空 */
+        private Integer left;
+        /** 进行中那一班的营业日。没有进行中的班是空 */
+        private LocalDate bizDate;
+        /** 那一班过了第二天早上 6 点还没交（额度是这几晚合用的） */
+        private boolean overdue;
+    }
+
+    /** 退单、赠送的预览结果。金额单位都是分 */
+    @Data
+    public static class Preview {
+        /** 做得了没有 */
+        private boolean ok;
+        /** 做不了的原因（跟真做时报的那一句一样）。做得了是空 */
+        private String message;
+        /** 改之前的应收 */
+        private Integer payableBefore;
+        /** 改之后的应收 */
+        private Integer payableAfter;
+        /** 这次退单算不算出品后退 */
+        private boolean afterMade;
+        /** 几句说明：出品后退、减免降到 ¥6.80、满减封顶、满减不满 ¥300 */
+        private List<String> notes = new ArrayList<>();
+    }
+
+}

@@ -1,0 +1,73 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>1Kb 标志粗细对比</title>
+<!-- 标志几档粗细摆在一起的样子，给用户挑。跟登录页用的是同一套样式 -->
+<style>
+  body {
+    margin: 0;
+    background: #050506;
+    font-family: -apple-system, 'PingFang SC', 'Helvetica Neue', sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 18px;
+    padding: 28px;
+  }
+  .panel {
+    height: 380px;
+    border-radius: 28px;
+    border: 0.5px solid rgba(255, 255, 255, 0.09);
+    background:
+      radial-gradient(90% 60% at 50% 0%, rgba(255, 255, 255, 0.115) 0%, rgba(255, 255, 255, 0.04) 44%, rgba(255, 255, 255, 0) 74%),
+      #09090a;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    position: relative;
+    overflow: hidden;
+  }
+  .panel::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: url('noise.png') 0 0 / 128px 128px;
+    opacity: 0.42;
+  }
+  .panel img {
+    position: relative;
+    margin-top: 104px;
+    width: auto;
+    height: 84px;
+  }
+  .slogan {
+    position: relative;
+    margin-top: 22px;
+    font-size: 15px;
+    line-height: 22px;
+    font-weight: 300;
+    letter-spacing: 0.3em;
+    padding-left: 0.3em;
+    color: #c9c9d0;
+    white-space: nowrap;
+  }
+  .slogan span + span {
+    margin-left: 0.55em;
+  }
+  .no {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 22px;
+    text-align: center;
+    font-size: 13px;
+    color: #6f6f76;
+  }
+</style>
+<div class="wrap">
+  <div class="panel"><img src="logo-thin.svg" alt="" /><div class="slogan"><span>每一杯</span><span>都算数</span></div><div class="no">现在的</div></div>
+  <div class="panel"><img src="logo-w10.svg" alt="" /><div class="slogan"><span>每一杯</span><span>都算数</span></div><div class="no">1</div></div>
+  <div class="panel"><img src="logo-w14.svg" alt="" /><div class="slogan"><span>每一杯</span><span>都算数</span></div><div class="no">2</div></div>
+  <div class="panel"><img src="logo-w18.svg" alt="" /><div class="slogan"><span>每一杯</span><span>都算数</span></div><div class="no">3</div></div>
+</div>

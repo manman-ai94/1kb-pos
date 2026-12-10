@@ -1,0 +1,426 @@
+/*
+ * 6.2 终极重画：Gemini 原型自己的样式，原样搬过来的（不要手改，重新生成：python3 界面稿/6.2-终极重画/工具/make_tw.py）。
+ * 来源：原型页面里 Tailwind 现场生成的样式（v3.4.17，MIT 许可）加原型自己写的那一段。
+ * 类名里的 [ ] / . # % : ( ) ! , 换成了下划线（小程序不认这些字符）；模板里照原型的类名写，编译时由 vite.config.ts 里的 tw62Classes 换。
+ */
+page, .v62 {
+  --tw-border-spacing-x:0;  --tw-border-spacing-y:0;  --tw-translate-x:0;  --tw-translate-y:0;  --tw-rotate:0;  --tw-skew-x:0;  --tw-skew-y:0;  --tw-scale-x:1;  --tw-scale-y:1;  --tw-pan-x:;  --tw-pan-y:;  --tw-pinch-zoom:;  --tw-scroll-snap-strictness:proximity;  --tw-gradient-from-position:;  --tw-gradient-via-position:;  --tw-gradient-to-position:;  --tw-ordinal:;  --tw-slashed-zero:;  --tw-numeric-figure:;  --tw-numeric-spacing:;  --tw-numeric-fraction:;  --tw-ring-inset:;  --tw-ring-offset-width:0px;  --tw-ring-offset-color:#fff;  --tw-ring-color:rgb(59 130 246 / 0.5);  --tw-ring-offset-shadow:0 0 #0000;  --tw-ring-shadow:0 0 #0000;  --tw-shadow:0 0 #0000;  --tw-shadow-colored:0 0 #0000;  --tw-blur:;  --tw-brightness:;  --tw-contrast:;  --tw-grayscale:;  --tw-hue-rotate:;  --tw-invert:;  --tw-saturate:;  --tw-sepia:;  --tw-drop-shadow:;  --tw-backdrop-blur:;  --tw-backdrop-brightness:;  --tw-backdrop-contrast:;  --tw-backdrop-grayscale:;  --tw-backdrop-hue-rotate:;  --tw-backdrop-invert:;  --tw-backdrop-opacity:;  --tw-backdrop-saturate:;  --tw-backdrop-sepia:;  --tw-contain-size:;  --tw-contain-layout:;  --tw-contain-paint:;  --tw-contain-style:
+}
+.v62 {
+  --bg-void: #060609; --bg-surface: #0F0F14; --silver: #E5E8F0; --platinum: #CFD6E6; --muted: #8E93A4; --crimson: #C4253D; --crimson-soft: #E06478;
+  color: #F3F4F8;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  -webkit-font-smoothing: auto;
+}
+.v62 view, .v62 text, .v62 button, .v62 image, .v62 input, .v62 scroll-view { box-sizing: border-box; border-width: 0; border-style: solid; border-color: #e5e7eb; }
+.v62 button { margin: 0; padding: 0; background: transparent; color: inherit; font: inherit; line-height: inherit; border-radius: 0; text-align: center; }
+.v62 button::after { border: 0; }
+/* 原型里的 <button> 换成了 view：补上按钮本来的排法（跟着内容宽、字上下左右居中）。带 flex / grid / block 这类排法类的，后面的规则会盖过它 */
+/* 看板那条营收脉搏线（v62/PulseChart.vue）：进来时从左到右画出来，照原型 0.8 秒 ease-out */
+.v62 .pulse-reveal { width: 328px; animation: pulseReveal 0.8s ease-out both; }
+@keyframes pulseReveal { from { width: 0; } to { width: 328px; } }
+/* 小程序的 scroll-view 里面还有两层，百分比的最大高度会被一层层再乘一遍（85% 变成 61%，底下一截画不出来）。
+   这几个弹层的上一层就是整屏，百分比换成同样大小的 vh，里面那两层拿到的就是同一个数 */
+.v62 scroll-view.max-h-_82__ { max-height: 82vh; }
+.v62 scroll-view.max-h-_85__ { max-height: 85vh; }
+.v62 scroll-view.max-h-_86__ { max-height: 86vh; }
+/* 输入框：uni 的 input 自带固定的高和 16 号字，这里放开，让它像原型里的原生输入框一样跟着字号、行高和内边距走 */
+.v62 input, .v62 textarea { height: auto; min-height: 0; line-height: inherit; font-size: inherit; color: inherit; }
+.v62 .uni-input-placeholder, .v62 .input-placeholder { color: #9ca3af; }
+/* 网页版：uni 的 input 里面那层真正的输入框，高度跟着行高走（原生输入框就是这样） */
+.v62 .uni-input-input { height: 1lh; }
+/* as-btn：原型的按钮被拉高时里面的内容是上下居中的，所以用"竖着排的弹性盒、居中"（里面的块照常一行行往下排） */
+.v62 .as-btn { display: inline-flex; flex-direction: column; justify-content: center; text-align: center; }
+.v62 .as-btn-c { display: inline-flex; align-items: center; justify-content: center; text-align: center; }
+
+/* ---- 原型自己写的 ---- */
+.v62 .font-serif-bar{ font-family: "Noto Serif SC", "Songti SC", serif; }
+.v62 .font-mono-num, .v62 .font-display{
+      font-family: "Outfit", -apple-system, sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+.v62 .no-scrollbar{ -ms-overflow-style: none; scrollbar-width: none; }
+.v62 .vapor-horizon{
+      position: absolute; top: 0; left: 0; right: 0; height: 220px; pointer-events: none;
+      background: radial-gradient(ellipse 80% 55% at 50% -12%, rgba(196, 37, 61, 0.20), transparent 72%);
+    }
+.v62 .card-metal{
+      background: linear-gradient(165deg, rgba(28, 28, 36, 0.86) 0%, rgba(15, 15, 20, 0.94) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    }
+.v62 .card-crimson{
+      background: linear-gradient(160deg, rgba(196, 37, 61, 0.16) 0%, rgba(16, 13, 18, 0.95) 68%);
+      border: 1px solid rgba(196, 37, 61, 0.34);
+      box-shadow: inset 0 1px 0 rgba(255, 160, 175, 0.14);
+    }
+.v62 .btn-silver{
+      background: linear-gradient(180deg, #F6F7FA 0%, #D2D7E3 100%);
+      color: #060609; font-weight: 600;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.9), 0 4px 14px rgba(0,0,0,0.35);
+      transition: transform 0.12s ease;
+    }
+.v62 .btn-silver:active{ transform: scale(0.97); }
+.v62 .btn-vapor{
+      background: linear-gradient(180deg, #C4253D 0%, #8C1327 100%);
+      color: #FFF5F7; font-weight: 600;
+      border: 1px solid rgba(255, 150, 168, 0.26);
+      box-shadow: inset 0 1px 0 rgba(255, 210, 218, 0.25), 0 6px 18px rgba(196, 37, 61, 0.28);
+      transition: transform 0.12s ease;
+    }
+.v62 .btn-vapor:active{ transform: scale(0.97); }
+.v62 .btn-dark{
+      background: rgba(255, 255, 255, 0.06);
+      color: #CFD2DC;
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      transition: background 0.15s ease, transform 0.12s ease;
+    }
+.v62 .btn-dark:active{ transform: scale(0.97); background: rgba(255,255,255,0.11); }
+.v62 .silver-text{
+      background: linear-gradient(180deg, #FFFFFF 0%, #C6CCD8 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+.v62 .laser-line{
+      height: 1px;
+      background: linear-gradient(90deg, transparent 0%, rgba(196, 37, 61, 0.55) 50%, transparent 100%);
+    }
+.v62 .floating-nav{
+      background: rgba(16, 16, 22, 0.86);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.72);
+    }
+.v62 .fade-in{ animation: fadeIn 0.2s ease-out both; }
+.v62 .sheet-up{ animation: sheetUp 0.22s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.v62 .pulse-draw{ stroke-dasharray: 420; stroke-dashoffset: 420; animation: drawLine 0.8s ease-out forwards; }
+.v62 .bump{ animation: bumpPop 0.22s ease-out; }
+@keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes sheetUp { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes drawLine { to { stroke-dashoffset: 0; } }
+@keyframes bumpPop { 0% { transform: scale(1); } 45% { transform: scale(1.05); } 100% { transform: scale(1); } }
+
+/* ---- Tailwind 生成的 ---- */
+.v62 .pointer-events-none{pointer-events:none}
+.v62 .pointer-events-auto{pointer-events:auto}
+.v62 .fixed{position:fixed}
+.v62 .absolute{position:absolute}
+.v62 .relative{position:relative}
+.v62 .inset-0{inset:0px}
+.v62 .-right-0_5{right:-2px}
+.v62 .-top-0_5{top:-2px}
+.v62 .left-1_2{left:50%}
+.v62 .right-4{right:16px}
+.v62 .top-10{top:40px}
+.v62 .top-12{top:48px}
+.v62 .bottom-5{bottom:20px}
+.v62 .left-5{left:20px}
+.v62 .right-5{right:20px}
+.v62 .z-10{z-index:10}
+.v62 .z-20{z-index:20}
+.v62 .z-30{z-index:30}
+.v62 .z-40{z-index:40}
+.v62 .z-50{z-index:50}
+.v62 .col-span-2{grid-column:span 2 / span 2}
+.v62 .col-span-3{grid-column:span 3 / span 3}
+.v62 .mx-5{margin-left:20px;margin-right:20px}
+.v62 .-mx-2{margin-left:-8px;margin-right:-8px}
+.v62 .mx-auto{margin-left:auto;margin-right:auto}
+.v62 .mb-3{margin-bottom:12px}
+.v62 .mr-2{margin-right:8px}
+.v62 .mt-0_5{margin-top:2px}
+.v62 .mt-1{margin-top:4px}
+.v62 .mt-2{margin-top:8px}
+.v62 .mb-1{margin-bottom:4px}
+.v62 .mb-1_5{margin-bottom:6px}
+.v62 .mb-2{margin-bottom:8px}
+.v62 .ml-1{margin-left:4px}
+.v62 .ml-1_5{margin-left:6px}
+.v62 .ml-2{margin-left:8px}
+.v62 .mt-1_5{margin-top:6px}
+.v62 .mt-2_5{margin-top:10px}
+.v62 .flex{display:flex}
+.v62 .grid{display:grid}
+.v62 .hidden{display:none}
+.v62 .h-1_5{height:6px}
+.v62 .h-2_5{height:10px}
+.v62 .h-3{height:12px}
+.v62 .h-3_5{height:14px}
+.v62 .h-5{height:20px}
+.v62 .h-7{height:28px}
+.v62 .h-8{height:32px}
+.v62 .h-full{height:100%}
+.v62 .h-_112px_{height:112px}
+.v62 .h-_2px_{height:2px}
+.v62 .h-20{height:80px}
+.v62 .h-4{height:16px}
+.v62 .h-44{height:176px}
+.v62 .h-_106px_{height:106px}
+.v62 .max-h-60{max-height:240px}
+.v62 .max-h-_82__{max-height:82%}
+.v62 .max-h-_85__{max-height:85%}
+.v62 .max-h-_86__{max-height:86%}
+.v62 .max-h-_88__{max-height:88%}
+.v62 .w-1_5{width:6px}
+.v62 .w-24{width:96px}
+.v62 .w-3_5{width:14px}
+.v62 .w-3_4{width:75%}
+.v62 .w-5{width:20px}
+.v62 .w-7{width:28px}
+.v62 .w-8{width:32px}
+.v62 .w-_1px_{width:1px}
+.v62 .w-full{width:100%}
+.v62 .w-16{width:64px}
+.v62 .w-20{width:80px}
+.v62 .w-4{width:16px}
+.v62 .w-44{width:176px}
+.v62 .w-6{width:24px}
+.v62 .min-w-0{min-width:0px}
+.v62 .max-w-_540px_{max-width:540px}
+.v62 .max-w-_980px_{max-width:980px}
+.v62 .max-w-_310px_{max-width:310px}
+.v62 .max-w-_320px_{max-width:320px}
+.v62 .max-w-_330px_{max-width:330px}
+.v62 .flex-1{flex:1 1 0%}
+.v62 .shrink-0{flex-shrink:0}
+.v62 .-translate-x-1_2{--tw-translate-x:-50%;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}
+.v62 .transform{transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}
+.v62 .cursor-pointer{cursor:pointer}
+.v62 .select-none{-webkit-user-select:none;user-select:none}
+.v62 .list-disc{list-style-type:disc}
+.v62 .grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}
+.v62 .grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}
+.v62 .grid-cols-7{grid-template-columns:repeat(7, minmax(0, 1fr))}
+.v62 .flex-col{flex-direction:column}
+.v62 .flex-wrap{flex-wrap:wrap}
+.v62 .content-start{align-content:flex-start}
+.v62 .items-start{align-items:flex-start}
+.v62 .items-center{align-items:center}
+.v62 .items-baseline{align-items:baseline}
+.v62 .justify-start{justify-content:flex-start}
+.v62 .justify-end{justify-content:flex-end}
+.v62 .justify-center{justify-content:center}
+.v62 .justify-between{justify-content:space-between}
+.v62 .justify-around{justify-content:space-around}
+.v62 .gap-1{gap:4px}
+.v62 .gap-1_5{gap:6px}
+.v62 .gap-2{gap:8px}
+.v62 .gap-2_5{gap:10px}
+.v62 .gap-4{gap:16px}
+.v62 .gap-3{gap:12px}
+.v62 .space-y-1 > view + view, .v62 .space-y-1 > view + text, .v62 .space-y-1 > view + input, .v62 .space-y-1 > view + textarea, .v62 .space-y-1 > view + scroll-view, .v62 .space-y-1 > view + image, .v62 .space-y-1 > text + view, .v62 .space-y-1 > text + text, .v62 .space-y-1 > text + input, .v62 .space-y-1 > text + textarea, .v62 .space-y-1 > text + scroll-view, .v62 .space-y-1 > text + image, .v62 .space-y-1 > input + view, .v62 .space-y-1 > input + text, .v62 .space-y-1 > input + input, .v62 .space-y-1 > input + textarea, .v62 .space-y-1 > input + scroll-view, .v62 .space-y-1 > input + image, .v62 .space-y-1 > textarea + view, .v62 .space-y-1 > textarea + text, .v62 .space-y-1 > textarea + input, .v62 .space-y-1 > textarea + textarea, .v62 .space-y-1 > textarea + scroll-view, .v62 .space-y-1 > textarea + image, .v62 .space-y-1 > scroll-view + view, .v62 .space-y-1 > scroll-view + text, .v62 .space-y-1 > scroll-view + input, .v62 .space-y-1 > scroll-view + textarea, .v62 .space-y-1 > scroll-view + scroll-view, .v62 .space-y-1 > scroll-view + image, .v62 .space-y-1 > image + view, .v62 .space-y-1 > image + text, .v62 .space-y-1 > image + input, .v62 .space-y-1 > image + textarea, .v62 .space-y-1 > image + scroll-view, .v62 .space-y-1 > image + image{margin-top:4px}
+.v62 .space-y-2 > view + view, .v62 .space-y-2 > view + text, .v62 .space-y-2 > view + input, .v62 .space-y-2 > view + textarea, .v62 .space-y-2 > view + scroll-view, .v62 .space-y-2 > view + image, .v62 .space-y-2 > text + view, .v62 .space-y-2 > text + text, .v62 .space-y-2 > text + input, .v62 .space-y-2 > text + textarea, .v62 .space-y-2 > text + scroll-view, .v62 .space-y-2 > text + image, .v62 .space-y-2 > input + view, .v62 .space-y-2 > input + text, .v62 .space-y-2 > input + input, .v62 .space-y-2 > input + textarea, .v62 .space-y-2 > input + scroll-view, .v62 .space-y-2 > input + image, .v62 .space-y-2 > textarea + view, .v62 .space-y-2 > textarea + text, .v62 .space-y-2 > textarea + input, .v62 .space-y-2 > textarea + textarea, .v62 .space-y-2 > textarea + scroll-view, .v62 .space-y-2 > textarea + image, .v62 .space-y-2 > scroll-view + view, .v62 .space-y-2 > scroll-view + text, .v62 .space-y-2 > scroll-view + input, .v62 .space-y-2 > scroll-view + textarea, .v62 .space-y-2 > scroll-view + scroll-view, .v62 .space-y-2 > scroll-view + image, .v62 .space-y-2 > image + view, .v62 .space-y-2 > image + text, .v62 .space-y-2 > image + input, .v62 .space-y-2 > image + textarea, .v62 .space-y-2 > image + scroll-view, .v62 .space-y-2 > image + image{margin-top:8px}
+.v62 .space-y-3 > view + view, .v62 .space-y-3 > view + text, .v62 .space-y-3 > view + input, .v62 .space-y-3 > view + textarea, .v62 .space-y-3 > view + scroll-view, .v62 .space-y-3 > view + image, .v62 .space-y-3 > text + view, .v62 .space-y-3 > text + text, .v62 .space-y-3 > text + input, .v62 .space-y-3 > text + textarea, .v62 .space-y-3 > text + scroll-view, .v62 .space-y-3 > text + image, .v62 .space-y-3 > input + view, .v62 .space-y-3 > input + text, .v62 .space-y-3 > input + input, .v62 .space-y-3 > input + textarea, .v62 .space-y-3 > input + scroll-view, .v62 .space-y-3 > input + image, .v62 .space-y-3 > textarea + view, .v62 .space-y-3 > textarea + text, .v62 .space-y-3 > textarea + input, .v62 .space-y-3 > textarea + textarea, .v62 .space-y-3 > textarea + scroll-view, .v62 .space-y-3 > textarea + image, .v62 .space-y-3 > scroll-view + view, .v62 .space-y-3 > scroll-view + text, .v62 .space-y-3 > scroll-view + input, .v62 .space-y-3 > scroll-view + textarea, .v62 .space-y-3 > scroll-view + scroll-view, .v62 .space-y-3 > scroll-view + image, .v62 .space-y-3 > image + view, .v62 .space-y-3 > image + text, .v62 .space-y-3 > image + input, .v62 .space-y-3 > image + textarea, .v62 .space-y-3 > image + scroll-view, .v62 .space-y-3 > image + image{margin-top:12px}
+.v62 .space-y-4 > view + view, .v62 .space-y-4 > view + text, .v62 .space-y-4 > view + input, .v62 .space-y-4 > view + textarea, .v62 .space-y-4 > view + scroll-view, .v62 .space-y-4 > view + image, .v62 .space-y-4 > text + view, .v62 .space-y-4 > text + text, .v62 .space-y-4 > text + input, .v62 .space-y-4 > text + textarea, .v62 .space-y-4 > text + scroll-view, .v62 .space-y-4 > text + image, .v62 .space-y-4 > input + view, .v62 .space-y-4 > input + text, .v62 .space-y-4 > input + input, .v62 .space-y-4 > input + textarea, .v62 .space-y-4 > input + scroll-view, .v62 .space-y-4 > input + image, .v62 .space-y-4 > textarea + view, .v62 .space-y-4 > textarea + text, .v62 .space-y-4 > textarea + input, .v62 .space-y-4 > textarea + textarea, .v62 .space-y-4 > textarea + scroll-view, .v62 .space-y-4 > textarea + image, .v62 .space-y-4 > scroll-view + view, .v62 .space-y-4 > scroll-view + text, .v62 .space-y-4 > scroll-view + input, .v62 .space-y-4 > scroll-view + textarea, .v62 .space-y-4 > scroll-view + scroll-view, .v62 .space-y-4 > scroll-view + image, .v62 .space-y-4 > image + view, .v62 .space-y-4 > image + text, .v62 .space-y-4 > image + input, .v62 .space-y-4 > image + textarea, .v62 .space-y-4 > image + scroll-view, .v62 .space-y-4 > image + image{margin-top:16px}
+.v62 .space-y-1_5 > view + view, .v62 .space-y-1_5 > view + text, .v62 .space-y-1_5 > view + input, .v62 .space-y-1_5 > view + textarea, .v62 .space-y-1_5 > view + scroll-view, .v62 .space-y-1_5 > view + image, .v62 .space-y-1_5 > text + view, .v62 .space-y-1_5 > text + text, .v62 .space-y-1_5 > text + input, .v62 .space-y-1_5 > text + textarea, .v62 .space-y-1_5 > text + scroll-view, .v62 .space-y-1_5 > text + image, .v62 .space-y-1_5 > input + view, .v62 .space-y-1_5 > input + text, .v62 .space-y-1_5 > input + input, .v62 .space-y-1_5 > input + textarea, .v62 .space-y-1_5 > input + scroll-view, .v62 .space-y-1_5 > input + image, .v62 .space-y-1_5 > textarea + view, .v62 .space-y-1_5 > textarea + text, .v62 .space-y-1_5 > textarea + input, .v62 .space-y-1_5 > textarea + textarea, .v62 .space-y-1_5 > textarea + scroll-view, .v62 .space-y-1_5 > textarea + image, .v62 .space-y-1_5 > scroll-view + view, .v62 .space-y-1_5 > scroll-view + text, .v62 .space-y-1_5 > scroll-view + input, .v62 .space-y-1_5 > scroll-view + textarea, .v62 .space-y-1_5 > scroll-view + scroll-view, .v62 .space-y-1_5 > scroll-view + image, .v62 .space-y-1_5 > image + view, .v62 .space-y-1_5 > image + text, .v62 .space-y-1_5 > image + input, .v62 .space-y-1_5 > image + textarea, .v62 .space-y-1_5 > image + scroll-view, .v62 .space-y-1_5 > image + image{margin-top:6px}
+.v62 .space-y-2_5 > view + view, .v62 .space-y-2_5 > view + text, .v62 .space-y-2_5 > view + input, .v62 .space-y-2_5 > view + textarea, .v62 .space-y-2_5 > view + scroll-view, .v62 .space-y-2_5 > view + image, .v62 .space-y-2_5 > text + view, .v62 .space-y-2_5 > text + text, .v62 .space-y-2_5 > text + input, .v62 .space-y-2_5 > text + textarea, .v62 .space-y-2_5 > text + scroll-view, .v62 .space-y-2_5 > text + image, .v62 .space-y-2_5 > input + view, .v62 .space-y-2_5 > input + text, .v62 .space-y-2_5 > input + input, .v62 .space-y-2_5 > input + textarea, .v62 .space-y-2_5 > input + scroll-view, .v62 .space-y-2_5 > input + image, .v62 .space-y-2_5 > textarea + view, .v62 .space-y-2_5 > textarea + text, .v62 .space-y-2_5 > textarea + input, .v62 .space-y-2_5 > textarea + textarea, .v62 .space-y-2_5 > textarea + scroll-view, .v62 .space-y-2_5 > textarea + image, .v62 .space-y-2_5 > scroll-view + view, .v62 .space-y-2_5 > scroll-view + text, .v62 .space-y-2_5 > scroll-view + input, .v62 .space-y-2_5 > scroll-view + textarea, .v62 .space-y-2_5 > scroll-view + scroll-view, .v62 .space-y-2_5 > scroll-view + image, .v62 .space-y-2_5 > image + view, .v62 .space-y-2_5 > image + text, .v62 .space-y-2_5 > image + input, .v62 .space-y-2_5 > image + textarea, .v62 .space-y-2_5 > image + scroll-view, .v62 .space-y-2_5 > image + image{margin-top:10px}
+.v62 .space-y-3_5 > view + view, .v62 .space-y-3_5 > view + text, .v62 .space-y-3_5 > view + input, .v62 .space-y-3_5 > view + textarea, .v62 .space-y-3_5 > view + scroll-view, .v62 .space-y-3_5 > view + image, .v62 .space-y-3_5 > text + view, .v62 .space-y-3_5 > text + text, .v62 .space-y-3_5 > text + input, .v62 .space-y-3_5 > text + textarea, .v62 .space-y-3_5 > text + scroll-view, .v62 .space-y-3_5 > text + image, .v62 .space-y-3_5 > input + view, .v62 .space-y-3_5 > input + text, .v62 .space-y-3_5 > input + input, .v62 .space-y-3_5 > input + textarea, .v62 .space-y-3_5 > input + scroll-view, .v62 .space-y-3_5 > input + image, .v62 .space-y-3_5 > textarea + view, .v62 .space-y-3_5 > textarea + text, .v62 .space-y-3_5 > textarea + input, .v62 .space-y-3_5 > textarea + textarea, .v62 .space-y-3_5 > textarea + scroll-view, .v62 .space-y-3_5 > textarea + image, .v62 .space-y-3_5 > scroll-view + view, .v62 .space-y-3_5 > scroll-view + text, .v62 .space-y-3_5 > scroll-view + input, .v62 .space-y-3_5 > scroll-view + textarea, .v62 .space-y-3_5 > scroll-view + scroll-view, .v62 .space-y-3_5 > scroll-view + image, .v62 .space-y-3_5 > image + view, .v62 .space-y-3_5 > image + text, .v62 .space-y-3_5 > image + input, .v62 .space-y-3_5 > image + textarea, .v62 .space-y-3_5 > image + scroll-view, .v62 .space-y-3_5 > image + image{margin-top:14px}
+.v62 .space-y-5 > view + view, .v62 .space-y-5 > view + text, .v62 .space-y-5 > view + input, .v62 .space-y-5 > view + textarea, .v62 .space-y-5 > view + scroll-view, .v62 .space-y-5 > view + image, .v62 .space-y-5 > text + view, .v62 .space-y-5 > text + text, .v62 .space-y-5 > text + input, .v62 .space-y-5 > text + textarea, .v62 .space-y-5 > text + scroll-view, .v62 .space-y-5 > text + image, .v62 .space-y-5 > input + view, .v62 .space-y-5 > input + text, .v62 .space-y-5 > input + input, .v62 .space-y-5 > input + textarea, .v62 .space-y-5 > input + scroll-view, .v62 .space-y-5 > input + image, .v62 .space-y-5 > textarea + view, .v62 .space-y-5 > textarea + text, .v62 .space-y-5 > textarea + input, .v62 .space-y-5 > textarea + textarea, .v62 .space-y-5 > textarea + scroll-view, .v62 .space-y-5 > textarea + image, .v62 .space-y-5 > scroll-view + view, .v62 .space-y-5 > scroll-view + text, .v62 .space-y-5 > scroll-view + input, .v62 .space-y-5 > scroll-view + textarea, .v62 .space-y-5 > scroll-view + scroll-view, .v62 .space-y-5 > scroll-view + image, .v62 .space-y-5 > image + view, .v62 .space-y-5 > image + text, .v62 .space-y-5 > image + input, .v62 .space-y-5 > image + textarea, .v62 .space-y-5 > image + scroll-view, .v62 .space-y-5 > image + image{margin-top:20px}
+.v62 .overflow-hidden{overflow:hidden}
+.v62 .overflow-visible{overflow:visible}
+.v62 .overflow-x-auto{overflow-x:auto}
+.v62 .overflow-y-auto{overflow-y:auto}
+.v62 .truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.v62 .whitespace-nowrap{white-space:nowrap}
+.v62 .rounded-2xl{border-radius:16px}
+.v62 .rounded-_1px_{border-radius:1px}
+.v62 .rounded-_3px_{border-radius:3px}
+.v62 .rounded-full{border-radius:9999px}
+.v62 .rounded-lg{border-radius:8px}
+.v62 .rounded-xl{border-radius:12px}
+.v62 .rounded{border-radius:4px}
+.v62 .rounded-_18px_{border-radius:18px}
+.v62 .rounded-_24px_{border-radius:24px}
+.v62 .rounded-_26px_{border-radius:26px}
+.v62 .rounded-_28px_{border-radius:28px}
+.v62 .rounded-t-_28px_{border-top-left-radius:28px;border-top-right-radius:28px}
+.v62 .border{border-style:solid;border-width:1px}
+.v62 .border-2{border-style:solid;border-width:2px}
+.v62 .border-b{border-style:solid;border-bottom-width:1px}
+.v62 .border-l{border-style:solid;border-left-width:1px}
+.v62 .border-r{border-style:solid;border-right-width:1px}
+.v62 .border-r-2{border-style:solid;border-right-width:2px}
+.v62 .border-t{border-style:solid;border-top-width:1px}
+.v62 .border-dashed{border-style:dashed}
+.v62 .border-__C4253D__40{border-color:rgb(196 37 61 / 0.4)}
+.v62 .border-white_40{border-color:rgb(255 255 255 / 0.4)}
+.v62 .border-white_85{border-color:rgb(255 255 255 / 0.85)}
+.v62 .border-white__0_06_{border-color:rgb(255 255 255 / 0.06)}
+.v62 .border-white__0_08_{border-color:rgb(255 255 255 / 0.08)}
+.v62 .border-white__0_09_{border-color:rgb(255 255 255 / 0.09)}
+.v62 .border-white__0_12_{border-color:rgb(255 255 255 / 0.12)}
+.v62 .border-white__0_14_{border-color:rgb(255 255 255 / 0.14)}
+.v62 .border-white__0_1_{border-color:rgb(255 255 255 / 0.1)}
+.v62 .border-__C4253D_{--tw-border-opacity:1;border-color:rgb(196 37 61 / var(--tw-border-opacity, 1))}
+.v62 .border-white__0_16_{border-color:rgb(255 255 255 / 0.16)}
+.v62 .border-__111115_{--tw-border-opacity:1;border-color:rgb(17 17 21 / var(--tw-border-opacity, 1))}
+.v62 .border-__C4253D__30{border-color:rgb(196 37 61 / 0.3)}
+.v62 .border-__C4253D__35{border-color:rgb(196 37 61 / 0.35)}
+.v62 .border-__C4253D__60{border-color:rgb(196 37 61 / 0.6)}
+.v62 .border-white_30{border-color:rgb(255 255 255 / 0.3)}
+.v62 .border-white__0_05_{border-color:rgb(255 255 255 / 0.05)}
+.v62 .border-white__0_07_{border-color:rgb(255 255 255 / 0.07)}
+.v62 .border-white__0_11_{border-color:rgb(255 255 255 / 0.11)}
+.v62 .bg-__0C0C11_{--tw-bg-opacity:1;background-color:rgb(12 12 17 / var(--tw-bg-opacity, 1))}
+.v62 .bg-__101015_{--tw-bg-opacity:1;background-color:rgb(16 16 21 / var(--tw-bg-opacity, 1))}
+.v62 .bg-__14141B_{--tw-bg-opacity:1;background-color:rgb(20 20 27 / var(--tw-bg-opacity, 1))}
+.v62 .bg-__181820__95{background-color:rgb(24 24 32 / 0.95)}
+.v62 .bg-__C4253D_{--tw-bg-opacity:1;background-color:rgb(196 37 61 / var(--tw-bg-opacity, 1))}
+.v62 .bg-__E5E8F0_{--tw-bg-opacity:1;background-color:rgb(229 232 240 / var(--tw-bg-opacity, 1))}
+.v62 .bg-black{--tw-bg-opacity:1;background-color:rgb(0 0 0 / var(--tw-bg-opacity, 1))}
+.v62 .bg-black_55{background-color:rgb(0 0 0 / 0.55)}
+.v62 .bg-black_75{background-color:rgb(0 0 0 / 0.75)}
+.v62 .bg-white{--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1))}
+.v62 .bg-white_20{background-color:rgb(255 255 255 / 0.2)}
+.v62 .bg-__0B0B0F_{--tw-bg-opacity:1;background-color:rgb(11 11 15 / var(--tw-bg-opacity, 1))}
+.v62 .bg-__101016_{--tw-bg-opacity:1;background-color:rgb(16 16 22 / var(--tw-bg-opacity, 1))}
+.v62 .bg-__CFD6E6_{--tw-bg-opacity:1;background-color:rgb(207 214 230 / var(--tw-bg-opacity, 1))}
+.v62 .bg-white__0_05_{background-color:rgb(255 255 255 / 0.05)}
+.v62 .bg-white__0_08_{background-color:rgb(255 255 255 / 0.08)}
+.v62 .bg-white__0_1_{background-color:rgb(255 255 255 / 0.1)}
+.v62 .bg-__08080C_{--tw-bg-opacity:1;background-color:rgb(8 8 12 / var(--tw-bg-opacity, 1))}
+.v62 .bg-__09090D_{--tw-bg-opacity:1;background-color:rgb(9 9 13 / var(--tw-bg-opacity, 1))}
+.v62 .bg-__0A0A0E_{--tw-bg-opacity:1;background-color:rgb(10 10 14 / var(--tw-bg-opacity, 1))}
+.v62 .bg-__0B0B10_{--tw-bg-opacity:1;background-color:rgb(11 11 16 / var(--tw-bg-opacity, 1))}
+.v62 .bg-__111115_{--tw-bg-opacity:1;background-color:rgb(17 17 21 / var(--tw-bg-opacity, 1))}
+.v62 .bg-__13131A_{--tw-bg-opacity:1;background-color:rgb(19 19 26 / var(--tw-bg-opacity, 1))}
+.v62 .bg-__C4253D__10{background-color:rgb(196 37 61 / 0.1)}
+.v62 .bg-__C4253D__15{background-color:rgb(196 37 61 / 0.15)}
+.v62 .bg-__C4253D__20{background-color:rgb(196 37 61 / 0.2)}
+.v62 .bg-__C4253D__25{background-color:rgb(196 37 61 / 0.25)}
+.v62 .bg-black_10{background-color:rgb(0 0 0 / 0.1)}
+.v62 .bg-black_30{background-color:rgb(0 0 0 / 0.3)}
+.v62 .bg-black_40{background-color:rgb(0 0 0 / 0.4)}
+.v62 .bg-black_5{background-color:rgb(0 0 0 / 0.05)}
+.v62 .bg-black_80{background-color:rgb(0 0 0 / 0.8)}
+.v62 .bg-black_85{background-color:rgb(0 0 0 / 0.85)}
+.v62 .bg-transparent{background-color:transparent}
+.v62 .bg-white__0_03_{background-color:rgb(255 255 255 / 0.03)}
+.v62 .bg-white__0_04_{background-color:rgb(255 255 255 / 0.04)}
+.v62 .bg-white__0_06_{background-color:rgb(255 255 255 / 0.06)}
+.v62 .bg-white__0_09_{background-color:rgb(255 255 255 / 0.09)}
+.v62 .bg-white__0_14_{background-color:rgb(255 255 255 / 0.14)}
+.v62 .p-0_5{padding:2px}
+.v62 .p-4{padding:16px}
+.v62 .p-6{padding:24px}
+.v62 .p-_1px_{padding:1px}
+.v62 .p-1_5{padding:6px}
+.v62 .p-2_5{padding:10px}
+.v62 .p-3_5{padding:14px}
+.v62 .p-2{padding:8px}
+.v62 .p-3{padding:12px}
+.v62 .p-5{padding:20px}
+.v62 .px-1{padding-left:4px;padding-right:4px}
+.v62 .px-2{padding-left:8px;padding-right:8px}
+.v62 .px-2_5{padding-left:10px;padding-right:10px}
+.v62 .px-3{padding-left:12px;padding-right:12px}
+.v62 .px-3_5{padding-left:14px;padding-right:14px}
+.v62 .px-5{padding-left:20px;padding-right:20px}
+.v62 .px-6{padding-left:24px;padding-right:24px}
+.v62 .py-1{padding-top:4px;padding-bottom:4px}
+.v62 .py-1_5{padding-top:6px;padding-bottom:6px}
+.v62 .py-2{padding-top:8px;padding-bottom:8px}
+.v62 .py-2_5{padding-top:10px;padding-bottom:10px}
+.v62 .py-3{padding-top:12px;padding-bottom:12px}
+.v62 .py-4{padding-top:16px;padding-bottom:16px}
+.v62 .px-1_5{padding-left:6px;padding-right:6px}
+.v62 .py-0_5{padding-top:2px;padding-bottom:2px}
+.v62 .py-3_5{padding-top:14px;padding-bottom:14px}
+.v62 .px-4{padding-left:16px;padding-right:16px}
+.v62 .py-10{padding-top:40px;padding-bottom:40px}
+.v62 .py-6{padding-top:24px;padding-bottom:24px}
+.v62 .py-8{padding-top:32px;padding-bottom:32px}
+.v62 .pb-1{padding-bottom:4px}
+.v62 .pb-4{padding-bottom:16px}
+.v62 .pl-2{padding-left:8px}
+.v62 .pl-4{padding-left:16px}
+.v62 .pr-1{padding-right:4px}
+.v62 .pt-1{padding-top:4px}
+.v62 .pt-3{padding-top:12px}
+.v62 .pb-1_5{padding-bottom:6px}
+.v62 .pb-2{padding-bottom:8px}
+.v62 .pb-6{padding-bottom:24px}
+.v62 .pl-3{padding-left:12px}
+.v62 .pr-28{padding-right:112px}
+.v62 .pt-2_5{padding-top:10px}
+.v62 .pb-2_5{padding-bottom:10px}
+.v62 .pb-24{padding-bottom:96px}
+.v62 .pb-28{padding-bottom:112px}
+.v62 .pb-3{padding-bottom:12px}
+.v62 .pb-7{padding-bottom:28px}
+.v62 .pb-8{padding-bottom:32px}
+.v62 .pt-2{padding-top:8px}
+.v62 .pt-5{padding-top:20px}
+.v62 .text-left{text-align:left}
+.v62 .text-center{text-align:center}
+.v62 .text-right{text-align:right}
+.v62 .text-_10px_{font-size:10px}
+.v62 .text-_11px_{font-size:11px}
+.v62 .text-_12px_{font-size:12px}
+.v62 .text-base{font-size:16px;line-height:24px}
+.v62 .text-xs{font-size:12px;line-height:16px}
+.v62 .text-_17px_{font-size:17px}
+.v62 .text-_26px_{font-size:26px}
+.v62 .text-_9px_{font-size:9px}
+.v62 .text-2xl{font-size:24px;line-height:32px}
+.v62 .text-3xl{font-size:30px;line-height:36px}
+.v62 .text-4xl{font-size:36px;line-height:40px}
+.v62 .text-_13px_{font-size:13px}
+.v62 .text-_15px_{font-size:15px}
+.v62 .text-_24px_{font-size:24px}
+.v62 .text-_36px_{font-size:36px}
+.v62 .text-lg{font-size:18px;line-height:28px}
+.v62 .text-sm{font-size:14px;line-height:20px}
+.v62 .text-xl{font-size:20px;line-height:28px}
+.v62 .font-bold{font-weight:700}
+.v62 .font-medium{font-weight:500}
+.v62 .font-semibold{font-weight:600}
+.v62 .tabular-nums{--tw-numeric-spacing:tabular-nums;font-variant-numeric:var(--tw-ordinal) var(--tw-slashed-zero) var(--tw-numeric-figure) var(--tw-numeric-spacing) var(--tw-numeric-fraction)}
+.v62 .leading-relaxed{line-height:1.625}
+.v62 .leading-none{line-height:1}
+.v62 .leading-snug{line-height:1.375}
+.v62 .leading-tight{line-height:1.25}
+.v62 .tracking-wide{letter-spacing:0.025em}
+.v62 .tracking-widest{letter-spacing:0.1em}
+.v62 .tracking-_0_22em_{letter-spacing:0.22em}
+.v62 .tracking-_0_2em_{letter-spacing:0.2em}
+.v62 .text-__060609_{--tw-text-opacity:1;color:rgb(6 6 9 / var(--tw-text-opacity, 1))}
+.v62 .text-__8E93A4_{--tw-text-opacity:1;color:rgb(142 147 164 / var(--tw-text-opacity, 1))}
+.v62 .text-__B4B8C7_{--tw-text-opacity:1;color:rgb(180 184 199 / var(--tw-text-opacity, 1))}
+.v62 .text-__CFD2DC_{--tw-text-opacity:1;color:rgb(207 210 220 / var(--tw-text-opacity, 1))}
+.v62 .text-__F3F4F8_{--tw-text-opacity:1;color:rgb(243 244 248 / var(--tw-text-opacity, 1))}
+.v62 .text-white{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}
+.v62 .text-white_90{color:rgb(255 255 255 / 0.9)}
+.v62 .text-__525668_{--tw-text-opacity:1;color:rgb(82 86 104 / var(--tw-text-opacity, 1))}
+.v62 .text-__6A6E80_{--tw-text-opacity:1;color:rgb(106 110 128 / var(--tw-text-opacity, 1))}
+.v62 .text-__CFD6E6_{--tw-text-opacity:1;color:rgb(207 214 230 / var(--tw-text-opacity, 1))}
+.v62 .text-__E06478_{--tw-text-opacity:1;color:rgb(224 100 120 / var(--tw-text-opacity, 1))}
+.v62 .text-__E5E8F0_{--tw-text-opacity:1;color:rgb(229 232 240 / var(--tw-text-opacity, 1))}
+.v62 .text-__060609__70{color:rgb(6 6 9 / 0.7)}
+.v62 .text-__09090D_{--tw-text-opacity:1;color:rgb(9 9 13 / var(--tw-text-opacity, 1))}
+.v62 .text-__111115_{--tw-text-opacity:1;color:rgb(17 17 21 / var(--tw-text-opacity, 1))}
+.v62 .underline{-webkit-text-decoration-line:underline;text-decoration-line:underline}
+.v62 .line-through{-webkit-text-decoration-line:line-through;text-decoration-line:line-through}
+.v62 .underline-offset-2{text-underline-offset:2px}
+.v62 .opacity-0{opacity:0}
+.v62 .opacity-45{opacity:0.45}
+.v62 .opacity-50{opacity:0.5}
+.v62 .shadow-2xl{--tw-shadow:0 25px 50px -12px rgb(0 0 0 / 0.25);--tw-shadow-colored:0 25px 50px -12px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}
+.v62 .outline-none{outline:2px solid transparent;outline-offset:2px}
+.v62 .backdrop-blur-md{--tw-backdrop-blur:blur(12px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}
+.v62 .backdrop-blur-sm{--tw-backdrop-blur:blur(4px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}
+.v62 .transition-all{transition-property:all;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}
+.v62 .transition-colors{transition-property:color, background-color, border-color, fill, stroke, -webkit-text-decoration-color;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, -webkit-text-decoration-color;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}
+.v62 .transition-transform{transition-property:transform;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}
+.v62 .duration-200{transition-duration:200ms}
+.v62 .ease-out{transition-timing-function:cubic-bezier(0, 0, 0.2, 1)}
+.v62 .last_border-0:last-child{border-style:solid;border-width:0px}
+.v62 .hover_bg-__1C1C25_:hover{--tw-bg-opacity:1;background-color:rgb(28 28 37 / var(--tw-bg-opacity, 1))}
+.v62 .hover_text-__F3F4F8_:hover{--tw-text-opacity:1;color:rgb(243 244 248 / var(--tw-text-opacity, 1))}
+.v62 .active_scale-_0_98_:active{--tw-scale-x:0.98;--tw-scale-y:0.98;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}
+.v62 .active_scale-_0_99_:active{--tw-scale-x:0.99;--tw-scale-y:0.99;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}
+@media (min-width: 640px){.v62 .sm_block{display:block}}
+@media (min-width: 768px){.v62 .md_py-4{padding-top:16px;padding-bottom:16px}}

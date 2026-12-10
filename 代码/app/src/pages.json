@@ -1,0 +1,33 @@
+{
+	"pages": [
+		{ "path": "pages/home/index", "style": { "navigationStyle": "custom" } },
+		{ "path": "pages/login/index", "style": { "navigationStyle": "custom" } },
+		{ "path": "pages/order/index", "style": { "navigationStyle": "custom" } },
+		{ "path": "pages/pay/index", "style": { "navigationStyle": "custom" } },
+		{ "path": "pages/orders/index", "style": { "navigationStyle": "custom" } },
+		{ "path": "pages/shift/index", "style": { "navigationStyle": "custom" } },
+		{ "path": "pages/output/index", "style": { "navigationStyle": "custom" } },
+		{ "path": "pages/soldout/index", "style": { "navigationStyle": "custom" } },
+		{ "path": "pages/password/index", "style": { "navigationStyle": "custom" } },
+		{ "path": "pages/mine/index", "style": { "navigationStyle": "custom" } },
+		{ "path": "pages/myperf/index", "style": { "navigationStyle": "custom" } },
+		{ "path": "pages/wine/index", "style": { "navigationStyle": "custom" } },
+		{ "path": "pages/ledger/index", "style": { "navigationStyle": "custom" } },
+		{ "path": "pages/perf/index", "style": { "navigationStyle": "custom" } },
+    // 对照页（原型的演示数据，跟 Gemini 原型并排比用）只编进网页版，小程序、App 的包里没有
+    // #ifdef H5
+    { "path": "pages/demo62/index", "style": { "navigationStyle": "custom" } },
+    // #endif
+    { "path": "pages/live62/index", "style": { "navigationStyle": "custom" } },
+    { "path": "pages/guest/index", "style": { "navigationStyle": "custom" } }
+	],
+	"globalStyle": {
+		"navigationStyle": "custom",
+		"navigationBarTextStyle": "white",
+		"navigationBarTitleText": "1Kb",
+		"navigationBarBackgroundColor": "#060609",
+		"backgroundColor": "#060609",
+		"backgroundColorTop": "#060609",
+		"backgroundColorBottom": "#060609"
+	}
+}

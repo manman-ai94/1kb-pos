@@ -1,0 +1,66 @@
+package cn.iocoder.yudao.module.bar.dal.dataobject;
+
+import cn.iocoder.yudao.framework.mybatis.core.dataobject.BaseDO;
+import com.baomidou.mybatisplus.annotation.TableField;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
+
+import java.time.LocalDateTime;
+import java.util.List;
+
+/**
+ * 提成规则的一版。每保存一次新增一条，旧的不改不删；一张单按它结清那一刻生效的那一版算。
+ */
+@TableName(value = "bar_commission_rule", autoResultMap = true)
+@Data
+@EqualsAndHashCode(callSuper = true)
+public class BarCommissionRuleDO extends BaseDO {
+
+    @TableId
+    private Long id;
+    /** 全店统一比例，万分之几：500 就是 5% */
+    private Integer rateBp;
+    /** 指定酒款每卖一份提多少。在这里的酒款不再按比例算 */
+    @TableField(typeHandler = JacksonTypeHandler.class)
+    private List<Fixed> products;
+    /**
+     * 团购套餐每份提多少（整改 C）。在这里的套餐按份给，不按比例算；没在这里的套餐，它分到的业绩按全店比例算。
+     * 套餐里的杯不算任何提成（哪怕那款酒在 products 里）。老规则是空，等于"没有单设的套餐"
+     */
+    @TableField(typeHandler = JacksonTypeHandler.class)
+    private List<FixedSet> groupons;
+    /** 这个时刻和之后结清的单按这一版算 */
+    private LocalDateTime effectiveFrom;
+    /**
+     * 这一版是第一次设规则时选了"本月已结的单也算"的（整改 D）：生效时间提前到本月营业日 1 号起最早开的那一班的开班时间，
+     * 本月前面结的单也按它算提成。只有第一版可能是 true
+     */
+    private Boolean backdated;
+    private Long savedBy;
+
+    /** 一款指定酒款 */
+    @Data
+    public static class Fixed {
+        private Long productId;
+        /** 保存规则时的酒名。酒单上这款酒后来删了，也还认得出是哪款 */
+        private String name;
+        /** 每卖一份提多少，单位：分。填 0 就是这款酒不算提成 */
+        private Integer amount;
+    }
+
+    /** 一个单设了提成的团购套餐 */
+    @Data
+    public static class FixedSet {
+        private Long grouponId;
+        /** 保存规则时套餐的名字。套餐后来删了，也还认得出是哪个 */
+        private String name;
+        /** 保存规则时套餐的平台：1 美团 2 抖音 */
+        private Integer platform;
+        /** 每卖一份提多少，单位：分。填 0 就是这个套餐不算提成 */
+        private Integer amount;
+    }
+
+}

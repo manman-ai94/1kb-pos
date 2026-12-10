@@ -1,0 +1,16 @@
+// 正式 AppID 的本机包：在模拟器里打得开吗、有没有报错、登得上本机后端吗（用本机演示店的测试账号，密码脚本自己读）
+import { connect, sleep } from '/Users/man/酒吧收银系统/代码/scripts/mpauto.mjs'
+const mp = await connect()
+await sleep(1500)
+const info = await mp.evalApp(function () { const a = wx.getAccountInfoSync(); return { appId: a.miniProgram.appId, env: a.miniProgram.envVersion } })
+console.log('模拟器里这个小程序的 AppID：', info.appId, '版本类型：', info.env)
+console.log('现在在：', (await mp.page()).path)
+const path = await mp.login('erlou')
+console.log('用本机演示店店主登录以后在：', path)
+await sleep(1200)
+console.log('导航：', (await mp.texts('.nav-item')).join('、'))
+const errs = mp.logs.filter((l) => (l.params && l.params.type === 'error') || l.method === 'App.exceptionThrown').map((l) => JSON.stringify(l.params).slice(0, 300))
+console.log('报错条数：', errs.length, errs.join('\n'))
+await mp.wx('clearStorageSync'); await mp.go('/pages/login/index')
+console.log('退回登录页：', (await mp.page()).path)
+mp.close()

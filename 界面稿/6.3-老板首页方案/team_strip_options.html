@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>1Kb 老板首页 · 当班业绩 3 套参考方案对比</title>
+<style>
+  :root {
+    --obsidian: #060609;
+    --surface-1: #0D0D12;
+    --surface-2: #13131A;
+    --border-hair: rgba(255, 255, 255, 0.08);
+    --border-bright: rgba(229, 232, 240, 0.16);
+    --platinum: #F4F6FA;
+    --silver: #D2D8E8;
+    --muted: #9298AA;
+    --dim: #63697B;
+    --crimson: #C4253D;
+    --crimson-soft: #E5687D;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    min-height: 100vh;
+    background: radial-gradient(circle at 50% 0%, #161018 0%, #07070B 50%, #040406 100%);
+    color: var(--platinum);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+    padding: 36px 24px 56px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    -webkit-font-smoothing: antialiased;
+  }
+  .num {
+    font-family: 'Outfit', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-variant-numeric: tabular-nums;
+  }
+  .header {
+    width: 100%;
+    max-width: 420px;
+    margin-bottom: 24px;
+  }
+  .brand {
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .brand-dot {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: var(--crimson);
+    box-shadow: 0 0 8px rgba(196, 37, 61, 0.85);
+  }
+  .subtitle {
+    margin-top: 6px;
+    font-size: 12.5px;
+    color: var(--muted);
+    line-height: 1.5;
+  }
+  .stack {
+    width: 100%;
+    max-width: 393px;
+    display: flex;
+    flex-direction: column;
+    gap: 26px;
+  }
+  .option-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .option-meta {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    padding: 0 4px;
+  }
+  .option-tag {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--platinum);
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .rec-pill {
+    font-size: 10px;
+    font-weight: 500;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(196, 37, 61, 0.16);
+    border: 0.5px solid rgba(196, 37, 61, 0.42);
+    color: var(--crimson-soft);
+  }
+  .option-ref {
+    font-size: 11px;
+    color: var(--dim);
+  }
+  .option-desc {
+    font-size: 11.5px;
+    color: var(--muted);
+    line-height: 1.5;
+    padding: 0 4px;
+  }
+
+  /* Phone-width Dark Stage */
+  .stage {
+    padding: 14px 20px;
+    border-radius: 22px;
+    background: #060609;
+    border: 0.5px solid rgba(255, 255, 255, 0.08);
+    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.65);
+  }
+
+  /* ================= 方案 A: F1 赛场分轨条 (首尾呼应渠道盘) ================= */
+  .card-a {
+    border-radius: 16px;
+    background: linear-gradient(180deg, rgba(20, 20, 27, 0.9) 0%, rgba(12, 12, 17, 0.98) 100%);
+    border: 0.5px solid var(--border-hair);
+    box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.075);
+    padding: 11px 14px 12px;
+  }
+  .a-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 9px;
+  }
+  .a-title {
+    font-size: 11px;
+    color: var(--muted);
+    letter-spacing: 0.02em;
+  }
+  .a-cta {
+    font-size: 10.5px;
+    color: var(--dim);
+  }
+  .a-bar {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    height: 3px;
+    margin-bottom: 10px;
+  }
+  .a-seg-1 {
+    width: 56%;
+    height: 100%;
+    border-radius: 99px;
+    background: linear-gradient(90deg, rgba(229, 232, 240, 0.55) 0%, #FFFFFF 88%, #F8A3B3 100%);
+    box-shadow: 0 0 8px rgba(244, 246, 250, 0.25);
+  }
+  .a-seg-2 {
+    width: 44%;
+    height: 100%;
+    border-radius: 99px;
+    background: linear-gradient(90deg, rgba(130, 140, 162, 0.35) 0%, rgba(176, 186, 206, 0.55) 100%);
+  }
+  .a-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px;
+  }
+  .a-person {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    position: relative;
+  }
+  .a-person + .a-person {
+    padding-left: 12px;
+  }
+  .a-person + .a-person::before {
+    content: "";
+    position: absolute;
+    left: 0; top: 3px; bottom: 3px;
+    width: 0.5px;
+    background: var(--border-hair);
+  }
+  .a-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .a-badge {
+    position: relative;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: linear-gradient(145deg, rgba(244, 246, 250, 0.16), rgba(244, 246, 250, 0.04));
+    border: 0.5px solid rgba(244, 246, 250, 0.26);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--platinum);
+    flex-shrink: 0;
+  }
+  .a-badge.sec {
+    background: rgba(255, 255, 255, 0.04);
+    border-color: rgba(255, 255, 255, 0.1);
+    color: var(--silver);
+  }
+  .a-crown-dot {
+    position: absolute;
+    top: -1px;
+    right: -1px;
+    width: 5.5px;
+    height: 5.5px;
+    border-radius: 50%;
+    background: var(--crimson);
+    border: 1px solid #0E0E14;
+    box-shadow: 0 0 6px rgba(196, 37, 61, 0.9);
+  }
+  .a-name {
+    font-size: 12px;
+    color: var(--platinum);
+    line-height: 1.15;
+  }
+  .a-pct {
+    font-size: 10px;
+    color: var(--dim);
+    margin-top: 1px;
+  }
+  .a-amt {
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--platinum);
+    letter-spacing: -0.02em;
+  }
+  .a-amt.sec {
+    color: var(--silver);
+  }
+
+  /* ================= 方案 B: 灵动岛「销冠领跑条」 (极简最省高度) ================= */
+  .card-b {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 12px 10px 13px;
+    border-radius: 16px;
+    background:
+      radial-gradient(ellipse 45% 110% at 6% 50%, rgba(196, 37, 61, 0.11), transparent 72%),
+      linear-gradient(180deg, rgba(20, 20, 27, 0.92) 0%, rgba(12, 12, 17, 0.98) 100%);
+    border: 0.5px solid var(--border-hair);
+    box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.08);
+  }
+  .b-left {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-width: 0;
+  }
+  .b-avatars {
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+  }
+  .b-av {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11.5px;
+    font-weight: 500;
+  }
+  .b-av-1 {
+    background: linear-gradient(145deg, #272734, #14141C);
+    border: 1px solid rgba(229, 104, 125, 0.55);
+    color: var(--platinum);
+    box-shadow: 0 0 12px rgba(196, 37, 61, 0.25);
+    z-index: 2;
+  }
+  .b-av-2 {
+    margin-left: -9px;
+    background: #13131B;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: var(--muted);
+    z-index: 1;
+  }
+  .b-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .b-top {
+    font-size: 10.5px;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .b-top strong {
+    color: var(--platinum);
+    font-weight: 500;
+  }
+  .b-lead-tag {
+    font-size: 9.5px;
+    color: var(--crimson-soft);
+    background: rgba(196, 37, 61, 0.14);
+    padding: 0.5px 5.5px;
+    border-radius: 99px;
+  }
+  .b-main {
+    display: flex;
+    align-items: baseline;
+    gap: 7px;
+    white-space: nowrap;
+  }
+  .b-val {
+    font-size: 16px;
+    font-weight: 500;
+    color: var(--platinum);
+    letter-spacing: -0.02em;
+  }
+  .b-sub {
+    font-size: 11px;
+    color: var(--dim);
+  }
+  .b-arrow {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.045);
+    border: 0.5px solid rgba(255, 255, 255, 0.11);
+    color: var(--silver);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    flex-shrink: 0;
+  }
+
+  /* ================= 方案 C: Oura / 机械腕表双微环 ================= */
+  .card-c {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+  }
+  .c-slot {
+    padding: 10px 12px;
+    border-radius: 15px;
+    background: linear-gradient(180deg, rgba(20, 20, 27, 0.88) 0%, rgba(12, 12, 17, 0.96) 100%);
+    border: 0.5px solid var(--border-hair);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .c-slot.lead {
+    border-color: rgba(244, 246, 250, 0.16);
+    box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.09);
+  }
+  .c-ring {
+    position: relative;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .c-ring-1 {
+    background: conic-gradient(#F4F6FA 0deg 178deg, #C4253D 178deg 202deg, rgba(255,255,255,0.08) 202deg 360deg);
+  }
+  .c-ring-2 {
+    background: conic-gradient(rgba(207,214,230,0.58) 0deg 158deg, rgba(255,255,255,0.07) 158deg 360deg);
+  }
+  .c-ring-inner {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: #101016;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 9.5px;
+    color: var(--platinum);
+    font-weight: 500;
+  }
+  .c-info {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+    flex: 1;
+  }
+  .c-name-row {
+    font-size: 11px;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .c-val {
+    font-size: 15.5px;
+    font-weight: 500;
+    color: var(--platinum);
+    letter-spacing: -0.02em;
+  }
+  .c-val.sec { color: var(--silver); }
+</style>
+</head>
+<body>
+  <div class="header">
+    <div class="brand">1Kb <span class="brand-dot"></span> 当班业绩 · 3 套高级参考</div>
+    <div class="subtitle">严格遵循 90/8/2 哑光黑曜石 × 铂金银 × 绯烟红，纯 CSS/Canvas 实现（小程序 100% 原生可还原）</div>
+  </div>
+
+  <div class="stack">
+
+    <!-- 方案 A -->
+    <div class="option-wrap">
+      <div class="option-meta">
+        <span class="option-tag">方案 A · 赛场分轨比例卡 <span class="rec-pill">最推荐</span></span>
+        <span class="option-ref">参考：F1 遥测条 / 保时捷仪表</span>
+      </div>
+      <div class="stage">
+        <div class="card-a">
+          <div class="a-head">
+            <span class="a-title">当班业绩</span>
+            <span class="a-cta">全员明细 ›</span>
+          </div>
+          <div class="a-bar">
+            <div class="a-seg-1"></div>
+            <div class="a-seg-2"></div>
+          </div>
+          <div class="a-grid">
+            <div class="a-person">
+              <div class="a-left">
+                <div class="a-badge">杰<span class="a-crown-dot"></span></div>
+                <div>
+                  <div class="a-name">阿杰</div>
+                  <div class="a-pct num">56%</div>
+                </div>
+              </div>
+              <div class="a-amt num">¥3,180</div>
+            </div>
+            <div class="a-person">
+              <div class="a-left">
+                <div class="a-badge sec">夕</div>
+                <div>
+                  <div class="a-name" style="color:var(--silver);">林夕</div>
+                  <div class="a-pct num">44%</div>
+                </div>
+              </div>
+              <div class="a-amt sec num">¥2,482</div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="option-desc">跟顶部「2+3 渠道仪器盘」同一套几何语言，首尾彻底呼应；一根铂金分轨条一眼看穿谁领跑、拉开了多少差距。</div>
+    </div>
+
+    <!-- 方案 B -->
+    <div class="option-wrap">
+      <div class="option-meta">
+        <span class="option-tag">方案 B · 灵动岛「销冠领跑条」</span>
+        <span class="option-ref">参考：Apple 灵动岛 / Whoop</span>
+      </div>
+      <div class="stage">
+        <div class="card-b">
+          <div class="b-left">
+            <div class="b-avatars">
+              <div class="b-av b-av-1">杰</div>
+              <div class="b-av b-av-2">夕</div>
+            </div>
+            <div class="b-copy">
+              <div class="b-top">
+                <span>当班业绩 · <strong>阿杰</strong></span>
+                <span class="b-lead-tag">领跑</span>
+              </div>
+              <div class="b-main num">
+                <span class="b-val">¥3,180</span>
+                <span class="b-sub">林夕 ¥2,482 · 差 ¥698</span>
+              </div>
+            </div>
+          </div>
+          <div class="b-arrow">›</div>
+        </div>
+      </div>
+      <div class="option-desc">最省垂直高度，重迭金属圆章 + 极微弱绯红背光 + 「领跑」情绪标签，点击圆按钮进全员业绩榜，特别适合 3–8 人团队不拥挤。</div>
+    </div>
+
+    <!-- 方案 C -->
+    <div class="option-wrap">
+      <div class="option-meta">
+        <span class="option-tag">方案 C · 腕表双微环卡片</span>
+        <span class="option-ref">参考：Oura Ring / Apple Watch</span>
+      </div>
+      <div class="stage">
+        <div class="card-c">
+          <div class="c-slot lead">
+            <div class="c-ring c-ring-1"><div class="c-ring-inner num">56%</div></div>
+            <div class="c-info">
+              <div class="c-name-row"><span>当班销冠 · 阿杰</span></div>
+              <div class="c-val num">¥3,180</div>
+            </div>
+          </div>
+          <div class="c-slot">
+            <div class="c-ring c-ring-2"><div class="c-ring-inner num" style="color:var(--silver);">44%</div></div>
+            <div class="c-info">
+              <div class="c-name-row"><span>林夕</span><span style="color:var(--dim);margin-left:auto;">明细 ›</span></div>
+              <div class="c-val sec num">¥2,482</div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="option-desc">双表盘精密机械质感，每人自带环形占比刻度，领跑者外圈带绯红收尾弧，质感极精致，但 3 人以上需要横向轻滑。</div>
+    </div>
+
+  </div>
+</body>
+</html>

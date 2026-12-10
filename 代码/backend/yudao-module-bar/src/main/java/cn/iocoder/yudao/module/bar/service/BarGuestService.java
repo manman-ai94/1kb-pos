@@ -1,0 +1,651 @@
+package cn.iocoder.yudao.module.bar.service;
+
+import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
+import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
+import cn.iocoder.yudao.module.bar.dal.dataobject.*;
+import cn.iocoder.yudao.module.bar.dal.mysql.*;
+import cn.iocoder.yudao.module.system.dal.dataobject.tenant.TenantDO;
+import cn.iocoder.yudao.module.system.service.tenant.TenantService;
+import jakarta.annotation.Resource;
+import jakarta.servlet.http.HttpServletRequest;
+import cn.iocoder.yudao.framework.common.enums.UserTypeEnum;
+import cn.iocoder.yudao.framework.security.core.LoginUser;
+import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
+import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
+import org.springframework.security.core.context.SecurityContextHolder;
+import lombok.Data;
+import org.springframework.stereotype.Service;
+
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
+import java.util.*;
+import java.util.function.Supplier;
+
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.*;
+
+/**
+ * 客人端（6.2）：客人扫桌上的码进来，不用登录。认的是桌码（32 位随机串，建桌时生成，全平台不重复）：
+ * 拿它查出是哪家店的哪张桌，后面的事都只在这家店、这张桌的范围里做。客人换不了桌（桌号只从桌码来）。
+ *
+ * 这一版做的都是不动钱的：看酒单（沽清的标"今日售罄"）、看本桌已点、呼叫服务、看本桌熟客名下的存酒并申请取酒。
+ * 呼叫、申请取酒只是在店员的顶部任务里加一条（BarLiveService），同一张桌同时最多挂 5 条呼叫、同一瓶酒只挂一条申请。
+ * 客人自己下单付款要等接上支付通道（现在没有真的收款码）：先不做，接口不存在，不会有人靠这里改到单子。
+ * 上线前这几个接口要在网关上限流（代码/说明.md 的上线清单）。
+ */
+@Service
+public class BarGuestService {
+
+    @Resource
+    private BarTableMapper tableMapper;
+    @Resource
+    private BarOrderMapper orderMapper;
+    @Resource
+    private BarOrderItemMapper itemMapper;
+    @Resource
+    private BarProductMapper productMapper;
+    @Resource
+    private BarWineMapper wineMapper;
+    @Resource
+    private BarLiveEventMapper eventMapper;
+    @Resource
+    private BarCatalogService catalogService;
+    @Resource
+    private BarPayService payService;
+    @Resource
+    private BarLiveService liveService;
+    @Resource
+    private BarPermService permService;
+    @Resource
+    private BarModuleService moduleService;
+    @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarPerfService perfService;
+    @Resource
+    private BarStaffNameService staffNameService;
+    @Resource
+    private TenantService tenantService;
+    @Resource
+    private BarOrderService orderService;
+    @Resource
+    private BarAdjustService adjustService;
+    @Resource
+    private BarPaymentMapper paymentMapper;
+    @Resource
+    private org.springframework.transaction.support.TransactionTemplate transactionTemplate;
+
+    /** 拿桌码认出是哪家店的哪张桌，在这家店里做 work。桌码不对、桌子停用了，报"桌码不对" */
+    public <T> T atTable(String token, java.util.function.Function<BarTableDO, T> work) {
+        if (token == null || !token.matches("[0-9a-zA-Z]{16,64}")) {
+            throw exception(GUEST_TABLE_INVALID);
+        }
+        Map<String, Object> seat = TenantUtils.executeIgnore((java.util.concurrent.Callable<Map<String, Object>>) () -> tableMapper.selectSeatByToken(token));
+        if (seat == null) {
+            throw exception(GUEST_TABLE_INVALID);
+        }
+        Long tenantId = ((Number) seat.get("tenant_id")).longValue();
+        Long tableId = ((Number) seat.get("id")).longValue();
+        return TenantUtils.execute(tenantId, () -> {
+            BarTableDO table = tableMapper.selectById(tableId);
+            if (table == null || !Integer.valueOf(BarTableDO.STATUS_ENABLED).equals(table.getStatus())) {
+                throw exception(GUEST_TABLE_INVALID);
+            }
+            return work.apply(table);
+        });
+    }
+
+    /** 这张桌上占着桌的单，主单在前 */
+    private List<BarOrderDO> ordersOn(BarTableDO table) {
+        List<BarOrderDO> list = orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+                .eq(BarOrderDO::getTableId, table.getId()).isNotNull(BarOrderDO::getOpenKey).orderByAsc(BarOrderDO::getId));
+        list.sort(Comparator.comparing((BarOrderDO o) -> o.getSubNo() == null ? 0 : o.getSubNo()).thenComparing(BarOrderDO::getId));
+        return list;
+    }
+
+    public Menu menu(String token) {
+        return atTable(token, table -> {
+            Menu m = new Menu();
+            TenantDO shop = tenantService.getTenant(cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder.getRequiredTenantId());
+            m.setShopName(shop == null ? "" : shop.getName());
+            m.setTableNo(table.getNo());
+            List<Cat> cats = new ArrayList<>();
+            catalogService.getCategoryList().forEach(c -> {
+                Cat x = new Cat();
+                x.setId(c.getId());
+                x.setName(c.getName());
+                cats.add(x);
+            });
+            m.setCategories(cats);
+            List<Drink> drinks = new ArrayList<>();
+            productMapper.selectList(new LambdaQueryWrapperX<BarProductDO>()
+                            .ne(BarProductDO::getStatus, BarProductDO.STATUS_OFF)
+                            .orderByAsc(BarProductDO::getSort).orderByAsc(BarProductDO::getId))
+                    .forEach(p -> {
+                        Drink d = new Drink();
+                        d.setId(p.getId());
+                        d.setCategoryId(p.getCategoryId());
+                        d.setName(p.getName());
+                        d.setEnName(p.getEnName());
+                        d.setPrice(p.getPrice());
+                        d.setFlavor(p.getFlavor());
+                        d.setStrength(p.getStrength());
+                        d.setSweetness(p.getSweetness());
+                        d.setFreshness(p.getFreshness());
+                        d.setSpecs(p.getSpecs());
+                        d.setSoldOut(Integer.valueOf(BarProductDO.STATUS_SOLD_OUT).equals(p.getStatus()));
+                        d.setFeatured(Boolean.TRUE.equals(p.getFeatured()));
+                        drinks.add(d);
+                    });
+            m.setProducts(drinks);
+            // 刚才喝过：这张桌现在的单上最后点的那一样单点酒
+            List<BarOrderDO> orders = ordersOn(table);
+            if (!orders.isEmpty()) {
+                BarOrderDO main = orders.get(0);
+                m.setStaffName(main.getStaffId() == null ? null : staffNameService.getNickname(main.getStaffId()));
+                List<Long> ids = orders.stream().map(BarOrderDO::getId).toList();
+                BarOrderItemDO last = itemMapper.selectOne(new LambdaQueryWrapperX<BarOrderItemDO>()
+                        .in(BarOrderItemDO::getOrderId, ids).eq(BarOrderItemDO::getKind, BarOrderItemDO.KIND_NORMAL)
+                        .orderByDesc(BarOrderItemDO::getId).last("LIMIT 1"));
+                if (last != null && nz(last.getQuantity()) - nz(last.getVoidQuantity()) > 0) {
+                    m.setLastProductId(last.getProductId());
+                }
+            }
+            // 客人自己下单付款：现在只有开着"模拟到账"的环境能点（没有真的支付通道）
+            m.setCanOrder(payService.isFakePayEnabled());
+            return m;
+        });
+    }
+
+    public Bill bill(String token) {
+        return atTable(token, table -> {
+            Bill b = new Bill();
+            b.setTableNo(table.getNo());
+            List<Line> lines = new ArrayList<>();
+            int unpaid = 0;
+            for (BarOrderDO o : ordersOn(table)) {
+                BarPayService.Quote q = payService.quote(o);
+                unpaid += Math.max(0, q.getRemaining() - q.getMinDiff());
+                boolean settled = Integer.valueOf(BarOrderDO.STATUS_PAID).equals(o.getStatus());
+                for (BarOrderItemDO it : itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                        .eq(BarOrderItemDO::getOrderId, o.getId()).orderByDesc(BarOrderItemDO::getId))) {
+                    int kind = BarOrderItemDO.kindOf(it.getKind());
+                    int left = nz(it.getQuantity()) - nz(it.getVoidQuantity());
+                    if (kind == BarOrderItemDO.KIND_IN_SET || left <= 0) {
+                        continue;
+                    }
+                    int gift = Math.min(nz(it.getGiftQuantity()), left);
+                    Line l = new Line();
+                    l.setName(it.getProductName());
+                    l.setSpec(it.getSpecText());
+                    l.setQuantity(left);
+                    l.setAmount(nz(it.getUnitPrice()) * (left - gift));
+                    l.setGift(gift == left);
+                    l.setPaid(settled || Boolean.TRUE.equals(it.getPaidMark()));
+                    // 邻桌送的：钱是送的人付的，这一桌一分不出。金额写 0、标成送的，写明是谁送的
+                    // （Gemini 验收第 8 项：以前按原价列在本桌已点里，客人会以为被多收钱）
+                    if (it.getCrossFrom() != null) {
+                        l.setAmount(0);
+                        l.setGift(true);
+                        l.setPaid(false);
+                        l.setCrossFrom(it.getCrossFrom());
+                    }
+                    lines.add(l);
+                }
+            }
+            b.setLines(lines);
+            b.setUnpaid(unpaid);
+            return b;
+        });
+    }
+
+    // ---------- 客人自己点单（先付后出）----------
+    // 现在没有真的支付通道：只有开着"模拟到账"的环境（本机、体验环境）才让点，点了当场算客人付了（跟店员那边的"模拟客人已扫码到账"一样）。
+    // 接上何吉的通道以后，这里改成：先下这一轮、出收款码，等通道的到账通知再标已付。
+    // 没登录的人做不了"谁开的台、谁下的这一轮、谁收的钱"这些要填人的事：临时当成这张桌的负责员工在做；没有负责员工的，当成店主在做。
+    // 这只是填技术栏。业绩归谁另算：有负责员工归他，没有就空着（客人自助），等店员认领这张桌再归认领的人。
+
+    public OrderResult order(String token, List<BarOrderService.PlaceItem> items, String requestId, HttpServletRequest request) {
+        if (!payService.isFakePayEnabled()) {
+            throw exception(GUEST_PAY_NOT_READY);
+        }
+        if (items == null || items.isEmpty() || items.size() > 30) {
+            throw exception(ORDER_ITEMS_EMPTY);
+        }
+        for (BarOrderService.PlaceItem it : items) {
+            // 客人只能点酒单上的酒：团购套餐要店员核券，不能挂起
+            if (it == null || it.getProductId() == null || it.getGrouponId() != null) {
+                throw exception(PRODUCT_NOT_EXISTS);
+            }
+            it.setHold(null);
+            it.setPicks(null);
+        }
+        return atTable(token, table -> {
+            Long tenantId = TenantContextHolder.getRequiredTenantId();
+            List<BarOrderDO> orders = ordersOn(table);
+            BarOrderDO main = orders.stream().filter(o -> Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(o.getStatus())).findFirst()
+                    .orElse(orders.isEmpty() ? null : orders.get(0));
+            Long staffId = main == null ? null : main.getStaffId();
+            TenantDO shop = tenantService.getTenant(tenantId);
+            Long acting = staffId != null ? staffId : shop == null ? null : shop.getContactUserId();
+            if (acting == null) {
+                throw exception(GUEST_PAY_NOT_READY);
+            }
+            return asUser(acting, tenantId, request, () -> {
+                boolean wasEmpty = main == null;
+                Long orderId = wasEmpty ? orderService.openSelf(table.getId()) : main.getId();
+                Long batchId = orderService.placeOrder(orderId, items, null, requestId, false, true);
+                List<BarOrderItemDO> rows = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                        .eq(BarOrderItemDO::getBatchId, batchId).eq(BarOrderItemDO::getKind, BarOrderItemDO.KIND_NORMAL)
+                        .orderByAsc(BarOrderItemDO::getId));
+                Long realOrderId = rows.isEmpty() ? orderId : rows.get(0).getOrderId();
+                OrderResult r = new OrderResult();
+                r.setTableNo(table.getNo());
+                r.setNames(rows.stream().map(x -> x.getProductName() + (x.getSpecText() == null || x.getSpecText().isBlank() ? "" : "(" + x.getSpecText() + ")") + "×" + x.getQuantity()).toList());
+                r.setAmount(rows.stream().mapToInt(x -> nz(x.getUnitPrice()) * nz(x.getQuantity())).sum());
+                // 重试：这一轮已经付过了，原样回
+                if (!rows.isEmpty() && rows.stream().allMatch(x -> Boolean.TRUE.equals(x.getPaidMark()))) {
+                    return r;
+                }
+                Long payId = payService.payItems(realOrderId, BarPaymentDO.METHOD_WECHAT, rows.stream().map(BarOrderItemDO::getId).toList(), null);
+                try {
+                    payService.fakeConfirm(payId, BarPaymentDO.METHOD_WECHAT);
+                } catch (RuntimeException e) {
+                    payService.cancelPending(payId);
+                    throw e;
+                }
+                String staffName = staffId == null ? null : staffNameService.getNickname(staffId);
+                // 任务条上的字照原型："A1 扫码加单 ¥88 · 吧台已出单"、"桂花尼格罗尼 ×1 · 提成 +¥7 归 阿杰"
+                String list = rows.stream().map(x -> x.getProductName() + " ×" + x.getQuantity()).collect(java.util.stream.Collectors.joining("、"));
+                if (wasEmpty || staffId == null) {
+                    liveService.add(BarLiveEventDO.KIND_QR_EMPTY, table.getNo(), realOrderId, rows.isEmpty() ? null : rows.get(0).getId(),
+                            table.getNo() + " 空台扫码新单 " + yuan(r.getAmount()), list + " · 吧台已出单，请认领本桌");
+                } else {
+                    int comm = estimateCommission(rows);
+                    liveService.add(BarLiveEventDO.KIND_QR_KNOWN, table.getNo(), realOrderId, rows.isEmpty() ? null : rows.get(0).getId(),
+                            table.getNo() + " 扫码加单 " + yuan(r.getAmount()) + " · 吧台已出单",
+                            list + (comm > 0 ? " · 提成 +" + yuan(comm) : "") + " 归 " + staffName);
+                }
+                return r;
+            });
+        });
+    }
+
+    // ---------- 请邻桌喝一杯（跨桌赠酒）----------
+    // 这杯酒记在受赠那一桌的单上（吧台照它出），钱也收在那张单上、把这一行标成已付：受赠桌的应收、还差都不变。
+    // 业绩归送酒这一桌的负责员工；这一桌没有负责员工的先空着，谁点"我来送"归谁。
+    // 邻桌婉拒（店员在桌台详情里点）：这一行退掉、钱原路退回，不用退单、退款的权限（只能对赠酒这一行做）。
+    // 这杯酒的原价含在受赠桌的合计里，另外记在 cross_amount 上：算受赠桌的低消时拿掉（交接文档：不计入受赠桌低消）。
+
+    /** 能送的邻桌：别的在座的桌（有进行中的单）。只给桌号、区域、人数 */
+    public List<Neighbor> neighbors(String token) {
+        return atTable(token, table -> {
+            Map<Long, String> areas = new HashMap<>();
+            List<Neighbor> out = new ArrayList<>();
+            orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+                            .eq(BarOrderDO::getStatus, BarOrderDO.STATUS_OPEN).isNotNull(BarOrderDO::getOpenKey)
+                            .ne(BarOrderDO::getTableId, table.getId()).orderByAsc(BarOrderDO::getTableNo))
+                    .forEach(o -> {
+                        if (out.stream().anyMatch(n -> n.getTableNo().equals(o.getTableNo()))) {
+                            return;
+                        }
+                        Neighbor n = new Neighbor();
+                        n.setTableNo(o.getTableNo());
+                        n.setGuests(o.getGuests());
+                        out.add(n);
+                    });
+            return out;
+        });
+    }
+
+    public GiftResult gift(String token, String toTableNo, Long productId, boolean anonymous, String message, String requestId,
+                           HttpServletRequest request) {
+        if (!payService.isFakePayEnabled()) {
+            throw exception(GUEST_PAY_NOT_READY);
+        }
+        return atTable(token, from -> {
+            Long tenantId = TenantContextHolder.getRequiredTenantId();
+            BarTableDO to = toTableNo == null ? null : tableMapper.selectOne(BarTableDO::getNo, toTableNo.trim());
+            if (to == null || to.getId().equals(from.getId())) {
+                throw exception(GUEST_GIFT_TARGET);
+            }
+            BarOrderDO target = ordersOn(to).stream().filter(o -> Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(o.getStatus())).findFirst().orElse(null);
+            if (target == null) {
+                throw exception(GUEST_GIFT_TARGET);
+            }
+            Long fromStaff = ordersOn(from).stream().map(BarOrderDO::getStaffId).filter(Objects::nonNull).findFirst().orElse(null);
+            TenantDO shop = tenantService.getTenant(tenantId);
+            Long acting = fromStaff != null ? fromStaff : target.getStaffId() != null ? target.getStaffId() : shop == null ? null : shop.getContactUserId();
+            if (acting == null) {
+                throw exception(GUEST_PAY_NOT_READY);
+            }
+            String fromLabel = anonymous ? "神秘邻桌" : from.getNo() + " 桌";
+            String note = message == null || message.isBlank() ? "今晚开心" : message.trim().substring(0, Math.min(40, message.trim().length()));
+            return asUser(acting, tenantId, request, () -> {
+                BarOrderService.PlaceItem one = new BarOrderService.PlaceItem();
+                one.setProductId(productId);
+                one.setQuantity(1);
+                Long batchId = orderService.placeOrder(target.getId(), List.of(one), null, requestId, false, true);
+                BarOrderItemDO row = itemMapper.selectOne(new LambdaQueryWrapperX<BarOrderItemDO>()
+                        .eq(BarOrderItemDO::getBatchId, batchId).orderByAsc(BarOrderItemDO::getId).last("LIMIT 1"));
+                GiftResult r = new GiftResult();
+                r.setTargetNo(to.getNo());
+                r.setDrinkName(row.getProductName());
+                r.setPrice(nz(row.getUnitPrice()));
+                r.setFromLabel(fromLabel);
+                r.setMessage(note);
+                if (Boolean.TRUE.equals(row.getPaidMark())) {
+                    return r; // 重试：已经付过了
+                }
+                itemMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BarOrderItemDO>()
+                        .eq(BarOrderItemDO::getId, row.getId())
+                        .set(BarOrderItemDO::getOrderedBy, fromStaff)
+                        .set(BarOrderItemDO::getCrossFrom, fromLabel)
+                        .set(BarOrderItemDO::getCrossNote, note));
+                Long payId = payService.payItems(row.getOrderId(), BarPaymentDO.METHOD_WECHAT, List.of(row.getId()), null);
+                try {
+                    payService.fakeConfirm(payId, BarPaymentDO.METHOD_WECHAT);
+                } catch (RuntimeException e) {
+                    payService.cancelPending(payId);
+                    throw e;
+                }
+                // 邻桌送的酒不算受赠桌的低消：记下送了多少钱
+                addCross(row.getOrderId(), r.getPrice());
+                liveService.add(BarLiveEventDO.KIND_GIFT, to.getNo(), row.getOrderId(), row.getId(),
+                        "跨桌赠酒 · " + fromLabel + " → " + to.getNo(),
+                        row.getProductName() + " ×1（已付 " + yuan(r.getPrice()) + " · 附言：" + note + "）");
+                return r;
+            });
+        });
+    }
+
+    /** 店员点了"我来送"：这杯赠酒还没人名下的（送酒那一桌没有负责员工），归送的人 */
+    public void giftDelivered(Long itemId, Long staffId) {
+        if (itemId == null || staffId == null) {
+            return;
+        }
+        itemMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BarOrderItemDO>()
+                .eq(BarOrderItemDO::getId, itemId).isNotNull(BarOrderItemDO::getCrossFrom).isNull(BarOrderItemDO::getOrderedBy)
+                .set(BarOrderItemDO::getOrderedBy, staffId));
+    }
+
+    /** 邻桌婉拒：钱原路退回送酒的人，这一行退掉。只能对赠酒这一行做；一个事务。返回退了多少分 */
+    public int declineGift(Long itemId) {
+        BarOrderItemDO seen = itemId == null ? null : itemMapper.selectById(itemId);
+        if (seen == null || seen.getCrossFrom() == null || nz(seen.getQuantity()) - nz(seen.getVoidQuantity()) <= 0) {
+            throw exception(GUEST_GIFT_ITEM);
+        }
+        BarPaymentDO payment = paymentMapper.selectOne(new LambdaQueryWrapperX<BarPaymentDO>()
+                .eq(BarPaymentDO::getOrderId, seen.getOrderId()).eq(BarPaymentDO::getMarkItems, String.valueOf(itemId))
+                .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED).last("LIMIT 1"));
+        Integer back = transactionTemplate.execute(tx -> {
+            int amount = 0;
+            if (payment != null) {
+                amount = payment.getAmount() - nz(payment.getRefundedAmount());
+                if (amount > 0) {
+                    payService.refund(payment.getId(), amount, "邻桌婉拒赠酒", null, null, null);
+                }
+            }
+            adjustService.voidItem(itemId, nz(seen.getQuantity()) - nz(seen.getVoidQuantity()), "邻桌婉拒赠酒", null, null, true);
+            addCross(seen.getOrderId(), -nz(seen.getUnitPrice()) * (nz(seen.getQuantity()) - nz(seen.getVoidQuantity())));
+            return amount;
+        });
+        return back == null ? 0 : back;
+    }
+
+    /**
+     * 已经付掉的一行酒（客人扫码自己付的、按品分账付掉的）原路退：这一行的钱从付它的那一笔里退回去，这一行退掉。一个事务。返回退了多少分。
+     * 2026-12-10 加的（Gemini 验收第 4 项）。要退款权限，退品那一步照旧要退单权限。
+     * 钱和酒都没了，这一行自然不再算谁的业绩和提成；退款、退品各记一条，风控日志里看得到。
+     * 邻桌送的酒不走这里（走 declineGift）；单子已经结清的不走这里（到订单里原位全退）。
+     */
+    public int refundPaidItem(Long itemId, String reason) {
+        permService.requireRefund();
+        BarOrderItemDO seen = itemId == null ? null : itemMapper.selectById(itemId);
+        int left = seen == null ? 0 : nz(seen.getQuantity()) - nz(seen.getVoidQuantity());
+        if (seen == null || !Boolean.TRUE.equals(seen.getPaidMark()) || seen.getCrossFrom() != null || left <= 0) {
+            throw exception(SPLIT_ITEM_NOT_PAID);
+        }
+        String why = reason == null || reason.isBlank() ? "已付酒水原路退款" : reason.trim();
+        String id = String.valueOf(itemId);
+        BarPaymentDO payment = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                        .eq(BarPaymentDO::getOrderId, seen.getOrderId()).eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
+                        .isNotNull(BarPaymentDO::getMarkItems).orderByDesc(BarPaymentDO::getId)).stream()
+                .filter(x -> java.util.Arrays.asList(x.getMarkItems().split(",")).contains(id)).findFirst().orElse(null);
+        int want = nz(seen.getUnitPrice()) * Math.max(0, left - Math.min(nz(seen.getGiftQuantity()), left));
+        Integer back = transactionTemplate.execute(tx -> {
+            int amount = payment == null ? 0 : Math.min(want, payment.getAmount() - nz(payment.getRefundedAmount()));
+            if (amount > 0) {
+                payService.refund(payment.getId(), amount, why, null, null, null);
+            }
+            adjustService.voidItem(itemId, left, why, null, null, null);
+            return amount;
+        });
+        return back == null ? 0 : back;
+    }
+
+    private void addCross(Long orderId, int delta) {
+        orderMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BarOrderDO>()
+                .eq(BarOrderDO::getId, orderId).setSql("cross_amount = GREATEST(0, cross_amount + (" + delta + "))"));
+    }
+
+    @Data
+    public static class Neighbor {
+        private String tableNo;
+        private Integer guests;
+    }
+
+    @Data
+    public static class GiftResult {
+        private String targetNo;
+        private String drinkName;
+        /** 单位：分 */
+        private int price;
+        private String fromLabel;
+        private String message;
+    }
+
+    /** 临时当成某个人在做（只在客人下单这一条路上用），做完把"现在是谁"清掉 */
+    private <T> T asUser(Long userId, Long tenantId, HttpServletRequest request, Supplier<T> work) {
+        LoginUser user = new LoginUser();
+        user.setId(userId);
+        user.setUserType(UserTypeEnum.ADMIN.getValue());
+        user.setTenantId(tenantId);
+        try {
+            SecurityFrameworkUtils.setLoginUser(user, request);
+            return work.get();
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    private static String yuan(int fen) {
+        return fen % 100 == 0 ? "¥" + fen / 100 : "¥" + String.format("%.2f", fen / 100.0);
+    }
+
+    @Data
+    public static class OrderResult {
+        private String tableNo;
+        private List<String> names;
+        /** 这一轮付了多少，单位：分 */
+        private int amount;
+    }
+
+    /** 呼叫服务：在店员的顶部任务里加一条。同一张桌同时最多挂 5 条 */
+    public void call(String token, String text) {
+        String what = text == null ? "" : text.trim();
+        if (what.isEmpty()) {
+            throw exception(GUEST_CALL_EMPTY);
+        }
+        String shortText = what.length() > 30 ? what.substring(0, 30) : what;
+        atTable(token, table -> {
+            if (liveService.openCount(table.getNo(), BarLiveEventDO.KIND_CALL) >= BarLiveService.MAX_OPEN_PER_TABLE) {
+                throw exception(GUEST_CALL_TOO_MANY);
+            }
+            List<BarOrderDO> orders = ordersOn(table);
+            liveService.add(BarLiveEventDO.KIND_CALL, table.getNo(), orders.isEmpty() ? null : orders.get(0).getId(), null,
+                    table.getNo() + " 呼叫服务 · " + shortText, "客人扫码呼叫");
+            return null;
+        });
+    }
+
+    /** 这张桌名下的存酒：开台时店员填的熟客尾号对得上的、存着的。没填尾号是空（客人要找店员） */
+    public List<WineCard> wines(String token) {
+        return atTable(token, table -> {
+            List<WineCard> out = new ArrayList<>();
+            String tail = tailOf(table);
+            if (tail == null) {
+                return out;
+            }
+            for (BarWineDO w : winesOf(tail)) {
+                WineCard c = new WineCard();
+                c.setId(w.getId());
+                c.setProductName(w.getProductName());
+                c.setCustomerName(w.getCustomerName());
+                c.setRemain(w.getRemain());
+                c.setLocker(w.getLocker());
+                c.setDaysLeft(w.getExpireAt() == null ? null : (int) ChronoUnit.DAYS.between(LocalDate.now(), w.getExpireAt()));
+                c.setRequested(pickupOpen(w.getId()));
+                out.add(c);
+            }
+            return out;
+        });
+    }
+
+    /** 申请取存酒：在店员的顶部任务里加一条"我来取"。同一瓶酒已经挂着申请的，不重复加 */
+    public void requestPickup(String token, Long wineId) {
+        atTable(token, table -> {
+            String tail = tailOf(table);
+            BarWineDO wine = tail == null ? null : winesOf(tail).stream().filter(w -> w.getId().equals(wineId)).findFirst().orElse(null);
+            if (wine == null) {
+                throw exception(GUEST_WINE_INVALID);
+            }
+            if (!pickupOpen(wineId)) {
+                List<BarOrderDO> orders = ordersOn(table);
+                liveService.add(BarLiveEventDO.KIND_WINE, table.getNo(), orders.isEmpty() ? null : orders.get(0).getId(), wineId,
+                        table.getNo() + " 申请取存酒 · " + (wine.getLocker() == null ? "" : wine.getLocker() + " ") + wine.getProductName(),
+                        wine.getCustomerName() + "（尾号 " + tail + " · 余 " + (nz(wine.getRemain()) >= 100 ? "未开封" : nz(wine.getRemain()) / 10 + " 成") + "）");
+            }
+            return null;
+        });
+    }
+
+    private String tailOf(BarTableDO table) {
+        return ordersOn(table).stream().map(BarOrderDO::getCustomerTail).filter(Objects::nonNull).findFirst().orElse(null);
+    }
+
+    private List<BarWineDO> winesOf(String tail) {
+        return wineMapper.selectList(new LambdaQueryWrapperX<BarWineDO>()
+                .eq(BarWineDO::getStatus, BarWineDO.STATUS_STORED).likeLeft(BarWineDO::getCustomerPhone, tail)
+                .orderByAsc(BarWineDO::getExpireAt));
+    }
+
+    private boolean pickupOpen(Long wineId) {
+        return eventMapper.selectCount(new LambdaQueryWrapperX<BarLiveEventDO>()
+                .eq(BarLiveEventDO::getKind, BarLiveEventDO.KIND_WINE).eq(BarLiveEventDO::getRefId, wineId)
+                .eq(BarLiveEventDO::getStatus, BarLiveEventDO.STATUS_OPEN)) > 0;
+    }
+
+    private static int nz(Integer v) {
+        return v == null ? 0 : v;
+    }
+
+    @Data
+    public static class Menu {
+        private String shopName;
+        private String tableNo;
+        /** 这张桌的负责员工。没开台、没指定是空 */
+        private String staffName;
+        private List<Cat> categories;
+        private List<Drink> products;
+        /** 刚才喝过的那一款。没有是空 */
+        private Long lastProductId;
+        /** 客人能不能自己下单付款（接上支付通道以前是假） */
+        private boolean canOrder;
+    }
+
+    @Data
+    public static class Cat {
+        private Long id;
+        private String name;
+    }
+
+    @Data
+    public static class Drink {
+        private Long id;
+        private Long categoryId;
+        private String name;
+        private String enName;
+        /** 单位：分 */
+        private Integer price;
+        private String flavor;
+        /** 酒感、甜度、清爽，1 到 5。没填是空 */
+        private Integer strength;
+        private Integer sweetness;
+        private Integer freshness;
+        private List<BarProductDO.SpecGroup> specs;
+        private boolean soldOut;
+        /** 置顶（主理人推荐） */
+        private boolean featured;
+    }
+
+    @Data
+    public static class Bill {
+        private String tableNo;
+        private List<Line> lines;
+        /** 单上的酒还差多少没付，单位：分 */
+        private int unpaid;
+    }
+
+    @Data
+    public static class Line {
+        private String name;
+        private String spec;
+        private int quantity;
+        /** 单位：分。送的是 0 */
+        private int amount;
+        private boolean gift;
+        private boolean paid;
+        /** 邻桌送的：谁送的（"A3 桌"或者"一位朋友"）。不是送的是空 */
+        private String crossFrom;
+    }
+
+    @Data
+    public static class WineCard {
+        private Long id;
+        private String productName;
+        private String customerName;
+        /** 100 是没开封，别的是几成 × 10 */
+        private Integer remain;
+        private String locker;
+        private Integer daysLeft;
+        /** 已经申请了取酒、店员还没处理 */
+        private boolean requested;
+    }
+
+    /**
+     * 这几行酒照现在的提成规则大概提多少（分）：指定了每份多少的酒款按份算，别的按全店比例。只是任务条上给店员看一眼的估数，
+     * 真正的提成等这张单结清以后由 BarPerfService 算（打折、退单都会变）。没开通业绩提成、还没定规则是 0。
+     */
+    private int estimateCommission(List<BarOrderItemDO> rows) {
+        if (!moduleService.isOn(cn.iocoder.yudao.module.bar.enums.BarModules.PERF)) {
+            return 0;
+        }
+        cn.iocoder.yudao.module.bar.dal.dataobject.BarCommissionRuleDO rule = perfService.currentRule();
+        if (rule == null) {
+            return 0;
+        }
+        java.util.Map<Long, Integer> fixed = new java.util.HashMap<>();
+        if (rule.getProducts() != null) {
+            rule.getProducts().forEach(f -> fixed.put(f.getProductId(), f.getAmount()));
+        }
+        long sum = 0;
+        for (BarOrderItemDO x : rows) {
+            Integer each = x.getProductId() == null ? null : fixed.get(x.getProductId());
+            sum += each != null ? (long) each * nz(x.getQuantity())
+                    : Math.round((double) nz(x.getUnitPrice()) * nz(x.getQuantity()) * (rule.getRateBp() == null ? 0 : rule.getRateBp()) / 10000);
+        }
+        // 估数取到整元（原型上写的是 +¥7）
+        return (int) (Math.round(sum / 100.0) * 100);
+    }
+
+}

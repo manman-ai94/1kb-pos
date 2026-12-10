@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>第三轮深色：客人端单品面板</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:inherit;text-decoration:none}
+.tap{transition:opacity .12s ease}
+.tap:active{opacity:.6}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: #000000; color: #F0EFEC; font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Microsoft YaHei', sans-serif; -webkit-font-smoothing: antialiased">
+
+<div aria-hidden="true" style="position: absolute; left: 14px; right: 14px; top: 30px; height: 120px; border-radius: 18px 18px 0 0; background: #1A1A1A">
+<div style="position: absolute; left: 20px; top: 26px; font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: 0.08em; color: rgba(255, 255, 255, 0.36)">拾光小酒馆</div>
+</div>
+
+<section style="position: absolute; left: 0; right: 0; top: 84px; bottom: 0; background: #18181A; border-radius: 22px 22px 0 0; overflow: hidden">
+
+<img src="/_blob/55f0dd5f71ca2cc7208706e94de98d90" alt="金汤力" style="width: 390px; height: 300px; object-fit: cover; object-position: 50% 34%; display: block; background: #111111">
+
+<div aria-hidden="true" style="position: absolute; left: 50%; top: 8px; width: 36px; height: 5px; margin-left: -18px; border-radius: 3px; background: rgba(255, 255, 255, 0.6)"></div>
+
+<button type="button" aria-label="关闭" class="tap" style="position: absolute; right: 14px; top: 14px; width: 32px; height: 32px; border: 0; border-radius: 16px; background: rgba(40, 40, 40, 0.55); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); padding: 0; display: flex; align-items: center; justify-content: center; cursor: pointer">
+<svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round"><path d="M1.5 1.5l9 9M10.5 1.5l-9 9"></path></svg>
+</button>
+
+<div style="padding: 24px 22px 0">
+<div style="font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-size: 28px; line-height: 36px; font-weight: 600; letter-spacing: 0.06em">金汤力</div>
+<div style="margin-top: 6px; font-size: 11px; line-height: 14px; letter-spacing: 0.22em; color: #9B9A97">GIN &amp; TONIC</div>
+<div style="margin-top: 14px; font-size: 14px; line-height: 23px; color: #C9C8C4">伦敦干金酒，配汤力水、柠檬和迷迭香。清爽，微苦。</div>
+
+<div style="margin-top: 26px; font-size: 12px; line-height: 16px; letter-spacing: 0.1em; color: #9B9A97">冰量</div>
+<div style="margin-top: 10px; display: flex; gap: 10px">
+<button type="button" class="tap" style="height: 38px; padding: 0 20px; border: 1px solid #E0C27C; border-radius: 19px; background: rgba(224, 194, 124, 0.14); color: #E0C27C; font-family: inherit; font-size: 14px; cursor: pointer">正常冰</button>
+<button type="button" class="tap" style="height: 38px; padding: 0 20px; border: 1px solid #3A3A3D; border-radius: 19px; background: transparent; color: #F0EFEC; font-family: inherit; font-size: 14px; cursor: pointer">少冰</button>
+<button type="button" class="tap" style="height: 38px; padding: 0 20px; border: 1px solid #3A3A3D; border-radius: 19px; background: transparent; color: #F0EFEC; font-family: inherit; font-size: 14px; cursor: pointer">去冰</button>
+</div>
+
+<div style="margin-top: 22px; font-size: 12px; line-height: 16px; letter-spacing: 0.1em; color: #9B9A97">金酒</div>
+<div style="margin-top: 10px; display: flex; gap: 10px">
+<button type="button" class="tap" style="height: 38px; padding: 0 20px; border: 1px solid #E0C27C; border-radius: 19px; background: rgba(224, 194, 124, 0.14); color: #E0C27C; font-family: inherit; font-size: 14px; cursor: pointer">基础款</button>
+<button type="button" class="tap" style="height: 38px; padding: 0 16px; border: 1px solid #3A3A3D; border-radius: 19px; background: transparent; color: #F0EFEC; font-family: inherit; font-size: 14px; cursor: pointer">花香款 <span style="color: #9B9A97">+¥20</span></button>
+<button type="button" class="tap" style="height: 38px; padding: 0 16px; border: 1px solid #3A3A3D; border-radius: 19px; background: transparent; color: #F0EFEC; font-family: inherit; font-size: 14px; cursor: pointer">草本款 <span style="color: #9B9A97">+¥30</span></button>
+</div>
+</div>
+
+<div style="position: absolute; left: 16px; right: 16px; bottom: 28px; height: 62px; box-sizing: border-box; border-radius: 31px; background: rgba(44, 44, 47, 0.88); -webkit-backdrop-filter: blur(20px) saturate(160%); backdrop-filter: blur(20px) saturate(160%); border: 0.5px solid rgba(255, 255, 255, 0.1); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.06); padding: 0 8px 0 22px; display: flex; align-items: center">
+<div style="display: flex; align-items: flex-end; font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-weight: 600"><span style="font-size: 13px; line-height: 26px; margin-right: 2px">¥</span><span style="font-size: 26px; line-height: 32px">68</span></div>
+<div style="margin-left: auto; display: flex; align-items: center">
+<button type="button" aria-label="减一杯" class="tap" style="width: 32px; height: 32px; box-sizing: border-box; border: 1px solid #3A3A3D; border-radius: 16px; background: transparent; padding: 0; display: flex; align-items: center; justify-content: center; cursor: pointer"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" stroke="#F0EFEC" stroke-width="1.5" stroke-linecap="round"><path d="M2 6h8"></path></svg></button>
+<span style="width: 34px; text-align: center; font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-size: 18px; line-height: 24px; font-weight: 600">1</span>
+<button type="button" aria-label="加一杯" class="tap" style="width: 32px; height: 32px; box-sizing: border-box; border: 1px solid #F0EFEC; border-radius: 16px; background: transparent; padding: 0; display: flex; align-items: center; justify-content: center; cursor: pointer"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" stroke="#F0EFEC" stroke-width="1.5" stroke-linecap="round"><path d="M2 6h8M6 2v8"></path></svg></button>
+</div>
+<button type="button" class="tap" style="margin-left: 14px; width: 128px; height: 46px; border: 0; border-radius: 23px; background: #E0C27C; color: #111111; font-family: inherit; font-size: 15px; font-weight: 500; letter-spacing: 0.06em; padding: 0; cursor: pointer">加入购物车</button>
+</div>
+
+</section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,1014 @@
+package cn.iocoder.yudao.module.bar.service;
+
+import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
+import cn.iocoder.yudao.module.bar.dal.dataobject.*;
+import cn.iocoder.yudao.module.bar.dal.mysql.*;
+import cn.iocoder.yudao.module.bar.service.BarBizDayService.DateRange;
+import jakarta.annotation.Resource;
+import lombok.Data;
+import org.springframework.stereotype.Service;
+
+import java.time.*;
+import java.time.temporal.ChronoUnit;
+import java.util.*;
+
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.OUTPUT_DATE_INVALID;
+
+/**
+ * 工作台、交班单、员工页、小结上的数：收了多少、每个人的业绩、送了退了多少、优惠让了多少。只读，不改任何东西。
+ *
+ * 一、实收：这段营业日里真正落袋的钱 = 收到的 − 退掉的。每一笔钱到账、退出去的时候记下了它属于哪个营业日，按这个算。
+ *
+ * 二、业绩：从结清记录算（见 BarSettleService），不看单子现在的样子。怎么摊只在 BarShareService 里算，这里只调它、自己不摊；
+ *   提成表（BarPerfService）也只调它，所以工作台、员工页、交班单、小结上每个人的业绩跟提成表上是同一个数（测试里核对）：
+ *   - 结清记一条正的：那一刻的应收摊到每个人头上（BarShareService.split：套餐那一行整份给点它的人，单点按折后底数摊，
+ *     预设优惠只落在打了折的那几杯上；手动打折、减免、抹零、团购优惠按折后底数的比例落到每个人头上）；
+ *   - 反结账记一条负的：把那次结清给每个人的原样减掉（反结账记录是那次结清的原样抄件，摊出来一模一样）；
+ *   - 结清之后又退的钱：按它挂的那次结清，连同之前的退款一笔一笔扣（BarShareService.replay：按杯退的只扣点那几杯的人，
+ *     退套餐券只扣点那份套餐的人，别的只从单点里按还没被扣掉的摊），见 {@link #refundCuts}。
+ *   三样各按自己的营业日或班次落在哪一段：原来那天那班的数不动，改的差额落在改的那天那班。挂着没结的单不算业绩。
+ *   点单人是空的（客人自己扫码点的）记在 0 号"客人自助"名下（BarShareService.SELF_ORDER），界面上排最后。
+ *   单数：结清记录的条数 − 反结账记录的条数。每个人的单数：结清记录里有他收钱的酒就算一张，反结账减回去。
+ *
+ * 三、送、退（{@link #losses}，整改 D）：
+ *   - 赠送只算手动送的；按预设优惠送的算在"优惠"里（第四条）。
+ *   - 送了又退只算一次，算退单：退单记录里退掉的是送出去的那几份（from_gift），靠 ref_id 找回原来那条赠送，从赠送里冲掉，
+ *     冲回原来送的那个人头上（按优惠送的冲掉让利的钱、不减次数）。送在前一段（比如上一班，已经交了）、退在这一段的，
+ *     这一段的赠送是负的，几段加起来只算一次。不知道退的是哪一条赠送的（ref_id 空：整改 B 之前的老账对不上时才有）不冲，
+ *     分不清是谁送的、是不是按优惠送的（老的赠送没有"送了又退"的冲抵，Claude 定）。
+ *   - 退单全算（含退掉送出去的那几份），其中出品后退（退单那一刻这一轮已出品，见 BarAdjustService）单列。都记在动手退的人头上。
+ *   - 退款：几笔、多少（结清前、结清后的都算），记在退的人头上。
+ *
+ * 四、预设优惠用了几次、让了多少（{@link #promoUsage}，整改 D）：核心就数得出来，不用找模块（名字用记录上存下的）。
+ *   - 打折、满减：结清记录里 promo_off 大于 0 的，结清 +1 次、+让的钱，反结账 −1 次、−让的钱（反结账记录原样抄了 promo_off，
+ *     所以反结账再结清只算一次）；挂着但让了 0 元的不算一次。
+ *   - 送酒：按优惠送的赠送记录 +1 次、+这杯的原价；送了又退的冲掉钱、不减次数（用过就是用过）。结清之后的退款不改用量。
+ *
+ * 五、整单优惠（{@link #discounts}）：打折、减免、预设优惠、抹零各让了多少、几单，从结清记录正负加（跟交班单同一个算法）。团购优惠不在里面。
+ *
+ * "今天、本周、本月"按营业日算（见 BarBizDayService）：跟着班走，不按早 6 点切时间段。
+ */
+@Service
+public class BarStatsService {
+
+    /** 走势最多画几个钟头。忘了交班、一班开了好几天的，只画最近这几个钟头，更早的钱并进第一格 */
+    private static final int MAX_HOURS = 48;
+
+    @Resource
+    private BarPaymentMapper paymentMapper;
+    @Resource
+    private BarRefundMapper refundMapper;
+    @Resource
+    private BarOrderAdjustMapper adjustMapper;
+    @Resource
+    private BarOrderSettleMapper settleMapper;
+    @Resource
+    private BarShiftMapper shiftMapper;
+    @Resource
+    private BarSettleService settleService;
+    @Resource
+    private BarBizDayService bizDayService;
+    @Resource
+    private BarShareService shareService;
+
+    // ========== 业绩 ==========
+
+    /** 一段营业日里（两头都含）每个人的业绩。键是员工编号；客人自助是 0 */
+    public Map<Long, Perf> performance(DateRange range) {
+        return performance(settleService.listByDates(range), afterSettleRefunds(range));
+    }
+
+    /** 某一班里每个人的业绩：这一班里的结清记录（反结账的减掉），减去这一班里"结清之后才退"的钱 */
+    public Map<Long, Perf> performanceOfShift(Long shiftId) {
+        if (shiftId == null) {
+            return new HashMap<>();
+        }
+        return performance(settleService.listByShift(shiftId), afterSettleRefundsOfShift(shiftId));
+    }
+
+    /** 一段营业日里（两头都含）"结清之后才退"的钱。BarPerfService 也用这个，两边取的是同一批 */
+    List<BarRefundDO> afterSettleRefunds(DateRange range) {
+        return refundMapper.selectList(new LambdaQueryWrapperX<BarRefundDO>()
+                .eq(BarRefundDO::getAfterSettle, true)
+                .ge(BarRefundDO::getBizDate, range.from()).le(BarRefundDO::getBizDate, range.to()));
+    }
+
+    /** 某一班里"结清之后才退"的钱。BarPerfService 也用这个 */
+    List<BarRefundDO> afterSettleRefundsOfShift(Long shiftId) {
+        if (shiftId == null) {
+            return new ArrayList<>();
+        }
+        return refundMapper.selectList(new LambdaQueryWrapperX<BarRefundDO>()
+                .eq(BarRefundDO::getAfterSettle, true).eq(BarRefundDO::getShiftId, shiftId));
+    }
+
+    /** settles 是这一段里的结清和反结账记录，refunds 是这一段里"结清之后才退"的钱。怎么摊、怎么扣都在 BarShareService */
+    private Map<Long, Perf> performance(List<BarOrderSettleDO> settles, List<BarRefundDO> refunds) {
+        Map<Long, Perf> result = new HashMap<>();
+        for (BarOrderSettleDO s : settles) {
+            int sign = BarSettleService.sign(s);
+            BarShareService.Split split = BarShareService.split(s);
+            split.byUser().forEach((userId, share) -> result.computeIfAbsent(userId, k -> new Perf()).add(sign * share));
+            split.weights().forEach((userId, w) -> {
+                if (w > 0) {
+                    result.computeIfAbsent(userId, k -> new Perf()).orderCount += sign;
+                }
+            });
+        }
+        refundCuts(refunds).values().forEach(cut -> cut.byUser().forEach((userId, back) ->
+                result.computeIfAbsent(userId, k -> new Perf()).add(-back)));
+        return result;
+    }
+
+    /**
+     * 结清之后的这几笔退款，各从哪几行、谁头上扣了多少（键是退款的编号）。业绩（这里）和提成（BarPerfService）都用它，两边扣法一样。
+     * 每一笔按它挂的那条结清记录（见 {@link #refundTargets}），连同挂在同一条上的、前前后后的退款，从第一笔起一笔一笔扣
+     * （BarShareService.replay：按杯退的照勾的扣，退套餐券只扣它付的那一行套餐，别的只从单点里按还没被扣掉的摊）。
+     * 后面的退款不影响前面那一笔扣多少；这一段之外的退款只用来算"之前已经扣掉多少"。找不到结清记录的不在里面（扣不了）
+     */
+    Map<Long, RefundCut> refundCuts(Collection<BarRefundDO> refunds) {
+        Map<Long, RefundCut> result = new LinkedHashMap<>();
+        if (refunds == null || refunds.isEmpty()) {
+            return result;
+        }
+        Set<Long> orderIds = new HashSet<>();
+        refunds.forEach(r -> {
+            if (r.getOrderId() != null) {
+                orderIds.add(r.getOrderId());
+            }
+        });
+        if (orderIds.isEmpty()) {
+            return result;
+        }
+        // 这几张单结清之后的全部退款（含这一段之外的），按先后
+        List<BarRefundDO> history = refundMapper.selectList(new LambdaQueryWrapperX<BarRefundDO>()
+                .eq(BarRefundDO::getAfterSettle, true).in(BarRefundDO::getOrderId, orderIds)
+                .orderByAsc(BarRefundDO::getId));
+        Map<Long, BarOrderSettleDO> targets = refundTargets(history);
+        Map<Long, List<BarRefundDO>> bySettle = new HashMap<>();
+        for (BarRefundDO r : history) {
+            BarOrderSettleDO s = targets.get(r.getId());
+            if (s != null) {
+                bySettle.computeIfAbsent(s.getId(), k -> new ArrayList<>()).add(r);
+            }
+        }
+        Map<Long, List<BarRefundItemDO>> lines = shareService.linesOf(history);
+        Map<Long, BarPaymentDO> payments = shareService.paymentsOf(history);
+        Map<Long, BarShareService.Replay> replays = new HashMap<>();
+        List<BarRefundDO> sorted = new ArrayList<>(refunds);
+        sorted.sort(Comparator.comparing(BarRefundDO::getId, Comparator.nullsLast(Comparator.naturalOrder())));
+        for (BarRefundDO r : sorted) {
+            BarOrderSettleDO s = r.getId() == null ? null : targets.get(r.getId());
+            if (s == null) {
+                continue;
+            }
+            BarShareService.Replay replay = replays.computeIfAbsent(s.getId(),
+                    k -> BarShareService.replay(s, bySettle.getOrDefault(k, List.of()), lines, payments));
+            result.put(r.getId(), new RefundCut(r, s, replay));
+        }
+        return result;
+    }
+
+    /**
+     * 结清之后的这几笔退款，各挂在哪一条结清记录上（键是退款的编号）。业绩、提成都按那一条存下的样子扣。
+     * 新的退款都记了挂在哪一条；没记的（补老数据之前的老退款）挂到那张单最后一条结清记录上，跟补老数据的规矩一样
+     * （跟 BarShareService.replayOf 认的是同一条）。找不到结清记录的不在里面（扣不了）
+     */
+    Map<Long, BarOrderSettleDO> refundTargets(Collection<BarRefundDO> refunds) {
+        Map<Long, BarOrderSettleDO> result = new HashMap<>();
+        if (refunds == null || refunds.isEmpty()) {
+            return result;
+        }
+        Set<Long> settleIds = new HashSet<>();
+        Set<Long> orphanOrders = new HashSet<>();
+        for (BarRefundDO r : refunds) {
+            if (r.getSettleId() != null) {
+                settleIds.add(r.getSettleId());
+            } else {
+                orphanOrders.add(r.getOrderId());
+            }
+        }
+        Map<Long, BarOrderSettleDO> byId = new HashMap<>();
+        if (!settleIds.isEmpty()) {
+            settleMapper.selectList(new LambdaQueryWrapperX<BarOrderSettleDO>().in(BarOrderSettleDO::getId, settleIds))
+                    .forEach(s -> byId.put(s.getId(), s));
+        }
+        // 没记挂在哪一条的：那张单最后一条结清记录
+        Map<Long, BarOrderSettleDO> lastOfOrder = new HashMap<>();
+        if (!orphanOrders.isEmpty()) {
+            for (BarOrderSettleDO s : settleMapper.selectList(new LambdaQueryWrapperX<BarOrderSettleDO>()
+                    .in(BarOrderSettleDO::getOrderId, orphanOrders).eq(BarOrderSettleDO::getType, BarOrderSettleDO.TYPE_SETTLE)
+                    .orderByAsc(BarOrderSettleDO::getId))) {
+                lastOfOrder.put(s.getOrderId(), s);
+            }
+        }
+        for (BarRefundDO r : refunds) {
+            BarOrderSettleDO s = r.getSettleId() != null ? byId.get(r.getSettleId()) : lastOfOrder.get(r.getOrderId());
+            // 6.2：挂在"签单没回款"那一条上的退款不扣业绩（那一条的业绩本来就没算过）
+            if (s != null && !Boolean.TRUE.equals(s.getCreditPending())) {
+                result.put(r.getId(), s);
+            }
+        }
+        return result;
+    }
+
+    // ========== 送、退 ==========
+
+    /** 一段营业日里（两头都含）送了、退了多少（见类开头第三条） */
+    public Losses losses(DateRange range) {
+        return lossesOf(adjustsByDates(range), refundMapper.selectList(new LambdaQueryWrapperX<BarRefundDO>()
+                .ge(BarRefundDO::getBizDate, range.from()).le(BarRefundDO::getBizDate, range.to())));
+    }
+
+    /** 某一班里送了、退了多少 */
+    public Losses lossesOfShift(Long shiftId) {
+        if (shiftId == null) {
+            return new Losses();
+        }
+        return lossesOf(adjustsOfShift(shiftId), refundMapper.selectList(new LambdaQueryWrapperX<BarRefundDO>()
+                .eq(BarRefundDO::getShiftId, shiftId)));
+    }
+
+    /**
+     * 这几条退单赠送记录、这几笔退款加起来（见类开头第三条）。adjusts、refunds 是同一段（营业日或班次）里的；
+     * 交班单把已经查出来的传进来，明细跟合计是同一批。退掉送出去的那几份，原来那条赠送不在这一段里的另外去查
+     */
+    public Losses lossesOf(List<BarOrderAdjustDO> adjusts, List<BarRefundDO> refunds) {
+        Losses l = new Losses();
+        Map<Long, BarOrderAdjustDO> gifts = referencedGifts(adjusts);
+        for (BarOrderAdjustDO a : adjusts) {
+            int quantity = nz(a.getQuantity());
+            int amount = nz(a.getAmount());
+            if (Integer.valueOf(BarOrderAdjustDO.TYPE_GIFT).equals(a.getType())) {
+                LossLine who = l.line(a.getOperatedBy());
+                if (a.getPromoId() == null) {
+                    l.giftCount += quantity;
+                    l.giftAmount += amount;
+                    who.giftCount += quantity;
+                    who.giftAmount += amount;
+                } else {
+                    l.promoGiftTimes++;
+                    l.promoGiftCount += quantity;
+                    l.promoGiftAmount += amount;
+                    who.promoGiftAmount += amount;
+                }
+                continue;
+            }
+            // 退单：全算，记在动手退的人头上；其中出品后退单列
+            LossLine who = l.line(a.getOperatedBy());
+            l.voidCount += quantity;
+            l.voidAmount += amount;
+            who.voidCount += quantity;
+            who.voidAmount += amount;
+            if (Boolean.TRUE.equals(a.getAfterMade())) {
+                l.voidMadeCount += quantity;
+                l.voidMadeAmount += amount;
+                who.voidMadeCount += quantity;
+                who.voidMadeAmount += amount;
+            }
+            // 退掉的是送出去的那几份：从原来那条赠送里冲掉，冲回原来送的人头上
+            BarOrderAdjustDO gift = isGiftReversal(a) ? gifts.get(a.getRefId()) : null;
+            if (gift == null) {
+                continue;
+            }
+            LossLine giver = l.line(gift.getOperatedBy());
+            if (gift.getPromoId() == null) {
+                l.giftCount -= quantity;
+                l.giftAmount -= amount;
+                giver.giftCount -= quantity;
+                giver.giftAmount -= amount;
+            } else {
+                // 按优惠送的：冲掉让利的钱，次数不减
+                l.promoGiftCount -= quantity;
+                l.promoGiftAmount -= amount;
+                giver.promoGiftAmount -= amount;
+            }
+        }
+        for (BarRefundDO f : refunds) {
+            LossLine who = l.line(f.getRefundedBy());
+            l.refundCount++;
+            l.refundAmount += nz(f.getAmount());
+            who.refundCount++;
+            who.refundAmount += nz(f.getAmount());
+        }
+        l.byUser.values().removeIf(LossLine::isEmpty);
+        return l;
+    }
+
+    /** 这条退单退掉的是送出去的那几份，而且记了退的是哪一条赠送（ref_id）。BarOutputService 也用 */
+    static boolean isGiftReversal(BarOrderAdjustDO a) {
+        return Integer.valueOf(BarOrderAdjustDO.TYPE_VOID).equals(a.getType()) && Boolean.TRUE.equals(a.getFromGift())
+                && a.getRefId() != null;
+    }
+
+    /**
+     * 这几条退单里退掉的送出去的那几份，各是哪一条赠送（ref_id 指向的那条）。那条赠送不在这一批里的（比如送在上一班），另外查一次。
+     * 键是赠送记录的编号
+     */
+    private Map<Long, BarOrderAdjustDO> referencedGifts(Collection<BarOrderAdjustDO> adjusts) {
+        Map<Long, BarOrderAdjustDO> byId = new HashMap<>();
+        Set<Long> wanted = new HashSet<>();
+        for (BarOrderAdjustDO a : adjusts) {
+            byId.put(a.getId(), a);
+            if (isGiftReversal(a)) {
+                wanted.add(a.getRefId());
+            }
+        }
+        Map<Long, BarOrderAdjustDO> result = new HashMap<>();
+        Set<Long> missing = new HashSet<>();
+        for (Long id : wanted) {
+            BarOrderAdjustDO gift = byId.get(id);
+            if (gift != null) {
+                result.put(id, gift);
+            } else {
+                missing.add(id);
+            }
+        }
+        if (!missing.isEmpty()) {
+            adjustMapper.selectList(BarOrderAdjustDO::getId, missing).forEach(g -> result.put(g.getId(), g));
+        }
+        return result;
+    }
+
+    private List<BarOrderAdjustDO> adjustsByDates(DateRange range) {
+        return adjustMapper.selectList(new LambdaQueryWrapperX<BarOrderAdjustDO>()
+                .ge(BarOrderAdjustDO::getBizDate, range.from()).le(BarOrderAdjustDO::getBizDate, range.to())
+                .orderByAsc(BarOrderAdjustDO::getId));
+    }
+
+    private List<BarOrderAdjustDO> adjustsOfShift(Long shiftId) {
+        return adjustMapper.selectList(new LambdaQueryWrapperX<BarOrderAdjustDO>()
+                .eq(BarOrderAdjustDO::getShiftId, shiftId).orderByAsc(BarOrderAdjustDO::getId));
+    }
+
+    // ========== 预设优惠用了多少 ==========
+
+    /** 一段营业日里（两头都含）每条预设优惠用了几次、让了多少（见类开头第四条）。键是优惠的编号，让得多的在前 */
+    public Map<Long, Usage> promoUsage(DateRange range) {
+        return promoUsageOf(settleMapper.selectList(new LambdaQueryWrapperX<BarOrderSettleDO>()
+                        .isNotNull(BarOrderSettleDO::getPromoId).eq(BarOrderSettleDO::getCreditPending, false)
+                        .ge(BarOrderSettleDO::getBizDate, range.from()).le(BarOrderSettleDO::getBizDate, range.to())),
+                adjustsByDates(range));
+    }
+
+    /** 某一班里每条预设优惠用了几次、让了多少 */
+    public Map<Long, Usage> promoUsageOfShift(Long shiftId) {
+        if (shiftId == null) {
+            return new LinkedHashMap<>();
+        }
+        return promoUsageOf(settleMapper.selectList(new LambdaQueryWrapperX<BarOrderSettleDO>()
+                .isNotNull(BarOrderSettleDO::getPromoId).eq(BarOrderSettleDO::getCreditPending, false).eq(BarOrderSettleDO::getShiftId, shiftId)), adjustsOfShift(shiftId));
+    }
+
+    /**
+     * 这几条结清记录、退单赠送记录里，每条预设优惠用了几次、让了多少（见类开头第四条）。settles、adjusts 是同一段里的
+     * （settles 里没用预设优惠的会跳过，可以把整段的传进来）。一次没用、一分没让的（比如结清又反结账）不列。
+     * 名字用记录上存下的（优惠后来改名、删了也照旧）；老记录没存名字的是空。键是优惠的编号，让得多的在前，一样多的次数多的在前
+     */
+    public Map<Long, Usage> promoUsageOf(Collection<BarOrderSettleDO> settles, Collection<BarOrderAdjustDO> adjusts) {
+        Map<Long, Usage> map = new HashMap<>();
+        for (BarOrderSettleDO s : settles) {
+            int off = nz(s.getPromoOff());
+            // 挂着但让了 0 元的不算一次
+            if (s.getPromoId() == null || off <= 0) {
+                continue;
+            }
+            int sign = BarSettleService.sign(s);
+            Usage u = usage(map, s.getPromoId(), s.getPromoName());
+            u.count += sign;
+            u.amount += sign * off;
+        }
+        Map<Long, BarOrderAdjustDO> gifts = referencedGifts(adjusts);
+        for (BarOrderAdjustDO a : adjusts) {
+            if (Integer.valueOf(BarOrderAdjustDO.TYPE_GIFT).equals(a.getType())) {
+                if (a.getPromoId() != null) {
+                    Usage u = usage(map, a.getPromoId(), a.getPromoName());
+                    u.count++;
+                    u.amount += nz(a.getAmount());
+                }
+                continue;
+            }
+            // 按优惠送的那杯又退了：让利冲掉这杯的钱，次数不减
+            BarOrderAdjustDO gift = isGiftReversal(a) ? gifts.get(a.getRefId()) : null;
+            if (gift != null && gift.getPromoId() != null) {
+                Usage u = usage(map, gift.getPromoId(), gift.getPromoName() != null ? gift.getPromoName() : a.getPromoName());
+                u.amount -= nz(a.getAmount());
+            }
+        }
+        Map<Long, Usage> sorted = new LinkedHashMap<>();
+        map.values().stream()
+                .filter(u -> u.count != 0 || u.amount != 0)
+                .sorted(Comparator.comparingInt(Usage::getAmount).reversed()
+                        .thenComparing(Comparator.comparingInt(Usage::getCount).reversed())
+                        .thenComparing(Usage::getPromoId))
+                .forEach(u -> sorted.put(u.getPromoId(), u));
+        return sorted;
+    }
+
+    private static Usage usage(Map<Long, Usage> map, Long promoId, String name) {
+        Usage u = map.computeIfAbsent(promoId, id -> {
+            Usage x = new Usage();
+            x.setPromoId(id);
+            return x;
+        });
+        if (u.getName() == null && name != null) {
+            u.setName(name);
+        }
+        return u;
+    }
+
+    // ========== 整单优惠 ==========
+
+    /** 一段营业日里（两头都含）打折、减免、预设优惠、抹零各让了多少、几单（见类开头第五条） */
+    public Discounts discounts(DateRange range) {
+        return discountsOf(settleService.listByDates(range));
+    }
+
+    /**
+     * 这几条结清记录里打折、减免、预设优惠（打折满减）、抹零各让了多少、几单：结清记正、反结账记负（反结账原样抄了那次结清，正好抵掉）。
+     * 一单里让了几样的，每样各算一单；合计那一单只算一次。团购优惠不在里面
+     */
+    public static Discounts discountsOf(Collection<BarOrderSettleDO> settles) {
+        Discounts d = new Discounts();
+        for (BarOrderSettleDO s : settles) {
+            int sign = BarSettleService.sign(s);
+            int rate = nz(s.getRateOff());
+            int reduce = nz(s.getReduceOff());
+            int promo = nz(s.getPromoOff());
+            int wipe = nz(s.getWipeOff());
+            if (rate > 0) {
+                d.rateCount += sign;
+                d.rateAmount += sign * rate;
+            }
+            if (reduce > 0) {
+                d.reduceCount += sign;
+                d.reduceAmount += sign * reduce;
+            }
+            if (promo > 0) {
+                d.promoCount += sign;
+                d.promoAmount += sign * promo;
+            }
+            if (wipe > 0) {
+                d.wipeCount += sign;
+                d.wipeAmount += sign * wipe;
+            }
+            int off = rate + reduce + promo + wipe;
+            if (off > 0) {
+                d.count += sign;
+                d.amount += sign * off;
+            }
+        }
+        return d;
+    }
+
+    // ========== 实收 ==========
+
+    /** 一段营业日里（两头都含）的收款（只算到账的）和退款 */
+    private Money money(DateRange range) {
+        Money m = new Money();
+        m.payments = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
+                .ge(BarPaymentDO::getBizDate, range.from()).le(BarPaymentDO::getBizDate, range.to()));
+        m.refunds = refundMapper.selectList(new LambdaQueryWrapperX<BarRefundDO>()
+                .ge(BarRefundDO::getBizDate, range.from()).le(BarRefundDO::getBizDate, range.to()));
+        return m;
+    }
+
+    /** 一段营业日里的实收 = 收到的 − 退掉的 */
+    public int received(DateRange range) {
+        return money(range).net();
+    }
+
+    /** 一段营业日里各种收款方式的实收（收到的 − 退掉的）。键：1 微信 2 支付宝 3 现金 4 团购券 */
+    public Map<Integer, Integer> receivedByMethod(DateRange range) {
+        Money m = money(range);
+        Map<Integer, Integer> byMethod = new TreeMap<>();
+        m.payments.forEach(p -> byMethod.merge(p.getMethod(), p.getAmount(), Integer::sum));
+        m.refunds.forEach(r -> byMethod.merge(r.getMethod(), -r.getAmount(), Integer::sum));
+        return byMethod;
+    }
+
+    /** 某一个营业日里、早于 before 这一刻的实收（"跟上周同一天比，只比到同一个钟点"用，小结也用） */
+    public int receivedBefore(LocalDate date, LocalDateTime before) {
+        long in = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                        .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
+                        .eq(BarPaymentDO::getBizDate, date).lt(BarPaymentDO::getPaidAt, before))
+                .stream().mapToLong(BarPaymentDO::getAmount).sum();
+        long out = refundMapper.selectList(new LambdaQueryWrapperX<BarRefundDO>()
+                        .eq(BarRefundDO::getBizDate, date).lt(BarRefundDO::getRefundedAt, before))
+                .stream().mapToLong(BarRefundDO::getAmount).sum();
+        return Math.toIntExact(in - out);
+    }
+
+    // ========== 老板的工作台 ==========
+
+    /** 老板工作台上的数：今天（今天的营业日）、本周（周一到今天）、本月（1 号到今天） */
+    public BossBoard bossBoard() {
+        LocalDateTime now = LocalDateTime.now();
+        LocalDate today = bizDayService.today();
+        DateRange day = BarBizDayService.day(today);
+        BossBoard board = new BossBoard();
+        board.setBizDate(today);
+        board.setWeekday(today.getDayOfWeek().getValue());
+        Money money = money(day);
+        board.setToday(money.net());
+        // 跟上周同一个营业日比，只比到上周的这个钟点，不然拿半天比一整天不公平
+        board.setLastWeekSameTime(receivedBefore(today.minusDays(7), now.minusDays(7)));
+        // 本周、本月都从同一个"今天"推，免得中途有人开班交班，几个数各算各的
+        board.setWeek(received(new DateRange(today.with(DayOfWeek.MONDAY), today)));
+        board.setMonth(received(new DateRange(today.withDayOfMonth(1), today)));
+
+        // 今天每个钟头的实收：从今天最早那一班开班的那个钟头画起，画到现在
+        LocalDateTime start = trendStart(today, money);
+        Map<Integer, Integer> byMethod = new TreeMap<>();
+        int refundTotal = 0;
+        int[] hourly = new int[0];
+        if (start != null) {
+            LocalDateTime nowHour = now.truncatedTo(ChronoUnit.HOURS);
+            long span = Duration.between(start, nowHour).toHours() + 1;
+            if (span > MAX_HOURS) {
+                start = nowHour.minusHours(MAX_HOURS - 1);
+                span = MAX_HOURS;
+            }
+            hourly = new int[(int) Math.max(1, span)];
+        }
+        for (BarPaymentDO p : money.payments) {
+            if (hourly.length > 0) {
+                hourly[hourOf(start, p.getPaidAt(), hourly.length)] += p.getAmount();
+            }
+            byMethod.merge(p.getMethod(), p.getAmount(), Integer::sum);
+        }
+        for (BarRefundDO r : money.refunds) {
+            if (hourly.length > 0) {
+                hourly[hourOf(start, r.getRefundedAt(), hourly.length)] -= r.getAmount();
+            }
+            byMethod.merge(r.getMethod(), -r.getAmount(), Integer::sum);
+            refundTotal += r.getAmount();
+        }
+        board.setDayStart(start);
+        board.setHourly(Arrays.stream(hourly).boxed().toList());
+        board.setMethods(byMethod);
+        board.setRefundCount(money.refunds.size());
+        board.setRefundAmount(refundTotal);
+
+        // 今天送了多少、退了多少：赠送是手动送的净数（送了又退只算一次，算退单）；退单全算，其中出品后退单列，按动手退的人拆
+        List<BarOrderAdjustDO> adjusts = adjustsByDates(day);
+        Losses losses = lossesOf(adjusts, money.refunds);
+        board.setGiftCount(losses.getGiftCount());
+        board.setGiftAmount(losses.getGiftAmount());
+        board.setVoidCount(losses.getVoidCount());
+        board.setVoidAmount(losses.getVoidAmount());
+        board.setVoidMadeCount(losses.getVoidMadeCount());
+        board.setVoidMadeAmount(losses.getVoidMadeAmount());
+        List<VoidMadeLine> voidMadeBy = new ArrayList<>();
+        losses.getByUser().forEach((userId, line) -> {
+            if (line.getVoidMadeCount() != 0 || line.getVoidMadeAmount() != 0) {
+                VoidMadeLine v = new VoidMadeLine();
+                v.setUserId(userId);
+                v.setCount(line.getVoidMadeCount());
+                v.setAmount(line.getVoidMadeAmount());
+                voidMadeBy.add(v);
+            }
+        });
+        voidMadeBy.sort(Comparator.comparingInt(VoidMadeLine::getAmount).reversed()
+                .thenComparing(Comparator.comparingInt(VoidMadeLine::getCount).reversed())
+                .thenComparing(VoidMadeLine::getUserId));
+        board.setVoidMadeBy(voidMadeBy);
+
+        // 每个人的业绩、结了几单：今天的结清记录（反结账的减掉），今天"结清之后才退"的钱从原来那几个人头上扣
+        List<BarOrderSettleDO> settles = settleService.listByDates(day);
+        board.setStaff(performance(settles, money.refunds.stream().filter(r -> Boolean.TRUE.equals(r.getAfterSettle())).toList()));
+        board.setOrderCount(settles.stream().mapToInt(BarSettleService::sign).sum());
+
+        // 预设优惠今天用了几次、让了多少（打折满减按结清记录，加上按优惠送的酒）
+        Map<Long, Usage> usage = promoUsageOf(settles, adjusts);
+        board.setPromoCount(usage.values().stream().mapToInt(Usage::getCount).sum());
+        board.setPromoAmount(usage.values().stream().mapToInt(Usage::getAmount).sum());
+        return board;
+    }
+
+    // ========== 6.2 老板看板 ==========
+
+    /** 走势上最多几个点（原型是 5 个；点太多，时刻的字会挤在一起） */
+    private static final int PULSE_POINTS = 6;
+
+    /**
+     * 6.2 看板上的一组数：一段时间（today 今晚、week 本周一到今天、month 本月 1 号到今天）的实收、结了几单、各渠道实收，和走势上的几个点。
+     * 实收照旧 = 收到的 − 退掉的，各渠道加起来永远等于实收（同一批收款、退款现算的）。
+     * 走势：今晚是从最早那一班开班的钟头到现在，每个点是到那个钟头为止的累计（最后一个点叫"现在"，就是今晚的实收）；
+     * 本周是一天一个点（那一天自己的实收，今天叫"今日"）；本月是 7 天一段（W1、W2……，每段自己的实收），最后一个点"本月"是合计。
+     * 单数按结清记录数（反结账的减掉），跟老板工作台一样。
+     */
+    public Pulse pulse(String range) {
+        return pulse(range, null, 0);
+    }
+
+    /**
+     * 看板翻到过去（2026-12-10 用户要的：昨日、上周、上月、自定义按天按周按月）。
+     * date 是要看的那一段里的任意一天（不填就是今天）；back 是再往前翻几段（1 = 昨日、上周、上月）。
+     * 周是那一天所在的周一到周日，月是那个自然月；还没过完的周、月只算到今天。不能翻到以后，往前最多 5 年。
+     * 过去的某一天：走势照样按钟头累计，从那天最早那一班开班的钟头画到那天最后一笔钱（或者最后一张结清）的钟头，
+     * 每个点标的都是钟点（只有真正的今天，最后一个点才叫"现在"）。
+     */
+    public Pulse pulse(String range, LocalDate date, int back) {
+        LocalDateTime now = LocalDateTime.now();
+        LocalDate today = bizDayService.today();
+        boolean byWeek = "week".equals(range);
+        boolean byMonth = "month".equals(range);
+        LocalDate ref = date == null ? today : date;
+        if (back > 0) {
+            ref = byWeek ? ref.minusWeeks(back) : byMonth ? ref.minusMonths(back) : ref.minusDays(back);
+        }
+        if (back < 0 || ref.isAfter(today) || ref.isBefore(today.minusYears(5))) {
+            throw exception(OUTPUT_DATE_INVALID);
+        }
+        Pulse out = new Pulse();
+        out.setBizDate(today);
+        List<PulsePoint> points = new ArrayList<>();
+        DateRange whole;
+        if (byWeek) {
+            LocalDate monday = ref.with(DayOfWeek.MONDAY);
+            LocalDate last = monday.plusDays(6).isAfter(today) ? today : monday.plusDays(6);
+            whole = new DateRange(monday, last);
+            String[] names = {"周一", "周二", "周三", "周四", "周五", "周六", "周日"};
+            for (LocalDate d = monday; !d.isAfter(last); d = d.plusDays(1)) {
+                DateRange one = BarBizDayService.day(d);
+                points.add(new PulsePoint(d.equals(today) ? "今日" : names[d.getDayOfWeek().getValue() - 1], received(one), orderCount(one)));
+            }
+        } else if (byMonth) {
+            LocalDate first = ref.withDayOfMonth(1);
+            LocalDate last = ref.withDayOfMonth(ref.lengthOfMonth()).isAfter(today) ? today : ref.withDayOfMonth(ref.lengthOfMonth());
+            whole = new DateRange(first, last);
+            int w = 1;
+            for (LocalDate d = first; !d.isAfter(last); d = d.plusDays(7), w++) {
+                LocalDate end = d.plusDays(6).isAfter(last) ? last : d.plusDays(6);
+                DateRange seg = new DateRange(d, end);
+                points.add(new PulsePoint("W" + w, received(seg), orderCount(seg)));
+            }
+        } else {
+            whole = BarBizDayService.day(ref);
+        }
+        Money money = money(whole);
+        Map<Integer, Integer> byMethod = new TreeMap<>();
+        money.payments.forEach(p -> byMethod.merge(p.getMethod(), p.getAmount(), Integer::sum));
+        money.refunds.forEach(r -> byMethod.merge(r.getMethod(), -r.getAmount(), Integer::sum));
+        List<BarOrderSettleDO> settles = settleService.listByDates(whole);
+        out.setRev(money.net());
+        out.setOrders(settles.stream().mapToInt(BarSettleService::sign).sum());
+        out.setMethods(byMethod);
+        // 本月：只画每一周收了多少（W1、W2……）。以前末尾还接一个"本月"的合计点，比哪一周都高一大截，线的末端直冲上去（Gemini 拍板去掉）；合计在上面的大数字里
+        if (!byMonth && !byWeek && !ref.equals(today)) {
+            // 过去的某一天：按钟头累计，画到那天最后一笔为止
+            LocalDateTime start = trendStart(ref, money);
+            if (start != null) {
+                LocalDateTime last = start;
+                for (BarPaymentDO pay : money.payments) {
+                    last = later(last, pay.getPaidAt());
+                }
+                for (BarRefundDO r : money.refunds) {
+                    last = later(last, r.getRefundedAt());
+                }
+                for (BarOrderSettleDO st : settles) {
+                    last = later(last, st.getOperatedAt());
+                }
+                hourlyPoints(start, last.truncatedTo(ChronoUnit.HOURS), money, settles, points, false);
+            }
+        } else if (!byMonth && !byWeek) {
+            // 战报用的两个数：这家店一共营业过多少个晚上、今晚最晚一张单几点结的
+            out.setNights(Math.toIntExact(shiftMapper.selectObjs(new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<BarShiftDO>()
+                    .select("DISTINCT biz_date").isNotNull("biz_date")).size()));
+            out.setLastSettleAt(settles.stream().filter(BarSettleService::isSettle).map(BarOrderSettleDO::getOperatedAt)
+                    .filter(Objects::nonNull).max(Comparator.naturalOrder()).orElse(null));
+            // 今晚：每个钟头累计到多少
+            LocalDateTime start = trendStart(today, money);
+            // 这一班开了超过一天还没交：横轴按天标（12/7、12/8……），不然钟点会绕好几圈；另外告诉前端跨了几天
+            if (start != null && Duration.between(start, now).toHours() >= 24) {
+                LocalDate d0 = BarBizDayService.naturalDate(start);
+                LocalDate d1 = BarBizDayService.naturalDate(now);
+                int days = (int) Math.max(1, ChronoUnit.DAYS.between(d0, d1)) + 1;
+                out.setStaleDays(days - 1);
+                int[] rev = new int[days];
+                int[] cnt = new int[days];
+                java.util.function.ToIntFunction<LocalDateTime> dayOf = at ->
+                        at == null ? 0 : (int) Math.max(0, Math.min(days - 1, ChronoUnit.DAYS.between(d0, BarBizDayService.naturalDate(at))));
+                for (BarPaymentDO pay : money.payments) {
+                    rev[dayOf.applyAsInt(pay.getPaidAt())] += pay.getAmount();
+                }
+                for (BarRefundDO r : money.refunds) {
+                    rev[dayOf.applyAsInt(r.getRefundedAt())] -= r.getAmount();
+                }
+                for (BarOrderSettleDO st : settles) {
+                    cnt[dayOf.applyAsInt(st.getOperatedAt())] += BarSettleService.sign(st);
+                }
+                for (int i = 1; i < days; i++) {
+                    rev[i] += rev[i - 1];
+                    cnt[i] += cnt[i - 1];
+                }
+                int n = Math.min(days, PULSE_POINTS);
+                for (int k = 0; k < n; k++) {
+                    int i = n == 1 ? days - 1 : (int) Math.round((double) k * (days - 1) / (n - 1));
+                    LocalDate d = d0.plusDays(i);
+                    points.add(new PulsePoint(i == days - 1 ? "现在" : d.getMonthValue() + "/" + d.getDayOfMonth(), rev[i], cnt[i]));
+                }
+            } else if (start != null) {
+                hourlyPoints(start, now.truncatedTo(ChronoUnit.HOURS), money, settles, points, true);
+            }
+        }
+        out.setPoints(points);
+        out.setFrom(whole.from());
+        out.setTo(whole.to());
+        return out;
+    }
+
+    private static LocalDateTime later(LocalDateTime a, LocalDateTime b) {
+        return b != null && b.isAfter(a) ? b : a;
+    }
+
+    /**
+     * 一天里按钟头累计的走势：从 start 那个钟头到 endHour 那个钟头，每个点是到那个钟头为止的累计。
+     * 钟头多了只挑几个画（第一个、最后一个一定在）。lastIsNow：最后一个点叫"现在"（今天），不然标它的钟点（过去的某一天）
+     */
+    private void hourlyPoints(LocalDateTime start, LocalDateTime endHour, Money money, List<BarOrderSettleDO> settles,
+                              List<PulsePoint> points, boolean lastIsNow) {
+        int hours = (int) Math.max(1, Math.min(MAX_HOURS, Duration.between(start, endHour).toHours() + 1));
+        if (Duration.between(start, endHour).toHours() + 1 > MAX_HOURS) {
+            start = endHour.minusHours(MAX_HOURS - 1);
+        }
+        int[] rev = new int[hours];
+        int[] cnt = new int[hours];
+        for (BarPaymentDO p : money.payments) {
+            rev[hourOf(start, p.getPaidAt(), hours)] += p.getAmount();
+        }
+        for (BarRefundDO r : money.refunds) {
+            rev[hourOf(start, r.getRefundedAt(), hours)] -= r.getAmount();
+        }
+        for (BarOrderSettleDO st : settles) {
+            cnt[hourOf(start, st.getOperatedAt(), hours)] += BarSettleService.sign(st);
+        }
+        for (int i = 1; i < hours; i++) {
+            rev[i] += rev[i - 1];
+            cnt[i] += cnt[i - 1];
+        }
+        int n = Math.min(hours, PULSE_POINTS);
+        for (int k = 0; k < n; k++) {
+            int i = n == 1 ? hours - 1 : (int) Math.round((double) k * (hours - 1) / (n - 1));
+            boolean last = i == hours - 1;
+            points.add(new PulsePoint(last && lastIsNow ? "现在" : String.format("%02d:00", start.plusHours(i).getHour()), rev[i], cnt[i]));
+        }
+    }
+
+    private int orderCount(DateRange range) {
+        return settleService.listByDates(range).stream().mapToInt(BarSettleService::sign).sum();
+    }
+
+    public record PulsePoint(String label, int rev, int orders) {
+    }
+
+    @Data
+    public static class Pulse {
+        private LocalDate bizDate;
+        /** 实收，单位：分 */
+        private int rev;
+        /** 结了几单 */
+        private int orders;
+        /** 各渠道实收。键：1 微信 2 支付宝 3 现金 4 团购券 */
+        private Map<Integer, Integer> methods;
+        private List<PulsePoint> points;
+        /** 这一段从哪个营业日到哪个营业日 */
+        private LocalDate from;
+        private LocalDate to;
+        /** 这一段的支出（固定开销摊到这几天的加上零散的），单位：分。没开通记账、或者这个人看不了账是空 */
+        private Integer expense;
+        /** 其中固定开销摊到这几天的。同上 */
+        private Integer fixed;
+        /** 今晚这一段才有：开着的这一班跨了几天还没交（超过 24 小时才有，横轴这时按天标）。没跨是空 */
+        private Integer staleDays;
+        /** 今晚这一段才有：这家店一共营业过多少个晚上（有过班的营业日的个数），打烊战报用 */
+        private Integer nights;
+        /** 今晚这一段才有：今晚最晚一张单是几点结的。还没结过单是空 */
+        private LocalDateTime lastSettleAt;
+        /** 这一段里每个人的业绩，高的在前（开通了业绩和提成才有，由控制器填）。看板"团队业绩"翻到过去时用 */
+        private List<PulseStaff> staff;
+    }
+
+    @Data
+    @lombok.AllArgsConstructor
+    public static class PulseStaff {
+        private String name;
+        /** 业绩，单位：分 */
+        private int amount;
+    }
+
+    /**
+     * 走势从几点画起：今天这个营业日最早那一班开班的那个钟头。
+     * 今天还没开过班、也没有钱进出，就是空（不画走势）；没有班却有钱（只有补老数据之前的老数据会这样），从第一笔钱的钟头画起，
+     * 保证每个钟头加起来等于今天的实收。
+     */
+    private LocalDateTime trendStart(LocalDate today, Money money) {
+        BarShiftDO first = shiftMapper.selectOne(new LambdaQueryWrapperX<BarShiftDO>()
+                .eq(BarShiftDO::getBizDate, today).orderByAsc(BarShiftDO::getOpenedAt).last("LIMIT 1"));
+        LocalDateTime start = first == null ? null : first.getOpenedAt();
+        if (start == null) {
+            start = money.payments.stream().map(BarPaymentDO::getPaidAt).filter(Objects::nonNull).min(Comparator.naturalOrder()).orElse(null);
+            LocalDateTime refundFirst = money.refunds.stream().map(BarRefundDO::getRefundedAt).filter(Objects::nonNull)
+                    .min(Comparator.naturalOrder()).orElse(null);
+            if (refundFirst != null && (start == null || refundFirst.isBefore(start))) {
+                start = refundFirst;
+            }
+        }
+        return start == null ? null : start.truncatedTo(ChronoUnit.HOURS);
+    }
+
+    /** 这一刻落在走势的第几格：早于开头的并进第一格，晚于最后一格的并进最后一格 */
+    private static int hourOf(LocalDateTime start, LocalDateTime at, int hours) {
+        if (at == null) {
+            return hours - 1;
+        }
+        return (int) Math.max(0, Math.min(hours - 1, Duration.between(start, at).toHours()));
+    }
+
+    private static int nz(Integer value) {
+        return value == null ? 0 : value;
+    }
+
+    private static class Money {
+        List<BarPaymentDO> payments = List.of();
+        List<BarRefundDO> refunds = List.of();
+
+        int net() {
+            long in = payments.stream().mapToLong(BarPaymentDO::getAmount).sum();
+            long out = refunds.stream().mapToLong(BarRefundDO::getAmount).sum();
+            return Math.toIntExact(in - out);
+        }
+    }
+
+    /**
+     * 结清之后的一笔退款扣在哪：refund 是这一笔，settle 是它挂的那条结清记录，replay 是那一条连同它前前后后的退款一路扣下来的样子
+     * （BarShareService.Replay，提成按行扣回要用里面每一行累计被扣了多少）
+     */
+    public record RefundCut(BarRefundDO refund, BarOrderSettleDO settle, BarShareService.Replay replay) {
+
+        /** 这一笔从每一行扣了多少，键是行（明细编号） */
+        public Map<Long, Integer> take() {
+            return replay.take(refund.getId());
+        }
+
+        /** 这一笔从每个人头上扣了多少，键是点单的人（客人自助是 0） */
+        public Map<Long, Integer> byUser() {
+            return replay.byUser(refund.getId());
+        }
+    }
+
+    /** 一个人的业绩。金额单位是分 */
+    @Data
+    public static class Perf {
+        private int amount;
+        /** 单数：结清记录里有这个人收钱的酒的条数，反结账的减掉 */
+        private int orderCount;
+
+        void add(int share) {
+            amount += share;
+        }
+    }
+
+    /**
+     * 一段时间（或一班）送了、退了多少（见类开头第三条）。份数、金额按原价，单位是分。
+     * 赠送、按优惠送的扣掉了送了又退的，所以可能是负数（送在前一段、退在这一段）
+     */
+    @Data
+    public static class Losses {
+        /** 手动赠送：几份、多少钱（扣掉送了又退的） */
+        private int giftCount;
+        private int giftAmount;
+        /** 按预设优惠送的：送了几次（送了又退不减） */
+        private int promoGiftTimes;
+        /** 按预设优惠送的：几份、多少钱（扣掉送了又退的） */
+        private int promoGiftCount;
+        private int promoGiftAmount;
+        /** 退单：全部（含出品后退、含退掉送出去的那几份） */
+        private int voidCount;
+        private int voidAmount;
+        /** 其中出品后退 */
+        private int voidMadeCount;
+        private int voidMadeAmount;
+        /** 退款：几笔、多少（结清前、结清后的都算） */
+        private int refundCount;
+        private int refundAmount;
+        /**
+         * 按人拆，键是员工编号：赠送和它的冲抵按原来送的人，退单、出品后退按动手退的人，退款按退的人。
+         * 一样都没剩的人不在里面。几个人的加起来等于上面的合计（不知道是哪个人的老记录除外）
+         */
+        private Map<Long, LossLine> byUser = new LinkedHashMap<>();
+
+        LossLine line(Long userId) {
+            // 没记是谁的老记录只算合计，给一个不放进去的空行
+            return userId == null ? new LossLine() : byUser.computeIfAbsent(userId, k -> new LossLine());
+        }
+    }
+
+    /** 一个人送了、退了多少 */
+    @Data
+    public static class LossLine {
+        /** 手动送的几份、多少（扣掉送了又退的，冲回他头上） */
+        private int giftCount;
+        private int giftAmount;
+        /** 按优惠送出去的酒值多少（扣掉送了又退的） */
+        private int promoGiftAmount;
+        /** 他退的单：几份、多少（含出品后退） */
+        private int voidCount;
+        private int voidAmount;
+        /** 其中出品后退 */
+        private int voidMadeCount;
+        private int voidMadeAmount;
+        /** 他退的款：几笔、多少 */
+        private int refundCount;
+        private int refundAmount;
+
+        boolean isEmpty() {
+            return giftCount == 0 && giftAmount == 0 && promoGiftAmount == 0 && voidCount == 0 && voidAmount == 0
+                    && voidMadeCount == 0 && voidMadeAmount == 0 && refundCount == 0 && refundAmount == 0;
+        }
+    }
+
+    /** 一条预设优惠用了几次、让了多少（见类开头第四条） */
+    @Data
+    public static class Usage {
+        private Long promoId;
+        /** 名字：结清记录、赠送记录上存下的那一个。老记录没存的是空 */
+        private String name;
+        /** 用了几次：打折满减按结清记录（结清 +1、反结账 −1，让了 0 元的不算），送酒按赠送记录（送了又退不减） */
+        private int count;
+        /** 让了多少，单位：分：打折满减是 promo_off（反结账冲掉），送酒是那杯的原价（送了又退的冲掉） */
+        private int amount;
+    }
+
+    /** 整单优惠：打折、减免、预设优惠（打折满减）、抹零各让了多少、几单。结清记正、反结账记负。金额单位是分 */
+    @Data
+    public static class Discounts {
+        /** 有整单优惠的单（四样里有一样大于 0 的），几单、一共让了多少 */
+        private int count;
+        private int amount;
+        private int rateCount;
+        private int rateAmount;
+        private int reduceCount;
+        private int reduceAmount;
+        /** 预设优惠的打折、满减（按优惠送的酒不在这里，见 {@link #promoUsage}） */
+        private int promoCount;
+        private int promoAmount;
+        private int wipeCount;
+        private int wipeAmount;
+    }
+
+    /** 一个人今天出品后退了几份、多少钱（记在动手退的人头上） */
+    @Data
+    public static class VoidMadeLine {
+        private Long userId;
+        private int count;
+        private int amount;
+    }
+
+    /** 老板工作台上的数。金额单位都是分 */
+    @Data
+    public static class BossBoard {
+        /** 今天的营业日 */
+        private LocalDate bizDate;
+        /** 今天的营业日是星期几：1 周一 …… 7 周日 */
+        private int weekday;
+        /** 走势从几点画起：今天最早那一班开班的那个钟头。今天还没开过班是空（不画走势） */
+        private LocalDateTime dayStart;
+        /** 今天的实收 */
+        private int today;
+        /** 上周同一个营业日、到这个钟点为止的实收 */
+        private int lastWeekSameTime;
+        /** 本周（周一到今天）的实收 */
+        private int week;
+        /** 本月（1 号到今天）的实收 */
+        private int month;
+        /** 今天每个钟头的实收，从 dayStart 那个钟头排起；加起来等于今天的实收 */
+        private List<Integer> hourly;
+        /** 今天各种收款方式各收了多少。键：1 微信 2 支付宝 3 现金 4 团购券 */
+        private Map<Integer, Integer> methods;
+        /** 今天每个人的业绩。键是员工编号；客人自助是 0 */
+        private Map<Long, Perf> staff;
+        /** 今天结清了几张单：结清记录 − 反结账记录 */
+        private int orderCount;
+        /** 手动赠送：几份、多少（扣掉送了又退的；按优惠送的在 promoCount、promoAmount 里） */
+        private int giftCount;
+        private int giftAmount;
+        /** 退单：全部，含出品后退 */
+        private int voidCount;
+        private int voidAmount;
+        /** 其中出品后退：几份、多少 */
+        private int voidMadeCount;
+        private int voidMadeAmount;
+        /** 今天谁出品后退了几份、多少钱，多的在前 */
+        private List<VoidMadeLine> voidMadeBy;
+        /** 预设优惠今天用了几次、让了多少（打折满减按结清的单，挂着让了 0 元的不算；加上按优惠送的酒） */
+        private int promoCount;
+        private int promoAmount;
+        private int refundCount;
+        private int refundAmount;
+    }
+
+}

@@ -1,0 +1,680 @@
+{
+ "board": {
+  "bizDate": "2026-12-07",
+  "weekday": 1,
+  "dayStart": 1796695200000,
+  "today": 325260,
+  "lastWeekSameTime": 219200,
+  "week": 325260,
+  "month": 2003060,
+  "hourly": [
+   0,
+   19400,
+   42340,
+   24600,
+   155200,
+   39720,
+   25200,
+   13600,
+   5200,
+   0,
+   0
+  ],
+  "orderCount": 15,
+  "methods": [
+   {
+    "method": 1,
+    "amount": 270460
+   },
+   {
+    "method": 2,
+    "amount": 33400
+   },
+   {
+    "method": 3,
+    "amount": 15600
+   },
+   {
+    "method": 4,
+    "amount": 5800
+   }
+  ],
+  "staff": [
+   {
+    "userId": 32482,
+    "name": "小周",
+    "amount": 173400,
+    "orderCount": 4
+   },
+   {
+    "userId": 32484,
+    "name": "阿杰",
+    "amount": 95260,
+    "orderCount": 5
+   },
+   {
+    "userId": 32483,
+    "name": "小林",
+    "amount": 56600,
+    "orderCount": 6
+   }
+  ],
+  "giftCount": 1,
+  "giftAmount": 6800,
+  "voidCount": 2,
+  "voidAmount": 12000,
+  "voidMadeCount": 1,
+  "voidMadeAmount": 5800,
+  "voidMadeBy": [
+   {
+    "userId": 32483,
+    "name": "小林",
+    "count": 1,
+    "amount": 5800
+   }
+  ],
+  "promoCount": 2,
+  "promoAmount": 4540,
+  "refundCount": 1,
+  "refundAmount": 2000
+ },
+ "digest": {
+  "date": [
+   2026,
+   12,
+   6
+  ],
+  "today": false,
+  "daysAgo": 1,
+  "dateText": "12月6日 周日",
+  "hasData": true,
+  "lines": [
+   "收了 2,250 元，结了 13 单，平均一单 173 元。",
+   "花了 1,279.35 元（其中摊到这一天的房租工资水电 1,219.35 元），这一天净剩 970.65 元；当月累计净剩 3,381.89 元，单看一天不准，以月累计为准。",
+   "出了 34 份，金汤力最多（7 份）。",
+   "阿杰卖得最多，1,202 元。"
+  ],
+  "income": 225000,
+  "orderCount": 13,
+  "expense": 127935,
+  "balance": 97065,
+  "monthBalance": 338189,
+  "offAmount": 0,
+  "grouponOff": 0,
+  "unpaidCount": 0,
+  "unpaidAmount": 0,
+  "unpaidAtClose": true
+ },
+ "output": {
+  "range": "day",
+  "from": 1796652000000,
+  "fromDate": "2026-12-07",
+  "toDate": "2026-12-07",
+  "shiftId": null,
+  "shiftText": null,
+  "prevShiftId": null,
+  "nextShiftId": null,
+  "quantity": 40,
+  "giftQuantity": 1,
+  "promoGiftQuantity": 0,
+  "voidMadeQuantity": 1,
+  "products": [
+   {
+    "id": 32460,
+    "name": "金汤力",
+    "picUrl": "/demo/gt.jpg",
+    "quantity": 8,
+    "giftQuantity": 1,
+    "voidMadeQuantity": 0,
+    "selfOrder": null
+   },
+   {
+    "id": 32464,
+    "name": "莫吉托",
+    "picUrl": "/demo/mojito.jpg",
+    "quantity": 7,
+    "giftQuantity": 0,
+    "voidMadeQuantity": 0,
+    "selfOrder": null
+   },
+   {
+    "id": 32462,
+    "name": "古典",
+    "picUrl": "/demo/oldfashioned.jpg",
+    "quantity": 5,
+    "giftQuantity": 0,
+    "voidMadeQuantity": 0,
+    "selfOrder": null
+   },
+   {
+    "id": 32465,
+    "name": "威士忌嗨棒",
+    "picUrl": "/demo/highball.jpg",
+    "quantity": 5,
+    "giftQuantity": 0,
+    "voidMadeQuantity": 1,
+    "selfOrder": null
+   },
+   {
+    "id": 32463,
+    "name": "三叶草俱乐部",
+    "picUrl": "/demo/clover.jpg",
+    "quantity": 4,
+    "giftQuantity": 0,
+    "voidMadeQuantity": 0,
+    "selfOrder": null
+   },
+   {
+    "id": 32461,
+    "name": "尼格罗尼",
+    "picUrl": "/demo/negroni.jpg",
+    "quantity": 3,
+    "giftQuantity": 0,
+    "voidMadeQuantity": 0,
+    "selfOrder": null
+   },
+   {
+    "id": 32467,
+    "name": "浓缩马天尼",
+    "picUrl": "/demo/espresso.jpg",
+    "quantity": 3,
+    "giftQuantity": 0,
+    "voidMadeQuantity": 0,
+    "selfOrder": null
+   },
+   {
+    "id": 32466,
+    "name": "威士忌酸",
+    "picUrl": "/demo/sour.jpg",
+    "quantity": 2,
+    "giftQuantity": 0,
+    "voidMadeQuantity": 0,
+    "selfOrder": null
+   },
+   {
+    "id": 32468,
+    "name": "盐烤坚果",
+    "picUrl": null,
+    "quantity": 2,
+    "giftQuantity": 0,
+    "voidMadeQuantity": 0,
+    "selfOrder": null
+   },
+   {
+    "id": 32469,
+    "name": "麦卡伦 12 年",
+    "picUrl": null,
+    "quantity": 1,
+    "giftQuantity": 0,
+    "voidMadeQuantity": 0,
+    "selfOrder": null
+   }
+  ],
+  "staff": [
+   {
+    "id": 32484,
+    "name": "阿杰",
+    "picUrl": null,
+    "quantity": 17,
+    "giftQuantity": 0,
+    "voidMadeQuantity": 0,
+    "selfOrder": false
+   },
+   {
+    "id": 32482,
+    "name": "小周",
+    "picUrl": null,
+    "quantity": 13,
+    "giftQuantity": 1,
+    "voidMadeQuantity": 0,
+    "selfOrder": false
+   },
+   {
+    "id": 32483,
+    "name": "小林",
+    "picUrl": null,
+    "quantity": 10,
+    "giftQuantity": 0,
+    "voidMadeQuantity": 1,
+    "selfOrder": false
+   }
+  ]
+ },
+ "ledger": {
+  "income": 2003060,
+  "expense": 1552047,
+  "balance": 451013,
+  "fixed": 853547,
+  "categories": [
+   {
+    "key": "stock",
+    "kind": "manual",
+    "amount": 646000,
+    "count": 3
+   },
+   {
+    "key": "salary",
+    "kind": "fixed",
+    "amount": 474193,
+    "count": 0
+   },
+   {
+    "key": "rent",
+    "kind": "fixed",
+    "amount": 338709,
+    "count": 0
+   },
+   {
+    "key": "utility",
+    "kind": "fixed",
+    "amount": 40645,
+    "count": 0
+   },
+   {
+    "key": "repair",
+    "kind": "manual",
+    "amount": 30000,
+    "count": 1
+   },
+   {
+    "key": "fresh",
+    "kind": "manual",
+    "amount": 22500,
+    "count": 3
+   }
+  ],
+  "month": "2026-12",
+  "current": true,
+  "days": 31,
+  "daysCounted": 7,
+  "fixedFilled": true,
+  "fixedFrom": null,
+  "startDate": "2026-11-30",
+  "firstMonth": false,
+  "beforeStart": false,
+  "needFixed": false,
+  "feeRateBp": 0,
+  "today": {
+   "income": 325260,
+   "expense": 212436,
+   "balance": 112824,
+   "fixed": 121936,
+   "categories": [
+    {
+     "key": "stock",
+     "kind": "manual",
+     "amount": 86000,
+     "count": 1
+    },
+    {
+     "key": "salary",
+     "kind": "fixed",
+     "amount": 67742,
+     "count": 0
+    },
+    {
+     "key": "rent",
+     "kind": "fixed",
+     "amount": 48387,
+     "count": 0
+    },
+    {
+     "key": "utility",
+     "kind": "fixed",
+     "amount": 5807,
+     "count": 0
+    },
+    {
+     "key": "fresh",
+     "kind": "manual",
+     "amount": 4500,
+     "count": 1
+    }
+   ]
+  }
+ },
+ "shift": {
+  "id": 23287,
+  "status": 0,
+  "bizDate": "2026-12-07",
+  "overdue": false,
+  "autoOpened": false,
+  "autoAction": null,
+  "openedAt": 1796697000000,
+  "openedByName": "小周",
+  "closedAt": null,
+  "closedByName": null,
+  "receivedAmount": null,
+  "cashCounted": null,
+  "cashDiff": null,
+  "canEditFloat": false,
+  "canAmend": false,
+  "changes": [
+   {
+    "field": 1,
+    "stage": 1,
+    "fromAmount": 0,
+    "toAmount": 50000,
+    "changedByName": "小周",
+    "changedAt": 1796731156000
+   }
+  ],
+  "laterReopens": null,
+  "report": {
+   "received": 325260,
+   "wechat": 270460,
+   "alipay": 33400,
+   "cash": 15600,
+   "groupon": 5800,
+   "orderCount": 15,
+   "refundCount": 1,
+   "refundAmount": 2000,
+   "discountCount": 2,
+   "discountAmount": 4540,
+   "rateCount": 0,
+   "rateAmount": 0,
+   "reduceCount": 0,
+   "reduceAmount": 0,
+   "wipeCount": 0,
+   "wipeAmount": 0,
+   "promoOffCount": 2,
+   "promoOffAmount": 4540,
+   "promoCount": 2,
+   "promoAmount": 4540,
+   "promos": [
+    {
+     "promoId": 5907,
+     "name": "熟客 9 折",
+     "count": 2,
+     "amount": 4540
+    }
+   ],
+   "giftCount": 1,
+   "giftAmount": 6800,
+   "voidCount": 2,
+   "voidAmount": 12000,
+   "voidMadeCount": 1,
+   "voidMadeAmount": 5800,
+   "cancelCount": 0,
+   "reopenCount": 0,
+   "unpaidCount": 3,
+   "unpaidAmount": 37000,
+   "floatAmount": 50000,
+   "cashIn": 15600,
+   "cashRefund": 0,
+   "cashExpense": 4500,
+   "cashExpected": 61100,
+   "staff": [
+    {
+     "userId": 32482,
+     "name": "小周",
+     "amount": 173400,
+     "orderCount": 4
+    },
+    {
+     "userId": 32484,
+     "name": "阿杰",
+     "amount": 95260,
+     "orderCount": 5
+    },
+    {
+     "userId": 32483,
+     "name": "小林",
+     "amount": 56600,
+     "orderCount": 6
+    }
+   ],
+   "operators": [
+    {
+     "userId": 32482,
+     "name": "小周",
+     "discountAmount": 4540,
+     "rateOff": 0,
+     "reduceOff": 0,
+     "wipeOff": 0,
+     "promoOff": 4540,
+     "promoAmount": 4540,
+     "giftAmount": 6800,
+     "voidAmount": 0,
+     "voidMadeAmount": 0,
+     "refundAmount": 2000,
+     "couponCount": 1,
+     "couponManualCount": 0
+    },
+    {
+     "userId": 32483,
+     "name": "小林",
+     "discountAmount": 0,
+     "rateOff": 0,
+     "reduceOff": 0,
+     "wipeOff": 0,
+     "promoOff": 0,
+     "promoAmount": 0,
+     "giftAmount": 0,
+     "voidAmount": 12000,
+     "voidMadeAmount": 5800,
+     "refundAmount": 0,
+     "couponCount": 0,
+     "couponManualCount": 0
+    }
+   ],
+   "reopens": [],
+   "unpaid": [
+    {
+     "orderId": 52205,
+     "tableNo": "A1",
+     "openedAt": 1796731157000,
+     "remaining": 17800,
+     "reopened": false
+    },
+    {
+     "orderId": 52206,
+     "tableNo": "B2",
+     "openedAt": 1796731157000,
+     "remaining": 6800,
+     "reopened": false
+    },
+    {
+     "orderId": 52207,
+     "tableNo": "C4",
+     "openedAt": 1796731157000,
+     "remaining": 12400,
+     "reopened": false
+    }
+   ],
+   "adjusts": [
+    {
+     "id": 16565,
+     "orderId": 52203,
+     "tableNo": "C3",
+     "type": 2,
+     "productName": "金汤力",
+     "quantity": 1,
+     "amount": 6800,
+     "reason": "熟客",
+     "promo": false,
+     "promoName": null,
+     "fromGift": false,
+     "splitOf": null,
+     "afterMade": false,
+     "madeSetByName": null,
+     "operatorName": "小周",
+     "operatedAt": 1796721000000
+    },
+    {
+     "id": 16564,
+     "orderId": 52202,
+     "tableNo": "A5",
+     "type": 1,
+     "productName": "威士忌嗨棒",
+     "quantity": 1,
+     "amount": 5800,
+     "reason": "做错了",
+     "promo": false,
+     "promoName": null,
+     "fromGift": false,
+     "splitOf": null,
+     "afterMade": true,
+     "madeSetByName": null,
+     "operatorName": "小林",
+     "operatedAt": 1796718600000
+    },
+    {
+     "id": 16563,
+     "orderId": 52197,
+     "tableNo": "A6",
+     "type": 1,
+     "productName": "莫吉托",
+     "quantity": 1,
+     "amount": 6200,
+     "reason": "点错了",
+     "promo": false,
+     "promoName": null,
+     "fromGift": false,
+     "splitOf": null,
+     "afterMade": false,
+     "madeSetByName": null,
+     "operatorName": "小林",
+     "operatedAt": 1796709000000
+    }
+   ],
+   "refunds": [
+    {
+     "id": 7969,
+     "orderId": 52204,
+     "tableNo": "B6",
+     "method": 1,
+     "amount": 2000,
+     "reason": "客人不满意",
+     "afterSettle": true,
+     "refundedByName": "小周",
+     "refundedAt": 1796725320000
+    }
+   ],
+   "changes": [
+    {
+     "field": 1,
+     "stage": 1,
+     "fromAmount": 0,
+     "toAmount": 50000,
+     "changedByName": "小周",
+     "changedAt": 1796731156000
+    }
+   ],
+   "parts": [],
+   "grouponRows": [
+    {
+     "platform": 1,
+     "manual": false,
+     "count": 1,
+     "amount": 5800
+    }
+   ],
+   "grouponRefundCount": 0,
+   "grouponRefundAmount": 0,
+   "grouponOffCount": 1,
+   "grouponOffAmount": 4200,
+   "groupons": [
+    {
+     "batchId": 33369,
+     "orderId": 52195,
+     "tableNo": "A4",
+     "platform": 1,
+     "type": 2,
+     "name": "58 代 100",
+     "count": 1,
+     "amount": 5800,
+     "offset": 10000,
+     "codeTails": [],
+     "receivedByName": "小周",
+     "receivedAt": 1796707200000,
+     "refundedCount": 0
+    }
+   ]
+  },
+  "expenses": [
+   {
+    "id": 6458,
+    "amount": 4500,
+    "category": 2,
+    "note": "买冰块",
+    "spentByName": "阿杰",
+    "spentAt": 1796706300000,
+    "removedByName": null,
+    "removedAt": null,
+    "canDelete": false
+   }
+  ]
+ },
+ "orders": [
+  {
+   "id": 52205,
+   "tableId": 85069,
+   "tableNo": "A1",
+   "guests": 2,
+   "status": 0,
+   "openedBy": 32482,
+   "openedByName": "小周",
+   "openedAt": 1796731157000,
+   "amount": 17800,
+   "payable": 17800,
+   "unpaid": 17800,
+   "itemCount": 3,
+   "pendingBatchCount": 0,
+   "recent": true,
+   "onTable": true,
+   "settled": false,
+   "reopened": false,
+   "canReopen": false,
+   "payAmount": null,
+   "paid": 0,
+   "closedAt": null
+  },
+  {
+   "id": 52206,
+   "tableId": 85076,
+   "tableNo": "B2",
+   "guests": 1,
+   "status": 0,
+   "openedBy": 32484,
+   "openedByName": "阿杰",
+   "openedAt": 1796731157000,
+   "amount": 6800,
+   "payable": 6800,
+   "unpaid": 6800,
+   "itemCount": 1,
+   "pendingBatchCount": 1,
+   "recent": true,
+   "onTable": true,
+   "settled": false,
+   "reopened": false,
+   "canReopen": false,
+   "payAmount": null,
+   "paid": 0,
+   "closedAt": null
+  },
+  {
+   "id": 52207,
+   "tableId": 85084,
+   "tableNo": "C4",
+   "guests": 3,
+   "status": 0,
+   "openedBy": 32483,
+   "openedByName": "小林",
+   "openedAt": 1796731157000,
+   "amount": 12400,
+   "payable": 12400,
+   "unpaid": 12400,
+   "itemCount": 2,
+   "pendingBatchCount": 1,
+   "recent": true,
+   "onTable": true,
+   "settled": false,
+   "reopened": false,
+   "canReopen": false,
+   "payAmount": null,
+   "paid": 0,
+   "closedAt": null
+  }
+ ]
+}

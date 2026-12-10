@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>A 苹果原生派：客人端酒单页</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.press{transition:transform .2s cubic-bezier(.2,.7,.2,1)}
+.press:active{transform:scale(.97)}
+.dip{transition:opacity .2s ease}
+.dip:active{opacity:.55}
+@media (prefers-reduced-motion:reduce){
+.press,.dip{transition:none}
+}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: #F4F3EF; color: #1C1C1E; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Inter', 'Microsoft YaHei', sans-serif; -webkit-font-smoothing: antialiased">
+
+<div aria-hidden="true" style="position: absolute; left: 0; top: 0; width: 390px; height: 47px; box-sizing: border-box; padding: 6px 30px 0 38px; display: flex; align-items: center; justify-content: space-between">
+<span style="font-size: 16px; line-height: 21px; font-weight: 600; font-variant-numeric: tabular-nums">21:47</span>
+<span style="display: flex; align-items: center; gap: 6px">
+<svg width="17" height="11" viewBox="0 0 17 11" fill="#1C1C1E"><rect x="0" y="7" width="3" height="4" rx="1"></rect><rect x="4.6" y="4.8" width="3" height="6.2" rx="1"></rect><rect x="9.2" y="2.4" width="3" height="8.6" rx="1"></rect><rect x="13.8" y="0" width="3" height="11" rx="1"></rect></svg>
+<svg width="26" height="12" viewBox="0 0 26 12" fill="none"><rect x="0.5" y="0.5" width="22" height="11" rx="3.4" stroke="#1C1C1E" stroke-opacity="0.4"></rect><rect x="2" y="2" width="16" height="8" rx="2" fill="#1C1C1E"></rect><rect x="23.6" y="4" width="1.6" height="4" rx="0.8" fill="#1C1C1E" fill-opacity="0.45"></rect></svg>
+</span>
+</div>
+
+<div style="position: absolute; left: 20px; top: 54px; height: 32px; display: flex; align-items: center; font-size: 17px; font-weight: 500; color: #5E5E63">A3 桌</div>
+
+<div aria-hidden="true" style="position: absolute; top: 54px; right: 7px; width: 87px; height: 32px; box-sizing: border-box; border: 1px solid rgba(0,0,0,0.08); border-radius: 16px; background: rgba(255,255,255,0.6); display: flex; align-items: center">
+<span style="flex: 1 1 0; display: flex; justify-content: center"><svg width="20" height="8" viewBox="0 0 20 8" fill="#1C1C1E"><circle cx="3" cy="4" r="1.6"></circle><circle cx="10" cy="4" r="2.6"></circle><circle cx="17" cy="4" r="1.6"></circle></svg></span>
+<span style="width: 1px; height: 18px; background: rgba(0,0,0,0.12)"></span>
+<span style="flex: 1 1 0; display: flex; justify-content: center"><svg width="18" height="18" viewBox="0 0 18 18" fill="none"><circle cx="9" cy="9" r="7" stroke="#1C1C1E" stroke-width="2"></circle><circle cx="9" cy="9" r="2.6" fill="#1C1C1E"></circle></svg></span>
+</div>
+
+<h1 style="position: absolute; left: 20px; top: 94px; margin: 0; font-size: 34px; line-height: 41px; font-weight: 700">拾光小酒馆</h1>
+
+<div role="tablist" aria-label="酒水分类" style="position: absolute; left: 20px; top: 155px; width: 350px; height: 44px; box-sizing: border-box; padding: 0 4px; border-radius: 22px; background: rgba(118,118,128,0.1); display: flex">
+<button role="tab" aria-selected="true" style="flex: 1 1 0; min-width: 0; height: 44px; box-sizing: border-box; padding: 4px 0; border: 0; background: transparent; font: inherit; color: inherit; cursor: pointer"><span style="display: flex; align-items: center; justify-content: center; height: 36px; border-radius: 18px; background: #FFFFFF; box-shadow: 0 1px 4px rgba(0,0,0,0.1), 0 0 0 1px rgba(0,0,0,0.03); font-size: 15px; font-weight: 600">鸡尾酒</span></button>
+<button class="dip" role="tab" aria-selected="false" style="flex: 1 1 0; min-width: 0; height: 44px; box-sizing: border-box; padding: 4px 0; border: 0; background: transparent; font: inherit; color: inherit; cursor: pointer"><span style="display: flex; align-items: center; justify-content: center; height: 36px; font-size: 15px">威士忌</span></button>
+<button class="dip" role="tab" aria-selected="false" style="flex: 1 1 0; min-width: 0; height: 44px; box-sizing: border-box; padding: 4px 0; border: 0; background: transparent; font: inherit; color: inherit; cursor: pointer"><span style="display: flex; align-items: center; justify-content: center; height: 36px; font-size: 15px">啤酒</span></button>
+<button class="dip" role="tab" aria-selected="false" style="flex: 1 1 0; min-width: 0; height: 44px; box-sizing: border-box; padding: 4px 0; border: 0; background: transparent; font: inherit; color: inherit; cursor: pointer"><span style="display: flex; align-items: center; justify-content: center; height: 36px; font-size: 15px">小食</span></button>
+</div>
+
+<main style="position: absolute; left: 20px; top: 219px; width: 350px; display: grid; grid-template-columns: 168px 168px; gap: 14px">
+
+<div style="position: relative; height: 232px; border-radius: 24px; background: #FFFFFF; box-shadow: 0 1px 2px rgba(0,0,0,0.03), 0 8px 24px rgba(0,0,0,0.04)">
+<a href="#" style="display: block; box-sizing: border-box; height: 232px; padding: 6px; border-radius: 24px; color: inherit; text-decoration: none">
+<div style="width: 156px; height: 156px; border-radius: 18px; overflow: hidden; background: linear-gradient(180deg, #F3F1EC 0%, #E8E5DE 100%)">
+<svg aria-hidden="true" width="156" height="156" viewBox="0 0 156 156" fill="none" style="display: block">
+<defs>
+<radialGradient id="dirA-gt-sh" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#2A2925" stop-opacity="0.24"></stop><stop offset="1" stop-color="#2A2925" stop-opacity="0"></stop></radialGradient>
+<linearGradient id="dirA-gt-gl" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#FFFFFF" stop-opacity="0.7"></stop><stop offset="0.4" stop-color="#FFFFFF" stop-opacity="0.2"></stop><stop offset="1" stop-color="#FFFFFF" stop-opacity="0.45"></stop></linearGradient>
+<linearGradient id="dirA-gt-lq" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#E6F0E8"></stop><stop offset="1" stop-color="#BCD8C7"></stop></linearGradient>
+</defs>
+<g transform="translate(-15.6 -14.2) scale(1.2)">
+<ellipse cx="78" cy="121" rx="36" ry="5.5" fill="url(#dirA-gt-sh) rgba(42,41,37,0.08)"></ellipse>
+<path d="M56 34 L59.2 112.5 Q59.5 119 66 119 H90 Q96.5 119 96.8 112.5 L100 34 Z" fill="url(#dirA-gt-gl) rgba(255,255,255,0.4)"></path>
+<path d="M58.6 45 L61.2 109 Q61.5 114 66.5 114 H89.5 Q94.5 114 94.8 109 L97.4 45 Z" fill="url(#dirA-gt-lq) #D3E5D9"></path>
+<ellipse cx="78" cy="45" rx="19.4" ry="2.8" fill="#F4F9F5"></ellipse>
+<rect x="62.5" y="50" width="17" height="17" rx="3.5" transform="rotate(-9 71 58.5)" fill="#FFFFFF" fill-opacity="0.4" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1"></rect>
+<rect x="76" y="64" width="16" height="16" rx="3.5" transform="rotate(11 84 72)" fill="#FFFFFF" fill-opacity="0.4" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1"></rect>
+<rect x="63.5" y="80" width="17" height="17" rx="3.5" transform="rotate(5 72 88.5)" fill="#FFFFFF" fill-opacity="0.4" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1"></rect>
+<rect x="77.5" y="94" width="15" height="15" rx="3.5" transform="rotate(-12 85 101.5)" fill="#FFFFFF" fill-opacity="0.4" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1"></rect>
+<circle cx="86.5" cy="55" r="8" fill="#9FC25C"></circle>
+<circle cx="86.5" cy="55" r="7" fill="#F0F5D3"></circle>
+<circle cx="86.5" cy="55" r="6.2" fill="#D3E392"></circle>
+<path d="M80.3 55 H92.7 M83.4 49.6 L89.6 60.4 M89.6 49.6 L83.4 60.4" stroke="#F0F5D3" stroke-width="0.9" stroke-linecap="round"></path>
+<circle cx="70" cy="103" r="1.1" fill="#FFFFFF" fill-opacity="0.85"></circle>
+<circle cx="88.5" cy="86" r="0.9" fill="#FFFFFF" fill-opacity="0.85"></circle>
+<circle cx="74.5" cy="74" r="0.8" fill="#FFFFFF" fill-opacity="0.85"></circle>
+<path d="M60.7 41 L62.5 106" stroke="#FFFFFF" stroke-opacity="0.8" stroke-width="2.6" stroke-linecap="round"></path>
+<path d="M95.7 49 L94.3 100" stroke="#FFFFFF" stroke-opacity="0.4" stroke-width="1.4" stroke-linecap="round"></path>
+<path d="M65 116.5 H91" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1.6" stroke-linecap="round"></path>
+<path d="M56 34 L59.2 112.5 Q59.5 119 66 119 H90 Q96.5 119 96.8 112.5 L100 34" stroke="#565C60" stroke-opacity="0.3" stroke-width="1"></path>
+<ellipse cx="78" cy="34" rx="22" ry="3.2" fill="#FFFFFF" fill-opacity="0.32" stroke="#565C60" stroke-opacity="0.3" stroke-width="1"></ellipse>
+</g>
+</svg>
+</div>
+<div style="margin: 12px 0 0 8px; font-size: 17px; line-height: 22px; font-weight: 600">金汤力</div>
+<div style="margin: 2px 0 0 8px; font-size: 17px; line-height: 22px; color: #5E5E63; font-variant-numeric: tabular-nums">¥68</div>
+</a>
+<button class="dip" aria-label="加入金汤力" style="position: absolute; right: 6px; bottom: 13px; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; display: flex; align-items: center; justify-content: center; cursor: pointer"><span style="width: 32px; height: 32px; border-radius: 16px; background: #F1F0EC; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#1C1C1E" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg></span></button>
+</div>
+
+<div style="position: relative; height: 232px; border-radius: 24px; background: #FFFFFF; box-shadow: 0 1px 2px rgba(0,0,0,0.03), 0 8px 24px rgba(0,0,0,0.04)">
+<a href="#" style="display: block; box-sizing: border-box; height: 232px; padding: 6px; border-radius: 24px; color: inherit; text-decoration: none">
+<div style="width: 156px; height: 156px; border-radius: 18px; overflow: hidden; background: linear-gradient(180deg, #F3F1EC 0%, #E8E5DE 100%)">
+<svg aria-hidden="true" width="156" height="156" viewBox="0 0 156 156" fill="none" style="display: block">
+<defs>
+<radialGradient id="dirA-ng-sh" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#2A2925" stop-opacity="0.24"></stop><stop offset="1" stop-color="#2A2925" stop-opacity="0"></stop></radialGradient>
+<linearGradient id="dirA-ng-gl" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#FFFFFF" stop-opacity="0.7"></stop><stop offset="0.4" stop-color="#FFFFFF" stop-opacity="0.2"></stop><stop offset="1" stop-color="#FFFFFF" stop-opacity="0.45"></stop></linearGradient>
+<linearGradient id="dirA-ng-lq" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#DC5132"></stop><stop offset="1" stop-color="#A8241B"></stop></linearGradient>
+</defs>
+<g transform="translate(-15.6 -14.2) scale(1.2)">
+<ellipse cx="78" cy="121" rx="44" ry="6" fill="url(#dirA-ng-sh) rgba(42,41,37,0.08)"></ellipse>
+<path d="M49 66 L52.4 111.5 Q52.9 119 60.5 119 H95.5 Q103.1 119 103.6 111.5 L107 66 Z" fill="url(#dirA-ng-gl) rgba(255,255,255,0.4)"></path>
+<path d="M52.5 80 L54.6 107 Q55 112.5 60.8 112.5 H95.2 Q101 112.5 101.4 107 L103.5 80 Z" fill="url(#dirA-ng-lq) #C2371F"></path>
+<ellipse cx="78" cy="80" rx="25.5" ry="3.2" fill="#E8704F"></ellipse>
+<rect x="59" y="68" width="29" height="31" rx="5.5" transform="rotate(-7 73.5 83.5)" fill="#FFFFFF" fill-opacity="0.28" stroke="#FFFFFF" stroke-opacity="0.75" stroke-width="1.1"></rect>
+<path d="M79 82 A11 11 0 0 1 101 82 Z" fill="#EE8B2A"></path>
+<path d="M80.8 82 A9.2 9.2 0 0 1 99.2 82 Z" fill="#F9BE63"></path>
+<path d="M90 82 V72.8 M90 82 L83.5 75.5 M90 82 L96.5 75.5" stroke="#FCE0A8" stroke-width="0.9" stroke-linecap="round"></path>
+<path d="M54.2 72 L56.4 104" stroke="#FFFFFF" stroke-opacity="0.8" stroke-width="2.6" stroke-linecap="round"></path>
+<path d="M101.8 86 L100.6 103" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="1.4" stroke-linecap="round"></path>
+<path d="M60 116 H96" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1.6" stroke-linecap="round"></path>
+<path d="M49 66 L52.4 111.5 Q52.9 119 60.5 119 H95.5 Q103.1 119 103.6 111.5 L107 66" stroke="#565C60" stroke-opacity="0.3" stroke-width="1"></path>
+<ellipse cx="78" cy="66" rx="29" ry="3.6" fill="#FFFFFF" fill-opacity="0.32" stroke="#565C60" stroke-opacity="0.3" stroke-width="1"></ellipse>
+</g>
+</svg>
+</div>
+<div style="margin: 12px 0 0 8px; font-size: 17px; line-height: 22px; font-weight: 600">尼格罗尼</div>
+<div style="margin: 2px 0 0 8px; font-size: 17px; line-height: 22px; color: #5E5E63; font-variant-numeric: tabular-nums">¥78</div>
+</a>
+<button class="dip" aria-label="加入尼格罗尼" style="position: absolute; right: 6px; bottom: 13px; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; display: flex; align-items: center; justify-content: center; cursor: pointer"><span style="width: 32px; height: 32px; border-radius: 16px; background: #F1F0EC; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#1C1C1E" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg></span></button>
+</div>
+
+<div style="position: relative; height: 232px; border-radius: 24px; background: #FFFFFF; box-shadow: 0 1px 2px rgba(0,0,0,0.03), 0 8px 24px rgba(0,0,0,0.04)">
+<a href="#" style="display: block; box-sizing: border-box; height: 232px; padding: 6px; border-radius: 24px; color: inherit; text-decoration: none">
+<div style="width: 156px; height: 156px; border-radius: 18px; overflow: hidden; background: linear-gradient(180deg, #F3F1EC 0%, #E8E5DE 100%)">
+<svg aria-hidden="true" width="156" height="156" viewBox="0 0 156 156" fill="none" style="display: block">
+<defs>
+<radialGradient id="dirA-ws-sh" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#2A2925" stop-opacity="0.24"></stop><stop offset="1" stop-color="#2A2925" stop-opacity="0"></stop></radialGradient>
+<linearGradient id="dirA-ws-gl" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#FFFFFF" stop-opacity="0.7"></stop><stop offset="0.4" stop-color="#FFFFFF" stop-opacity="0.2"></stop><stop offset="1" stop-color="#FFFFFF" stop-opacity="0.45"></stop></linearGradient>
+<linearGradient id="dirA-ws-lq" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F0C465"></stop><stop offset="1" stop-color="#D9982C"></stop></linearGradient>
+</defs>
+<g transform="translate(-15.6 -14.2) scale(1.2)">
+<ellipse cx="78" cy="120.5" rx="32" ry="4.8" fill="url(#dirA-ws-sh) rgba(42,41,37,0.08)"></ellipse>
+<ellipse cx="78" cy="116.5" rx="20" ry="3.4" fill="#FFFFFF" fill-opacity="0.7" stroke="#565C60" stroke-opacity="0.3" stroke-width="1"></ellipse>
+<path d="M64.5 116.3 Q78 118.8 91.5 116.3" stroke="#FFFFFF" stroke-opacity="0.9" stroke-width="1.2" stroke-linecap="round"></path>
+<path d="M76.5 85.6 L77 114 H79 L79.5 85.6 Z" fill="#FFFFFF" fill-opacity="0.75" stroke="#565C60" stroke-opacity="0.26" stroke-width="0.8"></path>
+<path d="M44 52 C44 76 62 86 78 86 C94 86 112 76 112 52 Z" fill="url(#dirA-ws-gl) rgba(255,255,255,0.4)"></path>
+<path d="M48.5 62 C51 76 65 83.2 78 83.2 C91 83.2 105 76 107.5 62 Z" fill="url(#dirA-ws-lq) #E6AE48"></path>
+<path d="M46.8 57 C47 59 47.6 60.6 48.5 62 H107.5 C108.4 60.6 109 59 109.2 57 Z" fill="#F3E9CF"></path>
+<ellipse cx="78" cy="57" rx="31.2" ry="3.2" fill="#FBF6E8"></ellipse>
+<ellipse cx="71" cy="56.8" rx="1.7" ry="0.9" fill="#B4682A"></ellipse>
+<ellipse cx="78" cy="57.4" rx="1.7" ry="0.9" fill="#B4682A"></ellipse>
+<ellipse cx="85" cy="56.8" rx="1.7" ry="0.9" fill="#B4682A"></ellipse>
+<path d="M48.2 62 C50.2 72 57.5 78.8 66.5 81.6" stroke="#FFFFFF" stroke-opacity="0.75" stroke-width="2.2" stroke-linecap="round"></path>
+<path d="M44 52 C44 76 62 86 78 86 C94 86 112 76 112 52" stroke="#565C60" stroke-opacity="0.3" stroke-width="1"></path>
+<ellipse cx="78" cy="52" rx="34" ry="3.8" fill="#FFFFFF" fill-opacity="0.32" stroke="#565C60" stroke-opacity="0.3" stroke-width="1"></ellipse>
+</g>
+</svg>
+</div>
+<div style="margin: 12px 0 0 8px; font-size: 17px; line-height: 22px; font-weight: 600">威士忌酸</div>
+<div style="margin: 2px 0 0 8px; font-size: 17px; line-height: 22px; color: #5E5E63; font-variant-numeric: tabular-nums">¥72</div>
+</a>
+<button class="dip" aria-label="加入威士忌酸" style="position: absolute; right: 6px; bottom: 13px; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; display: flex; align-items: center; justify-content: center; cursor: pointer"><span style="width: 32px; height: 32px; border-radius: 16px; background: #F1F0EC; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#1C1C1E" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg></span></button>
+</div>
+
+<div style="position: relative; height: 232px; border-radius: 24px; background: #FFFFFF; box-shadow: 0 1px 2px rgba(0,0,0,0.03), 0 8px 24px rgba(0,0,0,0.04)">
+<a href="#" style="display: block; box-sizing: border-box; height: 232px; padding: 6px; border-radius: 24px; color: inherit; text-decoration: none">
+<div style="width: 156px; height: 156px; border-radius: 18px; overflow: hidden; background: linear-gradient(180deg, #F3F1EC 0%, #E8E5DE 100%)">
+<svg aria-hidden="true" width="156" height="156" viewBox="0 0 156 156" fill="none" style="display: block">
+<defs>
+<radialGradient id="dirA-mj-sh" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#2A2925" stop-opacity="0.24"></stop><stop offset="1" stop-color="#2A2925" stop-opacity="0"></stop></radialGradient>
+<linearGradient id="dirA-mj-gl" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#FFFFFF" stop-opacity="0.7"></stop><stop offset="0.4" stop-color="#FFFFFF" stop-opacity="0.2"></stop><stop offset="1" stop-color="#FFFFFF" stop-opacity="0.45"></stop></linearGradient>
+<linearGradient id="dirA-mj-lq" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#EEF4D4"></stop><stop offset="1" stop-color="#CBDFA0"></stop></linearGradient>
+</defs>
+<g transform="translate(-15.6 -14.2) scale(1.2)">
+<ellipse cx="78" cy="121" rx="37" ry="5.5" fill="url(#dirA-mj-sh) rgba(42,41,37,0.08)"></ellipse>
+<path d="M55 36 L58.4 112.5 Q58.7 119 65.2 119 H90.8 Q97.3 119 97.6 112.5 L101 36 Z" fill="url(#dirA-mj-gl) rgba(255,255,255,0.4)"></path>
+<path d="M57.6 46 L60.4 109 Q60.7 114 65.7 114 H90.3 Q95.3 114 95.6 109 L98.4 46 Z" fill="url(#dirA-mj-lq) #DDEABB"></path>
+<ellipse cx="78" cy="46" rx="20.4" ry="2.9" fill="#F7FAE8"></ellipse>
+<g transform="rotate(-14 71.5 91)"><path d="M62.5 91 A9 9 0 0 0 80.5 91 Z" fill="#9FC25C"></path><path d="M64.1 91 A7.4 7.4 0 0 0 78.9 91 Z" fill="#E4EFB4"></path><path d="M71.5 91 V97.6 M71.5 91 L66.6 95.8 M71.5 91 L76.4 95.8" stroke="#C3DA82" stroke-width="0.8" stroke-linecap="round"></path></g>
+<g transform="rotate(16 84 104)"><path d="M76 104 A8 8 0 0 0 92 104 Z" fill="#9FC25C"></path><path d="M77.5 104 A6.5 6.5 0 0 0 90.5 104 Z" fill="#E4EFB4"></path><path d="M84 104 V109.8 M84 104 L79.7 108.2 M84 104 L88.3 108.2" stroke="#C3DA82" stroke-width="0.8" stroke-linecap="round"></path></g>
+<path d="M62 56 l9 -2.5 l3.5 6.5 l-8 4.5 z" fill="#FFFFFF" fill-opacity="0.5" stroke="#FFFFFF" stroke-opacity="0.6" stroke-width="0.8" stroke-linejoin="round"></path>
+<path d="M80.5 52.5 l8.5 1.5 l1.5 7.5 l-8 2 z" fill="#FFFFFF" fill-opacity="0.5" stroke="#FFFFFF" stroke-opacity="0.6" stroke-width="0.8" stroke-linejoin="round"></path>
+<path d="M71 68 l9 -1 l2.5 8 l-9 2.5 z" fill="#FFFFFF" fill-opacity="0.5" stroke="#FFFFFF" stroke-opacity="0.6" stroke-width="0.8" stroke-linejoin="round"></path>
+<path d="M84 76 l7.5 1 l0.5 8 l-8 1 z" fill="#FFFFFF" fill-opacity="0.5" stroke="#FFFFFF" stroke-opacity="0.6" stroke-width="0.8" stroke-linejoin="round"></path>
+<path d="M0 0 C3 -6 10 -9 16 -7 C14 -1 7 3 0 0 Z" transform="translate(62.5 80) rotate(14)" fill="#5FA868"></path>
+<path d="M0 0 C3 -6 10 -9 16 -7 C14 -1 7 3 0 0 Z" transform="translate(79 70) rotate(-38)" fill="#4C9458"></path>
+<path d="M60.3 43 L62.6 106" stroke="#FFFFFF" stroke-opacity="0.8" stroke-width="2.6" stroke-linecap="round"></path>
+<path d="M96.6 50 L95.1 100" stroke="#FFFFFF" stroke-opacity="0.4" stroke-width="1.4" stroke-linecap="round"></path>
+<path d="M64.5 116.5 H91.5" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1.6" stroke-linecap="round"></path>
+<path d="M55 36 L58.4 112.5 Q58.7 119 65.2 119 H90.8 Q97.3 119 97.6 112.5 L101 36" stroke="#565C60" stroke-opacity="0.3" stroke-width="1"></path>
+<ellipse cx="78" cy="36" rx="23" ry="3.3" fill="#FFFFFF" fill-opacity="0.32" stroke="#565C60" stroke-opacity="0.3" stroke-width="1"></ellipse>
+<path d="M80 50 C80 44 81 39 82.5 34" stroke="#4C9458" stroke-width="1.4" stroke-linecap="round"></path>
+<path d="M0 0 C3 -6 10 -9 16 -7 C14 -1 7 3 0 0 Z" transform="translate(82.5 35) rotate(-128)" fill="#4C9458"></path>
+<path d="M0 0 C3 -6 10 -9 16 -7 C14 -1 7 3 0 0 Z" transform="translate(82.5 35) rotate(-72)" fill="#5FA868"></path>
+<path d="M0 0 C3 -6 10 -9 16 -7 C14 -1 7 3 0 0 Z" transform="translate(82.5 35) rotate(-22)" fill="#74B87A"></path>
+</g>
+</svg>
+</div>
+<div style="margin: 12px 0 0 8px; font-size: 17px; line-height: 22px; font-weight: 600">莫吉托</div>
+<div style="margin: 2px 0 0 8px; font-size: 17px; line-height: 22px; color: #5E5E63; font-variant-numeric: tabular-nums">¥68</div>
+</a>
+<button class="dip" aria-label="加入莫吉托" style="position: absolute; right: 6px; bottom: 13px; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; display: flex; align-items: center; justify-content: center; cursor: pointer"><span style="width: 32px; height: 32px; border-radius: 16px; background: #F1F0EC; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#1C1C1E" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg></span></button>
+</div>
+
+<div style="position: relative; height: 232px; border-radius: 24px; background: #FFFFFF; box-shadow: 0 1px 2px rgba(0,0,0,0.03), 0 8px 24px rgba(0,0,0,0.04)">
+<a href="#" style="display: block; box-sizing: border-box; height: 232px; padding: 6px; border-radius: 24px; color: inherit; text-decoration: none">
+<div style="width: 156px; height: 156px; border-radius: 18px; overflow: hidden; background: linear-gradient(180deg, #F3F1EC 0%, #E8E5DE 100%)">
+<svg aria-hidden="true" width="156" height="156" viewBox="0 0 156 156" fill="none" style="display: block">
+<defs>
+<radialGradient id="dirA-of-sh" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#2A2925" stop-opacity="0.24"></stop><stop offset="1" stop-color="#2A2925" stop-opacity="0"></stop></radialGradient>
+<linearGradient id="dirA-of-gl" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#FFFFFF" stop-opacity="0.7"></stop><stop offset="0.4" stop-color="#FFFFFF" stop-opacity="0.2"></stop><stop offset="1" stop-color="#FFFFFF" stop-opacity="0.45"></stop></linearGradient>
+<linearGradient id="dirA-of-lq" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#E29E3E"></stop><stop offset="1" stop-color="#B5621A"></stop></linearGradient>
+</defs>
+<g transform="translate(-15.6 -14.2) scale(1.2)">
+<ellipse cx="78" cy="121" rx="44" ry="6" fill="url(#dirA-of-sh) rgba(42,41,37,0.08)"></ellipse>
+<path d="M49 66 L52.4 111.5 Q52.9 119 60.5 119 H95.5 Q103.1 119 103.6 111.5 L107 66 Z" fill="url(#dirA-of-gl) rgba(255,255,255,0.4)"></path>
+<path d="M52.9 86 L54.6 107 Q55 112.5 60.8 112.5 H95.2 Q101 112.5 101.4 107 L103.1 86 Z" fill="url(#dirA-of-lq) #CC7F2A"></path>
+<ellipse cx="78" cy="86" rx="25.1" ry="3.1" fill="#EDB763"></ellipse>
+<rect x="61" y="72" width="30" height="31" rx="5.5" transform="rotate(8 76 87.5)" fill="#FFFFFF" fill-opacity="0.28" stroke="#FFFFFF" stroke-opacity="0.75" stroke-width="1.1"></rect>
+<path d="M60.5 102 V110.5 M69.2 103 V111.5 M78 103.5 V112 M86.8 103 V111.5 M95.5 102 V110.5" stroke="#FFFFFF" stroke-opacity="0.5" stroke-width="1" stroke-linecap="round"></path>
+<path d="M54.2 72 L56.4 104" stroke="#FFFFFF" stroke-opacity="0.8" stroke-width="2.6" stroke-linecap="round"></path>
+<path d="M101.6 90 L100.6 103" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="1.4" stroke-linecap="round"></path>
+<path d="M60 116 H96" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1.6" stroke-linecap="round"></path>
+<path d="M49 66 L52.4 111.5 Q52.9 119 60.5 119 H95.5 Q103.1 119 103.6 111.5 L107 66" stroke="#565C60" stroke-opacity="0.3" stroke-width="1"></path>
+<ellipse cx="78" cy="66" rx="29" ry="3.6" fill="#FFFFFF" fill-opacity="0.32" stroke="#565C60" stroke-opacity="0.3" stroke-width="1"></ellipse>
+<path d="M73 78 C80 69 92 64 104 59" stroke="#EE9A38" stroke-width="6" stroke-linecap="round"></path>
+<path d="M75 76.2 C81.5 69.5 92 65 102 60.6" stroke="#F8C87E" stroke-width="1.5" stroke-linecap="round"></path>
+</g>
+</svg>
+</div>
+<div style="margin: 12px 0 0 8px; font-size: 17px; line-height: 22px; font-weight: 600">古典</div>
+<div style="margin: 2px 0 0 8px; font-size: 17px; line-height: 22px; color: #5E5E63; font-variant-numeric: tabular-nums">¥88</div>
+</a>
+<button class="dip" aria-label="加入古典" style="position: absolute; right: 6px; bottom: 13px; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; display: flex; align-items: center; justify-content: center; cursor: pointer"><span style="width: 32px; height: 32px; border-radius: 16px; background: #F1F0EC; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#1C1C1E" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg></span></button>
+</div>
+
+<div style="position: relative; height: 232px; border-radius: 24px; background: #FFFFFF; box-shadow: 0 1px 2px rgba(0,0,0,0.03), 0 8px 24px rgba(0,0,0,0.04)">
+<a href="#" style="display: block; box-sizing: border-box; height: 232px; padding: 6px; border-radius: 24px; color: inherit; text-decoration: none">
+<div style="width: 156px; height: 156px; border-radius: 18px; overflow: hidden; background: linear-gradient(180deg, #F3F1EC 0%, #E8E5DE 100%)">
+<svg aria-hidden="true" width="156" height="156" viewBox="0 0 156 156" fill="none" style="display: block">
+<defs>
+<radialGradient id="dirA-li-sh" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#2A2925" stop-opacity="0.24"></stop><stop offset="1" stop-color="#2A2925" stop-opacity="0"></stop></radialGradient>
+<linearGradient id="dirA-li-gl" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#FFFFFF" stop-opacity="0.7"></stop><stop offset="0.4" stop-color="#FFFFFF" stop-opacity="0.2"></stop><stop offset="1" stop-color="#FFFFFF" stop-opacity="0.45"></stop></linearGradient>
+<linearGradient id="dirA-li-lq" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#D68E40"></stop><stop offset="1" stop-color="#8C4619"></stop></linearGradient>
+</defs>
+<g transform="translate(-15.6 -14.2) scale(1.2)">
+<ellipse cx="78" cy="121" rx="34" ry="5.5" fill="url(#dirA-li-sh) rgba(42,41,37,0.08)"></ellipse>
+<path d="M58 28 L61 112.5 Q61.3 119 67.6 119 H88.4 Q94.7 119 95 112.5 L98 28 Z" fill="url(#dirA-li-gl) rgba(255,255,255,0.4)"></path>
+<path d="M60.5 38 L63 109 Q63.3 114 68.1 114 H87.9 Q92.7 114 93 109 L95.5 38 Z" fill="url(#dirA-li-lq) #B26A2B"></path>
+<ellipse cx="78" cy="38" rx="17.5" ry="2.6" fill="#E5AA62"></ellipse>
+<rect x="64" y="43" width="15" height="15" rx="3.2" transform="rotate(-8 71.5 50.5)" fill="#FFFFFF" fill-opacity="0.24" stroke="#FFFFFF" stroke-opacity="0.65" stroke-width="1"></rect>
+<rect x="76.5" y="57" width="15" height="15" rx="3.2" transform="rotate(10 84 64.5)" fill="#FFFFFF" fill-opacity="0.24" stroke="#FFFFFF" stroke-opacity="0.65" stroke-width="1"></rect>
+<rect x="65" y="72" width="15" height="15" rx="3.2" transform="rotate(4 72.5 79.5)" fill="#FFFFFF" fill-opacity="0.24" stroke="#FFFFFF" stroke-opacity="0.65" stroke-width="1"></rect>
+<rect x="76" y="89" width="14" height="14" rx="3.2" transform="rotate(-11 83 96)" fill="#FFFFFF" fill-opacity="0.24" stroke="#FFFFFF" stroke-opacity="0.65" stroke-width="1"></rect>
+<path d="M62.4 34 L64.4 106" stroke="#FFFFFF" stroke-opacity="0.8" stroke-width="2.4" stroke-linecap="round"></path>
+<path d="M93.8 44 L92.6 100" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="1.4" stroke-linecap="round"></path>
+<path d="M66.5 116.5 H89.5" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1.6" stroke-linecap="round"></path>
+<path d="M58 28 L61 112.5 Q61.3 119 67.6 119 H88.4 Q94.7 119 95 112.5 L98 28" stroke="#565C60" stroke-opacity="0.3" stroke-width="1"></path>
+<ellipse cx="78" cy="28" rx="20" ry="3" fill="#FFFFFF" fill-opacity="0.32" stroke="#565C60" stroke-opacity="0.3" stroke-width="1"></ellipse>
+<circle cx="96" cy="30" r="9.5" fill="#EFC94A"></circle>
+<circle cx="96" cy="30" r="8.3" fill="#FCF5D2"></circle>
+<circle cx="96" cy="30" r="7.3" fill="#F7E07A"></circle>
+<path d="M88.7 30 H103.3 M96 22.7 V37.3 M90.8 24.8 L101.2 35.2 M101.2 24.8 L90.8 35.2" stroke="#FCF5D2" stroke-width="0.9" stroke-linecap="round"></path>
+</g>
+</svg>
+</div>
+<div style="margin: 12px 0 0 8px; font-size: 17px; line-height: 22px; font-weight: 600">长岛冰茶</div>
+<div style="margin: 2px 0 0 8px; font-size: 17px; line-height: 22px; color: #5E5E63; font-variant-numeric: tabular-nums">¥78</div>
+</a>
+<button class="dip" aria-label="加入长岛冰茶" style="position: absolute; right: 6px; bottom: 13px; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; display: flex; align-items: center; justify-content: center; cursor: pointer"><span style="width: 32px; height: 32px; border-radius: 16px; background: #F1F0EC; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#1C1C1E" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg></span></button>
+</div>
+
+</main>
+
+<button class="press" aria-label="购物车，2 件，共 146 元" style="position: absolute; left: 20px; bottom: 30px; width: 350px; height: 60px; box-sizing: border-box; padding: 0 7px 0 25px; border: 1px solid rgba(255,255,255,0.7); border-radius: 30px; background: rgba(250,250,248,0.92); -webkit-backdrop-filter: blur(24px) saturate(180%); backdrop-filter: blur(24px) saturate(180%); box-shadow: 0 12px 32px rgba(0,0,0,0.12), 0 2px 6px rgba(0,0,0,0.06); display: flex; align-items: center; font: inherit; color: inherit; cursor: pointer">
+<span style="font-size: 17px">2 件</span>
+<span style="margin-left: auto; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums">¥146</span>
+<span style="margin-left: 14px; width: 44px; height: 44px; border-radius: 22px; background: #23654D; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 5.5l6.5 6.5-6.5 6.5"></path></svg></span>
+</button>
+
+<div aria-hidden="true" style="position: absolute; left: 128px; bottom: 8px; width: 134px; height: 5px; border-radius: 3px; background: #1C1C1E"></div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,220 @@
+# ===== 1Kb 体验环境的配置（配置名：tiyan）=====
+# 给何吉在小程序里试用的那一套，跑在用户的腾讯云服务器上（/opt/1kb-pos），后端、数据库、缓存各一个容器。
+# 这个文件不打进程序里：放在服务器的 /opt/1kb-pos/config/，启动时用 --spring.config.additional-location 读进来。
+#
+# 跟本机的 application-local.yaml 比，改了这些（照 代码/说明.md "上线之前必须做的事"）：
+#   1. 关掉底座的模拟登录（yudao.security.mock-enable）。开着时不用密码就能冒充任何人
+#   2. 关掉数据库监控台（/druid）、接口文档（/doc.html、/v3/api-docs），监控端点只留 health
+#   3. 不写固定的短信验证码（用总配置里随机的 6 位）
+#   4. 不打印 SQL
+#   5. 底座模板作者的演示密钥（微信公众号、小程序、钉钉、企业微信、地图）都换成了占位的假值
+#   6. 数据库、缓存的地址换成容器的名字；密码不写在这里，从环境变量读（服务器上 /opt/1kb-pos/.env）
+# 验证码照旧关着：两个登录页都还没接验证码，开了谁都登不上。所以账号的密码必须是随机的长密码。
+# "模拟顾客已付"（bar.fake-pay）不写在这个文件里：用户 2026-12-06 定了体验环境也开，开关写在 docker-compose.yml 的启动参数里（--bar.fake-pay=true）。
+# 后端只许 local、tiyan 两套配置开它，别的配置开了会拒绝启动。
+
+server:
+  port: 48080
+
+--- #################### 数据库 ####################
+spring:
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.quartz.QuartzAutoConfiguration # 跟本机一样，不开 Quartz
+      - org.springframework.ai.vectorstore.qdrant.autoconfigure.QdrantVectorStoreAutoConfiguration
+      - org.springframework.ai.vectorstore.milvus.autoconfigure.MilvusVectorStoreAutoConfiguration
+  datasource:
+    druid:
+      web-stat-filter:
+        enabled: false
+      stat-view-servlet:
+        enabled: false # 数据库监控台，关
+      filter:
+        stat:
+          enabled: true
+          log-slow-sql: true
+          slow-sql-millis: 300
+          merge-sql: true
+        wall:
+          config:
+            multi-statement-allow: true
+    dynamic:
+      druid:
+        initial-size: 1
+        min-idle: 1
+        max-active: 20
+        max-wait: 60000
+        time-between-eviction-runs-millis: 60000
+        min-evictable-idle-time-millis: 600000
+        max-evictable-idle-time-millis: 1800000
+        validation-query: SELECT 1 FROM DUAL
+        test-while-idle: true
+        test-on-borrow: false
+        test-on-return: false
+        pool-prepared-statements: true
+        max-pool-prepared-statement-per-connection-size: 20
+      primary: master
+      datasource:
+        master:
+          url: jdbc:mysql://onekb-pos-mysql:3306/${BARPOS_DB_NAME:barpos}?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&nullCatalogMeansCurrent=true&rewriteBatchedStatements=true
+          username: ${BARPOS_DB_USER:barpos}
+          password: ${BARPOS_DB_PASSWORD}
+        slave:
+          lazy: true
+          url: jdbc:mysql://onekb-pos-mysql:3306/${BARPOS_DB_NAME:barpos}?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&rewriteBatchedStatements=true&nullCatalogMeansCurrent=true
+          username: ${BARPOS_DB_USER:barpos}
+          password: ${BARPOS_DB_PASSWORD}
+  data:
+    redis:
+      host: onekb-pos-redis # 用容器自己的名字，不用 mysql、redis 这种通用的名字：后端同时接在别的项目的网络上，免得认错
+      port: 6379
+      database: 0
+
+--- #################### 定时任务（跟本机一样）####################
+spring:
+  quartz:
+    auto-startup: true
+    scheduler-name: schedulerName
+    job-store-type: jdbc
+    wait-for-jobs-to-complete-on-shutdown: true
+    properties:
+      org:
+        quartz:
+          scheduler:
+            instanceName: schedulerName
+            instanceId: AUTO
+          jobStore:
+            class: org.springframework.scheduling.quartz.LocalDataSourceJobStore
+            isClustered: true
+            clusterCheckinInterval: 15000
+            misfireThreshold: 60000
+          threadPool:
+            threadCount: 25
+            threadPriority: 5
+            class: org.quartz.simpl.SimpleThreadPool
+    jdbc:
+      initialize-schema: NEVER
+
+--- #################### 消息队列（没用到，照本机的写法留着，免得缺配置起不来）####################
+rocketmq:
+  name-server: 127.0.0.1:9876
+spring:
+  rabbitmq:
+    host: 127.0.0.1
+    port: 5672
+    username: rabbit
+    password: rabbit
+  kafka:
+    bootstrap-servers: 127.0.0.1:9092
+
+--- #################### 服务保障 ####################
+lock4j:
+  acquire-timeout: 3000
+  expire: 30000
+
+--- #################### 监控 ####################
+management:
+  endpoints:
+    web:
+      base-path: /actuator
+      exposure:
+        include: health # 只留 health；外面本来也进不来（转发规则只放 /admin-api/bar/ 这些）
+spring:
+  boot:
+    admin:
+      client:
+        enabled: false # 不往监控台登记
+        username: admin
+        password: ${SBA_PASSWORD} # 监控台的口令，随机的，放在服务器的 .env 里
+      context-path: /admin # 总配置里引用了这个键，要留着
+
+logging:
+  file:
+    name: /app/logs/1kb-pos.log
+  level:
+    cn.iocoder.yudao.module.infra.dal.mysql.logger.ApiErrorLogMapper: INFO
+    org.springframework.context.support.PostProcessorRegistrationDelegate: ERROR
+    # 不把"每个请求的地址和参数"写进日志。底座的这个零件只有配置名叫 prod 才不写，这套叫 tiyan，所以在这里关（只留 WARN 以上）。
+    # 为什么关：这个环境对外；请求的参数会原样写进日志（密码、凭证这些字段底座已经去掉了），而日志的总量没有上限
+    # （底座写死：留 30 天、每个文件 10MB、不限总量），这台服务器的硬盘又是跟别的网站共用的，不能留一个谁都能往里灌的口子。
+    # 要查某个人点了什么：临时把这一行改成 INFO、重启后端，查完改回来。tests/config.test.mjs 守着这一行。
+    cn.iocoder.yudao.framework.apilog.core.interceptor.ApiAccessLogInterceptor: WARN
+
+debug: false
+
+--- #################### 接口文档，关 ####################
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+knife4j:
+  enable: false
+
+--- #################### 微信（占位的假值：现在是账号密码登录，用不到；以后接微信登录再换成自己的）####################
+wx:
+  mp:
+    app-id: wx0000000000000000
+    secret: placeholder-not-a-real-secret
+    config-storage:
+      type: RedisTemplate
+      key-prefix: wx
+      http-client-type: HttpComponents
+  miniapp:
+    appid: wx0000000000000000
+    secret: placeholder-not-a-real-secret
+    config-storage:
+      type: RedisTemplate
+      key-prefix: wa
+      http-client-type: HttpComponents
+
+--- #################### 底座自己的开关 ####################
+yudao:
+  captcha:
+    enable: false # 登录页还没接验证码，开了谁都登不上
+  security:
+    mock-enable: false # 必须关
+  pay:
+    order-notify-url: https://pos.1kb2027.com/admin-api/pay/notify/order
+    refund-notify-url: https://pos.1kb2027.com/admin-api/pay/notify/refund
+    transfer-notify-url: https://pos.1kb2027.com/admin-api/pay/notify/transfer
+  access-log:
+    enable: false
+  demo: false
+  wxa-code:
+    env-version: trial
+  wxa-subscribe-message:
+    miniprogram-state: trial
+  tencent-lbs-key: placeholder-not-a-real-key
+
+justauth:
+  enabled: true # 底座启动时要这个零件，留着；下面都是占位的假值
+  type:
+    DINGTALK_V2:
+      client-id: placeholder
+      client-secret: placeholder
+      ignore-check-redirect-uri: true
+    WECHAT_ENTERPRISE:
+      client-id: placeholder
+      client-secret: placeholder
+      agent-id: 1000004
+      ignore-check-redirect-uri: true
+    WECHAT_MINI_PROGRAM:
+      client-id: ${wx.miniapp.appid}
+      client-secret: ${wx.miniapp.secret}
+      ignore-check-redirect-uri: true
+      ignore-check-state: true
+    WECHAT_MP:
+      client-id: ${wx.mp.app-id}
+      client-secret: ${wx.mp.secret}
+      ignore-check-redirect-uri: true
+    ALIPAY:
+      client-id: xx
+      client-secret: xx
+      alipay-public-key: xx
+      ignore-check-redirect-uri: true
+      ignore-check-state: true
+  cache:
+    type: REDIS
+    prefix: 'social_auth_state:'
+    timeout: 24h

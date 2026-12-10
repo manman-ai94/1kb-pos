@@ -1,0 +1,108 @@
+package cn.iocoder.yudao.module.bar.dal.dataobject;
+
+import cn.iocoder.yudao.framework.mybatis.core.dataobject.BaseDO;
+import com.baomidou.mybatisplus.annotation.TableField;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
+
+import java.util.List;
+
+/**
+ * 订单明细：一轮里的一样酒。名字、价格是下单那一刻抄下来的，以后改酒单不影响旧单。
+ *
+ * 整改 C 起分三种（kind）。点一份团购套餐，单上是一行"套餐"带钱（团购价 × 份数），下面几行"杯"不带钱、只管出品：
+ * - 管钱的（应收、业绩、提成、结清记录、预设优惠、退款摊到谁头上）只看 kind 0 和 1；kind 1 的金额之和就是订单的套餐部分。
+ * - 管活的（待出品、吧台单子、出品统计、从单上选酒存酒）只看 kind 0 和 2；kind 1 不算份数。
+ * - 退单、赠送：kind 0 照旧；kind 1 只能整份退、不能送；kind 2 不能单独动（跟着套餐退）。
+ * 套餐那一行的 productId 是 0。新加的读明细的代码，一定要分清这三种（见 BarOrderService 开头）。
+ */
+@TableName(value = "bar_order_item", autoResultMap = true)
+@Data
+@EqualsAndHashCode(callSuper = true)
+public class BarOrderItemDO extends BaseDO {
+
+    /** 单点：酒单上的一款酒 */
+    public static final int KIND_NORMAL = 0;
+    /** 团购套餐：这一行带钱（团购价 × 份数），不算出品份数 */
+    public static final int KIND_SET = 1;
+    /** 套餐里的一杯：出品用，金额 0 */
+    public static final int KIND_IN_SET = 2;
+
+    @TableId
+    private Long id;
+    private Long orderId;
+    private Long batchId;
+    /** 哪一种：0 单点 1 团购套餐 2 套餐里的一杯。数据库里默认 0；刚 new 出来没设的是空，按单点算（见 kindOf） */
+    private Integer kind;
+    /** 套餐里的一杯：属于哪一行套餐（订单明细的编号） */
+    private Long parentId;
+    /** 团购套餐那一行：哪个团购项目 */
+    private Long grouponId;
+    /** 团购套餐那一行：下单时项目属于哪个平台，1 美团 2 抖音（抄下来，项目以后改了删了也认得出） */
+    private Integer grouponPlatform;
+    /** 哪款商品。团购套餐那一行是 0 */
+    private Long productId;
+    /** 下单时的名称 */
+    private String productName;
+    /** 下单时的图片 */
+    private String picUrl;
+    /** 选的规格，给人看的，比如"少冰 · 添加利" */
+    private String specText;
+    /** 选的规格 */
+    @TableField(typeHandler = JacksonTypeHandler.class)
+    private List<ChosenSpec> specs;
+    /** 下单时的单价（含规格加价），单位：分 */
+    private Integer unitPrice;
+    /** 点了几份。退单、赠送都不改这个数 */
+    private Integer quantity;
+    /** 退掉了几份 */
+    private Integer voidQuantity;
+    /**
+     * 退掉的里面，有几份是出品之后才退的（出品后退，整改 D）。出品份数 = 点的 − 退的 + 它。
+     * 团购套餐那一行是 0，记在下面几杯上（退几份套餐 × 每份几杯）
+     */
+    private Integer voidMadeQuantity;
+    /** 送了几份（不收钱） */
+    private Integer giftQuantity;
+    /** 套餐里的一杯：每份套餐里有几杯。退几份套餐，这几杯就跟着退"几份 × 它"杯 */
+    private Integer setQty;
+    /** 金额 = 单价 × 要收钱的份数（点的 − 退的 − 送的），单位：分 */
+    private Integer amount;
+    /**
+     * 这一样被预设优惠（打折、满减）让掉多少，单位：分（整改 D）。单上的 promoOff 等于各样之和。
+     * 不在时段、不在范围的，团购套餐那一行和套餐里的杯都是 0；用着手动折扣的单全是 0
+     */
+    private Integer promoOff;
+    /**
+     * 谁点的，业绩记在这个人名下。客人自己扫码点的是空（第 2 批才有），算"客人自助"，
+     * 业绩、提成里记在 BarShareService.SELF_ORDER（0）名下。读它的代码一律先判空
+     */
+    private Long orderedBy;
+    /** 6.2 挂起：先下单、晚点再叫吧台做 */
+    private Boolean held;
+    /** 6.2 催单的时间 */
+    private java.time.LocalDateTime rushedAt;
+    /** 6.2 按品分账付过了（只是给人看的标记，钱照旧按整张单算） */
+    private Boolean paidMark;
+    /** 6.2 跨桌赠酒：来自谁（"A1 桌"或者"神秘邻桌"）、附言。不是赠酒是空 */
+    private String crossFrom;
+    private String crossNote;
+
+    /** 明细是哪一种：空（刚 new 出来没设的、老记录）按单点算 */
+    public static int kindOf(Integer kind) {
+        return kind == null ? KIND_NORMAL : kind;
+    }
+
+    /** 选中的一个规格：哪一组、选了哪个、加了多少钱 */
+    @Data
+    public static class ChosenSpec {
+        private String group;
+        private String option;
+        /** 加价，单位：分 */
+        private Integer priceDelta;
+    }
+
+}

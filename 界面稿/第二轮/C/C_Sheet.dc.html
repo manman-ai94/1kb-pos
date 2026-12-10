@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>C 暗夜吧台 · 客人端单品面板</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+@keyframes c-sheet-up{
+from{transform:translateY(28px)}
+to{transform:translateY(0)}
+}
+.c-sheet{animation:c-sheet-up .28s cubic-bezier(.2,.8,.2,1) both}
+.c-press{transition:transform .2s ease,opacity .2s ease}
+.c-press:active{transform:scale(.97);opacity:.86}
+@media (prefers-reduced-motion:reduce){
+.c-sheet{animation:none}
+.c-press{transition:none}
+}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: #14110F; color: #F2ECE3; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Inter', 'Microsoft YaHei', sans-serif; font-size: 17px; line-height: 22px; -webkit-font-smoothing: antialiased">
+
+<div aria-hidden="true" style="box-sizing: border-box; padding: 54px 24px 0">
+<div style="height: 32px; display: flex; align-items: center; font-size: 15px; font-weight: 500; color: #B8AEA2">A3 桌</div>
+<div style="margin: 16px 0 0; font-size: 34px; line-height: 41px; font-weight: 700">拾光小酒馆</div>
+<div style="margin-top: 20px; height: 44px; border-radius: 22px; background: #231E1A; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr))">
+<div style="box-sizing: border-box; height: 44px; padding: 3px; color: #F2ECE3"><span style="display: flex; align-items: center; justify-content: center; height: 38px; border-radius: 19px; background: #3F3832; font-size: 15px; font-weight: 600">鸡尾酒</span></div>
+<div style="box-sizing: border-box; height: 44px; padding: 3px; color: #B8AEA2"><span style="display: flex; align-items: center; justify-content: center; height: 38px; font-size: 15px; font-weight: 500">威士忌</span></div>
+<div style="box-sizing: border-box; height: 44px; padding: 3px; color: #B8AEA2"><span style="display: flex; align-items: center; justify-content: center; height: 38px; font-size: 15px; font-weight: 500">啤酒</span></div>
+<div style="box-sizing: border-box; height: 44px; padding: 3px; color: #B8AEA2"><span style="display: flex; align-items: center; justify-content: center; height: 38px; font-size: 15px; font-weight: 500">小食</span></div>
+</div>
+<div style="margin-top: 22px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 14px">
+<div style="height: 180px; border-radius: 24px; background: radial-gradient(ellipse 90% 80% at 50% 28%, #322B25 0%, #231E1A 78%)"></div>
+<div style="height: 180px; border-radius: 24px; background: radial-gradient(ellipse 90% 80% at 50% 28%, #322B25 0%, #231E1A 78%)"></div>
+</div>
+</div>
+
+<div aria-hidden="true" style="position: absolute; left: 0; top: 0; width: 390px; height: 844px; background: rgba(6, 5, 4, 0.62); z-index: 2"></div>
+
+<div aria-hidden="true" style="position: absolute; left: 0; top: 0; width: 390px; height: 54px; box-sizing: border-box; padding: 8px 32px 0 40px; display: flex; align-items: center; justify-content: space-between; z-index: 6; pointer-events: none">
+<span style="font-size: 16px; line-height: 20px; font-weight: 600; font-variant-numeric: tabular-nums">23:12</span>
+<svg aria-hidden="true" width="54" height="14" viewBox="0 0 54 14" fill="none"><rect x="0" y="9" width="3" height="4" rx="1" fill="#F2ECE3"></rect><rect x="5" y="6.5" width="3" height="6.5" rx="1" fill="#F2ECE3"></rect><rect x="10" y="4" width="3" height="9" rx="1" fill="#F2ECE3"></rect><rect x="15" y="1.5" width="3" height="11.5" rx="1" fill="#F2ECE3"></rect><rect x="27.6" y="1.6" width="22.8" height="10.8" rx="3.4" stroke="#F2ECE3" stroke-opacity="0.45" stroke-width="1.1"></rect><rect x="29.6" y="3.6" width="16" height="6.8" rx="1.8" fill="#F2ECE3"></rect><rect x="51.6" y="5" width="1.6" height="4" rx="0.8" fill="#F2ECE3" fill-opacity="0.45"></rect></svg>
+</div>
+
+<svg aria-hidden="true" width="87" height="32" viewBox="0 0 87 32" fill="none" style="position: absolute; top: 54px; right: 7px; z-index: 6; pointer-events: none"><rect x="0.5" y="0.5" width="86" height="31" rx="15.5" fill="#FFF4E6" fill-opacity="0.07" stroke="#FFF4E6" stroke-opacity="0.16"></rect><circle cx="14.5" cy="16" r="1.7" fill="#F2ECE3"></circle><circle cx="21.75" cy="16" r="2.5" fill="#F2ECE3"></circle><circle cx="29" cy="16" r="1.7" fill="#F2ECE3"></circle><path d="M43.5 8.5v15" stroke="#FFF4E6" stroke-opacity="0.18"></path><circle cx="65.25" cy="16" r="7" stroke="#F2ECE3" stroke-width="1.7"></circle><circle cx="65.25" cy="16" r="2.6" fill="#F2ECE3"></circle></svg>
+
+<section class="c-sheet" role="dialog" aria-label="金汤力" style="position: absolute; left: 0; bottom: 0; width: 390px; height: 624px; box-sizing: border-box; border-radius: 28px 28px 0 0; background: #2D2722; box-shadow: inset 0 1px 0 rgba(255, 244, 230, 0.08), 0 -16px 40px rgba(0, 0, 0, 0.4); z-index: 4">
+<div aria-hidden="true" style="position: absolute; left: 177px; top: 8px; width: 36px; height: 5px; border-radius: 3px; background: rgba(242, 236, 227, 0.3)"></div>
+
+<div style="height: 340px; border-radius: 28px 28px 0 0; overflow: hidden; background: radial-gradient(ellipse 46% 8% at 50% 85%, rgba(255, 240, 220, 0.07) 0%, rgba(255, 240, 220, 0) 100%), radial-gradient(ellipse 64% 58% at 50% 42%, rgba(255, 240, 220, 0.085) 0%, rgba(255, 240, 220, 0) 100%)">
+<svg role="img" aria-label="金汤力" width="390" height="340" viewBox="0 0 390 340" fill="none" style="display: block"><defs><linearGradient id="cs-gt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#E6F4E6"></stop><stop offset="1" stop-color="#7DB497"></stop></linearGradient></defs><ellipse cx="195" cy="287.8" rx="67.4" ry="6.9" fill="#000000" opacity="0.2"></ellipse><ellipse cx="195" cy="287" rx="47.4" ry="4.5" fill="#000000" opacity="0.28"></ellipse><path d="M141 70L148.5 284A46.5 6.5 0 0 0 241.5 284L249 70Z" fill="#FFF4E6" fill-opacity="0.05"></path><path d="M144.2 105.3L150 270.7A45 6.3 0 0 0 240 270.7L245.8 105.3Z" fill="url(#cs-gt) #B4D3BE" opacity="0.27"></path><path d="M153.7 123.4Q152.9 119.5 156.7 118.7L185.8 112.6Q189.6 111.7 190.4 115.6L196.6 144.6Q197.4 148.4 193.6 149.2L164.5 155.4Q160.7 156.2 159.9 152.4Z" fill="#FFF4E6" fill-opacity="0.1" stroke="#FFF4E6" stroke-opacity="0.36" stroke-width="1.4"></path><path d="M202.8 133.6Q203.9 129.8 207.6 130.9L234 138.5Q237.8 139.5 236.7 143.3L229.1 169.7Q228.1 173.5 224.3 172.4L197.9 164.8Q194.1 163.7 195.2 160Z" fill="#FFF4E6" fill-opacity="0.1" stroke="#FFF4E6" stroke-opacity="0.36" stroke-width="1.4"></path><path d="M163.4 167.1Q164 163.3 167.8 163.9L197.2 168.5Q201 169.1 200.4 173L195.8 202.3Q195.1 206.2 191.3 205.6L162 200.9Q158.1 200.3 158.7 196.5Z" fill="#FFF4E6" fill-opacity="0.1" stroke="#FFF4E6" stroke-opacity="0.36" stroke-width="1.4"></path><circle cx="213.8" cy="206.8" r="23.2" fill="#8FAA55" opacity="0.94"></circle><circle cx="213.8" cy="206.8" r="18.5" fill="#C9D88C" opacity="0.94"></circle><path d="M197.6 200.9L229.9 212.7M210.8 189.9L216.7 223.7M226.9 195.8L200.6 217.8" stroke="#EEF3CF" stroke-width="1.2" stroke-linecap="round" opacity="0.85"></path><circle cx="168.5" cy="220" r="2.6" fill="none" stroke="#FFF4E6" stroke-opacity="0.42" stroke-width="1"></circle><circle cx="179.6" cy="242.1" r="2.2" fill="none" stroke="#FFF4E6" stroke-opacity="0.42" stroke-width="1"></circle><circle cx="201.6" cy="253.1" r="2.9" fill="none" stroke="#FFF4E6" stroke-opacity="0.42" stroke-width="1"></circle><circle cx="223.7" cy="244.3" r="2.2" fill="none" stroke="#FFF4E6" stroke-opacity="0.42" stroke-width="1"></circle><circle cx="164.1" cy="255.3" r="2" fill="none" stroke="#FFF4E6" stroke-opacity="0.42" stroke-width="1"></circle><circle cx="188.4" cy="231.1" r="1.8" fill="none" stroke="#FFF4E6" stroke-opacity="0.42" stroke-width="1"></circle><circle cx="217.1" cy="259.7" r="1.8" fill="none" stroke="#FFF4E6" stroke-opacity="0.42" stroke-width="1"></circle><circle cx="172.9" cy="202.4" r="1.5" fill="none" stroke="#FFF4E6" stroke-opacity="0.42" stroke-width="1"></circle><circle cx="197.2" cy="268.6" r="1.3" fill="none" stroke="#FFF4E6" stroke-opacity="0.42" stroke-width="1"></circle><path d="M160.8 139.5L163.5 126.7" stroke="#FFF4E6" stroke-opacity="0.34" stroke-width="1.5" stroke-linecap="round" fill="none"></path><path d="M204.9 158.3L207.6 145.5" stroke="#FFF4E6" stroke-opacity="0.34" stroke-width="1.5" stroke-linecap="round" fill="none"></path><path d="M167.4 190.2L170.1 177.5" stroke="#FFF4E6" stroke-opacity="0.34" stroke-width="1.5" stroke-linecap="round" fill="none"></path><ellipse cx="195" cy="105.3" rx="50.8" ry="7.1" fill="#F1FAF0" opacity="0.3"></ellipse><path d="M150 270.7A45 6.3 0 0 0 240 270.7L241.5 284A46.5 6.5 0 0 1 148.5 284Z" fill="#FFF4E6" fill-opacity="0.1"></path><path d="M150 270.7A45 6.3 0 0 0 240 270.7" stroke="#FFF4E6" stroke-opacity="0.24" stroke-width="1.4" fill="none"></path><path d="M149.2 89.3L154.5 258.3" stroke="#FFF4E6" stroke-opacity="0.3" stroke-width="3.4" stroke-linecap="round" fill="none"></path><path d="M240.1 93.8L234.9 252.3" stroke="#FFF4E6" stroke-opacity="0.1" stroke-width="2.2" stroke-linecap="round" fill="none"></path><path d="M141 70L148.5 284A46.5 6.5 0 0 0 241.5 284L249 70" stroke="#FFF4E6" stroke-opacity="0.38" stroke-width="1.7" stroke-linejoin="round" fill="none"></path><ellipse cx="195" cy="70" rx="54" ry="7.6" fill="#FFF4E6" fill-opacity="0.04" stroke="#FFF4E6" stroke-opacity="0.5" stroke-width="1.6"></ellipse></svg>
+</div>
+
+<div style="box-sizing: border-box; padding: 8px 24px 0">
+<h1 style="margin: 0; font-size: 28px; line-height: 34px; font-weight: 700">金汤力</h1>
+<p style="margin: 6px 0 0; font-size: 17px; line-height: 24px; color: #B8AEA2">金酒、汤力水、青柠</p>
+<div role="radiogroup" aria-label="冰量" style="margin-top: 30px; height: 44px; border-radius: 22px; background: #1D1916; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr))">
+<button class="c-press" role="radio" aria-checked="true" style="box-sizing: border-box; height: 44px; margin: 0; padding: 3px; border: 0; background: transparent; font: inherit; color: #F2ECE3; cursor: pointer"><span style="display: flex; align-items: center; justify-content: center; height: 38px; border-radius: 19px; background: #453D36; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.32); font-size: 15px; font-weight: 600">正常冰</span></button>
+<button class="c-press" role="radio" aria-checked="false" style="box-sizing: border-box; height: 44px; margin: 0; padding: 3px; border: 0; background: transparent; font: inherit; color: #B8AEA2; cursor: pointer"><span style="display: flex; align-items: center; justify-content: center; height: 38px; border-radius: 19px; font-size: 15px; font-weight: 500">少冰</span></button>
+<button class="c-press" role="radio" aria-checked="false" style="box-sizing: border-box; height: 44px; margin: 0; padding: 3px; border: 0; background: transparent; font: inherit; color: #B8AEA2; cursor: pointer"><span style="display: flex; align-items: center; justify-content: center; height: 38px; border-radius: 19px; font-size: 15px; font-weight: 500">去冰</span></button>
+</div>
+<div style="margin-top: 40px; display: flex; align-items: center">
+<div role="group" aria-label="数量" style="flex-shrink: 0; width: 128px; height: 56px; border-radius: 28px; background: #1D1916; display: flex; align-items: center">
+<button aria-label="减少一杯" aria-disabled="true" style="box-sizing: border-box; width: 48px; height: 56px; margin: 0; padding: 0; border: 0; border-radius: 28px; background: transparent; display: flex; align-items: center; justify-content: center; cursor: default"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="#786F65" stroke-width="1.7" stroke-linecap="round"><path d="M1.5 7h11"></path></svg></button>
+<span style="width: 32px; text-align: center; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums">1</span>
+<button class="c-press" aria-label="增加一杯" style="box-sizing: border-box; width: 48px; height: 56px; margin: 0; padding: 0; border: 0; border-radius: 28px; background: transparent; display: flex; align-items: center; justify-content: center; cursor: pointer"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="#F2ECE3" stroke-width="1.7" stroke-linecap="round"><path d="M7 1.5v11"></path><path d="M1.5 7h11"></path></svg></button>
+</div>
+<button class="c-press" style="flex-grow: 1; min-width: 0; height: 56px; box-sizing: border-box; margin: 0 0 0 12px; padding: 0 24px; border: 0; border-radius: 28px; background: #E0B47A; color: #1C150D; font: inherit; font-size: 17px; font-weight: 600; display: flex; align-items: center; justify-content: space-between; cursor: pointer">
+<span>加入购物车</span>
+<span style="font-variant-numeric: tabular-nums">¥68</span>
+</button>
+</div>
+</div>
+</section>
+
+<div aria-hidden="true" style="position: absolute; left: 128px; bottom: 8px; width: 134px; height: 5px; border-radius: 3px; background: rgba(242, 236, 227, 0.34); z-index: 6; pointer-events: none"></div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

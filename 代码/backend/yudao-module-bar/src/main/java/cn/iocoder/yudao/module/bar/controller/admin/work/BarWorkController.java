@@ -1,0 +1,355 @@
+package cn.iocoder.yudao.module.bar.controller.admin.work;
+
+import cn.iocoder.yudao.framework.common.pojo.CommonResult;
+import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarShiftDO;
+import cn.iocoder.yudao.module.bar.enums.BarModules;
+import cn.iocoder.yudao.module.bar.service.BarLedgerService;
+import cn.iocoder.yudao.module.bar.service.BarBizDayService;
+import cn.iocoder.yudao.module.bar.service.*;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.annotation.Resource;
+import lombok.Data;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.time.LocalDateTime;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
+
+/**
+ * 工作台上的数。
+ * - 老板的工作台（/boss）：全店的实收、走势、收款方式、单数、送退款、优惠，要店主或者岗位有"看营业数"。
+ * - "每人卖了多少"收进了"业绩和提成"模块：我本班的业绩（/mine）要开通了才能看，开通了人人能看自己的；
+ *   老板工作台上每个人的业绩也要开通了才有，没开通是空列表。交班单上每个人卖了多少不归这里管，照旧都有。
+ *   这里只读"开没开通"的开关（BarModuleService），不调业绩模块的代码，核心照样不依赖模块。
+ * - 整改 D：赠送只算手动送的、扣掉送了又退的；退单下面单列出品后退（谁退了几份）；预设优惠今天用了几次、让了多少
+ *   （核心从结清记录、赠送记录就数得出来，开没开通预设优惠由界面决定显示不显示）。客人自助那一行排最后。
+ * "今天、本周、本月"都按营业日算（见 BarBizDayService）；"本班"是现在进行中的那一班。
+ */
+@Tag(name = "酒吧 - 工作台")
+@RestController
+@RequestMapping("/bar/work")
+public class BarWorkController {
+
+    @Resource
+    private BarStatsService statsService;
+    @Resource
+    private BarShiftService shiftService;
+    @Resource
+    private BarStaffNameService staffNameService;
+    @Resource
+    private BarPermService permService;
+    @Resource
+    private BarModuleService moduleService;
+    @Resource
+    private BarLedgerService ledgerService;
+    @Resource
+    private cn.iocoder.yudao.module.bar.service.BarPayService payService;
+    @Resource
+    private BarBizDayService bizDayService;
+    @Resource
+    private cn.iocoder.yudao.module.bar.service.BarReservationService reservationService;
+
+    @GetMapping("/mine")
+    @Operation(summary = "我本班的业绩。要开通业绩和提成；没有进行中的班就是 0")
+    public CommonResult<MineRespVO> mine() {
+        moduleService.require(BarModules.PERF);
+        MineRespVO vo = new MineRespVO();
+        vo.setAmount(0);
+        vo.setOrderCount(0);
+        BarShiftDO open = shiftService.getOpen();
+        if (open != null) {
+            BarStatsService.Perf perf = statsService.performanceOfShift(open.getId())
+                    .getOrDefault(SecurityFrameworkUtils.getLoginUserId(), new BarStatsService.Perf());
+            vo.setAmount(perf.getAmount());
+            vo.setOrderCount(perf.getOrderCount());
+            vo.setShiftId(open.getId());
+        }
+        return success(vo);
+    }
+
+    @GetMapping("/pulse")
+    @Operation(summary = "6.2 老板看板：一段时间（today、week、month）的实收、结了几单、各渠道实收和走势上的几个点。"
+            + "date 是那一段里的任意一天（不填是今天），back 是再往前翻几段（1 = 昨日、上周、上月）。要看营业数")
+    public CommonResult<BarStatsService.Pulse> pulse(@RequestParam(value = "range", required = false) String range,
+                                                     @RequestParam(value = "date", required = false) String date,
+                                                     @RequestParam(value = "back", required = false) Integer back) {
+        permService.requireSeeSales();
+        BarStatsService.Pulse pulse = statsService.pulse(range, parseDay(date), back == null ? 0 : back);
+        // 这一段里每个人的业绩（开通了业绩和提成才有）：高的在前，客人自助不列
+        if (moduleService.isOn(BarModules.PERF)) {
+            pulse.setStaff(statsService.performance(new BarBizDayService.DateRange(pulse.getFrom(), pulse.getTo())).entrySet().stream()
+                    .filter(e -> !Objects.equals(e.getKey(), BarShareService.SELF_ORDER) && e.getValue().getAmount() > 0)
+                    .sorted(Map.Entry.<Long, BarStatsService.Perf>comparingByValue(Comparator.comparingInt(BarStatsService.Perf::getAmount).reversed())
+                            .thenComparing(Map.Entry.comparingByKey()))
+                    .map(e -> new BarStatsService.PulseStaff(staffNameService.getNickname(e.getKey()), e.getValue().getAmount()))
+                    .toList());
+        }
+        // 支出：开通了记账、这个人能看账，才带上
+        if (moduleService.isOn(BarModules.LEDGER) && permService.current().isCanSeeBooks()) {
+            // 记账那边一段营业日不能跨月（本周可能从上个月最后几天算起）：按月切开，一段段算了加起来
+            int expense = 0, fixed = 0;
+            for (java.time.LocalDate d = pulse.getFrom(); !d.isAfter(pulse.getTo()); ) {
+                java.time.LocalDate end = d.withDayOfMonth(d.lengthOfMonth());
+                if (end.isAfter(pulse.getTo())) {
+                    end = pulse.getTo();
+                }
+                BarLedgerService.Part part = ledgerService.part(new BarBizDayService.DateRange(d, end));
+                expense += part.getExpense();
+                fixed += part.getFixed();
+                d = end.plusDays(1);
+            }
+            pulse.setExpense(expense);
+            pulse.setFixed(fixed);
+        }
+        return success(pulse);
+    }
+
+    @GetMapping("/audit")
+    @Operation(summary = "6.2 风控日志里今天的另外几样（退单、赠送、退款在 day-log 里）：改收款方式、签单、盲盘交班的现金差额。要看营业数或者有交班权限。"
+            + "带 from、to（营业日，两头都含，最多 62 天）是看板翻到过去时用的，要看营业数")
+    public CommonResult<List<AuditVO>> audit(@RequestParam(value = "from", required = false) String from,
+                                             @RequestParam(value = "to", required = false) String to) {
+        java.time.LocalDate today = bizDayService.today();
+        java.time.LocalDate first = parseDay(from), last = parseDay(to);
+        if (first == null && last == null) {
+            permService.requireShiftOrSales();
+            first = today;
+            last = today;
+        } else {
+            permService.requireSeeSales();
+            if (first == null || last == null || first.isAfter(last) || last.isAfter(today)
+                    || java.time.temporal.ChronoUnit.DAYS.between(first, last) > 62) {
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception(
+                        cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.OUTPUT_DATE_INVALID);
+            }
+        }
+        Map<Long, String> names = new java.util.HashMap<>();
+        java.util.function.Function<Long, String> name = id -> id == null ? null : names.computeIfAbsent(id, staffNameService::getNickname);
+        List<AuditVO> out = new java.util.ArrayList<>();
+        for (java.time.LocalDate day = first; !day.isAfter(last); day = day.plusDays(1)) {
+            auditOfDay(day, name, out);
+        }
+        out.sort(Comparator.comparing(AuditVO::getAt, Comparator.nullsLast(Comparator.reverseOrder())));
+        return success(out);
+    }
+
+    /** 日期参数：不填是空；写得不对报"日期不对" */
+    private static java.time.LocalDate parseDay(String date) {
+        if (date == null || date.isBlank()) {
+            return null;
+        }
+        try {
+            return java.time.LocalDate.parse(date.trim());
+        } catch (java.time.format.DateTimeParseException e) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception(
+                    cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.OUTPUT_DATE_INVALID);
+        }
+    }
+
+    private void auditOfDay(java.time.LocalDate day, java.util.function.Function<Long, String> name, List<AuditVO> out) {
+        payService.methodLogsOn(day).forEach(l -> {
+            AuditVO vo = new AuditVO();
+            vo.setKind("method");
+            vo.setAt(l.getChangedAt());
+            vo.setOrderId(l.getOrderId());
+            vo.setAmount(l.getAmount());
+            vo.setFromMethod(l.getFromMethod());
+            vo.setToMethod(l.getToMethod());
+            vo.setWho(name.apply(l.getChangedBy()));
+            out.add(vo);
+        });
+        payService.creditTabsOn(day).forEach(t -> {
+            AuditVO vo = new AuditVO();
+            vo.setKind("credit");
+            vo.setAt(t.getSignedAt());
+            vo.setOrderId(t.getOrderId());
+            vo.setTableNo(t.getTableNo());
+            vo.setAmount(t.getAmount());
+            vo.setSigner(t.getSigner());
+            vo.setStatus(t.getStatus());
+            vo.setWho(name.apply(t.getSignedBy()));
+            out.add(vo);
+        });
+        shiftService.blindShiftsOn(day).forEach(sh -> {
+            AuditVO vo = new AuditVO();
+            vo.setKind("shift");
+            vo.setAt(sh.getClosedAt());
+            vo.setAmount(sh.getCashDiff());
+            vo.setCashCounted(sh.getCashCounted());
+            vo.setPending(Boolean.TRUE.equals(sh.getAcceptPending()));
+            vo.setWho(name.apply(sh.getClosedBy()));
+            out.add(vo);
+        });
+        reservationService.canceledOn(day).forEach(r -> {
+            AuditVO vo = new AuditVO();
+            vo.setKind("reserve");
+            vo.setAt(r.getHandledAt());
+            vo.setTableNo(r.getTableNo());
+            vo.setAmount(r.getDeposit());
+            vo.setSigner(r.getName());
+            vo.setStatus(r.getStatus());
+            vo.setWho(name.apply(r.getHandledBy()));
+            out.add(vo);
+        });
+    }
+
+    @Data
+    public static class AuditVO {
+        /** method 改收款方式、credit 签单、shift 盲盘交班、reserve 预订取消（status 2 退定金 3 没收；signer 是客人称呼，amount 是定金） */
+        private String kind;
+        private java.time.LocalDateTime at;
+        private Long orderId;
+        private String tableNo;
+        /** 改收款方式、签单：这一笔多少钱；盲盘交班：现金差额（实点 − 应有）。单位：分 */
+        private Integer amount;
+        private Integer fromMethod;
+        private Integer toMethod;
+        private String signer;
+        /** 签单：0 没回款 1 已回款 2 作废 */
+        private Integer status;
+        private Integer cashCounted;
+        /** 盲盘交班：还等着验收 */
+        private Boolean pending;
+        private String who;
+    }
+
+    @GetMapping("/boss")
+    @Operation(summary = "老板的工作台：今天、本周、本月的实收，收款方式，每个人的业绩（要开通业绩和提成），今天送了退了多少、出品后退、预设优惠用了多少。要看营业数")
+    public CommonResult<BossRespVO> boss() {
+        permService.requireSeeSales();
+        BarStatsService.BossBoard board = statsService.bossBoard();
+        BossRespVO vo = new BossRespVO();
+        vo.setBizDate(board.getBizDate().toString());
+        vo.setWeekday(board.getWeekday());
+        vo.setDayStart(board.getDayStart());
+        vo.setToday(board.getToday());
+        vo.setLastWeekSameTime(board.getLastWeekSameTime());
+        vo.setWeek(board.getWeek());
+        vo.setMonth(board.getMonth());
+        vo.setHourly(board.getHourly());
+        vo.setOrderCount(board.getOrderCount());
+        vo.setMethods(board.getMethods().entrySet().stream().map(e -> {
+            MethodVO m = new MethodVO();
+            m.setMethod(e.getKey());
+            m.setAmount(e.getValue());
+            return m;
+        }).toList());
+        // 每个人的业绩收进了"业绩和提成"模块：没开通的店是空列表。业绩高的在前，客人自助排最后
+        vo.setStaff(!moduleService.isOn(BarModules.PERF) ? List.of() : board.getStaff().entrySet().stream().map(e -> {
+            StaffVO s = new StaffVO();
+            s.setUserId(e.getKey());
+            s.setName(staffNameService.getNickname(e.getKey()));
+            s.setAmount(e.getValue().getAmount());
+            s.setOrderCount(e.getValue().getOrderCount());
+            return s;
+        }).sorted(Comparator.comparing((StaffVO s) -> Objects.equals(s.getUserId(), BarShareService.SELF_ORDER))
+                .thenComparing(Comparator.comparingInt(StaffVO::getAmount).reversed())
+                .thenComparing(StaffVO::getUserId)).toList());
+        vo.setGiftCount(board.getGiftCount());
+        vo.setGiftAmount(board.getGiftAmount());
+        vo.setVoidCount(board.getVoidCount());
+        vo.setVoidAmount(board.getVoidAmount());
+        vo.setVoidMadeCount(board.getVoidMadeCount());
+        vo.setVoidMadeAmount(board.getVoidMadeAmount());
+        vo.setVoidMadeBy(board.getVoidMadeBy().stream().map(v -> {
+            VoidMadeVO m = new VoidMadeVO();
+            m.setUserId(v.getUserId());
+            m.setName(staffNameService.getNickname(v.getUserId()));
+            m.setCount(v.getCount());
+            m.setAmount(v.getAmount());
+            return m;
+        }).toList());
+        vo.setPromoCount(board.getPromoCount());
+        vo.setPromoAmount(board.getPromoAmount());
+        vo.setRefundCount(board.getRefundCount());
+        vo.setRefundAmount(board.getRefundAmount());
+        return success(vo);
+    }
+
+    /** 金额单位是分 */
+    @Data
+    public static class MineRespVO {
+        /** 本班的业绩 */
+        private Integer amount;
+        /** 本班结清的单里，有几张单上有我点的酒（反结账的减掉） */
+        private Integer orderCount;
+        /** 现在进行中的那一班。没有进行中的班是空，上面两个数是 0 */
+        private Long shiftId;
+    }
+
+    /** 金额单位都是分 */
+    @Data
+    public static class BossRespVO {
+        /** 今天的营业日，形如 2026-11-29 */
+        private String bizDate;
+        /** 今天的营业日是星期几：1 周一 …… 7 周日 */
+        private Integer weekday;
+        /** 走势从几点画起：今天最早那一班开班的那个钟头。今天还没开过班是空（不画走势） */
+        private LocalDateTime dayStart;
+        private Integer today;
+        /** 上周同一个营业日、到这个钟点为止的实收。没有就是 0 */
+        private Integer lastWeekSameTime;
+        /** 本周：周一到今天 */
+        private Integer week;
+        /** 本月：1 号到今天 */
+        private Integer month;
+        /** 今天每个钟头的实收，从 dayStart 那个钟头排起 */
+        private List<Integer> hourly;
+        /** 今天结清了几张单（反结账的减掉） */
+        private Integer orderCount;
+        private List<MethodVO> methods;
+        /** 每个人今天的业绩，高的在前；客人自助（userId 0）排最后。店里没开通业绩和提成是空列表 */
+        private List<StaffVO> staff;
+        /** 赠送：手动送的几份、多少钱，扣掉送了又退的（那杯算退单）。按优惠送的在 promoCount、promoAmount 里 */
+        private Integer giftCount;
+        private Integer giftAmount;
+        /** 退单：全部，含出品后退 */
+        private Integer voidCount;
+        private Integer voidAmount;
+        /** 其中出品后退：几份、多少钱 */
+        private Integer voidMadeCount;
+        private Integer voidMadeAmount;
+        /** 今天谁出品后退了几份、多少钱（记在动手退的人头上），多的在前 */
+        private List<VoidMadeVO> voidMadeBy;
+        /** 预设优惠今天用了几次、让了多少：打折满减按结清的单（反结账的减掉，挂着让了 0 元的不算），加上按优惠送的酒 */
+        private Integer promoCount;
+        private Integer promoAmount;
+        private Integer refundCount;
+        private Integer refundAmount;
+    }
+
+    @Data
+    public static class MethodVO {
+        /** 1 微信 2 支付宝 3 现金 4 团购券 */
+        private Integer method;
+        private Integer amount;
+    }
+
+    @Data
+    public static class StaffVO {
+        private Long userId;
+        /** 名字。客人自己扫码点的那一行叫"客人自助" */
+        private String name;
+        private Integer amount;
+        private Integer orderCount;
+    }
+
+    /** 一个人今天出品后退了几份、多少钱 */
+    @Data
+    public static class VoidMadeVO {
+        private Long userId;
+        private String name;
+        private Integer count;
+        private Integer amount;
+    }
+
+}

@@ -1,0 +1,43 @@
+// 店员接着（2026-12-08 新导航）："更多"里"本班业绩"那一行点进"我的业绩"（提成规则）、名片点进"我的"（修改密码、退出登录）
+// 原来这一段查的是店员工作台上"我的业绩"那一块和标题右边的头像；新导航里这两样分别挪到了"我的业绩"页和"我的"页。
+// 跟基线对的时候算在原来"店员工作台：今日订单、提成规则、本班"名下（compare.py 里的对照表）
+import { start, check, say, sleep, OUT, at, navOn, clearOfCap } from './walk-lib.mjs'
+const { mp, api, end } = await start('店员：我的业绩、提成规则、我的', 'staff')
+try {
+  await mp.go('/pages/home/index'); await sleep(1200)
+  check('（新导航）店员重新进首页还是落在桌台', (await navOn(mp)) === '桌台', await navOn(mp))
+  await mp.tapText('.nav-item', '更多'); await sleep(1800)
+  let mo = await mp.inside('MorePanel')
+  say('本班业绩那一行：', (await mo.texts('.mr-stat')).join(' ').replace(/\s+/g, ' '))
+  await mp.shot(OUT + '86-店员-更多.png')
+  await mo.tap('.mr-stat'); await sleep(900)
+  check('（新导航）点"本班业绩"那一行进"我的业绩"页', (await at(mp, 'pages/myperf/index')), (await mp.page()).path)
+  await sleep(1200)
+  say('我的业绩：', (await mp.texts('.wk-mine')).join(' ').replace(/\s+/g, ' '), '｜', (await mp.texts('.mine-row')).join(' | '))
+  check('（新导航）"我的业绩"页：本班的数、本月业绩、本月提成都在，下面一行"提成规则"', (await mp.els('.wk-big')).length === 1 && (await mp.texts('.wk-month-cell')).length === 2 && (await mp.texts('.mine-row')).join('').replace(/\s+/g, '') === '提成规则', (await mp.texts('.wk-month-cell')).join(' / '))
+  await clearOfCap(mp, '（新导航）"我的业绩"页：顶上的字不跟胶囊重叠', ['.sub-title', '.sub-back'])
+  await mp.shot(OUT + '87-店员-我的业绩.png')
+  await mp.tapText('.mine-row', '提成规则'); await sleep(900)
+  const rs = await mp.inside('RuleSheet')
+  const ruleText = (await rs.texts('.sheet')).join(' ').replace(/\s+/g, ' ')
+  check('点"提成规则"：面板出来了', (await rs.has('.sheet.is-open')) === 1, ruleText.slice(0, 80))
+  await mp.shot(OUT + '87b-店员-提成规则.png')
+  await rs.tap('.mask'); await sleep(700)
+  check('点面板外面：收起来了', (await rs.has('.sheet.is-open')) === 0)
+  await mp.tap('.sub-back'); await sleep(1200)
+  check('返回到首页', (await at(mp, 'pages/home/index')) && (await navOn(mp)) === '更多', (await mp.page()).path + ' 亮着 ' + (await navOn(mp)))
+  // 我的：改密码入口、退出登录
+  mo = await mp.inside('MorePanel')
+  await mo.tap('.mr-me'); await sleep(900)
+  check('（新导航）点"更多"最上面的名片进"我的"页：有修改密码、退出登录', (await at(mp, 'pages/mine/index')) && (await mp.texts('.mine-row')).join('').includes('修改密码') && (await mp.texts('.logout')).join('') === '退出登录', (await mp.page()).path + '；' + (await mp.texts('.mine-row')).join(' | '))
+  say('我的：', (await mp.texts('.profile')).join(' ').replace(/\s+/g, ' '), '｜', (await mp.texts('.mine-row')).join(' | '))
+  await clearOfCap(mp, '（新导航）"我的"页：顶上的字不跟胶囊重叠', ['.sub-title', '.sub-back'])
+  await mp.shot(OUT + '88-店员-我的.png')
+  await mp.tapText('.mine-row', '修改密码'); await sleep(1500)
+  check('点"修改密码"进修改密码页，要填原密码（三个输入框）', (await at(mp, 'pages/password/index')) && (await mp.els('.pw-input')).length === 3, (await mp.page()).path + ' 输入框 ' + (await mp.els('.pw-input')).length)
+  await mp.tap('.pw-back'); await sleep(1200)
+  check('（新导航）从修改密码页返回：回到"我的"页', (await at(mp, 'pages/mine/index')), (await mp.page()).path)
+  await mp.tap('.logout'); await sleep(1800)
+  check('点"退出登录"回到登录页', (await at(mp, 'pages/login/index')), (await mp.page()).path)
+} catch (e) { check('走完这一段', false, e.message) }
+end()

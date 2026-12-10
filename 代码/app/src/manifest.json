@@ -1,0 +1,103 @@
+{
+    "name" : "1Kb",
+    "appid" : "",
+    "description" : "",
+    "versionName" : "1.0.0",
+    "versionCode" : "100",
+    "transformPx" : false,
+    /* 5+App特有相关 */
+    "app-plus" : {
+        "usingComponents" : true,
+        "nvueStyleCompiler" : "uni-app",
+        "compilerVersion" : 3,
+        "splashscreen" : {
+            "alwaysShowBeforeRender" : true,
+            "waiting" : true,
+            "autoclose" : true,
+            "delay" : 0
+        },
+        /* 屏幕方向（2026-12-01 定：平板横竖都行，手机锁竖）。这里写的是"应用最多能转到哪些方向"，四个都放开，平板才横得过来；
+           手机在 App 启动时由 src/utils/orientation.ts 锁成竖的（plus.screen.lockOrientation）。小程序、网页版不看这一项。
+           官方文档：https://uniapp.dcloud.net.cn/collocation/manifest-app.html（app-plus 下的 screenOrientation）。
+           倒过来的竖屏（portrait-secondary）也要写：支持分屏的 iPad 应用，苹果要求四个方向都写上，不然传 App Store 时报 ITMS-90474 */
+        "screenOrientation" : [
+            "portrait-primary",
+            "portrait-secondary",
+            "landscape-primary",
+            "landscape-secondary"
+        ],
+        /* 模块配置：扫码（团购券面板扫券码，uni.scanCode）、相机和相册（存酒取酒拍照 uni.chooseImage、看大图时保存）。
+           HBuilderX 3.6.11 起这两样不再默认打进云打包，不勾的话 App 上扫码、拍照用不了（收尾时补） */
+        "modules" : {
+            "Barcode" : {},
+            "Camera" : {}
+        },
+        /* 应用发布信息 */
+        "distribute" : {
+            /* android打包配置 */
+            "android" : {
+                "permissions" : [
+                    "<uses-permission android:name=\"android.permission.CHANGE_NETWORK_STATE\"/>",
+                    "<uses-permission android:name=\"android.permission.MOUNT_UNMOUNT_FILESYSTEMS\"/>",
+                    "<uses-permission android:name=\"android.permission.VIBRATE\"/>",
+                    "<uses-permission android:name=\"android.permission.READ_LOGS\"/>",
+                    "<uses-permission android:name=\"android.permission.ACCESS_WIFI_STATE\"/>",
+                    "<uses-feature android:name=\"android.hardware.camera.autofocus\"/>",
+                    "<uses-permission android:name=\"android.permission.ACCESS_NETWORK_STATE\"/>",
+                    "<uses-permission android:name=\"android.permission.CAMERA\"/>",
+                    "<uses-permission android:name=\"android.permission.GET_ACCOUNTS\"/>",
+                    "<uses-permission android:name=\"android.permission.READ_PHONE_STATE\"/>",
+                    "<uses-permission android:name=\"android.permission.CHANGE_WIFI_STATE\"/>",
+                    "<uses-permission android:name=\"android.permission.WAKE_LOCK\"/>",
+                    "<uses-permission android:name=\"android.permission.FLASHLIGHT\"/>",
+                    "<uses-feature android:name=\"android.hardware.camera\"/>",
+                    "<uses-permission android:name=\"android.permission.WRITE_SETTINGS\"/>"
+                ]
+            },
+            /* ios打包配置。devices 写 universal：iPhone、iPad 都按原生的跑（官方文档 manifest-app.html 的 iOS 一节：
+               可取 iphone、ipad、universal）。只标 iPhone 的应用在 iPad 上按 iPhone 的画面跑（苹果叫兼容模式），
+               那样 App 量到的多半是 iPhone 的屏幕尺寸（推断，没在 iPad 上试过），认不出平板，出不来平板的样子 */
+            "ios" : {
+                "devices" : "universal"
+            },
+            /* SDK配置 */
+            "sdkConfigs" : {}
+        }
+    },
+    /* 快应用特有相关 */
+    "quickapp" : {},
+    /* 小程序特有相关 */
+    "mp-weixin" : {
+        /* 正式小程序的 AppID（2026-12-07 换的：用户用个人名义注册的那个，给何吉体验用；以后用公司名义上线时另注册一个，再换这里）。
+           之前用的是测试号 wx060fdae2aca4b897（2026-12-06 用用户登录的微信号领的，只能开发调试、不能上线） */
+        "appid" : "wxcc359084a4ef3c59",
+        "setting" : {
+            "urlCheck" : false,
+            /* 不让微信开发者工具再把代码"ES6 转 ES5"（2026-12-06）：我们的代码编译时已经压缩过，变量名都很短，
+               开发者工具再转一遍时会把花括号里的同名变量提到外面，盖掉外面那个，页面就报错。
+               第一次在小程序里跑时，记账页就是这样整页是空的（a.me.owner 里的 a 被盖成了空）。关掉以后正常 */
+            "es6" : false
+        },
+        "usingComponents" : true
+    },
+    "mp-alipay" : {
+        "usingComponents" : true
+    },
+    "mp-baidu" : {
+        "usingComponents" : true
+    },
+    "mp-toutiao" : {
+        "usingComponents" : true
+    },
+    "uniStatistics": {  
+        "enable": false
+    },
+    /* 网页版（开发时在浏览器里看，也是平板浏览器用的版本） */
+    "h5" : {
+        "title" : "1Kb",
+        "devServer" : {
+            "port" : 5190
+        }
+    },
+    "vueVersion" : "3"
+}

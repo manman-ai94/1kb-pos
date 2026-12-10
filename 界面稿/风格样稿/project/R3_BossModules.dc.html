@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>第三轮：老板端功能开通</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:inherit;text-decoration:none}
+.tap{transition:opacity .12s ease}
+.tap:active{opacity:.6}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: #121212; color: #111111; font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Microsoft YaHei', sans-serif; -webkit-font-smoothing: antialiased">
+<div style="position: absolute; left: 0; top: 0; width: 390px; height: 844px">
+<div style="position: absolute; left: 20px; top: 56px; font-size: 15px; line-height: 20px; color: rgba(255, 255, 255, 0.62)">拾光小酒馆</div>
+<div style="position: absolute; left: 20px; right: 20px; top: 98px; display: flex; align-items: center; justify-content: space-between">
+<div style="display: flex; align-items: baseline"><span style="font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif; font-size: 26px; line-height: 34px; font-weight: 600; letter-spacing: 0.08em; color: #FFFFFF">功能</span></div>
+<div style="box-sizing: border-box; height: 26px; padding: 0 11px; border: 0.5px solid rgba(255, 255, 255, 0.5); border-radius: 13px; font-size: 12px; line-height: 25px; color: #FFFFFF; letter-spacing: 0.04em; white-space: nowrap">基础版 · 免费</div>
+</div>
+<div style="position: absolute; left: 0; right: 0; top: 152px; bottom: 0; background: #FFFFFF; border-radius: 20px 20px 0 0; overflow: hidden">
+<div style="padding: 0 22px">
+<div style="height: 44px; display: flex; align-items: flex-end; padding-bottom: 8px; box-sizing: border-box"><span style="font-size: 12px; line-height: 16px; letter-spacing: 0.12em; color: #6B6B6B">已经开通</span></div>
+<div style="height: 68px; display: flex; align-items: center; border-bottom: 1px solid #EDEDED"><div style="flex: 1; min-width: 0"><div style="font-size: 16px; line-height: 22px; font-weight: 600">存酒取酒</div><div style="margin-top: 2px; font-size: 12px; line-height: 16px; color: #6B6B6B">帮客人存酒、取酒，快到期会提醒</div></div><span style="font-size: 12px; color: #6B6B6B; white-space: nowrap">用到 2027 年 11 月</span></div>
+<div style="height: 68px; display: flex; align-items: center; border-bottom: 1px solid #EDEDED"><div style="flex: 1; min-width: 0"><div style="font-size: 16px; line-height: 22px; font-weight: 600">业绩和提成</div><div style="margin-top: 2px; font-size: 12px; line-height: 16px; color: #6B6B6B">每个店员卖了多少、该拿多少</div></div><span style="font-size: 12px; color: #6B6B6B; white-space: nowrap">用到 2027 年 11 月</span></div>
+<div style="height: 68px; display: flex; align-items: center; border-bottom: 1px solid #EDEDED"><div style="flex: 1; min-width: 0"><div style="font-size: 16px; line-height: 22px; font-weight: 600">记账</div><div style="margin-top: 2px; font-size: 12px; line-height: 16px; color: #6B6B6B">房租、工资、进货记清楚，算出还剩多少</div></div><span style="font-size: 12px; color: #6B6B6B; white-space: nowrap">用到 2027 年 11 月</span></div>
+<div style="height: 44px; display: flex; align-items: flex-end; padding-bottom: 8px; box-sizing: border-box"><span style="font-size: 12px; line-height: 16px; letter-spacing: 0.12em; color: #6B6B6B">还可以开通</span></div>
+<div style="height: 68px; display: flex; align-items: center; border-bottom: 1px solid #EDEDED"><div style="flex: 1; min-width: 0"><div style="font-size: 16px; line-height: 22px; font-weight: 600">每日经营小结</div><div style="margin-top: 2px; font-size: 12px; line-height: 16px; color: #6B6B6B">每天一句话，告诉你生意怎么样</div></div><button type="button" class="tap" style="flex: none; height: 34px; padding: 0 18px; border: 0; border-radius: 17px; background: #111111; color: #FFFFFF; font-family: inherit; font-size: 13px; font-weight: 600; letter-spacing: 0.04em; cursor: pointer; white-space: nowrap">¥50 / 年</button></div>
+<div style="height: 68px; display: flex; align-items: center; border-bottom: 1px solid #EDEDED"><div style="flex: 1; min-width: 0"><div style="font-size: 16px; line-height: 22px; font-weight: 600">出品数量统计</div><div style="margin-top: 2px; font-size: 12px; line-height: 16px; color: #6B6B6B">每款酒今天出了多少杯</div></div><button type="button" class="tap" style="flex: none; height: 34px; padding: 0 18px; border: 0; border-radius: 17px; background: #111111; color: #FFFFFF; font-family: inherit; font-size: 13px; font-weight: 600; letter-spacing: 0.04em; cursor: pointer; white-space: nowrap">¥50 / 年</button></div>
+<div style="height: 68px; display: flex; align-items: center; border-bottom: 1px solid #EDEDED"><div style="flex: 1; min-width: 0"><div style="font-size: 16px; line-height: 22px; font-weight: 600">预设优惠</div><div style="margin-top: 2px; font-size: 12px; line-height: 16px; color: #6B6B6B">结账时点一下就打折</div></div><button type="button" class="tap" style="flex: none; height: 34px; padding: 0 18px; border: 0; border-radius: 17px; background: #111111; color: #FFFFFF; font-family: inherit; font-size: 13px; font-weight: 600; letter-spacing: 0.04em; cursor: pointer; white-space: nowrap">¥50 / 年</button></div>
+</div>
+</div>
+<nav style="position: absolute; left: 40px; right: 40px; bottom: 28px; height: 58px; box-sizing: border-box; border-radius: 29px; background: rgba(255, 255, 255, 0.86); -webkit-backdrop-filter: blur(20px) saturate(160%); backdrop-filter: blur(20px) saturate(160%); border: 0.5px solid rgba(0, 0, 0, 0.08); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.06); padding: 0 7px; display: flex; align-items: center; justify-content: space-between">
+<a href="#" class="tap" style="height: 44px; width: 74px; display: flex; align-items: center; justify-content: center; font-size: 15px; color: #6B6B6B">今天</a>
+<a href="#" class="tap" style="height: 44px; width: 74px; display: flex; align-items: center; justify-content: center; font-size: 15px; color: #6B6B6B">记账</a>
+<a href="#" class="tap" style="height: 44px; width: 74px; display: flex; align-items: center; justify-content: center; font-size: 15px; color: #6B6B6B">业绩</a>
+<a href="#" class="tap" style="height: 44px; width: 74px; border-radius: 22px; background: #111111; display: flex; align-items: center; justify-content: center; font-size: 15px; font-weight: 600; color: #FFFFFF">我的</a>
+</nav>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

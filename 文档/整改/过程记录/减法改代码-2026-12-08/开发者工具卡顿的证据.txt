@@ -1,0 +1,91 @@
+整套面板走查第一遍（2026-12-08，这台电脑的时间 02:16 到 02:32，也就是北京时间 18:16 到 18:32）里，
+有两条是"点完以后页面还没跳过去"。下面是查出来的原因和证据。
+
+结论：不是页面的毛病。微信开发者工具每隔 5 分钟左右联网取一次基础库清单（它日志里叫 getOnlineConfig，一次 2 到 4 秒），
+这一次正好落在装新页面的时候，这次跳转就等它取完。真手机上没有这一步。
+
+一、开发者工具自己的日志（北京时间）：这天傍晚每一次联网取清单，从开始到取完
+  17:52:46.367 → 17:52:48.751  用了 2.38 秒
+  18:09:55.262 → 18:09:59.344  用了 4.08 秒
+  18:15:42.819 → 18:15:45.692  用了 2.87 秒
+  18:21:24.348 → 18:21:26.423  用了 2.07 秒
+  18:26:30.439 → 18:26:33.387  用了 2.95 秒
+  18:31:33.770 → 18:31:36.078  用了 2.31 秒
+  18:39:43.027 → 18:39:45.933  用了 2.91 秒
+  18:44:47.117 → 18:44:50.368  用了 3.25 秒
+  18:52:11.784 → 18:52:14.093  用了 2.31 秒
+  18:57:38.549 → 18:57:40.524  用了 1.98 秒
+  19:03:23.269 → 19:03:25.721  用了 2.45 秒
+  19:08:57.349 → 19:09:00.348  用了 3.00 秒
+  18:26:30、18:31:33 是第一遍走查里卡住的那两次；18:44:47 是下面第六条连着来回跳时抓到的那一次；18:52:11 是两遍中间手工清模拟器文件的那一下；18:57:38、19:03:23、19:08:57 在第二遍走查里（见第七条）
+  两次之间最短隔 5 分钟出头（在连着用的时候是 5 分 03 秒到 5 分 48 秒）
+
+二、两次卡顿，在开发者工具的日志里是同一个顺序（北京时间；只留了相关的几行，每行截短）
+  18:26:30.429 BACKEND [CompileBackendManager] getLoadAppResourceCodeForPageFrame)
+  18:26:30.438 MAIN [vendor-timeline] getVendorConfig start (normal)
+  18:26:30.439 MAIN [vendor-timeline] getOnlineConfig start
+  18:26:33.387 MAIN [vendor-timeline] getOnlineConfig done availableCount=48
+  18:26:33.474 PROJECT-LITE [devtools] webview loaded
+
+  18:31:33.758 BACKEND [CompileBackendManager] getLoadAppResourceCodeForPageFrame)
+  18:31:33.769 MAIN [vendor-timeline] getVendorConfig start (normal)
+  18:31:33.770 MAIN [vendor-timeline] getOnlineConfig start
+  18:31:36.078 MAIN [vendor-timeline] getOnlineConfig done availableCount=48
+  18:31:36.176 PROJECT-LITE [devtools] webview loaded
+
+  getLoadAppResourceCodeForPageFrame = 要装新页面了；getOnlineConfig start/done = 联网取清单的开始和取完；webview loaded = 页面装好
+
+三、本机后端的日志（这台电脑的时间，比北京时间早 16 小时）：小程序在那几秒实际发的请求
+  第一次（走查 F1：桌台面板点"结账"）
+    02:26:29.481 URL(/admin-api/bar/order/open-list) 无参数
+    02:26:29.503 URL(/admin-api/bar/order/get) 参数({"id":"51974"})
+    02:26:33.484 URL(/admin-api/bar/order/get) 参数({"id":"51974"})
+    02:26:33.484 URL(/admin-api/bar/pay/info) 参数({"orderId":"51974"})
+    02:26:33.512 URL(/admin-api/bar/promo/usable) 参数({"orderId":"51974"})
+    02:26:33.532 URL(/admin-api/bar/groupon/list) 无参数
+    02:26:34.530 URL(/admin-api/bar/pay/pay) 参数({"orderId":51974,"method":3,"amount":7800,"requestId":"mxek10qj-svr0i3xzaph0qtlad3ay"})
+    02:26:34.565 URL(/admin-api/bar/pay/info) 参数({"orderId":"51974"})
+    02:26:34.605 URL(/admin-api/bar/promo/usable) 参数({"orderId":"51974"})
+    02:26:29.5 点开 A4 的面板（order/get）；脚本等 0.9 秒后点"结账"，也就是 02:26:30.4；结账页的第一个请求（pay/info）到 02:26:33.48 才发
+  第二次（走查 H1：已结清以后点两下"清台"）
+    02:31:33.595 URL(/admin-api/bar/order/open-list) 无参数
+    02:31:33.671 URL(/admin-api/bar/order/clear) 参数({"orderId":51977})
+    02:31:33.696 URL(/admin-api/bar/pay/info) 参数({"orderId":"51977"})
+    02:31:33.738 URL(/admin-api/bar/promo/usable) 参数({"orderId":"51977"})
+    02:31:36.055 URL(/admin-api/bar/order/open-list) 无参数
+    02:31:36.193 URL(/admin-api/bar/shop/me) 无参数
+    02:31:36.211 URL(/admin-api/bar/table/list) 无参数
+    02:31:36.211 URL(/admin-api/bar/area/list) 无参数
+    02:31:36.221 URL(/admin-api/bar/ledger/summary) 无参数
+    02:31:36.221 URL(/admin-api/bar/wine/list) 无参数
+    02:31:36.221 URL(/admin-api/bar/shift/current) 无参数
+    02:31:36.221 URL(/admin-api/bar/order/open-list) 无参数
+    02:31:36.221 URL(/admin-api/bar/output/board) 参数({"range":"day"})
+    02:31:36.221 URL(/admin-api/bar/work/boss) 无参数
+    02:31:36.251 URL(/admin-api/bar/digest/get) 无参数
+    02:31:33.67 清台（order/clear）成了，接着该回首页；首页的第一个请求（shop/me）到 02:31:36.19 才发。02:31:36.05 那一个 open-list 是核对脚本自己发的（它等了 2.4 秒就去查了）
+
+四、单独量这两处跳转（nav-timing.mjs，同一个模拟器、同一份包，北京时间 18:35 前后）
+  桌台面板点"结账" → 结账页，8 次：151、147、148、150、147、144、144、144 毫秒
+  点两下"清台" → 回首页，4 次：245、116、228、130 毫秒
+
+五、跳转那几行代码这次没改：首页的 goPay、桌台面板的 emit('pay')、结账页的 back()，跟 备份/减法改代码前-2026-12-08/ 里的一字不差
+
+六、连着来回跳（stall-probe.mjs，北京时间 18:39:43 起）：首页 → 结账页 → 退回首页，一圈 1.6 秒左右，超过 0.8 秒的当场打出来
+  前 181 圈（362 次跳转）一次都没打；第 182 圈打了这一行：
+    02:44:47.075 第 182 圈 首页 → 结账页 3422 毫秒
+  开发者工具的日志里，它正好在北京时间 18:44:47.117 开始联网取清单、18:44:50.368 取完（上一次是 18:39:43，隔了 5 分 04 秒）。抓到这一次就把它停了（所以没有最后的统计）
+
+七、第二遍走查（北京时间 18:53:56 到 19:09:46；脚本改成"到了那一页才往下查"，每一段开头多了一步清模拟器的文件）
+  运行记录里多等过 1 秒的地方：一处都没有
+  这一遍里开发者工具照样联网取了三次清单。它日志里这三次都是紧跟在收到"清文件"那条命令后面开始的（也就是都落在两段中间，没有碰上页面跳转）：
+    18:57:38.547 MAIN cli ws recv { type: 'CLEAN_CACHE', 
+    18:57:38.548 MAIN [vendor-timeline] getVendorConfig start (normal)
+    18:57:38.549 MAIN [vendor-timeline] getOnlineConfig start
+    19:03:23.268 MAIN cli ws recv { type: 'CLEAN_CACHE', 
+    19:03:23.269 MAIN [vendor-timeline] getVendorConfig start (normal)
+    19:03:23.269 MAIN [vendor-timeline] getOnlineConfig start
+    19:08:57.347 MAIN cli ws recv { type: 'CLEAN_CACHE', 
+    19:08:57.349 MAIN [vendor-timeline] getVendorConfig start (normal)
+    19:08:57.349 MAIN [vendor-timeline] getOnlineConfig start
+  所以这一遍没有哪一条是靠"多等"才对的；第一遍那种落在页面跳转上的情况以后还会有，脚本里"到了那一页才往下查"就是防它的

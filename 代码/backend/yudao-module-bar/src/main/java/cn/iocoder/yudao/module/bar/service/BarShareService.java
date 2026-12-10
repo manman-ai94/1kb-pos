@@ -1,0 +1,688 @@
+package cn.iocoder.yudao.module.bar.service;
+
+import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderSettleDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarPaymentDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarRefundDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarRefundItemDO;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderSettleMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarPaymentMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarRefundItemMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarRefundMapper;
+import jakarta.annotation.Resource;
+import org.springframework.stereotype.Service;
+
+import java.util.*;
+import java.util.function.Predicate;
+import java.util.function.ToIntFunction;
+
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.REFUND_ITEMS_INVALID;
+
+/**
+ * 业绩和提成的摊法，只有这一份（整改 D）。
+ *
+ * 工作台的业绩（BarStatsService：工作台、员工页、交班单、小结）和提成表的业绩（BarPerfService）必须是同一个数，
+ * 所以"一次结清里每样酒、每个人分到多少"和"每笔结清后的退款从每样酒上扣多少"只在这里算，两边都调它、自己不摊。
+ * 只看结清记录存下的样子（见 BarSettleService），算多少次结果都一样；不查数据库的几个方法都是静态的。
+ *
+ * 一、一次结清怎么摊（{@link #split}）。S 是一条结清记录（反结账记录是它的原样抄件，摊出来一模一样）：
+ *   套餐那几行（kind 1）     分到 = 它自己的金额（团购价 × 收钱的份数），整份给点它的人（整改 C）
+ *   单点的应收               = S 的应收 − 套餐那几行的金额（也就是单点应收减团购优惠）
+ *   每样单点的折后底数       = 金额 − 它被预设优惠让掉的（结清时抄下来的 promoOff）
+ *   每个人的权重             = 他点的单点的折后底数之和（点单人是空的，记在 0 号"客人自助"名下）
+ *   每个人的单点那份         = 把单点的应收按权重摊开（{@link #allocate}，分毫不差）
+ *   每样单点分到             = 把这个人的单点那份，再按他每样酒的折后底数摊开
+ *   每个人分到               = 他的套餐那几行 + 他的单点那份
+ *   手动打折、减免、抹零、团购优惠都是单点整体的，按折后底数的比例落到每个人、每样酒上；
+ *   预设优惠按酒算，只落在打了折的那几杯上（按分类打 8 折，没打折的那杯小食不替别人分担折扣）。
+ *   老的结清记录：items 没有 kind 当单点、没有 promoOff 当 0，算出来跟整改 C 的摊法一分不差。
+ *   防御（照整改 C）：应收比套餐部分还少（照理不会有），整张单按金额比例摊；单点分不出去，先按单点的金额、再按全部的金额摊。
+ *   单数照原来：这条记录里有收钱的酒（{@link Split#weights()} 大于 0）的人 +1，反结账 −1。
+ *
+ * 二、每笔结清后的退款怎么扣（{@link #replay}）：按退款先后一笔一笔算，每一行记着还剩多少没被扣（= 分到的 − 已经扣的）。
+ *   - 按杯退的（勾了哪几杯，BarRefundItemDO）：每样酒扣多少存下来了，直接用。
+ *   - 退的是套餐券（整改 C）：只扣它付的那一行套餐（收款上的 groupon_item_id），也就是全扣点这份套餐的人。
+ *   - 按比例的（现金、扫码、代金券、手填）：只从单点里摊：先按每个人单点还剩的摊到人，再按这个人每样单点还剩的摊到酒上；
+ *     单点还剩的不够扣（单上只有套餐、或者单点已经扣完了），差的再从套餐那几行照同样的办法扣。
+ *     按"还剩的"摊而不是按当初的金额摊：先按杯退了某人的酒、再按比例退时，不会把这个人扣过头。纯按比例连着退的，
+ *     跟原来按金额摊的结果一样，个别情况差 1 分（舍入）。
+ *   - 防御：退的比剩下的还多（照理不会有），多出来的按每一行分到的摊，钱不丢。
+ *
+ * 三、按杯退时勾的杯值多少（{@link #lineValues}）。每一行记一本"杯账"：按杯退过几杯（勾的杯数加起来）、按杯退过多少钱。
+ *   头 k 杯值 = 分到的 × k ÷ 收钱的份数（四舍五入；k 到了收钱的份数就是分到的全部，{@link #cupsWorth}）。
+ *   钱已经按杯退满的杯 f = 勾过的杯数、和按杯退过的钱够几杯（头 k 杯值不超过它的最大 k），两个取小的（{@link Replay#fullCups}）。
+ *   能勾几杯 = 收钱的份数 − f；再勾 q 杯值 = 头 f+q 杯值 − 按杯退过的钱，不超过这一行还剩的（还剩的也扣掉了按比例退的）。
+ *   所以一杯的钱分在几笔收款里（客人各付各的），第一笔只退得了一部分时，这一杯还能在下一笔里接着勾，值是它还没退的那部分；
+ *   少退了一点做补偿的那杯，之后要退全款也还能勾。一杯一杯退完，加起来正好是分到的（不差几分）。只能勾单点的酒（套餐那一行和杯不行）。
+ *   存酒用的"从单上拿掉了几杯"（收尾后补，{@link Replay#takenCups}）就是这本账上钱已经按杯退满的杯 f（跟"还能勾几杯"用的是同一个数，
+ *   {@link #fullCups}）。2026-12-02 用户照推荐定的：按杯只退了一部分（补偿）的那杯不算拿掉，补偿照常能退、补偿过的照样能从单上存；
+ *   同一杯分几笔退（客人各付各的），几笔加起来退满了才算一杯；按比例退的不算。
+ *   退掉的套餐券一张是一份套餐（{@link Replay#couponSetsOf}），那一份下面的杯也算拿掉了（BarPayService.refundTakenCups 摊到杯上）。
+ *
+ * 报表怎么用（整改 A 的冲红照旧）：结清记录 S 按 split 加；结清后的退款 R 按 replay 里它那一笔扣，扣在退款那天那班；
+ * 反结账记录 V 冲掉 S 给的全部（结清后退过款的单不能反结账，所以 V 那一刻 S 一分都没被退款扣过）。
+ * 提成在同一个摊法上算（BarPerfService）：按比例的提成按人算一次再摊回每一行，退款按每一行"累计被扣掉的 ÷ 它分到的"扣回。
+ */
+@Service
+public class BarShareService {
+
+    /** 客人自己扫码点的酒不算任何人的，记在这个编号下（界面上叫"客人自助"），跟结清记录那边是同一个 */
+    public static final long SELF_ORDER = BarSettleService.SELF_ORDER;
+
+    @Resource
+    private BarRefundMapper refundMapper;
+    @Resource
+    private BarRefundItemMapper refundItemMapper;
+    @Resource
+    private BarPaymentMapper paymentMapper;
+    @Resource
+    private BarOrderSettleMapper settleMapper;
+
+    // ========== 摊钱的基本功 ==========
+
+    /**
+     * 把一笔钱按各人（或各行）的份额摊开，分毫不差：先各自按比例取整（舍掉零头），剩下的几分钱一分一分补给零头最大的。
+     * 零头一样的，编号小的先补（保证每次算出来都一样）。份额全是 0、或者钱是 0 的时候谁也不分；份额是 0 的不在结果里。
+     * total 不能是负数。摊钱只有这一份（整改 D 起 BarStatsService 不再自己摊）
+     */
+    public static Map<Long, Integer> allocate(int total, Map<Long, Integer> weights) {
+        Map<Long, Integer> shares = new HashMap<>();
+        long sum = weights.values().stream().mapToLong(Integer::longValue).sum();
+        if (total == 0 || sum <= 0) {
+            return shares;
+        }
+        List<long[]> rest = new ArrayList<>();
+        int given = 0;
+        for (Map.Entry<Long, Integer> e : weights.entrySet()) {
+            if (e.getValue() <= 0) {
+                continue;
+            }
+            long exact = (long) total * e.getValue();
+            int share = (int) (exact / sum);
+            shares.put(e.getKey(), share);
+            given += share;
+            rest.add(new long[]{e.getKey(), exact % sum});
+        }
+        // 零头大的先补；零头一样的，编号小的先补
+        rest.sort((a, b) -> a[1] != b[1] ? Long.compare(b[1], a[1]) : Long.compare(a[0], b[0]));
+        for (int i = 0; given < total && i < rest.size(); i++, given++) {
+            shares.merge(rest.get(i)[0], 1, Integer::sum);
+        }
+        return shares;
+    }
+
+    // ========== 一次结清怎么摊 ==========
+
+    /**
+     * 一条结清记录（或者冲掉它的反结账记录）摊到每一行、每个人（见类开头第一部分）。只看这条记录存下的样子，不查数据库
+     */
+    public static Split split(BarOrderSettleDO s) {
+        List<BarOrderSettleDO.Item> items = s.getItems() == null ? List.of() : s.getItems();
+        int pay = nz(s.getPayAmount());
+        // 管钱的只有单点和套餐那一行；套餐里的杯金额是 0、不该在结清记录里，万一有也不算
+        List<Row> rows = new ArrayList<>();
+        for (int i = 0; i < items.size(); i++) {
+            BarOrderSettleDO.Item item = items.get(i);
+            int kind = BarOrderItemDO.kindOf(item.getKind());
+            if (kind == BarOrderItemDO.KIND_IN_SET) {
+                continue;
+            }
+            rows.add(new Row(key(item, i), item, kind));
+        }
+        long setSum = 0;
+        for (Row r : rows) {
+            if (r.isSet()) {
+                setSum += r.amount;
+            }
+        }
+        int setPart = Math.toIntExact(setSum);
+
+        Map<Long, Integer> byUser = new HashMap<>();
+        Map<Long, Integer> lineShare = new HashMap<>();
+        if (setPart > 0 && pay < setPart) {
+            // 防御（照整改 C）：应收比套餐部分还少（结清前一定收齐了套餐券，照理不会有），整张单按金额比例摊
+            byUser.putAll(allocate(pay, userWeights(rows, r -> true, Row::amountWeight)));
+            spreadToRows(byUser, rows, r -> true, Row::amountWeight, lineShare);
+        } else {
+            int normalPay = pay - setPart;
+            if (setPart > 0) {
+                // 套餐那一行整份给点它的人（退光了的套餐那一行金额是 0，照样记上这个人，跟整改 C 一样）
+                for (Row r : rows) {
+                    if (r.isSet()) {
+                        lineShare.put(r.key, r.amount);
+                        byUser.merge(r.user, r.amount, Integer::sum);
+                    }
+                }
+            }
+            // 单点按折后底数摊；防御：底数全是 0 却还有钱要分（照理不会有），先按单点的金额、再按全部的金额摊
+            Predicate<Row> pick = Row::isNormal;
+            ToIntFunction<Row> weight = Row::base;
+            if (normalPay > 0 && sum(userWeights(rows, pick, weight)) <= 0) {
+                weight = Row::amountWeight;
+                if (sum(userWeights(rows, pick, weight)) <= 0) {
+                    pick = r -> true;
+                }
+            }
+            Map<Long, Integer> normal = allocate(normalPay, userWeights(rows, pick, weight));
+            normal.forEach((user, share) -> byUser.merge(user, share, Integer::sum));
+            spreadToRows(normal, rows, pick, weight, lineShare);
+        }
+
+        List<ItemShare> shares = new ArrayList<>();
+        Map<Long, ItemShare> byKey = new LinkedHashMap<>();
+        for (Row r : rows) {
+            ItemShare x = new ItemShare(r.key, r.item.getItemId(), r.kind, r.item.getProductId(), r.item.getProductName(),
+                    r.item.getSpecText(), r.item.getGrouponId(), r.user, nz(r.item.getChargeQty()), r.amount, r.promoOff,
+                    lineShare.getOrDefault(r.key, 0));
+            shares.add(x);
+            byKey.put(r.key, x);
+        }
+        return new Split(Collections.unmodifiableList(shares), Collections.unmodifiableMap(byKey),
+                Collections.unmodifiableMap(byUser), Collections.unmodifiableMap(BarSettleService.weights(s)), setPart);
+    }
+
+    /** 选中的那几行，每个人的权重加起来 */
+    private static Map<Long, Integer> userWeights(List<Row> rows, Predicate<Row> pick, ToIntFunction<Row> weight) {
+        Map<Long, Integer> weights = new HashMap<>();
+        for (Row r : rows) {
+            if (pick.test(r)) {
+                weights.merge(r.user, weight.applyAsInt(r), Integer::sum);
+            }
+        }
+        return weights;
+    }
+
+    /** 每个人分到的 perUser，再按他选中那几行的权重摊到每一行上（加到 lineShare 里） */
+    private static void spreadToRows(Map<Long, Integer> perUser, List<Row> rows, Predicate<Row> pick,
+                                     ToIntFunction<Row> weight, Map<Long, Integer> lineShare) {
+        perUser.forEach((user, share) -> {
+            Map<Long, Integer> weights = new HashMap<>();
+            for (Row r : rows) {
+                if (r.user == user && pick.test(r)) {
+                    weights.put(r.key, weight.applyAsInt(r));
+                }
+            }
+            allocate(share, weights).forEach((key, v) -> lineShare.merge(key, v, Integer::sum));
+        });
+    }
+
+    // ========== 结清之后的退款怎么扣 ==========
+
+    /**
+     * 一条结清记录 s 之后的退款，一笔一笔从每一行上扣（见类开头第二部分）。不查数据库。
+     * refunds：挂在 s 上的结清后的退款（顺序不要紧，按编号排）。只想算到某一笔为止，就只传到那一笔。
+     * lines：按杯退的勾了哪几杯，键是退款的编号（没有就是空或者空 map）。
+     * payments：这几笔退款各退的是哪一笔收款，键是收款的编号（认套餐券用；传空就都当按比例）。
+     * 要从数据库取齐这几样，用 {@link #replay(BarOrderSettleDO, List, Map)} 或 {@link #replayOf(BarOrderSettleDO)}
+     */
+    public static Replay replay(BarOrderSettleDO s, List<BarRefundDO> refunds, Map<Long, List<BarRefundItemDO>> lines,
+                                Map<Long, BarPaymentDO> payments) {
+        Split split = split(s);
+        Map<Long, Integer> deducted = new HashMap<>();
+        // 杯账：每一行按杯退过几杯、多少钱（见类开头第三部分）
+        Map<Long, Integer> cupQty = new HashMap<>();
+        Map<Long, Integer> cupMoney = new HashMap<>();
+        // 每一行套餐退掉了几张套餐券（一张一份；存酒用，见类开头第三部分最后一段）
+        Map<Long, Integer> couponSets = new HashMap<>();
+        Map<Long, Long> owners = new HashMap<>();
+        split.items().forEach(x -> owners.put(x.key(), x.userId()));
+        Map<Long, Map<Long, Integer>> taken = new LinkedHashMap<>();
+        Map<Long, Map<Long, Integer>> cumulative = new LinkedHashMap<>();
+        List<BarRefundDO> sorted = new ArrayList<>(refunds == null ? List.of() : refunds);
+        sorted.sort(Comparator.comparing(BarRefundDO::getId, Comparator.nullsLast(Comparator.naturalOrder())));
+        for (BarRefundDO r : sorted) {
+            Map<Long, Integer> take = new LinkedHashMap<>();
+            int rest = nz(r.getAmount());
+            List<BarRefundItemDO> picked = lines == null || r.getId() == null ? null : lines.get(r.getId());
+            if (picked != null && !picked.isEmpty()) {
+                // 按杯退：每样酒扣多少存下来了，直接用
+                for (BarRefundItemDO li : picked) {
+                    take.merge(li.getItemId(), nz(li.getAmount()), Integer::sum);
+                    cupQty.merge(li.getItemId(), nz(li.getQuantity()), Integer::sum);
+                    cupMoney.merge(li.getItemId(), nz(li.getAmount()), Integer::sum);
+                    owners.putIfAbsent(li.getItemId(), li.getOrderedBy() == null ? SELF_ORDER : li.getOrderedBy());
+                    rest -= nz(li.getAmount());
+                }
+            } else {
+                // 退的是套餐券：只扣它付的那一行套餐
+                Long setKey = setCouponKey(payments == null ? null : payments.get(r.getPaymentId()), split);
+                if (setKey != null) {
+                    couponSets.merge(setKey, 1, Integer::sum);
+                    int v = Math.min(rest, Math.max(0, left(split, deducted, take, setKey)));
+                    if (v > 0) {
+                        take.merge(setKey, v, Integer::sum);
+                        rest -= v;
+                    }
+                }
+            }
+            // 按比例（含上面没扣完的）：先单点，单点不够再套餐那几行
+            rest = prorate(rest, split, deducted, take, ItemShare::isNormal);
+            rest = prorate(rest, split, deducted, take, ItemShare::isSet);
+            if (rest > 0) {
+                // 防御：退的比剩下的还多（照理不会有）：多出来的按每一行分到的摊（都是 0 就按金额），钱不丢
+                Map<Long, Integer> weights = new HashMap<>();
+                split.items().forEach(x -> weights.put(x.key(), x.share()));
+                if (sum(weights) <= 0) {
+                    split.items().forEach(x -> weights.put(x.key(), Math.max(x.amount(), 0)));
+                }
+                allocate(rest, weights).forEach((key, v) -> take.merge(key, v, Integer::sum));
+            }
+            take.forEach((key, v) -> deducted.merge(key, v, Integer::sum));
+            taken.put(r.getId(), Collections.unmodifiableMap(take));
+            cumulative.put(r.getId(), Map.copyOf(deducted));
+        }
+        return new Replay(split, Collections.unmodifiableMap(taken), Collections.unmodifiableMap(cumulative),
+                Collections.unmodifiableMap(deducted), Collections.unmodifiableMap(cupQty), Collections.unmodifiableMap(cupMoney),
+                Collections.unmodifiableMap(owners), Collections.unmodifiableMap(couponSets));
+    }
+
+    /** 同 {@link #replay(BarOrderSettleDO, List, Map, Map)}，退的是哪一笔收款从数据库取 */
+    public Replay replay(BarOrderSettleDO s, List<BarRefundDO> refunds, Map<Long, List<BarRefundItemDO>> lines) {
+        return replay(s, refunds, lines, paymentsOf(refunds));
+    }
+
+    /**
+     * 这一条结清记录之后到现在的全部退款，一路扣下来（结账页列"按杯退"、退款接口查"这几杯最多退多少"用）。
+     * 挂在它上面的结清后的退款；没记挂在哪一条的老退款（补数据之前的），挂到那张单最后一条结清记录上（跟 BarStatsService.refundTargets 一样）。
+     * 在事务里用时，放在查操作编号之后（锁单之后的第一次普通读要留给查操作编号，见 BarPayService 开头）
+     */
+    public Replay replayOf(BarOrderSettleDO s) {
+        List<BarRefundDO> all = refundMapper.selectList(new LambdaQueryWrapperX<BarRefundDO>()
+                .eq(BarRefundDO::getOrderId, s.getOrderId()).eq(BarRefundDO::getAfterSettle, true)
+                .orderByAsc(BarRefundDO::getId));
+        boolean hasOrphan = all.stream().anyMatch(r -> r.getSettleId() == null);
+        boolean last = hasOrphan && isLastSettle(s);
+        List<BarRefundDO> refunds = all.stream()
+                .filter(r -> Objects.equals(r.getSettleId(), s.getId()) || (r.getSettleId() == null && last)).toList();
+        return replay(s, refunds, linesOf(refunds), paymentsOf(refunds));
+    }
+
+    /** 这几笔退款按杯退时勾了哪几杯，键是退款的编号，按写的先后 */
+    public Map<Long, List<BarRefundItemDO>> linesOf(Collection<BarRefundDO> refunds) {
+        Map<Long, List<BarRefundItemDO>> result = new HashMap<>();
+        Set<Long> ids = new HashSet<>();
+        if (refunds != null) {
+            refunds.forEach(r -> {
+                if (r.getId() != null) {
+                    ids.add(r.getId());
+                }
+            });
+        }
+        if (ids.isEmpty()) {
+            return result;
+        }
+        refundItemMapper.selectList(new LambdaQueryWrapperX<BarRefundItemDO>().in(BarRefundItemDO::getRefundId, ids)
+                        .orderByAsc(BarRefundItemDO::getId))
+                .forEach(li -> result.computeIfAbsent(li.getRefundId(), k -> new ArrayList<>()).add(li));
+        return result;
+    }
+
+    /** 这几笔退款各退的是哪一笔收款（退套餐券只扣它付的那一行套餐），键是收款的编号 */
+    public Map<Long, BarPaymentDO> paymentsOf(Collection<BarRefundDO> refunds) {
+        Map<Long, BarPaymentDO> result = new HashMap<>();
+        Set<Long> ids = new HashSet<>();
+        if (refunds != null) {
+            refunds.forEach(r -> {
+                if (r.getPaymentId() != null) {
+                    ids.add(r.getPaymentId());
+                }
+            });
+        }
+        if (!ids.isEmpty()) {
+            paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>().in(BarPaymentDO::getId, ids))
+                    .forEach(p -> result.put(p.getId(), p));
+        }
+        return result;
+    }
+
+    /** s 是不是它那张单最后一条结清记录（type 1，按编号） */
+    private boolean isLastSettle(BarOrderSettleDO s) {
+        BarOrderSettleDO last = settleMapper.selectOne(new LambdaQueryWrapperX<BarOrderSettleDO>()
+                .eq(BarOrderSettleDO::getOrderId, s.getOrderId()).eq(BarOrderSettleDO::getType, BarOrderSettleDO.TYPE_SETTLE)
+                .orderByDesc(BarOrderSettleDO::getId).last("LIMIT 1"));
+        return last != null && Objects.equals(last.getId(), s.getId());
+    }
+
+    /**
+     * 按比例扣：amount 从选中的那几行里，先按每个人还剩的摊到人，再按这个人每一行还剩的摊到行上（加进 take）。
+     * 还剩的（= 分到的 − 之前几笔扣的 − 这一笔已经扣的）不够扣，就扣光，回没扣完的
+     */
+    private static int prorate(int amount, Split split, Map<Long, Integer> deducted, Map<Long, Integer> take,
+                               Predicate<ItemShare> pick) {
+        if (amount <= 0) {
+            return amount;
+        }
+        Map<Long, Integer> userLeft = new HashMap<>();
+        Map<Long, Map<Long, Integer>> rowLeft = new HashMap<>();
+        for (ItemShare x : split.items()) {
+            if (!pick.test(x)) {
+                continue;
+            }
+            int left = left(split, deducted, take, x.key());
+            if (left <= 0) {
+                continue;
+            }
+            userLeft.merge(x.userId(), left, Integer::sum);
+            rowLeft.computeIfAbsent(x.userId(), k -> new HashMap<>()).put(x.key(), left);
+        }
+        long avail = sum(userLeft);
+        int portion = (int) Math.min(amount, avail);
+        if (portion <= 0) {
+            return amount;
+        }
+        allocate(portion, userLeft).forEach((user, share) ->
+                allocate(share, rowLeft.get(user)).forEach((key, v) -> take.merge(key, v, Integer::sum)));
+        return amount - portion;
+    }
+
+    /** 一行还剩多少没被扣：分到的 − 之前几笔扣的 − 这一笔已经扣的 */
+    private static int left(Split split, Map<Long, Integer> deducted, Map<Long, Integer> take, Long key) {
+        ItemShare x = split.byKey().get(key);
+        int share = x == null ? 0 : x.share();
+        return share - deducted.getOrDefault(key, 0) - take.getOrDefault(key, 0);
+    }
+
+    /** 这笔收款是一张套餐券、而且它付的那一行在这次结清里：回那一行的键；不是就是空 */
+    private static Long setCouponKey(BarPaymentDO payment, Split split) {
+        if (payment == null || !Integer.valueOf(BarPaymentDO.METHOD_GROUPON).equals(payment.getMethod())
+                || !Integer.valueOf(BarPaymentDO.GROUPON_SET).equals(payment.getGrouponType()) || payment.getGrouponItemId() == null) {
+            return null;
+        }
+        ItemShare x = split.byKey().get(payment.getGrouponItemId());
+        return x != null && x.isSet() ? x.key() : null;
+    }
+
+    // ========== 按杯退：勾的杯值多少 ==========
+
+    /**
+     * 按杯退时勾的这几杯各值多少（见类开头第三部分），键是明细编号，顺序跟 lines 一样。r 是这条结清记录到现在的 replay
+     * （{@link #replayOf}），s 是这条结清记录（r 是空时现摊一遍，当作还没退过）。
+     * 再勾 q 杯值 = 头 f+q 杯值 − 按杯退过的钱（f 是钱已经按杯退满的杯），不超过这一行还剩的。
+     * 勾得不对的报 REFUND_ITEMS_INVALID：一杯都没勾、明细不在这次结清里、不是单点的酒（套餐那一行和杯不能勾）、
+     * 杯数小于 1 或者比还能勾的多、同一样酒勾了两次。退款金额不能超过这几样加起来（REFUND_ITEMS_TOO_MUCH，调用的人查）；
+     * 定了退多少以后按这几样的值摊开：{@code allocate(退款金额, 这里回的)}，每样酒写一条 BarRefundItemDO
+     */
+    public static Map<Long, Integer> lineValues(BarOrderSettleDO s, Replay r, List<Line> lines) {
+        Replay replay = r != null ? r : replay(s, List.of(), Map.of(), Map.of());
+        if (lines == null || lines.isEmpty()) {
+            throw exception(REFUND_ITEMS_INVALID);
+        }
+        Map<Long, Integer> values = new LinkedHashMap<>();
+        for (Line line : lines) {
+            if (line == null || line.itemId() == null || line.quantity() == null || line.quantity() < 1
+                    || values.containsKey(line.itemId())) {
+                throw exception(REFUND_ITEMS_INVALID);
+            }
+            ItemShare x = replay.split().byKey().get(line.itemId());
+            if (x == null || !x.isNormal() || x.chargeQty() <= 0) {
+                throw exception(REFUND_ITEMS_INVALID);
+            }
+            if (line.quantity() > replay.refundableQty(x.key())) {
+                throw exception(REFUND_ITEMS_INVALID);
+            }
+            int full = replay.fullCups(x.key());
+            int left = Math.max(0, replay.left(x.key()));
+            long worth = (long) cupsWorth(x.share(), x.chargeQty(), full + line.quantity()) - replay.cupMoneyOf(x.key());
+            values.put(line.itemId(), (int) Math.max(0L, Math.min(worth, left)));
+        }
+        return values;
+    }
+
+    /**
+     * 一行的头 k 杯值多少（见类开头第三部分）：分到的 × k ÷ 收钱的份数，四舍五入；k 到了收钱的份数就是分到的全部，
+     * 一杯一杯退完加起来正好是分到的。商家端结账页的 cupValue 跟它是同一个算法
+     */
+    public static int cupsWorth(int share, int chargeQty, int k) {
+        if (share <= 0 || chargeQty <= 0 || k <= 0) {
+            return 0;
+        }
+        if (k >= chargeQty) {
+            return share;
+        }
+        return (int) roundDiv((long) share * k, chargeQty);
+    }
+
+    /**
+     * 杯账上有几杯的钱已经按杯退满了（见类开头第三部分）。qty 是勾过的杯数加起来，money 是按杯退过的钱：
+     * 勾过的杯数、和钱够几杯（头 k 杯值不超过 money 的最大 k），两个取小的；不超过收钱的份数。
+     * 只勾了、钱没退满的那一杯不算（一杯的钱分在几笔收款里，或者少退了一点做补偿），下一笔还能接着勾；
+     * 同一杯分几笔退，几笔加起来退满了才算一杯。
+     * "还能勾几杯"（{@link Replay#refundableQty}）和存酒用的"从单上拿掉了几杯"（{@link Replay#takenCups}）都用这一个数
+     */
+    public static int fullCups(int share, int chargeQty, int qty, int money) {
+        if (chargeQty <= 0 || qty <= 0) {
+            return 0;
+        }
+        return Math.min(qty, coveredCups(share, chargeQty, money));
+    }
+
+    /** 按杯退过的钱 money 够这一行的几杯：头 k 杯值不超过它的最大 k（不超过收钱的份数） */
+    private static int coveredCups(int share, int chargeQty, int money) {
+        int k = 0;
+        while (k < chargeQty && cupsWorth(share, chargeQty, k + 1) <= money) {
+            k++;
+        }
+        return k;
+    }
+
+    // ========== 小工具 ==========
+
+    /** 摊钱时一样酒的键：明细编号；老数据万一没有，用它在这条记录里的位置（负数，不会跟明细编号撞）。跟 BarPerfService 原来的一样 */
+    public static long key(BarOrderSettleDO.Item item, int index) {
+        return item.getItemId() != null ? item.getItemId() : -(index + 1L);
+    }
+
+    /** 这一样记在谁名下：点单的人；客人自己扫码点的（点单人是空）记在 {@link #SELF_ORDER} 下 */
+    public static long userOf(BarOrderSettleDO.Item item) {
+        return item.getOrderedBy() == null ? SELF_ORDER : item.getOrderedBy();
+    }
+
+    /** 四舍五入的整数除法（a、b 都不是负数） */
+    private static long roundDiv(long a, long b) {
+        return (2 * a + b) / (2 * b);
+    }
+
+    private static long sum(Map<Long, Integer> weights) {
+        return weights.values().stream().mapToLong(Integer::longValue).sum();
+    }
+
+    private static int nz(Integer value) {
+        return value == null ? 0 : value;
+    }
+
+    /** 摊的时候用的一行 */
+    private static final class Row {
+        final long key;
+        final BarOrderSettleDO.Item item;
+        final int kind;
+        final long user;
+        final int amount;
+        /** 被预设优惠让掉的，夹在 0 和金额之间（老记录没有，当 0） */
+        final int promoOff;
+
+        Row(long key, BarOrderSettleDO.Item item, int kind) {
+            this.key = key;
+            this.item = item;
+            this.kind = kind;
+            this.user = userOf(item);
+            this.amount = nz(item.getAmount());
+            this.promoOff = Math.max(0, Math.min(nz(item.getPromoOff()), Math.max(this.amount, 0)));
+        }
+
+        boolean isSet() {
+            return kind == BarOrderItemDO.KIND_SET;
+        }
+
+        boolean isNormal() {
+            return kind == BarOrderItemDO.KIND_NORMAL;
+        }
+
+        /** 折后底数 = 金额 − 被预设优惠让掉的 */
+        int base() {
+            return Math.max(0, amount - promoOff);
+        }
+
+        int amountWeight() {
+            return Math.max(0, amount);
+        }
+    }
+
+    // ========== 结果 ==========
+
+    /** 按杯退时勾的一样酒：明细编号、勾了几杯 */
+    public record Line(Long itemId, Integer quantity) {
+    }
+
+    /**
+     * 一条结清记录里的一行（单点或者套餐那一行）分到多少。金额单位是分。
+     * key 是摊钱用的键（明细编号；老数据万一没有编号，是负数）；userId 是点单的人，客人自助是 {@link #SELF_ORDER}；
+     * chargeQty、amount、promoOff 是结清时存下的（收钱的份数、金额、被预设优惠让掉的）；share 是这一行分到的业绩
+     */
+    public record ItemShare(long key, Long itemId, int kind, Long productId, String productName, String specText,
+                            Long grouponId, long userId, int chargeQty, int amount, int promoOff, int share) {
+
+        public boolean isNormal() {
+            return kind == BarOrderItemDO.KIND_NORMAL;
+        }
+
+        public boolean isSet() {
+            return kind == BarOrderItemDO.KIND_SET;
+        }
+
+        /** 折后底数 = 金额 − 被预设优惠让掉的 */
+        public int base() {
+            return Math.max(0, amount - promoOff);
+        }
+    }
+
+    /**
+     * 一条结清记录怎么摊（{@link #split}）。
+     * items：管钱的每一行，顺序跟结清记录一样；byKey：按键找一行；
+     * byUser：每个人分到多少（就是业绩），键是点单的人，客人自助是 0。只有分到钱的人、和点了套餐的人在里面（跟原来一样）；
+     * weights：每个人在这条记录里收钱的酒一共多少（原价，跟 BarSettleService.weights 一样）：单数按它大于 0 数；
+     * setPart：套餐部分（套餐那几行的金额之和）
+     */
+    public record Split(List<ItemShare> items, Map<Long, ItemShare> byKey, Map<Long, Integer> byUser,
+                        Map<Long, Integer> weights, int setPart) {
+
+        /** 某一行；没有是空 */
+        public ItemShare line(long key) {
+            return byKey.get(key);
+        }
+
+        /** 一个人点的那几行（单点和套餐那一行），顺序跟结清记录一样 */
+        public List<ItemShare> linesOf(long userId) {
+            return items.stream().filter(x -> x.userId() == userId).toList();
+        }
+
+        /** 这个人分到多少；不在里面是 0 */
+        public int shareOf(long userId) {
+            return byUser.getOrDefault(userId, 0);
+        }
+    }
+
+    /**
+     * 一条结清记录之后的退款一笔一笔扣下来的结果（{@link #replay}）。键：行是 ItemShare.key，退款是退款的编号。
+     * taken：每笔退款从每一行扣了多少；cumulative：扣完每一笔以后，每一行累计被扣了多少（按杯扣回提成用：
+     * 这一笔之前的累计是上一笔之后的，第一笔之前是 0）；deducted：全部扣完以后每一行累计被扣了多少；
+     * cupQty、cupMoney：杯账，每一行按杯退过几杯（勾的杯数加起来）、按杯退过多少钱（见类开头第三部分）；
+     * owners：每一行记在谁名下（按杯退的明细万一不在这次结清里，用明细上存的点单人）；
+     * couponSets：每一行套餐退掉了几张套餐券（一张一份，存酒用）
+     */
+    public record Replay(Split split, Map<Long, Map<Long, Integer>> taken, Map<Long, Map<Long, Integer>> cumulative,
+                         Map<Long, Integer> deducted, Map<Long, Integer> cupQty, Map<Long, Integer> cupMoney,
+                         Map<Long, Long> owners, Map<Long, Integer> couponSets) {
+
+        /** 这一笔退款从每一行扣了多少；没有这一笔是空 map */
+        public Map<Long, Integer> take(Long refundId) {
+            return taken.getOrDefault(refundId, Map.of());
+        }
+
+        /** 这一笔退款从每个人头上扣了多少，键是点单的人（客人自助是 0） */
+        public Map<Long, Integer> byUser(Long refundId) {
+            Map<Long, Integer> result = new HashMap<>();
+            take(refundId).forEach((key, v) -> result.merge(owners.getOrDefault(key, SELF_ORDER), v, Integer::sum));
+            return result;
+        }
+
+        /** 扣完这一笔以后，每一行累计被扣了多少 */
+        public Map<Long, Integer> cumulativeAfter(Long refundId) {
+            return cumulative.getOrDefault(refundId, Map.of());
+        }
+
+        /** 扣这一笔之前，每一行累计被扣了多少（第一笔之前是空 map） */
+        public Map<Long, Integer> cumulativeBefore(Long refundId) {
+            Map<Long, Integer> before = Map.of();
+            for (Map.Entry<Long, Map<Long, Integer>> e : cumulative.entrySet()) {
+                if (Objects.equals(e.getKey(), refundId)) {
+                    return before;
+                }
+                before = e.getValue();
+            }
+            return before;
+        }
+
+        /** 这一行累计被扣了多少 */
+        public int deductedOf(long key) {
+            return deducted.getOrDefault(key, 0);
+        }
+
+        /** 这一行还剩多少没被扣（= 分到的 − 累计被扣的；扣过头时是负数） */
+        public int left(long key) {
+            ItemShare x = split.line(key);
+            return (x == null ? 0 : x.share()) - deductedOf(key);
+        }
+
+        /** 这一行按杯退过多少钱（勾杯的退款落在这一行上的） */
+        public int cupMoneyOf(long key) {
+            return cupMoney.getOrDefault(key, 0);
+        }
+
+        /**
+         * 这一行有几杯的钱已经按杯退满了（{@link BarShareService#fullCups}）：勾过的杯数、和按杯退过的钱够几杯，两个取小的。
+         * 只勾了、钱没退满的那一杯不算（一杯的钱分在几笔收款里，第一笔只退得了一部分；或者少退了一点做补偿），下一笔还能接着勾
+         */
+        public int fullCups(long key) {
+            return fullCupsAfter(key, 0, 0);
+        }
+
+        /** 这一行再按杯勾 qty 杯、退 money 以后，有几杯的钱按杯退满了 */
+        public int fullCupsAfter(long key, int qty, int money) {
+            ItemShare x = split.line(key);
+            if (x == null || x.chargeQty() <= 0) {
+                return 0;
+            }
+            return BarShareService.fullCups(x.share(), x.chargeQty(), cupQty.getOrDefault(key, 0) + qty, cupMoneyOf(key) + money);
+        }
+
+        /** 这一行还能勾几杯 = 结清时收钱的份数 − 钱已经按杯退满的杯 */
+        public int refundableQty(long key) {
+            ItemShare x = split.line(key);
+            return x == null ? 0 : Math.max(0, x.chargeQty() - fullCups(key));
+        }
+
+        /**
+         * 这一行有几杯从单上拿掉了（存酒用，见类开头第三部分最后一段）：就是钱已经按杯退满的杯（{@link #fullCups}）。
+         * 按杯只退了一部分（补偿）的那杯不算；同一杯分几笔退，退满了才算一杯；不超过收钱的份数
+         */
+        public int takenCups(long key) {
+            return fullCups(key);
+        }
+
+        /**
+         * 这一行再按杯勾 qty 杯、退 money 以后，有几杯从单上拿掉了（退款之前算"这一次新拿掉几杯"，见 BarPayService.checkRefund）：
+         * 同 {@link #fullCupsAfter}
+         */
+        public int takenCupsAfter(long key, int qty, int money) {
+            return fullCupsAfter(key, qty, money);
+        }
+
+        /** 这一行套餐退掉了几张套餐券（几份）；不是套餐那一行、没退过是 0 */
+        public int couponSetsOf(long key) {
+            return couponSets.getOrDefault(key, 0);
+        }
+    }
+
+}

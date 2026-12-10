@@ -1,0 +1,601 @@
+{
+ "pkgResults": [
+  {
+   "name": "后端",
+   "result": {
+    "changed": [
+     "/Users/man/酒吧收银系统/代码/backend/sql/bar/057_order_next.sql（新建表脚本：bar_order 加 next_order_id 一栏和索引，只加栏、不补老数据）",
+     "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/dal/dataobject/BarOrderDO.java（加 nextOrderId）",
+     "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarOrderService.java（第 5 件待办只算占桌的单 getPendingBatches/pendingCounts/pendingOwners；接新单时记 next_order_id；小事 1 一键清台 clearSettled；小事 5 isRecent/recentIds；类开头注释加'待办''一键清台'）",
+     "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/order/BarOrderController.java（open-list、get 多回 payable、recent，pendingBatchCount 换新算法；pending-batches 换新算法；新接口 POST /bar/order/clear-all）",
+     "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/pay/BarPayController.java（/bar/pay/info 多回 recent；注释里团购核销改团购券）",
+     "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/enums/ErrorCodeConstants.java（GROUPON_USE_PANEL 改成'请点「团购券」来记'；新增 WINE_ORDER_TOO_OLD 1_100_011_029'超过 7 天的单，请从存酒页新增'）",
+     "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarWineService.java（在单上存、order-items 都查 7 天，放在查操作编号之后）",
+     "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarStaffService.java（自己改密码一律作废别的登录、回新凭证）",
+     "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/auth/BarAuthController.java（只改注释和接口说明）",
+     "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarDigestService.java（小事 6：四样和团购优惠的'给的''冲回的'分开写）",
+     "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarPayService.java（只改注释：团购核销→团购券）",
+     "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarGrouponService.java（只改注释）",
+     "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/controller/admin/groupon/BarGrouponController.java（只改注释）",
+     "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/dal/dataobject/BarPaymentDO.java（只改注释）",
+     "/Users/man/酒吧收银系统/代码/tests/lib.mjs（createShops 按名字挑'店铺'那一套权限，没有就退回第一套；导出 shopPackageId、SHOP_PACKAGE）",
+     "/Users/man/酒吧收银系统/代码/tests/isolation.test.mjs（建店也用 shopPackageId）",
+     "/Users/man/酒吧收银系统/代码/tests/fix-b-account.test.mjs（④ 自己改密码的两段照新规矩改：回新凭证、别的设备 401）",
+     "/Users/man/酒吧收银系统/代码/tests/fix-c-groupon-pay.test.mjs（⑦ 报错文字改成'请点「团购券」来记'）",
+     "/Users/man/酒吧收银系统/代码/tests/bar-pay.test.mjs（只改注释）",
+     "/Users/man/酒吧收银系统/代码/tests/fix-brief-pending.test.mjs（新：第 5 件，5 条）",
+     "/Users/man/酒吧收银系统/代码/tests/fix-brief-clear-all.test.mjs（新：小事 1，5 条）",
+     "/Users/man/酒吧收银系统/代码/tests/fix-brief-payable.test.mjs（新：第 4 件 2 条、第 3 件 1 条）",
+     "/Users/man/酒吧收银系统/代码/tests/fix-brief-password.test.mjs（新：小事 2，2 条）",
+     "/Users/man/酒吧收银系统/代码/tests/fix-brief-wine-days.test.mjs（新：小事 5，3 条）",
+     "/Users/man/酒吧收银系统/代码/tests/fix-brief-digest.test.mjs（新：小事 6，3 条）",
+     "/Users/man/酒吧收银系统/代码/tests/fix-brief-menu.test.mjs（新：小事 4，后端翻页取得全，2 条）"
+    ],
+    "deviations": [
+     "第 5 件多了一个例外（店里能感觉到）：已结清没清台的桌上客人再点、接了新单时，旧单上没出品的那几轮不拿掉，照样留在待办里，桌号写客人现在坐的那张桌，算进新单的'几轮待出品'；等新单清台（或者结清并清台、一键清台）才一起拿掉。原因：先付后喝的店，客人付完第一轮、酒还没做又加单，如果照字面'只算占着桌的单'，第一轮会悄悄从吧台待办里消失。为此新加了建表脚本 057（bar_order.next_order_id，旧单记下接到了哪张新单；新单后来被并到别的桌，顺着并台找过去）。以前接过新单的老单这一栏是空，没出品的跟清了台的一样不再显示",
+     "占着桌的单的 pendingBatchCount 含上面那种旧单上的轮次，所以清台前'N 轮待出品 · 确认清台'里的 N 也算上它们（清这张桌时它们会一起拿掉）。不占桌的单（清了台的、清台后才反结账的）一律是 0",
+     "一键清台接口可以带 orderIds：只清点第二下'确认清台 N 桌'时看到的那几张（这几秒里刚结清的桌不跟着清，免得把刚付完钱、还坐着的客人那桌清掉）；不带就清所有已结清没清台的。回清了几桌",
+     "小事 5 的'这张单的营业日'我定为：已结清的看最后那次还没被冲掉的结清记录的营业日；进行中的、反结账中的一律算 7 天内（正在做的单，反结账那天就是今天）。所以清台很久的老单被店主反结账以后，又能在单上存酒",
+     "报错文字：收款接口收到团购券报'请点「团购券」来记'；在单上存酒超过 7 天报'超过 7 天的单，请从存酒页新增'（照'已过期 N 天，请店主先延期'那种短语写）",
+     "小事 6 照记录分：结清记录算'给的'、反结账记录算'冲回的'，同一样两边都有就两边都写。所以同一天结清、反结账、再结清的单会写成'打折 27.20 元，反结账冲回打折 13.60 元'（给了两次、冲回一次），合计（offAmount、grouponOff）照旧等于交班单那几格",
+     "小事 4 后端没改：底座的分页一页最多 200 款（PageParam 定的），店铺后台要一页一页取完（admin-web 里已有 getAllProducts）；只补了一个测试核对翻页取得全",
+     "小事 2：/bar/auth/password 现在一律回新凭证（原来自己想改的回空）。商家端和店铺后台的代码本来就是'回了凭证就换上'，不用改逻辑，只是注释过时了",
+     "小事 8 我这边只改了测试：lib.mjs 的 createShops 和 isolation.test.mjs 按名字找叫'店铺'的那一套权限，找不到退回第一套（原来的普通套餐），所以建套餐那一步做没做完测试都能跑"
+    ],
+    "needOthers": [
+     "联调（要紧）：这次有新的建表脚本 backend/sql/bar/057_order_next.sql。新代码不跑它就会坏：所有读订单的接口都会报找不到 next_order_id 这一栏。照规矩先跑 backup-db.sh、紧跟着 restore-check.sh，再 restart-backend.sh --build（它会跑 migrate）。然后跑全部测试：我这边没能跑任何测试（不让在 48080 上跑；想用本机 root 建临时库另起一个后端也被权限拦了），只编译过、做过语法检查",
+     "商家端：桌台列表 /bar/order/open-list 和单的详情 /bar/order/get 每张单多一个 payable（应收，分）：打折、减免、预设优惠、抹零、团购优惠都扣掉以后的，跟结账页 /bar/pay/info 的 payable 一个数；已结清的等于 payAmount。桌台格子（手机、平板）和换桌并台选桌面板（TablePicker，home/index.vue 的 pickCells）把 order.amount 换成 order.payable。amount 照旧是合计，点单页'已点 ¥X'还用 amount",
+     "商家端：pendingBatchCount 意思变了：只算占着桌的单，含这张桌接新单之前那几张没出品的；不占桌的（清了台的、清台后才反结账的）是 0。桌台页顶上、老板待办'待出品 N 桌'的数法不用改，home/index.vue 里'反结账中、已经清了台的单跟这张桌上的新单算一张桌'那句注释过时了。/bar/order/pending-batches 只回占着桌的单上的轮次；接过新单的旧单上的那几轮，tableNo 写客人现在坐的桌，orderId 还是旧单（点出品照常用这一轮的 id）",
+     "商家端交班页一键清台：POST /bar/order/clear-all，body { orderIds?: number[] }，回 number（清了几桌）。建议第一下从 getOpenOrders() 里挑 settled 为真的单：N = 张数，'其中 N 轮待出品' = 它们 pendingBatchCount 之和（是 0 就不写）；第二下把这几张的 id 传上去。人人能点；平台进店报 1100007026；N 是 0 时按钮不出现或灰着，由你们定",
+     "商家端：/bar/order/open-list、/bar/order/get、/bar/pay/info 都多一个 recent（布尔）：这张单的营业日在今天往前 7 天以内（含今天），进行中的、反结账中的都是真。结账页（pages/pay 的 canWine）、桌台详情（TableDetail 的 canWine，用 order.recent）的'存酒'入口要再加上 recent 为真才出现。新错误码 1100011029 WINE_ORDER_TOO_OLD'超过 7 天的单，请从存酒页新增'（页面停在旧数据上去存时会碰到）",
+     "商家端和店铺后台：改密码以后 /bar/auth/password 一律回 accessToken、refreshToken（api/bar.ts 和 admin-web api/bar/index.ts 的 changePassword 已经是'回了就换上'，逻辑不用改；两处注释'自己想改的：凭证不变'过时了）。这个账号在别的设备上的登录会全部掉线",
+     "商家端：收款接口报团购券的那句 GROUPON_USE_PANEL（1100030020）文字改成'请点「团购券」来记'，界面上按钮、面板标题也要改叫'团购券'",
+     "店铺后台（小事 4）：后端商品列表一页最多 200 款，没改。酒单页 admin-web/src/views/shop/menu/index.vue 第 36 行的 getProductPage({ pageNo: 1, pageSize: 200 }) 换成已有的 getAllProducts()。另外发现商家端 api/bar.ts 的 getProducts 也只取第一页 200 款，点单页、沽清页超过 200 款的店会看不到后面的，建议同样一页一页取完（要不要做请编排的人定，属于这批范围外）",
+     "做小事 8 的人：套餐名字要正好叫'店铺'（测试按这个名字找）；scripts/setup-local.mjs 建店也要用它（不是我的文件）。提醒：fix-b-account ②③ 用店主身份调底座的 /system/user/create、update，fix-wrap-base-api 也调底座接口，要是'店铺'这套里去掉了这些权限，这几条测试报的错误码会变（变成没有权限），联调时要对一下",
+     "写文档的人：CLAUDE.md'建表脚本现在到 056'改成 057；《待你核对的规矩》第 163 条（自己改密码也踢）、第 250 条（按钮下面写规则）照用户定的改；06 设计规范 1.7 节对照表'团购券（结账页的按钮）| 团购核销'那一行反过来；新的规矩'接新单时旧单上没出品的照留在待办里''一键清台只清看到的那几张''反结账中的单不看 7 天'这三条是我定的，要记进待核对的规矩"
+    ],
+    "unfinished": [
+     "新写的 22 条测试和改过的老测试都还没跑过（规定不能在 48080 上跑；我想用本机 MySQL 的 root 建一个临时库、另起一个 48081 后端来跑，被权限拦了，没有绕）。要等联调跑 057 建表脚本、重启后端以后统一跑",
+     "建表脚本 057 没执行（照规矩留给联调先备份再跑）"
+    ],
+    "checks": "[\"编译：用 build-locked.sh 那同一把锁排队，只编译酒吧模块（mvn -o -pl yudao-module-bar -am compile，没打包，不碰 48080 正在用的 jar），通过；确认所有改过的 .java 都比编译出来的 class 旧\", \"对照备份（备份/存酒退款后/代码）逐个看了改动：待办的新算法、一键清台的锁单顺序（事务外查出单号，事务里按编号从小到大逐张 FOR UPDATE 锁，锁住后再看一遍）、存酒 7 天的检查放在查操作编号之后、改密码一律作废再发新凭证、小结拆分以后 offAmount 和 grouponOff 跟原来一样等于交班单那几格\", \"照老测试的场景手算了一遍：fix-e-digest ④、fix-wrap-digest ①、bar-clear、bar-reopen、bar-ordering、bar-adjust、fix-c-groupon-order、isolation 里关于待办、小结、存酒的断言在新规矩下照旧成立；只有 fix-b-account ④（自己改密码）和 fix-c-groupon-pay ⑦（报错文字）因为规矩变了要改，已改\", \"测试文件：node --check 全部通过；用脚本核对过新测试从 lib.mjs 引的函数都存在\", \"没跑任何接口测试（原因见 unfinished）\"]"
+   }
+  },
+  {
+   "name": "商家端桌台和交班",
+   "result": {
+    "changed": [
+     "代码/app/src/api/bar.ts：Order 加 payable?（应收，跟结账页同一个算法）和 recent?（营业日在 7 天以内）；pendingBatchCount 注释改成第 5 件的新意思（只数占着桌的，含接新单之前那张单的，不占桌的是 0）；新加 orderPayable()（格子和选桌面板取应收，后端没回时退回原来的数）；新加 clearAllTables(orderIds) → POST /bar/order/clear-all，回清了几桌；PayInfo 加 recent?（后端字段，给结账页用）；clearOrder、getPendingBatches 的注释写清第 5 件；三处注释里的按钮名“团购核销”改成“团购券”面板",
+     "代码/app/src/pages/home/index.vue：桌台格子（手机、平板）、换桌并台选桌面板的金额从合计改成应收（orderPayable，负数写 −¥）；桌台页顶上“待出品 N 桌”只数占着桌的单（onTable）；页头注释更新（应收、第 5 件、团购券面板）",
+     "代码/app/src/components/TablePicker.vue：PickCell 加 minus，开着的桌写应收（负号放在 ¥ 前面）；注释写明应收",
+     "代码/app/src/components/TableDetail.vue：右上角“存酒”只对 recent 不是 false 的单出现（营业日 7 天内，小事 5）；注释写明清台以后没出品的轮次从待办拿掉",
+     "代码/app/src/components/WorkBoss.vue：老板待办“待出品 N 桌”只数占着桌的单（onTable）",
+     "代码/app/src/components/WorkStaff.vue：只改注释（待办由后端筛，只有占着桌的单）",
+     "代码/app/src/pages/shift/index.vue：加一键清台：交班页标题下面一张小卡片“待清台 3 桌”，下面小字写桌号，右边细线按钮“一键清台”；点两下（第一下变“确认清台 3 桌”，3 秒自己恢复），第二下带上看到的单号调 clear-all；从打开的桌台单里取已结清、占着桌的（getOpenOrders），每次刷新跟着重取；样式 sf-clear 开头"
+    ],
+    "deviations": [
+     "一键清台的样子是我定的：交班页标题下面一张小卡片，标题“待清台 3 桌”（新词，餐饮收银里给已结清、等着清理的桌用的常见叫法），下面小字是桌号（超过 4 桌写“等”），右边一个细线按钮“一键清台”。第一下按钮变“确认清台 3 桌”（淡红底、红边、红字，跟 06 第 2 节一样）；单上有没出品的轮次时，下面的小字换成红色的“其中 2 轮待出品”（没塞进按钮里，按钮太长）；3 秒不点自己恢复。清完卡片直接消失，不另外写“已清台”。没有已结清没清台的桌时整张卡片不出现",
+     "一键清台在哪几种样子里出现：未开班、有班（有没有交班权限都有）、刚在这一页交完班看交班单时；从交班记录点进去看以前的班时不出现。平板上看交班单（两栏）时卡片占满一整行，别的样子跟下面的卡片一样窄",
+     "第二下带上看到的那几张单号（后端支持 orderIds）：只清确认时看到的那几桌，这几秒里别处刚结清的桌不跟着清",
+     "对照 06 第 1.5 节：卡片放在最上面，第一屏能点的只有这一个按钮（再往下才是“未结”行、明细这些）；这一屏的主按钮还是只有开班或交班一个，一键清台用的是细线按钮。返回键、交班记录这类跳转我没算进“能点的种类”",
+     "应收万一是负数，格子上写成 −¥（照理不会出现）。老后端没回 payable 时，格子退回原来的写法（已结清写结清时的应收，进行中写合计）",
+     "桌台详情的“存酒”：后端没回 recent（老后端）时当作在 7 天内，照样显示（真去存时后端还会拦）",
+     "店员工作台的待办前端不再自己筛一遍：后端把“已结清的桌上客人又点单、接了新单”时旧单上没出品的轮次挂到新单名下照样回来（orderId 还是旧单的），前端要是按桌台上的单去筛，会把这几轮误藏掉，所以只靠后端。桌台页和老板待办的“待出品 N 桌”在前端只数 onTable 的单",
+     "api/bar.ts 的 PayInfo 上我替结账页加了 recent?（用的是后端的字段名），结账页包现在还没用它"
+    ],
+    "needOthers": [
+     "结账页包要对齐字段名：它在 pages/pay/index.vue 里自己定义了 canStoreWine（PayInfoWine = PayInfo & { canStoreWine?: boolean | null }），后端回的字段叫 recent（BarPayController 的 PayInfo、BarOrderController 的 OrderRespVO / OrderDetailRespVO 都叫 recent）。api/bar.ts 的 PayInfo 已经有 recent?: boolean | null；联调时把结账页的 canStoreWine 换成 info.recent（或者后端改名，两边一致就行）",
+     "后端（名字已经照后端包正在写的代码对上了，联调时确认一下）：open-list 和 /bar/order/get 每张单回 payable（Integer，应收）和 recent（Boolean）；pendingBatchCount 只算占着桌的（含接新单之前那张单的），不占桌的是 0；POST /bar/order/clear-all 收 { orderIds: number[] }，回 Integer（清了几桌）；pending-batches 只回占着桌的（含接了新单的旧单）",
+     "要后端配合或用户定：接了新单的桌，格子上的“待出品”、桌台详情里清台确认的“N 轮待出品”、交班页的“其中 N 轮待出品”，都算上了接新单之前那张单没出品的轮次（后端这样定的）；但桌台详情只列这张单自己的轮次，那几轮在详情里看不到，也没有“出品”按钮，只能在店员版工作台的待办里点。老板版（手机上能看营业数的人）哪里都点不了（以前也点不了，只是以前格子上不标）。要不要让 /bar/order/get 把这几轮也带上、在桌台详情里列出来",
+     "跟小事 4 同一个口子：商家端 api/bar.ts 的 getProducts（点单页、沽清页、存酒选酒都用它）也是 pageSize 200（底座每页最多 200 条）。后端要是给酒单列表放开了上限（比如 pageSize -1 或者新开一个接口），这里要跟着改；不改的话，超过 200 款酒的店，点单页也看不全",
+     "文档：06 第 1.7 节的新词表补上“待清台”“一键清台”“确认清台 N 桌”“其中 N 轮待出品”；交班页一键清台的样子（见 deviations）写进规矩清单"
+    ],
+    "unfinished": [
+     "没在浏览器里点一遍：48080 上跑的还是旧后端（没有 clear-all、payable、recent），而且登录要用测试账号的密码。留给“点一遍”那一步去截图：交班页一键清台点第一下的样子、格子写应收、超过 7 天的单没有“存酒”入口",
+     "小程序、安卓、苹果都没在真机上试"
+    ],
+    "checks": "商家端类型检查（node node_modules/vue-tsc/bin/vue-tsc.js --noEmit）0 个错，全部文件一起查的，当时别的包也在同时改。微信小程序编译通过：输出到 scratchpad 里单独的目录（scratchpad/brief-tables-mp），没碰共用的 dist；编出来的 wxml、wxss 看过，交班页的卡片、格子和选桌面板的“负号 + ¥ + 应收”、.card.sf-clear 的样式都在。对过后端包正在写的代码（BarOrderController、BarPayController、BarOrderService）：字段名 payable、recent，接口 /bar/order/clear-all（收 { orderIds }，回清了几桌），pendingBatchCount 的新意思，都已照着改；我原来猜的 canStoreWine、bizDate 已经去掉。看到后端把“接了新单的旧单”上没出品的轮次挂到新单名下，于是撤掉了我在前端加的“按桌台上的单筛店员待办”（会把这几轮误藏）。查出一处样式冲突并改了：卡片窄的时候还带着 sf-narrow（display: block，定义在后面），会把卡片一行排开的样子冲掉，改成了 .card.sf-clear。演示店的数据没动，没重启后端，没存版本。"
+   }
+  },
+  {
+   "name": "商家端结账页",
+   "result": {
+    "changed": [
+     "/Users/man/酒吧收银系统/代码/app/src/pages/pay/index.vue：第 3 件，收款那一排的按钮从「团购核销」改成「团购券」；文件开头说明和代码注释里提到按钮、面板叫法的地方一起改了（「团购核销面板」改「团购券面板」，「团购核销上一次没做成」改「记团购券上一次没做成」）。「去抖音来客撤销核销」「去美团经营宝撤销验券」这类说平台那边操作的字没动。",
+     "同上文件，小事 7：预设优惠按钮下面一行改回写规则（「9 折」「满 300 减 30」「送金汤力 1 杯」，限时段的带时段，比如「招牌 8 折 · 19:00–21:00」）。用着的那颗也写规则，让了多少只在合计里写一次（「优惠 · 熟客 9 折 −¥21.40」）。用不了的照旧灰着，点一下写原因。开头说明、合计那一行的注释、模板注释都跟着改了。",
+     "同上文件，小事 5：账单顶上「账单 / 存酒」那一行加了一个条件，要后端回的 PayInfo.recent 不是 false 才出（7 天以内的单）。recent 跟桌台详情是同一个字段，后端用存酒那一步同一个判断（BarOrderService.isRecent）算。后端没回这个字段（老后端）时照旧出，存的时候后端照样拦。",
+     "/Users/man/酒吧收银系统/代码/app/src/components/GrouponSheet.vue：面板标题「团购核销」改「团购券」；开头注释改成「团购券面板（结账页点『团购券』打开）」，并写明为什么不叫核销、以后接上自动核销再叫回去。",
+     "/Users/man/酒吧收银系统/代码/app/src/utils/groupon.ts、/Users/man/酒吧收银系统/代码/app/src/utils/scan.ts：只改注释里的面板叫法（团购核销面板改团购券面板）。"
+    ],
+    "deviations": [
+     "用着但这会儿一分钱没让的预设优惠，按钮下面照旧写原因（比如满 300 减 30 退了酒不够门槛、优惠还挂着，写「还差 ¥78 才满 300」），不写规则。因为这时合计里没有优惠那一行，不写原因就看不出为什么亮着却没让。这一句不是金额，不算写两遍。",
+     "送过酒的照旧写「已送」，不改成规则「送金汤力 1 杯」。合计下面已经有一行「生日赠饮 · 送金汤力 1 杯」，再写规则就是同一句话写两遍。",
+     "名字跟规则一字不差的优惠只写一行。演示店那条就叫「满 300 减 30」，以前没用着时就上下两行写一样的字，这次一并去掉了（用着的也写规则以后会更扎眼）。",
+     "合计那一行的写法没动：只有预设优惠在让钱时写「优惠 · 熟客 9 折 −¥21.40」；同时开了抹零时只写「优惠」和总数（名字跟钱对不上就不写名字）。这时预设优惠自己让了多少，只在账单每一行酒名下面的小字里看得到（「熟客 9 折 −¥13.60」）。",
+     "超过 7 天的单，「账单 / 存酒」那一行整个不出，跟没开通存酒一样。页面不自己拿日子算，只看后端的 recent：进行中、反结账中的单都算 7 天以内，已结清的看结清那天。",
+     "页面开着的时候正好跨过 7 天那一刻（交班换了天），「存酒」不会自己消失。这时点了由后端拦下，存酒面板里写原因；回到这一页（onShow）重新取账以后才不出。"
+    ],
+    "needOthers": [
+     "联调重启后端以后，在真数据上点一遍：把测试单的结清营业日改到 8 天前，结账页不出「存酒」；改到 7 天前照出（含今天，往前 7 天）。后端已在 BarPayController 的 PayInfoRespVO 回 recent（orderService.isRecent），跑着的后端没重启，现在还不回。",
+     "api/bar.ts 的 PayInfo.recent 是桌台那个包加的，结账页直接用它，类型检查也靠它。联调别改名；真要改名，/Users/man/酒吧收银系统/代码/app/src/pages/pay/index.vue 里 canWine 那一处要一起改。",
+     "App.vue 第 185 行注释还写着「用着的（is-on）下面写'−¥29.20'」，要改成「用着的也写规则（让了多少只在合计里写），送过酒的写已送」。App.vue 归 App 横屏那个包，我没动。",
+     "components/ItemAdjust.vue 第 25 行注释还写「照结账页的团购核销面板」，要改成「团购券面板」。这个文件不在五个包任何一个的名单里，联调顺手改。",
+     "后端已经把 GROUPON_USE_PANEL 改成「请点「团购券」来记」，但 tests/fix-c-groupon-pay.test.mjs 第 486 行还断言旧话「团购券要点「团购核销」来记」，会红。第 482 行测试名、bar-pay.test.mjs 第 103 行注释也还写「团购核销」。这些归后端包。",
+     "文档那一步要改的：06 第 1.7 节对照表「团购券（结账页的按钮）| 团购核销」那一行反过来（现在用「团购券」），第 132 行那段说明跟着改；代码/说明.md 第 29、31 行的「团购核销」改「团购券」；规矩清单第 250 条改成：按钮两行，上面名字，下面写规则和时段；用着的也写规则，让了多少只在合计里写一次；用着但一分没让的写原因；送过的写已送；名字跟规则一样的只写一行；够不上条件的灰着、点一下写原因。",
+     "截图那一步：演示店「满 300 减 30」那颗优惠按钮现在只有一行，是有意的，不是没加载出来。"
+    ],
+    "unfinished": [
+     "「超过 7 天不出存酒」只用拦截回包的办法模拟过（recent 改成 false、true、不给，三种都对了）。跑着的还是没重启的老后端，不回 recent，要等联调重启后在真单上再点一遍。",
+     "小程序、安卓、苹果都没在真机上看过：这台电脑没装微信开发者工具，也不云打包。平板横过来的样子要等 App 横屏那个包。"
+    ],
+    "checks": "[\"类型检查：在 /Users/man/酒吧收银系统/代码/app 跑 vue-tsc --noEmit，整个商家端 0 个错（含别的包当时的改动），最后一版改完又跑了一遍，还是 0 个错。\", \"小程序编译：uni build -p mp-weixin 通过。输出放在 scratchpad，没碰 app/dist，免得跟别的包同时编译打架。编出来的 pages/pay/index.wxml 按钮是「团购券」，components/GrouponSheet.wxml 标题是「团购券」，规则那一行带 wx:if，js 里用的是 recent。\", \"浏览器实点：照 tests/lib.mjs 新建一家测试店，开了优惠、存酒两个模块，造 4 条优惠（熟客 9 折、满 300 减 30、限 19:00–21:00 的欢乐时光、生日赠饮）和 3 张单。用无头 Chrome 以手机 390×844、平板 1180×820 打开网页版结账页逐条核对，17 项全过：\", \"· 用着的「熟客 9 折」亮着、下面写「9 折」；所有按钮下面都不写「−¥」；合计只写一次「优惠 · 熟客 9 折 −¥21.40」。\", \"· 欢乐时光写「招牌 8 折 · 19:00–21:00」；生日赠饮写「送金汤力 1 杯」，跟打折互斥时灰着；名字跟规则一样的「满 300 减 30」只一行。\", \"· 满减退到不够门槛：亮着、下面写「还差 ¥78 才满 300」，合计里没有优惠行；送过的写「已送」。\", \"· 手机、平板的收款按钮都是「现金 / 团购券 / 收款码」，面板标题是「团购券」。\", \"· recent=false 时「账单 / 存酒」整行不出；recent=true 或不给时照出。\", \"· 两种尺寸的页面都没有脚本报错。\", \"测试店的密码只在脚本内存里，没打印、没写文件。跑了几轮共建了 6 家测试店，都已删掉（库里 deleted=1，跟自动测试的清理一样）。演示店二楼酒馆、夜航船没碰。截图在 /private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/pay-shots/，自查脚本是同一目录上一级的 pay-verify.mjs。\", \"改之前的代码已对照 /Users/man/酒吧收银系统/备份/存酒退款后/代码 逐行看过差异，只动了分给我的四个文件。\"]"
+   }
+  },
+  {
+   "name": "商家端 App 横屏",
+   "result": {
+    "changed": [
+     "/Users/man/酒吧收银系统/代码/app/src/manifest.json：在 app-plus 下加了 screenOrientation，四个方向都写上（portrait-primary、portrait-secondary、landscape-primary、landscape-secondary），这是“应用最多能转到哪些方向”的上限；在 distribute.ios 下加了 \"devices\": \"universal\"（iPhone 和 iPad 都按原生跑）；还把一行开发注释里的“团购核销扫券码”改成了“团购券面板扫券码”。",
+     "/Users/man/酒吧收银系统/代码/app/src/App.vue：只改了最前面的 script 段。在 `// #ifdef APP-PLUS` 里引入 onLaunch、onShow，两处都调 followScreen()。样式一行没动。编小程序和网页版时，这一段会被整个去掉。",
+     "/Users/man/酒吧收银系统/代码/app/src/utils/orientation.ts（新建）：followScreen() 先量屏幕短边（跟 utils/device.ts 用同一个 PAD_SHORT_SIDE=600，算法也一样）。手机调 plus.screen.lockOrientation('portrait-primary')，平板调 plus.screen.unlockOrientation()，并挂上 uni.onWindowResize，窗口一变就重新判断一次：折叠屏打开当平板放开，合上当手机锁竖；手机上要是屏幕横过来了，就再锁一次；量不到屏幕尺寸时不动方向。调 plus 的代码都包在 APP-PLUS 条件编译里。"
+    ],
+    "deviations": [
+     "任务没点名、我自己加的：iOS 的 \"devices\": \"universal\"。原因：苹果官方说只为 iPhone 做的应用在 iPad 上走兼容模式运行；那样 App 量到的多半是 iPhone 的屏幕尺寸（这是推断，没在 iPad 上试过），认不出平板，也出不来平板稿的样子。代价：上 App Store 要按通用应用审，得准备 iPad 截图，iPad 横竖都要能用。",
+     "判断时机比“启动时”多了两处：回到前台（onShow）和窗口尺寸变了（onWindowResize）也重新判断。用处是折叠屏开合时跟着切换，以及手机的竖屏锁要是被别处放开、屏幕横过来了，能自己再锁回去。我查了编译出来的扫码页 __uniappscan.js，里面没有调方向的代码。",
+     "量不到屏幕尺寸时不动方向，照 manifest 的四个方向来，这时手机也能转，免得把吧台平板锁死在竖屏。界面那边（device.ts）量不到时是照手机排的，两边在这一点上不一样，只在出错的极少数情况下才会碰到。",
+     "手机锁的是正着拿的竖屏（portrait-primary），手机倒过来拿时画面不跟着转。",
+     "manifest 的四个方向对手机也算数，锁是启动以后才加上的，所以横着拿手机启动 App，可能先横一下再转回竖。我没加官方那招 Info.plist（iPhone 只竖、iPad 四个方向）：不在分给我的文件里，也没法在本机验证，所以只写进注释，作为备用办法。",
+     "只管安卓和苹果，鸿蒙版（APP-HARMONY）没管：鸿蒙上没有 plus。本机源码里鸿蒙的编译不读 screenOrientation，只在自动化测试工具里出现。",
+     "小程序和网页版的对比编译用 --outDir 放在了我的临时目录，没去覆盖 代码/app/dist/build/ 下的 mp-weixin 和 h5，免得跟其他包同时编译撞上。App 照任务给的原命令编到 /Users/man/酒吧收银系统/代码/app/dist/build/app（这是新目录，dist 在 .gitignore 里）。"
+    ],
+    "needOthers": [
+     "改文档的那个包：把“上线前拿安卓平板、iPad、安卓手机、苹果手机各试一遍转屏”加进 代码/说明.md 最后一节（上线前必须做的事）。CLAUDE.md 和 05 开发文档里记一笔第 2 件的做法：manifest 的 screenOrientation 加 ios.devices=universal，运行时由 src/utils/orientation.ts 锁方向，判断平板跟 device.ts 是同一个规矩。我不能改这些文件。",
+     "以后云打包时（要用户点头）：在 HBuilderX 里确认 iOS 支持的设备是 iPhone 加 iPad，跟 manifest 的 universal 一致。启动图用默认的通用启动界面（storyboard）就行；要是换成自己出的图，iPad 横屏和手机横屏启动的图也得备上。",
+     "真机试转屏之前：App 里的后端地址现在是 http://127.0.0.1:48080（编出来的 app-service.js 里，VITE_API_BASE 没配就用这个），真机连不上，要先配好后端地址。这不是方向这个包的事，是顺带看到的。试的时候要用自定义调试基座或正式包；标准基座按不按 manifest 的方向走，我不确定。",
+     "如果真机上 iPhone 锁不住竖屏，或者介意横着启动时先横一下：照官方文档 https://uniapp.dcloud.net.cn/tutorial/app-nativeresource-ios.html#orientation 在 uni-app 项目根目录加 Info.plist，UISupportedInterfaceOrientations~iphone 只写 UIInterfaceOrientationPortrait，~ipad 写四个方向。这一项 HBuilderX 3.6.5 起支持，要云打包后才生效。CLI 项目的“项目根目录”是 代码/app 还是 代码/app/src，官方文档没写，不确定。"
+    ],
+    "unfinished": [
+     "真机和模拟器都没试过：这台电脑只编译出了资源，没云打包，也没装到设备上。手机锁竖、平板放开、折叠屏开合、安卓分屏、iPad 分屏和台前调度、iPadOS 26 窗口模式下的实际效果，都没验证过。",
+     "上线前要做：拿安卓平板、iPad、安卓手机、苹果手机各试一遍转屏。",
+     "不确定的几件事：(1) 系统设置里关了“自动旋转”时，平板在 App 里还转不转——manifest 写四个方向在安卓上对应哪种方向模式，官方文档没写；(2) iOS 新系统上 plus.screen.lockOrientation 锁不锁得住：DCloud 社区有人报 manifest 放开横屏后 iPhone 锁不住，DCloud 的人建议改用 Info.plist 分开写，帖子最后结论不明确（https://ask.dcloud.net.cn/question/210942）；(3) manifest 不写 screenOrientation 时默认是什么，官方文档没写。",
+     "鸿蒙版的方向没做（不在第 2 件范围内）。"
+    ],
+    "checks": "【查证（官方文档，2026-12-01 查）】\n一、App 怎么允许横屏：manifest.json 的 app-plus.screenOrientation 是字符串数组，意思是“应用支持的横竖屏”，可选 portrait-primary、portrait-secondary、landscape-primary、landscape-secondary；旧的 orientation 已经废弃。文档没写不写时默认是什么。出处：https://uniapp.dcloud.net.cn/collocation/manifest-app.html 。本机编译器源码（node_modules/@dcloudio/uni-cli-shared/dist/json/app/manifest/plus.js）会把它挪到生成的 manifest 顶层。manifest 写了就以它为准，没写才拿 pages.json 的 globalStyle.pageOrientation 来折算。pageOrientation 只能填 auto、portrait、landscape，默认 portrait，支持 App 2.4.7+、微信和 QQ 小程序，分不出手机和平板（https://uniapp.dcloud.net.cn/collocation/pages.html ）。App 运行时也不按页面用它，所以 pages.json 不用动，小程序照旧竖屏。\n二、运行时锁方向：uni-app（Vue 版）没有自己的锁方向接口，@dcloudio/types 里也没有，只能用 HTML5+ 的接口。plus.screen.lockOrientation(o)：o 可填 portrait-primary、portrait-secondary、landscape-primary、landscape-secondary、portrait、landscape，锁了以后关掉页面也一直有效。plus.screen.unlockOrientation()：恢复应用默认方向，通常是打包时设的那个。出处：https://www.html5plus.org/doc/zh_cn/device.html 。条件编译：APP-PLUS 是“uni-app js 引擎版编译为 App 时”，鸿蒙用 APP-HARMONY（https://uniapp.dcloud.net.cn/tutorial/platform.html ）；本机源码里 app-harmony 时 APP_PLUS 为假，所以用 APP-PLUS 不用 APP。\n三、iPad 要注意：(1) distribute.ios.devices 可填 iphone、ipad、universal（manifest-app.html 的 iOS 一节）。苹果原话：“Apps designed for iPhone can run on iPad in compatibility mode”（https://developer.apple.com/help/app-review/before-submitting-for-review/test-compatible-devices/ ）。(2) iPhone 只竖、iPad 四向，官方做法是加 Info.plist，写 UISupportedInterfaceOrientations~iphone 和 ~ipad；跟 manifest 冲突时 Info.plist 优先；要云打包才生效，真机运行要用自定义调试基座；HBuilderX 3.6.5 起支持（https://uniapp.dcloud.net.cn/tutorial/app-nativeresource-ios.html#orientation ）。(3) 分屏：支持分屏的 iPad 应用四个方向都得写上，不然上传 App Store 报 ITMS-90474（苹果开发者论坛）。UIRequiresFullScreen（不参与分屏）在 iOS/iPadOS 26.0 已废弃，苹果要求 iPadOS 26 起支持多任务和窗口缩放（https://developer.apple.com/documentation/bundleresources/information-property-list/uirequiresfullscreen ）。所以 iPad 上窗口可能比屏幕窄，窗口大小由系统定。\n四、安卓平板要注意：Android 16（API 36）起，目标版本是 36 的应用，在最小宽度 ≥ 600dp 的屏上，系统不理 screenOrientation、resizableActivity、setRequestedOrientation 这些限制，全屏和多窗口都一样；600dp 以下照旧；临时退出的开关到目标版本 37 就失效（https://developer.android.com/about/versions/16/behavior-changes-16 ）。这跟“平板放开、手机锁竖”一致，PAD_SHORT_SIDE=600 正好对上 sw600dp。分屏开关是 manifest 的 distribute.android.resizeableActivity（“是否支持分屏调整窗口大小”），这次没动。DCloud 原生资源文档要求：不要在自己的 AndroidManifest.xml 里给 activity 设 screenOrientation、configChanges（https://uniapp.dcloud.net.cn/tutorial/app-nativeresource-android.html ）。\n【本机验证】\n(1) 开工前确认 App.vue、manifest.json 跟 /Users/man/酒吧收银系统/备份/存酒退款后/代码/app/src 里的一模一样。\n(2) 类型检查 vue-tsc --noEmit：改前 0 错，改后 0 错。\n(3) 照原命令 cd /Users/man/酒吧收银系统/代码/app && node node_modules/@dcloudio/vite-plugin-uni/bin/uni.js build -p app 编译通过，产物在 /Users/man/酒吧收银系统/代码/app/dist/build/app 。生成的 manifest.json 顶层 screenOrientation 是四个方向，plus.distribute.apple.devices = universal。app-service.js 里 App 的 setup 挂了 onLaunch 和 onShow，里面有 lockOrientation(\\\"portrait-primary\\\") 和 unlockOrientation()。\n(4) 对比编译：把当前源码拷两份，一份撤掉我的三处改动，同时编译后逐字比。App 不压缩编出来，app-service.js 只多了 onLaunch 钩子、orientation 那段代码和 App 里的两行，manifest 只多了 screenOrientation 和 devices 两项。小程序（mp-weixin）编译通过，149 个文件除了组件实例编号（跟所在文件夹路径有关）以外逐字一样；app.js 里 App 是空的，app.json 没有 pageOrientation（微信默认竖屏）。网页版（h5）两份编出来逐字一样，没有任何锁方向的代码。\n(5) 编出来的扫码页 __uniappscan.js 里没有调方向的代码。"
+   }
+  },
+  {
+   "name": "店铺后台",
+   "result": {
+    "changed": [
+     "/Users/man/酒吧收银系统/代码/admin-web/src/views/shop/ShopLayout.vue：左下角加了\"改密码\"（链接到 /shop/password），跟\"退出\"上下两行、靠右排；平台账号（进店只读，或者没进店直接开了店铺后台）不显示；新类名 sl-acts、sl-act 只在这个文件里有效",
+     "/Users/man/酒吧收银系统/代码/admin-web/src/views/shop/password/index.vue：自己打开的那种改两处。一是\"返回\"回到点\"改密码\"之前的那一页：上一页是 /shop/ 下面的就用浏览器后退，否则回 /shop。二是改好后按钮上写\"已修改\"，停 0.6 秒再回那一页。被要求改密码的那条路没动。顶上的说明改成了小事 2 的新规矩",
+     "/Users/man/酒吧收银系统/代码/admin-web/src/views/shop/menu/index.vue：酒单改用 BarApi.getAllProducts()，每次取 200 款，一页一页取完；分类和酒单同时取，几次重取同时在路上时只认最后一次。超过 7 页时页码只列 7 格，中间用\"…\"（类名 mn-gap）",
+     "/Users/man/酒吧收银系统/代码/admin-web/src/api/bar/index.ts：只改了注释。PasswordResp、changePassword 写成小事 2 的新规矩（自己改也作废别处的登录、回新凭证，这里照换）；getAllProducts 注明酒单页也在用、每页最多 200 是底座 PageParam 定的"
+    ],
+    "deviations": [
+     "改密码和退出是靠右的上下两行（改密码在上），没有横着并排。侧栏只有 212 宽，横排的话名字只剩约 40px，\"陈老板\"都要折行；上下排能放 5 个字。平台进店只有\"退出\"一行，上下居中，跟原来一样",
+     "平台账号没进店、直接开店铺后台（platform 为真、readOnly 为假）时也不显示\"改密码\"：平台的密码不在店铺后台改",
+     "修改密码页（B 做的）自己打开时改了两处：一是\"返回\"回到原来那一页，原来一律回第一个能进的页（多半是酒单）；二是改好后按钮上写\"已修改\"停 0.6 秒再回去，原来一改完就跳走，什么提示都没有。这两处照商家端改密码页的做法",
+     "酒单页码：超过 7 页时只列 7 格，中间用\"…\"，照定稿 V2_AdminMenu 的\"‹ 1 2 3 … 6 ›\"。例子：1 2 3 4 5 … 29、1 … 4 5 6 … 29、1 … 25 26 27 28 29。格数不变，点来点去这一排不变宽。原来每页一个号，230 款有 29 个号，会撑出表格。7 页以内（56 款以内）跟原来一样，每页还是 8 款",
+     "\"改密码\"\"退出\"两个小字的点击范围就是字那么大，跟原来的\"退出\"一样，没做到 06 第 5 节的\"至少 44×44\"。电脑上用鼠标点，问题不大"
+    ],
+    "needOthers": [
+     "后端（小事 2）：/bar/auth/password 自己主动改密码时，也要作废这个账号别处的登录，并回一份新凭证（accessToken、refreshToken、expiresTime）。店铺后台的 changePassword 回了凭证就换上，这边不用再改。我测的时候后端还是旧的：改完以后另一份登录还能用。后端上了以后，再点一遍\"自己改密码，这台刷新后还登着\"。另外 BarAuthController 里 /password 的说明、PasswordRespVO 的注释、BarStaffService 第六部分\"自己改密码不踢自己别的设备\"那句也要一起改",
+     "文档：代码/说明.md 里 admin-web 那一行写着\"平时没有自己改密码的入口，要不要加等用户定\"，要改成\"左下角有改密码\"；05 第 5 节记上小事 3、4 做完了；06 店铺后台那一节可以补\"左下角改密码、退出两行小字\"和\"页码超过 7 页只列 7 格\"",
+     "小事 8（换套餐）那一步：演示店换成\"店铺\"套餐以后，用店主账号从 /login 真登一次，确认能进 /shop/menu。底座的 permission.ts 会先用 get-permission-info 拿菜单生成路由，然后才轮到我们的门禁；这一步失败的话会被送回登录页，所以菜单变少不能让它失败。店铺后台自己只调 /bar/** 和底座的登录、退出、get-permission-info，不靠套餐里的菜单权限"
+    ],
+    "unfinished": [
+     "小事 2 里\"自己改完密码，这台换上新凭证接着用\"在店铺后台没法真测：跑的时候后端还没改，自己改回的凭证是空。换凭证跟\"被要求改密码\"走的是同一行代码，那条路测过：新员工改完直接进了\"没有权限\"页，没掉线"
+    ],
+    "checks": "[\"结论：小事 3、小事 4 都做完了，自己在浏览器里点了一遍，29 项全过\", \"类型检查：在 admin-web 里跑 vue-tsc，一共 9 个错，全在底座自带的页面里（ai1、bpm、iot、mes、pms），跟 12-01 一样；views/shop、api/bar、config/axios 是 0 个\", \"eslint 查这 4 个文件，0 个问题。prettier 说这 4 个文件格式不合，但备份里原样的这 4 个文件也一样报（项目原来就没按 prettier 排），我照原来的写法写\", \"UnoCSS：取了开发服务器的 __uno.css，没有给 sl-、mn-gap 开头的类名生成任何样式，不会像以前的 fixed 那样撞上\", \"后端有没有上限：/bar/product/page 继承底座的 PageParam，每页最多 200 款。要 500 款时后端回 400\\\"每页条数最大值为 200\\\"；不分页的 -1 也被拦。按排序、编号排，翻页结果稳定。后端不用改，前端用整改 D 写好的 getAllProducts 一页一页取完。店铺后台用的其他列表（分类、桌台、区域、员工、团购、优惠）都没有条数上限\", \"浏览器实点：用本机缓存的 Playwright 和 Chromium，窗口 1440×900。照 tests/lib.mjs 新建了临时测试店，灌了 230 款酒（其中 23 款沽清）。测试账号的密码、凭证都由程序自己读，没打印\", \"实点结果（酒单）：顶上写\\\"230 款 · 在售 207 · 沽清 23\\\"；页码对；第 29 页是 225 到 230 那 6 款；搜得到第 229 款（原来取不到）；页码那一排没撑出表格，点来点去不变宽\", \"实点结果（店主左下角）：有\\\"改密码\\\"\\\"退出\\\"，名字一行放得下。从桌台页点改密码，进的是\\\"修改密码\\\"、底下是\\\"返回\\\"，点返回回到桌台页；直接打开改密码页再点返回，到酒单页\", \"实点结果（店主自己改密码）：原密码填错，红字写\\\"原密码不对\\\"；改对以后按钮写\\\"已修改\\\"，再回到员工页；刷新后还登着；新密码能登，原密码登不上\", \"实点结果（新员工，什么权限都没开）：先被送到\\\"设置新密码\\\"页，底下是\\\"退出登录\\\"；改完直接进\\\"没有权限\\\"页，没有停在\\\"已修改\\\"；那一页左下角也有改密码，点进去再返回，回到\\\"没有权限\\\"页\", \"实点结果（平台）：平台进店，左下角只有\\\"退出\\\"，也看得到全部 230 款；平台没进店、直接开店铺后台，也只有\\\"退出\\\"\", \"收尾：两次跑的临时测试店（system_tenant 里两条\\\"后台验M-…\\\"）都已经删了（deleted=1）；二楼酒馆、夜航船的数据没碰\", \"验证脚本：/private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/verify-shop-admin.mjs\", \"截图文件夹（左下角店主、员工、平台三种，酒单第 1 页和第 29 页，修改密码页和\\\"已修改\\\"）：/private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/shots/\", \"改之前的四个文件跟 /Users/man/酒吧收银系统/备份/存酒退款后/代码 里的备份核对过，是一样的\"]"
+   }
+  }
+ ],
+ "pkgPlan": "## 小事 8（店铺用的权限套餐）做完了\n\n**结论：** 新建了\"店铺\"套餐（本机编号 119），**里面一个底座菜单都不放**。二楼酒馆、夜航船已经通过底座接口换过去。全套测试 486 条全过（连跑两遍）。接口走查一共调了 376 次，没有一次报\"没有权限\"是因为套餐少了东西。\n\n### 一、套餐里放了什么（按模块说）：0 个菜单\n- **店铺后台**（`admin-web/src/views/shop`、`api/bar`）：只调 `/bar/**`。外框另外只调四个底座接口，都不用菜单权限：`/system/auth/get-permission-info`、`/system/dict-data/simple-list`、`logout`、`refresh-token`。\n- **商家端**（`app/src`）：只调 `/bar/**` 和 `/system/auth/refresh-token`。\n- **`/bar/**` 后端**：没有一处用 `@ss.hasPermission`，管权限的是这几样：\n  - `BarRoles.OWNER` 认店主的角色代码 `tenant_admin`。这个角色是底座建店时建的，跟套餐里有哪些菜单无关。\n  - `BarRoles.ADMIN`（`@barPermService.canAdmin()`）和 `BarPermService.requireXxx` 都看岗位。\n  - 模块开关、手续费只认平台的 `super_admin`。\n- **整改 B 的岗位怎么对上底座角色**：根本不对。岗位存在 `bar_position`、`bar_staff` 里，所有员工（店长也一样）都没有底座角色，只有店主挂着 `tenant_admin`。套餐只影响店主这个角色带哪些菜单，我们的代码一处都不用。\n- **从店里拿掉的东西**：原\"普通套餐\"（111）有 257 个菜单。\n  - 只该平台有的：店铺、套餐、菜单、infra 全部。这部分原来已经由 `BarPlatformApiGuard` 拦住。\n  - **底座的管理接口，原来没有任何一道拦**：用户 8 项（建、改、删、重设别人密码、导入、导出）、角色 5 项、分配权限 3 项、部门 4 项、通知公告 4 项。店主原来能绕开员工页建账号（没岗位、不要求首次改密码）、删账号、建角色分给员工。\n  - 精简版里根本没有后端的支付、会员、工作流、积分菜单。\n\n### 二、怎么换的\n1. 先备份：`barpos-20261201-183330.sql.gz`，恢复检查通过（90 张表、3655807 行、照片 445 张一致）。另复制了一份到 `/Users/man/酒吧收银系统/备份/店铺套餐前-2026-12-01/数据库/`，不会被\"只留 30 份\"删掉。\n2. 用平台管理员调底座接口，没有直接改表：\n   - `POST /system/tenant-package/create` 建套餐，参数是 `{name:'店铺', status:0, menuIds:[]}`。\n   - 对两家店各自先 `GET /system/tenant/get` 原样取回资料，只改 `packageId`，再 `PUT /system/tenant/update`。\n3. 底座日志里两家各有一条 `[updateTenantRoleMenu][租户管理员(244/175)、(245/176) 的权限修改为([])]`。\n4. 换完对过库：\n   - 两家店 `package_id` 从 111 变成 119，其余栏位不变。\n   - 店主角色的菜单从 257 个变成 0 个（底座把那 257 行标成已删除）。\n   - 用的脚本是 `/private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/brief/pkg/switch.mjs`，输出在同目录的 `switch-run.log`。\n\n### 三、改了哪些文件\n- **`/Users/man/酒吧收银系统/代码/scripts/setup-local.mjs`**\n  - 新加第 3b 步：查\"店铺\"，没有就建（菜单为空），停用着就报错；演示店用它建。\n  - 顺手修了第 5 步：原来只要平台密码换过，每次重跑都会重写 `本机测试账号.md`，把 seed-demo 追加的店员账号那几行冲掉。现在只在这一次真建了店或换了密码时才写。\n  - 在本机重跑了一次：什么都没做，账号文件和 `.env.local` 校验值都没变。\n- **`/Users/man/酒吧收银系统/代码/tests/lib.mjs`**\n  - 找\"店铺\"套餐改成找不到直接报错。之前有人写了退回第一套的做法，我去掉了。\n  - 新增 `BASE_DEMO_PACKAGE='普通套餐'`、`packageIdByName`、`createShops(keys, label, {packageName})`。\n  - 新增 `clearPosition(shop, userId)`：在库里把员工的岗位改成空，用来造\"没分岗位\"的人。\n- **新测试 `/Users/man/酒吧收银系统/代码/tests/fix-brief-package.test.mjs`（5 条）**，守着这几件事：\n  - \"店铺\"套餐里是 0 个菜单。\n  - 店主登录后底座给的菜单、权限串都是空的。\n  - 店主、店长调底座用户、角色、分角色、部门、岗位、通知、日志 16 个管理接口，一律报 403，库里一行没多。\n  - 店里的事照常。\n  - 一家\"普通套餐\"的店用\"修改租户\"换过来以后，菜单清空，店的资料不变。\n- **调整了 9 个测试文件。** 换套餐后它们一开始有 30 条红，全是因为拿店主凭证调底座的建账号、建角色、建部门接口（现在报 403）。语义都保留了：\n  - `bar-catalog`、`bar-order`、`bar-ordering`：原来用底座接口建\"普通店员\"，改成 `addStaff`。\n  - `bar-login`：同名账号改成用员工页接口建。\n  - `bar-staff`、`fix-b-promo`：\"没分岗位的人\"改成 `addStaff` + `clearPosition`。\n  - `fix-b-account` 的 B、C 两家店、`fix-b-manager` 第 ⑬ 条另开的 D 店、`isolation` 开头 7 条底座表测试另开的两家店，改用\"普通套餐\"建。这几条本来就是测\"套餐带着底座权限时，我们挂在底座接口上的规矩照样管得住\"。\n  - `fix-wrap-base-api` 只改了注释。\n- **4 个后端文件只改了注释**，原来写着\"店铺套餐里有这几项权限\"，现在说明已经换了、拦截留着兜底：`BarPlatformApiGuard`、`BarAccountRules`、`BarBaseApiGuard`、`BarPermService`。已经重新构建、重启过。\n\n### 四、验证了什么\n- **测试：**\n  - 换之前、在新代码上跑的底子：481 条全过。\n  - 换完、改完测试以后：486 条全过。构建重启以后又跑了一遍，还是 486 条全过。\n- **接口走查**（脚本 `.../scratchpad/brief/pkg/walk.mjs`，输出 `walk-run2.log`、`walk-run3.log`，跑了两次都通过）：\n  - **新测试店**（\"店铺\"套餐、六个模块全开）：\n    - 店主把店铺后台每一页的增删改查都做了一遍：酒单、团购、桌台、员工和岗位、优惠、提成（含导出）、门店设置、存酒天数。\n    - 店主、新店自带的店长各把商家端主要操作做了一遍：工作台、开台点单、出品、换桌、并台、退单、赠送、沽清、打折、抹零、预设优惠、现金、扫码、团购券、结清、反结账、结清后退款、清台、结清并清台、一键清台、撤台、存酒全套（含拍照）、业绩、出品、记账、交班（含开班）、改密码。\n    - 服务员做了每天的基本活。\n    - 结果：店主 150 次只有一次是\"替换手动折扣要先确认\"的业务提示，其余都成功。\n    - 店长被拒 15 次，全是原来就有的规矩：只有店主能做的（门店设置、提成规则、房租工资报 403，存酒改动、改备用金、改交了的班报\"只有店主能…\"），以及没开\"看账和提成\"。\n  - **演示店只看不改：**\n    - erlou、laowang、yehang 登录。三人底座菜单都是 0，两个店主的角色是 `tenant_admin`，店长没有底座角色。\n    - 二楼酒馆各页的数都取得到。\n    - 演示店的 `bar_` 表逐张比了行数、最大编号、最晚改动时间，一点没变。\n    - 登录会在底座里记下登录凭证、登录日志和最后登录时间，业务数据没动。\n    - 密码由脚本自己从文件里读，没有打印。\n  - **平台照常：**套餐列表、店铺列表、菜单、系统参数、开关模块、进店看都正常；进店想改东西照旧被拦下。\n- **要知道的一件事：**我重启后端时，顺带执行了别的包的 `057_order_next.sql`（只给 `bar_order` 加一栏），时间在我那份备份之后。拿那份备份恢复的话，重启时会重新跑它。\n\n### 五、上线时正式库要怎么做（给改文档的人）\n1. 先跑 `backup-db.sh`，再跑 `restore-check.sh`。\n2. 平台管理员建一个套餐：名字\"店铺\"、启用、菜单一个都不勾（`menuIds: []`）。可以在底座的\"租户套餐\"页面建，也可以调 `POST /admin-api/system/tenant-package/create`。也可以只照 `setup-local.mjs` 第 3b 步做，**别整个跑那个脚本**：它还会打开\"模拟顾客已付\"、换平台密码、建演示店。\n3. 以后建店一律选\"店铺\"。\n4. 已经建在别的套餐上的店，逐家用底座的\"修改租户\"换：\n   - 在页面上：租户列表 → 编辑 → 套餐选\"店铺\"。\n   - 或者走接口：`GET /system/tenant/get` 原样取回资料，只改 `packageId`，再 `PUT /system/tenant/update`。\n   - 底座会把店主角色的菜单改成新套餐里的（0 个）。**别直接改 `system_tenant.package_id`**，那样店主角色的菜单不会跟着变。\n   - 登录着的人不用重新登录：权限每次请求都现查，底座换菜单时会清掉相关缓存。\n5. 换完核对：\n   - 店都挂在\"店铺\"上：`select id,name,package_id from system_tenant where deleted=0`。\n   - 店主角色的菜单数都是 0：`select r.tenant_id, count(rm.id) from system_role r left join system_role_menu rm on rm.role_id=r.id and rm.deleted=0 where r.code='tenant_admin' and r.deleted=0 group by r.tenant_id`（平台那家除外）。\n   - 店主把店铺后台、商家端各点一遍。\n6. \"普通套餐\"（正式库里也是 111）和别的示例套餐：确认没有店在用以后删掉，或者至少停用，免得平台在底座页面上建店时选错。本机的\"普通套餐\"要留着，上面那几条测底座接口守门的测试拿它建店。\n7. 平台那一家（编号 1，`package_id = 0`）不用动。\n8. 以后真要给店开放底座的某个接口，往\"店铺\"套餐里加对应的菜单。如果那个接口在 `BarPlatformApiGuard` 管的范围里，还要把它加进那里的放行名单。\n9. `代码/说明.md` \"上线之前必须做的事\"里关于建店套餐的那一段，要改成\"已建'店铺'套餐、演示店已换\"。测试条数现在是 486 条。\n\n没有存版本，没装东西，没花钱，没对外发任何东西。",
+ "integ": {
+  "testsTotal": 486,
+  "testsPassed": 486,
+  "allGreen": true,
+  "changed": [
+   "/Users/man/酒吧收银系统/代码/app/src/App.vue（只改注释：两行小胶囊那段，用着的预设优惠下面也写规则，让了多少只在合计里写；名字跟规则一样的只写一行。原注释还写着用着的写'−¥29.20'）",
+   "/Users/man/酒吧收银系统/代码/app/src/components/ItemAdjust.vue（只改注释：'照结账页的团购核销面板'改成'团购券面板'）",
+   "/Users/man/酒吧收银系统/代码/app/src/api/bar.ts（只改注释：PasswordResult、changePassword 照小事 2 改，自己改密码也作废别处的登录、回新凭证、这台换上接着用；原注释写'自己想改的：凭证不变'）",
+   "/Users/man/酒吧收银系统/代码/app/src/pages/password/index.vue（只改注释：开头说明里'第二条路改好不会踢掉自己别的设备'改成两条路都作废别处的登录）",
+   "对接口逐项核对过，代码不用改：字段名 payable、recent、pendingBatchCount 新意思，POST /bar/order/clear-all {orderIds}→清了几桌，GROUPON_USE_PANEL 文字。结账页用的是 PayInfo.recent（没有 canStoreWine 残留），店铺后台酒单用 getAllProducts，lib.mjs 和 isolation.test.mjs 对'店铺'套餐的写法一致",
+   "后端：restart-backend.sh --build 构建重启成功（迁移脚本是最新的，057 已经在库里，18:34 执行过）；确认跑着的 jar 里有新代码（clearSettled、recentIds、pendingOwners）",
+   "验证脚本（在 scratchpad，不进项目）：/private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/brief-integ/ 里有 login-check.mjs（7/7 过：'店铺'套餐的店主从店铺后台 /login 真登，进 /shop/menu，刷新还在，左下角有'改密码''退出'）、password-check.mjs（14/14 过：店铺后台和商家端网页版自己改密码，这台换新凭证接着用，别的设备 401 掉线）、ui-smoke.mjs（20/20 过：格子写应收 ¥122.40 不写合计 136；待出品只数占桌的；桌台详情和结账页的'存酒'只对 7 天内的单出现；交班页一键清台第一下'确认清台 3 桌'加红字'其中 1 轮待出品'，3 秒自己恢复，第二下只清看到的 3 桌，刚结清的不清，没出品的从待办拿掉，不动班次）；截图、测试日志 run1.log、run2.log、admin-tsc.log 也在这个文件夹。用的都是新建的测试店，跑完都删了；演示店没碰，密码没打印",
+   "检查结果：自动测试跑了两遍，都是 486/486 全过；商家端 vue-tsc 0 个错；微信小程序编译通过（--outDir 输出到 scratchpad/brief-integ/mp-weixin，没有锁方向的代码，app.json 没有 pageOrientation）；App 在本机编译通过（uni build -p app --outDir scratchpad/brief-integ/app，manifest 里 screenOrientation 是四个方向，ios devices 是 universal，app-service 里有锁竖屏和放开两段，没有云打包）；店铺后台 vue-tsc 一共 9 个错，全在底座自带的页面里（ai1、bpm、iot、mes、pms），跟以前一样，views/shop、api/bar、config/axios 里是 0 个"
+  ],
+  "problems": [
+   "要用户核对（第 5 件，后端包自己定的例外）：已结清没清台的桌上客人再点、接了新单时，旧单上没出品的几轮不从待办里拿掉，算在新单那张桌上，等新单清台才拿掉（为此加了 057 的 next_order_id）。带出一个界面上的口子：桌台格子上写'待出品'，清台时也提醒'N 轮待出品'，可是桌台详情只列新单自己的轮次，旧单那几轮看不到，也没有'出品'按钮，只能在店员版工作台的待办里点；手机上的老板版哪里都点不了。要不要让 /bar/order/get 把这几轮也带上，等用户定，这次没改",
+   "'不算进出品数'现在的做法是：清台时不把这几轮记成已出品（made 不动）。出品页的口径是整改 D 定的'点的减退的'，不看出没出品，所以清台时没出品的那几杯照样算在出品页的份数里。用户要是想让出品页也不算这几杯，要改 BarOutputService，这次没动",
+   "范围外，要编排的人或用户定：商家端 api/bar.ts 的 getProducts（点单页、沽清页、存酒选酒都用它）也只取第一页 200 款，超过 200 款的店看不全。这次小事 4 只修了店铺后台的酒单页",
+   "文档还没改，归写文档那一步：CLAUDE.md 和 说明.md 的建表脚本数（到 057，一共 43 个）；测试条数（说明.md 写的 458，现在是 486）；说明.md 里店铺后台的改密码入口、横屏做法、上线前拿四种设备各试一遍转屏、'店铺'套餐已建好并换过去；06 第 1.7 节'团购券｜团购核销'那一行反过来，补上新词（待清台、一键清台、确认清台 N 桌、其中 N 轮待出品）；规矩第 163、250 条照用户定的改；各包自己定的规矩要记进待核对的规矩（接新单时旧单没出品的留在待办、一键清台只清看到的那几张、反结账中的单不看 7 天、交班页一键清台卡片的样子、优惠按钮那几条细则、iOS 选 universal、酒单页码超过 7 页时只列 7 格、改密码页返回原来那一页）；'还没定的'里团购自动核销那一条改成'在问清，等结果'",
+   "交班页能点的种类是不是在 06 第 1.5 节说的 3 种以内，是商家端包自己判断的：标题下面加了一个细线按钮'一键清台'，不另占主按钮。截图在 scratchpad/brief-integ/smoke-shift-armed.png，建议'点一遍'那一步请用户看一眼",
+   "没在真机上试：小程序、安卓、苹果都没跑过；平板转屏、手机锁竖屏、iPad 选 universal 以后的样子只在本机编译过，没云打包。App 包列了几件官方文档没写、不确定的事：系统关了自动旋转时平板还转不转；新版 iOS 上 lockOrientation 锁不锁得住；manifest 不写 screenOrientation 时默认是什么。上线前要拿安卓平板、iPad、安卓手机、苹果手机各试一遍转屏",
+   "057 不是这次联调跑的：是做小事 8 的人重启后端时顺带跑的（18:34），他在那之前做过备份并通过了恢复检查（barpos-20261201-183330.sql.gz）。用那份备份恢复以后，重启时会再跑一遍 057。这次联调没有新的建表脚本，所以没另外备份"
+  ]
+ },
+ "all": [
+  {
+   "severity": "必须改",
+   "where": "后端 代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarOutputService.java 的 count()（/bar/output/board 的按天、按班两种看法都走它；出品页、老板工作台的出品、每日小结\"出了 N 份\"都用它）。另外 代码/tests/fix-brief-pending.test.mjs 第 57 行开始的测试 ① 把\"出品统计不变\"当成对的写死了",
+   "problem": "第 5 件用户定的是：清台以后，没出品的轮次从吧台待办里拿掉，而且\"不算进出品数（酒没做出来）\"。现在只做到了从待办里拿掉。出品统计还是按\"点的 − 退的 + 出品后退的\"来数，不看这一轮出没出品，所以酒没做出来、桌就清掉的那几杯，照样算进出品数。联调报告第 2 条自己也写了\"出品页照样算\"，等于这一半没做。",
+   "scenario": "我建了一家测试店照着走了一遍（已删）：开台，点 1 杯金汤力，不点出品，直接现金\"结清并清台\"。结果：待办里没有这一轮了，这一轮的 made 是 false；可是 /bar/output/board 今天的出品份数从 0 变成了 1（金汤力 1 份）。出品页、老板工作台的出品、按班看的出品、每日小结的\"出了 N 份\"都会把这杯算进去。演示店现在有 9 轮这种已经清了台、没出品的单，也照样算在以前那几天的出品里。",
+   "fix": "先请编排的人跟用户对一下，两条路选一条：① 照用户原话改：BarOutputService 数份数时，跳过\"没出品、又已经不在吧台待办里\"的轮次，判断跟 BarOrderService.getPendingBatches 用同一套（made=false，单子不占桌，顺着 next_order_id、merged_into 也找不到占桌的单）。这一轮后来有人点了\"出品\"，就重新算进去。同时把 fix-brief-pending ① 改成\"少了这一杯\"，按天、按班各补一条测试。要跟用户说一声：以前那几天的出品数会跟着变少（演示店那 9 轮）。② 如果用户其实就想让出品页照旧数\"点了没退的，不管做没做\"，要先跟他讲清楚现在是这么数的，他点头以后再把文档里\"不算进出品数\"这句改掉。",
+   "lens": "照用户定的做到没有",
+   "verdict": {
+    "verdict": "确有其事",
+    "evidence": "复现了，结果跟报告一致。我新建了一家测试店，跑完已删，没碰演示店。脚本是 /private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/brief/v-照用户定的做到没有-0/repro-output-cleared.mjs，输出在同一文件夹的 repro-output.txt。\n步骤和结果：\n- 开台，点 1 杯金汤力，不点出品，直接现金\"结清并清台\"。\n- 待办里这一轮没了，单子不占桌，这一轮 made 还是 false。拿掉待办这一半做到了。\n- 但 /bar/output/board 按天、按班看都是 0 → 1 份（金汤力 1）。今天的小结写\"出了 1 份，金汤力最多（1 份）。\"\n- 之后再点\"出品\"，还是 1 份。说明出品统计根本不看这一轮出没出品。\n\n代码：\n- BarOutputService.count() 第 100 行：份数 = 点的 − 退的 + 出品后退的。按天（board，第 59–63 行）和按班（boardOfShift，第 66–73 行）都是把那段时间所有轮次交给它，不看出没出品，也不看单子还占不占桌。\n- 用到这个数的地方：出品页（app pages/output/index.vue:98）、老板工作台（pages/home/index.vue:160）、小结（BarDigestService 第 190–199 行）。\n- BarOrderService 开头第 48–50 行明写\"made 不动，出品数照旧按点单记录数（BarOutputService 不看出没出品）\"。\n- 测试 fix-brief-pending.test.mjs 第 4 行写着\"出品统计照旧（不看出没出品，数不变）\"，第 57 行的测试 ① 在第 70–72 行断言\"出品统计不变\"。等于把现在的做法当成对的写死了。\n\n演示店只读查了一下（同一文件夹的 demo-readonly.mjs、demo-readonly.txt）：\n- 二楼酒馆（175）有 9 轮已经不占桌、没出品、顺着 next_order_id、merged_into 也找不到占桌单的：4405、4407–4412、8107、33814。营业日都是 2026-11-30，一共 21 份，现在都算在 11-30 的出品里。\n- 夜航船是 0 轮。",
+    "note": "要用户定。代码确实没做到\"不算进出品数\"的字面意思，但这句话本身能有两种理解，不能直接改：\n- 交给我的用户决定写的是\"不算进出品数（酒没做出来）\"，照字面，这几杯不该算进出品数。\n- 同一个工作流脚本 after-brief.js 第 55 行交代后端的却是\"第 5 件……出品统计不变\"。做的人照这句做了。\n- 这一件的来头是之前留给用户定的那一问：\"清台时要不要顺手把没出品的那一轮记成已出品（会改出品数）\"（待你核对的规矩.md 第 618 行；05 第 192 行）。所以简报第 36 行\"但不算进出品数\"可能只是\"清台时不记成已出品\"。\n- 老规矩 3c-1 写的是\"下单就算，不管做没做、结没结账\"（规矩清单-2026-11-29.md 第 505 行；第 161 行在\"照现在、不用问的\"里）。03-决策记录第 109 行也明说过，不按点了\"出品\"来算，是因为\"忘了点出品的就漏了\"。\n\n问用户之前要讲清楚两条路的后果：\n- 路①，照字面改：不点\"出品\"的店（整改 D 方案里说过有这种店），清了台的桌全都从出品数里掉出去。出品页、工作台、小结基本只剩还占着桌的。先喝后结的店点\"结清并清台\"时，酒其实早上过了，也会被扣掉。以前的数也会变，二楼酒馆 11-30 会少 21 份（9 轮）。要改的话：BarOutputService 跳过\"没出品、又不在待办里\"的轮次，判断跟 getPendingBatches、pendingCounts 用同一套，后来补点了出品的重新算进去；测试 ① 改成\"少了这一杯\"，按天、按班各补一条；3c-1 跟着改。\n- 路②，照现在：把文档里\"不算进出品数\"改成\"清台不记成已出品，出品数照旧按点单数（3c-1）\"，跟用户用大白话说一声。\n\n钱和业绩都不受影响，只关系到出品份数。"
+   }
+  },
+  {
+   "severity": "建议改",
+   "where": "商家端 代码/app/src/pages/shift/index.vue，标题下面新加的一键清台卡片（.sf-clear，按钮是 btn btn-ghost 细线胶囊）",
+   "problem": "小事 1 用户特意说了：\"交班页一屏能点的东西种类不超过 3 种（06 第 1.5 节），放哪你看着办，要合规\"。店主打烊时看的那一屏（进行中这一班的交班单，有交班权限、能看营业数的人看到的）本来能点的就有好几种：未结那几行（点进结账页）、明细的折叠头、\"改/删/记一笔/更多\"这类小字、实点现金输入框、\"交班\"主按钮、交班记录行，早就超过 3 种了。一键清台又用了这一页原来没有的样子（细线胶囊按钮），又多了一种。结果没合规。联调报告第 5 条也说这是商家端包自己判断的，没核对过。",
+   "scenario": "店主打烊时进交班页，同一屏上有：细线胶囊\"一键清台\"、银色\"交班\"、小字\"改\"\"删\"\"记一笔\"、现金输入框、能点的未结行和明细折叠头、交班记录行。按 06 第 1.5 节\"种类不超过 3 种\"去数，超了，而且是这次又多出来一种。",
+   "fix": "最少做到不多加一种：一键清台不用细线胶囊，改成这一页已经有的小字按钮样子（跟\"记一笔\"\"更多\"一样）。点两下、第一下变\"确认清台 N 桌\"、有没出品的写\"其中 N 轮待出品\"、3 秒自己恢复，这些都照旧。这样店员那一屏、未开班那一屏都不会多出新的样子。还要告诉用户：交班单这一屏从整改 A 以后就超了 3 种，光靠挪一键清台的位置合不了规，要不要把整页收一遍，由他来定。",
+   "lens": "照用户定的做到没有",
+   "verdict": {
+    "verdict": "确有其事",
+    "evidence": "【代码对比】\n备份 /Users/man/酒吧收银系统/备份/存酒退款后/代码/app/src/pages/shift/index.vue 里的交班页没有用过 btn-ghost。现在的 /Users/man/酒吧收银系统/代码/app/src/pages/shift/index.vue 第 716 行，一键清台用的是 `btn btn-ghost tap sf-clear-btn`：高 44、1px 细边、5% 白底的胶囊。\n\n这一页原来能点的样子有这些：\n- 返回键（sf-back）\n- 带箭头的行（未结 dt-row、明细折叠头 fold-head）\n- 改、删（sf-mini）：高 32 的细边胶囊，没有底色\n- 记一笔（sf-link）：带下划线的字\n- 输入框（sf-input）\n- 开班、交班（btn-silver）\n- 交班记录行（sf-hist）\n- 更多（sf-more）：满 20 班才出现\n\n文件开头的注释只核对了\"主按钮只有一个\"，没核对\"种类不超过 3 种\"。\n\n【实测】\n新建了一家测试店，用 Playwright 在 390×844 和 1180×820 两个尺寸下截图，并逐个数了能点的东西。跑完已经把店删掉（库里查过，剩 0 家）。截图在 /private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/brief/v-照用户定的做到没有-1/out/。\n\n① 店主有班（手机和平板一样）：返回、一键清台（44 高胶囊）、未结行、退单折叠头、改/删（32 高胶囊）、记一笔（下划线字）、实点现金框、交班（银色）。不算一键清台也有 6 种以上，从整改 A 起就超了。定稿 V2_StaffShift、V2_PadShift 上只有交班按钮、输入框和导航。\n\n② 有交班权限的人看\"未开班\"：返回、一键清台、备用金框、开班、交班记录行。不算返回键，改之前是备用金框、开班、记录行，正好 3 种。加上一键清台变成 4 种。这一屏是这次才超的，怎么数都超。\n\n③ 服务员：有班时是返回、一键清台、删（32 高胶囊）、记一笔；未开班时是返回、一键清台、备用金框、开班。算上返回键，两屏都是从 3 种变成 4 种。\n\n【报告里不准的两处】\n1. 报告说\"改\"\"删\"是小字，其实它们是 32 高的细边胶囊，跟一键清台是同一类，只是大一号、带一层淡底色。06 第 1.6 节写的就是\"次要的用细线框的胶囊\"。所以店主有班那一屏算不算\"又多一种\"，要看大胶囊和小胶囊算不算两种。\n2. 报告说改成\"记一笔、更多\"那种小字以后，未开班那一屏不会多出新样子，这不对。改成小字，店主有班、服务员有班两屏确实不会多一种。但未开班那一屏没有\"记一笔\"，\"更多\"要满 20 班才出现，一键清台换成什么样子都会在这一屏多出一种。",
+    "note": "问题确实有，主要是\"要合规\"没做到：\n- 有交班权限的人看\"未开班\"那一屏，原来正好 3 种，因为一键清台变成了 4 种。\n- 店主有班那一屏从整改 A 起就超了，不是这次造成的；这次又多了一个从没在这页用过的大号细线胶囊（btn-ghost）。\n\n报告给的改法要修正：\n- 改成\"记一笔\"那种小字，只能保住两张有班的屏，保不住未开班那一屏。\n- 换成这页现成的小胶囊（sf-mini，就是\"改\"\"删\"那种）也不会多出一种，而且自带红色的\"确认\"样子。但它只有 32 高，不够 06 第 5 节要求的 44×44。\n\n下面三件要用户定：\n1. \"种类\"怎么数：返回键算不算一种，大小两种胶囊算一种还是两种。\n2. 交班页要不要整页收一遍。现在店主那一屏有 6 种以上，定稿稿上只有交班按钮和输入框。\n3. 未开班那一屏要合规，就得拿掉或收起一样东西，比如把交班记录收成一个入口；还是这一屏就接受 4 种。"
+   }
+  },
+  {
+   "severity": "必须改",
+   "where": "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarOutputService.java 第 76–118 行 count()（第 100 行 out = 点的 − 退的 + 出品后退）；连带 BarOrderService.java 类开头第 47–50 行的说明（“出品数照旧按点单记录数”）、/Users/man/酒吧收银系统/代码/tests/fix-brief-pending.test.mjs 第 57–72 行（断言“出品统计不变”）",
+   "problem": "用户定的第 5 件是：清台以后没出品的轮次从待办里拿掉，而且“不算进出品数（酒没做出来）”。现在只做到了从待办里拿掉。出品页、老板工作台的“出品”卡片（WorkBoss.vue 第 42、357 行）、每日小结“出了 N 份”都走 BarOutputService.count，按“点的 − 退的 + 出品后退”数，根本不看 made，所以清台时没出品的那几杯照样算进出品数。包里把“不算进出品数”理解成“made 不动”，可是没有任何一个出品数是看 made 的，这样做在界面上没有任何效果。测试 ① 还把“出品统计不变”写成了应有的结果。",
+   "scenario": "新建测试店实测（脚本 t4-output.mjs）：一桌第一轮 1 杯，点了出品；第二轮 2 杯没出品；结清并清台。结果第二轮从待办里没了，但出品页今天写“出了 3 份”，真做出来的只有 1 杯。单品排行、按人份数、小结里“出了 N 份”那句同样多算 2 杯。演示店攒着的十来个老轮次也一样，全都算在出品数里。",
+   "fix": "在 BarOutputService.count 里跳过“清台时没出品”的轮次：made=false，而且它所在的单已经不在待办链上（既不是占着桌的单，也不是顺着 next_order_id、merged_into 接到占着桌的单上的）。单品、按人、送的份数都一起跳过。两种做法：(a) 现算：把 BarOrderService.pendingOwners 开放成一个“还在待办链上的单号”方法，count 时用它判断；(b) 落库：bar_order_batch 加一栏（比如 dropped_at），clearTable 时给这张单、以及接到它的旧单上 made=false 的轮次记上，点出品时清掉，老数据用迁移脚本补，count 和 pendingBatchesOf 都按这一栏排除。改完把 fix-brief-pending ① 的断言改成“出品统计少了这几杯”，BarOrderService 开头的说明一起改。提醒：店员常常是酒做了、忘了点出品，排除以后出品数会偏少。联调报告已经把这一条列为待用户定；按用户原话应该排除，要是想保留现在的数，必须先问用户。",
+   "lens": "钱、数和并发",
+   "verdict": {
+    "verdict": "确有其事",
+    "evidence": "一、看代码\n- BarOutputService.count（第 76–118 行，第 100 行 out = 点的 − 退的 + 出品后退）完全不看 made。整个模块里读 made 的只有三处：BarOrderController（详情显示）、BarAdjustService（判断出品后退）、BarOrderService（点出品、算待办）。\n- BarOutputService 跟改之前的备份（备份/存酒退款后/代码）比一个字没改，diff 是空的。\n- 出品页、老板工作台\"今天 N 份\"（WorkBoss.vue 第 360 行，报告里写的 357 稍有偏差）、小结\"出了 N 份\"（BarDigestService 调 outputService.board）都走它。\n- 后端的说明（BarOrderService 第 49–50 行：\"不记成出品……出品数照旧按点单记录数\"）和测试 fix-brief-pending ①（第 57–72 行，断言\"出品统计不变\"）都把这几杯照算。商家端 TableDetail.vue 第 16 行的注释却写\"不算出品\"，两边对不上。\n\n二、新建测试店实测（脚本 /private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/brief/v-钱、数和并发-0/verify-output.mjs，测试店用完已删）\n- 第一桌：第一轮 1 杯金汤力点了出品，第二轮 2 杯古典没出品，然后结清并清台。第二轮从待办里没了，made 是 false，但今天出品是 3 份（古典 2、金汤力 1），按班看也是 3。\n- 第二桌：1 杯没出品，结清后单独清台。待办里没了，出品数清台前 4、清台后还是 4。\n- 第三桌：1 杯没出品，一键清台。待办里没了，出品数前后都是 5。\n- 结果：出品页写\"5 份\"（古典 3、金汤力 2），按人也是 5 份；小结写\"出了 5 份，古典最多（3 份）。\"。真正点了出品的只有 1 杯。\n\n三、只读查演示店（demo-readonly2.mjs）\n二楼酒馆 11-30 那天有 9 轮、21 杯是清了台、没出品、也没接新单的，现在全都算在 11-30 的出品数里。",
+    "note": "1. 为什么做偏了：工作流给后端的交代里写了\"出品统计不变\"，跟用户定的\"不算进出品数（酒没做出来）\"冲突。更早的规矩清单还写过\"记成已出品会改出品数\"，这句不对：made 本来就不进出品数。于是\"不算进出品数\"被理解成\"made 不动\"，在界面上一点效果都没有。\n\n2. 要不要问用户：照用户原话，这几杯应该从出品数里拿掉，不用再问。只有想保留现在的数（店员常常酒做了、忘了点出品，排除以后会少算）时，才要先问用户；那等于改用户定的事，不能自己定。\n\n3. 改的时候要注意：\n- 单品、按人、送的份数、按优惠送的、出品后退都要一起跳过这几轮（包括这几轮上的退单赠送记录）。\n- 清了台以后又点了出品的（made 变成 true），照算。\n- 接了新单、还在待办链上的旧轮次，照算。\n- 两种做法里，落库（清台时给这几轮记一笔）更准。现算（没出品、又不在待办链上就跳过）有个边：清了台的单反结账以后，直接调接口\"加单\"（不是补单），新的一轮 made=false，也不在待办链上（verify-reopen-add.mjs 实测：不在待办里），会被一起跳过。商家端桌台页只给占着桌的单开详情，界面上这条路基本只剩补单（补单直接算已出品），所以影响小。\n\n4. 改完要跟着动的：fix-brief-pending ① 的断言改成\"出品数少了这几杯\"；BarOrderService 开头的说明、规矩清单里\"会改出品数\"那句一起改。演示店 11-30 的出品数会少 21 杯，这是重新算出来的，不动数据。"
+   }
+  },
+  {
+   "severity": "小问题",
+   "where": "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarOrderService.java cancelOrder（第 169–188 行）；pendingOwners（第 824–854 行）；takeOver（第 678–692 行）",
+   "problem": "“接新单”的例外是包里自己加的：已结清没清台的桌上客人再点，旧单上没出品的几轮顺着 next_order_id 跟到新单上，因为客人还坐着。新单被撤台（status=CANCELED、open_key 清空）以后，这条链就断了：旧单那几轮不在任何占着桌的单上，从待办、“待出品 N 桌”里一起消失，桌子也变回空闲。在这个改动以前，这几轮会一直留在待办里。",
+   "scenario": "已实测（t2-clear-race.mjs 的“口子一”）：A3 已结清没清台，最后一轮还没出品；客人又点一杯，系统接出新单 Y。客人说不要了，有退单权限的店员把那杯退掉，然后点“撤台”Y。结果 A3 变成空闲，旧单那一轮从店员工作台的待办里没了，可客人还坐着等那一轮。",
+   "fix": "两种改法任选。一是撤台时先看有没有旧单的 next_order_id 指着这张单、旧单上还有没出品的轮次；有就拦下，报“A3 上一张单还有 N 轮待出品”。这一步可以在锁住这张单以后用普通读去查。二是在同一个事务里把旧单放回这张桌：open_key 设回桌号，next_order_id 清空，桌子回到“已结清没清台”。旧单的编号比新单小，要先在事务外查出旧单号，事务里按编号从小到大先锁旧单、再锁这张单，跟并台、一键清台同一个顺序，免得互相卡死。",
+   "lens": "钱、数和并发",
+   "verdict": {
+    "verdict": "确有其事",
+    "evidence": "我自己写了脚本复现了一遍：/private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/brief/v-钱、数和并发-1/takeover-cancel.mjs。用的是新建的测试店，跑完已经删掉（system_tenant.deleted=1），没碰演示店。跑的时候后端是 19:04 启动的，比模块 jar（18:56 打的包）晚；没有哪个源码文件比这个 jar 新，所以跑的就是现在这份代码。\n\n先做了一个对照：普通清台以后，那一轮从待办里拿掉了（true→false）。这说明跑的确实是改过以后的后端。\n\n正题：\n1. A3 已结清没清台，那一轮 b1 还没出品，在待办里。\n2. 客人再点一杯，系统接出新单 Y，X.next_order_id 指向 Y。这时 b1 还在待办里，桌号写 A3；Y 的 pendingBatchCount=2。\n3. 小周（有退单权限）把 Y 上那一杯退掉。Y 的 itemCount=0、status=0，所以桌台详情显示\"还没点单\"和\"撤台\"；格子上仍然有\"待出品\"（pendingBatchCount=1，就是 b1）。\n4. 阿杰（一个权限都没开）撤台 Y，code=0。撤台点两下时只写\"确认撤台\"，不像清台那样提示\"N 轮待出品\"（TableDetail.vue 第 275 行）。\n5. 撤台以后：\n   - A3 上挂的单数是 0（桌子空了）。\n   - b1 不在店员待办里了，老板\"待出品 N 桌\"的 N=0。\n   - 库里：X 是已结清（status=1）、open_key=NULL、next_order_id 还指着 Y；Y 的 status=2（撤台）、open_key=NULL；b1 的 made=0、item_count=1，也就是收了钱、没出品，但哪个待办里都看不到。\n6. 改动以前的待办写法（备份/存酒退款后 里的 getPendingBatchList：所有 made=0 且 item_count>0 的轮次）照样会列出 b1。所以\"以前一直留在待办里\"属实。\n7. A3 还能直接开给新客人（code=0）。\n8. 知道编号的话 b1 还能点出品，只是界面上找不到它了。\n\n代码上的原因：pendingOwners（第 824–854 行）只从 open_key 不空的单出发，顺着 next_order_id、merged_into 往回找。cancelOrder（第 169–188 行）里的 closeOrder 把 Y 改成撤台、清空 open_key，又不管 X，链从这里就断了。057_order_next.sql 的注释自己写着\"客人还坐着，旧单上没出品的那几轮不能跟着消失\"，撤台这条路没守住这句话。",
+    "note": "报告说得没错，就是个小问题。要出事得凑齐一串：A3 已结清没清台、最后一轮还没出品、客人再点、点的又退掉、再撤台。不过界面上这一步很顺手：退掉以后详情写着\"还没点单\"，按钮就是\"撤台\"，撤台时也不提醒还有几轮待出品。用户定的是\"清台以后才拿掉，清台前要提醒一下（'N 轮待出品 · 确认清台'）\"。这里没人点清台，也没有那句提醒，收了钱的那一轮就从待办里消失了，跟用户定的不一样，也跟代码自己定的例外（客人还坐着就接着做）对不上。\n\n\"撤台以后 A3 变空桌\"这一半以前就是这样，不是这次改出来的；这次新出的问题是那一轮从待办里不见了。\n\n改法上我推荐报告里的第二种：撤台时把旧单放回这张桌，A3 回到\"已结清没清台\"。这样以后清台照样会提醒\"N 轮待出品\"，跟用户定的规矩一致。注意两点：\n- 只在旧单还是已结清、不占桌、next_order_id 正好指着这张单的时候才放回去。旧单要是这中间被反结账过，按类开头\"已经清了台的改完也不回桌\"那条，不该放回桌上，得另外处理。\n- 锁的顺序照报告写的：事务外先查出旧单号，事务里先锁编号小的旧单，再锁这张单。\n\n第一种（直接拦住不让撤台）有个坑：那一轮要是客人走了、不做了，店员撤不了台，只能硬点\"出品\"才能过去，所以不太推荐。\n\n这一条不用用户定。"
+   }
+  },
+  {
+   "severity": "建议改",
+   "where": "/Users/man/酒吧收银系统/代码/app/src/pages/shift/index.vue 第 710–718 行（一键清台卡片）。只看平板横屏（排成平板的样子，宽 ≥900）的交班页",
+   "problem": "平板横屏时，交班页第一屏能点的东西超过 06 第 1.5 节定的 3 种。不算左上角的返回：店主看到 5 种（一键清台、改、记一笔、实点现金输入框、交班）；有交班权限、不是店主的收银员看到 4 种（一键清台、记一笔、实点现金、交班）。没加这张卡片之前分别是 4 种和 3 种，所以这个细线按钮刚好让收银员那一屏从合规变成超标。手机第一屏只有『一键清台』这一种，合规。没有交班权限的店员第一屏是一键清台、记一笔两种，记过现金支出的多一个『删』，一共 3 种，也合规。联调那边说『合规』是自己判断的，前提是把细线按钮和『交班』算成同一种按钮。",
+   "scenario": "打烊时店里还有已结清、没清台的桌，收银员在吧台平板上横着打开交班页。我新建了测试店，在 1180×820 下实测，截图在 /private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/brief/三端和界面/out/pad-shift.png（店主那一版）",
+   "fix": "先请用户看平板截图再定，二选一：一，接受现在的样子，把细线按钮和『交班』都算作『按钮』这一种；二，要严格做到 3 种以内，就照 06 第 1.5 节『次要的操作收进更多，或者点开才出现』，把『记一笔』（店主还有『改』）收起来。第二种会改动交班页原来的排法，超出这次范围，要先问用户再动手。",
+   "lens": "三端和界面",
+   "verdict": {
+    "verdict": "确有其事",
+    "evidence": "我自己建了两次测试店（跑完已删），没碰演示店。用 1180×820 打开交班页，页面确实排成平板的样子。登了店主和一个只开了交班权限的收银员，数第一屏（0 到 820 像素）里看得见、能点的东西。返回键不算；藏起来的改备用金面板也不算（它里面的\"保存\"透明度是 0）。\n\n一、打烊的样子：3 桌全结清、都没清台，没有未结的单，也没有退单、赠送这类记录。结果跟报的完全一样：\n- 有卡片时，店主 5 种（一键清台、改、记一笔、实点现金输入框、交班），收银员 4 种（一键清台、记一笔、实点现金、交班）。\n- 一键清台以后卡片没了，等于加卡片之前：店主 4 种，收银员 3 种。\n- 手机（390×844）收银员第一屏只有\"一键清台\"一种。\n跟备份 备份/存酒退款后/代码 比，模板只多了 index.vue 第 710–718 行这张卡片。第 15 行的注释只说了\"主按钮仍只有一个\"，没管\"3 种\"这条。\n\n二、报告没说到的两点：\n- 班上有没结的单时（报告自己的场景里 Q1、Q2 就没结），加卡片之前\"未结\"那几行（点了进结账页）在 736、796 像素，本来就在第一屏里，所以那时已经是店主 5 种、收银员 4 种。加了卡片，这几行被挤到 824、884，空出来的位置换成了一键清台，种类数不变。\n- 班上有一条退单时也一样：\"退单 1\"那一行明细原来在 734 像素，加卡片之前收银员就是 4 种、店主 5 种。\n所以\"收银员从合规变成超标\"只在\"全结清、没有未结、没有明细\"这种干净的打烊场景里成立。店主在任何情况下加卡片前就已经是 4 种：改和记一笔是整改 A 加的。定稿的平板交班稿 V2_PadShift 第一屏只有左边导航、实点现金和交班。\n\n三、怎么数\"种类\"：E 方案第 555 行和评审第 7 条（第 798 行）是按\"能做的事\"一样算一种，\"主按钮\"和\"更多\"算两种。这跟报告的数法一致，跟联调\"细线按钮和交班算一种按钮\"的数法不一致。联调说\"合规\"的那段判断，我在文档里没找到写下来的地方。\n\n截图：/private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/brief/v-三端和界面-0/out/ 下的 B1-pad-cashier-card.png、B1-pad-cashier-nocard.png、B2-pad-cashier-nocard.png 等。脚本是同目录下的 shift-kinds.mjs、shift-kinds-close.mjs。",
+    "note": "要用户定。\n\n06 第 1.5 节只写了\"一屏能点的种类不超过 3 种\"，没写清两件事：一是\"一屏\"指第一屏还是整页（整页数的话，手机交班页往下翻也远超 3 种）；二是\"种类\"按能做的事数，还是按按钮、链接、输入框这种样子数。照项目自己在 E 里的数法（按能做的事），平板横屏这一页没做到这次说的\"要合规\"，所以判确有其事。\n\n不过超标大半是早就有的：店主那一屏加卡片前就是 4 种；收银员只要班上有未结的单或有退单、赠送这类明细，加卡片前也已经是 4 种。这张卡片只在\"全结清、没明细\"的干净打烊场景里多出一种。\n\n建议照报告说的办：先给用户看平板截图，再让他二选一。一是接受现在这样；二是严格压到 3 种，把\"记一笔\"\"改\"收进\"更多\"或点开才出现，这样要改整改 A 定下的交班页排法，超出这件小事的范围，要先问用户。手机这一版不受影响。"
+   }
+  },
+  {
+   "severity": "小问题",
+   "where": "/Users/man/酒吧收银系统/代码/app/src/pages/pay/index.vue 第 387 行 promoLine（第 420、440 行用它在账单每一行名字下面写『熟客 9 折 −¥13.60』），和第 1380 行合计里的『优惠 · 熟客 9 折 −¥13.60』",
+   "problem": "优惠按钮下面已经照用户定的改成写规则了。但账单每一行下面那行小字还写着让了多少。单上只有一样酒时，同一个『−¥13.60』在一屏里写了两遍（账单那一行一遍、合计一遍）。这跟这次转述的『让了多少只在合计里写一次』不一致，也违反 06 第 1.5 节『同一个数，一屏只出现一次』。说明：简报原文只提到按钮下面那一处，这一行是整改 D 留下来的，不是这次改坏的。",
+   "scenario": "单上只有金汤力 × 2，用了『熟客 9 折』：账单那一行写『熟客 9 折 −¥13.60』，合计里又写『优惠 · 熟客 9 折 −¥13.60』。满减也一样，Q2 那张单两处都是『−¥30』。截图在同一个文件夹 out/ 下：phone-pay-Q1.png、pad-pay-Q1.png、phone-groupon.png",
+   "fix": "先请用户确认『只写一次』包不包括账单每一行。包括的话：对整张单都打折的优惠（不限酒款的打折、满减），账单行上不再写这行小字；只有限定了酒款的优惠（比如『欢乐时光 · 招牌 8 折』）才在那几行写，让人看出哪几样打了折。合计那一行不变。",
+   "lens": "三端和界面",
+   "verdict": {
+    "verdict": "确有其事",
+    "evidence": "1) 代码，/Users/man/酒吧收银系统/代码/app/src/pages/pay/index.vue：\n- 第 387 行 promoLine：账单上只要某一行被预设优惠让了钱（promoOff > 0），名字下面就写\"优惠名 −¥X\"。两种排法都用它：第 420 行是平时合成一行的写法，第 440 行是反结账时逐样列的写法，分别在第 1295 行、第 1275 行显示。\n- 第 1380 行：合计那块写\"优惠 · 优惠名 −¥discount\"。\n- 第 762–788 行：按钮下面已经照 12-01 的决定改成写规则（\"9 折\"）。\n- 改之前的备份 /Users/man/酒吧收银系统/备份/存酒退款后/代码/app/src/pages/pay/index.vue 第 371 行已经有 promoLine；第 759 行那时按钮下面还写钱。也就是说，单上只有一样酒时这个数原来写三遍，现在剩两遍。账单这行小字不是这次改出来的。\n\n2) 我自己复现了一遍。新建了一家测试店，跑完已删，演示店没碰。脚本：/private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/brief/v-三端和界面-1/promo-twice.mjs。做法是从后端取账，再照页面的写法拼出会显示的字：\n- A：单上只有金汤力 × 2，用熟客 9 折。账单那一行写\"熟客 9 折 −¥13.60\"，合计写\"优惠 · 熟客 9 折 −¥13.60\"。同一个数写了两遍。\n- B：金汤力 × 2 加古典 × 2，用熟客 9 折。两行分别写 −¥13.60 和 −¥15.60，合计 −¥29.20。钱数不重复，但\"熟客 9 折\"每一行都写了。\n- C：同样两样酒，用\"招牌 8 折\"（只打金汤力那一行）。账单那一行写\"招牌 8 折 −¥27.20\"，合计写\"优惠 · 招牌 8 折 −¥27.20\"。也是两遍。\n- 核对的人截的 phone-pay-Q1.png、pad-pay-Q1.png、phone-pay-Q2.png 跟上面一致（Q2 满减那张也是两处都写 −¥30）。\n\n3) 文档：\n- /Users/man/酒吧收银系统/文档/整改/简报-2026-12-01.md 第 58 行，用户看到的原话是：\"结账页上预设优惠让了多少写了两遍（按钮下面和合计里）：推荐按钮下面改回写规则（比如\"9 折\"），合计里留着\"。用户回的是\"小事照推荐\"。\n- 账单那一行的小字是另一条规矩：/Users/man/酒吧收银系统/文档/整改/待你核对的规矩.md 第 257 条，出处是 D-优惠出品业绩-方案.md 第 695 行。这条还在等用户过目，简报里没提它。\n- 06-设计规范.md 第 1.5 节第 27 行：\"同一个数、同一个状态，一屏只出现一次\"。\n- 定稿的结账稿（界面稿/定稿-2026-11-29/画板/V2_StaffPay、V2_PadPay）账单行下面没有这行小字。",
+    "note": "要用户定。\n\n确有其事指的是：账单上只有一行被优惠让了钱时（上面的 A、C），同一个金额在一屏里写两遍，违反 06 第 1.5 节。\n\n但这不算没照 12-01 的决定做。用户点头的推荐，字面上只管\"按钮下面改回写规则，合计里留着\"，这一处已经照做了。账单那行小字是整改 D 时定的第 257 条，用户还没过目，以前就有：原来这个数写三遍，这次少了一遍。进度记录里那句\"让了多少只在合计里写一次\"，范围比用户当时看到的推荐宽。简报说\"写了两遍（按钮下面和合计里）\"，漏数了账单这一处。\n\n所以要先问用户：\"只写一次\"包不包括账单每一行。问之前不要改代码：06 写明改规则先问用户，而且这等于改第 257 条。\n\n核对的人给的改法不够：只给\"限定了酒款的优惠\"留小字的话，C 那种只打到一行的情况，照样写两遍\"招牌 8 折 −¥27.20\"。\n\n可以给用户的推荐：\n- 整单打折、满减：账单行下面不写。\n- 限定了酒款的优惠：账单行下面只写优惠名（\"招牌 8 折\"），不写钱，让人看得出哪几样打了折。\n- 让了多少只在合计里写一次。"
+   }
+  }
+ ],
+ "toFix": [
+  {
+   "severity": "必须改",
+   "where": "后端 代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarOutputService.java 的 count()（/bar/output/board 的按天、按班两种看法都走它；出品页、老板工作台的出品、每日小结\"出了 N 份\"都用它）。另外 代码/tests/fix-brief-pending.test.mjs 第 57 行开始的测试 ① 把\"出品统计不变\"当成对的写死了",
+   "problem": "第 5 件用户定的是：清台以后，没出品的轮次从吧台待办里拿掉，而且\"不算进出品数（酒没做出来）\"。现在只做到了从待办里拿掉。出品统计还是按\"点的 − 退的 + 出品后退的\"来数，不看这一轮出没出品，所以酒没做出来、桌就清掉的那几杯，照样算进出品数。联调报告第 2 条自己也写了\"出品页照样算\"，等于这一半没做。",
+   "scenario": "我建了一家测试店照着走了一遍（已删）：开台，点 1 杯金汤力，不点出品，直接现金\"结清并清台\"。结果：待办里没有这一轮了，这一轮的 made 是 false；可是 /bar/output/board 今天的出品份数从 0 变成了 1（金汤力 1 份）。出品页、老板工作台的出品、按班看的出品、每日小结的\"出了 N 份\"都会把这杯算进去。演示店现在有 9 轮这种已经清了台、没出品的单，也照样算在以前那几天的出品里。",
+   "fix": "先请编排的人跟用户对一下，两条路选一条：① 照用户原话改：BarOutputService 数份数时，跳过\"没出品、又已经不在吧台待办里\"的轮次，判断跟 BarOrderService.getPendingBatches 用同一套（made=false，单子不占桌，顺着 next_order_id、merged_into 也找不到占桌的单）。这一轮后来有人点了\"出品\"，就重新算进去。同时把 fix-brief-pending ① 改成\"少了这一杯\"，按天、按班各补一条测试。要跟用户说一声：以前那几天的出品数会跟着变少（演示店那 9 轮）。② 如果用户其实就想让出品页照旧数\"点了没退的，不管做没做\"，要先跟他讲清楚现在是这么数的，他点头以后再把文档里\"不算进出品数\"这句改掉。",
+   "lens": "照用户定的做到没有",
+   "verdict": {
+    "verdict": "确有其事",
+    "evidence": "复现了，结果跟报告一致。我新建了一家测试店，跑完已删，没碰演示店。脚本是 /private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/brief/v-照用户定的做到没有-0/repro-output-cleared.mjs，输出在同一文件夹的 repro-output.txt。\n步骤和结果：\n- 开台，点 1 杯金汤力，不点出品，直接现金\"结清并清台\"。\n- 待办里这一轮没了，单子不占桌，这一轮 made 还是 false。拿掉待办这一半做到了。\n- 但 /bar/output/board 按天、按班看都是 0 → 1 份（金汤力 1）。今天的小结写\"出了 1 份，金汤力最多（1 份）。\"\n- 之后再点\"出品\"，还是 1 份。说明出品统计根本不看这一轮出没出品。\n\n代码：\n- BarOutputService.count() 第 100 行：份数 = 点的 − 退的 + 出品后退的。按天（board，第 59–63 行）和按班（boardOfShift，第 66–73 行）都是把那段时间所有轮次交给它，不看出没出品，也不看单子还占不占桌。\n- 用到这个数的地方：出品页（app pages/output/index.vue:98）、老板工作台（pages/home/index.vue:160）、小结（BarDigestService 第 190–199 行）。\n- BarOrderService 开头第 48–50 行明写\"made 不动，出品数照旧按点单记录数（BarOutputService 不看出没出品）\"。\n- 测试 fix-brief-pending.test.mjs 第 4 行写着\"出品统计照旧（不看出没出品，数不变）\"，第 57 行的测试 ① 在第 70–72 行断言\"出品统计不变\"。等于把现在的做法当成对的写死了。\n\n演示店只读查了一下（同一文件夹的 demo-readonly.mjs、demo-readonly.txt）：\n- 二楼酒馆（175）有 9 轮已经不占桌、没出品、顺着 next_order_id、merged_into 也找不到占桌单的：4405、4407–4412、8107、33814。营业日都是 2026-11-30，一共 21 份，现在都算在 11-30 的出品里。\n- 夜航船是 0 轮。",
+    "note": "要用户定。代码确实没做到\"不算进出品数\"的字面意思，但这句话本身能有两种理解，不能直接改：\n- 交给我的用户决定写的是\"不算进出品数（酒没做出来）\"，照字面，这几杯不该算进出品数。\n- 同一个工作流脚本 after-brief.js 第 55 行交代后端的却是\"第 5 件……出品统计不变\"。做的人照这句做了。\n- 这一件的来头是之前留给用户定的那一问：\"清台时要不要顺手把没出品的那一轮记成已出品（会改出品数）\"（待你核对的规矩.md 第 618 行；05 第 192 行）。所以简报第 36 行\"但不算进出品数\"可能只是\"清台时不记成已出品\"。\n- 老规矩 3c-1 写的是\"下单就算，不管做没做、结没结账\"（规矩清单-2026-11-29.md 第 505 行；第 161 行在\"照现在、不用问的\"里）。03-决策记录第 109 行也明说过，不按点了\"出品\"来算，是因为\"忘了点出品的就漏了\"。\n\n问用户之前要讲清楚两条路的后果：\n- 路①，照字面改：不点\"出品\"的店（整改 D 方案里说过有这种店），清了台的桌全都从出品数里掉出去。出品页、工作台、小结基本只剩还占着桌的。先喝后结的店点\"结清并清台\"时，酒其实早上过了，也会被扣掉。以前的数也会变，二楼酒馆 11-30 会少 21 份（9 轮）。要改的话：BarOutputService 跳过\"没出品、又不在待办里\"的轮次，判断跟 getPendingBatches、pendingCounts 用同一套，后来补点了出品的重新算进去；测试 ① 改成\"少了这一杯\"，按天、按班各补一条；3c-1 跟着改。\n- 路②，照现在：把文档里\"不算进出品数\"改成\"清台不记成已出品，出品数照旧按点单数（3c-1）\"，跟用户用大白话说一声。\n\n钱和业绩都不受影响，只关系到出品份数。"
+   }
+  },
+  {
+   "severity": "建议改",
+   "where": "商家端 代码/app/src/pages/shift/index.vue，标题下面新加的一键清台卡片（.sf-clear，按钮是 btn btn-ghost 细线胶囊）",
+   "problem": "小事 1 用户特意说了：\"交班页一屏能点的东西种类不超过 3 种（06 第 1.5 节），放哪你看着办，要合规\"。店主打烊时看的那一屏（进行中这一班的交班单，有交班权限、能看营业数的人看到的）本来能点的就有好几种：未结那几行（点进结账页）、明细的折叠头、\"改/删/记一笔/更多\"这类小字、实点现金输入框、\"交班\"主按钮、交班记录行，早就超过 3 种了。一键清台又用了这一页原来没有的样子（细线胶囊按钮），又多了一种。结果没合规。联调报告第 5 条也说这是商家端包自己判断的，没核对过。",
+   "scenario": "店主打烊时进交班页，同一屏上有：细线胶囊\"一键清台\"、银色\"交班\"、小字\"改\"\"删\"\"记一笔\"、现金输入框、能点的未结行和明细折叠头、交班记录行。按 06 第 1.5 节\"种类不超过 3 种\"去数，超了，而且是这次又多出来一种。",
+   "fix": "最少做到不多加一种：一键清台不用细线胶囊，改成这一页已经有的小字按钮样子（跟\"记一笔\"\"更多\"一样）。点两下、第一下变\"确认清台 N 桌\"、有没出品的写\"其中 N 轮待出品\"、3 秒自己恢复，这些都照旧。这样店员那一屏、未开班那一屏都不会多出新的样子。还要告诉用户：交班单这一屏从整改 A 以后就超了 3 种，光靠挪一键清台的位置合不了规，要不要把整页收一遍，由他来定。",
+   "lens": "照用户定的做到没有",
+   "verdict": {
+    "verdict": "确有其事",
+    "evidence": "【代码对比】\n备份 /Users/man/酒吧收银系统/备份/存酒退款后/代码/app/src/pages/shift/index.vue 里的交班页没有用过 btn-ghost。现在的 /Users/man/酒吧收银系统/代码/app/src/pages/shift/index.vue 第 716 行，一键清台用的是 `btn btn-ghost tap sf-clear-btn`：高 44、1px 细边、5% 白底的胶囊。\n\n这一页原来能点的样子有这些：\n- 返回键（sf-back）\n- 带箭头的行（未结 dt-row、明细折叠头 fold-head）\n- 改、删（sf-mini）：高 32 的细边胶囊，没有底色\n- 记一笔（sf-link）：带下划线的字\n- 输入框（sf-input）\n- 开班、交班（btn-silver）\n- 交班记录行（sf-hist）\n- 更多（sf-more）：满 20 班才出现\n\n文件开头的注释只核对了\"主按钮只有一个\"，没核对\"种类不超过 3 种\"。\n\n【实测】\n新建了一家测试店，用 Playwright 在 390×844 和 1180×820 两个尺寸下截图，并逐个数了能点的东西。跑完已经把店删掉（库里查过，剩 0 家）。截图在 /private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/brief/v-照用户定的做到没有-1/out/。\n\n① 店主有班（手机和平板一样）：返回、一键清台（44 高胶囊）、未结行、退单折叠头、改/删（32 高胶囊）、记一笔（下划线字）、实点现金框、交班（银色）。不算一键清台也有 6 种以上，从整改 A 起就超了。定稿 V2_StaffShift、V2_PadShift 上只有交班按钮、输入框和导航。\n\n② 有交班权限的人看\"未开班\"：返回、一键清台、备用金框、开班、交班记录行。不算返回键，改之前是备用金框、开班、记录行，正好 3 种。加上一键清台变成 4 种。这一屏是这次才超的，怎么数都超。\n\n③ 服务员：有班时是返回、一键清台、删（32 高胶囊）、记一笔；未开班时是返回、一键清台、备用金框、开班。算上返回键，两屏都是从 3 种变成 4 种。\n\n【报告里不准的两处】\n1. 报告说\"改\"\"删\"是小字，其实它们是 32 高的细边胶囊，跟一键清台是同一类，只是大一号、带一层淡底色。06 第 1.6 节写的就是\"次要的用细线框的胶囊\"。所以店主有班那一屏算不算\"又多一种\"，要看大胶囊和小胶囊算不算两种。\n2. 报告说改成\"记一笔、更多\"那种小字以后，未开班那一屏不会多出新样子，这不对。改成小字，店主有班、服务员有班两屏确实不会多一种。但未开班那一屏没有\"记一笔\"，\"更多\"要满 20 班才出现，一键清台换成什么样子都会在这一屏多出一种。",
+    "note": "问题确实有，主要是\"要合规\"没做到：\n- 有交班权限的人看\"未开班\"那一屏，原来正好 3 种，因为一键清台变成了 4 种。\n- 店主有班那一屏从整改 A 起就超了，不是这次造成的；这次又多了一个从没在这页用过的大号细线胶囊（btn-ghost）。\n\n报告给的改法要修正：\n- 改成\"记一笔\"那种小字，只能保住两张有班的屏，保不住未开班那一屏。\n- 换成这页现成的小胶囊（sf-mini，就是\"改\"\"删\"那种）也不会多出一种，而且自带红色的\"确认\"样子。但它只有 32 高，不够 06 第 5 节要求的 44×44。\n\n下面三件要用户定：\n1. \"种类\"怎么数：返回键算不算一种，大小两种胶囊算一种还是两种。\n2. 交班页要不要整页收一遍。现在店主那一屏有 6 种以上，定稿稿上只有交班按钮和输入框。\n3. 未开班那一屏要合规，就得拿掉或收起一样东西，比如把交班记录收成一个入口；还是这一屏就接受 4 种。"
+   }
+  },
+  {
+   "severity": "必须改",
+   "where": "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarOutputService.java 第 76–118 行 count()（第 100 行 out = 点的 − 退的 + 出品后退）；连带 BarOrderService.java 类开头第 47–50 行的说明（“出品数照旧按点单记录数”）、/Users/man/酒吧收银系统/代码/tests/fix-brief-pending.test.mjs 第 57–72 行（断言“出品统计不变”）",
+   "problem": "用户定的第 5 件是：清台以后没出品的轮次从待办里拿掉，而且“不算进出品数（酒没做出来）”。现在只做到了从待办里拿掉。出品页、老板工作台的“出品”卡片（WorkBoss.vue 第 42、357 行）、每日小结“出了 N 份”都走 BarOutputService.count，按“点的 − 退的 + 出品后退”数，根本不看 made，所以清台时没出品的那几杯照样算进出品数。包里把“不算进出品数”理解成“made 不动”，可是没有任何一个出品数是看 made 的，这样做在界面上没有任何效果。测试 ① 还把“出品统计不变”写成了应有的结果。",
+   "scenario": "新建测试店实测（脚本 t4-output.mjs）：一桌第一轮 1 杯，点了出品；第二轮 2 杯没出品；结清并清台。结果第二轮从待办里没了，但出品页今天写“出了 3 份”，真做出来的只有 1 杯。单品排行、按人份数、小结里“出了 N 份”那句同样多算 2 杯。演示店攒着的十来个老轮次也一样，全都算在出品数里。",
+   "fix": "在 BarOutputService.count 里跳过“清台时没出品”的轮次：made=false，而且它所在的单已经不在待办链上（既不是占着桌的单，也不是顺着 next_order_id、merged_into 接到占着桌的单上的）。单品、按人、送的份数都一起跳过。两种做法：(a) 现算：把 BarOrderService.pendingOwners 开放成一个“还在待办链上的单号”方法，count 时用它判断；(b) 落库：bar_order_batch 加一栏（比如 dropped_at），clearTable 时给这张单、以及接到它的旧单上 made=false 的轮次记上，点出品时清掉，老数据用迁移脚本补，count 和 pendingBatchesOf 都按这一栏排除。改完把 fix-brief-pending ① 的断言改成“出品统计少了这几杯”，BarOrderService 开头的说明一起改。提醒：店员常常是酒做了、忘了点出品，排除以后出品数会偏少。联调报告已经把这一条列为待用户定；按用户原话应该排除，要是想保留现在的数，必须先问用户。",
+   "lens": "钱、数和并发",
+   "verdict": {
+    "verdict": "确有其事",
+    "evidence": "一、看代码\n- BarOutputService.count（第 76–118 行，第 100 行 out = 点的 − 退的 + 出品后退）完全不看 made。整个模块里读 made 的只有三处：BarOrderController（详情显示）、BarAdjustService（判断出品后退）、BarOrderService（点出品、算待办）。\n- BarOutputService 跟改之前的备份（备份/存酒退款后/代码）比一个字没改，diff 是空的。\n- 出品页、老板工作台\"今天 N 份\"（WorkBoss.vue 第 360 行，报告里写的 357 稍有偏差）、小结\"出了 N 份\"（BarDigestService 调 outputService.board）都走它。\n- 后端的说明（BarOrderService 第 49–50 行：\"不记成出品……出品数照旧按点单记录数\"）和测试 fix-brief-pending ①（第 57–72 行，断言\"出品统计不变\"）都把这几杯照算。商家端 TableDetail.vue 第 16 行的注释却写\"不算出品\"，两边对不上。\n\n二、新建测试店实测（脚本 /private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/brief/v-钱、数和并发-0/verify-output.mjs，测试店用完已删）\n- 第一桌：第一轮 1 杯金汤力点了出品，第二轮 2 杯古典没出品，然后结清并清台。第二轮从待办里没了，made 是 false，但今天出品是 3 份（古典 2、金汤力 1），按班看也是 3。\n- 第二桌：1 杯没出品，结清后单独清台。待办里没了，出品数清台前 4、清台后还是 4。\n- 第三桌：1 杯没出品，一键清台。待办里没了，出品数前后都是 5。\n- 结果：出品页写\"5 份\"（古典 3、金汤力 2），按人也是 5 份；小结写\"出了 5 份，古典最多（3 份）。\"。真正点了出品的只有 1 杯。\n\n三、只读查演示店（demo-readonly2.mjs）\n二楼酒馆 11-30 那天有 9 轮、21 杯是清了台、没出品、也没接新单的，现在全都算在 11-30 的出品数里。",
+    "note": "1. 为什么做偏了：工作流给后端的交代里写了\"出品统计不变\"，跟用户定的\"不算进出品数（酒没做出来）\"冲突。更早的规矩清单还写过\"记成已出品会改出品数\"，这句不对：made 本来就不进出品数。于是\"不算进出品数\"被理解成\"made 不动\"，在界面上一点效果都没有。\n\n2. 要不要问用户：照用户原话，这几杯应该从出品数里拿掉，不用再问。只有想保留现在的数（店员常常酒做了、忘了点出品，排除以后会少算）时，才要先问用户；那等于改用户定的事，不能自己定。\n\n3. 改的时候要注意：\n- 单品、按人、送的份数、按优惠送的、出品后退都要一起跳过这几轮（包括这几轮上的退单赠送记录）。\n- 清了台以后又点了出品的（made 变成 true），照算。\n- 接了新单、还在待办链上的旧轮次，照算。\n- 两种做法里，落库（清台时给这几轮记一笔）更准。现算（没出品、又不在待办链上就跳过）有个边：清了台的单反结账以后，直接调接口\"加单\"（不是补单），新的一轮 made=false，也不在待办链上（verify-reopen-add.mjs 实测：不在待办里），会被一起跳过。商家端桌台页只给占着桌的单开详情，界面上这条路基本只剩补单（补单直接算已出品），所以影响小。\n\n4. 改完要跟着动的：fix-brief-pending ① 的断言改成\"出品数少了这几杯\"；BarOrderService 开头的说明、规矩清单里\"会改出品数\"那句一起改。演示店 11-30 的出品数会少 21 杯，这是重新算出来的，不动数据。"
+   }
+  },
+  {
+   "severity": "小问题",
+   "where": "/Users/man/酒吧收银系统/代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/BarOrderService.java cancelOrder（第 169–188 行）；pendingOwners（第 824–854 行）；takeOver（第 678–692 行）",
+   "problem": "“接新单”的例外是包里自己加的：已结清没清台的桌上客人再点，旧单上没出品的几轮顺着 next_order_id 跟到新单上，因为客人还坐着。新单被撤台（status=CANCELED、open_key 清空）以后，这条链就断了：旧单那几轮不在任何占着桌的单上，从待办、“待出品 N 桌”里一起消失，桌子也变回空闲。在这个改动以前，这几轮会一直留在待办里。",
+   "scenario": "已实测（t2-clear-race.mjs 的“口子一”）：A3 已结清没清台，最后一轮还没出品；客人又点一杯，系统接出新单 Y。客人说不要了，有退单权限的店员把那杯退掉，然后点“撤台”Y。结果 A3 变成空闲，旧单那一轮从店员工作台的待办里没了，可客人还坐着等那一轮。",
+   "fix": "两种改法任选。一是撤台时先看有没有旧单的 next_order_id 指着这张单、旧单上还有没出品的轮次；有就拦下，报“A3 上一张单还有 N 轮待出品”。这一步可以在锁住这张单以后用普通读去查。二是在同一个事务里把旧单放回这张桌：open_key 设回桌号，next_order_id 清空，桌子回到“已结清没清台”。旧单的编号比新单小，要先在事务外查出旧单号，事务里按编号从小到大先锁旧单、再锁这张单，跟并台、一键清台同一个顺序，免得互相卡死。",
+   "lens": "钱、数和并发",
+   "verdict": {
+    "verdict": "确有其事",
+    "evidence": "我自己写了脚本复现了一遍：/private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/brief/v-钱、数和并发-1/takeover-cancel.mjs。用的是新建的测试店，跑完已经删掉（system_tenant.deleted=1），没碰演示店。跑的时候后端是 19:04 启动的，比模块 jar（18:56 打的包）晚；没有哪个源码文件比这个 jar 新，所以跑的就是现在这份代码。\n\n先做了一个对照：普通清台以后，那一轮从待办里拿掉了（true→false）。这说明跑的确实是改过以后的后端。\n\n正题：\n1. A3 已结清没清台，那一轮 b1 还没出品，在待办里。\n2. 客人再点一杯，系统接出新单 Y，X.next_order_id 指向 Y。这时 b1 还在待办里，桌号写 A3；Y 的 pendingBatchCount=2。\n3. 小周（有退单权限）把 Y 上那一杯退掉。Y 的 itemCount=0、status=0，所以桌台详情显示\"还没点单\"和\"撤台\"；格子上仍然有\"待出品\"（pendingBatchCount=1，就是 b1）。\n4. 阿杰（一个权限都没开）撤台 Y，code=0。撤台点两下时只写\"确认撤台\"，不像清台那样提示\"N 轮待出品\"（TableDetail.vue 第 275 行）。\n5. 撤台以后：\n   - A3 上挂的单数是 0（桌子空了）。\n   - b1 不在店员待办里了，老板\"待出品 N 桌\"的 N=0。\n   - 库里：X 是已结清（status=1）、open_key=NULL、next_order_id 还指着 Y；Y 的 status=2（撤台）、open_key=NULL；b1 的 made=0、item_count=1，也就是收了钱、没出品，但哪个待办里都看不到。\n6. 改动以前的待办写法（备份/存酒退款后 里的 getPendingBatchList：所有 made=0 且 item_count>0 的轮次）照样会列出 b1。所以\"以前一直留在待办里\"属实。\n7. A3 还能直接开给新客人（code=0）。\n8. 知道编号的话 b1 还能点出品，只是界面上找不到它了。\n\n代码上的原因：pendingOwners（第 824–854 行）只从 open_key 不空的单出发，顺着 next_order_id、merged_into 往回找。cancelOrder（第 169–188 行）里的 closeOrder 把 Y 改成撤台、清空 open_key，又不管 X，链从这里就断了。057_order_next.sql 的注释自己写着\"客人还坐着，旧单上没出品的那几轮不能跟着消失\"，撤台这条路没守住这句话。",
+    "note": "报告说得没错，就是个小问题。要出事得凑齐一串：A3 已结清没清台、最后一轮还没出品、客人再点、点的又退掉、再撤台。不过界面上这一步很顺手：退掉以后详情写着\"还没点单\"，按钮就是\"撤台\"，撤台时也不提醒还有几轮待出品。用户定的是\"清台以后才拿掉，清台前要提醒一下（'N 轮待出品 · 确认清台'）\"。这里没人点清台，也没有那句提醒，收了钱的那一轮就从待办里消失了，跟用户定的不一样，也跟代码自己定的例外（客人还坐着就接着做）对不上。\n\n\"撤台以后 A3 变空桌\"这一半以前就是这样，不是这次改出来的；这次新出的问题是那一轮从待办里不见了。\n\n改法上我推荐报告里的第二种：撤台时把旧单放回这张桌，A3 回到\"已结清没清台\"。这样以后清台照样会提醒\"N 轮待出品\"，跟用户定的规矩一致。注意两点：\n- 只在旧单还是已结清、不占桌、next_order_id 正好指着这张单的时候才放回去。旧单要是这中间被反结账过，按类开头\"已经清了台的改完也不回桌\"那条，不该放回桌上，得另外处理。\n- 锁的顺序照报告写的：事务外先查出旧单号，事务里先锁编号小的旧单，再锁这张单。\n\n第一种（直接拦住不让撤台）有个坑：那一轮要是客人走了、不做了，店员撤不了台，只能硬点\"出品\"才能过去，所以不太推荐。\n\n这一条不用用户定。"
+   }
+  },
+  {
+   "severity": "建议改",
+   "where": "/Users/man/酒吧收银系统/代码/app/src/pages/shift/index.vue 第 710–718 行（一键清台卡片）。只看平板横屏（排成平板的样子，宽 ≥900）的交班页",
+   "problem": "平板横屏时，交班页第一屏能点的东西超过 06 第 1.5 节定的 3 种。不算左上角的返回：店主看到 5 种（一键清台、改、记一笔、实点现金输入框、交班）；有交班权限、不是店主的收银员看到 4 种（一键清台、记一笔、实点现金、交班）。没加这张卡片之前分别是 4 种和 3 种，所以这个细线按钮刚好让收银员那一屏从合规变成超标。手机第一屏只有『一键清台』这一种，合规。没有交班权限的店员第一屏是一键清台、记一笔两种，记过现金支出的多一个『删』，一共 3 种，也合规。联调那边说『合规』是自己判断的，前提是把细线按钮和『交班』算成同一种按钮。",
+   "scenario": "打烊时店里还有已结清、没清台的桌，收银员在吧台平板上横着打开交班页。我新建了测试店，在 1180×820 下实测，截图在 /private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/brief/三端和界面/out/pad-shift.png（店主那一版）",
+   "fix": "先请用户看平板截图再定，二选一：一，接受现在的样子，把细线按钮和『交班』都算作『按钮』这一种；二，要严格做到 3 种以内，就照 06 第 1.5 节『次要的操作收进更多，或者点开才出现』，把『记一笔』（店主还有『改』）收起来。第二种会改动交班页原来的排法，超出这次范围，要先问用户再动手。",
+   "lens": "三端和界面",
+   "verdict": {
+    "verdict": "确有其事",
+    "evidence": "我自己建了两次测试店（跑完已删），没碰演示店。用 1180×820 打开交班页，页面确实排成平板的样子。登了店主和一个只开了交班权限的收银员，数第一屏（0 到 820 像素）里看得见、能点的东西。返回键不算；藏起来的改备用金面板也不算（它里面的\"保存\"透明度是 0）。\n\n一、打烊的样子：3 桌全结清、都没清台，没有未结的单，也没有退单、赠送这类记录。结果跟报的完全一样：\n- 有卡片时，店主 5 种（一键清台、改、记一笔、实点现金输入框、交班），收银员 4 种（一键清台、记一笔、实点现金、交班）。\n- 一键清台以后卡片没了，等于加卡片之前：店主 4 种，收银员 3 种。\n- 手机（390×844）收银员第一屏只有\"一键清台\"一种。\n跟备份 备份/存酒退款后/代码 比，模板只多了 index.vue 第 710–718 行这张卡片。第 15 行的注释只说了\"主按钮仍只有一个\"，没管\"3 种\"这条。\n\n二、报告没说到的两点：\n- 班上有没结的单时（报告自己的场景里 Q1、Q2 就没结），加卡片之前\"未结\"那几行（点了进结账页）在 736、796 像素，本来就在第一屏里，所以那时已经是店主 5 种、收银员 4 种。加了卡片，这几行被挤到 824、884，空出来的位置换成了一键清台，种类数不变。\n- 班上有一条退单时也一样：\"退单 1\"那一行明细原来在 734 像素，加卡片之前收银员就是 4 种、店主 5 种。\n所以\"收银员从合规变成超标\"只在\"全结清、没有未结、没有明细\"这种干净的打烊场景里成立。店主在任何情况下加卡片前就已经是 4 种：改和记一笔是整改 A 加的。定稿的平板交班稿 V2_PadShift 第一屏只有左边导航、实点现金和交班。\n\n三、怎么数\"种类\"：E 方案第 555 行和评审第 7 条（第 798 行）是按\"能做的事\"一样算一种，\"主按钮\"和\"更多\"算两种。这跟报告的数法一致，跟联调\"细线按钮和交班算一种按钮\"的数法不一致。联调说\"合规\"的那段判断，我在文档里没找到写下来的地方。\n\n截图：/private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/brief/v-三端和界面-0/out/ 下的 B1-pad-cashier-card.png、B1-pad-cashier-nocard.png、B2-pad-cashier-nocard.png 等。脚本是同目录下的 shift-kinds.mjs、shift-kinds-close.mjs。",
+    "note": "要用户定。\n\n06 第 1.5 节只写了\"一屏能点的种类不超过 3 种\"，没写清两件事：一是\"一屏\"指第一屏还是整页（整页数的话，手机交班页往下翻也远超 3 种）；二是\"种类\"按能做的事数，还是按按钮、链接、输入框这种样子数。照项目自己在 E 里的数法（按能做的事），平板横屏这一页没做到这次说的\"要合规\"，所以判确有其事。\n\n不过超标大半是早就有的：店主那一屏加卡片前就是 4 种；收银员只要班上有未结的单或有退单、赠送这类明细，加卡片前也已经是 4 种。这张卡片只在\"全结清、没明细\"的干净打烊场景里多出一种。\n\n建议照报告说的办：先给用户看平板截图，再让他二选一。一是接受现在这样；二是严格压到 3 种，把\"记一笔\"\"改\"收进\"更多\"或点开才出现，这样要改整改 A 定下的交班页排法，超出这件小事的范围，要先问用户。手机这一版不受影响。"
+   }
+  },
+  {
+   "severity": "小问题",
+   "where": "/Users/man/酒吧收银系统/代码/app/src/pages/pay/index.vue 第 387 行 promoLine（第 420、440 行用它在账单每一行名字下面写『熟客 9 折 −¥13.60』），和第 1380 行合计里的『优惠 · 熟客 9 折 −¥13.60』",
+   "problem": "优惠按钮下面已经照用户定的改成写规则了。但账单每一行下面那行小字还写着让了多少。单上只有一样酒时，同一个『−¥13.60』在一屏里写了两遍（账单那一行一遍、合计一遍）。这跟这次转述的『让了多少只在合计里写一次』不一致，也违反 06 第 1.5 节『同一个数，一屏只出现一次』。说明：简报原文只提到按钮下面那一处，这一行是整改 D 留下来的，不是这次改坏的。",
+   "scenario": "单上只有金汤力 × 2，用了『熟客 9 折』：账单那一行写『熟客 9 折 −¥13.60』，合计里又写『优惠 · 熟客 9 折 −¥13.60』。满减也一样，Q2 那张单两处都是『−¥30』。截图在同一个文件夹 out/ 下：phone-pay-Q1.png、pad-pay-Q1.png、phone-groupon.png",
+   "fix": "先请用户确认『只写一次』包不包括账单每一行。包括的话：对整张单都打折的优惠（不限酒款的打折、满减），账单行上不再写这行小字；只有限定了酒款的优惠（比如『欢乐时光 · 招牌 8 折』）才在那几行写，让人看出哪几样打了折。合计那一行不变。",
+   "lens": "三端和界面",
+   "verdict": {
+    "verdict": "确有其事",
+    "evidence": "1) 代码，/Users/man/酒吧收银系统/代码/app/src/pages/pay/index.vue：\n- 第 387 行 promoLine：账单上只要某一行被预设优惠让了钱（promoOff > 0），名字下面就写\"优惠名 −¥X\"。两种排法都用它：第 420 行是平时合成一行的写法，第 440 行是反结账时逐样列的写法，分别在第 1295 行、第 1275 行显示。\n- 第 1380 行：合计那块写\"优惠 · 优惠名 −¥discount\"。\n- 第 762–788 行：按钮下面已经照 12-01 的决定改成写规则（\"9 折\"）。\n- 改之前的备份 /Users/man/酒吧收银系统/备份/存酒退款后/代码/app/src/pages/pay/index.vue 第 371 行已经有 promoLine；第 759 行那时按钮下面还写钱。也就是说，单上只有一样酒时这个数原来写三遍，现在剩两遍。账单这行小字不是这次改出来的。\n\n2) 我自己复现了一遍。新建了一家测试店，跑完已删，演示店没碰。脚本：/private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/brief/v-三端和界面-1/promo-twice.mjs。做法是从后端取账，再照页面的写法拼出会显示的字：\n- A：单上只有金汤力 × 2，用熟客 9 折。账单那一行写\"熟客 9 折 −¥13.60\"，合计写\"优惠 · 熟客 9 折 −¥13.60\"。同一个数写了两遍。\n- B：金汤力 × 2 加古典 × 2，用熟客 9 折。两行分别写 −¥13.60 和 −¥15.60，合计 −¥29.20。钱数不重复，但\"熟客 9 折\"每一行都写了。\n- C：同样两样酒，用\"招牌 8 折\"（只打金汤力那一行）。账单那一行写\"招牌 8 折 −¥27.20\"，合计写\"优惠 · 招牌 8 折 −¥27.20\"。也是两遍。\n- 核对的人截的 phone-pay-Q1.png、pad-pay-Q1.png、phone-pay-Q2.png 跟上面一致（Q2 满减那张也是两处都写 −¥30）。\n\n3) 文档：\n- /Users/man/酒吧收银系统/文档/整改/简报-2026-12-01.md 第 58 行，用户看到的原话是：\"结账页上预设优惠让了多少写了两遍（按钮下面和合计里）：推荐按钮下面改回写规则（比如\"9 折\"），合计里留着\"。用户回的是\"小事照推荐\"。\n- 账单那一行的小字是另一条规矩：/Users/man/酒吧收银系统/文档/整改/待你核对的规矩.md 第 257 条，出处是 D-优惠出品业绩-方案.md 第 695 行。这条还在等用户过目，简报里没提它。\n- 06-设计规范.md 第 1.5 节第 27 行：\"同一个数、同一个状态，一屏只出现一次\"。\n- 定稿的结账稿（界面稿/定稿-2026-11-29/画板/V2_StaffPay、V2_PadPay）账单行下面没有这行小字。",
+    "note": "要用户定。\n\n确有其事指的是：账单上只有一行被优惠让了钱时（上面的 A、C），同一个金额在一屏里写两遍，违反 06 第 1.5 节。\n\n但这不算没照 12-01 的决定做。用户点头的推荐，字面上只管\"按钮下面改回写规则，合计里留着\"，这一处已经照做了。账单那行小字是整改 D 时定的第 257 条，用户还没过目，以前就有：原来这个数写三遍，这次少了一遍。进度记录里那句\"让了多少只在合计里写一次\"，范围比用户当时看到的推荐宽。简报说\"写了两遍（按钮下面和合计里）\"，漏数了账单这一处。\n\n所以要先问用户：\"只写一次\"包不包括账单每一行。问之前不要改代码：06 写明改规则先问用户，而且这等于改第 257 条。\n\n核对的人给的改法不够：只给\"限定了酒款的优惠\"留小字的话，C 那种只打到一行的情况，照样写两遍\"招牌 8 折 −¥27.20\"。\n\n可以给用户的推荐：\n- 整单打折、满减：账单行下面不写。\n- 限定了酒款的优惠：账单行下面只写优惠名（\"招牌 8 折\"），不写钱，让人看得出哪几样打了折。\n- 让了多少只在合计里写一次。"
+   }
+  }
+ ],
+ "fix": {
+  "handled": [
+   {
+    "where": "后端 BarOutputService.count()（出品页、老板工作台的出品、小结\"出了 N 份\"都用它）；tests/fix-brief-pending.test.mjs 测试 ①",
+    "outcome": "没改，要用户定",
+    "note": "核实属实：清台以后没出品的轮次只从待办里拿掉了，出品数还是照\"点的 − 退的 + 出品后退\"算（规矩 3c-1，用户 11-30 定的\"照现在\"）。所以清了台、没点过出品的几杯照样算进出品数；演示店二楼酒馆 11-30 有 9 轮 21 杯是这种。\n没改代码，原因有三：\n- 简报第 5 件\"但不算进出品数\"是接着 A 留下的问题\"记成已出品会改出品数\"写的，而那个前提说错了：made 不影响出品数。\n- 照字面改就推翻了 3c-1：不点\"出品\"的店，清了台的桌会全从出品数里掉出去，跟 03 决策记录里\"按点了出品算会漏\"的理由正好相反。\n- 两位核实的人，一个说要问用户，一个说想保留现在的数就得先问。\n所以写进 forUser 第 1 条。\n顺手把商家端三处写\"不算出品\"的注释改准了（TableDetail.vue 开头，pages/shift/index.vue 开头和\"清了就从待办里拿掉\"那一行），改成\"不记成出品，出品页份数照旧按点单数\"。后端 BarOrderService 开头和测试 ① 本来就是照现在的做法写的，没动。\n用户要是选\"扣掉\"，要改这些：BarOutputService.count 跳过 made=false 且不在待办链上的轮次（单品、按人、送的、出品后退一起跳过，后来补点了出品的再算回来）；测试 ① 改断言，按天、按班各补一条；3c-1 和文档跟着改。"
+   },
+   {
+    "where": "商家端 app/src/pages/shift/index.vue 第 710–718 行，一键清台卡片（手机）",
+    "outcome": "没改，要用户定",
+    "note": "核实属实，但光改一键清台的样子合不了规。\n- 按\"能做的事\"数，一键清台做成什么样都是多一种。有交班权限的人看\"未开班\"那一屏，原来是备用金、开班、交班记录，正好 3 种，加上它变成 4 种。\n- 店主有班那一屏，从整改 A 起就有 6 种左右。\n- 报告给的改法是改成\"记一笔\"那种小字，保不住未开班那一屏。换成\"改\"\"删\"那种小胶囊，又只有 32 高，够不上 06 第 5 节要的 44×44。\n- 现在用的 btn-ghost 就是 06 第 1.6 节写的\"次要的用细线框的胶囊\"，跟\"改\"\"删\"是同一类，只是大一号。\n要合规只能动整改 A 定下的交班页排法，超出这件小事，写进 forUser 第 2 条。"
+   },
+   {
+    "where": "BarOutputService.java 第 76–118 行 count()；BarOrderService 开头第 47–50 行；fix-brief-pending.test.mjs 第 57–72 行",
+    "outcome": "没改，要用户定",
+    "note": "跟第 1 条是同一件事，等用户在 forUser 第 1 条里选。\n用户要是选\"扣掉\"：核实的人给的\"现算\"做法有个漏洞——清了台的单反结账后直接调接口加单，新的那一轮也会被一起跳过。所以推荐用\"清台时给这几轮记一笔\"的落库做法，要加一栏，再写一个补老数据的建表脚本。"
+   },
+   {
+    "where": "后端 BarOrderService.cancelOrder（撤台）、新加 backOnTable；BarOrderController /cancel 的说明；tests/fix-brief-pending.test.mjs 新加 ⑥ ⑦",
+    "outcome": "改了",
+    "note": "照核实推荐的第二种改法：撤台时，这张单要是已结清的桌上客人再点时接出来的（旧单的 next_order_id 指着它），就退回到接新单之前。\n- 旧单回到桌上，还是已结清、没清台：open_key、桌号写这张单现在的桌，next_order_id 和清台记录清空。\n- 旧单上没出品的那几轮照旧在待办里，清台时再提醒\"N 轮待出品\"、再拿掉。\n- 只有旧单还是已结清、不占桌、next_order_id 正好指着这张单时才放回去；中间被反结账过的不放。\n- 接了新单又换过桌的，旧单回到客人现在坐的那张桌。\n锁的顺序：事务外先查出旧单号，事务里先锁旧单（编号小）、再锁这张单，跟并台、一键清台同一个顺序。cancelOrder 改成用 transactionTemplate，一个事务做完、只写数据库，守住了死锁自动重做那条规矩。没加新错误码，也没加建表脚本。\n没选\"拦住不让撤台\"：客人走了、酒不做了的时候，店员会撤不了台。\n测试：⑥ 撤台后旧单回桌、待办还在、直接开台被拦、再点照样接新单、结清并清台才拿掉；⑦ 换过桌的回到新桌，普通撤台照旧空出来。\n行为变了，这是 Claude 定的：已结清的桌上客人再点、又全退掉撤台以后，桌子回到\"已结清\"（原来会变空闲）。请改文档的人写进《待你核对的规矩》末尾，再改 02 和 CLAUDE.md 的说明。"
+   },
+   {
+    "where": "商家端 pages/shift/index.vue 第 710–718 行，平板横屏的交班页",
+    "outcome": "没改，要用户定",
+    "note": "核实属实，跟第 2 条是同一件事，一并写进 forUser 第 2 条。\n- 平板横屏上，收银员打烊、桌全结清的那一屏，从 3 种变成 4 种：一键清台、记一笔、实点现金、交班。\n- 店主那一屏，加卡片之前就已经 4 种。\n- 班上有没结的单、或者有退单明细时，收银员那一屏加卡片之前也已经 4 种。\n手机版不另外处理。"
+   },
+   {
+    "where": "商家端 pages/pay/index.vue 第 387 行 promoLine（账单每一行下面\"熟客 9 折 −¥13.60\"），第 1380 行合计",
+    "outcome": "没改，要用户定",
+    "note": "核实属实：单上只有一行被预设优惠让了钱时，同一个金额在账单那一行和合计里各写一遍，违反 06 第 1.5 节\"同一个数一屏只出现一次\"。\n但这不算没照小事 7 做：\n- 用户点头的推荐只说\"按钮下面改回写规则，合计里留着\"，按钮下面已经改了。\n- 账单那一行的小字是整改 D 定的第 257 条，用户还没过目。以前这个数写三遍，现在剩两遍。\n要去掉它就等于改第 257 条，06 写明改规则要先问用户，所以没改，写进 forUser 第 3 条。"
+   }
+  ],
+  "forUser": [
+   "出品数（第 5 件）：\"清了台、没点过出品的那几杯不算进出品数\"，现在只做到了从吧台待办里拿掉。出品页、老板工作台的出品、每日小结的\"出了 N 份\"还是照旧把这几杯算进去。原因是出品数一直按\"点了没退就算，不管点没点出品\"来数（你 11-30 照现在定的规矩 3c-1）。简报里那句\"不算进出品数\"，是我们当时以为点不点\"出品\"会影响出品数，写偏了。要你定：A（推荐）出品数照旧按点单数，只把文档里那句改成\"清台不记成已出品，出品数照旧\"。理由：很多店不点\"出品\"，真扣掉的话，清了台的桌都会从出品数里掉出去；先喝后结的店点\"结清并清台\"时，酒其实早就上过了，也会被扣掉。B 照字面扣掉：清了台、没点过出品的不算，后来补点了出品再算回来；以前的数也会跟着变，演示店 11-30 会少 21 杯。两种都不影响钱和业绩。",
+   "交班页\"一屏能点的不超过 3 种\"：一键清台放在标题下面，只在有已结清、没清台的桌时才出现，清完就没了。按\"能做的事\"一样算一种来数，有两屏从 3 种变成了 4 种：一是有交班权限的人看\"未开班\"（备用金、开班、交班记录，再加一键清台）；二是平板横屏上收银员打烊、桌全结清的那一屏（记一笔、实点现金、交班，再加一键清台）。店主有班那一屏从整改 A 起就有 6 种左右（改、记一笔、实点现金、交班、未结、明细），光挪一键清台的位置合不了规。要你定：A（推荐）先照现在，把\"按钮\"算一种（一键清台和开班、交班都是按钮），交班页整页收一遍，等你看交班页截图时一起定；B 现在就严格收到 3 种：把\"记一笔\"\"改\"收进\"更多\"，交班记录收成一个入口，这会改动整改 A 定下的交班页排法。截图在 /private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/brief/v-照用户定的做到没有-1/out/（手机）和 /private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/brief/v-三端和界面-0/out/（平板）。",
+   "结账页的预设优惠：按钮下面已经照你说的改成写规则（\"9 折\"\"满 300 减 30\"）。但账单每一行名字下面还有一行小字写让了多少，比如\"熟客 9 折 −¥13.60\"，这是整改 D 定的第 257 条，你还没过目。单上只有一样酒时，同一个 −¥13.60 跟合计里的\"优惠 · 熟客 9 折 −¥13.60\"写了两遍，\"让了多少只写一次\"没做到。推荐：账单行下面只写优惠名、不写钱，而且只有限定了几款酒的优惠才写（让人看出哪几样打了折），整单打折、满减的不写；让了多少只在合计里写一次。照推荐改的话，第 257 条跟着改。截图：/private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/brief/三端和界面/out/phone-pay-Q1.png、/private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/brief/三端和界面/out/pad-pay-Q1.png。",
+   "（只需过目）修毛病时 Claude 定了一条新规矩：已结清的桌上客人又点了酒，点的又全退掉、撤了台，现在桌子会回到\"已结清\"（原来会变空闲），没出品的那一轮照旧挂在待办里，清台时再提醒、再拿掉。不这样的话，客人付了钱、还没做的那一轮会从吧台待办里悄悄没了。"
+  ],
+  "testsTotal": 488,
+  "testsPassed": 488,
+  "allGreen": true,
+  "problems": [
+   "没处理的一种极少见情况：客人接出来的新单先被并到别的桌上，那张桌再把酒全退掉、撤台，旧单上没出品的那几轮照样会从待办里消失。现在只认旧单直接指着的那张新单，不顺着并台去找。",
+   "最后的检查都过了：\n- 后端用 restart-backend.sh --build 重新构建并重启，数据库结构已是最新。\n- node --test tests/ 连跑两遍，都是 488 条全过；测试店都已删掉。\n- 商家端类型检查 0 错。\n- 小程序能编译。\n- App 只在本机编译，产物放在 scratchpad/fix-build/app，没有云打包；编出来的 manifest 里四个方向都开着。\n- 店铺后台 views/shop、api/bar、config/axios 都是 0 错；另有 9 个错在底座自带的页面里（ai1、bpm、iot、mes、pms），原来就有。\n- 演示店的数据没动。"
+  ]
+ },
+ "walk": {
+  "screenshots": [
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-桌台-phone.jpg",
+    "what": "测试店桌台页（手机）：开着的桌写应收，A1 ¥174.60（熟客 9 折）、A2 ¥1,300（减免 48）、B1 ¥140（9 折再抹零）、B2 ¥94（扣团购优惠 42）；已结清的 A4–A6 同一个写法；顶上待出品 3"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-桌台-pad.jpg",
+    "what": "同一家店的平板桌台页，格子数一样，右栏 A1 还差 ¥174.60"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-换桌并台选桌-phone.jpg",
+    "what": "换桌并台选桌面板（手机）：A2 ¥1,300、A3 ¥157、B1 ¥140、B2 ¥94 写应收，已结清的灰着"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-换桌并台选桌-pad.jpg",
+    "what": "换桌并台选桌面板（平板，屏幕中间）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-结账-预设优惠写规则-phone.jpg",
+    "what": "结账页（手机）：优惠按钮下面写规则（9 折 / 满 300 减 30 / 送金汤力 1 杯 / 招牌 8 折 · 20:00–23:30），合计里只写一次 −¥19.40"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-结账-优惠够不上点一下写原因-phone.jpg",
+    "what": "点灰着的满额立减，下面写还差 ¥106 才满 300"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-结账-收款面板团购券按钮-phone.jpg",
+    "what": "收款面板按钮：现金 / 团购券 / 收款码"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-团购券面板-phone.jpg",
+    "what": "团购券面板（手机）：标题写团购券，单上的双人特调、58 代 100、手填"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-结账-预设优惠写规则和团购券按钮-pad.jpg",
+    "what": "结账页（平板）：优惠按钮一排都写规则，右栏现金 / 团购券 / 收款码"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-团购券面板-pad.jpg",
+    "what": "团购券面板（平板，屏幕中间），标题团购券"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-演示店-结账-预设优惠写规则-phone.jpg",
+    "what": "演示店 A1 结账页（只打开看）：五条优惠写规则，满 300 减 30 只一行，已送的生日赠饮写已送"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-演示店-结账-预设优惠写规则-pad.jpg",
+    "what": "演示店 A1 结账页（平板，只看）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-交班页一键清台-phone.jpg",
+    "what": "交班页（店主手机）：待清台 3 桌 / A4、A5、A6 / 一键清台"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-交班页一键清台-第一下-phone.jpg",
+    "what": "点第一下：按钮变淡红的确认清台 3 桌，小字换成红的其中 1 轮待出品"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-交班页一键清台-第一下-pad.jpg",
+    "what": "平板交班页点第一下，卡片铺满一行，主按钮仍只有交班"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-交班页一键清台-清完-phone.jpg",
+    "what": "点第二下以后卡片没了，班次没变"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-交班页一键清台-服务员-phone.jpg",
+    "what": "没有交班权限的服务员也有一键清台（待清台 2 桌）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-交班页一键清台-服务员-第一下-phone.jpg",
+    "what": "服务员点第一下：确认清台 2 桌 / 其中 1 轮待出品"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-清台前-店员工作台待办-phone.jpg",
+    "what": "清台前店员待办：A1、A3、A5 三轮"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-清台后-店员工作台待办-phone.jpg",
+    "what": "清台后店员待办只剩 A1、A3（A5 那一轮拿掉了）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-清台前-老板工作台待办-phone.jpg",
+    "what": "清台前老板待办：待出品 3 桌 A1、A3、A5（下面出品今天 18 份）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-清台后-老板工作台待办-phone.jpg",
+    "what": "清台后老板待办：待出品 2 桌 A1、A3（出品仍写今天 18 份）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-清台后-桌台-phone.jpg",
+    "what": "清台后桌台页：顶上待出品 2，A4–A6 空闲"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-清台后-工作台待办-pad.jpg",
+    "what": "清台后平板工作台（店员版）待办只剩 A1、A3"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-演示店-店员工作台待办-phone.jpg",
+    "what": "演示店小周工作台（只登录看）：待办只剩占着桌的 A1–A3 三轮加存酒到期，以前清了台的老轮次不显示了"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-超过7天-桌台详情无存酒-phone.jpg",
+    "what": "超过 7 天的 A6：桌台详情右上角只有反结账，没有存酒、更多"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-7天内-桌台详情有存酒-phone.jpg",
+    "what": "对照：今天结的 A4 右上角有更多（存酒、反结账）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-超过7天-结账页无存酒-phone.jpg",
+    "what": "A6 结账页账单上没有存酒"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-7天内-结账页有存酒-phone.jpg",
+    "what": "对照：A4 结账页账单右上角有存酒"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-超过7天-桌台详情无存酒-pad.jpg",
+    "what": "平板 A6 详情右上角只有反结账"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-后台酒单-desk.jpg",
+    "what": "演示店店铺后台酒单页（只看），左下角陈老板 店主，右边改密码 / 退出"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-后台左下角改密码入口-局部-desk.jpg",
+    "what": "左下角放大：改密码、退出两行小字靠右"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-后台修改密码页-desk.jpg",
+    "what": "点改密码进的页：标题修改密码，底下返回（测试店，没提交）"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-后台平台进店左下角只有退出-desk.jpg",
+    "what": "平台进演示店（只读）：没有改的按钮，左下角只有退出"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-后台平台进店左下角只有退出-局部-desk.jpg",
+    "what": "平台进店左下角放大：平台 · 只读，只有退出"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-后台酒单-超过200款最后一页-desk.jpg",
+    "what": "205 款的测试店：顶上 205 款 · 在售 205，第 26/26 页有特调 201–205"
+   },
+   {
+    "file": "/Users/man/酒吧收银系统/界面稿/开发截图/简报后-每日小结-反结账冲回分开写-phone.jpg",
+    "what": "小事 6：今日小结写打折 6.80 元，反结账冲回打折 13.60 元，团购优惠 42 元，反结账冲回团购优惠 42 元"
+   }
+  ],
+  "seen": [
+   "第 4 件做到了：桌台页格子（手机、平板）和换桌并台选桌面板上开着的桌都写应收，A1 ¥174.60、A2 ¥1,300、B1 ¥140、B2 ¥94，跟接口的应收和结账页的应收一样；已结清的桌同一个写法。",
+   "第 3 件做到了：收款按钮是现金 / 团购券 / 收款码，面板标题团购券，页面上找不到团购核销；代码里给人看的字也没有了，只剩注释。",
+   "小事 7 做到了：优惠按钮下面写规则（9 折、满 300 减 30、送金汤力 1 杯、招牌 8 折 · 20:00–23:30），让了多少只在合计里写一次；灰着的点一下写还差 ¥106 才满 300。名字跟规则一模一样的满 300 减 30 只写一行，已送的生日赠饮下面写已送，熟客 9 折下面写 9 折（照用户举的例子）。",
+   "小事 1 做到了：交班页卡片写待清台 3 桌和桌号；点第一下变确认清台 3 桌，小字换成红的其中 1 轮待出品；3 秒不点自己恢复；点第二下清掉、卡片没了、班次没变；没有交班权限的服务员也能点。手机上这一屏能点的只有返回、一键清台、记一笔三种。",
+   "第 5 件的待办这一半做到了：清台后店员待办从 A1、A3、A5 变成 A1、A3，老板待办从待出品 3 桌变 2 桌，桌台页顶上从 3 变 2；演示店待办只剩占着桌的 A1–A3，以前攒的老轮次不显示了。",
+   "小事 5 做到了：超过 7 天的 A6 在桌台详情（手机、平板）和结账页都没有存酒入口，今天结的 A4 有。后端算法跟今日订单一样（今天往前 7 天，含今天）。",
+   "小事 3 做到了：后台左下角有改密码 / 退出，点进去标题是修改密码、底下是返回，点返回回到原来那一页；平台进店时只有退出。",
+   "小事 4 做到了：205 款全部显示，翻到第 26 页能看到最后 5 款，搜特调 203 搜得到。",
+   "小事 6 做到了：小结写打折 6.80 元，反结账冲回打折 13.60 元，团购优惠 42 元，反结账冲回团购优惠 42 元。",
+   "小事 8：库里查过（只读），二楼酒馆、夜航船都在店铺套餐（编号 119）；测试店也是用它建的。",
+   "第 2 件横屏网页版看不出来，没截图；只看了代码：manifest 里 App 写了四个方向，App.vue 只在 APP-PLUS 下调 followScreen。",
+   "没发现字被挡住或错位；新加的字（待清台、一键清台、确认清台、团购券、改密码）都是用户原话或行业里的词，照 1.7 节；负数写 −¥；页面没有脚本报错；商家端类型检查 0 个错。没有要改的小毛病，没改代码。",
+   "造数造成的现象，不是程序问题：A6 只把结清记录的营业日挪到 8 天前，所以桌台详情上的结清时间还是今天 20:15，平板上本班 3 单 ¥1,202 算了它、本月业绩 ¥222 没算它；小结那家店的实收 223.20 / 0 单也是这样来的。",
+   "演示店只登录看、打开页面，没点会改数据的东西；要点的都在测试店上做。测试店截图店e6de、9c72、3ab4、612f、3b95 都删了（底座只做删除记号）。截图脚本都在 /private/tmp/claude-501/-Users-man-Library-Application-Support-Claude-scratch-workspaces-59a5e17c-ff80-45c6-9903-4b5433d4a9a4-c8396e3c-4d29-4908-90dd-049c58694101-scratch-2026-11-29-aab12f/92b8399e-f3a8-42e5-a14a-75f0968fc2fa/scratchpad/brief/walk/（主流程是 walk.mjs，跑一遍 49 项，48 项过；没过的一项是演示店小周那一步打开页面超时，用 demo-staff.mjs 补截了）。"
+  ],
+  "fixed": [],
+  "openIssues": [
+   "第 5 件的不算进出品数没做到：清了台、没出品的那几轮只是从待办里拿掉，出品统计还是按点单数算。截图里 A5 那一轮（金汤力、盐烤坚果各 1 份）清台前后，老板工作台都写出品今天 18 份。后端 BarOutputService 不看出没出品，交班页的注释也写着出品页的份数照旧按点单数。演示店 11-30 那 9 轮清了台、没出品的也还算着，前一轮核对查到一共 21 份。要改就得改后端出品统计的算法：清了台还没出品的轮次不算，出品页、老板工作台和小结的出品数都会跟着变。不是小改，等你定。",
+   "文档没跟上：06-设计规范.md 第 1.7 节对照表第 130 行还写着结账页按钮用团购核销、不用团购券，第 132 行和第 12 节也还把团购核销还是团购券、反结账被拦那句缩不缩当成没定。用户 12-01 已经定了（改叫团购券、那句不缩），这几处要改。我没动，怕跟写文档的那一步撞在一起。",
+   "顺带看到的（简报以前就这样，小问题）：后台酒单页的价格没有千位逗号，写成 ¥1280；后台别的页和商家端都写 ¥1,280。酒单页的 yuan() 还用来填编辑框，要统一的话只改表格里显示的那一处。不在这次简报里，所以没改，等你定。"
+  ]
+ },
+ "docs": "文档改完了，没动代码。改之前 7 份都另存在 /Users/man/酒吧收银系统/备份/简报后定的改动前-2026-12-01/（相对路径不变：CLAUDE.md、代码/说明.md、文档/03-决策记录.md、文档/05-开发文档.md、文档/06-设计规范.md、文档/整改/待你核对的规矩.md、文档/整改/进度记录.md），存之前对过 shasum。\n\n## 1. /Users/man/酒吧收银系统/文档/整改/待你核对的规矩.md\n- 开头：改成\"一共 416 条\"，说明新加的标记\"（你 12-01 定的，已改）\"，写明 407 到 416 条是看了简报以后定的。\n- 旧条目在原编号上改了 16 条，句末都标了\"（你 12-01 定的，已改）\"：\n  - 46：开着的桌和换桌并台选桌面板写应收\n  - 47：一键清台\n  - 49、54：清台以后从待办拿掉；\"待出品 N 桌\"只数还占着桌的\n  - 71、80、84、387：\"团购核销\"改成\"团购券\"\n  - 158、167：店铺后台改密码入口\n  - 163：自己改密码也踢掉别的设备\n  - 250：优惠按钮下面写规则；\"名字跟规则一样只写一行\"注明是我定的\n  - 316、317：在单上存酒限 7 天、超过的没有入口\n  - 362、363：小结冲回分开写，团购优惠冲回也写；\"按记录分\"注明是我定的\n- 用脚本核对过：编号 1 到 416 连续；跟备份比，变了的旧条目正好是这 16 条。\n- \"你定的\"一节，408 后面加了：\n  - 一段说明，列出上面改过的编号。\n  - 新条目 409 到 416，每条标\"用户 12-01 定\"，我定的细节另写\"我定的\"：\n    - 409 一键清台\n    - 410 清台后没出品的轮次从待办拿掉。我加的两处例外也写在这里：接新单时旧单没出品的照留；接出来的新单撤台，桌子回到已结清，这是 forUser 第 4 条\"只需过目\"。integ 提的\"旧单那几轮在桌台详情里看不到\"也写进这一条，末尾是\"你说一声\"。\n    - 411 在单上存酒 7 天\n    - 412 App 平板横屏、手机锁竖、iOS 通用\n    - 413 团购券的叫法\n    - 414 后台改密码入口\n    - 415 酒单超过 200 款，页码超过 7 页只列 7 格\n    - 416 \"店铺\"权限套餐\n  - 一段\"这 10 件照现在\"，每件带对应的编号。\n  - 一段没编号的话，写新冒出来的 3 件小事：用户定了照推荐，①③还没改代码。我在代码里看过：BarShareService 还是\"没退满也算拿掉\"，结账页退券提醒还在点\"确认退券\"之前出现。这段写明\"改完再编号\"，408 和 124 两条原文没动。\n- \"还没定的\"一节重写，现在 8 件：\n  - 团购自动验券：在问清，等结果，指向《给何吉》那份文档。\n  - forUser 的 3 件：出品数、交班页一屏能点的种类、结账页账单行小字。截图都引用 `界面稿/开发截图/简报后-*.jpg`，没用 scratchpad 里的路径。\n  - 定稿外的几页截图，加上这一批的\"待清台\"卡片和改密码入口。\n  - 存酒照片换存储。\n  - 小结接哪家大模型。\n  - 第 2 批限时段优惠。\n- 写法上我定的：桌台应收、自己改密码、优惠按钮、小结分开写，都直接改在旧条目上，没另编新号，免得一条规矩两个编号。7 天是新的限制，细节多，所以 316、317 写一句指向 411。\n\n## 2. /Users/man/酒吧收银系统/文档/03-决策记录.md\n在 12-01 存酒退款那一行后面加了 7 行，都写了用户原话，表格每行的栏数用脚本核过：\n- 第 2 件平板横屏\n- 第 3 件团购券\n- 第 4、5 件桌台页两处，写明\"不算进出品数\"没照字面做、等用户定\n- 小事里收银这边 4 件\n- 小事里账号和后台这边 4 件\n- 照现在的 10 件\n- 团购自动核销\"先问清再定\"\n\n## 3. /Users/man/酒吧收银系统/文档/整改/进度记录.md\n\"简报以后用户定的\"一节末尾加了一条\"第 2 到 5 件和 8 件小事做完\"，下面分这几块：\n- 做了什么\n- 测试：458 → 488，新加 30 条，换套餐后调了 9 个老测试文件\n- 核对：6 条，实际 4 件，改了 1 件，3 件要用户定\n- 点一遍：49 项过 48 项，截图 37 张\n- 权限套餐怎么换的：编号 119，菜单从 257 个清成 0 个，备份 barpos-20261201-183330 另存过，接口走查 376 次\n- 057 在那份备份之后才跑\n- 没试的，加上不确定的三件\n- 演示店、备份、规矩编号\n- 顺带查出的、没改\n\n## 4. /Users/man/酒吧收银系统/文档/05-开发文档.md\n- 第 5 节收尾记录后面加了一段\"简报以后改的\"，4 条，比较短。\n- 另外顺手改了两处已经不对的状态：过目规矩表第 6 行最后一栏，\"还没问\"改成\"12-01 问了，用户定先问清再定\"；第 9 节最后一条，去掉\"横屏怎么做\"这个例子。\n\n## 5. /Users/man/酒吧收银系统/文档/06-设计规范.md\n- 开头加一行说明。\n- 1.7 节：\n  - 对照表的团购那一行反过来（不用\"团购核销\"，用\"团购券\"）。\n  - 原来那段说明改写：用户定了改回\"团购券\"，以后接上自动核销再叫回；平台那边的字照旧；反结账那句不缩。\n  - 新词表加了两行：交班页（待清台 3 桌、一键清台、确认清台 3 桌、其中 2 轮待出品）、店铺后台（改密码）。\n  - 团购那一行补了\"团购券\"；\"结账页的优惠\"那一行补了优惠按钮写规则的写法。\n- 2 节：\"确认……\"的例子里加了\"确认清台 3 桌\"。\n- 12 节：删掉已经定了的两件，加上交班页种类、账单行小字两件。\n- 交班页的排法原来规范里没写，所以没另外加。\n\n## 6. /Users/man/酒吧收银系统/CLAUDE.md\n- 当前阶段那一段重写：5 件和 18 件小事都定了，12-01 晚上做完；测试 488 条；简报里还没定的只剩团购自动核销；新冒出来要定的 3 件；另有两件小事还没改代码；等用户核对 416 条。\n- \"整改后要记住的\"：\n  - 改了 3 条：团购券的叫法；平板那条（加了 `PAD_SHORT_SIDE`，横屏现在的情况）；建表脚本到 057。\n  - 新加 8 条：\n    - App 的屏幕方向：manifest 的 `app-plus.screenOrientation`、`app-plus.distribute.ios.devices`=`universal`，`utils/orientation.ts` 的 `followScreen()`，`App.vue` 里 `#ifdef APP-PLUS`\n    - 桌台列表回应收：`/bar/order/open-list`、`/bar/order/get` 回 `payable`、`recent`，商家端用 `orderPayable()`\n    - 待办只算还占着桌的单：`getPendingBatches`、`pendingCounts`、`next_order_id`、`cancelOrder` 里的 `backOnTable`；不改 made\n    - 一键清台：`POST /bar/order/clear-all`、`clearSettled`\n    - 在单上存酒 7 天：`isRecent`、`recentIds`、`DAY_LOG_MAX_DAYS`，错误码 1_100_011_029\n    - 自己改密码：`changeOwnPassword`\n    - \"店铺\"套餐：本机 119，`setup-local.mjs` 第 3b 步，`SHOP_PACKAGE`、`BASE_DEMO_PACKAGE`、`addStaff`、`clearPosition`；换套餐走\"修改租户\"\n    - `getAllProducts`；商家端 `getProducts` 还只取前 200 款\n- 这些名字都去代码和库里对过。库里二楼酒馆、夜航船的 package_id 是 119，是只读查的。\n\n## 7. /Users/man/酒吧收银系统/代码/说明.md\n- 开头概述加了一句简报以后这一批。\n- admin-web 那一行：左下角有改密码，酒单超过 200 款全显示。\n- 测试条数 458 改成 488，两处。\n- 商家端功能：改密码会踢别的设备、格子写应收、清台拿掉待办、\"团购券\"（两处）、一键清台、在单上存酒 7 天。\n- 启动第 5 步写 App 横屏的情况。\n- 建表脚本：43 个，最新 057。\n- setup-local 建\"店铺\"套餐；补了 App 的本机编译命令。\n- 测试文件开头加 `fix-brief-`；lib.mjs 的帮手加上套餐和 `clearPosition` 的说明。\n- 上线清单：\n  - 建店套餐那一条改成正式库的做法，照权限套餐那一步给的写法：备份、建\"店铺\"、新店选它、\"修改租户\"换、核对用的 SQL、示例套餐停用或删、以后要开放接口怎么加。\n  - 新加一条\"真机试转屏\"：四种设备各试一遍；iOS 通用的代价；不确定的三件；Info.plist 备用办法；App 后端地址现在是 127.0.0.1:48080/admin-api，真机连不上；调试基座的事不确定。\n\n## 没改、要编排的人知道的\n- /Users/man/酒吧收银系统/文档/02-系统设计.md 还是老说法，不在这次的 7 份里，没动：\n  - 2.1 第 35 行、2.10 第 238、247 行还叫\"团购核销\"\n  - 2.1 第 8 步写打烊后一张张清台\n  - 2.3 没写在单上存酒限 7 天\n- 新冒出来的 3 件小事：03 里还没有对应的一行，408 条原文也没动，留给做①③的那一步一起补，免得重复。"
+}

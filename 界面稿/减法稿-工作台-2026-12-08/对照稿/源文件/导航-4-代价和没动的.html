@@ -1,0 +1,59 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+html, body { margin: 0; background: #0b0b0c; }
+body { width: 900px; font-family: -apple-system, 'PingFang SC', sans-serif; color: #f3f3f5; -webkit-font-smoothing: antialiased; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.bd { box-sizing: border-box; width: 900px; padding: 56px 44px 56px; background: #0b0b0c; }
+.kicker { font-size: 23px; line-height: 30px; color: #85858c; }
+h1 { margin: 10px 0 0; font: 600 56px/70px 'Songti SC', 'STSong', serif; letter-spacing: 0.04em; color: #fff; }
+.sum { margin-top: 12px; font-size: 30px; line-height: 44px; color: #b9b9c0; }
+.sum b { color: #fff; font-weight: 600; white-space: nowrap; }
+.pair { margin-top: 36px; display: flex; gap: 28px; justify-content: center; align-items: flex-start; }
+.pair.is-3 { gap: 22px; }
+.tag { height: 40px; display: flex; align-items: center; gap: 10px; font-size: 25px; color: #85858c; margin-bottom: 14px; white-space: nowrap; }
+.is-3 .tag { font-size: 22px; }
+.tag .d { width: 10px; height: 10px; border-radius: 5px; background: #55575e; flex: none; }
+.tag.is-after { color: #f3f3f5; font-weight: 600; }
+.tag.is-after .d { background: #3dd68c; }
+.tag.is-now .d { background: #f3f3f5; }
+.ph { width: 390px; border-radius: 44px; overflow: hidden; border: 1px solid #2c2c30; background: #000; }
+.ph img { display: block; width: 100%; aspect-ratio: 390 / 844; }
+.is-3 .ph { width: 256px; border-radius: 30px; }
+/* 总览：两张从头到尾的长图并排，中间一条虚线标出第一屏到哪 */
+.longs { margin-top: 36px; position: relative; display: flex; gap: 36px; justify-content: center; align-items: flex-start; }
+.longs .ph { width: 260px; border-radius: 30px; }
+.longs .ph img { aspect-ratio: auto; }
+.fold { position: absolute; left: 0; right: 0; border-top: 2px dashed rgba(242, 181, 68, 0.75); }
+.fold span { position: absolute; right: 0; bottom: 8px; font-size: 20px; line-height: 26px; color: #f2b544; }
+.stats { margin-top: 30px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.stat { padding: 18px 16px 20px; border-radius: 20px; background: linear-gradient(180deg, #1e1e21 0%, #151517 100%); border: 1px solid rgba(255, 255, 255, 0.09); }
+.stat-l { font-size: 21px; line-height: 28px; color: #85858c; }
+.stat-v { margin-top: 8px; font: 600 31px/40px 'Songti SC', 'STSong', serif; color: #fff; white-space: nowrap; }
+.stat-v s { text-decoration: none; font-weight: 400; color: #85858c; }
+.stat-v i { font-style: normal; font-size: 20px; margin: 0 5px; color: #55575e; }
+.stat-v small { font: 400 20px -apple-system, 'PingFang SC', sans-serif; margin-left: 4px; color: #b9b9c0; }
+.notes { margin-top: 34px; }
+.n { display: flex; gap: 16px; font-size: 29px; line-height: 43px; color: #d9d9de; padding: 9px 0; }
+.n i { flex: none; width: 38px; height: 38px; margin-top: 3px; border-radius: 19px; background: rgba(255, 255, 255, 0.1); font: normal 600 21px/38px -apple-system, sans-serif; text-align: center; color: #fff; }
+.cost { margin-top: 20px; padding: 18px 24px; border-radius: 20px; background: rgba(242, 181, 68, 0.1); border: 1px solid rgba(242, 181, 68, 0.35); font-size: 27px; line-height: 40px; color: #f2b544; }
+.strip-note { margin-top: 22px; font-size: 23px; line-height: 34px; color: #85858c; }
+.h2 { margin-top: 44px; font: 600 34px/46px 'Songti SC', 'STSong', serif; letter-spacing: 0.04em; color: #fff; }
+.q { margin-top: 26px; padding: 26px 28px; border-radius: 24px; background: linear-gradient(180deg, #1e1e21 0%, #151517 100%); border: 1px solid rgba(255, 255, 255, 0.09); }
+.q-t { font: 600 34px/46px 'Songti SC', 'STSong', serif; color: #fff; }
+.q-p { margin-top: 12px; font-size: 28px; line-height: 43px; color: #b9b9c0; }
+.q-r { margin-top: 16px; padding-top: 16px; border-top: 1px solid rgba(255, 255, 255, 0.08); font-size: 28px; line-height: 43px; color: #f3f3f5; }
+.pdf .bd { page-break-after: always; overflow: hidden; }
+
+/* 点进去的那两页只截了上面一段：底下淡出去，不画成一整屏 */
+.ph.is-cut { border-bottom: 0; border-radius: 44px 44px 0 0; -webkit-mask-image: linear-gradient(180deg, #000 84%, transparent 100%); mask-image: linear-gradient(180deg, #000 84%, transparent 100%); }
+.ph.is-cut img { aspect-ratio: 390 / 700; }
+/* 底下那一条放大一倍看：每张图只取最下面 200 点 */
+.zwrap { margin-top: 22px; }
+.zwrap .tag { margin: 0 16px 12px; }
+.zoom { width: 780px; height: 400px; margin: 0 auto; border-radius: 30px 30px 88px 88px; overflow: hidden; border: 1px solid #2c2c30; background-color: #000; background-repeat: no-repeat; background-size: 780px auto; background-position: 0 100%; }
+.h2 + .zwrap { margin-top: 16px; }
+.pair + .pair { margin-top: 30px; }
+.li { margin-top: 10px; font-size: 28px; line-height: 43px; color: #b9b9c0; padding-left: 26px; position: relative; }
+.li::before { content: ''; position: absolute; left: 4px; top: 18px; width: 8px; height: 8px; border-radius: 4px; background: #55575e; }
+.n.is-mark i { background: #f2b544; color: #141416; }
+.notes + .lis { margin-top: 6px; }
+.lis .li { font-size: 29px; color: #d9d9de; }
+</style></head><body><div class="bd"><div class="kicker">1Kb · 减法稿 · 导航和两版首页 · 2026-12-08 · 4 / 4</div><h1>代价和没动的</h1><div class="sum">底下清爽了，换来的是记账、业绩远了一步。列在这里，你们看值不值。</div><div class="h2">代价</div><div class="notes"><div class="n"><i>1</i><div>在桌台、存酒页上想看记账、业绩：先点回看板，多点一下</div></div><div class="n"><i>2</i><div>“业绩”那一行在看板的第二屏，要划一下才看到；记账在第一屏</div></div><div class="n"><i>3</i><div>导航上面那一小段原来看得清字，现在是淡的</div></div><div class="n"><i>4</i><div>看板比上一版稿子多一行、底下多留了一点空：从头到尾 1.55 屏（上一版 1.46 屏，现在的工作台 2.65 屏）</div></div></div><div class="h2">没动的</div><div class="sum" style="margin-top: 10px">黑银的样子、导航悬浮的样子、每个数怎么算、谁能看什么；工作台、桌台、存酒三页里面的东西；平板横屏。</div><div class="h2">跟上一版八张图对不上的，以这一版为准</div><div class="li">大标题“工作台”改叫“看板”</div><div class="li">底下五个变三个</div><div class="li">“其余”那一列多一行“业绩”；钱那张卡片的箭头前面写上“记账”</div><div class="li">第 6 张要你定的那一件，不用再定</div><div class="h2">没画的</div><div class="li">只开了“看账和提成”、没开“看营业数”的岗位：他进来是工作台，记账的入口要放在工作台上</div><div class="li">页面往下划的时候，内容从顶上的状态栏和微信胶囊底下穿过去（现在就这样）。要的话，照底下的办法也垫一层</div><div class="li">平板横屏左边那一条导航</div><div class="h2">点头以后</div><div class="sum" style="margin-top: 10px">跟上次一样：只改手机上的排法，平板照原来；改完在模拟器里走一遍、截图给你看，再问要不要传到体验版。</div></div><script>addEventListener("load", () => { document.title = "H=" + Math.ceil(document.querySelector(".bd").getBoundingClientRect().height) })</script></body></html>

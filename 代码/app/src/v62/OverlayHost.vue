@@ -1,0 +1,72 @@
+<script setup lang="ts">
+// 小程序里组件外面会多一层壳，弹性排法传不进去；virtualHost 让这一层不存在（跟网页版一样）
+defineOptions({ options: { virtualHost: true } })
+// 6.2 弹层的总开关：core.ts 的 openOverlay('名字', 参数) 开哪一块，这里就画哪一块（相当于原型的 #overlay-root）。
+// 小程序不认 <component :is>，所以一块块写出来。新加弹层：在 overlays/ 里放文件，然后重新生成这个文件（见 搬运规矩.md）。
+import { computed } from 'vue'
+import { ui } from './core'
+import AddExpenseModal from './overlays/AddExpenseModal.vue'
+import AuditModal from './overlays/AuditModal.vue'
+import ClosingPosterModal from './overlays/ClosingPosterModal.vue'
+import CreditSignerModal from './overlays/CreditSignerModal.vue'
+import CreditTabsModal from './overlays/CreditTabsModal.vue'
+import CrossGiftSuccess from './overlays/CrossGiftSuccess.vue'
+import CrossTableGift from './overlays/CrossTableGift.vue'
+import EmptyTableSheet from './overlays/EmptyTableSheet.vue'
+import ExpenseDetailModal from './overlays/ExpenseDetailModal.vue'
+import FlavorRadar from './overlays/FlavorRadar.vue'
+import GuestCall from './overlays/GuestCall.vue'
+import GuestDrinkDetail from './overlays/GuestDrinkDetail.vue'
+import GuestLocker from './overlays/GuestLocker.vue'
+import GuestPayTicket from './overlays/GuestPayTicket.vue'
+import GuestTableBill from './overlays/GuestTableBill.vue'
+import LockerCardModal from './overlays/LockerCardModal.vue'
+import NewLockerModal from './overlays/NewLockerModal.vue'
+import CustomerNoteModal from './overlays/CustomerNoteModal.vue'
+import BoardRangeSheet from './overlays/BoardRangeSheet.vue'
+import OrderDetailModal from './overlays/OrderDetailModal.vue'
+import OrderSpecModal from './overlays/OrderSpecModal.vue'
+import PendingClearSheet from './overlays/PendingClearSheet.vue'
+import ReservedTableSheet from './overlays/ReservedTableSheet.vue'
+import ShiftCloseModal from './overlays/ShiftCloseModal.vue'
+import SplitTenderModal from './overlays/SplitTenderModal.vue'
+import TableActionsMenu from './overlays/TableActionsMenu.vue'
+import TableDetailSheet from './overlays/TableDetailSheet.vue'
+import TargetTablePicker from './overlays/TargetTablePicker.vue'
+import VoidRefundPrompt from './overlays/VoidRefundPrompt.vue'
+import WhiteQrPaymentModal from './overlays/WhiteQrPaymentModal.vue'
+const o = computed(() => (ui as any).overlay)
+</script>
+
+<template>
+  <AddExpenseModal v-if="o && o.name === 'AddExpenseModal'" v-bind="o.props" />
+  <AuditModal v-else-if="o && o.name === 'AuditModal'" v-bind="o.props" />
+  <ClosingPosterModal v-else-if="o && o.name === 'ClosingPosterModal'" v-bind="o.props" />
+  <CreditSignerModal v-else-if="o && o.name === 'CreditSignerModal'" v-bind="o.props" />
+  <CreditTabsModal v-else-if="o && o.name === 'CreditTabsModal'" v-bind="o.props" />
+  <CrossGiftSuccess v-else-if="o && o.name === 'CrossGiftSuccess'" v-bind="o.props" />
+  <CrossTableGift v-else-if="o && o.name === 'CrossTableGift'" v-bind="o.props" />
+  <EmptyTableSheet v-else-if="o && o.name === 'EmptyTableSheet'" v-bind="o.props" />
+  <ExpenseDetailModal v-else-if="o && o.name === 'ExpenseDetailModal'" v-bind="o.props" />
+  <FlavorRadar v-else-if="o && o.name === 'FlavorRadar'" v-bind="o.props" />
+  <GuestCall v-else-if="o && o.name === 'GuestCall'" v-bind="o.props" />
+  <GuestDrinkDetail v-else-if="o && o.name === 'GuestDrinkDetail'" v-bind="o.props" />
+  <GuestLocker v-else-if="o && o.name === 'GuestLocker'" v-bind="o.props" />
+  <GuestPayTicket v-else-if="o && o.name === 'GuestPayTicket'" v-bind="o.props" />
+  <GuestTableBill v-else-if="o && o.name === 'GuestTableBill'" v-bind="o.props" />
+  <LockerCardModal v-else-if="o && o.name === 'LockerCardModal'" v-bind="o.props" />
+  <NewLockerModal v-else-if="o && o.name === 'NewLockerModal'" v-bind="o.props" />
+  <CustomerNoteModal v-else-if="o && o.name === 'CustomerNoteModal'" v-bind="o.props" />
+  <BoardRangeSheet v-else-if="o && o.name === 'BoardRangeSheet'" v-bind="o.props" />
+  <OrderDetailModal v-else-if="o && o.name === 'OrderDetailModal'" v-bind="o.props" />
+  <OrderSpecModal v-else-if="o && o.name === 'OrderSpecModal'" v-bind="o.props" />
+  <PendingClearSheet v-else-if="o && o.name === 'PendingClearSheet'" v-bind="o.props" />
+  <ReservedTableSheet v-else-if="o && o.name === 'ReservedTableSheet'" v-bind="o.props" />
+  <ShiftCloseModal v-else-if="o && o.name === 'ShiftCloseModal'" v-bind="o.props" />
+  <SplitTenderModal v-else-if="o && o.name === 'SplitTenderModal'" v-bind="o.props" />
+  <TableActionsMenu v-else-if="o && o.name === 'TableActionsMenu'" v-bind="o.props" />
+  <TableDetailSheet v-else-if="o && o.name === 'TableDetailSheet'" v-bind="o.props" />
+  <TargetTablePicker v-else-if="o && o.name === 'TargetTablePicker'" v-bind="o.props" />
+  <VoidRefundPrompt v-else-if="o && o.name === 'VoidRefundPrompt'" v-bind="o.props" />
+  <WhiteQrPaymentModal v-else-if="o && o.name === 'WhiteQrPaymentModal'" v-bind="o.props" />
+</template>
