@@ -1,0 +1,135 @@
+# -*- coding: utf-8 -*-
+# 6.3 的样式只从母本里来：把 1kb_v63_studio.html 里的三段样式转成小程序认的一份 代码/app/src/styles/k63.css，
+# 不动 6.2 的 tw62.css（那份由 界面稿/6.2-终极重画/工具/make_tw.py 生成）。两份里都有的规则，k63.css 里不重复出。
+#
+#   python3 make_v63_css.py            生成 k63.css
+#   python3 make_v63_css.py --check    门禁：v62/ 里的页面有没有用到两份样式里都没有的类、内嵌 svg、<Transition>、漏写 virtualHost。
+#                                      有就列出来、退出码 1。现在 6.2 页面里本来就有的那些"没有样式的类"记在旁边的 k63-基线.txt 里，不算
+#   python3 make_v63_css.py --baseline 把现在的情况记成基线（只在确认这些都不是毛病以后跑）
+#
+# 类名的换法跟 make_tw.py、vite.config.ts 的 tw62Classes 是同一条：[ ] / . # % : ( ) ! , + * ' " 换成下划线。
+import io, os, re, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SRC = os.path.join(HERE, '1kb_v63_studio.html')
+APP = '/Users/man/酒吧收银系统/代码/app/src/'
+OUT = APP + 'styles/k63.css'
+TW62 = APP + 'styles/tw62.css'
+BASE = os.path.join(HERE, 'k63-基线.txt')
+TAGS = ['view', 'text', 'input', 'textarea', 'scroll-view', 'image']
+
+def safe(cls): return re.sub(r'[\[\]/.#%:()!,+*\'"]', '_', cls)
+
+def split_rules(text):
+    out, depth, cur = [], 0, ''
+    for ch in text:
+        cur += ch
+        if ch == '{': depth += 1
+        elif ch == '}':
+            depth -= 1
+            if depth == 0: out.append(cur.strip()); cur = ''
+    return out
+
+def conv_selector(sel):
+    return re.sub(r'\.((?:\\.|[\w-])+)', lambda m: '.' + safe(re.sub(r'\\(.)', r'\1', m.group(1))), sel)
+
+def px(text): return re.sub(r'(-?[\d.]+)rem\b', lambda m: ('%g' % (float(m.group(1)) * 16)) + 'px', text)
+
+def conv_rule(rule, root_vars):
+    rule = re.sub(r'/\*.*?\*/', '', rule, flags=re.S).strip()
+    if not rule: return ''
+    if rule.startswith('@font-face'): return ''          # Outfit 字体 App.vue 里已经有了
+    if rule.startswith('@keyframes') or rule.startswith('@-webkit-keyframes'): return rule
+    if rule.startswith('@media'):
+        head, body = rule.split('{', 1)
+        inner = ''.join(filter(None, (conv_rule(r, root_vars) for r in split_rules(body[:-1]))))
+        return (head.strip() + '{' + inner + '}') if inner else ''
+    if rule.startswith('@'): return ''
+    sel, body = rule.split('{', 1)
+    sel, body = sel.strip(), body[:-1].strip()
+    if sel in (':root', 'html', 'body') or sel.startswith((':root', '*', 'html', 'body', '::')):
+        if sel.startswith(':root'): root_vars.append(body)
+        return ''
+    if '::-webkit-scrollbar' in sel or '.phone-frame' in sel: return ''
+    # 只要一条条的类：Tailwind 开头那段给标签清零的（h1、a、button、[type=...] 这些）小程序不认，不要
+    if any(not x.strip().startswith('.') for x in sel.split(',')): return ''
+    if ':not([hidden])' in sel:
+        # space-y / space-x / divide-y：小程序不认这个选择器，换成"前面还有兄弟的那些孩子"
+        base = '.v62 ' + conv_selector(sel.split('>')[0].strip())
+        body = re.sub(r'--tw-(space|divide)-[xy]-reverse:\s*0;?', '', body)
+        mt = re.search(r'margin-top:\s*calc\(([\d.]+rem)', body); ml = re.search(r'margin-left:\s*calc\(([\d.]+rem)', body)
+        pairs = ', '.join('%s > %s + %s' % (base, x, y) for x in TAGS for y in TAGS)
+        if mt: return '%s{margin-top:%s}' % (pairs, px(mt.group(1)))
+        if ml: return '%s{margin-left:%s}' % (pairs, px(ml.group(1)))
+        return '%s{%s}' % (pairs, px(body)) if body else ''
+    if re.search(r'border(-(top|bottom|left|right))?-width', body) and 'border-style' not in body:
+        body = 'border-style:solid;' + body
+    sel2 = ', '.join('.v62 ' + x.strip() for x in conv_selector(sel).split(','))
+    return px(sel2 + '{' + body + '}')
+
+def classes_in_css(text):
+    return set(re.findall(r'\.(-?[A-Za-z_][\w-]*)', re.sub(r'\{[^{}]*\}', '{}', text)))
+
+def build():
+    html = io.open(SRC, encoding='utf-8').read()
+    have = io.open(TW62, encoding='utf-8').read()
+    have_rules = set(re.sub(r'\s+', '', r) for r in split_rules(have[have.index('/* ---- 原型自己写的'):]))
+    root_vars, out, n_in = [], [], 0
+    for bid in ['tw-local-inline', 'app-custom-style', 'v63-styles']:
+        m = re.search(r'<style id="%s">(.*?)</style>' % bid, html, re.S)
+        if not m: print('母本里没有这一段样式：', bid); continue
+        part = []
+        for r in split_rules(m.group(1)):
+            n_in += 1
+            c = conv_rule(r, root_vars)
+            if not c or re.sub(r'\s+', '', c) in have_rules: continue
+            part.append(c)
+        if part: out.append('/* ---- 来自 %s ---- */\n' % bid + '\n'.join(part))
+    vars_ = ';'.join(x.strip().rstrip(';') for x in root_vars if x.strip())
+    vars_ = ';\n  '.join(v.strip() for v in re.sub(r'/\*.*?\*/', '', vars_, flags=re.S).split(';') if v.strip().startswith('--k63'))
+    head = '''/*
+ * 6.3 的样式：从母本 界面稿/6.3-全端升级方案/1kb_v63_studio.html 自动取出来的，不要手改。
+ * 重新生成：python3 界面稿/6.3-全端升级方案/make_v63_css.py
+ * 只放 tw62.css 里没有的规则；类名里的特殊字符照 tw62 的换法换成了下划线。
+ */
+page, .v62 {
+  %s;
+}
+''' % vars_
+    io.open(OUT, 'w', encoding='utf-8').write(head + '\n' + '\n\n'.join(out) + '\n')
+    print('写好了', OUT, '：母本里', n_in, '条规则，去掉已有的和小程序不认的，留下', sum(len(o.split('\n')) - 1 for o in out), '条')
+
+def scan():
+    css = io.open(TW62, encoding='utf-8').read() + (io.open(OUT, encoding='utf-8').read() if os.path.exists(OUT) else '') + io.open(APP + 'App.vue', encoding='utf-8').read()
+    known = classes_in_css(css)
+    problems = []
+    for dp, _, fs in os.walk(APP + 'v62'):
+        for f in sorted(fs):
+            if not f.endswith('.vue'): continue
+            p = os.path.join(dp, f); rel = os.path.relpath(p, APP)
+            s = io.open(p, encoding='utf-8').read()
+            i, j = s.find('<template>'), s.rfind('</template>')
+            tpl = s[i:j] if i >= 0 else ''
+            if re.search(r'<svg[\s>]', tpl): problems.append('%s｜内嵌了 svg（小程序不认）' % rel)
+            if re.search(r'<Transition[\s>]|<transition[\s>]', tpl): problems.append('%s｜用了 Transition（小程序不认）' % rel)
+            if 'virtualHost: true' not in s: problems.append('%s｜没写 virtualHost: true' % rel)
+            words = set()
+            for v in re.findall(r'\sclass="([^"]*)"', tpl): words.update(v.split())
+            for v in re.findall(r'\s:class="([^"]*)"', tpl):
+                for q in re.findall(r"'([^']*)'", v): words.update(q.split())
+            local = classes_in_css(s[j:]) if j >= 0 else set()
+            for w in sorted(words):
+                if safe(w) not in known and w not in local: problems.append('%s｜类 %s 在样式里找不到' % (rel, w))
+    return problems
+
+if __name__ == '__main__':
+    if '--baseline' in sys.argv:
+        ps = scan(); io.open(BASE, 'w', encoding='utf-8').write('\n'.join(ps) + '\n'); print('基线记了', len(ps), '条')
+    elif '--check' in sys.argv:
+        base = set(io.open(BASE, encoding='utf-8').read().split('\n')) if os.path.exists(BASE) else set()
+        new = [p for p in scan() if p not in base]
+        for p in new: print('不过：', p)
+        print('门禁：新冒出来的问题 %d 条（基线里原有的 %d 条不算）' % (len(new), len(base) - 1 if base else 0))
+        sys.exit(1 if new else 0)
+    else:
+        build()
