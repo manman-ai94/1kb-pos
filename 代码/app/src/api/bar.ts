@@ -1186,6 +1186,8 @@ export const refundAll = (orderId: number, reason: string, requestId?: string) =
 /** 6.2 订单里原位改收款方式：已结清的单某一笔在现金、微信、支付宝之间改（method：1 微信 2 支付宝 3 现金）。要岗位能退款 */
 export const changePayMethod = (paymentId: number, method: number, requestId?: string) =>
   request<boolean>('POST', '/bar/pay/change-method', { paymentId, method, requestId: requestId || undefined })
+/** 桌台页一次取齐：所有还占着桌、没结清的单的详情（每一张跟 getOrder 回的一样）。0.6.0-Prep 加的，省得一张单调一次 */
+export const getOpenDetails = () => request<any[]>('GET', '/bar/order/open-details')
 export const getClosedOrders = (date?: string) => request<ClosedOrder[]>('GET', '/bar/order/closed-list', date ? { date } : {})
 /** 某个营业日的退单、赠送、退款明细。date 不填是今天；最多往前 7 天。要有交班权限或者能看营业数 */
 export const getDayLog = (date?: string) => request<DayLog>('GET', '/bar/order/day-log', date ? { date } : {})

@@ -20,6 +20,7 @@ import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
 @Tag(name = "酒吧 - 顶部实时任务")
 @RestController
 @RequestMapping("/bar/live")
+@cn.iocoder.yudao.module.bar.framework.BarRetryOnDeadlock
 public class BarLiveController {
 
     @Resource
@@ -36,13 +37,8 @@ public class BarLiveController {
     @PostMapping("/handle")
     @Operation(summary = "认领（我来送、我来取）或者看过（查看）。回做没做成：别人先点了是假")
     public CommonResult<Boolean> handle(@Valid @RequestBody IdVO reqVO) {
-        BarLiveEventDO e = liveService.get(reqVO.getId());
-        boolean mine = liveService.handle(reqVO.getId());
-        // 跨桌赠酒点了"我来送"：这杯酒还没人名下的，归送的人
-        if (mine && e != null && BarLiveEventDO.KIND_GIFT.equals(e.getKind())) {
-            guestService.giftDelivered(e.getRefId(), cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils.getLoginUserId());
-        }
-        return success(mine);
+        // 认领和"赠酒归送的人"在一个事务里做（BarGuestService.handleEvent）：这个控制器带死锁重做，一个接口只能提交一次
+        return success(guestService.handleEvent(reqVO.getId()));
     }
 
     @PostMapping("/gift-decline")

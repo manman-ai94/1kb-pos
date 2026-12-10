@@ -1625,6 +1625,7 @@ public class BarOrderService {
 
     /** 清台：已结清的单从桌上拿下来，记下谁几点清的。调用前这张单已经锁住 */
     private void clearTable(Long id, Long userId) {
+        dropLinks(id);
         orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
                 .eq(BarOrderDO::getId, id)
                 .set(BarOrderDO::getOpenKey, null)
@@ -1650,6 +1651,8 @@ public class BarOrderService {
 
     /** 结束一张单（撤台、并台）：改状态、把桌腾出来、记下结束时间。撤台有班时记下是哪一班 */
     private void closeOrder(Long id, int status, Long mergedInto, Long shiftId) {
+        // 撤台、并走的单离了桌：跟它联着的那一头一起断开，不留孤零零的联台
+        dropLinks(id);
         orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
                 .eq(BarOrderDO::getId, id)
                 .set(BarOrderDO::getStatus, status)

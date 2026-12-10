@@ -134,6 +134,7 @@ public class BarShiftController {
     @PostMapping("/blind-close")
     @Operation(summary = "6.2 盲盘交班：只填实点的现金，交完这一班就结束了（下一班随时能开），交班单留给老板事后验收。回现金差额（实点 − 应有，分）。人人能交")
     public CommonResult<Integer> blindClose(@Valid @RequestBody CloseVO reqVO) {
+        permService.requireCash("交班盲盘");
         return success(shiftService.blindClose(reqVO.getShiftId(), reqVO.getCashCounted()));
     }
 

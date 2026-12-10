@@ -11,6 +11,7 @@
   样式照登录页的胶囊输入框。小程序里页面样式只对本页有效，这里自己写一份（pw- 开头）。
 -->
 <script setup lang="ts">
+import { HOME_URL } from '@/utils/home'
 import { computed, reactive, ref } from 'vue'
 import { onLoad, onShow, onUnload } from '@dcloudio/uni-app'
 import { changePassword, PASSWORD_OLD_WRONG } from '@/api/bar'
@@ -40,7 +41,7 @@ onUnload(() => {
   if (timer) clearTimeout(timer)
 })
 
-const home = () => uni.reLaunch({ url: '/pages/home/index' })
+const home = () => uni.reLaunch({ url: HOME_URL })
 const back = () => uni.navigateBack({ fail: home })
 
 const submit = async () => {

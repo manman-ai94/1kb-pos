@@ -7,6 +7,7 @@
   进页面时标志上有一道光从左扫到右，只扫一次（小程序上没有这道光，其余一样）。
 -->
 <script setup lang="ts">
+import { HOME_URL } from '@/utils/home'
 import { reactive, ref } from 'vue'
 import { ACCOUNT_IN_MULTIPLE_SHOPS, BAD_CREDENTIALS, login } from '@/api/bar'
 import type { ApiError } from '@/utils/request'
@@ -28,7 +29,7 @@ const submit = async () => {
   loading.value = true
   try {
     const r = await login(form.username.trim(), form.password, needShop.value ? form.shopName.trim() : undefined)
-    uni.reLaunch({ url: r.mustChangePassword ? '/pages/password/index?first=1' : '/pages/home/index' })
+    uni.reLaunch({ url: r.mustChangePassword ? '/pages/password/index?first=1' : HOME_URL })
   } catch (e) {
     const err = e as ApiError
     if (err.code === ACCOUNT_IN_MULTIPLE_SHOPS) needShop.value = true

@@ -24,6 +24,7 @@ import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
 @Tag(name = "酒吧 - 预订锁台")
 @RestController
 @RequestMapping("/bar/reserve")
+@cn.iocoder.yudao.module.bar.framework.BarRetryOnDeadlock
 public class BarReserveController {
 
     @Resource

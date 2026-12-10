@@ -1415,33 +1415,34 @@ public class BarPayService {
                 .set(BarOrderDO::getPayAmount, payable)
                 .set(BarOrderDO::getClosedShiftId, held.id())
                 .set(BarOrderDO::getClosedAt, now);
-        if (clearTable && order.getOpenKey() != null) {
+        // 6.2 搭台：这张桌上还有别的单没结的，结清的这一张自己离桌（不进待清台）；它占着主单的位置就让给还没结的里最早的一张。
+        // 要先看它是不是主单、桌上还有没有别人，再动它的 open_key：以前带着"结清并清台"时先把 open_key 清了，
+        // 下面就认不出它是主单、不提升子单，桌上明明还有人没买单，桌子却空出来能再开台（Gemini 6.3 体检查出来的 P0）
+        boolean onTable = order.getOpenKey() != null;
+        boolean wasMain = onTable && order.getTableId().equals(order.getOpenKey());
+        List<BarOrderDO> others = !onTable ? List.of() : orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+                .eq(BarOrderDO::getTableId, order.getTableId()).isNotNull(BarOrderDO::getOpenKey)
+                .ne(BarOrderDO::getId, order.getId()).eq(BarOrderDO::getStatus, BarOrderDO.STATUS_OPEN)
+                .orderByAsc(BarOrderDO::getId));
+        boolean leave = onTable && (clearTable || !others.isEmpty());
+        if (leave) {
             update.set(BarOrderDO::getOpenKey, null)
                     .set(BarOrderDO::getClearedAt, now)
                     .set(BarOrderDO::getClearedBy, SecurityFrameworkUtils.getLoginUserId());
-            order.setOpenKey(null);
         }
         orderMapper.update(null, update);
-        // 6.2 搭台：这张桌上还有别的单没结的，结清的这一张自己离桌（不进待清台）；它占着主单的位置就让给还没结的里最早的一张
-        if (order.getOpenKey() != null) {
-            List<BarOrderDO> others = orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
-                    .eq(BarOrderDO::getTableId, order.getTableId()).isNotNull(BarOrderDO::getOpenKey)
-                    .ne(BarOrderDO::getId, order.getId()).eq(BarOrderDO::getStatus, BarOrderDO.STATUS_OPEN)
-                    .orderByAsc(BarOrderDO::getId));
-            if (!others.isEmpty()) {
-                boolean wasMain = order.getTableId().equals(order.getOpenKey());
+        if (leave) {
+            order.setOpenKey(null);
+            if (wasMain && !others.isEmpty()) {
                 orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
-                        .eq(BarOrderDO::getId, order.getId())
-                        .set(BarOrderDO::getOpenKey, null)
-                        .set(BarOrderDO::getClearedAt, now)
-                        .set(BarOrderDO::getClearedBy, SecurityFrameworkUtils.getLoginUserId()));
-                order.setOpenKey(null);
-                if (wasMain) {
-                    orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
-                            .eq(BarOrderDO::getId, others.get(0).getId())
-                            .set(BarOrderDO::getOpenKey, order.getTableId()));
-                }
+                        .eq(BarOrderDO::getId, others.get(0).getId())
+                        .set(BarOrderDO::getOpenKey, order.getTableId()));
             }
+            // 离了桌的单不该再跟别的桌联着：两头的联台指针一起清
+            orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                    .and(w -> w.eq(BarOrderDO::getId, order.getId()).or().eq(BarOrderDO::getLinkedOrderId, order.getId()))
+                    .isNotNull(BarOrderDO::getLinkedOrderId)
+                    .set(BarOrderDO::getLinkedOrderId, null));
         }
         order.setStatus(BarOrderDO.STATUS_PAID);
         order.setPayAmount(payable);
@@ -1833,6 +1834,12 @@ public class BarPayService {
      */
     @Transactional(rollbackFor = Exception.class)
     public int settleWithDeposit(Long orderId) {
+        return settleWithDeposit(orderId, false);
+    }
+
+    /** clearTable：结清以后顺手清台（6.3 要取消"待清台"，前端到时候统一传真；不传就是老样子） */
+    @Transactional(rollbackFor = Exception.class)
+    public int settleWithDeposit(Long orderId, boolean clearTable) {
         BarOrderDO order = lockOpenOrder(orderId);
         if (hasPending(orderId)) {
             throw exception(PAY_HAS_PENDING);
@@ -1848,7 +1855,7 @@ public class BarPayService {
             }
             refund(dep.getId(), excess, "定金退余款", null, null, null);
         }
-        settle(orderId, false);
+        settle(orderId, clearTable);
         return excess;
     }
 
@@ -1949,6 +1956,12 @@ public class BarPayService {
      */
     @Transactional(rollbackFor = Exception.class)
     public Long signCredit(Long orderId, String signer, String note, String requestId) {
+        return signCredit(orderId, signer, note, requestId, false);
+    }
+
+    /** clearTable：签完单顺手清台（同上） */
+    @Transactional(rollbackFor = Exception.class)
+    public Long signCredit(Long orderId, String signer, String note, String requestId, boolean clearTable) {
         BarOrderDO order = lockOrder(orderId);
         if (requestId != null) {
             BarCreditTabDO done = creditMapper.selectOne(BarCreditTabDO::getRequestId, requestId);
@@ -1997,7 +2010,7 @@ public class BarPayService {
         orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
                 .eq(BarOrderDO::getId, orderId).set(BarOrderDO::getCreditAmount, credit));
         order.setCreditAmount(credit);
-        close(order, false);
+        close(order, clearTable);
         return tab.getId();
     }
 

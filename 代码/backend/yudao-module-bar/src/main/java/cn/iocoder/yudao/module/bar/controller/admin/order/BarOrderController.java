@@ -425,6 +425,32 @@ public class BarOrderController {
         return success(vo);
     }
 
+    @GetMapping("/open-details")
+    @Operation(summary = "0.6.0-Prep 桌台页一次取齐：所有还占着桌、没结清的单的详情（跟 /get 回的一样）。"
+            + "以前商家端刷新桌台时一张单调一次 /get，十几桌就是十几个请求一起发")
+    public CommonResult<List<OrderDetailRespVO>> openDetails() {
+        List<BarOrderDO> orders = orderService.getTableOrderList().stream()
+                .filter(o -> o.getOpenKey() != null && o.getStatus() != BarOrderDO.STATUS_PAID).toList();
+        if (orders.isEmpty()) {
+            return success(List.of());
+        }
+        Map<Long, String> names = new HashMap<>();
+        Map<Long, BarOrderDO> byId = orders.stream().collect(Collectors.toMap(BarOrderDO::getId, o -> o));
+        Set<Long> reopenable = new HashSet<>(orderService.getReopenableIds(orders));
+        Map<Long, List<BatchRespVO>> batches = toBatchVOs(orderService.getBatchList(new ArrayList<>(byId.keySet())), byId, names)
+                .stream().collect(Collectors.groupingBy(BatchRespVO::getOrderId));
+        Map<Long, Integer> pending = orderService.pendingCounts(orders);
+        Set<Long> recent = orderService.recentIds(orders);
+        return success(orders.stream().map(order -> {
+            OrderDetailRespVO vo = BeanUtils.toBean(toOrderVO(order, names, reopenable), OrderDetailRespVO.class);
+            vo.setBatches(batches.getOrDefault(order.getId(), List.of()));
+            vo.setItemCount(vo.getBatches().stream().mapToInt(BatchRespVO::getItemCount).sum());
+            vo.setPendingBatchCount(pending.getOrDefault(order.getId(), 0));
+            vo.setRecent(recent.contains(order.getId()));
+            return vo;
+        }).toList());
+    }
+
     @GetMapping("/pending-batches")
     @Operation(summary = "吧台待办：还占着桌的单上没出品的轮次，早下的在前。清了台的单上没出品的不在里面；接过新单的旧单上的照算，桌号写客人现在坐的那张桌")
     public CommonResult<List<BatchRespVO>> pendingBatches() {

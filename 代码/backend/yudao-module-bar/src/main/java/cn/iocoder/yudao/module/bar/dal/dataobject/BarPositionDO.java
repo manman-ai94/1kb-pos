@@ -50,5 +50,10 @@ public class BarPositionDO extends BaseDO {
     private Boolean canPromo;
     /** 后台管理：酒单、桌台、员工和岗位，只能给别人开不超过自己的权限 */
     private Boolean canAdmin;
+    /**
+     * 经手现金和挂账（0.6.0-Prep 加的）：手工收现金、签单挂账、交班盲盘。空着和真都是能（老岗位照旧），只有明确关掉的岗位不能。
+     * 给 6.3"外场服务员不收银、现金收口到吧台"用
+     */
+    private Boolean canCash;
 
 }

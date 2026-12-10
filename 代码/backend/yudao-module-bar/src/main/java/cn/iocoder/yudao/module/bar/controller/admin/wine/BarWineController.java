@@ -60,6 +60,7 @@ import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
 @RestController
 @RequestMapping("/bar/wine")
 @Validated
+@cn.iocoder.yudao.module.bar.framework.BarRetryOnDeadlock
 public class BarWineController {
 
     @Resource

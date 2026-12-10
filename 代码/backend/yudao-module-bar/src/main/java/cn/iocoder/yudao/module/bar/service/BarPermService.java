@@ -146,6 +146,13 @@ public class BarPermService {
         }
     }
 
+    /** 经手现金和挂账（收现金、签单、交班盲盘）：岗位上关掉了这一项的人不能做 */
+    public void requireCash(String what) {
+        if (!current().isCanCash()) {
+            throw exception(PERM_DENIED, what + "（现金和挂账请交给吧台）");
+        }
+    }
+
     public void requireShift() {
         if (!current().isCanShift()) {
             throw exception(PERM_DENIED, "交班");
@@ -434,6 +441,8 @@ public class BarPermService {
         private int discountFloor;
         private boolean canRefund;
         private boolean canShift;
+        /** 经手现金和挂账：手工收现金、签单、交班盲盘。只有岗位上明确关掉的人是假 */
+        private boolean canCash = true;
         /** 看营业数 */
         private boolean canSeeSales;
         /** 看账和提成 */
@@ -474,6 +483,7 @@ public class BarPermService {
             p.discountFloor = position.getDiscountFloor() == null ? BarPositionDO.FLOOR_NONE : position.getDiscountFloor();
             p.canRefund = on(position.getCanRefund());
             p.canShift = on(position.getCanShift());
+            p.canCash = position.getCanCash() == null || position.getCanCash();
             p.canSeeSales = on(position.getCanSeeSales());
             p.canSeeBooks = on(position.getCanSeeBooks());
             p.canPromo = on(position.getCanPromo());

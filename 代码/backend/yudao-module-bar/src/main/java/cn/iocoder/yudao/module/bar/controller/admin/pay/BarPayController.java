@@ -190,6 +190,9 @@ public class BarPayController {
     @PostMapping("/pay")
     @Operation(summary = "收一笔钱")
     public CommonResult<Long> pay(@Valid @RequestBody PayReqVO reqVO) {
+        if (Integer.valueOf(cn.iocoder.yudao.module.bar.dal.dataobject.BarPaymentDO.METHOD_CASH).equals(reqVO.getMethod())) {
+            permService.requireCash("收现金");
+        }
         return success(payService.pay(reqVO.getOrderId(), reqVO.getMethod(), reqVO.getAmount(), reqVO.getRemark(),
                 Boolean.TRUE.equals(reqVO.getClearTable()), BarOrderController.requestId(reqVO.getRequestId())));
     }
@@ -270,6 +273,9 @@ public class BarPayController {
     @PostMapping("/pay-items")
     @Operation(summary = "6.2 按品分账：勾几样酒先付掉（method：1 微信 2 支付宝 3 现金），金额后端算。回这一笔收款的编号；扫码的是等待支付")
     public CommonResult<Long> payItems(@Valid @RequestBody PayItemsReqVO reqVO) {
+        if (Integer.valueOf(cn.iocoder.yudao.module.bar.dal.dataobject.BarPaymentDO.METHOD_CASH).equals(reqVO.getMethod())) {
+            permService.requireCash("收现金");
+        }
         return success(payService.payItems(reqVO.getOrderId(), reqVO.getMethod(), reqVO.getItemIds(), BarOrderController.requestId(reqVO.getRequestId())));
     }
 
@@ -286,7 +292,9 @@ public class BarPayController {
     @PostMapping("/credit-sign")
     @Operation(summary = "6.2 签单挂账：把这张单单点部分还差的钱全部签掉，就此结清。回签单的编号。签单不算实收")
     public CommonResult<Long> creditSign(@Valid @RequestBody CreditSignReqVO reqVO) {
-        return success(payService.signCredit(reqVO.getOrderId(), reqVO.getSigner(), reqVO.getNote(), BarOrderController.requestId(reqVO.getRequestId())));
+        permService.requireCash("签单挂账");
+        return success(payService.signCredit(reqVO.getOrderId(), reqVO.getSigner(), reqVO.getNote(), BarOrderController.requestId(reqVO.getRequestId()),
+                Boolean.TRUE.equals(reqVO.getClearTable())));
     }
 
     @PostMapping("/credit-repay")
@@ -332,6 +340,8 @@ public class BarPayController {
         private String signer;
         private String note;
         private String requestId;
+        /** 签完顺手清台。不传是不清（老样子） */
+        private Boolean clearTable;
     }
 
     @Data

@@ -1,24 +1,36 @@
 {
 	"pages": [
+    // 0.6.0-Prep 主包瘦身：小程序里只有新界面（live62）、客人端、登录、我的、改密码五页，一打开就是 live62（没登录它自己转去登录页）。
+    // 老的那十一页（首页、点单、结账、今日订单、交班、出品、沽清、我的业绩、存酒、记账、业绩）现在只有平板横屏在用，
+    // 小程序不横屏，用不上：不编进小程序的包，网页版、App 照旧。以后做平板要在小程序里用，再放进分包
+    // #ifdef MP-WEIXIN
+    { "path": "pages/live62/index", "style": { "navigationStyle": "custom" } },
+    // #endif
+    // #ifndef MP-WEIXIN
 		{ "path": "pages/home/index", "style": { "navigationStyle": "custom" } },
+    // #endif
 		{ "path": "pages/login/index", "style": { "navigationStyle": "custom" } },
+		{ "path": "pages/password/index", "style": { "navigationStyle": "custom" } },
+		{ "path": "pages/mine/index", "style": { "navigationStyle": "custom" } },
+    // #ifndef MP-WEIXIN
 		{ "path": "pages/order/index", "style": { "navigationStyle": "custom" } },
 		{ "path": "pages/pay/index", "style": { "navigationStyle": "custom" } },
 		{ "path": "pages/orders/index", "style": { "navigationStyle": "custom" } },
 		{ "path": "pages/shift/index", "style": { "navigationStyle": "custom" } },
 		{ "path": "pages/output/index", "style": { "navigationStyle": "custom" } },
 		{ "path": "pages/soldout/index", "style": { "navigationStyle": "custom" } },
-		{ "path": "pages/password/index", "style": { "navigationStyle": "custom" } },
-		{ "path": "pages/mine/index", "style": { "navigationStyle": "custom" } },
 		{ "path": "pages/myperf/index", "style": { "navigationStyle": "custom" } },
 		{ "path": "pages/wine/index", "style": { "navigationStyle": "custom" } },
 		{ "path": "pages/ledger/index", "style": { "navigationStyle": "custom" } },
 		{ "path": "pages/perf/index", "style": { "navigationStyle": "custom" } },
+    // #endif
     // 对照页（原型的演示数据，跟 Gemini 原型并排比用）只编进网页版，小程序、App 的包里没有
     // #ifdef H5
     { "path": "pages/demo62/index", "style": { "navigationStyle": "custom" } },
     // #endif
+    // #ifndef MP-WEIXIN
     { "path": "pages/live62/index", "style": { "navigationStyle": "custom" } },
+    // #endif
     { "path": "pages/guest/index", "style": { "navigationStyle": "custom" } }
 	],
 	"globalStyle": {

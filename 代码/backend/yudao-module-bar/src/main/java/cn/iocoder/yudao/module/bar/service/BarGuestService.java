@@ -359,6 +359,17 @@ public class BarGuestService {
     }
 
     /** 店员点了"我来送"：这杯赠酒还没人名下的（送酒那一桌没有负责员工），归送的人 */
+    /** 顶部任务点了认领 / 查看：标成已处理；是跨桌赠酒的，这杯酒还没人名下就归点的这个人。一个事务做完。回做没做成（别人先点了是假） */
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
+    public boolean handleEvent(Long eventId) {
+        BarLiveEventDO e = liveService.get(eventId);
+        boolean mine = liveService.handle(eventId);
+        if (mine && e != null && BarLiveEventDO.KIND_GIFT.equals(e.getKind())) {
+            giftDelivered(e.getRefId(), cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils.getLoginUserId());
+        }
+        return mine;
+    }
+
     public void giftDelivered(Long itemId, Long staffId) {
         if (itemId == null || staffId == null) {
             return;

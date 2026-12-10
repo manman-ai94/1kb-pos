@@ -22,8 +22,25 @@ const tw62Classes = () => ({
 });
 
 // https://vitejs.dev/config/
+// 0.6.0-Prep 主包瘦身：演示酒图（static/demo，0.63 MB）和假收款码只有老页面在用，老页面不进小程序的包了，
+// 这两样也从小程序的包里拿掉（网页版、App 照旧带着）。uni 会把 src/static 整个拷进包，所以在打完包以后删
+import { rmSync, existsSync } from "node:fs";
+import { join } from "node:path";
+const slimMp = () => ({
+  name: "slim-mp-static",
+  closeBundle() {
+    if (process.env.UNI_PLATFORM !== "mp-weixin") return;
+    const out = process.env.UNI_OUTPUT_DIR || "";
+    if (!out || !/mp-weixin/.test(out)) return;
+    for (const p of ["static/demo", "static/fake-qr.svg"]) {
+      const f = join(out, p);
+      if (existsSync(f)) rmSync(f, { recursive: true, force: true });
+    }
+  },
+});
+
 export default defineConfig({
-  plugins: [tw62Classes(), uni()],
+  plugins: [tw62Classes(), uni(), slimMp()],
   build: {
     // 编译出来的代码不留 ES2020 的写法（??、?.）。2026-12-08 第一次往微信上传时被开发者工具拦下：
     // 它上传前会把每个 js 检查一遍，不认 ??（报 invalid file ... Unexpected token ?）。

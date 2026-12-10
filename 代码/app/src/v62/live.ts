@@ -124,8 +124,15 @@ const winesAt = (orderId: number) => state.lockers.filter((l: any) => l.occupied
 // 原型里"整瓶"是酒单上的一个标记，后端的酒单还没有这一项：先按分类名里带"瓶"字认（等酒单加上这个字段再换）
 const isBottleProduct = (pid: number) => { const p = K.productById[pid]; return !!(p && /瓶/.test(p._cat || '')) }
 
+// 防乱序：同一时间可能有好几次刷新在路上（轮询的、刚点完按钮的），慢的那一次回来得晚，不能盖掉新的。
+// 每次刷新领一个号，等数回来时发现后面又有人领了号，这一次的就不要了
+let tablesSeq = 0, boardSeqAll = 0
 export async function refreshTables() {
-  const [areas, tables, orders, reserves, notes] = await Promise.all([Api.getAreas(), Api.getTables(), Api.getOpenOrders(), Api.getReservations().catch(() => [] as any[]), Api.getCustomerNotes().catch(() => [] as any[])])
+  const seq = ++tablesSeq
+  // 在桌订单的详情一次取齐（/bar/order/open-details）。以前一张单调一次 getOrder，十几桌一刷新就是二十来个请求一起发，
+  // 超过小程序同时 10 个请求的上限（Gemini 6.3 体检的第 4 颗雷）。老后端没有这个接口时退回一张张取
+  const [areas, tables, orders, reserves, notes, allDetails] = await Promise.all([Api.getAreas(), Api.getTables(), Api.getOpenOrders(), Api.getReservations().catch(() => [] as any[]), Api.getCustomerNotes().catch(() => [] as any[]), Api.getOpenDetails().catch(() => null)])
+  if (seq !== tablesSeq) return
   // 熟客小抄：按尾号记的称呼和口味，桌台详情顶上、存酒黑卡上带出来
   K.prefByTail = {}
   notes.forEach((n: any) => { K.prefByTail[n.tail] = { name: n.name, pref: n.pref } })
@@ -133,7 +140,15 @@ export async function refreshTables() {
   const areaName: Record<number, string> = {}
   areas.forEach((a) => { areaName[a.id] = a.name })
   const onTable = orders.filter((o) => o.onTable)
-  const details = await Promise.all(onTable.map((o) => (o.settled ? Promise.resolve(null) : Api.getOrder(o.id).catch(() => null))))
+  let details: any[]
+  if (allDetails) {
+    const byId: Record<number, any> = {}
+    allDetails.forEach((d: any) => { byId[d.id] = d })
+    details = onTable.map((o) => (o.settled ? null : byId[o.id] || null))
+  } else {
+    details = await Promise.all(onTable.map((o) => (o.settled ? Promise.resolve(null) : Api.getOrder(o.id).catch(() => null))))
+    if (seq !== tablesSeq) return
+  }
   // 一张桌上可能不止一张单（搭台）：按桌号归到一起，主单在前、子单按第几张排
   const byNo: Record<string, any[]> = {}
   onTable.forEach((o, i) => { (byNo[o.tableNo] = byNo[o.tableNo] || []).push({ o, d: details[i] }) })
@@ -861,7 +876,9 @@ async function loadBoardRange() {
 export async function refreshBoard() {
   // 本周、本月哪一段取不到，那一段先空着，不连累今晚的数
   const none = { rev: 0, orders: 0, methods: {}, points: [], expense: 0, fixed: 0 } as any
+  const seq = ++boardSeqAll
   const [t, w, m, boss] = await Promise.all([Api.getPulse('today'), Api.getPulse('week').catch(() => none), Api.getPulse('month').catch(() => none), Api.getWorkBoss()])
+  if (seq !== boardSeqAll) return
   state.dashboardData = { ...state.dashboardData, today: pulseOf(t), week: pulseOf(w), month: pulseOf(m) }
   state.pulseTooltipIdx = null
   // 团队业绩：只列今晚真有业绩的人，卖得多的在前，最多三个（Gemini 拍板：不列没开张的，"休假"不要，不做排班）
@@ -875,6 +892,7 @@ export async function refreshBoard() {
     me.modules.includes('ledger') && me.perms.canSeeBooks ? Api.getLedgerEntries().catch(() => null) : null,
     Api.getAudit().catch(() => [] as any[]),
   ])
+  if (seq !== boardSeqAll) return
   state.auditLogs = riskLogs(log, audit, hm)
   const sold: Record<number, number> = {}
   if (out) (out.products || []).forEach((r: any) => { sold[r.id] = r.quantity })

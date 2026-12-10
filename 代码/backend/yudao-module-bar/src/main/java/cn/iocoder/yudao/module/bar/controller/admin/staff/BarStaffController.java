@@ -102,6 +102,8 @@ public class BarStaffController {
         p.setDiscountFloor(reqVO.getDiscountFloor());
         p.setCanRefund(reqVO.getCanRefund());
         p.setCanShift(reqVO.getCanShift());
+        // 没传就是能（老的后台页面不传这一项）
+        p.setCanCash(reqVO.getCanCash() == null ? Boolean.TRUE : reqVO.getCanCash());
         p.setCanSeeSales(reqVO.getCanSeeSales());
         p.setCanSeeBooks(reqVO.getCanSeeBooks());
         p.setCanPromo(reqVO.getCanPromo());
@@ -195,6 +197,8 @@ public class BarStaffController {
         private Boolean canRefund;
         @NotNull(message = "请选能不能交班")
         private Boolean canShift;
+        /** 经手现金和挂账（收现金、签单、交班盲盘）。不传就是能 */
+        private Boolean canCash;
         /** 看营业数：老板版工作台、出品、小结、业绩排行、每人卖了多少、以前的交班单 */
         @NotNull(message = "请选能不能看营业数")
         private Boolean canSeeSales;
