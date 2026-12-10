@@ -56,6 +56,8 @@ public class BarWorkController {
     @Resource
     private BarBizDayService bizDayService;
     @Resource
+    private cn.iocoder.yudao.module.bar.service.BarMemberService memberService;
+    @Resource
     private cn.iocoder.yudao.module.bar.service.BarReservationService reservationService;
 
     @GetMapping("/mine")
@@ -84,6 +86,11 @@ public class BarWorkController {
                                                      @RequestParam(value = "back", required = false) Integer back) {
         permService.requireSeeSales();
         BarStatsService.Pulse pulse = statsService.pulse(range, parseDay(date), back == null ? 0 : back);
+        // 0.6.0 会员储值：这一段充了多少（不算实收）、扣卡消费了多少（实收里方式 5 那一路）
+        if (moduleService.isOn(BarModules.MEMBER)) {
+            pulse.setMemberTopup(memberService.topupOf(new BarBizDayService.DateRange(pulse.getFrom(), pulse.getTo())));
+            pulse.setMemberSpend(pulse.getMethods() == null ? 0 : pulse.getMethods().getOrDefault(cn.iocoder.yudao.module.bar.dal.dataobject.BarPaymentDO.METHOD_MEMBER, 0));
+        }
         // 这一段里每个人的业绩（开通了业绩和提成才有）：高的在前，客人自助不列
         if (moduleService.isOn(BarModules.PERF)) {
             pulse.setStaff(statsService.performance(new BarBizDayService.DateRange(pulse.getFrom(), pulse.getTo())).entrySet().stream()

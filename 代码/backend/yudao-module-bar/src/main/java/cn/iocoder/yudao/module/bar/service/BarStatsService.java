@@ -788,6 +788,10 @@ public class BarStatsService {
         private Integer nights;
         /** 今晚这一段才有：今晚最晚一张单是几点结的。还没结过单是空 */
         private LocalDateTime lastSettleAt;
+        /** 0.6.0 这一段充值的本金（撤回的减掉），单位：分。开通了会员储值才有（控制器填）。不算在实收里 */
+        private Integer memberTopup;
+        /** 0.6.0 这一段会员卡扣卡收的（退回卡里的减掉），单位：分，就是各渠道里方式 5 那一路。开通了会员储值才有 */
+        private Integer memberSpend;
         /** 这一段里每个人的业绩，高的在前（开通了业绩和提成才有，由控制器填）。看板"团队业绩"翻到过去时用 */
         private List<PulseStaff> staff;
     }

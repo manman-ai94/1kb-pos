@@ -138,6 +138,10 @@ public class BarShiftDO extends BaseDO {
         /** 现金这一本账：应有 = 备用金 + 现金收入 − 现金退款 − 现金支出（只算没删的） */
         private int floatAmount;
         private int cashIn;
+        /** 0.6.0 这一班收的现金充值（会员卡，撤回的减掉）。算进应有现金；老的交班单里没有这一项就是 0 */
+        private int cashTopup;
+        /** 0.6.0 这一班会员卡扣卡收的（已经算在收款合计里） */
+        private int member;
         private int cashRefund;
         private int cashExpense;
         private int cashExpected;

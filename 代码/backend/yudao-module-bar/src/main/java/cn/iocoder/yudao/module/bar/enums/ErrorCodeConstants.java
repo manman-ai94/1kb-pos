@@ -396,4 +396,16 @@ public interface ErrorCodeConstants {
     ErrorCode CUSTOMER_TAIL_INVALID = new ErrorCode(1_100_040_001, "手机尾号填 4 位数字");
     ErrorCode CUSTOMER_NOTE_TOO_LONG = new ErrorCode(1_100_040_002, "称呼最多 32 个字，口味最多 60 个字");
 
+    // ========== 0.6.0 会员储值 1_100_041_xxx ==========
+    ErrorCode MEMBER_PHONE_INVALID = new ErrorCode(1_100_041_001, "手机号填 11 位");
+    ErrorCode MEMBER_AMOUNT_INVALID = new ErrorCode(1_100_041_002, "充值金额不对：本金 1 元到 10 万元，赠送不超过 10 万元");
+    ErrorCode MEMBER_METHOD_INVALID = new ErrorCode(1_100_041_003, "充值只收微信、支付宝或现金");
+    ErrorCode MEMBER_CARD_NOT_EXISTS = new ErrorCode(1_100_041_004, "没有这张会员卡");
+    ErrorCode MEMBER_CARD_OFF = new ErrorCode(1_100_041_005, "这张会员卡已停用");
+    ErrorCode MEMBER_BALANCE_LOW = new ErrorCode(1_100_041_006, "卡里余额不够，还有 {} 元");
+    ErrorCode MEMBER_TOPUP_NOT_EXISTS = new ErrorCode(1_100_041_007, "没有这笔充值");
+    ErrorCode MEMBER_TOPUP_UNDONE = new ErrorCode(1_100_041_008, "这笔充值已经撤回过了");
+    ErrorCode MEMBER_TOPUP_SPENT = new ErrorCode(1_100_041_009, "这笔充值的钱已经花掉一部分了，撤不回（卡里本金还有 {} 元、赠送 {} 元）");
+    ErrorCode MEMBER_NAME_TOO_LONG = new ErrorCode(1_100_041_010, "称呼最多 32 个字");
+
 }

@@ -15,6 +15,8 @@ public interface BarModules {
     String LEDGER = "ledger";
     String DIGEST = "digest";
     String PROMO = "promo";
+    /** 0.6.0 会员储值 */
+    String MEMBER = "member";
 
     /** 模块的名字，给人看的 */
     Map<String, String> NAMES = names();
@@ -27,6 +29,7 @@ public interface BarModules {
         m.put(LEDGER, "记账");
         m.put(DIGEST, "每日经营小结");
         m.put(PROMO, "预设优惠");
+        m.put(MEMBER, "会员储值");
         return m;
     }
 

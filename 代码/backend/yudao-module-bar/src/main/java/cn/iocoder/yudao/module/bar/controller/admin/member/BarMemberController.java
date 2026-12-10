@@ -1,0 +1,198 @@
+package cn.iocoder.yudao.module.bar.controller.admin.member;
+
+import cn.iocoder.yudao.framework.common.pojo.CommonResult;
+import cn.iocoder.yudao.module.bar.controller.admin.order.BarOrderController;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberCardDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberTxnDO;
+import cn.iocoder.yudao.module.bar.enums.BarModules;
+import cn.iocoder.yudao.module.bar.framework.BarRetryOnDeadlock;
+import cn.iocoder.yudao.module.bar.service.BarMemberService;
+import cn.iocoder.yudao.module.bar.service.BarModuleService;
+import cn.iocoder.yudao.module.bar.service.BarPayService;
+import cn.iocoder.yudao.module.bar.service.BarPermService;
+import cn.iocoder.yudao.module.bar.service.BarStaffNameService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.annotation.Resource;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import lombok.Data;
+import org.springframework.web.bind.annotation.*;
+
+import java.time.LocalDateTime;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
+
+/**
+ * 会员储值（0.6.0，增值模块 member）。规矩见 BarMemberService。
+ * 每个接口第一行查模块；看卡、建卡、充值、撤回、扣卡都要"经手现金和挂账"。金额单位都是分。
+ * 带死锁重做：每个写接口只调一次服务、一个事务做完。
+ */
+@Tag(name = "酒吧 - 会员储值")
+@RestController
+@RequestMapping("/bar/member")
+@BarRetryOnDeadlock
+public class BarMemberController {
+
+    @Resource
+    private BarMemberService memberService;
+    @Resource
+    private BarModuleService moduleService;
+    @Resource
+    private BarPermService permService;
+    @Resource
+    private BarPayService payService;
+    @Resource
+    private BarStaffNameService staffNameService;
+
+    @GetMapping("/find")
+    @Operation(summary = "按手机号找会员卡。没有回空")
+    public CommonResult<CardVO> find(@RequestParam("phone") String phone) {
+        moduleService.require(BarModules.MEMBER);
+        permService.requireCash("看会员卡");
+        return success(toVO(memberService.find(phone)));
+    }
+
+    @GetMapping("/list")
+    @Operation(summary = "会员卡列表：q 是手机号、尾号或称呼的一部分，不填是全部；最近动过的在前，最多 200 张")
+    public CommonResult<List<CardVO>> list(@RequestParam(value = "q", required = false) String q) {
+        moduleService.require(BarModules.MEMBER);
+        permService.requireCash("看会员卡");
+        return success(memberService.list(q).stream().map(BarMemberController::toVO).toList());
+    }
+
+    @GetMapping("/txns")
+    @Operation(summary = "一张卡的流水，新的在前，最多 200 条")
+    public CommonResult<List<TxnVO>> txns(@RequestParam("cardId") Long cardId) {
+        moduleService.require(BarModules.MEMBER);
+        permService.requireCash("看会员卡");
+        Map<Long, String> names = new HashMap<>();
+        return success(memberService.txns(cardId).stream().map(t -> {
+            TxnVO vo = new TxnVO();
+            vo.setId(t.getId());
+            vo.setType(t.getType());
+            vo.setPrincipalDelta(t.getPrincipalDelta());
+            vo.setGiftDelta(t.getGiftDelta());
+            vo.setPayMethod(t.getPayMethod());
+            vo.setOrderId(t.getOrderId());
+            vo.setUndone(Boolean.TRUE.equals(t.getUndone()));
+            vo.setOperatedAt(t.getOperatedAt());
+            vo.setNote(t.getNote());
+            vo.setWho(t.getOperatorId() == null ? null : names.computeIfAbsent(t.getOperatorId(), staffNameService::getNickname));
+            return vo;
+        }).toList());
+    }
+
+    @PostMapping("/topup")
+    @Operation(summary = "充值（没有卡就建卡）。回这一笔流水的编号。充值不算酒水实收；现金的算进这一班的应有现金")
+    public CommonResult<Long> topup(@Valid @RequestBody TopupVO reqVO) {
+        moduleService.require(BarModules.MEMBER);
+        permService.requireCash("会员充值");
+        return success(memberService.topup(reqVO.getPhone(), reqVO.getName(), reqVO.getPrincipal(), reqVO.getGift(), reqVO.getPayMethod(),
+                BarOrderController.requestId(reqVO.getRequestId())));
+    }
+
+    @PostMapping("/topup-undo")
+    @Operation(summary = "撤回一笔充值：卡里的本金、赠送都还够这一笔的数才撤得了")
+    public CommonResult<Long> topupUndo(@Valid @RequestBody UndoVO reqVO) {
+        moduleService.require(BarModules.MEMBER);
+        permService.requireCash("撤回充值");
+        return success(memberService.undoTopup(reqVO.getTxnId(), reqVO.getReason(), BarOrderController.requestId(reqVO.getRequestId())));
+    }
+
+    @PostMapping("/pay")
+    @Operation(summary = "扣卡结账：从会员卡里收这张单单点部分的钱（最多收到还差的数），记成一笔方式 5 的收款。回这笔收款的编号")
+    public CommonResult<Long> pay(@Valid @RequestBody PayVO reqVO) {
+        moduleService.require(BarModules.MEMBER);
+        permService.requireCash("会员卡扣款");
+        return success(payService.payMember(reqVO.getOrderId(), reqVO.getCardId(), reqVO.getAmount(),
+                Boolean.TRUE.equals(reqVO.getClearTable()), BarOrderController.requestId(reqVO.getRequestId())));
+    }
+
+    private static CardVO toVO(BarMemberCardDO c) {
+        if (c == null) {
+            return null;
+        }
+        CardVO vo = new CardVO();
+        vo.setId(c.getId());
+        vo.setPhone(c.getPhone());
+        vo.setPhoneTail(c.getPhoneTail());
+        vo.setName(c.getName());
+        vo.setPrincipalBalance(c.getPrincipalBalance());
+        vo.setGiftBalance(c.getGiftBalance());
+        vo.setBalance(c.getPrincipalBalance() + c.getGiftBalance());
+        vo.setTotalTopup(c.getTotalTopup());
+        vo.setTotalSpend(c.getTotalSpend());
+        vo.setStatus(c.getStatus());
+        return vo;
+    }
+
+    @Data
+    public static class CardVO {
+        private Long id;
+        private String phone;
+        private String phoneTail;
+        private String name;
+        private Integer principalBalance;
+        private Integer giftBalance;
+        /** 本金加赠送 */
+        private Integer balance;
+        private Integer totalTopup;
+        private Integer totalSpend;
+        private Integer status;
+    }
+
+    @Data
+    public static class TxnVO {
+        private Long id;
+        /** 1 充值 2 消费扣卡 3 退款退回卡里 4 充值撤回 */
+        private Integer type;
+        private Integer principalDelta;
+        private Integer giftDelta;
+        private Integer payMethod;
+        private Long orderId;
+        private Boolean undone;
+        private LocalDateTime operatedAt;
+        private String note;
+        private String who;
+    }
+
+    @Data
+    public static class TopupVO {
+        private String phone;
+        private String name;
+        /** 本金，分 */
+        @NotNull(message = "请填充值金额")
+        private Integer principal;
+        /** 赠送，分。不填是 0 */
+        private Integer gift;
+        /** 1 微信 2 支付宝 3 现金 */
+        @NotNull(message = "请选怎么收的钱")
+        private Integer payMethod;
+        private String requestId;
+    }
+
+    @Data
+    public static class UndoVO {
+        @NotNull(message = "请选哪一笔充值")
+        private Long txnId;
+        private String reason;
+        private String requestId;
+    }
+
+    @Data
+    public static class PayVO {
+        @NotNull(message = "请选订单")
+        private Long orderId;
+        @NotNull(message = "请选会员卡")
+        private Long cardId;
+        @NotNull(message = "请填金额")
+        private Integer amount;
+        private Boolean clearTable;
+        private String requestId;
+    }
+
+}

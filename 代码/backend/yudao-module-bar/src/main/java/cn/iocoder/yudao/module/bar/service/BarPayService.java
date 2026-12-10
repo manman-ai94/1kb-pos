@@ -670,6 +670,26 @@ public class BarPayService {
      */
     @Transactional(rollbackFor = Exception.class)
     public Long pay(Long orderId, Integer method, Integer amount, String remark, boolean clearTable, String requestId) {
+        return pay(orderId, method, amount, remark, clearTable, requestId, null);
+    }
+
+    /**
+     * 0.6.0 会员卡扣卡：跟收现金一样当场算收到，记成一笔方式 5 的收款，卡里的钱由 BarMemberHook（BarMemberService）在同一个事务里扣。
+     * 只收单点部分、最多收到单点还差，规矩跟 pay 一样；余额不够由 BarMemberHook 报错，整笔不成。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Long payMember(Long orderId, Long cardId, Integer amount, boolean clearTable, String requestId) {
+        if (cardId == null) {
+            throw exception(PAY_METHOD_INVALID);
+        }
+        return pay(orderId, BarPaymentDO.METHOD_MEMBER, amount, null, clearTable, requestId, cardId);
+    }
+
+    private BarMemberHook memberHook() {
+        return applicationContext.getBeansOfType(BarMemberHook.class).values().stream().findFirst().orElse(null);
+    }
+
+    private Long pay(Long orderId, Integer method, Integer amount, String remark, boolean clearTable, String requestId, Long memberCardId) {
         // 锁单是第一件事。不限状态：上一次可能已经收齐结清了，重试要原样返回
         BarOrderDO order = lockOrder(orderId);
         if (requestId != null) {
@@ -685,7 +705,12 @@ public class BarPayService {
         if (Integer.valueOf(BarPaymentDO.METHOD_GROUPON).equals(method)) {
             throw exception(GROUPON_USE_PANEL);
         }
-        if (method == null || method < BarPaymentDO.METHOD_WECHAT || method > BarPaymentDO.METHOD_CASH) {
+        boolean member = memberCardId != null && Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(method);
+        if (!member && (method == null || method < BarPaymentDO.METHOD_WECHAT || method > BarPaymentDO.METHOD_CASH)) {
+            throw exception(PAY_METHOD_INVALID);
+        }
+        BarMemberHook memberHook = member ? memberHook() : null;
+        if (member && memberHook == null) {
             throw exception(PAY_METHOD_INVALID);
         }
         if (hasPending(orderId)) {
@@ -709,6 +734,7 @@ public class BarPayService {
         payment.setClearTable(scan && clearTable);
         payment.setReceivedBy(SecurityFrameworkUtils.getLoginUserId());
         payment.setRequestId(requestId);
+        payment.setMemberCardId(member ? memberCardId : null);
         if (!scan) {
             // 钱当场到了：按住班次（没班自动开一班），记下这笔钱属于哪一班、哪个营业日
             BarShiftLock.Held held = shiftLock.hold("收款");
@@ -720,6 +746,10 @@ public class BarPayService {
             paymentMapper.insert(payment);
         } catch (DuplicateKeyException e) {
             throw exception(REQUEST_ID_REUSED);
+        }
+        if (member) {
+            // 卡里的钱在同一个事务里扣：余额不够这里报错，上面那笔收款跟着回滚
+            memberHook.deduct(memberCardId, amount, payment, payment.getShiftId(), payment.getBizDate());
         }
         if (!scan) {
             received(order, amount, clearTable);
@@ -1085,6 +1115,13 @@ public class BarPayService {
                 refundMapper.insert(refund);
             } catch (DuplicateKeyException e) {
                 throw exception(REQUEST_ID_REUSED);
+            }
+            // 0.6.0 扣卡的那一笔退款：钱原路退回卡里（同一个事务）
+            if (Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(payment.getMethod())) {
+                BarMemberHook memberHook = memberHook();
+                if (memberHook != null) {
+                    memberHook.giveBack(payment, amount, held.id(), held.bizDate());
+                }
             }
             // 按杯退：退款金额按勾的这几样各自的值摊开（上面算好的 parts），每样酒记一条，记下点单人（扣谁的业绩）
             if (byItem) {

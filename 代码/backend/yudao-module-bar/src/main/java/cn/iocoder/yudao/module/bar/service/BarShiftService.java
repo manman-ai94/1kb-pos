@@ -782,7 +782,9 @@ public class BarShiftService {
         // 现金这一本账
         r.setFloatAmount(nz(shift.getFloatAmount()));
         r.setCashExpense(activeExpenseSum(shiftId));
-        r.setCashExpected(r.getFloatAmount() + r.getCashIn() - r.getCashRefund() - r.getCashExpense());
+        // 0.6.0 会员卡的现金充值也是进钱箱的钱：算进应有现金（核心不认识会员卡，问 BarMemberHook）
+        r.setCashTopup(applicationContext.getBeansOfType(BarMemberHook.class).values().stream().mapToInt(h -> h.cashTopupOfShift(shiftId)).sum());
+        r.setCashExpected(r.getFloatAmount() + r.getCashIn() + r.getCashTopup() - r.getCashRefund() - r.getCashExpense());
         r.setChanges(getChangeList(shiftId));
 
         // 每个人的业绩（结清的单按点单的人摊；反结账冲掉，结清后的退款扣回）。客人自助（0 号）叫"客人自助"，排最后
@@ -940,7 +942,7 @@ public class BarShiftService {
         Report report = shift.getReport() != null ? shift.getReport() : compute(shift);
         report.setFloatAmount(nz(shift.getFloatAmount()));
         report.setCashExpense(activeExpenseSum(shift.getId()));
-        report.setCashExpected(report.getFloatAmount() + report.getCashIn() - report.getCashRefund() - report.getCashExpense());
+        report.setCashExpected(report.getFloatAmount() + report.getCashIn() + report.getCashTopup() - report.getCashRefund() - report.getCashExpense());
         report.setChanges(getChangeList(shift.getId()));
         BarShiftDO update = new BarShiftDO();
         update.setId(shift.getId());
@@ -1036,6 +1038,7 @@ public class BarShiftService {
             case BarPaymentDO.METHOD_WECHAT -> r.setWechat(r.getWechat() + amount);
             case BarPaymentDO.METHOD_ALIPAY -> r.setAlipay(r.getAlipay() + amount);
             case BarPaymentDO.METHOD_CASH -> r.setCash(r.getCash() + amount);
+            case BarPaymentDO.METHOD_MEMBER -> r.setMember(r.getMember() + amount);
             default -> r.setGroupon(r.getGroupon() + amount);
         }
     }

@@ -26,6 +26,8 @@ public class BarPaymentDO extends BaseDO {
     public static final int METHOD_ALIPAY = 2;
     public static final int METHOD_CASH = 3;
     public static final int METHOD_GROUPON = 4;
+    /** 会员卡（0.6.0）：从储值卡里扣的。只走 BarPayService.payMember，退款原路退回卡里 */
+    public static final int METHOD_MEMBER = 5;
 
     /** 等待支付：出了收款码，客人还没付 */
     public static final int STATUS_PENDING = 0;
@@ -79,6 +81,8 @@ public class BarPaymentDO extends BaseDO {
     /** 状态：0 等待支付 1 已收 2 已取消 */
     private Integer status;
     private String remark;
+    /** 方式是会员卡时：扣的是哪张卡 */
+    private Long memberCardId;
     /** 扫码的：这一笔到账、正好收齐时顺手清台（"结清并清台"，只管这一笔） */
     private Boolean clearTable;
     /** 谁收的钱 */
