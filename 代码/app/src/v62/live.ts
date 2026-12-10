@@ -328,6 +328,7 @@ export async function simulateGuestQrSettle(tid: string) {
     // 该收多少由后端说了算：取一遍账，收这张单现在该收的
     const info: any = await Api.getPayInfo(o.id)
     const got = info.normalDue || 0
+    if (got <= 0) { showToast(info.setDue > 0 ? '这张单只剩团购套餐没核销，请交吧台核券' : `${tid} 现在没有要扫码付的钱`, true); return }
     if (got > 0) {
       const id = await Api.pay(o.id, METHOD.wx, got, true, qrRid.get()); qrRid.done()
       await Api.fakeConfirm(id, METHOD.wx)

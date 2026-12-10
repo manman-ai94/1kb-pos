@@ -10,7 +10,7 @@
 //   3. 字段缺着（真数据还没填）时一律给默认值，页面不报错
 import * as L from '../live'
 import { live } from '../live'
-import { state, tmp, fmt, showToast, openOverlay, closeOverlay, adjustRevenue, uid } from '../core'
+import { state, tmp, fmt, showToast, openOverlay, closeOverlay, adjustRevenue, uid, ui } from '../core'
 
 // 真数据下把动作交给 live.ts：有这个函数就调，没有就老实说还没接（不假做）
 // （按名字去找，不直接写 L.xxx：那个函数还不存在的时候打包不会报"没有这个导出"）
@@ -216,6 +216,8 @@ export function openLockerExpiringModal(guestTail = null) {
     const g = groups.find(x => x.tail === guestTail)
     if (g) { renderLockerGuestDetailSheet(g); return }
   }
+  // 从外面打开列表（不是从详情、续期退回来）：分段回到"3 天内"，不沿用上一次停的那一段
+  if (!(ui.overlay && /^(Locker|RenewLocker)/.test(ui.overlay.name || ''))) state.lockerWakeTab = 'urgent'
   // 真数据：每次打开列表顺手让 live.ts 重新取一遍名单（有这个函数才调）
   const reload = live.on ? liveFn('loadWakeList') : null
   if (reload) { try { const r = reload(); if (r && r.catch) r.catch(() => {}) } catch (e) {} }

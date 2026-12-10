@@ -45,6 +45,14 @@ const errs1 = t.errors(); t.mp.close()
 t = await openV62({ username: acc.waiUser, password: acc.waiPass })
 await sleep(1500); await t.shot(`${OUT}/12-店员-桌台页.png`)
 t.check('外场看到的红条写"待吧台收"（不是"去入箱"）', ((await t.all('.k63-cash-bar'))[0] || { t: '' }).t.includes('待吧台收'))
+// 外场点开没有团购的消费桌（A1）：只有"加单"和"让客人扫码买单"，没有"去结账"
+await t.tap('.k63-tbl-card', 'A1'); await sleep(1000)
+{ const b = (await t.all('.as-btn')).map((x) => x.t); t.check('外场点开 A1（没有团购）：没有"去结账"，有"让客人扫码买单"', !b.some((x) => x.includes('去结账')) && b.some((x) => x.includes('让客人扫码买单')), b.join(' | ')) }
+await t.close()
+// 外场点开已经付清的桌（T1）：底下只有"加单"和"已付清"两个，不多出别的
+await t.tap('.k63-tbl-card', 'T1'); await sleep(1000)
+{ const b = (await t.all('.as-btn')).map((x) => x.t); t.check('外场点开 T1（已付清）：有"已付清"，没有"去结账"也没有"让客人扫码买单"', b.some((x) => x.includes('已付清')) && !b.some((x) => x.includes('去结账') || x.includes('让客人扫码买单')), b.join(' | ')) }
+await t.close()
 await t.tap('.k63-tbl-card', 'A3'); await sleep(800); await t.shot(`${OUT}/13-店员-点开消费桌（没有收银）.png`)
 const hasCheckout = (await t.all('.as-btn')).some((x) => x.t.includes('去结账'))
 t.check('店员点开消费桌：没有"去结账"，有"让客人扫码买单"', !hasCheckout && (await t.all('.as-btn')).some((x) => x.t.includes('让客人扫码买单')))

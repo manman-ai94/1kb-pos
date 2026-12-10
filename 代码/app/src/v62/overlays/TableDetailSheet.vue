@@ -121,9 +121,9 @@ watch(() => [qrOnly.value, t.value && t.value.id, state.activeSubBillIdx, unpaid
         <view v-if="canQuickFinish" class="as-btn col-span-2 py-3 rounded-full btn-silver text-xs text-center" data-qa="table-detail-finish" @click="finishAlreadyPaidSubBill()">已付清 · {{ t.subBills.length > 1 ? '结束本子单' : '结束并恢复空台' }}</view>
         <!-- 6.3 现金隔离：不能经手现金的人（母本里的服务员）这里只有"让客人扫码买单"，没有去结账（手工收银）的入口 -->
         <view v-else-if="qrOnly" class="as-btn col-span-2 py-3 rounded-full btn-vapor text-xs text-center" data-qa="table-detail-staff-qr" @click="openStaffQrPaySheet(t.id)">让客人扫码买单 {{ qrAmt > 0 ? '· ' + fmt(qrAmt) : '' }}</view>
-        <!-- 这张单上有没核销的团购套餐：扫码不收这一份，写明白（按钮上的数跟码上的数是同一个） -->
-        <view v-if="qrOnly && !canQuickFinish && qrSetDue > 0" class="col-span-3 text-[10px] text-[#8E93A4] text-center" data-qa="table-detail-qr-note">不含团购 {{ fmt(qrSetDue) }}（交吧台核券）</view>
         <view v-else class="as-btn col-span-2 py-3 rounded-full btn-vapor text-xs text-center" data-qa="table-detail-checkout" @click="startCheckout()">去结账 {{ unpaid > 0 ? '· ' + fmt(unpaid) : '· ¥0' }}</view>
+        <!-- 这张单上有没核销的团购套餐：扫码不收这一份，写明白（按钮上的数跟码上的数是同一个）。必须放在上面那串 v-if / v-else 的后面，插在中间会把它们拆开 -->
+        <view v-if="qrOnly && !canQuickFinish && qrSetDue > 0" class="col-span-3 text-[10px] text-[#8E93A4] text-center" data-qa="table-detail-qr-note">不含团购 {{ fmt(qrSetDue) }}（交吧台核券）</view>
       </view>
     </view>
   </view>

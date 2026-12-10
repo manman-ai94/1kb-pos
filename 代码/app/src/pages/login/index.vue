@@ -41,6 +41,7 @@ const submit = async () => {
   loading.value = true
   try {
     const r = await login(form.username.trim(), form.password, needShop.value ? form.shopName.trim() : undefined)
+    try { uni.removeStorageSync('bar:lastError') } catch (e) {} // 登录成功了：上一次的错不再挂在登录页底下
     uni.reLaunch({ url: r.mustChangePassword ? '/pages/password/index?first=1' : HOME_URL })
   } catch (e) {
     const err = e as ApiError

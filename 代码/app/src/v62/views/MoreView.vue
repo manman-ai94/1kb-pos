@@ -62,7 +62,7 @@ const shiftWaiting = computed(() => state.shift.closed || state.shift.pendingAcc
         <view class="text-[10px] text-[#6A6E80] px-1">会员</view>
         <view class="w-full p-3.5 rounded-2xl card-metal flex items-center justify-between text-xs" data-qa="more-member" @click="openMemberSheet()">
           <text>会员储值（建卡 · 充值 · 查余额）</text>
-          <text class="text-[#CFD6E6] font-mono-num">今日充值 {{ fmt(today.cardTopup || 0) }} ›</text>
+          <text class="text-[#CFD6E6] font-mono-num">{{ state.role === 'boss' ? '今日充值 ' + fmt(today.cardTopup || 0) + ' ›' : '去办理 ›' }}</text>
         </view>
       </view>
 

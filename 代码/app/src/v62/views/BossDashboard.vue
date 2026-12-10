@@ -6,8 +6,7 @@ defineOptions({ options: { virtualHost: true } })
 // 从上到下：四档时间段 → 营业额和充值 → 实收、单数、客单、未结 → 五渠道光谱盘 → 实收脉搏（PulseChart，Canvas 2D）
 // → 存酒到期唤醒条 → 营销业绩领奖台。
 // 页面只读 state 上的字段（形状见 ../6.3-看板数据约定.md）：演示数据是母本的原数，真数据由 live.ts 填；缺着的字段给默认值。
-// 6.2 看板上原来有、母本挪去别处的几样（支出、签单未回、风控、打烊战报）：母本把它们放在"更多"页和 AI 页，那两页还没换，
-// 所以真数据下先在看板最底下留着入口（包在 v-if="live.on" 里，演示数据下没有，跟母本一模一样），等那两页换了再拿掉。
+// 6.2 看板上原来有、母本挪去别处的几样（支出、净结余、签单未回、风控、打烊战报）：0.6.1 起挪到"更多"页的老板经营账本，看板只留母本的四块。
 import { computed } from 'vue'
 import PulseChart from '../PulseChart.vue'
 import { live } from '../live'
@@ -103,11 +102,6 @@ const wake = computed<any>(() => {
 })
 
 // ---- 真数据下暂时留在看板底下的老入口（见文件开头的说明）----
-const extra = computed<any>(() => (live.on && state.bossRange !== 'today' && state.boardExtra && state.boardExtra.key === state.bossRange ? state.boardExtra : null))
-const varExp = computed(() => (state.expenses || []).reduce((s: number, e: any) => s + e.amt, 0))
-const totalExp = computed(() => (d.value.expTotal != null ? d.value.expTotal : (d.value.fixedDaily || 0) + varExp.value))
-const net = computed(() => (d.value.rev || 0) - totalExp.value)
-const unpaidCredit = computed(() => (state.creditTabs || []).filter((c: any) => !c.settled).reduce((s: number, c: any) => s + c.amt, 0))
 </script>
 
 <template>
