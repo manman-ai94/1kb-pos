@@ -1439,10 +1439,13 @@ public class BarPayService {
                         .set(BarOrderDO::getOpenKey, order.getTableId()));
             }
             // 离了桌的单不该再跟别的桌联着：两头的联台指针一起清
-            orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
-                    .and(w -> w.eq(BarOrderDO::getId, order.getId()).or().eq(BarOrderDO::getLinkedOrderId, order.getId()))
-                    .isNotNull(BarOrderDO::getLinkedOrderId)
-                    .set(BarOrderDO::getLinkedOrderId, null));
+            if (order.getLinkedOrderId() != null) {
+                orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                        .in(BarOrderDO::getId, order.getId(), order.getLinkedOrderId())
+                        .isNotNull(BarOrderDO::getLinkedOrderId)
+                        .set(BarOrderDO::getLinkedOrderId, null));
+                order.setLinkedOrderId(null);
+            }
         }
         order.setStatus(BarOrderDO.STATUS_PAID);
         order.setPayAmount(payable);

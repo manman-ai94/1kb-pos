@@ -399,9 +399,17 @@ public class BarOrderService {
     }
 
     /** 把这张单的联台指针、和所有指着这张单的指针清掉 */
-    private void dropLinks(Long id) {
+    void dropLinks(Long id) {
+        // 联台是两头互相指着的：先看这张单指着谁，没指着谁就什么都不用做（绝大多数单都是这样，不去碰别的行）；
+        // 指着的话按两张单的编号各改各的。以前是"编号是它、或者指着它的"一条更新，那一列没有索引，会把一大片行都锁上，
+        // 清台、撤台也调它以后，几张桌同时操作就互相锁死（0.6.0-Prep 的并发测试抓到的）
+        BarOrderDO me = orderMapper.selectById(id);
+        Long partner = me == null ? null : me.getLinkedOrderId();
+        if (partner == null) {
+            return;
+        }
         orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
-                .and(w -> w.eq(BarOrderDO::getId, id).or().eq(BarOrderDO::getLinkedOrderId, id))
+                .in(BarOrderDO::getId, id, partner)
                 .isNotNull(BarOrderDO::getLinkedOrderId)
                 .set(BarOrderDO::getLinkedOrderId, null));
     }
