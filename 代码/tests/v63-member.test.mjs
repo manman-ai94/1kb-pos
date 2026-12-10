@@ -1,16 +1,17 @@
 // 0.6.0-Batch1 会员储值（模块 member）。五条红线：
 // 1. 充卡不算酒水实收、单数、业绩；看板上单列"今日充值"。
 // 2. 现金充卡算进这一班的应有现金（盲盘差额能看出来），撤回的减掉。
-// 3. 扣卡消费记成一笔方式 5 的收款：算实收（会员消费那一路）、算点单人的业绩；余额不够整笔不成；同时扣不会透支。
+// 3. 扣卡消费记成一笔方式 5 的收款：看板上单列"会员消费"，不算进落袋的实收（大数字、走势、基线、近几期一个口径）；算点单人的业绩；余额不够整笔不成；同时扣不会透支。
 // 4. 退款原路退回卡里（先退回赠送、再退回本金）。
-// 5. 建卡、充值、撤回、扣卡都要"经手现金和挂账"；没开通用不了；别家店碰不到。
+// 5. 建卡、充值、撤回、扣卡都要"经手现金和挂账"；撤回充值还要退款权限、记进风控日志；没开通用不了；别家店碰不到。
+// 6. 两个人同时给一个新手机号充值：只建一张卡、两笔都成，不会互相卡死。
 // 跑法：后端启动后，在 代码/ 里运行  node --test tests/
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { call, createShops, addStaff, setModules, rid } from './lib.mjs'
+import { call, createShops, addStaff, setModules, addGroupon, payGroupon, rid } from './lib.mjs'
 
 const WX = 1, CASH = 3, MEMBER = 5, DENIED = 1100007000, LOW = 1100041006
-let ctx, A, B, jie, wai
+let ctx, A, B, jie, wai, shou
 const p = {}
 const tables = []
 const ok = (r, what) => { assert.equal(r.code, 0, `${what}失败：${r.code} ${r.msg}`); return r.data }
@@ -32,12 +33,13 @@ before(async () => {
   await setModules(ctx.root, A, ['member', 'perf'])
   await setModules(ctx.root, B, ['member'])
   const areaId = ok(await post(A, '/bar/area/create', { name: '大厅' }), '建区域')
-  const ids = ok(await post(A, '/bar/table/batch-create', { areaId, prefix: 'M', start: 1, count: 12, seats: 4 }), '建桌台')
+  const ids = ok(await post(A, '/bar/table/batch-create', { areaId, prefix: 'M', start: 1, count: 18, seats: 4 }), '建桌台')
   ids.forEach((id, i) => tables.push({ id, no: 'M' + (i + 1) }))
   const cat = ok(await post(A, '/bar/category/create', { name: '招牌' }), '建分类')
   p.gt = ok(await post(A, '/bar/product/create', { categoryId: cat, name: '金汤力', price: 6800 }), '建商品')
   jie = await addStaff(A, '阿杰', { canShift: true, canRefund: true, canVoid: true })
   wai = await addStaff(A, '外场小陈', { canCash: false })
+  shou = await addStaff(A, '收银小吴', {}) // 能经手现金，没有退款权限
 })
 after(async () => { await ctx.cleanup() })
 
@@ -57,7 +59,7 @@ test('充值：建卡、本金和赠送分开记；不算实收和单数，看�
   assert.equal((await topup(jie, { phone: '13800138842', principal: 10000, payMethod: 4 })).code, 1100041003)
 })
 
-test('扣卡结账：先扣本金再扣赠送；算实收里会员消费那一路、算点单人的业绩；余额不够整笔不成', async () => {
+test('扣卡结账：先扣本金再扣赠送；看板上单列会员消费、不算进落袋的实收；算点单人的业绩；余额不够整笔不成', async () => {
   const c0 = await card('13800138842')
   const before = await pulse()
   const { t, id } = await seat(1)
@@ -65,7 +67,10 @@ test('扣卡结账：先扣本金再扣赠送；算实收里会员消费那一�
   const c1 = await card('13800138842')
   assert.deepEqual([c1.principalBalance, c1.giftBalance, c1.totalSpend], [50000 - 6800, 5000, 6800])
   const after = await pulse()
-  assert.equal(after.rev, before.rev + 6800, '扣卡消费算实收')
+  assert.equal(after.rev, before.rev, '扣卡消费不算进落袋的实收（单列）')
+  const lastOf = (x) => (x.points.length ? x.points[x.points.length - 1].rev : 0)
+  assert.equal(lastOf(after), lastOf(before), '走势的最后一个点跟大数字一个口径')
+  assert.equal(after.recent[after.recent.length - 1], after.rev, '近几期的最后一期就是这一期的实收')
   assert.equal(after.memberSpend, (before.memberSpend || 0) + 6800)
   assert.equal(after.methods[String(MEMBER)], (before.methods[String(MEMBER)] || 0) + 6800)
   assert.equal(after.orders, before.orders + 1)
@@ -123,7 +128,12 @@ test('现金充值算进这一班的应有现金；撤回从应有现金里减�
   assert.equal(shift.report.member > 0, true, '交班单上会员卡扣卡单列')
   // 撤回
   const c = await card('13688993301')
-  ok(await post(jie, '/bar/member/topup-undo', { txnId: tx, reason: '充错了', requestId: rid() }), '撤回')
+  assert.equal((await post(shou, '/bar/member/topup-undo', { txnId: tx, reason: '充错了', requestId: rid() })).code, DENIED, '没有退款权限的收银撤不了')
+  const undoRid = rid()
+  const undoId = ok(await post(jie, '/bar/member/topup-undo', { txnId: tx, reason: '充错了', requestId: undoRid }), '撤回')
+  assert.equal(ok(await post(jie, '/bar/member/topup-undo', { txnId: tx, reason: '充错了', requestId: undoRid }), '同一个编号再点一次'), undoId, '回的是同一条')
+  const audit = ok(await get(A, '/bar/work/audit'), '风控日志').filter((a) => a.kind === 'topupUndo')
+  assert.deepEqual(audit.map((a) => [a.amount, a.fromMethod, a.signer, a.who]), [[30000, CASH, '陆先生', '阿杰']], '撤回充值进了风控日志')
   assert.equal((await post(jie, '/bar/member/topup-undo', { txnId: tx, requestId: rid() })).code, 1100041008, '撤过了')
   assert.deepEqual([(await card('13688993301')).balance], [0])
   assert.equal(ok(await get(A, '/bar/shift/current'), '店主看本班').report.cashTopup, 0, '撤回的从应有现金里减')
@@ -151,4 +161,33 @@ test('要"经手现金和挂账"；没开通用不了；别家店碰不到', asy
   assert.notEqual((await get(jie, '/bar/member/find', { phone: '13800138842' })).code, 0)
   assert.equal((await pulse()).memberTopup ?? null, null, '没开通看板上不带充值')
   await setModules(ctx.root, A, ['member'])
+})
+
+test('两个人同时给一个新手机号充值：只建一张卡、每一笔都成', async () => {
+  await setModules(ctx.root, A, ['member'])
+  const phone = '13912345678'
+  const rs = await Promise.all([1, 2, 3, 4, 5, 6].map(() => topup(jie, { phone, name: '新客', principal: 10000, payMethod: WX })))
+  assert.deepEqual(rs.map((r) => r.code), [0, 0, 0, 0, 0, 0], JSON.stringify(rs.map((r) => r.msg)))
+  const c = await card(phone)
+  assert.deepEqual([c.principalBalance, c.totalTopup], [60000, 60000])
+  assert.equal(ok(await get(jie, '/bar/member/list', { q: phone }), '列表').length, 1, '只有一张卡')
+  // 同一个编号先后点两次：只充一次
+  const one = rid()
+  const a = ok(await post(jie, '/bar/member/topup', { phone, principal: 10000, payMethod: WX, requestId: one }), '充')
+  assert.equal(ok(await post(jie, '/bar/member/topup', { phone, principal: 10000, payMethod: WX, requestId: one }), '再点一次'), a)
+  assert.equal((await card(phone)).principalBalance, 70000)
+})
+
+test('看板的优惠让利里含团购券比原价少收的那一截（营业额才对得上）', async () => {
+  const voucher = await addGroupon(A, { platform: 1, type: 2, name: '58 代 100', price: 5800, face: 10000 })
+  const before = await pulse()
+  const { id } = await seat(2) // 两杯 136
+  ok(await payGroupon(A, { orderId: id, type: 2, grouponId: voucher, count: 1 }), '记一张代金券')
+  const due = ok(await get(jie, '/bar/pay/info', { orderId: id }), '取账').remaining
+  assert.equal(due, 3600, '136 − 团购优惠 42 − 券 58 = 36')
+  ok(await post(jie, '/bar/pay/pay', { orderId: id, method: CASH, amount: due, clearTable: true, requestId: rid() }), '现金收齐')
+  const after = await pulse()
+  assert.equal(after.rev, before.rev + 9400, '落袋 58 + 36')
+  assert.equal(after.discountAmount, before.discountAmount + 4200, '优惠里多了团购差价 42')
+  assert.equal(after.rev + after.discountAmount + after.giftAmount + after.memberSpend - (before.rev + before.discountAmount + before.giftAmount + before.memberSpend), 13600, '营业额多了这两杯的原价 136')
 })

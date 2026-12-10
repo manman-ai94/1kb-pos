@@ -196,6 +196,19 @@ public class BarWorkController {
             vo.setWho(name.apply(sh.getClosedBy()));
             out.add(vo);
         });
+        // 0.6.0 撤回的会员充值（把收进来的钱退出去了）
+        Map<Long, cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberCardDO> cards = new java.util.HashMap<>();
+        memberService.undosOn(day).forEach(u -> {
+            cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberCardDO card = cards.computeIfAbsent(u.getCardId(), memberService::get);
+            AuditVO vo = new AuditVO();
+            vo.setKind("topupUndo");
+            vo.setAt(u.getOperatedAt());
+            vo.setAmount(-u.getPrincipalDelta());
+            vo.setFromMethod(u.getPayMethod());
+            vo.setSigner(card == null ? null : (card.getName() == null || card.getName().isBlank() ? "尾号 " + card.getPhoneTail() : card.getName()));
+            vo.setWho(name.apply(u.getOperatorId()));
+            out.add(vo);
+        });
         reservationService.canceledOn(day).forEach(r -> {
             AuditVO vo = new AuditVO();
             vo.setKind("reserve");
@@ -211,7 +224,8 @@ public class BarWorkController {
 
     @Data
     public static class AuditVO {
-        /** method 改收款方式、credit 签单、shift 盲盘交班、reserve 预订取消（status 2 退定金 3 没收；signer 是客人称呼，amount 是定金） */
+        /** method 改收款方式、credit 签单、shift 盲盘交班、reserve 预订取消（status 2 退定金 3 没收；signer 是客人称呼，amount 是定金）、
+         * topupUndo 撤回会员充值（amount 是撤回的本金，fromMethod 是当初怎么充的，signer 是会员称呼或尾号） */
         private String kind;
         private java.time.LocalDateTime at;
         private Long orderId;

@@ -1188,10 +1188,10 @@ export const changePayMethod = (paymentId: number, method: number, requestId?: s
   request<boolean>('POST', '/bar/pay/change-method', { paymentId, method, requestId: requestId || undefined })
 // ---------- 0.6.0 外场呼吧台收现金（现金收口到吧台） ----------
 /** 待收现金的一条。金额单位：分（现在该收多少，不是呼叫那一刻的数） */
-export interface CashCall { id: number; orderId: number; tableNo: string; amount: number; calledAt: number; calledBy: string }
+export interface CashCall { id: number; orderId: number; tableNo: string; amount: number; subNo?: number; guests?: number; openedAt?: number; calledAt: number; calledBy: string }
 /** 客人要付现金，呼吧台来收。人人能点；一张单同时只挂一条 */
 export const callCashier = (orderId: number) => request<number>('POST', '/bar/pay/call-cashier', { orderId })
-/** 待收现金的清单。要能经手现金（岗位上的 canCash） */
+/** 待收现金的清单，人人能看；amount 是后端算的现在该收多少（含低消补差） */
 export const getCashCalls = () => request<CashCall[]>('GET', '/bar/pay/cash-calls')
 /** 吧台确认现金入箱：收这张单现在还差的数（现金），收齐就结清、桌子空出来。回收了多少分。要能经手现金 */
 export const cashConfirm = (id: number, requestId?: string) => request<number>('POST', '/bar/pay/cash-confirm', { id, requestId: requestId || undefined })

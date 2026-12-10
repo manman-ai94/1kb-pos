@@ -11,6 +11,7 @@ import { state as coreState, fmt, closeOverlay } from '../core'
 import {
   groupExpiringLockerGuests, buildGuestWakeCopy, fmtPhone, callGuestPhone, openLockerExpiringModal,
   extendGuestLockers, copyGuestWakeWechat, sendGuestWakeSms,
+  wakeExpired, wakeDaysText,
 } from '../logic/board63'
 
 const props = defineProps<{ g: any }>()
@@ -40,7 +41,7 @@ const RENEW_DAYS = [7, 15, 30, 60]
             <view>
               <view class="flex items-center gap-2">
                 <text class="text-sm font-semibold text-[#F4F6FA]">{{ g.guest }}</text>
-                <text class="font-mono-num text-[10.5px] text-[#9298AA]">上次消费 {{ fmt(g.lastSpend) }}</text>
+                <text v-if="g.lastSpend > 0" class="font-mono-num text-[10.5px] text-[#9298AA]">上次消费 {{ fmt(g.lastSpend) }}</text>
               </view>
               <view class="k63-phone-pill font-mono-num mt-1" style="color:#F4F6FA;" data-qa="wake-detail-call" @click="callGuestPhone(g.phone, g.guest)">
                 <text>☎</text><text>{{ fmtPhone(g.phone) }}</text><text class="text-[10px] text-[#E5687D]">拨打 ›</text>
@@ -51,13 +52,13 @@ const RENEW_DAYS = [7, 15, 30, 60]
 
         <!-- Grouped Bottles -->
         <view class="flex flex-wrap gap-1.5">
-          <view v-for="b in g.bottles" :key="b.slot" class="px-2.5 py-1 rounded-xl bg-white/[0.035] border border-white/[0.08] text-[10.5px] text-[#D2D8E8] font-mono-num">
-            {{ b.slot }} {{ b.wine }} · 余{{ b.remain }}成 · <text :class="b.expireDays <= 3 ? 'text-[#E5687D]' : 'text-[#9298AA]'">{{ b.expireDays <= 0 ? '过期' + Math.abs(b.expireDays) + '天' : '剩' + b.expireDays + '天' }}</text>
+          <view v-for="b in g.bottles" :key="b._id || b.slot" class="px-2.5 py-1 rounded-xl bg-white/[0.035] border border-white/[0.08] text-[10.5px] text-[#D2D8E8] font-mono-num">
+            {{ b.slot }} {{ b.wine }} · 余{{ b.remain }}成 · <text :class="b.expireDays <= 3 ? 'text-[#E5687D]' : 'text-[#9298AA]'">{{ wakeDaysText(b.expireDays) }}</text>
           </view>
         </view>
 
         <!-- Expired Bonus Action: Choose Renewal Period! -->
-        <view v-if="g.minDays <= 0" class="p-3 rounded-2xl card-crimson space-y-2.5">
+        <view v-if="wakeExpired(g.minDays)" class="p-3 rounded-2xl card-crimson space-y-2.5">
           <view class="flex items-center justify-between text-xs">
             <text class="text-[#F4F6FA] font-medium">给这瓶酒续存酒周期</text>
             <text class="text-[10px] text-[#E5687D]">续完自动更新唤醒话术</text>

@@ -132,6 +132,9 @@ public class BarCashCallService {
             l.setOrderId(order.getId());
             l.setTableNo(order.getTableNo());
             l.setAmount(due);
+            l.setSubNo(order.getSubNo());
+            l.setGuests(order.getGuests());
+            l.setOpenedAt(order.getOpenedAt());
             l.setCalledAt(e.getCreateTime());
             l.setCalledBy(e.getSub() == null ? "" : e.getSub().replace(" 呼叫", "").replace("呼叫", ""));
             out.add(l);
@@ -167,6 +170,10 @@ public class BarCashCallService {
         private String tableNo;
         /** 现在该收多少，单位：分 */
         private Integer amount;
+        /** 搭台的第几张子单（主单是 0 或空）、几位客人、几点开的台：面板上那一行要写 */
+        private Integer subNo;
+        private Integer guests;
+        private LocalDateTime openedAt;
         private LocalDateTime calledAt;
         private String calledBy;
     }

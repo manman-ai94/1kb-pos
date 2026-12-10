@@ -10,6 +10,7 @@ import { state as coreState, closeOverlay } from '../core'
 import {
   wakeLists, fmtPhone, callGuestPhone, openLockerExpiringModal, openRenewLockerModal,
   batchRenewExpired, batchSmsLockerTab, toggleSmsAutoFallback,
+  wakeExpired, wakeDaysText,
 } from '../logic/board63'
 
 const state = coreState as any
@@ -69,10 +70,10 @@ const doneType = (g: any) => (state.lockerRemindedGuests || {})[g.tail]
               </view>
             </view>
             <view class="flex items-center gap-1.5 shrink-0">
-              <text v-if="g.minDays <= 0" class="font-mono-num text-[10.5px] text-[#9298AA]">过期 {{ Math.abs(g.minDays) }}天</text>
-              <text v-else-if="g.minDays <= 3" class="font-mono-num text-[10.5px] text-[#E5687D]">剩 {{ g.minDays }}天</text>
-              <text v-else class="font-mono-num text-[10.5px] text-[#D2D8E8]">剩 {{ g.minDays }}天</text>
-              <view v-if="g.minDays <= 0 && !doneType(g)" class="as-btn px-2.5 py-1 rounded-full text-[10.5px] btn-vapor text-center" :data-qa="'wake-renew-open-' + g.tail" @click.stop="openRenewLockerModal(g.tail)">续期</view>
+              <text v-if="wakeExpired(g.minDays)" class="font-mono-num text-[10.5px] text-[#9298AA]">{{ wakeDaysText(g.minDays, ' ') }}</text>
+              <text v-else-if="g.minDays <= 3" class="font-mono-num text-[10.5px] text-[#E5687D]">{{ wakeDaysText(g.minDays, ' ') }}</text>
+              <text v-else class="font-mono-num text-[10.5px] text-[#D2D8E8]">{{ wakeDaysText(g.minDays, ' ') }}</text>
+              <view v-if="wakeExpired(g.minDays) && !doneType(g)" class="as-btn px-2.5 py-1 rounded-full text-[10.5px] btn-vapor text-center" :data-qa="'wake-renew-open-' + g.tail" @click.stop="openRenewLockerModal(g.tail)">续期</view>
               <view v-else class="px-2.5 py-1 rounded-full text-[10.5px]" :class="doneType(g) ? 'bg-white/[0.05] text-[#9298AA]' : 'btn-dark text-[#F4F6FA]'">{{ doneType(g) ? '已处理 ✓' : '唤醒 ›' }}</view>
             </view>
           </view>

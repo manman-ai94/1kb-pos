@@ -30,10 +30,16 @@ const errs1 = t.errors(); t.mp.close()
 // ---- 外场小陈（岗位上关了"经手现金和挂账"）----
 t = await openV62({ username: acc.waiUser, password: acc.waiPass })
 await sleep(1500); await t.shot(`${OUT}/12-店员-桌台页.png`)
+t.check('外场看到的红条写"待吧台收"（不是"去入箱"）', ((await t.all('.k63-cash-bar'))[0] || { t: '' }).t.includes('待吧台收'))
 await t.tap('.k63-tbl-card', 'A3'); await sleep(800); await t.shot(`${OUT}/13-店员-点开消费桌（没有收银）.png`)
 const hasCheckout = (await t.all('.as-btn')).some((x) => x.t.includes('去结账'))
 t.check('店员点开消费桌：没有"去结账"，有"让客人扫码买单"', !hasCheckout && (await t.all('.as-btn')).some((x) => x.t.includes('让客人扫码买单')))
 await t.tap('.as-btn', '让客人扫码买单'); await sleep(800); await t.shot(`${OUT}/14-店员-白底收款码和呼吧台.png`)
 t.check('亮码面板上有"客人付现金 · 呼吧台"', (await t.all('.as-btn')).some((x) => x.t.includes('呼吧台')) || (await t.all('.as-btn-c')).some((x) => x.t.includes('呼吧台')))
+// 搭台各结各的：给 A3 主单亮的码，模拟到账以后只结主单，搭台那一张（两杯金汤力 ¥156）还在桌上
+await t.tap('.as-btn', '模拟客人已扫码付款'); await sleep(3500)
+const a3 = ((await t.all('.k63-tbl-card')).map((x) => x.t).find((x) => x.startsWith('A3')) || '')
+// 主单上的团购套餐（¥128）要另外核销，扫码只收单点的两杯 ¥196；所以桌上还差 128 + 搭台那张的 156 = ¥284
+t.check('A3 主单扫码只收了主单单点的钱：没核销的套餐 ¥128 和搭台那一张 ¥156 都还在桌上（¥284）', !a3.includes('空台') && a3.includes('¥284'), a3)
 console.log('老板那一段的报错：', errs1.join('\n') || '没有')
 t.done()

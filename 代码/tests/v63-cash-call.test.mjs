@@ -36,13 +36,14 @@ before(async () => {
 })
 after(async () => { await ctx.cleanup() })
 
-test('外场呼吧台：一张单只挂一条；清单只给能经手现金的人；顶部任务里没有、认领划不掉', async () => {
+test('外场呼吧台：一张单只挂一条；清单人人能看、金额是后端算的该收多少；顶部任务里没有、认领划不掉', async () => {
   const { t, id } = await seat(2)
   const ev = ok(await post(wai, '/bar/pay/call-cashier', { orderId: id }), '呼吧台')
   assert.equal(ok(await post(wai, '/bar/pay/call-cashier', { orderId: id }), '再呼一次'), ev, '还是那一条')
   const list = await calls()
   assert.deepEqual(list.map((l) => [l.id, l.tableNo, l.amount, l.calledBy]), [[ev, t.no, 13600, '外场小陈']])
-  assert.equal((await get(wai, '/bar/pay/cash-calls')).code, DENIED, '外场看不了清单')
+  // 外场也看得到清单（要知道自己呼的那一桌吧台该收多少），确认入箱才要现金权限（下面测）
+  assert.deepEqual(ok(await get(wai, '/bar/pay/cash-calls'), '外场看清单').map((l) => [l.id, l.amount, l.guests, l.subNo || 0]), [[ev, 13600, 2, 0]])
   assert.equal(ok(await get(bar, '/bar/live/list'), '顶部任务').some((e) => e.id === ev), false, '顶部任务里不出')
   assert.equal(ok(await post(bar, '/bar/live/handle', { id: ev }), '想用认领划掉'), false)
   assert.equal((await calls()).length, 1, '还在')

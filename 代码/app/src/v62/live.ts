@@ -138,8 +138,11 @@ export async function refreshTables() {
   const seq = ++tablesSeq
   // 在桌订单的详情一次取齐（/bar/order/open-details）。以前一张单调一次 getOrder，十几桌一刷新就是二十来个请求一起发，
   // 超过小程序同时 10 个请求的上限（Gemini 6.3 体检的第 4 颗雷）。老后端没有这个接口时退回一张张取
+  const callsP = Api.getCashCalls().catch(() => [] as Api.CashCall[]) // 待收现金的清单（金额是后端算的该收多少）
   const [areas, tables, orders, reserves, notes, allDetails] = await Promise.all([Api.getAreas(), Api.getTables(), Api.getOpenOrders(), Api.getReservations().catch(() => [] as any[]), Api.getCustomerNotes().catch(() => [] as any[]), Api.getOpenDetails().catch(() => null)])
+  const calls = await callsP
   if (seq !== tablesSeq) return
+  ;(state as any).cashCalls = calls.map((c: any) => ({ key: c.id, orderId: c.orderId, tid: c.tableNo, sub: c.subNo || 0, amount: yuan(c.amount), by: c.calledBy || '', guests: c.guests || 0, openedAt: c.openedAt ? hhmm(c.openedAt) : '' }))
   // 熟客小抄：按尾号记的称呼和口味，桌台详情顶上、存酒黑卡上带出来
   K.prefByTail = {}
   notes.forEach((n: any) => { K.prefByTail[n.tail] = { name: n.name, pref: n.pref } })
@@ -266,30 +269,35 @@ export async function confirmOpenTable(tid: string, goOrder: boolean) {
 }
 
 // ---------- 6.3 现金隔离：外场呼吧台收现、吧台确认入箱、亮码模拟到账（界面在 logic/tables63.ts、overlays/StaffQrPaySheet、PendingCashSheet）----------
-// 都按整张桌来：这张桌上每一张还差钱的单各办各的（母本的亮码面板写的是当前子单的数、结的是整桌，照它结整桌）
-const dueOrders = (tid: string) => (K.ordersByNo[tid] || []).filter((o: any) => !o.settled && (o.unpaid || 0) > 0)
+// 都只管现在选中的那一张单（搭了台的桌子，主单和各张子单各结各的，不能替别的客人结）；金额一律用后端算的"该收多少"
+// （含低消补差），面板上写多少、实际就收多少。Gemini 0.6.0 验收定的
+export async function loadQrDue(tid: string) {
+  const o = ord(tid)
+  ;(state as any).qrDue = null
+  if (!o) return
+  try { const info: any = await Api.getPayInfo(o.id); (state as any).qrDue = yuan(info.normalDue) } catch (e) { fail(e) }
+}
 export async function requestCashierForCash(tid: string) {
   if (live.busy) return
-  const list = dueOrders(tid)
-  if (!list.length) return showToast(`${tid} 现在没有要收的钱`, true)
+  const o = ord(tid)
+  if (!o || o.settled) return showToast(`${tid} 现在没有要收的钱`, true)
   live.busy = true
   try {
-    for (const o of list) await Api.callCashier(o.id)
+    await Api.callCashier(o.id)
     await refreshTables()
     closeOverlay()
     showToast(`已呼叫吧台收银处理 ${tid} 现金买单（外场无手工收现权限）`, true)
   } catch (e) { fail(e) } finally { live.busy = false }
 }
 const cashRid = ridKeeper()
-export async function confirmCashDrawerIn(tid: string) {
+// key 是待收现金那一条的编号（state.cashCalls 里每行的 key）：一条对一张单，逐条确认
+export async function confirmCashDrawerIn(key: number) {
   if (live.busy) return
+  const row = ((state as any).cashCalls || []).find((c: any) => c.key === key)
+  const tid = row ? row.tid : ''
   live.busy = true
   try {
-    const ids = new Set((K.ordersByNo[tid] || []).map((o: any) => o.id))
-    const mine = (await Api.getCashCalls()).filter((c) => ids.has(c.orderId))
-    if (!mine.length) { await refreshTables(); closeOverlay(); return showToast(`${tid} 没有待收的现金了`, true) }
-    let got = 0
-    for (const c of mine) { got += await Api.cashConfirm(c.id, cashRid.get()); cashRid.done() }
+    const got = await Api.cashConfirm(key, cashRid.get()); cashRid.done()
     await refreshTables()
     refreshBoard().catch(() => {})
     closeOverlay()
@@ -302,22 +310,19 @@ export async function confirmCashDrawerIn(tid: string) {
 const qrRid = ridKeeper()
 export async function simulateGuestQrSettle(tid: string) {
   if (live.busy) return
-  const list = dueOrders(tid)
-  if (!list.length) return showToast(`${tid} 现在没有要收的钱`, true)
+  const o = ord(tid)
+  if (!o || o.settled) return showToast(`${tid} 现在没有要收的钱`, true)
   live.busy = true
   try {
-    let got = 0
-    for (const o of list) {
-      // 单上的酒还差多少（不含低消补差）由后端说了算：取一遍账，收单点部分还差的
-      const info: any = await Api.getPayInfo(o.id)
-      if (info.normalDue > 0) {
-        const id = await Api.pay(o.id, METHOD.wx, info.normalDue, true, qrRid.get()); qrRid.done()
-        await Api.fakeConfirm(id, METHOD.wx)
-        got += info.normalDue
-      }
-      const after: any = await Api.getPayInfo(o.id)
-      if (after.status !== 1 && after.remaining === 0) await Api.settle(o.id, true)
+    // 该收多少由后端说了算：取一遍账，收这张单现在该收的
+    const info: any = await Api.getPayInfo(o.id)
+    const got = info.normalDue || 0
+    if (got > 0) {
+      const id = await Api.pay(o.id, METHOD.wx, got, true, qrRid.get()); qrRid.done()
+      await Api.fakeConfirm(id, METHOD.wx)
     }
+    const after: any = await Api.getPayInfo(o.id)
+    if (after.status !== 1 && after.remaining === 0) await Api.settle(o.id, true)
     await refreshTables()
     closeOverlay()
     const t = state.tables.find((x: any) => x.id === tid)
@@ -865,13 +870,13 @@ function pulseOf(p: any) {
   if (points.length === 1) points = [{ t: '', rev: 0, orders: 0 }, ...points] // 一个点画不成线：前面垫一个 0
   if (!points.length) points = [{ t: '', rev: 0, orders: 0 }, { t: '现在', rev: 0, orders: 0 }]
   // 6.3：母本的"实收"是微信、支付宝、现金、团购四路落袋的钱，会员扣卡单算一路（钱是充值那天进来的）。
-  // 后端的 rev 是五路加起来的，这里把会员扣卡拿出来；营业额 = 实收 + 赠送 + 优惠 + 会员消费，页面自己加
+  // 后端 pulse 的 rev、走势的点、基线、近几期都已经不含会员扣卡（一个口径）；营业额 = 实收 + 赠送 + 优惠 + 会员消费，页面自己加
   const cardSpend = yuan(p.memberSpend || 0)
   const bl: any = {}
   ;(p.baselines || []).forEach((b: any) => { bl[b.key] = { short: b.shortName, tag: b.tag, points: (b.points || []).map((x: number) => yuan(x)) } })
   const recent7 = (p.recent || []).map((x: number) => yuan(x))
   return {
-    rev: yuan(p.rev) - cardSpend, orders: p.orders, fixedDaily: yuan(p.fixed), expTotal: yuan(p.expense),
+    rev: yuan(p.rev), orders: p.orders, fixedDaily: yuan(p.fixed), expTotal: yuan(p.expense),
     cardSpend, cardTopup: yuan(p.memberTopup || 0), gift: yuan(p.giftAmount || 0), giftCnt: p.giftCount || 0, disc: yuan(p.discountAmount || 0),
     baselines: Object.keys(bl).length ? bl : undefined, recent7: recent7.length ? recent7 : undefined, streakText: streakOf(recent7),
     team: p.staff ? p.staff.map((x: any) => ({ name: x.name, short: String(x.name || '').slice(-1), amt: yuan(x.amount), orders: x.orderCount || 0 })) : undefined,
@@ -901,6 +906,7 @@ function riskLogs(log: any, audit: any[], tm: (ms: number) => string) {
     if (a.kind === 'method') logs.push({ at, type: 'void', title: `改收款方式 · ${fmt(yuan(a.amount))}`, sub: `${LABEL[a.fromMethod] || ''} → ${LABEL[a.toMethod] || ''} · ${a.who || ''} · ${t}` })
     else if (a.kind === 'credit') logs.push({ at, type: 'void', title: `${a.tableNo || ''} 签单挂账 · ${a.signer} ${fmt(yuan(a.amount))}`, sub: `${a.status === 1 ? '已回款' : a.status === 2 ? '已作废' : '未回款'} · 经手 ${a.who || ''} · ${t}` })
     else if (a.kind === 'reserve') logs.push({ at, type: 'void', title: `${a.tableNo || ''} 预订${a.status === 3 ? '爽约 · 没收定金' : '取消 · 退回定金'} ${fmt(yuan(a.amount))}`, sub: `${a.signer || ''} · ${a.who || ''} · ${t}` })
+    else if (a.kind === 'topupUndo') logs.push({ at, type: 'void', title: `撤回会员充值 · ${a.signer || ''} ${fmt(yuan(a.amount))}`, sub: `${LABEL[a.fromMethod] || ''} · ${a.who || ''} · ${t}` })
     else if (a.kind === 'shift') logs.push({ at, type: 'shift', title: `交班盲盘${a.pending ? '（待验收）' : ''} · 现金差额 ${fmt(yuan(a.amount))}`, sub: `实点 ${fmt(yuan(a.cashCounted))} · ${a.who || ''} · ${t}` })
   })
   return logs.sort((a, b) => b.at - a.at)
@@ -998,16 +1004,22 @@ const wakeBusy = async (fn: () => Promise<void>) => { if (live.busy) return; liv
 export function extendGuestLockers(tail: string, days: number) {
   return wakeBusy(async () => {
     const g = WAKE.byTail[tail]
-    const ids = g ? g.wines.filter((w) => w.daysLeft <= 0).map((w) => w.id) : []
+    // 过了今天才算过期（跟后端一个口径：今天到期的不算）
+    const ids = g ? g.wines.filter((w) => w.daysLeft < 0).map((w) => w.id) : []
     if (!ids.length) { showToast('这位客人没有过期的酒了', true); return }
+    // 续之前先把这几瓶记下来：续完它们就不在临期名单里了，详情面板要拿着它们写"已续 N 天"的话术
+    const bottles = (state.wakeLockers || []).filter((l: any) => l.tail === tail && ids.includes(l._id)).map((l: any) => ({ ...l, expireDays: days }))
     await Api.extendWineBatch(ids, days)
     await loadWakeList()
-    showToast(`${(g && g.name) || '客人'} 过期的 ${ids.length} 瓶已续 ${days} 天`)
+    const name = (g && g.name) || '客人'
+    // 换到这位客人的详情（续期小弹层跟着关掉），话术变成"刚帮你续了 N 天"
+    if (bottles.length) openOverlay('LockerGuestDetailSheet', { g: { tail, phone: tail, guest: name, short: String(name).slice(0, 1), staff: '', lastSpend: 0, pref: bottles[0].pref || '', bottles, minDays: days, extended: true, extendedDays: days } })
+    showToast(`已为 ${name} 续期 ${days} 天，可顺手复制微信人话通知 TA`)
   })
 }
 export function batchRenewExpired(days: number) {
   return wakeBusy(async () => {
-    const ids = Object.values(WAKE.byTail).flatMap((g) => g.wines.filter((w) => w.daysLeft <= 0).map((w) => w.id))
+    const ids = Object.values(WAKE.byTail).flatMap((g) => g.wines.filter((w) => w.daysLeft < 0).map((w) => w.id))
     if (!ids.length) { showToast('没有过期的酒', true); return }
     await Api.extendWineBatch(ids, days)
     await loadWakeList()
@@ -1015,10 +1027,11 @@ export function batchRenewExpired(days: number) {
   })
 }
 // 复制了话术去微信发：记一条，3 天之内这位客人归到"已唤醒"
-export function markGuestWake(tail: string, _how: string) {
+// how：'wx' 复制了微信话术（后端的渠道 3），'call' 打了电话（渠道 1）
+export function markGuestWake(tail: string, how: string) {
   return wakeBusy(async () => {
-    await Api.wakeMark(tail, 3)
-    state.lockerRemindedGuests = { ...state.lockerRemindedGuests, [tail]: 'wx' }
+    await Api.wakeMark(tail, how === 'call' ? 1 : 3)
+    state.lockerRemindedGuests = { ...state.lockerRemindedGuests, [tail]: how === 'call' ? 'call' : 'wx' }
   })
 }
 // 发短信：短信通道还没开通（要买通道、要花钱），后端会回"短信还没开通"，照它的话提示，不假装发了

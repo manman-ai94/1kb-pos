@@ -300,9 +300,8 @@ public class BarPayController {
     }
 
     @GetMapping("/cash-calls")
-    @Operation(summary = "0.6.0 待收现金的清单（早呼的在前，金额是现在该收的）。要能经手现金")
+    @Operation(summary = "0.6.0 待收现金的清单（早呼的在前，金额是现在该收的，含低消补差）。人人能看（外场要知道自己呼的那一桌吧台该收多少）；确认入箱才要能经手现金")
     public CommonResult<List<cn.iocoder.yudao.module.bar.service.BarCashCallService.Line>> cashCalls() {
-        permService.requireCash("看待收现金");
         return success(cashCallService.open());
     }
 

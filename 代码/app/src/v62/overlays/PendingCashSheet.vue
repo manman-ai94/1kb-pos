@@ -5,12 +5,12 @@ defineOptions({ options: { virtualHost: true } })
 // 打开：openOverlay('PendingCashSheet', {})（logic/tables63.ts 的 openPendingCashSheet）。
 // 现金隔离：只有能经手现金的人（母本里是老板 / 吧台收银）看得到"确认现金入箱"；外场服务员只读。
 import { computed } from 'vue'
-import { fmt, closeOverlay, tableUnpaidSpend } from '../core'
+import { fmt, closeOverlay } from '../core'
 import { openTableDetail } from '../logic/tables'
-import { cashCallTables, canCash, confirmCashDrawerIn } from '../logic/tables63'
+import { cashCallRows, canCash, confirmCashDrawerIn } from '../logic/tables63'
 
 // openPendingCashSheet() 里拼 HTML 之前先算好的那两个
-const list = computed<any[]>(() => cashCallTables())
+const list = computed<any[]>(() => cashCallRows())
 const isCashier = computed(() => canCash())
 </script>
 
@@ -27,17 +27,17 @@ const isCashier = computed(() => canCash())
       </view>
 
       <view v-if="list.length === 0" class="py-8 text-center text-xs text-[#6B7184]">当前无待收现金桌台</view>
-      <view v-for="t in list" :key="t.id" class="p-3.5 rounded-2xl card-crimson space-y-3" :data-qa="'cash-row-' + t.id">
+      <view v-for="t in list" :key="t.key" class="p-3.5 rounded-2xl card-crimson space-y-3" :data-qa="'cash-row-' + t.key">
         <view class="flex items-center justify-between">
           <view>
-            <view class="text-sm font-semibold text-[#F4F6FA]">{{ t.id }} 桌 · {{ t.staff || '值班' }}呼叫现金买单</view>
+            <view class="text-sm font-semibold text-[#F4F6FA]">{{ t.name }} · {{ t.staff || '值班' }}呼叫现金买单</view>
             <view class="text-[10.5px] text-[#9DA4B8] mt-0.5 font-mono-num">{{ t.guests }}人 · 开台 {{ t.openedAt }}</view>
           </view>
-          <view class="font-mono-num text-lg font-medium text-[#FF8DA3]">{{ fmt(tableUnpaidSpend(t)) }}</view>
+          <view class="font-mono-num text-lg font-medium text-[#FF8DA3]">{{ fmt(t.amount) }}</view>
         </view>
         <view v-if="isCashier" class="grid grid-cols-3 gap-2">
-          <view class="as-btn py-2.5 rounded-full btn-dark text-[11px] text-center" :data-qa="'cash-bill-' + t.id" @click="openTableDetail(t.id)">看账单</view>
-          <view class="as-btn col-span-2 py-2.5 rounded-full btn-vapor text-[11px] text-center" :data-qa="'cash-confirm-' + t.id" @click="confirmCashDrawerIn(t.id)">收到钞票 · 确认现金入箱</view>
+          <view class="as-btn py-2.5 rounded-full btn-dark text-[11px] text-center" :data-qa="'cash-bill-' + t.key" @click="openTableDetail(t.tid)">看账单</view>
+          <view class="as-btn col-span-2 py-2.5 rounded-full btn-vapor text-[11px] text-center" :data-qa="'cash-confirm-' + t.key" @click="confirmCashDrawerIn(t.key)">收到钞票 · 确认现金入箱</view>
         </view>
         <view v-else class="py-2 px-3 rounded-xl bg-white/[0.04] text-[11px] text-[#9DA4B8] text-center">等待吧台收银员 / 老板确认收现入箱…</view>
       </view>

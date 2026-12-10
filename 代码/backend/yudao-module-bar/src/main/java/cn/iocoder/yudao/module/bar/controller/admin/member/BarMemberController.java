@@ -96,10 +96,12 @@ public class BarMemberController {
     }
 
     @PostMapping("/topup-undo")
-    @Operation(summary = "撤回一笔充值：卡里的本金、赠送都还够这一笔的数才撤得了")
+    @Operation(summary = "撤回一笔充值：卡里的本金、赠送都还够这一笔的数才撤得了。要有退款权限；记进风控日志")
     public CommonResult<Long> topupUndo(@Valid @RequestBody UndoVO reqVO) {
         moduleService.require(BarModules.MEMBER);
         permService.requireCash("撤回充值");
+        // 撤回充值是把收进来的钱退出去：跟退款一个权限（岗位上没开"退款"的收银员撤不了），撤了的记进风控日志
+        permService.requireRefund();
         return success(memberService.undoTopup(reqVO.getTxnId(), reqVO.getReason(), BarOrderController.requestId(reqVO.getRequestId())));
     }
 

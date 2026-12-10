@@ -12,7 +12,10 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import jakarta.annotation.Resource;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -51,6 +54,8 @@ public class BarMemberService implements BarMemberHook {
     private BarMemberTxnMapper txnMapper;
     @Resource
     private BarShiftLock shiftLock;
+    @Resource
+    private PlatformTransactionManager transactionManager;
 
     public BarMemberCardDO find(String phone) {
         return phone == null ? null : cardMapper.selectOne(BarMemberCardDO::getPhone, phone.trim());
@@ -96,39 +101,27 @@ public class BarMemberService implements BarMemberHook {
         if (payMethod == null || payMethod < BarPaymentDO.METHOD_WECHAT || payMethod > BarPaymentDO.METHOD_CASH) {
             throw exception(MEMBER_METHOD_INVALID);
         }
-        // 锁卡是第一件事；没有卡先建一张空的再锁（两个人同时给同一个手机号建卡，靠唯一键只成一张）
+        // 同一个编号已经充过了（先后两次点）：直接回上一次的结果，不碰班次也不碰卡
+        Long replay = replayOfTopup(requestId, ph, principal, g);
+        if (replay != null) {
+            return replay;
+        }
+        // 没有卡先建一张空的。单独一个小事务里做（先普通读、没有就插、撞了唯一键就是别人刚建好）：
+        // 不能"先加锁查这个手机号、查不到再插"——加锁查一个不存在的号会给手机号索引加间隙锁，两个人同时给新号充值就互相卡死（跟 BarShiftLock 里说的是一回事）。
+        // 建好以后下面再锁，锁到的一定是已经在的那一行，只有行锁
+        ensureCard(ph, nm);
+        // 加锁的先后全系统一个顺序：订单 → 班次 → 会员卡（扣卡结账、退款退回卡里都是先按住班次再锁卡）。
+        // 充值、撤回充值没有订单，也是先按住班次再锁卡，不会跟它们互相卡死
+        BarShiftLock.Held held = shiftLock.hold("会员充值");
         BarMemberCardDO card = lockByPhone(ph);
         if (card == null) {
-            BarMemberCardDO fresh = new BarMemberCardDO();
-            fresh.setPhone(ph);
-            fresh.setPhoneTail(ph.substring(7));
-            fresh.setName(nm);
-            fresh.setPrincipalBalance(0);
-            fresh.setGiftBalance(0);
-            fresh.setTotalTopup(0);
-            fresh.setTotalSpend(0);
-            fresh.setStatus(BarMemberCardDO.STATUS_ON);
-            try {
-                cardMapper.insert(fresh);
-            } catch (DuplicateKeyException e) {
-                // 别人刚建好
-            }
-            card = lockByPhone(ph);
+            throw exception(MEMBER_CARD_NOT_EXISTS);
         }
-        if (requestId != null) {
-            BarMemberTxnDO done = txnMapper.selectOne(BarMemberTxnDO::getRequestId, requestId);
-            if (done != null) {
-                if (done.getCardId().equals(card.getId()) && done.getType() == BarMemberTxnDO.TYPE_TOPUP
-                        && done.getPrincipalDelta().equals(principal) && done.getGiftDelta() == g) {
-                    return done.getId();
-                }
-                throw exception(REQUEST_ID_REUSED);
-            }
-        }
+        // 两次同时到的同一个编号：按住班次时已经做过普通读，这里再查看不到对方刚提交的那一笔；
+        // 靠流水表上操作编号的唯一键兜底——后到的那一次插流水时撞键、整个回滚、报"操作编号用过了"，钱只充一次
         if (card.getStatus() != BarMemberCardDO.STATUS_ON) {
             throw exception(MEMBER_CARD_OFF);
         }
-        BarShiftLock.Held held = shiftLock.hold("会员充值");
         LambdaUpdateWrapper<BarMemberCardDO> upd = new LambdaUpdateWrapper<BarMemberCardDO>()
                 .eq(BarMemberCardDO::getId, card.getId())
                 .set(BarMemberCardDO::getPrincipalBalance, card.getPrincipalBalance() + principal)
@@ -144,30 +137,31 @@ public class BarMemberService implements BarMemberHook {
     /** 撤回一笔充值：卡里的本金、赠送都还够这一笔的数才撤得了。记在现在这一班；现金的从这一班的应有现金里减 */
     @Transactional(rollbackFor = Exception.class)
     public Long undoTopup(Long txnId, String reason, String requestId) {
-        // 第一件事是锁住这笔充值（加锁读看到的是最新的），再锁卡：这之前不做普通读，
-        // 不然数据库按第一次普通读那一刻的样子给数，别人刚撤过也看不到，同一笔会被撤两次
+        // 同一个编号已经撤过了（先后两次点）：直接回上一次的结果
+        if (requestId != null) {
+            BarMemberTxnDO done = txnMapper.selectOne(BarMemberTxnDO::getRequestId, requestId);
+            if (done != null) {
+                if (done.getType() == BarMemberTxnDO.TYPE_UNDO && txnId != null && txnId.equals(done.getRefTxnId())) {
+                    return done.getId();
+                }
+                throw exception(REQUEST_ID_REUSED);
+            }
+        }
+        // 加锁的先后：班次 → 这笔充值 → 卡（见 topup 里的说明）。这笔充值和卡都用加锁读，看到的是最新的：
+        // 别人刚撤过，这里读到的"已撤回"就是真的，同一笔不会被撤两次
+        BarShiftLock.Held held = shiftLock.hold("撤回充值");
         BarMemberTxnDO topup = txnId == null ? null : txnMapper.selectOne(new LambdaQueryWrapperX<BarMemberTxnDO>()
                 .eq(BarMemberTxnDO::getId, txnId).last("FOR UPDATE"));
         if (topup == null || topup.getType() != BarMemberTxnDO.TYPE_TOPUP) {
             throw exception(MEMBER_TOPUP_NOT_EXISTS);
         }
         BarMemberCardDO card = lockById(topup.getCardId());
-        if (requestId != null) {
-            BarMemberTxnDO done = txnMapper.selectOne(BarMemberTxnDO::getRequestId, requestId);
-            if (done != null) {
-                if (done.getType() == BarMemberTxnDO.TYPE_UNDO && txnId.equals(done.getRefTxnId())) {
-                    return done.getId();
-                }
-                throw exception(REQUEST_ID_REUSED);
-            }
-        }
         if (Boolean.TRUE.equals(topup.getUndone())) {
             throw exception(MEMBER_TOPUP_UNDONE);
         }
         if (card.getPrincipalBalance() < topup.getPrincipalDelta() || card.getGiftBalance() < topup.getGiftDelta()) {
             throw exception(MEMBER_TOPUP_SPENT, yuan(card.getPrincipalBalance()), yuan(card.getGiftBalance()));
         }
-        BarShiftLock.Held held = shiftLock.hold("撤回充值");
         cardMapper.update(null, new LambdaUpdateWrapper<BarMemberCardDO>()
                 .eq(BarMemberCardDO::getId, card.getId())
                 .set(BarMemberCardDO::getPrincipalBalance, card.getPrincipalBalance() - topup.getPrincipalDelta())
@@ -252,6 +246,55 @@ public class BarMemberService implements BarMemberHook {
     }
 
     // ========== 小工具 ==========
+
+    /** 这个编号是不是已经充过这一笔：是就回那一笔流水的编号，编号用在别的事上报错，没用过回空 */
+    private Long replayOfTopup(String requestId, String phone, int principal, int gift) {
+        if (requestId == null) {
+            return null;
+        }
+        BarMemberTxnDO done = txnMapper.selectOne(BarMemberTxnDO::getRequestId, requestId);
+        if (done == null) {
+            return null;
+        }
+        BarMemberCardDO card = cardMapper.selectById(done.getCardId());
+        if (card != null && phone.equals(card.getPhone()) && done.getType() == BarMemberTxnDO.TYPE_TOPUP
+                && done.getPrincipalDelta() == principal && done.getGiftDelta() == gift) {
+            return done.getId();
+        }
+        throw exception(REQUEST_ID_REUSED);
+    }
+
+    /** 这个手机号没有卡就建一张空的（单独一个小事务，做完就提交）。两个人同时建，靠手机号的唯一键只成一张 */
+    private void ensureCard(String phone, String name) {
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        tx.executeWithoutResult(st -> {
+            if (cardMapper.selectOne(BarMemberCardDO::getPhone, phone) != null) {
+                return;
+            }
+            BarMemberCardDO fresh = new BarMemberCardDO();
+            fresh.setPhone(phone);
+            fresh.setPhoneTail(phone.substring(7));
+            fresh.setName(name);
+            fresh.setPrincipalBalance(0);
+            fresh.setGiftBalance(0);
+            fresh.setTotalTopup(0);
+            fresh.setTotalSpend(0);
+            fresh.setStatus(BarMemberCardDO.STATUS_ON);
+            try {
+                cardMapper.insert(fresh);
+            } catch (DuplicateKeyException e) {
+                // 别人刚建好
+                st.setRollbackOnly();
+            }
+        });
+    }
+
+    /** 某个营业日里撤回的充值（风控日志用），新的在前 */
+    public List<BarMemberTxnDO> undosOn(LocalDate day) {
+        return txnMapper.selectList(new LambdaQueryWrapperX<BarMemberTxnDO>()
+                .eq(BarMemberTxnDO::getBizDate, day).eq(BarMemberTxnDO::getType, BarMemberTxnDO.TYPE_UNDO).orderByDesc(BarMemberTxnDO::getId));
+    }
 
     private BarMemberCardDO lockByPhone(String phone) {
         return cardMapper.selectOne(new LambdaQueryWrapperX<BarMemberCardDO>().eq(BarMemberCardDO::getPhone, phone).last("FOR UPDATE"));

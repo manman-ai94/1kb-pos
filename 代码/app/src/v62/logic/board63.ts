@@ -131,6 +131,18 @@ export function fmtPhone(p) {
   return s || '未留手机号'
 }
 
+// 算不算"已过期"。母本（演示数据）是剩 0 天及以下都算；真数据跟后端一个口径：今天到期的客人今天还能取酒，不算过期，
+// 归在"3 天内"、写"今日到期"；过了今天才算过期（Gemini 0.6.0 验收定的）
+export function wakeExpired(days) {
+  return live.on ? days < 0 : days <= 0
+}
+/** 还剩几天的写法：过期 N 天 / 今日到期 / 剩 N 天。sp 是数字前后要不要空一格（列表里空、瓶子小标里不空） */
+export function wakeDaysText(days, sp = '') {
+  if (wakeExpired(days)) return `过期${sp}${Math.abs(days)}天`
+  if (live.on && days === 0) return '今日到期'
+  return `剩${sp}${days}天`
+}
+
 export function callGuestPhone(phone, guest) {
   const clean = String(phone || '').replace(/\D/g, '')
   if (!clean) { showToast('该客人暂未留存手机号', true); return }
@@ -139,6 +151,10 @@ export function callGuestPhone(phone, guest) {
   if (!live.on) { showToast(`已唤起系统拨号：${fmtPhone(clean)}（${guest} · 小程序走 uni.makePhoneCall 直拨）`); return }
   // #endif
   uni.makePhoneCall({ phoneNumber: clean, fail: () => {} })
+  // 真数据：打过电话也算联系过一次（后端记一条，3 天之内这位客人归到"已唤醒"，不重复打扰）
+  const mark = live.on ? liveFn('markGuestWake') : null
+  const g = mark ? groupExpiringLockerGuests().find(x => String(x.phone || '').replace(/\D/g, '') === clean) : null
+  if (g) mark(g.tail, 'call')
 }
 
 export function groupExpiringLockerGuests() {
@@ -147,7 +163,8 @@ export function groupExpiringLockerGuests() {
     if (!map[l.tail]) {
       map[l.tail] = {
         tail: l.tail, phone: l.phone || '', guest: l.guest, short: String(l.guest || '').slice(0, 1),
-        staff: l.staff || '阿杰', lastSpend: l.lastSpend || 1000, pref: l.pref || '',
+        // 负责的人、上次消费：演示数据照母本给默认的；真数据没有来源就空着，不编（面板上没有就不显示）
+        staff: l.staff || (live.on ? '' : '阿杰'), lastSpend: l.lastSpend || (live.on ? 0 : 1000), pref: l.pref || '',
         bottles: [], minDays: l.expireDays, extended: false
       }
     }
@@ -162,9 +179,9 @@ export function wakeLists() {
   const groups = groupExpiringLockerGuests()
   const done = state.lockerRemindedGuests || {}
   return {
-    urgent: groups.filter(g => !done[g.tail] && g.minDays > 0 && g.minDays <= 3),
+    urgent: groups.filter(g => !done[g.tail] && !wakeExpired(g.minDays) && g.minDays <= 3),
     week: groups.filter(g => !done[g.tail] && g.minDays > 3 && g.minDays <= 7),
-    expired: groups.filter(g => !done[g.tail] && g.minDays <= 0),
+    expired: groups.filter(g => !done[g.tail] && wakeExpired(g.minDays)),
     done: groups.filter(g => !!done[g.tail])
   }
 }
@@ -180,7 +197,10 @@ export function buildGuestWakeCopy(g, tone) {
     const d = g.extendedDays || 30
     return `${title}，你存在店里的${multi}本来刚到期，我刚帮你手动免费续了 ${d} 天！这周有空过来喝呀，提前告诉我给你留个安静卡座～`
   }
-  if (g.minDays <= 0) {
+  if (live.on && g.minDays === 0) {
+    return `${title}，你存的${multi}今天到期啦～今晚有空过来喝一杯吗？告诉我一声，我给你留位；来不了我也可以帮你延期。`
+  }
+  if (wakeExpired(g.minDays)) {
     return `${title}，你存在${shop}的${multi}刚过期 ${Math.abs(g.minDays)} 天，我先帮你留着呢！要不这周过来喝，或者我帮你延期 30 天？`
   }
   if (tone === 'polite') {

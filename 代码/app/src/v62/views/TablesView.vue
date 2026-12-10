@@ -10,7 +10,7 @@ import { live } from '../live'
 import { computed } from 'vue'
 import { state as coreState, fmt, tableUnpaidSpend, tableTotalSpend } from '../core'
 import { handleLiveEvent, openEmptyTableSheet, openReservedTableSheet, openPendingClearSheet, openTableDetail } from '../logic/tables'
-import { selectTableStatus, selectTableArea, getTableVisualState, cashCallTables, openPendingCashSheet } from '../logic/tables63'
+import { selectTableStatus, selectTableArea, getTableVisualState, cashCallRows, canCash, openPendingCashSheet } from '../logic/tables63'
 
 const state = coreState as any
 
@@ -21,8 +21,9 @@ const counts = computed(() => {
   return c
 })
 
-const cashCallList = computed<any[]>(() => cashCallTables())
-const cashCallAmt = computed(() => cashCallList.value.reduce((s: number, t: any) => s + tableUnpaidSpend(t), 0))
+const cashCallList = computed<any[]>(() => cashCallRows())
+const cashCallIds = computed(() => cashCallList.value.map((x: any) => x.tid).filter((x: string, i: number, a: string[]) => a.indexOf(x) === i).join('/'))
+const cashCallAmt = computed(() => cashCallList.value.reduce((s: number, t: any) => s + t.amount, 0))
 
 // 母本里区域是写死的五个；真数据用店里自己建的区域
 const areas = computed<string[]>(() => (live.on ? ['全部', ...Array.from(new Set(state.tables.map((t: any) => t.area).filter(Boolean))) as string[]] : ['全部', '大厅', '吧台', '露台', '包厢']))
@@ -110,8 +111,8 @@ const topEv = computed(() => (state.liveEvents || [])[0])
     </view>
 
     <view v-if="cashCallList.length > 0" class="k63-cash-bar font-mono-num" data-qa="tables-cash-bar" @click="openPendingCashSheet()">
-      <text>● 吧台待收现金 · {{ cashCallList.map((x: any) => x.id).join('/') }} 呼叫收银</text>
-      <text style="font-weight:600;">{{ fmt(cashCallAmt) }} 去入箱 ›</text>
+      <text>● 吧台待收现金 · {{ cashCallIds }} 呼叫收银</text>
+      <text style="font-weight:600;">{{ fmt(cashCallAmt) }} {{ canCash() ? '去入箱' : '待吧台收' }} ›</text>
     </view>
 
     <!-- 3-Column 5-State Luxury Dark-Glass Sculpted Floor Grid -->

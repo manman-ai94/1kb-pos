@@ -475,6 +475,11 @@ public class BarStatsService {
         return m;
     }
 
+    /** 一段营业日里落袋的实收：不算会员卡消费（6.3 看板的口径） */
+    private int receivedCash(DateRange range) {
+        return money(range).withoutMember().net();
+    }
+
     /** 一段营业日里的实收 = 收到的 − 退掉的 */
     public int received(DateRange range) {
         return money(range).net();
@@ -637,7 +642,7 @@ public class BarStatsService {
             String[] names = {"周一", "周二", "周三", "周四", "周五", "周六", "周日"};
             for (LocalDate d = monday; !d.isAfter(last); d = d.plusDays(1)) {
                 DateRange one = BarBizDayService.day(d);
-                points.add(new PulsePoint(d.equals(today) ? "今日" : names[d.getDayOfWeek().getValue() - 1], received(one), orderCount(one)));
+                points.add(new PulsePoint(d.equals(today) ? "今日" : names[d.getDayOfWeek().getValue() - 1], receivedCash(one), orderCount(one)));
             }
         } else if (byMonth) {
             LocalDate first = ref.withDayOfMonth(1);
@@ -647,15 +652,18 @@ public class BarStatsService {
             for (LocalDate d = first; !d.isAfter(last); d = d.plusDays(7), w++) {
                 LocalDate end = d.plusDays(6).isAfter(last) ? last : d.plusDays(6);
                 DateRange seg = new DateRange(d, end);
-                points.add(new PulsePoint("W" + w, received(seg), orderCount(seg)));
+                points.add(new PulsePoint("W" + w, receivedCash(seg), orderCount(seg)));
             }
         } else {
             whole = BarBizDayService.day(ref);
         }
-        Money money = money(whole);
+        // 6.3 看板上的"实收"只算落袋的四个渠道（微信、支付宝、现金、团购）：会员卡消费是扣以前充进来的钱，单列，不算进实收。
+        // 大数字、走势的每个点、对比的基线、近几期都是这一个口径（Gemini 0.6.0 验收定的）；各方式的明细里照样带着卡消费那一项
+        Money all = money(whole);
+        Money money = all.withoutMember();
         Map<Integer, Integer> byMethod = new TreeMap<>();
-        money.payments.forEach(p -> byMethod.merge(p.getMethod(), p.getAmount(), Integer::sum));
-        money.refunds.forEach(r -> byMethod.merge(r.getMethod(), -r.getAmount(), Integer::sum));
+        all.payments.forEach(p -> byMethod.merge(p.getMethod(), p.getAmount(), Integer::sum));
+        all.refunds.forEach(r -> byMethod.merge(r.getMethod(), -r.getAmount(), Integer::sum));
         List<BarOrderSettleDO> settles = settleService.listByDates(whole);
         out.setRev(money.net());
         out.setOrders(settles.stream().mapToInt(BarSettleService::sign).sum());
@@ -728,7 +736,9 @@ public class BarStatsService {
         Losses losses = losses(whole);
         out.setGiftCount(losses.getGiftCount() + losses.getPromoGiftCount());
         out.setGiftAmount(losses.getGiftAmount() + losses.getPromoGiftAmount());
-        out.setDiscountAmount(discounts(whole).getAmount());
+        // 优惠让利：整单折扣、减免、抹零，再加团购券比原价少收的那一截（discounts 里不含团购的差价，这里补上，营业额才对得上）
+        out.setDiscountAmount(discounts(whole).getAmount()
+                + settles.stream().mapToInt(st -> BarSettleService.sign(st) * (st.getGrouponOff() == null ? 0 : st.getGrouponOff())).sum());
         // 对比的基线，跟上面的点一个对一个
         List<Baseline> baselines = new ArrayList<>();
         if (byWeek) {
@@ -736,7 +746,7 @@ public class BarStatsService {
             int[] prev = new int[points.size()];
             LocalDate d = whole.from();
             for (int i = 0; i < prev.length; i++, d = d.plusDays(1)) {
-                prev[i] = received(BarBizDayService.day(d.minusWeeks(1)));
+                prev[i] = receivedCash(BarBizDayService.day(d.minusWeeks(1)));
             }
             baselines.add(baseline("default", "上周同期", "上周同期", prev));
         } else if (byMonth) {
@@ -747,7 +757,7 @@ public class BarStatsService {
             for (int i = 0; i < prev.length; i++) {
                 LocalDate a = first.plusDays(7L * i);
                 LocalDate b = a.plusDays(6).isAfter(last) ? last : a.plusDays(6);
-                prev[i] = a.isAfter(last) ? 0 : received(new DateRange(a, b));
+                prev[i] = a.isAfter(last) ? 0 : receivedCash(new DateRange(a, b));
             }
             baselines.add(baseline("default", "上月同期", "上月同期", prev));
         } else if (marks != null && !marks.isEmpty()) {
@@ -771,12 +781,12 @@ public class BarStatsService {
                 recent[i] = out.getRev();
             } else if (byWeek) {
                 LocalDate a = whole.from().minusWeeks(ago);
-                recent[i] = received(new DateRange(a, a.plusDays(6)));
+                recent[i] = receivedCash(new DateRange(a, a.plusDays(6)));
             } else if (byMonth) {
                 LocalDate a = whole.from().minusMonths(ago).withDayOfMonth(1);
-                recent[i] = received(new DateRange(a, a.withDayOfMonth(a.lengthOfMonth())));
+                recent[i] = receivedCash(new DateRange(a, a.withDayOfMonth(a.lengthOfMonth())));
             } else {
-                recent[i] = received(BarBizDayService.day(ref.minusDays(ago)));
+                recent[i] = receivedCash(BarBizDayService.day(ref.minusDays(ago)));
             }
         }
         out.setRecent(recent);
@@ -826,7 +836,7 @@ public class BarStatsService {
 
     /** 某个营业日里，到每个时刻为止累计收了多少（收到的 − 退掉的）。marks 是那一天里的几个时刻，从早到晚 */
     private int[] cumulativeAt(LocalDate day, List<LocalDateTime> marks) {
-        Money m = money(BarBizDayService.day(day));
+        Money m = money(BarBizDayService.day(day)).withoutMember();
         int[] out = new int[marks.size()];
         for (int i = 0; i < marks.size(); i++) {
             LocalDateTime t = marks.get(i);
@@ -953,6 +963,14 @@ public class BarStatsService {
     private static class Money {
         List<BarPaymentDO> payments = List.of();
         List<BarRefundDO> refunds = List.of();
+
+        /** 去掉会员卡消费（和退回卡里的）以后的那一份 */
+        Money withoutMember() {
+            Money m = new Money();
+            m.payments = payments.stream().filter(x -> !Objects.equals(x.getMethod(), BarPaymentDO.METHOD_MEMBER)).toList();
+            m.refunds = refunds.stream().filter(x -> !Objects.equals(x.getMethod(), BarPaymentDO.METHOD_MEMBER)).toList();
+            return m;
+        }
 
         int net() {
             long in = payments.stream().mapToLong(BarPaymentDO::getAmount).sum();

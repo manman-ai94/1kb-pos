@@ -54,6 +54,13 @@ export function cashCallTables() {
   return state.tables.filter(t => t.cashCall && ['precheck', 'occupied'].includes(t.status) && tableUnpaidSpend(t) > 0);
 }
 
+// 待收现金面板和桌台页那一条红条上的每一行。演示数据下照母本按桌算（一桌一行、金额是这桌没付的）；
+// 真数据下一行是一张单（搭了台的各算各的），金额是后端算的该收多少（含低消补差），确认入箱也按这一行来
+export function cashCallRows() {
+  if (live.on) return (state.cashCalls || []).map(c => ({ key: c.key, tid: c.tid, name: c.tid + ' 桌' + (c.sub ? ' · 搭台 #' + c.sub : ''), staff: c.by, guests: c.guests, openedAt: c.openedAt, amount: c.amount }));
+  return cashCallTables().map(t => ({ key: t.id, tid: t.id, name: t.id + ' 桌', staff: t.staff, guests: t.guests, openedAt: t.openedAt, amount: tableUnpaidSpend(t) }));
+}
+
 // 现在这个人能不能经手现金。母本里是 state.role === 'boss'（老板 / 吧台收银）；
 // 真数据下看 state.canCash（live.ts 从 me.perms.canCash 放上来，见数据约定），还没放上来时照母本看 role
 export function canCash() {
@@ -65,6 +72,7 @@ export function canCash() {
 export function openStaffQrPaySheet(tid) {
   const t = state.tables.find(x => x.id === tid);
   if (!t) return;
+  if (live.on) viaLive('loadQrDue', tid); // 真数据：码上的金额等后端算（当前这张单该收多少）
   openOverlay('StaffQrPaySheet', { tid });
 }
 

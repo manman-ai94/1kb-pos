@@ -17,6 +17,7 @@ import {
   V63_RANGES, v63Data, v63Label, v63ActiveBaseline, v63PulseReadout, v63Team,
   selectV63Range, selectV63Baseline, openV63ReconModal, openV63TeamModal,
   groupExpiringLockerGuests, openLockerExpiringModal,
+  wakeExpired,
 } from '../logic/board63'
 
 const state = coreState as any
@@ -34,7 +35,7 @@ const cmpOf = (bVal: number) => {
   const diff = (d.value.rev || 0) - bVal
   const pct = bVal > 0 ? Math.round((diff / bVal) * 100) : 0
   const sign = diff >= 0 ? '+' : '−'
-  return { sign, down: diff < 0, val: `${sign}${fmt(Math.abs(diff))}`, pct: `${sign}${Math.abs(pct)}%` }
+  return { sign, down: diff < 0, val: `${sign}${fmt(Math.abs(diff))}`, pct: bVal > 0 ? `${sign}${Math.abs(pct)}%` : '' } // 对比的那一期是 0：没有可比的百分比，不写（不然是"涨了 ¥624 +0%"）
 }
 const cmpEntries = computed<any[]>(() => {
   const bl = d.value.baselines
@@ -91,10 +92,10 @@ const wake = computed<any>(() => {
   const groups: any[] = groupExpiringLockerGuests()
   const pending = groups.filter((g) => !(state.lockerRemindedGuests || {})[g.tail] && g.minDays <= 7)
   if (!pending.length) return { none: true }
-  const urgent = pending.filter((g) => g.minDays > 0).sort((a, b) => a.minDays - b.minDays)
+  const urgent = pending.filter((g) => !wakeExpired(g.minDays)).sort((a, b) => a.minDays - b.minDays)
   const first = urgent[0] || pending[0]
   const shortWine = String(first.bottles[0].wine || '').split(' ')[0]
-  const dayStr = first.minDays > 0 ? `剩 ${first.minDays} 天` : `已过期`
+  const dayStr = wakeExpired(first.minDays) ? `已过期` : live.on && first.minDays === 0 ? `今日到期` : `剩 ${first.minDays} 天`
   const moreTxt = pending.length > 1 ? ` 等 ${pending.length} 位熟客` : ''
   return { none: false, text: `存酒到期 · ${first.guest}《${shortWine}》${dayStr}${moreTxt}` }
 })

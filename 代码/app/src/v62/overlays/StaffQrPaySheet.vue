@@ -8,6 +8,7 @@ import { computed } from 'vue'
 import { state as coreState, fmt, closeOverlay, subBillUnpaid, tableUnpaidSpend } from '../core'
 import { openTableDetail } from '../logic/tables'
 import { simulateGuestQrSettle, requestCashierForCash } from '../logic/tables63'
+import { live } from '../live'
 
 const props = defineProps<{ tid: string }>()
 const state = coreState as any
@@ -16,6 +17,8 @@ const state = coreState as any
 const t = computed(() => state.tables.find((x: any) => x.id === props.tid))
 const sb = computed(() => (t.value ? (t.value.subBills || [])[state.activeSubBillIdx] || (t.value.subBills || [])[0] : null))
 const unpaid = computed(() => (sb.value ? subBillUnpaid(sb.value) : t.value ? tableUnpaidSpend(t.value) : 0))
+// 真数据：码上写后端算的该收多少（当前这张单，含低消补差），跟点下去实际收的是同一个数；还没算回来先空着
+const due = computed(() => (live.on ? (state.qrDue == null ? '' : fmt(state.qrDue)) : fmt(unpaid.value)))
 
 // 母本画的示意码：7×7，1 是黑、0 是白
 const QR = [1,1,1,0,1,1,1, 1,0,1,1,1,0,1, 1,1,1,0,1,1,1, 0,1,0,1,0,1,0, 1,1,1,1,0,1,1, 1,0,1,0,1,0,1, 1,1,1,0,1,1,0]
@@ -35,7 +38,7 @@ const QR = [1,1,1,0,1,1,1, 1,0,1,1,1,0,1, 1,1,1,0,1,1,1, 0,1,0,1,0,1,0, 1,1,1,1,
 
       <!-- Dark-room high-contrast pure white QR card (GEMINI.md iron rule) -->
       <view class="rounded-2xl bg-white p-5 flex flex-col items-center gap-2.5 text-[#060609]" data-qa="staff-qr-card">
-        <view class="font-mono-num text-2xl font-semibold tracking-tight">{{ fmt(unpaid) }}</view>
+        <view class="font-mono-num text-2xl font-semibold tracking-tight">{{ due }}</view>
         <view style="width:152px;height:152px;padding:10px;border-radius:12px;background:#FFFFFF;border:1.5px solid #060609;display:grid;grid-template-columns:repeat(7,1fr);gap:3px;">
           <view v-for="(v, i) in QR" :key="i" :style="'background:' + (v ? '#060609' : '#FFFFFF') + ';border-radius:2px;'"></view>
         </view>
