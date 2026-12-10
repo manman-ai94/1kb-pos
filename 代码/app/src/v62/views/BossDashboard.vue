@@ -121,7 +121,7 @@ const unpaidCredit = computed(() => (state.creditTabs || []).filter((c: any) => 
         <view class="k63-hero-main">
           <view class="k63-hero-btn" data-qa="boss-hero-gross" @click="openV63ReconModal()">
             <view class="k63-hero-kicker"><text>{{ label }}营业额</text><text class="text-[#63697B]">›</text></view>
-            <view class="k63-hero-fig font-mono-num" id="v63HeroRev"><text class="k63-hero-yen">¥</text>{{ gross.toLocaleString('en-US') }}</view>
+            <text class="k63-hero-fig font-mono-num" id="v63HeroRev" style="display:block"><text class="k63-hero-yen" style="opacity:1;-webkit-text-fill-color:rgba(232,236,244,0.8)">¥</text>{{ gross.toLocaleString('en-US') }}</text>
           </view>
           <view class="k63-topup-btn" data-qa="boss-hero-topup" @click="showToast(`${label}会员充值 +${fmt(d.cardTopup || 0)}（预收现金流，计入卡池）`)">
             <view class="k63-topup-kicker"><text>{{ label }}充值</text><text class="text-[#63697B]">›</text></view>

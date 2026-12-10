@@ -51,6 +51,8 @@ async function type(nth, value) {
 let ok = 0, bad = 0
 const check = (label, good, extra = '') => { good ? ok++ : bad++; console.log((good ? '对  ' : '不对 ') + label + (extra ? '  ' + extra : '')) }
 const orderOf = async (no) => (await api('/bar/order/open-list')).find((o) => o.tableNo === no && o.onTable)
+// 6.3 结清的单直接离桌：桌上找不到了就到今日订单里找这张桌最新结的那一张
+const doneOf = async (no) => { const r = (await api('/bar/order/closed-list')).find((x) => x.tableNo === no); return r ? { id: r.id, settled: true, payAmount: r.payAmount } : undefined }
 const nav = (label) => tap('.flex-1.py-2.rounded-full', label)
 // 带 --only-staff：只跑最后"店员账号"那一段（要先完整跑过一遍，临时店里有数据）
 const ONLY_STAFF = process.argv.includes('--only-staff')
@@ -125,7 +127,7 @@ check('确认清台：后端 A2 上没有单了，页面 A2 回到空台', !(awa
 await tap('.k63-tbl-card', 'B1'); await tap('.as-btn', '开台并点单')
 await tap('.as-btn-c', '+', 2); await tap('.as-btn', '落单并出吧台票'); await sleep(600)
 await tap('.as-btn', '去结账'); await tap('.as-btn', '现金'); await sleep(1200)
-const b1 = await orderOf('B1')
+const b1 = (await orderOf('B1')) || (await doneOf('B1'))
 check('B1 现金收齐：后端已结清 ¥98', !!b1 && b1.settled && b1.payAmount === 9800, b1 ? '应收 ' + b1.payAmount : '')
 await sleep(300) /* 6.3 结清直接回空台，不用再点清台（原来这里清 B1） */
 await nav('订单'); await sleep(800)
@@ -278,7 +280,7 @@ await reserveA1(200)
 let rs = await api('/bar/reserve/list')
 check('空台面板里新建预订：后端 A1 锁上了（陈小姐、23:30、定金 ¥200），实收没变', rs.length === 1 && rs[0].tableNo === 'A1' && rs[0].name === '陈小姐' && rs[0].arriveTime === '23:30' && rs[0].deposit === 20000 && (await api('/bar/work/pulse', { range: 'today' })).rev === revR0, JSON.stringify(rs.map((r) => [r.tableNo, r.name, r.arriveTime, r.deposit])))
 const rt = (await all('.k63-tbl-card')).map((x) => x.t).find((t) => t.startsWith('A1')) || ''
-check('桌台页 A1 显示锁台 23:30、陈小姐、已预收 ¥200', rt.includes('锁台 23:30') && rt.includes('陈小姐') && rt.includes('已预收 ¥200'), rt)
+check('桌台页 A1 是预订卡片：23:30、陈小姐、定金 ¥200', rt.includes('23:30') && rt.includes('陈小姐') && rt.includes('定金 ¥200'), rt)
 await mp.shot(O + '真-32-锁台.png')
 await tap('.k63-tbl-card', 'A1'); await sleep(500); await mp.shot(O + '真-33-锁台面板.png')
 await tap('.as-btn', '客人到店'); await sleep(1500)
@@ -308,7 +310,7 @@ const perfSum = async () => (await api('/bar/work/boss')).staff.reduce((s, x) =>
 const perf0 = await perfSum()
 await tap('.as-btn', '去结账'); await tap('.as-btn', '签单'); await sleep(600); await mp.shot(O + '真-18-签单选人.png')
 await tap('.btn-dark', '老板本人'); await sleep(1200)
-const b2 = await orderOf('B2'); const b2i = await api('/bar/pay/info', { orderId: b2.id })
+const b2 = (await orderOf('B2')) || (await doneOf('B2')); const b2i = await api('/bar/pay/info', { orderId: b2.id })
 check('签单：后端这张单结清了、签了 ¥78、没有收款', b2.settled && b2i.credit === 7800 && b2i.paid === 0, '签 ' + b2i.credit + ' 收 ' + b2i.paid)
 check('签单不算实收：今晚实收没变', (await api('/bar/work/pulse', { range: 'today' })).rev === rev0)
 check('签单没回款：不算单数、不算业绩', (await api('/bar/work/pulse', { range: 'today' })).orders === cnt0 && (await perfSum()) === perf0)

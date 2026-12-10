@@ -31,7 +31,7 @@ if (EXISTING) {
   // 一建好就把店的编号记下来：后面哪一步出了错，也能用 真数据-删店.mjs 删掉
   writeFileSync(out, JSON.stringify({ tenantId: A.tenantId, name: A.name, username: A.username, password: A.password }))
 }
-await setModules(root, A, ['wine', 'perf', 'output', 'ledger', 'promo', 'digest'])
+await setModules(root, A, ['wine', 'perf', 'output', 'ledger', 'promo', 'digest', 'member'])
 
 // ---- 区域和桌：大厅 A1 A2（4 座）A3 A4（6 座），吧台 B1 B2（2 座），露台 T1（4 座），包厢 V1（8 座）----
 const area = {}
@@ -69,7 +69,8 @@ await post(A, '/bar/perf/rule-save', { rateBp: 800, products: [{ productId: P.ma
 const all = { canVoid: true, canGift: true, canRefund: true, canShift: true, discountFloor: 80 }
 const jie = await addStaff(A, '阿杰', all)
 const xi = await addStaff(A, '林夕', all)
-await addStaff(A, '小陈', {})
+// 小陈是外场：岗位上关了"经手现金和挂账"（6.3 现金隔离：他点开桌子只有加单和让客人扫码，没有收银）
+const chen = await addStaff(A, '小陈', { canCash: false })
 const staffId = {}
 ;(await get(A, '/bar/order/staff-options')).forEach((s) => { staffId[s.name] = s.id })
 
@@ -141,6 +142,14 @@ await post(jie, '/bar/reserve/create', { tableId: T.A4.id, name: '陈小姐', gu
 const b1 = await open(jie, 'B1', 2, { staffId: staffId['阿杰'] })
 await place(jie, b1, [{ productId: P.gt, quantity: 2, specs: sp('标准冰') }])
 await post(jie, '/bar/order/precheck', { id: b1, on: true }, 'B1 预结')
+// 0.6.0（6.3）：B1 的客人要付现金，外场呼了吧台来收（桌台页上"吧台待收现金"那一条、后结卡片上的"现金呼吧台"）
+await post(jie, '/bar/pay/call-cashier', { orderId: b1 }, 'B1 呼吧台收现')
+// 0.6.0（6.3）会员储值：林先生今天充了 ¥2,000（微信），A1 这一桌先从卡里扣了 ¥420（看板上"今日充值""会员消费"那两个数）
+await post(A, '/bar/member/topup', { phone: '13800138842', name: '林先生', principal: 200000, gift: 0, payMethod: 1, requestId: rid() }, '林先生充值')
+{
+  const card = await get(A, '/bar/member/find', { phone: '13800138842' })
+  await post(A, '/bar/member/pay', { orderId: a1, cardId: card.id, amount: 42000, requestId: rid() }, 'A1 扣卡 420')
+}
 
 // ---- B2：林夕，两杯桂花尼格罗尼、一杯烟熏教父、一杯白桃乌龙费兹，抹零后 ¥340 微信结清，没清台（待清台）----
 const b2 = await open(xi, 'B2', 2, { staffId: staffId['林夕'] })
@@ -159,5 +168,5 @@ await post(jie, '/bar/shift/expense-add', { amount: 8000, category: 2, note: '�
   await post(A, '/bar/ledger/fixed-save', { month, rent: 117000 * days, salary: 0, utility: 0, other: 0 }, '固定开销')
 }
 
-if (!EXISTING) writeFileSync(out, JSON.stringify({ tenantId: A.tenantId, name: A.name, username: A.username, password: A.password, staffUser: jie.username, staffPass: jie.password, b2due }))
+if (!EXISTING) writeFileSync(out, JSON.stringify({ tenantId: A.tenantId, name: A.name, username: A.username, password: A.password, staffUser: jie.username, staffPass: jie.password, waiUser: chen.username, waiPass: chen.password, b2due }))
 console.log('镜像店建好了：', A.name, '编号', A.tenantId, '｜B2 结了', b2due / 100)

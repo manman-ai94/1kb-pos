@@ -13,6 +13,7 @@ defineOptions({ options: { virtualHost: true } })
 // 母本直接改页面上两行字（右上角的读数、右下角的提示），这里把按住的位置（0 到 1，松手是 null）交给看板页，字由它写。
 // 组件拿掉、页面藏起来时停掉动画，露出来再接着画。
 import { getCurrentInstance, onMounted, onUnmounted, ref, watch } from 'vue'
+import { ui as coreUi } from './core'
 import { onHide, onShow } from '@dcloudio/uni-app'
 
 const props = defineProps<{
@@ -404,7 +405,8 @@ watch(() => props.surge && props.surge.n, (n) => {
 <template>
   <view class="k63-canvas-wrap" id="v63PulseWrap" data-qa="boss-pulse" @touchstart="onTouchStart" @touchmove.stop.prevent="onTouchMove" @touchend="onTouchEnd" @touchcancel="onTouchEnd">
     <!-- #ifndef H5 -->
-    <canvas type="2d" id="v63PulseCanvas" style="width:100%;height:100%;display:block;"></canvas>
+    <!-- 开着弹层时把画布藏起来：小程序的画布是原生的一层，在开发者工具（和个别机型）上会浮在弹层上面，线画到面板上去 -->
+    <canvas type="2d" id="v63PulseCanvas" :style="'width:100%;height:100%;display:' + (coreUi.overlay ? 'none' : 'block') + ';'"></canvas>
     <!-- #endif -->
     <view class="k63-surge-tag font-mono-num" :class="surgePop ? 'k63-surge-pop' : ''" id="v63SurgeTag">{{ surgeText }}</view>
   </view>
