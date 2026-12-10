@@ -408,4 +408,12 @@ public interface ErrorCodeConstants {
     ErrorCode MEMBER_TOPUP_SPENT = new ErrorCode(1_100_041_009, "这笔充值的钱已经花掉一部分了，撤不回（卡里本金还有 {} 元、赠送 {} 元）");
     ErrorCode MEMBER_NAME_TOO_LONG = new ErrorCode(1_100_041_010, "称呼最多 32 个字");
 
+    // ========== 0.6.0 存酒到期唤醒 1_100_042_xxx ==========
+    ErrorCode WAKE_CHANNEL_INVALID = new ErrorCode(1_100_042_001, "联系方式不对");
+    ErrorCode WAKE_GUEST_NOT_EXISTS = new ErrorCode(1_100_042_002, "这位客人现在没有快到期的存酒，刷新后再看");
+    ErrorCode WAKE_SMS_OFF = new ErrorCode(1_100_042_003, "短信还没开通，先打电话或者复制话术发微信");
+    ErrorCode WAKE_COOLDOWN = new ErrorCode(1_100_042_004, "{} 天之内给这位客人发过短信了，先别再发");
+    ErrorCode WAKE_DAYS_INVALID = new ErrorCode(1_100_042_005, "续期只能选 7、15、30、60 天");
+    ErrorCode WAKE_IDS_INVALID = new ErrorCode(1_100_042_006, "请选要续期的酒，一次最多 100 瓶");
+
 }
