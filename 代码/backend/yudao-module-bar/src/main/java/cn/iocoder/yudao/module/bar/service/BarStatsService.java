@@ -616,6 +616,9 @@ public class BarStatsService {
         LocalDate today = bizDayService.today();
         boolean byWeek = "week".equals(range);
         boolean byMonth = "month".equals(range);
+        if ("yesterday".equals(range)) {
+            back = back + 1;
+        }
         LocalDate ref = date == null ? today : date;
         if (back > 0) {
             ref = byWeek ? ref.minusWeeks(back) : byMonth ? ref.minusMonths(back) : ref.minusDays(back);
@@ -658,6 +661,7 @@ public class BarStatsService {
         out.setOrders(settles.stream().mapToInt(BarSettleService::sign).sum());
         out.setMethods(byMethod);
         // 本月：只画每一周收了多少（W1、W2……）。以前末尾还接一个"本月"的合计点，比哪一周都高一大截，线的末端直冲上去（Gemini 拍板去掉）；合计在上面的大数字里
+        List<LocalDateTime> marks = null;
         if (!byMonth && !byWeek && !ref.equals(today)) {
             // 过去的某一天：按钟头累计，画到那天最后一笔为止
             LocalDateTime start = trendStart(ref, money);
@@ -672,7 +676,7 @@ public class BarStatsService {
                 for (BarOrderSettleDO st : settles) {
                     last = later(last, st.getOperatedAt());
                 }
-                hourlyPoints(start, last.truncatedTo(ChronoUnit.HOURS), money, settles, points, false);
+                marks = hourlyPoints(start, last.truncatedTo(ChronoUnit.HOURS), money, settles, points, false);
             }
         } else if (!byMonth && !byWeek) {
             // 战报用的两个数：这家店一共营业过多少个晚上、今晚最晚一张单几点结的
@@ -712,12 +716,70 @@ public class BarStatsService {
                     points.add(new PulsePoint(i == days - 1 ? "现在" : d.getMonthValue() + "/" + d.getDayOfMonth(), rev[i], cnt[i]));
                 }
             } else if (start != null) {
-                hourlyPoints(start, now.truncatedTo(ChronoUnit.HOURS), money, settles, points, true);
+                marks = hourlyPoints(start, now.truncatedTo(ChronoUnit.HOURS), money, settles, points, true);
             }
         }
         out.setPoints(points);
         out.setFrom(whole.from());
         out.setTo(whole.to());
+
+        // ===== 0.6.0（6.3 看板）多带的几样 =====
+        // 赠送（手动送的加按优惠送的，原价）和整单优惠让了多少："营业额"是前端拿 实收 + 赠送 + 优惠 现算的
+        Losses losses = losses(whole);
+        out.setGiftCount(losses.getGiftCount() + losses.getPromoGiftCount());
+        out.setGiftAmount(losses.getGiftAmount() + losses.getPromoGiftAmount());
+        out.setDiscountAmount(discounts(whole).getAmount());
+        // 对比的基线，跟上面的点一个对一个
+        List<Baseline> baselines = new ArrayList<>();
+        if (byWeek) {
+            // 本周对上周同期：上周的同一个星期几那一天收了多少
+            int[] prev = new int[points.size()];
+            LocalDate d = whole.from();
+            for (int i = 0; i < prev.length; i++, d = d.plusDays(1)) {
+                prev[i] = received(BarBizDayService.day(d.minusWeeks(1)));
+            }
+            baselines.add(baseline("default", "上周同期", "上周同期", prev));
+        } else if (byMonth) {
+            // 本月对上月同期：上个月的第几个 7 天收了多少（上个月短、凑不满的那一段只算到月底）
+            int[] prev = new int[points.size()];
+            LocalDate first = whole.from().minusMonths(1).withDayOfMonth(1);
+            LocalDate last = first.withDayOfMonth(first.lengthOfMonth());
+            for (int i = 0; i < prev.length; i++) {
+                LocalDate a = first.plusDays(7L * i);
+                LocalDate b = a.plusDays(6).isAfter(last) ? last : a.plusDays(6);
+                prev[i] = a.isAfter(last) ? 0 : received(new DateRange(a, b));
+            }
+            baselines.add(baseline("default", "上月同期", "上月同期", prev));
+        } else if (marks != null && !marks.isEmpty()) {
+            // 一天：昨天同一刻、上周同一个星期几同一刻各累计到多少。看的是今天才两条都给，过去的某一天只给上周那一条
+            String wd = WEEKDAYS[ref.minusWeeks(1).getDayOfWeek().getValue() - 1];
+            List<LocalDateTime> weekAgo = marks.stream().map(t -> t.minusWeeks(1)).toList();
+            if (ref.equals(today)) {
+                baselines.add(baseline("yesterday", "昨日", "昨日此时", cumulativeAt(ref.minusDays(1), marks.stream().map(t -> t.minusDays(1)).toList())));
+                baselines.add(baseline("lastWeekDay", "上" + wd, "上" + wd + "此时", cumulativeAt(ref.minusWeeks(1), weekAgo)));
+            } else {
+                baselines.add(baseline("default", "上" + wd, "上" + wd + "全晚", cumulativeAt(ref.minusWeeks(1), weekAgo)));
+            }
+        }
+        out.setBaselines(baselines);
+        // 近几期各收了多少（最后一个是这一期）：一天看近 7 天，一周看近 5 周，一月看近 4 个月
+        int n = byWeek ? 5 : byMonth ? 4 : 7;
+        int[] recent = new int[n];
+        for (int i = 0; i < n; i++) {
+            int ago = n - 1 - i;
+            if (ago == 0) {
+                recent[i] = out.getRev();
+            } else if (byWeek) {
+                LocalDate a = whole.from().minusWeeks(ago);
+                recent[i] = received(new DateRange(a, a.plusDays(6)));
+            } else if (byMonth) {
+                LocalDate a = whole.from().minusMonths(ago).withDayOfMonth(1);
+                recent[i] = received(new DateRange(a, a.withDayOfMonth(a.lengthOfMonth())));
+            } else {
+                recent[i] = received(BarBizDayService.day(ref.minusDays(ago)));
+            }
+        }
+        out.setRecent(recent);
         return out;
     }
 
@@ -729,8 +791,9 @@ public class BarStatsService {
      * 一天里按钟头累计的走势：从 start 那个钟头到 endHour 那个钟头，每个点是到那个钟头为止的累计。
      * 钟头多了只挑几个画（第一个、最后一个一定在）。lastIsNow：最后一个点叫"现在"（今天），不然标它的钟点（过去的某一天）
      */
-    private void hourlyPoints(LocalDateTime start, LocalDateTime endHour, Money money, List<BarOrderSettleDO> settles,
+    private List<LocalDateTime> hourlyPoints(LocalDateTime start, LocalDateTime endHour, Money money, List<BarOrderSettleDO> settles,
                               List<PulsePoint> points, boolean lastIsNow) {
+        List<LocalDateTime> marks = new ArrayList<>();
         int hours = (int) Math.max(1, Math.min(MAX_HOURS, Duration.between(start, endHour).toHours() + 1));
         if (Duration.between(start, endHour).toHours() + 1 > MAX_HOURS) {
             start = endHour.minusHours(MAX_HOURS - 1);
@@ -755,7 +818,34 @@ public class BarStatsService {
             int i = n == 1 ? hours - 1 : (int) Math.round((double) k * (hours - 1) / (n - 1));
             boolean last = i == hours - 1;
             points.add(new PulsePoint(last && lastIsNow ? "现在" : String.format("%02d:00", start.plusHours(i).getHour()), rev[i], cnt[i]));
+            // 这个点算到哪一刻为止：这个钟头的末尾（最后一个点是"现在"的，就算到现在）
+            marks.add(last && lastIsNow ? LocalDateTime.now() : start.plusHours(i + 1));
         }
+        return marks;
+    }
+
+    /** 某个营业日里，到每个时刻为止累计收了多少（收到的 − 退掉的）。marks 是那一天里的几个时刻，从早到晚 */
+    private int[] cumulativeAt(LocalDate day, List<LocalDateTime> marks) {
+        Money m = money(BarBizDayService.day(day));
+        int[] out = new int[marks.size()];
+        for (int i = 0; i < marks.size(); i++) {
+            LocalDateTime t = marks.get(i);
+            long in = m.payments.stream().filter(x -> x.getPaidAt() != null && x.getPaidAt().isBefore(t)).mapToLong(BarPaymentDO::getAmount).sum();
+            long back = m.refunds.stream().filter(x -> x.getRefundedAt() != null && x.getRefundedAt().isBefore(t)).mapToLong(BarRefundDO::getAmount).sum();
+            out[i] = Math.toIntExact(in - back);
+        }
+        return out;
+    }
+
+    private static final String[] WEEKDAYS = {"周一", "周二", "周三", "周四", "周五", "周六", "周日"};
+
+    private static Baseline baseline(String key, String shortName, String tag, int[] points) {
+        Baseline b = new Baseline();
+        b.setKey(key);
+        b.setShortName(shortName);
+        b.setTag(tag);
+        b.setPoints(points);
+        return b;
     }
 
     private int orderCount(DateRange range) {
@@ -788,6 +878,15 @@ public class BarStatsService {
         private Integer nights;
         /** 今晚这一段才有：今晚最晚一张单是几点结的。还没结过单是空 */
         private LocalDateTime lastSettleAt;
+        /** 0.6.0 这一段送了几份、原价多少（手动送的加按优惠送的，扣掉送了又退的），单位：分 */
+        private Integer giftCount;
+        private Integer giftAmount;
+        /** 0.6.0 这一段整单优惠（打折、减免、预设优惠、抹零）一共让了多少，单位：分 */
+        private Integer discountAmount;
+        /** 0.6.0 对比的基线，每一条的 points 跟上面的 points 一个对一个。今天是两条（昨日此时、上周同一个星期几此时），别的是一条 */
+        private List<Baseline> baselines;
+        /** 0.6.0 近几期各收了多少，最后一个是这一期：一天看近 7 天，一周看近 5 周，一月看近 4 个月。单位：分 */
+        private int[] recent;
         /** 0.6.0 这一段充值的本金（撤回的减掉），单位：分。开通了会员储值才有（控制器填）。不算在实收里 */
         private Integer memberTopup;
         /** 0.6.0 这一段会员卡扣卡收的（退回卡里的减掉），单位：分，就是各渠道里方式 5 那一路。开通了会员储值才有 */
@@ -802,6 +901,21 @@ public class BarStatsService {
         private String name;
         /** 业绩，单位：分 */
         private int amount;
+        /** 0.6.0 这一段里有这个人业绩的单数 */
+        private int orderCount;
+    }
+
+    /** 看板上对比用的一条基线 */
+    @Data
+    public static class Baseline {
+        /** yesterday 昨日此时、lastWeekDay 上周同一个星期几此时、default 只有一条时 */
+        private String key;
+        /** 短名字："昨日""上周四""上周同期""上月同期" */
+        private String shortName;
+        /** 提示上写的："昨日此时""上周四全晚" */
+        private String tag;
+        /** 跟 Pulse.points 一个对一个，单位：分 */
+        private int[] points;
     }
 
     /**

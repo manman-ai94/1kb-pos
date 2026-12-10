@@ -97,7 +97,7 @@ public class BarWorkController {
                     .filter(e -> !Objects.equals(e.getKey(), BarShareService.SELF_ORDER) && e.getValue().getAmount() > 0)
                     .sorted(Map.Entry.<Long, BarStatsService.Perf>comparingByValue(Comparator.comparingInt(BarStatsService.Perf::getAmount).reversed())
                             .thenComparing(Map.Entry.comparingByKey()))
-                    .map(e -> new BarStatsService.PulseStaff(staffNameService.getNickname(e.getKey()), e.getValue().getAmount()))
+                    .map(e -> new BarStatsService.PulseStaff(staffNameService.getNickname(e.getKey()), e.getValue().getAmount(), e.getValue().getOrderCount()))
                     .toList());
         }
         // 支出：开通了记账、这个人能看账，才带上
