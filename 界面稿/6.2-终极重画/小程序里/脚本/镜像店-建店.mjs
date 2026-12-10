@@ -138,12 +138,11 @@ await place(xi, a3b, [{ productId: P.gt, quantity: 2, specs: sp('少冰') }])
 // ---- A4：预订锁台，陈小姐 4 人 23:30，定金 ¥200，阿杰，低消 ¥1000 ----
 await post(jie, '/bar/reserve/create', { tableId: T.A4.id, name: '陈小姐', guests: 4, arriveTime: '23:30', deposit: 20000, method: 1, staffId: staffId['阿杰'], minSpend: 100000, requestId: rid() }, 'A4 锁台')
 
-// ---- B1：2 人，阿杰，两杯迷迭香金汤力，已经打了预结单（待买单）----
-const b1 = await open(jie, 'B1', 2, { staffId: staffId['阿杰'] })
-await place(jie, b1, [{ productId: P.gt, quantity: 2, specs: sp('标准冰') }])
-await post(jie, '/bar/order/precheck', { id: b1, on: true }, 'B1 预结')
-// 0.6.0（6.3）：B1 的客人要付现金，外场呼了吧台来收（桌台页上"吧台待收现金"那一条、后结卡片上的"现金呼吧台"）
-await post(jie, '/bar/pay/call-cashier', { orderId: b1 }, 'B1 呼吧台收现')
+// ---- B1：2 人，阿杰，刚开台还没点酒（6.3 五态里的"开台"，琥珀色，照母本）----
+await open(jie, 'B1', 2, { staffId: staffId['阿杰'] })
+// ---- T1：2 人，小陈，客人自己扫码点、自己付了的两杯烟熏教父和一杯白桃乌龙费兹（6.3 五态里的"消费"：已付消费中，绯红，照母本）----
+await open(chen, 'T1', 2, { staffId: staffId['小陈'] })
+await ok(await call('POST', '/bar/guest/order', { body: { t: T.T1.qrToken, items: [{ productId: P.god, quantity: 2, specs: sp('老冰球') }, { productId: P.fizz, quantity: 1, specs: sp('微甜') }], requestId: rid() } }), 'T1 客人扫码点单')
 // 0.6.0（6.3）会员储值：林先生今天充了 ¥2,000（微信），A1 这一桌先从卡里扣了 ¥420（看板上"今日充值""会员消费"那两个数）
 await post(A, '/bar/member/topup', { phone: '13800138842', name: '林先生', principal: 200000, gift: 0, payMethod: 1, requestId: rid() }, '林先生充值')
 {
@@ -158,6 +157,13 @@ await place(xi, b2, [{ productId: P.neg, quantity: 2, specs: sp('老冰球') }, 
 await post(xi, '/bar/pay/discount', { orderId: b2, discountRate: 100, reduceAmount: 200 }, 'B2 减免')
 const b2due = (await get(xi, '/bar/pay/info', { orderId: b2 })).remaining
 await scan(xi, b2, 1, b2due, false)
+// 0.6.1：五种桌态要同屏，B1 让给"开台未点酒"了。B2 那一单清掉以后又来了一桌：两杯迷迭香金汤力、打了预结单，
+// 客人要付现金，外场呼了吧台来收（桌台页上"吧台待收现金"那一条、卡片上的"现金呼吧台"）
+await post(xi, '/bar/order/clear', { orderId: b2 }, 'B2 清台')
+const b2c = await open(jie, 'B2', 2, { staffId: staffId['阿杰'] })
+await place(jie, b2c, [{ productId: P.gt, quantity: 2, specs: sp('标准冰') }])
+await post(jie, '/bar/order/precheck', { id: b2c, on: true }, 'B2 预结')
+await post(jie, '/bar/pay/call-cashier', { orderId: b2c }, 'B2 呼吧台收现')
 
 // ---- 现金支出：冰块水果 ¥80（老冰球 2 袋），阿杰记的；固定开销每天 ¥1,170 ----
 await post(jie, '/bar/shift/expense-add', { amount: 8000, category: 2, note: '老冰球 2 袋', requestId: rid() }, '现金支出')

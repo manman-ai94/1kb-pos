@@ -11,6 +11,8 @@ sql(`update bar_wine set expire_at = '${addDays(bizToday(), -2)}' where tenant_i
 // ---- 老板（店主）----
 let t = await openV62({ username: acc.username, password: acc.password })
 const S = async (name) => t.shot(`${OUT}/${name}.png`)
+// 上一次要是停在结账页、开着面板（同一个账号再进来，页面还是原来那样）：先退出来
+await t.tap('.as-btn-c', '✕').catch(() => {}); await t.tap('.as-btn-c', '‹').catch(() => {}); await sleep(500); await t.tap('.as-btn-c', '✕').catch(() => {}); await sleep(500)
 await t.nav('看板'); await sleep(3000); await S('01-看板-今日')
 await t.tap('.k63-range-pill', '昨日'); await sleep(2200); await S('02-看板-昨日')
 await t.tap('.k63-range-pill', '本周'); await sleep(2200); await S('03-看板-本周')
@@ -24,7 +26,19 @@ if (rows[0]) { await t.mp.send('Element.tap', { elementId: rows[0].e.elementId, 
 await t.close(); await t.close()
 await t.nav('桌台'); await sleep(1500); await S('09-桌台-五态')
 await t.tap('.k63-cash-bar'); await sleep(700); await S('10-吧台待收现金'); await t.close()
-await t.tap('.k63-tbl-card', 'A1'); await sleep(800); await S('11-老板-点开消费桌'); await t.close()
+await t.tap('.k63-tbl-card', 'A1'); await sleep(800); await S('11-老板-点开消费桌')
+// 0.6.1 会员扣卡：A1 去结账 → 会员卡 → 按尾号查到林先生的卡
+await t.tap('.as-btn', '去结账'); await sleep(1500); await S('15-结账页-有会员卡按钮')
+await t.tap('.as-btn', '会员卡'); await sleep(700); await t.type(0, '8842'); await t.tap('.as-btn', '查卡'); await sleep(1200); await S('16-会员扣卡-查到卡')
+t.check('会员扣卡面板：按尾号查到了林先生的卡，按钮写着确认扣卡', (await t.all('.as-btn')).some((x) => x.t.includes('确认扣卡')))
+await t.close()
+await t.tap('.as-btn-c', '‹'); await sleep(700); await t.close()   // 结账页 → 回桌台详情 → 关掉
+// 0.6.1 会员充值：更多 → 会员储值 → 填一个新手机号
+await t.nav('更多'); await sleep(900); await S('17-更多页-老板经营账本')
+await t.tap('.card-metal', '会员储值'); await sleep(700); await t.type(0, '13912340001'); await t.tap('.as-btn', '查卡'); await sleep(1200)
+await t.tap('.as-btn', '500'); await sleep(300); await S('18-会员储值-建卡充值')
+t.check('会员储值面板：新手机号提示充值即建卡，选了 500 按钮写着确认充值 ¥500', (await t.all('.as-btn')).some((x) => x.t.includes('确认充值') && x.t.includes('500')))
+await t.close()
 const errs1 = t.errors(); t.mp.close()
 
 // ---- 外场小陈（岗位上关了"经手现金和挂账"）----

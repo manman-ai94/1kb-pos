@@ -81,6 +81,24 @@ def classes_in_page(html):
         words.update(re.sub(r'\$\{[^}]*\}', ' ', v).split())
     return set(w for w in words if re.match(r'^-?[a-z][\w\-\[\]#/.%:!]*$', w) and not w.endswith(('-', ':')))
 
+def tailwind_rule(w):
+    """母本漏编的 Tailwind 工具类，按 Tailwind 的标准写法出样式；不认识的回空"""
+    m = re.match(r'^grid-cols-(\d+)$', w)
+    if m: return 'grid-template-columns:repeat(%s, minmax(0, 1fr))' % m.group(1)
+    m = re.match(r'^text-\[(\d+(?:\.\d+)?)px\]$', w)
+    if m: return 'font-size:%spx' % m.group(1)
+    m = re.match(r'^text-\[(#[0-9A-Fa-f]{3,8})\]$', w)
+    if m: return 'color:%s' % m.group(1)
+    m = re.match(r'^bg-black/(\d+)$', w)
+    if m: return 'background-color:rgb(0 0 0 / %s)' % (int(m.group(1)) / 100.0)
+    m = re.match(r'^p([xytblr]?)-(\d+(?:\.\d+)?)$', w)
+    if m:
+        v = '%gpx' % (float(m.group(2)) * 4)
+        sides = {'': ['padding'], 'x': ['padding-left', 'padding-right'], 'y': ['padding-top', 'padding-bottom'], 't': ['padding-top'], 'b': ['padding-bottom'], 'l': ['padding-left'], 'r': ['padding-right']}[m.group(1)]
+        return ';'.join('%s:%s' % (k, v) for k in sides)
+    if w == 'tracking-tight': return 'letter-spacing:-0.025em'
+    return ''
+
 def build():
     html = io.open(SRC, encoding='utf-8').read()
     have = io.open(TW62, encoding='utf-8').read()
@@ -97,12 +115,20 @@ def build():
             if not c or norm(c) in have_rules: continue
             part.append(c)
         if part: out.append('/* ---- 来自 %s ---- */\n' % bid + '\n'.join(part))
-    # 母本的页面里写了、可母本自己三段样式里一条规则都没有的类（比如 text-[16px]、bg-black/82、py-12）：
-    # 在母本里它们就不起作用（基准图也是这么出来的）。照样不起作用：出成空规则，模板里类名照母本原样写，门禁也认得。
-    # 不替母本补样式：补了反而跟母本、跟基准图不一样。
+    # 母本的页面里写了、可母本自己三段样式里一条规则都没有的类（比如 grid-cols-4、text-[16px]、bg-black/82、py-12）：
+    # 母本的本地 Tailwind 那一段漏编了它们。0.6.0 照母本出成空规则，结果续期四个按钮竖着排；
+    # Gemini 0.6.1 定的：一律按 Tailwind 的标准写法补成真的样式，不许出空规则；补不出来的直接报错，不生成。
     made = classes_in_css(have + '\n'.join(out))
-    noop = sorted(w for w in classes_in_page(html) if safe(w) not in made)
-    if noop: out.append('/* ---- 母本页面里用了、母本自己没有样式的类：照母本不起作用（空规则） ---- */\n' + '\n'.join('.v62 .%s{}' % safe(w) for w in noop))
+    missing = sorted(w for w in classes_in_page(html) if safe(w) not in made)
+    fill, bad = [], []
+    for w in missing:
+        body = tailwind_rule(w)
+        if body: fill.append('.v62 .%s{%s}' % (safe(w), body))
+        elif any(c.startswith(safe(w)) and c != safe(w) for c in made): pass   # 拼类名时的前半截（k63-ratio-s 后面接 1、2），不是一个类
+        else: bad.append(w)
+    if bad:
+        print('这些类母本用了、样式里没有、也不会按 Tailwind 补：', ' '.join(bad)); sys.exit(1)
+    if fill: out.append('/* ---- 母本页面里用了、母本本地 Tailwind 漏编的类：按 Tailwind 的标准写法补上 ---- */\n' + '\n'.join(fill))
     vars_ = ';'.join(x.strip().rstrip(';') for x in root_vars if x.strip())
     vars_ = ';\n  '.join(v.strip() for v in re.sub(r'/\*.*?\*/', '', vars_, flags=re.S).split(';') if v.strip().startswith('--k63'))
     head = '''/*
@@ -150,6 +176,8 @@ if __name__ == '__main__':
     elif '--check' in sys.argv:
         base = set(io.open(BASE, encoding='utf-8').read().split('\n')) if os.path.exists(BASE) else set()
         new = [p for p in scan() if p not in base]
+        # 生成出来的样式里不许有空规则（类名在、样式是空的，页面上等于没写）
+        new += ['k63.css｜空规则 ' + x for x in re.findall(r'[^{}\n]+\{\s*\}', io.open(OUT, encoding='utf-8').read())]
         for p in new: print('不过：', p)
         print('门禁：新冒出来的问题 %d 条（基线里原有的 %d 条不算）' % (len(new), len(base) - 1 if base else 0))
         sys.exit(1 if new else 0)

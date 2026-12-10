@@ -72,7 +72,8 @@ export function canCash() {
 export function openStaffQrPaySheet(tid) {
   const t = state.tables.find(x => x.id === tid);
   if (!t) return;
-  if (live.on) viaLive('loadQrDue', tid); // 真数据：码上的金额等后端算（当前这张单该收多少）
+  // 真数据：码上的金额是后端算的（当前这张单该收多少）。桌台详情打开时已经取过（state.qrDue），这里没有才取
+  if (live.on && state.qrDue == null) viaLive('loadQrDue', tid);
   openOverlay('StaffQrPaySheet', { tid });
 }
 

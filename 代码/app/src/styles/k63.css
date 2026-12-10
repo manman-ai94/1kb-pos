@@ -358,14 +358,13 @@ page, .v62 {
 .v62 .divide-y > view + view, .v62 .divide-y > view + text, .v62 .divide-y > view + input, .v62 .divide-y > view + textarea, .v62 .divide-y > view + scroll-view, .v62 .divide-y > view + image, .v62 .divide-y > text + view, .v62 .divide-y > text + text, .v62 .divide-y > text + input, .v62 .divide-y > text + textarea, .v62 .divide-y > text + scroll-view, .v62 .divide-y > text + image, .v62 .divide-y > input + view, .v62 .divide-y > input + text, .v62 .divide-y > input + input, .v62 .divide-y > input + textarea, .v62 .divide-y > input + scroll-view, .v62 .divide-y > input + image, .v62 .divide-y > textarea + view, .v62 .divide-y > textarea + text, .v62 .divide-y > textarea + input, .v62 .divide-y > textarea + textarea, .v62 .divide-y > textarea + scroll-view, .v62 .divide-y > textarea + image, .v62 .divide-y > scroll-view + view, .v62 .divide-y > scroll-view + text, .v62 .divide-y > scroll-view + input, .v62 .divide-y > scroll-view + textarea, .v62 .divide-y > scroll-view + scroll-view, .v62 .divide-y > scroll-view + image, .v62 .divide-y > image + view, .v62 .divide-y > image + text, .v62 .divide-y > image + input, .v62 .divide-y > image + textarea, .v62 .divide-y > image + scroll-view, .v62 .divide-y > image + image{border-top-width: 1px; border-top-style: solid;}
 .v62 .divide-white__0_07_ > view + view, .v62 .divide-white__0_07_ > view + text, .v62 .divide-white__0_07_ > view + input, .v62 .divide-white__0_07_ > view + textarea, .v62 .divide-white__0_07_ > view + scroll-view, .v62 .divide-white__0_07_ > view + image, .v62 .divide-white__0_07_ > text + view, .v62 .divide-white__0_07_ > text + text, .v62 .divide-white__0_07_ > text + input, .v62 .divide-white__0_07_ > text + textarea, .v62 .divide-white__0_07_ > text + scroll-view, .v62 .divide-white__0_07_ > text + image, .v62 .divide-white__0_07_ > input + view, .v62 .divide-white__0_07_ > input + text, .v62 .divide-white__0_07_ > input + input, .v62 .divide-white__0_07_ > input + textarea, .v62 .divide-white__0_07_ > input + scroll-view, .v62 .divide-white__0_07_ > input + image, .v62 .divide-white__0_07_ > textarea + view, .v62 .divide-white__0_07_ > textarea + text, .v62 .divide-white__0_07_ > textarea + input, .v62 .divide-white__0_07_ > textarea + textarea, .v62 .divide-white__0_07_ > textarea + scroll-view, .v62 .divide-white__0_07_ > textarea + image, .v62 .divide-white__0_07_ > scroll-view + view, .v62 .divide-white__0_07_ > scroll-view + text, .v62 .divide-white__0_07_ > scroll-view + input, .v62 .divide-white__0_07_ > scroll-view + textarea, .v62 .divide-white__0_07_ > scroll-view + scroll-view, .v62 .divide-white__0_07_ > scroll-view + image, .v62 .divide-white__0_07_ > image + view, .v62 .divide-white__0_07_ > image + text, .v62 .divide-white__0_07_ > image + input, .v62 .divide-white__0_07_ > image + textarea, .v62 .divide-white__0_07_ > image + scroll-view, .v62 .divide-white__0_07_ > image + image{border-color: rgba(255,255,255,0.07);}
 
-/* ---- 母本页面里用了、母本自己没有样式的类：照母本不起作用（空规则） ---- */
-.v62 .bg-black_82{}
-.v62 .grid-cols-4{}
-.v62 .k63-ratio-s{}
-.v62 .py-12{}
-.v62 .text-__6B7184_{}
-.v62 .text-__9DA4B8_{}
-.v62 .text-__FF8DA3_{}
-.v62 .text-__FFFFFF_{}
-.v62 .text-_16px_{}
-.v62 .tracking-tight{}
+/* ---- 母本页面里用了、母本本地 Tailwind 漏编的类：按 Tailwind 的标准写法补上 ---- */
+.v62 .bg-black_82{background-color:rgb(0 0 0 / 0.82)}
+.v62 .grid-cols-4{grid-template-columns:repeat(4, minmax(0, 1fr))}
+.v62 .py-12{padding-top:48px;padding-bottom:48px}
+.v62 .text-__6B7184_{color:#6B7184}
+.v62 .text-__9DA4B8_{color:#9DA4B8}
+.v62 .text-__FF8DA3_{color:#FF8DA3}
+.v62 .text-__FFFFFF_{color:#FFFFFF}
+.v62 .text-_16px_{font-size:16px}
+.v62 .tracking-tight{letter-spacing:-0.025em}

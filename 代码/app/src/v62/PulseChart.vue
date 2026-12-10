@@ -94,9 +94,11 @@ function drawPulse63Frame(now: number) {
 
   const rawP = Math.min(1, Math.max(0, (now - v63Pulse.introStart) / 1000))
   v63Pulse.drawProgress = 1 - Math.pow(1 - rawP, 4)
-  const mainSamples = v63SampleSmooth(cs, 'y', 26)
+  // 0.6.1：平滑以后的曲线在陡升前会往下鼓一下、掉穿底轴（本周那条线）。取样完把 y 夹在图的上沿和底轴之间（Gemini 定的）
+  const clampY = (list: any[]) => { list.forEach((q: any) => { q.y = Math.min(bottomY, Math.max(padT, q.y)) }); return list }
+  const mainSamples = clampY(v63SampleSmooth(cs, 'y', 26))
   const hasBase = cs.every((c: any) => c.baseY !== null)
-  const baseSamples = hasBase ? v63SampleSmooth(cs, 'baseY', 26) : []
+  const baseSamples = hasBase ? clampY(v63SampleSmooth(cs, 'baseY', 26)) : []
   v63Pulse.mainSamples = mainSamples; v63Pulse.baseSamples = baseSamples
 
   // Swiss Watch Bottom Rail Ticks

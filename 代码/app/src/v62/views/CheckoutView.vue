@@ -6,9 +6,13 @@ import { computed } from 'vue'
 import { state as coreState, fmt } from '../core'
 import { calcCheckoutMetrics, toggleSplitPick, verifyGroupVouchersNow, openSplitTenderModal, openWhiteQrPaymentModal, openCreditSignerModal, payNormal } from '../logic/checkout'
 import { openTableDetail } from '../logic/tables'
+import { openMemberPaySheet } from '../logic/member63'
+import { live } from '../live'
 import { quickBottleCheckInFromTable } from '../logic/lockers'
 
 const state = coreState as any
+// 会员卡扣款的按钮：真数据、开通了会员储值、能经手现金才出
+const memberBtn = computed(() => live.on && state.memberOn && state.canCash !== false)
 
 // 原型每次重画都现算一遍 calcCheckoutMetrics()；这里放进 computed，数据一变自己重算。
 // 结清那一下桌上的单先被清空、紧接着才退出这一屏：这中间算不出来就先不画（原型是整页一起重画，没有这一瞬）。
@@ -109,9 +113,11 @@ const discounts = [{ l: '无', r: 1 }, { l: '9折', r: 0.9 }, { l: '85折', r: 0
         <text class="text-xs text-[#8E93A4]">{{ m.groupDue > 0 ? '请先核销团购券 · 单点应收' : m.depositRefund > 0 ? '定金足够 · 结清并退余款' : '本笔应收' }}</text>
         <text class="font-mono-num text-2xl font-medium silver-text">{{ fmt(m.normalDue) }}</text>
       </view>
-      <view class="grid grid-cols-3 gap-2 text-xs">
+      <view class="grid gap-2 text-xs" :class="memberBtn ? 'grid-cols-4' : 'grid-cols-3'">
         <view class="as-btn py-3 rounded-full btn-dark text-center" @click="payNormal('现金', 'cash', m.normalDue)">现金</view>
         <view class="as-btn py-3 rounded-full btn-dark text-center" @click="openCreditSignerModal(m.normalDue)">签单</view>
+        <!-- 0.6.1 会员卡扣款：母本的结账栏没有这一个；开通了会员储值、能经手现金的人才看得到 -->
+        <view v-if="memberBtn" class="as-btn py-3 rounded-full btn-dark text-center" data-qa="checkout-member" @click="openMemberPaySheet(m.normalDue)">会员卡</view>
         <view class="as-btn py-3 rounded-full btn-vapor text-center" @click="openWhiteQrPaymentModal(m.normalDue)">收款码</view>
       </view>
     </view>

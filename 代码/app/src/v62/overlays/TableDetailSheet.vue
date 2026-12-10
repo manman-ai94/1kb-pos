@@ -5,7 +5,7 @@ defineOptions({ options: { virtualHost: true } })
 // 6.3（2026-12-10）照母本改了底下那一排：结清直接回空台（文字）、服务员只有"加单"和"让客人扫码买单"。别的跟 6.2 一样（母本这一段没变）。
 // 打开：openOverlay('TableDetailSheet', {})（logic/tables.ts 的 openTableDetail / renderTableDetailSheet），
 // 哪张桌、哪张子单、展开哪一行、哪一行高亮都看 state（activeTableId / activeSubBillIdx / selectedItemUid / highlightedItemUid）。
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import { state as coreState, fmt, showToast, closeOverlay, tableTotalSpend, subBillUnpaid } from '../core'
 import {
   claimTableResponsibility, openTableActionsMenu, finishAlreadyPaidSubBill, removeEmptySubBill,
@@ -24,10 +24,16 @@ const unpaid = computed(() => (sb.value ? subBillUnpaid(sb.value) : 0))
 const minGap = computed(() => (t.value ? Math.max(0, t.value.minSpend - spend.value) : 0))
 const hasAnyItems = computed(() => !!sb.value && sb.value.items.length > 0)
 const canQuickFinish = computed(() => hasAnyItems.value && unpaid.value === 0 && minGap.value === 0 && !t.value.linkedTo)
-import { live as liveOn, openCustomerNote } from '../live'
+import { live as liveOn, live, openCustomerNote, loadQrDue } from '../live'
 import { openStaffQrPaySheet, canCash } from '../logic/tables63'
 // 6.3：母本这里是 state.role === 'staff'；真数据下看这个人能不能经手现金（见 6.3-桌台数据约定.md）
 const qrOnly = computed(() => !canCash())
+// 让客人扫码买单的金额：真数据下用后端算的该收多少（跟亮码面板上的是同一份）；还没算回来、演示数据下，用没付的减去没核销的团购套餐
+const setLeft = computed(() => (sb.value ? sb.value.items.filter((i: any) => i.isGroupPkg && !i.paidOnline && !i.gifted).reduce((s: number, i: any) => s + i.price * i.qty, 0) : 0))
+const qrSetDue = computed(() => (live.on && state.qrDue != null ? state.qrSetDue || 0 : setLeft.value))
+const qrAmt = computed(() => (live.on && state.qrDue != null ? state.qrDue : Math.max(0, unpaid.value - setLeft.value)))
+// 外场点开桌子、切子单、单上的东西变了：重新问后端这张单扫码该收多少
+watch(() => [qrOnly.value, t.value && t.value.id, state.activeSubBillIdx, unpaid.value], () => { if (live.on && qrOnly.value && t.value) loadQrDue(t.value.id) }, { immediate: true })
 </script>
 
 <template>
@@ -75,7 +81,7 @@ const qrOnly = computed(() => !canCash())
                     <text v-if="it.paidOnline" class="text-[9px] px-1.5 py-0.5 rounded bg-white/[0.09] text-[#CFD6E6]">已付</text>
                     <text v-if="it.isGroupPkg" class="text-[9px] px-1.5 py-0.5 rounded bg-white/[0.09] text-[#CFD6E6]">团购</text>
                     <text v-if="it.gifted && !it.isCrossGift" class="text-[9px] px-1.5 py-0.5 rounded bg-white/[0.06] text-[#8E93A4]">赠</text>
-                    <text v-if="it.state === 'held'" class="text-[9px] px-1.5 py-0.5 rounded bg-white/[0.09] text-[#CFD6E6]">挂起</text>
+                    <text v-if="it.state === 'held'" class="text-[9px] px-1.5 py-0.5 rounded bg-white/[0.09] text-[#CFD6E6]">稍后上</text>
                     <text v-if="it.rushed" class="text-[9px] px-1.5 py-0.5 rounded bg-[#C4253D]/25 text-[#E06478]">催</text>
                   </view>
                   <view class="text-[10px] text-[#6A6E80] mt-0.5">{{ it.spec }}</view>
@@ -114,7 +120,9 @@ const qrOnly = computed(() => !canCash())
         <view class="as-btn py-3 rounded-full btn-dark text-xs font-medium text-[#F3F4F8] text-center" data-qa="table-detail-add" @click="startOrdering()">加单</view>
         <view v-if="canQuickFinish" class="as-btn col-span-2 py-3 rounded-full btn-silver text-xs text-center" data-qa="table-detail-finish" @click="finishAlreadyPaidSubBill()">已付清 · {{ t.subBills.length > 1 ? '结束本子单' : '结束并恢复空台' }}</view>
         <!-- 6.3 现金隔离：不能经手现金的人（母本里的服务员）这里只有"让客人扫码买单"，没有去结账（手工收银）的入口 -->
-        <view v-else-if="qrOnly" class="as-btn col-span-2 py-3 rounded-full btn-vapor text-xs text-center" data-qa="table-detail-staff-qr" @click="openStaffQrPaySheet(t.id)">让客人扫码买单 {{ unpaid > 0 ? '· ' + fmt(unpaid) : '' }}</view>
+        <view v-else-if="qrOnly" class="as-btn col-span-2 py-3 rounded-full btn-vapor text-xs text-center" data-qa="table-detail-staff-qr" @click="openStaffQrPaySheet(t.id)">让客人扫码买单 {{ qrAmt > 0 ? '· ' + fmt(qrAmt) : '' }}</view>
+        <!-- 这张单上有没核销的团购套餐：扫码不收这一份，写明白（按钮上的数跟码上的数是同一个） -->
+        <view v-if="qrOnly && !canQuickFinish && qrSetDue > 0" class="col-span-3 text-[10px] text-[#8E93A4] text-center" data-qa="table-detail-qr-note">不含团购 {{ fmt(qrSetDue) }}（交吧台核券）</view>
         <view v-else class="as-btn col-span-2 py-3 rounded-full btn-vapor text-xs text-center" data-qa="table-detail-checkout" @click="startCheckout()">去结账 {{ unpaid > 0 ? '· ' + fmt(unpaid) : '· ¥0' }}</view>
       </view>
     </view>

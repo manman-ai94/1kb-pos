@@ -58,8 +58,9 @@ const cards = computed(() =>
 // 真数据下还有"已结清没清台"的桌：样子照母本归到空台，点开还是原来的清台面板（直接开台后端不认）
 const tapEmpty = (t: any) => (t.status === 'pending_clear' ? openPendingClearSheet(t.id) : openEmptyTableSheet(t.id))
 
-// 顶上的实时任务条母本没有；真数据下留着（客人扫码下单要认领、申请取存酒、呼叫服务都靠它），演示模式不出
-const topEv = computed(() => (state.liveEvents || [])[0])
+// 顶上的实时任务母本没有。真数据下只有要人去办的（呼叫服务、申请取酒、跨桌赠酒、空桌扫码要认领）才出，而且只是一条极细的单行；
+// 熟桌扫码加单（只是提示）不出（live.ts 取任务时就拿掉了）。平时这里什么都没有，跟母本一样（Gemini 0.6.1 定的）
+const topEv = computed(() => (state.liveEvents || []).find((e: any) => e.kind !== 'qr_known'))
 </script>
 
 <template>
@@ -92,22 +93,13 @@ const topEv = computed(() => (state.liveEvents || [])[0])
       </view>
     </view>
 
-    <!-- 母本没有这一条：只有真数据下才出（见上面 topEv 的说明），样子是 6.2 原来的 -->
-    <view
-      v-if="live.on && topEv"
-      class="mx-5 mt-2 p-2.5 px-3.5 rounded-2xl flex items-center justify-between gap-2 cursor-pointer fade-in"
-      :class="topEv.kind === 'qr_known' ? 'card-metal' : 'card-crimson'"
-      data-qa="tables-live-event"
-      @click="handleLiveEvent(topEv.id)"
-    >
-      <view class="min-w-0">
-        <view class="flex items-center gap-1.5">
-          <view class="w-1.5 h-1.5 rounded-full shrink-0" :class="topEv.kind === 'qr_known' ? 'bg-[#CFD6E6]' : 'bg-[#C4253D]'"></view>
-          <text class="text-xs text-[#F3F4F8] truncate font-medium">{{ topEv.title }}</text>
-        </view>
-        <view class="text-[10px] text-[#8E93A4] truncate mt-0.5 pl-3">{{ topEv.sub }}</view>
+    <!-- 母本没有这一条：真数据下有要人去办的任务时才出，极细的一行 -->
+    <view v-if="live.on && topEv" class="mx-5 mt-2 px-3.5 py-1.5 rounded-full card-crimson flex items-center justify-between gap-2 text-[11px] fade-in" data-qa="tables-live-event" @click="handleLiveEvent(topEv.id)">
+      <view class="flex items-center gap-1.5 min-w-0">
+        <view class="w-1.5 h-1.5 rounded-full shrink-0 bg-[#C4253D]"></view>
+        <text class="text-[#F3F4F8] truncate">{{ topEv.title }}</text>
       </view>
-      <view class="px-3 py-1 rounded-full text-[11px] shrink-0" :class="topEv.kind === 'qr_known' ? 'btn-dark text-[#F3F4F8]' : 'btn-vapor'">{{ topEv.cta }}</view>
+      <text class="text-[#FF8DA3] shrink-0 whitespace-nowrap">{{ topEv.cta }} ›</text>
     </view>
 
     <view v-if="cashCallList.length > 0" class="k63-cash-bar font-mono-num" data-qa="tables-cash-bar" @click="openPendingCashSheet()">

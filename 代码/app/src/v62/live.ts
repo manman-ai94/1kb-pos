@@ -66,6 +66,8 @@ export async function enterLive() {
     shopName: me.shopName, roleLabel: me.owner ? '店主' : '当班店员',
     // 6.3 现金隔离：这个人能不能经手现金（岗位上的 can_cash；老后端不回这一项时当能）
     canCash: (me.perms as any).canCash !== false,
+    // 0.6.1 会员储值：这家店开没开通（没开通的，更多页不出入口、结账页不出"会员卡"）
+    memberOn: me.modules.includes('member'),
     // 6.3 看板：对比基线默认看上周同一天；存酒唤醒的名单等取到了再填（不清的话会看到演示店的客人）
     bossBaselineKey: 'lastWeekDay', wakeLockers: [], lockerRemindedGuests: {}, smsAutoFallback: false,
     lockerWakeTab: 'urgent', lockerWakeTone: 'casual', lockerWakeGuestTail: null,
@@ -271,11 +273,19 @@ export async function confirmOpenTable(tid: string, goOrder: boolean) {
 // ---------- 6.3 现金隔离：外场呼吧台收现、吧台确认入箱、亮码模拟到账（界面在 logic/tables63.ts、overlays/StaffQrPaySheet、PendingCashSheet）----------
 // 都只管现在选中的那一张单（搭了台的桌子，主单和各张子单各结各的，不能替别的客人结）；金额一律用后端算的"该收多少"
 // （含低消补差），面板上写多少、实际就收多少。Gemini 0.6.0 验收定的
+// qrDue：扫码该收多少；qrSetDue：这张单上没核销的团购套餐值多少（要交吧台核券，扫码不收）。
+// 桌台详情底下的按钮和亮码面板用的是同一份，两处的数一定一样。带序号：切得快时，慢回来的旧结果不盖新的
+let qrSeq = 0
 export async function loadQrDue(tid: string) {
   const o = ord(tid)
-  ;(state as any).qrDue = null
+  const seq = ++qrSeq
+  ;(state as any).qrDue = null; (state as any).qrSetDue = 0
   if (!o) return
-  try { const info: any = await Api.getPayInfo(o.id); (state as any).qrDue = yuan(info.normalDue) } catch (e) { fail(e) }
+  try {
+    const info: any = await Api.getPayInfo(o.id)
+    if (seq !== qrSeq) return
+    ;(state as any).qrDue = yuan(info.normalDue); (state as any).qrSetDue = yuan(info.setDue || 0)
+  } catch (e) { fail(e) }
 }
 export async function requestCashierForCash(tid: string) {
   if (live.busy) return
@@ -312,6 +322,7 @@ export async function simulateGuestQrSettle(tid: string) {
   if (live.busy) return
   const o = ord(tid)
   if (!o || o.settled) return showToast(`${tid} 现在没有要收的钱`, true)
+  if ((state as any).qrDue === 0) return showToast((state as any).qrSetDue > 0 ? '这张单只剩团购套餐没核销，请交吧台核券' : `${tid} 现在没有要扫码付的钱`, true)
   live.busy = true
   try {
     // 该收多少由后端说了算：取一遍账，收这张单现在该收的
@@ -565,6 +576,50 @@ async function afterMoney(tid: string, label: string, amount: number) {
     showToast(`已落库实收 ${label} ${fmt(amount)}`)
   }
 }
+// ---------- 0.6.1 会员储值（界面在 overlays/MemberSheet.vue、logic/member63.ts）----------
+const cardOf = (c: any) => ({ id: c.id, phone: c.phone, name: c.name || '', principal: yuan(c.principalBalance), gift: yuan(c.giftBalance), balance: yuan(c.balance), totalTopup: yuan(c.totalTopup) })
+export function memberReady() {
+  if (!me.modules.includes('member')) { showToast('这家店还没开通会员储值', true); return false }
+  if ((me.perms as any).canCash === false) { showToast('会员储值要能经手现金，请交给吧台', true); return false }
+  return true
+}
+// 结账页能不能直接扣卡：有没核销的团购套餐、联台一起结、定金比消费多这三种先照原来的路办
+export function memberPayAllowed() {
+  if (P.info && P.info.setDue > 0) { showToast('请先核销团购套餐券', true); return false }
+  if (P.link && state.checkout.includeLinked) { showToast('联台一起结的，先用别的方式收；要扣卡请改成"仅结本桌"', true); return false }
+  if (state.checkout.splitMode) { showToast('按品分账先用别的方式收', true); return false }
+  if (!P.info || yuan(P.info.normalDue) <= 0) { showToast('这张单现在没有要收的钱', true); return false }
+  return true
+}
+export async function memberSearch(q: string) {
+  try { return (await Api.getMemberCards(q)).filter((c) => c.status === 0 || c.status == null).map(cardOf) } catch (e) { fail(e); return [] }
+}
+const topupRid = ridKeeper()
+export async function memberTopupNow(f: { phone: string; name: string; principal: number; gift: number; method: string }) {
+  if (live.busy) return null
+  if (!/^1\d{10}$/.test(f.phone)) { showToast('请填完整的 11 位手机号', true); return null }
+  if (!(f.principal >= 1)) { showToast('充值金额至少 1 元', true); return null }
+  live.busy = true
+  try {
+    await Api.memberTopup({ phone: f.phone, name: f.name || undefined, principal: fen(f.principal), gift: f.gift > 0 ? fen(f.gift) : undefined, payMethod: METHOD[f.method], requestId: topupRid.get() })
+    topupRid.done()
+    const c = await Api.findMemberCard(f.phone)
+    if (state.role === 'boss') refreshBoard().catch(() => {})
+    showToast(`充值成功 ${fmt(f.principal)}${f.gift > 0 ? ' · 送 ' + fmt(f.gift) : ''}${c ? ' · 余额 ' + fmt(yuan(c.balance)) : ''}`)
+    return c ? cardOf(c) : null
+  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) topupRid.done(); fail(e); return null } finally { live.busy = false }
+}
+const memberRid = ridKeeper()
+export async function memberPayNow(cardId: number, amountYuan: number) {
+  if (live.busy) return
+  const tid = state.activeTableId
+  live.busy = true
+  try {
+    await Api.memberPay(P.orderId, cardId, fen(amountYuan), true, memberRid.get()); memberRid.done()
+    await afterMoney(tid, '会员卡', amountYuan)
+  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) memberRid.done(); fail(e); loadPay().catch(() => {}) } finally { live.busy = false }
+}
+
 const splitRid = ridKeeper()
 // 按品分账：勾的那几样付掉，付完回桌台详情（还有没付的）或者结清
 async function paySplit(label: string, ch: string) {
@@ -844,7 +899,7 @@ watch(() => state.tab, (tab) => {
   if (tab === 'orders') refreshOrders().catch(fail)
   else if (tab === 'tables') refreshTables().catch(fail)
   else if (tab === 'dashboard') refreshBoard().catch(fail)
-  else if (tab === 'more') refreshMore().catch(fail)
+  else if (tab === 'more') { refreshMore().catch(fail); if (state.role === 'boss') refreshBoard().catch(() => {}) } // 0.6.1：老板经营账本（支出、签单未回、风控）挪到更多页了，进来时一起取
 })
 
 // ---------- 老板看板 ----------
@@ -1376,10 +1431,13 @@ export async function verifyGroupVouchersNow() {
 
 // ---------- 顶部实时任务（店员）----------
 const CTA: Record<string, string> = { call: '我来送', wine: '我来取', gift: '我来送', qr_known: '查看', qr_empty: '认领本桌' }
+const seenKnown = new Set<number>()
 export async function refreshLive() {
   const list = await Api.getLiveList()
   // 原型里只分两种样子：qr_known（银色，只提示）和别的（绯红，要人去办）
-  state.liveEvents = list.map((e) => ({ id: 'e' + e.id, _id: e.id, _kind: e.kind, _ref: e.refId, kind: e.kind === 'qr_known' ? 'qr_known' : e.kind === 'qr_empty' ? 'qr_empty' : 'runner', table: e.tableNo, title: e.title, sub: e.sub || '', cta: CTA[e.kind] || '查看' }))
+  // 熟桌扫码加单只是个提示（酒已经出了、钱已经付了）：0.6.1 起不在桌台页顶上占地方，取到就替它划掉（每条只划一次），不进任务列表
+  list.filter((e) => e.kind === 'qr_known' && !seenKnown.has(e.id)).forEach((e) => { seenKnown.add(e.id); Api.handleLive(e.id).catch(() => {}) })
+  state.liveEvents = list.filter((e) => e.kind !== 'qr_known').map((e) => ({ id: 'e' + e.id, _id: e.id, _kind: e.kind, _ref: e.refId, kind: e.kind === 'qr_known' ? 'qr_known' : e.kind === 'qr_empty' ? 'qr_empty' : 'runner', table: e.tableNo, title: e.title, sub: e.sub || '', cta: CTA[e.kind] || '查看' }))
 }
 export async function handleLiveEvent(evId: string) {
   const ev = state.liveEvents.find((e: any) => e.id === evId)

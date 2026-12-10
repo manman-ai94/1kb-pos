@@ -38,6 +38,7 @@ import WhiteQrPaymentModal from './overlays/WhiteQrPaymentModal.vue'
 // 6.3 桌台：服务员亮码、吧台待收现金
 import StaffQrPaySheet from './overlays/StaffQrPaySheet.vue'
 import PendingCashSheet from './overlays/PendingCashSheet.vue'
+import MemberSheet from './overlays/MemberSheet.vue'
 // 6.3 老板看板的五块弹层（对账、营销业绩明细、存酒到期唤醒的列表 / 一位客人的详情 / 续期）
 import V63ReconModal from './overlays/V63ReconModal.vue'
 import V63TeamModal from './overlays/V63TeamModal.vue'
@@ -80,6 +81,7 @@ const o = computed(() => (ui as any).overlay)
   <WhiteQrPaymentModal v-else-if="o && o.name === 'WhiteQrPaymentModal'" v-bind="o.props" />
   <StaffQrPaySheet v-else-if="o && o.name === 'StaffQrPaySheet'" v-bind="o.props" />
   <PendingCashSheet v-else-if="o && o.name === 'PendingCashSheet'" v-bind="o.props" />
+  <MemberSheet v-else-if="o && o.name === 'MemberSheet'" v-bind="o.props" />
   <V63ReconModal v-else-if="o && o.name === 'V63ReconModal'" v-bind="o.props" />
   <V63TeamModal v-else-if="o && o.name === 'V63TeamModal'" v-bind="o.props" />
   <LockerExpiringModal v-else-if="o && o.name === 'LockerExpiringModal'" v-bind="o.props" />

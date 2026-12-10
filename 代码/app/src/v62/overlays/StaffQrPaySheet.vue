@@ -43,6 +43,7 @@ const QR = [1,1,1,0,1,1,1, 1,0,1,1,1,0,1, 1,1,1,0,1,1,1, 0,1,0,1,0,1,0, 1,1,1,1,
           <view v-for="(v, i) in QR" :key="i" :style="'background:' + (v ? '#060609' : '#FFFFFF') + ';border-radius:2px;'"></view>
         </view>
         <view class="text-[11px] font-medium" style="color:#3A3E4A;">微信 / 支付宝扫一扫 · 绑定 {{ t.id }} 桌自动核销</view>
+        <view v-if="live.on && state.qrSetDue > 0" class="text-[11px] font-medium" style="color:#3A3E4A;" data-qa="staff-qr-set-note">不含团购 {{ fmt(state.qrSetDue) }}（交吧台核券）</view>
       </view>
 
       <view class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center" data-qa="staff-qr-sim-paid" @click="simulateGuestQrSettle(t.id)">模拟客人已扫码付款（自动到账）</view>

@@ -12,7 +12,7 @@ import { computed } from 'vue'
 import PulseChart from '../PulseChart.vue'
 import { live } from '../live'
 import { state as coreState, tmp as coreTmp, fmt, showToast, totalActiveUnpaid, switchTab } from '../core'
-import { openExpenseDetailModal, openCreditTabsModal, openAuditModal, openClosingPosterModal } from '../logic/boss'
+import { openMemberSheet } from '../logic/member63'
 import {
   V63_RANGES, v63Data, v63Label, v63ActiveBaseline, v63PulseReadout, v63Team,
   selectV63Range, selectV63Baseline, openV63ReconModal, openV63TeamModal,
@@ -25,6 +25,8 @@ const tmp = coreTmp as any
 
 const d = computed<any>(() => v63Data())
 const label = computed(() => v63Label(d.value))
+// 今日充值 ›：真数据下打开会员储值面板（查卡、建卡、充值）；演示数据照母本只出一句提示
+const tapTopup = () => (live.on ? openMemberSheet() : showToast(`${label.value}会员充值 +${fmt(d.value.cardTopup || 0)}（预收现金流，计入卡池）`))
 const gross = computed(() => (d.value.rev || 0) + (d.value.gift || 0) + (d.value.disc || 0) + (d.value.cardSpend || 0))
 const avg = computed(() => (d.value.orders ? Math.round(d.value.rev / d.value.orders) : 0))
 const floating = computed(() => totalActiveUnpaid())
@@ -124,7 +126,7 @@ const unpaidCredit = computed(() => (state.creditTabs || []).filter((c: any) => 
             <view class="k63-hero-kicker"><text>{{ label }}营业额</text><text class="text-[#63697B]">›</text></view>
             <text class="k63-hero-fig font-mono-num" id="v63HeroRev" style="display:block"><text class="k63-hero-yen" style="opacity:1;-webkit-text-fill-color:rgba(232,236,244,0.8)">¥</text>{{ gross.toLocaleString('en-US') }}</text>
           </view>
-          <view class="k63-topup-btn" data-qa="boss-hero-topup" @click="showToast(`${label}会员充值 +${fmt(d.cardTopup || 0)}（预收现金流，计入卡池）`)">
+          <view class="k63-topup-btn" data-qa="boss-hero-topup" @click="tapTopup()">
             <view class="k63-topup-kicker"><text>{{ label }}充值</text><text class="text-[#63697B]">›</text></view>
             <view class="k63-topup-val font-mono-num">+{{ fmt(d.cardTopup || 0) }}</view>
           </view>
@@ -271,31 +273,6 @@ const unpaidCredit = computed(() => (state.creditTabs || []).filter((c: any) => 
         </template>
       </view>
 
-      <!-- 真数据下暂留的老入口：支出、净结余、签单未回、风控验收、打烊战报（母本把它们放在"更多"页和 AI 页，那两页换了以后这里拿掉） -->
-      <view v-if="live.on" class="space-y-2" style="margin-top:11px">
-        <view class="grid grid-cols-3 gap-2">
-          <view class="as-btn p-3 rounded-2xl card-metal text-left" data-qa="boss-old-expense" @click="openExpenseDetailModal()">
-            <view class="text-[10px] text-[#8E93A4]">支出 ›</view>
-            <view class="font-mono-num text-sm font-medium text-[#F3F4F8] mt-1">{{ fmt(totalExp) }}</view>
-          </view>
-          <view class="p-3 rounded-2xl card-metal">
-            <view class="text-[10px] text-[#8E93A4]">净结余</view>
-            <view class="font-mono-num text-sm font-medium mt-1" :class="net >= 0 ? 'text-[#CFD6E6]' : 'text-[#E06478]'">{{ fmt(net) }}</view>
-          </view>
-          <view class="as-btn p-3 rounded-2xl card-metal text-left" data-qa="boss-old-credit" @click="openCreditTabsModal()">
-            <view class="text-[10px] text-[#8E93A4]">签单未回 ›</view>
-            <view class="font-mono-num text-sm font-medium text-[#E06478] mt-1">{{ fmt(unpaidCredit) }}</view>
-          </view>
-        </view>
-        <view class="w-full p-3 rounded-2xl card-crimson flex items-center justify-between text-xs" data-qa="boss-old-audit" @click="openAuditModal()">
-          <text class="text-[#F3F4F8]">{{ state.shift.closed || state.shift.pendingAccept ? '有交班盲盘单待验收 · ' : '' }}风控 {{ extra ? extra.logs.length : state.auditLogs.length }} 条 · 赠 {{ fmt(extra ? extra.gift : state.shift.giftQuotaUsed) }}</text>
-          <text class="text-[#E06478]">{{ state.shift.closed || state.shift.pendingAccept ? '验收 ›' : '查看 ›' }}</text>
-        </view>
-        <view v-if="state.bossRange === 'today'" class="w-full p-3 rounded-2xl card-metal flex items-center justify-between text-xs" data-qa="boss-old-poster" @click="openClosingPosterModal()">
-          <text class="text-[#F3F4F8]">打烊战报</text>
-          <text class="text-[#8E93A4]">生成 ›</text>
-        </view>
-      </view>
     </view>
   </scroll-view>
 </template>
