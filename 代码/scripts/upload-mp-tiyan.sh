@@ -54,7 +54,7 @@ echo "== 6. 上传 $VER"
 "$CLI" upload --project "$P" -v "$VER" -d "$DESC" --info-output "$TMP/receipt.json" > "$TMP/upload.log" 2>&1
 if grep -q '✔ upload' "$TMP/upload.log"; then
   cp "$TMP/receipt.json" "$OUT/上传回执-$VER.json" 2>/dev/null
-  echo "✔ 传上去了：$VER　$(TZ=Asia/Shanghai date '+北京时间 %m-%d %H:%M:%S')　$(tr -d '\n ' < "$TMP/receipt.json" | cut -c1-80)"
+  echo "✔ 传上去了：${VER}　$(TZ=Asia/Shanghai date '+北京时间 %m-%d %H:%M:%S')　$(tr -d '\n ' < "$TMP/receipt.json" | cut -c1-80)"
 else
   grep -E '✖|message' "$TMP/upload.log" | head -5; echo "没传上去"; exit 1
 fi

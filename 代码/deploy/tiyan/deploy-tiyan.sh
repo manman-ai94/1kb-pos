@@ -18,8 +18,14 @@ sv() { ssh "${KEY[@]}" "$HOST" "$@"; }
 
 echo "== 1. 程序包是不是现在这份代码编的"
 [ -f "$JAR" ] || { echo "没有程序包，先 bash scripts/restart-backend.sh --build"; exit 1; }
-NEWER=$(find backend/yudao-module-bar/src/main -name '*.java' -newer "$JAR" | wc -l | tr -d ' ')
+# 大程序包的修改时间是打包插件写死的 1980 年，不能拿它比新旧（0.6.0 第一次真用这个脚本时发现的）。
+# 改成：源文件不比收银模块自己的那个小包新，而且大程序包里装的收银模块跟那个小包一模一样
+MOD=$(ls backend/yudao-module-bar/target/yudao-module-bar-*.jar 2>/dev/null | grep -v sources | head -1)
+[ -n "$MOD" ] || { echo "没有收银模块的包，先 bash scripts/restart-backend.sh --build"; exit 1; }
+NEWER=$(find backend/yudao-module-bar/src/main -newer "$MOD" -type f | wc -l | tr -d ' ')
 [ "$NEWER" = "0" ] || { echo "有 $NEWER 个源文件比程序包新，先重新编译"; exit 1; }
+IN=$(unzip -p "$JAR" "BOOT-INF/lib/$(basename "$MOD")" | shasum -a 256 | cut -c1-64)
+[ "$IN" = "$(shasum -a 256 "$MOD" | cut -c1-64)" ] || { echo "大程序包里的收银模块不是刚编的那一份，先重新编译"; exit 1; }
 SUM=$(shasum -a 256 "$JAR" | cut -c1-64); echo "程序包校验码开头 ${SUM:0:16}"
 
 echo "== 2. 体验环境最近 30 分钟有没有人在用；现在是哪个包；建表脚本到哪"
