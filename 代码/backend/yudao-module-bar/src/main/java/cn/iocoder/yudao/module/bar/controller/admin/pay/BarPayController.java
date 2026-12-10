@@ -70,6 +70,8 @@ public class BarPayController {
     @Resource
     private BarPermService permService;
     @Resource
+    private cn.iocoder.yudao.module.bar.service.BarCashCallService cashCallService;
+    @Resource
     private BarStaffNameService staffNameService;
     @Resource
     private BarDiscountLogService discountLogService;
@@ -286,6 +288,42 @@ public class BarPayController {
         @NotNull(message = "请选收款方式")
         private Integer method;
         private List<Long> itemIds;
+        private String requestId;
+    }
+
+    // ========== 0.6.0 外场呼吧台收现金（BarCashCallService） ==========
+
+    @PostMapping("/call-cashier")
+    @Operation(summary = "0.6.0 客人要付现金，外场呼吧台来收。人人能点；一张单同时只挂一条。回这一条的编号")
+    public CommonResult<Long> callCashier(@Valid @RequestBody SettleReqVO reqVO) {
+        return success(cashCallService.call(reqVO.getOrderId()));
+    }
+
+    @GetMapping("/cash-calls")
+    @Operation(summary = "0.6.0 待收现金的清单（早呼的在前，金额是现在该收的）。要能经手现金")
+    public CommonResult<List<cn.iocoder.yudao.module.bar.service.BarCashCallService.Line>> cashCalls() {
+        permService.requireCash("看待收现金");
+        return success(cashCallService.open());
+    }
+
+    @PostMapping("/cash-confirm")
+    @Operation(summary = "0.6.0 吧台确认现金入箱：收这张单现在还差的数（现金），收齐就结清、桌子空出来。回收了多少分。要能经手现金")
+    public CommonResult<Integer> cashConfirm(@Valid @RequestBody CashCallVO reqVO) {
+        permService.requireCash("确认现金入箱");
+        return success(cashCallService.confirm(reqVO.getId(), BarOrderController.requestId(reqVO.getRequestId())));
+    }
+
+    @PostMapping("/cash-call-cancel")
+    @Operation(summary = "0.6.0 撤掉一条待收现金（呼错了、客人改扫码了）。呼的人自己或者能经手现金的人")
+    public CommonResult<Boolean> cashCallCancel(@Valid @RequestBody CashCallVO reqVO) {
+        cashCallService.cancel(reqVO.getId(), permService.current().isCanCash());
+        return success(true);
+    }
+
+    @Data
+    public static class CashCallVO {
+        @NotNull(message = "请选哪一条")
+        private Long id;
         private String requestId;
     }
 

@@ -31,7 +31,9 @@ public class BarLiveController {
     @GetMapping("/list")
     @Operation(summary = "等人处理的任务，早的在前")
     public CommonResult<List<EventVO>> list() {
-        return success(liveService.open().stream().map(BarLiveController::toVO).toList());
+        // 待收现金（kind 是 cash）不在这里出：它只给能经手现金的人看，走 /bar/pay/cash-calls
+        return success(liveService.open().stream().filter(e -> !cn.iocoder.yudao.module.bar.service.BarCashCallService.KIND_CASH.equals(e.getKind()))
+                .map(BarLiveController::toVO).toList());
     }
 
     @PostMapping("/handle")

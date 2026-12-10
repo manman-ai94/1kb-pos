@@ -363,6 +363,10 @@ public class BarGuestService {
     @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public boolean handleEvent(Long eventId) {
         BarLiveEventDO e = liveService.get(eventId);
+        // 待收现金不能用"认领"划掉（钱没收就没了）：只能走吧台确认入箱或者撤掉
+        if (e != null && BarCashCallService.KIND_CASH.equals(e.getKind())) {
+            return false;
+        }
         boolean mine = liveService.handle(eventId);
         if (mine && e != null && BarLiveEventDO.KIND_GIFT.equals(e.getKind())) {
             giftDelivered(e.getRefId(), cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils.getLoginUserId());

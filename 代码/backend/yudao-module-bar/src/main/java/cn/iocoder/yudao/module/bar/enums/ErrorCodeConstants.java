@@ -416,4 +416,10 @@ public interface ErrorCodeConstants {
     ErrorCode WAKE_DAYS_INVALID = new ErrorCode(1_100_042_005, "续期只能选 7、15、30、60 天");
     ErrorCode WAKE_IDS_INVALID = new ErrorCode(1_100_042_006, "请选要续期的酒，一次最多 100 瓶");
 
+    // ========== 0.6.0 呼吧台收现金 1_100_043_xxx ==========
+    ErrorCode CASH_CALL_ORDER_INVALID = new ErrorCode(1_100_043_001, "这张单不在桌上或者已经结清了，刷新后再看");
+    ErrorCode CASH_CALL_NOTHING = new ErrorCode(1_100_043_002, "这张单现在没有要收的钱");
+    ErrorCode CASH_CALL_NOT_EXISTS = new ErrorCode(1_100_043_003, "没有这一条待收现金");
+    ErrorCode CASH_CALL_DONE = new ErrorCode(1_100_043_004, "这一条已经处理过了，刷新后再看");
+
 }
