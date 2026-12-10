@@ -10,7 +10,6 @@ set -uo pipefail
 cd "$(dirname "$0")/../.."
 FORCE=0; [ "${1:-}" = "--force" ] && FORCE=1
 JAR="$PWD/backend/yudao-server/target/yudao-server.jar"
-CLS="$PWD/backend/yudao-module-bar/target/classes"
 KEY=(-i "$HOME/.ssh/1kb_tiyan_ed25519" -o IdentitiesOnly=yes -o "UserKnownHostsFile=$HOME/.ssh/1kb_tiyan_known_hosts" -o ConnectTimeout=20)
 HOST=ubuntu@162.14.75.217
 R=/opt/1kb-pos
@@ -47,8 +46,7 @@ sv "cd $R && bash backup-db.sh 2>&1 | tail -1 && mkdir -p app/part && rm -f app/
 
 echo "== 5. 传程序包（6 MB 一块，6 条连接一起传）"
 ( cd "$TMP/part" && split -b 6m "$JAR" p_ )
-up() { for i in 1 2 3; do scp -q "${KEY[@]}" "$1" "$HOST:$R/app/part/" && return 0; done; return 1; }
-export -f up; export HOST R; KEYSTR="${KEY[*]}"
+KEYSTR="${KEY[*]}"
 ( cd "$TMP/part" && ls | xargs -P 6 -I{} bash -c "for i in 1 2 3; do scp -q $KEYSTR {} $HOST:$R/app/part/ && exit 0; done; exit 1" ) 2>/dev/null
 for round in 1 2 3; do
   HAVE=$(sv "ls $R/app/part"); MISS=""
@@ -71,7 +69,7 @@ mv app/yudao-server.jar.new app/yudao-server.jar
 sudo docker compose start onekb-pos-api 2>&1 | tail -1
 for i in \$(seq 1 40); do sleep 3; sudo docker logs --since 3m onekb-pos-api 2>&1 | grep -q 'Started YudaoServerApplication' && break; done
 sudo docker logs --since 3m onekb-pos-api 2>&1 | grep -o 'Started YudaoServerApplication in [0-9.]* second' | tail -1
-echo "日志里的报错行数：\$(sudo docker logs --since 3m onekb-pos-api 2>&1 | grep -c ' ERROR ')"
+echo "日志里的报错行数：\$(sudo docker logs --since 3m onekb-pos-api 2>&1 | grep -c ' ERROR ' || true)"
 echo "换上去的：\$(sha256sum app/yudao-server.jar | cut -c1-16)　留着回滚的：\$(sha256sum app/yudao-server.jar.prev | cut -c1-16)"
 rm -f app/part/p_*
 EOF
@@ -84,3 +82,4 @@ bash deploy/tiyan/tunnel.sh node deploy/tiyan/check-tiyan.mjs 2>&1 | tail -1 | g
 node deploy/tiyan/check-outside.mjs 2>&1 | tail -1 | grep -q '全部都对' && echo "从外面的自查：全部都对" || { echo "从外面的自查没全对"; FAIL=1; }
 bash deploy/tiyan/tunnel.sh node deploy/tiyan/check-v62.mjs 2>&1 | tail -1 | grep -q '全部都对' && echo "6.2 接口的自查：全部都对" || { echo "6.2 接口的自查没全对"; FAIL=1; }
 [ $FAIL = 0 ] && echo "✔ 体验环境更新好了：${SUM:0:16}　$(TZ=Asia/Shanghai date '+北京时间 %m-%d %H:%M:%S')" || { echo "更新了，但自查没全对，去看一下"; exit 1; }
+rm -rf "$TMP/part"

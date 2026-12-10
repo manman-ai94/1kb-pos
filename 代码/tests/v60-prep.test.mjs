@@ -87,3 +87,30 @@ test('桌台页一次取齐：open-details 里每一张跟单独取的详情一�
   assert.deepEqual(mine, single, '跟单独取的一模一样')
   assert.equal(mine.batches.length, 2)
 })
+
+test('"经手现金和挂账"的另外几个口子：签单回款、老的交班接口、记现金支出都拦；自己没有这一项的人不能给别人开', async () => {
+  const { id } = await seat()
+  await place(jie, id)
+  const tab = ok(await post(jie, '/bar/pay/credit-sign', { orderId: id, signer: '李总', requestId: rid() }), '阿杰签单')
+  assert.equal((await post(wai, '/bar/pay/credit-repay', { id: tab, method: CASH, requestId: rid() })).code, DENIED, '外场不能收签单的回款')
+  assert.equal((await post(wai, '/bar/shift/expense-add', { amount: 1000, category: 2, note: '冰块', requestId: rid() })).code, DENIED, '外场不能记现金支出')
+  const blind = ok(await get(jie, '/bar/shift/blind-info'), '盲盘')
+  assert.equal((await post(wai, '/bar/shift/close', { shiftId: blind.shiftId, cashCounted: 0 })).code, DENIED, '外场不能走老的交班接口')
+  ok(await post(jie, '/bar/pay/credit-repay', { id: tab, method: CASH, requestId: rid() }), '阿杰收回款')
+  // 能管后台、但自己不能经手现金的人：建岗位时不能把这一项开着（不传也是开）
+  const admin = await addStaff(A, '外场领班', { canAdmin: true, canCash: false })
+  const body = { name: '新岗位', canVoid: false, canGift: false, discountFloor: 100, canRefund: false, canShift: false, canSeeSales: false, canSeeBooks: false, canPromo: false, canAdmin: false, giftLimited: false, giftCap: null }
+  assert.notEqual((await post(admin, '/bar/staff/position-create', { ...body, name: '想开现金' })).code, 0, '不传就是能，超过了自己')
+  assert.notEqual((await post(admin, '/bar/staff/position-create', { ...body, name: '想开现金2', canCash: true })).code, 0)
+  ok(await post(admin, '/bar/staff/position-create', { ...body, name: '不经手现金', canCash: false }), '明确关掉的可以建')
+})
+
+test('定金结清带着"顺手清台"：结完桌子直接空出来', async () => {
+  const t = table()
+  const r = ok(await post(jie, '/bar/reserve/create', { tableId: t.id, name: '陈小姐', guests: 2, arriveTime: '21:00', deposit: 20000, method: WX, requestId: rid() }), '锁台收定金')
+  const orderId = ok(await post(jie, '/bar/reserve/arrive', { id: r }), '到店开台')
+  await place(jie, orderId)
+  ok(await post(jie, '/bar/pay/settle-deposit', { orderId, clearTable: true }), '定金比消费多，结清并清台')
+  assert.deepEqual(await onTable(t.id), [], '桌子空出来了')
+})
+

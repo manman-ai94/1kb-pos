@@ -252,7 +252,7 @@ public class BarPayController {
     @PostMapping("/settle-deposit")
     @Operation(summary = "6.2 带着定金的单结清：定金比消费多的，把多的那一截退回去再结清。回退了多少分")
     public CommonResult<Integer> settleDeposit(@Valid @RequestBody SettleReqVO reqVO) {
-        return success(payService.settleWithDeposit(reqVO.getOrderId()));
+        return success(payService.settleWithDeposit(reqVO.getOrderId(), Boolean.TRUE.equals(reqVO.getClearTable())));
     }
 
     @PostMapping("/min-waive")
@@ -301,6 +301,7 @@ public class BarPayController {
     @Operation(summary = "6.2 签单回款：按回款的方式（1 微信 2 支付宝 3 现金）补一笔真的收款，并入今天的实收。要交班权限")
     public CommonResult<Boolean> creditRepay(@Valid @RequestBody CreditRepayReqVO reqVO) {
         permService.requireShift();
+        permService.requireCash("签单回款");
         payService.repayCredit(reqVO.getId(), reqVO.getMethod(), BarOrderController.requestId(reqVO.getRequestId()));
         return success(true);
     }

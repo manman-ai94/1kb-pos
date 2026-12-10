@@ -18,12 +18,6 @@ page, .v62 {
   --k63-crimson-soft: #E5687D;
 }
 
-/* ---- 来自 tw-local-inline ---- */
-.v62 .pointer-events-none{pointer-events:none}
-
-/* ---- 来自 app-custom-style ---- */
-.v62 .font-serif-bar{font-family: "Noto Serif SC", "Songti SC", serif;}
-
 /* ---- 来自 v63-styles ---- */
 .v62 .k63-side-glow-left{position: absolute; top: 290px; left: -135px; width: 220px; height: 360px;
     background: radial-gradient(ellipse at center, rgba(196, 37, 61, 0.16) 0%, rgba(196, 37, 61, 0.045) 46%, transparent 72%);
@@ -355,7 +349,6 @@ page, .v62 {
 .v62 .text-__E5687D_{color: #E5687D;}
 .v62 .text-_11_5px_{font-size: 11.5px;}
 .v62 .text-_12_5px_{font-size: 12.5px;}
-.v62 .text-_13px_{font-size: 13px;}
 .v62 .text-_10_5px_{font-size: 10.5px;}
 .v62 .text-_9_5px_{font-size: 9.5px;}
 .v62 .h-_2_5px_{height: 2.5px;}

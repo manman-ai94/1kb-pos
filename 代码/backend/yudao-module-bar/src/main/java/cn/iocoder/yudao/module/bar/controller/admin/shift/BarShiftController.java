@@ -89,6 +89,8 @@ public class BarShiftController {
     @PostMapping("/expense-add")
     @Operation(summary = "记一笔现金支出，人人能记，要先开班。带 shiftId 是给交了的班补记，只有店主")
     public CommonResult<Long> expenseAdd(@Valid @RequestBody ExpenseVO reqVO) {
+        // 现金支出是从钱箱里拿钱：岗位上关了"经手现金和挂账"的人不能记（老岗位默认能，照旧人人能记）
+        permService.requireCash("记现金支出");
         return success(shiftService.addExpense(reqVO.getAmount(), reqVO.getCategory(), reqVO.getNote(),
                 reqVO.getRequestId(), reqVO.getShiftId()));
     }
@@ -104,6 +106,7 @@ public class BarShiftController {
     @Operation(summary = "交班：填实际点出来的现金，这一班的账就此存下来。带上是哪一班")
     public CommonResult<Long> close(@Valid @RequestBody CloseVO reqVO) {
         permService.requireShift();
+        permService.requireCash("交班");
         return success(shiftService.close(reqVO.getShiftId(), reqVO.getCashCounted()));
     }
 

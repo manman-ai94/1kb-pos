@@ -73,7 +73,8 @@ def classes_in_css(text):
 def build():
     html = io.open(SRC, encoding='utf-8').read()
     have = io.open(TW62, encoding='utf-8').read()
-    have_rules = set(re.sub(r'\s+', '', r) for r in split_rules(have[have.index('/* ---- 原型自己写的'):]))
+    norm = lambda r: re.sub(r';\}', '}', re.sub(r'\s+', '', r))   # 空白、末尾分号不算差别
+    have_rules = set(norm(r) for r in split_rules(re.sub(r'/\*.*?\*/', '', have, flags=re.S)))
     root_vars, out, n_in = [], [], 0
     for bid in ['tw-local-inline', 'app-custom-style', 'v63-styles']:
         m = re.search(r'<style id="%s">(.*?)</style>' % bid, html, re.S)
@@ -82,7 +83,7 @@ def build():
         for r in split_rules(m.group(1)):
             n_in += 1
             c = conv_rule(r, root_vars)
-            if not c or re.sub(r'\s+', '', c) in have_rules: continue
+            if not c or norm(c) in have_rules: continue
             part.append(c)
         if part: out.append('/* ---- 来自 %s ---- */\n' % bid + '\n'.join(part))
     vars_ = ';'.join(x.strip().rstrip(';') for x in root_vars if x.strip())
@@ -103,6 +104,8 @@ def scan():
     css = io.open(TW62, encoding='utf-8').read() + (io.open(OUT, encoding='utf-8').read() if os.path.exists(OUT) else '') + io.open(APP + 'App.vue', encoding='utf-8').read()
     known = classes_in_css(css)
     problems = []
+    linked = 'styles/k63.css' in io.open(APP + 'App.vue', encoding='utf-8').read()
+    used_k63 = False
     for dp, _, fs in os.walk(APP + 'v62'):
         for f in sorted(fs):
             if not f.endswith('.vue'): continue
@@ -118,8 +121,10 @@ def scan():
             for v in re.findall(r'\s:class="([^"]*)"', tpl):
                 for q in re.findall(r"'([^']*)'", v): words.update(q.split())
             local = classes_in_css(s[j:]) if j >= 0 else set()
+            used_k63 = used_k63 or any(w.startswith('k63-') for w in words)
             for w in sorted(words):
                 if safe(w) not in known and w not in local: problems.append('%s｜类 %s 在样式里找不到' % (rel, w))
+    if used_k63 and not linked: problems.append('App.vue｜页面里用了 k63- 的类，可 App.vue 还没引入 styles/k63.css')
     return problems
 
 if __name__ == '__main__':

@@ -322,6 +322,10 @@ public class BarPermService {
         if (on(p.getCanShift()) && !me.isCanShift()) {
             return "交班";
         }
+        // 经手现金和挂账：空着也是能，所以自己没有这一项的人，给别人的岗位必须明确关掉
+        if ((p.getCanCash() == null || p.getCanCash()) && !me.isCanCash()) {
+            return "经手现金和挂账";
+        }
         if (on(p.getCanSeeSales()) && !me.isCanSeeSales()) {
             return "看营业数";
         }

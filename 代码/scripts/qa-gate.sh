@@ -83,6 +83,9 @@ PROMPT="你是 1Kb 项目的验收官（见根目录 GEMINI.md）。这是一次
 跟 v0.5.5 比改动的文件（git diff v0.5.5..HEAD --stat，不含界面稿和过程记录）：
 $(cat "$TMP/diff.txt")
 
+还没提交的改动（有的话，你看到的磁盘上的文件已经包含它们）：
+$(cat "$TMP/dirty.txt")
+
 模拟器实拍拼图（没有就是这一段没有界面改动）：${PICTXT:-
 - 无}
 
