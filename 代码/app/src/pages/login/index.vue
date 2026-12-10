@@ -9,6 +9,8 @@
 <script setup lang="ts">
 import { HOME_URL } from '@/utils/home'
 import { reactive, ref } from 'vue'
+import { onLoad } from '@dcloudio/uni-app'
+import { getSession } from '@/utils/session'
 import { ACCOUNT_IN_MULTIPLE_SHOPS, BAD_CREDENTIALS, login } from '@/api/bar'
 import type { ApiError } from '@/utils/request'
 import { BRAND } from '@/utils/brand'
@@ -19,6 +21,16 @@ const loading = ref(false)
 const error = ref('')
 // 正在填哪一栏，那一栏的边会亮起来
 const on = ref('')
+
+// 小程序一打开先到这一页：已经登着的转去主页（等这一页先画出来再转，转不成就留在这儿重新登录，不会卡成黑屏）
+// 上一次出过的错（App.vue 记的）在最底下写一行小字，方便截图给开发看
+const lastError = ref('')
+// #ifdef MP-WEIXIN
+onLoad(() => {
+  try { lastError.value = String(uni.getStorageSync('bar:lastError') || '').slice(0, 160) } catch (e) {}
+  if (getSession()) setTimeout(() => uni.reLaunch({ url: HOME_URL }), 60)
+})
+// #endif
 
 const submit = async () => {
   if (loading.value) return
@@ -74,6 +86,7 @@ const submit = async () => {
     </view>
 
     <text class="lg-foot">账号由店主开通</text>
+    <view v-if="lastError" style="position:fixed;left:16px;right:16px;bottom:10px;font-size:10px;line-height:1.4;color:#6a6e80;word-break:break-all;">上次出错：{{ lastError }}</view>
   </view>
 </template>
 

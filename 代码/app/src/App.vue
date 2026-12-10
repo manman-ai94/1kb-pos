@@ -7,6 +7,15 @@ import { followScreen } from '@/utils/orientation'
 onLaunch(() => followScreen())
 onShow(() => followScreen())
 // #endif
+// #ifdef MP-WEIXIN
+// 真手机上出了错（模拟器里看不到的那种）：记下来，并在屏幕上提示一下，不让人对着黑屏猜。登录页最底下会写出上一次的错
+import { onError } from '@dcloudio/uni-app'
+onError((err: any) => {
+  const msg = String((err && (err.message || err.stack)) || err || '').replace(/\s+/g, ' ').slice(0, 300)
+  try { uni.setStorageSync('bar:lastError', msg) } catch (e) {}
+  try { uni.showToast({ title: '出错了：' + msg.slice(0, 40), icon: 'none', duration: 5000 }) } catch (e) {}
+})
+// #endif
 </script>
 
 <style>
