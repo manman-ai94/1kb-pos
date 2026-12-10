@@ -328,13 +328,13 @@ check('回款：后端这笔签单回了款，今晚实收多了 ¥78', tabsNow[
 check('回款选的是现金：后端这一笔记在现金上', (await api('/bar/pay/info', { orderId: b2.id })).payments.some((x) => x.method === 3 && x.amount === 7800))
 check('回款这一刻：单数加一，这张单的业绩算进来', (await api('/bar/work/pulse', { range: 'today' })).orders === cnt0 + 1 && (await perfSum()) === perf0 + 7800, '业绩 ' + (await perfSum()) + '，原来 ' + perf0)
 await tap('.as-btn-c', '✕').catch(() => {}); await mp.evalApp(function () { return 1 })
-// ---- 看板上改固定开销日摊（每天 ¥100）----
-await nav('看板'); await sleep(2500)
-await tap('.card-metal', '支出'); await sleep(700); await type(0, 100); await tap('.as-btn', '更新'); await sleep(2500)
+// ---- 更多页老板经营账本里改固定开销日摊（每天 ¥100）（0.6.1 从看板挪过来的）----
+await nav('更多'); await sleep(2500)
+await tap('.card-metal', '今日支出'); await sleep(700); await type(0, 100); await tap('.as-btn', '更新'); await sleep(2500)
 const nowD = new Date(); const ym = nowD.getFullYear() + '-' + String(nowD.getMonth() + 1).padStart(2, '0'); const daysIn = new Date(nowD.getFullYear(), nowD.getMonth() + 1, 0).getDate()
 const fx = await api('/bar/ledger/fixed', { month: ym })
 check('改固定开销日摊为 ¥100：后端这个月固定开销合计 = 100 × 这个月的天数', fx.rent + fx.salary + fx.utility + fx.other === 10000 * daysIn, '合计 ' + (fx.rent + fx.salary + fx.utility + fx.other) + '，应该 ' + 10000 * daysIn)
-check('看板"支出"那一格跟着变（含今天摊的 ¥100）', (await all('.card-metal')).some((x) => x.t.includes('支出') && /¥1\d\d|¥100/.test(x.t)), ((await all('.card-metal')).find((x) => x.t.includes('支出')) || {}).t)
+check('更多页"今日支出"那一格跟着变（含今天摊的 ¥100）', (await all('.card-metal')).some((x) => x.t.includes('今日支出') && /¥1\d\d|¥100/.test(x.t)), ((await all('.card-metal')).find((x) => x.t.includes('今日支出')) || {}).t)
 // ---- 更多：记一笔、存酒柜、盲盘交班、老板验收 ----
 await nav('更多'); await sleep(1500)
 await mp.shot(O + '真-12-更多.png')
