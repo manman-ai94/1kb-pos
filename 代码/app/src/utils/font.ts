@@ -8,7 +8,7 @@ import { OUTFIT_400, OUTFIT_500 } from './outfit-data'
 export function loadNumberFont() {
   // #ifdef MP-WEIXIN
   const from: Record<string, string> = {}
-  const note = () => { try { uni.setStorageSync('bar:fontFrom', from['400'] + '/' + from['500']) } catch (e) {} }
+  const note = () => { try { uni.setStorageSync('bar:fontFrom', (from['400'] || '…') + '/' + (from['500'] || '…')) } catch (e) {} }
   const one = (weight: string, file: string, data: string) => {
     const load = (source: string, tag: string, next?: () => void) => {
       try {

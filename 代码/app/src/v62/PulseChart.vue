@@ -32,7 +32,7 @@ const v63Pulse: any = {
   tipSpringY: 0, tipSpringV: 0, surgeWave: 0, surgeActive: false, rafId: null
 }
 // 画布这一头的东西：画布节点、画笔、宽高、像素比、怎么喊下一帧
-const cv: any = { canvas: null, ctx: null, W: 325, H: 118, dpr: 2, raf: null, caf: null, wrapEl: null, left: 0, width: 0, alive: false, shown: true }
+const cv: any = { canvas: null, ctx: null, W: 325, H: 102, dpr: 2, raf: null, caf: null, wrapEl: null, left: 0, width: 0, alive: false, shown: true }
 const T0 = Date.now()
 const clock = () => Date.now() - T0
 const surgePop = ref(false)
@@ -63,7 +63,7 @@ function drawPulse63Frame(now: number) {
   if (!canvas) return
   // #ifdef H5
   // 网页版：跟母本一样每一帧量一下框有多大（窗口变了跟着变）
-  if (cv.wrapEl) { cv.W = cv.wrapEl.clientWidth || 325; cv.H = cv.wrapEl.clientHeight || 118 }
+  if (cv.wrapEl) { cv.W = cv.wrapEl.clientWidth || 325; cv.H = cv.wrapEl.clientHeight || 102 }
   // #endif
   const dpr = cv.dpr
   const W = cv.W, H = cv.H
@@ -360,7 +360,7 @@ function mount() {
       if (res && res.node) {
         const canvas = res.node
         cv.canvas = canvas; cv.ctx = null
-        cv.W = res.width || 325; cv.H = res.height || 118
+        cv.W = res.width || 325; cv.H = res.height || 102
         cv.dpr = uni.getSystemInfoSync().pixelRatio || 2
         cv.raf = (f: any) => canvas.requestAnimationFrame(f)
         cv.caf = (id: any) => canvas.cancelAnimationFrame(id)

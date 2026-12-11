@@ -684,7 +684,11 @@ public class BarStatsService {
                 for (BarOrderSettleDO st : settles) {
                     last = later(last, st.getOperatedAt());
                 }
-                marks = hourlyPoints(start, last.truncatedTo(ChronoUnit.HOURS), money, settles, points, false);
+                marks = hourlyPoints(start, last.truncatedTo(ChronoUnit.HOURS), money, settles, points, false, now);
+            } else {
+                // 那一天没营业（没开班、没进钱）：也给 5 个整点（晚上 8 点到 12 点，都是 0），横轴不空着
+                LocalDateTime eight = ref.atTime(20, 0);
+                marks = hourlyPoints(eight, eight.plusHours(MIN_HOURS - 1), money, settles, points, false, now);
             }
         } else if (!byMonth && !byWeek) {
             // 战报用的两个数：这家店一共营业过多少个晚上、今晚最晚一张单几点结的
@@ -726,7 +730,7 @@ public class BarStatsService {
             } else {
                 // 今天还没开班、没进钱：也画近 5 个整点（都是 0），横轴不空着
                 LocalDateTime nowHour = now.truncatedTo(ChronoUnit.HOURS);
-                marks = hourlyPoints(start != null ? start : nowHour, nowHour, money, settles, points, true);
+                marks = hourlyPoints(start != null ? start : nowHour, nowHour, money, settles, points, true, now);
             }
         }
         out.setPoints(points);
@@ -807,7 +811,7 @@ public class BarStatsService {
     private static final int MIN_HOURS = 5;
 
     private List<LocalDateTime> hourlyPoints(LocalDateTime start, LocalDateTime endHour, Money money, List<BarOrderSettleDO> settles,
-                              List<PulsePoint> points, boolean lastIsNow) {
+                              List<PulsePoint> points, boolean lastIsNow, LocalDateTime now) {
         List<LocalDateTime> marks = new ArrayList<>();
         // 刚开张、才一两个钟头的时候，横轴上只有孤零零一个"现在"：往前补到 5 个整点（补的那几个钟头还没开张，累计是 0）。Gemini 0.6.2 定的
         if (Duration.between(start, endHour).toHours() + 1 < MIN_HOURS) {
@@ -838,7 +842,7 @@ public class BarStatsService {
             boolean last = i == hours - 1;
             points.add(new PulsePoint(last && lastIsNow ? "现在" : String.format("%02d:00", start.plusHours(i).getHour()), rev[i], cnt[i]));
             // 这个点算到哪一刻为止：这个钟头的末尾（最后一个点是"现在"的，就算到现在）
-            marks.add(last && lastIsNow ? LocalDateTime.now() : start.plusHours(i + 1));
+            marks.add(last && lastIsNow ? now : start.plusHours(i + 1));
         }
         return marks;
     }

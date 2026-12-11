@@ -924,7 +924,8 @@ function pulseOf(p: any) {
   const ms = p.methods || {}
   let points = (p.points || []).map((x: any) => ({ t: x.label, rev: yuan(x.rev), orders: x.orders }))
   if (points.length === 1) points = [{ t: '', rev: 0, orders: 0 }, ...points] // 一个点画不成线：前面垫一个 0
-  if (!points.length) points = [{ t: '', rev: 0, orders: 0 }, { t: '现在', rev: 0, orders: 0 }]
+  // 后端一天的走势现在最少给 5 个点（没营业也给）；这里只是万一没有点时垫两个 0，不写"现在"（看的不一定是今天）
+  if (!points.length) points = [{ t: '', rev: 0, orders: 0 }, { t: '', rev: 0, orders: 0 }]
   // 6.3：母本的"实收"是微信、支付宝、现金、团购四路落袋的钱，会员扣卡单算一路（钱是充值那天进来的）。
   // 后端 pulse 的 rev、走势的点、基线、近几期都已经不含会员扣卡（一个口径）；营业额 = 实收 + 赠送 + 优惠 + 会员消费，页面自己加
   const cardSpend = yuan(p.memberSpend || 0)

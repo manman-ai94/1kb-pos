@@ -120,4 +120,11 @@ test('0.6.2 今天的走势最少给 5 个整点（刚开张时横轴不只剩�
   assert.match(r.headers.get('content-type') || '', /^font\/woff2/)
   assert.equal(r.headers.get('access-control-allow-origin'), '*')
   assert.equal((await fetch(base + '/bar/font/application.yaml')).status, 404, '名单以外的名字不发')
+  // 带来源的请求（小程序页面发的就带）：跨域头有且只有一个。两个的话内核按不允许处理，字体加载不上
+  const r2 = await fetch(base + '/bar/font/Outfit-Regular.woff2', { headers: { Origin: 'https://servicewechat.com' } })
+  assert.equal(r2.status, 200)
+  assert.equal(r2.headers.get('access-control-allow-origin'), 'https://servicewechat.com', '只有一个头时取到的就是它；两个会拼成逗号隔开的一串')
+  // 过去没营业的一天：也给 5 个整点，都是 0，没有"现在"
+  const old = ok(await get(A, '/bar/work/pulse', { range: 'today', date: addDays(today, -40) }), '40 天前')
+  assert.deepEqual(old.points.map((x) => [x.label, x.rev]), [['20:00', 0], ['21:00', 0], ['22:00', 0], ['23:00', 0], ['00:00', 0]])
 })
