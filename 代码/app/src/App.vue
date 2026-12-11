@@ -17,7 +17,7 @@ onMpLaunch(() => {
   try {
     const um = uni.getUpdateManager()
     um.onUpdateReady(() => {
-      uni.showModal({ title: '有新版本', content: '新版本已经准备好，点"确定"重启后生效', showCancel: false, success: () => um.applyUpdate() })
+      uni.showModal({ title: '有新版本', content: '新版本已经准备好，点"确定"重启后生效', showCancel: false, success: (res) => { if (res.confirm) um.applyUpdate() } })
     })
   } catch (e) {}
 })

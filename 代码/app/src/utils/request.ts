@@ -27,7 +27,7 @@ export function authHeader(): Record<string, string> {
 }
 
 /** 现在存着的登录凭证（没登录是空）。请求发出去时记一下用的是哪个，回来 401 时好知道别人是不是已经换过新的了 */
-const tokenNow = () => { const s = getSession(); return s ? s.accessToken : '' }
+export const tokenNow = () => { const s = getSession(); return s ? s.accessToken : '' }
 
 function send(method: Method, path: string, data: any, withAuth: boolean): Promise<any> {
   const header: Record<string, string> = { 'Content-Type': 'application/json', ...(withAuth ? authHeader() : {}) }
@@ -65,7 +65,9 @@ async function doRefresh(gen: number): Promise<boolean> {
   const session = getSession()
   if (gen !== sessionGen() || !session?.refreshToken) return false
   const json = await send('POST', '/system/auth/refresh-token?refreshToken=' + encodeURIComponent(session.refreshToken), undefined, true)
-  if (json?.code !== 0) return false
+  // 回来的不是后端正常的包（网关的报错页、空的），或者后端自己出了错（5xx）：算"连不上"，不算"换不了"，登录不清
+  if (!json || typeof json.code !== 'number' || (json.code >= 500 && json.code < 600)) throw new ApiError(-1, '连不上服务器')
+  if (json.code !== 0) return false
   // 换的这一会儿已经换了人（退出、重新登录）：这对凭证是上一个人的，不要
   if (gen !== sessionGen()) return false
   setTokens(json.data.accessToken, json.data.refreshToken)

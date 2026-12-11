@@ -8,7 +8,7 @@
 // 报错一样抛 ApiError，一样让"我是谁"过一会儿重取（用的是 utils/request.ts 导出的 authHeader、refresh、unwrap）。
 // 质量、长边这两个数还没在真机上试过，以真机为准再调。小程序上线时，后端的域名要配进"uploadFile 合法域名"
 import { API_BASE } from './config'
-import { ApiError, authHeader, refresh, unwrap } from './request'
+import { ApiError, authHeader, refresh, tokenNow, unwrap } from './request'
 import { sessionGen } from './session'
 
 /**
@@ -57,8 +57,10 @@ export function choosePhoto(): Promise<string | null> {
 export async function uploadPhoto(path: string, filePath: string): Promise<PhotoSaved> {
   const gen = sessionGen()
   const src = await shrink(filePath)
+  const used = tokenNow()
   let json = await post(path, src)
-  if (json?.code === 401 && (await refresh(gen))) json = await post(path, src)
+  // 跟 request.ts 一个样：传的这一会儿别的请求已经把凭证换成新的了，就不再换，直接重传
+  if (json?.code === 401 && ((gen === sessionGen() && !!tokenNow() && tokenNow() !== used) || (await refresh(gen)))) json = await post(path, src)
   return unwrap<PhotoSaved>(json, path, gen)
 }
 

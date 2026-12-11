@@ -14,6 +14,8 @@ const top = uni.getSystemInfoSync().statusBarHeight || 0
 // 进不来的原因（连不上服务器……）。有字就出"重试"，不出界面
 const err = ref('')
 const booting = ref(false)
+// 界面上现在这份数据是不是眼下登着的这个人的。换了账号再进来时，上一个人的界面先不露出来，等这个人的取好了再画
+const mine = ref(false)
 let timer: any = null
 const stop = () => { if (timer) clearInterval(timer); timer = null }
 
@@ -22,16 +24,18 @@ async function boot() {
   if (!getSession()) return uni.reLaunch({ url: '/pages/login/index' })
   booting.value = true
   err.value = ''
+  mine.value = live.ready && live.who === whoNow()
   try {
     // 凭证真的失效（401、续期也换不了）时，请求那一层会清掉登录并转去登录页，这里接到的是"请重新登录"，不用再管
     await Api.loadMe()
     if (!live.ready || live.who !== whoNow()) await enterLive() // 第一次进来，或者换了账号
     else refreshTables().catch(() => {})
+    mine.value = true
   } catch (e: any) {
     if (e && e.code === 401) return
-    // 连不上服务器、后端正在重启、后端报错：登录不清。已经在界面里的接着用（下一轮自己会再取）；还没进来的给一个重试
-    if (!live.ready || live.who !== whoNow()) err.value = (e && e.code === -1) || !e || !e.message ? '连不上服务器，可能是网络断了或者系统正在更新' : e.message
-    return
+    // 连不上服务器、后端正在重启、后端报错：登录不清。还没进来的（或者换了账号、这个人的还没取到）给一个重试；
+    // 已经在自己的界面里的接着用，下面照常把定时刷新开起来（网好了它自己会取到）
+    if (!mine.value) { err.value = (e && e.code === -1) || !e || !e.message ? '连不上服务器，可能是网络断了或者系统正在更新' : e.message; return }
   } finally { booting.value = false }
   stop()
   // 顶部任务（客人扫码加单、呼叫、取酒、邻桌赠酒）每 5 秒取一次，停在哪一格都取（只是一个很轻的接口）；
@@ -51,7 +55,7 @@ onUnload(stop)
 </script>
 
 <template>
-  <Shell v-if="live.ready && !err" :top="top" />
+  <Shell v-if="live.ready && mine && !err" :top="top" />
   <view v-else style="height:100vh;background:#060609;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0 40px;" data-qa="live-boot">
     <template v-if="err">
       <text style="font-size:14px;color:#F3F4F8;text-align:center;line-height:1.6;">{{ err }}</text>

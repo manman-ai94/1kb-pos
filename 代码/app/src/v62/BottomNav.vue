@@ -20,7 +20,7 @@ const emit = defineEmits<{ (e: 'go', id: string): void }>()
       <view v-if="active === t.id" class="w-1.5 h-1.5 rounded-full bg-[#C4253D]"></view>
       <text>{{ t.label }}</text>
       <!-- 待办提醒：字的右上角一个 4px 的小点（选中态是字左边 6px 的红点，两样不一个样子）。0.6.3 -->
-      <text v-if="dot === t.id && active !== t.id" style="position:relative;top:-6px;margin-left:-3px;width:4px;height:4px;border-radius:999px;background:#C4253D;display:inline-block;" data-qa="nav-dot"></text>
+      <view v-if="dot === t.id && active !== t.id" style="position:relative;top:-6px;margin-left:-3px;width:4px;height:4px;border-radius:999px;background:#C4253D;flex-shrink:0;" data-qa="nav-dot"></view>
     </view>
   </view>
 </template>
