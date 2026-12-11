@@ -22,10 +22,13 @@ const sb = computed(() => (t.value ? t.value.subBills[state.activeSubBillIdx] ||
 const spend = computed(() => (t.value ? tableTotalSpend(t.value) : 0))
 const unpaid = computed(() => (sb.value ? subBillUnpaid(sb.value) : 0))
 const minGap = computed(() => (t.value ? Math.max(0, t.value.minSpend - spend.value) : 0))
-// 只有开台例送（店里规则自动送的 ¥0）不算点过东西：这种桌没喝就走是"撤台"，不能出"已付清 · 结束"去结一张 ¥0 的单
-const hasAnyItems = computed(() => !!sb.value && sb.value.items.some((i: any) => !i.openGift))
-// 这张单上只有开台例送、一分钱没欠：既不结账也不"已付清"，只提示还没点酒
-const giftOnly = computed(() => !!sb.value && sb.value.items.length > 0 && !hasAnyItems.value && unpaid.value === 0)
+// 单上有开台例送（店里规则自动送的 ¥0）时：例送行和取存酒那一行都不算"点过东西"（取存酒不落订单明细）。
+// 这跟后端"只有例送的单不许结成 ¥0 的单"是同一个口径；单上没有例送的（没开例送的店），照原来的：有东西就算。
+const hasOpenGift = computed(() => !!sb.value && sb.value.items.some((i: any) => i.openGift))
+const hasAnyItems = computed(() => !!sb.value && (hasOpenGift.value ? sb.value.items.some((i: any) => !i.openGift && !i._wine) : sb.value.items.length > 0))
+// 只有例送、一分钱没欠也没收过（没有定金、没分开收过）：既不结账也不"已付清"，只提示还没点酒。
+// 收过定金或者收过一部分的不算：那种单后端不让撤台，得能进结账页去处理
+const giftOnly = computed(() => hasOpenGift.value && !hasAnyItems.value && unpaid.value === 0 && !(t.value && t.value.deposit > 0) && !(sb.value.partialPaid > 0))
 const canQuickFinish = computed(() => hasAnyItems.value && unpaid.value === 0 && minGap.value === 0 && !t.value.linkedTo)
 import { live as liveOn, live, openCustomerNote, loadQrDue } from '../live'
 import { openStaffQrPaySheet, canCash } from '../logic/tables63'
