@@ -596,7 +596,7 @@ export async function loadTeamRank() {
       bills: (p.bills || []).map((b) => ({
         kind: b.kind, table: b.tableNo, time: b.at ? hhmm(b.at) : '', pay: b.payText || '', qr: !!b.selfOrder,
         amt: yuan(b.amount), salesAmt: yuan(b.salesAmount), topupAmt: yuan(b.topupAmount), cardPaid: yuan(b.cardPaid), diffNote: b.note || '', comm: b.commission == null ? null : yuan(b.commission),
-        // 每行写的是折前的价（后端的 salesAmount；充卡那一行就是充的本金）；扣卡消费那一条写这一样扣了多少卡。提成：没有"看账和提成"权限的人后端回空，当 0
+        // 每行写的是折前的价（后端的 salesAmount；充卡那一行就是充的本金）；扣卡消费那一条写这一样扣了多少卡。提成：没有"看账和提成"权限的人后端回空，这里保留空（界面上就不出提成那一列）
         items: (b.items || []).map((i: any) => ({ name: i.name, qty: i.quantity, price: yuan(i.tag === '赠' ? 0 : b.kind === 'member_spend' ? (i.cardPaid != null ? i.cardPaid : i.salesAmount) : (i.salesAmount != null ? i.salesAmount : i.amount)), /* 送的那一行照母本写 ¥0 */ comm: i.commission == null ? null : yuan(i.commission), isTopup: !!i.topup, tag: i.tag || '' })),
       })),
     })),
