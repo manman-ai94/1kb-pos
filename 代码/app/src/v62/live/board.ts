@@ -1,5 +1,5 @@
 // @ts-nocheck
-// 【v62 真数据层 · 老板看板】看板取数（pulseOf）、翻到别的时间段、销售业绩排行。
+// 【v62 真数据层 · 老板看板】看板取数（pulseOf、refreshBoard，连同支出、签单、风控）、翻到别的时间段、销售业绩排行。
 import * as Api from '@/api/bar'
 import { me } from '@/utils/session'
 import { state, fmt, showToast, closeOverlay } from '../core'

@@ -1,5 +1,5 @@
 // @ts-nocheck
-// 【v62 真数据层 · 存酒到期唤醒】唤醒名单、续期、记一次联系。
+// 【v62 真数据层 · 存酒到期唤醒】存酒柜取数（refreshLockers）、唤醒名单、续期、记一次联系。
 import * as Api from '@/api/bar'
 import { state, showToast, openOverlay } from '../core'
 import { K, fail, live } from './shared'

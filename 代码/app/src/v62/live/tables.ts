@@ -1,5 +1,5 @@
 // @ts-nocheck
-// 【v62 真数据层 · 桌台】进真数据模式、取桌台和在桌的单、开台清台、呼吧台收现和亮码、搭台、叫起催单、对一样酒做的事、预订锁台、熟客小抄、顶部实时任务。
+// 【v62 真数据层 · 桌台】取桌台、酒单、员工和在桌的单、开台清台、呼吧台收现和亮码、搭台、叫起催单、对一样酒做的事、预订锁台、熟客小抄、顶部实时任务。
 import * as Api from '@/api/bar'
 import { me } from '@/utils/session'
 import { ridKeeper } from '@/utils/rid'
