@@ -1,5 +1,8 @@
 <script setup lang="ts">
-// 6.2 的真页面：原型的界面、后端的真数据（v62/live.ts）。本机先用这个地址试，一块块接完以后顶替 pages/home；接完之前不上传。
+// 6.2 的真页面：原型的界面、后端的真数据（v62/live.ts）。
+// 0.6.3：等"我是谁"取到、角色和落在哪一格定下来（live.ready）再画界面。以前一进来先按默认的店员版画一帧再换成老板版，
+// 底栏"看板""桌台"会同时亮一下；取"我是谁"失败还被吞掉，断网、后端重启时老板会被进成一张空的店员页。
+import { ref } from 'vue'
 import { onHide, onShow, onUnload } from '@dcloudio/uni-app'
 import Shell from '@/v62/Shell.vue'
 import * as Api from '@/api/bar'
@@ -8,13 +11,28 @@ import { live, enterLive, refreshTables, refreshLive, whoNow } from '@/v62/live'
 import { state, ui } from '@/v62/core'
 
 const top = uni.getSystemInfoSync().statusBarHeight || 0
+// 进不来的原因（连不上服务器……）。有字就出"重试"，不出界面
+const err = ref('')
+const booting = ref(false)
 let timer: any = null
 const stop = () => { if (timer) clearInterval(timer); timer = null }
-onShow(async () => {
+
+async function boot() {
+  if (booting.value) return
   if (!getSession()) return uni.reLaunch({ url: '/pages/login/index' })
-  await Api.loadMe().catch(() => {})
-  if (!live.ready || live.who !== whoNow()) await enterLive() // 第一次进来，或者换了账号
-  else refreshTables().catch(() => {})
+  booting.value = true
+  err.value = ''
+  try {
+    // 凭证真的失效（401、续期也换不了）时，请求那一层会清掉登录并转去登录页，这里接到的是"请重新登录"，不用再管
+    await Api.loadMe()
+    if (!live.ready || live.who !== whoNow()) await enterLive() // 第一次进来，或者换了账号
+    else refreshTables().catch(() => {})
+  } catch (e: any) {
+    if (e && e.code === 401) return
+    // 连不上服务器、后端正在重启、后端报错：登录不清。已经在界面里的接着用（下一轮自己会再取）；还没进来的给一个重试
+    if (!live.ready || live.who !== whoNow()) err.value = (e && e.code === -1) || !e || !e.message ? '连不上服务器，可能是网络断了或者系统正在更新' : e.message
+    return
+  } finally { booting.value = false }
   stop()
   // 顶部任务（客人扫码加单、呼叫、取酒、邻桌赠酒）每 5 秒取一次，停在哪一格都取（只是一个很轻的接口）；
   // 别人开的台、收的钱：停在桌台页、没开着面板时每 15 秒取一次整张桌台图（它里面也会顺带取任务）
@@ -26,11 +44,19 @@ onShow(async () => {
     if (tick % 3 === 0 && onTables) refreshTables().catch(() => {})
     else refreshLive().catch(() => {})
   }, 5000)
-})
+}
+onShow(boot)
 onHide(stop)
 onUnload(stop)
 </script>
 
 <template>
-  <Shell :top="top" />
+  <Shell v-if="live.ready && !err" :top="top" />
+  <view v-else style="height:100vh;background:#060609;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0 40px;" data-qa="live-boot">
+    <template v-if="err">
+      <text style="font-size:14px;color:#F3F4F8;text-align:center;line-height:1.6;">{{ err }}</text>
+      <view style="margin-top:22px;padding:11px 34px;border-radius:999px;background:#E5E8F0;color:#060609;font-size:13px;font-weight:600;" data-qa="live-retry" @click="boot()">重试</view>
+    </template>
+    <text v-else style="font-size:12px;color:#6A6E80;">正在进入…</text>
+  </view>
 </template>

@@ -25,6 +25,10 @@ const on = ref('')
 // 小程序一打开先到这一页：已经登着的转去主页（等这一页先画出来再转，转不成就留在这儿重新登录，不会卡成黑屏）
 // 上一次出过的错（App.vue 记的）在最底下写一行小字，方便截图给开发看
 const lastError = ref('')
+// 密码是不是明文显示（点右边的小眼睛切换）
+const showPwd = ref(false)
+// 上次登录成功的账号名记在这台设备上，下次自动填好（只记账号名，不记密码）
+try { form.username = String(uni.getStorageSync('bar:lastUser') || '') } catch (e) {}
 // #ifdef MP-WEIXIN
 onLoad(() => {
   try { lastError.value = String(uni.getStorageSync('bar:lastError') || '').slice(0, 160) } catch (e) {}
@@ -41,6 +45,7 @@ const submit = async () => {
   loading.value = true
   try {
     const r = await login(form.username.trim(), form.password, needShop.value ? form.shopName.trim() : undefined)
+    try { uni.setStorageSync('bar:lastUser', form.username.trim()) } catch (e) {}
     try { uni.removeStorageSync('bar:lastError') } catch (e) {} // 登录成功了：上一次的错不再挂在登录页底下
     uni.reLaunch({ url: r.mustChangePassword ? '/pages/password/index?first=1' : HOME_URL })
   } catch (e) {
@@ -76,7 +81,8 @@ const submit = async () => {
       </view>
       <view class="lg-cap" :class="{ 'is-on': on === 'p' }">
         <image class="lg-ico" src="/static/icons/lock.svg" />
-        <input v-model="form.password" class="lg-input" type="text" password placeholder="密码" placeholder-style="color: #6a6e80" confirm-type="done" @focus="on = 'p'" @blur="on = ''" @confirm="submit" />
+        <input v-model="form.password" class="lg-input" type="text" :password="!showPwd" placeholder="密码" placeholder-style="color: #6a6e80" confirm-type="done" @focus="on = 'p'" @blur="on = ''" @confirm="submit" />
+        <image class="lg-ico lg-eye" :src="showPwd ? '/static/icons/eye.svg' : '/static/icons/eye-off.svg'" data-qa="login-eye" @click="showPwd = !showPwd" />
       </view>
       <view v-if="needShop" class="lg-cap" :class="{ 'is-on': on === 's' }">
         <image class="lg-ico" src="/static/icons/shop.svg" />
@@ -181,6 +187,11 @@ const submit = async () => {
   height: 20px;
   flex: none;
   opacity: 0.8;
+}
+.lg-eye {
+  padding: 8px;
+  margin-right: -8px;
+  box-sizing: content-box;
 }
 .lg-input {
   flex: 1;

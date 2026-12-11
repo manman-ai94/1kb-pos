@@ -26,6 +26,9 @@ export function authHeader(): Record<string, string> {
   return { Authorization: 'Bearer ' + session.accessToken, 'tenant-id': String(session.tenantId) }
 }
 
+/** 现在存着的登录凭证（没登录是空）。请求发出去时记一下用的是哪个，回来 401 时好知道别人是不是已经换过新的了 */
+const tokenNow = () => { const s = getSession(); return s ? s.accessToken : '' }
+
 function send(method: Method, path: string, data: any, withAuth: boolean): Promise<any> {
   const header: Record<string, string> = { 'Content-Type': 'application/json', ...(withAuth ? authHeader() : {}) }
   return new Promise((resolve, reject) => {
@@ -44,19 +47,29 @@ function send(method: Method, path: string, data: any, withAuth: boolean): Promi
  * 凭证过期了，用续期凭证换一对新的。只换存着的凭证，"我是谁"不动。换上了回 true，调的人拿新凭证再发一次。
  * gen：发这个请求时是第几个登录的人（sessionGen()）。已经换了人就不换、不重发（不能拿新登录的人的凭证去做上一个人的事）
  */
-export async function refresh(gen: number): Promise<boolean> {
+export function refresh(gen: number): Promise<boolean> {
+  // 单飞：一进页面好几个接口一起发，凭证过期时它们同时回 401。以前各换各的——第一个换成功以后续期凭证就作废了，
+  // 后面几个拿着作废的去换、换不了，就把人踢回登录页。现在同一时刻只换一次，其余的等这一次的结果，再拿新凭证重发（0.6.3）
+  if (refreshing && refreshing.gen === gen) return refreshing.p
+  const p = doRefresh(gen).finally(() => { if (refreshing && refreshing.p === p) refreshing = null })
+  refreshing = { gen, p }
+  return p
+}
+let refreshing: { gen: number; p: Promise<boolean> } | null = null
+
+/**
+ * 真去换一次。回 true 是换上了；回 false 是后端明说换不了（续期凭证也过期了、被作废了）或者已经换了人。
+ * 连不上服务器（断网、后端正在重启）不是"换不了"：照样抛出"连不上服务器"，调的人不会因此把登录清掉
+ */
+async function doRefresh(gen: number): Promise<boolean> {
   const session = getSession()
   if (gen !== sessionGen() || !session?.refreshToken) return false
-  try {
-    const json = await send('POST', '/system/auth/refresh-token?refreshToken=' + encodeURIComponent(session.refreshToken), undefined, true)
-    if (json?.code !== 0) return false
-    // 换的这一会儿已经换了人（退出、重新登录）：这对凭证是上一个人的，不要
-    if (gen !== sessionGen()) return false
-    setTokens(json.data.accessToken, json.data.refreshToken)
-    return true
-  } catch {
-    return false
-  }
+  const json = await send('POST', '/system/auth/refresh-token?refreshToken=' + encodeURIComponent(session.refreshToken), undefined, true)
+  if (json?.code !== 0) return false
+  // 换的这一会儿已经换了人（退出、重新登录）：这对凭证是上一个人的，不要
+  if (gen !== sessionGen()) return false
+  setTokens(json.data.accessToken, json.data.refreshToken)
+  return true
 }
 
 /**
@@ -83,9 +96,12 @@ export function unwrap<T>(json: any, path: string, gen: number, withAuth = true)
 export async function request<T = any>(method: Method, path: string, data?: any, opts: { auth?: boolean } = {}): Promise<T> {
   const withAuth = opts.auth !== false
   const gen = sessionGen()
+  const used = withAuth ? tokenNow() : ''
   let json = await send(method, path, data, withAuth)
-  if (withAuth && json?.code === 401 && (await refresh(gen))) {
-    json = await send(method, path, data, true)
+  if (withAuth && json?.code === 401) {
+    // 这个请求在路上的时候，别的请求已经把凭证换成新的了：不用再换，直接拿新的重发
+    const swapped = gen === sessionGen() && !!tokenNow() && tokenNow() !== used
+    if (swapped || (await refresh(gen))) json = await send(method, path, data, true)
   }
   return unwrap<T>(json, path, gen, withAuth)
 }

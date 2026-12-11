@@ -11,7 +11,16 @@ onShow(() => followScreen())
 // 真手机上出了错（模拟器里看不到的那种）：记下来，并在屏幕上提示一下，不让人对着黑屏猜。登录页最底下会写出上一次的错
 import { onError, onLaunch as onMpLaunch } from '@dcloudio/uni-app'
 import { loadNumberFont } from '@/utils/font'
-onMpLaunch(() => loadNumberFont())
+onMpLaunch(() => {
+  loadNumberFont()
+  // 有新版本：微信在后台下好以后提示一下，点确定就重启换成新版。不接这个的话，更新完再进来跑的还是手机里存的旧包（0.6.3）
+  try {
+    const um = uni.getUpdateManager()
+    um.onUpdateReady(() => {
+      uni.showModal({ title: '有新版本', content: '新版本已经准备好，点"确定"重启后生效', showCancel: false, success: () => um.applyUpdate() })
+    })
+  } catch (e) {}
+})
 onError((err: any) => {
   const msg = String((err && (err.message || err.stack)) || err || '').replace(/\s+/g, ' ').slice(0, 300)
   try { uni.setStorageSync('bar:lastError', msg) } catch (e) {}
