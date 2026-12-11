@@ -6,11 +6,14 @@
 // 3. 桌台内充卡并到同一个人、同一桌的那张单上；无桌散充归"吧台"，排在最后。
 // 4. 订台数按预订上的负责员工数，退了定金的不算。
 // 5. 排行的每个人、合计跟看板 pulse 的 staff 对得上，跟提成表（/bar/perf/board）也对得上。
+// 7. 混付的单结清后退款（Gemini 0.6.4 验收的 P0）：每一行扣的业绩不超过它算数的那一份，非卡的钱全退完时每个人的业绩、提成正好归零。
+// 8. 跨天撤回的充值自己单出一条负数，不并进今天同一桌的单；月度提成表导出有"充值业绩""充值提成"两列，横着加减对得上。
 // 6. 要"看营业数"；没开通业绩和提成每个人那一栏是空的；两家店互相看不到、归属员工不能填别家店的人。
 // 跑法：后端启动后，在 代码/ 里运行  node --test tests/
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { call, createShops, addStaff, setModules, rid } from './lib.mjs'
+import { inflateRawSync } from 'node:zlib'
+import { call, createShops, addStaff, setModules, rid, sql, BASE } from './lib.mjs'
 
 const WX = 1, CASH = 3, MEMBER = 5, DENIED = 1100007000, STAFF_INVALID = 1100032001
 let ctx, A, B, jie, xi, wai, bStaff
@@ -19,6 +22,28 @@ const tables = []
 const ok = (r, what) => { assert.equal(r.code, 0, `${what}失败：${r.code} ${r.msg}`); return r.data }
 const post = (who, path, body) => call('POST', path, { ...who, body })
 const get = (who, path, query) => call('GET', path, { ...who, query })
+// 表格文件（xlsx 就是一个 zip）里所有 xml 的文字连在一起，用来查表头。只认最普通的 zip（不分卷、不加密）
+function xlsxText(buf) {
+  const eocd = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]))
+  assert.ok(eocd >= 0, '不是 zip 文件')
+  const count = buf.readUInt16LE(eocd + 10)
+  let p = buf.readUInt32LE(eocd + 16)
+  let text = ''
+  for (let i = 0; i < count; i++) {
+    const method = buf.readUInt16LE(p + 10)
+    const size = buf.readUInt32LE(p + 20)
+    const nameLen = buf.readUInt16LE(p + 28)
+    const extraLen = buf.readUInt16LE(p + 30)
+    const commentLen = buf.readUInt16LE(p + 32)
+    const local = buf.readUInt32LE(p + 42)
+    const name = buf.subarray(p + 46, p + 46 + nameLen).toString('utf8')
+    const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28)
+    const data = buf.subarray(start, start + size)
+    if (name.endsWith('.xml')) text += (method === 8 ? inflateRawSync(data) : data).toString('utf8')
+    p += 46 + nameLen + extraLen + commentLen
+  }
+  return text
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const table = () => { const t = tables.shift(); assert.ok(t, '桌台不够用了'); return t }
 const NOBODY = { amount: 0, salesAmount: 0, orderCount: 0, topupAmount: 0, bookedTables: 0, bills: [] }
@@ -56,10 +81,11 @@ before(async () => {
   await setModules(ctx.root, A, ['member', 'perf'])
   await setModules(ctx.root, B, ['member', 'perf'])
   const areaId = ok(await post(A, '/bar/area/create', { name: '大厅' }), '建区域')
-  const ids = ok(await post(A, '/bar/table/batch-create', { areaId, prefix: 'V', start: 1, count: 20, seats: 4 }), '建桌台')
+  const ids = ok(await post(A, '/bar/table/batch-create', { areaId, prefix: 'V', start: 1, count: 30, seats: 4 }), '建桌台')
   ids.forEach((id, i) => tables.push({ id, no: 'V' + (i + 1) }))
   const cat = ok(await post(A, '/bar/category/create', { name: '招牌' }), '建分类')
   p.gt = ok(await post(A, '/bar/product/create', { categoryId: cat, name: '金汤力', price: 6800 }), '建商品')
+  p.ng = ok(await post(A, '/bar/product/create', { categoryId: cat, name: '尼格罗尼', price: 6800 }), '建商品')
   jie = await addStaff(A, '阿杰', { canShift: true, canRefund: true, canVoid: true, canGift: true })
   xi = await addStaff(A, '林夕', {})
   wai = await addStaff(A, '外场小陈', {})
@@ -252,4 +278,109 @@ test('两家店互相看不到', async () => {
   const a1 = await rank()
   assert.deepEqual([a1.totalAmount, a1.totalSales, a1.staff.length], [a0.totalAmount, a0.totalSales, a0.staff.length], 'A 店的数没动')
   assert.equal((await post(bStaff, '/bar/member/topup', { phone: '13800138842', principal: 10000, payMethod: WX, staffId: jie.userId, requestId: rid() })).code, STAFF_INVALID, 'B 店不能把业绩归到 A 店的人头上')
+})
+
+// ========== Gemini 0.6.4 验收提的几条 ==========
+
+// 一张两样酒的单（各 68），会员卡扣 68、现金收 68。first、second 是各点一样的两个人（可以是同一个人）
+const mixed = async (first, second) => {
+  const c = await card('13800138842')
+  const t = table()
+  const id = ok(await post(first, '/bar/order/open', { tableId: t.id, guests: 2 }), '开台')
+  ok(await post(first, '/bar/order/place', { orderId: id, items: [{ productId: p.gt, quantity: 1 }], requestId: rid() }), '点金汤力')
+  ok(await post(second, '/bar/order/place', { orderId: id, items: [{ productId: p.ng, quantity: 1 }], requestId: rid() }), '点尼格罗尼')
+  const cardPay = ok(await post(jie, '/bar/member/pay', { orderId: id, cardId: c.id, amount: 6800, requestId: rid() }), '扣卡 68')
+  const cashPay = ok(await cash(id, 6800), '现金收 68')
+  const gtItem = ok(await get(jie, '/bar/order/get', { id }), '取订单').batches.flatMap((b) => b.items).find((i) => i.productName === '金汤力').id
+  return { t, id, cardPay, cashPay, gtItem }
+}
+
+test('P0 混付的单按杯退现金：一个人点的两样，现金全退完，业绩和提成正好归零（不留另一行的提成）', async () => {
+  const j0 = of(await rank(), '阿杰'), b0 = await board('阿杰')
+  const o = await mixed(jie, jie)
+  let r = await sameEverywhere()
+  assert.equal(of(r, '阿杰').amount, j0.amount + 6800, '两样各算一半：34 + 34')
+  assert.equal((await board('阿杰')).commission, b0.commission + 680)
+  // 按杯退金汤力：从现金那一笔退 68（这一杯分到 68，其中算数的只有 34）
+  ok(await post(jie, '/bar/pay/refund', { paymentId: o.cashPay, amount: 6800, reason: '不好喝', requestId: rid(), lines: [{ itemId: o.gtItem, quantity: 1 }] }), '按杯退现金 68')
+  r = await sameEverywhere()
+  const j = of(r, '阿杰'), b1 = await board('阿杰')
+  assert.equal(j.amount, j0.amount, '现金全退完：这张单的业绩归零')
+  assert.deepEqual([b1.amount, b1.commission], [b0.amount, b0.commission], '提成也正好全扣回，另一行的 3.4 不留')
+  const bill = j.bills.find((x) => x.orderId === o.id && x.kind === 'order')
+  assert.deepEqual([bill.amount, bill.commission], [0, 0])
+  assert.deepEqual(bill.items.map((i) => [i.name, i.amount, i.commission]).sort(), [['尼格罗尼', 0, 0], ['金汤力', 0, 0]], '每一行都扣到 0，没有哪一行是负的')
+  const mine = ok(await get(jie, '/bar/perf/mine'), '阿杰的业绩').today
+  assert.deepEqual([mine.amount, mine.commission], [b1.amount, b1.commission])
+})
+
+test('P0 两个人点的混付单：先按杯把卡退回去、再按比例退现金，两个人的业绩和提成都归零（没有一个负一个正）', async () => {
+  const before = await rank()
+  const j0 = of(before, '阿杰'), x0 = of(before, '林夕')
+  const bj0 = await board('阿杰'), bx0 = await board('林夕')
+  const o = await mixed(jie, xi)
+  let r = await sameEverywhere()
+  assert.deepEqual([of(r, '阿杰').amount - j0.amount, of(r, '林夕').amount - x0.amount], [3400, 3400], '各算一半')
+  assert.deepEqual([(await board('阿杰')).commission - bj0.commission, (await board('林夕')).commission - bx0.commission], [340, 340])
+  // 先按杯退阿杰那杯金汤力，退的是扣卡的那一笔：退回卡里，不动业绩
+  ok(await post(jie, '/bar/pay/refund', { paymentId: o.cardPay, amount: 6800, reason: '不好喝', requestId: rid(), lines: [{ itemId: o.gtItem, quantity: 1 }] }), '按杯退回卡里 68')
+  r = await sameEverywhere()
+  assert.deepEqual([of(r, '阿杰').amount - j0.amount, of(r, '林夕').amount - x0.amount], [3400, 3400], '退回卡里的不动业绩')
+  // 再按比例退现金 68：按两个人各自还剩的业绩摊，不是全压在林夕头上
+  ok(await post(jie, '/bar/pay/refund', { paymentId: o.cashPay, amount: 6800, reason: '全退', requestId: rid(), prorate: true }), '按比例退现金 68')
+  r = await sameEverywhere()
+  assert.deepEqual([of(r, '阿杰').amount, of(r, '林夕').amount], [j0.amount, x0.amount], '两个人的业绩都归零')
+  const bj = await board('阿杰'), bx = await board('林夕')
+  assert.deepEqual([bj.amount, bj.commission, bx.amount, bx.commission], [bj0.amount, bj0.commission, bx0.amount, bx0.commission], '提成也都归零')
+  for (const name of ['阿杰', '林夕']) {
+    const bill = of(r, name).bills.find((x) => x.orderId === o.id && x.kind === 'order')
+    assert.deepEqual([bill.amount, bill.commission, bill.items.map((i) => i.amount)], [0, 0, [0]], name + ' 那一条是 0，不是负的')
+  }
+})
+
+test('P1-3 跨天撤回的充值：自己单出一条负数，不并进今天同一桌的消费单', async () => {
+  const t = table()
+  const tx = ok(await topup(jie, { phone: '13577778888', name: '郑总', principal: 100000, tableNo: t.no }), '在这一桌充 1000')
+  // 把这一笔充值挪到昨天（只改测试自己建的店）
+  sql(`update bar_member_txn set biz_date = date_sub(biz_date, interval 1 day) where id = ${Number(tx)} and tenant_id = ${Number(A.tenantId)}`)
+  const j0 = of(await rank(), '阿杰'), b0 = await board('阿杰')
+  // 今天同一桌来了别的客人，阿杰点单、收现金
+  const id = ok(await post(jie, '/bar/order/open', { tableId: t.id, guests: 2 }), '开台')
+  ok(await post(jie, '/bar/order/place', { orderId: id, items: [{ productId: p.gt, quantity: 1 }], requestId: rid() }), '点单')
+  ok(await cash(id, 6800), '现金收 68')
+  ok(await post(jie, '/bar/member/topup-undo', { txnId: tx, reason: '昨天充错了', requestId: rid() }), '今天撤回昨天的充值')
+  const r = await sameEverywhere()
+  const j = of(r, '阿杰')
+  assert.deepEqual([j.amount - j0.amount, j.topupAmount - j0.topupAmount, j.orderCount - j0.orderCount], [6800 - 100000, -100000, 0], '撤回的冲减算在今天：结清一单、撤回减一笔')
+  assert.equal((await board('阿杰')).commission - b0.commission, 680 - 5000)
+  const mine = j.bills.filter((b) => b.tableNo === t.no)
+  assert.deepEqual(mine.map((b) => [b.kind, b.orderId, b.amount, b.salesAmount, b.topupAmount, b.commission, b.note]).sort(),
+    [['order', id, 6800, 6800, 0, 680, ''], ['topup', null, -100000, -100000, -100000, -5000, '']].sort(), '消费单上没有被塞进撤回的充卡')
+  const undo = mine.find((b) => b.kind === 'topup')
+  assert.deepEqual(undo.items.map((i) => [i.name, i.quantity, i.amount, i.commission, i.topup]), [['撤回充卡（郑总 8888）', 1, -100000, -5000, true]])
+  const y = ok(await get(A, '/bar/work/team-rank', { range: 'yesterday' }), '昨日')
+  assert.deepEqual(y.staff.map((s) => [s.name, s.amount, s.topupAmount]), [['阿杰', 100000, 100000]], '昨天那一笔充值还算在昨天')
+})
+
+test('P1-2 月度提成表：横着加减对得上，导出有"充值业绩""充值提成"两列；收款方式叫"团购券"', async () => {
+  const m = ok(await get(A, '/bar/perf/month'), '月度提成表')
+  assert.ok(m.total.topupAmount !== 0 && m.total.topupCommission !== 0, '这个月有充值')
+  for (const l of [...m.list, m.total]) {
+    assert.equal(l.grossAmount - l.refundAmount - l.reopenAmount + l.topupAmount, l.amount, (l.name || '合计') + '：业绩的算式')
+    assert.equal(l.rateCommission + l.fixedCommission + l.setCommission - l.clawback - l.reopenCommission + l.topupCommission, l.commission, (l.name || '合计') + '：提成的算式')
+  }
+  const res = await fetch(BASE + '/bar/perf/month-export', { headers: { Authorization: 'Bearer ' + A.token, 'tenant-id': String(A.tenantId) } })
+  assert.equal(res.status, 200)
+  const text = xlsxText(Buffer.from(await res.arrayBuffer()))
+  const at = (w) => { const i = text.indexOf(w); assert.ok(i >= 0, `表格里没有"${w}"`); return i }
+  assert.ok(at('反结账冲回的业绩') < at('充值业绩') && at('充值业绩') < at('按比例的提成'), '充值业绩在几样业绩后面、"业绩"前面')
+  assert.ok(at('反结账冲回的提成') < at('充值提成') && at('充值提成') < at('备注'), '充值提成在几样提成后面、"提成"前面')
+  const yuan = (fen) => (fen / 100).toFixed(2).replace(/\.?0+$/, '')
+  assert.ok(text.includes(yuan(m.total.topupAmount)), '合计行有充值业绩 ' + yuan(m.total.topupAmount))
+  // 团购券付的单：收款方式写"团购券"，不写"团购核销"
+  const voucher = ok(await post(A, '/bar/groupon/create', { platform: 1, type: 2, name: '68 代 68', price: 6800, face: 6800 }), '建代金券')
+  const { id } = await seat(1)
+  ok(await post(A, '/bar/pay/groupon', { orderId: id, type: 2, grouponId: voucher, count: 1, clearTable: true, requestId: rid() }), '记一张代金券')
+  const bill = (await rank()).staff.flatMap((s) => s.bills).find((b) => b.orderId === id)
+  assert.equal(bill.payText, '团购券')
 })

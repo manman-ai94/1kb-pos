@@ -21,7 +21,7 @@ const presets = ['这杯算我的，今晚开心', '敬邻桌一杯', '祝今晚
   <view class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
     <view @click="closeOverlay()" class="absolute inset-0 bg-black/80 backdrop-blur-sm"></view>
     <scroll-view scroll-y enhanced :show-scrollbar="false" class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] max-h-[86%] overflow-y-auto no-scrollbar">
-      <view class="p-5 pb-7 space-y-4">
+      <view class="k64-sheet-pad p-5 pb-7 space-y-4">
         <view class="flex items-center justify-between">
           <view>
             <view class="font-serif-bar text-base text-[#F3F4F8]">请邻桌喝一杯</view>

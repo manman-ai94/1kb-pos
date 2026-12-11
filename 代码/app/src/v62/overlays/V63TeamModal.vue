@@ -7,19 +7,20 @@ defineOptions({ options: { virtualHost: true } })
 import { computed } from 'vue'
 import { fmt, closeOverlay } from '../core'
 import { live } from '../live'
-import { v63Data, v63Label, v63ComputeTeam, v63BookedTotal, v63BookedOf, v63RankUi, toggleV63RankStaff } from '../logic/board63'
+import { v63Data, v63Label, v63ComputeTeam, v63BookedTotal, v63BookedOf, v63RankUi, toggleV63RankStaff, v63StaffKey, v63TeamTotals } from '../logic/board63'
 import V63RankExpanded from './V63RankExpanded.vue'
 
 const d = computed<any>(() => v63Data())
 const label = computed(() => v63Label(d.value))
 const teamSorted = computed<any[]>(() => v63ComputeTeam(d.value))
-const totalAmt = computed(() => teamSorted.value.reduce((s: number, p: any) => s + p.amt, 0))
-const totalSales = computed(() => teamSorted.value.reduce((s: number, p: any) => s + p.salesAmt, 0))
+const totals = computed(() => v63TeamTotals(teamSorted.value))
+const totalAmt = computed(() => totals.value.amt)
+const totalSales = computed(() => totals.value.sales)
 const maxAmt = computed(() => Math.max((teamSorted.value[0] && teamSorted.value[0].amt) || 0, 1))
 const champ = computed<any>(() => teamSorted.value[0])
 const rest = computed<any[]>(() => teamSorted.value.slice(1))
 const booked = computed(() => v63BookedTotal())
-const open = (p: any) => v63RankUi().expandedStaff === p.name
+const open = (p: any) => v63RankUi().expandedStaff === v63StaffKey(p)
 const rankTxt = (rank: number) => (rank <= 3 ? String(rank) : String(rank).padStart(2, '0'))
 const barW = (p: any) => Math.max(8, Math.round((p.amt / maxAmt.value) * 100))
 </script>
@@ -55,7 +56,7 @@ const barW = (p: any) => Math.max(8, Math.round((p.amt / maxAmt.value) * 100))
       <view class="k63-tm-body-wrap">
         <view class="k63-tm-body no-scrollbar" style="-webkit-overflow-scrolling:touch;">
           <view style="padding-bottom:14px;">
-            <view v-if="champ" class="k63-tm-champ cursor-pointer" :data-qa="'rank-row-0'" @click="toggleV63RankStaff(champ.name)">
+            <view v-if="champ" class="k63-tm-champ cursor-pointer" :data-qa="'rank-row-0'" @click="toggleV63RankStaff(v63StaffKey(champ))">
               <view class="flex items-center justify-between gap-2">
                 <view class="flex items-center gap-2.5 min-w-0">
                   <view class="k63-av k63-av-1" style="width:34px;height:34px;font-size:13px;">{{ champ.short || String(champ.name).slice(-1) }}<view class="k63-av-1-dot"></view></view>
@@ -84,7 +85,7 @@ const barW = (p: any) => Math.max(8, Math.round((p.amt / maxAmt.value) * 100))
             <view v-else class="py-10 text-center text-xs text-[#63697B]">暂无业绩记录</view>
 
             <view v-if="rest.length" class="k63-tm-list">
-              <view v-for="(p, i) in rest" :key="p.name" class="k63-tm-row cursor-pointer" style="display:block;" :data-qa="'rank-row-' + (i + 1)" @click="toggleV63RankStaff(p.name)">
+              <view v-for="(p, i) in rest" :key="v63StaffKey(p)" class="k63-tm-row cursor-pointer" style="display:block;" :data-qa="'rank-row-' + (i + 1)" @click="toggleV63RankStaff(v63StaffKey(p))">
                 <view class="flex items-center justify-between gap-2">
                   <view class="flex items-center gap-2.5 min-w-0 flex-1">
                     <text class="k63-tm-rank-idx font-mono-num" :class="i === 0 ? 'k63-tm-rank-2' : i === 1 ? 'k63-tm-rank-3' : ''">{{ rankTxt(i + 2) }}</text>

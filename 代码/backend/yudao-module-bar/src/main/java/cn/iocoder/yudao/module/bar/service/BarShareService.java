@@ -68,9 +68,16 @@ import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.REFUND_ITEMS_
  *     整张单都是扣卡付的，每一行算数的就是 0；一部分扣卡、一部分别的方式收的，就是按"非扣卡收到的 ÷ 总共收到的"的比例算。
  *     防御：扣卡的比单点分到的还多（照理不会有），连套餐那几行一起按比例剔。没扣过卡的单，算数的那一份就是分到的，跟原来一分不差。
  *   - 单数：一个人在这条记录里的酒全是扣卡付的（分到了钱、算数的是 0），这一张不算他的单数（{@link Split#counts}）。
- *   - 结清之后的退款：退回卡里的那一笔（方式 5）不扣业绩、不扣提成（本来就没算过）；别的方式退的照旧按第二部分扣。
- *     每一行"还剩多少没被扣"照旧按真金白银记（退回卡里的也占着），只是报表上不算它（{@link Replay#perfTake}、
- *     {@link Replay#perfCumulativeAfter}）。
+ *   - 结清之后的退款，扣过卡的单另记一本"业绩账"（Gemini 0.6.4 验收的 P0）：每一行还剩多少业绩可扣，初值是它算数的那一份。
+ *     退回卡里的那一笔（方式 5）不动业绩账（本来就没算过）。别的方式退的 X 元，从业绩账上一共扣 X：
+ *     · 按杯退勾的那几行、退套餐券付的那一行：先在这一行上扣，最多扣到它剩的业绩；
+ *     · 扣不下的（这一行的钱有一截是卡付的，真金白银退得比它的业绩多），和按比例退的，按各行剩的业绩摊开：
+ *       先摊单点那几行（先按每个人剩的摊到人、再按这个人每一行剩的摊到行，{@link #allocate}），单点剩的不够再摊套餐那几行；
+ *     · 业绩账都扣光了还有多的（照理不会有：非卡的退款加起来不会超过非卡收到的），不再扣。
+ *     所以每一行累计扣的业绩永远不超过它算数的那一份；非卡收到的钱全退完时，这张单每个人的业绩、提成正好归零
+ *     （提成按行"累计扣的业绩 ÷ 它算数的那一份"扣回，BarPerfService）。
+ *     真金白银那本账（每一行还剩多少没退、杯账）照旧按第二、三部分记，退回卡里的也占着；报表只看业绩账
+ *     （{@link Replay#perfTake}、{@link Replay#perfCumulativeAfter}）。没扣过卡的单，业绩账跟真金白银那本一模一样。
  *   业绩、提成都用"算数的那一份"；按杯退勾的杯值多少、还能退多少照旧用"分到的"（那是真要退出去的钱）。
  *   充值本金算给谁不在这里：BarStatsService.performance 问 BarMemberHook。
  *
@@ -279,20 +286,24 @@ public class BarShareService {
         split.items().forEach(x -> owners.put(x.key(), x.userId()));
         Map<Long, Map<Long, Integer>> taken = new LinkedHashMap<>();
         Map<Long, Map<Long, Integer>> cumulative = new LinkedHashMap<>();
-        // 0.6.4：退回会员卡里的那几笔不扣业绩（见类开头第四部分）；perfDeducted 是只算别的方式退的累计
-        Set<Long> uncounted = new HashSet<>();
+        // 0.6.4 业绩账（见类开头第四部分）：perfTaken 是每笔退款从每一行的业绩里扣了多少，perfDeducted 是累计
+        boolean hasCard = split.memberPaid() > 0;
+        Map<Long, Map<Long, Integer>> perfTaken = new LinkedHashMap<>();
         Map<Long, Integer> perfDeducted = new HashMap<>();
         Map<Long, Map<Long, Integer>> perfCumulative = new LinkedHashMap<>();
         List<BarRefundDO> sorted = new ArrayList<>(refunds == null ? List.of() : refunds);
         sorted.sort(Comparator.comparing(BarRefundDO::getId, Comparator.nullsLast(Comparator.naturalOrder())));
         for (BarRefundDO r : sorted) {
             Map<Long, Integer> take = new LinkedHashMap<>();
+            // 指明了扣在哪一行的（按杯退勾的、退套餐券付的那一行）：业绩账上先在这一行扣
+            Map<Long, Integer> direct = new LinkedHashMap<>();
             int rest = nz(r.getAmount());
             List<BarRefundItemDO> picked = lines == null || r.getId() == null ? null : lines.get(r.getId());
             if (picked != null && !picked.isEmpty()) {
                 // 按杯退：每样酒扣多少存下来了，直接用
                 for (BarRefundItemDO li : picked) {
                     take.merge(li.getItemId(), nz(li.getAmount()), Integer::sum);
+                    direct.merge(li.getItemId(), nz(li.getAmount()), Integer::sum);
                     cupQty.merge(li.getItemId(), nz(li.getQuantity()), Integer::sum);
                     cupMoney.merge(li.getItemId(), nz(li.getAmount()), Integer::sum);
                     owners.putIfAbsent(li.getItemId(), li.getOrderedBy() == null ? SELF_ORDER : li.getOrderedBy());
@@ -306,6 +317,7 @@ public class BarShareService {
                     int v = Math.min(rest, Math.max(0, left(split, deducted, take, setKey)));
                     if (v > 0) {
                         take.merge(setKey, v, Integer::sum);
+                        direct.merge(setKey, v, Integer::sum);
                         rest -= v;
                     }
                 }
@@ -325,17 +337,75 @@ public class BarShareService {
             take.forEach((key, v) -> deducted.merge(key, v, Integer::sum));
             taken.put(r.getId(), Collections.unmodifiableMap(take));
             cumulative.put(r.getId(), Map.copyOf(deducted));
+            Map<Long, Integer> perfTake;
             if (Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(r.getMethod())) {
-                uncounted.add(r.getId());
+                // 退回会员卡里的：不动业绩账
+                perfTake = Map.of();
+            } else if (!hasCard) {
+                // 没扣过卡的单：业绩账就是真金白银那本账，一分不差
+                perfTake = take;
             } else {
-                take.forEach((key, v) -> perfDeducted.merge(key, v, Integer::sum));
+                perfTake = perfTake(nz(r.getAmount()), direct, split, perfDeducted);
             }
+            perfTake.forEach((key, v) -> perfDeducted.merge(key, v, Integer::sum));
+            perfTaken.put(r.getId(), Collections.unmodifiableMap(new LinkedHashMap<>(perfTake)));
             perfCumulative.put(r.getId(), Map.copyOf(perfDeducted));
         }
         return new Replay(split, Collections.unmodifiableMap(taken), Collections.unmodifiableMap(cumulative),
                 Collections.unmodifiableMap(deducted), Collections.unmodifiableMap(cupQty), Collections.unmodifiableMap(cupMoney),
                 Collections.unmodifiableMap(owners), Collections.unmodifiableMap(couponSets),
-                Collections.unmodifiableSet(uncounted), Collections.unmodifiableMap(perfCumulative));
+                Collections.unmodifiableMap(perfTaken), Collections.unmodifiableMap(perfCumulative));
+    }
+
+    /**
+     * 扣过卡的单上，一笔非卡的退款从业绩账上怎么扣（见类开头第四部分）。amount 是这笔退了多少，
+     * direct 是指明了扣在哪一行的（按杯退勾的、退套餐券付的那一行），perfDeducted 是之前几笔在业绩账上累计扣的。
+     * 回这一笔从每一行的业绩里扣多少：每一行不超过它还剩的业绩（算数的那一份 − 之前扣的），加起来不超过 amount
+     */
+    private static Map<Long, Integer> perfTake(int amount, Map<Long, Integer> direct, Split split, Map<Long, Integer> perfDeducted) {
+        Map<Long, Integer> out = new LinkedHashMap<>();
+        int rest = Math.max(amount, 0);
+        // 一、指明了行的：先在这一行上扣，最多扣到它剩的业绩
+        for (Map.Entry<Long, Integer> e : direct.entrySet()) {
+            int left = split.perfOf(e.getKey()) - perfDeducted.getOrDefault(e.getKey(), 0) - out.getOrDefault(e.getKey(), 0);
+            int v = Math.min(Math.min(e.getValue(), rest), Math.max(0, left));
+            if (v > 0) {
+                out.merge(e.getKey(), v, Integer::sum);
+                rest -= v;
+            }
+        }
+        // 二、扣不下的和按比例退的：按各行剩的业绩摊，先单点、再套餐那几行
+        rest = perfProrate(rest, split, perfDeducted, out, ItemShare::isNormal);
+        perfProrate(rest, split, perfDeducted, out, ItemShare::isSet);
+        return out;
+    }
+
+    /** 业绩账上按比例扣（跟 {@link #prorate} 一个摊法，只是"还剩的"是还剩的业绩）：先摊到人、再摊到这个人的每一行。回没扣完的 */
+    private static int perfProrate(int amount, Split split, Map<Long, Integer> perfDeducted, Map<Long, Integer> out,
+                                   Predicate<ItemShare> pick) {
+        if (amount <= 0) {
+            return amount;
+        }
+        Map<Long, Integer> userLeft = new HashMap<>();
+        Map<Long, Map<Long, Integer>> rowLeft = new HashMap<>();
+        for (ItemShare x : split.items()) {
+            if (!pick.test(x)) {
+                continue;
+            }
+            int left = split.perfOf(x.key()) - perfDeducted.getOrDefault(x.key(), 0) - out.getOrDefault(x.key(), 0);
+            if (left <= 0) {
+                continue;
+            }
+            userLeft.merge(x.userId(), left, Integer::sum);
+            rowLeft.computeIfAbsent(x.userId(), k -> new HashMap<>()).put(x.key(), left);
+        }
+        int portion = (int) Math.min(amount, sum(userLeft));
+        if (portion <= 0) {
+            return amount;
+        }
+        allocate(portion, userLeft).forEach((user, share) ->
+                allocate(share, rowLeft.get(user)).forEach((key, v) -> out.merge(key, v, Integer::sum)));
+        return amount - portion;
     }
 
     /** 同 {@link #replay(BarOrderSettleDO, List, Map, Map)}，退的是哪一笔收款从数据库取 */
@@ -675,22 +745,25 @@ public class BarShareService {
      * cupQty、cupMoney：杯账，每一行按杯退过几杯（勾的杯数加起来）、按杯退过多少钱（见类开头第三部分）；
      * owners：每一行记在谁名下（按杯退的明细万一不在这次结清里，用明细上存的点单人）；
      * couponSets：每一行套餐退掉了几张套餐券（一张一份，存酒用）；
-     * 0.6.4（见类开头第四部分）uncounted：退回会员卡里的那几笔退款（不扣业绩）；
-     * perfCumulative：扣完每一笔以后，每一行累计被"算数的退款"扣了多少（退回卡里的不在里面）
+     * 0.6.4（见类开头第四部分）perfTaken：业绩账上每笔退款从每一行的业绩里扣了多少（退回会员卡里的是空的；
+     * 扣过卡的单上跟 taken 不一样：每一行不超过它算数的那一份）；
+     * perfCumulative：扣完每一笔以后，每一行在业绩账上累计被扣了多少
      */
     public record Replay(Split split, Map<Long, Map<Long, Integer>> taken, Map<Long, Map<Long, Integer>> cumulative,
                          Map<Long, Integer> deducted, Map<Long, Integer> cupQty, Map<Long, Integer> cupMoney,
-                         Map<Long, Long> owners, Map<Long, Integer> couponSets, Set<Long> uncounted,
+                         Map<Long, Long> owners, Map<Long, Integer> couponSets, Map<Long, Map<Long, Integer>> perfTaken,
                          Map<Long, Map<Long, Integer>> perfCumulative) {
 
-        /** 这一笔退款从每一行的业绩里扣了多少：退回会员卡里的不扣（空 map），别的就是 {@link #take} */
+        /** 这一笔退款从每一行的业绩里扣了多少（业绩账）：退回会员卡里的不扣（空 map）；没扣过卡的单就是 {@link #take} */
         public Map<Long, Integer> perfTake(Long refundId) {
-            return uncounted.contains(refundId) ? Map.of() : take(refundId);
+            return perfTaken.getOrDefault(refundId, Map.of());
         }
 
         /** 这一笔退款从每个人的业绩里扣了多少，键是点单的人（客人自助是 0）；退回会员卡里的不扣 */
         public Map<Long, Integer> perfByUser(Long refundId) {
-            return uncounted.contains(refundId) ? Map.of() : byUser(refundId);
+            Map<Long, Integer> result = new HashMap<>();
+            perfTake(refundId).forEach((key, v) -> result.merge(owners.getOrDefault(key, SELF_ORDER), v, Integer::sum));
+            return result;
         }
 
         /** 扣完这一笔以后，每一行累计被算数的退款扣了多少（提成按行扣回用） */

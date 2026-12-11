@@ -32,6 +32,7 @@ import java.util.*;
  *   结清的加、反结账的减；结清之后的退款不减（退的是钱，酒是卖出去了的）。
  * - 笔数 orderCount：结清的单数（他的酒全是扣卡付的那一张不算）+ 充值的笔数，反结账、撤回的减。
  * - 订了几桌 bookedTables：预订的是这一段里的日子、负责员工是他的预订（退了定金释台的不算）。
+ *   （送了几份读的是单上现在的样子，不是结清时的快照：已知的，见 ordersOf 里的说明。）
  * - 明细 bills：一张结清的单一条（kind order）；单上有会员卡扣的，扣卡那一截另出一条（kind member_spend，不计业绩），
  *   整张都是扣卡付的就只有 member_spend 那一条；桌台内充卡并到同一个人、同一桌、同一个营业日的那张单上（并不上的自己一条 kind topup）；
  *   无桌散充合成一条"吧台"，排在最后。新的在前，每人最多 {@link #BILL_LIMIT} 条。
@@ -304,7 +305,8 @@ public class BarTeamRankService {
 
     /**
      * 把充值并进明细：桌台内充卡并到同一个人、同一桌、同一个营业日的那张单上（并不上的，同一桌同一天的合成一条 topup）；
-     * 无桌散充合成一条"吧台"。这一段里充了又撤的那一对不列；撤的是这一段之前充的，列成一行负数
+     * 无桌散充合成一条"吧台"。这一段里充了又撤的那一对不列；撤的是这一段之前充的，自己单出一条 topup
+     * （金额、提成是负数，那一行叫"撤回充卡（称呼 尾号）"），不并进消费单、不跟别的充值合
      */
     private void addTopups(Map<Long, List<Bill>> bills, List<TopupPerf> topups, Map<Long, Integer> pays, boolean showCommission) {
         Set<Long> here = new HashSet<>();
@@ -321,7 +323,8 @@ public class BarTeamRankService {
             Item it = item(BarPerfService.topupName(t), 1, t.principal(), t.principal(), pay, true, "充卡");
             List<Bill> mine = bills.computeIfAbsent(t.staffId(), k -> new ArrayList<>());
             Bill target = null;
-            if (t.tableNo() != null) {
+            // 撤回的不并进消费单（Gemini 0.6.4 验收 P1-3）：撤的是以前充的，并进去会塞到今天同一桌别人的单里
+            if (t.tableNo() != null && !t.undo()) {
                 for (Bill b : mine) {
                     if (KIND_ORDER.equals(b.getKind()) && t.tableNo().equals(b.getTableNo()) && Objects.equals(t.bizDate(), b.bizDate)
                             && (target == null || later(b.getAt(), target.getAt()))) {
@@ -330,7 +333,9 @@ public class BarTeamRankService {
                 }
             }
             if (target == null) {
-                String key = t.staffId() + "|" + (t.tableNo() == null ? "" : t.tableNo()) + "|" + (t.tableNo() == null ? "" : t.bizDate());
+                // 撤回的一笔自己一条（金额、提成是负数），不跟别的充值合在一起
+                String key = t.staffId() + "|" + (t.tableNo() == null ? "" : t.tableNo()) + "|" + (t.tableNo() == null ? "" : t.bizDate())
+                        + (t.undo() ? "|undo" + t.txnId() : "");
                 target = loose.get(key);
                 if (target == null) {
                     target = new Bill();
@@ -395,6 +400,9 @@ public class BarTeamRankService {
                         .in(BarOrderItemDO::getOrderId, ids).gt(BarOrderItemDO::getGiftQuantity, 0)
                         .orderByAsc(BarOrderItemDO::getId))
                 .forEach(i -> {
+                    // 已知的（Gemini 0.6.4 验收登记的 P2，这一版不改）：送了几份读的是单上现在的样子，不是结清那一刻的快照。
+                    // 历史的单后来被反结账、增删了赠送，那一天的销售业绩（折前）会跟着现在的样子变；实收业绩走结清快照，不受影响。
+                    // 以后要严格审计，再把赠送的份数记进结清记录（BarOrderSettleDO.Item）。
                     // 套餐里的杯不带钱，不算送
                     if (BarOrderItemDO.kindOf(i.getKind()) != BarOrderItemDO.KIND_IN_SET) {
                         o.gifts.computeIfAbsent(i.getOrderId(), k -> new ArrayList<>()).add(i);
@@ -425,7 +433,7 @@ public class BarTeamRankService {
         }
     }
 
-    /** 收款方式的中文（照母本的写法）：一种就写它，几种写"混合支付"，没收过钱是空串 */
+    /** 收款方式的中文：一种就写它，几种写"混合支付"，没收过钱是空串 */
     static String payText(Collection<Integer> methods) {
         Set<Integer> distinct = new LinkedHashSet<>();
         methods.forEach(m -> {
@@ -443,7 +451,8 @@ public class BarTeamRankService {
             case BarPaymentDO.METHOD_WECHAT -> "微信";
             case BarPaymentDO.METHOD_ALIPAY -> "支付宝";
             case BarPaymentDO.METHOD_CASH -> "现金";
-            case BarPaymentDO.METHOD_GROUPON -> "团购核销";
+            // 界面上叫"团购券"不叫"团购核销"（用户 2026-12-01 定：系统只记下这张券、不去平台核销，见 BarPayService 开头）
+            case BarPaymentDO.METHOD_GROUPON -> "团购券";
             case BarPaymentDO.METHOD_MEMBER -> "会员卡扣款";
             default -> "";
         };
@@ -561,7 +570,7 @@ public class BarTeamRankService {
         private String tableNo;
         /** 时间：单子是结清的时间，充卡那一条是最后一笔充值的时间 */
         private LocalDateTime at;
-        /** 怎么收的钱：微信、支付宝、现金、团购核销、混合支付、会员卡扣款；没收过钱是空串 */
+        /** 怎么收的钱：微信、支付宝、现金、团购券、混合支付、会员卡扣款；没收过钱是空串 */
         private String payText;
         /** 单上有客人扫码自己点的酒 */
         private Boolean selfOrder;

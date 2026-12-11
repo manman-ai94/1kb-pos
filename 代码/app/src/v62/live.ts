@@ -588,14 +588,16 @@ export async function loadTeamRank() {
   if (seq !== rankSeq || state.bossRange !== key) return
   ;(state as any).teamRank = {
     key, bookedTables: r.bookedTables || 0,
+    // 两个合计用后端算好的（钱只认后端的数，不在前端拿每个人的再加一遍）
+    totalAmt: yuan(r.totalAmount), totalSales: yuan(r.totalSales),
     staff: (r.staff || []).map((p) => ({
-      name: p.name, short: String(p.name || '').slice(-1), amt: yuan(p.amount), salesAmt: yuan(p.salesAmount), orders: p.orderCount || 0,
+      uid: p.userId, name: p.name, short: String(p.name || '').slice(-1), amt: yuan(p.amount), salesAmt: yuan(p.salesAmount), orders: p.orderCount || 0,
       topupAmt: yuan(p.topupAmount), books: p.bookedTables || 0,
       bills: (p.bills || []).map((b) => ({
         kind: b.kind, table: b.tableNo, time: b.at ? hhmm(b.at) : '', pay: b.payText || '', qr: !!b.selfOrder,
-        amt: yuan(b.amount), salesAmt: yuan(b.salesAmount), topupAmt: yuan(b.topupAmount), cardPaid: yuan(b.cardPaid), diffNote: b.note || '', comm: yuan(b.commission || 0),
+        amt: yuan(b.amount), salesAmt: yuan(b.salesAmount), topupAmt: yuan(b.topupAmount), cardPaid: yuan(b.cardPaid), diffNote: b.note || '', comm: b.commission == null ? null : yuan(b.commission),
         // 每行写的是折前的价（后端的 salesAmount；充卡那一行就是充的本金）；扣卡消费那一条写这一样扣了多少卡。提成：没有"看账和提成"权限的人后端回空，当 0
-        items: (b.items || []).map((i: any) => ({ name: i.name, qty: i.quantity, price: yuan(i.tag === '赠' ? 0 : b.kind === 'member_spend' ? (i.cardPaid != null ? i.cardPaid : i.salesAmount) : (i.salesAmount != null ? i.salesAmount : i.amount)), /* 送的那一行照母本写 ¥0 */ comm: yuan(i.commission || 0), isTopup: !!i.topup, tag: i.tag || '' })),
+        items: (b.items || []).map((i: any) => ({ name: i.name, qty: i.quantity, price: yuan(i.tag === '赠' ? 0 : b.kind === 'member_spend' ? (i.cardPaid != null ? i.cardPaid : i.salesAmount) : (i.salesAmount != null ? i.salesAmount : i.amount)), /* 送的那一行照母本写 ¥0 */ comm: i.commission == null ? null : yuan(i.commission), isTopup: !!i.topup, tag: i.tag || '' })),
       })),
     })),
   }

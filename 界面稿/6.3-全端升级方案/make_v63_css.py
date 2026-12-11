@@ -95,9 +95,12 @@ TUNING = '''
 /* 0.6.4 长屏（高 850 以上，iPhone Pro Max 932）：母本给脉搏卡封顶 265，再长的屏在它和底卡之间会空出一截。长屏把封顶放到 340 */
 .v62 .dev-tall .k63-pulse-card{max-height: 340px;}
 /* 0.6.4 全面屏底部安全区：底部导航、底部抽屉、自带按钮栏的面板，底下最少留 12，再让出 Home 横条 / 手势条 */
-.v62 .k64-nav-pad{padding-bottom: max(12px, env(safe-area-inset-bottom));}
-.v62 .k64-safe-b{padding-bottom: max(16px, calc(env(safe-area-inset-bottom) + 6px));}
-.v62 .sheet-up.pb-7, .v62 .sheet-up.pb-6{padding-bottom: max(28px, calc(env(safe-area-inset-bottom) + 14px));}
+/* 安全区有两个来源，取大的：env(safe-area-inset-bottom)，和 Shell.vue 用 getWindowInfo().safeArea 量出来的 --safe-b
+   （有的安卓手势条机型 env() 回 0、量出来的才对；--safe-b 最少是 12） */
+.v62 .k64-nav-pad{padding-bottom: max(var(--safe-b, 12px), env(safe-area-inset-bottom));}
+.v62 .k64-safe-b{padding-bottom: max(16px, calc(var(--safe-b, 12px) + 6px), calc(env(safe-area-inset-bottom) + 6px));}
+/* 底部抽屉：留白写在抽屉自己身上的（sheet-up.pb-7 / pb-6），和外层是 scroll-view、留白写在里面那一层的（k64-sheet-pad：开台、风控、跨桌赠酒） */
+.v62 .sheet-up.pb-7, .v62 .sheet-up.pb-6, .v62 .k64-sheet-pad{padding-bottom: max(28px, calc(var(--safe-b, 12px) + 14px), calc(env(safe-area-inset-bottom) + 14px));}
 /* 数字字体：Outfit 里只有数字、字母和几个符号，别的字（中文）落到后面的系统字体 */
 .v62 .font-mono-num, .v62 .font-display{font-family: "Outfit", -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Microsoft YaHei", sans-serif;}
 '''

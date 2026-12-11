@@ -319,21 +319,25 @@ public class BarPerfController {
         permService.requireSeeBooks();
         MonthVO sheet = monthSheet(month);
 
-        List<List<String>> head = heads("员工", "单数", "结清的业绩", "退款扣回的业绩", "反结账冲回的业绩", "业绩",
-                "按比例的提成", "指定酒款份数", "指定酒款的提成", "套餐份数", "套餐提成", "退款扣回的提成", "反结账冲回的提成", "提成", "备注");
+        // 0.6.4 多"充值业绩""充值提成"两列（Gemini 验收 P1-2），横着加减对得上：
+        // 结清的业绩 − 退款扣回的业绩 − 反结账冲回的业绩 + 充值业绩 = 业绩；
+        // 按比例的提成 + 指定酒款的提成 + 套餐提成 − 退款扣回的提成 − 反结账冲回的提成 + 充值提成 = 提成
+        List<List<String>> head = heads("员工", "单数", "结清的业绩", "退款扣回的业绩", "反结账冲回的业绩", "充值业绩", "业绩",
+                "按比例的提成", "指定酒款份数", "指定酒款的提成", "套餐份数", "套餐提成", "退款扣回的提成", "反结账冲回的提成", "充值提成",
+                "提成", "备注");
         List<List<Object>> rows = new ArrayList<>();
         for (LineVO l : sheet.getList()) {
             rows.add(Arrays.asList(l.getName(), l.getOrderCount(), yuan(l.getGrossAmount()), yuan(l.getRefundAmount()),
-                    yuan(l.getReopenAmount()), yuan(l.getAmount()), yuan(l.getRateCommission()), l.getFixedQuantity(),
+                    yuan(l.getReopenAmount()), yuan(l.getTopupAmount()), yuan(l.getAmount()), yuan(l.getRateCommission()), l.getFixedQuantity(),
                     yuan(l.getFixedCommission()), l.getSetQuantity(), yuan(l.getSetCommission()),
-                    yuan(l.getClawback()), yuan(l.getReopenCommission()), yuan(l.getCommission()),
+                    yuan(l.getClawback()), yuan(l.getReopenCommission()), yuan(l.getTopupCommission()), yuan(l.getCommission()),
                     Boolean.TRUE.equals(l.getOwner()) ? OWNER_REMARK : ""));
         }
         LineVO t = sheet.getTotal();
         rows.add(Arrays.asList("合计", "", yuan(t.getGrossAmount()), yuan(t.getRefundAmount()), yuan(t.getReopenAmount()),
-                yuan(t.getAmount()), yuan(t.getRateCommission()), t.getFixedQuantity(), yuan(t.getFixedCommission()),
+                yuan(t.getTopupAmount()), yuan(t.getAmount()), yuan(t.getRateCommission()), t.getFixedQuantity(), yuan(t.getFixedCommission()),
                 t.getSetQuantity(), yuan(t.getSetCommission()),
-                yuan(t.getClawback()), yuan(t.getReopenCommission()), yuan(t.getCommission()), ""));
+                yuan(t.getClawback()), yuan(t.getReopenCommission()), yuan(t.getTopupCommission()), yuan(t.getCommission()), ""));
 
         // 第二页：退款扣回、反结账冲回，一行一个人；反结账的原因写"反结账"
         List<List<String>> head2 = heads("时间", "桌号", "结清时间", "员工", "扣回的业绩", "扣回的提成", "原因");

@@ -63,7 +63,7 @@ if (!props.fake) {
 // #endif
 // 按屏幕分档：哪个端都分（网页版的对照页拿浏览器窗口当屏幕）
 try {
-  const w: any = uni.getSystemInfoSync()
+  const w: any = (uni as any).getWindowInfo ? (uni as any).getWindowInfo() : uni.getSystemInfoSync()
   frameCls = [w.windowWidth <= 375 ? 'dev-narrow' : '', w.windowHeight < 740 ? 'dev-compact' : '', w.windowHeight >= 850 ? 'dev-tall' : ''].filter(Boolean).join(' ')
 } catch (e) {}
 const hasNav = computed(() => ['dashboard', 'tables', 'orders', 'more'].includes(screen.value))

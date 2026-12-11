@@ -2510,7 +2510,9 @@ export interface TeamRankBill {
   /** order 消费（可含本桌充卡）、topup 没有对应消费单的充卡、member_spend 扣卡消费（不计业绩） */
   kind: 'order' | 'topup' | 'member_spend'
   orderId: number | null; tableNo: string; at: number; payText: string; selfOrder: boolean
-  amount: number; salesAmount: number; topupAmount: number; cardPaid: number; note: string; commission: number
+  amount: number; salesAmount: number; topupAmount: number; cardPaid: number; note: string
+  /** 没有"看账和提成"权限的人，后端回空（不是 0） */
+  commission: number | null
   items: TeamRankItem[]
 }
 export interface TeamRankStaff { userId: number; name: string; amount: number; salesAmount: number; orderCount: number; topupAmount: number; bookedTables: number; bills: TeamRankBill[] }

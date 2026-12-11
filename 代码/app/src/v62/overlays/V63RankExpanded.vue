@@ -6,11 +6,12 @@ defineOptions({ options: { virtualHost: true } })
 import { computed } from 'vue'
 import { fmt } from '../core'
 import { live } from '../live'
-import { v63RankUi, selectV63RankSeat, fmtComm } from '../logic/board63'
+import { v63RankUi, selectV63RankSeat, fmtComm, v63StaffKey } from '../logic/board63'
 
 const props = defineProps<{ p: any }>()
 const bills = computed<any[]>(() => props.p.bills || [])
-const activeIdx = computed(() => Math.min(v63RankUi().activeBillIdx[props.p.name] || 0, Math.max(0, bills.value.length - 1)))
+const key = computed(() => v63StaffKey(props.p))
+const activeIdx = computed(() => Math.min(v63RankUi().activeBillIdx[key.value] || 0, Math.max(0, bills.value.length - 1)))
 const b = computed<any>(() => bills.value[activeIdx.value] || {})
 const cardBill = (x: any) => x.kind === 'member_spend'
 const isCard = computed(() => cardBill(b.value))
@@ -22,7 +23,12 @@ const items = computed<any[]>(() => b.value.items || (live.on ? [] : [{
   price: b.value.salesAmt || b.value.cardPaid || b.value.amt,
   comm: isCard.value ? 0 : Math.round((b.value.amt || 0) * 0.08 * 10) / 10,
 }]))
+// 提成看不看得到：没有"看账和提成"权限的人后端回的是空，这时右边的提成列和下面的提成合计都不出（不能写成 ¥0，会让人以为提成规则坏了）
+const showComm = computed(() => !(live.on && (b.value.comm === null || items.value.some((it: any) => it.comm === null))))
 const totalComm = computed(() => (isCard.value ? 0 : live.on && b.value.comm != null ? b.value.comm : Math.round(items.value.reduce((s: number, it: any) => s + Number(it.comm || 0), 0) * 10) / 10))
+// 一行提成怎么写：扣卡消费写"不计"；有正有负（撤回充卡是负的）照实写；0 写 提 ¥0
+const commText = (it: any) => (isCard.value ? '不计' : '提 ' + fmtComm(it.comm))
+const commColor = (it: any) => (it.comm > 0 ? '#F08A9B' : it.comm < 0 ? '#9DA4B8' : '#63697B')
 </script>
 
 <template>
@@ -32,7 +38,7 @@ const totalComm = computed(() => (isCard.value ? 0 : live.on && b.value.comm != 
   <view v-else class="k63-tm-acc-box" data-qa="rank-expanded" @click.stop>
     <!-- 上排：纯桌号切换胶囊（充卡归入对应桌台明细） -->
     <view class="k63-tm-seat-row no-scrollbar">
-      <view v-for="(x, idx) in bills" :key="idx" class="k63-tm-seat-chip font-mono-num shrink-0" :class="chipCls(x, idx)" :data-qa="'rank-seat-' + idx" @click.stop="selectV63RankSeat(p.name, idx)">{{ cardBill(x) ? x.table + '·扣卡' : x.table }}</view>
+      <view v-for="(x, idx) in bills" :key="idx" class="k63-tm-seat-chip font-mono-num shrink-0" :class="chipCls(x, idx)" :data-qa="'rank-seat-' + idx" @click.stop="selectV63RankSeat(key, idx)">{{ cardBill(x) ? x.table + '·扣卡' : x.table }}</view>
     </view>
 
     <!-- 下方：当前选中桌号的商品、充卡、金额与提成详情 -->
@@ -50,15 +56,16 @@ const totalComm = computed(() => (isCard.value ? 0 : live.on && b.value.comm != 
           <text v-if="it.tag" class="k63-tm-tag font-mono-num shrink-0 whitespace-nowrap" :class="it.isTopup ? 'k63-tm-tag-topup' : 'k63-tm-tag-red'">{{ it.tag }}</text>
         </view>
         <view class="flex items-center gap-3 shrink-0 font-mono-num">
-          <text :style="'color:' + (it.isTopup ? '#F7B586' : '#D2D8E8') + ';'">{{ it.isTopup ? '+' + fmt(it.price) : (it.price ? fmt(it.price) : '¥0') }}</text>
-          <text class="text-[11px] min-w-[46px] text-right" :style="'color:' + (it.comm > 0 ? '#F08A9B' : '#63697B') + ';'">{{ isCard ? '不计' : (it.comm > 0 ? '提 ' + fmtComm(it.comm) : '提 ¥0') }}</text>
+          <!-- 充卡前面的加号只在正数时加：撤回充卡是负数，fmt 自己带减号，不能拼成"+−¥1,000" -->
+          <text :style="'color:' + (it.isTopup ? '#F7B586' : '#D2D8E8') + ';'">{{ it.isTopup ? (it.price >= 0 ? '+' : '') + fmt(it.price) : (it.price ? fmt(it.price) : '¥0') }}</text>
+          <text v-if="showComm" class="text-[11px] min-w-[46px] text-right" :style="'color:' + commColor(it) + ';'">{{ commText(it) }}</text>
         </view>
       </view>
     </view>
 
     <view class="k63-tm-det-foot font-mono-num">
-      <text class="text-[10.5px] text-[#8E95A8] truncate">{{ b.diffNote || (isCard ? '充卡时已计提成，本次不重复计' : '按实收计提成') }}</text>
-      <text class="shrink-0 font-medium" :style="'color:' + (totalComm > 0 ? '#F08A9B' : '#7D8498') + ';'">提成合计 {{ totalComm > 0 ? '+' : '' }}{{ fmtComm(totalComm) }}</text>
+      <text class="text-[10.5px] text-[#8E95A8] truncate">{{ b.diffNote || (isCard ? '充卡时已计提成，本次不重复计' : showComm ? '按实收计提成' : '') }}</text>
+      <text v-if="showComm" class="shrink-0 font-medium" :style="'color:' + (totalComm > 0 ? '#F08A9B' : '#7D8498') + ';'">提成合计 {{ totalComm > 0 ? '+' : '' }}{{ fmtComm(totalComm) }}</text>
     </view>
   </view>
 </template>

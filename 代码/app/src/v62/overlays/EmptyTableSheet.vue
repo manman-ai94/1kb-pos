@@ -20,7 +20,7 @@ import { todayStr } from '../live'
   <view v-if="t" class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
     <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @click="closeOverlay()"></view>
     <scroll-view scroll-y enhanced :show-scrollbar="false" class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] max-h-[85%] overflow-y-auto no-scrollbar">
-      <view class="p-5 pb-7 space-y-4">
+      <view class="k64-sheet-pad p-5 pb-7 space-y-4">
         <view class="flex items-center justify-between">
           <view>
             <text class="font-display text-lg font-semibold text-[#F3F4F8]">{{ t.id }} 开台</text> <text class="text-xs text-[#8E93A4] ml-2">{{ t.area }} · {{ t.seats }}座</text>

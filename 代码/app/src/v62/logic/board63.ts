@@ -162,7 +162,20 @@ export function v63BookedOf(p) {
 export function fmtComm(v) {
   const n = Number(v || 0)
   if (!n) return '¥0'
-  return '¥' + (Number.isInteger(n) ? n : n.toFixed(1))
+  const a = Math.abs(n)
+  // 负数（撤回充卡扣回去的提成）：减号放在 ¥ 前面
+  return (n < 0 ? '−' : '') + '¥' + (Number.isInteger(a) ? a : a.toFixed(1))
+}
+
+/** 排行里认一个人用什么：真数据用后端给的员工编号（同一家店可能有重名的），演示数据用名字 */
+export function v63StaffKey(p) {
+  return p && p.uid != null ? 'u' + p.uid : p ? p.name : ''
+}
+/** 这一段的两个合计：真数据读后端算好的，演示数据照母本把每个人的加起来 */
+export function v63TeamTotals(list) {
+  const rank = live.on && state.teamRank && state.teamRank.key === state.bossRange ? state.teamRank : null
+  if (rank && rank.totalAmt != null) return { amt: rank.totalAmt, sales: rank.totalSales }
+  return { amt: list.reduce((s, p) => s + p.amt, 0), sales: list.reduce((s, p) => s + p.salesAmt, 0) }
 }
 
 // 排行弹层里展开的是谁、每个人停在哪个桌号上（母本的 v63RankUi）
@@ -170,6 +183,7 @@ export function v63RankUi() {
   if (!tmp.rankUi) tmp.rankUi = { expandedStaff: null, activeBillIdx: {} }
   return tmp.rankUi
 }
+// name：认人的那个键（v63StaffKey），不一定是名字
 export function toggleV63RankStaff(name) {
   const ui2 = v63RankUi()
   ui2.expandedStaff = ui2.expandedStaff === name ? null : name
