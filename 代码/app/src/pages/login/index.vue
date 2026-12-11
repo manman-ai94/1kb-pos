@@ -55,7 +55,7 @@ const submit = async () => {
     const r = await login(form.username.trim(), form.password, needShop.value ? form.shopName.trim() : undefined)
     try { uni.setStorageSync('bar:lastUser', form.username.trim()) } catch (e) {}
     try { uni.removeStorageSync('bar:lastError') } catch (e) {} // 登录成功了：上一次的错不再挂在登录页底下
-    stopMotion() // 跳走之前先把传感器和动画停掉
+    mo.alive = false; stopMotion() // 跳走之前先把传感器和动画停掉，并且不许再被重新叫起来
     uni.reLaunch({ url: r.mustChangePassword ? '/pages/password/index?first=1' : HOME_URL })
   } catch (e) {
     const err = e as ApiError
@@ -157,7 +157,7 @@ function frame() {
     const ex = mo.measured ? mo.ex : W * 0.5
     const ey = mo.measured ? mo.ey : H * 0.25
     let ew = 238, eh = 115
-    if (W < 380 || H < 680) { ew = 190; eh = 92 }
+    if (H < 740) { ew = 190; eh = 92 } // 跟样式里 dev-compact（高不到 740）缩标志是同一个口径
     const rubyX = ex + ew * 0.302
     const rubyY = ey - 10 + eh * 0.042
     drawLogin63V2GyroAntigravity(ctxB, ctxF, W, H, ex, ey + 6, rubyX, rubyY, t, g.gx, g.gy)
@@ -180,16 +180,18 @@ function stopLoop() {
 }
 
 // 传感器。小程序、App：加速度计（不用用户授权）；网页版：浏览器的 deviceorientation，再加鼠标 / 手指位置兜底（母本的做法）
-const onAccel = (res: any) => { if (res) feedAccel(res.x, res.y, res.z) }
+const onAccel = (res: any) => { if (res && mo.sensing) feedAccel(res.x, res.y, res.z) }
 // #ifdef H5
 const onOri = (ev: any) => feedOrientation(ev.gamma, ev.beta)
 // #endif
+let accelBound = false
 function sensorsOn() {
   if (mo.sensing) return
   mo.sensing = true
   // #ifndef H5
   try {
-    uni.onAccelerometerChange(onAccel)
+    // 监听只挂一次：有的端没有 offAccelerometerChange，来回切前后台不能越挂越多。关着的时候回调自己不干活
+    if (!accelBound) { uni.onAccelerometerChange(onAccel); accelBound = true }
     uni.startAccelerometer({ interval: 'ui', fail: () => {} } as any)
   } catch (e) {}
   // #endif
@@ -201,7 +203,7 @@ function sensorsOff() {
   if (!mo.sensing) return
   mo.sensing = false
   // #ifndef H5
-  try { (uni as any).offAccelerometerChange(onAccel) } catch (e) {}
+  try { (uni as any).offAccelerometerChange(onAccel); accelBound = false } catch (e) {}
   try { uni.stopAccelerometer({ fail: () => {} } as any) } catch (e) {}
   // #endif
   // #ifdef H5
@@ -223,6 +225,7 @@ function resumeMotion() {
 
 // 小程序：量一下舞台在哪（星环的圆心要用）。多了"门店"一栏以后舞台会矮一点，要重量
 function measure() {
+  if (!mo.alive) return
   // #ifndef H5
   uni.createSelectorQuery().in(inst && inst.proxy).select('#lgWrap').boundingClientRect().select('#lgStage').boundingClientRect().exec((res: any) => {
     const wr = res && res[0], sr = res && res[1]

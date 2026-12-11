@@ -80,6 +80,9 @@ export interface ShopTableBody {
   minSpend?: number
 }
 export const createShopTable = (body: ShopTableBody) => request<number>('POST', '/bar/table/create', body)
+/** 取一款酒、一张桌现在的样子（整条回写之前先取最新的，免得把别人刚点的沽清、停用盖回去） */
+export const getShopProduct = (id: number) => request<any>('GET', '/bar/product/get', { id })
+export const getShopTable = (id: number) => request<any>('GET', '/bar/table/get', { id })
 export const updateShopTable = (body: ShopTableBody) => request<boolean>('PUT', '/bar/table/update', body)
 
 // ---------- 提成规则保存（只有店主）----------

@@ -7,7 +7,7 @@ import * as Api from '@/api/bar'
 import { me } from '@/utils/session'
 import { state, fmt, showToast } from '../core'
 import { fail, fen, live, whoNow, yuan } from './shared'
-import { refreshMenu, refreshTables } from './tables'
+import { refreshMenu, refreshStaff, refreshTables } from './tables'
 
 // ---------- 谁能看、谁能改 ----------
 /** 能不能进门店管理：店主或有"后台管理"的人（平台进店只读的不给） */
@@ -158,6 +158,7 @@ export async function shopCreateStaff(f: { name: string; account: string; mobile
     let pwd = ''
     try { const b: any = uid ? await Api.resetShopStaffPassword(uid) : ''; pwd = b && typeof b === 'object' ? b.tempPassword || b.password || '' : b ? String(b) : '' } catch (e) { pwd = '' }
     await loadShopStaff()
+    refreshStaff().catch(() => {})
     if (!pwd) showToast('账号建好了，临时密码没拿到：在名单里点他的"重置密码"', true)
     return { account, password: pwd }
   } catch (e) { fail(e); return null } finally { live.busy = false }
@@ -170,6 +171,7 @@ export async function shopToggleStaff(st: any) {
     await Api.setShopStaffStatus(st.id, st.active ? 1 : 0)
     showToast(st.active ? `已停用 ${st.name}（旧手机登录立即失效）` : `已恢复 ${st.name} 账号登录`, st.active)
     await loadShopStaff()
+    refreshStaff().catch(() => {})
   } catch (e) { fail(e) } finally { live.busy = false }
 }
 /** 重置密码：后端生成临时密码并回来。成了回这个密码（只交给弹层显示一次），没成回空串 */
@@ -206,7 +208,8 @@ export async function shopSaveDrink(f: { id?: number; name: string; price: any; 
   live.busy = true
   try {
     if (f.id) {
-      const old = (box().products.find((x: any) => x.id === f.id) || {})._raw
+      // 先取这款酒现在的样子再整条回写：打开弹层这段时间里吧台要是把它沽清了，不能拿旧的状态盖回去
+      const old = (await Api.getShopProduct(f.id).catch(() => null)) || (box().products.find((x: any) => x.id === f.id) || {})._raw
       if (!old) { showToast('这款酒已经不在酒单上了', true); return false }
       // 整条写回去：英文名、图、规格、口味、状态、排序都照原样带上，只换名称、售价、分类
       await Api.updateShopProduct({ id: old.id, categoryId: f.catId, name, price: fen(price), enName: old.enName || undefined, picUrl: old.picUrl || undefined, costPrice: old.costPrice == null ? undefined : old.costPrice, specs: old.specs || undefined, flavor: old.flavor || undefined, tone: old.tone || undefined, strength: old.strength || undefined, sweetness: old.sweetness || undefined, freshness: old.freshness || undefined, isNew: !!old.isNew, status: old.status, sort: old.sort || 0 })
@@ -230,7 +233,8 @@ export async function shopSaveTableMin(tableId: number, minYuan: any) {
   const v = Math.max(0, Number(minYuan) || 0)
   live.busy = true
   try {
-    const r = t._raw
+    // 先取这张桌现在的样子再整条回写（道理同改酒）
+    const r = (await Api.getShopTable(tableId).catch(() => null)) || t._raw
     await Api.updateShopTable({ id: r.id, areaId: r.areaId, no: r.no, seats: r.seats, status: r.status, minSpend: fen(v) })
     showToast(`${t.no} 低消已更新为 ${v > 0 ? fmt(v) : '无低消'}`)
     await loadShopTables()

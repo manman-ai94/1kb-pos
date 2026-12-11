@@ -41,6 +41,10 @@ async function del() {
         <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center" data-qa="shop-preset-close" @click="closeOverlay()">✕</view>
       </view>
       <view class="grid grid-cols-2 gap-2">
+        <view class="text-[10px] text-[#8E95A8]">充值本金（元）</view>
+        <view class="text-[10px] text-[#8E95A8]">赠送金额（元）</view>
+      </view>
+      <view class="grid grid-cols-2 gap-2">
         <input type="digit" :value="pri" placeholder="充值本金（元）" placeholder-style="color:#6A6E80" class="px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-sm text-[#F3F4F8]" data-qa="shop-preset-principal" @input="pri = val($event); delAsk = false" />
         <input type="digit" :value="gif" placeholder="赠送金额（元）" placeholder-style="color:#6A6E80" class="px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-sm text-[#F3F4F8]" data-qa="shop-preset-gift" @input="gif = val($event); delAsk = false" />
       </view>

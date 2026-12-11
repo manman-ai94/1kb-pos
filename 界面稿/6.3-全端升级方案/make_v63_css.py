@@ -94,6 +94,9 @@ TUNING = '''
 .v62 .k63-pulse-card{flex: 1 0 auto;}
 /* 0.6.4 长屏（高 850 以上，iPhone Pro Max 932）：母本给脉搏卡封顶 265，再长的屏在它和底卡之间会空出一截。长屏把封顶放到 340 */
 .v62 .dev-tall .k63-pulse-card{max-height: 340px;}
+/* 0.6.6（Gemini 验收）：母本的 dev-narrow 把登录页上下内边距也一起收了，窄而不矮的屏（安卓 361×804）按钮会沉到底。窄屏只收左右；又窄又矮的（SE）照母本不变 */
+.v62 .dev-narrow .k63-lg-wrap{padding-top: 0; padding-bottom: 62px;}
+.v62 .dev-narrow.dev-compact .k63-lg-wrap{padding-top: 0; padding-bottom: 14px;}
 /* 0.6.4 全面屏底部安全区：底部导航、底部抽屉、自带按钮栏的面板，底下最少留 12，再让出 Home 横条 / 手势条 */
 /* 安全区有两个来源，取大的：env(safe-area-inset-bottom)，和 Shell.vue 用 getWindowInfo().safeArea 量出来的 --safe-b
    （有的安卓手势条机型 env() 回 0、量出来的才对；--safe-b 最少是 12） */

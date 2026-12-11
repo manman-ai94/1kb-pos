@@ -148,7 +148,7 @@ async function topup() {
       <!-- 充值 -->
       <template v-else-if="picked || (searched && fullPhone)">
         <input v-if="!picked" :value="name" :maxlength="16" placeholder="称呼（如 林先生，可不填）" placeholder-style="color:#6A6E80" class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8]" data-qa="member-name" @input="name = val($event)" />
-        <view class="grid grid-cols-4 gap-2">
+        <view class="grid gap-2" :class="presets.length > 4 || presets.some((x) => x.gift > 0) ? 'grid-cols-3' : 'grid-cols-4'">
           <view v-for="p in presets" :key="p.principal" class="as-btn py-2 rounded-full font-mono-num text-[11px] text-center" :class="pri === p.principal ? 'btn-silver' : 'btn-dark'" :data-qa="'member-amt-' + p.principal" @click="pickPreset(p)">{{ p.gift > 0 ? p.principal + ' 送 ' + p.gift : p.principal }}</view>
         </view>
         <view class="grid grid-cols-2 gap-2">
