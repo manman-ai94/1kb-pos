@@ -7,7 +7,7 @@ defineOptions({ options: { virtualHost: true } })
 // 钱都以后端为准：余额是后端给的，充值、扣卡成功以后重新取一遍。
 import { computed, ref } from 'vue'
 import { state as coreState, fmt, closeOverlay } from '../core'
-import { live, memberSearch, memberTopupNow, memberPayNow } from '../live'
+import { live, memberSearch, memberTopupNow, memberPayNow, memberTxns, memberCanUndo, memberUndoNow, seatedTableNos } from '../live'
 
 // table：在哪一桌里打开的（结账页进来的带桌号，充值记到这一桌名下；看板、更多页进来的没有，算无桌散充）
 const props = defineProps<{ mode: string; due: number; table?: string }>()
@@ -18,6 +18,22 @@ const state = coreState as any
 // 这笔充值的业绩算给谁：默认是现在操作的人，可以改成别的员工（0.6.4：充值本金算业绩）
 const staff = ref<string>(state.currentStaff || '')
 const staffs = computed<string[]>(() => (state.staffList && state.staffList.length ? state.staffList : [state.currentStaff]).filter(Boolean))
+// 关联桌号：这笔充值记在哪一桌名下（排行的明细按桌号分）。空着是"吧台（无桌）"；从结账页进来的默认是当前那一桌，可以改
+const tableSel = ref<string>(props.table || '')
+const tableOpts = computed<string[]>(() => { const l = seatedTableNos(); return props.table && !l.includes(props.table) ? [props.table, ...l] : l })
+// 充值流水：点开才取。confirmId 是点了"撤回"、等着再点一下确认的那一笔
+const showTx = ref(false)
+const txns = ref<any[]>([])
+const confirmId = ref(0)
+const canUndo = computed(() => memberCanUndo())
+async function loadTx() { txns.value = picked.value ? await memberTxns(picked.value.id) : [] }
+async function toggleTx() { showTx.value = !showTx.value; confirmId.value = 0; if (showTx.value) await loadTx() }
+async function undo(t: any) {
+  const c = await memberUndoNow(t.id, picked.value.phone)
+  confirmId.value = 0
+  if (c) { picked.value = c; cards.value = [c] }
+  await loadTx()
+}
 const q = ref('')
 const cards = ref<any[]>([])
 const picked = ref<any>(null)
@@ -41,13 +57,14 @@ async function search() {
   cards.value = await memberSearch(k)
   searched.value = true
   picked.value = cards.value.length === 1 ? cards.value[0] : null
+  showTx.value = false; txns.value = []; confirmId.value = 0
   if (picked.value) name.value = picked.value.name || ''
 }
-function pick(c: any) { picked.value = c; q.value = c.phone; name.value = c.name || '' }
+function pick(c: any) { picked.value = c; q.value = c.phone; name.value = c.name || ''; showTx.value = false; txns.value = [] }
 async function topup() {
   const phone = picked.value ? picked.value.phone : q.value.trim()
-  const c = await memberTopupNow({ phone, name: name.value.trim(), principal: pri.value, gift: gif.value, method: method.value, staff: staff.value, table: props.table })
-  if (c) { picked.value = c; cards.value = [c]; amount.value = ''; gift.value = ''; if (props.mode === 'pay') mode.value = 'pay' }
+  const c = await memberTopupNow({ phone, name: name.value.trim(), principal: pri.value, gift: gif.value, method: method.value, staff: staff.value, table: tableSel.value })
+  if (c) { picked.value = c; cards.value = [c]; amount.value = ''; gift.value = ''; if (showTx.value) await loadTx(); if (props.mode === 'pay') mode.value = 'pay' }
 }
 </script>
 
@@ -85,7 +102,35 @@ async function topup() {
           <view class="font-mono-num text-lg font-medium silver-text">{{ fmt(picked.balance) }}</view>
         </view>
       </view>
-      <view v-else-if="searched && cards.length === 0" class="py-3 text-center text-xs text-[#8E93A4]">{{ paying ? '没有找到这张卡' : fullPhone ? '这个手机号还没有卡，充值即建卡' : '没有找到；建新卡请填完整的 11 位手机号' }}</view>
+      <view v-else-if="searched && cards.length === 0" class="py-3 text-center text-xs text-[#8E93A4]">
+        <text>{{ paying ? (fullPhone ? '这个手机号还没有卡' : '没有找到这张卡；要建新卡请填完整的 11 位手机号') : fullPhone ? '这个手机号还没有卡，充值即建卡' : '没有找到；建新卡请填完整的 11 位手机号' }}</text>
+        <!-- 结账时查不到卡：当场建卡充值，桌号带着（这笔充值的业绩和明细记在这一桌名下），充完自动回到扣卡 -->
+        <view v-if="paying && fullPhone" class="as-btn py-2.5 rounded-full btn-silver text-xs text-center" style="margin-top:12px" data-qa="member-create" @click="mode = 'manage'">建卡并充值 ›</view>
+      </view>
+
+      <!-- 充值流水：查到卡以后可以点开看；有退款和现金权限的人可以撤回（点两下：撤回 → 确认撤回） -->
+      <view v-if="picked && !paying" class="space-y-1.5" data-qa="member-tx-block">
+        <view class="flex items-center justify-between px-1 text-[10px]" data-qa="member-tx-toggle" @click="toggleTx()">
+          <text class="text-[#8E93A4]">充值流水</text>
+          <text class="text-[#CFD6E6]">{{ showTx ? '收起' : '查看 ›' }}</text>
+        </view>
+        <view v-if="showTx" class="rounded-xl bg-[#08080C] border border-white/[0.08] px-3 py-1" style="max-height:150px;overflow-y:auto;">
+          <view v-if="!txns.length" class="py-3 text-center text-[10px] text-[#6A6E80]">还没有充值记录</view>
+          <view v-for="t in txns" :key="t.id" class="py-2 border-b border-white/[0.05] flex items-center justify-between gap-2 text-[10.5px]" :data-qa="'member-tx-' + t.id">
+            <view class="min-w-0">
+              <view class="font-mono-num" :class="t.undo ? 'text-[#9DA4B8]' : t.undone ? 'text-[#6A6E80]' : 'text-[#F3F4F8]'">{{ t.undo ? '撤回 ' : '充值 ' }}{{ (t.principal >= 0 ? '+' : '') + fmt(t.principal) }}{{ t.gift ? ' · 送 ' + fmt(Math.abs(t.gift)) : '' }}{{ t.undone ? '（已撤回）' : '' }}</view>
+              <view class="text-[#6A6E80] truncate mt-0.5">{{ [t.at, t.method, t.staff ? '归 ' + t.staff : '', t.table ? t.table + ' 桌' : '吧台'].filter(Boolean).join(' · ') }}</view>
+            </view>
+            <template v-if="canUndo && !t.undo && !t.undone">
+              <view v-if="confirmId === t.id" class="flex items-center gap-1.5 shrink-0">
+                <view class="as-btn px-2.5 py-1 rounded-full btn-vapor text-[10px] text-center" data-qa="member-undo-yes" @click="undo(t)">确认撤回</view>
+                <view class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-center" data-qa="member-undo-no" @click="confirmId = 0">不撤</view>
+              </view>
+              <view v-else class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-[#E06478] text-center shrink-0" data-qa="member-undo" @click="confirmId = t.id">撤回</view>
+            </template>
+          </view>
+        </view>
+      </view>
 
       <!-- 扣卡 -->
       <template v-if="paying">
@@ -108,9 +153,17 @@ async function topup() {
         </view>
         <!-- 业绩归属：充值本金算这位员工的业绩（0.6.4） -->
         <view class="flex items-center gap-2" data-qa="member-staff-row">
-          <text class="text-[10px] text-[#8E93A4] shrink-0">业绩归属{{ table ? ' · ' + table + ' 桌' : '' }}</text>
+          <text class="text-[10px] text-[#8E93A4] shrink-0">业绩归属</text>
           <view class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
             <view v-for="n in staffs" :key="n" class="as-btn px-2.5 py-1 rounded-full text-[10px] text-center shrink-0" :class="staff === n ? 'btn-silver' : 'btn-dark'" @click="staff = n">{{ n }}</view>
+          </view>
+        </view>
+        <!-- 关联桌号：这笔充值记在哪一桌名下；不选就是吧台（无桌散充） -->
+        <view class="flex items-center gap-2" data-qa="member-table-row">
+          <text class="text-[10px] text-[#8E93A4] shrink-0">关联桌号</text>
+          <view class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            <view class="as-btn px-2.5 py-1 rounded-full text-[10px] text-center shrink-0" :class="tableSel === '' ? 'btn-silver' : 'btn-dark'" data-qa="member-table-none" @click="tableSel = ''">吧台（无桌）</view>
+            <view v-for="n in tableOpts" :key="n" class="as-btn px-2.5 py-1 rounded-full font-mono-num text-[10px] text-center shrink-0" :class="tableSel === n ? 'btn-silver' : 'btn-dark'" :data-qa="'member-table-' + n" @click="tableSel = n">{{ n }}</view>
           </view>
         </view>
         <view class="grid grid-cols-3 gap-2">

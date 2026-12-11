@@ -7,7 +7,7 @@ defineOptions({ options: { virtualHost: true } })
 import { computed } from 'vue'
 import { fmt, closeOverlay } from '../core'
 import { openTableDetail } from '../logic/tables'
-import { cashCallRows, canCash, confirmCashDrawerIn } from '../logic/tables63'
+import { cashCallRows, canCash, confirmCashDrawerIn, openCashBill } from '../logic/tables63'
 
 // openPendingCashSheet() 里拼 HTML 之前先算好的那两个
 const list = computed<any[]>(() => cashCallRows())
@@ -36,7 +36,7 @@ const isCashier = computed(() => canCash())
           <view class="font-mono-num text-lg font-medium text-[#FF8DA3]">{{ fmt(t.amount) }}</view>
         </view>
         <view v-if="isCashier" class="grid grid-cols-3 gap-2">
-          <view class="as-btn py-2.5 rounded-full btn-dark text-[11px] text-center" :data-qa="'cash-bill-' + t.key" @click="openTableDetail(t.tid)">看账单</view>
+          <view class="as-btn py-2.5 rounded-full btn-dark text-[11px] text-center" :data-qa="'cash-bill-' + t.key" @click="openCashBill(t)">看账单</view>
           <view class="as-btn col-span-2 py-2.5 rounded-full btn-vapor text-[11px] text-center" :data-qa="'cash-confirm-' + t.key" @click="confirmCashDrawerIn(t.key)">收到钞票 · 确认现金入箱</view>
         </view>
         <view v-else class="py-2 px-3 rounded-xl bg-white/[0.04] text-[11px] text-[#9DA4B8] text-center">等待吧台收银员 / 老板确认收现入箱…</view>

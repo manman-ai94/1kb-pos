@@ -26,6 +26,8 @@ const K = { tableByNo: {} as Record<string, any>, ordersByNo: {} as Record<strin
 // 这张桌现在说的是哪张单：正开着的那张桌看选中的子单，别的桌看第一张
 const ord = (tid: string) => { const l = K.ordersByNo[tid] || []; return (tid === state.activeTableId ? l[state.activeSubBillIdx] : null) || l[0] }
 const yuan = (fen: number | null | undefined) => Math.round(fen || 0) / 100
+// 今天的只写几点几分，不是今天的前面带几月几号
+const hhmmOn = (ms: number) => { const d = new Date(ms), n = new Date(); const t = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); return d.toDateString() === n.toDateString() ? t : `${d.getMonth() + 1}/${d.getDate()} ${t}` }
 const hhmm = (ms: number) => { const d = new Date(ms); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') }
 const errText = (e: any) => (e && (e.msg || e.message)) || '没做成，再试一次'
 const fail = (e: any) => { showToast(errText(e), true) }
@@ -638,6 +640,35 @@ export async function memberTopupNow(f: { phone: string; name: string; principal
     return c ? cardOf(c) : null
   } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) topupRid.done(); fail(e); return null } finally { live.busy = false }
 }
+// 充值流水（只列充值和撤回这两种，会员面板"充值流水"用）
+export async function memberTxns(cardId: number) {
+  try {
+    return (await Api.getMemberTxns(cardId)).filter((t) => t.type === 1 || t.type === 4).map((t) => ({
+      id: t.id, undo: t.type === 4, undone: !!t.undone, principal: yuan(t.principalDelta), gift: yuan(t.giftDelta), method: LABEL[t.payMethod as number] || '',
+      at: t.operatedAt ? hhmmOn(t.operatedAt) : '', staff: t.staffName || t.who || '', table: t.tableNo || '',
+    }))
+  } catch (e) { fail(e); return [] }
+}
+// 能不能撤回充值：跟后端一个口径——能经手现金，并且有退款权限
+export const memberCanUndo = () => (me.perms as any).canCash !== false && !!me.perms.canRefund
+const undoRid = ridKeeper()
+// 撤回一笔充值。成了回这张卡最新的样子（余额变了）；看板上的今日充值、业绩排行跟着重取
+export async function memberUndoNow(txnId: number, phone: string) {
+  if (live.busy) return null
+  live.busy = true
+  try {
+    await Api.memberTopupUndo(txnId, '前台撤回', undoRid.get()); undoRid.done()
+    const c = await Api.findMemberCard(phone)
+    if (state.role === 'boss') { refreshBoard().catch(() => {}); if ((state as any).teamRank) loadTeamRank().catch(() => {}) }
+    showToast('这笔充值已撤回，业绩和提成已冲回')
+    return c ? cardOf(c) : null
+  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) undoRid.done(); fail(e); return null } finally { live.busy = false }
+}
+// 现在在座的桌号（会员充值"关联桌号"的选项）
+export const seatedTableNos = () => state.tables.filter((t: any) => t.subBills && t.subBills.length && t.status !== 'empty' && t.status !== 'reserved' && t.status !== 'pending_clear').map((t: any) => t.id)
+// 这张单是这张桌上的第几张（待收现金"看账单"要切到对应的搭台子单）
+export const subIdxOfOrder = (tid: string, orderId: number) => Math.max(0, (K.ordersByNo[tid] || []).findIndex((o: any) => o.id === orderId))
+
 const memberRid = ridKeeper()
 export async function memberPayNow(cardId: number, amountYuan: number) {
   if (live.busy) return

@@ -63,7 +63,9 @@ export function v63PulseReadout(scrubRatio) {
   const d = v63Data()
   const base = v63ActiveBaseline(d)
   const baseShort = base ? base.short : ''
-  const idleHint = base ? `虚线：${baseShort}${state.bossRange === 'today' ? '同刻实收' : ''}` : ''
+  // 口径要写对：今日、昨日的点是到那一刻为止累计收了多少；本周的点是每一天各收多少，本月的点是每一周各收多少（不是累计）
+  const unit = state.bossRange === 'week' ? '单日实收' : state.bossRange === 'month' ? '单周实收' : ''
+  const idleHint = base ? `虚线：${baseShort}${state.bossRange === 'today' ? '同刻实收' : unit ? ' · ' + unit : ''}` : ''
   const pts = d.points || [], bVals = base && base.points ? base.points : []
   if (scrubRatio === null || scrubRatio === undefined || !pts.length) {
     return { text: '按住曲线滑动查实时', idle: true, down: false, hint: idleHint }
@@ -83,10 +85,10 @@ export function v63PulseReadout(scrubRatio) {
     return {
       text: `${label} ${fmt(rev)}（较${baseShort} ${sign}${fmt(Math.abs(diff))} · ${sign}${Math.abs(pct)}%）`,
       idle: false, down: diff < 0,
-      hint: `${baseShort}此时 ${fmt(bRev)}`
+      hint: `${baseShort}${state.bossRange === 'week' ? '当天' : state.bossRange === 'month' ? '当周' : '此时'} ${fmt(bRev)}`
     }
   }
-  return { text: `${label} 实收 ${fmt(rev)}`, idle: false, down: false, hint: idleHint }
+  return { text: `${label} ${unit || '实收'} ${fmt(rev)}`, idle: false, down: false, hint: idleHint }
 }
 
 /** 母本外壳上的"模拟实时进单"按钮（不在手机框里，对照页用 __v62.simulateV63LiveOrder() 调）：脉搏图终点弹一下、冒一个 +¥188 */

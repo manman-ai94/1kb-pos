@@ -46,7 +46,9 @@ const QR = [1,1,1,0,1,1,1, 1,0,1,1,1,0,1, 1,1,1,0,1,1,1, 0,1,0,1,0,1,0, 1,1,1,1,
         <view v-if="live.on && state.qrSetDue > 0" class="text-[11px] font-medium" style="color:#3A3E4A;" data-qa="staff-qr-set-note">不含团购 {{ fmt(state.qrSetDue) }}（交吧台核券）</view>
       </view>
 
-      <view class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center" data-qa="staff-qr-sim-paid" @click="simulateGuestQrSettle(t.id)">模拟客人已扫码付款（自动到账）</view>
+      <!-- 该收为 0：没有要扫码付的钱（只剩没核销的团购套餐，或者已经付清了），不出"模拟到账"，写明白 -->
+      <view v-if="live.on && state.qrDue === 0" class="w-full py-3 rounded-full btn-dark text-xs text-center text-[#9DA4B8]" data-qa="staff-qr-nothing">{{ state.qrSetDue > 0 ? '只剩团购套餐没核销 · 请交吧台核券' : '这张单现在没有要扫码付的钱' }}</view>
+      <view v-else class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center" data-qa="staff-qr-sim-paid" @click="simulateGuestQrSettle(t.id)">模拟客人已扫码付款（自动到账）</view>
 
       <view class="pt-1 border-t border-white/[0.06] flex items-center justify-between gap-2">
         <view class="text-[10.5px] text-[#8E93A4]">服务员无手工收现权限 · 现金交吧台</view>

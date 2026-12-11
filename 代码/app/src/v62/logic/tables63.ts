@@ -8,6 +8,7 @@
 // 要 live.ts 提供什么、state 上要多出哪些字段，写在 ../6.3-桌台数据约定.md。
 import * as L from '../live'
 import { live } from '../live'
+import { openTableDetail } from './tables'
 import { state, uid, fmt, showToast, openOverlay, closeOverlay, adjustRevenue, tableTotalSpend, tableUnpaidSpend } from '../core'
 
 // 真数据下调 live.ts 里的同名函数；live.ts 还没接上这一个时不报错、也不假做，只提示一句
@@ -57,7 +58,7 @@ export function cashCallTables() {
 // 待收现金面板和桌台页那一条红条上的每一行。演示数据下照母本按桌算（一桌一行、金额是这桌没付的）；
 // 真数据下一行是一张单（搭了台的各算各的），金额是后端算的该收多少（含低消补差），确认入箱也按这一行来
 export function cashCallRows() {
-  if (live.on) return (state.cashCalls || []).map(c => ({ key: c.key, tid: c.tid, name: c.tid + ' 桌' + (c.sub ? ' · 搭台 #' + c.sub : ''), staff: c.by, guests: c.guests, openedAt: c.openedAt, amount: c.amount }));
+  if (live.on) return (state.cashCalls || []).map(c => ({ key: c.key, orderId: c.orderId, tid: c.tid, name: c.tid + ' 桌' + (c.sub ? ' · 搭台 #' + c.sub : ''), staff: c.by, guests: c.guests, openedAt: c.openedAt, amount: c.amount }));
   return cashCallTables().map(t => ({ key: t.id, tid: t.id, name: t.id + ' 桌', staff: t.staff, guests: t.guests, openedAt: t.openedAt, amount: tableUnpaidSpend(t) }));
 }
 
@@ -100,6 +101,12 @@ export function requestCashierForCash(tid) {
   t.cashCall = true;
   closeOverlay();
   showToast(`已呼叫吧台收银处理 ${t.id} 现金买单（外场无手工收现权限）`, true);
+}
+
+// 待收现金面板点"看账单"：打开那张桌的详情，并切到呼吧台的那一张单（搭了台的桌子，不一定是主单）
+export function openCashBill(row) {
+  openTableDetail(row.tid);
+  if (live.on && row.orderId) { const f = (L as any).subIdxOfOrder; if (typeof f === 'function') state.activeSubBillIdx = f(row.tid, row.orderId); }
 }
 
 export function openPendingCashSheet() {
