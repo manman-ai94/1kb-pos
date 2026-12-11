@@ -531,6 +531,9 @@ public class BarOrderController {
         int kind = BarOrderItemDO.kindOf(item.getKind());
         vo.setKind(kind);
         vo.setCouponCount(kind == BarOrderItemDO.KIND_SET ? coupons.getOrDefault(item.getId(), 0) : null);
+        // 0.6.7 开台例送的那一行：单价 0、整行算送的；靠这两栏跟员工手动送的分开
+        vo.setOpenGift(Boolean.TRUE.equals(item.getOpenGift()));
+        vo.setGiftSource(Boolean.TRUE.equals(item.getOpenGift()) ? cn.iocoder.yudao.module.bar.service.BarOpenGiftService.SOURCE : null);
         return vo;
     }
 
@@ -1021,6 +1024,10 @@ public class BarOrderController {
         private Integer promoOff;
         /** 谁点的。客人自己扫码点的是空 */
         private Long orderedBy;
+        /** 0.6.7 开台例送的那一行（店里的规则送的）：单价 0、giftQuantity = quantity、金额 0 */
+        private Boolean openGift;
+        /** 0.6.7 送的来源：开台例送的那一行是"开台例送"，别的是空 */
+        private String giftSource;
     }
 
 }

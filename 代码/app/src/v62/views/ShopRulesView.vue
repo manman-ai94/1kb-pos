@@ -4,14 +4,16 @@ defineOptions({ options: { virtualHost: true } })
 // 0.6.6 手机管店 · 提成与会员充卡档位：照 6.3 母本 renderShopRulesView() 搬的。只有真数据下才有。
 // 跟母本不一样的地方：
 //   · 母本点一下加减号就算存了；真后端每存一次就是一版新规则，所以这里先在页面上调，调完点"保存提成比例"才存（只有店主有加减号和保存）。
-//   · 高毛利单品固定提成只看不改（母本也只是一张清单）；团购套餐的每份提成这一页不画，保存时原样带回后端。
-//   · 充卡档位后端只有本金和赠送，没有母本里"尝鲜档 / 最热卖"那个短标，标上写的是"第几档"。
+//   · 高毛利单品固定提成（0.6.7）店主能改：点一行改金额、行内删（再点一下确认）、"+ 新增"从酒单里挑。跟充卡档位一样在弹层里直接存（每存一次是一版新规则），
+//     不跟上面两个比例的"保存提成比例"搅在一起；存的时候比例用后端现在的数，页面上还没存的加减不带进去也不会被冲掉。
+//   · 团购套餐的每份提成这一页不画，保存时原样带回后端。
+//   · 充卡档位的短标（0.6.7）可以不填，没填的标上写"第几档"。
 //   · 没开通业绩提成、没开通会员储值的店，对应那一半写"未开通"。
 import { computed, ref, watch } from 'vue'
 import { state as coreState, fmt } from '../core'
-import { live, shopIsOwner, shopPerfOn, shopMemberOn, shopPresetReadable, shopSaveRates, bpPct } from '../live'
+import { live, shopIsOwner, shopPerfOn, shopMemberOn, shopPresetReadable, shopSaveRates, shopSetSpecial, bpPct } from '../live'
 import { yuan } from '../live/shared'
-import { openEditTopupTierModal } from '../logic/shop63'
+import { openEditTopupTierModal, openShopSpecialSheet } from '../logic/shop63'
 
 const state = coreState as any
 const shop = computed<any>(() => state.shop || {})
@@ -23,7 +25,8 @@ const presetOn = computed(() => shopPresetReadable())
 // 页面上正在调的两个比例（万分之几）。后端的数一回来就对齐
 const drink = ref(0)
 const topup = ref(0)
-watch(rule, (r) => { drink.value = (r && r.rateBp) || 0; topup.value = (r && r.topupRateBp) || 0 }, { immediate: true })
+// 只在后端的比例真变了才对齐：改固定提成会重取规则，那时页面上还没存的加减不能被冲掉
+watch(() => (rule.value ? (rule.value.rateBp || 0) + '/' + (rule.value.topupRateBp || 0) : ''), () => { const r = rule.value; drink.value = (r && r.rateBp) || 0; topup.value = (r && r.topupRateBp) || 0 }, { immediate: true })
 const dirty = computed(() => !!rule.value && (drink.value !== (rule.value.rateBp || 0) || topup.value !== (rule.value.topupRateBp || 0)))
 // 一次加减 1%；后端认 0 到 50%
 const clamp = (v: number) => Math.max(0, Math.min(5000, v))
@@ -33,6 +36,16 @@ function adjust(kind: string, delta: number) {
 }
 // 高毛利单品固定提成：酒单上删掉了的不列
 const specials = computed<any[]>(() => ((rule.value && rule.value.products) || []).filter((p: any) => !p.removed).map((p: any) => ({ id: p.productId, name: p.name, fixed: yuan(p.amount) })))
+// 行内删除：第一下记住是哪一款，再点一下才真删
+const delId = ref(0)
+async function delSpecial(sp: any) {
+  if (live.busy) return
+  if (delId.value !== sp.id) { delId.value = sp.id; return }
+  await shopSetSpecial(sp.id, null, `已去掉《${sp.name}》的固定提成`)
+  delId.value = 0
+}
+// 点一行改金额（sp 是空就是新增）。只有店主
+function editSpecial(sp: any) { if (!owner.value) return; delId.value = 0; openShopSpecialSheet(sp ? sp.id : 0) }
 const tiers = computed<any[]>(() => shop.value.presets || [])
 </script>
 
@@ -82,17 +95,22 @@ const tiers = computed<any[]>(() => shop.value.presets || [])
           <view v-if="perfOn && owner && dirty" class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center" data-qa="shop-rules-save" @click="!live.busy && shopSaveRates(drink, topup)">保存提成比例</view>
         </view>
 
-        <view v-if="perfOn && specials.length" class="space-y-2" data-qa="shop-rules-specials">
+        <view v-if="perfOn && rule && (specials.length || owner)" class="space-y-2" data-qa="shop-rules-specials">
           <view class="flex items-center justify-between px-1">
             <text class="text-[10.5px] text-[#8E95A8]">高毛利整瓶固定提成（优先于全店比例）</text>
-            <text class="text-[10px] text-[#CFD6E6]">{{ specials.length }} 款</text>
+            <text v-if="owner" class="text-[10.5px] k63-c-peach" data-qa="shop-special-add" @click="editSpecial(null)">+ 新增</text>
+            <text v-else class="text-[10px] text-[#CFD6E6]">{{ specials.length }} 款</text>
           </view>
-          <view class="k63-sm-card">
-            <view v-for="sp in specials" :key="sp.id" class="k63-sm-div-row">
-              <text class="text-[#EEF1F7]">{{ sp.name }}</text>
-              <text class="font-mono-num k63-c-rose">每瓶提 +{{ fmt(sp.fixed) }}</text>
+          <view v-if="specials.length" class="k63-sm-card">
+            <view v-for="sp in specials" :key="sp.id" class="k63-sm-div-row gap-2">
+              <view class="min-w-0 flex-1 flex items-center justify-between gap-2" :data-qa="'shop-special-' + sp.id" @click="editSpecial(sp)">
+                <text class="text-[#EEF1F7] truncate">{{ sp.name }}</text>
+                <text class="font-mono-num k63-c-rose shrink-0">每瓶提 +{{ fmt(sp.fixed) }}{{ owner ? ' ›' : '' }}</text>
+              </view>
+              <text v-if="owner" class="text-[10px] shrink-0" :class="delId === sp.id ? 'text-[#E5687D]' : 'text-[#8E95A8]'" :data-qa="'shop-special-del-' + sp.id" @click="delSpecial(sp)">{{ delId === sp.id ? '再点一下确认' : '删除' }}</text>
             </view>
           </view>
+          <view v-else class="k63-sm-card text-xs text-[#8E95A8]">还没有固定提成的酒</view>
         </view>
 
         <view v-if="!memberOn || presetOn" class="space-y-2" data-qa="shop-rules-presets">
@@ -104,7 +122,7 @@ const tiers = computed<any[]>(() => shop.value.presets || [])
           <view v-else class="grid grid-cols-2 gap-2">
             <view v-for="(tr, i) in tiers" :key="tr.principal" class="k63-sm-tier-card text-left space-y-1" :data-qa="'shop-preset-' + tr.principal" @click="owner && openEditTopupTierModal(i)">
               <view class="flex items-center justify-between">
-                <text class="k63-sm-tier-pill">第 {{ i + 1 }} 档</text>
+                <text class="k63-sm-tier-pill">{{ tr.tag || '第 ' + (i + 1) + ' 档' }}</text>
                 <text v-if="owner" class="text-[10px] text-[#8E95A8]">改 ›</text>
               </view>
               <view class="font-mono-num text-[16px] font-semibold text-[#F4F6FA]">充 {{ fmt(tr.principal) }}</view>

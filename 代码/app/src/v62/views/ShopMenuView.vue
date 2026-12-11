@@ -2,7 +2,7 @@
 // 小程序里组件外面会多一层壳，弹性排法传不进去；virtualHost 让这一层不存在（跟网页版一样）
 defineOptions({ options: { virtualHost: true } })
 // 0.6.6 手机管店 · 酒单与一键沽清：照 6.3 母本 renderShopMenuView() 搬的。只有真数据下才有。
-// 跟母本不一样的地方：分类是这家店自己的分类（母本写死四个）；"可存酒"的标不画（后端的酒品上没有这一栏）；
+// 跟母本不一样的地方：分类是这家店自己的分类（母本写死四个）；
 // 已下架的酒也列出来（写"已下架"，不出沽清按钮：后端不让对下架的酒点沽清）。
 import { computed, ref } from 'vue'
 import { state as coreState, fmt } from '../core'
@@ -46,6 +46,7 @@ const outCnt = computed(() => all.value.filter((x: any) => x.soldOut).length)
           <view class="min-w-0 flex-1" :data-qa="'shop-menu-edit-' + m.id" @click="openEditDrinkModal(m.id)">
             <view class="flex items-center gap-1.5">
               <text class="text-[13.5px] font-medium text-[#F4F6FA] truncate">{{ m.name }}</text>
+              <text v-if="m.canStore" class="k63-sm-perm k63-sm-perm-amber">可存酒</text>
               <text v-if="m.soldOut" class="k63-sm-perm k63-sm-perm-red">已沽清</text>
               <text v-if="m.off" class="k63-sm-perm">已下架</text>
             </view>

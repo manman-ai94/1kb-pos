@@ -98,6 +98,8 @@ public class BarCatalogService {
         validateCategoryExists(reqVO.getCategoryId());
         BarProductDO product = BeanUtils.toBean(reqVO, BarProductDO.class);
         product.setId(null);
+        // 0.6.7 是否可存酒：新增不传当 false（修改不传是空，updateById 不写空栏，就是不改）
+        product.setCanStore(Boolean.TRUE.equals(reqVO.getCanStore()));
         normalizeSpecs(product);
         productMapper.insert(product);
         return product.getId();

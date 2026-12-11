@@ -42,7 +42,9 @@ const renew = (who) => call('POST', '/system/auth/refresh-token', { tenantId: wh
 const staffList = async (who = A) => ok(await get(who, '/bar/staff/list'), '员工列表')
 const products = async (who = A) => ok(await get(who, '/bar/product/page', { pageNo: 1, pageSize: 100 }), '酒单').list
 const tableRow = async (id, who = A) => ok(await get(who, '/bar/table/list'), '桌台').find((t) => t.id === id)
-const presets = async (who = A) => ok(await get(who, '/bar/member/presets'), '充卡档位')
+// 0.6.7 起每档多回一个短标 tag（没有是空串，tests/v67-open-ready.test.mjs 守着）；这里只比本金和赠送
+const bare = (list) => list.map(({ principal, gift }) => ({ principal, gift }))
+const presets = async (who = A) => bare(ok(await get(who, '/bar/member/presets'), '充卡档位'))
 const savePresets = (who, list) => post(who, '/bar/member/presets-save', { presets: list })
 const items = async (orderId) => ok(await get(jie, '/bar/order/get', { id: orderId }), '取单').batches.flatMap((b) => b.items)
 const line = async (name) => ok(await get(A, '/bar/perf/board', { range: 'today' }), '提成排行').list.find((l) => l.name === name) || { topupAmount: 0, topupCommission: 0, commission: 0 }
@@ -367,7 +369,7 @@ test('⑩ 充卡快捷档位：两家店各是各的；第一次同时存也不�
   assert.equal(sql(`select count(*) from bar_member_preset where tenant_id = ${A.tenantId} and deleted = 0`)[0], '1')
   // 平台进店：能看、不能改
   const visitor = { token: ctx.root.token, tenantId: ctx.root.tenantId, headers: { 'visit-tenant-id': String(A.tenantId) } }
-  assert.deepEqual(ok(await get(visitor, '/bar/member/presets'), '平台进店看'), [{ principal: 66600, gift: 600 }])
+  assert.deepEqual(bare(ok(await get(visitor, '/bar/member/presets'), '平台进店看')), [{ principal: 66600, gift: 600 }])
   assert.notEqual((await savePresets(visitor, DEFAULT_PRESETS)).code, 0, '平台进店不能改')
   assert.deepEqual(await presets(), [{ principal: 66600, gift: 600 }])
   // 没开通会员的店

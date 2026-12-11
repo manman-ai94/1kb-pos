@@ -398,6 +398,8 @@ public class BarTeamRankService {
                 });
         itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
                         .in(BarOrderItemDO::getOrderId, ids).gt(BarOrderItemDO::getGiftQuantity, 0)
+                        // 0.6.7 开台例送的那一行不算谁送的（店里的规则送的，单价 0），不进销售业绩的明细
+                        .eq(BarOrderItemDO::getOpenGift, false)
                         .orderByAsc(BarOrderItemDO::getId))
                 .forEach(i -> {
                     // 已知的（Gemini 0.6.4 验收登记的 P2，这一版不改）：送了几份读的是单上现在的样子，不是结清那一刻的快照。

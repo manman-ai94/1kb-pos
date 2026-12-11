@@ -8,6 +8,7 @@ defineOptions({ options: { virtualHost: true } })
 import { computed, ref } from 'vue'
 import { state as coreState, closeOverlay } from '../core'
 import { live, shopSaveTableMin, shopAddTable } from '../live'
+import { openTablePosterSheet } from '../logic/shop63'
 
 const props = defineProps<{ mode: string; tableId: number }>()
 const state = coreState as any
@@ -65,6 +66,8 @@ async function add() {
       </view>
       <input type="digit" :value="minVal" placeholder="输入低消金额（0 为不设低消）" placeholder-style="color:#6A6E80" class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-sm text-[#F3F4F8]" data-qa="shop-table-min-input" @input="minVal = val($event)" />
       <view class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center" data-qa="shop-table-min-save" @click="saveMin()">保存 {{ t.no }} 低消设置</view>
+      <!-- 0.6.7 一桌一码：这张桌的桌贴码海报（开的是另一个弹层，这一个就关了） -->
+      <view class="as-btn w-full py-3 rounded-full btn-dark text-xs text-center" data-qa="shop-table-poster" @click="openTablePosterSheet(t.id)">生成桌贴码</view>
     </view>
   </view>
 </template>

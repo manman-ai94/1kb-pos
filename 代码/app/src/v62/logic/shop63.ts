@@ -38,3 +38,23 @@ export function openEditTopupTierModal(idx) {
   if (!L.shopIsOwner()) return showToast('充卡档位只有店主能改', true)
   openOverlay('ShopTierSheet', { idx: idx == null ? -1 : idx })
 }
+
+// 0.6.7 高毛利单品固定提成：productId 是 0 就是新增（从酒单里挑一款），带 id 是改这一款。只有店主
+export function openShopSpecialSheet(productId) {
+  if (!ok()) return
+  if (!L.shopIsOwner()) return showToast('提成规则只有店主能改', true)
+  openOverlay('ShopSpecialSheet', { productId: productId || 0 })
+}
+// 0.6.7 常用签单人：先开弹层，名单取回来自己跟着变
+export function openShopSignerSheet() {
+  if (!ok()) return
+  openOverlay('ShopSignerSheet', {})
+  L.loadShopSigners()
+}
+// 0.6.7 开台例送：弹层里的选项要照取回来的配置摆，所以取齐了再开
+export async function openShopOpenGiftSheet() {
+  if (!ok()) return
+  if (await L.loadShopOpenGift()) openOverlay('ShopOpenGiftSheet', {})
+}
+// 0.6.7 一桌一码：这张桌的桌贴码海报
+export function openTablePosterSheet(tableId) { if (ok()) openOverlay('ShopTablePosterSheet', { tableId }) }

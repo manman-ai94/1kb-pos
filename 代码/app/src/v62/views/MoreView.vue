@@ -8,7 +8,7 @@ import { state as coreState, fmt } from '../core'
 import { openShiftCloseModal, openAddExpenseModal } from '../logic/more'
 import { openExpenseDetailModal, openCreditTabsModal, openAuditModal, openClosingPosterModal } from '../logic/boss'
 import { openMemberSheet } from '../logic/member63'
-import { openShopScreen } from '../logic/shop63'
+import { openShopScreen, openShopSignerSheet, openShopOpenGiftSheet } from '../logic/shop63'
 import { shopCan, shopPerfOn, shopPresetReadable, bpPct, refreshShopHome } from '../live'
 
 const state = coreState as any
@@ -40,6 +40,9 @@ const rulesSub = computed(() => {
   if (shopPresetReadable() && (shop.value.presets || []).length) out.push((shop.value.presets || []).length + '档')
   return out.join(' · ')
 })
+// 0.6.7 宫格下面的两行：常用签单人几个、开台例送开没开
+const signerCnt = computed(() => (shop.value.signers || []).length)
+const giftSub = computed(() => { const g = shop.value.openGift; return g && g.enabled ? '已开：' + (g.productName || '') + ' ×' + g.quantity : '未开' })
 onMounted(() => { if (canShop.value) refreshShopHome() })
 </script>
 
@@ -103,6 +106,15 @@ onMounted(() => { if (canShop.value) refreshShopHome() })
             <view class="k63-sm-title">提成与充卡档</view>
             <view class="k63-sm-sub font-mono-num">{{ rulesSub }}</view>
           </view>
+        </view>
+        <!-- 0.6.7 宫格是母本定稿不动；常用签单人、开台例送母本没有，照这一页别的行的样子接在下面 -->
+        <view class="w-full p-3.5 rounded-2xl card-metal flex items-center justify-between text-xs" data-qa="more-shop-signers" @click="openShopSignerSheet()">
+          <text>常用签单人</text>
+          <text class="text-[#CFD6E6] font-mono-num">{{ signerCnt }} 人 ›</text>
+        </view>
+        <view class="w-full p-3.5 rounded-2xl card-metal flex items-center justify-between text-xs gap-2" data-qa="more-shop-opengift" @click="openShopOpenGiftSheet()">
+          <text class="shrink-0">开台例送</text>
+          <text class="text-[#CFD6E6] truncate min-w-0">{{ giftSub }} ›</text>
         </view>
       </view>
 

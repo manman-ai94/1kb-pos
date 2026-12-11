@@ -30,6 +30,7 @@ import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.*;
  *   数据库挑一个回滚，接口上的死锁重做（BarRetryOnDeadlock）再来一遍。所以一家店不会多出档位来。
  * - 读：能经手现金的人（跟看会员卡同一个口径，接口上拦），按本金从小到大。
  * - 只看本店：底座自动加店铺编号，别家店读不到、改不到。
+ * - 0.6.7 每档多一个短标（tag，"最划算"这种）：最多 6 个字，可以没有（读出来是空串）；默认四档都没有。
  */
 @Service
 public class BarMemberPresetService {
@@ -45,8 +46,14 @@ public class BarMemberPresetService {
     @Resource
     private BarMemberPresetMapper presetMapper;
 
-    /** 一档：本金、赠送，单位：分 */
-    public record Preset(int principal, int gift) {
+    /** 短标最多几个字 */
+    public static final int TAG_MAX = 6;
+
+    /** 一档：本金、赠送，单位：分；短标没有是空串 */
+    public record Preset(int principal, int gift, String tag) {
+        public Preset(int principal, int gift) {
+            this(principal, gift, "");
+        }
     }
 
     /** 这家店的档位，按本金从小到大。从没存过回默认四档 */
@@ -61,7 +68,7 @@ public class BarMemberPresetService {
             return list;
         }
         for (BarMemberPresetDO row : rows) {
-            list.add(new Preset(row.getPrincipal(), row.getGift()));
+            list.add(new Preset(row.getPrincipal(), row.getGift(), row.getTag() == null ? "" : row.getTag()));
         }
         return list;
     }
@@ -80,6 +87,11 @@ public class BarMemberPresetService {
             if (!seen.add(p.principal())) {
                 throw exception(MEMBER_PRESET_DUPLICATE);
             }
+            // 短标按"字"数（一个表情也算一个字），去掉首尾空格以后最多 6 个
+            String tag = p.tag() == null ? "" : p.tag().trim();
+            if (tag.codePointCount(0, tag.length()) > TAG_MAX) {
+                throw exception(MEMBER_PRESET_TAG_TOO_LONG);
+            }
         }
         // 先锁住这家店现有的几行（这次操作在数据库里做的第一件事），再整表替换
         List<BarMemberPresetDO> old = presetMapper.selectList(new LambdaQueryWrapperX<BarMemberPresetDO>().last("FOR UPDATE"));
@@ -92,6 +104,8 @@ public class BarMemberPresetService {
             BarMemberPresetDO row = new BarMemberPresetDO();
             row.setPrincipal(p.principal());
             row.setGift(p.gift());
+            String tag = p.tag() == null ? "" : p.tag().trim();
+            row.setTag(tag.isEmpty() ? null : tag);
             presetMapper.insert(row);
         }
     }

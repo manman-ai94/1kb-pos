@@ -25,6 +25,8 @@ public class BarProductRespVO {
     private Integer freshness;
     /** 6.2 置顶到客人酒单 */
     private Boolean featured;
+    /** 0.6.7 是否可存酒（只是标记） */
+    private Boolean canStore;
     private Boolean isNew;
     private Integer status;
     private Integer sort;

@@ -155,6 +155,8 @@ public class BarOrderService {
     private BarPayService payService;
     @Resource
     private TransactionTemplate transactionTemplate;
+    @Resource
+    private BarOpenGiftService openGiftService;
 
     // ========== 开台、撤台、清台 ==========
 
@@ -176,9 +178,18 @@ public class BarOrderService {
         return openOrder(tableId, guests, staffId, customerTail, customerName, null);
     }
 
-    /** 6.2 开台：再多一样低消（分，0 或不带是没有） */
+    /** 6.2 开台：再多一样低消（分，0 或不带是没有）。店员正式开台：命中"开台例送"的规则就送（0.6.7） */
     @Transactional(rollbackFor = Exception.class)
     public Long openOrder(Long tableId, Integer guests, Long staffId, String customerTail, String customerName, Integer minSpend) {
+        return open(tableId, guests, staffId, customerTail, customerName, minSpend, true);
+    }
+
+    /**
+     * 开台真正干活的地方。openGift：要不要过一下"开台例送"（店员正式开台要；客人扫码自己开的不要）。
+     * 例送只是挂在这里的一个钩子，规则和落明细都在 BarOpenGiftService；它送不送、送没送成都不碍开台
+     */
+    private Long open(Long tableId, Integer guests, Long staffId, String customerTail, String customerName, Integer minSpend,
+                      boolean openGift) {
         // 6.2 预订锁着的桌不能直接开台（到店、没收定金时，预订那边会先把锁放掉再来开）
         BarTableDO table = lockFreeTable(tableId);
         rejectOccupied(table, orderMapper.selectOne(BarOrderDO::getOpenKey, tableId));
@@ -212,7 +223,10 @@ public class BarOrderService {
             rejectOccupied(table, lockTableOrder(tableId));
             throw exception(TABLE_ALREADY_OPEN, table.getNo());
         }
-        shiftLock.hold("开台");
+        BarShiftLock.Held held = shiftLock.hold("开台");
+        if (openGift) {
+            openGiftService.onOpen(order, table, held);
+        }
         return order.getId();
     }
 
@@ -252,10 +266,13 @@ public class BarOrderService {
         return out;
     }
 
-    /** 6.2 客人扫码在空台上自己开的桌：1 位客人、没有负责员工，标成"客人自己开的"。返回单号 */
+    /**
+     * 6.2 客人扫码在空台上自己开的桌：1 位客人、没有负责员工，标成"客人自己开的"。返回单号。
+     * 不过"开台例送"（0.6.7：店员正式开台才送，认领时也不补，见 BarOpenGiftService）
+     */
     @Transactional(rollbackFor = Exception.class)
     public Long openSelf(Long tableId) {
-        Long id = openOrder(tableId, 1, null, null, null, null);
+        Long id = open(tableId, 1, null, null, null, null, false);
         orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>().eq(BarOrderDO::getId, id).set(BarOrderDO::getSelfOpened, true));
         return id;
     }
@@ -507,13 +524,18 @@ public class BarOrderService {
                 throw exception(SUB_BLOCKS, "撤台");
             }
             List<BarOrderBatchDO> batches = batchMapper.selectList(BarOrderBatchDO::getOrderId, id);
-            int live = batches.stream().mapToInt(BarOrderBatchDO::getItemCount).sum();
+            // 0.6.7 开台例送的那几份不拦撤台（客人没点别的就走了）：撤的时候随单清掉
+            List<BarOrderItemDO> openGifts = openGiftService.rowsOf(id);
+            int live = batches.stream().mapToInt(BarOrderBatchDO::getItemCount).sum() - BarOpenGiftService.liveQuantity(openGifts);
             if (live > 0 || order.getPaidAmount() - order.getRefundAmount() > 0) {
                 throw exception(ORDER_HAS_ITEMS);
             }
-            // 点过酒、全退掉又撤台的，交班单上算"整单作废"：有班就记在这一班；没班不开班（撤台不动钱）
+            openGiftService.clearOnCancel(openGifts, batches);
+            // 点过酒、全退掉又撤台的，交班单上算"整单作废"：有班就记在这一班；没班不开班（撤台不动钱）。
+            // 只有例送那一轮的不算点过酒
+            Set<Long> giftBatches = openGifts.stream().map(BarOrderItemDO::getBatchId).collect(Collectors.toSet());
             Long shiftId = null;
-            if (!batches.isEmpty()) {
+            if (batches.stream().anyMatch(b -> !giftBatches.contains(b.getId()))) {
                 BarShiftLock.Held held = shiftLock.holdIfOpen();
                 shiftId = held == null ? null : held.id();
             }

@@ -2,7 +2,7 @@
 // 小程序里组件外面会多一层壳，弹性排法传不进去；virtualHost 让这一层不存在（跟网页版一样）
 defineOptions({ options: { virtualHost: true } })
 // 0.6.6 手机管店 · 上新酒 / 改酒：照 6.3 母本 openEditDrinkModal() 搬的。drinkId 是 0 就是上新酒。
-// 跟母本不一样：分类是这家店自己的分类；"整瓶可存酒 / 单杯不可存"那个开关不画（后端的酒品上没有这一栏），售价那一格占整行。
+// 跟母本不一样：分类是这家店自己的分类；售价那一格占整行；"可存酒"母本是一个来回按的钮，这里是两个胶囊（0.6.7 后端的酒品上有了 canStore）。
 // 售价填的是元，提交时换成分；改价只影响以后新下的单（后端的规矩）。
 import { computed, ref } from 'vue'
 import { state as coreState, closeOverlay } from '../core'
@@ -15,10 +15,12 @@ const cats = computed<any[]>(() => (state.shop && state.shop.cats) || [])
 const name = ref(m.value ? m.value.name : '')
 const price = ref(m.value ? String(m.value.price) : '')
 const catId = ref<number>(m.value ? m.value.catId : cats.value.length ? cats.value[0].id : 0)
+// 0.6.7 可存酒：上新酒默认不可存
+const canStore = ref<boolean>(m.value ? !!m.value.canStore : false)
 const val = (e: any) => String(e.detail.value || '')
 async function save() {
   if (live.busy) return
-  if (await shopSaveDrink({ id: props.drinkId || undefined, name: name.value, price: price.value, catId: catId.value })) closeOverlay()
+  if (await shopSaveDrink({ id: props.drinkId || undefined, name: name.value, price: price.value, catId: catId.value, canStore: canStore.value })) closeOverlay()
 }
 </script>
 
@@ -34,6 +36,10 @@ async function save() {
       <input type="digit" :value="price" placeholder="售价（元）" placeholder-style="color:#6A6E80" class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-sm text-[#F3F4F8]" data-qa="shop-drink-price" @input="price = val($event)" />
       <view class="grid grid-cols-4 gap-1.5">
         <view v-for="c in cats" :key="c.id" class="as-btn py-2 rounded-full text-[10.5px] text-center" :class="c.id === catId ? 'btn-silver' : 'btn-dark'" :data-qa="'shop-drink-cat-' + c.id" @click="catId = c.id">{{ c.name }}</view>
+      </view>
+      <view class="grid grid-cols-2 gap-2">
+        <view class="as-btn py-2 rounded-full text-[11px] text-center" :class="canStore ? 'btn-silver' : 'btn-dark'" data-qa="shop-drink-store-yes" @click="canStore = true">整瓶可存酒</view>
+        <view class="as-btn py-2 rounded-full text-[11px] text-center" :class="!canStore ? 'btn-silver' : 'btn-dark'" data-qa="shop-drink-store-no" @click="canStore = false">不可存</view>
       </view>
       <view class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center" data-qa="shop-menu-save" @click="save()">{{ m ? '保存修改（同步点单页）' : '立即上架酒单' }}</view>
     </view>

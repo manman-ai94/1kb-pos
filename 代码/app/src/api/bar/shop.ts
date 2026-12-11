@@ -65,6 +65,8 @@ export interface ShopProductBody {
   /** 0 在售 1 沽清 2 下架 */
   status?: number
   sort?: number
+  /** 0.6.7 整瓶可存酒。修改是整条回写，这一栏也要带上 */
+  canStore?: boolean
 }
 export const createShopProduct = (body: ShopProductBody) => request<number>('POST', '/bar/product/create', body)
 export const updateShopProduct = (body: ShopProductBody) => request<boolean>('PUT', '/bar/product/update', body)
@@ -95,8 +97,22 @@ export const saveShopPerfRule = (body: { rateBp: number; topupRateBp?: number; p
 
 // ---------- 0.6.6 会员充卡快捷档位 ----------
 /** 一档：充多少本金、送多少，单位：分 */
-export interface MemberPreset { principal: number; gift: number }
+export interface MemberPreset { principal: number; gift: number; /** 0.6.7 短标（最多 6 个字，可空），如"最热卖" */ tag?: string | null }
 /** 充值面板上的快捷档位。能经手现金的人可读；店里没存过时后端回默认四档 */
 export const getMemberPresets = () => request<MemberPreset[]>('GET', '/bar/member/presets')
 /** 保存快捷档位（只有店主）：整表替换，1 到 6 档，本金不重复 */
 export const saveMemberPresets = (presets: MemberPreset[]) => request<boolean>('POST', '/bar/member/presets-save', { presets })
+
+// ---------- 0.6.7 常用签单人白名单 ----------
+export interface CreditSigner { id: number; name: string }
+/** 常用签单人名单（能收钱的人都能读）。跟 orders.ts 的 getCreditSigners（以前签过单的人名）不是一回事 */
+export const getSignerList = () => request<CreditSigner[]>('GET', '/bar/credit-signer/list')
+/** 加一个常用签单人（要后台管理）：1 到 16 个字、不重名、最多 50 个。回新的编号 */
+export const createSigner = (name: string) => request<number>('POST', '/bar/credit-signer/create', { name })
+export const deleteSigner = (id: number) => request<boolean>('POST', '/bar/credit-signer/delete', { id })
+
+// ---------- 0.6.7 开台例送 ----------
+/** 开台自动送的那一样。areaIds 空 = 全店，非空 = 只这些区域 */
+export interface OpenGift { enabled: boolean; productId: number | null; productName?: string | null; quantity: number; areaIds: number[] }
+export const getOpenGift = () => request<OpenGift>('GET', '/bar/open-gift/get')
+export const saveOpenGift = (body: { enabled: boolean; productId: number | null; quantity: number; areaIds: number[] }) => request<boolean>('POST', '/bar/open-gift/save', body)

@@ -90,6 +90,11 @@ public class BarOrderItemDO extends BaseDO {
     /** 6.2 跨桌赠酒：来自谁（"A1 桌"或者"神秘邻桌"）、附言。不是赠酒是空 */
     private String crossFrom;
     private String crossNote;
+    /**
+     * 0.6.7 开台例送的那一行（店里的规则送的，不是哪个员工送的）：单价 0、整行都算送的（giftQuantity = quantity），金额 0，
+     * 不写赠送记录（不占谁的赠送额度、不进赠送的统计）。照常出品。规矩见 BarOpenGiftService
+     */
+    private Boolean openGift;
 
     /** 明细是哪一种：空（刚 new 出来没设的、老记录）按单点算 */
     public static int kindOf(Integer kind) {

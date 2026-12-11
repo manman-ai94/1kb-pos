@@ -23,7 +23,7 @@ export const shopPresetReadable = () => shopMemberOn() && (me.perms as any).canC
 /** state.shop：门店管理这几页的数。换了账号整个重来 */
 function box() {
   if (!state.shop || state.shop.who !== whoNow()) {
-    state.shop = { who: whoNow(), staffs: [], positions: [], cats: [], products: [], areas: [], tables: [], rule: null, presets: [], staffReady: false, menuReady: false, tablesReady: false, rulesReady: false }
+    state.shop = { who: whoNow(), staffs: [], positions: [], cats: [], products: [], areas: [], tables: [], rule: null, presets: [], signers: [], openGift: null, staffReady: false, menuReady: false, tablesReady: false, rulesReady: false }
   }
   return state.shop
 }
@@ -58,7 +58,7 @@ function setMenu(cats: any[], products: any[]) {
   cats.forEach((c) => { catName[c.id] = c.name })
   s.cats = cats.map((c) => ({ id: c.id, name: c.name }))
   // status：0 在售 1 沽清 2 下架。_raw 留着后端原样的一条：改酒是整条写回去的，没改的各栏要原样带上
-  s.products = products.map((p) => ({ id: p.id, name: p.name, catId: p.categoryId, cat: catName[p.categoryId] || '', price: yuan(p.price), soldOut: p.status === 1, off: p.status === 2, _raw: p }))
+  s.products = products.map((p) => ({ id: p.id, name: p.name, catId: p.categoryId, cat: catName[p.categoryId] || '', price: yuan(p.price), soldOut: p.status === 1, off: p.status === 2, canStore: !!p.canStore, _raw: p }))
   s.menuReady = true
 }
 function setTables(areas: any[], tables: any[]) {
@@ -66,26 +66,29 @@ function setTables(areas: any[], tables: any[]) {
   const areaName: Record<number, string> = {}
   areas.forEach((a) => { areaName[a.id] = a.name })
   s.areas = areas.map((a) => ({ id: a.id, name: a.name }))
-  s.tables = tables.map((t) => ({ id: t.id, no: t.no, areaId: t.areaId, area: areaName[t.areaId] || '', seats: t.seats, minSpend: yuan(t.minSpend), off: t.status === 1, _raw: t }))
+  s.tables = tables.map((t) => ({ id: t.id, no: t.no, areaId: t.areaId, area: areaName[t.areaId] || '', seats: t.seats, minSpend: yuan(t.minSpend), off: t.status === 1, qrToken: t.qrToken || '', _raw: t }))
   s.tablesReady = true
 }
-const presetOf = (p: any) => ({ principal: yuan(p.principal), gift: yuan(p.gift) })
+const presetOf = (p: any) => ({ principal: yuan(p.principal), gift: yuan(p.gift), tag: p.tag ? String(p.tag) : '' })
 
 /** 进「更多」页时取一遍四块砖上的小字要的数（几人在职、几张低消桌、比例和档位）。取不到的那一块就空着，不弹提示 */
 export async function refreshShopHome() {
   if (!shopCan()) return
   const s = box()
-  const [staffs, positions, areas, tables, rule, presets] = await Promise.all([
+  const [staffs, positions, areas, tables, rule, presets, signers, gift] = await Promise.all([
     Api.getShopStaffs().catch(() => null), Api.getShopPositions().catch(() => null),
     Api.getAreas().catch(() => null), Api.getTables().catch(() => null),
     shopPerfOn() ? Api.getPerfRule().catch(() => null) : Promise.resolve(null),
     shopPresetReadable() ? Api.getMemberPresets().catch(() => null) : Promise.resolve(null),
+    Api.getSignerList().catch(() => null), Api.getOpenGift().catch(() => null),
   ])
   if (s !== state.shop) return // 等数的时候换了账号
   if (staffs && positions) setStaffs(staffs, positions)
   if (areas && tables) setTables(areas, tables)
   if (rule) s.rule = rule
   if (presets) s.presets = presets.map(presetOf)
+  if (signers) s.signers = signers.map(signerOf)
+  if (gift) s.openGift = giftOf(gift)
 }
 
 export async function loadShopStaff() {
@@ -119,6 +122,8 @@ export async function loadShopRules() {
     // 没开通的那一半不去取（界面上写"未开通"），不报错
     if (shopPerfOn()) s.rule = await Api.getPerfRule()
     if (shopPresetReadable()) s.presets = (await Api.getMemberPresets()).map(presetOf)
+    // 0.6.7 店主给酒设固定提成要从酒单里挑：酒单还没取过就取一遍
+    if (shopPerfOn() && shopIsOwner() && !s.menuReady) setMenu(await Api.getCategories(), await Api.getProducts())
   } catch (e) { fail(e) }
   s.rulesReady = true
 }
@@ -199,7 +204,7 @@ export async function shopToggleSoldOut(m: any) {
   } catch (e) { fail(e); loadShopMenu() } finally { live.busy = false }
 }
 /** 上新酒、改酒：名称、售价（元）、分类。改价只影响以后新下的单（后端的规矩）。成了回真 */
-export async function shopSaveDrink(f: { id?: number; name: string; price: any; catId: number }) {
+export async function shopSaveDrink(f: { id?: number; name: string; price: any; catId: number; canStore?: boolean }) {
   if (live.busy) return false
   const name = (f.name || '').trim(), price = Number(f.price)
   if (!name) { showToast('请填酒品名称', true); return false }
@@ -212,10 +217,10 @@ export async function shopSaveDrink(f: { id?: number; name: string; price: any; 
       const old = (await Api.getShopProduct(f.id).catch(() => null)) || (box().products.find((x: any) => x.id === f.id) || {})._raw
       if (!old) { showToast('这款酒已经不在酒单上了', true); return false }
       // 整条写回去：英文名、图、规格、口味、状态、排序都照原样带上，只换名称、售价、分类
-      await Api.updateShopProduct({ id: old.id, categoryId: f.catId, name, price: fen(price), enName: old.enName || undefined, picUrl: old.picUrl || undefined, costPrice: old.costPrice == null ? undefined : old.costPrice, specs: old.specs || undefined, flavor: old.flavor || undefined, tone: old.tone || undefined, strength: old.strength || undefined, sweetness: old.sweetness || undefined, freshness: old.freshness || undefined, isNew: !!old.isNew, status: old.status, sort: old.sort || 0 })
+      await Api.updateShopProduct({ id: old.id, categoryId: f.catId, name, price: fen(price), enName: old.enName || undefined, picUrl: old.picUrl || undefined, costPrice: old.costPrice == null ? undefined : old.costPrice, specs: old.specs || undefined, flavor: old.flavor || undefined, tone: old.tone || undefined, strength: old.strength || undefined, sweetness: old.sweetness || undefined, freshness: old.freshness || undefined, isNew: !!old.isNew, status: old.status, sort: old.sort || 0, canStore: f.canStore == null ? !!old.canStore : !!f.canStore })
       showToast(`已更新《${name}》售价 ${fmt(price)}`)
     } else {
-      await Api.createShopProduct({ categoryId: f.catId, name, price: fen(price) })
+      await Api.createShopProduct({ categoryId: f.catId, name, price: fen(price), canStore: !!f.canStore })
       showToast(`《${name}》已上架，点单页立即可点`)
     }
     await loadShopMenu()
@@ -279,20 +284,47 @@ export async function shopSaveRates(rateBp: number, topupRateBp: number) {
     return true
   } catch (e) { fail(e); return false } finally { live.busy = false }
 }
+/**
+ * 0.6.7 改一款酒的固定提成（只有店主）：amountYuan 是每瓶提多少元，传 null 是去掉这款的固定提成。
+ * 后端是整表替换、每存一次是一版新规则：先取最新的规则，只动这一款，两个比例、别的酒款、团购套餐原样带回。成了回真
+ */
+export async function shopSetSpecial(productId: number, amountYuan: any, okMsg: string) {
+  if (live.busy) return false
+  const del = amountYuan == null
+  const v = Number(amountYuan)
+  if (!productId) { showToast('请选一款酒', true); return false }
+  if (!del && (String(amountYuan).trim() === '' || !(v >= 0))) { showToast('请填每瓶提多少元', true); return false }
+  live.busy = true
+  try {
+    const r = (await Api.getPerfRule().catch(() => null)) || box().rule
+    if (!r) { showToast('提成规则没取到，再试一次', true); return false }
+    const products = (r.products || []).filter((p: any) => p.productId !== productId).map((p: any) => ({ productId: p.productId, amount: p.amount }))
+    if (!del) products.push({ productId, amount: fen(v) })
+    await Api.saveShopPerfRule({
+      rateBp: r.rateBp || 0, topupRateBp: r.topupRateBp || 0, products,
+      groupons: (r.groupons || []).map((g: any) => ({ grouponId: g.grouponId, amount: g.amount })),
+    })
+    showToast(okMsg)
+    await loadShopRules()
+    refreshMenu().catch(() => {})
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
+}
 /** 保存充卡快捷档位（元）：整表替换，1 到 6 档，本金不重复。只有店主。成了回真，充值面板下次打开就是新的 */
-export async function shopSavePresets(list: { principal: number; gift: number }[], okMsg: string) {
+export async function shopSavePresets(list: { principal: number; gift: number; tag?: string }[], okMsg: string) {
   if (live.busy) return false
   if (list.length < 1 || list.length > 6) { showToast('快捷档位 1 到 6 档', true); return false }
   const seen: Record<string, boolean> = {}
   for (const p of list) {
     if (!(p.principal >= 1)) { showToast('充值本金至少 1 元', true); return false }
     if (p.gift < 0) { showToast('赠送不能是负数', true); return false }
+    if ((p.tag || '').trim().length > 6) { showToast('短标最多 6 个字', true); return false }
     if (seen[String(fen(p.principal))]) { showToast('这个本金已经有一档了', true); return false }
     seen[String(fen(p.principal))] = true
   }
   live.busy = true
   try {
-    await Api.saveMemberPresets(list.map((p) => ({ principal: fen(p.principal), gift: fen(p.gift || 0) })))
+    await Api.saveMemberPresets(list.map((p) => ({ principal: fen(p.principal), gift: fen(p.gift || 0), tag: (p.tag || '').trim() })))
     showToast(okMsg)
     box().presets = (await Api.getMemberPresets()).map(presetOf)
     return true
@@ -305,4 +337,70 @@ export async function memberPresets() {
     const l = (await Api.getMemberPresets()).map(presetOf).filter((p) => p.principal > 0)
     return l.length ? l : PRESET_FALLBACK
   } catch (e) { return PRESET_FALLBACK }
+}
+
+// ---------- 5) 0.6.7 常用签单人白名单 ----------
+const signerOf = (x: any) => ({ id: x.id, name: x.name || '' })
+export async function loadShopSigners() {
+  if (!shopCan()) return
+  try { box().signers = (await Api.getSignerList()).map(signerOf) } catch (e) { fail(e) }
+}
+/** 加一个常用签单人：1 到 16 个字、不重名、最多 50 个（后端也拦）。成了回真 */
+export async function shopAddSigner(name: string) {
+  if (live.busy) return false
+  const n = (name || '').trim()
+  if (!n) { showToast('请填签单人称呼', true); return false }
+  if (n.length > 16) { showToast('称呼最多 16 个字', true); return false }
+  live.busy = true
+  try {
+    await Api.createSigner(n)
+    showToast(`已添加常用签单人：${n}`)
+    await loadShopSigners()
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
+}
+export async function shopDelSigner(s: any) {
+  if (live.busy || !s) return false
+  live.busy = true
+  try {
+    await Api.deleteSigner(s.id)
+    showToast(`已移除常用签单人：${s.name}`, true)
+    await loadShopSigners()
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
+}
+/** 签单挂账弹层用的常用签单人（能收钱的人都能读）。取不到（老后端、没权限、断网）就是空的，不弹提示 */
+export async function creditSignerChips() {
+  try { return (await Api.getSignerList()).map(signerOf).filter((x: any) => x.name) } catch (e) { return [] }
+}
+
+// ---------- 6) 0.6.7 开台例送 ----------
+const giftOf = (g: any) => ({ enabled: !!g.enabled, productId: g.productId || 0, productName: g.productName || '', quantity: g.quantity || 1, areaIds: (g.areaIds || []).slice() })
+/** 开弹层之前取齐：例送的配置、酒单（挑送哪一款）、区域（挑生效范围）。取到了回真 */
+export async function loadShopOpenGift() {
+  if (!shopCan()) return false
+  const s = box()
+  try {
+    const [g, cats, products, areas, tables] = await Promise.all([Api.getOpenGift(), Api.getCategories(), Api.getProducts(), Api.getAreas(), Api.getTables()])
+    if (s !== state.shop) return false
+    s.openGift = giftOf(g)
+    setMenu(cats, products)
+    setTables(areas, tables)
+    return true
+  } catch (e) { fail(e); return false }
+}
+/** 保存开台例送。开着的时候必须选了酒；数量 1 到 20；areaIds 空是全店。成了回真 */
+export async function shopSaveOpenGift(f: { enabled: boolean; productId: number; quantity: number; areaIds: number[] }) {
+  if (live.busy) return false
+  const q = Math.round(Number(f.quantity) || 0)
+  if (f.enabled && !f.productId) { showToast('请选例送的酒', true); return false }
+  if (!(q >= 1 && q <= 20)) { showToast('数量 1 到 20', true); return false }
+  live.busy = true
+  try {
+    await Api.saveOpenGift({ enabled: !!f.enabled, productId: f.productId || null, quantity: q, areaIds: f.areaIds || [] })
+    const p = box().products.find((x: any) => x.id === f.productId)
+    showToast(f.enabled ? `开台例送已开：${p ? p.name : ''} ×${q}` : '开台例送已关', !f.enabled)
+    box().openGift = giftOf(await Api.getOpenGift())
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
 }

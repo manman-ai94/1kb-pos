@@ -7,7 +7,7 @@ defineOptions({ options: { virtualHost: true } })
 // 钱都以后端为准：余额是后端给的，充值、扣卡成功以后重新取一遍。
 import { computed, onMounted, ref } from 'vue'
 import { state as coreState, fmt, closeOverlay } from '../core'
-import { live, memberSearch, memberTopupNow, memberPayNow, memberTxns, memberCanUndo, memberUndoNow, seatedTableNos, memberPresets } from '../live'
+import { live, memberSearch, memberTopupNow, memberPayNow, memberTxns, memberCanUndo, memberUndoNow, seatedTableNos, memberPresets, refreshTables } from '../live'
 
 // table：在哪一桌里打开的（结账页进来的带桌号，充值记到这一桌名下；看板、更多页进来的没有，算无桌散充）
 const props = defineProps<{ mode: string; due: number; table?: string }>()
@@ -44,7 +44,13 @@ const gift = ref('')
 const method = ref('wx')
 // 充值快捷档位（0.6.6）：打开面板时取店主在"门店管理 → 提成与充卡档"里配的（本金、赠送，元）；取不到就是原来这四个
 const presets = ref<any[]>([{ principal: 200, gift: 0 }, { principal: 500, gift: 0 }, { principal: 1000, gift: 0 }, { principal: 2000, gift: 0 }])
-onMounted(async () => { presets.value = await memberPresets() })
+onMounted(async () => {
+  // 0.6.7 打开时悄悄重取一遍桌台："关联桌号"里的在座桌要是最新的（取不到不提示）
+  if (live.on) { try { const p: any = refreshTables(); if (p && p.catch) p.catch(() => {}) } catch (e) {} }
+  presets.value = await memberPresets()
+})
+// 0.6.7 有一档带短标：按钮上把短标带出来，一行排两个才放得下（按钮不折行）
+const anyTag = computed(() => presets.value.some((x: any) => !!x.tag))
 // 点一档：本金填进去，这一档配的赠送也一起填进赠送框（防手抖输错赠送）；这一档不送就把赠送框清空
 function pickPreset(p: any) { amount.value = String(p.principal); gift.value = p.gift > 0 ? String(p.gift) : '' }
 const METHODS = [{ id: 'wx', label: '微信' }, { id: 'ali', label: '支付宝' }, { id: 'cash', label: '现金' }]
@@ -148,8 +154,8 @@ async function topup() {
       <!-- 充值 -->
       <template v-else-if="picked || (searched && fullPhone)">
         <input v-if="!picked" :value="name" :maxlength="16" placeholder="称呼（如 林先生，可不填）" placeholder-style="color:#6A6E80" class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8]" data-qa="member-name" @input="name = val($event)" />
-        <view class="grid gap-2" :class="presets.length > 4 || presets.some((x) => x.gift > 0) ? 'grid-cols-3' : 'grid-cols-4'">
-          <view v-for="p in presets" :key="p.principal" class="as-btn py-2 rounded-full font-mono-num text-[11px] text-center" :class="pri === p.principal ? 'btn-silver' : 'btn-dark'" :data-qa="'member-amt-' + p.principal" @click="pickPreset(p)">{{ p.gift > 0 ? p.principal + ' 送 ' + p.gift : p.principal }}</view>
+        <view class="grid gap-2" :class="anyTag ? 'grid-cols-2' : presets.length > 4 || presets.some((x) => x.gift > 0) ? 'grid-cols-3' : 'grid-cols-4'">
+          <view v-for="p in presets" :key="p.principal" class="as-btn py-2 px-2 rounded-full font-mono-num text-[11px] text-center truncate" :class="pri === p.principal ? 'btn-silver' : 'btn-dark'" :data-qa="'member-amt-' + p.principal" @click="pickPreset(p)">{{ (p.tag ? p.tag + ' · ' : '') + (p.gift > 0 ? p.principal + ' 送 ' + p.gift : p.principal) }}</view>
         </view>
         <view class="grid grid-cols-2 gap-2">
           <input type="digit" :value="amount" placeholder="充值本金（元）" placeholder-style="color:#6A6E80" class="px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-sm text-[#F3F4F8]" data-qa="member-amount" @input="amount = val($event)" />

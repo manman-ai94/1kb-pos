@@ -414,6 +414,7 @@ public interface ErrorCodeConstants {
     ErrorCode MEMBER_PRESET_COUNT_INVALID = new ErrorCode(1_100_041_012, "充卡档位要 1 到 6 档");
     ErrorCode MEMBER_PRESET_AMOUNT_INVALID = new ErrorCode(1_100_041_013, "档位金额不对：本金 1 元到 10 万元，赠送不超过 10 万元");
     ErrorCode MEMBER_PRESET_DUPLICATE = new ErrorCode(1_100_041_014, "有两档本金一样，改掉一档");
+    ErrorCode MEMBER_PRESET_TAG_TOO_LONG = new ErrorCode(1_100_041_015, "短标最多 6 个字");
 
     // ========== 0.6.0 存酒到期唤醒 1_100_042_xxx ==========
     ErrorCode WAKE_CHANNEL_INVALID = new ErrorCode(1_100_042_001, "联系方式不对");
@@ -428,5 +429,20 @@ public interface ErrorCodeConstants {
     ErrorCode CASH_CALL_NOTHING = new ErrorCode(1_100_043_002, "这张单现在没有要收的钱");
     ErrorCode CASH_CALL_NOT_EXISTS = new ErrorCode(1_100_043_003, "没有这一条待收现金");
     ErrorCode CASH_CALL_DONE = new ErrorCode(1_100_043_004, "这一条已经处理过了，刷新后再看");
+
+    // ========== 0.6.7 常用签单人白名单 1_100_044_xxx ==========
+    ErrorCode CREDIT_SIGNER_NAME_INVALID = new ErrorCode(1_100_044_001, "签单人的名字填 1 到 16 个字");
+    ErrorCode CREDIT_SIGNER_DUPLICATE = new ErrorCode(1_100_044_002, "名单里已经有「{}」了");
+    ErrorCode CREDIT_SIGNER_TOO_MANY = new ErrorCode(1_100_044_003, "常用签单人最多 50 个，先删掉不用的");
+    ErrorCode CREDIT_SIGNER_NOT_EXISTS = new ErrorCode(1_100_044_004, "名单里没有这个人，刷新后再看");
+
+    // ========== 0.6.7 开台例送 1_100_045_xxx ==========
+    ErrorCode OPEN_GIFT_PRODUCT_EMPTY = new ErrorCode(1_100_045_001, "请选开台送哪款酒");
+    ErrorCode OPEN_GIFT_PRODUCT_INVALID = new ErrorCode(1_100_045_002, "这款酒不在售（沽清、下架或者删了），换一款");
+    ErrorCode OPEN_GIFT_QUANTITY_INVALID = new ErrorCode(1_100_045_003, "例送数量填 1 到 20");
+    ErrorCode OPEN_GIFT_AREA_INVALID = new ErrorCode(1_100_045_004, "有的区域不存在了，刷新后重新选");
+
+    // ========== 0.6.7 AI 经营副驾 1_100_046_xxx ==========
+    ErrorCode AI_QUESTION_EMPTY = new ErrorCode(1_100_046_001, "请输入要问的问题（最多 100 个字）");
 
 }

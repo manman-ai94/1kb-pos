@@ -134,6 +134,7 @@ public class BarMemberController {
             PresetVO vo = new PresetVO();
             vo.setPrincipal(p.principal());
             vo.setGift(p.gift());
+            vo.setTag(p.tag() == null ? "" : p.tag());
             return vo;
         }).toList());
     }
@@ -146,7 +147,7 @@ public class BarMemberController {
         // 没填的本金、赠送当成 -1：服务里按"金额不对"报
         presetService.save(reqVO.getPresets().stream()
                 .map(p -> new BarMemberPresetService.Preset(p == null || p.getPrincipal() == null ? -1 : p.getPrincipal(),
-                        p == null || p.getGift() == null ? -1 : p.getGift()))
+                        p == null || p.getGift() == null ? -1 : p.getGift(), p == null ? null : p.getTag()))
                 .toList());
         return success(true);
     }
@@ -227,6 +228,8 @@ public class BarMemberController {
     public static class PresetVO {
         private Integer principal;
         private Integer gift;
+        /** 0.6.7 短标，最多 6 个字。读：没有是空串；存：可不传 */
+        private String tag;
     }
 
     @Data

@@ -56,6 +56,8 @@ public class BarProductDO extends BaseDO {
     private Boolean isNew;
     /** 6.2 置顶到客人酒单（主理人推荐） */
     private Boolean featured;
+    /** 0.6.7 是否可存酒：只是酒单上的一个标记，存酒流程不看它 */
+    private Boolean canStore;
     /** 状态：0 在售 1 沽清 2 下架 */
     private Integer status;
     /** 排序，小的在前 */

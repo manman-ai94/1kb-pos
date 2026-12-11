@@ -18,4 +18,6 @@ public class BarMemberPresetDO extends BaseDO {
     private Integer principal;
     /** 赠送，单位：分 */
     private Integer gift;
+    /** 0.6.7 短标（"最划算"这种），最多 6 个字；没有是空 */
+    private String tag;
 }
