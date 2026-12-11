@@ -48,6 +48,8 @@ function centerText(ctx: any, text: string, y: number, size: number, weight: str
   ctx.fillText(text, W / 2, y)
 }
 
+// 二维码真画出来了才算画好：没有桌码、编码出错时白块里只有报错的字，这种图不许存进相册
+let drawOk = false
 function draw(canvas: any) {
   canvas.width = W; canvas.height = H
   const ctx = canvas.getContext('2d')
@@ -116,6 +118,7 @@ function draw(canvas: any) {
     } catch (e) { failText = '二维码生成失败' }
   }
   if (failText) centerText(ctx, failText, BY + BS / 2 + 14, 40, '400', '#3A3D48', BS - 80)
+  drawOk = !failText
 
   // 5) 引导文案、落款、体验码的说明
   centerText(ctx, '微信扫一扫 · 点酒买单', 1408, 54, '500', '#F4F6FA', 900)
@@ -132,7 +135,7 @@ function mount() {
   canvas.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;display:block;border-radius:10px;'
   wrapEl.appendChild(canvas)
   cvs = canvas
-  try { draw(canvas); ready.value = true } catch (e) { showToast('海报没画出来，再试一次', true) }
+  try { draw(canvas); ready.value = drawOk } catch (e) { showToast('海报没画出来，再试一次', true) }
   // #endif
   // #ifndef H5
   // 小程序：拿画布节点。组件用了 virtualHost，个别基础库头一下查不到，多试几次
@@ -143,7 +146,7 @@ function mount() {
       if (!alive || cvs) return
       if (res && res.node) {
         cvs = res.node
-        try { draw(cvs); ready.value = true } catch (e) { showToast('海报没画出来，再试一次', true) }
+        try { draw(cvs); ready.value = drawOk } catch (e) { showToast('海报没画出来，再试一次', true) }
       } else if (++tries < 12) setTimeout(grab, 120)
     }).exec()
   }

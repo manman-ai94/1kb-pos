@@ -455,6 +455,28 @@ test('两家店各算各的：B 店的简报和问数里没有 A 店的数', asy
   assert.deepEqual([(await ask('今天实收多少')).amount, (await ask('还有多少签单没收')).amount], [REV, GT + NG])
 })
 
+test('本班里有会员卡扣卡消费：问本班实收不含扣卡，几行加起来等于实收，话里写"不算实收"', async () => {
+  const card = ok(await get(jie, '/bar/member/find', { phone: '13800006711' }), '找卡')
+  const id = await open(jie); await place(id, p.ng, 1)
+  ok(await post(jie, '/bar/member/pay', { orderId: id, cardId: card.id, amount: NG, clearTable: true, requestId: rid() }), '会员卡扣 78')
+  const rep = ok(await get(A, '/bar/shift/current'), '当前班').report
+  assert.deepEqual([rep.received, rep.member, rep.orderCount], [REV, NG, 5], '交班单：实收不含扣卡的 78，单数多 1')
+  for (const q of ['本班实收多少', '今天实收多少']) {
+    const a = await ask(q)
+    assert.deepEqual([a.intent, a.ok, a.amount, a.count], ['revenue', true, REV, 5], q)
+    assert.equal(rows(a).reduce((s, r) => s + r[1], 0), a.amount, q + '：几行加起来等于实收')
+    assert.deepEqual(rows(a), [['微信', GT], ['支付宝', GT * 3], ['现金', NG * 2 + GT]], q + '：没有会员卡扣款那一行')
+    assert.equal(a.answer, (q.startsWith('本班') ? '本班' : '今天') + '实收 ¥496，结了 5 单（另有会员卡扣款 ¥78，不算实收）。', q)
+    assert.ok(!a.answer.includes('含会员卡扣款'), q)
+  }
+  assert.equal((await pulse()).rev, REV, '看板上的实收也不含扣卡')
+  // 顺带：别的几类，几行加起来也都等于那个数
+  for (const q of ['今天充了多少会员卡', '本班赠了多少钱酒', '本班应有多少现金', '还有多少签单没收', '今晚订了哪几桌']) {
+    const a = await ask(q)
+    assert.equal(rows(a).reduce((s, r) => s + r[1], 0), a.amount, q + '：几行加起来等于那个数')
+  }
+})
+
 test('盲盘交班以后：待验收 1 张；没有开着的班，本班的数是 null，问本班的事如实说', async () => {
   const cur = ok(await get(A, '/bar/shift/current'), '当前班')
   ok(await post(jie, '/bar/shift/blind-close', { shiftId: cur.id, cashCounted: 0 }), '盲盘交班')
@@ -468,7 +490,22 @@ test('盲盘交班以后：待验收 1 张；没有开着的班，本班的数�
   a = await ask('本班赠了多少钱酒')
   assert.deepEqual([a.intent, a.ok, a.amount, a.count, a.range.label, a.answer], ['gifts', true, GT + NG, 2, '今天', '现在没有开着的班，按今天算：今天手动赠送 2 份，按原价 ¥146。'])
   a = await ask('本班实收多少')
-  assert.deepEqual([a.intent, a.amount, a.range.label, a.answer], ['revenue', REV, '今天', '现在没有开着的班，按今天算：今天实收 ¥496，结了 4 单。'])
+  assert.deepEqual([a.intent, a.amount, a.range.label, a.answer], ['revenue', REV, '今天', '现在没有开着的班，按今天算：今天实收 ¥496，结了 5 单（另有会员卡扣款 ¥78，不算实收）。'])
   ok(await post(A, '/bar/shift/accept', { shiftId: cur.id }), '店主验收')
   assert.deepEqual((await brief()).todos.shiftsToVerify, { count: 0 })
+})
+
+test('赠酒额度只算在职、不是店主的员工：停用一个有额度的人，额度少掉他那一份；启用了又回来', async () => {
+  const g0 = (await brief()).leaks.gifts
+  assert.deepEqual([g0.usedAmount, g0.capAmount, g0.cappedStaff, g0.uncappedStaff, g0.ratio], [GT + NG, 80000, 2, 1, 0.1825], '阿杰 500 + 林夕 300；店主不在里面')
+  ok(await post(A, '/bar/staff/status', { userId: xi.id, status: 1 }), '停用林夕（额度 300）')
+  const g1 = (await brief()).leaks.gifts
+  assert.deepEqual([g1.usedAmount, g1.capAmount, g1.cappedStaff, g1.uncappedStaff, g1.ratio], [GT + NG, 50000, 1, 1, 0.292], '只剩阿杰的 500')
+  ok(await post(A, '/bar/staff/status', { userId: boss.id, status: 1 }), '停用店长（能送、不限额）')
+  assert.deepEqual([(await brief()).leaks.gifts.capAmount, (await brief()).leaks.gifts.uncappedStaff], [50000, 0])
+  ok(await post(A, '/bar/staff/status', { userId: jie.id, status: 1 }), '阿杰也停用')
+  const g2 = (await brief()).leaks.gifts
+  assert.deepEqual([g2.capAmount, g2.ratio, g2.cappedStaff, g2.reason], [null, null, 0, '没有岗位设每班赠送上限，算不出占比'], '在职的人里没人设上限：回 null，不拿 0 充数')
+  for (const who of [xi, jie, boss]) ok(await post(A, '/bar/staff/status', { userId: who.id, status: 0 }), '启用')
+  assert.deepEqual([(await brief()).leaks.gifts.capAmount, (await brief()).leaks.gifts.cappedStaff], [80000, 2])
 })

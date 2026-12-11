@@ -67,6 +67,8 @@ public interface ErrorCodeConstants {
     ErrorCode PAY_FAKE_DISABLED = new ErrorCode(1_100_005_008, "这里不能模拟支付");
     ErrorCode PAY_NOT_SETTLED = new ErrorCode(1_100_005_009, "还差 {} 元没收");
     ErrorCode PAY_OVERPAID = new ErrorCode(1_100_005_010, "多收了 {} 元，先退款");
+    // 0.6.7：只有开台例送、没点酒没收钱的单不能结成一张 0 元的正式单
+    ErrorCode PAY_SETTLE_ONLY_OPEN_GIFT = new ErrorCode(1_100_005_060, "这张单还没点酒，不用结账：直接撤台");
     /**
      * 手动改折扣要替换单上的预设优惠，先确认（整改 D）。商家端认这个编号，把按钮变成"确认换"，再点带 confirmReplace。
      * 比如"替换「满 300 减 30」 · 应收 ¥290"

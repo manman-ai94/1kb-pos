@@ -22,6 +22,7 @@ const WX = 1, CASH = 3
 const FORBIDDEN = 403
 const PRESET_TAG = 1100041015
 const SIGNER_NAME = 1100044001, SIGNER_DUP = 1100044002, SIGNER_MANY = 1100044003, SIGNER_GONE = 1100044004
+const ONLY_OPEN_GIFT = 1100005060
 const GIFT_NO_PRODUCT = 1100045001, GIFT_BAD_PRODUCT = 1100045002, GIFT_BAD_QTY = 1100045003, GIFT_BAD_AREA = 1100045004
 const NO_RULE = { enabled: false, productId: null, productName: null, productStatus: null, quantity: 1, areaIds: [] }
 
@@ -495,4 +496,44 @@ test('④ 换桌、并台不重复送也不丢；只剩例送的单能撤台、�
   const k4 = await open(t)
   assert.equal((await gifts(k4)).length, 1, '撤了再开，是新的一次开台')
   assert.equal(await outputOf(p.fp), out0 - 4 + 2)
+})
+
+test('④ 只有开台例送、没点酒没收钱的单不能结清成 0 元的正式单：被拒、单数不变、照样能撤；别的 0 元结清照旧', async () => {
+  const s0 = await snapshot()
+  const k = await open(boxT())
+  assert.equal((await gifts(k)).length, 1)
+  for (const clearTable of [false, true]) {
+    const r = await post(jie, '/bar/pay/settle', { orderId: k, clearTable })
+    assert.deepEqual([r.code, r.msg], [ONLY_OPEN_GIFT, '这张单还没点酒，不用结账：直接撤台'])
+  }
+  assert.equal((await post(A, '/bar/pay/settle', { orderId: k })).code, ONLY_OPEN_GIFT, '店主也结不了')
+  assert.equal((await row(k)).status, 0, '单子还开着')
+  const s1 = await snapshot()
+  assert.deepEqual([s1.orders, s1.shiftOrders, s1.rev, s1.perfOrders], [s0.orders, s0.shiftOrders, s0.rev, s0.perfOrders], '看板、交班单的单数和实收都没动')
+  // 例送退掉一份（单上还是只有例送）：照样结不了；撤台照样行
+  ok(await post(jie, '/bar/order/void-item', { itemId: (await gifts(k))[0].id, quantity: 2, reason: '客人不要', requestId: rid() }), '例送全退')
+  assert.equal((await post(jie, '/bar/pay/settle', { orderId: k })).code, ONLY_OPEN_GIFT, '例送退光了也还是"只有例送"')
+  ok(await post(jie, '/bar/order/cancel', { id: k }), '直接撤台')
+  assert.equal((await snapshot()).orders, s0.orders)
+  // 不误伤 1：包厢开台（有例送）、点一杯又退掉，原来就能结成 0 元单，照旧
+  const k2 = await open(boxT())
+  await place(k2, p.gt, 1)
+  ok(await post(jie, '/bar/order/void-item', { itemId: (await items(k2)).find((i) => !i.openGift).id, quantity: 1, reason: '点错了', requestId: rid() }), '退掉')
+  if ((await row(k2)).status === 0) ok(await post(jie, '/bar/pay/settle', { orderId: k2, clearTable: true }), '点了酒全退了的 0 元单照旧能结')
+  // 不误伤 2：点一杯、手动全送掉的 0 元单照旧能结
+  const k3 = await open(boxT())
+  await place(k3, p.gt, 1)
+  ok(await post(jie, '/bar/order/gift-item', { itemId: (await items(k3)).find((i) => !i.openGift).id, quantity: 1, reason: '熟客', requestId: rid() }), '全送')
+  if ((await row(k3)).status === 0) ok(await post(jie, '/bar/pay/settle', { orderId: k3, clearTable: true }), '全送了的 0 元单照旧能结')
+  // 不误伤 3：大厅（不送）开的空单，原来能不能结，现在还是一样（这条兜底不管它）
+  const h = await open(hallT())
+  assert.notEqual((await post(jie, '/bar/pay/settle', { orderId: h, clearTable: true })).code, ONLY_OPEN_GIFT, '没有例送的空单不归这条兜底管')
+  // 不误伤 4：正常点单、收钱结清
+  const k4 = await open(boxT())
+  await place(k4, p.gt, 1)
+  ok(await cash(k4, 6800), '正常结清')
+  // 不误伤 5：预订到店（有例送、收了定金、没点酒）：收过钱，不拦
+  const rs = ok(await post(jie, '/bar/reserve/create', { tableId: boxT().id, name: '陈小姐', guests: 4, arriveTime: '23:30', deposit: 20000, method: WX, requestId: rid() }), '锁台')
+  const k5 = ok(await post(jie, '/bar/reserve/arrive', { id: rs }), '到店')
+  assert.notEqual((await post(jie, '/bar/pay/settle', { orderId: k5 })).code, ONLY_OPEN_GIFT, '收过定金的不归这条兜底管')
 })

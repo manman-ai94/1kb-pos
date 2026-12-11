@@ -96,6 +96,9 @@ if (oid) {
   t.check(`新开 ${free.no}：自动落了例送 ${gift.name} ×2，金额 0，单上应收 0`, g.length === 1 && g[0].quantity === 2 && g[0].amount === 0 && (od.totalAmount || 0) === 0, JSON.stringify({ g: g.map((i) => [i.name || i.productName, i.quantity, i.amount]), total: od.totalAmount }))
   await t.nav('桌台'); await sleep(2500)
   await t.tapQa('table-card-' + free.no); await sleep(1800); await S('12-开台后-例送那一行')
+  t.check('只有例送的桌：没有"已付清"也没有"去结账"，只提示还没点酒', !(await has('table-detail-finish')) && !(await has('table-detail-checkout')) && (await has('table-detail-gift-only')))
+  const r = await t.post('/bar/pay/settle', { orderId: typeof oid === 'object' ? oid.id : oid }).then(() => '放行了').catch((e) => e.message)
+  t.check('后端也不让把只有例送的单结成 ¥0 的单', String(r).includes('1100005060') || String(r).includes('还没点酒'), String(r).slice(0, 80))
   await t.tap('.as-btn-c', '✕').catch(() => {}); await sleep(400)
 }
 process.exit(t.done() ? 0 : 1)

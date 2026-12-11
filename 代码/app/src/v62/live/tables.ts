@@ -33,7 +33,8 @@ export function itemsOf(detail: any) {
         continue
       }
       if (charged > 0) out.push({ ...base, uid: 'i' + it.id, qty: charged, price: yuan(it.unitPrice), gifted: false })
-      if (gift > 0) out.push({ ...base, uid: 'g' + it.id, qty: gift, price: 0, gifted: true })
+      // 开台例送那一行（0.6.7）：带上记号，界面上写"例送"，并且不把它当成"这桌点过东西"
+      if (gift > 0) out.push({ ...base, uid: 'g' + it.id, qty: gift, price: 0, gifted: true, openGift: !!it.openGift })
     }
   }
   return out.reverse() // 原型里新点的排在上面

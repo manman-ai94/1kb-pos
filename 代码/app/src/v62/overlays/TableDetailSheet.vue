@@ -22,7 +22,10 @@ const sb = computed(() => (t.value ? t.value.subBills[state.activeSubBillIdx] ||
 const spend = computed(() => (t.value ? tableTotalSpend(t.value) : 0))
 const unpaid = computed(() => (sb.value ? subBillUnpaid(sb.value) : 0))
 const minGap = computed(() => (t.value ? Math.max(0, t.value.minSpend - spend.value) : 0))
-const hasAnyItems = computed(() => !!sb.value && sb.value.items.length > 0)
+// 只有开台例送（店里规则自动送的 ¥0）不算点过东西：这种桌没喝就走是"撤台"，不能出"已付清 · 结束"去结一张 ¥0 的单
+const hasAnyItems = computed(() => !!sb.value && sb.value.items.some((i: any) => !i.openGift))
+// 这张单上只有开台例送、一分钱没欠：既不结账也不"已付清"，只提示还没点酒
+const giftOnly = computed(() => !!sb.value && sb.value.items.length > 0 && !hasAnyItems.value && unpaid.value === 0)
 const canQuickFinish = computed(() => hasAnyItems.value && unpaid.value === 0 && minGap.value === 0 && !t.value.linkedTo)
 import { live as liveOn, live, openCustomerNote, loadQrDue } from '../live'
 import { openStaffQrPaySheet, canCash } from '../logic/tables63'
@@ -80,7 +83,7 @@ watch(() => [qrOnly.value, t.value && t.value.id, state.activeSubBillIdx, unpaid
                     <text v-if="it.isCrossGift" class="text-[9px] px-1.5 py-0.5 rounded bg-[#C4253D]/25 text-[#E06478]">邻桌赠饮</text>
                     <text v-if="it.paidOnline" class="text-[9px] px-1.5 py-0.5 rounded bg-white/[0.09] text-[#CFD6E6]">已付</text>
                     <text v-if="it.isGroupPkg" class="text-[9px] px-1.5 py-0.5 rounded bg-white/[0.09] text-[#CFD6E6]">团购</text>
-                    <text v-if="it.gifted && !it.isCrossGift" class="text-[9px] px-1.5 py-0.5 rounded bg-white/[0.06] text-[#8E93A4]">赠</text>
+                    <text v-if="it.gifted && !it.isCrossGift" class="text-[9px] px-1.5 py-0.5 rounded bg-white/[0.06] text-[#8E93A4]">{{ it.openGift ? '例送' : '赠' }}</text>
                     <text v-if="it.state === 'held'" class="text-[9px] px-1.5 py-0.5 rounded bg-white/[0.09] text-[#CFD6E6]">稍后上</text>
                     <text v-if="it.rushed" class="text-[9px] px-1.5 py-0.5 rounded bg-[#C4253D]/25 text-[#E06478]">催</text>
                   </view>
@@ -119,6 +122,7 @@ watch(() => [qrOnly.value, t.value && t.value.id, state.activeSubBillIdx, unpaid
       <view class="px-5 py-4 border-t border-white/[0.08] bg-[#0B0B10] grid grid-cols-3 gap-2 k64-safe-b">
         <view class="as-btn py-3 rounded-full btn-dark text-xs font-medium text-[#F3F4F8] text-center" data-qa="table-detail-add" @click="startOrdering()">加单</view>
         <view v-if="canQuickFinish" class="as-btn col-span-2 py-3 rounded-full btn-silver text-xs text-center" data-qa="table-detail-finish" @click="finishAlreadyPaidSubBill()">已付清 · {{ t.subBills.length > 1 ? '结束本子单' : '结束并恢复空台' }}</view>
+        <view v-else-if="giftOnly" class="col-span-2 py-3 rounded-full btn-dark text-xs text-center text-[#9DA4B8]" data-qa="table-detail-gift-only">还没点酒 · 不喝了点 ··· 撤台</view>
         <!-- 6.3 现金隔离：不能经手现金的人（母本里的服务员）这里只有"让客人扫码买单"，没有去结账（手工收银）的入口 -->
         <view v-else-if="qrOnly" class="as-btn col-span-2 py-3 rounded-full btn-vapor text-xs text-center" data-qa="table-detail-staff-qr" @click="openStaffQrPaySheet(t.id)">让客人扫码买单 {{ qrAmt > 0 ? '· ' + fmt(qrAmt) : '' }}</view>
         <view v-else class="as-btn col-span-2 py-3 rounded-full btn-vapor text-xs text-center" data-qa="table-detail-checkout" @click="startCheckout()">去结账 {{ unpaid > 0 ? '· ' + fmt(unpaid) : '· ¥0' }}</view>

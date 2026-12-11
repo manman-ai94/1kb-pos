@@ -981,7 +981,30 @@ public class BarPayService {
         if (q.getRemaining() > 0) {
             throw exception(PAY_NOT_SETTLED, yuan(q.getRemaining()));
         }
+        requireNotOnlyOpenGift(order, q);
         close(order, clearTable);
+    }
+
+    /**
+     * 0.6.7 兜底（Gemini 验收）：单上除了开台例送什么都没有、一分钱没收没签的单，不能结清成一张 0 元的正式单
+     * （不然看板和交班单的单数 +1、客单价被拉低）。这种单直接撤台（BarOrderService.cancelOrder 会把例送随单清掉）。
+     * 只拦这一种，别的 0 元结清照旧放行：
+     * - 反结账中的单（改到正好再结清）；
+     * - 单上有过别的明细的：点了酒全退了、全送了、全免了（哪怕现在一份都不剩）；
+     * - 收过钱、收过定金、签过单的（爽约没收定金那种只有钱的单在这里）；
+     * - 一条明细都没有的空单（没有例送）：原来就能结，照旧。
+     * 调用前这张单已经锁住
+     */
+    private void requireNotOnlyOpenGift(BarOrderDO order, Quote q) {
+        if (BarSettleService.inReopen(order) || q.getPayable() != 0 || q.getPaid() != 0 || q.getCredit() != 0
+                || nz(order.getPaidAmount()) != 0) {
+            return;
+        }
+        List<BarOrderItemDO> rows = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                .eq(BarOrderItemDO::getOrderId, order.getId()).select(BarOrderItemDO::getId, BarOrderItemDO::getOpenGift));
+        if (!rows.isEmpty() && rows.stream().allMatch(r -> Boolean.TRUE.equals(r.getOpenGift()))) {
+            throw exception(PAY_SETTLE_ONLY_OPEN_GIFT);
+        }
     }
 
     // ========== 退款 ==========

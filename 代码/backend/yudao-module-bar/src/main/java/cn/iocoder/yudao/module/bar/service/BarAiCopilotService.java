@@ -42,7 +42,7 @@ import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.AI_QUESTION_E
  * - 免低消 waivedMinSpend：今天结清的（没被反结账冲掉的）和现在还开着的单里，免了低消的有几桌；
  *   amount 是免掉的差额 = 低消 − 已消费（BarMinSpendService 整桌的数），同一拨搭台的只算一次。
  * - 赠酒 gifts：usedAmount 是今天手动送出去的（原价、扣掉送了又退的，就是看板上的"赠"）；
- *   capAmount 是所有"能赠送、岗位上设了每班上限"的员工的上限加起来；一个都没设就是 null。ratio = usedAmount ÷ capAmount。
+ *   capAmount 是所有在职、不是店主、"能赠送、岗位上设了每班上限"的员工的上限加起来（停用的账号不算）；一个都没设就是 null。ratio = usedAmount ÷ capAmount。
  *   开台例送不在里面（它不写赠送记录）。
  * - 改收款方式 payMethodChanges：今天改了几次（风控日志里的同一批，BarPayService.methodLogsOn）。
  * - 挂起超时 heldOver20m：在座的单上挂起（先下单、还没叫起）超过 20 分钟的明细。
@@ -92,6 +92,10 @@ public class BarAiCopilotService {
     private BarModuleService moduleService;
     @Resource
     private BarStaffNameService staffNameService;
+    @Resource
+    private BarStaffService staffService;
+    @Resource
+    private BarPermService permService;
     @Resource
     private BarOrderMapper orderMapper;
     @Resource
@@ -231,7 +235,15 @@ public class BarAiCopilotService {
         long cap = 0;
         int capped = 0;
         int uncapped = 0;
+        // 只算在职的（账号没停用）、不是店主的员工：离职的人不占额度，店主本来就不受限（跟提成表列谁同一个口径，BarPerfService.rosterOf）
+        Set<Long> active = staffService.getUserList().stream()
+                .filter(u -> cn.iocoder.yudao.framework.common.enums.CommonStatusEnum.ENABLE.getStatus().equals(u.getStatus())
+                        && !permService.isOwner(u.getId()))
+                .map(cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO::getId).collect(Collectors.toSet());
         for (BarStaffDO st : staffMapper.selectList()) {
+            if (!active.contains(st.getUserId())) {
+                continue;
+            }
             BarPositionDO p = st.getPositionId() == null ? null : positions.get(st.getPositionId());
             if (p == null || !Boolean.TRUE.equals(p.getCanGift())) {
                 continue;
@@ -587,10 +599,10 @@ public class BarAiCopilotService {
             addRow(rows, "支付宝", r.getAlipay());
             addRow(rows, "现金", r.getCash());
             addRow(rows, "团购券", r.getGroupon());
-            addRow(rows, "会员卡扣款", r.getMember());
+            // 交班单的实收 = 微信 + 支付宝 + 现金 + 团购券，本来就不含会员卡扣款：不放进 rows（几行加起来等于实收），只在话里另说一句
             a.setRows(rows);
             a.setAnswer("本班实收 " + yuan(r.getReceived()) + "，结了 " + r.getOrderCount() + " 单"
-                    + (r.getMember() != 0 ? "（含会员卡扣款 " + yuan(r.getMember()) + "）" : "") + "。");
+                    + (r.getMember() != 0 ? "（另有会员卡扣款 " + yuan(r.getMember()) + "，不算实收）" : "") + "。");
             return a;
         }
         Map<Integer, Integer> byMethod = statsService.receivedByMethod(sp.range());
