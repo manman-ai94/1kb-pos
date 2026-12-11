@@ -1,0 +1,328 @@
+// @ts-nocheck
+// 【v62 真数据层 · 点单和收钱】点单、结账（收款、分开收、按品分账、定金）、团购券、订单页、签单挂账。
+import { reactive, watch, nextTick } from 'vue'
+import * as Api from '@/api/bar'
+import { ridKeeper } from '@/utils/rid'
+import { state, fmt, showToast, closeOverlay, openOverlay } from '../core'
+import { LABEL, METHOD, fail, fen, hhmm, live, ord, yuan } from './shared'
+import { refreshMenu, refreshTables } from './tables'
+import { refreshBoard, refreshCredit } from './board'
+
+// ---------- 点单 ----------
+// 原型的规格是一串可选的字（"老冰球""少冰""加重基酒 +¥20"），只选一个；后端的规格分组、每组选一个。
+// 选了哪一个字就在它那一组里用它，别的组用第一个（默认）。
+export function specsFor(m: any, chosen?: string) {
+  return (m._specs || []).map((g: any) => {
+    const hit = g.options.find((op: any) => chosen && (chosen === op.name || chosen.startsWith(op.name + ' +¥')))
+    return { group: g.name, option: (hit || g.options[0]).name, _delta: (hit || g.options[0]).priceDelta || 0 }
+  })
+}
+export function quickAddDraft(menuId: string, spec?: string, hold?: boolean) {
+  const m = state.menu.find((x: any) => x.id === menuId)
+  if (!m || m.soldOut) return
+  if (m.isGroupPkg) {
+    // 团购套餐：里面任选的组，原型没有挑酒的面板，先一律用这一组的第一款（要挑别的款等界面定）
+    const setPicks: any[] = []
+    ;(m._contents || []).forEach((g: any, line: number) => { if ((g.productIds || []).length > 1) setPicks.push({ line, productId: g.productIds[0], quantity: g.qty }) })
+    state.orderDraft.push({ uid: 'd' + Date.now() + Math.random().toString(36).slice(2, 6), menuId: m.id, name: m.name, spec: m.specs[0], qty: 1, price: m.price, state: 'served', gifted: false, paidOnline: false, isBottle: false, isGroupPkg: true, rushed: false, _gid: m._gid, _picks: setPicks })
+    return showToast(`已加：${m.name}`)
+  }
+  const picks = specsFor(m, spec)
+  const text = picks.map((x: any) => x.option).join(' · ')
+  state.orderDraft.push({
+    uid: 'd' + Date.now() + Math.random().toString(36).slice(2, 6), menuId: m.id, name: m.name, spec: text, qty: 1,
+    price: m.price + yuan(picks.reduce((s: number, x: any) => s + x._delta, 0)),
+    state: hold ? 'held' : 'served', gifted: false, paidOnline: false, isBottle: !!m.isBottle, isGroupPkg: false, rushed: false,
+    _pid: m._id, _specs: picks.map((x: any) => ({ group: x.group, option: x.option })),
+  })
+  showToast(`已加：${m.name}`)
+}
+
+export const placeRid = ridKeeper()
+export async function submitOrderDraft() {
+  if (!state.orderDraft.length || live.busy) return
+  const tid = state.activeTableId
+  const o = ord(tid)
+  if (!o) return
+  // 同一样酒同一种规格的并成一行再下
+  const merged: Record<string, any> = {}
+  state.orderDraft.forEach((d: any) => {
+    if (d._gid) { const k = 'g' + d._gid; if (merged[k]) merged[k].quantity += d.qty; else merged[k] = { grouponId: d._gid, quantity: d.qty, picks: d._picks && d._picks.length ? d._picks : undefined }; return }
+    const hold = d.state === 'held'
+    const key = d._pid + '|' + d._specs.map((s: any) => s.option).join('|') + (hold ? '|hold' : '')
+    if (merged[key]) merged[key].quantity += d.qty
+    else merged[key] = { productId: d._pid, quantity: d.qty, specs: d._specs, hold: hold || undefined }
+  })
+  const cnt = state.orderDraft.length
+  live.busy = true
+  try {
+    await Api.placeOrder(o.id, Object.values(merged), undefined, placeRid.get())
+    placeRid.done()
+    state.orderDraft = []
+    await refreshTables()
+    state.subScreen = null
+    state.activeTableId = tid; state.selectedItemUid = null
+    openOverlay('TableDetailSheet')
+    showToast(`已落单 ${cnt} 份`)
+  } catch (e) {
+    if (e && e.code === Api.REQUEST_ID_REUSED) placeRid.done()
+    fail(e)
+    refreshMenu().catch(() => {})
+  } finally { live.busy = false }
+}
+
+export async function toggleSoldOut(menuId: string) {
+  const m = state.menu.find((x: any) => x.id === menuId)
+  if (!m) return
+  if (m.isGroupPkg) return showToast('团购套餐要停售，到店铺后台把这个团购项目停用', true)
+  const to = !m.soldOut
+  try {
+    await Api.soldOut(m._id, to)
+    await refreshMenu()
+    showToast(to ? `${m.name} 已沽清` : `${m.name} 已恢复在售`)
+  } catch (e) { fail(e) }
+}
+
+// ---------- 结账 ----------
+// 原型的结账页自己拿明细算应收；真数据下应收只认后端的 /bar/pay/info（P.info），界面要的那几个数从它转。
+// 页面上"无 / 9折 / 85折 / 抹零"是直接改 state.checkout 的：这里盯着它（watch），一变就告诉后端、再取一遍账；
+// 后端不答应（没权限、超了"最多优惠到"）就改回去。
+// link：联着的那张单的账（联台、而且选了"已合并"一起结时用）；linkId 是它的单号
+export const P = reactive({ info: null as any, orderId: 0, syncing: false, link: null as any, linkId: 0 })
+
+export async function loadPay() {
+  P.info = await Api.getPayInfo(P.orderId)
+  // 联着的那一桌：它的账也取来（它可能刚被结掉、清掉，取不到就当没联）
+  const t = state.tables.find((x: any) => x.id === state.activeTableId)
+  const lo = t && t.linkedTo && t.subBills.length === 1 ? ord(t.linkedTo) : null
+  P.linkId = lo && !lo.settled ? lo.id : 0
+  P.link = P.linkId ? await Api.getPayInfo(P.linkId).catch(() => null) : null
+  if (!P.link || P.link.status === 1) { P.link = null; P.linkId = 0 }
+  P.syncing = true
+  state.checkout.discountRate = (P.info.discountRate || 100) / 100
+  state.checkout.roundZero = !!P.info.wipeZero
+  state.checkout.waiveMinSpend = !!P.info.minWaived
+  await nextTick()
+  P.syncing = false
+}
+
+export async function startCheckout() {
+  const o = ord(state.activeTableId)
+  if (!o || live.busy) return
+  live.busy = true
+  try {
+    P.orderId = o.id
+    state.checkout = { discountRate: 1, roundZero: false, splitMode: false, splitSelected: [], includeLinked: true, waiveMinSpend: false }
+    await loadPay()
+    closeOverlay()
+    state.subScreen = 'checkout'
+  } catch (e) { fail(e) } finally { live.busy = false }
+}
+
+export function calcCheckoutMetrics() {
+  const t = state.tables.find((x: any) => x.id === state.activeTableId)
+  const sb = t.subBills[state.activeSubBillIdx]
+  const info = P.info || {}
+  const activeItems = sb.items.filter((i: any) => !i.gifted && !i.paidOnline)
+  const groupItems = activeItems.filter((i: any) => i.isGroupPkg)
+  // 联台一起结：两桌的酒放在一起看，应收是两张单各自还差的加起来（钱还是各记各的单）
+  const withLink = !!P.link && state.checkout.includeLinked && !state.checkout.splitMode && t.subBills.length === 1
+  const linkedT = withLink ? state.tables.find((x: any) => x.id === t.linkedTo) : null
+  if (linkedT) {
+    const more = linkedT.subBills.flatMap((x: any) => x.items).filter((i: any) => !i.gifted && !i.paidOnline)
+    return {
+      t, sb, isSingleSubBill: true, linkedT, activeItems: [...activeItems, ...more], groupItems: [...groupItems, ...more.filter((i: any) => i.isGroupPkg)],
+      groupDue: yuan(info.setDue + P.link.setDue), normalRaw: yuan((info.total || 0) - (info.grouponAmount || 0) + (P.link.total || 0) - (P.link.grouponAmount || 0)),
+      normalDue: Math.max(0, yuan(info.normalDue)) + Math.max(0, yuan(P.link.normalDue)), minDiff: yuan((info.minDiff || 0) + (P.link.minDiff || 0)),
+      // 两桌的定金合起来抵；"已分开实收"只说先收一部分的钱（按品付掉的、扫码自付的、定金都不在里面），跟桌台上算的是同一个数
+      depositDeduct: yuan((info.deposit || 0) + (P.link.deposit || 0)),
+      persistedPaid: (sb.partialPaid || 0) + linkedT.subBills.reduce((s: number, x: any) => s + (x.partialPaid || 0), 0),
+      depositRefund: yuan(overDeposit(info) + overDeposit(P.link)),
+    }
+  }
+  if (state.checkout.splitMode) {
+    // 按品分账：只算勾了的那几样；比单点还差的多就只收还差的（后端也是这么算的）
+    const picked = activeItems.filter((i: any) => !i.isGroupPkg && state.checkout.splitSelected.includes(i.uid))
+    const raw = picked.reduce((s: number, i: any) => s + i.price * i.qty, 0)
+    return { t, sb, isSingleSubBill: t.subBills.length === 1, linkedT: null, activeItems, groupItems: [], groupDue: 0, normalRaw: raw, normalDue: Math.max(0, Math.min(raw, yuan(info.normalDue))), minDiff: 0, depositDeduct: 0, persistedPaid: 0, depositRefund: 0 }
+  }
+  return {
+    t, sb, isSingleSubBill: t.subBills.length === 1, linkedT: null, activeItems, groupItems,
+    groupDue: yuan(info.setDue), normalRaw: yuan((info.total || 0) - (info.grouponAmount || 0)), normalDue: Math.max(0, yuan(info.normalDue)),
+    // 预订定金：到店时已经记成这张单的一笔收款，这里单列成"定金抵消"；比消费多的那一截结清时退回去
+    // "本单已分开实收"只说先收一部分的钱：按品付掉的、客人扫码自付的那几行已经不在未付明细里了，不能在这里再减一遍
+    // （Gemini 验收第 1 项：A1 未付 ¥1,328、中间又扣一行 −¥88、底下还是 ¥1,328）。跟桌台上算的是同一个数
+    minDiff: yuan(info.minDiff), depositDeduct: yuan(info.deposit), persistedPaid: sb.partialPaid || 0, depositRefund: yuan(overDeposit(info)),
+  }
+}
+
+// 定金比这张单的消费还多出来的那一截（分）：结清时退回去
+export function overDeposit(info: any) { return info && info.deposit > 0 && info.normalDue < 0 ? -info.normalDue : 0 }
+
+watch(() => [state.checkout.discountRate, state.checkout.roundZero, state.checkout.waiveMinSpend], async ([rate, wipe, waive]) => {
+  if (!live.on || P.syncing || state.subScreen !== 'checkout' || !P.info) return
+  try {
+    const want = Math.round(rate * 100)
+    const both = P.link && state.checkout.includeLinked ? [P.orderId, P.linkId] : [P.orderId]
+    if (want !== P.info.discountRate) { for (const id of both) await Api.setDiscount(id, want, 0, true) }
+    else if (!!wipe !== !!P.info.wipeZero) { for (const id of both) await Api.setWipe(id, !!wipe) }
+    else if (!!waive !== !!P.info.minWaived) { for (const id of both) await Api.waiveMinSpend(id, !!waive) }
+    else return
+  } catch (e) { fail(e) }
+  try { await loadPay(); await refreshTables() } catch (e) { fail(e) }
+})
+
+export const payRid = ridKeeper()
+// 收一笔。扫码的：后端先记一笔"等待支付"，现在没有真通道，紧跟着点"模拟顾客已付"（接上何吉的通道以后，这一步换成等通道的到账通知）
+export async function collect(ch: string, amountYuan: number) {
+  const method = METHOD[ch]
+  if (!method) throw new Error('这种收款方式后端还在做')
+  // 第四个参数是"收齐了顺手清台"：6.3 没有待清台，一律带上（没收齐的不受影响）
+  const id = await Api.pay(P.orderId, method, fen(amountYuan), true, payRid.get())
+  payRid.done()
+  if (method !== METHOD.cash) await Api.fakeConfirm(id, method)
+}
+export const linkRid = ridKeeper()
+export async function collectFor(orderId: number, ch: string, amountYuan: number) {
+  const method = METHOD[ch]
+  const id = await Api.pay(orderId, method, fen(amountYuan), true, linkRid.get())
+  linkRid.done()
+  if (method !== METHOD.cash) await Api.fakeConfirm(id, method)
+}
+export async function afterMoney(tid: string, label: string, amount: number) {
+  await loadPay()
+  // 6.3 没有"待清台"：结清的时候顺手清台，桌子直接空出来（搭台的别的子单还在，后端会让它们顶上）
+  if (P.info.status !== 1 && P.info.remaining === 0) { await Api.settle(P.orderId, true); await loadPay() }
+  await refreshTables()
+  const still = state.tables.find((x: any) => x.id === tid)
+  if (P.info.status === 1 && still && still.status !== 'pending_clear' && still.status !== 'empty' && still.subBills.length) {
+    // 搭台：结清的是其中一张子单，别的还在座，回桌台详情接着看（不清整桌）
+    closeOverlay()
+    state.subScreen = null
+    state.activeTableId = tid; state.activeSubBillIdx = 0; state.selectedItemUid = null
+    openOverlay('TableDetailSheet', {})
+    showToast(`${tid} 这一张子单已结清 · ${label} ${fmt(amount)}（其余搭台继续在座）`)
+  } else if (P.info.status === 1) {
+    closeOverlay()
+    state.subScreen = null
+    state.tab = 'tables'
+    showToast(`${tid} 结清成功 · ${label} ${fmt(amount)}`)
+  } else {
+    closeOverlay()
+    showToast(`已落库实收 ${label} ${fmt(amount)}`)
+  }
+}
+// ---------- 订单页 ----------
+export const CH: Record<number, string> = { 1: 'wx', 2: 'ali', 3: 'cash', 4: 'group', 5: 'credit' }
+export async function refreshOrders() {
+  const list = await Api.getClosedOrders()
+  state.orders = list.filter((r) => r.kind === 'settle' && !r.reopened).map((r) => {
+    const ms = r.methods || []
+    const reversed = r.payAmount > 0 && r.refundAmount >= r.payAmount
+    const credit = r.credit || 0
+    if (credit) ms.push(5)
+    const forfeit = r.reserveKind === 2
+    return {
+      id: 's' + r.settleId, _orderId: r.id, table: r.tableNo, time: hhmm(r.closedAt), staff: r.openedByName, tag: credit ? ((r as any).creditRepaid ? '签单已回' : '签单') : forfeit ? '没收定金' : '', reversed, _got: reversed ? 0 : yuan(r.amount - credit),
+      total: yuan(reversed ? r.payAmount : r.amount),
+      pay: ms.length > 1 ? '混合支付' : LABEL[ms[0]] || '未收款', channel: ms.length > 1 ? 'mix' : CH[ms[0]] || '',
+      lines: forfeit ? [{ name: '预订爽约 · 没收定金', qty: 1, price: yuan(r.payAmount) }] : (r.lines || []).filter((l) => l.quantity > 0).map((l) => ({ name: l.name, qty: l.quantity, price: yuan(l.amount) / l.quantity })),
+      // 明细加起来跟实结金额差多少：多出来的是优惠和抹零，少的是低消补差（订单详情里各补一行，让明细之和等于实结）
+      _gap: forfeit ? 0 : yuan((r.lines || []).filter((l) => l.quantity > 0).reduce((s, l) => s + l.amount, 0) - r.payAmount),
+    }
+  })
+}
+
+export const methodRid = ridKeeper()
+export async function changeOrderChannel(oid: string, newCh: string, newLabel: string) {
+  const o = state.orders.find((x: any) => x.id === oid)
+  if (!o || o.reversed || o.channel === newCh || live.busy) return
+  live.busy = true
+  try {
+    const info = await Api.getPayInfo(o._orderId)
+    const got = (info.payments || []).filter((p: any) => p.status === 1 && p.method !== 4)
+    if (got.length !== 1) return showToast('这张单分了几笔收，不能整单改收款方式', true)
+    await Api.changePayMethod(got[0].id, METHOD[newCh], methodRid.get())
+    methodRid.done()
+    await refreshOrders()
+    showToast(`已改为 ${newLabel} · 渠道与现金账同步修正`)
+  } catch (e) { if (e && e.code === Api.REQUEST_ID_REUSED) methodRid.done(); fail(e) } finally { live.busy = false }
+}
+
+export const reverseRid = ridKeeper()
+export async function reverseOrderInPlace(oid: string) {
+  const o = state.orders.find((x: any) => x.id === oid)
+  if (!o || o.reversed || live.busy) return
+  live.busy = true
+  try {
+    const back = await Api.refundAll(o._orderId, '原位全退冲回', reverseRid.get())
+    reverseRid.done()
+    await refreshOrders()
+    closeOverlay()
+    showToast(`已原位冲回 ${fmt(yuan(back))} · 渠道实收已扣减`, true)
+  } catch (e) { if (e && e.code === Api.REQUEST_ID_REUSED) reverseRid.done(); fail(e) } finally { live.busy = false }
+}
+
+// ---------- 签单挂账 ----------
+export async function openCreditSignerModal(due: number) {
+  if (state.checkout.splitMode) return showToast('按品分账的不能签单：先退出分账', true)
+  if (P.info && P.info.setDue > 0) return showToast('团购套餐不可签单，请先核销团购券', true)
+  if (P.link && state.checkout.includeLinked) return showToast('联台合并结账时不能签单：先点"已合并"取消合并，逐桌签单', true)
+  if (due <= 0) return showToast('这张单没有要签的钱', true)
+  // 谁签的：以前签过单的人，加上"老板本人"。（签单人的名单以后放到门店设置里维护）
+  const had = await Api.getCreditSigners().catch(() => [] as string[])
+  const signers = [...had.filter((x) => x !== '老板本人'), '老板本人']
+  openOverlay('CreditSignerModal', { due, signers })
+}
+export const creditRid = ridKeeper()
+export async function commitCreditTab(signer: string) {
+  if (live.busy) return
+  const tid = state.activeTableId
+  live.busy = true
+  try {
+    await Api.signCredit(P.orderId, signer, '台面签单挂账', creditRid.get(), true)
+    creditRid.done()
+    await refreshTables()
+    closeOverlay()
+    state.subScreen = null
+    state.tab = 'tables'
+    showToast(`${tid} 已挂账至 ${signer} · 不计入今日实收`)
+  } catch (e) { if (e && e.code === Api.REQUEST_ID_REUSED) creditRid.done(); fail(e); loadPay().catch(() => {}) } finally { live.busy = false }
+}
+export const repayRid = ridKeeper()
+export async function settleCreditTab(cid: string) {
+  const c = state.creditTabs.find((x: any) => x.id === cid)
+  if (!c || c.settled || live.busy) return
+  live.busy = true
+  try {
+    // 回款用什么收的：账本上选的（微信、支付宝、现金），默认微信
+    const how = ['wx', 'ali', 'cash'].includes(state.creditRepayCh) ? state.creditRepayCh : 'wx'
+    await Api.repayCredit(c._id, (METHOD as any)[how], repayRid.get())
+    repayRid.done()
+    await Promise.all([refreshCredit(), refreshBoard()])
+    showToast(`${c.signer} 签单 ${fmt(c.amt)} 已回款（${how === 'cash' ? '现金' : how === 'ali' ? '支付宝' : '微信'}）· 并入今日实收和业绩`)
+  } catch (e) { if (e && e.code === Api.REQUEST_ID_REUSED) repayRid.done(); fail(e) } finally { live.busy = false }
+}
+
+
+// ---------- 团购券 ----------
+// 系统只是把这张券记下来（记成这份套餐收到了券），不会去美团、抖音核销：提示里照实写"记得去平台后台核销"
+export const couponRid = ridKeeper()
+export async function verifyGroupVouchersNow() {
+  if (live.busy || !P.info) return
+  const todo = (P.info.sets || []).filter((x: any) => x.couponCount < x.liveQty)
+  if (!todo.length) return
+  const tid = state.activeTableId
+  const sum = yuan(P.info.setDue)
+  live.busy = true
+  try {
+    for (const x of todo) {
+      await Api.payGroupon({ orderId: P.orderId, type: 1, itemId: x.itemId, count: x.liveQty - x.couponCount, clearTable: true, requestId: couponRid.get() } as any)
+      couponRid.done()
+    }
+    await loadPay()
+    await refreshTables()
+    if (P.info.status === 1) { closeOverlay(); state.subScreen = null; state.tab = 'tables'; showToast(`${tid} 结清成功 · 团购券 ${fmt(sum)}`) }
+    else showToast(`已记团购券 ${fmt(sum)} · 记得去平台后台核销`)
+  } catch (e) { if (e && e.code === Api.REQUEST_ID_REUSED) couponRid.done(); fail(e); loadPay().catch(() => {}) } finally { live.busy = false }
+}

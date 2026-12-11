@@ -1,0 +1,63 @@
+// @ts-nocheck
+// 【v62 真数据层 · 进门】进真数据模式（enterLive）和定时整体刷新：把各块的取数串起来。它用别的块，别的块不用它。
+import { watch } from 'vue'
+import { me, view } from '@/utils/session'
+import { state, closeOverlay } from '../core'
+import { fail, live, whoNow } from './shared'
+import { refreshMenu, refreshStaff, refreshTables } from './tables'
+import { refreshOrders } from './orders'
+import { pulseOf, refreshBoard } from './board'
+import { refreshLockers } from './wake'
+import { refreshMore, refreshShift } from './more'
+
+// ---------- 进真数据模式 ----------
+export async function enterLive() {
+  live.on = true
+  live.ready = false
+  live.busy = false
+  live.who = whoNow()
+  // 原型的演示数据全部清掉：真数据模式下界面上出现的每一样都得是后端来的
+  Object.assign(state, {
+    // 这台设备上给看营业数的人是老板版四格、落在看板；别人是店员版三格、落在桌台
+    role: view.sales ? 'boss' : 'staff',
+    tab: view.sales ? 'dashboard' : 'tables',
+    subScreen: null, areaFilter: '全部', statusFilter: 'all',
+    activeTableId: null, activeSubBillIdx: 0, selectedItemUid: null, highlightedItemUid: null,
+    orderMenuCat: '', orderDraft: [],
+    tables: [], menu: [], menuCats: [], orders: [], lockers: [], commissions: [], liveEvents: [],
+    expenses: [], creditTabs: [], auditLogs: [],
+    teamPerf: [], copilot: [],
+    dashboardData: { today: pulseOf({}), week: pulseOf({}), month: pulseOf({}), yesterday: pulseOf({}), lastweek: pulseOf({}), lastmonth: pulseOf({}), custom: pulseOf({}) },
+    bossRange: 'today', boardExtra: null,
+    staffList: [me.nickname], currentStaff: me.nickname,
+    shopName: me.shopName, roleLabel: me.owner ? '店主' : '当班店员',
+    // 6.3 现金隔离：这个人能不能经手现金（岗位上的 can_cash；老后端不回这一项时当能）
+    canCash: (me.perms as any).canCash !== false,
+    teamRank: null,
+    reservations: [], // 演示数据里现在带着母本的预订了：真数据进来前先清掉
+    // 0.6.1 会员储值：这家店开没开通（没开通的，更多页不出入口、结账页不出"会员卡"）
+    memberOn: me.modules.includes('member'),
+    // 6.3 看板：对比基线默认看上周同一天；存酒唤醒的名单等取到了再填（不清的话会看到演示店的客人）
+    bossBaselineKey: 'lastWeekDay', wakeLockers: [], lockerRemindedGuests: {}, smsAutoFallback: false,
+    lockerWakeTab: 'urgent', lockerWakeTone: 'casual', lockerWakeGuestTail: null,
+    wakeHidden: !(me.modules.includes('wine') || ((me as any).modulesOff || []).includes('wine')) || !me.perms.canSeeSales,
+  })
+  const bd = String(me.bizDate || '').split('-')
+  state.shift.name = bd.length === 3 ? `${Number(bd[1])}月${Number(bd[2])}日 营业班` : '营业班'
+  state.openForm.staff = me.nickname
+  closeOverlay()
+  try { await Promise.all([refreshTables(), refreshMenu(), refreshStaff()]) } catch (e) { fail(e) }
+  if (me.modules.includes('wine')) refreshLockers().catch(() => {}) // 开台填熟客尾号时要拿它对存酒
+  if (state.role === 'boss') refreshBoard().catch(fail)
+  refreshShift().catch(() => {})
+  live.ready = true
+}
+
+// 换到哪一格，就把那一格的数取一遍
+watch(() => state.tab, (tab) => {
+  if (!live.on || !live.ready) return
+  if (tab === 'orders') refreshOrders().catch(fail)
+  else if (tab === 'tables') refreshTables().catch(fail)
+  else if (tab === 'dashboard') refreshBoard().catch(fail)
+  else if (tab === 'more') { refreshMore().catch(fail); if (state.role === 'boss') refreshBoard().catch(() => {}) } // 0.6.1：老板经营账本（支出、签单未回、风控）挪到更多页了，进来时一起取
+})

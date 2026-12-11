@@ -1,0 +1,120 @@
+// 【接口 · 工作台和门店设置】老板看板的数、风控、员工和岗位、门店设置。
+import { request } from '@/utils/request'
+import { noteBizDate } from '@/utils/session'
+import type { DayLog } from './orders'
+
+// ---------- 工作台 ----------
+/** 我这一班的业绩。没有进行中的班，shiftId 是空、数都是 0 */
+export interface WorkMine {
+  amount: number
+  /** 本班结清的单里，有几张单上有我点的酒 */
+  orderCount: number
+  shiftId: number | null
+}
+/** 老板工作台上的数。金额单位都是分。今天、本周、本月都按营业日算 */
+export interface BossBoard {
+  /** 今天的营业日，形如 2026-11-29 */
+  bizDate: string
+  /** 今天的营业日是星期几：1 周一 …… 7 周日。界面上要字用 utils/format 的 weekday(bizDate) */
+  weekday: number
+  today: number
+  /** 上周同一天、到这个钟点为止的实收。没有就是 0 */
+  lastWeekSameTime: number
+  week: number
+  month: number
+  /** 走势从几点画起：今天最早那一班开班的钟头，毫秒。今天还没开过班是空 */
+  dayStart: number | null
+  /** 今天每个钟头的实收，从 dayStart 那个钟头排起 */
+  hourly: number[]
+  /** 今天结清了几单（反结账的减掉） */
+  orderCount: number
+  methods: { method: number; amount: number }[]
+  /**
+   * 店员业绩。店里没开通业绩和提成时是空列表。
+   * 客人自己扫码点的那一行 userId 是 0（SELF_ORDER），名字是"客人自助"，排最后
+   */
+  staff: { userId: number; name: string; amount: number; orderCount: number }[]
+  /** 赠送：手动送的几份、多少钱，扣掉送了又退的（送了又退的那杯算退单）。按优惠送的算在 promoCount、promoAmount 里 */
+  giftCount: number
+  giftAmount: number
+  /** 退单：全部，含出品后退 */
+  voidCount: number
+  voidAmount: number
+  /** 其中出品后退：几份、多少钱（"3 份 · 出品后 1 份"） */
+  voidMadeCount: number
+  voidMadeAmount: number
+  /** 今天谁出品后退了几份、多少钱（记在动手退的人头上），多的在前 */
+  voidMadeBy: { userId: number; name: string; count: number; amount: number }[]
+  /**
+   * 预设优惠：今天用了几次、让了多少（打折满减按结清的单数、反结账的减掉，挂着让了 0 元的不算；加上按优惠送的酒）。
+   * 今天没用过是 0。界面上只在开通了预设优惠、今天用过时显示"优惠 · 5 次 · ¥96"，点开看每一条用 getPromoUsage
+   */
+  promoCount: number
+  promoAmount: number
+  refundCount: number
+  refundAmount: number
+}
+/** "客人自助"（客人自己扫码点的，没有点单人）在业绩、出品、工作台里的编号。界面上头像写"客" */
+export const SELF_ORDER = 0
+/** 我这一班的业绩。要开通业绩和提成，没开通报"还没开通"（MODULE_OFF） */
+export const getWorkMine = () => request<WorkMine>('GET', '/bar/work/mine')
+/** 老板工作台。要能看营业数；没开通业绩和提成时 staff 是空列表。顺手记下今天的营业日 */
+/** 6.2 老板看板的一组数（金额单位：分）。走势：今晚每个点是到那个钟头的累计，本周一天一个点，本月 7 天一段、最后一个点是合计 */
+export interface Pulse {
+  bizDate: string
+  rev: number
+  orders: number
+  /** 各渠道实收。键：1 微信 2 支付宝 3 现金 4 团购券 */
+  methods: Record<string, number>
+  points: { label: string; rev: number; orders: number }[]
+  /** 这一段的支出（含固定开销摊到这几天的）。没开通记账、或者看不了账是空 */
+  expense?: number | null
+  fixed?: number | null
+  /** 这一段从哪个营业日到哪个营业日（后端回的是 [年, 月, 日]） */
+  from?: any
+  to?: any
+  /** 这一段里每个人的业绩，高的在前（开通了业绩和提成才有）。金额单位：分 */
+  staff?: { name: string; amount: number }[] | null
+}
+/** 6.2 风控日志里今天的另外几样：method 改收款方式、credit 签单、shift 盲盘交班（amount 是现金差额）。金额单位：分 */
+export interface AuditEntry {
+  /** reserve：预订取消（status 2 退定金 3 没收；signer 是客人称呼，amount 是定金） */
+  kind: 'method' | 'credit' | 'shift' | 'reserve'
+  at: number | null
+  orderId?: number | null
+  tableNo?: string | null
+  amount?: number | null
+  fromMethod?: number | null
+  toMethod?: number | null
+  signer?: string | null
+  status?: number | null
+  cashCounted?: number | null
+  pending?: boolean | null
+  who?: string | null
+}
+/** 不带日期是今天的；带 from、to（营业日，两头都含）是看板翻到过去时用的，要能看营业数 */
+export const getAudit = (from?: string, to?: string) => request<AuditEntry[]>('GET', '/bar/work/audit', from && to ? { from, to } : {})
+/**
+ * 看板的一段：today 一天、week 一周（周一到周日）、month 一个自然月。
+ * date 是那一段里的任意一天（不填是今天），back 是再往前翻几段（1 = 昨日、上周、上月）。不能翻到以后
+ */
+export const getPulse = (range: 'today' | 'week' | 'month', opt: { date?: string; back?: number } = {}) => {
+  const q: Record<string, string | number> = { range }
+  if (opt.date) q.date = opt.date
+  if (opt.back) q.back = opt.back
+  return request<Pulse>('GET', '/bar/work/pulse', q)
+}
+/** 看板翻到过去时用：一段营业日（两头都含，最多 62 天）的退单、赠送、退款明细。要能看营业数 */
+export const getRangeLog = (from: string, to: string) => request<DayLog>('GET', '/bar/order/range-log', { from, to })
+export const getWorkBoss = async () => {
+  const board = await request<BossBoard>('GET', '/bar/work/boss')
+  noteBizDate(board?.bizDate)
+  return board
+}
+
+// ---------- 门店设置 ----------
+export interface ShopSetting {
+  /** 固定备用金，单位：分。开班时先填好它，自动开班直接用它 */
+  floatAmount: number
+}
+export const getShopSetting = () => request<ShopSetting>('GET', '/bar/shop/setting')

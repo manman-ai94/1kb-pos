@@ -1,0 +1,91 @@
+// 【接口 · 今日订单】订单列表和明细。
+import { request } from '@/utils/request'
+import type { AdjustLog, RefundLog } from './pay'
+
+// ---------- 今日订单 ----------
+/**
+ * 今日订单的一行：一次结清，或者一次反结账。金额单位：分。
+ * 顶上的单数 = 结清行 − 反结账行，金额 = 各行的 amount 相加
+ */
+export interface ClosedOrder {
+  /** 订单编号，点进去看这张单用 */
+  id: number
+  /** 这条结清（反结账）记录的编号 */
+  settleId: number
+  /** settle 结清、reopen 反结账 */
+  kind: 'settle' | 'reopen'
+  tableNo: string
+  guests: number
+  openedByName: string
+  /** 谁结清的、谁反结账的。老数据是空 */
+  operatorName: string | null
+  /** 这条记录的时间（结清或反结账的时间），毫秒 */
+  closedAt: number
+  /** 应收 */
+  payAmount: number
+  /** 结清行：这次结清之后退掉的；反结账行：0 */
+  refundAmount: number
+  /** 结清行 = 应收 − 之后退掉的；反结账行 = −应收 */
+  amount: number
+  /** 这次结清后来被反结账了 */
+  reopened: boolean
+  /** 6.2：这张单收到的钱是哪几种方式（1 微信 2 支付宝 3 现金 4 团购券），钱多的在前。是现在的样子 */
+  methods?: number[]
+  /** 6.2：这张单签单还没回款的（不在实收里）。没有是 0 */
+  credit?: number
+  /** 6.2：1 预订到店开的单 2 爽约没收定金记成的单（只有钱、没有酒） */
+  reserveKind?: number
+  /** 6.2：结清那一刻单上收钱的几行 */
+  lines?: { name: string; quantity: number; amount: number }[]
+}
+/** 某一天的退单、赠送、退款明细，晚的在前。退单赠送列的时候先 mergeAdjusts() 合成一次一行，小标签用 adjustTags() */
+export interface DayLog {
+  adjusts: AdjustLog[]
+  refunds: RefundLog[]
+  /**
+   * 这一天的手动赠送：几份、多少钱，扣掉送了又退的（那杯算退单），跟老板工作台"赠送"那一格同一个数（后端算好的：
+   * 退掉的是不是手动送的要看那条赠送，它可能在前一天，界面上自己加不准）。送在前一天、退在这一天的是负的。按优惠送的不在里面
+   */
+  giftCount?: number
+  giftAmount?: number
+  /** 这一天按预设优惠送了几次（送了又退不减） */
+  promoGiftTimes?: number
+}
+/**
+ * 某个营业日的订单（结清、反结账），晚的在前。date 形如 2026-11-29，不填是今天；最多往前 7 天。
+ * 人人能看每一行（收银、退款、反结账要用）；顶上的合计界面上只在 view.sales 时显示
+ */
+/** 6.2 免低消、取消免低消。要岗位能退款 */
+export const waiveMinSpend = (orderId: number, waived: boolean) => request<boolean>('POST', '/bar/pay/min-waive', { orderId, waived })
+/** 6.2 按品分账：勾几样酒先付掉（method：1 微信 2 支付宝 3 现金），金额后端算。回这一笔收款的编号；扫码的是等待支付，要再 fakeConfirm */
+export const payItems = (orderId: number, method: number, itemIds: number[], requestId?: string) =>
+  request<number>('POST', '/bar/pay/pay-items', { orderId, method, itemIds, requestId: requestId || undefined })
+/** 6.2 签单账本的一条。金额单位：分 */
+export interface CreditTab {
+  id: number
+  orderId: number
+  tableNo: string
+  signer: string
+  amount: number
+  note?: string | null
+  /** 回款了 */
+  settled: boolean
+  signedByName: string
+  signedAt: number
+  repaidMethod?: number | null
+  repaidAt?: number | null
+}
+/** 6.2 签单挂账：把这张单单点部分还差的钱全部签掉，就此结清。签单不算实收 */
+export const signCredit = (orderId: number, signer: string, note?: string, requestId?: string, clearTable?: boolean) =>
+  request<number>('POST', '/bar/pay/credit-sign', { orderId, signer, note: note || undefined, requestId: requestId || undefined, clearTable: clearTable || undefined })
+/** 6.2 签单回款：按回款的方式（1 微信 2 支付宝 3 现金）补一笔真的收款，并入今天的实收。要交班权限 */
+export const repayCredit = (id: number, method: number, requestId?: string) =>
+  request<boolean>('POST', '/bar/pay/credit-repay', { id, method, requestId: requestId || undefined })
+export const getCreditList = () => request<CreditTab[]>('GET', '/bar/pay/credit-list')
+export const getCreditSigners = () => request<string[]>('GET', '/bar/pay/credit-signers')
+/** 6.2 订单里原位全退冲回：已结清的单收到的钱按原来的方式全部退回，单子仍是已结清。回这次退了多少分。要岗位能退款 */
+export const refundAll = (orderId: number, reason: string, requestId?: string) =>
+  request<number>('POST', '/bar/pay/refund-all', { orderId, reason, requestId: requestId || undefined })
+/** 6.2 订单里原位改收款方式：已结清的单某一笔在现金、微信、支付宝之间改（method：1 微信 2 支付宝 3 现金）。要岗位能退款 */
+export const changePayMethod = (paymentId: number, method: number, requestId?: string) =>
+  request<boolean>('POST', '/bar/pay/change-method', { paymentId, method, requestId: requestId || undefined })

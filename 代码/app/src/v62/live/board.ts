@@ -1,0 +1,216 @@
+// @ts-nocheck
+// 【v62 真数据层 · 老板看板】看板取数（pulseOf）、翻到别的时间段、销售业绩排行。
+import * as Api from '@/api/bar'
+import { me } from '@/utils/session'
+import { state, fmt, showToast, closeOverlay } from '../core'
+import { EXPENSE_NAME, LABEL, hhmm, hm, md, yuan } from './shared'
+import { loadWakeList } from './wake'
+
+// ---------- 0.6.4 销售业绩排行：打开"完整排行"时向后端取这一段的排行和每人每桌的明细 ----------
+export let rankSeq = 0
+export async function loadTeamRank() {
+  const key = state.bossRange
+  const seq = ++rankSeq
+  const r = await Api.getTeamRank(key === 'week' || key === 'month' ? key : 'today', key === 'yesterday' ? { back: 1 } : {})
+  if (seq !== rankSeq || state.bossRange !== key) return
+  ;(state as any).teamRank = {
+    key, bookedTables: r.bookedTables || 0,
+    // 两个合计用后端算好的（钱只认后端的数，不在前端拿每个人的再加一遍）
+    totalAmt: yuan(r.totalAmount), totalSales: yuan(r.totalSales),
+    staff: (r.staff || []).map((p) => ({
+      uid: p.userId, name: p.name, short: String(p.name || '').slice(-1), amt: yuan(p.amount), salesAmt: yuan(p.salesAmount), orders: p.orderCount || 0,
+      topupAmt: yuan(p.topupAmount), books: p.bookedTables || 0,
+      bills: (p.bills || []).map((b) => ({
+        kind: b.kind, table: b.tableNo, time: b.at ? hhmm(b.at) : '', pay: b.payText || '', qr: !!b.selfOrder,
+        amt: yuan(b.amount), salesAmt: yuan(b.salesAmount), topupAmt: yuan(b.topupAmount), cardPaid: yuan(b.cardPaid), diffNote: b.note || '', comm: b.commission == null ? null : yuan(b.commission),
+        // 每行写的是折前的价（后端的 salesAmount；充卡那一行就是充的本金）；扣卡消费那一条写这一样扣了多少卡。提成：没有"看账和提成"权限的人后端回空，这里保留空（界面上就不出提成那一列）
+        items: (b.items || []).map((i: any) => ({ name: i.name, qty: i.quantity, price: yuan(i.tag === '赠' ? 0 : b.kind === 'member_spend' ? (i.cardPaid != null ? i.cardPaid : i.salesAmount) : (i.salesAmount != null ? i.salesAmount : i.amount)), /* 送的那一行照母本写 ¥0 */ comm: i.commission == null ? null : yuan(i.commission), isTopup: !!i.topup, tag: i.tag || '' })),
+      })),
+    })),
+  }
+}
+
+// ---------- 老板看板 ----------
+// 实收、单数、各渠道、走势：/bar/work/pulse（今晚、本周、本月各取一次）；团队业绩、赠送：老板工作台；
+// 风控：今天的退单、赠送、退款；热销前三：出品统计；副驾的两条提醒是照规则算的（不是大模型）。
+// 小柱子右边那一句：照近几期的数实话实说（母本那几句"月度新高"是演示用的写死的话）
+export function streakOf(r: number[]) {
+  if (!r || r.length < 2) return ''
+  const unit = r.length === 7 ? '晚' : r.length === 5 ? '周' : '月'
+  let up = 0, down = 0
+  for (let i = r.length - 1; i > 0 && r[i] > r[i - 1]; i--) up++
+  for (let i = r.length - 1; i > 0 && r[i] < r[i - 1]; i--) down++
+  const head = `近 ${r.length} ${unit}`
+  if (up >= 2) return `${head}：连续 ${up} ${unit}走高`
+  if (down >= 2) return `${head}：连续 ${down} ${unit}回落`
+  if (r[r.length - 1] >= Math.max(...r) && r[r.length - 1] > 0) return `${head}：这一${unit}最高`
+  return `${head}：有起有落`
+}
+export function pulseOf(p: any) {
+  const ms = p.methods || {}
+  let points = (p.points || []).map((x: any) => ({ t: x.label, rev: yuan(x.rev), orders: x.orders }))
+  if (points.length === 1) points = [{ t: '', rev: 0, orders: 0 }, ...points] // 一个点画不成线：前面垫一个 0
+  // 后端一天的走势现在最少给 5 个点（没营业也给）；这里只是万一没有点时垫两个 0，不写"现在"（看的不一定是今天）
+  if (!points.length) points = [{ t: '', rev: 0, orders: 0 }, { t: '', rev: 0, orders: 0 }]
+  // 6.3：母本的"实收"是微信、支付宝、现金、团购四路落袋的钱，会员扣卡单算一路（钱是充值那天进来的）。
+  // 后端 pulse 的 rev、走势的点、基线、近几期都已经不含会员扣卡（一个口径）；营业额 = 实收 + 赠送 + 优惠 + 会员消费，页面自己加
+  const cardSpend = yuan(p.memberSpend || 0)
+  const bl: any = {}
+  ;(p.baselines || []).forEach((b: any) => { bl[b.key] = { short: b.shortName, tag: b.tag, points: (b.points || []).map((x: number) => yuan(x)) } })
+  const recent7 = (p.recent || []).map((x: number) => yuan(x))
+  return {
+    rev: yuan(p.rev), orders: p.orders, fixedDaily: yuan(p.fixed), expTotal: yuan(p.expense),
+    cardSpend, cardTopup: yuan(p.memberTopup || 0), gift: yuan(p.giftAmount || 0), giftCnt: p.giftCount || 0, disc: yuan(p.discountAmount || 0),
+    baselines: Object.keys(bl).length ? bl : undefined, recent7: recent7.length ? recent7 : undefined, streakText: streakOf(recent7),
+    team: p.staff ? p.staff.map((x: any) => ({ name: x.name, short: String(x.name || '').slice(-1), amt: yuan(x.amount), orders: x.orderCount || 0 })) : undefined,
+    // 今晚这一段才有：这一班跨了几天没交、营业过几个晚上、今晚最晚一张单几点结的（打烊战报用）
+    staleDays: p.staleDays || 0, nights: p.nights || 0, lastSettleAt: p.lastSettleAt ? hhmm(p.lastSettleAt) : '',
+    wxRev: yuan(ms['1']), aliRev: yuan(ms['2']), cashRev: yuan(ms['3']), groupRev: yuan(ms['4']), points,
+  }
+}
+// 风控日志的每一行：退单、赠送、退款（log），加上改收款方式、签单、预订取消、盲盘交班（audit）。tm 是怎么写时刻：
+// 今天的只写几点，翻到一周、一个月的前面带上几月几号
+export function riskLogs(log: any, audit: any[], tm: (ms: number) => string) {
+  const logs: any[] = []
+  if (log) {
+    Api.mergeAdjusts(log.adjusts || []).forEach((a: any) => logs.push({
+      at: a.operatedAt, type: a.type === Api.ADJUST_GIFT ? 'gift' : 'void',
+      title: `${a.tableNo} ${a.type === Api.ADJUST_GIFT ? '赠酒' : '退品'} · ${a.productName}${a.quantity > 1 ? ' ×' + a.quantity : ''} ${fmt(yuan(a.amount))}`,
+      sub: `原因：${a.reason || '没写'} · ${a.operatorName} · ${tm(a.operatedAt)}`,
+    }))
+    ;(log.refunds || []).forEach((r: any) => logs.push({
+      at: r.refundedAt, type: 'void',
+      title: `${r.tableNo} 退款 · ${LABEL[r.method] || ''} ${fmt(yuan(r.amount))}`,
+      sub: `原因：${r.reason || '没写'} · ${r.refundedByName} · ${tm(r.refundedAt)}`,
+    }))
+  }
+  ;(audit || []).forEach((a: any) => {
+    const at = a.at || 0, t = at ? tm(at) : ''
+    if (a.kind === 'method') logs.push({ at, type: 'void', title: `改收款方式 · ${fmt(yuan(a.amount))}`, sub: `${LABEL[a.fromMethod] || ''} → ${LABEL[a.toMethod] || ''} · ${a.who || ''} · ${t}` })
+    else if (a.kind === 'credit') logs.push({ at, type: 'void', title: `${a.tableNo || ''} 签单挂账 · ${a.signer} ${fmt(yuan(a.amount))}`, sub: `${a.status === 1 ? '已回款' : a.status === 2 ? '已作废' : '未回款'} · 经手 ${a.who || ''} · ${t}` })
+    else if (a.kind === 'reserve') logs.push({ at, type: 'void', title: `${a.tableNo || ''} 预订${a.status === 3 ? '爽约 · 没收定金' : '取消 · 退回定金'} ${fmt(yuan(a.amount))}`, sub: `${a.signer || ''} · ${a.who || ''} · ${t}` })
+    else if (a.kind === 'topupUndo') logs.push({ at, type: 'void', title: `撤回会员充值 · ${a.signer || ''} ${fmt(yuan(a.amount))}`, sub: `${LABEL[a.fromMethod] || ''} · ${a.who || ''} · ${t}` })
+    else if (a.kind === 'shift') logs.push({ at, type: 'shift', title: `交班盲盘${a.pending ? '（待验收）' : ''} · 现金差额 ${fmt(yuan(a.amount))}`, sub: `实点 ${fmt(yuan(a.cashCounted))} · ${a.who || ''} · ${t}` })
+  })
+  return logs.sort((a, b) => b.at - a.at)
+}
+
+// ---------- 看板翻到别的时间段（2026-12-10 用户要的：今日、昨日、本周、上周、本月、上月、自定义按天按周按月）----------
+// 原型只有今晚、本周、本月三段，而且切了以后下面几块还是今晚的。真数据下改成：选了哪一段，实收、走势、支出、热销前三、
+// 团队业绩、风控日志都是那一段的；说"现在"的几样（经营副驾、打烊战报）只在今日出。
+// 今日照旧走 refreshBoard；别的段的数放在 state.dashboardData[段] 和 state.boardExtra 里。
+export const BOARD_Q: Record<string, { range: 'today' | 'week' | 'month'; back?: number; date?: string }> = {
+  yesterday: { range: 'today', back: 1 }, week: { range: 'week' }, lastweek: { range: 'week', back: 1 }, month: { range: 'month' }, lastmonth: { range: 'month', back: 1 },
+}
+export const dayStr = (a: any) => (Array.isArray(a) ? `${a[0]}-${String(a[1]).padStart(2, '0')}-${String(a[2]).padStart(2, '0')}` : String(a || '').slice(0, 10))
+export const mdOf = (d: string) => { const a = d.split('-'); return `${Number(a[1])}月${Number(a[2])}日` }
+export let boardSeq = 0
+export async function setBossRange(id: string) {
+  const prev = state.bossRange
+  state.bossRange = id
+  state.pulseTooltipIdx = null
+  // 切回今日：先把手上今天的数摆出来，同时重新取一遍（看别的段的这一会儿可能又收了钱）
+  if (id === 'today') { state.boardExtra = null; refreshBoard().catch(() => {}); return }
+  // 取不到：退回刚才看的那一段，别停在"正在取数…"上
+  try { await loadBoardRange() } catch (e: any) {
+    showToast((e && e.message) || '这一段的数取不到', true)
+    if (state.bossRange === id && !(state.boardExtra && state.boardExtra.key === id)) { state.bossRange = prev === id ? 'today' : prev; if (state.bossRange === 'today') state.boardExtra = null }
+  }
+}
+/** "自定义"面板点了查看：mode 是 day、week、month，date 是那一段里的任意一天 */
+export async function applyBoardCustom(mode: string, date: string) {
+  state.bossCustom = { mode, date }
+  closeOverlay()
+  await setBossRange('custom')
+}
+export async function loadBoardRange() {
+  const id = state.bossRange
+  if (id === 'today') return
+  const c = state.bossCustom
+  const q = id === 'custom' ? { range: (c.mode === 'day' ? 'today' : c.mode) as 'today' | 'week' | 'month', date: c.date } : BOARD_Q[id]
+  if (!q || (id === 'custom' && !c.date)) return
+  const seq = ++boardSeq
+  const stale = () => seq !== boardSeq || state.bossRange !== id // 等数的时候又切到别的段了：这一次的不要了
+  const p: any = await Api.getPulse(q.range, { date: q.date, back: q.back })
+  if (stale()) return
+  const from = dayStr(p.from), to = dayStr(p.to)
+  const kind = q.range === 'today' ? 'day' : q.range
+  const label = kind === 'day' ? mdOf(from) : kind === 'week' ? `${mdOf(from)} – ${mdOf(to)}` : `${Number(from.slice(0, 4))}年${Number(from.slice(5, 7))}月`
+  const months = from.slice(0, 7) === to.slice(0, 7) ? [from.slice(0, 7)] : [from.slice(0, 7), to.slice(0, 7)]
+  const books = me.modules.includes('ledger') && me.perms.canSeeBooks
+  const [out, log, audit, ...ents] = await Promise.all([
+    me.modules.includes('output') ? Api.getOutputBoard(kind === 'month' ? { range: 'month', month: from.slice(0, 7) } : { range: kind, date: from }).catch(() => null) : null,
+    Api.getRangeLog(from, to).catch(() => null),
+    Api.getAudit(from, to).catch(() => [] as any[]),
+    ...(books ? months.map((m) => Api.getLedgerEntries(m).catch(() => [] as any[])) : []),
+  ])
+  if (stale()) return
+  const many = from !== to
+  const tm = (ms: number) => { if (!many) return hm(ms); const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()} ${hm(ms)}` }
+  state.dashboardData = { ...state.dashboardData, [id]: pulseOf(p) }
+  state.boardExtra = {
+    key: id, label, from, to,
+    hot: ((out && (out as any).products) || []).filter((r: any) => r.quantity > 0).slice(0, 3).map((r: any) => ({ id: r.id, name: r.name, sales: r.quantity })),
+    team: (p.staff || []).slice(0, 3).map((x: any) => ({ name: x.name, text: fmt(yuan(x.amount)), off: false })),
+    logs: riskLogs(log, audit as any[], tm),
+    gift: yuan((log && (log as any).giftAmount) || 0),
+    fixed: yuan(p.fixed || 0),
+    expenses: ([] as any[]).concat(...(ents as any[])).filter((e: any) => !e.removed && e.date >= from && e.date <= to)
+      .sort((a: any, b: any) => (b.spentAt || 0) - (a.spentAt || 0))
+      .map((e: any) => ({ id: e.source + e.id, cat: EXPENSE_NAME[e.key] || e.key, amt: yuan(e.amount), note: e.note || '', staff: e.spentByName || '', day: many ? mdOf(e.date) : '', isCash: e.source === 'cash' })),
+  }
+}
+
+// ---------- 老板看板：整块重拿（今晚、本周、本月的看板，连同支出、签单、风控一起）----------
+export async function refreshCredit() {
+  const list = await Api.getCreditList()
+  state.creditTabs = list.map((c) => ({ id: 'c' + c.id, _id: c.id, signer: c.signer, table: c.tableNo, amt: yuan(c.amount), time: md(c.signedAt), note: c.note || '台面签单挂账', settled: c.settled }))
+}
+export let boardSeqAll = 0
+export async function refreshBoard() {
+  // 本周、本月哪一段取不到，那一段先空着，不连累今晚的数
+  const none = { rev: 0, orders: 0, methods: {}, points: [], expense: 0, fixed: 0 } as any
+  const seq = ++boardSeqAll
+  const [t, w, m, boss] = await Promise.all([Api.getPulse('today'), Api.getPulse('week').catch(() => none), Api.getPulse('month').catch(() => none), Api.getWorkBoss()])
+  if (seq !== boardSeqAll) return
+  state.dashboardData = { ...state.dashboardData, today: pulseOf(t), week: pulseOf(w), month: pulseOf(m) }
+  state.pulseTooltipIdx = null
+  // 团队业绩：只列今晚真有业绩的人，卖得多的在前，最多三个（Gemini 拍板：不列没开张的，"休假"不要，不做排班）
+  state.teamPerf = (boss.staff || []).filter((s: any) => s.amount > 0 && s.userId !== 0).sort((a: any, b: any) => b.amount - a.amount).slice(0, 3).map((s: any) => ({ name: s.name, text: fmt(yuan(s.amount)), off: false }))
+  state.shift.giftQuotaUsed = yuan(boss.giftAmount)
+  // 下面几样各取各的，哪样取不到（没开通、没权限）就空着，不连累别的
+  const [log, out, wines, entries, audit] = await Promise.all([
+    Api.getDayLog().catch(() => null),
+    me.modules.includes('output') ? Api.getOutputBoard('today').catch(() => null) : null,
+    me.modules.includes('wine') ? Api.getWineList().catch(() => null) : null,
+    me.modules.includes('ledger') && me.perms.canSeeBooks ? Api.getLedgerEntries().catch(() => null) : null,
+    Api.getAudit().catch(() => [] as any[]),
+  ])
+  if (seq !== boardSeqAll) return
+  state.auditLogs = riskLogs(log, audit, hm)
+  const sold: Record<number, number> = {}
+  if (out) (out.products || []).forEach((r: any) => { sold[r.id] = r.quantity })
+  state.menu.forEach((x: any) => { x.sales = sold[x._id] || 0 })
+  if (entries) {
+    // 营业日后端回的是 [年, 月, 日]，记账明细里的日期是 '2026-12-09' 这样的字：先换成同一种再比
+    // （Gemini 验收第 6 项：以前两样对不上，今天的零散支出一笔都不显示）
+    const bd: any = t.bizDate
+    const today = Array.isArray(bd) ? `${bd[0]}-${String(bd[1]).padStart(2, '0')}-${String(bd[2]).padStart(2, '0')}` : String(bd || '')
+    state.expenses = entries.filter((e: any) => !e.removed && e.date === today).map((e: any) => ({
+      id: e.source + e.id, cat: EXPENSE_NAME[e.key] || e.key, amt: yuan(e.amount), note: e.note || '', staff: e.spentByName || '', time: hm(e.spentAt), isCash: e.source === 'cash',
+    }))
+  }
+  // 副驾：照规则出的两条提醒
+  const tips: any[] = []
+  const best = [...state.menu].filter((x: any) => x.sales > 0).sort((a: any, b: any) => b.sales - a.sales)[0]
+  if (best) tips.push({ kind: 'feature', text: `《${best.name}》今晚卖得最好（${best.sales} 份），建议置顶客人酒单`, menuId: best.id })
+  const soon = wines ? (wines.list || []).filter((x: any) => !x.expired && x.daysLeft <= 7).sort((a: any, b: any) => a.daysLeft - b.daysLeft)[0] : null
+  if (soon) tips.push({
+    kind: 'copy', text: `${soon.locker ? soon.locker + ' ' : ''}${soon.customerName}《${soon.productName}》${soon.daysLeft} 天后到期，可发微醺唤醒问候`,
+    copy: `${soon.customerName}您好，您存在${me.shopName}的《${soon.productName}》还有 ${soon.daysLeft} 天到期，这几天有空过来喝一杯呀～`,
+  })
+  state.copilot = tips
+  refreshCredit().catch(() => { state.creditTabs = [] })
+  if (state.bossRange !== 'today') loadBoardRange().catch(() => {})
+  loadWakeList().catch(() => {})
+}
