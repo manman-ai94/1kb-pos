@@ -18,6 +18,11 @@ import LockersView from './views/LockersView.vue'
 import CommissionsView from './views/CommissionsView.vue'
 import ReservationsView from './views/ReservationsView.vue'
 import GuestView from './views/GuestView.vue'
+// 0.6.6 手机管店四件套（更多 → 门店管理）
+import ShopStaffView from './views/ShopStaffView.vue'
+import ShopMenuView from './views/ShopMenuView.vue'
+import ShopTablesView from './views/ShopTablesView.vue'
+import ShopRulesView from './views/ShopRulesView.vue'
 
 const props = defineProps<{ fake?: boolean; top?: number }>()
 // 提示条：原型里在假状态栏（高 34）下面 14 的地方（top-12）；真机上状态栏高不一样，跟着它走
@@ -30,7 +35,7 @@ const tabs = computed(() =>
 // 照 renderApp()：客人端、点单、结账、存酒柜、提成这几屏不出底部导航
 const screen = computed(() => {
   if (s.role === 'guest') return 'guest'
-  if (['ordering', 'checkout', 'lockers', 'commissions', 'reservations'].includes(s.subScreen)) return s.subScreen
+  if (['ordering', 'checkout', 'lockers', 'commissions', 'reservations', 'shop_staff', 'shop_menu', 'shop_tables', 'shop_rules'].includes(s.subScreen)) return s.subScreen
   if (s.tab === 'dashboard') return 'dashboard'
   if (s.tab === 'tables') return 'tables'
   if (s.tab === 'orders') return 'orders'
@@ -106,6 +111,10 @@ const hasNav = computed(() => ['dashboard', 'tables', 'orders', 'more'].includes
       <LockersView v-else-if="screen === 'lockers'" />
       <CommissionsView v-else-if="screen === 'commissions'" />
       <ReservationsView v-else-if="screen === 'reservations'" />
+      <ShopStaffView v-else-if="screen === 'shop_staff'" />
+      <ShopMenuView v-else-if="screen === 'shop_menu'" />
+      <ShopTablesView v-else-if="screen === 'shop_tables'" />
+      <ShopRulesView v-else-if="screen === 'shop_rules'" />
       <BossDashboard v-else-if="screen === 'dashboard'" />
       <TablesView v-else-if="screen === 'tables'" />
       <OrdersView v-else-if="screen === 'orders'" />

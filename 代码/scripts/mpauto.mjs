@@ -78,9 +78,9 @@ export async function connect(port = 9420) {
     // 用给定的账号密码登录（临时测试店用；密码只在脚本里传，不打印）
     async loginWith(username, password) {
       await mp.wx('clearStorageSync'); await mp.go('/pages/login/index')
-      await mp.input('.lg-input', username, 0)
-      await mp.input('.lg-input', password, 1)
-      await mp.tap('.lg-go'); await sleep(2500)
+      await mp.input('.k63-lg-input', username, 0)
+      await mp.input('.k63-lg-input', password, 1)
+      await mp.tap('.k63-lg-cta'); await sleep(2500)
       return (await mp.page()).path
     },
     // 进到某个自定义组件里面去找（组件里的东西从页面上直接找不到）。
@@ -116,9 +116,9 @@ export async function connect(port = 9420) {
     // 用本机测试账号登录：密码这里自己读，不打印
     async login(account) {
       await mp.wx('clearStorageSync'); await mp.go('/pages/login/index')
-      await mp.input('.lg-input', account, 0)
-      await mp.input('.lg-input', passwordOf(account), 1)
-      await mp.tap('.lg-go'); await sleep(2500)
+      await mp.input('.k63-lg-input', account, 0)
+      await mp.input('.k63-lg-input', passwordOf(account), 1)
+      await mp.tap('.k63-lg-cta'); await sleep(2500)
       return (await mp.page()).path
     },
   }

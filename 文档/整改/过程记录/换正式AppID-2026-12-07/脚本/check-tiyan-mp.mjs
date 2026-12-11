@@ -22,10 +22,10 @@ const r = await mp.evalApp(function () {
 console.log('直接发请求：', JSON.stringify(r))
 // 再从登录页点一次
 if ((await mp.page()).path !== 'pages/login/index') { await mp.wx('clearStorageSync'); await mp.go('/pages/login/index') }
-await mp.input('.lg-input', 'yuming-ceshi-1207', 0)
-await mp.input('.lg-input', 'meiyou-zhege-zhanghao', 1)
-await mp.tap('.lg-go'); await sleep(3000)
-console.log('登录页上的提示：', (await mp.texts('.lg-err')).join('|') || '（没找到 .lg-err）', '｜还在：', (await mp.page()).path)
+await mp.input('.k63-lg-input', 'yuming-ceshi-1207', 0)
+await mp.input('.k63-lg-input', 'meiyou-zhege-zhanghao', 1)
+await mp.tap('.k63-lg-cta'); await sleep(3000)
+console.log('登录页上的提示：', (await mp.texts('.lg-tip-qa')).join('|') || '（没找到 .lg-tip-qa）', '｜还在：', (await mp.page()).path)
 const errs = mp.logs.filter((l) => (l.params && (l.params.type === 'error' || l.params.type === 'warn')) || l.method === 'App.exceptionThrown').map((l) => JSON.stringify(l.params).slice(0, 400))
 console.log('警告和报错：', errs.length, errs.join('\n'))
 if (process.argv[2]) await mp.shot(process.argv[2])

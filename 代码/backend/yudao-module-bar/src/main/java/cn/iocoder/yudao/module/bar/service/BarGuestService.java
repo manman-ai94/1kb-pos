@@ -233,7 +233,22 @@ public class BarGuestService {
             return asUser(acting, tenantId, request, () -> {
                 boolean wasEmpty = main == null;
                 Long orderId = wasEmpty ? orderService.openSelf(table.getId()) : main.getId();
-                Long batchId = orderService.placeOrder(orderId, items, null, requestId, false, true);
+                Long batchId;
+                try {
+                    batchId = orderService.placeOrder(orderId, items, null, requestId, false, true);
+                } catch (RuntimeException e) {
+                    // 0.6.6 盘点时发现的：空台上扫码点单，这一轮没下成（酒刚沽清、下架、规格不对……），上面替客人开的台是另一个事务、
+                    // 已经落库了，桌子就白白变成"有人、待认领"的空单。这里把刚开的那张空单撤掉（撤台本身只撤得了没有酒、没收过钱的单：
+                    // 这一瞬间要是店员已经在这张单上点了东西，撤不掉就留着），再把原来的错报给客人
+                    if (wasEmpty) {
+                        try {
+                            orderService.cancelOrder(orderId);
+                        } catch (RuntimeException ignored) {
+                            // 撤不掉就留着，不盖住原来的错
+                        }
+                    }
+                    throw e;
+                }
                 List<BarOrderItemDO> rows = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
                         .eq(BarOrderItemDO::getBatchId, batchId).eq(BarOrderItemDO::getKind, BarOrderItemDO.KIND_NORMAL)
                         .orderByAsc(BarOrderItemDO::getId));

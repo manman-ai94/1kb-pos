@@ -1,0 +1,99 @@
+// 【接口 · 手机管店】0.6.6「更多 → 门店管理」四件套用的：员工和岗位、酒单增改、桌台增改、提成规则保存、会员充卡快捷档位。
+// 查区域、桌台、分类、酒单、沽清、提成规则这些原来就有的接口在 tables.ts、perf.ts 里，这里只补缺的。金额单位一律是分。
+import { request } from '@/utils/request'
+
+// ---------- 员工和岗位（店主，或者岗位开了"后台管理"的人）----------
+/** 一个岗位和它的权限开关（只列手机管店用得到的几样） */
+export interface ShopPosition {
+  id: number
+  name: string
+  /** 经手现金和挂账（收现金、会员充扣、签单、交班盲盘）。老后端不回这一项时当能 */
+  canCash?: boolean | null
+  canVoid: boolean
+  canRefund: boolean
+  canSeeSales: boolean
+  /** 看账和提成 */
+  canSeeBooks: boolean
+  canAdmin: boolean
+  staffCount?: number
+  /** 看的人能不能把人分进这个岗位（添加员工时能不能选） */
+  assignable?: boolean
+}
+/** 店里的一个人：店主、员工、已停用的都在 */
+export interface ShopStaff {
+  userId: number
+  username: string
+  nickname: string
+  mobile: string | null
+  /** 0 在职 1 已停用 */
+  status: number
+  owner: boolean
+  positionId: number | null
+  /** 店主是"店主"，没分岗位是空 */
+  positionName: string
+  /** 看的人能不能改他（停用启用、重设密码）。店主、自己、比自己大的人是假 */
+  editable: boolean
+}
+export const getShopStaffs = () => request<ShopStaff[]>('GET', '/bar/staff/list')
+export const getShopPositions = () => request<ShopPosition[]>('GET', '/bar/staff/position-list')
+/** 添加员工：建一个能登录的账号并分好岗位。密码 6 到 16 位；他首次登录要先改密码。回的是新账号的编号（新后端也可能回带临时密码的对象） */
+export const createShopStaff = (body: { nickname: string; username: string; password: string; mobile?: string; positionId: number }) =>
+  request<any>('POST', '/bar/staff/create', body)
+/** 停用（status 1）或恢复（status 0）。停用之后他马上掉线；在职账号满了不能恢复 */
+export const setShopStaffStatus = (userId: number, status: number) => request<boolean>('POST', '/bar/staff/status', { userId, status })
+/** 0.6.6 重置密码：后端生成一个临时密码并回来（他已登录的手机马上掉线，下次登录要先改密码）。不能重置店主 */
+export const resetShopStaffPassword = (userId: number) => request<string>('POST', '/bar/staff/reset-password', { userId })
+
+// ---------- 酒单增改（要后台管理）----------
+/** 新增、修改一款酒。修改是整条写回去的：没带的状态、排序会被写成默认值，所以改的时候把原来的各栏原样带上 */
+export interface ShopProductBody {
+  id?: number
+  categoryId: number
+  name: string
+  /** 售价，分 */
+  price: number
+  enName?: string
+  picUrl?: string
+  costPrice?: number
+  specs?: any[]
+  flavor?: string
+  tone?: number
+  strength?: number
+  sweetness?: number
+  freshness?: number
+  isNew?: boolean
+  /** 0 在售 1 沽清 2 下架 */
+  status?: number
+  sort?: number
+}
+export const createShopProduct = (body: ShopProductBody) => request<number>('POST', '/bar/product/create', body)
+export const updateShopProduct = (body: ShopProductBody) => request<boolean>('PUT', '/bar/product/update', body)
+
+// ---------- 桌台增改（要后台管理）----------
+/** 新增、修改一张桌台。minSpend 是默认低消（分），0 是没有；修改时区域、桌号、座位数、状态都要原样带上 */
+export interface ShopTableBody {
+  id?: number
+  areaId: number
+  no: string
+  seats: number
+  status?: number
+  minSpend?: number
+}
+export const createShopTable = (body: ShopTableBody) => request<number>('POST', '/bar/table/create', body)
+export const updateShopTable = (body: ShopTableBody) => request<boolean>('PUT', '/bar/table/update', body)
+
+// ---------- 提成规则保存（只有店主）----------
+/**
+ * 保存提成规则。比例是万分之几（500 = 5%），0 到 5000、50 的倍数。
+ * 指定酒款、团购套餐是整表替换：页面上没改它们也要把原来的原样带回来，不然就冲掉了
+ */
+export const saveShopPerfRule = (body: { rateBp: number; topupRateBp?: number; products: { productId: number; amount: number }[]; groupons: { grouponId: number; amount: number }[] }) =>
+  request<{ dropped: string[] }>('POST', '/bar/perf/rule-save', body)
+
+// ---------- 0.6.6 会员充卡快捷档位 ----------
+/** 一档：充多少本金、送多少，单位：分 */
+export interface MemberPreset { principal: number; gift: number }
+/** 充值面板上的快捷档位。能经手现金的人可读；店里没存过时后端回默认四档 */
+export const getMemberPresets = () => request<MemberPreset[]>('GET', '/bar/member/presets')
+/** 保存快捷档位（只有店主）：整表替换，1 到 6 档，本金不重复 */
+export const saveMemberPresets = (presets: MemberPreset[]) => request<boolean>('POST', '/bar/member/presets-save', { presets })

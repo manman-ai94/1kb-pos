@@ -5,7 +5,9 @@ import cn.iocoder.yudao.module.bar.controller.admin.order.BarOrderController;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberCardDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberTxnDO;
 import cn.iocoder.yudao.module.bar.enums.BarModules;
+import cn.iocoder.yudao.module.bar.enums.BarRoles;
 import cn.iocoder.yudao.module.bar.framework.BarRetryOnDeadlock;
+import cn.iocoder.yudao.module.bar.service.BarMemberPresetService;
 import cn.iocoder.yudao.module.bar.service.BarMemberService;
 import cn.iocoder.yudao.module.bar.service.BarModuleService;
 import cn.iocoder.yudao.module.bar.service.BarPayService;
@@ -17,6 +19,7 @@ import jakarta.annotation.Resource;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import lombok.Data;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDateTime;
@@ -47,6 +50,8 @@ public class BarMemberController {
     private BarPayService payService;
     @Resource
     private BarStaffNameService staffNameService;
+    @Resource
+    private BarMemberPresetService presetService;
 
     @GetMapping("/find")
     @Operation(summary = "按手机号找会员卡。没有回空")
@@ -118,6 +123,34 @@ public class BarMemberController {
                 Boolean.TRUE.equals(reqVO.getClearTable()), BarOrderController.requestId(reqVO.getRequestId())));
     }
 
+    // ========== 0.6.6 充卡快捷档位（只是充值面板上的快捷按钮，不改充值怎么算钱；规矩见 BarMemberPresetService） ==========
+
+    @GetMapping("/presets")
+    @Operation(summary = "充卡快捷档位，按本金从小到大。从没存过回默认四档（200、500、1000、2000 元，不送）。能经手现金的人能看")
+    public CommonResult<List<PresetVO>> presets() {
+        moduleService.require(BarModules.MEMBER);
+        permService.requireCash("看会员卡");
+        return success(presetService.list().stream().map(p -> {
+            PresetVO vo = new PresetVO();
+            vo.setPrincipal(p.principal());
+            vo.setGift(p.gift());
+            return vo;
+        }).toList());
+    }
+
+    @PostMapping("/presets-save")
+    @Operation(summary = "保存充卡快捷档位：整表替换，1 到 6 档，本金不重复。只有店主能改")
+    @PreAuthorize(BarRoles.OWNER)
+    public CommonResult<Boolean> presetsSave(@Valid @RequestBody PresetSaveVO reqVO) {
+        moduleService.require(BarModules.MEMBER);
+        // 没填的本金、赠送当成 -1：服务里按"金额不对"报
+        presetService.save(reqVO.getPresets().stream()
+                .map(p -> new BarMemberPresetService.Preset(p == null || p.getPrincipal() == null ? -1 : p.getPrincipal(),
+                        p == null || p.getGift() == null ? -1 : p.getGift()))
+                .toList());
+        return success(true);
+    }
+
     private static CardVO toVO(BarMemberCardDO c) {
         if (c == null) {
             return null;
@@ -187,6 +220,19 @@ public class BarMemberController {
         /** 0.6.4 在哪一桌充的（桌台内充卡带桌号）。不传就是无桌散充 */
         private String tableNo;
         private String requestId;
+    }
+
+    /** 一档：本金、赠送，单位：分 */
+    @Data
+    public static class PresetVO {
+        private Integer principal;
+        private Integer gift;
+    }
+
+    @Data
+    public static class PresetSaveVO {
+        @NotNull(message = "请填充卡档位")
+        private List<PresetVO> presets;
     }
 
     @Data

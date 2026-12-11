@@ -135,6 +135,8 @@ public interface ErrorCodeConstants {
     ErrorCode SMS_AUTH_OFF = new ErrorCode(1_100_007_033, "不支持短信登录和短信找回密码");
     /** 店铺、套餐、菜单、系统参数、文件存储这些全平台共用的底座接口，店里的账号一律不能调 */
     ErrorCode PLATFORM_API_ONLY = new ErrorCode(1_100_007_034, "只有平台能用");
+    // 0.6.6 重置员工的临时密码
+    ErrorCode STAFF_RESET_OWNER = new ErrorCode(1_100_007_035, "店主的密码不能在这里重置，请店主自己在「我的」里改");
 
     // ========== 交班 1-100-008-000 ==========
     ErrorCode SHIFT_ALREADY_OPEN = new ErrorCode(1_100_008_000, "已经开班了");
@@ -408,6 +410,10 @@ public interface ErrorCodeConstants {
     ErrorCode MEMBER_TOPUP_SPENT = new ErrorCode(1_100_041_009, "这笔充值的钱已经花掉一部分了，撤不回（卡里本金还有 {} 元、赠送 {} 元）");
     ErrorCode MEMBER_NAME_TOO_LONG = new ErrorCode(1_100_041_010, "称呼最多 32 个字");
     ErrorCode MEMBER_TABLE_INVALID = new ErrorCode(1_100_041_011, "桌号不对");
+    // 0.6.6 充卡快捷档位
+    ErrorCode MEMBER_PRESET_COUNT_INVALID = new ErrorCode(1_100_041_012, "充卡档位要 1 到 6 档");
+    ErrorCode MEMBER_PRESET_AMOUNT_INVALID = new ErrorCode(1_100_041_013, "档位金额不对：本金 1 元到 10 万元，赠送不超过 10 万元");
+    ErrorCode MEMBER_PRESET_DUPLICATE = new ErrorCode(1_100_041_014, "有两档本金一样，改掉一档");
 
     // ========== 0.6.0 存酒到期唤醒 1_100_042_xxx ==========
     ErrorCode WAKE_CHANNEL_INVALID = new ErrorCode(1_100_042_001, "联系方式不对");

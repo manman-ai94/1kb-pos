@@ -1,0 +1,40 @@
+// @ts-nocheck
+// 0.6.6 手机管店（门店管理四件套）的界面逻辑：开哪一页、开哪个弹层。照 6.3 母本的 renderShop*View()、open*Modal() 搬的名字。
+// 只有真数据下才有（演示页不出现这一块）；取数、存数都在 live/shop.ts，这里不碰钱。
+import * as L from '../live'
+import { live } from '../live'
+import { state, showToast, openOverlay } from '../core'
+
+const ok = () => {
+  if (!live.on) { showToast('门店管理：登录真账号以后才能用', true); return false }
+  if (!L.shopCan()) { showToast('门店管理仅店主/店长可用', true); return false }
+  return true
+}
+/** 「更多」页四块砖点开的：which 是 staff / menu / tables / rules。先切页，数取回来页面自己跟着变 */
+export function openShopScreen(which) {
+  if (!ok()) return
+  state.subScreen = 'shop_' + which
+  if (which === 'staff') L.loadShopStaff()
+  else if (which === 'menu') L.loadShopMenu()
+  else if (which === 'tables') L.loadShopTables()
+  else L.loadShopRules()
+}
+
+// 1) 员工与岗位
+export function openAddStaffModal() { if (ok()) openOverlay('ShopStaffSheet', { mode: 'add' }) }
+/** 重置密码：先出一个暗色弹层确认，确认了才调后端，新的临时密码只在这个弹层里显示 */
+export function openResetStaffSheet(st) { if (ok() && st && !st.owner) openOverlay('ShopStaffSheet', { mode: 'reset', staffId: st.id, staffName: st.name, account: st.account }) }
+
+// 2) 酒单与沽清：不带 id 是上新酒，带 id 是改这一款
+export function openEditDrinkModal(id) { if (ok()) openOverlay('ShopDrinkSheet', { drinkId: id || 0 }) }
+
+// 3) 桌台与低消
+export function openEditTableMinModal(tableId) { if (ok()) openOverlay('ShopTableSheet', { mode: 'min', tableId }) }
+export function openAddTableModal() { if (ok()) openOverlay('ShopTableSheet', { mode: 'add', tableId: 0 }) }
+
+// 4) 充卡快捷档位：idx 是第几档（从 0 数），不带是新增。只有店主
+export function openEditTopupTierModal(idx) {
+  if (!ok()) return
+  if (!L.shopIsOwner()) return showToast('充卡档位只有店主能改', true)
+  openOverlay('ShopTierSheet', { idx: idx == null ? -1 : idx })
+}

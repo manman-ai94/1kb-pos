@@ -988,6 +988,370 @@
   .divide-y > :not([hidden]) ~ :not([hidden]) { border-top-width: 1px; border-top-style: solid; }
   .divide-white\/\[0\.07\] > :not([hidden]) ~ :not([hidden]) { border-color: rgba(255,255,255,0.07); }
 
+
+  /* ==================== 6.3 极致暗场登录页 · 静谧 3D 标志 + 唯一经典刀锋扫光共鸣 (.k63-lg-*) ==================== */
+  .k63-lg-wrap {
+    position: relative; flex: 1; display: flex; flex-direction: column;
+    justify-content: space-between;
+    padding: 18px 22px 62px; overflow: hidden;
+    background:
+      radial-gradient(118% 52% at 50% -10%, rgba(196, 37, 61, 0.28) 0%, rgba(135, 18, 40, 0.09) 38%, rgba(6, 6, 9, 0) 72%),
+      radial-gradient(66% 32% at 50% 34%, rgba(229, 232, 240, 0.055) 0%, rgba(6, 6, 9, 0) 70%),
+      radial-gradient(88% 28% at 50% 108%, rgba(196, 37, 61, 0.13) 0%, rgba(6, 6, 9, 0) 64%),
+      #060609;
+  }
+  .k63-lg-canvas {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    display: block; pointer-events: none; z-index: 5;
+  }
+  .k63-lg-canvas-back {
+    z-index: 1;
+  }
+  .k63-lg-canvas-front {
+    z-index: 5;
+  }
+  .k63-lg-top-meta {
+    position: relative; z-index: 3; padding-top: 8px;
+    padding-right: var(--cap-right, 108px);
+    display: flex; align-items: center; gap: 7px; flex-shrink: 0;
+  }
+  .k63-lg-kdot {
+    width: 5px; height: 5px; border-radius: 999px; background: #E53955;
+    box-shadow: 0 0 8px rgba(229, 57, 85, 0.85);
+  }
+  .k63-lg-top-txt {
+    font-size: 10.5px; letter-spacing: 0.14em; color: #9DA4B8; font-weight: 500;
+  }
+  @keyframes k63LgEnterUp {
+    0% { opacity: 0; transform: translateY(14px); }
+    100% { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes k63LgLogoReveal {
+    0% { opacity: 0; transform: scale(0.95); }
+    100% { opacity: 1; transform: scale(1); }
+  }
+  @keyframes k63SpinRing {
+    0% { transform: rotate(0deg); }
+    100% { transform: rotate(360deg); }
+  }
+  /* 品牌 3D 陀螺仪主舞台（1Kb + 每一杯·都算数 真正融入 3D 透视景深空间） */
+  .k63-lg-stage {
+    position: relative; z-index: 3; flex: 1;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 14px 0 4px; min-height: 210px;
+    perspective: 820px;
+    animation: k63LgLogoReveal 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .k63-lg-stage-3d {
+    position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    transform-style: preserve-3d;
+    will-change: transform;
+  }
+  .k63-lg-emblem-wrap {
+    position: relative; width: 248px; height: 120px;
+    display: flex; align-items: center; justify-content: center;
+    transform-style: preserve-3d;
+    will-change: transform;
+  }
+  .k63-lg-emblem-aura {
+    position: absolute; inset: -18px -24px; pointer-events: none; z-index: 0;
+    background:
+      radial-gradient(46% 52% at 68% 54%, rgba(229, 57, 85, 0.24) 0%, rgba(196, 37, 61, 0.08) 48%, rgba(6, 6, 9, 0) 76%),
+      radial-gradient(64% 58% at 42% 46%, rgba(229, 232, 240, 0.09) 0%, rgba(6, 6, 9, 0) 72%);
+    transform: translateZ(-26px);
+    will-change: transform;
+  }
+  .k63-lg-logo-img {
+    position: relative; z-index: 2; width: 238px; height: 115px; display: block;
+    filter: drop-shadow(0 18px 34px rgba(0, 0, 0, 0.88));
+    will-change: filter, transform;
+  }
+  .k63-lg-slogan {
+    position: relative; z-index: 3; margin-top: 10px;
+    display: inline-flex; align-items: center; justify-content: center; gap: 11px;
+    transform-style: preserve-3d;
+    will-change: transform;
+  }
+  .k63-lg-slogan-wing {
+    width: 28px; height: 0.75px; flex-shrink: 0;
+    background: linear-gradient(90deg, rgba(229, 232, 240, 0) 0%, rgba(229, 232, 240, 0.42) 100%);
+  }
+  .k63-lg-slogan-wing-r {
+    background: linear-gradient(270deg, rgba(229, 232, 240, 0) 0%, rgba(229, 232, 240, 0.42) 100%);
+  }
+  .k63-lg-slogan-txt {
+    font-size: 13.5px; font-weight: 400; letter-spacing: 0.34em; padding-left: 0.34em;
+    background: linear-gradient(180deg, #FFFFFF 0%, #D5DCEB 74%, #959EB4 100%);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    text-shadow: 0 4px 18px rgba(0, 0, 0, 0.65);
+  }
+  .k63-lg-slogan-dot {
+    width: 3.5px; height: 3.5px; border-radius: 999px; flex-shrink: 0;
+    background: #E53955;
+    box-shadow: 0 0 8px rgba(229, 57, 85, 0.85);
+  }
+  /* 无边框建筑感通透融合登录舱（彻底去“盒子割裂感”，让登录控件直接悬浮于 3D 反重力黑曜石星场之中） */
+  .k63-lg-lower {
+    position: relative; z-index: 6; flex-shrink: 0;
+    padding: 0 2px 4px;
+    display: flex; flex-direction: column;
+    animation: k63LgEnterUp 0.52s 0.06s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .k63-lg-horizon {
+    position: relative; width: 100%; height: 1px; margin-bottom: 16px;
+    background: linear-gradient(90deg, rgba(229, 232, 240, 0) 0%, rgba(229, 232, 240, 0.14) 24%, rgba(255, 255, 255, 0.28) 50%, rgba(229, 232, 240, 0.14) 76%, rgba(229, 232, 240, 0) 100%);
+    overflow: visible;
+  }
+  .k63-lg-horizon-glint {
+    position: absolute; top: -0.5px; left: 50%; width: 76px; height: 2px; margin-left: -38px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, rgba(229, 57, 85, 0) 0%, rgba(244, 246, 250, 0.72) 45%, rgba(229, 57, 85, 0.75) 58%, rgba(229, 57, 85, 0) 100%);
+    will-change: transform;
+  }
+  .k63-lg-card {
+    position: relative; padding: 0 2px;
+    background: transparent; border: none; box-shadow: none;
+  }
+  .k63-lg-mode-bar {
+    display: flex; align-items: center; justify-content: center; gap: 34px;
+    margin-bottom: 20px;
+  }
+  .k63-lg-mode-btn {
+    position: relative; padding: 4px 2px 9px; font-size: 13px; font-weight: 400;
+    letter-spacing: 0.06em; color: #6E758A; background: transparent;
+    transition: color 0.2s;
+  }
+  .k63-lg-mode-on {
+    color: #F4F6FA; font-weight: 500;
+  }
+  .k63-lg-mode-on::after {
+    content: ''; position: absolute; left: 50%; bottom: 0;
+    width: 24px; height: 2px; margin-left: -12px; border-radius: 999px;
+    background: linear-gradient(90deg, #E5E8F0 0%, #E53955 100%);
+    box-shadow: 0 0 10px rgba(229, 57, 85, 0.55);
+  }
+  .k63-lg-field {
+    display: flex; align-items: center; gap: 12px; height: 50px; padding: 0 16px;
+    border-radius: 15px;
+    background: rgba(255, 255, 255, 0.036);
+    backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+    border: 0.5px solid rgba(229, 232, 240, 0.11);
+    box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.085);
+    margin-bottom: 11px;
+    transition: border-color 0.22s, background 0.22s, box-shadow 0.22s;
+  }
+  .k63-lg-field:focus-within {
+    background: rgba(255, 255, 255, 0.058);
+    border-color: rgba(235, 240, 250, 0.42);
+    box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.16), 0 0 0 3px rgba(229, 232, 240, 0.045);
+  }
+  .k63-lg-flbl {
+    font-size: 12px; font-weight: 400; color: #7C8398; letter-spacing: 0.06em;
+    flex-shrink: 0; width: 28px;
+  }
+  .k63-lg-fsep {
+    width: 0.5px; height: 14px; background: rgba(255, 255, 255, 0.12); flex-shrink: 0;
+  }
+  .k63-lg-input {
+    flex: 1; min-width: 0; background: transparent; border: none; outline: none;
+    font-size: 15.5px; color: #F4F6FA; letter-spacing: 0.02em;
+  }
+  .k63-lg-input::placeholder { color: #545A6C; }
+  .k63-lg-pill-mini {
+    font-size: 10.5px; color: #787F95; letter-spacing: 0.03em; flex-shrink: 0;
+  }
+  .k63-lg-eye {
+    font-size: 11.5px; color: #8D95AA; padding: 4px 2px; flex-shrink: 0; cursor: pointer;
+  }
+  .k63-lg-cta {
+    width: 100%; height: 52px; margin-top: 10px; border-radius: 999px;
+    background: linear-gradient(135deg, #D92F4A 0%, #A91932 54%, #760F21 100%);
+    border: 0.6px solid rgba(255, 186, 198, 0.34);
+    color: #FFFFFF; font-size: 14.5px; font-weight: 500; letter-spacing: 0.14em;
+    padding-left: 0.14em;
+    box-shadow: inset 0 0.8px 0 rgba(255, 226, 232, 0.38), 0 14px 34px rgba(196, 37, 61, 0.36);
+    display: flex; align-items: center; justify-content: center; gap: 6px;
+    transition: transform 0.18s, box-shadow 0.2s;
+  }
+  .k63-lg-cta:active { transform: scale(0.985); }
+  .k63-lg-spinner {
+    width: 15px; height: 15px; border-radius: 999px;
+    border: 1.8px solid rgba(255, 255, 255, 0.25);
+    border-top-color: #FFFFFF;
+    animation: k63SpinRing 0.65s linear infinite;
+  }
+  .k63-lg-wx-btn {
+    width: 100%; height: 52px; border-radius: 999px;
+    background: linear-gradient(180deg, #ECEFF6 0%, #CFD6E6 100%);
+    color: #060609; font-size: 14px; font-weight: 600; letter-spacing: 0.06em;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 12px 28px rgba(0, 0, 0, 0.44);
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+  }
+  .k63-lg-wx-sep {
+    display: flex; align-items: center; gap: 10px; margin: 14px 0;
+  }
+  .k63-lg-wx-line {
+    flex: 1; height: 0.5px; background: rgba(255, 255, 255, 0.09);
+  }
+  .k63-lg-wx-sep-txt {
+    font-size: 10.5px; color: #6B7287; letter-spacing: 0.04em;
+  }
+  .k63-lg-scan-card {
+    width: 100%; padding: 14px 16px; border-radius: 15px; text-align: left;
+    background: rgba(255, 255, 255, 0.036);
+    backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+    border: 0.5px solid rgba(229, 232, 240, 0.12);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .k63-lg-foot {
+    position: relative; z-index: 3; padding-top: 2px;
+    display: flex; flex-direction: column; align-items: center; gap: 7px;
+  }
+  .k63-lg-pillars {
+    display: flex; align-items: center; justify-content: center; gap: 10px;
+    font-size: 10px; color: #7C8397; letter-spacing: 0.06em;
+  }
+  .k63-lg-pdot { width: 2.5px; height: 2.5px; border-radius: 999px; background: rgba(229, 57, 85, 0.55); }
+  .k63-lg-foot-note {
+    font-size: 10px; color: #555B6C; letter-spacing: 0.08em;
+  }
+  .phone-frame.dev-compact .k63-lg-wrap { padding: 10px 18px 32px; }
+  .phone-frame.dev-compact .k63-lg-stage { min-height: 168px; padding: 6px 0 2px; }
+  .phone-frame.dev-compact .k63-lg-emblem-wrap { width: 196px; height: 95px; }
+  .phone-frame.dev-compact .k63-lg-logo-img { width: 190px; height: 92px; }
+  .phone-frame.dev-compact .k63-lg-slogan { margin-top: 7px; gap: 8px; }
+  .phone-frame.dev-compact .k63-lg-slogan-wing { width: 20px; }
+  .phone-frame.dev-compact .k63-lg-slogan-txt { font-size: 12px; }
+  .phone-frame.dev-compact .k63-lg-lower { padding: 0 2px 6px; }
+  .phone-frame.dev-compact .k63-lg-horizon { margin-bottom: 13px; }
+  .phone-frame.dev-compact .k63-lg-mode-bar { margin-bottom: 14px; gap: 28px; }
+  .phone-frame.dev-compact .k63-lg-field { height: 44px; margin-bottom: 9px; }
+  .phone-frame.dev-compact .k63-lg-cta,
+  .phone-frame.dev-compact .k63-lg-wx-btn { height: 45px; margin-top: 6px; }
+  .phone-frame.dev-narrow .k63-lg-wrap { padding: 0 16px 14px; }
+  .phone-frame.dev-narrow .k63-lg-pillars { gap: 7px; font-size: 9.5px; }
+
+  /* ==================== 6.3 手机管店 4 件套 (.k63-sm-*) ==================== */
+  .k63-sm-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+  }
+  .k63-sm-tile {
+    position: relative; padding: 13px 12px; border-radius: 18px; text-align: left;
+    background: linear-gradient(155deg, rgba(22, 22, 30, 0.96) 0%, rgba(12, 12, 17, 0.98) 100%);
+    border: 0.6px solid rgba(229, 232, 240, 0.11);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.055);
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .k63-sm-tile-head {
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .k63-sm-badge {
+    width: 26px; height: 26px; border-radius: 9px;
+    background: rgba(207, 214, 230, 0.075); border: 0.5px solid rgba(207, 214, 230, 0.16);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 11px; font-weight: 600; color: #E5E8F0;
+  }
+  .k63-sm-badge-red {
+    background: rgba(196, 37, 61, 0.16); border-color: rgba(229, 57, 85, 0.34); color: #FF8DA3;
+  }
+  .k63-sm-title { font-size: 13px; font-weight: 600; color: #F4F6FA; line-height: 1.2; }
+  .k63-sm-sub { font-size: 10.5px; color: #8E95A8; line-height: 1.25; }
+  .k63-sub-head {
+    padding: 4px var(--cap-right, 110px) 10px 18px;
+    min-height: calc(var(--cap-h, 28px) + 14px);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    border-bottom: 0.5px solid rgba(255, 255, 255, 0.07);
+    flex-shrink: 0;
+  }
+  .k63-sm-action-bar {
+    padding: 10px 18px 8px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    flex-shrink: 0;
+  }
+  .k63-sm-chip-row {
+    display: flex; align-items: center; gap: 6px; overflow-x: auto; flex: 1; min-width: 0;
+  }
+  .k63-sm-chip {
+    padding: 5px 11px; border-radius: 999px; font-size: 11px; color: #8E95A8;
+    background: rgba(255, 255, 255, 0.04); border: 0.5px solid rgba(255, 255, 255, 0.08);
+    white-space: nowrap; flex-shrink: 0;
+  }
+  .k63-sm-chip-on {
+    background: #E5E8F0; color: #060609; font-weight: 600; border-color: transparent;
+  }
+  .k63-sm-add-btn {
+    padding: 6px 12px; border-radius: 999px; font-size: 11px; font-weight: 600; color: #FFFFFF;
+    background: linear-gradient(135deg, #CF2B45 0%, #8E1327 100%);
+    border: 0.5px solid rgba(255, 165, 182, 0.32);
+    white-space: nowrap; flex-shrink: 0;
+  }
+  .k63-sm-card {
+    padding: 13px 14px; border-radius: 18px;
+    background: linear-gradient(180deg, rgba(19, 19, 26, 0.94) 0%, rgba(13, 13, 18, 0.98) 100%);
+    border: 0.6px solid rgba(255, 255, 255, 0.085);
+  }
+  .k63-sm-card-off { opacity: 0.52; border-style: dashed; }
+  .k63-sm-perm {
+    padding: 2px 7px; border-radius: 999px; font-size: 9.5px;
+    background: rgba(207, 214, 230, 0.075); border: 0.5px solid rgba(207, 214, 230, 0.14);
+    color: #C2C8D8; white-space: nowrap;
+  }
+  .k63-sm-perm-amber {
+    background: rgba(240, 180, 76, 0.12); border-color: rgba(240, 180, 76, 0.30); color: #F5C97B;
+  }
+  .k63-sm-perm-red {
+    background: rgba(196, 37, 61, 0.15); border-color: rgba(229, 57, 85, 0.34); color: #FF94A8;
+  }
+  .k63-sm-soldout-btn {
+    padding: 5px 11px; border-radius: 999px; font-size: 10.5px; font-weight: 500;
+    white-space: nowrap; flex-shrink: 0;
+  }
+  .k63-sm-soldout-on {
+    background: rgba(196, 37, 61, 0.18); border: 0.6px solid rgba(229, 57, 85, 0.45); color: #FF8DA3;
+  }
+  .k63-sm-soldout-off {
+    background: rgba(255, 255, 255, 0.05); border: 0.5px solid rgba(255, 255, 255, 0.12); color: #CFD6E6;
+  }
+  .k63-sm-tier-card {
+    padding: 12px 13px; border-radius: 16px;
+    background: linear-gradient(145deg, rgba(247, 181, 134, 0.08) 0%, rgba(16, 16, 22, 0.96) 65%);
+    border: 0.6px solid rgba(247, 181, 134, 0.24);
+  }
+  .k63-sm-stepper {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 3px 5px; border-radius: 999px;
+    background: rgba(6, 6, 10, 0.72); border: 0.5px solid rgba(255, 255, 255, 0.10);
+  }
+  .k63-sm-step-btn {
+    width: 26px; height: 26px; border-radius: 999px;
+    background: rgba(255, 255, 255, 0.07); color: #E5E8F0; font-size: 14px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .k63-sm-av {
+    width: 34px; height: 34px; border-radius: 999px; flex-shrink: 0;
+    background: linear-gradient(145deg, #22232F 0%, #12131B 100%);
+    border: 0.6px solid rgba(207, 214, 230, 0.24);
+    color: #EEF1F7; font-size: 12.5px; font-weight: 600;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .k63-sm-av-boss {
+    background: linear-gradient(145deg, rgba(196, 37, 61, 0.30) 0%, #161118 100%);
+    border-color: rgba(229, 57, 85, 0.55); color: #FFFFFF;
+  }
+  .k63-c-amber { color: #F5C97B; }
+  .k63-c-peach { color: #F7B586; }
+  .k63-c-rose { color: #FF8DA3; }
+  .k63-c-muted { color: #7D8498; }
+  .k63-sm-div-row {
+    padding: 9px 0; border-bottom: 0.5px solid rgba(255, 255, 255, 0.065);
+    display: flex; align-items: center; justify-content: space-between; font-size: 12px;
+  }
+  .k63-sm-div-row:first-child { padding-top: 2px; }
+  .k63-sm-div-row:last-child { padding-bottom: 2px; border-bottom: none; }
+  .k63-sm-tier-pill {
+    font-size: 9.5px; padding: 2px 6px; border-radius: 6px;
+    background: rgba(247, 181, 134, 0.14); color: #F7B586;
+  }
+
 </style>
 </head>
 <body class="flex flex-col items-center justify-start px-3 py-3 md:py-4" style="overscroll-behavior: none auto;">
@@ -1013,9 +1377,20 @@
         <button onclick="switchDevicePreset('s25')" data-dev="s25" class="dev-btn px-2 py-1 rounded-full text-[10.5px] font-mono-num text-[#8E93A4] hover:text-[#F3F4F8] transition-all">三星S25</button>
       </div>
       <div class="flex items-center bg-[#101015] p-0.5 rounded-full border border-white/[0.09]">
+        <button onclick="openLoginPreview()" data-role="login" class="role-btn px-3 py-1 rounded-full text-xs font-medium text-[#8E93A4] hover:text-[#F3F4F8] transition-all">登录页</button>
         <button onclick="switchRole('boss')" data-role="boss" class="role-btn px-3 py-1 rounded-full text-xs font-medium bg-[#E5E8F0] text-[#060609] transition-all">老板</button>
         <button onclick="switchRole('staff')" data-role="staff" class="role-btn px-3 py-1 rounded-full text-xs font-medium text-[#8E93A4] hover:text-[#F3F4F8] transition-all">店员</button>
         <button onclick="switchRole('guest')" data-role="guest" class="role-btn px-3 py-1 rounded-full text-xs font-medium text-[#8E93A4] hover:text-[#F3F4F8] transition-all">客人</button>
+      </div>
+      <div id="login-logo-ctrl" class="flex items-center bg-[#101015] p-0.5 rounded-full border border-[#C4253D]/35" title="切换登录动效与 3 款 3D 矢量 1Kb Logo">
+        <button onclick="selectLoginMotion('v1')" data-motion="v1" class="motion-btn px-2 py-1 rounded-full text-[10.5px] text-[#8E93A4] hover:text-[#F3F4F8] transition-all">V1·单光束</button>
+        <button onclick="selectLoginMotion('v2')" data-motion="v2" class="motion-btn px-2 py-1 rounded-full text-[10.5px] font-medium bg-[#C4253D] text-white transition-all">V2·3D陀螺</button>
+        <span class="w-[1px] h-3 bg-white/15 mx-0.5"></span>
+        <button onclick="selectLoginLogo('A')" data-logo="A" class="logo-btn px-2 py-1 rounded-full text-[10.5px] font-medium bg-[#E5E8F0] text-[#060609] transition-all">3D·钛金</button>
+        <button onclick="selectLoginLogo('B')" data-logo="B" class="logo-btn px-2 py-1 rounded-full text-[10.5px] text-[#8E93A4] hover:text-[#F3F4F8] transition-all">3D·棱柱</button>
+        <button onclick="selectLoginLogo('C')" data-logo="C" class="logo-btn px-2 py-1 rounded-full text-[10.5px] text-[#8E93A4] hover:text-[#F3F4F8] transition-all">3D·衬线</button>
+        <button onclick="triggerGyroDemoTilt()" class="px-2 py-1 rounded-full text-[10.5px] text-[#CFD6E6] hover:text-white transition-all" title="模拟手机倾斜手腕时的 3D 陀螺仪视角">↻模拟晃动</button>
+        <button onclick="replayLoginMotion()" class="px-2 py-1 rounded-full text-[10.5px] text-[#FF8DA3] hover:text-white transition-all">重播</button>
       </div>
       <div id="guest-sim-table-ctrl" class="hidden items-center bg-[#101015] p-0.5 rounded-full border border-[#C4253D]/40">
         <span class="text-[10px] text-[#8E93A4] pl-2 pr-1">扫码桌</span>
@@ -1514,6 +1889,42 @@ const state = {
   lockerWakeTab: 'urgent',
   lockerWakeGuestTail: null,
   lockerRemindedGuests: {},
+  loginUi: { mode: 'pwd', motion: 'v2', logo: 'A', signingIn: false, username: 'jones2', password: '••••••••', showPwd: false, needShop: false, shopName: '夜航船酒馆' },
+  shopStaffFilter: 'all',
+  shopStaffs: [
+    { id: 'st1', name: '阿杰', account: 'jones2', role: '店主', group: 'mgmt', active: true, canCash: true, canBooks: true, canRefund: true, phone: '138****8801' },
+    { id: 'st2', name: '林夕', account: 'linxi', role: '店长', group: 'mgmt', active: true, canCash: true, canBooks: true, canRefund: true, phone: '139****2014' },
+    { id: 'st3', name: '周周', account: 'zhouzhou', role: '吧台收银', group: 'bar', active: true, canCash: true, canBooks: false, canRefund: true, phone: '136****6620' },
+    { id: 'st4', name: '小陈', account: 'xiaochen', role: '首席调酒师', group: 'bar', active: true, canCash: false, canBooks: false, canRefund: false, phone: '137****9932' },
+    { id: 'st5', name: '大刘', account: 'daliu', role: '外场服务员', group: 'floor', active: true, canCash: false, canBooks: false, canRefund: false, phone: '135****4418' },
+    { id: 'st6', name: '安娜', account: 'anna', role: '外场服务员', group: 'floor', active: false, canCash: false, canBooks: false, canRefund: false, phone: '138****7105' }
+  ],
+  shopMenuCat: '全部',
+  shopMenu: [
+    { id: 'm1', name: '桂花尼格罗尼', cat: '招牌特调', price: 88, soldOut: false, canStore: false, commNote: '全店 8%' },
+    { id: 'm2', name: '烟熏教父', cat: '招牌特调', price: 98, soldOut: false, canStore: false, commNote: '全店 8%' },
+    { id: 'm3', name: '迷迭香金汤力', cat: '招牌特调', price: 78, soldOut: false, canStore: false, commNote: '全店 8%' },
+    { id: 'm4', name: '白桃乌龙费兹', cat: '招牌特调', price: 68, soldOut: false, canStore: false, commNote: '全店 8%' },
+    { id: 'm5', name: '麦卡伦 12年双桶', cat: '单一麦芽', price: 1280, soldOut: false, canStore: true, commNote: '单瓶定提 ¥80' },
+    { id: 'm6', name: '响 和风醇韵', cat: '单一麦芽', price: 1480, soldOut: false, canStore: true, commNote: '单瓶定提 ¥100' },
+    { id: 'm7', name: '浑浊 IPA 现打', cat: '精酿啤酒', price: 58, soldOut: true, canStore: false, commNote: '全店 8%' },
+    { id: 'm8', name: '黑松露薯条', cat: '佐酒小食', price: 48, soldOut: false, canStore: false, commNote: '全店 8%' }
+  ],
+  shopRules: {
+    drinkRatePct: 8,
+    topupRatePct: 5,
+    specials: [
+      { id: 'sp1', name: '麦卡伦 12年双桶', fixedYuan: 80 },
+      { id: 'sp2', name: '响 和风醇韵', fixedYuan: 100 },
+      { id: 'sp3', name: '山崎 12年单一麦芽', fixedYuan: 120 }
+    ],
+    topupTiers: [
+      { id: 'tr1', principal: 500, gift: 50, tag: '尝鲜档' },
+      { id: 'tr2', principal: 1000, gift: 120, tag: '最热卖' },
+      { id: 'tr3', principal: 2000, gift: 300, tag: '熟客档' },
+      { id: 'tr4', principal: 5000, gift: 888, tag: 'VIP 档' }
+    ]
+  },
   expenses: [
     { id: 'e1', cat: '冰块水果', amt: 80, note: '老冰球 2 袋', staff: '阿杰', time: '20:40', isCash: true }
   ],
@@ -1753,8 +2164,14 @@ function renderApp() {
   if (state.subScreen === 'ordering') { body.innerHTML = renderOrderingView(); navWrap.innerHTML = ''; return; }
   if (state.subScreen === 'checkout') { body.innerHTML = renderCheckoutView(); navWrap.innerHTML = ''; return; }
   if (state.subScreen === 'lockers') { body.innerHTML = renderLockersView(); navWrap.innerHTML = ''; return; }
+  if (state.subScreen === 'login') { stopV63BoardLoops(); body.innerHTML = renderLoginView(); navWrap.innerHTML = ''; mountV63LoginMotion(); return; }
+  stopV63LoginMotion();
   if (state.subScreen === 'commissions') { body.innerHTML = renderCommissionsView(); navWrap.innerHTML = ''; return; }
   if (state.subScreen === 'reservations') { body.innerHTML = renderReservationsView(); navWrap.innerHTML = ''; return; }
+  if (state.subScreen === 'shop_staff') { body.innerHTML = renderShopStaffView(); navWrap.innerHTML = ''; return; }
+  if (state.subScreen === 'shop_menu') { body.innerHTML = renderShopMenuView(); navWrap.innerHTML = ''; return; }
+  if (state.subScreen === 'shop_tables') { body.innerHTML = renderShopTablesView(); navWrap.innerHTML = ''; return; }
+  if (state.subScreen === 'shop_rules') { body.innerHTML = renderShopRulesView(); navWrap.innerHTML = ''; return; }
 
   stopV63BoardLoops();
   if (state.tab === 'dashboard') {
@@ -4894,6 +5311,48 @@ function renderMoreView() {
 
       ${state.role === 'boss' ? `
       <div class="space-y-2">
+        <div class="flex items-center justify-between px-1">
+          <span class="text-[10px] text-[#6A6E80]">门店管理 · 手机管店（无需开电脑）</span>
+          <span class="text-[10px] text-[#8E95A8]">仅店主/店长</span>
+        </div>
+        <div class="k63-sm-grid">
+          <button onclick="state.subScreen='shop_staff';renderApp()" class="k63-sm-tile">
+            <div class="k63-sm-tile-head">
+              <span class="k63-sm-badge k63-sm-badge-red">员</span>
+              <span class="text-[10px] text-[#7D8498]">›</span>
+            </div>
+            <div class="k63-sm-title">员工与岗位</div>
+            <div class="k63-sm-sub font-mono-num">${state.shopStaffs.filter(x=>x.active).length} 人在职 · 邀新</div>
+          </button>
+          <button onclick="state.subScreen='shop_menu';renderApp()" class="k63-sm-tile">
+            <div class="k63-sm-tile-head">
+              <span class="k63-sm-badge">酒</span>
+              <span class="text-[10px] text-[#7D8498]">›</span>
+            </div>
+            <div class="k63-sm-title">酒单与沽清</div>
+            <div class="k63-sm-sub font-mono-num">${state.shopMenu.filter(x=>!x.soldOut).length} 在售 · ${state.shopMenu.filter(x=>x.soldOut).length} 沽清</div>
+          </button>
+          <button onclick="state.subScreen='shop_tables';renderApp()" class="k63-sm-tile">
+            <div class="k63-sm-tile-head">
+              <span class="k63-sm-badge">台</span>
+              <span class="text-[10px] text-[#7D8498]">›</span>
+            </div>
+            <div class="k63-sm-title">桌台与低消</div>
+            <div class="k63-sm-sub font-mono-num">${state.tables.length} 桌 · ${state.tables.filter(t=>t.minSpend>0).length} 低消桌</div>
+          </button>
+          <button onclick="state.subScreen='shop_rules';renderApp()" class="k63-sm-tile">
+            <div class="k63-sm-tile-head">
+              <span class="k63-sm-badge">提</span>
+              <span class="text-[10px] text-[#7D8498]">›</span>
+            </div>
+            <div class="k63-sm-title">提成与充卡档</div>
+            <div class="k63-sm-sub font-mono-num">酒${state.shopRules.drinkRatePct}% · 充${state.shopRules.topupRatePct}% · ${state.shopRules.topupTiers.length}档</div>
+          </button>
+        </div>
+      </div>` : ''}
+
+      ${state.role === 'boss' ? `
+      <div class="space-y-2">
         <div class="text-[10px] text-[#6A6E80] px-1">老板经营账本（仅店主可见）</div>
         <button onclick="openCreditTabsModal()" class="w-full p-3.5 rounded-2xl card-metal flex items-center justify-between text-xs">
           <span>签单未回账本与核销</span>
@@ -4949,9 +5408,1207 @@ function openAccountModal() {
           <div class="text-[#9298AA]">当前门店：夜航船酒馆（6.3 体验镜像店）</div>
         </div>
         <button onclick="closeOverlay();showToast('进入修改密码页（.bp.k62 黑银皮）')" class="w-full py-3 rounded-full btn-dark text-xs">修改登录密码</button>
-        <button onclick="closeOverlay();showToast('已模拟安全退出登录')" class="w-full py-3 rounded-full bg-[#C4253D]/15 text-[#E5687D] border border-[#C4253D]/35 text-xs">退出登录</button>
+        <button onclick="closeOverlay();openLoginPreview()" class="w-full py-3 rounded-full bg-[#C4253D]/15 text-[#E5687D] border border-[#C4253D]/35 text-xs">退出登录（预览 6.3 登录页）</button>
       </div>
     </div>`);
+}
+
+// ==================== 6.3 极致暗场登录页 · 唯一经典招牌动效：单道冷白金刀锋光束掠过 3D 1Kb 唤醒红宝石心跳 ====================
+const V63_LOGOS = {
+  A: { uri: 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNjQgMTI4IiB3aWR0aD0iMjY0IiBoZWlnaHQ9IjEyOCI+CiAgPGRlZnM+CiAgICA8IS0tIFNvZnQgZGFya3Jvb20gc3R1ZGlvIGZsb29yIHNoYWRvdyAtLT4KICAgIDxyYWRpYWxHcmFkaWVudCBpZD0iZmxvb3JTaEEiIGN4PSI1MCUiIGN5PSI1MCUiIHI9IjUwJSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiMwMDAwMDAiIHN0b3Atb3BhY2l0eT0iMC45MiIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjY1JSIgc3RvcC1jb2xvcj0iIzAwMDAwMCIgc3RvcC1vcGFjaXR5PSIwLjQ1Ii8+CiAgICAgIDxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzAwMDAwMCIgc3RvcC1vcGFjaXR5PSIwIi8+CiAgICA8L3JhZGlhbEdyYWRpZW50PgogICAgPCEtLSAzRCBFeHRydWRlZCBHdW5tZXRhbCBTaWRlIFdhbGwgLS0+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9InNpZGVBIiB4MT0iMCIgeTE9IjAiIHgyPSIxIiB5Mj0iMSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiM1MjU4NkEiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSI0OCUiIHN0b3AtY29sb3I9IiMyNzJBMzYiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMTMxNTFDIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogICAgPCEtLSBUb3AgU3BlY3VsYXIgQ2hhbWZlciBCZXZlbCAtLT4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0iYmV2ZWxBIiB4MT0iMCIgeTE9IjAiIHgyPSIwIiB5Mj0iMSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiNGRkZGRkYiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSI1MCUiIHN0b3AtY29sb3I9IiNDRkQ2RTYiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjNkY3NzhDIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogICAgPCEtLSBMaXF1aWQgQnJ1c2hlZCBUaXRhbml1bSBGcm9udCBGYWNlIC0tPgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJmYWNlQSIgeDE9IjAiIHkxPSIxMCIgeDI9IjAiIHkyPSIxMDgiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iI0ZGRkZGRiIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjI4JSIgc3RvcC1jb2xvcj0iI0U3RUJGNCIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjUyJSIgc3RvcC1jb2xvcj0iI0I5QzFENCIvPgogICAgICA8c3RvcCBvZmZzZXQ9Ijc2JSIgc3RvcC1jb2xvcj0iIzhCOTNBOCIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiNEQ0UxRUMiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgICA8IS0tIENyaW1zb24gaW5uZXIgd2FsbCBib3VuY2UgbGlnaHQgaW5zaWRlIGIgYm93bCAtLT4KICAgIDxyYWRpYWxHcmFkaWVudCBpZD0iYm91bmNlQSIgY3g9IjUwJSIgY3k9IjUwJSIgcj0iNTAlIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iI0ZGM0Q1RSIgc3RvcC1vcGFjaXR5PSIwLjcyIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iNDUlIiBzdG9wLWNvbG9yPSIjQzQyNTNEIiBzdG9wLW9wYWNpdHk9IjAuMjYiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjQzQyNTNEIiBzdG9wLW9wYWNpdHk9IjAiLz4KICAgIDwvcmFkaWFsR3JhZGllbnQ+CiAgICA8IS0tIDNEIEZhY2V0ZWQgQmxvb2QtUnVieSBHZW0gLS0+CiAgICA8cmFkaWFsR3JhZGllbnQgaWQ9InJ1YnlBIiBjeD0iMzUlIiBjeT0iMjglIiByPSI3MCUiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjRkY4QUEwIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iMzIlIiBzdG9wLWNvbG9yPSIjRTYyQjRBIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iNzQlIiBzdG9wLWNvbG9yPSIjOUExMTI4Ii8+CiAgICAgIDxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzRBMDYxMiIvPgogICAgPC9yYWRpYWxHcmFkaWVudD4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0icnVieVJpbUEiIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iI0ZGQjhDNiIgc3RvcC1vcGFjaXR5PSIwLjg1Ii8+CiAgICAgIDxzdG9wIG9mZnNldD0iNTAlIiBzdG9wLWNvbG9yPSIjQzQyNTNEIiBzdG9wLW9wYWNpdHk9IjAuMjUiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjRkY1QzdBIiBzdG9wLW9wYWNpdHk9IjAuNjUiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgPC9kZWZzPgogIDwhLS0gQW1iaWVudCBzdHVkaW8gZmxvb3IgY2FzdCBzaGFkb3cgLS0+CiAgPGVsbGlwc2UgY3g9IjEzNCIgY3k9IjExMyIgcng9IjEwOCIgcnk9IjguNSIgZmlsbD0idXJsKCNmbG9vclNoQSkiLz4KICA8IS0tIExheWVyIDE6IERlZXAgM0QgRXh0cnVzaW9uIERlcHRoIChzaGlmdGVkICs1LCArNikgLS0+CiAgPGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoNSw2KSIgZmlsbD0idXJsKCNzaWRlQSkiPgogICAgPHBhdGggZD0iTTQwIDE2IEg1NyBWMTAyIEg0MCBWMzUgTDIzIDQ2IEwxNiAzNSBMNDAgMTYgWiIvPgogICAgPHBhdGggZD0iTTgwIDE2IEg5NyBWMTAyIEg4MCBaIi8+CiAgICA8cGF0aCBkPSJNMTM4IDE2IEgxNTggTDExNSA1NyBMMTAxIDQ5IFoiLz4KICAgIDxwYXRoIGQ9Ik0xMTcgNTggTDE2MSAxMDIgSDE0MCBMMTA0IDY0IFoiLz4KICAgIDxwYXRoIGQ9Ik0xNzQgMTYgSDE5MCBWMTAyIEgxNzQgWiIvPgogICAgPHBhdGggZD0iTTE5MCA0MyBDMTk3IDM4IDIwNiAzNiAyMTYgMzcgQzIzNiAzOSAyNDkgNTQgMjQ5IDcwIEMyNDkgODggMjM1IDEwMyAyMTQgMTAzIEMyMDMgMTAzIDE5NSAxMDAgMTkwIDk1IFY4MSBDMTk1IDg3IDIwMyA5MCAyMTMgOTAgQzIyNSA5MCAyMzQgODEgMjM0IDY5LjUgQzIzNCA1OCAyMjUgNDkgMjEzIDQ5IEMyMDMgNDkgMTk1IDUzIDE5MCA1OSBaIi8+CiAgPC9nPgogIDwhLS0gTGF5ZXIgMjogTWlkIDNEIE1ldGFsbGljIFNob3VsZGVyIChzaGlmdGVkICsyLjUsICszKSAtLT4KICA8ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSgyLjUsMykiIGZpbGw9IiMzODNENEMiIG9wYWNpdHk9IjAuOTIiPgogICAgPHBhdGggZD0iTTQwIDE2IEg1NyBWMTAyIEg0MCBWMzUgTDIzIDQ2IEwxNiAzNSBMNDAgMTYgWiIvPgogICAgPHBhdGggZD0iTTgwIDE2IEg5NyBWMTAyIEg4MCBaIi8+CiAgICA8cGF0aCBkPSJNMTM4IDE2IEgxNTggTDExNSA1NyBMMTAxIDQ5IFoiLz4KICAgIDxwYXRoIGQ9Ik0xMTcgNTggTDE2MSAxMDIgSDE0MCBMMTA0IDY0IFoiLz4KICAgIDxwYXRoIGQ9Ik0xNzQgMTYgSDE5MCBWMTAyIEgxNzQgWiIvPgogICAgPHBhdGggZD0iTTE5MCA0MyBDMTk3IDM4IDIwNiAzNiAyMTYgMzcgQzIzNiAzOSAyNDkgNTQgMjQ5IDcwIEMyNDkgODggMjM1IDEwMyAyMTQgMTAzIEMyMDMgMTAzIDE5NSAxMDAgMTkwIDk1IFY4MSBDMTk1IDg3IDIwMyA5MCAyMTMgOTAgQzIyNSA5MCAyMzQgODEgMjM0IDY5LjUgQzIzNCA1OCAyMjUgNDkgMjEzIDQ5IEMyMDMgNDkgMTk1IDUzIDE5MCA1OSBaIi8+CiAgPC9nPgogIDwhLS0gTGF5ZXIgMzogUHJlY2lzaW9uIEJydXNoZWQgVGl0YW5pdW0gRnJvbnQgRmFjZSArIDFweCBTcGVjdWxhciBCZXZlbCBTdHJva2UgLS0+CiAgPGcgZmlsbD0idXJsKCNmYWNlQSkiIHN0cm9rZT0idXJsKCNiZXZlbEEpIiBzdHJva2Utd2lkdGg9IjAuOSIgc3Ryb2tlLWxpbmVqb2luPSJtaXRlciI+CiAgICA8cGF0aCBkPSJNNDAgMTYgSDU3IFYxMDIgSDQwIFYzNSBMMjMgNDYgTDE2IDM1IEw0MCAxNiBaIi8+CiAgICA8cGF0aCBkPSJNODAgMTYgSDk3IFYxMDIgSDgwIFoiLz4KICAgIDxwYXRoIGQ9Ik0xMzggMTYgSDE1OCBMMTE1IDU3IEwxMDEgNDkgWiIvPgogICAgPHBhdGggZD0iTTExNyA1OCBMMTYxIDEwMiBIMTQwIEwxMDQgNjQgWiIvPgogICAgPHBhdGggZD0iTTE3NCAxNiBIMTkwIFYxMDIgSDE3NCBaIi8+CiAgICA8cGF0aCBkPSJNMTkwIDQzIEMxOTcgMzggMjA2IDM2IDIxNiAzNyBDMjM2IDM5IDI0OSA1NCAyNDkgNzAgQzI0OSA4OCAyMzUgMTAzIDIxNCAxMDMgQzIwMyAxMDMgMTk1IDEwMCAxOTAgOTUgVjgxIEMxOTUgODcgMjAzIDkwIDIxMyA5MCBDMjI1IDkwIDIzNCA4MSAyMzQgNjkuNSBDMjM0IDU4IDIyNSA0OSAyMTMgNDkgQzIwMyA0OSAxOTUgNTMgMTkwIDU5IFoiLz4KICA8L2c+CiAgPCEtLSBMYXllciA0OiBTdWJ0bGUgSW5uZXIgU3BlY3VsYXIgUmlkZ2UgSGlnaGxpZ2h0cyBvbiBGcm9udCBGYWNlIC0tPgogIDxnIGZpbGw9IiNGRkZGRkYiIG9wYWNpdHk9IjAuMzQiPgogICAgPHBhdGggZD0iTTQxLjUgMTcuNSBINTUuNSBWMjAuNSBINDEuNSBaIi8+CiAgICA8cGF0aCBkPSJNODEuNSAxNy41IEg5NS41IFYyMC41IEg4MS41IFoiLz4KICAgIDxwYXRoIGQ9Ik0xNzUuNSAxNy41IEgxODguNSBWMjAuNSBIMTc1LjUgWiIvPgogIDwvZz4KICA8IS0tIExheWVyIDU6IDNEIEJsb29kLVJ1YnkgR2VtIENvcmUgKyBJbm5lciBDaGFtYmVyIEdsb3cgUmVmbGVjdGlvbiAtLT4KICA8Y2lyY2xlIGN4PSIyMTIiIGN5PSI2OS41IiByPSIyNCIgZmlsbD0idXJsKCNib3VuY2VBKSIvPgogIDxlbGxpcHNlIGN4PSIyMTQuNSIgY3k9IjczLjUiIHJ4PSIxMC41IiByeT0iOS41IiBmaWxsPSIjMUMwMzA4IiBvcGFjaXR5PSIwLjY1Ii8+CiAgPGNpcmNsZSBjeD0iMjEyIiBjeT0iNjkuNSIgcj0iMTEuMiIgZmlsbD0idXJsKCNydWJ5QSkiIHN0cm9rZT0idXJsKCNydWJ5UmltQSkiIHN0cm9rZS13aWR0aD0iMC45Ii8+CiAgPCEtLSBHZW9tZXRyaWMgZGlhbW9uZCBmYWNldCBnbGludCBvbiBydWJ5IC0tPgogIDxwYXRoIGQ9Ik0yMTIgNjAuNSBMMjE3LjUgNjcuNSBMMjEyIDcyLjUgTDIwNi41IDY3LjUgWiIgZmlsbD0iI0ZGRkZGRiIgb3BhY2l0eT0iMC4yMiIvPgogIDxjaXJjbGUgY3g9IjIwOC4yIiBjeT0iNjUuMiIgcj0iMi40IiBmaWxsPSIjRkZGMkY1IiBvcGFjaXR5PSIwLjkyIi8+CiAgPGNpcmNsZSBjeD0iMjE1LjgiIGN5PSI3My42IiByPSIxLjIiIGZpbGw9IiNGRjlFQjIiIG9wYWNpdHk9IjAuNTgiLz4KPC9zdmc+', name: '3D · 液态钛金浮雕' },
+  B: { uri: 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNjQgMTI4IiB3aWR0aD0iMjY0IiBoZWlnaHQ9IjEyOCI+CiAgPGRlZnM+CiAgICA8cmFkaWFsR3JhZGllbnQgaWQ9ImZsb29yU2hCIiBjeD0iNTAlIiBjeT0iNTAlIiByPSI1MCUiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjMDAwMDAwIiBzdG9wLW9wYWNpdHk9IjAuOTIiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMDAwMDAwIiBzdG9wLW9wYWNpdHk9IjAiLz4KICAgIDwvcmFkaWFsR3JhZGllbnQ+CiAgICA8IS0tIER1YWwtRmFjZXQgM0QgQ2hpc2VsZWQgUHJpc20gTGlnaHQgJiBTaGFkb3cgRmFjZXMgKFBvcnNjaGUgLyBQYXRlayBzY3VscHR1cmFsIHN0eWxlKSAtLT4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0ibGl0QiIgeDE9IjAiIHkxPSIxMiIgeDI9IjAiIHkyPSIxMDQiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iI0ZGRkZGRiIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjQ1JSIgc3RvcC1jb2xvcj0iI0UzRThGMyIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiNBRUI2Q0EiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9ImRhcmtCIiB4MT0iMCIgeTE9IjEyIiB4Mj0iMCIgeTI9IjEwNCIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjOUNBNEI4Ii8+CiAgICAgIDxzdG9wIG9mZnNldD0iNTAlIiBzdG9wLWNvbG9yPSIjNTg1RjczIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzJFMzI0MCIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICAgIDxyYWRpYWxHcmFkaWVudCBpZD0icnVieUIiIGN4PSIzNCUiIGN5PSIyOCUiIHI9IjcyJSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiNGRjhEQTUiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIzOCUiIHN0b3AtY29sb3I9IiNEQzIyNDIiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSI4NSUiIHN0b3AtY29sb3I9IiM3QjBCMUUiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjM0UwNTBGIi8+CiAgICA8L3JhZGlhbEdyYWRpZW50PgogICAgPHJhZGlhbEdyYWRpZW50IGlkPSJnbG93QiIgY3g9IjUwJSIgY3k9IjUwJSIgcj0iNTAlIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iI0ZGM0I1QyIgc3RvcC1vcGFjaXR5PSIwLjY4Ii8+CiAgICAgIDxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iI0M0MjUzRCIgc3RvcC1vcGFjaXR5PSIwIi8+CiAgICA8L3JhZGlhbEdyYWRpZW50PgogIDwvZGVmcz4KICA8ZWxsaXBzZSBjeD0iMTM0IiBjeT0iMTEzIiByeD0iMTA4IiByeT0iOC41IiBmaWxsPSJ1cmwoI2Zsb29yU2hCKSIvPgogIDwhLS0gQ2hpc2VsZWQgM0QgUHJpc20gJzEnOiBMZWZ0IGJyaWdodCBmYWNldCArIFJpZ2h0IHNoYWRvdyBmYWNldCAtLT4KICA8cG9seWdvbiBwb2ludHM9IjQ4LDE0IDQ4LDEwMiAzOCwxMDIgMzgsMzQgMjEsNDUgMTUsMzUgMzgsMTQiIGZpbGw9InVybCgjbGl0QikiLz4KICA8cG9seWdvbiBwb2ludHM9IjQ4LDE0IDU4LDIwIDU4LDEwMiA0OCwxMDIiIGZpbGw9InVybCgjZGFya0IpIi8+CiAgPHBvbHlnb24gcG9pbnRzPSIzOCwxNCA0OCwxNCA1OCwyMCA0OCwyMCIgZmlsbD0iI0ZGRkZGRiIgb3BhY2l0eT0iMC44NSIvPgogIDwhLS0gQ2hpc2VsZWQgM0QgUHJpc20gJ0snOiBGYWNldGVkIHN0ZW0gKyBmYWNldGVkIHNwbGl0IHdpbmdzIC0tPgogIDxwb2x5Z29uIHBvaW50cz0iODgsMTQgODgsMTAyIDc4LDEwMiA3OCwxNCIgZmlsbD0idXJsKCNsaXRCKSIvPgogIDxwb2x5Z29uIHBvaW50cz0iODgsMTQgOTgsMTkgOTgsMTAyIDg4LDEwMiIgZmlsbD0idXJsKCNkYXJrQikiLz4KICA8cG9seWdvbiBwb2ludHM9IjE0MCwxNCAxNTYsMTQgMTE0LDU2IDEwNCw0OSIgZmlsbD0idXJsKCNsaXRCKSIvPgogIDxwb2x5Z29uIHBvaW50cz0iMTU2LDE0IDE2MiwyMSAxMjAsNjAgMTE0LDU2IiBmaWxsPSJ1cmwoI2RhcmtCKSIvPgogIDxwb2x5Z29uIHBvaW50cz0iMTE2LDU2IDE2MCwxMDIgMTQ2LDEwMiAxMDYsNjIiIGZpbGw9InVybCgjbGl0QikiLz4KICA8cG9seWdvbiBwb2ludHM9IjExNiw1NiAxMjUsNTYgMTY2LDk5IDE2MCwxMDIiIGZpbGw9InVybCgjZGFya0IpIi8+CiAgPCEtLSBDaGlzZWxlZCAzRCBQcmlzbSAnYicgLS0+CiAgPHBvbHlnb24gcG9pbnRzPSIxODEsMTQgMTgxLDEwMiAxNzIsMTAyIDE3MiwxNCIgZmlsbD0idXJsKCNsaXRCKSIvPgogIDxwb2x5Z29uIHBvaW50cz0iMTgxLDE0IDE5MCwxOSAxOTAsMTAyIDE4MSwxMDIiIGZpbGw9InVybCgjZGFya0IpIi8+CiAgPHBhdGggZD0iTTE5MCA0NiBDMTk4IDQwIDIwOCAzOCAyMTggMzkgQzIzNyA0MSAyNDkgNTUgMjQ5IDcxIEMyNDkgODggMjM1IDEwMyAyMTUgMTAzIEMyMDQgMTAzIDE5NSA5OSAxOTAgOTQgVjgyIEMxOTUgODggMjAzIDkxIDIxMyA5MSBDMjI0IDkxIDIzMyA4MiAyMzMgNzEgQzIzMyA2MCAyMjQgNTEgMjEzIDUxIEMyMDMgNTEgMTk1IDU1IDE5MCA2MSBaIiBmaWxsPSJ1cmwoI2RhcmtCKSIvPgogIDxwYXRoIGQ9Ik0xODggNDIgQzE5NiAzNiAyMDYgMzQgMjE2IDM1IEMyMzUgMzcgMjQ3IDUxIDI0NyA2NyBDMjQ3IDg0IDIzMyA5OSAyMTMgOTkgQzIwMiA5OSAxOTMgOTUgMTg4IDkwIFY3OCBDMTkzIDg0IDIwMSA4NyAyMTEgODcgQzIyMiA4NyAyMzEgNzggMjMxIDY3IEMyMzEgNTYgMjIyIDQ3IDIxMSA0NyBDMjAxIDQ3IDE5MyA1MSAxODggNTcgWiIgZmlsbD0idXJsKCNsaXRCKSIvPgogIDwhLS0gRmFjZXRlZCAzRCBSdWJ5IE9jdGFoZWRyb24gR2VtIGluc2lkZSBiIC0tPgogIDxjaXJjbGUgY3g9IjIxMSIgY3k9IjY3IiByPSIyMyIgZmlsbD0idXJsKCNnbG93QikiLz4KICA8cG9seWdvbiBwb2ludHM9IjIxMSw1NCAyMjIuNSw2NyAyMTEsODAgMTk5LjUsNjciIGZpbGw9InVybCgjcnVieUIpIiBzdHJva2U9IiNGRkIzQzIiIHN0cm9rZS1vcGFjaXR5PSIwLjY1IiBzdHJva2Utd2lkdGg9IjAuOCIvPgogIDxwb2x5Z29uIHBvaW50cz0iMjExLDU0IDIxNyw2NyAyMTEsNzIgMjA1LDY3IiBmaWxsPSIjRkZGRkZGIiBvcGFjaXR5PSIwLjI4Ii8+CiAgPGNpcmNsZSBjeD0iMjA4LjUiIGN5PSI2MyIgcj0iMS45IiBmaWxsPSIjRkZGNEY2IiBvcGFjaXR5PSIwLjkyIi8+Cjwvc3ZnPg==', name: '3D · 切面棱柱雕塑' },
+  C: { uri: 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNjQgMTI4IiB3aWR0aD0iMjY0IiBoZWlnaHQ9IjEyOCI+CiAgPGRlZnM+CiAgICA8cmFkaWFsR3JhZGllbnQgaWQ9ImZsb29yU2hDIiBjeD0iNTAlIiBjeT0iNTAlIiByPSI1MCUiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjMDAwMDAwIiBzdG9wLW9wYWNpdHk9IjAuOTIiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMDAwMDAwIiBzdG9wLW9wYWNpdHk9IjAiLz4KICAgIDwvcmFkaWFsR3JhZGllbnQ+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9InNpZGVDIiB4MT0iMCIgeTE9IjAiIHgyPSIxIiB5Mj0iMSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiM0QTUwNjIiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMTQxNjFFIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJmYWNlQyIgeDE9IjAiIHkxPSIxMiIgeDI9IjAiIHkyPSIxMDQiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iI0ZGRkZGRiIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjQ1JSIgc3RvcC1jb2xvcj0iI0U1RTlGNCIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjgyJSIgc3RvcC1jb2xvcj0iIzlCQTNCOCIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiNEQ0UxRUMiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgICA8cmFkaWFsR3JhZGllbnQgaWQ9InJ1YnlDIiBjeD0iMzglIiBjeT0iMzAlIiByPSI2OCUiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjRkY4QUEyIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iNDUlIiBzdG9wLWNvbG9yPSIjRDkyMzQxIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzYwMDgxNyIvPgogICAgPC9yYWRpYWxHcmFkaWVudD4KICAgIDxyYWRpYWxHcmFkaWVudCBpZD0iZ2xvd0MiIGN4PSI1MCUiIGN5PSI1MCUiIHI9IjUwJSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiNGRjNCNUMiIHN0b3Atb3BhY2l0eT0iMC42NCIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiNDNDI1M0QiIHN0b3Atb3BhY2l0eT0iMCIvPgogICAgPC9yYWRpYWxHcmFkaWVudD4KICA8L2RlZnM+CiAgPGVsbGlwc2UgY3g9IjEzNCIgY3k9IjExMyIgcng9IjEwOCIgcnk9IjguNSIgZmlsbD0idXJsKCNmbG9vclNoQykiLz4KICA8IS0tIDNEIEV4dHJ1ZGVkIEVkaXRvcmlhbCBDb2NrdGFpbC1CYXIgU2VyaWYgLS0+CiAgPGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoNC41LDUuNSkiIGZpbGw9InVybCgjc2lkZUMpIj4KICAgIDxwYXRoIGQ9Ik00NCAxNiBINTcgVjk4IEg0NCBWMzAgTDI3IDM3IFYzMiBMNDQgMTYgWiIvPgogICAgPHJlY3QgeD0iMzEiIHk9Ijk2IiB3aWR0aD0iMzkiIGhlaWdodD0iMi40Ii8+CiAgICA8cmVjdCB4PSI4NCIgeT0iMTYiIHdpZHRoPSIxMy41IiBoZWlnaHQ9IjgyLjQiLz4KICAgIDxwYXRoIGQ9Ik05Ny41IDU4IEwxNDUgMTYgSDE1MiBMMTAxIDYxIFoiLz4KICAgIDxwYXRoIGQ9Ik0xMTMgNDkgTDE1NCA5OC40IEgxMzcgTDEwNCA1NiBaIi8+CiAgICA8cmVjdCB4PSIxNzIiIHk9IjE2IiB3aWR0aD0iMTIuNSIgaGVpZ2h0PSI4Mi40Ii8+CiAgICA8cGF0aCBkPSJNMTg0LjUgNDQgQzE5MyAzOSAyMDMgMzcuNSAyMTQgMzkgQzIzMiA0MS41IDI0NCA1NCAyNDQgNzAgQzI0NCA4Ny41IDIyOSAxMDAgMjA5IDEwMCBDMTk4IDEwMCAxOTAgOTcgMTg0LjUgOTIgVjg3IEMxOTAgOTIgMTk3IDk0LjUgMjA2IDk0LjUgQzIyMCA5NC41IDIyOSA4My41IDIyOSA2OS41IEMyMjkgNTUgMjIwIDQ0IDIwNiA0NCBDMTk3IDQ0IDE5MCA0Ny41IDE4NC41IDUzIFoiLz4KICA8L2c+CiAgPGcgZmlsbD0idXJsKCNmYWNlQykiIHN0cm9rZT0iI0ZGRkZGRiIgc3Ryb2tlLW9wYWNpdHk9IjAuNDUiIHN0cm9rZS13aWR0aD0iMC42NSI+CiAgICA8cGF0aCBkPSJNNDQgMTYgSDU3IFY5OCBINDQgVjMwIEwyNyAzNyBWMzIgTDQ0IDE2IFoiLz4KICAgIDxyZWN0IHg9IjMxIiB5PSI5NiIgd2lkdGg9IjM5IiBoZWlnaHQ9IjIuNCIvPgogICAgPHJlY3QgeD0iODQiIHk9IjE2IiB3aWR0aD0iMTMuNSIgaGVpZ2h0PSI4Mi40Ii8+CiAgICA8cmVjdCB4PSI3NiIgeT0iMTYiIHdpZHRoPSIyOSIgaGVpZ2h0PSIyIi8+CiAgICA8cmVjdCB4PSI3NiIgeT0iOTYuNCIgd2lkdGg9IjI5IiBoZWlnaHQ9IjIiLz4KICAgIDxwYXRoIGQ9Ik05Ny41IDU4IEwxNDUgMTYgSDE1MiBMMTAxIDYxIFoiLz4KICAgIDxwYXRoIGQ9Ik0xMTMgNDkgTDE1NCA5OC40IEgxMzcgTDEwNCA1NiBaIi8+CiAgICA8cmVjdCB4PSIxNzIiIHk9IjE2IiB3aWR0aD0iMTIuNSIgaGVpZ2h0PSI4Mi40Ii8+CiAgICA8cmVjdCB4PSIxNjUiIHk9IjE2IiB3aWR0aD0iMjAiIGhlaWdodD0iMiIvPgogICAgPHBhdGggZD0iTTE4NC41IDQ0IEMxOTMgMzkgMjAzIDM3LjUgMjE0IDM5IEMyMzIgNDEuNSAyNDQgNTQgMjQ0IDcwIEMyNDQgODcuNSAyMjkgMTAwIDIwOSAxMDAgQzE5OCAxMDAgMTkwIDk3IDE4NC41IDkyIFY4NyBDMTkwIDkyIDE5NyA5NC41IDIwNiA5NC41IEMyMjAgOTQuNSAyMjkgODMuNSAyMjkgNjkuNSBDMjI5IDU1IDIyMCA0NCAyMDYgNDQgQzE5NyA0NCAxOTAgNDcuNSAxODQuNSA1MyBaIi8+CiAgPC9nPgogIDwhLS0gM0QgTGlxdWlkIFJ1YnkgRHJvcCBpbnNpZGUgYiAtLT4KICA8Y2lyY2xlIGN4PSIyMDcuNSIgY3k9IjcxIiByPSIyMiIgZmlsbD0idXJsKCNnbG93QykiLz4KICA8cGF0aCBkPSJNMjA3LjUgNTYgQzIwNy41IDU2IDIxOCA2Ni41IDIxOCA3My4yIEMyMTggNzkuMyAyMTMuMyA4NCAyMDcuNSA4NCBDMjAxLjcgODQgMTk3IDc5LjMgMTk3IDczLjIgQzE5NyA2Ni41IDIwNy41IDU2IDIwNy41IDU2IFoiIGZpbGw9InVybCgjcnVieUMpIiBzdHJva2U9IiNGRkI1QzQiIHN0cm9rZS1vcGFjaXR5PSIwLjU1IiBzdHJva2Utd2lkdGg9IjAuNzUiLz4KICA8Y2lyY2xlIGN4PSIyMDQuNiIgY3k9IjcwLjIiIHI9IjIuMiIgZmlsbD0iI0ZGRjNGNiIgb3BhY2l0eT0iMC45MiIvPgo8L3N2Zz4=', name: '3D · 摩登浮雕衬线' }
+};
+
+let v63LoginRaf = null;
+let v63LoginStart = 0;
+// 3D Gyroscope state: driven by real phone DeviceOrientation (wx.onAccelerometerChange in Mini Program),
+// desktop pointer/touch tilt, or smooth autonomous weightless 3D figure-8 drift when resting flat.
+const v63Gyro = {
+  tx: 0, ty: 0,       // target normalized tilt (-1..1): tx = roll (left/right), ty = pitch (up/down)
+  cx: 0, cy: 0,       // spring-smoothed current tilt
+  vx: 0, vy: 0,       // velocity for subtle spring overshoot
+  hasHardware: false,
+  ptrActive: false,
+  demoUntil: 0
+};
+let v63AgParticles = [];
+let v63AgBoundEl = null;
+let v63GyroListener = null;
+
+function initV63AgParticles(W, H) {
+  // True 3D Gyroscope Antigravity Field:
+  // Shell A (116 particles): Tilted 3D equatorial vortex orbiting around 1Kb + 每一杯·都算数 (back & front Z-pass!)
+  // Shell B (54 particles): Wide 3D spherical zero-gravity constellation for rich gyroscope depth parallax
+  const list = [];
+  const scaleR = Math.min(W * 0.44, 170);
+
+  // Shell A: 3D tilted orbital ring wrapping 1Kb & slogan in real Z depth
+  const ringCount = 116;
+  for (let i = 0; i < ringCount; i++) {
+    const phi = i * 2.39996323;
+    const band = Math.sqrt((i + 0.5) / ringCount);
+    const radius = 84 + band * (scaleR * 0.96);
+    const ySpread = (((i * 37) % 100) / 100 - 0.5) * (46 + band * 54);
+    const isCrimson = (i % 5 === 0) || (Math.cos(phi) > 0.42 && i % 3 === 0);
+    // Slight inclination per particle so ring has lush 3D ribbon thickness
+    const tiltX = -0.34 + (((i * 17) % 19) / 19 - 0.5) * 0.24;
+    const tiltZ = 0.16 + (((i * 23) % 13) / 13 - 0.5) * 0.18;
+    list.push({
+      shell: 'ring',
+      phi,
+      radius,
+      yOff: ySpread,
+      tiltX,
+      tiltZ,
+      orbitSpd: (i % 7 === 0 ? -1 : 1) * (0.12 + (i % 9) * 0.016),
+      len: 4.0 + (i % 4) * 1.85,
+      thick: 1.05 + (i % 2) * 0.52,
+      phase: i * 0.71,
+      crimson: isCrimson
+    });
+  }
+
+  // Shell B: Outer 3D spherical weightless field extending softly behind the frameless login horizon
+  const sphereCount = 66;
+  for (let j = 0; j < sphereCount; j++) {
+    const u = ((j + 0.5) / sphereCount) * 2 - 1;
+    const theta = j * 2.39996323;
+    const radXY = Math.sqrt(Math.max(0, 1 - u * u));
+    const R = scaleR * (0.94 + ((j * 29) % 17) * 0.032);
+    const bx = radXY * Math.cos(theta) * R * 1.16;
+    const by = u * Math.min(H * 0.36, 265) + 38;
+    const bz = radXY * Math.sin(theta) * R * 0.92;
+    list.push({
+      shell: 'sphere',
+      bx, by, bz,
+      orbitSpd: 0.055 + (j % 5) * 0.012,
+      len: 3.0 + (j % 3) * 1.55,
+      thick: 0.9 + (j % 2) * 0.42,
+      phase: j * 1.13,
+      crimson: j % 5 === 0
+    });
+  }
+  v63AgParticles = list;
+}
+
+function stopV63LoginMotion() {
+  if (v63LoginRaf != null) { cancelAnimationFrame(v63LoginRaf); v63LoginRaf = null; }
+  if (v63AgBoundEl) {
+    v63AgBoundEl.onpointermove = null;
+    v63AgBoundEl.onpointerleave = null;
+    v63AgBoundEl.ontouchmove = null;
+    v63AgBoundEl.ontouchend = null;
+    v63AgBoundEl = null;
+  }
+  if (v63GyroListener) {
+    window.removeEventListener('deviceorientation', v63GyroListener);
+    v63GyroListener = null;
+  }
+  v63Gyro.ptrActive = false;
+}
+
+function project3DPoint(x, y, z, rotY, rotX, cx, cy, fov) {
+  // Rotate around Y (phone left-right roll) then X (phone up-down pitch)
+  const cosY = Math.cos(rotY), sinY = Math.sin(rotY);
+  const x1 = x * cosY + z * sinY;
+  const z1 = -x * sinY + z * cosY;
+
+  const cosX = Math.cos(rotX), sinX = Math.sin(rotX);
+  const y2 = y * cosX - z1 * sinX;
+  const z2 = y * sinX + z1 * cosX;
+
+  const safeZ = Math.min(fov - 90, z2);
+  const s = fov / (fov - safeZ);
+  return { sx: cx + x1 * s, sy: cy + y2 * s, z: z2, s };
+}
+
+function drawGyroOrbitRings(ctx, cx, cy, rotY, rotX, fov, rx, ry, tiltX, tiltZ, strokeColor, isFront) {
+  const segs = 72;
+  ctx.save();
+  ctx.strokeStyle = strokeColor;
+  ctx.lineWidth = isFront ? 0.72 : 0.55;
+  let drawing = false;
+  for (let i = 0; i <= segs; i++) {
+    const a = (i / segs) * Math.PI * 2;
+    let x = Math.cos(a) * rx;
+    let y = 0;
+    let z = Math.sin(a) * ry;
+    // Apply ring's intrinsic 3D inclination
+    const y1 = y * Math.cos(tiltX) - z * Math.sin(tiltX);
+    const z1 = y * Math.sin(tiltX) + z * Math.cos(tiltX);
+    const x2 = x * Math.cos(tiltZ) - y1 * Math.sin(tiltZ);
+    const y2 = x * Math.sin(tiltZ) + y1 * Math.cos(tiltZ);
+
+    const p = project3DPoint(x2, y2, z1, rotY, rotX, cx, cy, fov);
+    const want = isFront ? (p.z >= 0) : (p.z < 0);
+    if (want) {
+      if (!drawing) { ctx.beginPath(); ctx.moveTo(p.sx, p.sy); drawing = true; }
+      else ctx.lineTo(p.sx, p.sy);
+    } else if (drawing) {
+      ctx.stroke();
+      drawing = false;
+    }
+  }
+  if (drawing) ctx.stroke();
+  ctx.restore();
+}
+
+function drawLogin63V2GyroAntigravity(ctxBack, ctxFront, W, H, cx, cy, rubyX, rubyY, t, now) {
+  if (!v63AgParticles.length) initV63AgParticles(W, H);
+
+  // 1. Resolve 3D Gyroscope Tilt Target:
+  // Priority: (a) Active wrist-tilt showcase wave -> (b) Pointer/touch tilt -> (c) Hardware gyro -> (d) Smooth weightless figure-8 drift
+  const autoX = Math.sin(t * 0.68) * 0.42 + Math.sin(t * 0.31) * 0.14;
+  const autoY = Math.cos(t * 0.52) * 0.32;
+  if (now < v63Gyro.demoUntil) {
+    const u = 1 - (v63Gyro.demoUntil - now) / 2600;
+    const env = Math.sin(u * Math.PI);
+    v63Gyro.tx = Math.sin(u * Math.PI * 2.2) * 0.96 * env;
+    v63Gyro.ty = Math.cos(u * Math.PI * 1.8) * 0.72 * env;
+  } else if (!v63Gyro.ptrActive && !v63Gyro.hasHardware) {
+    v63Gyro.tx = autoX;
+    v63Gyro.ty = autoY;
+  }
+
+  // Smooth spring-damper physics (silky weighted gyroscope feel!)
+  v63Gyro.vx += (v63Gyro.tx - v63Gyro.cx) * 0.11;
+  v63Gyro.vy += (v63Gyro.ty - v63Gyro.cy) * 0.11;
+  v63Gyro.vx *= 0.76;
+  v63Gyro.vy *= 0.76;
+  v63Gyro.cx += v63Gyro.vx;
+  v63Gyro.cy += v63Gyro.vy;
+
+  const gx = Math.max(-1.15, Math.min(1.15, v63Gyro.cx));
+  const gy = Math.max(-1.15, Math.min(1.15, v63Gyro.cy));
+
+  // 2. Fuse 1Kb + 每一杯·都算数 directly into the 3D Gyroscope Space!
+  const stage3d = document.getElementById('v63LoginStage3d');
+  const emblemEl = document.getElementById('v63LoginEmblem');
+  const logoImg = document.getElementById('v63LoginLogoImg');
+  const auraEl = document.getElementById('v63LoginAura');
+  const sloganEl = document.getElementById('v63LoginSlogan');
+  const floatY = Math.sin(t * 1.15) * 3.2;
+
+  if (stage3d) {
+    const rotYDeg = gx * 14.5;
+    const rotXDeg = -gy * 10.5;
+    stage3d.style.transform = `translate3d(${(gx * 5.5).toFixed(2)}px, ${(gy * 4.5 + floatY).toFixed(2)}px, 0) rotateX(${rotXDeg.toFixed(2)}deg) rotateY(${rotYDeg.toFixed(2)}deg)`;
+  }
+  if (auraEl) {
+    auraEl.style.transform = `translate3d(${(-gx * 16).toFixed(2)}px, ${(-gy * 12).toFixed(2)}px, -28px)`;
+  }
+  if (logoImg) {
+    const shX = (-gx * 14).toFixed(1);
+    const shY = (18 - gy * 10).toFixed(1);
+    const bright = (1 + Math.abs(gx) * 0.06 + Math.max(0, -gy) * 0.05).toFixed(3);
+    logoImg.style.filter = `drop-shadow(${shX}px ${shY}px 28px rgba(0, 0, 0, 0.90)) brightness(${bright})`;
+  }
+  if (sloganEl) {
+    // Slogan hovers on a slightly nearer Z-plane (+22px) so tilting creates real 3D parallax between 1Kb & slogan!
+    sloganEl.style.transform = `translate3d(${(gx * 7.5).toFixed(2)}px, ${(gy * 4.2).toFixed(2)}px, 22px)`;
+  }
+  const horizonGlint = document.getElementById('v63LoginHorizonGlint');
+  if (horizonGlint) {
+    // Horizon light specular glides in sync with the 3D gyroscope so upper space & lower inputs belong to ONE light world!
+    horizonGlint.style.transform = `translate3d(${(gx * 76).toFixed(1)}px, 0, 0)`;
+  }
+
+  // 3. 3D Gyroscope Camera Angles & Opening Coalesce Factor
+  const rotY = gx * 0.34;
+  const rotX = -gy * 0.26;
+  const fov = 460;
+  const openEase = Math.min(1, t / 0.95);
+  const expand = 1 + Math.pow(1 - openEase, 2.6) * 0.48;
+  const breath = 1 + Math.sin(t * 0.85) * 0.025;
+
+  // 4. Back Layer: Volumetric crimson core behind 1Kb + ultra-fine back-half 3D orbital hairlines
+  const rbX = rubyX - gx * 10;
+  const rbY = rubyY - gy * 7;
+  ctxBack.save();
+  const rg = ctxBack.createRadialGradient(rbX, rbY, 3, rbX, rbY, 68);
+  rg.addColorStop(0, 'rgba(229, 57, 85, 0.26)');
+  rg.addColorStop(0.48, 'rgba(196, 37, 61, 0.08)');
+  rg.addColorStop(1, 'rgba(196, 37, 61, 0)');
+  ctxBack.fillStyle = rg;
+  ctxBack.beginPath(); ctxBack.arc(rbX, rbY, 68, 0, Math.PI * 2); ctxBack.fill();
+  ctxBack.restore();
+
+  // Hairline 3D gyroscopic gimbal ellipses (back half on ctxBack, front half on ctxFront)
+  const rMain = Math.min(W * 0.42, 162) * breath;
+  drawGyroOrbitRings(ctxBack, cx, cy, rotY, rotX, fov, rMain, rMain * 0.78, -0.34, 0.16, 'rgba(218, 225, 240, 0.08)', false);
+  drawGyroOrbitRings(ctxBack, cx, cy, rotY, rotX, fov, rMain * 0.78, rMain * 0.62, 0.28, -0.22, 'rgba(229, 57, 85, 0.08)', false);
+
+  // 5. Project & Render All 3D Antigravity Micro-Dashes (Z-split across Back & Front canvases!)
+  ctxBack.save();
+  ctxFront.save();
+  ctxBack.lineCap = 'round';
+  ctxFront.lineCap = 'round';
+
+  for (let i = 0; i < v63AgParticles.length; i++) {
+    const p = v63AgParticles[i];
+    let x, y, z, tx, ty, tz;
+
+    if (p.shell === 'ring') {
+      const ang = p.phi + t * p.orbitSpd;
+      const r = p.radius * expand * breath;
+      const x0 = Math.cos(ang) * r;
+      const y0 = p.yOff + Math.sin(t * 0.95 + p.phase) * 4.5;
+      const z0 = Math.sin(ang) * r * 0.78;
+      // Tangent direction along 3D orbit for genuine curved vector-field alignment
+      const dx0 = -Math.sin(ang) * 14;
+      const dy0 = 0;
+      const dz0 = Math.cos(ang) * 14 * 0.78;
+
+      const cX = Math.cos(p.tiltX), sX = Math.sin(p.tiltX);
+      const cZ = Math.cos(p.tiltZ), sZ = Math.sin(p.tiltZ);
+      const y1 = y0 * cX - z0 * sX;
+      const z1 = y0 * sX + z0 * cX;
+      x = x0 * cZ - y1 * sZ;
+      y = x0 * sZ + y1 * cZ;
+      z = z1;
+
+      const dy1 = dy0 * cX - dz0 * sX;
+      const dz1 = dy0 * sX + dz0 * cX;
+      tx = x + (dx0 * cZ - dy1 * sZ);
+      ty = y + (dx0 * sZ + dy1 * cZ);
+      tz = z + dz1;
+    } else {
+      const ang = t * p.orbitSpd;
+      const cA = Math.cos(ang), sA = Math.sin(ang);
+      x = (p.bx * cA + p.bz * sA) * expand;
+      y = (p.by + Math.sin(t * 0.8 + p.phase) * 5.0) * expand;
+      z = (-p.bx * sA + p.bz * cA) * expand;
+      tx = x + (-p.bx * sA + p.bz * cA) * 0.08;
+      ty = y + Math.cos(t * 0.8 + p.phase) * 2.5;
+      tz = z + (-p.bx * cA - p.bz * sA) * 0.08;
+    }
+
+    const pr = project3DPoint(x, y, z, rotY, rotX, cx, cy, fov);
+    const prNext = project3DPoint(tx, ty, tz, rotY, rotX, cx, cy, fov);
+
+    const isFront = pr.z >= 14 && pr.sy < H * 0.57;
+    // Depth normalization: back particles dimmer & finer, front particles sharper & richer
+    const depthNorm = Math.max(0.18, Math.min(1.25, (pr.z + 170) / 310));
+    // Soft twilight attenuation behind the frameless glass login zone (no abrupt hard cut!)
+    const bottomMask = pr.sy > H * 0.62 ? Math.max(0.18, 1 - (pr.sy - H * 0.62) / (H * 0.34)) : 1;
+
+    // Smart typography quiet-zone:
+    // Back particles softly dim behind the logo core; front particles ONLY appear crisply around the perimeter & gently wrap edges without obstructing legibility!
+    const dLogo = Math.hypot((pr.sx - cx) / 118, (pr.sy - (cy - 4)) / 54);
+    const dSlogan = Math.hypot((pr.sx - cx) / 86, (pr.sy - (cy + 62)) / 20);
+    const nearCore = Math.min(dLogo, dSlogan * 1.12);
+    const coreMask = isFront
+      ? Math.min(1, Math.max(0.0, (nearCore - 0.72) / 0.42))
+      : Math.min(1, Math.max(0.14, (nearCore - 0.48) / 0.55));
+
+    const twinkle = 0.86 + 0.14 * Math.sin(t * 1.7 + p.phase);
+    const alpha = Math.min(0.92, (0.16 + 0.56 * depthNorm) * twinkle * bottomMask * coreMask);
+    if (alpha < 0.025) continue;
+
+    const ang2d = Math.atan2(prNext.sy - pr.sy, prNext.sx - pr.sx);
+    const half = p.len * 0.5 * pr.s;
+    const lw = Math.max(0.75, p.thick * pr.s);
+
+    const targetCtx = isFront ? ctxFront : ctxBack;
+    targetCtx.strokeStyle = p.crimson
+      ? `rgba(238, 66, 96, ${alpha.toFixed(3)})`
+      : `rgba(218, 226, 242, ${(alpha * (isFront ? 0.94 : 0.78)).toFixed(3)})`;
+    targetCtx.lineWidth = lw;
+    targetCtx.beginPath();
+    targetCtx.moveTo(pr.sx - Math.cos(ang2d) * half, pr.sy - Math.sin(ang2d) * half);
+    targetCtx.lineTo(pr.sx + Math.cos(ang2d) * half, pr.sy + Math.sin(ang2d) * half);
+    targetCtx.stroke();
+  }
+
+  ctxBack.restore();
+  ctxFront.restore();
+
+  // 6. Front Layer: Subtle front-half 3D orbital hairlines + 2 weightless orbital micro-beads gliding smoothly along the gimbal tracks
+  drawGyroOrbitRings(ctxFront, cx, cy, rotY, rotX, fov, rMain, rMain * 0.78, -0.34, 0.16, 'rgba(232, 238, 248, 0.12)', true);
+  drawGyroOrbitRings(ctxFront, cx, cy, rotY, rotX, fov, rMain * 0.78, rMain * 0.62, 0.28, -0.22, 'rgba(236, 68, 96, 0.13)', true);
+
+  // Two signature orbital micro-beads (platinum & ruby) traversing back-to-front in true 3D perspective
+  const beads = [
+    { a: t * 0.58, rx: rMain, ry: rMain * 0.78, tx: -0.34, tz: 0.16, col: [236, 242, 255], glow: 'rgba(229, 232, 240, 0.42)' },
+    { a: -t * 0.74 + 2.2, rx: rMain * 0.78, ry: rMain * 0.62, tx: 0.28, tz: -0.22, col: [255, 86, 114], glow: 'rgba(229, 57, 85, 0.52)' }
+  ];
+  for (let b = 0; b < beads.length; b++) {
+    const bd = beads[b];
+    const x0 = Math.cos(bd.a) * bd.rx;
+    const z0 = Math.sin(bd.a) * bd.ry;
+    const y1 = -z0 * Math.sin(bd.tx);
+    const z1 = z0 * Math.cos(bd.tx);
+    const x2 = x0 * Math.cos(bd.tz) - y1 * Math.sin(bd.tz);
+    const y2 = x0 * Math.sin(bd.tz) + y1 * Math.cos(bd.tz);
+    const bp = project3DPoint(x2, y2, z1, rotY, rotX, cx, cy, fov);
+    const isF = bp.z >= 0;
+    const bCtx = isF ? ctxFront : ctxBack;
+    const bAlpha = isF ? 0.92 : 0.34;
+    const br = (isF ? 2.1 : 1.35) * bp.s;
+    bCtx.save();
+    const bg = bCtx.createRadialGradient(bp.sx, bp.sy, 0.5, bp.sx, bp.sy, br * 4.5);
+    bg.addColorStop(0, bd.glow);
+    bg.addColorStop(1, 'rgba(0,0,0,0)');
+    bCtx.fillStyle = bg;
+    bCtx.beginPath(); bCtx.arc(bp.sx, bp.sy, br * 4.5, 0, Math.PI * 2); bCtx.fill();
+    bCtx.fillStyle = `rgba(${bd.col[0]}, ${bd.col[1]}, ${bd.col[2]}, ${bAlpha})`;
+    bCtx.beginPath(); bCtx.arc(bp.sx, bp.sy, br, 0, Math.PI * 2); bCtx.fill();
+    bCtx.restore();
+  }
+
+  // Tight, whisper-soft gyro specular sheen strictly hugging the metallic 1Kb center (never bleeds into black void)
+  const glintX = cx + gx * 58;
+  const glintY = cy - 10 + gy * 14;
+  const glintStrength = Math.min(0.11, 0.035 + Math.hypot(gx, gy) * 0.06);
+  ctxFront.save();
+  ctxFront.translate(glintX, glintY);
+  ctxFront.rotate(-0.26);
+  ctxFront.scale(0.36, 0.72);
+  const gSpec = ctxFront.createRadialGradient(0, 0, 1, 0, 0, 50);
+  gSpec.addColorStop(0, `rgba(255, 255, 255, ${glintStrength.toFixed(3)})`);
+  gSpec.addColorStop(0.5, `rgba(229, 232, 240, ${(glintStrength * 0.28).toFixed(3)})`);
+  gSpec.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctxFront.fillStyle = gSpec;
+  ctxFront.beginPath(); ctxFront.arc(0, 0, 50, 0, Math.PI * 2); ctxFront.fill();
+  ctxFront.restore();
+}
+
+function drawLogin63Frame(now) {
+  const canvasBack = document.getElementById('v63LoginCanvasBack');
+  const canvasFront = document.getElementById('v63LoginCanvasFront');
+  if (!canvasBack || !canvasFront) { stopV63LoginMotion(); return; }
+  const wrap = canvasBack.parentElement;
+  if (!wrap) return;
+  const W = wrap.clientWidth || 393;
+  const H = wrap.clientHeight || 790;
+  const dpr = Math.min(window.devicePixelRatio || 2, 3);
+  const rw = Math.round(W * dpr), rh = Math.round(H * dpr);
+  if (canvasBack.width !== rw || canvasBack.height !== rh) {
+    canvasBack.width = rw; canvasBack.height = rh;
+    canvasFront.width = rw; canvasFront.height = rh;
+    v63AgParticles = [];
+  }
+  const ctxBack = canvasBack.getContext('2d');
+  const ctxFront = canvasFront.getContext('2d');
+  ctxBack.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctxFront.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctxBack.clearRect(0, 0, W, H);
+  ctxFront.clearRect(0, 0, W, H);
+
+  // Locate stable center of the stage (not the tilted inner wrapper, so orbit stays rock-steady while 1Kb tilts!)
+  const stage = document.getElementById('v63LoginStage');
+  const wr = wrap.getBoundingClientRect();
+  let ex = W * 0.5, ey = H * 0.25, ew = 238, eh = 115;
+  if (stage && wr.width > 0) {
+    const sr = stage.getBoundingClientRect();
+    ex = sr.left - wr.left + sr.width * 0.5;
+    ey = sr.top - wr.top + sr.height * 0.47;
+    if (W < 380 || H < 680) { ew = 190; eh = 92; }
+  }
+  const rubyX = ex + ew * 0.302;
+  const rubyY = ey - 10 + eh * 0.042;
+  const elapsed = (now - v63LoginStart) / 1000;
+
+  if ((state.loginUi.motion || 'v2') === 'v2') {
+    drawLogin63V2GyroAntigravity(ctxBack, ctxFront, W, H, ex, ey + 6, rubyX, rubyY, elapsed, now);
+    v63LoginRaf = requestAnimationFrame(drawLogin63Frame);
+    return;
+  }
+
+  // Reset any 3D stage transform when switched to V1
+  const stage3d = document.getElementById('v63LoginStage3d');
+  const logoImg = document.getElementById('v63LoginLogoImg');
+  const sloganEl = document.getElementById('v63LoginSlogan');
+  if (stage3d) stage3d.style.transform = '';
+  if (logoImg) logoImg.style.filter = '';
+  if (sloganEl) sloganEl.style.transform = '';
+
+  // ===== V1: Retained Classic Single Feathered Light Blade + Ruby Heartbeat =====
+  const ctx = ctxFront;
+  const cycleSec = 4.6;
+  const t = elapsed % cycleSec;
+  const phase = t / cycleSec;
+
+  ctx.save();
+  const baseGlow = ctx.createRadialGradient(rubyX, rubyY, 2, rubyX, rubyY, 44);
+  baseGlow.addColorStop(0, 'rgba(229, 57, 85, 0.20)');
+  baseGlow.addColorStop(0.55, 'rgba(196, 37, 61, 0.06)');
+  baseGlow.addColorStop(1, 'rgba(196, 37, 61, 0)');
+  ctx.fillStyle = baseGlow;
+  ctx.beginPath();
+  ctx.arc(rubyX, rubyY, 44, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  if (phase < 0.42) {
+    const u = phase / 0.42;
+    const ease = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
+    const fade = Math.sin(u * Math.PI);
+    const span = ew * 1.18;
+    const bx = (ex - span * 0.52) + ease * span;
+
+    ctx.save();
+    ctx.translate(bx, ey - 14);
+    ctx.rotate(-0.32);
+
+    ctx.save();
+    ctx.scale(0.26, 1.0);
+    const rBroad = eh * 0.88;
+    const gBroad = ctx.createRadialGradient(0, 0, 2, 0, 0, rBroad);
+    gBroad.addColorStop(0, `rgba(255, 255, 255, ${(0.28 * fade).toFixed(3)})`);
+    gBroad.addColorStop(0.35, `rgba(229, 232, 240, ${(0.12 * fade).toFixed(3)})`);
+    gBroad.addColorStop(0.70, `rgba(207, 214, 230, ${(0.03 * fade).toFixed(3)})`);
+    gBroad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = gBroad;
+    ctx.beginPath(); ctx.arc(0, 0, rBroad, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+
+    ctx.save();
+    ctx.scale(0.032, 1.0);
+    const rCore = eh * 0.72;
+    const gCore = ctx.createRadialGradient(0, 0, 1, 0, 0, rCore);
+    gCore.addColorStop(0, `rgba(255, 255, 255, ${(0.56 * fade).toFixed(3)})`);
+    gCore.addColorStop(0.45, `rgba(240, 244, 255, ${(0.24 * fade).toFixed(3)})`);
+    gCore.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = gCore;
+    ctx.beginPath(); ctx.arc(0, 0, rCore, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+
+    ctx.restore();
+  }
+
+  const hitStart = 0.25;
+  const hitDur = 0.44;
+  if (phase >= hitStart && phase <= hitStart + hitDur) {
+    const r = (phase - hitStart) / hitDur;
+    const bloom = Math.sin(Math.min(1, r * 2.2) * Math.PI * 0.5) * Math.pow(1 - r, 1.35);
+
+    ctx.save();
+    const ign = ctx.createRadialGradient(rubyX, rubyY, 1, rubyX, rubyY, 64 + r * 26);
+    ign.addColorStop(0, `rgba(255, 130, 155, ${(0.62 * bloom).toFixed(3)})`);
+    ign.addColorStop(0.35, `rgba(218, 35, 65, ${(0.28 * bloom).toFixed(3)})`);
+    ign.addColorStop(1, 'rgba(196, 37, 61, 0)');
+    ctx.fillStyle = ign;
+    ctx.beginPath(); ctx.arc(rubyX, rubyY, 64 + r * 26, 0, Math.PI * 2); ctx.fill();
+
+    const ringR = 11 + Math.pow(r, 0.72) * 58;
+    const ringA = Math.pow(1 - r, 1.85) * 0.62;
+    ctx.strokeStyle = `rgba(255, 196, 210, ${ringA.toFixed(3)})`;
+    ctx.lineWidth = 1.0;
+    ctx.beginPath(); ctx.arc(rubyX, rubyY, ringR, 0, Math.PI * 2); ctx.stroke();
+
+    if (r < 0.36) {
+      const sp = Math.sin((r / 0.36) * Math.PI);
+      const len = 13 * sp;
+      ctx.strokeStyle = `rgba(255, 240, 244, ${(0.82 * sp).toFixed(3)})`;
+      ctx.lineWidth = 1.0;
+      ctx.beginPath();
+      ctx.moveTo(rubyX - len, rubyY); ctx.lineTo(rubyX + len, rubyY);
+      ctx.moveTo(rubyX, rubyY - len); ctx.lineTo(rubyX, rubyY + len);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  v63LoginRaf = requestAnimationFrame(drawLogin63Frame);
+}
+
+function triggerGyroDemoTilt() {
+  if (state.subScreen !== 'login') openLoginPreview();
+  if ((state.loginUi.motion || 'v2') !== 'v2') {
+    state.loginUi.motion = 'v2';
+    syncLoginMotionBtns();
+    renderApp();
+  }
+  v63Gyro.ptrActive = false;
+  v63Gyro.demoUntil = performance.now() + 2600;
+  showToast('正在演练手机手腕 3D 陀螺仪倾斜（小程序用原生加速度计实时驱动）');
+}
+
+function mountV63LoginMotion() {
+  stopV63LoginMotion();
+  v63AgParticles = [];
+  v63LoginStart = performance.now();
+  const wrap = document.getElementById('v63LoginWrap');
+  if (wrap) {
+    v63AgBoundEl = wrap;
+    const updateTiltFromPtr = (cx, cy) => {
+      const r = wrap.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      v63Gyro.tx = Math.max(-1, Math.min(1, ((cx - r.left) / r.width - 0.5) * 2));
+      v63Gyro.ty = Math.max(-1, Math.min(1, ((cy - r.top) / r.height - 0.36) * 2));
+      v63Gyro.ptrActive = true;
+    };
+    wrap.onpointermove = (e) => updateTiltFromPtr(e.clientX, e.clientY);
+    wrap.onpointerleave = () => { v63Gyro.ptrActive = false; };
+    wrap.ontouchmove = (e) => { if (e.touches && e.touches[0]) updateTiltFromPtr(e.touches[0].clientX, e.touches[0].clientY); };
+    wrap.ontouchend = () => { v63Gyro.ptrActive = false; };
+  }
+  // Bind real mobile hardware gyroscope / orientation when opened on a phone
+  v63GyroListener = (ev) => {
+    if (typeof ev.gamma === 'number' && typeof ev.beta === 'number') {
+      v63Gyro.hasHardware = true;
+      v63Gyro.tx = Math.max(-1, Math.min(1, ev.gamma / 26));
+      v63Gyro.ty = Math.max(-1, Math.min(1, (ev.beta - 42) / 28));
+    }
+  };
+  window.addEventListener('deviceorientation', v63GyroListener);
+  v63LoginRaf = requestAnimationFrame(drawLogin63Frame);
+}
+
+function syncLoginMotionBtns() {
+  const cur = state.loginUi.motion || 'v2';
+  document.querySelectorAll('.motion-btn').forEach(b => {
+    const on = b.getAttribute('data-motion') === cur;
+    b.className = 'motion-btn px-2 py-1 rounded-full text-[10.5px] transition-all ' + (on ? 'font-medium bg-[#C4253D] text-white' : 'text-[#8E93A4] hover:text-[#F3F4F8]');
+  });
+}
+
+function selectLoginMotion(m) {
+  state.loginUi.motion = m;
+  syncLoginMotionBtns();
+  if (state.subScreen !== 'login') openLoginPreview();
+  else renderApp();
+  showToast(m === 'v2' ? '已切到 V2·3D陀螺反重力（晃动手机/滑过画面体验 3D 景深！）' : '已切回 V1·经典单光束宝石共鸣');
+}
+
+function syncLoginLogoBtns() {
+  const cur = state.loginUi.logo || 'A';
+  document.querySelectorAll('.logo-btn').forEach(b => {
+    const on = b.getAttribute('data-logo') === cur;
+    b.className = 'logo-btn px-2 py-1 rounded-full text-[10.5px] transition-all ' + (on ? 'font-medium bg-[#E5E8F0] text-[#060609]' : 'text-[#8E93A4] hover:text-[#F3F4F8]');
+  });
+}
+
+function selectLoginLogo(k) {
+  if (!V63_LOGOS[k]) return;
+  state.loginUi.logo = k;
+  syncLoginLogoBtns();
+  if (state.subScreen !== 'login') openLoginPreview();
+  else renderApp();
+  showToast('已切换 3D 标志：' + V63_LOGOS[k].name);
+}
+
+function replayLoginMotion() {
+  openLoginPreview();
+  showToast((state.loginUi.motion || 'v2') === 'v2' ? '已重播：3D 陀螺仪反重力星环凝聚' : '已重播：冷白金单光束扫过 3D 1Kb');
+}
+
+function openLoginPreview(mode) {
+  if (mode) state.loginUi.mode = mode;
+  state.loginUi.signingIn = false;
+  state.subScreen = 'login';
+  document.querySelectorAll('.role-btn').forEach(b => {
+    const on = b.getAttribute('data-role') === 'login';
+    b.className = 'role-btn px-3 py-1 rounded-full text-xs font-medium transition-all ' + (on ? 'bg-[#E5E8F0] text-[#060609]' : 'text-[#8E93A4] hover:text-[#F3F4F8]');
+  });
+  syncLoginLogoBtns();
+  syncLoginMotionBtns();
+  renderApp();
+}
+
+function renderLoginView() {
+  const lg = state.loginUi;
+  const isWx = lg.mode === 'wx';
+  const curLogo = V63_LOGOS[lg.logo] || V63_LOGOS.A;
+  return `
+    <div id="v63LoginWrap" class="k63-lg-wrap">
+      <canvas id="v63LoginCanvasBack" class="k63-lg-canvas k63-lg-canvas-back"></canvas>
+
+      <div id="v63LoginStage" class="k63-lg-stage">
+        <div id="v63LoginStage3d" class="k63-lg-stage-3d">
+          <div id="v63LoginEmblem" class="k63-lg-emblem-wrap">
+            <div id="v63LoginAura" class="k63-lg-emblem-aura"></div>
+            <img id="v63LoginLogoImg" src="${curLogo.uri}" alt="1Kb" class="k63-lg-logo-img" />
+          </div>
+          <div id="v63LoginSlogan" class="k63-lg-slogan">
+            <span class="k63-lg-slogan-wing"></span>
+            <span class="k63-lg-slogan-txt">每一杯</span>
+            <span class="k63-lg-slogan-dot"></span>
+            <span class="k63-lg-slogan-txt">都算数</span>
+            <span class="k63-lg-slogan-wing k63-lg-slogan-wing-r"></span>
+          </div>
+        </div>
+      </div>
+
+      <canvas id="v63LoginCanvasFront" class="k63-lg-canvas k63-lg-canvas-front"></canvas>
+
+      <div class="k63-lg-lower">
+        <div class="k63-lg-horizon"><div id="v63LoginHorizonGlint" class="k63-lg-horizon-glint"></div></div>
+        <div class="k63-lg-card">
+          <div class="k63-lg-mode-bar">
+            <button onclick="state.loginUi.mode='pwd';renderApp()" class="k63-lg-mode-btn ${!isWx ? 'k63-lg-mode-on' : ''}">账号密码</button>
+            <button onclick="state.loginUi.mode='wx';renderApp()" class="k63-lg-mode-btn ${isWx ? 'k63-lg-mode-on' : ''}">微信 · 扫码入职</button>
+          </div>
+
+          ${!isWx ? `
+            <div class="k63-lg-field">
+              <span class="k63-lg-flbl">账号</span>
+              <span class="k63-lg-fsep"></span>
+              <input type="text" value="${lg.username}" oninput="state.loginUi.username=this.value" placeholder="输入账号" class="k63-lg-input font-mono-num" />
+              <span class="k63-lg-pill-mini">上次登录</span>
+            </div>
+            <div class="k63-lg-field">
+              <span class="k63-lg-flbl">密码</span>
+              <span class="k63-lg-fsep"></span>
+              <input type="${lg.showPwd ? 'text' : 'password'}" value="${lg.password}" oninput="state.loginUi.password=this.value" placeholder="输入密码" class="k63-lg-input font-mono-num" />
+              <span onclick="state.loginUi.showPwd=!state.loginUi.showPwd;renderApp()" class="k63-lg-eye">${lg.showPwd ? '隐藏' : '显示'}</span>
+            </div>
+            ${lg.needShop ? `
+            <div class="k63-lg-field">
+              <span class="k63-lg-flbl">门店</span>
+              <span class="k63-lg-fsep"></span>
+              <input type="text" value="${lg.shopName}" oninput="state.loginUi.shopName=this.value" placeholder="同账号多店时填店铺名" class="k63-lg-input" />
+            </div>` : ''}
+            <button onclick="submitV63Login()" class="k63-lg-cta">
+              ${lg.signingIn ? '<span class="k63-lg-spinner"></span><span>正在进入门店…</span>' : '<span>进入门店 ›</span>'}
+            </button>
+          ` : `
+            <button onclick="submitV63Login('wx')" class="k63-lg-wx-btn">
+              <span>微信手机号一键登录</span>
+            </button>
+            <div class="k63-lg-wx-sep">
+              <div class="k63-lg-wx-line"></div>
+              <span class="k63-lg-wx-sep-txt">或 · 新员工 10 秒上岗</span>
+              <div class="k63-lg-wx-line"></div>
+            </div>
+            <button onclick="openScanOnboardMock()" class="k63-lg-scan-card">
+              <div class="min-w-0">
+                <div class="text-[12.5px] font-medium text-[#F4F6FA]">扫店主「员工邀请码」入职</div>
+                <div class="text-[10.5px] text-[#8E95A8] mt-0.5">免记英文账号与临时密码 · 扫码即绑定岗位</div>
+              </div>
+              <span class="px-2.5 py-1 rounded-full btn-dark text-[10.5px] text-[#CFD6E6] shrink-0">扫一扫</span>
+            </button>
+          `}
+        </div>
+      </div>
+    </div>`;
+}
+
+function submitV63Login(via) {
+  if (state.loginUi.signingIn) return;
+  const u = (state.loginUi.username || '').trim();
+  if (via !== 'wx' && !u) { showToast('请先输入账号', true); return; }
+  state.loginUi.signingIn = true;
+  renderApp();
+  setTimeout(() => {
+    state.loginUi.signingIn = false;
+    quickEnterAs(u === 'daliu' ? 'staff' : 'boss');
+  }, 460);
+}
+
+function quickEnterAs(role) {
+  state.role = role;
+  state.currentStaff = role === 'boss' ? '阿杰' : '大刘';
+  state.tab = role === 'boss' ? 'dashboard' : 'tables';
+  state.subScreen = null;
+  updateStudioRoleBtns();
+  renderApp();
+  showToast(role === 'boss' ? '欢迎回来 · 店主阿杰（夜航船酒馆）' : '已进入外场模式 · 大刘（仅亮码/呼吧台）');
+}
+
+function openScanOnboardMock() {
+  renderOverlay(`
+    <div class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
+      <div onclick="closeOverlay()" class="absolute inset-0 bg-black/82 backdrop-blur-sm"></div>
+      <div class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3.5">
+        <div class="flex items-center justify-between">
+          <div>
+            <div class="text-sm font-semibold text-[#F4F6FA]">已识别门店入职邀请码</div>
+            <div class="text-[10.5px] text-[#8E95A8] mt-0.5">夜航船酒馆 · 店主阿杰邀请你加入</div>
+          </div>
+          <button onclick="closeOverlay()" class="w-8 h-8 rounded-full btn-dark text-xs">✕</button>
+        </div>
+        <div class="p-3.5 rounded-2xl card-metal text-xs space-y-1.5">
+          <div class="flex justify-between"><span class="text-[#8E95A8]">分配岗位</span><span class="text-[#F4F6FA] font-medium">外场服务员（扫码收款归属业绩）</span></div>
+          <div class="flex justify-between"><span class="text-[#8E95A8]">现金收银权限</span><span class="text-[#8E95A8]">关闭（交吧台入箱）</span></div>
+          <div class="flex justify-between"><span class="text-[#8E95A8]">酒水 / 充卡提成</span><span class="text-[#CFD6E6] font-mono-num">8% / 5%（实时可见）</span></div>
+        </div>
+        <button onclick="closeOverlay();quickEnterAs('staff');showToast('入职绑定成功！已自动进入外场桌台')" class="w-full py-3 rounded-full btn-vapor text-xs">确认绑定微信并立即上岗</button>
+      </div>
+    </div>`);
+}
+
+// ==================== 6.3 手机管店 4 件套 ====================
+
+// 1) 员工与岗位
+function renderShopStaffView() {
+  const f = state.shopStaffFilter || 'all';
+  const all = state.shopStaffs;
+  const list = f === 'all' ? all : all.filter(s => s.group === f);
+  const filters = [
+    { id: 'all', l: `全部 ${all.length}` },
+    { id: 'mgmt', l: '店主/店长' },
+    { id: 'bar', l: '吧台/调酒' },
+    { id: 'floor', l: '外场服务' }
+  ];
+  return `
+    <div class="flex-1 flex flex-col overflow-hidden fade-in">
+      <div class="k63-sub-head">
+        <div class="flex items-center gap-2 min-w-0">
+          <button onclick="state.subScreen=null;renderApp()" class="w-8 h-8 rounded-full btn-dark text-xs shrink-0">‹</button>
+          <div class="min-w-0">
+            <div class="text-sm font-semibold text-[#F4F6FA] truncate">员工与岗位</div>
+            <div class="text-[10px] text-[#8E95A8]">${all.filter(x=>x.active).length} 人在职 · 停用不占名额</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="k63-sm-action-bar">
+        <div class="k63-sm-chip-row no-scrollbar">
+          ${filters.map(x => `<button onclick="state.shopStaffFilter='${x.id}';renderApp()" class="k63-sm-chip ${f===x.id ? 'k63-sm-chip-on' : ''}">${x.l}</button>`).join('')}
+        </div>
+        <button onclick="openAddStaffModal()" class="k63-sm-add-btn">+ 招员工</button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto no-scrollbar px-[18px] pb-6 space-y-2.5">
+        <button onclick="openStaffInviteQrModal()" class="w-full p-3 rounded-2xl card-crimson flex items-center justify-between text-xs">
+          <div class="text-left">
+            <div class="text-[#F4F6FA] font-medium">生成「员工微信扫码入职码」</div>
+            <div class="text-[10px] text-[#9298AA] mt-0.5">新兼职扫一扫 10 秒绑定，免记账号密码</div>
+          </div>
+          <span class="px-2.5 py-1 rounded-full btn-silver text-[10.5px] shrink-0">出码 ›</span>
+        </button>
+
+        ${list.map(st => `
+          <div class="k63-sm-card ${st.active ? '' : 'k63-sm-card-off'} space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <div class="k63-sm-av ${st.role==='店主' ? 'k63-sm-av-boss' : ''}">${st.name.slice(-1)}</div>
+                <div class="min-w-0">
+                  <div class="flex items-center gap-1.5">
+                    <span class="text-[13.5px] font-semibold text-[#F4F6FA] truncate">${st.name}</span>
+                    <span class="k63-sm-perm">${st.role}</span>
+                    ${!st.active ? '<span class="k63-sm-perm k63-sm-perm-red">已停用</span>' : ''}
+                  </div>
+                  <div class="text-[10px] text-[#7D8498] font-mono-num mt-0.5">账号 ${st.account} · ${st.phone}</div>
+                </div>
+              </div>
+              ${st.role !== '店主' ? `
+                <button onclick="toggleStaffActive('${st.id}')" class="k63-sm-soldout-btn ${st.active ? 'k63-sm-soldout-off' : 'k63-sm-soldout-on'}">${st.active ? '停用' : '恢复'}</button>
+              ` : '<span class="text-[10px] text-[#63697B]">最高权限</span>'}
+            </div>
+            <div class="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.06]">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                ${st.canCash ? '<span class="k63-sm-perm k63-sm-perm-amber">可收现金/会员</span>' : '<span class="k63-sm-perm">仅扫码买单</span>'}
+                ${st.canBooks ? '<span class="k63-sm-perm">看营业账本</span>' : ''}
+                ${st.canRefund ? '<span class="k63-sm-perm k63-sm-perm-red">退单/撤充</span>' : ''}
+              </div>
+              ${st.role !== '店主' ? `<button onclick="showToast('已重置 ${st.name} 临时密码：884219（已复制，首次登录须修改）')" class="text-[10.5px] text-[#9DA4B8] shrink-0">重置密码</button>` : ''}
+            </div>
+          </div>`).join('')}
+      </div>
+    </div>`;
+}
+
+function toggleStaffActive(id) {
+  const st = state.shopStaffs.find(x => x.id === id);
+  if (!st) return;
+  st.active = !st.active;
+  renderApp();
+  showToast(st.active ? `已恢复 ${st.name} 账号登录` : `已停用 ${st.name}（旧手机登录立即失效）`, !st.active);
+}
+
+function openAddStaffModal() {
+  window._newStaffRole = window._newStaffRole || '外场服务员';
+  const roles = [
+    { name: '外场服务员', group: 'floor', canCash: false, canBooks: false, canRefund: false, desc: '仅开台点单与亮码收款，碰不到现金' },
+    { name: '吧台收银', group: 'bar', canCash: true, canBooks: false, canRefund: true, desc: '可收现金/会员充扣/盲盘交班，看不到房租净利' },
+    { name: '调酒师', group: 'bar', canCash: false, canBooks: false, canRefund: false, desc: '看出品与存酒，实时看自己单品提成' },
+    { name: '店长', group: 'mgmt', canCash: true, canBooks: true, canRefund: true, desc: '可管员工/酒单/退单，仍看不到房租成本' }
+  ];
+  const cur = roles.find(r => r.name === window._newStaffRole) || roles[0];
+  renderOverlay(`
+    <div class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
+      <div onclick="closeOverlay()" class="absolute inset-0 bg-black/82 backdrop-blur-sm"></div>
+      <div class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3">
+        <div class="flex items-center justify-between">
+          <div>
+            <div class="text-sm font-semibold text-[#F4F6FA]">添加新员工</div>
+            <div class="text-[10px] text-[#8E95A8] mt-0.5">建完自动生成临时密码 · 首次登录强制自设新密码</div>
+          </div>
+          <button onclick="closeOverlay()" class="w-8 h-8 rounded-full btn-dark text-xs">✕</button>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <input id="sm-st-name" type="text" placeholder="员工称呼（如 小陆）" class="px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8]" />
+          <input id="sm-st-acc" type="text" placeholder="登录账号（如 xiaolu）" class="px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" />
+        </div>
+        <div class="space-y-1.5">
+          <div class="text-[10.5px] text-[#8E95A8]">选择岗位（自动配齐 11 项细粒度权限）</div>
+          <div class="grid grid-cols-2 gap-2">
+            ${roles.map(r => `<button onclick="window._newStaffRole='${r.name}';openAddStaffModal()" class="py-2 px-3 rounded-xl text-xs text-left ${r.name===cur.name ? 'btn-silver' : 'btn-dark'}">${r.name}</button>`).join('')}
+          </div>
+          <div class="p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.06] text-[10.5px] text-[#9DA4B8]">${cur.desc}</div>
+        </div>
+        <button onclick="saveNewStaff()" class="w-full py-3 rounded-full btn-vapor text-xs">创建账号并复制临时密码</button>
+      </div>
+    </div>`);
+}
+
+function saveNewStaff() {
+  const name = (document.getElementById('sm-st-name')?.value || '').trim() || '小陆';
+  const acc = (document.getElementById('sm-st-acc')?.value || '').trim() || ('staff' + Math.floor(10 + Math.random() * 89));
+  const rn = window._newStaffRole || '外场服务员';
+  const canCash = rn === '吧台收银' || rn === '店长';
+  const canBooks = rn === '店长';
+  const canRefund = canCash;
+  const group = rn === '店长' ? 'mgmt' : rn === '外场服务员' ? 'floor' : 'bar';
+  state.shopStaffs.unshift({ id: uid(), name, account: acc, role: rn, group, active: true, canCash, canBooks, canRefund, phone: '待绑定手机' });
+  closeOverlay(); renderApp();
+  showToast(`已开通 ${name}（账号 ${acc} / 临时密码 619420 已复制）`);
+}
+
+function openStaffInviteQrModal() {
+  const QR = [1,1,1,0,1,1,1, 1,0,1,0,1,0,1, 1,1,1,1,1,1,1, 0,1,0,1,0,0,0, 1,0,1,1,0,1,1, 1,1,0,0,1,0,1, 1,1,1,0,1,1,1];
+  renderOverlay(`
+    <div class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
+      <div onclick="closeOverlay()" class="absolute inset-0 bg-black/82 backdrop-blur-sm"></div>
+      <div class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3.5">
+        <div class="flex items-center justify-between">
+          <div>
+            <div class="text-sm font-semibold text-[#F4F6FA]">员工微信扫码入职码</div>
+            <div class="text-[10.5px] text-[#8E95A8] mt-0.5">24 小时内有效 · 默认岗位：外场服务员</div>
+          </div>
+          <button onclick="closeOverlay()" class="w-8 h-8 rounded-full btn-dark text-xs">✕</button>
+        </div>
+        <div class="rounded-2xl bg-white p-5 flex flex-col items-center gap-2 text-[#060609]">
+          <div class="text-xs font-semibold">夜航船酒馆 · 邀请入职</div>
+          <div style="width:144px;height:144px;padding:9px;border-radius:12px;background:#FFFFFF;border:1.5px solid #060609;display:grid;grid-template-columns:repeat(7,1fr);gap:3px;">
+            ${QR.map(v => `<div style="background:${v ? '#060609' : '#FFFFFF'};border-radius:2px;"></div>`).join('')}
+          </div>
+          <div class="text-[10.5px] text-[#4A4E5A]">新员工微信扫一扫 · 自动绑定账号无需密码</div>
+        </div>
+        <button onclick="closeOverlay();showToast('已保存入职邀请码，可直接发进门店微信群')" class="w-full py-3 rounded-full btn-silver text-xs">发到门店微信群</button>
+      </div>
+    </div>`);
+}
+
+// 2) 酒单与一键沽清
+function renderShopMenuView() {
+  const cat = state.shopMenuCat || '全部';
+  const cats = ['全部', '招牌特调', '单一麦芽', '精酿啤酒', '佐酒小食'];
+  const list = cat === '全部' ? state.shopMenu : state.shopMenu.filter(m => m.cat === cat);
+  return `
+    <div class="flex-1 flex flex-col overflow-hidden fade-in">
+      <div class="k63-sub-head">
+        <div class="flex items-center gap-2 min-w-0">
+          <button onclick="state.subScreen=null;renderApp()" class="w-8 h-8 rounded-full btn-dark text-xs shrink-0">‹</button>
+          <div class="min-w-0">
+            <div class="text-sm font-semibold text-[#F4F6FA] truncate">酒单与沽清</div>
+            <div class="text-[10px] text-[#8E95A8]">在售 ${state.shopMenu.filter(x=>!x.soldOut).length} 款 · 已沽清 ${state.shopMenu.filter(x=>x.soldOut).length} 款</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="k63-sm-action-bar">
+        <div class="k63-sm-chip-row no-scrollbar">
+          ${cats.map(c => `<button onclick="state.shopMenuCat='${c}';renderApp()" class="k63-sm-chip ${cat===c ? 'k63-sm-chip-on' : ''}">${c}</button>`).join('')}
+        </div>
+        <button onclick="openEditDrinkModal()" class="k63-sm-add-btn">+ 上新酒</button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto no-scrollbar px-[18px] pb-6 space-y-2">
+        ${list.map(m => `
+          <div class="k63-sm-card ${m.soldOut ? 'k63-sm-card-off' : ''} flex items-center justify-between gap-2.5">
+            <div onclick="openEditDrinkModal('${m.id}')" class="min-w-0 flex-1 cursor-pointer">
+              <div class="flex items-center gap-1.5">
+                <span class="text-[13.5px] font-medium text-[#F4F6FA] truncate">${m.name}</span>
+                ${m.canStore ? '<span class="k63-sm-perm k63-sm-perm-amber">可存酒</span>' : ''}
+                ${m.soldOut ? '<span class="k63-sm-perm k63-sm-perm-red">已沽清</span>' : ''}
+              </div>
+              <div class="text-[10.5px] text-[#7D8498] mt-0.5 flex items-center gap-2">
+                <span>${m.cat}</span>
+                <span>·</span>
+                <span class="font-mono-num">${m.commNote}</span>
+              </div>
+            </div>
+            <div class="flex items-center gap-2.5 shrink-0">
+              <span onclick="openEditDrinkModal('${m.id}')" class="font-mono-num text-[15px] font-medium text-[#E5E8F0] cursor-pointer">${fmt(m.price)}</span>
+              <button onclick="toggleDrinkSoldOut('${m.id}')" class="k63-sm-soldout-btn ${m.soldOut ? 'k63-sm-soldout-on' : 'k63-sm-soldout-off'}">${m.soldOut ? '恢复上架' : '沽清'}</button>
+            </div>
+          </div>`).join('')}
+      </div>
+    </div>`;
+}
+
+function toggleDrinkSoldOut(id) {
+  const m = state.shopMenu.find(x => x.id === id);
+  if (!m) return;
+  m.soldOut = !m.soldOut;
+  renderApp();
+  showToast(m.soldOut ? `已一键沽清《${m.name}》（客人扫码端同步隐藏）` : `已恢复上架《${m.name}》`, m.soldOut);
+}
+
+function openEditDrinkModal(id) {
+  const m = id ? state.shopMenu.find(x => x.id === id) : null;
+  window._editDrinkCat = m ? m.cat : (window._editDrinkCat || '招牌特调');
+  window._editDrinkStore = m ? !!m.canStore : false;
+  const cats = ['招牌特调', '单一麦芽', '精酿啤酒', '佐酒小食'];
+  renderOverlay(`
+    <div class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
+      <div onclick="closeOverlay()" class="absolute inset-0 bg-black/82 backdrop-blur-sm"></div>
+      <div class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3">
+        <div class="flex items-center justify-between">
+          <div class="text-sm font-semibold text-[#F4F6FA]">${m ? '编辑酒品 · ' + m.name : '手机上新酒'}</div>
+          <button onclick="closeOverlay()" class="w-8 h-8 rounded-full btn-dark text-xs">✕</button>
+        </div>
+        <input id="sm-dr-name" type="text" value="${m ? m.name : ''}" placeholder="酒品名称（如 伯爵茶酸酒）" class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8]" />
+        <div class="grid grid-cols-2 gap-2">
+          <input id="sm-dr-price" type="number" value="${m ? m.price : ''}" placeholder="售价（元）" class="px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-sm text-[#F3F4F8]" />
+          <button onclick="window._editDrinkStore=!window._editDrinkStore;this.textContent=window._editDrinkStore?'整瓶可存酒 ✓':'单杯不可存';this.className='py-2.5 rounded-xl text-xs '+(window._editDrinkStore?'btn-silver':'btn-dark')" class="py-2.5 rounded-xl text-xs ${window._editDrinkStore ? 'btn-silver' : 'btn-dark'}">${window._editDrinkStore ? '整瓶可存酒 ✓' : '单杯不可存'}</button>
+        </div>
+        <div class="grid grid-cols-4 gap-1.5">
+          ${cats.map(c => `<button onclick="window._editDrinkCat='${c}';document.querySelectorAll('.sm-cat-btn').forEach(b=>b.className='sm-cat-btn py-2 rounded-full text-[10.5px] '+(b.dataset.c==='${c}'?'btn-silver':'btn-dark'))" data-c="${c}" class="sm-cat-btn py-2 rounded-full text-[10.5px] ${c===window._editDrinkCat ? 'btn-silver' : 'btn-dark'}">${c}</button>`).join('')}
+        </div>
+        <button onclick="saveDrinkItem('${m ? m.id : ''}')" class="w-full py-3 rounded-full btn-vapor text-xs">${m ? '保存修改（同步点单页）' : '立即上架酒单'}</button>
+      </div>
+    </div>`);
+}
+
+function saveDrinkItem(id) {
+  const name = (document.getElementById('sm-dr-name')?.value || '').trim() || '伯爵茶酸酒';
+  const price = Math.max(1, Number(document.getElementById('sm-dr-price')?.value) || 88);
+  const cat = window._editDrinkCat || '招牌特调';
+  const canStore = !!window._editDrinkStore;
+  if (id) {
+    const m = state.shopMenu.find(x => x.id === id);
+    if (m) { m.name = name; m.price = price; m.cat = cat; m.canStore = canStore; }
+  } else {
+    state.shopMenu.unshift({ id: uid(), name, cat, price, soldOut: false, canStore, commNote: `全店 ${state.shopRules.drinkRatePct}%` });
+  }
+  closeOverlay(); renderApp();
+  showToast(id ? `已更新《${name}》售价 ${fmt(price)}` : `《${name}》已上架，点单页立即可点`);
+}
+
+// 3) 桌台与包厢低消
+function renderShopTablesView() {
+  const areas = ['大厅', '吧台', '露台', '包厢'];
+  return `
+    <div class="flex-1 flex flex-col overflow-hidden fade-in">
+      <div class="k63-sub-head">
+        <div class="flex items-center gap-2 min-w-0">
+          <button onclick="state.subScreen=null;renderApp()" class="w-8 h-8 rounded-full btn-dark text-xs shrink-0">‹</button>
+          <div class="min-w-0">
+            <div class="text-sm font-semibold text-[#F4F6FA] truncate">桌台与低消</div>
+            <div class="text-[10px] text-[#8E95A8]">共 ${state.tables.length} 桌 · 点任意桌随时改包厢/卡座低消</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="k63-sm-action-bar">
+        <span class="text-[11px] text-[#8E95A8]">点击任意桌台可随时调整低消金额</span>
+        <button onclick="openAddTableModal()" class="k63-sm-add-btn">+ 新增桌台</button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto no-scrollbar px-[18px] pb-6 space-y-4">
+        ${areas.map(area => {
+          const ts = state.tables.filter(t => t.area === area);
+          if (!ts.length) return '';
+          return `
+            <div class="space-y-2">
+              <div class="flex items-center justify-between px-1">
+                <span class="text-[11px] font-medium text-[#CFD6E6]">${area}</span>
+                <span class="text-[10px] text-[#63697B] font-mono-num">${ts.length} 桌</span>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                ${ts.map(t => `
+                  <button onclick="openEditTableMinModal('${t.id}')" class="k63-sm-card text-left flex items-center justify-between gap-2">
+                    <div>
+                      <div class="font-mono-num text-[15px] font-semibold text-[#F4F6FA]">${t.id}</div>
+                      <div class="text-[10.5px] mt-0.5 ${t.minSpend > 0 ? 'k63-c-amber' : 'k63-c-muted'} font-mono-num">${t.minSpend > 0 ? '低消 ' + fmt(t.minSpend) : '无低消'}</div>
+                    </div>
+                    <span class="text-[10.5px] text-[#8E95A8]">改 ›</span>
+                  </button>`).join('')}
+              </div>
+            </div>`;
+        }).join('')}
+      </div>
+    </div>`;
+}
+
+function openEditTableMinModal(tid) {
+  const t = state.tables.find(x => x.id === tid);
+  if (!t) return;
+  const presets = [0, 500, 800, 1200, 2000];
+  renderOverlay(`
+    <div class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
+      <div onclick="closeOverlay()" class="absolute inset-0 bg-black/82 backdrop-blur-sm"></div>
+      <div class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3">
+        <div class="flex items-center justify-between">
+          <div>
+            <div class="text-sm font-semibold text-[#F4F6FA]">${t.id} · 设置桌台低消</div>
+            <div class="text-[10px] text-[#8E95A8] mt-0.5">${t.area} · 搭台低消按整桌合计，差额自动补在最后结清子单</div>
+          </div>
+          <button onclick="closeOverlay()" class="w-8 h-8 rounded-full btn-dark text-xs">✕</button>
+        </div>
+        <div class="grid grid-cols-5 gap-1.5">
+          ${presets.map(v => `<button onclick="document.getElementById('sm-min-val').value='${v}'" class="py-2 rounded-full font-mono-num text-[11px] ${t.minSpend===v ? 'btn-silver' : 'btn-dark'}">${v===0 ? '无' : v}</button>`).join('')}
+        </div>
+        <input id="sm-min-val" type="number" value="${t.minSpend}" placeholder="输入低消金额（0 为不设低消）" class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-sm text-[#F3F4F8]" />
+        <button onclick="saveTableMin('${t.id}')" class="w-full py-3 rounded-full btn-vapor text-xs">保存 ${t.id} 低消设置</button>
+      </div>
+    </div>`);
+}
+
+function saveTableMin(tid) {
+  const t = state.tables.find(x => x.id === tid);
+  if (!t) return;
+  t.minSpend = Math.max(0, Number(document.getElementById('sm-min-val')?.value) || 0);
+  closeOverlay(); renderApp();
+  showToast(`${tid} 低消已更新为 ${t.minSpend > 0 ? fmt(t.minSpend) : '无低消'}`);
+}
+
+function openAddTableModal() {
+  window._newTableArea = window._newTableArea || '包厢';
+  const areas = ['大厅', '吧台', '露台', '包厢'];
+  renderOverlay(`
+    <div class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
+      <div onclick="closeOverlay()" class="absolute inset-0 bg-black/82 backdrop-blur-sm"></div>
+      <div class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3">
+        <div class="flex items-center justify-between">
+          <div class="text-sm font-semibold text-[#F4F6FA]">新增桌台</div>
+          <button onclick="closeOverlay()" class="w-8 h-8 rounded-full btn-dark text-xs">✕</button>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <input id="sm-tb-id" type="text" placeholder="桌号（如 V3 / A8）" class="px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-sm text-[#F3F4F8]" />
+          <input id="sm-tb-min" type="number" value="1500" placeholder="低消（元，可填 0）" class="px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-sm text-[#F3F4F8]" />
+        </div>
+        <div class="grid grid-cols-4 gap-1.5">
+          ${areas.map(a => `<button onclick="window._newTableArea='${a}';document.querySelectorAll('.sm-ar-btn').forEach(b=>b.className='sm-ar-btn py-2 rounded-full text-[11px] '+(b.dataset.a==='${a}'?'btn-silver':'btn-dark'))" data-a="${a}" class="sm-ar-btn py-2 rounded-full text-[11px] ${a===window._newTableArea ? 'btn-silver' : 'btn-dark'}">${a}</button>`).join('')}
+        </div>
+        <button onclick="saveNewTable()" class="w-full py-3 rounded-full btn-vapor text-xs">确认添加并生成桌码</button>
+      </div>
+    </div>`);
+}
+
+function saveNewTable() {
+  const id = (document.getElementById('sm-tb-id')?.value || '').trim().toUpperCase() || ('V' + (state.tables.length + 1));
+  const minSpend = Math.max(0, Number(document.getElementById('sm-tb-min')?.value) || 0);
+  const area = window._newTableArea || '包厢';
+  state.tables.push({ id, area, status: 'empty', guests: 0, staff: null, openedAt: null, minSpend, deposit: 0, linkedTo: null, vipHint: '', subBills: [] });
+  closeOverlay(); renderApp();
+  showToast(`已新增 ${area} ${id}（低消 ${fmt(minSpend)}）· 桌码已就绪`);
+}
+
+// 4) 提成与会员充卡档位
+function renderShopRulesView() {
+  const r = state.shopRules;
+  return `
+    <div class="flex-1 flex flex-col overflow-hidden fade-in">
+      <div class="k63-sub-head">
+        <div class="flex items-center gap-2 min-w-0">
+          <button onclick="state.subScreen=null;renderApp()" class="w-8 h-8 rounded-full btn-dark text-xs shrink-0">‹</button>
+          <div class="min-w-0">
+            <div class="text-sm font-semibold text-[#F4F6FA] truncate">提成与充卡档位</div>
+            <div class="text-[10px] text-[#8E95A8]">充卡算本金业绩 · 扣卡消费不重复算提成</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex-1 overflow-y-auto no-scrollbar px-[18px] py-3.5 pb-6 space-y-4">
+        <div class="space-y-2">
+          <div class="text-[10.5px] text-[#8E95A8] px-1">全店默认提成比例</div>
+          <div class="k63-sm-card space-y-3">
+            <div class="flex items-center justify-between">
+              <div>
+                <div class="text-[13px] font-medium text-[#F4F6FA]">全店酒水实收提成</div>
+                <div class="text-[10px] text-[#7D8498] mt-0.5">客人扫码单 100% 归属桌台负责员工</div>
+              </div>
+              <div class="k63-sm-stepper">
+                <button onclick="adjustShopComm('drink', -1)" class="k63-sm-step-btn">−</button>
+                <span class="font-mono-num text-[14px] font-semibold text-[#F4F6FA] min-w-[34px] text-center">${r.drinkRatePct}%</span>
+                <button onclick="adjustShopComm('drink', 1)" class="k63-sm-step-btn">+</button>
+              </div>
+            </div>
+            <div class="pt-3 border-t border-white/[0.06] flex items-center justify-between">
+              <div>
+                <div class="text-[13px] font-medium k63-c-peach">会员充卡本金提成</div>
+                <div class="text-[10px] text-[#7D8498] mt-0.5">只按实收本金算（不含赠金 · 撤回自动冲回）</div>
+              </div>
+              <div class="k63-sm-stepper">
+                <button onclick="adjustShopComm('topup', -1)" class="k63-sm-step-btn">−</button>
+                <span class="font-mono-num text-[14px] font-semibold k63-c-peach min-w-[34px] text-center">${r.topupRatePct}%</span>
+                <button onclick="adjustShopComm('topup', 1)" class="k63-sm-step-btn">+</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="space-y-2">
+          <div class="flex items-center justify-between px-1">
+            <span class="text-[10.5px] text-[#8E95A8]">高毛利整瓶固定提成（优先于全店比例）</span>
+            <span class="text-[10px] text-[#CFD6E6]">${r.specials.length} 款</span>
+          </div>
+          <div class="k63-sm-card">
+            ${r.specials.map(sp => `
+              <div class="k63-sm-div-row">
+                <span class="text-[#EEF1F7]">${sp.name}</span>
+                <span class="font-mono-num k63-c-rose">每瓶提 +${fmt(sp.fixedYuan)}</span>
+              </div>`).join('')}
+          </div>
+        </div>
+
+        <div class="space-y-2">
+          <div class="flex items-center justify-between px-1">
+            <span class="text-[10.5px] text-[#8E95A8]">会员充值快捷档位（防暗场手抖输错赠送）</span>
+            <button onclick="openEditTopupTierModal()" class="text-[10.5px] k63-c-peach">+ 新增档位</button>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            ${r.topupTiers.map(tr => `
+              <button onclick="openEditTopupTierModal('${tr.id}')" class="k63-sm-tier-card text-left space-y-1">
+                <div class="flex items-center justify-between">
+                  <span class="k63-sm-tier-pill">${tr.tag}</span>
+                  <span class="text-[10px] text-[#8E95A8]">改 ›</span>
+                </div>
+                <div class="font-mono-num text-[16px] font-semibold text-[#F4F6FA]">充 ${fmt(tr.principal)}</div>
+                <div class="font-mono-num text-[11px] k63-c-peach">送 ${fmt(tr.gift)} · 到账 ${fmt(tr.principal + tr.gift)}</div>
+              </button>`).join('')}
+          </div>
+        </div>
+      </div>
+    </div>`;
+}
+
+function adjustShopComm(kind, delta) {
+  if (kind === 'drink') state.shopRules.drinkRatePct = Math.max(0, Math.min(30, state.shopRules.drinkRatePct + delta));
+  else state.shopRules.topupRatePct = Math.max(0, Math.min(20, state.shopRules.topupRatePct + delta));
+  renderApp();
+  showToast(`已保存：酒水 ${state.shopRules.drinkRatePct}% · 充卡 ${state.shopRules.topupRatePct}%`);
+}
+
+function openEditTopupTierModal(id) {
+  const tr = id ? state.shopRules.topupTiers.find(x => x.id === id) : null;
+  renderOverlay(`
+    <div class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
+      <div onclick="closeOverlay()" class="absolute inset-0 bg-black/82 backdrop-blur-sm"></div>
+      <div class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3">
+        <div class="flex items-center justify-between">
+          <div class="text-sm font-semibold text-[#F4F6FA]">${tr ? '编辑充卡档位' : '新增充卡快捷档位'}</div>
+          <button onclick="closeOverlay()" class="w-8 h-8 rounded-full btn-dark text-xs">✕</button>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <input id="sm-tr-pri" type="number" value="${tr ? tr.principal : 3000}" placeholder="充值本金（元）" class="px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-sm text-[#F3F4F8]" />
+          <input id="sm-tr-gif" type="number" value="${tr ? tr.gift : 500}" placeholder="赠送金额（元）" class="px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-sm text-[#F3F4F8]" />
+        </div>
+        <input id="sm-tr-tag" type="text" value="${tr ? tr.tag : '主推档'}" placeholder="档位短标（如 最热卖 / 熟客档）" class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8]" />
+        <button onclick="saveTopupTier('${tr ? tr.id : ''}')" class="w-full py-3 rounded-full btn-vapor text-xs">保存档位（同步到收银充值面板）</button>
+      </div>
+    </div>`);
+}
+
+function saveTopupTier(id) {
+  const principal = Math.max(50, Number(document.getElementById('sm-tr-pri')?.value) || 1000);
+  const gift = Math.max(0, Number(document.getElementById('sm-tr-gif')?.value) || 0);
+  const tag = (document.getElementById('sm-tr-tag')?.value || '').trim() || '推荐档';
+  if (id) {
+    const tr = state.shopRules.topupTiers.find(x => x.id === id);
+    if (tr) { tr.principal = principal; tr.gift = gift; tr.tag = tag; }
+  } else {
+    state.shopRules.topupTiers.push({ id: uid(), principal, gift, tag });
+  }
+  closeOverlay(); renderApp();
+  showToast(`已保存快捷档位：充 ${fmt(principal)} 送 ${fmt(gift)}`);
 }
 
 function renderReservationsView() {
@@ -5685,7 +7342,7 @@ function switchDevicePreset(key) {
   });
   const hint = document.getElementById('hint-text');
   if (hint) hint.textContent = '当前预览机型：' + d.label + ' · 顶胶囊/底安全区/窄屏防挤爆实时联动';
-  setTimeout(() => { if (state.tab === 'dashboard') initV63PulseCanvas(); }, 250);
+  setTimeout(() => { if (state.tab === 'dashboard' && typeof initV63PulseCanvas === 'function') initV63PulseCanvas(); }, 250);
 }
 
 window.onload = function () {
@@ -5693,10 +7350,23 @@ window.onload = function () {
   const t = p.get('tab');
   const r = p.get('role');
   const dev = p.get('dev');
+  const screen = p.get('screen');
+  const sub = p.get('sub');
   if (t === 'guest') { state.role = 'guest'; }
   else if (t && ['dashboard','tables','ai','orders','more'].includes(t)) { state.role = r === 'staff' ? 'staff' : 'boss'; state.tab = t; }
+  if (sub && ['shop_staff','shop_menu','shop_tables','shop_rules','reservations'].includes(sub)) {
+    state.role = 'boss'; state.tab = 'more'; state.subScreen = sub;
+  }
+  const logo = p.get('logo');
+  const motion = p.get('motion');
+  if (logo && ['A','B','C'].includes(logo.toUpperCase())) state.loginUi.logo = logo.toUpperCase();
+  if (motion && ['v1','v2'].includes(motion.toLowerCase())) state.loginUi.motion = motion.toLowerCase();
   updateStudioRoleBtns();
-  renderApp();
+  if (screen === 'login' || screen === 'login_wx') {
+    openLoginPreview(screen === 'login_wx' ? 'wx' : 'pwd');
+  } else {
+    renderApp();
+  }
   if (dev && DEVICE_PRESETS[dev]) switchDevicePreset(dev);
   const modal = p.get('modal');
   if (modal === 'wake') openLockerExpiringModal();

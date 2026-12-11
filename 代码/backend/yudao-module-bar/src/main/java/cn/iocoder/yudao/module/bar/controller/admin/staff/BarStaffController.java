@@ -165,6 +165,18 @@ public class BarStaffController {
         return success(true);
     }
 
+    @PostMapping("/reset-password")
+    @Operation(summary = "0.6.6 重置一个员工的密码：系统生成一个临时密码回给界面（只回这一次）。他下次登录要先改密码，已经登录的手机马上掉线。店主的不能重置")
+    public CommonResult<String> resetPassword(@Valid @RequestBody ResetPasswordVO reqVO) {
+        return success(staffService.resetPassword(reqVO.getUserId()));
+    }
+
+    @Data
+    public static class ResetPasswordVO {
+        @NotNull(message = "请选员工")
+        private Long userId;
+    }
+
     @Data
     public static class IdVO {
         @NotNull(message = "请选岗位")

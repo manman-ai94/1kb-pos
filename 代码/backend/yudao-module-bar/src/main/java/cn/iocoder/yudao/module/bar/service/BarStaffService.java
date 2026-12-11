@@ -28,6 +28,7 @@ import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.security.SecureRandom;
 import java.util.*;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
@@ -390,6 +391,43 @@ public class BarStaffService {
         if (!CommonStatusEnum.ENABLE.getStatus().equals(status)) {
             tokenService.removeAdminUserTokens(List.of(userId));
         }
+    }
+
+    /** 临时密码用的字：去掉了容易看错的 0 O o 1 l I */
+    private static final String TEMP_PASSWORD_CHARS = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    private static final int TEMP_PASSWORD_LENGTH = 8;
+    private static final SecureRandom RANDOM = new SecureRandom();
+
+    /**
+     * 0.6.6 重置一个员工的密码：系统随机生成一个 8 位的临时密码（字母加数字，SecureRandom），回给界面给店主或店长看一次，
+     * 不存明文、不写日志。跟"改员工时填新密码"是同一套后果：他下次登录要先改密码（must_change_pwd 置 1）、
+     * 已经登录的手机马上掉线（登录凭证和续期凭证都作废）。
+     * 谁能重置谁，也跟改员工一样：店主的一律不能重置（店主自己点也不行，走"我的"里的改密码）；
+     * 管后台的人不能重置自己的（同样走改密码）、不能重置岗位比自己大的。别家店的人在这里查不到。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public String resetPassword(Long userId) {
+        requireStaff(userId);
+        if (permService.isOwner(userId)) {
+            throw exception(STAFF_RESET_OWNER);
+        }
+        if (Objects.equals(userId, SecurityFrameworkUtils.getLoginUserId())) {
+            throw exception(STAFF_SELF_EDIT);
+        }
+        Perms me = permService.current();
+        if (!permService.staffWithin(me, userId, positionOf(userId))) {
+            throw exception(STAFF_ABOVE_ME);
+        }
+        StringBuilder sb = new StringBuilder(TEMP_PASSWORD_LENGTH);
+        for (int i = 0; i < TEMP_PASSWORD_LENGTH; i++) {
+            sb.append(TEMP_PASSWORD_CHARS.charAt(RANDOM.nextInt(TEMP_PASSWORD_CHARS.length())));
+        }
+        String password = sb.toString();
+        // 绕开数据范围：不然店长查不到别人，底座报"用户不存在"
+        DataPermissionUtils.executeIgnore(() -> userService.updateUserPassword(userId, password));
+        setMustChangePwd(userId, true);
+        tokenService.removeAdminUserTokens(List.of(userId));
+        return password;
     }
 
     // ========== 自己的密码、首次登录 ==========

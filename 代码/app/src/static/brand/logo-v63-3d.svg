@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 264 128" width="264" height="128">
+  <defs>
+    <!-- Soft darkroom studio floor shadow -->
+    <radialGradient id="floorShA" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.92"/>
+      <stop offset="65%" stop-color="#000000" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <!-- 3D Extruded Gunmetal Side Wall -->
+    <linearGradient id="sideA" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#52586A"/>
+      <stop offset="48%" stop-color="#272A36"/>
+      <stop offset="100%" stop-color="#13151C"/>
+    </linearGradient>
+    <!-- Top Specular Chamfer Bevel -->
+    <linearGradient id="bevelA" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="50%" stop-color="#CFD6E6"/>
+      <stop offset="100%" stop-color="#6F778C"/>
+    </linearGradient>
+    <!-- Liquid Brushed Titanium Front Face -->
+    <linearGradient id="faceA" x1="0" y1="10" x2="0" y2="108" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="28%" stop-color="#E7EBF4"/>
+      <stop offset="52%" stop-color="#B9C1D4"/>
+      <stop offset="76%" stop-color="#8B93A8"/>
+      <stop offset="100%" stop-color="#DCE1EC"/>
+    </linearGradient>
+    <!-- Crimson inner wall bounce light inside b bowl -->
+    <radialGradient id="bounceA" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FF3D5E" stop-opacity="0.72"/>
+      <stop offset="45%" stop-color="#C4253D" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#C4253D" stop-opacity="0"/>
+    </radialGradient>
+    <!-- 3D Faceted Blood-Ruby Gem -->
+    <radialGradient id="rubyA" cx="35%" cy="28%" r="70%">
+      <stop offset="0%" stop-color="#FF8AA0"/>
+      <stop offset="32%" stop-color="#E62B4A"/>
+      <stop offset="74%" stop-color="#9A1128"/>
+      <stop offset="100%" stop-color="#4A0612"/>
+    </radialGradient>
+    <linearGradient id="rubyRimA" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFB8C6" stop-opacity="0.85"/>
+      <stop offset="50%" stop-color="#C4253D" stop-opacity="0.25"/>
+      <stop offset="100%" stop-color="#FF5C7A" stop-opacity="0.65"/>
+    </linearGradient>
+  </defs>
+  <!-- Ambient studio floor cast shadow -->
+  <ellipse cx="134" cy="113" rx="108" ry="8.5" fill="url(#floorShA)"/>
+  <!-- Layer 1: Deep 3D Extrusion Depth (shifted +5, +6) -->
+  <g transform="translate(5,6)" fill="url(#sideA)">
+    <path d="M40 16 H57 V102 H40 V35 L23 46 L16 35 L40 16 Z"/>
+    <path d="M80 16 H97 V102 H80 Z"/>
+    <path d="M138 16 H158 L115 57 L101 49 Z"/>
+    <path d="M117 58 L161 102 H140 L104 64 Z"/>
+    <path d="M174 16 H190 V102 H174 Z"/>
+    <path d="M190 43 C197 38 206 36 216 37 C236 39 249 54 249 70 C249 88 235 103 214 103 C203 103 195 100 190 95 V81 C195 87 203 90 213 90 C225 90 234 81 234 69.5 C234 58 225 49 213 49 C203 49 195 53 190 59 Z"/>
+  </g>
+  <!-- Layer 2: Mid 3D Metallic Shoulder (shifted +2.5, +3) -->
+  <g transform="translate(2.5,3)" fill="#383D4C" opacity="0.92">
+    <path d="M40 16 H57 V102 H40 V35 L23 46 L16 35 L40 16 Z"/>
+    <path d="M80 16 H97 V102 H80 Z"/>
+    <path d="M138 16 H158 L115 57 L101 49 Z"/>
+    <path d="M117 58 L161 102 H140 L104 64 Z"/>
+    <path d="M174 16 H190 V102 H174 Z"/>
+    <path d="M190 43 C197 38 206 36 216 37 C236 39 249 54 249 70 C249 88 235 103 214 103 C203 103 195 100 190 95 V81 C195 87 203 90 213 90 C225 90 234 81 234 69.5 C234 58 225 49 213 49 C203 49 195 53 190 59 Z"/>
+  </g>
+  <!-- Layer 3: Precision Brushed Titanium Front Face + 1px Specular Bevel Stroke -->
+  <g fill="url(#faceA)" stroke="url(#bevelA)" stroke-width="0.9" stroke-linejoin="miter">
+    <path d="M40 16 H57 V102 H40 V35 L23 46 L16 35 L40 16 Z"/>
+    <path d="M80 16 H97 V102 H80 Z"/>
+    <path d="M138 16 H158 L115 57 L101 49 Z"/>
+    <path d="M117 58 L161 102 H140 L104 64 Z"/>
+    <path d="M174 16 H190 V102 H174 Z"/>
+    <path d="M190 43 C197 38 206 36 216 37 C236 39 249 54 249 70 C249 88 235 103 214 103 C203 103 195 100 190 95 V81 C195 87 203 90 213 90 C225 90 234 81 234 69.5 C234 58 225 49 213 49 C203 49 195 53 190 59 Z"/>
+  </g>
+  <!-- Layer 4: Subtle Inner Specular Ridge Highlights on Front Face -->
+  <g fill="#FFFFFF" opacity="0.34">
+    <path d="M41.5 17.5 H55.5 V20.5 H41.5 Z"/>
+    <path d="M81.5 17.5 H95.5 V20.5 H81.5 Z"/>
+    <path d="M175.5 17.5 H188.5 V20.5 H175.5 Z"/>
+  </g>
+  <!-- Layer 5: 3D Blood-Ruby Gem Core + Inner Chamber Glow Reflection -->
+  <circle cx="212" cy="69.5" r="24" fill="url(#bounceA)"/>
+  <ellipse cx="214.5" cy="73.5" rx="10.5" ry="9.5" fill="#1C0308" opacity="0.65"/>
+  <circle cx="212" cy="69.5" r="11.2" fill="url(#rubyA)" stroke="url(#rubyRimA)" stroke-width="0.9"/>
+  <!-- Geometric diamond facet glint on ruby -->
+  <path d="M212 60.5 L217.5 67.5 L212 72.5 L206.5 67.5 Z" fill="#FFFFFF" opacity="0.22"/>
+  <circle cx="208.2" cy="65.2" r="2.4" fill="#FFF2F5" opacity="0.92"/>
+  <circle cx="215.8" cy="73.6" r="1.2" fill="#FF9EB2" opacity="0.58"/>
+</svg>

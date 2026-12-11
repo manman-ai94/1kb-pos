@@ -3,11 +3,13 @@
 defineOptions({ options: { virtualHost: true } })
 // 6.2 更多页：照 Gemini 原型 renderMoreView() 原样搬的（结构、类名、文字都不改）。
 import { live } from '../live'
-import { computed } from 'vue'
+import { computed, onMounted } from 'vue'
 import { state as coreState, fmt } from '../core'
 import { openShiftCloseModal, openAddExpenseModal } from '../logic/more'
 import { openExpenseDetailModal, openCreditTabsModal, openAuditModal, openClosingPosterModal } from '../logic/boss'
 import { openMemberSheet } from '../logic/member63'
+import { openShopScreen } from '../logic/shop63'
+import { shopCan, shopPerfOn, shopPresetReadable, bpPct, refreshShopHome } from '../live'
 
 const state = coreState as any
 // 真数据：点顶上自己的名字进"我的"（改密码、退出登录）。原型里没有这个入口，演示数据下点了没反应
@@ -22,6 +24,23 @@ const totalExp = computed(() => (today.value.expTotal != null ? today.value.expT
 const net = computed(() => (today.value.rev || 0) - totalExp.value)
 const unpaidCredit = computed(() => (state.creditTabs || []).filter((c: any) => !c.settled).reduce((s: number, c: any) => s + c.amt, 0))
 const shiftWaiting = computed(() => state.shift.closed || state.shift.pendingAccept)
+// 0.6.6 门店管理（手机管店四件套）：只有真数据下、店主或有"后台管理"的人看得到。四块砖上的小字进这一页时取一遍
+const canShop = computed(() => shopCan())
+const shop = computed<any>(() => state.shop || {})
+const staffOn = computed(() => (shop.value.staffs || []).filter((x: any) => x.active).length)
+// 酒单的在售、沽清用点单页已经取好的酒单数（团购套餐不算酒）
+const drinks = computed(() => (state.menu || []).filter((m: any) => !m.isGroupPkg))
+const drinksOut = computed(() => drinks.value.filter((m: any) => m.soldOut).length)
+const shopTables = computed(() => (shop.value.tables || []).filter((t: any) => !t.off))
+const minTables = computed(() => shopTables.value.filter((t: any) => t.minSpend > 0).length)
+// 「酒8% · 充5% · 4档」：没开通的那一样不写
+const rulesSub = computed(() => {
+  const r = shop.value.rule, out: string[] = []
+  if (shopPerfOn() && r) { out.push('酒' + bpPct(r.rateBp) + '%'); out.push('充' + bpPct(r.topupRateBp) + '%') }
+  if (shopPresetReadable() && (shop.value.presets || []).length) out.push((shop.value.presets || []).length + '档')
+  return out.join(' · ')
+})
+onMounted(() => { if (canShop.value) refreshShopHome() })
 </script>
 
 <template>
@@ -42,6 +61,48 @@ const shiftWaiting = computed(() => state.shift.closed || state.shift.pendingAcc
         <view class="w-full p-3.5 rounded-2xl card-metal flex items-center justify-between text-xs" @click="openAddExpenseModal()">
           <text>记一笔零散现金支出</text>
           <text class="text-[#8E93A4] font-mono-num">本班现金 {{ fmt(shiftCashExp) }} ›</text>
+        </view>
+      </view>
+
+      <!-- 0.6.6 门店管理 · 手机管店：照 6.3 母本的 2×2 宫格。真数据才有，只给店主和有"后台管理"的人 -->
+      <view class="space-y-2" v-if="live.on && canShop" data-qa="more-shop">
+        <view class="flex items-center justify-between px-1">
+          <text class="text-[10px] text-[#6A6E80]">门店管理 · 手机管店（无需开电脑）</text>
+          <text class="text-[10px] text-[#8E95A8]">仅店主/店长</text>
+        </view>
+        <view class="k63-sm-grid">
+          <view class="k63-sm-tile" data-qa="more-shop-staff" @click="openShopScreen('staff')">
+            <view class="k63-sm-tile-head">
+              <text class="k63-sm-badge k63-sm-badge-red">员</text>
+              <text class="text-[10px] text-[#7D8498]">›</text>
+            </view>
+            <view class="k63-sm-title">员工与岗位</view>
+            <view class="k63-sm-sub font-mono-num">{{ staffOn }} 人在职</view>
+          </view>
+          <view class="k63-sm-tile" data-qa="more-shop-menu" @click="openShopScreen('menu')">
+            <view class="k63-sm-tile-head">
+              <text class="k63-sm-badge">酒</text>
+              <text class="text-[10px] text-[#7D8498]">›</text>
+            </view>
+            <view class="k63-sm-title">酒单与沽清</view>
+            <view class="k63-sm-sub font-mono-num">{{ drinks.length - drinksOut }} 在售 · {{ drinksOut }} 沽清</view>
+          </view>
+          <view class="k63-sm-tile" data-qa="more-shop-tables" @click="openShopScreen('tables')">
+            <view class="k63-sm-tile-head">
+              <text class="k63-sm-badge">台</text>
+              <text class="text-[10px] text-[#7D8498]">›</text>
+            </view>
+            <view class="k63-sm-title">桌台与低消</view>
+            <view class="k63-sm-sub font-mono-num">{{ shopTables.length }} 桌 · {{ minTables }} 低消桌</view>
+          </view>
+          <view class="k63-sm-tile" data-qa="more-shop-rules" @click="openShopScreen('rules')">
+            <view class="k63-sm-tile-head">
+              <text class="k63-sm-badge">提</text>
+              <text class="text-[10px] text-[#7D8498]">›</text>
+            </view>
+            <view class="k63-sm-title">提成与充卡档</view>
+            <view class="k63-sm-sub font-mono-num">{{ rulesSub }}</view>
+          </view>
         </view>
       </view>
 

@@ -45,6 +45,11 @@ import V63TeamModal from './overlays/V63TeamModal.vue'
 import LockerExpiringModal from './overlays/LockerExpiringModal.vue'
 import LockerGuestDetailSheet from './overlays/LockerGuestDetailSheet.vue'
 import RenewLockerModal from './overlays/RenewLockerModal.vue'
+// 0.6.6 手机管店：招员工 / 重置密码、上新酒 / 改酒、改低消 / 新增桌台、充卡快捷档位
+import ShopStaffSheet from './overlays/ShopStaffSheet.vue'
+import ShopDrinkSheet from './overlays/ShopDrinkSheet.vue'
+import ShopTableSheet from './overlays/ShopTableSheet.vue'
+import ShopTierSheet from './overlays/ShopTierSheet.vue'
 const o = computed(() => (ui as any).overlay)
 </script>
 
@@ -87,4 +92,8 @@ const o = computed(() => (ui as any).overlay)
   <LockerExpiringModal v-else-if="o && o.name === 'LockerExpiringModal'" v-bind="o.props" />
   <LockerGuestDetailSheet v-else-if="o && o.name === 'LockerGuestDetailSheet'" v-bind="o.props" />
   <RenewLockerModal v-else-if="o && o.name === 'RenewLockerModal'" v-bind="o.props" />
+  <ShopStaffSheet v-else-if="o && o.name === 'ShopStaffSheet'" v-bind="o.props" />
+  <ShopDrinkSheet v-else-if="o && o.name === 'ShopDrinkSheet'" v-bind="o.props" />
+  <ShopTableSheet v-else-if="o && o.name === 'ShopTableSheet'" v-bind="o.props" />
+  <ShopTierSheet v-else-if="o && o.name === 'ShopTierSheet'" v-bind="o.props" />
 </template>

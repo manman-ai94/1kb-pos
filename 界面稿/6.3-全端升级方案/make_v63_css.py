@@ -105,6 +105,9 @@ TUNING = '''
 .v62 .font-mono-num, .v62 .font-display{font-family: "Outfit", -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Microsoft YaHei", sans-serif;}
 '''
 
+# 母本里只给脚本找元素用的记号类（没有样式，母本拿它们 querySelectorAll）：小程序模板里不写它们，这里也不出
+MARKERS = {'sm-ar-btn', 'sm-cat-btn'}
+
 def tailwind_rule(w):
     """母本漏编的 Tailwind 工具类，按 Tailwind 的标准写法出样式；不认识的回空"""
     m = re.match(r'^grid-cols-(\d+)$', w)
@@ -115,6 +118,10 @@ def tailwind_rule(w):
     if m: return 'color:%s' % m.group(1)
     m = re.match(r'^bg-black/(\d+)$', w)
     if m: return 'background-color:rgb(0 0 0 / %s)' % (int(m.group(1)) / 100.0)
+    m = re.match(r'^p([xytblr]?)-\[(\d+(?:\.\d+)?)px\]$', w)
+    if m:
+        sides = {'': ['padding'], 'x': ['padding-left', 'padding-right'], 'y': ['padding-top', 'padding-bottom'], 't': ['padding-top'], 'b': ['padding-bottom'], 'l': ['padding-left'], 'r': ['padding-right']}[m.group(1)]
+        return ';'.join('%s:%spx' % (k, m.group(2)) for k in sides)
     m = re.match(r'^p([xytblr]?)-(\d+(?:\.\d+)?)$', w)
     if m:
         v = '%gpx' % (float(m.group(2)) * 4)
@@ -152,6 +159,7 @@ def build():
         body = tailwind_rule(w)
         if body: fill.append('.v62 .%s{%s}' % (safe(w), body))
         elif any(c.startswith(safe(w)) and c != safe(w) for c in made): pass   # 拼类名时的前半截（k63-ratio-s 后面接 1、2），不是一个类
+        elif w in MARKERS: pass
         else: bad.append(w)
     if bad:
         print('这些类母本用了、样式里没有、也不会按 Tailwind 补：', ' '.join(bad)); sys.exit(1)
