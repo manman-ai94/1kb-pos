@@ -44,6 +44,9 @@ const hasNav = computed(() => ['dashboard', 'tables', 'orders', 'more'].includes
   <view class="v62">
   <view class="flex flex-col" style="position: relative; height: 100vh; overflow: hidden; background: linear-gradient(180deg, #0d090c 0%, #07070a 22%, #060609 100%)">
     <view class="vapor-horizon"></view>
+    <!-- 左右两团红雾：母本有、样式表里也有，0.6.1 以前这里漏挂了（Gemini 0.6.2） -->
+    <view class="k63-side-glow-left"></view>
+    <view class="k63-side-glow-right"></view>
 
     <template v-if="fake">
       <view class="relative z-20 flex items-center justify-between px-6 pt-3 pb-1 shrink-0 select-none">

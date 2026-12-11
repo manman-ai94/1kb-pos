@@ -723,8 +723,10 @@ public class BarStatsService {
                     LocalDate d = d0.plusDays(i);
                     points.add(new PulsePoint(i == days - 1 ? "现在" : d.getMonthValue() + "/" + d.getDayOfMonth(), rev[i], cnt[i]));
                 }
-            } else if (start != null) {
-                marks = hourlyPoints(start, now.truncatedTo(ChronoUnit.HOURS), money, settles, points, true);
+            } else {
+                // 今天还没开班、没进钱：也画近 5 个整点（都是 0），横轴不空着
+                LocalDateTime nowHour = now.truncatedTo(ChronoUnit.HOURS);
+                marks = hourlyPoints(start != null ? start : nowHour, nowHour, money, settles, points, true);
             }
         }
         out.setPoints(points);
@@ -801,9 +803,16 @@ public class BarStatsService {
      * 一天里按钟头累计的走势：从 start 那个钟头到 endHour 那个钟头，每个点是到那个钟头为止的累计。
      * 钟头多了只挑几个画（第一个、最后一个一定在）。lastIsNow：最后一个点叫"现在"（今天），不然标它的钟点（过去的某一天）
      */
+    /** 一天的走势最少画几个整点 */
+    private static final int MIN_HOURS = 5;
+
     private List<LocalDateTime> hourlyPoints(LocalDateTime start, LocalDateTime endHour, Money money, List<BarOrderSettleDO> settles,
                               List<PulsePoint> points, boolean lastIsNow) {
         List<LocalDateTime> marks = new ArrayList<>();
+        // 刚开张、才一两个钟头的时候，横轴上只有孤零零一个"现在"：往前补到 5 个整点（补的那几个钟头还没开张，累计是 0）。Gemini 0.6.2 定的
+        if (Duration.between(start, endHour).toHours() + 1 < MIN_HOURS) {
+            start = endHour.minusHours(MIN_HOURS - 1);
+        }
         int hours = (int) Math.max(1, Math.min(MAX_HOURS, Duration.between(start, endHour).toHours() + 1));
         if (Duration.between(start, endHour).toHours() + 1 > MAX_HOURS) {
             start = endHour.minusHours(MAX_HOURS - 1);

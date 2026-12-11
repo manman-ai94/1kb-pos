@@ -148,7 +148,7 @@ await mp.shot(O + '真-10-订单-冲回后.png')
 // ---- 看板 ----
 await nav('看板'); await sleep(2500)
 const pulse = await api('/bar/work/pulse', { range: 'today' })
-const big = ((await all('.k63-hero-fig')).map((x) => x.t)[0] || '').replace(/\s+/g, '')
+const big = '¥' + ((await all('.k63-hero-fig')).map((x) => x.t)[0] || '').replace(/\s+/g, '') // 0.6.2：¥ 和数字拆成两个并排的字了
 const gross = pulse.rev + (pulse.giftAmount || 0) + (pulse.discountAmount || 0)
 check('后端今晚实收 ¥254；看板大数字是营业额（实收加赠送加优惠）', pulse.rev === 25400 && big === '¥' + (gross / 100).toLocaleString('en-US'), '后端实收 ' + pulse.rev + ' 营业额 ' + gross + ' 页面 ' + big)
 const sumMethods = Object.values(pulse.methods).reduce((s, v) => s + v, 0)

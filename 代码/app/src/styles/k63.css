@@ -368,3 +368,16 @@ page, .v62 {
 .v62 .text-__FFFFFF_{color:#FFFFFF}
 .v62 .text-_16px_{font-size:16px}
 .v62 .tracking-tight{letter-spacing:-0.025em}
+
+/* ---- 0.6.2 真机调校（盖住上面母本的数；在 make_v63_css.py 的 TUNING 里改） ---- */
+.v62 .vapor-horizon{height: 320px; background: radial-gradient(ellipse 95% 65% at 50% -2%, rgba(196, 37, 61, 0.34) 0%, rgba(196, 37, 61, 0.12) 42%, transparent 76%);}
+.v62 .k63-side-glow-left{top: 24%; left: -95px; width: 210px; height: 420px; background: radial-gradient(ellipse at center, rgba(196, 37, 61, 0.26) 0%, rgba(196, 37, 61, 0.09) 46%, transparent 74%);}
+.v62 .k63-side-glow-right{top: 48%; right: -95px; width: 210px; height: 420px; background: radial-gradient(ellipse at center, rgba(196, 37, 61, 0.24) 0%, rgba(196, 37, 61, 0.08) 46%, transparent 74%);}
+.v62 .k63-ch-card{margin-top: 9px; background: radial-gradient(ellipse 55% 80% at 12% 0%, rgba(244, 246, 250, 0.065), transparent 65%), radial-gradient(ellipse 45% 70% at 92% 100%, rgba(196, 37, 61, 0.075), transparent 65%), linear-gradient(180deg, rgba(22, 23, 31, 0.84) 0%, rgba(12, 12, 18, 0.90) 100%);}
+.v62 .k63-pulse-card{padding: 11px 14px 9px; margin-bottom: 8px; background: radial-gradient(ellipse 60% 80% at 92% 38%, rgba(196, 37, 61, 0.11), transparent 70%), linear-gradient(180deg, rgba(21, 20, 27, 0.86) 0%, rgba(11, 11, 16, 0.90) 100%);}
+.v62 .k63-team-card{background: radial-gradient(ellipse 46% 120% at 10% 24%, rgba(196, 37, 61, 0.13), transparent 72%), linear-gradient(180deg, rgba(21, 21, 28, 0.84) 0%, rgba(12, 12, 17, 0.90) 100%);}
+.v62 .k63-hero{margin-bottom: 9px;}
+.v62 .k63-canvas-wrap{height: 102px;}
+.v62 .k63-risk-strip{margin-bottom: 8px;}
+/* 数字字体：Outfit 里只有数字、字母和几个符号，别的字（中文）落到后面的系统字体 */
+.v62 .font-mono-num, .v62 .font-display{font-family: "Outfit", -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Microsoft YaHei", sans-serif;}

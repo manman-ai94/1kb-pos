@@ -81,6 +81,23 @@ def classes_in_page(html):
         words.update(re.sub(r'\$\{[^}]*\}', ' ', v).split())
     return set(w for w in words if re.match(r'^-?[a-z][\w\-\[\]#/.%:!]*$', w) and not w.endswith(('-', ':')))
 
+# 真机调校：母本的数在真手机（三星 S25 的 AMOLED 屏）上红雾看不出来、看板一屏装不下前三名。
+# 老板和 Gemini 2026-12-11 定的数写在这里，排在母本规则后面盖住它们；重新生成不会丢。要改只改这一段。
+TUNING = '''
+/* ---- 0.6.2 真机调校（盖住上面母本的数；在 make_v63_css.py 的 TUNING 里改） ---- */
+.v62 .vapor-horizon{height: 320px; background: radial-gradient(ellipse 95% 65% at 50% -2%, rgba(196, 37, 61, 0.34) 0%, rgba(196, 37, 61, 0.12) 42%, transparent 76%);}
+.v62 .k63-side-glow-left{top: 24%; left: -95px; width: 210px; height: 420px; background: radial-gradient(ellipse at center, rgba(196, 37, 61, 0.26) 0%, rgba(196, 37, 61, 0.09) 46%, transparent 74%);}
+.v62 .k63-side-glow-right{top: 48%; right: -95px; width: 210px; height: 420px; background: radial-gradient(ellipse at center, rgba(196, 37, 61, 0.24) 0%, rgba(196, 37, 61, 0.08) 46%, transparent 74%);}
+.v62 .k63-ch-card{margin-top: 9px; background: radial-gradient(ellipse 55% 80% at 12% 0%, rgba(244, 246, 250, 0.065), transparent 65%), radial-gradient(ellipse 45% 70% at 92% 100%, rgba(196, 37, 61, 0.075), transparent 65%), linear-gradient(180deg, rgba(22, 23, 31, 0.84) 0%, rgba(12, 12, 18, 0.90) 100%);}
+.v62 .k63-pulse-card{padding: 11px 14px 9px; margin-bottom: 8px; background: radial-gradient(ellipse 60% 80% at 92% 38%, rgba(196, 37, 61, 0.11), transparent 70%), linear-gradient(180deg, rgba(21, 20, 27, 0.86) 0%, rgba(11, 11, 16, 0.90) 100%);}
+.v62 .k63-team-card{background: radial-gradient(ellipse 46% 120% at 10% 24%, rgba(196, 37, 61, 0.13), transparent 72%), linear-gradient(180deg, rgba(21, 21, 28, 0.84) 0%, rgba(12, 12, 17, 0.90) 100%);}
+.v62 .k63-hero{margin-bottom: 9px;}
+.v62 .k63-canvas-wrap{height: 102px;}
+.v62 .k63-risk-strip{margin-bottom: 8px;}
+/* 数字字体：Outfit 里只有数字、字母和几个符号，别的字（中文）落到后面的系统字体 */
+.v62 .font-mono-num, .v62 .font-display{font-family: "Outfit", -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Microsoft YaHei", sans-serif;}
+'''
+
 def tailwind_rule(w):
     """母本漏编的 Tailwind 工具类，按 Tailwind 的标准写法出样式；不认识的回空"""
     m = re.match(r'^grid-cols-(\d+)$', w)
@@ -129,6 +146,7 @@ def build():
     if bad:
         print('这些类母本用了、样式里没有、也不会按 Tailwind 补：', ' '.join(bad)); sys.exit(1)
     if fill: out.append('/* ---- 母本页面里用了、母本本地 Tailwind 漏编的类：按 Tailwind 的标准写法补上 ---- */\n' + '\n'.join(fill))
+    out.append(TUNING.strip())
     vars_ = ';'.join(x.strip().rstrip(';') for x in root_vars if x.strip())
     vars_ = ';\n  '.join(v.strip() for v in re.sub(r'/\*.*?\*/', '', vars_, flags=re.S).split(';') if v.strip().startswith('--k63'))
     head = '''/*

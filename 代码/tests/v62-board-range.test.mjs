@@ -107,3 +107,17 @@ test('0.6.0 看板多带的数：yesterday 这一档、对比基线跟点一个�
   const m = ok(await get(A, '/bar/work/pulse', { range: 'month' }), '本月')
   assert.deepEqual([m.baselines[0].shortName, m.baselines[0].points.length, m.recent.length], ['上月同期', m.points.length, 4])
 })
+
+test('0.6.2 今天的走势最少给 5 个整点（刚开张时横轴不只剩一个"现在"）；字体文件不用登录就能取、带跨域头', async () => {
+  const p = ok(await get(A, '/bar/work/pulse', { range: 'today' }), '今天')
+  assert.ok(p.points.length >= 5, '点数 ' + p.points.length)
+  assert.equal(p.points[p.points.length - 1].label, '现在')
+  assert.ok(p.points.slice(0, -1).every((x) => /^\d\d:00$/.test(x.label)), JSON.stringify(p.points.map((x) => x.label)))
+  ;(p.baselines || []).forEach((b) => assert.equal(b.points.length, p.points.length, '基线跟点一个对一个'))
+  const base = (process.env.BARPOS_API || 'http://127.0.0.1:48080/admin-api')
+  const r = await fetch(base + '/bar/font/Outfit-Medium.woff2')
+  assert.equal(r.status, 200)
+  assert.match(r.headers.get('content-type') || '', /^font\/woff2/)
+  assert.equal(r.headers.get('access-control-allow-origin'), '*')
+  assert.equal((await fetch(base + '/bar/font/application.yaml')).status, 404, '名单以外的名字不发')
+})

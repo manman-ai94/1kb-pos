@@ -118,7 +118,8 @@ const wake = computed<any>(() => {
         <view class="k63-hero-main">
           <view class="k63-hero-btn" data-qa="boss-hero-gross" @click="openV63ReconModal()">
             <view class="k63-hero-kicker"><text>{{ label }}营业额</text><text class="text-[#63697B]">›</text></view>
-            <text class="k63-hero-fig font-mono-num" id="v63HeroRev" style="display:block"><text class="k63-hero-yen" style="opacity:1;-webkit-text-fill-color:rgba(232,236,244,0.8)">¥</text>{{ gross.toLocaleString('en-US') }}</text>
+            <!-- ¥ 和数字是两个并排的 text（不嵌套）：安卓上嵌套的 text 基线和渐变会错位（三星 S25 实测，Gemini 0.6.2） -->
+            <view class="flex items-baseline"><text class="k63-hero-yen font-mono-num" style="opacity:1;color:rgba(232,236,244,0.8)">¥</text><text class="k63-hero-fig font-mono-num" id="v63HeroRev">{{ gross.toLocaleString('en-US') }}</text></view>
           </view>
           <view class="k63-topup-btn" data-qa="boss-hero-topup" @click="tapTopup()">
             <view class="k63-topup-kicker"><text>{{ label }}充值</text><text class="text-[#63697B]">›</text></view>
