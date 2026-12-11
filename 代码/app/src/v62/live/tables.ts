@@ -246,7 +246,7 @@ export async function simulateGuestQrSettle(tid: string) {
   if (live.busy) return
   const o = ord(tid)
   if (!o || o.settled) return showToast(`${tid} 现在没有要收的钱`, true)
-  if ((state as any).qrDue === 0) return showToast((state as any).qrSetDue > 0 ? '这张单只剩团购套餐没核销，请交吧台核券' : `${tid} 现在没有要扫码付的钱`, true)
+  if ((state as any).qrDue != null && (state as any).qrDue <= 0) return showToast((state as any).qrDue < 0 ? '定金多出，请交吧台结清退余款' : (state as any).qrSetDue > 0 ? '这张单只剩团购套餐没核销，请交吧台核券' : `${tid} 现在没有要扫码付的钱`, true)
   live.busy = true
   try {
     // 该收多少由后端说了算：取一遍账，收这张单现在该收的

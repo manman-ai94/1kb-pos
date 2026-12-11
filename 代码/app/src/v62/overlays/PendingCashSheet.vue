@@ -6,7 +6,6 @@ defineOptions({ options: { virtualHost: true } })
 // 现金隔离：只有能经手现金的人（母本里是老板 / 吧台收银）看得到"确认现金入箱"；外场服务员只读。
 import { computed } from 'vue'
 import { fmt, closeOverlay } from '../core'
-import { openTableDetail } from '../logic/tables'
 import { cashCallRows, canCash, confirmCashDrawerIn, openCashBill } from '../logic/tables63'
 
 // openPendingCashSheet() 里拼 HTML 之前先算好的那两个

@@ -60,7 +60,7 @@ async function search() {
   showTx.value = false; txns.value = []; confirmId.value = 0
   if (picked.value) name.value = picked.value.name || ''
 }
-function pick(c: any) { picked.value = c; q.value = c.phone; name.value = c.name || ''; showTx.value = false; txns.value = [] }
+function pick(c: any) { picked.value = c; q.value = c.phone; name.value = c.name || ''; showTx.value = false; txns.value = []; confirmId.value = 0 }
 async function topup() {
   const phone = picked.value ? picked.value.phone : q.value.trim()
   const c = await memberTopupNow({ phone, name: name.value.trim(), principal: pri.value, gift: gif.value, method: method.value, staff: staff.value, table: tableSel.value })
@@ -71,7 +71,7 @@ async function topup() {
 <template>
   <view class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
     <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @click="closeOverlay()"></view>
-    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3" data-qa="member-sheet">
+    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3" style="max-height:88%;overflow-y:auto;" data-qa="member-sheet">
       <view class="flex items-center justify-between">
         <view>
           <view class="text-sm font-semibold text-[#F4F6FA]">{{ paying ? '会员卡扣款 · ' + fmt(due) : '会员储值' }}</view>
@@ -118,7 +118,7 @@ async function topup() {
           <view v-if="!txns.length" class="py-3 text-center text-[10px] text-[#6A6E80]">还没有充值记录</view>
           <view v-for="t in txns" :key="t.id" class="py-2 border-b border-white/[0.05] flex items-center justify-between gap-2 text-[10.5px]" :data-qa="'member-tx-' + t.id">
             <view class="min-w-0">
-              <view class="font-mono-num" :class="t.undo ? 'text-[#9DA4B8]' : t.undone ? 'text-[#6A6E80]' : 'text-[#F3F4F8]'">{{ t.undo ? '撤回 ' : '充值 ' }}{{ (t.principal >= 0 ? '+' : '') + fmt(t.principal) }}{{ t.gift ? ' · 送 ' + fmt(Math.abs(t.gift)) : '' }}{{ t.undone ? '（已撤回）' : '' }}</view>
+              <view class="font-mono-num" :class="t.undo ? 'text-[#9DA4B8]' : t.undone ? 'text-[#6A6E80]' : 'text-[#F3F4F8]'">{{ t.undo ? '撤回 ' : '充值 ' }}{{ (t.principal >= 0 ? '+' : '') + fmt(t.principal) }}{{ t.gift ? (t.undo ? ' · 扣回赠送 ' : ' · 送 ') + fmt(Math.abs(t.gift)) : '' }}{{ t.undone ? '（已撤回）' : '' }}</view>
               <view class="text-[#6A6E80] truncate mt-0.5">{{ [t.at, t.method, t.staff ? '归 ' + t.staff : '', t.table ? t.table + ' 桌' : '吧台'].filter(Boolean).join(' · ') }}</view>
             </view>
             <template v-if="canUndo && !t.undo && !t.undone">
