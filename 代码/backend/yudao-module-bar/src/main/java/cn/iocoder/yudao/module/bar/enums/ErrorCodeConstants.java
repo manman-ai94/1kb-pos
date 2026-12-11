@@ -407,6 +407,7 @@ public interface ErrorCodeConstants {
     ErrorCode MEMBER_TOPUP_UNDONE = new ErrorCode(1_100_041_008, "这笔充值已经撤回过了");
     ErrorCode MEMBER_TOPUP_SPENT = new ErrorCode(1_100_041_009, "这笔充值的钱已经花掉一部分了，撤不回（卡里本金还有 {} 元、赠送 {} 元）");
     ErrorCode MEMBER_NAME_TOO_LONG = new ErrorCode(1_100_041_010, "称呼最多 32 个字");
+    ErrorCode MEMBER_TABLE_INVALID = new ErrorCode(1_100_041_011, "桌号不对");
 
     // ========== 0.6.0 存酒到期唤醒 1_100_042_xxx ==========
     ErrorCode WAKE_CHANNEL_INVALID = new ErrorCode(1_100_042_001, "联系方式不对");

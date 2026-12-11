@@ -51,6 +51,15 @@ import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.*;
  *    套餐里的杯金额是 0、不进结清记录，不算任何提成，哪怕那款酒是指定酒款（"每份 30"也不另给）。
  *    套餐那一行不算进每款酒卖了几份（它没有酒款），另记进每个套餐卖了几份、提了多少（Sheet.groupons）。
  *
+ * 0.6.4（2026-12-11 老板定的新口径）：
+ * 13. 会员卡扣卡的那一截不算业绩、不算提成（充卡时已经算过了）：业绩、按比例的提成都按每一行"算数的那一份"算
+ *     （BarShareService 开头第四部分）；按份给的（指定酒款、单设的套餐）按"算数的 ÷ 分到的"打折，四舍五入，整张单都是扣卡付的就是 0；
+ *     份数照算（是卖出去的份数）。退回会员卡里的退款不扣业绩、不扣提成；别的退款按行扣回时，几成按"算数的那一份"算。
+ * 14. 会员充值算业绩归属员工的业绩和提成：业绩是本金（赠送的不算），一笔充值算一单；提成 = 本金 × 充值提成比例
+ *     （规则里的 topupRateBp，万分之几，默认 500 = 5%，保存规则时不传就照上一版），四舍五入到分，按充值那一刻生效的那一版规则算；
+ *     从没设过规则的店没有提成；店主不计提成。撤回充值：业绩、单数、提成原样冲掉（按当初那一版规则，给过多少冲多少），记在撤回那天那班。
+ *     充值从哪来：BarStatsService.topupsOf（问 BarMemberHook），跟工作台是同一批。
+ *
  * 规则（整改 D 加的几条）：
  * 9. 比例只收 0 到 50%，一次半个点（万分之 0 到 5000，50 的倍数，跟提成页一样）。
  * 10. 酒单上删掉的酒：读的时候标"已删除"；保存时只去掉"上一版规则里就有、现在酒单上删掉了"的那几款，名字回给页面说一声（dropped）；
@@ -69,6 +78,8 @@ public class BarPerfService {
     /** 比例是万分之几：最大 50%（5000），一次半个点（50），跟提成页一样 */
     private static final int RATE_MAX = 5000;
     private static final int RATE_STEP = 50;
+    /** 0.6.4 会员充值的提成比例默认 5%（万分之 500）：规则里没写时用它，跟数据库那一栏的默认值是同一个数 */
+    public static final int TOPUP_RATE_DEFAULT = 500;
     /** 每份最多提 10000 元，防手滑多打几个零 */
     private static final int FIXED_MAX = 1_000_000;
     private static final int FIXED_LIMIT = 200;
@@ -111,6 +122,11 @@ public class BarPerfService {
                 .orderByDesc(BarCommissionRuleDO::getId).last("LIMIT 1"));
     }
 
+    /** 这一版规则里会员充值的提成比例（万分之几）：从没设过规则、老规则没写的，是默认的 5% */
+    public static int topupRateOf(BarCommissionRuleDO rule) {
+        return rule == null || rule.getTopupRateBp() == null ? TOPUP_RATE_DEFAULT : rule.getTopupRateBp();
+    }
+
     /**
      * 现在登录的这个人能不能选"本月已结的单也算"（见类开头第 11 条）：是店主（平台进店只能看，不算），这家店从没存过规则，
      * 而且本月（营业日的本月）已经有结清的单
@@ -136,7 +152,19 @@ public class BarPerfService {
      */
     public List<String> saveRule(Integer rateBp, List<BarCommissionRuleDO.Fixed> products, List<BarCommissionRuleDO.FixedSet> groupons,
                                  boolean fromMonthStart) {
+        return saveRule(rateBp, null, products, groupons, fromMonthStart);
+    }
+
+    /**
+     * 同上，多一项 topupRateBp：会员充值的提成比例（0.6.4，万分之几，范围和步子跟全店比例一样）。
+     * 不传就照上一版的；从没存过规则就是默认的 5%（{@link #TOPUP_RATE_DEFAULT}）
+     */
+    public List<String> saveRule(Integer rateBp, Integer topupRateBp, List<BarCommissionRuleDO.Fixed> products,
+                                 List<BarCommissionRuleDO.FixedSet> groupons, boolean fromMonthStart) {
         if (rateBp == null || rateBp < 0 || rateBp > RATE_MAX || rateBp % RATE_STEP != 0) {
+            throw exception(COMMISSION_RATE_INVALID);
+        }
+        if (topupRateBp != null && (topupRateBp < 0 || topupRateBp > RATE_MAX || topupRateBp % RATE_STEP != 0)) {
             throw exception(COMMISSION_RATE_INVALID);
         }
         List<BarCommissionRuleDO.Fixed> list = products == null ? List.of() : products;
@@ -188,6 +216,7 @@ public class BarPerfService {
         List<BarCommissionRuleDO.FixedSet> sets = savedSets(groupons, last, dropped);
         BarCommissionRuleDO rule = new BarCommissionRuleDO();
         rule.setRateBp(rateBp);
+        rule.setTopupRateBp(topupRateBp != null ? topupRateBp : topupRateOf(last));
         rule.setProducts(saved);
         rule.setGroupons(sets);
         LocalDateTime start = fromMonthStart ? monthStart() : null;
@@ -311,7 +340,7 @@ public class BarPerfService {
 
     /** 一段营业日里（两头都含）每个人的业绩和提成，连同扣回的明细 */
     public Sheet sheet(DateRange range) {
-        return sheet(settleService.listByDates(range), statsService.afterSettleRefunds(range));
+        return sheet(settleService.listByDates(range), statsService.afterSettleRefunds(range), statsService.topupsOf(range));
     }
 
     /** 某一班里每个人的业绩和提成（店员工作台的"本班"） */
@@ -319,7 +348,8 @@ public class BarPerfService {
         if (shiftId == null) {
             return new Sheet();
         }
-        return sheet(settleService.listByShift(shiftId), statsService.afterSettleRefundsOfShift(shiftId));
+        return sheet(settleService.listByShift(shiftId), statsService.afterSettleRefundsOfShift(shiftId),
+                statsService.topupsOfShift(shiftId));
     }
 
     // ========== 6.2 一行一行的提成明细 ==========
@@ -329,19 +359,22 @@ public class BarPerfService {
         if (shiftId == null) {
             return new ArrayList<>();
         }
-        return myLines(userId, settleService.listByShift(shiftId), statsService.afterSettleRefundsOfShift(shiftId));
+        return myLines(userId, settleService.listByShift(shiftId), statsService.afterSettleRefundsOfShift(shiftId),
+                statsService.topupsOfShift(shiftId));
     }
 
     /** 某个人一段营业日里的提成明细，新的在前 */
     public List<MyLine> myLines(Long userId, DateRange range) {
-        return myLines(userId, settleService.listByDates(range), statsService.afterSettleRefunds(range));
+        return myLines(userId, settleService.listByDates(range), statsService.afterSettleRefunds(range), statsService.topupsOf(range));
     }
 
     /**
      * 一行一行：每次结清里记在这个人名下的每一样酒分到多少业绩、挣了多少提成（跟提成表同一套算法：calc）；
      * 反结账冲回、结清后退款扣回的各是一行负数（从提成表的扣回明细里来）。加起来等于提成表上这个人的提成。
+     * 0.6.4：会员卡扣的那一截不算（一行的业绩、提成是剔掉以后的）；归到这个人头上的会员充值一笔一行（kind topup），撤回的是一行负数（topup_undo）
      */
-    private List<MyLine> myLines(Long userId, List<BarOrderSettleDO> records, List<BarRefundDO> refunds) {
+    private List<MyLine> myLines(Long userId, List<BarOrderSettleDO> records, List<BarRefundDO> refunds,
+                                 List<BarMemberHook.TopupPerf> topups) {
         List<MyLine> out = new ArrayList<>();
         if (userId == null) {
             return out;
@@ -370,14 +403,30 @@ public class BarPerfService {
                 l.setQuantity(x.chargeQty());
                 l.setTableNo(s.getTableNo());
                 l.setAt(s.getOperatedAt());
-                l.setAmount(x.share());
+                l.setAmount(c.split.perfOf(x.key()));
                 l.setCommission(c.rowCommission.getOrDefault(x.key(), 0));
                 l.setFixed(!x.isSet() && x.productId() != null && fixed.contains(x.productId()));
                 l.setRateBp(rule == null || rule.getRateBp() == null ? 0 : rule.getRateBp());
                 out.add(l);
             }
         }
-        for (Deduction d : sheet(records, refunds).getDeductions()) {
+        for (BarMemberHook.TopupPerf t : topups) {
+            if (!userId.equals(t.staffId())) {
+                continue;
+            }
+            BarCommissionRuleDO rule = ruleAt(rules, t.ruleAt());
+            MyLine l = new MyLine();
+            l.setKind(t.undo() ? "topup_undo" : "topup");
+            l.setName(topupName(t));
+            l.setQuantity(1);
+            l.setTableNo(t.tableNo());
+            l.setAt(t.at());
+            l.setAmount(t.principal());
+            l.setCommission(topupCommission(t, rule, owner.test(userId)));
+            l.setRateBp(rule == null ? 0 : topupRateOf(rule));
+            out.add(l);
+        }
+        for (Deduction d : sheet(records, refunds, List.of()).getDeductions()) {
             if (!userId.equals(d.getUserId())) {
                 continue;
             }
@@ -396,7 +445,7 @@ public class BarPerfService {
 
     @Data
     public static class MyLine {
-        /** sale 卖出去的一样酒；refund 退款扣回；reopen 反结账冲回 */
+        /** sale 卖出去的一样酒；refund 退款扣回；reopen 反结账冲回；0.6.4 topup 会员充值（业绩是本金）；topup_undo 撤回充值（负数） */
         private String kind;
         /** 酒名；扣回的是原因 */
         private String name;
@@ -413,10 +462,89 @@ public class BarPerfService {
         private int rateBp;
     }
 
-    /** records 是这一段里的结清和反结账记录（按先后），refunds 是这一段里"结清之后才退"的钱 */
-    private Sheet sheet(List<BarOrderSettleDO> records, List<BarRefundDO> refunds) {
+    /** 一笔充值（或者撤回）在明细里叫什么：会员充卡（陈总 8842）、撤回充卡（陈总 8842）。称呼没填就只写尾号 */
+    public static String topupName(BarMemberHook.TopupPerf t) {
+        String name = t.cardName() == null ? "" : t.cardName().trim();
+        String tail = t.phoneTail() == null ? "" : t.phoneTail().trim();
+        String who = name.isEmpty() ? tail : tail.isEmpty() ? name : name + " " + tail;
+        return (t.undo() ? "撤回充卡" : "会员充卡") + (who.isEmpty() ? "" : "（" + who + "）");
+    }
+
+    /**
+     * 一笔充值的提成（撤回的是负数）：本金 × 这一版规则的充值提成比例，四舍五入到分（见类开头第 14 条）。
+     * rule 是按 t.ruleAt() 找的那一版（撤回的是原来那一笔充值那一刻的）；从没设过规则（rule 是空）、店主，都是 0
+     */
+    static int topupCommission(BarMemberHook.TopupPerf t, BarCommissionRuleDO rule, boolean owner) {
+        if (rule == null || owner) {
+            return 0;
+        }
+        return t.sign() * (int) roundDiv((long) Math.abs(t.principal()) * topupRateOf(rule), 10000);
+    }
+
+    /**
+     * 0.6.4 这几笔充值、撤回各提多少（撤回的是负数），键是流水的编号。销售业绩排行（BarTeamRankService）用，
+     * 跟提成表上是同一个算法（{@link #topupCommission}）
+     */
+    public Map<Long, Integer> topupCommissions(Collection<BarMemberHook.TopupPerf> topups) {
+        Map<Long, Integer> out = new HashMap<>();
+        if (topups == null || topups.isEmpty()) {
+            return out;
+        }
+        List<BarCommissionRuleDO> rules = ruleMapper.selectList(new LambdaQueryWrapperX<BarCommissionRuleDO>()
+                .orderByAsc(BarCommissionRuleDO::getId));
+        Map<Long, Boolean> owners = new HashMap<>();
+        for (BarMemberHook.TopupPerf t : topups) {
+            boolean owner = t.staffId() != null && owners.computeIfAbsent(t.staffId(), permService::isOwner);
+            out.put(t.txnId(), topupCommission(t, ruleAt(rules, t.ruleAt()), owner));
+        }
+        return out;
+    }
+
+    /**
+     * 0.6.4 这几条结清记录里每一行的提成（销售业绩排行的明细用，跟提成表是同一套算法：calc）。键是结清记录的编号
+     */
+    public Map<Long, RowPay> rowPays(Collection<BarOrderSettleDO> settles) {
+        Map<Long, RowPay> out = new HashMap<>();
+        if (settles == null || settles.isEmpty()) {
+            return out;
+        }
+        List<BarCommissionRuleDO> rules = ruleMapper.selectList(new LambdaQueryWrapperX<BarCommissionRuleDO>()
+                .orderByAsc(BarCommissionRuleDO::getId));
+        Map<Long, Boolean> owners = new HashMap<>();
+        Predicate<Long> owner = id -> id != null && id != SELF_ORDER && owners.computeIfAbsent(id, permService::isOwner);
+        for (BarOrderSettleDO s : settles) {
+            OrderCalc c = calc(s, ruleAt(rules, ruleTime(s)), owner);
+            out.put(s.getId(), new RowPay(c));
+        }
+        return out;
+    }
+
+    /** 一条结清记录里每一行的提成，和退款以后该扣回多少（包着 calc 的结果，只给读） */
+    public static final class RowPay {
+        private final OrderCalc calc;
+
+        private RowPay(OrderCalc calc) {
+            this.calc = calc;
+        }
+
+        /** 这一行结清时给的提成 */
+        public int commission(long key) {
+            return calc.rowCommission.getOrDefault(key, 0);
+        }
+
+        /** 这一行累计被算数的退款扣了 deducted，一共该扣回多少提成 */
+        public int claw(long key, int deducted) {
+            return calc.claw(key, deducted);
+        }
+    }
+
+    /**
+     * records 是这一段里的结清和反结账记录（按先后），refunds 是这一段里"结清之后才退"的钱，
+     * topups 是这一段里的会员充值和撤回（0.6.4，见类开头第 14 条）
+     */
+    private Sheet sheet(List<BarOrderSettleDO> records, List<BarRefundDO> refunds, List<BarMemberHook.TopupPerf> topups) {
         Sheet sheet = new Sheet();
-        if (records.isEmpty() && refunds.isEmpty()) {
+        if (records.isEmpty() && refunds.isEmpty() && topups.isEmpty()) {
             return sheet;
         }
         List<BarCommissionRuleDO> rules = ruleMapper.selectList(new LambdaQueryWrapperX<BarCommissionRuleDO>()
@@ -434,8 +562,9 @@ public class BarPerfService {
             OrderCalc c = calcOf(calcs, s, rules, owner);
             boolean reopen = BarSettleService.isReopen(s);
             int sign = reopen ? -1 : 1;
-            c.weights.forEach((userId, w) -> {
-                if (w > 0) {
+            c.weights.keySet().forEach(userId -> {
+                // 0.6.4：他的酒全是会员卡扣的那一张不算他的单数（跟工作台一样，BarShareService.Split.counts）
+                if (c.split.counts(userId)) {
                     Line line = sheet.line(userId);
                     line.orderCount += sign;
                     if (reopen) {
@@ -492,8 +621,9 @@ public class BarPerfService {
             BarOrderSettleDO s = cut.settle();
             BarRefundDO refund = cut.refund();
             OrderCalc c = calcOf(calcs, s, rules, owner);
-            Map<Long, Integer> before = cut.replay().cumulativeBefore(refund.getId());
-            Map<Long, Integer> after = cut.replay().cumulativeAfter(refund.getId());
+            // 0.6.4：只算"算数的退款"的累计（退回会员卡里的不扣业绩、不扣提成；cut.take() 对那种退款是空的）
+            Map<Long, Integer> before = cut.replay().perfCumulativeBefore(refund.getId());
+            Map<Long, Integer> after = cut.replay().perfCumulativeAfter(refund.getId());
             // 键是点单的人：[扣回的业绩, 扣回的提成]
             Map<Long, int[]> perUser = new LinkedHashMap<>();
             cut.take().forEach((key, back) -> {
@@ -524,6 +654,17 @@ public class BarPerfService {
                 d.setCommission(x[1]);
                 sheet.deductions.add(d);
             });
+        }
+        // 三、0.6.4 这一段里的会员充值（加）和撤回（减）：本金算业绩归属员工的业绩，一笔算一单；提成按充值那一刻的规则
+        for (BarMemberHook.TopupPerf t : topups) {
+            if (t.staffId() == null) {
+                continue;
+            }
+            Line line = sheet.line(t.staffId());
+            line.orderCount += t.sign();
+            line.topupCount += t.sign();
+            line.topupAmount += t.principal();
+            line.topupCommission += topupCommission(t, ruleAt(rules, t.ruleAt()), owner.test(t.staffId()));
         }
         // 按先后排；同一秒里退款在前、反结账在后，再按编号；同一笔里扣得多的人在前
         sheet.deductions.sort(Comparator.comparing(Deduction::getRefundedAt, Comparator.nullsLast(Comparator.naturalOrder()))
@@ -571,9 +712,10 @@ public class BarPerfService {
         if (rule != null && rule.getGroupons() != null) {
             rule.getGroupons().forEach(f -> fixedSets.put(f.getGrouponId(), f.getAmount()));
         }
-        split.byUser().forEach((userId, share) -> {
+        split.byUser().keySet().forEach(userId -> {
             StaffCalc st = new StaffCalc();
-            st.share = share;
+            // 0.6.4：业绩是剔掉会员卡扣的那一截以后的（见类开头第 13 条）；没扣过卡的单跟分到的一样
+            st.share = split.perfByUser().getOrDefault(userId, 0);
             c.staff.put(userId, st);
             // 客人自助、店主不算提成（份数照算）
             boolean self = userId == SELF_ORDER;
@@ -583,7 +725,9 @@ public class BarPerfService {
             long rateBase = 0;
             for (BarShareService.ItemShare x : split.linesOf(userId)) {
                 int charged = x.chargeQty();
+                // rowShare 是这一行分到的真金白银（给不给整份看它）；rowPerf 是其中算数的那一份（按比例的提成、按份给的打几成看它）
                 int rowShare = x.share();
+                int rowPerf = split.perfOf(x.key());
                 if (x.isSet()) {
                     // 团购套餐那一行：单设了的按份给，没单设的跟别的酒一起按比例
                     ProductStat stat = x.grouponId() == null ? new ProductStat()
@@ -591,13 +735,13 @@ public class BarPerfService {
                     stat.quantity += Math.max(charged, 0);
                     Integer perSet = x.grouponId() == null ? null : fixedSets.get(x.grouponId());
                     if (perSet == null) {
-                        rateBase += rowShare;
-                        rateRows.put(x.key(), rowShare);
+                        rateBase += rowPerf;
+                        rateRows.put(x.key(), rowPerf);
                     } else if (perSet > 0 && rowShare > 0 && charged > 0 && !self) {
                         // 每份填 0 的套餐是"不算提成"，既不按比例，也不算进套餐份数
                         st.setQuantity += charged;
                         if (paid) {
-                            int v = Math.multiplyExact(perSet, charged);
+                            int v = perfPart(Math.multiplyExact(perSet, charged), rowPerf, rowShare);
                             st.setCommission += v;
                             stat.commission += v;
                             c.rowCommission.merge(x.key(), v, Integer::sum);
@@ -609,13 +753,13 @@ public class BarPerfService {
                 stat.quantity += Math.max(charged, 0);
                 Integer perUnit = fixed.get(x.productId());
                 if (perUnit == null) {
-                    rateBase += rowShare;
-                    rateRows.put(x.key(), rowShare);
+                    rateBase += rowPerf;
+                    rateRows.put(x.key(), rowPerf);
                 } else if (perUnit > 0 && rowShare > 0 && charged > 0 && !self) {
                     // 每份填 0 的酒款是"不算提成"，既不按比例，也不算进指定酒款的份数；打了折也给整份
                     st.fixedQuantity += charged;
                     if (paid) {
-                        int v = Math.multiplyExact(perUnit, charged);
+                        int v = perfPart(Math.multiplyExact(perUnit, charged), rowPerf, rowShare);
                         st.fixedCommission += v;
                         stat.commission += v;
                         c.rowCommission.merge(x.key(), v, Integer::sum);
@@ -628,6 +772,17 @@ public class BarPerfService {
             }
         });
         return c;
+    }
+
+    /**
+     * 按份给的提成 v，只给算数的那几成（0.6.4，见类开头第 13 条）：v × 算数的 ÷ 分到的，四舍五入。
+     * 没扣过卡的单（算数的 = 分到的）原样给整份
+     */
+    private static int perfPart(int v, int rowPerf, int rowShare) {
+        if (rowPerf >= rowShare || rowShare <= 0) {
+            return v;
+        }
+        return (int) roundDiv((long) v * Math.max(rowPerf, 0), rowShare);
     }
 
     /** 这条记录按哪个时刻生效的规则算：这张单第一次结清的那一刻 */
@@ -666,13 +821,12 @@ public class BarPerfService {
         final Map<Long, Integer> rowCommission = new HashMap<>();
 
         /**
-         * 这一行累计被扣了 deducted，一共该扣回多少提成：这一行的提成 × min(累计被扣的, 它分到的) ÷ 它分到的，四舍五入。
-         * 扣完为止不多扣；这一行没分到钱、没有提成的是 0
+         * 这一行累计被（算数的退款）扣了 deducted，一共该扣回多少提成：这一行的提成 × min(累计被扣的, 它算数的那一份) ÷ 它算数的那一份，
+         * 四舍五入。扣完为止不多扣；这一行没有算数的钱、没有提成的是 0。没扣过卡的单，算数的那一份就是分到的，跟原来一样
          */
         int claw(long key, int deducted) {
             int commission = rowCommission.getOrDefault(key, 0);
-            BarShareService.ItemShare x = split.line(key);
-            int share = x == null ? 0 : x.share();
+            int share = split.perfOf(key);
             if (commission <= 0 || share <= 0 || deducted <= 0) {
                 return 0;
             }
@@ -749,15 +903,21 @@ public class BarPerfService {
         private int reopenAmount;
         /** 反结账冲回的提成（正数，从提成里减掉） */
         private int reopenCommission;
+        /** 0.6.4 会员充值的本金（撤回的减掉）：算进业绩 */
+        private int topupAmount;
+        /** 0.6.4 会员充值的笔数（撤回的减掉）：已经含在单数里 */
+        private int topupCount;
+        /** 0.6.4 会员充值的提成（撤回的减掉）：算进提成 */
+        private int topupCommission;
 
-        /** 业绩 = 结清的 − 退款扣回的 − 反结账冲回的。跟工作台上的业绩是同一个数 */
+        /** 业绩 = 结清的 − 退款扣回的 − 反结账冲回的 + 会员充值的本金。跟工作台上的业绩是同一个数 */
         public int getAmount() {
-            return grossAmount - refundAmount - reopenAmount;
+            return grossAmount - refundAmount - reopenAmount + topupAmount;
         }
 
-        /** 提成 = 按比例的 + 指定酒款的 + 套餐的 − 退款扣回的 − 反结账冲回的 */
+        /** 提成 = 按比例的 + 指定酒款的 + 套餐的 − 退款扣回的 − 反结账冲回的 + 会员充值的 */
         public int getCommission() {
-            return rateCommission + fixedCommission + setCommission - clawback - reopenCommission;
+            return rateCommission + fixedCommission + setCommission - clawback - reopenCommission + topupCommission;
         }
     }
 

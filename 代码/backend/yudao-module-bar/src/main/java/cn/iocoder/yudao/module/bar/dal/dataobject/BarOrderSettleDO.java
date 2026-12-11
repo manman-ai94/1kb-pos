@@ -66,6 +66,11 @@ public class BarOrderSettleDO extends BaseDO {
     private Integer grouponOff;
     /** 应收，单位：分 */
     private Integer payAmount;
+    /**
+     * 0.6.4 结清那一刻单上会员卡扣卡收的钱（结清前退回卡里的减掉），单位：分。这一截不算业绩、不算提成（充卡时已经算过了），
+     * 怎么从每一行上剔掉见 BarShareService 开头第四部分。老记录由建表脚本 081 补；反结账记录原样照抄
+     */
+    private Integer memberPaid;
     /** 6.2 低消补差：结清时合计不到低消、补上的那一截。已经含在应收里 */
     private Integer minDiff;
     /** 6.2 签单那一刻记的、钱还没回来：不算单数、业绩、提成。回款时另记一条不带这个标记的（见 BarSettleService） */

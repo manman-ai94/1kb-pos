@@ -28,6 +28,8 @@ import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.OUTPUT_DATE_I
  *   - 结清之后又退的钱：按它挂的那次结清，连同之前的退款一笔一笔扣（BarShareService.replay：按杯退的只扣点那几杯的人，
  *     退套餐券只扣点那份套餐的人，别的只从单点里按还没被扣掉的摊），见 {@link #refundCuts}。
  *   三样各按自己的营业日或班次落在哪一段：原来那天那班的数不动，改的差额落在改的那天那班。挂着没结的单不算业绩。
+ *   0.6.4（2026-12-11 老板定的新口径）：会员卡扣卡的那一截不算业绩（充卡时已经算过了，怎么剔见 BarShareService 开头第四部分）；
+ *   会员充值的本金算业绩归属员工的业绩，一笔充值算一笔，撤回的冲减（问 BarMemberHook）。交班单、小结上每个人的业绩也是这个口径。
  *   点单人是空的（客人自己扫码点的）记在 0 号"客人自助"名下（BarShareService.SELF_ORDER），界面上排最后。
  *   单数：结清记录的条数 − 反结账记录的条数。每个人的单数：结清记录里有他收钱的酒就算一张，反结账减回去。
  *
@@ -71,12 +73,30 @@ public class BarStatsService {
     private BarBizDayService bizDayService;
     @Resource
     private BarShareService shareService;
+    @Resource
+    private org.springframework.context.ApplicationContext applicationContext;
 
     // ========== 业绩 ==========
 
     /** 一段营业日里（两头都含）每个人的业绩。键是员工编号；客人自助是 0 */
     public Map<Long, Perf> performance(DateRange range) {
-        return performance(settleService.listByDates(range), afterSettleRefunds(range));
+        return performance(settleService.listByDates(range), afterSettleRefunds(range), topupsOf(range));
+    }
+
+    /** 0.6.4 一段营业日里的会员充值和撤回（本金算业绩归属员工的业绩）。核心不认识会员卡，问 BarMemberHook；BarPerfService 也用这个 */
+    List<BarMemberHook.TopupPerf> topupsOf(DateRange range) {
+        List<BarMemberHook.TopupPerf> out = new ArrayList<>();
+        applicationContext.getBeansOfType(BarMemberHook.class).values().forEach(h -> out.addAll(h.topupPerfOf(range)));
+        return out;
+    }
+
+    /** 0.6.4 某一班里的会员充值和撤回。BarPerfService 也用这个 */
+    List<BarMemberHook.TopupPerf> topupsOfShift(Long shiftId) {
+        List<BarMemberHook.TopupPerf> out = new ArrayList<>();
+        if (shiftId != null) {
+            applicationContext.getBeansOfType(BarMemberHook.class).values().forEach(h -> out.addAll(h.topupPerfOfShift(shiftId)));
+        }
+        return out;
     }
 
     /** 某一班里每个人的业绩：这一班里的结清记录（反结账的减掉），减去这一班里"结清之后才退"的钱 */
@@ -84,7 +104,7 @@ public class BarStatsService {
         if (shiftId == null) {
             return new HashMap<>();
         }
-        return performance(settleService.listByShift(shiftId), afterSettleRefundsOfShift(shiftId));
+        return performance(settleService.listByShift(shiftId), afterSettleRefundsOfShift(shiftId), topupsOfShift(shiftId));
     }
 
     /** 一段营业日里（两头都含）"结清之后才退"的钱。BarPerfService 也用这个，两边取的是同一批 */
@@ -103,21 +123,35 @@ public class BarStatsService {
                 .eq(BarRefundDO::getAfterSettle, true).eq(BarRefundDO::getShiftId, shiftId));
     }
 
-    /** settles 是这一段里的结清和反结账记录，refunds 是这一段里"结清之后才退"的钱。怎么摊、怎么扣都在 BarShareService */
-    private Map<Long, Perf> performance(List<BarOrderSettleDO> settles, List<BarRefundDO> refunds) {
+    /**
+     * settles 是这一段里的结清和反结账记录，refunds 是这一段里"结清之后才退"的钱，topups 是这一段里的会员充值和撤回。
+     * 怎么摊、怎么扣都在 BarShareService。0.6.4 的新口径（BarShareService 开头第四部分）：会员卡扣的那一截不算
+     * （用每个人"算数的那一份"，退回卡里的退款不扣）；充值的本金算业绩归属员工的，一笔充值算一笔，撤回的金额、笔数都减回去
+     */
+    private Map<Long, Perf> performance(List<BarOrderSettleDO> settles, List<BarRefundDO> refunds, List<BarMemberHook.TopupPerf> topups) {
         Map<Long, Perf> result = new HashMap<>();
         for (BarOrderSettleDO s : settles) {
             int sign = BarSettleService.sign(s);
             BarShareService.Split split = BarShareService.split(s);
-            split.byUser().forEach((userId, share) -> result.computeIfAbsent(userId, k -> new Perf()).add(sign * share));
-            split.weights().forEach((userId, w) -> {
-                if (w > 0) {
+            split.perfByUser().forEach((userId, share) -> result.computeIfAbsent(userId, k -> new Perf()).add(sign * share));
+            split.weights().keySet().forEach(userId -> {
+                if (split.counts(userId)) {
                     result.computeIfAbsent(userId, k -> new Perf()).orderCount += sign;
                 }
             });
         }
         refundCuts(refunds).values().forEach(cut -> cut.byUser().forEach((userId, back) ->
                 result.computeIfAbsent(userId, k -> new Perf()).add(-back)));
+        for (BarMemberHook.TopupPerf t : topups) {
+            if (t.staffId() == null) {
+                continue;
+            }
+            Perf perf = result.computeIfAbsent(t.staffId(), k -> new Perf());
+            perf.add(t.principal());
+            perf.topupAmount += t.principal();
+            perf.topupCount += t.sign();
+            perf.orderCount += t.sign();
+        }
         return result;
     }
 
@@ -583,7 +617,8 @@ public class BarStatsService {
 
         // 每个人的业绩、结了几单：今天的结清记录（反结账的减掉），今天"结清之后才退"的钱从原来那几个人头上扣
         List<BarOrderSettleDO> settles = settleService.listByDates(day);
-        board.setStaff(performance(settles, money.refunds.stream().filter(r -> Boolean.TRUE.equals(r.getAfterSettle())).toList()));
+        board.setStaff(performance(settles, money.refunds.stream().filter(r -> Boolean.TRUE.equals(r.getAfterSettle())).toList(),
+                topupsOf(day)));
         board.setOrderCount(settles.stream().mapToInt(BarSettleService::sign).sum());
 
         // 预设优惠今天用了几次、让了多少（打折满减按结清记录，加上按优惠送的酒）
@@ -610,14 +645,11 @@ public class BarStatsService {
     }
 
     /**
-     * 看板翻到过去（2026-12-10 用户要的：昨日、上周、上月、自定义按天按周按月）。
-     * date 是要看的那一段里的任意一天（不填就是今天）；back 是再往前翻几段（1 = 昨日、上周、上月）。
-     * 周是那一天所在的周一到周日，月是那个自然月；还没过完的周、月只算到今天。不能翻到以后，往前最多 5 年。
-     * 过去的某一天：走势照样按钟头累计，从那天最早那一班开班的钟头画到那天最后一笔钱（或者最后一张结清）的钟头，
-     * 每个点标的都是钟点（只有真正的今天，最后一个点才叫"现在"）。
+     * 看板要看的是哪一段营业日（看板 pulse 和销售业绩排行 BarTeamRankService 用同一个算法，两边的日期范围才对得上）。
+     * range：today 今晚、yesterday 昨日、week 那一周、month 那个月；date 是那一段里的任意一天（不填是今天）；back 是再往前翻几段。
+     * 周是周一到周日，月是自然月，还没过完的只算到今天。不能翻到以后，往前最多 5 年
      */
-    public Pulse pulse(String range, LocalDate date, int back) {
-        LocalDateTime now = LocalDateTime.now();
+    public PulseSpan pulseSpan(String range, LocalDate date, int back) {
         LocalDate today = bizDayService.today();
         boolean byWeek = "week".equals(range);
         boolean byMonth = "month".equals(range);
@@ -631,31 +663,58 @@ public class BarStatsService {
         if (back < 0 || ref.isAfter(today) || ref.isBefore(today.minusYears(5))) {
             throw exception(OUTPUT_DATE_INVALID);
         }
-        Pulse out = new Pulse();
-        out.setBizDate(today);
-        List<PulsePoint> points = new ArrayList<>();
         DateRange whole;
         if (byWeek) {
             LocalDate monday = ref.with(DayOfWeek.MONDAY);
-            LocalDate last = monday.plusDays(6).isAfter(today) ? today : monday.plusDays(6);
-            whole = new DateRange(monday, last);
+            whole = new DateRange(monday, monday.plusDays(6).isAfter(today) ? today : monday.plusDays(6));
+        } else if (byMonth) {
+            LocalDate end = ref.withDayOfMonth(ref.lengthOfMonth());
+            whole = new DateRange(ref.withDayOfMonth(1), end.isAfter(today) ? today : end);
+        } else {
+            whole = BarBizDayService.day(ref);
+        }
+        return new PulseSpan(today, ref, byWeek, byMonth, whole);
+    }
+
+    /** 看板要看的那一段：today 是今天的营业日，ref 是那一段里的那一天，whole 是整段（两头都含） */
+    public record PulseSpan(LocalDate today, LocalDate ref, boolean byWeek, boolean byMonth, DateRange whole) {
+    }
+
+    /**
+     * 看板翻到过去（2026-12-10 用户要的：昨日、上周、上月、自定义按天按周按月）。
+     * date 是要看的那一段里的任意一天（不填就是今天）；back 是再往前翻几段（1 = 昨日、上周、上月）。
+     * 周是那一天所在的周一到周日，月是那个自然月；还没过完的周、月只算到今天。不能翻到以后，往前最多 5 年。
+     * 过去的某一天：走势照样按钟头累计，从那天最早那一班开班的钟头画到那天最后一笔钱（或者最后一张结清）的钟头，
+     * 每个点标的都是钟点（只有真正的今天，最后一个点才叫"现在"）。
+     */
+    public Pulse pulse(String range, LocalDate date, int back) {
+        LocalDateTime now = LocalDateTime.now();
+        PulseSpan span = pulseSpan(range, date, back);
+        LocalDate today = span.today();
+        LocalDate ref = span.ref();
+        boolean byWeek = span.byWeek();
+        boolean byMonth = span.byMonth();
+        DateRange whole = span.whole();
+        Pulse out = new Pulse();
+        out.setBizDate(today);
+        List<PulsePoint> points = new ArrayList<>();
+        if (byWeek) {
+            LocalDate monday = whole.from();
+            LocalDate last = whole.to();
             String[] names = {"周一", "周二", "周三", "周四", "周五", "周六", "周日"};
             for (LocalDate d = monday; !d.isAfter(last); d = d.plusDays(1)) {
                 DateRange one = BarBizDayService.day(d);
                 points.add(new PulsePoint(d.equals(today) ? "今日" : names[d.getDayOfWeek().getValue() - 1], receivedCash(one), orderCount(one)));
             }
         } else if (byMonth) {
-            LocalDate first = ref.withDayOfMonth(1);
-            LocalDate last = ref.withDayOfMonth(ref.lengthOfMonth()).isAfter(today) ? today : ref.withDayOfMonth(ref.lengthOfMonth());
-            whole = new DateRange(first, last);
+            LocalDate first = whole.from();
+            LocalDate last = whole.to();
             int w = 1;
             for (LocalDate d = first; !d.isAfter(last); d = d.plusDays(7), w++) {
                 LocalDate end = d.plusDays(6).isAfter(last) ? last : d.plusDays(6);
                 DateRange seg = new DateRange(d, end);
                 points.add(new PulsePoint("W" + w, receivedCash(seg), orderCount(seg)));
             }
-        } else {
-            whole = BarBizDayService.day(ref);
         }
         // 6.3 看板上的"实收"只算落袋的四个渠道（微信、支付宝、现金、团购）：会员卡消费是扣以前充进来的钱，单列，不算进实收。
         // 大数字、走势的每个点、对比的基线、近几期都是这一个口径（Gemini 0.6.0 验收定的）；各方式的明细里照样带着卡消费那一项
@@ -998,23 +1057,28 @@ public class BarStatsService {
      */
     public record RefundCut(BarRefundDO refund, BarOrderSettleDO settle, BarShareService.Replay replay) {
 
-        /** 这一笔从每一行扣了多少，键是行（明细编号） */
+        /** 这一笔从每一行的业绩里扣了多少，键是行（明细编号）。0.6.4：退回会员卡里的不扣业绩，是空 */
         public Map<Long, Integer> take() {
-            return replay.take(refund.getId());
+            return replay.perfTake(refund.getId());
         }
 
-        /** 这一笔从每个人头上扣了多少，键是点单的人（客人自助是 0） */
+        /** 这一笔从每个人的业绩里扣了多少，键是点单的人（客人自助是 0）。0.6.4：退回会员卡里的不扣业绩，是空 */
         public Map<Long, Integer> byUser() {
-            return replay.byUser(refund.getId());
+            return replay.perfByUser(refund.getId());
         }
     }
 
     /** 一个人的业绩。金额单位是分 */
     @Data
     public static class Perf {
+        /** 业绩。0.6.4：会员卡扣卡的那一截不算；含会员充值的本金（撤回的减掉） */
         private int amount;
-        /** 单数：结清记录里有这个人收钱的酒的条数，反结账的减掉 */
+        /** 单数：结清记录里有这个人收钱的酒的条数（全是会员卡扣的不算），反结账的减掉；0.6.4 起一笔充值也算一笔，撤回的减掉 */
         private int orderCount;
+        /** 0.6.4 其中会员充值的本金（撤回的减掉），已经含在 amount 里 */
+        private int topupAmount;
+        /** 0.6.4 其中充值的笔数（撤回的减掉），已经含在 orderCount 里 */
+        private int topupCount;
 
         void add(int share) {
             amount += share;

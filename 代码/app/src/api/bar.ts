@@ -1212,7 +1212,8 @@ export interface MemberCard { id: number; phone: string; phoneTail: string; name
 export const findMemberCard = (phone: string) => request<MemberCard | null>('GET', '/bar/member/find', { phone })
 export const getMemberCards = (q?: string) => request<MemberCard[]>('GET', '/bar/member/list', q ? { q } : {})
 /** 充值（没有卡就建卡）。金额单位：分；payMethod 1 微信 2 支付宝 3 现金 */
-export const memberTopup = (body: { phone: string; name?: string; principal: number; gift?: number; payMethod: number; requestId?: string }) => request<number>('POST', '/bar/member/topup', body)
+/** 0.6.4：staffId 是这笔充值的业绩算给谁（不传是操作的人）；tableNo 是在哪一桌充的（不传是无桌散充，排行里归到"吧台"） */
+export const memberTopup = (body: { phone: string; name?: string; principal: number; gift?: number; payMethod: number; staffId?: number; tableNo?: string; requestId?: string }) => request<number>('POST', '/bar/member/topup', body)
 export const memberPay = (orderId: number, cardId: number, amount: number, clearTable?: boolean, requestId?: string) =>
   request<number>('POST', '/bar/member/pay', { orderId, cardId, amount, clearTable: clearTable || undefined, requestId: requestId || undefined })
 
@@ -2502,3 +2503,22 @@ export const getCustomerNotes = () => request<CustomerNote[]>('GET', '/bar/custo
 /** 记一条（同一个尾号有了就改；称呼不填就不动原来的）。带 orderId：这张单还没填熟客的，顺手把尾号和称呼填到单上 */
 export const saveCustomerNote = (b: { tail: string; name?: string; pref: string; orderId?: number }) => request<boolean>('POST', '/bar/customer/note-save', b)
 
+// ---------- 0.6.4 销售业绩排行（老板看板"完整排行"）----------
+/** amount 是折后算进业绩的钱，salesAmount 是折前原价，cardPaid 只有扣卡消费那一条有；commission 在没有"看账和提成"权限时是空 */
+export interface TeamRankItem { name: string; quantity: number; amount: number; salesAmount?: number; cardPaid?: number; commission: number | null; topup: boolean; tag: string }
+export interface TeamRankBill {
+  /** order 消费（可含本桌充卡）、topup 没有对应消费单的充卡、member_spend 扣卡消费（不计业绩） */
+  kind: 'order' | 'topup' | 'member_spend'
+  orderId: number | null; tableNo: string; at: number; payText: string; selfOrder: boolean
+  amount: number; salesAmount: number; topupAmount: number; cardPaid: number; note: string; commission: number
+  items: TeamRankItem[]
+}
+export interface TeamRankStaff { userId: number; name: string; amount: number; salesAmount: number; orderCount: number; topupAmount: number; bookedTables: number; bills: TeamRankBill[] }
+export interface TeamRank { totalAmount: number; totalSales: number; bookedTables: number; staff: TeamRankStaff[] }
+/** 一段时间的销售业绩排行和每人每桌的明细。口径：酒水实收加会员卡充值本金算业绩，扣卡消费不算。要能看营业数。参数跟 getPulse 一样 */
+export const getTeamRank = (range: 'today' | 'week' | 'month', opt: { date?: string; back?: number } = {}) => {
+  const q: Record<string, string | number> = { range }
+  if (opt.date) q.date = opt.date
+  if (opt.back) q.back = opt.back
+  return request<TeamRank>('GET', '/bar/work/team-rank', q)
+}

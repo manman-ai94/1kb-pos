@@ -6,11 +6,18 @@ defineOptions({ options: { virtualHost: true } })
 //   mode = 'pay'   ：结账时扣卡。按手机号或尾号找到卡，从卡里扣这张单还差的钱（余额不够就扣到没有为止，剩下的换别的方式收）。
 // 钱都以后端为准：余额是后端给的，充值、扣卡成功以后重新取一遍。
 import { computed, ref } from 'vue'
-import { fmt, closeOverlay } from '../core'
+import { state as coreState, fmt, closeOverlay } from '../core'
 import { live, memberSearch, memberTopupNow, memberPayNow } from '../live'
 
-const props = defineProps<{ mode: string; due: number }>()
-const paying = computed(() => props.mode === 'pay')
+// table：在哪一桌里打开的（结账页进来的带桌号，充值记到这一桌名下；看板、更多页进来的没有，算无桌散充）
+const props = defineProps<{ mode: string; due: number; table?: string }>()
+// 扣卡时余额不够，可以先切到充值，充完再切回来
+const mode = ref(props.mode)
+const paying = computed(() => mode.value === 'pay')
+const state = coreState as any
+// 这笔充值的业绩算给谁：默认是现在操作的人，可以改成别的员工（0.6.4：充值本金算业绩）
+const staff = ref<string>(state.currentStaff || '')
+const staffs = computed<string[]>(() => (state.staffList && state.staffList.length ? state.staffList : [state.currentStaff]).filter(Boolean))
 const q = ref('')
 const cards = ref<any[]>([])
 const picked = ref<any>(null)
@@ -39,8 +46,8 @@ async function search() {
 function pick(c: any) { picked.value = c; q.value = c.phone; name.value = c.name || '' }
 async function topup() {
   const phone = picked.value ? picked.value.phone : q.value.trim()
-  const c = await memberTopupNow({ phone, name: name.value.trim(), principal: pri.value, gift: gif.value, method: method.value })
-  if (c) { picked.value = c; cards.value = [c]; amount.value = ''; gift.value = '' }
+  const c = await memberTopupNow({ phone, name: name.value.trim(), principal: pri.value, gift: gif.value, method: method.value, staff: staff.value, table: props.table })
+  if (c) { picked.value = c; cards.value = [c]; amount.value = ''; gift.value = ''; if (props.mode === 'pay') mode.value = 'pay' }
 }
 </script>
 
@@ -51,7 +58,7 @@ async function topup() {
       <view class="flex items-center justify-between">
         <view>
           <view class="text-sm font-semibold text-[#F4F6FA]">{{ paying ? '会员卡扣款 · ' + fmt(due) : '会员储值' }}</view>
-          <view class="text-[10px] text-[#8E93A4] mt-0.5">{{ paying ? '先扣本金再扣赠送 · 会员消费单列，不重复算实收' : '充值是预收，不算酒水实收 · 现金充值计入本班应有现金' }}</view>
+          <view class="text-[10px] text-[#8E93A4] mt-0.5">{{ paying ? '先扣本金再扣赠送 · 会员消费单列，不重复算实收' : '充值本金算归属员工业绩，不算酒水实收 · 现金充值计入本班应有现金' }}</view>
         </view>
         <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center" data-qa="member-close" @click="closeOverlay()">✕</view>
       </view>
@@ -82,7 +89,10 @@ async function topup() {
 
       <!-- 扣卡 -->
       <template v-if="paying">
-        <view v-if="picked && picked.balance < due" class="text-[10px] text-[#E06478] px-1">余额不够这一单：先扣 {{ fmt(take) }}，剩下 {{ fmt(due - take) }} 换别的方式收</view>
+        <view v-if="picked && picked.balance < due" class="flex items-center justify-between px-1">
+          <text class="text-[10px] text-[#E06478]">余额不够这一单：先扣 {{ fmt(take) }}，剩下 {{ fmt(due - take) }} 换别的方式收</text>
+          <text class="text-[10px] text-[#CFD6E6] underline shrink-0 ml-2" data-qa="member-go-topup" @click="mode = 'manage'">先充值 ›</text>
+        </view>
         <view class="as-btn w-full py-3 rounded-full text-xs text-center" :class="picked && take > 0 ? 'btn-vapor' : 'btn-dark'" data-qa="member-pay" @click="picked && take > 0 && memberPayNow(picked.id, take)">{{ picked ? (take > 0 ? '确认扣卡 ' + fmt(take) : '卡里没有余额') : '先查到卡' }}</view>
       </template>
 
@@ -95,6 +105,13 @@ async function topup() {
         <view class="grid grid-cols-2 gap-2">
           <input type="digit" :value="amount" placeholder="充值本金（元）" placeholder-style="color:#6A6E80" class="px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-sm text-[#F3F4F8]" data-qa="member-amount" @input="amount = val($event)" />
           <input type="digit" :value="gift" placeholder="赠送（元，可不填）" placeholder-style="color:#6A6E80" class="px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-sm text-[#F3F4F8]" data-qa="member-gift" @input="gift = val($event)" />
+        </view>
+        <!-- 业绩归属：充值本金算这位员工的业绩（0.6.4） -->
+        <view class="flex items-center gap-2" data-qa="member-staff-row">
+          <text class="text-[10px] text-[#8E93A4] shrink-0">业绩归属{{ table ? ' · ' + table + ' 桌' : '' }}</text>
+          <view class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            <view v-for="n in staffs" :key="n" class="as-btn px-2.5 py-1 rounded-full text-[10px] text-center shrink-0" :class="staff === n ? 'btn-silver' : 'btn-dark'" @click="staff = n">{{ n }}</view>
+          </view>
         </view>
         <view class="grid grid-cols-3 gap-2">
           <view v-for="m in METHODS" :key="m.id" class="as-btn py-2 rounded-full text-[11px] text-center" :class="method === m.id ? 'btn-silver' : 'btn-dark'" :data-qa="'member-method-' + m.id" @click="method = m.id">{{ m.label }}</view>

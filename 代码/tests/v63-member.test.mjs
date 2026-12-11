@@ -1,7 +1,7 @@
 // 0.6.0-Batch1 会员储值（模块 member）。五条红线：
-// 1. 充卡不算酒水实收、单数、业绩；看板上单列"今日充值"。
+// 1. 充卡不算酒水实收、单数；看板上单列"今日充值"。（0.6.4 起充值的本金算业绩归属员工的业绩，见 v64-team-rank.test.mjs）
 // 2. 现金充卡算进这一班的应有现金（盲盘差额能看出来），撤回的减掉。
-// 3. 扣卡消费记成一笔方式 5 的收款：看板上单列"会员消费"，不算进落袋的实收（大数字、走势、基线、近几期一个口径）；算点单人的业绩；余额不够整笔不成；同时扣不会透支。
+// 3. 扣卡消费记成一笔方式 5 的收款：看板上单列"会员消费"，不算进落袋的实收（大数字、走势、基线、近几期一个口径）；0.6.4 起不算业绩（充卡时已经算过了）；余额不够整笔不成；同时扣不会透支。
 // 4. 退款原路退回卡里（先退回赠送、再退回本金）。
 // 5. 建卡、充值、撤回、扣卡都要"经手现金和挂账"；撤回充值还要退款权限、记进风控日志；没开通用不了；别家店碰不到。
 // 6. 两个人同时给一个新手机号充值：只建一张卡、两笔都成，不会互相卡死。
@@ -59,7 +59,7 @@ test('充值：建卡、本金和赠送分开记；不算实收和单数，看�
   assert.equal((await topup(jie, { phone: '13800138842', principal: 10000, payMethod: 4 })).code, 1100041003)
 })
 
-test('扣卡结账：先扣本金再扣赠送；看板上单列会员消费、不算进落袋的实收；算点单人的业绩；余额不够整笔不成', async () => {
+test('扣卡结账：先扣本金再扣赠送；看板上单列会员消费、不算进落袋的实收；不算业绩（0.6.4 的新口径）；余额不够整笔不成', async () => {
   const c0 = await card('13800138842')
   const before = await pulse()
   const { t, id } = await seat(1)
@@ -75,7 +75,9 @@ test('扣卡结账：先扣本金再扣赠送；看板上单列会员消费、�
   assert.equal(after.methods[String(MEMBER)], (before.methods[String(MEMBER)] || 0) + 6800)
   assert.equal(after.orders, before.orders + 1)
   assert.equal(after.memberTopup, before.memberTopup, '消费不动今日充值')
-  assert.ok((after.staff || []).some((s) => s.amount >= 6800), '业绩算在消费这一天：' + JSON.stringify(after.staff))
+  // 0.6.4 的新口径：扣卡消费不算业绩（充卡时本金已经算给了经手人阿杰），每个人的业绩、笔数跟扣卡之前一样
+  assert.deepEqual(after.staff, before.staff, '扣卡消费不算业绩：' + JSON.stringify(after.staff))
+  assert.deepEqual(before.staff.map((s) => [s.name, s.amount, s.orderCount]), [['阿杰', 50000, 1]], '充的 500 本金算经手人的业绩，赠送的 50 不算')
   const open = ok(await get(jie, '/bar/order/open-list'), '桌台').filter((o) => o.tableId === t.id && o.onTable)
   assert.deepEqual(open, [], '结清并清台')
   // 余额不够：卡里还有 432 + 50，点 10 杯 680

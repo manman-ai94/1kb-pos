@@ -59,6 +59,8 @@ public class BarWorkController {
     private cn.iocoder.yudao.module.bar.service.BarMemberService memberService;
     @Resource
     private cn.iocoder.yudao.module.bar.service.BarReservationService reservationService;
+    @Resource
+    private cn.iocoder.yudao.module.bar.service.BarTeamRankService teamRankService;
 
     @GetMapping("/mine")
     @Operation(summary = "我本班的业绩。要开通业绩和提成；没有进行中的班就是 0")
@@ -118,6 +120,17 @@ public class BarWorkController {
             pulse.setFixed(fixed);
         }
         return success(pulse);
+    }
+
+    @GetMapping("/team-rank")
+    @Operation(summary = "0.6.4 销售业绩排行：一段时间里每个人的实收业绩（充卡计、扣卡消费不计）、销售业绩（折前）、笔数、订了几桌，和按桌的明细。"
+            + "参数跟 /pulse 一样（range、date、back），看的是同一段营业日。要看营业数；每个人那一栏要开通业绩和提成，提成要看账和提成")
+    public CommonResult<cn.iocoder.yudao.module.bar.service.BarTeamRankService.Rank> teamRank(
+            @RequestParam(value = "range", required = false) String range,
+            @RequestParam(value = "date", required = false) String date,
+            @RequestParam(value = "back", required = false) Integer back) {
+        permService.requireSeeSales();
+        return success(teamRankService.rank(statsService.pulseSpan(range, parseDay(date), back == null ? 0 : back).whole()));
     }
 
     @GetMapping("/audit")

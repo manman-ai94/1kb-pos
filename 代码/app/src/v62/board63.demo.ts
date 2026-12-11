@@ -24,10 +24,74 @@ export function board63Demo() {
           lastWeekDay: { short: '上周四', tag: '上周四此时', points: [480, 1460, 2410, 3720, 4480] }
         },
         team: [
-          { name: '阿杰', short: '杰', amt: 2860, orders: 7 },
-          { name: '林夕', short: '夕', amt: 1780, orders: 4 },
-          { name: '小陈', short: '陈', amt: 1022, orders: 3 }
-        ]
+        { name: '阿杰', short: '杰', amt: 3380, salesAmt: 3668, orders: 6, bills: [
+          { kind: 'order', table: 'V2', time: '22:48', pay: '微信', qr: true, amt: 2080, salesAmt: 2188, topupAmt: 1200, diffNote: '含本桌充卡 ¥1,200 · 赠酒 −¥68 · 优惠 −¥40', summary: 'V2 消费 + 会员充卡', items: [
+            { name: '会员充卡（陈总 8842）', qty: 1, price: 1200, comm: 60, isTopup: true, tag: '充卡' },
+            { name: '麦卡伦 12年单桶', qty: 1, price: 520, comm: 41.6 },
+            { name: '桂花尼格罗尼', qty: 2, price: 176, comm: 14.1 },
+            { name: '烟熏教父', qty: 1, price: 98, comm: 7.8 },
+            { name: '迷迭香金汤力', qty: 1, price: 78, comm: 6.2 },
+            { name: '黑松露薯条', qty: 1, price: 48, comm: 2.4 },
+            { name: '白桃乌龙费兹', qty: 1, price: 0, comm: 0, tag: '赠' }
+          ]},
+          { kind: 'order', table: 'A2', time: '22:15', pay: '支付宝', qr: false, amt: 460, salesAmt: 520, diffNote: '9折 −¥60', summary: '桂花尼格罗尼×3 · 烟熏教父×2', items: [
+            { name: '桂花尼格罗尼', qty: 3, price: 264, comm: 21.1 },
+            { name: '烟熏教父', qty: 2, price: 196, comm: 15.7 },
+            { name: '松露坚果拼盘', qty: 1, price: 60, comm: 3 }
+          ]},
+          { kind: 'order', table: 'T2', time: '21:42', pay: '微信', qr: true, amt: 320, salesAmt: 388, diffNote: '赠酒 −¥68', summary: '迷迭香金汤力×4 · 盐烤坚果×1', items: [
+            { name: '迷迭香金汤力', qty: 4, price: 312, comm: 25 },
+            { name: '盐烤坚果', qty: 1, price: 8, comm: 0.4 },
+            { name: '白桃乌龙费兹', qty: 1, price: 0, comm: 0, tag: '赠' }
+          ]},
+          { kind: 'order', table: 'B2', time: '21:18', pay: '现金', qr: false, amt: 240, salesAmt: 292, diffNote: '抹零/优惠 −¥52', summary: '白桃乌龙费兹×2 · 迷迭香金汤力×2', items: [
+            { name: '白桃乌龙费兹', qty: 2, price: 136, comm: 10.9 },
+            { name: '迷迭香金汤力', qty: 2, price: 156, comm: 12.5 }
+          ]},
+          { kind: 'order', table: 'A5', time: '20:50', pay: '微信', qr: true, amt: 160, salesAmt: 160, diffNote: '', summary: '烟熏教父×1 · 白桃乌龙费兹×1', items: [
+            { name: '烟熏教父', qty: 1, price: 92, comm: 7.4 },
+            { name: '白桃乌龙费兹', qty: 1, price: 68, comm: 5.4 }
+          ]},
+          { kind: 'order', table: 'B3', time: '20:22', pay: '团购核销', qr: false, amt: 120, salesAmt: 120, diffNote: '', summary: '双人微醺特调套餐×1', items: [
+            { name: '双人微醺特调套餐', qty: 1, price: 120, comm: 10 }
+          ]},
+          { kind: 'member_spend', table: 'A1', time: '22:30', pay: '会员卡扣款', qr: false, amt: 0, salesAmt: 0, cardPaid: 420, diffNote: '会员卡消费不计业绩（充卡时已计）', summary: '林先生扣卡消费 ¥420', items: [
+            { name: '桂花尼格罗尼', qty: 4, price: 352, comm: 0 },
+            { name: '白桃乌龙费兹', qty: 1, price: 68, comm: 0 }
+          ]}
+        ]},
+        { name: '林夕', short: '夕', amt: 2140, salesAmt: 2268, orders: 4, bills: [
+          { kind: 'order', table: 'V1', time: '22:36', pay: '微信', qr: true, amt: 1420, salesAmt: 1488, topupAmt: 800, diffNote: '含本桌充卡 ¥800 · 赠酒 −¥68', summary: 'V1 消费 + 会员充卡', items: [
+            { name: '会员充卡（周女士 5910）', qty: 1, price: 800, comm: 40, isTopup: true, tag: '充卡' },
+            { name: '桂花尼格罗尼', qty: 4, price: 352, comm: 28.2 },
+            { name: '烟熏教父', qty: 2, price: 196, comm: 15.7 },
+            { name: '黑松露薯条', qty: 2, price: 72, comm: 3.6 },
+            { name: '白桃乌龙费兹', qty: 1, price: 0, comm: 0, tag: '赠' }
+          ]},
+          { kind: 'order', table: 'A4', time: '21:55', pay: '支付宝', qr: false, amt: 340, salesAmt: 380, diffNote: '优惠 −¥40', summary: '桂花尼格罗尼×2 · 烟熏教父×2' },
+          { kind: 'order', table: 'B4', time: '21:12', pay: '微信', qr: true, amt: 220, salesAmt: 240, diffNote: '优惠 −¥20', summary: '迷迭香金汤力×3' },
+          { kind: 'order', table: 'T3', time: '20:38', pay: '现金', qr: false, amt: 160, salesAmt: 160, diffNote: '', summary: '白桃乌龙费兹×2' }
+        ]},
+        { name: '小陈', short: '陈', amt: 780, salesAmt: 830, orders: 3, bills: [
+          { kind: 'order', table: 'T4', time: '22:10', pay: '微信', qr: true, amt: 380, salesAmt: 410, diffNote: '优惠 −¥30', summary: '烟熏教父×2 · 迷迭香金汤力×2' },
+          { kind: 'order', table: 'B5', time: '21:30', pay: '支付宝', qr: false, amt: 240, salesAmt: 260, diffNote: '优惠 −¥20', summary: '桂花尼格罗尼×3' },
+          { kind: 'order', table: 'B6', time: '20:45', pay: '微信', qr: true, amt: 160, salesAmt: 160, diffNote: '', summary: '白桃乌龙费兹×2' }
+        ]},
+        { name: '周周', short: '周', amt: 562, salesAmt: 600, orders: 2, bills: [
+          { kind: 'order', table: 'A6', time: '22:02', pay: '微信', qr: true, amt: 342, salesAmt: 380, diffNote: '9折 −¥38', summary: '桂花尼格罗尼×4' },
+          { kind: 'order', table: 'B7', time: '21:05', pay: '现金', qr: false, amt: 220, salesAmt: 220, diffNote: '', summary: '烟熏教父×2 · 薯条×1' }
+        ]},
+        { name: '阿哲', short: '哲', amt: 420, salesAmt: 420, orders: 2, bills: [
+          { kind: 'order', table: 'B8', time: '21:50', pay: '微信', qr: true, amt: 240, salesAmt: 240, diffNote: '', summary: '迷迭香金汤力×3' },
+          { kind: 'order', table: 'T5', time: '20:40', pay: '团购核销', qr: false, amt: 180, salesAmt: 180, diffNote: '', summary: '双人套餐×1 · 小食×1' }
+        ]},
+        { name: '米娅', short: '娅', amt: 240, salesAmt: 260, orders: 1, bills: [
+          { kind: 'order', table: 'A7', time: '21:20', pay: '微信', qr: true, amt: 240, salesAmt: 260, diffNote: '抹零 −¥20', summary: '桂花尼格罗尼×2 · 薯条×1' }
+        ]},
+        { name: '小北', short: '北', amt: 140, salesAmt: 140, orders: 1, bills: [
+          { kind: 'order', table: 'B9', time: '20:30', pay: '支付宝', qr: false, amt: 140, salesAmt: 140, diffNote: '', summary: '白桃乌龙费兹×2' }
+        ]}
+      ]
       },
       yesterday: {
         label: '昨日',
@@ -46,10 +110,14 @@ export function board63Demo() {
           default: { short: '上周三', tag: '上周三全晚', points: [620, 1780, 3260, 4720, 5690] }
         },
         team: [
-          { name: '林夕', short: '夕', amt: 2940, orders: 7 },
-          { name: '阿杰', short: '杰', amt: 2180, orders: 6 },
-          { name: '小陈', short: '陈', amt: 1160, orders: 3 }
-        ]
+        { name: '林夕', short: '夕', amt: 2240, orders: 6 },
+        { name: '阿杰', short: '杰', amt: 1580, orders: 4 },
+        { name: '小陈', short: '陈', amt: 920, orders: 3 },
+        { name: '周周', short: '周', amt: 620, orders: 2 },
+        { name: '阿哲', short: '哲', amt: 460, orders: 2 },
+        { name: '米娅', short: '娅', amt: 280, orders: 1 },
+        { name: '小北', short: '北', amt: 180, orders: 1 }
+      ]
       },
       week: {
         label: '本周',
@@ -68,10 +136,14 @@ export function board63Demo() {
           default: { short: '上周同期', tag: '上周同期', points: [2800, 4900, 6600, 8950, 4480] }
         },
         team: [
-          { name: '阿杰', short: '杰', amt: 16420, orders: 43 },
-          { name: '林夕', short: '夕', amt: 11940, orders: 30 },
-          { name: '小陈', short: '陈', amt: 3480, orders: 9 }
-        ]
+        { name: '阿杰', short: '杰', amt: 11420, orders: 31 },
+        { name: '林夕', short: '夕', amt: 8340, orders: 22 },
+        { name: '小陈', short: '陈', amt: 4280, orders: 11 },
+        { name: '周周', short: '周', amt: 3120, orders: 8 },
+        { name: '阿哲', short: '哲', amt: 2180, orders: 5 },
+        { name: '米娅', short: '娅', amt: 1460, orders: 3 },
+        { name: '小北', short: '北', amt: 1040, orders: 2 }
+      ]
       },
       month: {
         label: '本月',
@@ -89,10 +161,14 @@ export function board63Demo() {
           default: { short: '上月同期', tag: '上月同期', points: [24200, 27100, 29400, 28600] }
         },
         team: [
-          { name: '阿杰', short: '杰', amt: 58900, orders: 152 },
-          { name: '林夕', short: '夕', amt: 43120, orders: 112 },
-          { name: '小陈', short: '陈', amt: 16400, orders: 42 }
-        ]
+        { name: '阿杰', short: '杰', amt: 39800, orders: 104 },
+        { name: '林夕', short: '夕', amt: 29420, orders: 76 },
+        { name: '小陈', short: '陈', amt: 16200, orders: 42 },
+        { name: '周周', short: '周', amt: 12100, orders: 31 },
+        { name: '阿哲', short: '哲', amt: 8900, orders: 23 },
+        { name: '米娅', short: '娅', amt: 6800, orders: 17 },
+        { name: '小北', short: '北', amt: 5200, orders: 13 }
+      ]
       }
     },
     smsAutoFallback: true,

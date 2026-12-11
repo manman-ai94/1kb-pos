@@ -1,0 +1,609 @@
+package cn.iocoder.yudao.module.bar.service;
+
+import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderSettleDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarPaymentDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarRefundDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarReservationDO;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderBatchMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderItemMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarPaymentMapper;
+import cn.iocoder.yudao.module.bar.enums.BarModules;
+import cn.iocoder.yudao.module.bar.service.BarBizDayService.DateRange;
+import cn.iocoder.yudao.module.bar.service.BarMemberHook.TopupPerf;
+import jakarta.annotation.Resource;
+import lombok.Data;
+import org.springframework.stereotype.Service;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.*;
+
+/**
+ * 销售业绩排行（0.6.4，2026-12-11 老板定稿的新口径；界面是母本里的 openV63TeamModal、renderV63RankExpanded）。只读，不改任何东西。
+ *
+ * 一段营业日里每个人的：
+ * - 实收业绩 amount：就是 BarStatsService.performance 的那个数（看板 pulse 上的排行也是它，所以两边一定对得上）——
+ *   非扣卡的酒水实收（照旧记在点单人名下：桌上有负责员工就是他，没有就是下单的人）+ 会员充值的本金（撤回的减掉）；
+ *   会员卡扣卡的那一截不算（BarShareService 开头第四部分）。
+ * - 销售业绩 salesAmount：折前的出品原价（收钱的份数 × 单价，加上送出去的那几份的原价），扣卡的那一截同样按比例剔掉，再加充值的本金。
+ *   结清的加、反结账的减；结清之后的退款不减（退的是钱，酒是卖出去了的）。
+ * - 笔数 orderCount：结清的单数（他的酒全是扣卡付的那一张不算）+ 充值的笔数，反结账、撤回的减。
+ * - 订了几桌 bookedTables：预订的是这一段里的日子、负责员工是他的预订（退了定金释台的不算）。
+ * - 明细 bills：一张结清的单一条（kind order）；单上有会员卡扣的，扣卡那一截另出一条（kind member_spend，不计业绩），
+ *   整张都是扣卡付的就只有 member_spend 那一条；桌台内充卡并到同一个人、同一桌、同一个营业日的那张单上（并不上的自己一条 kind topup）；
+ *   无桌散充合成一条"吧台"，排在最后。新的在前，每人最多 {@link #BILL_LIMIT} 条。
+ *   明细是给人看"钱是哪来的"：这一段里结清又反结账的单不列（两条抵掉了）；这一段里充了又撤的不列；
+ *   退款只在它扣的那张单也在这一段里时，体现在那一条上。跨了天的反结账、退款、撤回只体现在上面几个合计里，所以明细加起来不一定等于合计。
+ *
+ * 钱都是查库现算的。业绩怎么摊只在 BarShareService，提成只在 BarPerfService（这里只调它们，自己不摊、不算提成）。
+ * "每人卖了多少"是业绩和提成模块里的：没开通的店，每个人那一栏是空的（跟看板、老板工作台一样），只回订台数。
+ * 提成要"看账和提成"才看得到，没有就是空（跟业绩排行 /bar/perf/board 一个规矩）。
+ */
+@Service
+public class BarTeamRankService {
+
+    /** 每个人的明细最多回几条 */
+    public static final int BILL_LIMIT = 30;
+    /** 无桌散充那一条的"桌号" */
+    public static final String COUNTER = "吧台";
+
+    public static final String KIND_ORDER = "order";
+    public static final String KIND_TOPUP = "topup";
+    public static final String KIND_MEMBER_SPEND = "member_spend";
+
+    @Resource
+    private BarStatsService statsService;
+    @Resource
+    private BarSettleService settleService;
+    @Resource
+    private BarPerfService perfService;
+    @Resource
+    private BarModuleService moduleService;
+    @Resource
+    private BarPermService permService;
+    @Resource
+    private BarReservationService reservationService;
+    @Resource
+    private BarStaffNameService staffNameService;
+    @Resource
+    private BarPaymentMapper paymentMapper;
+    @Resource
+    private BarOrderItemMapper itemMapper;
+    @Resource
+    private BarOrderBatchMapper batchMapper;
+
+    /** 一段营业日里（两头都含）的销售业绩排行 */
+    public Rank rank(DateRange range) {
+        Rank out = new Rank();
+        out.setFrom(range.from());
+        out.setTo(range.to());
+        // 订台：按预订上的负责员工数；没写负责员工的只算进总数
+        Map<Long, Integer> booked = new HashMap<>();
+        List<BarReservationDO> reservations = reservationService.bookedOf(range.from(), range.to());
+        out.setBookedTables(reservations.size());
+        reservations.forEach(r -> {
+            if (r.getStaffId() != null) {
+                booked.merge(r.getStaffId(), 1, Integer::sum);
+            }
+        });
+        if (!moduleService.isOn(BarModules.PERF)) {
+            return out;
+        }
+        boolean showCommission = permService.current().isCanSeeBooks();
+
+        // 这一段里的结清和反结账、结清之后的退款、会员充值和撤回：跟 BarStatsService.performance 取的是同一批
+        List<BarOrderSettleDO> settles = settleService.listByDates(range);
+        List<BarRefundDO> refunds = statsService.afterSettleRefunds(range);
+        List<TopupPerf> topups = statsService.topupsOf(range);
+        Map<Long, BarStatsService.Perf> perf = statsService.performance(range);
+
+        // 这一段里结清又反结账的那几条不列明细（两条抵掉了）
+        Set<Long> reversedHere = new HashSet<>();
+        settles.stream().filter(BarSettleService::isReopen).map(BarOrderSettleDO::getRefId).filter(Objects::nonNull).forEach(reversedHere::add);
+        List<BarOrderSettleDO> shown = settles.stream()
+                .filter(s -> BarSettleService.isSettle(s) && !reversedHere.contains(s.getId())).toList();
+
+        Orders orders = ordersOf(settles);
+        Map<Long, BarPerfService.RowPay> pays = showCommission ? perfService.rowPays(shown) : Map.of();
+        Map<Long, Integer> topupPay = showCommission ? perfService.topupCommissions(topups) : Map.of();
+        Map<Long, List<BarStatsService.RefundCut>> cuts = new HashMap<>();
+        statsService.refundCuts(refunds).values().forEach(c -> cuts.computeIfAbsent(c.settle().getId(), k -> new ArrayList<>()).add(c));
+
+        // 每个人的销售业绩（折前）：结清的加、反结账的减
+        Map<Long, Integer> sales = new HashMap<>();
+        for (BarOrderSettleDO s : settles) {
+            int sign = BarSettleService.sign(s);
+            BarShareService.Split split = BarShareService.split(s);
+            for (Long userId : usersOf(split, orders.gifts(s.getOrderId()))) {
+                sales.merge(userId, sign * salesOf(s, split, userId, orders.gifts(s.getOrderId())), Integer::sum);
+            }
+        }
+        topups.forEach(t -> {
+            if (t.staffId() != null) {
+                sales.merge(t.staffId(), t.principal(), Integer::sum);
+            }
+        });
+
+        // 每个人的明细
+        Map<Long, List<Bill>> bills = new HashMap<>();
+        for (BarOrderSettleDO s : shown) {
+            BarShareService.Split split = BarShareService.split(s);
+            for (Long userId : usersOf(split, orders.gifts(s.getOrderId()))) {
+                if (userId == BarShareService.SELF_ORDER) {
+                    continue;
+                }
+                bills.computeIfAbsent(userId, k -> new ArrayList<>())
+                        .addAll(billsOf(s, split, userId, orders, pays.get(s.getId()), cuts.get(s.getId()), showCommission));
+            }
+        }
+        addTopups(bills, topups, topupPay, showCommission);
+
+        // 列谁：这一段里有业绩、有明细或者订了台的人；客人自助不列（跟看板一样）
+        Set<Long> users = new TreeSet<>();
+        users.addAll(perf.keySet());
+        users.addAll(sales.keySet());
+        users.addAll(bills.keySet());
+        users.addAll(booked.keySet());
+        users.remove(BarShareService.SELF_ORDER);
+        List<Staff> staff = new ArrayList<>();
+        for (Long userId : users) {
+            BarStatsService.Perf p = perf.getOrDefault(userId, new BarStatsService.Perf());
+            List<Bill> mine = bills.getOrDefault(userId, List.of());
+            int booking = booked.getOrDefault(userId, 0);
+            int sold = sales.getOrDefault(userId, 0);
+            if (p.getAmount() == 0 && p.getOrderCount() == 0 && sold == 0 && booking == 0 && mine.isEmpty()) {
+                continue;
+            }
+            Staff st = new Staff();
+            st.setUserId(userId);
+            st.setName(staffNameService.getNickname(userId));
+            st.setAmount(p.getAmount());
+            st.setSalesAmount(sold);
+            st.setOrderCount(p.getOrderCount());
+            st.setTopupAmount(p.getTopupAmount());
+            st.setBookedTables(booking);
+            st.setBills(sorted(mine));
+            staff.add(st);
+        }
+        staff.sort(Comparator.comparingInt(Staff::getAmount).reversed().thenComparing(Staff::getUserId));
+        out.setStaff(staff);
+        out.setTotalAmount(staff.stream().mapToInt(Staff::getAmount).sum());
+        out.setTotalSales(staff.stream().mapToInt(Staff::getSalesAmount).sum());
+        return out;
+    }
+
+    // ========== 一张结清的单 ==========
+
+    /**
+     * 一条结清记录里，记在这个人名下的那一部分变成明细：非扣卡的一条（order），会员卡扣的另一条（member_spend）。
+     * pay 是这条记录每一行的提成（看不了提成时是空），cuts 是这一段里从这条记录上扣的退款（按先后）
+     */
+    private List<Bill> billsOf(BarOrderSettleDO s, BarShareService.Split split, long userId, Orders orders,
+                               BarPerfService.RowPay pay, List<BarStatsService.RefundCut> cuts, boolean showCommission) {
+        List<BarShareService.ItemShare> rows = split.linesOf(userId).stream()
+                .filter(x -> x.chargeQty() > 0 || x.share() > 0).toList();
+        List<BarOrderItemDO> gifts = orders.gifts(s.getOrderId()).stream().filter(g -> ownerOf(g) == userId).toList();
+        // 这一段里的退款从每一行的业绩里扣了多少、之前之后各累计扣了多少（提成按行扣回用）
+        Map<Long, Integer> before = Map.of(), after = Map.of();
+        if (cuts != null && !cuts.isEmpty()) {
+            BarStatsService.RefundCut first = cuts.get(0), last = cuts.get(cuts.size() - 1);
+            before = first.replay().perfCumulativeBefore(first.refund().getId());
+            after = last.replay().perfCumulativeAfter(last.refund().getId());
+        }
+        int card = 0, perfSum = 0, refunded = 0, sold = 0, commission = 0;
+        List<Item> orderItems = new ArrayList<>();
+        List<Item> cardItems = new ArrayList<>();
+        for (BarShareService.ItemShare x : rows) {
+            int rowPerf = split.perfOf(x.key());
+            int rowCard = split.cardOf(x.key());
+            int cutBefore = before.getOrDefault(x.key(), 0), cutAfter = after.getOrDefault(x.key(), 0);
+            int back = cutAfter - cutBefore;
+            if (rowCard > 0) {
+                Item it = item(nameOf(x), x.chargeQty(), 0, part(x.amount(), rowCard, x.share()), showCommission ? 0 : null, false, "");
+                it.setCardPaid(rowCard);
+                cardItems.add(it);
+                card += rowCard;
+            }
+            if (rowCard > 0 && rowPerf <= 0) {
+                // 这一行全是会员卡扣的：只在扣卡那一条里
+                continue;
+            }
+            int rowSales = part(x.amount(), rowPerf, x.share());
+            Integer rowPay = null;
+            if (showCommission) {
+                rowPay = pay == null ? 0 : pay.commission(x.key()) - (pay.claw(x.key(), cutAfter) - pay.claw(x.key(), cutBefore));
+                commission += rowPay;
+            }
+            orderItems.add(item(nameOf(x), x.chargeQty(), rowPerf - back, rowSales, rowPay, false, ""));
+            perfSum += rowPerf;
+            refunded += back;
+            sold += rowSales;
+        }
+        // 送出去的那几份：原价算进销售业绩（单上有扣卡的，跟着整张单的比例剔）
+        int giftValue = 0;
+        for (BarOrderItemDO g : gifts) {
+            int value = part(Math.multiplyExact(nz(g.getUnitPrice()), nz(g.getGiftQuantity())), nz(s.getPayAmount()) - split.memberPaid(), nz(s.getPayAmount()));
+            giftValue += value;
+            orderItems.add(item(g.getProductName(), nz(g.getGiftQuantity()), 0, value, showCommission ? 0 : null, false, "赠"));
+        }
+        List<Bill> out = new ArrayList<>();
+        boolean allCard = card > 0 && perfSum <= 0;
+        if (!allCard && !(rows.isEmpty() && gifts.isEmpty())) {
+            Bill b = bill(KIND_ORDER, s);
+            b.setPayText(orders.payText(s.getOrderId()));
+            b.setSelfOrder(orders.selfOrder(s.getOrderId()));
+            b.setAmount(perfSum - refunded);
+            b.setSalesAmount(sold + giftValue);
+            b.setCommission(showCommission ? commission : null);
+            b.setItems(orderItems);
+            // 说明：送了多少、优惠了多少、退了多少、另有多少是扣卡的（充卡那一段在并充值时加在最前面）
+            List<String> notes = new ArrayList<>();
+            if (giftValue > 0) {
+                notes.add("赠酒 " + yuan(-giftValue));
+            }
+            if (sold - perfSum > 0) {
+                notes.add("优惠 " + yuan(-(sold - perfSum)));
+            }
+            if (refunded != 0) {
+                notes.add("退款 " + yuan(-refunded));
+            }
+            if (card > 0) {
+                notes.add("另有会员卡扣款 " + yuan(card) + " 不计业绩");
+            }
+            b.setNote(String.join(" · ", notes));
+            out.add(b);
+        }
+        if (card > 0) {
+            Bill b = bill(KIND_MEMBER_SPEND, s);
+            b.setPayText("会员卡扣款");
+            b.setSelfOrder(false);
+            b.setCardPaid(card);
+            b.setCommission(showCommission ? 0 : null);
+            b.setItems(cardItems);
+            b.setNote("会员卡消费不计业绩（充卡时已计）");
+            out.add(b);
+        }
+        return out;
+    }
+
+    /** 一个人在这条结清记录里的销售业绩（折前）：他那几行的金额加上他送出去的那几份的原价，扣卡的那一截按比例剔掉 */
+    private static int salesOf(BarOrderSettleDO s, BarShareService.Split split, long userId, List<BarOrderItemDO> gifts) {
+        int sum = 0;
+        for (BarShareService.ItemShare x : split.linesOf(userId)) {
+            sum += part(x.amount(), split.perfOf(x.key()), x.share());
+        }
+        for (BarOrderItemDO g : gifts) {
+            if (ownerOf(g) == userId) {
+                sum += part(Math.multiplyExact(nz(g.getUnitPrice()), nz(g.getGiftQuantity())), nz(s.getPayAmount()) - split.memberPaid(), nz(s.getPayAmount()));
+            }
+        }
+        return sum;
+    }
+
+    /** 这条结清记录里有谁：有酒记在名下的人，加上送过酒的人 */
+    private static Set<Long> usersOf(BarShareService.Split split, List<BarOrderItemDO> gifts) {
+        Set<Long> users = new TreeSet<>(split.byUser().keySet());
+        split.items().forEach(x -> users.add(x.userId()));
+        gifts.forEach(g -> users.add(ownerOf(g)));
+        return users;
+    }
+
+    /** value 里算数的那几成：value × 算数的 ÷ 全部，四舍五入。全部是 0（没收钱的）或者没剔过的，原样 */
+    private static int part(int value, int counted, int whole) {
+        if (whole <= 0 || counted >= whole) {
+            return value;
+        }
+        long v = (long) value * Math.max(counted, 0);
+        return (int) ((2 * v + whole) / (2L * whole));
+    }
+
+    // ========== 会员充值 ==========
+
+    /**
+     * 把充值并进明细：桌台内充卡并到同一个人、同一桌、同一个营业日的那张单上（并不上的，同一桌同一天的合成一条 topup）；
+     * 无桌散充合成一条"吧台"。这一段里充了又撤的那一对不列；撤的是这一段之前充的，列成一行负数
+     */
+    private void addTopups(Map<Long, List<Bill>> bills, List<TopupPerf> topups, Map<Long, Integer> pays, boolean showCommission) {
+        Set<Long> here = new HashSet<>();
+        topups.forEach(t -> here.add(t.txnId()));
+        Set<Long> undoneHere = new HashSet<>();
+        topups.stream().filter(t -> t.undo() && t.refTxnId() != null && here.contains(t.refTxnId())).forEach(t -> undoneHere.add(t.refTxnId()));
+        // 并不上单的：键是 人 | 桌号 | 营业日（无桌散充的桌号是空）
+        Map<String, Bill> loose = new LinkedHashMap<>();
+        for (TopupPerf t : topups) {
+            if (t.staffId() == null || undoneHere.contains(t.txnId()) || (t.undo() && t.refTxnId() != null && here.contains(t.refTxnId()))) {
+                continue;
+            }
+            Integer pay = showCommission ? pays.getOrDefault(t.txnId(), 0) : null;
+            Item it = item(BarPerfService.topupName(t), 1, t.principal(), t.principal(), pay, true, "充卡");
+            List<Bill> mine = bills.computeIfAbsent(t.staffId(), k -> new ArrayList<>());
+            Bill target = null;
+            if (t.tableNo() != null) {
+                for (Bill b : mine) {
+                    if (KIND_ORDER.equals(b.getKind()) && t.tableNo().equals(b.getTableNo()) && Objects.equals(t.bizDate(), b.bizDate)
+                            && (target == null || later(b.getAt(), target.getAt()))) {
+                        target = b;
+                    }
+                }
+            }
+            if (target == null) {
+                String key = t.staffId() + "|" + (t.tableNo() == null ? "" : t.tableNo()) + "|" + (t.tableNo() == null ? "" : t.bizDate());
+                target = loose.get(key);
+                if (target == null) {
+                    target = new Bill();
+                    target.setKind(KIND_TOPUP);
+                    target.setTableNo(t.tableNo() == null ? COUNTER : t.tableNo());
+                    target.counter = t.tableNo() == null;
+                    target.bizDate = t.bizDate();
+                    target.setSelfOrder(false);
+                    target.setCommission(showCommission ? 0 : null);
+                    target.setNote("");
+                    target.setItems(new ArrayList<>());
+                    loose.put(key, target);
+                    mine.add(target);
+                }
+                if (target.getAt() == null || later(t.at(), target.getAt())) {
+                    target.setAt(t.at());
+                }
+                target.methods.add(t.payMethod());
+                target.setPayText(payText(target.methods));
+            }
+            // 充卡那一行排在这一条的最前面（几笔充值按先后）
+            int at = 0;
+            while (at < target.getItems().size() && Boolean.TRUE.equals(target.getItems().get(at).getTopup())) {
+                at++;
+            }
+            target.getItems().add(at, it);
+            target.setAmount(target.getAmount() + t.principal());
+            target.setSalesAmount(target.getSalesAmount() + t.principal());
+            target.setTopupAmount(target.getTopupAmount() + t.principal());
+            if (showCommission) {
+                target.setCommission(target.getCommission() + pay);
+            }
+        }
+        // 并了充值的单：说明最前面加一段"含本桌充卡 ¥1,200"
+        bills.values().forEach(list -> list.forEach(b -> {
+            if (KIND_ORDER.equals(b.getKind()) && b.getTopupAmount() != 0) {
+                String head = "含本桌充卡 " + yuan(b.getTopupAmount());
+                b.setNote(b.getNote() == null || b.getNote().isEmpty() ? head : head + " · " + b.getNote());
+            }
+        }));
+    }
+
+    // ========== 单上的东西：怎么收的钱、送了什么、是不是客人自己点的 ==========
+
+    /** 这几条结清记录的单子上：到账的收款、送出去的酒、有没有客人扫码自己点的那几轮。一次查齐 */
+    private Orders ordersOf(List<BarOrderSettleDO> settles) {
+        Orders o = new Orders();
+        Set<Long> ids = new HashSet<>();
+        settles.forEach(s -> ids.add(s.getOrderId()));
+        if (ids.isEmpty()) {
+            return o;
+        }
+        paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                        .in(BarPaymentDO::getOrderId, ids).eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
+                        .orderByAsc(BarPaymentDO::getId))
+                .forEach(p -> {
+                    if (!Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(p.getMethod())) {
+                        o.methods.computeIfAbsent(p.getOrderId(), k -> new LinkedHashSet<>()).add(p.getMethod());
+                    }
+                });
+        itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                        .in(BarOrderItemDO::getOrderId, ids).gt(BarOrderItemDO::getGiftQuantity, 0)
+                        .orderByAsc(BarOrderItemDO::getId))
+                .forEach(i -> {
+                    // 套餐里的杯不带钱，不算送
+                    if (BarOrderItemDO.kindOf(i.getKind()) != BarOrderItemDO.KIND_IN_SET) {
+                        o.gifts.computeIfAbsent(i.getOrderId(), k -> new ArrayList<>()).add(i);
+                    }
+                });
+        batchMapper.selectList(new LambdaQueryWrapperX<BarOrderBatchDO>()
+                        .in(BarOrderBatchDO::getOrderId, ids).eq(BarOrderBatchDO::getSelfOrder, true))
+                .forEach(b -> o.self.add(b.getOrderId()));
+        return o;
+    }
+
+    private static final class Orders {
+        final Map<Long, Set<Integer>> methods = new HashMap<>();
+        final Map<Long, List<BarOrderItemDO>> gifts = new HashMap<>();
+        final Set<Long> self = new HashSet<>();
+
+        List<BarOrderItemDO> gifts(Long orderId) {
+            return gifts.getOrDefault(orderId, List.of());
+        }
+
+        boolean selfOrder(Long orderId) {
+            return self.contains(orderId);
+        }
+
+        /** 这张单非扣卡的钱是怎么收的 */
+        String payText(Long orderId) {
+            return BarTeamRankService.payText(methods.getOrDefault(orderId, Set.of()));
+        }
+    }
+
+    /** 收款方式的中文（照母本的写法）：一种就写它，几种写"混合支付"，没收过钱是空串 */
+    static String payText(Collection<Integer> methods) {
+        Set<Integer> distinct = new LinkedHashSet<>();
+        methods.forEach(m -> {
+            if (m != null) {
+                distinct.add(m);
+            }
+        });
+        if (distinct.isEmpty()) {
+            return "";
+        }
+        if (distinct.size() > 1) {
+            return "混合支付";
+        }
+        return switch (distinct.iterator().next()) {
+            case BarPaymentDO.METHOD_WECHAT -> "微信";
+            case BarPaymentDO.METHOD_ALIPAY -> "支付宝";
+            case BarPaymentDO.METHOD_CASH -> "现金";
+            case BarPaymentDO.METHOD_GROUPON -> "团购核销";
+            case BarPaymentDO.METHOD_MEMBER -> "会员卡扣款";
+            default -> "";
+        };
+    }
+
+    // ========== 小工具 ==========
+
+    /** 新的在前；"吧台"那一条排最后；最多 {@link #BILL_LIMIT} 条（超了留着"吧台"那一条，去掉最早的） */
+    private static List<Bill> sorted(List<Bill> bills) {
+        List<Bill> list = new ArrayList<>(bills);
+        list.sort(Comparator.comparing((Bill b) -> b.counter)
+                .thenComparing(Bill::getAt, Comparator.nullsLast(Comparator.reverseOrder())));
+        while (list.size() > BILL_LIMIT) {
+            int drop = list.size() - 1;
+            if (list.get(drop).counter) {
+                drop--;
+            }
+            list.remove(drop);
+        }
+        return list;
+    }
+
+    private static Bill bill(String kind, BarOrderSettleDO s) {
+        Bill b = new Bill();
+        b.setKind(kind);
+        b.setOrderId(s.getOrderId());
+        b.setTableNo(s.getTableNo());
+        b.setAt(s.getOperatedAt());
+        b.bizDate = s.getBizDate();
+        return b;
+    }
+
+    private static Item item(String name, int quantity, int amount, int salesAmount, Integer commission, boolean topup, String tag) {
+        Item it = new Item();
+        it.setName(name);
+        it.setQuantity(quantity);
+        it.setAmount(amount);
+        it.setSalesAmount(salesAmount);
+        it.setCommission(commission);
+        it.setTopup(topup);
+        it.setTag(tag);
+        return it;
+    }
+
+    private static String nameOf(BarShareService.ItemShare x) {
+        return x.productName() == null ? "" : x.productName();
+    }
+
+    /** 这一样记在谁名下：点单的人；客人自己扫码点的记在"客人自助"名下 */
+    private static long ownerOf(BarOrderItemDO item) {
+        return item.getOrderedBy() == null ? BarShareService.SELF_ORDER : item.getOrderedBy();
+    }
+
+    private static boolean later(LocalDateTime a, LocalDateTime b) {
+        return a != null && (b == null || a.isAfter(b));
+    }
+
+    /** 分写成给人看的钱：¥1,200、¥12.50；负数的减号放在 ¥ 前面（−¥68） */
+    static String yuan(int fen) {
+        long abs = Math.abs((long) fen);
+        String text = String.format("%,d", abs / 100);
+        if (abs % 100 != 0) {
+            text += String.format(".%02d", abs % 100);
+        }
+        return (fen < 0 ? "−" : "") + "¥" + text;
+    }
+
+    private static int nz(Integer value) {
+        return value == null ? 0 : value;
+    }
+
+    // ========== 结果 ==========
+
+    /** 销售业绩排行。金额单位都是分 */
+    @Data
+    public static class Rank {
+        /** 营业日范围（两头都含） */
+        private LocalDate from;
+        private LocalDate to;
+        /** 所有人实收业绩合计 */
+        private int totalAmount;
+        /** 所有人销售业绩（折前）合计 */
+        private int totalSales;
+        /** 这一段里一共订了几桌（没写负责员工的预订也算） */
+        private int bookedTables;
+        /** 每个人一行，实收业绩高的在前。没开通业绩和提成是空列表 */
+        private List<Staff> staff = new ArrayList<>();
+    }
+
+    @Data
+    public static class Staff {
+        private Long userId;
+        private String name;
+        /** 实收业绩：非扣卡的酒水实收 + 充值的本金（撤回的减掉）。跟看板 pulse 的 staff 是同一个数 */
+        private int amount;
+        /** 销售业绩：折前的出品原价（含送出去的）+ 充值的本金 */
+        private int salesAmount;
+        /** 笔数：结清的单数 + 充值的笔数（反结账、撤回的减掉；全是扣卡付的单不算） */
+        private int orderCount;
+        /** 其中充值的本金 */
+        private int topupAmount;
+        /** 这个人订了几桌 */
+        private int bookedTables;
+        /** 明细，新的在前，"吧台"在最后，最多 30 条 */
+        private List<Bill> bills = new ArrayList<>();
+    }
+
+    @Data
+    public static class Bill {
+        /** order 一张消费单里非扣卡的那部分（可含本桌充卡）；topup 没并到消费单上的充卡；member_spend 扣卡消费（不计业绩） */
+        private String kind;
+        /** 哪张单；充卡那一条是空 */
+        private Long orderId;
+        /** 桌号；无桌散充是"吧台" */
+        private String tableNo;
+        /** 时间：单子是结清的时间，充卡那一条是最后一笔充值的时间 */
+        private LocalDateTime at;
+        /** 怎么收的钱：微信、支付宝、现金、团购核销、混合支付、会员卡扣款；没收过钱是空串 */
+        private String payText;
+        /** 单上有客人扫码自己点的酒 */
+        private Boolean selfOrder;
+        /** 这一条算进实收业绩的钱（扣卡消费那一条是 0） */
+        private int amount;
+        /** 折前（扣卡消费那一条是 0：不计） */
+        private int salesAmount;
+        /** 这一条里含的本桌充卡的本金 */
+        private int topupAmount;
+        /** 扣卡消费那一条：扣了多少卡 */
+        private int cardPaid;
+        /** 一句说明，没有是空串 */
+        private String note;
+        /** 这一条的提成合计。看不了提成的人是空 */
+        private Integer commission;
+        private List<Item> items;
+
+        /** 下面三样只在算的时候用，不回给界面 */
+        @com.fasterxml.jackson.annotation.JsonIgnore
+        private transient boolean counter;
+        @com.fasterxml.jackson.annotation.JsonIgnore
+        private transient LocalDate bizDate;
+        @com.fasterxml.jackson.annotation.JsonIgnore
+        private transient List<Integer> methods = new ArrayList<>();
+    }
+
+    @Data
+    public static class Item {
+        private String name;
+        private Integer quantity;
+        /** 算进实收业绩的钱（折后，剔掉扣卡那一截、减掉这一段里退的）；送的、扣卡的那一条里是 0 */
+        private Integer amount;
+        /** 折前的原价 */
+        private Integer salesAmount;
+        /** 扣卡消费那一条里：这一样扣了多少卡。别的是空 */
+        private Integer cardPaid;
+        /** 提成。看不了提成的人是空 */
+        private Integer commission;
+        /** 是不是充卡那一行 */
+        private Boolean topup;
+        /** 充卡、赠，或者空串 */
+        private String tag;
+    }
+
+}

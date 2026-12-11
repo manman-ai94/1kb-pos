@@ -20,7 +20,7 @@ const draftCount = computed<number>(() => state.orderDraft.reduce((s: number, d:
 
 <template>
   <view v-if="t" class="flex-1 flex flex-col overflow-hidden fade-in">
-    <view class="px-5 pt-1 pb-2.5 pr-28 flex items-center gap-2 border-b border-white/[0.07]">
+    <view class="px-5 pt-1 pb-2.5  flex items-center gap-2 border-b border-white/[0.07]" style="padding-right:var(--cap-right, 112px)">
       <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center" @click="state.subScreen = null; openTableDetail(t.id)">‹</view>
       <view>
         <view class="text-sm font-semibold">{{ t.id }} 点单</view>
@@ -57,7 +57,7 @@ const draftCount = computed<number>(() => state.orderDraft.reduce((s: number, d:
       </scroll-view>
     </view>
 
-    <view class="p-4 border-t border-white/[0.08] bg-[#0B0B10] flex items-center justify-between gap-3">
+    <view class="p-4 border-t border-white/[0.08] bg-[#0B0B10] flex items-center justify-between gap-3 k64-safe-b">
       <view>
         <view class="text-[10px] text-[#8E93A4]">已选 {{ draftCount }} 份</view>
         <view class="font-mono-num text-lg font-medium silver-text">{{ fmt(draftTotal) }}</view>

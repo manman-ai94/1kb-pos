@@ -82,17 +82,21 @@ public class BarMemberController {
             vo.setOperatedAt(t.getOperatedAt());
             vo.setNote(t.getNote());
             vo.setWho(t.getOperatorId() == null ? null : names.computeIfAbsent(t.getOperatorId(), staffNameService::getNickname));
+            vo.setStaffId(t.getStaffId());
+            vo.setStaffName(t.getStaffId() == null ? null : names.computeIfAbsent(t.getStaffId(), staffNameService::getNickname));
+            vo.setTableNo(t.getTableNo());
             return vo;
         }).toList());
     }
 
     @PostMapping("/topup")
-    @Operation(summary = "充值（没有卡就建卡）。回这一笔流水的编号。充值不算酒水实收；现金的算进这一班的应有现金")
+    @Operation(summary = "充值（没有卡就建卡）。回这一笔流水的编号。充值不算酒水实收；现金的算进这一班的应有现金。"
+            + "0.6.4：本金算业绩归属员工（staffId，不传是自己）的业绩和提成；桌台内充卡带 tableNo")
     public CommonResult<Long> topup(@Valid @RequestBody TopupVO reqVO) {
         moduleService.require(BarModules.MEMBER);
         permService.requireCash("会员充值");
         return success(memberService.topup(reqVO.getPhone(), reqVO.getName(), reqVO.getPrincipal(), reqVO.getGift(), reqVO.getPayMethod(),
-                BarOrderController.requestId(reqVO.getRequestId())));
+                reqVO.getStaffId(), reqVO.getTableNo(), BarOrderController.requestId(reqVO.getRequestId())));
     }
 
     @PostMapping("/topup-undo")
@@ -160,6 +164,10 @@ public class BarMemberController {
         private LocalDateTime operatedAt;
         private String note;
         private String who;
+        /** 0.6.4 充值、撤回：业绩归属员工和他的名字；在哪一桌充的（无桌散充是空） */
+        private Long staffId;
+        private String staffName;
+        private String tableNo;
     }
 
     @Data
@@ -174,6 +182,10 @@ public class BarMemberController {
         /** 1 微信 2 支付宝 3 现金 */
         @NotNull(message = "请选怎么收的钱")
         private Integer payMethod;
+        /** 0.6.4 业绩归属员工：充值的本金算他的业绩和提成。不传就是现在登录的这个人；要是这家店的员工 */
+        private Long staffId;
+        /** 0.6.4 在哪一桌充的（桌台内充卡带桌号）。不传就是无桌散充 */
+        private String tableNo;
         private String requestId;
     }
 

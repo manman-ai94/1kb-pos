@@ -7,9 +7,11 @@ import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderSettleDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarPaymentDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarRefundDO;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderItemMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderSettleMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarPaymentMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarRefundMapper;
 import cn.iocoder.yudao.module.bar.service.BarBizDayService.DateRange;
 import jakarta.annotation.Resource;
@@ -60,6 +62,8 @@ public class BarSettleService {
     private BarOrderItemMapper itemMapper;
     @Resource
     private BarRefundMapper refundMapper;
+    @Resource
+    private BarPaymentMapper paymentMapper;
 
     // ========== 写 ==========
 
@@ -110,6 +114,8 @@ public class BarSettleService {
         s.setGrouponAmount(setPart);
         s.setGrouponOff(offs.grouponOff());
         s.setPayAmount(pay);
+        // 0.6.4：这张单上会员卡扣了多少（这一截不算业绩、不算提成，见 BarShareService 开头第四部分）
+        s.setMemberPaid(memberPaid(order.getId(), pay));
         // 四个位置各记是谁给的（discount_by 不再写）
         s.setRateBy(order.getRateBy());
         s.setReduceBy(order.getReduceBy());
@@ -156,6 +162,20 @@ public class BarSettleService {
         v.setOperatedAt(now);
         settleMapper.insert(v);
         return v;
+    }
+
+    /**
+     * 这张单上现在会员卡扣卡收的钱：方式 5 的已收款 − 已经退回卡里的，夹在 0 和应收之间。
+     * 结清那一刻调（单子已经锁住，这一笔扣卡的收款已经记下），之后再退回卡里的不改这个数（那是结清之后的退款，另算）
+     */
+    private int memberPaid(Long orderId, int pay) {
+        long sum = 0;
+        for (BarPaymentDO p : paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                .eq(BarPaymentDO::getOrderId, orderId).eq(BarPaymentDO::getMethod, BarPaymentDO.METHOD_MEMBER)
+                .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED))) {
+            sum += nz(p.getAmount()) - nz(p.getRefundedAmount());
+        }
+        return (int) Math.max(0, Math.min(sum, Math.max(pay, 0)));
     }
 
     /**

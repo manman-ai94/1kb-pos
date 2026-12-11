@@ -28,7 +28,7 @@ const discounts = [{ l: '无', r: 1 }, { l: '9折', r: 0.9 }, { l: '85折', r: 0
 
 <template>
   <view v-if="m" class="flex-1 flex flex-col overflow-hidden fade-in">
-    <view class="px-5 pt-1 pb-2.5 pr-28 flex items-center justify-between border-b border-white/[0.07]">
+    <view class="px-5 pt-1 pb-2.5  flex items-center justify-between border-b border-white/[0.07]" style="padding-right:var(--cap-right, 112px)">
       <view class="flex items-center gap-2">
         <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center" @click="state.subScreen = null; openTableDetail(m.t.id)">‹</view>
         <view>
@@ -108,7 +108,7 @@ const discounts = [{ l: '无', r: 1 }, { l: '9折', r: 0.9 }, { l: '85折', r: 0
       </view>
     </scroll-view>
 
-    <view class="p-4 border-t border-white/[0.08] bg-[#0B0B10] space-y-3">
+    <view class="p-4 border-t border-white/[0.08] bg-[#0B0B10] space-y-3 k64-safe-b">
       <view class="flex items-baseline justify-between">
         <text class="text-xs text-[#8E93A4]">{{ m.groupDue > 0 ? '请先核销团购券 · 单点应收' : m.depositRefund > 0 ? '定金足够 · 结清并退余款' : '本笔应收' }}</text>
         <text class="font-mono-num text-2xl font-medium silver-text">{{ fmt(m.normalDue) }}</text>

@@ -58,8 +58,8 @@ test('模块默认没开；规则只有店主能改，填错的存不进去', as
   fail(await get(jie, '/bar/perf/mine'), '还没开通，看不了提成')
   fail(await post(A, '/bar/perf/rule-save', { rateBp: 500, products: [] }), '还没开通，存不了')
   await setModules(ctx.root, A, ['perf'])
-  assert.deepEqual(ok(await get(A, '/bar/perf/rule'), '取规则'), { rateBp: 0, effectiveFrom: null, effectiveDate: null, products: [], groupons: [], canBackdate: false, backdated: false },
-    '从没设过：比例是 0，没有指定酒款，没有团购套餐；本月还没结过单，不能选"本月已结的单也算"')
+  assert.deepEqual(ok(await get(A, '/bar/perf/rule'), '取规则'), { rateBp: 0, topupRateBp: 500, effectiveFrom: null, effectiveDate: null, products: [], groupons: [], canBackdate: false, backdated: false },
+    '从没设过：比例是 0，没有指定酒款，没有团购套餐；本月还没结过单，不能选"本月已结的单也算"（0.6.4：会员充值的提成比例默认 5%）')
   const good = [{ productId: p.macallan, amount: 3000 }, { productId: p.fries, amount: 0 }]
   fail(await post(zhou, '/bar/perf/rule-save', { rateBp: 500, products: good }), '员工不能改规则')
   fail(await post(lead, '/bar/perf/rule-save', { rateBp: 500, products: good }), '能看营业数和账也不能改规则')
@@ -225,7 +225,7 @@ test('月度提成表：每个人一行，合计对得上，退款扣回有明�
 
 test('别家店碰不到：看不到别家的规则、业绩、提成表', async () => {
   await setModules(ctx.root, B, ['perf'])
-  assert.deepEqual(ok(await get(B, '/bar/perf/rule'), 'B 店取规则'), { rateBp: 0, effectiveFrom: null, effectiveDate: null, products: [], groupons: [], canBackdate: false, backdated: false })
+  assert.deepEqual(ok(await get(B, '/bar/perf/rule'), 'B 店取规则'), { rateBp: 0, topupRateBp: 500, effectiveFrom: null, effectiveDate: null, products: [], groupons: [], canBackdate: false, backdated: false })
   assert.equal((await board(B, 'month')).list.length, 0)
   const m = ok(await get(B, '/bar/perf/month'), 'B 店取提成表')
   assert.deepEqual([m.list.length, m.deductions.length], [0, 0])

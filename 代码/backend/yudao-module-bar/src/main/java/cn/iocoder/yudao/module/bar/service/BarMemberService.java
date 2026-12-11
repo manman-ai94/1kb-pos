@@ -5,8 +5,10 @@ import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberCardDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberTxnDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarPaymentDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffDO;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarMemberCardMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarMemberTxnMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarStaffMapper;
 import cn.iocoder.yudao.module.bar.service.BarBizDayService.DateRange;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import jakarta.annotation.Resource;
@@ -19,7 +21,13 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.*;
@@ -28,10 +36,13 @@ import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.*;
  * 会员储值（0.6.0-Batch1，2026-12-10 Gemini 拍板、用户授权）。一家店里一个手机号一张卡，本金和赠送分开记，金额都是分。
  *
  * 五条红线：
- * 1. 充卡不是酒水实收：充值只记在流水里（type 1），不记收款、不算实收、单数、客单、业绩。看板上单列"今日充值"。
+ * 1. 充卡不是酒水实收：充值只记在流水里（type 1），不记收款、不算实收、单数、客单。看板上单列"今日充值"。
+ *    0.6.4（2026-12-11 老板定的新口径）：充值的本金算业绩归属员工的业绩和提成（赠送的不算），撤回的冲减到原归属员工头上；
+ *    流水上记着归谁（staff_id，不传就是经手人）和在哪一桌充的（table_no，无桌散充是空）。
  * 2. 现金充卡进钱箱：现金收的充值算进这一班的应有现金（cashTopupOfShift，交班单问 BarMemberHook），撤回的减掉。
  * 3. 扣卡消费记成一笔收款（方式 5，BarPayService.payMember）：先锁单、再锁卡，余额不够整笔不成；
- *    这一笔照常算实收（看板上是"会员消费"那一路）、照常算点单人的业绩和提成，算在消费那一天，不算在充值那一天。
+ *    这一笔照常算实收（看板上是"会员消费"那一路）。0.6.4 起扣卡消费不算业绩、不算提成（充卡时已经算过了，
+ *    怎么从单上剔掉见 BarShareService 开头第四部分）；0.6.0 到 0.6.3 是算点单人的业绩的，老数据由建表脚本 081 一并按新口径补了。
  * 4. 退款原路退回卡里：退的是扣卡的那一笔（原位全退、按杯退、退余款都一样），钱回到卡上（type 3），不出钱箱。
  * 5. 建卡、充值、撤回、扣卡都要"经手现金和挂账"（can_cash，控制器里查）。
  *
@@ -56,6 +67,8 @@ public class BarMemberService implements BarMemberHook {
     private BarShiftLock shiftLock;
     @Resource
     private PlatformTransactionManager transactionManager;
+    @Resource
+    private BarStaffMapper staffMapper;
 
     public BarMemberCardDO find(String phone) {
         return phone == null ? null : cardMapper.selectOne(BarMemberCardDO::getPhone, phone.trim());
@@ -83,9 +96,12 @@ public class BarMemberService implements BarMemberHook {
     /**
      * 充值（没有卡就建卡）。principal 本金、gift 赠送（分），payMethod 1 微信 2 支付宝 3 现金。回这一笔流水的编号。
      * requestId：同一个编号只充一次。
+     * 0.6.4 staffId：业绩归属员工，不传就是现在登录的这个人；要是这家店的员工（跟开台选负责员工一个规矩）。
+     * tableNo：在哪一桌充的（桌台内充卡），不传就是无桌散充
      */
     @Transactional(rollbackFor = Exception.class)
-    public Long topup(String phone, String name, Integer principal, Integer gift, Integer payMethod, String requestId) {
+    public Long topup(String phone, String name, Integer principal, Integer gift, Integer payMethod, Long staffId, String tableNo,
+                      String requestId) {
         String ph = phone == null ? "" : phone.trim();
         if (!ph.matches("1\\d{10}")) {
             throw exception(MEMBER_PHONE_INVALID);
@@ -101,8 +117,18 @@ public class BarMemberService implements BarMemberHook {
         if (payMethod == null || payMethod < BarPaymentDO.METHOD_WECHAT || payMethod > BarPaymentDO.METHOD_CASH) {
             throw exception(MEMBER_METHOD_INVALID);
         }
+        String table = tableNo == null || tableNo.isBlank() ? null : tableNo.trim();
+        if (table != null && table.length() > 32) {
+            throw exception(MEMBER_TABLE_INVALID);
+        }
+        // 业绩归谁：不传就是经手人；传了要是这家店的员工（员工表里的人，或者现在登录的这个人——店主不一定在员工表里）
+        Long me = SecurityFrameworkUtils.getLoginUserId();
+        Long staff = staffId == null ? me : staffId;
+        if (staffId != null && !staffId.equals(me) && staffMapper.selectCount(BarStaffDO::getUserId, staffId) == 0) {
+            throw exception(ORDER_STAFF_INVALID);
+        }
         // 同一个编号已经充过了（先后两次点）：直接回上一次的结果，不碰班次也不碰卡
-        Long replay = replayOfTopup(requestId, ph, principal, g);
+        Long replay = replayOfTopup(requestId, ph, principal, g, staff, table);
         if (replay != null) {
             return replay;
         }
@@ -131,7 +157,8 @@ public class BarMemberService implements BarMemberHook {
             upd.set(BarMemberCardDO::getName, nm);
         }
         cardMapper.update(null, upd);
-        return insert(card.getId(), BarMemberTxnDO.TYPE_TOPUP, principal, g, payMethod, null, null, null, held.id(), held.bizDate(), null, requestId);
+        return insert(card.getId(), BarMemberTxnDO.TYPE_TOPUP, principal, g, payMethod, null, null, null, held.id(), held.bizDate(), null, requestId,
+                staff, table);
     }
 
     /** 撤回一笔充值：卡里的本金、赠送都还够这一笔的数才撤得了。记在现在这一班；现金的从这一班的应有现金里减 */
@@ -170,8 +197,10 @@ public class BarMemberService implements BarMemberHook {
         txnMapper.update(null, new LambdaUpdateWrapper<BarMemberTxnDO>()
                 .eq(BarMemberTxnDO::getId, txnId).set(BarMemberTxnDO::getUndone, true));
         String note = reason == null || reason.isBlank() ? null : reason.trim().substring(0, Math.min(64, reason.trim().length()));
+        // 0.6.4：撤回带上原来那一笔的业绩归属员工和桌号，业绩、提成冲减到原归属员工头上（老数据没记归属的，算经手人）
         return insert(card.getId(), BarMemberTxnDO.TYPE_UNDO, -topup.getPrincipalDelta(), -topup.getGiftDelta(), topup.getPayMethod(),
-                null, null, txnId, held.id(), held.bizDate(), note, requestId);
+                null, null, txnId, held.id(), held.bizDate(), note, requestId,
+                topup.getStaffId() != null ? topup.getStaffId() : topup.getOperatorId(), topup.getTableNo());
     }
 
     // ========== 核心那边调过来的（BarMemberHook） ==========
@@ -194,7 +223,8 @@ public class BarMemberService implements BarMemberHook {
                 .set(BarMemberCardDO::getPrincipalBalance, card.getPrincipalBalance() - fromPrincipal)
                 .set(BarMemberCardDO::getGiftBalance, card.getGiftBalance() - fromGift)
                 .set(BarMemberCardDO::getTotalSpend, card.getTotalSpend() + amount));
-        insert(cardId, BarMemberTxnDO.TYPE_SPEND, -fromPrincipal, -fromGift, null, payment.getOrderId(), payment.getId(), null, shiftId, bizDate, null, null);
+        insert(cardId, BarMemberTxnDO.TYPE_SPEND, -fromPrincipal, -fromGift, null, payment.getOrderId(), payment.getId(), null, shiftId, bizDate, null, null,
+                null, null);
     }
 
     @Override
@@ -223,7 +253,8 @@ public class BarMemberService implements BarMemberHook {
                 .set(BarMemberCardDO::getPrincipalBalance, card.getPrincipalBalance() + toPrincipal)
                 .set(BarMemberCardDO::getGiftBalance, card.getGiftBalance() + toGift)
                 .set(BarMemberCardDO::getTotalSpend, card.getTotalSpend() - amount));
-        insert(card.getId(), BarMemberTxnDO.TYPE_BACK, toPrincipal, toGift, null, payment.getOrderId(), payment.getId(), null, shiftId, bizDate, null, null);
+        insert(card.getId(), BarMemberTxnDO.TYPE_BACK, toPrincipal, toGift, null, payment.getOrderId(), payment.getId(), null, shiftId, bizDate, null, null,
+                null, null);
     }
 
     @Override
@@ -237,6 +268,56 @@ public class BarMemberService implements BarMemberHook {
                 .stream().mapToInt(BarMemberTxnDO::getPrincipalDelta).sum();
     }
 
+    @Override
+    public List<TopupPerf> topupPerfOf(DateRange range) {
+        return topupPerf(txnMapper.selectList(new LambdaQueryWrapperX<BarMemberTxnDO>()
+                .ge(BarMemberTxnDO::getBizDate, range.from()).le(BarMemberTxnDO::getBizDate, range.to())
+                .in(BarMemberTxnDO::getType, BarMemberTxnDO.TYPE_TOPUP, BarMemberTxnDO.TYPE_UNDO)
+                .orderByAsc(BarMemberTxnDO::getId)));
+    }
+
+    @Override
+    public List<TopupPerf> topupPerfOfShift(Long shiftId) {
+        if (shiftId == null) {
+            return new ArrayList<>();
+        }
+        return topupPerf(txnMapper.selectList(new LambdaQueryWrapperX<BarMemberTxnDO>()
+                .eq(BarMemberTxnDO::getShiftId, shiftId)
+                .in(BarMemberTxnDO::getType, BarMemberTxnDO.TYPE_TOPUP, BarMemberTxnDO.TYPE_UNDO)
+                .orderByAsc(BarMemberTxnDO::getId)));
+    }
+
+    /** 这几条充值、撤回的流水变成算业绩用的样子：补上会员的称呼和尾号；撤回的按原来那一笔充值的时间找提成规则 */
+    private List<TopupPerf> topupPerf(List<BarMemberTxnDO> rows) {
+        List<TopupPerf> out = new ArrayList<>();
+        if (rows.isEmpty()) {
+            return out;
+        }
+        Map<Long, BarMemberCardDO> cards = new HashMap<>();
+        cardMapper.selectList(new LambdaQueryWrapperX<BarMemberCardDO>()
+                        .in(BarMemberCardDO::getId, rows.stream().map(BarMemberTxnDO::getCardId).collect(Collectors.toSet())))
+                .forEach(c -> cards.put(c.getId(), c));
+        // 撤回的那几条：原来那一笔充值不在这一批里的（比如昨天充的今天撤），另外查一次
+        Map<Long, BarMemberTxnDO> byId = new HashMap<>();
+        rows.forEach(t -> byId.put(t.getId(), t));
+        Set<Long> missing = rows.stream().map(BarMemberTxnDO::getRefTxnId)
+                .filter(id -> id != null && !byId.containsKey(id)).collect(Collectors.toSet());
+        if (!missing.isEmpty()) {
+            txnMapper.selectList(new LambdaQueryWrapperX<BarMemberTxnDO>().in(BarMemberTxnDO::getId, missing))
+                    .forEach(t -> byId.put(t.getId(), t));
+        }
+        for (BarMemberTxnDO t : rows) {
+            boolean undo = t.getType() == BarMemberTxnDO.TYPE_UNDO;
+            BarMemberTxnDO origin = undo && t.getRefTxnId() != null ? byId.get(t.getRefTxnId()) : null;
+            BarMemberCardDO card = cards.get(t.getCardId());
+            out.add(new TopupPerf(t.getId(), t.getStaffId() != null ? t.getStaffId() : t.getOperatorId(),
+                    t.getPrincipalDelta() == null ? 0 : t.getPrincipalDelta(), undo, t.getRefTxnId(), Boolean.TRUE.equals(t.getUndone()),
+                    t.getOperatedAt(), origin != null ? origin.getOperatedAt() : t.getOperatedAt(), t.getBizDate(), t.getShiftId(),
+                    t.getTableNo(), t.getPayMethod(), card == null ? null : card.getName(), card == null ? null : card.getPhoneTail()));
+        }
+        return out;
+    }
+
     /** 一段营业日里（两头都含）充值的本金，撤回的减掉。单位：分。看板"今日充值"用 */
     public int topupOf(DateRange range) {
         return txnMapper.selectList(new LambdaQueryWrapperX<BarMemberTxnDO>()
@@ -248,7 +329,7 @@ public class BarMemberService implements BarMemberHook {
     // ========== 小工具 ==========
 
     /** 这个编号是不是已经充过这一笔：是就回那一笔流水的编号，编号用在别的事上报错，没用过回空 */
-    private Long replayOfTopup(String requestId, String phone, int principal, int gift) {
+    private Long replayOfTopup(String requestId, String phone, int principal, int gift, Long staffId, String tableNo) {
         if (requestId == null) {
             return null;
         }
@@ -258,7 +339,9 @@ public class BarMemberService implements BarMemberHook {
         }
         BarMemberCardDO card = cardMapper.selectById(done.getCardId());
         if (card != null && phone.equals(card.getPhone()) && done.getType() == BarMemberTxnDO.TYPE_TOPUP
-                && done.getPrincipalDelta() == principal && done.getGiftDelta() == gift) {
+                && done.getPrincipalDelta() == principal && done.getGiftDelta() == gift
+                // 0.6.4：业绩归谁、在哪一桌充的也要一样，不一样就是编号用在了别的事上
+                && Objects.equals(done.getStaffId(), staffId) && Objects.equals(done.getTableNo(), tableNo)) {
             return done.getId();
         }
         throw exception(REQUEST_ID_REUSED);
@@ -310,7 +393,7 @@ public class BarMemberService implements BarMemberHook {
     }
 
     private Long insert(Long cardId, int type, int principalDelta, int giftDelta, Integer payMethod, Long orderId, Long paymentId,
-                        Long refTxnId, Long shiftId, LocalDate bizDate, String note, String requestId) {
+                        Long refTxnId, Long shiftId, LocalDate bizDate, String note, String requestId, Long staffId, String tableNo) {
         BarMemberTxnDO t = new BarMemberTxnDO();
         t.setCardId(cardId);
         t.setType(type);
@@ -324,6 +407,8 @@ public class BarMemberService implements BarMemberHook {
         t.setShiftId(shiftId);
         t.setBizDate(bizDate);
         t.setOperatorId(SecurityFrameworkUtils.getLoginUserId());
+        t.setStaffId(staffId);
+        t.setTableNo(tableNo);
         t.setOperatedAt(LocalDateTime.now());
         t.setNote(note);
         t.setRequestId(requestId);

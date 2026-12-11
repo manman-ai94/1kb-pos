@@ -85,8 +85,6 @@ const top3 = computed(() => teamSorted.value.slice(0, 3))
 const lead = computed<any>(() => top3.value[0] || { name: '阿杰', short: '杰', amt: 0, orders: 0 })
 const second = computed<any>(() => top3.value[1])
 const third = computed<any>(() => top3.value[2])
-const gapText = computed(() => (second.value ? ` · 领先 ${fmt(Math.max(0, lead.value.amt - second.value.amt))}` : ''))
-const runners = computed(() => top3.value.slice(1))
 
 // 3. Expiring Bottle Wake-Up Strip (Grouped by Guest)
 const wake = computed<any>(() => {
@@ -97,19 +95,19 @@ const wake = computed<any>(() => {
   const first = urgent[0] || pending[0]
   const shortWine = String(first.bottles[0].wine || '').split(' ')[0]
   const dayStr = wakeExpired(first.minDays) ? `已过期` : live.on && first.minDays === 0 ? `今日到期` : `剩 ${first.minDays} 天`
-  const moreTxt = pending.length > 1 ? ` 等 ${pending.length} 位熟客` : ''
-  return { none: false, text: `存酒到期 · ${first.guest}《${shortWine}》${dayStr}${moreTxt}` }
+  return { none: false, count: pending.length, sub: `${first.guest}《${shortWine}》${dayStr.replace(/ /g, '')}` }
 })
 
 // ---- 真数据下暂时留在看板底下的老入口（见文件开头的说明）----
 </script>
 
 <template>
-  <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
-    <view class="k63-board no-scrollbar">
+  <!-- 0.6.4：照母本，整页是一个竖着排的弹性盒子（k63-board 自己会滚）：长屏脉搏卡伸展、底卡沉底，矮屏整页滚动 -->
+    <view class="k63-board no-scrollbar" style="min-height:0;-webkit-overflow-scrolling:touch;">
       <!-- 1. Hero Revenue Dial -->
       <view class="k63-hero">
-        <view class="k63-top-row">
+        <!-- 顶行跟右上角微信胶囊水平对齐：高度、右边让出的宽度、离状态栏多远都是 Shell.vue 量出来的（--cap-h、--cap-right、--cap-top） -->
+        <view class="k63-top-row" style="margin-top:calc(var(--cap-top, 4px) - 4px)">
           <view class="k63-range-pills">
             <view v-for="r in V63_RANGES" :key="r.id" class="k63-range-pill" :class="state.bossRange === r.id ? 'k63-range-pill-on' : ''" :data-qa="'boss-range-' + r.id" @click="selectV63Range(r.id)">{{ r.l }}</view>
           </view>
@@ -130,8 +128,6 @@ const wake = computed<any>(() => {
         <view class="k63-subline">
           <view class="k63-submeta font-mono-num" @click="openV63ReconModal()">
             <text>实收 <text class="text-[#F4F6FA] font-medium">{{ fmt(d.rev || 0) }}</text></text>
-            <text class="text-[#63697B]">·</text>
-            <text>{{ d.orders || 0 }}单</text>
             <text class="text-[#63697B]">·</text>
             <text>客单 {{ fmt(avg) }}</text>
           </view>
@@ -210,64 +206,65 @@ const wake = computed<any>(() => {
         </view>
       </view>
 
-      <!-- 3. Expiring Bottle Wake-Up Strip (Grouped by Guest)；真数据下没开通存酒的店不出这一条（live.ts 设 state.wakeHidden） -->
-      <template v-if="!(live.on && state.wakeHidden)">
-        <view v-if="wake.none" class="k63-risk-strip" style="background:rgba(255,255,255,0.03);border-color:rgba(255,255,255,0.09);" data-qa="boss-wake-strip" @click="openLockerExpiringModal()">
-          <view class="flex items-center gap-2 text-[12px] text-[#D2D8E8]"><text>存酒到期 · 本周临期客人已全部唤醒</text></view>
-          <text class="text-[11.5px] text-[#9298AA]">查看 ›</text>
-        </view>
-        <view v-else class="k63-risk-strip" data-qa="boss-wake-strip" @click="openLockerExpiringModal()">
-          <view class="flex items-center gap-2 text-[12px] text-[#F4F6FA] min-w-0">
-            <view class="k63-risk-dot"></view>
-            <text class="truncate">{{ wake.text }}</text>
+      <!-- 3. Unified Bottom Split Card: 左=存酒到期 | 右=营销业绩（0.6.4 母本） -->
+      <view class="k63-board-foot">
+        <view class="k63-bottom-split">
+          <!-- 真数据下没开通存酒的店：左半边不出数，写一句 -->
+          <view v-if="live.on && state.wakeHidden" class="k63-split-left k63-split-left-clear">
+            <view class="k63-split-head"><text>存酒到期</text></view>
+            <view class="k63-wake-sub">本店没开通存酒</view>
           </view>
-          <text class="text-[11.5px] text-[#E5687D] font-medium shrink-0 ml-2">唤醒 ›</text>
-        </view>
-      </template>
+          <view v-else-if="wake.none" class="k63-split-left k63-split-left-clear" data-qa="boss-wake-strip" @click="openLockerExpiringModal()">
+            <view class="k63-split-head"><text>存酒到期</text><text class="text-[#63697B]">›</text></view>
+            <view class="k63-wake-big"><text class="k63-wake-num font-mono-num" style="background:none;-webkit-text-fill-color:#D2D8E8;">0</text><text class="k63-wake-unit">位待唤醒</text></view>
+            <view class="k63-wake-sub">本周临期已全部跟进</view>
+            <view class="k63-wake-cta" style="color:#9298AA;">查看存酒 ›</view>
+          </view>
+          <view v-else class="k63-split-left" data-qa="boss-wake-strip" @click="openLockerExpiringModal()">
+            <view class="k63-split-head">
+              <view class="k63-split-title"><view class="k63-risk-dot" style="width:6px;height:6px;display:inline-block;"></view><text>存酒到期</text></view>
+              <text class="text-[#F07D92] text-[10.5px]">唤醒 ›</text>
+            </view>
+            <view class="k63-wake-big">
+              <text class="k63-wake-num font-mono-num">{{ wake.count }}</text>
+              <text class="k63-wake-unit">位熟客</text>
+            </view>
+            <view class="k63-wake-sub">{{ wake.sub }}</view>
+          </view>
 
-      <!-- 4. 营销业绩 (Clean Header + Top-3 Podium · Zero Awkward Suffix) -->
-      <view class="k63-team-card" data-qa="boss-team" @click="openV63TeamModal()">
-        <view class="k63-team-head">
-          <text>营销业绩</text>
-          <text class="text-[11px] text-[#63697B]">完整排行 ›</text>
-        </view>
-        <!-- 真数据下这一段还没有人开张：不摆演示用的名字，写一句话 -->
-        <view v-if="live.on && !top3.length" class="text-[11px] text-[#63697B]">{{ state.bossRange === 'today' ? '还没有人开张' : '这一段没有业绩' }}</view>
-        <template v-else>
-          <view class="k63-team-row">
-            <view class="k63-team-left">
-              <view class="k63-medallions">
-                <view class="k63-av k63-av-1">{{ lead.short }}<view class="k63-av-1-dot"></view></view>
-                <view v-if="second" class="k63-av k63-av-2">{{ second.short }}</view>
-                <view v-if="third" class="k63-av k63-av-3">{{ third.short }}</view>
-              </view>
-              <view class="min-w-0">
-                <view class="flex items-center gap-2 whitespace-nowrap">
-                  <view class="k63-medal-1 font-mono-num">NO.1</view>
-                  <text class="k63-lead-name">{{ lead.name }}</text>
-                </view>
-                <view class="font-mono-num k63-lead-meta">{{ lead.orders }}单{{ gapText }}</view>
-              </view>
+          <view class="k63-split-vsep"></view>
+          <view class="k63-split-right" data-qa="boss-team" @click="openV63TeamModal()">
+            <view class="k63-split-head">
+              <text>营销业绩</text>
+              <text class="text-[10.5px] text-[#7D8498] whitespace-nowrap">完整排行 ›</text>
             </view>
-            <view class="flex items-center gap-1 shrink-0">
-              <text class="k63-lead-amt font-mono-num">{{ fmt(lead.amt) }}</text>
+            <!-- 真数据下这一段还没有人开张：不摆演示用的名字，写一句话 -->
+            <view v-if="live.on && !top3.length" class="k63-wake-sub">{{ state.bossRange === 'today' ? '还没有人开张' : '这一段没有业绩' }}</view>
+            <view v-else class="k63-rank-list">
+              <view class="k63-rank-row k63-rank-row-1">
+                <view class="k63-rank-left">
+                  <text class="k63-rank-badge-1 font-mono-num">NO.1</text>
+                  <text class="k63-rank-name-1">{{ lead.name }}</text>
+                </view>
+                <text class="k63-rank-amt-1 font-mono-num">{{ fmt(lead.amt) }}</text>
+              </view>
+              <view v-if="second" class="k63-rank-row">
+                <view class="k63-rank-left">
+                  <text class="k63-rank-badge-2 font-mono-num">2</text>
+                  <text class="k63-rank-name">{{ second.name }}</text>
+                </view>
+                <text class="k63-rank-amt font-mono-num">{{ fmt(second.amt) }}</text>
+              </view>
+              <view v-if="third" class="k63-rank-row">
+                <view class="k63-rank-left">
+                  <text class="k63-rank-badge-3 font-mono-num">3</text>
+                  <text class="k63-rank-name">{{ third.name }}</text>
+                </view>
+                <text class="k63-rank-amt font-mono-num">{{ fmt(third.amt) }}</text>
+              </view>
             </view>
           </view>
-          <template v-if="runners.length">
-            <view class="k63-podium-divider"></view>
-            <view class="k63-podium-sub">
-              <view v-for="(p, idx) in runners" :key="idx" class="k63-tp-cell" :class="idx > 0 ? 'k63-tp-sep' : ''">
-                <view class="k63-runner-wrap">
-                  <view class="font-mono-num k63-medal-num" :class="idx === 0 ? 'k63-medal-2' : 'k63-medal-3'">{{ idx + 2 }}</view>
-                  <text class="k63-runner-name">{{ p.name }}</text>
-                </view>
-                <text class="font-mono-num k63-runner-amt">{{ fmt(p.amt) }}</text>
-              </view>
-            </view>
-          </template>
-        </template>
+        </view>
       </view>
-
     </view>
-  </scroll-view>
 </template>

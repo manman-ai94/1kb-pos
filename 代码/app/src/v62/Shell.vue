@@ -36,13 +36,43 @@ const screen = computed(() => {
   if (s.tab === 'orders') return 'orders'
   return 'more'
 })
+// 0.6.4 全机型适配：右上角微信胶囊在哪、多高，底部安全区多高，屏幕算窄、算矮还是算长，在这里量一次，
+// 写成"手机框"身上的几个变量和类名，各页的顶行、底部留白、按机型分档的样式都认它们（样式在 k63.css，母本的 .phone-frame.dev-xxx）：
+//   --cap-top  胶囊顶边离内容区顶边多远（固定 5：内容区的起点就是按胶囊顶边往上 5 定的，见 headH）
+//   --cap-h 胶囊多高    --cap-right 顶行右边要让出多宽（胶囊左边再留 8）
+//   --safe-b   底部安全区（最少 12）
+//   dev-narrow 宽不到 376（三星 S25 的 360、iPhone SE）  dev-compact 高不到 740  dev-tall 高 850 以上
+// 对照页（fake）和量不到的时候什么都不写，样式里各有默认值
+let frameVars = ''
+let frameCls = ''
+// 内容区上面空多高。量到胶囊就按胶囊的顶边定（往上 5）：安卓上胶囊顶边会比状态栏底边还高一两个像素，按状态栏算会差 2 像素；量不到才按状态栏的高
+let headH = props.top || 0
+// #ifdef MP-WEIXIN
+if (!props.fake) {
+  try {
+    const w: any = (uni as any).getWindowInfo ? (uni as any).getWindowInfo() : uni.getSystemInfoSync()
+    const r: any = uni.getMenuButtonBoundingClientRect()
+    if (r && r.width > 0 && r.height > 0 && w.windowWidth > 0) {
+      headH = Math.max(0, Math.round(r.top) - 5)
+      frameVars += `--cap-top:5px;--cap-h:${Math.round(r.height)}px;--cap-right:${Math.round(w.windowWidth - r.left + 8)}px;`
+    }
+    const safeB = w.safeArea && w.screenHeight ? Math.max(0, Math.round(w.screenHeight - w.safeArea.bottom)) : 0
+    frameVars += `--safe-b:${Math.max(12, safeB)}px;`
+  } catch (e) {}
+}
+// #endif
+// 按屏幕分档：哪个端都分（网页版的对照页拿浏览器窗口当屏幕）
+try {
+  const w: any = uni.getSystemInfoSync()
+  frameCls = [w.windowWidth <= 375 ? 'dev-narrow' : '', w.windowHeight < 740 ? 'dev-compact' : '', w.windowHeight >= 850 ? 'dev-tall' : ''].filter(Boolean).join(' ')
+} catch (e) {}
 const hasNav = computed(() => ['dashboard', 'tables', 'orders', 'more'].includes(screen.value))
 </script>
 
 <template>
   <!-- 最外面一层只管挂 .v62（样式都写成 .v62 里面的…，所以 .v62 自己身上的类不生效），真正的"手机框"是里面这一层 -->
   <view class="v62">
-  <view class="flex flex-col" style="position: relative; height: 100vh; overflow: hidden; background: linear-gradient(180deg, #0d090c 0%, #07070a 22%, #060609 100%)">
+  <view class="flex flex-col" :class="frameCls" :style="frameVars + 'position: relative; height: 100vh; overflow: hidden; background: linear-gradient(180deg, #0d090c 0%, #07070a 22%, #060609 100%)'">
     <view class="vapor-horizon"></view>
     <!-- 左右两团红雾：母本有、样式表里也有，0.6.1 以前这里漏挂了（Gemini 0.6.2） -->
     <view class="k63-side-glow-left"></view>
@@ -67,7 +97,7 @@ const hasNav = computed(() => ['dashboard', 'tables', 'orders', 'more'].includes
         </view>
       </view>
     </template>
-    <view v-else class="shrink-0" :style="`height: ${top || 0}px`"></view>
+    <view v-else class="shrink-0" :style="`height: ${headH}px`"></view>
 
     <view class="relative z-10 flex-1 flex flex-col overflow-hidden">
       <GuestView v-if="screen === 'guest'" />
@@ -82,7 +112,8 @@ const hasNav = computed(() => ['dashboard', 'tables', 'orders', 'more'].includes
       <MoreView v-else />
     </view>
     <!-- 原型里这一层一直在（没有导航的那几屏它是空的，但上下的留白还占着），照原样 -->
-    <view class="relative z-20 px-5 pb-4 pt-1 shrink-0">
+    <!-- 底部留白：最少 12，全面屏让出 Home 横条 / 手势条（0.6.4） -->
+    <view class="relative z-20 px-5 pt-1 shrink-0 k64-nav-pad">
       <BottomNav v-if="hasNav" :tabs="tabs" :active="s.tab" :dot="live.on && s.liveEvents && s.liveEvents.length ? 'tables' : ''" @go="switchTab" />
     </view>
 

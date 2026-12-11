@@ -36,6 +36,10 @@ public class BarMemberTxnDO extends BaseDO {
     private Long shiftId;
     private LocalDate bizDate;
     private Long operatorId;
+    /** 0.6.4 充值、撤回：业绩归属员工（充值时不传就是经手人；撤回抄原来那一笔充值的，冲减到原归属员工头上）。别的是空 */
+    private Long staffId;
+    /** 0.6.4 充值、撤回：在哪一桌充的（桌台内充卡）。无桌散充是空 */
+    private String tableNo;
     private LocalDateTime operatedAt;
     private String note;
     private String requestId;

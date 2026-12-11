@@ -90,6 +90,7 @@ public class BarPerfController {
         BarCommissionRuleDO rule = perfService.currentRule();
         RuleVO vo = new RuleVO();
         vo.setRateBp(rule == null ? 0 : rule.getRateBp());
+        vo.setTopupRateBp(BarPerfService.topupRateOf(rule));
         vo.setEffectiveFrom(rule == null ? null : rule.getEffectiveFrom());
         LocalDate effectiveDate = perfService.effectiveDate(rule);
         vo.setEffectiveDate(effectiveDate == null ? null : effectiveDate.toString());
@@ -203,7 +204,8 @@ public class BarPerfController {
             }
         }
         RuleSaveRespVO vo = new RuleSaveRespVO();
-        vo.setDropped(perfService.saveRule(reqVO.getRateBp(), products, groupons, Boolean.TRUE.equals(reqVO.getFromMonthStart())));
+        vo.setDropped(perfService.saveRule(reqVO.getRateBp(), reqVO.getTopupRateBp(), products, groupons,
+                Boolean.TRUE.equals(reqVO.getFromMonthStart())));
         return success(vo);
     }
 
@@ -419,6 +421,9 @@ public class BarPerfController {
             total.setReopenCount(total.getReopenCount() + line.getReopenCount());
             total.setReopenAmount(total.getReopenAmount() + line.getReopenAmount());
             total.setReopenCommission(total.getReopenCommission() + line.getReopenCommission());
+            total.setTopupAmount(total.getTopupAmount() + line.getTopupAmount());
+            total.setTopupCount(total.getTopupCount() + line.getTopupCount());
+            total.setTopupCommission(total.getTopupCommission() + line.getTopupCommission());
         });
         Set<Long> idle = new HashSet<>();
         for (Long userId : roster) {
@@ -456,6 +461,9 @@ public class BarPerfController {
         vo.setReopenCount(line.getReopenCount());
         vo.setReopenAmount(line.getReopenAmount());
         vo.setReopenCommission(line.getReopenCommission());
+        vo.setTopupAmount(line.getTopupAmount());
+        vo.setTopupCount(line.getTopupCount());
+        vo.setTopupCommission(line.getTopupCommission());
         vo.setCommission(line.getCommission());
         return vo;
     }
@@ -474,6 +482,7 @@ public class BarPerfController {
         line.setSetQuantity(null);
         line.setClawback(null);
         line.setReopenCommission(null);
+        line.setTopupCommission(null);
         line.setCommission(null);
     }
 
@@ -494,6 +503,8 @@ public class BarPerfController {
     public static class RuleVO {
         /** 全店统一比例，万分之几：500 就是 5% */
         private Integer rateBp;
+        /** 0.6.4 会员充值的提成比例，万分之几（只按本金算）。没改过是默认的 500 = 5%；从没设过规则的店还没有提成，这里回的是存规则以后会用的默认值 */
+        private Integer topupRateBp;
         /** 这一版规则从什么时候起生效。从没设过是空 */
         private LocalDateTime effectiveFrom;
         /**
@@ -554,6 +565,8 @@ public class BarPerfController {
     public static class RuleSaveVO {
         @NotNull(message = "请填提成比例")
         private Integer rateBp;
+        /** 0.6.4 会员充值的提成比例，万分之几（0 到 5000，50 的倍数）。不传就照上一版的，从没存过是 500 */
+        private Integer topupRateBp;
         @Valid
         private List<RuleSaveProductVO> products;
         /** 单设了提成的团购套餐。不传就是没有（页面没加载到套餐时也要把原来的原样带回来，不然就冲掉了） */
@@ -602,13 +615,13 @@ public class BarPerfController {
         private Boolean selfOrder;
         /** 是不是店主那一行：业绩、份数照算，提成几栏都是 0（界面写"不计提成"）。合计那一行是空 */
         private Boolean owner;
-        /** 单数：结清的减掉反结账冲掉的 */
+        /** 单数：结清的减掉反结账冲掉的（全是会员卡扣的单不算）；0.6.4 起一笔会员充值也算一单，撤回的减掉 */
         private Integer orderCount;
         /** 结清的单摊到头上的 */
         private Integer grossAmount;
         /** 结清之后退款扣回的业绩 */
         private Integer refundAmount;
-        /** 业绩 = 结清的 − 退款扣回的 − 反结账冲回的 */
+        /** 业绩 = 结清的 − 退款扣回的 − 反结账冲回的 + 会员充值的本金。0.6.4：会员卡扣卡的那一截不算 */
         private Integer amount;
         private Integer rateCommission;
         private Integer fixedCommission;
@@ -625,7 +638,13 @@ public class BarPerfController {
         private Integer reopenAmount;
         /** 反结账冲回的提成（正数，从提成里减掉） */
         private Integer reopenCommission;
-        /** 提成 = 按比例的 + 指定酒款的 + 套餐的 − 退款扣回的 − 反结账冲回的 */
+        /** 0.6.4 会员充值的本金（撤回的减掉），已经含在业绩里 */
+        private Integer topupAmount;
+        /** 0.6.4 会员充值的笔数（撤回的减掉），已经含在单数里 */
+        private Integer topupCount;
+        /** 0.6.4 会员充值的提成（撤回的减掉）。没有"看账和提成"的人看排行时是空 */
+        private Integer topupCommission;
+        /** 提成 = 按比例的 + 指定酒款的 + 套餐的 − 退款扣回的 − 反结账冲回的 + 会员充值的 */
         private Integer commission;
     }
 

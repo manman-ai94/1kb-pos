@@ -335,7 +335,7 @@ function mount() {
   if (!wrapEl) return
   const canvas = document.createElement('canvas')
   canvas.id = 'v63PulseCanvas'
-  canvas.style.cssText = 'width:100%;height:100%;display:block;'
+  canvas.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;display:block;' // 0.6.4：画布不占地方（不然它自带的 150 高会把弹性高度的卡撑大）
   wrapEl.insertBefore(canvas, wrapEl.firstChild)
   cv.wrapEl = wrapEl; cv.canvas = canvas; cv.ctx = null
   cv.dpr = window.devicePixelRatio || 2
@@ -361,7 +361,7 @@ function mount() {
         const canvas = res.node
         cv.canvas = canvas; cv.ctx = null
         cv.W = res.width || 325; cv.H = res.height || 102
-        cv.dpr = uni.getSystemInfoSync().pixelRatio || 2
+        cv.dpr = Math.min(uni.getSystemInfoSync().pixelRatio || 2, 3) // 高分屏（三星 S25 是 3 以上）按 3 画：够清楚，不白白多画
         cv.raf = (f: any) => canvas.requestAnimationFrame(f)
         cv.caf = (id: any) => canvas.cancelAnimationFrame(id)
         feed(true) // 画布到手才算开始：进场动画从这一刻起
@@ -408,7 +408,7 @@ watch(() => props.surge && props.surge.n, (n) => {
   <view class="k63-canvas-wrap" id="v63PulseWrap" data-qa="boss-pulse" @touchstart="onTouchStart" @touchmove.stop.prevent="onTouchMove" @touchend="onTouchEnd" @touchcancel="onTouchEnd">
     <!-- #ifndef H5 -->
     <!-- 开着弹层时把画布藏起来：小程序的画布是原生的一层，在开发者工具（和个别机型）上会浮在弹层上面，线画到面板上去 -->
-    <canvas type="2d" id="v63PulseCanvas" :style="'width:100%;height:100%;display:' + (coreUi.overlay ? 'none' : 'block') + ';'"></canvas>
+    <canvas type="2d" id="v63PulseCanvas" :style="'position:absolute;left:0;top:0;width:100%;height:100%;display:' + (coreUi.overlay ? 'none' : 'block') + ';'"></canvas>
     <!-- #endif -->
     <view class="k63-surge-tag font-mono-num" :class="surgePop ? 'k63-surge-pop' : ''" id="v63SurgeTag">{{ surgeText }}</view>
   </view>

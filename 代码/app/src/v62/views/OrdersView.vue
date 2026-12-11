@@ -16,7 +16,7 @@ import { live as liveMode } from '../live'
 
 <template>
   <view class="flex-1 flex flex-col overflow-hidden fade-in">
-    <view class="px-5 pt-1 pb-3 pr-28 border-b border-white/[0.06]">
+    <view class="px-5 pt-1 pb-3  border-b border-white/[0.06]" style="padding-right:var(--cap-right, 112px)">
       <view class="flex items-baseline gap-2">
         <text class="font-mono-num text-[24px] font-medium silver-text">{{ fmt(sum) }}</text>
         <text class="text-[11px] text-[#8E93A4]">最近 {{ validOrders.length }} 笔明细</text>

@@ -66,7 +66,8 @@ const topEv = computed(() => (state.liveEvents || []).find((e: any) => e.kind !=
 <template>
   <view class="flex-1 flex flex-col overflow-hidden">
     <!-- Top Row: Area Tabs Aligned with WeChat Capsule -->
-    <view class="k63-area-top no-scrollbar">
+    <!-- 区域这一行跟右上角微信胶囊水平对齐（--cap-top、--cap-h、--cap-right 是 Shell.vue 量的） -->
+    <view class="k63-area-top no-scrollbar" style="margin-top:calc(var(--cap-top, 5px) - 5px)">
       <view
         v-for="a in areas"
         :key="a"

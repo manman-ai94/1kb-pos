@@ -116,7 +116,7 @@ watch(() => [qrOnly.value, t.value && t.value.id, state.activeSubBillIdx, unpaid
         </view>
       </scroll-view>
 
-      <view class="px-5 py-4 border-t border-white/[0.08] bg-[#0B0B10] grid grid-cols-3 gap-2">
+      <view class="px-5 py-4 border-t border-white/[0.08] bg-[#0B0B10] grid grid-cols-3 gap-2 k64-safe-b">
         <view class="as-btn py-3 rounded-full btn-dark text-xs font-medium text-[#F3F4F8] text-center" data-qa="table-detail-add" @click="startOrdering()">加单</view>
         <view v-if="canQuickFinish" class="as-btn col-span-2 py-3 rounded-full btn-silver text-xs text-center" data-qa="table-detail-finish" @click="finishAlreadyPaidSubBill()">已付清 · {{ t.subBills.length > 1 ? '结束本子单' : '结束并恢复空台' }}</view>
         <!-- 6.3 现金隔离：不能经手现金的人（母本里的服务员）这里只有"让客人扫码买单"，没有去结账（手工收银）的入口 -->

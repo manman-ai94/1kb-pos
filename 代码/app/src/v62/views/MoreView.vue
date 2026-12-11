@@ -27,7 +27,7 @@ const shiftWaiting = computed(() => state.shift.closed || state.shift.pendingAcc
 <template>
   <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar fade-in">
     <view class="px-5 pb-8 space-y-4">
-      <view class="pt-1 pr-28 pb-2 border-b border-white/[0.06]" @click="openMine()">
+      <view class="pt-1  pb-2 border-b border-white/[0.06]" style="padding-right:var(--cap-right, 112px)" @click="openMine()">
         <view class="text-base font-semibold">{{ state.currentStaff }} · {{ state.roleLabel || (state.role === 'boss' ? '店主' : '当班店员') }}</view>
         <!-- "账号 ›"：原型没有（它不用登录）。真数据下放在名片这一行的右边，让人一眼知道点进去能改密码、退出登录（Gemini 拍板放这里） -->
         <view class="text-[11px] text-[#8E93A4] mt-0.5 flex items-center justify-between"><text :class="live.on ? 'truncate min-w-0' : ''">{{ state.shopName }} · {{ state.shift.name }}</text><text v-if="live.on" class="text-[#CFD6E6] shrink-0 whitespace-nowrap ml-2">账号 ›</text></view>

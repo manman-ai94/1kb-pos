@@ -6,7 +6,7 @@ import { ref } from 'vue'
 import { onHide, onShow, onUnload } from '@dcloudio/uni-app'
 import Shell from '@/v62/Shell.vue'
 import * as Api from '@/api/bar'
-import { getSession } from '@/utils/session'
+import { clearSession, getSession } from '@/utils/session'
 import { live, enterLive, refreshTables, refreshLive, whoNow } from '@/v62/live'
 import { state, ui } from '@/v62/core'
 
@@ -49,6 +49,7 @@ async function boot() {
     else refreshLive().catch(() => {})
   }, 5000)
 }
+const relogin = () => { clearSession(); uni.reLaunch({ url: '/pages/login/index' }) }
 onShow(boot)
 onHide(stop)
 onUnload(stop)
@@ -60,6 +61,8 @@ onUnload(stop)
     <template v-if="err">
       <text style="font-size:14px;color:#F3F4F8;text-align:center;line-height:1.6;">{{ err }}</text>
       <view style="margin-top:22px;padding:11px 34px;border-radius:999px;background:#E5E8F0;color:#060609;font-size:13px;font-weight:600;" data-qa="live-retry" @click="boot()">重试</view>
+      <!-- 重试也进不来的（比如这个账号的店已经不在了）：给一条出路，退出去重新登录 -->
+      <text style="margin-top:18px;font-size:12px;color:#8E93A4;text-decoration:underline;" data-qa="live-relogin" @click="relogin()">换个账号登录</text>
     </template>
     <text v-else style="font-size:12px;color:#6A6E80;">正在进入…</text>
   </view>

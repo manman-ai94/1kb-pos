@@ -109,7 +109,81 @@ export function openV63ReconModal() {
   openOverlay('V63ReconModal', {})
 }
 
+// ==================== 0.6.4 销售业绩排行（母本 v63CalcStaffPerf / v63ComputeTeam / toggleV63RankStaff / selectV63RankSeat）====================
+// 口径：酒水实收 + 会员卡充值本金算业绩；会员卡扣卡消费不算（充卡时已经算过）。
+// 一个人的 bills 是按桌号分的明细：kind 是 order（消费，可含本桌充卡）、topup（没有对应消费单的充卡）、member_spend（扣卡消费，不计）
+export function v63CalcStaffPerf(p) {
+  const bills = p.bills
+  if (!bills || !bills.length) {
+    // 真数据：后端算好的数原样用，不估；演示数据里没带明细的照母本估一个折前
+    const salesAmt = p.salesAmt != null ? p.salesAmt : live.on ? (p.amt || 0) : Math.round((p.amt || 0) * 1.08)
+    return { ...p, amt: p.amt || 0, salesAmt, topupAmt: p.topupAmt || 0, cardSpendExcluded: 0, orders: p.orders || 0 }
+  }
+  if (live.on) return { ...p, cardSpendExcluded: 0 } // 真数据：合计是后端算的，不在前端拿明细再加一遍
+  let amt = 0, salesAmt = 0, topupAmt = 0, cardSpendExcluded = 0, orders = 0
+  bills.forEach(b => {
+    if (b.kind === 'member_spend') {
+      cardSpendExcluded += (b.cardPaid || 0)
+      return // 会员卡消费不算业绩
+    }
+    if (b.kind === 'topup') {
+      amt += (b.amt || 0)
+      salesAmt += (b.amt || 0)
+      topupAmt += (b.amt || 0)
+      orders += 1
+      return
+    }
+    amt += (b.amt || 0)
+    salesAmt += (b.salesAmt || b.amt || 0)
+    topupAmt += (b.topupAmt || 0)
+    orders += 1
+  })
+  return { ...p, amt, salesAmt, topupAmt, cardSpendExcluded, orders }
+}
+
+/** 排行的名单，业绩高的在前。真数据下用后端排行接口取回来的那一份（state.teamRank，带每桌明细）；还没取到时先用看板上的前几名顶着 */
+export function v63ComputeTeam(d = v63Data()) {
+  const rank = live.on && state.teamRank && state.teamRank.key === state.bossRange ? state.teamRank : null
+  const list = rank ? rank.staff : v63Team(d)
+  return (list || []).map(v63CalcStaffPerf).sort((a, b) => b.amt - a.amt)
+}
+
+/** 这一段一共订了几桌、每个人订了几桌。真数据是后端排行接口给的；演示数据照母本数今晚的预订 */
+export function v63BookedTotal() {
+  if (live.on) return state.teamRank && state.teamRank.key === state.bossRange ? state.teamRank.bookedTables || 0 : 0
+  return (state.reservations || []).filter(r => !r.dateLabel || r.dateLabel === '今晚').length
+}
+export function v63BookedOf(p) {
+  if (live.on) return p.books || 0
+  return (state.reservations || []).filter(r => (!r.dateLabel || r.dateLabel === '今晚') && r.staff === p.name).length
+}
+
+/** 提成的写法：整数不带小数，有零头留一位 */
+export function fmtComm(v) {
+  const n = Number(v || 0)
+  if (!n) return '¥0'
+  return '¥' + (Number.isInteger(n) ? n : n.toFixed(1))
+}
+
+// 排行弹层里展开的是谁、每个人停在哪个桌号上（母本的 v63RankUi）
+export function v63RankUi() {
+  if (!tmp.rankUi) tmp.rankUi = { expandedStaff: null, activeBillIdx: {} }
+  return tmp.rankUi
+}
+export function toggleV63RankStaff(name) {
+  const ui2 = v63RankUi()
+  ui2.expandedStaff = ui2.expandedStaff === name ? null : name
+  if (ui2.expandedStaff && ui2.activeBillIdx[name] == null) ui2.activeBillIdx[name] = 0
+}
+export function selectV63RankSeat(name, idx) {
+  v63RankUi().activeBillIdx[name] = idx
+}
+
 export function openV63TeamModal() {
+  v63RankUi().expandedStaff = null
+  // 真数据：打开时向后端取这一段的排行和每桌明细（live.ts 的 loadTeamRank）
+  const load = live.on ? liveFn('loadTeamRank') : null
+  if (load) { try { const r = load(); if (r && r.catch) r.catch(() => {}) } catch (e) {} }
   openOverlay('V63TeamModal', {})
 }
 

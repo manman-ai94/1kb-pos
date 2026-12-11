@@ -23,6 +23,11 @@ public class BarCommissionRuleDO extends BaseDO {
     private Long id;
     /** 全店统一比例，万分之几：500 就是 5% */
     private Integer rateBp;
+    /**
+     * 0.6.4 会员充值的提成比例，万分之几：500 就是 5%（数据库默认 500，老规则也是）。只按充值的本金算，赠送的不算；
+     * 记在业绩归属员工头上，撤回的原样冲掉。保存规则时不传就照上一版的
+     */
+    private Integer topupRateBp;
     /** 指定酒款每卖一份提多少。在这里的酒款不再按比例算 */
     @TableField(typeHandler = JacksonTypeHandler.class)
     private List<Fixed> products;

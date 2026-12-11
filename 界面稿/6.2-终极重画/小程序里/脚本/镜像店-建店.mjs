@@ -64,6 +64,8 @@ const sp = (o) => [{ group: '做法', option: o }]
 const setId = await addGroupon(A, { platform: 1, type: 1, name: '双人微醺特调套餐', price: 12800, contents: [{ qty: 2, productIds: [P.gt] }] })
 // 提成：全店 8%，麦卡伦每瓶固定 ¥80
 await post(A, '/bar/perf/rule-save', { rateBp: 800, products: [{ productId: P.mac, amount: 8000 }] }, '提成规则')
+// 新规则存下去以后过一两秒才生效（后端故意留的：保证保存之前结清的单还按旧规则算）。脚本跑得快，不等的话头几张单在生效之前就结清了、没有提成
+await new Promise((r) => setTimeout(r, 3000))
 
 // ---- 员工：阿杰、林夕、小陈 ----
 const all = { canVoid: true, canGift: true, canRefund: true, canShift: true, discountFloor: 80 }
@@ -71,6 +73,9 @@ const jie = await addStaff(A, '阿杰', all)
 const xi = await addStaff(A, '林夕', all)
 // 小陈是外场：岗位上关了"经手现金和挂账"（6.3 现金隔离：他点开桌子只有加单和让客人扫码，没有收银）
 const chen = await addStaff(A, '小陈', { canCash: false })
+// 0.6.4 销售业绩排行要看一屏七个人：再加四位今晚各有一小单的同事
+const more = {}
+for (const n of ['周周', '大刘', '小雨', '阿凯']) more[n] = await addStaff(A, n, all)
 const staffId = {}
 ;(await get(A, '/bar/order/staff-options')).forEach((s) => { staffId[s.name] = s.id })
 
@@ -97,6 +102,28 @@ const itemsOf = async (orderId) => (await get(A, '/bar/order/get', { id: orderId
   const id = await open(jie, 'T1', 2, { staffId: staffId['阿杰'] })
   await place(jie, id, [{ productId: P.god, quantity: 2, specs: sp('老冰球') }])
   await scan(jie, id, 2, 19600, true)
+}
+// ---- 0.6.4 销售业绩排行的数据 ----
+// 阿杰在 A2 有一张七样东西的单（其中一杯是送的），这一桌的客人陈总还当场充了 ¥1,200 的卡（业绩算阿杰、记在 A2 桌名下）
+{
+  const id = await open(jie, 'A2', 4, { staffId: staffId['阿杰'] })
+  await place(jie, id, [{ productId: P.mac, quantity: 1, specs: sp('纯饮+老冰') }, { productId: P.neg, quantity: 2, specs: sp('老冰球') }, { productId: P.god, quantity: 1, specs: sp('老冰球') },
+    { productId: P.gt, quantity: 1, specs: sp('标准冰') }, { productId: P.fries, quantity: 1, specs: sp('后上') }, { productId: P.fizz, quantity: 1, specs: sp('微甜') }])
+  const it = (await itemsOf(id)).find((i) => i.productId === P.fizz)
+  await post(jie, '/bar/order/gift-item', { itemId: it.id, quantity: 1, reason: '熟客招待', requestId: rid() }, 'A2 赠酒')
+  await post(A, '/bar/member/topup', { phone: '13900008842', name: '陈总', principal: 120000, gift: 10000, payMethod: 1, staffId: staffId['阿杰'], tableNo: 'A2', requestId: rid() }, '陈总在 A2 充卡')
+  const due = (await get(jie, '/bar/pay/info', { orderId: id })).remaining
+  await scan(jie, id, 1, due, true)
+}
+// 另外四位同事各结了一小单（都在 A2 上开、结清就清台）
+for (const [n, items, method] of [['周周', [{ productId: P.neg, quantity: 2, specs: sp('老冰球') }], 1], ['大刘', [{ productId: P.gt, quantity: 2, specs: sp('标准冰') }], 2],
+  ['小雨', [{ productId: P.fizz, quantity: 2, specs: sp('微甜') }], 1], ['阿凯', [{ productId: P.god, quantity: 1, specs: sp('老冰球') }], 3], ['小陈', [{ productId: P.gt, quantity: 1, specs: sp('标准冰') }], 1]]) {
+  more['小陈'] = chen // 小陈不能经手现金，走收款码
+  const id = await open(more[n], 'A2', 2, { staffId: staffId[n] })
+  await place(more[n], id, items)
+  const due = (await get(more[n], '/bar/pay/info', { orderId: id })).remaining
+  if (method === 3) await post(more[n], '/bar/pay/pay', { orderId: id, method: 3, amount: due, clearTable: true, requestId: rid() }, n + ' 收现金')
+  else await scan(more[n], id, method, due, true)
 }
 // ---- 签单：V1 陈股东 ¥1,180（麦卡伦减免 100）、A2 王总（协议）¥680（十杯白桃乌龙费兹），签完清台 ----
 for (const [no, signer, note, items, reduce] of [
@@ -144,7 +171,8 @@ await open(jie, 'B1', 2, { staffId: staffId['阿杰'] })
 await open(chen, 'T1', 2, { staffId: staffId['小陈'] })
 await ok(await call('POST', '/bar/guest/order', { body: { t: T.T1.qrToken, items: [{ productId: P.god, quantity: 2, specs: sp('老冰球') }, { productId: P.fizz, quantity: 1, specs: sp('微甜') }], requestId: rid() } }), 'T1 客人扫码点单')
 // 0.6.0（6.3）会员储值：林先生今天充了 ¥2,000（微信），A1 这一桌先从卡里扣了 ¥420（看板上"今日充值""会员消费"那两个数）
-await post(A, '/bar/member/topup', { phone: '13800138842', name: '林先生', principal: 200000, gift: 0, payMethod: 1, requestId: rid() }, '林先生充值')
+// 0.6.4：这一笔是无桌散充，业绩算林夕（排行里归在她的"吧台"那一条）
+await post(A, '/bar/member/topup', { phone: '13800138842', name: '林先生', principal: 200000, gift: 0, payMethod: 1, staffId: staffId['林夕'], requestId: rid() }, '林先生充值')
 {
   const card = await get(A, '/bar/member/find', { phone: '13800138842' })
   await post(A, '/bar/member/pay', { orderId: a1, cardId: card.id, amount: 42000, requestId: rid() }, 'A1 扣卡 420')

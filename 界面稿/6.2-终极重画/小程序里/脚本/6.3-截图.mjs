@@ -18,8 +18,8 @@ await t.tap('.k63-range-pill', '昨日'); await sleep(2200); await S('02-看板-
 await t.tap('.k63-range-pill', '本周'); await sleep(2200); await S('03-看板-本周')
 await t.tap('.k63-range-pill', '今日'); await sleep(1800)
 await t.tap('.k63-hero-btn'); await sleep(600); await S('04-营业额与实收对账'); await t.close()
-await t.tap('.k63-team-card'); await sleep(600); await S('05-营销业绩'); await t.close()
-await t.tap('.k63-risk-strip'); await sleep(900); await S('06-存酒唤醒-3天内')
+await t.tap('.k63-split-right'); await sleep(900); await S('05-营销业绩'); await t.close()
+await t.tap('.k63-split-left'); await sleep(900); await S('06-存酒唤醒-3天内')
 await t.tap('.k63-wake-tab', '已过期'); await sleep(500); await S('07-存酒唤醒-已过期')
 const rows = await t.all('.k63-wake-row')
 if (rows[0]) { await t.mp.send('Element.tap', { elementId: rows[0].e.elementId, pageId: t.page().pageId }); await sleep(900); await S('08-存酒唤醒-单客详情') }

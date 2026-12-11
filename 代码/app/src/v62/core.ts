@@ -171,6 +171,16 @@ export const state = reactive({
     { item: '烟熏教父 ×2', table: 'T1', staff: '阿杰', time: '22:15', rule: '8% · 已入账', earn: 16 }
   ],
 
+  // 0.6.4 母本的预订演示数据（销售业绩排行里"今日总订台"、每人"订 N 桌"数的就是它）
+  reservations: [
+    { id: 'r1', table: 'A4', name: '陈小姐', guests: 4, dateLabel: '今晚', time: '23:30', staff: '阿杰', deposit: 200, overdue: false },
+    { id: 'r4', table: 'V2', name: '周总', guests: 6, dateLabel: '今晚', time: '21:30', staff: '阿杰', deposit: 500, overdue: false },
+    { id: 'r5', table: 'V1', name: '李小姐', guests: 5, dateLabel: '今晚', time: '22:00', staff: '林夕', deposit: 300, overdue: false },
+    { id: 'r6', table: 'T4', name: '王先生', guests: 3, dateLabel: '今晚', time: '21:15', staff: '小陈', deposit: 0, overdue: false },
+    { id: 'r7', table: 'A6', name: '吴女士', guests: 4, dateLabel: '今晚', time: '22:10', staff: '周周', deposit: 0, overdue: false },
+    { id: 'r2', table: 'V1', name: '赵总', guests: 6, dateLabel: '明晚 12-11', time: '21:00', staff: '林夕', deposit: 500, overdue: false },
+    { id: 'r3', table: 'A2', name: '许先生', guests: 3, dateLabel: '昨晚 12-09 (已过期)', time: '22:00', staff: '小陈', deposit: 100, overdue: true }
+  ],
   liveEvents: [
     { id: 'ev1', kind: 'qr_known', table: 'A1', itemUid: 'i2', title: 'A1 扫码加单 ¥88 · 吧台已出单', sub: '桂花尼格罗尼 ×1 · 提成 +¥7 归阿杰', cta: '查看' },
     { id: 'ev2', kind: 'runner', table: 'A1', lockerSlot: 'A01', title: 'A1 申请取存酒 · A01 麦卡伦', sub: '林先生（尾号 8842 · 余 6 成）', cta: '我来取' }

@@ -50,6 +50,9 @@ def conv_rule(rule, root_vars):
     if sel in (':root', 'html', 'body') or sel.startswith((':root', '*', 'html', 'body', '::')):
         if sel.startswith(':root'): root_vars.append(body)
         return ''
+    # 母本按机型分档的规则写成 .phone-frame.dev-narrow / .dev-compact / .dev-tall ……：小程序里"手机框"就是 Shell.vue 里那一层，
+    # 档位的类挂在它身上，所以把 .phone-frame.dev-xxx 换成 .dev-xxx；光是 .phone-frame 自己的规则（母本预览用的外框）不要
+    sel = re.sub(r'\.phone-frame(?=\.dev-)', '', sel)
     if '::-webkit-scrollbar' in sel or '.phone-frame' in sel: return ''
     # 只要一条条的类：Tailwind 开头那段给标签清零的（h1、a、button、[type=...] 这些）小程序不认，不要
     if any(not x.strip().startswith('.') for x in sel.split(',')): return ''
@@ -84,16 +87,17 @@ def classes_in_page(html):
 # 真机调校：母本的数在真手机（三星 S25 的 AMOLED 屏）上红雾看不出来、看板一屏装不下前三名。
 # 老板和 Gemini 2026-12-11 定的数写在这里，排在母本规则后面盖住它们；重新生成不会丢。要改只改这一段。
 TUNING = '''
-/* ---- 0.6.2 真机调校（盖住上面母本的数；在 make_v63_css.py 的 TUNING 里改） ---- */
-.v62 .vapor-horizon{height: 320px; background: radial-gradient(ellipse 95% 65% at 50% -2%, rgba(196, 37, 61, 0.34) 0%, rgba(196, 37, 61, 0.12) 42%, transparent 76%);}
-.v62 .k63-side-glow-left{top: 24%; left: -95px; width: 210px; height: 420px; background: radial-gradient(ellipse at center, rgba(196, 37, 61, 0.26) 0%, rgba(196, 37, 61, 0.09) 46%, transparent 74%);}
-.v62 .k63-side-glow-right{top: 48%; right: -95px; width: 210px; height: 420px; background: radial-gradient(ellipse at center, rgba(196, 37, 61, 0.24) 0%, rgba(196, 37, 61, 0.08) 46%, transparent 74%);}
-.v62 .k63-ch-card{margin-top: 9px; background: radial-gradient(ellipse 55% 80% at 12% 0%, rgba(244, 246, 250, 0.065), transparent 65%), radial-gradient(ellipse 45% 70% at 92% 100%, rgba(196, 37, 61, 0.075), transparent 65%), linear-gradient(180deg, rgba(22, 23, 31, 0.84) 0%, rgba(12, 12, 18, 0.90) 100%);}
-.v62 .k63-pulse-card{padding: 11px 14px 9px; margin-bottom: 8px; background: radial-gradient(ellipse 60% 80% at 92% 38%, rgba(196, 37, 61, 0.11), transparent 70%), linear-gradient(180deg, rgba(21, 20, 27, 0.86) 0%, rgba(11, 11, 16, 0.90) 100%);}
-.v62 .k63-team-card{background: radial-gradient(ellipse 46% 120% at 10% 24%, rgba(196, 37, 61, 0.13), transparent 72%), linear-gradient(180deg, rgba(21, 21, 28, 0.84) 0%, rgba(12, 12, 17, 0.90) 100%);}
-.v62 .k63-hero{margin-bottom: 9px;}
-.v62 .k63-canvas-wrap{height: 102px;}
-.v62 .k63-risk-strip{margin-bottom: 8px;}
+/* ---- 真机调校（盖住上面母本的数；在 make_v63_css.py 的 TUNING 里改） ---- */
+/* 0.6.2 调的红雾、卡片透明度、看板收紧，0.6.4 的母本已经自己带上了，这里不再重复（重复了反而会盖住母本按机型分档的数） */
+/* 0.6.4 矮屏（iPhone SE 667 高）：母本给脉搏卡的最小高度（182）比它里面的东西还矮，卡被压扁、最下面那行字让底卡盖住。
+   改成不许压到内容以下（flex-basis 按内容、不收缩），有富余照样伸展；矮屏放不下就整页滚 */
+.v62 .k63-pulse-card{flex: 1 0 auto;}
+/* 0.6.4 长屏（高 850 以上，iPhone Pro Max 932）：母本给脉搏卡封顶 265，再长的屏在它和底卡之间会空出一截。长屏把封顶放到 340 */
+.v62 .dev-tall .k63-pulse-card{max-height: 340px;}
+/* 0.6.4 全面屏底部安全区：底部导航、底部抽屉、自带按钮栏的面板，底下最少留 12，再让出 Home 横条 / 手势条 */
+.v62 .k64-nav-pad{padding-bottom: max(12px, env(safe-area-inset-bottom));}
+.v62 .k64-safe-b{padding-bottom: max(16px, calc(env(safe-area-inset-bottom) + 6px));}
+.v62 .sheet-up.pb-7, .v62 .sheet-up.pb-6{padding-bottom: max(28px, calc(env(safe-area-inset-bottom) + 14px));}
 /* 数字字体：Outfit 里只有数字、字母和几个符号，别的字（中文）落到后面的系统字体 */
 .v62 .font-mono-num, .v62 .font-display{font-family: "Outfit", -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Microsoft YaHei", sans-serif;}
 '''
@@ -114,6 +118,8 @@ def tailwind_rule(w):
         sides = {'': ['padding'], 'x': ['padding-left', 'padding-right'], 'y': ['padding-top', 'padding-bottom'], 't': ['padding-top'], 'b': ['padding-bottom'], 'l': ['padding-left'], 'r': ['padding-right']}[m.group(1)]
         return ';'.join('%s:%s' % (k, v) for k in sides)
     if w == 'tracking-tight': return 'letter-spacing:-0.025em'
+    m = re.match(r'^min-w-\[(\d+(?:\.\d+)?)px\]$', w)
+    if m: return 'min-width:%spx' % m.group(1)
     return ''
 
 def build():
@@ -136,7 +142,8 @@ def build():
     # 母本的本地 Tailwind 那一段漏编了它们。0.6.0 照母本出成空规则，结果续期四个按钮竖着排；
     # Gemini 0.6.1 定的：一律按 Tailwind 的标准写法补成真的样式，不许出空规则；补不出来的直接报错，不生成。
     made = classes_in_css(have + '\n'.join(out))
-    missing = sorted(w for w in classes_in_page(html) if safe(w) not in made)
+    # hover: 开头的是鼠标悬停才有的样子，手机上没有悬停，模板里不写这些类，这里也不出
+    missing = sorted(w for w in classes_in_page(html) if safe(w) not in made and not w.startswith('hover:'))
     fill, bad = [], []
     for w in missing:
         body = tailwind_rule(w)

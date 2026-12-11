@@ -187,6 +187,16 @@ public class BarReservationService {
         });
     }
 
+    /**
+     * 0.6.4 一段日子里（两头都含）订的台：按预订的是哪一天算，退了定金释台的不算（还锁着的、到店开台的、爽约没收的都算）。
+     * 销售业绩排行上"订了几桌"用，按预订上的负责员工数
+     */
+    public List<BarReservationDO> bookedOf(LocalDate from, LocalDate to) {
+        return reservationMapper.selectList(new LambdaQueryWrapperX<BarReservationDO>()
+                .ge(BarReservationDO::getReserveDate, from).le(BarReservationDO::getReserveDate, to)
+                .ne(BarReservationDO::getStatus, BarReservationDO.STATUS_REFUNDED));
+    }
+
     /** 某个营业日里处理掉的预订（退定金的、没收的），风控日志用。按处理的时间落在这一天的 6 点到第二天 6 点算 */
     public List<BarReservationDO> canceledOn(LocalDate day) {
         LocalDateTime from = day.atTime(BarBizDayService.CUT_HOUR, 0);

@@ -66,6 +66,8 @@ export async function enterLive() {
     shopName: me.shopName, roleLabel: me.owner ? '店主' : '当班店员',
     // 6.3 现金隔离：这个人能不能经手现金（岗位上的 can_cash；老后端不回这一项时当能）
     canCash: (me.perms as any).canCash !== false,
+    teamRank: null,
+    reservations: [], // 演示数据里现在带着母本的预订了：真数据进来前先清掉
     // 0.6.1 会员储值：这家店开没开通（没开通的，更多页不出入口、结账页不出"会员卡"）
     memberOn: me.modules.includes('member'),
     // 6.3 看板：对比基线默认看上周同一天；存酒唤醒的名单等取到了再填（不清的话会看到演示店的客人）
@@ -577,6 +579,28 @@ async function afterMoney(tid: string, label: string, amount: number) {
     showToast(`已落库实收 ${label} ${fmt(amount)}`)
   }
 }
+// ---------- 0.6.4 销售业绩排行：打开"完整排行"时向后端取这一段的排行和每人每桌的明细 ----------
+let rankSeq = 0
+export async function loadTeamRank() {
+  const key = state.bossRange
+  const seq = ++rankSeq
+  const r = await Api.getTeamRank(key === 'week' || key === 'month' ? key : 'today', key === 'yesterday' ? { back: 1 } : {})
+  if (seq !== rankSeq || state.bossRange !== key) return
+  ;(state as any).teamRank = {
+    key, bookedTables: r.bookedTables || 0,
+    staff: (r.staff || []).map((p) => ({
+      name: p.name, short: String(p.name || '').slice(-1), amt: yuan(p.amount), salesAmt: yuan(p.salesAmount), orders: p.orderCount || 0,
+      topupAmt: yuan(p.topupAmount), books: p.bookedTables || 0,
+      bills: (p.bills || []).map((b) => ({
+        kind: b.kind, table: b.tableNo, time: b.at ? hhmm(b.at) : '', pay: b.payText || '', qr: !!b.selfOrder,
+        amt: yuan(b.amount), salesAmt: yuan(b.salesAmount), topupAmt: yuan(b.topupAmount), cardPaid: yuan(b.cardPaid), diffNote: b.note || '', comm: yuan(b.commission || 0),
+        // 每行写的是折前的价（后端的 salesAmount；充卡那一行就是充的本金）；扣卡消费那一条写这一样扣了多少卡。提成：没有"看账和提成"权限的人后端回空，当 0
+        items: (b.items || []).map((i: any) => ({ name: i.name, qty: i.quantity, price: yuan(i.tag === '赠' ? 0 : b.kind === 'member_spend' ? (i.cardPaid != null ? i.cardPaid : i.salesAmount) : (i.salesAmount != null ? i.salesAmount : i.amount)), /* 送的那一行照母本写 ¥0 */ comm: yuan(i.commission || 0), isTopup: !!i.topup, tag: i.tag || '' })),
+      })),
+    })),
+  }
+}
+
 // ---------- 0.6.1 会员储值（界面在 overlays/MemberSheet.vue、logic/member63.ts）----------
 const cardOf = (c: any) => ({ id: c.id, phone: c.phone, name: c.name || '', principal: yuan(c.principalBalance), gift: yuan(c.giftBalance), balance: yuan(c.balance), totalTopup: yuan(c.totalTopup) })
 export function memberReady() {
@@ -596,13 +620,15 @@ export async function memberSearch(q: string) {
   try { return (await Api.getMemberCards(q)).filter((c) => c.status === 0 || c.status == null).map(cardOf) } catch (e) { fail(e); return [] }
 }
 const topupRid = ridKeeper()
-export async function memberTopupNow(f: { phone: string; name: string; principal: number; gift: number; method: string }) {
+export async function memberTopupNow(f: { phone: string; name: string; principal: number; gift: number; method: string; staff?: string; table?: string }) {
   if (live.busy) return null
   if (!/^1\d{10}$/.test(f.phone)) { showToast('请填完整的 11 位手机号', true); return null }
   if (!(f.principal >= 1)) { showToast('充值金额至少 1 元', true); return null }
   live.busy = true
   try {
-    await Api.memberTopup({ phone: f.phone, name: f.name || undefined, principal: fen(f.principal), gift: f.gift > 0 ? fen(f.gift) : undefined, payMethod: METHOD[f.method], requestId: topupRid.get() })
+    await Api.memberTopup({ phone: f.phone, name: f.name || undefined, principal: fen(f.principal), gift: f.gift > 0 ? fen(f.gift) : undefined, payMethod: METHOD[f.method],
+      // 0.6.4：充值算业绩。算给谁（选的那位员工，没选是操作的人）、在哪一桌充的（没有就是无桌散充）
+      staffId: (f.staff && K.staffByName[f.staff]) || undefined, tableNo: f.table || undefined, requestId: topupRid.get() })
     topupRid.done()
     const c = await Api.findMemberCard(f.phone)
     if (state.role === 'boss') refreshBoard().catch(() => {})

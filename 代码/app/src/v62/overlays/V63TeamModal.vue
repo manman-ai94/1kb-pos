@@ -1,45 +1,118 @@
 <script setup lang="ts">
 // 小程序里组件外面会多一层壳，弹性排法传不进去；virtualHost 让这一层不存在（跟网页版一样）
 defineOptions({ options: { virtualHost: true } })
-// 6.3 营销业绩明细弹层：照母本 openV63TeamModal() 里拼的那一段原样搬的。
+// 0.6.4 销售业绩排行弹层：照母本 openV63TeamModal() 里拼的那一段原样搬的。
+// 一屏七个人、多了往下滚；顶上三格总览（实收业绩 | 销售业绩 | 总订台）；点一个人在原地展开他每一桌的明细（V63RankExpanded.vue）。
+// 数从哪来：演示数据是母本的原数；真数据是后端 /bar/work/team-rank 现查的（live.ts 的 loadTeamRank 放进 state.teamRank）。
 import { computed } from 'vue'
 import { fmt, closeOverlay } from '../core'
 import { live } from '../live'
-import { v63Data, v63Label, v63Team } from '../logic/board63'
+import { v63Data, v63Label, v63ComputeTeam, v63BookedTotal, v63BookedOf, v63RankUi, toggleV63RankStaff } from '../logic/board63'
+import V63RankExpanded from './V63RankExpanded.vue'
 
 const d = computed<any>(() => v63Data())
 const label = computed(() => v63Label(d.value))
-const teamSorted = computed<any[]>(() => [...v63Team(d.value)].sort((a: any, b: any) => b.amt - a.amt))
-const total = computed(() => Math.max(teamSorted.value.reduce((s: number, p: any) => s + p.amt, 0), 1))
+const teamSorted = computed<any[]>(() => v63ComputeTeam(d.value))
+const totalAmt = computed(() => teamSorted.value.reduce((s: number, p: any) => s + p.amt, 0))
+const totalSales = computed(() => teamSorted.value.reduce((s: number, p: any) => s + p.salesAmt, 0))
+const maxAmt = computed(() => Math.max((teamSorted.value[0] && teamSorted.value[0].amt) || 0, 1))
+const champ = computed<any>(() => teamSorted.value[0])
+const rest = computed<any[]>(() => teamSorted.value.slice(1))
+const booked = computed(() => v63BookedTotal())
+const open = (p: any) => v63RankUi().expandedStaff === p.name
+const rankTxt = (rank: number) => (rank <= 3 ? String(rank) : String(rank).padStart(2, '0'))
+const barW = (p: any) => Math.max(8, Math.round((p.amt / maxAmt.value) * 100))
 </script>
 
 <template>
   <view class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
     <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @click="closeOverlay()"></view>
-    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3">
-      <view class="flex items-center justify-between">
+    <view class="relative sheet-up rounded-t-[28px] k63-tm-sheet p-5 pt-3 pb-6" data-qa="team-sheet">
+      <view class="k63-tm-handle" @click="closeOverlay()"></view>
+      <view class="flex items-start justify-between gap-2 shrink-0">
         <view>
-          <view class="text-sm font-semibold text-[#F4F6FA]">{{ label }}营销业绩明细</view>
-          <view class="text-[11px] text-[#9298AA] mt-0.5">客人扫码单 100% 归属负责桌台员工（空台认领即归属）</view>
+          <view class="text-[15px] font-semibold text-[#F4F6FA]">{{ label }}销售业绩排行</view>
+          <view class="text-[10.5px] text-[#8E95A8] mt-0.5">充卡计业绩 · 扣卡消费不计</view>
         </view>
-        <view class="w-8 h-8 rounded-full btn-dark text-xs flex items-center justify-center" data-qa="team-close" @click="closeOverlay()">✕</view>
+        <view class="w-8 h-8 rounded-full btn-dark text-xs shrink-0 flex items-center justify-center" data-qa="team-close" @click="closeOverlay()">✕</view>
       </view>
-      <view class="space-y-2">
-        <view v-for="(p, idx) in teamSorted" :key="idx" class="p-3 rounded-2xl card-metal space-y-2">
-          <view class="flex items-center justify-between text-xs">
-            <view class="flex items-center gap-2">
-              <text class="font-mono-num text-[11px] text-[#63697B]">0{{ idx + 1 }}</text>
-              <text class="text-[#F4F6FA] font-medium">{{ p.name }}</text>
-              <view v-if="idx === 0" class="k63-lead-pill">领跑</view>
-              <text class="font-mono-num text-[11px] text-[#9298AA]">{{ p.orders }}单</text>
+
+      <view class="k63-tm-summary">
+        <view class="k63-tm-sum-cell">
+          <text class="k63-tm-sum-k">实收业绩</text>
+          <text class="k63-tm-sum-v font-mono-num">{{ fmt(totalAmt) }}</text>
+        </view>
+        <view class="k63-tm-sum-cell k63-tm-sum-sep">
+          <text class="k63-tm-sum-k">销售业绩</text>
+          <text class="k63-tm-sum-v font-mono-num" style="color:#CFD6E6;">{{ fmt(totalSales) }}</text>
+        </view>
+        <view class="k63-tm-sum-cell k63-tm-sum-sep">
+          <text class="k63-tm-sum-k">{{ label }}总订台</text>
+          <text class="k63-tm-sum-v font-mono-num" style="color:#D7C2FF;">{{ booked }} 桌</text>
+        </view>
+      </view>
+
+      <view class="k63-tm-body-wrap">
+        <view class="k63-tm-body no-scrollbar" style="-webkit-overflow-scrolling:touch;">
+          <view style="padding-bottom:14px;">
+            <view v-if="champ" class="k63-tm-champ cursor-pointer" :data-qa="'rank-row-0'" @click="toggleV63RankStaff(champ.name)">
+              <view class="flex items-center justify-between gap-2">
+                <view class="flex items-center gap-2.5 min-w-0">
+                  <view class="k63-av k63-av-1" style="width:34px;height:34px;font-size:13px;">{{ champ.short || String(champ.name).slice(-1) }}<view class="k63-av-1-dot"></view></view>
+                  <view class="min-w-0">
+                    <view class="flex items-center gap-1.5">
+                      <text class="k63-medal-1 font-mono-num">NO.1</text>
+                      <text class="text-[15px] font-semibold text-white">{{ champ.name }}</text>
+                      <text v-if="v63BookedOf(champ)" class="k63-tm-book-pill font-mono-num">订{{ v63BookedOf(champ) }}桌</text>
+                    </view>
+                    <view class="font-mono-num text-[10.5px] text-[#8E95A8] mt-0.5">{{ champ.orders }}笔{{ champ.topupAmt ? ' · 含充卡 ' + fmt(champ.topupAmt) : '' }}</view>
+                  </view>
+                </view>
+                <view class="flex items-center shrink-0">
+                  <view class="text-right">
+                    <view class="k63-tm-champ-amt font-mono-num">{{ fmt(champ.amt) }}</view>
+                    <view class="font-mono-num text-[10px] text-[#8E95A8] mt-0.5">销售 {{ fmt(champ.salesAmt) }}</view>
+                  </view>
+                  <view class="k63-tm-chev-btn" :class="open(champ) ? 'k63-tm-chev-btn-open' : ''"><view class="k63-tm-chev-ico"></view></view>
+                </view>
+              </view>
+              <view class="k63-tm-champ-bar">
+                <view class="h-full rounded-full k63-ratio-s1" style="width:100%"></view>
+              </view>
+              <V63RankExpanded v-if="open(champ)" :p="champ" />
             </view>
-            <text class="font-mono-num text-sm font-medium text-[#F4F6FA]">{{ fmt(p.amt) }}</text>
-          </view>
-          <view class="h-[2.5px] rounded-full bg-white/[0.06] overflow-hidden">
-            <view class="h-full rounded-full" :class="idx === 0 ? 'k63-ratio-s1' : 'k63-ratio-s2'" :style="`width:${Math.round((p.amt / total) * 100)}%`"></view>
+            <view v-else class="py-10 text-center text-xs text-[#63697B]">暂无业绩记录</view>
+
+            <view v-if="rest.length" class="k63-tm-list">
+              <view v-for="(p, i) in rest" :key="p.name" class="k63-tm-row cursor-pointer" style="display:block;" :data-qa="'rank-row-' + (i + 1)" @click="toggleV63RankStaff(p.name)">
+                <view class="flex items-center justify-between gap-2">
+                  <view class="flex items-center gap-2.5 min-w-0 flex-1">
+                    <text class="k63-tm-rank-idx font-mono-num" :class="i === 0 ? 'k63-tm-rank-2' : i === 1 ? 'k63-tm-rank-3' : ''">{{ rankTxt(i + 2) }}</text>
+                    <view class="min-w-0 flex-1">
+                      <view class="flex items-center gap-1.5">
+                        <text class="text-[13.5px] font-medium text-[#EEF1F7] truncate">{{ p.name }}</text>
+                        <text class="font-mono-num text-[10.5px] text-[#7D8498] shrink-0">{{ p.orders }}笔</text>
+                        <text v-if="v63BookedOf(p)" class="k63-tm-book-pill font-mono-num">订{{ v63BookedOf(p) }}桌</text>
+                      </view>
+                      <view class="k63-tm-bar-bg">
+                        <view :class="i < 2 ? 'k63-tm-bar-2' : 'k63-tm-bar-n'" :style="'width:' + barW(p) + '%'"></view>
+                      </view>
+                    </view>
+                  </view>
+                  <view class="flex items-center shrink-0 ml-2">
+                    <view class="text-right">
+                      <view class="font-mono-num text-[14.5px] font-medium text-[#F4F6FA]">{{ fmt(p.amt) }}</view>
+                      <view class="font-mono-num text-[10px] text-[#7D8498]">销售 {{ fmt(p.salesAmt) }}</view>
+                    </view>
+                    <view class="k63-tm-chev-btn" :class="open(p) ? 'k63-tm-chev-btn-open' : ''"><view class="k63-tm-chev-ico"></view></view>
+                  </view>
+                </view>
+                <V63RankExpanded v-if="open(p)" :p="p" />
+              </view>
+            </view>
           </view>
         </view>
-        <view v-if="live.on && !teamSorted.length" class="py-6 text-center text-xs text-[#63697B]">这一段还没有业绩</view>
+        <view class="k63-tm-scroll-fade"></view>
       </view>
     </view>
   </view>

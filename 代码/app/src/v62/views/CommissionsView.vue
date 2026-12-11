@@ -13,7 +13,7 @@ import { live as liveMode } from '../live'
 
 <template>
   <view class="flex-1 flex flex-col overflow-hidden fade-in">
-    <view class="px-5 pt-1 pb-3 pr-28 flex items-center gap-2 border-b border-white/[0.07]">
+    <view class="px-5 pt-1 pb-3  flex items-center gap-2 border-b border-white/[0.07]" style="padding-right:var(--cap-right, 112px)">
       <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center" @click="state.subScreen = null">‹</view>
       <view><view class="text-sm font-semibold">本班提成明细 · {{ fmt(total) }}</view><view class="text-[10px] text-[#8E93A4]">含结账入账、扫码归属与退款扣回</view></view>
     </view>

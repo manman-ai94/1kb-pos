@@ -2,12 +2,16 @@ package cn.iocoder.yudao.module.bar.service;
 
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarPaymentDO;
 
+import cn.iocoder.yudao.module.bar.service.BarBizDayService.DateRange;
+
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
 
 /**
- * 核心（收款、退款、交班）留给会员储值的三个接缝（0.6.0）。核心不认识会员卡：用到的时候才去找实现（BarMemberService），
+ * 核心（收款、退款、交班）留给会员储值的三个接缝（0.6.0）；0.6.4 多两个只读的：充值算谁的业绩（topupPerfOf、topupPerfOfShift）。核心不认识会员卡：用到的时候才去找实现（BarMemberService），
  * 启动时不接好，核心和模块之间不会绕成一个圈；没有实现（或者没开通）时，方式 5 的收款根本进不来。
- * 三个方法都在调用方的事务里、单子已经锁住以后调，只写数据库。
+ * 前三个方法都在调用方的事务里、单子已经锁住以后调，只写数据库。
  */
 public interface BarMemberHook {
 
@@ -19,4 +23,30 @@ public interface BarMemberHook {
 
     /** 这一班收的现金充值（撤回的减掉），单位：分。算进交班单的应有现金 */
     int cashTopupOfShift(Long shiftId);
+
+    /**
+     * 0.6.4 一段营业日里（两头都含）的充值和撤回，按先后。充值的本金算业绩归属员工的业绩（撤回的冲减），
+     * 工作台（BarStatsService）、提成表（BarPerfService）、销售业绩排行（BarTeamRankService）都从这里取，是同一批
+     */
+    List<TopupPerf> topupPerfOf(DateRange range);
+
+    /** 0.6.4 某一班里的充值和撤回，按先后 */
+    List<TopupPerf> topupPerfOfShift(Long shiftId);
+
+    /**
+     * 算业绩用的一笔充值或者撤回。金额单位是分。
+     * staffId：业绩归属员工（撤回的是原来那一笔充值的归属员工）；principal：本金，充值是正、撤回是负（赠送的不算业绩，不在这里）；
+     * undo：这一条是撤回；refTxnId：撤回的是哪一笔充值；undone：这一笔充值后来被撤回了；
+     * at：这一条发生的时间；ruleAt：提成按哪一刻的规则算（充值就是 at，撤回是原来那一笔充值的时间：当初给过多少就冲多少）；
+     * tableNo：在哪一桌充的，无桌散充是空；payMethod：钱怎么收的（1 微信 2 支付宝 3 现金）；cardName、phoneTail：会员的称呼、手机尾号
+     */
+    record TopupPerf(Long txnId, Long staffId, int principal, boolean undo, Long refTxnId, boolean undone, LocalDateTime at,
+                     LocalDateTime ruleAt, LocalDate bizDate, Long shiftId, String tableNo, Integer payMethod,
+                     String cardName, String phoneTail) {
+
+        /** 笔数上的正负：充值 +1，撤回 −1 */
+        public int sign() {
+            return undo ? -1 : 1;
+        }
+    }
 }

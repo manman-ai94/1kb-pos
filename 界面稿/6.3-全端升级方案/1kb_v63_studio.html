@@ -144,52 +144,91 @@
       radial-gradient(circle at 50% 0%, #170B10 0%, #07070B 45%, #040406 100%) !important;
   }
   .phone-frame {
-    width: 393px !important;
-    height: 852px !important;
+    width: var(--dev-w, 393px) !important;
+    height: var(--dev-h, 852px) !important;
     max-height: calc(100vh - 76px) !important;
-    border-radius: 46px !important;
+    border-radius: var(--dev-radius, 46px) !important;
+    transition: width 0.22s ease, height 0.22s ease, border-radius 0.22s ease;
+  }
+  .vapor-horizon {
+    height: 320px !important;
+    background: radial-gradient(ellipse 95% 65% at 50% -2%, rgba(196, 37, 61, 0.34) 0%, rgba(196, 37, 61, 0.12) 42%, transparent 76%) !important;
   }
   .k63-side-glow-left {
-    position: absolute; top: 290px; left: -135px; width: 220px; height: 360px;
-    background: radial-gradient(ellipse at center, rgba(196, 37, 61, 0.16) 0%, rgba(196, 37, 61, 0.045) 46%, transparent 72%);
+    position: absolute; top: 24%; left: -95px; width: 210px; height: 420px;
+    background: radial-gradient(ellipse at center, rgba(196, 37, 61, 0.26) 0%, rgba(196, 37, 61, 0.09) 46%, transparent 74%);
     pointer-events: none; z-index: 0;
   }
   .k63-side-glow-right {
-    position: absolute; top: 390px; right: -135px; width: 220px; height: 360px;
-    background: radial-gradient(ellipse at center, rgba(196, 37, 61, 0.15) 0%, rgba(196, 37, 61, 0.04) 46%, transparent 72%);
+    position: absolute; top: 48%; right: -95px; width: 210px; height: 420px;
+    background: radial-gradient(ellipse at center, rgba(196, 37, 61, 0.24) 0%, rgba(196, 37, 61, 0.08) 46%, transparent 74%);
     pointer-events: none; z-index: 0;
   }
 
-  /* 6.3 Boss Dashboard (MAP: v62/views/BossDashboard.vue) - Liberated Luxury Breathing Space */
-  .k63-board { flex: 1; overflow-y: auto; padding: 2px 20px 14px; }
-  .k63-hero { margin-bottom: 13px; }
-  .k63-top-row { display: flex; align-items: center; height: 28px; padding-right: 102px; }
+  /* 6.3 Boss Dashboard (MAP: v62/views/BossDashboard.vue) - Adaptive Multi-Device & Unified Bottom Hub */
+  .k63-board { flex: 1; overflow-y: auto; padding: 4px var(--k63-px, 20px) 10px; display: flex; flex-direction: column; }
+  .k63-board-foot { margin-top: auto; padding-top: 0; flex-shrink: 0; }
+  .k63-hero { margin-bottom: 11px; flex-shrink: 0; }
+  .k63-top-row { display: flex; align-items: center; height: var(--cap-h, 28px); padding-right: var(--cap-right, 102px); }
   .k63-range-pills {
-    display: inline-flex; padding: 2.5px; border-radius: 999px;
+    display: inline-flex; align-items: center; height: var(--cap-h, 28px); padding: 2.5px; border-radius: 999px;
     background: rgba(255, 255, 255, 0.055); border: 0.5px solid rgba(255, 255, 255, 0.11);
   }
   .k63-range-pill {
     border: none; background: transparent; color: var(--k63-muted);
-    font-size: 11.5px; padding: 4.5px 12px; border-radius: 999px; cursor: pointer;
+    font-size: 11.5px; height: 23px; line-height: 1; padding: 0 var(--k63-pill-px, 11.5px); border-radius: 999px; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center;
     font-family: inherit; white-space: nowrap; transition: all 0.18s ease;
   }
   .k63-range-pill-on { background: var(--k63-platinum); color: var(--k63-obsidian); font-weight: 600; }
-  .k63-hero-main { display: flex; align-items: flex-end; justify-content: space-between; margin-top: 10px; gap: 12px; }
-  .k63-hero-btn { cursor: pointer; text-align: left; background: none; border: none; padding: 0; font-family: inherit; }
-  .k63-hero-kicker { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; letter-spacing: 0.02em; color: var(--k63-muted); margin-bottom: 4px; }
+  .k63-hero-main { display: flex; align-items: stretch; justify-content: space-between; margin-top: 12px; gap: 12px; }
+  .k63-hero-btn {
+    cursor: pointer; text-align: left; background: none; border: none; padding: 0; font-family: inherit;
+    display: flex; flex-direction: column; justify-content: space-between;
+  }
+  .k63-hero-kicker { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; line-height: 16px; height: 16px; letter-spacing: 0.02em; color: var(--k63-muted); margin-bottom: 6px; }
   .k63-hero-fig {
-    font-size: 48px; line-height: 1.0; font-weight: 500; letter-spacing: -0.035em;
+    font-size: var(--k63-hero-fs, 46px); line-height: 0.96; font-weight: 500; letter-spacing: -0.035em;
     background: linear-gradient(180deg, #FFFFFF 0%, #DDE3F0 64%, #A5AEBF 100%);
     -webkit-background-clip: text; -webkit-text-fill-color: transparent;
   }
-  .k63-hero-yen { font-size: 25px; font-weight: 400; margin-right: 3px; vertical-align: 2px; opacity: 0.8; }
+  .k63-hero-yen { font-size: 24px; font-weight: 400; margin-right: 3px; vertical-align: 2px; opacity: 0.8; }
+  .phone-frame.dev-narrow {
+    --k63-px: 15px;
+    --k63-pill-px: 9px;
+    --k63-hero-fs: 40px;
+    --cap-right: 98px;
+  }
+  .phone-frame.dev-narrow .k63-topup-val { font-size: 25px; }
+  .phone-frame.dev-narrow .k63-submeta { font-size: 11.5px; }
+  .phone-frame.dev-narrow .k63-dot-btn { font-size: 10.5px; padding: 3px 3.5px; gap: 3px; }
+  .phone-frame.dev-narrow .k63-tbl-grid { padding: 10px 13px 16px; gap: 8px; }
+  .phone-frame.dev-narrow .k63-podium-sub { gap: 8px; }
+  .phone-frame.dev-narrow .k63-tp-sep { padding-left: 8px; }
+  .phone-frame.dev-narrow .k63-medal-num { width: 18px; height: 18px; font-size: 10.5px; margin-right: 5px; }
+  .phone-frame.dev-narrow .k63-runner-name { font-size: 13px; }
+  .phone-frame.dev-narrow .k63-runner-amt { font-size: 14.5px; }
+  .phone-frame.dev-narrow .k63-cmp-chip { padding: 5.5px 7px; font-size: 10px; }
+  .phone-frame.dev-narrow .k63-cmp-val { font-size: 11px; }
+  .phone-frame.dev-compact .k63-hero { margin-bottom: 8px; }
+  .phone-frame.dev-compact .k63-hero-main { margin-top: 8px; }
+  .phone-frame.dev-compact .k63-ch-card { margin-top: 9px; }
+  .phone-frame.dev-compact .k63-canvas-wrap { height: 92px; }
+  .phone-frame.dev-tall .k63-canvas-wrap { height: 132px; }
+  .phone-frame.dev-tall .k63-hero { margin-bottom: 14px; }
+  .phone-frame.dev-tall .k63-ch-card { margin-top: 14px; }
   .k63-topup-btn {
     cursor: pointer; text-align: right; background: transparent; border: none;
-    border-left: 0.5px solid rgba(255, 255, 255, 0.11); padding: 3px 2px 4px 14px;
-    font-family: inherit; flex-shrink: 0; margin-bottom: 2px;
+    border-left: 0.5px solid rgba(229, 232, 240, 0.14); padding: 0 0 0 14px;
+    font-family: inherit; flex-shrink: 0;
+    display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end;
   }
-  .k63-topup-kicker { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--k63-muted); }
-  .k63-topup-val { margin-top: 3px; font-size: 20px; line-height: 1.08; font-weight: 500; color: var(--k63-platinum); letter-spacing: -0.02em; }
+  .k63-topup-kicker { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; line-height: 16px; height: 16px; color: var(--k63-muted); }
+  .k63-topup-val {
+    font-size: 30px; line-height: 0.96; font-weight: 500; letter-spacing: -0.025em;
+    background: linear-gradient(180deg, #FFFFFF 0%, #D6DDEA 100%);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  }
   .k63-subline { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; gap: 6px; }
   .k63-submeta { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--k63-muted); cursor: pointer; white-space: nowrap; }
   .k63-floating-pill {
@@ -212,7 +251,7 @@
     margin-top: 12px; border-radius: 18px; position: relative;
     background: radial-gradient(ellipse 55% 80% at 12% 0%, rgba(244, 246, 250, 0.065), transparent 65%),
                 radial-gradient(ellipse 45% 70% at 92% 100%, rgba(196, 37, 61, 0.075), transparent 65%),
-                linear-gradient(180deg, rgba(22, 23, 31, 0.92) 0%, rgba(12, 12, 18, 0.98) 100%);
+                linear-gradient(180deg, rgba(22, 23, 31, 0.84) 0%, rgba(12, 12, 18, 0.90) 100%);
     border: 0.5px solid rgba(255, 255, 255, 0.095);
     box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.1), 0 8px 22px rgba(0, 0, 0, 0.28);
     overflow: hidden; cursor: pointer;
@@ -279,14 +318,16 @@
   .k63-ch-mini-track { margin-top: 2px; height: 1.5px; border-radius: 99px; background: rgba(255,255,255,0.06); overflow: hidden; }
   .k63-ch-mini-fill { height: 100%; border-radius: 99px; transition: width 0.65s cubic-bezier(0.22, 1, 0.36, 1); }
 
-  /* 60fps Optical-Fiber Pulse Card (Dramatic 118px Canvas) */
+  /* 60fps Optical-Fiber Pulse Card - Elastic Middle Canvas for All Phone Heights */
   .k63-pulse-card {
-    position: relative; padding: 13px 14px 11px; border-radius: 18px;
+    position: relative; padding: 12px 14px 10px; border-radius: 18px;
     background: radial-gradient(ellipse 60% 80% at 92% 38%, rgba(196, 37, 61, 0.11), transparent 70%),
-                linear-gradient(180deg, rgba(21, 20, 27, 0.94) 0%, rgba(11, 11, 16, 0.98) 100%);
+                linear-gradient(180deg, rgba(21, 20, 27, 0.84) 0%, rgba(11, 11, 16, 0.90) 100%);
     border: 0.5px solid rgba(255, 255, 255, 0.085);
     box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.09);
     margin-bottom: 11px;
+    flex: 1; min-height: 182px; max-height: 265px;
+    display: flex; flex-direction: column;
   }
   .k63-pulse-head { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--k63-muted); margin-bottom: 8px; gap: 6px; }
   .k63-pulse-readout { font-size: 11px; color: var(--k63-platinum); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -305,7 +346,7 @@
   .k63-cmp-val { font-size: 11.5px; font-weight: 500; color: var(--k63-platinum); }
   .k63-cmp-val-down { color: var(--k63-crimson-soft); }
   .k63-cmp-pct { font-size: 9.5px; color: var(--k63-muted); margin-left: 3px; }
-  .k63-canvas-wrap { position: relative; width: 100%; height: 118px; cursor: crosshair; touch-action: none; }
+  .k63-canvas-wrap { position: relative; width: 100%; flex: 1; min-height: 92px; cursor: crosshair; touch-action: none; }
   .k63-pulse-foot {
     display: flex; align-items: center; justify-content: space-between;
     margin-top: 6px; padding-top: 8px; border-top: 0.5px solid rgba(255, 255, 255, 0.055);
@@ -327,9 +368,9 @@
   /* Risk Strip */
   .k63-risk-strip {
     width: 100%; display: flex; align-items: center; justify-content: space-between;
-    padding: 11px 14px; border-radius: 16px;
+    padding: 10.5px 14px; border-radius: 16px;
     background: linear-gradient(90deg, rgba(196, 37, 61, 0.14) 0%, rgba(196, 37, 61, 0.05) 100%);
-    border: 0.5px solid rgba(196, 37, 61, 0.34); margin-bottom: 11px; cursor: pointer;
+    border: 0.5px solid rgba(196, 37, 61, 0.34); margin-bottom: 9px; cursor: pointer;
   }
   .k63-risk-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--k63-crimson); box-shadow: 0 0 10px rgba(196, 37, 61, 0.9); flex-shrink: 0; }
 
@@ -441,8 +482,9 @@
 
   /* 6.3 Ultra-Clean Single-Row Status Legend + 6-State Luxury Dark-Glass Grid (MAP: v62/views/TablesView.vue) */
   .k63-area-top {
-    padding: 6px 16px 8px;
-    padding-right: 112px; /* strict WeChat capsule safe area */
+    padding: 4px var(--k63-px, 16px) 6px;
+    padding-right: var(--cap-right, 112px); /* strict WeChat capsule safe area */
+    height: calc(var(--cap-h, 28px) + 10px);
     display: flex; align-items: center; gap: 15px; overflow-x: auto;
   }
   .k63-area-btn {
@@ -555,11 +597,321 @@
     background: rgba(255, 255, 255, 0.12); color: #F4F6FA; white-space: nowrap; flex-shrink: 0;
   }
 
-  /* Top-3 Marketing Performance Dynamic-Island Podium Card */
+  /* Unified Bottom Split Card: Left = 存酒到期 (42%) | Tapered Silver Divider | Right = 营销业绩 (58%) */
+  .k63-bottom-split {
+    position: relative; border-radius: 18px;
+    display: grid; grid-template-columns: 42% 1px 1fr;
+    background: radial-gradient(ellipse 52% 95% at 8% 20%, rgba(196, 37, 61, 0.16), transparent 72%),
+                radial-gradient(ellipse 46% 90% at 92% 85%, rgba(244, 246, 250, 0.045), transparent 70%),
+                linear-gradient(180deg, rgba(21, 21, 28, 0.84) 0%, rgba(12, 12, 17, 0.91) 100%);
+    border: 0.5px solid rgba(255, 255, 255, 0.095);
+    box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.095), 0 8px 22px rgba(0, 0, 0, 0.24);
+    overflow: hidden;
+  }
+  .k63-split-vsep {
+    width: 1px; margin: 12px 0;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.04) 0%, rgba(229, 232, 240, 0.28) 28%, rgba(229, 232, 240, 0.22) 72%, rgba(255, 255, 255, 0.04) 100%);
+  }
+  .k63-split-left {
+    padding: 12px 12px 12px 13px; cursor: pointer; text-align: left; font-family: inherit;
+    background: linear-gradient(155deg, rgba(196, 37, 61, 0.12) 0%, transparent 68%);
+    display: flex; flex-direction: column; justify-content: space-between; min-width: 0;
+  }
+  .k63-split-left-clear { background: transparent; }
+  .k63-split-right {
+    padding: 12px 13px 12px 12px; cursor: pointer; text-align: left; font-family: inherit;
+    display: flex; flex-direction: column; justify-content: space-between; min-width: 0;
+  }
+  .k63-split-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 4px;
+    font-size: 11.5px; line-height: 16px; height: 16px; font-weight: 500; color: #C2C9D9; margin-bottom: 8px;
+  }
+  .k63-split-title { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .k63-wake-big {
+    display: flex; align-items: baseline; gap: 4px; margin: 2px 0 4px;
+  }
+  .k63-wake-num {
+    font-size: 30px; line-height: 1; font-weight: 500; letter-spacing: -0.03em;
+    background: linear-gradient(180deg, #FFFFFF 0%, #F08A9B 100%);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  }
+  .k63-wake-unit { font-size: 11px; color: #B4BCCF; }
+  .k63-wake-sub { font-size: 10.5px; line-height: 16px; color: #9298AA; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .k63-wake-cta {
+    margin-top: 7px; display: inline-flex; align-items: center; gap: 3px;
+    font-size: 10.5px; font-weight: 500; color: #F07D92;
+  }
+  .k63-rank-list { display: flex; flex-direction: column; gap: 6px; }
+  .k63-rank-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0;
+  }
+  .k63-rank-row-1 {
+    padding-bottom: 6px;
+    border-bottom: 0.5px solid rgba(255, 255, 255, 0.075);
+  }
+  .k63-rank-left { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+  .k63-rank-badge-1 {
+    display: inline-flex; align-items: center; justify-content: center;
+    padding: 1.5px 5px; border-radius: 999px; font-size: 9.5px; font-weight: 600;
+    background: rgba(196, 37, 61, 0.2); border: 0.5px solid rgba(229, 104, 125, 0.45);
+    color: #F08A9B; flex-shrink: 0;
+  }
+  .k63-rank-badge-2 {
+    width: 17px; height: 17px; border-radius: 50%; flex-shrink: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 10px; font-weight: 600;
+    background: rgba(244, 246, 250, 0.13); border: 0.6px solid rgba(244, 246, 250, 0.45); color: #F4F6FA;
+  }
+  .k63-rank-badge-3 {
+    width: 17px; height: 17px; border-radius: 50%; flex-shrink: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 10px; font-weight: 600;
+    background: rgba(207, 214, 230, 0.055); border: 0.6px solid rgba(154, 164, 186, 0.34); color: #A8B1C4;
+  }
+  .k63-rank-name-1 { font-size: 13.5px; font-weight: 600; color: #FFFFFF; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .k63-rank-name { font-size: 12.5px; font-weight: 500; color: #D8DFEE; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .k63-rank-amt-1 { font-size: 15.5px; font-weight: 500; color: #FFFFFF; letter-spacing: -0.02em; flex-shrink: 0; }
+  .k63-rank-amt { font-size: 13.5px; font-weight: 500; color: #CFD6E6; letter-spacing: -0.015em; flex-shrink: 0; }
+  .phone-frame.dev-narrow .k63-split-left { padding: 10px 9px 10px 11px; }
+  .phone-frame.dev-narrow .k63-split-right { padding: 10px 11px 10px 9px; }
+  .phone-frame.dev-narrow .k63-wake-num { font-size: 24px; }
+  .phone-frame.dev-narrow .k63-rank-name-1 { font-size: 12.5px; }
+  .phone-frame.dev-narrow .k63-rank-amt-1 { font-size: 14px; }
+  .phone-frame.dev-narrow .k63-rank-name { font-size: 12px; }
+  .phone-frame.dev-narrow .k63-rank-amt { font-size: 12.5px; }
+  /* Luxury Team Ranking Sheet (NO.1 Hero Spotlight + Unified 2~8+ List) */
+  .k63-tm-sheet {
+    max-height: 84%; display: flex; flex-direction: column;
+    background: radial-gradient(ellipse 75% 40% at 18% 0%, rgba(196, 37, 61, 0.18), transparent 68%),
+                linear-gradient(180deg, #13131B 0%, #0B0B10 100%);
+    border-top: 0.5px solid rgba(255, 255, 255, 0.13);
+    box-shadow: 0 -20px 50px rgba(0, 0, 0, 0.72);
+  }
+  .k63-tm-handle { width: 34px; height: 3.5px; border-radius: 999px; background: rgba(255, 255, 255, 0.18); margin: 0 auto 12px; }
+  .k63-tm-summary {
+    display: grid; grid-template-columns: repeat(3, 1fr);
+    border-radius: 14px; background: rgba(255, 255, 255, 0.035);
+    border: 0.5px solid rgba(255, 255, 255, 0.08);
+    padding: 9px 10px; margin-top: 12px; flex-shrink: 0;
+  }
+  .k63-tm-sum-cell { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+  .k63-tm-sum-sep { border-left: 0.5px solid rgba(255, 255, 255, 0.08); }
+  .k63-tm-sum-k { font-size: 10px; color: #8A91A4; }
+  .k63-tm-sum-v { font-size: 14.5px; font-weight: 500; color: #F4F6FA; letter-spacing: -0.015em; }
+  .k63-tm-champ {
+    position: relative; border-radius: 18px; padding: 13px 14px 12px;
+    background: radial-gradient(ellipse 68% 120% at 0% 0%, rgba(196, 37, 61, 0.22), transparent 68%),
+                linear-gradient(180deg, rgba(28, 24, 34, 0.94) 0%, rgba(16, 15, 22, 0.98) 100%);
+    border: 0.5px solid rgba(229, 104, 125, 0.36);
+    box-shadow: inset 0 0.5px 0 rgba(255, 190, 200, 0.22), 0 8px 20px rgba(0, 0, 0, 0.3);
+    margin-bottom: 10px;
+  }
+  .k63-tm-champ-amt {
+    font-size: 23px; line-height: 1.05; font-weight: 500; letter-spacing: -0.025em;
+    background: linear-gradient(180deg, #FFFFFF 0%, #D8E0EE 100%);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  }
+  .k63-tm-champ-bar { height: 3px; border-radius: 99px; background: rgba(255, 255, 255, 0.08); overflow: hidden; margin-top: 11px; }
+  .k63-tm-body { flex: 1; overflow-y: auto; margin-top: 12px; }
+  .k63-tm-list {
+    border-radius: 18px; overflow: hidden;
+    background: linear-gradient(180deg, rgba(21, 21, 29, 0.88) 0%, rgba(13, 13, 19, 0.96) 100%);
+    border: 0.5px solid rgba(255, 255, 255, 0.085);
+  }
+  .k63-tm-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 10.5px 13px; border-bottom: 0.5px solid rgba(255, 255, 255, 0.06);
+  }
+  .k63-tm-row:last-child { border-bottom: none; }
+  .k63-tm-rank-idx {
+    width: 22px; height: 22px; border-radius: 50%; flex-shrink: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 11px; font-weight: 600; color: #7C8397;
+  }
+  .k63-tm-rank-2 { background: rgba(244, 246, 250, 0.13); border: 0.7px solid rgba(244, 246, 250, 0.45); color: #F4F6FA; }
+  .k63-tm-rank-3 { background: rgba(207, 214, 230, 0.06); border: 0.6px solid rgba(154, 164, 186, 0.35); color: #B4BCCF; }
+  .k63-tm-bar-bg { height: 2px; border-radius: 99px; background: rgba(255, 255, 255, 0.06); overflow: hidden; margin-top: 5px; }
+  .k63-tm-bar-2 { height: 100%; border-radius: 99px; background: linear-gradient(90deg, rgba(229, 232, 240, 0.35), rgba(244, 246, 250, 0.85)); }
+  .k63-tm-bar-n { height: 100%; border-radius: 99px; background: rgba(168, 177, 196, 0.42); }
+  .k63-tm-live-pill {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 1.5px 6px; border-radius: 999px; font-size: 9.5px; line-height: 1.2;
+    background: rgba(92, 155, 255, 0.14); border: 0.5px solid rgba(102, 162, 255, 0.42);
+    color: #9CC2FF; white-space: nowrap; flex-shrink: 0;
+  }
+  .k63-tm-live-dot { width: 4.5px; height: 4.5px; border-radius: 50%; background: #66A2FF; box-shadow: 0 0 6px rgba(102, 162, 255, 0.85); }
+  .k63-tm-sec-hd {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 11px; color: #8E95A8; margin: 12px 2px 7px;
+  }
+  .k63-tm-bill-card {
+    border-radius: 15px; padding: 11px 13px; margin-bottom: 8px;
+    background: linear-gradient(180deg, rgba(22, 22, 30, 0.9) 0%, rgba(13, 13, 19, 0.96) 100%);
+    border: 0.5px solid rgba(255, 255, 255, 0.08);
+  }
+  .k63-tm-book-pill {
+    display: inline-flex; align-items: center; gap: 3px;
+    padding: 1.5px 6px; border-radius: 999px; font-size: 9.5px; line-height: 1.25;
+    background: rgba(176, 136, 255, 0.14); border: 0.5px solid rgba(176, 136, 255, 0.38);
+    color: #D7C2FF; white-space: nowrap; flex-shrink: 0;
+  }
+  .k63-tm-seat-row {
+    display: flex; align-items: center; gap: 6px; overflow-x: auto;
+    padding-bottom: 9px; margin-bottom: 8px;
+    border-bottom: 0.5px solid rgba(255, 255, 255, 0.08);
+  }
+  .k63-tm-seat-chip {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 4.5px 10.5px; border-radius: 999px; cursor: pointer; font-family: inherit;
+    background: rgba(255, 255, 255, 0.055); border: 0.5px solid rgba(255, 255, 255, 0.12);
+    color: #B4BCCF; font-size: 11.5px; font-weight: 500; white-space: nowrap; flex-shrink: 0;
+    transition: all 0.14s ease;
+  }
+  .k63-tm-seat-chip-on {
+    background: #F4F6FA; border-color: #F4F6FA; color: #060609; font-weight: 600;
+  }
+  .k63-tm-seat-chip-topup {
+    border-color: rgba(238, 149, 96, 0.42); color: #F7B586; background: rgba(238, 149, 96, 0.12);
+  }
+  .k63-tm-seat-chip-topup.k63-tm-seat-chip-on {
+    background: #F7B586; border-color: #F7B586; color: #060609;
+  }
+  .k63-tm-seat-chip-muted {
+    border-style: dashed; border-color: rgba(255, 255, 255, 0.16); color: #7D8498;
+  }
+  .k63-tm-seat-chip-muted.k63-tm-seat-chip-on {
+    background: rgba(207, 214, 230, 0.2); border-style: solid; border-color: rgba(207, 214, 230, 0.5); color: #F4F6FA;
+  }
+  .k63-tm-det-meta {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    font-size: 10.5px; color: #8E95A8; margin-bottom: 6px;
+  }
+  .k63-tm-det-list { max-height: 235px; overflow-y: auto; }
+  .k63-tm-det-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 5px 0; border-bottom: 0.5px solid rgba(255, 255, 255, 0.045);
+    font-size: 11.5px;
+  }
+  .k63-tm-det-item:last-child { border-bottom: none; }
+  .k63-tm-det-foot {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    margin-top: 7px; padding-top: 7px;
+    border-top: 0.5px solid rgba(255, 255, 255, 0.08);
+    font-size: 11px;
+  }
+  .k63-tm-acc-box {
+    margin-top: 10px; padding: 10px 11px; border-radius: 13px;
+    background: rgba(6, 6, 10, 0.62); border: 0.5px solid rgba(255, 255, 255, 0.085);
+    animation: k63DropIn 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  @keyframes k63DropIn {
+    from { opacity: 0; transform: translateY(-5px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .k63-tm-acc-book {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding-bottom: 7px; margin-bottom: 6px;
+    border-bottom: 0.5px solid rgba(255, 255, 255, 0.07);
+    font-size: 11px; color: #CBB2FF;
+  }
+  .k63-tm-acc-line {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 7px 2px; border-bottom: 0.5px solid rgba(255, 255, 255, 0.045);
+    font-size: 11.5px; cursor: pointer;
+  }
+  .k63-tm-acc-line:last-child { border-bottom: none; padding-bottom: 1px; }
+  .k63-tm-chev-btn {
+    width: 24px; height: 24px; border-radius: 50%; flex-shrink: 0; margin-left: 8px;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: rgba(255, 255, 255, 0.06); border: 0.5px solid rgba(255, 255, 255, 0.12);
+    transition: background 0.16s ease, border-color 0.16s ease;
+  }
+  .k63-tm-chev-btn-open {
+    background: rgba(229, 232, 240, 0.14); border-color: rgba(229, 232, 240, 0.34);
+  }
+  .k63-tm-chev-ico {
+    width: 6px; height: 6px;
+    border-right: 1.5px solid #B8C0D2; border-bottom: 1.5px solid #B8C0D2;
+    transform: translateY(-1.5px) rotate(45deg);
+    transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.16s ease;
+  }
+  .k63-tm-chev-btn-open .k63-tm-chev-ico {
+    border-color: #FFFFFF;
+    transform: translateY(1.5px) rotate(225deg);
+  }
+  .k63-tm-body-wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .k63-tm-scroll-fade {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 20px; pointer-events: none;
+    background: linear-gradient(180deg, transparent 0%, rgba(11, 11, 16, 0.92) 100%);
+  }
+  .k63-tm-live-strip {
+    display: flex; align-items: center; gap: 7px; margin-top: 11px; flex-shrink: 0;
+    overflow-x: auto; padding-bottom: 2px;
+  }
+  .k63-tm-live-lbl { font-size: 10.5px; color: #7D8498; white-space: nowrap; flex-shrink: 0; }
+  .k63-tm-live-chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 5px 10px; border-radius: 999px; cursor: pointer; font-family: inherit;
+    background: rgba(56, 126, 248, 0.14); border: 0.5px solid rgba(102, 162, 255, 0.42);
+    color: #EBF2FF; font-size: 11.5px; white-space: nowrap; flex-shrink: 0;
+  }
+  .k63-tm-hero-bar {
+    display: flex; align-items: flex-end; justify-content: space-between; gap: 12px;
+    margin-top: 12px; padding-bottom: 11px;
+    border-bottom: 0.5px solid rgba(255, 255, 255, 0.08); flex-shrink: 0;
+  }
+  .k63-tm-hero-main {
+    font-size: 28px; line-height: 1.0; font-weight: 500; letter-spacing: -0.025em; margin-top: 4px;
+    background: linear-gradient(180deg, #FFFFFF 0%, #D8E0EE 100%);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  }
+  .k63-tm-hero-sub {
+    font-size: 19px; line-height: 1.0; font-weight: 500; letter-spacing: -0.02em; margin-top: 4px; color: #CFD6E6;
+  }
+  .k63-tm-ledger {
+    border-radius: 16px; overflow: hidden;
+    background: linear-gradient(180deg, rgba(21, 21, 29, 0.88) 0%, rgba(13, 13, 19, 0.96) 100%);
+    border: 0.5px solid rgba(255, 255, 255, 0.08);
+  }
+  .k63-tm-lrow {
+    padding: 11px 13px; border-bottom: 0.5px solid rgba(255, 255, 255, 0.06); cursor: pointer;
+  }
+  .k63-tm-lrow:last-child { border-bottom: none; }
+  .k63-tm-lrow-muted { opacity: 0.55; }
+  .k63-tm-caret {
+    display: inline-block; font-size: 12px; color: #8E95A8;
+    transition: transform 0.16s ease; margin-left: 6px;
+  }
+  .k63-tm-caret-open { transform: rotate(180deg); color: #F4F6FA; }
+  .k63-tm-bill-expand {
+    margin-top: 9px; padding: 9px 10px; border-radius: 11px;
+    background: rgba(255, 255, 255, 0.03);
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .k63-tm-item-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    font-size: 11.5px; color: #D6DDEA;
+  }
+  .k63-tm-tbl-card {
+    border-radius: 15px; padding: 10px 13px; margin-bottom: 7px; cursor: pointer;
+    background: linear-gradient(155deg, rgba(48, 118, 245, 0.16) 0%, rgba(13, 16, 26, 0.95) 75%);
+    border: 0.5px solid rgba(102, 162, 255, 0.36);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .k63-tm-tag {
+    display: inline-flex; align-items: center; padding: 1.5px 5.5px; border-radius: 5px;
+    font-size: 9.5px; line-height: 1.2; background: rgba(255, 255, 255, 0.06);
+    color: #B4BCCF; border: 0.5px solid rgba(255, 255, 255, 0.09);
+  }
+  .k63-tm-tag-red { background: rgba(196, 37, 61, 0.16); color: #F08A9B; border-color: rgba(229, 104, 125, 0.35); }
+  .k63-tm-tag-qr { background: rgba(244, 246, 250, 0.1); color: #F4F6FA; border-color: rgba(244, 246, 250, 0.25); }
+  .k63-tm-tag-topup { background: rgba(238, 149, 96, 0.16); color: #F7B586; border-color: rgba(238, 149, 96, 0.42); }
+  .k63-tm-tag-muted { background: rgba(255, 255, 255, 0.04); color: #7C8397; border-color: rgba(255, 255, 255, 0.08); }
+  .k63-tm-bill-muted { opacity: 0.68; border-style: dashed; border-color: rgba(255, 255, 255, 0.12); }
   .k63-team-card {
     position: relative; border-radius: 18px;
     background: radial-gradient(ellipse 46% 120% at 10% 24%, rgba(196, 37, 61, 0.13), transparent 72%),
-                linear-gradient(180deg, rgba(21, 21, 28, 0.92) 0%, rgba(12, 12, 17, 0.98) 100%);
+                linear-gradient(180deg, rgba(21, 21, 28, 0.84) 0%, rgba(12, 12, 17, 0.90) 100%);
     border: 0.5px solid var(--k63-border-hair);
     box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.085);
     padding: 11.5px 14px 11px; cursor: pointer; overflow: hidden;
@@ -654,6 +1006,12 @@
     </div>
 
     <div class="flex items-center gap-1.5 flex-wrap">
+      <div class="flex items-center bg-[#101015] p-0.5 rounded-full border border-white/[0.09]" title="切换苹果/安卓主流手机尺寸预览适配">
+        <button onclick="switchDevicePreset('se')" data-dev="se" class="dev-btn px-2 py-1 rounded-full text-[10.5px] font-mono-num text-[#8E93A4] hover:text-[#F3F4F8] transition-all">SE 375</button>
+        <button onclick="switchDevicePreset('pro')" data-dev="pro" class="dev-btn px-2 py-1 rounded-full text-[10.5px] font-mono-num bg-[#E5E8F0] text-[#060609] font-medium transition-all">15 Pro</button>
+        <button onclick="switchDevicePreset('max')" data-dev="max" class="dev-btn px-2 py-1 rounded-full text-[10.5px] font-mono-num text-[#8E93A4] hover:text-[#F3F4F8] transition-all">Pro Max</button>
+        <button onclick="switchDevicePreset('s25')" data-dev="s25" class="dev-btn px-2 py-1 rounded-full text-[10.5px] font-mono-num text-[#8E93A4] hover:text-[#F3F4F8] transition-all">三星S25</button>
+      </div>
       <div class="flex items-center bg-[#101015] p-0.5 rounded-full border border-white/[0.09]">
         <button onclick="switchRole('boss')" data-role="boss" class="role-btn px-3 py-1 rounded-full text-xs font-medium bg-[#E5E8F0] text-[#060609] transition-all">老板</button>
         <button onclick="switchRole('staff')" data-role="staff" class="role-btn px-3 py-1 rounded-full text-xs font-medium text-[#8E93A4] hover:text-[#F3F4F8] transition-all">店员</button>
@@ -993,9 +1351,73 @@ const state = {
         lastWeekDay: { short: '上周四', tag: '上周四此时', points: [480, 1460, 2410, 3720, 4480] }
       },
       team: [
-        { name: '阿杰', short: '杰', amt: 2860, orders: 7 },
-        { name: '林夕', short: '夕', amt: 1780, orders: 4 },
-        { name: '小陈', short: '陈', amt: 1022, orders: 3 }
+        { name: '阿杰', short: '杰', amt: 3380, salesAmt: 3668, orders: 6, bills: [
+          { kind: 'order', table: 'V2', time: '22:48', pay: '微信', qr: true, amt: 2080, salesAmt: 2188, topupAmt: 1200, diffNote: '含本桌充卡 ¥1,200 · 赠酒 −¥68 · 优惠 −¥40', summary: 'V2 消费 + 会员充卡', items: [
+            { name: '会员充卡（陈总 8842）', qty: 1, price: 1200, comm: 60, isTopup: true, tag: '充卡' },
+            { name: '麦卡伦 12年单桶', qty: 1, price: 520, comm: 41.6 },
+            { name: '桂花尼格罗尼', qty: 2, price: 176, comm: 14.1 },
+            { name: '烟熏教父', qty: 1, price: 98, comm: 7.8 },
+            { name: '迷迭香金汤力', qty: 1, price: 78, comm: 6.2 },
+            { name: '黑松露薯条', qty: 1, price: 48, comm: 2.4 },
+            { name: '白桃乌龙费兹', qty: 1, price: 0, comm: 0, tag: '赠' }
+          ]},
+          { kind: 'order', table: 'A2', time: '22:15', pay: '支付宝', qr: false, amt: 460, salesAmt: 520, diffNote: '9折 −¥60', summary: '桂花尼格罗尼×3 · 烟熏教父×2', items: [
+            { name: '桂花尼格罗尼', qty: 3, price: 264, comm: 21.1 },
+            { name: '烟熏教父', qty: 2, price: 196, comm: 15.7 },
+            { name: '松露坚果拼盘', qty: 1, price: 60, comm: 3 }
+          ]},
+          { kind: 'order', table: 'T2', time: '21:42', pay: '微信', qr: true, amt: 320, salesAmt: 388, diffNote: '赠酒 −¥68', summary: '迷迭香金汤力×4 · 盐烤坚果×1', items: [
+            { name: '迷迭香金汤力', qty: 4, price: 312, comm: 25 },
+            { name: '盐烤坚果', qty: 1, price: 8, comm: 0.4 },
+            { name: '白桃乌龙费兹', qty: 1, price: 0, comm: 0, tag: '赠' }
+          ]},
+          { kind: 'order', table: 'B2', time: '21:18', pay: '现金', qr: false, amt: 240, salesAmt: 292, diffNote: '抹零/优惠 −¥52', summary: '白桃乌龙费兹×2 · 迷迭香金汤力×2', items: [
+            { name: '白桃乌龙费兹', qty: 2, price: 136, comm: 10.9 },
+            { name: '迷迭香金汤力', qty: 2, price: 156, comm: 12.5 }
+          ]},
+          { kind: 'order', table: 'A5', time: '20:50', pay: '微信', qr: true, amt: 160, salesAmt: 160, diffNote: '', summary: '烟熏教父×1 · 白桃乌龙费兹×1', items: [
+            { name: '烟熏教父', qty: 1, price: 92, comm: 7.4 },
+            { name: '白桃乌龙费兹', qty: 1, price: 68, comm: 5.4 }
+          ]},
+          { kind: 'order', table: 'B3', time: '20:22', pay: '团购核销', qr: false, amt: 120, salesAmt: 120, diffNote: '', summary: '双人微醺特调套餐×1', items: [
+            { name: '双人微醺特调套餐', qty: 1, price: 120, comm: 10 }
+          ]},
+          { kind: 'member_spend', table: 'A1', time: '22:30', pay: '会员卡扣款', qr: false, amt: 0, salesAmt: 0, cardPaid: 420, diffNote: '会员卡消费不计业绩（充卡时已计）', summary: '林先生扣卡消费 ¥420', items: [
+            { name: '桂花尼格罗尼', qty: 4, price: 352, comm: 0 },
+            { name: '白桃乌龙费兹', qty: 1, price: 68, comm: 0 }
+          ]}
+        ]},
+        { name: '林夕', short: '夕', amt: 2140, salesAmt: 2268, orders: 4, bills: [
+          { kind: 'order', table: 'V1', time: '22:36', pay: '微信', qr: true, amt: 1420, salesAmt: 1488, topupAmt: 800, diffNote: '含本桌充卡 ¥800 · 赠酒 −¥68', summary: 'V1 消费 + 会员充卡', items: [
+            { name: '会员充卡（周女士 5910）', qty: 1, price: 800, comm: 40, isTopup: true, tag: '充卡' },
+            { name: '桂花尼格罗尼', qty: 4, price: 352, comm: 28.2 },
+            { name: '烟熏教父', qty: 2, price: 196, comm: 15.7 },
+            { name: '黑松露薯条', qty: 2, price: 72, comm: 3.6 },
+            { name: '白桃乌龙费兹', qty: 1, price: 0, comm: 0, tag: '赠' }
+          ]},
+          { kind: 'order', table: 'A4', time: '21:55', pay: '支付宝', qr: false, amt: 340, salesAmt: 380, diffNote: '优惠 −¥40', summary: '桂花尼格罗尼×2 · 烟熏教父×2' },
+          { kind: 'order', table: 'B4', time: '21:12', pay: '微信', qr: true, amt: 220, salesAmt: 240, diffNote: '优惠 −¥20', summary: '迷迭香金汤力×3' },
+          { kind: 'order', table: 'T3', time: '20:38', pay: '现金', qr: false, amt: 160, salesAmt: 160, diffNote: '', summary: '白桃乌龙费兹×2' }
+        ]},
+        { name: '小陈', short: '陈', amt: 780, salesAmt: 830, orders: 3, bills: [
+          { kind: 'order', table: 'T4', time: '22:10', pay: '微信', qr: true, amt: 380, salesAmt: 410, diffNote: '优惠 −¥30', summary: '烟熏教父×2 · 迷迭香金汤力×2' },
+          { kind: 'order', table: 'B5', time: '21:30', pay: '支付宝', qr: false, amt: 240, salesAmt: 260, diffNote: '优惠 −¥20', summary: '桂花尼格罗尼×3' },
+          { kind: 'order', table: 'B6', time: '20:45', pay: '微信', qr: true, amt: 160, salesAmt: 160, diffNote: '', summary: '白桃乌龙费兹×2' }
+        ]},
+        { name: '周周', short: '周', amt: 562, salesAmt: 600, orders: 2, bills: [
+          { kind: 'order', table: 'A6', time: '22:02', pay: '微信', qr: true, amt: 342, salesAmt: 380, diffNote: '9折 −¥38', summary: '桂花尼格罗尼×4' },
+          { kind: 'order', table: 'B7', time: '21:05', pay: '现金', qr: false, amt: 220, salesAmt: 220, diffNote: '', summary: '烟熏教父×2 · 薯条×1' }
+        ]},
+        { name: '阿哲', short: '哲', amt: 420, salesAmt: 420, orders: 2, bills: [
+          { kind: 'order', table: 'B8', time: '21:50', pay: '微信', qr: true, amt: 240, salesAmt: 240, diffNote: '', summary: '迷迭香金汤力×3' },
+          { kind: 'order', table: 'T5', time: '20:40', pay: '团购核销', qr: false, amt: 180, salesAmt: 180, diffNote: '', summary: '双人套餐×1 · 小食×1' }
+        ]},
+        { name: '米娅', short: '娅', amt: 240, salesAmt: 260, orders: 1, bills: [
+          { kind: 'order', table: 'A7', time: '21:20', pay: '微信', qr: true, amt: 240, salesAmt: 260, diffNote: '抹零 −¥20', summary: '桂花尼格罗尼×2 · 薯条×1' }
+        ]},
+        { name: '小北', short: '北', amt: 140, salesAmt: 140, orders: 1, bills: [
+          { kind: 'order', table: 'B9', time: '20:30', pay: '支付宝', qr: false, amt: 140, salesAmt: 140, diffNote: '', summary: '白桃乌龙费兹×2' }
+        ]}
       ]
     },
     yesterday: {
@@ -1015,9 +1437,13 @@ const state = {
         default: { short: '上周三', tag: '上周三全晚', points: [620, 1780, 3260, 4720, 5690] }
       },
       team: [
-        { name: '林夕', short: '夕', amt: 2940, orders: 7 },
-        { name: '阿杰', short: '杰', amt: 2180, orders: 6 },
-        { name: '小陈', short: '陈', amt: 1160, orders: 3 }
+        { name: '林夕', short: '夕', amt: 2240, orders: 6 },
+        { name: '阿杰', short: '杰', amt: 1580, orders: 4 },
+        { name: '小陈', short: '陈', amt: 920, orders: 3 },
+        { name: '周周', short: '周', amt: 620, orders: 2 },
+        { name: '阿哲', short: '哲', amt: 460, orders: 2 },
+        { name: '米娅', short: '娅', amt: 280, orders: 1 },
+        { name: '小北', short: '北', amt: 180, orders: 1 }
       ]
     },
     week: {
@@ -1037,9 +1463,13 @@ const state = {
         default: { short: '上周同期', tag: '上周同期', points: [2800, 4900, 6600, 8950, 4480] }
       },
       team: [
-        { name: '阿杰', short: '杰', amt: 16420, orders: 43 },
-        { name: '林夕', short: '夕', amt: 11940, orders: 30 },
-        { name: '小陈', short: '陈', amt: 3480, orders: 9 }
+        { name: '阿杰', short: '杰', amt: 11420, orders: 31 },
+        { name: '林夕', short: '夕', amt: 8340, orders: 22 },
+        { name: '小陈', short: '陈', amt: 4280, orders: 11 },
+        { name: '周周', short: '周', amt: 3120, orders: 8 },
+        { name: '阿哲', short: '哲', amt: 2180, orders: 5 },
+        { name: '米娅', short: '娅', amt: 1460, orders: 3 },
+        { name: '小北', short: '北', amt: 1040, orders: 2 }
       ]
     },
     month: {
@@ -1058,14 +1488,22 @@ const state = {
         default: { short: '上月同期', tag: '上月同期', points: [24200, 27100, 29400, 28600] }
       },
       team: [
-        { name: '阿杰', short: '杰', amt: 58900, orders: 152 },
-        { name: '林夕', short: '夕', amt: 43120, orders: 112 },
-        { name: '小陈', short: '陈', amt: 16400, orders: 42 }
+        { name: '阿杰', short: '杰', amt: 39800, orders: 104 },
+        { name: '林夕', short: '夕', amt: 29420, orders: 76 },
+        { name: '小陈', short: '陈', amt: 16200, orders: 42 },
+        { name: '周周', short: '周', amt: 12100, orders: 31 },
+        { name: '阿哲', short: '哲', amt: 8900, orders: 23 },
+        { name: '米娅', short: '娅', amt: 6800, orders: 17 },
+        { name: '小北', short: '北', amt: 5200, orders: 13 }
       ]
     }
   },
   reservations: [
     { id: 'r1', table: 'A4', name: '陈小姐', guests: 4, dateLabel: '今晚', time: '23:30', staff: '阿杰', deposit: 200, overdue: false },
+    { id: 'r4', table: 'V2', name: '周总', guests: 6, dateLabel: '今晚', time: '21:30', staff: '阿杰', deposit: 500, overdue: false },
+    { id: 'r5', table: 'V1', name: '李小姐', guests: 5, dateLabel: '今晚', time: '22:00', staff: '林夕', deposit: 300, overdue: false },
+    { id: 'r6', table: 'T4', name: '王先生', guests: 3, dateLabel: '今晚', time: '21:15', staff: '小陈', deposit: 0, overdue: false },
+    { id: 'r7', table: 'A6', name: '吴女士', guests: 4, dateLabel: '今晚', time: '22:10', staff: '周周', deposit: 0, overdue: false },
     { id: 'r2', table: 'V1', name: '赵总', guests: 6, dateLabel: '明晚 12-11', time: '21:00', staff: '林夕', deposit: 500, overdue: false },
     { id: 'r3', table: 'A2', name: '许先生', guests: 3, dateLabel: '昨晚 12-09 (已过期)', time: '22:00', staff: '小陈', deposit: 100, overdue: true }
   ],
@@ -2896,8 +3334,8 @@ function renderBossDashboard() {
     return `<span class="${cls}" style="height:${Math.max(3, Math.round((v / rMax) * 11))}px"></span>`;
   }).join('');
 
-  // Top-3 Marketing Performance Podium (No percentages!)
-  const teamSorted = [...(d.team || [])].sort((a, b) => b.amt - a.amt);
+  // 实时动态计算团队业绩：酒水实收 + 会员卡充值本金（会员卡消费不计业绩）
+  const teamSorted = v63ComputeTeam(d);
   const teamTotal = Math.max(teamSorted.reduce((s, p) => s + p.amt, 0), 1);
   const top3 = teamSorted.slice(0, 3);
   const lead = top3[0] || { name: '阿杰', short: '杰', amt: 0, orders: 0 };
@@ -2939,8 +3377,6 @@ function renderBossDashboard() {
         <div class="k63-subline">
           <div class="k63-submeta font-mono-num" onclick="openV63ReconModal()">
             <span>实收 <span class="text-[#F4F6FA] font-medium">${fmt(d.rev)}</span></span>
-            <span class="text-[#63697B]">·</span>
-            <span>${d.orders}单</span>
             <span class="text-[#63697B]">·</span>
             <span>客单 ${fmt(avg)}</span>
           </div>
@@ -3011,57 +3447,69 @@ function renderBossDashboard() {
         </div>
       </section>
 
-      <!-- 3. Expiring Bottle Wake-Up Strip (Grouped by Guest) -->
-      ${(() => {
-        const groups = groupExpiringLockerGuests();
-        const pending = groups.filter(g => !state.lockerRemindedGuests[g.tail] && g.minDays <= 7);
-        if (!pending.length) {
-          return `<button class="k63-risk-strip" style="background:rgba(255,255,255,0.03);border-color:rgba(255,255,255,0.09);" onclick="openLockerExpiringModal()">
-            <span class="flex items-center gap-2 text-[12px] text-[#D2D8E8]"><span>存酒到期 · 本周临期客人已全部唤醒</span></span>
-            <span class="text-[11.5px] text-[#9298AA]">查看 ›</span>
-          </button>`;
-        }
-        const urgent = pending.filter(g => g.minDays > 0).sort((a, b) => a.minDays - b.minDays);
-        const first = urgent[0] || pending[0];
-        const shortWine = first.bottles[0].wine.split(' ')[0];
-        const dayStr = first.minDays > 0 ? `剩 ${first.minDays} 天` : `已过期`;
-        const moreTxt = pending.length > 1 ? ` 等 ${pending.length} 位熟客` : '';
-        return `<button class="k63-risk-strip" onclick="openLockerExpiringModal()">
-          <span class="flex items-center gap-2 text-[12px] text-[#F4F6FA] min-w-0">
-            <span class="k63-risk-dot"></span>
-            <span class="truncate">存酒到期 · ${first.guest}《${shortWine}》${dayStr}${moreTxt}</span>
-          </span>
-          <span class="text-[11.5px] text-[#E5687D] font-medium shrink-0 ml-2">唤醒 ›</span>
-        </button>`;
-      })()}
-
-      <!-- 4. 营销业绩 (Clean Header + Top-3 Podium · Zero Awkward Suffix) -->
-      <section class="k63-team-card" onclick="openV63TeamModal()">
-        <div class="k63-team-head">
-          <span>营销业绩</span>
-          <span class="text-[11px] text-[#63697B]">完整排行 ›</span>
-        </div>
-        <div class="k63-team-row">
-          <div class="k63-team-left">
-            <div class="k63-medallions">
-              <div class="k63-av k63-av-1">${lead.short}<span class="k63-av-1-dot"></span></div>
-              ${second ? `<div class="k63-av k63-av-2">${second.short}</div>` : ''}
-              ${third ? `<div class="k63-av k63-av-3">${third.short}</div>` : ''}
-            </div>
-            <div class="min-w-0">
-              <div class="flex items-center gap-2 whitespace-nowrap">
-                <span class="k63-medal-1 font-mono-num">NO.1</span>
-                <strong class="k63-lead-name">${lead.name}</strong>
+      <!-- 3. Unified Bottom Split Card: 左=存酒到期 | 右=营销业绩 -->
+      <div class="k63-board-foot">
+        <section class="k63-bottom-split">
+          ${(() => {
+            const groups = groupExpiringLockerGuests();
+            const pending = groups.filter(g => !state.lockerRemindedGuests[g.tail] && g.minDays <= 7);
+            if (!pending.length) {
+              return `<button class="k63-split-left k63-split-left-clear" onclick="openLockerExpiringModal()">
+                <div class="k63-split-head"><span>存酒到期</span><span class="text-[#63697B]">›</span></div>
+                <div class="k63-wake-big"><span class="k63-wake-num font-mono-num" style="background:none;-webkit-text-fill-color:#D2D8E8;">0</span><span class="k63-wake-unit">位待唤醒</span></div>
+                <div class="k63-wake-sub">本周临期已全部跟进</div>
+                <div class="k63-wake-cta" style="color:#9298AA;">查看存酒 ›</div>
+              </button>`;
+            }
+            const urgent = pending.filter(g => g.minDays > 0).sort((a, b) => a.minDays - b.minDays);
+            const first = urgent[0] || pending[0];
+            const shortWine = first.bottles[0].wine.split(' ')[0];
+            const dayStr = first.minDays > 0 ? `剩${first.minDays}天` : `已过期`;
+            return `<button class="k63-split-left" onclick="openLockerExpiringModal()">
+              <div class="k63-split-head">
+                <span class="k63-split-title"><span class="k63-risk-dot" style="width:6px;height:6px;display:inline-block;"></span><span>存酒到期</span></span>
+                <span class="text-[#F07D92] text-[10.5px]">唤醒 ›</span>
               </div>
-              <div class="font-mono-num k63-lead-meta">${lead.orders}单${gapText}</div>
+              <div class="k63-wake-big">
+                <span class="k63-wake-num font-mono-num">${pending.length}</span>
+                <span class="k63-wake-unit">位熟客</span>
+              </div>
+              <div class="k63-wake-sub">${first.guest}《${shortWine}》${dayStr}</div>
+            </button>`;
+          })()}
+
+          <div class="k63-split-vsep"></div>
+          <div class="k63-split-right" onclick="openV63TeamModal()">
+            <div class="k63-split-head">
+              <span>营销业绩</span>
+              <span class="text-[10.5px] text-[#7D8498] whitespace-nowrap">完整排行 ›</span>
+            </div>
+            <div class="k63-rank-list">
+              <div class="k63-rank-row k63-rank-row-1">
+                <span class="k63-rank-left">
+                  <span class="k63-rank-badge-1 font-mono-num">NO.1</span>
+                  <span class="k63-rank-name-1">${lead.name}</span>
+                </span>
+                <span class="k63-rank-amt-1 font-mono-num">${fmt(lead.amt)}</span>
+              </div>
+              ${second ? `<div class="k63-rank-row">
+                <span class="k63-rank-left">
+                  <span class="k63-rank-badge-2 font-mono-num">2</span>
+                  <span class="k63-rank-name">${second.name}</span>
+                </span>
+                <span class="k63-rank-amt font-mono-num">${fmt(second.amt)}</span>
+              </div>` : ''}
+              ${third ? `<div class="k63-rank-row">
+                <span class="k63-rank-left">
+                  <span class="k63-rank-badge-3 font-mono-num">3</span>
+                  <span class="k63-rank-name">${third.name}</span>
+                </span>
+                <span class="k63-rank-amt font-mono-num">${fmt(third.amt)}</span>
+              </div>` : ''}
             </div>
           </div>
-          <div class="flex items-center gap-1 shrink-0">
-            <span class="k63-lead-amt font-mono-num">${fmt(lead.amt)}</span>
-          </div>
-        </div>
-        ${runnersHtml ? `<div class="k63-podium-divider"></div><div class="k63-podium-sub">${runnersHtml}</div>` : ''}
-      </section>
+        </section>
+      </div>
     </div>`;
 }
 
@@ -3513,12 +3961,18 @@ function simulateV63LiveOrder() {
   }
   state.bossRange = 'today';
   adjustRevenue('wx', 188, 1);
+  // 实时同步写入林夕（A3 负责员工）动态账单，排行榜与明细立即跳动
+  const lx = (state.dashboardData.today.team || []).find(x => x.name === '林夕');
+  if (lx) {
+    lx.bills = lx.bills || [];
+    lx.bills.unshift({ kind: 'order', table: 'A3', time: '刚刚', pay: '微信', qr: true, amt: 188, salesAmt: 188, diffNote: '', summary: '客人扫码加单 · 烟熏教父×2' });
+  }
   v63Pulse.tipSpringV = -3.8; v63Pulse.surgeActive = true; v63Pulse.surgeWave = 0;
   renderApp();
   v63Pulse.introStart = performance.now() - 5000;
   const tag = document.getElementById('v63SurgeTag');
   if (tag) { tag.classList.add('k63-surge-pop'); setTimeout(() => tag.classList.remove('k63-surge-pop'), 1500); }
-  showToast('A3 客人微信扫码已付 +¥188 · 看板实收/脉搏/营销业绩已实时联动');
+  showToast('A3 客人微信扫码已付 +¥188 · 看板/脉搏/林夕业绩与明细已实时联动');
 }
 
 function openV63ReconModal() {
@@ -3567,37 +4021,387 @@ function openV63ReconModal() {
     </div>`);
 }
 
-function openV63TeamModal() {
+// 动态汇总单人/全队业绩：会员卡充值本金计入业绩，会员卡消费不计业绩（防重复算提成）
+function v63CalcStaffPerf(p) {
+  const bills = p.bills;
+  if (!bills || !bills.length) {
+    const salesAmt = p.salesAmt || Math.round((p.amt || 0) * 1.08);
+    return { ...p, amt: p.amt || 0, salesAmt, topupAmt: 0, cardSpendExcluded: 0, orders: p.orders || 0 };
+  }
+  let amt = 0, salesAmt = 0, topupAmt = 0, cardSpendExcluded = 0, orders = 0;
+  bills.forEach(b => {
+    if (b.kind === 'member_spend') {
+      cardSpendExcluded += (b.cardPaid || 0);
+      return; // 会员卡消费不算业绩
+    }
+    if (b.kind === 'topup') {
+      amt += (b.amt || 0);
+      salesAmt += (b.amt || 0);
+      topupAmt += (b.amt || 0);
+      orders += 1;
+      return;
+    }
+    amt += (b.amt || 0);
+    salesAmt += (b.salesAmt || b.amt || 0);
+    topupAmt += (b.topupAmt || 0);
+    orders += 1;
+  });
+  return { ...p, amt, salesAmt, topupAmt, cardSpendExcluded, orders };
+}
+
+function v63ComputeTeam(d) {
+  return (d.team || []).map(v63CalcStaffPerf).sort((a, b) => b.amt - a.amt);
+}
+
+function v63LiveTablesOf(staffName) {
+  return (state.tables || []).filter(t => {
+    const vs = getTableVisualState(t);
+    return t.staff === staffName && (vs === 'opened' || vs === 'paid' || vs === 'postpay');
+  }).map(t => {
+    const vs = getTableVisualState(t);
+    const spend = tableTotalSpend(t);
+    const unpaid = tableUnpaidSpend(t);
+    const stText = vs === 'opened' ? '已开台·待点酒' : vs === 'paid' ? '已付消费中' : '后结未付';
+    return { id: t.id, area: t.area, guests: t.guests || 2, openedAt: t.openedAt || '22:00', vs, stText, spend, unpaid };
+  });
+}
+
+const v63RankUi = { expandedStaff: null, activeBillIdx: {} };
+function toggleV63RankStaff(name) {
+  v63RankUi.expandedStaff = (v63RankUi.expandedStaff === name ? null : name);
+  if (v63RankUi.expandedStaff && v63RankUi.activeBillIdx[name] == null) {
+    v63RankUi.activeBillIdx[name] = 0;
+  }
+  openV63TeamModal(true);
+}
+function selectV63RankSeat(name, idx) {
+  v63RankUi.activeBillIdx[name] = idx;
+  openV63TeamModal(true);
+}
+function fmtComm(v) {
+  const n = Number(v || 0);
+  if (!n) return '¥0';
+  return '¥' + (Number.isInteger(n) ? n : n.toFixed(1));
+}
+
+function openV63BillItemsSheet(staffName, idx) {
   const d = state.dashboardData[state.bossRange];
-  const teamSorted = [...(d.team || [])].sort((a, b) => b.amt - a.amt);
-  const total = Math.max(teamSorted.reduce((s, p) => s + p.amt, 0), 1);
+  const raw = (d.team || []).find(x => x.name === staffName);
+  const b = raw && raw.bills && raw.bills[idx];
+  if (!b) return;
+  const items = b.items || [{ name: b.summary, qty: 1, price: b.salesAmt || b.cardPaid || b.amt }];
+  const isTopup = b.kind === 'topup';
+  const isCard = b.kind === 'member_spend';
+  renderOverlay(`
+    <div class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
+      <div onclick="openV63TeamModal(true)" class="absolute inset-0 bg-black/80 backdrop-blur-sm"></div>
+      <div class="relative sheet-up rounded-t-[28px] k63-tm-sheet p-5 pt-3 pb-7" style="max-height:70%;">
+        <div class="k63-tm-handle"></div>
+        <div class="flex items-center justify-between gap-2 shrink-0">
+          <button onclick="openV63TeamModal(true)" class="text-xs text-[#9EA6BA] hover:text-white">‹ 返回排行</button>
+          <div class="text-[14px] font-semibold text-[#F4F6FA]">${isTopup ? '会员充卡凭证' : `${b.table} 桌台明细`}</div>
+          <button onclick="closeOverlay()" class="w-8 h-8 rounded-full btn-dark text-xs shrink-0">✕</button>
+        </div>
+        <div class="k63-tm-hero-bar">
+          <div>
+            <div class="text-[11px] text-[#8E95A8]">${staffName} · ${b.time} · ${b.pay}${b.qr ? ' · 客人扫码' : ''}</div>
+            <div class="font-mono-num k63-tm-hero-main">${isCard ? '不计业绩' : (isTopup ? `+${fmt(b.amt)}` : fmt(b.amt))}</div>
+          </div>
+          ${!isTopup && !isCard ? `<div class="text-right"><div class="text-[11px] text-[#8E95A8]">折前销售</div><div class="font-mono-num k63-tm-hero-sub">${fmt(b.salesAmt)}</div></div>` : ''}
+        </div>
+        <div class="k63-tm-body no-scrollbar">
+          <div class="k63-tm-ledger" style="padding:4px 13px;">
+            ${items.map(it => `
+              <div class="k63-tm-acc-line" style="padding:10px 0;cursor:default;">
+                <div class="min-w-0 flex items-center gap-1.5">
+                  <span class="text-[#F4F6FA] text-[12.5px] truncate">${it.name}</span>
+                  <span class="font-mono-num text-[11px] text-[#7D8498] shrink-0">×${it.qty}</span>
+                  ${it.tag ? `<span class="k63-tm-tag k63-tm-tag-red font-mono-num">${it.tag}</span>` : ''}
+                </div>
+                <span class="font-mono-num text-[13px] text-[#E5E8F0] shrink-0">${it.price ? fmt(it.price) : '¥0'}</span>
+              </div>`).join('')}
+          </div>
+          ${b.diffNote ? `<div class="mt-2.5 text-[11px] text-[#E5687D] font-mono-num px-1">${b.diffNote}</div>` : ''}
+        </div>
+      </div>
+    </div>`);
+}
+
+function v63TodayBookingsOf(staffName) {
+  return (state.reservations || []).filter(r => r.dateLabel === '今晚' && (!staffName || r.staff === staffName));
+}
+
+function renderV63RankExpanded(p) {
+  const bills = p.bills || [];
+  if (!bills.length) {
+    return `<div class="k63-tm-acc-box" onclick="event.stopPropagation()"><div class="text-[11px] text-[#63697B] py-2 text-center">暂无对应桌台</div></div>`;
+  }
+  const activeIdx = Math.min(v63RankUi.activeBillIdx[p.name] || 0, bills.length - 1);
+  const b = bills[activeIdx];
+  const isTopup = b.kind === 'topup';
+  const isCard = b.kind === 'member_spend';
+  const items = b.items || [{
+    name: b.summary || `${b.table} 消费`,
+    qty: 1,
+    price: b.salesAmt || b.cardPaid || b.amt,
+    comm: isCard ? 0 : Math.round((b.amt || 0) * 0.08 * 10) / 10
+  }];
+  const totalComm = isCard ? 0 : Math.round(items.reduce((s, it) => s + Number(it.comm || 0), 0) * 10) / 10;
+
+  return `
+    <div class="k63-tm-acc-box" onclick="event.stopPropagation()">
+      <!-- 上排：纯桌号切换胶囊（充卡归入对应桌台明细） -->
+      <div class="k63-tm-seat-row no-scrollbar">
+        ${bills.map((x, idx) => {
+          const on = idx === activeIdx;
+          const xCard = x.kind === 'member_spend';
+          const cls = `k63-tm-seat-chip font-mono-num${xCard ? ' k63-tm-seat-chip-muted' : ''}${on ? ' k63-tm-seat-chip-on' : ''}`;
+          const lbl = xCard ? `${x.table}·扣卡` : x.table;
+          return `<button class="${cls}" onclick="selectV63RankSeat('${p.name}', ${idx})">${lbl}</button>`;
+        }).join('')}
+      </div>
+
+      <!-- 下方：当前选中桌号的商品、充卡、金额与提成详情（可清晰展示 7 条明细） -->
+      <div class="k63-tm-det-meta font-mono-num">
+        <span>${b.table} · ${b.time} · ${b.pay}${b.qr ? ' · 扫码' : ''}</span>
+        <span style="color:${isCard ? '#7D8498' : '#F4F6FA'};">${isCard ? `扣卡 ${fmt(b.cardPaid || 0)}（不计）` : `实收 ${fmt(b.amt)}${b.salesAmt !== b.amt ? ` / 销${fmt(b.salesAmt)}` : ''}`}</span>
+      </div>
+
+      <div class="k63-tm-det-list no-scrollbar">
+        ${items.map(it => `
+          <div class="k63-tm-det-item">
+            <div class="min-w-0 flex items-center gap-1.5">
+              <span class="truncate" style="color:${it.isTopup ? '#F7B586' : '#EEF1F7'};">${it.name}</span>
+              ${!it.isTopup ? `<span class="font-mono-num text-[10.5px] text-[#7D8498] shrink-0">×${it.qty}</span>` : ''}
+              ${it.tag ? `<span class="k63-tm-tag ${it.isTopup ? 'k63-tm-tag-topup' : 'k63-tm-tag-red'} font-mono-num">${it.tag}</span>` : ''}
+            </div>
+            <div class="flex items-center gap-3 shrink-0 font-mono-num">
+              <span style="color:${it.isTopup ? '#F7B586' : '#D2D8E8'};">${it.isTopup ? `+${fmt(it.price)}` : (it.price ? fmt(it.price) : '¥0')}</span>
+              <span class="text-[11px] min-w-[46px] text-right" style="color:${it.comm > 0 ? '#F08A9B' : '#63697B'};">${isCard ? '不计' : (it.comm > 0 ? `提 ${fmtComm(it.comm)}` : '提 ¥0')}</span>
+            </div>
+          </div>`).join('')}
+      </div>
+
+      <div class="k63-tm-det-foot font-mono-num">
+        <span class="text-[10.5px] text-[#8E95A8] truncate">${b.diffNote || (isCard ? '充卡时已计提成，本次不重复计' : '按实收计提成')}</span>
+        <span class="shrink-0 font-medium" style="color:${totalComm > 0 ? '#F08A9B' : '#7D8498'};">提成合计 ${totalComm > 0 ? '+' : ''}${fmtComm(totalComm)}</span>
+      </div>
+    </div>`;
+}
+
+function openV63TeamModal(keepExpand = false) {
+  if (!keepExpand) v63RankUi.expandedStaff = null;
+  const d = state.dashboardData[state.bossRange];
+  const teamSorted = v63ComputeTeam(d);
+  const totalAmt = teamSorted.reduce((s, p) => s + p.amt, 0);
+  const totalSales = teamSorted.reduce((s, p) => s + p.salesAmt, 0);
+  const maxAmt = Math.max(teamSorted[0]?.amt || 0, 1);
+  const champ = teamSorted[0];
+  const rest = teamSorted.slice(1);
+  const todayBookedTotal = v63TodayBookingsOf().length;
+  const champBooks = champ ? v63TodayBookingsOf(champ.name) : [];
+  const champOpen = champ && v63RankUi.expandedStaff === champ.name;
+
   renderOverlay(`
     <div class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
       <div onclick="closeOverlay()" class="absolute inset-0 bg-black/80 backdrop-blur-sm"></div>
-      <div class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3">
-        <div class="flex items-center justify-between">
+      <div class="relative sheet-up rounded-t-[28px] k63-tm-sheet p-5 pt-3 pb-6">
+        <div class="k63-tm-handle" onclick="closeOverlay()"></div>
+        <div class="flex items-start justify-between gap-2 shrink-0">
           <div>
-            <div class="text-sm font-semibold text-[#F4F6FA]">${d.label}营销业绩明细</div>
-            <div class="text-[11px] text-[#9298AA] mt-0.5">客人扫码单 100% 归属负责桌台员工（空台认领即归属）</div>
+            <div class="text-[15px] font-semibold text-[#F4F6FA]">${d.label}销售业绩排行</div>
+            <div class="text-[10.5px] text-[#8E95A8] mt-0.5">充卡计业绩 · 扣卡消费不计</div>
           </div>
-          <button onclick="closeOverlay()" class="w-8 h-8 rounded-full btn-dark text-xs">✕</button>
+          <button onclick="closeOverlay()" class="w-8 h-8 rounded-full btn-dark text-xs shrink-0">✕</button>
         </div>
-        <div class="space-y-2">
-          ${teamSorted.map((p, idx) => `
-            <div class="p-3 rounded-2xl card-metal space-y-2">
-              <div class="flex items-center justify-between text-xs">
-                <div class="flex items-center gap-2">
-                  <span class="font-mono-num text-[11px] text-[#63697B]">0${idx + 1}</span>
-                  <span class="text-[#F4F6FA] font-medium">${p.name}</span>
-                  ${idx === 0 ? '<span class="k63-lead-pill">领跑</span>' : ''}
-                  <span class="font-mono-num text-[11px] text-[#9298AA]">${p.orders}单</span>
+
+        <div class="k63-tm-summary">
+          <div class="k63-tm-sum-cell">
+            <span class="k63-tm-sum-k">实收业绩</span>
+            <span class="k63-tm-sum-v font-mono-num">${fmt(totalAmt)}</span>
+          </div>
+          <div class="k63-tm-sum-cell k63-tm-sum-sep">
+            <span class="k63-tm-sum-k">销售业绩</span>
+            <span class="k63-tm-sum-v font-mono-num" style="color:#CFD6E6;">${fmt(totalSales)}</span>
+          </div>
+          <div class="k63-tm-sum-cell k63-tm-sum-sep">
+            <span class="k63-tm-sum-k">今日总订台</span>
+            <span class="k63-tm-sum-v font-mono-num" style="color:#D7C2FF;">${todayBookedTotal} 桌</span>
+          </div>
+        </div>
+
+        <div class="k63-tm-body-wrap">
+        <div class="k63-tm-body no-scrollbar" style="padding-bottom:14px;">
+          ${champ ? `
+            <div class="k63-tm-champ cursor-pointer" onclick="toggleV63RankStaff('${champ.name}')">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <div class="k63-av k63-av-1" style="width:34px;height:34px;font-size:13px;">${champ.short || champ.name.slice(-1)}<span class="k63-av-1-dot"></span></div>
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-1.5">
+                      <span class="k63-medal-1 font-mono-num">NO.1</span>
+                      <span class="text-[15px] font-semibold text-white">${champ.name}</span>
+                      ${champBooks.length ? `<span class="k63-tm-book-pill font-mono-num">订${champBooks.length}桌</span>` : ''}
+                    </div>
+                    <div class="font-mono-num text-[10.5px] text-[#8E95A8] mt-0.5">${champ.orders}笔${champ.topupAmt ? ` · 含充卡 ${fmt(champ.topupAmt)}` : ''}</div>
+                  </div>
                 </div>
-                <span class="font-mono-num text-sm font-medium text-[#F4F6FA]">${fmt(p.amt)}</span>
+                <div class="flex items-center shrink-0">
+                  <div class="text-right">
+                    <div class="k63-tm-champ-amt font-mono-num">${fmt(champ.amt)}</div>
+                    <div class="font-mono-num text-[10px] text-[#8E95A8] mt-0.5">销售 ${fmt(champ.salesAmt)}</div>
+                  </div>
+                  <span class="k63-tm-chev-btn ${champOpen ? 'k63-tm-chev-btn-open' : ''}"><span class="k63-tm-chev-ico"></span></span>
+                </div>
               </div>
-              <div class="h-[2.5px] rounded-full bg-white/[0.06] overflow-hidden">
-                <div class="h-full rounded-full ${idx === 0 ? 'k63-ratio-s1' : 'k63-ratio-s2'}" style="width:${Math.round((p.amt/total)*100)}%"></div>
+              <div class="k63-tm-champ-bar">
+                <div class="h-full rounded-full k63-ratio-s1" style="width:100%"></div>
               </div>
-            </div>`).join('')}
+              ${champOpen ? renderV63RankExpanded(champ) : ''}
+            </div>
+          ` : '<div class="py-10 text-center text-xs text-[#63697B]">暂无业绩记录</div>'}
+
+          ${rest.length ? `
+            <div class="k63-tm-list">
+              ${rest.map((p, i) => {
+                const rank = i + 2;
+                const barW = Math.max(8, Math.round((p.amt / maxAmt) * 100));
+                const pBooks = v63TodayBookingsOf(p.name);
+                const isOpen = v63RankUi.expandedStaff === p.name;
+                const rankCls = rank === 2 ? 'k63-tm-rank-2' : rank === 3 ? 'k63-tm-rank-3' : '';
+                const rankTxt = rank <= 3 ? rank : String(rank).padStart(2, '0');
+                return `
+                  <div class="k63-tm-row cursor-pointer" style="display:block;" onclick="toggleV63RankStaff('${p.name}')">
+                    <div class="flex items-center justify-between gap-2">
+                      <div class="flex items-center gap-2.5 min-w-0 flex-1">
+                        <span class="k63-tm-rank-idx font-mono-num ${rankCls}">${rankTxt}</span>
+                        <div class="min-w-0 flex-1">
+                          <div class="flex items-center gap-1.5">
+                            <span class="text-[13.5px] font-medium text-[#EEF1F7] truncate">${p.name}</span>
+                            <span class="font-mono-num text-[10.5px] text-[#7D8498] shrink-0">${p.orders}笔</span>
+                            ${pBooks.length ? `<span class="k63-tm-book-pill font-mono-num">订${pBooks.length}桌</span>` : ''}
+                          </div>
+                          <div class="k63-tm-bar-bg">
+                            <div class="${rank <= 3 ? 'k63-tm-bar-2' : 'k63-tm-bar-n'}" style="width:${barW}%"></div>
+                          </div>
+                        </div>
+                      </div>
+                      <div class="flex items-center shrink-0 ml-2">
+                        <div class="text-right">
+                          <div class="font-mono-num text-[14.5px] font-medium text-[#F4F6FA]">${fmt(p.amt)}</div>
+                          <div class="font-mono-num text-[10px] text-[#7D8498]">销售 ${fmt(p.salesAmt)}</div>
+                        </div>
+                        <span class="k63-tm-chev-btn ${isOpen ? 'k63-tm-chev-btn-open' : ''}"><span class="k63-tm-chev-ico"></span></span>
+                      </div>
+                    </div>
+                    ${isOpen ? renderV63RankExpanded(p) : ''}
+                  </div>`;
+              }).join('')}
+            </div>
+          ` : ''}
+        </div>
+        <div class="k63-tm-scroll-fade"></div>
+        </div>
+      </div>
+    </div>`);
+}
+
+const v63StaffUi = { expandedBillIdx: null };
+function toggleV63StaffBill(staffName, idx) {
+  v63StaffUi.expandedBillIdx = (v63StaffUi.expandedBillIdx === idx ? null : idx);
+  openV63StaffDetailModal(staffName, true);
+}
+
+function openV63StaffDetailModal(staffName, keepState = false) {
+  const d = state.dashboardData[state.bossRange];
+  const raw = (d.team || []).find(x => x.name === staffName) || (d.team || [])[0];
+  if (!raw) return openV63TeamModal();
+  if (!keepState) v63StaffUi.expandedBillIdx = null;
+  const p = v63CalcStaffPerf(raw);
+  const diff = Math.max(0, p.salesAmt - p.amt);
+  const liveTbls = v63LiveTablesOf(p.name);
+  const bills = raw.bills || [
+    { kind: 'order', table: 'A2', time: '22:18', pay: '微信', qr: true, amt: p.amt, salesAmt: p.salesAmt, diffNote: diff ? `赠/折 −${fmt(diff)}` : '', summary: `${d.label}汇总账单` }
+  ];
+
+  renderOverlay(`
+    <div class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
+      <div onclick="closeOverlay()" class="absolute inset-0 bg-black/80 backdrop-blur-sm"></div>
+      <div class="relative sheet-up rounded-t-[28px] k63-tm-sheet p-5 pt-3 pb-6">
+        <div class="k63-tm-handle"></div>
+        <div class="flex items-center justify-between gap-2 shrink-0">
+          <button onclick="openV63TeamModal()" class="text-xs text-[#9EA6BA] hover:text-white">‹ 返回排行</button>
+          <div class="text-[14.5px] font-semibold text-[#F4F6FA]">${p.name} · ${d.label}业绩</div>
+          <button onclick="closeOverlay()" class="w-8 h-8 rounded-full btn-dark text-xs shrink-0">✕</button>
+        </div>
+
+        <!-- 极简主次数字行 -->
+        <div class="k63-tm-hero-bar">
+          <div>
+            <div class="text-[11px] text-[#8E95A8]">实收业绩 · ${p.orders}笔</div>
+            <div class="font-mono-num k63-tm-hero-main">${fmt(p.amt)}</div>
+          </div>
+          <div class="text-right">
+            <div class="text-[11px] text-[#8E95A8]">销售业绩（折前）</div>
+            <div class="font-mono-num k63-tm-hero-sub">${fmt(p.salesAmt)}</div>
+          </div>
+        </div>
+
+        <!-- 此时在桌：一步直达，无需折叠 -->
+        ${liveTbls.length ? `
+          <div class="k63-tm-live-strip no-scrollbar">
+            <span class="k63-tm-live-lbl">此时在桌</span>
+            ${liveTbls.map(t => `
+              <button class="k63-tm-live-chip font-mono-num" onclick="closeOverlay();switchTab('tables');openTableDetail('${t.id}')">
+                <span class="k63-tm-live-dot"></span>
+                <span class="font-semibold text-white">${t.id}</span>
+                <span class="text-[#9CC2FF]">${fmt(t.spend)}</span>
+                <span class="text-[#7AAEFF] text-[10px]">›</span>
+              </button>`).join('')}
+          </div>
+        ` : ''}
+
+        <!-- 极简细线账单列表：点单行就地展开酒水 -->
+        <div class="k63-tm-body no-scrollbar">
+          <div class="k63-tm-ledger">
+            ${bills.map((b, idx) => {
+              const isExp = v63StaffUi.expandedBillIdx === idx;
+              const items = b.items || [{ name: b.summary, qty: 1, price: b.salesAmt || b.cardPaid || b.amt }];
+              const isTopup = b.kind === 'topup';
+              const isCard = b.kind === 'member_spend';
+              const leftTitle = isTopup ? '会员充卡' : b.table;
+              const metaSub = isTopup ? b.pay : isCard ? '会员卡扣款 · 不计' : `${b.pay}${b.qr ? ' · 扫码' : ''}`;
+              const rightMain = isTopup ? `+${fmt(b.amt)}` : isCard ? '不计' : fmt(b.amt);
+              const rightColor = isTopup ? '#F7B586' : isCard ? '#7D8498' : '#F4F6FA';
+
+              return `
+                <div class="k63-tm-lrow ${isCard ? 'k63-tm-lrow-muted' : ''}" onclick="toggleV63StaffBill('${p.name}', ${idx})">
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2 min-w-0">
+                      <span class="font-mono-num text-[13.5px] font-semibold" style="color:${isTopup ? '#F7B586' : '#F4F6FA'};">${leftTitle}</span>
+                      <span class="font-mono-num text-[11px] text-[#7D8498]">${b.time}</span>
+                      <span class="text-[11px] text-[#8E95A8] truncate">${metaSub}</span>
+                    </div>
+                    <div class="flex items-center shrink-0">
+                      <div class="text-right">
+                        <div class="font-mono-num text-[14.5px] font-medium" style="color:${rightColor};">${rightMain}</div>
+                        ${!isTopup && !isCard && b.salesAmt !== b.amt ? `<div class="font-mono-num text-[9.5px] text-[#7D8498]">销售 ${fmt(b.salesAmt)}</div>` : ''}
+                      </div>
+                      <span class="k63-tm-caret ${isExp ? 'k63-tm-caret-open' : ''}">▾</span>
+                    </div>
+                  </div>
+                  ${isExp ? `
+                    <div class="k63-tm-bill-expand">
+                      ${items.map(it => `
+                        <div class="k63-tm-item-row">
+                          <span class="truncate">${it.name} <span class="font-mono-num text-[10px] text-[#7D8498]">×${it.qty}</span>${it.tag ? ` <span class="text-[10px] text-[#F08A9B]">${it.tag}</span>` : ''}</span>
+                          <span class="font-mono-num text-[#CFD6E6] shrink-0">${it.price ? fmt(it.price) : '¥0'}</span>
+                        </div>`).join('')}
+                      ${b.diffNote ? `<div class="text-[10px] text-[#E5687D] font-mono-num pt-1 border-t border-white/[0.06]">${b.diffNote}</div>` : ''}
+                    </div>` : ''}
+                </div>`;
+            }).join('')}
+          </div>
         </div>
       </div>
     </div>`);
@@ -4859,20 +5663,49 @@ function commitCrossTableGift() {
     </div>`);
 }
 
+const DEVICE_PRESETS = {
+  se:  { w: 375, h: 667, r: 28, cls: ['dev-narrow', 'dev-compact'], label: 'iPhone SE · 375×667（矮屏苹果）' },
+  pro: { w: 393, h: 852, r: 46, cls: [],                             label: 'iPhone 15 Pro · 393×852（标准灵动岛）' },
+  max: { w: 430, h: 932, r: 50, cls: ['dev-tall'],                   label: 'iPhone 16 Pro Max · 430×932（超大屏）' },
+  s25: { w: 360, h: 800, r: 36, cls: ['dev-narrow'],                 label: '三星 S25 · 360×800（窄长安卓屏）' },
+};
+function switchDevicePreset(key) {
+  const d = DEVICE_PRESETS[key] || DEVICE_PRESETS.pro;
+  const pf = document.querySelector('.phone-frame');
+  if (pf) {
+    pf.style.setProperty('--dev-w', d.w + 'px');
+    pf.style.setProperty('--dev-h', d.h + 'px');
+    pf.style.setProperty('--dev-radius', d.r + 'px');
+    pf.classList.remove('dev-narrow', 'dev-compact', 'dev-tall');
+    d.cls.forEach(c => pf.classList.add(c));
+  }
+  document.querySelectorAll('.dev-btn').forEach(b => {
+    const on = b.getAttribute('data-dev') === key;
+    b.className = 'dev-btn px-2 py-1 rounded-full text-[10.5px] font-mono-num ' + (on ? 'bg-[#E5E8F0] text-[#060609] font-medium' : 'text-[#8E93A4] hover:text-[#F3F4F8]');
+  });
+  const hint = document.getElementById('hint-text');
+  if (hint) hint.textContent = '当前预览机型：' + d.label + ' · 顶胶囊/底安全区/窄屏防挤爆实时联动';
+  setTimeout(() => { if (state.tab === 'dashboard') initV63PulseCanvas(); }, 250);
+}
+
 window.onload = function () {
   const p = new URLSearchParams(location.search);
   const t = p.get('tab');
   const r = p.get('role');
+  const dev = p.get('dev');
   if (t === 'guest') { state.role = 'guest'; }
   else if (t && ['dashboard','tables','ai','orders','more'].includes(t)) { state.role = r === 'staff' ? 'staff' : 'boss'; state.tab = t; }
   updateStudioRoleBtns();
   renderApp();
+  if (dev && DEVICE_PRESETS[dev]) switchDevicePreset(dev);
   const modal = p.get('modal');
   if (modal === 'wake') openLockerExpiringModal();
   else if (modal === 'wake_expired') { state.lockerWakeTab = 'expired'; openLockerExpiringModal(); }
   else if (modal === 'wake_detail') openLockerExpiringModal('5910');
   else if (modal === 'cash') openPendingCashSheet();
   else if (modal === 'staff_qr') openStaffQrPaySheet('A1');
+  else if (modal === 'team') openV63TeamModal();
+  else if (modal === 'team_detail') { v63RankUi.expandedStaff = '阿杰'; openV63TeamModal(true); }
 };
 </script>
 
