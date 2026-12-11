@@ -102,11 +102,11 @@ async function topup() {
           <view class="font-mono-num text-lg font-medium silver-text">{{ fmt(picked.balance) }}</view>
         </view>
       </view>
-      <view v-else-if="searched && cards.length === 0" class="py-3 text-center text-xs text-[#8E93A4]">
-        <text>{{ paying ? (fullPhone ? '这个手机号还没有卡' : '没有找到这张卡；要建新卡请填完整的 11 位手机号') : fullPhone ? '这个手机号还没有卡，充值即建卡' : '没有找到；建新卡请填完整的 11 位手机号' }}</text>
+      <template v-else-if="searched && cards.length === 0">
+        <view class="py-3 text-center text-xs text-[#8E93A4]">{{ paying ? (fullPhone ? '这个手机号还没有卡' : '没有找到这张卡；要建新卡请填完整的 11 位手机号') : fullPhone ? '这个手机号还没有卡，充值即建卡' : '没有找到；建新卡请填完整的 11 位手机号' }}</view>
         <!-- 结账时查不到卡：当场建卡充值，桌号带着（这笔充值的业绩和明细记在这一桌名下），充完自动回到扣卡 -->
-        <view v-if="paying && fullPhone" class="as-btn py-2.5 rounded-full btn-silver text-xs text-center" style="margin-top:12px" data-qa="member-create" @click="mode = 'manage'">建卡并充值 ›</view>
-      </view>
+        <view v-if="paying && fullPhone" class="as-btn w-full py-3 rounded-full btn-silver text-xs text-center" data-qa="member-create" @click="mode = 'manage'">建卡并充值 ›</view>
+      </template>
 
       <!-- 充值流水：查到卡以后可以点开看；有退款和现金权限的人可以撤回（点两下：撤回 → 确认撤回） -->
       <view v-if="picked && !paying" class="space-y-1.5" data-qa="member-tx-block">
