@@ -33,7 +33,7 @@
 ## 写代码最要紧的几条（细则在 文档/工程规矩.md）
 
 - 钱一律按"分"存整数，只认后端算的数；前端不自己拿明细加总去盖应收、实收。
-- 每张新表带 `tenant_id`；每加一类数据补"两家店互相看不到、改不了"的测试。新的建表脚本放 `代码/backend/sql/bar/`（现在到 081），跑之前先 `backup-db.sh` 再 `restore-check.sh`。
+- 每张新表带 `tenant_id`；每加一类数据补"两家店互相看不到、改不了"的测试。新的建表脚本放 `代码/backend/sql/bar/`（现在到 082），跑之前先 `backup-db.sh` 再 `restore-check.sh`。
 - 要锁单的操作，锁单是这次操作在数据库里做的第一件事；防重复的操作编号在锁之后查。带 `@BarRetryOnDeadlock` 的控制器里，一个接口只调一次服务、一个事务做完、事务里只写数据库。
 - 权限只走 `BarPermService`；管理接口 `@PreAuthorize(BarRoles.ADMIN)`，只有店主的用 `BarRoles.OWNER`。岗位上现在十一样开关（多了 `can_cash`：收现金、签单、交班盲盘）。
 - 增值模块接口第一行 `BarModuleService.require(...)`。6.3 的新功能开独立的 Service（会员、存酒唤醒、呼吧台收现、AI 简报），不往 `BarPayService`、`BarOrderService` 里塞。
