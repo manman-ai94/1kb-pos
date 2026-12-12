@@ -1,4 +1,3 @@
-// @ts-nocheck
 // 【v62 真数据层 · 存酒到期唤醒】存酒柜取数（refreshLockers）、唤醒名单、续期、记一次联系。
 import * as Api from '@/api/bar'
 import { state, showToast, openOverlay } from '../core'
@@ -20,14 +19,14 @@ export async function refreshLockers() {
       remain: Math.round(w.remain / 10), expireDays: w.daysLeft, code: '1KB-' + (w.phoneTail || ''), pref: (K.prefByTail[w.phoneTail] || { pref: '' }).pref, _id: w.id, _remain: w.remain, _expireAt: w.expireAt, _expired: w.expired,
     }
   })
-  if (!res.readonly) list.push({ slot: '新存', occupied: false, inUseTable: null })
+  if (!res.readonly) list.push({ slot: '新存', occupied: false, inUseTable: null } as any)
   state.lockers = list
 }
 // 后端按手机号一位客人一行（/bar/wine/wake-list）；页面要的是一瓶一行、按 tail 合并，这里摊开。
 // tail 用的是整个手机号（同一位客人一样、不同客人不一样），动作都拿它找人
 export const WAKE: { byTail: Record<string, Api.WakeGuest> } = { byTail: {} }
 export async function loadWakeList() {
-  if (state.wakeHidden) return
+  if ((state as any).wakeHidden) return
   const list = await Api.getWakeList()
   WAKE.byTail = {}
   const rows: any[] = [], reminded: Record<string, string> = {}
@@ -40,8 +39,8 @@ export async function loadWakeList() {
       remain: Math.max(1, Math.round((w.remain || 0) / 10)), expireDays: w.daysLeft, pref: (note && note.pref) || '', staff: '', _id: w.id,
     }))
   })
-  state.wakeLockers = rows
-  state.lockerRemindedGuests = reminded
+  ;(state as any).wakeLockers = rows
+  ;(state as any).lockerRemindedGuests = reminded
 }
 export const wakeBusy = async (fn: () => Promise<void>) => { if (live.busy) return; live.busy = true; try { await fn() } catch (e) { fail(e) } finally { live.busy = false } }
 // 续期：这位客人过期的那几瓶各延 days 天（后端只许店主延，别人点会照后端的话报错）
@@ -52,7 +51,7 @@ export function extendGuestLockers(tail: string, days: number) {
     const ids = g ? g.wines.filter((w) => w.daysLeft < 0).map((w) => w.id) : []
     if (!ids.length) { showToast('这位客人没有过期的酒了', true); return }
     // 续之前先把这几瓶记下来：续完它们就不在临期名单里了，详情面板要拿着它们写"已续 N 天"的话术
-    const bottles = (state.wakeLockers || []).filter((l: any) => l.tail === tail && ids.includes(l._id)).map((l: any) => ({ ...l, expireDays: days }))
+    const bottles = ((state as any).wakeLockers || []).filter((l: any) => l.tail === tail && ids.includes(l._id)).map((l: any) => ({ ...l, expireDays: days }))
     await Api.extendWineBatch(ids, days)
     await loadWakeList()
     const name = (g && g.name) || '客人'
@@ -75,17 +74,17 @@ export function batchRenewExpired(days: number) {
 export function markGuestWake(tail: string, how: string) {
   return wakeBusy(async () => {
     await Api.wakeMark(tail, how === 'call' ? 1 : 3)
-    state.lockerRemindedGuests = { ...state.lockerRemindedGuests, [tail]: how === 'call' ? 'call' : 'wx' }
+    ;(state as any).lockerRemindedGuests = { ...(state as any).lockerRemindedGuests, [tail]: how === 'call' ? 'call' : 'wx' }
   })
 }
 // 发短信：短信通道还没开通（要买通道、要花钱），后端会回"短信还没开通"，照它的话提示，不假装发了
 export function sendGuestWakeSms(tail: string) {
-  return wakeBusy(async () => { await Api.wakeMark(tail, 2); state.lockerRemindedGuests = { ...state.lockerRemindedGuests, [tail]: 'sms' } })
+  return wakeBusy(async () => { await Api.wakeMark(tail, 2); (state as any).lockerRemindedGuests = { ...(state as any).lockerRemindedGuests, [tail]: 'sms' } })
 }
 export function batchSmsLockerTab(_tab: string, tails: string[]) {
   return wakeBusy(async () => { for (const t of tails || []) await Api.wakeMark(t, 2); await loadWakeList() })
 }
 export function setSmsAutoFallback(_on: boolean) {
-  state.smsAutoFallback = false
+  (state as any).smsAutoFallback = false
   showToast('短信还没开通，自动短信先开不了', true)
 }

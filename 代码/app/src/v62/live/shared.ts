@@ -1,4 +1,3 @@
-// @ts-nocheck
 // 【v62 真数据层 · 共用】真数据开关（live）、后端编号的对照（K）、几个小工具（yuan、hhmm、fail……）、回到演示数据。别的几块都从这里拿。
 import { reactive } from 'vue'
 import { me } from '@/utils/session'
@@ -48,7 +47,7 @@ export function leaveLive() {
   live.on = false
   live.ready = false
   const o = JSON.parse(DEMO)
-  Object.keys(state).forEach((k) => { if (!(k in o)) delete state[k] })
+  Object.keys(state).forEach((k) => { if (!(k in o)) delete (state as any)[k] })
   Object.assign(state, o)
   closeOverlay()
 }

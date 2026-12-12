@@ -1,4 +1,3 @@
-// @ts-nocheck
 // 【v62 真数据层 · 会员储值】查卡、建卡充值、扣卡结账、充值流水和撤回。
 import * as Api from '@/api/bar'
 import { me } from '@/utils/session'
@@ -76,7 +75,7 @@ export const subIdxOfOrder = (tid: string, orderId: number) => Math.max(0, (K.or
 export const memberRid = ridKeeper()
 export async function memberPayNow(cardId: number, amountYuan: number) {
   if (live.busy) return
-  const tid = state.activeTableId
+  const tid = state.activeTableId as any
   live.busy = true
   try {
     await Api.memberPay(P.orderId, cardId, fen(amountYuan), true, memberRid.get()); memberRid.done()
@@ -88,8 +87,8 @@ export const splitRid = ridKeeper()
 // 按品分账：勾的那几样付掉，付完回桌台详情（还有没付的）或者结清
 export async function paySplit(label: string, ch: string) {
   const tid = state.activeTableId
-  const t = state.tables.find((x: any) => x.id === tid)
-  const picked = t.subBills[state.activeSubBillIdx].items.filter((i: any) => state.checkout.splitSelected.includes(i.uid) && !i.gifted && !i.paidOnline && !i.isGroupPkg)
+  const t: any = state.tables.find((x: any) => x.id === tid)
+  const picked = t.subBills[state.activeSubBillIdx].items.filter((i: any) => (state.checkout.splitSelected as any[]).includes(i.uid) && !i.gifted && !i.paidOnline && !i.isGroupPkg)
   if (!picked.length) return showToast('请先勾选要分账结算的酒水', true)
   live.busy = true
   try {
@@ -105,7 +104,7 @@ export async function paySplit(label: string, ch: string) {
     state.subScreen = null
     if (P.info.status === 1) { state.tab = 'tables'; showToast(`${tid} 结清成功 · ${label}`) }
     else { state.activeTableId = tid; state.selectedItemUid = null; openOverlay('TableDetailSheet', {}); showToast(`已分账收款 ${label} ${fmt(Math.min(got, yuan(P.info.paid)))}`) }
-  } catch (e) {
+  } catch (e: any) {
     if (e && e.code === Api.REQUEST_ID_REUSED) splitRid.done()
     fail(e)
     loadPay().catch(() => {})
@@ -114,7 +113,7 @@ export async function paySplit(label: string, ch: string) {
 export async function payNormal(label: string, ch: string, due: number) {
   if (live.busy) return
   if (state.checkout.splitMode) return paySplit(label, ch)
-  const tid = state.activeTableId
+  const tid = state.activeTableId as any
   if (P.info && P.info.setDue > 0) return showToast('请先核销团购套餐券', true)
   live.busy = true
   try {
@@ -138,7 +137,7 @@ export async function payNormal(label: string, ch: string, due: number) {
       return showToast(`${tid} 结清成功 · 定金多出的 ${fmt(back)} 退还客人`)
     } else if (due > 0) await collect(ch, due)
     await afterMoney(tid, label, due)
-  } catch (e) {
+  } catch (e: any) {
     if (e && e.code === Api.REQUEST_ID_REUSED) payRid.done()
     fail(e)
     loadPay().catch(() => {})
@@ -147,14 +146,14 @@ export async function payNormal(label: string, ch: string, due: number) {
 // 分开收：先收一部分，落在后端这张单上
 export async function recordPartialTender(label: string, ch: string, maxDue: number) {
   if (live.busy) return
-  const v = Math.min(maxDue, Math.max(0, Number(tmp.splitTenderVal) || 0))
+  const v = Math.min(maxDue, Math.max(0, Number((tmp as any).splitTenderVal) || 0))
   if (v <= 0) return
-  const tid = state.activeTableId
+  const tid = state.activeTableId as any
   live.busy = true
   try {
     await collect(ch === 'cash' ? 'cash' : 'wx', v)
     await afterMoney(tid, label, v)
-  } catch (e) {
+  } catch (e: any) {
     if (e && e.code === Api.REQUEST_ID_REUSED) payRid.done()
     fail(e)
     loadPay().catch(() => {})

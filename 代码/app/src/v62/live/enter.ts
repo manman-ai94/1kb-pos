@@ -1,4 +1,3 @@
-// @ts-nocheck
 // 【v62 真数据层 · 进门】进真数据模式（enterLive）和定时整体刷新：把各块的取数串起来。它用别的块，别的块不用它。
 import { watch } from 'vue'
 import { me, view } from '@/utils/session'

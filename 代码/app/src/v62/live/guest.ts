@@ -1,4 +1,3 @@
-// @ts-nocheck
 // 【v62 真数据层 · 客人端】客人扫桌码进来（不登录）：酒单、本桌已点、呼叫、存酒、下单付款、跨桌赠酒。
 import * as Api from '@/api/bar'
 import { me } from '@/utils/session'
@@ -31,18 +30,18 @@ export async function refreshGuest() {
   const catName: Record<number, string> = {}
   m.categories.forEach((c) => { catName[c.id] = c.name })
   G.canOrder = !!m.canOrder
-  state.shopName = m.shopName
+  ;(state as any).shopName = m.shopName
   state.guestTableId = m.tableNo
   state.menu = m.products.map((p) => {
     const specs: string[] = []
     ;(p.specs || []).forEach((g) => g.options.forEach((op) => specs.push(op.name + (op.priceDelta ? ` +¥${yuan(op.priceDelta)}` : ''))))
     return { id: 'p' + p.id, _id: p.id, cat: catName[p.categoryId] || '', name: p.name, en: p.enName || '', price: yuan(p.price), soldOut: p.soldOut, featured: !!p.featured, sales: 0, abv: p.strength || 0, sweet: p.sweetness || 0, fresh: p.freshness || 0, desc: p.flavor || '', comm: '', specs, isBottle: /瓶/.test(catName[p.categoryId] || ''), isGroupPkg: false, _specs: p.specs || [] }
-  })
-  state.menuCats = m.categories.map((c) => c.name).filter((n) => state.menu.some((x: any) => x.cat === n))
-  state.lastGuestDrinkId = m.lastProductId ? 'p' + m.lastProductId : null
+  }) as any
+  ;(state as any).menuCats = m.categories.map((c) => c.name).filter((n) => state.menu.some((x: any) => x.cat === n))
+  state.lastGuestDrinkId = m.lastProductId ? 'p' + m.lastProductId : null as any
   // 本桌已点：照原型的形状放进这张桌里（"本桌已点"弹层读它）
   const items = b.lines.map((l: any, i) => ({ uid: 'b' + i, name: l.crossFrom ? `${l.name}（来自 ${l.crossFrom} 赠饮）` : l.name, spec: l.spec || '', qty: l.quantity, price: l.quantity ? yuan(l.amount) / l.quantity : 0, state: 'served', gifted: l.gift, paidOnline: l.paid && !l.gift, isBottle: false, isGroupPkg: false, rushed: false }))
-  state.tables = [{ id: m.tableNo, area: '', seats: 0, status: items.length ? 'occupied' : 'empty', guests: 0, staff: m.staffName || '', openedAt: '', minSpend: 0, deposit: 0, linkedTo: null, vipHint: '', _live: true, _total: 0,
+  ;(state as any).tables = [{ id: m.tableNo, area: '', seats: 0, status: items.length ? 'occupied' : 'empty', guests: 0, staff: m.staffName || '', openedAt: '', minSpend: 0, deposit: 0, linkedTo: null, vipHint: '', _live: true, _total: 0,
     subBills: [{ label: '主单', partialPaid: 0, partialLogs: [], items, _live: true, _unpaid: yuan(b.unpaid) }] },
     // 能送酒的邻桌：只有桌号和人数（"请邻桌喝一杯"弹层读它）
     ...ns.map((n) => ({ id: n.tableNo, area: '邻桌', seats: 0, status: 'occupied', guests: n.guests, staff: '', openedAt: '', minSpend: 0, deposit: 0, linkedTo: null, vipHint: '', _live: true, _total: 0, subBills: [] }))]
@@ -56,8 +55,8 @@ export async function guestPayCart() {
   if (live.busy) return
   const items: any[] = []
   Object.keys(state.guestCart || {}).forEach((k) => {
-    const e = state.guestCart[k]
-    const m = state.menu.find((x: any) => x.id === e.menuId)
+    const e = (state.guestCart as any)[k]
+    const m: any = state.menu.find((x: any) => x.id === e.menuId)
     if (!m || !e.qty) return
     items.push({ productId: m._id, quantity: e.qty, specs: specsFor(m, e.spec).map((x: any) => ({ group: x.group, option: x.option })) })
   })
@@ -69,7 +68,7 @@ export async function guestPayCart() {
     state.guestCart = {}
     await refreshGuest().catch(() => {})
     openOverlay('GuestPayTicket', { tableId: r.tableNo, names: r.names, sum: yuan(r.amount) })
-  } catch (e) { if (e && e.code === Api.REQUEST_ID_REUSED) guestRid.done(); fail(e) } finally { live.busy = false }
+  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) guestRid.done(); fail(e) } finally { live.busy = false }
 }
 // 请邻桌喝一杯：先付后出（现在只有开着"模拟到账"的环境能点）
 export const giftGuestRid = ridKeeper()
@@ -77,14 +76,14 @@ export async function commitCrossTableGift() {
   if (!G.canOrder) return notYet('请邻桌喝一杯要等支付通道开通')
   if (live.busy) return
   const f = state.crossGiftForm
-  const drink = state.menu.find((x: any) => x.id === f.drinkId)
+  const drink: any = state.menu.find((x: any) => x.id === f.drinkId)
   if (!f.targetTable || !drink) return
   live.busy = true
   try {
     const r = await Api.guestGift(G.t, f.targetTable, drink._id, !!f.anonymous, f.message || '', giftGuestRid.get())
     giftGuestRid.done()
     openOverlay('CrossGiftSuccess', { targetId: r.targetNo, drinkName: r.drinkName, drinkPrice: yuan(r.price), fromLabel: r.fromLabel, message: r.message })
-  } catch (e) { if (e && e.code === Api.REQUEST_ID_REUSED) giftGuestRid.done(); fail(e) } finally { live.busy = false }
+  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) giftGuestRid.done(); fail(e) } finally { live.busy = false }
 }
 // 邻桌婉拒（店员在桌台详情里点）
 export async function declineCrossTableGift(itemUid: string) {
@@ -104,7 +103,7 @@ export async function guestSendCall(txt: string) {
 }
 // key 是这一瓶的编号（名下有几瓶、柜号又一样时，按柜号找会找错瓶：Gemini 0.5.5 复验查出来的）；老的按柜号传也认
 export async function guestRequestBottlePickup(key: string | number) {
-  const l = state.lockers.find((x: any) => x._id === key) || state.lockers.find((x: any) => x.slot === key)
+  const l: any = state.lockers.find((x: any) => x._id === key) || state.lockers.find((x: any) => x.slot === key)
   if (!l) return
   try { await Api.guestWinePickup(G.t, l._id); l._requested = true; state.guestPickupRequested = true; closeOverlay(); showToast('已通知服务员前往酒柜取酒') } catch (e) { fail(e) }
 }
@@ -115,7 +114,7 @@ export async function openGuestTableBillModal() {
 
 // 一键置顶：置顶的酒在客人酒单里排最前、标"主理人推荐"
 export async function toggleBossFeatureWine(mid: string) {
-  const m = state.menu.find((x: any) => x.id === mid)
+  const m: any = state.menu.find((x: any) => x.id === mid)
   if (!m || live.busy) return
   if (m.isGroupPkg) return showToast('团购套餐不能置顶', true)
   live.busy = true
@@ -133,7 +132,7 @@ export async function toggleBossFeatureWine(mid: string) {
 // 看板"支出构成"里改固定开销日摊：原型只有一个"每天摊多少"的数；后端记的是这个月房租、工资、水电、其他固定四样的月数。
 // 改成每天 v：这个月四样加起来 = v × 这个月的天数。原来填过的按原来的比例一起放大缩小；一样都没填过的，全记在"房租"上。只有店主能改
 export async function saveFixedDaily() {
-  const v = Math.max(0, Number(tmp.fixedDailyEdit) || 0)
+  const v = Math.max(0, Number((tmp as any).fixedDailyEdit) || 0)
   if (live.busy) return
   if (!me.modules.includes('ledger')) return showToast('这家店没开通记账', true)
   live.busy = true

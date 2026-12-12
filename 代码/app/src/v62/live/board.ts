@@ -1,4 +1,3 @@
-// @ts-nocheck
 // 【v62 真数据层 · 老板看板】看板取数（pulseOf、refreshBoard，连同支出、签单、风控）、翻到别的时间段、销售业绩排行。
 import * as Api from '@/api/bar'
 import { me } from '@/utils/session'
@@ -114,7 +113,7 @@ export async function setBossRange(id: string) {
   // 取不到：退回刚才看的那一段，别停在"正在取数…"上
   try { await loadBoardRange() } catch (e: any) {
     showToast((e && e.message) || '这一段的数取不到', true)
-    if (state.bossRange === id && !(state.boardExtra && state.boardExtra.key === id)) { state.bossRange = prev === id ? 'today' : prev; if (state.bossRange === 'today') state.boardExtra = null }
+    if (state.bossRange === id && !(state.boardExtra && (state.boardExtra as any).key === id)) { state.bossRange = prev === id ? 'today' : prev; if (state.bossRange === 'today') state.boardExtra = null }
   }
 }
 /** "自定义"面板点了查看：mode 是 day、week、month，date 是那一段里的任意一天 */
@@ -148,7 +147,7 @@ export async function loadBoardRange() {
   const many = from !== to
   const tm = (ms: number) => { if (!many) return hm(ms); const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()} ${hm(ms)}` }
   state.dashboardData = { ...state.dashboardData, [id]: pulseOf(p) }
-  state.boardExtra = {
+  ;(state as any).boardExtra = {
     key: id, label, from, to,
     hot: ((out && (out as any).products) || []).filter((r: any) => r.quantity > 0).slice(0, 3).map((r: any) => ({ id: r.id, name: r.name, sales: r.quantity })),
     team: (p.staff || []).slice(0, 3).map((x: any) => ({ name: x.name, text: fmt(yuan(x.amount)), off: false })),
@@ -176,7 +175,7 @@ export async function refreshBoard() {
   state.dashboardData = { ...state.dashboardData, today: pulseOf(t), week: pulseOf(w), month: pulseOf(m) }
   state.pulseTooltipIdx = null
   // 团队业绩：只列今晚真有业绩的人，卖得多的在前，最多三个（Gemini 拍板：不列没开张的，"休假"不要，不做排班）
-  state.teamPerf = (boss.staff || []).filter((s: any) => s.amount > 0 && s.userId !== 0).sort((a: any, b: any) => b.amount - a.amount).slice(0, 3).map((s: any) => ({ name: s.name, text: fmt(yuan(s.amount)), off: false }))
+  ;(state as any).teamPerf = (boss.staff || []).filter((s: any) => s.amount > 0 && s.userId !== 0).sort((a: any, b: any) => b.amount - a.amount).slice(0, 3).map((s: any) => ({ name: s.name, text: fmt(yuan(s.amount)), off: false }))
   state.shift.giftQuotaUsed = yuan(boss.giftAmount)
   // 下面几样各取各的，哪样取不到（没开通、没权限）就空着，不连累别的
   const [log, out, wines, entries, audit] = await Promise.all([
@@ -209,7 +208,7 @@ export async function refreshBoard() {
     kind: 'copy', text: `${soon.locker ? soon.locker + ' ' : ''}${soon.customerName}《${soon.productName}》${soon.daysLeft} 天后到期，可发微醺唤醒问候`,
     copy: `${soon.customerName}您好，您存在${me.shopName}的《${soon.productName}》还有 ${soon.daysLeft} 天到期，这几天有空过来喝一杯呀～`,
   })
-  state.copilot = tips
+  ;(state as any).copilot = tips
   refreshCredit().catch(() => { state.creditTabs = [] })
   if (state.bossRange !== 'today') loadBoardRange().catch(() => {})
   loadWakeList().catch(() => {})

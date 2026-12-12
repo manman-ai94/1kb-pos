@@ -1,4 +1,3 @@
-// @ts-nocheck
 // 【v62 真数据层 · 桌台】取桌台、酒单、员工和在桌的单、开台清台、呼吧台收现和亮码、搭台、叫起催单、对一样酒做的事、预订锁台、熟客小抄、顶部实时任务。
 import * as Api from '@/api/bar'
 import { me } from '@/utils/session'
@@ -61,7 +60,7 @@ export const isBottleProduct = (pid: number) => { const p = K.productById[pid]; 
 // 每次刷新领一个号，等数回来时发现后面又有人领了号，这一次的就不要了
 export let tablesSeq = 0
 export const autoCleared = new Set<number>()
-export async function refreshTables() {
+export async function refreshTables(): Promise<void> {
   const seq = ++tablesSeq
   // 在桌订单的详情一次取齐（/bar/order/open-details）。以前一张单调一次 getOrder，十几桌一刷新就是二十来个请求一起发，
   // 超过小程序同时 10 个请求的上限（Gemini 6.3 体检的第 4 颗雷）。老后端没有这个接口时退回一张张取
@@ -154,7 +153,7 @@ export async function refreshMenu() {
   })
   // 团购套餐：原型里是酒单上"团购"那一类（只有套餐；代金券是结账时记的，原型里没有）
   const sets = (await Api.getGroupons().catch(() => [] as any[])).filter((g: any) => g.type === 1 && g.enabled)
-  sets.forEach((g: any) => list.push({ id: 'g' + g.id, _gid: g.id, _cat: '团购', cat: '团购', name: g.name, en: '', price: yuan(g.price), soldOut: false, featured: false, sales: 0, abv: 0, sweet: 0, fresh: 0, desc: g.text || '', comm: '', specs: [PLATFORM[g.platform] + '券核销'], isBottle: false, isGroupPkg: true, _specs: [], _contents: g.contents || [] }))
+  sets.forEach((g: any) => list.push({ id: 'g' + g.id, _gid: g.id, _cat: '团购', cat: '团购', name: g.name, en: '', price: yuan(g.price), soldOut: false, featured: false, sales: 0, abv: 0, sweet: 0, fresh: 0, desc: g.text || '', comm: '', specs: [PLATFORM[g.platform] + '券核销'], isBottle: false, isGroupPkg: true, _specs: [], _contents: g.contents || [] } as any))
   // 点单页酒名下面的"提成 8%""提成 固定 ¥80"（照原型）：开通了业绩提成才有，照现在的规则写
   const rule: any = me.modules.includes('perf') ? await Api.getPerfRule().catch(() => null) : null
   if (rule) {
@@ -167,15 +166,15 @@ export async function refreshMenu() {
       m.comm = fx != null ? '固定 ' + fmt(yuan(fx)) : m._gid ? '' : pct
     })
   }
-  state.menu = list
-  state.menuCats = [...cats.map((c) => c.name).filter((n) => list.some((m) => m.cat === n)), ...(sets.length ? ['团购'] : [])]
-  if (!state.menuCats.includes(state.orderMenuCat)) state.orderMenuCat = state.menuCats[0] || ''
+  state.menu = list as any
+  ;(state as any).menuCats = [...cats.map((c) => c.name).filter((n) => list.some((m) => m.cat === n)), ...(sets.length ? ['团购'] : [])]
+  if (!(state as any).menuCats.includes(state.orderMenuCat)) state.orderMenuCat = (state as any).menuCats[0] || ''
 }
 
 // ---------- 开台、清台 ----------
 export async function confirmOpenTable(tid: string, goOrder: boolean) {
   if (live.busy) return
-  const f = state.openForm
+  const f: any = state.openForm
   const t = K.tableByNo[tid]
   if (!t) return
   const skipped: string[] = []
@@ -189,7 +188,7 @@ export async function confirmOpenTable(tid: string, goOrder: boolean) {
     if (f.matchedLocker && f.takeOutLocker && f.matchedLocker._id) await Api.useWineAt(f.matchedLocker._id, newId).then(() => refreshLockers()).catch(fail)
     await refreshTables()
     closeOverlay()
-    if (goOrder) { state.activeTableId = tid; state.activeSubBillIdx = 0; state.orderDraft = []; state.subScreen = 'ordering' }
+    if (goOrder) { (state as any).activeTableId = tid; state.activeSubBillIdx = 0; state.orderDraft = []; (state as any).subScreen = 'ordering' }
     if (skipped.length) notYet(skipped.join('、'))
     else if (!goOrder) showToast(`${tid} 已开台 · 归属 ${f.staff || me.nickname}`)
   } catch (e) { fail(e); refreshTables().catch(() => {}) } finally { live.busy = false }
@@ -284,7 +283,7 @@ export async function clearTableNow(tid: string, reopen: boolean) {
 // 没点过单的桌撤台（原型的 cancelActiveTable）
 export async function cancelActiveTable() {
   if (live.busy) return
-  const tid = state.activeTableId
+  const tid = state.activeTableId as any
   const o = ord(tid)
   if (!o) return
   live.busy = true
@@ -298,14 +297,14 @@ export async function cancelActiveTable() {
 
 // ---------- 桌台详情里对一样酒做的事 ----------
 export const activeItem = (itemUid: string) => {
-  const t = state.tables.find((x: any) => x.id === state.activeTableId)
+  const t: any = state.tables.find((x: any) => x.id === state.activeTableId)
   const sb = t && t.subBills[state.activeSubBillIdx]
   const it = sb && sb.items.find((i: any) => i.uid === itemUid)
   // "取存酒"那一行不是单上的酒：对它做不了再来一杯、退品这些事，喝完到酒柜黑卡上登记
   if (it && it._wine) { showToast('这是存酒：喝完剩多少，到"更多 → 数字酒柜"里登记', true); return { t, it: null } }
   return { t, it }
 }
-export const reshow = () => { state.selectedItemUid = null; if (!ui.overlay || ui.overlay.name !== 'TableDetailSheet') openOverlay('TableDetailSheet', {}) }
+export const reshow = () => { state.selectedItemUid = null; if (!ui.overlay || (ui.overlay as any).name !== 'TableDetailSheet') openOverlay('TableDetailSheet', {}) }
 
 // +1 再来一杯：同一款、沿用原来的规格，下成新的一轮
 export const againRid = ridKeeper()
@@ -325,7 +324,7 @@ export async function reorderOneMore(itemUid: string) {
     await refreshTables()
     reshow()
     showToast(`已续单：${it.name} ×1`)
-  } catch (e) { if (e && e.code === Api.REQUEST_ID_REUSED) againRid.done(); fail(e) } finally { live.busy = false }
+  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) againRid.done(); fail(e) } finally { live.busy = false }
 }
 
 // 赠酒：整行送掉。超了本班额度、没有赠送权限，后端会拦，照后端的话提示
@@ -342,7 +341,7 @@ export async function giftItem(itemUid: string) {
     reshow()
     const q = await Api.getGiftQuota().catch(() => null)
     showToast(q && q.left != null ? `已赠送 ${it.name} · 余赠额 ${fmt(yuan(q.left))}` : `已赠送 ${it.name}`)
-  } catch (e) { if (e && e.code === Api.REQUEST_ID_REUSED) giftRid.done(); fail(e) } finally { live.busy = false }
+  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) giftRid.done(); fail(e) } finally { live.busy = false }
 }
 
 // 退品：整行退掉，原因照面板上选的。已经付掉的那一行走原路退款（钱退回去、这一行退掉）
@@ -366,13 +365,13 @@ export async function confirmVoidOrRefund(itemUid: string, reason: string, isRef
     await refreshTables()
     reshow()
     showToast(`已退品 ${it.name} · 已记风控`, true)
-  } catch (e) { if (e && e.code === Api.REQUEST_ID_REUSED) voidRid.done(); fail(e) } finally { live.busy = false }
+  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) voidRid.done(); fail(e) } finally { live.busy = false }
 }
 
 // 转台、并台、联台
 export async function executeTableRelation(mode: string, targetId: string) {
   if (live.busy) return
-  const srcId = state.activeTableId
+  const srcId = state.activeTableId as any
   const o = ord(srcId)
   if (!o) return
   live.busy = true
@@ -388,7 +387,7 @@ export async function executeTableRelation(mode: string, targetId: string) {
       else await Api.mergeOrder(o.id, to.id)
     }
     await refreshTables()
-    if (mode !== 'link') { state.activeTableId = targetId; state.activeSubBillIdx = 0 }
+    if (mode !== 'link') { (state as any).activeTableId = targetId; state.activeSubBillIdx = 0 }
     reshow()
     showToast(mode === 'transfer' ? `已从 ${srcId} 转台至 ${targetId}` : mode === 'link' ? `${srcId} 与 ${targetId} 已建立双向联台` : `${srcId} 已并入 ${targetId}`)
   } catch (e) { fail(e); refreshTables().catch(() => {}) } finally { live.busy = false }
@@ -401,23 +400,23 @@ export async function tableOp(run: () => Promise<any>, done: string, after?: () 
   try { await run(); await refreshTables(); if (after) after(); reshow(); showToast(done) } catch (e) { fail(e); refreshTables().catch(() => {}) } finally { live.busy = false }
 }
 export function addSubBill() {
-  const tid = state.activeTableId, o = (K.ordersByNo[tid] || [])[0]
+  const tid = state.activeTableId as any, o = (K.ordersByNo[tid] || [])[0]
   if (!o) return
   return tableOp(() => Api.openSub(o.id), '已新增搭台子单', () => { const t = state.tables.find((x: any) => x.id === tid); state.activeSubBillIdx = t ? t.subBills.length - 1 : 0 })
 }
 export function mergeSubBills() {
-  const tid = state.activeTableId, l = K.ordersByNo[tid] || []
+  const tid = state.activeTableId as any, l = K.ordersByNo[tid] || []
   if (l.length < 2) return showToast('这桌没有搭台子单', true)
   return tableOp(() => Api.mergeSubs(l[0].id), '已合并全部搭台子单', () => { state.activeSubBillIdx = 0 })
 }
 export function removeEmptySubBill(idx: number) {
-  const o = (K.ordersByNo[state.activeTableId] || [])[idx]
+  const o = (K.ordersByNo[state.activeTableId as any] || [])[idx]
   if (!o) return
   return tableOp(() => Api.cancelOrder(o.id), '已撤除空搭台子单', () => { state.activeSubBillIdx = 0 })
 }
 // 单上的酒都付过了（按品分账、扫码已付、全送掉），应收是 0：直接结清，不用走一遍 ¥0 的结账
 export async function finishAlreadyPaidSubBill() {
-  const tid = state.activeTableId, o = ord(tid)
+  const tid = state.activeTableId as any, o = ord(tid)
   if (!o || live.busy) return
   live.busy = true
   try {
@@ -440,7 +439,7 @@ export async function itemOp(itemUid: string, run: (it: any) => Promise<any>, do
 export const fireHeldItem = (itemUid: string) => itemOp(itemUid, (it) => Api.fireItem(it._id), (it) => `已叫起出品：${it.name}`)
 export const rushItem = (itemUid: string) => itemOp(itemUid, (it) => Api.rushItem(it._id), (it) => `已催单：${it.name}`, true)
 export async function markPrecheck() {
-  const tid = state.activeTableId
+  const tid = state.activeTableId as any
   const o = ord(tid)
   if (!o || live.busy) return
   live.busy = true
@@ -461,10 +460,10 @@ export async function refreshLive() {
   // 原型里只分两种样子：qr_known（银色，只提示）和别的（绯红，要人去办）
   // 熟桌扫码加单只是个提示（酒已经出了、钱已经付了）：0.6.1 起不在桌台页顶上占地方，取到就替它划掉（每条只划一次），不进任务列表
   list.filter((e) => e.kind === 'qr_known' && !seenKnown.has(e.id)).forEach((e) => { seenKnown.add(e.id); Api.handleLive(e.id).catch(() => {}) })
-  state.liveEvents = list.filter((e) => e.kind !== 'qr_known').map((e) => ({ id: 'e' + e.id, _id: e.id, _kind: e.kind, _ref: e.refId, kind: e.kind === 'qr_known' ? 'qr_known' : e.kind === 'qr_empty' ? 'qr_empty' : 'runner', table: e.tableNo, title: e.title, sub: e.sub || '', cta: CTA[e.kind] || '查看' }))
+  ;(state as any).liveEvents = list.filter((e) => e.kind !== 'qr_known').map((e) => ({ id: 'e' + e.id, _id: e.id, _kind: e.kind, _ref: e.refId, kind: e.kind === 'qr_known' ? 'qr_known' : e.kind === 'qr_empty' ? 'qr_empty' : 'runner', table: e.tableNo, title: e.title, sub: e.sub || '', cta: CTA[e.kind] || '查看' }))
 }
 export async function handleLiveEvent(evId: string) {
-  const ev = state.liveEvents.find((e: any) => e.id === evId)
+  const ev: any = state.liveEvents.find((e: any) => e.id === evId)
   if (!ev || live.busy) return
   live.busy = true
   try {
@@ -474,13 +473,13 @@ export async function handleLiveEvent(evId: string) {
     if (ev._kind === 'wine') {
       // 申请取存酒：直达那一瓶的酒柜黑卡
       await refreshLockers()
-      const l = state.lockers.find((x: any) => x._id === ev._ref)
-      if (l) { tmp.verifyPhone = ''; tmp.keepRemain = Math.max(1, l.remain - 2); openOverlay('LockerCardModal', { slot: l.slot }); showToast(`已接单 · 正在核验 ${l.slot} 取酒`) }
+      const l: any = state.lockers.find((x: any) => x._id === ev._ref)
+      if (l) { (tmp as any).verifyPhone = ''; (tmp as any).keepRemain = Math.max(1, l.remain - 2); openOverlay('LockerCardModal', { slot: l.slot }); showToast(`已接单 · 正在核验 ${l.slot} 取酒`) }
       else showToast('这瓶酒已经取走或者作废了', true)
     } else if (state.tables.some((t: any) => t.id === ev.table && t.subBills.length)) {
       // 呼叫服务、扫码加单：直达那张桌
-      state.activeTableId = ev.table; state.activeSubBillIdx = 0; state.selectedItemUid = null
-      state.highlightedItemUid = ev._ref && ev._kind !== 'call' ? 'i' + ev._ref : null // 扫码加单、赠酒：把那一行标出来
+      (state as any).activeTableId = ev.table; state.activeSubBillIdx = 0; state.selectedItemUid = null
+      ;(state as any).highlightedItemUid = ev._ref && ev._kind !== 'call' ? 'i' + ev._ref : null // 扫码加单、赠酒：把那一行标出来
       openOverlay('TableDetailSheet', {})
       if (ev._kind !== 'qr_known') showToast(`已接单 · ${ev.title}`)
     } else showToast(`已接单 · ${ev.title}`)
@@ -515,7 +514,7 @@ export async function refreshReservations() {
 export const reserveRid = ridKeeper()
 export async function createReservation(tid: string) {
   if (live.busy) return
-  const f = state.openForm, t = K.tableByNo[tid]
+  const f: any = state.openForm, t = K.tableByNo[tid]
   if (!t) return
   const name = String(f.reserveName || '').trim()
   if (!name) return showToast('请填客人怎么称呼', true)
@@ -531,7 +530,7 @@ export async function createReservation(tid: string) {
     closeOverlay()
     if (tonight) showToast(deposit > 0 ? `${tid} 已锁台 · 预收定金 ${fmt(deposit)}` : `${tid} 已锁台`)
     else showToast(`已记下 ${tid} ${dayLabel(date)}的预订${deposit > 0 ? ' · 预收定金 ' + fmt(deposit) : ''} · 当天才锁台`)
-  } catch (e) { if (e && e.code === Api.REQUEST_ID_REUSED) reserveRid.done(); fail(e); refreshTables().catch(() => {}) } finally { live.busy = false }
+  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) reserveRid.done(); fail(e); refreshTables().catch(() => {}) } finally { live.busy = false }
 }
 export async function arriveReservedTable(tid: string) {
   const r = K.reserveByNo[tid]
@@ -541,7 +540,7 @@ export async function arriveReservedTable(tid: string) {
     await Api.arriveReservation(r.id)
     await refreshTables()
     closeOverlay()
-    state.activeTableId = tid; state.activeSubBillIdx = 0; state.selectedItemUid = null
+    ;(state as any).activeTableId = tid; state.activeSubBillIdx = 0; state.selectedItemUid = null
     openOverlay('TableDetailSheet', {})
     showToast(`${tid} 已到店开台 · 含预收 ${fmt(yuan(r.deposit))}`)
   } catch (e) { fail(e); refreshTables().catch(() => {}) } finally { live.busy = false }
@@ -569,7 +568,7 @@ export async function arriveReservation(rid: number) {
     await Api.arriveReservation(rid)
     await refreshTables()
     state.subScreen = null; state.tab = 'tables'
-    state.activeTableId = r.table; state.activeSubBillIdx = 0; state.selectedItemUid = null
+    ;(state as any).activeTableId = r.table; state.activeSubBillIdx = 0; state.selectedItemUid = null
     openOverlay('TableDetailSheet', {})
     showToast(`${r.table} 已到店开台${r.deposit > 0 ? ' · 含预收 ' + fmt(r.deposit) : ''}`)
   } catch (e) { fail(e); refreshTables().catch(() => {}) } finally { live.busy = false }
@@ -590,29 +589,29 @@ export async function cancelReservationById(rid: number, mode: string) {
 // ---------- 熟客小抄 ----------
 // 从桌台详情顶上的熟客那一行点进来：填过熟客的桌改口味；没填的先填尾号和称呼
 export function openCustomerNote(tid: string) {
-  const t = state.tables.find((x: any) => x.id === tid)
+  const t: any = state.tables.find((x: any) => x.id === tid)
   if (!t) return
   const note = t._tail ? K.prefByTail[t._tail] : null
   const parts = String((note && note.pref) || '').split(' · ').map((x) => x.trim()).filter(Boolean)
   const TAGS = ['少糖', '老冰球', '少冰', '泥煤党', '零酒精']
-  tmp.cnTail = t._tail || ''
-  tmp.cnName = t._cname || (note && note.name) || ''
-  tmp.cnTags = parts.filter((x) => TAGS.includes(x))
-  tmp.cnNote = parts.filter((x) => !TAGS.includes(x)).join(' ').slice(0, 15)
+  ;(tmp as any).cnTail = t._tail || ''
+  ;(tmp as any).cnName = t._cname || (note && note.name) || ''
+  ;(tmp as any).cnTags = parts.filter((x) => TAGS.includes(x))
+  ;(tmp as any).cnNote = parts.filter((x) => !TAGS.includes(x)).join(' ').slice(0, 15)
   openOverlay('CustomerNoteModal', { tid, bound: !!t._tail })
 }
 export async function saveCustomerNote(tid: string) {
   if (live.busy) return
-  const tail = String(tmp.cnTail || '').trim()
+  const tail = String((tmp as any).cnTail || '').trim()
   if (!/^\d{4}$/.test(tail)) return showToast('请填手机尾号 4 位', true)
-  const name = String(tmp.cnName || '').trim()
-  const pref = [...(tmp.cnTags || []), String(tmp.cnNote || '').trim().slice(0, 15)].filter(Boolean).join(' · ')
+  const name = String((tmp as any).cnName || '').trim()
+  const pref = [...((tmp as any).cnTags || []), String((tmp as any).cnNote || '').trim().slice(0, 15)].filter(Boolean).join(' · ')
   const o = ord(tid)
   live.busy = true
   try {
     await Api.saveCustomerNote({ tail, name: name || undefined, pref, orderId: o ? o.id : undefined })
     await refreshTables()
-    state.activeTableId = tid
+    ;(state as any).activeTableId = tid
     openOverlay('TableDetailSheet', {})
     showToast(pref ? `已记下：${name || '尾号 ' + tail} · ${pref}` : `已记下熟客 ${name || '尾号 ' + tail}`)
   } catch (e) { fail(e) } finally { live.busy = false }

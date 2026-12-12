@@ -1,4 +1,3 @@
-// @ts-nocheck
 // 【v62 真数据层 · 点单和收钱】点单、结账（收款、分开收、按品分账、定金）、团购券、订单页、签单挂账。
 import { reactive, watch, nextTick } from 'vue'
 import * as Api from '@/api/bar'
@@ -18,18 +17,18 @@ export function specsFor(m: any, chosen?: string) {
   })
 }
 export function quickAddDraft(menuId: string, spec?: string, hold?: boolean) {
-  const m = state.menu.find((x: any) => x.id === menuId)
+  const m: any = state.menu.find((x: any) => x.id === menuId)
   if (!m || m.soldOut) return
   if (m.isGroupPkg) {
     // 团购套餐：里面任选的组，原型没有挑酒的面板，先一律用这一组的第一款（要挑别的款等界面定）
     const setPicks: any[] = []
     ;(m._contents || []).forEach((g: any, line: number) => { if ((g.productIds || []).length > 1) setPicks.push({ line, productId: g.productIds[0], quantity: g.qty }) })
-    state.orderDraft.push({ uid: 'd' + Date.now() + Math.random().toString(36).slice(2, 6), menuId: m.id, name: m.name, spec: m.specs[0], qty: 1, price: m.price, state: 'served', gifted: false, paidOnline: false, isBottle: false, isGroupPkg: true, rushed: false, _gid: m._gid, _picks: setPicks })
+    ;(state.orderDraft as any[]).push({ uid: 'd' + Date.now() + Math.random().toString(36).slice(2, 6), menuId: m.id, name: m.name, spec: m.specs[0], qty: 1, price: m.price, state: 'served', gifted: false, paidOnline: false, isBottle: false, isGroupPkg: true, rushed: false, _gid: m._gid, _picks: setPicks })
     return showToast(`已加：${m.name}`)
   }
   const picks = specsFor(m, spec)
   const text = picks.map((x: any) => x.option).join(' · ')
-  state.orderDraft.push({
+  ;(state.orderDraft as any[]).push({
     uid: 'd' + Date.now() + Math.random().toString(36).slice(2, 6), menuId: m.id, name: m.name, spec: text, qty: 1,
     price: m.price + yuan(picks.reduce((s: number, x: any) => s + x._delta, 0)),
     state: hold ? 'held' : 'served', gifted: false, paidOnline: false, isBottle: !!m.isBottle, isGroupPkg: false, rushed: false,
@@ -41,7 +40,7 @@ export function quickAddDraft(menuId: string, spec?: string, hold?: boolean) {
 export const placeRid = ridKeeper()
 export async function submitOrderDraft() {
   if (!state.orderDraft.length || live.busy) return
-  const tid = state.activeTableId
+  const tid = state.activeTableId as any
   const o = ord(tid)
   if (!o) return
   // 同一样酒同一种规格的并成一行再下
@@ -61,10 +60,10 @@ export async function submitOrderDraft() {
     state.orderDraft = []
     await refreshTables()
     state.subScreen = null
-    state.activeTableId = tid; state.selectedItemUid = null
+    ;(state as any).activeTableId = tid; state.selectedItemUid = null
     openOverlay('TableDetailSheet')
     showToast(`已落单 ${cnt} 份`)
-  } catch (e) {
+  } catch (e: any) {
     if (e && e.code === Api.REQUEST_ID_REUSED) placeRid.done()
     fail(e)
     refreshMenu().catch(() => {})
@@ -72,7 +71,7 @@ export async function submitOrderDraft() {
 }
 
 export async function toggleSoldOut(menuId: string) {
-  const m = state.menu.find((x: any) => x.id === menuId)
+  const m: any = state.menu.find((x: any) => x.id === menuId)
   if (!m) return
   if (m.isGroupPkg) return showToast('团购套餐要停售，到店铺后台把这个团购项目停用', true)
   const to = !m.soldOut
@@ -107,7 +106,7 @@ export async function loadPay() {
 }
 
 export async function startCheckout() {
-  const o = ord(state.activeTableId)
+  const o = ord(state.activeTableId as any)
   if (!o || live.busy) return
   live.busy = true
   try {
@@ -115,19 +114,19 @@ export async function startCheckout() {
     state.checkout = { discountRate: 1, roundZero: false, splitMode: false, splitSelected: [], includeLinked: true, waiveMinSpend: false }
     await loadPay()
     closeOverlay()
-    state.subScreen = 'checkout'
+    ;(state as any).subScreen = 'checkout'
   } catch (e) { fail(e) } finally { live.busy = false }
 }
 
 export function calcCheckoutMetrics() {
-  const t = state.tables.find((x: any) => x.id === state.activeTableId)
+  const t: any = state.tables.find((x: any) => x.id === state.activeTableId)
   const sb = t.subBills[state.activeSubBillIdx]
   const info = P.info || {}
   const activeItems = sb.items.filter((i: any) => !i.gifted && !i.paidOnline)
   const groupItems = activeItems.filter((i: any) => i.isGroupPkg)
   // 联台一起结：两桌的酒放在一起看，应收是两张单各自还差的加起来（钱还是各记各的单）
   const withLink = !!P.link && state.checkout.includeLinked && !state.checkout.splitMode && t.subBills.length === 1
-  const linkedT = withLink ? state.tables.find((x: any) => x.id === t.linkedTo) : null
+  const linkedT: any = withLink ? state.tables.find((x: any) => x.id === t.linkedTo) : null
   if (linkedT) {
     const more = linkedT.subBills.flatMap((x: any) => x.items).filter((i: any) => !i.gifted && !i.paidOnline)
     return {
@@ -142,7 +141,7 @@ export function calcCheckoutMetrics() {
   }
   if (state.checkout.splitMode) {
     // 按品分账：只算勾了的那几样；比单点还差的多就只收还差的（后端也是这么算的）
-    const picked = activeItems.filter((i: any) => !i.isGroupPkg && state.checkout.splitSelected.includes(i.uid))
+    const picked = activeItems.filter((i: any) => !i.isGroupPkg && (state.checkout.splitSelected as any[]).includes(i.uid))
     const raw = picked.reduce((s: number, i: any) => s + i.price * i.qty, 0)
     return { t, sb, isSingleSubBill: t.subBills.length === 1, linkedT: null, activeItems, groupItems: [], groupDue: 0, normalRaw: raw, normalDue: Math.max(0, Math.min(raw, yuan(info.normalDue))), minDiff: 0, depositDeduct: 0, persistedPaid: 0, depositRefund: 0 }
   }
@@ -162,7 +161,7 @@ export function overDeposit(info: any) { return info && info.deposit > 0 && info
 watch(() => [state.checkout.discountRate, state.checkout.roundZero, state.checkout.waiveMinSpend], async ([rate, wipe, waive]) => {
   if (!live.on || P.syncing || state.subScreen !== 'checkout' || !P.info) return
   try {
-    const want = Math.round(rate * 100)
+    const want = Math.round((rate as number) * 100)
     const both = P.link && state.checkout.includeLinked ? [P.orderId, P.linkId] : [P.orderId]
     if (want !== P.info.discountRate) { for (const id of both) await Api.setDiscount(id, want, 0, true) }
     else if (!!wipe !== !!P.info.wipeZero) { for (const id of both) await Api.setWipe(id, !!wipe) }
@@ -199,7 +198,7 @@ export async function afterMoney(tid: string, label: string, amount: number) {
     // 搭台：结清的是其中一张子单，别的还在座，回桌台详情接着看（不清整桌）
     closeOverlay()
     state.subScreen = null
-    state.activeTableId = tid; state.activeSubBillIdx = 0; state.selectedItemUid = null
+    ;(state as any).activeTableId = tid; state.activeSubBillIdx = 0; state.selectedItemUid = null
     openOverlay('TableDetailSheet', {})
     showToast(`${tid} 这一张子单已结清 · ${label} ${fmt(amount)}（其余搭台继续在座）`)
   } else if (P.info.status === 1) {
@@ -235,7 +234,7 @@ export async function refreshOrders() {
 
 export const methodRid = ridKeeper()
 export async function changeOrderChannel(oid: string, newCh: string, newLabel: string) {
-  const o = state.orders.find((x: any) => x.id === oid)
+  const o: any = state.orders.find((x: any) => x.id === oid)
   if (!o || o.reversed || o.channel === newCh || live.busy) return
   live.busy = true
   try {
@@ -246,12 +245,12 @@ export async function changeOrderChannel(oid: string, newCh: string, newLabel: s
     methodRid.done()
     await refreshOrders()
     showToast(`已改为 ${newLabel} · 渠道与现金账同步修正`)
-  } catch (e) { if (e && e.code === Api.REQUEST_ID_REUSED) methodRid.done(); fail(e) } finally { live.busy = false }
+  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) methodRid.done(); fail(e) } finally { live.busy = false }
 }
 
 export const reverseRid = ridKeeper()
 export async function reverseOrderInPlace(oid: string) {
-  const o = state.orders.find((x: any) => x.id === oid)
+  const o: any = state.orders.find((x: any) => x.id === oid)
   if (!o || o.reversed || live.busy) return
   live.busy = true
   try {
@@ -260,7 +259,7 @@ export async function reverseOrderInPlace(oid: string) {
     await refreshOrders()
     closeOverlay()
     showToast(`已原位冲回 ${fmt(yuan(back))} · 渠道实收已扣减`, true)
-  } catch (e) { if (e && e.code === Api.REQUEST_ID_REUSED) reverseRid.done(); fail(e) } finally { live.busy = false }
+  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) reverseRid.done(); fail(e) } finally { live.busy = false }
 }
 
 // ---------- 签单挂账 ----------
@@ -287,21 +286,21 @@ export async function commitCreditTab(signer: string) {
     state.subScreen = null
     state.tab = 'tables'
     showToast(`${tid} 已挂账至 ${signer} · 不计入今日实收`)
-  } catch (e) { if (e && e.code === Api.REQUEST_ID_REUSED) creditRid.done(); fail(e); loadPay().catch(() => {}) } finally { live.busy = false }
+  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) creditRid.done(); fail(e); loadPay().catch(() => {}) } finally { live.busy = false }
 }
 export const repayRid = ridKeeper()
 export async function settleCreditTab(cid: string) {
-  const c = state.creditTabs.find((x: any) => x.id === cid)
+  const c: any = state.creditTabs.find((x: any) => x.id === cid)
   if (!c || c.settled || live.busy) return
   live.busy = true
   try {
     // 回款用什么收的：账本上选的（微信、支付宝、现金），默认微信
-    const how = ['wx', 'ali', 'cash'].includes(state.creditRepayCh) ? state.creditRepayCh : 'wx'
+    const how = ['wx', 'ali', 'cash'].includes((state as any).creditRepayCh) ? (state as any).creditRepayCh : 'wx'
     await Api.repayCredit(c._id, (METHOD as any)[how], repayRid.get())
     repayRid.done()
     await Promise.all([refreshCredit(), refreshBoard()])
     showToast(`${c.signer} 签单 ${fmt(c.amt)} 已回款（${how === 'cash' ? '现金' : how === 'ali' ? '支付宝' : '微信'}）· 并入今日实收和业绩`)
-  } catch (e) { if (e && e.code === Api.REQUEST_ID_REUSED) repayRid.done(); fail(e) } finally { live.busy = false }
+  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) repayRid.done(); fail(e) } finally { live.busy = false }
 }
 
 
@@ -324,5 +323,5 @@ export async function verifyGroupVouchersNow() {
     await refreshTables()
     if (P.info.status === 1) { closeOverlay(); state.subScreen = null; state.tab = 'tables'; showToast(`${tid} 结清成功 · 团购券 ${fmt(sum)}`) }
     else showToast(`已记团购券 ${fmt(sum)} · 记得去平台后台核销`)
-  } catch (e) { if (e && e.code === Api.REQUEST_ID_REUSED) couponRid.done(); fail(e); loadPay().catch(() => {}) } finally { live.busy = false }
+  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) couponRid.done(); fail(e); loadPay().catch(() => {}) } finally { live.busy = false }
 }

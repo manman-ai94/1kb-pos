@@ -1,4 +1,3 @@
-// @ts-nocheck
 // 【v62 真数据层 · 更多页】交班盲盘、记一笔支出、存酒柜、提成明细。
 import * as Api from '@/api/bar'
 import { me } from '@/utils/session'
@@ -24,12 +23,12 @@ export async function refreshShift() {
   // 原型的 shift.closed 是"交了、等验收、全店停着"，真数据下没有这个状态了，一直是假；
   // 等老板验收的交班单另记在 pendingAccept 上（看板上的红点、风控里的验收卡片看它）
   state.shift.closed = false
-  state.shift.pendingAccept = !!info.pendingId
-  state.shift.pendingCount = (info as any).pendingCount || (info.pendingId ? 1 : 0)
+  ;(state.shift as any).pendingAccept = !!info.pendingId
+  ;(state.shift as any).pendingCount = (info as any).pendingCount || (info.pendingId ? 1 : 0)
   // 等验收的那一张（最早的）：有交班权限的人看得到实点和差额
-  if (state.shift.pendingAccept && me.perms.canShift) {
+  if ((state.shift as any).pendingAccept && me.perms.canShift) {
     const p = await Api.getPendingAccept().catch(() => null)
-    if (p) { state.shift.actualCash = yuan(p.cashCounted); state.shift.diff = yuan(p.cashDiff); state.shift.closedAt = (p.bizDate ? dayName(p.bizDate).replace(' 营业班', '') + ' ' : '') + (p.closedAt ? hhmm(p.closedAt) : '') }
+    if (p) { (state.shift as any).actualCash = yuan(p.cashCounted); state.shift.diff = yuan(p.cashDiff); (state.shift as any).closedAt = (p.bizDate ? dayName(p.bizDate).replace(' 营业班', '') + ' ' : '') + (p.closedAt ? hhmm(p.closedAt) : '') }
   }
 }
 export async function refreshMore() {
@@ -52,13 +51,13 @@ export function openShiftCloseModal() {
   if (!SH.id) return showToast('现在没有开着的班（收下一笔钱时会自动开班）', true)
   const activeCnt = state.tables.filter((t: any) => ['occupied', 'precheck', 'claim'].includes(t.status)).length
   const clearCnt = state.tables.filter((t: any) => t.status === 'pending_clear').length
-  tmp.blindCashInput = ''
+  ;(tmp as any).blindCashInput = ''
   // 盲盘：应有现金不取、不给（后端也不回给店员）
   openOverlay('ShiftCloseModal', { activeCnt, clearCnt, cashExp: SH.cashExpense, expectedCash: 0 })
 }
 export async function commitBlindShift() {
-  const actual = Number(tmp.blindCashInput)
-  if (isNaN(actual) || tmp.blindCashInput === '' || actual < 0) return showToast('请输入实点现金金额', true)
+  const actual = Number((tmp as any).blindCashInput)
+  if (isNaN(actual) || (tmp as any).blindCashInput === '' || actual < 0) return showToast('请输入实点现金金额', true)
   if (live.busy) return
   live.busy = true
   try {
@@ -75,52 +74,52 @@ export async function acceptShiftAndOpenNew() {
     // 验收只是老板签字留痕、消红点，不开班也不卡开班
     await Api.acceptShift(SH.pendingId)
     await refreshShift()
-    if (!state.shift.pendingAccept) closeOverlay()
-    showToast(state.shift.pendingAccept ? `已验收 · 还有 ${state.shift.pendingCount} 张交班单待验收` : '已验收交班单')
+    if (!(state.shift as any).pendingAccept) closeOverlay()
+    showToast((state.shift as any).pendingAccept ? `已验收 · 还有 ${(state.shift as any).pendingCount} 张交班单待验收` : '已验收交班单')
   } catch (e) { fail(e) } finally { live.busy = false }
 }
 
 export const expRid = ridKeeper()
 export async function commitAddExpense() {
-  const amt = Number(tmp.expAmt) || 0
+  const amt = Number((tmp as any).expAmt) || 0
   if (amt <= 0 || live.busy) return
   live.busy = true
   try {
     // 类别：1 进货 2 冰块水果 3 维修 4 其他（面板上选的，默认其他）
-    const cat = [1, 2, 3, 4].includes(Number(tmp.expCat)) ? Number(tmp.expCat) : 4
-    await Api.addShiftExpense(fen(amt), cat, String(tmp.expNote || '').slice(0, 50) || undefined, expRid.get())
+    const cat = [1, 2, 3, 4].includes(Number((tmp as any).expCat)) ? Number((tmp as any).expCat) : 4
+    await Api.addShiftExpense(fen(amt), cat, String((tmp as any).expNote || '').slice(0, 50) || undefined, expRid.get())
     expRid.done()
     await refreshMore()
     if (state.role === 'boss') refreshBoard().catch(() => {}) // 看板上的支出跟着变
     closeOverlay()
     showToast(`已记现金支出 ${fmt(amt)}`)
-  } catch (e) { if (e && e.code === Api.REQUEST_ID_REUSED) expRid.done(); fail(e) } finally { live.busy = false }
+  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) expRid.done(); fail(e) } finally { live.busy = false }
 }
 
 export function openNewLockerModal(slot: string, fromTable?: string) {
-  tmp.nlGuest = ''; tmp.nlPhone = ''; tmp.nlWine = ''; tmp.nlRemain = 9; tmp.nlPref = ''
+  (tmp as any).nlGuest = ''; (tmp as any).nlPhone = ''; (tmp as any).nlWine = ''; (tmp as any).nlRemain = 9; (tmp as any).nlPref = ''
   if (fromTable) {
     // 从桌上顺手存：把这桌单上的整瓶酒名先填上
     const t = state.tables.find((x: any) => x.id === fromTable)
     const bottle = t && (t.subBills || []).flatMap((sb: any) => sb.items).find((i: any) => i.isBottle)
-    if (bottle) tmp.nlWine = bottle.name
+    if (bottle) (tmp as any).nlWine = bottle.name
   }
   openOverlay('NewLockerModal', { slot, fromTable })
 }
 export const storeRid = ridKeeper()
 export async function commitNewLocker(slot: string) {
   if (live.busy) return
-  const name = String(tmp.nlWine || '').trim(), guest = String(tmp.nlGuest || '').trim(), phone = String(tmp.nlPhone || '').trim()
+  const name = String((tmp as any).nlWine || '').trim(), guest = String((tmp as any).nlGuest || '').trim(), phone = String((tmp as any).nlPhone || '').trim()
   if (!name) return showToast('请填存的是什么酒', true)
   if (!guest) return showToast('请填客人怎么称呼', true)
   if (!/^1\d{10}$/.test(phone)) return showToast('请填 11 位手机号（取酒时核对）', true)
-  const cheng = Math.min(10, Math.max(1, Math.round(Number(tmp.nlRemain) || 10)))
+  const cheng = Math.min(10, Math.max(1, Math.round(Number((tmp as any).nlRemain) || 10)))
   live.busy = true
   try {
     await Api.storeWine({ productName: name, customerName: guest, customerPhone: phone, remain: cheng >= 10 ? 100 : cheng * 10, count: 1, locker: slot === '新存' || slot === '未编号' ? undefined : slot, requestId: storeRid.get() })
     storeRid.done()
     // 口味备注（选填）：记进这位客人的熟客小抄，下次开台填尾号、看黑卡都带出来
-    const pref = String(tmp.nlPref || '').trim().slice(0, 60)
+    const pref = String((tmp as any).nlPref || '').trim().slice(0, 60)
     if (pref) {
       await Api.saveCustomerNote({ tail: phone.slice(-4), name: guest, pref }).catch(() => {})
       K.prefByTail[phone.slice(-4)] = { name: guest, pref }
@@ -128,23 +127,23 @@ export async function commitNewLocker(slot: string) {
     await refreshLockers()
     closeOverlay()
     showToast('已登记存酒')
-  } catch (e) { if (e && e.code === Api.REQUEST_ID_REUSED) storeRid.done(); fail(e) } finally { live.busy = false }
+  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) storeRid.done(); fail(e) } finally { live.busy = false }
 }
 export function openLockerCardModal(slot: string) {
-  const l = state.lockers.find((x: any) => x.slot === slot)
+  const l: any = state.lockers.find((x: any) => x.slot === slot)
   if (!l || !l.occupied) return
-  tmp.verifyPhone = '' // 手机号要客人现报，不预填（后端核对）
-  tmp.keepRemain = Math.max(1, l.remain - 2) // 取完还剩几成：先选上"少 2 成"（原型的做法），店员可以改
+  ;(tmp as any).verifyPhone = '' // 手机号要客人现报，不预填（后端核对）
+  ;(tmp as any).keepRemain = Math.max(1, l.remain - 2) // 取完还剩几成：先选上"少 2 成"（原型的做法），店员可以改
   openOverlay('LockerCardModal', { slot })
 }
 export const takeRid = ridKeeper()
 export async function pickUpLocker(slot: string, full: boolean) {
-  const l = state.lockers.find((x: any) => x.slot === slot)
+  const l: any = state.lockers.find((x: any) => x.slot === slot)
   if (!l || live.busy) return
-  const phone = String(tmp.verifyPhone || '').trim()
+  const phone = String((tmp as any).verifyPhone || '').trim()
   if (!/^1\d{10}$/.test(phone)) return showToast('请输入客人报的 11 位手机号', true)
   // 取酒留余量：取完以后还剩几成，店员在黑卡上点选（1 成到比现在少 1 成）；没选的照原型少 2 成、最少留 1 成
-  const keep = Number(tmp.keepRemain)
+  const keep = Number((tmp as any).keepRemain)
   const after = full ? 0 : (keep >= 1 && keep < l.remain ? keep : Math.max(1, l.remain - 2)) * 10
   if (!full && after >= l._remain) return showToast('只剩 1 成了，请点"全部取完"', true)
   live.busy = true
@@ -154,10 +153,10 @@ export async function pickUpLocker(slot: string, full: boolean) {
     await refreshLockers()
     closeOverlay()
     showToast(full ? `${slot} 已核验全部取完` : `${slot} 已取酒 · 余 ${after / 10} 成继续存柜`)
-  } catch (e) { if (e && e.code === Api.REQUEST_ID_REUSED) takeRid.done(); fail(e) } finally { live.busy = false }
+  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) takeRid.done(); fail(e) } finally { live.busy = false }
 }
 export async function l_extend(slot: string) {
-  const l = state.lockers.find((x: any) => x.slot === slot)
+  const l: any = state.lockers.find((x: any) => x.slot === slot)
   if (!l || live.busy) return
   live.busy = true
   try {
@@ -183,7 +182,7 @@ export async function refreshCommissions() {
 }
 
 export async function unlinkActiveTable() {
-  const o = ord(state.activeTableId)
+  const o = ord(state.activeTableId as any)
   if (!o || live.busy) return
   live.busy = true
   try { await Api.unlinkOrder(o.id); await refreshTables(); reshow(); showToast('已解除联台') } catch (e) { fail(e) } finally { live.busy = false }

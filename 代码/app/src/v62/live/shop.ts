@@ -1,4 +1,3 @@
-// @ts-nocheck
 // 【v62 真数据层 · 手机管店】0.6.6「更多 → 门店管理」四件套：员工与岗位、酒单与沽清、桌台与低消、提成与充卡档。
 // 界面在 views/Shop*View.vue、overlays/Shop*Sheet.vue，开页面开弹层的函数在 logic/shop63.ts。
 // 取回来的东西放在 state.shop 里（金额照别处的规矩换成"元"；提交时用 fen() 换回分）。写操作做完一律重新取数，不自己改 state 里的数。
@@ -22,10 +21,10 @@ export const shopPresetReadable = () => shopMemberOn() && (me.perms as any).canC
 
 /** state.shop：门店管理这几页的数。换了账号整个重来 */
 function box() {
-  if (!state.shop || state.shop.who !== whoNow()) {
-    state.shop = { who: whoNow(), staffs: [], positions: [], cats: [], products: [], areas: [], tables: [], rule: null, presets: [], signers: [], openGift: null, staffReady: false, menuReady: false, tablesReady: false, rulesReady: false }
+  if (!(state as any).shop || (state as any).shop.who !== whoNow()) {
+    (state as any).shop = { who: whoNow(), staffs: [], positions: [], cats: [], products: [], areas: [], tables: [], rule: null, presets: [], signers: [], openGift: null, staffReady: false, menuReady: false, tablesReady: false, rulesReady: false }
   }
-  return state.shop
+  return (state as any).shop
 }
 /** 比例怎么写：800 → 8，850 → 8.5（万分之几换成百分之几） */
 export const bpPct = (bp: number) => { const v = (bp || 0) / 100; return (bp || 0) % 100 ? v.toFixed(1) : String(v) }
@@ -82,7 +81,7 @@ export async function refreshShopHome() {
     shopPresetReadable() ? Api.getMemberPresets().catch(() => null) : Promise.resolve(null),
     Api.getSignerList().catch(() => null), Api.getOpenGift().catch(() => null),
   ])
-  if (s !== state.shop) return // 等数的时候换了账号
+  if (s !== (state as any).shop) return // 等数的时候换了账号
   if (staffs && positions) setStaffs(staffs, positions)
   if (areas && tables) setTables(areas, tables)
   if (rule) s.rule = rule
@@ -129,7 +128,7 @@ export async function loadShopRules() {
 }
 /** 一款酒下面那行提成的小字（照母本的写法）。没开通业绩提成、还没设规则的不写 */
 export function shopCommNote(productId: number) {
-  const r = state.shop && state.shop.rule
+  const r = (state as any).shop && (state as any).shop.rule
   if (!r) return ''
   const f = (r.products || []).find((x: any) => x.productId === productId)
   if (f) return `单瓶定提 ${fmt(yuan(f.amount))}`
@@ -382,7 +381,7 @@ export async function loadShopOpenGift() {
   const s = box()
   try {
     const [g, cats, products, areas, tables] = await Promise.all([Api.getOpenGift(), Api.getCategories(), Api.getProducts(), Api.getAreas(), Api.getTables()])
-    if (s !== state.shop) return false
+    if (s !== (state as any).shop) return false
     s.openGift = giftOf(g)
     setMenu(cats, products)
     setTables(areas, tables)
