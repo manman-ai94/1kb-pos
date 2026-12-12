@@ -67,6 +67,18 @@ services:
       BARPOS_DB_USER: ${BARPOS_DB_USER}
       BARPOS_DB_PASSWORD: ${BARPOS_DB_PASSWORD}
       SBA_PASSWORD: ${SBA_PASSWORD}
+      # 0.6.8：支付通道和微信小程序码的开关（用户 2026-12-12 同意加的）。这几行只是把 .env 里的值递给后端，本身不带任何值；
+      # .env 里没写的就是空，等于没开：支付照旧是模拟，桌贴码照旧是本地体验码。密钥由用户或合作方自己填进 .env，不写在这里。
+      BARPOS_PAY_CHANNEL: ${BARPOS_PAY_CHANNEL:-mock}
+      BARPOS_PAY_MCH_ID: ${BARPOS_PAY_MCH_ID:-}
+      BARPOS_PAY_KEY: ${BARPOS_PAY_KEY:-}
+      BARPOS_PAY_GATEWAY: ${BARPOS_PAY_GATEWAY:-}
+      BARPOS_PAY_NOTIFY_URL: ${BARPOS_PAY_NOTIFY_URL:-}
+      BARPOS_WX_APPID: ${BARPOS_WX_APPID:-}
+      BARPOS_WX_APPSECRET: ${BARPOS_WX_APPSECRET:-}
+      BARPOS_WX_ENV_VERSION: ${BARPOS_WX_ENV_VERSION:-trial}
+      BARPOS_WX_CHECK_PATH: ${BARPOS_WX_CHECK_PATH:-}
+      BARPOS_WX_API_BASE: ${BARPOS_WX_API_BASE:-https://api.weixin.qq.com}
     command:
       - java
       - -Xms256m
