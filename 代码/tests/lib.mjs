@@ -200,7 +200,7 @@ export function clearRoleCache(userId) {
 // 规矩：只在测试自己建的店里改数（条件里一定带 tenant_id）
 export function sql(q) {
   const env = loadEnv()
-  const out = execFileSync('/opt/homebrew/opt/mysql@8.4/bin/mysql', ['-u' + env.BARPOS_DB_USER, '-N', '-B', env.BARPOS_DB_NAME, '-e', q], {
+  const out = execFileSync('/opt/homebrew/opt/mysql@8.4/bin/mysql', ['-u' + env.BARPOS_DB_USER, '--default-character-set=utf8mb4', '-N', '-B', env.BARPOS_DB_NAME, '-e', q], {
     env: { ...process.env, MYSQL_PWD: env.BARPOS_DB_PASSWORD },
     encoding: 'utf8'
   })
