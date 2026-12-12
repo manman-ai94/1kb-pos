@@ -447,4 +447,20 @@ public interface ErrorCodeConstants {
     // ========== 0.6.7 AI 经营副驾 1_100_046_xxx ==========
     ErrorCode AI_QUESTION_EMPTY = new ErrorCode(1_100_046_001, "请输入要问的问题（最多 100 个字）");
 
+    // ========== 0.6.8 支付通道 1_100_047_xxx ==========
+    ErrorCode PAY_CHANNEL_NOT_CONFIGURED = new ErrorCode(1_100_047_001, "真支付通道还没配置好：缺 {}");
+    ErrorCode PAY_CHANNEL_NOT_READY = new ErrorCode(1_100_047_002, "真支付通道还没接上：等合作方接口文档");
+    ErrorCode PAY_CHANNEL_UNKNOWN = new ErrorCode(1_100_047_003, "支付通道配置不对：BARPOS_PAY_CHANNEL 只能是 mock 或 real");
+    ErrorCode PAY_CHANNEL_NOTIFY_OFF = new ErrorCode(1_100_047_004, "这个通道的到账通知入口没开");
+    ErrorCode PAY_CHANNEL_SIGN_INVALID = new ErrorCode(1_100_047_005, "到账通知验签不过");
+    ErrorCode PAY_CHANNEL_NOTIFY_INVALID = new ErrorCode(1_100_047_006, "到账通知的内容不对");
+    ErrorCode PAY_CHANNEL_TXN_NOT_EXISTS = new ErrorCode(1_100_047_007, "这笔收款没有走支付通道");
+    ErrorCode PAY_CHANNEL_AMOUNT_MISMATCH = new ErrorCode(1_100_047_008, "支付通道说的金额跟这笔收款对不上，没有入账");
+    ErrorCode PAY_CHANNEL_CHANGED = new ErrorCode(1_100_047_009, "这笔是换通道之前出的码，取消后重新出码");
+    ErrorCode PAY_CHANNEL_NOT_SCAN = new ErrorCode(1_100_047_010, "只有扫码收款走支付通道");
+    ErrorCode PAY_CHANNEL_REFUND_OPEN = new ErrorCode(1_100_047_011, "这笔收款有一笔 {} 元的退款还没了结，先按这个金额再退一次");
+    ErrorCode PAY_CHANNEL_REFUND_FAILED = new ErrorCode(1_100_047_012, "支付通道没退成：{}");
+    ErrorCode PAY_CHANNEL_REFUND_UNKNOWN = new ErrorCode(1_100_047_013, "支付通道没回话，按同样的金额再退一次（不会多退）");
+    ErrorCode PAY_CHANNEL_REFUND_RETRY = new ErrorCode(1_100_047_014, "这笔退款支付通道那边没办成，刷新后再退一次");
+
 }

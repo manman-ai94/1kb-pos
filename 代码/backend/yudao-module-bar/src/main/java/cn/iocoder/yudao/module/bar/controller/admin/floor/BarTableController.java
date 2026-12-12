@@ -8,6 +8,7 @@ import cn.iocoder.yudao.module.bar.controller.admin.floor.vo.BarTableRespVO;
 import cn.iocoder.yudao.module.bar.controller.admin.floor.vo.BarTableSaveReqVO;
 import cn.iocoder.yudao.module.bar.enums.BarRoles;
 import cn.iocoder.yudao.module.bar.service.BarFloorService;
+import cn.iocoder.yudao.module.bar.service.BarWxCodeService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.Resource;
@@ -22,6 +23,7 @@ import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
 
 /**
  * 桌台的接口。看人人能看；增改删、批量加、启用停用要"后台管理"（店主或者岗位开了后台管理的人，BarRoles.ADMIN）。
+ * 0.6.8 加：/qr-image 取一张桌的微信小程序码（BarWxCodeService），也要"后台管理"。
  */
 @Tag(name = "酒吧 - 桌台")
 @RestController
@@ -31,6 +33,8 @@ public class BarTableController {
 
     @Resource
     private BarFloorService floorService;
+    @Resource
+    private BarWxCodeService wxCodeService;
 
     @PostMapping("/create")
     @Operation(summary = "新增桌台")
@@ -68,6 +72,13 @@ public class BarTableController {
     public CommonResult<Boolean> delete(@RequestParam("id") Long id) {
         floorService.deleteTable(id);
         return success(true);
+    }
+
+    @GetMapping("/qr-image")
+    @Operation(summary = "0.6.8 这张桌的微信小程序码（桌贴用）：回 { mode: wxacode | none, base64, reason }。没配置、微信没给都是 none（接口照样成功，前端退回本地体验码）。要后台管理")
+    @PreAuthorize(BarRoles.ADMIN)
+    public CommonResult<BarWxCodeService.QrImage> qrImage(@RequestParam("id") Long id) {
+        return success(wxCodeService.tableQr(id));
     }
 
     @GetMapping("/get")

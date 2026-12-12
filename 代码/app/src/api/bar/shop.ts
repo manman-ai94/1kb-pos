@@ -86,6 +86,13 @@ export const createShopTable = (body: ShopTableBody) => request<number>('POST', 
 export const getShopProduct = (id: number) => request<any>('GET', '/bar/product/get', { id })
 export const getShopTable = (id: number) => request<any>('GET', '/bar/table/get', { id })
 export const updateShopTable = (body: ShopTableBody) => request<boolean>('PUT', '/bar/table/update', body)
+/**
+ * 0.6.8 一张桌的微信小程序码（桌贴码海报用，要后台管理）。
+ * mode 是 wxacode 时 base64 里是一张 PNG（不带 data: 前缀也可能带，画的时候两种都认）；
+ * mode 是 none 时没有图，reason 里写为什么（后端还没配微信的密钥等），海报照旧画本机的体验码
+ */
+export interface TableQrImage { mode: 'wxacode' | 'none'; base64: string | null; reason: string | null }
+export const getTableQrImage = (id: number) => request<TableQrImage>('GET', '/bar/table/qr-image', { id })
 
 // ---------- 提成规则保存（只有店主）----------
 /**

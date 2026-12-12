@@ -9,7 +9,8 @@ import { openShiftCloseModal, openAddExpenseModal } from '../logic/more'
 import { openExpenseDetailModal, openCreditTabsModal, openAuditModal, openClosingPosterModal } from '../logic/boss'
 import { openMemberSheet } from '../logic/member63'
 import { openShopScreen, openShopSignerSheet, openShopOpenGiftSheet } from '../logic/shop63'
-import { shopCan, shopPerfOn, shopPresetReadable, bpPct, refreshShopHome } from '../live'
+import { shopCan, shopPerfOn, shopPresetReadable, bpPct, refreshShopHome, loadLeakBrief, leakBriefNow, leakBadCount } from '../live'
+import { openLeakSheet, leakCanSee } from '../logic/risk63'
 
 const state = coreState as any
 // 真数据：点顶上自己的名字进"我的"（改密码、退出登录）。原型里没有这个入口，演示数据下点了没反应
@@ -43,7 +44,10 @@ const rulesSub = computed(() => {
 // 0.6.7 宫格下面的两行：常用签单人几个、开台例送开没开
 const signerCnt = computed(() => (shop.value.signers || []).length)
 const giftSub = computed(() => { const g = shop.value.openGift; return g && g.enabled ? '已开：' + (g.productName || '') + ' ×' + g.quantity : '未开' })
-onMounted(() => { if (canShop.value) refreshShopHome() })
+// 0.6.8 漏水体检：入口行上的小结（今日有几样要看）。进这一页时取一遍；数没取到之前不写几项
+const leakBad = computed(() => leakBadCount(leakBriefNow()))
+const leakSum = computed(() => (leakBad.value === null ? '' : leakBad.value > 0 ? leakBad.value + ' 项要看' : '今日正常'))
+onMounted(() => { if (canShop.value) refreshShopHome(); if (leakCanSee()) loadLeakBrief() })
 </script>
 
 <template>
@@ -125,7 +129,7 @@ onMounted(() => { if (canShop.value) refreshShopHome() })
           <text class="text-[#CFD6E6] font-mono-num">在存 {{ occupiedLockers }} 瓶 ›</text>
         </view>
         <!-- 订台管理：原型没有这一行。预订按日期隔离以后，桌台上只看得到今晚锁着的，以后的预订要有地方看和处理（Gemini 验收第 5 项） -->
-        <view class="w-full p-3.5 rounded-2xl card-metal flex items-center justify-between text-xs" v-if="live.on" @click="state.subScreen = 'reservations'">
+        <view data-qa="more-reservations" class="w-full p-3.5 rounded-2xl card-metal flex items-center justify-between text-xs" v-if="live.on" @click="state.subScreen = 'reservations'">
           <text>订台管理</text>
           <text class="text-[#CFD6E6] font-mono-num">{{ (state.reservations || []).length }} 个预订 ›</text>
         </view>
@@ -158,6 +162,11 @@ onMounted(() => { if (canShop.value) refreshShopHome() })
         <view class="w-full p-3.5 rounded-2xl card-crimson flex items-center justify-between text-xs" data-qa="more-audit" @click="openAuditModal()">
           <text class="text-[#F3F4F8]">{{ shiftWaiting ? '有交班盲盘单待验收 · ' : '' }}风控 {{ state.auditLogs.length }} 条 · 赠 {{ fmt(state.shift.giftQuotaUsed) }}</text>
           <text class="text-[#E06478]">{{ shiftWaiting ? '验收 ›' : '查看 ›' }}</text>
+        </view>
+        <!-- 0.6.8 漏水体检：母本没有这一行，照这一页别的行的样子接在风控下面。右边是今日小结，数没取到时只写"查看" -->
+        <view class="w-full p-3.5 rounded-2xl card-metal flex items-center justify-between text-xs" data-qa="more-leak" @click="openLeakSheet()">
+          <text>漏水体检</text>
+          <text class="font-mono-num" :class="leakBad !== null && leakBad > 0 ? 'text-[#E06478]' : 'text-[#8E93A4]'" data-qa="more-leak-sum">{{ leakSum ? leakSum + ' ›' : '查看 ›' }}</text>
         </view>
         <view class="w-full p-3.5 rounded-2xl card-metal flex items-center justify-between text-xs" data-qa="more-poster" @click="openClosingPosterModal()">
           <text>打烊战报</text>

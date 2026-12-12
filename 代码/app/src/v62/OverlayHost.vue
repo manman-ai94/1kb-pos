@@ -55,6 +55,8 @@ import ShopSpecialSheet from './overlays/ShopSpecialSheet.vue'
 import ShopSignerSheet from './overlays/ShopSignerSheet.vue'
 import ShopOpenGiftSheet from './overlays/ShopOpenGiftSheet.vue'
 import ShopTablePosterSheet from './overlays/ShopTablePosterSheet.vue'
+// 0.6.8：漏水体检（更多 → 老板经营账本）
+import LeakCheckSheet from './overlays/LeakCheckSheet.vue'
 const o = computed(() => (ui as any).overlay)
 </script>
 
@@ -105,4 +107,5 @@ const o = computed(() => (ui as any).overlay)
   <ShopSignerSheet v-else-if="o && o.name === 'ShopSignerSheet'" v-bind="o.props" />
   <ShopOpenGiftSheet v-else-if="o && o.name === 'ShopOpenGiftSheet'" v-bind="o.props" />
   <ShopTablePosterSheet v-else-if="o && o.name === 'ShopTablePosterSheet'" v-bind="o.props" />
+  <LeakCheckSheet v-else-if="o && o.name === 'LeakCheckSheet'" v-bind="o.props" />
 </template>

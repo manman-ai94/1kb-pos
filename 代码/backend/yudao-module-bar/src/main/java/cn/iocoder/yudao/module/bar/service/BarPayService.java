@@ -689,6 +689,11 @@ public class BarPayService {
         return applicationContext.getBeansOfType(BarMemberHook.class).values().stream().findFirst().orElse(null);
     }
 
+    /** 0.6.8 支付通道的退款钩子（BarPayChannelService）：用到的时候才去找，启动时不接好，免得核心和通道绕成一个圈 */
+    private BarPayChannelHook channelHook() {
+        return applicationContext.getBeansOfType(BarPayChannelHook.class).values().stream().findFirst().orElse(null);
+    }
+
     private Long pay(Long orderId, Integer method, Integer amount, String remark, boolean clearTable, String requestId, Long memberCardId) {
         // 锁单是第一件事。不限状态：上一次可能已经收齐结清了，重试要原样返回
         BarOrderDO order = lockOrder(orderId);
@@ -893,6 +898,18 @@ public class BarPayService {
         if (!fakePay) {
             throw exception(PAY_FAKE_DISABLED);
         }
+        confirmReceived(paymentId, method, null);
+    }
+
+    /**
+     * 一笔等待支付的扫码收款到账了：改成已收，记下班次、营业日，已收加上去，收齐了结清。"确认到账"只有这一条路：
+     * - 模拟到账（上面的 fakeConfirm，先查开关）；
+     * - 0.6.8 支付通道的到账通知、主动查单（BarPayChannelService，调之前已经验过签、核过金额、认过是哪家店）。
+     * 别的地方不要调：这里不查"钱是不是真的到了"，那是调用的人的事。
+     * afterInTx：入账成功之后、同一个事务里再做的事（通道那边把流水标成已到账）；它抛错，入账跟着回滚。只许写数据库。
+     * 调用时不能已经在事务里：里面要先在事务外查出单号，再开事务、第一件事锁单（见类开头）
+     */
+    public void confirmReceived(Long paymentId, Integer method, Runnable afterInTx) {
         Long orderId = requirePayment(paymentId).getOrderId();
         transactionTemplate.executeWithoutResult(tx -> {
             BarOrderDO order = lockOpenOrder(orderId);
@@ -921,6 +938,9 @@ public class BarPayService {
                 received(order, payment.getAmount(), Boolean.TRUE.equals(payment.getClearTable()));
             } finally {
                 KEEP_OPEN.remove();
+            }
+            if (afterInTx != null) {
+                afterInTx.run();
             }
         });
     }
@@ -1013,7 +1033,8 @@ public class BarPayService {
      * 退一笔已经收到的钱，返回这笔退款的编号。
      * 现金：把钱还给客人，这里记一笔，可以只退一部分。
      * 团购券：只能整张退（一笔就是一张，退的金额必须等于这一笔），退了的券码以后能再记；记得去美团经营宝、抖音来客撤销。
-     * 微信、支付宝：现在是模拟的（只在本机开发），可以只退一部分。接上支付通道之后，这里要先调通道的退款，通道说退成功了才记。
+     * 微信、支付宝：现在是模拟的（只在本机开发），可以只退一部分。接上支付通道之后，这里要先调通道的退款，通道说退成功了才记
+     *   （0.6.8 钩子已经立好：BarPayChannelHook，开事务之前调通道、记上之后把通道流水标成了结；现在只有模拟通道会走到）。
      *   注意：结账的接口碰上死锁会整个从头再做（BarRetryOnDeadlock），通道的退款一旦放进这个事务，重做时通道会被要求再退一次。
      *   所以调通道时拿 requestId 当退款单号（通道认出是同一次，不会退两次），或者挪到事务提交之后再调，见 BarRetryOnDeadlock 第 2 条。
      * 没结清的单（含反结账中）：收错改回，不扣业绩、不分杯（带了杯报 REFUND_ITEMS_NOT_SETTLED）；套餐券退了这份套餐变回没收券，
@@ -1025,8 +1046,14 @@ public class BarPayService {
      */
     public Long refund(Long paymentId, Integer amount, String reason, String requestId,
                        List<BarShareService.Line> lines, Boolean prorate) {
-        Long orderId = requirePayment(paymentId).getOrderId();
+        BarPaymentDO asked = requirePayment(paymentId);
+        Long orderId = asked.getOrderId();
         boolean byItem = lines != null && !lines.isEmpty();
+        // 0.6.8 通过支付通道收到的钱：先让通道原路退回去，通道说退了才往下记（不是通道收的回空，照原来的走）。
+        // 放在开事务之前：调通道不能放进锁着单的事务里。同一次退款重做（判了死锁从头再来、回话丢了再点）不会多退，见 BarPayChannelService
+        BarPayChannelHook channelHook = isScan(asked.getMethod()) ? channelHook() : null;
+        BarPayChannelHook.Ticket channelTicket = channelHook == null ? null
+                : channelHook.beforeRefund(asked, amount, requestId, reason);
         return transactionTemplate.execute(tx -> {
             // 锁单是第一件事。不限状态：结清的单也能退
             BarOrderDO order = orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
@@ -1059,7 +1086,8 @@ public class BarPayService {
             if (payment.getStatus() != BarPaymentDO.STATUS_RECEIVED) {
                 throw exception(REFUND_PAYMENT_NOT_RECEIVED);
             }
-            if (isScan(payment.getMethod()) && !fakePay) {
+            // 扫码收的钱：通道收的上面已经让通道退了；不是通道收的，只有开着模拟到账的环境能退（钱只是本地记一笔）
+            if (isScan(payment.getMethod()) && !fakePay && channelTicket == null) {
                 throw exception(REFUND_CHANNEL_NOT_READY);
             }
             int max = payment.getAmount() - payment.getRefundedAmount();
@@ -1138,6 +1166,10 @@ public class BarPayService {
                 refundMapper.insert(refund);
             } catch (DuplicateKeyException e) {
                 throw exception(REQUEST_ID_REUSED);
+            }
+            // 0.6.8 通道收的钱：把通道那条退款流水标成了结、记下是这一笔退款（同一个事务，只写数据库）
+            if (channelTicket != null) {
+                channelHook.afterRefundRecorded(channelTicket, refund.getId());
             }
             // 0.6.0 扣卡的那一笔退款：钱原路退回卡里（同一个事务）
             if (Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(payment.getMethod())) {

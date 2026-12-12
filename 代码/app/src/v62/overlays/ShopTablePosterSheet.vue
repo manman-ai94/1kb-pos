@@ -4,7 +4,10 @@ defineOptions({ options: { virtualHost: true } })
 // 0.6.7 一桌一码 · 桌贴码海报：母本没有这一块。从"改低消"弹层的「生成桌贴码」进来，店主或有"后台管理"的人。
 // 在一块 1080×1620 的画布上画一张竖版桌贴（黑曜石底、铂金细描边、绯烟红点缀、Outfit 大桌号、纯白底的扫码区），屏幕上按 200×300 缩着看，存相册存的是 1080×1620 原图。
 // 码里只写这一张桌的静态桌码（pages/guest/index?scene=桌码）：客人扫了只能进这一桌，换不了桌。
-// 现在后端还没配微信的小程序码，这张是本机编码的体验码：海报底部和弹层里都标着"体验码 · 正式营业前换成微信小程序码"。
+// 0.6.8 接真的微信小程序码：打开时先问后端（GET /bar/table/qr-image?id=桌台编号）。
+//   回了小程序码图片（mode 是 wxacode、带 base64）：白底扫码区里画这张图，"体验码"那两处说明不出。
+//   别的情况（后端说没有、接口报错或还没上线、8 秒没回音、图片加载不出来）：照旧画本机编码的体验码，
+//   海报底部和弹层里都标着"体验码 · 正式营业前换成微信小程序码"。接口失败不提示、不影响出图。
 // 二维码的黑白格由 @/utils/qr 的 qrMatrix() 给；它出错（或这张桌没有桌码）时白底里写一行字，页面不崩。
 // 画布的拿法跟 PulseChart.vue 一样：小程序是 <canvas type="2d"> 取节点；网页版直接放一个浏览器原生的 canvas。
 import { computed, getCurrentInstance, onMounted, onUnmounted, ref } from 'vue'
@@ -12,6 +15,10 @@ import { state as coreState, closeOverlay, showToast } from '../core'
 import { live } from '../live'
 import { me } from '@/utils/session'
 import { qrMatrix } from '@/utils/qr'
+import { getTableQrImage } from '@/api/bar'
+
+// 小程序里才有的全局 wx（只在下面 MP-WEIXIN 的那一段里用）
+declare const wx: any
 
 const props = defineProps<{ tableId: number }>()
 const state = coreState as any
@@ -26,6 +33,14 @@ const inst = getCurrentInstance()
 let cvs: any = null
 let alive = false
 const ready = ref(false)
+// 扫码区里现在画的是哪一种：wait 还在等后端回话、real 微信小程序码、local 本机体验码
+const kind = ref<'wait' | 'real' | 'local'>('wait')
+// 后端回话了没有（没回之前白块里只写"生成中"，不许保存）
+let decided = false
+// 加载好的小程序码图片：有它就画它，没有就画本机体验码
+let qrImg: any = null
+// 这一次画上去的是不是真码
+let drewReal = false
 const saving = ref(false)
 // 相册权限被拒了：出一行提示和"去设置"
 const needAuth = ref(false)
@@ -101,7 +116,26 @@ function draw(canvas: any) {
   ctx.fill()
   const token = t.value ? String(t.value.qrToken || '') : ''
   let failText = ''
-  if (!token) failText = '这张桌还没有桌码'
+  let usedReal = false
+  if (qrImg) {
+    // 真的微信小程序码：按原图比例缩进白块正中，四周各留 56 像素的白边
+    try {
+      const PAD = 56, box = BS - PAD * 2
+      const iw = Number(qrImg.width) || box, ih = Number(qrImg.height) || box
+      const k = Math.min(box / iw, box / ih)
+      const dw = Math.round(iw * k), dh = Math.round(ih * k)
+      ctx.drawImage(qrImg, BX + Math.round((BS - dw) / 2), BY + Math.round((BS - dh) / 2), dw, dh)
+      usedReal = true
+    } catch (e) {
+      // 这张图画不上去：把白块重新刷白，下面照旧画本机体验码
+      ctx.fillStyle = '#FFFFFF'
+      roundRect(ctx, BX, BY, BS, BS, 48)
+      ctx.fill()
+    }
+  }
+  if (usedReal) failText = ''
+  else if (!decided) failText = '生成中…'
+  else if (!token) failText = '这张桌还没有桌码'
   else {
     try {
       // 只编这一张桌的桌码，客人换不了桌
@@ -119,15 +153,116 @@ function draw(canvas: any) {
   }
   if (failText) centerText(ctx, failText, BY + BS / 2 + 14, 40, '400', '#3A3D48', BS - 80)
   drawOk = !failText
+  drewReal = usedReal
 
-  // 5) 引导文案、落款、体验码的说明
+  // 5) 引导文案、落款；体验码的说明只在画的是本机体验码时写（真码时那一行空着）
   centerText(ctx, '微信扫一扫 · 点酒买单', 1408, 54, '500', '#F4F6FA', 900)
   centerText(ctx, '1Kb', 1486, 40, '500', '#CFD6E6', 400)
-  centerText(ctx, NOTE, 1540, 26, '400', '#9DA4B8', 900)
+  if (decided && !usedReal) centerText(ctx, NOTE, 1540, 26, '400', '#9DA4B8', 900)
+}
+
+/** 把现在的情况画到画布上；二维码（哪一种都算）真画出来了才让保存 */
+function paint() {
+  if (!cvs) return
+  try { draw(cvs); ready.value = drawOk } catch (e) { ready.value = false; showToast('海报没画出来，再试一次', true) }
+  kind.value = !decided ? 'wait' : drewReal ? 'real' : 'local'
+}
+
+/** 问后端要这张桌的小程序码：有就回 base64 的字，没有、报错、8 秒没回音都回空字（不提示，照旧出体验码） */
+function askQr(): Promise<string> {
+  if (!live.on || !props.tableId) return Promise.resolve('')
+  const got = getTableQrImage(props.tableId).then(
+    (r) => (r && r.mode === 'wxacode' && r.base64 ? String(r.base64) : ''),
+    () => '',
+  )
+  const late = new Promise<string>((resolve) => { setTimeout(() => resolve(''), 8000) })
+  return Promise.race([got, late])
+}
+
+/** 新建一张能画到这块画布上的图片：小程序用画布自己的 createImage，网页版用浏览器的 Image */
+function newImage(canvas: any): any {
+  let img: any = null
+  // #ifdef H5
+  img = new Image()
+  // #endif
+  // #ifndef H5
+  img = canvas.createImage()
+  // #endif
+  return img
+}
+/** 加载一张图：加载好了回这张图，加载不出来（或 3 秒没动静）回 null */
+function loadImage(canvas: any, src: string): Promise<any> {
+  return new Promise((resolve) => {
+    let done = false
+    const end = (v: any) => { if (!done) { done = true; resolve(v) } }
+    try {
+      const img = newImage(canvas)
+      img.onload = () => end(img)
+      img.onerror = () => end(null)
+      setTimeout(() => end(null), 3000)
+      img.src = src
+    } catch (e) { end(null) }
+  })
+}
+// 小程序码临时写到本机的文件（只有 data 地址加载不出来时才写），画完就删
+let qrFile = ''
+function dropQrFile() {
+  // #ifdef MP-WEIXIN
+  if (qrFile) { try { uni.getFileSystemManager().unlink({ filePath: qrFile, fail: () => {} } as any) } catch (e) {} }
+  // #endif
+  qrFile = ''
+}
+/** 把 base64 写成本机用户目录下的一个临时 PNG，回它的路径；写不了回空字 */
+function writeQrFile(pure: string): Promise<string> {
+  return new Promise((resolve) => {
+    // #ifdef MP-WEIXIN
+    try {
+      const path = wx.env.USER_DATA_PATH + '/table-qr-' + props.tableId + '.png'
+      uni.getFileSystemManager().writeFile({
+        filePath: path, data: pure, encoding: 'base64',
+        success: () => { qrFile = path; resolve(path) },
+        fail: () => resolve(''),
+      } as any)
+    } catch (e) { resolve('') }
+    // #endif
+    // #ifndef MP-WEIXIN
+    resolve('')
+    // #endif
+  })
+}
+/** 把后端给的 base64 变成能画的图片：先试 data 地址；真机上画布不认的话，写成临时文件再加载。都不行回 null */
+async function loadQr(canvas: any, b64: string): Promise<any> {
+  const pure = b64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '').replace(/\s+/g, '')
+  if (!pure) return null
+  // 微信回的小程序码可能是 JPEG 也可能是 PNG：按内容开头认（/9j/ 是 JPEG），不写死
+  const mime = pure.slice(0, 4) === '/9j/' ? 'image/jpeg' : 'image/png'
+  const img = await loadImage(canvas, 'data:' + mime + ';base64,' + pure)
+  if (img) return img
+  const path = await writeQrFile(pure)
+  return path ? loadImage(canvas, path) : null
+}
+
+/** 画布拿到以后：先画一张"生成中"的底，等后端回话；有真码画真码，没有就退回本机体验码 */
+async function start(canvas: any, asked: Promise<string>) {
+  paint()
+  let img: any = null
+  try {
+    const b64 = await asked
+    if (b64 && alive && cvs === canvas) img = await loadQr(canvas, b64)
+  } catch (e) { img = null }
+  if (!alive || cvs !== canvas) { dropQrFile(); return }
+  decided = true
+  qrImg = img
+  paint()
+  // 真码没画上去（图片是坏的）：退回本机体验码再画一遍
+  if (qrImg && !drewReal) { qrImg = null; paint() }
+  dropQrFile()
 }
 
 function mount() {
   alive = true
+  // 一打开就问后端要小程序码（跟拿画布同时进行）
+  const asked = askQr()
   // #ifdef H5
   const wrapEl = document.getElementById('shopPosterWrap')
   if (!wrapEl) return
@@ -135,7 +270,7 @@ function mount() {
   canvas.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;display:block;border-radius:10px;'
   wrapEl.appendChild(canvas)
   cvs = canvas
-  try { draw(canvas); ready.value = drawOk } catch (e) { showToast('海报没画出来，再试一次', true) }
+  start(canvas, asked)
   // #endif
   // #ifndef H5
   // 小程序：拿画布节点。组件用了 virtualHost，个别基础库头一下查不到，多试几次
@@ -146,7 +281,7 @@ function mount() {
       if (!alive || cvs) return
       if (res && res.node) {
         cvs = res.node
-        try { draw(cvs); ready.value = drawOk } catch (e) { showToast('海报没画出来，再试一次', true) }
+        start(cvs, asked)
       } else if (++tries < 12) setTimeout(grab, 120)
     }).exec()
   }
@@ -160,6 +295,8 @@ onUnmounted(() => {
   if (cvs && cvs.parentNode) cvs.parentNode.removeChild(cvs)
   // #endif
   cvs = null
+  qrImg = null
+  dropQrFile()
 })
 
 function saveFail(err: any) {
@@ -202,12 +339,14 @@ function openSet() { (uni as any).openSetting({}) }
       <view class="flex items-center justify-between">
         <view>
           <view class="text-sm font-semibold text-[#F4F6FA]">{{ t ? t.no + ' · ' : '' }}桌贴码</view>
-          <view class="text-[10px] text-[#8E95A8] mt-0.5" data-qa="shop-poster-note">{{ NOTE }}</view>
+          <!-- 画的是本机体验码才出这行说明；画的是真的微信小程序码就不出 -->
+          <view v-if="kind === 'local'" class="text-[10px] text-[#8E95A8] mt-0.5" data-qa="shop-poster-note">{{ NOTE }}</view>
+          <view v-else-if="kind === 'wait'" class="text-[10px] text-[#8E95A8] mt-0.5" data-qa="shop-poster-wait">生成中…</view>
         </view>
         <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center" data-qa="shop-poster-close" @click="closeOverlay()">✕</view>
       </view>
       <view class="flex items-center justify-center">
-        <view id="shopPosterWrap" style="position:relative;width:200px;height:300px;" data-qa="shop-poster-canvas">
+        <view id="shopPosterWrap" style="position:relative;width:200px;height:300px;" data-qa="shop-poster-canvas" :data-kind="kind">
           <!-- #ifndef H5 -->
           <canvas type="2d" id="shopPosterCanvas" style="width:200px;height:300px;display:block;"></canvas>
           <!-- #endif -->
