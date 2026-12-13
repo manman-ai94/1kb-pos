@@ -398,38 +398,47 @@ public class BarGuestService {
                 .set(BarOrderItemDO::getOrderedBy, staffId));
     }
 
-    /** 邻桌婉拒：钱原路退回送酒的人，这一行退掉。只能对赠酒这一行做；一个事务。返回退了多少分 */
+    /** 邻桌婉拒：钱原路退回送酒的人，这一行退掉。只能对赠酒这一行做；通道收的钱走 refundWithLocal 先空跑本地再调通道。返回退了多少分 */
     public int declineGift(Long itemId) {
         BarOrderItemDO seen = itemId == null ? null : itemMapper.selectById(itemId);
-        if (seen == null || seen.getCrossFrom() == null || nz(seen.getQuantity()) - nz(seen.getVoidQuantity()) <= 0) {
+        int left = seen == null ? 0 : nz(seen.getQuantity()) - nz(seen.getVoidQuantity());
+        if (seen == null || seen.getCrossFrom() == null || left <= 0) {
             throw exception(GUEST_GIFT_ITEM);
         }
         BarPaymentDO payment = paymentMapper.selectOne(new LambdaQueryWrapperX<BarPaymentDO>()
                 .eq(BarPaymentDO::getOrderId, seen.getOrderId()).eq(BarPaymentDO::getMarkItems, String.valueOf(itemId))
                 .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED).last("LIMIT 1"));
-        Integer back = transactionTemplate.execute(tx -> {
-            int amount = 0;
-            if (payment != null) {
-                amount = payment.getAmount() - nz(payment.getRefundedAmount());
-                if (amount > 0) {
-                    payService.refund(payment.getId(), amount, "邻桌婉拒赠酒", null, null, null);
-                }
+        int amount = payment == null ? 0 : payment.getAmount() - nz(payment.getRefundedAmount());
+        String why = "邻桌婉拒赠酒";
+        String reqId = "gift-decline-" + itemId;
+        Runnable checkStillOpen = () -> {
+            BarOrderItemDO cur = itemMapper.selectById(itemId);
+            if (cur == null || cur.getCrossFrom() == null || nz(cur.getQuantity()) - nz(cur.getVoidQuantity()) != left) {
+                throw exception(GUEST_GIFT_ITEM);
             }
-            adjustService.voidItem(itemId, nz(seen.getQuantity()) - nz(seen.getVoidQuantity()), "邻桌婉拒赠酒", null, null, true);
-            addCross(seen.getOrderId(), -nz(seen.getUnitPrice()) * (nz(seen.getQuantity()) - nz(seen.getVoidQuantity())));
+        };
+        Integer back = payService.refundWithLocal(payment == null ? null : payment.getId(), amount, why, reqId, checkStillOpen, prep -> {
+            payService.lockOpenOrder(seen.getOrderId());
+            checkStillOpen.run();
+            if (amount > 0) {
+                payService.refund(payment.getId(), amount, why, reqId, null, null, prep);
+            }
+            adjustService.voidPaidItem(itemId, left, why, reqId, true);
+            syncCrossAmount(seen.getOrderId());
             return amount;
         });
         return back == null ? 0 : back;
     }
 
     /**
-     * 已经付掉的一行酒（客人扫码自己付的、按品分账付掉的）原路退：这一行的钱从付它的那一笔里退回去，这一行退掉。一个事务。返回退了多少分。
-     * 2026-12-10 加的（Gemini 验收第 4 项）。要退款权限，退品那一步照旧要退单权限。
+     * 已经付掉的一行酒（客人扫码自己付的、按品分账付掉的）原路退：这一行的钱从付它的那一笔里退回去，这一行退掉。返回退了多少分。
+     * 2026-12-10 加的（Gemini 验收第 4 项），0.6.9 接 refundWithLocal（通道收的钱先空跑本地再调通道）。要退款 + 退单双权限。
      * 钱和酒都没了，这一行自然不再算谁的业绩和提成；退款、退品各记一条，风控日志里看得到。
      * 邻桌送的酒不走这里（走 declineGift）；单子已经结清的不走这里（到订单里原位全退）。
      */
     public int refundPaidItem(Long itemId, String reason) {
         permService.requireRefund();
+        permService.requireVoid();
         BarOrderItemDO seen = itemId == null ? null : itemMapper.selectById(itemId);
         int left = seen == null ? 0 : nz(seen.getQuantity()) - nz(seen.getVoidQuantity());
         if (seen == null || !Boolean.TRUE.equals(seen.getPaidMark()) || seen.getCrossFrom() != null || left <= 0) {
@@ -441,21 +450,94 @@ public class BarGuestService {
                         .eq(BarPaymentDO::getOrderId, seen.getOrderId()).eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
                         .isNotNull(BarPaymentDO::getMarkItems).orderByDesc(BarPaymentDO::getId)).stream()
                 .filter(x -> java.util.Arrays.asList(x.getMarkItems().split(",")).contains(id)).findFirst().orElse(null);
-        int want = nz(seen.getUnitPrice()) * Math.max(0, left - Math.min(nz(seen.getGiftQuantity()), left));
-        Integer back = transactionTemplate.execute(tx -> {
-            int amount = payment == null ? 0 : Math.min(want, payment.getAmount() - nz(payment.getRefundedAmount()));
-            if (amount > 0) {
-                payService.refund(payment.getId(), amount, why, null, null, null);
+        int amount = paidItemRefundAmount(payment, seen);
+        String reqId = "paid-item-" + itemId;
+        Runnable checkStillOpen = () -> {
+            BarOrderItemDO cur = itemMapper.selectById(itemId);
+            if (cur == null || !Boolean.TRUE.equals(cur.getPaidMark()) || cur.getCrossFrom() != null
+                    || nz(cur.getQuantity()) - nz(cur.getVoidQuantity()) != left) {
+                throw exception(SPLIT_ITEM_NOT_PAID);
             }
-            adjustService.voidItem(itemId, left, why, null, null, null);
+            BarPaymentDO curPay = payment == null ? null : paymentMapper.selectById(payment.getId());
+            if (paidItemRefundAmount(curPay, cur) != amount) {
+                throw exception(PAY_CHANNEL_REFUND_RETRY);
+            }
+        };
+        Integer back = payService.refundWithLocal(payment == null ? null : payment.getId(), amount, why, reqId, checkStillOpen, prep -> {
+            if (prep == null) {
+                payService.lockOpenOrder(seen.getOrderId());
+                checkStillOpen.run();
+            }
+            if (amount > 0) {
+                payService.refund(payment.getId(), amount, why, reqId, null, null, prep);
+            }
+            adjustService.voidPaidItem(itemId, left, why, reqId, null);
             return amount;
         });
         return back == null ? 0 : back;
     }
 
+    /**
+     * 按品分账或扫码自付的一行酒实际该退多少分（与 BarPayService.payItems 对称）：
+     * 扣除行级预设优惠 promoOff，并在该笔收款经过整单折扣/抹零封顶（amount < 明细原价和）时按各未退明细净权重精确分摊到分。
+     */
+    private int paidItemRefundAmount(BarPaymentDO payment, BarOrderItemDO target) {
+        if (payment == null || target == null) {
+            return 0;
+        }
+        int paymentLeft = Math.max(0, nz(payment.getAmount()) - nz(payment.getRefundedAmount()));
+        if (paymentLeft <= 0) {
+            return 0;
+        }
+        Map<Long, Integer> weights = new java.util.LinkedHashMap<>();
+        String mark = payment.getMarkItems();
+        if (mark != null && !mark.isBlank()) {
+            for (String raw : mark.split(",")) {
+                Long mid;
+                try {
+                    mid = Long.valueOf(raw.trim());
+                } catch (NumberFormatException ignored) {
+                    continue;
+                }
+                BarOrderItemDO it = mid.equals(target.getId()) ? target : itemMapper.selectById(mid);
+                if (it == null) {
+                    continue;
+                }
+                int charge = Math.max(0, nz(it.getQuantity()) - nz(it.getVoidQuantity()) - nz(it.getGiftQuantity()));
+                if (charge <= 0) {
+                    continue;
+                }
+                weights.put(mid, Math.max(0, nz(it.getUnitPrice()) * charge - nz(it.getPromoOff())));
+            }
+        }
+        if (!weights.containsKey(target.getId())) {
+            int charge = Math.max(0, nz(target.getQuantity()) - nz(target.getVoidQuantity()) - nz(target.getGiftQuantity()));
+            if (charge <= 0) {
+                return 0;
+            }
+            weights.put(target.getId(), Math.max(0, nz(target.getUnitPrice()) * charge - nz(target.getPromoOff())));
+        }
+        int sumW = weights.values().stream().mapToInt(Integer::intValue).sum();
+        if (sumW <= 0) {
+            return 0;
+        }
+        int pool = Math.min(paymentLeft, sumW);
+        return BarShareService.allocate(pool, weights).getOrDefault(target.getId(), 0);
+    }
+
     private void addCross(Long orderId, int delta) {
         orderMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BarOrderDO>()
                 .eq(BarOrderDO::getId, orderId).setSql("cross_amount = GREATEST(0, cross_amount + (" + delta + "))"));
+    }
+
+    /** 锁单后按当前仍未退的邻桌赠酒明细精确重算 cross_amount，彻底杜绝并发累减漂移 */
+    private void syncCrossAmount(Long orderId) {
+        int cross = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                        .eq(BarOrderItemDO::getOrderId, orderId).isNotNull(BarOrderItemDO::getCrossFrom)).stream()
+                .mapToInt(x -> nz(x.getUnitPrice()) * Math.max(0, nz(x.getQuantity()) - nz(x.getVoidQuantity()) - nz(x.getGiftQuantity())))
+                .sum();
+        orderMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BarOrderDO>()
+                .eq(BarOrderDO::getId, orderId).set(BarOrderDO::getCrossAmount, Math.max(0, cross)));
     }
 
     @Data

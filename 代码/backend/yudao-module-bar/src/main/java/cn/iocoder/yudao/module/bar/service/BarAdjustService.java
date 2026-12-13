@@ -174,12 +174,17 @@ public class BarAdjustService {
      * requestId 是操作编号，可以不带
      */
     public void voidItem(Long itemId, Integer quantity, String reason, String requestId, String part, Boolean notMade) {
-        execute(new Req(itemId, quantity, reason, BarOrderAdjustDO.TYPE_VOID, null, null, requestId, part, Boolean.TRUE.equals(notMade)));
+        execute(new Req(itemId, quantity, reason, BarOrderAdjustDO.TYPE_VOID, null, null, requestId, part, Boolean.TRUE.equals(notMade), false));
+    }
+
+    /** 已经付过钱的一行（按品分账已付、邻桌赠酒）随原路退款一起退掉：只供 BarGuestService 在同事务内联动调用 */
+    public void voidPaidItem(Long itemId, Integer quantity, String reason, String requestId, Boolean notMade) {
+        execute(new Req(itemId, quantity, reason, BarOrderAdjustDO.TYPE_VOID, null, null, requestId, null, Boolean.TRUE.equals(notMade), true));
     }
 
     /** 赠送：把一样酒里的几份送给客人。超了这一班的赠送额度报 GIFT_CAP_EXCEEDED。requestId 是操作编号，可以不带 */
     public void giftItem(Long itemId, Integer quantity, String reason, String requestId) {
-        execute(new Req(itemId, quantity, reason, BarOrderAdjustDO.TYPE_GIFT, null, null, requestId, null, false));
+        execute(new Req(itemId, quantity, reason, BarOrderAdjustDO.TYPE_GIFT, null, null, requestId, null, false, false));
     }
 
     /**
@@ -188,7 +193,7 @@ public class BarAdjustService {
      */
     public void giftItemByPromo(Long itemId, Long promoId, String promoName) {
         String name = cutName(promoName);
-        execute(new Req(itemId, 1, PROMO_REASON + (name == null ? "" : name), BarOrderAdjustDO.TYPE_GIFT, promoId, name, null, null, false));
+        execute(new Req(itemId, 1, PROMO_REASON + (name == null ? "" : name), BarOrderAdjustDO.TYPE_GIFT, promoId, name, null, null, false, false));
     }
 
     /**
@@ -202,7 +207,7 @@ public class BarAdjustService {
             result.setMessage("没有这种操作");
             return result;
         }
-        Req req = new Req(itemId, quantity, PREVIEW_REASON, t, null, null, null, part, Boolean.TRUE.equals(notMade));
+        Req req = new Req(itemId, quantity, PREVIEW_REASON, t, null, null, null, part, Boolean.TRUE.equals(notMade), false);
         try {
             Long orderId = orderOf(itemId);
             Outcome out = transactionTemplate.execute(tx -> {
@@ -301,6 +306,10 @@ public class BarAdjustService {
         // 刚好在这一瞬间被并台挪到别的单上去了
         if (item == null || !orderId.equals(item.getOrderId())) {
             throw exception(ADJUST_ITEM_NOT_EXISTS);
+        }
+        // 0.6.9 还没结清的单上已经单独付过钱的一行（客人扫码自付、按品分账已付、邻桌赠酒），不能走不退钱的普通退单
+        if (isVoid && !req.allowPaidMark() && Boolean.TRUE.equals(item.getPaidMark()) && !BarSettleService.inReopen(order)) {
+            throw exception(SPLIT_ITEM_USE_REFUND);
         }
         // 团购套餐：套餐里的杯不能单独动，套餐不能送（规矩见类开头）
         int kind = BarOrderItemDO.kindOf(item.getKind());
@@ -733,7 +742,7 @@ public class BarAdjustService {
      * 操作编号；退哪种（charged、gift）；改成"未出品"（还没做）
      */
     private record Req(Long itemId, Integer quantity, String reason, int type, Long promoId, String promoName,
-                       String requestId, String part, boolean notMade) {
+                       String requestId, String part, boolean notMade, boolean allowPaidMark) {
     }
 
     /** 做完的结果（预览用）：改之前、改之后的应收，算不算出品后退，几句说明 */

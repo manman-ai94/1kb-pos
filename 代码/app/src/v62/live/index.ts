@@ -5,7 +5,7 @@ export { enterLive } from './enter'
 export { enterGuest, refreshGuest, guestPayCart, commitCrossTableGift, declineCrossTableGift, guestSendCall, guestRequestBottlePickup, openGuestTableBillModal, toggleBossFeatureWine, saveFixedDaily } from './guest'
 export { memberReady, memberPayAllowed, memberSearch, memberTopupNow, memberTxns, memberCanUndo, memberUndoNow, seatedTableNos, subIdxOfOrder, memberPayNow, payNormal, recordPartialTender } from './member'
 export { refreshShift, refreshMore, openShiftCloseModal, commitBlindShift, acceptShiftAndOpenNew, commitAddExpense, openNewLockerModal, commitNewLocker, openLockerCardModal, pickUpLocker, l_extend, quickBottleCheckInFromTable, refreshCommissions, unlinkActiveTable } from './more'
-export { quickAddDraft, submitOrderDraft, toggleSoldOut, startCheckout, calcCheckoutMetrics, refreshOrders, changeOrderChannel, reverseOrderInPlace, openCreditSignerModal, commitCreditTab, settleCreditTab, verifyGroupVouchersNow } from './orders'
+export { quickAddDraft, submitOrderDraft, toggleSoldOut, startCheckout, checkoutLost, leaveLostCheckout, calcCheckoutMetrics, refreshOrders, changeOrderChannel, reverseOrderInPlace, openCreditSignerModal, commitCreditTab, settleCreditTab, verifyGroupVouchersNow } from './orders'
 export { loadLeakBrief, leakBriefNow, leakLoad, leakRows, leakBadCount, leakTodoRows } from './risk'
 export { live, whoNow, notYet, leaveLive } from './shared'
 // 0.6.6 手机管店（门店管理四件套）：在 tables 上面一层（用它的 refreshMenu、refreshTables），别的块不用它

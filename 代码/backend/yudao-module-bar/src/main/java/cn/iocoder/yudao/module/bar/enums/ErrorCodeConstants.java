@@ -363,6 +363,7 @@ public interface ErrorCodeConstants {
     ErrorCode SPLIT_ITEMS_INVALID = new ErrorCode(1_100_034_002, "选的酒不对（退掉了、送掉了、付过了，或者是团购套餐），刷新后再试");
     ErrorCode SPLIT_NOTHING_DUE = new ErrorCode(1_100_034_003, "这几样酒已经不用再付钱了");
     ErrorCode SPLIT_ITEM_NOT_PAID = new ErrorCode(1_100_034_004, "这一行不是已经付掉的酒（或者已经退了），走普通退品");
+    ErrorCode SPLIT_ITEM_USE_REFUND = new ErrorCode(1_100_034_005, "这一行已经付过钱了，请用「原路退款」来退");
 
     // ========== 6.2 联台 1_100_035_xxx ==========
     ErrorCode LINK_SELF = new ErrorCode(1_100_035_001, "不能跟自己联台");
@@ -462,5 +463,13 @@ public interface ErrorCodeConstants {
     ErrorCode PAY_CHANNEL_REFUND_FAILED = new ErrorCode(1_100_047_012, "支付通道没退成：{}");
     ErrorCode PAY_CHANNEL_REFUND_UNKNOWN = new ErrorCode(1_100_047_013, "支付通道没回话，按同样的金额再退一次（不会多退）");
     ErrorCode PAY_CHANNEL_REFUND_RETRY = new ErrorCode(1_100_047_014, "这笔退款支付通道那边没办成，刷新后再退一次");
+    // 0.6.9 先校后退、原位全退逐笔退、取消前先关单
+    ErrorCode PAY_CHANNEL_IN_TX = new ErrorCode(1_100_047_015, "支付通道收的钱不能夹在别的操作中间退，请单独退这一笔");
+    ErrorCode PAY_CHANNEL_REFUND_BUSY = new ErrorCode(1_100_047_016, "这笔退款正在办，过一会儿刷新看结果");
+    ErrorCode PAY_CHANNEL_REFUND_REASON = new ErrorCode(1_100_047_017, "请写退款原因（最多 50 个字）");
+    ErrorCode PAY_CHANNEL_REFUND_ALL_PARTIAL = new ErrorCode(1_100_047_018, "已退 {} 笔共 {} 元；{} 元那一笔没退成：{}。再点一次接着退，退过的不会重复退");
+    ErrorCode PAY_CHANNEL_CANCEL_PAID = new ErrorCode(1_100_047_019, "客人已经付了，这一笔已入账，不能取消");
+    ErrorCode PAY_CHANNEL_CLOSE_UNKNOWN = new ErrorCode(1_100_047_020, "支付通道没回话，这一笔先不取消，稍后再试");
+    ErrorCode PAY_CHANNEL_CANCEL_PAID_STUCK = new ErrorCode(1_100_047_021, "客人已经付了，但这一笔入不了账，已记成待人工处理");
 
 }

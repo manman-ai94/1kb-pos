@@ -7,7 +7,7 @@ import java.util.Map;
  * - {@link BarPayChannelMock}：模拟通道（默认）。不连任何外面的服务，就是现在的"模拟到账"。
  * - {@link BarPayChannelReal}：真通道的骨架，等合作方的接口文档。拿到文档以后只改那一个类。
  *
- * 通道只管四件事：下单、认到账通知（验签）、原路退款、主动查单。别的都不归它管，在 BarPayChannelService 里已经做好：
+ * 通道只管五件事：下单、认到账通知（验签）、原路退款、主动查单、关单（0.6.9 加）。别的都不归它管，在 BarPayChannelService 里已经做好：
  * 流水号怎么出、同一笔通知来几次只入一次账、金额对不上拒掉、是哪家店、怎么入账（走 BarPayService 现成的"确认到账"）、
  * 退款的登记和了结。所以实现类里不碰数据库、不算钱、不认店铺。
  *
@@ -53,6 +53,15 @@ public interface BarPayChannel {
 
     /** 主动查单：通知一直没来时去问通道这一笔到底付了没有 */
     QueryResult query(String payNo);
+
+    /**
+     * 关单（0.6.9）：店员要取消一笔等待支付的收款时，先让通道把这一单关掉，客人就不能再拿那个码付钱了。
+     * - 关掉了（或者通道那边本来就没有这一单、早就关了）：回 status = CLOSED；
+     * - 通道说"这一单已经付了，关不了"：回 status = SUCCESS，带上通道流水号（金额、微信还是支付宝，知道就带）；
+     * - 不知道关没关（超时、连不上、回包看不懂）：抛 ServiceException（PAY_CHANNEL_CLOSE_UNKNOWN），千万别回 CLOSED。
+     * 同一个 payNo 关几次都要一样的结果。调用时不在数据库事务里
+     */
+    CloseResult close(String payNo);
 
     /** 通道那边一笔钱的状态 */
     enum Status {
@@ -100,6 +109,10 @@ public interface BarPayChannel {
 
     /** 退款的结果。channelRefundNo 通道那边的退款流水号；status：SUCCESS 退了，PENDING 受理了还在退（当成功记，通道最后没退成要对账） */
     record RefundResult(String channelRefundNo, Status status) {
+    }
+
+    /** 关单的结果。status：CLOSED 关了；SUCCESS 已经付了（关不了）。后三样只有已经付了才有，金额、方式通道没说就是空 */
+    record CloseResult(Status status, String channelTradeNo, Integer amount, Integer method) {
     }
 
     /** 查单的结果，跟到账通知是一样的东西 */

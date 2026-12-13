@@ -5,7 +5,7 @@ import { ridKeeper } from '@/utils/rid'
 import { state, tmp, fmt, showToast, closeOverlay, openOverlay } from '../core'
 import { K, LABEL, METHOD, fail, fen, hhmmOn, live, yuan } from './shared'
 import { refreshTables } from './tables'
-import { P, afterMoney, collect, collectFor, loadPay, overDeposit, payRid } from './orders'
+import { P, afterMoney, checkoutLost, collect, collectFor, leaveLostCheckout, linkRid, loadPay, overDeposit, payRid, syncCheckoutAfterFail } from './orders'
 import { loadTeamRank, refreshBoard } from './board'
 
 // ---------- 0.6.1 会员储值（界面在 overlays/MemberSheet.vue、logic/member63.ts）----------
@@ -75,17 +75,20 @@ export const subIdxOfOrder = (tid: string, orderId: number) => Math.max(0, (K.or
 export const memberRid = ridKeeper()
 export async function memberPayNow(cardId: number, amountYuan: number) {
   if (live.busy) return
+  if (checkoutLost()) return leaveLostCheckout()
   const tid = state.activeTableId as any
   live.busy = true
   try {
     await Api.memberPay(P.orderId, cardId, fen(amountYuan), true, memberRid.get()); memberRid.done()
     await afterMoney(tid, '会员卡', amountYuan)
-  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) memberRid.done(); fail(e); loadPay().catch(() => {}) } finally { live.busy = false }
+  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) memberRid.done(); fail(e); syncCheckoutAfterFail() } finally { live.busy = false }
 }
 
 export const splitRid = ridKeeper()
 // 按品分账：勾的那几样付掉，付完回桌台详情（还有没付的）或者结清
 export async function paySplit(label: string, ch: string) {
+  // 0.6.9 正在结的单已经不在桌上了（别处结清、清台）：不往下读它的明细，收起结账页
+  if (checkoutLost()) return leaveLostCheckout()
   const tid = state.activeTableId
   const t: any = state.tables.find((x: any) => x.id === tid)
   const picked = t.subBills[state.activeSubBillIdx].items.filter((i: any) => (state.checkout.splitSelected as any[]).includes(i.uid) && !i.gifted && !i.paidOnline && !i.isGroupPkg)
@@ -107,13 +110,16 @@ export async function paySplit(label: string, ch: string) {
   } catch (e: any) {
     if (e && e.code === Api.REQUEST_ID_REUSED) splitRid.done()
     fail(e)
-    loadPay().catch(() => {})
+    syncCheckoutAfterFail()
   } finally { live.busy = false }
 }
 export async function payNormal(label: string, ch: string, due: number) {
   if (live.busy) return
+  if (checkoutLost()) return leaveLostCheckout()
   if (state.checkout.splitMode) return paySplit(label, ch)
   const tid = state.activeTableId as any
+  // 0.6.9 现在收的是不是联着那一桌的那一笔：它用的是 linkRid，这一桌的用 payRid，报"操作编号重复"时要换对那一个
+  let onLink = false
   if (P.info && P.info.setDue > 0) return showToast('请先核销团购套餐券', true)
   live.busy = true
   try {
@@ -123,7 +129,7 @@ export async function payNormal(label: string, ch: string, due: number) {
       if (P.link.setDue > 0) { live.busy = false; return showToast('联着的那一桌有团购套餐没核销，先到那一桌处理', true) }
       let back = 0
       if (overDeposit(P.link) > 0) back += yuan(await Api.settleDeposit(P.linkId, true))
-      else if (other > 0) await collectFor(P.linkId, ch, other)
+      else if (other > 0) { onLink = true; await collectFor(P.linkId, ch, other); onLink = false }
       else if (P.link.remaining === 0) await Api.settle(P.linkId, true).catch(() => {})
       if (overDeposit(P.info) > 0) back += yuan(await Api.settleDeposit(P.orderId, true))
       else if (mine > 0) await collect(ch, mine)
@@ -138,9 +144,9 @@ export async function payNormal(label: string, ch: string, due: number) {
     } else if (due > 0) await collect(ch, due)
     await afterMoney(tid, label, due)
   } catch (e: any) {
-    if (e && e.code === Api.REQUEST_ID_REUSED) payRid.done()
+    if (e && e.code === Api.REQUEST_ID_REUSED) (onLink ? linkRid : payRid).done()
     fail(e)
-    loadPay().catch(() => {})
+    syncCheckoutAfterFail()
   } finally { live.busy = false }
 }
 // 分开收：先收一部分，落在后端这张单上
@@ -148,6 +154,7 @@ export async function recordPartialTender(label: string, ch: string, maxDue: num
   if (live.busy) return
   const v = Math.min(maxDue, Math.max(0, Number((tmp as any).splitTenderVal) || 0))
   if (v <= 0) return
+  if (checkoutLost()) return leaveLostCheckout()
   const tid = state.activeTableId as any
   live.busy = true
   try {
@@ -156,6 +163,6 @@ export async function recordPartialTender(label: string, ch: string, maxDue: num
   } catch (e: any) {
     if (e && e.code === Api.REQUEST_ID_REUSED) payRid.done()
     fail(e)
-    loadPay().catch(() => {})
+    syncCheckoutAfterFail()
   } finally { live.busy = false }
 }

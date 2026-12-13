@@ -3,7 +3,7 @@ import { reactive, watch, nextTick } from 'vue'
 import * as Api from '@/api/bar'
 import { ridKeeper } from '@/utils/rid'
 import { state, fmt, showToast, closeOverlay, openOverlay } from '../core'
-import { LABEL, METHOD, fail, fen, hhmm, live, ord, yuan } from './shared'
+import { K, LABEL, METHOD, fail, fen, hhmm, live, ord, yuan } from './shared'
 import { refreshMenu, refreshTables } from './tables'
 import { refreshBoard, refreshCredit } from './board'
 
@@ -88,15 +88,22 @@ export async function toggleSoldOut(menuId: string) {
 // 后端不答应（没权限、超了"最多优惠到"）就改回去。
 // link：联着的那张单的账（联台、而且选了"已合并"一起结时用）；linkId 是它的单号
 export const P = reactive({ info: null as any, orderId: 0, syncing: false, link: null as any, linkId: 0 })
+let paySeq = 0
 
 export async function loadPay() {
-  P.info = await Api.getPayInfo(P.orderId)
+  const seq = ++paySeq, oid = P.orderId
+  const info = await Api.getPayInfo(oid)
+  if (seq !== paySeq || oid !== P.orderId) return
   // 联着的那一桌：它的账也取来（它可能刚被结掉、清掉，取不到就当没联）
   const t = state.tables.find((x: any) => x.id === state.activeTableId)
   const lo = t && t.linkedTo && t.subBills.length === 1 ? ord(t.linkedTo) : null
-  P.linkId = lo && !lo.settled ? lo.id : 0
-  P.link = P.linkId ? await Api.getPayInfo(P.linkId).catch(() => null) : null
-  if (!P.link || P.link.status === 1) { P.link = null; P.linkId = 0 }
+  let linkId = lo && !lo.settled ? lo.id : 0
+  let link = linkId ? await Api.getPayInfo(linkId).catch(() => null) : null
+  if (seq !== paySeq || oid !== P.orderId) return
+  if (!link || link.status !== 0 || link.onTable === false) { link = null; linkId = 0 }
+  P.info = info
+  P.linkId = linkId
+  P.link = link
   P.syncing = true
   state.checkout.discountRate = (P.info.discountRate || 100) / 100
   state.checkout.roundZero = !!P.info.wipeZero
@@ -118,9 +125,33 @@ export async function startCheckout() {
   } catch (e) { fail(e) } finally { live.busy = false }
 }
 
+// 0.6.9 结账页上正在结的那张单，还在不在这张桌的这个位置上。
+// 不在了回 true：别处结清清台了、撤台了、转台并台走了、搭台的子单换了位置——桌台一重取，桌上这个位置就不是它了
+export const checkoutLost = () => {
+  const t: any = state.tables.find((x: any) => x.id === state.activeTableId)
+  const o = t && (K.ordersByNo[t.id] || [])[state.activeSubBillIdx]
+  if (!t || !t.subBills[state.activeSubBillIdx] || !o || o.id !== P.orderId) return true
+  return !!(P.info && P.info.orderId === P.orderId && (P.info.status !== 0 || P.info.onTable === false || (state.activeTableId && P.info.tableNo && P.info.tableNo !== state.activeTableId)))
+}
+export const syncCheckoutAfterFail = () => { Promise.all([loadPay(), refreshTables()]).catch(() => {}) }
+// 正在结的单不在了：收起结账页和它上面的面板，回桌台页（跟结清以后退出是同一套动作），提示一句。
+// 话里不说死"已结清"：也可能是转台、并台走了，钱还没收，让人回桌台看一眼
+export function leaveLostCheckout() {
+  closeOverlay()
+  state.subScreen = null
+  state.tab = 'tables'
+  showToast('这张单已在别处结清或变动，请到桌台核对', true)
+}
+// 结账页开着的时候桌台被重取了一遍（切回小程序、打开会员面板、改折扣都会重取），正在结的单已经不在了：
+// 自己收起来，不留一个什么都点不了的空白页。自己正在收钱的那一会儿（live.busy）不管——
+// 结清那一下桌上的单先没、紧接着才退出结账页，那是正常的
+watch(() => live.on && !live.busy && state.subScreen === 'checkout' && checkoutLost(), (lost) => { if (lost) leaveLostCheckout() })
+
 export function calcCheckoutMetrics() {
   const t: any = state.tables.find((x: any) => x.id === state.activeTableId)
-  const sb = t.subBills[state.activeSubBillIdx]
+  const sb = t && t.subBills[state.activeSubBillIdx]
+  // 0.6.9 这张桌、或者正在结的那张子单刚被刷没了：回一份空账（数都是 0），不让界面读到 undefined。结账页随后会被上面那个 watch 收起来
+  if (!sb) return { t: t || { id: state.activeTableId || '', subBills: [], linkedTo: null }, sb: { label: '', partialPaid: 0, items: [] }, isSingleSubBill: true, linkedT: null, activeItems: [], groupItems: [], groupDue: 0, normalRaw: 0, normalDue: 0, minDiff: 0, depositDeduct: 0, persistedPaid: 0, depositRefund: 0 }
   const info = P.info || {}
   const activeItems = sb.items.filter((i: any) => !i.gifted && !i.paidOnline)
   const groupItems = activeItems.filter((i: any) => i.isGroupPkg)
@@ -168,7 +199,8 @@ watch(() => [state.checkout.discountRate, state.checkout.roundZero, state.checko
     else if (!!waive !== !!P.info.minWaived) { for (const id of both) await Api.waiveMinSpend(id, !!waive) }
     else return
   } catch (e) { fail(e) }
-  try { await loadPay(); await refreshTables() } catch (e) { fail(e) }
+  await loadPay().catch(fail)
+  await refreshTables().catch(fail)
 })
 
 export const payRid = ridKeeper()
@@ -216,18 +248,20 @@ export const CH: Record<number, string> = { 1: 'wx', 2: 'ali', 3: 'cash', 4: 'gr
 export async function refreshOrders() {
   const list = await Api.getClosedOrders()
   state.orders = list.filter((r) => r.kind === 'settle' && !r.reopened).map((r) => {
-    const ms = r.methods || []
-    const reversed = r.payAmount > 0 && r.refundAmount >= r.payAmount
+    const ms = [...(r.methods || [])]
+    const voided = r.voidedCredit || 0
+    const reversed = r.payAmount > 0 && (r.refundAmount + voided) >= r.payAmount
     const credit = r.credit || 0
-    if (credit) ms.push(5)
+    if (credit || voided) ms.push(5)
     const forfeit = r.reserveKind === 2
     return {
-      id: 's' + r.settleId, _orderId: r.id, table: r.tableNo, time: hhmm(r.closedAt), staff: r.openedByName, tag: credit ? ((r as any).creditRepaid ? '签单已回' : '签单') : forfeit ? '没收定金' : '', reversed, _got: reversed ? 0 : yuan(r.amount - credit),
+      id: 's' + r.settleId, _orderId: r.id, table: r.tableNo, time: hhmm(r.closedAt), staff: r.openedByName, tag: credit ? (r.creditRepaid ? '签单已回' : '签单') : voided ? '签单已作废' : forfeit ? '没收定金' : '', reversed, _got: reversed ? 0 : yuan(r.amount - credit),
       total: yuan(reversed ? r.payAmount : r.amount),
       pay: ms.length > 1 ? '混合支付' : LABEL[ms[0]] || '未收款', channel: ms.length > 1 ? 'mix' : CH[ms[0]] || '',
       lines: forfeit ? [{ name: '预订爽约 · 没收定金', qty: 1, price: yuan(r.payAmount) }] : (r.lines || []).filter((l) => l.quantity > 0).map((l) => ({ name: l.name, qty: l.quantity, price: yuan(l.amount) / l.quantity })),
       // 明细加起来跟实结金额差多少：多出来的是优惠和抹零，少的是低消补差（订单详情里各补一行，让明细之和等于实结）
       _gap: forfeit ? 0 : yuan((r.lines || []).filter((l) => l.quantity > 0).reduce((s, l) => s + l.amount, 0) - r.payAmount),
+      _refunded: reversed ? 0 : yuan(r.refundAmount || 0),
     }
   })
 }
@@ -259,11 +293,17 @@ export async function reverseOrderInPlace(oid: string) {
     await refreshOrders()
     closeOverlay()
     showToast(`已原位冲回 ${fmt(yuan(back))} · 渠道实收已扣减`, true)
-  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) reverseRid.done(); fail(e) } finally { live.busy = false }
+  } catch (e: any) {
+    if (e && e.code === Api.REQUEST_ID_REUSED) reverseRid.done()
+    fail(e)
+    refreshOrders().catch(() => {})
+    if (state.role === 'boss') refreshBoard().catch(() => {})
+  } finally { live.busy = false }
 }
 
 // ---------- 签单挂账 ----------
 export async function openCreditSignerModal(due: number) {
+  if (checkoutLost()) return leaveLostCheckout()
   if (state.checkout.splitMode) return showToast('按品分账的不能签单：先退出分账', true)
   if (P.info && P.info.setDue > 0) return showToast('团购套餐不可签单，请先核销团购券', true)
   if (P.link && state.checkout.includeLinked) return showToast('联台合并结账时不能签单：先点"已合并"取消合并，逐桌签单', true)
@@ -276,6 +316,7 @@ export async function openCreditSignerModal(due: number) {
 export const creditRid = ridKeeper()
 export async function commitCreditTab(signer: string) {
   if (live.busy) return
+  if (checkoutLost()) return leaveLostCheckout()
   const tid = state.activeTableId
   live.busy = true
   try {
@@ -286,7 +327,7 @@ export async function commitCreditTab(signer: string) {
     state.subScreen = null
     state.tab = 'tables'
     showToast(`${tid} 已挂账至 ${signer} · 不计入今日实收`)
-  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) creditRid.done(); fail(e); loadPay().catch(() => {}) } finally { live.busy = false }
+  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) creditRid.done(); fail(e); syncCheckoutAfterFail() } finally { live.busy = false }
 }
 export const repayRid = ridKeeper()
 export async function settleCreditTab(cid: string) {
@@ -309,6 +350,7 @@ export async function settleCreditTab(cid: string) {
 export const couponRid = ridKeeper()
 export async function verifyGroupVouchersNow() {
   if (live.busy || !P.info) return
+  if (checkoutLost()) return leaveLostCheckout()
   const todo = (P.info.sets || []).filter((x: any) => x.couponCount < x.liveQty)
   if (!todo.length) return
   const tid = state.activeTableId
@@ -323,5 +365,5 @@ export async function verifyGroupVouchersNow() {
     await refreshTables()
     if (P.info.status === 1) { closeOverlay(); state.subScreen = null; state.tab = 'tables'; showToast(`${tid} 结清成功 · 团购券 ${fmt(sum)}`) }
     else showToast(`已记团购券 ${fmt(sum)} · 记得去平台后台核销`)
-  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) couponRid.done(); fail(e); loadPay().catch(() => {}) } finally { live.busy = false }
+  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) couponRid.done(); fail(e); syncCheckoutAfterFail() } finally { live.busy = false }
 }

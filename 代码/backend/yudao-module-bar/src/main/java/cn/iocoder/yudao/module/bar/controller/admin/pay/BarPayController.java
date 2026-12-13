@@ -7,6 +7,7 @@ import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderSettleDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarShiftDO.AdjustLine;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarShiftDO.ReopenLine;
+import cn.iocoder.yudao.module.bar.framework.BarNoDeadlockRetry;
 import cn.iocoder.yudao.module.bar.framework.BarRetryOnDeadlock;
 import cn.iocoder.yudao.module.bar.service.BarAdjustService;
 import cn.iocoder.yudao.module.bar.service.BarDiscountLogService;
@@ -222,6 +223,7 @@ public class BarPayController {
     }
 
     @PostMapping("/cancel-pending")
+    @BarNoDeadlockRetry
     @Operation(summary = "取消一笔等待支付的收款")
     public CommonResult<Boolean> cancelPending(@Valid @RequestBody PaymentIdReqVO reqVO) {
         payService.cancelPending(reqVO.getId());
@@ -236,6 +238,7 @@ public class BarPayController {
     }
 
     @PostMapping("/refund")
+    @BarNoDeadlockRetry
     @Operation(summary = "退一笔已经收到的钱，现金、扫码可以只退一部分，团购券只能整张退。要岗位有退款的权限。结清后的退款先选按杯退（lines）还是按比例（prorate）")
     public CommonResult<Long> refund(@Valid @RequestBody RefundReqVO reqVO) {
         permService.requireRefund();
@@ -246,6 +249,7 @@ public class BarPayController {
     }
 
     @PostMapping("/refund-item")
+    @BarNoDeadlockRetry
     @Operation(summary = "6.2 已经付掉的一行酒（客人扫码自付、按品分账付掉的）原路退：钱从付它的那一笔里退回去，这一行退掉。回退了多少分。要退款权限和退单权限")
     public CommonResult<Integer> refundItem(@Valid @RequestBody RefundItemVO reqVO) {
         return success(guestService.refundPaidItem(reqVO.getItemId(), reqVO.getReason()));
@@ -409,6 +413,7 @@ public class BarPayController {
     }
 
     @PostMapping("/refund-all")
+    @BarNoDeadlockRetry
     @Operation(summary = "6.2 订单里原位全退冲回：已结清的单收到的钱按原来的方式全部退回，单子仍是已结清。回这次退了多少分。要岗位有退款的权限")
     public CommonResult<Integer> refundAll(@Valid @RequestBody RefundAllReqVO reqVO) {
         permService.requireRefund();

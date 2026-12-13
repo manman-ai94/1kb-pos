@@ -35,7 +35,8 @@ import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.*;
  *   "method": 1 或 2（可以不带） }。
  * 回给"通道"的应答：成了是 200 {"code":"SUCCESS"}；没成是 400（入口没开是 404）{"code":"FAIL","message":原因}。
  *
- * 退款、查单：没有对面，退款当场算成（跟原来模拟的一样，钱只是本地记一笔），查单永远回"还没付"。
+ * 退款、查单、关单：没有对面，退款当场算成（跟原来模拟的一样，钱只是本地记一笔），查单永远回"还没付"，关单永远回"关掉了"。
+ * 本机的自动测试可以安排岔路（退款失败、没回话，关单说已经付了……）、数调用次数：见 BarPayChannelMockProbe，只在本机开发（local）起作用。
  */
 @Component
 public class BarPayChannelMock implements BarPayChannel {
@@ -50,6 +51,10 @@ public class BarPayChannelMock implements BarPayChannel {
 
     @Value("${bar.fake-pay:false}")
     private boolean fakePay;
+
+    /** 0.6.9 本机自动测试用的探头：数调用次数、安排岔路。不是本机开发（local）时是个空壳 */
+    @jakarta.annotation.Resource
+    private BarPayChannelMockProbe probe;
 
     /** 测试密钥。不打日志、不写进任何报错的话里 */
     @Value("${BARPOS_PAY_MOCK_NOTIFY_KEY:}")
@@ -79,6 +84,7 @@ public class BarPayChannelMock implements BarPayChannel {
     @Override
     public CreateResult createOrder(CreateReq req) {
         requireReady();
+        probe.called("create", req.payNo());
         // 没有真的收款码：给一个一看就知道是假的内容，前端照旧显示"模拟客人已扫码"那一屏
         return new CreateResult("mock", "mock://pay/" + req.payNo(), Map.of());
     }
@@ -134,13 +140,50 @@ public class BarPayChannelMock implements BarPayChannel {
     @Override
     public RefundResult refund(RefundReq req) {
         requireReady();
+        probe.called("refund", req.payNo());
+        // 本机测试安排的岔路（别的环境 take 永远回空，见 BarPayChannelMockProbe）
+        BarPayChannelMockProbe.Plan plan = probe.take("refund", req.payNo());
+        if (plan != null) {
+            switch (plan.mode()) {
+                case "fail" -> throw exception(PAY_CHANNEL_REFUND_FAILED, "模拟通道照测试的安排说没退成");
+                case "unknown" -> throw exception(PAY_CHANNEL_REFUND_UNKNOWN);
+                default -> pause(plan.delayMs());
+            }
+        }
         // 没有对面：当场算退成了（钱只是本地记一笔，跟原来模拟的一样）
         return new RefundResult("mockrefund-" + req.refundNo(), Status.SUCCESS);
     }
 
     @Override
+    public CloseResult close(String payNo) {
+        requireReady();
+        probe.called("close", payNo);
+        BarPayChannelMockProbe.Plan plan = probe.take("close", payNo);
+        if (plan != null) {
+            switch (plan.mode()) {
+                case "paid" -> {
+                    return new CloseResult(Status.SUCCESS, "MOCKPAID" + payNo.substring(1), null, 1);
+                }
+                case "unknown" -> throw exception(PAY_CHANNEL_CLOSE_UNKNOWN);
+                default -> pause(plan.delayMs());
+            }
+        }
+        // 没有对面：没有人能拿模拟的码付钱，关单永远是"关掉了"
+        return new CloseResult(Status.CLOSED, null, null, null);
+    }
+
+    private static void pause(int ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    @Override
     public QueryResult query(String payNo) {
         requireReady();
+        probe.called("query", payNo);
         // 没有对面可问：永远是"还没付"。模拟的到账靠"模拟客人已扫码"按钮，或者打到账通知入口
         return new QueryResult(payNo, null, null, Status.PENDING, null);
     }

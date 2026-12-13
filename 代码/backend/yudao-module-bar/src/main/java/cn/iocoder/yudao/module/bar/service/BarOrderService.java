@@ -134,6 +134,8 @@ public class BarOrderService {
     @Resource
     private BarRefundMapper refundMapper;
     @Resource
+    private cn.iocoder.yudao.module.bar.dal.mysql.BarCreditTabMapper creditMapper;
+    @Resource
     private BarOrderSettleMapper settleMapper;
     @Resource
     private BarShiftMapper shiftMapper;
@@ -1472,7 +1474,9 @@ public class BarOrderService {
      * 只看已结清的：结清后退过款的不行；最近那次结清所在的那一班还开着，店主和能退款的能做；交了的只有店主。
      */
     public Set<Long> getReopenableIds(Collection<BarOrderDO> orders) {
-        List<Long> paidIds = orders.stream().filter(o -> o.getStatus() == BarOrderDO.STATUS_PAID).map(BarOrderDO::getId).toList();
+        List<Long> paidIds = orders.stream()
+                .filter(o -> o.getStatus() == BarOrderDO.STATUS_PAID && (o.getCreditAmount() == null || o.getCreditAmount() <= 0))
+                .map(BarOrderDO::getId).toList();
         if (paidIds.isEmpty()) {
             return new HashSet<>();
         }
@@ -1484,11 +1488,15 @@ public class BarOrderService {
         Set<Long> refunded = refundMapper.selectList(new LambdaQueryWrapperX<BarRefundDO>()
                         .in(BarRefundDO::getOrderId, paidIds).eq(BarRefundDO::getAfterSettle, true))
                 .stream().map(BarRefundDO::getOrderId).collect(Collectors.toSet());
+        Set<Long> voidedCredit = creditMapper.selectList(new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO>()
+                        .in(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO::getOrderId, paidIds)
+                        .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO::getStatus, cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO.STATUS_VOID))
+                .stream().map(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO::getOrderId).collect(Collectors.toSet());
         Map<Long, BarOrderSettleDO> latest = latestSettles(paidIds);
         Set<Long> result = new HashSet<>();
         for (Long id : paidIds) {
             BarOrderSettleDO settle = latest.get(id);
-            if (settle == null || refunded.contains(id)) {
+            if (settle == null || refunded.contains(id) || voidedCredit.contains(id)) {
                 continue;
             }
             boolean stillOpen = open != null && settle.getShiftId() != null && settle.getShiftId().equals(open.getId());
@@ -1520,7 +1528,10 @@ public class BarOrderService {
 
     private boolean hasRefundAfterSettle(Long orderId) {
         return refundMapper.selectCount(new LambdaQueryWrapperX<BarRefundDO>()
-                .eq(BarRefundDO::getOrderId, orderId).eq(BarRefundDO::getAfterSettle, true)) > 0;
+                .eq(BarRefundDO::getOrderId, orderId).eq(BarRefundDO::getAfterSettle, true)) > 0
+                || creditMapper.selectCount(new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO>()
+                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO::getOrderId, orderId)
+                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO::getStatus, cn.iocoder.yudao.module.bar.dal.dataobject.BarCreditTabDO.STATUS_VOID)) > 0;
     }
 
     // ========== 查 ==========

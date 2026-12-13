@@ -65,6 +65,8 @@ public class BarPayChannelTxnDO extends BaseDO {
     private String payload;
     /** 退款：店员这次退款的操作编号 */
     private String requestId;
+    /** 退款：正在调通道，到这个时刻之前别人不要再拿这一条去调（0.6.9，建表脚本 085）；调完清空 */
+    private LocalDateTime callingUntil;
     /** 验签通过的到账通知来了几次 */
     private Integer notifyCount;
     private LocalDateTime lastNotifyAt;

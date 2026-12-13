@@ -36,6 +36,7 @@ import org.springframework.core.env.Profiles;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDate;
@@ -199,6 +200,8 @@ public class BarPayService {
     private static final int CODE_MAX = 100;
     /** 团购项目名字最多几个字（收款上抄的名字跟它一样长） */
     private static final int GROUPON_NAME_MAX = 16;
+    /** 退款原因最多几个字（bar_refund.reason 的长度；通道收的钱退款之前先查，免得通道退了、落库时才发现太长） */
+    private static final int REASON_MAX = 50;
     /** 唯一索引 (店、券码、还有效) 的名字：撞了它就是这张券刚在别的桌收过 */
     private static final String COUPON_KEY = "uk_tenant_coupon";
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("MM-dd");
@@ -965,19 +968,29 @@ public class BarPayService {
         });
     }
 
-    /** 出了收款码客人没付，取消这一笔。不碰班次 */
+    /** 出了收款码客人没付，取消这一笔。在通道下过单的先在事务外让通道关单（通道说已付就转入账、不取消）。不碰班次 */
     public void cancelPending(Long paymentId) {
-        Long orderId = requirePayment(paymentId).getOrderId();
-        transactionTemplate.executeWithoutResult(tx -> {
-            lockOpenOrder(orderId);
-            BarPaymentDO payment = requirePayment(paymentId);
-            if (payment.getStatus() != BarPaymentDO.STATUS_PENDING) {
-                throw exception(PAYMENT_NOT_PENDING);
+        BarPaymentDO asked = requirePayment(paymentId);
+        if (isScan(asked.getMethod())) {
+            BarPayChannelHook hook = channelHook();
+            if (hook != null) {
+                hook.beforeCancel(asked);
             }
-            BarPaymentDO update = new BarPaymentDO();
-            update.setId(paymentId);
-            update.setStatus(BarPaymentDO.STATUS_CANCELED);
-            paymentMapper.updateById(update);
+        }
+        Long orderId = asked.getOrderId();
+        cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> {
+            transactionTemplate.executeWithoutResult(tx -> {
+                lockOpenOrder(orderId);
+                BarPaymentDO payment = requirePayment(paymentId);
+                if (payment.getStatus() != BarPaymentDO.STATUS_PENDING) {
+                    throw exception(PAYMENT_NOT_PENDING);
+                }
+                BarPaymentDO update = new BarPaymentDO();
+                update.setId(paymentId);
+                update.setStatus(BarPaymentDO.STATUS_CANCELED);
+                paymentMapper.updateById(update);
+            });
+            return null;
         });
     }
 
@@ -1046,161 +1059,327 @@ public class BarPayService {
      */
     public Long refund(Long paymentId, Integer amount, String reason, String requestId,
                        List<BarShareService.Line> lines, Boolean prorate) {
+        return refund(paymentId, amount, reason, requestId, lines, prorate, null);
+    }
+
+    /**
+     * 退款的全貌（0.6.9 起，"先校后退"）。prep 平常不带（传空）：
+     * 1. 这笔钱不是支付通道收的（现金、团购券、会员卡、点"模拟客人已扫码"到账的）：跟以前一样，一个事务做完。
+     * 2. 是支付通道收的，分三步，调通道那一步不在任何数据库事务里（线程上开着事务直接拒，PAY_CHANNEL_IN_TX）：
+     *    a. 先校（{@link #checkRefundable}，只读、不加锁）：下面事务里会拦的业务核对，在这里原样先做一遍（是同一段代码）。
+     *       拦下了就到此为止，通道一次都不调。这个操作编号已经退过记过的，直接回上次那一笔。
+     *    b. 调通道退款（BarPayChannelHook.beforeRefund：登记退款流水 → 通道 → 标"通道已退"）。通道没退成，本地一分不动。
+     *    c. 本地记账：开事务、锁单，把 a 的核对照样再做一遍（两个人同时动同一张单时的第二道），记上退款，同一个事务里把通道流水标成了结。
+     *    a 过了、c 又被拦的空子还在（a 和 c 之间别人动了这张单），压不到零：这时钱通道已经退了、本地没记，
+     *    通道流水停在"通道已退等本地记账"，原因写在流水上、打一条错误日志（BarPayChannelHook.refundNotRecorded），
+     *    /bar/pay/channel-txns 看得到；把拦住的原因处理掉、按同样的金额再退一次就接着记，不会再调通道、不会多退。
+     * prep 带了的两种（退款连着别的本地改动一起做，见 {@link #refundWithLocal}）：通道那一步调用的人已经在事务外面做完了，
+     * 这里只做 c；或者是"空跑"（只走一遍本地、事后整个回滚，不碰通道流水）。
+     */
+    public Long refund(Long paymentId, Integer amount, String reason, String requestId,
+                       List<BarShareService.Line> lines, Boolean prorate, RefundPrep prep) {
         BarPaymentDO asked = requirePayment(paymentId);
         Long orderId = asked.getOrderId();
         boolean byItem = lines != null && !lines.isEmpty();
-        // 0.6.8 通过支付通道收到的钱：先让通道原路退回去，通道说退了才往下记（不是通道收的回空，照原来的走）。
-        // 放在开事务之前：调通道不能放进锁着单的事务里。同一次退款重做（判了死锁从头再来、回话丢了再点）不会多退，见 BarPayChannelService
-        BarPayChannelHook channelHook = isScan(asked.getMethod()) ? channelHook() : null;
-        BarPayChannelHook.Ticket channelTicket = channelHook == null ? null
-                : channelHook.beforeRefund(asked, amount, requestId, reason);
-        return transactionTemplate.execute(tx -> {
-            // 锁单是第一件事。不限状态：结清的单也能退
-            BarOrderDO order = orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
-                    .eq(BarOrderDO::getId, orderId).last("FOR UPDATE"));
-            if (order == null) {
-                throw exception(REFUND_ORDER_INVALID);
-            }
-            // 操作编号放在锁单之后的第一次普通读去查
-            if (requestId != null) {
-                BarRefundDO done = refundMapper.selectOne(BarRefundDO::getRequestId, requestId);
-                if (done != null) {
-                    if (done.getPaymentId().equals(paymentId) && done.getAmount().equals(amount) && sameLines(done, lines)) {
-                        return done.getId();
-                    }
+        if (prep == null) {
+            prep = prepareRefund(asked, amount, reason, requestId, lines);
+        } else if (!paymentId.equals(prep.paymentId()) || !Objects.equals(amount, prep.amount())) {
+            throw new IllegalArgumentException("退款的凭条跟这一笔对不上");
+        }
+        if (prep != null && prep.doneId() != null) {
+            return prep.doneId();
+        }
+        // 通道收的钱（凭条不是空的）：上面已经让通道退了，或者这是一次空跑
+        boolean viaChannel = prep != null;
+        BarPayChannelHook.Ticket channelTicket = prep == null ? null : prep.ticket();
+        RefundPrep made = prep;
+        // 自己开的事务（外面没有套着别的事务）：没记成时事务已经回滚完，可以马上把"通道已退、本地没记上"记下来；
+        // 外面套着事务的由开那个事务的人在它结束以后记（refundWithLocal）
+        boolean ownTx = !TransactionSynchronizationManager.isActualTransactionActive();
+        try {
+            return cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> transactionTemplate.execute(tx -> {
+                // 锁单是第一件事。不限状态：结清的单也能退
+                BarOrderDO order = orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
+                        .eq(BarOrderDO::getId, orderId).last("FOR UPDATE"));
+                if (order == null) {
+                    throw exception(REFUND_ORDER_INVALID);
+                }
+                // 操作编号、单子和收款的状态、能退多少、按杯退值多少、存着的酒：全在这里面（锁住以后的第二道）
+                RefundCheck c = checkRefundable(order, paymentId, amount, requestId, lines, viaChannel);
+                if (c.doneId() != null) {
+                    return c.doneId();
+                }
+                boolean settled = c.settled();
+                boolean coupon = c.coupon();
+                BarPaymentDO payment = c.payment();
+                BarOrderSettleDO settle = c.settle();
+                BarShareService.Replay replay = c.replay();
+                Map<Long, Integer> parts = c.parts();
+                // 钱真的退出去了：按住班次（没班自动开一班），记下属于哪一班、哪个营业日
+                BarShiftLock.Held held = shiftLock.hold("退款");
+                // 这一笔记上退了多少；团购券同时标成"不再有效"，同一个码以后能再记（改成空要用 set，updateById 不写空值）
+                paymentMapper.update(null, new LambdaUpdateWrapper<BarPaymentDO>()
+                        .eq(BarPaymentDO::getId, paymentId)
+                        .set(BarPaymentDO::getRefundedAmount, Math.addExact(payment.getRefundedAmount(), amount))
+                        .set(coupon, BarPaymentDO::getCouponActive, null));
+                // 订单：退回去的加上；退的是套餐券，"套餐券收了多少"减回去（结清的单只是记账，不再拿它算还差）
+                int refunded = Math.addExact(nz(order.getRefundAmount()), amount);
+                LambdaUpdateWrapper<BarOrderDO> orderUpdate = new LambdaUpdateWrapper<BarOrderDO>()
+                        .eq(BarOrderDO::getId, orderId)
+                        .set(BarOrderDO::getRefundAmount, refunded);
+                if (coupon && Integer.valueOf(BarPaymentDO.GROUPON_SET).equals(payment.getGrouponType())) {
+                    int setPaid = Math.max(0, nz(order.getGrouponPaid()) - amount);
+                    orderUpdate.set(BarOrderDO::getGrouponPaid, setPaid);
+                    order.setGrouponPaid(setPaid);
+                }
+                // 6.2 退的是预订定金那一笔：单上"定金带进来多少"跟着减（它一直等于定金还留在这张单里的那部分）
+                if (DEPOSIT_REMARK.equals(payment.getRemark()) && nz(order.getDepositAmount()) > 0) {
+                    int deposit = Math.max(0, nz(order.getDepositAmount()) - amount);
+                    orderUpdate.set(BarOrderDO::getDepositAmount, deposit);
+                    order.setDepositAmount(deposit);
+                }
+                orderMapper.update(null, orderUpdate);
+                order.setRefundAmount(refunded);
+                BarRefundDO refund = new BarRefundDO();
+                refund.setOrderId(orderId);
+                refund.setPaymentId(paymentId);
+                refund.setMethod(payment.getMethod());
+                refund.setAmount(amount);
+                refund.setReason(reason.trim());
+                refund.setAfterSettle(settled);
+                refund.setSettleId(settle == null ? null : settle.getId());
+                // 结清之后的退款：按杯还是按比例（两样都不带的当按比例）；结清前的是空
+                refund.setShareMode(settled ? (byItem ? BarRefundDO.SHARE_BY_ITEM : BarRefundDO.SHARE_PRORATE) : null);
+                refund.setRefundedBy(SecurityFrameworkUtils.getLoginUserId());
+                refund.setRefundedAt(LocalDateTime.now());
+                refund.setShiftId(held.id());
+                refund.setBizDate(held.bizDate());
+                refund.setRequestId(requestId);
+                try {
+                    refundMapper.insert(refund);
+                } catch (DuplicateKeyException e) {
                     throw exception(REQUEST_ID_REUSED);
                 }
-            }
-            if (order.getStatus() != BarOrderDO.STATUS_OPEN && order.getStatus() != BarOrderDO.STATUS_PAID) {
-                throw exception(REFUND_ORDER_INVALID);
-            }
-            boolean settled = order.getStatus() == BarOrderDO.STATUS_PAID;
-            if (!settled && hasPending(orderId)) {
-                throw exception(PAY_HAS_PENDING);
-            }
-            // 结清前的退款是"收错了改回来"，不扣业绩、不分杯
-            if (!settled && byItem) {
-                throw exception(REFUND_ITEMS_NOT_SETTLED);
-            }
-            BarPaymentDO payment = requirePayment(paymentId);
-            if (payment.getStatus() != BarPaymentDO.STATUS_RECEIVED) {
-                throw exception(REFUND_PAYMENT_NOT_RECEIVED);
-            }
-            // 扫码收的钱：通道收的上面已经让通道退了；不是通道收的，只有开着模拟到账的环境能退（钱只是本地记一笔）
-            if (isScan(payment.getMethod()) && !fakePay && channelTicket == null) {
-                throw exception(REFUND_CHANNEL_NOT_READY);
-            }
-            int max = payment.getAmount() - payment.getRefundedAmount();
-            if (amount == null || amount <= 0 || amount > max) {
-                throw exception(REFUND_AMOUNT_INVALID, yuan(max));
-            }
-            boolean coupon = Integer.valueOf(BarPaymentDO.METHOD_GROUPON).equals(payment.getMethod());
-            // 团购券只能整张退：这一笔一分没退过，退的就是这一笔的全部
-            if (coupon && (nz(payment.getRefundedAmount()) != 0 || !amount.equals(payment.getAmount()))) {
-                throw exception(GROUPON_REFUND_WHOLE, yuan(payment.getAmount()));
-            }
-            // 结清之后才退的：挂在这张单最后一次没被冲掉的结清上
-            BarOrderSettleDO settle = settled ? settleService.latestSettle(orderId) : null;
-            // 按杯退：核对勾的杯，算这几杯值多少，退的钱不能比它多；退款按这几杯各自的值摊开（分毫不差）
-            BarShareService.Replay replay = null;
-            Map<Long, Integer> parts = null;
-            if (byItem) {
-                // 套餐券付的是套餐那一行，不分杯（套餐要退：反结账、退券、退单）；没有结清记录的老单也不能分杯
-                if (settle == null || (coupon && Integer.valueOf(BarPaymentDO.GROUPON_SET).equals(payment.getGrouponType()))) {
-                    throw exception(REFUND_ITEMS_INVALID);
+                // 0.6.8 通道收的钱：把通道那条退款流水标成了结、记下是这一笔退款（同一个事务，只写数据库）。空跑的没有凭条，不碰
+                if (channelTicket != null) {
+                    channelHook().afterRefundRecorded(channelTicket, refund.getId());
                 }
-                replay = shareService.replayOf(settle);
-                Map<Long, Integer> values = BarShareService.lineValues(settle, replay, lines);
-                int worth = values.values().stream().mapToInt(Integer::intValue).sum();
-                if (amount > worth) {
-                    throw exception(REFUND_ITEMS_TOO_MUCH, yuan(worth));
+                // 0.6.0 扣卡的那一笔退款：钱原路退回卡里（同一个事务）
+                if (Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(payment.getMethod())) {
+                    BarMemberHook memberHook = memberHook();
+                    if (memberHook != null) {
+                        memberHook.giveBack(payment, amount, held.id(), held.bizDate());
+                    }
                 }
-                parts = BarShareService.allocate(amount, values);
+                // 按杯退：退款金额按勾的这几样各自的值摊开（上面算好的 parts），每样酒记一条，记下点单人（扣谁的业绩）
+                if (byItem) {
+                    for (BarShareService.Line line : lines) {
+                        BarShareService.ItemShare x = replay.split().byKey().get(line.itemId());
+                        BarRefundItemDO row = new BarRefundItemDO();
+                        row.setRefundId(refund.getId());
+                        row.setOrderId(orderId);
+                        row.setSettleId(settle.getId());
+                        row.setItemId(line.itemId());
+                        row.setProductId(x.productId() == null ? 0L : x.productId());
+                        row.setProductName(x.productName() == null ? "" : x.productName());
+                        row.setOrderedBy(x.userId() == BarShareService.SELF_ORDER ? null : x.userId());
+                        row.setQuantity(line.quantity());
+                        row.setAmount(parts.getOrDefault(line.itemId(), 0));
+                        refundItemMapper.insert(row);
+                    }
+                }
+                // 没结清的单：单点部分空出来了（或者少了一张代金券），单上的代金券跟着重算。结清的单不动（团购优惠跟应收一起定死）
+                if (!settled) {
+                    voucherFit.fit(order);
+                }
+                return refund.getId();
+            }));
+        } catch (RuntimeException e) {
+            if (ownTx) {
+                refundNotRecorded(made, e);
             }
-            // 已结清的单：按杯退把钱退满的杯（补偿不算）、退套餐券那一份下面的杯算从单上拿掉了，先问增值模块（现在只有存酒：存着的要先作废）。
-            // 锁单、查过操作编号之后，写任何东西之前（按住班次可能会开一班）；没结清的单（含反结账中）不问（类开头"存了酒以后退钱"）
-            if (settled) {
-                checkRefund(order, payment, replay, lines, parts);
-            }
-            // 钱真的退出去了：按住班次（没班自动开一班），记下属于哪一班、哪个营业日
-            BarShiftLock.Held held = shiftLock.hold("退款");
-            // 这一笔记上退了多少；团购券同时标成"不再有效"，同一个码以后能再记（改成空要用 set，updateById 不写空值）
-            paymentMapper.update(null, new LambdaUpdateWrapper<BarPaymentDO>()
-                    .eq(BarPaymentDO::getId, paymentId)
-                    .set(BarPaymentDO::getRefundedAmount, Math.addExact(payment.getRefundedAmount(), amount))
-                    .set(coupon, BarPaymentDO::getCouponActive, null));
-            // 订单：退回去的加上；退的是套餐券，"套餐券收了多少"减回去（结清的单只是记账，不再拿它算还差）
-            int refunded = Math.addExact(nz(order.getRefundAmount()), amount);
-            LambdaUpdateWrapper<BarOrderDO> orderUpdate = new LambdaUpdateWrapper<BarOrderDO>()
-                    .eq(BarOrderDO::getId, orderId)
-                    .set(BarOrderDO::getRefundAmount, refunded);
-            if (coupon && Integer.valueOf(BarPaymentDO.GROUPON_SET).equals(payment.getGrouponType())) {
-                int setPaid = Math.max(0, nz(order.getGrouponPaid()) - amount);
-                orderUpdate.set(BarOrderDO::getGrouponPaid, setPaid);
-                order.setGrouponPaid(setPaid);
-            }
-            // 6.2 退的是预订定金那一笔：单上"定金带进来多少"跟着减（它一直等于定金还留在这张单里的那部分）
-            if (DEPOSIT_REMARK.equals(payment.getRemark()) && nz(order.getDepositAmount()) > 0) {
-                int deposit = Math.max(0, nz(order.getDepositAmount()) - amount);
-                orderUpdate.set(BarOrderDO::getDepositAmount, deposit);
-                order.setDepositAmount(deposit);
-            }
-            orderMapper.update(null, orderUpdate);
-            order.setRefundAmount(refunded);
-            BarRefundDO refund = new BarRefundDO();
-            refund.setOrderId(orderId);
-            refund.setPaymentId(paymentId);
-            refund.setMethod(payment.getMethod());
-            refund.setAmount(amount);
-            refund.setReason(reason.trim());
-            refund.setAfterSettle(settled);
-            refund.setSettleId(settle == null ? null : settle.getId());
-            // 结清之后的退款：按杯还是按比例（两样都不带的当按比例）；结清前的是空
-            refund.setShareMode(settled ? (byItem ? BarRefundDO.SHARE_BY_ITEM : BarRefundDO.SHARE_PRORATE) : null);
-            refund.setRefundedBy(SecurityFrameworkUtils.getLoginUserId());
-            refund.setRefundedAt(LocalDateTime.now());
-            refund.setShiftId(held.id());
-            refund.setBizDate(held.bizDate());
-            refund.setRequestId(requestId);
-            try {
-                refundMapper.insert(refund);
-            } catch (DuplicateKeyException e) {
+            throw e;
+        }
+    }
+
+    /**
+     * 退款的业务核对（0.6.9 从 refund 的事务里原样搬出来的，一个字没加没减）：只读，不写任何东西。
+     * 用在两处，所以两处查的一定是同一套：
+     * - 通道收的钱，调通道之前的"先校"（order 是普通读出来的，不加锁）；
+     * - 记账的事务里，锁单之后（order 是锁住的那一行，读到的是最新的）。
+     * 回"这个操作编号已经退过了"（doneId 是上次那一笔），或者核对过了、记账要用的几样东西。拦下就抛错。
+     * viaChannel：这笔钱是不是通道收的、通道那一步有人管了（不是的话，扫码的钱只有开着模拟到账的环境能退）
+     */
+    private RefundCheck checkRefundable(BarOrderDO order, Long paymentId, Integer amount, String requestId,
+                                        List<BarShareService.Line> lines, boolean viaChannel) {
+        Long orderId = order.getId();
+        boolean byItem = lines != null && !lines.isEmpty();
+        // 操作编号放在锁单之后的第一次普通读去查
+        if (requestId != null) {
+            BarRefundDO done = refundMapper.selectOne(BarRefundDO::getRequestId, requestId);
+            if (done != null) {
+                if (done.getPaymentId().equals(paymentId) && done.getAmount().equals(amount) && sameLines(done, lines)) {
+                    return new RefundCheck(done.getId(), false, false, null, null, null, null);
+                }
                 throw exception(REQUEST_ID_REUSED);
             }
-            // 0.6.8 通道收的钱：把通道那条退款流水标成了结、记下是这一笔退款（同一个事务，只写数据库）
-            if (channelTicket != null) {
-                channelHook.afterRefundRecorded(channelTicket, refund.getId());
+        }
+        if (order.getStatus() != BarOrderDO.STATUS_OPEN && order.getStatus() != BarOrderDO.STATUS_PAID) {
+            throw exception(REFUND_ORDER_INVALID);
+        }
+        boolean settled = order.getStatus() == BarOrderDO.STATUS_PAID;
+        if (!settled && hasPending(orderId)) {
+            throw exception(PAY_HAS_PENDING);
+        }
+        // 结清前的退款是"收错了改回来"，不扣业绩、不分杯
+        if (!settled && byItem) {
+            throw exception(REFUND_ITEMS_NOT_SETTLED);
+        }
+        BarPaymentDO payment = requirePayment(paymentId);
+        if (payment.getStatus() != BarPaymentDO.STATUS_RECEIVED) {
+            throw exception(REFUND_PAYMENT_NOT_RECEIVED);
+        }
+        // 扫码收的钱：通道收的由通道那一步去退；不是通道收的，只有开着模拟到账的环境能退（钱只是本地记一笔）
+        if (isScan(payment.getMethod()) && !fakePay && !viaChannel) {
+            throw exception(REFUND_CHANNEL_NOT_READY);
+        }
+        int max = payment.getAmount() - payment.getRefundedAmount();
+        if (amount == null || amount <= 0 || amount > max) {
+            throw exception(REFUND_AMOUNT_INVALID, yuan(max));
+        }
+        boolean coupon = Integer.valueOf(BarPaymentDO.METHOD_GROUPON).equals(payment.getMethod());
+        // 团购券只能整张退：这一笔一分没退过，退的就是这一笔的全部
+        if (coupon && (nz(payment.getRefundedAmount()) != 0 || !amount.equals(payment.getAmount()))) {
+            throw exception(GROUPON_REFUND_WHOLE, yuan(payment.getAmount()));
+        }
+        // 结清之后才退的：挂在这张单最后一次没被冲掉的结清上
+        BarOrderSettleDO settle = settled ? settleService.latestSettle(orderId) : null;
+        // 按杯退：核对勾的杯，算这几杯值多少，退的钱不能比它多；退款按这几杯各自的值摊开（分毫不差）
+        BarShareService.Replay replay = null;
+        Map<Long, Integer> parts = null;
+        if (byItem) {
+            // 套餐券付的是套餐那一行，不分杯（套餐要退：反结账、退券、退单）；没有结清记录的老单也不能分杯
+            if (settle == null || (coupon && Integer.valueOf(BarPaymentDO.GROUPON_SET).equals(payment.getGrouponType()))) {
+                throw exception(REFUND_ITEMS_INVALID);
             }
-            // 0.6.0 扣卡的那一笔退款：钱原路退回卡里（同一个事务）
-            if (Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(payment.getMethod())) {
-                BarMemberHook memberHook = memberHook();
-                if (memberHook != null) {
-                    memberHook.giveBack(payment, amount, held.id(), held.bizDate());
-                }
+            replay = shareService.replayOf(settle);
+            Map<Long, Integer> values = BarShareService.lineValues(settle, replay, lines);
+            int worth = values.values().stream().mapToInt(Integer::intValue).sum();
+            if (amount > worth) {
+                throw exception(REFUND_ITEMS_TOO_MUCH, yuan(worth));
             }
-            // 按杯退：退款金额按勾的这几样各自的值摊开（上面算好的 parts），每样酒记一条，记下点单人（扣谁的业绩）
-            if (byItem) {
-                for (BarShareService.Line line : lines) {
-                    BarShareService.ItemShare x = replay.split().byKey().get(line.itemId());
-                    BarRefundItemDO row = new BarRefundItemDO();
-                    row.setRefundId(refund.getId());
-                    row.setOrderId(orderId);
-                    row.setSettleId(settle.getId());
-                    row.setItemId(line.itemId());
-                    row.setProductId(x.productId() == null ? 0L : x.productId());
-                    row.setProductName(x.productName() == null ? "" : x.productName());
-                    row.setOrderedBy(x.userId() == BarShareService.SELF_ORDER ? null : x.userId());
-                    row.setQuantity(line.quantity());
-                    row.setAmount(parts.getOrDefault(line.itemId(), 0));
-                    refundItemMapper.insert(row);
-                }
-            }
-            // 没结清的单：单点部分空出来了（或者少了一张代金券），单上的代金券跟着重算。结清的单不动（团购优惠跟应收一起定死）
-            if (!settled) {
-                voucherFit.fit(order);
-            }
-            return refund.getId();
-        });
+            parts = BarShareService.allocate(amount, values);
+        }
+        // 已结清的单：按杯退把钱退满的杯（补偿不算）、退套餐券那一份下面的杯算从单上拿掉了，先问增值模块（现在只有存酒：存着的要先作废）。
+        // 锁单、查过操作编号之后，写任何东西之前（按住班次可能会开一班）；没结清的单（含反结账中）不问（类开头"存了酒以后退钱"）
+        if (settled) {
+            checkRefund(order, payment, replay, lines, parts);
+        }
+        return new RefundCheck(null, settled, coupon, payment, settle, replay, parts);
+    }
+
+    /** checkRefundable 的结果。doneId 不是空：这个操作编号已经退过了，别的几栏都没有 */
+    private record RefundCheck(Long doneId, boolean settled, boolean coupon, BarPaymentDO payment, BarOrderSettleDO settle,
+                               BarShareService.Replay replay, Map<Long, Integer> parts) {
+    }
+
+    /**
+     * 通道收的钱退款时，事务外面那两步（先校、调通道）做完交出来的凭条。不是通道收的没有凭条（空）。
+     * doneId：这个操作编号已经退过记过了，直接回它；ticket：通道那边的退款流水；dry：空跑（见 refundWithLocal），不碰通道
+     */
+    public record RefundPrep(Long paymentId, Integer amount, Long doneId, BarPayChannelHook.Ticket ticket, boolean dry) {
+    }
+
+    /**
+     * 先校后退的前两步：这笔钱是通道收的，就先只读核对一遍、再让通道退；不是通道收的回空。在事务外面调（线程上开着事务直接拒）。
+     */
+    private RefundPrep prepareRefund(BarPaymentDO asked, Integer amount, String reason, String requestId,
+                                     List<BarShareService.Line> lines) {
+        BarPayChannelHook hook = isScan(asked.getMethod()) ? channelHook() : null;
+        if (hook == null || !hook.viaChannel(asked.getId())) {
+            return null;
+        }
+        // 严禁在事务里（拿着锁）调通道
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw exception(PAY_CHANNEL_IN_TX);
+        }
+        RefundCheck c = precheckRefund(asked, amount, reason, requestId, lines);
+        if (c.doneId() != null) {
+            return new RefundPrep(asked.getId(), amount, c.doneId(), null, false);
+        }
+        BarPayChannelHook.Ticket ticket = hook.beforeRefund(asked, amount, requestId, reason);
+        if (ticket == null) {
+            // 核对的时候还是通道收的，转眼不是了（不该发生）：不能只记本地
+            throw exception(PAY_CHANNEL_REFUND_RETRY);
+        }
+        return new RefundPrep(asked.getId(), amount, null, ticket, false);
+    }
+
+    /** 通道收的钱退款之前的只读核对：原因（后面要落库的，最多 50 个字）加 checkRefundable 那一套。不加锁、不写 */
+    private RefundCheck precheckRefund(BarPaymentDO asked, Integer amount, String reason, String requestId,
+                                       List<BarShareService.Line> lines) {
+        if (reason == null || reason.isBlank() || reason.trim().length() > REASON_MAX) {
+            throw exception(PAY_CHANNEL_REFUND_REASON);
+        }
+        BarOrderDO peek = orderMapper.selectById(asked.getOrderId());
+        if (peek == null) {
+            throw exception(REFUND_ORDER_INVALID);
+        }
+        return checkRefundable(peek, asked.getId(), amount, requestId, lines, true);
+    }
+
+    /** 通道已经退了、本地没记上：交给通道那边记下来（错误日志、流水上的说明）。凭条是空的、空跑的、没登记流水的都不用管 */
+    private void refundNotRecorded(RefundPrep prep, RuntimeException e) {
+        if (prep == null || prep.dry() || prep.ticket() == null || prep.ticket().txnId() == null) {
+            return;
+        }
+        BarPayChannelHook hook = channelHook();
+        if (hook != null) {
+            hook.refundNotRecorded(prep.ticket(), e);
+        }
+    }
+
+    /**
+     * 退款连着别的本地改动一起做、要么都成要么都不成的（退一行已付的酒：钱退回去 + 这一行退掉；邻桌婉拒赠酒）。
+     * local 是本地那个事务里要做的事（由这里开事务）：里面调 refund(…, prep) 把收到的 prep 原样传进去，再做别的。
+     * - 这笔钱不是通道收的（或者没有要退的钱）：跟以前一样，开一个事务把 local 做完（prep 是空）。
+     * - 是通道收的：① 先把 local 整个空跑一遍（prep.dry，做完整个回滚）：本地会拦的在这里就拦下了，通道一次都不调；
+     *   ② 事务外面先校、调通道退款；③ 再真做一遍 local。③ 没成：钱通道已经退了，流水停在"通道已退等本地记账"，记错误日志，
+     *   再点一次（金额一样）接着做。空跑会短暂锁一下这张单、做完就回滚放开，调通道的时候什么锁都不拿。
+     *   （BarRetryOnDeadlock 的规矩保证了这些事务里只写数据库，所以空跑、回滚不会留下别的东西。）
+     */
+    public <T> T refundWithLocal(Long paymentId, Integer amount, String reason,
+                                 java.util.function.Function<RefundPrep, T> local) {
+        return refundWithLocal(paymentId, amount, reason, null, null, local);
+    }
+
+    public <T> T refundWithLocal(Long paymentId, Integer amount, String reason, String requestId, Runnable beforeChannel,
+                                 java.util.function.Function<RefundPrep, T> local) {
+        BarPaymentDO asked = paymentId == null || amount == null || amount <= 0 ? null : requirePayment(paymentId);
+        BarPayChannelHook hook = asked != null && isScan(asked.getMethod()) ? channelHook() : null;
+        if (hook == null || !hook.viaChannel(asked.getId())) {
+            return cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
+                    () -> transactionTemplate.execute(tx -> local.apply(null)));
+        }
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw exception(PAY_CHANNEL_IN_TX);
+        }
+        RefundPrep dry = new RefundPrep(paymentId, amount, null, null, true);
+        cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> transactionTemplate.execute(tx -> {
+            tx.setRollbackOnly();
+            return local.apply(dry);
+        }));
+        if (beforeChannel != null) {
+            beforeChannel.run();
+        }
+        RefundPrep prep = prepareRefund(asked, amount, reason, requestId, null);
+        try {
+            return cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
+                    () -> transactionTemplate.execute(tx -> local.apply(prep)));
+        } catch (RuntimeException e) {
+            refundNotRecorded(prep, e);
+            throw e;
+        }
     }
 
     /** 不分杯的退款（整改 D 之前的写法，结清后的当按比例） */
@@ -1767,11 +1946,101 @@ public class BarPayService {
 
     /**
      * 原位全退冲回：把一张已结清的单收到的钱，按原来的方式全部退回去，单子还是已结清。返回这次一共退了多少分。
-     * 每一笔照 refund 的规矩走（按比例扣业绩和提成、团购券整张退、存了酒的先作废、扫码的没有通道时不能退），
-     * 一个事务做完：有一笔退不了，整个不退。requestId 是这次操作的编号，每一笔退款用它派生出自己的编号，重做不会多退。
+     * 每一笔照 refund 的规矩走（按比例扣业绩和提成、团购券整张退、存了酒的先作废、扫码的没有通道时不能退）：
+     * - 单上没有支付通道收的钱：跟以前一样，一个事务做完，有一笔退不了整个不退。
+     * - 单上有支付通道收的钱（0.6.9）：严禁在数据库事务里拿着锁调通道。
+     *   ① 先在事务外把这张单上所有要退的收款只读核对一遍（有一笔本地会拦的，通道一次都不调）；
+     *   ② 先把通道收的那几笔在事务外逐笔退完；中途哪一笔通道没退成，已退的如实报出（PAY_CHANNEL_REFUND_ALL_PARTIAL），
+     *      再点一次接着退剩下的，退过的不会重复退；
+     *   ③ 最后开一个本地短事务退完剩下的非通道收款、作废这张单上没回款的签单。
+     * requestId 是这次操作的编号，每一笔退款用它派生出自己的编号，重做不会多退。
      */
     public int refundAll(Long orderId, String reason, String requestId) {
-        Integer total = transactionTemplate.execute(tx -> {
+        String why = reason == null || reason.isBlank() ? "原位全退冲回" : reason.trim();
+        BarOrderDO peek = orderId == null ? null : orderMapper.selectById(orderId);
+        if (peek == null) {
+            throw exception(REFUND_ORDER_INVALID);
+        }
+        if (peek.getStatus() != BarOrderDO.STATUS_PAID) {
+            throw exception(INPLACE_NOT_SETTLED);
+        }
+        if (why.length() > REASON_MAX) {
+            throw exception(PAY_CHANNEL_REFUND_REASON);
+        }
+        BarPayChannelHook hook = channelHook();
+        List<BarPaymentDO> seen = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                .eq(BarPaymentDO::getOrderId, orderId).eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
+                .orderByAsc(BarPaymentDO::getId));
+        List<BarPaymentDO> channelPays = new ArrayList<>();
+        List<BarPaymentDO> localPays = new ArrayList<>();
+        for (BarPaymentDO p : seen) {
+            int left = p.getAmount() - nz(p.getRefundedAmount());
+            if (left <= 0) {
+                continue;
+            }
+            if (isScan(p.getMethod()) && hook != null && hook.viaChannel(p.getId())) {
+                channelPays.add(p);
+            } else {
+                localPays.add(p);
+            }
+        }
+        if (channelPays.isEmpty()) {
+            return refundAllLocal(orderId, why, requestId);
+        }
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw exception(PAY_CHANNEL_IN_TX);
+        }
+        // 1. 先校（空跑一整个回滚事务）：锁单后把通道款和本地款按真实顺序模拟落库走一遍（含多张套餐券累计扣杯与存酒核对），
+        //    有一笔会拦下就在这里整个回滚，外部通道一次都不调
+        cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> transactionTemplate.execute(tx -> {
+            tx.setRollbackOnly();
+            BarOrderDO order = orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
+                    .eq(BarOrderDO::getId, orderId).last("FOR UPDATE"));
+            if (order == null) {
+                throw exception(REFUND_ORDER_INVALID);
+            }
+            if (order.getStatus() != BarOrderDO.STATUS_PAID) {
+                throw exception(INPLACE_NOT_SETTLED);
+            }
+            for (BarPaymentDO p : channelPays) {
+                int left = p.getAmount() - nz(p.getRefundedAmount());
+                RefundPrep dry = new RefundPrep(p.getId(), left, null, null, true);
+                refund(p.getId(), left, why, derivedRequestId(requestId, p.getId()), null, true, dry);
+            }
+            for (BarPaymentDO p : localPays) {
+                int left = p.getAmount() - nz(p.getRefundedAmount());
+                refund(p.getId(), left, why, derivedRequestId(requestId, p.getId()), null, true, null);
+            }
+            return null;
+        }));
+        int doneCount = 0;
+        int sum = 0;
+        for (BarPaymentDO p : channelPays) {
+            int left = p.getAmount() - nz(p.getRefundedAmount());
+            try {
+                refund(p.getId(), left, why, derivedRequestId(requestId, p.getId()), null, true);
+                doneCount++;
+                sum += left;
+            } catch (ServiceException e) {
+                if (doneCount > 0) {
+                    throw exception(PAY_CHANNEL_REFUND_ALL_PARTIAL, doneCount, yuan(sum), yuan(left), e.getMessage());
+                }
+                throw e;
+            }
+        }
+        try {
+            return sum + refundAllLocal(orderId, why, requestId);
+        } catch (ServiceException e) {
+            int localLeft = localPays.stream().mapToInt(p -> Math.max(0, p.getAmount() - nz(p.getRefundedAmount()))).sum();
+            if (doneCount > 0 && localLeft > 0) {
+                throw exception(PAY_CHANNEL_REFUND_ALL_PARTIAL, doneCount, yuan(sum), yuan(localLeft), e.getMessage());
+            }
+            throw e;
+        }
+    }
+
+    private int refundAllLocal(Long orderId, String why, String requestId) {
+        Integer total = cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> transactionTemplate.execute(tx -> {
             // 锁单是第一件事
             BarOrderDO order = orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
                     .eq(BarOrderDO::getId, orderId).last("FOR UPDATE"));
@@ -1790,7 +2059,7 @@ public class BarPayService {
                 if (left <= 0) {
                     continue;
                 }
-                refund(p.getId(), left, reason, derivedRequestId(requestId, p.getId()), null, true);
+                refund(p.getId(), left, why, derivedRequestId(requestId, p.getId()), null, true);
                 sum += left;
             }
             // 这张单上签了还没回款的，一起作废（单子都冲回了，不用再回款）
@@ -1802,7 +2071,7 @@ public class BarPayService {
                         .eq(BarOrderDO::getId, orderId).set(BarOrderDO::getCreditAmount, 0));
             }
             return sum;
-        });
+        }));
         return total == null ? 0 : total;
     }
 
@@ -1854,7 +2123,8 @@ public class BarPayService {
             if (nz(payment.getRefundedAmount()) != 0) {
                 throw exception(INPLACE_METHOD_REFUNDED);
             }
-            if (!fakePay && (isScan(payment.getMethod()) || isScan(method))) {
+            if ((!fakePay && (isScan(payment.getMethod()) || isScan(method)))
+                    || (isScan(payment.getMethod()) && channelHook() != null && channelHook().viaChannel(paymentId))) {
                 throw exception(INPLACE_METHOD_CHANNEL);
             }
             BarShiftLock.Held held = shiftLock.holdIfOpen();
@@ -2229,6 +2499,18 @@ public class BarPayService {
         }
         creditMapper.selectList(new LambdaQueryWrapperX<BarCreditTabDO>()
                         .in(BarCreditTabDO::getOrderId, orderIds).ne(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_VOID))
+                .forEach(t -> out.merge(t.getOrderId(), t.getAmount(), Integer::sum));
+        return out;
+    }
+
+    /** 几张单各自已经作废了多少签单（原位全退冲回时作废的），单位：分。今日订单列表扣掉它，免得作废签单被算成已回款或假实收 */
+    public Map<Long, Integer> voidedCreditOf(Collection<Long> orderIds) {
+        Map<Long, Integer> out = new HashMap<>();
+        if (orderIds == null || orderIds.isEmpty()) {
+            return out;
+        }
+        creditMapper.selectList(new LambdaQueryWrapperX<BarCreditTabDO>()
+                        .in(BarCreditTabDO::getOrderId, orderIds).eq(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_VOID))
                 .forEach(t -> out.merge(t.getOrderId(), t.getAmount(), Integer::sum));
         return out;
     }

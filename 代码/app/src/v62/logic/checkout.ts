@@ -62,6 +62,7 @@ export function verifyGroupVouchersNow() {
 }
 
 export function openSplitTenderModal(maxDue) {
+  if (live.on && L.checkoutLost()) return L.leaveLostCheckout();
   tmp.splitTenderVal = Math.min(200, maxDue);
   openOverlay('SplitTenderModal', { maxDue });
 }
@@ -79,6 +80,7 @@ export function recordPartialTender(label, ch, maxDue) {
 }
 
 export function openWhiteQrPaymentModal(due) {
+  if (live.on && L.checkoutLost()) return L.leaveLostCheckout();
   const m = calcCheckoutMetrics();
   if (state.checkout.splitMode && !state.checkout.splitSelected.length) { showToast('请先勾选要分账结算的酒水', true); return; }
   if (m.groupDue > 0) { showToast('请先核销团购套餐券', true); return; }

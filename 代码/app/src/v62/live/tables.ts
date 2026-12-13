@@ -43,7 +43,7 @@ export function itemsOf(detail: any) {
 export const markedPaid = (detail: any) => {
   let sum = 0
   for (const b of (detail && detail.batches) || []) for (const it of b.items || []) {
-    if (it.paidMark) sum += it.unitPrice * Math.max(0, it.quantity - it.voidQuantity - (it.giftQuantity || 0))
+    if (it.paidMark) sum += Math.max(0, it.unitPrice * Math.max(0, it.quantity - it.voidQuantity - (it.giftQuantity || 0)) - (it.promoOff || 0))
     // 团购套餐收了券的那几份也一样：钱是跟着套餐那一行收的（一张券抵一份），不算分开收（Gemini 第二轮复验查出来的：不扣的话收完券结账页会多出一行"本单已分开实收"）
     else if (it.kind === Api.KIND_SET && (it.couponCount || 0) > 0) sum += it.unitPrice * it.couponCount
   }
@@ -237,7 +237,8 @@ export async function confirmCashDrawerIn(key: number) {
     closeOverlay()
     const t = state.tables.find((x: any) => x.id === tid)
     showToast(`${tid} 现金 ${fmt(yuan(got))} 已确认入本班钱箱${t && t.status === 'empty' ? '，桌台恢复空台' : ''}`)
-  } catch (e) { fail(e); refreshTables().catch(() => {}) } finally { live.busy = false }
+  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) cashRid.done(); fail(e); // 后端说这个操作编号用过了（比如上一次其实做成了、回应丢了）：换一个新的，不然之后每一桌都报重复
+    refreshTables().catch(() => {}) } finally { live.busy = false }
 }
 // 亮码面板上的"模拟客人已扫码付款"：现在没有真的支付通道，只有开着"模拟到账"的本机和体验环境能做成（后端拦着）；
 // 接上通道以后这个按钮拿掉，换成等通道的到账通知
@@ -263,7 +264,7 @@ export async function simulateGuestQrSettle(tid: string) {
     closeOverlay()
     const t = state.tables.find((x: any) => x.id === tid)
     showToast(`${tid} 客人已扫码付清 ${fmt(yuan(got))}，业绩已归属${t && t.status === 'empty' ? '，桌台恢复空台' : ''}`)
-  } catch (e) { fail(e); refreshTables().catch(() => {}) } finally { live.busy = false }
+  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) qrRid.done(); fail(e); refreshTables().catch(() => {}) } finally { live.busy = false }
 }
 
 export async function clearTableNow(tid: string, reopen: boolean) {

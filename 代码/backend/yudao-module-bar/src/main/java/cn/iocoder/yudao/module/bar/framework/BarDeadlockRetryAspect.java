@@ -12,6 +12,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 import java.sql.SQLException;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.Supplier;
 
 /**
  * 数据库判了死锁、把这次操作整个回滚了：从头再做一遍，最多做 3 次。只管加了 {@link BarRetryOnDeadlock} 的控制器里的写接口。
@@ -38,7 +39,8 @@ public class BarDeadlockRetryAspect {
     private static final int MYSQL_DEADLOCK = 1213;
 
     @Around("@within(cn.iocoder.yudao.module.bar.framework.BarRetryOnDeadlock)"
-            + " && @annotation(org.springframework.web.bind.annotation.PostMapping)")
+            + " && @annotation(org.springframework.web.bind.annotation.PostMapping)"
+            + " && !@annotation(cn.iocoder.yudao.module.bar.framework.BarNoDeadlockRetry)")
     public Object retry(ProceedingJoinPoint pjp) throws Throwable {
         if (TransactionSynchronizationManager.isActualTransactionActive()) {
             return pjp.proceed();
@@ -53,6 +55,29 @@ public class BarDeadlockRetryAspect {
                 log.warn("[{}] 数据库判了死锁，这次操作整个回滚了，第 {} 次从头再做", pjp.getSignature().toShortString(), tries + 1);
                 // 错开一点再做，免得两边又同时撞上
                 Thread.sleep(ThreadLocalRandom.current().nextLong(10, 40) * tries);
+            }
+        }
+    }
+
+    /** 纯本地数据库单事务的死锁自动重做（给调完外部支付通道后的本地记账事务用，只重做本地事务、绝不重调外部通道） */
+    public static <T> T runLocalTx(Supplier<T> txWork) {
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            return txWork.get();
+        }
+        for (int tries = 1; ; tries++) {
+            try {
+                return txWork.get();
+            } catch (PessimisticLockingFailureException e) {
+                if (tries >= MAX_TRIES || !isDeadlock(e)) {
+                    throw e;
+                }
+                log.warn("[本地记账事务] 数据库判了死锁，第 {} 次重做本地事务", tries + 1);
+                try {
+                    Thread.sleep(ThreadLocalRandom.current().nextLong(10, 40) * tries);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                }
             }
         }
     }

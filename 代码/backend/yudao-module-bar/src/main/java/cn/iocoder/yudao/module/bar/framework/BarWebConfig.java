@@ -1,7 +1,12 @@
 package cn.iocoder.yudao.module.bar.framework;
 
 import cn.iocoder.yudao.framework.tenant.config.TenantProperties;
+import cn.iocoder.yudao.framework.common.enums.WebFilterOrderEnum;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.context.annotation.Bean;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
@@ -20,6 +25,7 @@ import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.SMS_AUTH_OFF;
  *   平台登录、退出、续期凭证、取自己的菜单、改自己的资料不能被拦。
  * - BarPlatformApiGuard（收尾时加）：店铺、套餐、菜单、底座基础设施这些全平台共用的接口，店里的账号一律不能调。
  *   排在 BarVisitGuard 后面：平台进店的先由 BarVisitGuard 管。
+ * - BarPayNotifyGuard（0.6.9，是个过滤器不是拦截器）：支付通道到账通知入口门口的限流和请求体大小上限，见下面 barPayNotifyGuard。
  * 都排在最前面（比底座的进店拦截器先跑）：平台进店的、拿别家店的店铺编号来的，都先在这里报我们自己的错。
  * 一样的先后（order 相同）按这里挂的顺序跑。
  */
@@ -29,6 +35,22 @@ public class BarWebConfig implements WebMvcConfigurer {
     /** 底座关掉多租户时没有这一项（我们一直开着），没有就不跳过 */
     @Autowired(required = false)
     private TenantProperties tenantProperties;
+
+    /**
+     * 0.6.9 支付通道到账通知入口门口的限流和请求体大小上限（BarPayNotifyGuard）：只挂在 /admin-api/bar/pay/notify/* 上，
+     * 排在底座"把请求体读进内存"的过滤器（REQUEST_BODY_CACHE_FILTER）前一位，也就在登录那一套前面。
+     * 一分钟最多几次读环境变量 BARPOS_PAY_NOTIFY_RATE_PER_MIN（默认 120，0 是不限）
+     */
+    @Bean
+    public FilterRegistrationBean<BarPayNotifyGuard> barPayNotifyGuard(
+            StringRedisTemplate stringRedisTemplate,
+            @Value("${BARPOS_PAY_NOTIFY_RATE_PER_MIN:" + BarPayNotifyGuard.DEFAULT_PER_MIN + "}") int perMin) {
+        FilterRegistrationBean<BarPayNotifyGuard> bean = new FilterRegistrationBean<>(new BarPayNotifyGuard(stringRedisTemplate, perMin));
+        bean.addUrlPatterns("/admin-api/bar/pay/notify/*");
+        bean.setOrder(WebFilterOrderEnum.REQUEST_BODY_CACHE_FILTER - 1);
+        bean.setName("barPayNotifyGuard");
+        return bean;
+    }
 
     @Override
     public void addInterceptors(InterceptorRegistry registry) {

@@ -33,6 +33,10 @@ export interface ClosedOrder {
   methods?: number[]
   /** 6.2：这张单签单还没回款的（不在实收里）。没有是 0 */
   credit?: number
+  /** 0.6.9：原位全退冲回时作废掉的签单金额（分）。没有是 0 */
+  voidedCredit?: number
+  /** 6.2：签单的那一行，钱后来真回了款（作废的不算） */
+  creditRepaid?: boolean
   /** 6.2：1 预订到店开的单 2 爽约没收定金记成的单（只有钱、没有酒） */
   reserveKind?: number
   /** 6.2：结清那一刻单上收钱的几行 */

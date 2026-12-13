@@ -4,6 +4,7 @@ defineOptions({ options: { virtualHost: true } })
 // 6.2 订单详情弹层：照 Gemini 原型 openOrderDetailModal() 里拼的那一段原样搬的。
 import { computed } from 'vue'
 import { state as coreState, fmt, closeOverlay } from '../core'
+import { live } from '../live'
 import { changeOrderChannel, reverseOrderInPlace } from '../logic/orders'
 
 const props = defineProps<{ oid: string }>()
@@ -27,6 +28,7 @@ const channels = [{ k: 'wx', l: '微信支付' }, { k: 'ali', l: '支付宝' }, 
         <!-- 明细加起来跟实结对不上的那一截（原型的演示数据没有这种单）：优惠、抹零让掉的，或者低消补上的 -->
         <view v-if="o._gap > 0" class="flex justify-between text-[#CFD6E6]"><text>优惠 / 抹零</text><text class="font-mono-num">−{{ fmt(o._gap) }}</text></view>
         <view v-if="o._gap < 0" class="flex justify-between text-[#CFD6E6]"><text>低消补差</text><text class="font-mono-num">+{{ fmt(-o._gap) }}</text></view>
+        <view v-if="live.on && o._refunded > 0" class="flex justify-between text-[#E06478]"><text>已原路退回</text><text class="font-mono-num">−{{ fmt(o._refunded) }}</text></view>
         <view class="pt-2 border-t border-white/[0.06] flex justify-between font-semibold"><text>实结金额</text><text class="font-mono-num">{{ fmt(o.total) }}</text></view>
       </view>
       <view v-if="canSwitchChannel" class="space-y-1.5">

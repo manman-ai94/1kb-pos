@@ -32,17 +32,18 @@ import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.*;
  * 5. 通知的应答格式照文档写在 reply 里（有的要回纯文字 success，有的要回 JSON）。
  * 6. 填完把 notReady() 里最后那句"还没接上"去掉，在 tests/v68-pay-channel.test.mjs 里照模拟通道那几条补真通道的。
  *
- * 接真通道时还要回头看的几处（现在没做，都不影响模拟通道）：
- * - 店员取消一笔等待支付的收款（BarPayService.cancelPending）时，通道那边的单没关：客人要是还扫着那个码付了，
- *   通知进来会记成"通道到账了但本地入不了账"（BarPayChannelTxnDO.PAY_ORPHAN），要人工原路退。接上以后在取消时顺手调通道的关单。
- * - 原位改收款方式（BarPayService.changeMethod）只在没开模拟到账时拦扫码的；体验环境同时开着模拟到账和真通道时，
- *   真通道收的钱也改得了方式。接上以后那里要多看一眼这笔钱是不是通道收的。
- * - 退款是"先让通道退、再记本地"：本地的那些核对（单上有扫码在等、按杯退勾的杯值不值这么多、存着的酒要先作废）是在通道退完以后
- *   才做的。核对没过时通道已经把钱退了、本地没记，流水停在"通道已退等本地记账"；把拦住的原因处理掉、按同样的金额再退一次就接上了，
- *   不会多退。但店员要是就此不管，通道和本地就差着这一笔。接上以后最好改成先空跑一遍本地的核对（不落库），过了再调通道。
- * - 一次退好几笔的"原位全退"（BarPayService.refundAll）：中间有一笔本地没退成，前面几笔通道已经退了、本地整个回滚；
- *   再点一次（同样的金额）会接着上次的退，不会多退，但两次之间通道和本地是对不上的。接上以后要过一遍这条路。
+ * 0.6.8 在这里登记过的几处资金安全问题，0.6.9 都改掉了（都已经用模拟通道测过，见 tests/v69-pay-safety.test.mjs）：
+ * - 退款先校后退：本地会拦的退款一次都不会调到这里的 refund（BarPayService.refund 的"先校"）。
+ * - 原位全退：通道收的那几笔在数据库事务外面一笔一笔退（BarPayService.refundAll）。
+ * - 取消等待支付的收款之前先调这里的 close；通道说已经付了就转去入账、不取消（BarPayChannelService.beforeCancel）。
+ * - 通道收的钱不能改收款方式（BarPayService.changeMethod）。
+ * - 退一行已付的酒、邻桌婉拒赠酒（BarGuestService）连着退款的：先空跑一遍本地、再调通道、再真做。
+ * 接真通道时还要回头看的（现在没做，都不影响模拟通道）：
  * - 客人在小程序里自己付（BarGuestService 现在是当场模拟到账）：改成先下单拿支付参数、等到账通知再标已付。
+ * - 定金（BarReservationService、BarPayService.recordDeposit）现在是店员直接记一笔已收，不走通道；以后定金也走通道收的话，
+ *   "带着定金结清、多的退回去"（BarPayService.settleWithDeposit）那一下是在事务里退的，通道收的会被 PAY_CHANNEL_IN_TX 拦下，到时候要拆。
+ * - "通道到账了但本地入不了账"（BarPayChannelTxnDO.PAY_ORPHAN）、"通道已退本地没记上"的流水，现在只能在 /bar/pay/channel-txns 和
+ *   错误日志里看，还没有界面，也没有一键原路退回。
  */
 @Component
 public class BarPayChannelReal implements BarPayChannel {
@@ -154,6 +155,17 @@ public class BarPayChannelReal implements BarPayChannel {
         // 4. 超时、连不上、回包看不懂（不知道退没退）：throw exception(PAY_CHANNEL_REFUND_UNKNOWN)，千万别抛上面那个。
         //    这时通道那边可能已经退了：流水留着不作废，店员再点一次（同样的金额）会带着同一个 req.refundNo() 再问，
         //    通道认出来就不会退两次。
+        throw notReady();
+    }
+
+    @Override
+    public CloseResult close(String payNo) {
+        // TODO（等接口文档）关单：拿商户单号去通道的关单地址，验回包的签名。
+        // 1. 关掉了、通道那边没有这一单、早就关了：return new CloseResult(Status.CLOSED, null, null, null)。
+        // 2. 通道说"已经付了，关不了"：return new CloseResult(Status.SUCCESS, 通道流水号, 金额（分，没说给 null）, 微信还是支付宝（没说给 null）)。
+        //    有的通道关单只回一个"已支付"的错误码、不带流水号：那就紧跟着调一次查单，把查到的填进来。
+        // 3. 超时、连不上、回包看不懂：throw exception(PAY_CHANNEL_CLOSE_UNKNOWN)。千万别当成关掉了：
+        //    BarPayChannelService 收到它会让本地这一笔先不取消（宁可让店员再点一次，也不能客人付了钱、本地当成没付）。
         throw notReady();
     }
 

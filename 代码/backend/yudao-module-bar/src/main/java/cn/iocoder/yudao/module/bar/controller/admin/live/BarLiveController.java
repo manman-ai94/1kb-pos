@@ -44,6 +44,7 @@ public class BarLiveController {
     }
 
     @PostMapping("/gift-decline")
+    @cn.iocoder.yudao.module.bar.framework.BarNoDeadlockRetry
     @Operation(summary = "邻桌婉拒赠酒：钱原路退回送酒的人，这一行退掉。回退了多少分。人人能点（只能对赠酒这一行做）")
     public CommonResult<Integer> giftDecline(@Valid @RequestBody IdVO reqVO) {
         return success(guestService.declineGift(reqVO.getId()));

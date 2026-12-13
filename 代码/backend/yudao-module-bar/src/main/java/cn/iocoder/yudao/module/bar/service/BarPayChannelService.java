@@ -29,6 +29,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
@@ -91,12 +92,18 @@ import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.*;
 public class BarPayChannelService implements BarPayChannelHook {
 
     private static final SecureRandom RANDOM = new SecureRandom();
-    /** 通知原文最长多少字节，超过的不看 */
+    /** 通知原文最长多少字节，超过的直接拒（0.6.9 起在 BarPayNotifyGuard 里拦，回 413） */
     public static final int NOTIFY_MAX_BYTES = 64 * 1024;
+    /** 退款流水登记以后，"正在调通道"的记号留多少秒：这段时间里别人不能拿同一条去调通道；进程中途停了，过了这么久别人才能接手 */
+    static final int CALLING_SECONDS = 60;
 
     /** 用哪个通道：mock（默认）、real */
     @Value("${BARPOS_PAY_CHANNEL:mock}")
     private String configured;
+
+    /** 到账通知入口同一个来源 IP 一分钟最多几次（BarPayNotifyGuard 用的同一个数，这里只是给 channel-info 看） */
+    @Value("${BARPOS_PAY_NOTIFY_RATE_PER_MIN:" + cn.iocoder.yudao.module.bar.framework.BarPayNotifyGuard.DEFAULT_PER_MIN + "}")
+    private int notifyRatePerMin;
 
     @Autowired
     private List<BarPayChannel> channels;
@@ -156,6 +163,8 @@ public class BarPayChannelService implements BarPayChannelHook {
         info.setReady(ch != null && ch.notReadyReason() == null);
         info.setReason(ch == null ? PAY_CHANNEL_UNKNOWN.getMsg() : ch.notReadyReason());
         info.setNotifyOpen(ch != null && ch.notifyOffReason() == null);
+        info.setNotifyRatePerMin(notifyRatePerMin);
+        info.setNotifyMaxBytes(NOTIFY_MAX_BYTES);
         List<Info.One> all = new ArrayList<>();
         for (BarPayChannel c : channels) {
             Info.One one = new Info.One();
@@ -220,6 +229,7 @@ public class BarPayChannelService implements BarPayChannelHook {
         }
         BarPayChannel.CreateResult result = readPayload(txn.getPayload());
         if (result == null) {
+            requireNoTx();
             BarOrderDO order = orderMapper.selectById(payment.getOrderId());
             result = ch.createOrder(new BarPayChannel.CreateReq(txn.getTxnNo(), txn.getAmount(), payment.getOrderId(),
                     order == null ? null : order.getTableNo(), payment.getMethod(), guestId));
@@ -391,6 +401,7 @@ public class BarPayChannelService implements BarPayChannelHook {
             if (ch == null) {
                 throw exception(PAY_CHANNEL_UNKNOWN);
             }
+            requireNoTx();
             BarPayChannel.QueryResult q = ch.query(txn.getTxnNo());
             if (q != null && q.status() == BarPayChannel.Status.SUCCESS) {
                 if (q.amount() == null || !q.amount().equals(txn.getAmount())) {
@@ -408,8 +419,21 @@ public class BarPayChannelService implements BarPayChannelHook {
     // ========== 原路退款（BarPayChannelHook） ==========
 
     @Override
+    public boolean viaChannel(Long paymentId) {
+        BarPayChannelTxnDO pay = paymentId == null ? null : payTxnOf(paymentId);
+        return pay != null && pay.getStatus() == BarPayChannelTxnDO.PAY_PAID;
+    }
+
+    /** 调支付通道的地方都先过这一下：线程上开着数据库事务就直接拒（0.6.9：严禁在事务里、拿着锁调通道） */
+    private static void requireNoTx() {
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw exception(PAY_CHANNEL_IN_TX);
+        }
+    }
+
+    @Override
     public Ticket beforeRefund(BarPaymentDO payment, Integer amount, String requestId, String reason) {
-        if (payment == null || !isScan(payment.getMethod())) {
+        if (payment == null) {
             return null;
         }
         BarPayChannelTxnDO pay = payTxnOf(payment.getId());
@@ -417,6 +441,7 @@ public class BarPayChannelService implements BarPayChannelHook {
             // 不是通道收的钱（点"模拟客人已扫码"到账的也在这里）：照原来的退
             return null;
         }
+        requireNoTx();
         // 预查：明显不对的不去碰通道，交给本地的核对报出具体的错
         if (amount == null || amount <= 0 || payment.getStatus() != BarPaymentDO.STATUS_RECEIVED) {
             return new Ticket(null);
@@ -441,7 +466,10 @@ public class BarPayChannelService implements BarPayChannelHook {
                     amount, pay.getAmount(), reason));
         } catch (ServiceException e) {
             if (PAY_CHANNEL_REFUND_UNKNOWN.getCode().equals(e.getCode())) {
-                // 不知道退没退：流水留着，下次带同一个流水号再问
+                // 不知道退没退：流水留着（"正在调"的记号放开），下次带同一个流水号再问
+                releaseRefund(row.getId());
+                log.error("[支付通道 {}] 退款流水 {}（收款 {}，{} 分）通道没回话，不知道退没退：按同样的金额再退一次会带同一个流水号再问",
+                        ch.code(), row.getId(), pay.getPaymentId(), amount);
                 throw e;
             }
             // 通道明确没退（或者通道根本没接上）：这一条作废，本地一分不动
@@ -449,6 +477,7 @@ public class BarPayChannelService implements BarPayChannelHook {
             throw e;
         } catch (RuntimeException e) {
             // 别的意外一律当"不知道退没退"：流水留着
+            releaseRefund(row.getId());
             log.error("[支付通道 {}] 退款流水 {} 调通道出了意外：{}", ch.code(), row.getId(), e.getClass().getSimpleName());
             throw exception(PAY_CHANNEL_REFUND_UNKNOWN);
         }
@@ -478,9 +507,21 @@ public class BarPayChannelService implements BarPayChannelHook {
         }
         BarPayChannelTxnDO open = refunds.stream().filter(r -> r.getStatus() == BarPayChannelTxnDO.REFUND_PENDING
                 || r.getStatus() == BarPayChannelTxnDO.REFUND_CHANNEL_DONE).findFirst().orElse(null);
+        LocalDateTime now = LocalDateTime.now();
         if (open != null) {
             if (open.getAmount() != amount) {
                 throw exception(PAY_CHANNEL_REFUND_OPEN, yuan(open.getAmount()));
+            }
+            if (open.getStatus() == BarPayChannelTxnDO.REFUND_PENDING) {
+                // 有人正拿着这一条在调通道（另一个店员同时点、同一个人连点）：这一次不调，免得同一笔退款问通道两遍
+                if (open.getCallingUntil() != null && open.getCallingUntil().isAfter(now)) {
+                    throw exception(PAY_CHANNEL_REFUND_BUSY);
+                }
+                // 上一次调通道没了结（没回话、进程中途停了）：接手，带同一个退款流水号再问
+                LocalDateTime until = now.plusSeconds(CALLING_SECONDS);
+                txnMapper.update(null, new LambdaUpdateWrapper<BarPayChannelTxnDO>()
+                        .eq(BarPayChannelTxnDO::getId, open.getId()).set(BarPayChannelTxnDO::getCallingUntil, until));
+                open.setCallingUntil(until);
             }
             return open;
         }
@@ -499,6 +540,7 @@ public class BarPayChannelService implements BarPayChannelHook {
         row.setAmount(amount);
         row.setStatus(BarPayChannelTxnDO.REFUND_PENDING);
         row.setRequestId(requestId);
+        row.setCallingUntil(now.plusSeconds(CALLING_SECONDS));
         txnMapper.insert(row);
         return row;
     }
@@ -511,7 +553,36 @@ public class BarPayChannelService implements BarPayChannelHook {
                 .set(BarPayChannelTxnDO::getStatus, status)
                 .set(channelRefundNo != null, BarPayChannelTxnDO::getChannelTradeNo, cut(channelRefundNo, 64))
                 .set(note != null, BarPayChannelTxnDO::getNote, cut(note, 200))
+                .set(BarPayChannelTxnDO::getCallingUntil, null)
                 .set(status == BarPayChannelTxnDO.REFUND_FAILED, BarPayChannelTxnDO::getDoneAt, LocalDateTime.now())));
+    }
+
+    /** 调通道没了结（不知道退没退）：流水留在"已登记等通道"，把"正在调"的记号放开，马上就能再点一次接着问 */
+    private void releaseRefund(Long id) {
+        freshTx.executeWithoutResult(tx -> txnMapper.update(null, new LambdaUpdateWrapper<BarPayChannelTxnDO>()
+                .eq(BarPayChannelTxnDO::getId, id)
+                .eq(BarPayChannelTxnDO::getStatus, BarPayChannelTxnDO.REFUND_PENDING)
+                .set(BarPayChannelTxnDO::getCallingUntil, null)
+                .set(BarPayChannelTxnDO::getNote, "通道没回话，不知道退没退：按同样的金额再退一次（带同一个流水号再问，不会多退）")));
+    }
+
+    @Override
+    public void refundNotRecorded(Ticket ticket, Throwable cause) {
+        if (ticket == null || ticket.txnId() == null) {
+            return;
+        }
+        String why = cause == null ? "" : cause instanceof ServiceException ? cause.getMessage() : cause.getClass().getSimpleName();
+        // 钱通道已经退了、本地没记上：打错误日志，原因写在流水上（/bar/pay/channel-txns 看得到）。流水留在"通道已退等本地记账"，
+        // 按同样的金额再退一次就接着记，不会再调通道
+        log.error("[支付通道] 退款流水 {} 通道已经退了，本地没记上：{}。按同样的金额再退一次会接着记，不会多退", ticket.txnId(), why);
+        try {
+            freshTx.executeWithoutResult(tx -> txnMapper.update(null, new LambdaUpdateWrapper<BarPayChannelTxnDO>()
+                    .eq(BarPayChannelTxnDO::getId, ticket.txnId())
+                    .eq(BarPayChannelTxnDO::getStatus, BarPayChannelTxnDO.REFUND_CHANNEL_DONE)
+                    .set(BarPayChannelTxnDO::getNote, cut("通道已退，本地没记上：" + why + "。按同样的金额再退一次就接上，不会多退", 200))));
+        } catch (RuntimeException e) {
+            log.error("[支付通道] 退款流水 {} 的说明没写上：{}", ticket.txnId(), e.getClass().getSimpleName());
+        }
     }
 
     @Override
@@ -527,10 +598,70 @@ public class BarPayChannelService implements BarPayChannelHook {
                 .eq(BarPayChannelTxnDO::getId, ticket.txnId())
                 .eq(BarPayChannelTxnDO::getStatus, BarPayChannelTxnDO.REFUND_CHANNEL_DONE)
                 .set(BarPayChannelTxnDO::getStatus, BarPayChannelTxnDO.REFUND_RECORDED)
+                .set(BarPayChannelTxnDO::getNote, null)
                 .set(BarPayChannelTxnDO::getRefundId, refundId)
                 .set(BarPayChannelTxnDO::getDoneAt, LocalDateTime.now()));
         if (rows != 1) {
             throw exception(PAY_CHANNEL_REFUND_RETRY);
+        }
+    }
+
+    // ========== 取消等待支付的收款之前：先关单（BarPayChannelHook） ==========
+
+    @Override
+    public void beforeCancel(BarPaymentDO payment) {
+        if (payment == null || payment.getStatus() != BarPaymentDO.STATUS_PENDING) {
+            // 这一笔已经不是等待支付了：不碰通道，本地会报"不是等待支付的状态"
+            return;
+        }
+        BarPayChannelTxnDO txn = payTxnOf(payment.getId());
+        if (txn == null || txn.getStatus() != BarPayChannelTxnDO.PAY_PENDING) {
+            // 没在通道下过单；或者通道那边已经关了、已经记成待人工：本地照常取消
+            return;
+        }
+        requireNoTx();
+        BarPayChannel ch = find(txn.getChannel());
+        if (ch == null) {
+            throw exception(PAY_CHANNEL_UNKNOWN);
+        }
+        BarPayChannel.CloseResult r;
+        try {
+            r = ch.close(txn.getTxnNo());
+        } catch (ServiceException e) {
+            // 通道说不清关没关（没回话、通道现在用不了）：本地不取消。原话照报，店员过一会儿再点
+            log.error("[支付通道 {}] 流水 {}（收款 {}）关单没成：{}。本地这一笔没有取消", ch.code(), txn.getId(), txn.getPaymentId(), e.getMessage());
+            throw e;
+        } catch (RuntimeException e) {
+            log.error("[支付通道 {}] 流水 {}（收款 {}）关单出了意外：{}。本地这一笔没有取消", ch.code(), txn.getId(), txn.getPaymentId(),
+                    e.getClass().getSimpleName());
+            throw exception(PAY_CHANNEL_CLOSE_UNKNOWN);
+        }
+        if (r != null && r.status() == BarPayChannel.Status.CLOSED) {
+            markClosed(txn.getId(), null);
+            return;
+        }
+        if (r != null && r.status() == BarPayChannel.Status.SUCCESS) {
+            // 客人其实已经付了：不能取消，转去入账（跟到账通知同一条路）
+            if (r.amount() != null && !r.amount().equals(txn.getAmount())) {
+                note(txn.getId(), "金额不符：通道关单时说已付 " + r.amount() + " 分，本地 " + txn.getAmount() + " 分，没入账");
+                log.error("[支付通道 {}] 流水 {} 关单时通道说已付 {} 分，本地 {} 分，没入账", ch.code(), txn.getId(), r.amount(), txn.getAmount());
+                throw exception(PAY_CHANNEL_AMOUNT_MISMATCH);
+            }
+            settlePaid(ch, txn, r.channelTradeNo(), r.method(), null, null);
+            BarPayChannelTxnDO now = txnMapper.selectById(txn.getId());
+            throw exception(now != null && now.getStatus() == BarPayChannelTxnDO.PAY_PAID
+                    ? PAY_CHANNEL_CANCEL_PAID : PAY_CHANNEL_CANCEL_PAID_STUCK);
+        }
+        // 回了个看不懂的：当没回话
+        log.error("[支付通道 {}] 流水 {}（收款 {}）关单的回话看不懂。本地这一笔没有取消", ch.code(), txn.getId(), txn.getPaymentId());
+        throw exception(PAY_CHANNEL_CLOSE_UNKNOWN);
+    }
+
+    /** 本机测试用的探头接口用：这个支付流水号得是本店的，不是就报"没有这笔通道流水" */
+    public void requireOwnPayNo(String payNo) {
+        BarPayChannelTxnDO txn = payNo == null ? null : txnMapper.selectOne(BarPayChannelTxnDO::getTxnNo, payNo);
+        if (txn == null) {
+            throw exception(PAY_CHANNEL_TXN_NOT_EXISTS);
         }
     }
 
@@ -705,6 +836,10 @@ public class BarPayChannelService implements BarPayChannelHook {
         private String reason;
         /** 现在用的通道，到账通知入口开没开 */
         private boolean notifyOpen;
+        /** 到账通知入口：同一个来源 IP 一分钟最多几次（0 是不限），超了回 429 */
+        private int notifyRatePerMin;
+        /** 到账通知入口：请求体最多多少字节，超了回 413 */
+        private int notifyMaxBytes;
         private List<One> channels;
 
         @Data

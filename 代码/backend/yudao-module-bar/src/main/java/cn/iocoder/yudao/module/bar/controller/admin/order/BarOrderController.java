@@ -312,19 +312,22 @@ public class BarOrderController {
     @Operation(summary = "某个营业日的订单：一行是一次结清或一次反结账，晚的在前。不填日期是今天，最多往前 7 天")
     public CommonResult<List<ClosedOrderRespVO>> closedList(@RequestParam(value = "date", required = false) String date) {
         LocalDate day = orderService.requireRecentDay(date);
-        // 签单没回款的那一条也要列出来（单子要看得到、找得到）。同一天里签了又回了款的：只留回款那一条，免得一张单两行
+        // 签单没回款的那一条也要列出来（单子要看得到、找得到）。同一天里签了又回了款的：只留没被反结账冲掉的正常结清那一条，免得一张单两行
         List<BarOrderSettleDO> records = new ArrayList<>(settleService.listByDatesAll(BarBizDayService.day(day)));
-        Set<Long> countedOrders = records.stream().filter(r -> BarSettleService.isSettle(r) && !Boolean.TRUE.equals(r.getCreditPending()))
+        List<Long> allSettleIds = records.stream().filter(BarSettleService::isSettle).map(BarOrderSettleDO::getId).toList();
+        Set<Long> reversed = settleService.reversed(allSettleIds);
+        Set<Long> countedOrders = records.stream()
+                .filter(r -> BarSettleService.isSettle(r) && !Boolean.TRUE.equals(r.getCreditPending()) && !reversed.contains(r.getId()))
                 .map(BarOrderSettleDO::getOrderId).collect(java.util.stream.Collectors.toSet());
         records.removeIf(r -> Boolean.TRUE.equals(r.getCreditPending()) && countedOrders.contains(r.getOrderId()));
         List<Long> settleIds = records.stream().filter(BarSettleService::isSettle).map(BarOrderSettleDO::getId).toList();
-        // 结清之后退掉的（不管哪天退的），后来被反结账冲掉的
+        // 结清之后退掉的（不管哪天退的）
         Map<Long, Integer> refunded = settleService.refundsAgainst(settleIds);
-        Set<Long> reversed = settleService.reversed(settleIds);
         records.sort(Comparator.comparing(BarOrderSettleDO::getOperatedAt).thenComparing(BarOrderSettleDO::getId).reversed());
         Map<Long, List<Integer>> methods = payService.methodsOf(records.stream().map(BarOrderSettleDO::getOrderId).collect(java.util.stream.Collectors.toSet()));
         Map<Long, Integer> credits = payService.creditOf(records.stream().map(BarOrderSettleDO::getOrderId).collect(java.util.stream.Collectors.toSet()));
         Map<Long, Integer> signed = payService.signedOf(records.stream().filter(r -> Boolean.TRUE.equals(r.getCreditPending())).map(BarOrderSettleDO::getOrderId).collect(java.util.stream.Collectors.toSet()));
+        Map<Long, Integer> voidedCredits = payService.voidedCreditOf(records.stream().map(BarOrderSettleDO::getOrderId).collect(java.util.stream.Collectors.toSet()));
         Map<Long, Integer> reserveKinds = orderService.reserveKinds(records.stream().map(BarOrderSettleDO::getOrderId).collect(java.util.stream.Collectors.toSet()));
         Map<Long, String> names = new HashMap<>();
         return success(records.stream().map(r -> {
@@ -339,17 +342,19 @@ public class BarOrderController {
             vo.setOperatorName(r.getOperatedBy() == null ? null : userName(r.getOperatedBy(), names));
             vo.setClosedAt(r.getOperatedAt());
             vo.setPayAmount(r.getPayAmount());
+            boolean pending = Boolean.TRUE.equals(r.getCreditPending());
             int after = settle ? refunded.getOrDefault(r.getId(), 0) : 0;
+            int voided = settle && pending ? voidedCredits.getOrDefault(r.getOrderId(), 0) : 0;
             vo.setRefundAmount(after);
-            vo.setAmount(settle ? r.getPayAmount() - after : -r.getPayAmount());
+            vo.setVoidedCredit(voided);
+            vo.setAmount(settle ? Math.max(0, r.getPayAmount() - after - voided) : -r.getPayAmount());
             vo.setReopened(settle && reversed.contains(r.getId()));
             vo.setMethods(methods.getOrDefault(r.getOrderId(), List.of()));
             // 签单那一刻记的那一行：credit 是当时签了多少（回没回款都是这个数，这一行的实收 = 应收 − 它）；
-            // 回了款的标上 creditRepaid。回款那天另记的那一行是真收到钱的，credit 是 0
-            boolean pending = Boolean.TRUE.equals(r.getCreditPending());
+            // 真回了款的才标 creditRepaid（原位全退作废了签单的不算已回款）。回款那天另记的那一行是真收到钱的，credit 是 0
             int unpaid = credits.getOrDefault(r.getOrderId(), 0);
             vo.setCredit(!settle ? 0 : pending ? Math.max(unpaid, signed.getOrDefault(r.getOrderId(), 0)) : unpaid);
-            vo.setCreditRepaid(pending && unpaid == 0);
+            vo.setCreditRepaid(pending && unpaid == 0 && voided == 0);
             vo.setReserveKind(reserveKinds.getOrDefault(r.getOrderId(), 0));
             vo.setLines(r.getItems() == null ? List.of() : r.getItems().stream()
                     .filter(i -> i.getKind() == null || i.getKind() != BarOrderItemDO.KIND_IN_SET)
@@ -883,7 +888,9 @@ public class BarOrderController {
         private List<Integer> methods;
         /** 6.2：签单的那一行签了多少，单位：分（不在这一行的实收里）。没有是 0 */
         private Integer credit;
-        /** 6.2：签单的那一行，钱后来回了（或者作废了）。回款那天另有一行 */
+        /** 0.6.9：原位全退冲回时作废掉的签单金额，单位：分。没有是 0 */
+        private Integer voidedCredit;
+        /** 6.2：签单的那一行，钱后来真回了款（作废的不算）。回款那天另有一行 */
         private Boolean creditRepaid;
         /** 6.2：1 预订到店开的单 2 爽约没收定金记成的单（只有钱、没有酒）。普通的是 0 */
         private Integer reserveKind;

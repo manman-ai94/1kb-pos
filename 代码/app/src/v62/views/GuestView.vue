@@ -38,10 +38,10 @@ const cartSum = computed(() => cart.value.sum)
 
 <template>
   <view class="flex-1 flex flex-col overflow-hidden fade-in">
-    <view class="px-5 pt-1 pb-2.5 pr-28">
-      <view class="flex items-center gap-2">
-        <text class="font-serif-bar text-xl text-[#F3F4F8]">{{ state.shopName }}</text>
-        <text class="px-2 py-0.5 rounded-full bg-white/[0.08] font-mono-num text-[10px] text-[#CFD6E6]">{{ state.guestTableId }} 座</text>
+    <view class="px-5 pt-1 pb-2.5 pr-28" style="padding-right:var(--cap-right, 112px)">
+      <view class="flex items-center gap-2" :class="live.on ? 'min-w-0' : ''">
+        <text class="font-serif-bar text-xl text-[#F3F4F8]" :class="live.on ? 'truncate min-w-0' : ''">{{ state.shopName }}</text>
+        <text class="px-2 py-0.5 rounded-full bg-white/[0.08] font-mono-num text-[10px] text-[#CFD6E6]" :class="live.on ? 'shrink-0 whitespace-nowrap' : ''">{{ state.guestTableId }} 座</text>
       </view>
       <view class="flex items-center gap-2 mt-1.5">
         <view @click="openGuestTableBillModal()" class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-center">本桌已点</view>
@@ -116,7 +116,7 @@ const cartSum = computed(() => cart.value.sum)
       </view>
     </scroll-view>
 
-    <view v-if="cartCnt > 0" class="absolute bottom-5 left-5 right-5 z-20 floating-nav rounded-full p-2 pl-4 flex items-center justify-between bump">
+    <view v-if="cartCnt > 0" class="absolute bottom-5 left-5 right-5 z-20 floating-nav rounded-full p-2 pl-4 flex items-center justify-between bump" style="bottom:max(20px, calc(var(--safe-b, 12px) + 8px))">
       <view>
         <text class="font-mono-num text-base font-medium silver-text">{{ fmt(cartSum) }}</text> <text class="text-[10px] text-[#8E93A4] ml-1.5">{{ cartCnt }}杯 · 付款即出酒</text>
       </view>
