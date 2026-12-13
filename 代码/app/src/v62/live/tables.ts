@@ -7,6 +7,27 @@ import { K, METHOD, fail, fen, hhmm, live, md, notYet, ord, yuan } from './share
 import { refreshBoard } from './board'
 import { refreshLockers } from './wake'
 
+const REMARK_KEY = 'bar:orderRemarks:v1'
+function loadOrderRemarks(): Record<string, string> {
+  try {
+    const raw = typeof uni !== 'undefined' && typeof uni.getStorageSync === 'function' ? uni.getStorageSync(REMARK_KEY) : (typeof localStorage !== 'undefined' ? localStorage.getItem(REMARK_KEY) : '')
+    const obj = typeof raw === 'string' && raw ? JSON.parse(raw) : (raw && typeof raw === 'object' ? raw : {})
+    return obj && typeof obj === 'object' ? obj : {}
+  } catch (e) { return {} }
+}
+function saveOrderRemark(orderId: number, text: string) {
+  if (!orderId || !text) return
+  try {
+    const map = loadOrderRemarks()
+    map[String(orderId)] = text
+    const keys = Object.keys(map)
+    if (keys.length > 120) keys.slice(0, keys.length - 120).forEach((k) => { delete map[k] })
+    const s = JSON.stringify(map)
+    if (typeof uni !== 'undefined' && typeof uni.setStorageSync === 'function') uni.setStorageSync(REMARK_KEY, s)
+    else if (typeof localStorage !== 'undefined') localStorage.setItem(REMARK_KEY, s)
+  } catch (e) {}
+}
+
 // ---------- 取数 ----------
 export const PLATFORM: Record<number, string> = { 1: '美团', 2: '抖音' }
 export async function refreshStaff() {
@@ -14,10 +35,24 @@ export async function refreshStaff() {
   K.staffByName = {}
   list.forEach((x) => { K.staffByName[x.name] = x.id })
   state.staffList = list.map((x) => x.name)
+  ;(state as any).staffOptions = list.map((x: any, idx: number) => ({
+    id: x.id,
+    name: x.name,
+    code: x.code ? String(x.code) : String(idx + 1).padStart(3, '0'),
+  }))
 }
+function mdhms(ms?: number | null): string {
+  if (!ms) return ''
+  const d = new Date(ms)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+}
+
 export function itemsOf(detail: any) {
   const out: any[] = []
   for (const b of detail.batches || []) {
+    const bTime = b.orderedAt ? mdhms(b.orderedAt) : ''
+    const bSrc = b.selfOrder ? '扫码 · 点单' : (b.orderedByName ? b.orderedByName + ' / APP · 点单' : 'APP · 点单')
     for (const it of b.items || []) {
       if (it.kind === Api.KIND_IN_SET) continue // 套餐里的一杯：金额 0、只管出品，账单上跟着套餐那一行走
       const left = it.quantity - it.voidQuantity
@@ -25,7 +60,7 @@ export function itemsOf(detail: any) {
       const charged = left - gift
       const isSet = it.kind === Api.KIND_SET
       const setPaid = isSet && (it.couponCount || 0) >= left && left > 0
-      const base = { name: it.productName, spec: isSet ? (PLATFORM[it.grouponPlatform] || '团购') + '券核销' + (setPaid ? ' · 券已核' : '') : [it.specText || '', b.selfOrder ? '客人扫码' : '', it.held ? '待喊出品' : ''].filter(Boolean).join(' · '), state: it.held ? 'held' : 'served', paidOnline: !!it.paidMark || setPaid, isBottle: isBottleProduct(it.productId), isGroupPkg: it.kind === Api.KIND_SET, rushed: !!it.rushedAt, _id: it.id, _pid: it.productId, _batch: b.batchNo }
+      const base = { name: it.productName, spec: isSet ? (PLATFORM[it.grouponPlatform] || '团购') + '券核销' + (setPaid ? ' · 券已核' : '') : [it.specText || '', b.selfOrder ? '客人扫码' : '', it.held ? '待喊出品' : ''].filter(Boolean).join(' · '), state: it.held ? 'held' : 'served', paidOnline: !!it.paidMark || setPaid, isBottle: isBottleProduct(it.productId), isGroupPkg: it.kind === Api.KIND_SET, rushed: !!it.rushedAt, _id: it.id, _pid: it.productId, _batch: b.batchNo, _batchTime: bTime, _batchSrc: bSrc, _selfOrder: !!b.selfOrder }
       if (it.crossFrom) {
         // 邻桌送的：这一桌不用出钱（钱是送的人付的，后端已经收在这张单上了），照原型显示成 ¥0 的赠饮一行
         if (left > 0) out.push({ ...base, uid: 'i' + it.id, qty: left, price: 0, gifted: true, paidOnline: false, isCrossGift: true, giftPaidAmt: yuan(it.unitPrice * left), spec: `来自 ${it.crossFrom}：“${it.crossNote || ''}”` })
@@ -116,13 +151,15 @@ export async function refreshTables(): Promise<void> {
     }
     K.ordersByNo[t.no] = open.map((h) => h.o)
     const o = open[0].o
+    const remarkMap = loadOrderRemarks()
+    const orderRemark = (o as any).remark || remarkMap[String(o.id)] || ''
     return {
       // 搭过台的：低消和已消费按整桌算（已经结清离桌的子单也算），后端算好的
-      ...base, cashCall: open.some((h) => !!(h.o as any).cashCall), minSpend: yuan(o.sitMinSpend != null ? o.sitMinSpend : o.minSpend), deposit: yuan(o.depositAmount), topupAmount: yuan((o as any).topupAmount || 0), linkedTo: o.linkedTableNo || null, status: o.selfOpened && !o.staffId ? 'claim' : o.precheck || open.some((h) => !!(h.o as any).cashCall) ? 'precheck' : 'occupied', guests: o.guests, staff: o.selfOpened && !o.staffId ? '' : !o.staffId ? '自来客' : who(o), openedAt: hhmm(o.openedAt), _openedAtMs: o.openedAt || 0, vipHint: vip(o), _tail: o.customerTail || '', _cname: o.customerName || '',
+      ...base, cashCall: open.some((h) => !!(h.o as any).cashCall), minSpend: yuan(o.sitMinSpend != null ? o.sitMinSpend : o.minSpend), deposit: yuan(o.depositAmount), topupAmount: yuan((o as any).topupAmount || 0), linkedTo: o.linkedTableNo || null, status: o.selfOpened && !o.staffId ? 'claim' : o.precheck || open.some((h) => !!(h.o as any).cashCall) ? 'precheck' : 'occupied', guests: o.guests, staff: o.selfOpened && !o.staffId ? '' : !o.staffId ? '自来客' : who(o), openedAt: hhmm(o.openedAt), _openedAtMs: o.openedAt || 0, vipHint: vip(o), remark: orderRemark, _tail: o.customerTail || '', _cname: o.customerName || '',
       _total: yuan(o.sitSpend != null ? o.sitSpend : open.reduce((s, h) => s + h.o.amount, 0)),
       // 桌台上写的"未结"是单上的酒还差多少；低消补差是结账时才加的，这里先拿掉（照原型）
       // 预订定金也是结账时才抵的（照原型）：后端的已收里有它，这里加回去
-      subBills: open.map((h) => ({ label: h.o.subNo ? `搭台 #${h.o.subNo}` : '主单', partialPaid: Math.max(0, yuan(h.o.paid - markedPaid(h.d) - (h.o.depositAmount || 0))), partialLogs: [], items: [...(h.d ? itemsOf(h.d) : []), ...winesAt(h.o.id)], _live: true, _unpaid: Math.max(0, yuan(h.o.unpaid - (h.o.minDiff || 0) + (h.o.depositAmount || 0))) })),
+      subBills: open.map((h) => ({ label: h.o.subNo ? `搭台 #${h.o.subNo}` : '主单', _orderId: h.o.id, _orderNo5: String((Number(h.o.id) || 0) % 100000).padStart(5, '0'), partialPaid: Math.max(0, yuan(h.o.paid - markedPaid(h.d) - (h.o.depositAmount || 0))), partialLogs: [], items: [...(h.d ? itemsOf(h.d) : []), ...winesAt(h.o.id)], _live: true, _unpaid: Math.max(0, yuan(h.o.unpaid - (h.o.minDiff || 0) + (h.o.depositAmount || 0))) })),
     }
   })
   refreshLive().catch(() => {}) // 顶部任务跟着桌台一起取
@@ -179,14 +216,28 @@ export async function confirmOpenTable(tid: string, goOrder: boolean) {
   if (!t) return
   const skipped: string[] = []
   if (f.includeGift) skipped.push('开台例送')
-  const tail = /^\d{4}$/.test(String(f.tail || '')) ? String(f.tail) : undefined
-  const isWalkIn = f.staff === '自来客'
-  const extra = { staffId: isWalkIn ? undefined : (K.staffByName[f.staff] || undefined), customerTail: tail, customerName: tail && f.matchedLocker ? f.matchedLocker.guest : undefined, minSpend: f.minSpend ? fen(f.minSpend) : undefined }
+  const digits = String(f.phone || f.tail || '').replace(/\D/g, '')
+  const tail = digits.length >= 4 ? digits.slice(-4) : undefined
+  const isWalkIn = !f.staff || f.staff === '自来客'
+  const firstHit = (f.matchedLockers && f.matchedLockers[0]) || f.matchedLocker
+  const cname = String(f.customerName || '').trim() || (tail && firstHit ? String(firstHit.guest || '').trim() : '')
+  const remark = String(f.remark || '').trim()
+  const extra = { staffId: isWalkIn ? undefined : (K.staffByName[f.staff] || undefined), customerTail: tail, customerName: cname || undefined, minSpend: f.minSpend ? fen(f.minSpend) : undefined, remark: remark || undefined }
   live.busy = true
   try {
     const newId = await Api.openTable(t.id, f.guests, extra)
-    // 开台顺手取酒：把熟客存的那瓶标成在这桌饮用中
-    if (f.matchedLocker && f.takeOutLocker && f.matchedLocker._id) await Api.useWineAt(f.matchedLocker._id, newId).then(() => refreshLockers()).catch(fail)
+    if (remark) saveOrderRemark(newId, remark)
+    // 开台顺手取酒：支持单瓶分别取出或一键取出多瓶
+    const slotSet = new Set<string>(Array.isArray(f.takeOutSlots) ? f.takeOutSlots : [])
+    const toTake = (Array.isArray(f.matchedLockers) && f.matchedLockers.length
+      ? f.matchedLockers.filter((l: any) => l && !l.inUseTable && l._id && slotSet.has(String(l._id || l.slot)))
+      : (f.matchedLocker && f.takeOutLocker && f.matchedLocker._id ? [f.matchedLocker] : []))
+    if (toTake.length) {
+      for (const l of toTake) {
+        await Api.useWineAt(l._id, newId).catch(fail)
+      }
+      await refreshLockers().catch(() => {})
+    }
     await refreshTables()
     closeOverlay()
     if (goOrder) { (state as any).activeTableId = tid; state.activeSubBillIdx = 0; state.orderDraft = []; (state as any).subScreen = 'ordering' }
@@ -518,15 +569,16 @@ export async function createReservation(tid: string) {
   if (live.busy) return
   const f: any = state.openForm, t = K.tableByNo[tid]
   if (!t) return
-  const name = String(f.reserveName || '').trim()
-  if (!name) return showToast('请填客人怎么称呼', true)
-  if (!f.reserveTime) return showToast('请选预计几点到店', true)
+  const name = String(f.customerName || f.reserveName || '').trim()
+  if (!name) return showToast('请先填客人名字再预订', true)
+  const arriveTime = f.reserveTime || '21:00'
   const deposit = Math.max(0, Number(f.reserveDeposit) || 0)
+  const isWalkIn = !f.staff || f.staff === '自来客'
   live.busy = true
   try {
     const date = f.reserveDate && f.reserveDate >= todayStr() ? f.reserveDate : todayStr()
     const tonight = date === todayStr()
-    await Api.createReservation({ tableId: t.id, name, guests: f.guests, arriveTime: f.reserveTime, reserveDate: date, deposit: fen(deposit), method: deposit > 0 ? (f.reserveMethod === 'ali' ? 2 : 1) : undefined, staffId: K.staffByName[f.staff] || undefined, minSpend: f.minSpend ? fen(f.minSpend) : undefined, requestId: reserveRid.get() })
+    await Api.createReservation({ tableId: t.id, name, guests: f.guests, arriveTime, reserveDate: date, deposit: fen(deposit), method: deposit > 0 ? (f.reserveMethod === 'ali' ? 2 : 1) : undefined, staffId: isWalkIn ? undefined : (K.staffByName[f.staff] || undefined), minSpend: f.minSpend ? fen(f.minSpend) : undefined, requestId: reserveRid.get() })
     reserveRid.done()
     await refreshTables()
     closeOverlay()

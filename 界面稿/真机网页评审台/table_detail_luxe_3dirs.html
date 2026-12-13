@@ -1,0 +1,688 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>1Kb 桌台详情 · 同源高奢暗房配色 3 版并排挑选</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-font-smoothing: antialiased; }
+  html, body {
+    background: #07070B;
+    color: #F4F6FA;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei", sans-serif;
+    min-height: 100vh;
+  }
+  .num { font-family: "Outfit", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; font-variant-numeric: tabular-nums; }
+
+  .page-head {
+    max-width: 1320px; margin: 0 auto; padding: 24px 28px 18px;
+    display: flex; align-items: flex-end; justify-content: space-between; gap: 20px;
+    border-bottom: 0.5px solid rgba(255,255,255,0.08);
+  }
+  .page-head h1 { font-size: 20px; font-weight: 600; color: #FFFFFF; }
+  .page-head h1 span { color: #FF4D6D; }
+  .page-head p { font-size: 12.5px; color: #8F97AB; margin-top: 6px; line-height: 1.5; }
+  .head-badge {
+    font-size: 11px; color: #CFD6E6; background: rgba(255,255,255,0.06);
+    border: 0.5px solid rgba(255,255,255,0.12); padding: 6px 12px; border-radius: 999px; white-space: nowrap;
+  }
+
+  .board {
+    max-width: 1320px; margin: 0 auto; padding: 24px 28px 44px;
+    display: grid; grid-template-columns: repeat(3, 393px); justify-content: space-between; gap: 28px;
+  }
+  .col-wrap { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  .col-meta {
+    width: 393px; height: 134px; background: #101016;
+    border: 0.5px solid rgba(255,255,255,0.09); border-radius: 14px; padding: 13px 15px;
+  }
+  .col-meta-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .col-tag {
+    font-size: 11px; font-weight: 600; color: #FFFFFF;
+    background: linear-gradient(135deg, #C4253D, #8C1327); padding: 2.5px 9px; border-radius: 999px;
+  }
+  .col-tag.alt { background: rgba(255,255,255,0.1); color: #E5EBF7; }
+  .col-title { font-size: 14.5px; font-weight: 600; color: #F4F6FA; margin-top: 7px; }
+  .col-desc { font-size: 11.5px; color: #959DB2; margin-top: 4px; line-height: 1.55; }
+
+  /* 393x852 Phone Shell - 复刻 1Kb 暗房绯红柔雾底色 */
+  .phone {
+    width: 393px; height: 852px; border-radius: 44px;
+    background:
+      radial-gradient(280px 240px at 86% 6%, rgba(196, 37, 61, 0.22) 0%, transparent 72%),
+      radial-gradient(260px 260px at 14% 88%, rgba(140, 19, 39, 0.16) 0%, transparent 70%),
+      #060609;
+    border: 1px solid rgba(255,255,255,0.13);
+    box-shadow: 0 28px 70px rgba(0,0,0,0.75);
+    position: relative; overflow: hidden; display: flex; flex-direction: column;
+  }
+  .ios-status {
+    height: 44px; padding: 12px 24px 0;
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 13px; font-weight: 600; color: rgba(255,255,255,0.88);
+    position: relative; z-index: 3;
+  }
+  .island {
+    width: 92px; height: 24px; border-radius: 99px;
+    background: #000; position: absolute; left: 50%; top: 10px; transform: translateX(-50%);
+  }
+
+  .sheet {
+    flex: 1;
+    background:
+      radial-gradient(300px 180px at 85% 0%, rgba(196, 37, 61, 0.13) 0%, transparent 68%),
+      radial-gradient(260px 220px at 10% 100%, rgba(196, 37, 61, 0.08) 0%, transparent 65%),
+      linear-gradient(180deg, rgba(16, 16, 22, 0.96) 0%, rgba(8, 8, 12, 0.99) 100%);
+    border-top: 0.5px solid rgba(255,255,255,0.14);
+    border-radius: 28px 28px 0 0;
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .grabber {
+    width: 34px; height: 3.5px; border-radius: 99px;
+    background: rgba(255,255,255,0.16); margin: 9px auto 7px; flex-shrink: 0;
+  }
+  .close-x {
+    width: 28px; height: 28px; border-radius: 50%;
+    background: rgba(255,255,255,0.05); border: 0.5px solid rgba(255,255,255,0.11);
+    color: #9DA5B8; font-size: 11.5px; display: grid; place-items: center; flex-shrink: 0; cursor: pointer;
+  }
+  .top-row {
+    padding: 0 18px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .tid { font-size: 22px; font-weight: 600; color: #FFFFFF; letter-spacing: -0.02em; }
+  .top-pills { display: flex; align-items: center; gap: 6px; }
+  .tpill {
+    height: 27px; padding: 0 10px; border-radius: 99px;
+    background: rgba(255,255,255,0.045); border: 0.5px solid rgba(255,255,255,0.12);
+    color: #DCE2EE; font-size: 11px; display: flex; align-items: center; justify-content: center;
+  }
+
+  .meta-line {
+    padding: 8px 18px 9px;
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 10.5px; color: #7C8499;
+    border-bottom: 0.5px solid rgba(255,255,255,0.06);
+  }
+  .meta-line .vip { color: #CFD6E6; }
+
+  .chk {
+    width: 15px; height: 15px; border-radius: 50%;
+    border: 1px solid rgba(207,214,230,0.3);
+    display: grid; place-items: center; font-size: 9px; color: transparent; flex-shrink: 0;
+  }
+  .chk.on { background: #F0F3FA; border-color: #F0F3FA; color: #09090D; font-weight: 700; }
+
+  .dot { width: 5.5px; height: 5.5px; border-radius: 50%; flex-shrink: 0; }
+  .dot-r { background: #FF4D6D; box-shadow: 0 0 6px rgba(255,77,109,0.75); }
+  .dot-b { background: #5C9BFF; box-shadow: 0 0 6px rgba(92,155,255,0.75); }
+  .dot-g { background: #F0B44C; box-shadow: 0 0 6px rgba(240,180,76,0.75); }
+  .dot-p { background: #F06ECA; box-shadow: 0 0 8px rgba(240,110,202,0.85); }
+
+  /* 通用订单区 - 复刻 v6.11 结账页纯黑曜石毛玻璃卡 */
+  .olist {
+    flex: 1; overflow-y: auto; padding: 10px 16px; display: flex; flex-direction: column; gap: 8px;
+  }
+  .olist::-webkit-scrollbar { display: none; }
+  .ocard {
+    border-radius: 14px;
+    background: rgba(255,255,255,0.028);
+    border: 0.5px solid rgba(255,255,255,0.085);
+    overflow: hidden;
+  }
+  .ocard.post {
+    background: linear-gradient(168deg, rgba(48,118,245,0.09) 0%, rgba(14,16,24,0.86) 65%);
+    border-color: rgba(92,155,255,0.3);
+  }
+  .ocard.unpaid {
+    background: linear-gradient(168deg, rgba(224,42,74,0.1) 0%, rgba(18,12,16,0.86) 65%);
+    border-color: rgba(255,92,122,0.32);
+  }
+  .ohead {
+    padding: 6px 12px; display: flex; justify-content: space-between;
+    font-size: 10px; color: #6E768A; border-bottom: 0.5px solid rgba(255,255,255,0.05);
+  }
+  .orow {
+    padding: 8.5px 12px; display: grid; grid-template-columns: 20px 1fr auto auto; align-items: center; gap: 6px;
+  }
+  .orow + .orow { border-top: 0.5px solid rgba(255,255,255,0.04); }
+  .oname { font-size: 13px; font-weight: 500; color: #F5F7FC; }
+  .oqty { font-size: 11px; color: #7C8499; padding-right: 4px; }
+  .oprice { font-size: 13px; font-weight: 500; color: #F5F7FC; text-align: right; min-width: 54px; }
+  .ofoot {
+    padding: 6.5px 12px; background: rgba(0,0,0,0.22);
+    border-top: 0.5px solid rgba(255,255,255,0.05);
+    display: flex; align-items: center; justify-content: space-between; font-size: 10.5px; color: #7C8499;
+  }
+  .ostaff { color: #CFD6E6; font-weight: 500; }
+  .opay-pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 2.5px 9px; border-radius: 99px; font-size: 11px; font-weight: 600;
+  }
+  .opay-pill.b { background: rgba(92,155,255,0.14); border: 0.5px solid rgba(92,155,255,0.4); color: #9FC5FF; }
+  .opay-pill.r { background: rgba(224,42,74,0.16); border: 0.5px solid rgba(255,92,122,0.45); color: #FF9EB0; }
+  .opay-done { display: inline-flex; align-items: center; gap: 5px; color: #959DB2; font-size: 11px; }
+  .opay-done b { color: #E5EBF7; font-weight: 500; }
+
+  /* 统一 v6.11 高奢圆胶囊底部坞（彻底去方角杂盒） */
+  .dock {
+    padding: 10px 16px 20px;
+    background: linear-gradient(180deg, rgba(10,10,14,0.92) 0%, #07070B 100%);
+    border-top: 0.5px solid rgba(255,255,255,0.08);
+    display: flex; flex-direction: column; gap: 7px; flex-shrink: 0;
+  }
+  .dock-prim { display: grid; grid-template-columns: 1fr 1.85fr; gap: 8px; }
+  .btn-ghost {
+    height: 41px; border-radius: 999px;
+    background: rgba(255,255,255,0.045); border: 0.5px solid rgba(255,255,255,0.14);
+    color: #F4F6FA; font-size: 13px; font-weight: 500;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .btn-red {
+    height: 41px; border-radius: 999px;
+    background: linear-gradient(135deg, #D92644 0%, #921228 100%);
+    color: #FFFFFF; font-size: 13.5px; font-weight: 600;
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 8px 22px rgba(204, 34, 62, 0.34), inset 0 1px 0 rgba(255,255,255,0.22);
+  }
+  .dock-r2 { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+  .dock-r4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .cap-pill {
+    height: 32px; border-radius: 999px;
+    background: rgba(255,255,255,0.035); border: 0.5px solid rgba(255,255,255,0.11);
+    color: #D2D9E8; font-size: 11px; font-weight: 400;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .cap-pill.void {
+    color: #FF8DA3; border-color: rgba(255,92,122,0.34); background: rgba(196,37,61,0.1);
+  }
+  .cap-pill.swap {
+    color: #F4F6FA; border-color: rgba(229,235,247,0.24); background: rgba(255,255,255,0.065);
+  }
+
+  /* =========================================================
+     版本 ①（推荐）：100% 复刻桌台页「顶檐光带黑曜石卡」
+     消费=T1红顶光 / 充值=B1金黄顶光 / 赠送=A3烟玫发光顶光
+     ========================================================= */
+  .v1-cards {
+    padding: 11px 18px 2px;
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+  }
+  .v1-c {
+    border-radius: 13px; padding: 8px 9px 9px;
+    display: flex; flex-direction: column; gap: 2px; position: relative;
+    transition: all 0.2s;
+  }
+  .v1-c .k { font-size: 10px; display: flex; align-items: center; gap: 4.5px; color: rgba(244,246,250,0.75); }
+  .v1-c .v { font-size: 14px; font-weight: 600; color: #FFFFFF; letter-spacing: -0.02em; margin-top: 1px; }
+
+  /* 100% 同源 k63-tbl-paid (红) */
+  .v1-red {
+    background: linear-gradient(160deg, rgba(224, 42, 74, 0.34) 0%, rgba(22, 9, 14, 0.96) 74%);
+    border: 0.5px solid rgba(255, 92, 122, 0.58);
+    box-shadow: inset 0 2px 0 #FF4D6D, 0 8px 20px rgba(210, 36, 68, 0.24);
+  }
+  /* 100% 同源 k63-tbl-opened (金黄) */
+  .v1-gold {
+    background: linear-gradient(165deg, rgba(240, 180, 76, 0.24) 0%, rgba(22, 16, 9, 0.96) 74%);
+    border: 0.5px solid rgba(247, 202, 116, 0.42);
+    box-shadow: inset 0 2px 0 #F0B44C, 0 6px 16px rgba(218, 156, 52, 0.14);
+  }
+  /* 100% 同源 k63-tbl-group (烟玫发光) */
+  .v1-glow {
+    background: linear-gradient(165deg, rgba(232, 86, 188, 0.26) 0%, rgba(22, 10, 20, 0.96) 74%);
+    border: 0.5px solid rgba(242, 118, 206, 0.48);
+    box-shadow: inset 0 2px 0 #F06ECA, 0 0 18px rgba(236, 92, 194, 0.28);
+  }
+  .v1-top-gift {
+    border-color: rgba(242,118,206,0.52); color: #FFD6F2;
+    background: linear-gradient(160deg, rgba(232,86,188,0.22), rgba(22,10,20,0.9));
+    box-shadow: 0 0 12px rgba(236,92,194,0.28);
+  }
+
+  /* =========================================================
+     版本 ②：黑曜石极简光丝卡（只留顶部一条流光灯丝，卡片纯黑最耐看）
+     ========================================================= */
+  .v2-cards {
+    padding: 11px 18px 2px;
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+  }
+  .v2-c {
+    border-radius: 13px; padding: 9px 10px;
+    background: rgba(255,255,255,0.03);
+    border: 0.5px solid rgba(255,255,255,0.09);
+    display: flex; flex-direction: column; gap: 3px; position: relative; overflow: hidden;
+  }
+  .v2-c::before {
+    content: ""; position: absolute; left: 14%; right: 14%; top: 0; height: 2px; border-radius: 0 0 4px 4px;
+  }
+  .v2-c .k { font-size: 10px; color: #8F97AB; display: flex; align-items: center; gap: 5px; }
+  .v2-c .v { font-size: 14px; font-weight: 600; color: #F4F6FA; letter-spacing: -0.02em; }
+  .v2-c.red {
+    border-color: rgba(255,77,109,0.42);
+    background: linear-gradient(180deg, rgba(255,77,109,0.14) 0%, rgba(14,14,19,0.92) 70%);
+    box-shadow: 0 6px 18px rgba(255,77,109,0.14);
+  }
+  .v2-c.red::before { background: #FF4D6D; box-shadow: 0 0 10px #FF4D6D; }
+  .v2-c.gold::before { background: #F0B44C; box-shadow: 0 0 10px #F0B44C; opacity: 0.85; }
+  .v2-c.gold .v { color: #F5DCAA; }
+  .v2-c.glow {
+    border-color: rgba(214,228,255,0.34);
+    background: linear-gradient(180deg, rgba(186,156,255,0.14) 0%, rgba(14,14,22,0.92) 72%);
+    box-shadow: 0 0 16px rgba(176,136,255,0.22);
+  }
+  .v2-c.glow::before { background: linear-gradient(90deg, #8CBAFF, #E6D8FF, #F06ECA); box-shadow: 0 0 12px rgba(200,170,255,0.95); }
+  .v2-c.glow .v { color: #FFFFFF; text-shadow: 0 0 10px rgba(208,184,255,0.65); }
+  .v2-top-gift {
+    border-color: rgba(196,170,255,0.48); color: #F0E6FF;
+    background: rgba(176,136,255,0.12);
+    box-shadow: 0 0 12px rgba(176,136,255,0.3);
+  }
+
+  /* =========================================================
+     版本 ③：高定发光玻璃胶囊（苹果白底选中 + 3 色呼吸灯发光点）
+     最呼应 v6.11 结账页 + 顶排发光点
+     ========================================================= */
+  .v3-cards {
+    padding: 11px 18px 2px;
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+  }
+  .v3-c {
+    border-radius: 14px; padding: 8.5px 10px;
+    display: flex; flex-direction: column; align-items: center; gap: 2px;
+    position: relative;
+  }
+  .v3-c .k { font-size: 10px; display: flex; align-items: center; gap: 5px; }
+  .v3-c .v { font-size: 13.5px; font-weight: 600; letter-spacing: -0.015em; }
+  /* 消费：绯红流光边 + 深酒红玻璃 */
+  .v3-red {
+    background: radial-gradient(120% 100% at 50% 0%, rgba(235,52,84,0.34) 0%, rgba(20,10,14,0.95) 75%);
+    border: 1px solid rgba(255,86,116,0.62);
+    box-shadow: 0 0 16px rgba(224,42,74,0.3), inset 0 1px 0 rgba(255,160,178,0.38);
+    color: #FFFFFF;
+  }
+  /* 充值：琥珀金流光边 + 暗香槟玻璃 */
+  .v3-gold {
+    background: radial-gradient(120% 100% at 50% 0%, rgba(240,180,76,0.24) 0%, rgba(20,16,10,0.95) 75%);
+    border: 0.5px solid rgba(244,196,108,0.48);
+    box-shadow: 0 0 14px rgba(240,180,76,0.18), inset 0 1px 0 rgba(255,228,170,0.32);
+    color: #F7DFAC;
+  }
+  /* 赠送：极光流光环（双色冰蓝→星云紫粉发光边，像黑卡呼吸灯） */
+  .v3-glow {
+    background:
+      linear-gradient(160deg, rgba(164,132,255,0.24) 0%, rgba(16,13,26,0.96) 72%);
+    border: 0.8px solid rgba(208,176,255,0.62);
+    box-shadow: 0 0 18px rgba(176,136,255,0.38), inset 0 1px 0 rgba(240,228,255,0.5);
+    color: #F6EEFF;
+    text-shadow: 0 0 8px rgba(212,188,255,0.55);
+  }
+  .v3-top-gift {
+    border-color: rgba(208,176,255,0.58); color: #F5ECFF;
+    background: linear-gradient(135deg, rgba(164,132,255,0.24), rgba(232,112,216,0.14));
+    box-shadow: 0 0 14px rgba(176,136,255,0.42), inset 0 0.5px 0 rgba(255,255,255,0.4);
+  }
+</style>
+</head>
+<body>
+  <header class="page-head">
+    <div>
+      <h1>1Kb 桌台详情 · <span>同源高奢暗房配色 3 版</span> 并排挑选</h1>
+      <p>彻底对齐咱们桌台页（T1 红 / B1 金黄 / A3 烟玫）与结账页的高定视觉基因：暗房绯红柔雾底 + 顶檐流光灯带 + 全圆胶囊底栏，告别生硬色块与方盒子</p>
+    </div>
+    <div class="head-badge">100% 同源 1Kb 视觉体系 · 393×852</div>
+  </header>
+
+  <main class="board">
+    <!-- ==================== 版本 ①（推荐）：100% 桌台页同源顶光黑曜石卡 ==================== -->
+    <section class="col-wrap">
+      <div class="col-meta">
+        <div class="col-meta-top">
+          <span class="col-tag">最推荐 · 版本 ①</span>
+          <span class="num" style="font-size:10.5px;color:#6E768A;">393×852</span>
+        </div>
+        <div class="col-title">100% 桌台同源顶光卡（T1红 · B1金 · A3烟玫）</div>
+        <div class="col-desc">去掉外层死黑框槽，直接沿用你最认可的桌台卡「2px 顶檐光带 + 向下漫射黑曜石渐变」：消费=T1绯红、充值=B1琥珀金、赠送=A3烟玫发光晕；底栏统一纯圆胶囊。</div>
+      </div>
+
+      <div class="phone">
+        <div class="ios-status num"><span>23:18</span><div class="island"></div><span style="font-size:11px;">5G ▮</span></div>
+        <div class="sheet">
+          <div class="grabber"></div>
+          <div class="top-row">
+            <span class="tid num">A1</span>
+            <div class="top-pills">
+              <span class="tpill v1-top-gift">赠送</span>
+              <span class="tpill">转台</span>
+              <span class="tpill">拼台</span>
+              <span class="tpill">并台</span>
+              <div class="close-x">✕</div>
+            </div>
+          </div>
+
+          <div class="v1-cards num">
+            <div class="v1-c v1-red">
+              <div class="k"><span class="dot dot-r"></span>消费</div>
+              <div class="v">¥1,416</div>
+            </div>
+            <div class="v1-c v1-gold">
+              <div class="k"><span class="dot dot-g"></span>充值</div>
+              <div class="v">¥5,000</div>
+            </div>
+            <div class="v1-c v1-glow">
+              <div class="k"><span class="dot dot-p"></span>赠送</div>
+              <div class="v">¥188</div>
+            </div>
+          </div>
+
+          <div class="meta-line num">
+            <span>阿杰 · 低消已达 · 21:35开</span>
+            <span class="vip">林先生</span>
+          </div>
+
+          <div class="olist">
+            <div class="ocard post">
+              <div class="ohead num"><span>12-13 21:35:00</span><span>单号 23426</span></div>
+              <div class="orow">
+                <div class="chk on">✓</div>
+                <div class="oname">麦卡伦 12 年双桶</div>
+                <div class="oqty num">瓶*1</div>
+                <div class="oprice num">¥1,280.00</div>
+              </div>
+              <div class="orow">
+                <div class="chk"></div>
+                <div class="oname">黑松露薯条</div>
+                <div class="oqty num">杯*1</div>
+                <div class="oprice num">¥48.00</div>
+              </div>
+              <div class="ofoot">
+                <span>服务员 <span class="ostaff">阿杰</span> ›</span>
+                <span class="opay-pill b num"><span class="dot dot-b"></span>后结 ¥1,328.00 ›</span>
+              </div>
+            </div>
+
+            <div class="ocard unpaid">
+              <div class="ohead num"><span>12-13 21:42:10</span><span>单号 23428</span></div>
+              <div class="orow">
+                <div class="chk"></div>
+                <div class="oname">双人微醺特调套餐</div>
+                <div class="oqty num">套*1</div>
+                <div class="oprice num">¥128.00</div>
+              </div>
+              <div class="ofoot">
+                <span>服务员 <span class="ostaff">阿杰</span> ›</span>
+                <span class="opay-pill r num"><span class="dot dot-r"></span>未结 ¥128.00 ›</span>
+              </div>
+            </div>
+
+            <div class="ocard">
+              <div class="ohead num"><span>12-13 21:35:00</span><span>单号 23427</span></div>
+              <div class="orow">
+                <div class="chk"></div>
+                <div class="oname">桂花尼格罗尼</div>
+                <div class="oqty num">杯*1</div>
+                <div class="oprice num">¥88.00</div>
+              </div>
+              <div class="ofoot">
+                <span>服务员 <span class="ostaff">阿杰</span> ›</span>
+                <span class="opay-done num"><span class="dot dot-r"></span>微信已付 <b>¥88.00</b></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="dock">
+            <div class="dock-prim">
+              <div class="btn-ghost">点单</div>
+              <div class="btn-red num">待支付 ¥1,456</div>
+            </div>
+            <div class="dock-r2">
+              <div class="cap-pill void">退品 (1)</div>
+              <div class="cap-pill swap">换品 (1)</div>
+            </div>
+            <div class="dock-r4">
+              <div class="cap-pill">团购核销</div>
+              <div class="cap-pill">充值</div>
+              <div class="cap-pill">存酒</div>
+              <div class="cap-pill">取酒</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 版本 ②：黑曜石极简光丝卡（只亮顶部细灯丝） ==================== -->
+    <section class="col-wrap">
+      <div class="col-meta">
+        <div class="col-meta-top">
+          <span class="col-tag alt">版本 ②</span>
+          <span class="num" style="font-size:10.5px;color:#6E768A;">393×852</span>
+        </div>
+        <div class="col-title">黑曜石极简光丝卡 · 暗房最克制</div>
+        <div class="col-desc">三张卡保持纯黑曜石底面，只在正上方嵌一条 2px 发光灯丝（红光丝 / 金黄光丝 / 极光渐变光丝），既清晰分色又零色彩打架，最像劳力士与高端鸡尾酒吧菜单。</div>
+      </div>
+
+      <div class="phone">
+        <div class="ios-status num"><span>23:18</span><div class="island"></div><span style="font-size:11px;">5G ▮</span></div>
+        <div class="sheet">
+          <div class="grabber"></div>
+          <div class="top-row">
+            <span class="tid num">A1</span>
+            <div class="top-pills">
+              <span class="tpill v2-top-gift">赠送</span>
+              <span class="tpill">转台</span>
+              <span class="tpill">拼台</span>
+              <span class="tpill">并台</span>
+              <div class="close-x">✕</div>
+            </div>
+          </div>
+
+          <div class="v2-cards num">
+            <div class="v2-c red">
+              <div class="k"><span class="dot dot-r"></span>消费</div>
+              <div class="v">¥1,416</div>
+            </div>
+            <div class="v2-c gold">
+              <div class="k"><span class="dot dot-g"></span>充值</div>
+              <div class="v">¥5,000</div>
+            </div>
+            <div class="v2-c glow">
+              <div class="k"><span class="dot" style="background:#D9C2FF;box-shadow:0 0 8px #D9C2FF;"></span>赠送</div>
+              <div class="v">¥188</div>
+            </div>
+          </div>
+
+          <div class="meta-line num">
+            <span>阿杰 · 低消已达 · 21:35开</span>
+            <span class="vip">林先生</span>
+          </div>
+
+          <div class="olist">
+            <div class="ocard post">
+              <div class="ohead num"><span>12-13 21:35:00</span><span>单号 23426</span></div>
+              <div class="orow">
+                <div class="chk on">✓</div>
+                <div class="oname">麦卡伦 12 年双桶</div>
+                <div class="oqty num">瓶*1</div>
+                <div class="oprice num">¥1,280.00</div>
+              </div>
+              <div class="orow">
+                <div class="chk"></div>
+                <div class="oname">黑松露薯条</div>
+                <div class="oqty num">杯*1</div>
+                <div class="oprice num">¥48.00</div>
+              </div>
+              <div class="ofoot">
+                <span>服务员 <span class="ostaff">阿杰</span> ›</span>
+                <span class="opay-pill b num"><span class="dot dot-b"></span>后结 ¥1,328.00 ›</span>
+              </div>
+            </div>
+
+            <div class="ocard unpaid">
+              <div class="ohead num"><span>12-13 21:42:10</span><span>单号 23428</span></div>
+              <div class="orow">
+                <div class="chk"></div>
+                <div class="oname">双人微醺特调套餐</div>
+                <div class="oqty num">套*1</div>
+                <div class="oprice num">¥128.00</div>
+              </div>
+              <div class="ofoot">
+                <span>服务员 <span class="ostaff">阿杰</span> ›</span>
+                <span class="opay-pill r num"><span class="dot dot-r"></span>未结 ¥128.00 ›</span>
+              </div>
+            </div>
+
+            <div class="ocard">
+              <div class="ohead num"><span>12-13 21:35:00</span><span>单号 23427</span></div>
+              <div class="orow">
+                <div class="chk"></div>
+                <div class="oname">桂花尼格罗尼</div>
+                <div class="oqty num">杯*1</div>
+                <div class="oprice num">¥88.00</div>
+              </div>
+              <div class="ofoot">
+                <span>服务员 <span class="ostaff">阿杰</span> ›</span>
+                <span class="opay-done num"><span class="dot dot-r"></span>微信已付 <b>¥88.00</b></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="dock">
+            <div class="dock-prim">
+              <div class="btn-ghost">点单</div>
+              <div class="btn-red num">待支付 ¥1,456</div>
+            </div>
+            <div class="dock-r2">
+              <div class="cap-pill void">退品 (1)</div>
+              <div class="cap-pill swap">换品 (1)</div>
+            </div>
+            <div class="dock-r4">
+              <div class="cap-pill">团购核销</div>
+              <div class="cap-pill">充值</div>
+              <div class="cap-pill">存酒</div>
+              <div class="cap-pill">取酒</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 版本 ③：流光星云暗玻卡（顶部中央聚光 + 星云紫发光） ==================== -->
+    <section class="col-wrap">
+      <div class="col-meta">
+        <div class="col-meta-top">
+          <span class="col-tag alt">版本 ③</span>
+          <span class="num" style="font-size:10.5px;color:#6E768A;">393×852</span>
+        </div>
+        <div class="col-title">暗夜聚光玻璃卡 · 赠送星云呼吸光</div>
+        <div class="col-desc">顶部中央点光源向下散射（消费绯红聚光 / 充值香槟金聚光 / 赠送星云淡紫流光外晕），居中对齐数字更像实体黑金卡芯片，氛围感最强。</div>
+      </div>
+
+      <div class="phone">
+        <div class="ios-status num"><span>23:18</span><div class="island"></div><span style="font-size:11px;">5G ▮</span></div>
+        <div class="sheet">
+          <div class="grabber"></div>
+          <div class="top-row">
+            <span class="tid num">A1</span>
+            <div class="top-pills">
+              <span class="tpill v3-top-gift">赠送</span>
+              <span class="tpill">转台</span>
+              <span class="tpill">拼台</span>
+              <span class="tpill">并台</span>
+              <div class="close-x">✕</div>
+            </div>
+          </div>
+
+          <div class="v3-cards num">
+            <div class="v3-c v3-red">
+              <div class="k"><span class="dot dot-r"></span>消费</div>
+              <div class="v">¥1,416</div>
+            </div>
+            <div class="v3-c v3-gold">
+              <div class="k"><span class="dot dot-g"></span>充值</div>
+              <div class="v">¥5,000</div>
+            </div>
+            <div class="v3-c v3-glow">
+              <div class="k"><span class="dot" style="background:#D8B8FF;box-shadow:0 0 9px #D8B8FF;"></span>赠送</div>
+              <div class="v">¥188</div>
+            </div>
+          </div>
+
+          <div class="meta-line num">
+            <span>阿杰 · 低消已达 · 21:35开</span>
+            <span class="vip">林先生</span>
+          </div>
+
+          <div class="olist">
+            <div class="ocard post">
+              <div class="ohead num"><span>12-13 21:35:00</span><span>单号 23426</span></div>
+              <div class="orow">
+                <div class="chk on">✓</div>
+                <div class="oname">麦卡伦 12 年双桶</div>
+                <div class="oqty num">瓶*1</div>
+                <div class="oprice num">¥1,280.00</div>
+              </div>
+              <div class="orow">
+                <div class="chk"></div>
+                <div class="oname">黑松露薯条</div>
+                <div class="oqty num">杯*1</div>
+                <div class="oprice num">¥48.00</div>
+              </div>
+              <div class="ofoot">
+                <span>服务员 <span class="ostaff">阿杰</span> ›</span>
+                <span class="opay-pill b num"><span class="dot dot-b"></span>后结 ¥1,328.00 ›</span>
+              </div>
+            </div>
+
+            <div class="ocard unpaid">
+              <div class="ohead num"><span>12-13 21:42:10</span><span>单号 23428</span></div>
+              <div class="orow">
+                <div class="chk"></div>
+                <div class="oname">双人微醺特调套餐</div>
+                <div class="oqty num">套*1</div>
+                <div class="oprice num">¥128.00</div>
+              </div>
+              <div class="ofoot">
+                <span>服务员 <span class="ostaff">阿杰</span> ›</span>
+                <span class="opay-pill r num"><span class="dot dot-r"></span>未结 ¥128.00 ›</span>
+              </div>
+            </div>
+
+            <div class="ocard">
+              <div class="ohead num"><span>12-13 21:35:00</span><span>单号 23427</span></div>
+              <div class="orow">
+                <div class="chk"></div>
+                <div class="oname">桂花尼格罗尼</div>
+                <div class="oqty num">杯*1</div>
+                <div class="oprice num">¥88.00</div>
+              </div>
+              <div class="ofoot">
+                <span>服务员 <span class="ostaff">阿杰</span> ›</span>
+                <span class="opay-done num"><span class="dot dot-r"></span>微信已付 <b>¥88.00</b></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="dock">
+            <div class="dock-prim">
+              <div class="btn-ghost">点单</div>
+              <div class="btn-red num">待支付 ¥1,456</div>
+            </div>
+            <div class="dock-r2">
+              <div class="cap-pill void">退品 (1)</div>
+              <div class="cap-pill swap">换品 (1)</div>
+            </div>
+            <div class="dock-r4">
+              <div class="cap-pill">团购核销</div>
+              <div class="cap-pill">充值</div>
+              <div class="cap-pill">存酒</div>
+              <div class="cap-pill">取酒</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

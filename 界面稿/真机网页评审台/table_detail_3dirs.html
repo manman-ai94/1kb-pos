@@ -1,0 +1,616 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>1Kb 已开台桌台详情 · 融合参考图批次卡 3 版对比</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-font-smoothing: antialiased; }
+  html, body {
+    background: #09090D;
+    color: #F4F6FA;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei", sans-serif;
+    min-height: 100vh;
+  }
+  .num { font-family: "Outfit", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; font-variant-numeric: tabular-nums; }
+
+  .page-head {
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 24px 28px 18px;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 20px;
+    border-bottom: 0.5px solid rgba(255,255,255,0.08);
+  }
+  .page-head h1 { font-size: 20px; font-weight: 600; color: #FFFFFF; }
+  .page-head h1 span { color: #FF4D6D; }
+  .page-head p { font-size: 12.5px; color: #8F97AB; margin-top: 6px; line-height: 1.5; }
+  .head-badge {
+    font-size: 11px; color: #CFD6E6;
+    background: rgba(255,255,255,0.06);
+    border: 0.5px solid rgba(255,255,255,0.12);
+    padding: 6px 12px; border-radius: 999px; white-space: nowrap;
+  }
+
+  .board {
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 24px 28px 44px;
+    display: grid;
+    grid-template-columns: repeat(3, 393px);
+    justify-content: space-between;
+    gap: 28px;
+  }
+  .col-wrap { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  .col-meta {
+    width: 393px;
+    min-height: 122px;
+    background: #111218;
+    border: 0.5px solid rgba(255,255,255,0.09);
+    border-radius: 14px;
+    padding: 13px 15px;
+  }
+  .col-meta-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .col-tag {
+    font-size: 11px; font-weight: 600; color: #FFFFFF;
+    background: linear-gradient(135deg, #C4253D, #8C1327);
+    padding: 2.5px 9px; border-radius: 999px;
+  }
+  .col-tag.alt { background: rgba(255,255,255,0.1); color: #E5EBF7; }
+  .col-title { font-size: 14.5px; font-weight: 600; color: #F4F6FA; margin-top: 7px; }
+  .col-desc { font-size: 11.5px; color: #959DB2; margin-top: 4px; line-height: 1.55; }
+
+  /* 393x852 Phone Shell */
+  .phone {
+    width: 393px;
+    height: 852px;
+    border-radius: 44px;
+    background: #060609;
+    border: 1px solid rgba(255,255,255,0.13);
+    box-shadow: 0 24px 64px rgba(0,0,0,0.68);
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .bg-floor {
+    position: absolute; inset: 0; padding: 50px 14px 20px;
+    background: radial-gradient(280px 180px at 50% 0%, rgba(196, 37, 61, 0.2), transparent 72%), #060609;
+    opacity: 0.4; filter: blur(2.5px); pointer-events: none;
+  }
+  .bg-grid { margin-top: 38px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; }
+  .bg-c { height: 152px; border-radius: 15px; border: 0.5px solid rgba(255,255,255,0.12); }
+  .bg-blue { background: linear-gradient(165deg, rgba(48,118,245,0.32), rgba(12,18,32,0.95)); }
+  .bg-amber { background: linear-gradient(165deg, rgba(240,180,76,0.3), rgba(24,18,10,0.95)); }
+  .bg-rose { background: linear-gradient(165deg, rgba(232,86,188,0.3), rgba(24,11,22,0.95)); }
+  .scrim {
+    position: absolute; inset: 0;
+    background: linear-gradient(180deg, rgba(4,4,8,0.5) 0%, rgba(4,4,8,0.88) 30%, rgba(4,4,8,0.96) 100%);
+    pointer-events: none;
+  }
+  .ios-status {
+    height: 46px; padding: 12px 24px 0;
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 13px; font-weight: 600; color: rgba(255,255,255,0.85);
+    position: relative; z-index: 3;
+  }
+  .island {
+    width: 92px; height: 24px; border-radius: 99px;
+    background: #000; position: absolute; left: 50%; top: 10px; transform: translateX(-50%);
+  }
+
+  .sheet-host {
+    flex: 1; display: flex; flex-direction: column; justify-content: flex-end;
+    position: relative; z-index: 4;
+  }
+  .sheet {
+    height: 766px;
+    background: linear-gradient(180deg, #12131B 0%, #090A0F 100%);
+    border-top: 0.5px solid rgba(255,255,255,0.14);
+    border-radius: 28px 28px 0 0;
+    display: flex; flex-direction: column;
+    overflow: hidden;
+    box-shadow: 0 -16px 48px rgba(0,0,0,0.68);
+  }
+  .grabber {
+    width: 34px; height: 3.5px; border-radius: 99px;
+    background: rgba(255,255,255,0.16);
+    margin: 9px auto 8px;
+  }
+
+  /* Sheet Header */
+  .sh-head {
+    padding: 0 16px 10px;
+    border-bottom: 0.5px solid rgba(255,255,255,0.08);
+    flex-shrink: 0;
+  }
+  .sh-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .sh-id-row { display: flex; align-items: baseline; gap: 7px; }
+  .sh-id { font-size: 20px; font-weight: 600; color: #FFFFFF; line-height: 1.1; }
+  .sh-meta { font-size: 11px; color: #8A93A8; }
+  .sh-close {
+    width: 26px; height: 26px; border-radius: 50%;
+    background: rgba(255,255,255,0.06); border: 0.5px solid rgba(255,255,255,0.1);
+    color: #9DA5B8; font-size: 11px; display: grid; place-items: center; cursor: pointer;
+  }
+  .sh-info {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    margin-top: 6px; font-size: 11px; color: #CFD6E6;
+  }
+  .sh-remark { font-size: 10px; color: #7F879B; margin-top: 2px; }
+
+  /* Batch Cards Area */
+  .batches-scroll {
+    flex: 1;
+    overflow-y: auto;
+    padding: 10px 14px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .batches-scroll::-webkit-scrollbar { display: none; }
+
+  .b-card {
+    border-radius: 14px;
+    background: #14161F;
+    border: 0.5px solid rgba(255,255,255,0.09);
+    overflow: hidden;
+  }
+  .b-card.v3-card {
+    background: rgba(255,255,255,0.025);
+    border: 0.5px solid rgba(255,255,255,0.1);
+    border-radius: 13px;
+  }
+  .b-head {
+    padding: 8px 12px;
+    display: flex; align-items: center; justify-content: space-between;
+    border-bottom: 0.5px solid rgba(255,255,255,0.06);
+    background: rgba(255,255,255,0.02);
+    font-size: 10px;
+  }
+  .b-time { color: #7F879C; letter-spacing: 0.02em; }
+  .b-src { color: #B8C0D2; font-weight: 500; }
+  .b-src.take { color: #F4C97A; }
+
+  .b-body { padding: 4px 12px; }
+  .b-item {
+    padding: 8px 0;
+    border-bottom: 0.5px solid rgba(255,255,255,0.05);
+    cursor: pointer;
+  }
+  .b-item:last-child { border-bottom: none; }
+  .b-item-top {
+    display: grid;
+    grid-template-columns: 22px 1fr auto auto;
+    align-items: center;
+    gap: 6px;
+  }
+  .b-item-top.no-chk {
+    grid-template-columns: 1fr auto auto;
+  }
+  .chk {
+    width: 16px; height: 16px; border-radius: 50%;
+    border: 1px solid rgba(207,214,230,0.34);
+    display: grid; place-items: center;
+    font-size: 9.5px; color: transparent;
+    flex-shrink: 0;
+  }
+  .chk.on { background: #EDEFF5; border-color: #EDEFF5; color: #0B0C10; font-weight: 700; }
+  .b-name {
+    font-size: 12.5px; font-weight: 500; color: #F4F6FA;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .b-take-tag {
+    display: inline-block; font-size: 9.5px; font-weight: 600;
+    color: #F4C97A; margin-right: 4px;
+  }
+  .b-unit { font-size: 11px; color: #8A93A8; padding-right: 6px; white-space: nowrap; }
+  .b-price { font-size: 12.5px; color: #E5EBF7; font-weight: 500; text-align: right; min-width: 50px; }
+  .b-price.zero { color: #7C8499; font-weight: 400; }
+
+  /* 提成对象行（参考图核心特色） */
+  .b-comm {
+    margin-top: 6px; padding-left: 28px;
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 10.5px; color: #8A93A8;
+  }
+  .b-comm-who { color: #CFD6E6; }
+  .b-mod-btn {
+    font-size: 10px; color: #E5EBF7;
+    padding: 2.5px 10px; border-radius: 6px;
+    background: rgba(255,255,255,0.08);
+    border: 0.5px solid rgba(255,255,255,0.12);
+    cursor: pointer;
+  }
+  .b-mod-btn.hairline {
+    background: transparent;
+    border-color: rgba(229,235,247,0.26);
+    border-radius: 99px;
+    padding: 2px 9px;
+  }
+
+  /* Batch Footer: 全选 + 收起 + 支付方式与金额 */
+  .b-foot {
+    padding: 8px 12px;
+    border-top: 0.5px solid rgba(255,255,255,0.06);
+    background: rgba(0,0,0,0.22);
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 11px; color: #9DA5B8;
+  }
+  .b-foot-l { display: flex; align-items: center; gap: 12px; }
+  .b-act-inline { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; color: #CFD6E6; }
+  .b-fold {
+    display: inline-flex; align-items: center; gap: 3px; cursor: pointer; color: #8A93A8;
+  }
+  .b-fold-ico {
+    width: 15px; height: 15px; border-radius: 50%;
+    background: rgba(255,255,255,0.08);
+    display: grid; place-items: center; font-size: 9px; color: #CFD6E6;
+  }
+  .b-pay-sum {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 12.5px; font-weight: 600; color: #F4F6FA;
+  }
+  .ch-dot { width: 6px; height: 6px; border-radius: 50%; }
+  .ch-wx { background: #FF4D6D; box-shadow: 0 0 6px rgba(255,77,109,0.75); }
+  .ch-post { background: #5C9BFF; box-shadow: 0 0 6px rgba(92,155,255,0.75); }
+  .ch-tag { font-size: 9.5px; color: #9DA5B8; font-weight: 400; }
+
+  /* Version 2 compact batch-level commission strip */
+  .b-comm-strip {
+    padding: 6px 12px;
+    border-top: 0.5px solid rgba(255,255,255,0.05);
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 10px; color: #8A93A8;
+    background: rgba(255,255,255,0.015);
+  }
+
+  /* Bottom Primary + 10-Action Dock */
+  .dock {
+    flex-shrink: 0;
+    background: #090A0F;
+    border-top: 0.5px solid rgba(255,255,255,0.09);
+    padding: 11px 14px 20px;
+  }
+  .prim-row { display: grid; grid-template-columns: 1fr 1.85fr; gap: 8px; }
+  .btn-add {
+    height: 40px; border-radius: 999px;
+    background: rgba(255,255,255,0.06);
+    border: 0.5px solid rgba(229,235,247,0.2);
+    color: #F4F6FA; font-size: 13px; font-weight: 500;
+    display: flex; align-items: center; justify-content: center; cursor: pointer;
+  }
+  .btn-finish {
+    height: 40px; border-radius: 999px;
+    background: #EDEFF5; color: #0B0C10;
+    font-size: 13px; font-weight: 600;
+    display: flex; align-items: center; justify-content: center; cursor: pointer;
+  }
+
+  /* Dock Style 1: 5x2 capsules */
+  .d1-grid {
+    margin-top: 9px; padding-top: 9px;
+    border-top: 0.5px solid rgba(255,255,255,0.06);
+    display: grid; grid-template-columns: repeat(5, 1fr); gap: 5.5px;
+  }
+  .d1-act {
+    height: 34px; border-radius: 9px;
+    background: rgba(255,255,255,0.045); border: 0.5px solid rgba(255,255,255,0.09);
+    color: #CFD6E6; font-size: 10.5px;
+    display: flex; align-items: center; justify-content: center; cursor: pointer; white-space: nowrap;
+  }
+  .d1-act.item-on { background: rgba(229,235,247,0.12); border-color: rgba(229,235,247,0.34); color: #FFFFFF; font-weight: 500; }
+  .d1-act.danger-on { background: rgba(196,37,61,0.18); border-color: rgba(255,92,122,0.45); color: #FF8DA3; font-weight: 500; }
+  .d1-act.dim { opacity: 0.45; }
+
+  /* Dock Style 2: Semantic 6 + 4 */
+  .d2-sec { margin-top: 8px; }
+  .d2-lbl { font-size: 9px; color: #6E768A; margin-bottom: 4px; display: flex; justify-content: space-between; }
+  .d2-row6 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+  .d2-row4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+  .d2-pill {
+    height: 29px; border-radius: 7px;
+    background: rgba(255,255,255,0.045); border: 0.5px solid rgba(255,255,255,0.08);
+    color: #C8D0E0; font-size: 10.5px;
+    display: flex; align-items: center; justify-content: center; cursor: pointer;
+  }
+  .d2-pill.item-on { background: rgba(229,235,247,0.12); border-color: rgba(229,235,247,0.32); color: #FFFFFF; font-weight: 500; }
+  .d2-pill.danger-on { background: rgba(196,37,61,0.18); border-color: rgba(255,92,122,0.45); color: #FF8DA3; font-weight: 500; }
+  .d2-pill.dim { opacity: 0.45; }
+  .d2-pill.tbl { background: rgba(255,255,255,0.025); color: #A6AEBF; }
+
+  /* Dock Style 3: Swiss Hairline 5x2 */
+  .d3-matrix {
+    margin-top: 9px;
+    border-radius: 12px;
+    border: 0.5px solid rgba(255,255,255,0.1);
+    background: rgba(255,255,255,0.02);
+    overflow: hidden;
+    display: grid; grid-template-columns: repeat(5, 1fr);
+  }
+  .d3-cell {
+    height: 35px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 10.5px; color: #C6CEDE;
+    border-right: 0.5px solid rgba(255,255,255,0.07);
+    border-bottom: 0.5px solid rgba(255,255,255,0.07);
+    cursor: pointer; white-space: nowrap;
+  }
+  .d3-cell:nth-child(5n) { border-right: none; }
+  .d3-cell:nth-child(n+6) { border-bottom: none; }
+  .d3-cell.item-on { color: #FFFFFF; background: rgba(255,255,255,0.06); font-weight: 500; }
+  .d3-cell.danger-on { color: #FF7892; background: rgba(196,37,61,0.14); font-weight: 500; }
+  .d3-cell.dim { color: rgba(166,174,191,0.42); }
+</style>
+</head>
+<body>
+  <header class="page-head">
+    <div>
+      <h1>1Kb 桌台详情 · <span>融合参考图批次卡</span> 3 版高定对比</h1>
+      <p>吸收参考图核心精华（按时间/来源分批次卡、单品勾选、提成对象修改、每批独立全选与收起、取酒 `[取]` 独立批次）· 彻底用 1Kb 黑曜石+铂金银+绯烟红去绿重画 · 页面可直接点勾选和收起</p>
+    </div>
+    <div class="head-badge">iPhone 15 Pro · 393×852 真机等比</div>
+  </header>
+
+  <main class="board" id="board"></main>
+
+  <script>
+    const BATCHES = [
+      {
+        id: 'b1',
+        time: '12-13 21:16:38',
+        source: '扫码 · 点单',
+        isTake: false,
+        payChannel: 'wx',
+        payLabel: '微信已付',
+        sum: '¥196.00',
+        comm: '阿杰',
+        items: [
+          { id: 'i1', name: '烟熏教父', unit: '杯*2', price: '¥196.00', comm: '阿杰' }
+        ]
+      },
+      {
+        id: 'b2',
+        time: '12-13 21:02:15',
+        source: '阿杰 / APP · 点单',
+        isTake: false,
+        payChannel: 'post',
+        payLabel: '后结',
+        sum: '¥1,280.00',
+        comm: '阿杰',
+        items: [
+          { id: 'i2', name: '麦卡伦 12 年双桶', unit: '瓶*1', price: '¥1,280.00', comm: '阿杰' }
+        ]
+      },
+      {
+        id: 'b3',
+        time: '12-13 20:46:31',
+        source: '林夕 / APP · 取酒',
+        isTake: true,
+        payChannel: '',
+        payLabel: '',
+        sum: '¥0.00',
+        comm: '',
+        items: [
+          { id: 'i3', name: '山崎 12 年单一麦芽', unit: '支*1', price: '¥0.00' },
+          { id: 'i4', name: '响 和风醇韵', unit: '支*1', price: '¥0.00' },
+          { id: 'i5', name: '苏打水（配饮）', unit: '杯*2', price: '¥0.00' }
+        ]
+      }
+    ];
+
+    const ACTIONS_10 = [
+      { id: 'void', label: '退品', kind: 'danger' },
+      { id: 'swap', label: '换品', kind: 'item' },
+      { id: 'gift', label: '赠送', kind: 'item' },
+      { id: 'verify', label: '团购核销', kind: 'normal' },
+      { id: 'store', label: '存酒', kind: 'normal' },
+      { id: 'take', label: '取酒', kind: 'normal' },
+      { id: 'move', label: '转台', kind: 'table' },
+      { id: 'split', label: '拼台', kind: 'table' },
+      { id: 'merge', label: '并台', kind: 'table' },
+      { id: 'lock', label: '锁台', kind: 'table' }
+    ];
+
+    const selState = { v1: new Set(['i1']), v2: new Set(['i1']), v3: new Set(['i1']) };
+    const foldState = { v1: new Set([]), v2: new Set([]), v3: new Set([]) };
+
+    function actClass(a, hasSel, base) {
+      if (a.kind === 'danger') return base + (hasSel ? ' danger-on' : ' dim');
+      if (a.kind === 'item') return base + (hasSel ? ' item-on' : ' dim');
+      return base;
+    }
+
+    function renderBatches(ver) {
+      const sel = selState[ver];
+      const folds = foldState[ver];
+      return BATCHES.map(b => {
+        const folded = folds.has(b.id);
+        const batchIds = b.items.map(i => i.id);
+        const allInBatch = !b.isTake && batchIds.length > 0 && batchIds.every(id => sel.has(id));
+        const bodyHtml = folded ? '' : `<div class="b-body">
+          ${b.items.map(it => {
+            const on = sel.has(it.id);
+            if (b.isTake) {
+              return `<div class="b-item">
+                <div class="b-item-top no-chk">
+                  <div class="b-name"><span class="b-take-tag">[取]</span>${it.name}</div>
+                  <div class="b-unit num">${it.unit}</div>
+                  <div class="b-price zero num">${it.price}</div>
+                </div>
+              </div>`;
+            }
+            return `<div class="b-item" onclick="toggleItem('${ver}','${it.id}')">
+              <div class="b-item-top">
+                <div class="chk ${on ? 'on' : ''}">${on ? '✓' : ''}</div>
+                <div class="b-name">${it.name}</div>
+                <div class="b-unit num">${it.unit}</div>
+                <div class="b-price num">${it.price}</div>
+              </div>
+              ${ver !== 'v2' ? `<div class="b-comm">
+                <span>提成对象：<b class="b-comm-who">${it.comm}</b></span>
+                <span class="b-mod-btn ${ver === 'v3' ? 'hairline' : ''}" onclick="event.stopPropagation()">修改</span>
+              </div>` : ''}
+            </div>`;
+          }).join('')}
+        </div>`;
+
+        const v2CommStrip = (!b.isTake && !folded && ver === 'v2')
+          ? `<div class="b-comm-strip"><span>本批提成对象：<b class="b-comm-who">${b.comm}</b></span><span class="b-mod-btn" onclick="event.stopPropagation()">修改</span></div>`
+          : '';
+
+        const footHtml = b.isTake ? '' : `<div class="b-foot">
+          <div class="b-foot-l">
+            <span class="b-act-inline" onclick="toggleBatchAll('${ver}','${b.id}')">
+              <span class="chk ${allInBatch ? 'on' : ''}">${allInBatch ? '✓' : ''}</span>
+              <span>全选</span>
+            </span>
+            <span class="b-fold" onclick="toggleFold('${ver}','${b.id}')">
+              <span class="b-fold-ico">${folded ? '⌄' : '⌃'}</span>
+              <span>${folded ? '展开' : '收起'}</span>
+            </span>
+          </div>
+          <div class="b-pay-sum num">
+            <i class="ch-dot ${b.payChannel === 'wx' ? 'ch-wx' : 'ch-post'}"></i>
+            <span class="ch-tag">${b.payLabel}</span>
+            <span>${b.sum}</span>
+          </div>
+        </div>`;
+
+        return `<div class="b-card ${ver === 'v3' ? 'v3-card' : ''}">
+          <div class="b-head">
+            <span class="b-time num">${b.time}</span>
+            <span class="b-src ${b.isTake ? 'take' : ''}">${b.source}</span>
+          </div>
+          ${bodyHtml}
+          ${v2CommStrip}
+          ${footHtml}
+        </div>`;
+      }).join('');
+    }
+
+    function renderDock(ver) {
+      const hasSel = selState[ver].size > 0;
+      const prim = `<div class="prim-row">
+        <div class="btn-add">加单</div>
+        <div class="btn-finish">已付清 · 结束本桌</div>
+      </div>`;
+      if (ver === 'v1') {
+        return prim + `<div class="d1-grid">
+          ${ACTIONS_10.map(a => `<div class="${actClass(a, hasSel, 'd1-act')}">${a.label}</div>`).join('')}
+        </div>`;
+      }
+      if (ver === 'v2') {
+        return prim + `
+          <div class="d2-sec">
+            <div class="d2-lbl"><span>商品与酒水</span><span style="color:${hasSel ? '#FF7892' : '#6E768A'};">${hasSel ? '已勾 ' + selState[ver].size + ' 项 · 可退/换/赠' : '勾选商品可退/换/赠'}</span></div>
+            <div class="d2-row6">${ACTIONS_10.slice(0, 6).map(a => `<div class="${actClass(a, hasSel, 'd2-pill')}">${a.label}</div>`).join('')}</div>
+          </div>
+          <div class="d2-sec">
+            <div class="d2-lbl"><span>桌台调度</span></div>
+            <div class="d2-row4">${ACTIONS_10.slice(6).map(a => `<div class="d2-pill tbl">${a.label}</div>`).join('')}</div>
+          </div>`;
+      }
+      return prim + `<div class="d3-matrix">
+        ${ACTIONS_10.map(a => `<div class="${actClass(a, hasSel, 'd3-cell')}">${a.label}</div>`).join('')}
+      </div>`;
+    }
+
+    const META = [
+      {
+        ver: 'v1', tag: '版本 ①', alt: true,
+        title: '暗玻批次卡 + 5×2 独立胶囊坞',
+        desc: '1:1 吸收参考图结构（每单带提成对象+修改、批底全选+收起+渠道金额、[取]独立批次）并去绿高定化，下方 5×2 独立暗玻按键。'
+      },
+      {
+        ver: 'v2', tag: '版本 ②', alt: true,
+        title: '紧凑批次卡 + 语义双舱(6+4)',
+        desc: '提成对象合并到批次底条更省空间（大单多看商品）；底部拆为「商品与酒水 3×2」和「桌台调度 4 等分」，找键零思考。'
+      },
+      {
+        ver: 'v3', tag: '推荐 · 版本 ③', alt: false,
+        title: '瑞士发丝线批次卡 + 5×2 无框精奢网格',
+        desc: '与前两页（方向 ① 桌台卡 + 版本 ② 开台表单）全站同源：细框修改钮 + 极简 0.5px 细线批次卡 + 底部无框 5×2 格网，最轻奢高级。'
+      }
+    ];
+
+    function renderAll() {
+      document.getElementById('board').innerHTML = META.map(m => `
+        <section class="col-wrap">
+          <div class="col-meta">
+            <div class="col-meta-top">
+              <span class="col-tag ${m.alt ? 'alt' : ''}">${m.tag}</span>
+              <span class="num" style="font-size:10.5px;color:#6E768A;">393×852</span>
+            </div>
+            <div class="col-title">${m.title}</div>
+            <div class="col-desc">${m.desc}</div>
+          </div>
+          <div class="phone">
+            <div class="bg-floor">
+              <div class="bg-grid">
+                <div class="bg-c bg-blue"></div><div class="bg-c bg-amber"></div><div class="bg-c bg-rose"></div>
+                <div class="bg-c bg-blue"></div><div class="bg-c bg-amber"></div><div class="bg-c bg-blue"></div>
+              </div>
+            </div>
+            <div class="scrim"></div>
+            <div class="ios-status num"><span>23:18</span><div class="island"></div><span style="font-size:11px;">5G ▮</span></div>
+
+            <div class="sheet-host">
+              <div class="sheet">
+                <div class="grabber"></div>
+                <div class="sh-head">
+                  <div class="sh-top">
+                    <div class="sh-id-row">
+                      <span class="sh-id num">A1</span>
+                      <span class="sh-meta num">阿杰 · 低1,000✓ · 21:35开</span>
+                    </div>
+                    <div class="sh-close">✕</div>
+                  </div>
+                  <div class="sh-info">
+                    <span>林先生 · 第 6 次来 · 少糖老冰</span>
+                    <span class="num" style="color:#F4F6FA;font-weight:500;">¥1,476</span>
+                  </div>
+                  <div class="sh-remark">备注：林先生生日，多加老冰球</div>
+                </div>
+
+                <div class="batches-scroll">
+                  ${renderBatches(m.ver)}
+                </div>
+
+                <div class="dock">
+                  ${renderDock(m.ver)}
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      `).join('');
+    }
+
+    window.toggleItem = function(ver, id) {
+      const s = selState[ver];
+      if (s.has(id)) s.delete(id); else s.add(id);
+      renderAll();
+    };
+    window.toggleBatchAll = function(ver, bid) {
+      const b = BATCHES.find(x => x.id === bid);
+      if (!b) return;
+      const s = selState[ver];
+      const allOn = b.items.every(i => s.has(i.id));
+      b.items.forEach(i => { if (allOn) s.delete(i.id); else s.add(i.id); });
+      renderAll();
+    };
+    window.toggleFold = function(ver, bid) {
+      const f = foldState[ver];
+      if (f.has(bid)) f.delete(bid); else f.add(bid);
+      renderAll();
+    };
+    renderAll();
+  </script>
+</body>
+</html>

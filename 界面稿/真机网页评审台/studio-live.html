@@ -426,10 +426,28 @@
         s.tables = [
           {
             id: 'A1', area: '大厅', seats: 4, status: 'occupied', guests: 3, staff: '阿杰', openedAt: '21:35', minSpend: 1000, deposit: 0, topupAmount: 5000, _hasStoredWine: true, linkedTo: null,
-            vipHint: '林先生 · 第 6 次来 · 偏爱少糖老冰',
-            subBills: [{ label: '主单', partialPaid: 0, partialLogs: [], items: [
-              { uid: 'sc1', name: '麦卡伦 12 年双桶', spec: '配苏打水×4+冰桶', qty: 1, price: 1280, state: 'served', gifted: false, paidOnline: false, isBottle: true, isGroupPkg: false, rushed: false },
-              { uid: 'sc2', name: '桂花尼格罗尼', spec: '老板赠酒', qty: 2, price: 94, state: 'served', gifted: true, paidOnline: false, isBottle: false, isGroupPkg: false, rushed: false }
+            vipHint: '林先生 · 第 6 次来 · 偏爱少糖老冰', remark: '林先生生日，多加老冰球', _tail: '8842', _cname: '林先生',
+            topupOrders: [
+              { id: 'tp1', orderNo5: '04825', time: '12-13 21:40:12', title: '会员卡充值（充 5,000 送 500）', amount: 5000, payLabel: '微信已付', payDotCls: 'k63-td-ch-wx', staff: '阿杰' }
+            ],
+            turnedBills: [
+              {
+                id: 'turn1', orderNo5: '04789', time: '12-13 20:10:22', total: 860, pay: '微信已付', channel: 'wx', staff: '林夕',
+                lines: [
+                  { name: '白桃乌龙特调', qty: 2, price: 88 },
+                  { name: '格兰菲迪 12 年', qty: 1, price: 684 }
+                ]
+              }
+            ],
+            subBills: [{ label: '主单', _orderNo5: '04821', partialPaid: 0, partialLogs: [], items: [
+              { uid: 'sc1d', name: '雪碧（配饮）', spec: '加冰', qty: 2, price: 15, state: 'served', gifted: false, paidOnline: true, _payMethod: 'wx', isBottle: false, isGroupPkg: false, rushed: false, _batch: 5, _orderNo5: '04829', _batchTime: '12-13 22:18:40' },
+              { uid: 'sc1e', name: '双人微醺特调套餐', spec: '美团券待核销', qty: 1, price: 128, state: 'served', gifted: false, paidOnline: false, _unpaidOrder: true, isBottle: false, isGroupPkg: true, rushed: false, _batch: 4, _orderNo5: '04828', _batchTime: '12-13 22:12:03' },
+              { uid: 'sc1c', name: '莫吉托', spec: '薄荷多放', qty: 2, price: 88, state: 'served', gifted: false, paidOnline: true, _payMethod: 'ali', isBottle: false, isGroupPkg: false, rushed: false, _batch: 3, _orderNo5: '04826', _batchTime: '12-13 22:05:11' },
+              { uid: 'sc1a', name: '烟熏教父', spec: '老冰球 · 客人扫码', qty: 2, price: 98, state: 'served', gifted: false, paidOnline: true, _payMethod: 'wx', isBottle: false, isGroupPkg: false, rushed: false, _batch: 2, _orderNo5: '04824', _batchTime: '12-13 21:52:18' },
+              { uid: 'sc1', name: '麦卡伦 12 年双桶', spec: '配苏打水×4+冰桶', qty: 1, price: 1280, state: 'served', gifted: false, paidOnline: false, isBottle: true, isGroupPkg: false, rushed: false, _batch: 1, _orderNo5: '04821', _batchTime: '12-13 21:36:05' },
+              { uid: 'sc2', name: '桂花尼格罗尼', spec: '老板赠酒', qty: 2, price: 94, state: 'served', gifted: true, paidOnline: false, isBottle: false, isGroupPkg: false, rushed: false, _batch: 1, _orderNo5: '04822', _batchTime: '12-13 21:38:10' },
+              { uid: 'sc2b', name: '精酿试饮', spec: '吧台赠饮', qty: 1, price: 68, state: 'served', gifted: true, paidOnline: false, isBottle: false, isGroupPkg: false, rushed: false, _batch: 2, _orderNo5: '04827', _batchTime: '12-13 22:10:02' },
+              { uid: 'sc2w', name: '取存酒 · 山崎 12 年单一麦芽', spec: 'A05 柜已出库 · 余8成', qty: 1, price: 0, state: 'served', gifted: true, paidOnline: false, isBottle: true, isGroupPkg: false, rushed: false, _wine: true }
             ]}]
           },
           {
@@ -451,7 +469,7 @@
           { id: 'A4', area: '大厅', seats: 6, status: 'reserved', guests: 4, staff: '阿杰', openedAt: '', minSpend: 1000, deposit: 200, reserveName: '周总', reserveTime: '23:30', linkedTo: null, vipHint: '预订留台 · 已预收 ¥200', subBills: [] },
           { id: 'B1', area: '吧台', seats: 2, status: 'occupied', guests: 2, staff: '自来客', openedAt: '23:12', minSpend: 0, deposit: 0, topupAmount: 0, linkedTo: null, vipHint: '', subBills: [{ label: '主单', partialPaid: 0, partialLogs: [], items: [] }] },
           {
-            id: 'B2', area: '吧台', seats: 4, status: 'precheck', cashCall: true, guests: 4, staff: '小陈', openedAt: '21:50', minSpend: 0, deposit: 0, topupAmount: 0, linkedTo: null,
+            id: 'B2', area: '吧台', seats: 4, status: 'precheck', cashCall: true, guests: 4, staff: '小陈', openedAt: '21:50', minSpend: 800, deposit: 0, topupAmount: 0, linkedTo: null,
             vipHint: '尾号 8842',
             subBills: [{ label: '主单', partialPaid: 0, partialLogs: [], items: [
               { uid: 'sc8', name: '双人微醺特调套餐', spec: '抖音券核销 · 券已核', qty: 1, price: 128, state: 'served', gifted: false, paidOnline: true, isBottle: false, isGroupPkg: true, rushed: false },
@@ -473,6 +491,15 @@
           },
           { id: 'V1', area: '包厢', seats: 8, status: 'empty', guests: 0, staff: '', openedAt: '', minSpend: 2000, deposit: 0, linkedTo: null, vipHint: '', subBills: [] },
           { id: 'T2', area: '露台', seats: 4, status: 'empty', guests: 0, staff: '', openedAt: '', minSpend: 0, deposit: 0, linkedTo: null, vipHint: '', subBills: [] }
+        ];
+        s.lockers = [
+          { slot: 'A01', occupied: true, inUseTable: null, guest: '林先生', phone: '13800138842', tail: '8842', wine: '麦卡伦 12 年双桶', remain: 6, expireDays: 42, code: '1KB-8842', pref: '偏爱少糖老冰' },
+          { slot: 'A05', occupied: true, inUseTable: null, guest: '林先生', phone: '13800138842', tail: '8842', wine: '山崎 12 年单一麦芽', remain: 8, expireDays: 55, code: '1KB-8842', pref: '纯饮' },
+          { slot: 'A06', occupied: true, inUseTable: null, guest: '林先生', phone: '13800138842', tail: '8842', wine: '山崎 12 年单一麦芽', remain: 8, expireDays: 60, code: '1KB-8842', pref: '纯饮' },
+          { slot: 'B03', occupied: true, inUseTable: null, guest: '林先生', phone: '13800138842', tail: '8842', wine: '响 和风醇韵', remain: 4, expireDays: 19, code: '1KB-8842', pref: '加苏打水' },
+          { slot: 'B05', occupied: true, inUseTable: null, guest: '林先生', phone: '13800138842', tail: '8842', wine: '拉弗格 10 年', remain: 5, expireDays: 28, code: '1KB-8842', pref: '老冰球' },
+          { slot: 'C01', occupied: true, inUseTable: null, guest: '林先生', phone: '13800138842', tail: '8842', wine: '轩尼诗 VSOP', remain: 10, expireDays: 90, code: '1KB-8842', pref: '纯饮' },
+          { slot: 'A02', occupied: true, inUseTable: null, guest: '周女士', phone: '13911225910', tail: '5910', wine: '响 和风醇韵', remain: 3, expireDays: 3, code: '1KB-5910', pref: '加苏打水' }
         ];
         s.liveEvents = [];
       }, 60);

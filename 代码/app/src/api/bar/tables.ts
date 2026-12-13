@@ -9,7 +9,7 @@ export const getTables = () => request<Table[]>('GET', '/bar/table/list')
 export const getOpenOrders = () => request<Order[]>('GET', '/bar/order/open-list')
 /** 开台。桌上挂着已结清的单会报"A3 已结清，先清台" */
 /** 6.2：开台可以带负责员工（这张桌的业绩归谁）、熟客手机尾号（4 位）和称呼 */
-export const openTable = (tableId: number, guests: number, extra?: { staffId?: number; customerTail?: string; customerName?: string; minSpend?: number }) =>
+export const openTable = (tableId: number, guests: number, extra?: { staffId?: number; customerTail?: string; customerName?: string; minSpend?: number; remark?: string }) =>
   request<number>('POST', '/bar/order/open', { tableId, guests, ...(extra || {}) })
 /** 6.2 开台时能选的负责员工：这家店的人 */
 export const getStaffOptions = () => request<{ id: number; name: string }[]>('GET', '/bar/order/staff-options')

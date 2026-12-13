@@ -1,0 +1,753 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>1Kb 桌台详情去凌乱重构 · 3 版高定对比</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-font-smoothing: antialiased; }
+  html, body {
+    background: #09090D;
+    color: #F4F6FA;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei", sans-serif;
+    min-height: 100vh;
+  }
+  .num { font-family: "Outfit", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; font-variant-numeric: tabular-nums; }
+
+  .page-head {
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 24px 28px 18px;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 20px;
+    border-bottom: 0.5px solid rgba(255,255,255,0.08);
+  }
+  .page-head h1 { font-size: 20px; font-weight: 600; color: #FFFFFF; }
+  .page-head h1 span { color: #FF4D6D; }
+  .page-head p { font-size: 12.5px; color: #8F97AB; margin-top: 6px; line-height: 1.5; }
+  .head-badge {
+    font-size: 11px; color: #CFD6E6;
+    background: rgba(255,255,255,0.06);
+    border: 0.5px solid rgba(255,255,255,0.12);
+    padding: 6px 12px; border-radius: 999px; white-space: nowrap;
+  }
+
+  .board {
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 24px 28px 44px;
+    display: grid;
+    grid-template-columns: repeat(3, 393px);
+    justify-content: space-between;
+    gap: 28px;
+  }
+  .col-wrap { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  .col-meta {
+    width: 393px;
+    height: 132px;
+    background: #111218;
+    border: 0.5px solid rgba(255,255,255,0.09);
+    border-radius: 14px;
+    padding: 13px 15px;
+  }
+  .col-meta-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .col-tag {
+    font-size: 11px; font-weight: 600; color: #FFFFFF;
+    background: linear-gradient(135deg, #C4253D, #8C1327);
+    padding: 2.5px 9px; border-radius: 999px;
+  }
+  .col-tag.alt { background: rgba(255,255,255,0.1); color: #E5EBF7; }
+  .col-title { font-size: 14.5px; font-weight: 600; color: #F4F6FA; margin-top: 7px; }
+  .col-desc { font-size: 11.5px; color: #959DB2; margin-top: 4px; line-height: 1.55; }
+
+  /* 393x852 Phone Shell */
+  .phone {
+    width: 393px;
+    height: 852px;
+    border-radius: 44px;
+    background: #060609;
+    border: 1px solid rgba(255,255,255,0.13);
+    box-shadow: 0 24px 64px rgba(0,0,0,0.68);
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .ios-status {
+    height: 44px; padding: 12px 24px 0;
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 13px; font-weight: 600; color: rgba(255,255,255,0.85);
+    position: relative; z-index: 3;
+    background: #08090E;
+  }
+  .island {
+    width: 92px; height: 24px; border-radius: 99px;
+    background: #000; position: absolute; left: 50%; top: 10px; transform: translateX(-50%);
+  }
+
+  .sheet {
+    flex: 1;
+    background: linear-gradient(180deg, #111219 0%, #090A0F 100%);
+    border-top: 0.5px solid rgba(255,255,255,0.13);
+    border-radius: 26px 26px 0 0;
+    display: flex; flex-direction: column;
+    overflow: hidden;
+  }
+  .grabber {
+    width: 32px; height: 3px; border-radius: 99px;
+    background: rgba(255,255,255,0.14);
+    margin: 8px auto 6px;
+    flex-shrink: 0;
+  }
+  .close-x {
+    width: 26px; height: 26px; border-radius: 50%;
+    background: rgba(255,255,255,0.05); border: 0.5px solid rgba(255,255,255,0.09);
+    color: #8F97AB; font-size: 11px; display: grid; place-items: center; flex-shrink: 0; cursor: pointer;
+  }
+  .chk {
+    width: 15px; height: 15px; border-radius: 50%;
+    border: 1px solid rgba(207,214,230,0.32);
+    display: grid; place-items: center; font-size: 9px; color: transparent; flex-shrink: 0;
+  }
+  .chk.on { background: #EDEFF5; border-color: #EDEFF5; color: #0B0C10; font-weight: 700; }
+
+  .dot { width: 5.5px; height: 5.5px; border-radius: 50%; flex-shrink: 0; }
+  .dot-wx { background: #FF4D6D; }
+  .dot-ali { background: #5C9BFF; }
+  .dot-post { background: #5C9BFF; }
+  .dot-unpaid { background: #FF4D6D; }
+
+  .btn-order {
+    height: 40px; border-radius: 999px;
+    background: rgba(255,255,255,0.06);
+    border: 0.5px solid rgba(229,235,247,0.18);
+    color: #F4F6FA; font-size: 13px; font-weight: 500;
+    display: flex; align-items: center; justify-content: center; cursor: pointer;
+  }
+  .btn-pay {
+    height: 40px; border-radius: 999px;
+    background: linear-gradient(135deg, #C4253D 0%, #8C1327 100%);
+    color: #FFFFFF; font-size: 13.5px; font-weight: 600;
+    display: flex; align-items: center; justify-content: center; cursor: pointer;
+    box-shadow: 0 6px 18px rgba(196, 37, 61, 0.3);
+  }
+
+  /* =========================================================
+     版本 ①（推荐）：瑞士去盒极简账本（彻底去厚重边框）
+     ========================================================= */
+  .v1-head { padding: 2px 18px 0; border-bottom: 0.5px solid rgba(255,255,255,0.08); flex-shrink: 0; }
+  .v1-row1 { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .v1-id-wrap { display: flex; align-items: baseline; gap: 8px; }
+  .v1-id { font-size: 22px; font-weight: 600; color: #FFFFFF; letter-spacing: -0.02em; }
+  .v1-turn-link { font-size: 10.5px; color: #8A93A8; cursor: pointer; }
+  .v1-turn-link b { color: #E5EBF7; font-weight: 500; }
+  .v1-top-links { display: flex; align-items: center; gap: 11px; font-size: 11.5px; color: #B8C0D2; }
+  .v1-top-links span { cursor: pointer; }
+  .v1-top-links .gift-link { color: #F4F6FA; font-weight: 500; }
+
+  .v1-tabs { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 10px; }
+  .v1-tab {
+    padding: 6px 0 9px; text-align: center; cursor: pointer;
+    position: relative; color: #7C8499;
+    display: flex; align-items: baseline; justify-content: center; gap: 5px;
+    font-size: 11.5px;
+  }
+  .v1-tab .amt { font-size: 12px; font-weight: 500; }
+  .v1-tab.on { color: #FFFFFF; font-weight: 600; }
+  .v1-tab.on::after {
+    content: ""; position: absolute; left: 22%; right: 22%; bottom: 0;
+    height: 2px; border-radius: 2px; background: #E02A4A;
+  }
+
+  .v1-meta-bar {
+    padding: 7px 18px;
+    background: rgba(255,255,255,0.02);
+    border-bottom: 0.5px solid rgba(255,255,255,0.06);
+    font-size: 10.5px; color: #858DA2;
+    display: flex; justify-content: space-between; gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .v1-list { flex: 1; overflow-y: auto; padding: 4px 18px 10px; }
+  .v1-list::-webkit-scrollbar { display: none; }
+  .v1-order {
+    padding: 11px 0;
+    border-bottom: 0.5px solid rgba(255,255,255,0.07);
+    position: relative;
+  }
+  .v1-order.pin-red { padding-left: 10px; border-left: 2px solid #FF4D6D; margin-left: -10px; }
+  .v1-order.pin-blue { padding-left: 10px; border-left: 2px solid #5C9BFF; margin-left: -10px; }
+  .v1-ohead {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 10px; color: #6F778B; margin-bottom: 7px;
+  }
+  .v1-oitem {
+    display: grid; grid-template-columns: 20px 1fr auto auto; align-items: center; gap: 6px;
+    margin-bottom: 6px; cursor: pointer;
+  }
+  .v1-oname { font-size: 13px; color: #F4F6FA; font-weight: 500; }
+  .v1-oqty { font-size: 11px; color: #8A93A8; padding-right: 6px; }
+  .v1-oprice { font-size: 13px; color: #F4F6FA; font-weight: 500; text-align: right; min-width: 52px; }
+  .v1-ofoot {
+    display: flex; justify-content: space-between; align-items: center;
+    padding-left: 26px; font-size: 10.5px; color: #7C8499;
+  }
+  .v1-staff-edit { color: #A6AEBF; cursor: pointer; }
+  .v1-staff-edit b { color: #DCE2EE; font-weight: 500; }
+  .v1-status-paid { display: inline-flex; align-items: center; gap: 5px; color: #A6AEBF; }
+  .v1-status-paid b { color: #E5EBF7; font-weight: 500; }
+  .v1-status-cta {
+    display: inline-flex; align-items: center; gap: 4px; font-weight: 600; cursor: pointer;
+  }
+  .v1-status-cta.blue { color: #8CBAFF; }
+  .v1-status-cta.red { color: #FF879E; }
+
+  .v1-wine-sec {
+    margin-top: 9px; padding: 8px 11px; border-radius: 11px;
+    background: rgba(92,155,255,0.06); border: 0.5px solid rgba(92,155,255,0.28);
+  }
+  .v1-wine-sec.store {
+    background: rgba(229,235,247,0.04); border-color: rgba(229,235,247,0.2);
+  }
+  .v1-wrow { display: flex; justify-content: space-between; align-items: center; font-size: 11.5px; color: #E5EBF7; }
+  .v1-wbadge { font-size: 9.5px; font-weight: 700; padding: 1.5px 7px; border-radius: 99px; background: #8CBAFF; color: #091324; margin-right: 6px; }
+  .v1-wbadge.s { background: #E5EBF7; color: #0B0C10; }
+
+  .v1-dock {
+    padding: 10px 16px 18px;
+    border-top: 0.5px solid rgba(255,255,255,0.08);
+    background: #090A0F; flex-shrink: 0;
+  }
+  .v1-prim { display: grid; grid-template-columns: 1fr 1.85fr; gap: 8px; }
+  .v1-matrix {
+    margin-top: 9px;
+    border-radius: 11px; border: 0.5px solid rgba(255,255,255,0.1);
+    display: grid; grid-template-columns: repeat(3, 1fr); overflow: hidden;
+    background: rgba(255,255,255,0.02);
+  }
+  .v1-cell {
+    height: 34px; display: flex; align-items: center; justify-content: center;
+    font-size: 11.5px; color: #CFD6E6;
+    border-right: 0.5px solid rgba(255,255,255,0.07);
+    border-bottom: 0.5px solid rgba(255,255,255,0.07);
+    cursor: pointer;
+  }
+  .v1-cell:nth-child(3n) { border-right: none; }
+  .v1-cell:nth-child(n+4) { border-bottom: none; }
+  .v1-cell.void { color: #FF8DA3; font-weight: 500; background: rgba(196,37,61,0.12); }
+  .v1-cell.swap { color: #FFFFFF; font-weight: 500; background: rgba(255,255,255,0.05); }
+
+  /* =========================================================
+     版本 ②：苹果分段器 + 精干 3 排底座（砍掉「修改」灰盒）
+     ========================================================= */
+  .v2-head { padding: 2px 16px 10px; border-bottom: 0.5px solid rgba(255,255,255,0.08); flex-shrink: 0; }
+  .v2-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .v2-id { font-size: 21px; font-weight: 600; color: #FFF; }
+  .v2-chips { display: flex; align-items: center; gap: 5px; }
+  .v2-chip {
+    font-size: 11px; padding: 4px 8.5px; border-radius: 99px;
+    background: rgba(255,255,255,0.06); border: 0.5px solid rgba(255,255,255,0.1);
+    color: #D6DCEA; cursor: pointer;
+  }
+  .v2-chip.gift { border-color: rgba(229,235,247,0.38); color: #FFFFFF; background: rgba(229,235,247,0.12); font-weight: 500; }
+  .v2-seg {
+    margin-top: 9px; padding: 3px; border-radius: 11px;
+    background: #08090D; border: 0.5px solid rgba(255,255,255,0.08);
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px;
+  }
+  .v2-seg-i {
+    padding: 5px 0; border-radius: 8px; text-align: center;
+    color: #8A93A8; cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; gap: 1px;
+  }
+  .v2-seg-i small { font-size: 9.5px; }
+  .v2-seg-i b { font-size: 11px; font-weight: 600; color: #CFD6E6; }
+  .v2-seg-i.on { background: #E5EBF7; color: #0B0C10; }
+  .v2-seg-i.on small { color: #3D4456; }
+  .v2-seg-i.on b { color: #0B0C10; }
+
+  .v2-turn-row {
+    margin-top: 8px; display: flex; align-items: center; justify-content: space-between;
+    font-size: 10.5px; color: #858DA2;
+  }
+  .v2-turn-pills { display: flex; gap: 6px; }
+  .v2-tp { font-size: 10px; padding: 2px 8px; border-radius: 99px; background: rgba(255,255,255,0.07); color: #E5EBF7; }
+  .v2-tp.old { background: transparent; border: 0.5px dashed rgba(255,255,255,0.18); color: #8A93A8; }
+
+  .v2-list { flex: 1; overflow-y: auto; padding: 8px 14px; display: flex; flex-direction: column; gap: 6.5px; }
+  .v2-list::-webkit-scrollbar { display: none; }
+  .v2-card {
+    border-radius: 12px; background: #14161F;
+    border: 0.5px solid rgba(255,255,255,0.08); overflow: hidden;
+  }
+  .v2-card.unpaid { border-color: rgba(255,92,122,0.34); }
+  .v2-card.post { border-color: rgba(92,155,255,0.32); }
+  .v2-chead {
+    padding: 5px 11px; display: flex; justify-content: space-between;
+    font-size: 10px; color: #7C8499; border-bottom: 0.5px solid rgba(255,255,255,0.05);
+  }
+  .v2-cbody { padding: 6.5px 11px; display: grid; grid-template-columns: 20px 1fr auto auto; align-items: center; gap: 6px; }
+  .v2-cfoot {
+    padding: 5.5px 11px; background: rgba(0,0,0,0.2);
+    border-top: 0.5px solid rgba(255,255,255,0.05);
+    display: flex; justify-content: space-between; align-items: center; font-size: 10.5px; color: #8A93A8;
+  }
+  .v2-staff-tap { color: #CFD6E6; cursor: pointer; }
+  .v2-staff-tap span { color: #6E768A; margin-left: 2px; }
+  .v2-cta-pill {
+    padding: 2.5px 9px; border-radius: 99px; font-size: 11px; font-weight: 600;
+    display: inline-flex; align-items: center; gap: 4px;
+  }
+  .v2-cta-pill.red { background: rgba(196,37,61,0.18); border: 0.5px solid rgba(255,92,122,0.44); color: #FF99AD; }
+  .v2-cta-pill.blue { background: rgba(92,155,255,0.15); border: 0.5px solid rgba(92,155,255,0.42); color: #9FC5FF; }
+
+  .v2-dock {
+    padding: 10px 14px 18px;
+    border-top: 0.5px solid rgba(255,255,255,0.09);
+    background: #090A0F; display: flex; flex-direction: column; gap: 6px; flex-shrink: 0;
+  }
+  .v2-r2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .v2-r4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5.5px; }
+  .v2-btn-void {
+    height: 33px; border-radius: 9px; background: rgba(196,37,61,0.14);
+    border: 0.5px solid rgba(255,92,122,0.4); color: #FFA1B3;
+    font-size: 11.5px; font-weight: 500; display: flex; align-items: center; justify-content: center;
+  }
+  .v2-btn-swap {
+    height: 33px; border-radius: 9px; background: rgba(229,235,247,0.09);
+    border: 0.5px solid rgba(229,235,247,0.26); color: #F4F6FA;
+    font-size: 11.5px; font-weight: 500; display: flex; align-items: center; justify-content: center;
+  }
+  .v2-sub-btn {
+    height: 31px; border-radius: 8px; background: rgba(255,255,255,0.04);
+    border: 0.5px solid rgba(255,255,255,0.09); color: #C8D0E0;
+    font-size: 11px; display: flex; align-items: center; justify-content: center;
+  }
+
+  /* =========================================================
+     版本 ③：极致通透画报流 · 65% 空间留给订单 + 单排 6 键极简底栏
+     ========================================================= */
+  .v3-head { padding: 2px 18px 8px; border-bottom: 0.5px solid rgba(255,255,255,0.07); flex-shrink: 0; }
+  .v3-top { display: flex; align-items: center; justify-content: space-between; }
+  .v3-title-col { display: flex; align-items: baseline; gap: 8px; }
+  .v3-id { font-size: 22px; font-weight: 600; color: #FFF; }
+  .v3-guest { font-size: 11px; color: #959DB2; }
+  .v3-bar2 {
+    margin-top: 8px; display: flex; align-items: center; justify-content: space-between;
+  }
+  .v3-tabs { display: flex; gap: 14px; font-size: 12px; color: #757D92; }
+  .v3-tabs .on { color: #FFFFFF; font-weight: 600; }
+  .v3-tabs small { font-size: 10.5px; margin-left: 2px; opacity: 0.85; }
+  .v3-turn-mini { font-size: 10px; color: #959DB2; padding: 2px 7px; border-radius: 99px; border: 0.5px solid rgba(255,255,255,0.12); }
+
+  .v3-top-strip {
+    padding: 7px 18px;
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
+    border-bottom: 0.5px solid rgba(255,255,255,0.06);
+    background: rgba(255,255,255,0.015);
+    flex-shrink: 0;
+  }
+  .v3-top-item {
+    height: 26px; border-radius: 7px;
+    background: rgba(255,255,255,0.04); border: 0.5px solid rgba(255,255,255,0.07);
+    font-size: 11px; color: #CFD6E6;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .v3-top-item.gift { color: #FFFFFF; border-color: rgba(229,235,247,0.3); background: rgba(229,235,247,0.09); font-weight: 500; }
+
+  .v3-dock {
+    padding: 10px 14px 18px;
+    border-top: 0.5px solid rgba(255,255,255,0.09);
+    background: #08090D; flex-shrink: 0;
+  }
+  .v3-tool6 {
+    margin-top: 9px;
+    display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px;
+  }
+  .v3-tbtn {
+    height: 32px; border-radius: 8px;
+    background: rgba(255,255,255,0.04); border: 0.5px solid rgba(255,255,255,0.08);
+    color: #C8D0E0; font-size: 10.5px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .v3-tbtn.void { color: #FF8DA3; border-color: rgba(255,92,122,0.36); background: rgba(196,37,61,0.12); font-weight: 500; }
+  .v3-tbtn.swap { color: #FFFFFF; border-color: rgba(229,235,247,0.28); background: rgba(229,235,247,0.09); font-weight: 500; }
+</style>
+</head>
+<body>
+  <header class="page-head">
+    <div>
+      <h1>1Kb 桌台详情 · <span>去凌乱高定重构 3 版</span> 并排挑选</h1>
+      <p>全部落实最新调整：① 主钮精简为「待支付 ¥1,408」（全付完自动变「清台」） ②「赠送」上移到顶部与转/拼/并台一起 ③ 彻底减噪去杂盒，订单区更透亮</p>
+    </div>
+    <div class="head-badge">iPhone 15 Pro · 393×852 真机等比</div>
+  </header>
+
+  <main class="board">
+    <!-- ==================== 版本 ①（推荐）：瑞士去盒极简账本 ==================== -->
+    <section class="col-wrap">
+      <div class="col-meta">
+        <div class="col-meta-top">
+          <span class="col-tag">推荐 · 版本 ①</span>
+          <span class="num" style="font-size:10.5px;color:#6E768A;">393×852</span>
+        </div>
+        <div class="col-title">瑞士去盒账本 · 砍掉 70% 杂框</div>
+        <div class="col-desc">顶部改为轻文字「转台·拼台·并台·赠送」+ 细红下划线 3 Tab；订单区去掉厚灰卡片只留 0.5px 发丝线与 2px 左侧状态针；底部 3×2 无框细线格，最像高奢黑卡账单。</div>
+      </div>
+
+      <div class="phone">
+        <div class="ios-status num"><span>23:18</span><div class="island"></div><span style="font-size:11px;">5G ▮</span></div>
+        <div class="sheet">
+          <div class="grabber"></div>
+          <div class="v1-head">
+            <div class="v1-row1">
+              <div class="v1-id-wrap">
+                <span class="v1-id num">A1</span>
+                <span class="v1-turn-link num"><b>本轮</b> · 翻台#1 ›</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:10px;">
+                <div class="v1-top-links">
+                  <span>转台</span><span>拼台</span><span>并台</span><span class="gift-link">赠送</span>
+                </div>
+                <div class="close-x">✕</div>
+              </div>
+            </div>
+            <div class="v1-tabs num">
+              <div class="v1-tab on"><span>消费</span><span class="amt">¥1,810</span></div>
+              <div class="v1-tab"><span>充值</span><span class="amt">¥5,000</span></div>
+              <div class="v1-tab"><span>赠送</span><span class="amt">¥256</span></div>
+            </div>
+          </div>
+          <div class="v1-meta-bar num">
+            <span>林先生 · 阿杰 · 低消已达 · 21:35开</span>
+            <span>备注：多加老冰球</span>
+          </div>
+
+          <div class="v1-list">
+            <div class="v1-order">
+              <div class="v1-ohead num"><span>12-13 22:18:40</span><span>单号 04829</span></div>
+              <div class="v1-oitem">
+                <div class="chk on">✓</div>
+                <div class="v1-oname">雪碧（配饮）</div>
+                <div class="v1-oqty num">杯*2</div>
+                <div class="v1-oprice num">¥30.00</div>
+              </div>
+              <div class="v1-ofoot num">
+                <span class="v1-staff-edit">服务员 <b>阿杰</b> ✎</span>
+                <span class="v1-status-paid"><i class="dot dot-wx"></i>微信已付 <b>¥30.00</b></span>
+              </div>
+            </div>
+
+            <div class="v1-order pin-red">
+              <div class="v1-ohead num"><span>12-13 22:12:03</span><span>单号 04828</span></div>
+              <div class="v1-oitem">
+                <div class="chk"></div>
+                <div class="v1-oname">双人微醺特调套餐 <span style="font-size:9px;color:#F4A6DF;margin-left:4px;">团购</span></div>
+                <div class="v1-oqty num">套*1</div>
+                <div class="v1-oprice num">¥128.00</div>
+              </div>
+              <div class="v1-ofoot num">
+                <span class="v1-staff-edit">服务员 <b>阿杰</b> ✎</span>
+                <span class="v1-status-cta red"><i class="dot dot-unpaid"></i>未结·待核券 ¥128.00 ›</span>
+              </div>
+            </div>
+
+            <div class="v1-order">
+              <div class="v1-ohead num"><span>12-13 22:05:11</span><span>单号 04826</span></div>
+              <div class="v1-oitem">
+                <div class="chk"></div>
+                <div class="v1-oname">莫吉托</div>
+                <div class="v1-oqty num">杯*2</div>
+                <div class="v1-oprice num">¥176.00</div>
+              </div>
+              <div class="v1-ofoot num">
+                <span class="v1-staff-edit">服务员 <b>阿杰</b> ✎</span>
+                <span class="v1-status-paid"><i class="dot dot-ali"></i>支付宝已付 <b>¥176.00</b></span>
+              </div>
+            </div>
+
+            <div class="v1-order pin-blue">
+              <div class="v1-ohead num"><span>12-13 21:36:05</span><span>单号 04821</span></div>
+              <div class="v1-oitem">
+                <div class="chk"></div>
+                <div class="v1-oname">麦卡伦 12 年双桶</div>
+                <div class="v1-oqty num">瓶*1</div>
+                <div class="v1-oprice num">¥1,280.00</div>
+              </div>
+              <div class="v1-ofoot num">
+                <span class="v1-staff-edit">服务员 <b>阿杰</b> ✎</span>
+                <span class="v1-status-cta blue"><i class="dot dot-post"></i>后结 ¥1,280.00 ›</span>
+              </div>
+            </div>
+
+            <div class="v1-wine-sec">
+              <div class="v1-wrow"><span><span class="v1-wbadge">取酒</span>山崎 12 年单一麦芽</span><span class="num" style="color:#9DA5B8;">支*1</span></div>
+            </div>
+            <div class="v1-wine-sec store">
+              <div class="v1-wrow"><span><span class="v1-wbadge s">存酒</span>麦卡伦 12 年等 6 支</span><span style="font-size:10.5px;color:#CFD6E6;">去取酒 ›</span></div>
+            </div>
+          </div>
+
+          <div class="v1-dock">
+            <div class="v1-prim">
+              <div class="btn-order">点单</div>
+              <div class="btn-pay num">待支付 ¥1,408</div>
+            </div>
+            <div class="v1-matrix">
+              <div class="v1-cell void">退品 (1)</div>
+              <div class="v1-cell swap">换品 (1)</div>
+              <div class="v1-cell">团购核销</div>
+              <div class="v1-cell">充值</div>
+              <div class="v1-cell">存酒</div>
+              <div class="v1-cell">取酒</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 版本 ②：苹果分段器 + 精干 3 排底座 ==================== -->
+    <section class="col-wrap">
+      <div class="col-meta">
+        <div class="col-meta-top">
+          <span class="col-tag alt">版本 ②</span>
+          <span class="num" style="font-size:10.5px;color:#6E768A;">393×852</span>
+        </div>
+        <div class="col-title">精干暗玻分段 · 底栏 4 排压成 3 排</div>
+        <div class="col-desc">保留独立订单暗卡手感，但把 3 分类收进整体苹果分段槽、砍掉灰色「修改」方块（点服务员名直改）；「赠送」上移顶栏后，底栏压成 3 排极干练。</div>
+      </div>
+
+      <div class="phone">
+        <div class="ios-status num"><span>23:18</span><div class="island"></div><span style="font-size:11px;">5G ▮</span></div>
+        <div class="sheet">
+          <div class="grabber"></div>
+          <div class="v2-head">
+            <div class="v2-top">
+              <span class="v2-id num">A1</span>
+              <div class="v2-chips">
+                <span class="v2-chip gift">赠送</span>
+                <span class="v2-chip">转台</span>
+                <span class="v2-chip">拼台</span>
+                <span class="v2-chip">并台</span>
+                <div class="close-x">✕</div>
+              </div>
+            </div>
+            <div class="v2-seg num">
+              <div class="v2-seg-i on"><small>消费</small><b>¥1,810</b></div>
+              <div class="v2-seg-i"><small>充值</small><b>¥5,000</b></div>
+              <div class="v2-seg-i"><small>赠送</small><b>¥256</b></div>
+            </div>
+            <div class="v2-turn-row num">
+              <div class="v2-turn-pills">
+                <span class="v2-tp">本轮 ¥1,810</span>
+                <span class="v2-tp old">翻台#1 ¥860</span>
+              </div>
+              <span>林先生 · 低消已达</span>
+            </div>
+          </div>
+
+          <div class="v2-list">
+            <div class="v2-card">
+              <div class="v2-chead num"><span>12-13 22:18:40</span><span>单号 04829</span></div>
+              <div class="v2-cbody">
+                <div class="chk on">✓</div>
+                <div class="v1-oname">雪碧（配饮）</div>
+                <div class="v1-oqty num">杯*2</div>
+                <div class="v1-oprice num">¥30.00</div>
+              </div>
+              <div class="v2-cfoot num">
+                <span class="v2-staff-tap">服务员 阿杰 <span>›</span></span>
+                <span class="v1-status-paid"><i class="dot dot-wx"></i>微信已付 <b>¥30.00</b></span>
+              </div>
+            </div>
+
+            <div class="v2-card unpaid">
+              <div class="v2-chead num"><span>12-13 22:12:03</span><span>单号 04828</span></div>
+              <div class="v2-cbody">
+                <div class="chk"></div>
+                <div class="v1-oname">双人微醺特调套餐</div>
+                <div class="v1-oqty num">套*1</div>
+                <div class="v1-oprice num">¥128.00</div>
+              </div>
+              <div class="v2-cfoot num">
+                <span class="v2-staff-tap">服务员 阿杰 <span>›</span></span>
+                <span class="v2-cta-pill red"><i class="dot dot-unpaid"></i>未结 ¥128.00 ›</span>
+              </div>
+            </div>
+
+            <div class="v2-card">
+              <div class="v2-chead num"><span>12-13 22:05:11</span><span>单号 04826</span></div>
+              <div class="v2-cbody">
+                <div class="chk"></div>
+                <div class="v1-oname">莫吉托</div>
+                <div class="v1-oqty num">杯*2</div>
+                <div class="v1-oprice num">¥176.00</div>
+              </div>
+              <div class="v2-cfoot num">
+                <span class="v2-staff-tap">服务员 阿杰 <span>›</span></span>
+                <span class="v1-status-paid"><i class="dot dot-ali"></i>支付宝已付 <b>¥176.00</b></span>
+              </div>
+            </div>
+
+            <div class="v2-card post">
+              <div class="v2-chead num"><span>12-13 21:36:05</span><span>单号 04821</span></div>
+              <div class="v2-cbody">
+                <div class="chk"></div>
+                <div class="v1-oname">麦卡伦 12 年双桶</div>
+                <div class="v1-oqty num">瓶*1</div>
+                <div class="v1-oprice num">¥1,280.00</div>
+              </div>
+              <div class="v2-cfoot num">
+                <span class="v2-staff-tap">服务员 阿杰 <span>›</span></span>
+                <span class="v2-cta-pill blue"><i class="dot dot-post"></i>后结 ¥1,280.00 ›</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="v2-dock">
+            <div class="v1-prim">
+              <div class="btn-order">点单</div>
+              <div class="btn-pay num">待支付 ¥1,408</div>
+            </div>
+            <div class="v2-r2">
+              <div class="v2-btn-void">退品 (1)</div>
+              <div class="v2-btn-swap">换品 (1)</div>
+            </div>
+            <div class="v2-r4">
+              <div class="v2-sub-btn">团购核销</div>
+              <div class="v2-sub-btn">充值</div>
+              <div class="v2-sub-btn">存酒</div>
+              <div class="v2-sub-btn">取酒</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 版本 ③：极致通透画报流 ==================== -->
+    <section class="col-wrap">
+      <div class="col-meta">
+        <div class="col-meta-top">
+          <span class="col-tag alt">版本 ③</span>
+          <span class="num" style="font-size:10.5px;color:#6E768A;">393×852</span>
+        </div>
+        <div class="col-title">大留白通透流 · 65% 空间还给订单</div>
+        <div class="col-desc">底部压到极致（仅主栏 + 1 排 6 键工具条），顶部 4 等分轻条放「转台/拼台/并台/赠送」；整个订单区视野最大、一眼看完 5 张单加存/取酒。</div>
+      </div>
+
+      <div class="phone">
+        <div class="ios-status num"><span>23:18</span><div class="island"></div><span style="font-size:11px;">5G ▮</span></div>
+        <div class="sheet">
+          <div class="grabber"></div>
+          <div class="v3-head">
+            <div class="v3-top">
+              <div class="v3-title-col">
+                <span class="v3-id num">A1</span>
+                <span class="v3-guest num">林先生 · 阿杰 · 21:35开</span>
+              </div>
+              <div class="close-x">✕</div>
+            </div>
+            <div class="v3-bar2 num">
+              <div class="v3-tabs">
+                <span class="on">消费<small>¥1,810</small></span>
+                <span>充值<small>¥5,000</small></span>
+                <span>赠送<small>¥256</small></span>
+              </div>
+              <span class="v3-turn-mini">本轮 / 翻台 ▾</span>
+            </div>
+          </div>
+
+          <div class="v3-top-strip">
+            <div class="v3-top-item">转台</div>
+            <div class="v3-top-item">拼台</div>
+            <div class="v3-top-item">并台</div>
+            <div class="v3-top-item gift">赠送</div>
+          </div>
+
+          <div class="v2-list">
+            <div class="v2-card">
+              <div class="v2-chead num"><span>12-13 22:18:40</span><span>单号 04829</span></div>
+              <div class="v2-cbody">
+                <div class="chk on">✓</div>
+                <div class="v1-oname">雪碧（配饮）</div>
+                <div class="v1-oqty num">杯*2</div>
+                <div class="v1-oprice num">¥30.00</div>
+              </div>
+              <div class="v2-cfoot num">
+                <span class="v2-staff-tap">服务员 阿杰 <span>›</span></span>
+                <span class="v1-status-paid"><i class="dot dot-wx"></i>微信已付 <b>¥30.00</b></span>
+              </div>
+            </div>
+
+            <div class="v2-card unpaid">
+              <div class="v2-chead num"><span>12-13 22:12:03</span><span>单号 04828</span></div>
+              <div class="v2-cbody">
+                <div class="chk"></div>
+                <div class="v1-oname">双人微醺特调套餐</div>
+                <div class="v1-oqty num">套*1</div>
+                <div class="v1-oprice num">¥128.00</div>
+              </div>
+              <div class="v2-cfoot num">
+                <span class="v2-staff-tap">服务员 阿杰 <span>›</span></span>
+                <span class="v2-cta-pill red"><i class="dot dot-unpaid"></i>未结 ¥128.00 ›</span>
+              </div>
+            </div>
+
+            <div class="v2-card">
+              <div class="v2-chead num"><span>12-13 22:05:11</span><span>单号 04826</span></div>
+              <div class="v2-cbody">
+                <div class="chk"></div>
+                <div class="v1-oname">莫吉托</div>
+                <div class="v1-oqty num">杯*2</div>
+                <div class="v1-oprice num">¥176.00</div>
+              </div>
+              <div class="v2-cfoot num">
+                <span class="v2-staff-tap">服务员 阿杰 <span>›</span></span>
+                <span class="v1-status-paid"><i class="dot dot-ali"></i>支付宝已付 <b>¥176.00</b></span>
+              </div>
+            </div>
+
+            <div class="v2-card post">
+              <div class="v2-chead num"><span>12-13 21:36:05</span><span>单号 04821</span></div>
+              <div class="v2-cbody">
+                <div class="chk"></div>
+                <div class="v1-oname">麦卡伦 12 年双桶</div>
+                <div class="v1-oqty num">瓶*1</div>
+                <div class="v1-oprice num">¥1,280.00</div>
+              </div>
+              <div class="v2-cfoot num">
+                <span class="v2-staff-tap">服务员 阿杰 <span>›</span></span>
+                <span class="v2-cta-pill blue"><i class="dot dot-post"></i>后结 ¥1,280.00 ›</span>
+              </div>
+            </div>
+
+            <div class="v1-wine-sec">
+              <div class="v1-wrow"><span><span class="v1-wbadge">取酒</span>山崎 12 年单一麦芽</span><span class="num" style="color:#9DA5B8;">支*1</span></div>
+            </div>
+          </div>
+
+          <div class="v3-dock">
+            <div class="v1-prim">
+              <div class="btn-order">点单</div>
+              <div class="btn-pay num">待支付 ¥1,408</div>
+            </div>
+            <div class="v3-tool6">
+              <div class="v3-tbtn void">退品</div>
+              <div class="v3-tbtn swap">换品</div>
+              <div class="v3-tbtn">核销</div>
+              <div class="v3-tbtn">充值</div>
+              <div class="v3-tbtn">存酒</div>
+              <div class="v3-tbtn">取酒</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

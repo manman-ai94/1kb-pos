@@ -7,6 +7,7 @@ import { live } from '../live'
 import { state, ui, uid, fmt, showToast, openOverlay, closeOverlay, adjustRevenue, unlinkPartnerSafely } from '../core'
 import { startOrdering } from './ordering'
 import { openLockerCardModal } from './lockers'
+import { buildStaffChoices, loadOpenTypeDefaults, resolveDefaultStaffForType } from './staffSearch'
 
 // ==================== Live Event Routing & Claim ====================
 export function claimTableResponsibility(tid) {
@@ -56,7 +57,35 @@ export function handleLiveEvent(evId) {
 // ==================== Open / Reserved / Pending Clear ====================
 export function openEmptyTableSheet(tid) {
   const t = state.tables.find(x => x.id === tid);
-  state.openForm = { guests: Math.min(2, t.seats), staff: state.currentStaff, minSpend: t.minSpend || 0, includeGift: false, showMore: t.minSpend > 0, tail: '', matchedLocker: null, takeOutLocker: false };
+  const defaults = loadOpenTypeDefaults();
+  const choices = buildStaffChoices(state.staffOptions || [], state.staffList || []);
+  const defStaff = resolveDefaultStaffForType('walkin', defaults, state.currentStaff, choices);
+  state.openForm = {
+    guests: Math.min(2, t.seats),
+    openType: 'walkin',
+    staff: defStaff,
+    customerName: '',
+    minSpend: t.minSpend || 0,
+    includeGift: false,
+    showMore: false,
+    showMinPick: false,
+    showReserve: false,
+    showStaffDrop: false,
+    showTypeCfg: false,
+    staffQuery: '',
+    phone: '',
+    tail: '',
+    matchedLocker: null,
+    matchedLockers: [],
+    takeOutLocker: false,
+    takeOutSlots: [],
+    remark: '',
+    reserveDate: '',
+    reserveTime: '21:00',
+    reserveDeposit: '',
+    reserveMethod: 'wx',
+    reserveName: ''
+  };
   renderEmptyTableSheet(tid);
 }
 
@@ -67,11 +96,34 @@ export function renderEmptyTableSheet(tid) {
   openOverlay('EmptyTableSheet', { tid });
 }
 
+export function lockerKeyOf(l) {
+  return String((l && (l._id || l.slot)) || '');
+}
+
 export function matchOpenTail(tid, val) {
-  state.openForm.tail = val.trim();
-  const hit = state.openForm.tail.length === 4 ? state.lockers.find(l => l.occupied && l.tail === state.openForm.tail) : null;
-  state.openForm.matchedLocker = hit || null;
-  if (!hit || hit.inUseTable) state.openForm.takeOutLocker = false;
+  const digits = String(val || '').replace(/\D/g, '').slice(0, 11);
+  state.openForm.phone = digits;
+  state.openForm.tail = digits.length >= 4 ? digits.slice(-4) : digits;
+  let hits = [];
+  if (digits.length >= 4) {
+    const tail4 = digits.slice(-4);
+    hits = (state.lockers || []).filter(l => {
+      if (!l || !l.occupied) return false;
+      const p = String(l.phone || '').replace(/\D/g, '');
+      const t4 = String(l.tail || '');
+      if (digits.length === 11 && p) return p === digits || t4 === tail4;
+      if (p && p.includes(digits)) return true;
+      return t4 === tail4;
+    });
+  }
+  state.openForm.matchedLockers = hits;
+  state.openForm.matchedLocker = hits[0] || null;
+  const validKeys = new Set(hits.filter(l => !l.inUseTable).map(lockerKeyOf));
+  state.openForm.takeOutSlots = (state.openForm.takeOutSlots || []).filter(k => validKeys.has(k));
+  state.openForm.takeOutLocker = state.openForm.takeOutSlots.length > 0;
+  if (hits.length && hits[0].guest && !String(state.openForm.customerName || '').trim()) {
+    state.openForm.customerName = hits[0].guest;
+  }
   renderEmptyTableSheet(tid);
 }
 
@@ -79,25 +131,57 @@ export function confirmOpenTable(tid, goOrder) {
   if (live.on) return L.confirmOpenTable(tid, goOrder);
   const t = state.tables.find(x => x.id === tid);
   const f = state.openForm;
-  t.status = 'occupied'; t.guests = f.guests; t.staff = f.staff; t.openedAt = '23:18'; t.minSpend = f.minSpend;
-  t.vipHint = f.matchedLocker ? `${f.matchedLocker.guest} · ${f.matchedLocker.pref}` : '';
+  const firstHit = (f.matchedLockers && f.matchedLockers[0]) || f.matchedLocker;
+  const cname = String(f.customerName || '').trim() || (firstHit ? firstHit.guest : '');
+  const remark = String(f.remark || '').trim();
+  const digits = String(f.phone || f.tail || '').replace(/\D/g, '');
+  const now = new Date();
+  const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  t.status = 'occupied'; t.guests = f.guests; t.staff = f.staff || '自来客'; t.openedAt = hhmm; t._openedAtMs = Date.now(); t.minSpend = f.minSpend;
+  t._cname = cname;
+  t._tail = digits.length >= 4 ? digits.slice(-4) : '';
+  t.remark = remark;
+  t.vipHint = firstHit ? `${cname || firstHit.guest}${firstHit.pref ? ' · ' + firstHit.pref : ''}` : cname;
   const items = [];
   if (f.includeGift) {
     items.push({ uid: uid(), name: '盐烤坚果（例送）', spec: '开台迎宾', qty: 1, price: 0, state: 'served', gifted: true, paidOnline: false, isBottle: false, isGroupPkg: false, rushed: false });
   }
-  if (f.matchedLocker && f.takeOutLocker) {
-    f.matchedLocker.inUseTable = tid;
-    items.push({ uid: uid(), name: `取存酒 · ${f.matchedLocker.wine}`, spec: `${f.matchedLocker.slot} 柜已出库 · 余${f.matchedLocker.remain}成`, qty: 1, price: 0, state: 'served', gifted: true, paidOnline: false, isBottle: false, isGroupPkg: false, rushed: false });
-  }
+  const slotSet = new Set(f.takeOutSlots || []);
+  const toTake = (f.matchedLockers && f.matchedLockers.length
+    ? f.matchedLockers.filter(l => l && !l.inUseTable && slotSet.has(lockerKeyOf(l)))
+    : (f.matchedLocker && f.takeOutLocker && !f.matchedLocker.inUseTable ? [f.matchedLocker] : []));
+  toTake.forEach(l => {
+    l.inUseTable = tid;
+    items.push({ uid: uid(), name: `取存酒 · ${l.wine}`, spec: `${l.slot} 柜已出库 · 余${l.remain}成`, qty: 1, price: 0, state: 'served', gifted: true, paidOnline: false, isBottle: true, isGroupPkg: false, rushed: false, _wine: true });
+  });
   t.subBills = [{ label: '主单', partialPaid: 0, partialLogs: [], items }];
   closeOverlay();
   if (goOrder) { state.activeTableId = tid; state.activeSubBillIdx = 0; startOrdering(); }
-  else { showToast(f.staff === '自来客' ? `${tid} 已开台 · 自来客` : `${tid} 已开台 · 归属 ${f.staff}`); }
+  else {
+    const takenTip = toTake.length ? ` · 已取 ${toTake.length} 瓶存酒` : '';
+    showToast((t.staff === '自来客' ? `${tid} 已开台 · 自来客` : `${tid} 已开台 · 归属 ${t.staff}`) + takenTip);
+  }
 }
 
-// 新建预订：原型里没有这个入口（演示数据里 A4 一上来就是锁着的）。用户 2026-12-09 定：放在空台面板里，只有真数据下才出
+// 新建预订：真数据走后端锁台；演示模式同步支持锁台体验
 export function createReservation(tid) {
   if (live.on) return L.createReservation(tid);
+  const t = state.tables.find(x => x.id === tid);
+  const f = state.openForm;
+  const name = String(f.customerName || f.reserveName || '').trim();
+  if (!name) return showToast('请先填客人名字再预订', true);
+  const dep = Math.max(0, Number(f.reserveDeposit) || 0);
+  t.status = 'reserved';
+  t.guests = f.guests;
+  t.staff = f.staff === '自来客' ? '' : (f.staff || '');
+  t.minSpend = f.minSpend || 0;
+  t.deposit = dep;
+  t.reserveName = name;
+  t.reserveTime = f.reserveTime || '21:00';
+  t.vipHint = dep > 0 ? `预订留台 · 已预收 ${fmt(dep)}` : '预订留台';
+  t.subBills = [];
+  closeOverlay();
+  showToast(dep > 0 ? `${tid} 已预订锁台 · 定金 ${fmt(dep)}` : `${tid} 已预订锁台`);
 }
 
 export function openReservedTableSheet(tid) {

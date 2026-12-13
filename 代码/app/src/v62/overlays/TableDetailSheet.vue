@@ -1,136 +1,769 @@
 <script setup lang="ts">
 // 小程序里组件外面会多一层壳，弹性排法传不进去；virtualHost 让这一层不存在（跟网页版一样）
 defineOptions({ options: { virtualHost: true } })
-// 6.2 桌台详情面板：照 Gemini 原型 renderTableDetailSheet() 里那一段 HTML 原样搬的（结构、类名、文字都不改）。
-// 6.3（2026-12-10）照母本改了底下那一排：结清直接回空台（文字）、服务员只有"加单"和"让客人扫码买单"。别的跟 6.2 一样（母本这一段没变）。
-// 打开：openOverlay('TableDetailSheet', {})（logic/tables.ts 的 openTableDetail / renderTableDetailSheet），
-// 哪张桌、哪张子单、展开哪一行、哪一行高亮都看 state（activeTableId / activeSubBillIdx / selectedItemUid / highlightedItemUid）。
-import { computed, watch } from 'vue'
+// 6.3 已开台桌台详情：
+// - 顶排：桌台号 + 转台 / 拼台 / 并台 + 关闭
+// - 翻台/拼台多账单切换条（同桌今晚翻台旧单 + 当前拼台子单清晰隔离，旧单只读防误改）
+// - 6 分类带金额/数量：消费 / 充值 / 赠送 / 后结 / 存酒 / 取酒（去掉「订单」二字）
+// - 底部主栏：点单 / 清台 + 3 排按钮（退品/换品、团购核销/赠送/充值、存酒/取酒）
+import { computed, ref, watch } from 'vue'
 import { state as coreState, fmt, showToast, closeOverlay, tableTotalSpend, subBillUnpaid } from '../core'
 import {
-  claimTableResponsibility, openTableActionsMenu, finishAlreadyPaidSubBill, removeEmptySubBill,
-  reorderOneMore, fireHeldItem, rushItem, giftItem, promptVoidOrRefund, declineCrossTableGift
+  claimTableResponsibility, finishAlreadyPaidSubBill, removeEmptySubBill, cancelActiveTable,
+  giftItem, promptVoidOrRefund, declineCrossTableGift,
+  openTargetTablePicker, addSubBill,
 } from '../logic/tables'
+import { quickBottleCheckInFromTable, openLockerCardModal } from '../logic/lockers'
+import { openMemberSheet } from '../logic/member63'
 import { startOrdering } from '../logic/ordering'
 import { startCheckout } from '../logic/checkout'
+import { live as liveOn, live, openCustomerNote, loadQrDue } from '../live'
+import { openStaffQrPaySheet, canCash } from '../logic/tables63'
 
 const state = coreState as any
 
-// renderTableDetailSheet() 里拼 HTML 之前先算好的那几个数
 const t = computed(() => state.tables.find((x: any) => x.id === state.activeTableId))
 const sb = computed(() => (t.value ? t.value.subBills[state.activeSubBillIdx] || t.value.subBills[0] : null))
 const spend = computed(() => (t.value ? tableTotalSpend(t.value) : 0))
 const unpaid = computed(() => (sb.value ? subBillUnpaid(sb.value) : 0))
 const minGap = computed(() => (t.value ? Math.max(0, t.value.minSpend - spend.value) : 0))
-// 单上有开台例送（店里规则自动送的 ¥0）时：例送行和取存酒那一行都不算"点过东西"（取存酒不落订单明细）。
-// 这跟后端"只有例送的单不许结成 ¥0 的单"是同一个口径；单上没有例送的（没开例送的店），照原来的：有东西就算。
+
 const hasOpenGift = computed(() => !!sb.value && sb.value.items.some((i: any) => i.openGift))
 const hasAnyItems = computed(() => !!sb.value && (hasOpenGift.value ? sb.value.items.some((i: any) => !i.openGift && !i._wine) : sb.value.items.length > 0))
-// 只有例送、一分钱没欠也没收过（没有定金、没分开收过）：既不结账也不"已付清"，只提示还没点酒。
-// 收过定金或者收过一部分的不算：那种单后端不让撤台，得能进结账页去处理
-const giftOnly = computed(() => hasOpenGift.value && !hasAnyItems.value && unpaid.value === 0 && !(t.value && t.value.deposit > 0) && !(sb.value.partialPaid > 0))
+const giftOnly = computed(() => hasOpenGift.value && !hasAnyItems.value && unpaid.value === 0 && !(t.value && t.value.deposit > 0) && !(sb.value && sb.value.partialPaid > 0))
 const canQuickFinish = computed(() => hasAnyItems.value && unpaid.value === 0 && minGap.value === 0 && !t.value.linkedTo)
-import { live as liveOn, live, openCustomerNote, loadQrDue } from '../live'
-import { openStaffQrPaySheet, canCash } from '../logic/tables63'
-// 6.3：母本这里是 state.role === 'staff'；真数据下看这个人能不能经手现金（见 6.3-桌台数据约定.md）
+
 const qrOnly = computed(() => !canCash())
-// 让客人扫码买单的金额：真数据下用后端算的该收多少（跟亮码面板上的是同一份）；还没算回来、演示数据下，用没付的减去没核销的团购套餐
 const setLeft = computed(() => (sb.value ? sb.value.items.filter((i: any) => i.isGroupPkg && !i.paidOnline && !i.gifted).reduce((s: number, i: any) => s + i.price * i.qty, 0) : 0))
 const qrSetDue = computed(() => (live.on && state.qrDue != null ? state.qrSetDue || 0 : setLeft.value))
 const qrAmt = computed(() => (live.on && state.qrDue != null ? state.qrDue : Math.max(0, unpaid.value - setLeft.value)))
-// 外场点开桌子、切子单、单上的东西变了：重新问后端这张单扫码该收多少
 watch(() => [qrOnly.value, t.value && t.value.id, state.activeSubBillIdx, unpaid.value], () => { if (live.on && qrOnly.value && t.value) loadQrDue(t.value.id) }, { immediate: true })
+
+// 同桌今晚已翻台结清的历史账单（来自 state.orders 中同桌号未冲红订单，或样板挂载的 t.turnedBills）
+const turnedBills = computed<any[]>(() => {
+  if (!t.value) return []
+  if (Array.isArray(t.value.turnedBills) && t.value.turnedBills.length) return t.value.turnedBills
+  return (state.orders || [])
+    .filter((o: any) => o && o.table === t.value.id && !o.reversed && o.status !== 'credit_pending')
+    .slice(0, 4)
+    .map((o: any, idx: number) => ({
+      id: 'turn_' + (o.id || idx),
+      orderNo5: String(o.orderNo || o.id || (4700 + idx)).replace(/\D/g, '').slice(-5).padStart(5, '0'),
+      time: o.time || '本场早些时候',
+      total: Number(o.total) || 0,
+      pay: o.pay || '已结清',
+      channel: o.channel || 'wx',
+      staff: o.staff || '',
+      lines: Array.isArray(o.lines) ? o.lines : [],
+    }))
+})
+
+// viewingTurnId === '' 表示看当前在座账单（可按 subBills 切换拼台）；非空表示查看同桌某轮已翻台历史单（只读）
+const viewingTurnId = ref<string>('')
+const activeTurnBill = computed<any>(() => turnedBills.value.find((x: any) => x.id === viewingTurnId.value) || null)
+const hasMultiBills = computed(() => !!t.value && (t.value.subBills.length > 1 || turnedBills.value.length > 0))
+
+// 顶部 3 分类：0 = 消费（红） / 1 = 充值（金黄） / 2 = 赠送（霓虹流光）
+const activeTab = ref<number>(0)
+const tabCls = (k: number) => {
+  if (k === 0) return activeTab.value === 0 ? 'k63-td-seg-red-on' : 'k63-td-seg-red'
+  if (k === 1) return activeTab.value === 1 ? 'k63-td-seg-gold-on' : 'k63-td-seg-gold'
+  return activeTab.value === 2 ? 'k63-td-seg-glow-on' : 'k63-td-seg-glow'
+}
+const checkedUids = ref<string[]>([])
+const editingCommBatch = ref<string>('')
+const batchCommOverride = ref<Record<string, string>>({})
+
+watch(() => [t.value && t.value.id, state.activeSubBillIdx], () => {
+  activeTab.value = 0
+  viewingTurnId.value = ''
+  checkedUids.value = []
+  editingCommBatch.value = ''
+})
+
+function switchToSubBill(idx: number) {
+  viewingTurnId.value = ''
+  state.activeSubBillIdx = idx
+  state.selectedItemUid = null
+}
+
+function switchToTurnBill(id: string) {
+  viewingTurnId.value = id
+  checkedUids.value = []
+  editingCommBatch.value = ''
+}
+
+// 5 位短订单号基准
+const baseOrderNum = computed(() => {
+  if (sb.value && sb.value._orderNo5) return Number(sb.value._orderNo5) || 4821
+  if (sb.value && sb.value._orderId) return (Number(sb.value._orderId) || 0) % 100000
+  const tid = String((t.value && t.value.id) || 'A1')
+  let h = 1042
+  for (let i = 0; i < tid.length; i++) h = (h * 31 + tid.charCodeAt(i)) % 90000
+  return (h + 10000 + state.activeSubBillIdx) % 100000
+})
+
+function pad5(n: number): string {
+  return String(Math.abs(Math.floor(n)) % 100000).padStart(5, '0')
+}
+
+interface BatchCard {
+  id: string
+  orderNo5: string
+  time: string
+  isTake: boolean
+  isPostpay: boolean
+  payState: 'paid' | 'postpay' | 'unpaid'
+  cardCls: string
+  barCls: string
+  payTapCls: string
+  payTxtCls: string
+  payDotCls: string
+  payLabel: string
+  total: number
+  commStaff: string
+  items: any[]
+}
+
+function fmtMoney2(v: number): string {
+  const n = Number(v) || 0
+  return '¥' + n.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+}
+
+function subBillTotalAmt(s: any): number {
+  if (!s || !Array.isArray(s.items)) return 0
+  return s.items.reduce((sum: number, i: any) => sum + (i.gifted ? 0 : (Number(i.price) || 0) * (Number(i.qty) || 1)), 0)
+}
+
+function fmtTabYuan(v: number): string {
+  const n = Math.round(Number(v) || 0)
+  if (n >= 10000) {
+    const w = n / 10000
+    return '¥' + (Number.isInteger(w) ? String(w) : w.toFixed(1).replace(/\.0$/, '')) + 'w'
+  }
+  return '¥' + String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+}
+
+function unitQtyText(it: any): string {
+  const unit = it._wine ? '支' : it.isBottle ? '瓶' : it.isGroupPkg ? '套' : '杯'
+  return `${unit}*${it.qty || 1}`
+}
+
+function cleanTakeName(raw: string): string {
+  return String(raw || '').replace(/^取存酒\s*·\s*/, '')
+}
+
+function formatRemainBottle(remain: any): string {
+  const n = Number(remain)
+  if (!Number.isFinite(n) || n <= 0) return '0.1支'
+  if (n >= 10) return '1支'
+  return (n / 10).toFixed(1) + '支'
+}
+
+function resolvePaidLabel(items: any[]): { label: string; cls: string } {
+  if (items.some((i: any) => i.isGroupPkg)) return { label: '团购已核', cls: 'k63-td-ch-grp' }
+  const m = String((items[0] && items[0]._payMethod) || '')
+  if (m === 'ali' || m === '支付宝') return { label: '支付宝已付', cls: 'k63-td-ch-ali' }
+  if (m === 'cash' || m === '现金') return { label: '现金已付', cls: 'k63-td-ch-cash' }
+  if (m === 'card' || m === '会员卡') return { label: '会员卡已付', cls: 'k63-td-ch-card' }
+  return { label: '微信已付', cls: 'k63-td-ch-wx' }
+}
+
+// 1) 消费批次卡（不含纯赠品与取存酒，它们各有独立分类页签）
+const consumeBatches = computed<BatchCard[]>(() => {
+  const list = (sb.value && sb.value.items) || []
+  if (!list.length) return []
+  const staffDef = (t.value && t.value.staff) || '自来客'
+  const openedTime = (t.value && t.value.openedAt) ? `12-13 ${t.value.openedAt}:00` : '本场'
+  const orderMap: Record<string, BatchCard> = {}
+  const orderCards: BatchCard[] = []
+
+  list.forEach((it: any) => {
+    if (it._wine || (it.name && String(it.name).startsWith('取存酒'))) return
+    if (it.gifted && !it.isCrossGift) return
+    const bKey = it._batch != null ? 'b_' + it._batch : (it.paidOnline ? 'demo_paid' : 'demo_unpaid')
+    if (!orderMap[bKey]) {
+      const idx = orderCards.length
+      const no5 = it._orderNo5 ? String(it._orderNo5) : pad5(baseOrderNum.value + idx)
+      const card: BatchCard = {
+        id: bKey,
+        orderNo5: no5,
+        time: it._batchTime || openedTime,
+        isTake: false,
+        isPostpay: false,
+        payState: 'postpay',
+        cardCls: '',
+        barCls: 'k63-td-bar-post',
+        payTapCls: 'k63-td-pay-tap',
+        payTxtCls: 'k63-td-post-txt',
+        payDotCls: 'k63-td-ch-post',
+        payLabel: '后结',
+        total: 0,
+        commStaff: batchCommOverride.value[bKey] || staffDef,
+        items: [],
+      }
+      orderMap[bKey] = card
+      orderCards.push(card)
+    }
+    const card = orderMap[bKey]
+    card.items.push(it)
+    if (!it.gifted) card.total += (Number(it.price) || 0) * (Number(it.qty) || 1)
+  })
+
+  orderCards.forEach((c) => {
+    const allPaid = c.items.every((i: any) => i.paidOnline || i.gifted)
+    const hasGroup = c.items.some((i: any) => i.isGroupPkg)
+    const isUnpaidPending = c.items.some((i: any) => i._unpaidOrder || (i.isGroupPkg && !i.paidOnline))
+    if (allPaid) {
+      const pm = resolvePaidLabel(c.items)
+      c.isPostpay = false
+      c.payState = 'paid'
+      c.cardCls = ''
+      c.barCls = hasGroup ? 'k63-td-bar-grp' : 'k63-td-bar-red'
+      c.payLabel = pm.label
+      c.payDotCls = pm.cls
+    } else if (isUnpaidPending) {
+      c.isPostpay = true
+      c.payState = 'unpaid'
+      c.cardCls = 'k63-td-bcard-unpaid'
+      c.barCls = hasGroup ? 'k63-td-bar-grp' : 'k63-td-bar-red'
+      c.payTapCls = 'k63-td-pay-tap-red'
+      c.payTxtCls = 'k63-td-unpaid-txt'
+      c.payLabel = hasGroup ? '未结·待核券' : '未结'
+      c.payDotCls = 'k63-td-ch-wx'
+    } else {
+      c.isPostpay = true
+      c.payState = 'postpay'
+      c.cardCls = 'k63-td-bcard-post'
+      c.barCls = 'k63-td-bar-post'
+      c.payTapCls = 'k63-td-pay-tap'
+      c.payTxtCls = 'k63-td-post-txt'
+      c.payLabel = '后结'
+      c.payDotCls = 'k63-td-ch-post'
+    }
+    c.commStaff = batchCommOverride.value[c.id] || staffDef
+  })
+  return orderCards
+})
+
+// 3) 赠送批次卡
+const giftBatches = computed<BatchCard[]>(() => {
+  const list = ((sb.value && sb.value.items) || []).filter((it: any) => it.gifted && !it._wine && !(it.name && String(it.name).startsWith('取存酒')))
+  if (!list.length) return []
+  const staffDef = (t.value && t.value.staff) || '自来客'
+  const openedTime = (t.value && t.value.openedAt) ? `12-13 ${t.value.openedAt}:00` : '本场'
+  const map: Record<string, BatchCard> = {}
+  const cards: BatchCard[] = []
+  list.forEach((it: any) => {
+    const bKey = 'g_' + (it._batch != null ? it._batch : '1')
+    if (!map[bKey]) {
+      const c: BatchCard = {
+        id: bKey,
+        orderNo5: it._orderNo5 ? String(it._orderNo5) : pad5(baseOrderNum.value + 30 + cards.length),
+        time: it._batchTime || openedTime,
+        isTake: false,
+        isPostpay: false,
+        payState: 'paid',
+        cardCls: '',
+        barCls: 'k63-td-bar-gift',
+        payTapCls: '',
+        payTxtCls: '',
+        payDotCls: 'k63-td-ch-cash',
+        payLabel: it.openGift ? '开台例送' : '赠送免单',
+        total: 0,
+        commStaff: batchCommOverride.value[bKey] || staffDef,
+        items: [],
+      }
+      map[bKey] = c
+      cards.push(c)
+    }
+    map[bKey].items.push(it)
+    const orig = it._giftVal != null ? Number(it._giftVal) : (Number(it.price) || 0) * (Number(it.qty) || 1)
+    map[bKey].total += orig
+  })
+  return cards
+})
+
+// 4) 充值记录
+const topupOrders = computed<any[]>(() => {
+  if (!t.value) return []
+  if (Array.isArray(t.value.topupOrders) && t.value.topupOrders.length) return t.value.topupOrders
+  if (Number(t.value.topupAmount) > 0) {
+    return [{
+      id: 'tp1',
+      orderNo5: pad5(baseOrderNum.value + 50),
+      time: t.value.openedAt ? `12-13 ${t.value.openedAt}:12` : '本场',
+      title: '会员储值充值',
+      amount: Number(t.value.topupAmount),
+      payLabel: '微信已付',
+      payDotCls: 'k63-td-ch-wx',
+      staff: t.value.staff || '自来客',
+    }]
+  }
+  return []
+})
+
+// 5) 存酒列表（本桌客人柜内可用存酒）
+const storedWines = computed<any[]>(() => {
+  if (!t.value) return []
+  const tail = String(t.value._tail || '').trim()
+  const cname = String(t.value._cname || '').trim()
+  return (state.lockers || []).filter((l: any) => {
+    if (!l || !l.occupied || l.inUseTable) return false
+    if (tail && String(l.tail || '') === tail) return true
+    if (cname && String(l.guest || '') === cname) return true
+    return false
+  })
+})
+
+// 6) 取酒列表（本桌已取出的存酒）
+const takenWines = computed<any[]>(() =>
+  ((sb.value && sb.value.items) || []).filter((it: any) => it._wine || (it.name && String(it.name).startsWith('取存酒')))
+)
+
+// 顶部 3 分类金额汇总 & 还需支付总额（未付 + 低消差额）
+const consumeTotal = computed(() => consumeBatches.value.reduce((s, c) => s + c.total, 0))
+const topupTotal = computed(() => topupOrders.value.reduce((s, x) => s + (Number(x.amount) || 0), 0))
+const giftTotal = computed(() => giftBatches.value.reduce((s, c) => s + c.total, 0))
+const dueTotal = computed(() => Math.max(0, unpaid.value + minGap.value))
+const allOrdersPaid = computed(() => dueTotal.value === 0 && !(t.value && t.value.linkedTo))
+
+const checkedSet = computed(() => new Set(checkedUids.value))
+const checkedItems = computed<any[]>(() => ((sb.value && sb.value.items) || []).filter((i: any) => checkedSet.value.has(i.uid)))
+const hasChecked = computed(() => checkedItems.value.length > 0)
+
+function isChecked(uid: string): boolean {
+  return checkedSet.value.has(uid)
+}
+
+function toggleCheck(it: any) {
+  if (!it || it._wine) return
+  const cur = [...checkedUids.value]
+  const idx = cur.indexOf(it.uid)
+  if (idx >= 0) cur.splice(idx, 1)
+  else cur.push(it.uid)
+  checkedUids.value = cur
+}
+
+function pickBatchComm(bid: string, name: string) {
+  batchCommOverride.value = { ...batchCommOverride.value, [bid]: name }
+  editingCommBatch.value = ''
+  showToast(`该订单服务员已改为「${name}」`)
+}
+
+// 点击后结金额直接进入买单
+function onPayPostpay() {
+  if (!t.value) return
+  if (qrOnly.value) openStaffQrPaySheet(t.value.id)
+  else startCheckout()
+}
+
+// 主栏右侧「清台」按钮：已付清直接清台；未付先进结账/扫码买单清台；未点酒直接撤台清台
+function onClearTableBtn() {
+  if (!t.value) return
+  if (canQuickFinish.value) return finishAlreadyPaidSubBill()
+  if (giftOnly.value || !hasAnyItems.value) return cancelActiveTable()
+  onPayPostpay()
+}
+
+// ---------- 底部 3 排按钮动作 ----------
+function doVoidChecked() {
+  if (!checkedItems.value.length) return showToast('请先勾选要退的商品', true)
+  const first = checkedItems.value[0]
+  if (first.isCrossGift) return declineCrossTableGift(first.uid)
+  promptVoidOrRefund(first.uid, !!first.paidOnline)
+}
+
+function doSwapChecked() {
+  if (!checkedItems.value.length) return showToast('请先勾选要换的商品', true)
+  const first = checkedItems.value[0]
+  if (first.paidOnline) return showToast('已付商品请先走原路退再点单', true)
+  promptVoidOrRefund(first.uid, false)
+  showToast(`换品：确认退掉「${first.name}」后点单选新品`)
+}
+
+function doGiftChecked() {
+  if (!checkedItems.value.length) return showToast('请先勾选要赠送的商品', true)
+  const target = checkedItems.value.find((i: any) => !i.gifted && !i.paidOnline && !i.isGroupPkg)
+  if (!target) return showToast('勾选的商品已付/已赠或为团购套餐，无法改赠', true)
+  giftItem(target.uid)
+  checkedUids.value = checkedUids.value.filter((u) => u !== target.uid)
+}
+
+function doGroupVerify() {
+  const hasUnverified = ((sb.value && sb.value.items) || []).some((i: any) => i.isGroupPkg && !i.paidOnline)
+  if (!hasUnverified) return showToast('本桌暂无待核销团购套餐，可点单添加', true)
+  startCheckout()
+}
+
+function doTopup() {
+  if (!live.on) return showToast('充值：真店登录后可现场给客人充卡')
+  openMemberSheet()
+}
+
+function doStoreWine() {
+  if (!t.value) return
+  quickBottleCheckInFromTable(t.value.id)
+}
+
+function doTakeWine() {
+  if (!t.value) return
+  if (storedWines.value.length) {
+    openLockerCardModal(storedWines.value[0].slot)
+    return
+  }
+  closeOverlay()
+  state.tab = 'more'
+  state.subScreen = 'lockers'
+  showToast('已打开存酒柜，可搜手机号办理取酒')
+}
+
+const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffList || [])])
 </script>
 
 <template>
   <view v-if="t && sb" class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
     <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @click="closeOverlay(); state.highlightedItemUid = null"></view>
-    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] flex flex-col max-h-[88%]">
-      <view class="px-5 pt-5 pb-3 border-b border-white/[0.06]">
-        <view class="flex items-center justify-between">
-          <view class="flex items-center gap-2">
-            <text class="font-display text-xl font-semibold">{{ t.id }}</text>
-            <text class="text-xs text-[#8E93A4]">{{ t.guests }}人 · {{ t.staff || '未认领' }}</text>
-            <text v-if="t.linkedTo" class="text-[10px] px-2 py-0.5 rounded-full bg-white/[0.08] text-[#CFD6E6]">联台 {{ t.linkedTo }}</text>
+    <view class="relative sheet-up k63-td-sheet k63-td-tall flex flex-col overflow-hidden">
+      <view class="k63-op-grabber"></view>
+
+      <!-- 顶栏第 1 排：桌台号 + 赠送 / 转台 / 拼台 / 并台 + 关闭 -->
+      <view class="k63-td-head">
+        <view class="k63-td-top">
+          <view class="k63-td-id-group">
+            <text class="k63-td-id font-display">{{ t.id }}</text>
           </view>
-          <view class="flex items-center gap-1.5">
-            <view class="as-btn px-3 py-1.5 rounded-full btn-dark text-xs text-center" @click="openTableActionsMenu()">•••</view>
-            <view class="w-8 h-8 rounded-full btn-dark text-xs flex items-center justify-center" @click="closeOverlay(); state.highlightedItemUid = null">✕</view>
+          <view class="k63-td-top-acts">
+            <view class="k63-td-top-btn" data-qa="td-move" @click="openTargetTablePicker('move')">转台</view>
+            <view class="k63-td-top-btn" data-qa="td-split" @click="addSubBill()">拼台</view>
+            <view class="k63-td-top-btn" data-qa="td-merge" @click="openTargetTablePicker('merge')">并台</view>
+            <view class="k63-op-close" @click="closeOverlay(); state.highlightedItemUid = null">✕</view>
           </view>
         </view>
-        <view v-if="t.status === 'claim'" class="mt-2.5 p-2.5 rounded-xl card-crimson flex items-center justify-between text-xs">
+
+        <!-- 顶部 3 分类（黑曜石极简光丝卡）：消费(红丝) / 充值(金丝) / 赠送(极光发光丝) -->
+        <view v-if="!activeTurnBill" class="k63-td-seg">
+          <view class="k63-td-seg-i" :class="tabCls(0)" data-qa="td-tab-consume" @click="activeTab = 0">
+            <view class="k63-td-wire k63-td-wire-red"></view>
+            <view class="k63-td-seg-krow">
+              <view class="k63-td-sdot k63-td-sdot-r"></view>
+              <text>消费</text>
+            </view>
+            <text class="k63-td-seg-v font-mono-num">{{ fmtTabYuan(consumeTotal) }}</text>
+          </view>
+          <view class="k63-td-seg-i" :class="tabCls(1)" data-qa="td-tab-topup" @click="activeTab = 1">
+            <view class="k63-td-wire k63-td-wire-gold"></view>
+            <view class="k63-td-seg-krow">
+              <view class="k63-td-sdot k63-td-sdot-g"></view>
+              <text>充值</text>
+            </view>
+            <text class="k63-td-seg-v font-mono-num">{{ fmtTabYuan(topupTotal) }}</text>
+          </view>
+          <view class="k63-td-seg-i" :class="tabCls(2)" data-qa="td-tab-gift" @click="activeTab = 2">
+            <view class="k63-td-wire k63-td-wire-glow"></view>
+            <view class="k63-td-seg-krow">
+              <view class="k63-td-sdot k63-td-sdot-p"></view>
+              <text>赠送</text>
+            </view>
+            <text class="k63-td-seg-v font-mono-num">{{ fmtTabYuan(giftTotal) }}</text>
+          </view>
+        </view>
+
+        <!-- 翻台/拼台切换 + 低消/熟客合并成单行，干净零杂噪 -->
+        <view v-if="hasMultiBills" class="k63-td-turn-row">
+          <view class="k63-td-bills-bar no-scrollbar">
+            <view
+              v-for="(s, idx) in t.subBills"
+              :key="'sb-' + idx"
+              class="k63-td-bill-chip font-mono-num"
+              :class="!viewingTurnId && state.activeSubBillIdx === idx ? 'k63-td-bill-on' : ''"
+              :data-qa="'td-bill-live-' + idx"
+              @click="switchToSubBill(idx)"
+            >
+              <text>{{ t.subBills.length > 1 ? s.label : '本轮' }}</text>
+              <text class="k63-td-bill-amt">{{ fmtTabYuan(t.subBills.length > 1 ? subBillTotalAmt(s) : spend) }}</text>
+            </view>
+            <view
+              v-for="(tb, tidx) in turnedBills"
+              :key="tb.id"
+              class="k63-td-bill-chip k63-td-bill-turn font-mono-num"
+              :class="viewingTurnId === tb.id ? 'k63-td-bill-on' : ''"
+              :data-qa="'td-bill-turn-' + tidx"
+              @click="switchToTurnBill(tb.id)"
+            >
+              <text>翻台#{{ turnedBills.length - tidx }}</text>
+              <text class="k63-td-bill-amt">{{ fmtTabYuan(tb.total) }}</text>
+            </view>
+          </view>
+          <text class="k63-td-meta font-mono-num truncate" @click="liveOn.on && openCustomerNote(t.id)">{{ t.vipHint ? t.vipHint.split(' · ')[0] + ' · ' : '' }}{{ t.minSpend > 0 ? (minGap > 0 ? '低消差' + fmt(minGap) : '低消已达') : '无低消' }}</text>
+        </view>
+        <view v-else-if="!activeTurnBill" class="k63-td-sub-row">
+          <text class="k63-td-meta font-mono-num truncate">{{ t.staff || '未认领' }} · {{ t.minSpend > 0 ? (minGap > 0 ? '低消差 ' + fmt(minGap) : '低消已达') : '无低消' }}{{ t.openedAt ? ' · ' + t.openedAt + '开' : '' }}</text>
+          <text v-if="t.vipHint" class="k63-td-vip-inline truncate" @click="liveOn.on && openCustomerNote(t.id)">{{ t.vipHint.split(' · ')[0] }}</text>
+        </view>
+        <view v-if="!activeTurnBill && t.remark" class="k63-td-remark truncate">备注：{{ t.remark }}</view>
+
+        <view v-if="!activeTurnBill && t.status === 'claim'" class="mt-2 p-2.5 rounded-xl card-crimson flex items-center justify-between text-xs">
           <text class="text-[#F3F4F8]">空台客人自助扫码下单 · 待绑定负责人</text>
           <view class="as-btn px-3 py-1 rounded-full btn-vapor text-[11px] text-center" @click="claimTableResponsibility(t.id)">认领本桌</view>
         </view>
-        <view v-if="t.vipHint" class="text-[11px] text-[#CFD6E6] mt-1.5" @click="liveOn.on && openCustomerNote(t.id)">{{ t.vipHint }}</view>
-        <!-- 还没填熟客的桌：露一个"记熟客口味"（原型没有这一行；Gemini 拍板放在这里，不另建熟客页） -->
-        <view v-else-if="liveOn.on && t.status !== 'claim'" class="text-[11px] text-[#8E93A4] mt-1.5" @click="openCustomerNote(t.id)">+ 记熟客口味</view>
-        <view v-if="sb.partialPaid > 0" class="text-[11px] text-[#CFD6E6] mt-1">本单已分开收款 {{ fmt(sb.partialPaid) }}（已持久化留痕）</view>
-        <view v-if="t.minSpend > 0" class="mt-2 flex items-center justify-between text-[10px] text-[#8E93A4]">
-          <text>低消 {{ fmt(t.minSpend) }} · 已消费 {{ fmt(spend) }}</text>
-          <text :class="minGap > 0 ? 'text-[#E06478]' : 'text-[#CFD6E6]'">{{ minGap > 0 ? '差 ' + fmt(minGap) : '已达标' }}</text>
-        </view>
-        <view v-if="t.subBills.length > 1" class="mt-2.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-          <view v-for="(s, idx) in t.subBills" :key="idx" class="as-btn px-3 py-1 rounded-full text-[11px] shrink-0 text-center" :class="state.activeSubBillIdx === idx ? 'btn-silver' : 'btn-dark'" @click="state.activeSubBillIdx = idx; state.selectedItemUid = null">{{ s.label }} {{ subBillUnpaid(s) > 0 ? '· ' + fmt(subBillUnpaid(s)) : '' }}</view>
-        </view>
       </view>
 
-      <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
-        <view class="px-5 py-1">
-          <template v-if="sb.items.length">
-            <view v-for="it in sb.items" :key="it.uid" class="border-b border-white/[0.06] last:border-0" :class="state.highlightedItemUid === it.uid ? 'bg-[#C4253D]/10 -mx-2 px-2 rounded-xl' : ''">
-              <view class="py-3 flex items-center justify-between gap-2 cursor-pointer" @click="state.selectedItemUid = state.selectedItemUid === it.uid ? null : it.uid">
-                <view class="min-w-0">
-                  <view class="flex items-center gap-1.5 flex-wrap">
-                    <text class="text-[13px] font-medium" :class="it.gifted && !it.isCrossGift ? 'text-[#8E93A4]' : 'text-[#F3F4F8]'">{{ it.name }}</text>
-                    <text v-if="it.isCrossGift" class="text-[9px] px-1.5 py-0.5 rounded bg-[#C4253D]/25 text-[#E06478]">邻桌赠饮</text>
-                    <text v-if="it.paidOnline" class="text-[9px] px-1.5 py-0.5 rounded bg-white/[0.09] text-[#CFD6E6]">已付</text>
-                    <text v-if="it.isGroupPkg" class="text-[9px] px-1.5 py-0.5 rounded bg-white/[0.09] text-[#CFD6E6]">团购</text>
-                    <text v-if="it.gifted && !it.isCrossGift" class="text-[9px] px-1.5 py-0.5 rounded bg-white/[0.06] text-[#8E93A4]">{{ it.openGift ? '例送' : '赠' }}</text>
-                    <text v-if="it.state === 'held'" class="text-[9px] px-1.5 py-0.5 rounded bg-white/[0.09] text-[#CFD6E6]">稍后上</text>
-                    <text v-if="it.rushed" class="text-[9px] px-1.5 py-0.5 rounded bg-[#C4253D]/25 text-[#E06478]">催</text>
+      <!-- 中段：拉长订单展示区 -->
+      <scroll-view scroll-y enhanced :show-scrollbar="false" class="k63-td-scroll-tall no-scrollbar">
+        <view class="k63-td-batches">
+          <!-- 若正在查看今晚已翻台结清的历史账单（只读展示，不误动已结账目） -->
+          <template v-if="activeTurnBill">
+            <view class="k63-td-turn-tip">本轮已翻台结清（仅查看记录，改收款/全退请前往「订单」页原位处理）</view>
+            <view class="k63-td-bcard">
+              <view class="k63-td-bar k63-td-bar-silver"></view>
+              <view class="k63-td-bhead">
+                <text class="k63-td-btime font-mono-num">{{ activeTurnBill.time }}</text>
+                <text class="k63-td-bono font-mono-num">单号 {{ activeTurnBill.orderNo5 }}</text>
+              </view>
+              <view class="k63-td-bbody">
+                <view v-for="(ln, li) in activeTurnBill.lines" :key="li" class="k63-td-bitem">
+                  <view class="k63-td-bitem-row k63-td-bitem-nochk">
+                    <view class="k63-td-bname-wrap">
+                      <text class="k63-td-bname">{{ ln.name }}</text>
+                    </view>
+                    <text class="k63-td-bunit font-mono-num">×{{ ln.qty || 1 }}</text>
+                    <text class="k63-td-bprice font-mono-num">{{ fmtMoney2((Number(ln.price) || 0) * (Number(ln.qty) || 1)) }}</text>
                   </view>
-                  <view class="text-[10px] text-[#6A6E80] mt-0.5">{{ it.spec }}</view>
-                </view>
-                <view class="text-right shrink-0">
-                  <view class="font-mono-num text-[13px]" :class="it.paidOnline || it.gifted ? 'text-[#8E93A4]' : 'text-[#F3F4F8]'">{{ it.gifted ? '¥0' : fmt(it.price * it.qty) }}</view>
-                  <view class="font-mono-num text-[10px] text-[#525668]">×{{ it.qty }}</view>
                 </view>
               </view>
-              <view v-if="state.selectedItemUid === it.uid" class="pb-3 flex items-center gap-1.5 fade-in flex-wrap">
-                <template v-if="it.isCrossGift">
-                  <view class="as-btn px-3 py-1.5 rounded-full btn-silver text-[11px] text-center" @click="state.selectedItemUid = null; showToast('已确认送上桌：' + it.name)">确认已送达</view>
-                  <view class="as-btn px-3 py-1.5 rounded-full bg-[#C4253D]/15 text-[#E06478] border border-[#C4253D]/35 text-[11px] text-center" @click="declineCrossTableGift(it.uid)">拒收原路退 ({{ fmt(it.giftPaidAmt || 0) }})</view>
-                </template>
-                <template v-else>
-                  <view class="as-btn px-3 py-1.5 rounded-full btn-silver text-[11px] text-center" @click="reorderOneMore(it.uid)">+1 再来一杯</view>
-                  <view v-if="it.state === 'held'" class="as-btn px-3 py-1.5 rounded-full btn-vapor text-[11px] text-center" @click="fireHeldItem(it.uid)">叫起出品</view>
-                  <view v-else class="as-btn px-3 py-1.5 rounded-full btn-dark text-[11px] text-center" @click="rushItem(it.uid)">催单</view>
-                  <view v-if="!it.gifted && !it.paidOnline && !it.isGroupPkg" class="as-btn px-3 py-1.5 rounded-full btn-dark text-[11px] text-center" @click="giftItem(it.uid)">赠酒</view>
-                  <view v-if="it.paidOnline" class="as-btn px-3 py-1.5 rounded-full bg-[#C4253D]/15 text-[#E06478] border border-[#C4253D]/35 text-[11px] text-center" @click="promptVoidOrRefund(it.uid, true)">原路退款</view>
-                  <view v-else class="as-btn px-3 py-1.5 rounded-full bg-[#C4253D]/15 text-[#E06478] border border-[#C4253D]/35 text-[11px] text-center" @click="promptVoidOrRefund(it.uid, false)">退品</view>
-                </template>
+              <view class="k63-td-bfoot">
+                <text class="k63-td-staff-tap">服务员 <text class="k63-td-comm-who">{{ activeTurnBill.staff || '自来客' }}</text></text>
+                <view class="k63-td-bsum font-mono-num">
+                  <view class="k63-td-chdot k63-td-ch-wx"></view>
+                  <text class="k63-td-chtag">{{ activeTurnBill.pay }}</text>
+                  <text class="k63-td-chamt">{{ fmtMoney2(activeTurnBill.total) }}</text>
+                </view>
               </view>
             </view>
           </template>
-          <view v-else class="py-10 text-center space-y-2.5">
-            <view class="text-xs text-[#525668]">本单暂无酒水</view>
-            <view v-if="t.subBills.length > 1" class="flex justify-center">
-              <view class="as-btn px-3.5 py-1.5 rounded-full btn-dark text-[11px] text-[#E06478] text-center" @click="removeEmptySubBill(state.activeSubBillIdx)">撤除此空搭台子单</view>
+
+          <!-- 分类 0：消费（清晰区分：已付订单 / 后结订单 / 未结订单 + 下方取酒与存酒） -->
+          <template v-else-if="activeTab === 0">
+            <template v-if="consumeBatches.length">
+              <view v-for="c in consumeBatches" :key="c.id" class="k63-td-bcard" :class="c.cardCls">
+                <view class="k63-td-bar" :class="c.barCls"></view>
+                <view class="k63-td-bhead">
+                  <text class="k63-td-btime font-mono-num">{{ c.time }}</text>
+                  <text class="k63-td-bono font-mono-num">单号 {{ c.orderNo5 }}</text>
+                </view>
+                <view class="k63-td-bbody">
+                  <view
+                    v-for="it in c.items"
+                    :key="it.uid"
+                    class="k63-td-bitem"
+                    :class="state.highlightedItemUid === it.uid ? 'k63-td-bitem-hi' : ''"
+                    @click="toggleCheck(it)"
+                  >
+                    <view class="k63-td-bitem-row">
+                      <view class="k63-td-chk" :class="isChecked(it.uid) ? 'k63-td-chk-on' : ''">{{ isChecked(it.uid) ? '✓' : '' }}</view>
+                      <view class="k63-td-bname-wrap">
+                        <text class="k63-td-bname">{{ it.name }}</text>
+                        <text v-if="it.isGroupPkg" class="k63-td-mini-tag k63-td-mini-grp">团购</text>
+                        <text v-if="it.isCrossGift" class="k63-td-mini-tag k63-td-mini-red">邻桌赠</text>
+                      </view>
+                      <text class="k63-td-bunit font-mono-num">{{ unitQtyText(it) }}</text>
+                      <text class="k63-td-bprice font-mono-num" :class="it.gifted ? 'k63-td-bprice-zero' : ''">{{ it.gifted ? '¥0.00' : fmtMoney2(it.price * it.qty) }}</text>
+                    </view>
+                    <view v-if="it.isCrossGift" class="k63-td-cross-bar" @click.stop>
+                      <view class="k63-td-mod-btn" @click="showToast('已确认送上桌：' + it.name)">确认送达</view>
+                      <view class="k63-td-mod-btn k63-td-mod-red" @click="declineCrossTableGift(it.uid)">拒收原路退</view>
+                    </view>
+                  </view>
+                </view>
+                <view class="k63-td-bfoot">
+                  <view class="k63-td-staff-tap" @click="editingCommBatch = editingCommBatch === c.id ? '' : c.id">
+                    <text>服务员</text>
+                    <text class="k63-td-comm-who">{{ c.commStaff }}</text>
+                    <text class="k63-td-staff-arr">{{ editingCommBatch === c.id ? '▴' : '›' }}</text>
+                  </view>
+                  <view
+                    v-if="c.isPostpay"
+                    class="font-mono-num"
+                    :class="c.payTapCls"
+                    :data-qa="'td-batch-' + c.payState"
+                    @click="onPayPostpay()"
+                  >
+                    <view class="k63-td-chdot" :class="c.payDotCls"></view>
+                    <text :class="c.payTxtCls">{{ c.payLabel }} {{ fmtMoney2(c.total) }} ›</text>
+                  </view>
+                  <view v-else class="k63-td-bsum font-mono-num">
+                    <view class="k63-td-chdot" :class="c.payDotCls"></view>
+                    <text class="k63-td-chtag">{{ c.payLabel }}</text>
+                    <text class="k63-td-chamt">{{ fmtMoney2(c.total) }}</text>
+                  </view>
+                </view>
+                <view v-if="editingCommBatch === c.id" class="k63-td-comm-pick">
+                  <view
+                    v-for="s in staffCandidates"
+                    :key="s"
+                    class="k63-op-type-btn"
+                    :class="c.commStaff === s ? 'k63-op-type-on' : ''"
+                    @click="pickBatchComm(c.id, s)"
+                  >{{ s }}</view>
+                </view>
+              </view>
+            </template>
+            <view v-if="!consumeBatches.length && !takenWines.length && !storedWines.length" class="py-12 text-center space-y-2.5">
+              <view class="text-xs text-[#525668]">本桌暂无消费记录</view>
+              <view v-if="t.subBills.length > 1" class="flex justify-center">
+                <view class="as-btn px-3.5 py-1.5 rounded-full btn-dark text-[11px] text-[#E06478] text-center" @click="removeEmptySubBill(state.activeSubBillIdx)">撤除此空搭台子单</view>
+              </view>
             </view>
-          </view>
+
+            <!-- 取酒记录：直接排在订单下方，带醒目琥珀金「取酒」标注 -->
+            <view v-if="takenWines.length" class="k63-td-wcard k63-td-wcard-take" data-qa="td-inline-taken">
+              <view class="k63-td-bar k63-td-bar-post"></view>
+              <view class="k63-td-whead">
+                <view class="k63-td-wbadge k63-td-wbadge-take">取酒</view>
+                <text class="k63-td-wtime font-mono-num">{{ t.openedAt ? '12-13 ' + t.openedAt + ':00' : '本场' }} · 共 {{ takenWines.length }} 支</text>
+              </view>
+              <view class="k63-td-bbody">
+                <view v-for="it in takenWines" :key="it.uid" class="k63-td-bitem">
+                  <view class="k63-td-bitem-row k63-td-bitem-nochk">
+                    <view class="k63-td-bname-wrap">
+                      <text class="k63-td-wtake-pill">取</text>
+                      <text class="k63-td-bname">{{ cleanTakeName(it.name) }}</text>
+                    </view>
+                    <text class="k63-td-bunit font-mono-num">{{ unitQtyText(it) }}</text>
+                    <text class="k63-td-bprice k63-td-bprice-zero font-mono-num">¥0.00</text>
+                  </view>
+                </view>
+              </view>
+            </view>
+
+            <!-- 存酒记录：直接排在订单下方，带醒目铂金「存酒」标注 -->
+            <view v-if="storedWines.length" class="k63-td-wcard k63-td-wcard-store" data-qa="td-inline-stored">
+              <view class="k63-td-bar k63-td-bar-silver"></view>
+              <view class="k63-td-whead">
+                <view class="k63-td-wbadge k63-td-wbadge-store">存酒</view>
+                <text class="k63-td-wtime font-mono-num">本桌客人柜内 · 共 {{ storedWines.length }} 支</text>
+              </view>
+              <view class="k63-td-bbody">
+                <view v-for="(l, li) in storedWines" :key="l._id || l.slot || li" class="k63-td-bitem">
+                  <view class="k63-td-bitem-row k63-td-bitem-nochk">
+                    <view class="k63-td-bname-wrap">
+                      <text class="k63-td-wstore-pill">存</text>
+                      <text class="k63-td-bname">{{ l.wine }}</text>
+                      <text class="k63-op-wine-qty font-mono-num">{{ formatRemainBottle(l.remain) }}</text>
+                    </view>
+                    <view class="k63-td-mod-btn" @click="openLockerCardModal(l.slot)">去取酒</view>
+                  </view>
+                </view>
+              </view>
+            </view>
+          </template>
+
+          <!-- 分类 1：充值 -->
+          <template v-else-if="activeTab === 1">
+            <template v-if="topupOrders.length">
+              <view v-for="tp in topupOrders" :key="tp.id" class="k63-td-bcard">
+                <view class="k63-td-bar k63-td-bar-gold"></view>
+                <view class="k63-td-bhead">
+                  <text class="k63-td-btime font-mono-num">{{ tp.time }}</text>
+                  <text class="k63-td-bono font-mono-num">单号 {{ tp.orderNo5 }}</text>
+                </view>
+                <view class="k63-td-bbody">
+                  <view class="k63-td-bitem">
+                    <view class="k63-td-bitem-row k63-td-bitem-nochk">
+                      <view class="k63-td-bname-wrap">
+                        <text class="k63-td-bname">{{ tp.title }}</text>
+                      </view>
+                      <text class="k63-td-bunit font-mono-num">1笔</text>
+                      <text class="k63-td-bprice font-mono-num">{{ fmtMoney2(tp.amount) }}</text>
+                    </view>
+                  </view>
+                </view>
+                <view class="k63-td-bfoot">
+                  <text class="k63-td-staff-tap">服务员 <text class="k63-td-comm-who">{{ tp.staff }}</text></text>
+                  <view class="k63-td-bsum font-mono-num">
+                    <view class="k63-td-chdot" :class="tp.payDotCls || 'k63-td-ch-wx'"></view>
+                    <text class="k63-td-chtag">{{ tp.payLabel || '微信已付' }}</text>
+                    <text class="k63-td-chamt">{{ fmtMoney2(tp.amount) }}</text>
+                  </view>
+                </view>
+              </view>
+            </template>
+            <view v-else class="py-12 text-center text-xs text-[#525668]">本桌暂无充值记录</view>
+          </template>
+
+          <!-- 分类 2：赠送 -->
+          <template v-else>
+            <template v-if="giftBatches.length">
+              <view v-for="c in giftBatches" :key="c.id" class="k63-td-bcard">
+                <view class="k63-td-bar k63-td-bar-gift"></view>
+                <view class="k63-td-bhead">
+                  <text class="k63-td-btime font-mono-num">{{ c.time }}</text>
+                  <text class="k63-td-bono font-mono-num">单号 {{ c.orderNo5 }}</text>
+                </view>
+                <view class="k63-td-bbody">
+                  <view v-for="it in c.items" :key="it.uid" class="k63-td-bitem" @click="toggleCheck(it)">
+                    <view class="k63-td-bitem-row">
+                      <view class="k63-td-chk" :class="isChecked(it.uid) ? 'k63-td-chk-on' : ''">{{ isChecked(it.uid) ? '✓' : '' }}</view>
+                      <view class="k63-td-bname-wrap">
+                        <text class="k63-td-bname k63-td-bname-dim">{{ it.name }}</text>
+                        <text class="k63-td-mini-tag">{{ it.openGift ? '例送' : '赠' }}</text>
+                      </view>
+                      <text class="k63-td-bunit font-mono-num">{{ unitQtyText(it) }}</text>
+                      <text class="k63-td-bprice k63-td-bprice-zero font-mono-num">¥0.00</text>
+                    </view>
+                  </view>
+                </view>
+                <view class="k63-td-bfoot">
+                  <text class="k63-td-staff-tap">服务员 <text class="k63-td-comm-who">{{ c.commStaff }}</text></text>
+                  <view class="k63-td-bsum font-mono-num">
+                    <text class="k63-td-chtag">原价 {{ fmtMoney2(c.total) }}</text>
+                  </view>
+                </view>
+              </view>
+            </template>
+            <view v-else class="py-12 text-center text-xs text-[#525668]">本桌暂无赠送记录</view>
+          </template>
         </view>
       </scroll-view>
 
-      <view class="px-5 py-4 border-t border-white/[0.08] bg-[#0B0B10] grid grid-cols-3 gap-2 k64-safe-b">
-        <view class="as-btn py-3 rounded-full btn-dark text-xs font-medium text-[#F3F4F8] text-center" data-qa="table-detail-add" @click="startOrdering()">加单</view>
-        <view v-if="canQuickFinish" class="as-btn col-span-2 py-3 rounded-full btn-silver text-xs text-center" data-qa="table-detail-finish" @click="finishAlreadyPaidSubBill()">已付清 · {{ t.subBills.length > 1 ? '结束本子单' : '结束并恢复空台' }}</view>
-        <view v-else-if="giftOnly" class="col-span-2 py-3 rounded-full btn-dark text-xs text-center text-[#9DA4B8]" data-qa="table-detail-gift-only">还没点酒 · 不喝了点 ··· 撤台</view>
-        <!-- 6.3 现金隔离：不能经手现金的人（母本里的服务员）这里只有"让客人扫码买单"，没有去结账（手工收银）的入口 -->
-        <view v-else-if="qrOnly" class="as-btn col-span-2 py-3 rounded-full btn-vapor text-xs text-center" data-qa="table-detail-staff-qr" @click="openStaffQrPaySheet(t.id)">让客人扫码买单 {{ qrAmt > 0 ? '· ' + fmt(qrAmt) : '' }}</view>
-        <view v-else class="as-btn col-span-2 py-3 rounded-full btn-vapor text-xs text-center" data-qa="table-detail-checkout" @click="startCheckout()">去结账 {{ unpaid > 0 ? '· ' + fmt(unpaid) : '· ¥0' }}</view>
-        <!-- 这张单上有没核销的团购套餐：扫码不收这一份，写明白（按钮上的数跟码上的数是同一个）。必须放在上面那串 v-if / v-else 的后面，插在中间会把它们拆开 -->
-        <view v-if="qrOnly && !canQuickFinish && qrSetDue > 0" class="col-span-3 text-[10px] text-[#8E93A4] text-center" data-qa="table-detail-qr-note">不含团购 {{ fmt(qrSetDue) }}（交吧台核券）</view>
+      <!-- 底部固定控制坞：看历史翻台单时仅显示返回按钮；当前在座单显示「点单 / 清台」+ 3 排操作 -->
+      <view v-if="activeTurnBill" class="k63-td-dock k64-safe-b">
+        <view class="as-btn k63-td-btn-finish" @click="viewingTurnId = ''">返回当前在座账单</view>
+      </view>
+      <view v-else class="k63-td-dock k64-safe-b">
+        <!-- 第 1 排：点单 | 待支付 ¥xxx（全部付清自动变「清台」） -->
+        <view class="k63-td-prim">
+          <view class="as-btn k63-td-btn-add" data-qa="table-detail-add" @click="startOrdering()">点单</view>
+          <view
+            v-if="allOrdersPaid"
+            class="as-btn k63-td-btn-finish"
+            data-qa="table-detail-clear"
+            @click="onClearTableBtn()"
+          >清台</view>
+          <view
+            v-else
+            class="as-btn k63-td-btn-pay font-mono-num"
+            data-qa="table-detail-pay"
+            @click="onClearTableBtn()"
+          >待支付 {{ fmt(qrOnly ? qrAmt : dueTotal) }}</view>
+        </view>
+        <view v-if="qrOnly && !allOrdersPaid && qrSetDue > 0" class="k63-td-qr-note" data-qa="table-detail-qr-note">不含团购 {{ fmt(qrSetDue) }}（交吧台核券）</view>
+
+        <!-- 第 2 排（3 等分）：退品 | 换品 | 赠送 -->
+        <view class="k63-td-row3">
+          <view class="as-btn k63-td-act-void" :class="hasChecked ? 'k63-td-act-void-on' : ''" data-qa="td-void" @click="doVoidChecked()">退品{{ hasChecked ? ' (' + checkedItems.length + ')' : '' }}</view>
+          <view class="as-btn k63-td-act-swap" :class="hasChecked ? 'k63-td-act-swap-on' : ''" data-qa="td-swap" @click="doSwapChecked()">换品{{ hasChecked ? ' (' + checkedItems.length + ')' : '' }}</view>
+          <view class="as-btn k63-td-act-gift" :class="hasChecked ? 'k63-td-act-gift-on' : ''" data-qa="td-gift" @click="doGiftChecked()">赠送</view>
+        </view>
+
+        <!-- 第 3 排（4 键精干一排）：团购核销 | 充值 | 存酒 | 取酒（赠送已上移顶栏） -->
+        <view class="k63-td-row4">
+          <view class="as-btn k63-td-sub-btn" data-qa="td-verify" @click="doGroupVerify()">团购核销</view>
+          <view class="as-btn k63-td-sub-btn" data-qa="td-topup" @click="doTopup()">充值</view>
+          <view class="as-btn k63-td-sub-btn" data-qa="td-store-wine" @click="doStoreWine()">存酒</view>
+          <view class="as-btn k63-td-sub-btn" data-qa="td-take-wine" @click="doTakeWine()">取酒</view>
+        </view>
       </view>
     </view>
   </view>

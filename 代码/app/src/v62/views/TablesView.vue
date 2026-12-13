@@ -59,6 +59,15 @@ const fmtPlain = (v: number) => {
   return parts.join('.')
 }
 
+const fmtMinShort = (v: number) => {
+  const n = Math.round(Number(v) || 0)
+  if (n >= 10000) {
+    const w = n / 10000
+    return (Number.isInteger(w) ? String(w) : w.toFixed(1).replace(/\.0$/, '')) + 'w'
+  }
+  return fmtPlain(n)
+}
+
 // renderTableCard(t) 里先算好的那几个数
 const cards = computed(() =>
   filtered.value.map((t: any) => {
@@ -72,13 +81,16 @@ const cards = computed(() =>
     const giftAmt = tableGiftAmount(t)
     const topupNum = topupAmt > 0 ? fmtPlain(topupAmt) : ''
     const giftNum = giftAmt > 0 ? fmtPlain(giftAmt) : ''
-    const postpayNum = unpaid > 0 && vs !== 'groupon' ? (t.cashCall ? fmtPlain(unpaid) + '·现' : fmtPlain(unpaid)) : ''
+    const postpayNum = unpaid > 0 && vs !== 'groupon' ? fmtPlain(unpaid) : ''
     const wine = tableWineFlags(t, state.lockers, state.liveEvents)
     const staffText = t.staff || '未认领'
     const heroAmt = vs === 'opened' ? 0 : (spend > 0 ? spend : unpaid)
     const heroAmtNum = fmtPlain(heroAmt)
-    const pct = t.minSpend > 0 ? Math.min(100, Math.round((spend / t.minSpend) * 100)) : 0
-    return { t, vs, unpaid, spend, heroAmt, heroAmtNum, dur, customer, topupNum, giftNum, postpayNum, hasTake: wine.hasTake, hasStore: wine.hasStore, staffText, isWalkIn: t.staff === '自来客', pct, isEmpty: vs === 'empty', isRes: vs === 'reserved', isOpened: vs === 'opened', isGroup: vs === 'groupon', isPaid: vs === 'paid', hasGroup: g.hasGroup, subs: (t.subBills || []).length }
+    const hasMin = (Number(t.minSpend) || 0) > 0
+    const minMet = hasMin && spend >= t.minSpend
+    const minBadge = hasMin ? ('低' + fmtMinShort(t.minSpend) + (minMet ? '✓' : '')) : '无低消'
+    const pct = hasMin ? Math.min(100, Math.round((spend / t.minSpend) * 100)) : 0
+    return { t, vs, unpaid, spend, heroAmt, heroAmtNum, dur, customer, topupNum, giftNum, postpayNum, hasTake: wine.hasTake, hasStore: wine.hasStore, staffText, isWalkIn: t.staff === '自来客', hasMin, minMet, minBadge, pct, isEmpty: vs === 'empty', isRes: vs === 'reserved', isOpened: vs === 'opened', isGroup: vs === 'groupon', isPaid: vs === 'paid', hasGroup: g.hasGroup, subs: (t.subBills || []).length }
   })
 )
 
@@ -168,7 +180,7 @@ const topEv = computed(() => (state.liveEvents || []).find((e: any) => e.kind !=
                 <view class="k63-d3-dot k63-d3-dot-purple"></view>
                 <text class="truncate">预订</text>
               </view>
-              <text class="k63-d3-guests font-mono-num">{{ c.t.guests }}人</text>
+              <text class="k63-d3-min font-mono-num" :class="c.hasMin ? 'k63-d3-min-has' : 'k63-d3-min-none'">{{ c.minBadge }}</text>
             </view>
           </view>
           <!-- 在座四态（方向 ① 精奢账本 · 瑞士私行左右对位 + 经典暗玻璃全卡色彩区分，零绿色） -->
@@ -221,7 +233,7 @@ const topEv = computed(() => (state.liveEvents || []).find((e: any) => e.kind !=
                 <view class="k63-d3-dot" :class="c.isOpened ? 'k63-d3-dot-amber' : c.isGroup ? 'k63-d3-dot-rose' : c.isPaid ? 'k63-d3-dot-red' : 'k63-d3-dot-blue'"></view>
                 <text class="truncate" :class="c.isWalkIn ? 'k63-tbl-walkin' : ''">{{ c.staffText }}</text>
               </view>
-              <text class="k63-d3-guests font-mono-num">{{ c.t.guests }}人</text>
+              <text class="k63-d3-min font-mono-num" :class="c.minMet ? 'k63-d3-min-met' : c.hasMin ? 'k63-d3-min-has' : 'k63-d3-min-none'">{{ c.minBadge }}</text>
             </view>
             <view v-if="c.t.minSpend > 0" class="k63-min-track k63-min-abs">
               <view class="k63-min-fill" :class="c.isGroup ? 'k63-min-rose' : c.isPaid ? 'k63-min-red' : 'k63-min-blue'" :style="`width:${c.pct}%`"></view>

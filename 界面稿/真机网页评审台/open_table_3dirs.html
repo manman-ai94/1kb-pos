@@ -1,0 +1,822 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>1Kb 空台开台面板 · 3 版高定排版对比</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-font-smoothing: antialiased; }
+  html, body {
+    background: #09090D;
+    color: #F4F6FA;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei", sans-serif;
+    min-height: 100vh;
+  }
+  .num { font-family: "Outfit", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; font-variant-numeric: tabular-nums; }
+
+  .page-head {
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 24px 28px 18px;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 20px;
+    border-bottom: 0.5px solid rgba(255,255,255,0.08);
+  }
+  .page-head h1 { font-size: 20px; font-weight: 600; color: #FFFFFF; }
+  .page-head h1 span { color: #FF4D6D; }
+  .page-head p { font-size: 12.5px; color: #8F97AB; margin-top: 6px; line-height: 1.5; }
+  .head-badge {
+    font-size: 11px; color: #CFD6E6;
+    background: rgba(255,255,255,0.06);
+    border: 0.5px solid rgba(255,255,255,0.12);
+    padding: 6px 12px; border-radius: 999px; white-space: nowrap;
+  }
+
+  .board {
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 24px 28px 44px;
+    display: grid;
+    grid-template-columns: repeat(3, 393px);
+    justify-content: space-between;
+    gap: 28px;
+  }
+  .col-wrap { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  .col-meta {
+    width: 393px;
+    min-height: 116px;
+    background: #111218;
+    border: 0.5px solid rgba(255,255,255,0.09);
+    border-radius: 14px;
+    padding: 13px 15px;
+  }
+  .col-meta-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .col-tag {
+    font-size: 11px; font-weight: 600; color: #FFFFFF;
+    background: linear-gradient(135deg, #C4253D, #8C1327);
+    padding: 2.5px 9px; border-radius: 999px;
+  }
+  .col-tag.alt { background: rgba(255,255,255,0.1); color: #E5EBF7; }
+  .col-title { font-size: 14.5px; font-weight: 600; color: #F4F6FA; margin-top: 7px; }
+  .col-desc { font-size: 11.5px; color: #959DB2; margin-top: 4px; line-height: 1.55; }
+
+  /* 393x852 Phone Shell with real blurred table-grid backdrop */
+  .phone {
+    width: 393px;
+    height: 852px;
+    border-radius: 44px;
+    background: #060609;
+    border: 1px solid rgba(255,255,255,0.13);
+    box-shadow: 0 24px 64px rgba(0,0,0,0.68);
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .bg-floor {
+    position: absolute;
+    inset: 0;
+    padding: 50px 14px 20px;
+    background:
+      radial-gradient(280px 180px at 50% 0%, rgba(196, 37, 61, 0.2), transparent 72%),
+      #060609;
+    opacity: 0.45;
+    filter: blur(2.5px);
+    pointer-events: none;
+  }
+  .bg-grid {
+    margin-top: 38px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 9px;
+  }
+  .bg-c { height: 152px; border-radius: 15px; border: 0.5px solid rgba(255,255,255,0.12); padding: 10px; }
+  .bg-blue { background: linear-gradient(165deg, rgba(48,118,245,0.32), rgba(12,18,32,0.95)); }
+  .bg-amber { background: linear-gradient(165deg, rgba(240,180,76,0.3), rgba(24,18,10,0.95)); }
+  .bg-rose { background: linear-gradient(165deg, rgba(232,86,188,0.3), rgba(24,11,22,0.95)); }
+  .bg-red { background: linear-gradient(165deg, rgba(224,42,74,0.35), rgba(24,10,15,0.95)); }
+  .bg-dark { background: rgba(24,26,35,0.9); }
+
+  .scrim {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(180deg, rgba(4,4,8,0.52) 0%, rgba(4,4,8,0.82) 45%, rgba(4,4,8,0.92) 100%);
+    pointer-events: none;
+  }
+  .ios-status {
+    height: 46px;
+    padding: 12px 24px 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 13px;
+    font-weight: 600;
+    color: rgba(255,255,255,0.85);
+    position: relative;
+    z-index: 3;
+  }
+  .island {
+    width: 92px; height: 24px; border-radius: 99px;
+    background: #000; position: absolute; left: 50%; top: 10px; transform: translateX(-50%);
+  }
+
+  .sheet-host {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    position: relative;
+    z-index: 4;
+  }
+  .sheet {
+    background: linear-gradient(180deg, #13141C 0%, #0D0E14 100%);
+    border-top: 0.5px solid rgba(255,255,255,0.14);
+    border-radius: 28px 28px 0 0;
+    padding: 10px 18px 24px;
+    box-shadow: 0 -16px 48px rgba(0,0,0,0.65);
+    position: relative;
+  }
+  .grabber {
+    width: 34px; height: 3.5px; border-radius: 99px;
+    background: rgba(255,255,255,0.16);
+    margin: 0 auto 14px;
+  }
+  .close-btn {
+    width: 28px; height: 28px; border-radius: 50%;
+    background: rgba(255,255,255,0.06);
+    border: 0.5px solid rgba(255,255,255,0.1);
+    color: #9DA5B8; font-size: 12px;
+    display: grid; place-items: center; cursor: pointer;
+  }
+
+  /* Shared Inputs & Dropdowns */
+  input.clean-in {
+    background: transparent; border: none; outline: none;
+    color: #F4F6FA; font-size: 13px; width: 100%;
+    font-family: inherit;
+  }
+  input.clean-in::placeholder { color: #636A7E; }
+
+  .dd-panel {
+    margin-top: 6px;
+    border-radius: 12px;
+    background: #171923;
+    border: 0.5px solid rgba(255,255,255,0.13);
+    box-shadow: 0 12px 28px rgba(0,0,0,0.55);
+    overflow: hidden;
+  }
+  .dd-item {
+    padding: 9px 12px;
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 12px; color: #DCE2EE;
+    border-bottom: 0.5px solid rgba(255,255,255,0.05);
+    cursor: pointer;
+  }
+  .dd-item:last-child { border-bottom: none; }
+  .dd-item.sel { background: rgba(196, 37, 61, 0.16); color: #FFFFFF; }
+  .dd-left { display: flex; align-items: center; gap: 8px; }
+  .dd-code {
+    font-size: 10px; color: #9DA5B8;
+    background: rgba(255,255,255,0.07);
+    padding: 1.5px 6px; border-radius: 4px;
+  }
+  .dd-py { font-size: 10px; color: #757D92; letter-spacing: 0.04em; }
+
+  .locker-hit {
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: linear-gradient(135deg, rgba(196,37,61,0.16), rgba(20,16,22,0.92));
+    border: 0.5px solid rgba(255, 92, 122, 0.34);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .locker-title { font-size: 11.5px; font-weight: 500; color: #F5F7FC; }
+  .locker-sub { font-size: 10px; color: #A6AEBF; margin-top: 2px; }
+  .locker-btn {
+    font-size: 10px; padding: 5px 10px; border-radius: 99px; white-space: nowrap;
+    background: linear-gradient(135deg, #C4253D, #8C1327); color: #FFF; font-weight: 500;
+  }
+
+  .btn-primary {
+    height: 46px; border-radius: 999px;
+    background: linear-gradient(135deg, #C4253D 0%, #8C1327 100%);
+    color: #FFFFFF; font-size: 14px; font-weight: 600;
+    display: flex; align-items: center; justify-content: center; gap: 6px;
+    box-shadow: 0 8px 22px rgba(196, 37, 61, 0.36);
+    cursor: pointer; border: none;
+  }
+  .btn-secondary {
+    height: 46px; border-radius: 999px;
+    background: rgba(255,255,255,0.05);
+    border: 0.5px solid rgba(229, 235, 247, 0.22);
+    color: #E5EBF7; font-size: 13.5px; font-weight: 500;
+    display: flex; align-items: center; justify-content: center; gap: 5px;
+    cursor: pointer;
+  }
+  .btn-purple-ghost {
+    height: 46px; border-radius: 999px;
+    background: rgba(176, 136, 255, 0.1);
+    border: 0.5px solid rgba(176, 136, 255, 0.42);
+    color: #DFCEFF; font-size: 13.5px; font-weight: 500;
+    display: flex; align-items: center; justify-content: center; gap: 5px;
+    cursor: pointer;
+  }
+
+  /* =========================================================
+     版本 ①：极简双舱 · 模块暗卡（推荐）
+     ========================================================= */
+  .v1-head {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 14px;
+  }
+  .v1-title-wrap { display: flex; align-items: baseline; gap: 8px; }
+  .v1-tid { font-size: 22px; font-weight: 600; color: #FFFFFF; letter-spacing: -0.02em; }
+  .v1-sub { font-size: 11.5px; color: #8A93A8; }
+  .v1-stepper {
+    display: inline-flex; align-items: center; gap: 10px;
+    background: rgba(255,255,255,0.05);
+    border: 0.5px solid rgba(255,255,255,0.1);
+    border-radius: 999px; padding: 3px 5px;
+  }
+  .v1-step-btn {
+    width: 24px; height: 24px; border-radius: 50%;
+    background: rgba(255,255,255,0.08); color: #E5EBF7;
+    display: grid; place-items: center; font-size: 13px; cursor: pointer;
+  }
+  .v1-step-val { font-size: 12px; color: #FFFFFF; min-width: 26px; text-align: center; }
+
+  .v1-card {
+    background: #0B0C11;
+    border: 0.5px solid rgba(255,255,255,0.09);
+    border-radius: 16px;
+    padding: 12px;
+    margin-bottom: 10px;
+  }
+  .v1-lbl {
+    font-size: 10.5px; color: #8A93A8;
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 7px;
+  }
+  .v1-quick {
+    font-size: 10px; color: #CFD6E6;
+    background: rgba(255,255,255,0.07);
+    border: 0.5px solid rgba(255,255,255,0.12);
+    padding: 2px 8px; border-radius: 999px; cursor: pointer;
+  }
+  .v1-quick.on { background: #E5EBF7; color: #0B0C10; font-weight: 600; }
+  .v1-search-box {
+    height: 38px; padding: 0 11px;
+    border-radius: 10px;
+    background: #14161F;
+    border: 0.5px solid rgba(229,235,247,0.16);
+    display: flex; align-items: center; gap: 8px;
+  }
+  .v1-search-ico { font-size: 11px; color: #7C8499; }
+  .v1-caret { font-size: 10px; color: #8A93A8; }
+
+  .v1-pair {
+    display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 8px;
+    margin-top: 10px; padding-top: 10px;
+    border-top: 0.5px solid rgba(255,255,255,0.06);
+  }
+  .v1-in-box {
+    height: 38px; padding: 0 11px;
+    border-radius: 10px;
+    background: #14161F;
+    border: 0.5px solid rgba(255,255,255,0.09);
+    display: flex; align-items: center;
+  }
+
+  .v1-min-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  }
+  .v1-pills { display: flex; gap: 5px; }
+  .v1-pill {
+    font-size: 10.5px; padding: 5px 9px; border-radius: 999px;
+    background: rgba(255,255,255,0.05); color: #9DA5B8;
+    border: 0.5px solid rgba(255,255,255,0.08); cursor: pointer;
+  }
+  .v1-pill.on { background: #E5EBF7; color: #0B0C10; font-weight: 600; border-color: transparent; }
+
+  .v1-actions {
+    display: grid; grid-template-columns: 1fr 1.65fr; gap: 10px; margin-top: 14px;
+  }
+
+  /* =========================================================
+     版本 ②：瑞士账本 · 0.5px 发丝线精奢表单
+     ========================================================= */
+  .v2-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding-bottom: 12px;
+    border-bottom: 0.5px solid rgba(255,255,255,0.08);
+  }
+  .v2-tid { font-size: 20px; font-weight: 600; color: #FFFFFF; }
+  .v2-sub { font-size: 11px; color: #8A93A8; margin-top: 2px; }
+  .v2-seg {
+    display: grid; grid-template-columns: 1fr 1fr;
+    background: #0A0B10;
+    border: 0.5px solid rgba(255,255,255,0.09);
+    border-radius: 999px; padding: 3px;
+    margin: 12px 0 6px;
+  }
+  .v2-seg-btn {
+    height: 32px; border-radius: 999px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 12px; color: #8A93A8; cursor: pointer;
+  }
+  .v2-seg-btn.on { background: #E5EBF7; color: #090A0E; font-weight: 600; }
+
+  .v2-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 12px 2px;
+    border-bottom: 0.5px solid rgba(255,255,255,0.07);
+  }
+  .v2-k { font-size: 12px; color: #8F97AB; flex-shrink: 0; }
+  .v2-val-wrap { flex: 1; display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+  .v2-in-right {
+    text-align: right; color: #F4F6FA; font-size: 13px;
+    background: transparent; border: none; outline: none; width: 100%;
+  }
+  .v2-in-right::placeholder { color: #5E667A; }
+  .v2-select-chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 5px 10px; border-radius: 8px;
+    background: rgba(255,255,255,0.05);
+    border: 0.5px solid rgba(255,255,255,0.12);
+    font-size: 12px; color: #F4F6FA; cursor: pointer;
+  }
+  .v2-split {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 12px;
+    padding: 12px 2px;
+    border-bottom: 0.5px solid rgba(255,255,255,0.07);
+  }
+  .v2-mini-cell { display: flex; align-items: center; justify-content: space-between; }
+  .v2-actions {
+    display: grid; grid-template-columns: 1fr 1.5fr; gap: 10px; margin-top: 16px;
+  }
+
+  /* =========================================================
+     版本 ③：晚高峰速开 · 常用胶囊+工号首拼下拉双轨
+     ========================================================= */
+  .v3-hero {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 14px;
+  }
+  .v3-badge {
+    display: inline-flex; align-items: center; gap: 10px;
+  }
+  .v3-id-box {
+    width: 44px; height: 44px; border-radius: 13px;
+    background: linear-gradient(160deg, rgba(229,235,247,0.14), rgba(20,22,30,0.95));
+    border: 0.5px solid rgba(229,235,247,0.24);
+    display: grid; place-items: center;
+    font-size: 17px; font-weight: 600; color: #FFFFFF;
+  }
+  .v3-meta-t { font-size: 14px; font-weight: 600; color: #F4F6FA; }
+  .v3-meta-s { font-size: 11px; color: #8A93A8; margin-top: 2px; }
+
+  .v3-sec { margin-bottom: 12px; }
+  .v3-sec-head {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 11px; color: #8F97AB; margin-bottom: 7px;
+  }
+  .v3-guest-grid {
+    display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 8px;
+  }
+  .v3-field {
+    background: #0A0B10;
+    border: 0.5px solid rgba(255,255,255,0.1);
+    border-radius: 12px;
+    padding: 8px 11px;
+  }
+  .v3-field-k { font-size: 9.5px; color: #757D92; margin-bottom: 3px; }
+
+  .v3-search-row {
+    height: 40px; padding: 0 12px;
+    border-radius: 12px;
+    background: #0A0B10;
+    border: 0.5px solid rgba(229,235,247,0.18);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .v3-chips {
+    display: flex; gap: 6px; margin-top: 7px; flex-wrap: nowrap; overflow-x: auto;
+  }
+  .v3-chip {
+    font-size: 11px; padding: 5px 10px; border-radius: 999px; white-space: nowrap;
+    background: rgba(255,255,255,0.05); border: 0.5px solid rgba(255,255,255,0.09);
+    color: #B8C0D2; cursor: pointer;
+  }
+  .v3-chip.on { background: #E5EBF7; color: #0B0C10; font-weight: 600; border-color: transparent; }
+
+  .v3-num-grid {
+    display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px;
+  }
+  .v3-num-btn {
+    height: 32px; border-radius: 9px;
+    background: #0A0B10; border: 0.5px solid rgba(255,255,255,0.09);
+    color: #9DA5B8; font-size: 12px;
+    display: grid; place-items: center; cursor: pointer;
+  }
+  .v3-num-btn.on { background: #E5EBF7; color: #0B0C10; font-weight: 600; border-color: transparent; }
+
+  .v3-min-grid {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
+  }
+  .v3-actions {
+    display: grid; grid-template-columns: 1fr 1.55fr; gap: 10px; margin-top: 14px;
+  }
+
+  /* Interactive reserve panel */
+  .res-drawer {
+    margin-top: 10px; padding: 11px 12px;
+    border-radius: 14px;
+    background: rgba(176, 136, 255, 0.08);
+    border: 0.5px solid rgba(176, 136, 255, 0.3);
+    display: none;
+  }
+  .res-drawer.show { display: block; }
+  .res-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; margin-top: 6px; }
+  .res-box {
+    background: rgba(10,10,16,0.8); border: 0.5px solid rgba(255,255,255,0.1);
+    border-radius: 9px; padding: 6px 8px; font-size: 11px; color: #E8EBF5; text-align: center;
+  }
+  .res-box small { display: block; font-size: 9px; color: #A696C8; margin-bottom: 2px; }
+</style>
+</head>
+<body>
+  <header class="page-head">
+    <div>
+      <h1>1Kb 空台开台面板 · <span>3 版高定排版</span> 并排挑选</h1>
+      <p>已全部融入你的 2 条新需求：① 营销支持「工号 + 首拼」搜索下拉选人（含自来客） ② 加入「客人名字」，底部改为「预订 / 开台」双键 · 页面里可以直接输入工号/首拼真点试手感</p>
+    </div>
+    <div class="head-badge">iPhone 15 Pro · 393×852 真机等比</div>
+  </header>
+
+  <main class="board">
+    <!-- ==================== 版本 ① ==================== -->
+    <section class="col-wrap">
+      <div class="col-meta">
+        <div class="col-meta-top">
+          <span class="col-tag">推荐 · 版本 ①</span>
+          <span class="num" style="font-size:10.5px;color:#6E768A;">393×852</span>
+        </div>
+        <div class="col-title">极简双舱 · 模块暗卡（展开下拉态演示）</div>
+        <div class="col-desc">人数收进顶栏右上省出一整行；营销搜索下拉 + 客人名/尾号收进一块主暗卡，低消平铺直点；底部「预订」与绯烟红「开台」主次分明、最精致省空间。</div>
+      </div>
+
+      <div class="phone">
+        <div class="bg-floor">
+          <div class="bg-grid">
+            <div class="bg-c bg-blue"></div><div class="bg-c bg-amber"></div><div class="bg-c bg-rose"></div>
+            <div class="bg-c bg-dark"></div><div class="bg-c bg-amber"></div><div class="bg-c bg-blue"></div>
+            <div class="bg-c bg-red"></div><div class="bg-c bg-dark"></div><div class="bg-c bg-dark"></div>
+          </div>
+        </div>
+        <div class="scrim"></div>
+        <div class="ios-status num"><span>23:18</span><div class="island"></div><span style="font-size:11px;">5G ▮</span></div>
+
+        <div class="sheet-host">
+          <div class="sheet">
+            <div class="grabber"></div>
+            <div class="v1-head">
+              <div class="v1-title-wrap">
+                <span class="v1-tid num">V1</span>
+                <span class="v1-sub">包厢 · 8座</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <div class="v1-stepper">
+                  <span class="v1-step-btn num">−</span>
+                  <span class="v1-step-val num">4人</span>
+                  <span class="v1-step-btn num">+</span>
+                </div>
+                <div class="close-btn">✕</div>
+              </div>
+            </div>
+
+            <!-- 舱 1：营销搜索下拉 + 客人名 & 尾号 -->
+            <div class="v1-card">
+              <div class="v1-lbl">
+                <span>营销 / 归属</span>
+                <span class="v1-quick" onclick="pickV1('自来客','')">自来客</span>
+              </div>
+              <div class="v1-search-box">
+                <span class="v1-search-ico">⌕</span>
+                <input id="v1-q" class="clean-in num" value="002 · 林夕" placeholder="搜工号 / 首拼（如 001、lx）" oninput="filterList('v1', this.value)" onfocus="toggleDD('v1-dd', true)" />
+                <span class="v1-caret" onclick="toggleDD('v1-dd')">▾</span>
+              </div>
+              <!-- 下拉框展开态展示 -->
+              <div id="v1-dd" class="dd-panel">
+                <div class="dd-item" onclick="pickV1('自来客','')"><div class="dd-left"><span class="dd-code num">000</span><span>自来客（无营销）</span></div><span class="dd-py num">ZLK</span></div>
+                <div class="dd-item" onclick="pickV1('001 · 阿杰','001')"><div class="dd-left"><span class="dd-code num">001</span><span>阿杰</span></div><span class="dd-py num">AJ</span></div>
+                <div class="dd-item sel" onclick="pickV1('002 · 林夕','002')"><div class="dd-left"><span class="dd-code num">002</span><span>林夕</span></div><span class="dd-py num">LX · 已选</span></div>
+                <div class="dd-item" onclick="pickV1('003 · 小陈','003')"><div class="dd-left"><span class="dd-code num">003</span><span>小陈</span></div><span class="dd-py num">XC</span></div>
+              </div>
+
+              <div class="v1-pair">
+                <div>
+                  <div class="v1-lbl" style="margin-bottom:5px;"><span>客人名字</span></div>
+                  <div class="v1-in-box"><input class="clean-in" value="林先生" placeholder="客人称呼（选填）" /></div>
+                </div>
+                <div>
+                  <div class="v1-lbl" style="margin-bottom:5px;"><span>尾号查存酒</span></div>
+                  <div class="v1-in-box"><input class="clean-in num" value="8842" placeholder="后 4 位" /></div>
+                </div>
+              </div>
+
+              <div class="locker-hit" style="margin-top:9px;">
+                <div>
+                  <div class="locker-title">林先生 · A01 麦卡伦 12 年</div>
+                  <div class="locker-sub">余 6 成 · 偏爱少糖老冰</div>
+                </div>
+                <span class="locker-btn">已选顺手取酒</span>
+              </div>
+            </div>
+
+            <!-- 舱 2：低消速选 -->
+            <div class="v1-card" style="padding:10px 12px;">
+              <div class="v1-min-row">
+                <span style="font-size:11.5px;color:#8A93A8;">本桌低消</span>
+                <div class="v1-pills num">
+                  <span class="v1-pill">无</span>
+                  <span class="v1-pill">¥500</span>
+                  <span class="v1-pill">¥1000</span>
+                  <span class="v1-pill on">¥2000</span>
+                </div>
+              </div>
+            </div>
+
+            <div id="v1-res" class="res-drawer">
+              <div style="font-size:11px;color:#D9C6FF;font-weight:500;">预订锁台信息（点击预订展开）</div>
+              <div class="res-grid num">
+                <div class="res-box"><small>日期</small>今晚</div>
+                <div class="res-box"><small>预计到店</small>22:00</div>
+                <div class="res-box"><small>定金</small>¥200</div>
+              </div>
+            </div>
+
+            <div class="v1-actions">
+              <button class="btn-secondary" onclick="document.getElementById('v1-res').classList.toggle('show')">预订</button>
+              <button class="btn-primary">开台</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 版本 ② ==================== -->
+    <section class="col-wrap">
+      <div class="col-meta">
+        <div class="col-meta-top">
+          <span class="col-tag alt">版本 ②</span>
+          <span class="num" style="font-size:10.5px;color:#6E768A;">393×852</span>
+        </div>
+        <div class="col-title">瑞士账本 · 0.5px 发丝线精奢表单</div>
+        <div class="col-desc">与刚定稿的桌台「方向 ①」100% 同一套设计语言：去掉多余灰框，靠 0.5px 银发丝线左淡标、右对齐输入，顶部可切「开台 / 预订」，最克制高奢。</div>
+      </div>
+
+      <div class="phone">
+        <div class="bg-floor">
+          <div class="bg-grid">
+            <div class="bg-c bg-blue"></div><div class="bg-c bg-amber"></div><div class="bg-c bg-rose"></div>
+            <div class="bg-c bg-dark"></div><div class="bg-c bg-amber"></div><div class="bg-c bg-blue"></div>
+            <div class="bg-c bg-red"></div><div class="bg-c bg-dark"></div><div class="bg-c bg-dark"></div>
+          </div>
+        </div>
+        <div class="scrim"></div>
+        <div class="ios-status num"><span>23:18</span><div class="island"></div><span style="font-size:11px;">5G ▮</span></div>
+
+        <div class="sheet-host">
+          <div class="sheet" style="padding-bottom:26px;">
+            <div class="grabber"></div>
+            <div class="v2-head">
+              <div>
+                <div class="v2-tid num">V1</div>
+                <div class="v2-sub">包厢 · 8座 · 默认低消 ¥2,000</div>
+              </div>
+              <div class="close-btn">✕</div>
+            </div>
+
+            <div class="v2-row" style="flex-direction:column;align-items:stretch;gap:8px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;">
+                <span class="v2-k">营销归属</span>
+                <div class="v2-select-chip" onclick="toggleDD('v2-dd')">
+                  <span style="color:#7C8499;font-size:11px;">⌕</span>
+                  <input id="v2-q" class="clean-in num" style="width:136px;font-size:12px;text-align:right;" value="002 · 林夕" placeholder="搜工号/首拼" oninput="filterList('v2', this.value)" onfocus="toggleDD('v2-dd', true)" />
+                  <span style="font-size:10px;color:#8A93A8;">▾</span>
+                </div>
+              </div>
+              <div id="v2-dd" class="dd-panel" style="display:none;margin-top:0;">
+                <div class="dd-item" onclick="pickV2('自来客')"><div class="dd-left"><span class="dd-code num">000</span><span>自来客</span></div><span class="dd-py num">ZLK</span></div>
+                <div class="dd-item" onclick="pickV2('001 · 阿杰')"><div class="dd-left"><span class="dd-code num">001</span><span>阿杰</span></div><span class="dd-py num">AJ</span></div>
+                <div class="dd-item sel" onclick="pickV2('002 · 林夕')"><div class="dd-left"><span class="dd-code num">002</span><span>林夕</span></div><span class="dd-py num">LX</span></div>
+                <div class="dd-item" onclick="pickV2('003 · 小陈')"><div class="dd-left"><span class="dd-code num">003</span><span>小陈</span></div><span class="dd-py num">XC</span></div>
+              </div>
+            </div>
+
+            <div class="v2-row">
+              <span class="v2-k">客人名字</span>
+              <div class="v2-val-wrap">
+                <input class="v2-in-right" value="林先生" placeholder="输入称呼（选填）" />
+              </div>
+            </div>
+
+            <div class="v2-row">
+              <span class="v2-k">熟客尾号</span>
+              <div class="v2-val-wrap">
+                <input class="v2-in-right num" value="8842" placeholder="手机后 4 位 · 自动查存酒" />
+              </div>
+            </div>
+
+            <div class="locker-hit" style="margin:10px 0 4px;">
+              <div>
+                <div class="locker-title">查到存酒 · A01 麦卡伦 12 年</div>
+                <div class="locker-sub">林先生 · 余 6 成 · 少糖老冰</div>
+              </div>
+              <span class="locker-btn">顺手取酒</span>
+            </div>
+
+            <div class="v2-split">
+              <div class="v2-mini-cell">
+                <span class="v2-k">人数</span>
+                <div style="display:inline-flex;align-items:center;gap:10px;">
+                  <span class="v1-step-btn num">−</span>
+                  <span class="num" style="font-size:13.5px;font-weight:500;">4</span>
+                  <span class="v1-step-btn num">+</span>
+                </div>
+              </div>
+              <div class="v2-mini-cell" style="border-left:0.5px solid rgba(255,255,255,0.08);padding-left:12px;">
+                <span class="v2-k">低消</span>
+                <span class="num" style="font-size:13px;color:#F4F6FA;font-weight:500;">¥2,000 <span style="color:#7C8499;">▾</span></span>
+              </div>
+            </div>
+
+            <div id="v2-res" class="res-drawer show" style="margin-top:12px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;font-size:10.5px;color:#D9C6FF;">
+                <span>预订留台选项（仅点「预订」时生效）</span>
+                <span style="color:#9E8CC4;">今晚锁台</span>
+              </div>
+              <div class="res-grid num">
+                <div class="res-box"><small>日期</small>今晚</div>
+                <div class="res-box"><small>到店</small>22:00</div>
+                <div class="res-box"><small>定金</small>¥200</div>
+              </div>
+            </div>
+
+            <div class="v2-actions">
+              <button class="btn-secondary" onclick="document.getElementById('v2-res').classList.toggle('show')">预订</button>
+              <button class="btn-primary">开台</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 版本 ③ ==================== -->
+    <section class="col-wrap">
+      <div class="col-meta">
+        <div class="col-meta-top">
+          <span class="col-tag alt">版本 ③</span>
+          <span class="num" style="font-size:10.5px;color:#6E768A;">393×852</span>
+        </div>
+        <div class="col-title">晚高峰速开 · 工号首拼搜索 + 常用直点</div>
+        <div class="col-desc">专为周五晚高峰 3 秒极速开台：营销搜索框下面带常用微胶囊直点，人数 1~6 一键直选不用连按加减号，底部微紫「预订」与绯烟红「开台」一眼分清。</div>
+      </div>
+
+      <div class="phone">
+        <div class="bg-floor">
+          <div class="bg-grid">
+            <div class="bg-c bg-blue"></div><div class="bg-c bg-amber"></div><div class="bg-c bg-rose"></div>
+            <div class="bg-c bg-dark"></div><div class="bg-c bg-amber"></div><div class="bg-c bg-blue"></div>
+            <div class="bg-c bg-red"></div><div class="bg-c bg-dark"></div><div class="bg-c bg-dark"></div>
+          </div>
+        </div>
+        <div class="scrim"></div>
+        <div class="ios-status num"><span>23:18</span><div class="island"></div><span style="font-size:11px;">5G ▮</span></div>
+
+        <div class="sheet-host">
+          <div class="sheet">
+            <div class="grabber"></div>
+            <div class="v3-hero">
+              <div class="v3-badge">
+                <div class="v3-id-box num">V1</div>
+                <div>
+                  <div class="v3-meta-t">包厢 · 8座</div>
+                  <div class="v3-meta-s num">当前空台 · 默认低消 ¥2,000</div>
+                </div>
+              </div>
+              <div class="close-btn">✕</div>
+            </div>
+
+            <!-- 客人名 + 手机尾号 -->
+            <div class="v3-sec">
+              <div class="v3-guest-grid">
+                <div class="v3-field">
+                  <div class="v3-field-k">客人名字</div>
+                  <input class="clean-in" value="林先生" placeholder="输入称呼" />
+                </div>
+                <div class="v3-field">
+                  <div class="v3-field-k">尾号（查存酒）</div>
+                  <input class="clean-in num" value="8842" placeholder="后 4 位" />
+                </div>
+              </div>
+            </div>
+
+            <!-- 营销搜索下拉 + 常用速点 -->
+            <div class="v3-sec">
+              <div class="v3-sec-head">
+                <span>营销归属（工号 / 首拼搜索）</span>
+                <span style="color:#CFD6E6;">已选：002 林夕</span>
+              </div>
+              <div class="v3-search-row">
+                <span style="color:#7C8499;font-size:12px;">⌕</span>
+                <input id="v3-q" class="clean-in num" placeholder="输入工号 001 或首拼 aj / lx..." oninput="filterList('v3', this.value)" onfocus="toggleDD('v3-dd', true)" />
+                <span style="font-size:10px;color:#8A93A8;cursor:pointer;" onclick="toggleDD('v3-dd')">▾</span>
+              </div>
+              <div id="v3-dd" class="dd-panel" style="display:none;">
+                <div class="dd-item" onclick="pickV3('自来客')"><div class="dd-left"><span class="dd-code num">000</span><span>自来客</span></div><span class="dd-py num">ZLK</span></div>
+                <div class="dd-item" onclick="pickV3('001 · 阿杰')"><div class="dd-left"><span class="dd-code num">001</span><span>阿杰</span></div><span class="dd-py num">AJ</span></div>
+                <div class="dd-item sel" onclick="pickV3('002 · 林夕')"><div class="dd-left"><span class="dd-code num">002</span><span>林夕</span></div><span class="dd-py num">LX</span></div>
+                <div class="dd-item" onclick="pickV3('003 · 小陈')"><div class="dd-left"><span class="dd-code num">003</span><span>小陈</span></div><span class="dd-py num">XC</span></div>
+              </div>
+              <div class="v3-chips num">
+                <span class="v3-chip">自来客</span>
+                <span class="v3-chip">001 阿杰</span>
+                <span class="v3-chip on">002 林夕</span>
+                <span class="v3-chip">003 小陈</span>
+              </div>
+            </div>
+
+            <!-- 人数直选 -->
+            <div class="v3-sec">
+              <div class="v3-sec-head"><span>到店人数</span></div>
+              <div class="v3-num-grid num">
+                <span class="v3-num-btn">1</span>
+                <span class="v3-num-btn">2</span>
+                <span class="v3-num-btn">3</span>
+                <span class="v3-num-btn on">4</span>
+                <span class="v3-num-btn">6</span>
+                <span class="v3-num-btn">8+</span>
+              </div>
+            </div>
+
+            <!-- 低消直选 -->
+            <div class="v3-sec">
+              <div class="v3-sec-head"><span>卡座低消</span></div>
+              <div class="v3-min-grid num">
+                <span class="v3-num-btn">无低消</span>
+                <span class="v3-num-btn">¥500</span>
+                <span class="v3-num-btn">¥1,000</span>
+                <span class="v3-num-btn on">¥2,000</span>
+              </div>
+            </div>
+
+            <div class="v3-actions">
+              <button class="btn-purple-ghost">预订</button>
+              <button class="btn-primary">开台</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const STAFF = [
+      { code: '000', name: '自来客（无营销）', short: '自来客', py: 'zlk' },
+      { code: '001', name: '阿杰', short: '001 · 阿杰', py: 'aj' },
+      { code: '002', name: '林夕', short: '002 · 林夕', py: 'lx' },
+      { code: '003', name: '小陈', short: '003 · 小陈', py: 'xc' },
+      { code: '004', name: '何吉', short: '004 · 何吉', py: 'hj' },
+      { code: '005', name: '周神', short: '005 · 周神', py: 'zs' }
+    ];
+    function toggleDD(id, force) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      const show = typeof force === 'boolean' ? force : (el.style.display === 'none');
+      el.style.display = show ? 'block' : 'none';
+    }
+    function filterList(prefix, val) {
+      const q = (val || '').trim().toLowerCase();
+      const dd = document.getElementById(prefix + '-dd');
+      if (!dd) return;
+      dd.style.display = 'block';
+      const hits = STAFF.filter(s => !q || s.code.includes(q) || s.py.includes(q) || s.name.includes(q));
+      dd.innerHTML = hits.length
+        ? hits.map(s => `<div class="dd-item" onclick="pickCommon('${prefix}','${s.short}')"><div class="dd-left"><span class="dd-code num">${s.code}</span><span>${s.name}</span></div><span class="dd-py num">${s.py.toUpperCase()}</span></div>`).join('')
+        : `<div class="dd-item" style="color:#6E768A;">未匹配到工号或首拼</div>`;
+    }
+    function pickCommon(prefix, label) {
+      const inp = document.getElementById(prefix + '-q');
+      if (inp) inp.value = label;
+      toggleDD(prefix + '-dd', false);
+    }
+    function pickV1(label) { pickCommon('v1', label); }
+    function pickV2(label) { pickCommon('v2', label); }
+    function pickV3(label) { pickCommon('v3', label); }
+  </script>
+</body>
+</html>
