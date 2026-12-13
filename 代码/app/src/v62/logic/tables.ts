@@ -92,7 +92,7 @@ export function confirmOpenTable(tid, goOrder) {
   t.subBills = [{ label: '主单', partialPaid: 0, partialLogs: [], items }];
   closeOverlay();
   if (goOrder) { state.activeTableId = tid; state.activeSubBillIdx = 0; startOrdering(); }
-  else { showToast(`${tid} 已开台 · 归属 ${f.staff}`); }
+  else { showToast(f.staff === '自来客' ? `${tid} 已开台 · 自来客` : `${tid} 已开台 · 归属 ${f.staff}`); }
 }
 
 // 新建预订：原型里没有这个入口（演示数据里 A4 一上来就是锁着的）。用户 2026-12-09 定：放在空台面板里，只有真数据下才出

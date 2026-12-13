@@ -1,0 +1,532 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>1Kb 酒吧收银 · 小程序发布版实时网页工作台</title>
+  <style>
+    :root {
+      --bg: #050508;
+      --surf: #101016;
+      --bdr: rgba(255, 255, 255, 0.09);
+      --txt: #F3F4F8;
+      --muted: #8E93A4;
+      --silver: #E5E8F0;
+      --crimson: #C4253D;
+      --dev-w: 393px;
+      --dev-h: 852px;
+      --dev-r: 46px;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      min-height: 100vh;
+      background:
+        radial-gradient(62% 40% at 50% 0%, rgba(196, 37, 61, 0.14) 0%, rgba(5, 5, 8, 0) 68%),
+        var(--bg);
+      color: var(--txt);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 12px 16px 24px;
+      gap: 12px;
+    }
+    .topbar {
+      width: 100%;
+      max-width: 1020px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .logo-box {
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      background: #14141C;
+      border: 0.5px solid rgba(255, 255, 255, 0.14);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      font-weight: 700;
+      font-size: 12px;
+      color: var(--silver);
+      letter-spacing: -0.02em;
+    }
+    .logo-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--crimson);
+      position: absolute;
+      top: -2px;
+      right: -2px;
+      box-shadow: 0 0 8px rgba(196, 37, 61, 0.8);
+    }
+    .brand-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--txt);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .live-badge {
+      font-size: 10px;
+      font-weight: 500;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(196, 37, 61, 0.18);
+      border: 0.5px solid rgba(196, 37, 61, 0.45);
+      color: #FF94A8;
+    }
+    .brand-sub {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .pill-group {
+      display: inline-flex;
+      align-items: center;
+      background: var(--surf);
+      border: 0.5px solid var(--bdr);
+      border-radius: 999px;
+      padding: 3px;
+      gap: 2px;
+    }
+    .pill-btn {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 11px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      white-space: nowrap;
+    }
+    .pill-btn:hover { color: var(--txt); }
+    .pill-btn.active {
+      background: var(--silver);
+      color: #060609;
+      font-weight: 600;
+    }
+    .pill-btn.active-red {
+      background: linear-gradient(135deg, #D92643 0%, #8C1327 100%);
+      color: #FFFFFF;
+      font-weight: 600;
+    }
+    .stage {
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      width: 100%;
+    }
+    .phone-bezel {
+      position: relative;
+      width: calc(var(--dev-w) + 16px);
+      height: calc(var(--dev-h) + 16px);
+      padding: 8px;
+      border-radius: calc(var(--dev-r) + 6px);
+      background: linear-gradient(160deg, #252733 0%, #111218 40%, #09090D 100%);
+      box-shadow:
+        0 32px 90px rgba(0, 0, 0, 0.82),
+        0 0 0 0.5px rgba(255, 255, 255, 0.14),
+        inset 0 1px 0 rgba(255, 255, 255, 0.18);
+      transition: width 0.22s ease, height 0.22s ease, border-radius 0.22s ease;
+    }
+    .phone-screen {
+      position: relative;
+      width: var(--dev-w);
+      height: var(--dev-h);
+      border-radius: var(--dev-r);
+      overflow: hidden;
+      background: #060609;
+      transition: width 0.22s ease, height 0.22s ease, border-radius 0.22s ease;
+    }
+    .phone-frame-iframe {
+      width: 100%;
+      height: 100%;
+      border: none;
+      display: block;
+      background: #060609;
+    }
+    /* Simulated native iOS/Android status bar & WeChat capsule overlay (pointer-events: none) */
+    .wx-chrome {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 40;
+      pointer-events: none;
+      user-select: none;
+    }
+    .wx-chrome.hidden { display: none; }
+    .wx-status {
+      height: 36px;
+      padding: 10px 24px 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+      color: rgba(243, 244, 248, 0.9);
+      font-variant-numeric: tabular-nums;
+    }
+    .wx-island {
+      width: 96px;
+      height: 22px;
+      border-radius: 999px;
+      background: #000000;
+      border: 0.5px solid rgba(255, 255, 255, 0.08);
+    }
+    .wx-status-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      color: rgba(207, 210, 220, 0.9);
+    }
+    .wx-bat {
+      width: 21px;
+      height: 10px;
+      border-radius: 3px;
+      border: 1px solid rgba(255, 255, 255, 0.42);
+      padding: 1.5px;
+      display: flex;
+    }
+    .wx-bat-fill {
+      width: 78%;
+      height: 100%;
+      border-radius: 1px;
+      background: #E5E8F0;
+    }
+    .wx-capsule {
+      position: absolute;
+      top: 44px;
+      right: 12px;
+      height: 30px;
+      padding: 0 11px;
+      border-radius: 999px;
+      background: rgba(10, 10, 14, 0.58);
+      border: 0.5px solid rgba(255, 255, 255, 0.18);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: rgba(255, 255, 255, 0.92);
+      font-size: 11px;
+    }
+    .wx-cap-div {
+      width: 0.5px;
+      height: 13px;
+      background: rgba(255, 255, 255, 0.22);
+    }
+    .wx-cap-ring {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      border: 1.4px solid rgba(255, 255, 255, 0.88);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .wx-cap-dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: #FFFFFF;
+    }
+    .home-bar {
+      position: absolute;
+      bottom: 7px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 128px;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.24);
+      z-index: 40;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo-box">1K<span class="logo-dot"></span></div>
+        <div>
+          <div class="brand-title">
+            <span>1Kb 酒吧收银 · 小程序发布版实时网页工作台</span>
+            <span class="live-badge">同源真代码 · 1秒热更新</span>
+          </div>
+          <div id="studio-hint" class="brand-sub">当前运行：微信小程序同源真代码（与体验版小程序实时同库）· 网页调好确认后一键同步发版</div>
+        </div>
+      </div>
+
+      <div class="controls">
+        <div class="pill-group" title="真实改变视口宽高，触发小程序全机型自适应档位">
+          <button class="pill-btn" data-dev="se" onclick="setDevice('se')">SE 375</button>
+          <button class="pill-btn active" data-dev="pro" onclick="setDevice('pro')">15 Pro</button>
+          <button class="pill-btn" data-dev="max" onclick="setDevice('max')">Pro Max</button>
+          <button class="pill-btn" data-dev="s25" onclick="setDevice('s25')">三星S25</button>
+        </div>
+
+        <div class="pill-group" title="切换小程序真实页面">
+          <button class="pill-btn active-red" data-route="live" onclick="goRoute('live')">商家真店版</button>
+          <button class="pill-btn" data-route="showcase" onclick="goRoute('showcase', true)">桌台全要素样板</button>
+          <button class="pill-btn" data-route="login" onclick="goRoute('login')">3D 登录页</button>
+          <button class="pill-btn" data-route="demo" onclick="goRoute('demo')">离线演示版</button>
+          <button class="pill-btn" data-route="guest" onclick="goRoute('guest')">客人扫码页</button>
+        </div>
+
+        <div class="pill-group" title="切换后端数据源：默认与微信体验版小程序 100% 实时同库同步">
+          <button class="pill-btn active-red" data-api="tiyan" onclick="setApiMode('tiyan')">小程序真数据</button>
+          <button class="pill-btn" data-api="local" onclick="setApiMode('local')">本机开发库</button>
+        </div>
+
+        <div class="pill-group">
+          <button id="btn-chrome" class="pill-btn active" onclick="toggleChrome()" title="叠加微信右上角胶囊，核对顶栏零遮挡">微信胶囊</button>
+          <button class="pill-btn" onclick="reloadFrame()">强刷</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="stage">
+      <div class="phone-bezel">
+        <div class="phone-screen">
+          <div id="wx-chrome" class="wx-chrome">
+            <div class="wx-status">
+              <span id="wx-clock">23:18</span>
+              <div id="wx-island" class="wx-island"></div>
+              <div class="wx-status-right">
+                <span>5G</span>
+                <div class="wx-bat"><div class="wx-bat-fill"></div></div>
+              </div>
+            </div>
+            <div class="wx-capsule">
+              <span>•••</span>
+              <span class="wx-cap-div"></span>
+              <span class="wx-cap-ring"><span class="wx-cap-dot"></span></span>
+            </div>
+          </div>
+          <iframe id="app-frame" class="phone-frame-iframe" src="about:blank"></iframe>
+          <div class="home-bar"></div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    const DEVICES = {
+      se:  { w: 375, h: 667, r: 28, island: false, label: 'iPhone SE · 375×667（矮屏苹果 · 触发 dev-narrow + dev-compact）' },
+      pro: { w: 393, h: 852, r: 46, island: true,  label: 'iPhone 15 Pro · 393×852（标准灵动岛）' },
+      max: { w: 430, h: 932, r: 50, island: true,  label: 'iPhone 16 Pro Max · 430×932（超大屏 · 触发 dev-tall）' },
+      s25: { w: 360, h: 800, r: 36, island: false, label: '三星 S25 · 360×800（窄长安卓 · 触发 dev-narrow）' }
+    };
+
+    const ROUTES = {
+      live:     '/#/pages/live62/index',
+      showcase: '/#/pages/demo62/index',
+      login:    '/#/pages/login/index',
+      demo:     '/#/pages/demo62/index',
+      guest:    '/#/pages/guest/index'
+    };
+
+    let curRoute = 'live';
+    let showChrome = true;
+    let curApi = (localStorage.getItem('bar:studioApi') === 'local') ? 'local' : 'tiyan';
+
+    function updateHint(devLabel) {
+      const hint = document.getElementById('studio-hint');
+      if (!hint) return;
+      const apiDesc = curApi === 'local'
+        ? '本机开发库 48080（二楼酒馆）'
+        : '小程序真数据实时同步（pos.1kb2027.com · 夜航船酒馆）';
+      hint.textContent = (devLabel ? '视口：' + devLabel + ' · ' : '') + '数据源：' + apiDesc + ' · 网页调好 UI 后一键同步发版小程序';
+    }
+
+    function setApiMode(mode, silent) {
+      const next = mode === 'local' ? 'local' : 'tiyan';
+      const changed = next !== curApi;
+      curApi = next;
+      try { localStorage.setItem('bar:studioApi', curApi); } catch (e) {}
+      document.querySelectorAll('[data-api]').forEach(btn => {
+        btn.classList.toggle('active-red', btn.dataset.api === curApi);
+      });
+      updateHint();
+      if (changed && !silent) {
+        // 体验服与本机开发库已独立分存凭证，切换数据源直接重载对应环境，互不串库也不互踢
+        goRoute(curRoute, true);
+      }
+    }
+
+    function syncClock() {
+      const now = new Date();
+      const hh = String(now.getHours()).padStart(2, '0');
+      const mm = String(now.getMinutes()).padStart(2, '0');
+      const el = document.getElementById('wx-clock');
+      if (el) el.textContent = hh + ':' + mm;
+    }
+    syncClock();
+    setInterval(syncClock, 30000);
+
+    function setDevice(key) {
+      const d = DEVICES[key] || DEVICES.pro;
+      document.documentElement.style.setProperty('--dev-w', d.w + 'px');
+      document.documentElement.style.setProperty('--dev-h', d.h + 'px');
+      document.documentElement.style.setProperty('--dev-r', d.r + 'px');
+      const isl = document.getElementById('wx-island');
+      if (isl) isl.style.visibility = d.island ? 'visible' : 'hidden';
+      document.querySelectorAll('[data-dev]').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.dev === key);
+      });
+      updateHint(d.label);
+    }
+
+    let showcaseTimer = null;
+    function applyTablesShowcase() {
+      if (showcaseTimer) { clearInterval(showcaseTimer); showcaseTimer = null; }
+      const frame = document.getElementById('app-frame');
+      let tries = 0;
+      showcaseTimer = setInterval(() => {
+        tries++;
+        if (tries > 100 || curRoute !== 'showcase') { clearInterval(showcaseTimer); showcaseTimer = null; return; }
+        let F;
+        try { F = frame && frame.contentWindow && frame.contentWindow.__v62; } catch (e) {}
+        if (!F || !F.state || !Array.isArray(F.state.tables) || !F.state.tables.length) return;
+        clearInterval(showcaseTimer);
+        showcaseTimer = null;
+        const s = F.state;
+        s.role = 'boss';
+        s.tab = 'tables';
+        s.subScreen = null;
+        s.areaFilter = '全部';
+        s.statusFilter = 'all';
+        F.closeOverlay && F.closeOverlay();
+        s.tables = [
+          {
+            id: 'A1', area: '大厅', seats: 4, status: 'occupied', guests: 3, staff: '阿杰', openedAt: '21:35', minSpend: 1000, deposit: 0, topupAmount: 5000, _hasStoredWine: true, linkedTo: null,
+            vipHint: '林先生 · 第 6 次来 · 偏爱少糖老冰',
+            subBills: [{ label: '主单', partialPaid: 0, partialLogs: [], items: [
+              { uid: 'sc1', name: '麦卡伦 12 年双桶', spec: '配苏打水×4+冰桶', qty: 1, price: 1280, state: 'served', gifted: false, paidOnline: false, isBottle: true, isGroupPkg: false, rushed: false },
+              { uid: 'sc2', name: '桂花尼格罗尼', spec: '老板赠酒', qty: 2, price: 94, state: 'served', gifted: true, paidOnline: false, isBottle: false, isGroupPkg: false, rushed: false }
+            ]}]
+          },
+          {
+            id: 'A2', area: '大厅', seats: 4, status: 'occupied', guests: 2, staff: '自来客', openedAt: '23:02', minSpend: 0, deposit: 0, topupAmount: 0, linkedTo: null,
+            vipHint: '陈小姐 · 尾号 3319',
+            subBills: [{ label: '主单', partialPaid: 0, partialLogs: [], items: [
+              { uid: 'sc3', name: '取存酒 · 山崎 12 年', spec: 'A02 柜已出库 · 余5成', qty: 1, price: 0, state: 'served', gifted: true, paidOnline: false, isBottle: true, isGroupPkg: false, rushed: false, _wine: true }
+            ]}]
+          },
+          {
+            id: 'A3', area: '大厅', seats: 4, status: 'occupied', guests: 2, staff: '林夕', openedAt: '22:05', minSpend: 0, deposit: 0, topupAmount: 0, linkedTo: null, vipHint: '',
+            subBills: [
+              { label: '主单', partialPaid: 0, partialLogs: [], items: [
+                { uid: 'sc4', name: '双人微醺特调套餐', spec: '美团券核销', qty: 1, price: 128, state: 'served', gifted: false, paidOnline: true, isBottle: false, isGroupPkg: true, rushed: false },
+                { uid: 'sc6', name: '精酿试饮', spec: '赠饮', qty: 1, price: 68, state: 'served', gifted: true, paidOnline: false, isBottle: false, isGroupPkg: false, rushed: false }
+              ]}
+            ]
+          },
+          { id: 'A4', area: '大厅', seats: 6, status: 'reserved', guests: 4, staff: '阿杰', openedAt: '', minSpend: 1000, deposit: 200, reserveName: '周总', reserveTime: '23:30', linkedTo: null, vipHint: '预订留台 · 已预收 ¥200', subBills: [] },
+          { id: 'B1', area: '吧台', seats: 2, status: 'occupied', guests: 2, staff: '自来客', openedAt: '23:12', minSpend: 0, deposit: 0, topupAmount: 0, linkedTo: null, vipHint: '', subBills: [{ label: '主单', partialPaid: 0, partialLogs: [], items: [] }] },
+          {
+            id: 'B2', area: '吧台', seats: 4, status: 'precheck', cashCall: true, guests: 4, staff: '小陈', openedAt: '21:50', minSpend: 0, deposit: 0, topupAmount: 0, linkedTo: null,
+            vipHint: '尾号 8842',
+            subBills: [{ label: '主单', partialPaid: 0, partialLogs: [], items: [
+              { uid: 'sc8', name: '双人微醺特调套餐', spec: '抖音券核销 · 券已核', qty: 1, price: 128, state: 'served', gifted: false, paidOnline: true, isBottle: false, isGroupPkg: true, rushed: false },
+              { uid: 'sc9', name: '古典鸡尾酒', spec: '加点未付', qty: 3, price: 120, state: 'served', gifted: false, paidOnline: false, isBottle: false, isGroupPkg: false, rushed: false }
+            ]}]
+          },
+          {
+            id: 'T1', area: '露台', seats: 4, status: 'occupied', guests: 3, staff: '小陈', openedAt: '22:18', minSpend: 0, deposit: 0, topupAmount: 2000, linkedTo: null,
+            vipHint: '王总 · 储值会员',
+            subBills: [
+              { label: '搭台 #1', partialPaid: 0, partialLogs: [], items: [
+                { uid: 'sc10a', name: '双人微醺特调套餐', spec: '美团券核销', qty: 1, price: 128, state: 'served', gifted: false, paidOnline: true, isBottle: false, isGroupPkg: true, rushed: false },
+                { uid: 'sc10', name: '桂花尼格罗尼', spec: '老冰球 · 客人扫码', qty: 2, price: 88, state: 'served', gifted: false, paidOnline: true, isBottle: false, isGroupPkg: false, rushed: false }
+              ]},
+              { label: '搭台 #2', partialPaid: 0, partialLogs: [], items: [
+                { uid: 'sc11', name: '松露薯条', spec: '待喊出品', qty: 1, price: 92, state: 'held', gifted: false, paidOnline: true, isBottle: false, isGroupPkg: false, rushed: false }
+              ]}
+            ]
+          },
+          { id: 'V1', area: '包厢', seats: 8, status: 'empty', guests: 0, staff: '', openedAt: '', minSpend: 2000, deposit: 0, linkedTo: null, vipHint: '', subBills: [] },
+          { id: 'T2', area: '露台', seats: 4, status: 'empty', guests: 0, staff: '', openedAt: '', minSpend: 0, deposit: 0, linkedTo: null, vipHint: '', subBills: [] }
+        ];
+        s.liveEvents = [];
+      }, 60);
+    }
+
+    function goRoute(key, bustCache) {
+      curRoute = ROUTES[key] ? key : 'live';
+      const frame = document.getElementById('app-frame');
+      const qs = new URLSearchParams(location.search);
+      let hash = ROUTES[curRoute];
+      if (curRoute === 'guest' && qs.get('t')) hash += '?t=' + encodeURIComponent(qs.get('t'));
+      // demo62 already draws its own fake status bar & capsule
+      const chromeEl = document.getElementById('wx-chrome');
+      if (chromeEl) chromeEl.classList.toggle('hidden', !showChrome || curRoute === 'demo' || curRoute === 'showcase');
+      const cleanHash = hash.startsWith('/#') ? hash.slice(1) : hash;
+      frame.src = bustCache ? ('/?_r=' + Date.now() + cleanHash) : hash;
+      document.querySelectorAll('[data-route]').forEach(btn => {
+        btn.classList.toggle('active-red', btn.dataset.route === curRoute);
+      });
+      if (curRoute === 'showcase') applyTablesShowcase();
+      else if (showcaseTimer) { clearInterval(showcaseTimer); showcaseTimer = null; }
+    }
+
+    function toggleChrome() {
+      showChrome = !showChrome;
+      document.getElementById('btn-chrome').classList.toggle('active', showChrome);
+      const chromeEl = document.getElementById('wx-chrome');
+      if (chromeEl) chromeEl.classList.toggle('hidden', !showChrome || curRoute === 'demo' || curRoute === 'showcase');
+    }
+
+    function reloadFrame(overrideHash) {
+      if (!overrideHash && curRoute === 'showcase') { goRoute('showcase', true); return; }
+      const frame = document.getElementById('app-frame');
+      if (!frame) return;
+      let hash = overrideHash || ROUTES[curRoute] || '/#/pages/live62/index';
+      if (!overrideHash) {
+        try {
+          if (frame.contentWindow && frame.contentWindow.location.hash) {
+            hash = '/' + frame.contentWindow.location.hash;
+          }
+        } catch (e) {}
+      }
+      const cleanHash = hash.startsWith('/#') ? hash.slice(1) : hash;
+      frame.src = '/?_r=' + Date.now() + cleanHash;
+    }
+
+    // URL 参数初始化：?dev=se|pro|max|s25&route=live|login|demo|guest&api=tiyan|local
+    (function init() {
+      const p = new URLSearchParams(location.search);
+      if (p.get('api')) setApiMode(p.get('api'), true);
+      else setApiMode(curApi, true);
+      setDevice(p.get('dev') || 'pro');
+      goRoute(p.get('route') || 'live', true);
+    })();
+  </script>
+</body>
+</html>

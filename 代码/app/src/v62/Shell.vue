@@ -3,7 +3,7 @@
 defineOptions({ options: { virtualHost: true } })
 // 6.2 的外壳：照 Gemini 原型的"手机框"里面那一层搬的（顶上一抹绯烟、内容区、底部导航、弹层、提示条），
 // 哪一屏在前面照原型的 renderApp() 分。fake 为真时把原型画的假状态栏、假胶囊也画上（只给对照页用，真页面里是系统和微信自己的）。
-import { computed } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { state, ui, switchTab } from './core'
 import { live } from './live'
 import BottomNav from './BottomNav.vue'
@@ -49,7 +49,7 @@ const screen = computed(() => {
 //   dev-narrow 宽不到 376（三星 S25 的 360、iPhone SE）  dev-compact 高不到 740  dev-tall 高 850 以上
 // 对照页（fake）和量不到的时候什么都不写，样式里各有默认值
 let frameVars = ''
-let frameCls = ''
+const frameCls = ref('')
 // 内容区上面空多高。量到胶囊就按胶囊的顶边定（往上 5）：安卓上胶囊顶边会比状态栏底边还高一两个像素，按状态栏算会差 2 像素；量不到才按状态栏的高
 let headH = props.top || 0
 // #ifdef MP-WEIXIN
@@ -66,11 +66,27 @@ if (!props.fake) {
   } catch (e) {}
 }
 // #endif
+// #ifdef H5
+// 真·小程序同源网页评审台（studio-live.html iframe 内）：与微信真机保持一致的状态栏与右上胶囊安全区
+if (!props.fake && typeof window !== 'undefined' && window.self !== window.top) {
+  headH = 40
+  frameVars += '--cap-top:5px;--cap-h:30px;--cap-right:104px;--safe-b:16px;'
+}
+// #endif
 // 按屏幕分档：哪个端都分（网页版的对照页拿浏览器窗口当屏幕）
-try {
-  const w: any = (uni as any).getWindowInfo ? (uni as any).getWindowInfo() : uni.getSystemInfoSync()
-  frameCls = [w.windowWidth <= 375 ? 'dev-narrow' : '', w.windowHeight < 740 ? 'dev-compact' : '', w.windowHeight >= 850 ? 'dev-tall' : ''].filter(Boolean).join(' ')
-} catch (e) {}
+const syncFrameCls = () => {
+  try {
+    const w: any = (uni as any).getWindowInfo ? (uni as any).getWindowInfo() : uni.getSystemInfoSync()
+    const ww = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : w.windowWidth
+    const wh = typeof window !== 'undefined' && window.innerHeight ? window.innerHeight : w.windowHeight
+    frameCls.value = [ww <= 375 ? 'dev-narrow' : '', wh < 740 ? 'dev-compact' : '', wh >= 850 ? 'dev-tall' : ''].filter(Boolean).join(' ')
+  } catch (e) {}
+}
+syncFrameCls()
+// #ifdef H5
+onMounted(() => { if (typeof window !== 'undefined') window.addEventListener('resize', syncFrameCls) })
+onUnmounted(() => { if (typeof window !== 'undefined') window.removeEventListener('resize', syncFrameCls) })
+// #endif
 const hasNav = computed(() => ['dashboard', 'tables', 'orders', 'more'].includes(screen.value))
 </script>
 

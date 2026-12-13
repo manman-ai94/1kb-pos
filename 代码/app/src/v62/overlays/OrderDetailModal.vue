@@ -11,7 +11,7 @@ const props = defineProps<{ oid: string }>()
 const state = coreState as any
 
 const o = computed<any>(() => state.orders.find((x: any) => x.id === props.oid))
-const canSwitchChannel = computed(() => !o.value.reversed && o.value.tag !== '签单' && o.value.channel !== 'group' && o.value.channel !== 'mix' && !!o.value.channel) // mix、空：真数据里分几笔收的、没收钱的单，不能整单改
+const canSwitchChannel = computed(() => !o.value.reversed && o.value.tag !== '签单' && o.value.tag !== '签单已作废' && o.value.channel !== 'group' && o.value.channel !== 'mix' && o.value.channel !== 'member' && o.value.channel !== 'credit' && !!o.value.channel) // mix、member、credit、空：不能整单改收款方式
 const channels = [{ k: 'wx', l: '微信支付' }, { k: 'ali', l: '支付宝' }, { k: 'cash', l: '现金' }]
 </script>
 

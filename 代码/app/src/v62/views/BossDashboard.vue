@@ -165,17 +165,17 @@ const wake = computed<any>(() => {
             <view class="k63-ch-sec-cell">
               <view class="k63-ch-label-wrap"><view class="k63-ch-dot k63-ch-dot-cash"></view><text class="k63-ch-sec-name">现金</text></view>
               <text class="k63-ch-sec-val font-mono-num">{{ fmt(d.cashRev || 0) }}</text>
-              <view class="k63-ch-mini-track"><view class="k63-ch-mini-fill" :style="`width:${Math.min(100, ch.cashPct * 3)}%;background:#8B95AC;`"></view></view>
+              <view class="k63-ch-mini-track"><view class="k63-ch-mini-fill" :style="`width:${Math.min(100, ch.cashPct * 3)}%;background:#CFD6E6;`"></view></view>
             </view>
             <view class="k63-ch-sec-cell k63-ch-pri-sep">
               <view class="k63-ch-label-wrap"><view class="k63-ch-dot k63-ch-dot-grp"></view><text class="k63-ch-sec-name">团购</text></view>
               <text class="k63-ch-sec-val font-mono-num">{{ fmt(d.groupRev || 0) }}</text>
-              <view class="k63-ch-mini-track"><view class="k63-ch-mini-fill" :style="`width:${Math.min(100, ch.grpPct * 3)}%;background:#E55A74;`"></view></view>
+              <view class="k63-ch-mini-track"><view class="k63-ch-mini-fill" :style="`width:${Math.min(100, ch.grpPct * 3)}%;background:#B088FF;`"></view></view>
             </view>
             <view class="k63-ch-sec-cell k63-ch-pri-sep">
               <view class="k63-ch-label-wrap"><view class="k63-ch-dot k63-ch-dot-card"></view><text class="k63-ch-sec-name">会员消费</text></view>
               <text class="k63-ch-sec-val font-mono-num">{{ fmt(d.cardSpend || 0) }}</text>
-              <view class="k63-ch-mini-track"><view class="k63-ch-mini-fill" :style="`width:${Math.min(100, ch.cardPct * 3)}%;background:#EE9560;`"></view></view>
+              <view class="k63-ch-mini-track"><view class="k63-ch-mini-fill" :style="`width:${Math.min(100, ch.cardPct * 3)}%;background:#E8A85A;`"></view></view>
             </view>
           </view>
         </view>

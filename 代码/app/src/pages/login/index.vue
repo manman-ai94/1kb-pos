@@ -88,6 +88,12 @@ try {
   if (w.windowHeight > 0) frameH = Math.round(w.windowHeight) + 'px'
 } catch (e) {}
 // #endif
+// #ifdef H5
+if (typeof window !== 'undefined' && window.self !== window.top) {
+  headH = 40
+  frameVars += '--cap-top:5px;--cap-h:30px;--cap-right:104px;--safe-b:16px;'
+}
+// #endif
 try {
   const w: any = (uni as any).getWindowInfo ? (uni as any).getWindowInfo() : uni.getSystemInfoSync()
   frameCls = [w.windowWidth <= 375 ? 'dev-narrow' : '', w.windowHeight < 740 ? 'dev-compact' : '', w.windowHeight >= 850 ? 'dev-tall' : ''].filter(Boolean).join(' ')

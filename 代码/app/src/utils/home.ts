@@ -4,4 +4,7 @@ let url = '/pages/home/index'
 // #ifdef MP-WEIXIN
 url = '/pages/live62/index'
 // #endif
+// #ifdef H5
+if (typeof window !== 'undefined' && window.self !== window.top) url = '/pages/live62/index'
+// #endif
 export const HOME_URL = url

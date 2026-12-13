@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>1Kb 桌台卡片 · 3 版高定文字排版对比</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-font-smoothing: antialiased; }
+  html, body {
+    background: #09090D;
+    color: #F4F6FA;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei", sans-serif;
+    min-height: 100vh;
+  }
+  .num { font-family: "Outfit", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; font-variant-numeric: tabular-nums; }
+
+  .page-head {
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 26px 28px 18px;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 20px;
+    border-bottom: 0.5px solid rgba(255,255,255,0.08);
+  }
+  .page-head h1 { font-size: 20px; font-weight: 600; letter-spacing: -0.01em; color: #FFFFFF; }
+  .page-head h1 span { color: #FF4D6D; }
+  .page-head p { font-size: 12.5px; color: #8F97AB; margin-top: 6px; line-height: 1.5; }
+  .head-badge {
+    font-size: 11px; color: #CFD6E6;
+    background: rgba(255,255,255,0.06);
+    border: 0.5px solid rgba(255,255,255,0.12);
+    padding: 6px 12px; border-radius: 999px; white-space: nowrap;
+  }
+
+  .board {
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 24px 28px 44px;
+    display: grid;
+    grid-template-columns: repeat(3, 393px);
+    justify-content: space-between;
+    gap: 28px;
+  }
+
+  .col-wrap { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  .col-meta {
+    width: 393px;
+    min-height: 118px;
+    background: #111218;
+    border: 0.5px solid rgba(255,255,255,0.09);
+    border-radius: 14px;
+    padding: 13px 15px;
+  }
+  .col-meta-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .col-tag {
+    font-size: 11px; font-weight: 600; color: #FFFFFF;
+    background: linear-gradient(135deg, #C4253D, #8C1327);
+    padding: 2.5px 9px; border-radius: 999px;
+  }
+  .col-tag.alt { background: rgba(255,255,255,0.1); color: #E5EBF7; }
+  .col-title { font-size: 14.5px; font-weight: 600; color: #F4F6FA; margin-top: 7px; }
+  .col-desc { font-size: 11.5px; color: #959DB2; margin-top: 4px; line-height: 1.55; }
+
+  /* 393x852 iPhone 15 Pro Shell */
+  .phone {
+    width: 393px;
+    height: 852px;
+    border-radius: 44px;
+    background: #060609;
+    border: 1px solid rgba(255,255,255,0.13);
+    box-shadow: 0 24px 64px rgba(0,0,0,0.68), inset 0 0 0 1px rgba(255,255,255,0.04);
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .phone::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(280px 180px at 50% 0%, rgba(196, 37, 61, 0.22), transparent 72%),
+      radial-gradient(220px 220px at 88% 82%, rgba(196, 37, 61, 0.12), transparent 75%);
+  }
+
+  /* Fake iOS Status + Capsule */
+  .ios-status {
+    height: 46px;
+    padding: 12px 24px 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 13px;
+    font-weight: 600;
+    color: #FFFFFF;
+    position: relative;
+    z-index: 2;
+  }
+  .island {
+    width: 92px; height: 24px; border-radius: 99px;
+    background: #000000; position: absolute; left: 50%; top: 10px; transform: translateX(-50%);
+  }
+  .area-row {
+    height: 36px;
+    padding: 0 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    position: relative;
+    z-index: 2;
+  }
+  .areas { display: flex; align-items: center; gap: 15px; font-size: 14px; color: #7C8499; }
+  .areas .on { color: #FFFFFF; font-weight: 600; position: relative; }
+  .areas .on::after {
+    content: ""; position: absolute; left: 2px; right: 2px; bottom: -6px;
+    height: 2px; border-radius: 2px; background: #E02A4A;
+  }
+  .capsule {
+    width: 74px; height: 28px; border-radius: 99px;
+    border: 0.5px solid rgba(255,255,255,0.2);
+    background: rgba(15,15,20,0.62);
+    display: flex; align-items: center; justify-content: space-evenly;
+    color: #FFFFFF; font-size: 11px;
+  }
+  .cap-sep { width: 0.5px; height: 13px; background: rgba(255,255,255,0.2); }
+  .cap-eye { width: 13px; height: 13px; border-radius: 50%; border: 1.5px solid #fff; display: grid; place-items: center; }
+  .cap-eye::after { content: ""; width: 4.5px; height: 4.5px; border-radius: 50%; background: #fff; }
+
+  .status-bar {
+    margin: 6px 12px 0;
+    padding: 7px 0 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-top: 0.5px solid rgba(255,255,255,0.06);
+    position: relative;
+    z-index: 2;
+    font-size: 10.5px;
+    color: #9DA5B8;
+  }
+  .st-item { display: inline-flex; align-items: center; gap: 3px; padding: 3px 4.5px; border-radius: 99px; }
+  .st-item.on { background: rgba(255,255,255,0.12); color: #FFFFFF; font-weight: 500; padding: 3px 7px; }
+  .dot { width: 5.5px; height: 5.5px; border-radius: 50%; }
+  .d-empty { background: #52596F; }
+  .d-res { background: #B088FF; box-shadow: 0 0 6px rgba(176,136,255,0.7); }
+  .d-open { background: #F0B44C; box-shadow: 0 0 6px rgba(240,180,76,0.7); }
+  .d-paid { background: #FF3D5E; box-shadow: 0 0 6px rgba(255,61,94,0.75); }
+  .d-post { background: #4A8EFF; box-shadow: 0 0 6px rgba(74,142,255,0.75); }
+  .d-grp { background: #EC5CC2; box-shadow: 0 0 6px rgba(236,92,194,0.78); }
+
+  .cash-bar {
+    margin: 4px 14px 0;
+    padding: 7px 12px;
+    border-radius: 10px;
+    background: linear-gradient(90deg, rgba(196, 37, 61, 0.2), rgba(140, 19, 39, 0.14));
+    border: 0.5px solid rgba(255, 77, 109, 0.34);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: #F4CCD4;
+    position: relative;
+    z-index: 2;
+  }
+  .cash-bar b { color: #FF7E96; font-weight: 600; }
+
+  .grid {
+    flex: 1;
+    padding: 10px 14px 10px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 9px;
+    align-content: start;
+    position: relative;
+    z-index: 2;
+  }
+
+  /* Shared 6-State Dark-Glass Surfaces (Exact 1Kb Palette, Zero Green) */
+  .card {
+    height: 176px;
+    border-radius: 16px;
+    padding: 10px 10px 11px;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .c-empty {
+    background: linear-gradient(168deg, rgba(32, 34, 44, 0.82) 0%, rgba(17, 18, 25, 0.95) 100%);
+    border: 0.5px solid rgba(255, 255, 255, 0.08);
+  }
+  .c-res {
+    background:
+      repeating-linear-gradient(-45deg, rgba(176, 136, 255, 0.08) 0px, rgba(176, 136, 255, 0.08) 4px, transparent 4px, transparent 10px),
+      linear-gradient(165deg, rgba(154, 104, 255, 0.24) 0%, rgba(20, 14, 34, 0.96) 74%);
+    border: 0.5px solid rgba(176, 136, 255, 0.45);
+    box-shadow: inset 2.5px 0 0 #B088FF, 0 8px 20px rgba(130, 82, 235, 0.14);
+  }
+  .c-open {
+    background: linear-gradient(165deg, rgba(240, 180, 76, 0.27) 0%, rgba(24, 18, 10, 0.97) 74%);
+    border: 0.5px solid rgba(245, 192, 92, 0.46);
+    box-shadow: inset 0 2.5px 0 #F4BE5A, 0 8px 20px rgba(240, 180, 76, 0.13);
+  }
+  .c-paid {
+    background: linear-gradient(160deg, rgba(224, 42, 74, 0.34) 0%, rgba(24, 10, 15, 0.97) 74%);
+    border: 0.5px solid rgba(255, 77, 109, 0.52);
+    box-shadow: inset 0 2.5px 0 #FF3D5E, 0 8px 20px rgba(224, 42, 74, 0.18);
+  }
+  .c-post {
+    background: linear-gradient(165deg, rgba(48, 118, 245, 0.26) 0%, rgba(12, 18, 32, 0.97) 72%);
+    border: 0.5px solid rgba(92, 155, 255, 0.48);
+    box-shadow: inset 0 2.5px 0 #5C9BFF, 0 8px 20px rgba(48, 118, 245, 0.15);
+  }
+  .c-grp {
+    background: linear-gradient(165deg, rgba(232, 86, 188, 0.28) 0%, rgba(24, 11, 22, 0.97) 74%);
+    border: 0.5px solid rgba(242, 118, 206, 0.52);
+    box-shadow: inset 0 2.5px 0 #F06ECA, 0 8px 20px rgba(224, 72, 180, 0.16);
+  }
+
+  .min-bar {
+    position: absolute; left: 10px; right: 10px; bottom: 5px;
+    height: 1.5px; background: rgba(255,255,255,0.1); border-radius: 99px; overflow: hidden;
+  }
+  .min-bar i { display: block; height: 100%; background: #7AAEFF; border-radius: 99px; }
+
+  .foot {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 9.5px; color: #8A93A8; width: 100%;
+  }
+  .who { display: inline-flex; align-items: center; gap: 4px; color: #DCE2EE; }
+  .fdot { width: 4.5px; height: 4.5px; border-radius: 50%; flex-shrink: 0; }
+  .walkin { color: #9DA5B8; }
+
+  /* Bottom Nav */
+  .nav-wrap {
+    padding: 8px 20px 18px;
+    position: relative;
+    z-index: 2;
+  }
+  .nav {
+    height: 48px;
+    border-radius: 999px;
+    background: rgba(18, 19, 26, 0.92);
+    border: 0.5px solid rgba(255,255,255,0.1);
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    align-items: center;
+    padding: 4px;
+    font-size: 12px;
+    color: #8A92A6;
+    text-align: center;
+  }
+  .nav .on {
+    height: 40px; border-radius: 999px; background: #EDEFF5; color: #0B0C10;
+    font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 5px;
+  }
+  .nav .on i { width: 5px; height: 5px; border-radius: 50%; background: #D82442; }
+
+  /* =========================================================
+     方向 ①：精奢账本 · 瑞士私行左右对位排版
+     核心：单色铂金阶梯 + 左右对齐报表格律 + 0.5px 发丝线 + 细轻 ¥
+     ========================================================= */
+  .d1 .t-brow {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 9px; letter-spacing: 0.03em; color: rgba(212, 220, 236, 0.52);
+  }
+  .d1 .t-head {
+    display: flex; justify-content: space-between; align-items: center; margin-top: 2px;
+  }
+  .d1 .t-id { font-size: 16px; font-weight: 600; color: #FFFFFF; letter-spacing: -0.01em; line-height: 1.1; }
+  .d1 .t-id.dim { color: #A6B0C4; font-weight: 500; }
+  .d1 .t-stamps { display: inline-flex; gap: 3px; }
+  .d1 .stamp {
+    font-size: 8px; line-height: 1; padding: 2px 4px; border-radius: 3px;
+    border: 0.5px solid rgba(229, 235, 247, 0.28);
+    color: rgba(235, 240, 250, 0.86);
+    letter-spacing: 0.02em;
+  }
+  .d1 .stamp.wine {
+    border-color: rgba(244, 198, 114, 0.55);
+    color: #F6D89B;
+    background: rgba(244, 198, 114, 0.08);
+  }
+  .d1 .t-member {
+    font-size: 10px; color: rgba(228, 234, 246, 0.72);
+    margin-top: 2px; font-weight: 400; letter-spacing: 0.01em;
+  }
+  .d1 .body { margin-top: auto; margin-bottom: 8px; }
+  .d1 .amt {
+    display: flex; align-items: baseline; gap: 2px;
+    color: #FFFFFF; line-height: 1;
+  }
+  .d1 .amt .cur { font-size: 11px; font-weight: 400; color: rgba(220, 227, 242, 0.58); }
+  .d1 .amt .val { font-size: 20px; font-weight: 500; letter-spacing: -0.025em; }
+  .d1 .ledger {
+    margin-top: 6px; padding-top: 5px;
+    border-top: 0.5px solid rgba(255, 255, 255, 0.1);
+    display: flex; flex-direction: column; gap: 2.5px;
+  }
+  .d1 .l-row {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 4px;
+    font-size: 9.5px; line-height: 1.2;
+  }
+  .d1 .l-k { color: rgba(186, 196, 218, 0.52); flex-shrink: 0; font-size: 9px; }
+  .d1 .l-v { color: rgba(236, 241, 250, 0.88); text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .d1 .l-v.soft { color: rgba(214, 222, 238, 0.72); }
+  .d1 .l-v.post { color: #B8D4FF; }
+
+  /* =========================================================
+     方向 ②：暗房画报 · 轻字重杂志反差排版
+     核心：22px 轻字重高定数字 + 无厚框极简角标 + 金额下极简 2 行留白
+     ========================================================= */
+  .d2 .t-brow {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 8.5px; letter-spacing: 0.05em; color: rgba(206, 214, 232, 0.46);
+  }
+  .d2 .t-head {
+    display: flex; justify-content: space-between; align-items: baseline; margin-top: 3px;
+  }
+  .d2 .t-id { font-size: 18px; font-weight: 500; color: #FFFFFF; letter-spacing: -0.02em; line-height: 1.05; }
+  .d2 .t-id.dim { color: #9DA6BC; font-weight: 400; }
+  .d2 .t-marks { display: inline-flex; align-items: center; gap: 5px; font-size: 9px; color: rgba(226, 232, 245, 0.72); font-weight: 500; }
+  .d2 .mark-wine { color: #F4CE80; }
+  .d2 .mark-dot { display: inline-flex; align-items: center; gap: 2.5px; }
+  .d2 .mark-dot::before { content: ""; width: 3.5px; height: 3.5px; border-radius: 50%; background: currentColor; }
+  .d2 .t-member {
+    font-size: 10px; color: rgba(235, 240, 250, 0.64);
+    margin-top: 2px; letter-spacing: 0.02em;
+  }
+  .d2 .body { margin-top: auto; margin-bottom: 9px; }
+  .d2 .amt {
+    display: flex; align-items: flex-start; gap: 2px;
+    color: #FFFFFF; line-height: 1;
+  }
+  .d2 .amt .cur { font-size: 10px; font-weight: 400; color: rgba(226, 232, 246, 0.5); margin-top: 3px; }
+  .d2 .amt .val { font-size: 22px; font-weight: 300; letter-spacing: -0.03em; }
+  .d2 .meta-stack { margin-top: 6px; display: flex; flex-direction: column; gap: 3px; }
+  .d2 .m-line {
+    font-size: 9.5px; line-height: 1.25; color: rgba(220, 227, 242, 0.78);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .d2 .m-line .sep { color: rgba(255,255,255,0.22); margin: 0 3px; }
+  .d2 .m-line .muted { color: rgba(188, 198, 220, 0.52); }
+  .d2 .m-line .hi { color: #F5F7FC; font-weight: 500; }
+  .d2 .m-line.sub { font-size: 9px; color: rgba(196, 206, 226, 0.58); }
+
+  /* =========================================================
+     方向 ③：黑曜铭牌 · 微光指示点 + 暗线分舱排版
+     核心：金额下统一铂金银字 + 3px 极细色点标性质 + 底部暗线托底
+     ========================================================= */
+  .d3 .t-brow {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 9px; color: rgba(206, 214, 232, 0.54);
+  }
+  .d3 .t-head {
+    display: flex; justify-content: space-between; align-items: center; margin-top: 2px;
+  }
+  .d3 .t-id { font-size: 16.5px; font-weight: 600; color: #FFFFFF; letter-spacing: 0.01em; line-height: 1.1; }
+  .d3 .t-id.dim { color: #A6B0C4; font-weight: 500; }
+  .d3 .t-pills { display: inline-flex; gap: 3px; }
+  .d3 .pill {
+    font-size: 8px; line-height: 1; padding: 2px 4.5px; border-radius: 99px;
+    background: rgba(255,255,255,0.1); color: #E8EDF8;
+  }
+  .d3 .pill.wine {
+    background: rgba(244, 190, 90, 0.16); color: #F8D58C;
+    border: 0.5px solid rgba(244, 190, 90, 0.36);
+  }
+  .d3 .t-member {
+    font-size: 9.5px; color: rgba(226, 232, 246, 0.68);
+    margin-top: 2px;
+  }
+  .d3 .body { margin-top: auto; margin-bottom: 7px; }
+  .d3 .amt {
+    display: flex; align-items: baseline; gap: 2px;
+    color: #FFFFFF; line-height: 1;
+  }
+  .d3 .amt .cur { font-size: 11px; font-weight: 500; color: rgba(220, 227, 242, 0.62); }
+  .d3 .amt .val { font-size: 19.5px; font-weight: 600; letter-spacing: -0.02em; }
+  .d3 .plaque-rows {
+    margin-top: 5px;
+    display: flex; flex-direction: column; gap: 2px;
+  }
+  .d3 .p-row {
+    display: flex; align-items: center; gap: 4.5px;
+    font-size: 9.5px; line-height: 1.25; color: #DDE3F0;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .d3 .p-bar { width: 2px; height: 8px; border-radius: 2px; flex-shrink: 0; }
+  .d3 .pb-topup { background: #F0B44C; }
+  .d3 .pb-gift { background: #CFD6E6; }
+  .d3 .pb-post { background: #5C9BFF; }
+  .d3 .p-lbl { color: rgba(186, 196, 218, 0.58); font-size: 8.5px; flex-shrink: 0; }
+  .d3 .p-val { color: #EEF2FA; overflow: hidden; text-overflow: ellipsis; }
+  .d3 .foot-dock {
+    padding-top: 5px;
+    border-top: 0.5px solid rgba(255,255,255,0.08);
+  }
+
+  /* Reservation & Empty typography harmony */
+  .res-name { font-size: 14.5px; font-weight: 500; color: #F4F6FA; letter-spacing: 0.01em; }
+  .res-sub { font-size: 9.5px; color: rgba(214, 194, 255, 0.78); margin-top: 3px; }
+  .empty-min { font-size: 9.5px; color: rgba(184, 194, 216, 0.56); }
+</style>
+</head>
+<body>
+  <header class="page-head">
+    <div>
+      <h1>1Kb 桌台卡片 · <span>3 版高定文字排版</span> 并排挑选</h1>
+      <p>相同信息字段、相同 6 态暗玻色卡（零绿色）· 重点对比字重阶梯、对齐格律、色彩克制度与留白高级感 · 选定一版再落进真源码</p>
+    </div>
+    <div class="head-badge">iPhone 15 Pro · 393×852 真机等比</div>
+  </header>
+
+  <main class="board" id="board"></main>
+
+  <script>
+    const TABLES = [
+      { id: 'A1', state: 'post', time: '21:35', dur: '1h43m', wine: '存', tags: [], member: '林先生', amt: '1,280', topup: '5,000', gift: '桂花尼格', post: '1,280', staff: '阿杰', guests: '3人', minPct: 100 },
+      { id: 'A2', state: 'open', time: '23:02', dur: '16分', wine: '取', tags: [], member: '陈小姐', amt: '0', topup: '', gift: '', post: '', staff: '自来客', walkin: true, guests: '2人', minPct: 0 },
+      { id: 'A3', state: 'grp',  time: '22:05', dur: '1h13m', wine: '', tags: [], member: '', amt: '128', topup: '', gift: '精酿试饮', post: '', staff: '林夕', guests: '2人', minPct: 0 },
+      { id: 'A4', state: 'res',  time: '23:30', dur: '', wine: '', tags: [], member: '周总', deposit: '定金 ¥200', staff: '预订', guests: '4人' },
+      { id: 'B1', state: 'open', time: '23:12', dur: '6分', wine: '', tags: [], member: '', amt: '0', topup: '', gift: '', post: '', staff: '自来客', walkin: true, guests: '2人', minPct: 0 },
+      { id: 'B2', state: 'post', time: '21:50', dur: '1h28m', wine: '', tags: ['团'], member: '尾号 8842', amt: '488', topup: '', gift: '', post: '360·现', staff: '小陈', guests: '4人', minPct: 0 },
+      { id: 'T1', state: 'paid', time: '22:18', dur: '1h', wine: '', tags: ['搭2', '团'], member: '王总', amt: '396', topup: '2,000', gift: '', post: '', staff: '小陈', guests: '3人', minPct: 0 },
+      { id: 'V1', state: 'empty', seats: '8座', minText: '低消 ¥2,000' },
+      { id: 'T2', state: 'empty', seats: '4座', minText: '' }
+    ];
+
+    const DOT_COLOR = { open: '#F0B44C', grp: '#F06ECA', paid: '#FF4D6D', post: '#5C9BFF', res: '#B088FF' };
+
+    function renderCardD1(t) {
+      if (t.state === 'empty') {
+        return `<div class="card c-empty">
+          <div class="t-head"><span class="t-id dim num">${t.id}</span><span class="t-brow num">${t.seats}</span></div>
+          <div class="body">${t.minText ? `<div class="empty-min num">${t.minText}</div>` : ''}</div>
+          <div class="foot"><span>空台</span></div>
+        </div>`;
+      }
+      if (t.state === 'res') {
+        return `<div class="card c-res">
+          <div class="t-head"><span class="t-id num">${t.id}</span><span class="num" style="font-size:9.5px;color:#D7C2FF;">${t.time}</span></div>
+          <div class="body"><div class="res-name">${t.member}</div><div class="res-sub num">${t.deposit}</div></div>
+          <div class="foot"><span class="who"><i class="fdot" style="background:#B088FF"></i>预订</span><span class="num">${t.guests}</span></div>
+        </div>`;
+      }
+      const stamps = [
+        t.wine ? `<span class="stamp wine">${t.wine}</span>` : '',
+        ...t.tags.map(x => `<span class="stamp">${x}</span>`)
+      ].join('');
+      const rows = [
+        t.topup ? `<div class="l-row"><span class="l-k">充</span><span class="l-v num">${t.topup}</span></div>` : '',
+        t.gift  ? `<div class="l-row"><span class="l-k">赠</span><span class="l-v soft">${t.gift}</span></div>` : '',
+        t.post  ? `<div class="l-row"><span class="l-k">后结</span><span class="l-v post num">${t.post}</span></div>` : ''
+      ].filter(Boolean).join('');
+      return `<div class="card c-${t.state}">
+        <div>
+          <div class="t-brow num"><span>${t.time}</span><span>${t.dur}</span></div>
+          <div class="t-head"><span class="t-id num">${t.id}</span>${stamps ? `<span class="t-stamps">${stamps}</span>` : ''}</div>
+          ${t.member ? `<div class="t-member">${t.member}</div>` : ''}
+        </div>
+        <div class="body">
+          <div class="amt num"><span class="cur">¥</span><span class="val">${t.amt}</span></div>
+          ${rows ? `<div class="ledger">${rows}</div>` : ''}
+        </div>
+        <div class="foot">
+          <span class="who ${t.walkin ? 'walkin' : ''}"><i class="fdot" style="background:${DOT_COLOR[t.state]}"></i>${t.staff}</span>
+          <span class="num">${t.guests}</span>
+        </div>
+        ${t.minPct ? `<div class="min-bar"><i style="width:${t.minPct}%"></i></div>` : ''}
+      </div>`;
+    }
+
+    function renderCardD2(t) {
+      if (t.state === 'empty') {
+        return `<div class="card c-empty">
+          <div class="t-head"><span class="t-id dim num">${t.id}</span><span class="t-brow num">${t.seats}</span></div>
+          <div class="body">${t.minText ? `<div class="empty-min num">${t.minText}</div>` : ''}</div>
+          <div class="foot"><span>空台</span></div>
+        </div>`;
+      }
+      if (t.state === 'res') {
+        return `<div class="card c-res">
+          <div class="t-head"><span class="t-id num">${t.id}</span><span class="num" style="font-size:9.5px;color:#D7C2FF;">${t.time}</span></div>
+          <div class="body"><div class="res-name">${t.member}</div><div class="res-sub num">${t.deposit}</div></div>
+          <div class="foot"><span class="who"><i class="fdot" style="background:#B088FF"></i>预订</span><span class="num">${t.guests}</span></div>
+        </div>`;
+      }
+      const marks = [
+        t.wine ? `<span class="mark-dot mark-wine">${t.wine}</span>` : '',
+        ...t.tags.map(x => `<span>${x}</span>`)
+      ].join('');
+      const numParts = [
+        t.topup ? `<span class="muted">充</span><span class="hi num">${t.topup}</span>` : '',
+        t.post  ? `<span class="muted">欠</span><span class="num" style="color:#A6C8FF;">${t.post}</span>` : ''
+      ].filter(Boolean).join('<span class="sep">/</span>');
+      return `<div class="card c-${t.state}">
+        <div>
+          <div class="t-brow num"><span>${t.time}</span><span>${t.dur}</span></div>
+          <div class="t-head"><span class="t-id num">${t.id}</span>${marks ? `<span class="t-marks">${marks}</span>` : ''}</div>
+          ${t.member ? `<div class="t-member">${t.member}</div>` : ''}
+        </div>
+        <div class="body">
+          <div class="amt num"><span class="cur">¥</span><span class="val">${t.amt}</span></div>
+          ${(numParts || t.gift) ? `<div class="meta-stack">
+            ${numParts ? `<div class="m-line">${numParts}</div>` : ''}
+            ${t.gift ? `<div class="m-line sub">赠 · ${t.gift}</div>` : ''}
+          </div>` : ''}
+        </div>
+        <div class="foot">
+          <span class="who ${t.walkin ? 'walkin' : ''}"><i class="fdot" style="background:${DOT_COLOR[t.state]}"></i>${t.staff}</span>
+          <span class="num">${t.guests}</span>
+        </div>
+        ${t.minPct ? `<div class="min-bar"><i style="width:${t.minPct}%"></i></div>` : ''}
+      </div>`;
+    }
+
+    function renderCardD3(t) {
+      if (t.state === 'empty') {
+        return `<div class="card c-empty">
+          <div class="t-head"><span class="t-id dim num">${t.id}</span><span class="t-brow num">${t.seats}</span></div>
+          <div class="body">${t.minText ? `<div class="empty-min num">${t.minText}</div>` : ''}</div>
+          <div class="foot foot-dock"><span>空台</span></div>
+        </div>`;
+      }
+      if (t.state === 'res') {
+        return `<div class="card c-res">
+          <div class="t-head"><span class="t-id num">${t.id}</span><span class="num" style="font-size:9.5px;color:#D7C2FF;">${t.time}</span></div>
+          <div class="body"><div class="res-name">${t.member}</div><div class="res-sub num">${t.deposit}</div></div>
+          <div class="foot foot-dock"><span class="who"><i class="fdot" style="background:#B088FF"></i>预订</span><span class="num">${t.guests}</span></div>
+        </div>`;
+      }
+      const pills = [
+        t.wine ? `<span class="pill wine">${t.wine}</span>` : '',
+        ...t.tags.map(x => `<span class="pill">${x}</span>`)
+      ].join('');
+      const rows = [
+        t.topup ? `<div class="p-row"><i class="p-bar pb-topup"></i><span class="p-lbl">充</span><span class="p-val num">${t.topup}</span></div>` : '',
+        t.gift  ? `<div class="p-row"><i class="p-bar pb-gift"></i><span class="p-lbl">赠</span><span class="p-val">${t.gift}</span></div>` : '',
+        t.post  ? `<div class="p-row"><i class="p-bar pb-post"></i><span class="p-lbl">后结</span><span class="p-val num">${t.post}</span></div>` : ''
+      ].filter(Boolean).join('');
+      return `<div class="card c-${t.state}">
+        <div>
+          <div class="t-brow num"><span>${t.time}</span><span>${t.dur}</span></div>
+          <div class="t-head"><span class="t-id num">${t.id}</span>${pills ? `<span class="t-pills">${pills}</span>` : ''}</div>
+          ${t.member ? `<div class="t-member">${t.member}</div>` : ''}
+        </div>
+        <div class="body">
+          <div class="amt num"><span class="cur">¥</span><span class="val">${t.amt}</span></div>
+          ${rows ? `<div class="plaque-rows">${rows}</div>` : ''}
+        </div>
+        <div class="foot foot-dock">
+          <span class="who ${t.walkin ? 'walkin' : ''}"><i class="fdot" style="background:${DOT_COLOR[t.state]}"></i>${t.staff}</span>
+          <span class="num">${t.guests}</span>
+        </div>
+        ${t.minPct ? `<div class="min-bar"><i style="width:${t.minPct}%"></i></div>` : ''}
+      </div>`;
+    }
+
+    const DIRS = [
+      {
+        cls: 'd1',
+        tag: '推荐 · 方向 ①',
+        tagAlt: false,
+        title: '精奢账本 · 瑞士私行左右对位',
+        desc: '去掉五颜六色杂音：细轻 ¥ + 大数字下方一根 0.5px 银发丝线；充 / 赠 / 后结严格左微标、右齐等宽数字，像高奢腕表与黑卡账单一样克制工整。',
+        render: renderCardD1
+      },
+      {
+        cls: 'd2',
+        tag: '方向 ②',
+        tagAlt: true,
+        title: '暗房画报 · 22px 轻字重高定留白',
+        desc: '最大呼吸感：22px Light 轻字重数字 + 上标小 ¥；右上角去掉灰底框改用极简无框微点；充值与后结并作一行轻斜杠，留白最奢华。',
+        render: renderCardD2
+      },
+      {
+        cls: 'd3',
+        tag: '方向 ③',
+        tagAlt: true,
+        title: '黑曜铭牌 · 2px 竖色针 + 底线分舱',
+        desc: '秩序感最强：金额下方所有文字统一高贵拉丝铂金银，仅靠左侧 2px 极细色针区分（金=充 / 银=赠 / 蓝=后结）；底部加 0.5px 暗线稳稳托住归属栏。',
+        render: renderCardD3
+      }
+    ];
+
+    document.getElementById('board').innerHTML = DIRS.map(d => `
+      <section class="col-wrap">
+        <div class="col-meta">
+          <div class="col-meta-top">
+            <span class="col-tag ${d.tagAlt ? 'alt' : ''}">${d.tag}</span>
+            <span class="num" style="font-size:10.5px;color:#6E768A;">393×852</span>
+          </div>
+          <div class="col-title">${d.title}</div>
+          <div class="col-desc">${d.desc}</div>
+        </div>
+        <div class="phone ${d.cls}">
+          <div class="ios-status num">
+            <span>23:18</span>
+            <div class="island"></div>
+            <span style="font-size:11px;">5G ▮</span>
+          </div>
+          <div class="area-row">
+            <div class="areas"><span class="on">全部</span><span>大厅</span><span>吧台</span><span>露台</span><span>包厢</span></div>
+            <div class="capsule"><span>•••</span><span class="cap-sep"></span><span class="cap-eye"></span></div>
+          </div>
+          <div class="status-bar num">
+            <span class="st-item on">全部 9</span>
+            <span class="st-item"><i class="dot d-empty"></i>空台 <b style="color:#B8C0D2;font-weight:500;">2</b></span>
+            <span class="st-item"><i class="dot d-res"></i>预订 <b style="color:#D7C2FF;font-weight:500;">1</b></span>
+            <span class="st-item"><i class="dot d-open"></i>开台 <b style="color:#F9CF7E;font-weight:500;">2</b></span>
+            <span class="st-item"><i class="dot d-paid"></i>消费 <b style="color:#FF7892;font-weight:500;">1</b></span>
+            <span class="st-item"><i class="dot d-post"></i>后结 <b style="color:#90BCFF;font-weight:500;">2</b></span>
+            <span class="st-item"><i class="dot d-grp"></i>团购 <b style="color:#F5A6DF;font-weight:500;">1</b></span>
+          </div>
+          <div class="cash-bar num">
+            <span>● 吧台待收现金 · B2 呼叫收银</span>
+            <b>¥360 去入箱 ›</b>
+          </div>
+          <div class="grid">
+            ${TABLES.map(d.render).join('')}
+          </div>
+          <div class="nav-wrap">
+            <div class="nav">
+              <span>看板</span>
+              <span class="on"><i></i>桌台</span>
+              <span>订单</span>
+              <span>更多</span>
+            </div>
+          </div>
+        </div>
+      </section>
+    `).join('');
+  </script>
+</body>
+</html>

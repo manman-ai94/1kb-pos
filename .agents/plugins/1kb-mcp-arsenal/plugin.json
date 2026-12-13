@@ -1,0 +1,6 @@
+{
+  "name": "1kb-mcp-arsenal",
+  "version": "1.0.0",
+  "description": "1Kb POS Ultra MCP toolkit (Context7 live docs + Playwright headless browser, zero Docker).",
+  "author": "1Kb POS Team"
+}

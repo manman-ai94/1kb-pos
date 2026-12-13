@@ -1545,6 +1545,169 @@
     background: rgba(247, 181, 134, 0.14); color: #F7B586;
   }
 
+
+  /* ===== v0.6.11 Opening Must-Haves, Member Security & 2-Tap Guard ===== */
+  .k63-sheet-box {
+    background: #101016;
+    border-top: 0.5px solid rgba(255, 255, 255, 0.12);
+    border-top-left-radius: 28px;
+    border-top-right-radius: 28px;
+    max-height: 86%;
+    overflow-y: auto;
+  }
+  .k63-modal-backdrop {
+    background: rgba(0, 0, 0, 0.82);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+  }
+  .k63-co-wine {
+    background: linear-gradient(145deg, rgba(196, 37, 61, 0.15) 0%, rgba(16, 16, 22, 0.96) 68%);
+    border: 0.5px solid rgba(196, 37, 61, 0.36);
+    border-radius: 16px;
+    padding: 12px 13px;
+  }
+  .k63-co-deal {
+    background: rgba(6, 6, 10, 0.72);
+    border: 0.5px solid rgba(255, 255, 255, 0.08);
+    border-radius: 14px;
+    padding: 10px 11px;
+  }
+  .k63-co-in {
+    background: #08080C;
+    border: 0.5px solid rgba(255, 255, 255, 0.12);
+    border-radius: 10px;
+    color: #F3F4F8;
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+  .k63-co-in-lg {
+    background: #08080C;
+    border: 0.5px solid rgba(255, 255, 255, 0.12);
+    border-radius: 12px;
+    color: #F3F4F8;
+    padding: 10px 13px;
+    font-size: 14px;
+  }
+  .k63-co-pill {
+    padding: 5px 10px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    line-height: 1.25;
+    text-align: center;
+  }
+  .k63-co-busy {
+    opacity: 0.52;
+    pointer-events: none;
+  }
+  .k63-tap-armed {
+    background: linear-gradient(135deg, #D92643 0%, #8C1327 100%);
+    color: #FFFFFF;
+    border: 0.5px solid rgba(255, 164, 180, 0.58);
+    box-shadow: 0 6px 18px rgba(196, 37, 61, 0.36);
+    font-weight: 600;
+  }
+  .k63-danger-soft {
+    background: rgba(196, 37, 61, 0.15);
+    color: #E5687D;
+    border: 0.5px solid rgba(196, 37, 61, 0.36);
+  }
+  .k63-draft-pill {
+    background: rgba(255, 255, 255, 0.055);
+    border: 0.5px solid rgba(255, 255, 255, 0.11);
+    border-radius: 14px;
+    padding: 6px 12px;
+  }
+  .k63-pkg-grp {
+    background: rgba(255, 255, 255, 0.028);
+    border: 0.5px solid rgba(255, 255, 255, 0.08);
+    border-radius: 16px;
+    padding: 12px;
+  }
+  .k63-mb-box {
+    background: #08080C;
+    border: 0.5px solid rgba(255, 255, 255, 0.09);
+    border-radius: 14px;
+    padding: 10px 12px;
+  }
+  .k63-mb-tx-scroll {
+    background: #08080C;
+    border: 0.5px solid rgba(255, 255, 255, 0.08);
+    border-radius: 12px;
+    padding: 4px 12px;
+    max-height: 138px;
+    overflow-y: auto;
+  }
+  .k63-mb-frozen {
+    background: rgba(196, 37, 61, 0.22);
+    color: #FF8DA3;
+    border: 0.5px solid rgba(196, 37, 61, 0.44);
+    border-radius: 6px;
+    padding: 1px 6px;
+    font-size: 9.5px;
+  }
+  .k63-tag-pill {
+    background: rgba(255, 255, 255, 0.08);
+    color: #CFD6E6;
+    border-radius: 5px;
+    padding: 1px 6px;
+    font-size: 9.5px;
+  }
+  .k63-txt-muted { color: #8E93A4; }
+  .k63-txt-dim { color: #6A6E80; }
+  .k63-txt-silver { color: #CFD6E6; }
+  .k63-txt-bright { color: #F3F4F8; }
+  .k63-txt-danger { color: #E5687D; }
+  .k63-fs-10 { font-size: 10px; }
+  .k63-fs-11 { font-size: 11px; }
+  .k63-bdr-b { border-bottom: 0.5px solid rgba(255, 255, 255, 0.06); }
+  .k63-bdr-t { border-top: 0.5px solid rgba(255, 255, 255, 0.07); }
+  .k63-mt-3 { margin-top: 12px; }
+  .k63-mt-6 { margin-top: 24px; }
+  .k63-inv-ok-box {
+    background: rgba(156, 231, 184, 0.08);
+    border: 0.5px solid rgba(156, 231, 184, 0.3);
+  }
+  .k63-pay-grid4 {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .k63-grid-5 {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .k63-co-in-sm {
+    background: #08080C;
+    border: 0.5px solid rgba(255, 255, 255, 0.12);
+    border-radius: 999px;
+    color: #F3F4F8;
+    padding: 5px 8px;
+    font-size: 10.5px;
+    width: 68px;
+    text-align: center;
+  }
+  .k63-cat-rail {
+    width: 78px;
+    background: #0A0A0E;
+    border-right: 0.5px solid rgba(255, 255, 255, 0.06);
+  }
+  .k63-cat-item {
+    padding: 12px 4px;
+    font-size: 12px;
+    color: #6A6E80;
+    text-align: center;
+  }
+  .k63-cat-item-on {
+    padding: 12px 4px;
+    font-size: 12px;
+    color: #F3F4F8;
+    font-weight: 600;
+    background: rgba(255, 255, 255, 0.06);
+    border-right: 2px solid #C4253D;
+    text-align: center;
+  }
+
 </style>
 </head>
 <body class="flex flex-col items-center justify-start px-3 py-3 md:py-4" style="overscroll-behavior: none auto;">
@@ -1578,6 +1741,14 @@
       <div class="flex items-center bg-[#101015] p-0.5 rounded-full border border-white/[0.09]" title="直达招客页与全屏客人邀请函">
         <button onclick="openRecruitScreen()" class="px-2.5 py-1 rounded-full text-[11px] text-[#CFD6E6] hover:text-white transition-all">招客页</button>
         <button onclick="openGuestInviteScreen('rc1',false)" class="px-2.5 py-1 rounded-full text-[11px] text-[#CFD6E6] hover:text-white transition-all">邀请页</button>
+      </div>
+      <div class="flex items-center bg-[#101015] p-0.5 rounded-full border border-[#C4253D]/45" title="0.6.11 新界面评审一键直达">
+        <span class="text-[10px] text-[#FF8DA3] pl-2 pr-1 font-medium">0.6.11</span>
+        <button onclick="jumpV611Demo('checkout')" class="px-2 py-1 rounded-full text-[10.5px] text-[#E5E8F0] hover:bg-white/10 transition-all">结账改价/券/存酒</button>
+        <button onclick="jumpV611Demo('pkg')" class="px-2 py-1 rounded-full text-[10.5px] text-[#CFD6E6] hover:bg-white/10 transition-all">套餐挑酒</button>
+        <button onclick="jumpV611Demo('draft')" class="px-2 py-1 rounded-full text-[10.5px] text-[#CFD6E6] hover:bg-white/10 transition-all">点单草稿</button>
+        <button onclick="jumpV611Demo('member_boss')" class="px-2 py-1 rounded-full text-[10.5px] text-[#CFD6E6] hover:bg-white/10 transition-all">会员退卡/核验</button>
+        <button onclick="jumpV611Demo('twotap')" class="px-2 py-1 rounded-full text-[10.5px] text-[#CFD6E6] hover:bg-white/10 transition-all">两步防误触</button>
       </div>
       <div id="login-logo-ctrl" class="flex items-center bg-[#101015] p-0.5 rounded-full border border-[#C4253D]/35" title="切换登录动效与 3 款 3D 矢量 1Kb Logo">
         <button onclick="selectLoginMotion('v1')" data-motion="v1" class="motion-btn px-2 py-1 rounded-full text-[10.5px] text-[#8E93A4] hover:text-[#F3F4F8] transition-all">V1·单光束</button>
@@ -3991,7 +4162,7 @@ function renderBossDashboard() {
             <div class="k63-hero-kicker"><span>${d.label}营业额</span><span class="text-[#63697B]">›</span></div>
             <div class="k63-hero-fig font-mono-num" id="v63HeroRev"><span class="k63-hero-yen">¥</span>${gross.toLocaleString('en-US')}</div>
           </button>
-          <button class="k63-topup-btn" onclick="showToast('${d.label}会员充值 +${fmt(d.cardTopup || 0)}（预收现金流，计入卡池）')">
+          <button class="k63-topup-btn" onclick="openMemberSheet('manage', 0, '')">
             <div class="k63-topup-kicker"><span>${d.label}充值</span><span class="text-[#63697B]">›</span></div>
             <div class="k63-topup-val font-mono-num">+${fmt(d.cardTopup || 0)}</div>
           </button>
@@ -4874,16 +5045,16 @@ function renderGuestInviteScreen() {
         <div class="k63-inv-whisper">${whisper}</div>
 
         ${isRequested ? `
-          <div class="mt-6 p-4 rounded-2xl bg-[#9CE7B8]/[0.08] border border-[#9CE7B8]/30 text-center space-y-1">
+          <div class="k63-mt-6 p-4 rounded-2xl k63-inv-ok-box text-center space-y-1">
             <div class="text-[14px] font-semibold text-[#B9F4CE]">${g.status === 'booked' ? `已帮你留好 ${g.bookedTable}` : `已收到，${sender}马上帮你安排`}</div>
             <div class="text-[11.5px] text-[#9EB8AA]">${g.status === 'booked' ? `今晚 ${g.reqTime} · ${g.reqGuests}人` : `${g.reqTime} · ${g.reqGuests}人 · 安排好微信通知你`}</div>
           </div>
         ` : `
-          <button onclick="openGuestSeatRequestSheet('${g.id}')" class="w-full py-3.5 rounded-full btn-vapor text-[14px] font-medium mt-6">我想今晚去，帮我留位</button>
+          <button onclick="openGuestSeatRequestSheet('${g.id}')" class="w-full py-3.5 rounded-full btn-vapor text-[14px] font-medium k63-mt-6">我想今晚去，帮我留位</button>
         `}
 
         ${guestReqSheetUi.showLater ? `
-          <div class="flex gap-2 mt-3 fade-in">
+          <div class="flex gap-2 k63-mt-3 fade-in">
             <button onclick="guestReqSheetUi.laterDay='周五';guestReqSheetUi.showLater=false;renderApp();showToast('已记下周五再约')" class="k63-inv-pill">约周五</button>
             <button onclick="guestReqSheetUi.laterDay='周六';guestReqSheetUi.showLater=false;renderApp();showToast('已记下周六再约')" class="k63-inv-pill">约周六</button>
           </div>
@@ -6006,8 +6177,9 @@ function renderMoreView() {
         </div>
       </div>
 
+      ${state.role === 'boss' ? `
       <div class="space-y-2">
-        <div class="text-[10px] text-[#6A6E80] px-1">当班</div>
+        <div class="text-[10px] text-[#6A6E80] px-1">当班（仅收银 / 店主可见）</div>
         <button onclick="openShiftCloseModal()" class="w-full p-3.5 rounded-2xl card-metal flex items-center justify-between text-xs">
           <span>交班盲盘对账</span>
           <span class="text-[#8E93A4]">${state.shift.closed ? '待老板验收 ›' : '去交班 ›'}</span>
@@ -6016,7 +6188,7 @@ function renderMoreView() {
           <span>记一笔零散现金支出</span>
           <span class="text-[#8E93A4] font-mono-num">本班现金 ${fmt(shiftCashExp)} ›</span>
         </button>
-      </div>
+      </div>` : ''}
 
       ${state.role === 'boss' ? `
       <div class="space-y-2">
@@ -6083,6 +6255,11 @@ function renderMoreView() {
 
       <div class="space-y-2">
         <div class="text-[10px] text-[#6A6E80] px-1">客人与酒柜</div>
+        ${state.role === 'boss' ? `
+        <button onclick="openMemberSheet('manage', 0, '')" class="w-full p-3.5 rounded-2xl card-metal flex items-center justify-between text-xs">
+          <span>会员储值（查卡 / 充卡 / 店主退卡）</span>
+          <span class="text-[#CFD6E6] font-mono-num">${(state.members || []).filter(m => !m.refunded).length} 张在用 ›</span>
+        </button>` : ''}
         <button onclick="state.subScreen='lockers';renderApp()" class="w-full p-3.5 rounded-2xl card-metal flex items-center justify-between text-xs">
           <span>数字酒柜（存取酒）</span>
           <span class="text-[#CFD6E6] font-mono-num">在存 ${occupiedLockers} 瓶 ›</span>
@@ -8029,6 +8206,1329 @@ function commitCrossTableGift() {
     </div>`);
 }
 
+// ==================== 11. v0.6.11 Opening Must-Haves, Member Security & 2-Tap Guard ====================
+let _v63TapKey = '';
+let _v63TapTimer = null;
+
+function v63IsArmed(key) {
+  return _v63TapKey === key;
+}
+
+function v63ClearArm() {
+  _v63TapKey = '';
+  if (_v63TapTimer) { clearTimeout(_v63TapTimer); _v63TapTimer = null; }
+}
+
+function v63TapGuard(key, redrawFn, runFn) {
+  if (_v63TapKey === key) {
+    v63ClearArm();
+    runFn();
+    return;
+  }
+  _v63TapKey = key;
+  if (_v63TapTimer) clearTimeout(_v63TapTimer);
+  _v63TapTimer = setTimeout(() => {
+    if (_v63TapKey === key) {
+      _v63TapKey = '';
+      if (typeof redrawFn === 'function') redrawFn();
+    }
+  }, 3200);
+  if (typeof redrawFn === 'function') redrawFn();
+}
+
+function initV611State() {
+  if (state._v611Ready) return;
+  state._v611Ready = true;
+
+  // 1) 会员卡演示库（两张同尾号 8842 演示脱敏与核验；一张已冻结卡 5910）
+  state.members = [
+    {
+      id: 'm1', name: '林先生', phone: '13900008842', principal: 380, gift: 70, balance: 450, totalTopup: 1000, frozen: false, refunded: false,
+      txns: [
+        { id: 'tx1', at: '今日 21:15', principal: 500, gift: 80, method: '微信', staff: '阿杰', table: 'A1', undo: false, undone: false },
+        { id: 'tx0', at: '12-08 22:10', principal: 500, gift: 50, method: '支付宝', staff: '林夕', table: 'V1', undo: false, undone: false }
+      ]
+    },
+    {
+      id: 'm2', name: '周女士', phone: '13811228842', principal: 1200, gift: 200, balance: 1400, totalTopup: 2000, frozen: false, refunded: false,
+      txns: [
+        { id: 'tx2', at: '12-10 22:30', principal: 2000, gift: 300, method: '微信', staff: '阿杰', table: 'V1', undo: false, undone: false }
+      ]
+    },
+    {
+      id: 'm3', name: '郑先生', phone: '13600995910', principal: 260, gift: 40, balance: 300, totalTopup: 1000, frozen: true, refunded: false,
+      txns: []
+    }
+  ];
+
+  // 2) 给 A1 桌预挂一瓶“开台顺手取出在饮”的存酒，直接演示离桌余量确认闭环
+  const lk = state.lockers.find(x => x.occupied && !x.inUseTable);
+  if (lk) {
+    lk.inUseTable = 'A1';
+    lk.origRemain = lk.remain || 6;
+  }
+
+  // 3) 丰富团购分类的任选套餐（点单时弹挑酒面板，不再锁死第一款）
+  state.menu.forEach(m => {
+    if (m.cat === '团购' || m.isGroupPkg) {
+      m.isGroupPkg = true;
+      m.choiceGroups = [
+        { title: '招牌特调（4 选 2）', pick: 2, options: ['烟熏尼格罗尼', '紫苏金汤力', '桂花乌龙酸', '薄荷莫吉托'] },
+        { title: '佐酒小食（3 选 1）', pick: 1, options: ['黑松露薯条', '盐烤混合坚果', '炭烤火腿拼盘'] }
+      ];
+    }
+  });
+  if (!state.menu.some(m => m.id === 'pkg_duo611')) {
+    state.menu.push({
+      id: 'pkg_duo611', cat: '团购', name: '双人微醺任选套餐', price: 168, comm: '¥10', desc: '美团/抖音通用 · 特调 4 选 2 + 小食 3 选 1',
+      specs: ['标准套餐'], soldOut: false, isGroupPkg: true,
+      choiceGroups: [
+        { title: '招牌特调（4 选 2）', pick: 2, options: ['烟熏尼格罗尼', '紫苏金汤力', '桂花乌龙酸', '薄荷莫吉托'] },
+        { title: '佐酒小食（3 选 1）', pick: 1, options: ['黑松露薯条', '盐烤混合坚果', '炭烤火腿拼盘'] }
+      ]
+    });
+  }
+}
+
+// 手机号脱敏：店主看完整 11 位；非店主只看前 3 + **** + 后 4 位
+function maskMemberPhone(phone) {
+  if (!phone) return '';
+  if (state.role === 'boss') return phone;
+  return phone.slice(0, 3) + '****' + phone.slice(-4);
+}
+
+// ---------- A. 点单页：可滚分类 + 移走易误触沽清 + 团购任选挑酒 + 底栏草稿抽屉 ----------
+renderOrderingView = function () {
+  initV611State();
+  const t = state.tables.find(x => x.id === state.activeTableId) || state.tables[0];
+  const cats = ['特调', '整瓶', '小食', '团购'];
+  const items = state.menu.filter(m => m.cat === state.orderMenuCat);
+  const draftTotal = state.orderDraft.reduce((s, d) => s + d.price * d.qty, 0);
+  const draftCount = state.orderDraft.reduce((s, d) => s + d.qty, 0);
+
+  return `
+    <div class="flex-1 flex flex-col overflow-hidden fade-in">
+      <div class="px-5 pt-1 pb-2.5 pr-28 flex items-center gap-2 k63-bdr-b">
+        <button onclick="state.subScreen=null;renderApp();openTableDetail('${t.id}')" class="w-8 h-8 rounded-full btn-dark text-xs shrink-0">‹</button>
+        <div class="min-w-0">
+          <div class="text-sm font-semibold truncate">${t.id} 点单</div>
+          <div class="k63-fs-10 k63-txt-muted truncate">${t.subBills[state.activeSubBillIdx]?.label || '主单'} · 点酒名选规格/沽清，点 + 快加</div>
+        </div>
+      </div>
+
+      <div class="flex-1 flex overflow-hidden">
+        <div class="k63-cat-rail overflow-y-auto no-scrollbar py-2 flex flex-col gap-1 shrink-0">
+          ${cats.map(c => `<button onclick="state.orderMenuCat='${c}';renderApp()" class="${state.orderMenuCat===c ? 'k63-cat-item-on' : 'k63-cat-item'}">${c}</button>`).join('')}
+        </div>
+        <div class="flex-1 overflow-y-auto no-scrollbar p-3.5 space-y-2.5 pb-6">
+          ${items.map(m => {
+            const hasChoice = !!(m.choiceGroups && m.choiceGroups.length);
+            return `
+            <div class="p-3 rounded-2xl card-metal flex items-center justify-between gap-2 ${m.soldOut ? 'opacity-45' : ''}">
+              <div onclick="${m.soldOut ? `toggleSoldOut('${m.id}')` : (hasChoice ? `openGroupPkgChoiceModal('${m.id}')` : `openOrderSpecModal('${m.id}')`)}" class="min-w-0 flex-1 cursor-pointer">
+                <div class="flex items-center gap-1.5">
+                  <span class="font-serif-bar text-sm k63-txt-bright truncate">${m.name}</span>
+                  ${m.isGroupPkg ? '<span class="k63-tag-pill shrink-0">团购任选</span>' : ''}
+                </div>
+                <div class="k63-fs-10 k63-txt-muted mt-0.5 font-mono-num">${fmt(m.price)}${m.comm ? ' · 提成 ' + m.comm : ''}${hasChoice ? ' · 需挑酒' : ''}</div>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                ${m.soldOut
+                  ? `<button onclick="toggleSoldOut('${m.id}')" class="k63-co-pill k63-danger-soft">已沽清 · 恢复</button>`
+                  : hasChoice
+                    ? `<button onclick="openGroupPkgChoiceModal('${m.id}')" class="k63-co-pill btn-silver">挑酒</button>`
+                    : `<button onclick="quickAddDraft('${m.id}')" class="w-8 h-8 rounded-full btn-silver text-base leading-none">+</button>`}
+              </div>
+            </div>`;
+          }).join('')}
+        </div>
+      </div>
+
+      <div class="p-3.5 k63-bdr-t bg-[#0B0B10] flex items-center justify-between gap-2.5">
+        <button onclick="openOrderDraftSheet()" class="k63-draft-pill flex items-center gap-2.5 text-left">
+          <div>
+            <div class="k63-fs-10 k63-txt-silver flex items-center gap-1">
+              <span>已选 ${draftCount} 份</span>
+              <span>${draftCount ? '▴ 改/删' : ''}</span>
+            </div>
+            <div class="font-mono-num text-base font-medium silver-text">${fmt(draftTotal)}</div>
+          </div>
+        </button>
+        <button onclick="submitOrderDraft()" class="px-5 py-3 rounded-full ${draftCount ? 'btn-vapor' : 'btn-dark opacity-50'} text-xs shrink-0">落单并出吧台票</button>
+      </div>
+    </div>`;
+};
+
+quickAddDraft = function (menuId, spec, hold) {
+  initV611State();
+  const m = state.menu.find(x => x.id === menuId);
+  if (!m) return;
+  if (!spec && m.choiceGroups && m.choiceGroups.length) {
+    openGroupPkgChoiceModal(menuId);
+    return;
+  }
+  const chosenSpec = spec || (m.specs && m.specs[0]) || '标准';
+  const extra = chosenSpec.includes('+¥20') ? 20 : chosenSpec.includes('+¥25') ? 25 : 0;
+  const price = m.price + extra;
+  const exist = state.orderDraft.find(d => d.menuId === m.id && d.spec === chosenSpec && (d.state === (hold ? 'held' : 'served')));
+  if (exist) {
+    exist.qty += 1;
+  } else {
+    state.orderDraft.push({
+      uid: uid(), menuId: m.id, name: m.name, spec: chosenSpec, qty: 1, price,
+      state: hold ? 'held' : 'served', gifted: false, paidOnline: false, isBottle: !!m.isBottle, isGroupPkg: !!m.isGroupPkg, rushed: false
+    });
+  }
+  showToast(`已加：${m.name}`);
+  renderApp();
+};
+
+openOrderSpecModal = function (menuId) {
+  const m = state.menu.find(x => x.id === menuId);
+  if (!m) return;
+  window._specChosen = (m.specs && m.specs[0]) || '标准';
+  window._specHold = false;
+  const draw = () => renderOverlay(`
+    <div class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
+      <div onclick="closeOverlay()" class="absolute inset-0 k63-modal-backdrop"></div>
+      <div class="relative sheet-up k63-sheet-box p-5 pb-7 space-y-4">
+        <div class="flex items-center justify-between">
+          <div>
+            <div class="font-serif-bar text-base k63-txt-bright">${m.name}</div>
+            <div class="k63-fs-11 k63-txt-muted mt-0.5">${m.desc || fmt(m.price)}</div>
+          </div>
+          <button onclick="closeOverlay()" class="w-8 h-8 rounded-full btn-dark text-xs">✕</button>
+        </div>
+        <div class="flex gap-2 flex-wrap">
+          ${(m.specs || ['标准']).map(s => `<button onclick="window._specChosen='${s}';window._redrawSpec()" class="px-3.5 py-2 rounded-full text-xs ${window._specChosen===s ? 'btn-silver' : 'btn-dark'}">${s}</button>`).join('')}
+        </div>
+        <div class="flex items-center justify-between py-2 k63-bdr-t">
+          <span class="text-xs k63-txt-muted">下单先稍后上（等客人喊再出）</span>
+          <button onclick="window._specHold=!window._specHold;window._redrawSpec()" class="px-3 py-1 rounded-full k63-fs-11 ${window._specHold ? 'btn-vapor' : 'btn-dark'}">${window._specHold ? '稍后上' : '立即出'}</button>
+        </div>
+        <div class="grid grid-cols-3 gap-2">
+          <button onclick="toggleSoldOut('${m.id}'); closeOverlay()" class="py-3 rounded-full k63-danger-soft text-xs">${m.soldOut ? '恢复在售' : '设为沽清'}</button>
+          <button onclick="quickAddDraft('${m.id}', window._specChosen, window._specHold); closeOverlay()" class="col-span-2 py-3 rounded-full btn-vapor text-xs">加入本轮</button>
+        </div>
+      </div>
+    </div>`);
+  window._redrawSpec = draw;
+  draw();
+};
+
+function openGroupPkgChoiceModal(menuId) {
+  initV611State();
+  const m = state.menu.find(x => x.id === menuId);
+  if (!m || !m.choiceGroups) return;
+  window._pkgPicks = m.choiceGroups.map(g => g.options.slice(0, g.pick));
+  const draw = () => {
+    const allReady = m.choiceGroups.every((g, gi) => window._pkgPicks[gi].length === g.pick);
+    const summary = window._pkgPicks.flat().join(' + ');
+    renderOverlay(`
+      <div class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
+        <div onclick="closeOverlay()" class="absolute inset-0 k63-modal-backdrop"></div>
+        <div class="relative sheet-up k63-sheet-box p-5 pb-7 space-y-3.5">
+          <div class="flex items-center justify-between">
+            <div>
+              <div class="text-sm font-semibold k63-txt-bright">${m.name} · 套餐挑酒</div>
+              <div class="k63-fs-10 k63-txt-muted mt-0.5">按客人点选出票，绝不锁死默认首款 · ${fmt(m.price)}</div>
+            </div>
+            <button onclick="closeOverlay()" class="w-8 h-8 rounded-full btn-dark text-xs">✕</button>
+          </div>
+          ${m.choiceGroups.map((g, gi) => {
+            const cur = window._pkgPicks[gi];
+            return `
+              <div class="k63-pkg-grp space-y-2">
+                <div class="flex items-center justify-between text-xs">
+                  <span class="font-medium k63-txt-bright">${g.title}</span>
+                  <span class="font-mono-num k63-fs-11 ${cur.length === g.pick ? 'k63-txt-silver' : 'k63-txt-danger'}">已选 ${cur.length}/${g.pick}</span>
+                </div>
+                <div class="grid grid-cols-2 gap-1.5">
+                  ${g.options.map(opt => {
+                    const on = cur.includes(opt);
+                    return `<button onclick="window._pkgToggle(${gi}, '${opt}')" class="py-2 px-2.5 rounded-xl text-xs text-left truncate ${on ? 'btn-silver' : 'btn-dark'}">${on ? '✓ ' : ''}${opt}</button>`;
+                  }).join('')}
+                </div>
+              </div>`;
+          }).join('')}
+          <div class="k63-fs-11 k63-txt-muted truncate">已搭：${summary || '请按组挑满'}</div>
+          <button onclick="${allReady ? `quickAddDraft('${m.id}', '${summary.replace(/'/g, '')}', false); closeOverlay()` : ''}" class="w-full py-3 rounded-full text-xs ${allReady ? 'btn-vapor' : 'btn-dark opacity-50'}">${allReady ? '选好加入本轮 · ' + fmt(m.price) : '请先挑满各组酒品'}</button>
+        </div>
+      </div>`);
+  };
+  window._pkgToggle = function (gi, opt) {
+    const g = m.choiceGroups[gi];
+    const arr = window._pkgPicks[gi];
+    const idx = arr.indexOf(opt);
+    if (idx >= 0) arr.splice(idx, 1);
+    else if (g.pick === 1) window._pkgPicks[gi] = [opt];
+    else if (arr.length < g.pick) arr.push(opt);
+    else { arr.shift(); arr.push(opt); }
+    draw();
+  };
+  draw();
+}
+
+function openOrderDraftSheet() {
+  if (!state.orderDraft.length) {
+    showToast('本轮还没有点选酒品');
+    return;
+  }
+  const draw = () => {
+    if (!state.orderDraft.length) { closeOverlay(); renderApp(); return; }
+    const total = state.orderDraft.reduce((s, d) => s + d.price * d.qty, 0);
+    const cnt = state.orderDraft.reduce((s, d) => s + d.qty, 0);
+    const clearArmed = v63IsArmed('draft_clear');
+    renderOverlay(`
+      <div class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
+        <div onclick="v63ClearArm();closeOverlay()" class="absolute inset-0 k63-modal-backdrop"></div>
+        <div class="relative sheet-up k63-sheet-box p-5 pb-7 space-y-3.5">
+          <div class="flex items-center justify-between">
+            <div>
+              <div class="text-sm font-semibold k63-txt-bright">本轮待落单草稿 · ${cnt} 份</div>
+              <div class="k63-fs-10 k63-txt-muted mt-0.5">落单前可随时增减份数、切换稍后上</div>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button onclick="v63TapGuard('draft_clear', window._redrawDraft, function(){ state.orderDraft=[]; closeOverlay(); renderApp(); showToast('已清空本轮草稿'); })" class="k63-co-pill ${clearArmed ? 'k63-tap-armed' : 'k63-danger-soft'}">${clearArmed ? '再点确认清空' : '清空'}</button>
+              <button onclick="v63ClearArm();closeOverlay()" class="w-8 h-8 rounded-full btn-dark text-xs">✕</button>
+            </div>
+          </div>
+          <div class="space-y-2">
+            ${state.orderDraft.map((d, idx) => `
+              <div class="p-3 rounded-2xl card-metal flex items-center justify-between gap-2 text-xs">
+                <div class="min-w-0 flex-1">
+                  <div class="font-medium k63-txt-bright truncate">${d.name}</div>
+                  <div class="k63-fs-10 k63-txt-muted truncate mt-0.5">${d.spec} · ${fmt(d.price)}</div>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <button onclick="state.orderDraft[${idx}].state = state.orderDraft[${idx}].state==='held' ? 'served' : 'held'; renderApp(); window._redrawDraft()" class="k63-co-pill ${d.state==='held' ? 'btn-silver' : 'btn-dark'}">${d.state==='held' ? '稍后上' : '即出'}</button>
+                  <button onclick="window._stepDraft(${idx}, -1)" class="w-7 h-7 rounded-full btn-dark font-mono-num">−</button>
+                  <span class="font-mono-num text-xs w-4 text-center">${d.qty}</span>
+                  <button onclick="window._stepDraft(${idx}, 1)" class="w-7 h-7 rounded-full btn-silver font-mono-num">+</button>
+                </div>
+              </div>`).join('')}
+          </div>
+          <button onclick="closeOverlay(); submitOrderDraft()" class="w-full py-3.5 rounded-full btn-vapor text-xs">确认落单 ${cnt} 份 · ${fmt(total)}</button>
+        </div>
+      </div>`);
+  };
+  window._redrawDraft = draw;
+  window._stepDraft = function (idx, delta) {
+    const it = state.orderDraft[idx];
+    if (!it) return;
+    it.qty += delta;
+    if (it.qty <= 0) state.orderDraft.splice(idx, 1);
+    renderApp();
+    draw();
+  };
+  draw();
+}
+
+// ---------- B. 收银结账台：老板免单/深折/立减 + 团购代金券 + 在饮存酒离桌余量确认 + 重算防抖锁 ----------
+startCheckout = function () {
+  initV611State();
+  closeOverlay();
+  const tid = state.activeTableId || 'A1';
+  const bottle = state.lockers.find(x => x.occupied && x.inUseTable === tid);
+  state.checkout = {
+    discountRate: 1,
+    reduceAmt: 0,
+    freeComp: false,
+    showDealTray: false,
+    roundZero: false,
+    splitMode: false,
+    splitSelected: [],
+    includeLinked: true,
+    waiveMinSpend: false,
+    voucherFace: 0,
+    voucherPaid: 0,
+    voucherPlatform: '美团',
+    voucherCount: 0,
+    wineRemainChoice: bottle ? 0 : null,
+    recalcBusy: false
+  };
+  state.subScreen = 'checkout';
+  renderApp();
+};
+
+function triggerCheckoutRecalc(mutFn) {
+  if (!state.checkout) return;
+  mutFn();
+  state.checkout.recalcBusy = true;
+  renderApp();
+  setTimeout(() => {
+    if (state.checkout) {
+      state.checkout.recalcBusy = false;
+      if (state.subScreen === 'checkout') renderApp();
+    }
+  }, 180);
+}
+
+calcCheckoutMetrics = function () {
+  initV611State();
+  const t = state.tables.find(x => x.id === state.activeTableId) || state.tables[0];
+  const sb = t.subBills[state.activeSubBillIdx] || t.subBills[0] || { label: '主单', items: [], partialPaid: 0 };
+  const isSingleSubBill = t.subBills.length <= 1;
+  const linkedT = isSingleSubBill && t.linkedTo && state.checkout.includeLinked ? state.tables.find(x => x.id === t.linkedTo) : null;
+  const activeItems = [...sb.items, ...(linkedT ? linkedT.subBills.flatMap(x => x.items) : [])].filter(i => !i.gifted && !i.paidOnline);
+
+  let targetItems = activeItems;
+  if (state.checkout.splitMode) targetItems = activeItems.filter(i => state.checkout.splitSelected.includes(i.uid));
+
+  const groupItems = targetItems.filter(i => i.isGroupPkg);
+  const normalItems = targetItems.filter(i => !i.isGroupPkg);
+
+  const groupDue = groupItems.reduce((s, i) => s + i.price * i.qty, 0);
+  const normalRaw = normalItems.reduce((s, i) => s + i.price * i.qty, 0);
+
+  const c = state.checkout;
+  let normalAfter = c.freeComp ? 0 : Math.max(0, Math.round(normalRaw * (c.discountRate ?? 1)) - (Number(c.reduceAmt) || 0));
+  if (!c.freeComp && c.roundZero) normalAfter = Math.floor(normalAfter / 10) * 10;
+
+  const totalSpentAll = tableTotalSpend(t);
+  const minDiff = (!c.freeComp && isSingleSubBill && !c.splitMode && !c.waiveMinSpend && t.minSpend > totalSpentAll) ? (t.minSpend - totalSpentAll) : 0;
+  const depositDeduct = (isSingleSubBill && !c.splitMode) ? (t.deposit || 0) : 0;
+  const voucherDeduct = c.splitMode ? 0 : Math.min(normalAfter + minDiff, Number(c.voucherFace) || 0);
+  const persistedPaid = c.splitMode ? 0 : (sb.partialPaid || 0) + (linkedT ? linkedT.subBills.reduce((s, x) => s + (x.partialPaid || 0), 0) : 0);
+
+  const rawNet = normalAfter + minDiff - voucherDeduct - depositDeduct - persistedPaid;
+  const depositRefund = (!c.freeComp && depositDeduct > (normalAfter + minDiff - voucherDeduct)) ? (depositDeduct - Math.max(0, normalAfter + minDiff - voucherDeduct)) : 0;
+  const normalDue = Math.max(0, rawNet);
+  const inUseBottle = state.lockers.find(x => x.occupied && x.inUseTable === t.id) || null;
+
+  return { t, sb, isSingleSubBill, linkedT, activeItems, groupItems, groupDue, normalRaw, normalAfter, normalDue, minDiff, depositDeduct, voucherDeduct, persistedPaid, depositRefund, inUseBottle };
+};
+
+function setCustomDiscountInput(valStr) {
+  const n = Number(valStr);
+  if (!n || n <= 0 || n >= 100) return;
+  const rate = n >= 10 ? n / 100 : n / 10;
+  const floor = state.role === 'boss' ? 0.1 : 0.85;
+  if (rate < floor) {
+    showToast(`当前岗位最低折扣下限为 ${Math.round(floor * 100)} 折`, true);
+    return;
+  }
+  triggerCheckoutRecalc(() => {
+    state.checkout.freeComp = false;
+    state.checkout.discountRate = Number(rate.toFixed(2));
+  });
+}
+
+function setCustomReduceInput(valStr) {
+  const amt = Math.max(0, Math.round(Number(valStr) || 0));
+  if (state.role !== 'boss' && amt > 50) {
+    showToast('非店主单笔手动减免上限 ¥50', true);
+    return;
+  }
+  triggerCheckoutRecalc(() => {
+    state.checkout.freeComp = false;
+    state.checkout.reduceAmt = amt;
+  });
+}
+
+renderCheckoutView = function () {
+  const m = calcCheckoutMetrics();
+  const c = state.checkout;
+  const isBoss = state.role === 'boss';
+  const hasBottle = m.activeItems.some(i => i.isBottle) || m.t.subBills.some(sb => sb.items.some(i => i.isBottle));
+  const customDealLabel = c.freeComp
+    ? '已免单 ▴'
+    : (c.reduceAmt > 0 || ![1, 0.9, 0.85].includes(c.discountRate))
+      ? `${c.discountRate < 1 ? Math.round(c.discountRate * 100) + '折' : ''}${c.reduceAmt > 0 ? '减¥' + c.reduceAmt : ''} ▴`
+      : (c.showDealTray ? '收起 ▴' : '改价/免单 ▾');
+  const customDealActive = c.freeComp || c.reduceAmt > 0 || ![1, 0.9, 0.85].includes(c.discountRate) || c.showDealTray;
+
+  const b = m.inUseBottle;
+  const origR = b ? (b.origRemain || b.remain || 6) : 0;
+  const midOpts = b ? [4, 3, 2].filter(x => x < origR) : [];
+  const remainOpts = b ? [0, ...midOpts, origR] : [];
+
+  return `
+    <div class="flex-1 flex flex-col overflow-hidden fade-in">
+      <div class="px-5 pt-1 pb-2.5 pr-28 flex items-center justify-between gap-2 k63-bdr-b">
+        <div class="flex items-center gap-2 min-w-0 flex-1">
+          <button onclick="state.subScreen=null;renderApp();openTableDetail('${m.t.id}')" class="w-8 h-8 rounded-full btn-dark text-xs shrink-0">‹</button>
+          <div class="min-w-0">
+            <div class="text-sm font-semibold truncate">${m.t.id} 结账 ${!m.isSingleSubBill ? '· ' + m.sb.label : ''}</div>
+            <div class="k63-fs-10 k63-txt-muted truncate">${m.linkedT ? `含联台 ${m.linkedT.id}` : !m.isSingleSubBill ? '独立结算本搭台，其余搭台保留在座' : '单桌结算'}</div>
+          </div>
+        </div>
+        <button onclick="state.checkout.splitMode=!state.checkout.splitMode;state.checkout.splitSelected=[];renderApp()" class="k63-co-pill shrink-0 ${c.splitMode ? 'btn-silver' : 'btn-dark'}">按品分账</button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto no-scrollbar px-5 py-3 space-y-3 pb-6">
+        ${b ? `
+          <div class="k63-co-wine space-y-2">
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-medium k63-txt-bright">在饮存酒 · ${b.slot} ${b.wine}（原 ${origR} 成）</span>
+              <span class="k63-fs-10 k63-txt-silver">离桌余量</span>
+            </div>
+            <div class="k63-grid-5">
+              ${remainOpts.map(rv => {
+                const label = rv === 0 ? '喝完' : rv === origR ? `原封${origR}成` : `剩${rv}成`;
+                const on = c.wineRemainChoice === rv;
+                return `<button onclick="state.checkout.wineRemainChoice=${rv};renderApp()" class="k63-co-pill font-mono-num ${on ? 'btn-silver' : 'btn-dark'}">${label}</button>`;
+              }).join('')}
+            </div>
+          </div>` : ''}
+
+        ${m.isSingleSubBill && m.t.linkedTo ? `
+          <div class="p-3 rounded-xl card-metal flex items-center justify-between text-xs">
+            <span class="k63-txt-silver">合并联台 ${m.t.linkedTo} 一起结清</span>
+            <button onclick="triggerCheckoutRecalc(function(){state.checkout.includeLinked=!state.checkout.includeLinked})" class="k63-co-pill ${c.includeLinked ? 'btn-silver' : 'btn-dark'}">${c.includeLinked ? '已合并' : '仅结本桌'}</button>
+          </div>` : ''}
+
+        <div class="p-3.5 rounded-2xl card-metal space-y-2">
+          <div class="k63-fs-11 k63-txt-muted flex justify-between">
+            <span>${c.splitMode ? '勾选本次先结酒水（结后标已付留原桌）' : '未付明细'}</span>
+            <span>${m.activeItems.length} 项</span>
+          </div>
+          ${m.activeItems.length ? m.activeItems.map(it => {
+            const sel = c.splitSelected.includes(it.uid);
+            return `
+              <div onclick="${c.splitMode ? `toggleSplitPick('${it.uid}')` : ''}" class="py-1.5 flex items-center justify-between text-xs k63-bdr-b ${c.splitMode ? 'cursor-pointer' : ''}">
+                <div class="flex items-center gap-2 min-w-0">
+                  ${c.splitMode ? `<span class="w-4 h-4 rounded-full flex items-center justify-center k63-fs-10 ${sel ? 'btn-vapor' : 'btn-dark'}">${sel ? '✓' : ''}</span>` : ''}
+                  <span class="truncate">${it.name} ×${it.qty}</span>
+                  ${it.isGroupPkg ? '<span class="k63-tag-pill shrink-0">团购隔离</span>' : ''}
+                </div>
+                <span class="font-mono-num shrink-0">${fmt(it.price * it.qty)}</span>
+              </div>`;
+          }).join('') : '<div class="py-4 text-center text-xs k63-txt-dim">所有酒水均已付清</div>'}
+        </div>
+
+        ${m.groupDue > 0 ? `
+          <div class="p-3.5 rounded-2xl card-crimson flex items-center justify-between gap-2">
+            <div>
+              <div class="text-xs font-medium k63-txt-bright">① 团购套餐专段（不参与整单折扣）</div>
+              <div class="k63-fs-10 k63-txt-muted mt-0.5">核销后立即标已付，退出不丢账 · ${fmt(m.groupDue)}</div>
+            </div>
+            <button onclick="verifyGroupVouchersNow()" class="px-3 py-1.5 rounded-full btn-silver k63-fs-11 shrink-0">核销套餐券</button>
+          </div>` : ''}
+
+        <div class="p-3.5 rounded-2xl card-metal space-y-2.5 text-xs">
+          <div class="flex items-center justify-between gap-1.5 flex-wrap">
+            <span class="k63-txt-muted">单点优惠</span>
+            <div class="flex items-center gap-1 flex-wrap">
+              ${[{l:'无',r:1},{l:'9折',r:0.9},{l:'85折',r:0.85}].map(d => `<button onclick="triggerCheckoutRecalc(function(){state.checkout.freeComp=false;state.checkout.discountRate=${d.r};if(${d.r}===1)state.checkout.reduceAmt=0;})" class="k63-co-pill ${(!c.freeComp && c.discountRate===d.r && (d.r!==1 || c.reduceAmt===0)) ? 'btn-silver' : 'btn-dark'}">${d.l}</button>`).join('')}
+              <button onclick="triggerCheckoutRecalc(function(){state.checkout.roundZero=!state.checkout.roundZero})" class="k63-co-pill ${c.roundZero ? 'btn-silver' : 'btn-dark'}">抹零</button>
+              <button onclick="state.checkout.showDealTray=!state.checkout.showDealTray;renderApp()" class="k63-co-pill ${customDealActive ? 'btn-silver' : 'btn-dark'}">${customDealLabel}</button>
+            </div>
+          </div>
+
+          ${c.showDealTray ? `
+            <div class="k63-co-deal space-y-2.5 fade-in">
+              <div class="flex items-center justify-between k63-fs-10 k63-txt-muted">
+                <span>深折 / 招待免单</span>
+                <span>${isBoss ? '店主无折扣下限 · 全量记风控' : '当前岗位最低 85 折'}</span>
+              </div>
+              <div class="flex items-center gap-1 flex-wrap">
+                ${[{l:'8折',r:0.8},{l:'75折',r:0.75},{l:'7折',r:0.7}].map(d => `
+                  <button onclick="${isBoss ? `triggerCheckoutRecalc(function(){state.checkout.freeComp=false;state.checkout.discountRate=${d.r}})` : `showToast('当前岗位最低 85 折，深折请找店主', true)`}" class="k63-co-pill font-mono-num ${(!c.freeComp && c.discountRate===d.r) ? 'btn-silver' : 'btn-dark'} ${!isBoss ? 'opacity-45' : ''}">${d.l}</button>
+                `).join('')}
+                <input type="text" inputmode="decimal" placeholder="自填折" onchange="setCustomDiscountInput(this.value)" class="k63-co-in-sm font-mono-num outline-none" />
+                ${isBoss ? `<button onclick="triggerCheckoutRecalc(function(){state.checkout.freeComp=!state.checkout.freeComp})" class="k63-co-pill ${c.freeComp ? 'btn-vapor' : 'k63-danger-soft'}">${c.freeComp ? '✓ 免单' : '老板免单'}</button>` : ''}
+              </div>
+              <div class="flex items-center gap-1.5 flex-wrap pt-1.5 k63-bdr-t">
+                ${[20, 50, 100].map(v => `
+                  <button onclick="setCustomReduceInput(${c.reduceAmt===v ? 0 : v})" class="k63-co-pill font-mono-num ${(!c.freeComp && c.reduceAmt===v) ? 'btn-silver' : 'btn-dark'}">减 ¥${v}</button>
+                `).join('')}
+                <input type="text" inputmode="decimal" value="${c.reduceAmt > 0 ? c.reduceAmt : ''}" placeholder="手输立减(元)" onchange="setCustomReduceInput(this.value)" class="k63-co-in font-mono-num flex-1 min-w-0 outline-none" />
+              </div>
+            </div>` : ''}
+
+          ${(c.freeComp || c.reduceAmt > 0 || c.discountRate < 1) ? `
+            <div class="flex justify-between k63-txt-silver">
+              <span>优惠让利${c.freeComp ? '（老板招待免单）' : ''}</span>
+              <span class="font-mono-num">−${fmt(Math.max(0, m.normalRaw - m.normalAfter))}</span>
+            </div>` : ''}
+
+          ${m.minDiff > 0 ? `
+            <div class="flex items-center justify-between k63-txt-danger">
+              <span>未达低消补差</span>
+              <div class="flex items-center gap-2">
+                <span class="font-mono-num">+${fmt(m.minDiff)}</span>
+                <button onclick="triggerCheckoutRecalc(function(){state.checkout.waiveMinSpend=true})" class="k63-co-pill btn-dark">免补</button>
+              </div>
+            </div>` : ''}
+
+          ${!c.splitMode ? `
+            <div class="flex items-center justify-between pt-2 k63-bdr-t">
+              <span class="k63-txt-muted">${c.voucherFace > 0 ? `${c.voucherPlatform}代金券 ×${c.voucherCount}（实记 ${fmt(c.voucherPaid)}）` : '团购代金券（如 68 代 100）'}</span>
+              <button onclick="openGrouponVoucherModal()" class="k63-fs-11 ${c.voucherFace > 0 ? 'k63-txt-danger font-mono-num' : 'k63-txt-silver underline'}">${c.voucherFace > 0 ? '−' + fmt(m.voucherDeduct) + ' · 改 ›' : '抵扣 ›'}</button>
+            </div>` : ''}
+
+          ${m.depositDeduct > 0 ? `<div class="flex justify-between k63-txt-silver"><span>预订预收定金抵消</span><span class="font-mono-num">−${fmt(m.depositDeduct)}</span></div>` : ''}
+          ${m.depositRefund > 0 ? `<div class="flex justify-between k63-txt-danger"><span>定金超出消费 · 需退还客人</span><span class="font-mono-num">${fmt(m.depositRefund)}</span></div>` : ''}
+          ${m.persistedPaid > 0 ? `<div class="flex justify-between k63-txt-silver"><span>本单已分开实收（落库留痕）</span><span class="font-mono-num">−${fmt(m.persistedPaid)}</span></div>` : ''}
+
+          ${!c.splitMode && m.normalDue > 0 ? `
+            <div class="flex items-center justify-between pt-2 k63-bdr-t">
+              <span class="k63-txt-muted">分开收（现金+扫码混合）</span>
+              <button onclick="openSplitTenderModal(${m.normalDue})" class="k63-fs-11 k63-txt-silver underline">先收一部分</button>
+            </div>` : ''}
+        </div>
+
+        ${hasBottle ? `
+          <button onclick="quickBottleCheckInFromTable('${m.t.id}')" class="w-full p-3 rounded-2xl btn-dark flex items-center justify-between text-xs">
+            <span>本桌新开整瓶酒 · 顺手登记余酒存柜</span><span class="k63-txt-silver">存酒 ›</span>
+          </button>` : ''}
+      </div>
+
+      <div class="p-4 k63-bdr-t bg-[#0B0B10] space-y-3 ${c.recalcBusy ? 'k63-co-busy' : ''}">
+        <div class="flex items-baseline justify-between">
+          <span class="text-xs k63-txt-muted">${c.recalcBusy ? '正在重算后端应付…' : m.groupDue > 0 ? '请先核销团购套餐券 · 单点应收' : c.freeComp ? '老板招待免单 · 记风控审计' : m.normalDue === 0 ? '已全额抵清 · 直接结清离桌' : '本笔应收'}</span>
+          <span class="font-mono-num text-2xl font-medium silver-text">${fmt(m.normalDue)}</span>
+        </div>
+        ${m.normalDue === 0 && !c.splitMode && m.groupDue === 0 ? `
+          <button onclick="payNormal('${c.freeComp ? '老板免单' : '抵扣结清'}', 'wx', 0)" class="w-full py-3 rounded-full btn-vapor text-xs">${c.freeComp ? '确认老板免单结清（¥0 · 自动落审计）' : '确认 ¥0 结清并恢复空台'}</button>
+        ` : `
+          <div class="k63-pay-grid4 text-xs">
+            <button onclick="payNormal('现金', 'cash', ${m.normalDue})" class="py-3 rounded-full btn-dark">现金</button>
+            <button onclick="openCreditSignerModal(${m.normalDue})" class="py-3 rounded-full btn-dark">签单</button>
+            <button onclick="openMemberSheet('pay', ${m.normalDue}, '${m.t.id}')" class="py-3 rounded-full btn-dark">会员卡</button>
+            <button onclick="openWhiteQrPaymentModal(${m.normalDue})" class="py-3 rounded-full btn-vapor">收款码</button>
+          </div>`}
+      </div>
+    </div>`;
+};
+
+function openGrouponVoucherModal() {
+  const c = state.checkout;
+  window._gvPlat = c.voucherPlatform || '美团';
+  window._gvPresets = [
+    { id: 'v100', title: '68 代 100 代金券', face: 100, paid: 68 },
+    { id: 'v200', title: '132 代 200 代金券', face: 200, paid: 132 },
+    { id: 'manual', title: '手填任意代金券', face: 100, paid: 78 }
+  ];
+  window._gvPick = 'v100';
+  window._gvCnt = c.voucherCount > 0 ? c.voucherCount : 1;
+  window._gvManualFace = 100;
+  window._gvManualPaid = 78;
+  window._gvCode = '';
+
+  const draw = () => {
+    const cur = window._gvPresets.find(x => x.id === window._gvPick) || window._gvPresets[0];
+    const face = cur.id === 'manual' ? (Number(window._gvManualFace) || 0) : cur.face;
+    const paid = cur.id === 'manual' ? (Number(window._gvManualPaid) || 0) : cur.paid;
+    const totalFace = face * window._gvCnt;
+    const totalPaid = paid * window._gvCnt;
+    renderOverlay(`
+      <div class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
+        <div onclick="closeOverlay()" class="absolute inset-0 k63-modal-backdrop"></div>
+        <div class="relative sheet-up k63-sheet-box p-5 pb-7 space-y-3.5">
+          <div class="flex items-center justify-between">
+            <div>
+              <div class="text-sm font-semibold k63-txt-bright">核销团购代金券</div>
+              <div class="k63-fs-10 k63-txt-muted mt-0.5">请先在平台商家后台验券 · 券面超额部分不找零</div>
+            </div>
+            <button onclick="closeOverlay()" class="w-8 h-8 rounded-full btn-dark text-xs">✕</button>
+          </div>
+          <div class="grid grid-cols-3 gap-1.5 text-xs">
+            ${['美团', '抖音', '大众点评'].map(p => `<button onclick="window._gvPlat='${p}';window._redrawGv()" class="py-2 rounded-full ${window._gvPlat===p ? 'btn-silver' : 'btn-dark'}">${p}</button>`).join('')}
+          </div>
+          <div class="space-y-1.5">
+            ${window._gvPresets.map(p => `
+              <button onclick="window._gvPick='${p.id}';window._redrawGv()" class="w-full p-3 rounded-xl text-left text-xs flex items-center justify-between ${window._gvPick===p.id ? 'btn-silver' : 'btn-dark'}">
+                <span class="font-medium">${p.title}</span>
+                <span class="font-mono-num">抵 ¥${p.face} · 记实收 ¥${p.paid}</span>
+              </button>`).join('')}
+          </div>
+          ${window._gvPick === 'manual' ? `
+            <div class="grid grid-cols-2 gap-2">
+              <input type="text" inputmode="decimal" value="${window._gvManualFace}" oninput="window._gvManualFace=this.value" placeholder="抵扣面额(元)" class="k63-co-in-lg font-mono-num outline-none" />
+              <input type="text" inputmode="decimal" value="${window._gvManualPaid}" oninput="window._gvManualPaid=this.value" placeholder="平台实收(元)" class="k63-co-in-lg font-mono-num outline-none" />
+            </div>` : ''}
+          <div class="flex items-center justify-between py-1">
+            <span class="text-xs k63-txt-muted">叠加张数</span>
+            <div class="flex items-center gap-3">
+              <button onclick="window._gvCnt=Math.max(1,window._gvCnt-1);window._redrawGv()" class="w-8 h-8 rounded-full btn-dark font-mono-num">−</button>
+              <span class="font-mono-num text-sm">${window._gvCnt} 张</span>
+              <button onclick="window._gvCnt=Math.min(9,window._gvCnt+1);window._redrawGv()" class="w-8 h-8 rounded-full btn-silver font-mono-num">+</button>
+            </div>
+          </div>
+          <input type="text" value="${window._gvCode}" oninput="window._gvCode=this.value" placeholder="券码后 4 位或备注（手填券必进风控审计）" class="w-full k63-co-in-lg text-xs outline-none" />
+          <div class="flex gap-2">
+            ${c.voucherFace > 0 ? `<button onclick="triggerCheckoutRecalc(function(){state.checkout.voucherFace=0;state.checkout.voucherPaid=0;state.checkout.voucherCount=0;});closeOverlay()" class="px-4 py-3 rounded-full k63-danger-soft text-xs shrink-0">取消用券</button>` : ''}
+            <button onclick="commitGrouponVoucher(${totalFace}, ${totalPaid})" class="flex-1 py-3 rounded-full btn-vapor text-xs">确认抵扣 ${fmt(totalFace)}（实记 ${fmt(totalPaid)}）</button>
+          </div>
+        </div>
+      </div>`);
+  };
+  window._redrawGv = draw;
+  draw();
+}
+
+function commitGrouponVoucher(totalFace, totalPaid) {
+  if (totalFace <= 0) { showToast('请填写有效代金券面额', true); return; }
+  closeOverlay();
+  triggerCheckoutRecalc(() => {
+    state.checkout.voucherPlatform = window._gvPlat;
+    state.checkout.voucherFace = totalFace;
+    state.checkout.voucherPaid = totalPaid;
+    state.checkout.voucherCount = window._gvCnt;
+  });
+  showToast(`已登记 ${window._gvPlat}代金券抵扣 ${fmt(totalFace)}`);
+}
+
+// 包装结清：在饮存酒按确认余量落柜（绝不静默复活原余量），代金券实收与免单落审计
+const _origFinalizeAfterPay = finalizeTableAfterPay;
+finalizeTableAfterPay = function (m, method, ch, paidNow, isCredit) {
+  const c = state.checkout || {};
+  if (!c.splitMode && m.inUseBottle) {
+    const b = m.inUseBottle;
+    const origR = b.origRemain || b.remain || 6;
+    const nextR = c.wineRemainChoice == null ? 0 : c.wineRemainChoice;
+    b.inUseTable = '';
+    delete b.origRemain;
+    if (nextR <= 0) {
+      b.occupied = false;
+      b.remain = 0;
+      state.auditLogs.unshift({ type: 'wine', title: `${m.t.id} 离桌存酒核销 · ${b.slot} ${b.wine} 喝完归零`, sub: `原余 ${origR} 成 → 0 成清柜 · ${state.currentStaff}` });
+    } else {
+      b.remain = nextR;
+      state.auditLogs.unshift({ type: 'wine', title: `${m.t.id} 离桌余酒回柜 · ${b.slot} ${b.wine} 剩 ${nextR} 成`, sub: `原余 ${origR} 成 → 回存 ${nextR} 成 · ${state.currentStaff}` });
+    }
+  }
+  if (!c.splitMode && c.voucherPaid > 0) {
+    adjustRevenue('group', c.voucherPaid, 0);
+  }
+  if (!c.splitMode && c.freeComp) {
+    state.auditLogs.unshift({ type: 'discount', title: `${m.t.id} 老板招待整单免单 · 让利 ${fmt(m.normalRaw)}`, sub: `${state.currentStaff} · 已落风控留痕` });
+  }
+  _origFinalizeAfterPay(m, method, ch, paidNow, isCredit);
+};
+
+// ---------- C. 会员储值：手机号脱敏 + 扣卡防内鬼核验 + 店主专属冻结/退卡退本金 ----------
+function openMemberSheet(mode, due, tableId) {
+  initV611State();
+  v63ClearArm();
+  const ui = {
+    mode: mode || 'manage',
+    due: Number(due) || 0,
+    table: tableId || '',
+    q: '',
+    searched: false,
+    hits: [],
+    picked: null,
+    verifyInput: '',
+    verified: false,
+    showTx: false,
+    showRefundBox: false,
+    refundCh: 'wx',
+    name: '',
+    amount: '500',
+    gift: '50',
+    method: 'wx'
+  };
+
+  const searchNow = () => {
+    const k = (ui.q || '').trim();
+    if (k.length < 4) {
+      showToast('请输入手机号或后 4 位（禁止无条件拉全店明文卡表）', true);
+      return;
+    }
+    const list = state.members.filter(m => !m.refunded && (k.length === 11 ? m.phone === k : m.phone.endsWith(k)));
+    ui.searched = true;
+    ui.hits = list;
+    ui.picked = list.length === 1 ? list[0] : null;
+    ui.verified = state.role === 'boss' || k.length === 11;
+    ui.verifyInput = '';
+    ui.showTx = false;
+    ui.showRefundBox = false;
+    v63ClearArm();
+    draw();
+  };
+
+  const draw = () => {
+    const paying = ui.mode === 'pay';
+    const isBoss = state.role === 'boss';
+    const p = ui.picked;
+    const take = p ? Math.min(p.balance, ui.due) : 0;
+    const tiers = (state.shopRules && state.shopRules.topupTiers) || [
+      { principal: 500, gift: 50, tag: '热选' },
+      { principal: 1000, gift: 150, tag: '主推' },
+      { principal: 2000, gift: 400, tag: 'VIP' }
+    ];
+
+    renderOverlay(`
+      <div class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
+        <div onclick="v63ClearArm();closeOverlay()" class="absolute inset-0 k63-modal-backdrop"></div>
+        <div class="relative sheet-up k63-sheet-box p-5 pb-7 space-y-3">
+          <div class="flex items-center justify-between">
+            <div>
+              <div class="text-sm font-semibold k63-txt-bright">${paying ? '会员卡扣款 · 应收 ' + fmt(ui.due) : '会员储值与卡务'}</div>
+              <div class="k63-fs-10 k63-txt-muted mt-0.5">${paying ? '先扣本金再扣赠金 · 非店主搜尾号须核对号段防盗刷' : isBoss ? '店主可查全号、撤回误充、冻结挂失或退还剩余本金' : '非店主手机号自动脱敏 · 赠金仅限门店预设档位'}</div>
+            </div>
+            <button onclick="v63ClearArm();closeOverlay()" class="w-8 h-8 rounded-full btn-dark text-xs">✕</button>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <input type="text" inputmode="numeric" maxlength="11" value="${ui.q}" oninput="window._mbSetQ(this.value)" placeholder="输入 11 位手机号或后 4 位（试填 8842）" class="flex-1 k63-co-in-lg font-mono-num outline-none" />
+            <button onclick="window._mbTry8842()" class="k63-co-pill btn-dark shrink-0">试填8842</button>
+            <button onclick="window._mbSearch()" class="px-4 py-2.5 rounded-full text-xs ${ui.q.trim().length >= 4 ? 'btn-silver' : 'btn-dark'} shrink-0">查卡</button>
+          </div>
+
+          ${ui.searched && ui.hits.length > 1 && !p ? `
+            <div class="space-y-1.5">
+              <div class="k63-fs-10 k63-txt-muted px-1">尾号命中 ${ui.hits.length} 位熟客（${isBoss ? '店主显全号' : '店员视角已脱敏'}）</div>
+              ${ui.hits.map(c => `
+                <button onclick="window._mbPick('${c.id}')" class="w-full py-2.5 px-3.5 rounded-xl btn-dark text-left text-xs flex items-center justify-between">
+                  <span>${c.name} · <span class="font-mono-num">${maskMemberPhone(c.phone)}</span></span>
+                  <span class="font-mono-num k63-txt-silver">余 ${fmt(c.balance)} ›</span>
+                </button>`).join('')}
+            </div>` : ''}
+
+          ${ui.searched && ui.hits.length === 0 ? `
+            <div class="py-3 text-center text-xs k63-txt-muted">未查到在用会员卡（建新卡请输入完整 11 位手机号直接充值）</div>` : ''}
+
+          ${p ? `
+            <div class="p-3.5 rounded-2xl card-metal flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5">
+                  <span class="text-xs font-semibold k63-txt-bright">${p.name}</span>
+                  <span class="font-mono-num text-xs k63-txt-silver">${maskMemberPhone(p.phone)}</span>
+                  ${p.frozen ? '<span class="k63-mb-frozen">已冻结</span>' : ''}
+                </div>
+                <div class="k63-fs-10 k63-txt-muted mt-1 font-mono-num">剩余本金 ${fmt(p.principal)} · 赠金 ${fmt(p.gift)} · 累充 ${fmt(p.totalTopup)}</div>
+              </div>
+              <div class="text-right shrink-0">
+                <div class="k63-fs-10 k63-txt-muted">卡余额</div>
+                <div class="font-mono-num text-lg font-medium silver-text">${fmt(p.balance)}</div>
+              </div>
+            </div>
+
+            ${paying ? `
+              ${p.frozen ? `
+                <div class="p-3 rounded-xl k63-danger-soft text-xs text-center">此卡已被店主冻结挂失 · 禁止扣卡消费</div>
+              ` : `
+                ${!ui.verified ? `
+                  <div class="k63-mb-box space-y-2">
+                    <div class="k63-fs-11 k63-txt-silver">防盗刷核验：请客人现报完整 11 位手机号（防收银凭尾号偷扣沉睡卡）</div>
+                    <div class="flex items-center gap-2">
+                      <input type="text" inputmode="numeric" maxlength="11" value="${ui.verifyInput}" oninput="window._mbVerifyIn(this.value)" placeholder="输入客人现报的完整 11 位手机号" class="flex-1 k63-co-in font-mono-num outline-none" />
+                      <button onclick="window._mbCheckVerify()" class="px-3.5 py-1.5 rounded-full btn-silver text-xs">核验</button>
+                    </div>
+                  </div>` : `<div class="k63-fs-10 k63-txt-silver px-1">✓ 持卡人完整手机号已核验 · 扣卡流水实时同步老板风控</div>`}
+                ${p.balance < ui.due ? `
+                  <div class="flex items-center justify-between px-1 k63-fs-10">
+                    <span class="k63-txt-danger">卡余额不足整单：本次先扣 ${fmt(take)}，余 ${fmt(ui.due - take)} 换其他方式</span>
+                    <button onclick="window._mbSwitchMode('manage')" class="k63-txt-silver underline shrink-0">先充值 ›</button>
+                  </div>` : ''}
+                <button onclick="window._mbCommitPay()" class="w-full py-3 rounded-full text-xs ${(ui.verified && take > 0) ? 'btn-vapor' : 'btn-dark opacity-50'}">${!ui.verified ? '请先完成持卡人核验' : take > 0 ? '确认扣卡 ' + fmt(take) : '卡内无可用余额'}</button>
+              `}
+            ` : `
+              <!-- 管理态：充值快捷档 -->
+              <div class="space-y-2">
+                <div class="k63-fs-10 k63-txt-muted px-1">快捷储值（${ui.table ? '归属 ' + ui.table + ' 桌' : '吧台直充'} · 本金计入 ${state.currentStaff} 业绩）</div>
+                <div class="grid ${tiers.length === 4 ? 'grid-cols-2' : 'grid-cols-3'} gap-1.5">
+                  ${tiers.map(tr => `
+                    <button onclick="window._mbPickTier(${tr.principal},${tr.gift})" class="py-2 px-2 rounded-xl font-mono-num k63-fs-11 truncate ${Number(ui.amount)===tr.principal ? 'btn-silver' : 'btn-dark'}">${tr.principal}${tr.gift > 0 ? '送' + tr.gift : ''}</button>
+                  `).join('')}
+                </div>
+                <div class="grid grid-cols-3 gap-1.5 text-xs">
+                  ${[{id:'wx',l:'微信'},{id:'ali',l:'支付宝'},{id:'cash',l:'现金'}].map(m => `<button onclick="window._mbSetMethod('${m.id}')" class="py-2 rounded-full ${ui.method===m.id ? 'btn-silver' : 'btn-dark'}">${m.l}</button>`).join('')}
+                </div>
+                <button onclick="window._mbCommitTopup()" class="w-full py-3 rounded-full btn-vapor text-xs">确认充值 +${fmt(Number(ui.amount)||0)}${Number(ui.gift)>0 ? '（送 '+fmt(Number(ui.gift))+'）' : ''}</button>
+              </div>
+
+              <!-- 充值流水与两步撤回 -->
+              <div class="space-y-1.5 pt-1 k63-bdr-t">
+                <div onclick="window._mbToggleTx()" class="flex items-center justify-between px-1 k63-fs-11 cursor-pointer">
+                  <span class="k63-txt-muted">充值流水（${p.txns.length} 笔）</span>
+                  <span class="k63-txt-silver">${ui.showTx ? '收起 ▴' : '查看 / 撤回 ›'}</span>
+                </div>
+                ${ui.showTx ? `
+                  <div class="k63-mb-tx-scroll space-y-1">
+                    ${p.txns.length ? p.txns.map(tx => {
+                      const undoArmed = v63IsArmed('mb_undo_' + tx.id);
+                      return `
+                        <div class="py-1.5 k63-bdr-b flex items-center justify-between gap-2 k63-fs-11">
+                          <div class="min-w-0">
+                            <div class="font-mono-num ${tx.undone ? 'k63-txt-dim' : 'k63-txt-bright'}">充 +${fmt(tx.principal)}${tx.gift ? ' · 送 ' + fmt(tx.gift) : ''}${tx.undone ? '（已撤回）' : ''}</div>
+                            <div class="k63-fs-10 k63-txt-dim truncate">${tx.at} · ${tx.method} · ${tx.staff}</div>
+                          </div>
+                          ${(!tx.undone && isBoss) ? `
+                            <button onclick="window._mbUndoTx('${tx.id}')" class="k63-co-pill shrink-0 ${undoArmed ? 'k63-tap-armed' : 'k63-danger-soft'}">${undoArmed ? '再点确认撤回' : '撤回'}</button>
+                          ` : ''}
+                        </div>`;
+                    }).join('') : '<div class="py-3 text-center k63-fs-10 k63-txt-dim">暂无流水</div>'}
+                  </div>` : ''}
+              </div>
+
+              <!-- 店主专属：冻结挂失 & 退卡退本金（赠金清零） -->
+              ${isBoss ? `
+                <div class="pt-2 k63-bdr-t space-y-2">
+                  <div class="flex items-center justify-between">
+                    <span class="k63-fs-10 k63-txt-muted">店主卡务安全（写风控日志）</span>
+                    <div class="flex items-center gap-1.5">
+                      <button onclick="window._mbToggleFreeze()" class="k63-co-pill btn-dark">${p.frozen ? '解冻恢复此卡' : '冻结挂失'}</button>
+                      ${p.principal > 0 ? `<button onclick="window._mbToggleRefundBox()" class="k63-co-pill k63-danger-soft">${ui.showRefundBox ? '收起退卡' : '退卡退本金'}</button>` : ''}
+                    </div>
+                  </div>
+                  ${ui.showRefundBox && p.principal > 0 ? `
+                    <div class="k63-co-wine space-y-2 fade-in">
+                      <div class="k63-fs-11 k63-txt-bright">仅退剩余实充本金 <span class="font-mono-num font-semibold">${fmt(p.principal)}</span>，账面赠金 <span class="font-mono-num">${fmt(p.gift)}</span> 自动清零销卡</div>
+                      <div class="grid grid-cols-3 gap-1.5 text-xs">
+                        ${[{id:'wx',l:'退微信'},{id:'ali',l:'退支付宝'},{id:'cash',l:'退现金'}].map(ch => `<button onclick="window._mbSetRefundCh('${ch.id}')" class="py-1.5 rounded-full ${ui.refundCh===ch.id ? 'btn-silver' : 'btn-dark'}">${ch.l}</button>`).join('')}
+                      </div>
+                      <button onclick="window._mbCommitRefundCard()" class="w-full py-2.5 rounded-full text-xs ${v63IsArmed('mb_refund_card') ? 'k63-tap-armed' : 'btn-vapor'}">${v63IsArmed('mb_refund_card') ? '再点一次确认退本金 ' + fmt(p.principal) + ' 并销卡' : '退还本金 ' + fmt(p.principal) + ' 并清零赠金'}</button>
+                    </div>` : ''}
+                </div>` : ''}
+            `}
+          ` : ''}
+        </div>
+      </div>`);
+  };
+
+  window._mbSetQ = v => { ui.q = v; ui.searched = false; ui.picked = null; };
+  window._mbTry8842 = () => { ui.q = '8842'; searchNow(); };
+  window._mbSearch = searchNow;
+  window._mbPick = id => {
+    ui.picked = state.members.find(x => x.id === id) || null;
+    ui.verified = state.role === 'boss';
+    ui.verifyInput = '';
+    draw();
+  };
+  window._mbVerifyIn = v => { ui.verifyInput = v.trim(); };
+  window._mbCheckVerify = () => {
+    if (!ui.picked) return;
+    const v = ui.verifyInput;
+    if (v === ui.picked.phone) {
+      ui.verified = true;
+      showToast('持卡人完整手机号核验通过');
+      draw();
+    } else {
+      showToast('完整 11 位手机号不匹配，请与客人当面核对', true);
+    }
+  };
+  window._mbSwitchMode = m => { ui.mode = m; draw(); };
+  window._mbPickTier = (pri, gif) => { ui.amount = String(pri); ui.gift = String(gif); draw(); };
+  window._mbSetMethod = m => { ui.method = m; draw(); };
+  window._mbToggleTx = () => { ui.showTx = !ui.showTx; draw(); };
+  window._mbToggleFreeze = () => {
+    if (!ui.picked) return;
+    ui.picked.frozen = !ui.picked.frozen;
+    state.auditLogs.unshift({ type: 'member', title: `会员卡${ui.picked.frozen ? '冻结挂失' : '解冻恢复'} · ${ui.picked.name}（${ui.picked.phone}）`, sub: `店主 ${state.currentStaff} 操作` });
+    showToast(ui.picked.frozen ? '已冻结该会员卡，禁止扣卡' : '已解除冻结恢复正常使用');
+    draw();
+  };
+  window._mbToggleRefundBox = () => { ui.showRefundBox = !ui.showRefundBox; v63ClearArm(); draw(); };
+  window._mbSetRefundCh = ch => { ui.refundCh = ch; draw(); };
+  window._mbUndoTx = txId => {
+    const tx = ui.picked && ui.picked.txns.find(x => x.id === txId);
+    if (!tx || tx.undone) return;
+    v63TapGuard('mb_undo_' + txId, draw, () => {
+      if (ui.picked.principal < tx.principal || ui.picked.gift < tx.gift) {
+        showToast('卡内剩余本金或赠金已消费，不足整笔撤回，请用退卡退剩余本金', true);
+        return;
+      }
+      tx.undone = true;
+      ui.picked.principal -= tx.principal;
+      ui.picked.gift -= tx.gift;
+      ui.picked.balance = ui.picked.principal + ui.picked.gift;
+      state.dashboardData.today.cardTopup = Math.max(0, (state.dashboardData.today.cardTopup || 0) - tx.principal);
+      state.auditLogs.unshift({ type: 'member', title: `撤回会员充值 −${fmt(tx.principal)}（扣回赠金 ${fmt(tx.gift)}）`, sub: `${ui.picked.name} · 店主 ${state.currentStaff}` });
+      showToast(`已撤回充值 ${fmt(tx.principal)}`);
+      renderApp();
+      draw();
+    });
+  };
+  window._mbCommitTopup = () => {
+    const p = ui.picked;
+    if (!p) return;
+    const pri = Math.max(0, Number(ui.amount) || 0);
+    const gif = Math.max(0, Number(ui.gift) || 0);
+    if (pri <= 0) return;
+    p.principal += pri;
+    p.gift += gif;
+    p.balance = p.principal + p.gift;
+    p.totalTopup += pri;
+    const mLabel = ui.method === 'cash' ? '现金' : ui.method === 'ali' ? '支付宝' : '微信';
+    p.txns.unshift({ id: uid(), at: '刚刚', principal: pri, gift: gif, method: mLabel, staff: state.currentStaff, table: ui.table || '吧台', undo: false, undone: false });
+    state.dashboardData.today.cardTopup = (state.dashboardData.today.cardTopup || 0) + pri;
+    if (ui.method === 'cash') state.dashboardData.today.cashRev += pri;
+    if (gif > 0) state.auditLogs.unshift({ type: 'topupGift', title: `带赠金会员充值 · 充 ${fmt(pri)} 送 ${fmt(gif)}`, sub: `${p.name} · ${mLabel} · ${state.currentStaff}` });
+    showToast(`已充值 +${fmt(pri)}${gif ? ' 送 ' + fmt(gif) : ''}`);
+    if (due > 0) ui.mode = 'pay';
+    renderApp();
+    draw();
+  };
+  window._mbCommitPay = () => {
+    const p = ui.picked;
+    if (!p || p.frozen || !ui.verified) return;
+    const take = Math.min(p.balance, ui.due);
+    if (take <= 0) return;
+    const fromPri = Math.min(p.principal, take);
+    const fromGif = take - fromPri;
+    p.principal -= fromPri;
+    p.gift -= fromGif;
+    p.balance = p.principal + p.gift;
+    state.dashboardData.today.cardSpend = (state.dashboardData.today.cardSpend || 0) + take;
+    if (take >= 300) {
+      state.auditLogs.unshift({ type: 'memberPay', title: `大额会员卡扣款 ${fmt(take)}（本金 ${fmt(fromPri)} + 赠金 ${fmt(fromGif)}）`, sub: `${p.name} · ${ui.table || '吧台'} · ${state.currentStaff}` });
+    }
+    closeOverlay();
+    if (take >= ui.due) {
+      const m = calcCheckoutMetrics();
+      finalizeTableAfterPay(m, `会员卡（${p.name}）`, 'member', take, false);
+      showToast(`会员卡扣款 ${fmt(take)} 结清成功（会员消费单列，不虚增现金实收）`);
+    } else {
+      const m = calcCheckoutMetrics();
+      m.sb.partialPaid = (m.sb.partialPaid || 0) + take;
+      renderApp();
+      showToast(`已从会员卡先扣 ${fmt(take)}，剩余 ${fmt(ui.due - take)} 请选其他方式补齐`);
+    }
+  };
+  window._mbCommitRefundCard = () => {
+    const p = ui.picked;
+    if (!p || p.principal <= 0) return;
+    v63TapGuard('mb_refund_card', draw, () => {
+      const refPri = p.principal;
+      const clrGif = p.gift;
+      if (ui.refundCh === 'cash') state.shift.cashRefunds += refPri;
+      p.principal = 0;
+      p.gift = 0;
+      p.balance = 0;
+      p.refunded = true;
+      state.auditLogs.unshift({ type: 'memberRefund', title: `会员退卡销户 · 退还剩余本金 ${fmt(refPri)}（清零赠金 ${fmt(clrGif)}）`, sub: `${p.name}（${p.phone}）· 店主 ${state.currentStaff}` });
+      closeOverlay();
+      renderApp();
+      showToast(`已退还 ${p.name} 剩余本金 ${fmt(refPri)}，赠金 ${fmt(clrGif)} 已清零销户`);
+    });
+  };
+
+  draw();
+}
+
+// ---------- D. 8 处高危资金动作原生两步确认（首点变红警，3 秒自动复位，零系统弹窗） ----------
+openOrderDetailModal = function (oid) {
+  const o = state.orders.find(x => x.id === oid);
+  if (!o) return;
+  const canSwitchChannel = !o.reversed && o.tag !== '签单' && o.channel !== 'group' && o.channel !== 'member';
+  const draw = () => {
+    const armed = v63IsArmed('rev_' + o.id);
+    renderOverlay(`
+      <div class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
+        <div onclick="v63ClearArm();closeOverlay()" class="absolute inset-0 k63-modal-backdrop"></div>
+        <div class="relative sheet-up k63-sheet-box p-5 pb-7 space-y-4">
+          <div class="flex items-center justify-between">
+            <div><div class="font-display text-base font-semibold">${o.table} 订单详情</div><div class="k63-fs-11 k63-txt-muted">${o.time} · ${o.pay} · ${o.staff}</div></div>
+            <button onclick="v63ClearArm();closeOverlay()" class="w-8 h-8 rounded-full btn-dark text-xs">✕</button>
+          </div>
+          <div class="p-3.5 rounded-2xl card-metal space-y-2 text-xs">
+            ${o.lines.map(l => `<div class="flex justify-between"><span>${l.name} ×${l.qty}</span><span class="font-mono-num">${fmt(l.price * l.qty)}</span></div>`).join('')}
+            <div class="pt-2 k63-bdr-t flex justify-between font-semibold"><span>实结金额</span><span class="font-mono-num">${fmt(o.total)}</span></div>
+          </div>
+          ${canSwitchChannel ? `
+            <div class="space-y-1.5">
+              <div class="k63-fs-10 k63-txt-muted">原位改收款方式（手滑点错现金/微信时直改，已走线上通道款后端自动锁改）</div>
+              <div class="grid grid-cols-3 gap-2 text-xs">
+                ${[{k:'wx',l:'微信支付'},{k:'ali',l:'支付宝'},{k:'cash',l:'现金'}].map(ch => `
+                  <button onclick="changeOrderChannel('${o.id}','${ch.k}','${ch.l}')" class="py-2 rounded-full ${o.channel===ch.k ? 'btn-silver' : 'btn-dark'}">${ch.l}</button>
+                `).join('')}
+              </div>
+            </div>` : ''}
+          ${!o.reversed ? `
+            <button onclick="v63TapGuard('rev_${o.id}', window._redrawOd, function(){ reverseOrderInPlace('${o.id}'); })" class="w-full py-3 rounded-full text-xs ${armed ? 'k63-tap-armed' : 'k63-danger-soft'}">
+              ${armed ? '再点一次确认原位全退 ' + fmt(o.total) + '（不可撤销）' : '原位全退冲回（按原渠道扣实收 · 不回桌台）'}
+            </button>` : `<div class="text-center text-xs k63-txt-danger">该单已冲回并写入风控审计</div>`}
+        </div>
+      </div>`);
+  };
+  window._redrawOd = draw;
+  draw();
+};
+
+openShiftCloseModal = function () {
+  const activeCnt = state.tables.filter(t => ['occupied', 'precheck', 'claim'].includes(t.status)).length;
+  const cashExp = state.expenses.filter(e => e.isCash).reduce((s, e) => s + e.amt, 0);
+  const expectedCash = state.shift.pettyCash + state.dashboardData.today.cashRev - state.shift.cashRefunds - cashExp;
+  if (window._blindCashInput === undefined) window._blindCashInput = '';
+  const draw = () => {
+    const armed = v63IsArmed('shift_close');
+    renderOverlay(`
+      <div class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
+        <div onclick="v63ClearArm();closeOverlay()" class="absolute inset-0 k63-modal-backdrop"></div>
+        <div class="relative sheet-up k63-sheet-box p-5 pb-7 space-y-4">
+          <div class="flex items-center justify-between">
+            <div>
+              <div class="text-sm font-semibold">交班盲盘对账</div>
+              <div class="k63-fs-10 k63-txt-muted mt-0.5">录入实点前严格隐藏应有现金 · 防止凑数平账</div>
+            </div>
+            <button onclick="v63ClearArm();closeOverlay()" class="w-8 h-8 rounded-full btn-dark text-xs">✕</button>
+          </div>
+          <div class="p-3 rounded-xl card-metal text-xs space-y-1.5">
+            <div class="flex justify-between"><span class="k63-txt-muted">在座未结桌台（自动结转下一班）</span><span class="font-mono-num">${activeCnt} 桌 · ${fmt(totalActiveUnpaid())}</span></div>
+            <div class="flex justify-between"><span class="k63-txt-muted">备用金 / 现金退款 / 现金支出</span><span class="font-mono-num">${fmt(state.shift.pettyCash)} / −${fmt(state.shift.cashRefunds)} / −${fmt(cashExp)}</span></div>
+          </div>
+          <div>
+            <div class="k63-fs-11 k63-txt-muted mb-1.5">请清点钱箱输入实点现金（支持角分小数 · 演示参考：${expectedCash}）</div>
+            <input type="text" inputmode="decimal" value="${window._blindCashInput}" placeholder="输入钱箱实点现金金额" oninput="window._blindCashInput=this.value" class="w-full k63-co-in-lg font-mono-num outline-none" />
+          </div>
+          <button onclick="if(window._blindCashInput===''||isNaN(Number(window._blindCashInput))){showToast('请先输入实点现金金额',true);return;} v63TapGuard('shift_close', window._redrawShift, function(){ commitBlindShift(${expectedCash}); window._blindCashInput=''; })" class="w-full py-3.5 rounded-full text-xs ${armed ? 'k63-tap-armed' : 'btn-vapor'}">
+            ${armed ? '再点一次确认提交盲盘（实点 ¥' + window._blindCashInput + '）' : '确认交班并推送老板验收'}
+          </button>
+        </div>
+      </div>`);
+  };
+  window._redrawShift = draw;
+  draw();
+};
+
+openReservedTableSheet = function (tid) {
+  const t = state.tables.find(x => x.id === tid);
+  if (!t) return;
+  const draw = () => {
+    const refArm = v63IsArmed('res_ref_' + tid);
+    const forfArm = v63IsArmed('res_forf_' + tid);
+    renderOverlay(`
+      <div class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
+        <div onclick="v63ClearArm();closeOverlay()" class="absolute inset-0 k63-modal-backdrop"></div>
+        <div class="relative sheet-up k63-sheet-box p-5 pb-7 space-y-4">
+          <div class="flex items-center justify-between">
+            <div>
+              <div class="font-display text-lg font-semibold">${t.id} 预订锁台</div>
+              <div class="text-xs k63-txt-muted mt-0.5">${t.reserveName} · ${t.guests}人 · 预计 ${t.reserveTime} 到店</div>
+            </div>
+            <button onclick="v63ClearArm();closeOverlay()" class="w-8 h-8 rounded-full btn-dark text-xs">✕</button>
+          </div>
+          <div class="p-3.5 rounded-2xl card-metal flex items-center justify-between text-xs">
+            <span class="k63-txt-muted">预收定金（开台结账自动抵消）</span>
+            <span class="font-mono-num text-base k63-txt-bright">${fmt(t.deposit)}</span>
+          </div>
+          <button onclick="v63ClearArm();arriveReservedTable('${tid}')" class="w-full py-3.5 rounded-full btn-vapor text-sm">客人到店 · 立即开台</button>
+          <div class="grid grid-cols-2 gap-2">
+            <button onclick="v63TapGuard('res_ref_${tid}', window._redrawResSheet, function(){ cancelReservation('${tid}', 'refund'); })" class="py-2.5 rounded-full text-xs ${refArm ? 'k63-tap-armed' : 'btn-dark'}">${refArm ? '再点确认退定金' : '退回定金并释台'}</button>
+            <button onclick="v63TapGuard('res_forf_${tid}', window._redrawResSheet, function(){ cancelReservation('${tid}', 'forfeit'); })" class="py-2.5 rounded-full text-xs ${forfArm ? 'k63-tap-armed' : 'k63-danger-soft'}">${forfArm ? '再点确认没收 ' + fmt(t.deposit) : '爽约没收定金'}</button>
+          </div>
+        </div>
+      </div>`);
+  };
+  window._redrawResSheet = draw;
+  draw();
+};
+
+const _origOpenPendingCash = openPendingCashSheet;
+openPendingCashSheet = function () {
+  const list = state.tables.filter(t => t.cashCall && ['precheck', 'occupied'].includes(t.status) && tableUnpaidSpend(t) > 0);
+  const isCashier = state.role === 'boss';
+  const draw = () => renderOverlay(`
+    <div class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
+      <div onclick="v63ClearArm();closeOverlay()" class="absolute inset-0 k63-modal-backdrop"></div>
+      <div class="relative sheet-up k63-sheet-box p-5 pb-7 space-y-3.5">
+        <div class="flex items-center justify-between">
+          <div>
+            <div class="text-sm font-semibold k63-txt-bright">吧台待收现金 · ${list.length} 桌</div>
+            <div class="k63-fs-11 k63-txt-muted mt-0.5">${isCashier ? '核对实欠金额无误后两步确认入箱，防中途加酒漏收' : '外场服务员无现金入箱权限，请交由吧台收银确认'}</div>
+          </div>
+          <button onclick="v63ClearArm();closeOverlay()" class="w-8 h-8 rounded-full btn-dark text-xs">✕</button>
+        </div>
+        ${list.length === 0 ? '<div class="py-8 text-center text-xs k63-txt-dim">当前无待收现金桌台</div>' : list.map(t => {
+          const amt = tableUnpaidSpend(t);
+          const arm = v63IsArmed('cash_in_' + t.id);
+          return `
+            <div class="p-3.5 rounded-2xl card-crimson space-y-3">
+              <div class="flex items-center justify-between">
+                <div>
+                  <div class="text-sm font-semibold k63-txt-bright">${t.id} 桌 · ${t.staff || '值班'}呼叫现金买单</div>
+                  <div class="k63-fs-10 k63-txt-muted mt-0.5 font-mono-num">${t.guests}人 · 开台 ${t.openedAt}</div>
+                </div>
+                <div class="font-mono-num text-lg font-medium k63-txt-danger">${fmt(amt)}</div>
+              </div>
+              ${isCashier ? `
+                <div class="grid grid-cols-3 gap-2">
+                  <button onclick="v63ClearArm();openTableDetail('${t.id}')" class="py-2.5 rounded-full btn-dark k63-fs-11">看账单</button>
+                  <button onclick="v63TapGuard('cash_in_${t.id}', window._redrawCashIn, function(){ confirmCashDrawerIn('${t.id}'); })" class="col-span-2 py-2.5 rounded-full k63-fs-11 ${arm ? 'k63-tap-armed' : 'btn-vapor'}">${arm ? '再点确认已收钞 ' + fmt(amt) : '收到钞票 · 确认现金入箱'}</button>
+                </div>` : `<div class="py-2 px-3 rounded-xl btn-dark k63-fs-11 k63-txt-muted text-center">等待吧台收银员 / 老板确认收现入箱…</div>`}
+            </div>`;
+        }).join('')}
+      </div>
+    </div>`);
+  window._redrawCashIn = openPendingCashSheet;
+  draw();
+};
+
+openTableActionsMenu = function () {
+  const t = state.tables.find(x => x.id === state.activeTableId);
+  if (!t) return;
+  const draw = () => {
+    const arm = v63IsArmed('cancel_tbl_' + t.id);
+    renderOverlay(`
+      <div class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
+        <div onclick="v63ClearArm();openTableDetail('${t.id}')" class="absolute inset-0 k63-modal-backdrop"></div>
+        <div class="relative sheet-up k63-sheet-box p-5 pb-7 space-y-3">
+          <div class="flex items-center justify-between mb-1">
+            <span class="text-sm font-semibold">${t.id} 台面调度</span>
+            <button onclick="v63ClearArm();openTableDetail('${t.id}')" class="w-8 h-8 rounded-full btn-dark text-xs">✕</button>
+          </div>
+          <div class="grid grid-cols-2 gap-2 text-xs">
+            <button onclick="openTargetTablePicker('transfer')" class="py-3 rounded-xl btn-dark">转台（选空台）</button>
+            <button onclick="openTargetTablePicker('merge')" class="py-3 rounded-xl btn-dark">并台（保留高消低消）</button>
+            <button onclick="${t.linkedTo ? 'unlinkActiveTable()' : `openTargetTablePicker('link')`}" class="py-3 rounded-xl btn-dark">${t.linkedTo ? '解除联台 (' + t.linkedTo + ')' : '联台（选在座桌）'}</button>
+            <button onclick="addSubBill()" class="py-3 rounded-xl btn-dark">新增搭台子单</button>
+            ${t.subBills.length > 1 ? `<button onclick="mergeSubBills()" class="py-3 rounded-xl btn-dark">合并搭台子单</button>` : ''}
+            <button onclick="markPrecheck()" class="py-3 rounded-xl btn-dark">打预结单（待买单）</button>
+            <button onclick="v63TapGuard('cancel_tbl_${t.id}', window._redrawTblAct, function(){ cancelActiveTable(); })" class="py-3 rounded-xl ${arm ? 'k63-tap-armed' : 'k63-danger-soft'}">${arm ? '再点一次确认撤台' : '撤台'}</button>
+          </div>
+        </div>
+      </div>`);
+  };
+  window._redrawTblAct = draw;
+  draw();
+};
+
+openCreditTabsModal = function () {
+  window._repayCh = window._repayCh || 'wx';
+  const ways = [{ v: 'wx', l: '微信' }, { v: 'ali', l: '支付宝' }, { v: 'cash', l: '现金' }];
+  const draw = () => renderOverlay(`
+    <div class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
+      <div onclick="v63ClearArm();closeOverlay()" class="absolute inset-0 k63-modal-backdrop"></div>
+      <div class="relative sheet-up k63-sheet-box p-5 pb-7 space-y-3">
+        <div class="flex items-center justify-between">
+          <span class="text-sm font-semibold">签单未回款账本</span>
+          <button onclick="v63ClearArm();closeOverlay()" class="w-8 h-8 rounded-full btn-dark text-xs">✕</button>
+        </div>
+        ${state.creditTabs.some(c => !c.settled) ? `
+          <div class="flex items-center justify-between">
+            <span class="k63-fs-11 k63-txt-muted">本次回款入账渠道</span>
+            <div class="flex gap-1.5">
+              ${ways.map(m => `<button onclick="window._repayCh='${m.v}';window._redrawCred()" class="k63-co-pill ${window._repayCh===m.v ? 'btn-silver' : 'btn-dark'}">${m.l}</button>`).join('')}
+            </div>
+          </div>` : ''}
+        ${state.creditTabs.map(c => {
+          const arm = v63IsArmed('cred_' + c.id);
+          return `
+            <div class="p-3.5 rounded-2xl card-metal flex items-center justify-between gap-2 text-xs">
+              <div>
+                <div class="font-medium k63-txt-bright">${c.signer} · ${c.table}</div>
+                <div class="k63-fs-10 k63-txt-muted mt-0.5">${c.time} · ${c.note}</div>
+              </div>
+              ${c.settled
+                ? '<span class="k63-fs-11 k63-txt-muted">已回款</span>'
+                : `<button onclick="v63TapGuard('cred_${c.id}', window._redrawCred, function(){ settleCreditTab('${c.id}'); })" class="px-3 py-1.5 rounded-full k63-fs-11 shrink-0 ${arm ? 'k63-tap-armed' : 'btn-silver'}">${arm ? '再点确认回款 ' + fmt(c.amt) : '核销 ' + fmt(c.amt)}</button>`}
+            </div>`;
+        }).join('')}
+      </div>
+    </div>`);
+  window._redrawCred = draw;
+  draw();
+};
+
+// 手机管店补齐删除酒品与改桌号/删桌（两步防误触，解决输错名字变死胡同）
+const _origOpenEditDrink = openEditDrinkModal;
+openEditDrinkModal = function (id) {
+  _origOpenEditDrink(id);
+  if (!id) return;
+  const m = state.shopMenu.find(x => x.id === id);
+  if (!m) return;
+  const sheet = document.querySelector('#overlay-root .sheet-up');
+  if (sheet && !document.getElementById('sm-dr-del')) {
+    const btn = document.createElement('button');
+    btn.id = 'sm-dr-del';
+    btn.className = 'w-full py-2.5 rounded-full k63-danger-soft text-xs';
+    btn.textContent = '删除此酒品';
+    btn.onclick = function () {
+      if (btn.dataset.arm !== '1') {
+        btn.dataset.arm = '1';
+        btn.className = 'w-full py-2.5 rounded-full k63-tap-armed text-xs';
+        btn.textContent = '再点一次确认删除《' + m.name + '》';
+        return;
+      }
+      state.shopMenu = state.shopMenu.filter(x => x.id !== id);
+      closeOverlay(); renderApp();
+      showToast('已删除酒品《' + m.name + '》');
+    };
+    sheet.appendChild(btn);
+  }
+};
+
+const _origOpenEditTableMin = openEditTableMinModal;
+openEditTableMinModal = function (tid) {
+  _origOpenEditTableMin(tid);
+  const t = state.tables.find(x => x.id === tid);
+  if (!t) return;
+  const sheet = document.querySelector('#overlay-root .sheet-up');
+  if (sheet && !document.getElementById('sm-tb-del')) {
+    const btn = document.createElement('button');
+    btn.id = 'sm-tb-del';
+    btn.className = 'w-full py-2.5 rounded-full k63-danger-soft text-xs';
+    btn.textContent = '停用并删除 ' + t.id + ' 桌台';
+    btn.onclick = function () {
+      if (t.status !== 'empty') { showToast('当前桌台在座或有预订，结清后才可停用', true); return; }
+      if (btn.dataset.arm !== '1') {
+        btn.dataset.arm = '1';
+        btn.className = 'w-full py-2.5 rounded-full k63-tap-armed text-xs';
+        btn.textContent = '再点一次确认停用删除 ' + t.id;
+        return;
+      }
+      state.tables = state.tables.filter(x => x.id !== tid);
+      closeOverlay(); renderApp();
+      showToast('已停用删除桌台 ' + tid);
+    };
+    sheet.appendChild(btn);
+  }
+};
+
+// 一键评审跳转器（供工作台顶部 0.6.11 快捷胶囊和 URL 参数直达）
+function jumpV611Demo(scene) {
+  initV611State();
+  closeOverlay();
+  v63ClearArm();
+  if (scene === 'checkout') {
+    state.role = 'boss'; updateStudioRoleBtns();
+    state.tab = 'tables'; state.activeTableId = 'A1'; state.activeSubBillIdx = 0;
+    startCheckout();
+    state.checkout.showDealTray = true;
+    renderApp();
+  } else if (scene === 'voucher') {
+    jumpV611Demo('checkout');
+    openGrouponVoucherModal();
+  } else if (scene === 'pkg') {
+    state.role = 'boss'; updateStudioRoleBtns();
+    state.tab = 'tables'; state.activeTableId = 'A1'; state.activeSubBillIdx = 0;
+    state.orderMenuCat = '团购'; state.subScreen = 'ordering';
+    renderApp();
+    openGroupPkgChoiceModal('pkg_duo611');
+  } else if (scene === 'draft') {
+    state.role = 'boss'; updateStudioRoleBtns();
+    state.tab = 'tables'; state.activeTableId = 'A1'; state.activeSubBillIdx = 0;
+    state.orderMenuCat = '特调'; state.subScreen = 'ordering';
+    if (!state.orderDraft.length) {
+      const m1 = state.menu.find(x => x.cat === '特调') || state.menu[0];
+      state.orderDraft = [
+        { uid: uid(), menuId: m1.id, name: m1.name, spec: '少冰 · 标准', qty: 2, price: m1.price, state: 'served', gifted: false, paidOnline: false },
+        { uid: uid(), menuId: 'pkg_duo611', name: '双人微醺任选套餐', spec: '烟熏尼格罗尼 + 紫苏金汤力 + 黑松露薯条', qty: 1, price: 168, state: 'held', gifted: false, paidOnline: false, isGroupPkg: true }
+      ];
+    }
+    renderApp();
+    openOrderDraftSheet();
+  } else if (scene === 'member_boss') {
+    state.role = 'boss'; updateStudioRoleBtns();
+    state.tab = 'dashboard'; state.subScreen = null;
+    renderApp();
+    openMemberSheet('manage', 0, 'A1');
+    window._mbTry8842();
+    window._mbPick('m1');
+    window._mbToggleRefundBox();
+  } else if (scene === 'member_pay_staff') {
+    state.role = 'staff'; updateStudioRoleBtns();
+    state.tab = 'tables'; state.activeTableId = 'A1';
+    startCheckout();
+    openMemberSheet('pay', 420, 'A1');
+    window._mbTry8842();
+    window._mbPick('m1');
+  } else if (scene === 'twotap') {
+    state.role = 'boss'; updateStudioRoleBtns();
+    state.tab = 'orders'; state.subScreen = null;
+    renderApp();
+    if (state.orders[0]) {
+      openOrderDetailModal(state.orders[0].id);
+      v63TapGuard('rev_' + state.orders[0].id, window._redrawOd, function(){});
+    }
+  }
+}
+
 const DEVICE_PRESETS = {
   se:  { w: 375, h: 667, r: 28, cls: ['dev-narrow', 'dev-compact'], label: 'iPhone SE · 375×667（矮屏苹果）' },
   pro: { w: 393, h: 852, r: 46, cls: [],                             label: 'iPhone 15 Pro · 393×852（标准灵动岛）' },
@@ -8091,6 +9591,13 @@ window.onload = function () {
   else if (modal === 'team_detail') { v63RankUi.expandedStaff = '阿杰'; openV63TeamModal(true); }
   else if (modal === 'invite_card' || screen === 'guest_invite') openGuestInviteScreen(p.get('guest') || 'rc1', p.get('pub') === '1');
   else if (modal === 'wx_share') { state.subScreen = 'recruit'; renderApp(); openRecruitWeChatShareModal(p.get('guest') || 'rc1'); }
+  else if (modal === 'v611_checkout') jumpV611Demo('checkout');
+  else if (modal === 'v611_voucher') jumpV611Demo('voucher');
+  else if (modal === 'v611_pkg') jumpV611Demo('pkg');
+  else if (modal === 'v611_draft') jumpV611Demo('draft');
+  else if (modal === 'v611_member_boss') jumpV611Demo('member_boss');
+  else if (modal === 'v611_member_staff') jumpV611Demo('member_pay_staff');
+  else if (modal === 'v611_twotap') jumpV611Demo('twotap');
 };
 </script>
 

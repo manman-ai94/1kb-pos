@@ -1,0 +1,870 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>1Kb 桌台页 · 三套极简高级排版方向横评</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #050508;
+      --canvas: #060609;
+      --surf: #111218;
+      --surf-empty: #0B0C11;
+      --bdr: rgba(255, 255, 255, 0.08);
+      --bdr-soft: rgba(255, 255, 255, 0.055);
+      --txt: #F4F6FA;
+      --silver: #CFD6E6;
+      --muted: #8E95A8;
+      --dim: #5D6477;
+      --blue: #5C9BFF;
+      --blue-soft: #90BCFF;
+      --jade: #2DD4A8;
+      --jade-soft: #6CE8C6;
+      --red: #E53955;
+      --red-soft: #FF8DA3;
+      --amber: #E5AA46;
+      --amber-soft: #F2C97D;
+      --purple: #A782F5;
+      --purple-soft: #CDB8FF;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      background:
+        radial-gradient(60% 35% at 50% 0%, rgba(196, 37, 61, 0.11) 0%, rgba(5, 5, 8, 0) 70%),
+        var(--bg);
+      color: var(--txt);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+      -webkit-font-smoothing: antialiased;
+      padding: 22px 24px 40px;
+    }
+    .num { font-family: "Outfit", -apple-system, sans-serif; font-variant-numeric: tabular-nums; }
+
+    .page-head {
+      max-width: 1320px;
+      margin: 0 auto 22px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .page-title { font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
+    .page-sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+    .legend-bar {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .lg-item { display: inline-flex; align-items: center; gap: 5px; }
+    .lg-dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+
+    .grid-3 {
+      max-width: 1320px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: repeat(3, minmax(393px, 1fr));
+      gap: 28px;
+      align-items: start;
+      justify-items: center;
+    }
+    @media (max-width: 1280px) {
+      .grid-3 { grid-template-columns: 1fr; }
+    }
+
+    .col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+      width: 405px;
+    }
+    .col-meta {
+      width: 393px;
+      padding: 0 2px;
+    }
+    .col-kicker {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .col-name { font-size: 14px; font-weight: 600; color: var(--txt); }
+    .col-tag {
+      font-size: 10px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(255,255,255,0.06);
+      border: 0.5px solid rgba(255,255,255,0.1);
+      color: var(--silver);
+    }
+    .col-tag-rec {
+      background: rgba(196, 37, 61, 0.18);
+      border-color: rgba(229, 57, 85, 0.45);
+      color: #FF9EB0;
+    }
+    .col-desc { font-size: 11.5px; color: var(--muted); margin-top: 4px; line-height: 1.45; }
+
+    /* Phone Shell (393x852 iPhone 15 Pro) */
+    .phone {
+      width: 393px;
+      height: 852px;
+      border-radius: 44px;
+      background: var(--canvas);
+      border: 1px solid rgba(255,255,255,0.12);
+      box-shadow: 0 28px 70px rgba(0,0,0,0.75), inset 0 0.5px 0 rgba(255,255,255,0.14);
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .phone::before {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto 0;
+      height: 190px;
+      background: radial-gradient(75% 85% at 50% -15%, rgba(196, 37, 61, 0.14) 0%, transparent 72%);
+      pointer-events: none;
+    }
+    .status-bar {
+      height: 44px;
+      padding: 13px 24px 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--txt);
+      position: relative;
+      z-index: 5;
+      flex-shrink: 0;
+    }
+    .island {
+      width: 108px;
+      height: 26px;
+      border-radius: 999px;
+      background: #000;
+      position: absolute;
+      left: 50%;
+      top: 9px;
+      transform: translateX(-50%);
+    }
+    .area-row {
+      height: 38px;
+      padding: 2px 110px 0 16px;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      position: relative;
+      z-index: 5;
+      flex-shrink: 0;
+    }
+    .wx-cap {
+      position: absolute;
+      right: 12px;
+      top: 47px;
+      width: 84px;
+      height: 28px;
+      border-radius: 999px;
+      background: rgba(16, 16, 22, 0.72);
+      border: 0.5px solid rgba(255, 255, 255, 0.16);
+      display: flex;
+      align-items: center;
+      justify-content: space-evenly;
+      z-index: 10;
+      color: #fff;
+      font-size: 11px;
+    }
+    .wx-cap-sep { width: 0.5px; height: 13px; background: rgba(255,255,255,0.2); }
+    .wx-cap-ring { width: 13px; height: 13px; border-radius: 50%; border: 1.5px solid #fff; display: flex; align-items: center; justify-content: center; }
+    .wx-cap-dot { width: 4.5px; height: 4.5px; border-radius: 50%; background: #fff; }
+    .area-tab { font-size: 13px; color: #6B7184; padding-bottom: 5px; border-bottom: 1.5px solid transparent; }
+    .area-tab.on { color: #F4F6FA; font-weight: 600; border-bottom-color: #E53955; }
+
+    .state-row {
+      margin: 2px 14px 0;
+      padding: 8px 0 9px;
+      border-top: 0.5px solid var(--bdr-soft);
+      border-bottom: 0.5px solid var(--bdr-soft);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 2px;
+      font-size: 10.5px;
+      color: var(--muted);
+      flex-shrink: 0;
+      position: relative;
+      z-index: 5;
+    }
+    .st-pill { display: inline-flex; align-items: center; gap: 3px; padding: 3px 5px; border-radius: 999px; white-space: nowrap; }
+    .st-pill.on { background: rgba(255,255,255,0.11); color: #fff; font-weight: 500; }
+    .st-dot { width: 5.5px; height: 5.5px; border-radius: 50%; }
+
+    .body-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px 14px 18px;
+      position: relative;
+      z-index: 5;
+    }
+    .body-scroll::-webkit-scrollbar { display: none; }
+
+    .bottom-nav {
+      margin: 0 18px 20px;
+      height: 54px;
+      border-radius: 999px;
+      background: rgba(16, 17, 24, 0.94);
+      border: 0.5px solid rgba(255,255,255,0.1);
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      padding: 5px;
+      align-items: center;
+      flex-shrink: 0;
+      position: relative;
+      z-index: 5;
+    }
+    .nav-item {
+      height: 100%;
+      border-radius: 999px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .nav-item.on { background: #ECEFF6; color: #090A0F; font-weight: 600; }
+    .nav-dot { width: 5px; height: 5px; border-radius: 50%; background: #C4253D; }
+
+    /* ============================================================
+       DIRECTION 1: 2-Column Architectural Dark Slate Cards (176px wide)
+       ============================================================ */
+    .d1-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+    }
+    .d1-card {
+      height: 138px;
+      border-radius: 16px;
+      background: #111219;
+      border: 0.5px solid rgba(255,255,255,0.08);
+      padding: 12px 12px 11px 14px;
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .d1-card::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 12px;
+      bottom: 12px;
+      width: 3px;
+      border-radius: 0 3px 3px 0;
+      background: var(--accent, #4C5264);
+    }
+    .d1-card.is-empty {
+      background: #0B0C11;
+      border-color: rgba(255,255,255,0.055);
+    }
+    .d1-card.is-empty::before { display: none; }
+    .d1-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .d1-id-wrap { display: flex; align-items: center; gap: 5px; min-width: 0; }
+    .d1-id { font-size: 17px; font-weight: 600; color: #fff; letter-spacing: -0.01em; }
+    .d1-guests { font-size: 11px; color: var(--accent-soft, var(--muted)); font-weight: 500; }
+    .d1-tag { font-size: 9.5px; padding: 1px 4.5px; border-radius: 4px; background: rgba(255,255,255,0.09); color: var(--silver); }
+    .d1-time { font-size: 10.5px; color: var(--dim); white-space: nowrap; }
+    .d1-time strong { color: var(--muted); font-weight: 500; }
+
+    .d1-mid { margin-top: 2px; }
+    .d1-amt-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .d1-amt { font-size: 21px; font-weight: 500; color: #F4F6FA; letter-spacing: -0.02em; line-height: 1.1; }
+    .d1-side-stat { font-size: 10.5px; color: var(--accent-soft, var(--silver)); font-weight: 500; white-space: nowrap; }
+    .d1-meta-line {
+      margin-top: 5px;
+      font-size: 10.5px;
+      color: var(--silver);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-height: 14px;
+    }
+    .d1-chip { color: var(--muted); }
+    .d1-chip-hl { color: #E2E7F2; }
+
+    .d1-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 10.5px;
+      color: var(--muted);
+    }
+    .d1-who { display: flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; }
+    .d1-cust { color: #E2E7F2; font-weight: 500; white-space: nowrap; }
+    .d1-staff { color: var(--dim); white-space: nowrap; }
+    .d1-state-lbl { font-size: 10px; color: var(--accent-soft, var(--muted)); font-weight: 500; white-space: nowrap; }
+    .d1-min-bar {
+      position: absolute;
+      left: 14px;
+      right: 12px;
+      bottom: 4px;
+      height: 2px;
+      border-radius: 99px;
+      background: rgba(255,255,255,0.07);
+      overflow: hidden;
+    }
+    .d1-min-fill { height: 100%; border-radius: 99px; background: var(--accent, #5C9BFF); }
+
+    /* ============================================================
+       DIRECTION 2: Full-Width High-Scan Ledger List (365px wide)
+       ============================================================ */
+    .d2-list {
+      display: flex;
+      flex-direction: column;
+    }
+    .d2-row {
+      display: grid;
+      grid-template-columns: 58px 1fr 86px;
+      align-items: center;
+      gap: 10px;
+      padding: 11px 6px 11px 12px;
+      border-bottom: 0.5px solid var(--bdr-soft);
+      position: relative;
+    }
+    .d2-row:last-child { border-bottom: none; }
+    .d2-bar {
+      position: absolute;
+      left: 0;
+      top: 13px;
+      bottom: 13px;
+      width: 3px;
+      border-radius: 99px;
+      background: var(--accent, #2C303D);
+    }
+    .d2-left { display: flex; flex-direction: column; gap: 2px; }
+    .d2-id-line { display: flex; align-items: center; gap: 4px; }
+    .d2-id { font-size: 16px; font-weight: 600; color: #fff; line-height: 1.1; }
+    .d2-sub-left { font-size: 10.5px; color: var(--accent-soft, var(--dim)); font-weight: 500; }
+
+    .d2-mid { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+    .d2-line1 {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      color: var(--silver);
+      white-space: nowrap;
+      overflow: hidden;
+    }
+    .d2-cust { color: #F4F6FA; font-weight: 500; }
+    .d2-staff { color: var(--muted); font-size: 11px; }
+    .d2-time { color: var(--dim); font-size: 10.5px; margin-left: auto; }
+    .d2-line2 {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 10.5px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .d2-line2 span { color: var(--silver); }
+
+    .d2-right { text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+    .d2-amt { font-size: 17px; font-weight: 500; color: #F4F6FA; line-height: 1.1; }
+    .d2-amt-empty { font-size: 12px; color: var(--dim); font-weight: 400; }
+    .d2-rsub { font-size: 10px; color: var(--accent-soft, var(--dim)); font-weight: 500; }
+
+    /* ============================================================
+       DIRECTION 3: Ultra-Restrained Matte 3-Column (Zero RGB Glow)
+       ============================================================ */
+    .d3-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 9px;
+    }
+    .d3-card {
+      height: 142px;
+      border-radius: 15px;
+      background: #111218;
+      border: 0.5px solid rgba(255,255,255,0.075);
+      padding: 12px 10px 11px;
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .d3-card::before {
+      content: "";
+      position: absolute;
+      left: 14px;
+      right: 14px;
+      top: 0;
+      height: 2px;
+      border-radius: 0 0 3px 3px;
+      background: var(--accent, transparent);
+    }
+    .d3-card.is-empty {
+      background: #0B0C11;
+      border-color: rgba(255,255,255,0.05);
+    }
+    .d3-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 4px;
+    }
+    .d3-id { font-size: 16px; font-weight: 600; color: #fff; }
+    .d3-dur { font-size: 10px; color: var(--dim); }
+    .d3-mid { display: flex; flex-direction: column; gap: 3px; }
+    .d3-amt { font-size: 18px; font-weight: 500; color: #F4F6FA; letter-spacing: -0.02em; line-height: 1.1; }
+    .d3-cue { font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 13px; }
+    .d3-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 10px;
+      color: var(--dim);
+    }
+    .d3-foot-st {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      color: var(--silver);
+    }
+    .d3-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--accent, #4C5264); }
+  </style>
+</head>
+<body>
+  <header class="page-head">
+    <div>
+      <div class="page-title">1Kb 酒吧收银 · 桌台页三套极简高级排版方向横评（393×852 真机比例）</div>
+      <div class="page-sub">完全跳出旧版亮彩渐变框：同一批 9 张真实场景桌台，去掉所有多余装饰与 RGB 发光杂音，直观对比阅读效率与高级感</div>
+    </div>
+    <div class="legend-bar">
+      <span class="lg-item"><span class="lg-dot" style="background:var(--blue)"></span>后结</span>
+      <span class="lg-item"><span class="lg-dot" style="background:var(--amber)"></span>开台</span>
+      <span class="lg-item"><span class="lg-dot" style="background:var(--jade)"></span>团购</span>
+      <span class="lg-item"><span class="lg-dot" style="background:var(--red)"></span>消费</span>
+      <span class="lg-item"><span class="lg-dot" style="background:var(--purple)"></span>预订</span>
+    </div>
+  </header>
+
+  <main class="grid-3">
+    <!-- ==================== 方向 1：宽舒 2 列黑金铭牌卡 ==================== -->
+    <section class="col">
+      <div class="col-meta">
+        <div class="col-kicker">
+          <span class="col-name">方向 ① · 宽舒 2 列「黑金铭牌卡」</span>
+          <span class="col-tag col-tag-rec">信息全 + 零截断推荐</span>
+        </div>
+        <div class="col-desc">宽度翻倍（176px），去全卡大面积发光改用左侧 3px 精炼色条；消费、欠款、充值、赠品全名、取酒、客户、营销/自来客全部从容排开，一屏稳看 8 桌。</div>
+      </div>
+
+      <div class="phone">
+        <div class="status-bar"><span class="num">23:18</span><div class="island"></div><span class="num" style="font-size:11px;opacity:.85">5G</span></div>
+        <div class="wx-cap"><span>•••</span><span class="wx-cap-sep"></span><span class="wx-cap-ring"><span class="wx-cap-dot"></span></span></div>
+        <div class="area-row">
+          <span class="area-tab on">全部</span><span class="area-tab">大厅</span><span class="area-tab">吧台</span><span class="area-tab">露台</span><span class="area-tab">包厢</span>
+        </div>
+        <div class="state-row">
+          <span class="st-pill on">全部 <span class="num">9</span></span>
+          <span class="st-pill"><span class="st-dot" style="background:#4C5264"></span>空台 <span class="num">2</span></span>
+          <span class="st-pill"><span class="st-dot" style="background:var(--purple)"></span>预订 <span class="num" style="color:var(--purple-soft)">1</span></span>
+          <span class="st-pill"><span class="st-dot" style="background:var(--amber)"></span>开台 <span class="num" style="color:var(--amber-soft)">2</span></span>
+          <span class="st-pill"><span class="st-dot" style="background:var(--red)"></span>消费 <span class="num" style="color:var(--red-soft)">1</span></span>
+          <span class="st-pill"><span class="st-dot" style="background:var(--blue)"></span>后结 <span class="num" style="color:var(--blue-soft)">2</span></span>
+          <span class="st-pill"><span class="st-dot" style="background:var(--jade)"></span>团购 <span class="num" style="color:var(--jade-soft)">1</span></span>
+        </div>
+
+        <div class="body-scroll">
+          <div class="d1-grid">
+            <!-- A1 后结满载 -->
+            <div class="d1-card" style="--accent:var(--blue);--accent-soft:var(--blue-soft)">
+              <div class="d1-top">
+                <div class="d1-id-wrap"><span class="d1-id num">A1</span><span class="d1-guests num">3人</span></div>
+                <span class="d1-time num">21:35 <strong>1h43m</strong></span>
+              </div>
+              <div class="d1-mid">
+                <div class="d1-amt-row">
+                  <span class="d1-amt num">¥1,280</span>
+                  <span class="d1-side-stat num">充 ¥5,000</span>
+                </div>
+                <div class="d1-meta-line"><span class="d1-chip-hl">赠 桂花尼格罗尼</span></div>
+              </div>
+              <div class="d1-foot">
+                <div class="d1-who"><span class="d1-cust">林先生</span><span class="d1-staff">阿杰</span></div>
+                <span class="d1-state-lbl">已达低消</span>
+              </div>
+              <div class="d1-min-bar"><div class="d1-min-fill" style="width:100%"></div></div>
+            </div>
+
+            <!-- A2 开台+自来客+取酒 -->
+            <div class="d1-card" style="--accent:var(--amber);--accent-soft:var(--amber-soft)">
+              <div class="d1-top">
+                <div class="d1-id-wrap"><span class="d1-id num">A2</span><span class="d1-guests num">2人</span></div>
+                <span class="d1-time num">23:02 <strong>16分</strong></span>
+              </div>
+              <div class="d1-mid">
+                <div class="d1-amt-row">
+                  <span class="d1-amt num">¥0</span>
+                  <span class="d1-side-stat">取酒</span>
+                </div>
+                <div class="d1-meta-line"><span class="d1-chip">山崎12年 已出库</span></div>
+              </div>
+              <div class="d1-foot">
+                <div class="d1-who"><span class="d1-cust">陈小姐</span><span class="d1-staff">自来客</span></div>
+              </div>
+            </div>
+
+            <!-- A3 团购+搭台+赠品 -->
+            <div class="d1-card" style="--accent:var(--jade);--accent-soft:var(--jade-soft)">
+              <div class="d1-top">
+                <div class="d1-id-wrap"><span class="d1-id num">A3</span><span class="d1-tag">搭2</span><span class="d1-guests num">5人</span></div>
+                <span class="d1-time num">22:05 <strong>1h13m</strong></span>
+              </div>
+              <div class="d1-mid">
+                <div class="d1-amt-row">
+                  <span class="d1-amt num">¥480</span>
+                  <span class="d1-side-stat">团购</span>
+                </div>
+                <div class="d1-meta-line"><span class="d1-chip-hl">赠 精酿试饮</span></div>
+              </div>
+              <div class="d1-foot">
+                <div class="d1-who"><span class="d1-staff">林夕</span></div>
+                <span class="d1-state-lbl num">差 ¥320</span>
+              </div>
+              <div class="d1-min-bar"><div class="d1-min-fill" style="width:60%"></div></div>
+            </div>
+
+            <!-- B2 后结+部分已付+团购+收现 -->
+            <div class="d1-card" style="--accent:var(--blue);--accent-soft:var(--blue-soft)">
+              <div class="d1-top">
+                <div class="d1-id-wrap"><span class="d1-id num">B2</span><span class="d1-guests num">4人</span></div>
+                <span class="d1-time num">21:50 <strong>1h28m</strong></span>
+              </div>
+              <div class="d1-mid">
+                <div class="d1-amt-row">
+                  <span class="d1-amt num">¥488</span>
+                  <span class="d1-side-stat num">欠 ¥360</span>
+                </div>
+                <div class="d1-meta-line"><span class="d1-chip">团购</span><span class="d1-chip-hl">收现</span></div>
+              </div>
+              <div class="d1-foot">
+                <div class="d1-who"><span class="d1-cust num">尾号 8842</span><span class="d1-staff">小陈</span></div>
+              </div>
+            </div>
+
+            <!-- T1 已付消费+充值+挂起 -->
+            <div class="d1-card" style="--accent:var(--red);--accent-soft:var(--red-soft)">
+              <div class="d1-top">
+                <div class="d1-id-wrap"><span class="d1-id num">T1</span><span class="d1-guests num">2人</span></div>
+                <span class="d1-time num">22:18 <strong>1h</strong></span>
+              </div>
+              <div class="d1-mid">
+                <div class="d1-amt-row">
+                  <span class="d1-amt num">¥268</span>
+                  <span class="d1-side-stat num">充 ¥2,000</span>
+                </div>
+                <div class="d1-meta-line"><span class="d1-chip">已付</span><span class="d1-chip">挂起</span></div>
+              </div>
+              <div class="d1-foot">
+                <div class="d1-who"><span class="d1-cust">王总</span><span class="d1-staff">小陈</span></div>
+              </div>
+            </div>
+
+            <!-- B1 极简自来客开台 -->
+            <div class="d1-card" style="--accent:var(--amber);--accent-soft:var(--amber-soft)">
+              <div class="d1-top">
+                <div class="d1-id-wrap"><span class="d1-id num">B1</span><span class="d1-guests num">2人</span></div>
+                <span class="d1-time num">23:12 <strong>6分</strong></span>
+              </div>
+              <div class="d1-mid">
+                <div class="d1-amt-row"><span class="d1-amt num">¥0</span></div>
+                <div class="d1-meta-line"></div>
+              </div>
+              <div class="d1-foot">
+                <div class="d1-who"><span class="d1-staff">自来客</span></div>
+              </div>
+            </div>
+
+            <!-- A4 预订 -->
+            <div class="d1-card" style="--accent:var(--purple);--accent-soft:var(--purple-soft)">
+              <div class="d1-top">
+                <div class="d1-id-wrap"><span class="d1-id num">A4</span><span class="d1-guests num">4人</span></div>
+                <span class="d1-side-stat num">订 23:30</span>
+              </div>
+              <div class="d1-mid">
+                <div class="d1-amt-row"><span class="d1-amt num" style="font-size:16px">周总</span></div>
+                <div class="d1-meta-line"><span class="d1-chip num">定金 ¥200</span></div>
+              </div>
+              <div class="d1-foot">
+                <div class="d1-who"><span class="d1-staff">阿杰</span></div>
+                <span class="d1-state-lbl">预订</span>
+              </div>
+            </div>
+
+            <!-- V1 空台低消 -->
+            <div class="d1-card is-empty">
+              <div class="d1-top">
+                <span class="d1-id num" style="color:var(--silver)">V1</span>
+                <span class="d1-time num">8座</span>
+              </div>
+              <div class="d1-foot">
+                <span style="color:var(--dim)">空台</span>
+                <span class="num" style="color:var(--muted)">低消 ¥2,000</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <nav class="bottom-nav">
+          <div class="nav-item">看板</div>
+          <div class="nav-item on"><span class="nav-dot"></span>桌台</div>
+          <div class="nav-item">订单</div>
+          <div class="nav-item">更多</div>
+        </nav>
+      </div>
+    </section>
+
+    <!-- ==================== 方向 2：单行横排列表 ==================== -->
+    <section class="col">
+      <div class="col-meta">
+        <div class="col-kicker">
+          <span class="col-name">方向 ② · 单行横排「黑曜石台账」</span>
+          <span class="col-tag col-tag-rec">最规整 · 一屏看全 9 桌</span>
+        </div>
+        <div class="col-desc">彻底消灭小方格堆砌！3 列垂直严格对齐（左台号 / 中客情与充赠行为 / 右金额与欠款低消），一屏直接看完 9 张桌，零截断、零边框噪点。</div>
+      </div>
+
+      <div class="phone">
+        <div class="status-bar"><span class="num">23:18</span><div class="island"></div><span class="num" style="font-size:11px;opacity:.85">5G</span></div>
+        <div class="wx-cap"><span>•••</span><span class="wx-cap-sep"></span><span class="wx-cap-ring"><span class="wx-cap-dot"></span></span></div>
+        <div class="area-row">
+          <span class="area-tab on">全部</span><span class="area-tab">大厅</span><span class="area-tab">吧台</span><span class="area-tab">露台</span><span class="area-tab">包厢</span>
+        </div>
+        <div class="state-row">
+          <span class="st-pill on">全部 <span class="num">9</span></span>
+          <span class="st-pill"><span class="st-dot" style="background:#4C5264"></span>空台 <span class="num">2</span></span>
+          <span class="st-pill"><span class="st-dot" style="background:var(--purple)"></span>预订 <span class="num" style="color:var(--purple-soft)">1</span></span>
+          <span class="st-pill"><span class="st-dot" style="background:var(--amber)"></span>开台 <span class="num" style="color:var(--amber-soft)">2</span></span>
+          <span class="st-pill"><span class="st-dot" style="background:var(--red)"></span>消费 <span class="num" style="color:var(--red-soft)">1</span></span>
+          <span class="st-pill"><span class="st-dot" style="background:var(--blue)"></span>后结 <span class="num" style="color:var(--blue-soft)">2</span></span>
+          <span class="st-pill"><span class="st-dot" style="background:var(--jade)"></span>团购 <span class="num" style="color:var(--jade-soft)">1</span></span>
+        </div>
+
+        <div class="body-scroll" style="padding: 6px 14px 12px;">
+          <div class="d2-list">
+            <div class="d2-row" style="--accent:var(--blue);--accent-soft:var(--blue-soft)">
+              <div class="d2-bar"></div>
+              <div class="d2-left"><div class="d2-id-line"><span class="d2-id num">A1</span></div><span class="d2-sub-left num">3人 · 后结</span></div>
+              <div class="d2-mid">
+                <div class="d2-line1"><span class="d2-cust">林先生</span><span class="d2-staff">阿杰</span><span class="d2-time num">21:35 · 1h43m</span></div>
+                <div class="d2-line2"><span>充 ¥5,000</span><span>赠 桂花尼格罗尼</span></div>
+              </div>
+              <div class="d2-right"><span class="d2-amt num">¥1,280</span><span class="d2-rsub">已达低消</span></div>
+            </div>
+
+            <div class="d2-row" style="--accent:var(--amber);--accent-soft:var(--amber-soft)">
+              <div class="d2-bar"></div>
+              <div class="d2-left"><div class="d2-id-line"><span class="d2-id num">A2</span></div><span class="d2-sub-left num">2人 · 开台</span></div>
+              <div class="d2-mid">
+                <div class="d2-line1"><span class="d2-cust">陈小姐</span><span class="d2-staff">自来客</span><span class="d2-time num">23:02 · 16分</span></div>
+                <div class="d2-line2"><span>取酒</span>山崎12年</div>
+              </div>
+              <div class="d2-right"><span class="d2-amt num">¥0</span></div>
+            </div>
+
+            <div class="d2-row" style="--accent:var(--jade);--accent-soft:var(--jade-soft)">
+              <div class="d2-bar"></div>
+              <div class="d2-left"><div class="d2-id-line"><span class="d2-id num">A3</span><span class="d1-tag">搭2</span></div><span class="d2-sub-left num">5人 · 团购</span></div>
+              <div class="d2-mid">
+                <div class="d2-line1"><span class="d2-staff">林夕</span><span class="d2-time num">22:05 · 1h13m</span></div>
+                <div class="d2-line2"><span>赠 精酿试饮</span></div>
+              </div>
+              <div class="d2-right"><span class="d2-amt num">¥480</span><span class="d2-rsub num">低消差 ¥320</span></div>
+            </div>
+
+            <div class="d2-row" style="--accent:var(--blue);--accent-soft:var(--blue-soft)">
+              <div class="d2-bar"></div>
+              <div class="d2-left"><div class="d2-id-line"><span class="d2-id num">B2</span></div><span class="d2-sub-left num">4人 · 后结</span></div>
+              <div class="d2-mid">
+                <div class="d2-line1"><span class="d2-cust num">尾号 8842</span><span class="d2-staff">小陈</span><span class="d2-time num">21:50 · 1h28m</span></div>
+                <div class="d2-line2"><span>团购</span><span>呼叫收现</span></div>
+              </div>
+              <div class="d2-right"><span class="d2-amt num">¥488</span><span class="d2-rsub num">欠 ¥360</span></div>
+            </div>
+
+            <div class="d2-row" style="--accent:var(--red);--accent-soft:var(--red-soft)">
+              <div class="d2-bar"></div>
+              <div class="d2-left"><div class="d2-id-line"><span class="d2-id num">T1</span></div><span class="d2-sub-left num">2人 · 已付</span></div>
+              <div class="d2-mid">
+                <div class="d2-line1"><span class="d2-cust">王总</span><span class="d2-staff">小陈</span><span class="d2-time num">22:18 · 1h</span></div>
+                <div class="d2-line2"><span>充 ¥2,000</span>挂起待叫起</div>
+              </div>
+              <div class="d2-right"><span class="d2-amt num">¥268</span></div>
+            </div>
+
+            <div class="d2-row" style="--accent:var(--amber);--accent-soft:var(--amber-soft)">
+              <div class="d2-bar"></div>
+              <div class="d2-left"><div class="d2-id-line"><span class="d2-id num">B1</span></div><span class="d2-sub-left num">2人 · 开台</span></div>
+              <div class="d2-mid">
+                <div class="d2-line1"><span class="d2-staff">自来客</span><span class="d2-time num">23:12 · 6分</span></div>
+              </div>
+              <div class="d2-right"><span class="d2-amt num">¥0</span></div>
+            </div>
+
+            <div class="d2-row" style="--accent:var(--purple);--accent-soft:var(--purple-soft)">
+              <div class="d2-bar"></div>
+              <div class="d2-left"><div class="d2-id-line"><span class="d2-id num">A4</span></div><span class="d2-sub-left num">4人 · 预订</span></div>
+              <div class="d2-mid">
+                <div class="d2-line1"><span class="d2-cust">周总</span><span class="d2-staff">阿杰</span><span class="d2-time num">到店 23:30</span></div>
+                <div class="d2-line2"><span>定金 ¥200</span></div>
+              </div>
+              <div class="d2-right"><span class="d2-amt-empty num">已锁台</span></div>
+            </div>
+
+            <div class="d2-row">
+              <div class="d2-bar"></div>
+              <div class="d2-left"><div class="d2-id-line"><span class="d2-id num" style="color:var(--muted)">V1</span></div><span class="d2-sub-left num">8座</span></div>
+              <div class="d2-mid"><div class="d2-line1"><span class="d2-staff">包厢 · 低消 ¥2,000</span></div></div>
+              <div class="d2-right"><span class="d2-amt-empty">空台</span></div>
+            </div>
+
+            <div class="d2-row">
+              <div class="d2-bar"></div>
+              <div class="d2-left"><div class="d2-id-line"><span class="d2-id num" style="color:var(--muted)">T2</span></div><span class="d2-sub-left num">4座</span></div>
+              <div class="d2-mid"><div class="d2-line1"><span class="d2-staff">露台</span></div></div>
+              <div class="d2-right"><span class="d2-amt-empty">空台</span></div>
+            </div>
+          </div>
+        </div>
+
+        <nav class="bottom-nav">
+          <div class="nav-item">看板</div>
+          <div class="nav-item on"><span class="nav-dot"></span>桌台</div>
+          <div class="nav-item">订单</div>
+          <div class="nav-item">更多</div>
+        </nav>
+      </div>
+    </section>
+
+    <!-- ==================== 方向 3：极简哑光 3 列 ==================== -->
+    <section class="col">
+      <div class="col-meta">
+        <div class="col-kicker">
+          <span class="col-name">方向 ③ · 哑光沉稳 3 列「真极简」</span>
+          <span class="col-tag">极致留白 · 零发光噪点</span>
+        </div>
+        <div class="col-desc">保留 3 列但彻底收掉大面积彩色渐变底，全卡统一深石墨哑光 + 顶部 2px 细状态线；严格只留 4 个锚点（台号/时长、金额、1 条精要、人），细节点击进抽屉看。</div>
+      </div>
+
+      <div class="phone">
+        <div class="status-bar"><span class="num">23:18</span><div class="island"></div><span class="num" style="font-size:11px;opacity:.85">5G</span></div>
+        <div class="wx-cap"><span>•••</span><span class="wx-cap-sep"></span><span class="wx-cap-ring"><span class="wx-cap-dot"></span></span></div>
+        <div class="area-row">
+          <span class="area-tab on">全部</span><span class="area-tab">大厅</span><span class="area-tab">吧台</span><span class="area-tab">露台</span><span class="area-tab">包厢</span>
+        </div>
+        <div class="state-row">
+          <span class="st-pill on">全部 <span class="num">9</span></span>
+          <span class="st-pill"><span class="st-dot" style="background:#4C5264"></span>空台 <span class="num">2</span></span>
+          <span class="st-pill"><span class="st-dot" style="background:var(--purple)"></span>预订 <span class="num" style="color:var(--purple-soft)">1</span></span>
+          <span class="st-pill"><span class="st-dot" style="background:var(--amber)"></span>开台 <span class="num" style="color:var(--amber-soft)">2</span></span>
+          <span class="st-pill"><span class="st-dot" style="background:var(--red)"></span>消费 <span class="num" style="color:var(--red-soft)">1</span></span>
+          <span class="st-pill"><span class="st-dot" style="background:var(--blue)"></span>后结 <span class="num" style="color:var(--blue-soft)">2</span></span>
+          <span class="st-pill"><span class="st-dot" style="background:var(--jade)"></span>团购 <span class="num" style="color:var(--jade-soft)">1</span></span>
+        </div>
+
+        <div class="body-scroll">
+          <div class="d3-grid">
+            <div class="d3-card" style="--accent:var(--blue)">
+              <div class="d3-head"><span class="d3-id num">A1</span><span class="d3-dur num">1h43m</span></div>
+              <div class="d3-mid"><span class="d3-amt num">¥1,280</span><span class="d3-cue">林先生 · 充5千</span></div>
+              <div class="d3-foot"><span class="d3-foot-st"><span class="d3-dot"></span>阿杰</span><span class="num">3人</span></div>
+            </div>
+
+            <div class="d3-card" style="--accent:var(--amber)">
+              <div class="d3-head"><span class="d3-id num">A2</span><span class="d3-dur num">16分</span></div>
+              <div class="d3-mid"><span class="d3-amt num">¥0</span><span class="d3-cue">陈小姐 · 取酒</span></div>
+              <div class="d3-foot"><span class="d3-foot-st"><span class="d3-dot"></span>自来客</span><span class="num">2人</span></div>
+            </div>
+
+            <div class="d3-card" style="--accent:var(--jade)">
+              <div class="d3-head"><span class="d3-id num">A3</span><span class="d3-dur num">1h13m</span></div>
+              <div class="d3-mid"><span class="d3-amt num">¥480</span><span class="d3-cue">赠 精酿试饮</span></div>
+              <div class="d3-foot"><span class="d3-foot-st"><span class="d3-dot"></span>林夕</span><span class="num">5人</span></div>
+            </div>
+
+            <div class="d3-card" style="--accent:var(--purple)">
+              <div class="d3-head"><span class="d3-id num">A4</span><span class="d3-dur num">23:30</span></div>
+              <div class="d3-mid"><span class="d3-amt" style="font-size:14px">周总</span><span class="d3-cue num">定金 ¥200</span></div>
+              <div class="d3-foot"><span class="d3-foot-st"><span class="d3-dot"></span>预订</span><span class="num">4人</span></div>
+            </div>
+
+            <div class="d3-card" style="--accent:var(--amber)">
+              <div class="d3-head"><span class="d3-id num">B1</span><span class="d3-dur num">6分</span></div>
+              <div class="d3-mid"><span class="d3-amt num">¥0</span><span class="d3-cue"></span></div>
+              <div class="d3-foot"><span class="d3-foot-st"><span class="d3-dot"></span>自来客</span><span class="num">2人</span></div>
+            </div>
+
+            <div class="d3-card" style="--accent:var(--blue)">
+              <div class="d3-head"><span class="d3-id num">B2</span><span class="d3-dur num">1h28m</span></div>
+              <div class="d3-mid"><span class="d3-amt num">¥488</span><span class="d3-cue num">欠¥360 · 团购</span></div>
+              <div class="d3-foot"><span class="d3-foot-st"><span class="d3-dot"></span>小陈</span><span class="num">4人</span></div>
+            </div>
+
+            <div class="d3-card" style="--accent:var(--red)">
+              <div class="d3-head"><span class="d3-id num">T1</span><span class="d3-dur num">1h</span></div>
+              <div class="d3-mid"><span class="d3-amt num">¥268</span><span class="d3-cue num">王总 · 充2千</span></div>
+              <div class="d3-foot"><span class="d3-foot-st"><span class="d3-dot"></span>小陈</span><span class="num">2人</span></div>
+            </div>
+
+            <div class="d3-card is-empty">
+              <div class="d3-head"><span class="d3-id num" style="color:var(--muted)">V1</span><span class="d3-dur num">8座</span></div>
+              <div class="d3-mid"><span class="d3-cue num">低消 ¥2,000</span></div>
+              <div class="d3-foot"><span>空台</span></div>
+            </div>
+
+            <div class="d3-card is-empty">
+              <div class="d3-head"><span class="d3-id num" style="color:var(--muted)">T2</span><span class="d3-dur num">4座</span></div>
+              <div class="d3-mid"></div>
+              <div class="d3-foot"><span>空台</span></div>
+            </div>
+          </div>
+        </div>
+
+        <nav class="bottom-nav">
+          <div class="nav-item">看板</div>
+          <div class="nav-item on"><span class="nav-dot"></span>桌台</div>
+          <div class="nav-item">订单</div>
+          <div class="nav-item">更多</div>
+        </nav>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

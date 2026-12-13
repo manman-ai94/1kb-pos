@@ -19,13 +19,15 @@ function viaLive(name, ...args) {
 }
 
 // ==================== 1. Tables View 6.3 (Frameless HUD + 5-Hue High-Contrast Sculpted 3-Col Grid) ====================
+// 2026-12-13 老板实测拍板：两排正交二级联动筛选（两排各自带「全部」）：
+// - 第一排（管区域）：点任意区域（含「全部」）切换区域，同时把第二排状态自动归到「全部」防切出空白屏
+// - 第二排（管状态）：点「全部」或任意状态只在当前区域下筛选，第一排当前选中区域保持高亮不动；再点已选中的状态胶囊同样回到「全部」
 export function selectTableStatus(st) {
-  if (state.statusFilter === st) {
+  if (st === 'all') {
     state.statusFilter = 'all';
-  } else {
-    state.statusFilter = st;
-    state.areaFilter = '全部';
+    return;
   }
+  state.statusFilter = state.statusFilter === st ? 'all' : st;
 }
 
 export function selectTableArea(area) {
@@ -33,12 +35,187 @@ export function selectTableArea(area) {
   state.statusFilter = 'all';
 }
 
-// Automatic 5-State Table Classifier (Zero pending_clear step: settle directly frees table to 空台!):
-// 1. empty = 空台
-// 2. reserved = 预订 (紫)
-// 3. opened = 开台 (琥珀: 已开台未点酒 spend===0)
-// 4. paid = 消费 (红: spend>0 && unpaid===0, 已付消费中)
-// 5. postpay = 后结 (冰川蓝: unpaid>0, 未结)
+// 开台时长短写：真数据按后端开台时间戳实时算，离线演示版按 23:18 基准算（Outfit 等宽数字极紧凑，零碰撞）
+export function formatOpenDuration(t, nowMs) {
+  let diffMin = -1;
+  if (t && t._openedAtMs > 0) {
+    diffMin = Math.max(0, Math.floor(((nowMs || Date.now()) - t._openedAtMs) / 60000));
+  } else if (t && typeof t.openedAt === 'string' && /^\d{1,2}:\d{2}$/.test(t.openedAt)) {
+    const [hh, mm] = t.openedAt.split(':').map(Number);
+    const refMin = 23 * 60 + 18;
+    const openMin = hh * 60 + mm;
+    diffMin = refMin >= openMin ? refMin - openMin : (24 * 60 - openMin + refMin);
+  }
+  if (diffMin < 0) return '';
+  if (diffMin < 1) return '刚开';
+  if (diffMin < 60) return `${diffMin}分`;
+  if (diffMin < 1440) {
+    const h = Math.floor(diffMin / 60);
+    const m = diffMin % 60;
+    return m ? `${h}h${String(m).padStart(2, '0')}m` : `${h}h`;
+  }
+  const d = Math.floor(diffMin / 1440);
+  const h = Math.floor((diffMin % 1440) / 60);
+  return h ? `${d}天${h}h` : `${d}天`;
+}
+
+// 桌台卡客情短称（有录称呼/尾号时才显，如「林先生」「尾号 8842」，无则留空）
+export function tableCustomerLabel(t) {
+  if (!t) return '';
+  if (t._cname && String(t._cname).trim()) return String(t._cname).trim();
+  const hint = String(t.vipHint || '').trim();
+  if (hint && !/^(预订|已签单|已结清)/.test(hint)) {
+    const first = hint.split(' · ')[0].trim();
+    if (first) return first;
+  }
+  if (t._tail && String(t._tail).trim()) return '尾号 ' + String(t._tail).trim();
+  return '';
+}
+
+// 桌台赠送原价合计（元，排除开台例送与取存酒行，帮老板一眼揪出哪桌赠酒多）
+export function tableGiftAmount(t) {
+  const items = ((t && t.subBills) || []).flatMap(sb => sb.items || []);
+  let sum = 0;
+  items.forEach(i => {
+    if (!i || !i.gifted || i.openGift || i._wine || i.isCrossGift) return;
+    if (i._giftVal != null) sum += Number(i._giftVal) || 0;
+    else sum += (Number(i.price) || 0) * (Number(i.qty) || 1);
+  });
+  return Math.round(sum * 100) / 100;
+}
+
+// 桌台本场会员充值额（元；后端 open-list 补齐 topupAmount 后自动真数亮起）
+export function tableTopupAmount(t) {
+  return Number((t && t.topupAmount) || 0);
+}
+
+// 小格子紧凑金额写法（如 ¥280、¥2000、¥1.5w），确保 91px 宽永不截断
+export function compactYuan(v) {
+  const n = Math.round(Number(v) || 0);
+  if (n >= 10000) {
+    const w = n / 10000;
+    return '¥' + (Number.isInteger(w) ? w : w.toFixed(1).replace(/\.0$/, '')) + 'w';
+  }
+  return '¥' + n;
+}
+
+// 桌台赠送的物品简称（不写赠送金额，直接显示赠送的东西，如「赠 桂花尼格」「赠 精酿试饮」；排除开台例送与取存酒）
+export function tableGiftItemsText(t) {
+  const items = ((t && t.subBills) || []).flatMap(sb => sb.items || []);
+  const names = [];
+  items.forEach(i => {
+    if (!i || !i.gifted || i.openGift || i._wine || i.isCrossGift) return;
+    const raw = String(i.name || '').trim();
+    if (!raw) return;
+    if (!names.includes(raw)) names.push(raw);
+  });
+  if (!names.length) return '';
+  const first = names[0].length > 5 ? names[0].slice(0, 5) : names[0];
+  return names.length > 1 ? `赠 ${first}等${names.length}样` : `赠 ${first}`;
+}
+
+// 桌台卡精简行为标签（去掉「待取酒」红点杂音，颜色统一由卡片内部拉丝铂金银承接；仅保留实用桌态：收现/呼叫/送赠/待认领/取酒/团购/挂起）
+export function tableBehaviorTags(t, liveEvents) {
+  if (!t || t.status === 'empty' || t.status === 'reserved' || t.status === 'pending_clear') return [];
+  const tags = [];
+  if (t.cashCall) tags.push('收现');
+  const evs = (liveEvents || []).filter(e => e && e.table === t.id);
+  if (evs.some(e => e._kind === 'call' || (!e._kind && e.kind === 'runner' && /呼叫/.test(e.title || '')))) {
+    tags.push('呼叫');
+  }
+  if (evs.some(e => e._kind === 'gift' || (!e._kind && e.kind === 'runner' && /赠酒/.test(e.title || '')))) {
+    tags.push('送赠');
+  }
+  if (t.status === 'claim' || evs.some(e => e._kind === 'qr_empty' || e.kind === 'qr_empty')) {
+    tags.push('待认领');
+  }
+  const items = ((t.subBills) || []).flatMap(sb => sb.items || []);
+  if (items.some(i => i._wine || (i.name && String(i.name).startsWith('取存酒')))) {
+    tags.push('取酒');
+  }
+  if (items.some(i => i.isGroupPkg)) {
+    tags.push('团购');
+  }
+  if (items.some(i => i.state === 'held')) {
+    tags.push('挂起');
+  }
+  return tags.slice(0, 2);
+}
+
+// 方向 ③ 极简 3 列卡片的「单行精要提示」：每张卡最多呈现 1 条最有价值的信息，绝不堆叠拥挤
+export function tableMatteCue(t, opts) {
+  const { showUnpaidGap, unpaid, customer, topupAmt, giftText, tags } = opts || {};
+  const shortTopup = (v) => {
+    const n = Math.round(Number(v) || 0);
+    if (n >= 10000) {
+      const w = n / 10000;
+      return (Number.isInteger(w) ? w : w.toFixed(1).replace(/\.0$/, '')) + '万';
+    }
+    if (n >= 1000 && n % 1000 === 0) return (n / 1000) + '千';
+    return '¥' + n;
+  };
+  if (showUnpaidGap) {
+    const extra = tags && tags.length ? ' · ' + tags[0] : '';
+    return `欠${compactYuan(unpaid)}${extra}`;
+  }
+  if (customer && topupAmt > 0) return `${customer} · 充${shortTopup(topupAmt)}`;
+  if (customer && tags && tags.length) return `${customer} · ${tags[0]}`;
+  if (giftText) return giftText;
+  if (topupAmt > 0) return `充${shortTopup(topupAmt)}`;
+  if (customer) return customer;
+  if (tags && tags.length) return tags.join(' · ');
+  return '';
+}
+
+// 桌号旁的存酒 / 取酒小标识（取 = 本桌已出库饮用存酒或申请取酒；存 = 本桌客人有存酒）
+export function tableWineFlags(t, lockers, liveEvents) {
+  if (!t || t.status === 'empty' || t.status === 'reserved' || t.status === 'pending_clear') {
+    return { hasTake: false, hasStore: false };
+  }
+  const items = ((t.subBills) || []).flatMap(sb => sb.items || []);
+  const ls = lockers || [];
+  const evs = (liveEvents || []).filter(e => e && e.table === t.id);
+  const hasTake =
+    items.some(i => i && (i._wine || (i.name && String(i.name).startsWith('取存酒')))) ||
+    ls.some(l => l && l.occupied && l.inUseTable === t.id) ||
+    evs.some(e => e._kind === 'wine' || !!e.lockerSlot || /取存酒/.test(e.title || ''));
+  const tail = t._tail ? String(t._tail).trim() : '';
+  const cname = t._cname ? String(t._cname).trim() : '';
+  const hasStore =
+    !!t._hasStoredWine ||
+    ls.some(l => l && l.occupied && !l.inUseTable && (
+      (tail && l.tail && String(l.tail) === tail) ||
+      (cname && l.guest && String(l.guest) === cname)
+    ));
+  return { hasTake, hasStore };
+}
+
+// 兼容旧单标引用
+export function tableLiveBadge(t, liveEvents) {
+  const list = tableBehaviorTags(t, liveEvents);
+  return list.length ? { label: list[0], urgent: false, cls: '' } : null;
+}
+
+// 团购台识别：桌上含团购套餐（美团/抖音套餐）时返回详情，供桌台 6 态分类与卡片角标共用
+export function tableGrouponMeta(t) {
+  const items = ((t && t.subBills) || []).flatMap(sb => sb.items || []);
+  const groups = items.filter(i => i.isGroupPkg);
+  if (!groups.length) return { hasGroup: false, unverified: false, hasExtraSpend: false, hasExtraPaid: false, hasExtraUnpaid: false };
+  const unverified = groups.some(i => !i.paidOnline);
+  const extraItems = items.filter(i => !i.isGroupPkg && !i.gifted && (Number(i.price) || 0) > 0);
+  const hasExtraSpend = extraItems.length > 0;
+  const hasExtraPaid = extraItems.some(i => i.paidOnline);
+  const hasExtraUnpaid = extraItems.some(i => !i.paidOnline);
+  return { hasGroup: true, unverified, hasExtraSpend, hasExtraPaid, hasExtraUnpaid };
+}
+
+// Automatic 6-State Table Classifier (Zero pending_clear step: settle directly frees table to 空台!):
+// 1. empty    = 空台 (暗灰)
+// 2. reserved = 预订 (暮光紫)
+// 3. opened   = 开台 (琥珀金: 已开台未点酒 spend===0)
+// 4. groupon  = 团购 (烟熏玫粉: 纯团购台，桌上只有团购套餐无额外付费消费)
+// 5. paid     = 消费 (绯烟红: 已付消费中；含「团购台有额外已付消费」也变红，台号旁挂「团」标)
+// 6. postpay  = 后结 (冰川蓝: 存在未付尾款；团购台加点未付或呼叫收现时留在此处防漏收，台号旁挂「团」标)
 // 真数据下还有"已结清没清台"的桌（status 是 pending_clear）：母本把它归到空台，照母本
 export function getTableVisualState(t) {
   if (t.status === 'empty' || t.status === 'pending_clear') return 'empty';
@@ -46,6 +223,12 @@ export function getTableVisualState(t) {
   const spend = tableTotalSpend(t);
   const unpaid = tableUnpaidSpend(t);
   if (spend === 0) return 'opened';
+  const g = tableGrouponMeta(t);
+  if (g.hasGroup) {
+    if ((t.cashCall && unpaid > 0) || g.hasExtraUnpaid) return 'postpay';
+    if (g.hasExtraPaid) return 'paid';
+    return 'groupon';
+  }
   if (unpaid === 0) return 'paid';
   return 'postpay';
 }

@@ -244,7 +244,7 @@ export async function afterMoney(tid: string, label: string, amount: number) {
   }
 }
 // ---------- 订单页 ----------
-export const CH: Record<number, string> = { 1: 'wx', 2: 'ali', 3: 'cash', 4: 'group', 5: 'credit' }
+export const CH: Record<number, string> = { 1: 'wx', 2: 'ali', 3: 'cash', 4: 'group', 5: 'member', 6: 'credit' }
 export async function refreshOrders() {
   const list = await Api.getClosedOrders()
   state.orders = list.filter((r) => r.kind === 'settle' && !r.reopened).map((r) => {
@@ -252,12 +252,12 @@ export async function refreshOrders() {
     const voided = r.voidedCredit || 0
     const reversed = r.payAmount > 0 && (r.refundAmount + voided) >= r.payAmount
     const credit = r.credit || 0
-    if (credit || voided) ms.push(5)
+    if (credit || voided) ms.push(6)
     const forfeit = r.reserveKind === 2
     return {
       id: 's' + r.settleId, _orderId: r.id, table: r.tableNo, time: hhmm(r.closedAt), staff: r.openedByName, tag: credit ? (r.creditRepaid ? '签单已回' : '签单') : voided ? '签单已作废' : forfeit ? '没收定金' : '', reversed, _got: reversed ? 0 : yuan(r.amount - credit),
       total: yuan(reversed ? r.payAmount : r.amount),
-      pay: ms.length > 1 ? '混合支付' : LABEL[ms[0]] || '未收款', channel: ms.length > 1 ? 'mix' : CH[ms[0]] || '',
+      pay: ms.length > 1 ? '混合支付' : ms[0] === 6 ? '签单挂账' : LABEL[ms[0]] || '未收款', channel: ms.length > 1 ? 'mix' : CH[ms[0]] || '',
       lines: forfeit ? [{ name: '预订爽约 · 没收定金', qty: 1, price: yuan(r.payAmount) }] : (r.lines || []).filter((l) => l.quantity > 0).map((l) => ({ name: l.name, qty: l.quantity, price: yuan(l.amount) / l.quantity })),
       // 明细加起来跟实结金额差多少：多出来的是优惠和抹零，少的是低消补差（订单详情里各补一行，让明细之和等于实结）
       _gap: forfeit ? 0 : yuan((r.lines || []).filter((l) => l.quantity > 0).reduce((s, l) => s + l.amount, 0) - r.payAmount),

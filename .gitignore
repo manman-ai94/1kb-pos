@@ -39,4 +39,11 @@ node_modules/
 .env.tiyan.local
 *账号.md
 *.pem
+*.key
+*.p12
+*.jks
 *.jar
+
+# 临时评审截图（网页端随时可重拍，不占仓库体积）
+界面稿/6.3-全端升级方案/preview_*.png
+界面稿/真机网页评审台/preview_*.png

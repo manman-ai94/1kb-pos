@@ -7,17 +7,26 @@ defineOptions({ options: { virtualHost: true } })
 // 点了以后调的就是母本 onclick 里的那几个函数（logic/tables63.ts、logic/tables.ts）。
 // 6.2 的那一版留在 备份/6.3桌台前-2026-12-10/。
 import { live } from '../live'
-import { computed } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { state as coreState, fmt, tableUnpaidSpend, tableTotalSpend } from '../core'
 import { handleLiveEvent, openEmptyTableSheet, openReservedTableSheet, openPendingClearSheet, openTableDetail } from '../logic/tables'
-import { selectTableStatus, selectTableArea, getTableVisualState, cashCallRows, canCash, openPendingCashSheet } from '../logic/tables63'
+import { selectTableStatus, selectTableArea, getTableVisualState, tableGrouponMeta, formatOpenDuration, tableCustomerLabel, tableGiftAmount, tableTopupAmount, tableWineFlags, cashCallRows, canCash, openPendingCashSheet } from '../logic/tables63'
 
 const state = coreState as any
+const nowMs = ref(Date.now())
+let durTimer: ReturnType<typeof setInterval> | null = null
+onMounted(() => { durTimer = setInterval(() => { nowMs.value = Date.now() }, 30000) })
+onUnmounted(() => { if (durTimer) clearInterval(durTimer); durTimer = null })
 
-// renderTablesView() 里拼 HTML 之前先算好的那几样
+// 当前选中区域下的全部桌台：第二排 5 态数字跟着上面区域联动（选「全部」算全场，选「露台」只算露台）
+const areaTables = computed(() =>
+  state.areaFilter === '全部'
+    ? state.tables
+    : state.tables.filter((t: any) => t.area === state.areaFilter)
+)
 const counts = computed(() => {
-  const c: Record<string, number> = { empty: 0, reserved: 0, opened: 0, paid: 0, postpay: 0 }
-  state.tables.forEach((t: any) => { c[getTableVisualState(t)]++ })
+  const c: Record<string, number> = { empty: 0, reserved: 0, opened: 0, paid: 0, postpay: 0, groupon: 0 }
+  areaTables.value.forEach((t: any) => { c[getTableVisualState(t)]++ })
   return c
 })
 
@@ -27,22 +36,28 @@ const cashCallAmt = computed(() => cashCallList.value.reduce((s: number, t: any)
 
 // 母本里区域是写死的五个；真数据用店里自己建的区域
 const areas = computed<string[]>(() => (live.on ? ['全部', ...Array.from(new Set(state.tables.map((t: any) => t.area).filter(Boolean))) as string[]] : ['全部', '大厅', '吧台', '露台', '包厢']))
-const areaOn = (a: string) => state.areaFilter === a && state.statusFilter === 'all'
+// 第一排区域永远保持当前选中项高亮（不会在点了下面 5 态后整排灭灯）
+const areaOn = (a: string) => state.areaFilter === a
 const filtered = computed(() =>
-  state.tables.filter((t: any) => {
-    if (state.areaFilter !== '全部' && t.area !== state.areaFilter) return false
-    if (state.statusFilter === 'all') return true
-    return getTableVisualState(t) === state.statusFilter
-  })
+  areaTables.value.filter((t: any) => state.statusFilter === 'all' || getTableVisualState(t) === state.statusFilter)
 )
 
 const legend = computed(() => [
+  { id: 'all', label: '全部', num: areaTables.value.length, dot: '', color: '#F4F6FA' },
   { id: 'empty', label: '空台', num: counts.value.empty, dot: 'k63-dot-empty', color: '#B8C0D2' },
   { id: 'reserved', label: '预订', num: counts.value.reserved, dot: 'k63-dot-purple', color: '#D7C2FF' },
   { id: 'opened', label: '开台', num: counts.value.opened, dot: 'k63-dot-amber', color: '#F9CF7E' },
   { id: 'paid', label: '消费', num: counts.value.paid, dot: 'k63-dot-red', color: '#FF7892' },
-  { id: 'postpay', label: '后结', num: counts.value.postpay, dot: 'k63-dot-blue', color: '#90BCFF' }
+  { id: 'postpay', label: '后结', num: counts.value.postpay, dot: 'k63-dot-blue', color: '#90BCFF' },
+  { id: 'groupon', label: '团购', num: counts.value.groupon, dot: 'k63-dot-rose', color: '#F5A6DF' }
 ])
+
+const fmtPlain = (v: number) => {
+  const n = Math.round((Number(v) || 0) * 100) / 100
+  const parts = String(n).split('.')
+  parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+  return parts.join('.')
+}
 
 // renderTableCard(t) 里先算好的那几个数
 const cards = computed(() =>
@@ -50,8 +65,20 @@ const cards = computed(() =>
     const vs = getTableVisualState(t)
     const unpaid = tableUnpaidSpend(t)
     const spend = tableTotalSpend(t)
+    const g = tableGrouponMeta(t)
+    const dur = formatOpenDuration(t, nowMs.value)
+    const customer = tableCustomerLabel(t)
+    const topupAmt = tableTopupAmount(t)
+    const giftAmt = tableGiftAmount(t)
+    const topupNum = topupAmt > 0 ? fmtPlain(topupAmt) : ''
+    const giftNum = giftAmt > 0 ? fmtPlain(giftAmt) : ''
+    const postpayNum = unpaid > 0 && vs !== 'groupon' ? (t.cashCall ? fmtPlain(unpaid) + '·现' : fmtPlain(unpaid)) : ''
+    const wine = tableWineFlags(t, state.lockers, state.liveEvents)
+    const staffText = t.staff || '未认领'
+    const heroAmt = vs === 'opened' ? 0 : (spend > 0 ? spend : unpaid)
+    const heroAmtNum = fmtPlain(heroAmt)
     const pct = t.minSpend > 0 ? Math.min(100, Math.round((spend / t.minSpend) * 100)) : 0
-    return { t, vs, unpaid, spend, pct, isEmpty: vs === 'empty', isRes: vs === 'reserved', isOpened: vs === 'opened', isPaid: vs === 'paid', subs: (t.subBills || []).length }
+    return { t, vs, unpaid, spend, heroAmt, heroAmtNum, dur, customer, topupNum, giftNum, postpayNum, hasTake: wine.hasTake, hasStore: wine.hasStore, staffText, isWalkIn: t.staff === '自来客', pct, isEmpty: vs === 'empty', isRes: vs === 'reserved', isOpened: vs === 'opened', isGroup: vs === 'groupon', isPaid: vs === 'paid', hasGroup: g.hasGroup, subs: (t.subBills || []).length }
   })
 )
 
@@ -78,8 +105,8 @@ const topEv = computed(() => (state.liveEvents || []).find((e: any) => e.kind !=
       >{{ a }}</view>
     </view>
 
-    <!-- Single-Row Frameless 5-State Legend & Filter Bar -->
-    <view class="k63-status-row">
+    <!-- Single-Row Frameless Status Legend & Filter Bar (All + 5 States) -->
+    <view class="k63-status-row no-scrollbar">
       <view
         v-for="s in legend"
         :key="s.id"
@@ -88,7 +115,7 @@ const topEv = computed(() => (state.liveEvents || []).find((e: any) => e.kind !=
         :data-qa="'tables-state-' + s.id"
         @click="selectTableStatus(s.id)"
       >
-        <view class="k63-dot" :class="s.dot"></view>
+        <view v-if="s.dot" class="k63-dot" :class="s.dot"></view>
         <text>{{ s.label }}</text>
         <text class="font-mono-num" :style="'color:' + s.color + ';font-weight:500;'">{{ s.num }}</text>
       </view>
@@ -113,81 +140,91 @@ const topEv = computed(() => (state.liveEvents || []).find((e: any) => e.kind !=
       <view class="k63-tbl-grid no-scrollbar">
         <view v-if="filtered.length === 0" class="col-span-3 py-12 text-center text-xs text-[#63697B]">该状态下暂无桌台</view>
         <template v-for="c in cards" :key="c.t.id">
-          <!-- 空台 -->
+          <!-- 空台（方向 ① 精奢账本 · 哑光黑曜石底） -->
           <view v-if="c.isEmpty" class="k63-tbl-card k63-tbl-empty" :data-qa="'table-card-' + c.t.id" @click="tapEmpty(c.t)">
-            <view class="flex items-center justify-between w-full">
-              <text class="font-display text-[16px] font-medium k63-empty-id">{{ c.t.id }}</text>
-              <text class="text-[10px] k63-empty-sub">{{ c.t.seats }}座</text>
+            <view class="k63-d3-head">
+              <text class="k63-d3-id k63-d3-id-dim font-display">{{ c.t.id }}</text>
+              <text class="k63-d3-dur font-mono-num">{{ c.t.seats }}座</text>
             </view>
-            <view class="w-full">
-              <view class="text-[11px] k63-empty-sub">空台</view>
-              <view v-if="c.t.minSpend > 0" class="text-[9.5px] k63-empty-id font-mono-num mt-1">低消 {{ fmt(c.t.minSpend) }}</view>
+            <view class="k63-d3-body">
+              <text v-if="c.t.minSpend > 0" class="k63-d1-empty-min font-mono-num">低消 {{ fmt(c.t.minSpend) }}</text>
+            </view>
+            <view class="k63-d3-foot">
+              <text>空台</text>
             </view>
           </view>
-          <!-- 预订 -->
+          <!-- 预订（方向 ① 精奢账本 · 暮光紫斜纹玻璃卡） -->
           <view v-else-if="c.isRes" class="k63-tbl-card k63-tbl-res" :data-qa="'table-card-' + c.t.id" @click="openReservedTableSheet(c.t.id)">
-            <view class="flex items-center justify-between w-full gap-1">
-              <text class="font-display text-[16px] font-semibold text-[#F4F6FA]">{{ c.t.id }}</text>
-              <text class="k63-purple-pill font-mono-num">订 {{ c.t.reserveTime }}</text>
+            <view class="k63-d3-head">
+              <text class="k63-d3-id font-display">{{ c.t.id }}</text>
+              <text class="k63-d3-dur k63-d3-dur-res font-mono-num">{{ c.t.reserveTime }}</text>
             </view>
-            <view class="w-full">
-              <view class="text-[12px] font-medium text-[#F4F6FA] truncate">{{ c.t.reserveName }} · {{ c.t.guests }}人</view>
-              <view class="k63-purple-sub font-mono-num truncate">{{ c.t.deposit > 0 ? '定金 ' + fmt(c.t.deposit) : '已锁台' }}</view>
+            <view class="k63-d3-body">
+              <text class="k63-d3-res-name truncate">{{ c.t.reserveName }}</text>
+              <text class="k63-d3-cue k63-d3-cue-res font-mono-num">{{ c.t.deposit > 0 ? '定金 ' + fmt(c.t.deposit) : '已锁台' }}</text>
+            </view>
+            <view class="k63-d3-foot">
+              <view class="k63-d3-who">
+                <view class="k63-d3-dot k63-d3-dot-purple"></view>
+                <text class="truncate">预订</text>
+              </view>
+              <text class="k63-d3-guests font-mono-num">{{ c.t.guests }}人</text>
             </view>
           </view>
-          <!-- 开台（已开台、还没点酒） -->
-          <view v-else-if="c.isOpened" class="k63-tbl-card k63-tbl-opened" :data-qa="'table-card-' + c.t.id" @click="openTableDetail(c.t.id)">
-            <view class="flex items-center justify-between w-full gap-1">
-              <text class="font-display text-[16px] font-semibold text-[#FFFFFF]">{{ c.t.id }}</text>
-              <text class="text-[10px] k63-amber-badge">{{ c.t.guests }}人</text>
+          <!-- 在座四态（方向 ① 精奢账本 · 瑞士私行左右对位 + 经典暗玻璃全卡色彩区分，零绿色） -->
+          <view
+            v-else
+            class="k63-tbl-card"
+            :class="c.isOpened ? 'k63-tbl-opened' : c.isGroup ? 'k63-tbl-group' : c.isPaid ? 'k63-tbl-paid' : 'k63-tbl-postpay'"
+            :data-qa="'table-card-' + c.t.id"
+            @click="openTableDetail(c.t.id)"
+          >
+            <view class="k63-d3-top">
+              <view class="k63-d3-sub">
+                <text class="k63-d3-time font-mono-num">{{ c.t.openedAt }}</text>
+                <text class="k63-d3-dur font-mono-num">{{ c.dur }}</text>
+              </view>
+              <view class="k63-d3-head">
+                <text class="k63-d3-id font-display">{{ c.t.id }}</text>
+                <view v-if="c.hasTake || c.hasStore || c.t.linkedTo || c.subs > 1 || (c.hasGroup && !c.isGroup)" class="k63-d3-tags">
+                  <text v-if="c.hasTake" class="k63-d1-stamp k63-d1-stamp-wine">取</text>
+                  <text v-else-if="c.hasStore" class="k63-d1-stamp k63-d1-stamp-wine">存</text>
+                  <text v-if="c.t.linkedTo" class="k63-d1-stamp">联</text>
+                  <text v-if="c.subs > 1" class="k63-d1-stamp">搭{{ c.subs }}</text>
+                  <text v-if="c.hasGroup && !c.isGroup" class="k63-d1-stamp">团</text>
+                </view>
+              </view>
+              <text v-if="c.customer" class="k63-d3-member truncate">{{ c.customer }}</text>
             </view>
-            <view class="w-full">
-              <view class="k63-tbl-amt font-mono-num">¥0</view>
-              <view class="k63-amber-sub">已开台 · 待点酒</view>
-              <view class="flex items-center justify-between text-[10px] text-[#9DA4B8] mt-2">
-                <text class="truncate">{{ c.t.staff || '未认领' }}</text>
-                <text class="font-mono-num text-[#6B7184]">{{ c.t.openedAt }}</text>
+            <view class="k63-d3-body">
+              <view class="k63-d1-amt font-mono-num">
+                <text class="k63-d1-cur">¥</text>
+                <text class="k63-d1-val truncate">{{ c.heroAmtNum }}</text>
+              </view>
+              <view v-if="c.topupNum || c.giftNum || c.postpayNum" class="k63-d1-ledger">
+                <view v-if="c.topupNum" class="k63-d1-row">
+                  <text class="k63-d1-k">充</text>
+                  <text class="k63-d1-v font-mono-num">{{ c.topupNum }}</text>
+                </view>
+                <view v-if="c.giftNum" class="k63-d1-row">
+                  <text class="k63-d1-k">赠</text>
+                  <text class="k63-d1-v k63-d1-v-soft font-mono-num">{{ c.giftNum }}</text>
+                </view>
+                <view v-if="c.postpayNum" class="k63-d1-row">
+                  <text class="k63-d1-k">后结</text>
+                  <text class="k63-d1-v k63-d1-v-post font-mono-num">{{ c.postpayNum }}</text>
+                </view>
               </view>
             </view>
-          </view>
-          <!-- 消费（已付消费中） -->
-          <view v-else-if="c.isPaid" class="k63-tbl-card k63-tbl-paid" :data-qa="'table-card-' + c.t.id" @click="openTableDetail(c.t.id)">
-            <view class="flex items-center justify-between w-full gap-1">
-              <view class="flex items-center gap-1 min-w-0">
-                <text class="font-display text-[16px] font-semibold text-[#FFFFFF]">{{ c.t.id }}</text>
-                <text v-if="c.subs > 1" class="k63-tbl-tag">搭{{ c.subs }}</text>
+            <view class="k63-d3-foot">
+              <view class="k63-d3-who">
+                <view class="k63-d3-dot" :class="c.isOpened ? 'k63-d3-dot-amber' : c.isGroup ? 'k63-d3-dot-rose' : c.isPaid ? 'k63-d3-dot-red' : 'k63-d3-dot-blue'"></view>
+                <text class="truncate" :class="c.isWalkIn ? 'k63-tbl-walkin' : ''">{{ c.staffText }}</text>
               </view>
-              <text class="text-[10px] k63-red-badge">{{ c.t.guests }}人</text>
+              <text class="k63-d3-guests font-mono-num">{{ c.t.guests }}人</text>
             </view>
-            <view class="w-full">
-              <view class="k63-tbl-amt font-mono-num truncate">{{ fmt(c.spend) }}</view>
-              <view class="k63-red-sub">已付消费中</view>
-              <view class="flex items-center justify-between text-[10px] text-[#9DA4B8] mt-2">
-                <text class="truncate">{{ c.t.staff || '未认领' }}</text>
-                <text class="font-mono-num text-[#6B7184]">{{ c.t.openedAt }}</text>
-              </view>
-            </view>
-          </view>
-          <!-- 后结（后结未付 · 冰川蓝） -->
-          <view v-else class="k63-tbl-card k63-tbl-postpay" :data-qa="'table-card-' + c.t.id" @click="openTableDetail(c.t.id)">
-            <view class="flex items-center justify-between w-full gap-1">
-              <view class="flex items-center gap-1 min-w-0">
-                <text class="font-display text-[16px] font-semibold text-[#FFFFFF]">{{ c.t.id }}</text>
-                <text v-if="c.t.linkedTo" class="k63-tbl-tag">联</text>
-                <text v-if="c.subs > 1" class="k63-tbl-tag">搭{{ c.subs }}</text>
-              </view>
-              <text class="text-[10px] shrink-0" :class="c.t.cashCall ? 'k63-red-badge' : 'k63-blue-badge'">{{ c.t.cashCall ? '现金呼吧台' : c.t.guests + '人' }}</text>
-            </view>
-            <view class="w-full">
-              <view class="k63-tbl-amt font-mono-num truncate">{{ fmt(c.unpaid) }}</view>
-              <view class="truncate" :class="c.t.cashCall ? 'k63-red-sub' : 'k63-blue-sub'">{{ c.t.cashCall ? '待吧台收现' : '后结未付' }}</view>
-              <view class="flex items-center justify-between text-[10px] text-[#9DA4B8] mt-2">
-                <text class="truncate">{{ c.t.staff || '未认领' }}</text>
-                <text class="font-mono-num text-[#6B7184]">{{ c.t.openedAt }}</text>
-              </view>
-              <view v-if="c.t.minSpend > 0" class="k63-min-track">
-                <view :class="c.pct >= 100 ? 'k63-min-done' : 'k63-min-ing'" :style="`width:${c.pct}%`"></view>
-              </view>
+            <view v-if="c.t.minSpend > 0" class="k63-min-track k63-min-abs">
+              <view class="k63-min-fill" :class="c.isGroup ? 'k63-min-rose' : c.isPaid ? 'k63-min-red' : 'k63-min-blue'" :style="`width:${c.pct}%`"></view>
             </view>
           </view>
         </template>

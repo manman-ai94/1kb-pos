@@ -1,0 +1,98 @@
+name: 1Kb POS CI Gate
+
+on:
+  push:
+    branches: [main, master, "v0.*"]
+  pull_request:
+    branches: [main, master]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secret-and-style-gate:
+    name: 安全防泄露 + 6.3 样式门禁 + 钩子自测
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 检查机密账号文件未进仓库
+        run: |
+          if git ls-files | grep -E '(^|/)(\.env\.local|\.env\.tiyan|.*账号\.md|给何吉的留言\.txt)$'; then
+            echo "❌ 发现机密账号文件被跟踪进 Git，门禁阻断！"
+            exit 1
+          fi
+          echo "✅ 机密文件隔离检查通过"
+
+      - name: 运行 6.3 样式门禁 (make_v63_css.py --check)
+        run: python3 界面稿/6.3-全端升级方案/make_v63_css.py --check
+
+      - name: 验证 Antigravity 安全门禁钩子
+        run: |
+          python3 - <<'PY'
+          import json, subprocess, pathlib
+          root = pathlib.Path('.agents')
+          assert '1kb-safety-guard' in json.loads((root / 'hooks.json').read_text())
+          for expected, payload in [
+              ('deny', {'toolCall': {'name': 'read_file', 'args': {'Path': '代码/.env.tiyan'}}}),
+              ('deny', {'toolCall': {'name': 'run_command', 'args': {'CommandLine': 'git push --force'}}}),
+              ('allow', {'toolCall': {'name': 'read_file', 'args': {'Path': 'GEMINI.md'}}}),
+          ]:
+              out = subprocess.check_output(['python3', './scripts/safety_guard.py'], cwd=str(root), input=json.dumps(payload), text=True)
+              assert json.loads(out)['decision'] == expected
+          print('✅ Safety hook self-test passed')
+          PY
+
+  frontend-mp-gate:
+    name: 前端 TypeScript + 小程序主包体积与语法门禁
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: 代码/app/package-lock.json
+
+      - name: 安装前端依赖
+        working-directory: 代码/app
+        run: npm ci
+
+      - name: Vue/TS 类型检查 (vue-tsc)
+        working-directory: 代码/app
+        run: npx vue-tsc --noEmit
+
+      - name: 编译微信小程序包并校验主包体积与 ES 语法
+        working-directory: 代码/app
+        run: |
+          npx uni build -p mp-weixin
+          SIZE=$(python3 -c "import os; print(sum(os.path.getsize(os.path.join(d,f)) for d,_,fs in os.walk('dist/build/mp-weixin') for f in fs))")
+          echo "小程序主包体积: $((SIZE / 1024)) KB（红线 1024 KB）"
+          test "$SIZE" -lt 1048576
+          if grep -rlE '\?\?|\?\.[a-zA-Z_(\[]' dist/build/mp-weixin --include='*.js' >/dev/null 2>&1; then
+            echo "❌ 小程序包内检测到禁用语法 ?? 或 ?."
+            exit 1
+          fi
+          echo "✅ 小程序构建与主包门禁通过"
+
+  backend-compile-gate:
+    name: 后端 Java 17 编译门禁
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: 编译后端业务模块 (yudao-module-bar)
+        working-directory: 代码/backend
+        run: mvn -B -pl yudao-module-bar -am test-compile -DskipTests

@@ -106,6 +106,73 @@ TUNING = '''
 .v62 .sheet-up.pb-7, .v62 .sheet-up.pb-6, .v62 .k64-sheet-pad{padding-bottom: max(28px, calc(var(--safe-b, 12px) + 14px), calc(env(safe-area-inset-bottom) + 14px));}
 /* 数字字体：Outfit 里只有数字、字母和几个符号，别的字（中文）落到后面的系统字体 */
 .v62 .font-mono-num, .v62 .font-display{font-family: "Outfit", -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Microsoft YaHei", sans-serif;}
+/* 2026-12-13 老板看板 5 渠道小圆点与光谱条配色定调：微信绯烟红 / 支付宝冰川蓝 / 现金铂金银 / 团购暮光紫 / 会员消费琥珀金 */
+.v62 .k63-ch-seg-wx{background: linear-gradient(90deg, rgba(196, 37, 61, 0.78), #FF4D6D);}
+.v62 .k63-ch-seg-ali{background: #5C9BFF;}
+.v62 .k63-ch-seg-cash{background: #CFD6E6;}
+.v62 .k63-ch-seg-grp{background: #B088FF;}
+.v62 .k63-ch-seg-card{background: #E8A85A;}
+.v62 .k63-ch-dot-wx{background: #FF4D6D; box-shadow: 0 0 7px rgba(255, 77, 109, 0.8);}
+.v62 .k63-ch-dot-ali{background: #5C9BFF; box-shadow: 0 0 7px rgba(92, 155, 255, 0.78);}
+.v62 .k63-ch-dot-cash{background: #CFD6E6; box-shadow: 0 0 5px rgba(207, 214, 230, 0.55);}
+.v62 .k63-ch-dot-grp{background: #B088FF; box-shadow: 0 0 6px rgba(176, 136, 255, 0.65);}
+.v62 .k63-ch-dot-card{background: #E8A85A; box-shadow: 0 0 6px rgba(232, 168, 90, 0.65);}
+.v62 .k63-ch-fill-wx{background: linear-gradient(90deg, rgba(196, 37, 61, 0.58) 0%, #FF4D6D 100%); box-shadow: 0 0 8px rgba(255, 77, 109, 0.45);}
+.v62 .k63-ch-fill-ali{background: linear-gradient(90deg, rgba(92, 155, 255, 0.52) 0%, #8CB8FF 100%); box-shadow: 0 0 8px rgba(92, 155, 255, 0.42);}
+/* 2026-12-13 桌台第二排：全部 + 6 态（彻底去绿，团购用烟熏玫粉），393px 一屏全露 */
+.v62 .k63-status-row{margin: 0 12px; padding: 8px 0 9px; justify-content: space-between; gap: 2px; overflow-x: auto;}
+.v62 .k63-dot-btn{gap: 2.5px; padding: 3px 4.5px; font-size: 10.5px;}
+.v62 .k63-dot-btn-on{background: rgba(255, 255, 255, 0.12); color: #FFFFFF; font-weight: 500;}
+.v62 .dev-narrow .k63-status-row{margin: 0 10px; justify-content: flex-start; gap: 2px;}
+.v62 .dev-narrow .k63-dot-btn{font-size: 10px; padding: 3px 4px; gap: 2px;}
+.v62 .k63-dot-rose{background: #EC5CC2; box-shadow: 0 0 7px rgba(236, 92, 194, 0.78);}
+.v62 .k63-tbl-group{background: linear-gradient(165deg, rgba(232, 86, 188, 0.28) 0%, rgba(24, 11, 22, 0.97) 74%);
+    border: 0.5px solid rgba(242, 118, 206, 0.52);
+    box-shadow: inset 0 2.5px 0 #F06ECA, 0 8px 20px rgba(224, 72, 180, 0.16);}
+/* 2026-12-13 桌台页「方向 ① 精奢账本 · 瑞士私行左右对位 + 经典暗玻璃全卡色彩区分」（彻底零绿色） */
+.v62 .k63-tbl-grid{padding: 12px 14px 18px; gap: 9px;}
+.v62 .k63-tbl-card{height: 176px; padding: 10px 10px 11px; border-radius: 16px;}
+.v62 .k63-d3-top{display: flex; flex-direction: column; gap: 2px; width: 100%;}
+.v62 .k63-d3-head{display: flex; align-items: center; justify-content: space-between; gap: 4px; width: 100%;}
+.v62 .k63-d3-sub{display: flex; align-items: center; justify-content: space-between; gap: 4px; width: 100%; min-height: 12px;}
+.v62 .k63-d3-time{font-size: 9px; letter-spacing: 0.03em; color: rgba(212, 220, 236, 0.52); line-height: 1.2; white-space: nowrap; flex-shrink: 0;}
+.v62 .k63-d3-tags{display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0;}
+.v62 .k63-d1-stamp{font-size: 8px; line-height: 1; padding: 2px 4px; border-radius: 3px; border: 0.5px solid rgba(229, 235, 247, 0.28); color: rgba(235, 240, 250, 0.86); letter-spacing: 0.02em; white-space: nowrap;}
+.v62 .k63-d1-stamp-wine{border-color: rgba(244, 198, 114, 0.55); color: #F6D89B; background: rgba(244, 198, 114, 0.08);}
+.v62 .k63-d3-member{font-size: 10px; line-height: 1.25; color: rgba(228, 234, 246, 0.72); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}
+.v62 .k63-d3-id{font-size: 16px; font-weight: 600; color: #FFFFFF; letter-spacing: -0.01em; line-height: 1.1;}
+.v62 .k63-d3-id-dim{color: #A6B0C4; font-weight: 500;}
+.v62 .k63-d3-dur{font-size: 9px; letter-spacing: 0.03em; color: rgba(212, 220, 236, 0.52); white-space: nowrap; flex-shrink: 0;}
+.v62 .k63-d3-dur-res{font-size: 9.5px; color: #D7C2FF;}
+.v62 .k63-d3-body{display: flex; flex-direction: column; width: 100%; margin-top: auto; margin-bottom: 8px;}
+.v62 .k63-d1-amt{display: flex; align-items: baseline; gap: 2px; color: #FFFFFF; line-height: 1;}
+.v62 .k63-d1-cur{font-size: 11px; font-weight: 400; color: rgba(220, 227, 242, 0.58); flex-shrink: 0;}
+.v62 .k63-d1-val{font-size: 20px; font-weight: 500; letter-spacing: -0.025em; color: #FFFFFF;}
+.v62 .k63-d1-ledger{margin-top: 6px; padding-top: 5px; border-top: 0.5px solid rgba(255, 255, 255, 0.1); display: flex; flex-direction: column; gap: 2.5px; width: 100%;}
+.v62 .k63-d1-row{display: flex; align-items: baseline; justify-content: space-between; gap: 4px; font-size: 9.5px; line-height: 1.2; width: 100%;}
+.v62 .k63-d1-k{font-size: 9px; color: rgba(186, 196, 218, 0.52); flex-shrink: 0;}
+.v62 .k63-d1-v{color: rgba(236, 241, 250, 0.9); text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}
+.v62 .k63-d1-v-soft{color: rgba(218, 226, 242, 0.78);}
+.v62 .k63-d1-v-post{color: #B8D4FF;}
+.v62 .k63-d1-empty-min{font-size: 9.5px; color: rgba(184, 194, 216, 0.56);}
+.v62 .k63-d3-res-name{font-size: 14.5px; font-weight: 500; color: #F4F6FA; line-height: 1.2;}
+.v62 .k63-d3-cue{font-size: 9.5px; line-height: 1.25; color: rgba(214, 194, 255, 0.78); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}
+.v62 .k63-d3-cue-res{color: #C9B2FF;}
+.v62 .k63-d3-foot{display: flex; align-items: center; justify-content: space-between; gap: 4px; width: 100%; font-size: 10px; color: #8A92A6;}
+.v62 .k63-d3-who{display: inline-flex; align-items: center; gap: 4px; color: #DCE2EE; min-width: 0; overflow: hidden;}
+.v62 .k63-tbl-walkin{color: #A6AEBF;}
+.v62 .k63-d3-dot{width: 5px; height: 5px; border-radius: 50%; flex-shrink: 0;}
+.v62 .k63-d3-dot-blue{background: #5C9BFF;}
+.v62 .k63-d3-dot-amber{background: #F0B44C;}
+.v62 .k63-d3-dot-rose{background: #F06ECA;}
+.v62 .k63-d3-dot-red{background: #FF4D6D;}
+.v62 .k63-d3-dot-purple{background: #B088FF;}
+.v62 .k63-d3-guests{color: #9DA5B8; white-space: nowrap; flex-shrink: 0;}
+.v62 .k63-min-abs{position: absolute; left: 10px; right: 10px; bottom: 5px; width: auto; margin-top: 0; height: 2px; background: rgba(255, 255, 255, 0.1);}
+.v62 .k63-min-fill{height: 100%; border-radius: 99px;}
+.v62 .k63-min-blue{background: #7AAEFF;}
+.v62 .k63-min-rose{background: #F28AD4;}
+.v62 .k63-min-red{background: #FF6B86;}
 '''
 
 # 母本里只给脚本找元素用的记号类（没有样式，母本拿它们 querySelectorAll）：小程序模板里不写它们，这里也不出

@@ -24,8 +24,10 @@ const tw62Classes = () => ({
 // https://vitejs.dev/config/
 // 0.6.0-Prep 主包瘦身：演示酒图（static/demo，0.63 MB）和假收款码只有老页面在用，老页面不进小程序的包了，
 // 这两样也从小程序的包里拿掉（网页版、App 照旧带着）。uni 会把 src/static 整个拷进包，所以在打完包以后删
-import { rmSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import { rmSync, existsSync, readFileSync } from "node:fs";
+import { Agent as HttpsAgent } from "node:https";
+import { join, resolve } from "node:path";
+const tiyanAgent = new HttpsAgent({ keepAlive: true, maxSockets: 8, keepAliveMsecs: 30000 });
 const slimMp = () => ({
   name: "slim-mp-static",
   closeBundle() {
@@ -39,8 +41,48 @@ const slimMp = () => ({
   },
 });
 
+// 真·小程序发布版实时网页评审台：仅在本机 H5 dev 模式挂载 /studio.html，不进小程序包（0 字节影响）
+const liveStudioServe = () => ({
+  name: "live-studio-serve",
+  configureServer(server: any) {
+    const htmlPath = resolve(__dirname, "../../界面稿/真机网页评审台/studio-live.html");
+    server.middlewares.use((req: any, res: any, next: any) => {
+      const url = (req.url || "").split("?")[0];
+      if (url === "/favicon.ico") {
+        res.statusCode = 204;
+        res.end();
+        return;
+      }
+      if (url === "/studio.html" || url === "/studio") {
+        if (existsSync(htmlPath)) {
+          res.statusCode = 200;
+          res.setHeader("Content-Type", "text/html; charset=utf-8");
+          res.setHeader("Cache-Control", "no-store");
+          res.end(readFileSync(htmlPath, "utf-8"));
+          return;
+        }
+      }
+      next();
+    });
+  },
+});
+
 export default defineConfig({
-  plugins: [tw62Classes(), uni(), slimMp()],
+  plugins: [tw62Classes(), uni(), slimMp(), liveStudioServe()],
+  server: {
+    // 网页实时评审台直连体验服真数据（与微信体验版小程序共用同一套实时库，零跨域问题；仅本机 H5 开发态生效，不进小程序包）
+    proxy: {
+      "/tiyan-api": {
+        target: "https://pos.1kb2027.com",
+        changeOrigin: true,
+        secure: true,
+        agent: tiyanAgent,
+        timeout: 30000,
+        proxyTimeout: 30000,
+        rewrite: (p) => p.replace(/^\/tiyan-api/, "/admin-api"),
+      },
+    },
+  },
   build: {
     // 编译出来的代码不留 ES2020 的写法（??、?.）。2026-12-08 第一次往微信上传时被开发者工具拦下：
     // 它上传前会把每个 js 检查一遍，不认 ??（报 invalid file ... Unexpected token ?）。

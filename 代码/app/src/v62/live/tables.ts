@@ -33,7 +33,7 @@ export function itemsOf(detail: any) {
       }
       if (charged > 0) out.push({ ...base, uid: 'i' + it.id, qty: charged, price: yuan(it.unitPrice), gifted: false })
       // 开台例送那一行（0.6.7）：带上记号，界面上写"例送"，并且不把它当成"这桌点过东西"
-      if (gift > 0) out.push({ ...base, uid: 'g' + it.id, qty: gift, price: 0, gifted: true, openGift: !!it.openGift })
+      if (gift > 0) out.push({ ...base, uid: 'g' + it.id, qty: gift, price: 0, gifted: true, openGift: !!it.openGift, _giftVal: it.openGift ? 0 : yuan(it.unitPrice * gift) })
     }
   }
   return out.reverse() // 原型里新点的排在上面
@@ -118,7 +118,7 @@ export async function refreshTables(): Promise<void> {
     const o = open[0].o
     return {
       // 搭过台的：低消和已消费按整桌算（已经结清离桌的子单也算），后端算好的
-      ...base, cashCall: open.some((h) => !!(h.o as any).cashCall), minSpend: yuan(o.sitMinSpend != null ? o.sitMinSpend : o.minSpend), deposit: yuan(o.depositAmount), linkedTo: o.linkedTableNo || null, status: o.selfOpened && !o.staffId ? 'claim' : o.precheck || open.some((h) => !!(h.o as any).cashCall) ? 'precheck' : 'occupied', guests: o.guests, staff: o.selfOpened && !o.staffId ? '' : who(o), openedAt: hhmm(o.openedAt), vipHint: vip(o), _tail: o.customerTail || '', _cname: o.customerName || '',
+      ...base, cashCall: open.some((h) => !!(h.o as any).cashCall), minSpend: yuan(o.sitMinSpend != null ? o.sitMinSpend : o.minSpend), deposit: yuan(o.depositAmount), topupAmount: yuan((o as any).topupAmount || 0), linkedTo: o.linkedTableNo || null, status: o.selfOpened && !o.staffId ? 'claim' : o.precheck || open.some((h) => !!(h.o as any).cashCall) ? 'precheck' : 'occupied', guests: o.guests, staff: o.selfOpened && !o.staffId ? '' : !o.staffId ? '自来客' : who(o), openedAt: hhmm(o.openedAt), _openedAtMs: o.openedAt || 0, vipHint: vip(o), _tail: o.customerTail || '', _cname: o.customerName || '',
       _total: yuan(o.sitSpend != null ? o.sitSpend : open.reduce((s, h) => s + h.o.amount, 0)),
       // 桌台上写的"未结"是单上的酒还差多少；低消补差是结账时才加的，这里先拿掉（照原型）
       // 预订定金也是结账时才抵的（照原型）：后端的已收里有它，这里加回去
@@ -180,7 +180,8 @@ export async function confirmOpenTable(tid: string, goOrder: boolean) {
   const skipped: string[] = []
   if (f.includeGift) skipped.push('开台例送')
   const tail = /^\d{4}$/.test(String(f.tail || '')) ? String(f.tail) : undefined
-  const extra = { staffId: K.staffByName[f.staff] || undefined, customerTail: tail, customerName: tail && f.matchedLocker ? f.matchedLocker.guest : undefined, minSpend: f.minSpend ? fen(f.minSpend) : undefined }
+  const isWalkIn = f.staff === '自来客'
+  const extra = { staffId: isWalkIn ? undefined : (K.staffByName[f.staff] || undefined), customerTail: tail, customerName: tail && f.matchedLocker ? f.matchedLocker.guest : undefined, minSpend: f.minSpend ? fen(f.minSpend) : undefined }
   live.busy = true
   try {
     const newId = await Api.openTable(t.id, f.guests, extra)
@@ -190,7 +191,7 @@ export async function confirmOpenTable(tid: string, goOrder: boolean) {
     closeOverlay()
     if (goOrder) { (state as any).activeTableId = tid; state.activeSubBillIdx = 0; state.orderDraft = []; (state as any).subScreen = 'ordering' }
     if (skipped.length) notYet(skipped.join('、'))
-    else if (!goOrder) showToast(`${tid} 已开台 · 归属 ${f.staff || me.nickname}`)
+    else if (!goOrder) showToast(isWalkIn ? `${tid} 已开台 · 自来客` : `${tid} 已开台 · 归属 ${f.staff || me.nickname}`)
   } catch (e) { fail(e); refreshTables().catch(() => {}) } finally { live.busy = false }
 }
 

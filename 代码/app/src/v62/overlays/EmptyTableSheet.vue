@@ -38,10 +38,10 @@ import { todayStr } from '../live'
         </view>
 
         <view class="flex items-center justify-between py-2 border-b border-white/[0.06]">
-          <text class="text-xs text-[#8E93A4] shrink-0">负责员工</text>
-          <!-- 员工多了（原型只有三个人）：名字不换行、不挤扁，这一排自己横着滑 -->
+          <text class="text-xs text-[#8E93A4] shrink-0">营销 / 归属</text>
+          <!-- 员工多了（原型只有三个人）：名字不换行、不挤扁，这一排自己横着滑；首位支持选「自来客」（无营销归属） -->
           <view class="flex gap-1.5 ml-2 min-w-0 overflow-x-auto no-scrollbar">
-            <view v-for="s in state.staffList" :key="s" class="as-btn px-3 py-1 rounded-full text-xs text-center shrink-0 whitespace-nowrap" :class="f.staff === s ? 'btn-silver' : 'btn-dark'" @click="state.openForm.staff = s">{{ s }}</view>
+            <view v-for="s in ['自来客', ...(state.staffList || [])]" :key="s" class="as-btn px-3 py-1 rounded-full text-xs text-center shrink-0 whitespace-nowrap" :class="f.staff === s ? 'btn-silver' : 'btn-dark'" @click="state.openForm.staff = s">{{ s }}</view>
           </view>
         </view>
 

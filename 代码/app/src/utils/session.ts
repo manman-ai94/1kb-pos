@@ -3,8 +3,15 @@
 // 还有：这台设备上显示哪一版（view）；碰壁以后重取"我是谁"（markStale）；首次登录改密码要用的那个密码（pendingPassword）。
 import { computed, reactive, ref } from 'vue'
 import { device, isOwnDevice, setOwnDevice } from './device'
+// #ifdef H5
+import { API_BASE } from './config'
+// #endif
 
-const KEY = 'barpos-session'
+let KEY = 'barpos-session'
+// #ifdef H5
+// 网页评审台直连体验服时与本机开发库分存登录凭证，防止旧标签页轮询本机 48080 报 401 把体验服登录态误踢掉
+if (API_BASE === '/tiyan-api') KEY = 'barpos-session-tiyan'
+// #endif
 
 export interface Session {
   accessToken: string

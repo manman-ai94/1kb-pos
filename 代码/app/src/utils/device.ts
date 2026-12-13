@@ -35,7 +35,13 @@ let watching = false
 export function measure() {
   try {
     const sys = uni.getSystemInfoSync()
-    const short = Math.min(sys.screenWidth || 0, sys.screenHeight || 0)
+    let short = Math.min(sys.screenWidth || 0, sys.screenHeight || 0)
+    // #ifdef H5
+    // 手机壳同源评审台（studio-live.html iframe 内）：按 iframe 视口宽高判手机，不拿 Mac/PC 显示器 screenWidth 误判成吧台公用平板
+    if (typeof window !== 'undefined' && window.self !== window.top) {
+      short = Math.min(window.innerWidth || sys.windowWidth || 0, window.innerHeight || sys.windowHeight || 0)
+    }
+    // #endif
     device.pad = short >= PAD_SHORT_SIDE
     device.wide = device.pad && sys.windowWidth > sys.windowHeight && sys.windowWidth >= WIDE_WIDTH
     device.top = (sys.statusBarHeight || 0) + 14
