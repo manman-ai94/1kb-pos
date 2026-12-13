@@ -174,9 +174,9 @@ export function quickBottleCheckInFromTable(tid: string) {
 export async function refreshCommissions() {
   const lines = await Api.getPerfMineLines()
   state.commissions = lines.map((l) => ({
-    item: l.kind === 'sale' ? `${l.name}${l.quantity > 1 ? ' ×' + l.quantity : ''}` : l.kind === 'refund' ? `退款扣回 · ${l.name || ''}` : '反结账冲回',
+    item: l.kind === 'sale' ? `${l.name}${l.quantity > 1 ? ' ×' + l.quantity : ''}` : l.kind === 'topup' ? (l.name || '会员充值') : l.kind === 'topup_undo' ? `撤回充值 · ${l.name || '会员充值'}` : l.kind === 'refund' ? `退款扣回 · ${l.name || ''}` : '反结账冲回',
     table: l.tableNo, staff: me.nickname, time: l.at ? hhmm(l.at) : '',
-    rule: l.kind !== 'sale' ? '扣回' : l.fixed ? '按份固定 · 已入账' : `${l.rateBp / 100}% · 已入账`,
+    rule: l.kind === 'topup' ? `${l.rateBp / 100}% · 充值入账` : l.kind !== 'sale' ? '扣回' : l.fixed ? '按份固定 · 已入账' : `${l.rateBp / 100}% · 已入账`,
     earn: yuan(l.commission),
   }))
 }

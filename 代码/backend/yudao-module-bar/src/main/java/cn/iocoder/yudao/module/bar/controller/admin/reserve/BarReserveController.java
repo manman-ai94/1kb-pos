@@ -31,10 +31,15 @@ public class BarReserveController {
     private BarReservationService reservationService;
     @Resource
     private BarStaffNameService staffNameService;
+    @Resource
+    private cn.iocoder.yudao.module.bar.service.BarPermService permService;
 
     @PostMapping("/create")
     @Operation(summary = "接预订。reserveDate（2026-12-12 这样）不带就是今晚：今晚的要桌子空着、当场锁上；以后的到那一天才锁。定金只收微信（1）、支付宝（2），可以是 0。回预订的编号")
     public CommonResult<Long> create(@Valid @RequestBody CreateVO reqVO) {
+        if (reqVO.getDeposit() != null && reqVO.getDeposit() > 0) {
+            permService.requireCash("收预订定金");
+        }
         return success(reservationService.create(reqVO.getTableId(), reqVO.getName(), reqVO.getGuests(), reqVO.getArriveTime(),
                 reqVO.getDeposit(), reqVO.getMethod(), reqVO.getStaffId(), reqVO.getMinSpend(), date(reqVO.getReserveDate()), BarOrderController.requestId(reqVO.getRequestId())));
     }
@@ -55,6 +60,9 @@ public class BarReserveController {
     @PostMapping("/cancel")
     @Operation(summary = "取消预订、释台。forfeit 假：退定金（不动钱）；真：爽约没收，定金算进今天的实收")
     public CommonResult<Boolean> cancel(@Valid @RequestBody CancelVO reqVO) {
+        if (Boolean.TRUE.equals(reqVO.getForfeit())) {
+            permService.requireCash("没收预订定金");
+        }
         reservationService.cancel(reqVO.getId(), Boolean.TRUE.equals(reqVO.getForfeit()));
         return success(true);
     }

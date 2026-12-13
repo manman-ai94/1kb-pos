@@ -566,7 +566,10 @@ public class BarLedgerService {
         long scan = 0;
         int income = 0;
         for (Map.Entry<Integer, Integer> e : byMethod.entrySet()) {
-            income += e.getValue();
+            // 0.6.10 账本口径与老板看板拉齐：会员卡扣卡（含赠金）单列，不算进真金落袋收入虚增净结余
+            if (!Integer.valueOf(cn.iocoder.yudao.module.bar.dal.dataobject.BarPaymentDO.METHOD_MEMBER).equals(e.getKey())) {
+                income += e.getValue();
+            }
             if (SCAN_METHODS.contains(e.getKey())) {
                 scan += e.getValue();
             }

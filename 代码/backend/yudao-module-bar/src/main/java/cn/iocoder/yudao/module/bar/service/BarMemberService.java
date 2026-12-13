@@ -69,6 +69,10 @@ public class BarMemberService implements BarMemberHook {
     private PlatformTransactionManager transactionManager;
     @Resource
     private BarStaffMapper staffMapper;
+    @Resource
+    private BarMemberPresetService presetService;
+    @Resource
+    private BarPermService permService;
 
     public BarMemberCardDO find(String phone) {
         return phone == null ? null : cardMapper.selectOne(BarMemberCardDO::getPhone, phone.trim());
@@ -113,6 +117,14 @@ public class BarMemberService implements BarMemberHook {
         int g = gift == null ? 0 : gift;
         if (principal == null || principal < 100 || principal > MAX || g < 0 || g > MAX) {
             throw exception(MEMBER_AMOUNT_INVALID);
+        }
+        // 0.6.10 防内鬼：非店主给赠送时，要么精确命中门店预设充卡档位，要么自定义赠送不超过本金的 30%（防"充 1 元送 10 万"）
+        if (g > 0 && !permService.current().isOwner()) {
+            boolean matchedPreset = presetService.list().stream()
+                    .anyMatch(p -> p.principal() == principal && p.gift() == g);
+            if (!matchedPreset && g * 100L > principal * 30L) {
+                throw exception(MEMBER_GIFT_EXCEED_CAP);
+            }
         }
         if (payMethod == null || payMethod < BarPaymentDO.METHOD_WECHAT || payMethod > BarPaymentDO.METHOD_CASH) {
             throw exception(MEMBER_METHOD_INVALID);
@@ -377,6 +389,14 @@ public class BarMemberService implements BarMemberHook {
     public List<BarMemberTxnDO> undosOn(LocalDate day) {
         return txnMapper.selectList(new LambdaQueryWrapperX<BarMemberTxnDO>()
                 .eq(BarMemberTxnDO::getBizDate, day).eq(BarMemberTxnDO::getType, BarMemberTxnDO.TYPE_UNDO).orderByDesc(BarMemberTxnDO::getId));
+    }
+
+    /** 0.6.10 某个营业日里带赠金的充值（未撤回，风控日志用），新的在前 */
+    public List<BarMemberTxnDO> giftTopupsOn(LocalDate day) {
+        return txnMapper.selectList(new LambdaQueryWrapperX<BarMemberTxnDO>()
+                .eq(BarMemberTxnDO::getBizDate, day).eq(BarMemberTxnDO::getType, BarMemberTxnDO.TYPE_TOPUP)
+                .gt(BarMemberTxnDO::getGiftDelta, 0).ne(BarMemberTxnDO::getUndone, true)
+                .orderByDesc(BarMemberTxnDO::getId));
     }
 
     private BarMemberCardDO lockByPhone(String phone) {

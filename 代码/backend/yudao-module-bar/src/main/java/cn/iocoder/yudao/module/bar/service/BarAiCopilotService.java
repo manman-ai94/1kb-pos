@@ -775,6 +775,15 @@ public class BarAiCopilotService {
     // ---------- 七、本班应有现金 ----------
 
     private Answer shiftCash() {
+        // 0.6.10 盲盘交班严防漏底：进行中的班在提交实点前，非店主一律不得通过 AI 问数偷看应有现金
+        if (!permService.current().isOwner()) {
+            Answer a = answer(SHIFT_CASH, null);
+            a.setOk(false);
+            a.setUnit("fen");
+            a.setReason("blind_shift_protected");
+            a.setAnswer("盲盘交班规矩：交班前本班应有现金只对店主可见，请按钱箱实际清点数盲盘。");
+            return a;
+        }
         BarShiftDO open = shiftService.getOpen();
         if (open == null) {
             Answer a = answer(SHIFT_CASH, null);

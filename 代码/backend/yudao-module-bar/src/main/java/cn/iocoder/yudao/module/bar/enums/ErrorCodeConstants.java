@@ -349,6 +349,7 @@ public interface ErrorCodeConstants {
     ErrorCode ORDER_TAIL_INVALID = new ErrorCode(1_100_032_002, "手机尾号是 4 位数字");
     ErrorCode ITEM_NOT_HELD = new ErrorCode(1_100_032_003, "这一样没有挂起");
     ErrorCode ITEM_GONE = new ErrorCode(1_100_032_004, "这一样已经退掉了");
+    ErrorCode ORDER_ALREADY_CLAIMED = new ErrorCode(1_100_032_005, "这张桌已归属同事，换负责人请找店主或店长");
 
     // ========== 6.2 签单挂账 1_100_033_xxx ==========
     ErrorCode CREDIT_SIGNER_EMPTY = new ErrorCode(1_100_033_001, "请选谁签的单");
@@ -418,6 +419,7 @@ public interface ErrorCodeConstants {
     ErrorCode MEMBER_PRESET_AMOUNT_INVALID = new ErrorCode(1_100_041_013, "档位金额不对：本金 1 元到 10 万元，赠送不超过 10 万元");
     ErrorCode MEMBER_PRESET_DUPLICATE = new ErrorCode(1_100_041_014, "有两档本金一样，改掉一档");
     ErrorCode MEMBER_PRESET_TAG_TOO_LONG = new ErrorCode(1_100_041_015, "短标最多 6 个字");
+    ErrorCode MEMBER_GIFT_EXCEED_CAP = new ErrorCode(1_100_041_016, "自定义赠送不能超过本金的 30%，更高赠送请店主操作或先设充卡档位");
 
     // ========== 0.6.0 存酒到期唤醒 1_100_042_xxx ==========
     ErrorCode WAKE_CHANNEL_INVALID = new ErrorCode(1_100_042_001, "联系方式不对");
@@ -432,6 +434,7 @@ public interface ErrorCodeConstants {
     ErrorCode CASH_CALL_NOTHING = new ErrorCode(1_100_043_002, "这张单现在没有要收的钱");
     ErrorCode CASH_CALL_NOT_EXISTS = new ErrorCode(1_100_043_003, "没有这一条待收现金");
     ErrorCode CASH_CALL_DONE = new ErrorCode(1_100_043_004, "这一条已经处理过了，刷新后再看");
+    ErrorCode CASH_CALL_AMOUNT_CHANGED = new ErrorCode(1_100_043_005, "这桌刚加了酒或改了价，现在应收 {} 元，请刷新重核");
 
     // ========== 0.6.7 常用签单人白名单 1_100_044_xxx ==========
     ErrorCode CREDIT_SIGNER_NAME_INVALID = new ErrorCode(1_100_044_001, "签单人的名字填 1 到 16 个字");

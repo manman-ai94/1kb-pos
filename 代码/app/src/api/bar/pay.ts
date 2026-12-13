@@ -601,5 +601,5 @@ export const callCashier = (orderId: number) => request<number>('POST', '/bar/pa
 /** 待收现金的清单，人人能看；amount 是后端算的现在该收多少（含低消补差） */
 export const getCashCalls = () => request<CashCall[]>('GET', '/bar/pay/cash-calls')
 /** 吧台确认现金入箱：收这张单现在还差的数（现金），收齐就结清、桌子空出来。回收了多少分。要能经手现金 */
-export const cashConfirm = (id: number, requestId?: string) => request<number>('POST', '/bar/pay/cash-confirm', { id, requestId: requestId || undefined })
+export const cashConfirm = (id: number, requestId?: string, expectedAmount?: number) => request<number>('POST', '/bar/pay/cash-confirm', { id, expectedAmount: expectedAmount != null ? expectedAmount : undefined, requestId: requestId || undefined })
 export const cashCallCancel = (id: number) => request<boolean>('POST', '/bar/pay/cash-call-cancel', { id })

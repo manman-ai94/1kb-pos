@@ -57,6 +57,8 @@ public class BarReservationService {
     @Resource
     private BarPayService payService;
     @Resource
+    private BarPermService permService;
+    @Resource
     private TransactionTemplate transactionTemplate;
 
     /** 一张桌同一天只有一个还没处理的预订：桌台编号 × 一亿 + 年月日 */
@@ -87,8 +89,7 @@ public class BarReservationService {
         if (money > 0 && (method == null || (method != BarPaymentDO.METHOD_WECHAT && method != BarPaymentDO.METHOD_ALIPAY))) {
             throw exception(RESERVE_METHOD_INVALID);
         }
-        int min = minSpend == null ? 0 : minSpend;
-        if (min < 0 || min > 10_000_000) {
+        if (minSpend != null && (minSpend < 0 || minSpend > 10_000_000)) {
             throw exception(MIN_SPEND_INVALID);
         }
         if (staffId != null && !orderService.staffOptions().containsKey(staffId)) {
@@ -117,6 +118,11 @@ public class BarReservationService {
             if (table == null || !Integer.valueOf(BarTableDO.STATUS_ENABLED).equals(table.getStatus())) {
                 throw exception(TABLE_NOT_EXISTS);
             }
+            int tableMin = table.getMinSpend() == null ? 0 : table.getMinSpend();
+            int targetMin = minSpend == null ? tableMin : minSpend;
+            if (tableMin > 0 && targetMin < tableMin) {
+                permService.requireRefund();
+            }
             // 订今晚的：这张桌上有单（进行中的、结清了没清台的、搭台的子单）就不能锁。订以后的不看
             if (day.equals(now) && orderMapper.selectCount(new LambdaQueryWrapperX<BarOrderDO>()
                     .eq(BarOrderDO::getTableId, tableId).isNotNull(BarOrderDO::getOpenKey)) > 0) {
@@ -133,7 +139,7 @@ public class BarReservationService {
             r.setDeposit(money);
             r.setDepositMethod(money > 0 ? method : null);
             r.setStaffId(staffId);
-            r.setMinSpend(min);
+            r.setMinSpend(targetMin);
             r.setStatus(BarReservationDO.STATUS_LOCKED);
             r.setCreatedBy(SecurityFrameworkUtils.getLoginUserId());
             r.setRequestId(requestId);

@@ -63,7 +63,7 @@ export const getPerfMine = () => request<PerfMine>('GET', '/bar/perf/mine')
 /** 全店的业绩排行。要能看营业数；提成那几样要能看账和提成，不然是空 */
 /** 6.2 我的提成明细的一行：sale 卖出去的一样酒；refund 退款扣回；reopen 反结账冲回（金额是负的）。单位：分 */
 export interface PerfMyLine {
-  kind: 'sale' | 'refund' | 'reopen'
+  kind: 'sale' | 'refund' | 'reopen' | 'topup' | 'topup_undo'
   name: string
   quantity: number
   tableNo: string

@@ -2390,7 +2390,12 @@ public class BarPayService {
             throw exception(CREDIT_NOT_EXISTS);
         }
         BarOrderDO order = lockOrder(seen.getOrderId());
-        BarCreditTabDO tab = creditMapper.selectById(tabId);
+        // 0.6.10 必须用 FOR UPDATE 当前读锁住签单行：上面 selectById 建了 MVCC 快照，普通读看不到并发刚提交的回款/作废，会双倍入账或复活作废单
+        BarCreditTabDO tab = creditMapper.selectOne(new LambdaQueryWrapperX<BarCreditTabDO>()
+                .eq(BarCreditTabDO::getId, tabId).last("FOR UPDATE"));
+        if (tab == null) {
+            throw exception(CREDIT_NOT_EXISTS);
+        }
         if (requestId != null) {
             BarPaymentDO done = paymentMapper.selectOne(BarPaymentDO::getRequestId, requestId);
             if (done != null) {
@@ -2477,6 +2482,16 @@ public class BarPayService {
     public List<BarCreditTabDO> creditTabsOn(LocalDate day) {
         return creditMapper.selectList(new LambdaQueryWrapperX<BarCreditTabDO>()
                 .eq(BarCreditTabDO::getBizDate, day).orderByDesc(BarCreditTabDO::getId));
+    }
+
+    /** 0.6.10 风控：某个营业日手填的团购券（未退掉的），按批次第一张汇总或逐笔列出，新的在前 */
+    public List<BarPaymentDO> manualGrouponsOn(LocalDate day) {
+        return paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                .eq(BarPaymentDO::getBizDate, day)
+                .eq(BarPaymentDO::getMethod, BarPaymentDO.METHOD_GROUPON)
+                .eq(BarPaymentDO::getGrouponType, BarPaymentDO.GROUPON_MANUAL)
+                .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
+                .orderByDesc(BarPaymentDO::getId));
     }
 
     /** 几张单各自还有多少签单没回款 */

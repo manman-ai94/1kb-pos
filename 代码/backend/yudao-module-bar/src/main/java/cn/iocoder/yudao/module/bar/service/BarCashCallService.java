@@ -74,8 +74,8 @@ public class BarCashCallService {
         });
     }
 
-    /** 吧台确认现金入箱。回收了多少分（这张单已经不差钱了回 0） */
-    public int confirm(Long eventId, String requestId) {
+    /** 吧台确认现金入箱。回收了多少分（这张单已经不差钱了回 0）。expectedAmount 不空时核对锁单后实欠金额，中途加酒/改价则拒绝 */
+    public int confirm(Long eventId, Integer expectedAmount, String requestId) {
         BarLiveEventDO peek = eventId == null ? null : eventMapper.selectById(eventId);
         if (peek == null || !KIND_CASH.equals(peek.getKind()) || peek.getOrderId() == null) {
             throw exception(CASH_CALL_NOT_EXISTS);
@@ -89,6 +89,9 @@ public class BarCashCallService {
                 throw exception(CASH_CALL_DONE);
             }
             int due = order.getStatus() == BarOrderDO.STATUS_OPEN ? payService.quote(order).getNormalDue() : 0;
+            if (expectedAmount != null && due != expectedAmount) {
+                throw exception(CASH_CALL_AMOUNT_CHANGED, yuan(Math.max(0, due)));
+            }
             if (due > 0) {
                 payService.pay(orderId, BarPaymentDO.METHOD_CASH, due, "吧台确认入箱", true, requestId);
             }

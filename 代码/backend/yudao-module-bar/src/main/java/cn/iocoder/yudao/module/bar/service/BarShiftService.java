@@ -130,6 +130,20 @@ public class BarShiftService {
         return shiftMapper.selectOne(BarShiftDO::getStatus, BarShiftDO.STATUS_OPEN);
     }
 
+    /** 0.6.10 某个营业日里开班备用金跟固定备用金不一致的记录（老板风控日志用），新的在前 */
+    public List<BarShiftChangeLogDO> openFloatChangesOn(LocalDate day) {
+        List<Long> shiftIds = shiftMapper.selectList(new LambdaQueryWrapperX<BarShiftDO>().eq(BarShiftDO::getBizDate, day))
+                .stream().map(BarShiftDO::getId).toList();
+        if (shiftIds.isEmpty()) {
+            return List.of();
+        }
+        return changeLogMapper.selectList(new LambdaQueryWrapperX<BarShiftChangeLogDO>()
+                .in(BarShiftChangeLogDO::getShiftId, shiftIds)
+                .eq(BarShiftChangeLogDO::getField, BarShiftChangeLogDO.FIELD_FLOAT)
+                .eq(BarShiftChangeLogDO::getStage, BarShiftChangeLogDO.STAGE_OPEN)
+                .orderByDesc(BarShiftChangeLogDO::getId));
+    }
+
     public BarShiftDO get(Long id) {
         BarShiftDO shift = id == null ? null : shiftMapper.selectById(id);
         if (shift == null) {
@@ -156,6 +170,10 @@ public class BarShiftService {
         // 以前这里拦着，老板半夜睡着没验收，第二天全店开不了班、收不了钱。验收只是老板事后签字，不卡营业
         int fixed = shopSettingService.fixedFloat();
         int amount = floatAmount == null ? fixed : floatAmount;
+        // 0.6.10 防无现金权限人乱改备用金：传了跟固定备用金不一样的数，必须能经手现金（改动同时进交班单和老板风控日志）
+        if (floatAmount != null && amount != fixed) {
+            permService.requireCash("修改开班备用金");
+        }
         return transactionTemplate.execute(tx -> {
             LocalDateTime now = LocalDateTime.now();
             BarShiftDO shift = new BarShiftDO();

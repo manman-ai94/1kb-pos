@@ -34,7 +34,7 @@ const val = (e: any) => e.detail.value
       </view>
       <view>
         <view class="text-[11px] text-[#8E93A4] mb-1.5">请清点钱箱输入实点现金{{ live.on ? '' : `（演示参考值：${expectedCash}）` }}</view>
-        <input type="number" placeholder="输入钱箱实点现金金额" class="w-full px-3.5 py-3 rounded-xl bg-[#08080C] border border-white/[0.12] font-mono-num text-base text-[#F3F4F8] outline-none" @input="tmp.blindCashInput = val($event)" />
+        <input type="digit" placeholder="输入钱箱实点现金金额" class="w-full px-3.5 py-3 rounded-xl bg-[#08080C] border border-white/[0.12] font-mono-num text-base text-[#F3F4F8] outline-none" @input="tmp.blindCashInput = val($event)" />
       </view>
       <view class="as-btn w-full py-3.5 rounded-full btn-vapor text-xs text-center" @click="commitBlindShift(expectedCash)">确认交班并推送老板验收</view>
     </view>

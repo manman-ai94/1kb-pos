@@ -201,8 +201,11 @@ public class BarPayController {
     }
 
     @PostMapping("/groupon")
-    @Operation(summary = "团购券：记团购券（套餐、代金券、手填），一张券记一笔，返回第一张那一笔的编号。只记下这张券，不去平台核销。收券不用权限")
+    @Operation(summary = "团购券：记团购券（套餐、代金券、手填），一张券记一笔，返回第一张那一笔的编号。只记下这张券，不去平台核销。手填团购券要能经手现金")
     public CommonResult<Long> groupon(@Valid @RequestBody GrouponReqVO reqVO) {
+        if (Integer.valueOf(cn.iocoder.yudao.module.bar.dal.dataobject.BarPaymentDO.GROUPON_MANUAL).equals(reqVO.getType())) {
+            permService.requireCash("手填团购券");
+        }
         return success(payService.payGroupon(reqVO.getOrderId(), reqVO.getType(), reqVO.getItemId(), reqVO.getGrouponId(),
                 reqVO.getPlatform(), reqVO.getCount(), reqVO.getAmount(), reqVO.getCodes(),
                 Boolean.TRUE.equals(reqVO.getClearTable()), BarOrderController.requestId(reqVO.getRequestId())));
@@ -313,7 +316,7 @@ public class BarPayController {
     @Operation(summary = "0.6.0 吧台确认现金入箱：收这张单现在还差的数（现金），收齐就结清、桌子空出来。回收了多少分。要能经手现金")
     public CommonResult<Integer> cashConfirm(@Valid @RequestBody CashCallVO reqVO) {
         permService.requireCash("确认现金入箱");
-        return success(cashCallService.confirm(reqVO.getId(), BarOrderController.requestId(reqVO.getRequestId())));
+        return success(cashCallService.confirm(reqVO.getId(), reqVO.getExpectedAmount(), BarOrderController.requestId(reqVO.getRequestId())));
     }
 
     @PostMapping("/cash-call-cancel")
@@ -327,6 +330,8 @@ public class BarPayController {
     public static class CashCallVO {
         @NotNull(message = "请选哪一条")
         private Long id;
+        /** 0.6.10 前端界面上看到的应收金额（分）；传了就核对锁单后实欠金额，防中途加酒漏收 */
+        private Integer expectedAmount;
         private String requestId;
     }
 

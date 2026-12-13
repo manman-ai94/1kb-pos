@@ -144,8 +144,8 @@ public class BarDigestService {
         d.setDateText(date.getMonthValue() + "月" + date.getDayOfMonth() + "日 周" + "一二三四五六日".charAt(date.getDayOfWeek().getValue() - 1));
         List<String> lines = new ArrayList<>();
 
-        // 1. 收入；单数 = 这一天的结清记录 − 反结账记录（这批结清记录下面算让利、团购优惠也用）
-        int income = statsService.received(day);
+        // 1. 收入（0.6.10 与看板、记账统一口径：落袋实收不含会员卡扣卡）；单数 = 这一天的结清记录 − 反结账记录
+        int income = statsService.receivedCash(day);
         List<BarOrderSettleDO> settles = settleService.listByDates(day);
         int orderCount = settles.stream().mapToInt(BarSettleService::sign).sum();
         d.setIncome(income);
@@ -286,8 +286,8 @@ public class BarDigestService {
      * 看今天：只拿上周那天、到账时间早于"现在 − 7 天"的钱比（跟老板工作台"较上周"同一个算法）；看以前的日子：整天比整天
      */
     private String versusLastWeek(LocalDate date, boolean today, int income) {
-        int lastWeek = today ? statsService.receivedBefore(date.minusDays(7), LocalDateTime.now().minusDays(7))
-                : statsService.received(BarBizDayService.day(date.minusDays(7)));
+        int lastWeek = today ? statsService.receivedBeforeCash(date.minusDays(7), LocalDateTime.now().minusDays(7))
+                : statsService.receivedCash(BarBizDayService.day(date.minusDays(7)));
         if (lastWeek <= 0 || income == lastWeek) {
             return "";
         }

@@ -474,6 +474,7 @@ public class BarPermService {
             Perms p = new Perms();
             p.positionName = "";
             p.discountFloor = BarPositionDO.FLOOR_NONE;
+            p.canCash = false;
             return p;
         }
 

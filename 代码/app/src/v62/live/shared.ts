@@ -35,7 +35,7 @@ export const notYet = (what: string) => showToast(`${what}：后端还在做`, t
 // 下面几样是各块都要用的小常量、小工具（收款方式的编号和叫法、元转分、几月几号几点、支出种类的叫法）
 export const METHOD = { wx: 1, ali: 2, cash: 3 } as Record<string, number>
 export const fen = (y: number) => Math.round(y * 100)
-export const LABEL: Record<number, string> = { 1: '微信支付', 2: '支付宝', 3: '现金', 4: '团购券', 5: '签单挂账' }
+export const LABEL: Record<number, string> = { 1: '微信支付', 2: '支付宝', 3: '现金', 4: '团购券', 5: '会员卡' }
 export const md = (ms: number) => { const d = new Date(ms); return String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') + ' ' + hhmm(ms) }
 export const EXPENSE_NAME: Record<string, string> = { stock: '进货', fresh: '冰块水果', repair: '维修', other: '其他', rent: '房租', salary: '工资', utility: '水电', fixedOther: '其他固定', fee: '手续费' }
 export const hm = (ms: number) => hhmm(ms)

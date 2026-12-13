@@ -202,11 +202,17 @@ public class BarOrderService {
             }
             order.setStaffId(staffId);
         }
-        if (minSpend != null && minSpend != 0) {
-            if (minSpend < 0 || minSpend > 10_000_000) {
-                throw exception(MIN_SPEND_INVALID);
-            }
-            order.setMinSpend(minSpend);
+        int tableMin = nz(table.getMinSpend());
+        int targetMin = minSpend == null ? tableMin : minSpend;
+        if (targetMin < 0 || targetMin > 10_000_000) {
+            throw exception(MIN_SPEND_INVALID);
+        }
+        // 0.6.10 防低消逃单：桌台本身设了默认低消时，开台不传自动继承；传更低的数（或 0）等同免低消，必须有退款权限
+        if (tableMin > 0 && targetMin < tableMin) {
+            permService.requireRefund();
+        }
+        if (targetMin > 0) {
+            order.setMinSpend(targetMin);
         }
         String tail = customerTail == null || customerTail.isBlank() ? null : customerTail.trim();
         if (tail != null) {
@@ -303,11 +309,17 @@ public class BarOrderService {
         return out;
     }
 
-    /** 认领本桌：把这张进行中的单的负责员工改成我（客人自己扫码开的桌、同事转给我的桌）。之后点的酒记在我名下，已经点了的不动 */
+    /** 认领本桌：把这张进行中的单的负责员工改成我（仅限客人自己扫码开的桌或还没分负责人的空台单；已有同事负责的桌只能店主或后台管理改） */
     public void claim(Long id) {
         transactionTemplate.executeWithoutResult(tx -> {
             BarOrderDO order = lockOpenOrder(id);
             Long me = SecurityFrameworkUtils.getLoginUserId();
+            if (order.getStaffId() != null && !order.getStaffId().equals(me)) {
+                BarPermService.Perms perms = permService.current();
+                if (!perms.isOwner() && !perms.isCanAdmin()) {
+                    throw exception(ORDER_ALREADY_CLAIMED);
+                }
+            }
             BarOrderDO upd = new BarOrderDO();
             upd.setId(order.getId());
             upd.setStaffId(me);
@@ -1271,6 +1283,10 @@ public class BarOrderService {
         update.setTableId(tableId);
         update.setTableNo(table.getNo());
         update.setOpenKey(tableId);
+        // 0.6.10 防先开无低消散台再转进高消包厢逃低消：换过去的目标桌默认低消更高时自动补齐（原桌低消更高则保留原低消）
+        if (nz(table.getMinSpend()) > nz(order.getMinSpend())) {
+            update.setMinSpend(table.getMinSpend());
+        }
         try {
             orderMapper.updateById(update);
         } catch (DuplicateKeyException e) {
@@ -1344,6 +1360,14 @@ public class BarOrderService {
         update.setTotalAmount(Math.addExact(to.getTotalAmount(), from.getTotalAmount()));
         update.setGrouponAmount(Math.addExact(nz(to.getGrouponAmount()), nz(from.getGrouponAmount())));
         update.setGuests(Math.min(99, to.getGuests() + from.getGuests()));
+        // 0.6.10 防把高消包厢并进无低消散台逃低消：跨桌并台取两单有效低消较大值
+        int fromEffMin = Boolean.TRUE.equals(from.getMinWaived()) ? 0 : nz(from.getMinSpend());
+        int toEffMin = Boolean.TRUE.equals(to.getMinWaived()) ? 0 : nz(to.getMinSpend());
+        if (!sameTable && fromEffMin > toEffMin) {
+            update.setMinSpend(fromEffMin);
+            update.setMinWaived(false);
+            update.setMinWaivedBy(null);
+        }
         orderMapper.updateById(update);
         closeOrder(fromId, BarOrderDO.STATUS_MERGED, toId, null);
         // 并进来之后合计变了：内存里的 to 先同步好（合计、套餐部分），再让预设优惠跟着重算

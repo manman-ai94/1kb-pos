@@ -18,7 +18,7 @@ const cats = [{ v: 1, l: '进货' }, { v: 2, l: '冰块水果' }, { v: 3, l: '�
     <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @click="closeOverlay()"></view>
     <view class="relative w-full max-w-[320px] rounded-[24px] bg-[#13131A] border border-white/[0.12] p-5 space-y-3.5 fade-in">
       <view class="text-sm font-semibold">记一笔零散现金支出</view>
-      <input type="number" :value="tmp.expAmt" :placeholder="live.on ? '金额（元）' : ''" placeholder-style="color:#6A6E80" class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-base text-[#F3F4F8] outline-none" @input="tmp.expAmt = Number(val($event))" />
+      <input type="digit" :value="tmp.expAmt" :placeholder="live.on ? '金额（元）' : ''" placeholder-style="color:#6A6E80" class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-base text-[#F3F4F8] outline-none" @input="tmp.expAmt = val($event)" />
       <input :value="tmp.expNote" :placeholder="live.on ? '花在哪（如 买冰块）' : ''" placeholder-style="color:#6A6E80" class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8] outline-none" @input="tmp.expNote = val($event)" />
       <!-- 类别：原型没有这一排（它不分类），真数据下要选，不然每一笔都记成同一类（Gemini 验收第 6 项） -->
       <view v-if="live.on" class="flex gap-1.5">

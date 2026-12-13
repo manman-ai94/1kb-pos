@@ -509,8 +509,8 @@ public class BarStatsService {
         return m;
     }
 
-    /** 一段营业日里落袋的实收：不算会员卡消费（6.3 看板的口径） */
-    private int receivedCash(DateRange range) {
+    /** 一段营业日里落袋的实收：不算会员卡消费（6.3 看板、记账、小结统一口径） */
+    public int receivedCash(DateRange range) {
         return money(range).withoutMember().net();
     }
 
@@ -526,6 +526,20 @@ public class BarStatsService {
         m.payments.forEach(p -> byMethod.merge(p.getMethod(), p.getAmount(), Integer::sum));
         m.refunds.forEach(r -> byMethod.merge(r.getMethod(), -r.getAmount(), Integer::sum));
         return byMethod;
+    }
+
+    /** 某一个营业日里、早于 before 这一刻的落袋实收（不算会员卡消费） */
+    public int receivedBeforeCash(LocalDate date, LocalDateTime before) {
+        long in = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                        .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
+                        .ne(BarPaymentDO::getMethod, BarPaymentDO.METHOD_MEMBER)
+                        .eq(BarPaymentDO::getBizDate, date).lt(BarPaymentDO::getPaidAt, before))
+                .stream().mapToLong(BarPaymentDO::getAmount).sum();
+        long out = refundMapper.selectList(new LambdaQueryWrapperX<BarRefundDO>()
+                        .ne(BarRefundDO::getMethod, BarPaymentDO.METHOD_MEMBER)
+                        .eq(BarRefundDO::getBizDate, date).lt(BarRefundDO::getRefundedAt, before))
+                .stream().mapToLong(BarRefundDO::getAmount).sum();
+        return Math.toIntExact(in - out);
     }
 
     /** 某一个营业日里、早于 before 这一刻的实收（"跟上周同一天比，只比到同一个钟点"用，小结也用） */

@@ -61,6 +61,8 @@ public class BarWorkController {
     private cn.iocoder.yudao.module.bar.service.BarReservationService reservationService;
     @Resource
     private cn.iocoder.yudao.module.bar.service.BarTeamRankService teamRankService;
+    @Resource
+    private cn.iocoder.yudao.module.bar.service.BarOrderService orderService;
 
     @GetMapping("/mine")
     @Operation(summary = "我本班的业绩。要开通业绩和提成；没有进行中的班就是 0")
@@ -209,6 +211,15 @@ public class BarWorkController {
             vo.setWho(name.apply(sh.getClosedBy()));
             out.add(vo);
         });
+        shiftService.openFloatChangesOn(day).forEach(c -> {
+            AuditVO vo = new AuditVO();
+            vo.setKind("floatChange");
+            vo.setAt(c.getChangedAt());
+            vo.setCashCounted(c.getFromAmount());
+            vo.setAmount(c.getToAmount());
+            vo.setWho(name.apply(c.getChangedBy()));
+            out.add(vo);
+        });
         // 0.6.0 撤回的会员充值（把收进来的钱退出去了）
         Map<Long, cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberCardDO> cards = new java.util.HashMap<>();
         memberService.undosOn(day).forEach(u -> {
@@ -222,6 +233,37 @@ public class BarWorkController {
             vo.setWho(name.apply(u.getOperatorId()));
             out.add(vo);
         });
+        // 0.6.10 带赠金的会员充值 & 手填团购券（含无码提示）全量进老板风控雷达
+        memberService.giftTopupsOn(day).forEach(t -> {
+            cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberCardDO card = cards.computeIfAbsent(t.getCardId(), memberService::get);
+            AuditVO vo = new AuditVO();
+            vo.setKind("topupGift");
+            vo.setAt(t.getOperatedAt());
+            vo.setAmount(t.getGiftDelta());
+            vo.setCashCounted(t.getPrincipalDelta());
+            vo.setFromMethod(t.getPayMethod());
+            vo.setTableNo(t.getTableNo());
+            vo.setSigner(card == null ? null : (card.getName() == null || card.getName().isBlank() ? "尾号 " + card.getPhoneTail() : card.getName()));
+            vo.setWho(name.apply(t.getOperatorId()));
+            out.add(vo);
+        });
+        java.util.List<cn.iocoder.yudao.module.bar.dal.dataobject.BarPaymentDO> manuals = payService.manualGrouponsOn(day);
+        if (!manuals.isEmpty()) {
+            Map<Long, cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO> ordMap = orderService.getOrderMap(
+                    manuals.stream().map(cn.iocoder.yudao.module.bar.dal.dataobject.BarPaymentDO::getOrderId).toList());
+            manuals.forEach(p -> {
+                cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO o = ordMap.get(p.getOrderId());
+                AuditVO vo = new AuditVO();
+                vo.setKind("manualGroupon");
+                vo.setAt(p.getPaidAt());
+                vo.setOrderId(p.getOrderId());
+                vo.setTableNo(o == null ? null : o.getTableNo());
+                vo.setAmount(p.getAmount());
+                vo.setSigner(p.getCouponCode() == null || p.getCouponCode().isBlank() ? "未填券码" : "券码 " + p.getCouponCode());
+                vo.setWho(name.apply(p.getReceivedBy()));
+                out.add(vo);
+            });
+        }
         reservationService.canceledOn(day).forEach(r -> {
             AuditVO vo = new AuditVO();
             vo.setKind("reserve");

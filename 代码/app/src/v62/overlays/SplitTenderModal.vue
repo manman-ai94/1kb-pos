@@ -18,7 +18,7 @@ const tmp = coreTmp as any
         <view class="text-sm font-semibold">分开收款（持久落库不丢账）</view>
         <view class="text-[10px] text-[#8E93A4] mt-0.5">即使退出去加酒，已收金额仍保留在账单上</view>
       </view>
-      <input type="number" :value="tmp.splitTenderVal" class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-lg text-[#F3F4F8] outline-none" @input="tmp.splitTenderVal = Number(($event as any).detail.value)" />
+      <input type="digit" :value="tmp.splitTenderVal" class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-lg text-[#F3F4F8] outline-none" @input="tmp.splitTenderVal = ($event as any).detail.value" />
       <view class="grid grid-cols-2 gap-2 text-xs">
         <view class="as-btn py-2.5 rounded-full btn-dark text-center" @click="recordPartialTender('现金', 'cash', maxDue)">先收现金</view>
         <view class="as-btn py-2.5 rounded-full btn-vapor text-center" @click="recordPartialTender('微信支付', 'wx', maxDue)">先收扫码</view>

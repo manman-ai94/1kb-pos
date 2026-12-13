@@ -68,7 +68,7 @@ export async function refreshTables(): Promise<void> {
   const [areas, tables, orders, reserves, notes, allDetails] = await Promise.all([Api.getAreas(), Api.getTables(), Api.getOpenOrders(), Api.getReservations().catch(() => [] as any[]), Api.getCustomerNotes().catch(() => [] as any[]), Api.getOpenDetails().catch(() => null)])
   const calls = await callsP
   if (seq !== tablesSeq) return
-  ;(state as any).cashCalls = calls.map((c: any) => ({ key: c.id, orderId: c.orderId, tid: c.tableNo, sub: c.subNo || 0, amount: yuan(c.amount), by: c.calledBy || '', guests: c.guests || 0, openedAt: c.openedAt ? hhmm(c.openedAt) : '' }))
+  ;(state as any).cashCalls = calls.map((c: any) => ({ key: c.id, orderId: c.orderId, tid: c.tableNo, sub: c.subNo || 0, amount: yuan(c.amount), amountFen: c.amount, by: c.calledBy || '', guests: c.guests || 0, openedAt: c.openedAt ? hhmm(c.openedAt) : '' }))
   // 熟客小抄：按尾号记的称呼和口味，桌台详情顶上、存酒黑卡上带出来
   K.prefByTail = {}
   notes.forEach((n: any) => { K.prefByTail[n.tail] = { name: n.name, pref: n.pref } })
@@ -231,7 +231,7 @@ export async function confirmCashDrawerIn(key: number) {
   const tid = row ? row.tid : ''
   live.busy = true
   try {
-    const got = await Api.cashConfirm(key, cashRid.get()); cashRid.done()
+    const got = await Api.cashConfirm(key, cashRid.get(), row ? row.amountFen : undefined); cashRid.done()
     await refreshTables()
     refreshBoard().catch(() => {})
     closeOverlay()

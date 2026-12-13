@@ -40,7 +40,7 @@ const x = computed<any>(() => (state.bossRange !== 'today' && state.boardExtra &
         <view class="flex items-center justify-between gap-2 pb-2 border-b border-white/[0.06]">
           <text class="text-[#8E93A4]">固定开销日摊（房租/工资）</text>
           <view class="flex items-center gap-1.5">
-            <input type="number" :value="d.fixedDaily" class="w-20 px-2 py-1 rounded-lg bg-[#08080C] border border-white/[0.1] font-mono-num text-right text-xs" @input="tmp.fixedDailyEdit = Number(($event as any).detail.value)" />
+            <input type="digit" :value="d.fixedDaily" class="w-20 px-2 py-1 rounded-lg bg-[#08080C] border border-white/[0.1] font-mono-num text-right text-xs" @input="tmp.fixedDailyEdit = ($event as any).detail.value" />
             <view class="as-btn px-2 py-1 rounded-lg btn-dark text-[10px] text-center" @click="saveFixedDaily()">更新</view>
           </view>
         </view>
