@@ -328,7 +328,32 @@ export async function clearTableNow(tid: string, reopen: boolean) {
     await Api.clearOrder(o.id)
     await refreshTables()
     closeOverlay()
-    if (reopen) { state.openForm = { guests: 2, staff: me.nickname, minSpend: 0, includeGift: false, showMore: false, tail: '', matchedLocker: null, takeOutLocker: false }; openOverlay('EmptyTableSheet', { tid }) }
+    if (reopen) {
+      const tbl = state.tables.find((x: any) => x.id === tid)
+      ;(state as any).openForm = {
+        guests: 2,
+        openType: 'walkin',
+        staff: '自来客',
+        staffQuery: '',
+        showStaffDrop: false,
+        showTypeCfg: false,
+        customerName: '',
+        remark: '',
+        minSpend: (tbl && tbl.minSpend) || 0,
+        includeGift: false,
+        showMore: false,
+        tail: '',
+        matchedLocker: null,
+        matchedLockers: [],
+        takeOutLocker: false,
+        takeOutSlots: [],
+        showReserve: false,
+        reserveDate: todayStr(),
+        reserveTime: '21:00',
+        deposit: 0,
+      }
+      openOverlay('EmptyTableSheet', { tid })
+    }
     else showToast(`${tid} 已清台为空`)
   } catch (e) { fail(e); refreshTables().catch(() => {}) } finally { live.busy = false }
 }

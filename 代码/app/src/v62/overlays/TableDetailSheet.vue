@@ -31,7 +31,7 @@ const minGap = computed(() => (t.value ? Math.max(0, t.value.minSpend - spend.va
 const hasOpenGift = computed(() => !!sb.value && sb.value.items.some((i: any) => i.openGift))
 const hasAnyItems = computed(() => !!sb.value && (hasOpenGift.value ? sb.value.items.some((i: any) => !i.openGift && !i._wine) : sb.value.items.length > 0))
 const giftOnly = computed(() => hasOpenGift.value && !hasAnyItems.value && unpaid.value === 0 && !(t.value && t.value.deposit > 0) && !(sb.value && sb.value.partialPaid > 0))
-const canQuickFinish = computed(() => hasAnyItems.value && unpaid.value === 0 && minGap.value === 0 && !t.value.linkedTo)
+const canQuickFinish = computed(() => hasAnyItems.value && unpaid.value === 0 && minGap.value === 0 && !(t.value && t.value.linkedTo))
 
 const qrOnly = computed(() => !canCash())
 const setLeft = computed(() => (sb.value ? sb.value.items.filter((i: any) => i.isGroupPkg && !i.paidOnline && !i.gifted).reduce((s: number, i: any) => s + i.price * i.qty, 0) : 0))
@@ -326,7 +326,10 @@ const consumeTotal = computed(() => consumeBatches.value.reduce((s, c) => s + c.
 const topupTotal = computed(() => topupOrders.value.reduce((s, x) => s + (Number(x.amount) || 0), 0))
 const giftTotal = computed(() => giftBatches.value.reduce((s, c) => s + c.total, 0))
 const dueTotal = computed(() => Math.max(0, unpaid.value + minGap.value))
-const allOrdersPaid = computed(() => dueTotal.value === 0 && !(t.value && t.value.linkedTo))
+const isEmptyOpened = computed(() => !hasAnyItems.value || giftOnly.value)
+const allOrdersPaid = computed(() => !isEmptyOpened.value && dueTotal.value === 0 && !(t.value && t.value.linkedTo))
+const payBtnAmt = computed(() => (qrOnly.value ? (qrAmt.value > 0 ? qrAmt.value : dueTotal.value) : dueTotal.value))
+const isLinkedZero = computed(() => !isEmptyOpened.value && !!(t.value && t.value.linkedTo) && payBtnAmt.value === 0)
 
 const checkedSet = computed(() => new Set(checkedUids.value))
 const checkedItems = computed<any[]>(() => ((sb.value && sb.value.items) || []).filter((i: any) => checkedSet.value.has(i.uid)))
@@ -391,6 +394,7 @@ function doGiftChecked() {
 }
 
 function doGroupVerify() {
+  if (qrOnly.value) return showToast('团购核券需交由吧台收银处理', true)
   const hasUnverified = ((sb.value && sb.value.items) || []).some((i: any) => i.isGroupPkg && !i.paidOnline)
   if (!hasUnverified) return showToast('本桌暂无待核销团购套餐，可点单添加', true)
   startCheckout()
@@ -732,21 +736,33 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
         <view class="as-btn k63-td-btn-finish" @click="viewingTurnId = ''">返回当前在座账单</view>
       </view>
       <view v-else class="k63-td-dock k64-safe-b">
-        <!-- 第 1 排：点单 | 待支付 ¥xxx（全部付清自动变「清台」） -->
+        <!-- 第 1 排（1:1 等大）：点单 | 撤台 / 清台 / 联台结账 / 待支付 ¥xxx -->
         <view class="k63-td-prim">
           <view class="as-btn k63-td-btn-add" data-qa="table-detail-add" @click="startOrdering()">点单</view>
           <view
-            v-if="allOrdersPaid"
+            v-if="isEmptyOpened"
+            class="as-btn k63-td-btn-finish"
+            data-qa="table-detail-cancel"
+            @click="onClearTableBtn()"
+          >撤台</view>
+          <view
+            v-else-if="allOrdersPaid"
             class="as-btn k63-td-btn-finish"
             data-qa="table-detail-clear"
             @click="onClearTableBtn()"
           >清台</view>
           <view
+            v-else-if="isLinkedZero"
+            class="as-btn k63-td-btn-pay"
+            data-qa="table-detail-pay"
+            @click="onClearTableBtn()"
+          >联台结账</view>
+          <view
             v-else
             class="as-btn k63-td-btn-pay font-mono-num"
             data-qa="table-detail-pay"
             @click="onClearTableBtn()"
-          >待支付 {{ fmt(qrOnly ? qrAmt : dueTotal) }}</view>
+          >待支付 {{ fmt(payBtnAmt) }}</view>
         </view>
         <view v-if="qrOnly && !allOrdersPaid && qrSetDue > 0" class="k63-td-qr-note" data-qa="table-detail-qr-note">不含团购 {{ fmt(qrSetDue) }}（交吧台核券）</view>
 
