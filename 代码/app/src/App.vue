@@ -21,8 +21,16 @@ onMpLaunch(() => {
     })
   } catch (e) {}
 })
-// 兜底旧版体验码/历史卡片带旧路径（如 pages/home/index）：微信找不到页面时不再黑屏提示「页面暂时不存在」，直接回登录页（已登录会自动秒进主页）
-onPageNotFound(() => {
+// 兜底旧版体验码/历史卡片带旧路径（如 pages/home/index）：
+// - 命中已知老入口：静默无感回登录页（已登录会自动秒进主页），不打扰用户；
+// - 命中其他未知路径：同样先回登录页防黑屏，同时把出错路径记进 bar:lastError 并轻提示，绝不掩盖开发期拼错路由的 Bug
+onPageNotFound((res: any) => {
+  const path = String((res && res.path) || '').replace(/^\/+/, '')
+  const knownLegacy = path === 'pages/home/index' || path === ''
+  if (!knownLegacy) {
+    try { uni.setStorageSync('bar:lastError', 'pageNotFound:' + path.slice(0, 120)) } catch (e) {}
+    try { uni.showToast({ title: '页面路径已更新，正在返回首页', icon: 'none', duration: 2500 }) } catch (e) {}
+  }
   try { uni.reLaunch({ url: '/pages/login/index' }) } catch (e) {}
 })
 onError((err: any) => {
