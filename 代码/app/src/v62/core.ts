@@ -10,6 +10,7 @@ export const uid = () => 'id_' + Math.random().toString(36).slice(2, 8)
 
 export const state = reactive({
   role: 'staff',
+  autoClearAfterPay: false,
   tab: 'tables',
   subScreen: null,
   areaFilter: '全部',

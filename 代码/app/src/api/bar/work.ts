@@ -116,5 +116,9 @@ export const getWorkBoss = async () => {
 export interface ShopSetting {
   /** 固定备用金，单位：分。开班时先填好它，自动开班直接用它 */
   floatAmount: number
+  /** 0.8.0 #14 付款后是否默认自动清台 */
+  autoClearAfterPay?: boolean
 }
 export const getShopSetting = () => request<ShopSetting>('GET', '/bar/shop/setting')
+export const saveAutoClearSetting = (autoClearAfterPay: boolean) =>
+  request<boolean>('POST', '/bar/shop/auto-clear-save', { autoClearAfterPay })

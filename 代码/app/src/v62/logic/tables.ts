@@ -243,15 +243,16 @@ export function createReservation(tid) {
   const f = state.openForm;
   const name = String(f.customerName || f.reserveName || '').trim();
   if (!name) return showToast('请先填客人名字再预订', true);
-  const dep = Math.max(0, Number(f.reserveDeposit) || 0);
   const digits = String(f.phone || f.tail || '').replace(/\D/g, '');
+  if (!/^1\d{10}$/.test(digits)) return showToast('预订必须填写11位手机号', true);
+  const dep = Math.max(0, Number(f.reserveDeposit) || 0);
   t.status = 'reserved';
   t.guests = f.guests;
   t.staff = f.staff === '自来客' ? '' : (f.staff || '');
   t.minSpend = f.minSpend || 0;
   t.deposit = dep;
   t.reserveName = name;
-  t.reservePhone = digits.length === 11 ? digits : '';
+  t.reservePhone = digits;
   t.reserveTime = f.reserveTime || '21:00';
   t.remark = String(f.remark || '').trim();
   t.vipHint = dep > 0 ? `预订留台 · 已预收 ${fmt(dep)}` : '预订留台';
@@ -434,6 +435,31 @@ export function giftItem(itemUid) {
   renderTableDetailSheet();
 }
 
+// 0.8.0 #2 支持同时赠送多个勾选商品（原子校验本班赠额）
+export function giftItems(itemUids) {
+  if (!Array.isArray(itemUids) || !itemUids.length) return;
+  if (live.on) return L.giftItems(itemUids);
+  const t = state.tables.find(x => x.id === state.activeTableId);
+  const sb = t && t.subBills[state.activeSubBillIdx];
+  if (!sb) return;
+  const set = new Set(itemUids);
+  const targets = sb.items.filter(i => set.has(i.uid) && !i.gifted && !i.paidOnline && !i.isGroupPkg && !i.voided && !i.pendingVoid && !i._wine);
+  if (!targets.length) return showToast('所选商品无法赠送', true);
+  const totalCost = targets.reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.qty) || 1), 0);
+  const remain = state.shift.giftQuotaTotal - state.shift.giftQuotaUsed;
+  if (totalCost > remain) { showToast(`超出本班可赠余额（余 ${fmt(remain)}）`, true); return; }
+  targets.forEach(it => { it.gifted = true; });
+  state.shift.giftQuotaUsed += totalCost;
+  state.auditLogs.unshift({
+    type: 'gift',
+    title: `${t.id} 批量赠酒 ${targets.length} 项 · ${fmt(totalCost)}`,
+    sub: `赠额已用 ${fmt(state.shift.giftQuotaUsed)}/${fmt(state.shift.giftQuotaTotal)} · ${state.currentStaff} · 刚刚`,
+  });
+  state.selectedItemUid = null;
+  showToast(targets.length === 1 ? `已赠送 ${targets[0].name}` : `已批量赠送 ${targets.length} 项商品 · 余赠额 ${fmt(state.shift.giftQuotaTotal - state.shift.giftQuotaUsed)}`);
+  renderTableDetailSheet();
+}
+
 // 0.7.2 #4/#5 当前账号是否具备直接退品与审批权限（真数据看 state.canVoid，演示版老板视角有权限、店员视角走提审挂「审」）
 export function canVoidDirect() {
   if (live.on) return !!state.canVoid;
@@ -444,7 +470,7 @@ export function promptVoidOrRefund(itemUid, isRefund, itemUids?) {
   openOverlay('VoidRefundPrompt', { itemUid: itemUid || '', isRefund: !!isRefund, itemUids: Array.isArray(itemUids) ? itemUids : [] });
 }
 
-// 0.7.2 #4/#5 退品后保留原位：无权标「审」（拦结账），有权直接标「退」
+// 0.8.0 #5 统一退品审批流（含老板也须走一遍：退品 → 标「审」 → 审核同意 → 若已付则手动原路退款）
 export function confirmBatchVoidOrRefund(itemUids, reason) {
   if (!Array.isArray(itemUids) || !itemUids.length) return;
   if (live.on) return L.confirmBatchVoidOrRefund(itemUids, reason);
@@ -452,33 +478,17 @@ export function confirmBatchVoidOrRefund(itemUids, reason) {
   const sb = t && t.subBills[state.activeSubBillIdx];
   if (!sb) return;
   const set = new Set(itemUids);
-  const direct = canVoidDirect();
   let cnt = 0;
-  let refundAmt = 0;
   sb.items.forEach(it => {
     if (!set.has(it.uid) || it._wine || it.voided) return;
-    const amt = it.price * it.qty;
-    if (!direct) {
-      it.pendingVoid = true;
-      it.pendingVoidRequestId = Date.now() + cnt;
-      it.pendingVoidReason = reason;
-      it.pendingVoidByName = state.currentStaff || '店员';
-      cnt++;
-      return;
-    }
-    it.pendingVoid = false;
-    it.pendingVoidRequestId = null;
-    it.voided = true;
-    if (it.paidOnline) {
-      refundAmt += amt;
-      adjustRevenue('wx', -amt, 0);
-    }
-    state.auditLogs.unshift({ type: 'void', title: `${t.id} 退品 · ${it.name} ${fmt(amt)}`, sub: `原因：${reason} · ${state.currentStaff} · 刚刚` });
+    it.pendingVoid = true;
+    it.pendingVoidRequestId = Date.now() + cnt;
+    it.pendingVoidReason = reason;
+    it.pendingVoidByName = state.currentStaff || '店员';
     cnt++;
   });
   state.selectedItemUid = null;
-  if (!direct) showToast(`已提交 ${cnt} 项退品审批（挂「审」，待审核后生效）`, true);
-  else showToast(refundAmt > 0 ? `已批量退品 ${cnt} 项（标「退」· 含原路退 ${fmt(refundAmt)}）` : `已批量退品 ${cnt} 项（标「退」· 记风控）`, true);
+  showToast(`已提交 ${cnt} 项退品审批（标「审」，请点「审」审核同意）`, true);
   renderTableDetailSheet();
 }
 
@@ -488,41 +498,22 @@ export function confirmVoidOrRefund(itemUid, reason, isRefund) {
   const sb = t.subBills[state.activeSubBillIdx];
   const it = sb.items.find(i => i.uid === itemUid);
   if (!it || it.voided) return;
-  const amt = it.price * it.qty;
-
-  if (!canVoidDirect()) {
-    it.pendingVoid = true;
-    it.pendingVoidRequestId = Date.now();
-    it.pendingVoidReason = reason;
-    it.pendingVoidByName = state.currentStaff || '店员';
-    state.selectedItemUid = null;
-    showToast(`已提交退品审批：${it.name}（标「审」，挂审期间不可结账）`, true);
-    renderTableDetailSheet();
-    return;
-  }
-
-  it.pendingVoid = false;
-  it.pendingVoidRequestId = null;
-  it.voided = true;
-  if (isRefund) {
-    adjustRevenue('wx', -amt, 0);
-    const claw = Math.round(amt * 0.08);
-    if (claw > 0) state.commissions.unshift({ item: `扫码退款扣回 · ${it.name}`, table: t.id, staff: t.staff || state.currentStaff, time: '刚刚', rule: '退款扣回', earn: -claw });
-    state.auditLogs.unshift({ type: 'void', title: `${t.id} 原路退款 · ${it.name} ${fmt(amt)}`, sub: `原因：${reason} · 提成已扣回 · ${state.currentStaff}` });
-    showToast(`已原路退回并退品 ${it.name}（标「退」· 提成同步扣回）`, true);
-  } else {
-    state.auditLogs.unshift({ type: 'void', title: `${t.id} 退品 · ${it.name} ${fmt(amt)}`, sub: `原因：${reason} · ${state.currentStaff} · 刚刚` });
-    showToast(`已退品 ${it.name}（标「退」· 已记风控）`, true);
-  }
-  state.selectedItemUid = null; renderTableDetailSheet();
+  it.pendingVoid = true;
+  it.pendingVoidRequestId = Date.now();
+  it.pendingVoidReason = reason;
+  it.pendingVoidByName = state.currentStaff || '店员';
+  state.selectedItemUid = null;
+  showToast(`已提交退品审批：${it.name}（标「审」，请点「审」审核同意）`, true);
+  renderTableDetailSheet();
 }
 
-// 0.7.2 #4/#5 审核挂审退品（通过变「退」/ 驳回解除「审」）
+// 0.8.0 #5 审核挂审退品（通过变「退」不自动退款；已付商品计入待退金额 _overpaid，交由手工原路退款面板处理）
 export function reviewVoidItem(it, approve) {
   if (!it) return;
   if (!canVoidDirect()) return showToast('需要管理员或具备退品权限的人员审批', true);
   if (live.on) return L.reviewVoidItem(it.pendingVoidRequestId, approve);
   const t = state.tables.find(x => x.id === state.activeTableId);
+  const sb = t && t.subBills[state.activeSubBillIdx];
   if (!approve) {
     it.pendingVoid = false;
     it.pendingVoidRequestId = null;
@@ -532,13 +523,37 @@ export function reviewVoidItem(it, approve) {
     return;
   }
   const amt = it.price * it.qty;
+  const wasPaid = !!it.paidOnline;
   it.pendingVoid = false;
   it.pendingVoidRequestId = null;
   it.voided = true;
-  if (it.paidOnline) adjustRevenue('wx', -amt, 0);
+  it.paidOnline = false;
+  if (wasPaid && sb) {
+    sb._overpaid = Math.round(((Number(sb._overpaid) || 0) + amt) * 100) / 100;
+  }
   state.auditLogs.unshift({ type: 'void', title: `${t ? t.id : ''} 退品审批通过 · ${it.name} ${fmt(amt)}`, sub: `原因：${it.pendingVoidReason || '审批退品'} · ${state.currentStaff}` });
-  showToast(`审批已通过 · ${it.name} 已退（标「退」）`);
+  showToast(wasPaid ? `审批通过 · ${it.name} 已退，请点击「去退款」手动原路退回 ${fmt(amt)}` : `审批已通过 · ${it.name} 已退（标「退」）`);
   renderTableDetailSheet();
+}
+
+// 0.8.0 #5 打开手动分渠道原路退款面板
+export function openManualRefundModal(tid) {
+  openOverlay('ManualRefundModal', { tid });
+}
+
+// 0.8.0 #4 撤销选中的充值订单
+export async function undoTableTopups(txnIds) {
+  if (!Array.isArray(txnIds) || !txnIds.length) return false;
+  if (live.on) return L.undoTableTopups(txnIds);
+  const t = state.tables.find(x => x.id === state.activeTableId);
+  if (t && Array.isArray(t.topupOrders)) {
+    const idSet = new Set(txnIds.map(String));
+    t.topupOrders = t.topupOrders.filter(tp => !idSet.has(String(tp._id || tp.id)));
+    t.topupAmount = t.topupOrders.reduce((s, x) => s + (Number(x.amount) || 0), 0);
+  }
+  showToast(`已撤销 ${txnIds.length} 笔充值订单`);
+  renderTableDetailSheet();
+  return true;
 }
 
 // 0.7.2 #6 团购扫码核销弹窗
@@ -687,7 +702,19 @@ export function executeTableRelation(mode, targetId) {
       if (partner) partner.linkedTo = dst.id;
     }
     state.lockers.forEach(l => { if (l.inUseTable === src.id) l.inUseTable = dst.id; });
-    Object.assign(src, { status: 'empty', guests: 0, staff: '', openedAt: '', deposit: 0, vipHint: '', subBills: [], linkedTo: null });
+    if (src.isSubCard) {
+      const si = state.tables.findIndex(x => x.id === src.id);
+      if (si >= 0) state.tables.splice(si, 1);
+    } else {
+      const subIdx = state.tables.findIndex(x => x.isSubCard && x.parentTableNo === src.id);
+      if (subIdx >= 0) {
+        const sub = state.tables[subIdx];
+        Object.assign(src, { status: sub.status, guests: sub.guests, staff: sub.staff, openedAt: sub.openedAt, deposit: sub.deposit, vipHint: sub.vipHint, subBills: sub.subBills, linkedTo: sub.linkedTo });
+        state.tables.splice(subIdx, 1);
+      } else {
+        Object.assign(src, { status: 'empty', guests: 0, staff: '', openedAt: '', deposit: 0, vipHint: '', subBills: [], linkedTo: null });
+      }
+    }
     state.activeTableId = dst.id;
     showToast(`已从 ${src.id} 转台至 ${dst.id}`);
   } else if (mode === 'merge') {
@@ -695,12 +722,31 @@ export function executeTableRelation(mode, targetId) {
     dst.guests += src.guests;
     dst.deposit += src.deposit;
     src.subBills.forEach(sb => {
-      dst.subBills[0].items.push(...sb.items);
+      const tagged = (sb.items || []).map(it => ({ ...it, _mergedFrom: it._mergedFrom || src.id }));
+      dst.subBills[0].items.push(...tagged);
       dst.subBills[0].partialPaid = (dst.subBills[0].partialPaid || 0) + (sb.partialPaid || 0);
     });
     state.lockers.forEach(l => { if (l.inUseTable === src.id) l.inUseTable = dst.id; });
-    Object.assign(src, { status: 'empty', guests: 0, staff: '', openedAt: '', deposit: 0, vipHint: '', subBills: [], linkedTo: null });
-    state.activeTableId = dst.id;
+    if (src.isSubCard) {
+      const si = state.tables.findIndex(x => x.id === src.id);
+      if (si >= 0) state.tables.splice(si, 1);
+      state.activeTableId = dst.id;
+    } else if (dst.isSubCard && dst.parentTableNo === src.id) {
+      Object.assign(src, { status: dst.status, guests: dst.guests, staff: dst.staff, openedAt: dst.openedAt, deposit: dst.deposit, vipHint: dst.vipHint, subBills: dst.subBills, linkedTo: dst.linkedTo });
+      const di = state.tables.findIndex(x => x.id === dst.id);
+      if (di >= 0) state.tables.splice(di, 1);
+      state.activeTableId = src.id;
+    } else {
+      const subIdx = state.tables.findIndex(x => x.isSubCard && x.parentTableNo === src.id);
+      if (subIdx >= 0) {
+        const sub = state.tables[subIdx];
+        Object.assign(src, { status: sub.status, guests: sub.guests, staff: sub.staff, openedAt: sub.openedAt, deposit: sub.deposit, vipHint: sub.vipHint, subBills: sub.subBills, linkedTo: sub.linkedTo });
+        state.tables.splice(subIdx, 1);
+      } else {
+        Object.assign(src, { status: 'empty', guests: 0, staff: '', openedAt: '', deposit: 0, vipHint: '', subBills: [], linkedTo: null });
+      }
+      state.activeTableId = dst.id;
+    }
     showToast(`${src.id} 已并入 ${dst.id}`);
   } else if (mode === 'link') {
     unlinkPartnerSafely(src);
@@ -720,13 +766,97 @@ export function unlinkActiveTable() {
   renderTableDetailSheet();
 }
 
+// 0.8.0 #12 拼台等同开台：弹出开台表单重新确认营销、客人信息、存酒、低消与备注
+export function openSubOpenSheet(tid) {
+  const t = state.tables.find(x => x.id === (tid || state.activeTableId));
+  if (!t) return;
+  const openType = 'walkin';
+  state.openForm = {
+    editMode: false,
+    subMode: true,
+    guests: 2,
+    openType,
+    staff: '自来客',
+    staffQuery: '',
+    showStaffDrop: false,
+    showTypeCfg: false,
+    customerName: '',
+    remark: '',
+    minSpend: 0,
+    includeGift: false,
+    showMore: false,
+    phone: '',
+    tail: '',
+    matchedLocker: null,
+    matchedLockers: [],
+    takeOutLocker: false,
+    takeOutSlots: [],
+    showReserve: false,
+    reserveDate: '',
+    reserveTime: '21:00',
+    reserveDeposit: '',
+    reserveMethod: 'wx',
+  };
+  openOverlay('EmptyTableSheet', { tid: t.id });
+}
+
+// 0.8.0 #8 & #12 确认拼台开单：生成主界面独立桌卡（如 A3-拼1），支持独立转台/并台/点单/结账
+export function confirmSubOpenTable(tid, goOrder = false) {
+  if (live.on) return L.confirmSubOpenTable(tid, goOrder);
+  const src = state.tables.find(x => x.id === tid);
+  if (!src) return;
+  const f = state.openForm;
+  const baseNo = src.parentTableNo || String(src.id).replace(/-拼\d+$/, '');
+  let n = 1;
+  while (state.tables.some(x => x.id === `${baseNo}-拼${n}`)) n++;
+  const newId = `${baseNo}-拼${n}`;
+  const staff = f.staff === '自来客' ? '自来客' : (f.staff || '自来客');
+  const cname = String(f.customerName || '').trim();
+  const remark = String(f.remark || '').trim();
+  const digits = String(f.phone || f.tail || '').replace(/\D/g, '');
+  const now = new Date();
+  const hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const items = [];
+  const slotSet = new Set(f.takeOutSlots || []);
+  const toTake = (f.matchedLockers || []).filter(l => l && !l.inUseTable && slotSet.has(lockerKeyOf(l)));
+  toTake.forEach(l => {
+    l.inUseTable = newId;
+    items.push({ uid: uid(), name: `取存酒 · ${l.wine}`, spec: `${l.slot} 柜已出库 · 余${l.remain}成`, qty: 1, price: 0, state: 'served', gifted: true, paidOnline: false, isBottle: true, isGroupPkg: false, rushed: false, _wine: true });
+  });
+  const card = {
+    id: newId,
+    isSubCard: true,
+    parentTableNo: baseNo,
+    subNo: n,
+    area: src.area,
+    seats: src.seats || 4,
+    status: 'occupied',
+    guests: f.guests || 2,
+    staff,
+    openedAt: hm,
+    _openedAtMs: Date.now(),
+    minSpend: Number(f.minSpend) || 0,
+    deposit: 0,
+    linkedTo: null,
+    vipHint: cname || (digits.length >= 4 ? `尾号 ${digits.slice(-4)}` : ''),
+    remark,
+    reservePhone: digits.length === 11 ? digits : '',
+    _cname: cname,
+    _tail: digits.length >= 4 ? digits.slice(-4) : '',
+    subBills: [{ label: `拼台 #${n}`, partialPaid: 0, partialLogs: [], items }],
+  };
+  const idx = state.tables.findIndex(x => x.id === src.id);
+  state.tables.splice(idx + 1, 0, card);
+  closeOverlay();
+  state.activeTableId = newId;
+  state.activeSubBillIdx = 0;
+  if (goOrder) startOrdering();
+  else openTableDetail(newId);
+  showToast(`已生成拼台 ${newId} · 营销 ${staff}`);
+}
+
 export function addSubBill() {
-  if (live.on) return L.addSubBill();
-  const t = state.tables.find(x => x.id === state.activeTableId);
-  t.subBills.push({ label: `搭台 #${t.subBills.length + 1}`, partialPaid: 0, partialLogs: [], items: [] });
-  state.activeSubBillIdx = t.subBills.length - 1;
-  showToast('已新增搭台子单');
-  renderTableDetailSheet();
+  return openSubOpenSheet(state.activeTableId);
 }
 
 export function mergeSubBills() {
@@ -754,7 +884,12 @@ export function cancelActiveTable() {
   if (hasPaidOrItems) { showToast('单上仍有酒水或已收款，请先处理后再撤台', true); return; }
   unlinkPartnerSafely(t);
   state.lockers.forEach(l => { if (l.inUseTable === t.id) l.inUseTable = null; });
-  Object.assign(t, { status: 'empty', guests: 0, staff: '', openedAt: '', deposit: 0, vipHint: '', subBills: [] });
+  if (t.isSubCard) {
+    const ti = state.tables.findIndex(x => x.id === t.id);
+    if (ti >= 0) state.tables.splice(ti, 1);
+  } else {
+    Object.assign(t, { status: 'empty', guests: 0, staff: '', openedAt: '', deposit: 0, vipHint: '', subBills: [] });
+  }
   closeOverlay();
   showToast(`${t.id} 已撤台`);
 }

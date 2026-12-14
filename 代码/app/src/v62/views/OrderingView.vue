@@ -10,11 +10,36 @@ import { live } from '../live'
 import { computed, ref } from 'vue'
 import { state as coreState, fmt } from '../core'
 import { img } from '@/utils/format'
-import { quickAddDraft, decMenuDraft, changeDraftItemQty, clearOrderDraft, openOrderSpecModal, submitOrderDraft, submitAndCheckout } from '../logic/ordering'
+import { quickAddDraft, decMenuDraft, changeDraftItemQty, setMenuDraftQty, setDraftItemQty, clearOrderDraft, openOrderSpecModal, submitOrderDraft, submitAndCheckout } from '../logic/ordering'
 import { openTableDetail } from '../logic/tables'
 
 const state = coreState as any
 const cartOpen = ref<boolean>(false)
+// 0.8.0 #10 点单点击数字手动输入数量弹窗（避免在滚动列表里嵌大量原生 input 导致微信真机穿模）
+const qtyModal = ref<{ mode: 'menu' | 'draft'; id: string; name: string } | null>(null)
+const qtyInput = ref<string>('')
+const QTY_PRESETS = [1, 6, 12, 24]
+
+function openQtyEdit(mode: 'menu' | 'draft', id: string, name: string, curQty: number) {
+  qtyModal.value = { mode, id, name }
+  qtyInput.value = String(curQty > 0 ? curQty : 1)
+}
+
+function onQtyInput(e: any) {
+  qtyInput.value = String((e && e.detail && e.detail.value) || '').replace(/\D/g, '').slice(0, 2)
+}
+
+function confirmQtyEdit() {
+  const qm = qtyModal.value
+  if (!qm) return
+  const n = Math.max(0, Math.min(99, parseInt(qtyInput.value || '0', 10) || 0))
+  if (qm.mode === 'menu') setMenuDraftQty(qm.id, n)
+  else {
+    setDraftItemQty(qm.id, n)
+    if (!state.orderDraft.length) cartOpen.value = false
+  }
+  qtyModal.value = null
+}
 
 const t = computed<any>(() => state.tables.find((x: any) => x.id === state.activeTableId))
 const cats = computed(() => (live.on ? state.menuCats : ['特调', '整瓶', '小食', '团购']))
@@ -127,7 +152,7 @@ function toggleCartDrawer() {
                 <view v-if="!m.soldOut" class="shrink-0">
                   <view v-if="qtyOf(m.id) > 0" class="k63-ord-step">
                     <view class="k63-ord-sbtn font-mono-num" :data-qa="'ord-minus-' + m.id" @click.stop="decMenuDraft(m.id)">−</view>
-                    <text class="k63-ord-sqty font-mono-num">{{ qtyOf(m.id) }}</text>
+                    <text class="k63-ord-sqty font-mono-num" :data-qa="'ord-qty-' + m.id" @click.stop="openQtyEdit('menu', m.id, m.name, qtyOf(m.id))">{{ qtyOf(m.id) }}</text>
                     <view class="k63-ord-sbtn k63-ord-sbtn-p font-mono-num" :data-qa="'ord-plus-' + m.id" @click.stop="quickAddDraft(m.id)">+</view>
                   </view>
                   <view v-else class="k63-ord-plus font-mono-num" :data-qa="'ord-add-' + m.id" @click.stop="quickAddDraft(m.id)">+</view>
@@ -155,10 +180,39 @@ function toggleCartDrawer() {
             </view>
             <view class="k63-ord-step">
               <view class="k63-ord-sbtn font-mono-num" @click="changeDraftItemQty(d.uid, -1); if (!state.orderDraft.length) cartOpen = false">−</view>
-              <text class="k63-ord-sqty font-mono-num">{{ d.qty }}</text>
+              <text class="k63-ord-sqty font-mono-num" @click.stop="openQtyEdit('draft', d.uid, d.name, d.qty)">{{ d.qty }}</text>
               <view class="k63-ord-sbtn k63-ord-sbtn-p font-mono-num" @click="changeDraftItemQty(d.uid, 1)">+</view>
             </view>
           </view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 0.8.0 #10 手动输入数量弹窗 -->
+    <view v-if="qtyModal" class="k63-cfm-mask">
+      <view class="absolute inset-0 bg-black/80" @click="qtyModal = null"></view>
+      <view class="k63-cfm-card" data-qa="ord-qty-modal">
+        <view class="text-sm font-semibold text-[#F3F4F8] truncate">修改数量 · {{ qtyModal.name }}</view>
+        <view class="text-[11px] text-[#8E93A4]">输入 1–99 份，输入 0 将从购物车移除</view>
+        <view class="k63-pay-cash-box">
+          <input
+            type="number"
+            :maxlength="2"
+            :value="qtyInput"
+            :focus="!!qtyModal"
+            placeholder="输入数量"
+            placeholder-style="color:#5E667A"
+            class="k63-pay-cash-in font-mono-num text-center"
+            data-qa="ord-qty-input"
+            @input="onQtyInput"
+          />
+        </view>
+        <view class="grid grid-cols-4 gap-1.5">
+          <view v-for="p in QTY_PRESETS" :key="p" class="as-btn py-1.5 rounded-full text-xs text-center font-mono-num" :class="Number(qtyInput) === p ? 'btn-silver' : 'btn-dark'" @click="qtyInput = String(p)">{{ p }}</view>
+        </view>
+        <view class="k63-pay-grid2">
+          <view class="as-btn k63-pay-sub" @click="qtyModal = null">取消</view>
+          <view class="as-btn k63-pay-wx" data-qa="ord-qty-confirm" @click="confirmQtyEdit()">确定</view>
         </view>
       </view>
     </view>

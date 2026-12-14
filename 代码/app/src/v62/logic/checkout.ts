@@ -17,8 +17,17 @@ export function startCheckout(splitUids?) {
   if (live.on) return L.startCheckout(splitUids);
   closeOverlay();
   const pick = Array.isArray(splitUids) && splitUids.length ? [...splitUids] : [];
-  state.checkout = { discountRate: 1, roundZero: false, splitMode: pick.length > 0, splitSelected: pick, includeLinked: pick.length === 0, waiveMinSpend: false };
+  state.checkout = { discountRate: 1, roundZero: false, wipeAmount: 0, splitMode: pick.length > 0, splitSelected: pick, includeLinked: pick.length === 0, waiveMinSpend: false };
   state.subScreen = 'checkout';
+}
+
+// 0.8.0 #7 自定义抹零金额（单位：元，0 表示取消抹零）
+export function applyWipeAmount(amountYuan) {
+  const v = Math.max(0, Math.round((Number(amountYuan) || 0) * 100) / 100);
+  if (live.on) return L.applyWipeAmount(v);
+  state.checkout.wipeAmount = v;
+  state.checkout.roundZero = false;
+  showToast(v > 0 ? `已抹零 ${fmt(v)}` : '已取消抹零');
 }
 
 export function calcCheckoutMetrics() {
@@ -37,19 +46,23 @@ export function calcCheckoutMetrics() {
 
   const groupDue = groupItems.reduce((s, i) => s + i.price * i.qty, 0);
   const normalRaw = normalItems.reduce((s, i) => s + i.price * i.qty, 0);
-  let normalAfter = Math.max(0, Math.round(normalRaw * state.checkout.discountRate));
+  let normalAfter = Math.max(0, Math.round(normalRaw * (state.checkout.discountRate || 1)));
   if (state.checkout.roundZero) normalAfter = Math.floor(normalAfter / 10) * 10;
+  const wipeAmt = Math.min(normalAfter, Math.max(0, Number(state.checkout.wipeAmount) || 0));
+  normalAfter = Math.max(0, Math.round((normalAfter - wipeAmt) * 100) / 100);
 
   const totalSpentAll = tableTotalSpend(t);
   const minDiff = (isSingleSubBill && !state.checkout.splitMode && !state.checkout.waiveMinSpend && t.minSpend > totalSpentAll) ? (t.minSpend - totalSpentAll) : 0;
   const depositDeduct = (isSingleSubBill && !state.checkout.splitMode) ? (t.deposit || 0) : 0;
-  const persistedPaid = state.checkout.splitMode ? 0 : (sb.partialPaid || 0) + (linkedT ? linkedT.subBills.reduce((s, x) => s + (x.partialPaid || 0), 0) : 0);
+  const persistedPaid = state.checkout.splitMode
+    ? (Number(state.checkout.splitPartialPaid) || 0)
+    : (sb.partialPaid || 0) + (linkedT ? linkedT.subBills.reduce((s, x) => s + (x.partialPaid || 0), 0) : 0);
 
   const rawNet = normalAfter + minDiff - depositDeduct - persistedPaid;
   const depositRefund = rawNet < 0 ? Math.abs(rawNet) : 0;
   const normalDue = Math.max(0, rawNet);
 
-  return { t, sb, isSingleSubBill, linkedT, activeItems, groupItems, groupDue, normalRaw, normalDue, minDiff, depositDeduct, persistedPaid, depositRefund };
+  return { t, sb, isSingleSubBill, linkedT, activeItems, groupItems, groupDue, normalRaw, normalDue, minDiff, depositDeduct, persistedPaid, depositRefund, wipeAmount: wipeAmt };
 }
 
 export function toggleSplitPick(u) {
@@ -79,7 +92,11 @@ export function recordPartialTender(label, ch, maxDue) {
   const v = Math.min(maxDue, Math.max(0, Number(tmp.splitTenderVal) || 0));
   if (v <= 0) return;
   const m = calcCheckoutMetrics();
-  m.sb.partialPaid = (m.sb.partialPaid || 0) + v;
+  if (state.checkout.splitMode) {
+    state.checkout.splitPartialPaid = Math.round(((Number(state.checkout.splitPartialPaid) || 0) + v) * 100) / 100;
+  } else {
+    m.sb.partialPaid = (m.sb.partialPaid || 0) + v;
+  }
   adjustRevenue(ch, v, 0);
   state.orders.unshift({ id: uid(), table: m.t.id + ' (分次)', time: '刚刚', total: v, pay: label, channel: ch, staff: m.t.staff || state.currentStaff, tag: '分次', reversed: false, lines: [{ name: `${m.t.id} 混合分开收款`, qty: 1, price: v }] });
   closeOverlay();
@@ -91,12 +108,21 @@ export function openWhiteQrPaymentModal(due, initChannel?: 'wx' | 'ali') {
   const m = calcCheckoutMetrics();
   if (state.checkout.splitMode && !state.checkout.splitSelected.length) { showToast('请先勾选要分账结算的酒水', true); return; }
   if (m.groupDue > 0) { showToast('请先核销团购套餐券', true); return; }
+  tmp.pendingMixedScan = null;
   tmp.qrChannel = initChannel === 'ali' ? '支付宝' : '微信支付';
   tmp.qrKey = initChannel === 'ali' ? 'ali' : 'wx';
   openOverlay('WhiteQrPaymentModal', { due, tableId: m.t.id });
 }
 
-// 0.7.1 / 0.7.4 #14 现金确认后记账（定金足够/应收¥0直接结清；全额直接结清；部分现金记部分实收并留在结账页继续收余款）
+// 0.8.0 #6 白底收款码确认入口（支持普通整单/按单扫码，也支持按单组合支付的余款扫码确认）
+export function confirmQrPayment(chLabel, chKey, due) {
+  if (live.on && tmp.pendingMixedScan) {
+    return L.confirmPendingMixedScan();
+  }
+  return payNormal(chLabel, chKey, due);
+}
+
+// 0.7.1 / 0.7.4 / 0.8.0 #6 #14 现金确认后记账
 export function confirmCashCheckout(cashAmt, maxDue) {
   if (maxDue <= 0) {
     return payNormal('现金', 'cash', 0);
@@ -105,6 +131,10 @@ export function confirmCashCheckout(cashAmt, maxDue) {
   if (v <= 0) { showToast('请填写大于 0 的现金金额', true); return; }
   if (v >= maxDue - 0.001) {
     return payNormal('现金', 'cash', maxDue);
+  }
+  if (state.checkout.splitMode) {
+    showToast('按单组合支付请填完现金后，点击下方「微信」或「支付宝」付余款', true);
+    return;
   }
   tmp.splitTenderVal = v;
   return recordPartialTender('现金', 'cash', maxDue);
@@ -126,7 +156,7 @@ export function payCashPlusChannel(cashAmt, chLabel, chKey, remAmt) {
     const commEarn = Math.round(total * 0.08);
     if (commEarn > 0) state.commissions.unshift({ item: `${m.t.id} 结账提成`, table: m.t.id, staff: m.t.staff || state.currentStaff, time: '刚刚', rule: '8% · 已入账', earn: commEarn });
   }
-  finalizeTableAfterPay(m, cash > 0 ? `现金 ¥${cash} + ${chLabel} ¥${rem}` : chLabel, chKey, total, false);
+  finalizeTableAfterPay(m, cash > 0 ? `现金 ¥${cash} + ${chLabel} ¥${rem}` : chLabel, cash > 0 ? `cash+${chKey}` : chKey, total, false);
   showToast(`${m.t.id} 结清成功 · 现金 ${fmt(cash)} + ${chLabel} ${fmt(rem)}`);
 }
 
@@ -167,7 +197,13 @@ export function payNormal(label, ch, due) {
 export function finalizeTableAfterPay(m, method, ch, paidNow, isCredit) {
   const c = state.checkout;
   if (c.splitMode) {
-    m.activeItems.forEach(it => { if (c.splitSelected.includes(it.uid)) it.paidOnline = true; });
+    m.activeItems.forEach(it => {
+      if (c.splitSelected.includes(it.uid)) {
+        it.paidOnline = true;
+        it._payMethod = (Number(c.splitPartialPaid) || 0) > 0 ? 'mix' : (ch || 'wx');
+      }
+    });
+    c.splitPartialPaid = 0;
     state.orders.unshift({ id: uid(), table: m.t.id + ' (分账)', time: '刚刚', total: paidNow, pay: method, channel: ch, staff: m.t.staff || state.currentStaff, tag: isCredit ? '签单' : '分账', reversed: false, lines: m.activeItems.filter(i => c.splitSelected.includes(i.uid)).map(i => ({ name: i.name, qty: i.qty, price: i.price })) });
     state.subScreen = null;
     openTableDetail(m.t.id);
@@ -188,7 +224,18 @@ export function finalizeTableAfterPay(m, method, ch, paidNow, isCredit) {
     return;
   }
 
-  // 6.3 母本：结清直接回空台，没有"待清台"这一步（联台的那一张也一样）
+  // 0.8.0 #14 门店参数控制：默认不自动清台（付完将商品标为已付，保留在座可继续点单，手动点清台才回空桌）
+  if (!isCredit && !state.autoClearAfterPay && !m.linkedT) {
+    m.activeItems.forEach(it => {
+      it.paidOnline = true;
+      it._payMethod = ch || 'wx';
+    });
+    state.subScreen = null;
+    openTableDetail(m.t.id);
+    return;
+  }
+
+  // 6.3 母本：开启自动清台 / 签单 / 联台结清时直接回空台
   m.t.status = 'empty'; m.t.guests = 0; m.t.staff = ''; m.t.openedAt = '';
   m.t.vipHint = isCredit ? `已签单 ${fmt(paidNow)}` : `已结清 ${fmt(paidNow + m.persistedPaid)}`;
   m.t.subBills = []; m.t.deposit = 0;

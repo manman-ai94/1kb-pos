@@ -198,6 +198,23 @@ export const storeWine = (b: WineStoreBody) =>
     locker: b.locker || undefined,
     requestId: b.requestId || undefined
   })
+/** 0.8.0 #11 批量存酒：从酒水单多选商品一次入柜（默认整支） */
+export const storeWineBatch = (b: {
+  orderId?: number
+  customerName?: string
+  customerPhone: string
+  items: { productId: number; productName?: string; specText?: string; fromOrder?: boolean; count: number }[]
+  locker?: string
+  days?: number
+  requestId?: string
+}) =>
+  request<number[]>('POST', '/bar/wine/store-batch', {
+    ...b,
+    orderId: b.orderId || undefined,
+    customerName: b.customerName || undefined,
+    locker: b.locker || undefined,
+    requestId: b.requestId || undefined,
+  })
 /**
  * 取酒：可以只取一部分。remainAfter 是取完之后还剩多少（0 是取完；别的只能选比现在少的几档，见 wineTakeOptions）。
  * customerPhone：客人报的完整手机号，11 位，后端跟这一瓶的比对：

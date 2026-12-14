@@ -35,8 +35,15 @@ export const sendSmsCode = (phone: string, scene?: string) =>
   request<{ expiresIn: number; mockCode: string }>('POST', '/bar/member/sms-send', { phone, scene: scene || 'member_pay' })
 export const verifySmsCode = (phone: string, code: string, scene?: string) =>
   request<boolean>('POST', '/bar/member/sms-verify', { phone, code, scene: scene || 'member_pay' })
-export const memberPay = (orderId: number, cardId: number, amount: number, clearTable?: boolean, requestId?: string, smsCode?: string, requireSms?: boolean) =>
-  request<number>('POST', '/bar/member/pay', { orderId, cardId, amount, clearTable: clearTable || undefined, requestId: requestId || undefined, smsCode: smsCode || undefined, requireSms: requireSms ? true : undefined })
+export const memberPay = (orderId: number, cardId: number, amount: number, clearTable?: boolean, requestId?: string, smsCode?: string, requireSms?: boolean, itemIds?: number[]) =>
+  request<number>('POST', '/bar/member/pay', {
+    orderId, cardId, amount,
+    clearTable: clearTable || undefined,
+    requestId: requestId || undefined,
+    smsCode: smsCode || undefined,
+    requireSms: requireSms ? true : undefined,
+    itemIds: itemIds && itemIds.length ? itemIds : undefined,
+  })
 
 /** 桌台页一次取齐：所有还占着桌、没结清的单的详情（每一张跟 getOrder 回的一样）。0.6.0-Prep 加的，省得一张单调一次 */
 export const getOpenDetails = () => request<any[]>('GET', '/bar/order/open-details')

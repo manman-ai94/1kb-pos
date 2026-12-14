@@ -61,6 +61,8 @@ import LeakCheckSheet from './overlays/LeakCheckSheet.vue'
 import GrouponScanModal from './overlays/GrouponScanModal.vue'
 import ReopenTableModal from './overlays/ReopenTableModal.vue'
 import SmartTakeWineModal from './overlays/SmartTakeWineModal.vue'
+// 0.8.0 #5：手动分渠道原路退款弹窗
+import ManualRefundModal from './overlays/ManualRefundModal.vue'
 const o = computed(() => (ui as any).overlay)
 </script>
 
@@ -115,4 +117,5 @@ const o = computed(() => (ui as any).overlay)
   <GrouponScanModal v-else-if="o && o.name === 'GrouponScanModal'" v-bind="o.props" />
   <ReopenTableModal v-else-if="o && o.name === 'ReopenTableModal'" v-bind="o.props" />
   <SmartTakeWineModal v-else-if="o && o.name === 'SmartTakeWineModal'" v-bind="o.props" />
+  <ManualRefundModal v-else-if="o && o.name === 'ManualRefundModal'" v-bind="o.props" />
 </template>

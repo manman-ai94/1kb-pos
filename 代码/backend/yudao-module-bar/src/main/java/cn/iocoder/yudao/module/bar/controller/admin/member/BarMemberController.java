@@ -184,6 +184,10 @@ public class BarMemberController {
                 smsCodeService.verify("member_pay", card.getPhone(), reqVO.getSmsCode());
             }
         };
+        if (reqVO.getItemIds() != null && !reqVO.getItemIds().isEmpty()) {
+            return success(payService.payMemberItems(reqVO.getOrderId(), reqVO.getCardId(), reqVO.getAmount(),
+                    reqVO.getItemIds(), BarOrderController.requestId(reqVO.getRequestId()), verifyHook));
+        }
         return success(payService.payMember(reqVO.getOrderId(), reqVO.getCardId(), reqVO.getAmount(),
                 Boolean.TRUE.equals(reqVO.getClearTable()), BarOrderController.requestId(reqVO.getRequestId()), verifyHook));
     }
@@ -323,6 +327,8 @@ public class BarMemberController {
         private String smsCode;
         /** 0.7.4 前端扣卡传 true 强制验码（生产环境默认强制） */
         private Boolean requireSms;
+        /** 0.8.0 #13 按单/分账扣卡时传入勾选的商品明细 ID 列表（全额扣清即标「会员卡已付」，不默认清台） */
+        private List<Long> itemIds;
         private String requestId;
     }
 

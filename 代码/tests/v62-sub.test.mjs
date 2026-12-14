@@ -78,17 +78,19 @@ test('合并搭台子单；空的子单可以撤', async () => {
   assert.deepEqual(list.map((o) => [o.id, o.amount]), [[main, 20400]], '都并进了主单')
 })
 
-test('有子单的时候：不能转台、不能并到别的桌、不能撤主单', async () => {
+test('有子单的时候：不能撤主单；0.8.0 #8 支持子单独立转台/并台，主单转走后子单自动顶上原桌', async () => {
   const { id: main } = await seat()
   const sub = ok(await post(jie, '/bar/order/sub-open', { id: main }), '子单')
   await place(sub, 1)
   const other = await seat(); await place(other.id, 1)
   const free = table()
-  assert.equal((await post(jie, '/bar/order/move', { orderId: main, tableId: free.id })).code, BLOCKS)
-  assert.equal((await post(jie, '/bar/order/move', { orderId: sub, tableId: free.id })).code, BLOCKS)
-  assert.equal((await post(jie, '/bar/order/merge', { fromId: sub, toId: other.id })).code, BLOCKS)
-  assert.equal((await post(jie, '/bar/order/cancel', { id: main })).code, BLOCKS)
+  assert.equal((await post(jie, '/bar/order/cancel', { id: main })).code, BLOCKS, '有子单时不能撤主单')
   ok(await post(jie, '/bar/order/merge', { fromId: other.id, toId: main }), '别的桌并进这张桌的主单可以')
+  // 子单独立转台到空台 free
+  ok(await post(jie, '/bar/order/move', { orderId: sub, tableId: free.id }), '拼台子单可独立转台')
+  // 转台后还能再并入别的桌
+  const other2 = await seat(); await place(other2.id, 1)
+  ok(await post(jie, '/bar/order/merge', { fromId: sub, toId: other2.id }), '转台后可并入他桌')
 })
 
 // 2026-12-10 加的（Gemini 验收第 7 项）：以前只看主单自己，整桌明明超了低消、主单结账还要补差

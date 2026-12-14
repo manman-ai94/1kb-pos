@@ -21,5 +21,7 @@ public class BarShopSettingDO extends BaseDO {
     private Integer floatAmount;
     /** 新店自带的三个岗位补过没有。只补一次，店主删光了不再补回来 */
     private Boolean positionsSeeded;
+    /** 0.8.0 #14 付款后是否默认自动清台（false/空=不默认清台，保留在座；true=付款后自动清台） */
+    private Boolean autoClearAfterPay;
 
 }

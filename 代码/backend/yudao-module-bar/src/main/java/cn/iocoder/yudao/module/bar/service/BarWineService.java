@@ -236,6 +236,49 @@ public class BarWineService implements BarVoidCheckHook {
                            String locker, Integer days, Long photoId, String requestId) {
     }
 
+    /** 0.8.0 #11 批量存酒单项（fromOrder=true 时关联本桌订单并防超存） */
+    public record StoreBatchItem(Long productId, String productName, int count, String specText, boolean fromOrder) {
+        public StoreBatchItem(Long productId, String productName, int count) {
+            this(productId, productName, count, null, false);
+        }
+    }
+
+    /** 0.8.0 #11 批量存酒：单事务将多款酒水按整支（remain=100）入柜；支持关联桌台 orderId */
+    public List<Long> storeBatch(List<StoreBatchItem> items, Long orderId, String customerName, String customerPhone, String locker, Integer days, String requestId) {
+        if (items == null || items.isEmpty()) {
+            throw exception(WINE_COUNT_INVALID);
+        }
+        String baseRid = StrUtil.blankToDefault(StrUtil.trim(requestId), null);
+        if (baseRid != null && baseRid.length() > 30) {
+            baseRid = baseRid.substring(0, 30);
+        }
+        final String ridPrefix = baseRid;
+        final String phoneTrim = StrUtil.trim(customerPhone);
+        final String resolvedName = StrUtil.isNotBlank(customerName) ? StrUtil.trim(customerName)
+                : (phoneTrim != null && phoneTrim.length() >= 4 ? "尾号" + phoneTrim.substring(phoneTrim.length() - 4) : "客人");
+        return transactionTemplate.execute(tx -> {
+            List<Long> allIds = new ArrayList<>();
+            int idx = 0;
+            for (StoreBatchItem it : items) {
+                if (it == null || it.count() <= 0) {
+                    continue;
+                }
+                if (it.productId() == null) {
+                    throw exception(PRODUCT_NOT_EXISTS);
+                }
+                String subRid = ridPrefix == null ? null : ridPrefix + ":" + (idx++);
+                Long bindOrderId = (orderId != null && it.fromOrder()) ? orderId : null;
+                List<Long> created = store(new StoreCmd(it.productId(), it.productName(), bindOrderId != null ? it.specText() : null,
+                        bindOrderId, null, resolvedName, phoneTrim, 100, it.count(), locker, days, null, subRid));
+                allIds.addAll(created);
+            }
+            if (allIds.isEmpty()) {
+                throw exception(WINE_COUNT_INVALID);
+            }
+            return allIds;
+        });
+    }
+
     /** 存酒。返回新存的每一瓶的编号（同一个操作编号重复来的，回上次那几瓶） */
     public List<Long> store(StoreCmd c) {
         if (c.remain() != 100 && !OPENED.contains(c.remain())) {

@@ -65,6 +65,8 @@ export interface Payment {
   receivedByName: string
   paidAt?: number
   createTime: number
+  /** 0.8.0 #6/#13 按单/分账绑定的商品明细 ID 列表（逗号分隔） */
+  markItems?: string | null
   /** 团购券怎么记的：1 套餐 2 代金券 3 手填（GROUPON_SET、GROUPON_VOUCHER、GROUPON_MANUAL）。以前记的团购券补成了手填 */
   grouponType?: number | null
   /** 1 美团 2 抖音。以前记的团购券是空（平台未记） */
@@ -444,6 +446,8 @@ export const setDiscount = (orderId: number, discountRate: number, reduceAmount:
  * 单点部分收过钱、有扫码在等时不能点（反结账中的能）
  */
 export const setWipe = (orderId: number, wipeZero: boolean) => request<boolean>('POST', '/bar/pay/wipe', { orderId, wipeZero })
+/** 0.8.0 #7 自定义抹零金额（单位：分，0 表示取消抹零） */
+export const setWipeAmount = (orderId: number, amount: number) => request<boolean>('POST', '/bar/pay/wipe-amount', { orderId, amount })
 /**
  * 收一笔钱。method：1 微信 2 支付宝（出收款码，等客人付）3 现金（当场收下）。回的是这一笔收款的编号。
  * 只收单点部分：金额不能超过单点还差（PayInfo.normalDue）；单上有套餐还没收券时，多了报"最多收 X 元，双人特调 还没收券"。
@@ -522,6 +526,9 @@ export const voidItem = (itemId: number, quantity: number, reason: string, reque
 /** 赠送：把一样酒里的几份送给客人。超了这一班的赠送额度报"超出本班赠送额度，可赠 X 元"（GIFT_CAP_EXCEEDED） */
 export const giftItem = (itemId: number, quantity: number, reason: string, requestId?: string) =>
   request<boolean>('POST', '/bar/order/gift-item', { itemId, quantity, reason, requestId: requestId || undefined })
+/** 0.8.0 #2 批量赠送多个商品 */
+export const giftItems = (itemIds: number[], reason: string, requestId?: string) =>
+  request<boolean>('POST', '/bar/order/gift-items', { itemIds, reason, requestId: requestId || undefined })
 /**
  * 本班赠送额度：每班最多送多少，按原价算，每人各算各的。送了又退，额度回来；预设优惠送的不算；店主不受限。
  * 金额单位：分

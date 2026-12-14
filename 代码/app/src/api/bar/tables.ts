@@ -17,7 +17,16 @@ export const updateOpenInfo = (b: { orderId: number; updateStaff?: boolean; staf
 /** 6.2 开台时能选的负责员工：这家店的人 */
 export const getStaffOptions = () => request<{ id: number; name: string }[]>('GET', '/bar/order/staff-options')
 /** 6.2 新增搭台子单：在这张单的桌上再开一张单（各点各的、各结各的）。回子单的编号 */
-export const openSub = (id: number) => request<number>('POST', '/bar/order/sub-open', { id })
+export const openSub = (id: number, body?: {
+  guests?: number
+  updateStaff?: boolean
+  staffId?: number | null
+  customerName?: string
+  customerTail?: string
+  reservePhone?: string
+  minSpend?: number
+  remark?: string
+}) => request<number>('POST', '/bar/order/sub-open', { id, ...(body || {}) })
 /** 6.2 合并搭台子单：这张桌上别的进行中的单都并进主单 */
 export const mergeSubs = (id: number) => request<boolean>('POST', '/bar/order/sub-merge', { id })
 /** 6.2 联台：两张在座的桌互相指上（各记各的单，结账时可以合在一起结） */

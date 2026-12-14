@@ -38,6 +38,8 @@ export async function enterLive() {
     reservations: [], // 演示数据里现在带着母本的预订了：真数据进来前先清掉
     // 0.6.1 会员储值：这家店开没开通（没开通的，更多页不出入口、结账页不出"会员卡"）
     memberOn: me.modules.includes('member'),
+    // 0.8.0 #14 付款后是否默认自动清台（默认 false：付完留桌变消费红卡，不自动清台）
+    autoClearAfterPay: !!(me as any).autoClearAfterPay,
     // 6.3 看板：对比基线默认看上周同一天；存酒唤醒的名单等取到了再填（不清的话会看到演示店的客人）
     bossBaselineKey: 'lastWeekDay', wakeLockers: [], lockerRemindedGuests: {}, smsAutoFallback: false,
     lockerWakeTab: 'urgent', lockerWakeTone: 'casual', lockerWakeGuestTail: null,

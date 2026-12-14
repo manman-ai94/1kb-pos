@@ -96,32 +96,70 @@ export async function commitAddExpense() {
   } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) expRid.done(); fail(e) } finally { live.busy = false }
 }
 
-export function openNewLockerModal(slot: string, fromTable?: string, presetWine?: string) {
-  (tmp as any).nlGuest = ''; (tmp as any).nlPhone = ''; (tmp as any).nlWine = presetWine || ''; (tmp as any).nlRemain = 9; (tmp as any).nlPref = ''
+export function openNewLockerModal(slot: string, fromTable?: string, presetWines?: any) {
+  ;(tmp as any).nlGuest = ''; (tmp as any).nlPhone = ''; (tmp as any).nlPref = ''; (tmp as any).nlOrderId = 0
+  const initItems: { productId?: number; name: string; qty: number; specText?: string; fromOrder?: boolean }[] = []
+  if (Array.isArray(presetWines) && presetWines.length) {
+    presetWines.forEach((w: any) => {
+      if (!w || !w.name) return
+      const exist = initItems.find((x) => (w.productId && x.productId === w.productId && (x.specText || '') === (w.specText || '')) || x.name === w.name)
+      if (exist) exist.qty = Math.min(20, exist.qty + Math.max(1, Number(w.qty) || 1))
+      else initItems.push({ productId: w.productId || undefined, name: String(w.name), qty: Math.min(20, Math.max(1, Number(w.qty) || 1)), specText: w.specText || undefined, fromOrder: !!w.fromOrder })
+    })
+  } else if (typeof presetWines === 'string' && presetWines.trim()) {
+    initItems.push({ name: presetWines.trim(), qty: 1 })
+  }
   if (fromTable) {
     const t: any = state.tables.find((x: any) => x.id === fromTable)
-    if (!(tmp as any).nlWine) {
-      const bottle = t && (t.subBills || []).flatMap((sb: any) => sb.items).find((i: any) => i.isBottle)
-      if (bottle) (tmp as any).nlWine = bottle.name
+    const sb = t && (t.subBills[state.activeSubBillIdx] || t.subBills[0])
+    if (sb && sb._orderId) (tmp as any).nlOrderId = Number(sb._orderId) || 0
+    if (!initItems.length && t) {
+      const bottle = (t.subBills || []).flatMap((s: any) => s.items).find((i: any) => i.isBottle && !i._wine && !i.voided)
+      if (bottle) initItems.push({ productId: bottle._pid || undefined, name: bottle.name, qty: Math.min(20, Math.max(1, Number(bottle.qty) || 1)), specText: bottle._specText || undefined, fromOrder: true })
     }
     if (t && t._cname) (tmp as any).nlGuest = t._cname
+    if (t && t.reservePhone && /^1\d{10}$/.test(String(t.reservePhone))) (tmp as any).nlPhone = String(t.reservePhone)
   }
+  ;(tmp as any).nlItems = initItems
+  ;(tmp as any).nlWine = initItems.map((x) => x.name).join('、')
   openOverlay('NewLockerModal', { slot, fromTable })
 }
 export const storeRid = ridKeeper()
 export async function commitNewLocker(slot: string) {
   if (live.busy) return
-  const name = String((tmp as any).nlWine || '').trim(), rawGuest = String((tmp as any).nlGuest || '').trim(), phone = String((tmp as any).nlPhone || '').trim()
-  if (!name) return showToast('请填存的是什么酒', true)
+  const items: any[] = Array.isArray((tmp as any).nlItems) ? (tmp as any).nlItems.filter((x: any) => x && x.name && (Number(x.qty) || 0) > 0) : []
+  const rawGuest = String((tmp as any).nlGuest || '').trim(), phone = String((tmp as any).nlPhone || '').trim()
+  if (!items.length) return showToast('请先从酒水单选择要存的酒水', true)
   if (!/^1\d{10}$/.test(phone)) return showToast('请先填 11 位手机号（必填）', true)
-  // 0.7.1 #8 手机号必填，姓名可不填（后端称呼必填，空时自动记为「尾号XXXX」）
+  const resolvedItems: { productId: number; productName?: string; specText?: string; fromOrder?: boolean; count: number }[] = []
+  for (const x of items) {
+    let pid = Number(x.productId) || 0
+    if (!pid) {
+      const hit: any = (state.menu || []).find((m: any) => !m.isGroupPkg && m.name === x.name && m._id)
+      pid = hit ? Number(hit._id) || 0 : 0
+    }
+    if (!pid) return showToast(`「${x.name}」未匹配到酒水单商品，请从酒水单重新选择`, true)
+    resolvedItems.push({
+      productId: pid,
+      productName: x.name,
+      specText: x.specText || undefined,
+      fromOrder: !!x.fromOrder,
+      count: Math.min(20, Math.max(1, Number(x.qty) || 1)),
+    })
+  }
   const guest = rawGuest || ('尾号' + phone.slice(-4))
-  const cheng = Math.min(10, Math.max(1, Math.round(Number((tmp as any).nlRemain) || 10)))
+  const orderId = Number((tmp as any).nlOrderId) || 0
   live.busy = true
   try {
-    await Api.storeWine({ productName: name, customerName: guest, customerPhone: phone, remain: cheng >= 10 ? 100 : cheng * 10, count: 1, locker: slot === '新存' || slot === '未编号' ? undefined : slot, requestId: storeRid.get() })
+    await Api.storeWineBatch({
+      orderId: orderId > 0 ? orderId : undefined,
+      customerName: guest,
+      customerPhone: phone,
+      items: resolvedItems,
+      locker: slot === '新存' || slot === '未编号' ? undefined : slot,
+      requestId: storeRid.get(),
+    })
     storeRid.done()
-    // 口味备注（选填）：记进这位客人的熟客小抄，下次开台填尾号、看黑卡都带出来
     const pref = String((tmp as any).nlPref || '').trim().slice(0, 60)
     if (pref) {
       await Api.saveCustomerNote({ tail: phone.slice(-4), name: guest, pref }).catch(() => {})
@@ -129,7 +167,8 @@ export async function commitNewLocker(slot: string) {
     }
     await refreshLockers()
     closeOverlay()
-    showToast('已登记存酒')
+    const totalQty = items.reduce((s, x) => s + (Number(x.qty) || 1), 0)
+    showToast(`已登记存酒 ${items.length} 款（共 ${totalQty} 支）`)
   } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) storeRid.done(); fail(e) } finally { live.busy = false }
 }
 export function openLockerCardModal(slot: string) {
@@ -168,9 +207,9 @@ export async function l_extend(slot: string) {
     showToast(`${slot} 已延期 30 天`)
   } catch (e) { fail(e) } finally { live.busy = false }
 }
-export function quickBottleCheckInFromTable(tid: string, presetWine?: string) {
+export function quickBottleCheckInFromTable(tid: string, presetWines?: any) {
   if (!me.modules.includes('wine')) return showToast('这家店没开通存酒', true)
-  openNewLockerModal('新存', tid, presetWine)
+  openNewLockerModal('新存', tid, presetWines)
 }
 
 // 提成：一行一行（每次结清里记在我名下的每一样酒），退款扣回、反结账冲回各是一行负数

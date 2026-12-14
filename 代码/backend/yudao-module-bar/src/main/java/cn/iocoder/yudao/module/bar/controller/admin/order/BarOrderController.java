@@ -218,9 +218,12 @@ public class BarOrderController {
     }
 
     @PostMapping("/sub-open")
-    @Operation(summary = "6.2 新增搭台子单：在这张单的桌上再开一张单（各点各的、各结各的）。回子单的编号")
-    public CommonResult<Long> subOpen(@Valid @RequestBody IdReqVO reqVO) {
-        return success(orderService.openSub(reqVO.getId()));
+    @Operation(summary = "6.2 / 0.8.0 #12 新增拼台子单：等同开台，支持重新确认营销、人数、称呼、手机号、低消、备注。回子单的编号")
+    public CommonResult<Long> subOpen(@Valid @RequestBody SubOpenReqVO reqVO) {
+        return success(orderService.openSub(
+                reqVO.getId(), reqVO.getGuests(), Boolean.TRUE.equals(reqVO.getUpdateStaff()),
+                reqVO.getStaffId(), reqVO.getCustomerName(), reqVO.getCustomerTail(),
+                reqVO.getReservePhone(), reqVO.getMinSpend(), reqVO.getRemark()));
     }
 
     @PostMapping("/sub-merge")
@@ -335,6 +338,14 @@ public class BarOrderController {
     public CommonResult<Boolean> giftItem(@Valid @RequestBody AdjustReqVO reqVO) {
         permService.requireGift();
         adjustService.giftItem(reqVO.getItemId(), reqVO.getQuantity(), reqVO.getReason(), requestId(reqVO.getRequestId()));
+        return success(true);
+    }
+
+    @PostMapping("/gift-items")
+    @Operation(summary = "0.8.0 #2 批量赠送多个商品（单事务原子校验本班赠送额度）")
+    public CommonResult<Boolean> giftItems(@Valid @RequestBody GiftItemsReqVO reqVO) {
+        permService.requireGift();
+        adjustService.giftItems(reqVO.getItemIds(), reqVO.getReason(), requestId(reqVO.getRequestId()));
         return success(true);
     }
 
@@ -538,7 +549,7 @@ public class BarOrderController {
             + "以前商家端刷新桌台时一张单调一次 /get，十几桌就是十几个请求一起发")
     public CommonResult<List<OrderDetailRespVO>> openDetails() {
         List<BarOrderDO> orders = orderService.getTableOrderList().stream()
-                .filter(o -> o.getOpenKey() != null && o.getStatus() != BarOrderDO.STATUS_PAID).toList();
+                .filter(o -> o.getOpenKey() != null).toList();
         if (orders.isEmpty()) {
             return success(List.of());
         }
@@ -599,6 +610,7 @@ public class BarOrderController {
             vo.setSitSpend(t[1]);
         }
         vo.setUnpaid(quote.getRemaining());
+        vo.setOverpaid(Math.max(0, -quote.getNormalDue()));
         vo.setPaid(order.getPaidAmount() - order.getRefundAmount());
         vo.setOpenedByName(userName(order.getOpenedBy(), names));
         vo.setStaffName(order.getStaffId() == null ? null : userName(order.getStaffId(), names));
@@ -618,14 +630,17 @@ public class BarOrderController {
     private List<BatchRespVO> toBatchVOs(List<BarOrderBatchDO> batches, Map<Long, BarOrderDO> orders, Map<Long, String> names) {
         List<BarOrderItemDO> all = orderService.getItemListByBatchIds(batches.stream().map(BarOrderBatchDO::getId).toList());
         Map<Long, List<BarOrderItemDO>> items = all.stream().collect(Collectors.groupingBy(BarOrderItemDO::getBatchId));
+        Set<Long> orderIds = batches.stream().map(BarOrderBatchDO::getOrderId).collect(Collectors.toSet());
         // 团购套餐那一行已经收了几张券：有套餐才去查，这几张单一次查完
         Map<Long, Integer> coupons = all.stream().anyMatch(i -> BarOrderItemDO.kindOf(i.getKind()) == BarOrderItemDO.KIND_SET)
-                ? couponQuery.recordedByItem(batches.stream().map(BarOrderBatchDO::getOrderId).collect(Collectors.toSet()))
+                ? couponQuery.recordedByItem(orderIds)
                 : Map.of();
-        Map<Long, List<BarVoidRequestDO>> pendingByOrder = voidApprovalService.pendingByOrderIds(
-                batches.stream().map(BarOrderBatchDO::getOrderId).collect(Collectors.toSet()));
+        Map<Long, List<BarVoidRequestDO>> pendingByOrder = voidApprovalService.pendingByOrderIds(orderIds);
         Map<Long, BarVoidRequestDO> pendingByItem = new HashMap<>();
         pendingByOrder.values().forEach(list -> list.forEach(r -> pendingByItem.putIfAbsent(r.getItemId(), r)));
+        Map<Long, String> paidMethods = all.stream().anyMatch(i -> Boolean.TRUE.equals(i.getPaidMark()))
+                ? payService.paidMethodsByItem(orderIds)
+                : Map.of();
         return batches.stream().map(batch -> {
             BatchRespVO vo = BeanUtils.toBean(batch, BatchRespVO.class);
             vo.setMade(Boolean.TRUE.equals(batch.getMade()));
@@ -634,18 +649,19 @@ public class BarOrderController {
             vo.setOrderedByName(userName(batch.getOrderedBy(), names));
             BarOrderDO order = orders.get(batch.getOrderId());
             vo.setTableNo(order != null ? order.getTableNo() : "");
-            vo.setItems(items.getOrDefault(batch.getId(), List.of()).stream().map(i -> toItemVO(i, coupons, pendingByItem, names)).toList());
+            vo.setItems(items.getOrDefault(batch.getId(), List.of()).stream().map(i -> toItemVO(i, coupons, pendingByItem, paidMethods, names)).toList());
             return vo;
         }).toList();
     }
 
     /** 一样明细。kind 空的（老数据）当单点；套餐那一行多回已经收了几张还有效的套餐券，别的是空 */
     private ItemRespVO toItemVO(BarOrderItemDO item, Map<Long, Integer> coupons,
-                                Map<Long, BarVoidRequestDO> pendingByItem, Map<Long, String> names) {
+                                Map<Long, BarVoidRequestDO> pendingByItem, Map<Long, String> paidMethods, Map<Long, String> names) {
         ItemRespVO vo = BeanUtils.toBean(item, ItemRespVO.class);
         int kind = BarOrderItemDO.kindOf(item.getKind());
         vo.setKind(kind);
         vo.setCouponCount(kind == BarOrderItemDO.KIND_SET ? coupons.getOrDefault(item.getId(), 0) : null);
+        vo.setPaidMethod(Boolean.TRUE.equals(item.getPaidMark()) ? paidMethods.get(item.getId()) : null);
         // 0.6.7 开台例送的那一行：单价 0、整行算送的；靠这两栏跟员工手动送的分开
         vo.setOpenGift(Boolean.TRUE.equals(item.getOpenGift()));
         vo.setGiftSource(Boolean.TRUE.equals(item.getOpenGift()) ? cn.iocoder.yudao.module.bar.service.BarOpenGiftService.SOURCE : null);
@@ -749,6 +765,23 @@ public class BarOrderController {
         private String customerTail;
         @Min(value = 1, message = "人数至少是 1") @Max(value = 99, message = "人数最多 99")
         private Integer guests;
+        private Integer minSpend;
+        @Size(max = 200, message = "备注最多 200 字")
+        private String remark;
+    }
+
+    @Data
+    public static class SubOpenReqVO {
+        @NotNull(message = "编号不能为空")
+        private Long id;
+        @Min(value = 1, message = "人数至少是 1") @Max(value = 99, message = "人数最多 99")
+        private Integer guests;
+        private Boolean updateStaff;
+        private Long staffId;
+        private String customerName;
+        private String customerTail;
+        @Size(max = 20, message = "手机号格式不正确")
+        private String reservePhone;
         private Integer minSpend;
         @Size(max = 200, message = "备注最多 200 字")
         private String remark;
@@ -947,6 +980,8 @@ public class BarOrderController {
         private Integer payable;
         /** 还差多少没收（算上优惠和已经收的），单位：分。已结清的是 0；反结账中多收时是负数 */
         private Integer unpaid;
+        /** 0.8.0 #5 退品审核后产生的待退金额（多收部分，单位：分），>0 时须手动按原渠道退清方可清台 */
+        private Integer overpaid;
         /** 一共点了几份 */
         private Integer itemCount;
         /**
@@ -994,6 +1029,7 @@ public class BarOrderController {
         /** 应收，同桌台列表的 payable */
         private Integer payable;
         private Integer unpaid;
+        private Integer overpaid;
         private Integer itemCount;
         /** 同桌台列表的 pendingBatchCount：只算占着桌的，含接新单之前那几张的，不占桌的是 0 */
         private Integer pendingBatchCount;
@@ -1125,6 +1161,8 @@ public class BarOrderController {
         private Boolean backfill;
         /** 6.2 客人扫码自己点的这一轮 */
         private Boolean selfOrder;
+        /** 0.8.0 #9 并台来源桌号（仅被并过来的轮次有值） */
+        private String mergedFromTable;
         private Long orderedBy;
         private String orderedByName;
         private LocalDateTime orderedAt;
@@ -1139,6 +1177,8 @@ public class BarOrderController {
         private LocalDateTime rushedAt;
         /** 6.2 按品分账付过了 */
         private Boolean paidMark;
+        /** 0.8.0 #3 按品分账实付方式（cash / wx / ali / card / cash+wx / cash+ali / mix） */
+        private String paidMethod;
         /** 6.2 跨桌赠酒：来自谁、附言。不是赠酒是空 */
         private String crossFrom;
         private String crossNote;
@@ -1187,6 +1227,17 @@ public class BarOrderController {
         private String pendingVoidReason;
         private String pendingVoidPart;
         private String pendingVoidByName;
+    }
+
+    @Data
+    public static class GiftItemsReqVO {
+        @NotEmpty(message = "请先勾选要赠送的商品")
+        private List<Long> itemIds;
+        @NotBlank(message = "请选原因")
+        @Size(max = 50, message = "原因最多 50 个字")
+        private String reason;
+        @Size(max = 36, message = "操作编号最多 36 位")
+        private String requestId;
     }
 
     @Data

@@ -36,6 +36,8 @@ public class BarOrderBatchDO extends BaseDO {
     private Boolean backfill;
     /** 6.2 客人扫码自己点的这一轮 */
     private Boolean selfOrder;
+    /** 0.8.0 #9 并台来源桌号（仅从别的桌并过来的轮次有值，前端在单号左侧显示「并」字） */
+    private String mergedFromTable;
     /** 谁下的单 */
     private Long orderedBy;
     private LocalDateTime orderedAt;

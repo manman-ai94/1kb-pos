@@ -2,7 +2,7 @@
 // 小程序里组件外面会多一层壳，弹性排法传不进去；virtualHost 让这一层不存在（跟网页版一样）
 defineOptions({ options: { virtualHost: true } })
 // 0.7.0 #10 点单规格与数量弹窗：去掉「下单先挂起」，改为顶部商品图片展示 + 规格选择 + 数量选择
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { state as coreState, tmp as coreTmp, fmt, closeOverlay } from '../core'
 import { img } from '@/utils/format'
 import { quickAddDraft } from '../logic/ordering'
@@ -24,7 +24,9 @@ const artClass = computed(() => {
   if (k === 4) return 'k63-ord-art-4'
   return 'k63-ord-art-0'
 })
-const qty = computed<number>(() => Math.max(1, Number(tmp.specQty) || 1))
+const qtyText = ref<string>(String(Math.max(1, Number(tmp.specQty) || 1)))
+watch(() => props.menuId, () => { qtyText.value = String(Math.max(1, Number(tmp.specQty) || 1)) })
+const qty = computed<number>(() => Math.max(1, Math.min(99, parseInt(qtyText.value, 10) || Number(tmp.specQty) || 1)))
 const unitPrice = computed<number>(() => {
   if (!m.value) return 0
   const chosen = String(tmp.specChosen || '')
@@ -34,11 +36,28 @@ const unitPrice = computed<number>(() => {
 })
 
 function stepQty(d: number) {
-  tmp.specQty = Math.max(1, Math.min(99, qty.value + d))
+  const next = Math.max(1, Math.min(99, qty.value + d))
+  tmp.specQty = next
+  qtyText.value = String(next)
+}
+
+function onSpecQtyInput(e: any) {
+  const raw = String((e && e.detail && e.detail.value) || '').replace(/\D/g, '')
+  qtyText.value = raw
+  if (raw) {
+    tmp.specQty = Math.max(1, Math.min(99, parseInt(raw, 10) || 1))
+  }
+}
+
+function onSpecQtyBlur() {
+  const v = Math.max(1, Math.min(99, parseInt(qtyText.value, 10) || 1))
+  tmp.specQty = v
+  qtyText.value = String(v)
 }
 
 function confirmAdd() {
   if (!m.value) return
+  onSpecQtyBlur()
   quickAddDraft(m.value.id, tmp.specChosen, false, qty.value)
   closeOverlay()
 }
@@ -89,7 +108,15 @@ function confirmAdd() {
         </view>
         <view class="k63-op-stepper">
           <view class="k63-op-step-btn font-mono-num" data-qa="spec-qty-minus" @click="stepQty(-1)">−</view>
-          <text class="k63-op-step-val font-mono-num">{{ qty }}</text>
+          <input
+            type="number"
+            :maxlength="2"
+            :value="qtyText"
+            class="k63-op-step-val font-mono-num text-center w-10 bg-transparent text-[#F3F4F8]"
+            data-qa="spec-qty-input"
+            @input="onSpecQtyInput"
+            @blur="onSpecQtyBlur"
+          />
           <view class="k63-op-step-btn font-mono-num" data-qa="spec-qty-plus" @click="stepQty(1)">+</view>
         </view>
       </view>

@@ -129,9 +129,23 @@ export async function loadPay() {
   P.syncing = true
   state.checkout.discountRate = (P.info.discountRate || 100) / 100
   state.checkout.roundZero = !!P.info.wipeZero
+  ;(state.checkout as any).wipeAmount = yuan(P.info.reduceAmount || 0)
   state.checkout.waiveMinSpend = !!P.info.minWaived
   await nextTick()
   P.syncing = false
+}
+
+export async function applyWipeAmount(amountYuan: number) {
+  if (live.busy || !P.orderId) return
+  if (checkoutLost()) return leaveLostCheckout()
+  const v = Math.max(0, Math.round((Number(amountYuan) || 0) * 100) / 100)
+  live.busy = true
+  try {
+    await Api.setWipeAmount(P.orderId, fen(v))
+    await loadPay()
+    await refreshTables()
+    showToast(v > 0 ? `已抹零 ${fmt(v)}` : '已取消抹零')
+  } catch (e) { fail(e); syncCheckoutAfterFail() } finally { live.busy = false }
 }
 
 export async function startCheckout(splitUids?: string[]) {
@@ -141,7 +155,7 @@ export async function startCheckout(splitUids?: string[]) {
   try {
     P.orderId = o.id
     const pick = Array.isArray(splitUids) && splitUids.length ? [...splitUids] : []
-    state.checkout = { discountRate: 1, roundZero: false, splitMode: pick.length > 0, splitSelected: pick as any, includeLinked: pick.length === 0, waiveMinSpend: false }
+    state.checkout = { discountRate: 1, roundZero: false, wipeAmount: 0, splitMode: pick.length > 0, splitSelected: pick as any, includeLinked: pick.length === 0, waiveMinSpend: false } as any
     await loadPay()
     closeOverlay()
     ;(state as any).subScreen = 'checkout'
@@ -174,7 +188,7 @@ export function calcCheckoutMetrics() {
   const t: any = state.tables.find((x: any) => x.id === state.activeTableId)
   const sb = t && t.subBills[state.activeSubBillIdx]
   // 0.6.9 这张桌、或者正在结的那张子单刚被刷没了：回一份空账（数都是 0），不让界面读到 undefined。结账页随后会被上面那个 watch 收起来
-  if (!sb) return { t: t || { id: state.activeTableId || '', subBills: [], linkedTo: null }, sb: { label: '', partialPaid: 0, items: [] }, isSingleSubBill: true, linkedT: null, activeItems: [], groupItems: [], groupDue: 0, normalRaw: 0, normalDue: 0, minDiff: 0, depositDeduct: 0, persistedPaid: 0, depositRefund: 0 }
+  if (!sb) return { t: t || { id: state.activeTableId || '', subBills: [], linkedTo: null }, sb: { label: '', partialPaid: 0, items: [] }, isSingleSubBill: true, linkedT: null, activeItems: [], groupItems: [], groupDue: 0, normalRaw: 0, normalDue: 0, minDiff: 0, depositDeduct: 0, persistedPaid: 0, depositRefund: 0, wipeAmount: 0 }
   const info = P.info || {}
   const activeItems = sb.items.filter((i: any) => !i.gifted && !i.paidOnline && !i.voided)
   const groupItems = activeItems.filter((i: any) => i.isGroupPkg)
@@ -191,13 +205,23 @@ export function calcCheckoutMetrics() {
       depositDeduct: yuan((info.deposit || 0) + (P.link.deposit || 0)),
       persistedPaid: (sb.partialPaid || 0) + linkedT.subBills.reduce((s: number, x: any) => s + (x.partialPaid || 0), 0),
       depositRefund: yuan(overDeposit(info) + overDeposit(P.link)),
+      wipeAmount: yuan((info.reduceAmount || 0) + (P.link.reduceAmount || 0)),
     }
   }
   if (state.checkout.splitMode) {
-    // 按品分账：只算勾了的那几样；比单点还差的多就只收还差的（后端也是这么算的）
+    // 按品分账：只算勾了的那几样，并精确扣减该批商品此前已收（如部分扣卡或中断组合支付已收现金）的实收额
     const picked = activeItems.filter((i: any) => !i.isGroupPkg && (state.checkout.splitSelected as any[]).includes(i.uid))
     const raw = picked.reduce((s: number, i: any) => s + i.price * i.qty, 0)
-    return { t, sb, isSingleSubBill: t.subBills.length === 1, linkedT: null, activeItems, groupItems: [], groupDue: 0, normalRaw: raw, normalDue: Math.max(0, Math.min(raw, yuan(info.normalDue))), minDiff: 0, depositDeduct: 0, persistedPaid: 0, depositRefund: 0 }
+    const ids = picked.map((i: any) => Number(i._id)).filter((n: number) => n > 0).sort((a: number, b: number) => a - b)
+    const mark = ids.join(',')
+    const batchPaidFen = mark && Array.isArray(info.payments)
+      ? info.payments
+          .filter((p: any) => p && p.status === 1 && p.markItems === mark)
+          .reduce((s: number, p: any) => s + Math.max(0, (Number(p.amount) || 0) - (Number(p.refundedAmount) || 0)), 0)
+      : 0
+    const batchPaid = yuan(batchPaidFen)
+    const batchRem = Math.max(0, Math.round((raw - batchPaid) * 100) / 100)
+    return { t, sb, isSingleSubBill: t.subBills.length === 1, linkedT: null, activeItems, groupItems: [], groupDue: 0, normalRaw: raw, normalDue: Math.max(0, Math.min(batchRem, yuan(info.normalDue))), minDiff: 0, depositDeduct: 0, persistedPaid: batchPaid, depositRefund: 0, wipeAmount: yuan(info.reduceAmount || 0) }
   }
   return {
     t, sb, isSingleSubBill: t.subBills.length === 1, linkedT: null, activeItems, groupItems,
@@ -205,12 +229,18 @@ export function calcCheckoutMetrics() {
     // 预订定金：到店时已经记成这张单的一笔收款，这里单列成"定金抵消"；比消费多的那一截结清时退回去
     // "本单已分开实收"只说先收一部分的钱：按品付掉的、客人扫码自付的那几行已经不在未付明细里了，不能在这里再减一遍
     // （Gemini 验收第 1 项：A1 未付 ¥1,328、中间又扣一行 −¥88、底下还是 ¥1,328）。跟桌台上算的是同一个数
-    minDiff: yuan(info.minDiff), depositDeduct: yuan(info.deposit), persistedPaid: sb.partialPaid || 0, depositRefund: yuan(overDeposit(info)),
+    minDiff: yuan(info.minDiff), depositDeduct: yuan(info.deposit), persistedPaid: sb.partialPaid || 0, depositRefund: yuan(overDeposit(info)), wipeAmount: yuan(info.reduceAmount || 0),
   }
 }
 
 // 定金比这张单的消费还多出来的那一截（分）：结清时退回去
 export function overDeposit(info: any) { return info && info.deposit > 0 && info.normalDue < 0 ? -info.normalDue : 0 }
+
+/** 0.8.0 P0-1 获取当前结账单上挂起的待付扫码流水（status === 0） */
+export function pendingScanPayments() {
+  const list = P.info && Array.isArray(P.info.payments) ? P.info.payments : []
+  return list.filter((p: any) => p && p.status === 0)
+}
 
 watch(() => [state.checkout.discountRate, state.checkout.roundZero, state.checkout.waiveMinSpend], async ([rate, wipe, waive]) => {
   if (!live.on || P.syncing || state.subScreen !== 'checkout' || !P.info) return
@@ -227,29 +257,35 @@ watch(() => [state.checkout.discountRate, state.checkout.roundZero, state.checko
 })
 
 export const payRid = ridKeeper()
-// 收一笔。扫码的：后端先记一笔"等待支付"，现在没有真通道，紧跟着点"模拟顾客已付"（接上何吉的通道以后，这一步换成等通道的到账通知）
+// 收一笔。0.8.0 #14 clearTable 受门店开关 autoClearAfterPay 控制（默认 false 不自动清台）
 export async function collect(ch: string, amountYuan: number) {
   const method = METHOD[ch]
   if (!method) throw new Error('这种收款方式后端还在做')
-  // 第四个参数是"收齐了顺手清台"：6.3 没有待清台，一律带上（没收齐的不受影响）
-  const id = await Api.pay(P.orderId, method, fen(amountYuan), true, payRid.get())
+  const autoClear = !!(state as any).autoClearAfterPay
+  const id = await Api.pay(P.orderId, method, fen(amountYuan), autoClear, payRid.get())
   payRid.done()
   if (method !== METHOD.cash) await Api.fakeConfirm(id, method)
 }
 export const linkRid = ridKeeper()
 export async function collectFor(orderId: number, ch: string, amountYuan: number) {
   const method = METHOD[ch]
-  const id = await Api.pay(orderId, method, fen(amountYuan), true, linkRid.get())
+  const autoClear = !!(state as any).autoClearAfterPay
+  const id = await Api.pay(orderId, method, fen(amountYuan), autoClear, linkRid.get())
   linkRid.done()
   if (method !== METHOD.cash) await Api.fakeConfirm(id, method)
 }
 export async function afterMoney(tid: string, label: string, amount: number) {
+  const autoClear = !!(state as any).autoClearAfterPay
   await loadPay()
-  // 6.3 没有"待清台"：结清的时候顺手清台，桌子直接空出来（搭台的别的子单还在，后端会让它们顶上）
-  if (P.info.status !== 1 && P.info.remaining === 0) { await Api.settle(P.orderId, true); await loadPay() }
+  if (P.info.status !== 1 && P.info.remaining === 0 && autoClear) { await Api.settle(P.orderId, true); await loadPay() }
   await refreshTables()
   const still = state.tables.find((x: any) => x.id === tid)
-  if (P.info.status === 1 && still && still.status !== 'pending_clear' && still.status !== 'empty' && still.subBills.length) {
+  if (P.info.status === 1 && !autoClear && still && still.status === 'pending_clear') {
+    closeOverlay()
+    state.subScreen = null
+    state.tab = 'tables'
+    showToast(`${tid} 已付清 ${fmt(amount)} · 未自动清台，客人离开后请手动清台`)
+  } else if (P.info.status === 1 && still && still.status !== 'pending_clear' && still.status !== 'empty' && still.subBills.length) {
     // 搭台：结清的是其中一张子单，别的还在座，回桌台详情接着看（不清整桌）
     closeOverlay()
     state.subScreen = null
@@ -380,8 +416,9 @@ export async function verifyGroupVouchersNow() {
   const sum = yuan(P.info.setDue)
   live.busy = true
   try {
+    const autoClear = !!(state as any).autoClearAfterPay
     for (const x of todo) {
-      await Api.payGroupon({ orderId: P.orderId, type: 1, itemId: x.itemId, count: x.liveQty - x.couponCount, clearTable: true, requestId: couponRid.get() } as any)
+      await Api.payGroupon({ orderId: P.orderId, type: 1, itemId: x.itemId, count: x.liveQty - x.couponCount, clearTable: autoClear, requestId: couponRid.get() } as any)
       couponRid.done()
     }
     await loadPay()

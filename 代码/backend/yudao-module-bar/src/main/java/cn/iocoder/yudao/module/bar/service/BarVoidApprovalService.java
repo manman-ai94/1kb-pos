@@ -67,19 +67,8 @@ public class BarVoidApprovalService {
         int left = (item.getQuantity() == null ? 0 : item.getQuantity()) - (item.getVoidQuantity() == null ? 0 : item.getVoidQuantity());
         int qty = quantity == null || quantity <= 0 ? Math.max(1, left) : quantity;
 
-        BarPermService.Perms perms = permService.current();
-        if (perms.isOwner() || perms.isCanVoid()) {
-            if (Boolean.TRUE.equals(item.getPaidMark())) {
-                guestService.refundPaidItem(itemId, rsn);
-            } else {
-                adjustService.voidItem(itemId, qty, rsn, requestId, normPart, false);
-            }
-            // P1-7：有权人直接退品后，自动结掉该商品残留的待审单，避免旧挂审卡住结账
-            closePendingByItem(itemId, SecurityFrameworkUtils.getLoginUserId(), "有权人员已直接退品");
-            return new SubmitResult("voided", null);
-        }
-
-        // 无退品权限：生成待审批记录（审）
+        // 0.8.0 #5 统一退品审批流（含老板/有权人员）：所有退品申请均先落 pending 标「审」，
+        // 经审核同意后再标「退」；若已付款产生待退金额，再由收银员在「去退款」面板手动按原渠道退回。
         String finalReason = rsn;
         Long reqId = transactionTemplate.execute(tx -> {
             BarOrderDO order = orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
@@ -180,13 +169,10 @@ public class BarVoidApprovalService {
             if (avail <= 0 || peek.getQuantity() == null || peek.getQuantity() > avail) {
                 throw exception(ADJUST_QUANTITY_INVALID, Math.max(0, avail));
             }
-            if (Boolean.TRUE.equals(item.getPaidMark())) {
-                guestService.refundPaidItem(item.getId(), peek.getReason());
-            } else {
-                String fixedRid = "void-req-" + peek.getId();
-                String part = peek.getPart() == null ? BarAdjustService.PART_CHARGED : peek.getPart();
-                adjustService.voidItem(item.getId(), peek.getQuantity(), peek.getReason(), fixedRid, part, false);
-            }
+            // 0.8.0 #5 审核同意只退品不自动退款；已付商品退品后产生待退金额（overpaid），由收银员手工按原渠道分笔退回
+            String fixedRid = "void-req-" + peek.getId();
+            String part = peek.getPart() == null ? BarAdjustService.PART_CHARGED : peek.getPart();
+            adjustService.voidItemAfterApprove(item.getId(), peek.getQuantity(), peek.getReason(), fixedRid, part);
         });
     }
 

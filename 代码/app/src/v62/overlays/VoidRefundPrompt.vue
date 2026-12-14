@@ -4,12 +4,11 @@ defineOptions({ options: { virtualHost: true } })
 // 0.7.2 #4/#5 退品 / 批量退品原因弹窗（按权限分流：无权提审标「审」且拦结账，有权直接退标「退」）
 import { computed, ref } from 'vue'
 import { showToast } from '../core'
-import { renderTableDetailSheet, confirmVoidOrRefund, confirmBatchVoidOrRefund, canVoidDirect } from '../logic/tables'
+import { renderTableDetailSheet, confirmVoidOrRefund, confirmBatchVoidOrRefund } from '../logic/tables'
 
 const props = defineProps<{ itemUid: string; isRefund: boolean; itemUids?: string[] }>()
 
 const isBatch = computed(() => Array.isArray(props.itemUids) && props.itemUids.length > 1)
-const hasPerm = computed(() => canVoidDirect())
 const reasons = computed(() => (props.isRefund ? ['酒水售罄', '客人点错', '口感不合', '出酒过慢'] : ['点错了', '客人换酒', '出酒过慢', '口感不合']))
 const customReason = ref<string>('')
 
@@ -34,13 +33,13 @@ function submit() {
     <view class="relative w-full max-w-[330px] rounded-[24px] bg-[#13131A] border border-white/[0.12] p-5 space-y-3.5 fade-in" data-qa="void-prompt">
       <view class="flex items-center justify-between">
         <text class="text-sm font-semibold text-[#F3F4F8]">
-          {{ hasPerm ? (isBatch ? '批量退品（共 ' + (itemUids ? itemUids.length : 0) + ' 项）' : '确认退品（记风控）') : (isBatch ? '提交批量退品审批（' + (itemUids ? itemUids.length : 0) + ' 项）' : '提交退品审批') }}
+          {{ isBatch ? '提交批量退品审批（共 ' + (itemUids ? itemUids.length : 0) + ' 项）' : '提交退品审批' }}
         </text>
         <view class="k63-op-close" @click="renderTableDetailSheet()">✕</view>
       </view>
 
-      <view v-if="!hasPerm" class="k63-void-tip">
-        当前账号无直接退品权限：提交后将标「审」并需管理员审批，审批前本桌无法结账。
+      <view class="k63-void-tip">
+        提交后商品将标「审」并需审核同意；若涉及已付款项，审核同意后请点击「去退款」手动按原支付方式退回。
       </view>
 
       <!-- 可自行输入原因 -->
@@ -73,7 +72,7 @@ function submit() {
           :class="customReason.trim() ? 'btn-vapor' : 'btn-dark opacity-50'"
           data-qa="void-submit-btn"
           @click="submit()"
-        >{{ hasPerm ? '确认退品' : '确认提交审批' }}</view>
+        >{{ '确认提交审批' }}</view>
       </view>
     </view>
   </view>

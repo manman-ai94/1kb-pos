@@ -34,6 +34,8 @@ export interface MeInfo {
   modulesOff: string[]
   /** 今天的营业日，形如 2026-11-29 */
   bizDate: string
+  /** 0.8.0 #14 付款后是否默认自动清台（false=不默认清台，true=自动清台） */
+  autoClearAfterPay?: boolean
 }
 
 /**

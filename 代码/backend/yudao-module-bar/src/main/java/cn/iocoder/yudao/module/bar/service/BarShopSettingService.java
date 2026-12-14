@@ -41,7 +41,22 @@ public class BarShopSettingService {
         BarShopSettingDO defaults = new BarShopSettingDO();
         defaults.setFloatAmount(0);
         defaults.setPositionsSeeded(false);
+        defaults.setAutoClearAfterPay(false);
         return defaults;
+    }
+
+    /** 0.8.0 #14 付款后是否默认自动清台（默认 false：不默认清台） */
+    public boolean autoClearAfterPay() {
+        return Boolean.TRUE.equals(get().getAutoClearAfterPay());
+    }
+
+    /** 店主保存“付款后是否自动清台”开关 */
+    public void saveAutoClear(boolean enabled) {
+        BarShopSettingDO row = ensureRow();
+        BarShopSettingDO update = new BarShopSettingDO();
+        update.setId(row.getId());
+        update.setAutoClearAfterPay(enabled);
+        settingMapper.updateById(update);
     }
 
     /** 固定备用金，单位：分。只读，没设过是 0 */
@@ -99,6 +114,7 @@ public class BarShopSettingService {
         BarShopSettingDO created = new BarShopSettingDO();
         created.setFloatAmount(0);
         created.setPositionsSeeded(false);
+        created.setAutoClearAfterPay(false);
         try {
             settingMapper.insert(created);
             return created;

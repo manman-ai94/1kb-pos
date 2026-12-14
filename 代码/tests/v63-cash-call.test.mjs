@@ -57,7 +57,10 @@ test('外场呼吧台：一张单只挂一条；清单人人能看、金额是�
   assert.equal(rs.find((r) => r.code === 0).data, 20400)
   const info = ok(await get(bar, '/bar/pay/info', { orderId: id }), '取账')
   assert.deepEqual([info.status, info.paid, info.payments.map((x) => [x.method, x.amount])], [1, 20400, [[CASH, 20400]]])
-  assert.deepEqual(await onTable(t.id), [], '结清以后桌子直接空出来')
+  // 0.8.0 #14 门店默认 autoClearAfterPay=false：结清后保留在座待手动清台；开启后自动清台
+  assert.equal((await onTable(t.id)).length, 1, '默认关闭自动清台时保留在座待清台')
+  ok(await post(bar, '/bar/order/clear', { orderId: id }), '手动清台')
+  assert.deepEqual(await onTable(t.id), [], '手动清台后空出来')
   assert.deepEqual(await calls(), [])
 })
 

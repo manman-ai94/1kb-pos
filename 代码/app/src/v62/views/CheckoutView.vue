@@ -7,10 +7,10 @@ defineOptions({ options: { virtualHost: true } })
 // - 点会员卡进入手机号查余额 + 短信验证码核验扣款
 import { computed, ref, watch } from 'vue'
 import { state as coreState, fmt, showToast } from '../core'
-import { calcCheckoutMetrics, toggleSplitPick, verifyGroupVouchersNow, openWhiteQrPaymentModal, openCreditSignerModal, confirmCashCheckout, payCashPlusChannel } from '../logic/checkout'
+import { calcCheckoutMetrics, toggleSplitPick, verifyGroupVouchersNow, openWhiteQrPaymentModal, openCreditSignerModal, confirmCashCheckout, payCashPlusChannel, applyWipeAmount } from '../logic/checkout'
 import { openTableDetail } from '../logic/tables'
 import { openMemberPaySheet } from '../logic/member63'
-import { live } from '../live'
+import { live, pendingScanPayments, reopenPendingScan, cancelPendingScanById } from '../live'
 import { quickBottleCheckInFromTable } from '../logic/lockers'
 
 const state = coreState as any
@@ -23,7 +23,10 @@ const m = computed<any>(() => {
 })
 const c = computed<any>(() => state.checkout)
 const hasBottle = computed<boolean>(() => !!m.value && (m.value.activeItems.some((i: any) => i.isBottle) || m.value.t.subBills.some((sb: any) => sb.items.some((i: any) => i.isBottle))))
-const discounts = [{ l: '无', r: 1 }, { l: '9折', r: 0.9 }, { l: '85折', r: 0.85 }]
+
+// 0.8.0 #7 抹零自定义金额弹窗（默认自动填入当前付款金额个位数）
+const wipeModal = ref<boolean>(false)
+const wipeInput = ref<string>('')
 
 // 现金输入框与联动余款
 const cashInput = ref<string>('')
@@ -34,11 +37,51 @@ watch(() => [m.value && m.value.t && m.value.t.id, m.value && m.value.normalDue]
   cashInput.value = ''
   cashModal.value = false
   mixModal.value = null
+  wipeModal.value = false
 })
 
 const dueNum = computed<number>(() => (m.value ? Math.max(0, Number(m.value.normalDue) || 0) : 0))
-// P0-6 & P1-3：联台合并结账或按品分账/按单结账时禁用部分现金拆分，防止只收主单卡死或记错整单
-const disableCashSplit = computed<boolean>(() => !!(m.value && (m.value.linkedT || c.value.splitMode)))
+const wipeCur = computed<number>(() => (m.value ? Math.max(0, Number(m.value.wipeAmount) || 0) : 0))
+const pendingScans = computed<any[]>(() => (live.on ? pendingScanPayments() : []))
+// 0.8.0 #6 仅联台合并结账时禁用拆笔输入；点击单笔订单（splitMode）允许输入现金组合结账
+const disableCashSplit = computed<boolean>(() => !!(m.value && m.value.linkedT))
+
+function openWipeModal() {
+  if (!m.value) return
+  if (c.value && c.value.splitMode) return showToast('按单分账暂不支持抹零，请从桌台总「待支付」整单抹零', true)
+  if (m.value.linkedT) return showToast('联台合并结账请取消合并后逐桌抹零', true)
+  const baseDue = Math.max(0, Math.round((dueNum.value + wipeCur.value) * 100) / 100)
+  if (wipeCur.value > 0) {
+    wipeInput.value = String(wipeCur.value)
+  } else {
+    // 默认取当前待付金额的个位数（含角分零头，例如 268 -> 8，268.5 -> 8.5）
+    const def = Math.round((baseDue % 10) * 100) / 100
+    wipeInput.value = def > 0 ? String(def) : ''
+  }
+  wipeModal.value = true
+}
+
+function onWipeInput(e: any) {
+  wipeInput.value = String((e && e.detail && e.detail.value) || '')
+}
+
+function confirmWipe() {
+  const raw = Number(wipeInput.value)
+  if (wipeInput.value.trim() === '' || !Number.isFinite(raw) || raw < 0) {
+    return showToast('请输入有效的抹零金额', true)
+  }
+  const maxAllowed = Math.max(0, Math.round((dueNum.value + wipeCur.value) * 100) / 100)
+  if (raw > maxAllowed) {
+    return showToast(`抹零金额不能超过待付金额 ${fmt(maxAllowed)}`, true)
+  }
+  wipeModal.value = false
+  applyWipeAmount(raw)
+}
+
+function clearWipe() {
+  wipeModal.value = false
+  applyWipeAmount(0)
+}
 const cashNum = computed<number>(() => {
   if (disableCashSplit.value) return 0
   const raw = Number(cashInput.value)
@@ -49,10 +92,10 @@ const remNum = computed<number>(() => Math.max(0, Math.round((dueNum.value - cas
 const cashToConfirm = computed<number>(() => (cashNum.value > 0 ? cashNum.value : dueNum.value))
 
 function onTapMemberPay() {
-  if (c.value && c.value.splitMode) {
-    return showToast('按单/分账结算请用现金、微信或支付宝；会员卡请整桌扣款', true)
-  }
-  openMemberPaySheet(remNum.value > 0 ? remNum.value : dueNum.value)
+  if (!m.value) return
+  if (m.value.groupDue > 0) return showToast('请先核销团购套餐券', true)
+  if (state.checkout.splitMode && !state.checkout.splitSelected.length) return showToast('请先勾选要分账结算的酒水', true)
+  openMemberPaySheet(dueNum.value)
 }
 
 function onCashInput(e: any) {
@@ -113,6 +156,18 @@ function doConfirmMix() {
 
     <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
       <view class="px-5 py-3 space-y-3 pb-6">
+        <!-- 0.8.0 P0-1 挂起待付扫码兜底卡：异常退出/切后台回来可直接继续扫码或取消释放锁定 -->
+        <view v-for="ps in pendingScans" :key="ps.id" class="p-3.5 rounded-2xl card-crimson flex items-center justify-between gap-2 text-xs" data-qa="checkout-pending-scan">
+          <view class="min-w-0">
+            <view class="font-medium text-[#F3F4F8]">有挂起的{{ ps.method === 2 ? '支付宝' : '微信' }}待付单 {{ fmt(Math.round((Number(ps.amount) || 0)) / 100) }}</view>
+            <view class="text-[10px] text-[#8E93A4] mt-0.5">请先确认扫码到账或取消待付后再继续收款</view>
+          </view>
+          <view class="flex items-center gap-1.5 shrink-0">
+            <view class="as-btn px-2.5 py-1.5 rounded-full btn-silver text-[10.5px] text-center" @click="reopenPendingScan(ps)">继续扫码</view>
+            <view class="as-btn px-2.5 py-1.5 rounded-full btn-dark text-[10.5px] text-[#E06478] text-center" @click="cancelPendingScanById(ps.id)">取消待付</view>
+          </view>
+        </view>
+
         <view v-if="m.isSingleSubBill && m.t.linkedTo" class="p-3 rounded-xl card-metal flex items-center justify-between text-xs">
           <text class="text-[#CFD6E6]">合并联台 {{ m.t.linkedTo }} 一起结清</text>
           <view class="as-btn px-2.5 py-1 rounded-full text-[10px] text-center" :class="c.includeLinked ? 'btn-silver' : 'btn-dark'" @click="state.checkout.includeLinked = !state.checkout.includeLinked">{{ c.includeLinked ? '已合并' : '仅结本桌' }}</view>
@@ -149,14 +204,18 @@ function doConfirmMix() {
           <view class="as-btn px-3 py-1.5 rounded-full btn-silver text-[11px] text-center" @click="verifyGroupVouchersNow()">核销团购券</view>
         </view>
 
-        <!-- #14 去掉「先收一部分」，保留清晰的折扣选择与低消/定金明细 -->
+        <!-- 0.8.0 #7 去掉折扣选择，保留「抹零」按钮（点击弹窗自定义抹零金额，默认个位数）与低消/定金明细 -->
         <view class="p-3.5 rounded-2xl card-metal space-y-2.5 text-xs">
-          <view class="flex items-center justify-between">
-            <text class="text-[#8E93A4]">折扣选择</text>
-            <view class="flex gap-1.5">
-              <view v-for="d in discounts" :key="d.l" class="as-btn px-2.5 py-1 rounded-full text-[10px] text-center" :class="c.discountRate === d.r ? 'btn-silver' : 'btn-dark'" @click="state.checkout.discountRate = d.r">{{ d.l }}</view>
-              <view class="as-btn px-2.5 py-1 rounded-full text-[10px] text-center" :class="c.roundZero ? 'btn-silver' : 'btn-dark'" @click="state.checkout.roundZero = !state.checkout.roundZero">抹零</view>
+          <view v-if="!c.splitMode" class="flex items-center justify-between">
+            <text class="text-[#8E93A4]">{{ wipeCur > 0 ? '已抹零 −' + fmt(wipeCur) : '抹零减免' }}</text>
+            <view class="flex items-center gap-1.5">
+              <view v-if="wipeCur > 0" class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-center" data-qa="checkout-wipe-clear" @click="clearWipe()">取消抹零</view>
+              <view class="as-btn px-3 py-1 rounded-full text-[10.5px] text-center" :class="wipeCur > 0 ? 'btn-silver' : 'btn-dark'" data-qa="checkout-wipe-btn" @click="openWipeModal()">{{ wipeCur > 0 ? '改抹零' : '抹零' }}</view>
             </view>
+          </view>
+          <view v-else class="flex items-center justify-between text-[11px] text-[#7D8498]">
+            <text>按单分账模式</text>
+            <text>如需整单抹零请从桌台总「待支付」进入</text>
           </view>
           <view v-if="m.minDiff > 0" class="flex items-center justify-between text-[#E06478]">
             <text>未达低消补差</text>
@@ -214,6 +273,33 @@ function doConfirmMix() {
       <view class="k63-pay-grid2">
         <view v-if="memberBtn" class="as-btn k63-pay-sub k63-pay-mem" data-qa="checkout-member" @click="onTapMemberPay()">会员卡扣款</view>
         <view class="as-btn k63-pay-sub" @click="openCreditSignerModal(dueNum)">签单挂账</view>
+      </view>
+    </view>
+
+    <!-- 0.8.0 #7 自定义抹零金额弹窗 -->
+    <view v-if="wipeModal" class="k63-cfm-mask">
+      <view class="absolute inset-0 bg-black/80" @click="wipeModal = false"></view>
+      <view class="k63-cfm-card" data-qa="checkout-wipe-modal">
+        <view class="text-sm font-semibold text-[#F3F4F8]">输入抹零金额</view>
+        <view class="text-xs text-[#8E93A4]">默认填充当前付款金额个位数，确认后直接从应收扣减</view>
+        <view class="k63-pay-cash-box">
+          <text class="k63-pay-cash-pre font-mono-num">¥</text>
+          <input
+            type="digit"
+            :value="wipeInput"
+            :focus="wipeModal"
+            placeholder="请输入要抹零的金额"
+            placeholder-style="color:#5E667A"
+            class="k63-pay-cash-in font-mono-num"
+            data-qa="checkout-wipe-input"
+            @input="onWipeInput"
+          />
+          <text v-if="wipeInput" class="k63-pay-cash-clr" @click="wipeInput = ''">✕</text>
+        </view>
+        <view class="k63-pay-grid2">
+          <view class="as-btn k63-pay-sub" @click="wipeModal = false">取消</view>
+          <view class="as-btn k63-pay-wx" data-qa="checkout-wipe-confirm" @click="confirmWipe()">确认抹零</view>
+        </view>
       </view>
     </view>
 

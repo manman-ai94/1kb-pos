@@ -76,12 +76,16 @@ test('岗位关了"经手现金和挂账"：不能收现金、签单、交班盲
   assert.equal(o.onTable ?? false, false, '签完单桌子直接空出来')
 })
 
-test('桌台页一次取齐：open-details 里每一张跟单独取的详情一样，结清了的、离了桌的不在里面', async () => {
+test('桌台页一次取齐：open-details 里每一张跟单独取的详情一样，在桌未清台的带详情、离桌的不在里面', async () => {
   const a = await seat(), b = await seat()
   await place(jie, a.id); await place(jie, b.id); await place(jie, b.id)
   ok(await post(jie, '/bar/pay/pay', { orderId: a.id, method: CASH, amount: 6800, requestId: rid() }), 'a 结清（没清台）')
   const all = ok(await get(jie, '/bar/order/open-details'), '一次取齐')
-  assert.equal(all.some((d) => d.id === a.id), false, '结清了的不带详情')
+  // 0.8.0 #14 默认不自动清台，已结清未清台的红卡也需完整商品明细以支持查看与手动清台；清台离桌后不再返回
+  assert.equal(all.some((d) => d.id === a.id), true, '在桌未清台的带详情')
+  ok(await post(jie, '/bar/order/clear', { orderId: a.id }), 'a 清台离桌')
+  const afterClear = ok(await get(jie, '/bar/order/open-details'), '清台后再取')
+  assert.equal(afterClear.some((d) => d.id === a.id), false, '离桌的不在里面')
   const mine = all.find((d) => d.id === b.id)
   const single = await one(b.id)
   assert.deepEqual(mine, single, '跟单独取的一模一样')

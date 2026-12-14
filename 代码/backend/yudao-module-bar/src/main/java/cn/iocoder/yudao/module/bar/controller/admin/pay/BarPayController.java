@@ -190,6 +190,13 @@ public class BarPayController {
         return success(true);
     }
 
+    @PostMapping("/wipe-amount")
+    @Operation(summary = "0.8.0 #7 自定义抹零金额（单位：分；0 表示取消抹零）")
+    public CommonResult<Boolean> wipeAmount(@Valid @RequestBody WipeAmountReqVO reqVO) {
+        payService.setWipeAmount(reqVO.getOrderId(), reqVO.getAmount());
+        return success(true);
+    }
+
     @PostMapping("/pay")
     @Operation(summary = "收一笔钱")
     public CommonResult<Long> pay(@Valid @RequestBody PayReqVO reqVO) {
@@ -286,6 +293,39 @@ public class BarPayController {
             permService.requireCash("收现金");
         }
         return success(payService.payItems(reqVO.getOrderId(), reqVO.getMethod(), reqVO.getItemIds(), BarOrderController.requestId(reqVO.getRequestId())));
+    }
+
+    @PostMapping("/pay-items-mixed")
+    @Operation(summary = "0.8.0 #6 按单/按品现金+微信/支付宝组合付款")
+    public CommonResult<PayItemsMixedRespVO> payItemsMixed(@Valid @RequestBody PayItemsMixedReqVO reqVO) {
+        permService.requireCash("收现金");
+        BarPayService.MixedPayItemsResult r = payService.payItemsMixed(
+                reqVO.getOrderId(), reqVO.getItemIds(), reqVO.getCashAmount(), reqVO.getOtherMethod(),
+                BarOrderController.requestId(reqVO.getRequestId()));
+        PayItemsMixedRespVO vo = new PayItemsMixedRespVO();
+        vo.setCashPaymentId(r.cashPaymentId());
+        vo.setScanPaymentId(r.scanPaymentId());
+        vo.setScanAmount(r.scanAmount());
+        return success(vo);
+    }
+
+    @Data
+    public static class PayItemsMixedReqVO {
+        @NotNull(message = "请选哪张单")
+        private Long orderId;
+        @NotNull(message = "请填现金金额")
+        private Integer cashAmount;
+        @NotNull(message = "请选余款收款方式")
+        private Integer otherMethod;
+        private List<Long> itemIds;
+        private String requestId;
+    }
+
+    @Data
+    public static class PayItemsMixedRespVO {
+        private Long cashPaymentId;
+        private Long scanPaymentId;
+        private Integer scanAmount;
     }
 
     @Data
@@ -507,6 +547,14 @@ public class BarPayController {
         /** 抹零是 true，取消抹零是 false */
         @NotNull(message = "请选抹不抹零")
         private Boolean wipeZero;
+    }
+
+    @Data
+    public static class WipeAmountReqVO {
+        @NotNull(message = "请选订单")
+        private Long orderId;
+        @NotNull(message = "请填抹零金额")
+        private Integer amount;
     }
 
     @Data
@@ -783,6 +831,8 @@ public class BarPayController {
         private String receivedByName;
         private LocalDateTime paidAt;
         private LocalDateTime createTime;
+        /** 0.8.0 #6/#13 按单/分账绑定的商品明细 ID 列表（逗号分隔），前端据此精确扣减本批已收部分金额 */
+        private String markItems;
         // ---------- 团购券才有（整改 C） ----------
         /** 记法：1 套餐 2 代金券 3 手填。以前记的团购券补成了手填 */
         private Integer grouponType;

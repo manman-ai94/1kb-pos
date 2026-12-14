@@ -1,32 +1,157 @@
 <script setup lang="ts">
 // 小程序里组件外面会多一层壳，弹性排法传不进去；virtualHost 让这一层不存在（跟网页版一样）
 defineOptions({ options: { virtualHost: true } })
-// 0.7.1 #8 登记存酒：勾选商品后点击存酒，输入手机号（在前必填）与姓名（选填）
-import { tmp as coreTmp, closeOverlay } from '../core'
+// 0.8.0 #11 登记存酒升级：
+// - 桌台勾选多个商品时全部带入展示，支持逐款调数量或移除；
+// - 存酒名称禁止手动输入，点选名称处从店内酒水单多选；
+// - 去掉「剩余成数」那一行，默认整支入柜；
+// - 「口味备注」改为「备注」；手机号在前必填、姓名选填。
+import { computed, ref } from 'vue'
+import { state as coreState, tmp as coreTmp, closeOverlay } from '../core'
 import { commitNewLocker } from '../logic/lockers'
 import { live as liveOn } from '../live'
 
 defineProps<{ slot: string; fromTable?: string }>()
 
+const state = coreState as any
 const tmp = coreTmp as any
 const val = (e: any) => e.detail.value
+
+const pickerOpen = ref<boolean>(false)
+const pickCat = ref<string>('全部')
+const pickQuery = ref<string>('')
+
+const selectedItems = computed<any[]>(() => (Array.isArray(tmp.nlItems) ? tmp.nlItems : []))
+
+const menuProducts = computed<any[]>(() => (state.menu || []).filter((m: any) => m && !m.isGroupPkg))
+const menuCats = computed<string[]>(() => {
+  const set = new Set<string>()
+  menuProducts.value.forEach((m: any) => { if (m.cat) set.add(String(m.cat)) })
+  return ['全部', ...Array.from(set)]
+})
+const filteredMenu = computed<any[]>(() => {
+  const q = pickQuery.value.trim().toLowerCase()
+  return menuProducts.value.filter((m: any) => {
+    if (pickCat.value !== '全部' && m.cat !== pickCat.value) return false
+    if (q && !String(m.name || '').toLowerCase().includes(q)) return false
+    return true
+  })
+})
+
+function isPicked(m: any): boolean {
+  return selectedItems.value.some((x: any) => (m._id && x.productId === m._id) || x.name === m.name)
+}
+
+function toggleMenuPick(m: any) {
+  const list = [...selectedItems.value]
+  const idx = list.findIndex((x: any) => (m._id && x.productId === m._id) || x.name === m.name)
+  if (idx >= 0) list.splice(idx, 1)
+  else list.push({ productId: m._id || undefined, name: m.name, qty: 1 })
+  tmp.nlItems = list
+  tmp.nlWine = list.map((x: any) => x.name).join('、')
+}
+
+function stepItemQty(idx: number, delta: number) {
+  const list = [...selectedItems.value]
+  if (!list[idx]) return
+  const next = (Number(list[idx].qty) || 1) + delta
+  if (next <= 0) list.splice(idx, 1)
+  else list[idx] = { ...list[idx], qty: Math.min(20, next) }
+  tmp.nlItems = list
+  tmp.nlWine = list.map((x: any) => x.name).join('、')
+}
+
+function removeItem(idx: number) {
+  const list = [...selectedItems.value]
+  list.splice(idx, 1)
+  tmp.nlItems = list
+  tmp.nlWine = list.map((x: any) => x.name).join('、')
+}
 </script>
 
 <template>
   <view class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
     <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @click="closeOverlay()"></view>
-    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3" data-qa="new-locker-modal">
+    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3" style="max-height:86vh;overflow-y:auto" data-qa="new-locker-modal">
       <view class="k63-op-head">
         <view class="k63-op-head-l">
           <view class="k63-op-back" @click="closeOverlay()">‹</view>
           <view class="min-w-0">
             <view class="text-sm font-semibold text-[#F3F4F8]">{{ slot }} 登记存酒{{ fromTable ? ' · ' + fromTable : '' }}</view>
-            <view class="text-[10px] text-[#8E93A4] mt-0.5">手机号必填，姓名可不填</view>
+            <view class="text-[10px] text-[#8E93A4] mt-0.5">从酒水单选择商品（支持多选）· 手机号必填</view>
           </view>
         </view>
       </view>
 
-      <input :value="tmp.nlWine" placeholder="存酒商品名称（必填）" placeholder-style="color:#6A6E80" class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8]" data-qa="nl-wine" @input="tmp.nlWine = val($event)" />
+      <!-- #11 存酒商品选择区（不可手动输入，点击从酒水单多选） -->
+      <view class="space-y-2">
+        <view
+          class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.14] flex items-center justify-between text-xs"
+          data-qa="nl-wine-picker-trigger"
+          @click="pickerOpen = !pickerOpen"
+        >
+          <text :class="selectedItems.length ? 'text-[#F3F4F8]' : 'text-[#6A6E80]'">
+            {{ selectedItems.length ? `已选 ${selectedItems.length} 款存酒商品（点此增减）` : '点击从酒水单选择存酒商品（支持多选）' }}
+          </text>
+          <text class="text-[#CFD6E6]">{{ pickerOpen ? '收起 ▴' : '选择 ▾' }}</text>
+        </view>
+
+        <!-- 已选存酒商品清单 -->
+        <view v-if="selectedItems.length" class="space-y-1.5" style="max-height:140px;overflow-y:auto" data-qa="nl-selected-list">
+          <view
+            v-for="(item, idx) in selectedItems"
+            :key="(item.productId || item.name) + '-' + idx"
+            class="px-3 py-2 rounded-xl card-metal flex items-center justify-between gap-2 text-xs"
+          >
+            <text class="text-[#F3F4F8] truncate flex-1">{{ item.name }}</text>
+            <view class="flex items-center gap-2 shrink-0">
+              <view class="k63-ord-step">
+                <view class="k63-ord-sbtn font-mono-num" @click="stepItemQty(idx, -1)">−</view>
+                <text class="k63-ord-sqty font-mono-num">{{ item.qty }}</text>
+                <view class="k63-ord-sbtn k63-ord-sbtn-p font-mono-num" @click="stepItemQty(idx, 1)">+</view>
+              </view>
+              <text class="text-[11px] text-[#8E93A4]" @click="removeItem(idx)">✕</text>
+            </view>
+          </view>
+        </view>
+
+        <!-- 酒水单多选下拉区 -->
+        <view v-if="pickerOpen" class="p-3 rounded-2xl bg-[#09090F] border border-white/[0.12] space-y-2" data-qa="nl-menu-picker">
+          <input
+            :value="pickQuery"
+            placeholder="搜酒水名称"
+            placeholder-style="color:#5E667A"
+            class="w-full px-3 py-2 rounded-xl bg-[#060609] border border-white/[0.1] text-xs text-[#F3F4F8]"
+            @input="pickQuery = val($event)"
+          />
+          <view class="k63-sm-chip-row no-scrollbar">
+            <view
+              v-for="c in menuCats"
+              :key="c"
+              class="k63-sm-chip"
+              :class="pickCat === c ? 'k63-sm-chip-on' : ''"
+              @click="pickCat = c"
+            >{{ c }}</view>
+          </view>
+          <view class="space-y-1" style="max-height:150px;overflow-y:auto">
+            <view v-if="!filteredMenu.length" class="py-4 text-center text-[11px] text-[#6A6E80]">未找到对应酒水</view>
+            <view
+              v-for="m in filteredMenu"
+              :key="m.id"
+              class="px-3 py-2 rounded-xl flex items-center justify-between text-xs"
+              :class="isPicked(m) ? 'card-crimson' : 'card-metal'"
+              :data-qa="'nl-pick-' + m.id"
+              @click="toggleMenuPick(m)"
+            >
+              <view class="flex items-center gap-2 min-w-0">
+                <view class="k63-td-chk" :class="isPicked(m) ? 'k63-td-chk-on' : ''">{{ isPicked(m) ? '✓' : '' }}</view>
+                <text class="text-[#F3F4F8] truncate">{{ m.name }}</text>
+              </view>
+              <text class="text-[10.5px] text-[#8E93A4] shrink-0">{{ m.cat }}</text>
+            </view>
+          </view>
+        </view>
+      </view>
 
       <!-- #8 手机号在前必填，姓名在后可不填 -->
       <view class="grid grid-cols-2 gap-2">
@@ -34,12 +159,8 @@ const val = (e: any) => e.detail.value
         <input :maxlength="16" :value="tmp.nlGuest" placeholder="姓名（可不填）" placeholder-style="color:#6A6E80" class="px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8]" data-qa="nl-guest" @input="tmp.nlGuest = val($event)" />
       </view>
 
-      <input v-if="liveOn.on" :value="tmp.nlPref" placeholder="口味备注（选填，如 加苏打水）" placeholder-style="color:#6A6E80" :maxlength="20" class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8]" @input="tmp.nlPref = val($event)" />
-
-      <view class="flex items-center justify-between text-xs">
-        <text class="text-[#8E93A4]">剩余成数（1-10成）</text>
-        <input type="number" min="1" max="10" :value="tmp.nlRemain" class="w-16 px-2 py-1 rounded-lg bg-[#08080C] border border-white/[0.1] text-center font-mono-num text-[#F3F4F8]" @input="tmp.nlRemain = Number(val($event))" />
-      </view>
+      <!-- #11 口味备注改为备注；去掉剩余成数那一行 -->
+      <input :value="tmp.nlPref" placeholder="备注（选填）" placeholder-style="color:#6A6E80" :maxlength="40" class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8]" data-qa="nl-remark" @input="tmp.nlPref = val($event)" />
 
       <view class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center font-medium" data-qa="nl-submit" @click="commitNewLocker(slot)">确认入柜并生成存酒黑卡</view>
     </view>

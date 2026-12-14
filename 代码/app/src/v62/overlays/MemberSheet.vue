@@ -6,9 +6,9 @@ defineOptions({ options: { virtualHost: true } })
 // - #14 扣卡模式：输入手机号查余额 -> 获取 6 位短信验证码 -> 验证并扣除余额
 // - #15 充值成功后即时同步当台充值订单并显示在桌台「充值」里
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { state as coreState, fmt, showToast, closeOverlay } from '../core'
+import { state as coreState, tmp, fmt, showToast, closeOverlay } from '../core'
 import { live, memberSearch, memberTopupNow, memberSendSms, memberPayNow, memberTxns, memberCanUndo, memberUndoNow, seatedTableNos, memberPresets, refreshTables } from '../live'
-import { payNormal } from '../logic/checkout'
+import { payNormal, recordPartialTender } from '../logic/checkout'
 import { buildStaffChoices, filterStaffChoices, type StaffChoice } from '../logic/staffSearch'
 
 const props = defineProps<{ mode: string; due: number; table?: string; staff?: string }>()
@@ -125,7 +125,22 @@ const val = (e: any) => String((e && e.detail && e.detail.value) || '')
 const fullPhone = computed(() => /^1\d{10}$/.test(q.value.trim()))
 const pri = computed(() => Number(amount.value) || 0)
 const gif = computed(() => Number(gift.value) || 0)
-const take = computed(() => (picked.value ? Math.min(picked.value.balance, props.due) : 0))
+// 0.8.0 #13 会员卡扣款支持手动输入自定义扣款金额（上限为 min(卡余额, 待付金额)）
+const payAmtInput = ref<string>('')
+const maxTake = computed(() => (picked.value ? Math.max(0, Math.round(Math.min(Number(picked.value.balance) || 0, Number(props.due) || 0) * 100) / 100) : 0))
+const payAmtOver = computed(() => {
+  const raw = Number(payAmtInput.value)
+  return Number.isFinite(raw) && raw > maxTake.value + 0.001
+})
+const take = computed(() => {
+  if (!picked.value || maxTake.value <= 0) return 0
+  const raw = Number(payAmtInput.value)
+  if (!Number.isFinite(raw) || raw <= 0) return 0
+  return Math.min(maxTake.value, Math.round(raw * 100) / 100)
+})
+function syncPayAmtDefault() {
+  payAmtInput.value = maxTake.value > 0 ? String(maxTake.value) : ''
+}
 
 async function search() {
   const k = q.value.trim()
@@ -139,13 +154,19 @@ async function search() {
   picked.value = cards.value.length === 1 ? cards.value[0] : null
   showTx.value = false; txns.value = []; confirmId.value = 0
   smsCode.value = ''; smsHint.value = ''
-  if (picked.value) name.value = picked.value.name || ''
+  if (picked.value) {
+    name.value = picked.value.name || ''
+    syncPayAmtDefault()
+  } else {
+    payAmtInput.value = ''
+  }
 }
 
 function pick(c: any) {
   picked.value = c; q.value = c.phone; name.value = c.name || ''
   showTx.value = false; txns.value = []; confirmId.value = 0
   smsCode.value = ''; smsHint.value = ''
+  syncPayAmtDefault()
 }
 
 function onPhoneInput(e: any) {
@@ -154,6 +175,7 @@ function onPhoneInput(e: any) {
   searched.value = false
   smsCode.value = ''
   smsHint.value = ''
+  payAmtInput.value = ''
 }
 
 async function topup() {
@@ -166,7 +188,7 @@ async function topup() {
     if (c) {
       picked.value = c; cards.value = [c]; amount.value = ''; gift.value = ''
       if (showTx.value) await loadTx()
-      if (props.mode === 'pay') mode.value = 'pay'
+      if (props.mode === 'pay') { mode.value = 'pay'; syncPayAmtDefault() }
     }
     return
   }
@@ -213,11 +235,13 @@ async function topup() {
   const doneGif = gif.value
   amount.value = ''; gift.value = ''
   showToast(`充值成功 ${fmt(donePri)}${doneGif > 0 ? ' · 送 ' + fmt(doneGif) : ''}${tableSel.value ? ' · 已关联 ' + tableSel.value : ''}`)
-  if (props.mode === 'pay') mode.value = 'pay'
+  if (props.mode === 'pay') { mode.value = 'pay'; syncPayAmtDefault() }
 }
 
 async function confirmMemberPay() {
-  if (!picked.value || take.value <= 0) return
+  if (!picked.value || maxTake.value <= 0) return
+  if (payAmtOver.value) return showToast(`扣款金额不能超过 ${fmt(maxTake.value)}`, true)
+  if (take.value <= 0) return showToast('请输入大于 0 的扣款金额', true)
   const code = smsCode.value.trim()
   if (!/^\d{6}$/.test(code)) return showToast('请先获取并输入 6 位短信验证码', true)
   if (live.on) {
@@ -235,8 +259,14 @@ async function confirmMemberPay() {
     card.gift = Math.max(0, card.gift - deductGif)
     card.balance = card.principal + card.gift
   }
+  const amt = take.value
   closeOverlay()
-  payNormal('会员卡', 'card', take.value)
+  if (amt < props.due - 0.001) {
+    ;(tmp as any).splitTenderVal = amt
+    recordPartialTender('会员卡', 'card', props.due)
+    return
+  }
+  payNormal('会员卡', 'card', amt)
 }
 
 function openStaffDrop() { showStaffDrop.value = true; staffQuery.value = '' }
@@ -315,14 +345,22 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
         </view>
       </view>
 
-      <!-- #14 扣卡模式：查出余额 + 接短信验证码 + 扣除余额 -->
+      <!-- #13 #14 扣卡模式：查出余额 + 自定义扣款金额 + 接短信验证码 + 扣除余额 -->
       <template v-if="paying">
-        <view v-if="picked && picked.balance < due" class="flex items-center justify-between px-1">
-          <text class="text-[10px] text-[#E06478]">余额不足整单：先扣 {{ fmt(take) }}，余 {{ fmt(due - take) }} 另付</text>
-          <text class="text-[10px] text-[#CFD6E6] underline shrink-0 ml-2" data-qa="member-go-topup" @click="mode = 'manage'">先充值 ›</text>
-        </view>
+        <template v-if="picked && maxTake > 0">
+          <view class="space-y-1.5">
+            <view class="flex items-center justify-between px-1 text-[10.5px]">
+              <text class="text-[#8E93A4]">本次扣款金额（上限 {{ fmt(maxTake) }}）</text>
+              <text v-if="picked.balance < due" class="text-[#CFD6E6] underline shrink-0" data-qa="member-go-topup" @click="mode = 'manage'">余额不足 · 先充值 ›</text>
+            </view>
+            <view class="flex items-center gap-2">
+              <input type="digit" :value="payAmtInput" placeholder="输入扣款金额（元）" placeholder-style="color:#6A6E80" class="flex-1 px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.12] font-mono-num text-sm text-[#F3F4F8]" data-qa="member-pay-amt" @input="payAmtInput = val($event)" />
+              <view class="as-btn px-3.5 py-2.5 rounded-full btn-dark text-xs text-[#CFD6E6] text-center shrink-0" data-qa="member-pay-max" @click="payAmtInput = String(maxTake)">全扣</view>
+            </view>
+            <view v-if="payAmtOver" class="px-1 text-[10px] text-[#E06478]">输入金额已超出可扣上限 {{ fmt(maxTake) }}</view>
+            <view v-else-if="take > 0 && take < due - 0.001" class="px-1 text-[10px] text-[#E06478]">本次先扣 {{ fmt(take) }}，余款 {{ fmt(Math.max(0, Math.round((due - take) * 100) / 100)) }} 可用现金 / 微信 / 支付宝另付</view>
+          </view>
 
-        <template v-if="picked && take > 0">
           <view class="k63-sms-row">
             <input type="number" :maxlength="6" :value="smsCode" placeholder="输入 6 位短信验证码" placeholder-style="color:#6A6E80" class="flex-1 px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.12] font-mono-num text-sm text-[#F3F4F8]" data-qa="member-sms-input" @input="smsCode = val($event)" />
             <view class="as-btn px-3.5 py-2.5 rounded-full text-xs text-center shrink-0" :class="smsSec > 0 ? 'btn-dark opacity-50' : 'btn-silver'" data-qa="member-sms-send" @click="requestSmsCode()">{{ smsSec > 0 ? smsSec + 's 重发' : '获取验证码' }}</view>
@@ -332,8 +370,12 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
             <text class="underline shrink-0">一键填入</text>
           </view>
         </template>
+        <view v-else-if="picked" class="flex items-center justify-between px-1">
+          <text class="text-[10px] text-[#E06478]">当前卡余额不足，无法扣款</text>
+          <text class="text-[10px] text-[#CFD6E6] underline shrink-0 ml-2" data-qa="member-go-topup" @click="mode = 'manage'">先充值 ›</text>
+        </view>
 
-        <view class="as-btn w-full py-3 rounded-full text-xs text-center font-medium" :class="picked && take > 0 && smsCode.trim().length === 6 ? 'btn-vapor' : 'btn-dark'" data-qa="member-pay" @click="confirmMemberPay()">{{ picked ? (take > 0 ? '验证并扣除余额 ' + fmt(take) : '卡里没有余额') : '请先输入手机号查卡' }}</view>
+        <view class="as-btn w-full py-3 rounded-full text-xs text-center font-medium" :class="picked && take > 0 && !payAmtOver && smsCode.trim().length === 6 ? 'btn-vapor' : 'btn-dark'" data-qa="member-pay" @click="confirmMemberPay()">{{ picked ? (maxTake > 0 ? (take > 0 ? '验证并扣除余额 ' + fmt(take) : '请输入扣款金额') : '卡里没有余额') : '请先输入手机号查卡' }}</view>
       </template>
 
       <!-- #7 充值模式：直接展示完整查卡后界面（默认关联本桌 + 默认本桌营销，均可修改） -->

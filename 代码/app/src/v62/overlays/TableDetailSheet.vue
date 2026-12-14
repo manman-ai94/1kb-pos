@@ -10,9 +10,10 @@ import { computed, ref, watch } from 'vue'
 import { state as coreState, fmt, showToast, closeOverlay, openOverlay, tableTotalSpend, subBillUnpaid } from '../core'
 import {
   claimTableResponsibility, finishAlreadyPaidSubBill, removeEmptySubBill, cancelActiveTable,
-  giftItem, promptVoidOrRefund, declineCrossTableGift,
+  giftItems, promptVoidOrRefund, declineCrossTableGift,
   openTargetTablePicker, addSubBill, openEditTableSheet, updateTableStaff,
-  canVoidDirect, reviewVoidItem, openGrouponScanModal, openReopenTableModal,
+  canVoidDirect, reviewVoidItem, openManualRefundModal, undoTableTopups,
+  openGrouponScanModal, openReopenTableModal,
 } from '../logic/tables'
 import { buildStaffChoices, filterStaffChoices, type StaffChoice } from '../logic/staffSearch'
 import { quickBottleCheckInFromTable, openLockerCardModal } from '../logic/lockers'
@@ -28,13 +29,21 @@ const t = computed(() => state.tables.find((x: any) => x.id === state.activeTabl
 const sb = computed(() => (t.value ? t.value.subBills[state.activeSubBillIdx] || t.value.subBills[0] : null))
 const spend = computed(() => (t.value ? tableTotalSpend(t.value) : 0))
 const unpaid = computed(() => (sb.value ? subBillUnpaid(sb.value) : 0))
-const minGap = computed(() => (t.value ? Math.max(0, t.value.minSpend - spend.value) : 0))
+// 0.8.0 #5 退品审核后产生的待退金额（>0 时禁止清台，必须先手动按原支付方式退清）
+const overpaidAmt = computed(() => Math.max(0, Number((sb.value && sb.value._overpaid) || 0)))
+// P1-1：真数据下低消差额严格以服务端 BarMinSpendService（整桌搭台口径）为准
+const minGap = computed(() => {
+  if (!t.value) return 0
+  if (liveOn.on && sb.value && sb.value._minDiff != null) return Math.max(0, Number(sb.value._minDiff) || 0)
+  return Math.max(0, t.value.minSpend - spend.value)
+})
+const hasPaidMoney = computed(() => !!(sb.value && ((Number(sb.value._paidNet) || 0) > 0 || (sb.value.partialPaid || 0) > 0)) || !!(t.value && t.value.deposit > 0))
 
 const hasOpenGift = computed(() => !!sb.value && sb.value.items.some((i: any) => i.openGift && !i.voided))
 // P1-6：排除已退品（voided）行，整桌全部退光时应走撤台而非 ¥0 结清计入客单价
 const hasAnyItems = computed(() => !!sb.value && (hasOpenGift.value ? sb.value.items.some((i: any) => !i.openGift && !i._wine && !i.voided) : sb.value.items.some((i: any) => !i.voided)))
 const giftOnly = computed(() => hasOpenGift.value && !hasAnyItems.value && unpaid.value === 0 && !(t.value && t.value.deposit > 0) && !(sb.value && sb.value.partialPaid > 0))
-const canQuickFinish = computed(() => hasAnyItems.value && unpaid.value === 0 && minGap.value === 0 && !(t.value && t.value.linkedTo))
+const canQuickFinish = computed(() => !!(sb.value && sb.value._settled) || (hasAnyItems.value && unpaid.value === 0 && minGap.value === 0 && !(t.value && t.value.linkedTo)))
 
 const qrOnly = computed(() => !canCash())
 const setLeft = computed(() => (sb.value ? sb.value.items.filter((i: any) => i.isGroupPkg && !i.paidOnline && !i.gifted).reduce((s: number, i: any) => s + i.price * i.qty, 0) : 0))
@@ -144,6 +153,7 @@ interface BatchCard {
   payLabel: string
   total: number
   commStaff: string
+  mergedFrom: string
   items: any[]
 }
 
@@ -184,10 +194,18 @@ function formatRemainBottle(remain: any): string {
 
 function resolvePaidLabel(items: any[]): { label: string; cls: string } {
   if (items.some((i: any) => i.isGroupPkg)) return { label: '团购已核', cls: 'k63-td-ch-grp' }
-  const m = String((items[0] && items[0]._payMethod) || '')
+  const methods = new Set<string>()
+  items.forEach((i: any) => {
+    const raw = String((i && i._payMethod) || '').trim()
+    if (raw) methods.add(raw)
+  })
+  const m = methods.size === 1 ? [...methods][0] : methods.size > 1 ? 'mix' : ''
+  if (m === 'cash+wx') return { label: '现金+微信已付', cls: 'k63-td-ch-cash' }
+  if (m === 'cash+ali') return { label: '现金+支付宝已付', cls: 'k63-td-ch-cash' }
+  if (m === 'mix') return { label: '组合已付', cls: 'k63-td-ch-cash' }
   if (m === 'ali' || m === '支付宝') return { label: '支付宝已付', cls: 'k63-td-ch-ali' }
   if (m === 'cash' || m === '现金') return { label: '现金已付', cls: 'k63-td-ch-cash' }
-  if (m === 'card' || m === '会员卡') return { label: '会员卡已付', cls: 'k63-td-ch-card' }
+  if (m === 'card' || m === 'member' || m === '会员卡') return { label: '会员卡已付', cls: 'k63-td-ch-card' }
   return { label: '微信已付', cls: 'k63-td-ch-wx' }
 }
 
@@ -229,6 +247,7 @@ const consumeBatches = computed<BatchCard[]>(() => {
         payLabel: '后结',
         total: 0,
         commStaff: batchCommOverride.value[bKey] || staffDef,
+        mergedFrom: String(it._mergedFrom || ''),
         items: [],
       }
       orderMap[bKey] = card
@@ -309,6 +328,7 @@ const giftBatches = computed<BatchCard[]>(() => {
         payLabel: it.openGift ? '开台例送' : '赠送免单',
         total: 0,
         commStaff: batchCommOverride.value[bKey] || staffDef,
+        mergedFrom: String(it._mergedFrom || ''),
         items: [],
       }
       map[bKey] = c
@@ -363,8 +383,9 @@ const consumeTotal = computed(() => consumeBatches.value.reduce((s, c) => s + c.
 const topupTotal = computed(() => topupOrders.value.reduce((s, x) => s + (Number(x.amount) || 0), 0))
 const giftTotal = computed(() => giftBatches.value.reduce((s, c) => s + c.total, 0))
 const dueTotal = computed(() => Math.max(0, unpaid.value + minGap.value))
-const isEmptyOpened = computed(() => !hasAnyItems.value || giftOnly.value)
-const allOrdersPaid = computed(() => !isEmptyOpened.value && dueTotal.value === 0 && !(t.value && t.value.linkedTo))
+const isEmptyOpened = computed(() => (!hasAnyItems.value || giftOnly.value) && !hasPaidMoney.value && overpaidAmt.value === 0)
+const minBlocksRefund = computed(() => !(sb.value && sb.value._settled) && !hasAnyItems.value && hasPaidMoney.value && overpaidAmt.value === 0 && minGap.value > 0)
+const allOrdersPaid = computed(() => !!(sb.value && sb.value._settled) || (!isEmptyOpened.value && !minBlocksRefund.value && dueTotal.value === 0 && !(t.value && t.value.linkedTo)))
 const payBtnAmt = computed(() => (qrOnly.value ? (qrAmt.value > 0 ? qrAmt.value : dueTotal.value) : dueTotal.value))
 const isLinkedZero = computed(() => !isEmptyOpened.value && !!(t.value && t.value.linkedTo) && payBtnAmt.value === 0)
 const hasPendingAudit = computed(() => !!(t.value && (t.value.pendingVoidCount > 0 || (t.value.subBills || []).some((s: any) => (s.items || []).some((i: any) => i.pendingVoid)))))
@@ -417,12 +438,39 @@ function onPayBatch(batch: BatchCard) {
   else startCheckout()
 }
 
-// 主栏右侧「清台」按钮：已付清直接清台；未付先进结账/扫码买单清台；未点酒直接撤台清台
+// 0.8.0 #4 充值订单勾选撤销
+const checkedTopupIds = ref<number[]>([])
+const undoTopupConfirm = ref<boolean>(false)
+
+function isTopupChecked(tp: any): boolean {
+  const id = Number(tp && (tp._id || tp.id))
+  return checkedTopupIds.value.includes(id)
+}
+
+function toggleTopupCheck(tp: any) {
+  const id = Number(tp && (tp._id || tp.id))
+  if (!id) return
+  const idx = checkedTopupIds.value.indexOf(id)
+  if (idx >= 0) checkedTopupIds.value.splice(idx, 1)
+  else checkedTopupIds.value.push(id)
+}
+
+async function confirmUndoTopups() {
+  if (!checkedTopupIds.value.length) return
+  undoTopupConfirm.value = false
+  const ids = [...checkedTopupIds.value]
+  checkedTopupIds.value = []
+  await undoTableTopups(ids)
+}
+
+// 主栏右侧「清台」按钮：存在待退金额先进手动原路退款；已付清直接清台；未付先进结账/扫码买单；未点酒直接撤台清台
 function onClearTableBtn() {
   if (!t.value) return
   if (hasPendingAudit.value) return showToast('本桌有待审批退品（审），请先审核后再结账', true)
+  if (overpaidAmt.value > 0) return openManualRefundModal(t.value.id)
+  if (minBlocksRefund.value) return startCheckout()
   if (canQuickFinish.value) return finishAlreadyPaidSubBill()
-  if (giftOnly.value || !hasAnyItems.value) return cancelActiveTable()
+  if (isEmptyOpened.value) return cancelActiveTable()
   onPayPostpay()
 }
 
@@ -450,12 +498,15 @@ function doSwapChecked() {
   showToast(`换品：确认退掉「${first.name}」后点单选新品`)
 }
 
+// 0.8.0 #2 支持同时勾选多个商品批量赠送
 function doGiftChecked() {
   if (!checkedItems.value.length) return showToast('请先勾选要赠送的商品', true)
-  const target = checkedItems.value.find((i: any) => !i.gifted && !i.paidOnline && !i.isGroupPkg)
-  if (!target) return showToast('勾选的商品已付/已赠或为团购套餐，无法改赠', true)
-  giftItem(target.uid)
-  checkedUids.value = checkedUids.value.filter((u) => u !== target.uid)
+  const targets = checkedItems.value.filter((i: any) => !i.gifted && !i.paidOnline && !i.isGroupPkg && !i.voided && !i.pendingVoid && !i._wine)
+  if (!targets.length) return showToast('勾选的商品已付/已赠/挂审或为团购套餐，无法改赠', true)
+  const uids = targets.map((i: any) => i.uid)
+  giftItems(uids)
+  const uidSet = new Set(uids)
+  checkedUids.value = checkedUids.value.filter((u) => !uidSet.has(u))
 }
 
 function doGroupVerify() {
@@ -465,13 +516,16 @@ function doGroupVerify() {
 
 function doTopup() {
   if (!t.value) return
-  openMemberSheet(t.value.id, t.value.staff || state.currentStaff || '')
+  openMemberSheet(t.value.parentTableNo || t.value.id, t.value.staff || state.currentStaff || '')
 }
 
 function doStoreWine() {
   if (!t.value) return
-  const picked = checkedItems.value.find((i: any) => !i._wine)
-  quickBottleCheckInFromTable(t.value.id, picked ? picked.name : undefined)
+  // 0.8.0 #11 存酒多选：把所有勾选的商品全部带进存酒弹窗（传后端原始 _specText 而非展示拼接字，防扫码/挂起商品匹配失败）
+  const pickedList = checkedItems.value
+    .filter((i: any) => !i._wine && !i.voided)
+    .map((i: any) => ({ productId: i._pid || undefined, name: i.name, qty: Math.max(1, Number(i.qty) || 1), specText: i._specText || undefined, fromOrder: true }))
+  quickBottleCheckInFromTable(t.value.id, pickedList.length ? pickedList : undefined)
 }
 
 function doTakeWine() {
@@ -566,6 +620,16 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
         </view>
         <view v-if="!activeTurnBill && t.remark" class="k63-td-remark truncate">备注：{{ t.remark }}</view>
 
+        <view v-if="!activeTurnBill && overpaidAmt > 0" class="mt-2 p-2.5 rounded-xl card-crimson flex items-center justify-between text-xs" data-qa="td-overpaid-bar">
+          <text class="text-[#F3F4F8] font-mono-num">退品待退款 {{ fmt(overpaidAmt) }} · 请手动原路退回</text>
+          <view class="as-btn px-3 py-1 rounded-full btn-vapor text-[11px] text-center shrink-0" data-qa="td-goto-refund" @click="openManualRefundModal(t.id)">去退款</view>
+        </view>
+
+        <view v-if="!activeTurnBill && minBlocksRefund" class="mt-2 p-2.5 rounded-xl card-crimson flex items-center justify-between gap-2 text-xs" data-qa="td-min-blocks-refund">
+          <text class="text-[#F3F4F8] text-[11px]">商品已全退，低消占用了已付实收 · 请先免低消再原路退款</text>
+          <view class="as-btn px-3 py-1 rounded-full btn-vapor text-[11px] text-center shrink-0" @click="startCheckout()">去免低消</view>
+        </view>
+
         <view v-if="!activeTurnBill && t.status === 'claim'" class="mt-2 p-2.5 rounded-xl card-crimson flex items-center justify-between text-xs">
           <text class="text-[#F3F4F8]">空台客人自助扫码下单 · 待绑定负责人</text>
           <view class="as-btn px-3 py-1 rounded-full btn-vapor text-[11px] text-center" @click="claimTableResponsibility(t.id)">认领本桌</view>
@@ -613,7 +677,10 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                 <view class="k63-td-bar" :class="c.barCls"></view>
                 <view class="k63-td-bhead">
                   <text class="k63-td-btime font-mono-num">{{ c.time }}</text>
-                  <text class="k63-td-bono font-mono-num">单号 {{ c.orderNo5 }}</text>
+                  <view class="flex items-center gap-1.5">
+                    <text v-if="c.mergedFrom" class="k63-d1-stamp" data-qa="td-merged-badge">并</text>
+                    <text class="k63-td-bono font-mono-num">单号 {{ c.orderNo5 }}</text>
+                  </view>
                 </view>
                 <view class="k63-td-bbody">
                   <view
@@ -723,10 +790,10 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
             </view>
           </template>
 
-          <!-- 分类 1：充值 -->
+          <!-- 分类 1：充值（0.8.0 #4 支持勾选撤销充值订单） -->
           <template v-else-if="activeTab === 1">
             <template v-if="topupOrders.length">
-              <view v-for="tp in topupOrders" :key="tp.id" class="k63-td-bcard">
+              <view v-for="tp in topupOrders" :key="tp.id" class="k63-td-bcard" @click="toggleTopupCheck(tp)">
                 <view class="k63-td-bar k63-td-bar-gold"></view>
                 <view class="k63-td-bhead">
                   <text class="k63-td-btime font-mono-num">{{ tp.time }}</text>
@@ -734,7 +801,8 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                 </view>
                 <view class="k63-td-bbody">
                   <view class="k63-td-bitem">
-                    <view class="k63-td-bitem-row k63-td-bitem-nochk">
+                    <view class="k63-td-bitem-row">
+                      <view class="k63-td-chk" :class="isTopupChecked(tp) ? 'k63-td-chk-on' : ''" :data-qa="'td-topup-chk-' + (tp._id || tp.id)">{{ isTopupChecked(tp) ? '✓' : '' }}</view>
                       <view class="k63-td-bname-wrap">
                         <text class="k63-td-bname">{{ tp.title }}</text>
                       </view>
@@ -752,6 +820,12 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                   </view>
                 </view>
               </view>
+              <view
+                v-if="checkedTopupIds.length > 0"
+                class="as-btn w-full py-2.5 rounded-full btn-vapor text-xs text-center font-medium"
+                data-qa="td-undo-topup-btn"
+                @click="undoTopupConfirm = true"
+              >撤销选中充值（{{ checkedTopupIds.length }} 笔）</view>
             </template>
             <view v-else class="py-12 text-center text-xs text-[#525668]">本桌暂无充值记录</view>
           </template>
@@ -763,7 +837,10 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                 <view class="k63-td-bar k63-td-bar-gift"></view>
                 <view class="k63-td-bhead">
                   <text class="k63-td-btime font-mono-num">{{ c.time }}</text>
-                  <text class="k63-td-bono font-mono-num">单号 {{ c.orderNo5 }}</text>
+                  <view class="flex items-center gap-1.5">
+                    <text v-if="c.mergedFrom" class="k63-d1-stamp" data-qa="td-merged-badge">并</text>
+                    <text class="k63-td-bono font-mono-num">单号 {{ c.orderNo5 }}</text>
+                  </view>
                 </view>
                 <view class="k63-td-bbody">
                   <view v-for="it in c.items" :key="it.uid" class="k63-td-bitem" @click="toggleCheck(it)">
@@ -796,11 +873,17 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
         <view class="as-btn k63-td-btn-finish" @click="viewingTurnId = ''">返回当前在座账单</view>
       </view>
       <view v-else class="k63-td-dock k64-safe-b">
-        <!-- 第 1 排（1:1 等大）：点单 | 撤台 / 清台 / 联台结账 / 待支付 ¥xxx -->
+        <!-- 第 1 排（1:1 等大）：点单 | 去退款 / 撤台 / 清台 / 联台结账 / 待支付 ¥xxx -->
         <view class="k63-td-prim">
           <view class="as-btn k63-td-btn-add" data-qa="table-detail-add" @click="startOrdering()">点单</view>
           <view
-            v-if="isEmptyOpened"
+            v-if="overpaidAmt > 0"
+            class="as-btn k63-td-btn-pay font-mono-num"
+            data-qa="table-detail-refund"
+            @click="onClearTableBtn()"
+          >去退款 {{ fmt(overpaidAmt) }}</view>
+          <view
+            v-else-if="isEmptyOpened"
             class="as-btn k63-td-btn-finish"
             data-qa="table-detail-cancel"
             @click="onClearTableBtn()"
@@ -839,6 +922,19 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
           <view class="as-btn k63-td-sub-btn" data-qa="td-topup" @click="doTopup()">充值</view>
           <view class="as-btn k63-td-sub-btn" data-qa="td-store-wine" @click="doStoreWine()">存酒</view>
           <view class="as-btn k63-td-sub-btn" data-qa="td-take-wine" @click="doTakeWine()">取酒</view>
+        </view>
+      </view>
+
+      <!-- 0.8.0 #4 撤销充值确认弹窗 -->
+      <view v-if="undoTopupConfirm" class="k63-cfm-mask">
+        <view class="absolute inset-0 bg-black/80" @click="undoTopupConfirm = false"></view>
+        <view class="k63-cfm-card" data-qa="td-undo-topup-modal">
+          <view class="text-sm font-semibold text-[#F3F4F8]">确认撤销充值订单？</view>
+          <view class="text-xs text-[#8E93A4]">将撤销选中的 {{ checkedTopupIds.length }} 笔充值并冲回卡内余额与对应提成（若会员余额不足或充值赠品已取出，将无法撤销）。</view>
+          <view class="k63-pay-grid2">
+            <view class="as-btn k63-pay-sub" @click="undoTopupConfirm = false">取消</view>
+            <view class="as-btn k63-pay-wx" data-qa="td-undo-topup-confirm" @click="confirmUndoTopups()">确认撤销</view>
+          </view>
         </view>
       </view>
 

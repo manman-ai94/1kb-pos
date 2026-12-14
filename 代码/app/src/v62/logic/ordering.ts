@@ -61,7 +61,41 @@ export function changeDraftItemQty(draftUid, delta) {
   if (idx === -1) return;
   const next = (Number(state.orderDraft[idx].qty) || 1) + delta;
   if (next <= 0) state.orderDraft.splice(idx, 1);
-  else state.orderDraft[idx].qty = next;
+  else state.orderDraft[idx].qty = Math.min(99, next);
+}
+
+// 0.8.0 #10 点单界面手动输入商品数量（0 表示移出购物车，最大 99）
+export function setMenuDraftQty(menuId, targetQty) {
+  const n = Math.max(0, Math.min(99, Math.floor(Number(targetQty) || 0)));
+  if (n === 0) {
+    state.orderDraft = state.orderDraft.filter(d => d.menuId !== menuId);
+    return;
+  }
+  const idxs = [];
+  state.orderDraft.forEach((d, idx) => { if (d.menuId === menuId) idxs.push(idx); });
+  if (!idxs.length) {
+    quickAddDraft(menuId, undefined, false, n);
+    return;
+  }
+  // 将该商品数量直接汇总到最后一条（若存在多规格草稿，只调整最后一条使总数为 n 或归并）
+  const others = idxs.slice(0, -1).reduce((s, i) => s + (Number(state.orderDraft[i].qty) || 1), 0);
+  if (n <= others) {
+    // 删掉多余旧条并保留首条设为 n
+    const keep = state.orderDraft[idxs[0]];
+    keep.qty = n;
+    state.orderDraft = state.orderDraft.filter((d, i) => d.menuId !== menuId || i === idxs[0]);
+  } else {
+    state.orderDraft[idxs[idxs.length - 1]].qty = n - others;
+  }
+}
+
+// 0.8.0 #10 购物车抽屉里直接设定某一条的数量
+export function setDraftItemQty(draftUid, targetQty) {
+  const idx = state.orderDraft.findIndex(d => d.uid === draftUid);
+  if (idx === -1) return;
+  const n = Math.max(0, Math.min(99, Math.floor(Number(targetQty) || 0)));
+  if (n <= 0) state.orderDraft.splice(idx, 1);
+  else state.orderDraft[idx].qty = n;
 }
 
 export function clearOrderDraft() {

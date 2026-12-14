@@ -9,7 +9,7 @@ import { openShiftCloseModal, openAddExpenseModal } from '../logic/more'
 import { openExpenseDetailModal, openCreditTabsModal, openAuditModal, openClosingPosterModal } from '../logic/boss'
 import { openMemberSheet } from '../logic/member63'
 import { openShopScreen, openShopSignerSheet, openShopOpenGiftSheet } from '../logic/shop63'
-import { shopCan, shopPerfOn, shopPresetReadable, bpPct, refreshShopHome, loadLeakBrief, leakBriefNow, leakBadCount } from '../live'
+import { shopCan, shopIsOwner, shopPerfOn, shopPresetReadable, bpPct, refreshShopHome, loadLeakBrief, leakBriefNow, leakBadCount, toggleAutoClearAfterPay } from '../live'
 import { openLeakSheet, leakCanSee } from '../logic/risk63'
 
 const state = coreState as any
@@ -119,6 +119,14 @@ onMounted(() => { if (canShop.value) refreshShopHome(); if (leakCanSee()) loadLe
         <view class="w-full p-3.5 rounded-2xl card-metal flex items-center justify-between text-xs gap-2" data-qa="more-shop-opengift" @click="openShopOpenGiftSheet()">
           <text class="shrink-0">开台例送</text>
           <text class="text-[#CFD6E6] truncate min-w-0">{{ giftSub }} ›</text>
+        </view>
+        <!-- 0.8.0 #14 门店参数：付款后是否默认自动清台（仅店主可改，默认关闭） -->
+        <view v-if="shopIsOwner()" class="w-full p-3.5 rounded-2xl card-metal flex items-center justify-between text-xs gap-2" data-qa="more-shop-autoclear" @click="toggleAutoClearAfterPay()">
+          <view class="min-w-0">
+            <view>付款后自动清台</view>
+            <view class="text-[10px] text-[#7D8498] mt-0.5 truncate">{{ state.autoClearAfterPay ? '整单付完即刻清台回空桌' : '已关闭 · 付完保留消费红卡，可续单或手动清台' }}</view>
+          </view>
+          <text class="shrink-0 font-medium" :class="state.autoClearAfterPay ? 'text-[#E06478]' : 'text-[#CFD6E6]'">{{ state.autoClearAfterPay ? '已开启 ›' : '已关闭 ›' }}</text>
         </view>
       </view>
 

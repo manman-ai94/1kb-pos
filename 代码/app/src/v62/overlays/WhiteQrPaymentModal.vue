@@ -4,10 +4,25 @@ defineOptions({ options: { virtualHost: true } })
 // 6.2 结账页的白底收款码：照 Gemini 原型 openWhiteQrPaymentModal() 里 renderOverlay 的那一段原样搬的。
 // 原型靠 window._redrawQr 自己重画自己；这里选的是微信还是支付宝放在 tmp.qrChannel / tmp.qrKey，改了页面自己变。
 import { tmp as coreTmp, fmt, closeOverlay } from '../core'
-import { payNormal } from '../logic/checkout'
+import { confirmQrPayment } from '../logic/checkout'
+import { live, cancelPendingMixedScan } from '../live'
 
 defineProps<{ due: number; tableId: string }>()
 const tmp = coreTmp as any
+
+function onCloseQr() {
+  if (live.on && tmp.pendingMixedScan) {
+    cancelPendingMixedScan()
+    return
+  }
+  closeOverlay()
+}
+
+function pickChannel(label: string, key: 'wx' | 'ali') {
+  if (live.on && tmp.pendingMixedScan) return
+  tmp.qrChannel = label
+  tmp.qrKey = key
+}
 
 // 原型：Array.from({length:49}, (_,i) => [...].includes(i) ? 黑 : 透明)
 const QR_ON = [0, 1, 2, 4, 5, 6, 7, 13, 14, 16, 18, 20, 22, 24, 25, 28, 30, 32, 34, 36, 38, 40, 42, 43, 44, 47, 48]
@@ -16,23 +31,24 @@ const qrCells = Array.from({ length: 49 }, (_, i) => QR_ON.includes(i))
 
 <template>
   <view class="absolute inset-0 pointer-events-auto flex items-center justify-center p-5">
-    <view class="absolute inset-0 bg-black/85 backdrop-blur-sm" @click="closeOverlay()"></view>
+    <view class="absolute inset-0 bg-black/85 backdrop-blur-sm" @click="onCloseQr()"></view>
     <view class="relative w-full max-w-[320px] rounded-[28px] bg-white text-[#111115] p-6 space-y-4 fade-in shadow-2xl">
       <view class="flex items-center justify-between">
         <text class="text-xs font-semibold text-[#525668]">1Kb 门店收款码 · {{ tableId }}</text>
-        <view class="as-btn-c w-7 h-7 rounded-full bg-black/10 text-xs text-center" @click="closeOverlay()">✕</view>
+        <view class="as-btn-c w-7 h-7 rounded-full bg-black/10 text-xs text-center" @click="onCloseQr()">✕</view>
       </view>
       <view class="text-center">
         <view class="font-mono-num text-3xl font-bold text-[#09090D]">{{ fmt(due) }}</view>
         <view class="flex justify-center gap-2 mt-2">
-          <view class="as-btn px-3 py-1 rounded-full text-[11px] text-center" :class="tmp.qrKey === 'wx' ? 'bg-[#111115] text-white' : 'bg-black/5 text-[#525668]'" @click="tmp.qrChannel = '微信支付'; tmp.qrKey = 'wx'">微信</view>
-          <view class="as-btn px-3 py-1 rounded-full text-[11px] text-center" :class="tmp.qrKey === 'ali' ? 'bg-[#111115] text-white' : 'bg-black/5 text-[#525668]'" @click="tmp.qrChannel = '支付宝'; tmp.qrKey = 'ali'">支付宝</view>
+          <view class="as-btn px-3 py-1 rounded-full text-[11px] text-center" :class="tmp.qrKey === 'wx' ? 'bg-[#111115] text-white' : 'bg-black/5 text-[#525668] opacity-50'" @click="pickChannel('微信支付', 'wx')">微信</view>
+          <view class="as-btn px-3 py-1 rounded-full text-[11px] text-center" :class="tmp.qrKey === 'ali' ? 'bg-[#111115] text-white' : 'bg-black/5 text-[#525668] opacity-50'" @click="pickChannel('支付宝', 'ali')">支付宝</view>
         </view>
+        <view v-if="live.on && tmp.pendingMixedScan" class="text-[10px] text-[#8E93A4] mt-1.5">待付扫码中 · 如需换方式请点右上角 ✕ 取消待付</view>
       </view>
       <view class="w-44 h-44 mx-auto p-3 rounded-2xl border-2 border-[#111115] bg-white grid grid-cols-7 gap-1">
         <view v-for="(on, i) in qrCells" :key="i" class="rounded-[1px]" :class="on ? 'bg-[#111115]' : 'bg-transparent'"></view>
       </view>
-      <view class="as-btn w-full py-3 rounded-full bg-[#C4253D] text-white text-xs font-semibold text-center" @click="payNormal(tmp.qrChannel, tmp.qrKey, due); closeOverlay()">模拟客人已扫码到账</view>
+      <view class="as-btn w-full py-3 rounded-full bg-[#C4253D] text-white text-xs font-semibold text-center" @click="confirmQrPayment(tmp.qrChannel, tmp.qrKey, due); if (!tmp.pendingMixedScan) closeOverlay()">模拟客人已扫码到账</view>
     </view>
   </view>
 </template>

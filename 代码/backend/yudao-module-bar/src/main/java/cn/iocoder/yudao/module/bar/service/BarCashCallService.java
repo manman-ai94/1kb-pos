@@ -49,6 +49,8 @@ public class BarCashCallService {
     @Resource
     private BarVoidApprovalService voidApprovalService;
     @Resource
+    private BarShopSettingService shopSettingService;
+    @Resource
     private BarStaffNameService staffNameService;
     @Resource
     private TransactionTemplate transactionTemplate;
@@ -97,7 +99,7 @@ public class BarCashCallService {
                 throw exception(CASH_CALL_AMOUNT_CHANGED, yuan(Math.max(0, due)));
             }
             if (due > 0) {
-                payService.pay(orderId, BarPaymentDO.METHOD_CASH, due, "吧台确认入箱", true, requestId);
+                payService.pay(orderId, BarPaymentDO.METHOD_CASH, due, "吧台确认入箱", shopSettingService.autoClearAfterPay(), requestId);
             }
             liveService.handle(eventId);
             return Math.max(0, due);

@@ -198,7 +198,8 @@ const topEv = computed(() => (state.liveEvents || []).find((e: any) => e.kind !=
               </view>
               <view class="k63-d3-head">
                 <text class="k63-d3-id font-display">{{ c.t.id }}</text>
-                <view v-if="c.hasTake || c.hasStore || c.t.linkedTo || c.subs > 1 || (c.hasGroup && !c.isGroup)" class="k63-d3-tags">
+                <view v-if="c.hasTake || c.hasStore || c.t.linkedTo || c.t.isSubCard || c.subs > 1 || (c.hasGroup && !c.isGroup)" class="k63-d3-tags">
+                  <text v-if="c.t.isSubCard" class="k63-d1-stamp">拼</text>
                   <text v-if="c.hasTake" class="k63-d1-stamp k63-d1-stamp-wine">取</text>
                   <text v-else-if="c.hasStore" class="k63-d1-stamp k63-d1-stamp-wine">存</text>
                   <text v-if="c.t.linkedTo" class="k63-d1-stamp">联</text>

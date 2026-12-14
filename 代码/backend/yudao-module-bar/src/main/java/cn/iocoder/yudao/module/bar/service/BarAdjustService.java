@@ -176,17 +176,22 @@ public class BarAdjustService {
      * requestId 是操作编号，可以不带
      */
     public void voidItem(Long itemId, Integer quantity, String reason, String requestId, String part, Boolean notMade) {
-        execute(new Req(itemId, quantity, reason, BarOrderAdjustDO.TYPE_VOID, null, null, requestId, part, Boolean.TRUE.equals(notMade), false));
+        execute(new Req(itemId, quantity, reason, BarOrderAdjustDO.TYPE_VOID, null, null, requestId, part, Boolean.TRUE.equals(notMade), false, false));
     }
 
     /** 已经付过钱的一行（按品分账已付、邻桌赠酒）随原路退款一起退掉：只供 BarGuestService 在同事务内联动调用 */
     public void voidPaidItem(Long itemId, Integer quantity, String reason, String requestId, Boolean notMade) {
-        execute(new Req(itemId, quantity, reason, BarOrderAdjustDO.TYPE_VOID, null, null, requestId, null, Boolean.TRUE.equals(notMade), true));
+        execute(new Req(itemId, quantity, reason, BarOrderAdjustDO.TYPE_VOID, null, null, requestId, null, Boolean.TRUE.equals(notMade), true, false));
+    }
+
+    /** 0.8.0 #5 退品审核通过：支持已付/未付商品统一标退，产生待退金额时不抛超收异常，交由手工原路退款面板分渠道退回 */
+    public void voidItemAfterApprove(Long itemId, Integer quantity, String reason, String requestId, String part) {
+        execute(new Req(itemId, quantity, reason, BarOrderAdjustDO.TYPE_VOID, null, null, requestId, part, false, true, true));
     }
 
     /** 赠送：把一样酒里的几份送给客人。超了这一班的赠送额度报 GIFT_CAP_EXCEEDED。requestId 是操作编号，可以不带 */
     public void giftItem(Long itemId, Integer quantity, String reason, String requestId) {
-        execute(new Req(itemId, quantity, reason, BarOrderAdjustDO.TYPE_GIFT, null, null, requestId, null, false, false));
+        execute(new Req(itemId, quantity, reason, BarOrderAdjustDO.TYPE_GIFT, null, null, requestId, null, false, false, false));
     }
 
     /**
@@ -195,7 +200,38 @@ public class BarAdjustService {
      */
     public void giftItemByPromo(Long itemId, Long promoId, String promoName) {
         String name = cutName(promoName);
-        execute(new Req(itemId, 1, PROMO_REASON + (name == null ? "" : name), BarOrderAdjustDO.TYPE_GIFT, promoId, name, null, null, false, false));
+        execute(new Req(itemId, 1, PROMO_REASON + (name == null ? "" : name), BarOrderAdjustDO.TYPE_GIFT, promoId, name, null, null, false, false, false));
+    }
+
+    /**
+     * 0.8.0 #2 批量赠送多个商品（单事务原子校验本班赠送上限，全部成功或全部回滚）
+     */
+    public void giftItems(List<Long> itemIds, String reason, String requestId) {
+        if (itemIds == null || itemIds.isEmpty()) {
+            throw exception(ADJUST_ITEM_NOT_EXISTS);
+        }
+        List<Long> ids = itemIds.stream().filter(Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) {
+            throw exception(ADJUST_ITEM_NOT_EXISTS);
+        }
+        Long orderId = orderOf(ids.get(0));
+        String baseRid = requestId == null || requestId.isBlank() ? null
+                : requestId.trim().substring(0, Math.min(30, requestId.trim().length()));
+        transactionTemplate.executeWithoutResult(tx -> {
+            int idx = 0;
+            for (Long itemId : ids) {
+                BarOrderItemDO item = itemMapper.selectById(itemId);
+                if (item == null || !orderId.equals(item.getOrderId())) {
+                    throw exception(ADJUST_ITEM_NOT_EXISTS);
+                }
+                int charged = nz(item.getQuantity()) - nz(item.getVoidQuantity()) - nz(item.getGiftQuantity());
+                if (charged <= 0) {
+                    continue;
+                }
+                String subRid = baseRid == null ? null : baseRid + ":" + (idx++);
+                adjust(orderId, new Req(itemId, charged, reason, BarOrderAdjustDO.TYPE_GIFT, null, null, subRid, null, false, false, false), false);
+            }
+        });
     }
 
     /**
@@ -209,7 +245,7 @@ public class BarAdjustService {
             result.setMessage("没有这种操作");
             return result;
         }
-        Req req = new Req(itemId, quantity, PREVIEW_REASON, t, null, null, null, part, Boolean.TRUE.equals(notMade), false);
+        Req req = new Req(itemId, quantity, PREVIEW_REASON, t, null, null, null, part, Boolean.TRUE.equals(notMade), false, false);
         try {
             Long orderId = orderOf(itemId);
             Outcome out = transactionTemplate.execute(tx -> {
@@ -410,6 +446,9 @@ public class BarAdjustService {
         itemUpdate.setVoidQuantity(voided);
         itemUpdate.setGiftQuantity(gifted);
         itemUpdate.setAmount(Math.multiplyExact(item.getUnitPrice(), newCharged));
+        if (isVoid && req.allowPaidMark() && Boolean.TRUE.equals(item.getPaidMark()) && newCharged <= 0) {
+            itemUpdate.setPaidMark(false);
+        }
         if (afterMade && !set) {
             itemUpdate.setVoidMadeQuantity(Math.addExact(nz(item.getVoidMadeQuantity()), quantity));
         }
@@ -475,7 +514,7 @@ public class BarAdjustService {
             order.setGrouponAmount(orderUpdate.getGrouponAmount());
         }
         totalNotifier.changed(order);
-        payService.afterTotalChanged(order, preview);
+        payService.afterTotalChanged(order, preview, req.allowOverpaid());
         if (!preview) {
             return new Outcome(payableBefore, 0, afterMade, List.of());
         }
@@ -757,7 +796,7 @@ public class BarAdjustService {
      * 操作编号；退哪种（charged、gift）；改成"未出品"（还没做）
      */
     private record Req(Long itemId, Integer quantity, String reason, int type, Long promoId, String promoName,
-                       String requestId, String part, boolean notMade, boolean allowPaidMark) {
+                       String requestId, String part, boolean notMade, boolean allowPaidMark, boolean allowOverpaid) {
     }
 
     /** 做完的结果（预览用）：改之前、改之后的应收，算不算出品后退，几句说明 */

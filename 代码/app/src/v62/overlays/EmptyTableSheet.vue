@@ -7,15 +7,13 @@ defineOptions({ options: { virtualHost: true } })
 // 3. 底部固定左下角「预订」、右下角绯烟红「开台」。
 import { live, todayStr } from '../live'
 import { computed, ref } from 'vue'
-import { state as coreState, closeOverlay, openOverlay, fmt, showToast } from '../core'
-import { matchOpenTail, lockerKeyOf, confirmOpenTable, createReservation, saveOpenTableEdit, openTableDetail, openReopenTableModal } from '../logic/tables'
+import { state as coreState, closeOverlay, openOverlay, fmt } from '../core'
+import { matchOpenTail, lockerKeyOf, confirmOpenTable, confirmSubOpenTable, createReservation, saveOpenTableEdit, openTableDetail, openReopenTableModal } from '../logic/tables'
 import {
   OPEN_TYPES,
-  STAFF_CURRENT_TOKEN,
   buildStaffChoices,
   filterStaffChoices,
   loadOpenTypeDefaults,
-  saveOpenTypeDefaults,
   resolveDefaultStaffForType,
   type OpenTypeId,
   type StaffChoice,
@@ -74,35 +72,6 @@ function pickStaff(c: StaffChoice) {
   state.openForm.staff = c.name
   state.openForm.staffQuery = ''
   state.openForm.showStaffDrop = false
-}
-
-// 为某个开台类型循环/设置默认营销（自来客 -> 当前操作人 -> 店内各位员工）
-const cfgOptions = computed<string[]>(() => [
-  '自来客',
-  STAFF_CURRENT_TOKEN,
-  ...staffChoices.value.filter((c) => !c.isWalkIn).map((c) => c.name),
-])
-
-function cfgRuleLabel(rule: string): string {
-  if (!rule || rule === '自来客') return '自来客'
-  if (rule === STAFF_CURRENT_TOKEN) return '当前操作人'
-  const hit = staffChoices.value.find((c) => c.name === rule)
-  return hit ? `${hit.code} · ${hit.name}` : rule
-}
-
-function cycleTypeDefault(typeId: OpenTypeId) {
-  const list = cfgOptions.value
-  const cur = typeDefaults.value[typeId] || '自来客'
-  const idx = list.indexOf(cur)
-  const next = list[(idx + 1) % list.length]
-  const updated = { ...typeDefaults.value, [typeId]: next }
-  typeDefaults.value = updated
-  saveOpenTypeDefaults(updated)
-  if (state.openForm.openType === typeId) {
-    state.openForm.staff = resolveDefaultStaffForType(typeId, updated, state.currentStaff, staffChoices.value)
-  }
-  const tp = OPEN_TYPES.find((x) => x.id === typeId)
-  showToast(`${tp ? tp.label : ''}默认营销已设为「${cfgRuleLabel(next)}」`)
 }
 
 function onReserveBtnTap() {
@@ -221,7 +190,7 @@ function toggleTakeAll() {
   }
 }
 function onBackTap() {
-  if (f.value && f.value.editMode) {
+  if (f.value && (f.value.editMode || f.value.subMode)) {
     state.activeTableId = props.tid
     openOverlay('TableDetailSheet', {})
     return
@@ -241,24 +210,21 @@ function onBackTap() {
           <view class="k63-op-head-l">
             <view class="k63-op-back" data-qa="open-back-btn" @click="onBackTap()">‹</view>
             <view class="min-w-0">
-              <text class="k63-op-tid font-display">{{ f.editMode ? '编辑 ' + t.id : t.id }}</text>
+              <text class="k63-op-tid font-display">{{ f.subMode ? t.id + ' 拼台开单' : f.editMode ? '编辑 ' + t.id : t.id }}</text>
               <view class="k63-op-sub font-mono-num">{{ t.area }} · {{ t.seats }}座{{ t.minSpend > 0 ? ' · 低消 ' + fmt(t.minSpend) : '' }}</view>
             </view>
           </view>
-          <view v-if="!f.editMode" class="k63-td-top-btn" data-qa="empty-reopen-btn" @click="openReopenTableModal(t.id)">复台</view>
+          <view v-if="!f.editMode && !f.subMode" class="k63-td-top-btn" data-qa="empty-reopen-btn" @click="openReopenTableModal(t.id)">复台</view>
         </view>
       </view>
 
       <scroll-view scroll-y enhanced :show-scrollbar="false" class="k63-op-body-scroll no-scrollbar">
         <view class="k63-op-body-in">
 
-        <!-- 第 1 行：开台类型 + 按类型设置默认营销（编辑已开台时不显示） -->
+        <!-- 第 1 行：开台类型（0.8.0 #1 去掉「设默认」入口） -->
         <view v-if="!f.editMode" class="k63-op-row-col">
           <view class="k63-op-row-main">
-            <view class="flex items-center gap-2 shrink-0">
-              <text class="k63-op-k">开台类型</text>
-              <text class="k63-op-link" @click="state.openForm.showTypeCfg = !state.openForm.showTypeCfg">{{ f.showTypeCfg ? '收起' : '设默认' }}</text>
-            </view>
+            <text class="k63-op-k shrink-0">开台类型</text>
             <view class="k63-op-types">
               <view
                 v-for="tp in OPEN_TYPES"
@@ -267,14 +233,6 @@ function onBackTap() {
                 :class="f.openType === tp.id ? 'k63-op-type-on' : ''"
                 @click="selectOpenType(tp.id)"
               >{{ tp.label }}</view>
-            </view>
-          </view>
-          <!-- 按开台类型自定义默认营销 -->
-          <view v-if="f.showTypeCfg" class="k63-op-cfg-box">
-            <view class="k63-op-cfg-tip">点击各开台类型右侧可切换默认营销（自动保存）</view>
-            <view v-for="tp in OPEN_TYPES" :key="tp.id" class="k63-op-cfg-row" @click="cycleTypeDefault(tp.id)">
-              <text class="k63-op-cfg-k">{{ tp.label }}</text>
-              <text class="k63-op-cfg-v font-mono-num">{{ cfgRuleLabel(typeDefaults[tp.id]) }} ›</text>
             </view>
           </view>
         </view>
@@ -334,16 +292,17 @@ function onBackTap() {
           <view class="k63-op-row-col">
             <view class="k63-op-row-main">
               <view class="flex items-center gap-2 shrink-0">
-                <text class="k63-op-k">客户手机号</text>
+                <text class="k63-op-k">客户手机号<text v-if="f.showReserve" class="text-[#E06478]"> *</text></text>
                 <text v-if="!live.on" class="k63-op-link" @click="matchOpenTail(tid, '13800138842')">试填 8842</text>
               </view>
               <input
                 type="number"
                 :value="f.phone != null ? f.phone : f.tail"
-                placeholder="输入手机号或后 4 位 · 查存酒"
+                :placeholder="f.showReserve ? '输入11位手机号（预订必填）' : '输入手机号或后 4 位 · 查存酒'"
                 placeholder-style="color:#5E667A"
                 :maxlength="11"
                 class="k63-op-in font-mono-num"
+                data-qa="open-phone-input"
                 @input="matchOpenTail(tid, ($event as any).detail.value)"
               />
             </view>
@@ -474,9 +433,13 @@ function onBackTap() {
         </view>
       </scroll-view>
 
-      <!-- 底部固定主键：编辑模式为单按钮「保存修改」；空台开台为左下角预订 · 右下角开台 -->
+      <!-- 底部固定主键：编辑模式「保存修改」；拼台模式「确认拼台 / 拼台并点单」；空台开台「预订 / 开台」 -->
       <view class="k63-op-foot-pin k64-safe-b">
         <view v-if="f.editMode" class="as-btn k63-op-btn-open" data-qa="open-save-edit-btn" @click="saveOpenTableEdit(tid)">保存修改</view>
+        <view v-else-if="f.subMode" class="k63-op-actions">
+          <view class="as-btn k63-op-btn-res" data-qa="sub-open-confirm-btn" @click="confirmSubOpenTable(tid, false)">确认拼台</view>
+          <view class="as-btn k63-op-btn-open" data-qa="sub-open-order-btn" @click="confirmSubOpenTable(tid, true)">拼台并点单</view>
+        </view>
         <view v-else class="k63-op-actions">
           <view
             class="as-btn k63-op-btn-res"

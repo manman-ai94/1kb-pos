@@ -15,11 +15,10 @@ export function memberReady() {
   if ((me.perms as any).canCash === false) { showToast('会员储值要能经手现金，请交给吧台', true); return false }
   return true
 }
-// 结账页能不能直接扣卡：有没核销的团购套餐、联台一起结、定金比消费多这三种先照原来的路办
+// 0.8.0 #13 放开按单/分账结算支持会员卡扣款（并支持自填金额）
 export function memberPayAllowed() {
   if (P.info && P.info.setDue > 0) { showToast('请先核销团购套餐券', true); return false }
   if (P.link && state.checkout.includeLinked) { showToast('联台一起结的，先用别的方式收；要扣卡请改成"仅结本桌"', true); return false }
-  if (state.checkout.splitMode) { showToast('按品分账先用别的方式收', true); return false }
   if (!P.info || yuan(P.info.normalDue) <= 0) { showToast('这张单现在没有要收的钱', true); return false }
   return true
 }
@@ -83,19 +82,70 @@ export async function memberSendSms(phone: string, scene = 'member_pay') {
   }
 }
 
+/** 0.8.0 #14 判断是否按“不默认清台留桌（按品标已付，变消费红卡可续单）”路径付款 */
+function unpaidNormalItemIds(tid: string, splitOnly: boolean): number[] {
+  const t: any = state.tables.find((x: any) => x.id === tid)
+  const sb = t && t.subBills[state.activeSubBillIdx]
+  if (!sb) return []
+  return (sb.items || [])
+    .filter((i: any) => {
+      if (!i._id || i.gifted || i.paidOnline || i.isGroupPkg || i.voided) return false
+      if (splitOnly) return (state.checkout.splitSelected as any[]).includes(i.uid)
+      return true
+    })
+    .map((i: any) => i._id)
+}
+
+function shouldKeepOpenMarkPaid(tid: string): boolean {
+  if ((state as any).autoClearAfterPay) return false
+  if (P.link && state.checkout.includeLinked) return false
+  if (!P.info) return false
+  if ((P.info.minDiff || 0) > 0 || (P.info.deposit || 0) > 0 || (P.info.setDue || 0) > 0) return false
+  const t: any = state.tables.find((x: any) => x.id === tid)
+  const sb = t && t.subBills[state.activeSubBillIdx]
+  if (sb && (sb.partialPaid || 0) > 0) return false
+  return unpaidNormalItemIds(tid, false).length > 0
+}
+
 export const memberRid = ridKeeper()
 export async function memberPayNow(cardId: number, amountYuan: number, smsCode?: string) {
   if (live.busy) return
   if (checkoutLost()) return leaveLostCheckout()
   const tid = state.activeTableId as any
+  const autoClear = !!(state as any).autoClearAfterPay
+  const isSplit = !!state.checkout.splitMode
+  const keepOpenItems = isSplit ? unpaidNormalItemIds(tid, true) : (shouldKeepOpenMarkPaid(tid) ? unpaidNormalItemIds(tid, false) : [])
   live.busy = true
   try {
-    await Api.memberPay(P.orderId, cardId, fen(amountYuan), true, memberRid.get(), smsCode, true); memberRid.done()
+    if (keepOpenItems.length > 0) {
+      await Api.memberPay(P.orderId, cardId, fen(amountYuan), false, memberRid.get(), smsCode, true, keepOpenItems)
+      memberRid.done()
+      await loadPay()
+      await refreshTables()
+      const paidAllPicked = isSplit
+        ? unpaidNormalItemIds(tid, true).length === 0
+        : (P.info && P.info.normalDue <= 0)
+      closeOverlay()
+      if (paidAllPicked) {
+        state.checkout.splitMode = false
+        state.checkout.splitSelected = []
+        state.subScreen = null
+        ;(state as any).activeTableId = tid
+        state.selectedItemUid = null
+        openOverlay('TableDetailSheet', {})
+        showToast(`会员卡已扣 ${fmt(amountYuan)} · 保留在座（可续单或手动清台）`)
+      } else {
+        showToast(`会员卡已扣 ${fmt(amountYuan)} · 请继续支付余款`)
+      }
+      return
+    }
+    await Api.memberPay(P.orderId, cardId, fen(amountYuan), autoClear, memberRid.get(), smsCode, true)
+    memberRid.done()
     await afterMoney(tid, '会员卡', amountYuan)
   } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) memberRid.done(); fail(e); syncCheckoutAfterFail() } finally { live.busy = false }
 }
 
-// 0.7.1 / 0.7.4 #14 混合收款（P1-2：先将现金部分入账，再为剩余微信/支付宝弹出白底收款码，兼容真支付通道且失败明确告知现金已入账）
+// 0.7.1 / 0.7.4 / 0.8.0 #6 #14 混合收款（支持整单混合 + 按单/分账混合 + 不自动清台留桌）
 export async function payCashPlusChannel(cashYuan: number, chLabel: string, chKey: string, remYuan: number) {
   if (live.busy) return
   if (checkoutLost()) return leaveLostCheckout()
@@ -103,6 +153,31 @@ export async function payCashPlusChannel(cashYuan: number, chLabel: string, chKe
   if (P.info && P.info.setDue > 0) return showToast('请先核销团购套餐券', true)
   if (P.link && state.checkout.includeLinked && !state.checkout.splitMode) {
     return showToast('联台合并结账暂不支持混合拆笔，请直接整笔收或取消合并', true)
+  }
+  const keepOpenIds = state.checkout.splitMode
+    ? unpaidNormalItemIds(tid, true)
+    : (shouldKeepOpenMarkPaid(tid) ? unpaidNormalItemIds(tid, false) : [])
+  // 0.8.0 #6 & #14 按单/分账混合支付，或关闭自动清台时的整单混合支付：单事务记现金+扫码待付，扫码确认后标已付留桌
+  if (keepOpenIds.length > 0) {
+    live.busy = true
+    try {
+      const otherMethod = METHOD[chKey]
+      const r = await Api.payItemsMixed(P.orderId, keepOpenIds, fen(cashYuan), otherMethod, splitRid.get())
+      splitRid.done()
+      const scanYuan = yuan(r.scanAmount)
+      ;(tmp as any).pendingMixedScan = { paymentId: r.scanPaymentId, method: otherMethod, tid, cashYuan, scanYuan, chLabel }
+      ;(tmp as any).qrChannel = chKey === 'ali' ? '支付宝' : '微信支付'
+      ;(tmp as any).qrKey = chKey === 'ali' ? 'ali' : 'wx'
+      await loadPay()
+      await refreshTables()
+      openOverlay('WhiteQrPaymentModal', { due: scanYuan, tableId: tid })
+      showToast(`现金 ${fmt(cashYuan)} 已入账，请客人扫码付余款 ${fmt(scanYuan)}`)
+    } catch (e: any) {
+      if (e && e.code === Api.REQUEST_ID_REUSED) splitRid.done()
+      fail(e)
+      syncCheckoutAfterFail()
+    } finally { live.busy = false }
+    return
   }
   live.busy = true
   let cashDone = false
@@ -120,6 +195,7 @@ export async function payCashPlusChannel(cashYuan: number, chLabel: string, chKe
     if (remYuan > 0) {
       const actualRem = P.info ? Math.max(0, yuan(P.info.normalDue)) : remYuan
       if (actualRem > 0) {
+        ;(tmp as any).pendingMixedScan = null
         ;(tmp as any).qrChannel = chKey === 'ali' ? '支付宝' : '微信支付'
         ;(tmp as any).qrKey = chKey === 'ali' ? 'ali' : 'wx'
         openOverlay('WhiteQrPaymentModal', { due: actualRem, tableId: tid })
@@ -137,6 +213,84 @@ export async function payCashPlusChannel(cashYuan: number, chLabel: string, chKe
     }
     syncCheckoutAfterFail()
   } finally { live.busy = false }
+}
+
+// 0.8.0 #6 确认按单组合支付的扫码余款到账
+export async function confirmPendingMixedScan() {
+  const pm = (tmp as any).pendingMixedScan
+  if (!pm || live.busy) return
+  live.busy = true
+  try {
+    await Api.fakeConfirm(pm.paymentId, pm.method)
+    ;(tmp as any).pendingMixedScan = null
+    state.checkout.splitMode = false
+    state.checkout.splitSelected = []
+    await loadPay()
+    await refreshTables()
+    closeOverlay()
+    state.subScreen = null
+    if (P.info && P.info.status === 1) {
+      state.tab = 'tables'
+      showToast(`${pm.tid} 结清成功 · 现金 ${fmt(pm.cashYuan)} + ${pm.chLabel} ${fmt(pm.scanYuan)}`)
+    } else {
+      ;(state as any).activeTableId = pm.tid
+      state.selectedItemUid = null
+      openOverlay('TableDetailSheet', {})
+      showToast(`按单组合收款成功 · 现金 ${fmt(pm.cashYuan)} + ${pm.chLabel} ${fmt(pm.scanYuan)}`)
+    }
+  } catch (e: any) {
+    fail(e)
+    syncCheckoutAfterFail()
+  } finally { live.busy = false }
+}
+
+// 0.8.0 P0-1 关闭组合扫码弹窗时取消待付扫码单，彻底避免永久锁死订单
+export async function cancelPendingMixedScan() {
+  const pm = (tmp as any).pendingMixedScan
+  ;(tmp as any).pendingMixedScan = null
+  closeOverlay()
+  if (!pm || !pm.paymentId) return
+  live.busy = true
+  try {
+    await Api.cancelPending(pm.paymentId)
+    await loadPay()
+    await refreshTables()
+    showToast(`已取消待付扫码 · 现金 ${fmt(pm.cashYuan)} 已入账，可继续收余款`)
+  } catch (e: any) {
+    fail(e)
+    syncCheckoutAfterFail()
+  } finally { live.busy = false }
+}
+
+// 0.8.0 P0-1 结账页兜底：取消任意挂起的 STATUS_PENDING 扫码单
+export async function cancelPendingScanById(paymentId: number) {
+  if (!paymentId || live.busy) return
+  live.busy = true
+  try {
+    await Api.cancelPending(paymentId)
+    if ((tmp as any).pendingMixedScan && (tmp as any).pendingMixedScan.paymentId === paymentId) {
+      ;(tmp as any).pendingMixedScan = null
+    }
+    await loadPay()
+    await refreshTables()
+    showToast('已取消挂起的待付扫码单，可继续结账')
+  } catch (e: any) {
+    fail(e)
+    syncCheckoutAfterFail()
+  } finally { live.busy = false }
+}
+
+// 0.8.0 P0-1 结账页兜底：重新打开挂起的 STATUS_PENDING 扫码弹窗继续确认
+export function reopenPendingScan(p: any) {
+  if (!p || !p.id) return
+  const tid = state.activeTableId as any
+  const scanYuan = yuan(p.amount)
+  const isAli = p.method === 2
+  const chLabel = isAli ? '支付宝' : '微信支付'
+  ;(tmp as any).pendingMixedScan = { paymentId: p.id, method: p.method || 1, tid, cashYuan: 0, scanYuan, chLabel }
+  ;(tmp as any).qrChannel = chLabel
+  ;(tmp as any).qrKey = isAli ? 'ali' : 'wx'
+  openOverlay('WhiteQrPaymentModal', { due: scanYuan, tableId: tid })
 }
 
 export const splitRid = ridKeeper()
@@ -174,9 +328,36 @@ export async function payNormal(label: string, ch: string, due: number) {
   if (checkoutLost()) return leaveLostCheckout()
   if (state.checkout.splitMode) return paySplit(label, ch)
   const tid = state.activeTableId as any
+  if (P.info && P.info.setDue > 0) return showToast('请先核销团购套餐券', true)
+  // 0.8.0 #14 门店关闭「付款后自动清台」时，纯单点全额付款走 payItems 标已付留桌（变消费红卡，不自动清台，可继续加单）
+  if (due > 0 && shouldKeepOpenMarkPaid(tid)) {
+    const ids = unpaidNormalItemIds(tid, false)
+    if (ids.length) {
+      live.busy = true
+      try {
+        const method = METHOD[ch]
+        const id = await Api.payItems(P.orderId, method, ids, splitRid.get())
+        splitRid.done()
+        if (method !== METHOD.cash) await Api.fakeConfirm(id, method)
+        await loadPay()
+        await refreshTables()
+        closeOverlay()
+        state.subScreen = null
+        ;(state as any).activeTableId = tid
+        state.selectedItemUid = null
+        openOverlay('TableDetailSheet', {})
+        showToast(`${tid} 已收款 ${label} ${fmt(due)} · 保留在座（可续单或手动清台）`)
+      } catch (e: any) {
+        if (e && e.code === Api.REQUEST_ID_REUSED) splitRid.done()
+        fail(e)
+        syncCheckoutAfterFail()
+      } finally { live.busy = false }
+      return
+    }
+  }
+  const autoClear = !!(state as any).autoClearAfterPay
   // 0.6.9 现在收的是不是联着那一桌的那一笔：它用的是 linkRid，这一桌的用 payRid，报"操作编号重复"时要换对那一个
   let onLink = false
-  if (P.info && P.info.setDue > 0) return showToast('请先核销团购套餐券', true)
   live.busy = true
   try {
     if (P.link && state.checkout.includeLinked) {
@@ -184,15 +365,15 @@ export async function payNormal(label: string, ch: string, due: number) {
       const other = Math.max(0, yuan(P.link.normalDue)), mine = Math.max(0, yuan(P.info.normalDue))
       if (P.link.setDue > 0) { live.busy = false; return showToast('联着的那一桌有团购套餐没核销，先到那一桌处理', true) }
       let back = 0
-      if (overDeposit(P.link) > 0) back += yuan(await Api.settleDeposit(P.linkId, true))
+      if (overDeposit(P.link) > 0) back += yuan(await Api.settleDeposit(P.linkId, autoClear))
       else if (other > 0) { onLink = true; await collectFor(P.linkId, ch, other); onLink = false }
-      else if (P.link.remaining === 0) await Api.settle(P.linkId, true).catch(() => {})
-      if (overDeposit(P.info) > 0) back += yuan(await Api.settleDeposit(P.orderId, true))
+      else if (P.link.remaining === 0) await Api.settle(P.linkId, autoClear).catch(() => {})
+      if (overDeposit(P.info) > 0) back += yuan(await Api.settleDeposit(P.orderId, autoClear))
       else if (mine > 0) await collect(ch, mine)
       if (back > 0) showToast(`定金多出的 ${fmt(back)} 退还客人`)
     } else if (P.info.deposit > 0 && P.info.remaining < 0) {
       // 定金比消费多：结清，多的那一截退回去
-      const back = yuan(await Api.settleDeposit(P.orderId, true))
+      const back = yuan(await Api.settleDeposit(P.orderId, autoClear))
       await loadPay(); await refreshTables()
       closeOverlay(); state.subScreen = null; state.tab = 'tables'
       live.busy = false
@@ -204,6 +385,19 @@ export async function payNormal(label: string, ch: string, due: number) {
     fail(e)
     syncCheckoutAfterFail()
   } finally { live.busy = false }
+}
+
+// 0.8.0 #14 店主切换「付款后自动清台」开关
+export async function toggleAutoClearAfterPay() {
+  if (live.busy) return
+  const next = !(state as any).autoClearAfterPay
+  live.busy = true
+  try {
+    await Api.saveAutoClearSetting(next)
+    ;(state as any).autoClearAfterPay = next
+    ;(me as any).autoClearAfterPay = next
+    showToast(next ? '已开启：整桌付清后自动清台' : '已关闭：付清后不默认清台（保留在座）')
+  } catch (e) { fail(e) } finally { live.busy = false }
 }
 // 分开收：先收一部分，落在后端这张单上
 export async function recordPartialTender(label: string, ch: string, maxDue: number) {

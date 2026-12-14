@@ -100,14 +100,16 @@ public class BarShopController {
         vo.setModules(moduleService.getEnabledList());
         vo.setModulesOff(moduleService.getDisabledList());
         vo.setBizDate(bizDayService.today().toString());
+        vo.setAutoClearAfterPay(shopSettingService.autoClearAfterPay());
         return success(vo);
     }
 
     @GetMapping("/setting")
-    @Operation(summary = "门店设置：固定备用金。登录了就能看")
+    @Operation(summary = "门店设置：固定备用金、付款后是否默认自动清台。登录了就能看")
     public CommonResult<SettingVO> setting() {
         SettingVO vo = new SettingVO();
         vo.setFloatAmount(shopSettingService.fixedFloat());
+        vo.setAutoClearAfterPay(shopSettingService.autoClearAfterPay());
         return success(vo);
     }
 
@@ -116,6 +118,17 @@ public class BarShopController {
     @PreAuthorize(BarRoles.OWNER)
     public CommonResult<Boolean> settingSave(@Valid @RequestBody SettingVO reqVO) {
         shopSettingService.saveFloat(reqVO.getFloatAmount());
+        if (reqVO.getAutoClearAfterPay() != null) {
+            shopSettingService.saveAutoClear(Boolean.TRUE.equals(reqVO.getAutoClearAfterPay()));
+        }
+        return success(true);
+    }
+
+    @PostMapping("/auto-clear-save")
+    @Operation(summary = "0.8.0 #14 保存「付款后是否默认自动清台」开关。只有店主")
+    @PreAuthorize(BarRoles.OWNER)
+    public CommonResult<Boolean> autoClearSave(@Valid @RequestBody AutoClearVO reqVO) {
+        shopSettingService.saveAutoClear(Boolean.TRUE.equals(reqVO.getAutoClearAfterPay()));
         return success(true);
     }
 
@@ -147,6 +160,8 @@ public class BarShopController {
         private java.util.List<String> modulesOff;
         /** 今天的营业日，形如 2026-11-29：有进行中的班就是这一班的营业日，没有就是现在往前推 6 小时的日期 */
         private String bizDate;
+        /** 0.8.0 #14 付款后是否默认自动清台（false=不默认清台留桌，true=付款后自动清台） */
+        private Boolean autoClearAfterPay;
     }
 
     /** 门店设置。金额单位是分 */
@@ -157,6 +172,14 @@ public class BarShopController {
         @Min(value = 0, message = "固定备用金不能是负数")
         @Max(value = BarShopSettingService.FLOAT_MAX, message = "固定备用金最多 10 万元")
         private Integer floatAmount;
+        /** 0.8.0 #14 付款后是否默认自动清台（可选） */
+        private Boolean autoClearAfterPay;
+    }
+
+    @Data
+    public static class AutoClearVO {
+        @NotNull(message = "请选开还是关")
+        private Boolean autoClearAfterPay;
     }
 
 }

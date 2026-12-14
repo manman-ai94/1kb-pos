@@ -151,6 +151,16 @@ public class BarWineController {
                 r.getLocker(), r.getDays(), r.getPhotoId(), r.getRequestId())));
     }
 
+    @PostMapping("/store-batch")
+    @Operation(summary = "0.8.0 #11 批量存酒：单事务从酒水单多选商品入柜（默认整支）")
+    public CommonResult<List<Long>> storeBatch(@Valid @RequestBody StoreBatchVO r) {
+        moduleService.require(BarModules.WINE);
+        List<BarWineService.StoreBatchItem> list = r.getItems().stream()
+                .map(x -> new BarWineService.StoreBatchItem(x.getProductId(), x.getProductName(), x.getCount(), x.getSpecText(), Boolean.TRUE.equals(x.getFromOrder())))
+                .toList();
+        return success(wineService.storeBatch(list, r.getOrderId(), r.getCustomerName(), r.getCustomerPhone(), r.getLocker(), r.getDays(), r.getRequestId()));
+    }
+
     @GetMapping("/order-items")
     @Operation(summary = "在单上存酒之前：这张单上能存的酒（按酒款 + 规格分开）、每样还能存几瓶、能沿用的客人（还存着的那几瓶里最近的，只有尾号）")
     public CommonResult<OrderItemsVO> orderItems(@RequestParam("orderId") Long orderId) {
@@ -601,6 +611,42 @@ public class BarWineController {
         public boolean isPhoneGiven() {
             return copyCustomerFrom != null || (customerPhone != null && !customerPhone.isBlank());
         }
+    }
+
+    @Data
+    public static class StoreBatchVO {
+        /** 可选：从桌台勾选存酒时传入本桌订单 ID，防超存并记录来源桌 */
+        private Long orderId;
+        @Size(max = 20, message = "称呼最多 20 个字")
+        private String customerName;
+        @NotBlank(message = "请填 11 位手机号")
+        @Pattern(regexp = "^1\\d{10}$", message = "手机号填 11 位")
+        private String customerPhone;
+        @NotEmpty(message = "请先选择要存的酒水")
+        @Size(max = 20, message = "一次最多存 20 种酒")
+        @Valid
+        private List<StoreBatchItemVO> items;
+        @Size(max = 20, message = "酒柜格子最多 20 个字")
+        private String locker;
+        @Min(value = 1, message = "至少存 1 天") @Max(value = 730, message = "最多存两年")
+        private Integer days;
+        @Size(max = 36, message = "操作编号最多 36 位")
+        private String requestId;
+    }
+
+    @Data
+    public static class StoreBatchItemVO {
+        @NotNull(message = "请从酒水单选择要存的酒")
+        private Long productId;
+        @Size(max = 64, message = "酒名最多 64 个字")
+        private String productName;
+        @Size(max = 64, message = "规格最多 64 个字")
+        private String specText;
+        private Boolean fromOrder;
+        @NotNull(message = "请填数量")
+        @Min(value = 1, message = "至少 1 瓶")
+        @Max(value = 20, message = "单款最多 20 瓶")
+        private Integer count;
     }
 
     @Data

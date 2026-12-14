@@ -64,6 +64,11 @@ export const waiveMinSpend = (orderId: number, waived: boolean) => request<boole
 /** 6.2 按品分账：勾几样酒先付掉（method：1 微信 2 支付宝 3 现金），金额后端算。回这一笔收款的编号；扫码的是等待支付，要再 fakeConfirm */
 export const payItems = (orderId: number, method: number, itemIds: number[], requestId?: string) =>
   request<number>('POST', '/bar/pay/pay-items', { orderId, method, itemIds, requestId: requestId || undefined })
+/** 0.8.0 #6 按单/按品现金+微信/支付宝组合付款 */
+export const payItemsMixed = (orderId: number, itemIds: number[], cashAmount: number, otherMethod: number, requestId?: string) =>
+  request<{ cashPaymentId: number; scanPaymentId: number; scanAmount: number }>('POST', '/bar/pay/pay-items-mixed', {
+    orderId, itemIds, cashAmount, otherMethod, requestId: requestId || undefined,
+  })
 /** 6.2 签单账本的一条。金额单位：分 */
 export interface CreditTab {
   id: number

@@ -216,9 +216,10 @@ export function tableGrouponMeta(t) {
 // 4. groupon  = 团购 (烟熏玫粉: 纯团购台，桌上只有团购套餐无额外付费消费)
 // 5. paid     = 消费 (绯烟红: 已付消费中；含「团购台有额外已付消费」也变红，台号旁挂「团」标)
 // 6. postpay  = 后结 (冰川蓝: 存在未付尾款；团购台加点未付或呼叫收现时留在此处防漏收，台号旁挂「团」标)
-// 真数据下还有"已结清没清台"的桌（status 是 pending_clear）：母本把它归到空台，照母本
+// 0.8.0 #14 已结清未清台（pending_clear）保持消费红卡外观，绝不伪装成空台，点入可继续点单或手动清台
 export function getTableVisualState(t) {
-  if (t.status === 'empty' || t.status === 'pending_clear') return 'empty';
+  if (t.status === 'empty') return 'empty';
+  if (t.status === 'pending_clear') return 'paid';
   if (t.status === 'reserved') return 'reserved';
   const spend = tableTotalSpend(t);
   const unpaid = tableUnpaidSpend(t);

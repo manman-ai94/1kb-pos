@@ -461,8 +461,51 @@ public class BarOrderService {
                 .ne(BarOrderDO::getId, order.getId()).orderByAsc(BarOrderDO::getId));
     }
 
-    /** 新增搭台子单：在这张单的桌上再开一张单。返回子单的编号 */
+    /** P0-2：加锁查询同桌仍在座进行中（STATUS_OPEN）的其他单，确保提拔主位不误选已结账单且并发安全 */
+    private List<BarOrderDO> lockOpenSiblings(Long tableId, Long excludeOrderId) {
+        return orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+                .eq(BarOrderDO::getTableId, tableId)
+                .eq(BarOrderDO::getStatus, BarOrderDO.STATUS_OPEN)
+                .isNotNull(BarOrderDO::getOpenKey)
+                .ne(BarOrderDO::getId, excludeOrderId)
+                .orderByAsc(BarOrderDO::getId)
+                .last("FOR UPDATE"));
+    }
+
+    /** 新增搭台子单（向后兼容 6.2 签名） */
     public Long openSub(Long orderId) {
+        return openSub(orderId, null, false, null, null, null, null, null, null);
+    }
+
+    /** 0.8.0 #12 新增拼台子单（等同开台：支持重新确认营销、人数、客人称呼、手机号、低消、备注） */
+    public Long openSub(Long orderId, Integer guests, boolean updateStaff, Long staffId,
+                        String customerName, String customerTail, String reservePhone, Integer minSpend, String remark) {
+        if (updateStaff && staffId != null && !staffOptions().containsKey(staffId)) {
+            throw exception(ORDER_STAFF_INVALID);
+        }
+        String tail = customerTail == null ? null : customerTail.trim();
+        if (tail != null && tail.isEmpty()) {
+            tail = null;
+        }
+        if (tail != null && !tail.matches("\\d{4}")) {
+            throw exception(ORDER_TAIL_INVALID);
+        }
+        String rPhone = reservePhone == null ? null : reservePhone.trim();
+        if (rPhone != null && rPhone.isEmpty()) {
+            rPhone = null;
+        }
+        if (rPhone != null && !rPhone.matches("1\\d{10}")) {
+            throw exception(SMS_PHONE_INVALID);
+        }
+        final String finalTail = tail != null ? tail : (rPhone != null ? rPhone.substring(7) : null);
+        final String finalPhone = rPhone;
+        final String finalName = customerName == null || customerName.isBlank() ? null
+                : customerName.trim().substring(0, Math.min(32, customerName.trim().length()));
+        final String finalRemark = remark == null || remark.isBlank() ? null
+                : remark.trim().substring(0, Math.min(200, remark.trim().length()));
+        if (minSpend != null && (minSpend < 0 || minSpend > 10_000_000)) {
+            throw exception(MIN_SPEND_INVALID);
+        }
         return transactionTemplate.execute(tx -> {
             BarOrderDO main = lockOpenOrder(orderId);
             if (main.getOpenKey() == null) {
@@ -477,10 +520,18 @@ public class BarOrderService {
                 throw exception(SUB_TOO_MANY);
             }
             int n = Math.max(nz(main.getSubNo()), others.stream().mapToInt(o -> nz(o.getSubNo())).max().orElse(0)) + 1;
-            BarOrderDO sub = newOrder(table, 0);
+            int g = guests == null || guests < 1 ? 2 : Math.min(99, guests);
+            BarOrderDO sub = newOrder(table, g);
             sub.setSubNo(n);
             sub.setOpenKey(table.getId() + n * SUB_KEY_BASE);
-            sub.setStaffId(main.getStaffId());
+            sub.setStaffId(updateStaff ? staffId : main.getStaffId());
+            sub.setCustomerName(finalName);
+            sub.setCustomerTail(finalTail);
+            sub.setReservePhone(finalPhone);
+            if (minSpend != null && minSpend > 0) {
+                sub.setMinSpend(minSpend);
+            }
+            sub.setRemark(finalRemark);
             // 同一拨：主单第一次搭台时把自己的编号记成 sit_id，子单跟着记（低消按整桌算，见 BarMinSpendService）
             Long sit = main.getSitId() != null ? main.getSitId() : main.getId();
             if (main.getSitId() == null) {
@@ -1374,7 +1425,7 @@ public class BarOrderService {
 
     // ========== 换桌、并台 ==========
 
-    /** 换桌：把这张单挪到一张空闲的桌上。反结账中的单不能换 */
+    /** 换桌：把这张单挪到一张空闲的桌上（0.8.0 #8 支持拼台子单或主单独立转台；主单转走后剩余最早子单顶上原桌主位） */
     @Transactional(rollbackFor = Exception.class)
     public void moveOrder(Long orderId, Long tableId) {
         BarOrderDO order = lockOpenOrder(orderId);
@@ -1384,27 +1435,38 @@ public class BarOrderService {
         if (order.getTableId().equals(tableId)) {
             return;
         }
-        // 6.2 搭台：这张桌上还有别的单的，不能转台
-        if (!siblings(order).isEmpty()) {
-            throw exception(SUB_BLOCKS, "转台");
-        }
+        Long oldTableId = order.getTableId();
+        boolean wasMainSlot = oldTableId != null && oldTableId.equals(order.getOpenKey());
         // 6.2 预订锁着的桌也不能换过去
         BarTableDO table = lockFreeTable(tableId);
         rejectOccupied(table, orderMapper.selectOne(BarOrderDO::getOpenKey, tableId));
-        BarOrderDO update = new BarOrderDO();
-        update.setId(orderId);
-        update.setTableId(tableId);
-        update.setTableNo(table.getNo());
-        update.setOpenKey(tableId);
+        LambdaUpdateWrapper<BarOrderDO> uw = new LambdaUpdateWrapper<BarOrderDO>()
+                .eq(BarOrderDO::getId, orderId)
+                .set(BarOrderDO::getTableId, tableId)
+                .set(BarOrderDO::getTableNo, table.getNo())
+                .set(BarOrderDO::getOpenKey, tableId)
+                .set(BarOrderDO::getSubNo, 0)
+                .set(BarOrderDO::getSitId, null);
         // 0.6.10 防先开无低消散台再转进高消包厢逃低消：换过去的目标桌默认低消更高时自动补齐（原桌低消更高则保留原低消）
         if (nz(table.getMinSpend()) > nz(order.getMinSpend())) {
-            update.setMinSpend(table.getMinSpend());
+            uw.set(BarOrderDO::getMinSpend, table.getMinSpend());
         }
         try {
-            orderMapper.updateById(update);
+            orderMapper.update(null, uw);
         } catch (DuplicateKeyException e) {
             rejectOccupied(table, lockTableOrder(tableId));
             throw exception(TABLE_ALREADY_OPEN, table.getNo());
+        }
+        // P0-2：主单转走后，加锁查询原桌仍处于 STATUS_OPEN 的拼台子单，将最早的一张提拔占住原桌主位
+        if (wasMainSlot) {
+            List<BarOrderDO> remainOpen = lockOpenSiblings(oldTableId, orderId);
+            if (!remainOpen.isEmpty()) {
+                BarOrderDO promote = remainOpen.get(0);
+                orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                        .eq(BarOrderDO::getId, promote.getId())
+                        .set(BarOrderDO::getOpenKey, oldTableId)
+                        .set(BarOrderDO::getSubNo, 0));
+            }
         }
     }
 
@@ -1439,10 +1501,9 @@ public class BarOrderService {
         if (BarSettleService.inReopen(from) || BarSettleService.inReopen(to)) {
             throw exception(ORDER_IN_REOPEN, "并台");
         }
-        // 6.2 搭台：这张桌上还有别的单的，不能并到别的桌去
-        if (!sameTable && !siblings(from).isEmpty()) {
-            throw exception(SUB_BLOCKS, "并台");
-        }
+        // 0.8.0 #8 放开拼台子单/主单跨桌或同桌并台；记录原桌状态以便主单并走后子单顶上原桌主位
+        Long fromOldTableId = from.getTableId();
+        boolean fromWasMainSlot = fromOldTableId != null && fromOldTableId.equals(from.getOpenKey());
         // P0-3b：任一单存在待审退品时禁止并台/合并搭台，杜绝并台把待审明细挪走绕过挂审拦结账
         long pendingMerge = voidRequestMapper.selectCount(new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO>()
                 .in(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getOrderId, List.of(fromId, toId))
@@ -1462,8 +1523,9 @@ public class BarOrderService {
         }
         // 3、4. 并进打过折、用着预设优惠的单，要有那个权限
         requireMergeInto(to);
-        // 挪过去的轮次接着排号
+        // 挪过去的轮次接着排号，并记下并台来源桌号（0.8.0 #9 仅被并过来的轮次在单号左边标「并」）
         int no = nextBatchNo(toId);
+        String fromLabel = nz(from.getSubNo()) > 0 ? from.getTableNo() + "-拼" + from.getSubNo() : from.getTableNo();
         List<BarOrderBatchDO> batches = batchMapper.selectList(new LambdaQueryWrapperX<BarOrderBatchDO>()
                 .eq(BarOrderBatchDO::getOrderId, fromId).orderByAsc(BarOrderBatchDO::getBatchNo));
         for (BarOrderBatchDO batch : batches) {
@@ -1471,6 +1533,8 @@ public class BarOrderService {
             update.setId(batch.getId());
             update.setOrderId(toId);
             update.setBatchNo(no++);
+            update.setMergedFromTable(batch.getMergedFromTable() != null && !batch.getMergedFromTable().isBlank()
+                    ? batch.getMergedFromTable() : fromLabel);
             batchMapper.updateById(update);
         }
         itemMapper.update(null, new LambdaUpdateWrapper<BarOrderItemDO>()
@@ -1490,6 +1554,28 @@ public class BarOrderService {
         }
         orderMapper.updateById(update);
         closeOrder(fromId, BarOrderDO.STATUS_MERGED, toId, null);
+        // P0-2：主单被并走后，若并入的是同桌拼台子单则直接把 to 提拔占住原桌主位（杜绝孤儿空 open_key）；
+        // 若是跨桌并台，则加锁查原桌仍在座 STATUS_OPEN 的子单将最早一张提拔为主单
+        if (fromWasMainSlot) {
+            if (fromOldTableId.equals(to.getTableId())) {
+                orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                        .eq(BarOrderDO::getId, toId)
+                        .set(BarOrderDO::getOpenKey, fromOldTableId)
+                        .set(BarOrderDO::getSubNo, 0));
+                to.setOpenKey(fromOldTableId);
+                to.setSubNo(0);
+            } else {
+                List<BarOrderDO> remainOpen = lockOpenSiblings(fromOldTableId, fromId).stream()
+                        .filter(s -> !s.getId().equals(toId)).toList();
+                if (!remainOpen.isEmpty()) {
+                    BarOrderDO promote = remainOpen.get(0);
+                    orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                            .eq(BarOrderDO::getId, promote.getId())
+                            .set(BarOrderDO::getOpenKey, fromOldTableId)
+                            .set(BarOrderDO::getSubNo, 0));
+                }
+            }
+        }
         // 并进来之后合计变了：内存里的 to 先同步好（合计、套餐部分），再让预设优惠跟着重算
         to.setTotalAmount(update.getTotalAmount());
         to.setGrouponAmount(update.getGrouponAmount());

@@ -484,6 +484,116 @@ public class BarPayService {
     }
 
     /**
+     * 0.8.0 #7 自定义抹零金额（单位：分）。
+     * 0 表示取消抹零与手动减免；小于 10 元（< 1000 分）视作正常抹零，不卡折扣底线；
+     * 大于等于 10 元走岗位折扣底线校验。允许在已有部分收款/按单已付场景下抹零，但抹后待付不可小于 0。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void setWipeAmount(Long orderId, Integer amountFen) {
+        BarOrderDO order = lockOpenOrder(orderId);
+        if (hasPending(order.getId())) {
+            throw exception(PAY_DISCOUNT_LOCKED);
+        }
+        int amt = amountFen == null ? 0 : amountFen;
+        if (amt < 0) {
+            throw exception(PAY_DISCOUNT_INVALID, "抹零金额不能为负数");
+        }
+        int setPart = nz(order.getGrouponAmount());
+        int normal = nz(order.getTotalAmount()) - setPart;
+        if (amt > 0 && setPart > 0 && normal <= 0) {
+            throw exception(GROUPON_NO_DISCOUNT);
+        }
+        int rate = rateOf(order);
+        int afterRate = BarGrouponMath.afterRate(normal, rate);
+        if (amt > afterRate) {
+            throw exception(PAY_DISCOUNT_INVALID, "抹零金额不能大于应收金额");
+        }
+        BarPermService.Perms me = permService.current();
+        Long meId = SecurityFrameworkUtils.getLoginUserId();
+        int oldReduce = nz(order.getReduceAmount());
+        boolean oldWipe = Boolean.TRUE.equals(order.getWipeZero());
+        // P0-5：只要单上已有他人给过的减免且本次要改动或取消，必须先校验「撤/改他人优惠」权限
+        if (oldReduce > 0 && amt != oldReduce) {
+            requireMine(order.getReduceBy(), me, meId);
+        }
+        if (amt == 0) {
+            boolean noneManual = rate == 100;
+            LambdaUpdateWrapper<BarOrderDO> clearUw = new LambdaUpdateWrapper<BarOrderDO>()
+                    .eq(BarOrderDO::getId, orderId)
+                    .set(BarOrderDO::getWipeZero, false)
+                    .set(BarOrderDO::getWipeBy, null)
+                    .set(BarOrderDO::getReduceAmount, 0)
+                    .set(BarOrderDO::getReduceBy, null);
+            if (noneManual) {
+                clearUw.set(BarOrderDO::getManualFloor, null);
+            }
+            orderMapper.update(null, clearUw);
+            order.setWipeZero(false);
+            order.setWipeBy(null);
+            order.setReduceAmount(0);
+            order.setReduceBy(null);
+            if (noneManual) {
+                order.setManualFloor(null);
+            }
+            if (oldWipe) {
+                discountLogService.log(orderId, BarOrderDiscountLogDO.ACTION_WIPE, BarDiscountLogService.wipeText(true), BarDiscountLogService.wipeText(false), meId);
+            }
+            if (oldReduce > 0) {
+                discountLogService.log(orderId, BarOrderDiscountLogDO.ACTION_REDUCE, BarDiscountLogService.reduceText(oldReduce), BarDiscountLogService.reduceText(0), meId);
+            }
+            afterTotalChanged(order);
+            return;
+        }
+        // P0-5：禁止预设优惠与手动抹零/减免双折叠加；若有预设优惠则先验权并替换清掉
+        boolean hadPromo = order.getPromoId() != null;
+        if (hadPromo) {
+            requirePromoHolder(order);
+        }
+        // >= 10 元按折扣底线校验；< 10 元视为常规抹零，允许有收款权限人员直接操作
+        if (amt >= 1000) {
+            long newAfter = Math.max(0L, (long) afterRate - amt);
+            permService.requireDiscount(normal, rate, amt, newAfter);
+        }
+        // 校验抹零后不会导致待付为负（超收），同时考虑低消补差与团购实付口径
+        int newNormalPayable = normalPayable(normal, rate, amt, 0, false);
+        int minDiff = quote(order).getMinDiff();
+        if (newNormalPayable + minDiff < normalPaid(order)) {
+            throw exception(PAY_DISCOUNT_INVALID, "抹零金额不能大于当前待付金额");
+        }
+        String promoBefore = hadPromo ? BarDiscountLogService.promoText(order.getPromoName()) : null;
+        if (hadPromo) {
+            clearPromoFields(order);
+        }
+        // 大额抹零（>= 10 元）同步维护 manualFloor，保证后续退品自动触发 autoLower
+        Integer manualFloor = order.getManualFloor();
+        if (amt >= 1000) {
+            boolean deeper = amt >= oldReduce;
+            manualFloor = deeper ? Integer.valueOf(me.getDiscountFloor())
+                    : (manualFloor == null ? null : Integer.valueOf(Math.min(manualFloor, me.getDiscountFloor())));
+        }
+        LambdaUpdateWrapper<BarOrderDO> uw = new LambdaUpdateWrapper<BarOrderDO>()
+                .eq(BarOrderDO::getId, orderId)
+                .set(BarOrderDO::getWipeZero, false)
+                .set(BarOrderDO::getWipeBy, null)
+                .set(BarOrderDO::getReduceAmount, amt)
+                .set(BarOrderDO::getReduceBy, meId)
+                .set(BarOrderDO::getManualFloor, manualFloor);
+        orderMapper.update(null, uw);
+        order.setWipeZero(false);
+        order.setWipeBy(null);
+        order.setReduceAmount(amt);
+        order.setReduceBy(meId);
+        order.setManualFloor(manualFloor);
+        if (hadPromo) {
+            discountLogService.log(orderId, BarOrderDiscountLogDO.ACTION_REPLACE, promoBefore, "抹零 ¥" + yuan(amt), meId);
+        } else {
+            discountLogService.log(orderId, BarOrderDiscountLogDO.ACTION_REDUCE,
+                    BarDiscountLogService.reduceText(oldReduce), "抹零 ¥" + yuan(amt), meId);
+        }
+        afterTotalChanged(order);
+    }
+
+    /**
      * 单上的优惠还能不能动：正在等客人扫码的不能；单点部分收过钱的不能，反结账中的单例外；只收了套餐券的照样能动。
      * 调用前这张单已经锁住
      */
@@ -700,6 +810,84 @@ public class BarPayService {
             throw exception(PAY_METHOD_INVALID);
         }
         return pay(orderId, BarPaymentDO.METHOD_MEMBER, amount, null, clearTable, requestId, cardId, verifyBeforeNewPay);
+    }
+
+    /**
+     * 0.8.0 #13 按单/按品会员卡扣款（支持全额扣清该单标「会员卡已付」，也支持自定义填写部分金额扣卡留余款继续付）：
+     * 全程 KEEP_OPEN=true，不默认清台。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Long payMemberItems(Long orderId, Long cardId, Integer amount, List<Long> itemIds, String requestId, Runnable verifyBeforeNewPay) {
+        if (cardId == null) {
+            throw exception(PAY_METHOD_INVALID);
+        }
+        BarOrderDO order = lockOrder(orderId);
+        if (itemIds == null || itemIds.isEmpty()) {
+            throw exception(SPLIT_ITEMS_EMPTY);
+        }
+        List<Long> ids = itemIds.stream().filter(Objects::nonNull).distinct().sorted().toList();
+        if (ids.isEmpty()) {
+            throw exception(SPLIT_ITEMS_EMPTY);
+        }
+        String mark = ids.stream().map(String::valueOf).collect(Collectors.joining(","));
+        if (requestId != null) {
+            BarPaymentDO done = paymentMapper.selectOne(BarPaymentDO::getRequestId, requestId);
+            if (done != null) {
+                if (done.getOrderId().equals(orderId)
+                        && Objects.equals(done.getMethod(), BarPaymentDO.METHOD_MEMBER)
+                        && Objects.equals(done.getMemberCardId(), cardId)
+                        && mark.equals(done.getMarkItems())
+                        && (amount == null || Objects.equals(done.getAmount(), amount))) {
+                    return done.getId();
+                }
+                throw exception(REQUEST_ID_REUSED);
+            }
+        }
+        requireOpen(order);
+        long pendingPicked = voidRequestMapper.selectCount(new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO>()
+                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getOrderId, orderId)
+                .in(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getItemId, ids)
+                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getStatus, cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO.STATUS_PENDING));
+        if (pendingPicked > 0) {
+            throw exception(VOID_APPROVAL_BLOCKS_PAY);
+        }
+        int sum = 0;
+        for (Long id : ids) {
+            BarOrderItemDO item = itemMapper.selectById(id);
+            int charge = item == null ? 0 : nz(item.getQuantity()) - nz(item.getVoidQuantity()) - nz(item.getGiftQuantity());
+            if (item == null || !orderId.equals(item.getOrderId()) || BarOrderItemDO.kindOf(item.getKind()) != BarOrderItemDO.KIND_NORMAL
+                    || Boolean.TRUE.equals(item.getPaidMark()) || charge <= 0) {
+                throw exception(SPLIT_ITEMS_INVALID);
+            }
+            sum += nz(item.getUnitPrice()) * charge - nz(item.getPromoOff());
+        }
+        Quote q = quote(order);
+        int batchRemain = Math.max(0, sum - batchAlreadyPaid(orderId, mark));
+        int dueCap = Math.min(batchRemain, q.getNormalDue());
+        if (dueCap <= 0) {
+            throw exception(SPLIT_NOTHING_DUE);
+        }
+        int payAmt = amount == null ? dueCap : amount;
+        if (payAmt <= 0 || payAmt > dueCap) {
+            throw exception(PAY_DISCOUNT_INVALID, "扣卡金额须大于 0 且不超过本笔待付");
+        }
+        Long paymentId;
+        KEEP_OPEN.set(true);
+        try {
+            paymentId = pay(orderId, BarPaymentDO.METHOD_MEMBER, payAmt, null, false, requestId, cardId, verifyBeforeNewPay);
+        } finally {
+            KEEP_OPEN.remove();
+        }
+        // 无论全额或部分扣卡均记录 markItems，确保 paidMethodsByItem 准确保留「会员卡」渠道且后续余款不重收；
+        // 仅当本批全额付清（payAmt == dueCap）时才把商品标 paidMark = true
+        BarPaymentDO upd = new BarPaymentDO();
+        upd.setId(paymentId);
+        upd.setMarkItems(mark);
+        paymentMapper.updateById(upd);
+        if (payAmt == dueCap) {
+            markPaidItems(mark);
+        }
+        return paymentId;
     }
 
     private BarMemberHook memberHook() {
@@ -1539,14 +1727,18 @@ public class BarPayService {
      * 调用前这张单必须已经锁住，order 里的合计、套餐部分、折扣、减免、预设优惠、抹零是改完之后的（预设优惠由 totalNotifier 先重算好）。
      */
     public void afterTotalChanged(BarOrderDO order) {
-        afterTotalChanged(order, false);
+        afterTotalChanged(order, false, false);
+    }
+
+    public void afterTotalChanged(BarOrderDO order, boolean preview) {
+        afterTotalChanged(order, preview, false);
     }
 
     /**
-     * 同 {@link #afterTotalChanged(BarOrderDO)}。preview 是"退单赠送的预览"（BarAdjustService.preview，最后整个回滚）：
-     * 正好收齐时不结清（结清要按住班次，没班会开出一班来，预览不开班），别的照做（收多了照样报错，预览把它当原因回出去）
+     * 同 {@link #afterTotalChanged(BarOrderDO)}。
+     * allowOverpaid=true（0.8.0 #5 退品审核通过）：允许退品后出现待退金额（normalDue < 0），由收银员后续在「去退款」面板手工按原渠道退回，不在此处抛异常也不自动结清。
      */
-    public void afterTotalChanged(BarOrderDO order, boolean preview) {
+    public void afterTotalChanged(BarOrderDO order, boolean preview, boolean allowOverpaid) {
         autoLower(order);
         voucherFit.fit(order);
         if (BarSettleService.inReopen(order)) {
@@ -1554,9 +1746,12 @@ public class BarPayService {
         }
         Quote q = quote(order);
         if (q.getNormalDue() < 0) {
+            if (allowOverpaid) {
+                return;
+            }
             throw overpaidAfterChange(order, q);
         }
-        if (q.getRemaining() == 0 && q.getPaid() > 0 && !preview) {
+        if (q.getRemaining() == 0 && q.getPaid() > 0 && !preview && !allowOverpaid) {
             close(order, false);
         }
     }
@@ -2338,7 +2533,8 @@ public class BarPayService {
             sum += nz(item.getUnitPrice()) * charge - nz(item.getPromoOff());
         }
         Quote q = quote(order);
-        int amount = Math.min(sum, q.getNormalDue());
+        int batchRemain = Math.max(0, sum - batchAlreadyPaid(orderId, mark));
+        int amount = Math.min(batchRemain, q.getNormalDue());
         if (amount <= 0) {
             throw exception(SPLIT_NOTHING_DUE);
         }
@@ -2357,6 +2553,152 @@ public class BarPayService {
             markPaidItems(mark);
         }
         return paymentId;
+    }
+
+    /** 0.8.0 #6 按单/按品组合结账结果（现金即刻入账 + 扫码待付） */
+    public record MixedPayItemsResult(Long cashPaymentId, Long scanPaymentId, Integer scanAmount) {}
+
+    /**
+     * 0.8.0 #6 按单/按品现金 + 微信/支付宝组合付款：
+     * 单事务锁定订单，校验勾选商品应付总额，先记现金实收，再记微信/支付宝待付，两笔均带 markItems；
+     * 扫码到账确认后自动把这批商品标为已付，渠道展示为「现金+微信已付 / 现金+支付宝已付」。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public MixedPayItemsResult payItemsMixed(Long orderId, List<Long> itemIds, Integer cashAmount, Integer otherMethod, String requestId) {
+        BarOrderDO order = lockOrder(orderId);
+        if (itemIds == null || itemIds.isEmpty()) {
+            throw exception(SPLIT_ITEMS_EMPTY);
+        }
+        if (otherMethod == null || !isScan(otherMethod)) {
+            throw exception(PAY_METHOD_INVALID);
+        }
+        List<Long> ids = itemIds.stream().distinct().sorted().toList();
+        String mark = ids.stream().map(String::valueOf).collect(Collectors.joining(","));
+        String baseRid = requestId == null || requestId.isBlank() ? null
+                : requestId.trim().substring(0, Math.min(34, requestId.trim().length()));
+        String cRid = baseRid == null ? null : baseRid + ":c";
+        String oRid = baseRid == null ? null : baseRid + ":o";
+        if (cRid != null) {
+            BarPaymentDO doneC = paymentMapper.selectOne(BarPaymentDO::getRequestId, cRid);
+            BarPaymentDO doneO = paymentMapper.selectOne(BarPaymentDO::getRequestId, oRid);
+            if (doneC != null && doneO != null) {
+                if (doneC.getOrderId().equals(orderId) && mark.equals(doneC.getMarkItems())) {
+                    return new MixedPayItemsResult(doneC.getId(), doneO.getId(), doneO.getAmount());
+                }
+                throw exception(REQUEST_ID_REUSED);
+            }
+        }
+        requireOpen(order);
+        long pendingPicked = voidRequestMapper.selectCount(new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO>()
+                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getOrderId, orderId)
+                .in(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getItemId, ids)
+                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getStatus, cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO.STATUS_PENDING));
+        if (pendingPicked > 0) {
+            throw exception(VOID_APPROVAL_BLOCKS_PAY);
+        }
+        int sum = 0;
+        for (Long id : ids) {
+            BarOrderItemDO item = itemMapper.selectById(id);
+            int charge = item == null ? 0 : nz(item.getQuantity()) - nz(item.getVoidQuantity()) - nz(item.getGiftQuantity());
+            if (item == null || !orderId.equals(item.getOrderId()) || BarOrderItemDO.kindOf(item.getKind()) != BarOrderItemDO.KIND_NORMAL
+                    || Boolean.TRUE.equals(item.getPaidMark()) || charge <= 0) {
+                throw exception(SPLIT_ITEMS_INVALID);
+            }
+            sum += nz(item.getUnitPrice()) * charge - nz(item.getPromoOff());
+        }
+        Quote q = quote(order);
+        int batchRemain = Math.max(0, sum - batchAlreadyPaid(orderId, mark));
+        int amount = Math.min(batchRemain, q.getNormalDue());
+        if (amount <= 0) {
+            throw exception(SPLIT_NOTHING_DUE);
+        }
+        int cash = cashAmount == null ? 0 : cashAmount;
+        if (cash <= 0 || cash >= amount) {
+            throw exception(PAY_DISCOUNT_INVALID, "现金金额须大于 0 且小于本笔应付");
+        }
+        int scanAmt = amount - cash;
+        Long cashPayId;
+        Long scanPayId;
+        KEEP_OPEN.set(true);
+        try {
+            cashPayId = pay(orderId, BarPaymentDO.METHOD_CASH, cash, null, false, cRid);
+            BarPaymentDO updC = new BarPaymentDO();
+            updC.setId(cashPayId);
+            updC.setMarkItems(mark);
+            paymentMapper.updateById(updC);
+            scanPayId = pay(orderId, otherMethod, scanAmt, null, false, oRid);
+            BarPaymentDO updO = new BarPaymentDO();
+            updO.setId(scanPayId);
+            updO.setMarkItems(mark);
+            paymentMapper.updateById(updO);
+        } finally {
+            KEEP_OPEN.remove();
+        }
+        return new MixedPayItemsResult(cashPayId, scanPayId, scanAmt);
+    }
+
+    /** 0.8.0 #6/#13 计算本批商品（markItems == mark）此前已经实收（含部分扣卡或中断组合支付前已收现金）的净额 */
+    private int batchAlreadyPaid(Long orderId, String mark) {
+        if (mark == null || mark.isBlank()) {
+            return 0;
+        }
+        List<BarPaymentDO> pays = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                .eq(BarPaymentDO::getOrderId, orderId)
+                .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
+                .eq(BarPaymentDO::getMarkItems, mark));
+        int paid = 0;
+        for (BarPaymentDO p : pays) {
+            paid += Math.max(0, nz(p.getAmount()) - nz(p.getRefundedAmount()));
+        }
+        return paid;
+    }
+
+    /**
+     * 0.8.0 #3 按商品明细返回实际收款方式标识（cash / wx / ali / card / cash+wx / cash+ali / mix）
+     */
+    public Map<Long, String> paidMethodsByItem(Collection<Long> orderIds) {
+        if (orderIds == null || orderIds.isEmpty()) {
+            return Map.of();
+        }
+        List<BarPaymentDO> pays = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                .in(BarPaymentDO::getOrderId, orderIds)
+                .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
+                .isNotNull(BarPaymentDO::getMarkItems)
+                .orderByAsc(BarPaymentDO::getId));
+        Map<Long, LinkedHashSet<Integer>> byItem = new HashMap<>();
+        for (BarPaymentDO p : pays) {
+            if (p.getMarkItems() == null || p.getMarkItems().isBlank() || p.getMethod() == null) {
+                continue;
+            }
+            for (String s : p.getMarkItems().split(",")) {
+                if (s == null || s.isBlank()) {
+                    continue;
+                }
+                try {
+                    long iid = Long.parseLong(s.trim());
+                    byItem.computeIfAbsent(iid, k -> new LinkedHashSet<>()).add(p.getMethod());
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        Map<Long, String> res = new HashMap<>();
+        for (Map.Entry<Long, LinkedHashSet<Integer>> e : byItem.entrySet()) {
+            Set<Integer> ms = e.getValue();
+            if (ms.size() == 1) {
+                int m = ms.iterator().next();
+                res.put(e.getKey(), m == BarPaymentDO.METHOD_CASH ? "cash"
+                        : m == BarPaymentDO.METHOD_ALIPAY ? "ali"
+                        : m == BarPaymentDO.METHOD_MEMBER ? "card"
+                        : "wx");
+            } else if (ms.size() == 2 && ms.contains(BarPaymentDO.METHOD_CASH) && ms.contains(BarPaymentDO.METHOD_WECHAT)) {
+                res.put(e.getKey(), "cash+wx");
+            } else if (ms.size() == 2 && ms.contains(BarPaymentDO.METHOD_CASH) && ms.contains(BarPaymentDO.METHOD_ALIPAY)) {
+                res.put(e.getKey(), "cash+ali");
+            } else if (ms.size() > 1) {
+                res.put(e.getKey(), "mix");
+            }
+        }
+        return res;
     }
 
     private void markPaidItems(String mark) {
