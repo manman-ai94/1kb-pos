@@ -475,4 +475,22 @@ public interface ErrorCodeConstants {
     ErrorCode PAY_CHANNEL_CLOSE_UNKNOWN = new ErrorCode(1_100_047_020, "支付通道没回话，这一笔先不取消，稍后再试");
     ErrorCode PAY_CHANNEL_CANCEL_PAID_STUCK = new ErrorCode(1_100_047_021, "客人已经付了，但这一笔入不了账，已记成待人工处理");
 
+    // ========== 0.7.1 短信验证码（会员扣卡/取酒通用，体验期返回测试码，预留短信通道） 1_100_048_xxx ==========
+    ErrorCode SMS_PHONE_INVALID = new ErrorCode(1_100_048_001, "请输入正确的 11 位手机号");
+    ErrorCode SMS_CODE_INVALID = new ErrorCode(1_100_048_002, "验证码不正确或已过期，请重新获取");
+    ErrorCode SMS_RATE_LIMITED = new ErrorCode(1_100_048_003, "验证码发送太频繁，请稍后再试");
+
+    // ========== 0.7.2 退品审批 / 扫码核销 / 复台 1_100_049_xxx ==========
+    ErrorCode VOID_APPROVAL_BLOCKS_PAY = new ErrorCode(1_100_049_001, "本桌有待审批退品（审），请先审核通过或驳回后再结账");
+    ErrorCode VOID_REQ_NOT_EXISTS = new ErrorCode(1_100_049_002, "该退品审批单不存在或已处理");
+    ErrorCode VOID_REQ_ALREADY_PENDING = new ErrorCode(1_100_049_003, "该商品已在待审批退品中，请等待审核");
+    ErrorCode VOID_REQ_REASON_EMPTY = new ErrorCode(1_100_049_004, "请填写或选择退品原因");
+    ErrorCode GROUPON_SCAN_NO_SET = new ErrorCode(1_100_049_005, "门店暂未配置可用的团购套餐，请先在后台添加");
+    ErrorCode GROUPON_SCAN_CODE_INVALID = new ErrorCode(1_100_049_006, "请输入有效的团购核销码（4 到 32 位）");
+    // ========== 0.7.3 #9 智能取酒（酒卡号 + 取酒号 / 短信验证码） ==========
+    ErrorCode WINE_CARD_CODE_INVALID = new ErrorCode(1_100_049_007, "酒卡号或取酒号不正确，请核对后重试");
+    ErrorCode WINE_SMART_TAKE_VERIFY_REQUIRED = new ErrorCode(1_100_049_008, "请用手机号+验证码，或酒卡号+取酒号核验取酒");
+    ErrorCode WINE_CARD_LOCKED = new ErrorCode(1_100_049_009, "酒卡核验连续错误过多，请改用手机号+验证码或联系店主");
+    ErrorCode GROUPON_SCAN_PICK_REQUIRED = new ErrorCode(1_100_049_010, "门店有多个团购套餐，请先选择要核销的套餐");
+
 }

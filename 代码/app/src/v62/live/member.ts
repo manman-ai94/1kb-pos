@@ -38,6 +38,7 @@ export async function memberTopupNow(f: { phone: string; name: string; principal
       staffId: (f.staff && K.staffByName[f.staff]) || undefined, tableNo: f.table || undefined, requestId: topupRid.get() })
     topupRid.done()
     const c = await Api.findMemberCard(f.phone)
+    await refreshTables().catch(() => {})
     if (state.role === 'boss') refreshBoard().catch(() => {})
     showToast(`充值成功 ${fmt(f.principal)}${f.gift > 0 ? ' · 送 ' + fmt(f.gift) : ''}${c ? ' · 余额 ' + fmt(yuan(c.balance)) : ''}`)
     return c ? cardOf(c) : null
@@ -62,6 +63,7 @@ export async function memberUndoNow(txnId: number, phone: string) {
   try {
     await Api.memberTopupUndo(txnId, '前台撤回', undoRid.get()); undoRid.done()
     const c = await Api.findMemberCard(phone)
+    await refreshTables().catch(() => {})
     if (state.role === 'boss') { refreshBoard().catch(() => {}); if ((state as any).teamRank) loadTeamRank().catch(() => {}) }
     showToast('这笔充值已撤回，业绩和提成已冲回')
     return c ? cardOf(c) : null
@@ -72,21 +74,75 @@ export const seatedTableNos = () => state.tables.filter((t: any) => t.subBills &
 // 这张单是这张桌上的第几张（待收现金"看账单"要切到对应的搭台子单）
 export const subIdxOfOrder = (tid: string, orderId: number) => Math.max(0, (K.ordersByNo[tid] || []).findIndex((o: any) => o.id === orderId))
 
+export async function memberSendSms(phone: string, scene = 'member_pay') {
+  try {
+    return await Api.sendSmsCode(phone, scene)
+  } catch (e) {
+    fail(e)
+    return null
+  }
+}
+
 export const memberRid = ridKeeper()
-export async function memberPayNow(cardId: number, amountYuan: number) {
+export async function memberPayNow(cardId: number, amountYuan: number, smsCode?: string) {
   if (live.busy) return
   if (checkoutLost()) return leaveLostCheckout()
   const tid = state.activeTableId as any
   live.busy = true
   try {
-    await Api.memberPay(P.orderId, cardId, fen(amountYuan), true, memberRid.get()); memberRid.done()
+    await Api.memberPay(P.orderId, cardId, fen(amountYuan), true, memberRid.get(), smsCode, true); memberRid.done()
     await afterMoney(tid, '会员卡', amountYuan)
   } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) memberRid.done(); fail(e); syncCheckoutAfterFail() } finally { live.busy = false }
+}
+
+// 0.7.1 / 0.7.4 #14 混合收款（P1-2：先将现金部分入账，再为剩余微信/支付宝弹出白底收款码，兼容真支付通道且失败明确告知现金已入账）
+export async function payCashPlusChannel(cashYuan: number, chLabel: string, chKey: string, remYuan: number) {
+  if (live.busy) return
+  if (checkoutLost()) return leaveLostCheckout()
+  const tid = state.activeTableId as any
+  if (P.info && P.info.setDue > 0) return showToast('请先核销团购套餐券', true)
+  if (P.link && state.checkout.includeLinked && !state.checkout.splitMode) {
+    return showToast('联台合并结账暂不支持混合拆笔，请直接整笔收或取消合并', true)
+  }
+  live.busy = true
+  let cashDone = false
+  try {
+    if (cashYuan > 0) {
+      await collect('cash', cashYuan)
+      cashDone = true
+    }
+    await loadPay()
+    await refreshTables()
+    if (P.info && P.info.status === 1) {
+      await afterMoney(tid, '现金', cashYuan)
+      return
+    }
+    if (remYuan > 0) {
+      const actualRem = P.info ? Math.max(0, yuan(P.info.normalDue)) : remYuan
+      if (actualRem > 0) {
+        ;(tmp as any).qrChannel = chKey === 'ali' ? '支付宝' : '微信支付'
+        ;(tmp as any).qrKey = chKey === 'ali' ? 'ali' : 'wx'
+        openOverlay('WhiteQrPaymentModal', { due: actualRem, tableId: tid })
+        showToast(`现金 ${fmt(cashYuan)} 已入账，请客人扫码付余款 ${fmt(actualRem)}`)
+      } else {
+        await afterMoney(tid, '现金', cashYuan)
+      }
+    }
+  } catch (e: any) {
+    if (e && e.code === Api.REQUEST_ID_REUSED) payRid.done()
+    if (cashDone) {
+      showToast(`现金 ${fmt(cashYuan)} 已入账，余款请继续收款`, true)
+    } else {
+      fail(e)
+    }
+    syncCheckoutAfterFail()
+  } finally { live.busy = false }
 }
 
 export const splitRid = ridKeeper()
 // 按品分账：勾的那几样付掉，付完回桌台详情（还有没付的）或者结清
 export async function paySplit(label: string, ch: string) {
+  if (live.busy) return
   // 0.6.9 正在结的单已经不在桌上了（别处结清、清台）：不往下读它的明细，收起结账页
   if (checkoutLost()) return leaveLostCheckout()
   const tid = state.activeTableId

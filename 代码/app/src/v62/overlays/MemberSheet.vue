@@ -1,39 +1,70 @@
 <script setup lang="ts">
 // 小程序里组件外面会多一层壳，弹性排法传不进去；virtualHost 让这一层不存在（跟网页版一样）
 defineOptions({ options: { virtualHost: true } })
-// 0.6.1 会员储值面板（母本没有这一块，照现成面板的写法拼的）。两种用法：
-//   mode = 'manage'：查卡、充值（没有卡，充值就是建卡）。看板"今日充值 ›"、更多页"会员储值"进来。
-//   mode = 'pay'   ：结账时扣卡。按手机号或尾号找到卡，从卡里扣这张单还差的钱（余额不够就扣到没有为止，剩下的换别的方式收）。
-// 钱都以后端为准：余额是后端给的，充值、扣卡成功以后重新取一遍。
-import { computed, onMounted, ref } from 'vue'
-import { state as coreState, fmt, closeOverlay } from '../core'
-import { live, memberSearch, memberTopupNow, memberPayNow, memberTxns, memberCanUndo, memberUndoNow, seatedTableNos, memberPresets, refreshTables } from '../live'
+// 0.7.1 #7 #14 #15 会员储值与扣卡面板：
+// - #7 充值模式直接展示完整查卡后界面；关联桌号默认本桌（可改选），业绩归属默认本桌营销（可搜索/改选）
+// - #14 扣卡模式：输入手机号查余额 -> 获取 6 位短信验证码 -> 验证并扣除余额
+// - #15 充值成功后即时同步当台充值订单并显示在桌台「充值」里
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { state as coreState, fmt, showToast, closeOverlay } from '../core'
+import { live, memberSearch, memberTopupNow, memberSendSms, memberPayNow, memberTxns, memberCanUndo, memberUndoNow, seatedTableNos, memberPresets, refreshTables } from '../live'
+import { payNormal } from '../logic/checkout'
+import { buildStaffChoices, filterStaffChoices, type StaffChoice } from '../logic/staffSearch'
 
-// table：在哪一桌里打开的（结账页进来的带桌号，充值记到这一桌名下；看板、更多页进来的没有，算无桌散充）
-const props = defineProps<{ mode: string; due: number; table?: string }>()
-// 扣卡时余额不够，可以先切到充值，充完再切回来
+const props = defineProps<{ mode: string; due: number; table?: string; staff?: string }>()
 const mode = ref(props.mode)
 const paying = computed(() => mode.value === 'pay')
 const state = coreState as any
-// 这笔充值的业绩算给谁：默认是现在操作的人，可以改成别的员工（0.6.4：充值本金算业绩）
-const staff = ref<string>(state.currentStaff || '')
-const staffs = computed<string[]>(() => (state.staffList && state.staffList.length ? state.staffList : [state.currentStaff]).filter(Boolean))
-// 关联桌号：这笔充值记在哪一桌名下（排行的明细按桌号分）。空着是"吧台（无桌）"；从结账页进来的默认是当前那一桌，可以改
-const tableSel = ref<string>(props.table || '')
-const tableOpts = computed<string[]>(() => { const l = seatedTableNos(); return props.table && !l.includes(props.table) ? [props.table, ...l] : l })
-// 充值流水：点开才取。confirmId 是点了"撤回"、等着再点一下确认的那一笔
+
+const initTable = props.table || ''
+const initStaff = props.staff || state.currentStaff || '自来客'
+
+const staff = ref<string>(initStaff === '未认领' ? (state.currentStaff || '自来客') : initStaff)
+const staffQuery = ref<string>('')
+const showStaffDrop = ref<boolean>(false)
+const staffChoices = computed<StaffChoice[]>(() => buildStaffChoices(state.staffOptions || [], state.staffList || []))
+const filteredStaff = computed<StaffChoice[]>(() => filterStaffChoices(staffChoices.value, staffQuery.value))
+const selectedStaffChoice = computed<StaffChoice | null>(() => staffChoices.value.find((c) => c.name === staff.value) || null)
+const staffDisplayText = computed(() => {
+  if (showStaffDrop.value) return staffQuery.value
+  const hit = selectedStaffChoice.value
+  if (!hit || hit.isWalkIn) return '自来客'
+  return `${hit.code} · ${hit.name}`
+})
+
+const tableSel = ref<string>(initTable)
+const tableOpts = computed<string[]>(() => {
+  const l = live.on
+    ? seatedTableNos()
+    : (state.tables || []).filter((x: any) => x.status === 'occupied' || x.status === 'precheck').map((x: any) => x.id)
+  return initTable && !l.includes(initTable) ? [initTable, ...l] : l
+})
+
+// 演示模式内置会员卡（便于评审台直接体验 #7 / #14 / #15 全流程）
+function ensureDemoCards(): any[] {
+  if (!Array.isArray(state._demoMembers)) {
+    state._demoMembers = [
+      { id: 101, phone: '13800138842', name: '林先生', principal: 2000, gift: 300, balance: 2300, totalTopup: 2000 },
+      { id: 102, phone: '13900139001', name: '陈小姐', principal: 1000, gift: 100, balance: 1100, totalTopup: 1000 },
+    ]
+  }
+  return state._demoMembers
+}
+
 const showTx = ref(false)
 const txns = ref<any[]>([])
 const confirmId = ref(0)
-const canUndo = computed(() => memberCanUndo())
-async function loadTx() { txns.value = picked.value ? await memberTxns(picked.value.id) : [] }
+const canUndo = computed(() => (live.on ? memberCanUndo() : true))
+async function loadTx() { txns.value = live.on && picked.value ? await memberTxns(picked.value.id) : [] }
 async function toggleTx() { showTx.value = !showTx.value; confirmId.value = 0; if (showTx.value) await loadTx() }
 async function undo(t: any) {
+  if (!live.on) return
   const c = await memberUndoNow(t.id, picked.value.phone)
   confirmId.value = 0
   if (c) { picked.value = c; cards.value = [c] }
   await loadTx()
 }
+
 const q = ref('')
 const cards = ref<any[]>([])
 const picked = ref<any>(null)
@@ -42,57 +73,199 @@ const name = ref('')
 const amount = ref('')
 const gift = ref('')
 const method = ref('wx')
-// 充值快捷档位（0.6.6）：打开面板时取店主在"门店管理 → 提成与充卡档"里配的（本金、赠送，元）；取不到就是原来这四个
-const presets = ref<any[]>([{ principal: 200, gift: 0 }, { principal: 500, gift: 0 }, { principal: 1000, gift: 0 }, { principal: 2000, gift: 0 }])
+
+// #14 短信验证码状态（体验期返回 6 位测试码）
+const smsCode = ref('')
+const smsHint = ref('')
+const smsSec = ref(0)
+let smsTimer: ReturnType<typeof setInterval> | null = null
+onUnmounted(() => { if (smsTimer) clearInterval(smsTimer); smsTimer = null })
+
+function startSmsCountdown() {
+  smsSec.value = 60
+  if (smsTimer) clearInterval(smsTimer)
+  smsTimer = setInterval(() => {
+    smsSec.value -= 1
+    if (smsSec.value <= 0 && smsTimer) {
+      clearInterval(smsTimer)
+      smsTimer = null
+    }
+  }, 1000)
+}
+
+async function requestSmsCode() {
+  if (!picked.value || !picked.value.phone) return showToast('请先输入手机号查卡', true)
+  if (smsSec.value > 0) return
+  if (live.on) {
+    const res = await memberSendSms(picked.value.phone, 'member_pay')
+    if (!res) return
+    smsHint.value = res.mockCode || ''
+    startSmsCountdown()
+    showToast(res.mockCode ? `验证码已发送（体验测试码 ${res.mockCode}）` : '验证码已发送')
+    return
+  }
+  const code = String(Math.floor(100000 + Math.random() * 900000))
+  smsHint.value = code
+  startSmsCountdown()
+  showToast(`验证码已发送（体验测试码 ${code}）`)
+}
+
+const presets = ref<any[]>([{ principal: 200, gift: 0 }, { principal: 500, gift: 50 }, { principal: 1000, gift: 150 }, { principal: 2000, gift: 400 }])
 onMounted(async () => {
-  // 0.6.7 打开时悄悄重取一遍桌台："关联桌号"里的在座桌要是最新的（取不到不提示）
-  if (live.on) { try { const p: any = refreshTables(); if (p && p.catch) p.catch(() => {}) } catch (e) {} }
-  presets.value = await memberPresets()
+  if (live.on) {
+    try { const p: any = refreshTables(); if (p && p.catch) p.catch(() => {}) } catch (e) {}
+    presets.value = await memberPresets()
+  }
 })
-// 0.6.7 有一档带短标：按钮上把短标带出来，一行排两个才放得下（按钮不折行）
+
 const anyTag = computed(() => presets.value.some((x: any) => !!x.tag))
-// 点一档：本金填进去，这一档配的赠送也一起填进赠送框（防手抖输错赠送）；这一档不送就把赠送框清空
 function pickPreset(p: any) { amount.value = String(p.principal); gift.value = p.gift > 0 ? String(p.gift) : '' }
 const METHODS = [{ id: 'wx', label: '微信' }, { id: 'ali', label: '支付宝' }, { id: 'cash', label: '现金' }]
-const val = (e: any) => String(e.detail.value || '')
+const val = (e: any) => String((e && e.detail && e.detail.value) || '')
 const fullPhone = computed(() => /^1\d{10}$/.test(q.value.trim()))
 const pri = computed(() => Number(amount.value) || 0)
 const gif = computed(() => Number(gift.value) || 0)
-// 扣多少：卡里的钱够就扣这张单还差的，不够就把卡里的扣完
 const take = computed(() => (picked.value ? Math.min(picked.value.balance, props.due) : 0))
 
 async function search() {
   const k = q.value.trim()
-  if (k.length < 4) return
-  cards.value = await memberSearch(k)
+  if (k.length < 4) return showToast('请输入完整手机号或后 4 位', true)
+  if (live.on) {
+    cards.value = await memberSearch(k)
+  } else {
+    cards.value = ensureDemoCards().filter((c: any) => c.phone.includes(k) || (c.name && c.name.includes(k)))
+  }
   searched.value = true
   picked.value = cards.value.length === 1 ? cards.value[0] : null
   showTx.value = false; txns.value = []; confirmId.value = 0
+  smsCode.value = ''; smsHint.value = ''
   if (picked.value) name.value = picked.value.name || ''
 }
-function pick(c: any) { picked.value = c; q.value = c.phone; name.value = c.name || ''; showTx.value = false; txns.value = []; confirmId.value = 0 }
+
+function pick(c: any) {
+  picked.value = c; q.value = c.phone; name.value = c.name || ''
+  showTx.value = false; txns.value = []; confirmId.value = 0
+  smsCode.value = ''; smsHint.value = ''
+}
+
+function onPhoneInput(e: any) {
+  q.value = val(e)
+  picked.value = null
+  searched.value = false
+  smsCode.value = ''
+  smsHint.value = ''
+}
+
 async function topup() {
   const phone = picked.value ? picked.value.phone : q.value.trim()
-  const c = await memberTopupNow({ phone, name: name.value.trim(), principal: pri.value, gift: gif.value, method: method.value, staff: staff.value, table: tableSel.value })
-  if (c) { picked.value = c; cards.value = [c]; amount.value = ''; gift.value = ''; if (showTx.value) await loadTx(); if (props.mode === 'pay') mode.value = 'pay' }
+  if (!/^1\d{10}$/.test(phone)) return showToast('请先输入 11 位手机号', true)
+  if (!(pri.value >= 1)) return showToast('请填写充值金额（至少 1 元）', true)
+  const useStaff = staff.value === '自来客' ? '' : staff.value
+  if (live.on) {
+    const c = await memberTopupNow({ phone, name: name.value.trim(), principal: pri.value, gift: gif.value, method: method.value, staff: useStaff, table: tableSel.value })
+    if (c) {
+      picked.value = c; cards.value = [c]; amount.value = ''; gift.value = ''
+      if (showTx.value) await loadTx()
+      if (props.mode === 'pay') mode.value = 'pay'
+    }
+    return
+  }
+  // 演示模式：落入 demo 会员卡 + 当台 topupOrders（#15 立即可见）
+  const list = ensureDemoCards()
+  let card = list.find((x: any) => x.phone === phone)
+  if (!card) {
+    card = { id: Date.now(), phone, name: name.value.trim() || ('尾号' + phone.slice(-4)), principal: 0, gift: 0, balance: 0, totalTopup: 0 }
+    list.unshift(card)
+  } else if (name.value.trim()) {
+    card.name = name.value.trim()
+  }
+  card.principal += pri.value
+  card.gift += gif.value
+  card.balance = card.principal + card.gift
+  card.totalTopup += pri.value
+  if (tableSel.value) {
+    const tbl = (state.tables || []).find((x: any) => x.id === tableSel.value)
+    if (tbl) {
+      if (!Array.isArray(tbl.topupOrders)) tbl.topupOrders = []
+      const now = new Date()
+      const p2 = (n: number) => String(n).padStart(2, '0')
+      const ts = `${p2(now.getMonth() + 1)}-${p2(now.getDate())} ${p2(now.getHours())}:${p2(now.getMinutes())}:${p2(now.getSeconds())}`
+      const payLabel = method.value === 'ali' ? '支付宝已付' : method.value === 'cash' ? '现金已付' : '微信已付'
+      const payDotCls = method.value === 'ali' ? 'k63-td-ch-ali' : method.value === 'cash' ? 'k63-td-ch-cash' : 'k63-td-ch-wx'
+      tbl.topupOrders.unshift({
+        id: 'tp_' + Date.now(),
+        orderNo5: String(Date.now() % 100000).padStart(5, '0'),
+        time: ts,
+        title: gif.value > 0 ? `会员充值（送 ${fmt(gif.value)}）` : '会员储值充值',
+        amount: pri.value,
+        gift: gif.value,
+        payLabel,
+        payDotCls,
+        staff: useStaff || state.currentStaff || '吧台',
+        phone,
+      })
+      tbl.topupAmount = (Number(tbl.topupAmount) || 0) + pri.value
+    }
+  }
+  picked.value = { ...card }
+  cards.value = [picked.value]
+  const donePri = pri.value
+  const doneGif = gif.value
+  amount.value = ''; gift.value = ''
+  showToast(`充值成功 ${fmt(donePri)}${doneGif > 0 ? ' · 送 ' + fmt(doneGif) : ''}${tableSel.value ? ' · 已关联 ' + tableSel.value : ''}`)
+  if (props.mode === 'pay') mode.value = 'pay'
 }
+
+async function confirmMemberPay() {
+  if (!picked.value || take.value <= 0) return
+  const code = smsCode.value.trim()
+  if (!/^\d{6}$/.test(code)) return showToast('请先获取并输入 6 位短信验证码', true)
+  if (live.on) {
+    await memberPayNow(picked.value.id, take.value, code)
+    smsCode.value = ''
+    return
+  }
+  if (smsHint.value && code !== smsHint.value) return showToast('验证码不正确，请核对后重试', true)
+  const list = ensureDemoCards()
+  const card = list.find((x: any) => x.id === picked.value.id)
+  if (card) {
+    const deductPri = Math.min(card.principal, take.value)
+    const deductGif = Math.max(0, take.value - deductPri)
+    card.principal -= deductPri
+    card.gift = Math.max(0, card.gift - deductGif)
+    card.balance = card.principal + card.gift
+  }
+  closeOverlay()
+  payNormal('会员卡', 'card', take.value)
+}
+
+function openStaffDrop() { showStaffDrop.value = true; staffQuery.value = '' }
+function toggleStaffDrop() { showStaffDrop.value = !showStaffDrop.value; staffQuery.value = '' }
+function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.value = ''; showStaffDrop.value = false }
 </script>
 
 <template>
   <view class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
     <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @click="closeOverlay()"></view>
-    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3" style="max-height:88%;overflow-y:auto;" data-qa="member-sheet">
-      <view class="flex items-center justify-between">
-        <view>
-          <view class="text-sm font-semibold text-[#F4F6FA]">{{ paying ? '会员卡扣款 · ' + fmt(due) : '会员储值' }}</view>
-          <view class="text-[10px] text-[#8E93A4] mt-0.5">{{ paying ? '先扣本金再扣赠送 · 会员消费单列，不重复算实收' : '充值本金算归属员工业绩，不算酒水实收 · 现金充值计入本班应有现金' }}</view>
+    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3" style="max-height:84%;overflow-y:auto;" data-qa="member-sheet">
+      <view class="k63-op-head">
+        <view class="k63-op-head-l">
+          <view class="k63-op-back" data-qa="member-close" @click="closeOverlay()">‹</view>
+          <view class="min-w-0">
+            <view class="text-sm font-semibold text-[#F4F6FA]">{{ paying ? '会员卡扣款 · ' + fmt(due) : '会员储值充值' }}</view>
+            <view class="text-[10px] text-[#8E93A4] mt-0.5 truncate">{{ paying ? '输入手机号查余额 · 短信验证码核验扣款' : '充值直接关联桌台与营销业绩 · 无卡自动建卡' }}</view>
+          </view>
         </view>
-        <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center" data-qa="member-close" @click="closeOverlay()">✕</view>
       </view>
 
+      <!-- 手机号查卡 -->
       <view class="flex items-center gap-2">
-        <input type="number" :value="q" :maxlength="11" :placeholder="paying ? '手机号或后 4 位' : '手机号（11 位）或后 4 位'" placeholder-style="color:#6A6E80" class="flex-1 px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-sm text-[#F3F4F8]" data-qa="member-phone" @input="q = val($event); picked = null; searched = false" />
+        <input type="number" :value="q" :maxlength="11" :placeholder="paying ? '输入会员手机号或后 4 位' : '输入会员手机号（11 位）'" placeholder-style="color:#6A6E80" class="flex-1 px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-sm text-[#F3F4F8]" data-qa="member-phone" @input="onPhoneInput" />
         <view class="as-btn px-4 py-2.5 rounded-full text-xs text-center" :class="q.trim().length >= 4 ? 'btn-silver' : 'btn-dark'" data-qa="member-search" @click="search()">查卡</view>
+      </view>
+      <view v-if="!live.on && !picked" class="flex items-center gap-2 text-[10px] text-[#8E93A4] px-1">
+        <text>演示快填：</text>
+        <text class="text-[#CFD6E6] underline" @click="q = '13800138842'; search()">13800138842 (林先生)</text>
       </view>
 
       <view v-if="searched && cards.length > 1 && !picked" class="space-y-2">
@@ -102,10 +275,11 @@ async function topup() {
         </view>
       </view>
 
+      <!-- 查到卡后的余额卡片 -->
       <view v-if="picked" class="p-3.5 rounded-2xl card-metal flex items-center justify-between" data-qa="member-card">
         <view>
           <view class="text-xs text-[#F3F4F8] font-medium">{{ picked.name || '会员' }} · <text class="font-mono-num">{{ picked.phone }}</text></view>
-          <view class="text-[10px] text-[#8E93A4] mt-1 font-mono-num">本金 {{ fmt(picked.principal) }} · 赠送 {{ fmt(picked.gift) }} · 累计充值 {{ fmt(picked.totalTopup) }}</view>
+          <view class="text-[10px] text-[#8E93A4] mt-1 font-mono-num">本金 {{ fmt(picked.principal) }} · 赠送 {{ fmt(picked.gift) }} · 累充 {{ fmt(picked.totalTopup) }}</view>
         </view>
         <view class="text-right">
           <view class="text-[10px] text-[#8E93A4]">余额</view>
@@ -113,18 +287,17 @@ async function topup() {
         </view>
       </view>
       <template v-else-if="searched && cards.length === 0">
-        <view class="py-3 text-center text-xs text-[#8E93A4]">{{ paying ? (fullPhone ? '这个手机号还没有卡' : '没有找到这张卡；要建新卡请填完整的 11 位手机号') : fullPhone ? '这个手机号还没有卡，充值即建卡' : '没有找到；建新卡请填完整的 11 位手机号' }}</view>
-        <!-- 结账时查不到卡：当场建卡充值，桌号带着（这笔充值的业绩和明细记在这一桌名下），充完自动回到扣卡 -->
-        <view v-if="paying && fullPhone" class="as-btn w-full py-3 rounded-full btn-silver text-xs text-center" data-qa="member-create" @click="mode = 'manage'">建卡并充值 ›</view>
+        <view class="py-2 text-center text-xs text-[#8E93A4]">{{ paying ? (fullPhone ? '该手机号尚未开卡' : '未查到会员卡，请填完整 11 位手机号') : fullPhone ? '新会员手机号 · 填写下方金额充值即自动建卡' : '未查到卡 · 建新卡请填完整 11 位手机号' }}</view>
+        <view v-if="paying && fullPhone" class="as-btn w-full py-2.5 rounded-full btn-silver text-xs text-center" data-qa="member-create" @click="mode = 'manage'">建卡并充值 ›</view>
       </template>
 
-      <!-- 充值流水：查到卡以后可以点开看；有退款和现金权限的人可以撤回（点两下：撤回 → 确认撤回） -->
-      <view v-if="picked && !paying" class="space-y-1.5" data-qa="member-tx-block">
+      <!-- 充值流水（查到卡后可展开） -->
+      <view v-if="picked && !paying && live.on" class="space-y-1.5" data-qa="member-tx-block">
         <view class="flex items-center justify-between px-1 text-[10px]" data-qa="member-tx-toggle" @click="toggleTx()">
-          <text class="text-[#8E93A4]">充值流水</text>
+          <text class="text-[#8E93A4]">历史充值流水</text>
           <text class="text-[#CFD6E6]">{{ showTx ? '收起' : '查看 ›' }}</text>
         </view>
-        <view v-if="showTx" class="rounded-xl bg-[#08080C] border border-white/[0.08] px-3 py-1" style="max-height:150px;overflow-y:auto;">
+        <view v-if="showTx" class="rounded-xl bg-[#08080C] border border-white/[0.08] px-3 py-1" style="max-height:140px;overflow-y:auto;">
           <view v-if="!txns.length" class="py-3 text-center text-[10px] text-[#6A6E80]">还没有充值记录</view>
           <view v-for="t in txns" :key="t.id" class="py-2 border-b border-white/[0.05] flex items-center justify-between gap-2 text-[10.5px]" :data-qa="'member-tx-' + t.id">
             <view class="min-w-0">
@@ -142,44 +315,78 @@ async function topup() {
         </view>
       </view>
 
-      <!-- 扣卡 -->
+      <!-- #14 扣卡模式：查出余额 + 接短信验证码 + 扣除余额 -->
       <template v-if="paying">
         <view v-if="picked && picked.balance < due" class="flex items-center justify-between px-1">
-          <text class="text-[10px] text-[#E06478]">余额不够这一单：先扣 {{ fmt(take) }}，剩下 {{ fmt(due - take) }} 换别的方式收</text>
+          <text class="text-[10px] text-[#E06478]">余额不足整单：先扣 {{ fmt(take) }}，余 {{ fmt(due - take) }} 另付</text>
           <text class="text-[10px] text-[#CFD6E6] underline shrink-0 ml-2" data-qa="member-go-topup" @click="mode = 'manage'">先充值 ›</text>
         </view>
-        <view class="as-btn w-full py-3 rounded-full text-xs text-center" :class="picked && take > 0 ? 'btn-vapor' : 'btn-dark'" data-qa="member-pay" @click="picked && take > 0 && memberPayNow(picked.id, take)">{{ picked ? (take > 0 ? '确认扣卡 ' + fmt(take) : '卡里没有余额') : '先查到卡' }}</view>
+
+        <template v-if="picked && take > 0">
+          <view class="k63-sms-row">
+            <input type="number" :maxlength="6" :value="smsCode" placeholder="输入 6 位短信验证码" placeholder-style="color:#6A6E80" class="flex-1 px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.12] font-mono-num text-sm text-[#F3F4F8]" data-qa="member-sms-input" @input="smsCode = val($event)" />
+            <view class="as-btn px-3.5 py-2.5 rounded-full text-xs text-center shrink-0" :class="smsSec > 0 ? 'btn-dark opacity-50' : 'btn-silver'" data-qa="member-sms-send" @click="requestSmsCode()">{{ smsSec > 0 ? smsSec + 's 重发' : '获取验证码' }}</view>
+          </view>
+          <view v-if="smsHint" class="k63-sms-tip font-mono-num" @click="smsCode = smsHint">
+            <text>体验期测试验证码：{{ smsHint }}</text>
+            <text class="underline shrink-0">一键填入</text>
+          </view>
+        </template>
+
+        <view class="as-btn w-full py-3 rounded-full text-xs text-center font-medium" :class="picked && take > 0 && smsCode.trim().length === 6 ? 'btn-vapor' : 'btn-dark'" data-qa="member-pay" @click="confirmMemberPay()">{{ picked ? (take > 0 ? '验证并扣除余额 ' + fmt(take) : '卡里没有余额') : '请先输入手机号查卡' }}</view>
       </template>
 
-      <!-- 充值 -->
-      <template v-else-if="picked || (searched && fullPhone)">
-        <input v-if="!picked" :value="name" :maxlength="16" placeholder="称呼（如 林先生，可不填）" placeholder-style="color:#6A6E80" class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8]" data-qa="member-name" @input="name = val($event)" />
-        <view class="grid gap-2" :class="anyTag ? 'grid-cols-2' : presets.length > 4 || presets.some((x) => x.gift > 0) ? 'grid-cols-3' : 'grid-cols-4'">
-          <view v-for="p in presets" :key="p.principal" class="as-btn py-2 px-2 rounded-full font-mono-num text-[11px] text-center truncate" :class="pri === p.principal ? 'btn-silver' : 'btn-dark'" :data-qa="'member-amt-' + p.principal" @click="pickPreset(p)">{{ (p.tag ? p.tag + ' · ' : '') + (p.gift > 0 ? p.principal + ' 送 ' + p.gift : p.principal) }}</view>
+      <!-- #7 充值模式：直接展示完整查卡后界面（默认关联本桌 + 默认本桌营销，均可修改） -->
+      <template v-else>
+        <input v-if="!picked" :value="name" :maxlength="16" placeholder="会员姓名（选填）" placeholder-style="color:#6A6E80" class="w-full px-3.5 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8]" data-qa="member-name" @input="name = val($event)" />
+
+        <view class="grid gap-2" :class="anyTag ? 'grid-cols-2' : presets.length > 4 || presets.some((x) => x.gift > 0) ? 'grid-cols-2' : 'grid-cols-4'">
+          <view v-for="p in presets" :key="p.principal" class="as-btn py-2 px-2 rounded-full font-mono-num text-[11px] text-center truncate" :class="pri === p.principal ? 'btn-silver' : 'btn-dark'" :data-qa="'member-amt-' + p.principal" @click="pickPreset(p)">{{ (p.tag ? p.tag + ' · ' : '') + (p.gift > 0 ? '¥' + p.principal + ' 送 ' + p.gift : '¥' + p.principal) }}</view>
         </view>
+
         <view class="grid grid-cols-2 gap-2">
           <input type="digit" :value="amount" placeholder="充值本金（元）" placeholder-style="color:#6A6E80" class="px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-sm text-[#F3F4F8]" data-qa="member-amount" @input="amount = val($event)" />
-          <input type="digit" :value="gift" placeholder="赠送（元，可不填）" placeholder-style="color:#6A6E80" class="px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-sm text-[#F3F4F8]" data-qa="member-gift" @input="gift = val($event)" />
+          <input type="digit" :value="gift" placeholder="赠送金额（选填）" placeholder-style="color:#6A6E80" class="px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-sm text-[#F3F4F8]" data-qa="member-gift" @input="gift = val($event)" />
         </view>
-        <!-- 业绩归属：充值本金算这位员工的业绩（0.6.4） -->
-        <view class="flex items-center gap-2" data-qa="member-staff-row">
-          <text class="text-[10px] text-[#8E93A4] shrink-0">业绩归属</text>
-          <view class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-            <view v-for="n in staffs" :key="n" class="as-btn px-2.5 py-1 rounded-full text-[10px] text-center shrink-0" :class="staff === n ? 'btn-silver' : 'btn-dark'" @click="staff = n">{{ n }}</view>
-          </view>
-        </view>
-        <!-- 关联桌号：这笔充值记在哪一桌名下；不选就是吧台（无桌散充） -->
+
+        <!-- 关联桌号：默认本桌，可自由切换桌台 -->
         <view class="flex items-center gap-2" data-qa="member-table-row">
-          <text class="text-[10px] text-[#8E93A4] shrink-0">关联桌号</text>
+          <text class="text-[11px] text-[#8E93A4] shrink-0">关联桌号</text>
           <view class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-            <view class="as-btn px-2.5 py-1 rounded-full text-[10px] text-center shrink-0" :class="tableSel === '' ? 'btn-silver' : 'btn-dark'" data-qa="member-table-none" @click="tableSel = ''">吧台（无桌）</view>
-            <view v-for="n in tableOpts" :key="n" class="as-btn px-2.5 py-1 rounded-full font-mono-num text-[10px] text-center shrink-0" :class="tableSel === n ? 'btn-silver' : 'btn-dark'" :data-qa="'member-table-' + n" @click="tableSel = n">{{ n }}</view>
+            <view class="as-btn px-2.5 py-1 rounded-full text-[10.5px] text-center shrink-0" :class="tableSel === '' ? 'btn-silver' : 'btn-dark'" data-qa="member-table-none" @click="tableSel = ''">吧台（无桌）</view>
+            <view v-for="n in tableOpts" :key="n" class="as-btn px-2.5 py-1 rounded-full font-mono-num text-[10.5px] text-center shrink-0" :class="tableSel === n ? 'btn-silver' : 'btn-dark'" :data-qa="'member-table-' + n" @click="tableSel = n">{{ n }}</view>
           </view>
         </view>
+
+        <!-- 业绩归属：默认本桌营销，可搜工号/首拼切换营销 -->
+        <view class="k63-op-row-col" data-qa="member-staff-row">
+          <view class="k63-op-row-main">
+            <text class="text-[11px] text-[#8E93A4] shrink-0">业绩归属</text>
+            <view class="k63-op-select" @click="openStaffDrop()">
+              <text class="k63-op-sico">⌕</text>
+              <input :value="staffDisplayText" placeholder="搜工号 / 首拼选营销" placeholder-style="color:#5E667A" class="k63-op-sinput font-mono-num" @focus="openStaffDrop()" @input="showStaffDrop = true; staffQuery = val($event)" />
+              <text class="k63-op-caret" @click.stop="toggleStaffDrop()">{{ showStaffDrop ? '▴' : '▾' }}</text>
+            </view>
+          </view>
+          <view v-if="showStaffDrop" class="k63-op-dd">
+            <view class="k63-op-dd-scroll no-scrollbar">
+              <view v-if="filteredStaff.length === 0" class="k63-op-dd-empty">未匹配到营销人员</view>
+              <view v-for="c in filteredStaff" :key="c.code + '-' + c.name" class="k63-op-dd-item" :class="staff === c.name ? 'k63-op-dd-sel' : ''" @click="pickStaffChoice(c)">
+                <view class="k63-op-dd-left">
+                  <text class="k63-op-dd-code font-mono-num">{{ c.code }}</text>
+                  <text>{{ c.isWalkIn ? '自来客（无营销）' : c.name }}</text>
+                </view>
+                <text class="k63-op-dd-py font-mono-num">{{ c.py.toUpperCase() }}</text>
+              </view>
+            </view>
+          </view>
+        </view>
+
         <view class="grid grid-cols-3 gap-2">
           <view v-for="m in METHODS" :key="m.id" class="as-btn py-2 rounded-full text-[11px] text-center" :class="method === m.id ? 'btn-silver' : 'btn-dark'" :data-qa="'member-method-' + m.id" @click="method = m.id">{{ m.label }}</view>
         </view>
-        <view class="as-btn w-full py-3 rounded-full text-xs text-center" :class="pri > 0 ? 'btn-vapor' : 'btn-dark'" data-qa="member-topup" @click="pri > 0 && !live.busy && topup()">{{ pri > 0 ? '确认充值 ' + fmt(pri) + (gif > 0 ? ' · 送 ' + fmt(gif) : '') : '填充值金额' }}</view>
+
+        <view class="as-btn w-full py-3 rounded-full text-xs text-center font-medium" :class="pri > 0 ? 'btn-vapor' : 'btn-dark'" data-qa="member-topup" @click="pri > 0 && !live.busy && topup()">{{ pri > 0 ? '确认充值 ' + fmt(pri) + (gif > 0 ? ' · 送 ' + fmt(gif) : '') : '请填写充值金额' }}</view>
       </template>
     </view>
   </view>

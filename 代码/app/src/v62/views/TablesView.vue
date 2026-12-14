@@ -46,7 +46,7 @@ const legend = computed(() => [
   { id: 'all', label: '全部', num: areaTables.value.length, dot: '', color: '#F4F6FA' },
   { id: 'empty', label: '空台', num: counts.value.empty, dot: 'k63-dot-empty', color: '#B8C0D2' },
   { id: 'reserved', label: '预订', num: counts.value.reserved, dot: 'k63-dot-purple', color: '#D7C2FF' },
-  { id: 'opened', label: '开台', num: counts.value.opened, dot: 'k63-dot-amber', color: '#F9CF7E' },
+  { id: 'opened', label: '开台', num: counts.value.opened, dot: 'k63-dot-amber', color: '#F5A855' },
   { id: 'paid', label: '消费', num: counts.value.paid, dot: 'k63-dot-red', color: '#FF7892' },
   { id: 'postpay', label: '后结', num: counts.value.postpay, dot: 'k63-dot-blue', color: '#90BCFF' },
   { id: 'groupon', label: '团购', num: counts.value.groupon, dot: 'k63-dot-rose', color: '#F5A6DF' }
@@ -103,7 +103,7 @@ const topEv = computed(() => (state.liveEvents || []).find((e: any) => e.kind !=
 </script>
 
 <template>
-  <view class="flex-1 flex flex-col overflow-hidden">
+  <view class="flex-1 flex flex-col overflow-hidden k63-tbl-bg">
     <!-- Top Row: Area Tabs Aligned with WeChat Capsule -->
     <!-- 区域这一行跟右上角微信胶囊水平对齐（--cap-top、--cap-h、--cap-right 是 Shell.vue 量的） -->
     <view class="k63-area-top no-scrollbar" style="margin-top:calc(var(--cap-top, 5px) - 5px)">
@@ -165,7 +165,7 @@ const topEv = computed(() => (state.liveEvents || []).find((e: any) => e.kind !=
               <text>空台</text>
             </view>
           </view>
-          <!-- 预订（方向 ① 精奢账本 · 暮光紫斜纹玻璃卡） -->
+          <!-- 预订（方向 ① 精奢账本 · 纯净星云紫玻璃卡，零斜纹，不显示定金） -->
           <view v-else-if="c.isRes" class="k63-tbl-card k63-tbl-res" :data-qa="'table-card-' + c.t.id" @click="openReservedTableSheet(c.t.id)">
             <view class="k63-d3-head">
               <text class="k63-d3-id font-display">{{ c.t.id }}</text>
@@ -173,12 +173,12 @@ const topEv = computed(() => (state.liveEvents || []).find((e: any) => e.kind !=
             </view>
             <view class="k63-d3-body">
               <text class="k63-d3-res-name truncate">{{ c.t.reserveName }}</text>
-              <text class="k63-d3-cue k63-d3-cue-res font-mono-num">{{ c.t.deposit > 0 ? '定金 ' + fmt(c.t.deposit) : '已锁台' }}</text>
+              <text class="k63-d3-cue k63-d3-cue-res truncate">{{ c.t.remark || (c.t.guests ? c.t.guests + '位预订' : '预订锁台') }}</text>
             </view>
             <view class="k63-d3-foot">
               <view class="k63-d3-who">
                 <view class="k63-d3-dot k63-d3-dot-purple"></view>
-                <text class="truncate">预订</text>
+                <text class="truncate">{{ c.t.staff || '预订' }}</text>
               </view>
               <text class="k63-d3-min font-mono-num" :class="c.hasMin ? 'k63-d3-min-has' : 'k63-d3-min-none'">{{ c.minBadge }}</text>
             </view>

@@ -12,6 +12,7 @@ import cn.iocoder.yudao.module.bar.service.BarMemberService;
 import cn.iocoder.yudao.module.bar.service.BarModuleService;
 import cn.iocoder.yudao.module.bar.service.BarPayService;
 import cn.iocoder.yudao.module.bar.service.BarPermService;
+import cn.iocoder.yudao.module.bar.service.BarSmsCodeService;
 import cn.iocoder.yudao.module.bar.service.BarStaffNameService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -52,6 +53,8 @@ public class BarMemberController {
     private BarStaffNameService staffNameService;
     @Resource
     private BarMemberPresetService presetService;
+    @Resource
+    private BarSmsCodeService smsCodeService;
 
     @GetMapping("/find")
     @Operation(summary = "按手机号找会员卡。没有回空")
@@ -114,13 +117,75 @@ public class BarMemberController {
         return success(memberService.undoTopup(reqVO.getTxnId(), reqVO.getReason(), BarOrderController.requestId(reqVO.getRequestId())));
     }
 
+    @GetMapping("/today-topups")
+    @Operation(summary = "0.7.1 #15 本营业日有效充值单（可按桌号筛选），未开会员模块回空表")
+    public CommonResult<List<TableTopupVO>> todayTopups(@RequestParam(value = "tableNo", required = false) String tableNo) {
+        if (!moduleService.isOn(BarModules.MEMBER)) {
+            return success(List.of());
+        }
+        List<BarMemberTxnDO> list = memberService.todayTopups(tableNo);
+        if (list.isEmpty()) {
+            return success(List.of());
+        }
+        java.util.Set<Long> cardIds = list.stream().map(BarMemberTxnDO::getCardId).filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toSet());
+        Map<Long, BarMemberCardDO> cards = memberService.cardsByIds(cardIds);
+        Map<Long, String> names = new HashMap<>();
+        boolean owner = permService.current().isOwner();
+        return success(list.stream().map(t -> {
+            TableTopupVO vo = new TableTopupVO();
+            vo.setId(t.getId());
+            vo.setCardId(t.getCardId());
+            BarMemberCardDO card = cards.get(t.getCardId());
+            // P0-4：非店主严禁下发完整 11 位手机号，仅回尾号
+            vo.setPhone(owner && card != null ? card.getPhone() : null);
+            vo.setPhoneTail(card == null ? null : card.getPhoneTail());
+            vo.setCardName(card == null ? null : card.getName());
+            vo.setPrincipalDelta(t.getPrincipalDelta());
+            vo.setGiftDelta(t.getGiftDelta());
+            vo.setPayMethod(t.getPayMethod());
+            vo.setStaffId(t.getStaffId());
+            Long whoId = t.getStaffId() != null ? t.getStaffId() : t.getOperatorId();
+            vo.setStaffName(whoId == null ? null : names.computeIfAbsent(whoId, staffNameService::getNickname));
+            vo.setTableNo(t.getTableNo());
+            vo.setOperatedAt(t.getOperatedAt());
+            return vo;
+        }).toList());
+    }
+
+    @PostMapping("/sms-send")
+    @Operation(summary = "0.7.1 发送 6 位验证码（会员扣卡/取酒通用，体验期回测试码）")
+    public CommonResult<SmsSendRespVO> smsSend(@Valid @RequestBody SmsSendReqVO reqVO) {
+        BarSmsCodeService.SendResult r = smsCodeService.send(reqVO.getScene(), reqVO.getPhone());
+        SmsSendRespVO vo = new SmsSendRespVO();
+        vo.setExpiresIn(r.expiresIn());
+        vo.setMockCode(r.mockCode());
+        return success(vo);
+    }
+
+    @PostMapping("/sms-verify")
+    @Operation(summary = "0.7.1 校验 6 位验证码")
+    public CommonResult<Boolean> smsVerify(@Valid @RequestBody SmsVerifyReqVO reqVO) {
+        smsCodeService.verify(reqVO.getScene(), reqVO.getPhone(), reqVO.getCode());
+        return success(true);
+    }
+
     @PostMapping("/pay")
     @Operation(summary = "扣卡结账：从会员卡里收这张单单点部分的钱（最多收到还差的数），记成一笔方式 5 的收款。回这笔收款的编号")
     public CommonResult<Long> pay(@Valid @RequestBody PayVO reqVO) {
         moduleService.require(BarModules.MEMBER);
         permService.requireCash("会员卡扣款");
+        // P1-5：生产环境（!mockEnabled）或显式 requireSms=true 时强制校验 6 位短信验证码，且放到 payMember 幂等检查之后，避免弱网重试误报验证码失效
+        boolean needSms = !smsCodeService.isMockEnabled()
+                || Boolean.TRUE.equals(reqVO.getRequireSms())
+                || (reqVO.getSmsCode() != null && !reqVO.getSmsCode().isBlank());
+        Runnable verifyHook = !needSms ? null : () -> {
+            BarMemberCardDO card = memberService.get(reqVO.getCardId());
+            if (card != null && card.getPhone() != null && !card.getPhone().isBlank()) {
+                smsCodeService.verify("member_pay", card.getPhone(), reqVO.getSmsCode());
+            }
+        };
         return success(payService.payMember(reqVO.getOrderId(), reqVO.getCardId(), reqVO.getAmount(),
-                Boolean.TRUE.equals(reqVO.getClearTable()), BarOrderController.requestId(reqVO.getRequestId())));
+                Boolean.TRUE.equals(reqVO.getClearTable()), BarOrderController.requestId(reqVO.getRequestId()), verifyHook));
     }
 
     // ========== 0.6.6 充卡快捷档位（只是充值面板上的快捷按钮，不改充值怎么算钱；规矩见 BarMemberPresetService） ==========
@@ -255,7 +320,48 @@ public class BarMemberController {
         @NotNull(message = "请填金额")
         private Integer amount;
         private Boolean clearTable;
+        private String smsCode;
+        /** 0.7.4 前端扣卡传 true 强制验码（生产环境默认强制） */
+        private Boolean requireSms;
         private String requestId;
+    }
+
+    @Data
+    public static class TableTopupVO {
+        private Long id;
+        private Long cardId;
+        private String phone;
+        private String phoneTail;
+        private String cardName;
+        private Integer principalDelta;
+        private Integer giftDelta;
+        private Integer payMethod;
+        private Long staffId;
+        private String staffName;
+        private String tableNo;
+        private LocalDateTime operatedAt;
+    }
+
+    @Data
+    public static class SmsSendReqVO {
+        @NotNull(message = "请填手机号")
+        private String phone;
+        private String scene;
+    }
+
+    @Data
+    public static class SmsSendRespVO {
+        private Integer expiresIn;
+        private String mockCode;
+    }
+
+    @Data
+    public static class SmsVerifyReqVO {
+        @NotNull(message = "请填手机号")
+        private String phone;
+        private String scene;
+        @NotNull(message = "请填验证码")
+        private String code;
     }
 
 }

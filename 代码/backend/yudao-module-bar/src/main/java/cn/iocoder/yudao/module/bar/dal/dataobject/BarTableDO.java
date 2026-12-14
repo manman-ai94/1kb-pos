@@ -35,5 +35,7 @@ public class BarTableDO extends BaseDO {
     private String qrToken;
     /** 排序，小的在前 */
     private Integer sort;
+    /** 0.7.2 是否为占桌复台自动生成的隔离临时桌台（如 A1-复1），清台后自动停用 */
+    private Boolean tempReopen;
 
 }

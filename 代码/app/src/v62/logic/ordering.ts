@@ -5,6 +5,8 @@ import * as L from '../live'
 import { live } from '../live'
 import { state, tmp, uid, showToast, openOverlay, closeOverlay } from '../core'
 import { claimTableResponsibility, openTableDetail } from './tables'
+import { startCheckout } from './checkout'
+import { canCash, openStaffQrPaySheet } from './tables63'
 
 // ==================== 2. Staff Ordering ====================
 export function startOrdering() {
@@ -23,28 +25,59 @@ export function toggleSoldOut(menuId) {
   showToast(m.soldOut ? `${m.name} 已沽清 · 客人端同步售罄` : `${m.name} 已恢复在售`);
 }
 
-export function quickAddDraft(menuId, spec?, hold?) {
-  if (live.on) return L.quickAddDraft(menuId, spec, hold);
+export function quickAddDraft(menuId, spec?, hold?, qty = 1) {
+  if (live.on) return L.quickAddDraft(menuId, spec, hold, qty);
   const m = state.menu.find(x => x.id === menuId);
   if (!m) return;
-  const chosenSpec = spec || m.specs[0] || '标准';
+  const addQty = Math.max(1, Number(qty) || 1);
+  const chosenSpec = spec || (m.specs && m.specs[0]) || '标准';
+  const st = hold ? 'held' : 'served';
+  const exist = state.orderDraft.find(d => d.menuId === m.id && d.spec === chosenSpec && d.state === st);
+  if (exist) {
+    exist.qty += addQty;
+    return;
+  }
   const extra = chosenSpec.includes('+¥20') ? 20 : chosenSpec.includes('+¥25') ? 25 : 0;
   state.orderDraft.push({
-    uid: uid(), menuId: m.id, name: m.name, spec: chosenSpec, qty: 1, price: m.price + extra,
-    state: hold ? 'held' : 'served', gifted: false, paidOnline: false, isBottle: !!m.isBottle, isGroupPkg: !!m.isGroupPkg, rushed: false
+    uid: uid(), menuId: m.id, name: m.name, spec: chosenSpec, qty: addQty, price: m.price + extra,
+    state: st, gifted: false, paidOnline: false, isBottle: !!m.isBottle, isGroupPkg: !!m.isGroupPkg, rushed: false
   });
-  showToast(`已加：${m.name}`);
+}
+
+// 0.7.0 #10 点单页卡片内联步进器减一（减掉该商品最后一条草稿）
+export function decMenuDraft(menuId) {
+  for (let i = state.orderDraft.length - 1; i >= 0; i--) {
+    if (state.orderDraft[i].menuId === menuId) {
+      if (state.orderDraft[i].qty > 1) state.orderDraft[i].qty -= 1;
+      else state.orderDraft.splice(i, 1);
+      return;
+    }
+  }
+}
+
+// 0.7.0 #10 购物车抽屉里调整单条数量
+export function changeDraftItemQty(draftUid, delta) {
+  const idx = state.orderDraft.findIndex(d => d.uid === draftUid);
+  if (idx === -1) return;
+  const next = (Number(state.orderDraft[idx].qty) || 1) + delta;
+  if (next <= 0) state.orderDraft.splice(idx, 1);
+  else state.orderDraft[idx].qty = next;
+}
+
+export function clearOrderDraft() {
+  state.orderDraft = [];
 }
 
 export function openOrderSpecModal(menuId) {
   const m = state.menu.find(x => x.id === menuId);
-  tmp.specChosen = m.specs[0] || '标准';
+  tmp.specChosen = (m && m.specs && m.specs[0]) || '标准';
   tmp.specHold = false;
+  tmp.specQty = 1;
   openOverlay('OrderSpecModal', { menuId: m.id });
 }
 
 export function submitOrderDraft() {
-  if (live.on) return L.submitOrderDraft();
+  if (live.on) return L.submitOrderDraft(false);
   if (!state.orderDraft.length) return;
   const t = state.tables.find(x => x.id === state.activeTableId);
   state.orderDraft.forEach(d => {
@@ -52,9 +85,39 @@ export function submitOrderDraft() {
     if (m) m.sales = (m.sales || 0) + d.qty;
   });
   t.subBills[state.activeSubBillIdx].items.unshift(...state.orderDraft);
-  const cnt = state.orderDraft.length;
+  const cnt = state.orderDraft.reduce((s, d) => s + (Number(d.qty) || 1), 0);
   state.orderDraft = [];
   state.subScreen = null;
   openTableDetail(t.id);
   showToast(`已落单 ${cnt} 份 · 吧台自动出票`);
+}
+
+// 0.7.0 #17 点单界面「结账付款」：有待落单商品先落单再直达结账（外场无现金权限则弹亮码收款）
+export async function submitAndCheckout() {
+  const tid = state.activeTableId;
+  if (live.on) {
+    if (!canCash()) {
+      if (state.orderDraft.length) await L.submitOrderDraft(false);
+      state.subScreen = null;
+      openStaffQrPaySheet(tid);
+      return;
+    }
+    return L.submitOrderDraft(true);
+  }
+  const t = state.tables.find(x => x.id === tid);
+  if (!t) return;
+  if (state.orderDraft.length) {
+    state.orderDraft.forEach(d => {
+      const m = state.menu.find(x => x.id === d.menuId);
+      if (m) m.sales = (m.sales || 0) + d.qty;
+    });
+    t.subBills[state.activeSubBillIdx].items.unshift(...state.orderDraft);
+    state.orderDraft = [];
+  }
+  if (!canCash()) {
+    state.subScreen = null;
+    openStaffQrPaySheet(tid);
+    return;
+  }
+  startCheckout();
 }

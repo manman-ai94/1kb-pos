@@ -7,8 +7,8 @@ defineOptions({ options: { virtualHost: true } })
 // 3. 底部固定左下角「预订」、右下角绯烟红「开台」。
 import { live, todayStr } from '../live'
 import { computed, ref } from 'vue'
-import { state as coreState, closeOverlay, fmt, showToast } from '../core'
-import { matchOpenTail, lockerKeyOf, confirmOpenTable, createReservation } from '../logic/tables'
+import { state as coreState, closeOverlay, openOverlay, fmt, showToast } from '../core'
+import { matchOpenTail, lockerKeyOf, confirmOpenTable, createReservation, saveOpenTableEdit, openTableDetail, openReopenTableModal } from '../logic/tables'
 import {
   OPEN_TYPES,
   STAFF_CURRENT_TOKEN,
@@ -220,29 +220,40 @@ function toggleTakeAll() {
     state.openForm.takeOutLocker = true
   }
 }
+function onBackTap() {
+  if (f.value && f.value.editMode) {
+    state.activeTableId = props.tid
+    openOverlay('TableDetailSheet', {})
+    return
+  }
+  closeOverlay()
+}
 </script>
 
 <template>
   <view v-if="t" class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
-    <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @click="closeOverlay()"></view>
-    <view class="relative sheet-up k63-op-sheet max-h-[88%] flex flex-col overflow-hidden">
+    <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @click="onBackTap()"></view>
+    <view class="relative sheet-up k63-op-sheet k63-op-compact flex flex-col overflow-hidden">
       <view class="k63-op-top-pin">
         <view class="k63-op-grabber"></view>
-        <!-- 顶栏：大台号 + 区域/座数/默认低消 + 关闭 -->
+        <!-- 0.7.0 #3 返回键置顶左上角 + 紧凑顶栏（支持编辑已开台信息模式 #16） -->
         <view class="k63-op-head">
-          <view class="min-w-0">
-            <text class="k63-op-tid font-display">{{ t.id }}</text>
-            <view class="k63-op-sub font-mono-num">{{ t.area }} · {{ t.seats }}座{{ t.minSpend > 0 ? ' · 默认低消 ' + fmt(t.minSpend) : '' }}</view>
+          <view class="k63-op-head-l">
+            <view class="k63-op-back" data-qa="open-back-btn" @click="onBackTap()">‹</view>
+            <view class="min-w-0">
+              <text class="k63-op-tid font-display">{{ f.editMode ? '编辑 ' + t.id : t.id }}</text>
+              <view class="k63-op-sub font-mono-num">{{ t.area }} · {{ t.seats }}座{{ t.minSpend > 0 ? ' · 低消 ' + fmt(t.minSpend) : '' }}</view>
+            </view>
           </view>
-          <view class="k63-op-close" @click="closeOverlay()">✕</view>
+          <view v-if="!f.editMode" class="k63-td-top-btn" data-qa="empty-reopen-btn" @click="openReopenTableModal(t.id)">复台</view>
         </view>
       </view>
 
       <scroll-view scroll-y enhanced :show-scrollbar="false" class="k63-op-body-scroll no-scrollbar">
         <view class="k63-op-body-in">
 
-        <!-- 第 1 行：开台类型 + 按类型设置默认营销 -->
-        <view class="k63-op-row-col">
+        <!-- 第 1 行：开台类型 + 按类型设置默认营销（编辑已开台时不显示） -->
+        <view v-if="!f.editMode" class="k63-op-row-col">
           <view class="k63-op-row-main">
             <view class="flex items-center gap-2 shrink-0">
               <text class="k63-op-k">开台类型</text>
@@ -463,9 +474,10 @@ function toggleTakeAll() {
         </view>
       </scroll-view>
 
-      <!-- 底部固定双主键：左下角预订 · 右下角开台（任何高度下永不遮挡） -->
+      <!-- 底部固定主键：编辑模式为单按钮「保存修改」；空台开台为左下角预订 · 右下角开台 -->
       <view class="k63-op-foot-pin k64-safe-b">
-        <view class="k63-op-actions">
+        <view v-if="f.editMode" class="as-btn k63-op-btn-open" data-qa="open-save-edit-btn" @click="saveOpenTableEdit(tid)">保存修改</view>
+        <view v-else class="k63-op-actions">
           <view
             class="as-btn k63-op-btn-res"
             :class="f.showReserve ? 'k63-op-btn-res-on' : ''"

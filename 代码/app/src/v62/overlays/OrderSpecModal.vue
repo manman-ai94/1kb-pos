@@ -1,10 +1,10 @@
 <script setup lang="ts">
 // 小程序里组件外面会多一层壳，弹性排法传不进去；virtualHost 让这一层不存在（跟网页版一样）
 defineOptions({ options: { virtualHost: true } })
-// 6.2 点单页的规格面板：照 Gemini 原型 openOrderSpecModal() 里 renderOverlay 的那一段原样搬的。
-// 原型靠 window._redrawSpec 自己重画自己；这里选中的规格、挂不挂起放在 tmp.specChosen / tmp.specHold，改了页面自己变。
+// 0.7.0 #10 点单规格与数量弹窗：去掉「下单先挂起」，改为顶部商品图片展示 + 规格选择 + 数量选择
 import { computed } from 'vue'
-import { state as coreState, tmp as coreTmp, closeOverlay } from '../core'
+import { state as coreState, tmp as coreTmp, fmt, closeOverlay } from '../core'
+import { img } from '@/utils/format'
 import { quickAddDraft } from '../logic/ordering'
 
 const props = defineProps<{ menuId: string }>()
@@ -12,24 +12,89 @@ const state = coreState as any
 const tmp = coreTmp as any
 
 const m = computed<any>(() => state.menu.find((x: any) => x.id === props.menuId))
+const picUrl = computed(() => {
+  const raw = m.value && (m.value.picUrl || m.value.image || '')
+  return raw ? img(raw) : ''
+})
+const artClass = computed(() => {
+  const k = m.value && m.value.tone ? (Number(m.value.tone) % 5) : 0
+  if (k === 1) return 'k63-ord-art-1'
+  if (k === 2) return 'k63-ord-art-2'
+  if (k === 3) return 'k63-ord-art-3'
+  if (k === 4) return 'k63-ord-art-4'
+  return 'k63-ord-art-0'
+})
+const qty = computed<number>(() => Math.max(1, Number(tmp.specQty) || 1))
+const unitPrice = computed<number>(() => {
+  if (!m.value) return 0
+  const chosen = String(tmp.specChosen || '')
+  const match = chosen.match(/\+¥(\d+(?:\.\d+)?)/)
+  const extra = match ? Number(match[1]) || 0 : 0
+  return (Number(m.value.price) || 0) + extra
+})
+
+function stepQty(d: number) {
+  tmp.specQty = Math.max(1, Math.min(99, qty.value + d))
+}
+
+function confirmAdd() {
+  if (!m.value) return
+  quickAddDraft(m.value.id, tmp.specChosen, false, qty.value)
+  closeOverlay()
+}
 </script>
 
 <template>
   <view v-if="m" class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
     <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @click="closeOverlay()"></view>
-    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-4">
-      <view class="flex items-center justify-between">
-        <view><view class="font-serif-bar text-base">{{ m.name }}</view><view class="text-[11px] text-[#8E93A4] mt-0.5">{{ m.desc }}</view></view>
-        <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center" @click="closeOverlay()">✕</view>
+    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3.5">
+      <view class="flex items-center justify-between gap-2">
+        <view class="min-w-0">
+          <view class="font-serif-bar text-base text-[#F3F4F8] truncate">{{ m.name }}</view>
+          <view v-if="m.desc" class="text-[11px] text-[#8E93A4] mt-0.5 truncate">{{ m.desc }}</view>
+        </view>
+        <view class="k63-op-close" @click="closeOverlay()">✕</view>
       </view>
-      <view class="flex gap-2 flex-wrap">
-        <view v-for="s in m.specs" :key="s" class="as-btn px-3.5 py-2 rounded-full text-xs text-center" :class="tmp.specChosen === s ? 'btn-silver' : 'btn-dark'" @click="tmp.specChosen = s">{{ s }}</view>
+
+      <!-- 商品图片展示（替代原来的「下单先挂起」） -->
+      <view class="k63-spec-hero" :class="artClass">
+        <image v-if="picUrl" :src="picUrl" mode="aspectFill" class="k63-ord-img" />
+        <template v-else>
+          <view class="k63-ord-art-emblem">
+            <text class="k63-ord-art-ch">{{ m.name ? m.name.slice(0, 1) : '酒' }}</text>
+          </view>
+          <text class="k63-ord-art-en font-mono-num">{{ m.en ? String(m.en).slice(0, 14).toUpperCase() : 'SIGNATURE' }}</text>
+        </template>
       </view>
-      <view class="flex items-center justify-between py-2 border-t border-white/[0.06]">
-        <text class="text-xs text-[#8E93A4]">下单先挂起（待客人喊再出）</text>
-        <view class="as-btn px-3 py-1 rounded-full text-[11px] text-center" :class="tmp.specHold ? 'btn-vapor' : 'btn-dark'" @click="tmp.specHold = !tmp.specHold">{{ tmp.specHold ? '已挂起' : '立即出' }}</view>
+
+      <!-- 规格选择 -->
+      <view v-if="m.specs && m.specs.length" class="space-y-2">
+        <view class="text-[11px] text-[#8E93A4]">规格</view>
+        <view class="flex gap-2 flex-wrap">
+          <view
+            v-for="s in m.specs"
+            :key="s"
+            class="as-btn px-3.5 py-2 rounded-full text-xs text-center"
+            :class="tmp.specChosen === s ? 'btn-silver' : 'btn-dark'"
+            @click="tmp.specChosen = s"
+          >{{ s }}</view>
+        </view>
       </view>
-      <view class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center" @click="quickAddDraft(m.id, tmp.specChosen, tmp.specHold); closeOverlay()">加入本轮</view>
+
+      <!-- 数量选择 -->
+      <view class="k63-spec-qty-row">
+        <view>
+          <text class="text-xs text-[#8E93A4]">数量</text>
+          <text class="ml-2 font-mono-num text-sm text-[#F3F4F8] font-medium">{{ fmt(unitPrice * qty) }}</text>
+        </view>
+        <view class="k63-op-stepper">
+          <view class="k63-op-step-btn font-mono-num" data-qa="spec-qty-minus" @click="stepQty(-1)">−</view>
+          <text class="k63-op-step-val font-mono-num">{{ qty }}</text>
+          <view class="k63-op-step-btn font-mono-num" data-qa="spec-qty-plus" @click="stepQty(1)">+</view>
+        </view>
+      </view>
+
+      <view class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center font-medium" data-qa="spec-confirm-add" @click="confirmAdd()">加入购物车 · {{ fmt(unitPrice * qty) }}</view>
     </view>
   </view>
 </template>

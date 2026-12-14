@@ -27,7 +27,7 @@ const tw62Classes = () => ({
 import { rmSync, existsSync, readFileSync } from "node:fs";
 import { Agent as HttpsAgent } from "node:https";
 import { join, resolve } from "node:path";
-const tiyanAgent = new HttpsAgent({ keepAlive: true, maxSockets: 8, keepAliveMsecs: 30000 });
+const tiyanAgent = new HttpsAgent({ keepAlive: false, maxSockets: 16 });
 const slimMp = () => ({
   name: "slim-mp-static",
   closeBundle() {
@@ -77,8 +77,8 @@ export default defineConfig({
         changeOrigin: true,
         secure: true,
         agent: tiyanAgent,
-        timeout: 30000,
-        proxyTimeout: 30000,
+        timeout: 12000,
+        proxyTimeout: 12000,
         rewrite: (p) => p.replace(/^\/tiyan-api/, "/admin-api"),
       },
     },

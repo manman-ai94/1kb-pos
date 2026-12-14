@@ -47,6 +47,8 @@ public class BarCashCallService {
     @Resource
     private BarPayService payService;
     @Resource
+    private BarVoidApprovalService voidApprovalService;
+    @Resource
     private BarStaffNameService staffNameService;
     @Resource
     private TransactionTemplate transactionTemplate;
@@ -58,6 +60,8 @@ public class BarCashCallService {
             if (order.getStatus() != BarOrderDO.STATUS_OPEN || order.getOpenKey() == null) {
                 throw exception(CASH_CALL_ORDER_INVALID);
             }
+            // P1-9：挂审期间提前在呼叫吧台收现金这一步拦截，避免外场先收现后入箱失败产生盲盘差额
+            voidApprovalService.requireNoPending(orderId);
             int due = payService.quote(order).getNormalDue();
             if (due <= 0) {
                 throw exception(CASH_CALL_NOTHING);

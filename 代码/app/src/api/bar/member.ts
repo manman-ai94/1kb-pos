@@ -15,8 +15,28 @@ export interface MemberTxn { id: number; type: number; principalDelta: number; g
 export const getMemberTxns = (cardId: number) => request<MemberTxn[]>('GET', '/bar/member/txns', { cardId })
 /** 撤回一笔充值：卡里的本金、赠送都还够这一笔才撤得了；业绩和提成冲回原归属员工。要能经手现金，还要有退款权限 */
 export const memberTopupUndo = (txnId: number, reason?: string, requestId?: string) => request<number>('POST', '/bar/member/topup-undo', { txnId, reason: reason || undefined, requestId: requestId || undefined })
-export const memberPay = (orderId: number, cardId: number, amount: number, clearTable?: boolean, requestId?: string) =>
-  request<number>('POST', '/bar/member/pay', { orderId, cardId, amount, clearTable: clearTable || undefined, requestId: requestId || undefined })
+export interface TableTopup {
+  id: number
+  cardId: number
+  phone: string | null
+  phoneTail: string | null
+  cardName: string | null
+  principalDelta: number
+  giftDelta: number
+  payMethod: number | null
+  staffId: number | null
+  staffName: string | null
+  tableNo: string | null
+  operatedAt: number
+}
+export const getTodayTopups = (tableNo?: string) =>
+  request<TableTopup[]>('GET', '/bar/member/today-topups', tableNo ? { tableNo } : {})
+export const sendSmsCode = (phone: string, scene?: string) =>
+  request<{ expiresIn: number; mockCode: string }>('POST', '/bar/member/sms-send', { phone, scene: scene || 'member_pay' })
+export const verifySmsCode = (phone: string, code: string, scene?: string) =>
+  request<boolean>('POST', '/bar/member/sms-verify', { phone, code, scene: scene || 'member_pay' })
+export const memberPay = (orderId: number, cardId: number, amount: number, clearTable?: boolean, requestId?: string, smsCode?: string, requireSms?: boolean) =>
+  request<number>('POST', '/bar/member/pay', { orderId, cardId, amount, clearTable: clearTable || undefined, requestId: requestId || undefined, smsCode: smsCode || undefined, requireSms: requireSms ? true : undefined })
 
 /** 桌台页一次取齐：所有还占着桌、没结清的单的详情（每一张跟 getOrder 回的一样）。0.6.0-Prep 加的，省得一张单调一次 */
 export const getOpenDetails = () => request<any[]>('GET', '/bar/order/open-details')

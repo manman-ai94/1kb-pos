@@ -91,6 +91,10 @@ export interface Wine {
    */
   remain: number
   locker?: string | null
+  /** 0.7.3 #9 酒卡号（存酒自动生成） */
+  cardNo?: string | null
+  /** 0.7.3 #9 取酒号（6 位核验码，未验码按手机号查时后端不返回） */
+  takeCode?: string | null
   /** 0 存着 1 已取完 2 已作废（WINE_STORED、WINE_TAKEN、WINE_VOIDED）。店员只拿得到存着的 */
   status: number
   /** 存进来的那一刻（日历上的时间），毫秒 */
@@ -320,3 +324,29 @@ export const getWineSetting = () => request<WineSetting>('GET', '/bar/wine/setti
  * 后端一张最多 4 MB，只收 JPG、PNG、WEBP；一个人一天里传了没存的最多 30 张（再传报"没存的照片太多了，明天再拍"）。存酒关了报"还没开通"
  */
 export const uploadWinePhoto = (filePath: string): Promise<PhotoSaved> => uploadPhoto('/bar/wine/photo-upload', filePath)
+
+// ---------- 0.7.3/0.7.4 #9 智能取酒（服务端脱敏手机号源解析 + 短信验证码，或酒卡号 + 取酒号） ----------
+export interface TablePhoneOption {
+  source: string
+  label: string
+  masked: string
+  tail: string
+}
+export const getTablePhones = (orderId: number) =>
+  request<TablePhoneOption[]>('GET', '/bar/wine/table-phones', { orderId })
+export const sendWineSmsCode = (b: { phone?: string; orderId?: number; phoneSource?: string }) =>
+  request<{ expiresIn: number; mockCode?: string | null }>('POST', '/bar/wine/sms-send', b)
+export const smartFindWines = (params: { phone?: string; orderId?: number; phoneSource?: string; cardNo?: string; takeCode?: string }) =>
+  request<Wine[]>('GET', '/bar/wine/smart-find', params)
+export const smartTakeWine = (b: {
+  wineId?: number
+  wineIds?: number[]
+  orderId?: number
+  remainAfter?: number | null
+  phone?: string
+  phoneSource?: string
+  smsCode?: string
+  cardNo?: string
+  takeCode?: string
+  requestId?: string
+}) => request<number>('POST', '/bar/wine/smart-take', b)

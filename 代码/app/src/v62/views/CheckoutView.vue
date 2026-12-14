@@ -1,21 +1,21 @@
 <script setup lang="ts">
 // 小程序里组件外面会多一层壳，弹性排法传不进去；virtualHost 让这一层不存在（跟网页版一样）
 defineOptions({ options: { virtualHost: true } })
-// 6.2 结账页：照 Gemini 原型 renderCheckoutView() 原样搬的（结构、类名、文字都不改）。
-import { computed } from 'vue'
-import { state as coreState, fmt } from '../core'
-import { calcCheckoutMetrics, toggleSplitPick, verifyGroupVouchersNow, openSplitTenderModal, openWhiteQrPaymentModal, openCreditSignerModal, payNormal } from '../logic/checkout'
+// 0.7.1 #14 结账页升级：
+// - 去掉「先收一部分」那一行，突出展示折扣选择
+// - 现金按钮右侧配现金金额填写框；点现金弹确认结账框；输入部分现金后微信/支付宝实时扣减显示剩余金额
+// - 点会员卡进入手机号查余额 + 短信验证码核验扣款
+import { computed, ref, watch } from 'vue'
+import { state as coreState, fmt, showToast } from '../core'
+import { calcCheckoutMetrics, toggleSplitPick, verifyGroupVouchersNow, openWhiteQrPaymentModal, openCreditSignerModal, confirmCashCheckout, payCashPlusChannel } from '../logic/checkout'
 import { openTableDetail } from '../logic/tables'
 import { openMemberPaySheet } from '../logic/member63'
 import { live } from '../live'
 import { quickBottleCheckInFromTable } from '../logic/lockers'
 
 const state = coreState as any
-// 会员卡扣款的按钮：真数据、开通了会员储值、能经手现金才出
-const memberBtn = computed(() => live.on && state.memberOn && state.canCash !== false)
+const memberBtn = computed(() => (!live.on || (state.memberOn && state.canCash !== false)))
 
-// 原型每次重画都现算一遍 calcCheckoutMetrics()；这里放进 computed，数据一变自己重算。
-// 结清那一下桌上的单先被清空、紧接着才退出这一屏：这中间算不出来就先不画（原型是整页一起重画，没有这一瞬）。
 const m = computed<any>(() => {
   const t = state.tables.find((x: any) => x.id === state.activeTableId)
   if (!t || !t.subBills[state.activeSubBillIdx]) return null
@@ -24,6 +24,78 @@ const m = computed<any>(() => {
 const c = computed<any>(() => state.checkout)
 const hasBottle = computed<boolean>(() => !!m.value && (m.value.activeItems.some((i: any) => i.isBottle) || m.value.t.subBills.some((sb: any) => sb.items.some((i: any) => i.isBottle))))
 const discounts = [{ l: '无', r: 1 }, { l: '9折', r: 0.9 }, { l: '85折', r: 0.85 }]
+
+// 现金输入框与联动余款
+const cashInput = ref<string>('')
+const cashModal = ref<boolean>(false)
+const mixModal = ref<{ label: string; key: 'wx' | 'ali'; cash: number; rem: number } | null>(null)
+
+watch(() => [m.value && m.value.t && m.value.t.id, m.value && m.value.normalDue], () => {
+  cashInput.value = ''
+  cashModal.value = false
+  mixModal.value = null
+})
+
+const dueNum = computed<number>(() => (m.value ? Math.max(0, Number(m.value.normalDue) || 0) : 0))
+// P0-6 & P1-3：联台合并结账或按品分账/按单结账时禁用部分现金拆分，防止只收主单卡死或记错整单
+const disableCashSplit = computed<boolean>(() => !!(m.value && (m.value.linkedT || c.value.splitMode)))
+const cashNum = computed<number>(() => {
+  if (disableCashSplit.value) return 0
+  const raw = Number(cashInput.value)
+  if (!Number.isFinite(raw) || raw <= 0) return 0
+  return Math.min(dueNum.value, Math.round(raw * 100) / 100)
+})
+const remNum = computed<number>(() => Math.max(0, Math.round((dueNum.value - cashNum.value) * 100) / 100))
+const cashToConfirm = computed<number>(() => (cashNum.value > 0 ? cashNum.value : dueNum.value))
+
+function onTapMemberPay() {
+  if (c.value && c.value.splitMode) {
+    return showToast('按单/分账结算请用现金、微信或支付宝；会员卡请整桌扣款', true)
+  }
+  openMemberPaySheet(remNum.value > 0 ? remNum.value : dueNum.value)
+}
+
+function onCashInput(e: any) {
+  cashInput.value = String((e && e.detail && e.detail.value) || '')
+}
+
+function onTapCash() {
+  if (!m.value) return
+  if (m.value.groupDue > 0) return showToast('请先核销团购套餐券', true)
+  if (state.checkout.splitMode && !state.checkout.splitSelected.length) return showToast('请先勾选要分账结算的酒水', true)
+  cashModal.value = true
+}
+
+function doConfirmCash() {
+  const amt = cashToConfirm.value
+  cashModal.value = false
+  cashInput.value = ''
+  confirmCashCheckout(amt, dueNum.value)
+}
+
+function onTapChannel(ch: 'wx' | 'ali') {
+  if (!m.value) return
+  if (m.value.groupDue > 0) return showToast('请先核销团购套餐券', true)
+  if (state.checkout.splitMode && !state.checkout.splitSelected.length) return showToast('请先勾选要分账结算的酒水', true)
+  const label = ch === 'ali' ? '支付宝' : '微信'
+  if (cashNum.value > 0) {
+    if (remNum.value <= 0) {
+      cashModal.value = true
+      return
+    }
+    mixModal.value = { label, key: ch, cash: cashNum.value, rem: remNum.value }
+    return
+  }
+  openWhiteQrPaymentModal(dueNum.value, ch)
+}
+
+function doConfirmMix() {
+  const info = mixModal.value
+  if (!info) return
+  mixModal.value = null
+  cashInput.value = ''
+  payCashPlusChannel(info.cash, info.label, info.key, info.rem)
+}
 </script>
 
 <template>
@@ -33,7 +105,7 @@ const discounts = [{ l: '无', r: 1 }, { l: '9折', r: 0.9 }, { l: '85折', r: 0
         <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center shrink-0" @click="state.subScreen = null; openTableDetail(m.t.id)">‹</view>
         <view class="min-w-0">
           <view class="text-sm font-semibold truncate">{{ m.t.id }} 结账 {{ !m.isSingleSubBill ? '· ' + m.sb.label : '' }}</view>
-          <view class="text-[10px] text-[#8E93A4] truncate">{{ m.linkedT ? `含联台 ${m.linkedT.id}` : !m.isSingleSubBill ? '独立结算本搭台，其余搭台保留在座' : '单桌结算' }}</view>
+          <view class="text-[10px] text-[#8E93A4] truncate">{{ m.linkedT ? `含联台 ${m.linkedT.id}` : !m.isSingleSubBill ? '独立结算本搭台，其余搭台保留在座' : c.splitMode ? '按勾选订单金额结账' : '单桌结算' }}</view>
         </view>
       </view>
       <view class="as-btn px-2.5 py-1 rounded-full text-[10px] text-center shrink-0 whitespace-nowrap" :class="c.splitMode ? 'btn-silver' : 'btn-dark'" @click="state.checkout.splitMode = !state.checkout.splitMode; state.checkout.splitSelected = []">按品分账</view>
@@ -56,7 +128,6 @@ const discounts = [{ l: '无', r: 1 }, { l: '9折', r: 0.9 }, { l: '85折', r: 0
               v-for="it in m.activeItems"
               :key="it.uid"
               class="py-1.5 flex items-center justify-between text-xs border-b border-white/[0.05] last:border-0"
-              :class="c.splitMode ? 'cursor-pointer' : ''"
               @click="c.splitMode ? toggleSplitPick(it.uid) : null"
             >
               <view class="flex items-center gap-2">
@@ -78,9 +149,10 @@ const discounts = [{ l: '无', r: 1 }, { l: '9折', r: 0.9 }, { l: '85折', r: 0
           <view class="as-btn px-3 py-1.5 rounded-full btn-silver text-[11px] text-center" @click="verifyGroupVouchersNow()">核销团购券</view>
         </view>
 
+        <!-- #14 去掉「先收一部分」，保留清晰的折扣选择与低消/定金明细 -->
         <view class="p-3.5 rounded-2xl card-metal space-y-2.5 text-xs">
           <view class="flex items-center justify-between">
-            <text class="text-[#8E93A4]">单点优惠</text>
+            <text class="text-[#8E93A4]">折扣选择</text>
             <view class="flex gap-1.5">
               <view v-for="d in discounts" :key="d.l" class="as-btn px-2.5 py-1 rounded-full text-[10px] text-center" :class="c.discountRate === d.r ? 'btn-silver' : 'btn-dark'" @click="state.checkout.discountRate = d.r">{{ d.l }}</view>
               <view class="as-btn px-2.5 py-1 rounded-full text-[10px] text-center" :class="c.roundZero ? 'btn-silver' : 'btn-dark'" @click="state.checkout.roundZero = !state.checkout.roundZero">抹零</view>
@@ -95,11 +167,7 @@ const discounts = [{ l: '无', r: 1 }, { l: '9折', r: 0.9 }, { l: '85折', r: 0
           </view>
           <view v-if="m.depositDeduct > 0" class="flex justify-between text-[#CFD6E6]"><text>预订预收定金抵消</text><text class="font-mono-num">−{{ fmt(m.depositDeduct) }}</text></view>
           <view v-if="m.depositRefund > 0" class="flex justify-between text-[#E06478]"><text>定金超出消费 · 需退还客人</text><text class="font-mono-num">{{ fmt(m.depositRefund) }}</text></view>
-          <view v-if="m.persistedPaid > 0" class="flex justify-between text-[#CFD6E6]"><text>本单已分开实收（落库留痕）</text><text class="font-mono-num">−{{ fmt(m.persistedPaid) }}</text></view>
-          <view v-if="!c.splitMode && m.normalDue > 0" class="flex items-center justify-between pt-2 border-t border-white/[0.06]">
-            <text class="text-[#8E93A4]">分开收（现金+扫码混合）</text>
-            <view class="as-btn text-[11px] text-[#CFD6E6] underline text-center" @click="openSplitTenderModal(m.normalDue)">先收一部分</view>
-          </view>
+          <view v-if="m.persistedPaid > 0" class="flex justify-between text-[#CFD6E6]"><text>本单已实收（已入账）</text><text class="font-mono-num">−{{ fmt(m.persistedPaid) }}</text></view>
         </view>
 
         <view v-if="hasBottle" class="w-full p-3 rounded-2xl btn-dark flex items-center justify-between text-xs" @click="quickBottleCheckInFromTable(m.t.id)">
@@ -108,17 +176,72 @@ const discounts = [{ l: '无', r: 1 }, { l: '9折', r: 0.9 }, { l: '85折', r: 0
       </view>
     </scroll-view>
 
-    <view class="p-4 border-t border-white/[0.08] bg-[#0B0B10] space-y-3 k64-safe-b">
+    <!-- #14 全新结算控制坞：现金 + 右侧金额输入框 -> 微信/支付宝金额实时联动 + 会员卡验证码扣款 + 签单 -->
+    <view class="p-4 border-t border-white/[0.08] bg-[#0B0B10] space-y-2.5 k64-safe-b">
       <view class="flex items-baseline justify-between">
-        <text class="text-xs text-[#8E93A4]">{{ m.groupDue > 0 ? '请先核销团购券 · 单点应收' : m.depositRefund > 0 ? '定金足够 · 结清并退余款' : '本笔应收' }}</text>
-        <text class="font-mono-num text-2xl font-medium silver-text">{{ fmt(m.normalDue) }}</text>
+        <text class="text-xs text-[#8E93A4]">{{ m.groupDue > 0 ? '请先核销团购券 · 单点应收' : m.depositRefund > 0 ? '定金足够 · 结清并退余款' : cashNum > 0 ? '总应收 ' + fmt(dueNum) + ' · 减现后余' : '本笔应收' }}</text>
+        <text class="font-mono-num text-2xl font-medium silver-text">{{ fmt(cashNum > 0 ? remNum : dueNum) }}</text>
       </view>
-      <view class="grid gap-2 text-xs" :class="memberBtn ? 'grid-cols-4' : 'grid-cols-3'">
-        <view class="as-btn py-3 rounded-full btn-dark text-center" @click="payNormal('现金', 'cash', m.normalDue)">现金</view>
-        <view class="as-btn py-3 rounded-full btn-dark text-center" @click="openCreditSignerModal(m.normalDue)">签单</view>
-        <!-- 0.6.1 会员卡扣款：母本的结账栏没有这一个；开通了会员储值、能经手现金的人才看得到 -->
-        <view v-if="memberBtn" class="as-btn py-3 rounded-full btn-dark text-center" data-qa="checkout-member" @click="openMemberPaySheet(m.normalDue)">会员卡</view>
-        <view class="as-btn py-3 rounded-full btn-vapor text-center" @click="openWhiteQrPaymentModal(m.normalDue)">收款码</view>
+
+      <!-- 现金行：左「现金」确认按钮 + 右金额填写框（联台合并或按单分账时隐藏拆笔输入框防卡死） -->
+      <view class="k63-pay-cash-row">
+        <view class="as-btn k63-pay-cash-btn" data-qa="checkout-cash-btn" @click="onTapCash()">{{ dueNum <= 0 ? '现金结清' : '现金' }}</view>
+        <view v-if="!disableCashSplit" class="k63-pay-cash-box">
+          <text class="k63-pay-cash-pre font-mono-num">¥</text>
+          <input
+            type="digit"
+            :value="cashInput"
+            placeholder="填现金金额（留空全额收现）"
+            placeholder-style="color:#5E667A"
+            class="k63-pay-cash-in font-mono-num"
+            data-qa="checkout-cash-input"
+            @input="onCashInput"
+          />
+          <text v-if="cashInput" class="k63-pay-cash-clr" @click="cashInput = ''">✕</text>
+        </view>
+        <view v-else class="flex-1 text-[11px] text-[#8E93A4] truncate">
+          {{ m.linkedT ? '联台合并请直接整笔结算' : '按单/分账结算请选全额渠道' }}
+        </view>
+      </view>
+
+      <!-- 微信 / 支付宝（填现金后自动显示减现后的剩余金额） -->
+      <view class="k63-pay-grid2">
+        <view class="as-btn k63-pay-wx font-mono-num" data-qa="checkout-wx-btn" @click="onTapChannel('wx')">微信 {{ fmt(remNum) }}</view>
+        <view class="as-btn k63-pay-ali font-mono-num" data-qa="checkout-ali-btn" @click="onTapChannel('ali')">支付宝 {{ fmt(remNum) }}</view>
+      </view>
+
+      <!-- 会员卡（查余额+验证码扣款） / 签单 -->
+      <view class="k63-pay-grid2">
+        <view v-if="memberBtn" class="as-btn k63-pay-sub k63-pay-mem" data-qa="checkout-member" @click="onTapMemberPay()">会员卡扣款</view>
+        <view class="as-btn k63-pay-sub" @click="openCreditSignerModal(dueNum)">签单挂账</view>
+      </view>
+    </view>
+
+    <!-- 现金收款确认结账弹窗 -->
+    <view v-if="cashModal" class="k63-cfm-mask">
+      <view class="absolute inset-0 bg-black/80" @click="cashModal = false"></view>
+      <view class="k63-cfm-card">
+        <view class="text-sm font-semibold text-[#F3F4F8]">现金收款确认结账</view>
+        <view class="text-xs text-[#8E93A4]">
+          {{ cashToConfirm >= dueNum ? `确认已收到客人现金 ${fmt(cashToConfirm)} 并结清 ${m.t.id} 桌？` : `确认先收现金 ${fmt(cashToConfirm)}？收完后还剩 ${fmt(dueNum - cashToConfirm)} 待结。` }}
+        </view>
+        <view class="k63-pay-grid2">
+          <view class="as-btn k63-pay-sub" @click="cashModal = false">取消</view>
+          <view class="as-btn k63-pay-wx" data-qa="checkout-cash-confirm" @click="doConfirmCash()">确认收现</view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 现金 + 微信/支付宝混合收款确认弹窗 -->
+    <view v-if="mixModal" class="k63-cfm-mask">
+      <view class="absolute inset-0 bg-black/80" @click="mixModal = null"></view>
+      <view class="k63-cfm-card">
+        <view class="text-sm font-semibold text-[#F3F4F8]">确认混合收款结账</view>
+        <view class="text-xs text-[#8E93A4] font-mono-num">现金 {{ fmt(mixModal.cash) }} + {{ mixModal.label }} {{ fmt(mixModal.rem) }}，合计 {{ fmt(mixModal.cash + mixModal.rem) }}，确认结清 {{ m.t.id }} 桌？</view>
+        <view class="k63-pay-grid2">
+          <view class="as-btn k63-pay-sub" @click="mixModal = null">取消</view>
+          <view class="as-btn k63-pay-wx" data-qa="checkout-mix-confirm" @click="doConfirmMix()">确认收款</view>
+        </view>
       </view>
     </view>
   </view>

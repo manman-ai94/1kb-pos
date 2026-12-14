@@ -5,25 +5,31 @@ import * as L from '../live'
 import { live } from '../live'
 import { state, tmp, showToast, openOverlay, closeOverlay } from '../core'
 
-export function quickBottleCheckInFromTable(tid) {
-  if (live.on) return L.quickBottleCheckInFromTable(tid);
+export function quickBottleCheckInFromTable(tid, presetWine?) {
+  if (live.on) return L.quickBottleCheckInFromTable(tid, presetWine);
   const empty = state.lockers.find(l => !l.occupied);
   if (!empty) { showToast('酒柜已满', true); return; }
-  openNewLockerModal(empty.slot, tid);
+  openNewLockerModal(empty.slot, tid, presetWine);
 }
 
 // fromTable 后面的问号：酒柜页点空柜时只传柜号（原型也是只传一个），不加类型检查会报少传
-export function openNewLockerModal(slot, fromTable?) {
-  if (live.on) return L.openNewLockerModal(slot, fromTable);
-  tmp.nlGuest = '张先生'; tmp.nlPhone = '13800139900'; tmp.nlWine = '麦卡伦 12 年双桶'; tmp.nlRemain = 5;
+export function openNewLockerModal(slot, fromTable?, presetWine?) {
+  if (live.on) return L.openNewLockerModal(slot, fromTable, presetWine);
+  const t = fromTable ? state.tables.find(x => x.id === fromTable) : null;
+  tmp.nlGuest = (t && t._cname) || '';
+  tmp.nlPhone = '';
+  tmp.nlWine = presetWine || '麦卡伦 12 年双桶';
+  tmp.nlRemain = 5;
   openOverlay('NewLockerModal', { slot, fromTable });
 }
 
 export function commitNewLocker(slot) {
   if (live.on) return L.commitNewLocker(slot);
   const l = state.lockers.find(x => x.slot === slot);
-  const ph = String(tmp.nlPhone || '13800139900');
-  Object.assign(l, { occupied: true, inUseTable: null, guest: tmp.nlGuest || '张先生', phone: ph, tail: ph.slice(-4), wine: tmp.nlWine || '自带威士忌', remain: tmp.nlRemain || 5, expireDays: 90, code: '1KB-' + ph.slice(-4), pref: '常规' });
+  const ph = String(tmp.nlPhone || '').trim();
+  if (!/^1\d{10}$/.test(ph)) { showToast('请先输入 11 位手机号（必填）', true); return; }
+  const guest = String(tmp.nlGuest || '').trim() || ('尾号' + ph.slice(-4));
+  Object.assign(l, { occupied: true, inUseTable: null, guest, phone: ph, tail: ph.slice(-4), wine: tmp.nlWine || '自带威士忌', remain: tmp.nlRemain || 5, expireDays: 90, code: '1KB-' + ph.slice(-4), pref: '常规' });
   closeOverlay();
   showToast(`已存入 ${slot} 柜 · 有效期 90 天`);
 }

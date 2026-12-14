@@ -7,12 +7,14 @@ defineOptions({ options: { virtualHost: true } })
 // - 6 分类带金额/数量：消费 / 充值 / 赠送 / 后结 / 存酒 / 取酒（去掉「订单」二字）
 // - 底部主栏：点单 / 清台 + 3 排按钮（退品/换品、团购核销/赠送/充值、存酒/取酒）
 import { computed, ref, watch } from 'vue'
-import { state as coreState, fmt, showToast, closeOverlay, tableTotalSpend, subBillUnpaid } from '../core'
+import { state as coreState, fmt, showToast, closeOverlay, openOverlay, tableTotalSpend, subBillUnpaid } from '../core'
 import {
   claimTableResponsibility, finishAlreadyPaidSubBill, removeEmptySubBill, cancelActiveTable,
   giftItem, promptVoidOrRefund, declineCrossTableGift,
-  openTargetTablePicker, addSubBill,
+  openTargetTablePicker, addSubBill, openEditTableSheet, updateTableStaff,
+  canVoidDirect, reviewVoidItem, openGrouponScanModal, openReopenTableModal,
 } from '../logic/tables'
+import { buildStaffChoices, filterStaffChoices, type StaffChoice } from '../logic/staffSearch'
 import { quickBottleCheckInFromTable, openLockerCardModal } from '../logic/lockers'
 import { openMemberSheet } from '../logic/member63'
 import { startOrdering } from '../logic/ordering'
@@ -28,8 +30,9 @@ const spend = computed(() => (t.value ? tableTotalSpend(t.value) : 0))
 const unpaid = computed(() => (sb.value ? subBillUnpaid(sb.value) : 0))
 const minGap = computed(() => (t.value ? Math.max(0, t.value.minSpend - spend.value) : 0))
 
-const hasOpenGift = computed(() => !!sb.value && sb.value.items.some((i: any) => i.openGift))
-const hasAnyItems = computed(() => !!sb.value && (hasOpenGift.value ? sb.value.items.some((i: any) => !i.openGift && !i._wine) : sb.value.items.length > 0))
+const hasOpenGift = computed(() => !!sb.value && sb.value.items.some((i: any) => i.openGift && !i.voided))
+// P1-6：排除已退品（voided）行，整桌全部退光时应走撤台而非 ¥0 结清计入客单价
+const hasAnyItems = computed(() => !!sb.value && (hasOpenGift.value ? sb.value.items.some((i: any) => !i.openGift && !i._wine && !i.voided) : sb.value.items.some((i: any) => !i.voided)))
 const giftOnly = computed(() => hasOpenGift.value && !hasAnyItems.value && unpaid.value === 0 && !(t.value && t.value.deposit > 0) && !(sb.value && sb.value.partialPaid > 0))
 const canQuickFinish = computed(() => hasAnyItems.value && unpaid.value === 0 && minGap.value === 0 && !(t.value && t.value.linkedTo))
 
@@ -72,7 +75,26 @@ const tabCls = (k: number) => {
 }
 const checkedUids = ref<string[]>([])
 const editingCommBatch = ref<string>('')
+const staffFilterQuery = ref<string>('')
 const batchCommOverride = ref<Record<string, string>>({})
+
+const staffChoices = computed<StaffChoice[]>(() => buildStaffChoices(state.staffOptions || [], state.staffList || []))
+const filteredStaffChoices = computed<StaffChoice[]>(() => filterStaffChoices(staffChoices.value, staffFilterQuery.value))
+
+function openStaffFilter(bid: string) {
+  editingCommBatch.value = bid
+  staffFilterQuery.value = ''
+}
+
+function closeStaffFilter() {
+  editingCommBatch.value = ''
+  staffFilterQuery.value = ''
+}
+
+function isPickedStaff(name: string): boolean {
+  const cur = batchCommOverride.value[editingCommBatch.value] || (t.value && t.value.staff) || '自来客'
+  return cur === name
+}
 
 watch(() => [t.value && t.value.id, state.activeSubBillIdx], () => {
   activeTab.value = 0
@@ -169,12 +191,19 @@ function resolvePaidLabel(items: any[]): { label: string; cls: string } {
   return { label: '微信已付', cls: 'k63-td-ch-wx' }
 }
 
+function openedMdPrefix(): string {
+  const ms = Number((t.value && t.value._openedAtMs) || 0)
+  const d = ms > 0 ? new Date(ms) : new Date()
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
 // 1) 消费批次卡（不含纯赠品与取存酒，它们各有独立分类页签）
 const consumeBatches = computed<BatchCard[]>(() => {
   const list = (sb.value && sb.value.items) || []
   if (!list.length) return []
   const staffDef = (t.value && t.value.staff) || '自来客'
-  const openedTime = (t.value && t.value.openedAt) ? `12-13 ${t.value.openedAt}:00` : '本场'
+  const openedTime = (t.value && t.value.openedAt) ? `${openedMdPrefix()} ${t.value.openedAt}:00` : '本场'
   const orderMap: Record<string, BatchCard> = {}
   const orderCards: BatchCard[] = []
 
@@ -207,14 +236,22 @@ const consumeBatches = computed<BatchCard[]>(() => {
     }
     const card = orderMap[bKey]
     card.items.push(it)
-    if (!it.gifted) card.total += (Number(it.price) || 0) * (Number(it.qty) || 1)
+    if (!it.gifted && !it.voided) card.total += (Number(it.price) || 0) * (Number(it.qty) || 1)
   })
 
   orderCards.forEach((c) => {
-    const allPaid = c.items.every((i: any) => i.paidOnline || i.gifted)
-    const hasGroup = c.items.some((i: any) => i.isGroupPkg)
-    const isUnpaidPending = c.items.some((i: any) => i._unpaidOrder || (i.isGroupPkg && !i.paidOnline))
-    if (allPaid) {
+    const allVoided = c.items.length > 0 && c.items.every((i: any) => i.voided)
+    const allPaid = !allVoided && c.items.every((i: any) => i.paidOnline || i.gifted || i.voided)
+    const hasGroup = c.items.some((i: any) => i.isGroupPkg && !i.voided)
+    const isUnpaidPending = c.items.some((i: any) => !i.voided && (i._unpaidOrder || (i.isGroupPkg && !i.paidOnline)))
+    if (allVoided) {
+      c.isPostpay = false
+      c.payState = 'paid'
+      c.cardCls = ''
+      c.barCls = 'k63-td-bar-silver'
+      c.payLabel = '已退品'
+      c.payDotCls = 'k63-td-ch-cash'
+    } else if (allPaid) {
       const pm = resolvePaidLabel(c.items)
       c.isPostpay = false
       c.payState = 'paid'
@@ -251,7 +288,7 @@ const giftBatches = computed<BatchCard[]>(() => {
   const list = ((sb.value && sb.value.items) || []).filter((it: any) => it.gifted && !it._wine && !(it.name && String(it.name).startsWith('取存酒')))
   if (!list.length) return []
   const staffDef = (t.value && t.value.staff) || '自来客'
-  const openedTime = (t.value && t.value.openedAt) ? `12-13 ${t.value.openedAt}:00` : '本场'
+  const openedTime = (t.value && t.value.openedAt) ? `${openedMdPrefix()} ${t.value.openedAt}:00` : '本场'
   const map: Record<string, BatchCard> = {}
   const cards: BatchCard[] = []
   list.forEach((it: any) => {
@@ -292,7 +329,7 @@ const topupOrders = computed<any[]>(() => {
     return [{
       id: 'tp1',
       orderNo5: pad5(baseOrderNum.value + 50),
-      time: t.value.openedAt ? `12-13 ${t.value.openedAt}:12` : '本场',
+      time: t.value.openedAt ? `${openedMdPrefix()} ${t.value.openedAt}:00` : '本场',
       title: '会员储值充值',
       amount: Number(t.value.topupAmount),
       payLabel: '微信已付',
@@ -330,9 +367,11 @@ const isEmptyOpened = computed(() => !hasAnyItems.value || giftOnly.value)
 const allOrdersPaid = computed(() => !isEmptyOpened.value && dueTotal.value === 0 && !(t.value && t.value.linkedTo))
 const payBtnAmt = computed(() => (qrOnly.value ? (qrAmt.value > 0 ? qrAmt.value : dueTotal.value) : dueTotal.value))
 const isLinkedZero = computed(() => !isEmptyOpened.value && !!(t.value && t.value.linkedTo) && payBtnAmt.value === 0)
+const hasPendingAudit = computed(() => !!(t.value && (t.value.pendingVoidCount > 0 || (t.value.subBills || []).some((s: any) => (s.items || []).some((i: any) => i.pendingVoid)))))
+const canApproveVoid = computed(() => canVoidDirect())
 
 const checkedSet = computed(() => new Set(checkedUids.value))
-const checkedItems = computed<any[]>(() => ((sb.value && sb.value.items) || []).filter((i: any) => checkedSet.value.has(i.uid)))
+const checkedItems = computed<any[]>(() => ((sb.value && sb.value.items) || []).filter((i: any) => checkedSet.value.has(i.uid) && !i.voided))
 const hasChecked = computed(() => checkedItems.value.length > 0)
 
 function isChecked(uid: string): boolean {
@@ -340,7 +379,7 @@ function isChecked(uid: string): boolean {
 }
 
 function toggleCheck(it: any) {
-  if (!it || it._wine) return
+  if (!it || it._wine || it.voided) return
   const cur = [...checkedUids.value]
   const idx = cur.indexOf(it.uid)
   if (idx >= 0) cur.splice(idx, 1)
@@ -348,33 +387,59 @@ function toggleCheck(it: any) {
   checkedUids.value = cur
 }
 
-function pickBatchComm(bid: string, name: string) {
-  batchCommOverride.value = { ...batchCommOverride.value, [bid]: name }
+async function pickBatchComm(bid: string, name: string) {
   editingCommBatch.value = ''
-  showToast(`该订单服务员已改为「${name}」`)
+  staffFilterQuery.value = ''
+  if (!t.value) return
+  const ok = await updateTableStaff(t.value.id, name)
+  if (ok) {
+    batchCommOverride.value = { ...batchCommOverride.value, [bid]: name }
+  }
 }
 
-// 点击后结金额直接进入买单
+// 点击总待支付按钮：整桌结账（#5 挂审期间严格拦结账）
 function onPayPostpay() {
   if (!t.value) return
+  if (hasPendingAudit.value) return showToast('本桌有待审批退品（审），请先审核后再结账', true)
   if (qrOnly.value) openStaffQrPaySheet(t.value.id)
+  else startCheckout()
+}
+
+// 0.7.0 #18 点击某张后结订单的「后结 ¥xxx ›」：进入结账界面，默认只勾选该订单商品（金额即为该订单金额）
+function onPayBatch(batch: BatchCard) {
+  if (!t.value) return
+  if (hasPendingAudit.value) return showToast('本桌有待审批退品（审），请先审核后再结账', true)
+  if (qrOnly.value) return openStaffQrPaySheet(t.value.id)
+  const uids = (batch.items || [])
+    .filter((i: any) => !i.paidOnline && !i.gifted && !i._wine && !i.voided)
+    .map((i: any) => i.uid)
+  if (uids.length) startCheckout(uids)
   else startCheckout()
 }
 
 // 主栏右侧「清台」按钮：已付清直接清台；未付先进结账/扫码买单清台；未点酒直接撤台清台
 function onClearTableBtn() {
   if (!t.value) return
+  if (hasPendingAudit.value) return showToast('本桌有待审批退品（审），请先审核后再结账', true)
   if (canQuickFinish.value) return finishAlreadyPaidSubBill()
   if (giftOnly.value || !hasAnyItems.value) return cancelActiveTable()
   onPayPostpay()
 }
 
 // ---------- 底部 3 排按钮动作 ----------
+// 0.7.0 #13 支持多选批量退品
 function doVoidChecked() {
   if (!checkedItems.value.length) return showToast('请先勾选要退的商品', true)
-  const first = checkedItems.value[0]
-  if (first.isCrossGift) return declineCrossTableGift(first.uid)
-  promptVoidOrRefund(first.uid, !!first.paidOnline)
+  const list = checkedItems.value
+  if (list.length === 1) {
+    const first = list[0]
+    if (first.isCrossGift) return declineCrossTableGift(first.uid)
+    promptVoidOrRefund(first.uid, !!first.paidOnline)
+    return
+  }
+  const normalList = list.filter((i: any) => !i.isCrossGift && !i._wine)
+  if (!normalList.length) return showToast('所选商品需逐条处理', true)
+  promptVoidOrRefund('', false, normalList.map((i: any) => i.uid))
 }
 
 function doSwapChecked() {
@@ -394,32 +459,24 @@ function doGiftChecked() {
 }
 
 function doGroupVerify() {
-  if (qrOnly.value) return showToast('团购核券需交由吧台收银处理', true)
-  const hasUnverified = ((sb.value && sb.value.items) || []).some((i: any) => i.isGroupPkg && !i.paidOnline)
-  if (!hasUnverified) return showToast('本桌暂无待核销团购套餐，可点单添加', true)
-  startCheckout()
+  if (!t.value) return
+  openGrouponScanModal(t.value.id)
 }
 
 function doTopup() {
-  if (!live.on) return showToast('充值：真店登录后可现场给客人充卡')
-  openMemberSheet()
+  if (!t.value) return
+  openMemberSheet(t.value.id, t.value.staff || state.currentStaff || '')
 }
 
 function doStoreWine() {
   if (!t.value) return
-  quickBottleCheckInFromTable(t.value.id)
+  const picked = checkedItems.value.find((i: any) => !i._wine)
+  quickBottleCheckInFromTable(t.value.id, picked ? picked.name : undefined)
 }
 
 function doTakeWine() {
   if (!t.value) return
-  if (storedWines.value.length) {
-    openLockerCardModal(storedWines.value[0].slot)
-    return
-  }
-  closeOverlay()
-  state.tab = 'more'
-  state.subScreen = 'lockers'
-  showToast('已打开存酒柜，可搜手机号办理取酒')
+  openOverlay('SmartTakeWineModal', { tid: t.value.id })
 }
 
 const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffList || [])])
@@ -431,17 +488,19 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
     <view class="relative sheet-up k63-td-sheet k63-td-tall flex flex-col overflow-hidden">
       <view class="k63-op-grabber"></view>
 
-      <!-- 顶栏第 1 排：桌台号 + 赠送 / 转台 / 拼台 / 并台 + 关闭 -->
+      <!-- 顶栏第 1 排：左上返回键 ‹（#3 避让微信胶囊） + 桌台号 + 编辑（#16） + 转台 / 拼台 / 并台 -->
       <view class="k63-td-head">
         <view class="k63-td-top">
           <view class="k63-td-id-group">
+            <view class="k63-op-back" data-qa="td-back" @click="closeOverlay(); state.highlightedItemUid = null">‹</view>
             <text class="k63-td-id font-display">{{ t.id }}</text>
+            <view class="k63-td-edit-btn" data-qa="td-edit-open" @click="openEditTableSheet(t.id)">编辑</view>
           </view>
           <view class="k63-td-top-acts">
-            <view class="k63-td-top-btn" data-qa="td-move" @click="openTargetTablePicker('move')">转台</view>
+            <view class="k63-td-top-btn" data-qa="td-move" @click="openTargetTablePicker('transfer')">转台</view>
             <view class="k63-td-top-btn" data-qa="td-split" @click="addSubBill()">拼台</view>
             <view class="k63-td-top-btn" data-qa="td-merge" @click="openTargetTablePicker('merge')">并台</view>
-            <view class="k63-op-close" @click="closeOverlay(); state.highlightedItemUid = null">✕</view>
+            <view class="k63-td-top-btn" data-qa="td-reopen" @click="openReopenTableModal(t.id)">复台</view>
           </view>
         </view>
 
@@ -565,14 +624,24 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                     @click="toggleCheck(it)"
                   >
                     <view class="k63-td-bitem-row">
-                      <view class="k63-td-chk" :class="isChecked(it.uid) ? 'k63-td-chk-on' : ''">{{ isChecked(it.uid) ? '✓' : '' }}</view>
+                      <view class="k63-td-chk" :class="it.voided ? 'opacity-50' : isChecked(it.uid) ? 'k63-td-chk-on' : ''">{{ it.voided ? '×' : isChecked(it.uid) ? '✓' : '' }}</view>
                       <view class="k63-td-bname-wrap">
-                        <text class="k63-td-bname">{{ it.name }}</text>
+                        <text class="k63-td-bname" :class="it.voided ? 'k63-bname-void' : ''">{{ it.name }}</text>
+                        <text v-if="it.pendingVoid" class="k63-tag-audit" data-qa="td-item-audit-tag">审</text>
+                        <text v-if="it.voided" class="k63-tag-void" data-qa="td-item-void-tag">退</text>
                         <text v-if="it.isGroupPkg" class="k63-td-mini-tag k63-td-mini-grp">团购</text>
                         <text v-if="it.isCrossGift" class="k63-td-mini-tag k63-td-mini-red">邻桌赠</text>
                       </view>
                       <text class="k63-td-bunit font-mono-num">{{ unitQtyText(it) }}</text>
-                      <text class="k63-td-bprice font-mono-num" :class="it.gifted ? 'k63-td-bprice-zero' : ''">{{ it.gifted ? '¥0.00' : fmtMoney2(it.price * it.qty) }}</text>
+                      <text class="k63-td-bprice font-mono-num" :class="it.gifted || it.voided ? 'k63-td-bprice-zero' : ''">{{ it.gifted || it.voided ? '¥0.00' : fmtMoney2(it.price * it.qty) }}</text>
+                    </view>
+                    <view v-if="it.pendingVoid" class="k63-audit-bar" @click.stop>
+                      <text class="truncate">待审退品：{{ it.pendingVoidReason || '申请退品' }}</text>
+                      <view v-if="canApproveVoid" class="k63-audit-acts">
+                        <view class="k63-audit-no" data-qa="td-audit-reject" @click="reviewVoidItem(it, false)">驳回</view>
+                        <view class="k63-audit-ok" data-qa="td-audit-approve" @click="reviewVoidItem(it, true)">通过退品</view>
+                      </view>
+                      <text v-else class="shrink-0">待管理员审批</text>
                     </view>
                     <view v-if="it.isCrossGift" class="k63-td-cross-bar" @click.stop>
                       <view class="k63-td-mod-btn" @click="showToast('已确认送上桌：' + it.name)">确认送达</view>
@@ -581,17 +650,17 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                   </view>
                 </view>
                 <view class="k63-td-bfoot">
-                  <view class="k63-td-staff-tap" @click="editingCommBatch = editingCommBatch === c.id ? '' : c.id">
+                  <view class="k63-td-staff-tap" :data-qa="'td-staff-pick-' + c.id" @click="openStaffFilter(c.id)">
                     <text>服务员</text>
                     <text class="k63-td-comm-who">{{ c.commStaff }}</text>
-                    <text class="k63-td-staff-arr">{{ editingCommBatch === c.id ? '▴' : '›' }}</text>
+                    <text class="k63-td-staff-arr">›</text>
                   </view>
                   <view
                     v-if="c.isPostpay"
                     class="font-mono-num"
                     :class="c.payTapCls"
                     :data-qa="'td-batch-' + c.payState"
-                    @click="onPayPostpay()"
+                    @click="onPayBatch(c)"
                   >
                     <view class="k63-td-chdot" :class="c.payDotCls"></view>
                     <text :class="c.payTxtCls">{{ c.payLabel }} {{ fmtMoney2(c.total) }} ›</text>
@@ -601,15 +670,6 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                     <text class="k63-td-chtag">{{ c.payLabel }}</text>
                     <text class="k63-td-chamt">{{ fmtMoney2(c.total) }}</text>
                   </view>
-                </view>
-                <view v-if="editingCommBatch === c.id" class="k63-td-comm-pick">
-                  <view
-                    v-for="s in staffCandidates"
-                    :key="s"
-                    class="k63-op-type-btn"
-                    :class="c.commStaff === s ? 'k63-op-type-on' : ''"
-                    @click="pickBatchComm(c.id, s)"
-                  >{{ s }}</view>
                 </view>
               </view>
             </template>
@@ -625,7 +685,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
               <view class="k63-td-bar k63-td-bar-post"></view>
               <view class="k63-td-whead">
                 <view class="k63-td-wbadge k63-td-wbadge-take">取酒</view>
-                <text class="k63-td-wtime font-mono-num">{{ t.openedAt ? '12-13 ' + t.openedAt + ':00' : '本场' }} · 共 {{ takenWines.length }} 支</text>
+                <text class="k63-td-wtime font-mono-num">{{ t.openedAt ? openedMdPrefix() + ' ' + t.openedAt + ':00' : '本场' }} · 共 {{ takenWines.length }} 支</text>
               </view>
               <view class="k63-td-bbody">
                 <view v-for="it in takenWines" :key="it.uid" class="k63-td-bitem">
@@ -779,6 +839,44 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
           <view class="as-btn k63-td-sub-btn" data-qa="td-topup" @click="doTopup()">充值</view>
           <view class="as-btn k63-td-sub-btn" data-qa="td-store-wine" @click="doStoreWine()">存酒</view>
           <view class="as-btn k63-td-sub-btn" data-qa="td-take-wine" @click="doTakeWine()">取酒</view>
+        </view>
+      </view>
+
+      <!-- 0.7.0 #13 服务员筛选弹窗（支持工号 / 姓名首拼搜索） -->
+      <view v-if="editingCommBatch" class="k63-staff-mask">
+        <view class="absolute inset-0 bg-black/80" @click="closeStaffFilter()"></view>
+        <view class="k63-staff-sheet k64-safe-b">
+          <view class="flex items-center justify-between">
+            <text class="text-sm font-semibold text-[#F3F4F8]">选择该订单服务员</text>
+            <view class="k63-op-close" @click="closeStaffFilter()">✕</view>
+          </view>
+          <view class="k63-staff-search">
+            <text class="k63-op-sico">⌕</text>
+            <input
+              :value="staffFilterQuery"
+              placeholder="搜工号 / 姓名 / 首拼（如 001、aj）"
+              placeholder-style="color:#5E667A"
+              class="k63-staff-in font-mono-num"
+              data-qa="td-staff-search-input"
+              @input="staffFilterQuery = ($event as any).detail.value"
+            />
+          </view>
+          <view class="k63-staff-list no-scrollbar">
+            <view v-if="filteredStaffChoices.length === 0" class="k63-op-dd-empty">未匹配到对应服务员</view>
+            <view
+              v-for="sc in filteredStaffChoices"
+              :key="sc.code + '-' + sc.name"
+              class="k63-op-dd-item"
+              :class="isPickedStaff(sc.name) ? 'k63-op-dd-sel' : ''"
+              @click="pickBatchComm(editingCommBatch, sc.name)"
+            >
+              <view class="k63-op-dd-left">
+                <text class="k63-op-dd-code font-mono-num">{{ sc.code }}</text>
+                <text>{{ sc.isWalkIn ? '自来客（无营销）' : sc.name }}</text>
+              </view>
+              <text class="k63-op-dd-py font-mono-num">{{ sc.py.toUpperCase() }}</text>
+            </view>
+          </view>
         </view>
       </view>
     </view>

@@ -354,9 +354,11 @@ test('问数 ② 谁卖得最多：今天、上周、本班、前几名；跟销
   assert.deepEqual([a.intent, a.amount, a.count, rows(a)], ['topSeller', JIE, 2, [['阿杰', JIE]]])
   a = await ask('今天谁卖得最多，前两名')
   assert.deepEqual(rows(a).length, 2)
-  // 上周：只有林夕那一张 136
+  // 上周：7 天前有林夕 136；如果今天是周一，昨天（周日）的阿杰 146 也在上周里（146 > 136）
+  const mon = monday(today), y = addDays(today, -1)
+  const expectedLastWeekTop = within(y, addDays(mon, -7), addDays(mon, -1)) ? ['阿杰', GT + NG] : ['林夕', GT * 2]
   a = await ask('上周谁卖得最多')
-  assert.deepEqual([a.intent, a.count >= 1, rows(a)[0], a.range.label], ['topSeller', true, ['林夕', GT * 2], '上周'])
+  assert.deepEqual([a.intent, a.count >= 1, rows(a)[0], a.range.label], ['topSeller', true, expectedLastWeekTop, '上周'])
   // 本班：跟今天一样（今天只有这一班）
   a = await ask('本班谁卖得最多')
   assert.deepEqual([a.intent, a.amount, a.count, rows(a), a.range.label], ['topSeller', JIE, 2, [['阿杰', JIE], ['林夕', NG * 2]], '本班'])

@@ -159,6 +159,8 @@ public class BarAdjustService {
     private BarTotalChangeNotifier totalNotifier;
     @Resource
     private BarCouponQuery couponQuery;
+    @Resource
+    private cn.iocoder.yudao.module.bar.dal.mysql.BarVoidRequestMapper voidRequestMapper;
     /** 退单之前问增值模块（BarVoidCheckHook）：用到的时候才去找，启动时不接好，免得核心和模块绕成一个圈 */
     @Resource
     private ApplicationContext applicationContext;
@@ -269,7 +271,20 @@ public class BarAdjustService {
     /** 真退、真送：一个事务做完 */
     private void execute(Req req) {
         Long orderId = orderOf(req.itemId());
-        transactionTemplate.executeWithoutResult(tx -> adjust(orderId, req, false));
+        transactionTemplate.executeWithoutResult(tx -> {
+            adjust(orderId, req, false);
+            // P1-7：有权人员直接退单后自动结掉该商品残留的待审单（审批通过本身自带 void-req- 前缀已在外部置为已通过，不动）
+            if (req.type() == BarOrderAdjustDO.TYPE_VOID
+                    && (req.requestId() == null || !req.requestId().startsWith("void-req-"))) {
+                voidRequestMapper.update(null, new LambdaUpdateWrapper<cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO>()
+                        .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getItemId, req.itemId())
+                        .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getStatus, cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO.STATUS_PENDING)
+                        .set(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getStatus, cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO.STATUS_REJECTED)
+                        .set(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getReviewerId, SecurityFrameworkUtils.getLoginUserId())
+                        .set(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getReviewedAt, LocalDateTime.now())
+                        .set(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getReviewNote, "有权人员已直接退品"));
+            }
+        });
     }
 
     /** 在事务外面先查出这样酒是哪张单的；进了事务第一件事就是锁单，锁住之后读到的才是最新的 */

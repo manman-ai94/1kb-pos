@@ -96,23 +96,26 @@ export async function commitAddExpense() {
   } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) expRid.done(); fail(e) } finally { live.busy = false }
 }
 
-export function openNewLockerModal(slot: string, fromTable?: string) {
-  (tmp as any).nlGuest = ''; (tmp as any).nlPhone = ''; (tmp as any).nlWine = ''; (tmp as any).nlRemain = 9; (tmp as any).nlPref = ''
+export function openNewLockerModal(slot: string, fromTable?: string, presetWine?: string) {
+  (tmp as any).nlGuest = ''; (tmp as any).nlPhone = ''; (tmp as any).nlWine = presetWine || ''; (tmp as any).nlRemain = 9; (tmp as any).nlPref = ''
   if (fromTable) {
-    // 从桌上顺手存：把这桌单上的整瓶酒名先填上
-    const t = state.tables.find((x: any) => x.id === fromTable)
-    const bottle = t && (t.subBills || []).flatMap((sb: any) => sb.items).find((i: any) => i.isBottle)
-    if (bottle) (tmp as any).nlWine = bottle.name
+    const t: any = state.tables.find((x: any) => x.id === fromTable)
+    if (!(tmp as any).nlWine) {
+      const bottle = t && (t.subBills || []).flatMap((sb: any) => sb.items).find((i: any) => i.isBottle)
+      if (bottle) (tmp as any).nlWine = bottle.name
+    }
+    if (t && t._cname) (tmp as any).nlGuest = t._cname
   }
   openOverlay('NewLockerModal', { slot, fromTable })
 }
 export const storeRid = ridKeeper()
 export async function commitNewLocker(slot: string) {
   if (live.busy) return
-  const name = String((tmp as any).nlWine || '').trim(), guest = String((tmp as any).nlGuest || '').trim(), phone = String((tmp as any).nlPhone || '').trim()
+  const name = String((tmp as any).nlWine || '').trim(), rawGuest = String((tmp as any).nlGuest || '').trim(), phone = String((tmp as any).nlPhone || '').trim()
   if (!name) return showToast('请填存的是什么酒', true)
-  if (!guest) return showToast('请填客人怎么称呼', true)
-  if (!/^1\d{10}$/.test(phone)) return showToast('请填 11 位手机号（取酒时核对）', true)
+  if (!/^1\d{10}$/.test(phone)) return showToast('请先填 11 位手机号（必填）', true)
+  // 0.7.1 #8 手机号必填，姓名可不填（后端称呼必填，空时自动记为「尾号XXXX」）
+  const guest = rawGuest || ('尾号' + phone.slice(-4))
   const cheng = Math.min(10, Math.max(1, Math.round(Number((tmp as any).nlRemain) || 10)))
   live.busy = true
   try {
@@ -165,9 +168,9 @@ export async function l_extend(slot: string) {
     showToast(`${slot} 已延期 30 天`)
   } catch (e) { fail(e) } finally { live.busy = false }
 }
-export function quickBottleCheckInFromTable(tid: string) {
+export function quickBottleCheckInFromTable(tid: string, presetWine?: string) {
   if (!me.modules.includes('wine')) return showToast('这家店没开通存酒', true)
-  openNewLockerModal('新存', tid)
+  openNewLockerModal('新存', tid, presetWine)
 }
 
 // 提成：一行一行（每次结清里记在我名下的每一样酒），退款扣回、反结账冲回各是一行负数

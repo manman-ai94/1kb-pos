@@ -45,7 +45,7 @@ export async function refreshGuest() {
     subBills: [{ label: '主单', partialPaid: 0, partialLogs: [], items, _live: true, _unpaid: yuan(b.unpaid) }] },
     // 能送酒的邻桌：只有桌号和人数（"请邻桌喝一杯"弹层读它）
     ...ns.map((n) => ({ id: n.tableNo, area: '邻桌', seats: 0, status: 'occupied', guests: n.guests, staff: '', openedAt: '', minSpend: 0, deposit: 0, linkedTo: null, vipHint: '', _live: true, _total: 0, subBills: [] }))]
-  state.lockers = ws.map((w, i) => ({ slot: w.locker || `存酒${i + 1}`, occupied: true, inUseTable: null, guest: w.customerName, phone: '', tail: '', wine: w.productName, remain: Math.round(w.remain / 10), expireDays: w.daysLeft ?? 0, code: '1KB', pref: '', _id: w.id, _requested: !!w.requested }))
+  state.lockers = ws.map((w, i) => ({ slot: w.locker || `存酒${i + 1}`, occupied: true, inUseTable: null, guest: w.customerName, phone: '', tail: '', wine: w.productName, remain: Math.round(w.remain / 10), expireDays: w.daysLeft != null ? w.daysLeft : 0, code: '1KB', cardNo: '', takeCode: '', pref: '', _id: w.id, _requested: !!w.requested }))
   state.guestPickupRequested = ws.some((w) => w.requested)
 }
 // 客人自己点单：现在只有开着"模拟到账"的环境能点（没有真的支付通道），点了当场算付了

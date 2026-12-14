@@ -16,10 +16,15 @@ function loadOrderRemarks(): Record<string, string> {
   } catch (e) { return {} }
 }
 function saveOrderRemark(orderId: number, text: string) {
-  if (!orderId || !text) return
+  if (!orderId) return
   try {
     const map = loadOrderRemarks()
-    map[String(orderId)] = text
+    // P1-11：清空备注时同步删除本地缓存，避免刷新后旧备注复活
+    if (!text) {
+      delete map[String(orderId)]
+    } else {
+      map[String(orderId)] = text
+    }
     const keys = Object.keys(map)
     if (keys.length > 120) keys.slice(0, keys.length - 120).forEach((k) => { delete map[k] })
     const s = JSON.stringify(map)
@@ -60,15 +65,21 @@ export function itemsOf(detail: any) {
       const charged = left - gift
       const isSet = it.kind === Api.KIND_SET
       const setPaid = isSet && (it.couponCount || 0) >= left && left > 0
+      const pendingReq = it.pendingVoidRequestId ? { pendingVoid: true, pendingVoidQty: it.pendingVoidQty || 1, pendingVoidRequestId: it.pendingVoidRequestId, pendingVoidReason: it.pendingVoidReason || '', pendingVoidPart: it.pendingVoidPart || 'charged', pendingVoidByName: it.pendingVoidByName || '' } : {}
+      const pendingIsGift = !!(it.pendingVoidRequestId && it.pendingVoidPart === 'gift')
       const base = { name: it.productName, spec: isSet ? (PLATFORM[it.grouponPlatform] || '团购') + '券核销' + (setPaid ? ' · 券已核' : '') : [it.specText || '', b.selfOrder ? '客人扫码' : '', it.held ? '待喊出品' : ''].filter(Boolean).join(' · '), state: it.held ? 'held' : 'served', paidOnline: !!it.paidMark || setPaid, isBottle: isBottleProduct(it.productId), isGroupPkg: it.kind === Api.KIND_SET, rushed: !!it.rushedAt, _id: it.id, _pid: it.productId, _batch: b.batchNo, _batchTime: bTime, _batchSrc: bSrc, _selfOrder: !!b.selfOrder }
       if (it.crossFrom) {
-        // 邻桌送的：这一桌不用出钱（钱是送的人付的，后端已经收在这张单上了），照原型显示成 ¥0 的赠饮一行
         if (left > 0) out.push({ ...base, uid: 'i' + it.id, qty: left, price: 0, gifted: true, paidOnline: false, isCrossGift: true, giftPaidAmt: yuan(it.unitPrice * left), spec: `来自 ${it.crossFrom}：“${it.crossNote || ''}”` })
         continue
       }
-      if (charged > 0) out.push({ ...base, uid: 'i' + it.id, qty: charged, price: yuan(it.unitPrice), gifted: false })
+      // P0-2：按 pendingVoidPart 精准将「审」挂在申请的那一行（正价行 or 赠送行），绝不两行同时挂审
+      if (charged > 0) out.push({ ...base, ...(pendingIsGift ? {} : pendingReq), uid: 'i' + it.id, qty: charged, price: yuan(it.unitPrice), gifted: false })
       // 开台例送那一行（0.6.7）：带上记号，界面上写"例送"，并且不把它当成"这桌点过东西"
-      if (gift > 0) out.push({ ...base, uid: 'g' + it.id, qty: gift, price: 0, gifted: true, openGift: !!it.openGift, _giftVal: it.openGift ? 0 : yuan(it.unitPrice * gift) })
+      if (gift > 0) out.push({ ...base, ...(pendingIsGift || charged <= 0 ? pendingReq : {}), uid: 'g' + it.id, qty: gift, price: 0, gifted: true, openGift: !!it.openGift, _giftVal: it.openGift ? 0 : yuan(it.unitPrice * gift) })
+      // 0.7.2 #5 退品后商品保留原位并标「退」，不计入未付金额
+      if ((it.voidQuantity || 0) > 0) {
+        out.push({ ...base, uid: 'v' + it.id, qty: it.voidQuantity, price: yuan(it.unitPrice), gifted: false, paidOnline: false, voided: true, pendingVoid: false, pendingVoidRequestId: null })
+      }
     }
   }
   return out.reverse() // 原型里新点的排在上面
@@ -100,9 +111,37 @@ export async function refreshTables(): Promise<void> {
   // 在桌订单的详情一次取齐（/bar/order/open-details）。以前一张单调一次 getOrder，十几桌一刷新就是二十来个请求一起发，
   // 超过小程序同时 10 个请求的上限（Gemini 6.3 体检的第 4 颗雷）。老后端没有这个接口时退回一张张取
   const callsP = Api.getCashCalls().catch(() => [] as Api.CashCall[]) // 待收现金的清单（金额是后端算的该收多少）
+  const topupsP = Api.getTodayTopups().catch(() => [] as Api.TableTopup[]) // 0.7.1 #15 当日有效充值单（按桌号回显）
   const [areas, tables, orders, reserves, notes, allDetails] = await Promise.all([Api.getAreas(), Api.getTables(), Api.getOpenOrders(), Api.getReservations().catch(() => [] as any[]), Api.getCustomerNotes().catch(() => [] as any[]), Api.getOpenDetails().catch(() => null)])
-  const calls = await callsP
+  const [calls, todayTopups] = await Promise.all([callsP, topupsP])
   if (seq !== tablesSeq) return
+  const topupsByTable: Record<string, any[]> = {}
+  ;(todayTopups || []).forEach((tp: any) => {
+    const tno = String(tp.tableNo || '').trim()
+    if (!tno) return
+    const m = tp.payMethod
+    const payLabel = m === 2 ? '支付宝已付' : m === 3 ? '现金已付' : '微信已付'
+    const payDotCls = m === 2 ? 'k63-td-ch-ali' : m === 3 ? 'k63-td-ch-cash' : 'k63-td-ch-wx'
+    const pri = yuan(tp.principalDelta || 0)
+    const gif = yuan(tp.giftDelta || 0)
+    const item = {
+      id: 'tp_' + tp.id,
+      _id: tp.id,
+      orderNo5: String((Number(tp.id) || 0) % 100000).padStart(5, '0'),
+      time: tp.operatedAt ? mdhms(tp.operatedAt) : '本场',
+      title: gif > 0 ? `会员充值（送 ${fmt(gif)}）` : '会员储值充值',
+      amount: pri,
+      gift: gif,
+      payLabel,
+      payDotCls,
+      staff: tp.staffName || '吧台',
+      phone: tp.phone || '',
+      phoneTail: tp.phoneTail || '',
+      cardName: tp.cardName || '',
+      _operatedAt: Number(tp.operatedAt || 0),
+    }
+    ;(topupsByTable[tno] = topupsByTable[tno] || []).push(item)
+  })
   ;(state as any).cashCalls = calls.map((c: any) => ({ key: c.id, orderId: c.orderId, tid: c.tableNo, sub: c.subNo || 0, amount: yuan(c.amount), amountFen: c.amount, by: c.calledBy || '', guests: c.guests || 0, openedAt: c.openedAt ? hhmm(c.openedAt) : '' }))
   // 熟客小抄：按尾号记的称呼和口味，桌台详情顶上、存酒黑卡上带出来
   K.prefByTail = {}
@@ -137,7 +176,7 @@ export async function refreshTables(): Promise<void> {
     if (!hits.length) {
       // 空台上有预订：锁台
       const r = K.reserveByNo[t.no]
-      if (r) return { ...base, status: 'reserved', guests: r.guests, staff: r.staffName || '', openedAt: '', minSpend: yuan(r.minSpend), deposit: yuan(r.deposit), reserveName: r.name, reserveTime: r.arriveTime, subBills: [] }
+      if (r) return { ...base, status: 'reserved', guests: r.guests, staff: r.staffName || '', openedAt: '', minSpend: yuan(r.minSpend), deposit: yuan(r.deposit), reserveName: r.name, reservePhone: r.phone || '', reserveTime: r.arriveTime, remark: r.remark || '', _reserveId: r.id, subBills: [] }
       // 空台：这张桌的默认低消（包厢这类）写在格子上，开台时默认带上
       return { ...base, minSpend: yuan((t as any).minSpend), status: 'empty', guests: 0, staff: '', openedAt: '', subBills: [] }
     }
@@ -152,14 +191,18 @@ export async function refreshTables(): Promise<void> {
     K.ordersByNo[t.no] = open.map((h) => h.o)
     const o = open[0].o
     const remarkMap = loadOrderRemarks()
-    const orderRemark = (o as any).remark || remarkMap[String(o.id)] || ''
+    const orderRemark = (o as any).remark != null ? String((o as any).remark) : (remarkMap[String(o.id)] || '')
+    // P1-1：只归属本单开台时间之后的当台充值，彻底杜绝翻台后上一桌客人充值单串到新客人桌上
+    const openedMs = Number(o.openedAt || 0)
+    const tblTopups = (topupsByTable[t.no] || []).filter((tp: any) => !openedMs || !tp._operatedAt || tp._operatedAt >= openedMs)
+    const tblTopupSum = tblTopups.reduce((s: number, x: any) => s + (Number(x.amount) || 0), 0)
     return {
       // 搭过台的：低消和已消费按整桌算（已经结清离桌的子单也算），后端算好的
-      ...base, cashCall: open.some((h) => !!(h.o as any).cashCall), minSpend: yuan(o.sitMinSpend != null ? o.sitMinSpend : o.minSpend), deposit: yuan(o.depositAmount), topupAmount: yuan((o as any).topupAmount || 0), linkedTo: o.linkedTableNo || null, status: o.selfOpened && !o.staffId ? 'claim' : o.precheck || open.some((h) => !!(h.o as any).cashCall) ? 'precheck' : 'occupied', guests: o.guests, staff: o.selfOpened && !o.staffId ? '' : !o.staffId ? '自来客' : who(o), openedAt: hhmm(o.openedAt), _openedAtMs: o.openedAt || 0, vipHint: vip(o), remark: orderRemark, _tail: o.customerTail || '', _cname: o.customerName || '',
+      ...base, cashCall: open.some((h) => !!(h.o as any).cashCall), pendingVoidCount: open.reduce((s: number, h: any) => s + ((h.o as any).pendingVoidCount || 0), 0), minSpend: yuan(o.sitMinSpend != null ? o.sitMinSpend : o.minSpend), deposit: yuan(o.depositAmount), topupAmount: tblTopupSum || yuan((o as any).topupAmount || 0), topupOrders: tblTopups, linkedTo: o.linkedTableNo || null, status: o.selfOpened && !o.staffId ? 'claim' : o.precheck || open.some((h) => !!(h.o as any).cashCall) ? 'precheck' : 'occupied', guests: o.guests, staff: o.selfOpened && !o.staffId ? '' : !o.staffId ? '自来客' : who(o), openedAt: hhmm(o.openedAt), _openedAtMs: o.openedAt || 0, vipHint: vip(o), remark: orderRemark, reservePhone: (o as any).reservePhone || '', _tail: o.customerTail || '', _cname: o.customerName || '',
       _total: yuan(o.sitSpend != null ? o.sitSpend : open.reduce((s, h) => s + h.o.amount, 0)),
       // 桌台上写的"未结"是单上的酒还差多少；低消补差是结账时才加的，这里先拿掉（照原型）
       // 预订定金也是结账时才抵的（照原型）：后端的已收里有它，这里加回去
-      subBills: open.map((h) => ({ label: h.o.subNo ? `搭台 #${h.o.subNo}` : '主单', _orderId: h.o.id, _orderNo5: String((Number(h.o.id) || 0) % 100000).padStart(5, '0'), partialPaid: Math.max(0, yuan(h.o.paid - markedPaid(h.d) - (h.o.depositAmount || 0))), partialLogs: [], items: [...(h.d ? itemsOf(h.d) : []), ...winesAt(h.o.id)], _live: true, _unpaid: Math.max(0, yuan(h.o.unpaid - (h.o.minDiff || 0) + (h.o.depositAmount || 0))) })),
+      subBills: open.map((h) => ({ label: h.o.subNo ? `搭台 #${h.o.subNo}` : '主单', _orderId: h.o.id, _orderNo5: String((Number(h.o.id) || 0) % 100000).padStart(5, '0'), _guests: h.o.guests || 2, _staff: h.o.selfOpened && !h.o.staffId ? '' : !h.o.staffId ? '自来客' : who(h.o), _cname: h.o.customerName || '', _tail: h.o.customerTail || '', _minSpend: yuan(h.o.minSpend), _remark: (h.o as any).remark != null ? String((h.o as any).remark) : (remarkMap[String(h.o.id)] || ''), partialPaid: Math.max(0, yuan(h.o.paid - markedPaid(h.d) - (h.o.depositAmount || 0))), partialLogs: [], items: [...(h.d ? itemsOf(h.d) : []), ...winesAt(h.o.id)], _live: true, _unpaid: Math.max(0, yuan(h.o.unpaid - (h.o.minDiff || 0) + (h.o.depositAmount || 0))) })),
     }
   })
   refreshLive().catch(() => {}) // 顶部任务跟着桌台一起取
@@ -184,7 +227,7 @@ export async function refreshMenu() {
   const list = products.filter((p) => p.status !== 2).map((p) => {
     const specs: string[] = []
     ;(p.specs || []).forEach((g) => g.options.forEach((op) => specs.push(op.name + (op.priceDelta ? ` +¥${yuan(op.priceDelta)}` : ''))))
-    const m = { id: 'p' + p.id, _id: p.id, _cat: catName[p.categoryId] || '', cat: catName[p.categoryId] || '', name: p.name, en: p.enName || '', price: yuan(p.price), soldOut: p.status === 1, featured: !!(p as any).featured, sales: 0, abv: (p as any).strength || 0, sweet: (p as any).sweetness || 0, fresh: (p as any).freshness || 0, desc: p.flavor || '', comm: '', specs, isBottle: /瓶/.test(catName[p.categoryId] || ''), isGroupPkg: false, _specs: p.specs || [] }
+    const m = { id: 'p' + p.id, _id: p.id, _cat: catName[p.categoryId] || '', cat: catName[p.categoryId] || '', name: p.name, en: p.enName || '', picUrl: p.picUrl || '', tone: p.tone || 0, price: yuan(p.price), soldOut: p.status === 1, featured: !!(p as any).featured, sales: 0, abv: (p as any).strength || 0, sweet: (p as any).sweetness || 0, fresh: (p as any).freshness || 0, desc: p.flavor || '', comm: '', specs, isBottle: /瓶/.test(catName[p.categoryId] || ''), isGroupPkg: false, _specs: p.specs || [] }
     K.productById[p.id] = m
     return m
   })
@@ -222,7 +265,7 @@ export async function confirmOpenTable(tid: string, goOrder: boolean) {
   const firstHit = (f.matchedLockers && f.matchedLockers[0]) || f.matchedLocker
   const cname = String(f.customerName || '').trim() || (tail && firstHit ? String(firstHit.guest || '').trim() : '')
   const remark = String(f.remark || '').trim()
-  const extra = { staffId: isWalkIn ? undefined : (K.staffByName[f.staff] || undefined), customerTail: tail, customerName: cname || undefined, minSpend: f.minSpend ? fen(f.minSpend) : undefined, remark: remark || undefined }
+  const extra = { staffId: isWalkIn ? undefined : (K.staffByName[f.staff] || undefined), customerTail: tail, customerName: cname || undefined, reservePhone: digits.length === 11 ? digits : undefined, minSpend: f.minSpend ? fen(f.minSpend) : undefined, remark: remark || undefined }
   live.busy = true
   try {
     const newId = await Api.openTable(t.id, f.guests, extra)
@@ -244,6 +287,188 @@ export async function confirmOpenTable(tid: string, goOrder: boolean) {
     if (skipped.length) notYet(skipped.join('、'))
     else if (!goOrder) showToast(isWalkIn ? `${tid} 已开台 · 自来客` : `${tid} 已开台 · 归属 ${f.staff || me.nickname}`)
   } catch (e) { fail(e); refreshTables().catch(() => {}) } finally { live.busy = false }
+}
+
+export async function saveOpenTableEdit(tid: string) {
+  if (live.busy) return
+  const o = ord(tid)
+  if (!o) return
+  const f: any = state.openForm
+  const digits = String(f.phone || f.tail || '').replace(/\D/g, '')
+  const tail = digits.length >= 4 ? digits.slice(-4) : (digits === '' ? '' : undefined)
+  const staffChanged = String(f.staff || '自来客') !== String(f._origStaff || '自来客')
+  const isWalkIn = !f.staff || f.staff === '自来客'
+  const staffId = isWalkIn ? null : (K.staffByName[f.staff] || null)
+  const cname = String(f.customerName || '').trim()
+  const remark = String(f.remark || '').trim()
+  const guests = Math.max(1, Math.min(99, Number(f.guests) || o.guests || 2))
+  const minVal = Math.max(0, Number(f.minSpend) || 0)
+  const minChanged = minVal !== Number(f._origMinSpend != null ? f._origMinSpend : yuan(o.minSpend))
+  live.busy = true
+  try {
+    const body: any = {
+      orderId: o.id,
+      guests,
+      customerName: cname,
+      customerTail: tail,
+      remark,
+    }
+    // P1-11：仅当营销或低消实际改动时才传，防止停用员工被清空或无退款权限改不了备注
+    if (staffChanged) {
+      if (!isWalkIn && staffId == null) {
+        showToast('未匹配到该员工，营销归属保持不变', true)
+      } else {
+        body.updateStaff = true
+        body.staffId = staffId
+      }
+    }
+    if (minChanged) {
+      body.minSpend = fen(minVal)
+    }
+    await Api.updateOpenInfo(body)
+    saveOrderRemark(o.id, remark)
+    await refreshTables()
+    ;(state as any).activeTableId = tid
+    openOverlay('TableDetailSheet', {})
+    showToast(`${tid} 开台信息已更新`)
+  } catch (e) { fail(e); refreshTables().catch(() => {}) } finally { live.busy = false }
+}
+
+// 0.7.4 P1-10：桌台详情改服务员真实落库，更新该单负责员工与业绩归属
+export async function updateTableStaff(tid: string, staffName: string): Promise<boolean> {
+  if (live.busy) return false
+  const o = ord(tid)
+  if (!o) return false
+  const isWalkIn = !staffName || staffName === '自来客'
+  const staffId = isWalkIn ? null : (K.staffByName[staffName] || null)
+  if (!isWalkIn && staffId == null) {
+    showToast('未找到该服务员账号', true)
+    return false
+  }
+  live.busy = true
+  try {
+    await Api.updateOpenInfo({ orderId: o.id, updateStaff: true, staffId })
+    await refreshTables()
+    showToast(`${tid} 负责服务员已改为「${isWalkIn ? '自来客' : staffName}」`)
+    return true
+  } catch (e) {
+    fail(e)
+    return false
+  } finally { live.busy = false }
+}
+
+export async function confirmBatchVoidOrRefund(itemUids: string[], reason: string) {
+  if (live.busy || !itemUids || !itemUids.length) return
+  const t: any = state.tables.find((x: any) => x.id === state.activeTableId)
+  const sb = t && t.subBills[state.activeSubBillIdx]
+  if (!sb) return
+  const targets = itemUids
+    .map((u) => sb.items.find((i: any) => i.uid === u))
+    .filter((it: any) => it && !it._wine && !it.voided)
+  if (!targets.length) return showToast('所选条目不支持退品', true)
+  live.busy = true
+  let voidedCnt = 0
+  let pendingCnt = 0
+  let failMsg = ''
+  try {
+    for (const it of targets) {
+      try {
+        const r = ridKeeper()
+        const res = await Api.submitVoidRequest({
+          itemId: it._id,
+          quantity: it.qty,
+          reason,
+          part: it.gifted ? 'gift' : 'charged',
+          requestId: r.get(),
+        })
+        r.done()
+        if (res && res.mode === 'pending') pendingCnt++
+        else voidedCnt++
+      } catch (e: any) {
+        if (!failMsg) failMsg = (e && (e.msg || e.message)) || '部分退品失败'
+      }
+    }
+    await refreshTables()
+    reshow()
+    if (pendingCnt > 0 && voidedCnt === 0) showToast(`已提交 ${pendingCnt} 项退品审批（挂「审」，待审核后生效）`, true)
+    else if (voidedCnt === targets.length) showToast(`已退品 ${voidedCnt} 项（已标「退」· 记风控）`, true)
+    else if (voidedCnt + pendingCnt > 0) showToast(`已处理 ${voidedCnt + pendingCnt}/${targets.length} 项（${failMsg}）`, true)
+    else showToast(failMsg || '退品失败', true)
+  } finally { live.busy = false }
+}
+
+export async function reviewVoidItem(requestId: number, approve: boolean) {
+  if (live.busy || !requestId) return
+  live.busy = true
+  try {
+    await Api.approveVoidRequest(requestId, approve)
+    await refreshTables()
+    reshow()
+    showToast(approve ? '审批已通过 · 商品已退（标「退」）' : '已驳回该退品申请 · 恢复可结账')
+  } catch (e) { fail(e); refreshTables().catch(() => {}) } finally { live.busy = false }
+}
+
+export const scanGrouponRid = ridKeeper()
+export async function scanVerifyGrouponNow(tid: string, code: string, grouponId?: number) {
+  if (live.busy) return false
+  const o = ord(tid)
+  if (!o) return false
+  live.busy = true
+  try {
+    const res = await Api.scanVerifyGroupon({ orderId: o.id, code, grouponId, requestId: scanGrouponRid.get() })
+    scanGrouponRid.done()
+    await refreshTables()
+    ;(state as any).activeTableId = tid
+    openOverlay('TableDetailSheet', {})
+    showToast(`核销成功：${res.grouponName} 已加入消费（请同步在平台核销）`)
+    return true
+  } catch (e: any) {
+    if (e && e.code === Api.REQUEST_ID_REUSED) scanGrouponRid.done()
+    fail(e)
+    return false
+  } finally { live.busy = false }
+}
+
+export async function loadReopenCandidates(tid: string) {
+  const t = K.tableByNo[tid]
+  if (!t) return []
+  try {
+    const list = await Api.getReopenCandidates(t.id)
+    return (list || []).map((c: any) => ({
+      orderId: c.orderId,
+      orderNo5: c.orderNo5 || String((c.orderId || 0) % 100000).padStart(5, '0'),
+      tableNo: c.tableNo || tid,
+      openedAt: c.openedAt ? hhmm(c.openedAt) : '',
+      closedAt: c.closedAt ? hhmm(c.closedAt) : '',
+      staffName: c.staffName || '自来客',
+      customerName: c.customerName || (c.customerTail ? '尾号 ' + c.customerTail : '散客'),
+      guests: c.guests || 2,
+      amount: yuan(c.payAmount != null ? c.payAmount : c.amount || 0),
+      remark: c.remark || '',
+      itemsSummary: c.itemsSummary || [],
+    }))
+  } catch (e) {
+    fail(e)
+    return []
+  }
+}
+
+export async function commitReopenTable(orderId: number, tid: string) {
+  if (live.busy) return
+  const t = K.tableByNo[tid]
+  if (!t) return
+  live.busy = true
+  try {
+    const res = await Api.reopenOrderToTable(orderId, t.id)
+    await refreshTables()
+    ;(state as any).activeTableId = res.tableNo
+    state.activeSubBillIdx = 0
+    openOverlay('TableDetailSheet', {})
+    showToast(res.spawnedTemp ? `原桌已占 · 已生成独立复台「${res.tableNo}」` : `${res.tableNo} 复台成功`)
+  } catch (e) {
+    fail(e)
+    refreshTables().catch(() => {})
+  } finally { live.busy = false }
 }
 
 // ---------- 6.3 现金隔离：外场呼吧台收现、吧台确认入箱、亮码模拟到账（界面在 logic/tables63.ts、overlays/StaffQrPaySheet、PendingCashSheet）----------
@@ -422,27 +647,29 @@ export async function giftItem(itemUid: string) {
   } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) giftRid.done(); fail(e) } finally { live.busy = false }
 }
 
-// 退品：整行退掉，原因照面板上选的。已经付掉的那一行走原路退款（钱退回去、这一行退掉）
+// 退品：0.7.2 #4/#5 走统一权限分流接口（有权直接退标「退」；无权挂审标「审」且拦结账）
 export const voidRid = ridKeeper()
 export async function confirmVoidOrRefund(itemUid: string, reason: string, isRefund: boolean) {
   if (live.busy) return
   const { it } = activeItem(itemUid)
-  if (!it) return
+  if (!it || it.voided) return
   live.busy = true
   try {
-    if (isRefund) {
-      // 已经付掉的一行（客人扫码自付、按品分账付掉的）：钱原路退、这一行退掉
-      const back = yuan(await Api.refundPaidItem(it._id, reason))
-      await refreshTables()
-      reshow()
-      live.busy = false
-      return showToast(`已原路退款 ${fmt(back)} · ${it.name} 已退 · 已记风控`, true)
-    }
-    await Api.voidItem(it._id, it.qty, reason, voidRid.get(), it.gifted ? 'gift' : 'charged')
+    const res = await Api.submitVoidRequest({
+      itemId: it._id,
+      quantity: it.qty,
+      reason,
+      part: it.gifted ? 'gift' : 'charged',
+      requestId: voidRid.get(),
+    })
     voidRid.done()
     await refreshTables()
     reshow()
-    showToast(`已退品 ${it.name} · 已记风控`, true)
+    if (res && res.mode === 'pending') {
+      showToast(`已提交退品审批：${it.name}（标「审」，待审核）`, true)
+    } else {
+      showToast(isRefund ? `已原路退回并退品 ${it.name}（标「退」· 记风控）` : `已退品 ${it.name}（标「退」· 记风控）`, true)
+    }
   } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) voidRid.done(); fail(e) } finally { live.busy = false }
 }
 
@@ -582,7 +809,7 @@ export function setReservations(list: any[]) {
   ;(list || []).forEach((r) => { if (r.today !== false) K.reserveByNo[r.tableNo] = r })
   state.reservations = (list || []).map((r) => ({
     id: r.id, table: r.tableNo, name: r.name, guests: r.guests, time: r.arriveTime, date: r.reserveDate || '', dateLabel: dayLabel(r.reserveDate, r.today !== false, !!r.overdue),
-    today: r.today !== false, overdue: !!r.overdue, deposit: yuan(r.deposit), staff: r.staffName || '',
+    today: r.today !== false, overdue: !!r.overdue, deposit: yuan(r.deposit), staff: r.staffName || '', remark: r.remark || '',
   }))
 }
 export async function refreshReservations() {
@@ -603,13 +830,39 @@ export async function createReservation(tid: string) {
   try {
     const date = f.reserveDate && f.reserveDate >= todayStr() ? f.reserveDate : todayStr()
     const tonight = date === todayStr()
-    await Api.createReservation({ tableId: t.id, name, guests: f.guests, arriveTime, reserveDate: date, deposit: fen(deposit), method: deposit > 0 ? (f.reserveMethod === 'ali' ? 2 : 1) : undefined, staffId: isWalkIn ? undefined : (K.staffByName[f.staff] || undefined), minSpend: f.minSpend ? fen(f.minSpend) : undefined, requestId: reserveRid.get() })
+    const remark = String(f.remark || '').trim()
+    const digits = String(f.phone || f.tail || '').replace(/\D/g, '')
+    await Api.createReservation({ tableId: t.id, name, phone: digits.length === 11 ? digits : undefined, guests: f.guests, arriveTime, reserveDate: date, deposit: fen(deposit), method: deposit > 0 ? (f.reserveMethod === 'ali' ? 2 : 1) : undefined, staffId: isWalkIn ? undefined : (K.staffByName[f.staff] || undefined), minSpend: f.minSpend ? fen(f.minSpend) : undefined, remark: remark || undefined, requestId: reserveRid.get() })
     reserveRid.done()
     await refreshTables()
     closeOverlay()
     if (tonight) showToast(deposit > 0 ? `${tid} 已锁台 · 预收定金 ${fmt(deposit)}` : `${tid} 已锁台`)
     else showToast(`已记下 ${tid} ${dayLabel(date)}的预订${deposit > 0 ? ' · 预收定金 ' + fmt(deposit) : ''} · 当天才锁台`)
   } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) reserveRid.done(); fail(e); refreshTables().catch(() => {}) } finally { live.busy = false }
+}
+export async function updateReservationInfo(tid: string, staffName: string, remark: string) {
+  const r = K.reserveByNo[tid]
+  if (!r || live.busy) return
+  const isWalkIn = !staffName || staffName === '自来客'
+  const staffId = isWalkIn ? null : (K.staffByName[staffName] || null)
+  live.busy = true
+  try {
+    await Api.updateReservation({ id: r.id, updateStaff: true, staffId, remark: String(remark || '').trim() })
+    await refreshTables()
+    showToast(`${tid} 预订信息已保存`)
+  } catch (e) { fail(e); refreshTables().catch(() => {}) } finally { live.busy = false }
+}
+export async function moveReservationToTable(tid: string, targetTableNo: string) {
+  const r = K.reserveByNo[tid]
+  const dst = K.tableByNo[targetTableNo]
+  if (!r || !dst || live.busy) return
+  live.busy = true
+  try {
+    await Api.moveReservation(r.id, dst.id)
+    await refreshTables()
+    openOverlay('ReservedTableSheet', { tid: targetTableNo })
+    showToast(`预订已从 ${tid} 转至 ${targetTableNo}`)
+  } catch (e) { fail(e); refreshTables().catch(() => {}) } finally { live.busy = false }
 }
 export async function arriveReservedTable(tid: string) {
   const r = K.reserveByNo[tid]

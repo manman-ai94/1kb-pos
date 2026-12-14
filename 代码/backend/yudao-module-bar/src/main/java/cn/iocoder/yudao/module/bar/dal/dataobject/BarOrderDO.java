@@ -120,9 +120,11 @@ public class BarOrderDO extends BaseDO {
     private Long openedBy;
     /** 6.2 负责员工：这张桌的业绩归谁。空着就是谁点的归谁 */
     private Long staffId;
-    /** 6.2 熟客手机尾号（4 位）、称呼 */
+    /** 6.2 熟客手机尾号（4 位）、称呼、开台备注；0.7.3 #9 预订/开台登记完整手机号 */
     private String customerTail;
     private String customerName;
+    private String reservePhone;
+    private String remark;
     /** 6.2 待买单 */
     private Boolean precheck;
     /** 6.2 低消，单位：分。0 是没有。结账时合计不到的补差（见 BarPayService.minDiff） */

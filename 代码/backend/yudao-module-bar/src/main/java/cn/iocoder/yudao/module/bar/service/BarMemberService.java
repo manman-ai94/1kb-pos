@@ -73,6 +73,8 @@ public class BarMemberService implements BarMemberHook {
     private BarMemberPresetService presetService;
     @Resource
     private BarPermService permService;
+    @Resource
+    private BarBizDayService bizDayService;
 
     public BarMemberCardDO find(String phone) {
         return phone == null ? null : cardMapper.selectOne(BarMemberCardDO::getPhone, phone.trim());
@@ -95,6 +97,27 @@ public class BarMemberService implements BarMemberHook {
     public List<BarMemberTxnDO> txns(Long cardId) {
         return txnMapper.selectList(new LambdaQueryWrapperX<BarMemberTxnDO>()
                 .eq(BarMemberTxnDO::getCardId, cardId).orderByDesc(BarMemberTxnDO::getId).last("LIMIT 200"));
+    }
+
+    /** 0.7.1 #15 当营业日有效充值单（未撤回，可按桌号过滤），供桌台卡与桌台详情「充值」栏实时展示 */
+    public List<BarMemberTxnDO> todayTopups(String tableNo) {
+        LocalDate day = bizDayService.today();
+        String tno = tableNo == null || tableNo.isBlank() ? null : tableNo.trim();
+        return txnMapper.selectList(new LambdaQueryWrapperX<BarMemberTxnDO>()
+                .eq(BarMemberTxnDO::getBizDate, day)
+                .eq(BarMemberTxnDO::getType, BarMemberTxnDO.TYPE_TOPUP)
+                .eqIfPresent(BarMemberTxnDO::getTableNo, tno)
+                .and(x -> x.isNull(BarMemberTxnDO::getUndone).or().eq(BarMemberTxnDO::getUndone, false))
+                .orderByDesc(BarMemberTxnDO::getId)
+                .last("LIMIT 200"));
+    }
+
+    public Map<Long, BarMemberCardDO> cardsByIds(Set<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return Map.of();
+        }
+        return cardMapper.selectBatchIds(ids).stream()
+                .collect(Collectors.toMap(BarMemberCardDO::getId, c -> c, (a, b) -> a));
     }
 
     /**

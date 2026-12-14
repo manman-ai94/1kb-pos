@@ -159,6 +159,8 @@ public class BarOrderService {
     private TransactionTemplate transactionTemplate;
     @Resource
     private BarOpenGiftService openGiftService;
+    @Resource
+    private cn.iocoder.yudao.module.bar.dal.mysql.BarVoidRequestMapper voidRequestMapper;
 
     // ========== 开台、撤台、清台 ==========
 
@@ -183,7 +185,25 @@ public class BarOrderService {
     /** 6.2 开台：再多一样低消（分，0 或不带是没有）。店员正式开台：命中"开台例送"的规则就送（0.6.7） */
     @Transactional(rollbackFor = Exception.class)
     public Long openOrder(Long tableId, Integer guests, Long staffId, String customerTail, String customerName, Integer minSpend) {
-        return open(tableId, guests, staffId, customerTail, customerName, minSpend, true);
+        return open(tableId, guests, staffId, customerTail, customerName, minSpend, null, true);
+    }
+
+    /** 0.7.0 开台：支持带开台备注落库 */
+    @Transactional(rollbackFor = Exception.class)
+    public Long openOrder(Long tableId, Integer guests, Long staffId, String customerTail, String customerName, Integer minSpend, String remark) {
+        return open(tableId, guests, staffId, customerTail, customerName, minSpend, remark, null, true);
+    }
+
+    /** 0.7.3 #9 开台：支持透传预订/开台登记手机号 */
+    @Transactional(rollbackFor = Exception.class)
+    public Long openOrder(Long tableId, Integer guests, Long staffId, String customerTail, String customerName, Integer minSpend,
+                          String remark, String reservePhone) {
+        return open(tableId, guests, staffId, customerTail, customerName, minSpend, remark, reservePhone, true);
+    }
+
+    private Long open(Long tableId, Integer guests, Long staffId, String customerTail, String customerName, Integer minSpend,
+                      String remark, boolean openGift) {
+        return open(tableId, guests, staffId, customerTail, customerName, minSpend, remark, null, openGift);
     }
 
     /**
@@ -191,7 +211,7 @@ public class BarOrderService {
      * 例送只是挂在这里的一个钩子，规则和落明细都在 BarOpenGiftService；它送不送、送没送成都不碍开台
      */
     private Long open(Long tableId, Integer guests, Long staffId, String customerTail, String customerName, Integer minSpend,
-                      boolean openGift) {
+                      String remark, String reservePhone, boolean openGift) {
         // 6.2 预订锁着的桌不能直接开台（到店、没收定金时，预订那边会先把锁放掉再来开）
         BarTableDO table = lockFreeTable(tableId);
         rejectOccupied(table, orderMapper.selectOne(BarOrderDO::getOpenKey, tableId));
@@ -214,7 +234,17 @@ public class BarOrderService {
         if (targetMin > 0) {
             order.setMinSpend(targetMin);
         }
+        String rp = reservePhone == null || reservePhone.isBlank() ? null : reservePhone.trim();
+        if (rp != null) {
+            if (!rp.matches("1\\d{10}")) {
+                throw exception(SMS_PHONE_INVALID);
+            }
+            order.setReservePhone(rp);
+        }
         String tail = customerTail == null || customerTail.isBlank() ? null : customerTail.trim();
+        if (tail == null && rp != null) {
+            tail = rp.substring(7);
+        }
         if (tail != null) {
             if (!tail.matches("\\d{4}")) {
                 throw exception(ORDER_TAIL_INVALID);
@@ -224,6 +254,8 @@ public class BarOrderService {
         // 称呼没有尾号也记（预订到店的客人只留了称呼）
         String name = customerName == null || customerName.isBlank() ? null : customerName.trim();
         order.setCustomerName(name == null ? null : name.substring(0, Math.min(32, name.length())));
+        String rmk = remark == null || remark.isBlank() ? null : remark.trim();
+        order.setRemark(rmk == null ? null : rmk.substring(0, Math.min(200, rmk.length())));
         try {
             orderMapper.insert(order);
         } catch (DuplicateKeyException e) {
@@ -280,7 +312,7 @@ public class BarOrderService {
      */
     @Transactional(rollbackFor = Exception.class)
     public Long openSelf(Long tableId) {
-        Long id = open(tableId, 1, null, null, null, null, false);
+        Long id = open(tableId, 1, null, null, null, null, null, false);
         orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>().eq(BarOrderDO::getId, id).set(BarOrderDO::getSelfOpened, true));
         return id;
     }
@@ -329,6 +361,87 @@ public class BarOrderService {
             itemMapper.update(null, new LambdaUpdateWrapper<BarOrderItemDO>()
                     .eq(BarOrderItemDO::getOrderId, order.getId()).isNull(BarOrderItemDO::getOrderedBy)
                     .set(BarOrderItemDO::getOrderedBy, me));
+        });
+    }
+
+    /** 0.7.0 / 0.7.4 编辑已开台信息（客人名、尾号、人数、营销归属、低消、备注）：严格保留 0.6.10 防逃单与防抢客权限红线 */
+    public void updateOpenInfo(Long orderId, Long staffId, boolean staffSet, String customerName, String customerTail,
+                               Integer minSpend, String remark) {
+        updateOpenInfo(orderId, staffId, staffSet, customerName, customerTail, minSpend, remark, null);
+    }
+
+    public void updateOpenInfo(Long orderId, Long staffId, boolean staffSet, String customerName, String customerTail,
+                               Integer minSpend, String remark, Integer guests) {
+        transactionTemplate.executeWithoutResult(tx -> {
+            BarOrderDO order = lockOpenOrder(orderId);
+            Long me = SecurityFrameworkUtils.getLoginUserId();
+            LambdaUpdateWrapper<BarOrderDO> upd = new LambdaUpdateWrapper<BarOrderDO>().eq(BarOrderDO::getId, order.getId());
+            boolean dirty = false;
+
+            if (guests != null) {
+                int g = Math.max(1, Math.min(99, guests));
+                if (!Integer.valueOf(g).equals(order.getGuests())) {
+                    upd.set(BarOrderDO::getGuests, g);
+                    dirty = true;
+                }
+            }
+
+            if (staffSet) {
+                boolean changed = (staffId == null && order.getStaffId() != null)
+                        || (staffId != null && !staffId.equals(order.getStaffId()));
+                if (changed) {
+                    if (order.getStaffId() != null && !order.getStaffId().equals(me)) {
+                        BarPermService.Perms perms = permService.current();
+                        if (!perms.isOwner() && !perms.isCanAdmin()) {
+                            throw exception(ORDER_ALREADY_CLAIMED);
+                        }
+                    }
+                    if (staffId != null && !staffOptions().containsKey(staffId)) {
+                        throw exception(ORDER_STAFF_INVALID);
+                    }
+                    upd.set(BarOrderDO::getStaffId, staffId).set(BarOrderDO::getSelfOpened, false);
+                    dirty = true;
+                }
+            }
+
+            // P1-11：仅当低消相对当前订单确实变化时才校验退款权限并更新，避免改备注/人数被已调低的低消卡住
+            if (minSpend != null && !minSpend.equals(nz(order.getMinSpend()))) {
+                if (minSpend < 0 || minSpend > 10_000_000) {
+                    throw exception(MIN_SPEND_INVALID);
+                }
+                BarTableDO table = order.getTableId() == null ? null : tableMapper.selectById(order.getTableId());
+                int baseline = Math.max(nz(order.getMinSpend()), table == null ? 0 : nz(table.getMinSpend()));
+                if (baseline > 0 && minSpend < baseline) {
+                    permService.requireRefund();
+                }
+                upd.set(BarOrderDO::getMinSpend, minSpend);
+                dirty = true;
+            }
+
+            if (customerName != null) {
+                String name = customerName.trim();
+                upd.set(BarOrderDO::getCustomerName, name.isEmpty() ? null : name.substring(0, Math.min(32, name.length())));
+                dirty = true;
+            }
+
+            if (customerTail != null) {
+                String tail = customerTail.trim();
+                if (!tail.isEmpty() && !tail.matches("\\d{4}")) {
+                    throw exception(ORDER_TAIL_INVALID);
+                }
+                upd.set(BarOrderDO::getCustomerTail, tail.isEmpty() ? null : tail);
+                dirty = true;
+            }
+
+            if (remark != null) {
+                String rmk = remark.trim();
+                upd.set(BarOrderDO::getRemark, rmk.isEmpty() ? null : rmk.substring(0, Math.min(200, rmk.length())));
+                dirty = true;
+            }
+
+            if (dirty) {
+                orderMapper.update(null, upd);
+            }
         });
     }
 
@@ -1330,6 +1443,13 @@ public class BarOrderService {
         if (!sameTable && !siblings(from).isEmpty()) {
             throw exception(SUB_BLOCKS, "并台");
         }
+        // P0-3b：任一单存在待审退品时禁止并台/合并搭台，杜绝并台把待审明细挪走绕过挂审拦结账
+        long pendingMerge = voidRequestMapper.selectCount(new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO>()
+                .in(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getOrderId, List.of(fromId, toId))
+                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getStatus, cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO.STATUS_PENDING));
+        if (pendingMerge > 0) {
+            throw exception(VOID_APPROVAL_BLOCKS_PAY);
+        }
         // 1. 被并走的那张干不干净（用着打折满减类的预设优惠也算不干净：先取消）
         if (rateOf(from) != 100 || nz(from.getReduceAmount()) != 0 || Boolean.TRUE.equals(from.getWipeZero())
                 || from.getPromoId() != null
@@ -1436,6 +1556,135 @@ public class BarOrderService {
     }
 
     // ========== 反结账 ==========
+
+    /** 0.7.2 #11/#12 复台结果：若原桌被占，自动生成「桌台号-复1」独立临时桌 */
+    public record ReopenTableResult(Long orderId, Long tableId, String tableNo, boolean spawnedTemp) {}
+
+    /** 0.7.2 #11/#12 查某桌台当营业日已清台的可复台账单（无签单未回、无结后退款、按清台时间倒序） */
+    public List<BarOrderDO> reopenCandidates(Long tableId) {
+        if (tableId == null) {
+            return List.of();
+        }
+        LocalDate today = bizDayService.today();
+        LocalDateTime dayStart = today.atTime(BarBizDayService.CUT_HOUR, 0);
+        List<BarOrderDO> paid = orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+                .eq(BarOrderDO::getTableId, tableId)
+                .eq(BarOrderDO::getStatus, BarOrderDO.STATUS_PAID)
+                .isNull(BarOrderDO::getOpenKey)
+                .ge(BarOrderDO::getClosedAt, dayStart)
+                .orderByDesc(BarOrderDO::getClosedAt)
+                .last("LIMIT 30"));
+        List<BarOrderDO> out = new ArrayList<>();
+        for (BarOrderDO o : paid) {
+            if (o.getCreditAmount() != null && o.getCreditAmount() > 0) {
+                continue;
+            }
+            if (hasRefundAfterSettle(o.getId())) {
+                continue;
+            }
+            BarOrderSettleDO s = settleService.latestSettle(o.getId());
+            if (s != null && today.equals(s.getBizDate())) {
+                out.add(o);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * 0.7.2 #11/#12 复台：把当营业日已清台的账单重新恢复到桌台。
+     * - 原桌空闲：直接挂回原桌；
+     * - 原桌已被新客人占用或今晚预订锁台（老板 & PM 拍板规则）：同区域自动生成「桌台号-复1」（递推 -复2）隔离桌台，绝不覆盖在座客人！
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public ReopenTableResult reopenToTable(Long orderId, Long tableId) {
+        BarOrderDO beforeOrder = orderId == null ? null : orderMapper.selectById(orderId);
+        // P1-13：若订单本身仍在桌上未清台（已结清待清台），直接走标准反结账留在原桌，绝不误挪临时桌
+        if (beforeOrder != null && beforeOrder.getOpenKey() != null) {
+            reopenOrder(orderId);
+            return new ReopenTableResult(orderId, beforeOrder.getTableId(), beforeOrder.getTableNo(), false);
+        }
+        // 先复用标准反结账逻辑（锁单 + 权限把关 + 冲红上次结清记录 + 恢复 STATUS_OPEN）
+        reopenOrder(orderId);
+        BarOrderDO order = orderMapper.selectById(orderId);
+        Long targetTid = tableId != null ? tableId : order.getTableId();
+        BarTableDO orig = tableMapper.selectById(targetTid);
+        if (orig == null) {
+            throw exception(TABLE_NOT_EXISTS);
+        }
+        // P1-13：显式传了 tableId 且不是启用状态，拒绝；若是之前生成的临时桌（可能已停用），优先回溯对应主桌避免挂到停用桌成隐身单
+        if (tableId != null && !Integer.valueOf(BarTableDO.STATUS_ENABLED).equals(orig.getStatus()) && !Boolean.TRUE.equals(orig.getTempReopen())) {
+            throw exception(TABLE_NOT_EXISTS);
+        }
+        if (Boolean.TRUE.equals(orig.getTempReopen()) || !Integer.valueOf(BarTableDO.STATUS_ENABLED).equals(orig.getStatus())) {
+            String baseNo = orig.getNo().replaceFirst("-复\\d+$", "");
+            BarTableDO mainTbl = tableMapper.selectOne(new LambdaQueryWrapperX<BarTableDO>()
+                    .eq(BarTableDO::getNo, baseNo)
+                    .eq(BarTableDO::getStatus, BarTableDO.STATUS_ENABLED)
+                    .last("LIMIT 1"));
+            if (mainTbl != null) {
+                orig = mainTbl;
+            }
+        }
+        // 锁原桌判断此刻是空闲还是被占用/锁台
+        tableMapper.selectOne(new LambdaQueryWrapperX<BarTableDO>().eq(BarTableDO::getId, orig.getId()).last("FOR UPDATE"));
+        boolean occupied = orderMapper.selectCount(new LambdaQueryWrapperX<BarOrderDO>()
+                .eq(BarOrderDO::getTableId, orig.getId()).isNotNull(BarOrderDO::getOpenKey)) > 0;
+        boolean reservedTonight = reservationMapper.selectCount(new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarReservationDO>()
+                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarReservationDO::getTableId, orig.getId())
+                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarReservationDO::getStatus, cn.iocoder.yudao.module.bar.dal.dataobject.BarReservationDO.STATUS_LOCKED)
+                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarReservationDO::getReserveDate, BarReservationService.today())) > 0;
+
+        BarTableDO mount = orig;
+        boolean spawned = false;
+        if (occupied || reservedTonight || !Integer.valueOf(BarTableDO.STATUS_ENABLED).equals(orig.getStatus())) {
+            mount = allocateReopenTempTable(orig);
+            spawned = true;
+        }
+        orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                .eq(BarOrderDO::getId, orderId)
+                .set(BarOrderDO::getTableId, mount.getId())
+                .set(BarOrderDO::getTableNo, mount.getNo())
+                .set(BarOrderDO::getOpenKey, mount.getId())
+                .set(BarOrderDO::getSubNo, 0)
+                .set(BarOrderDO::getClearedAt, null)
+                .set(BarOrderDO::getClearedBy, null));
+        return new ReopenTableResult(orderId, mount.getId(), mount.getNo(), spawned);
+    }
+
+    private BarTableDO allocateReopenTempTable(BarTableDO orig) {
+        String baseNo = orig.getNo().replaceFirst("-复\\d+$", "");
+        for (int n = 1; n <= 20; n++) {
+            String candidateNo = baseNo + "-复" + n;
+            BarTableDO existing = tableMapper.selectOne(new LambdaQueryWrapperX<BarTableDO>()
+                    .eq(BarTableDO::getNo, candidateNo).last("LIMIT 1"));
+            if (existing != null) {
+                boolean busy = orderMapper.selectCount(new LambdaQueryWrapperX<BarOrderDO>()
+                        .eq(BarOrderDO::getTableId, existing.getId()).isNotNull(BarOrderDO::getOpenKey)) > 0;
+                if (!busy) {
+                    tableMapper.update(null, new LambdaUpdateWrapper<BarTableDO>()
+                            .eq(BarTableDO::getId, existing.getId())
+                            .set(BarTableDO::getStatus, BarTableDO.STATUS_ENABLED)
+                            .set(BarTableDO::getTempReopen, true));
+                    existing.setStatus(BarTableDO.STATUS_ENABLED);
+                    existing.setTempReopen(true);
+                    return existing;
+                }
+                continue;
+            }
+            BarTableDO temp = new BarTableDO();
+            temp.setAreaId(orig.getAreaId());
+            temp.setNo(candidateNo);
+            temp.setSeats(orig.getSeats() == null ? 4 : orig.getSeats());
+            temp.setMinSpend(0);
+            temp.setStatus(BarTableDO.STATUS_ENABLED);
+            temp.setSort((orig.getSort() == null ? 100 : orig.getSort()) + n);
+            temp.setTempReopen(true);
+            temp.setQrToken(java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 16));
+            tableMapper.insert(temp);
+            return temp;
+        }
+        throw exception(TABLE_ALREADY_OPEN, orig.getNo());
+    }
 
     /**
      * 反结账：已结清的单改回进行中，改完再结清。写一条反结账记录冲掉最近那次结清，原来那天那班的数一分不动。
@@ -1690,12 +1939,25 @@ public class BarOrderService {
 
     /** 清台：已结清的单从桌上拿下来，记下谁几点清的。调用前这张单已经锁住 */
     private void clearTable(Long id, Long userId) {
+        BarOrderDO cur = orderMapper.selectById(id);
         dropLinks(id);
         orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
                 .eq(BarOrderDO::getId, id)
                 .set(BarOrderDO::getOpenKey, null)
                 .set(BarOrderDO::getClearedAt, LocalDateTime.now())
                 .set(BarOrderDO::getClearedBy, userId));
+        if (cur != null && cur.getTableId() != null) {
+            BarTableDO tbl = tableMapper.selectById(cur.getTableId());
+            if (tbl != null && Boolean.TRUE.equals(tbl.getTempReopen())) {
+                long left = orderMapper.selectCount(new LambdaQueryWrapperX<BarOrderDO>()
+                        .eq(BarOrderDO::getTableId, tbl.getId()).isNotNull(BarOrderDO::getOpenKey));
+                if (left == 0) {
+                    tableMapper.update(null, new LambdaUpdateWrapper<BarTableDO>()
+                            .eq(BarTableDO::getId, tbl.getId())
+                            .set(BarTableDO::getStatus, BarTableDO.STATUS_DISABLED));
+                }
+            }
+        }
     }
 
     /**

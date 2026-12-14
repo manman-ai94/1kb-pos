@@ -46,6 +46,10 @@ export interface Order {
   /** 6.2 熟客手机尾号、称呼、第几次来。没填尾号都是空 */
   customerTail?: string | null
   customerName?: string | null
+  /** 0.7.3/0.7.4 #9 预订/开台登记手机号（非店主仅返回尾号与标记） */
+  reservePhone?: string | null
+  reservePhoneTail?: string | null
+  hasReservePhone?: boolean | null
   visitNo?: number | null
   /** 6.2 待买单 */
   precheck?: boolean
@@ -65,6 +69,10 @@ export interface Order {
   minSpend?: number | null
   minWaived?: boolean | null
   minDiff?: number | null
+  /** 0.7.0 开台备注 */
+  remark?: string | null
+  /** 0.7.2 待审批退品条数（>0 标「审」且拦结账） */
+  pendingVoidCount?: number | null
   /** 6.2 联台：真的联着的那张单和它的桌号（只有桌台列表回）。没有是空 */
   linkedOrderId?: number | null
   linkedTableNo?: string | null
@@ -128,6 +136,12 @@ export interface OrderItem {
   /** 6.2 跨桌赠酒：来自谁（"A1 桌"或者"神秘邻桌"）、附言。不是赠酒是空 */
   crossFrom?: string | null
   crossNote?: string | null
+  /** 0.7.2 待审批退品信息（有值时保留原位并标「审」） */
+  pendingVoidQty?: number | null
+  pendingVoidRequestId?: number | null
+  pendingVoidReason?: string | null
+  pendingVoidPart?: string | null
+  pendingVoidByName?: string | null
   /** 哪款酒。团购套餐那一行是 0 */
   productId: number
   /** 酒名；团购套餐那一行是套餐名（下单时抄的） */

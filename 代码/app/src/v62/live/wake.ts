@@ -16,7 +16,8 @@ export async function refreshLockers() {
     if (seen[slot] > 1) slot = `${slot}·${seen[slot]}`
     return {
       slot, occupied: true, inUseTable: w.inUseTableNo || null, _inUseOrderId: w.inUseOrderId || null, guest: w.customerName, phone: w.customerPhone || '', tail: w.phoneTail, wine: w.productName,
-      remain: Math.round(w.remain / 10), expireDays: w.daysLeft, code: '1KB-' + (w.phoneTail || ''), pref: (K.prefByTail[w.phoneTail] || { pref: '' }).pref, _id: w.id, _remain: w.remain, _expireAt: w.expireAt, _expired: w.expired,
+      cardNo: w.cardNo || '', takeCode: w.takeCode || '',
+      remain: Math.round(w.remain / 10), expireDays: w.daysLeft, code: w.cardNo || ('1KB-' + (w.phoneTail || '')), pref: (K.prefByTail[w.phoneTail] || { pref: '' }).pref, _id: w.id, _remain: w.remain, _expireAt: w.expireAt, _expired: w.expired,
     }
   })
   if (!res.readonly) list.push({ slot: '新存', occupied: false, inUseTable: null } as any)

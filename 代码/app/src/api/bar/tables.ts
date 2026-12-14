@@ -8,9 +8,12 @@ export const getTables = () => request<Table[]>('GET', '/bar/table/list')
 /** 桌台上的单：进行中的、已结清还没清台的、反结账中不占桌的 */
 export const getOpenOrders = () => request<Order[]>('GET', '/bar/order/open-list')
 /** 开台。桌上挂着已结清的单会报"A3 已结清，先清台" */
-/** 6.2：开台可以带负责员工（这张桌的业绩归谁）、熟客手机尾号（4 位）和称呼 */
-export const openTable = (tableId: number, guests: number, extra?: { staffId?: number; customerTail?: string; customerName?: string; minSpend?: number; remark?: string }) =>
+/** 6.2：开台可以带负责员工（这张桌的业绩归谁）、熟客手机尾号（4 位）和称呼；0.7.3 支持完整手机号 reservePhone */
+export const openTable = (tableId: number, guests: number, extra?: { staffId?: number; customerTail?: string; customerName?: string; minSpend?: number; remark?: string; reservePhone?: string }) =>
   request<number>('POST', '/bar/order/open', { tableId, guests, ...(extra || {}) })
+/** 0.7.0/0.7.4 编辑已开台信息（客人名、手机尾号、人数、营销归属、低消、备注） */
+export const updateOpenInfo = (b: { orderId: number; updateStaff?: boolean; staffId?: number | null; customerName?: string; customerTail?: string; guests?: number; minSpend?: number; remark?: string }) =>
+  request<boolean>('POST', '/bar/order/update-open-info', b)
 /** 6.2 开台时能选的负责员工：这家店的人 */
 export const getStaffOptions = () => request<{ id: number; name: string }[]>('GET', '/bar/order/staff-options')
 /** 6.2 新增搭台子单：在这张单的桌上再开一张单（各点各的、各结各的）。回子单的编号 */
@@ -88,3 +91,30 @@ export const placeOrder = (orderId: number, items: PlaceItem[], remark?: string,
   request<number>('POST', '/bar/order/place', { orderId, items, remark, requestId: requestId || undefined, backfill: backfill || undefined })
 export const moveOrder = (orderId: number, tableId: number) => request<boolean>('POST', '/bar/order/move', { orderId, tableId })
 export const mergeOrder = (fromId: number, toId: number) => request<boolean>('POST', '/bar/order/merge', { fromId, toId })
+
+// ---------- 0.7.2 Phase 3：退品审批 / 团购扫码核销 / 复台 ----------
+export const submitVoidRequest = (b: { itemId: number; quantity?: number; reason: string; part?: string; requestId?: string }) =>
+  request<{ mode: 'voided' | 'pending'; requestId: number | null }>('POST', '/bar/order/void-submit', b)
+export const approveVoidRequest = (requestId: number, approve: boolean, note?: string) =>
+  request<boolean>('POST', '/bar/order/void-approve', { requestId, approve, note: note || undefined })
+export const scanVerifyGroupon = (b: { orderId: number; code: string; grouponId?: number; requestId?: string }) =>
+  request<{ itemId: number; grouponId: number; grouponName: string; price: number; platform: number }>('POST', '/bar/order/groupon-scan-verify', b)
+export interface ReopenCandidate {
+  orderId: number
+  orderNo5: string
+  tableNo: string
+  openedAt: number
+  closedAt: number
+  staffName: string
+  customerName?: string | null
+  customerTail?: string | null
+  guests: number
+  amount: number
+  payAmount: number
+  remark?: string | null
+  itemsSummary: string[]
+}
+export const getReopenCandidates = (tableId: number) =>
+  request<ReopenCandidate[]>('GET', '/bar/order/reopen-candidates', { tableId })
+export const reopenOrderToTable = (orderId: number, tableId?: number) =>
+  request<{ orderId: number; tableId: number; tableNo: string; spawnedTemp: boolean }>('POST', '/bar/order/reopen-table', { orderId, tableId })

@@ -71,12 +71,28 @@ public class BarReservationService {
         return BarBizDayService.naturalDate(LocalDateTime.now());
     }
 
-    /** 接预订。reserveDate 不带就是今晚；今晚的要这张桌现在空着（当场锁上），以后的不看桌上有没有人。返回预订的编号 */
+    /** 接预订（向后兼容老签名） */
     public Long create(Long tableId, String name, Integer guests, String arriveTime, Integer deposit, Integer method,
                        Long staffId, Integer minSpend, LocalDate reserveDate, String requestId) {
+        return create(tableId, name, guests, arriveTime, deposit, method, staffId, minSpend, reserveDate, requestId, null, null);
+    }
+
+    /** 接预订（向后兼容 0.7.0 签名） */
+    public Long create(Long tableId, String name, Integer guests, String arriveTime, Integer deposit, Integer method,
+                       Long staffId, Integer minSpend, LocalDate reserveDate, String requestId, String remark) {
+        return create(tableId, name, guests, arriveTime, deposit, method, staffId, minSpend, reserveDate, requestId, remark, null);
+    }
+
+    /** 接预订。reserveDate 不带就是今晚；今晚的要这张桌现在空着（当场锁上），以后的不看桌上有没有人。返回预订的编号 */
+    public Long create(Long tableId, String name, Integer guests, String arriveTime, Integer deposit, Integer method,
+                       Long staffId, Integer minSpend, LocalDate reserveDate, String requestId, String remark, String phone) {
         String who = name == null ? "" : name.trim();
         if (who.isEmpty()) {
             throw exception(RESERVE_NAME_EMPTY);
+        }
+        String ph = phone == null || phone.isBlank() ? null : phone.trim();
+        if (ph != null && !ph.matches("1\\d{10}")) {
+            throw exception(SMS_PHONE_INVALID);
         }
         String time = arriveTime == null ? "" : arriveTime.trim();
         if (!time.matches("([01]\\d|2[0-3]):[0-5]\\d")) {
@@ -134,12 +150,15 @@ public class BarReservationService {
             r.setOpenKey(keyOf(tableId, day));
             r.setReserveDate(day);
             r.setName(who.substring(0, Math.min(32, who.length())));
+            r.setPhone(ph);
             r.setGuests(guests == null || guests < 1 ? 2 : Math.min(99, guests));
             r.setArriveTime(time);
             r.setDeposit(money);
             r.setDepositMethod(money > 0 ? method : null);
             r.setStaffId(staffId);
             r.setMinSpend(targetMin);
+            String rmk = remark == null || remark.isBlank() ? null : remark.trim();
+            r.setRemark(rmk == null ? null : rmk.substring(0, Math.min(200, rmk.length())));
             r.setStatus(BarReservationDO.STATUS_LOCKED);
             r.setCreatedBy(SecurityFrameworkUtils.getLoginUserId());
             r.setRequestId(requestId);
@@ -170,10 +189,81 @@ public class BarReservationService {
         return transactionTemplate.execute(tx -> {
             BarReservationDO r = lock(id, tableId);
             release(r, BarReservationDO.STATUS_ARRIVED);
-            Long orderId = orderService.openOrder(r.getTableId(), r.getGuests(), r.getStaffId(), null, r.getName(), r.getMinSpend());
+            Long orderId = orderService.openOrder(r.getTableId(), r.getGuests(), r.getStaffId(), null, r.getName(), r.getMinSpend(), r.getRemark(), r.getPhone());
             Long paymentId = r.getDeposit() > 0 ? payService.recordDeposit(orderId, r.getDepositMethod(), r.getDeposit(), 1) : null;
             link(id, orderId, paymentId);
             return orderId;
+        });
+    }
+
+    /** 0.7.0 预订修改营销归属或备注（锁桌中的预订才允许改） */
+    public void update(Long id, Long staffId, boolean staffSet, String remark, boolean remarkSet) {
+        if (staffSet && staffId != null && !orderService.staffOptions().containsKey(staffId)) {
+            throw exception(ORDER_STAFF_INVALID);
+        }
+        Long tableId = tableOf(id);
+        transactionTemplate.executeWithoutResult(tx -> {
+            BarReservationDO r = lock(id, tableId);
+            LambdaUpdateWrapper<BarReservationDO> w = new LambdaUpdateWrapper<BarReservationDO>()
+                    .eq(BarReservationDO::getId, r.getId());
+            if (staffSet) {
+                w.set(BarReservationDO::getStaffId, staffId);
+            }
+            if (remarkSet) {
+                String rmk = remark == null || remark.isBlank() ? null : remark.trim();
+                w.set(BarReservationDO::getRemark, rmk == null ? null : rmk.substring(0, Math.min(200, rmk.length())));
+            }
+            if (staffSet || remarkSet) {
+                reservationMapper.update(null, w);
+            }
+        });
+    }
+
+    /** 0.7.0 转预订（把锁桌中的预订换到另一张桌；按 tableId 升序锁两张桌防死锁） */
+    public void move(Long id, Long targetTableId) {
+        if (targetTableId == null) {
+            throw exception(TABLE_NOT_EXISTS);
+        }
+        Long srcTableId = tableOf(id);
+        if (srcTableId.equals(targetTableId)) {
+            return;
+        }
+        transactionTemplate.executeWithoutResult(tx -> {
+            Long first = Math.min(srcTableId, targetTableId);
+            Long second = Math.max(srcTableId, targetTableId);
+            tableMapper.selectOne(new LambdaQueryWrapperX<BarTableDO>().eq(BarTableDO::getId, first).last("FOR UPDATE"));
+            tableMapper.selectOne(new LambdaQueryWrapperX<BarTableDO>().eq(BarTableDO::getId, second).last("FOR UPDATE"));
+            BarReservationDO r = reservationMapper.selectOne(new LambdaQueryWrapperX<BarReservationDO>()
+                    .eq(BarReservationDO::getId, id).last("FOR UPDATE"));
+            if (r == null || r.getStatus() != BarReservationDO.STATUS_LOCKED) {
+                throw exception(RESERVE_NOT_LOCKED);
+            }
+            if (r.getTableId().equals(targetTableId)) {
+                return;
+            }
+            BarTableDO target = tableMapper.selectById(targetTableId);
+            if (target == null || !Integer.valueOf(BarTableDO.STATUS_ENABLED).equals(target.getStatus())) {
+                throw exception(TABLE_NOT_EXISTS);
+            }
+            LocalDate now = today();
+            LocalDate day = r.getReserveDate() == null ? now : r.getReserveDate();
+            if (day.equals(now) && orderMapper.selectCount(new LambdaQueryWrapperX<BarOrderDO>()
+                    .eq(BarOrderDO::getTableId, targetTableId).isNotNull(BarOrderDO::getOpenKey)) > 0) {
+                throw exception(RESERVE_TABLE_BUSY, target.getNo());
+            }
+            int targetMin = target.getMinSpend() == null ? 0 : target.getMinSpend();
+            int curMin = r.getMinSpend() == null ? 0 : r.getMinSpend();
+            int finalMin = Math.max(curMin, targetMin);
+            try {
+                reservationMapper.update(null, new LambdaUpdateWrapper<BarReservationDO>()
+                        .eq(BarReservationDO::getId, r.getId())
+                        .set(BarReservationDO::getTableId, targetTableId)
+                        .set(BarReservationDO::getTableNo, target.getNo())
+                        .set(BarReservationDO::getOpenKey, keyOf(targetTableId, day))
+                        .set(BarReservationDO::getMinSpend, finalMin));
+            } catch (DuplicateKeyException e) {
+                throw exception(day.equals(now) ? RESERVE_TABLE_BUSY : RESERVE_DAY_TAKEN, target.getNo());
+            }
         });
     }
 

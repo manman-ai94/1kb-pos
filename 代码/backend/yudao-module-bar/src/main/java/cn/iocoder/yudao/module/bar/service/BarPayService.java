@@ -16,6 +16,8 @@ import cn.iocoder.yudao.module.bar.dal.mysql.BarCreditTabMapper;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarPositionDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarRefundDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarRefundItemDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarTableDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarGrouponMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderBatchMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderItemMapper;
@@ -24,6 +26,8 @@ import cn.iocoder.yudao.module.bar.dal.mysql.BarPaymentMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarPayMethodLogMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarRefundItemMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarRefundMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarTableMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarVoidRequestMapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.Resource;
@@ -238,6 +242,10 @@ public class BarPayService {
     private BarShareService shareService;
     @Resource
     private BarRefundItemMapper refundItemMapper;
+    @Resource
+    private BarVoidRequestMapper voidRequestMapper;
+    @Resource
+    private BarTableMapper tableMapper;
     @Resource
     private BarDiscountLogService discountLogService;
     @Resource
@@ -682,10 +690,16 @@ public class BarPayService {
      */
     @Transactional(rollbackFor = Exception.class)
     public Long payMember(Long orderId, Long cardId, Integer amount, boolean clearTable, String requestId) {
+        return payMember(orderId, cardId, amount, clearTable, requestId, null);
+    }
+
+    /** 0.7.4 P1-5：带防重后验码钩子的会员扣卡（同 requestId 网络重试直接原样返回，不会因验证码已消费而误报错） */
+    @Transactional(rollbackFor = Exception.class)
+    public Long payMember(Long orderId, Long cardId, Integer amount, boolean clearTable, String requestId, Runnable verifyBeforeNewPay) {
         if (cardId == null) {
             throw exception(PAY_METHOD_INVALID);
         }
-        return pay(orderId, BarPaymentDO.METHOD_MEMBER, amount, null, clearTable, requestId, cardId);
+        return pay(orderId, BarPaymentDO.METHOD_MEMBER, amount, null, clearTable, requestId, cardId, verifyBeforeNewPay);
     }
 
     private BarMemberHook memberHook() {
@@ -698,6 +712,10 @@ public class BarPayService {
     }
 
     private Long pay(Long orderId, Integer method, Integer amount, String remark, boolean clearTable, String requestId, Long memberCardId) {
+        return pay(orderId, method, amount, remark, clearTable, requestId, memberCardId, null);
+    }
+
+    private Long pay(Long orderId, Integer method, Integer amount, String remark, boolean clearTable, String requestId, Long memberCardId, Runnable verifyBeforeNewPay) {
         // 锁单是第一件事。不限状态：上一次可能已经收齐结清了，重试要原样返回
         BarOrderDO order = lockOrder(orderId);
         if (requestId != null) {
@@ -710,6 +728,10 @@ public class BarPayService {
             }
         }
         requireOpen(order);
+        // P0-1：按品付款（KEEP_OPEN，含客人扫码自付、跨桌赠酒）由 payItems 精准拦待审行，这里不误杀客人付自己新点的酒
+        if (!Boolean.TRUE.equals(KEEP_OPEN.get())) {
+            requireNoPendingVoid(orderId);
+        }
         if (Integer.valueOf(BarPaymentDO.METHOD_GROUPON).equals(method)) {
             throw exception(GROUPON_USE_PANEL);
         }
@@ -730,6 +752,10 @@ public class BarPayService {
         }
         if (amount == null || amount <= 0 || amount > q.getNormalDue()) {
             throw normalTooMuch(order, q);
+        }
+        // 所有前置校验通过、确认非重试且可入账后，再校验并消费一次性验证码（P1-5）
+        if (verifyBeforeNewPay != null) {
+            verifyBeforeNewPay.run();
         }
         boolean scan = isScan(method);
         BarPaymentDO payment = new BarPaymentDO();
@@ -790,6 +816,10 @@ public class BarPayService {
         }
         // 3. 单子还能收
         requireOpen(order);
+        // P0-3a：结账页团购券记账同样拦截待审退品（扫码新增团购套餐 KEEP_OPEN 不关单不误拦）
+        if (!Boolean.TRUE.equals(KEEP_OPEN.get())) {
+            requireNoPendingVoid(orderId);
+        }
         if (hasPending(orderId)) {
             throw exception(PAY_HAS_PENDING);
         }
@@ -889,8 +919,22 @@ public class BarPayService {
             voucherFit.fitAfterRecord(order);
         }
         // 10. 收齐了就结清（带了"结清并清台"、还占着桌的顺手清台）
-        closeIfDone(order, clearTable);
+        if (!Boolean.TRUE.equals(KEEP_OPEN.get())) {
+            closeIfDone(order, clearTable);
+        }
         return firstId;
+    }
+
+    /** 0.7.2 #6 桌台内团购扫码核销：核销后保留在座继续消费，不直接结清关单 */
+    @Transactional(rollbackFor = Exception.class)
+    public Long payGrouponKeepOpen(Long orderId, Integer type, Long itemId, Long grouponId, Integer platform, Integer count,
+                                   Integer amount, List<String> codes, String requestId) {
+        KEEP_OPEN.set(true);
+        try {
+            return payGroupon(orderId, type, itemId, grouponId, platform, count, amount, codes, false, requestId);
+        } finally {
+            KEEP_OPEN.remove();
+        }
     }
 
     /**
@@ -1001,6 +1045,7 @@ public class BarPayService {
     @Transactional(rollbackFor = Exception.class)
     public void settle(Long orderId, boolean clearTable) {
         BarOrderDO order = lockOpenOrder(orderId);
+        requireNoPendingVoid(orderId);
         if (hasPending(orderId)) {
             throw exception(PAY_HAS_PENDING);
         }
@@ -1717,6 +1762,15 @@ public class BarPayService {
                         .set(BarOrderDO::getLinkedOrderId, null));
                 order.setLinkedOrderId(null);
             }
+            // 0.7.2 占桌复台生成的「桌台号-复1」临时桌台：结清离桌后若无其他单，自动停用隐藏
+            if (others.isEmpty() && order.getTableId() != null) {
+                BarTableDO tbl = tableMapper.selectById(order.getTableId());
+                if (tbl != null && Boolean.TRUE.equals(tbl.getTempReopen())) {
+                    tableMapper.update(null, new LambdaUpdateWrapper<BarTableDO>()
+                            .eq(BarTableDO::getId, tbl.getId())
+                            .set(BarTableDO::getStatus, BarTableDO.STATUS_DISABLED));
+                }
+            }
         }
         order.setStatus(BarOrderDO.STATUS_PAID);
         order.setPayAmount(payable);
@@ -2206,6 +2260,7 @@ public class BarPayService {
     @Transactional(rollbackFor = Exception.class)
     public int settleWithDeposit(Long orderId, boolean clearTable) {
         BarOrderDO order = lockOpenOrder(orderId);
+        requireNoPendingVoid(orderId);
         if (hasPending(orderId)) {
             throw exception(PAY_HAS_PENDING);
         }
@@ -2264,6 +2319,14 @@ public class BarPayService {
             }
         }
         requireOpen(order);
+        // P0-1：按品付款仅当勾选的商品里包含待审退品行时才拦，不误伤客人扫码自付和跨桌赠酒
+        long pendingPicked = voidRequestMapper.selectCount(new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO>()
+                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getOrderId, orderId)
+                .in(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getItemId, ids)
+                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getStatus, cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO.STATUS_PENDING));
+        if (pendingPicked > 0) {
+            throw exception(VOID_APPROVAL_BLOCKS_PAY);
+        }
         int sum = 0;
         for (Long id : ids) {
             BarOrderItemDO item = itemMapper.selectById(id);
@@ -2338,6 +2401,7 @@ public class BarPayService {
             }
         }
         requireOpen(order);
+        requireNoPendingVoid(orderId);
         String who = signer == null ? "" : signer.trim();
         if (who.isEmpty()) {
             throw exception(CREDIT_SIGNER_EMPTY);
@@ -2582,6 +2646,16 @@ public class BarPayService {
     private static void requireOpen(BarOrderDO order) {
         if (order.getStatus() != BarOrderDO.STATUS_OPEN) {
             throw exception(ORDER_NOT_OPEN);
+        }
+    }
+
+    /** 0.7.2 #5 红线：单上存在待审批退品（审）时严禁收款或结清 */
+    private void requireNoPendingVoid(Long orderId) {
+        long pending = voidRequestMapper.selectCount(new LambdaQueryWrapperX<BarVoidRequestDO>()
+                .eq(BarVoidRequestDO::getOrderId, orderId)
+                .eq(BarVoidRequestDO::getStatus, BarVoidRequestDO.STATUS_PENDING));
+        if (pending > 0) {
+            throw exception(VOID_APPROVAL_BLOCKS_PAY);
         }
     }
 

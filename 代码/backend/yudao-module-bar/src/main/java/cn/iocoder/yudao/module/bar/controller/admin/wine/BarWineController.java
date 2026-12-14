@@ -201,6 +201,64 @@ public class BarWineController {
         return success(true);
     }
 
+    @GetMapping("/table-phones")
+    @Operation(summary = "0.7.4 P0-4/P1-1 获取某张在座订单的脱敏手机号选项（预订号 + 本单开台后的充值号，绝不下发完整号）")
+    public CommonResult<List<BarWineService.TablePhoneOption>> tablePhones(@RequestParam("orderId") Long orderId) {
+        moduleService.requireEverOn(BarModules.WINE);
+        return success(wineService.tablePhones(orderId));
+    }
+
+    @PostMapping("/sms-send")
+    @Operation(summary = "0.7.4 P0-4 发送取酒 6 位短信验证码（支持直接传 phone，或传 orderId + phoneSource 由后端安全解析）")
+    public CommonResult<WineSmsRespVO> smsSend(@RequestBody WineSmsReqVO r) {
+        moduleService.requireEverOn(BarModules.WINE);
+        cn.iocoder.yudao.module.bar.service.BarSmsCodeService.SendResult res = wineService.sendTakeSms(r.getPhone(), r.getOrderId(), r.getPhoneSource());
+        WineSmsRespVO vo = new WineSmsRespVO();
+        vo.setExpiresIn(res.expiresIn());
+        vo.setMockCode(res.mockCode());
+        return success(vo);
+    }
+
+    @GetMapping("/smart-find")
+    @Operation(summary = "0.7.3/0.7.4 #9 智能取酒查询：支持按 11 位手机号、orderId+phoneSource 或「酒卡号 + 取酒号」查在存酒")
+    public CommonResult<List<WineVO>> smartFind(
+            @RequestParam(value = "phone", required = false) String phone,
+            @RequestParam(value = "orderId", required = false) Long orderId,
+            @RequestParam(value = "phoneSource", required = false) String phoneSource,
+            @RequestParam(value = "cardNo", required = false) String cardNo,
+            @RequestParam(value = "takeCode", required = false) String takeCode) {
+        moduleService.requireEverOn(BarModules.WINE);
+        boolean byCard = (cardNo != null && !cardNo.isBlank()) || (takeCode != null && !takeCode.isBlank());
+        List<BarWineDO> wines = byCard
+                ? wineService.smartFindByCard(cardNo, takeCode)
+                : wineService.smartFindByPhone(wineService.resolvePhone(phone, orderId, phoneSource));
+        LocalDate today = bizDayService.today();
+        boolean owner = permService.current().isOwner();
+        Map<Long, String> names = new HashMap<>();
+        Map<Long, LocalDate> storedDates = wineService.storedDates(wines);
+        // 安全红线：按手机号未验码前绝不返回 takeCode，防止绕过短信验证码；按酒卡号+取酒号已核验或店主可见
+        boolean exposeTakeCode = owner || byCard;
+        return success(wines.stream().map(w -> {
+            WineVO vo = toVO(w, today, owner, names, null, storedDates.get(w.getId()));
+            if (!exposeTakeCode) {
+                vo.setTakeCode(null);
+            }
+            return vo;
+        }).toList());
+    }
+
+    @PostMapping("/smart-take")
+    @Operation(summary = "0.7.3/0.7.4 #9 智能核验取酒：支持「手机号/phoneSource + 6 位短信验证码」或「酒卡号 + 取酒号」")
+    public CommonResult<Integer> smartTake(@Valid @RequestBody SmartTakeVO r) {
+        moduleService.requireEverOn(BarModules.WINE);
+        List<Long> ids = r.getWineIds();
+        if ((ids == null || ids.isEmpty()) && r.getWineId() != null) {
+            ids = List.of(r.getWineId());
+        }
+        return success(wineService.smartTake(ids, r.getOrderId(), r.getRemainAfter(),
+                r.getPhone(), r.getPhoneSource(), r.getSmsCode(), r.getCardNo(), r.getTakeCode(), r.getRequestId()));
+    }
+
     @PostMapping("/extend")
     @Operation(summary = "延期。只有店主能做。带上看着的到期日，刚延过的不再延一次")
     public CommonResult<Boolean> extend(@Valid @RequestBody ExtendVO r) {
@@ -322,6 +380,12 @@ public class BarWineController {
         vo.setTableNo(w.getTableNo());
         vo.setRemain(w.getRemain());
         vo.setLocker(w.getLocker());
+        vo.setCardNo(w.getCardNo());
+        Long loginUid = cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils.getLoginUserId();
+        // P1-14：取酒号仅店主可见，或存酒人存入后 10 分钟内用于发卡给客人，过期即隐藏防员工长期复用
+        boolean recentStoredByMe = loginUid != null && loginUid.equals(w.getStoredBy())
+                && w.getStoredAt() != null && w.getStoredAt().isAfter(java.time.LocalDateTime.now().minusMinutes(10));
+        vo.setTakeCode((owner || recentStoredByMe) ? w.getTakeCode() : null);
         vo.setStatus(w.getStatus());
         vo.setStoredAt(w.getStoredAt());
         vo.setStoredDate(storedDate == null ? null : storedDate.toString());
@@ -391,6 +455,10 @@ public class BarWineController {
         /** 还剩多少，百分数：100 没开封，10–90 是大概剩几成，0 是取完了；整改 E 之前的老记录可能是 75、67、33、25 */
         private Integer remain;
         private String locker;
+        /** 0.7.3 #9 酒卡号 */
+        private String cardNo;
+        /** 0.7.3 #9 取酒号（店主或本人刚存入可见，未验码的按手机号查不暴露） */
+        private String takeCode;
         /** 0 存着 1 已取完 2 已作废 */
         private Integer status;
         /** 存进来的那一刻（日历上的时间） */
@@ -550,6 +618,40 @@ public class BarWineController {
         /** 操作编号（防重复）：同一次取酒用同一个，回包丢了再点后端认出取过了，不会多取 */
         @Size(max = 36, message = "操作编号最多 36 位")
         private String requestId;
+    }
+
+    @Data
+    public static class SmartTakeVO {
+        /** 单瓶取酒编号（与 wineIds 二选一） */
+        private Long wineId;
+        /** 批量取酒编号列表 */
+        private List<Long> wineIds;
+        /** 取到哪张开台订单（可选；传了且 remainAfter 为空时标为本桌饮用中） */
+        private Long orderId;
+        /** 取完后剩余（0 整瓶取走；10-90 剩余几成；null 且带 orderId 为取到本桌饮用） */
+        private Integer remainAfter;
+        /** 模式一：手机号（或服务端 phoneSource：reserve / topup:<id>）+ 6 位短信验证码 */
+        private String phone;
+        private String phoneSource;
+        private String smsCode;
+        /** 模式二：酒卡号 + 6 位取酒号 */
+        private String cardNo;
+        private String takeCode;
+        @Size(max = 36, message = "操作编号最多 36 位")
+        private String requestId;
+    }
+
+    @Data
+    public static class WineSmsReqVO {
+        private String phone;
+        private Long orderId;
+        private String phoneSource;
+    }
+
+    @Data
+    public static class WineSmsRespVO {
+        private Integer expiresIn;
+        private String mockCode;
     }
 
     @Data

@@ -9,6 +9,8 @@ export interface Reservation {
   tableId: number
   tableNo: string
   name: string
+  /** 0.7.3 #9 预订手机号 */
+  phone?: string | null
   guests: number
   /** 预计几点到，形如 23:30 */
   arriveTime: string
@@ -24,12 +26,19 @@ export interface Reservation {
   staffId?: number | null
   staffName?: string | null
   minSpend: number
+  remark?: string | null
 }
 /** 还没处理的预订：今晚的（today）、以后的、过了期没处理的（overdue）都在。桌台上只锁今晚的 */
 export const getReservations = () => request<Reservation[]>('GET', '/bar/reserve/list')
 /** 接预订。reserveDate 不带就是今晚：今晚的要桌子空着、当场锁上；以后的到那一天才锁。定金只收微信（1）、支付宝（2），可以是 0；收定金时不算实收 */
-export const createReservation = (b: { tableId: number; name: string; guests: number; arriveTime: string; reserveDate?: string; deposit: number; method?: number; staffId?: number; minSpend?: number; requestId?: string }) =>
+export const createReservation = (b: { tableId: number; name: string; phone?: string; guests: number; arriveTime: string; reserveDate?: string; deposit: number; method?: number; staffId?: number; minSpend?: number; remark?: string; requestId?: string }) =>
   request<number>('POST', '/bar/reserve/create', b)
+/** 0.7.0 修改锁桌预订的营销归属或备注 */
+export const updateReservation = (b: { id: number; updateStaff?: boolean; staffId?: number | null; remark?: string }) =>
+  request<boolean>('POST', '/bar/reserve/update', b)
+/** 0.7.0 转预订：换到另一张空台 */
+export const moveReservation = (id: number, targetTableId: number) =>
+  request<boolean>('POST', '/bar/reserve/move', { id, targetTableId })
 /** 客人到店：开台，定金记成这张单的一笔收款（结账时自动抵）。回开的那张单的编号 */
 export const arriveReservation = (id: number) => request<number>('POST', '/bar/reserve/arrive', { id })
 /** 取消预订、释台。forfeit 假：退定金（不动钱）；真：爽约没收，定金算进今天的实收 */

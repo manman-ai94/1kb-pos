@@ -41,7 +41,8 @@ public class BarReserveController {
             permService.requireCash("收预订定金");
         }
         return success(reservationService.create(reqVO.getTableId(), reqVO.getName(), reqVO.getGuests(), reqVO.getArriveTime(),
-                reqVO.getDeposit(), reqVO.getMethod(), reqVO.getStaffId(), reqVO.getMinSpend(), date(reqVO.getReserveDate()), BarOrderController.requestId(reqVO.getRequestId())));
+                reqVO.getDeposit(), reqVO.getMethod(), reqVO.getStaffId(), reqVO.getMinSpend(), date(reqVO.getReserveDate()),
+                BarOrderController.requestId(reqVO.getRequestId()), reqVO.getRemark(), reqVO.getPhone()));
     }
 
     @GetMapping("/list")
@@ -55,6 +56,22 @@ public class BarReserveController {
     @Operation(summary = "客人到店：开台，定金记成这张单的一笔收款（结账时自动抵）。回开的那张单的编号")
     public CommonResult<Long> arrive(@Valid @RequestBody IdVO reqVO) {
         return success(reservationService.arrive(reqVO.getId()));
+    }
+
+    @PostMapping("/update")
+    @Operation(summary = "0.7.0 修改锁桌预订的营销归属或备注")
+    public CommonResult<Boolean> update(@Valid @RequestBody UpdateVO reqVO) {
+        boolean staffSet = Boolean.TRUE.equals(reqVO.getUpdateStaff()) || reqVO.getStaffId() != null;
+        reservationService.update(reqVO.getId(), reqVO.getStaffId(), staffSet,
+                reqVO.getRemark(), reqVO.getRemark() != null);
+        return success(true);
+    }
+
+    @PostMapping("/move")
+    @Operation(summary = "0.7.0 转预订：把预订换到另一张空闲/未预订的桌台")
+    public CommonResult<Boolean> move(@Valid @RequestBody MoveVO reqVO) {
+        reservationService.move(reqVO.getId(), reqVO.getTargetTableId());
+        return success(true);
     }
 
     @PostMapping("/cancel")
@@ -89,6 +106,10 @@ public class BarReserveController {
         vo.setTableId(r.getTableId());
         vo.setTableNo(r.getTableNo());
         vo.setName(r.getName());
+        boolean owner = permService.current().isOwner();
+        // P0-4：非店主严禁下发完整 11 位手机号，仅回尾号防绕过取酒核验
+        vo.setPhone(owner ? r.getPhone() : null);
+        vo.setPhoneTail(cn.iocoder.yudao.module.bar.service.BarWineService.tailOf(r.getPhone()));
         vo.setGuests(r.getGuests());
         vo.setArriveTime(r.getArriveTime());
         vo.setDeposit(r.getDeposit());
@@ -96,6 +117,7 @@ public class BarReserveController {
         vo.setStaffId(r.getStaffId());
         vo.setStaffName(r.getStaffId() == null ? null : names.computeIfAbsent(r.getStaffId(), staffNameService::getNickname));
         vo.setMinSpend(r.getMinSpend());
+        vo.setRemark(r.getRemark());
         return vo;
     }
 
@@ -104,6 +126,9 @@ public class BarReserveController {
         @NotNull(message = "请选哪张桌")
         private Long tableId;
         private String name;
+        /** 0.7.3 #9 预订手机号（可选，11 位） */
+        @Size(max = 20, message = "手机号格式不正确")
+        private String phone;
         private Integer guests;
         private String arriveTime;
         /** 预订的是哪一天，2026-12-12 这样。不带就是今晚 */
@@ -114,8 +139,28 @@ public class BarReserveController {
         private Integer method;
         private Long staffId;
         private Integer minSpend;
+        @Size(max = 200, message = "备注最多 200 字")
+        private String remark;
         @Size(max = 36, message = "操作编号最多 36 位")
         private String requestId;
+    }
+
+    @Data
+    public static class UpdateVO {
+        @NotNull(message = "编号不能为空")
+        private Long id;
+        private Boolean updateStaff;
+        private Long staffId;
+        @Size(max = 200, message = "备注最多 200 字")
+        private String remark;
+    }
+
+    @Data
+    public static class MoveVO {
+        @NotNull(message = "编号不能为空")
+        private Long id;
+        @NotNull(message = "请选择目标桌台")
+        private Long targetTableId;
     }
 
     @Data
@@ -137,6 +182,9 @@ public class BarReserveController {
         private Long tableId;
         private String tableNo;
         private String name;
+        /** 0.7.3 #9 预订手机号（仅店主可见完整号；普通店员只拿 phoneTail） */
+        private String phone;
+        private String phoneTail;
         private Integer guests;
         private String arriveTime;
         /** 预订的是哪一天，2026-12-12 这样 */
@@ -152,6 +200,7 @@ public class BarReserveController {
         private String staffName;
         /** 单位：分 */
         private Integer minSpend;
+        private String remark;
     }
 
 }

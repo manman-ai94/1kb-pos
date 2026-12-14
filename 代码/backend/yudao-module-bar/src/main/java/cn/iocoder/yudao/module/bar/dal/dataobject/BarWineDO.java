@@ -45,6 +45,10 @@ public class BarWineDO extends BaseDO {
     private Integer remain;
     /** 放在哪个酒柜格子 */
     private String locker;
+    /** 0.7.3 #9 酒卡号（存酒自动生成，如 JK884201） */
+    private String cardNo;
+    /** 0.7.3 #9 取酒号（存酒自动生成 6 位核验码） */
+    private String takeCode;
     /** 状态：0 存着 1 已取完 2 已作废 */
     private Integer status;
     private Long storedBy;
@@ -61,6 +65,8 @@ public class BarWineDO extends BaseDO {
     private String photoUrl;
     /** 取酒时手机号连着报错几次。报对了、店主改了手机号就清零；到 5 次店员取不了，要店主来 */
     private Integer phoneMiss;
+    /** 0.7.4 酒卡号+取酒号连着报错几次；到 5 次锁定防穷举 */
+    private Integer cardMiss;
     /** 存酒时前端带的操作编号（防重复）。同一次存几瓶，几瓶是同一个编号 */
     private String requestId;
     /** 同一次存的第几瓶，从 1 起（跟操作编号一起防重复：库里 tenant_id + request_id + bottle_no 唯一） */

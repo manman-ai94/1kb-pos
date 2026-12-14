@@ -32,6 +32,8 @@ export async function enterLive() {
     shopName: me.shopName, roleLabel: me.owner ? '店主' : '当班店员',
     // 6.3 现金隔离：这个人能不能经手现金（岗位上的 can_cash；老后端不回这一项时当能）
     canCash: (me.perms as any).canCash !== false,
+    // 0.7.2 #4/#5 退品权限：店主或岗位开了 canVoid 可直接退品并审批；否则提审挂「审」
+    canVoid: !!me.owner || !!(me.perms as any).canVoid,
     teamRank: null,
     reservations: [], // 演示数据里现在带着母本的预订了：真数据进来前先清掉
     // 0.6.1 会员储值：这家店开没开通（没开通的，更多页不出入口、结账页不出"会员卡"）

@@ -210,6 +210,18 @@ public class BarWineService implements BarVoidCheckHook {
     /** 这张单的营业日在不在最近 7 天以内（核心算，见 BarOrderService.isRecent） */
     @Resource
     private BarOrderService orderService;
+    @Resource
+    private BarSmsCodeService smsCodeService;
+
+    private static final java.security.SecureRandom CARD_RNG = new java.security.SecureRandom();
+
+    private static String genCardNo() {
+        return "JK" + String.format("%06d", CARD_RNG.nextInt(1_000_000));
+    }
+
+    private static String genTakeCode() {
+        return String.format("%06d", CARD_RNG.nextInt(1_000_000));
+    }
 
     // ========== 存 ==========
 
@@ -339,6 +351,8 @@ public class BarWineService implements BarVoidCheckHook {
             wine.setPicUrl(pic);
             wine.setRemain(c.remain());
             wine.setLocker(locker);
+            wine.setCardNo(genCardNo());
+            wine.setTakeCode(genTakeCode());
             wine.setStatus(BarWineDO.STATUS_STORED);
             wine.setStoredBy(userId);
             wine.setStoredAt(now);
@@ -1344,5 +1358,328 @@ public class BarWineService implements BarVoidCheckHook {
 
     @Resource
     private cn.iocoder.yudao.module.bar.dal.mysql.BarOrderMapper useOrderMapper;
+    @Resource
+    private cn.iocoder.yudao.module.bar.dal.mysql.BarMemberTxnMapper memberTxnMapper;
+    @Resource
+    private cn.iocoder.yudao.module.bar.dal.mysql.BarMemberCardMapper memberCardMapper;
+
+    // ========== 0.7.3 / 0.7.4 #9 智能取酒（脱敏手机号源解析 + 短信验证码 / 酒卡号+取酒号 5 次锁） ==========
+
+    public record TablePhoneOption(String source, String label, String masked, String tail) {}
+
+    private static String maskPhone(String p) {
+        if (p == null || p.length() != 11) {
+            return "";
+        }
+        return p.substring(0, 3) + "****" + p.substring(7);
+    }
+
+    /**
+     * P0-4 & P1-1：按订单返回本桌脱敏手机号快捷项（预订号 + 本单开台之后的充值号），绝不向非店主泄露 11 位完整手机号，且杜绝翻台后串上桌充值号。
+     */
+    public List<TablePhoneOption> tablePhones(Long orderId) {
+        BarOrderDO order = orderId == null ? null : orderMapper.selectById(orderId);
+        if (order == null) {
+            return List.of();
+        }
+        List<TablePhoneOption> out = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        String rp = StrUtil.trim(order.getReservePhone());
+        if (rp != null && PHONE.matcher(rp).matches() && seen.add(rp)) {
+            out.add(new TablePhoneOption("reserve", "预订号", maskPhone(rp), tailOf(rp)));
+        }
+        if (StrUtil.isNotBlank(order.getTableNo()) && order.getOpenedAt() != null) {
+            List<cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberTxnDO> txns = memberTxnMapper.selectList(
+                    new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberTxnDO>()
+                            .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberTxnDO::getType,
+                                    cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberTxnDO.TYPE_TOPUP)
+                            .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberTxnDO::getUndone, false)
+                            .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberTxnDO::getTableNo, order.getTableNo())
+                            .ge(cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberTxnDO::getOperatedAt, order.getOpenedAt())
+                            .orderByDesc(cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberTxnDO::getId)
+                            .last("LIMIT 30"));
+            if (!txns.isEmpty()) {
+                Set<Long> cardIds = txns.stream().map(cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberTxnDO::getCardId)
+                        .filter(Objects::nonNull).collect(Collectors.toSet());
+                Map<Long, cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberCardDO> cards = cardIds.isEmpty()
+                        ? Map.of()
+                        : memberCardMapper.selectBatchIds(cardIds).stream()
+                                .collect(Collectors.toMap(cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberCardDO::getId, c -> c, (a, b) -> a));
+                for (cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberTxnDO tx : txns) {
+                    cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberCardDO c = cards.get(tx.getCardId());
+                    String cp = c == null ? null : StrUtil.trim(c.getPhone());
+                    if (cp != null && PHONE.matcher(cp).matches() && seen.add(cp)) {
+                        out.add(new TablePhoneOption("topup:" + tx.getId(), "充值号", maskPhone(cp), tailOf(cp)));
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * P0-4：后端代为解析手机号来源（reserve 或 topup:<txnId>），普通店员无需拿到完整手机号即可查存酒、发验证码和核验取酒。
+     */
+    public String resolvePhone(String phone, Long orderId, String phoneSource) {
+        String src = StrUtil.trimToNull(phoneSource);
+        if (src != null && orderId != null) {
+            BarOrderDO order = orderMapper.selectById(orderId);
+            if (order == null) {
+                throw exception(ORDER_NOT_EXISTS);
+            }
+            if ("reserve".equals(src)) {
+                String rp = StrUtil.trim(order.getReservePhone());
+                if (rp != null && PHONE.matcher(rp).matches()) {
+                    return rp;
+                }
+                throw exception(SMS_PHONE_INVALID);
+            }
+            if (src.startsWith("topup:")) {
+                try {
+                    Long txnId = Long.valueOf(src.substring("topup:".length()));
+                    cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberTxnDO tx = memberTxnMapper.selectById(txnId);
+                    if (tx != null && !Boolean.TRUE.equals(tx.getUndone())
+                            && Objects.equals(tx.getTableNo(), order.getTableNo())
+                            && (order.getOpenedAt() == null || tx.getOperatedAt() == null || !tx.getOperatedAt().isBefore(order.getOpenedAt()))) {
+                        cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberCardDO card = tx.getCardId() == null ? null : memberCardMapper.selectById(tx.getCardId());
+                        String cp = card == null ? null : StrUtil.trim(card.getPhone());
+                        if (cp != null && PHONE.matcher(cp).matches()) {
+                            return cp;
+                        }
+                    }
+                } catch (NumberFormatException ignored) {
+                }
+                throw exception(SMS_PHONE_INVALID);
+            }
+        }
+        String p = StrUtil.trim(phone);
+        if (p == null || !PHONE.matcher(p).matches()) {
+            throw exception(SMS_PHONE_INVALID);
+        }
+        return p;
+    }
+
+    /** 按手机号或服务端来源发送取酒短信验证码 */
+    public BarSmsCodeService.SendResult sendTakeSms(String phone, Long orderId, String phoneSource) {
+        String resolved = resolvePhone(phone, orderId, phoneSource);
+        return smsCodeService.send("wine_take", resolved);
+    }
+
+    /**
+     * 按手机号精确查询在存酒（用于预订号/充值号/手动手机号自动查存酒；后续取酒必须经 6 位短信验证码核验）。
+     */
+    public List<BarWineDO> smartFindByPhone(String phone) {
+        String p = StrUtil.trim(phone);
+        if (p == null || !PHONE.matcher(p).matches()) {
+            throw exception(SMS_PHONE_INVALID);
+        }
+        return wineMapper.selectList(new LambdaQueryWrapperX<BarWineDO>()
+                .eq(BarWineDO::getStatus, BarWineDO.STATUS_STORED)
+                .eq(BarWineDO::getCustomerPhone, p)
+                .orderByAsc(BarWineDO::getExpireAt).orderByAsc(BarWineDO::getId));
+    }
+
+    /**
+     * 按「酒卡号 + 取酒号」精准查询在存酒（P0-5：拒空 take_code；P1-14：连续错 5 次锁定防穷举）。
+     */
+    public List<BarWineDO> smartFindByCard(String cardNo, String takeCode) {
+        String card = StrUtil.trim(cardNo);
+        String code = StrUtil.trim(takeCode);
+        if (StrUtil.isBlank(card) || StrUtil.isBlank(code)) {
+            throw exception(WINE_CARD_CODE_INVALID);
+        }
+        boolean owner = permService.current().isOwner();
+        // 先找所有在存且酒卡号或柜号匹配的候选瓶
+        List<BarWineDO> stored = wineMapper.selectList(new LambdaQueryWrapperX<BarWineDO>()
+                .eq(BarWineDO::getStatus, BarWineDO.STATUS_STORED)
+                .isNotNull(BarWineDO::getTakeCode)
+                .orderByAsc(BarWineDO::getExpireAt).orderByAsc(BarWineDO::getId));
+        List<BarWineDO> byCard = stored.stream().filter(w ->
+                (w.getCardNo() != null && w.getCardNo().equalsIgnoreCase(card))
+                        || (w.getLocker() != null && w.getLocker().equalsIgnoreCase(card))
+        ).toList();
+        if (byCard.isEmpty()) {
+            throw exception(WINE_CARD_CODE_INVALID);
+        }
+        if (!owner && byCard.stream().allMatch(w -> nz(w.getCardMiss()) >= PHONE_MISS_MAX)) {
+            throw exception(WINE_CARD_LOCKED);
+        }
+        List<BarWineDO> matched = byCard.stream()
+                .filter(w -> (owner || nz(w.getCardMiss()) < PHONE_MISS_MAX)
+                        && StrUtil.isNotBlank(w.getTakeCode()) && w.getTakeCode().equals(code))
+                .toList();
+        if (matched.isEmpty()) {
+            if (!owner) {
+                int maxMiss = bumpCardMiss(byCard.stream().map(BarWineDO::getId).toList());
+                if (maxMiss >= PHONE_MISS_MAX) {
+                    throw exception(WINE_CARD_LOCKED);
+                }
+            }
+            throw exception(WINE_CARD_CODE_INVALID);
+        }
+        return matched;
+    }
+
+    private int bumpCardMiss(List<Long> wineIds) {
+        if (wineIds == null || wineIds.isEmpty()) {
+            return 0;
+        }
+        Integer max = transactionTemplate.execute(tx -> {
+            int highest = 0;
+            for (Long id : wineIds) {
+                BarWineDO w = wineMapper.selectOne(new LambdaQueryWrapperX<BarWineDO>()
+                        .eq(BarWineDO::getId, id).last("FOR UPDATE"));
+                if (w == null) {
+                    continue;
+                }
+                int next = Math.min(nz(w.getCardMiss()) + 1, PHONE_MISS_CAP);
+                wineMapper.update(null, new LambdaUpdateWrapper<BarWineDO>()
+                        .eq(BarWineDO::getId, id).set(BarWineDO::getCardMiss, next));
+                highest = Math.max(highest, next);
+            }
+            return highest;
+        });
+        return max == null ? 0 : max;
+    }
+
+    /**
+     * 0.7.3 / 0.7.4 #9 智能核验取酒（支持单瓶或多瓶一次核验）：
+     * - 模式 1：phone/phoneSource + smsCode（校验 scene = "wine_take" 的 6 位短信验证码，且每瓶归属该手机号）；
+     * - 模式 2：cardNo + takeCode（拒空 take_code，连续错 5 次锁定防穷举）；
+     * - P1-14：remainAfter 与 orderId 不可同时为空；取到本桌时校验未在他桌饮用并写审计取酒流水；支持 requestId 幂等重试。
+     */
+    public int smartTake(List<Long> wineIds, Long orderId, Integer remainAfter,
+                         String phone, String phoneSource, String smsCode, String cardNo, String takeCode, String requestId) {
+        List<Long> ids = wineIds == null ? List.of()
+                : wineIds.stream().filter(Objects::nonNull).distinct().sorted().toList();
+        if (ids.isEmpty()) {
+            throw invalidParamException("请至少选择一瓶要取的酒");
+        }
+        // P1-14：不可同时为空，防止未传 orderId 意外把整瓶酒核销取完
+        if (remainAfter == null && orderId == null) {
+            throw invalidParamException("请选择取到哪张桌饮用，或填写取完后剩余量");
+        }
+        if (remainAfter != null && remainAfter != 0 && !OPENED.contains(remainAfter)) {
+            throw exception(WINE_REMAIN_INVALID);
+        }
+        String card = StrUtil.trimToNull(cardNo);
+        String tc = StrUtil.trimToNull(takeCode);
+        String sc = StrUtil.trimToNull(smsCode);
+        boolean byCard = card != null && tc != null;
+        String ph = byCard ? null : ((StrUtil.isNotBlank(phone) || StrUtil.isNotBlank(phoneSource))
+                ? resolvePhone(phone, orderId, phoneSource) : null);
+        boolean bySms = !byCard && ph != null && sc != null;
+        if (!byCard && !bySms) {
+            throw exception(WINE_SMART_TAKE_VERIFY_REQUIRED);
+        }
+        String rid = StrUtil.trimToNull(requestId);
+        boolean owner = permService.current().isOwner();
+        Long userId = SecurityFrameworkUtils.getLoginUserId();
+
+        // 记录错码的瓶子 ID（出事务后记一次 cardMiss 避免被回滚吞掉）
+        List<Long> cardFailIds = new ArrayList<>();
+        Integer takenCount = transactionTemplate.execute(tx -> {
+            // 幂等重放检查：若同 requestId 已由本人成功取酒，原样返回成功不重复消耗验证码
+            if (rid != null) {
+                String probeRid = ids.size() == 1 ? rid : rid + ":1";
+                BarWineLogDO done = logByRequest(probeRid);
+                if (done != null) {
+                    if (Objects.equals(done.getOperatedBy(), userId) && Objects.equals(done.getWineId(), ids.get(0)) && done.getUndoneAt() == null) {
+                        return ids.size();
+                    }
+                    throw exception(REQUEST_ID_REUSED);
+                }
+            }
+            String tableNo = orderId == null ? null : inUseTableNo(orderId);
+            if (orderId != null && tableNo == null) {
+                throw exception(ORDER_NOT_OPEN);
+            }
+            LocalDate today = bizDayService.today();
+            List<BarWineDO> locked = new ArrayList<>();
+            for (Long id : ids) {
+                BarWineDO wine = lockAny(id);
+                if (!Objects.equals(wine.getStatus(), BarWineDO.STATUS_STORED)) {
+                    throw exception(WINE_NOT_STORED);
+                }
+                if (wine.getExpireAt().isBefore(today)) {
+                    throw exception(WINE_EXPIRED, ChronoUnit.DAYS.between(wine.getExpireAt(), today));
+                }
+                if (byCard) {
+                    if (!owner && nz(wine.getCardMiss()) >= PHONE_MISS_MAX) {
+                        throw exception(WINE_CARD_LOCKED);
+                    }
+                    boolean cardOk = (wine.getCardNo() != null && wine.getCardNo().equalsIgnoreCase(card))
+                            || (wine.getLocker() != null && wine.getLocker().equalsIgnoreCase(card));
+                    boolean codeOk = StrUtil.isNotBlank(wine.getTakeCode()) && wine.getTakeCode().equals(tc);
+                    if (!cardOk || !codeOk) {
+                        if (cardOk && !owner) {
+                            cardFailIds.add(wine.getId());
+                        }
+                        return null;
+                    }
+                } else {
+                    if (!ph.equals(wine.getCustomerPhone())) {
+                        throw exception0(WINE_PHONE_WRONG.getCode(), "所选存酒不属于该手机号");
+                    }
+                }
+                if (remainAfter == null && orderId != null) {
+                    if (wine.getInUseOrderId() != null && !orderId.equals(wine.getInUseOrderId())) {
+                        String otherTable = inUseTableNo(wine.getInUseOrderId());
+                        if (otherTable != null) {
+                            throw invalidParamException("这瓶酒正在 " + otherTable + " 饮用中，无法重复取到本桌");
+                        }
+                    }
+                } else if (remainAfter != null && remainAfter >= wine.getRemain()) {
+                    throw exception(WINE_TAKE_INVALID);
+                }
+                locked.add(wine);
+            }
+            if (bySms) {
+                smsCodeService.verify("wine_take", ph, sc);
+            }
+            String modeNote = byCard ? "酒卡号+取酒号核验取酒" : "手机号+验证码核验取酒";
+            BarShiftLock.Held held = shiftLock.holdIfOpen();
+            LocalDateTime now = LocalDateTime.now();
+            if (remainAfter == null && orderId != null) {
+                int idx = 0;
+                for (BarWineDO wine : locked) {
+                    String bottleRid = rid == null ? null : (locked.size() == 1 ? rid : rid + ":" + (++idx));
+                    // P1-14：取到本桌饮用同样留存审计取酒流水（余量不变，注明核验方式与桌号）
+                    log(wine.getId(), BarWineLogDO.TYPE_TAKE, wine.getRemain(), wine.getRemain(),
+                            modeNote + " · 取出到 " + tableNo + " 饮用", held, now, bottleRid);
+                    wineMapper.update(null, new LambdaUpdateWrapper<BarWineDO>()
+                            .eq(BarWineDO::getId, wine.getId())
+                            .set(BarWineDO::getInUseOrderId, orderId)
+                            .set(BarWineDO::getPhoneMiss, 0)
+                            .set(BarWineDO::getCardMiss, 0));
+                }
+                return locked.size();
+            }
+            int targetRemain = remainAfter;
+            int idx = 0;
+            for (BarWineDO wine : locked) {
+                String bottleRid = rid == null ? null : (locked.size() == 1 ? rid : rid + ":" + (++idx));
+                log(wine.getId(), BarWineLogDO.TYPE_TAKE, targetRemain, wine.getRemain(), modeNote, held, now, bottleRid);
+                LambdaUpdateWrapper<BarWineDO> uw = new LambdaUpdateWrapper<BarWineDO>()
+                        .eq(BarWineDO::getId, wine.getId())
+                        .set(BarWineDO::getRemain, targetRemain)
+                        .set(BarWineDO::getPhoneMiss, 0)
+                        .set(BarWineDO::getCardMiss, 0);
+                if (targetRemain == 0) {
+                    uw.set(BarWineDO::getStatus, BarWineDO.STATUS_TAKEN)
+                      .set(BarWineDO::getInUseOrderId, null);
+                } else if (orderId != null) {
+                    uw.set(BarWineDO::getInUseOrderId, orderId);
+                }
+                wineMapper.update(null, uw);
+            }
+            return locked.size();
+        });
+        if (takenCount == null) {
+            int maxMiss = bumpCardMiss(cardFailIds);
+            throw maxMiss >= PHONE_MISS_MAX ? exception(WINE_CARD_LOCKED) : exception(WINE_CARD_CODE_INVALID);
+        }
+        return takenCount;
+    }
 
 }

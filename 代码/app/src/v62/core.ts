@@ -108,6 +108,7 @@ export const state = reactive({
   tables: [
     {
       id: 'A1', area: '大厅', seats: 4, status: 'occupied', guests: 3, staff: '阿杰', openedAt: '21:35', minSpend: 1000, deposit: 0, linkedTo: null,
+      reservePhone: '13800138842',
       vipHint: '林先生 · 第 6 次来 · 偏爱少糖老冰',
       subBills: [
         {
@@ -157,11 +158,11 @@ export const state = reactive({
   ],
 
   lockers: [
-    { slot: 'A01', occupied: true, inUseTable: null, guest: '林先生', phone: '13800138842', tail: '8842', wine: '麦卡伦 12 年双桶', remain: 6, expireDays: 42, code: '1KB-8842', pref: '偏爱少糖老冰' },
-    { slot: 'A02', occupied: true, inUseTable: null, guest: '周女士', phone: '13911225910', tail: '5910', wine: '响 和风醇韵', remain: 3, expireDays: 3, code: '1KB-5910', pref: '加苏打水' },
+    { slot: 'A01', occupied: true, inUseTable: null, guest: '林先生', phone: '13800138842', tail: '8842', wine: '麦卡伦 12 年双桶', remain: 6, expireDays: 42, code: '1KB-8842', cardNo: 'JK884201', takeCode: '668842', pref: '偏爱少糖老冰' },
+    { slot: 'A02', occupied: true, inUseTable: null, guest: '周女士', phone: '13911225910', tail: '5910', wine: '响 和风醇韵', remain: 3, expireDays: 3, code: '1KB-5910', cardNo: 'JK591002', takeCode: '559910', pref: '加苏打水' },
     { slot: 'A03', occupied: false, inUseTable: null },
     { slot: 'A04', occupied: false, inUseTable: null },
-    { slot: 'B01', occupied: true, inUseTable: null, guest: '陆先生', phone: '13688993301', tail: '3301', wine: '拉弗格 10 年', remain: 8, expireDays: 76, code: '1KB-3301', pref: '纯饮' },
+    { slot: 'B01', occupied: true, inUseTable: null, guest: '陆先生', phone: '13688993301', tail: '3301', wine: '拉弗格 10 年', remain: 8, expireDays: 76, code: '1KB-3301', cardNo: 'JK330103', takeCode: '330188', pref: '纯饮' },
     { slot: 'B02', occupied: false, inUseTable: null }
   ],
 
@@ -248,11 +249,11 @@ export function adjustRevenue(channel, delta, orderDelta = 0) {
 }
 export function tableTotalSpend(t) {
   if (t._live) return t._total || 0; // 真数据：合计用后端算的（见 live.ts）
-  return t.subBills.reduce((s, sb) => s + sb.items.reduce((a, it) => a + (it.gifted ? 0 : it.price * it.qty), 0), 0);
+  return t.subBills.reduce((s, sb) => s + sb.items.reduce((a, it) => a + (it.gifted || it.voided ? 0 : it.price * it.qty), 0), 0);
 }
 export function subBillUnpaid(sb) {
   if (sb._live) return sb._unpaid || 0; // 真数据：还差多少用后端算的
-  const itemsUnpaid = sb.items.reduce((a, it) => a + (it.gifted || it.paidOnline ? 0 : it.price * it.qty), 0);
+  const itemsUnpaid = sb.items.reduce((a, it) => a + (it.gifted || it.paidOnline || it.voided ? 0 : it.price * it.qty), 0);
   return Math.max(0, itemsUnpaid - (sb.partialPaid || 0));
 }
 export function tableUnpaidSpend(t) {

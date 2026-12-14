@@ -1,0 +1,97 @@
+package cn.iocoder.yudao.module.bar.service;
+
+import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarGrouponDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarPaymentDO;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderItemMapper;
+import jakarta.annotation.Resource;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.*;
+
+/**
+ * 0.7.2 #6 团购码核销自动加入团购关联商品：
+ * 输入或扫码团购券码 -> 防重校验（BarPayService.payGroupon 原生券码防重）-> 自动下单对应团购套餐 -> 同步核销标已付。
+ * 全程同一事务：若券码重复或套餐异常，整笔回滚，绝不残留孤儿菜品。
+ */
+@Service
+public class BarGrouponScanService {
+
+    public record ScanResult(Long itemId, Long grouponId, String grouponName, Integer price, Integer platform) {}
+
+    @Resource
+    private BarGrouponService grouponService;
+    @Resource
+    private BarOrderService orderService;
+    @Resource
+    private BarPayService payService;
+    @Resource
+    private BarOrderItemMapper itemMapper;
+
+    @Transactional(rollbackFor = Exception.class)
+    public ScanResult scanVerify(Long orderId, String rawCode, Long grouponId, String requestId) {
+        String code = rawCode == null ? "" : rawCode.trim();
+        if (code.length() < 4 || code.length() > 32) {
+            throw exception(GROUPON_SCAN_CODE_INVALID);
+        }
+        List<BarGrouponDO> sets = grouponService.getList().stream()
+                .filter(g -> Integer.valueOf(BarGrouponDO.TYPE_SET).equals(g.getType()) && Boolean.TRUE.equals(g.getEnabled()))
+                .toList();
+        BarGrouponDO target = null;
+        if (grouponId != null) {
+            target = sets.stream().filter(g -> grouponId.equals(g.getId())).findFirst().orElse(null);
+        } else if (sets.size() == 1) {
+            target = sets.get(0);
+        } else if (sets.size() > 1) {
+            // P1-15：门店配置了多个团购套餐时，必须明确选套餐，避免默认核错套餐
+            throw exception(GROUPON_SCAN_PICK_REQUIRED);
+        }
+        if (target == null) {
+            throw exception(GROUPON_SCAN_NO_SET);
+        }
+
+        // 构造套餐下单项（任选组默认挑该组第一款）
+        BarOrderService.PlaceItem pi = new BarOrderService.PlaceItem();
+        pi.setGrouponId(target.getId());
+        pi.setQuantity(1);
+        List<BarOrderService.Pick> picks = new ArrayList<>();
+        List<BarGrouponDO.Line> lines = target.getContents() == null ? List.of() : target.getContents();
+        for (int i = 0; i < lines.size(); i++) {
+            BarGrouponDO.Line line = lines.get(i);
+            if (line.getProductIds() != null && line.getProductIds().size() > 1) {
+                BarOrderService.Pick pk = new BarOrderService.Pick();
+                pk.setLine(i);
+                pk.setProductId(line.getProductIds().get(0));
+                pk.setQuantity(line.getQty() == null || line.getQty() <= 0 ? 1 : line.getQty());
+                picks.add(pk);
+            }
+        }
+        if (!picks.isEmpty()) {
+            pi.setPicks(picks);
+        }
+
+        String placeRid = (requestId == null || requestId.isBlank()) ? null
+                : (requestId.trim().length() > 32 ? requestId.trim().substring(0, 32) : requestId.trim()) + ":p";
+        Long batchId = orderService.placeOrder(orderId, List.of(pi), "团购扫码核销", placeRid, false);
+        BarOrderItemDO setItem = itemMapper.selectOne(new LambdaQueryWrapperX<BarOrderItemDO>()
+                .eq(BarOrderItemDO::getBatchId, batchId)
+                .eq(BarOrderItemDO::getKind, BarOrderItemDO.KIND_SET)
+                .orderByDesc(BarOrderItemDO::getId)
+                .last("LIMIT 1"));
+        if (setItem == null) {
+            throw exception(GROUPON_SCAN_NO_SET);
+        }
+
+        payService.payGrouponKeepOpen(orderId, BarPaymentDO.GROUPON_SET, setItem.getId(), target.getId(), target.getPlatform(),
+                1, null, List.of(code), requestId);
+
+        return new ScanResult(setItem.getId(), target.getId(), target.getName(), target.getPrice(), target.getPlatform());
+    }
+
+}

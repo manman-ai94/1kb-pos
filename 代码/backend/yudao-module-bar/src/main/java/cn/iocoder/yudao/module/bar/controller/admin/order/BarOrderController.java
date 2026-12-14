@@ -9,18 +9,21 @@ import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderSettleDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarPaymentDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarRefundDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarShiftDO.AdjustLine;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarShiftDO.RefundLine;
 import cn.iocoder.yudao.module.bar.framework.BarRetryOnDeadlock;
 import cn.iocoder.yudao.module.bar.service.BarAdjustService;
 import cn.iocoder.yudao.module.bar.service.BarBizDayService;
 import cn.iocoder.yudao.module.bar.service.BarCouponQuery;
+import cn.iocoder.yudao.module.bar.service.BarGrouponScanService;
 import cn.iocoder.yudao.module.bar.service.BarOrderService;
 import cn.iocoder.yudao.module.bar.service.BarPayService;
 import cn.iocoder.yudao.module.bar.service.BarPermService;
 import cn.iocoder.yudao.module.bar.service.BarSettleService;
 import cn.iocoder.yudao.module.bar.service.BarStaffNameService;
 import cn.iocoder.yudao.module.bar.service.BarStatsService;
+import cn.iocoder.yudao.module.bar.service.BarVoidApprovalService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.Resource;
@@ -71,6 +74,10 @@ public class BarOrderController {
     @Resource
     private BarAdjustService adjustService;
     @Resource
+    private BarVoidApprovalService voidApprovalService;
+    @Resource
+    private BarGrouponScanService grouponScanService;
+    @Resource
     private BarPayService payService;
     @Resource
     private BarPermService permService;
@@ -86,7 +93,17 @@ public class BarOrderController {
     @PostMapping("/open")
     @Operation(summary = "开台。桌上挂着已结清的单报\"A3 已结清，先清台\"")
     public CommonResult<Long> open(@Valid @RequestBody OpenReqVO reqVO) {
-        return success(orderService.openOrder(reqVO.getTableId(), reqVO.getGuests(), reqVO.getStaffId(), reqVO.getCustomerTail(), reqVO.getCustomerName(), reqVO.getMinSpend()));
+        return success(orderService.openOrder(reqVO.getTableId(), reqVO.getGuests(), reqVO.getStaffId(),
+                reqVO.getCustomerTail(), reqVO.getCustomerName(), reqVO.getMinSpend(), reqVO.getRemark(), reqVO.getReservePhone()));
+    }
+
+    @PostMapping("/update-open-info")
+    @Operation(summary = "0.7.0 / 0.7.4 编辑已开台信息（客人名、尾号、人数、营销归属、低消、备注）")
+    public CommonResult<Boolean> updateOpenInfo(@Valid @RequestBody UpdateOpenInfoReqVO reqVO) {
+        boolean staffSet = Boolean.TRUE.equals(reqVO.getUpdateStaff()) || reqVO.getStaffId() != null;
+        orderService.updateOpenInfo(reqVO.getOrderId(), reqVO.getStaffId(), staffSet,
+                reqVO.getCustomerName(), reqVO.getCustomerTail(), reqVO.getMinSpend(), reqVO.getRemark(), reqVO.getGuests());
+        return success(true);
     }
 
     @PostMapping("/cancel")
@@ -108,6 +125,85 @@ public class BarOrderController {
     public CommonResult<Boolean> reopen(@Valid @RequestBody OrderIdReqVO reqVO) {
         orderService.reopenOrder(reqVO.getOrderId());
         return success(true);
+    }
+
+    @GetMapping("/reopen-candidates")
+    @Operation(summary = "0.7.2 #11/#12 查某桌台当营业日已清台的可复台账单（带开台信息与消费摘要）")
+    public CommonResult<List<ReopenCandidateVO>> reopenCandidates(@RequestParam("tableId") Long tableId) {
+        List<BarOrderDO> list = orderService.reopenCandidates(tableId);
+        if (list.isEmpty()) {
+            return success(List.of());
+        }
+        Map<Long, String> names = new HashMap<>();
+        List<Long> oids = list.stream().map(BarOrderDO::getId).toList();
+        List<BarOrderBatchDO> allBatches = orderService.getBatchList(oids);
+        List<BarOrderItemDO> allItems = allBatches.isEmpty() ? List.of() : orderService.getItemListByBatchIds(allBatches.stream().map(BarOrderBatchDO::getId).toList());
+        Map<Long, List<BarOrderItemDO>> itemsByOrder = allItems.stream().collect(Collectors.groupingBy(BarOrderItemDO::getOrderId));
+        return success(list.stream().map(o -> {
+            ReopenCandidateVO vo = new ReopenCandidateVO();
+            vo.setOrderId(o.getId());
+            vo.setOrderNo5(String.format("%05d", o.getId() % 100000));
+            vo.setTableNo(o.getTableNo());
+            vo.setOpenedAt(o.getOpenedAt());
+            vo.setClosedAt(o.getClosedAt());
+            vo.setStaffName(o.getStaffId() == null ? "自来客" : userName(o.getStaffId(), names));
+            vo.setCustomerName(o.getCustomerName());
+            vo.setCustomerTail(o.getCustomerTail());
+            vo.setGuests(o.getGuests());
+            vo.setAmount(o.getTotalAmount());
+            vo.setPayAmount(o.getPayAmount() != null ? o.getPayAmount() : o.getTotalAmount());
+            vo.setRemark(o.getRemark());
+            List<String> summary = itemsByOrder.getOrDefault(o.getId(), List.of()).stream()
+                    .filter(i -> BarOrderItemDO.kindOf(i.getKind()) != BarOrderItemDO.KIND_IN_SET)
+                    .map(i -> i.getProductName() + "×" + Math.max(0, (i.getQuantity() == null ? 0 : i.getQuantity()) - (i.getVoidQuantity() == null ? 0 : i.getVoidQuantity())))
+                    .limit(6).toList();
+            vo.setItemsSummary(summary);
+            return vo;
+        }).toList());
+    }
+
+    @PostMapping("/reopen-table")
+    @Operation(summary = "0.7.2 #11/#12 复台：原桌空闲直接回原桌；原桌已被占用则自动生成「桌台号-复1」独立桌台")
+    public CommonResult<ReopenTableRespVO> reopenTable(@Valid @RequestBody ReopenTableReqVO reqVO) {
+        BarOrderService.ReopenTableResult r = orderService.reopenToTable(reqVO.getOrderId(), reqVO.getTableId());
+        ReopenTableRespVO vo = new ReopenTableRespVO();
+        vo.setOrderId(r.orderId());
+        vo.setTableId(r.tableId());
+        vo.setTableNo(r.tableNo());
+        vo.setSpawnedTemp(r.spawnedTemp());
+        return success(vo);
+    }
+
+    @PostMapping("/void-submit")
+    @Operation(summary = "0.7.2 #4/#5 退品按权限分流：有权限直接退（voided），无权限提交挂审（pending，标「审」且拦结账）")
+    public CommonResult<VoidSubmitRespVO> voidSubmit(@Valid @RequestBody VoidSubmitReqVO reqVO) {
+        BarVoidApprovalService.SubmitResult r = voidApprovalService.submit(
+                reqVO.getItemId(), reqVO.getQuantity(), reqVO.getReason(), reqVO.getPart(), requestId(reqVO.getRequestId()));
+        VoidSubmitRespVO vo = new VoidSubmitRespVO();
+        vo.setMode(r.mode());
+        vo.setRequestId(r.requestId());
+        return success(vo);
+    }
+
+    @PostMapping("/void-approve")
+    @Operation(summary = "0.7.2 #4/#5 审核退品申请：approve=true 通过执行真实退品，false 驳回解除挂审")
+    public CommonResult<Boolean> voidApprove(@Valid @RequestBody VoidApproveReqVO reqVO) {
+        voidApprovalService.review(reqVO.getRequestId(), Boolean.TRUE.equals(reqVO.getApprove()), reqVO.getNote());
+        return success(true);
+    }
+
+    @PostMapping("/groupon-scan-verify")
+    @Operation(summary = "0.7.2 #6 团购扫码/输码核销：防重校验并自动将团购关联套餐加入本桌消费标已核")
+    public CommonResult<GrouponScanRespVO> grouponScanVerify(@Valid @RequestBody GrouponScanReqVO reqVO) {
+        BarGrouponScanService.ScanResult r = grouponScanService.scanVerify(
+                reqVO.getOrderId(), reqVO.getCode(), reqVO.getGrouponId(), requestId(reqVO.getRequestId()));
+        GrouponScanRespVO vo = new GrouponScanRespVO();
+        vo.setItemId(r.itemId());
+        vo.setGrouponId(r.grouponId());
+        vo.setGrouponName(r.grouponName());
+        vo.setPrice(r.price());
+        vo.setPlatform(r.platform());
+        return success(vo);
     }
 
     @GetMapping("/staff-options")
@@ -284,11 +380,13 @@ public class BarOrderController {
         Map<Long, String> names = new HashMap<>();
         // 0.6.0 哪几张单挂着"待吧台收现金"（外场呼了吧台、吧台还没确认入箱）：人人看得到这个标，清单和确认只给能经手现金的人
         Set<Long> cashCalled = new HashSet<>(cashCallService.calledOrderIds());
+        Map<Long, Integer> pendingVoids = voidApprovalService.pendingCounts(orders.stream().map(BarOrderDO::getId).toList());
         return success(orders.stream().map(order -> {
             List<BarOrderBatchDO> own = batches.getOrDefault(order.getId(), List.of());
             OrderRespVO vo = toOrderVO(order, names, reopenable);
             vo.setItemCount(own.stream().mapToInt(BarOrderBatchDO::getItemCount).sum());
             vo.setPendingBatchCount(pending.getOrDefault(order.getId(), 0));
+            vo.setPendingVoidCount(pendingVoids.getOrDefault(order.getId(), 0));
             vo.setRecent(recent.contains(order.getId()));
             vo.setCashCall(cashCalled.contains(order.getId()));
             BarOrderDO partner = partners.get(order.getId());
@@ -481,6 +579,13 @@ public class BarOrderController {
 
     private OrderRespVO toOrderVO(BarOrderDO order, Map<Long, String> names, Set<Long> reopenable) {
         OrderRespVO vo = BeanUtils.toBean(order, OrderRespVO.class);
+        // P0-4：非店主严禁通过桌台列表拿到完整 11 位预订手机号，仅回尾号与标记；智能取酒走后端 source 解析
+        boolean owner = permService.current().isOwner();
+        vo.setHasReservePhone(order.getReservePhone() != null && !order.getReservePhone().isBlank());
+        vo.setReservePhoneTail(cn.iocoder.yudao.module.bar.service.BarWineService.tailOf(order.getReservePhone()));
+        if (!owner) {
+            vo.setReservePhone(null);
+        }
         // 联台的指针要两边核对过才算数：这里先清掉，桌台列表（open-list）核对完再填
         vo.setLinkedOrderId(null);
         vo.setAmount(order.getTotalAmount());
@@ -517,6 +622,10 @@ public class BarOrderController {
         Map<Long, Integer> coupons = all.stream().anyMatch(i -> BarOrderItemDO.kindOf(i.getKind()) == BarOrderItemDO.KIND_SET)
                 ? couponQuery.recordedByItem(batches.stream().map(BarOrderBatchDO::getOrderId).collect(Collectors.toSet()))
                 : Map.of();
+        Map<Long, List<BarVoidRequestDO>> pendingByOrder = voidApprovalService.pendingByOrderIds(
+                batches.stream().map(BarOrderBatchDO::getOrderId).collect(Collectors.toSet()));
+        Map<Long, BarVoidRequestDO> pendingByItem = new HashMap<>();
+        pendingByOrder.values().forEach(list -> list.forEach(r -> pendingByItem.putIfAbsent(r.getItemId(), r)));
         return batches.stream().map(batch -> {
             BatchRespVO vo = BeanUtils.toBean(batch, BatchRespVO.class);
             vo.setMade(Boolean.TRUE.equals(batch.getMade()));
@@ -525,13 +634,14 @@ public class BarOrderController {
             vo.setOrderedByName(userName(batch.getOrderedBy(), names));
             BarOrderDO order = orders.get(batch.getOrderId());
             vo.setTableNo(order != null ? order.getTableNo() : "");
-            vo.setItems(items.getOrDefault(batch.getId(), List.of()).stream().map(i -> toItemVO(i, coupons)).toList());
+            vo.setItems(items.getOrDefault(batch.getId(), List.of()).stream().map(i -> toItemVO(i, coupons, pendingByItem, names)).toList());
             return vo;
         }).toList();
     }
 
     /** 一样明细。kind 空的（老数据）当单点；套餐那一行多回已经收了几张还有效的套餐券，别的是空 */
-    private static ItemRespVO toItemVO(BarOrderItemDO item, Map<Long, Integer> coupons) {
+    private ItemRespVO toItemVO(BarOrderItemDO item, Map<Long, Integer> coupons,
+                                Map<Long, BarVoidRequestDO> pendingByItem, Map<Long, String> names) {
         ItemRespVO vo = BeanUtils.toBean(item, ItemRespVO.class);
         int kind = BarOrderItemDO.kindOf(item.getKind());
         vo.setKind(kind);
@@ -539,6 +649,14 @@ public class BarOrderController {
         // 0.6.7 开台例送的那一行：单价 0、整行算送的；靠这两栏跟员工手动送的分开
         vo.setOpenGift(Boolean.TRUE.equals(item.getOpenGift()));
         vo.setGiftSource(Boolean.TRUE.equals(item.getOpenGift()) ? cn.iocoder.yudao.module.bar.service.BarOpenGiftService.SOURCE : null);
+        BarVoidRequestDO req = pendingByItem.get(item.getId());
+        if (req != null) {
+            vo.setPendingVoidQty(req.getQuantity());
+            vo.setPendingVoidRequestId(req.getId());
+            vo.setPendingVoidReason(req.getReason());
+            vo.setPendingVoidPart(req.getPart());
+            vo.setPendingVoidByName(userName(req.getApplicantId(), names));
+        }
         return vo;
     }
 
@@ -612,8 +730,28 @@ public class BarOrderController {
         /** 6.2 熟客手机尾号（4 位数字）和称呼。可以不带 */
         private String customerTail;
         private String customerName;
+        /** 0.7.3 #9 开台/预订客人 11 位手机号（可选，用于取酒默认查该号存酒） */
+        @Size(max = 20, message = "手机号格式不正确")
+        private String reservePhone;
         /** 6.2 低消，单位：分。0 或不带是没有 */
         private Integer minSpend;
+        @Size(max = 200, message = "备注最多 200 字")
+        private String remark;
+    }
+
+    @Data
+    public static class UpdateOpenInfoReqVO {
+        @NotNull(message = "请选订单")
+        private Long orderId;
+        private Boolean updateStaff;
+        private Long staffId;
+        private String customerName;
+        private String customerTail;
+        @Min(value = 1, message = "人数至少是 1") @Max(value = 99, message = "人数最多 99")
+        private Integer guests;
+        private Integer minSpend;
+        @Size(max = 200, message = "备注最多 200 字")
+        private String remark;
     }
 
     @Data
@@ -766,12 +904,17 @@ public class BarOrderController {
         private Integer status;
         private Long openedBy;
         private String openedByName;
+        private String remark;
         private LocalDateTime openedAt;
         /** 6.2 负责员工（这张桌的业绩归谁）。没指定是空 */
         private Long staffId;
         private String staffName;
         /** 6.2 熟客手机尾号、称呼、这是第几次来（以前结清过几张加一）。没填尾号都是空 */
         private String customerTail;
+        /** 0.7.3 #9 预订/开台登记手机号（P0-4：非店主清空，仅回尾号和标记） */
+        private String reservePhone;
+        private String reservePhoneTail;
+        private Boolean hasReservePhone;
         private String customerName;
         private Integer visitNo;
         /** 6.2 待买单 */
@@ -817,6 +960,8 @@ public class BarOrderController {
          */
         /** 0.6.0 外场呼了吧台来收现金、吧台还没确认入箱（只有桌台列表带） */
         private Boolean cashCall;
+        /** 0.7.2 待审批退品数（>0 时标「审」且拦结账） */
+        private Integer pendingVoidCount;
         private Boolean recent;
         /** 占着这张桌：进行中的，或者结清了还没清台的 */
         private Boolean onTable;
@@ -843,6 +988,7 @@ public class BarOrderController {
         private Integer status;
         private Long openedBy;
         private String openedByName;
+        private String remark;
         private LocalDateTime openedAt;
         private Integer amount;
         /** 应收，同桌台列表的 payable */
@@ -1035,6 +1181,92 @@ public class BarOrderController {
         private Boolean openGift;
         /** 0.6.7 送的来源：开台例送的那一行是"开台例送"，别的是空 */
         private String giftSource;
+        /** 0.7.2 #4/#5 待审批退品信息（有值时保留原位并标「审」） */
+        private Integer pendingVoidQty;
+        private Long pendingVoidRequestId;
+        private String pendingVoidReason;
+        private String pendingVoidPart;
+        private String pendingVoidByName;
+    }
+
+    @Data
+    public static class VoidSubmitReqVO {
+        @NotNull(message = "请选商品")
+        private Long itemId;
+        private Integer quantity;
+        @NotBlank(message = "请填写或选择退品原因")
+        @Size(max = 50, message = "原因最多 50 字")
+        private String reason;
+        private String part;
+        private String requestId;
+    }
+
+    @Data
+    public static class VoidSubmitRespVO {
+        /** voided 直接已退 | pending 待审批(审) */
+        private String mode;
+        private Long requestId;
+    }
+
+    @Data
+    public static class VoidApproveReqVO {
+        @NotNull(message = "请选审批单")
+        private Long requestId;
+        @NotNull(message = "请选通过或驳回")
+        private Boolean approve;
+        @Size(max = 100, message = "备注最多 100 字")
+        private String note;
+    }
+
+    @Data
+    public static class GrouponScanReqVO {
+        @NotNull(message = "请选订单")
+        private Long orderId;
+        @NotBlank(message = "请输入团购核销码")
+        private String code;
+        private Long grouponId;
+        private String requestId;
+    }
+
+    @Data
+    public static class GrouponScanRespVO {
+        private Long itemId;
+        private Long grouponId;
+        private String grouponName;
+        private Integer price;
+        private Integer platform;
+    }
+
+    @Data
+    public static class ReopenCandidateVO {
+        private Long orderId;
+        private String orderNo5;
+        private String tableNo;
+        private LocalDateTime openedAt;
+        private LocalDateTime closedAt;
+        private String staffName;
+        private String customerName;
+        private String customerTail;
+        private Integer guests;
+        private Integer amount;
+        private Integer payAmount;
+        private String remark;
+        private List<String> itemsSummary;
+    }
+
+    @Data
+    public static class ReopenTableReqVO {
+        @NotNull(message = "请选要复台的账单")
+        private Long orderId;
+        private Long tableId;
+    }
+
+    @Data
+    public static class ReopenTableRespVO {
+        private Long orderId;
+        private Long tableId;
+        private String tableNo;
+        private Boolean spawnedTemp;
     }
 
 }

@@ -7,10 +7,17 @@ import { state, tmp, uid, fmt, showToast, openOverlay, closeOverlay, adjustReven
 import { openTableDetail } from './tables'
 
 // ==================== 3. Checkout ====================
-export function startCheckout() {
-  if (live.on) return L.startCheckout();
+export function startCheckout(splitUids?) {
+  const curT = state.tables.find(x => x.id === state.activeTableId);
+  const hasAudit = !!(curT && (curT.pendingVoidCount > 0 || (curT.subBills || []).some(sb => (sb.items || []).some(i => i.pendingVoid))));
+  if (hasAudit) {
+    showToast('本桌有待审批退品（审），请先审核后再结账', true);
+    return;
+  }
+  if (live.on) return L.startCheckout(splitUids);
   closeOverlay();
-  state.checkout = { discountRate: 1, roundZero: false, splitMode: false, splitSelected: [], includeLinked: true, waiveMinSpend: false };
+  const pick = Array.isArray(splitUids) && splitUids.length ? [...splitUids] : [];
+  state.checkout = { discountRate: 1, roundZero: false, splitMode: pick.length > 0, splitSelected: pick, includeLinked: pick.length === 0, waiveMinSpend: false };
   state.subScreen = 'checkout';
 }
 
@@ -20,7 +27,7 @@ export function calcCheckoutMetrics() {
   const sb = t.subBills[state.activeSubBillIdx];
   const isSingleSubBill = t.subBills.length === 1;
   const linkedT = isSingleSubBill && t.linkedTo && state.checkout.includeLinked ? state.tables.find(x => x.id === t.linkedTo) : null;
-  const activeItems = [...sb.items, ...(linkedT ? linkedT.subBills.flatMap(x => x.items) : [])].filter(i => !i.gifted && !i.paidOnline);
+  const activeItems = [...sb.items, ...(linkedT ? linkedT.subBills.flatMap(x => x.items) : [])].filter(i => !i.gifted && !i.paidOnline && !i.voided);
 
   let targetItems = activeItems;
   if (state.checkout.splitMode) targetItems = activeItems.filter(i => state.checkout.splitSelected.includes(i.uid));
@@ -79,14 +86,48 @@ export function recordPartialTender(label, ch, maxDue) {
   showToast(`已落库实收 ${label} ${fmt(v)}`);
 }
 
-export function openWhiteQrPaymentModal(due) {
+export function openWhiteQrPaymentModal(due, initChannel?: 'wx' | 'ali') {
   if (live.on && L.checkoutLost()) return L.leaveLostCheckout();
   const m = calcCheckoutMetrics();
   if (state.checkout.splitMode && !state.checkout.splitSelected.length) { showToast('请先勾选要分账结算的酒水', true); return; }
   if (m.groupDue > 0) { showToast('请先核销团购套餐券', true); return; }
-  tmp.qrChannel = '微信支付';
-  tmp.qrKey = 'wx';
+  tmp.qrChannel = initChannel === 'ali' ? '支付宝' : '微信支付';
+  tmp.qrKey = initChannel === 'ali' ? 'ali' : 'wx';
   openOverlay('WhiteQrPaymentModal', { due, tableId: m.t.id });
+}
+
+// 0.7.1 / 0.7.4 #14 现金确认后记账（定金足够/应收¥0直接结清；全额直接结清；部分现金记部分实收并留在结账页继续收余款）
+export function confirmCashCheckout(cashAmt, maxDue) {
+  if (maxDue <= 0) {
+    return payNormal('现金', 'cash', 0);
+  }
+  const v = Math.min(maxDue, Math.max(0, Number(cashAmt) || 0));
+  if (v <= 0) { showToast('请填写大于 0 的现金金额', true); return; }
+  if (v >= maxDue - 0.001) {
+    return payNormal('现金', 'cash', maxDue);
+  }
+  tmp.splitTenderVal = v;
+  return recordPartialTender('现金', 'cash', maxDue);
+}
+
+// 0.7.1 #14 混合收款：输入现金金额后点击剩余的微信/支付宝，一键记入现金+微信/支付宝
+export function payCashPlusChannel(cashAmt, chLabel, chKey, remAmt) {
+  const cash = Math.max(0, Number(cashAmt) || 0);
+  const rem = Math.max(0, Number(remAmt) || 0);
+  if (live.on) return L.payCashPlusChannel(cash, chLabel, chKey, rem);
+  const m = calcCheckoutMetrics();
+  if (state.checkout.splitMode && !state.checkout.splitSelected.length) { showToast('请先勾选要分账结算的酒水', true); return; }
+  if (m.groupDue > 0) { showToast('请先核销团购套餐券', true); return; }
+  if (cash > 0) adjustRevenue('cash', cash, 0);
+  if (rem > 0) adjustRevenue(chKey, rem, 1);
+  else state.dashboardData.today.orders += 1;
+  const total = cash + rem;
+  if (total > 0) {
+    const commEarn = Math.round(total * 0.08);
+    if (commEarn > 0) state.commissions.unshift({ item: `${m.t.id} 结账提成`, table: m.t.id, staff: m.t.staff || state.currentStaff, time: '刚刚', rule: '8% · 已入账', earn: commEarn });
+  }
+  finalizeTableAfterPay(m, cash > 0 ? `现金 ¥${cash} + ${chLabel} ¥${rem}` : chLabel, chKey, total, false);
+  showToast(`${m.t.id} 结清成功 · 现金 ${fmt(cash)} + ${chLabel} ${fmt(rem)}`);
 }
 
 export function openCreditSignerModal(due) {

@@ -57,6 +57,10 @@ import ShopOpenGiftSheet from './overlays/ShopOpenGiftSheet.vue'
 import ShopTablePosterSheet from './overlays/ShopTablePosterSheet.vue'
 // 0.6.8：漏水体检（更多 → 老板经营账本）
 import LeakCheckSheet from './overlays/LeakCheckSheet.vue'
+// 0.7.2：团购扫码核销 + 复台选择弹窗；0.7.3：智能取酒弹窗
+import GrouponScanModal from './overlays/GrouponScanModal.vue'
+import ReopenTableModal from './overlays/ReopenTableModal.vue'
+import SmartTakeWineModal from './overlays/SmartTakeWineModal.vue'
 const o = computed(() => (ui as any).overlay)
 </script>
 
@@ -108,4 +112,7 @@ const o = computed(() => (ui as any).overlay)
   <ShopOpenGiftSheet v-else-if="o && o.name === 'ShopOpenGiftSheet'" v-bind="o.props" />
   <ShopTablePosterSheet v-else-if="o && o.name === 'ShopTablePosterSheet'" v-bind="o.props" />
   <LeakCheckSheet v-else-if="o && o.name === 'LeakCheckSheet'" v-bind="o.props" />
+  <GrouponScanModal v-else-if="o && o.name === 'GrouponScanModal'" v-bind="o.props" />
+  <ReopenTableModal v-else-if="o && o.name === 'ReopenTableModal'" v-bind="o.props" />
+  <SmartTakeWineModal v-else-if="o && o.name === 'SmartTakeWineModal'" v-bind="o.props" />
 </template>

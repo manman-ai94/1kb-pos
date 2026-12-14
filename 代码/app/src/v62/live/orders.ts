@@ -16,33 +16,49 @@ export function specsFor(m: any, chosen?: string) {
     return { group: g.name, option: (hit || g.options[0]).name, _delta: (hit || g.options[0]).priceDelta || 0 }
   })
 }
-export function quickAddDraft(menuId: string, spec?: string, hold?: boolean) {
+export function quickAddDraft(menuId: string, spec?: string, hold?: boolean, qty = 1) {
   const m: any = state.menu.find((x: any) => x.id === menuId)
   if (!m || m.soldOut) return
+  const addQty = Math.max(1, Number(qty) || 1)
   if (m.isGroupPkg) {
-    // 团购套餐：里面任选的组，原型没有挑酒的面板，先一律用这一组的第一款（要挑别的款等界面定）
     const setPicks: any[] = []
     ;(m._contents || []).forEach((g: any, line: number) => { if ((g.productIds || []).length > 1) setPicks.push({ line, productId: g.productIds[0], quantity: g.qty }) })
-    ;(state.orderDraft as any[]).push({ uid: 'd' + Date.now() + Math.random().toString(36).slice(2, 6), menuId: m.id, name: m.name, spec: m.specs[0], qty: 1, price: m.price, state: 'served', gifted: false, paidOnline: false, isBottle: false, isGroupPkg: true, rushed: false, _gid: m._gid, _picks: setPicks })
-    return showToast(`已加：${m.name}`)
+    const exist = (state.orderDraft as any[]).find((d: any) => d.menuId === m.id && d.isGroupPkg)
+    if (exist) {
+      exist.qty += addQty
+    } else {
+      ;(state.orderDraft as any[]).push({ uid: 'd' + Date.now() + Math.random().toString(36).slice(2, 6), menuId: m.id, name: m.name, spec: m.specs[0], qty: addQty, price: m.price, state: 'served', gifted: false, paidOnline: false, isBottle: false, isGroupPkg: true, rushed: false, _gid: m._gid, _picks: setPicks })
+    }
+    return
   }
   const picks = specsFor(m, spec)
   const text = picks.map((x: any) => x.option).join(' · ')
+  const st = hold ? 'held' : 'served'
+  const exist = (state.orderDraft as any[]).find((d: any) => d.menuId === m.id && d.spec === text && d.state === st && !d.isGroupPkg)
+  if (exist) {
+    exist.qty += addQty
+    return
+  }
   ;(state.orderDraft as any[]).push({
-    uid: 'd' + Date.now() + Math.random().toString(36).slice(2, 6), menuId: m.id, name: m.name, spec: text, qty: 1,
+    uid: 'd' + Date.now() + Math.random().toString(36).slice(2, 6), menuId: m.id, name: m.name, spec: text, qty: addQty,
     price: m.price + yuan(picks.reduce((s: number, x: any) => s + x._delta, 0)),
-    state: hold ? 'held' : 'served', gifted: false, paidOnline: false, isBottle: !!m.isBottle, isGroupPkg: false, rushed: false,
+    state: st, gifted: false, paidOnline: false, isBottle: !!m.isBottle, isGroupPkg: false, rushed: false,
     _pid: m._id, _specs: picks.map((x: any) => ({ group: x.group, option: x.option })),
   })
-  showToast(`已加：${m.name}`)
 }
 
 export const placeRid = ridKeeper()
-export async function submitOrderDraft() {
-  if (!state.orderDraft.length || live.busy) return
+export async function submitOrderDraft(goCheckout = false) {
+  if (live.busy) return
   const tid = state.activeTableId as any
   const o = ord(tid)
   if (!o) return
+  if (!state.orderDraft.length) {
+    if (goCheckout) {
+      await startCheckout()
+    }
+    return
+  }
   // 同一样酒同一种规格的并成一行再下
   const merged: Record<string, any> = {}
   state.orderDraft.forEach((d: any) => {
@@ -52,13 +68,19 @@ export async function submitOrderDraft() {
     if (merged[key]) merged[key].quantity += d.qty
     else merged[key] = { productId: d._pid, quantity: d.qty, specs: d._specs, hold: hold || undefined }
   })
-  const cnt = state.orderDraft.length
+  const cnt = state.orderDraft.reduce((s: number, d: any) => s + (Number(d.qty) || 1), 0)
   live.busy = true
   try {
     await Api.placeOrder(o.id, Object.values(merged), undefined, placeRid.get())
     placeRid.done()
     state.orderDraft = []
     await refreshTables()
+    if (goCheckout) {
+      live.busy = false
+      showToast(`已落单 ${cnt} 份 · 进入结账`)
+      await startCheckout()
+      return
+    }
     state.subScreen = null
     ;(state as any).activeTableId = tid; state.selectedItemUid = null
     openOverlay('TableDetailSheet')
@@ -112,13 +134,14 @@ export async function loadPay() {
   P.syncing = false
 }
 
-export async function startCheckout() {
+export async function startCheckout(splitUids?: string[]) {
   const o = ord(state.activeTableId as any)
   if (!o || live.busy) return
   live.busy = true
   try {
     P.orderId = o.id
-    state.checkout = { discountRate: 1, roundZero: false, splitMode: false, splitSelected: [], includeLinked: true, waiveMinSpend: false }
+    const pick = Array.isArray(splitUids) && splitUids.length ? [...splitUids] : []
+    state.checkout = { discountRate: 1, roundZero: false, splitMode: pick.length > 0, splitSelected: pick as any, includeLinked: pick.length === 0, waiveMinSpend: false }
     await loadPay()
     closeOverlay()
     ;(state as any).subScreen = 'checkout'
@@ -153,13 +176,13 @@ export function calcCheckoutMetrics() {
   // 0.6.9 这张桌、或者正在结的那张子单刚被刷没了：回一份空账（数都是 0），不让界面读到 undefined。结账页随后会被上面那个 watch 收起来
   if (!sb) return { t: t || { id: state.activeTableId || '', subBills: [], linkedTo: null }, sb: { label: '', partialPaid: 0, items: [] }, isSingleSubBill: true, linkedT: null, activeItems: [], groupItems: [], groupDue: 0, normalRaw: 0, normalDue: 0, minDiff: 0, depositDeduct: 0, persistedPaid: 0, depositRefund: 0 }
   const info = P.info || {}
-  const activeItems = sb.items.filter((i: any) => !i.gifted && !i.paidOnline)
+  const activeItems = sb.items.filter((i: any) => !i.gifted && !i.paidOnline && !i.voided)
   const groupItems = activeItems.filter((i: any) => i.isGroupPkg)
   // 联台一起结：两桌的酒放在一起看，应收是两张单各自还差的加起来（钱还是各记各的单）
   const withLink = !!P.link && state.checkout.includeLinked && !state.checkout.splitMode && t.subBills.length === 1
   const linkedT: any = withLink ? state.tables.find((x: any) => x.id === t.linkedTo) : null
   if (linkedT) {
-    const more = linkedT.subBills.flatMap((x: any) => x.items).filter((i: any) => !i.gifted && !i.paidOnline)
+    const more = linkedT.subBills.flatMap((x: any) => x.items).filter((i: any) => !i.gifted && !i.paidOnline && !i.voided)
     return {
       t, sb, isSingleSubBill: true, linkedT, activeItems: [...activeItems, ...more], groupItems: [...groupItems, ...more.filter((i: any) => i.isGroupPkg)],
       groupDue: yuan(info.setDue + P.link.setDue), normalRaw: yuan((info.total || 0) - (info.grouponAmount || 0) + (P.link.total || 0) - (P.link.grouponAmount || 0)),
