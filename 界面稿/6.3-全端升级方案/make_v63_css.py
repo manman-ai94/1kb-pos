@@ -67,6 +67,9 @@ def conv_rule(rule, root_vars):
         return '%s{%s}' % (pairs, px(body)) if body else ''
     if re.search(r'border(-(top|bottom|left|right))?-width', body) and 'border-style' not in body:
         body = 'border-style:solid;' + body
+    # 小程序真机（安卓 XWeb / iOS WKWebView）里，view 带 cursor: pointer 会在点击瞬间闪出 0.2s 蓝色高亮框
+    body2 = re.sub(r'\bcursor\s*:\s*pointer\s*;?', '', body).strip()
+    body = body2 if body2 else '-webkit-tap-highlight-color:rgba(0,0,0,0)'
     sel2 = ', '.join('.v62 ' + x.strip() for x in conv_selector(sel).split(','))
     return px(sel2 + '{' + body + '}')
 
@@ -88,6 +91,8 @@ def classes_in_page(html):
 # 老板和 Gemini 2026-12-11 定的数写在这里，排在母本规则后面盖住它们；重新生成不会丢。要改只改这一段。
 TUNING = '''
 /* ---- 真机调校（盖住上面母本的数；在 make_v63_css.py 的 TUNING 里改） ---- */
+/* 彻底消除小程序真机点击瞬间弹出的系统淡蓝高亮框（tap-highlight）与聚焦蓝框 */
+.v62, .v62 view, .v62 text, .v62 button, .v62 scroll-view, .v62 image, .v62 canvas{-webkit-tap-highlight-color: rgba(0, 0, 0, 0); outline: none;}
 /* 0.6.2 调的红雾、卡片透明度、看板收紧，0.6.4 的母本已经自己带上了，这里不再重复（重复了反而会盖住母本按机型分档的数） */
 /* 0.6.4 矮屏（iPhone SE 667 高）：母本给脉搏卡的最小高度（182）比它里面的东西还矮，卡被压扁、最下面那行字让底卡盖住。
    改成不许压到内容以下（flex-basis 按内容、不收缩），有富余照样伸展；矮屏放不下就整页滚 */
@@ -491,7 +496,13 @@ if __name__ == '__main__':
         base = set(io.open(BASE, encoding='utf-8').read().split('\n')) if os.path.exists(BASE) else set()
         new = [p for p in scan() if p not in base]
         # 生成出来的样式里不许有空规则（类名在、样式是空的，页面上等于没写）
-        new += ['k63.css｜空规则 ' + x for x in re.findall(r'[^{}\n]+\{\s*\}', io.open(OUT, encoding='utf-8').read())]
+        k63_txt = io.open(OUT, encoding='utf-8').read()
+        new += ['k63.css｜空规则 ' + x for x in re.findall(r'[^{}\n]+\{\s*\}', k63_txt)]
+        # 永久防回归门禁：严禁残留 cursor: pointer，且 App.vue 必须保持清零 tap-highlight（根除小程序点击闪蓝框）
+        if re.search(r'\bcursor\s*:\s*pointer\b', k63_txt):
+            new.append('k63.css｜残留 cursor: pointer（会导致小程序真机点击闪蓝框）')
+        if '-webkit-tap-highlight-color' not in io.open(APP + 'App.vue', encoding='utf-8').read():
+            new.append('App.vue｜缺少 -webkit-tap-highlight-color 清零规则')
         for p in new: print('不过：', p)
         print('门禁：新冒出来的问题 %d 条（基线里原有的 %d 条不算）' % (len(new), len(base) - 1 if base else 0))
         sys.exit(1 if new else 0)

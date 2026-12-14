@@ -51,7 +51,39 @@ onError((err: any) => {
  */
 page {
   background: #060609;
+  -webkit-tap-highlight-color: rgba(0, 0, 0, 0);
 }
+page view,
+page text,
+page button,
+page scroll-view,
+page image,
+page canvas,
+.v62,
+.v62 view,
+.v62 text,
+.v62 button,
+.v62 scroll-view,
+.v62 image,
+.v62 canvas {
+  -webkit-tap-highlight-color: rgba(0, 0, 0, 0);
+  outline: none;
+}
+.v62 view,
+.v62 text {
+  -webkit-user-select: none;
+  user-select: none;
+}
+.v62 input,
+.v62 textarea {
+  -webkit-user-select: text;
+  user-select: text;
+}
+/* #ifdef MP-WEIXIN */
+.v62 .cursor-pointer {
+  cursor: auto;
+}
+/* #endif */
 .bp {
   --bg: #060609;
   --surf: #0f0f14;
