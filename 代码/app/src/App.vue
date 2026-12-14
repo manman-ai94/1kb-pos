@@ -9,7 +9,7 @@ onShow(() => followScreen())
 // #endif
 // #ifdef MP-WEIXIN
 // 真手机上出了错（模拟器里看不到的那种）：记下来，并在屏幕上提示一下，不让人对着黑屏猜。登录页最底下会写出上一次的错
-import { onError, onLaunch as onMpLaunch } from '@dcloudio/uni-app'
+import { onError, onLaunch as onMpLaunch, onPageNotFound } from '@dcloudio/uni-app'
 import { loadNumberFont } from '@/utils/font'
 onMpLaunch(() => {
   loadNumberFont()
@@ -20,6 +20,10 @@ onMpLaunch(() => {
       uni.showModal({ title: '有新版本', content: '新版本已经准备好，点"确定"重启后生效', showCancel: false, success: (res) => { if (res.confirm) um.applyUpdate() } })
     })
   } catch (e) {}
+})
+// 兜底旧版体验码/历史卡片带旧路径（如 pages/home/index）：微信找不到页面时不再黑屏提示「页面暂时不存在」，直接回登录页（已登录会自动秒进主页）
+onPageNotFound(() => {
+  try { uni.reLaunch({ url: '/pages/login/index' }) } catch (e) {}
 })
 onError((err: any) => {
   const msg = String((err && (err.message || err.stack)) || err || '').replace(/\s+/g, ' ').slice(0, 300)
