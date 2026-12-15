@@ -4,20 +4,20 @@
 
 ---
 
-## 1. 角色与分工（2026-12-16 老板拍板：双 AI 黄金搭档模式）
+## 1. 角色与分工（2026-12-16 老板拍板：双 AI 黄金搭档模式，已与 CLAUDE.md `a994f61` 对齐）
 
 - **当前模式**：**`GEMINI_PRODUCT_UI` + `OPUS_CORE_EXEC`（Gemini 管商业 / UI / 验收发版 ⇄ Claude App 原生 Opus 5.5 管核心代码执行）**。
 - **物理职责划界与零冲突铁律**：
   - **Gemini（我，运行在 Antigravity / Claude 终端）负责**：
     1. **商业与产品把关**：按「两道把关问 + 三个商业命根子」审新需求、帮老板把产品经理零碎口语整理成清晰选择题对齐口径；
     2. **前端 UI 与视觉层**：独占 `代码/app/src/v62/views/*.vue`、`overlays/*.vue`、`styles/` 与 `界面稿/` 的视觉/排版/交互设计——坚持「先出 3 版挑方向 → 选定后落真源码 → 同源 H5 手机壳工作台（`http://localhost:5190/studio.html`）1 秒热更新给老板真点真测」；
-    3. **起草交接单**：每次定完需求或调完 UI，先 `git commit` 存档，并在仓库写一份精炼的 `文档/交接单-当前轮次.md`（商业目标、接口字段契约、资金红线、验收标准）交给 Claude App 里的 Opus 5.5 执行；
-    4. **验收与发版闭环**：Opus 5.5 写完并 `git commit` 后，我负责核对视觉/商业口径、跑 `fast-check.sh --fe` 与小程序同源打包、经老板确认后执行体验服部署（`deploy-tiyan.sh`）与微信体验版上传（`upload-mp-tiyan.sh`）并更新 `文档/协作总线.md` 与 `文档/整改/进度记录.md`。
+    3. **起草分版本交接单（`文档/交接单/<版本号>.md`，一版一个文件不覆盖）**：每次定完需求或调完 UI，先 `git commit` 存档，并在交接单第一段写齐 **9 项**：① 版本号与开工提交号；② 一句话目标 + 本轮不做什么；③ 可测验收标准；④ 钱的口径（实收/单数/业绩/提成/低消/退款撤回冲回）；⑤ 权限矩阵；⑥ 界面与数据约定（函数名、字段名、关键按钮 `data-qa`）；⑦ 已知边界（搭台/联台/换桌/跨营业日/连点/断网）；⑧ 未定事项单独列；⑨ 做完是否发版；
+    4. **验收与发版闭环**：Opus 5.5 写完、补写交接单第二段「执行回执」并 `git commit` 后，我负责核对视觉与业务口径（**改钱的轮次必须按第 6 节第 2 段同步做逻辑审查**），在交接单第三段写「验收结论」，跑通前端门禁与小程序同源打包，经老板确认后执行体验服部署（`deploy-tiyan.sh`）与微信体验版上传（`upload-mp-tiyan.sh`），并更新 `文档/协作总线.md` 与 `文档/整改/进度记录.md`。
   - **Claude Opus 5.5（在老板 Claude App 原生运行）负责**：
-    1. 读 `文档/交接单-当前轮次.md` 落地后端全部代码（`代码/backend/`、SQL 迁移，改库前必跑 `backup-db.sh` + `restore-check.sh`）、前端接口与状态逻辑（`代码/app/src/api/bar/`、`v62/live/`、`v62/logic/`）以及自动化测试（`代码/tests/`）；
-    2. 严守资金分单位计算、锁序防死锁、权限隔离与并发幂等，跑通全量 `node --test tests/` 与 `vue-tsc` 后干净 `git commit` 交棒回我验收发版；
+    1. 读 `文档/交接单/<版本号>.md` 落地后端全部代码（`代码/backend/`、SQL 迁移，改库前必跑 `backup-db.sh` + `restore-check.sh`）、前端接口与状态逻辑（`代码/app/src/api/bar/`、`v62/live/`、`v62/logic/`）以及自动化测试（`代码/tests/`）；
+    2. 严守资金分单位计算、锁序防死锁、权限隔离与并发幂等，跑通全量 `node --test tests/` + `fast-check.sh --fe`（动了 `v62/live/` 或 `v62/logic/` 须加跑模拟器走查 0 错）后，干净 `git commit` 并在交接单第二段填齐「执行回执」交棒回我；
     3. 大版本发版前，如老板要求可由 Opus 5.5 对改动 diff 做独立只读红队审计。
-  - **串行接力 & 额度边界**：严禁双端同时改同一批文件（永远是一方 `git commit` → 另一方开工）；Gemini 严禁在 Antigravity 里擅自通过 `agy --model claude-*` 烧第三方池调 Claude（Opus 5.5 一律由老板在 Claude App 原生触发）；日常单兵直推，严禁滥拉多代理蜂群。
+  - **串行接力 & 额度边界**：严禁双端同时改同一批文件（永远是一方 `git commit` → 另一方开工；“工作区干净”标准为**已入库文件无未提交改动**，即 `git status --short` 无 `M`/`D`/`A`/`R` 开头行）；Gemini 严禁在 Antigravity 里擅自通过 `agy --model claude-*` 烧第三方池调 Claude（Opus 5.5 一律由老板在 Claude App 原生触发）；日常单兵直推，严禁滥拉多代理蜂群。
   - **安全禁令**：严禁对体验环境（`pos.1kb2027.com`）跑自动化测试或压测；上传体验版、部署体验服与 `git push` 前须获老板确认（除非当轮已明令授权）。
 
 ---
@@ -85,23 +85,20 @@
 
 ---
 
-## 5. 项目关键目录索引与当前进度（截至 2026-12-10）
+## 5. 项目关键目录索引与当前进度
 
 | 区域 | 关键路径 | 说明 |
 | --- | --- | --- |
-| 6.2 原型与交接 | `界面稿/6.2-终极重画/1kb_pos_redesign_studio.html`、`1kb_handoff_for_opus.md` | 视觉、动线与业务红线标杆 |
-| 截图、对比与脚本 | `界面稿/6.2-终极重画/小程序里/`、`并排对比/`、`工具/` | 复验拼图、镜像店建店与走查脚本 |
-| 前端 6.2 核心 | `代码/app/src/v62/`（`views/`、`overlays/`、`logic/`、`live.ts`、`core.ts`） | 10 视图、29 弹层、`live.ts` 接真数据 |
-| 前端入口与样式 | `代码/app/src/pages/{live62,guest,demo62}`、`api/bar.ts`、`styles/tw62.css`、`App.vue` | 入口页、接口清单、编译样式、`.bp.k62` 登录/我的皮 |
-| 后端核心服务 | `代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/` | 核心类：`BarOrder/Pay/Shift/Reservation/MinSpend/Guest/Live/Customer/Settle/Stats/Perf/Wine/PermService` |
-| SQL 与自动测试 | `代码/backend/sql/bar/058~077*.sql`、`代码/tests/v62-*.test.mjs` | 6.2 增量表结构；全量自动测试 558 条 |
-| 总控文档与规矩 | `文档/协作总线.md`（双 AI 唯一现行总账）、`CLAUDE.md`、`文档/整改/6.2-新定的规矩-待你核对.md`（78 条）、`文档/整改/进度记录.md` | 活整改队列、阶段总账、待核规矩、演进记录 |
+| 真机网页评审台 | `代码/app/public/studio.html`（启动：`bash 代码/scripts/start-web-studio.sh`） | 小程序发布版同源实时调 UI 工作台（唯一主基线） |
+| 历史原型参考 | `界面稿/6.2-终极重画/`、`界面稿/6.3-全端升级方案/` | 历史视觉与动线参考（不再反向覆盖小程序） |
+| 截图与走查脚本 | `界面稿/6.2-终极重画/小程序里/脚本/`、`代码/scripts/mpv62.mjs` | 模拟器真数据走查、镜像店建店与发布脚本 |
+| 前端核心源码 | `代码/app/src/v62/`（`views/`、`overlays/`、`live/`、`logic/`、`core.ts`） | 现行小程序与网页同源源码（`views/`/`overlays/` 视觉归 Gemini；`live/`/`logic/` 数据归 Opus） |
+| 前端入口与接口 | `代码/app/src/pages/{live62,guest,demo62}`、`api/bar/`、`styles/{tw62,k63}.css`、`App.vue` | 入口页、分模块接口清单、自动生成样式 |
+| 后端核心服务 | `代码/backend/yudao-module-bar/src/main/java/cn/iocoder/yudao/module/bar/service/` | 核心业务服务层（订单/收款/交班/预订/低消/审批/会员券/业绩/看板/存酒/权限） |
+| SQL 与自动测试 | `代码/backend/sql/bar/`、`代码/tests/` | 增量幂等 SQL 迁移与本机 0-Token 全量自动化测试 |
+| 总控文档与交接 | `文档/协作总线.md`、`文档/交接单/<版本号>.md`、`CLAUDE.md`、`文档/整改/进度记录.md` | 现行版本快照、分版本三段式交接单、演进记录 |
 
-- **当前阶段**：6.2 体验版 **0.5.4** 已上传微信并同步更新体验环境后端（`pos.1kb2027.com`，SQL 到 077，含镜像店“夜航船酒馆”）；Gemini 两轮验收（8 个 P0 + 17 屏补图 + 团购券 `markedPaid` 补漏）已签收，后端 558 测试与模拟器 114 走查全过，本机 `agy` 验收通道已打通。
-- **已登记的下一轮待办**：
-  1. `BarReservationService.cancel(forfeit=true)` 没收过期/未来预订定金时若调 `openOrder` 占桌会与今晚在座冲突，需改为不占 `open_key` 直接记账单；
-  2. 正式上线前若未做「转赠好友取酒码」，客人端存酒黑卡按钮需隐藏；
-  3. 0.5.4 真手机全链路实测、小程序隐私指引重新提交过审（影响存酒拍照）、滚动条真机核验、等待何吉真支付接口与云打印、补齐门店设置（开台例送/签单人名单/包厢默认低消）与后期平板适配。
+- **当前版本、SQL 编号、自动化测试条数与活待办**：**统一见 `文档/协作总线.md` 第 2–3 节**（本手册不写死动态数字，避免与实况脱节）。
 
 ---
 

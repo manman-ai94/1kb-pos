@@ -1,0 +1,810 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>1Kb 阶段一改版（v0.7.0）· 桌台配色 3 版 + 点单页 3 版 并排挑选</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-font-smoothing: antialiased; }
+  html, body {
+    background: #07070B; color: #F4F6FA;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei", sans-serif;
+    min-height: 100vh;
+  }
+  .num { font-family: "Outfit", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; font-variant-numeric: tabular-nums; }
+
+  .top-head {
+    max-width: 1320px; margin: 0 auto; padding: 24px 28px 18px;
+    display: flex; align-items: flex-end; justify-content: space-between; gap: 20px;
+    border-bottom: 0.5px solid rgba(255,255,255,0.08);
+  }
+  .top-head h1 { font-size: 20px; font-weight: 600; color: #FFF; }
+  .top-head h1 span { color: #FF7A36; }
+  .top-head p { font-size: 12.5px; color: #8F97AB; margin-top: 6px; line-height: 1.5; }
+  .top-tabs { display: flex; gap: 8px; flex-shrink: 0; }
+  .top-tab {
+    padding: 8px 16px; border-radius: 999px; font-size: 12.5px; font-weight: 500;
+    background: rgba(255,255,255,0.06); border: 0.5px solid rgba(255,255,255,0.12);
+    color: #CFD6E6; cursor: pointer; text-decoration: none;
+  }
+  .top-tab.on { background: linear-gradient(135deg, #D92644, #921228); border-color: transparent; color: #FFF; }
+
+  .sec-wrap { max-width: 1320px; margin: 0 auto; padding: 26px 28px 42px; }
+  .sec-title { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 18px; }
+  .sec-title h2 { font-size: 16.5px; font-weight: 600; color: #FFF; }
+  .sec-title h2 em { font-style: normal; color: #FF8743; margin-right: 6px; }
+  .sec-title span { font-size: 12px; color: #8A93A8; }
+
+  .board { display: grid; grid-template-columns: repeat(3, 393px); justify-content: space-between; gap: 28px; }
+  .col-wrap { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  .col-meta {
+    width: 393px; height: 126px; background: #101118;
+    border: 0.5px solid rgba(255,255,255,0.09); border-radius: 14px; padding: 13px 15px;
+  }
+  .col-meta-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .col-tag { font-size: 11px; font-weight: 600; color: #FFF; background: linear-gradient(135deg, #C4253D, #8C1327); padding: 2.5px 9px; border-radius: 999px; }
+  .col-tag.alt { background: rgba(255,255,255,0.1); color: #E5EBF7; }
+  .col-title { font-size: 14px; font-weight: 600; color: #F4F6FA; margin-top: 7px; }
+  .col-desc { font-size: 11.5px; color: #959DB2; margin-top: 4px; line-height: 1.5; }
+
+  /* 393x852 Phone Frame */
+  .phone {
+    width: 393px; height: 852px; border-radius: 44px;
+    border: 1px solid rgba(255,255,255,0.13);
+    box-shadow: 0 28px 68px rgba(0,0,0,0.72);
+    position: relative; overflow: hidden; display: flex; flex-direction: column;
+  }
+  .ios-bar {
+    height: 44px; padding: 12px 24px 0;
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 13px; font-weight: 600; color: rgba(255,255,255,0.88);
+    position: relative; z-index: 4; flex-shrink: 0;
+  }
+  .island { width: 92px; height: 24px; border-radius: 99px; background: #000; position: absolute; left: 50%; top: 10px; transform: translateX(-50%); }
+  .wx-cap {
+    width: 78px; height: 28px; border-radius: 99px;
+    background: rgba(255,255,255,0.06); border: 0.5px solid rgba(255,255,255,0.16);
+    display: flex; align-items: center; justify-content: space-evenly; font-size: 12px; color: #FFF;
+  }
+
+  /* ==================== SECTION A: TABLES 3 DIRS ==================== */
+  .bg-t1 {
+    background:
+      radial-gradient(280px 180px at 18% 4%, rgba(232, 124, 48, 0.13) 0%, transparent 72%),
+      radial-gradient(280px 200px at 88% 8%, rgba(154, 96, 255, 0.12) 0%, transparent 72%),
+      #09090D;
+  }
+  .bg-t2 {
+    background:
+      radial-gradient(300px 220px at 50% 0%, rgba(196, 37, 61, 0.11) 0%, transparent 70%),
+      linear-gradient(180deg, #0D0E15 0%, #08080D 100%);
+  }
+  .bg-t3 {
+    background: #07080B;
+  }
+
+  .t-areas {
+    padding: 8px 14px 6px; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  }
+  .t-area-list { display: flex; gap: 14px; font-size: 13.5px; color: #7C8499; }
+  .t-area-list .on { color: #FFF; font-weight: 600; position: relative; }
+  .t-area-list .on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -5px; height: 2px; border-radius: 2px; background: #FF4D6D; }
+  .t-status {
+    padding: 7px 12px 8px; display: flex; align-items: center; justify-content: space-between;
+    font-size: 10px; color: #9DA5B8; border-bottom: 0.5px solid rgba(255,255,255,0.06);
+  }
+  .t-st-all { padding: 2.5px 8px; border-radius: 99px; background: rgba(255,255,255,0.12); color: #FFF; font-weight: 500; }
+  .t-st-i { display: inline-flex; align-items: center; gap: 3px; }
+  .dot { width: 5.5px; height: 5.5px; border-radius: 50%; flex-shrink: 0; }
+  .t-grid {
+    flex: 1; padding: 12px 13px 10px;
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; align-content: start;
+  }
+  .tcard {
+    height: 174px; border-radius: 16px; padding: 9.5px 9.5px 10px;
+    display: flex; flex-direction: column; justify-content: space-between; position: relative; overflow: hidden;
+  }
+  .tc-eyebrow { display: flex; justify-content: space-between; font-size: 9px; color: rgba(235,240,250,0.58); }
+  .tc-head { display: flex; align-items: center; justify-content: space-between; margin-top: 2px; }
+  .tc-id { font-size: 16px; font-weight: 600; color: #FFF; line-height: 1.1; }
+  .tc-id.dim { color: #A6B0C4; font-weight: 500; }
+  .tc-stamp { font-size: 8px; padding: 1.5px 4px; border-radius: 3.5px; border: 0.5px solid rgba(255,255,255,0.28); color: #EEF2FA; }
+  .tc-mem { font-size: 10px; color: rgba(235,240,250,0.78); margin-top: 2px; }
+  .tc-body { margin-top: auto; margin-bottom: 7px; }
+  .tc-amt { display: flex; align-items: baseline; gap: 2px; color: #FFF; line-height: 1; }
+  .tc-amt small { font-size: 11px; color: rgba(235,240,250,0.62); }
+  .tc-amt b { font-size: 19px; font-weight: 600; letter-spacing: -0.02em; }
+  .tc-led { margin-top: 5px; padding-top: 4px; border-top: 0.5px solid rgba(255,255,255,0.12); display: flex; flex-direction: column; gap: 2px; font-size: 9px; }
+  .tc-lrow { display: flex; justify-content: space-between; }
+  .tc-lrow span:first-child { color: rgba(220,228,244,0.58); }
+  .tc-lrow span:last-child { color: rgba(244,246,250,0.92); font-weight: 500; }
+  .tc-foot { display: flex; align-items: center; justify-content: space-between; font-size: 9.5px; color: #D8DFEE; }
+  .tc-who { display: inline-flex; align-items: center; gap: 4px; }
+  .tc-min { font-size: 8.8px; color: rgba(235,240,250,0.78); }
+  .tc-min.none { color: rgba(180,190,210,0.52); }
+  .tc-bar { position: absolute; left: 9px; right: 9px; bottom: 4.5px; height: 2px; border-radius: 99px; background: rgba(255,255,255,0.12); overflow: hidden; }
+  .tc-bar i { display: block; height: 100%; border-radius: 99px; }
+  .tc-res-badge { font-size: 8.5px; padding: 2px 5.5px; border-radius: 99px; background: rgba(178,132,255,0.22); border: 0.5px solid rgba(196,162,255,0.5); color: #EFE6FF; font-weight: 500; }
+
+  /* 方向 ① 卡片配色：复刻张张暗铜橙 + 纯净星云紫 */
+  .d1-open {
+    background: linear-gradient(162deg, rgba(214, 122, 52, 0.52) 0%, rgba(62, 34, 16, 0.94) 74%);
+    border: 1px solid rgba(242, 164, 88, 0.72);
+    box-shadow: inset 0 2px 0 #F5A855, 0 8px 20px rgba(214, 114, 38, 0.24);
+  }
+  .d1-res {
+    background: linear-gradient(162deg, rgba(138, 86, 245, 0.42) 0%, rgba(24, 16, 46, 0.96) 76%);
+    border: 0.8px solid rgba(178, 134, 255, 0.62);
+    box-shadow: inset 0 2px 0 #B688FF, 0 8px 20px rgba(132, 76, 242, 0.22);
+  }
+  .d1-paid {
+    background: linear-gradient(160deg, rgba(224, 42, 74, 0.36) 0%, rgba(24, 10, 15, 0.97) 74%);
+    border: 0.6px solid rgba(255, 92, 122, 0.58);
+    box-shadow: inset 0 2px 0 #FF4D6D, 0 8px 20px rgba(210, 36, 68, 0.22);
+  }
+  .d1-post {
+    background: linear-gradient(165deg, rgba(48, 118, 245, 0.32) 0%, rgba(12, 18, 34, 0.97) 72%);
+    border: 0.6px solid rgba(102, 162, 255, 0.52);
+    box-shadow: inset 0 2px 0 #5C9BFF, 0 8px 20px rgba(32, 92, 220, 0.18);
+  }
+  .d1-grp {
+    background: linear-gradient(165deg, rgba(232, 86, 188, 0.32) 0%, rgba(24, 11, 22, 0.97) 74%);
+    border: 0.6px solid rgba(242, 118, 206, 0.54);
+    box-shadow: inset 0 2px 0 #F06ECA, 0 8px 20px rgba(224, 72, 180, 0.18);
+  }
+  .d1-empty {
+    background: linear-gradient(168deg, rgba(34, 36, 46, 0.82) 0%, rgba(16, 17, 23, 0.96) 100%);
+    border: 0.5px solid rgba(207, 214, 230, 0.16);
+  }
+
+  /* 方向 ② 卡片配色：明快日落活力橙 + 蓝紫紫罗兰 */
+  .d2-open {
+    background: linear-gradient(158deg, rgba(255, 118, 42, 0.44) 0%, rgba(36, 18, 10, 0.95) 75%);
+    border: 0.8px solid rgba(255, 142, 72, 0.68);
+    box-shadow: inset 0 2.5px 0 #FF8338, 0 8px 22px rgba(255, 112, 36, 0.24);
+  }
+  .d2-res {
+    background: linear-gradient(158deg, rgba(114, 102, 255, 0.4) 0%, rgba(18, 17, 42, 0.96) 75%);
+    border: 0.8px solid rgba(154, 144, 255, 0.6);
+    box-shadow: inset 0 2.5px 0 #9488FF, 0 8px 20px rgba(108, 96, 255, 0.22);
+  }
+
+  /* 方向 ③ 卡片配色：极简黑曜石底 + 鲜明发光环边 */
+  .d3-open {
+    background: linear-gradient(180deg, rgba(255, 128, 52, 0.22) 0%, #101116 58%);
+    border: 1px solid rgba(255, 144, 74, 0.72);
+    box-shadow: inset 0 2.5px 0 #FF8C42, 0 0 18px rgba(255, 130, 56, 0.18);
+  }
+  .d3-res {
+    background: linear-gradient(180deg, rgba(168, 120, 255, 0.22) 0%, #101018 58%);
+    border: 1px solid rgba(180, 136, 255, 0.68);
+    box-shadow: inset 0 2.5px 0 #B282FF, 0 0 18px rgba(168, 120, 255, 0.18);
+  }
+  .d3-paid {
+    background: linear-gradient(180deg, rgba(255, 77, 109, 0.2) 0%, #120E12 58%);
+    border: 1px solid rgba(255, 92, 122, 0.62);
+    box-shadow: inset 0 2.5px 0 #FF4D6D;
+  }
+  .d3-post {
+    background: linear-gradient(180deg, rgba(92, 155, 255, 0.2) 0%, #0E121B 58%);
+    border: 1px solid rgba(102, 162, 255, 0.58);
+    box-shadow: inset 0 2.5px 0 #5C9BFF;
+  }
+  .d3-grp {
+    background: linear-gradient(180deg, rgba(240, 110, 202, 0.2) 0%, #140E15 58%);
+    border: 1px solid rgba(242, 118, 206, 0.58);
+    box-shadow: inset 0 2.5px 0 #F06ECA;
+  }
+
+  .bnav {
+    margin: 0 14px 16px; height: 48px; border-radius: 999px;
+    background: rgba(20, 21, 28, 0.92); border: 0.5px solid rgba(255,255,255,0.1);
+    display: grid; grid-template-columns: repeat(4, 1fr); align-items: center; padding: 4px;
+    font-size: 11.5px; color: #8A93A8; flex-shrink: 0;
+  }
+  .bnav div { text-align: center; height: 38px; display: flex; align-items: center; justify-content: center; gap: 4px; border-radius: 999px; }
+  .bnav .on { background: #EEF1F8; color: #0B0C10; font-weight: 600; }
+
+  /* ==================== SECTION B: ORDERING 3 DIRS ==================== */
+  .o-head {
+    padding: 6px 14px 10px; display: flex; align-items: center; justify-content: space-between;
+    border-bottom: 0.5px solid rgba(255,255,255,0.07); flex-shrink: 0;
+  }
+  .o-back {
+    width: 30px; height: 30px; border-radius: 50%; background: rgba(255,255,255,0.06);
+    border: 0.5px solid rgba(255,255,255,0.12); display: grid; place-items: center; font-size: 14px; color: #FFF;
+  }
+  .o-title { font-size: 15px; font-weight: 600; color: #FFF; }
+  .o-sub { font-size: 10.5px; color: #8A93A8; }
+  .o-search {
+    margin: 8px 14px 8px; height: 34px; border-radius: 999px;
+    background: rgba(255,255,255,0.05); border: 0.5px solid rgba(255,255,255,0.09);
+    padding: 0 12px; display: flex; align-items: center; gap: 7px; font-size: 11.5px; color: #7C8499; flex-shrink: 0;
+  }
+  .o-main { flex: 1; display: flex; min-height: 0; overflow: hidden; }
+  .o-cats {
+    width: 76px; background: rgba(255,255,255,0.02); border-right: 0.5px solid rgba(255,255,255,0.06);
+    display: flex; flex-direction: column; padding: 6px 0; flex-shrink: 0;
+  }
+  .o-cat {
+    padding: 12px 6px; text-align: center; font-size: 11.5px; color: #7C8499; position: relative;
+  }
+  .o-cat.on { color: #FFF; font-weight: 600; background: rgba(255,255,255,0.05); }
+  .o-cat.on::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 2.5px; border-radius: 2px; background: #FF4D6D; }
+
+  .o-grid2 {
+    flex: 1; padding: 10px 10px 12px; display: grid; grid-template-columns: repeat(2, 1fr); gap: 9px; align-content: start; overflow-y: auto;
+  }
+  .o-grid2::-webkit-scrollbar { display: none; }
+  .o-pcard {
+    border-radius: 13px; background: #13141C; border: 0.5px solid rgba(255,255,255,0.08);
+    overflow: hidden; display: flex; flex-direction: column;
+  }
+  .o-pimg {
+    height: 92px; position: relative; display: flex; align-items: flex-end; justify-content: flex-start; padding: 7px;
+  }
+  .o-pimg.i1 { background: radial-gradient(circle at 65% 32%, rgba(255,142,68,0.48), transparent 58%), linear-gradient(145deg, #2A1912, #110C0E); }
+  .o-pimg.i2 { background: radial-gradient(circle at 60% 35%, rgba(236,68,108,0.45), transparent 58%), linear-gradient(145deg, #28121B, #100B10); }
+  .o-pimg.i3 { background: radial-gradient(circle at 55% 30%, rgba(196,162,92,0.48), transparent 58%), linear-gradient(145deg, #241D11, #0F0D0B); }
+  .o-pimg.i4 { background: radial-gradient(circle at 62% 35%, rgba(92,155,255,0.42), transparent 58%), linear-gradient(145deg, #131D2D, #0C0E15); }
+  .o-pimg.i5 { background: radial-gradient(circle at 58% 32%, rgba(240,110,202,0.42), transparent 58%), linear-gradient(145deg, #261325, #100C13); }
+  .o-pimg.i6 { background: radial-gradient(circle at 50% 32%, rgba(210,220,242,0.34), transparent 58%), linear-gradient(145deg, #1C1F2A, #0E1016); }
+  .o-glass-ico {
+    position: absolute; right: 10px; top: 10px; width: 34px; height: 48px; border-radius: 6px 6px 12px 12px;
+    background: linear-gradient(180deg, rgba(255,255,255,0.18), rgba(255,255,255,0.03));
+    border: 0.5px solid rgba(255,255,255,0.22);
+  }
+  .o-ptag { font-size: 8.5px; padding: 2px 6px; border-radius: 99px; background: rgba(0,0,0,0.52); color: #E5EBF7; border: 0.5px solid rgba(255,255,255,0.16); }
+  .o-pbody { padding: 8px 8.5px 9px; display: flex; flex-direction: column; gap: 6px; }
+  .o-pname { font-size: 12px; font-weight: 500; color: #F4F6FA; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .o-pfoot { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+  .o-pprice { font-size: 13px; font-weight: 600; color: #FFF; }
+  .o-plus {
+    width: 22px; height: 22px; border-radius: 50%;
+    background: linear-gradient(135deg, #D92644, #921228); color: #FFF;
+    font-size: 14px; font-weight: 600; display: grid; place-items: center;
+  }
+  .o-stepper { display: inline-flex; align-items: center; gap: 5px; }
+  .o-minus {
+    width: 20px; height: 20px; border-radius: 50%;
+    background: rgba(255,255,255,0.08); border: 0.5px solid rgba(255,255,255,0.22);
+    color: #F4F6FA; font-size: 13px; display: grid; place-items: center;
+  }
+  .o-qty { font-size: 12px; font-weight: 600; color: #FFF; min-width: 14px; text-align: center; }
+
+  /* 点单底栏：左下购物车 + 落单出票 + 结账付款 */
+  .o-dock {
+    padding: 9px 12px 18px;
+    background: linear-gradient(180deg, rgba(12,13,18,0.95), #07070B);
+    border-top: 0.5px solid rgba(255,255,255,0.09);
+    display: flex; align-items: center; gap: 8px; flex-shrink: 0;
+  }
+  .o-cart-btn {
+    position: relative; display: flex; align-items: center; gap: 7px;
+    padding: 5px 10px 5px 6px; border-radius: 999px;
+    background: rgba(255,255,255,0.06); border: 0.5px solid rgba(255,255,255,0.14);
+    flex-shrink: 0;
+  }
+  .o-cart-ico {
+    width: 30px; height: 30px; border-radius: 50%;
+    background: #EDEFF5; color: #0B0C10; font-size: 13px; font-weight: 700;
+    display: grid; place-items: center; position: relative;
+  }
+  .o-cart-badge {
+    position: absolute; top: -4px; right: -4px; min-width: 16px; height: 16px; padding: 0 4px;
+    border-radius: 99px; background: #FF3358; color: #FFF; font-size: 9.5px; font-weight: 700;
+    display: grid; place-items: center; border: 1.5px solid #0B0C10;
+  }
+  .o-cart-sum { display: flex; flex-direction: column; line-height: 1.1; }
+  .o-cart-sum b { font-size: 13px; color: #FFF; }
+  .o-cart-sum small { font-size: 9px; color: #8A93A8; }
+  .o-act-wrap { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .o-btn-send {
+    height: 40px; border-radius: 999px;
+    background: rgba(255,255,255,0.08); border: 0.5px solid rgba(229,235,247,0.28);
+    color: #FFF; font-size: 11.5px; font-weight: 600; display: flex; align-items: center; justify-content: center; text-align: center; line-height: 1.15;
+  }
+  .o-btn-pay {
+    height: 40px; border-radius: 999px;
+    background: linear-gradient(135deg, #D92644, #921228);
+    color: #FFF; font-size: 12.5px; font-weight: 600; display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 6px 16px rgba(204,34,62,0.34);
+  }
+
+  /* 点单方向 ② 单列大横图 */
+  .o-list1 { flex: 1; padding: 8px 10px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
+  .o-hcard {
+    display: flex; gap: 10px; padding: 8px; border-radius: 13px;
+    background: #13141C; border: 0.5px solid rgba(255,255,255,0.08); align-items: center;
+  }
+  .o-himg { width: 66px; height: 66px; border-radius: 10px; flex-shrink: 0; position: relative; overflow: hidden; }
+  .o-hinfo { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .o-hdesc { font-size: 10px; color: #7C8499; }
+
+  /* 点单方向 ③ 顶部横向分类 + 满屏双列大图 */
+  .o-htabs {
+    padding: 4px 14px 8px; display: flex; gap: 8px; overflow-x: auto; flex-shrink: 0;
+    border-bottom: 0.5px solid rgba(255,255,255,0.06);
+  }
+  .o-htab {
+    padding: 5px 12px; border-radius: 999px; font-size: 11.5px; color: #8A93A8;
+    background: rgba(255,255,255,0.04); border: 0.5px solid rgba(255,255,255,0.08); white-space: nowrap;
+  }
+  .o-htab.on { background: #EDEFF5; color: #0B0C10; font-weight: 600; border-color: transparent; }
+
+  /* 点单规格弹窗预览浮卡 */
+  .o-pop-mini {
+    margin: 0 10px 8px; padding: 9px 11px; border-radius: 13px;
+    background: rgba(22, 24, 34, 0.96); border: 0.5px solid rgba(255,255,255,0.16);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+</style>
+</head>
+<body>
+  <header class="top-head">
+    <div>
+      <h1>1Kb 阶段一（v0.7.0）· <span>桌台配色 &amp; 点单页 3 版挑选</span></h1>
+      <p>完全落实产品经理第 #1 / #10 / #17 条要求：彻底换掉开台屎黄改橙色、彻底去掉预订斜条纹、点单去挂起/去沽清改大图展示 + 加减数量 + 左下购物车 + 结账付款</p>
+    </div>
+    <div class="top-tabs">
+      <a class="top-tab on" href="#sec-tables">A · 桌台配色 3 版</a>
+      <a class="top-tab" href="#sec-order">B · 点单页 3 版</a>
+    </div>
+  </header>
+
+  <!-- ==================== SECTION A: TABLES 3 DIRS ==================== -->
+  <section class="sec-wrap" id="sec-tables">
+    <div class="sec-title">
+      <h2><em>A.</em> 桌台背景 + 开台橙色 + 去斜纹预订紫 · 3 版对比（#1）</h2>
+      <span>直接对比 A2 / B1「开台橙」与 A4「预订紫（无斜纹）」及整屏协调度</span>
+    </div>
+
+    <div class="board">
+      <!-- 桌台方向 ① -->
+      <div class="col-wrap">
+        <div class="col-meta">
+          <div class="col-meta-top"><span class="col-tag">推荐 · 桌台 ①</span><span class="num" style="font-size:10.5px;color:#6E768A;">393×852</span></div>
+          <div class="col-title">张张同款焦糖暗铜橙 + 星云靛紫（暖暗底）</div>
+          <div class="col-desc">1:1 还原产品经理参考图里的温润焦糖暗铜橙（A2/B1），预订（A4）彻底去斜纹改纯暗玻星云紫，背景带极淡暖橙/紫暗房微雾，6 态色相一眼分清且整体最融洽。</div>
+        </div>
+        <div class="phone bg-t1">
+          <div class="ios-bar num"><span>23:18</span><div class="island"></div><span style="font-size:11px;">5G ▮</span></div>
+          <div class="t-areas">
+            <div class="t-area-list"><span class="on">全部</span><span>大厅</span><span>吧台</span><span>露台</span><span>包厢</span></div>
+            <div class="wx-cap"><span>•••</span><span>◎</span></div>
+          </div>
+          <div class="t-status num">
+            <span class="t-st-all">全部 9</span>
+            <span class="t-st-i"><i class="dot" style="background:#555B6E;"></i>空台2</span>
+            <span class="t-st-i"><i class="dot" style="background:#B688FF;"></i>预订1</span>
+            <span class="t-st-i"><i class="dot" style="background:#F5A855;"></i>开台2</span>
+            <span class="t-st-i"><i class="dot" style="background:#FF4D6D;"></i>消费1</span>
+            <span class="t-st-i"><i class="dot" style="background:#5C9BFF;"></i>后结2</span>
+            <span class="t-st-i"><i class="dot" style="background:#F06ECA;"></i>团购1</span>
+          </div>
+          <div class="t-grid">
+            <!-- A1 后结 -->
+            <div class="tcard d1-post">
+              <div><div class="tc-eyebrow num"><span>21:35</span><span>1h43m</span></div><div class="tc-head"><span class="tc-id num">A1</span><span class="tc-stamp">存</span></div><div class="tc-mem">林先生</div></div>
+              <div class="tc-body"><div class="tc-amt num"><small>¥</small><b>1,280</b></div><div class="tc-led num"><div class="tc-lrow"><span>充</span><span>5,000</span></div><div class="tc-lrow"><span>后结</span><span style="color:#A6C8FF;">1,280</span></div></div></div>
+              <div class="tc-foot"><span class="tc-who"><i class="dot" style="background:#5C9BFF;"></i>阿杰</span><span class="tc-min num">低1,000✓</span></div>
+              <div class="tc-bar"><i style="width:100%;background:#7AAEFF;"></i></div>
+            </div>
+            <!-- A2 开台橙（张张参考图同款） -->
+            <div class="tcard d1-open">
+              <div><div class="tc-eyebrow num"><span>23:02</span><span>16分</span></div><div class="tc-head"><span class="tc-id num">A2</span><span class="tc-stamp" style="border-color:rgba(245,168,85,0.65);color:#FFD9A8;">取</span></div><div class="tc-mem">陈小姐</div></div>
+              <div class="tc-body"><div class="tc-amt num"><small>¥</small><b>0</b></div></div>
+              <div class="tc-foot"><span class="tc-who"><i class="dot" style="background:#F5A855;"></i>自来客</span><span class="tc-min none">无低消</span></div>
+              <div class="tc-bar"><i style="width:100%;background:#F5A855;opacity:0.75;"></i></div>
+            </div>
+            <!-- A3 团购粉 -->
+            <div class="tcard d1-grp">
+              <div><div class="tc-eyebrow num"><span>22:05</span><span>1h13m</span></div><div class="tc-head"><span class="tc-id num">A3</span></div></div>
+              <div class="tc-body"><div class="tc-amt num"><small>¥</small><b>128</b></div><div class="tc-led num"><div class="tc-lrow"><span>赠</span><span>68</span></div></div></div>
+              <div class="tc-foot"><span class="tc-who"><i class="dot" style="background:#F06ECA;"></i>林夕</span><span class="tc-min none">无低消</span></div>
+            </div>
+            <!-- A4 预订（彻底去斜纹！） -->
+            <div class="tcard d1-res">
+              <div><div class="tc-eyebrow num"><span>今晚预订</span><span class="tc-res-badge">23:30</span></div><div class="tc-head"><span class="tc-id num">A4</span></div><div class="tc-mem" style="color:#E9DCFF;font-weight:500;">周总</div></div>
+              <div class="tc-body"><div style="font-size:10px;color:#CBB6F5;">营销 · 阿杰</div><div style="font-size:9.5px;color:#9F8AC9;margin-top:2px;">备注：靠窗卡座</div></div>
+              <div class="tc-foot"><span class="tc-who"><i class="dot" style="background:#B688FF;"></i>预订</span><span class="tc-min num">低1,000</span></div>
+            </div>
+            <!-- B1 开台橙 -->
+            <div class="tcard d1-open">
+              <div><div class="tc-eyebrow num"><span>23:12</span><span>6分</span></div><div class="tc-head"><span class="tc-id num">B1</span></div><div class="tc-mem">尾号 0863</div></div>
+              <div class="tc-body"><div class="tc-amt num"><small>¥</small><b>0</b></div></div>
+              <div class="tc-foot"><span class="tc-who"><i class="dot" style="background:#F5A855;"></i>阿杰</span><span class="tc-min num">低1,000</span></div>
+            </div>
+            <!-- B2 后结 -->
+            <div class="tcard d1-post">
+              <div><div class="tc-eyebrow num"><span>21:50</span><span>1h28m</span></div><div class="tc-head"><span class="tc-id num">B2</span><span class="tc-stamp">团</span></div><div class="tc-mem">尾号 8842</div></div>
+              <div class="tc-body"><div class="tc-amt num"><small>¥</small><b>488</b></div><div class="tc-led num"><div class="tc-lrow"><span>后结</span><span style="color:#A6C8FF;">360</span></div></div></div>
+              <div class="tc-foot"><span class="tc-who"><i class="dot" style="background:#5C9BFF;"></i>小陈</span><span class="tc-min num">低800</span></div>
+              <div class="tc-bar"><i style="width:61%;background:#7AAEFF;"></i></div>
+            </div>
+            <!-- T1 消费红 -->
+            <div class="tcard d1-paid">
+              <div><div class="tc-eyebrow num"><span>22:18</span><span>1h</span></div><div class="tc-head"><span class="tc-id num">T1</span><span class="tc-stamp">团</span></div><div class="tc-mem">王总</div></div>
+              <div class="tc-body"><div class="tc-amt num"><small>¥</small><b>396</b></div><div class="tc-led num"><div class="tc-lrow"><span>充</span><span>2,000</span></div></div></div>
+              <div class="tc-foot"><span class="tc-who"><i class="dot" style="background:#FF4D6D;"></i>小陈</span><span class="tc-min none">无低消</span></div>
+            </div>
+            <!-- V1 空台 -->
+            <div class="tcard d1-empty">
+              <div><div class="tc-head"><span class="tc-id dim num">V1</span><span style="font-size:9.5px;color:#6E768A;">8座</span></div></div>
+              <div class="tc-foot"><span style="color:#7C8499;">空台</span><span class="tc-min none num">低2,000</span></div>
+            </div>
+            <!-- T2 空台 -->
+            <div class="tcard d1-empty">
+              <div><div class="tc-head"><span class="tc-id dim num">T2</span><span style="font-size:9.5px;color:#6E768A;">4座</span></div></div>
+              <div class="tc-foot"><span style="color:#7C8499;">空台</span><span class="tc-min none">无低消</span></div>
+            </div>
+          </div>
+          <div class="bnav"><div>看板</div><div class="on"><i class="dot" style="background:#D92644;"></i>桌台</div><div>订单</div><div>更多</div></div>
+        </div>
+      </div>
+
+      <!-- 桌台方向 ② -->
+      <div class="col-wrap">
+        <div class="col-meta">
+          <div class="col-meta-top"><span class="col-tag alt">桌台 ②</span><span class="num" style="font-size:10.5px;color:#6E768A;">393×852</span></div>
+          <div class="col-title">明快日落活力橙 + 蓝紫紫罗兰</div>
+          <div class="col-desc">把开台进一步调成更纯正鲜活的日落橙（完全脱离棕黄色系），预订用更偏靛蓝紫罗兰（与烟玫粉团购拉开最大色距），暗场酒吧里远看一米也能一秒分辨。</div>
+        </div>
+        <div class="phone bg-t2">
+          <div class="ios-bar num"><span>23:18</span><div class="island"></div><span style="font-size:11px;">5G ▮</span></div>
+          <div class="t-areas">
+            <div class="t-area-list"><span class="on">全部</span><span>大厅</span><span>吧台</span><span>露台</span><span>包厢</span></div>
+            <div class="wx-cap"><span>•••</span><span>◎</span></div>
+          </div>
+          <div class="t-status num">
+            <span class="t-st-all">全部 9</span>
+            <span class="t-st-i"><i class="dot" style="background:#555B6E;"></i>空台2</span>
+            <span class="t-st-i"><i class="dot" style="background:#9488FF;"></i>预订1</span>
+            <span class="t-st-i"><i class="dot" style="background:#FF8338;"></i>开台2</span>
+            <span class="t-st-i"><i class="dot" style="background:#FF4D6D;"></i>消费1</span>
+            <span class="t-st-i"><i class="dot" style="background:#5C9BFF;"></i>后结2</span>
+            <span class="t-st-i"><i class="dot" style="background:#F06ECA;"></i>团购1</span>
+          </div>
+          <div class="t-grid">
+            <div class="tcard d1-post">
+              <div><div class="tc-eyebrow num"><span>21:35</span><span>1h43m</span></div><div class="tc-head"><span class="tc-id num">A1</span><span class="tc-stamp">存</span></div><div class="tc-mem">林先生</div></div>
+              <div class="tc-body"><div class="tc-amt num"><small>¥</small><b>1,280</b></div><div class="tc-led num"><div class="tc-lrow"><span>充</span><span>5,000</span></div><div class="tc-lrow"><span>后结</span><span style="color:#A6C8FF;">1,280</span></div></div></div>
+              <div class="tc-foot"><span class="tc-who"><i class="dot" style="background:#5C9BFF;"></i>阿杰</span><span class="tc-min num">低1,000✓</span></div>
+            </div>
+            <div class="tcard d2-open">
+              <div><div class="tc-eyebrow num"><span>23:02</span><span>16分</span></div><div class="tc-head"><span class="tc-id num">A2</span><span class="tc-stamp" style="border-color:rgba(255,142,72,0.65);color:#FFD4B8;">取</span></div><div class="tc-mem">陈小姐</div></div>
+              <div class="tc-body"><div class="tc-amt num"><small>¥</small><b>0</b></div></div>
+              <div class="tc-foot"><span class="tc-who"><i class="dot" style="background:#FF8338;"></i>自来客</span><span class="tc-min none">无低消</span></div>
+            </div>
+            <div class="tcard d1-grp">
+              <div><div class="tc-eyebrow num"><span>22:05</span><span>1h13m</span></div><div class="tc-head"><span class="tc-id num">A3</span></div></div>
+              <div class="tc-body"><div class="tc-amt num"><small>¥</small><b>128</b></div><div class="tc-led num"><div class="tc-lrow"><span>赠</span><span>68</span></div></div></div>
+              <div class="tc-foot"><span class="tc-who"><i class="dot" style="background:#F06ECA;"></i>林夕</span><span class="tc-min none">无低消</span></div>
+            </div>
+            <div class="tcard d2-res">
+              <div><div class="tc-eyebrow num"><span>今晚预订</span><span class="tc-res-badge" style="background:rgba(148,136,255,0.24);border-color:rgba(168,158,255,0.55);">23:30</span></div><div class="tc-head"><span class="tc-id num">A4</span></div><div class="tc-mem" style="color:#E3E0FF;font-weight:500;">周总</div></div>
+              <div class="tc-body"><div style="font-size:10px;color:#C2BEFF;">营销 · 阿杰</div><div style="font-size:9.5px;color:#938ECF;margin-top:2px;">备注：靠窗卡座</div></div>
+              <div class="tc-foot"><span class="tc-who"><i class="dot" style="background:#9488FF;"></i>预订</span><span class="tc-min num">低1,000</span></div>
+            </div>
+            <div class="tcard d2-open">
+              <div><div class="tc-eyebrow num"><span>23:12</span><span>6分</span></div><div class="tc-head"><span class="tc-id num">B1</span></div><div class="tc-mem">尾号 0863</div></div>
+              <div class="tc-body"><div class="tc-amt num"><small>¥</small><b>0</b></div></div>
+              <div class="tc-foot"><span class="tc-who"><i class="dot" style="background:#FF8338;"></i>阿杰</span><span class="tc-min num">低1,000</span></div>
+            </div>
+            <div class="tcard d1-post">
+              <div><div class="tc-eyebrow num"><span>21:50</span><span>1h28m</span></div><div class="tc-head"><span class="tc-id num">B2</span><span class="tc-stamp">团</span></div><div class="tc-mem">尾号 8842</div></div>
+              <div class="tc-body"><div class="tc-amt num"><small>¥</small><b>488</b></div><div class="tc-led num"><div class="tc-lrow"><span>后结</span><span style="color:#A6C8FF;">360</span></div></div></div>
+              <div class="tc-foot"><span class="tc-who"><i class="dot" style="background:#5C9BFF;"></i>小陈</span><span class="tc-min num">低800</span></div>
+            </div>
+            <div class="tcard d1-paid">
+              <div><div class="tc-eyebrow num"><span>22:18</span><span>1h</span></div><div class="tc-head"><span class="tc-id num">T1</span><span class="tc-stamp">团</span></div><div class="tc-mem">王总</div></div>
+              <div class="tc-body"><div class="tc-amt num"><small>¥</small><b>396</b></div><div class="tc-led num"><div class="tc-lrow"><span>充</span><span>2,000</span></div></div></div>
+              <div class="tc-foot"><span class="tc-who"><i class="dot" style="background:#FF4D6D;"></i>小陈</span><span class="tc-min none">无低消</span></div>
+            </div>
+            <div class="tcard d1-empty">
+              <div><div class="tc-head"><span class="tc-id dim num">V1</span><span style="font-size:9.5px;color:#6E768A;">8座</span></div></div>
+              <div class="tc-foot"><span style="color:#7C8499;">空台</span><span class="tc-min none num">低2,000</span></div>
+            </div>
+            <div class="tcard d1-empty">
+              <div><div class="tc-head"><span class="tc-id dim num">T2</span><span style="font-size:9.5px;color:#6E768A;">4座</span></div></div>
+              <div class="tc-foot"><span style="color:#7C8499;">空台</span><span class="tc-min none">无低消</span></div>
+            </div>
+          </div>
+          <div class="bnav"><div>看板</div><div class="on"><i class="dot" style="background:#D92644;"></i>桌台</div><div>订单</div><div>更多</div></div>
+        </div>
+      </div>
+
+      <!-- 桌台方向 ③ -->
+      <div class="col-wrap">
+        <div class="col-meta">
+          <div class="col-meta-top"><span class="col-tag alt">桌台 ③</span><span class="num" style="font-size:10.5px;color:#6E768A;">393×852</span></div>
+          <div class="col-title">极简纯黑曜石底 + 鲜明环边灯带</div>
+          <div class="col-desc">整屏底色压成纯净哑光黑曜石（0 杂色雾气），每张卡仅顶部透出柔和氛围光 + 高清晰 1px 彩色发光环边，视觉最冷静克制、数字对比度最高。</div>
+        </div>
+        <div class="phone bg-t3">
+          <div class="ios-bar num"><span>23:18</span><div class="island"></div><span style="font-size:11px;">5G ▮</span></div>
+          <div class="t-areas">
+            <div class="t-area-list"><span class="on">全部</span><span>大厅</span><span>吧台</span><span>露台</span><span>包厢</span></div>
+            <div class="wx-cap"><span>•••</span><span>◎</span></div>
+          </div>
+          <div class="t-status num">
+            <span class="t-st-all">全部 9</span>
+            <span class="t-st-i"><i class="dot" style="background:#555B6E;"></i>空台2</span>
+            <span class="t-st-i"><i class="dot" style="background:#B282FF;"></i>预订1</span>
+            <span class="t-st-i"><i class="dot" style="background:#FF8C42;"></i>开台2</span>
+            <span class="t-st-i"><i class="dot" style="background:#FF4D6D;"></i>消费1</span>
+            <span class="t-st-i"><i class="dot" style="background:#5C9BFF;"></i>后结2</span>
+            <span class="t-st-i"><i class="dot" style="background:#F06ECA;"></i>团购1</span>
+          </div>
+          <div class="t-grid">
+            <div class="tcard d3-post">
+              <div><div class="tc-eyebrow num"><span>21:35</span><span>1h43m</span></div><div class="tc-head"><span class="tc-id num">A1</span><span class="tc-stamp">存</span></div><div class="tc-mem">林先生</div></div>
+              <div class="tc-body"><div class="tc-amt num"><small>¥</small><b>1,280</b></div><div class="tc-led num"><div class="tc-lrow"><span>充</span><span>5,000</span></div><div class="tc-lrow"><span>后结</span><span style="color:#A6C8FF;">1,280</span></div></div></div>
+              <div class="tc-foot"><span class="tc-who"><i class="dot" style="background:#5C9BFF;"></i>阿杰</span><span class="tc-min num">低1,000✓</span></div>
+            </div>
+            <div class="tcard d3-open">
+              <div><div class="tc-eyebrow num"><span>23:02</span><span>16分</span></div><div class="tc-head"><span class="tc-id num">A2</span><span class="tc-stamp" style="border-color:rgba(255,140,66,0.65);color:#FFD6B8;">取</span></div><div class="tc-mem">陈小姐</div></div>
+              <div class="tc-body"><div class="tc-amt num"><small>¥</small><b>0</b></div></div>
+              <div class="tc-foot"><span class="tc-who"><i class="dot" style="background:#FF8C42;"></i>自来客</span><span class="tc-min none">无低消</span></div>
+            </div>
+            <div class="tcard d3-grp">
+              <div><div class="tc-eyebrow num"><span>22:05</span><span>1h13m</span></div><div class="tc-head"><span class="tc-id num">A3</span></div></div>
+              <div class="tc-body"><div class="tc-amt num"><small>¥</small><b>128</b></div><div class="tc-led num"><div class="tc-lrow"><span>赠</span><span>68</span></div></div></div>
+              <div class="tc-foot"><span class="tc-who"><i class="dot" style="background:#F06ECA;"></i>林夕</span><span class="tc-min none">无低消</span></div>
+            </div>
+            <div class="tcard d3-res">
+              <div><div class="tc-eyebrow num"><span>今晚预订</span><span class="tc-res-badge">23:30</span></div><div class="tc-head"><span class="tc-id num">A4</span></div><div class="tc-mem" style="color:#EDE0FF;font-weight:500;">周总</div></div>
+              <div class="tc-body"><div style="font-size:10px;color:#CBB6F5;">营销 · 阿杰</div><div style="font-size:9.5px;color:#8E7CB8;margin-top:2px;">备注：靠窗卡座</div></div>
+              <div class="tc-foot"><span class="tc-who"><i class="dot" style="background:#B282FF;"></i>预订</span><span class="tc-min num">低1,000</span></div>
+            </div>
+            <div class="tcard d3-open">
+              <div><div class="tc-eyebrow num"><span>23:12</span><span>6分</span></div><div class="tc-head"><span class="tc-id num">B1</span></div><div class="tc-mem">尾号 0863</div></div>
+              <div class="tc-body"><div class="tc-amt num"><small>¥</small><b>0</b></div></div>
+              <div class="tc-foot"><span class="tc-who"><i class="dot" style="background:#FF8C42;"></i>阿杰</span><span class="tc-min num">低1,000</span></div>
+            </div>
+            <div class="tcard d3-post">
+              <div><div class="tc-eyebrow num"><span>21:50</span><span>1h28m</span></div><div class="tc-head"><span class="tc-id num">B2</span><span class="tc-stamp">团</span></div><div class="tc-mem">尾号 8842</div></div>
+              <div class="tc-body"><div class="tc-amt num"><small>¥</small><b>488</b></div><div class="tc-led num"><div class="tc-lrow"><span>后结</span><span style="color:#A6C8FF;">360</span></div></div></div>
+              <div class="tc-foot"><span class="tc-who"><i class="dot" style="background:#5C9BFF;"></i>小陈</span><span class="tc-min num">低800</span></div>
+            </div>
+            <div class="tcard d3-paid">
+              <div><div class="tc-eyebrow num"><span>22:18</span><span>1h</span></div><div class="tc-head"><span class="tc-id num">T1</span><span class="tc-stamp">团</span></div><div class="tc-mem">王总</div></div>
+              <div class="tc-body"><div class="tc-amt num"><small>¥</small><b>396</b></div><div class="tc-led num"><div class="tc-lrow"><span>充</span><span>2,000</span></div></div></div>
+              <div class="tc-foot"><span class="tc-who"><i class="dot" style="background:#FF4D6D;"></i>小陈</span><span class="tc-min none">无低消</span></div>
+            </div>
+            <div class="tcard d1-empty">
+              <div><div class="tc-head"><span class="tc-id dim num">V1</span><span style="font-size:9.5px;color:#6E768A;">8座</span></div></div>
+              <div class="tc-foot"><span style="color:#7C8499;">空台</span><span class="tc-min none num">低2,000</span></div>
+            </div>
+            <div class="tcard d1-empty">
+              <div><div class="tc-head"><span class="tc-id dim num">T2</span><span style="font-size:9.5px;color:#6E768A;">4座</span></div></div>
+              <div class="tc-foot"><span style="color:#7C8499;">空台</span><span class="tc-min none">无低消</span></div>
+            </div>
+          </div>
+          <div class="bnav"><div>看板</div><div class="on"><i class="dot" style="background:#D92644;"></i>桌台</div><div>订单</div><div>更多</div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== SECTION B: ORDERING 3 DIRS ==================== -->
+  <section class="sec-wrap" id="sec-order" style="border-top:0.5px solid rgba(255,255,255,0.08);">
+    <div class="sec-title">
+      <h2><em>B.</em> 点单界面重构 · 3 版对比（#10 + #17）</h2>
+      <span>去「下单先挂起」改大图 · 去沽清 · 加号位显数量且左显减号 · 左下角购物车 · 落单右侧加「结账付款」</span>
+    </div>
+
+    <div class="board">
+      <!-- 点单方向 ① -->
+      <div class="col-wrap">
+        <div class="col-meta">
+          <div class="col-meta-top"><span class="col-tag">推荐 · 点单 ①</span><span class="num" style="font-size:10.5px;color:#6E768A;">393×852</span></div>
+          <div class="col-title">左侧分类 + 双列黑奢酒品大图 + 底部双主钮</div>
+          <div class="col-desc">一屏看 6 款酒品大图，点选即展开「− 数量 +」，点卡片弹规格+数量窗；左下角带红标购物车胶囊，右侧并排「落单出吧台票」与绯红「结账付款」。</div>
+        </div>
+        <div class="phone bg-t2">
+          <div class="ios-bar num"><span>23:18</span><div class="island"></div><span style="font-size:11px;">5G ▮</span></div>
+          <div class="o-head">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <div class="o-back">‹</div>
+              <div><div class="o-title num">A1 点单</div><div class="o-sub">阿杰 · 林先生</div></div>
+            </div>
+            <div class="wx-cap"><span>•••</span><span>◎</span></div>
+          </div>
+          <div class="o-search"><span>🔍</span><span>搜酒名 / 首拼（如 mkl / 尼格罗尼）</span></div>
+          <div class="o-main">
+            <div class="o-cats">
+              <div class="o-cat on">特调</div>
+              <div class="o-cat">威士忌</div>
+              <div class="o-cat">精酿</div>
+              <div class="o-cat">团购</div>
+              <div class="o-cat">小食</div>
+              <div class="o-cat">软饮</div>
+            </div>
+            <div class="o-grid2">
+              <div class="o-pcard">
+                <div class="o-pimg i1"><div class="o-glass-ico"></div><span class="o-ptag">招牌</span></div>
+                <div class="o-pbody"><div class="o-pname">烟熏教父</div><div class="o-pfoot"><span class="o-pprice num">¥98</span><div class="o-stepper"><span class="o-minus">−</span><span class="o-qty num">2</span><span class="o-plus">+</span></div></div></div>
+              </div>
+              <div class="o-pcard">
+                <div class="o-pimg i2"><div class="o-glass-ico"></div><span class="o-ptag">微甜</span></div>
+                <div class="o-pbody"><div class="o-pname">桂花尼格罗尼</div><div class="o-pfoot"><span class="o-pprice num">¥88</span><div class="o-stepper"><span class="o-minus">−</span><span class="o-qty num">1</span><span class="o-plus">+</span></div></div></div>
+              </div>
+              <div class="o-pcard">
+                <div class="o-pimg i3"><div class="o-glass-ico"></div><span class="o-ptag">整瓶</span></div>
+                <div class="o-pbody"><div class="o-pname">麦卡伦 12 年双桶</div><div class="o-pfoot"><span class="o-pprice num">¥1,280</span><span class="o-plus">+</span></div></div>
+              </div>
+              <div class="o-pcard">
+                <div class="o-pimg i4"><div class="o-glass-ico"></div></div>
+                <div class="o-pbody"><div class="o-pname">莫吉托经典</div><div class="o-pfoot"><span class="o-pprice num">¥78</span><span class="o-plus">+</span></div></div>
+              </div>
+              <div class="o-pcard">
+                <div class="o-pimg i5"><div class="o-glass-ico"></div><span class="o-ptag">套餐</span></div>
+                <div class="o-pbody"><div class="o-pname">双人微醺特调套</div><div class="o-pfoot"><span class="o-pprice num">¥168</span><span class="o-plus">+</span></div></div>
+              </div>
+              <div class="o-pcard">
+                <div class="o-pimg i6"><div class="o-glass-ico"></div></div>
+                <div class="o-pbody"><div class="o-pname">黑松露脆薯</div><div class="o-pfoot"><span class="o-pprice num">¥48</span><span class="o-plus">+</span></div></div>
+              </div>
+            </div>
+          </div>
+          <div class="o-dock">
+            <div class="o-cart-btn">
+              <div class="o-cart-ico">🛒<span class="o-cart-badge num">3</span></div>
+              <div class="o-cart-sum"><b class="num">¥284</b><small>购物车</small></div>
+            </div>
+            <div class="o-act-wrap">
+              <div class="o-btn-send">落单出吧台票</div>
+              <div class="o-btn-pay">结账付款</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 点单方向 ② -->
+      <div class="col-wrap">
+        <div class="col-meta">
+          <div class="col-meta-top"><span class="col-tag alt">点单 ②</span><span class="num" style="font-size:10.5px;color:#6E768A;">393×852</span></div>
+          <div class="col-title">经典酒单单列横图 + 宽绰名称防截断</div>
+          <div class="col-desc">美团/高端清吧同款左图右文横排：长酒名（如「山崎 12 年单一麦芽威士忌」）全名完整露出来、不折行，右侧操作步进器手指点击最准、零误触。</div>
+        </div>
+        <div class="phone bg-t2">
+          <div class="ios-bar num"><span>23:18</span><div class="island"></div><span style="font-size:11px;">5G ▮</span></div>
+          <div class="o-head">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <div class="o-back">‹</div>
+              <div><div class="o-title num">A1 点单</div><div class="o-sub">阿杰 · 林先生</div></div>
+            </div>
+            <div class="wx-cap"><span>•••</span><span>◎</span></div>
+          </div>
+          <div class="o-search"><span>🔍</span><span>搜酒名 / 首拼</span></div>
+          <div class="o-main">
+            <div class="o-cats">
+              <div class="o-cat on">特调</div>
+              <div class="o-cat">威士忌</div>
+              <div class="o-cat">精酿</div>
+              <div class="o-cat">团购</div>
+              <div class="o-cat">小食</div>
+              <div class="o-cat">软饮</div>
+            </div>
+            <div class="o-list1">
+              <div class="o-hcard">
+                <div class="o-himg o-pimg i1"><div class="o-glass-ico" style="width:24px;height:36px;right:8px;top:14px;"></div></div>
+                <div class="o-hinfo">
+                  <div class="o-pname">烟熏教父 · 威士忌特调</div>
+                  <div class="o-hdesc">木质烟熏 · 老冰球 · 可选微甜</div>
+                  <div class="o-pfoot" style="margin-top:4px;"><span class="o-pprice num">¥98</span><div class="o-stepper"><span class="o-minus">−</span><span class="o-qty num">2</span><span class="o-plus">+</span></div></div>
+                </div>
+              </div>
+              <div class="o-hcard">
+                <div class="o-himg o-pimg i2"><div class="o-glass-ico" style="width:24px;height:36px;right:8px;top:14px;"></div></div>
+                <div class="o-hinfo">
+                  <div class="o-pname">桂花尼格罗尼</div>
+                  <div class="o-hdesc">金酒 · 桂花冷萃 · 苦甜平衡</div>
+                  <div class="o-pfoot" style="margin-top:4px;"><span class="o-pprice num">¥88</span><div class="o-stepper"><span class="o-minus">−</span><span class="o-qty num">1</span><span class="o-plus">+</span></div></div>
+                </div>
+              </div>
+              <div class="o-hcard">
+                <div class="o-himg o-pimg i3"><div class="o-glass-ico" style="width:24px;height:36px;right:8px;top:14px;"></div></div>
+                <div class="o-hinfo">
+                  <div class="o-pname">麦卡伦 12 年双桶 700ml</div>
+                  <div class="o-hdesc">雪莉桶 · 可存酒 · 赠 4 支软饮</div>
+                  <div class="o-pfoot" style="margin-top:4px;"><span class="o-pprice num">¥1,280</span><span class="o-plus">+</span></div>
+                </div>
+              </div>
+              <div class="o-hcard">
+                <div class="o-himg o-pimg i4"><div class="o-glass-ico" style="width:24px;height:36px;right:8px;top:14px;"></div></div>
+                <div class="o-hinfo">
+                  <div class="o-pname">白桃乌龙金汤力</div>
+                  <div class="o-hdesc">低度清爽 · 女生首选</div>
+                  <div class="o-pfoot" style="margin-top:4px;"><span class="o-pprice num">¥78</span><span class="o-plus">+</span></div>
+                </div>
+              </div>
+              <div class="o-hcard">
+                <div class="o-himg o-pimg i5"><div class="o-glass-ico" style="width:24px;height:36px;right:8px;top:14px;"></div></div>
+                <div class="o-hinfo">
+                  <div class="o-pname">双人微醺特调套餐</div>
+                  <div class="o-hdesc">任选 2 杯特调 + 黑松露薯条</div>
+                  <div class="o-pfoot" style="margin-top:4px;"><span class="o-pprice num">¥168</span><span class="o-plus">+</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="o-dock">
+            <div class="o-cart-btn">
+              <div class="o-cart-ico">🛒<span class="o-cart-badge num">3</span></div>
+              <div class="o-cart-sum"><b class="num">¥284</b><small>购物车</small></div>
+            </div>
+            <div class="o-act-wrap">
+              <div class="o-btn-send">落单出吧台票</div>
+              <div class="o-btn-pay">结账付款</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 点单方向 ③ -->
+      <div class="col-wrap">
+        <div class="col-meta">
+          <div class="col-meta-top"><span class="col-tag alt">点单 ③</span><span class="num" style="font-size:10.5px;color:#6E768A;">393×852</span></div>
+          <div class="col-title">顶部分类胶囊 + 全宽画报大图流</div>
+          <div class="col-desc">拿掉左侧竖栏释放 100% 宽度，每张酒品大图足足放大 35%，高级画报氛围最强，适合店员拿着手机直接给客人划着看图点酒。</div>
+        </div>
+        <div class="phone bg-t2">
+          <div class="ios-bar num"><span>23:18</span><div class="island"></div><span style="font-size:11px;">5G ▮</span></div>
+          <div class="o-head">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <div class="o-back">‹</div>
+              <div><div class="o-title num">A1 点单</div><div class="o-sub">阿杰 · 林先生</div></div>
+            </div>
+            <div class="wx-cap"><span>•••</span><span>◎</span></div>
+          </div>
+          <div class="o-search"><span>🔍</span><span>搜酒名 / 首拼</span></div>
+          <div class="o-htabs">
+            <span class="o-htab on">招牌特调</span>
+            <span class="o-htab">威士忌</span>
+            <span class="o-htab">精酿啤酒</span>
+            <span class="o-htab">团购套餐</span>
+            <span class="o-htab">佐酒小食</span>
+          </div>
+          <div class="o-grid2" style="padding:10px 14px;">
+            <div class="o-pcard">
+              <div class="o-pimg i1" style="height:108px;"><div class="o-glass-ico"></div><span class="o-ptag">招牌</span></div>
+              <div class="o-pbody"><div class="o-pname">烟熏教父</div><div class="o-pfoot"><span class="o-pprice num">¥98</span><div class="o-stepper"><span class="o-minus">−</span><span class="o-qty num">2</span><span class="o-plus">+</span></div></div></div>
+            </div>
+            <div class="o-pcard">
+              <div class="o-pimg i2" style="height:108px;"><div class="o-glass-ico"></div><span class="o-ptag">人气</span></div>
+              <div class="o-pbody"><div class="o-pname">桂花尼格罗尼</div><div class="o-pfoot"><span class="o-pprice num">¥88</span><div class="o-stepper"><span class="o-minus">−</span><span class="o-qty num">1</span><span class="o-plus">+</span></div></div></div>
+            </div>
+            <div class="o-pcard">
+              <div class="o-pimg i3" style="height:108px;"><div class="o-glass-ico"></div><span class="o-ptag">可存酒</span></div>
+              <div class="o-pbody"><div class="o-pname">麦卡伦 12 年双桶</div><div class="o-pfoot"><span class="o-pprice num">¥1,280</span><span class="o-plus">+</span></div></div>
+            </div>
+            <div class="o-pcard">
+              <div class="o-pimg i4" style="height:108px;"><div class="o-glass-ico"></div></div>
+              <div class="o-pbody"><div class="o-pname">白桃乌龙金汤力</div><div class="o-pfoot"><span class="o-pprice num">¥78</span><span class="o-plus">+</span></div></div>
+            </div>
+          </div>
+          <div class="o-pop-mini">
+            <div style="font-size:11px;color:#CFD6E6;">点商品弹规格窗示例：<b>少冰 / 老冰球</b></div>
+            <div class="o-stepper"><span class="o-minus">−</span><span class="o-qty num">2</span><span class="o-plus">+</span></div>
+          </div>
+          <div class="o-dock">
+            <div class="o-cart-btn">
+              <div class="o-cart-ico">🛒<span class="o-cart-badge num">3</span></div>
+              <div class="o-cart-sum"><b class="num">¥284</b><small>购物车</small></div>
+            </div>
+            <div class="o-act-wrap">
+              <div class="o-btn-send">落单出吧台票</div>
+              <div class="o-btn-pay">结账付款</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</body>
+</html>
