@@ -13,11 +13,11 @@ description: "1Kb 酒吧收银系统 Antigravity 开发、全自动工具调度�
 
 - **当前模式**：**`GEMINI_PRODUCT_UI` ⇄ `OPUS_CORE_EXEC`**（双 AI 串行接力，各走各的订阅额度）：
   - **Gemini（本终端）**：商业产品把关、前端 UI 设计与实时调优（`v62/views/*.vue`、`overlays/*.vue`、`styles/`、`界面稿/`）、起草分版本交接单 `文档/交接单/<版本号>.md`（9 项齐全）、验收 Opus 代码（改钱的轮次同步做逻辑审查）、执行体验服部署与微信体验版上传、维护总账；
-  - **Claude Opus 5.5（老板 Claude App 原生执行）**：按 `文档/交接单/<版本号>.md` 写 Java 后端/SQL 迁移/自动化测试与前端接口状态层（`api/bar/`、`v62/live/`、`v62/logic/`），跑通 1 分钟快门禁（`node --test` 全量 + 动了前端时 `fast-check.sh --fe`）后干净 `git commit` 并在交接单写回执交棒回 Gemini；Gemini 写完界面后 Opus 做「对接复核」（接力顺序和快路径见 CLAUDE.md / GEMINI.md）；
+  - **Claude Opus 5.5（老板 Claude App 原生执行）**：按 `文档/交接单/<版本号>.md` 写 Java 后端/SQL 迁移/自动化测试与前端接口状态层（`api/bar/`、`v62/live/`、`v62/logic/`），跑通 1 分钟快门禁（`node --test` 全量 + 动了前端时 `fast-check.sh --fe`）后干净 `git commit`，把结果写进交接单「执行回执」并提交，交棒回 Gemini；Gemini 写完界面后 Opus 做「对接复核」（接力顺序和快路径见 CLAUDE.md / GEMINI.md）；
   - 双方**严格串行接力（一方 `git commit` 后另一方才动；干净标准为已入库文件无未提交改动）**，严禁并发改同一批文件；若老板当面指令 Gemini 直接顺手改小 Bug，仍可直接闭环。
 - **UI「小程序发布版同源上网页 → 网页热调确认 → 直接同步发版小程序」铁律（老板 2026-12-13 拍板终定）**：
   1. **以微信小程序现行发布版源码（`代码/app/src/v62/`）为唯一主基线（Single Source of Truth）**，彻底告别双套脱节代码与手工二次抄写复刻；
-  2. **先出 3 版挑方向 → 选定细化 → 同源实时网页工作台确认（老板 2026-12-13 拍板补充）**：凡涉及新页面或较大版式重构，**先不动真代码，画 3 套截然不同的真机比例并排对比稿给老板选定方向**；选定后再细化并落进真源码（`代码/app/src/v62/`），通过 Chrome 同源手机壳工作台（`bash 代码/scripts/start-web-studio.sh` → `http://localhost:5190/studio.html`）真点真测、1 秒热更新微调；
+  2. **先出 3 版挑方向 → 选定细化 → 同源实时网页工作台确认（老板 2026-12-13 拍板补充）**：凡涉及新页面或较大版式重构，**先不动真代码，画 3 套截然不同的真机比例并排对比稿给老板选定方向**；选定后再细化并落进真源码（`代码/app/src/v62/`），（涉及新增数据层的页面，过眼阶段只用静态方案或纯静态壳定字段，等数据层落好后再落进真源码接数据）通过 Chrome 同源手机壳工作台（`bash 代码/scripts/start-web-studio.sh` → `http://localhost:5190/studio.html`）真点真测、1 秒热更新微调；
   3. **确认即同源发版小程序**：老板在网页工作台点完确认后，跑本机 0-Token 门禁（`bash .agents/skills/1kb-feature-delivery/scripts/fast-check.sh --fe --mp`），零二次复刻直接打包上传微信体验版/正式版（旧离线原型 `1kb_v63_studio.html` 退作历史视觉参考，不再拿它全量覆写小程序）。
 
 ---

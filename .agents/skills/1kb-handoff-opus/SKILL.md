@@ -4,7 +4,7 @@ description: >-
   Use when drafting a versioned handoff document (文档/交接单/<版本号>.md) for Claude App
   Opus 5.5, OR when reviewing Opus 5.5's completed execution receipt and git diff before
   staging deployment and WeChat Mini Program release. Enforces the exact 3-section,
-  9-item contract aligned with CLAUDE.md (a994f61) and GEMINI.md.
+  9-item contract aligned with CLAUDE.md and GEMINI.md.
 ---
 
 # 1Kb 双 AI 标准交接与验收作业手册（Gemini ⇄ Claude App Opus 5.5）
@@ -27,7 +27,7 @@ description: >-
      6. **界面与数据约定**：界面调用的函数名、读取的字段名、关键按钮的 `data-qa` 标识；
      7. **已知边界情况**：搭台、联台、换桌、跨营业日、重复点击（幂等 `requestId`）、断网弱网、已结清留桌；
      8. **未定事项**：有待定项单列，明确告知 Opus 碰到停下来问老板；
-     9. **做完是否发版**：默认写「否：写完跑通门禁、补回执并 `git commit`，交回 Gemini 验收后再经老板确认发版」。
+     9. **做完是否发版**：默认写「否：写完跑通门禁、补回执并 `git commit`，交回 Gemini 接界面（必要时回传做对接复核）并验收，经老板确认后再发版」。
    - 预留第二段 **「二、执行回执（Opus 5.5 填写）」**（末尾预留小节 `### 对接复核（Opus 5.5 补充）`）和第三段 **「三、验收结论（Gemini 填写）」** 模板骨架。
 4. **提交交接单并给老板 1 句直发 Claude App 的口令**：
    - `git add 文档/交接单/<版本号>.md && git commit`；
@@ -37,10 +37,10 @@ description: >-
 
 ## 场景 B：接上界面并验收（发版前必做）
 
-0. **接上界面（Opus 交回数据层之后）**：读第二段「执行回执」→ 顺手核一遍后端口径 → 写 `.vue` 接上第 ⑥ 项的函数和字段 → 跑 `fast-check.sh --fe` 0 错 → 提交。本轮如果新增或改动了写接口、碰钱、改权限或新的核心交互流程，给老板 1 句口令请 Opus 做第 4 步「对接复核」，等第二段末尾 `### 对接复核` 写完再往下；只加只读展示字段的轮次可跳过。
+0. **接上界面（Opus 交回数据层之后）**：纯后端或修数据（不改 `.vue`）的轮次跳过本步和第 4 步，直接进第 1 步验收。其余带界面的轮次：读第二段「执行回执」→ 顺手核一遍后端口径 → 写 `.vue` 接上第 ⑥ 项的函数和字段 → 跑 `fast-check.sh --fe` 0 错 → 提交。本轮如果新增或改动了写接口、碰钱、改权限或新的核心交互流程，给老板 1 句口令请 Opus 做第 4 步「对接复核」，等第二段末尾 `### 对接复核（Opus 5.5 补充）` 写完再往下；只加只读展示字段的轮次可跳过。
 
 1. **读回执与 `git diff`**：
-   - 先读 `文档/交接单/<版本号>.md` 第二段「执行回执」与 `git log -5`、`git diff <开工提交>..HEAD`；
+   - 先读 `文档/交接单/<版本号>.md` 第二段「执行回执」（必走第 4 步的轮次同时确认第二段末尾 `### 对接复核（Opus 5.5 补充）` 已通过）与 `git log -5`、`git diff <开工提交>..HEAD`；
    - 确认 Opus 已跑通 1 分钟快门禁：全量 `node --test tests/` 0 失败 + 动了前端时 `fast-check.sh --fe` 0 错（日常不再要求 12 分钟模拟器全量走查）。
 2. **三段式严格审查（改钱/权限/并发轮次必做逐行逻辑审查！）**：
    - **界面与口径核对**：对照 9 项验收标准、90/8/2 视觉铁律与字段约定逐项核验；
