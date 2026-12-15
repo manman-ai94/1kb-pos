@@ -21,19 +21,32 @@
 - 排功能先过两道问：有没有传播度；是不是老板换掉现有收银软件的理由。八成稳、两成疯，那两成做成能单独关掉的模块。
 - 能用可信的开源就不重复造；用之前查许可证和有没有人维护。依赖只走 Maven 中央仓库和 npm 官方源，装新东西先报给用户。
 
-## 现在怎么干活（0.6.0 起）
+## 双 AI 协作分工（2026-12-16 老板终定：Opus 5.5 主程执行 ⇄ Gemini 商业/UI/验收发版）
 
-- **Git**：`v0.5.5` 是第一次提交（打了同名的标签）。每做完一段提交一次；提交信息末尾带 `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>`。往外推（push）、建远程仓库要用户说了才做。
-- **门禁**：每做完一段在 `代码/` 里跑 `bash scripts/qa-gate.sh "<这一段改了什么>" [拼图路径…]`：样式门禁、类型检查、小程序包（主包不到 1 MB、没有 `??` `?.`）、全量自动测试、模拟器走查，全过了才自动找 Gemini；结果存在 `文档/整改/过程记录/qa/`。
-- **找 Gemini 验收**：本机的 `agy`（谷歌官方 Antigravity CLI，用户自己的谷歌账号）。一律 `cd /Users/man/酒吧收银系统 && agy -p "提示词" --mode plan --print-timeout 9m`（只读，Gemini 只看不改；一次只调一个）。提示词写清改了什么、源码路径、拼图的本机路径，附 `git diff v0.5.5..HEAD --stat`，要它逐项标通过 / 不通过。它说的先对着代码核实真假再改。用户定了不限制它看什么、给了最高权限（`~/.gemini/antigravity-cli/settings.json`），不要再加禁读规则；提示词里照旧不写密码。
-- **6.3 的界面**：唯一的母本是 `界面稿/6.3-全端升级方案/1kb_v63_studio.html`（加同目录的 `preview_*.png` 和 `1kb_v63_handoff_for_claude.md`）。用户的要求是百分之百照母本复刻：样式只能由 `界面稿/6.3-全端升级方案/make_v63_css.py` 从母本生成 `代码/app/src/styles/k63.css`，不手画、不手改；脉搏图照母本的 `drawPulse63Frame()` 原样搬。`make_v63_css.py --check` 是样式门禁。
-- **模拟器脚本**：新写的用共用库 `代码/scripts/mpv62.mjs`（`openV62()`）；关键按钮带 `data-qa`，脚本按它找。截图对比用临时镜像店（`界面稿/6.2-终极重画/小程序里/脚本/镜像店-建店.mjs`），用完删；本机留着的店只有平台、二楼酒馆、夜航船。
-- **发体验版**：`bash deploy/tiyan/deploy-tiyan.sh`（更新体验环境后端：看有没有人在用、备份、传包、建表脚本、重启、三个自查）加 `bash scripts/upload-mp-tiyan.sh <版本号> "<备注>"`（打体验包、核对、验连通、上传）。后端和小程序有一边变了规矩就两边一起更新。
+- **你的角色（Claude Opus 5.5，运行在老板 Claude App）= 首席架构师 + 核心代码执行主程**：
+  - 负责按 `文档/交接单-当前轮次.md` 落地**后端全套**（`代码/backend/`、`代码/backend/sql/bar/`）、**自动化回归测试**（`代码/tests/`，当前 725 条基线）以及**前端接口与数据逻辑层**（`代码/app/src/api/bar/`、`代码/app/src/v62/live/`、`代码/app/src/v62/logic/`）；
+  - 涉及 `v62/views/*.vue`、`overlays/*.vue` 的纯数据字段绑定可以精准接入，但**不要擅自重画视觉布局与配色**（视觉由 Gemini 负责）；写完后跑通 `node --test tests/` + `bash .agents/skills/1kb-feature-delivery/scripts/fast-check.sh --fe`，干净 `git commit` 并在回复里给老板简明验收要点。
+- **Gemini 的角色（运行在 Antigravity / 终端）= 商业产品总监 + 前端 UI 设计师 + 验收与发版官**：
+  - 负责商业把关、对接产品经理拆需求、通过同源 H5 手机壳工作台（`http://localhost:5190/studio.html`）给老板实时调 `v62/` 界面与视觉、起草 `文档/交接单-当前轮次.md`，以及在你 `git commit` 后做视觉/口径验收、推体验服与上传微信体验版、更新 `文档/协作总线.md` 和 `文档/整改/进度记录.md`。
+- **防冲突 3 条铁律**：
+  1. **严格串行接力**：开写前先看 `git status` 和 `git log -3`，确认 Gemini 上一步已提交且工作区干净，严禁双方并发改同一批文件；
+  2. **单一交接单**：本轮需求、接口字段与资金红线以 `文档/交接单-当前轮次.md` 为准；如发现交接单里有资金/并发漏洞或更优方案，先向老板指出并确认后再改；
+  3. **发版留给统一收口**：除非老板当面明确让你直接发版，否则你写完测试并 `git commit` 即可，由 Gemini 统一走完界面验收 + 备份 + 体验服 + 小程序上传闭环。
+
+## 现在怎么干活（0.9.x 现行标准）
+
+- **Git**：每做完一段提交一次；提交信息清晰写明版本号与改动点。往外推（`git push`）、建远程仓库要老板说了才做。
+- **本机 0-Token 硬门禁**：
+  - 后端改完先跑定向测试 `cd 代码 && node --test tests/<对应文件>.test.mjs`，提交前跑全量 `cd 代码 && node --test tests/`（0 失败才准提交）；
+  - 前端/样式门禁跑 `bash .agents/skills/1kb-feature-delivery/scripts/fast-check.sh --fe`（`make_v63_css.py --check` + `vue-tsc --noEmit` 必须 0 错）。
+- **UI 唯一真相源（重要：已替换旧 6.3 离线稿规矩）**：**微信小程序现行源码 `代码/app/src/v62/` 为唯一主基线**，通过同源 H5 工作台（`bash 代码/scripts/start-web-studio.sh` → `http://localhost:5190/studio.html`）实时预览与调优；旧离线文件 `1kb_v63_studio.html` 退作历史参考，不再反向全量覆写小程序。
+- **模拟器脚本**：新写的用共用库 `代码/scripts/mpv62.mjs`（`openV62()`）；关键按钮带 `data-qa`，脚本按它找。
+- **发体验版（需老板确认）**：`bash 代码/deploy/tiyan/deploy-tiyan.sh`（自动查在线使用、备份数据库、传包、跑新增 SQL 迁移、重启、3 项线上自查）+ `npm run build:mp-weixin` + `bash 代码/scripts/upload-mp-tiyan.sh <版本号> "<备注>"`（同源比对、模拟器连体验服校验、上传微信）。
 
 ## 写代码最要紧的几条（细则在 文档/工程规矩.md）
 
-- 钱一律按"分"存整数，只认后端算的数；前端不自己拿明细加总去盖应收、实收。
-- 每张新表带 `tenant_id`；每加一类数据补"两家店互相看不到、改不了"的测试。新的建表脚本放 `代码/backend/sql/bar/`（现在到 084），跑之前先 `backup-db.sh` 再 `restore-check.sh`。
+- 钱一律按"分"存整数，只认后端算的数；前端不自己拿明细加总去盖应收、实收（直退/退款上限一律由后端按 `payService.quote` 含折扣/抹零/包厢低消差额算）。
+- 每张新表带 `tenant_id`；每加一类数据补"两家店互相看不到、改不了"的测试。新的建表脚本放 `代码/backend/sql/bar/`（当前已到 **097**，须保持 MySQL 8 幂等），跑之前先 `backup-db.sh` 再 `restore-check.sh`。
 - 要锁单的操作，锁单是这次操作在数据库里做的第一件事；防重复的操作编号在锁之后查。带 `@BarRetryOnDeadlock` 的控制器里，一个接口只调一次服务、一个事务做完、事务里只写数据库。
 - 权限只走 `BarPermService`；管理接口 `@PreAuthorize(BarRoles.ADMIN)`，只有店主的用 `BarRoles.OWNER`。岗位上现在十一样开关（多了 `can_cash`：收现金、签单、交班盲盘）。
 - 增值模块接口第一行 `BarModuleService.require(...)`。6.3 的新功能开独立的 Service（会员、存酒唤醒、呼吧台收现、AI 简报），不往 `BarPayService`、`BarOrderService` 里塞。
