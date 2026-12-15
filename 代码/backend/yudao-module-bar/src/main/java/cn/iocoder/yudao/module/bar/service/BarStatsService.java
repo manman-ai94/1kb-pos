@@ -771,68 +771,22 @@ public class BarStatsService {
         out.setMethods(byMethod);
         // 本月：只画每一周收了多少（W1、W2……）。以前末尾还接一个"本月"的合计点，比哪一周都高一大截，线的末端直冲上去（Gemini 拍板去掉）；合计在上面的大数字里
         List<LocalDateTime> marks = null;
-        if (!byMonth && !byWeek && !ref.equals(today)) {
-            // 过去的某一天：按钟头累计，画到那天最后一笔为止
-            LocalDateTime start = trendStart(ref, money);
-            if (start != null) {
-                LocalDateTime last = start;
-                for (BarPaymentDO pay : money.payments) {
-                    last = later(last, pay.getPaidAt());
+        if (!byMonth && !byWeek) {
+            if (ref.equals(today)) {
+                // 战报用的两个数：这家店一共营业过多少个晚上、今晚最晚一张单几点结的
+                out.setNights(Math.toIntExact(shiftMapper.selectObjs(new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<BarShiftDO>()
+                        .select("DISTINCT biz_date").isNotNull("biz_date")).size()));
+                out.setLastSettleAt(settles.stream().filter(BarSettleService::isSettle).map(BarOrderSettleDO::getOperatedAt)
+                        .filter(Objects::nonNull).max(Comparator.naturalOrder()).orElse(null));
+                // 这一班开了超过一天还没交：照样告诉前端跨了几天（横轴不再按天标，0.9.4 起一律是营业日 7 刻度）
+                LocalDateTime start = trendStart(today, money);
+                if (start != null && Duration.between(start, now).toHours() >= 24) {
+                    LocalDate d0 = BarBizDayService.naturalDate(start);
+                    LocalDate d1 = BarBizDayService.naturalDate(now);
+                    out.setStaleDays((int) Math.max(1, ChronoUnit.DAYS.between(d0, d1)));
                 }
-                for (BarRefundDO r : money.refunds) {
-                    last = later(last, r.getRefundedAt());
-                }
-                for (BarOrderSettleDO st : settles) {
-                    last = later(last, st.getOperatedAt());
-                }
-                marks = hourlyPoints(start, last.truncatedTo(ChronoUnit.HOURS), money, settles, points, false, now);
-            } else {
-                // 那一天没营业（没开班、没进钱）：也给 5 个整点（晚上 8 点到 12 点，都是 0），横轴不空着
-                LocalDateTime eight = ref.atTime(20, 0);
-                marks = hourlyPoints(eight, eight.plusHours(MIN_HOURS - 1), money, settles, points, false, now);
             }
-        } else if (!byMonth && !byWeek) {
-            // 战报用的两个数：这家店一共营业过多少个晚上、今晚最晚一张单几点结的
-            out.setNights(Math.toIntExact(shiftMapper.selectObjs(new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<BarShiftDO>()
-                    .select("DISTINCT biz_date").isNotNull("biz_date")).size()));
-            out.setLastSettleAt(settles.stream().filter(BarSettleService::isSettle).map(BarOrderSettleDO::getOperatedAt)
-                    .filter(Objects::nonNull).max(Comparator.naturalOrder()).orElse(null));
-            // 今晚：每个钟头累计到多少
-            LocalDateTime start = trendStart(today, money);
-            // 这一班开了超过一天还没交：横轴按天标（12/7、12/8……），不然钟点会绕好几圈；另外告诉前端跨了几天
-            if (start != null && Duration.between(start, now).toHours() >= 24) {
-                LocalDate d0 = BarBizDayService.naturalDate(start);
-                LocalDate d1 = BarBizDayService.naturalDate(now);
-                int days = (int) Math.max(1, ChronoUnit.DAYS.between(d0, d1)) + 1;
-                out.setStaleDays(days - 1);
-                int[] rev = new int[days];
-                int[] cnt = new int[days];
-                java.util.function.ToIntFunction<LocalDateTime> dayOf = at ->
-                        at == null ? 0 : (int) Math.max(0, Math.min(days - 1, ChronoUnit.DAYS.between(d0, BarBizDayService.naturalDate(at))));
-                for (BarPaymentDO pay : money.payments) {
-                    rev[dayOf.applyAsInt(pay.getPaidAt())] += pay.getAmount();
-                }
-                for (BarRefundDO r : money.refunds) {
-                    rev[dayOf.applyAsInt(r.getRefundedAt())] -= r.getAmount();
-                }
-                for (BarOrderSettleDO st : settles) {
-                    cnt[dayOf.applyAsInt(st.getOperatedAt())] += BarSettleService.sign(st);
-                }
-                for (int i = 1; i < days; i++) {
-                    rev[i] += rev[i - 1];
-                    cnt[i] += cnt[i - 1];
-                }
-                int n = Math.min(days, PULSE_POINTS);
-                for (int k = 0; k < n; k++) {
-                    int i = n == 1 ? days - 1 : (int) Math.round((double) k * (days - 1) / (n - 1));
-                    LocalDate d = d0.plusDays(i);
-                    points.add(new PulsePoint(i == days - 1 ? "现在" : d.getMonthValue() + "/" + d.getDayOfMonth(), rev[i], cnt[i]));
-                }
-            } else {
-                // 今天还没开班、没进钱：也画近 5 个整点（都是 0），横轴不空着
-                LocalDateTime nowHour = now.truncatedTo(ChronoUnit.HOURS);
-                marks = hourlyPoints(start != null ? start : nowHour, nowHour, money, settles, points, true, now);
-            }
+            marks = bizDayPoints(ref, ref.equals(today), now, money, settles, points);
         }
         out.setPoints(points);
         out.setFrom(whole.from());
@@ -900,6 +854,44 @@ public class BarStatsService {
         }
         out.setRecent(recent);
         return out;
+    }
+
+    /** 0.9.4 #5 营业日一天固定 7 个刻度：06:00、10:00 …… 次日 06:00（每 4 个钟头一档，6 点只写在 BarBizDayService.CUT_HOUR 一处） */
+    static final int BIZ_DAY_TICKS = 7;
+
+    /**
+     * 0.9.4 #5 一天的走势：营业日 06:00 到次日 06:00 固定 7 个点，每个点是到那一刻为止的累计实收（收到的 − 退掉的）。
+     * - 过去的某一天：7 个点都不是 future，最后一个点（次日 06:00）算进这一天的全部，等于大数字；
+     * - 今天：已经过了的刻度 future=false；最后一个已过的刻度（kLast）算到现在为止的全部，所以它等于大数字，刚收的钱立刻体现；
+     *   还没到的刻度 future=true（rev、orders 填大数字，前端不画线）。跨 6 点没交班的老班次、比今天 06:00 还早进的钱，算进第一个点起步。
+     * 回给基线用的 7 个时刻：kLast 用"现在"（昨日此时、上周此时），没到的刻度和过去某天的最后一个点用"那一天的全部"。
+     */
+    private List<LocalDateTime> bizDayPoints(LocalDate ref, boolean isToday, LocalDateTime now, Money money,
+                                             List<BarOrderSettleDO> settles, List<PulsePoint> points) {
+        LocalDateTime dayStart = ref.atTime(BarBizDayService.CUT_HOUR, 0);
+        int kLast = BIZ_DAY_TICKS - 1;
+        if (isToday) {
+            kLast = 0;
+            for (int k = 0; k < BIZ_DAY_TICKS; k++) {
+                if (!dayStart.plusHours(4L * k).isAfter(now)) {
+                    kLast = k;
+                }
+            }
+        }
+        List<LocalDateTime> marks = new ArrayList<>();
+        for (int k = 0; k < BIZ_DAY_TICKS; k++) {
+            LocalDateTime t = dayStart.plusHours(4L * k);
+            boolean future = isToday && k > kLast;
+            // 这个点算到哪一刻：最后一个已过的点和没到的点算全部（跟大数字恒等）；别的算到这个刻度
+            LocalDateTime cut = k >= kLast ? LocalDateTime.MAX : t;
+            long in = money.payments.stream().filter(x -> x.getPaidAt() == null || x.getPaidAt().isBefore(cut)).mapToLong(BarPaymentDO::getAmount).sum();
+            long back = money.refunds.stream().filter(x -> x.getRefundedAt() == null || x.getRefundedAt().isBefore(cut)).mapToLong(BarRefundDO::getAmount).sum();
+            int orders = settles.stream().filter(x -> x.getOperatedAt() == null || x.getOperatedAt().isBefore(cut)).mapToInt(BarSettleService::sign).sum();
+            points.add(new PulsePoint(String.format("%02d:00", t.getHour()), Math.toIntExact(in - back), orders, future));
+            // 基线：今天最后一个已过的刻度对"此时"；没到的刻度、最后一个刻度对"那一天的全部"
+            marks.add(isToday && k == kLast ? now : (k == BIZ_DAY_TICKS - 1 ? LocalDateTime.MAX : t));
+        }
+        return marks;
     }
 
     /** 0.9.3 #15 一段营业日的时段文案（6 点只写在 BarBizDayService.CUT_HOUR 一处） */
@@ -988,7 +980,11 @@ public class BarStatsService {
         return settleService.listByDates(range).stream().mapToInt(BarSettleService::sign).sum();
     }
 
-    public record PulsePoint(String label, int rev, int orders) {
+    public record PulsePoint(String label, int rev, int orders, boolean future) {
+        /** 0.9.4 #5 future：今天还没到的刻度（前端不画线）；别的都是 false */
+        public PulsePoint(String label, int rev, int orders) {
+            this(label, rev, orders, false);
+        }
     }
 
     @Data
@@ -1053,6 +1049,8 @@ public class BarStatsService {
         private int amount;
         /** 0.6.0 这一段里有这个人业绩的单数 */
         private int orderCount;
+        /** 0.9.4 #4 有效业绩 = 业绩 − 充值本金（跟销售业绩排行一个数），单位：分 */
+        private Integer effectiveAmount;
     }
 
     /** 看板上对比用的一条基线 */

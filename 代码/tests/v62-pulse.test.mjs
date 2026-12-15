@@ -44,6 +44,8 @@ test('本周跨月（周一在上个月）：今晚、本周、本月三段都�
   sql(`update bar_shift set opened_at = date_sub(now(), interval 3 day) where tenant_id = ${Number(A.tenantId)} and id = ${Number(await currentShiftId(A))}`)
   const stale = ok(await get(A, '/bar/work/pulse', { range: 'today' }), '跨天的今晚')
   assert.equal(stale.staleDays, 3)
-  assert.deepEqual([stale.points.length, stale.points[stale.points.length - 1].label, stale.points[stale.points.length - 1].rev], [4, '现在', 6800])
-  assert.ok(stale.points.slice(0, -1).every((p) => /^\d{1,2}\/\d{1,2}$/.test(p.label)), '前面几个点标的是几月几号：' + stale.points.map((p) => p.label).join(' '))
+  // 0.9.4 起跨天没交班也按当前营业日 7 刻度画；比今天 06:00 还早进的钱算进第一个点起步，最后一个已过的刻度等于大数字
+  assert.deepEqual(stale.points.map((p) => p.label), ['06:00', '10:00', '14:00', '18:00', '22:00', '02:00', '06:00'])
+  const kNow = stale.points.reduce((acc, x, i) => (x.future ? acc : i), 0)
+  assert.equal(stale.points[kNow].rev, 6800)
 })

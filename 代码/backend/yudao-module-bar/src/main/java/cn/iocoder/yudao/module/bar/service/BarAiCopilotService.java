@@ -375,10 +375,19 @@ public class BarAiCopilotService {
         int rev = p.getRev();
         Integer yesterdayNow = null;
         Integer lastWeekNow = null;
+        // 0.9.4 起今天的走势是营业日 7 刻度，没到的刻度标 future：基线上"此时"那个数在最后一个不是 future 的刻度上，不在数组末尾
+        int now = 0;
+        if (p.getPoints() != null) {
+            for (int k = 0; k < p.getPoints().size(); k++) {
+                if (!p.getPoints().get(k).future()) {
+                    now = k;
+                }
+            }
+        }
         if (p.getBaselines() != null) {
             for (BarStatsService.Baseline b : p.getBaselines()) {
                 int[] pts = b.getPoints();
-                Integer last = pts == null || pts.length == 0 ? null : pts[pts.length - 1];
+                Integer last = pts == null || pts.length == 0 ? null : pts[Math.min(now, pts.length - 1)];
                 if ("yesterday".equals(b.getKey())) {
                     yesterdayNow = last;
                 } else if ("lastWeekDay".equals(b.getKey())) {

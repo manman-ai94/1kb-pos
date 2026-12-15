@@ -284,7 +284,9 @@ test('简报 · 四大待办和三句结论：每个数都精确，结论的基�
   // 结论：今日实收 496；昨日此时 68、昨日全天 146、上周同一个星期几此时 136
   const pl = await pulse()
   assert.equal(pl.rev, REV, '看板上的今日实收')
-  const base = (key) => { const x = pl.baselines.find((k) => k.key === key); return x.points[x.points.length - 1] }
+  // 0.9.4 起今天是营业日 7 刻度："此时"在最后一个不是 future 的刻度上
+  const kNow = pl.points.reduce((acc, x, i) => (x.future ? acc : i), 0)
+  const base = (key) => { const x = pl.baselines.find((k) => k.key === key); return x.points[kNow] }
   assert.deepEqual([base('yesterday'), base('lastWeekDay'), pl.recent[pl.recent.length - 2]], [GT, GT * 2, GT + NG], '看板自己的基线')
   const label = '上周' + '日一二三四五六'[new Date(addDays(today, -7) + 'T12:00:00').getDay()] + '此时'
   assert.deepEqual(b.conclusions, [

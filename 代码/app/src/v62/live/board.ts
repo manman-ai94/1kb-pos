@@ -174,16 +174,21 @@ export async function loadTeamRank() {
     key, bookedTables: r.bookedTables || 0,
     // 两个合计用后端算好的（钱只认后端的数，不在前端拿每个人的再加一遍）
     totalAmt: yuan(r.totalAmount), totalSales: yuan(r.totalSales),
+    // 0.9.4 #4 有效业绩合计、销售金额合计（计提 + 不计提，不含充值）：老后端没给是空
+    totalEff: optYuan(r.totalEffective), totalOrderSales: optYuan(r.totalOrderSales),
     staff: (r.staff || []).map((p) => ({
       uid: p.userId, name: p.name, short: String(p.name || '').slice(-1), amt: yuan(p.amount), salesAmt: yuan(p.salesAmount), orders: p.orderCount || 0,
       topupAmt: yuan(p.topupAmount), books: p.bookedTables || 0,
+      orderSalesAmt: optYuan(p.orderSalesAmount),
       // 0.9.3 #12 五项业绩（后端算好的，前端不自己加减）：没给的是空，弹层里那一行就不出
       commAmt: optYuan(p.commissionableAmount), nonCommAmt: optYuan(p.nonCommissionableAmount), deductAmt: optYuan(p.deductAmount), effAmt: optYuan(p.effectiveAmount), effComm: optYuan(p.effectiveCommission), topupComm: optYuan(p.topupCommission),
       bills: (p.bills || []).map((b) => ({
         kind: b.kind, table: b.tableNo, time: b.at ? hhmm(b.at) : '', pay: b.payText || '', qr: !!b.selfOrder,
         amt: yuan(b.amount), salesAmt: yuan(b.salesAmount), topupAmt: yuan(b.topupAmount), cardPaid: yuan(b.cardPaid), diffNote: b.note || '', comm: b.commission == null ? null : yuan(b.commission),
         // 每行写的是折前的价（后端的 salesAmount；充卡那一行就是充的本金）；扣卡消费那一条写这一样扣了多少卡。提成：没有"看账和提成"权限的人后端回空，这里保留空（界面上就不出提成那一列）
-        items: (b.items || []).map((i: any) => ({ name: i.name, qty: i.quantity, price: yuan(i.tag === '赠' ? 0 : b.kind === 'member_spend' ? (i.cardPaid != null ? i.cardPaid : i.salesAmount) : (i.salesAmount != null ? i.salesAmount : i.amount)), /* 送的那一行照母本写 ¥0 */ comm: i.commission == null ? null : yuan(i.commission), isTopup: !!i.topup, tag: i.tag || '' })),
+        items: (b.items || []).map((i: any) => ({ name: i.name, qty: i.quantity, price: yuan(i.tag === '赠' ? 0 : b.kind === 'member_spend' ? (i.cardPaid != null ? i.cardPaid : i.salesAmount) : (i.salesAmount != null ? i.salesAmount : i.amount)), /* 送的那一行照母本写 ¥0 */ comm: i.commission == null ? null : yuan(i.commission), isTopup: !!i.topup, tag: i.tag || '', commissionable: i.commissionable === undefined ? null : i.commissionable })),
+        // 0.9.4 #4 这张单按收款方式拆开（标签、金额、计不计提都是后端给的）
+        payMethods: (b.payMethods || []).map((pm: any) => ({ method: pm.method, label: pm.label, amt: yuan(pm.amount), commissionable: !!pm.commissionable })),
       })),
     })),
   }
@@ -213,7 +218,8 @@ function bizMdOf(bd: any) {
 }
 export function pulseOf(p: any) {
   const ms = p.methods || {}
-  let points = (p.points || []).map((x: any) => ({ t: x.label, rev: yuan(x.rev), orders: x.orders }))
+  // 0.9.4 #5 今日、单日是营业日 7 刻度；future 的点前端不画线
+  let points = (p.points || []).map((x: any) => ({ t: x.label, rev: yuan(x.rev), orders: x.orders, future: !!x.future }))
   if (points.length === 1) points = [{ t: '', rev: 0, orders: 0 }, ...points] // 一个点画不成线：前面垫一个 0
   // 后端一天的走势现在最少给 5 个点（没营业也给）；这里只是万一没有点时垫两个 0，不写"现在"（看的不一定是今天）
   if (!points.length) points = [{ t: '', rev: 0, orders: 0 }, { t: '', rev: 0, orders: 0 }]
@@ -230,7 +236,8 @@ export function pulseOf(p: any) {
     cardSpend, cardTopup: yuan(p.memberTopup || 0),
     memberPrincipalSpend, memberGiftSpend, totalReceived: optYuan(p.totalReceived), turnover: optYuan(p.turnover), bizPeriodLabel: p.bizPeriodLabel ? String(p.bizPeriodLabel) : '', bizMd: bizMdOf(p.bizDate), gift: yuan(p.giftAmount || 0), giftCnt: p.giftCount || 0, disc: yuan(p.discountAmount || 0),
     baselines: Object.keys(bl).length ? bl : undefined, recent7: recent7.length ? recent7 : undefined, streakText: streakOf(recent7),
-    team: p.staff ? p.staff.map((x: any) => ({ name: x.name, short: String(x.name || '').slice(-1), amt: yuan(x.amount), orders: x.orderCount || 0 })) : undefined,
+    // 0.9.4 #4 后端已按有效业绩排好；effAmt 是有效业绩（老后端没给是空）
+    team: p.staff ? p.staff.map((x: any) => ({ name: x.name, short: String(x.name || '').slice(-1), amt: yuan(x.amount), effAmt: optYuan(x.effectiveAmount), orders: x.orderCount || 0 })) : undefined,
     // 今晚这一段才有：这一班跨了几天没交、营业过几个晚上、今晚最晚一张单几点结的（打烊战报用）
     staleDays: p.staleDays || 0, nights: p.nights || 0, lastSettleAt: p.lastSettleAt ? hhmm(p.lastSettleAt) : '',
     wxRev: yuan(ms['1']), aliRev: yuan(ms['2']), cashRev: yuan(ms['3']), groupRev: yuan(ms['4']), points,

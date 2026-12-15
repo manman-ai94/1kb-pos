@@ -70,8 +70,11 @@ export function v63PulseReadout(scrubRatio) {
   if (scrubRatio === null || scrubRatio === undefined || !pts.length) {
     return { text: '按住曲线滑动查实时', idle: true, down: false, hint: idleHint }
   }
-  const fIdx = Math.max(0, Math.min(pts.length - 1, scrubRatio * (pts.length - 1)))
-  const i0 = Math.floor(fIdx), i1 = Math.min(pts.length - 1, i0 + 1), frac = fIdx - i0
+  // 0.9.4 #5 今日 7 刻度里还没到的点（future）不给读数：手指划进未来那一段，停在最后一个已过的刻度上
+  let lastReal = pts.length - 1
+  while (lastReal > 0 && pts[lastReal] && pts[lastReal].future) lastReal--
+  const fIdx = Math.max(0, Math.min(lastReal, scrubRatio * (pts.length - 1)))
+  const i0 = Math.floor(fIdx), i1 = Math.min(lastReal, i0 + 1), frac = fIdx - i0
   const rev = Math.round(pts[i0].rev + (pts[i1].rev - pts[i0].rev) * frac)
   const bRev = bVals.length === pts.length ? Math.round(bVals[i0] + (bVals[i1] - bVals[i0]) * frac) : null
   let label = pts[Math.round(fIdx)].t
@@ -164,7 +167,9 @@ export function v63CalcStaffPerf(p) {
 export function v63ComputeTeam(d = v63Data()) {
   const rank = live.on && state.teamRank && state.teamRank.key === state.bossRange ? state.teamRank : null
   const list = rank ? rank.staff : v63Team(d)
-  return (list || []).map(v63CalcStaffPerf).sort((a, b) => b.amt - a.amt)
+  // 0.9.4 #4 真数据按有效业绩排（没有有效业绩的退回实收业绩），同额按充值业绩；演示数据照旧按实收业绩
+  const key = (x) => (rank && x.effAmt != null ? x.effAmt : x.amt) || 0
+  return (list || []).map(v63CalcStaffPerf).sort((a, b) => (key(b) - key(a)) || ((b.topupAmt || 0) - (a.topupAmt || 0)))
 }
 
 /** 这一段一共订了几桌、每个人订了几桌。真数据是后端排行接口给的；演示数据照母本数今晚的预订 */
@@ -193,8 +198,13 @@ export function v63StaffKey(p) {
 /** 这一段的两个合计：真数据读后端算好的，演示数据照母本把每个人的加起来 */
 export function v63TeamTotals(list) {
   const rank = live.on && state.teamRank && state.teamRank.key === state.bossRange ? state.teamRank : null
-  if (rank && rank.totalAmt != null) return { amt: rank.totalAmt, sales: rank.totalSales }
-  return { amt: list.reduce((s, p) => s + p.amt, 0), sales: list.reduce((s, p) => s + p.salesAmt, 0) }
+  // 0.9.4 #4 多两个合计：有效业绩 eff、销售金额 orderSales（计提 + 不计提，不含充值）。真数据读后端的，老后端没给退回 amt / sales
+  if (rank && rank.totalAmt != null) {
+    return { amt: rank.totalAmt, sales: rank.totalSales,
+      eff: rank.totalEff != null ? rank.totalEff : rank.totalAmt, orderSales: rank.totalOrderSales != null ? rank.totalOrderSales : rank.totalSales }
+  }
+  const amt = list.reduce((s, p) => s + p.amt, 0), sales = list.reduce((s, p) => s + p.salesAmt, 0)
+  return { amt, sales, eff: amt, orderSales: sales }
 }
 
 // 排行弹层里展开的是谁、每个人停在哪个桌号上（母本的 v63RankUi）

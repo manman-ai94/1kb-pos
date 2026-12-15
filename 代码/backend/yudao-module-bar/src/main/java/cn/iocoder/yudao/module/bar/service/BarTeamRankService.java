@@ -10,6 +10,7 @@ import cn.iocoder.yudao.module.bar.dal.dataobject.BarReservationDO;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderBatchMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderItemMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarPaymentMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarRefundMapper;
 import cn.iocoder.yudao.module.bar.enums.BarModules;
 import cn.iocoder.yudao.module.bar.service.BarBizDayService.DateRange;
 import cn.iocoder.yudao.module.bar.service.BarMemberHook.TopupPerf;
@@ -75,6 +76,8 @@ public class BarTeamRankService {
     private BarOrderItemMapper itemMapper;
     @Resource
     private BarOrderBatchMapper batchMapper;
+    @Resource
+    private BarRefundMapper refundMapper;
 
     /** 一段营业日里（两头都含）的销售业绩排行 */
     public Rank rank(DateRange range) {
@@ -173,6 +176,8 @@ public class BarTeamRankService {
             int effective = p.getAmount() - p.getTopupAmount();
             st.setCommissionableAmount(cs[0]);
             st.setNonCommissionableAmount(cs[1]);
+            // 0.9.4 #4 销售金额 = 计提 + 不计提，不含充值
+            st.setOrderSalesAmount(cs[0] + cs[1]);
             st.setEffectiveAmount(effective);
             st.setDeductAmount(cs[0] - effective);
             if (sheet != null) {
@@ -184,10 +189,15 @@ public class BarTeamRankService {
             st.setBills(sorted(mine));
             staff.add(st);
         }
-        staff.sort(Comparator.comparingInt(Staff::getAmount).reversed().thenComparing(Staff::getUserId));
+        // 0.9.4 #4：按有效业绩排（同额按充值业绩、再按人），跟看板 pulse.staff 的前三一个排法
+        staff.sort(Comparator.comparingInt(Staff::getEffectiveAmount).reversed()
+                .thenComparing(Comparator.comparingInt(Staff::getTopupAmount).reversed())
+                .thenComparing(Staff::getUserId));
         out.setStaff(staff);
         out.setTotalAmount(staff.stream().mapToInt(Staff::getAmount).sum());
         out.setTotalSales(staff.stream().mapToInt(Staff::getSalesAmount).sum());
+        out.setTotalEffective(staff.stream().mapToInt(Staff::getEffectiveAmount).sum());
+        out.setTotalOrderSales(staff.stream().mapToInt(Staff::getOrderSalesAmount).sum());
         return out;
     }
 
@@ -220,6 +230,7 @@ public class BarTeamRankService {
             if (rowCard > 0) {
                 Item it = item(nameOf(x), x.chargeQty(), 0, part(x.amount(), rowCard, x.share()), showCommission ? 0 : null, false, "");
                 it.setCardPaid(rowCard);
+                it.setCommissionable(x.commissionable());
                 cardItems.add(it);
                 card += rowCard;
             }
@@ -233,7 +244,9 @@ public class BarTeamRankService {
                 rowPay = pay == null ? 0 : pay.commission(x.key()) - (pay.claw(x.key(), cutAfter) - pay.claw(x.key(), cutBefore));
                 commission += rowPay;
             }
-            orderItems.add(item(nameOf(x), x.chargeQty(), rowPerf - back, rowSales, rowPay, false, ""));
+            Item row = item(nameOf(x), x.chargeQty(), rowPerf - back, rowSales, rowPay, false, "");
+            row.setCommissionable(x.commissionable());
+            orderItems.add(row);
             perfSum += rowPerf;
             refunded += back;
             sold += rowSales;
@@ -243,7 +256,9 @@ public class BarTeamRankService {
         for (BarOrderItemDO g : gifts) {
             int value = part(Math.multiplyExact(nz(g.getUnitPrice()), nz(g.getGiftQuantity())), nz(s.getPayAmount()) - split.deduct(), nz(s.getPayAmount()));
             giftValue += value;
-            orderItems.add(item(g.getProductName(), nz(g.getGiftQuantity()), 0, value, showCommission ? 0 : null, false, "赠"));
+            Item gi = item(g.getProductName(), nz(g.getGiftQuantity()), 0, value, showCommission ? 0 : null, false, "赠");
+            gi.setCommissionable(false);
+            orderItems.add(gi);
         }
         List<Bill> out = new ArrayList<>();
         boolean allCard = card > 0 && perfSum <= 0;
@@ -255,6 +270,7 @@ public class BarTeamRankService {
             b.setSalesAmount(sold + giftValue);
             b.setCommission(showCommission ? commission : null);
             b.setItems(orderItems);
+            b.setPayMethods(payMethodsOf(s, orders, false));
             // 说明：送了多少、优惠了多少、退了多少、另有多少是扣卡的（充卡那一段在并充值时加在最前面）
             List<String> notes = new ArrayList<>();
             if (giftValue > 0) {
@@ -279,6 +295,7 @@ public class BarTeamRankService {
             b.setCardPaid(card);
             b.setCommission(showCommission ? 0 : null);
             b.setItems(cardItems);
+            b.setPayMethods(payMethodsOf(s, orders, true));
             b.setNote("会员卡消费不计业绩（充卡时已计）");
             out.add(b);
         }
@@ -362,6 +379,7 @@ public class BarTeamRankService {
                     target.setCommission(showCommission ? 0 : null);
                     target.setNote("");
                     target.setItems(new ArrayList<>());
+                    target.setPayMethods(new ArrayList<>());
                     loose.put(key, target);
                     mine.add(target);
                 }
@@ -377,6 +395,7 @@ public class BarTeamRankService {
                 at++;
             }
             target.getItems().add(at, it);
+            addPay(target.getPayMethods(), t.payMethod(), "充值·", t.principal(), false);
             target.setAmount(target.getAmount() + t.principal());
             target.setSalesAmount(target.getSalesAmount() + t.principal());
             target.setTopupAmount(target.getTopupAmount() + t.principal());
@@ -409,6 +428,14 @@ public class BarTeamRankService {
                 .forEach(p -> {
                     if (!Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(p.getMethod())) {
                         o.methods.computeIfAbsent(p.getOrderId(), k -> new LinkedHashSet<>()).add(p.getMethod());
+                        // 0.9.4 #4：每种方式实收多少（下面再减掉退款）
+                        o.paid.computeIfAbsent(p.getOrderId(), k -> new LinkedHashMap<>()).merge(p.getMethod(), nz(p.getAmount()), Integer::sum);
+                    }
+                });
+        refundMapper.selectList(new LambdaQueryWrapperX<BarRefundDO>().in(BarRefundDO::getOrderId, ids))
+                .forEach(r -> {
+                    if (r.getMethod() != null && r.getMethod() != BarPaymentDO.METHOD_MEMBER) {
+                        o.paid.computeIfAbsent(r.getOrderId(), k -> new LinkedHashMap<>()).merge(r.getMethod(), -nz(r.getAmount()), Integer::sum);
                     }
                 });
         itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
@@ -433,6 +460,8 @@ public class BarTeamRankService {
 
     private static final class Orders {
         final Map<Long, Set<Integer>> methods = new HashMap<>();
+        /** 0.9.4 每张单每种方式（不含会员卡）收到的净额：到账的减退掉的 */
+        final Map<Long, Map<Integer, Integer>> paid = new HashMap<>();
         final Map<Long, List<BarOrderItemDO>> gifts = new HashMap<>();
         final Set<Long> self = new HashSet<>();
 
@@ -502,6 +531,69 @@ public class BarTeamRankService {
         return b;
     }
 
+    /**
+     * 0.9.4 #4 一张单按收款方式拆开：微信、支付宝、现金、团购券各一路（到账的减掉这张单所有退回这一路的钱），会员卡拆成本金、赠送两路
+     * （取结清快照，跟 0.9.3 #17 一个口径）。每一路计不计提取这条结清记录冻结的开关（老记录按默认开关），不拿店里现在的开关改历史单。
+     * cardOnly：扣卡消费那一条只列会员卡的两路。净额是 0 的不列
+     */
+    private static List<PayMethod> payMethodsOf(BarOrderSettleDO s, Orders orders, boolean cardOnly) {
+        BarEffectivePerf.Frozen f = BarEffectivePerf.Frozen.of(s, nz(s.getPayAmount()));
+        List<PayMethod> out = new ArrayList<>();
+        if (!cardOnly) {
+            orders.paid.getOrDefault(s.getOrderId(), Map.of()).forEach((method, amount) -> {
+                if (amount != 0) {
+                    addPay(out, method, "", amount, f.rules().comm(method));
+                }
+            });
+        }
+        if (f.principal() != 0) {
+            out.add(payMethod(METHOD_MEMBER_PRINCIPAL, "会员本金", f.principal(), f.rules().memberPrincipal()));
+        }
+        if (f.gift() != 0) {
+            out.add(payMethod(METHOD_MEMBER_GIFT, "会员赠送", f.gift(), f.rules().memberGift()));
+        }
+        return out;
+    }
+
+    /** 会员卡拆开后的两路的方式码（交接单 0.9.4 第 ⑥ 项：5 会员本金、6 会员赠送） */
+    static final int METHOD_MEMBER_PRINCIPAL = 5;
+    static final int METHOD_MEMBER_GIFT = 6;
+
+    /** 把一路钱加进列表：同一种方式、同一个前缀的合在一起 */
+    private static void addPay(List<PayMethod> list, Integer method, String prefix, int amount, boolean commissionable) {
+        String label = prefix + methodLabel(method);
+        for (PayMethod pm : list) {
+            if (Objects.equals(pm.getMethod(), method) && label.equals(pm.getLabel())) {
+                pm.setAmount(pm.getAmount() + amount);
+                return;
+            }
+        }
+        list.add(payMethod(method == null ? 0 : method, label, amount, commissionable));
+    }
+
+    private static PayMethod payMethod(int method, String label, int amount, boolean commissionable) {
+        PayMethod pm = new PayMethod();
+        pm.setMethod(method);
+        pm.setLabel(label);
+        pm.setAmount(amount);
+        pm.setCommissionable(commissionable);
+        return pm;
+    }
+
+    private static String methodLabel(Integer method) {
+        if (method == null) {
+            return "";
+        }
+        return switch (method) {
+            case BarPaymentDO.METHOD_WECHAT -> "微信";
+            case BarPaymentDO.METHOD_ALIPAY -> "支付宝";
+            case BarPaymentDO.METHOD_CASH -> "现金";
+            case BarPaymentDO.METHOD_GROUPON -> "团购券";
+            case BarPaymentDO.METHOD_MEMBER -> "会员卡";
+            default -> "其他";
+        };
+    }
+
     private static Item item(String name, int quantity, int amount, int salesAmount, Integer commission, boolean topup, String tag) {
         Item it = new Item();
         it.setName(name);
@@ -553,6 +645,10 @@ public class BarTeamRankService {
         private int totalAmount;
         /** 所有人销售业绩（折前）合计 */
         private int totalSales;
+        /** 0.9.4 所有人有效业绩合计 */
+        private int totalEffective;
+        /** 0.9.4 所有人销售金额合计（计提 + 不计提，不含充值） */
+        private int totalOrderSales;
         /** 这一段里一共订了几桌（没写负责员工的预订也算） */
         private int bookedTables;
         /** 每个人一行，实收业绩高的在前。没开通业绩和提成是空列表 */
@@ -575,6 +671,8 @@ public class BarTeamRankService {
         private int commissionableAmount;
         /** 0.9.3 不计提金额（P不）：不计提商品分到的钱 */
         private int nonCommissionableAmount;
+        /** 0.9.4 销售金额 = 计提金额 + 不计提金额，不含充值 */
+        private int orderSalesAmount;
         /** 0.9.3 扣减业绩 = 计提金额 − 有效业绩（默认开关下就是会员卡扣的那一截） */
         private int deductAmount;
         /** 0.9.3 有效业绩 = 计提金额 − 扣减业绩 = 实收业绩 amount − 充值业绩 topupAmount */
@@ -616,6 +714,8 @@ public class BarTeamRankService {
         /** 这一条的提成合计。看不了提成的人是空 */
         private Integer commission;
         private List<Item> items;
+        /** 0.9.4 这张单按收款方式拆开（见 payMethodsOf）；充卡那一条列充值的方式，都不计提 */
+        private List<PayMethod> payMethods = new ArrayList<>();
 
         /** 下面三样只在算的时候用，不回给界面 */
         @com.fasterxml.jackson.annotation.JsonIgnore
@@ -642,6 +742,17 @@ public class BarTeamRankService {
         private Boolean topup;
         /** 充卡、赠，或者空串 */
         private String tag;
+        /** 0.9.4 这一样计不计提：计提商品 true，不计提商品和送的 false，充卡那一行空 */
+        private Boolean commissionable;
+    }
+
+    /** 0.9.4 单上的一路收款。method：1 微信 2 支付宝 3 现金 4 团购券 5 会员本金 6 会员赠送；金额单位分 */
+    @Data
+    public static class PayMethod {
+        private int method;
+        private String label;
+        private int amount;
+        private boolean commissionable;
     }
 
 }

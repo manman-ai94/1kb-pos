@@ -129,7 +129,11 @@ export const getPerfRule = () => request<PerfRule>('GET', '/bar/perf/rule')
 
 // ---------- 0.6.4 销售业绩排行（老板看板"完整排行"）----------
 /** amount 是折后算进业绩的钱，salesAmount 是折前原价，cardPaid 只有扣卡消费那一条有；commission 在没有"看账和提成"权限时是空 */
-export interface TeamRankItem { name: string; quantity: number; amount: number; salesAmount?: number; cardPaid?: number; commission: number | null; topup: boolean; tag: string }
+export interface TeamRankItem { name: string; quantity: number; amount: number; salesAmount?: number; cardPaid?: number; commission: number | null; topup: boolean; tag: string
+  /** 0.9.4 #4 这一样计不计提：计提 true、不计提和送的 false、充卡那一行空 */
+  commissionable?: boolean | null }
+/** 0.9.4 #4 单上的一路收款。method：1 微信 2 支付宝 3 现金 4 团购券 5 会员本金 6 会员赠送；充卡那一路 label 是"充值·微信"这种；金额单位分；commissionable 取结清那一刻冻结的开关 */
+export interface TeamRankPayMethod { method: number; label: string; amount: number; commissionable: boolean }
 export interface TeamRankBill {
   /** order 消费（可含本桌充卡）、topup 没有对应消费单的充卡、member_spend 扣卡消费（不计业绩） */
   kind: 'order' | 'topup' | 'member_spend'
@@ -138,14 +142,20 @@ export interface TeamRankBill {
   /** 没有"看账和提成"权限的人，后端回空（不是 0） */
   commission: number | null
   items: TeamRankItem[]
+  /** 0.9.4 #4 这张单按收款方式拆开 */
+  payMethods?: TeamRankPayMethod[]
 }
 /**
  * 0.9.3 #12 每人新加 5 项（分，老后端没有）：commissionableAmount 计提金额、nonCommissionableAmount 不计提金额、
  * deductAmount 扣减业绩、effectiveAmount 有效业绩（= 计提 − 扣减）、topupAmount 充值业绩（原来就有）；
  * effectiveCommission 有效业绩那部分的提成、topupCommission 充值提成（看不了提成的人是空）
  */
-export interface TeamRankStaff { userId: number; name: string; amount: number; salesAmount: number; orderCount: number; topupAmount: number; bookedTables: number; bills: TeamRankBill[]; commissionableAmount?: number | null; nonCommissionableAmount?: number | null; deductAmount?: number | null; effectiveAmount?: number | null; effectiveCommission?: number | null; topupCommission?: number | null }
-export interface TeamRank { totalAmount: number; totalSales: number; bookedTables: number; staff: TeamRankStaff[] }
+export interface TeamRankStaff { userId: number; name: string; amount: number; salesAmount: number; orderCount: number; topupAmount: number; bookedTables: number; bills: TeamRankBill[]; commissionableAmount?: number | null; nonCommissionableAmount?: number | null; deductAmount?: number | null; effectiveAmount?: number | null; effectiveCommission?: number | null; topupCommission?: number | null
+  /** 0.9.4 #4 销售金额 = 计提 + 不计提，不含充值（分） */
+  orderSalesAmount?: number | null }
+export interface TeamRank { totalAmount: number; totalSales: number; bookedTables: number; staff: TeamRankStaff[]
+  /** 0.9.4 #4 全员有效业绩合计、全员销售金额合计（计提 + 不计提，不含充值），分 */
+  totalEffective?: number | null; totalOrderSales?: number | null }
 /** 一段时间的销售业绩排行和每人每桌的明细。口径：酒水实收加会员卡充值本金算业绩，扣卡消费不算。要能看营业数。参数跟 getPulse 一样 */
 export const getTeamRank = (range: 'today' | 'week' | 'month', opt: { date?: string; back?: number } = {}) => {
   const q: Record<string, string | number> = { range }

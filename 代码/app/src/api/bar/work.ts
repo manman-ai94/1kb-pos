@@ -66,7 +66,8 @@ export interface Pulse {
   orders: number
   /** 各渠道实收。键：1 微信 2 支付宝 3 现金 4 团购券 */
   methods: Record<string, number>
-  points: { label: string; rev: number; orders: number }[]
+  /** 0.9.4 #5 今日、单日是营业日 7 刻度 06:00…次日06:00；future：今天还没到的刻度（不画线） */
+  points: { label: string; rev: number; orders: number; future?: boolean }[]
   /** 这一段的支出（含固定开销摊到这几天的）。没开通记账、或者看不了账是空 */
   expense?: number | null
   fixed?: number | null
@@ -74,7 +75,8 @@ export interface Pulse {
   from?: any
   to?: any
   /** 这一段里每个人的业绩，高的在前（开通了业绩和提成才有）。金额单位：分 */
-  staff?: { name: string; amount: number }[] | null
+  /** 0.9.4 #4 按有效业绩（业绩 − 充值本金）排；effectiveAmount 是分 */
+  staff?: { name: string; amount: number; orderCount?: number; effectiveAmount?: number | null }[] | null
   /** 会员扣卡消费（本金 + 赠送），分 */
   memberSpend?: number | null
   /** 0.9.3 #17 会员扣卡里扣的本金、扣的赠送（分）。两者之和 = memberSpend。老后端没有这两个字段 */

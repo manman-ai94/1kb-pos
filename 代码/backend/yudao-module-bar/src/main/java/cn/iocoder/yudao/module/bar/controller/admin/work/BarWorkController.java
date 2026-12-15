@@ -103,9 +103,12 @@ public class BarWorkController {
         if (moduleService.isOn(BarModules.PERF)) {
             pulse.setStaff(statsService.performance(new BarBizDayService.DateRange(pulse.getFrom(), pulse.getTo())).entrySet().stream()
                     .filter(e -> !Objects.equals(e.getKey(), BarShareService.SELF_ORDER) && e.getValue().getAmount() > 0)
-                    .sorted(Map.Entry.<Long, BarStatsService.Perf>comparingByValue(Comparator.comparingInt(BarStatsService.Perf::getAmount).reversed())
+                    // 0.9.4 #4：按有效业绩（业绩 − 充值本金）排，同额按业绩、再按人，跟销售业绩排行的前三一致
+                    .sorted(Comparator.<Map.Entry<Long, BarStatsService.Perf>>comparingInt(e -> e.getValue().getAmount() - e.getValue().getTopupAmount()).reversed()
+                            .thenComparing(Comparator.<Map.Entry<Long, BarStatsService.Perf>>comparingInt(e -> e.getValue().getAmount()).reversed())
                             .thenComparing(Map.Entry.comparingByKey()))
-                    .map(e -> new BarStatsService.PulseStaff(staffNameService.getNickname(e.getKey()), e.getValue().getAmount(), e.getValue().getOrderCount()))
+                    .map(e -> new BarStatsService.PulseStaff(staffNameService.getNickname(e.getKey()), e.getValue().getAmount(), e.getValue().getOrderCount(),
+                            e.getValue().getAmount() - e.getValue().getTopupAmount()))
                     .toList());
         }
         // 支出：开通了记账、这个人能看账，才带上

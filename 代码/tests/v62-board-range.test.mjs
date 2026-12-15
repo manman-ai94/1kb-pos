@@ -108,11 +108,13 @@ test('0.6.0 看板多带的数：yesterday 这一档、对比基线跟点一个�
   assert.deepEqual([m.baselines[0].shortName, m.baselines[0].points.length, m.recent.length], ['上月同期', m.points.length, 4])
 })
 
-test('0.6.2 今天的走势最少给 5 个整点（刚开张时横轴不只剩一个"现在"）；字体文件不用登录就能取、带跨域头', async () => {
+test('0.9.4 今天的走势固定是营业日 7 刻度 06:00–次日06:00（原 0.6.2"最少 5 个整点、末尾叫现在"改了）；字体文件不用登录就能取、带跨域头', async () => {
   const p = ok(await get(A, '/bar/work/pulse', { range: 'today' }), '今天')
-  assert.ok(p.points.length >= 5, '点数 ' + p.points.length)
-  assert.equal(p.points[p.points.length - 1].label, '现在')
-  assert.ok(p.points.slice(0, -1).every((x) => /^\d\d:00$/.test(x.label)), JSON.stringify(p.points.map((x) => x.label)))
+  assert.deepEqual(p.points.map((x) => x.label), ['06:00', '10:00', '14:00', '18:00', '22:00', '02:00', '06:00'])
+  assert.equal(p.points[0].future, false, '06:00 开日那一刻一定已经过了')
+  assert.equal(p.points[6].future, true, '次日 06:00 一定还没到')
+  const kNow = p.points.reduce((acc, x, i) => (x.future ? acc : i), 0)
+  assert.equal(p.points[kNow].rev, p.rev, '最后一个已过的刻度等于大数字')
   ;(p.baselines || []).forEach((b) => assert.equal(b.points.length, p.points.length, '基线跟点一个对一个'))
   const base = (process.env.BARPOS_API || 'http://127.0.0.1:48080/admin-api')
   const r = await fetch(base + '/bar/font/Outfit-Medium.woff2')
@@ -124,7 +126,7 @@ test('0.6.2 今天的走势最少给 5 个整点（刚开张时横轴不只剩�
   const r2 = await fetch(base + '/bar/font/Outfit-Regular.woff2', { headers: { Origin: 'https://servicewechat.com' } })
   assert.equal(r2.status, 200)
   assert.equal(r2.headers.get('access-control-allow-origin'), 'https://servicewechat.com', '只有一个头时取到的就是它；两个会拼成逗号隔开的一串')
-  // 过去没营业的一天：也给 5 个整点，都是 0，没有"现在"
+  // 过去没营业的一天：0.9.4 起也是营业日 7 刻度，都是 0、都不是 future（原来是 20:00–00:00 五个整点）
   const old = ok(await get(A, '/bar/work/pulse', { range: 'today', date: addDays(today, -40) }), '40 天前')
-  assert.deepEqual(old.points.map((x) => [x.label, x.rev]), [['20:00', 0], ['21:00', 0], ['22:00', 0], ['23:00', 0], ['00:00', 0]])
+  assert.deepEqual(old.points.map((x) => [x.label, x.rev, x.future]), ['06:00', '10:00', '14:00', '18:00', '22:00', '02:00', '06:00'].map((l) => [l, 0, false]))
 })
