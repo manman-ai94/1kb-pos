@@ -13,5 +13,20 @@
         ]
       }
     ]
+  },
+  "1kb-v62-ui-guard": {
+    "enabled": true,
+    "PostToolUse": [
+      {
+        "matcher": "edit_file|write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./scripts/v62_ui_guard.py",
+            "timeout": 12
+          }
+        ]
+      }
+    ]
   }
 }
