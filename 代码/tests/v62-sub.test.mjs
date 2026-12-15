@@ -26,7 +26,7 @@ before(async () => {
   ctx = await createShops(['A', 'B'], '搭台测试')
   ;({ A, B } = ctx.shops)
   const areaId = ok(await post(A, '/bar/area/create', { name: '大厅' }), '建区域')
-  const ids = ok(await post(A, '/bar/table/batch-create', { areaId, prefix: 'P', start: 1, count: 16, seats: 4 }), '建桌台')
+  const ids = ok(await post(A, '/bar/table/batch-create', { areaId, prefix: 'P', start: 1, count: 28, seats: 4 }), '建桌台')
   ids.forEach((id, i) => tables.push({ id, no: 'P' + (i + 1) }))
   const cat = ok(await post(A, '/bar/category/create', { name: '招牌' }), '建分类')
   p.gt = ok(await post(A, '/bar/product/create', { categoryId: cat, name: '金汤力', price: 6800 }), '建商品')
@@ -78,16 +78,23 @@ test('合并搭台子单；空的子单可以撤', async () => {
   assert.deepEqual(list.map((o) => [o.id, o.amount]), [[main, 20400]], '都并进了主单')
 })
 
-test('有子单的时候：不能撤主单；0.8.0 #8 支持子单独立转台/并台，主单转走后子单自动顶上原桌', async () => {
-  const { id: main } = await seat()
+test('0.9.1 #4 有子单时主单可撤台（保留子单 subNo>=1 并锁住原桌显示拼台中）；0.8.0 #8 支持子单独立转台/并台', async () => {
+  const { t, id: main } = await seat()
   const sub = ok(await post(jie, '/bar/order/sub-open', { id: main }), '子单')
   await place(sub, 1)
   const other = await seat(); await place(other.id, 1)
   const free = table()
-  assert.equal((await post(jie, '/bar/order/cancel', { id: main })).code, BLOCKS, '有子单时不能撤主单')
-  ok(await post(jie, '/bar/order/merge', { fromId: other.id, toId: main }), '别的桌并进这张桌的主单可以')
+  // 0.9.1 #4：空主单有拼台子单时可以直接撤台，撤掉后子单保留 subNo=1 且接管原桌锁台（不可再当空台新开客）
+  ok(await post(jie, '/bar/order/cancel', { id: main }), '有子单时允许撤掉空主单')
+  const remain = await onTable(t.id)
+  assert.deepEqual(remain.map((o) => [o.id, o.subNo]), [[sub, 1]], '主单撤台后子单保留 subNo=1 继续占桌')
+  assert.notEqual((await post(jie, '/bar/order/open', { tableId: t.id, guests: 2 })).code, 0, '主桌拼台中仍被占用，不能当空台新开')
+  // 别的桌并进在座的子单同样可以
+  ok(await post(jie, '/bar/order/merge', { fromId: other.id, toId: sub }), '别的桌并进子单可以')
   // 子单独立转台到空台 free
   ok(await post(jie, '/bar/order/move', { orderId: sub, tableId: free.id }), '拼台子单可独立转台')
+  // 转台后原桌彻底空出，可以重新开台
+  ok(await post(jie, '/bar/order/open', { tableId: t.id, guests: 2 }), '全部拼台离桌后原桌恢复空台')
   // 转台后还能再并入别的桌
   const other2 = await seat(); await place(other2.id, 1)
   ok(await post(jie, '/bar/order/merge', { fromId: sub, toId: other2.id }), '转台后可并入他桌')
@@ -142,4 +149,57 @@ test('两家店互相碰不到', async () => {
   assert.notEqual((await post(B, '/bar/order/sub-open', { id: main })).code, 0)
   assert.notEqual((await post(B, '/bar/order/sub-merge', { id: main })).code, 0)
   assert.equal((await onTable(t.id)).length, 1)
+})
+
+test('0.9.1 #25 单笔转单：支持转入在座桌台与空台，拦截已付款批次与超收情况', async () => {
+  const src = await seat()
+  const dst = await seat()
+  const b1 = await place(src.id, 1)
+  const b2 = await place(src.id, 2)
+  await place(dst.id, 1)
+  // 1) 转到在座桌台 dst
+  const landed1 = ok(await post(jie, '/bar/order/transfer-batch', { batchId: b1, targetOrderId: dst.id }), '单笔转单至在座桌台')
+  assert.equal(landed1, dst.id)
+  const srcD1 = ok(await get(jie, '/bar/order/get', { id: src.id }), '查原单')
+  const dstD1 = ok(await get(jie, '/bar/order/get', { id: dst.id }), '查目标单')
+  assert.equal(srcD1.amount, 13600, '原单剩 2 杯 = 13600 分')
+  assert.equal(dstD1.amount, 13600, '目标单合计 2 杯 = 13600 分')
+  assert.equal(dstD1.batches.length, 2, '目标单多出一轮批次')
+  // 2) 转到空台（自动开新单）
+  const free = table()
+  const landed2 = ok(await post(jie, '/bar/order/transfer-batch', { batchId: b2, targetTableId: free.id }), '单笔转单至空台')
+  const srcD2 = ok(await get(jie, '/bar/order/get', { id: src.id }), '查原单清空后')
+  const freeD = ok(await get(jie, '/bar/order/get', { id: landed2 }), '查空台新单')
+  assert.equal(srcD2.amount, 0, '原单全部批次转走后金额归零')
+  assert.equal(freeD.amount, 13600, '空台新单承接 2 杯 = 13600 分')
+  assert.equal(freeD.tableId, free.id)
+  // 3) 拦截已收部分款且会导致原单多收的情况
+  const src2 = await seat()
+  const b3 = await place(src2.id, 2)
+  ok(await post(jie, '/bar/pay/pay', { orderId: src2.id, method: CASH, amount: 10000, requestId: rid() }), '先收 10000 分')
+  const overRes = await post(jie, '/bar/order/transfer-batch', { batchId: b3, targetOrderId: dst.id })
+  assert.equal(overRes.code, 1100004045, '转走后原单已收大于应付，拦截')
+})
+
+test('Opus 5.5 P0-1 & P1-2：包厢撤主单后低消继承给拼台子单不丢；开台例送轮次禁止单笔转单', async () => {
+  // 1) 包厢低消 30000：开主单 → 开拼台子单（低消 0） → 撤主单 → 子单点 1 杯 6800，必须补齐 23200 低消差额
+  const vipT = table()
+  const main = ok(await post(jie, '/bar/order/open', { tableId: vipT.id, guests: 4, minSpend: 30000 }), '开包厢带低消')
+  const sub = ok(await post(jie, '/bar/order/sub-open', { id: main }), '开拼台子单')
+  ok(await post(jie, '/bar/order/cancel', { id: main }), '撤掉空主单')
+  await place(sub, 1)
+  const subInfo = ok(await get(jie, '/bar/pay/info', { orderId: sub }), '查子单应付')
+  assert.equal(subInfo.minDiff, 23200, '主单低消已继承给拼台子单，不可借撤主单逃低消')
+  assert.equal(subInfo.payable, 30000, '子单应付 = 6800 + 23200 = 30000')
+
+  // 2) 开启开台例送后，开台自动挂例送轮次，禁止把该例送轮次转单到他桌
+  ok(await post(A, '/bar/open-gift/save', { enabled: true, productId: p.gt, quantity: 1, areaIds: [] }), '开启开台例送')
+  const gSeat = await seat()
+  const gDetail = ok(await get(jie, '/bar/order/get', { id: gSeat.id }), '查开台例送批次')
+  assert.ok(gDetail.batches && gDetail.batches.length >= 1, '已生成例送轮次')
+  const giftBatchId = gDetail.batches[0].id
+  const dstSeat = await seat()
+  const trGiftRes = await post(jie, '/bar/order/transfer-batch', { batchId: giftBatchId, targetOrderId: dstSeat.id })
+  assert.equal(trGiftRes.code, 1100004044, '开台例送轮次严禁单笔转单')
+  ok(await post(A, '/bar/open-gift/save', { enabled: false, productId: p.gt, quantity: 1, areaIds: [] }), '恢复关闭例送')
 })

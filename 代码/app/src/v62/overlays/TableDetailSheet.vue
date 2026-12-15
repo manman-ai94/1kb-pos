@@ -11,7 +11,7 @@ import { state as coreState, fmt, showToast, closeOverlay, openOverlay, tableTot
 import {
   claimTableResponsibility, finishAlreadyPaidSubBill, removeEmptySubBill, cancelActiveTable,
   giftItems, promptVoidOrRefund, declineCrossTableGift,
-  openTargetTablePicker, addSubBill, openEditTableSheet, updateTableStaff,
+  openTargetTablePicker, openBatchTransferPicker, addSubBill, openEditTableSheet, updateTableStaff,
   canVoidDirect, reviewVoidItem, openManualRefundModal, undoTableTopups,
   openGrouponScanModal, openReopenTableModal,
 } from '../logic/tables'
@@ -141,6 +141,9 @@ function pad5(n: number): string {
 
 interface BatchCard {
   id: string
+  batchId: number | null
+  batchNo: number | null
+  canTransfer: boolean
   orderNo5: string
   time: string
   isTake: boolean
@@ -235,6 +238,9 @@ const consumeBatches = computed<BatchCard[]>(() => {
       const no5 = it._orderNo5 ? String(it._orderNo5) : pad5(baseOrderNum.value + idx)
       const card: BatchCard = {
         id: bKey,
+        batchId: it._batchId || null,
+        batchNo: it._batch != null ? Number(it._batch) : null,
+        canTransfer: false,
         orderNo5: no5,
         time: it._batchTime || openedTime,
         isTake: false,
@@ -310,6 +316,8 @@ const consumeBatches = computed<BatchCard[]>(() => {
       c.payDotCls = 'k63-td-ch-post'
     }
     c.commStaff = batchCommOverride.value[c.id] || staffDef
+    // Opus 5.5 P1-4：仅未付清、无待补差的有效消费轮次展示「转单」按钮（已付清直接不显示，无需点了再弹拦截）
+    c.canTransfer = !allVoided && !allPaid && !hasSwapDiff && c.items.some((i: any) => !i.voided && !i.openGift && !i.isCrossGift)
   })
   return orderCards
 })
@@ -327,6 +335,9 @@ const giftBatches = computed<BatchCard[]>(() => {
     if (!map[bKey]) {
       const c: BatchCard = {
         id: bKey,
+        batchId: it._batchId || null,
+        batchNo: it._batch != null ? Number(it._batch) : null,
+        canTransfer: false,
         orderNo5: it._orderNo5 ? String(it._orderNo5) : pad5(baseOrderNum.value + 30 + cards.length),
         time: it._batchTime || openedTime,
         isTake: false,
@@ -358,9 +369,24 @@ const giftBatches = computed<BatchCard[]>(() => {
       c.barCls = 'k63-td-bar-silver'
       c.payLabel = '已退品'
     }
+    // Opus 5.5 P1-4：赠送页签不提供「转单」入口，防止同轮混合单从赠送卡误把正价商品一并转走
+    c.canTransfer = false
   })
   return cards
 })
+
+function onTransferBatch(c: BatchCard) {
+  if (!t.value) return
+  if (c.items.some((i: any) => !i.voided && (i.paidOnline || i.isCrossGift))) {
+    showToast('已付款或已核券订单暂不支持单笔转单，请整桌转台或先退款', true)
+    return
+  }
+  if (c.items.some((i: any) => !i.voided && (i.pendingVoid || i.swapDiffPending))) {
+    showToast('该订单存在待审核或待补差商品，请先处理后再转单', true)
+    return
+  }
+  openBatchTransferPicker(t.value.id, c.batchId, c.batchNo, c.orderNo5, c.id)
+}
 
 // 4) 充值记录
 const topupOrders = computed<any[]>(() => {
@@ -593,10 +619,55 @@ function doStoreWine() {
     startOrdering('store')
     return
   }
-  // 0.8.0 #11 存酒多选：把所有勾选的商品全部带进存酒弹窗（传后端原始 _specText 而非展示拼接字，防扫码/挂起商品匹配失败）
-  const pickedList = checkedItems.value
+  // #11 存酒多选 + 套餐拆解：如果勾选了团购套餐，自动拆出套餐内含的可存酒水（不再把套餐标题带进存酒列表）
+  const menuList: any[] = Array.isArray(state.menu) ? state.menu : []
+  const menuById = new Map<number, any>()
+  menuList.forEach((m: any) => { if (m && !m.isGroupPkg && m._id) menuById.set(Number(m._id), m) })
+  const pickedList: any[] = []
+  checkedItems.value
     .filter((i: any) => !i._wine && !i.voided)
-    .map((i: any) => ({ productId: i._pid || undefined, name: i.name, qty: Math.max(1, Number(i.qty) || 1), specText: i._specText || undefined, fromOrder: true }))
+    .forEach((i: any) => {
+      if (i.isGroupPkg) {
+        let children: any[] = Array.isArray(i._setChildren) ? i._setChildren : []
+        if (!children.length) {
+          const pkgDef = menuList.find((m: any) => m && m.isGroupPkg && m.name === i.name)
+          const contents: any[] = Array.isArray(pkgDef && pkgDef._contents) ? pkgDef._contents : []
+          children = contents.map((c: any) => ({
+            productId: c.productId || undefined,
+            name: c.productName || c.name || '',
+            specText: c.specText || '',
+            qty: Math.max(1, Number(c.quantity || c.qty || 1)) * Math.max(1, Number(i.qty) || 1),
+          })).filter((c: any) => c.name)
+        }
+        if (children.length) {
+          // 优先过滤出已开启可存酒的套餐酒水；若套餐里都未单独勾 canStore，则全部展示供店员增减
+          const storable = children.filter((c: any) => {
+            const m = c.productId ? menuById.get(Number(c.productId)) : menuList.find((x: any) => !x.isGroupPkg && x.name === c.name)
+            return m && m.canStore
+          })
+          const finalChildren = storable.length ? storable : children
+          finalChildren.forEach((c: any) => {
+            pickedList.push({
+              productId: c.productId || undefined,
+              name: c.name,
+              qty: Math.max(1, Number(c.qty) || 1),
+              specText: c.specText || undefined,
+              fromOrder: true,
+            })
+          })
+          return
+        }
+        showToast(`「${i.name}」未配置套餐内酒水明细，请在存酒单中手动选酒`, true)
+        return
+      }
+      pickedList.push({
+        productId: i._pid || undefined,
+        name: i.name,
+        qty: Math.max(1, Number(i.qty) || 1),
+        specText: i._specText || undefined,
+        fromOrder: true,
+      })
+    })
   quickBottleCheckInFromTable(t.value.id, pickedList.length ? pickedList : undefined)
 }
 
@@ -756,6 +827,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                 <view class="k63-td-bhead">
                   <text class="k63-td-btime font-mono-num">{{ c.time }}</text>
                   <view class="flex items-center gap-1.5">
+                    <text v-if="c.canTransfer" class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/[0.08] text-[#E5E8F0] border border-white/[0.14]" data-qa="td-batch-transfer" @click.stop="onTransferBatch(c)">转单</text>
                     <text v-if="c.mergedFrom" class="k63-d1-stamp" data-qa="td-merged-badge">并</text>
                     <text class="k63-td-bono font-mono-num">单号 {{ c.orderNo5 }}</text>
                   </view>
@@ -934,6 +1006,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                 <view class="k63-td-bhead">
                   <text class="k63-td-btime font-mono-num">{{ c.time }}</text>
                   <view class="flex items-center gap-1.5">
+                    <text v-if="c.canTransfer" class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/[0.08] text-[#E5E8F0] border border-white/[0.14]" data-qa="td-batch-transfer" @click.stop="onTransferBatch(c)">转单</text>
                     <text v-if="c.mergedFrom" class="k63-d1-stamp" data-qa="td-merged-badge">并</text>
                     <text class="k63-td-bono font-mono-num">单号 {{ c.orderNo5 }}</text>
                   </view>

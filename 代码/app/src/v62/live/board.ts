@@ -8,6 +8,7 @@ import { refreshApprovalSummary } from './approval'
 
 // ---------- 0.9.0 #3/#11 看板扩展统计卡片 ----------
 export let cardsSeq = 0
+export let cardsCfgSeq = 0
 function mapDashboardCards(raw: any) {
   if (!raw) return null
   return {
@@ -58,26 +59,96 @@ function mapDashboardCards(raw: any) {
       itemCount: r.itemCount || 0,
       orderCount: r.orderCount || 0,
     })),
+    topupMethods: Array.isArray(raw.topupMethods)
+      ? raw.topupMethods.map((m: any) => ({
+          method: m.method || 0,
+          label: m.label || '其他',
+          amount: yuan(m.amount || 0),
+          count: m.count || 0,
+        }))
+      : null,
+    topupLogs: Array.isArray(raw.topupLogs)
+      ? raw.topupLogs.map((t: any) => ({
+          txnId: t.txnId,
+          payMethod: t.payMethod || 0,
+          payLabel: t.payLabel || '其他',
+          amount: yuan(t.amount || 0),
+          undo: !!t.undo,
+          undone: !!t.undone,
+          tableNo: t.tableNo || '',
+          cardName: t.cardName || '',
+          phoneTail: t.phoneTail || '',
+          staffName: t.staffName || '',
+          at: t.at ? hhmm(t.at) : '',
+        }))
+      : [],
   }
 }
 
+let lastCardsKey = ''
+
 export async function loadDashboardCards(range: 'today' | 'week' | 'month' = 'today', opt: { date?: string; back?: number } = {}) {
   const seq = ++cardsSeq
-  try {
-    const raw = await Api.getDashboardCards(range, opt)
-    if (seq !== cardsSeq) return
-    ;(state as any).dashboardCards = mapDashboardCards(raw)
-    if (raw && raw.visibleCards !== undefined) {
-      ;(state as any).dashboardVisibleCards = Array.isArray(raw.visibleCards) ? raw.visibleCards.slice() : null
+  const cfgAtStart = cardsCfgSeq
+  // Opus 5.5 P1-1：切换时段/日期时立即清掉旧时段排行榜与充值明细，杜绝新旧时段混显
+  const reqKey = `${range}|${opt.date || ''}|${opt.back || 0}`
+  if (reqKey !== lastCardsKey) {
+    ;(state as any).dashboardCards = null
+    lastCardsKey = reqKey
+  }
+  ;(state as any).dashboardCardsLoading = true
+  ;(state as any).dashboardCardsError = false
+  let raw: any = null
+  let lastErr: any = null
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      raw = await Api.getDashboardCards(range, opt)
+      lastErr = null
+      break
+    } catch (e) {
+      lastErr = e
+      if (seq !== cardsSeq) return
+      if (attempt === 0) await new Promise((r) => setTimeout(r, 600))
     }
-  } catch (e) {}
+  }
+  if (seq !== cardsSeq) return
+  ;(state as any).dashboardCardsLoading = false
+  if (lastErr || !raw) {
+    ;(state as any).dashboardCardsError = true
+    return
+  }
+  ;(state as any).dashboardCards = mapDashboardCards(raw)
+  // 只有期间没新保存过模块配置，才同步后端返回的 visibleCards，防止覆盖刚保存的勾选
+  if (cfgAtStart === cardsCfgSeq && raw.visibleCards !== undefined) {
+    ;(state as any).dashboardVisibleCards = Array.isArray(raw.visibleCards) ? raw.visibleCards.slice() : null
+  }
+}
+
+export function reloadCurrentDashboardCards() {
+  const id = state.bossRange || 'today'
+  if (id === 'today') return loadDashboardCards('today')
+  if (id === 'custom') {
+    const c = state.bossCustom || {}
+    if (!c.date) return loadDashboardCards('today')
+    return loadDashboardCards((c.mode === 'day' ? 'today' : c.mode) as 'today' | 'week' | 'month', { date: c.date })
+  }
+  const q = BOARD_Q[id]
+  if (q) return loadDashboardCards(q.range, { date: q.date, back: q.back })
+  return loadDashboardCards('today')
 }
 
 export async function saveDashboardCardConfig(cards: string[]) {
+  const cfgSeq = ++cardsCfgSeq
   try {
     await Api.saveDashboardCards(cards)
-    ;(state as any).dashboardVisibleCards = cards.slice()
+    if (cfgSeq === cardsCfgSeq) {
+      ;(state as any).dashboardVisibleCards = cards.slice()
+    }
     showToast('看板模块配置已保存')
+    // 勾开新模块后如当前榜单数据为空或上次超时，立刻自动补拉一次
+    if (!(state as any).dashboardCards || (state as any).dashboardCardsError) {
+      reloadCurrentDashboardCards().catch(() => {})
+    }
     return true
   } catch (e: any) {
     showToast((e && e.msg) || '保存失败，请重试', true)
@@ -261,7 +332,7 @@ export async function refreshBoard() {
   if (seq !== boardSeqAll) return
   state.dashboardData = { ...state.dashboardData, today: pulseOf(t), week: pulseOf(w), month: pulseOf(m) }
   state.pulseTooltipIdx = null
-  loadDashboardCards('today').catch(() => {})
+  reloadCurrentDashboardCards().catch(() => {})
   refreshApprovalSummary().catch(() => {})
   // 团队业绩：只列今晚真有业绩的人，卖得多的在前，最多三个（Gemini 拍板：不列没开张的，"休假"不要，不做排班）
   ;(state as any).teamPerf = (boss.staff || []).filter((s: any) => s.amount > 0 && s.userId !== 0).sort((a: any, b: any) => b.amount - a.amount).slice(0, 3).map((s: any) => ({ name: s.name, text: fmt(yuan(s.amount)), off: false }))

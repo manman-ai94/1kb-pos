@@ -54,7 +54,7 @@ async function onSubmit() {
 <template>
   <view class="k63-staff-mask pointer-events-auto" data-qa="swap-item-modal">
     <view class="absolute inset-0 bg-black/80" @click="closeOverlay()"></view>
-    <view class="k63-td-sheet k63-td-tall fade-in">
+    <view class="relative z-10 w-full sheet-up k63-td-sheet k63-td-tall flex flex-col overflow-hidden">
       <view class="k63-td-head flex items-center gap-2.5 pt-3">
         <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center shrink-0" @click="closeOverlay()">‹</view>
         <view class="flex-1 min-w-0">
@@ -77,7 +77,7 @@ async function onSubmit() {
       </scroll-view>
 
       <!-- 可换商品列表 -->
-      <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
+      <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="min-height:0;">
         <view class="px-4 py-3 space-y-3">
           <view class="grid grid-cols-2 gap-2">
             <view

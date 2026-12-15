@@ -143,6 +143,20 @@ export interface DashboardCardsData {
     items: { tableNo: string; productName: string; quantity: number; amount: number; reason: string; operatedAt: any }[]
   }[]
   waiterOrderRank: { staffId: number; staffName: string; amount: number; itemCount: number; orderCount: number }[]
+  topupMethods?: { method: number; label: string; amount: number; count: number }[]
+  topupLogs?: {
+    txnId: number
+    payMethod: number
+    payLabel: string
+    amount: number
+    undo: boolean
+    undone: boolean
+    tableNo: string
+    cardName: string
+    phoneTail: string
+    staffName: string
+    at: any
+  }[]
 }
 
 export const getDashboardCards = (range: 'today' | 'week' | 'month', opt: { date?: string; back?: number } = {}) => {

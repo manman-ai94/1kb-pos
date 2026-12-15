@@ -8,7 +8,7 @@ defineOptions({ options: { virtualHost: true } })
 // 6.2 的那一版留在 备份/6.3桌台前-2026-12-10/。
 import { live } from '../live'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { state as coreState, fmt, tableUnpaidSpend, tableTotalSpend } from '../core'
+import { state as coreState, fmt, showToast, tableUnpaidSpend, tableTotalSpend } from '../core'
 import { handleLiveEvent, openEmptyTableSheet, openReservedTableSheet, openPendingClearSheet, openTableDetail } from '../logic/tables'
 import { selectTableStatus, selectTableArea, getTableVisualState, tableGrouponMeta, formatOpenDuration, tableCustomerLabel, tableGiftAmount, tableTopupAmount, tableWineFlags, cashCallRows, canCash, openPendingCashSheet } from '../logic/tables63'
 
@@ -24,9 +24,17 @@ const areaTables = computed(() =>
     ? state.tables
     : state.tables.filter((t: any) => t.area === state.areaFilter)
 )
+// Opus 5.5 P1-2：「拼台中」占位卡归入「开台」统计与筛选桶，确保顶部各态合计 100% 等于「全部」且筛选「开台」时不丢失拼台中桌台
+const tableFilterBucket = (t: any) => {
+  const vs = getTableVisualState(t)
+  return vs === 'sharing' ? 'opened' : vs
+}
 const counts = computed(() => {
   const c: Record<string, number> = { empty: 0, reserved: 0, opened: 0, paid: 0, postpay: 0, groupon: 0 }
-  areaTables.value.forEach((t: any) => { c[getTableVisualState(t)]++ })
+  areaTables.value.forEach((t: any) => {
+    const b = tableFilterBucket(t)
+    c[b] = (c[b] || 0) + 1
+  })
   return c
 })
 
@@ -39,7 +47,7 @@ const areas = computed<string[]>(() => (live.on ? ['全部', ...Array.from(new S
 // 第一排区域永远保持当前选中项高亮（不会在点了下面 5 态后整排灭灯）
 const areaOn = (a: string) => state.areaFilter === a
 const filtered = computed(() =>
-  areaTables.value.filter((t: any) => state.statusFilter === 'all' || getTableVisualState(t) === state.statusFilter)
+  areaTables.value.filter((t: any) => state.statusFilter === 'all' || tableFilterBucket(t) === state.statusFilter)
 )
 
 const legend = computed(() => [
@@ -90,12 +98,18 @@ const cards = computed(() =>
     const minMet = hasMin && spend >= t.minSpend
     const minBadge = hasMin ? ('低' + fmtMinShort(t.minSpend) + (minMet ? '✓' : '')) : '无低消'
     const pct = hasMin ? Math.min(100, Math.round((spend / t.minSpend) * 100)) : 0
-    return { t, vs, unpaid, spend, heroAmt, heroAmtNum, dur, customer, topupNum, giftNum, postpayNum, hasTake: wine.hasTake, hasStore: wine.hasStore, staffText, isWalkIn: t.staff === '自来客', hasMin, minMet, minBadge, pct, isEmpty: vs === 'empty', isRes: vs === 'reserved', isOpened: vs === 'opened', isGroup: vs === 'groupon', isPaid: vs === 'paid', hasGroup: g.hasGroup, subs: (t.subBills || []).length }
+    return { t, vs, unpaid, spend, heroAmt, heroAmtNum, dur, customer, topupNum, giftNum, postpayNum, hasTake: wine.hasTake, hasStore: wine.hasStore, staffText, isWalkIn: t.staff === '自来客', hasMin, minMet, minBadge, pct, isEmpty: vs === 'empty', isSharing: vs === 'sharing', isRes: vs === 'reserved', isOpened: vs === 'opened', isGroup: vs === 'groupon', isPaid: vs === 'paid', hasGroup: g.hasGroup, subs: (t.subBills || []).length }
   })
 )
 
 // 真数据下还有"已结清没清台"的桌：样子照母本归到空台，点开还是原来的清台面板（直接开台后端不认）
 const tapEmpty = (t: any) => (t.status === 'pending_clear' ? openPendingClearSheet(t.id) : openEmptyTableSheet(t.id))
+// 0.9.1 #4 主桌清台后仍有拼台子单在座时显示「拼台中」并占用原桌：点击提示占用并直达首个拼台子单
+const tapSharing = (t: any) => {
+  const firstSub = Array.isArray(t.shareSubIds) && t.shareSubIds.length ? t.shareSubIds[0] : ''
+  showToast(`${t.id} 拼台中（桌台已占用，全部拼台清台后释放）`)
+  if (firstSub) openTableDetail(firstSub)
+}
 
 // 顶上的实时任务母本没有。真数据下只有要人去办的（呼叫服务、申请取酒、跨桌赠酒、空桌扫码要认领）才出，而且只是一条极细的单行；
 // 熟桌扫码加单（只是提示）不出（live.ts 取任务时就拿掉了）。平时这里什么都没有，跟母本一样（Gemini 0.6.1 定的）
@@ -163,6 +177,23 @@ const topEv = computed(() => (state.liveEvents || []).find((e: any) => e.kind !=
             </view>
             <view class="k63-d3-foot">
               <text>空台</text>
+            </view>
+          </view>
+          <!-- 拼台中占位卡（0.9.1 #4 主桌清台/撤台后仍有拼台子单在座，原桌保持占用不可新开） -->
+          <view v-else-if="c.isSharing" class="k63-tbl-card k63-tbl-opened" :data-qa="'table-card-' + c.t.id" @click="tapSharing(c.t)">
+            <view class="k63-d3-head">
+              <text class="k63-d3-id font-display">{{ c.t.id }}</text>
+              <text class="k63-d1-stamp">拼</text>
+            </view>
+            <view class="k63-d3-body">
+              <text class="text-sm font-semibold" style="color:#F5A855;">拼台中</text>
+              <text class="k63-d3-cue truncate">{{ c.t.shareCount || 1 }} 桌拼台在座</text>
+            </view>
+            <view class="k63-d3-foot">
+              <view class="k63-d3-who">
+                <view class="k63-d3-dot k63-d3-dot-amber"></view>
+                <text class="truncate">桌台占用中</text>
+              </view>
             </view>
           </view>
           <!-- 预订（方向 ① 精奢账本 · 纯净星云紫玻璃卡，零斜纹，不显示定金） -->

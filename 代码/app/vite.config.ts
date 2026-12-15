@@ -25,9 +25,7 @@ const tw62Classes = () => ({
 // 0.6.0-Prep 主包瘦身：演示酒图（static/demo，0.63 MB）和假收款码只有老页面在用，老页面不进小程序的包了，
 // 这两样也从小程序的包里拿掉（网页版、App 照旧带着）。uni 会把 src/static 整个拷进包，所以在打完包以后删
 import { rmSync, existsSync, readFileSync } from "node:fs";
-import { Agent as HttpsAgent } from "node:https";
 import { join, resolve } from "node:path";
-const tiyanAgent = new HttpsAgent({ keepAlive: false, maxSockets: 16 });
 const slimMp = () => ({
   name: "slim-mp-static",
   closeBundle() {
@@ -62,6 +60,78 @@ const liveStudioServe = () => ({
           return;
         }
       }
+      // 网页实时评审台直连体验服真数据（原生 fetch + 硬超时释放，彻底根治 http-proxy maxSockets 池卡死）
+      if (url.startsWith("/tiyan-api/") || url === "/tiyan-api") {
+        const targetUrl = "https://pos.1kb2027.com" + (req.url || "").replace(/^\/tiyan-api/, "/admin-api");
+        const method = (req.method || "GET").toUpperCase();
+        const fwdHeaders: Record<string, string> = {};
+        for (const [k, v] of Object.entries(req.headers || {})) {
+          const lk = k.toLowerCase();
+          if (lk === "host" || lk === "connection" || lk === "content-length" || lk === "accept-encoding") continue;
+          if (typeof v === "string") fwdHeaders[k] = v;
+          else if (Array.isArray(v)) fwdHeaders[k] = v.join(", ");
+        }
+        const readBody = (): Promise<Buffer | undefined> =>
+          method === "GET" || method === "HEAD"
+            ? Promise.resolve(undefined)
+            : new Promise((resolveBody, rejectBody) => {
+                const chunks: Buffer[] = [];
+                req.on("data", (c: Buffer) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
+                req.on("end", () => resolveBody(chunks.length ? Buffer.concat(chunks) : undefined));
+                req.on("error", rejectBody);
+              });
+        const ac = new AbortController();
+        const timer = setTimeout(() => ac.abort(), 10000);
+        req.on("close", () => {
+          if (!res.writableEnded) ac.abort();
+        });
+        (async () => {
+          try {
+            const body = await readBody();
+            let up: Response | null = null;
+            let lastErr: any = null;
+            const maxTry = method === "GET" || method === "HEAD" ? 2 : 1;
+            for (let i = 0; i < maxTry; i++) {
+              try {
+                up = await fetch(targetUrl, {
+                  method,
+                  headers: fwdHeaders,
+                  body: body as any,
+                  signal: ac.signal,
+                });
+                lastErr = null;
+                break;
+              } catch (e) {
+                lastErr = e;
+                if (ac.signal.aborted) break;
+              }
+            }
+            if (!up) throw lastErr || new Error("upstream failed");
+            res.statusCode = up.status;
+            up.headers.forEach((val, key) => {
+              const lk = key.toLowerCase();
+              if (lk === "content-encoding" || lk === "content-length" || lk === "transfer-encoding" || lk === "connection" || lk === "set-cookie") return;
+              res.setHeader(key, val);
+            });
+            const cookies = typeof (up.headers as any).getSetCookie === "function" ? (up.headers as any).getSetCookie() : [];
+            if (cookies.length) res.setHeader("Set-Cookie", cookies);
+            res.setHeader("Access-Control-Allow-Origin", "*");
+            const buf = Buffer.from(await up.arrayBuffer());
+            if (!res.writableEnded) res.end(buf);
+          } catch (e: any) {
+            if (!res.writableEnded) {
+              if (!res.headersSent) {
+                res.statusCode = 504;
+                res.setHeader("Content-Type", "application/json; charset=utf-8");
+              }
+              res.end(JSON.stringify({ code: 504, msg: "体验服代理超时：" + ((e && e.message) || "network error") }));
+            }
+          } finally {
+            clearTimeout(timer);
+          }
+        })();
+        return;
+      }
       next();
     });
   },
@@ -69,20 +139,6 @@ const liveStudioServe = () => ({
 
 export default defineConfig({
   plugins: [tw62Classes(), uni(), slimMp(), liveStudioServe()],
-  server: {
-    // 网页实时评审台直连体验服真数据（与微信体验版小程序共用同一套实时库，零跨域问题；仅本机 H5 开发态生效，不进小程序包）
-    proxy: {
-      "/tiyan-api": {
-        target: "https://pos.1kb2027.com",
-        changeOrigin: true,
-        secure: true,
-        agent: tiyanAgent,
-        timeout: 12000,
-        proxyTimeout: 12000,
-        rewrite: (p) => p.replace(/^\/tiyan-api/, "/admin-api"),
-      },
-    },
-  },
   build: {
     // 编译出来的代码不留 ES2020 的写法（??、?.）。2026-12-08 第一次往微信上传时被开发者工具拦下：
     // 它上传前会把每个 js 检查一遍，不认 ??（报 invalid file ... Unexpected token ?）。

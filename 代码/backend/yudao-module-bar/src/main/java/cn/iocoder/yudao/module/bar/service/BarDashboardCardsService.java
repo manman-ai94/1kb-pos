@@ -3,8 +3,10 @@ package cn.iocoder.yudao.module.bar.service;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.module.bar.dal.dataobject.*;
 import cn.iocoder.yudao.module.bar.dal.mysql.*;
+import cn.iocoder.yudao.module.bar.enums.BarModules;
 import jakarta.annotation.Resource;
 import lombok.Data;
+import org.springframework.context.ApplicationContext;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -38,6 +40,10 @@ public class BarDashboardCardsService {
     private BarStaffNameService staffNameService;
     @Resource
     private BarShopSettingService shopSettingService;
+    @Resource
+    private BarModuleService moduleService;
+    @Resource
+    private ApplicationContext applicationContext;
 
     public DashboardCardsVO load(BarBizDayService.DateRange range) {
         DashboardCardsVO vo = new DashboardCardsVO();
@@ -214,8 +220,9 @@ public class BarDashboardCardsService {
                 }).toList());
 
         vo.setProductSalesRank(prodSalesMap.values().stream()
-                .sorted(Comparator.comparingInt((ProductAcc a) -> a.soldAmount).reversed()
-                        .thenComparingInt((ProductAcc a) -> a.soldQty).reversed())
+                .sorted(Comparator.comparingInt((ProductAcc a) -> a.soldAmount)
+                        .thenComparingInt((ProductAcc a) -> a.soldQty)
+                        .reversed())
                 .limit(100)
                 .map(a -> {
                     ProductSalesRow r = new ProductSalesRow();
@@ -269,7 +276,68 @@ public class BarDashboardCardsService {
                     return r;
                 }).toList());
 
+        // 6) 充值支付方式明细（复用 BarMemberHook.topupPerfOf，全部分单位计算）
+        fillTopupBreakdown(vo, range, nameCache);
+
         return vo;
+    }
+
+    private void fillTopupBreakdown(DashboardCardsVO vo, BarBizDayService.DateRange range, Map<Long, String> nameCache) {
+        Map<Integer, int[]> methodAgg = new LinkedHashMap<>();
+        methodAgg.put(BarPaymentDO.METHOD_WECHAT, new int[]{0, 0});
+        methodAgg.put(BarPaymentDO.METHOD_ALIPAY, new int[]{0, 0});
+        methodAgg.put(BarPaymentDO.METHOD_CASH, new int[]{0, 0});
+        List<TopupLogRow> logs = new ArrayList<>();
+        if (moduleService.isOn(BarModules.MEMBER)) {
+            List<BarMemberHook.TopupPerf> all = new ArrayList<>();
+            applicationContext.getBeansOfType(BarMemberHook.class).values().forEach(h -> all.addAll(h.topupPerfOf(range)));
+            for (BarMemberHook.TopupPerf t : all) {
+                int m = t.payMethod() == null ? 0 : t.payMethod();
+                int[] agg = methodAgg.computeIfAbsent(m, k -> new int[]{0, 0});
+                agg[0] += t.principal();
+                agg[1] += t.sign();
+            }
+            all.sort(Comparator.comparing(BarMemberHook.TopupPerf::at, Comparator.nullsLast(Comparator.reverseOrder())));
+            int limit = Math.min(all.size(), 50);
+            for (int i = 0; i < limit; i++) {
+                BarMemberHook.TopupPerf t = all.get(i);
+                TopupLogRow lr = new TopupLogRow();
+                lr.setTxnId(t.txnId());
+                lr.setPayMethod(t.payMethod());
+                lr.setPayLabel(topupMethodLabel(t.payMethod()));
+                lr.setAmount(t.principal());
+                lr.setUndo(t.undo());
+                lr.setUndone(t.undone());
+                lr.setTableNo(t.tableNo() == null ? "" : t.tableNo());
+                lr.setCardName(t.cardName() == null ? "" : t.cardName());
+                lr.setPhoneTail(t.phoneTail() == null ? "" : t.phoneTail());
+                lr.setStaffName(userName(t.staffId(), nameCache));
+                lr.setAt(t.at());
+                logs.add(lr);
+            }
+        }
+        List<TopupMethodRow> methodRows = new ArrayList<>();
+        for (Map.Entry<Integer, int[]> e : methodAgg.entrySet()) {
+            TopupMethodRow mr = new TopupMethodRow();
+            mr.setMethod(e.getKey());
+            mr.setLabel(topupMethodLabel(e.getKey()));
+            // Opus 5.5 P1-5：保留真实净额（跨日撤单可为负），确保各支付方式合计与工作台/提成表 topupPerfOf 100% 恒等
+            mr.setAmount(e.getValue()[0]);
+            mr.setCount(Math.max(0, e.getValue()[1]));
+            methodRows.add(mr);
+        }
+        vo.setTopupMethods(methodRows);
+        vo.setTopupLogs(logs);
+    }
+
+    private static String topupMethodLabel(Integer m) {
+        if (m == null) return "其他";
+        return switch (m) {
+            case BarPaymentDO.METHOD_WECHAT -> "微信支付";
+            case BarPaymentDO.METHOD_ALIPAY -> "支付宝";
+            case BarPaymentDO.METHOD_CASH -> "现金";
+            default -> "其他";
+        };
     }
 
     private String userName(Long uid, Map<Long, String> cache) {
@@ -343,6 +411,8 @@ public class BarDashboardCardsService {
         private List<OutputRow> outputStatus = List.of();
         private List<StaffGiftRow> staffGifts = List.of();
         private List<WaiterRankRow> waiterOrderRank = List.of();
+        private List<TopupMethodRow> topupMethods = List.of();
+        private List<TopupLogRow> topupLogs = List.of();
     }
 
     @Data
@@ -406,6 +476,29 @@ public class BarDashboardCardsService {
         private Integer amount;
         private Integer itemCount;
         private Integer orderCount;
+    }
+
+    @Data
+    public static class TopupMethodRow {
+        private Integer method;
+        private String label;
+        private Integer amount;
+        private Integer count;
+    }
+
+    @Data
+    public static class TopupLogRow {
+        private Long txnId;
+        private Integer payMethod;
+        private String payLabel;
+        private Integer amount;
+        private Boolean undo;
+        private Boolean undone;
+        private String tableNo;
+        private String cardName;
+        private String phoneTail;
+        private String staffName;
+        private LocalDateTime at;
     }
 
 }

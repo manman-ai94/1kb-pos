@@ -93,6 +93,86 @@ const foundWines = ref<WineRow[]>([])
 const pickedKeys = ref<string[]>([])
 const takeRid = ridKeeper()
 
+// #11 取酒：同一酒水商品合并到一起选择取出数量（按最早到期优先先进先出分配底层酒瓶）
+interface GroupedWine {
+  groupKey: string
+  wine: string
+  availRows: WineRow[]
+  expiredCount: number
+  totalCount: number
+  pickedQty: number
+  subMeta: string
+}
+
+const groupedWines = computed<GroupedWine[]>(() => {
+  // Opus 5.5 P1-3：按「客人+尾号+酒名+整支/已开封」分组，严禁把未开封整瓶与已喝剩半瓶混在一组；优先分配未在饮用中且最早到期的酒瓶
+  const map = new Map<string, { wine: string; isFull: boolean; avail: WineRow[]; expired: WineRow[] }>()
+  for (const w of foundWines.value) {
+    const isFull = Number(w.remain || 0) >= 100
+    const gKey = `${w.guest || ''}|${w.tail || ''}|${String(w.wine || '').trim() || w.key}|${isFull ? 'full' : 'open'}`
+    let g = map.get(gKey)
+    if (!g) {
+      g = { wine: w.wine, isFull, avail: [], expired: [] }
+      map.set(gKey, g)
+    }
+    if (w.expired) g.expired.push(w)
+    else g.avail.push(w)
+  }
+  const out: GroupedWine[] = []
+  map.forEach((g, groupKey) => {
+    g.avail.sort((a, b) => {
+      const aUse = a.inUseTable ? 1 : 0
+      const bUse = b.inUseTable ? 1 : 0
+      if (aUse !== bUse) return aUse - bUse
+      return a.expireDays - b.expireDays
+    })
+    const pickedQty = g.avail.filter((r) => pickedKeys.value.includes(r.key)).length
+    const first = g.avail[0] || g.expired[0]
+    const parts: string[] = []
+    parts.push(g.isFull ? '未开封整支' : (first && first.remainLabel ? first.remainLabel : '已开封余酒'))
+    if (first) {
+      if (first.guest) parts.push(first.guest + (first.tail ? ' · 尾号' + first.tail : ''))
+      if (g.avail.length > 0) {
+        const minExp = g.avail[0].expireDays
+        parts.push(g.avail[0].inUseTable ? ('已在 ' + g.avail[0].inUseTable + ' 饮用') : ('最早 ' + minExp + ' 天到期'))
+      }
+      if (g.expired.length > 0) parts.push(g.expired.length + ' 支已过期')
+    }
+    out.push({
+      groupKey,
+      wine: g.wine,
+      availRows: g.avail,
+      expiredCount: g.expired.length,
+      totalCount: g.avail.length + g.expired.length,
+      pickedQty,
+      subMeta: parts.join(' · '),
+    })
+  })
+  return out
+})
+
+const totalAvailCount = computed(() => foundWines.value.filter((w) => !w.expired).length)
+
+function setGroupQty(g: GroupedWine, nextQty: number) {
+  if (!g.availRows.length) return showToast('该款存酒均已过期，请联系店主延期', true)
+  const clamped = Math.max(0, Math.min(g.availRows.length, nextQty))
+  const groupKeySet = new Set(g.availRows.map((r) => r.key))
+  const others = pickedKeys.value.filter((k) => !groupKeySet.has(k))
+  const picked = g.availRows.slice(0, clamped).map((r) => r.key)
+  pickedKeys.value = [...others, ...picked]
+  takeRid.done()
+}
+
+function togglePickAllWines() {
+  if (!totalAvailCount.value) return
+  if (pickedKeys.value.length >= totalAvailCount.value) {
+    pickedKeys.value = []
+  } else {
+    pickedKeys.value = foundWines.value.filter((w) => !w.expired).map((w) => w.key)
+  }
+  takeRid.done()
+}
+
 function currentOrderId(): number | undefined {
   if (!t.value) return undefined
   const sbs = Array.isArray(t.value.subBills) ? t.value.subBills : []
@@ -614,31 +694,36 @@ onUnmounted(() => {
             <view v-if="!live.on" class="text-[10px] text-[#8E93A4] font-mono-num">演示酒卡：JK884201 / 取酒号 668842（或 JK591002 / 559910）</view>
           </template>
 
-          <!-- 查出的存酒列表 -->
+          <!-- 查出的存酒列表（#11 同一酒水合并展示，直接加减选择取出数量） -->
           <view class="space-y-2">
             <view class="flex items-center justify-between text-[11px] text-[#8E93A4]">
-              <text>名下在存酒水（{{ foundWines.length }} 瓶）</text>
-              <text v-if="foundWines.length > 0" class="font-mono-num">已选 {{ pickedKeys.length }} 瓶</text>
+              <text>名下在存酒水（{{ groupedWines.length }} 款 · 共 {{ foundWines.length }} 支）</text>
+              <view v-if="totalAvailCount > 0" class="flex items-center gap-2.5 font-mono-num">
+                <text>已选 {{ pickedKeys.length }} 支</text>
+                <text class="text-[#E06478]" @click="togglePickAllWines()">{{ pickedKeys.length >= totalAvailCount ? '清空' : '全选' }}</text>
+              </view>
             </view>
             <view v-if="loading" class="k63-tw-empty">正在查询存酒记录…</view>
-            <view v-else-if="foundWines.length > 0" class="k63-tw-wlist">
+            <view v-else-if="groupedWines.length > 0" class="k63-tw-wlist">
               <view
-                v-for="w in foundWines"
-                :key="w.key"
+                v-for="g in groupedWines"
+                :key="g.groupKey"
                 class="k63-tw-wcard"
-                :class="wineCardCls(w.key)"
-                :data-qa="'tw-wine-' + w.slot"
-                @click="togglePick(w)"
+                :class="g.pickedQty > 0 ? 'k63-tw-wcard-on' : ''"
+                :data-qa="'tw-wine-group-' + g.groupKey"
+                @click="setGroupQty(g, g.pickedQty > 0 ? 0 : 1)"
               >
-                <view class="k63-tw-chk" :class="chkCls(w.key)">✓</view>
                 <view class="flex-1 min-w-0">
-                  <view class="flex items-center justify-between gap-2">
-                    <text class="text-xs text-[#F3F4F8] truncate">{{ w.wine }}</text>
-                    <text class="text-[11px] font-mono-num text-[#CFD6E6] shrink-0">{{ w.remainLabel }}</text>
+                  <view class="flex items-center gap-2">
+                    <text class="text-xs font-medium text-[#F3F4F8] truncate">{{ g.wine }}</text>
+                    <text class="px-1.5 py-0.5 rounded bg-white/[0.08] text-[10px] font-mono-num text-[#CFD6E6] shrink-0">存 {{ g.availRows.length }} 支</text>
                   </view>
-                  <view class="text-[10px] text-[#8E93A4] font-mono-num mt-0.5 truncate">
-                    {{ w.guest }} · 尾号{{ w.tail }} · 卡号 {{ w.cardNo }} · {{ w.inUseTable ? ('已在 ' + w.inUseTable + ' 饮用') : (w.expired ? '已过期' : w.expireDays + '天到期') }}
-                  </view>
+                  <view class="text-[10px] text-[#8E93A4] font-mono-num mt-0.5 truncate">{{ g.subMeta }}</view>
+                </view>
+                <view class="k63-ord-step shrink-0" @click.stop>
+                  <view class="k63-ord-sbtn font-mono-num" @click="setGroupQty(g, g.pickedQty - 1)">−</view>
+                  <text class="k63-ord-sqty font-mono-num">{{ g.pickedQty }}</text>
+                  <view class="k63-ord-sbtn k63-ord-sbtn-p font-mono-num" @click="setGroupQty(g, g.pickedQty + 1)">+</view>
                 </view>
               </view>
             </view>

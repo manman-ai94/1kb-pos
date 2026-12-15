@@ -8,10 +8,9 @@ defineOptions({ options: { virtualHost: true } })
 // - 右下角并排「落单出吧台票」+ 绯红「结账付款」（#17）
 import { live } from '../live'
 import { computed, getCurrentInstance, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { state as coreState, fmt } from '../core'
+import { state as coreState, fmt, closeOverlay } from '../core'
 import { img } from '@/utils/format'
 import { quickAddDraft, decMenuDraft, changeDraftItemQty, setMenuDraftQty, setDraftItemQty, clearOrderDraft, openOrderSpecModal, submitOrderDraft, submitAndCheckout, submitGiftDraft, submitStoreDraft } from '../logic/ordering'
-import { openTableDetail } from '../logic/tables'
 
 const state = coreState as any
 const cartOpen = ref<boolean>(false)
@@ -109,9 +108,11 @@ const catSections = computed(() =>
 const cats = computed<string[]>(() => catSections.value.map((s) => s.cat))
 
 function exitOrdering() {
+  // 0.9.1 #23 点单界面返回后回到桌台界面
   state.orderingMode = 'order'
   state.subScreen = null
-  if (t.value) openTableDetail(t.value.id)
+  state.tab = 'tables'
+  closeOverlay()
 }
 const scrollTarget = ref<string>('')
 let scrollLockUntil = 0
@@ -389,18 +390,20 @@ function toggleCartDrawer() {
         <view v-if="draftCount > 0" class="k63-ord-badge font-mono-num">{{ draftCount }}</view>
         <text class="k63-ord-cart-amt font-mono-num">{{ mode === 'store' ? `${draftCount} 支` : fmt(draftTotal) }}</text>
       </view>
-      <view v-if="mode === 'gift'" class="k63-ord-cta-row">
+      <view v-if="mode === 'gift'" class="flex-1 flex items-center justify-end">
         <view
-          class="as-btn k63-ord-btn-pay flex-1"
+          class="as-btn k63-ord-btn-pay"
           :class="draftCount > 0 ? '' : 'k63-ord-btn-dim'"
+          style="min-width:132px;padding:0 22px;"
           data-qa="ord-gift-submit-btn"
           @click="cartOpen = false; submitGiftDraft()"
         >赠送{{ draftCount > 0 ? `（${draftCount} 份）` : '' }}</view>
       </view>
-      <view v-else-if="mode === 'store'" class="k63-ord-cta-row">
+      <view v-else-if="mode === 'store'" class="flex-1 flex items-center justify-end">
         <view
-          class="as-btn k63-ord-btn-pay flex-1"
+          class="as-btn k63-ord-btn-pay"
           :class="draftCount > 0 ? '' : 'k63-ord-btn-dim'"
+          style="min-width:132px;padding:0 22px;"
           data-qa="ord-store-submit-btn"
           @click="cartOpen = false; submitStoreDraft()"
         >存酒{{ draftCount > 0 ? `（${draftCount} 支）` : '' }}</view>

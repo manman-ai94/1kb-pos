@@ -701,10 +701,8 @@ public class BarOrderService {
             if (BarSettleService.inReopen(order)) {
                 throw exception(ORDER_IN_REOPEN, "撤台");
             }
-            // 6.2 搭台：主单（占着主单位置的）在还有子单时不能撤；子单自己可以撤
-            if (order.getTableId().equals(order.getOpenKey()) && !siblings(order).isEmpty()) {
-                throw exception(SUB_BLOCKS, "撤台");
-            }
+            // 0.9.1 #4 有搭台时主桌台允许直接撤台/清台；撤掉主单后由剩余拼台子单接管 open_key 锁住原桌（保留其 subNo>=1，前端主桌显示「拼台中」）
+            boolean wasMainSlot = order.getTableId() != null && order.getTableId().equals(order.getOpenKey());
             List<BarOrderBatchDO> batches = batchMapper.selectList(BarOrderBatchDO::getOrderId, id);
             // 0.6.7 开台例送的那几份不拦撤台（客人没点别的就走了）：撤的时候随单清掉
             List<BarOrderItemDO> openGifts = openGiftService.rowsOf(id);
@@ -722,9 +720,22 @@ public class BarOrderService {
                 shiftId = held == null ? null : held.id();
             }
             closeOrder(id, BarOrderDO.STATUS_CANCELED, null, shiftId);
+            boolean restoredOld = false;
             if (old != null && id.equals(old.getNextOrderId()) && old.getStatus() == BarOrderDO.STATUS_PAID
                     && old.getOpenKey() == null && order.getOpenKey() != null) {
                 backOnTable(old.getId(), order);
+                restoredOld = true;
+            }
+            if (wasMainSlot && !restoredOld) {
+                BarOrderDO keeper = promoteMainSlotKeepSubNo(order.getTableId(), id);
+                // Opus 5.5 P0-1：主单撤台时把未免除的主单低消继承给接手锁桌的拼台子单（取较大值），彻底堵死「开包厢→拼台→撤主单」逃低消漏洞
+                if (keeper != null && !Boolean.TRUE.equals(order.getMinWaived()) && nz(order.getMinSpend()) > nz(keeper.getMinSpend())) {
+                    orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                            .eq(BarOrderDO::getId, keeper.getId())
+                            .set(BarOrderDO::getMinSpend, order.getMinSpend())
+                            .set(BarOrderDO::getMinWaived, false)
+                            .set(BarOrderDO::getMinWaivedBy, null));
+                }
             }
         });
     }
@@ -1240,7 +1251,7 @@ public class BarOrderService {
      */
     private BarOrderDO takeOver(BarOrderDO old, Long userId) {
         BarTableDO table = requireUsableTable(old.getTableId());
-        clearTable(old.getId(), userId);
+        clearTable(old.getId(), userId, false);
         BarOrderDO order = newOrder(table, old.getGuests());
         // 6.2：客人还是那一桌，负责员工、熟客照旧
         order.setStaffId(old.getStaffId());
@@ -1595,6 +1606,181 @@ public class BarOrderService {
         if (paidNet(to) > 0) {
             voucherFit.fit(to);
         }
+    }
+
+    /**
+     * 0.9.1 #25 单笔转单：把 batchId 这一轮点单从原单整笔转到另一张在座单（targetOrderId）或空台（targetTableId）。
+     * 财务红线：
+     * 1. 按单号从小到大加行锁，杜绝死锁；空台则锁桌并开新单；
+     * 2. 任一单反结账中、该批次含待审退换赠或待补差、含已付款/已核券/邻桌赠酒明细、原单存在整单折扣/优惠、或转走后原单多收款，一律拦截；
+     * 3. 同步迁移 bar_order_batch / bar_order_item / bar_order_adjust，按整数分重算两单 totalAmount 与 grouponAmount，触发优惠重算与代金券适配。
+     */
+    public Long transferBatch(Long batchId, Long targetTableId, Long targetOrderId) {
+        if (batchId == null) {
+            throw exception(BATCH_NOT_EXISTS);
+        }
+        if (targetOrderId == null && targetTableId == null) {
+            throw exception(TABLE_NOT_EXISTS);
+        }
+        BarOrderBatchDO seen = batchMapper.selectById(batchId);
+        if (seen == null) {
+            throw exception(BATCH_NOT_EXISTS);
+        }
+        Long fromId = seen.getOrderId();
+        return transactionTemplate.execute(tx -> {
+            BarOrderDO from;
+            BarOrderDO to;
+            boolean openedNewTarget = false;
+            if (targetOrderId != null) {
+                if (fromId.equals(targetOrderId)) {
+                    throw exception(ORDER_MERGE_SELF);
+                }
+                BarOrderDO first = lockOpenOrder(Math.min(fromId, targetOrderId));
+                BarOrderDO second = lockOpenOrder(Math.max(fromId, targetOrderId));
+                from = first.getId().equals(fromId) ? first : second;
+                to = first.getId().equals(targetOrderId) ? first : second;
+            } else {
+                from = lockOpenOrder(fromId);
+                BarTableDO dstTable = lockFreeTable(targetTableId);
+                rejectOccupied(dstTable, orderMapper.selectOne(BarOrderDO::getOpenKey, targetTableId));
+                String srcLabel = nz(from.getSubNo()) > 0 ? from.getTableNo() + "-拼" + from.getSubNo() : from.getTableNo();
+                BarOrderDO created = newOrder(dstTable, from.getGuests() != null && from.getGuests() > 0 ? from.getGuests() : 2);
+                created.setStaffId(from.getStaffId());
+                if (nz(dstTable.getMinSpend()) > 0) {
+                    created.setMinSpend(dstTable.getMinSpend());
+                }
+                created.setRemark("转单自 " + srcLabel);
+                try {
+                    orderMapper.insert(created);
+                } catch (DuplicateKeyException e) {
+                    rejectOccupied(dstTable, lockTableOrder(targetTableId));
+                    throw exception(TABLE_ALREADY_OPEN, dstTable.getNo());
+                }
+                shiftLock.hold("转单");
+                to = created;
+                openedNewTarget = true;
+            }
+            if (BarSettleService.inReopen(from) || BarSettleService.inReopen(to)) {
+                throw exception(ORDER_IN_REOPEN, "转单");
+            }
+            BarOrderBatchDO batch = batchMapper.selectById(batchId);
+            if (batch == null || !from.getId().equals(batch.getOrderId())) {
+                throw exception(BATCH_MOVED);
+            }
+            // Opus 5.5 P1-2：禁止把「开台例送」轮次单笔转走（否则原单撤台找不到例送、目标桌凭空多例送）
+            Set<Long> openGiftBatches = openGiftService.rowsOf(from.getId()).stream()
+                    .map(BarOrderItemDO::getBatchId).filter(Objects::nonNull).collect(Collectors.toSet());
+            if (openGiftBatches.contains(batchId)) {
+                throw exception(BATCH_TRANSFER_PAID);
+            }
+            List<BarOrderItemDO> batchItems = itemMapper.selectList(BarOrderItemDO::getBatchId, batchId);
+            if (batchItems.isEmpty()) {
+                throw exception(BATCH_NOT_EXISTS);
+            }
+            List<Long> itemIds = batchItems.stream().map(BarOrderItemDO::getId).toList();
+            long pendingCount = voidRequestMapper.selectCount(new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO>()
+                    .in(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getItemId, itemIds)
+                    .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getStatus, cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO.STATUS_PENDING));
+            if (pendingCount > 0 || batchItems.stream().anyMatch(it -> Boolean.TRUE.equals(it.getSwapDiffPending()))) {
+                throw exception(VOID_APPROVAL_BLOCKS_PAY);
+            }
+            for (BarOrderItemDO it : batchItems) {
+                if (Boolean.TRUE.equals(it.getPaidMark())
+                        || (it.getCrossFrom() != null && !it.getCrossFrom().isBlank())) {
+                    throw exception(BATCH_TRANSFER_PAID);
+                }
+            }
+            long activeSetCoupons = paymentMapper.selectCount(new LambdaQueryWrapperX<BarPaymentDO>()
+                    .eq(BarPaymentDO::getOrderId, from.getId())
+                    .eq(BarPaymentDO::getMethod, BarPaymentDO.METHOD_GROUPON)
+                    .eq(BarPaymentDO::getCouponActive, 1)
+                    .in(BarPaymentDO::getGrouponItemId, itemIds));
+            if (activeSetCoupons > 0) {
+                throw exception(BATCH_TRANSFER_PAID);
+            }
+            if (rateOf(from) != 100 || nz(from.getReduceAmount()) != 0 || Boolean.TRUE.equals(from.getWipeZero())
+                    || from.getPromoId() != null) {
+                throw exception(ORDER_MERGE_DIRTY);
+            }
+            if (!openedNewTarget) {
+                requireMergeInto(to);
+                boolean batchHasPromoGift = adjustMapper.selectCount(new LambdaQueryWrapperX<BarOrderAdjustDO>()
+                        .eq(BarOrderAdjustDO::getBatchId, batchId)
+                        .eq(BarOrderAdjustDO::getType, BarOrderAdjustDO.TYPE_GIFT)
+                        .isNotNull(BarOrderAdjustDO::getPromoId)) > 0;
+                if (batchHasPromoGift && (to.getPromoId() != null || hasPromoGift(to.getId()))) {
+                    throw exception(ORDER_MERGE_PROMO, from.getTableNo(), to.getTableNo());
+                }
+            }
+            int batchTotal = 0;
+            int batchGroupon = 0;
+            for (BarOrderItemDO it : batchItems) {
+                if (nz(it.getKind()) == BarOrderItemDO.KIND_IN_SET) {
+                    continue;
+                }
+                int amt = nz(it.getAmount());
+                batchTotal = Math.addExact(batchTotal, amt);
+                if (nz(it.getKind()) == BarOrderItemDO.KIND_SET) {
+                    batchGroupon = Math.addExact(batchGroupon, amt);
+                }
+            }
+            int newFromTotal = Math.max(0, nz(from.getTotalAmount()) - batchTotal);
+            int newFromGroupon = Math.max(0, nz(from.getGrouponAmount()) - batchGroupon);
+            String fromLabel = nz(from.getSubNo()) > 0 ? from.getTableNo() + "-拼" + from.getSubNo() : from.getTableNo();
+            BarOrderBatchDO bUpd = new BarOrderBatchDO();
+            bUpd.setId(batchId);
+            bUpd.setOrderId(to.getId());
+            bUpd.setBatchNo(nextBatchNo(to.getId()));
+            bUpd.setMergedFromTable(batch.getMergedFromTable() != null && !batch.getMergedFromTable().isBlank()
+                    ? batch.getMergedFromTable() : fromLabel);
+            batchMapper.updateById(bUpd);
+
+            itemMapper.update(null, new LambdaUpdateWrapper<BarOrderItemDO>()
+                    .eq(BarOrderItemDO::getBatchId, batchId)
+                    .set(BarOrderItemDO::getOrderId, to.getId()));
+            // Opus 5.5 P1-4：按 batchId 或 itemId IN 双重条件迁移调账记录，防止仅填 itemId 的退/赠/换记录遗留在原单
+            adjustMapper.update(null, new LambdaUpdateWrapper<BarOrderAdjustDO>()
+                    .and(w -> w.eq(BarOrderAdjustDO::getBatchId, batchId).or().in(BarOrderAdjustDO::getItemId, itemIds))
+                    .set(BarOrderAdjustDO::getOrderId, to.getId()));
+
+            BarOrderDO fromUpd = new BarOrderDO();
+            fromUpd.setId(from.getId());
+            fromUpd.setTotalAmount(newFromTotal);
+            fromUpd.setGrouponAmount(newFromGroupon);
+            orderMapper.updateById(fromUpd);
+            from.setTotalAmount(newFromTotal);
+            from.setGrouponAmount(newFromGroupon);
+
+            int newToTotal = Math.addExact(nz(to.getTotalAmount()), batchTotal);
+            int newToGroupon = Math.addExact(nz(to.getGrouponAmount()), batchGroupon);
+            BarOrderDO toUpd = new BarOrderDO();
+            toUpd.setId(to.getId());
+            toUpd.setTotalAmount(newToTotal);
+            toUpd.setGrouponAmount(newToGroupon);
+            orderMapper.updateById(toUpd);
+            to.setTotalAmount(newToTotal);
+            to.setGrouponAmount(newToGroupon);
+
+            totalNotifier.changed(from);
+            totalNotifier.changed(to);
+            if (paidNet(from) > 0) {
+                voucherFit.fit(from);
+            }
+            if (paidNet(to) > 0) {
+                voucherFit.fit(to);
+            }
+            // Opus 5.5 P1-3：在代金券/优惠全部重算后，复用结账页同一 BarPayService.payable 复核原单是否多收，超收则抛错整事务回滚
+            BarOrderDO freshFrom = orderMapper.selectById(from.getId());
+            int afterFromPayable = BarPayService.payable(
+                    nz(freshFrom.getTotalAmount()), nz(freshFrom.getGrouponAmount()),
+                    rateOf(freshFrom), nz(freshFrom.getReduceAmount()),
+                    nz(freshFrom.getPromoOff()), Boolean.TRUE.equals(freshFrom.getWipeZero()),
+                    nz(freshFrom.getGrouponOff()));
+            if (paidNet(freshFrom) > afterFromPayable) {
+                throw exception(BATCH_TRANSFER_OVERPAID);
+            }
+            return to.getId();
+        });
     }
 
     /**
@@ -2035,13 +2221,22 @@ public class BarOrderService {
 
     /** 清台：已结清的单从桌上拿下来，记下谁几点清的。调用前这张单已经锁住 */
     private void clearTable(Long id, Long userId) {
+        clearTable(id, userId, true);
+    }
+
+    /** promoteSibling：独立清台传 true（主单清台后仍有拼台子单则由子单接管锁桌）；takeOver 接新单传 false（新单立刻占主位） */
+    private void clearTable(Long id, Long userId, boolean promoteSibling) {
         BarOrderDO cur = orderMapper.selectById(id);
+        boolean wasMainSlot = promoteSibling && cur != null && cur.getTableId() != null && cur.getTableId().equals(cur.getOpenKey());
         dropLinks(id);
         orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
                 .eq(BarOrderDO::getId, id)
                 .set(BarOrderDO::getOpenKey, null)
                 .set(BarOrderDO::getClearedAt, LocalDateTime.now())
                 .set(BarOrderDO::getClearedBy, userId));
+        if (wasMainSlot) {
+            promoteMainSlotKeepSubNo(cur.getTableId(), id);
+        }
         if (cur != null && cur.getTableId() != null) {
             BarTableDO tbl = tableMapper.selectById(cur.getTableId());
             if (tbl != null && Boolean.TRUE.equals(tbl.getTempReopen())) {
@@ -2054,6 +2249,35 @@ public class BarOrderService {
                 }
             }
         }
+    }
+
+    /**
+     * 0.9.1 #4 主单离桌（清台或撤台）后，若同桌仍有拼台子单在座，把最早的一张子单 open_key 提到主桌 tableId 锁住物理桌台，
+     * 同时严禁清零其 subNo（保持 subNo>=1，前端主桌卡片显示「拼台中 · 桌台占用中」，子单卡保持独立「A1-拼1」）。
+     * 先普通读查是否有剩余拼台，再按主键行锁更新，避免无拼台时对 (table_id, open_key) 加间隙锁引发跨桌并发死锁。
+     */
+    private BarOrderDO promoteMainSlotKeepSubNo(Long tableId, Long excludeOrderId) {
+        if (tableId == null) {
+            return null;
+        }
+        List<BarOrderDO> remain = orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+                .eq(BarOrderDO::getTableId, tableId)
+                .isNotNull(BarOrderDO::getOpenKey)
+                .ne(BarOrderDO::getId, excludeOrderId)
+                .orderByAsc(BarOrderDO::getStatus)
+                .orderByAsc(BarOrderDO::getId));
+        for (BarOrderDO cand : remain) {
+            BarOrderDO locked = orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
+                    .eq(BarOrderDO::getId, cand.getId()).last("FOR UPDATE"));
+            if (locked != null && locked.getOpenKey() != null && tableId.equals(locked.getTableId())) {
+                orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                        .eq(BarOrderDO::getId, locked.getId())
+                        .set(BarOrderDO::getOpenKey, tableId));
+                locked.setOpenKey(tableId);
+                return locked;
+            }
+        }
+        return null;
     }
 
     /**

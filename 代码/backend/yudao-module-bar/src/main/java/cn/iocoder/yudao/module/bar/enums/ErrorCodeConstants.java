@@ -54,6 +54,10 @@ public interface ErrorCodeConstants {
     ErrorCode ORDER_MERGE_PROMO_DENIED = new ErrorCode(1_100_004_042, "{} 用着「{}」 · 需相应权限");
     /** 出品时这一轮刚被并到别的单上 */
     ErrorCode BATCH_MOVED = new ErrorCode(1_100_004_043, "刚并了台，刷新后再点");
+    /** 0.9.1 #25 单笔转单拦截已付款/已核券/邻桌赠酒轮次 */
+    ErrorCode BATCH_TRANSFER_PAID = new ErrorCode(1_100_004_044, "已付款或已核券订单暂不支持单笔转单，请整桌转台或先退款");
+    /** 0.9.1 #25 单笔转单后原桌已收款大于剩余应付 */
+    ErrorCode BATCH_TRANSFER_OVERPAID = new ErrorCode(1_100_004_045, "原桌已收款大于转单后剩余应付，请先处理退款再转单");
 
     // ========== 结账 1-100-005-000 ==========
     ErrorCode PAY_DISCOUNT_LOCKED = new ErrorCode(1_100_005_000, "已经收过钱，优惠不能再改");

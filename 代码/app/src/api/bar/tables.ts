@@ -103,6 +103,8 @@ export const placeGiftOrder = (orderId: number, items: PlaceItem[], remark?: str
   request<number>('POST', '/bar/order/place-gift', { orderId, items, remark, requestId: requestId || undefined })
 export const moveOrder = (orderId: number, tableId: number) => request<boolean>('POST', '/bar/order/move', { orderId, tableId })
 export const mergeOrder = (fromId: number, toId: number) => request<boolean>('POST', '/bar/order/merge', { fromId, toId })
+export const transferOrderBatch = (body: { batchId: number; targetTableId?: number; targetOrderId?: number }) =>
+  request<number>('POST', '/bar/order/transfer-batch', body)
 
 // ---------- 0.7.2 Phase 3：退品审批 / 团购扫码核销 / 复台 ----------
 export const submitVoidRequest = (b: { itemId: number; quantity?: number; reason: string; part?: string; requestId?: string }) =>

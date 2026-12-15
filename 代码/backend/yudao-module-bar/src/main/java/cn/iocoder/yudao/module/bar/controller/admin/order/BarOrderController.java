@@ -384,6 +384,12 @@ public class BarOrderController {
         return success(true);
     }
 
+    @PostMapping("/transfer-batch")
+    @Operation(summary = "0.9.1 #25 单笔转单：把这一轮订单（batchId）转到另一张在座单（targetOrderId）或空台（targetTableId），返回目标订单编号")
+    public CommonResult<Long> transferBatch(@Valid @RequestBody TransferBatchReqVO reqVO) {
+        return success(orderService.transferBatch(reqVO.getBatchId(), reqVO.getTargetTableId(), reqVO.getTargetOrderId()));
+    }
+
     @GetMapping("/open-list")
     @Operation(summary = "桌台上的单：进行中的、已结清还没清台的、反结账中不占桌的。每张带应收（payable，跟结账页同一个算法）；"
             + "几轮待出品只算占着桌的单（含这张桌上接新单之前那几张没出品的），不占桌的是 0")
@@ -936,6 +942,16 @@ public class BarOrderController {
         private Long fromId;
         @NotNull(message = "请选并到哪张单")
         private Long toId;
+    }
+
+    @Data
+    public static class TransferBatchReqVO {
+        @NotNull(message = "请选要转走的订单")
+        private Long batchId;
+        /** 目标空台编号（转到空台自动开单时传） */
+        private Long targetTableId;
+        /** 目标在座订单编号（转到在座桌台时传） */
+        private Long targetOrderId;
     }
 
     /** 一键清台 */

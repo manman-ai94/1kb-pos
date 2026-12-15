@@ -1930,10 +1930,12 @@ public class BarPayService {
         // 下面就认不出它是主单、不提升子单，桌上明明还有人没买单，桌子却空出来能再开台（Gemini 6.3 体检查出来的 P0）
         boolean onTable = order.getOpenKey() != null;
         boolean wasMain = onTable && order.getTableId().equals(order.getOpenKey());
-        List<BarOrderDO> others = !onTable ? List.of() : orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+        List<BarOrderDO> allOnTableOthers = !onTable ? List.of() : orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
                 .eq(BarOrderDO::getTableId, order.getTableId()).isNotNull(BarOrderDO::getOpenKey)
-                .ne(BarOrderDO::getId, order.getId()).eq(BarOrderDO::getStatus, BarOrderDO.STATUS_OPEN)
-                .orderByAsc(BarOrderDO::getId));
+                .ne(BarOrderDO::getId, order.getId())
+                .orderByAsc(BarOrderDO::getStatus).orderByAsc(BarOrderDO::getId));
+        List<BarOrderDO> others = allOnTableOthers.stream()
+                .filter(o -> Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(o.getStatus())).toList();
         boolean leave = onTable && (clearTable || !others.isEmpty());
         if (leave) {
             update.set(BarOrderDO::getOpenKey, null)
@@ -1943,10 +1945,17 @@ public class BarPayService {
         orderMapper.update(null, update);
         if (leave) {
             order.setOpenKey(null);
-            if (wasMain && !others.isEmpty()) {
-                orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
-                        .eq(BarOrderDO::getId, others.get(0).getId())
-                        .set(BarOrderDO::getOpenKey, order.getTableId()));
+            if (wasMain && !allOnTableOthers.isEmpty()) {
+                // Opus 5.5 P1-1：按 CAS 条件 isNotNull(openKey) 依次尝试提升仍在桌的拼台子单，严禁把并发已清台子单复活成僵尸锁桌单
+                for (BarOrderDO cand : allOnTableOthers) {
+                    int n = orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                            .eq(BarOrderDO::getId, cand.getId())
+                            .isNotNull(BarOrderDO::getOpenKey)
+                            .set(BarOrderDO::getOpenKey, order.getTableId()));
+                    if (n > 0) {
+                        break;
+                    }
+                }
             }
             // 离了桌的单不该再跟别的桌联着：两头的联台指针一起清
             if (order.getLinkedOrderId() != null) {

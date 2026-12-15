@@ -58,6 +58,21 @@ export function itemsOf(detail: any) {
   for (const b of detail.batches || []) {
     const bTime = b.orderedAt ? mdhms(b.orderedAt) : ''
     const bSrc = b.selfOrder ? '扫码 · 点单' : (b.orderedByName ? b.orderedByName + ' / APP · 点单' : 'APP · 点单')
+    // #11 预先收集每个团购套餐（KIND_SET）内含的酒水子项（KIND_IN_SET），供勾选套餐存酒时拆出具体酒水
+    const setChildMap: Record<number, { productId: number; name: string; specText: string; qty: number }[]> = {}
+    for (const rawIt of b.items || []) {
+      if (rawIt.kind !== Api.KIND_IN_SET) continue
+      const pid = Number(rawIt.parentItemId || 0)
+      const q = Math.max(0, (rawIt.quantity || 0) - (rawIt.voidQuantity || 0))
+      if (pid <= 0 || q <= 0 || !rawIt.productId) continue
+      if (!setChildMap[pid]) setChildMap[pid] = []
+      setChildMap[pid].push({
+        productId: Number(rawIt.productId),
+        name: rawIt.productName || '',
+        specText: rawIt.specText || '',
+        qty: q,
+      })
+    }
     for (const it of b.items || []) {
       if (it.kind === Api.KIND_IN_SET) continue // 套餐里的一杯：金额 0、只管出品，账单上跟着套餐那一行走
       const left = it.quantity - it.voidQuantity
@@ -95,9 +110,11 @@ export function itemsOf(detail: any) {
         _mergedFrom: (b as any).mergedFromTable || '',
         isBottle: isBottleProduct(it.productId),
         isGroupPkg: it.kind === Api.KIND_SET,
+        _setChildren: isSet ? (setChildMap[it.id] || []) : undefined,
         rushed: !!it.rushedAt,
         _id: it.id,
         _pid: it.productId,
+        _batchId: b.id,
         _batch: b.batchNo,
         _batchTime: bTime,
         _batchSrc: bSrc,
@@ -229,11 +246,33 @@ export async function refreshTables(): Promise<void> {
       return
     }
     const remarkMap = loadOrderRemarks()
-    // 0.8.0 #8 & P0-3 渲染同桌全部在座订单（含已付未清台 pending_clear 与拼台子单），严禁丢弃任何未清台订单
+    // 0.8.0 #8 & 0.9.1 #4 渲染同桌全部在座订单（含已付未清台 pending_clear 与拼台子单）；
+    // 主单已清台/撤台但仍有拼台子单（subNo > 0）在座时，主桌展示「拼台中」占用占位卡，拼台子单仍保持独立「桌号-拼N」
+    const mainHit = hits.find((h) => (h.o.subNo || 0) === 0)
+    const subHits = hits.filter((h) => (h.o.subNo || 0) > 0)
+    if (!mainHit && subHits.length > 0) {
+      const shareStaff = subHits
+        .map((h) => (h.o.staffId ? who(h.o) : '自来客'))
+        .filter((v: string, i: number, a: string[]) => v && a.indexOf(v) === i)
+        .join(' / ')
+      builtTables.push({
+        ...base,
+        id: t.no,
+        status: 'sharing',
+        shareCount: subHits.length,
+        shareSubIds: subHits.map((h) => `${t.no}-拼${h.o.subNo}`),
+        guests: subHits.reduce((s, h) => s + (h.o.guests || 0), 0),
+        staff: shareStaff || '拼台中',
+        openedAt: hhmm(subHits[0].o.openedAt),
+        _openedAtMs: subHits[0].o.openedAt || 0,
+        minSpend: yuan((t as any).minSpend),
+        subBills: [],
+      })
+    }
     hits.forEach((h, idx) => {
       const o = h.o
-      const isSub = idx > 0
-      const cardId = isSub ? `${t.no}-拼${o.subNo || idx}` : t.no
+      const isSub = (o.subNo || 0) > 0
+      const cardId = isSub ? `${t.no}-拼${o.subNo || (idx + 1)}` : t.no
       K.ordersByNo[cardId] = [o]
       if (isSub) K.tableByNo[cardId] = t
       const orderRemark = (o as any).remark != null ? String((o as any).remark) : (remarkMap[String(o.id)] || '')
@@ -652,8 +691,11 @@ export async function clearTableNow(tid: string, reopen: boolean) {
     await Api.clearOrder(o.id)
     await refreshTables()
     closeOverlay()
-    if (reopen) {
-      const tbl = state.tables.find((x: any) => x.id === tid)
+    const tblAfter = state.tables.find((x: any) => x.id === tid)
+    if (tblAfter && tblAfter.status === 'sharing') {
+      showToast(`${tid} 主单已清台 · 当前拼台中（桌台仍占用）`)
+    } else if (reopen) {
+      const tbl = tblAfter
       ;(state as any).openForm = {
         guests: 2,
         openType: 'walkin',
@@ -693,7 +735,8 @@ export async function cancelActiveTable() {
     await Api.cancelOrder(o.id)
     await refreshTables()
     closeOverlay()
-    showToast(`${tid} 已撤台`)
+    const afterTbl = state.tables.find((x: any) => x.id === tid)
+    showToast(afterTbl && afterTbl.status === 'sharing' ? `${tid} 主单已撤台 · 当前拼台中（桌台仍占用）` : `${tid} 已撤台`)
   } catch (e) { fail(e) } finally { live.busy = false }
 }
 
@@ -930,13 +973,45 @@ export async function executeTableRelation(mode: string, targetId: string) {
       else await Api.mergeOrder(o.id, to.id)
     }
     await refreshTables()
+    if (mode === 'transfer') {
+      // 0.9.1 #24 转台后回到桌台界面
+      ;(state as any).activeTableId = targetId
+      state.activeSubBillIdx = 0
+      closeOverlay()
+      ;(state as any).subScreen = null
+      ;(state as any).tab = 'tables'
+      showToast(`已从 ${srcId} 转台至 ${targetId}`)
+      return
+    }
     if (mode !== 'link') {
       const landed = (state.tables || []).find((x: any) => x.subBills && x.subBills[0] && x.subBills[0]._orderId === targetOrderId)
       ;(state as any).activeTableId = landed ? landed.id : targetId
       state.activeSubBillIdx = 0
     }
     reshow()
-    showToast(mode === 'transfer' ? `已从 ${srcId} 转台至 ${targetId}` : mode === 'link' ? `${srcId} 与 ${targetId} 已建立双向联台` : `${srcId} 已并入 ${targetId}`)
+    showToast(mode === 'link' ? `${srcId} 与 ${targetId} 已建立双向联台` : `${srcId} 已并入 ${targetId}`)
+  } catch (e) { fail(e); refreshTables().catch(() => {}) } finally { live.busy = false }
+}
+
+// 0.9.1 #25 单笔转单：把本桌某一轮订单（batchId）转到另一张在座桌台或空台
+export async function transferOrderBatch(srcTid: string, batchId: number | null, _batchNo: number | null, orderNo5: string, targetId: string) {
+  if (live.busy) return
+  if (!batchId) return showToast('未找到可转单的订单编号，请刷新重试', true)
+  const targetOrd = ord(targetId)
+  const targetTbl = K.tableByNo[targetId]
+  if (!targetOrd && !targetTbl) return showToast('目标桌台不可用', true)
+  live.busy = true
+  try {
+    await Api.transferOrderBatch({
+      batchId,
+      targetOrderId: targetOrd ? targetOrd.id : undefined,
+      targetTableId: targetOrd ? undefined : targetTbl.id,
+    })
+    await refreshTables()
+    ;(state as any).activeTableId = srcTid
+    state.activeSubBillIdx = 0
+    reshow()
+    showToast(`已将单号 ${orderNo5 || ''} 转至 ${targetId}`)
   } catch (e) { fail(e); refreshTables().catch(() => {}) } finally { live.busy = false }
 }
 
@@ -995,7 +1070,8 @@ export async function confirmSubOpenTable(tid: string, goOrder = false) {
       state.orderDraft = []
       ;(state as any).subScreen = 'ordering'
     } else {
-      openOverlay('TableDetailSheet', {})
+      ;(state as any).subScreen = null
+      state.tab = 'tables'
     }
     const staffTxt = isWalkIn ? '自来客' : f.staff
     showToast(`已生成拼台 ${newId} · 营销 ${staffTxt}`)
@@ -1021,7 +1097,8 @@ export async function finishAlreadyPaidSubBill() {
     else await Api.settle(o.id, true)
     await refreshTables()
     const t = state.tables.find((x: any) => x.id === tid)
-    if (t && t.status !== 'pending_clear' && t.status !== 'empty' && t.subBills.length) { state.activeSubBillIdx = 0; reshow(); showToast(`${tid} 这一张子单已付清结束（其余搭台继续在座）`) }
+    if (t && t.status === 'sharing') { closeOverlay(); showToast(`${tid} 主单已清台 · 当前拼台中（桌台仍占用）`) }
+    else if (t && t.status !== 'pending_clear' && t.status !== 'empty' && t.subBills.length) { state.activeSubBillIdx = 0; reshow(); showToast(`${tid} 这一张子单已付清结束（其余搭台继续在座）`) }
     else { closeOverlay(); showToast(`${tid} 已结束，桌台恢复空台`) }
   } catch (e) { fail(e) } finally { live.busy = false }
 }

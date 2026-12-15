@@ -331,15 +331,58 @@ export function openPendingClearSheet(tid) {
   openOverlay('PendingClearSheet', { tid });
 }
 
+// 0.9.1 #4 演示模式同步主桌「拼台中」占位状态：主单离桌仍有拼台子单 → 主桌置 sharing；最后一个子单离桌 → 释放主桌回 empty
+function applyDemoTableLeave(t) {
+  if (!t) return 'empty';
+  if (t.isSubCard) {
+    const baseNo = t.parentTableNo || String(t.id).replace(/-拼\d+$/, '');
+    const ti = state.tables.findIndex(x => x.id === t.id);
+    if (ti >= 0) state.tables.splice(ti, 1);
+    const leftSubs = state.tables.filter(x => x.isSubCard && x.parentTableNo === baseNo);
+    const parent = state.tables.find(x => x.id === baseNo);
+    if (parent && parent.status === 'sharing') {
+      if (leftSubs.length > 0) {
+        parent.shareCount = leftSubs.length;
+        parent.shareSubIds = leftSubs.map(x => x.id);
+      } else {
+        Object.assign(parent, { status: 'empty', shareCount: 0, shareSubIds: [], guests: 0, staff: '', openedAt: '', deposit: 0, vipHint: '', subBills: [] });
+      }
+    }
+    return 'sub_removed';
+  }
+  const activeSubs = state.tables.filter(x => x.isSubCard && x.parentTableNo === t.id);
+  if (activeSubs.length > 0) {
+    Object.assign(t, {
+      status: 'sharing',
+      shareCount: activeSubs.length,
+      shareSubIds: activeSubs.map(x => x.id),
+      guests: activeSubs.reduce((s, x) => s + (x.guests || 0), 0),
+      staff: activeSubs.map(x => x.staff).filter((v, i, a) => v && a.indexOf(v) === i).join(' / ') || '拼台中',
+      subBills: [],
+      vipHint: '',
+      deposit: 0,
+      linkedTo: null,
+    });
+    return 'sharing';
+  }
+  Object.assign(t, { status: 'empty', shareCount: 0, shareSubIds: [], guests: 0, staff: '', openedAt: '', subBills: [], vipHint: '', deposit: 0, linkedTo: null });
+  return 'empty';
+}
+
 export function clearTableNow(tid, reopen) {
   if (live.on) return L.clearTableNow(tid, reopen);
   const t = state.tables.find(x => x.id === tid);
   unlinkPartnerSafely(t);
   state.lockers.forEach(l => { if (l.inUseTable === tid) l.inUseTable = null; });
-  Object.assign(t, { status: 'empty', guests: 0, staff: '', subBills: [], vipHint: '', deposit: 0 });
+  const mode = applyDemoTableLeave(t);
   closeOverlay();
-  if (reopen) openEmptyTableSheet(tid);
-  else { showToast(`${tid} 已清台为空`); }
+  if (mode === 'sharing') {
+    showToast(`${tid} 主单已清台 · 当前拼台中（桌台仍占用）`);
+  } else if (reopen && mode === 'empty') {
+    openEmptyTableSheet(tid);
+  } else {
+    showToast(`${tid} 已清台为空`);
+  }
 }
 
 // ==================== Table Detail Sheet ====================
@@ -371,12 +414,11 @@ export function finishAlreadyPaidSubBill() {
     showToast(`${t.id} · ${label} 已付清结束（其余搭台继续在座）`);
     renderTableDetailSheet();
   } else {
-    // 6.3 母本：结清直接回空台，没有"待清台"这一步
-    t.status = 'empty';
-    t.guests = 0; t.staff = ''; t.openedAt = ''; t.vipHint = '';
-    t.subBills = [];
+    unlinkPartnerSafely(t);
+    state.lockers.forEach(l => { if (l.inUseTable === t.id) l.inUseTable = null; });
+    const mode = applyDemoTableLeave(t);
     closeOverlay();
-    showToast(`${t.id} 已结清并恢复空台`);
+    showToast(mode === 'sharing' ? `${t.id} 主单已清台 · 当前拼台中（桌台仍占用）` : `${t.id} 已结清并恢复空台`);
   }
 }
 
@@ -684,8 +726,61 @@ export function openTableActionsMenu() {
   openOverlay('TableActionsMenu', {});
 }
 
-export function openTargetTablePicker(mode) {
-  openOverlay('TargetTablePicker', { mode });
+export function openTargetTablePicker(mode, extra = {}) {
+  openOverlay('TargetTablePicker', { mode, ...extra });
+}
+
+// 0.9.1 #25 打开单笔转单目标桌选择器
+export function openBatchTransferPicker(tid, batchId, batchNo, orderNo5, batchKey = '') {
+  openOverlay('TargetTablePicker', { mode: 'batch_transfer', tid, batchId, batchNo, orderNo5, batchKey });
+}
+
+// 0.9.1 #25 执行单笔转单（真数据调后端 /bar/order/transfer-batch，演示模式本地迁移该轮商品）
+export function transferOrderBatch(srcTid, batchId, batchNo, orderNo5, targetId, batchKey = '') {
+  if (live.on) return L.transferOrderBatch(srcTid, batchId, batchNo, orderNo5, targetId);
+  const src = state.tables.find(x => x.id === srcTid);
+  const dst = state.tables.find(x => x.id === targetId);
+  if (!src || !dst) return;
+  const sb = src.subBills && src.subBills[state.activeSubBillIdx];
+  if (!sb) return;
+  const matchFn = (it) => {
+    if (it._wine || (it.name && String(it.name).startsWith('取存酒'))) return false;
+    if (batchNo != null && it._batch != null) return String(it._batch) === String(batchNo);
+    if (batchKey === 'demo_paid') return !!it.paidOnline && !it.gifted;
+    if (batchKey === 'demo_unpaid') return !it.paidOnline && !it.gifted;
+    if (batchKey && batchKey.startsWith('g_')) return !!it.gifted;
+    return !it.paidOnline;
+  };
+  const moving = (sb.items || []).filter(matchFn);
+  if (!moving.length) {
+    showToast('未找到可转单的商品明细', true);
+    return;
+  }
+  if (moving.some(i => i.paidOnline || i.isCrossGift)) {
+    showToast('已付款或已核券订单暂不支持单笔转单，请整桌转台或先退款', true);
+    return;
+  }
+  sb.items = (sb.items || []).filter(it => !moving.includes(it));
+  if (dst.status === 'empty') {
+    const now = new Date();
+    const hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    Object.assign(dst, {
+      status: 'occupied',
+      guests: src.guests || 2,
+      staff: src.staff || state.currentStaff || '自来客',
+      openedAt: hm,
+      _openedAtMs: Date.now(),
+      subBills: [{ label: '主单', partialPaid: 0, partialLogs: [], items: [] }],
+    });
+  }
+  if (!dst.subBills || !dst.subBills.length) {
+    dst.subBills = [{ label: '主单', partialPaid: 0, partialLogs: [], items: [] }];
+  }
+  const tagged = moving.map(it => ({ ...it, _mergedFrom: it._mergedFrom || src.id }));
+  dst.subBills[0].items.unshift(...tagged);
+  state.activeTableId = src.id;
+  renderTableDetailSheet();
+  showToast(`已将单号 ${orderNo5 || ''} 转至 ${dst.id}`);
 }
 
 export function executeTableRelation(mode, targetId) {
@@ -716,7 +811,11 @@ export function executeTableRelation(mode, targetId) {
       }
     }
     state.activeTableId = dst.id;
+    closeOverlay();
+    state.subScreen = null;
+    state.tab = 'tables';
     showToast(`已从 ${src.id} 转台至 ${dst.id}`);
+    return;
   } else if (mode === 'merge') {
     unlinkPartnerSafely(src);
     dst.guests += src.guests;
@@ -851,7 +950,10 @@ export function confirmSubOpenTable(tid, goOrder = false) {
   state.activeTableId = newId;
   state.activeSubBillIdx = 0;
   if (goOrder) startOrdering();
-  else openTableDetail(newId);
+  else {
+    state.subScreen = null;
+    state.tab = 'tables';
+  }
   showToast(`已生成拼台 ${newId} · 营销 ${staff}`);
 }
 
@@ -884,12 +986,7 @@ export function cancelActiveTable() {
   if (hasPaidOrItems) { showToast('单上仍有酒水或已收款，请先处理后再撤台', true); return; }
   unlinkPartnerSafely(t);
   state.lockers.forEach(l => { if (l.inUseTable === t.id) l.inUseTable = null; });
-  if (t.isSubCard) {
-    const ti = state.tables.findIndex(x => x.id === t.id);
-    if (ti >= 0) state.tables.splice(ti, 1);
-  } else {
-    Object.assign(t, { status: 'empty', guests: 0, staff: '', openedAt: '', deposit: 0, vipHint: '', subBills: [] });
-  }
+  const mode = applyDemoTableLeave(t);
   closeOverlay();
-  showToast(`${t.id} 已撤台`);
+  showToast(mode === 'sharing' ? `${t.id} 主单已撤台 · 当前拼台中（桌台仍占用）` : `${t.id} 已撤台`);
 }

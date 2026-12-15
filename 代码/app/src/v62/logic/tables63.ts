@@ -219,6 +219,7 @@ export function tableGrouponMeta(t) {
 // 0.8.0 #14 已结清未清台（pending_clear）保持消费红卡外观，绝不伪装成空台，点入可继续点单或手动清台
 export function getTableVisualState(t) {
   if (t.status === 'empty') return 'empty';
+  if (t.status === 'sharing') return 'sharing';
   if (t.status === 'pending_clear') return 'paid';
   if (t.status === 'reserved') return 'reserved';
   const spend = tableTotalSpend(t);

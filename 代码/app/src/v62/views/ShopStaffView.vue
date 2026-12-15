@@ -175,7 +175,7 @@ async function savePosGiftProducts() {
     <!-- 0.9.0 #5 职位可赠送商品配置弹窗 -->
     <view v-if="giftModalPos" class="k63-staff-mask">
       <view class="absolute inset-0 bg-black/80" @click="giftModalPos = null"></view>
-      <view class="k63-td-sheet k63-td-tall fade-in" data-qa="shop-pos-gift-modal">
+      <view class="relative z-10 w-full sheet-up k63-td-sheet k63-td-tall flex flex-col overflow-hidden" data-qa="shop-pos-gift-modal">
         <view class="k63-td-head flex items-center gap-2.5 pt-3">
           <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center shrink-0" @click="giftModalPos = null">‹</view>
           <view class="flex-1 min-w-0">
@@ -200,7 +200,7 @@ async function savePosGiftProducts() {
           >仅限指定商品（{{ giftSelectedIds.length }}）</view>
         </view>
 
-        <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
+        <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="min-height:0;">
           <view class="px-4 py-3 space-y-3">
             <view v-if="giftAllAllowed" class="p-4 rounded-2xl bg-white/[0.03] border border-white/[0.06] text-center space-y-1">
               <view class="text-xs font-medium text-[#CFD6E6]">当前设为「全店商品可赠」</view>
