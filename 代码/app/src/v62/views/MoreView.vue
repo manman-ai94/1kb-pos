@@ -9,7 +9,7 @@ import { openShiftCloseModal, openAddExpenseModal } from '../logic/more'
 import { openExpenseDetailModal, openCreditTabsModal, openAuditModal, openClosingPosterModal } from '../logic/boss'
 import { openMemberSheet } from '../logic/member63'
 import { openShopScreen, openShopSignerSheet, openShopOpenGiftSheet } from '../logic/shop63'
-import { shopCan, shopIsOwner, shopPerfOn, shopPresetReadable, bpPct, refreshShopHome, loadLeakBrief, leakBriefNow, leakBadCount, toggleAutoClearAfterPay } from '../live'
+import { shopCan, shopIsOwner, shopPerfOn, shopPresetReadable, bpPct, refreshShopHome, loadLeakBrief, leakBriefNow, leakBadCount, toggleAutoClearAfterPay, refreshApprovalSummary } from '../live'
 import { openLeakSheet, leakCanSee } from '../logic/risk63'
 
 const state = coreState as any
@@ -47,7 +47,8 @@ const giftSub = computed(() => { const g = shop.value.openGift; return g && g.en
 // 0.6.8 漏水体检：入口行上的小结（今日有几样要看）。进这一页时取一遍；数没取到之前不写几项
 const leakBad = computed(() => leakBadCount(leakBriefNow()))
 const leakSum = computed(() => (leakBad.value === null ? '' : leakBad.value > 0 ? leakBad.value + ' 项要看' : '今日正常'))
-onMounted(() => { if (canShop.value) refreshShopHome(); if (leakCanSee()) loadLeakBrief() })
+const apprSummary = computed(() => state.approvalSummary || { total: 0, voidCount: 0, swapCount: 0, overGiftCount: 0 })
+onMounted(() => { if (canShop.value) refreshShopHome(); if (leakCanSee()) loadLeakBrief(); if (live.on) refreshApprovalSummary() })
 </script>
 
 <template>
@@ -68,6 +69,13 @@ onMounted(() => { if (canShop.value) refreshShopHome(); if (leakCanSee()) loadLe
         <view class="w-full p-3.5 rounded-2xl card-metal flex items-center justify-between text-xs" @click="openAddExpenseModal()">
           <text>记一笔零散现金支出</text>
           <text class="text-[#8E93A4] font-mono-num">本班现金 {{ fmt(shiftCashExp) }} ›</text>
+        </view>
+        <view v-if="live.on" class="w-full p-3.5 rounded-2xl card-metal flex items-center justify-between text-xs" data-qa="more-approvals-entry" @click="state.subScreen = 'approvals'">
+          <view class="flex items-center gap-2">
+            <text>管理审批（退品 / 换品 / 超额赠）</text>
+            <text v-if="apprSummary.total > 0" class="px-1.5 py-0.5 rounded-full bg-[#C4253D] text-[10px] text-white font-mono-num">{{ apprSummary.total }}</text>
+          </view>
+          <text class="text-[#8E93A4]">{{ apprSummary.total > 0 ? `待审 ${apprSummary.total} ›` : '查看记录 ›' }}</text>
         </view>
       </view>
 

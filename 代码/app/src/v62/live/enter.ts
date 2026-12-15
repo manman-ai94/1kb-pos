@@ -8,6 +8,7 @@ import { refreshOrders } from './orders'
 import { pulseOf, refreshBoard } from './board'
 import { refreshLockers } from './wake'
 import { refreshMore, refreshShift } from './more'
+import { refreshApprovalSummary } from './approval'
 
 // ---------- 进真数据模式 ----------
 export async function enterLive() {
@@ -34,6 +35,13 @@ export async function enterLive() {
     canCash: (me.perms as any).canCash !== false,
     // 0.7.2 #4/#5 退品权限：店主或岗位开了 canVoid 可直接退品并审批；否则提审挂「审」
     canVoid: !!me.owner || !!(me.perms as any).canVoid,
+    // 0.9.0 #5 岗位可赠送商品白名单（null=全店可赠；数组=仅限列表内商品）；点单模式与本班赠额
+    giftProductIds: me.owner ? null : ((me.perms as any).giftProductIds ?? null),
+    giftQuota: null,
+    orderingMode: 'order',
+    approvalSummary: { total: 0, voidCount: 0, swapCount: 0, overGiftCount: 0 },
+    dashboardCards: null,
+    dashboardVisibleCards: null,
     teamRank: null,
     reservations: [], // 演示数据里现在带着母本的预订了：真数据进来前先清掉
     // 0.6.1 会员储值：这家店开没开通（没开通的，更多页不出入口、结账页不出"会员卡"）
@@ -53,6 +61,7 @@ export async function enterLive() {
   if (me.modules.includes('wine')) refreshLockers().catch(() => {}) // 开台填熟客尾号时要拿它对存酒
   if (state.role === 'boss') refreshBoard().catch(fail)
   refreshShift().catch(() => {})
+  refreshApprovalSummary().catch(() => {})
   live.ready = true
 }
 

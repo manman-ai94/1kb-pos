@@ -112,7 +112,7 @@ function confirmAdd() {
             type="number"
             :maxlength="2"
             :value="qtyText"
-            class="k63-op-step-val font-mono-num text-center w-10 bg-transparent text-[#F3F4F8]"
+            class="k63-op-step-val font-mono-num text-center w-8 bg-transparent text-[#F3F4F8]"
             data-qa="spec-qty-input"
             @input="onSpecQtyInput"
             @blur="onSpecQtyBlur"

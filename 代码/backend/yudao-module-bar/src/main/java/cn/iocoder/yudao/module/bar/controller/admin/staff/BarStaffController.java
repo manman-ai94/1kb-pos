@@ -91,6 +91,13 @@ public class BarStaffController {
         return success(true);
     }
 
+    @PostMapping("/position-gift-products")
+    @Operation(summary = "0.9.0 #5 按职位勾选可赠送商品（productIds 为 null 表示全店商品可赠，否则按列表限制）")
+    public CommonResult<Boolean> positionGiftProducts(@Valid @RequestBody PositionGiftProductsVO reqVO) {
+        staffService.savePositionGiftProducts(reqVO.getId(), reqVO.getProductIds());
+        return success(true);
+    }
+
     /** 只抄要存的那几栏（排序、几个人、能不能改都不是存的） */
     private static BarPositionDO toPosition(PositionVO reqVO) {
         BarPositionDO p = new BarPositionDO();
@@ -183,6 +190,14 @@ public class BarStaffController {
         private Long id;
     }
 
+    @Data
+    public static class PositionGiftProductsVO {
+        @NotNull(message = "请选岗位")
+        private Long id;
+        /** null=全店商品可赠；列表=仅允许列表中的商品ID */
+        private List<Long> productIds;
+    }
+
     /**
      * 岗位和它的权限（十样）。新建、改都用它：整条覆盖、所有字段必填（少一个报"请选……"、什么都不改）。
      * 不再"不填当关"：改岗位是整条写回去的，没带的开关会被当成"不变"、没带的每班赠送却会被写成不限，同一个接口两种意思。
@@ -202,6 +217,8 @@ public class BarStaffController {
         private Boolean giftLimited;
         /** 每班最多送多少，单位：分。限额时必填，1 分到 10 万元；按原价算，每人各算各的，预设优惠送的不算 */
         private Integer giftCap;
+        /** 0.9.0 #5 该职位允许赠送的商品ID列表（null=全店可赠） */
+        private List<Long> giftProductIds;
         /** 整单优惠最低能到几折，百分数：100 是不能优惠，90 是最多优惠到 9 折，10 是不限 */
         @NotNull(message = "请选最多能优惠到几折")
         private Integer discountFloor;

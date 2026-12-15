@@ -63,6 +63,8 @@ import ReopenTableModal from './overlays/ReopenTableModal.vue'
 import SmartTakeWineModal from './overlays/SmartTakeWineModal.vue'
 // 0.8.0 #5：手动分渠道原路退款弹窗
 import ManualRefundModal from './overlays/ManualRefundModal.vue'
+// 0.9.0 #9：已付款商品换品审批弹窗
+import SwapItemModal from './overlays/SwapItemModal.vue'
 const o = computed(() => (ui as any).overlay)
 </script>
 
@@ -118,4 +120,5 @@ const o = computed(() => (ui as any).overlay)
   <ReopenTableModal v-else-if="o && o.name === 'ReopenTableModal'" v-bind="o.props" />
   <SmartTakeWineModal v-else-if="o && o.name === 'SmartTakeWineModal'" v-bind="o.props" />
   <ManualRefundModal v-else-if="o && o.name === 'ManualRefundModal'" v-bind="o.props" />
+  <SwapItemModal v-else-if="o && o.name === 'SwapItemModal'" v-bind="o.props" />
 </template>

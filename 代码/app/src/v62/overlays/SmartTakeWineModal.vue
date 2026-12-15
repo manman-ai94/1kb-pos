@@ -491,7 +491,7 @@ onUnmounted(() => {
 <template>
   <view class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
     <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @click="backToTable()"></view>
-    <view class="relative sheet-up k63-op-sheet k63-op-compact flex flex-col overflow-hidden">
+    <view class="relative sheet-up k63-td-sheet k63-td-tall flex flex-col overflow-hidden">
       <view class="k63-op-top-pin">
         <view class="k63-op-grabber"></view>
         <view class="k63-op-head">

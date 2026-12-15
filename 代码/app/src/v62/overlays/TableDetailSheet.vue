@@ -20,7 +20,8 @@ import { quickBottleCheckInFromTable, openLockerCardModal } from '../logic/locke
 import { openMemberSheet } from '../logic/member63'
 import { startOrdering } from '../logic/ordering'
 import { startCheckout } from '../logic/checkout'
-import { live as liveOn, live, openCustomerNote, loadQrDue } from '../live'
+import { live as liveOn, live, openCustomerNote, loadQrDue, cancelSwapDiffItem, reviewApprovalCenter } from '../live'
+import { me } from '@/utils/session'
 import { openStaffQrPaySheet, canCash } from '../logic/tables63'
 
 const state = coreState as any
@@ -262,6 +263,7 @@ const consumeBatches = computed<BatchCard[]>(() => {
     const allVoided = c.items.length > 0 && c.items.every((i: any) => i.voided)
     const allPaid = !allVoided && c.items.every((i: any) => i.paidOnline || i.gifted || i.voided)
     const hasGroup = c.items.some((i: any) => i.isGroupPkg && !i.voided)
+    const hasSwapDiff = c.items.some((i: any) => !i.voided && i.swapDiffPending)
     const isUnpaidPending = c.items.some((i: any) => !i.voided && (i._unpaidOrder || (i.isGroupPkg && !i.paidOnline)))
     if (allVoided) {
       c.isPostpay = false
@@ -270,6 +272,16 @@ const consumeBatches = computed<BatchCard[]>(() => {
       c.barCls = 'k63-td-bar-silver'
       c.payLabel = '已退品'
       c.payDotCls = 'k63-td-ch-cash'
+    } else if (hasSwapDiff) {
+      c.isPostpay = true
+      c.payState = 'unpaid'
+      c.cardCls = 'k63-td-bcard-unpaid'
+      c.barCls = 'k63-td-bar-red'
+      c.payTapCls = 'k63-td-pay-tap-red'
+      c.payTxtCls = 'k63-td-unpaid-txt'
+      c.payLabel = '待补差'
+      c.payDotCls = 'k63-td-ch-wx'
+      c.total = c.items.reduce((s: number, i: any) => s + (i.voided ? 0 : (i.swapDiffPending && i.swapDiffAmount > 0 ? i.swapDiffAmount : i.price * i.qty)), 0)
     } else if (allPaid) {
       const pm = resolvePaidLabel(c.items)
       c.isPostpay = false
@@ -335,8 +347,17 @@ const giftBatches = computed<BatchCard[]>(() => {
       cards.push(c)
     }
     map[bKey].items.push(it)
-    const orig = it._giftVal != null ? Number(it._giftVal) : (Number(it.price) || 0) * (Number(it.qty) || 1)
-    map[bKey].total += orig
+    if (!it.voided) {
+      const orig = it._giftVal != null ? Number(it._giftVal) : (Number(it.price) || 0) * (Number(it.qty) || 1)
+      map[bKey].total += orig
+    }
+  })
+  cards.forEach((c) => {
+    const allVoided = c.items.length > 0 && c.items.every((i: any) => i.voided)
+    if (allVoided) {
+      c.barCls = 'k63-td-bar-silver'
+      c.payLabel = '已退品'
+    }
   })
   return cards
 })
@@ -378,9 +399,9 @@ const takenWines = computed<any[]>(() =>
   ((sb.value && sb.value.items) || []).filter((it: any) => it._wine || (it.name && String(it.name).startsWith('取存酒')))
 )
 
-// 顶部 3 分类金额汇总 & 还需支付总额（未付 + 低消差额）
+// 顶部 3 分类金额汇总 & 还需支付总额（未付 + 低消差额）；已撤销充值单只留痕不计入汇总
 const consumeTotal = computed(() => consumeBatches.value.reduce((s, c) => s + c.total, 0))
-const topupTotal = computed(() => topupOrders.value.reduce((s, x) => s + (Number(x.amount) || 0), 0))
+const topupTotal = computed(() => topupOrders.value.filter((x: any) => !x.undone).reduce((s, x) => s + (Number(x.amount) || 0), 0))
 const giftTotal = computed(() => giftBatches.value.reduce((s, c) => s + c.total, 0))
 const dueTotal = computed(() => Math.max(0, unpaid.value + minGap.value))
 const isEmptyOpened = computed(() => (!hasAnyItems.value || giftOnly.value) && !hasPaidMoney.value && overpaidAmt.value === 0)
@@ -390,6 +411,32 @@ const payBtnAmt = computed(() => (qrOnly.value ? (qrAmt.value > 0 ? qrAmt.value 
 const isLinkedZero = computed(() => !isEmptyOpened.value && !!(t.value && t.value.linkedTo) && payBtnAmt.value === 0)
 const hasPendingAudit = computed(() => !!(t.value && (t.value.pendingVoidCount > 0 || (t.value.subBills || []).some((s: any) => (s.items || []).some((i: any) => i.pendingVoid)))))
 const canApproveVoid = computed(() => canVoidDirect())
+const canApproveOverGift = computed(() => !liveOn.on || !!me.owner || !!((me.perms as any) && (me.perms as any).canAdmin))
+function canApproveItemReq(it: any): boolean {
+  if (!it) return false
+  if (it.pendingReqType === 3) return canApproveOverGift.value
+  return canApproveVoid.value
+}
+async function onInlineReview(it: any, approve: boolean) {
+  if (!it) return
+  if (liveOn.on && (it.pendingReqType === 2 || it.pendingReqType === 3)) {
+    await reviewApprovalCenter(
+      { id: it.pendingVoidRequestId, reqType: it.pendingReqType, swapDiffAmount: (Number(it.pendingSwapDiffAmount) || 0) * 100, isGroupPkg: !!it.isGroupPkg },
+      approve,
+    )
+    return
+  }
+  reviewVoidItem(it, approve)
+}
+function onPaySwapDiff(it: any) {
+  if (!t.value || !it) return
+  if (qrOnly.value) return openStaffQrPaySheet(t.value.id)
+  startCheckout([it.uid])
+}
+function openApprovalsFromTable() {
+  closeOverlay()
+  state.subScreen = 'approvals'
+}
 
 const checkedSet = computed(() => new Set(checkedUids.value))
 const checkedItems = computed<any[]>(() => ((sb.value && sb.value.items) || []).filter((i: any) => checkedSet.value.has(i.uid) && !i.voided))
@@ -448,6 +495,7 @@ function isTopupChecked(tp: any): boolean {
 }
 
 function toggleTopupCheck(tp: any) {
+  if (!tp || tp.undone) return
   const id = Number(tp && (tp._id || tp.id))
   if (!id) return
   const idx = checkedTopupIds.value.indexOf(id)
@@ -475,10 +523,11 @@ function onClearTableBtn() {
 }
 
 // ---------- 底部 3 排按钮动作 ----------
-// 0.7.0 #13 支持多选批量退品
+// 0.7.0 #13 支持多选批量退品（R2-P0：换品待补差商品严禁直接退品，须点「取消换品」或补清差价）
 function doVoidChecked() {
   if (!checkedItems.value.length) return showToast('请先勾选要退的商品', true)
-  const list = checkedItems.value
+  const list = checkedItems.value.filter((i: any) => !i.swapDiffPending)
+  if (!list.length) return showToast('待补差商品请直接点击「取消换品」或先补清差价', true)
   if (list.length === 1) {
     const first = list[0]
     if (first.isCrossGift) return declineCrossTableGift(first.uid)
@@ -493,16 +542,34 @@ function doVoidChecked() {
 function doSwapChecked() {
   if (!checkedItems.value.length) return showToast('请先勾选要换的商品', true)
   const first = checkedItems.value[0]
-  if (first.paidOnline) return showToast('已付商品请先走原路退再点单', true)
+  if (first.isGroupPkg || first.gifted || first.voided || first.pendingVoid || first.swapDiffPending) {
+    return showToast('团购套餐、赠品、挂审或待补差商品不支持换品', true)
+  }
+  // 0.9.0 #9 已付款商品走换品审批（新价>=原价，平价直出票、高价挂起待补差）
+  if (first.paidOnline || (sb.value && sb.value._settled)) {
+    checkedUids.value = []
+    openOverlay('SwapItemModal', {
+      itemUid: first.uid,
+      itemId: first._id,
+      itemName: first.name,
+      itemQty: Math.max(1, Number(first.qty) || 1),
+      itemAmount: (Number(first.price) || 0) * Math.max(1, Number(first.qty) || 1),
+    })
+    return
+  }
+  // 未付款后结商品直接退品重下单
   promptVoidOrRefund(first.uid, false)
-  showToast(`换品：确认退掉「${first.name}」后点单选新品`)
+  showToast(`未付款商品请直接退掉「${first.name}」后重新点单`)
 }
 
-// 0.8.0 #2 支持同时勾选多个商品批量赠送
+// 0.8.0 #2 支持勾选多个已点商品批量改赠；0.9.0 #5 未勾选时直接进入「赠送点单」界面
 function doGiftChecked() {
-  if (!checkedItems.value.length) return showToast('请先勾选要赠送的商品', true)
-  const targets = checkedItems.value.filter((i: any) => !i.gifted && !i.paidOnline && !i.isGroupPkg && !i.voided && !i.pendingVoid && !i._wine)
-  if (!targets.length) return showToast('勾选的商品已付/已赠/挂审或为团购套餐，无法改赠', true)
+  if (!checkedItems.value.length) {
+    startOrdering('gift')
+    return
+  }
+  const targets = checkedItems.value.filter((i: any) => !i.gifted && !i.paidOnline && !i.isGroupPkg && !i.voided && !i.pendingVoid && !i.swapDiffPending && !i._wine)
+  if (!targets.length) return showToast('勾选的商品已付/已赠/挂审/待补差或为团购套餐，无法改赠', true)
   const uids = targets.map((i: any) => i.uid)
   giftItems(uids)
   const uidSet = new Set(uids)
@@ -521,6 +588,11 @@ function doTopup() {
 
 function doStoreWine() {
   if (!t.value) return
+  // 0.9.0 #5 未勾选商品直接进入「存酒选品」界面，只展示可存酒商品，选完填客人信息存柜
+  if (!checkedItems.value.length) {
+    startOrdering('store')
+    return
+  }
   // 0.8.0 #11 存酒多选：把所有勾选的商品全部带进存酒弹窗（传后端原始 _specText 而非展示拼接字，防扫码/挂起商品匹配失败）
   const pickedList = checkedItems.value
     .filter((i: any) => !i._wine && !i.voided)
@@ -584,6 +656,12 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
             </view>
             <text class="k63-td-seg-v font-mono-num">{{ fmtTabYuan(giftTotal) }}</text>
           </view>
+        </view>
+
+        <!-- 0.9.0 P0-1 整单待审批提醒条（含赠送点单超额等无具体明细行的审批单，一键直达管理审批中心） -->
+        <view v-if="hasPendingAudit" class="mt-2 px-3 py-2 rounded-xl bg-[#C4253D]/15 border border-[#C4253D]/40 flex items-center justify-between gap-2" data-qa="td-pending-banner">
+          <text class="text-[11px] text-[#F4F6FA] truncate">本桌有待审批事项，处理完成后可结账</text>
+          <text class="text-[11px] font-semibold text-[#F07D92] shrink-0" data-qa="td-go-approvals" @click="openApprovalsFromTable()">去审批 ›</text>
         </view>
 
         <!-- 翻台/拼台切换 + 低消/熟客合并成单行，干净零杂噪 -->
@@ -694,7 +772,8 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                       <view class="k63-td-chk" :class="it.voided ? 'opacity-50' : isChecked(it.uid) ? 'k63-td-chk-on' : ''">{{ it.voided ? '×' : isChecked(it.uid) ? '✓' : '' }}</view>
                       <view class="k63-td-bname-wrap">
                         <text class="k63-td-bname" :class="it.voided ? 'k63-bname-void' : ''">{{ it.name }}</text>
-                        <text v-if="it.pendingVoid" class="k63-tag-audit" data-qa="td-item-audit-tag">审</text>
+                        <text v-if="it.pendingVoid" class="k63-tag-audit" data-qa="td-item-audit-tag">{{ it.pendingReqType === 2 ? '换审' : it.pendingReqType === 3 ? '赠审' : '审' }}</text>
+                        <text v-if="it.swapDiffPending" class="k63-tag-audit" data-qa="td-item-swap-diff-tag">待补差</text>
                         <text v-if="it.voided" class="k63-tag-void" data-qa="td-item-void-tag">退</text>
                         <text v-if="it.isGroupPkg" class="k63-td-mini-tag k63-td-mini-grp">团购</text>
                         <text v-if="it.isCrossGift" class="k63-td-mini-tag k63-td-mini-red">邻桌赠</text>
@@ -703,12 +782,21 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                       <text class="k63-td-bprice font-mono-num" :class="it.gifted || it.voided ? 'k63-td-bprice-zero' : ''">{{ it.gifted || it.voided ? '¥0.00' : fmtMoney2(it.price * it.qty) }}</text>
                     </view>
                     <view v-if="it.pendingVoid" class="k63-audit-bar" @click.stop>
-                      <text class="truncate">待审退品：{{ it.pendingVoidReason || '申请退品' }}</text>
-                      <view v-if="canApproveVoid" class="k63-audit-acts">
-                        <view class="k63-audit-no" data-qa="td-audit-reject" @click="reviewVoidItem(it, false)">驳回</view>
-                        <view class="k63-audit-ok" data-qa="td-audit-approve" @click="reviewVoidItem(it, true)">通过退品</view>
+                      <text v-if="it.pendingReqType === 2" class="truncate">待审换品：换 {{ it.pendingSwapProductName }} ×{{ it.pendingSwapQty }}{{ it.pendingSwapDiffAmount > 0 ? '（补差 ' + fmt(it.pendingSwapDiffAmount) + '）' : '（平价）' }}</text>
+                      <text v-else-if="it.pendingReqType === 3" class="truncate">待审超额赠：{{ it.pendingVoidReason || '超额赠送申请' }}</text>
+                      <text v-else class="truncate">待审退品：{{ it.pendingVoidReason || '申请退品' }}</text>
+                      <view v-if="canApproveItemReq(it)" class="k63-audit-acts">
+                        <view class="k63-audit-no" data-qa="td-audit-reject" @click="onInlineReview(it, false)">驳回</view>
+                        <view class="k63-audit-ok" data-qa="td-audit-approve" @click="onInlineReview(it, true)">{{ it.pendingReqType === 2 ? '同意换品' : it.pendingReqType === 3 ? '同意赠送' : '通过退品' }}</view>
                       </view>
                       <text v-else class="shrink-0">待管理员审批</text>
+                    </view>
+                    <view v-if="it.swapDiffPending" class="k63-audit-bar" data-qa="td-swap-diff-bar" @click.stop>
+                      <text class="truncate">换品待补差 {{ fmt(it.swapDiffAmount) }} · 付清后出吧台票</text>
+                      <view class="k63-audit-acts">
+                        <view v-if="canApproveVoid" class="k63-audit-no" data-qa="td-swap-cancel-btn" @click="cancelSwapDiffItem(it._id)">取消换品</view>
+                        <view class="k63-audit-ok" data-qa="td-swap-pay-btn" @click="onPaySwapDiff(it)">去补差</view>
+                      </view>
                     </view>
                     <view v-if="it.isCrossGift" class="k63-td-cross-bar" @click.stop>
                       <view class="k63-td-mod-btn" @click="showToast('已确认送上桌：' + it.name)">确认送达</view>
@@ -790,33 +878,41 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
             </view>
           </template>
 
-          <!-- 分类 1：充值（0.8.0 #4 支持勾选撤销充值订单） -->
+          <!-- 分类 1：充值（0.8.0 #4 勾选撤销；0.9.0 #1 已撤销单灰化划杠留痕） -->
           <template v-else-if="activeTab === 1">
             <template v-if="topupOrders.length">
-              <view v-for="tp in topupOrders" :key="tp.id" class="k63-td-bcard" @click="toggleTopupCheck(tp)">
-                <view class="k63-td-bar k63-td-bar-gold"></view>
+              <view v-for="tp in topupOrders" :key="tp.id" class="k63-td-bcard" :class="tp.undone ? 'opacity-50' : ''" @click="toggleTopupCheck(tp)">
+                <view class="k63-td-bar" :class="tp.undone ? 'k63-td-bar-silver' : 'k63-td-bar-gold'"></view>
                 <view class="k63-td-bhead">
                   <text class="k63-td-btime font-mono-num">{{ tp.time }}</text>
-                  <text class="k63-td-bono font-mono-num">单号 {{ tp.orderNo5 }}</text>
+                  <view class="flex items-center gap-1.5">
+                    <text v-if="tp.undone" class="k63-tag-void" data-qa="td-topup-undone-tag">已撤销</text>
+                    <text class="k63-td-bono font-mono-num">单号 {{ tp.orderNo5 }}</text>
+                  </view>
                 </view>
                 <view class="k63-td-bbody">
                   <view class="k63-td-bitem">
-                    <view class="k63-td-bitem-row">
-                      <view class="k63-td-chk" :class="isTopupChecked(tp) ? 'k63-td-chk-on' : ''" :data-qa="'td-topup-chk-' + (tp._id || tp.id)">{{ isTopupChecked(tp) ? '✓' : '' }}</view>
+                    <view class="k63-td-bitem-row" :class="tp.undone ? 'k63-td-bitem-nochk' : ''">
+                      <view v-if="!tp.undone" class="k63-td-chk" :class="isTopupChecked(tp) ? 'k63-td-chk-on' : ''" :data-qa="'td-topup-chk-' + (tp._id || tp.id)">{{ isTopupChecked(tp) ? '✓' : '' }}</view>
                       <view class="k63-td-bname-wrap">
-                        <text class="k63-td-bname">{{ tp.title }}</text>
+                        <text class="k63-td-bname" :class="tp.undone ? 'k63-bname-void' : ''">{{ tp.title }}</text>
                       </view>
-                      <text class="k63-td-bunit font-mono-num">1笔</text>
-                      <text class="k63-td-bprice font-mono-num">{{ fmtMoney2(tp.amount) }}</text>
+                      <text class="k63-td-bunit font-mono-num" :class="tp.undone ? 'k63-bname-void' : ''">1笔</text>
+                      <text class="k63-td-bprice font-mono-num" :class="tp.undone ? 'k63-bname-void' : ''">{{ fmtMoney2(tp.amount) }}</text>
                     </view>
                   </view>
                 </view>
                 <view class="k63-td-bfoot">
                   <text class="k63-td-staff-tap">服务员 <text class="k63-td-comm-who">{{ tp.staff }}</text></text>
                   <view class="k63-td-bsum font-mono-num">
-                    <view class="k63-td-chdot" :class="tp.payDotCls || 'k63-td-ch-wx'"></view>
-                    <text class="k63-td-chtag">{{ tp.payLabel || '微信已付' }}</text>
-                    <text class="k63-td-chamt">{{ fmtMoney2(tp.amount) }}</text>
+                    <template v-if="tp.undone">
+                      <text class="text-[11px] k63-bname-void">已撤销 {{ fmtMoney2(tp.amount) }}</text>
+                    </template>
+                    <template v-else>
+                      <view class="k63-td-chdot" :class="tp.payDotCls || 'k63-td-ch-wx'"></view>
+                      <text class="k63-td-chtag">{{ tp.payLabel || '微信已付' }}</text>
+                      <text class="k63-td-chamt">{{ fmtMoney2(tp.amount) }}</text>
+                    </template>
                   </view>
                 </view>
               </view>
@@ -830,11 +926,11 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
             <view v-else class="py-12 text-center text-xs text-[#525668]">本桌暂无充值记录</view>
           </template>
 
-          <!-- 分类 2：赠送 -->
+          <!-- 分类 2：赠送（0.9.0 #2 支持退赠品走审批，退掉后留在赠送页签灰化划杠） -->
           <template v-else>
             <template v-if="giftBatches.length">
               <view v-for="c in giftBatches" :key="c.id" class="k63-td-bcard">
-                <view class="k63-td-bar k63-td-bar-gift"></view>
+                <view class="k63-td-bar" :class="c.barCls || 'k63-td-bar-gift'"></view>
                 <view class="k63-td-bhead">
                   <text class="k63-td-btime font-mono-num">{{ c.time }}</text>
                   <view class="flex items-center gap-1.5">
@@ -843,15 +939,26 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                   </view>
                 </view>
                 <view class="k63-td-bbody">
-                  <view v-for="it in c.items" :key="it.uid" class="k63-td-bitem" @click="toggleCheck(it)">
-                    <view class="k63-td-bitem-row">
-                      <view class="k63-td-chk" :class="isChecked(it.uid) ? 'k63-td-chk-on' : ''">{{ isChecked(it.uid) ? '✓' : '' }}</view>
+                  <view v-for="it in c.items" :key="it.uid" class="k63-td-bitem" :class="it.voided ? 'opacity-50' : ''" @click="toggleCheck(it)">
+                    <view class="k63-td-bitem-row" :class="it.voided ? 'k63-td-bitem-nochk' : ''">
+                      <view v-if="!it.voided" class="k63-td-chk" :class="isChecked(it.uid) ? 'k63-td-chk-on' : ''">{{ isChecked(it.uid) ? '✓' : '' }}</view>
                       <view class="k63-td-bname-wrap">
-                        <text class="k63-td-bname k63-td-bname-dim">{{ it.name }}</text>
-                        <text class="k63-td-mini-tag">{{ it.openGift ? '例送' : '赠' }}</text>
+                        <text class="k63-td-bname" :class="it.voided ? 'k63-bname-void' : 'k63-td-bname-dim'">{{ it.name }}</text>
+                        <text v-if="it.voided" class="k63-tag-void" data-qa="td-gift-voided-tag">退</text>
+                        <text v-else-if="it.pendingVoid" class="k63-tag-audit" data-qa="td-gift-audit-tag">审</text>
+                        <text v-else class="k63-td-mini-tag">{{ it.openGift ? '例送' : '赠' }}</text>
                       </view>
-                      <text class="k63-td-bunit font-mono-num">{{ unitQtyText(it) }}</text>
-                      <text class="k63-td-bprice k63-td-bprice-zero font-mono-num">¥0.00</text>
+                      <text class="k63-td-bunit font-mono-num" :class="it.voided ? 'k63-bname-void' : ''">{{ unitQtyText(it) }}</text>
+                      <text class="k63-td-bprice k63-td-bprice-zero font-mono-num" :class="it.voided ? 'k63-bname-void' : ''">¥0.00</text>
+                    </view>
+                    <!-- 赠品退品审批操作条 -->
+                    <view v-if="it.pendingVoid" class="k63-audit-bar" @click.stop>
+                      <text class="truncate">待审退赠：{{ it.pendingVoidReason || '申请退赠品' }}</text>
+                      <view v-if="canApproveVoid" class="k63-audit-acts">
+                        <view class="k63-audit-no" data-qa="td-gift-audit-reject" @click="reviewVoidItem(it, false)">驳回</view>
+                        <view class="k63-audit-ok" data-qa="td-gift-audit-approve" @click="reviewVoidItem(it, true)">通过退品</view>
+                      </view>
+                      <text v-else class="shrink-0">待管理员审批</text>
                     </view>
                   </view>
                 </view>

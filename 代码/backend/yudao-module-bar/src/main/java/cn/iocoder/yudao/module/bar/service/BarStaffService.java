@@ -189,10 +189,34 @@ public class BarStaffService {
         Perms me = permService.current();
         requireManageable(me, old);
         validatePosition(old.getId(), position, giftLimited);
+        // R2-P1-5：先回填未在旧接口修改的 giftProductIds 再校验 requireWithin，避免受限管理员改下级岗位其他栏时被 null 误拒
+        if (position.getGiftProductIds() == null) {
+            position.setGiftProductIds(old.getGiftProductIds());
+        }
         permService.requireWithin(me, position);
         position.setSort(null);
         // 每班赠送是"总是写"的：改成不限时写回空
         positionMapper.updateById(position);
+    }
+
+    /** 0.9.0 #5 按职位保存可赠送商品白名单（null=全店商品可赠，列表=仅允许指定商品ID） */
+    public void savePositionGiftProducts(Long positionId, List<Long> productIds) {
+        BarPositionDO old = positionId == null ? null : positionMapper.selectById(positionId);
+        if (old == null) {
+            throw exception(POSITION_NOT_EXISTS);
+        }
+        Perms me = permService.current();
+        requireManageable(me, old);
+        List<Long> clean = productIds == null ? null : productIds.stream().filter(Objects::nonNull).distinct().toList();
+        // R2-P1-5：对写入的新配置同样校验 requireWithin，杜绝受限管理员把下级岗位扩权为全店可赠或越权酒水
+        BarPositionDO check = cn.iocoder.yudao.framework.common.util.object.BeanUtils.toBean(old, BarPositionDO.class);
+        check.setGiftProductIds(clean);
+        permService.requireWithin(me, check);
+        BarPositionDO upd = new BarPositionDO();
+        upd.setId(old.getId());
+        upd.setGiftCap(old.getGiftCap());
+        upd.setGiftProductIds(clean);
+        positionMapper.updateById(upd);
     }
 
     /** 删一个岗位。上面还有人的删不掉；管后台的人删不了自己所在的、比自己大的 */

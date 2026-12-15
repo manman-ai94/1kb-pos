@@ -99,7 +99,7 @@ public class BarMemberService implements BarMemberHook {
                 .eq(BarMemberTxnDO::getCardId, cardId).orderByDesc(BarMemberTxnDO::getId).last("LIMIT 200"));
     }
 
-    /** 0.7.1 #15 当营业日有效充值单（未撤回，可按桌号过滤），供桌台卡与桌台详情「充值」栏实时展示 */
+    /** 0.7.1 #15 / 0.9.0 #1 当营业日充值单（含已撤销单以灰杠留痕展示；统计金额时仅计 !undone） */
     public List<BarMemberTxnDO> todayTopups(String tableNo) {
         LocalDate day = bizDayService.today();
         String tno = tableNo == null || tableNo.isBlank() ? null : tableNo.trim();
@@ -107,7 +107,6 @@ public class BarMemberService implements BarMemberHook {
                 .eq(BarMemberTxnDO::getBizDate, day)
                 .eq(BarMemberTxnDO::getType, BarMemberTxnDO.TYPE_TOPUP)
                 .eqIfPresent(BarMemberTxnDO::getTableNo, tno)
-                .and(x -> x.isNull(BarMemberTxnDO::getUndone).or().eq(BarMemberTxnDO::getUndone, false))
                 .orderByDesc(BarMemberTxnDO::getId)
                 .last("LIMIT 200"));
     }

@@ -7,10 +7,10 @@ defineOptions({ options: { virtualHost: true } })
 // - 左下角为已加购物车按钮（点击展开购物车抽屉可改数/清空）
 // - 右下角并排「落单出吧台票」+ 绯红「结账付款」（#17）
 import { live } from '../live'
-import { computed, ref } from 'vue'
+import { computed, getCurrentInstance, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { state as coreState, fmt } from '../core'
 import { img } from '@/utils/format'
-import { quickAddDraft, decMenuDraft, changeDraftItemQty, setMenuDraftQty, setDraftItemQty, clearOrderDraft, openOrderSpecModal, submitOrderDraft, submitAndCheckout } from '../logic/ordering'
+import { quickAddDraft, decMenuDraft, changeDraftItemQty, setMenuDraftQty, setDraftItemQty, clearOrderDraft, openOrderSpecModal, submitOrderDraft, submitAndCheckout, submitGiftDraft, submitStoreDraft } from '../logic/ordering'
 import { openTableDetail } from '../logic/tables'
 
 const state = coreState as any
@@ -42,8 +42,143 @@ function confirmQtyEdit() {
 }
 
 const t = computed<any>(() => state.tables.find((x: any) => x.id === state.activeTableId))
-const cats = computed(() => (live.on ? state.menuCats : ['特调', '整瓶', '小食', '团购']))
-const items = computed<any[]>(() => state.menu.filter((m: any) => m.cat === state.orderMenuCat))
+// 0.9.0 #5 三模式：order 正常点单 | gift 赠送点单 | store 存酒选品
+const mode = computed<'order' | 'gift' | 'store'>(() => (state.orderingMode === 'gift' || state.orderingMode === 'store' ? state.orderingMode : 'order'))
+const modeTitle = computed(() => (mode.value === 'gift' ? '赠送点单' : mode.value === 'store' ? '选择存酒商品' : '点单'))
+const modeSub = computed(() => {
+  if (mode.value === 'gift') return '仅展示当前职位可赠送商品 · 选完点击右下角「赠送」'
+  if (mode.value === 'store') return '仅展示可存酒商品 · 选完点击右下角「存酒」录入客人信息'
+  return ((t.value && t.value.subBills[state.activeSubBillIdx] && t.value.subBills[state.activeSubBillIdx].label) || '主单') + ' · 点图选规格与数量'
+})
+
+const storeFallback = computed<boolean>(() => {
+  if (mode.value !== 'store') return false
+  const all = (state.menu || []).filter((m: any) => !m.isGroupPkg)
+  return all.length > 0 && !all.some((m: any) => m.canStore || m.isBottle)
+})
+
+const filteredMenu = computed<any[]>(() => {
+  const all = state.menu || []
+  if (mode.value === 'gift') {
+    const allow = state.giftProductIds
+    const allowSet = Array.isArray(allow) ? new Set(allow.map((x: any) => Number(x))) : null
+    return all.filter((m: any) => {
+      if (m.isGroupPkg) return false
+      if (allowSet) return allowSet.has(Number(m._id))
+      return true
+    })
+  }
+  if (mode.value === 'store') {
+    const nonGrp = all.filter((m: any) => !m.isGroupPkg)
+    const marked = nonGrp.filter((m: any) => m.canStore || m.isBottle)
+    return marked.length ? marked : nonGrp
+  }
+  return all
+})
+
+const giftQuotaInfo = computed(() => {
+  if (mode.value !== 'gift') return null
+  if (live.on) {
+    const q = state.giftQuota
+    if (!q) return { text: '正在读取本班赠送额度...', over: false, unlimited: false, left: null }
+    if (q.unlimited) return { text: '店主/不限赠送额度', over: false, unlimited: true, left: null }
+    const left = Math.max(0, Number(q.left) || 0)
+    const cap = Number(q.cap) || 0
+    const over = draftTotal.value > left
+    return { text: `本班剩余赠额 ${fmt(left)} / 总额 ${fmt(cap)}`, over, unlimited: false, left }
+  }
+  if (state.role === 'boss') return { text: '店主 · 不限赠送额度', over: false, unlimited: true, left: null }
+  const cap = Number(state.shift.giftQuotaTotal) || 0
+  const used = Number(state.shift.giftQuotaUsed) || 0
+  const left = Math.max(0, cap - used)
+  return { text: `本班剩余赠额 ${fmt(left)} / 总额 ${fmt(cap)}`, over: draftTotal.value > left, unlimited: false, left }
+})
+
+const rawCats = computed<string[]>(() => (live.on ? state.menuCats : ['特调', '整瓶', '小食', '团购']))
+// 0.9.0 #8 点单页右侧全分类纵向顺滑排列，下滑自动衔接下一分类并联动左侧高亮
+const catSections = computed(() =>
+  rawCats.value
+    .map((cat, idx) => ({
+      cat,
+      idx,
+      anchorId: 'ord-sec-' + idx,
+      items: filteredMenu.value.filter((m: any) => m.cat === cat),
+    }))
+    .filter((s) => s.items.length > 0)
+)
+const cats = computed<string[]>(() => catSections.value.map((s) => s.cat))
+
+function exitOrdering() {
+  state.orderingMode = 'order'
+  state.subScreen = null
+  if (t.value) openTableDetail(t.value.id)
+}
+const scrollTarget = ref<string>('')
+let scrollLockUntil = 0
+const secTops = ref<{ cat: string; top: number }[]>([])
+const inst = getCurrentInstance()
+
+function measureSectionTops() {
+  const secs = catSections.value
+  if (!secs.length) { secTops.value = []; return }
+  // 兜底按卡片高度估算偏移，确保任意端立即可用
+  const fallback: { cat: string; top: number }[] = []
+  let acc = 0
+  secs.forEach((s) => {
+    fallback.push({ cat: s.cat, top: acc })
+    acc += 34 + Math.ceil(s.items.length / 2) * 198 + 12
+  })
+  secTops.value = fallback
+  try {
+    const q = uni.createSelectorQuery().in(inst && inst.proxy ? inst.proxy : undefined)
+    q.select('#ord-right-scroll').boundingClientRect()
+    q.selectAll('.k63-ord-sec').boundingClientRect()
+    q.exec((res: any) => {
+      if (!Array.isArray(res) || !res[0] || !Array.isArray(res[1]) || !res[1].length) return
+      const baseTop = Number(res[0].top) || 0
+      const measured: { cat: string; top: number }[] = []
+      res[1].forEach((r: any, i: number) => {
+        if (secs[i]) measured.push({ cat: secs[i].cat, top: Math.max(0, Math.round((Number(r.top) || 0) - baseTop)) })
+      })
+      if (measured.length) secTops.value = measured
+    })
+  } catch (e) {}
+}
+
+onMounted(() => {
+  if (cats.value.length && !cats.value.includes(state.orderMenuCat)) state.orderMenuCat = cats.value[0]
+  nextTick(() => setTimeout(measureSectionTops, 120))
+})
+onUnmounted(() => {
+  if (state.orderingMode !== 'order') state.orderingMode = 'order'
+})
+watch(() => [catSections.value.length, mode.value], () => {
+  if (cats.value.length && !cats.value.includes(state.orderMenuCat)) state.orderMenuCat = cats.value[0]
+  nextTick(() => setTimeout(measureSectionTops, 120))
+})
+
+function onPickCat(cat: string) {
+  state.orderMenuCat = cat
+  const hit = catSections.value.find((s) => s.cat === cat)
+  if (!hit) return
+  scrollLockUntil = Date.now() + 450
+  scrollTarget.value = ''
+  nextTick(() => { scrollTarget.value = hit.anchorId })
+}
+
+function onRightScroll(e: any) {
+  if (Date.now() < scrollLockUntil) return
+  const st = Number((e && e.detail && e.detail.scrollTop) || 0)
+  const list = secTops.value
+  if (!list.length) return
+  let active = list[0].cat
+  for (let i = 0; i < list.length; i++) {
+    if (st + 36 >= list[i].top) active = list[i].cat
+    else break
+  }
+  if (state.orderMenuCat !== active) state.orderMenuCat = active
+}
+
 const draftTotal = computed<number>(() => state.orderDraft.reduce((s: number, d: any) => s + d.price * d.qty, 0))
 const draftCount = computed<number>(() => state.orderDraft.reduce((s: number, d: any) => s + d.qty, 0))
 
@@ -95,11 +230,20 @@ function toggleCartDrawer() {
   <view v-if="t" class="flex-1 flex flex-col overflow-hidden fade-in relative bg-[#09090D]">
     <!-- 顶栏：避让微信胶囊，左上返回桌台详情 -->
     <view class="k63-ord-head" style="padding-top:calc(var(--cap-top, 6px) + 2px);padding-right:var(--cap-right, 112px)">
-      <view class="k63-ord-back" data-qa="ord-back" @click="state.subScreen = null; openTableDetail(t.id)">‹</view>
+      <view class="k63-ord-back" data-qa="ord-back" @click="exitOrdering()">‹</view>
       <view class="min-w-0">
-        <view class="k63-ord-title truncate">{{ t.id }} 点单</view>
-        <view class="k63-ord-sub truncate">{{ (t.subBills[state.activeSubBillIdx] && t.subBills[state.activeSubBillIdx].label) || '主单' }} · 点图选规格与数量</view>
+        <view class="k63-ord-title truncate">{{ t.id }} {{ modeTitle }}</view>
+        <view class="k63-ord-sub truncate">{{ modeSub }}</view>
       </view>
+    </view>
+
+    <!-- 0.9.0 #5 赠送额度提示条 / 存酒筛选提示条 -->
+    <view v-if="mode === 'gift' && giftQuotaInfo" class="px-3.5 py-2 border-b border-white/[0.06] flex items-center justify-between gap-2 bg-[#101016]" data-qa="ord-gift-quota-bar">
+      <text class="text-[11px] font-medium" :class="giftQuotaInfo.over ? 'text-[#E06478]' : 'text-[#CFD6E6]'">{{ giftQuotaInfo.text }}</text>
+      <text v-if="draftTotal > 0" class="text-[11px] font-mono-num shrink-0" :class="giftQuotaInfo.over ? 'text-[#E06478] font-semibold' : 'text-[#8E95A8]'">已选 {{ fmt(draftTotal) }}{{ giftQuotaInfo.over ? '（超额）' : '' }}</text>
+    </view>
+    <view v-else-if="mode === 'store' && storeFallback" class="px-3.5 py-1.5 border-b border-white/[0.06] bg-[#101016]">
+      <text class="text-[10.5px] text-[#8E95A8]">酒单暂未单独勾选「可存酒」标签，已展示全店非团购酒水供选择</text>
     </view>
 
     <!-- 主体：左竖分类 + 右双列暗奢大图卡 -->
@@ -111,51 +255,72 @@ function toggleCartDrawer() {
           class="k63-ord-cat"
           :class="state.orderMenuCat === c ? 'k63-ord-cat-on' : ''"
           :data-qa="'ord-cat-' + c"
-          @click="state.orderMenuCat = c"
+          @click="onPickCat(c)"
         >
           <view v-if="state.orderMenuCat === c" class="k63-ord-cat-bar"></view>
           <text>{{ c }}</text>
         </view>
       </view>
 
-      <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
-        <view class="k63-ord-grid">
-          <view
-            v-for="(m, idx) in items"
-            :key="m.id"
-            class="k63-ord-card"
-            :class="m.soldOut ? 'k63-ord-card-dim' : ''"
-            :data-qa="'ord-card-' + m.id"
-          >
-            <!-- 图片区：点击弹规格与数量选择 -->
-            <view class="k63-ord-img-box" :class="artCls(m, idx)" @click="m.soldOut ? null : openOrderSpecModal(m.id)">
-              <image v-if="picOf(m)" :src="picOf(m)" mode="aspectFill" class="k63-ord-img" />
-              <template v-else>
-                <view class="k63-ord-art-emblem">
-                  <text class="k63-ord-art-ch">{{ emblemChar(m.name) }}</text>
-                </view>
-                <text class="k63-ord-art-en font-mono-num">{{ emblemEn(m) }}</text>
-              </template>
-              <text v-if="m.isGroupPkg" class="k63-ord-grp-tag">团购</text>
-              <text v-if="m.soldOut" class="k63-ord-spec-tag">已售罄</text>
-              <text v-else-if="m.specs && m.specs.length > 1" class="k63-ord-spec-tag">选规格</text>
+      <scroll-view
+        id="ord-right-scroll"
+        scroll-y
+        enhanced
+        :show-scrollbar="false"
+        :scroll-into-view="scrollTarget"
+        :scroll-with-animation="true"
+        class="flex-1 overflow-y-auto no-scrollbar"
+        @scroll="onRightScroll"
+      >
+        <view class="pb-6">
+          <view v-if="!catSections.length" class="px-4 py-12 text-center space-y-1.5">
+            <view class="text-sm font-medium text-[#CFD6E6]">{{ mode === 'gift' ? '当前职位暂无可赠送商品' : '暂无可选商品' }}</view>
+            <view class="text-[11px] text-[#7D8498]">{{ mode === 'gift' ? '请联系店主在「更多 → 员工与岗位」中勾选本职位可赠送商品' : '请先在酒单中上架酒水' }}</view>
+          </view>
+          <view v-for="sec in catSections" :key="sec.cat" :id="sec.anchorId" class="k63-ord-sec">
+            <view class="px-3 pt-2.5 pb-1 flex items-center justify-between">
+              <text class="text-[11px] font-semibold text-[#CFD6E6] tracking-wide">{{ sec.cat }}</text>
+              <text class="text-[10px] text-[#6A6E80] font-mono-num">{{ sec.items.length }} 款</text>
             </view>
+            <view class="k63-ord-grid">
+              <view
+                v-for="(m, idx) in sec.items"
+                :key="m.id"
+                class="k63-ord-card"
+                :class="m.soldOut ? 'k63-ord-card-dim' : ''"
+                :data-qa="'ord-card-' + m.id"
+              >
+                <!-- 图片区：点击弹规格与数量选择 -->
+                <view class="k63-ord-img-box" :class="artCls(m, idx)" @click="m.soldOut ? null : openOrderSpecModal(m.id)">
+                  <image v-if="picOf(m)" :src="picOf(m)" mode="aspectFill" class="k63-ord-img" />
+                  <template v-else>
+                    <view class="k63-ord-art-emblem">
+                      <text class="k63-ord-art-ch">{{ emblemChar(m.name) }}</text>
+                    </view>
+                    <text class="k63-ord-art-en font-mono-num">{{ emblemEn(m) }}</text>
+                  </template>
+                  <text v-if="m.isGroupPkg" class="k63-ord-grp-tag">团购</text>
+                  <text v-if="m.soldOut" class="k63-ord-spec-tag">已售罄</text>
+                  <text v-else-if="m.specs && m.specs.length > 1" class="k63-ord-spec-tag">选规格</text>
+                </view>
 
-            <!-- 信息区 + 价格与内联步进器（− N +） -->
-            <view class="k63-ord-info">
-              <view class="min-w-0" @click="m.soldOut ? null : openOrderSpecModal(m.id)">
-                <view class="k63-ord-name truncate">{{ m.name }}</view>
-                <view v-if="m.desc || m.comm" class="k63-ord-desc truncate">{{ m.comm ? '提成 ' + m.comm : m.desc }}</view>
-              </view>
-              <view class="k63-ord-foot">
-                <text class="k63-ord-price font-mono-num">{{ fmt(m.price) }}</text>
-                <view v-if="!m.soldOut" class="shrink-0">
-                  <view v-if="qtyOf(m.id) > 0" class="k63-ord-step">
-                    <view class="k63-ord-sbtn font-mono-num" :data-qa="'ord-minus-' + m.id" @click.stop="decMenuDraft(m.id)">−</view>
-                    <text class="k63-ord-sqty font-mono-num" :data-qa="'ord-qty-' + m.id" @click.stop="openQtyEdit('menu', m.id, m.name, qtyOf(m.id))">{{ qtyOf(m.id) }}</text>
-                    <view class="k63-ord-sbtn k63-ord-sbtn-p font-mono-num" :data-qa="'ord-plus-' + m.id" @click.stop="quickAddDraft(m.id)">+</view>
+                <!-- 信息区 + 价格与内联步进器（− N +） -->
+                <view class="k63-ord-info">
+                  <view class="min-w-0" @click="m.soldOut ? null : openOrderSpecModal(m.id)">
+                    <view class="k63-ord-name truncate">{{ m.name }}</view>
+                    <view v-if="m.desc || m.comm" class="k63-ord-desc truncate">{{ m.comm ? '提成 ' + m.comm : m.desc }}</view>
                   </view>
-                  <view v-else class="k63-ord-plus font-mono-num" :data-qa="'ord-add-' + m.id" @click.stop="quickAddDraft(m.id)">+</view>
+                  <view class="k63-ord-foot">
+                    <text class="k63-ord-price font-mono-num">{{ fmt(m.price) }}</text>
+                    <view v-if="!m.soldOut" class="shrink-0">
+                      <view v-if="qtyOf(m.id) > 0" class="k63-ord-step">
+                        <view class="k63-ord-sbtn font-mono-num" :data-qa="'ord-minus-' + m.id" @click.stop="decMenuDraft(m.id)">−</view>
+                        <text class="k63-ord-sqty font-mono-num" :data-qa="'ord-qty-' + m.id" @click.stop="openQtyEdit('menu', m.id, m.name, qtyOf(m.id))">{{ qtyOf(m.id) }}</text>
+                        <view class="k63-ord-sbtn k63-ord-sbtn-p font-mono-num" :data-qa="'ord-plus-' + m.id" @click.stop="quickAddDraft(m.id)">+</view>
+                      </view>
+                      <view v-else class="k63-ord-plus font-mono-num" :data-qa="'ord-add-' + m.id" @click.stop="quickAddDraft(m.id)">+</view>
+                    </view>
+                  </view>
                 </view>
               </view>
             </view>
@@ -217,14 +382,30 @@ function toggleCartDrawer() {
       </view>
     </view>
 
-    <!-- 底部固定控制坞：左下角购物车 + 落单出吧台票 + 结账付款（#17） -->
+    <!-- 底部固定控制坞：正常模式=购物车+落单+结账；赠送模式=购物车+赠送；存酒模式=购物车+存酒 -->
     <view class="k63-ord-dock k64-safe-b">
       <view class="k63-ord-cart-btn" data-qa="ord-cart-btn" @click="toggleCartDrawer()">
         <text class="k63-ord-cart-ico">🛒</text>
         <view v-if="draftCount > 0" class="k63-ord-badge font-mono-num">{{ draftCount }}</view>
-        <text class="k63-ord-cart-amt font-mono-num">{{ fmt(draftTotal) }}</text>
+        <text class="k63-ord-cart-amt font-mono-num">{{ mode === 'store' ? `${draftCount} 支` : fmt(draftTotal) }}</text>
       </view>
-      <view class="k63-ord-cta-row">
+      <view v-if="mode === 'gift'" class="k63-ord-cta-row">
+        <view
+          class="as-btn k63-ord-btn-pay flex-1"
+          :class="draftCount > 0 ? '' : 'k63-ord-btn-dim'"
+          data-qa="ord-gift-submit-btn"
+          @click="cartOpen = false; submitGiftDraft()"
+        >赠送{{ draftCount > 0 ? `（${draftCount} 份）` : '' }}</view>
+      </view>
+      <view v-else-if="mode === 'store'" class="k63-ord-cta-row">
+        <view
+          class="as-btn k63-ord-btn-pay flex-1"
+          :class="draftCount > 0 ? '' : 'k63-ord-btn-dim'"
+          data-qa="ord-store-submit-btn"
+          @click="cartOpen = false; submitStoreDraft()"
+        >存酒{{ draftCount > 0 ? `（${draftCount} 支）` : '' }}</view>
+      </view>
+      <view v-else class="k63-ord-cta-row">
         <view
           class="as-btn k63-ord-btn-place"
           :class="draftCount > 0 ? '' : 'k63-ord-btn-dim'"

@@ -63,6 +63,8 @@ public class BarWorkController {
     private cn.iocoder.yudao.module.bar.service.BarTeamRankService teamRankService;
     @Resource
     private cn.iocoder.yudao.module.bar.service.BarOrderService orderService;
+    @Resource
+    private cn.iocoder.yudao.module.bar.service.BarDashboardCardsService dashboardCardsService;
 
     @GetMapping("/mine")
     @Operation(summary = "我本班的业绩。要开通业绩和提成；没有进行中的班就是 0")
@@ -133,6 +135,16 @@ public class BarWorkController {
             @RequestParam(value = "back", required = false) Integer back) {
         permService.requireSeeSales();
         return success(teamRankService.rank(statsService.pulseSpan(range, parseDay(date), back == null ? 0 : back).whole()));
+    }
+
+    @GetMapping("/dashboard-cards")
+    @Operation(summary = "0.9.0 #3/#11 老板看板扩展模块：桌台排行、酒水销售排行(按分类)、出品状况(售+赠)、营销赠送金额明细、服务员点单业绩排行")
+    public CommonResult<BarDashboardCardsService.DashboardCardsVO> dashboardCards(
+            @RequestParam(value = "range", required = false) String range,
+            @RequestParam(value = "date", required = false) String date,
+            @RequestParam(value = "back", required = false) Integer back) {
+        permService.requireSeeSales();
+        return success(dashboardCardsService.load(statsService.pulseSpan(range, parseDay(date), back == null ? 0 : back).whole()));
     }
 
     @GetMapping("/audit")

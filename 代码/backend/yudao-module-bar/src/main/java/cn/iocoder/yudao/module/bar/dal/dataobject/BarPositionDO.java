@@ -5,14 +5,17 @@ import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
+
+import java.util.List;
 
 /**
  * 岗位和它的权限。岗位由每家店的老板自己定，每个岗位能做什么由老板（或者管后台的人，只能给不超过自己的）开关。
  * 店主不属于任何岗位，什么都能做。各样权限管什么，见 BarPermService 开头的注释。
  */
-@TableName("bar_position")
+@TableName(value = "bar_position", autoResultMap = true)
 @Data
 @EqualsAndHashCode(callSuper = true)
 public class BarPositionDO extends BaseDO {
@@ -36,6 +39,9 @@ public class BarPositionDO extends BaseDO {
      */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Integer giftCap;
+    /** 0.9.0 #5 按职位勾选的可赠送商品ID列表（NULL=全店商品可赠，[]表示禁赠，非空列表=仅限所选商品） */
+    @TableField(typeHandler = JacksonTypeHandler.class, updateStrategy = FieldStrategy.ALWAYS)
+    private List<Long> giftProductIds;
     /** 整单优惠最低能到几折，百分数：100 是不能优惠，90 是最多优惠到 9 折，10 是不限 */
     private Integer discountFloor;
     /** 能不能退款（反结账也看它） */

@@ -22,9 +22,16 @@ public class BarVoidRequestDO extends BaseDO {
     public static final int STATUS_APPROVED = 1;
     public static final int STATUS_REJECTED = 2;
 
+    /** 0.9.0 #4 统一管理审批类型：1 退品 2 换品 3 超额赠送 */
+    public static final int TYPE_VOID = 1;
+    public static final int TYPE_SWAP = 2;
+    public static final int TYPE_OVER_GIFT = 3;
+
     @TableId
     private Long id;
     private Long orderId;
+    /** 1 退品 2 换品 3 超额赠送（空视为 1 退品） */
+    private Integer reqType;
     private Long itemId;
     private Integer quantity;
     /** 0.7.4 退品部位：charged 先退正价 / gift 只退赠送 */
@@ -36,5 +43,19 @@ public class BarVoidRequestDO extends BaseDO {
     private Long reviewerId;
     private LocalDateTime reviewedAt;
     private String reviewNote;
+    /** 0.9.0 #9 换品目标商品与补差 */
+    private Long swapProductId;
+    private String swapProductName;
+    private Integer swapUnitPrice;
+    private Integer swapQuantity;
+    private Integer swapDiffAmount;
+    private Long swapNewItemId;
+    /** 0.9.0 #4 超额赠送明细 JSON 与原价总额(分) */
+    private String extraJson;
+    private Integer overGiftAmount;
+
+    public static int typeOf(Integer reqType) {
+        return reqType == null ? TYPE_VOID : reqType;
+    }
 
 }

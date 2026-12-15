@@ -30,6 +30,8 @@ export interface Perms {
   canGift: boolean
   /** 每班最多送多少，单位：分，按原价算，预设优惠送的不算。空是不限（店主也是空） */
   giftCap: number | null
+  /** 0.9.0 #5 按职位勾选的可赠送商品ID列表（null=全店可赠） */
+  giftProductIds?: number[] | null
   /** 整单优惠最低能到几折，百分数：100 是不能优惠，10 是不限 */
   discountFloor: number
   canRefund: boolean

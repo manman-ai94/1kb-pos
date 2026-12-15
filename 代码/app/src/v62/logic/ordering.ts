@@ -7,13 +7,17 @@ import { state, tmp, uid, showToast, openOverlay, closeOverlay } from '../core'
 import { claimTableResponsibility, openTableDetail } from './tables'
 import { startCheckout } from './checkout'
 import { canCash, openStaffQrPaySheet } from './tables63'
+import { quickBottleCheckInFromTable } from './lockers'
 
 // ==================== 2. Staff Ordering ====================
-export function startOrdering() {
+// mode: 'order' 普通点单 | 'gift' 赠送点单（0.9.0 #5） | 'store' 存酒选品（0.9.0 #5）
+export function startOrdering(mode: 'order' | 'gift' | 'store' = 'order') {
   const t = state.tables.find(x => x.id === state.activeTableId);
   if (t && t.status === 'claim') claimTableResponsibility(t.id);
   closeOverlay();
+  state.orderingMode = mode || 'order';
   state.orderDraft = [];
+  if (mode === 'gift' && live.on) L.refreshGiftQuota();
   state.subScreen = 'ordering';
 }
 
@@ -154,4 +158,49 @@ export async function submitAndCheckout() {
     return;
   }
   startCheckout();
+}
+
+// 0.9.0 #5 赠送点单页提交
+export function submitGiftDraft() {
+  if (live.on) return L.submitGiftDraft();
+  if (!state.orderDraft.length) return showToast('请先选择要赠送的酒水', true);
+  const t = state.tables.find(x => x.id === state.activeTableId);
+  if (!t) return;
+  const totalVal = state.orderDraft.reduce((s, d) => s + (Number(d.price) || 0) * (Number(d.qty) || 1), 0);
+  const left = Math.max(0, (state.shift.giftQuotaTotal || 0) - (state.shift.giftQuotaUsed || 0));
+  if (state.role !== 'boss' && totalVal > left) {
+    return showToast(`超出本班剩余赠额（剩余 ¥${left}）`, true);
+  }
+  const giftedItems = state.orderDraft.map(d => ({
+    ...d,
+    uid: uid(),
+    gifted: true,
+    _giftVal: (Number(d.price) || 0) * (Number(d.qty) || 1),
+    price: 0,
+    spec: `${d.spec || '标准'} · 赠送`,
+  }));
+  t.subBills[state.activeSubBillIdx].items.unshift(...giftedItems);
+  state.shift.giftQuotaUsed = (state.shift.giftQuotaUsed || 0) + totalVal;
+  const cnt = state.orderDraft.reduce((s, d) => s + (Number(d.qty) || 1), 0);
+  state.orderDraft = [];
+  state.orderingMode = 'order';
+  state.subScreen = null;
+  openTableDetail(t.id);
+  showToast(`已赠送 ${cnt} 份`);
+}
+
+// 0.9.0 #5 存酒选品页提交：把选中的酒带入存酒信息录入弹窗（填客人手机号/姓名/备注）
+export function submitStoreDraft() {
+  if (!state.orderDraft.length) return showToast('请先选择要存的酒水', true);
+  const tid = state.activeTableId;
+  const presetWines = state.orderDraft.map(d => ({
+    productId: d._pid || undefined,
+    name: d.name,
+    qty: Math.max(1, Number(d.qty) || 1),
+    fromOrder: false,
+  }));
+  state.orderDraft = [];
+  state.orderingMode = 'order';
+  state.subScreen = null;
+  quickBottleCheckInFromTable(tid, presetWines);
 }

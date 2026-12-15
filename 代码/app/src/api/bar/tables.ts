@@ -98,6 +98,9 @@ export const soldOut = (id: number, on: boolean) => request<boolean>('POST', '/b
  */
 export const placeOrder = (orderId: number, items: PlaceItem[], remark?: string, requestId?: string, backfill?: boolean) =>
   request<number>('POST', '/bar/order/place', { orderId, items, remark, requestId: requestId || undefined, backfill: backfill || undefined })
+/** 0.9.0 #5 桌台未勾选直接点「赠送」进赠送点单页：单事务落单即转赠 */
+export const placeGiftOrder = (orderId: number, items: PlaceItem[], remark?: string, requestId?: string) =>
+  request<number>('POST', '/bar/order/place-gift', { orderId, items, remark, requestId: requestId || undefined })
 export const moveOrder = (orderId: number, tableId: number) => request<boolean>('POST', '/bar/order/move', { orderId, tableId })
 export const mergeOrder = (fromId: number, toId: number) => request<boolean>('POST', '/bar/order/merge', { fromId, toId })
 

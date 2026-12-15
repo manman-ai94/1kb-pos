@@ -10,12 +10,17 @@ export interface ShopPosition {
   /** 经手现金和挂账（收现金、会员充扣、签单、交班盲盘）。老后端不回这一项时当能 */
   canCash?: boolean | null
   canVoid: boolean
+  canGift?: boolean
+  giftCap?: number | null
+  /** 0.9.0 #5 按职位勾选的可赠送商品ID列表（null=全店可赠） */
+  giftProductIds?: number[] | null
   canRefund: boolean
   canSeeSales: boolean
   /** 看账和提成 */
   canSeeBooks: boolean
   canAdmin: boolean
   staffCount?: number
+  editable?: boolean
   /** 看的人能不能把人分进这个岗位（添加员工时能不能选） */
   assignable?: boolean
 }
@@ -36,6 +41,9 @@ export interface ShopStaff {
 }
 export const getShopStaffs = () => request<ShopStaff[]>('GET', '/bar/staff/list')
 export const getShopPositions = () => request<ShopPosition[]>('GET', '/bar/staff/position-list')
+/** 0.9.0 #5 按职位保存可赠送商品ID列表（null=全店可赠） */
+export const savePositionGiftProducts = (id: number, productIds: number[] | null) =>
+  request<boolean>('POST', '/bar/staff/position-gift-products', { id, productIds })
 /** 添加员工：建一个能登录的账号并分好岗位。密码 6 到 16 位；他首次登录要先改密码。回的是新账号的编号（新后端也可能回带临时密码的对象） */
 export const createShopStaff = (body: { nickname: string; username: string; password: string; mobile?: string; positionId: number }) =>
   request<any>('POST', '/bar/staff/create', body)

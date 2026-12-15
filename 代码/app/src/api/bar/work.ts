@@ -118,7 +118,36 @@ export interface ShopSetting {
   floatAmount: number
   /** 0.8.0 #14 付款后是否默认自动清台 */
   autoClearAfterPay?: boolean
+  /** 0.9.0 #11 看板勾选显示的模块列表（null=全显） */
+  dashboardCards?: string[] | null
 }
 export const getShopSetting = () => request<ShopSetting>('GET', '/bar/shop/setting')
 export const saveAutoClearSetting = (autoClearAfterPay: boolean) =>
   request<boolean>('POST', '/bar/shop/auto-clear-save', { autoClearAfterPay })
+export const saveDashboardCards = (cards: string[] | null) =>
+  request<boolean>('POST', '/bar/shop/dashboard-cards-save', { cards })
+
+export interface DashboardCardsData {
+  from: string
+  to: string
+  visibleCards?: string[] | null
+  categories: { id: number; name: string }[]
+  tableRank: { tableNo: string; totalAmount: number; orderCount: number; guests: number }[]
+  productSalesRank: { productId: number; name: string; categoryId: number; categoryName: string; soldQty: number; soldAmount: number }[]
+  outputStatus: { productId: number; name: string; categoryId: number; categoryName: string; soldQty: number; giftQty: number; outputQty: number }[]
+  staffGifts: {
+    staffId: number
+    staffName: string
+    totalAmount: number
+    totalQty: number
+    items: { tableNo: string; productName: string; quantity: number; amount: number; reason: string; operatedAt: any }[]
+  }[]
+  waiterOrderRank: { staffId: number; staffName: string; amount: number; itemCount: number; orderCount: number }[]
+}
+
+export const getDashboardCards = (range: 'today' | 'week' | 'month', opt: { date?: string; back?: number } = {}) => {
+  const q: Record<string, string | number> = { range }
+  if (opt.date) q.date = opt.date
+  if (opt.back) q.back = opt.back
+  return request<DashboardCardsData>('GET', '/bar/work/dashboard-cards', q)
+}

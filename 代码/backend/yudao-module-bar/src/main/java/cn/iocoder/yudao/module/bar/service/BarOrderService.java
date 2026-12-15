@@ -134,6 +134,9 @@ public class BarOrderService {
     @Resource
     private BarRefundMapper refundMapper;
     @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarVoidApprovalService voidApprovalService;
+    @Resource
     private cn.iocoder.yudao.module.bar.dal.mysql.BarCreditTabMapper creditMapper;
     @Resource
     private BarOrderSettleMapper settleMapper;
@@ -694,6 +697,7 @@ public class BarOrderService {
             BarOrderDO old = prevId == null ? null : orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
                     .eq(BarOrderDO::getId, prevId).last("FOR UPDATE"));
             BarOrderDO order = lockOpenOrder(id);
+            voidApprovalService.requireNoPending(id);
             if (BarSettleService.inReopen(order)) {
                 throw exception(ORDER_IN_REOPEN, "撤台");
             }
@@ -735,6 +739,7 @@ public class BarOrderService {
         if (order.getOpenKey() == null) {
             return;
         }
+        voidApprovalService.requireNoPending(id);
         clearTable(id, SecurityFrameworkUtils.getLoginUserId());
     }
 
@@ -768,6 +773,9 @@ public class BarOrderService {
                 BarOrderDO order = orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
                         .eq(BarOrderDO::getId, id).last("FOR UPDATE"));
                 if (order == null || order.getStatus() != BarOrderDO.STATUS_PAID || order.getOpenKey() == null) {
+                    continue;
+                }
+                if (!voidApprovalService.pendingOfOrder(id).isEmpty()) {
                     continue;
                 }
                 clearTable(id, userId);
@@ -871,6 +879,8 @@ public class BarOrderService {
             if (backfill) {
                 throw exception(BACKFILL_NOT_IN_REOPEN);
             }
+            // R2-P1：在座已结清台挂着换品或点单超额赠审批期间，严禁接新单把旧单 openKey 置空导致审批单卡死
+            voidApprovalService.requireNoPending(order.getId());
             order = takeOver(order, userId);
         } else if (order.getStatus() != BarOrderDO.STATUS_OPEN) {
             throw exception(ORDER_NOT_OPEN);

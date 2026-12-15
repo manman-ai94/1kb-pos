@@ -6,6 +6,7 @@ import { state, fmt, showToast, closeOverlay, openOverlay } from '../core'
 import { K, LABEL, METHOD, fail, fen, hhmm, live, ord, yuan } from './shared'
 import { refreshMenu, refreshTables } from './tables'
 import { refreshBoard, refreshCredit } from './board'
+import { submitOverGiftOrder } from './approval'
 
 // ---------- 点单 ----------
 // 原型的规格是一串可选的字（"老冰球""少冰""加重基酒 +¥20"），只选一个；后端的规格分组、每组选一个。
@@ -89,6 +90,74 @@ export async function submitOrderDraft(goCheckout = false) {
     if (e && e.code === Api.REQUEST_ID_REUSED) placeRid.done()
     fail(e)
     refreshMenu().catch(() => {})
+  } finally { live.busy = false }
+}
+
+export async function refreshGiftQuota() {
+  if (!live.on) return
+  try {
+    const q: any = await Api.getGiftQuota()
+    ;(state as any).giftQuota = q
+      ? { unlimited: q.cap == null, cap: q.cap != null ? yuan(q.cap) : null, used: yuan(q.used || 0), left: q.left != null ? yuan(q.left) : null }
+      : null
+  } catch (e) {}
+}
+
+export const giftPlaceRid = ridKeeper()
+/** 0.9.0 #5 赠送点单页提交：单事务落单并转赠 */
+export async function submitGiftDraft() {
+  if (live.busy) return
+  const tid = state.activeTableId as any
+  const o = ord(tid)
+  if (!o || !state.orderDraft.length) return showToast('请先选择要赠送的酒水', true)
+  const merged: Record<string, any> = {}
+  state.orderDraft.forEach((d: any) => {
+    if (d._gid) return
+    const key = d._pid + '|' + (d._specs || []).map((s: any) => s.option).join('|')
+    if (merged[key]) merged[key].quantity += d.qty
+    else merged[key] = { productId: d._pid, quantity: d.qty, specs: d._specs || [] }
+  })
+  const rows = Object.values(merged)
+  if (!rows.length) return showToast('团购套餐不可赠送，请选择酒水', true)
+  const cnt = state.orderDraft.reduce((s: number, d: any) => s + (Number(d.qty) || 1), 0)
+  live.busy = true
+  try {
+    await Api.placeGiftOrder(o.id, rows, '赠酒', giftPlaceRid.get())
+    giftPlaceRid.done()
+    state.orderDraft = []
+    ;(state as any).orderingMode = 'order'
+    await refreshTables()
+    refreshGiftQuota().catch(() => {})
+    state.subScreen = null
+    ;(state as any).activeTableId = tid; state.selectedItemUid = null
+    openOverlay('TableDetailSheet')
+    const q = await Api.getGiftQuota().catch(() => null)
+    showToast(q && q.left != null ? `已赠送 ${cnt} 份 · 余赠额 ${fmt(yuan(q.left))}` : `已赠送 ${cnt} 份`)
+  } catch (e: any) {
+    if (e && e.code === Api.REQUEST_ID_REUSED) giftPlaceRid.done()
+    if (e && e.code === Api.GIFT_CAP_EXCEEDED) {
+      uni.showModal({
+        title: '本班赠送额度不足',
+        content: `${e.msg || '超出本班赠送额度'}\n\n是否提交「超额赠送审批」，由店长/老板审核后自动落单赠送？`,
+        confirmText: '提交审批',
+        cancelText: '取消',
+        success: async (res) => {
+          if (res.confirm) {
+            const ok = await submitOverGiftOrder({ orderId: o.id, items: rows, reason: '超额赠送申请' })
+            if (ok) {
+              state.orderDraft = []
+              ;(state as any).orderingMode = 'order'
+              state.subScreen = null
+              ;(state as any).activeTableId = tid; state.selectedItemUid = null
+              openOverlay('TableDetailSheet')
+            }
+          }
+        },
+      })
+      return
+    }
+    fail(e)
+    refreshGiftQuota().catch(() => {})
   } finally { live.busy = false }
 }
 
@@ -212,7 +281,7 @@ export function calcCheckoutMetrics() {
   if (state.checkout.splitMode) {
     // 按品分账：只算勾了的那几样，并精确扣减该批商品此前已收（如部分扣卡或中断组合支付已收现金）的实收额
     const picked = activeItems.filter((i: any) => !i.isGroupPkg && (state.checkout.splitSelected as any[]).includes(i.uid))
-    const raw = picked.reduce((s: number, i: any) => s + i.price * i.qty, 0)
+    const raw = picked.reduce((s: number, i: any) => s + (i.swapDiffPending && i.swapDiffAmount > 0 ? i.swapDiffAmount : i.price * i.qty), 0)
     const ids = picked.map((i: any) => Number(i._id)).filter((n: number) => n > 0).sort((a: number, b: number) => a - b)
     const mark = ids.join(',')
     const batchPaidFen = mark && Array.isArray(info.payments)

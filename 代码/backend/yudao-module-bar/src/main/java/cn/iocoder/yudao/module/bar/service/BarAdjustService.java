@@ -150,6 +150,9 @@ public class BarAdjustService {
     @Resource
     private BarPayService payService;
     @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarOrderService orderService;
+    @Resource
     private BarPermService permService;
     @Resource
     private TransactionTemplate transactionTemplate;
@@ -232,6 +235,102 @@ public class BarAdjustService {
                 adjust(orderId, new Req(itemId, charged, reason, BarOrderAdjustDO.TYPE_GIFT, null, null, subRid, null, false, false, false), false);
             }
         });
+    }
+
+    /**
+     * 0.9.0 #5 桌台未勾选商品直接点「赠送」进入赠送点单页：
+     * 单事务校验岗位赠送权限 + 职位可赠商品白名单 → 落单 → 直接整批转赠并扣减本班赠额（超额整体回滚不留未付孤儿单）。
+     */
+    public Long placeAndGift(Long orderId, List<BarOrderService.PlaceItem> items, String reason, String requestId) {
+        permService.requireGift();
+        if (items == null || items.isEmpty()) {
+            throw exception(ADJUST_ITEM_NOT_EXISTS);
+        }
+        for (BarOrderService.PlaceItem pi : items) {
+            if (pi == null || pi.getGrouponId() != null) {
+                throw exception(GROUPON_NO_GIFT);
+            }
+            permService.requireGiftProductAllowed(pi.getProductId());
+        }
+        String rsn = reason == null || reason.isBlank() ? "赠酒" : reason.trim();
+        if (rsn.length() > 50) {
+            rsn = rsn.substring(0, 50);
+        }
+        String baseRid = requestId == null || requestId.isBlank() ? null
+                : requestId.trim().substring(0, Math.min(28, requestId.trim().length()));
+        final String finalReason = rsn;
+        return transactionTemplate.execute(tx -> {
+            String placeRid = baseRid == null ? null : baseRid + ":p";
+            Long batchId = orderService.placeOrder(orderId, items, null, placeRid, false, false);
+            List<BarOrderItemDO> created = itemMapper.selectList(BarOrderItemDO::getBatchId, batchId);
+            int idx = 0;
+            for (BarOrderItemDO it : created) {
+                if (BarOrderItemDO.kindOf(it.getKind()) != BarOrderItemDO.KIND_NORMAL) {
+                    continue;
+                }
+                int charged = nz(it.getQuantity()) - nz(it.getVoidQuantity()) - nz(it.getGiftQuantity());
+                if (charged <= 0) {
+                    continue;
+                }
+                String subRid = baseRid == null ? null : baseRid + ":g" + (idx++);
+                // P0-4：在座已结清桌台 placeOrder 会自动 takeOver 开新单，必须使用新建明细的 it.getOrderId()
+                adjust(it.getOrderId(), new Req(it.getId(), charged, finalReason, BarOrderAdjustDO.TYPE_GIFT, null, null, subRid, null, false, false, false), false);
+            }
+            return batchId;
+        });
+    }
+
+    /** 0.9.0 #4 超额赠送审批通过（已点商品改赠）：豁免个人赠送额度拦截，操作人记为原申请人 */
+    public void giftItemsApproved(Long orderId, List<Long> itemIds, String reason, String requestId, Long applicantId) {
+        if (itemIds == null || itemIds.isEmpty()) {
+            throw exception(ADJUST_ITEM_NOT_EXISTS);
+        }
+        String baseRid = requestId == null || requestId.isBlank() ? null
+                : requestId.trim().substring(0, Math.min(28, requestId.trim().length()));
+        int idx = 0;
+        for (Long itemId : itemIds) {
+            BarOrderItemDO item = itemMapper.selectById(itemId);
+            if (item == null || !orderId.equals(item.getOrderId())) {
+                throw exception(ADJUST_ITEM_NOT_EXISTS);
+            }
+            int charged = nz(item.getQuantity()) - nz(item.getVoidQuantity()) - nz(item.getGiftQuantity());
+            if (charged <= 0) {
+                continue;
+            }
+            String subRid = baseRid == null ? null : baseRid + ":i" + (idx++);
+            adjust(orderId, new Req(itemId, charged, reason, BarOrderAdjustDO.TYPE_GIFT, null, null, subRid,
+                    null, false, false, false, true, applicantId), false);
+        }
+    }
+
+    /** 0.9.0 #4 超额赠送审批通过（赠送点单新选酒水）：单事务落单并转赠，豁免个人赠送额度拦截，操作人记为原申请人 */
+    public Long placeAndGiftApproved(Long orderId, List<BarOrderService.PlaceItem> items, String reason, String requestId, Long applicantId) {
+        if (items == null || items.isEmpty()) {
+            throw exception(ADJUST_ITEM_NOT_EXISTS);
+        }
+        String rsn = reason == null || reason.isBlank() ? "超额赠酒（已审批）" : reason.trim();
+        if (rsn.length() > 50) {
+            rsn = rsn.substring(0, 50);
+        }
+        String baseRid = requestId == null || requestId.isBlank() ? null
+                : requestId.trim().substring(0, Math.min(28, requestId.trim().length()));
+        String placeRid = baseRid == null ? null : baseRid + ":p";
+        Long batchId = orderService.placeOrder(orderId, items, null, placeRid, false, false);
+        List<BarOrderItemDO> created = itemMapper.selectList(BarOrderItemDO::getBatchId, batchId);
+        int idx = 0;
+        for (BarOrderItemDO it : created) {
+            if (BarOrderItemDO.kindOf(it.getKind()) != BarOrderItemDO.KIND_NORMAL) {
+                continue;
+            }
+            int charged = nz(it.getQuantity()) - nz(it.getVoidQuantity()) - nz(it.getGiftQuantity());
+            if (charged <= 0) {
+                continue;
+            }
+            String subRid = baseRid == null ? null : baseRid + ":g" + (idx++);
+            adjust(it.getOrderId(), new Req(it.getId(), charged, rsn, BarOrderAdjustDO.TYPE_GIFT, null, null, subRid,
+                    null, false, false, false, true, applicantId), false);
+        }
+        return batchId;
     }
 
     /**
@@ -358,9 +457,16 @@ public class BarAdjustService {
         if (item == null || !orderId.equals(item.getOrderId())) {
             throw exception(ADJUST_ITEM_NOT_EXISTS);
         }
-        // 0.6.9 还没结清的单上已经单独付过钱的一行（客人扫码自付、按品分账已付、邻桌赠酒），不能走不退钱的普通退单
+        // 0.6.9 还没结清的单上已经单独付过钱的一行（客人扫码自付、按品分账已付、邻桌赠酒），不能走不退钱的普通退单；也不得改赠（P0-4）
         if (isVoid && !req.allowPaidMark() && Boolean.TRUE.equals(item.getPaidMark()) && !BarSettleService.inReopen(order)) {
             throw exception(SPLIT_ITEM_USE_REFUND);
+        }
+        if (!isVoid && Boolean.TRUE.equals(item.getPaidMark())) {
+            throw exception(SPLIT_ITEM_USE_REFUND);
+        }
+        // R2-P0：换品待补差商品严禁直接退品或改赠（须先补差完成或点击「取消换品」恢复原品）
+        if (Boolean.TRUE.equals(item.getSwapDiffPending())) {
+            throw exception(SWAP_DIFF_PENDING_LOCKED);
         }
         // 团购套餐：套餐里的杯不能单独动，套餐不能送（规矩见类开头）
         int kind = BarOrderItemDO.kindOf(item.getKind());
@@ -370,6 +476,9 @@ public class BarAdjustService {
         boolean set = kind == BarOrderItemDO.KIND_SET;
         if (set && !isVoid) {
             throw exception(GROUPON_NO_GIFT);
+        }
+        if (!isVoid && req.promoId() == null && !req.bypassGiftCap()) {
+            permService.requireGiftProductAllowed(item.getProductId());
         }
         int payableBefore = payService.quote(order).getPayable();
         int reduceBefore = nz(order.getReduceAmount());
@@ -407,7 +516,7 @@ public class BarAdjustService {
         int fromGift = !isVoid ? 0 : giftPart ? quantity : Math.max(0, quantity - oldCharged);
 
         // 5. 出品后退：这一轮已出品、不是补单；店员可以改成"还没做"（记下是谁）。2026-12-09 起下单就算出品，所以退单默认都算出品后退
-        Long me = SecurityFrameworkUtils.getLoginUserId();
+        Long me = req.actorId() != null ? req.actorId() : SecurityFrameworkUtils.getLoginUserId();
         BarOrderBatchDO batch = batchMapper.selectById(item.getBatchId());
         boolean afterMade = false;
         Long madeSetBy = null;
@@ -423,8 +532,8 @@ public class BarAdjustService {
         List<GiftPart> parts = fromGift > 0 ? reverseGifts(item, fromGift) : List.of();
         // 7. 做成了：按住班次（没班自动开一班），这次的记录属于哪一班、哪个营业日。预览有班才按住、没班不开（回空）
         BarShiftLock.Held held = preview ? shiftLock.holdIfOpen() : shiftLock.hold(isVoid ? "退单" : "赠送");
-        // 8. 班次之后锁员工行：手动赠送占自己的额度；退掉这一班送出去的，送的人额度回来
-        if (!isVoid && req.promoId() == null) {
+        // 8. 班次之后锁员工行：手动赠送占自己的额度（超额审批通过的豁免额度拦截）；退掉这一班送出去的，送的人额度回来
+        if (!isVoid && req.promoId() == null && !req.bypassGiftCap()) {
             BarPermService.Perms perms = permService.current();
             if (!perms.isOwner()) {
                 takeGiftQuota(me, perms.getGiftCap(), held, Math.multiplyExact(item.getUnitPrice(), quantity));
@@ -451,6 +560,9 @@ public class BarAdjustService {
         }
         if (afterMade && !set) {
             itemUpdate.setVoidMadeQuantity(Math.addExact(nz(item.getVoidMadeQuantity()), quantity));
+        }
+        if (fromGift > 0) {
+            itemUpdate.setVoidGiftQuantity(Math.addExact(nz(item.getVoidGiftQuantity()), fromGift));
         }
         itemMapper.updateById(itemUpdate);
         // 退套餐：下面每一杯跟着退"几份 × set_qty"杯（杯的金额本来是 0，不用改钱）；出品后退的，杯上一起记
@@ -796,7 +908,12 @@ public class BarAdjustService {
      * 操作编号；退哪种（charged、gift）；改成"未出品"（还没做）
      */
     private record Req(Long itemId, Integer quantity, String reason, int type, Long promoId, String promoName,
-                       String requestId, String part, boolean notMade, boolean allowPaidMark, boolean allowOverpaid) {
+                       String requestId, String part, boolean notMade, boolean allowPaidMark, boolean allowOverpaid,
+                       boolean bypassGiftCap, Long actorId) {
+        Req(Long itemId, Integer quantity, String reason, int type, Long promoId, String promoName,
+            String requestId, String part, boolean notMade, boolean allowPaidMark, boolean allowOverpaid) {
+            this(itemId, quantity, reason, type, promoId, promoName, requestId, part, notMade, allowPaidMark, allowOverpaid, false, null);
+        }
     }
 
     /** 做完的结果（预览用）：改之前、改之后的应收，算不算出品后退，几句说明 */

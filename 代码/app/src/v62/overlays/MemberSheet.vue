@@ -277,16 +277,21 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
 <template>
   <view class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
     <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @click="closeOverlay()"></view>
-    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3" style="max-height:84%;overflow-y:auto;" data-qa="member-sheet">
-      <view class="k63-op-head">
-        <view class="k63-op-head-l">
-          <view class="k63-op-back" data-qa="member-close" @click="closeOverlay()">‹</view>
-          <view class="min-w-0">
-            <view class="text-sm font-semibold text-[#F4F6FA]">{{ paying ? '会员卡扣款 · ' + fmt(due) : '会员储值充值' }}</view>
-            <view class="text-[10px] text-[#8E93A4] mt-0.5 truncate">{{ paying ? '输入手机号查余额 · 短信验证码核验扣款' : '充值直接关联桌台与营销业绩 · 无卡自动建卡' }}</view>
+    <view class="relative sheet-up k63-td-sheet k63-td-tall flex flex-col overflow-hidden" data-qa="member-sheet">
+      <view class="k63-op-grabber"></view>
+      <view class="px-5 pb-3 border-b border-white/[0.06] shrink-0">
+        <view class="k63-op-head">
+          <view class="k63-op-head-l">
+            <view class="k63-op-back" data-qa="member-close" @click="closeOverlay()">‹</view>
+            <view class="min-w-0">
+              <view class="text-sm font-semibold text-[#F4F6FA]">{{ paying ? '会员卡扣款 · ' + fmt(due) : '会员储值充值' }}</view>
+              <view class="text-[10px] text-[#8E93A4] mt-0.5 truncate">{{ paying ? '输入手机号查余额 · 短信验证码核验扣款' : '充值直接关联桌台与营销业绩 · 无卡自动建卡' }}</view>
+            </view>
           </view>
         </view>
       </view>
+      <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
+        <view class="p-5 space-y-3">
 
       <!-- 手机号查卡 -->
       <view class="flex items-center gap-2">
@@ -374,8 +379,6 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
           <text class="text-[10px] text-[#E06478]">当前卡余额不足，无法扣款</text>
           <text class="text-[10px] text-[#CFD6E6] underline shrink-0 ml-2" data-qa="member-go-topup" @click="mode = 'manage'">先充值 ›</text>
         </view>
-
-        <view class="as-btn w-full py-3 rounded-full text-xs text-center font-medium" :class="picked && take > 0 && !payAmtOver && smsCode.trim().length === 6 ? 'btn-vapor' : 'btn-dark'" data-qa="member-pay" @click="confirmMemberPay()">{{ picked ? (maxTake > 0 ? (take > 0 ? '验证并扣除余额 ' + fmt(take) : '请输入扣款金额') : '卡里没有余额') : '请先输入手机号查卡' }}</view>
       </template>
 
       <!-- #7 充值模式：直接展示完整查卡后界面（默认关联本桌 + 默认本桌营销，均可修改） -->
@@ -427,9 +430,14 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
         <view class="grid grid-cols-3 gap-2">
           <view v-for="m in METHODS" :key="m.id" class="as-btn py-2 rounded-full text-[11px] text-center" :class="method === m.id ? 'btn-silver' : 'btn-dark'" :data-qa="'member-method-' + m.id" @click="method = m.id">{{ m.label }}</view>
         </view>
-
-        <view class="as-btn w-full py-3 rounded-full text-xs text-center font-medium" :class="pri > 0 ? 'btn-vapor' : 'btn-dark'" data-qa="member-topup" @click="pri > 0 && !live.busy && topup()">{{ pri > 0 ? '确认充值 ' + fmt(pri) + (gif > 0 ? ' · 送 ' + fmt(gif) : '') : '请填写充值金额' }}</view>
       </template>
+        </view>
+      </scroll-view>
+
+      <view class="px-5 pt-3 pb-6 border-t border-white/[0.06] shrink-0 k64-safe-b">
+        <view v-if="paying" class="as-btn w-full py-3 rounded-full text-xs text-center font-medium" :class="picked && take > 0 && !payAmtOver && smsCode.trim().length === 6 ? 'btn-vapor' : 'btn-dark'" data-qa="member-pay" @click="confirmMemberPay()">{{ picked ? (maxTake > 0 ? (take > 0 ? '验证并扣除余额 ' + fmt(take) : '请输入扣款金额') : '卡里没有余额') : '请先输入手机号查卡' }}</view>
+        <view v-else class="as-btn w-full py-3 rounded-full text-xs text-center font-medium" :class="pri > 0 ? 'btn-vapor' : 'btn-dark'" data-qa="member-topup" @click="pri > 0 && !live.busy && topup()">{{ pri > 0 ? '确认充值 ' + fmt(pri) + (gif > 0 ? ' · 送 ' + fmt(gif) : '') : '请填写充值金额' }}</view>
+      </view>
     </view>
   </view>
 </template>

@@ -492,5 +492,16 @@ public interface ErrorCodeConstants {
     ErrorCode WINE_SMART_TAKE_VERIFY_REQUIRED = new ErrorCode(1_100_049_008, "请用手机号+验证码，或酒卡号+取酒号核验取酒");
     ErrorCode WINE_CARD_LOCKED = new ErrorCode(1_100_049_009, "酒卡核验连续错误过多，请改用手机号+验证码或联系店主");
     ErrorCode GROUPON_SCAN_PICK_REQUIRED = new ErrorCode(1_100_049_010, "门店有多个团购套餐，请先选择要核销的套餐");
+    // ========== 0.9.0 #4/#9 统一管理审批 & 已付款商品换品补差 ==========
+    ErrorCode SWAP_ONLY_PAID_ITEM = new ErrorCode(1_100_049_011, "未付款商品请直接退品重新点单，换品审批仅针对已付款商品");
+    ErrorCode SWAP_PRICE_TOO_LOW = new ErrorCode(1_100_049_012, "换购商品金额低于原商品，金额不足无法换品");
+    ErrorCode SWAP_PRODUCT_INVALID = new ErrorCode(1_100_049_013, "换购目标商品不可用或已下架，请刷新重试");
+    ErrorCode SWAP_ITEM_INVALID = new ErrorCode(1_100_049_014, "该商品暂不支持换品（团购套餐、赠品或已退品不可换）");
+    ErrorCode SWAP_CANCEL_INVALID = new ErrorCode(1_100_049_015, "该商品不在待补差状态，无法取消换品");
+    ErrorCode OVER_GIFT_EMPTY = new ErrorCode(1_100_049_016, "请选择要申请超额赠送的商品");
+    ErrorCode SWAP_REFUND_USE_MANUAL = new ErrorCode(1_100_049_017, "换品商品请先走退品审批，再通过「去退款」按原支付渠道分笔退回");
+    ErrorCode SWAP_CANCEL_HAS_PAY = new ErrorCode(1_100_049_018, "该换品已发生部分补差收款，请先退回已收补差后再取消换品");
+    ErrorCode APPROVAL_SELF_DENIED = new ErrorCode(1_100_049_019, "超额赠送审批不可由申请人自审，请由店长或店主审核");
+    ErrorCode SWAP_DIFF_PENDING_LOCKED = new ErrorCode(1_100_049_020, "该商品处于换品待补差状态，请先完成补差或点击「取消换品」");
 
 }

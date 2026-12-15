@@ -65,6 +65,8 @@ public class BarOrderItemDO extends BaseDO {
      * 团购套餐那一行是 0，记在下面几杯上（退几份套餐 × 每份几杯）
      */
     private Integer voidMadeQuantity;
+    /** 0.9.0 #2 退掉的里面原本是赠品的份数（让赠品退品留在「赠送」页签灰杠展示） */
+    private Integer voidGiftQuantity;
     /** 送了几份（不收钱） */
     private Integer giftQuantity;
     /** 套餐里的一杯：每份套餐里有几杯。退几份套餐，这几杯就跟着退"几份 × 它"杯 */
@@ -83,6 +85,12 @@ public class BarOrderItemDO extends BaseDO {
     private Long orderedBy;
     /** 6.2 挂起：先下单、晚点再叫吧台做 */
     private Boolean held;
+    /** 0.9.0 #9 换品高价挂起待补差（付清差价后自动解除挂起出吧台票） */
+    private Boolean swapDiffPending;
+    /** 0.9.0 #9 本行换品待补差额（单位：分） */
+    private Integer swapDiffAmount;
+    /** 0.9.0 #9 关联换品审批单编号 */
+    private Long swapRequestId;
     /** 6.2 催单的时间 */
     private java.time.LocalDateTime rushedAt;
     /** 6.2 按品分账付过了（只是给人看的标记，钱照旧按整张单算） */

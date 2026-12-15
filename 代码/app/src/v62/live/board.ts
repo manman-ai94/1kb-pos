@@ -4,6 +4,86 @@ import { me } from '@/utils/session'
 import { state, fmt, showToast, closeOverlay } from '../core'
 import { EXPENSE_NAME, LABEL, hhmm, hm, md, yuan } from './shared'
 import { loadWakeList } from './wake'
+import { refreshApprovalSummary } from './approval'
+
+// ---------- 0.9.0 #3/#11 看板扩展统计卡片 ----------
+export let cardsSeq = 0
+function mapDashboardCards(raw: any) {
+  if (!raw) return null
+  return {
+    from: raw.from || '',
+    to: raw.to || '',
+    categories: raw.categories || [],
+    tableRank: (raw.tableRank || []).map((r: any) => ({
+      tableNo: r.tableNo || '',
+      totalAmount: yuan(r.totalAmount || 0),
+      orderCount: r.orderCount || 0,
+      guests: r.guests || 0,
+    })),
+    productSalesRank: (raw.productSalesRank || []).map((r: any) => ({
+      productId: r.productId,
+      name: r.name || '',
+      categoryId: r.categoryId || 0,
+      categoryName: r.categoryName || '其他',
+      soldQty: r.soldQty || 0,
+      soldAmount: yuan(r.soldAmount || 0),
+    })),
+    outputStatus: (raw.outputStatus || []).map((r: any) => ({
+      productId: r.productId,
+      name: r.name || '',
+      categoryId: r.categoryId || 0,
+      categoryName: r.categoryName || '其他',
+      soldQty: r.soldQty || 0,
+      giftQty: r.giftQty || 0,
+      outputQty: r.outputQty || 0,
+    })),
+    staffGifts: (raw.staffGifts || []).map((r: any) => ({
+      staffId: r.staffId,
+      staffName: r.staffName || '',
+      totalAmount: yuan(r.totalAmount || 0),
+      totalQty: r.totalQty || 0,
+      items: (r.items || []).map((it: any) => ({
+        tableNo: it.tableNo || '',
+        productName: it.productName || '',
+        quantity: it.quantity || 1,
+        amount: yuan(it.amount || 0),
+        reason: it.reason || '',
+        operatedAt: it.operatedAt ? hhmm(it.operatedAt) : '',
+      })),
+    })),
+    waiterOrderRank: (raw.waiterOrderRank || []).map((r: any) => ({
+      staffId: r.staffId,
+      staffName: r.staffName || '',
+      amount: yuan(r.amount || 0),
+      itemCount: r.itemCount || 0,
+      orderCount: r.orderCount || 0,
+    })),
+  }
+}
+
+export async function loadDashboardCards(range: 'today' | 'week' | 'month' = 'today', opt: { date?: string; back?: number } = {}) {
+  const seq = ++cardsSeq
+  try {
+    const raw = await Api.getDashboardCards(range, opt)
+    if (seq !== cardsSeq) return
+    ;(state as any).dashboardCards = mapDashboardCards(raw)
+    if (raw && raw.visibleCards !== undefined) {
+      ;(state as any).dashboardVisibleCards = Array.isArray(raw.visibleCards) ? raw.visibleCards.slice() : null
+    }
+  } catch (e) {}
+}
+
+export async function saveDashboardCardConfig(cards: string[]) {
+  try {
+    await Api.saveDashboardCards(cards)
+    ;(state as any).dashboardVisibleCards = cards.slice()
+    showToast('看板模块配置已保存')
+    return true
+  } catch (e: any) {
+    showToast((e && e.msg) || '保存失败，请重试', true)
+    return false
+  }
+}
 
 // ---------- 0.6.4 销售业绩排行：打开"完整排行"时向后端取这一段的排行和每人每桌的明细 ----------
 export let rankSeq = 0
@@ -111,6 +191,8 @@ export async function setBossRange(id: string) {
   const prev = state.bossRange
   state.bossRange = id
   state.pulseTooltipIdx = null
+  // P1-6：切换时间段立即清空旧时段扩展榜单，防接口竞态串数
+  ;(state as any).dashboardCards = null
   // 切回今日：先把手上今天的数摆出来，同时重新取一遍（看别的段的这一会儿可能又收了钱）
   if (id === 'today') { state.boardExtra = null; refreshBoard().catch(() => {}); return }
   // 取不到：退回刚才看的那一段，别停在"正在取数…"上
@@ -147,6 +229,8 @@ export async function loadBoardRange() {
     ...(books ? months.map((m) => Api.getLedgerEntries(m).catch(() => [] as any[])) : []),
   ])
   if (stale()) return
+  loadDashboardCards(q.range, { date: q.date, back: q.back }).catch(() => {})
+  refreshApprovalSummary().catch(() => {})
   const many = from !== to
   const tm = (ms: number) => { if (!many) return hm(ms); const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()} ${hm(ms)}` }
   state.dashboardData = { ...state.dashboardData, [id]: pulseOf(p) }
@@ -177,6 +261,8 @@ export async function refreshBoard() {
   if (seq !== boardSeqAll) return
   state.dashboardData = { ...state.dashboardData, today: pulseOf(t), week: pulseOf(w), month: pulseOf(m) }
   state.pulseTooltipIdx = null
+  loadDashboardCards('today').catch(() => {})
+  refreshApprovalSummary().catch(() => {})
   // 团队业绩：只列今晚真有业绩的人，卖得多的在前，最多三个（Gemini 拍板：不列没开张的，"休假"不要，不做排班）
   ;(state as any).teamPerf = (boss.staff || []).filter((s: any) => s.amount > 0 && s.userId !== 0).sort((a: any, b: any) => b.amount - a.amount).slice(0, 3).map((s: any) => ({ name: s.name, text: fmt(yuan(s.amount)), off: false }))
   state.shift.giftQuotaUsed = yuan(boss.giftAmount)

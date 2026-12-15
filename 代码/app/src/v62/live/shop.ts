@@ -36,7 +36,12 @@ function setStaffs(list: any[], positions: any[]) {
   const s = box()
   const posById: Record<number, any> = {}
   positions.forEach((p) => { posById[p.id] = p })
-  s.positions = positions.map((p) => ({ id: p.id, name: p.name, canCash: p.canCash !== false, canBooks: !!p.canSeeBooks, canRefund: !!p.canRefund, assignable: p.assignable !== false }))
+  s.positions = positions.map((p) => ({
+    id: p.id, name: p.name, canCash: p.canCash !== false, canBooks: !!p.canSeeBooks,
+    canRefund: !!p.canRefund, canGift: !!p.canGift,
+    giftProductIds: Array.isArray(p.giftProductIds) ? p.giftProductIds.slice() : null,
+    assignable: p.assignable !== false, editable: p.editable !== false,
+  }))
   s.staffs = list.map((u) => {
     const p = u.positionId ? posById[u.positionId] : null
     return {
@@ -400,6 +405,18 @@ export async function shopSaveOpenGift(f: { enabled: boolean; productId: number;
     const p = box().products.find((x: any) => x.id === f.productId)
     showToast(f.enabled ? `开台例送已开：${p ? p.name : ''} ×${q}` : '开台例送已关', !f.enabled)
     box().openGift = giftOf(await Api.getOpenGift())
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
+}
+
+// ---------- 7) 0.9.0 #5 按岗位设置可赠送商品范围 ----------
+export async function shopSavePositionGiftProducts(positionId: number, productIds: number[] | null) {
+  if (live.busy || !positionId) return false
+  live.busy = true
+  try {
+    await Api.savePositionGiftProducts(positionId, productIds)
+    await loadShopStaff()
+    showToast(productIds == null ? '已设为全店商品可赠' : `已保存 ${productIds.length} 款可赠商品`)
     return true
   } catch (e) { fail(e); return false } finally { live.busy = false }
 }

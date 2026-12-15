@@ -65,9 +65,44 @@ export function itemsOf(detail: any) {
       const charged = left - gift
       const isSet = it.kind === Api.KIND_SET
       const setPaid = isSet && (it.couponCount || 0) >= left && left > 0
-      const pendingReq = it.pendingVoidRequestId ? { pendingVoid: true, pendingVoidQty: it.pendingVoidQty || 1, pendingVoidRequestId: it.pendingVoidRequestId, pendingVoidReason: it.pendingVoidReason || '', pendingVoidPart: it.pendingVoidPart || 'charged', pendingVoidByName: it.pendingVoidByName || '' } : {}
+      const pendingReq = it.pendingVoidRequestId
+        ? {
+            pendingVoid: true,
+            pendingVoidQty: it.pendingVoidQty || 1,
+            pendingVoidRequestId: it.pendingVoidRequestId,
+            pendingVoidReason: it.pendingVoidReason || '',
+            pendingVoidPart: it.pendingVoidPart || 'charged',
+            pendingVoidByName: it.pendingVoidByName || '',
+            pendingReqType: (it as any).pendingReqType || 1,
+            pendingSwapProductName: (it as any).pendingSwapProductName || '',
+            pendingSwapQty: (it as any).pendingSwapQty || 1,
+            pendingSwapDiffAmount: (it as any).pendingSwapDiffAmount != null ? yuan((it as any).pendingSwapDiffAmount) : 0,
+          }
+        : {}
       const pendingIsGift = !!(it.pendingVoidRequestId && it.pendingVoidPart === 'gift')
-      const base = { name: it.productName, spec: isSet ? (PLATFORM[it.grouponPlatform] || '团购') + '券核销' + (setPaid ? ' · 券已核' : '') : [it.specText || '', b.selfOrder ? '客人扫码' : '', it.held ? '待喊出品' : ''].filter(Boolean).join(' · '), _specText: it.specText || '', state: it.held ? 'held' : 'served', paidOnline: !!it.paidMark || setPaid, _payMethod: (it as any).paidMethod || '', _mergedFrom: (b as any).mergedFromTable || '', isBottle: isBottleProduct(it.productId), isGroupPkg: it.kind === Api.KIND_SET, rushed: !!it.rushedAt, _id: it.id, _pid: it.productId, _batch: b.batchNo, _batchTime: bTime, _batchSrc: bSrc, _selfOrder: !!b.selfOrder }
+      const swapDiffPending = !!(it as any).swapDiffPending
+      const swapDiffAmount = (it as any).swapDiffAmount != null ? yuan((it as any).swapDiffAmount) : 0
+      const base = {
+        name: it.productName,
+        spec: isSet ? (PLATFORM[it.grouponPlatform] || '团购') + '券核销' + (setPaid ? ' · 券已核' : '') : [it.specText || '', b.selfOrder ? '客人扫码' : '', swapDiffPending ? `待补差 ${fmt(swapDiffAmount)}` : (it.held ? '待喊出品' : '')].filter(Boolean).join(' · '),
+        _specText: it.specText || '',
+        state: it.held ? 'held' : 'served',
+        paidOnline: !!it.paidMark || setPaid,
+        swapDiffPending,
+        swapDiffAmount,
+        swapRequestId: (it as any).swapRequestId || null,
+        _payMethod: (it as any).paidMethod || '',
+        _mergedFrom: (b as any).mergedFromTable || '',
+        isBottle: isBottleProduct(it.productId),
+        isGroupPkg: it.kind === Api.KIND_SET,
+        rushed: !!it.rushedAt,
+        _id: it.id,
+        _pid: it.productId,
+        _batch: b.batchNo,
+        _batchTime: bTime,
+        _batchSrc: bSrc,
+        _selfOrder: !!b.selfOrder,
+      }
       if (it.crossFrom) {
         if (left > 0) out.push({ ...base, uid: 'i' + it.id, qty: left, price: 0, gifted: true, paidOnline: false, isCrossGift: true, giftPaidAmt: yuan(it.unitPrice * left), spec: `来自 ${it.crossFrom}：“${it.crossNote || ''}”` })
         continue
@@ -76,9 +111,15 @@ export function itemsOf(detail: any) {
       if (charged > 0) out.push({ ...base, ...(pendingIsGift ? {} : pendingReq), uid: 'i' + it.id, qty: charged, price: yuan(it.unitPrice), gifted: false })
       // 开台例送那一行（0.6.7）：带上记号，界面上写"例送"，并且不把它当成"这桌点过东西"
       if (gift > 0) out.push({ ...base, ...(pendingIsGift || charged <= 0 ? pendingReq : {}), uid: 'g' + it.id, qty: gift, price: 0, gifted: true, openGift: !!it.openGift, _giftVal: it.openGift ? 0 : yuan(it.unitPrice * gift) })
-      // 0.7.2 #5 退品后商品保留原位并标「退」，不计入未付金额
-      if ((it.voidQuantity || 0) > 0) {
-        out.push({ ...base, uid: 'v' + it.id, qty: it.voidQuantity, price: yuan(it.unitPrice), gifted: false, paidOnline: false, voided: true, pendingVoid: false, pendingVoidRequestId: null })
+      // 0.7.2 #5 & 0.9.0 #2 退品后商品保留原位并标「退」；赠品退品留在「赠送」页签灰杠，正价退品留在「消费」页签灰杠
+      const totalVoid = it.voidQuantity || 0
+      const voidGift = Math.min(totalVoid, Number((it as any).voidGiftQuantity) || 0)
+      const voidCharged = Math.max(0, totalVoid - voidGift)
+      if (voidGift > 0) {
+        out.push({ ...base, uid: 'vg' + it.id, qty: voidGift, price: 0, gifted: true, openGift: !!it.openGift, _giftVal: 0, _origGiftVal: yuan(it.unitPrice * voidGift), paidOnline: false, voided: true, pendingVoid: false, pendingVoidRequestId: null })
+      }
+      if (voidCharged > 0) {
+        out.push({ ...base, uid: 'v' + it.id, qty: voidCharged, price: yuan(it.unitPrice), gifted: false, paidOnline: false, voided: true, pendingVoid: false, pendingVoidRequestId: null })
       }
     }
   }
@@ -139,6 +180,7 @@ export async function refreshTables(): Promise<void> {
       phone: tp.phone || '',
       phoneTail: tp.phoneTail || '',
       cardName: tp.cardName || '',
+      undone: !!tp.undone,
       _operatedAt: Number(tp.operatedAt || 0),
     }
     ;(topupsByTable[tno] = topupsByTable[tno] || []).push(item)
@@ -197,7 +239,7 @@ export async function refreshTables(): Promise<void> {
       const orderRemark = (o as any).remark != null ? String((o as any).remark) : (remarkMap[String(o.id)] || '')
       const openedMs = Number(o.openedAt || 0)
       const tblTopups = (topupsByTable[t.no] || []).filter((tp: any) => !openedMs || !tp._operatedAt || tp._operatedAt >= openedMs)
-      const tblTopupSum = tblTopups.reduce((s: number, x: any) => s + (Number(x.amount) || 0), 0)
+      const tblTopupSum = tblTopups.filter((x: any) => !x.undone).reduce((s: number, x: any) => s + (Number(x.amount) || 0), 0)
       const rawItems = [...(h.d ? itemsOf(h.d) : []), ...winesAt(o.id)]
       const finalItems = o.settled
         ? rawItems.map((it: any) => (!it.gifted && !it._wine && !it.voided ? { ...it, paidOnline: true } : it))
@@ -274,7 +316,7 @@ export async function refreshMenu() {
   const list = products.filter((p) => p.status !== 2).map((p) => {
     const specs: string[] = []
     ;(p.specs || []).forEach((g) => g.options.forEach((op) => specs.push(op.name + (op.priceDelta ? ` +¥${yuan(op.priceDelta)}` : ''))))
-    const m = { id: 'p' + p.id, _id: p.id, _cat: catName[p.categoryId] || '', cat: catName[p.categoryId] || '', name: p.name, en: p.enName || '', picUrl: p.picUrl || '', tone: p.tone || 0, price: yuan(p.price), soldOut: p.status === 1, featured: !!(p as any).featured, sales: 0, abv: (p as any).strength || 0, sweet: (p as any).sweetness || 0, fresh: (p as any).freshness || 0, desc: p.flavor || '', comm: '', specs, isBottle: /瓶/.test(catName[p.categoryId] || ''), isGroupPkg: false, _specs: p.specs || [] }
+    const m = { id: 'p' + p.id, _id: p.id, _cat: catName[p.categoryId] || '', cat: catName[p.categoryId] || '', name: p.name, en: p.enName || '', picUrl: p.picUrl || '', tone: p.tone || 0, price: yuan(p.price), soldOut: p.status === 1, featured: !!(p as any).featured, canStore: !!(p as any).canStore, sales: 0, abv: (p as any).strength || 0, sweet: (p as any).sweetness || 0, fresh: (p as any).freshness || 0, desc: p.flavor || '', comm: '', specs, isBottle: /瓶/.test(catName[p.categoryId] || ''), isGroupPkg: false, _specs: p.specs || [] }
     K.productById[p.id] = m
     return m
   })
@@ -444,14 +486,23 @@ export async function confirmBatchVoidOrRefund(itemUids: string[], reason: strin
   } finally { live.busy = false }
 }
 
-export async function reviewVoidItem(requestId: number, approve: boolean) {
+export async function reviewVoidItem(requestId: number, approve: boolean, isGrouponPaid = false) {
   if (live.busy || !requestId) return
   live.busy = true
   try {
     await Api.approveVoidRequest(requestId, approve)
     await refreshTables()
     reshow()
-    showToast(approve ? '审批已通过 · 商品已退（标「退」）' : '已驳回该退品申请 · 恢复可结账')
+    if (approve && isGrouponPaid) {
+      uni.showModal({
+        title: '团购退品已自动冲券',
+        content: '本系统已自动退回该团购套餐与团购券记录。请务必前往美团 / 抖音商家后台同步撤销该团购验券！',
+        showCancel: false,
+        confirmText: '我知道了',
+      })
+    } else {
+      showToast(approve ? '审批已通过 · 商品已退（标「退」）' : '已驳回该退品申请 · 恢复可结账')
+    }
   } catch (e) { fail(e); refreshTables().catch(() => {}) } finally { live.busy = false }
 }
 
@@ -692,7 +743,33 @@ export async function giftItem(itemUid: string) {
     reshow()
     const q = await Api.getGiftQuota().catch(() => null)
     showToast(q && q.left != null ? `已赠送 ${it.name} · 余赠额 ${fmt(yuan(q.left))}` : `已赠送 ${it.name}`)
-  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) giftRid.done(); fail(e) } finally { live.busy = false }
+  } catch (e: any) {
+    if (e && e.code === Api.REQUEST_ID_REUSED) giftRid.done()
+    if (e && e.code === Api.GIFT_CAP_EXCEEDED) {
+      const o = ord(state.activeTableId as any)
+      const ids = [it._id]
+      uni.showModal({
+        title: '本班赠送额度不足',
+        content: `${e.msg || '超出本班赠送额度'}\n\n是否直接提交「超额赠送审批」，由店长/老板审核后生效？`,
+        confirmText: '提交审批',
+        cancelText: '取消',
+        success: async (res) => {
+          if (res.confirm && o && !live.busy) {
+            live.busy = true
+            try {
+              await Api.submitOverGiftRequest({ orderId: o.id, itemIds: ids, reason: '超额赠送申请' })
+              await refreshTables()
+              Api.getApprovalSummary().then((s) => { (state as any).approvalSummary = s }).catch(() => {})
+              reshow()
+              showToast('已提交超额赠送审批，请等待审核')
+            } catch (err) { fail(err) } finally { live.busy = false }
+          }
+        },
+      })
+      return
+    }
+    fail(e)
+  } finally { live.busy = false }
 }
 
 // 0.8.0 #2 批量赠送多个商品（原子校验本班赠额）
@@ -709,7 +786,33 @@ export async function giftItems(itemUids: string[]) {
     const q = await Api.getGiftQuota().catch(() => null)
     const tip = targets.length === 1 ? `已赠送 ${targets[0].name}` : `已批量赠送 ${targets.length} 项商品`
     showToast(q && q.left != null ? `${tip} · 余赠额 ${fmt(yuan(q.left))}` : tip)
-  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) giftRid.done(); fail(e) } finally { live.busy = false }
+  } catch (e: any) {
+    if (e && e.code === Api.REQUEST_ID_REUSED) giftRid.done()
+    if (e && e.code === Api.GIFT_CAP_EXCEEDED) {
+      const o = ord(state.activeTableId as any)
+      const ids = targets.map((it: any) => it._id)
+      uni.showModal({
+        title: '本班赠送额度不足',
+        content: `${e.msg || '超出本班赠送额度'}\n\n是否直接提交「超额赠送审批」，由店长/老板审核后生效？`,
+        confirmText: '提交审批',
+        cancelText: '取消',
+        success: async (res) => {
+          if (res.confirm && o && !live.busy) {
+            live.busy = true
+            try {
+              await Api.submitOverGiftRequest({ orderId: o.id, itemIds: ids, reason: '超额赠送申请' })
+              await refreshTables()
+              Api.getApprovalSummary().then((s) => { (state as any).approvalSummary = s }).catch(() => {})
+              reshow()
+              showToast('已提交超额赠送审批，请等待审核')
+            } catch (err) { fail(err) } finally { live.busy = false }
+          }
+        },
+      })
+      return
+    }
+    fail(e)
+  } finally { live.busy = false }
 }
 
 // 退品：0.7.2 #4/#5 走统一权限分流接口（有权直接退标「退」；无权挂审标「审」且拦结账）

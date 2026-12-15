@@ -304,6 +304,14 @@ public class BarOrderController {
                 requestId(reqVO.getRequestId()), Boolean.TRUE.equals(reqVO.getBackfill())));
     }
 
+    @PostMapping("/place-gift")
+    @Operation(summary = "0.9.0 #5 桌台未勾选直接点「赠送」进入赠送点单页：单事务落单并直接转赠（校验职位可赠白名单与本班赠额）")
+    public CommonResult<Long> placeGift(@Valid @RequestBody PlaceReqVO reqVO) {
+        permService.requireGift();
+        List<BarOrderService.PlaceItem> items = BeanUtils.toBean(reqVO.getItems(), BarOrderService.PlaceItem.class);
+        return success(adjustService.placeAndGift(reqVO.getOrderId(), items, reqVO.getRemark(), requestId(reqVO.getRequestId())));
+    }
+
     @PostMapping("/batch-made")
     @Operation(summary = "这一轮出品了")
     public CommonResult<Boolean> batchMade(@Valid @RequestBody IdReqVO reqVO) {
@@ -637,7 +645,11 @@ public class BarOrderController {
                 : Map.of();
         Map<Long, List<BarVoidRequestDO>> pendingByOrder = voidApprovalService.pendingByOrderIds(orderIds);
         Map<Long, BarVoidRequestDO> pendingByItem = new HashMap<>();
-        pendingByOrder.values().forEach(list -> list.forEach(r -> pendingByItem.putIfAbsent(r.getItemId(), r)));
+        pendingByOrder.values().forEach(list -> list.forEach(r -> {
+            for (Long pid : BarVoidApprovalService.coveredItemIds(r)) {
+                pendingByItem.putIfAbsent(pid, r);
+            }
+        }));
         Map<Long, String> paidMethods = all.stream().anyMatch(i -> Boolean.TRUE.equals(i.getPaidMark()))
                 ? payService.paidMethodsByItem(orderIds)
                 : Map.of();
@@ -672,7 +684,16 @@ public class BarOrderController {
             vo.setPendingVoidReason(req.getReason());
             vo.setPendingVoidPart(req.getPart());
             vo.setPendingVoidByName(userName(req.getApplicantId(), names));
+            vo.setPendingReqType(BarVoidRequestDO.typeOf(req.getReqType()));
+            if (BarVoidRequestDO.typeOf(req.getReqType()) == BarVoidRequestDO.TYPE_SWAP) {
+                vo.setPendingSwapProductName(req.getSwapProductName());
+                vo.setPendingSwapQty(req.getSwapQuantity());
+                vo.setPendingSwapDiffAmount(req.getSwapDiffAmount());
+            }
         }
+        vo.setSwapDiffPending(Boolean.TRUE.equals(item.getSwapDiffPending()));
+        vo.setSwapDiffAmount(item.getSwapDiffAmount());
+        vo.setSwapRequestId(item.getSwapRequestId());
         return vo;
     }
 
@@ -1209,6 +1230,8 @@ public class BarOrderController {
         private Integer voidQuantity;
         /** 退掉的里面有几份是出品后退的（整改 D）。团购套餐那一行是 0，记在下面几杯上 */
         private Integer voidMadeQuantity;
+        /** 0.9.0 #2 退掉的里面原本是赠品的份数 */
+        private Integer voidGiftQuantity;
         /** 送了几份 */
         private Integer giftQuantity;
         /** 金额 = 单价 × 要收钱的份数，单位：分 */
@@ -1227,6 +1250,15 @@ public class BarOrderController {
         private String pendingVoidReason;
         private String pendingVoidPart;
         private String pendingVoidByName;
+        /** 0.9.0 #4/#9 待审批类型：1退品 2换品 3超额赠送 */
+        private Integer pendingReqType;
+        private String pendingSwapProductName;
+        private Integer pendingSwapQty;
+        private Integer pendingSwapDiffAmount;
+        /** 0.9.0 #9 高价换品待补差状态 */
+        private Boolean swapDiffPending;
+        private Integer swapDiffAmount;
+        private Long swapRequestId;
     }
 
     @Data

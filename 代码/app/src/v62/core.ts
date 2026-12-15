@@ -21,6 +21,12 @@ export const state = reactive({
   highlightedItemUid: null,
   orderMenuCat: '特调',
   orderDraft: [],
+  orderingMode: 'order',
+  giftProductIds: null,
+  giftQuota: null,
+  approvalSummary: { total: 0, voidCount: 0, swapCount: 0, overGiftCount: 0 },
+  dashboardCards: null,
+  dashboardVisibleCards: null,
 
   checkout: {
     discountRate: 1,

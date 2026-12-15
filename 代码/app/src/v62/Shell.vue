@@ -23,6 +23,8 @@ import ShopStaffView from './views/ShopStaffView.vue'
 import ShopMenuView from './views/ShopMenuView.vue'
 import ShopTablesView from './views/ShopTablesView.vue'
 import ShopRulesView from './views/ShopRulesView.vue'
+// 0.9.0 #4 统一管理审批中心
+import ApprovalsView from './views/ApprovalsView.vue'
 
 const props = defineProps<{ fake?: boolean; top?: number }>()
 // 提示条：原型里在假状态栏（高 34）下面 14 的地方（top-12）；真机上状态栏高不一样，跟着它走
@@ -35,7 +37,7 @@ const tabs = computed(() =>
 // 照 renderApp()：客人端、点单、结账、存酒柜、提成这几屏不出底部导航
 const screen = computed(() => {
   if (s.role === 'guest') return 'guest'
-  if (['ordering', 'checkout', 'lockers', 'commissions', 'reservations', 'shop_staff', 'shop_menu', 'shop_tables', 'shop_rules'].includes(s.subScreen)) return s.subScreen
+  if (['ordering', 'checkout', 'lockers', 'commissions', 'reservations', 'approvals', 'shop_staff', 'shop_menu', 'shop_tables', 'shop_rules'].includes(s.subScreen)) return s.subScreen
   if (s.tab === 'dashboard') return 'dashboard'
   if (s.tab === 'tables') return 'tables'
   if (s.tab === 'orders') return 'orders'
@@ -131,6 +133,7 @@ const hasNav = computed(() => ['dashboard', 'tables', 'orders', 'more'].includes
       <ShopMenuView v-else-if="screen === 'shop_menu'" />
       <ShopTablesView v-else-if="screen === 'shop_tables'" />
       <ShopRulesView v-else-if="screen === 'shop_rules'" />
+      <ApprovalsView v-else-if="screen === 'approvals'" />
       <BossDashboard v-else-if="screen === 'dashboard'" />
       <TablesView v-else-if="screen === 'tables'" />
       <OrdersView v-else-if="screen === 'orders'" />

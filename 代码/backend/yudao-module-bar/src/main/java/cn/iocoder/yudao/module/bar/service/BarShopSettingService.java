@@ -59,6 +59,25 @@ public class BarShopSettingService {
         settingMapper.updateById(update);
     }
 
+    /** 0.9.0 #11 读取看板勾选显示模块列表（null=全部默认显示） */
+    public java.util.List<String> dashboardCards() {
+        return get().getDashboardCards();
+    }
+
+    /** 0.9.0 #11 保存看板勾选显示模块列表（null=恢复全部默认显示） */
+    public void saveDashboardCards(java.util.List<String> cards) {
+        BarShopSettingDO row = ensureRow();
+        BarShopSettingDO update = new BarShopSettingDO();
+        update.setId(row.getId());
+        update.setDashboardCards(cards == null ? null : cards.stream()
+                .filter(java.util.Objects::nonNull)
+                .map(String::trim)
+                .filter(s -> !s.isEmpty() && s.length() <= 32)
+                .distinct()
+                .toList());
+        settingMapper.updateById(update);
+    }
+
     /** 固定备用金，单位：分。只读，没设过是 0 */
     public int fixedFloat() {
         Integer amount = get().getFloatAmount();

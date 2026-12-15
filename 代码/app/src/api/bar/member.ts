@@ -28,6 +28,8 @@ export interface TableTopup {
   staffName: string | null
   tableNo: string | null
   operatedAt: number
+  /** 0.9.0 #1 是否已撤销（充值页签灰化划杠留痕） */
+  undone?: boolean
 }
 export const getTodayTopups = (tableNo?: string) =>
   request<TableTopup[]>('GET', '/bar/member/today-topups', tableNo ? { tableNo } : {})

@@ -5,8 +5,9 @@ defineOptions({ options: { virtualHost: true } })
 // 跟母本不一样的地方：顶上"生成员工微信扫码入职码 / 出码"那一条不画（后端没有微信绑定、扫码入职）；
 // 筛选的胶囊母本是写死的三组，这里是这家店自己的岗位；停用、重置密码都要点两下（停用是行内再点一下，重置是弹层里确认）。
 import { computed, ref } from 'vue'
-import { state as coreState } from '../core'
-import { live, shopToggleStaff } from '../live'
+import { state as coreState, fmt } from '../core'
+import { me } from '@/utils/session'
+import { live, shopToggleStaff, loadShopMenu, shopSavePositionGiftProducts } from '../live'
 import { openAddStaffModal, openResetStaffSheet } from '../logic/shop63'
 
 const state = coreState as any
@@ -25,6 +26,76 @@ function toggle(st: any) {
   if (st.active && confirmId.value !== st.id) { confirmId.value = st.id; return }
   confirmId.value = 0
   shopToggleStaff(st)
+}
+
+// 0.9.0 #5 按职位勾选可赠送商品（R2-P1-5：受限管理员仅能配置自己白名单子集，不可勾选全店可赠）
+const giftModalPos = ref<any>(null)
+const giftAllAllowed = ref<boolean>(true)
+const giftSelectedIds = ref<number[]>([])
+const canGrantAllGift = computed<boolean>(() => !live.on || !!me.owner || !Array.isArray(state.giftProductIds))
+
+const menuGroups = computed(() => {
+  const cats = (shop.value.cats || []) as any[]
+  const myAllow = !canGrantAllGift.value && Array.isArray(state.giftProductIds) ? new Set(state.giftProductIds.map((x: any) => Number(x))) : null
+  const prods = ((shop.value.products || []) as any[]).filter((p: any) => !p.off && (!myAllow || myAllow.has(Number(p.id))))
+  const map: Record<number, { catId: number; catName: string; items: any[] }> = {}
+  cats.forEach((c: any) => { map[c.id] = { catId: c.id, catName: c.name, items: [] } })
+  prods.forEach((p: any) => {
+    const cid = Number(p.catId) || 0
+    if (!map[cid]) map[cid] = { catId: cid, catName: p.cat || '其他', items: [] }
+    map[cid].items.push(p)
+  })
+  return Object.values(map).filter((g) => g.items.length > 0)
+})
+
+function giftScopeLabel(p: any): string {
+  if (!p) return ''
+  if (!p.canGift) return '未开赠酒权'
+  if (p.giftProductIds == null) return '全店可赠'
+  return `限 ${p.giftProductIds.length} 款可赠`
+}
+
+async function openPosGiftModal(p: any) {
+  if (!p) return
+  if (!shop.value.menuReady) await loadShopMenu()
+  giftModalPos.value = p
+  if (Array.isArray(p.giftProductIds) || !canGrantAllGift.value) {
+    giftAllAllowed.value = false
+    giftSelectedIds.value = Array.isArray(p.giftProductIds) ? p.giftProductIds.map((x: any) => Number(x)).filter((n: number) => n > 0) : []
+  } else {
+    giftAllAllowed.value = true
+    giftSelectedIds.value = []
+  }
+}
+
+function toggleGiftPid(pid: number) {
+  const id = Number(pid)
+  const idx = giftSelectedIds.value.indexOf(id)
+  if (idx >= 0) giftSelectedIds.value = giftSelectedIds.value.filter((x) => x !== id)
+  else giftSelectedIds.value = [...giftSelectedIds.value, id]
+}
+
+function isCatAllPicked(g: { items: any[] }): boolean {
+  return g.items.length > 0 && g.items.every((p: any) => giftSelectedIds.value.includes(Number(p.id)))
+}
+
+function toggleGiftCat(g: { items: any[] }) {
+  const ids = g.items.map((p: any) => Number(p.id))
+  if (isCatAllPicked(g)) {
+    const drop = new Set(ids)
+    giftSelectedIds.value = giftSelectedIds.value.filter((x) => !drop.has(x))
+  } else {
+    const set = new Set([...giftSelectedIds.value, ...ids])
+    giftSelectedIds.value = Array.from(set)
+  }
+}
+
+async function savePosGiftProducts() {
+  const p = giftModalPos.value
+  if (!p) return
+  const payload = giftAllAllowed.value ? null : giftSelectedIds.value
+  const ok = await shopSavePositionGiftProducts(p.id, payload)
+  if (ok) giftModalPos.value = null
 }
 </script>
 
@@ -50,6 +121,26 @@ function toggle(st: any) {
 
     <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
       <view class="px-[18px] pb-6 space-y-2.5">
+        <!-- 0.9.0 #5 按职位设置可赠送商品白名单 -->
+        <view v-if="positions.length" class="k63-sm-card space-y-2" data-qa="shop-pos-gift-card">
+          <view class="flex items-center justify-between gap-2">
+            <view class="text-[12.5px] font-semibold text-[#F4F6FA]">职位可赠送商品配置</view>
+            <text class="text-[10px] text-[#7D8498]">点职位勾选允许赠送的酒水</text>
+          </view>
+          <view class="flex items-center gap-1.5 flex-wrap">
+            <view
+              v-for="p in positions"
+              :key="'pg-' + p.id"
+              class="px-2.5 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] flex items-center gap-1.5"
+              :data-qa="'shop-pos-gift-btn-' + p.id"
+              @click="openPosGiftModal(p)"
+            >
+              <text class="text-[11.5px] font-medium text-[#E5E8F0]">{{ p.name }}</text>
+              <text class="text-[10px]" :class="p.giftProductIds != null ? 'text-[#E06478]' : 'text-[#8E95A8]'">{{ giftScopeLabel(p) }}</text>
+            </view>
+          </view>
+        </view>
+
         <view v-for="st in list" :key="st.id" class="k63-sm-card space-y-2.5" :class="st.active ? '' : 'k63-sm-card-off'" :data-qa="'shop-staff-' + st.id">
           <view class="flex items-center justify-between gap-2">
             <view class="flex items-center gap-2.5 min-w-0">
@@ -80,5 +171,74 @@ function toggle(st: any) {
         </view>
       </view>
     </scroll-view>
+
+    <!-- 0.9.0 #5 职位可赠送商品配置弹窗 -->
+    <view v-if="giftModalPos" class="k63-staff-mask">
+      <view class="absolute inset-0 bg-black/80" @click="giftModalPos = null"></view>
+      <view class="k63-td-sheet k63-td-tall fade-in" data-qa="shop-pos-gift-modal">
+        <view class="k63-td-head flex items-center gap-2.5 pt-3">
+          <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center shrink-0" @click="giftModalPos = null">‹</view>
+          <view class="flex-1 min-w-0">
+            <view class="text-sm font-semibold text-[#F4F6FA] truncate">{{ giftModalPos.name }} · 可赠送商品</view>
+            <view class="text-[10px] text-[#8E95A8]">控制该岗位在「赠送点单」与「改赠」时可选的酒水</view>
+          </view>
+        </view>
+
+        <view class="px-4 py-2.5 flex items-center gap-2 border-b border-white/[0.06] shrink-0">
+          <view
+            v-if="canGrantAllGift"
+            class="flex-1 py-2 rounded-xl text-center text-xs font-medium border"
+            :class="giftAllAllowed ? 'bg-white/[0.08] border-white/40 text-[#F4F6FA]' : 'bg-white/[0.03] border-white/[0.08] text-[#8E95A8]'"
+            data-qa="pos-gift-mode-all"
+            @click="giftAllAllowed = true"
+          >全店商品可赠</view>
+          <view
+            class="flex-1 py-2 rounded-xl text-center text-xs font-medium border"
+            :class="!giftAllAllowed ? 'bg-[#C4253D]/20 border-[#C4253D]/60 text-[#F4F6FA]' : 'bg-white/[0.03] border-white/[0.08] text-[#8E95A8]'"
+            data-qa="pos-gift-mode-custom"
+            @click="giftAllAllowed = false"
+          >仅限指定商品（{{ giftSelectedIds.length }}）</view>
+        </view>
+
+        <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
+          <view class="px-4 py-3 space-y-3">
+            <view v-if="giftAllAllowed" class="p-4 rounded-2xl bg-white/[0.03] border border-white/[0.06] text-center space-y-1">
+              <view class="text-xs font-medium text-[#CFD6E6]">当前设为「全店商品可赠」</view>
+              <view class="text-[11px] text-[#7D8498]">该岗位人员可赠送店内全部非团购在售酒水（仍受本班赠送额度限制）</view>
+            </view>
+            <template v-else>
+              <view v-if="!menuGroups.length" class="py-10 text-center text-xs text-[#7D8498]">暂无在售酒水</view>
+              <view v-for="g in menuGroups" :key="g.catId" class="space-y-1.5">
+                <view class="flex items-center justify-between py-1">
+                  <text class="text-xs font-semibold text-[#CFD6E6]">{{ g.catName }}</text>
+                  <text class="text-[11px] text-[#E06478]" @click="toggleGiftCat(g)">{{ isCatAllPicked(g) ? '取消本类' : '全选本类' }}</text>
+                </view>
+                <view class="grid grid-cols-2 gap-1.5">
+                  <view
+                    v-for="p in g.items"
+                    :key="p.id"
+                    class="px-2.5 py-2 rounded-xl border flex items-center justify-between gap-1.5"
+                    :class="giftSelectedIds.includes(Number(p.id)) ? 'bg-[#C4253D]/15 border-[#C4253D]/60 text-[#F4F6FA]' : 'bg-white/[0.03] border-white/[0.07] text-[#9DA4B8]'"
+                    :data-qa="'pos-gift-prod-' + p.id"
+                    @click="toggleGiftPid(p.id)"
+                  >
+                    <view class="min-w-0 flex-1">
+                      <view class="text-[11.5px] font-medium truncate">{{ p.name }}</view>
+                      <view class="text-[10px] font-mono-num text-[#7D8498]">{{ fmt(p.price) }}</view>
+                    </view>
+                    <text class="text-xs shrink-0">{{ giftSelectedIds.includes(Number(p.id)) ? '✓' : '' }}</text>
+                  </view>
+                </view>
+              </view>
+            </template>
+          </view>
+        </scroll-view>
+
+        <view class="px-4 py-3 border-t border-white/[0.08] flex items-center gap-2 shrink-0 k64-safe-b">
+          <view class="as-btn flex-1 py-2.5 rounded-full btn-dark text-xs text-center" @click="giftModalPos = null">取消</view>
+          <view class="as-btn flex-1 py-2.5 rounded-full btn-vapor text-xs font-semibold text-center" data-qa="pos-gift-save-btn" @click="savePosGiftProducts()">保存配置</view>
+        </view>
+      </view>
+    </view>
   </view>
 </template>

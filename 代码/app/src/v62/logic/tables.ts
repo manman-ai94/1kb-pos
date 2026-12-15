@@ -511,7 +511,7 @@ export function confirmVoidOrRefund(itemUid, reason, isRefund) {
 export function reviewVoidItem(it, approve) {
   if (!it) return;
   if (!canVoidDirect()) return showToast('需要管理员或具备退品权限的人员审批', true);
-  if (live.on) return L.reviewVoidItem(it.pendingVoidRequestId, approve);
+  if (live.on) return L.reviewVoidItem(it.pendingVoidRequestId, approve, !!(it.isGroupPkg && it.paidOnline));
   const t = state.tables.find(x => x.id === state.activeTableId);
   const sb = t && t.subBills[state.activeSubBillIdx];
   if (!approve) {

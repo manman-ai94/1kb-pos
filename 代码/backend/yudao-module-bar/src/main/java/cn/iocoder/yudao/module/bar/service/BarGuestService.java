@@ -444,6 +444,10 @@ public class BarGuestService {
         if (seen == null || !Boolean.TRUE.equals(seen.getPaidMark()) || seen.getCrossFrom() != null || left <= 0) {
             throw exception(SPLIT_ITEM_NOT_PAID);
         }
+        // P0-2a：换品后生成的新明细涉及跨原收款/补差收款多笔链路，统一走「退品审批 + 手动分渠道原路退款」避免退 ¥0 或漏退原款
+        if (seen.getSwapRequestId() != null) {
+            throw exception(SWAP_REFUND_USE_MANUAL);
+        }
         String why = reason == null || reason.isBlank() ? "已付酒水原路退款" : reason.trim();
         String id = String.valueOf(itemId);
         BarPaymentDO payment = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()

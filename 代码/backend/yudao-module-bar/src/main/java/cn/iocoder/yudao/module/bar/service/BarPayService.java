@@ -844,13 +844,7 @@ public class BarPayService {
             }
         }
         requireOpen(order);
-        long pendingPicked = voidRequestMapper.selectCount(new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO>()
-                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getOrderId, orderId)
-                .in(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getItemId, ids)
-                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getStatus, cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO.STATUS_PENDING));
-        if (pendingPicked > 0) {
-            throw exception(VOID_APPROVAL_BLOCKS_PAY);
-        }
+        requireItemsNotPending(orderId, ids);
         int sum = 0;
         for (Long id : ids) {
             BarOrderItemDO item = itemMapper.selectById(id);
@@ -859,7 +853,10 @@ public class BarPayService {
                     || Boolean.TRUE.equals(item.getPaidMark()) || charge <= 0) {
                 throw exception(SPLIT_ITEMS_INVALID);
             }
-            sum += nz(item.getUnitPrice()) * charge - nz(item.getPromoOff());
+            // P0-2b：会员卡按品扣款同样精准按待补差额计算，防多扣余额或待补差卡死
+            sum += Boolean.TRUE.equals(item.getSwapDiffPending()) && item.getSwapDiffAmount() != null && item.getSwapDiffAmount() > 0
+                    ? item.getSwapDiffAmount()
+                    : nz(item.getUnitPrice()) * charge - nz(item.getPromoOff());
         }
         Quote q = quote(order);
         int batchRemain = Math.max(0, sum - batchAlreadyPaid(orderId, mark));
@@ -1889,6 +1886,8 @@ public class BarPayService {
         update.setPaidAmount(paid);
         orderMapper.updateById(update);
         order.setPaidAmount(paid);
+        // 0.9.0 #9 高价换品待补差：整单单点欠款付清后，自动解除挂起并出吧台票
+        releasePendingSwapItems(order);
         // 6.2 按品分账、客人扫码自己付的：收齐了也不自动结清（客人还坐着、还会再点），等店员点"已付清 · 结束"
         if (Boolean.TRUE.equals(KEEP_OPEN.get())) {
             return;
@@ -2514,14 +2513,8 @@ public class BarPayService {
             }
         }
         requireOpen(order);
-        // P0-1：按品付款仅当勾选的商品里包含待审退品行时才拦，不误伤客人扫码自付和跨桌赠酒
-        long pendingPicked = voidRequestMapper.selectCount(new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO>()
-                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getOrderId, orderId)
-                .in(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getItemId, ids)
-                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getStatus, cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO.STATUS_PENDING));
-        if (pendingPicked > 0) {
-            throw exception(VOID_APPROVAL_BLOCKS_PAY);
-        }
+        // P0-1 / P0-4：按品付款拦截待审退品、换品及多选超额赠送关联的全部商品行
+        requireItemsNotPending(orderId, ids);
         int sum = 0;
         for (Long id : ids) {
             BarOrderItemDO item = itemMapper.selectById(id);
@@ -2530,7 +2523,9 @@ public class BarPayService {
                     || Boolean.TRUE.equals(item.getPaidMark()) || charge <= 0) {
                 throw exception(SPLIT_ITEMS_INVALID);
             }
-            sum += nz(item.getUnitPrice()) * charge - nz(item.getPromoOff());
+            sum += Boolean.TRUE.equals(item.getSwapDiffPending()) && item.getSwapDiffAmount() != null && item.getSwapDiffAmount() > 0
+                    ? item.getSwapDiffAmount()
+                    : nz(item.getUnitPrice()) * charge - nz(item.getPromoOff());
         }
         Quote q = quote(order);
         int batchRemain = Math.max(0, sum - batchAlreadyPaid(orderId, mark));
@@ -2589,13 +2584,7 @@ public class BarPayService {
             }
         }
         requireOpen(order);
-        long pendingPicked = voidRequestMapper.selectCount(new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO>()
-                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getOrderId, orderId)
-                .in(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getItemId, ids)
-                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getStatus, cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO.STATUS_PENDING));
-        if (pendingPicked > 0) {
-            throw exception(VOID_APPROVAL_BLOCKS_PAY);
-        }
+        requireItemsNotPending(orderId, ids);
         int sum = 0;
         for (Long id : ids) {
             BarOrderItemDO item = itemMapper.selectById(id);
@@ -2604,7 +2593,9 @@ public class BarPayService {
                     || Boolean.TRUE.equals(item.getPaidMark()) || charge <= 0) {
                 throw exception(SPLIT_ITEMS_INVALID);
             }
-            sum += nz(item.getUnitPrice()) * charge - nz(item.getPromoOff());
+            sum += Boolean.TRUE.equals(item.getSwapDiffPending()) && item.getSwapDiffAmount() != null && item.getSwapDiffAmount() > 0
+                    ? item.getSwapDiffAmount()
+                    : nz(item.getUnitPrice()) * charge - nz(item.getPromoOff());
         }
         Quote q = quote(order);
         int batchRemain = Math.max(0, sum - batchAlreadyPaid(orderId, mark));
@@ -2701,15 +2692,85 @@ public class BarPayService {
         return res;
     }
 
+    /** 0.9.0 P0-4：检查目标商品集合中是否有任意一项处于待审退品/换品/多选超额赠送中 */
+    private void requireItemsNotPending(Long orderId, Collection<Long> ids) {
+        if (orderId == null || ids == null || ids.isEmpty()) {
+            return;
+        }
+        List<cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO> list = voidRequestMapper.selectList(
+                new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO>()
+                        .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getOrderId, orderId)
+                        .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getStatus, cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO.STATUS_PENDING));
+        Set<Long> idSet = new HashSet<>(ids);
+        for (cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO r : list) {
+            for (Long pid : BarVoidApprovalService.coveredItemIds(r)) {
+                if (idSet.contains(pid)) {
+                    throw exception(VOID_APPROVAL_BLOCKS_PAY);
+                }
+            }
+        }
+    }
+
     private void markPaidItems(String mark) {
         if (mark == null || mark.isBlank()) {
             return;
         }
+        Set<Long> releasedBatches = new HashSet<>();
         for (String id : mark.split(",")) {
+            Long itemId = Long.valueOf(id);
+            BarOrderItemDO cur = itemMapper.selectById(itemId);
             BarOrderItemDO upd = new BarOrderItemDO();
-            upd.setId(Long.valueOf(id));
+            upd.setId(itemId);
+            upd.setPaidMark(true);
+            if (cur != null && Boolean.TRUE.equals(cur.getSwapDiffPending())) {
+                upd.setHeld(false);
+                upd.setSwapDiffPending(false);
+                if (cur.getBatchId() != null) {
+                    releasedBatches.add(cur.getBatchId());
+                }
+            }
+            itemMapper.updateById(upd);
+        }
+        for (Long bid : releasedBatches) {
+            BarOrderBatchDO b = new BarOrderBatchDO();
+            b.setId(bid);
+            b.setMade(true);
+            b.setMadeAt(LocalDateTime.now());
+            batchMapper.updateById(b);
+        }
+    }
+
+    /** 0.9.0 #9 高价换品补差付清后：解除本单待补差商品挂起状态并标为已付、自动出吧台票 */
+    private void releasePendingSwapItems(BarOrderDO order) {
+        Quote q = quote(order);
+        if (q.getNormalDue() > 0) {
+            return;
+        }
+        List<BarOrderItemDO> pendingSwaps = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                .eq(BarOrderItemDO::getOrderId, order.getId())
+                .eq(BarOrderItemDO::getSwapDiffPending, true));
+        if (pendingSwaps.isEmpty()) {
+            return;
+        }
+        Set<Long> batchIds = new HashSet<>();
+        for (BarOrderItemDO it : pendingSwaps) {
+            BarOrderItemDO upd = new BarOrderItemDO();
+            upd.setId(it.getId());
+            upd.setHeld(false);
+            upd.setSwapDiffPending(false);
             upd.setPaidMark(true);
             itemMapper.updateById(upd);
+            if (it.getBatchId() != null) {
+                batchIds.add(it.getBatchId());
+            }
+        }
+        LocalDateTime now = LocalDateTime.now();
+        for (Long bid : batchIds) {
+            BarOrderBatchDO b = new BarOrderBatchDO();
+            b.setId(bid);
+            b.setMade(true);
+            b.setMadeAt(now);
+            batchMapper.updateById(b);
         }
     }
 

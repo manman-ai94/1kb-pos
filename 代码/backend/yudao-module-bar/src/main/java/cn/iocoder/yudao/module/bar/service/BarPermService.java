@@ -140,6 +140,17 @@ public class BarPermService {
         }
     }
 
+    /** 0.9.0 #5 校验当前人员岗位是否允许赠送指定商品（店主或未配置限制时放行全店商品） */
+    public void requireGiftProductAllowed(Long productId) {
+        Perms me = current();
+        if (me.isOwner() || me.getGiftProductIds() == null) {
+            return;
+        }
+        if (productId == null || !me.getGiftProductIds().contains(productId)) {
+            throw exception(PERM_DENIED, "赠送此商品（当前职位未勾选可赠）");
+        }
+    }
+
     public void requireRefund() {
         if (!current().isCanRefund()) {
             throw exception(PERM_DENIED, "退款");
@@ -305,6 +316,18 @@ public class BarPermService {
         if (on(p.getCanGift()) && me.getGiftCap() != null && (p.getGiftCap() == null || p.getGiftCap() > me.getGiftCap())) {
             return exception(PERM_GRANT_GIFT_CAP, yuanText(me.getGiftCap()));
         }
+        // P1-5：自身受限于职位可赠商品白名单的管理人员，不得把其他岗位扩权成全店可赠或包含自己无权赠送的商品
+        if (on(p.getCanGift()) && me.getGiftProductIds() != null) {
+            if (p.getGiftProductIds() == null) {
+                return exception(PERM_GRANT_SWITCH, "全店可赠商品范围");
+            }
+            java.util.Set<Long> myAllowed = new java.util.HashSet<>(me.getGiftProductIds());
+            for (Long pid : p.getGiftProductIds()) {
+                if (pid != null && !myAllowed.contains(pid)) {
+                    return exception(PERM_GRANT_SWITCH, "超出本人权限的可赠商品");
+                }
+            }
+        }
         return null;
     }
 
@@ -441,6 +464,8 @@ public class BarPermService {
         private boolean canGift;
         /** 每班最多送多少，单位：分。空着是不限（店主、平台也是空） */
         private Integer giftCap;
+        /** 0.9.0 #5 岗位可赠送商品ID列表（null=全店可赠；非空/空数组=严格按名单放行） */
+        private java.util.List<Long> giftProductIds;
         /** 整单优惠最低能到几折，百分数：100 是不能优惠，10 是不限 */
         private int discountFloor;
         private boolean canRefund;
@@ -485,6 +510,7 @@ public class BarPermService {
             p.canVoid = on(position.getCanVoid());
             p.canGift = on(position.getCanGift());
             p.giftCap = position.getGiftCap();
+            p.giftProductIds = position.getGiftProductIds();
             p.discountFloor = position.getDiscountFloor() == null ? BarPositionDO.FLOOR_NONE : position.getDiscountFloor();
             p.canRefund = on(position.getCanRefund());
             p.canShift = on(position.getCanShift());

@@ -1,0 +1,411 @@
+package cn.iocoder.yudao.module.bar.service;
+
+import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
+import cn.iocoder.yudao.module.bar.dal.dataobject.*;
+import cn.iocoder.yudao.module.bar.dal.mysql.*;
+import jakarta.annotation.Resource;
+import lombok.Data;
+import org.springframework.stereotype.Service;
+
+import java.time.LocalDateTime;
+import java.util.*;
+import java.util.stream.Collectors;
+
+/**
+ * 0.9.0 #3/#11 老板看板扩展统计卡片（严格跟随顶部时间段，全部分单位计算）：
+ * 1. 桌台排行（按桌台整体消费额降序）
+ * 2. 酒水销售排行（支持按分类筛选）
+ * 3. 出品状况（单品名称 + 出品数量 = 销售数量 + 赠送数量，忽略退品）
+ * 4. 营销赠送金额（按营销人员汇总，支持点击下钻查看赠送商品明细）
+ * 5. 服务员点单业绩排行（按 ordered_by 统计点单消费额，独立于营销归属业绩）
+ */
+@Service
+public class BarDashboardCardsService {
+
+    @Resource
+    private BarOrderBatchMapper batchMapper;
+    @Resource
+    private BarOrderItemMapper itemMapper;
+    @Resource
+    private BarOrderMapper orderMapper;
+    @Resource
+    private BarOrderAdjustMapper adjustMapper;
+    @Resource
+    private BarCategoryMapper categoryMapper;
+    @Resource
+    private BarProductMapper productMapper;
+    @Resource
+    private BarStaffNameService staffNameService;
+    @Resource
+    private BarShopSettingService shopSettingService;
+
+    public DashboardCardsVO load(BarBizDayService.DateRange range) {
+        DashboardCardsVO vo = new DashboardCardsVO();
+        vo.setFrom(range.from().toString());
+        vo.setTo(range.to().toString());
+        vo.setVisibleCards(shopSettingService.dashboardCards());
+
+        List<BarCategoryDO> cats = categoryMapper.selectList(new LambdaQueryWrapperX<BarCategoryDO>()
+                .orderByAsc(BarCategoryDO::getSort).orderByAsc(BarCategoryDO::getId));
+        Map<Long, String> catNames = new HashMap<>();
+        List<CategoryRow> catRows = new ArrayList<>();
+        for (BarCategoryDO c : cats) {
+            catNames.put(c.getId(), c.getName());
+            CategoryRow cr = new CategoryRow();
+            cr.setId(c.getId());
+            cr.setName(c.getName());
+            catRows.add(cr);
+        }
+        vo.setCategories(catRows);
+
+        List<BarProductDO> allProds = productMapper.selectList();
+        Map<Long, BarProductDO> prodById = allProds.stream()
+                .collect(Collectors.toMap(BarProductDO::getId, p -> p, (a, b) -> a));
+
+        // 1) 查该营业日区间内的全部下单批次
+        List<BarOrderBatchDO> batches = batchMapper.selectList(new LambdaQueryWrapperX<BarOrderBatchDO>()
+                .between(BarOrderBatchDO::getBizDate, range.from(), range.to()));
+
+        Set<Long> orderIds = batches.stream().map(BarOrderBatchDO::getOrderId).filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, BarOrderDO> orders = orderIds.isEmpty() ? Map.of()
+                : orderMapper.selectBatchIds(orderIds).stream().collect(Collectors.toMap(BarOrderDO::getId, o -> o, (a, b) -> a));
+        Map<Long, BarOrderBatchDO> batchById = batches.stream()
+                .collect(Collectors.toMap(BarOrderBatchDO::getId, b -> b, (a, b) -> a));
+
+        List<Long> validBatchIds = batches.stream()
+                .filter(b -> {
+                    BarOrderDO o = orders.get(b.getOrderId());
+                    return o != null && !Integer.valueOf(BarOrderDO.STATUS_CANCELED).equals(o.getStatus());
+                })
+                .map(BarOrderBatchDO::getId)
+                .toList();
+
+        List<BarOrderItemDO> items = validBatchIds.isEmpty() ? List.of()
+                : itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                .in(BarOrderItemDO::getBatchId, validBatchIds));
+
+        Map<Long, String> nameCache = new HashMap<>();
+
+        // 统计容器
+        Map<String, TableAcc> tableAccMap = new LinkedHashMap<>();
+        Map<Long, ProductAcc> prodSalesMap = new LinkedHashMap<>();
+        Map<Long, OutputAcc> outputMap = new LinkedHashMap<>();
+        Map<Long, WaiterAcc> waiterMap = new LinkedHashMap<>();
+
+        for (BarOrderItemDO it : items) {
+            BarOrderDO o = orders.get(it.getOrderId());
+            if (o == null || Integer.valueOf(BarOrderDO.STATUS_CANCELED).equals(o.getStatus())) {
+                continue;
+            }
+            int kind = BarOrderItemDO.kindOf(it.getKind());
+            int qty = nz(it.getQuantity());
+            int voidQty = nz(it.getVoidQuantity());
+            int giftQty = nz(it.getGiftQuantity());
+            int activeQty = Math.max(0, qty - voidQty);
+            int soldQty = Math.max(0, activeQty - giftQty);
+            int amt = Math.max(0, nz(it.getAmount()) - nz(it.getPromoOff()));
+
+            // (A) 桌台排行：按桌台整体消费额（kind 0 单点 + kind 1 团购套餐，不含 kind 2 子杯防重复）
+            if ((kind == BarOrderItemDO.KIND_NORMAL || kind == BarOrderItemDO.KIND_SET) && amt > 0) {
+                String tno = o.getTableNo() == null || o.getTableNo().isBlank() ? "散客" : o.getTableNo().trim();
+                TableAcc ta = tableAccMap.computeIfAbsent(tno, TableAcc::new);
+                ta.totalAmount += amt;
+                if (ta.orderIds.add(o.getId())) {
+                    ta.guests += nz(o.getGuests());
+                }
+            }
+
+            // (B) 酒水销售排行：单点商品，按净售份数与销售额汇总，带分类供按类筛选
+            if (kind == BarOrderItemDO.KIND_NORMAL && (soldQty > 0 || amt > 0)) {
+                Long pid = it.getProductId() != null ? it.getProductId() : -Math.abs((long) Objects.hashCode(it.getProductName()));
+                BarProductDO p = it.getProductId() != null ? prodById.get(it.getProductId()) : null;
+                Long cid = p != null ? p.getCategoryId() : 0L;
+                String cname = cid != null && catNames.containsKey(cid) ? catNames.get(cid) : "其他";
+                ProductAcc pa = prodSalesMap.computeIfAbsent(pid, k -> new ProductAcc(pid, it.getProductName(), cid == null ? 0L : cid, cname));
+                pa.soldQty += soldQty;
+                pa.soldAmount += amt;
+            }
+
+            // (C) 出品状况（#11c）：单品名称 + 出品数量（销售数量 + 赠送数量，退品不计入；含单点与套餐子杯，不含套餐壳行）
+            if ((kind == BarOrderItemDO.KIND_NORMAL || kind == BarOrderItemDO.KIND_IN_SET) && activeQty > 0) {
+                Long pid = it.getProductId() != null ? it.getProductId() : -Math.abs((long) Objects.hashCode(it.getProductName()));
+                BarProductDO p = it.getProductId() != null ? prodById.get(it.getProductId()) : null;
+                Long cid = p != null ? p.getCategoryId() : 0L;
+                String cname = cid != null && catNames.containsKey(cid) ? catNames.get(cid) : "其他";
+                OutputAcc oa = outputMap.computeIfAbsent(pid, k -> new OutputAcc(pid, it.getProductName(), cid == null ? 0L : cid, cname));
+                oa.soldQty += soldQty;
+                oa.giftQty += Math.min(giftQty, activeQty);
+                oa.outputQty += activeQty;
+            }
+
+            // (D) 服务员点单业绩排行（#11d）：独立于营销归属（it.orderedBy 记营销），严格按 batch.orderedBy 统计实际点单服务员实消金额
+            if ((kind == BarOrderItemDO.KIND_NORMAL || kind == BarOrderItemDO.KIND_SET) && amt > 0) {
+                BarOrderBatchDO b = batchById.get(it.getBatchId());
+                if (b != null && !Boolean.TRUE.equals(b.getSelfOrder())) {
+                    Long waiterId = b.getOrderedBy();
+                    if (waiterId != null && waiterId > 0) {
+                        WaiterAcc wa = waiterMap.computeIfAbsent(waiterId, k -> new WaiterAcc(k, userName(k, nameCache)));
+                        wa.amount += amt;
+                        wa.itemCount += Math.max(1, soldQty);
+                        wa.orderIds.add(o.getId());
+                    }
+                }
+            }
+        }
+
+        // 2) 营销赠送金额情况（#11：按手动赠送记录扣减送了又退的 fromGift 退品，点击可看详情商品）
+        List<BarOrderAdjustDO> adjusts = adjustMapper.selectList(new LambdaQueryWrapperX<BarOrderAdjustDO>()
+                .between(BarOrderAdjustDO::getBizDate, range.from(), range.to())
+                .orderByDesc(BarOrderAdjustDO::getOperatedAt)
+                .orderByDesc(BarOrderAdjustDO::getId));
+
+        Map<Long, Integer> voidedGiftQtyByRef = new HashMap<>();
+        Map<Long, Integer> voidedGiftAmtByRef = new HashMap<>();
+        for (BarOrderAdjustDO a : adjusts) {
+            if (Integer.valueOf(BarOrderAdjustDO.TYPE_VOID).equals(a.getType())
+                    && Boolean.TRUE.equals(a.getFromGift()) && a.getRefId() != null) {
+                voidedGiftQtyByRef.merge(a.getRefId(), nz(a.getQuantity()), Integer::sum);
+                voidedGiftAmtByRef.merge(a.getRefId(), nz(a.getAmount()), Integer::sum);
+            }
+        }
+        Set<Long> adjOrderIds = adjusts.stream().map(BarOrderAdjustDO::getOrderId).filter(Objects::nonNull)
+                .filter(id -> !orders.containsKey(id)).collect(Collectors.toSet());
+        Map<Long, BarOrderDO> allAdjOrders = new HashMap<>(orders);
+        if (!adjOrderIds.isEmpty()) {
+            orderMapper.selectBatchIds(adjOrderIds).forEach(o -> allAdjOrders.put(o.getId(), o));
+        }
+
+        Map<Long, StaffGiftAcc> giftMap = new LinkedHashMap<>();
+        for (BarOrderAdjustDO a : adjusts) {
+            if (!Integer.valueOf(BarOrderAdjustDO.TYPE_GIFT).equals(a.getType()) || a.getPromoId() != null) {
+                continue;
+            }
+            int netQty = nz(a.getQuantity()) - voidedGiftQtyByRef.getOrDefault(a.getId(), 0);
+            int netAmt = nz(a.getAmount()) - voidedGiftAmtByRef.getOrDefault(a.getId(), 0);
+            if (netQty <= 0 || netAmt <= 0) {
+                continue;
+            }
+            Long sid = a.getOperatedBy() != null ? a.getOperatedBy() : 0L;
+            StaffGiftAcc ga = giftMap.computeIfAbsent(sid, k -> new StaffGiftAcc(k, k == 0L ? "系统" : userName(k, nameCache)));
+            ga.totalAmount += netAmt;
+            ga.totalQty += netQty;
+            StaffGiftDetail det = new StaffGiftDetail();
+            BarOrderDO o = allAdjOrders.get(a.getOrderId());
+            det.setTableNo(o != null ? o.getTableNo() : "");
+            det.setProductName(a.getProductName());
+            det.setQuantity(netQty);
+            det.setAmount(netAmt);
+            det.setReason(a.getReason());
+            det.setOperatedAt(a.getOperatedAt());
+            ga.items.add(det);
+        }
+
+        // 3) 排序输出
+        vo.setTableRank(tableAccMap.values().stream()
+                .sorted(Comparator.comparingInt((TableAcc a) -> a.totalAmount).reversed().thenComparing(a -> a.tableNo))
+                .limit(30)
+                .map(a -> {
+                    TableRankRow r = new TableRankRow();
+                    r.setTableNo(a.tableNo);
+                    r.setTotalAmount(a.totalAmount);
+                    r.setOrderCount(a.orderIds.size());
+                    r.setGuests(a.guests);
+                    return r;
+                }).toList());
+
+        vo.setProductSalesRank(prodSalesMap.values().stream()
+                .sorted(Comparator.comparingInt((ProductAcc a) -> a.soldAmount).reversed()
+                        .thenComparingInt((ProductAcc a) -> a.soldQty).reversed())
+                .limit(100)
+                .map(a -> {
+                    ProductSalesRow r = new ProductSalesRow();
+                    r.setProductId(a.productId);
+                    r.setName(a.name);
+                    r.setCategoryId(a.categoryId);
+                    r.setCategoryName(a.categoryName);
+                    r.setSoldQty(a.soldQty);
+                    r.setSoldAmount(a.soldAmount);
+                    return r;
+                }).toList());
+
+        vo.setOutputStatus(outputMap.values().stream()
+                .sorted(Comparator.comparingInt((OutputAcc a) -> a.outputQty).reversed()
+                        .thenComparing(a -> a.name == null ? "" : a.name))
+                .limit(100)
+                .map(a -> {
+                    OutputRow r = new OutputRow();
+                    r.setProductId(a.productId);
+                    r.setName(a.name);
+                    r.setCategoryId(a.categoryId);
+                    r.setCategoryName(a.categoryName);
+                    r.setSoldQty(a.soldQty);
+                    r.setGiftQty(a.giftQty);
+                    r.setOutputQty(a.outputQty);
+                    return r;
+                }).toList());
+
+        vo.setStaffGifts(giftMap.values().stream()
+                .sorted(Comparator.comparingInt((StaffGiftAcc a) -> a.totalAmount).reversed())
+                .map(a -> {
+                    StaffGiftRow r = new StaffGiftRow();
+                    r.setStaffId(a.staffId);
+                    r.setStaffName(a.staffName);
+                    r.setTotalAmount(a.totalAmount);
+                    r.setTotalQty(a.totalQty);
+                    r.setItems(a.items);
+                    return r;
+                }).toList());
+
+        vo.setWaiterOrderRank(waiterMap.values().stream()
+                .sorted(Comparator.comparingInt((WaiterAcc a) -> a.amount).reversed())
+                .limit(30)
+                .map(a -> {
+                    WaiterRankRow r = new WaiterRankRow();
+                    r.setStaffId(a.staffId);
+                    r.setStaffName(a.staffName);
+                    r.setAmount(a.amount);
+                    r.setItemCount(a.itemCount);
+                    r.setOrderCount(a.orderIds.size());
+                    return r;
+                }).toList());
+
+        return vo;
+    }
+
+    private String userName(Long uid, Map<Long, String> cache) {
+        if (uid == null) return "";
+        return cache.computeIfAbsent(uid, staffNameService::getNickname);
+    }
+
+    private static int nz(Integer v) {
+        return v == null ? 0 : v;
+    }
+
+    private static class TableAcc {
+        final String tableNo;
+        int totalAmount;
+        int guests;
+        final Set<Long> orderIds = new HashSet<>();
+        TableAcc(String tableNo) { this.tableNo = tableNo; }
+    }
+
+    private static class ProductAcc {
+        final Long productId;
+        final String name;
+        final Long categoryId;
+        final String categoryName;
+        int soldQty;
+        int soldAmount;
+        ProductAcc(Long productId, String name, Long categoryId, String categoryName) {
+            this.productId = productId; this.name = name; this.categoryId = categoryId; this.categoryName = categoryName;
+        }
+    }
+
+    private static class OutputAcc {
+        final Long productId;
+        final String name;
+        final Long categoryId;
+        final String categoryName;
+        int soldQty;
+        int giftQty;
+        int outputQty;
+        OutputAcc(Long productId, String name, Long categoryId, String categoryName) {
+            this.productId = productId; this.name = name; this.categoryId = categoryId; this.categoryName = categoryName;
+        }
+    }
+
+    private static class StaffGiftAcc {
+        final Long staffId;
+        final String staffName;
+        int totalAmount;
+        int totalQty;
+        final List<StaffGiftDetail> items = new ArrayList<>();
+        StaffGiftAcc(Long staffId, String staffName) { this.staffId = staffId; this.staffName = staffName; }
+    }
+
+    private static class WaiterAcc {
+        final Long staffId;
+        final String staffName;
+        int amount;
+        int itemCount;
+        final Set<Long> orderIds = new HashSet<>();
+        WaiterAcc(Long staffId, String staffName) { this.staffId = staffId; this.staffName = staffName; }
+    }
+
+    @Data
+    public static class DashboardCardsVO {
+        private String from;
+        private String to;
+        private List<String> visibleCards;
+        private List<CategoryRow> categories = List.of();
+        private List<TableRankRow> tableRank = List.of();
+        private List<ProductSalesRow> productSalesRank = List.of();
+        private List<OutputRow> outputStatus = List.of();
+        private List<StaffGiftRow> staffGifts = List.of();
+        private List<WaiterRankRow> waiterOrderRank = List.of();
+    }
+
+    @Data
+    public static class CategoryRow {
+        private Long id;
+        private String name;
+    }
+
+    @Data
+    public static class TableRankRow {
+        private String tableNo;
+        private Integer totalAmount;
+        private Integer orderCount;
+        private Integer guests;
+    }
+
+    @Data
+    public static class ProductSalesRow {
+        private Long productId;
+        private String name;
+        private Long categoryId;
+        private String categoryName;
+        private Integer soldQty;
+        private Integer soldAmount;
+    }
+
+    @Data
+    public static class OutputRow {
+        private Long productId;
+        private String name;
+        private Long categoryId;
+        private String categoryName;
+        private Integer soldQty;
+        private Integer giftQty;
+        private Integer outputQty;
+    }
+
+    @Data
+    public static class StaffGiftRow {
+        private Long staffId;
+        private String staffName;
+        private Integer totalAmount;
+        private Integer totalQty;
+        private List<StaffGiftDetail> items = List.of();
+    }
+
+    @Data
+    public static class StaffGiftDetail {
+        private String tableNo;
+        private String productName;
+        private Integer quantity;
+        private Integer amount;
+        private String reason;
+        private LocalDateTime operatedAt;
+    }
+
+    @Data
+    public static class WaiterRankRow {
+        private Long staffId;
+        private String staffName;
+        private Integer amount;
+        private Integer itemCount;
+        private Integer orderCount;
+    }
+
+}

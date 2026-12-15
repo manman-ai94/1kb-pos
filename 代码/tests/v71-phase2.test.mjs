@@ -49,10 +49,11 @@ test('充值后 today-topups 实时返回当台充值单；撤回后消失；普
   const listB = ok(await get(B, '/bar/member/today-topups'), 'B店查不到A店')
   assert.equal(listB.length, 0)
 
-  // 撤回后不再出现在当台有效充值单里
+  // 0.9.0 #1 撤回后在 today-topups 中以 undone=true 保留留痕，供前端充值页签灰化划杠展示
   ok(await post(cashier, '/bar/member/topup-undo', { txnId, reason: '测试撤回', requestId: rid() }), '撤回充值')
   const afterUndo = ok(await get(waiter, '/bar/member/today-topups', { tableNo: 'M1' }), '撤回后再查')
-  assert.equal(afterUndo.length, 0, '已撤回的充值单不应展示')
+  assert.equal(afterUndo.length, 1, '已撤回的充值单保留留痕返回')
+  assert.equal(afterUndo[0].undone, true, '必须标 undone=true 以便前端灰化划杠且不计入充值总额')
 })
 
 test('短信验证码发送/校验 + 会员卡扣款带 smsCode 强校验（错码拦、对码过、不可重放）', async () => {

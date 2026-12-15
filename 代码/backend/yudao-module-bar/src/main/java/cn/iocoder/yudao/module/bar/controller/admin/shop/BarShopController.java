@@ -105,11 +105,12 @@ public class BarShopController {
     }
 
     @GetMapping("/setting")
-    @Operation(summary = "门店设置：固定备用金、付款后是否默认自动清台。登录了就能看")
+    @Operation(summary = "门店设置：固定备用金、付款后是否默认自动清台、看板模块勾选。登录了就能看")
     public CommonResult<SettingVO> setting() {
         SettingVO vo = new SettingVO();
         vo.setFloatAmount(shopSettingService.fixedFloat());
         vo.setAutoClearAfterPay(shopSettingService.autoClearAfterPay());
+        vo.setDashboardCards(shopSettingService.dashboardCards());
         return success(vo);
     }
 
@@ -129,6 +130,14 @@ public class BarShopController {
     @PreAuthorize(BarRoles.OWNER)
     public CommonResult<Boolean> autoClearSave(@Valid @RequestBody AutoClearVO reqVO) {
         shopSettingService.saveAutoClear(Boolean.TRUE.equals(reqVO.getAutoClearAfterPay()));
+        return success(true);
+    }
+
+    @PostMapping("/dashboard-cards-save")
+    @Operation(summary = "0.9.0 #11 保存老板看板自定义显示模块列表（仅店主）")
+    @PreAuthorize(BarRoles.OWNER)
+    public CommonResult<Boolean> dashboardCardsSave(@RequestBody DashboardCardsVO reqVO) {
+        shopSettingService.saveDashboardCards(reqVO == null ? null : reqVO.getCards());
         return success(true);
     }
 
@@ -174,12 +183,19 @@ public class BarShopController {
         private Integer floatAmount;
         /** 0.8.0 #14 付款后是否默认自动清台（可选） */
         private Boolean autoClearAfterPay;
+        /** 0.9.0 #11 看板勾选显示的模块列表（null=默认全显） */
+        private java.util.List<String> dashboardCards;
     }
 
     @Data
     public static class AutoClearVO {
         @NotNull(message = "请选开还是关")
         private Boolean autoClearAfterPay;
+    }
+
+    @Data
+    public static class DashboardCardsVO {
+        private java.util.List<String> cards;
     }
 
 }

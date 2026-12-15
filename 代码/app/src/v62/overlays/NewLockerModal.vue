@@ -72,16 +72,22 @@ function removeItem(idx: number) {
 <template>
   <view class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
     <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @click="closeOverlay()"></view>
-    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3" style="max-height:86vh;overflow-y:auto" data-qa="new-locker-modal">
-      <view class="k63-op-head">
-        <view class="k63-op-head-l">
-          <view class="k63-op-back" @click="closeOverlay()">‹</view>
-          <view class="min-w-0">
-            <view class="text-sm font-semibold text-[#F3F4F8]">{{ slot }} 登记存酒{{ fromTable ? ' · ' + fromTable : '' }}</view>
-            <view class="text-[10px] text-[#8E93A4] mt-0.5">从酒水单选择商品（支持多选）· 手机号必填</view>
+    <view class="relative sheet-up k63-td-sheet k63-td-tall flex flex-col overflow-hidden" data-qa="new-locker-modal">
+      <view class="k63-op-grabber"></view>
+      <view class="px-5 pb-3 border-b border-white/[0.06] shrink-0">
+        <view class="k63-op-head">
+          <view class="k63-op-head-l">
+            <view class="k63-op-back" @click="closeOverlay()">‹</view>
+            <view class="min-w-0">
+              <view class="text-sm font-semibold text-[#F3F4F8]">{{ slot }} 登记存酒{{ fromTable ? ' · ' + fromTable : '' }}</view>
+              <view class="text-[10px] text-[#8E93A4] mt-0.5">从酒水单选择商品（支持多选）· 手机号必填</view>
+            </view>
           </view>
         </view>
       </view>
+
+      <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
+        <view class="p-5 space-y-3">
 
       <!-- #11 存酒商品选择区（不可手动输入，点击从酒水单多选） -->
       <view class="space-y-2">
@@ -116,12 +122,12 @@ function removeItem(idx: number) {
         </view>
 
         <!-- 酒水单多选下拉区 -->
-        <view v-if="pickerOpen" class="p-3 rounded-2xl bg-[#09090F] border border-white/[0.12] space-y-2" data-qa="nl-menu-picker">
+        <view v-if="pickerOpen" class="p-3 rounded-2xl bg-[#09090D] border border-white/[0.12] space-y-2" data-qa="nl-menu-picker">
           <input
             :value="pickQuery"
             placeholder="搜酒水名称"
             placeholder-style="color:#5E667A"
-            class="w-full px-3 py-2 rounded-xl bg-[#060609] border border-white/[0.1] text-xs text-[#F3F4F8]"
+            class="w-full px-3 py-2 rounded-xl bg-[#09090D] border border-white/[0.1] text-xs text-[#F3F4F8]"
             @input="pickQuery = val($event)"
           />
           <view class="k63-sm-chip-row no-scrollbar">
@@ -161,8 +167,12 @@ function removeItem(idx: number) {
 
       <!-- #11 口味备注改为备注；去掉剩余成数那一行 -->
       <input :value="tmp.nlPref" placeholder="备注（选填）" placeholder-style="color:#6A6E80" :maxlength="40" class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8]" data-qa="nl-remark" @input="tmp.nlPref = val($event)" />
+        </view>
+      </scroll-view>
 
-      <view class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center font-medium" data-qa="nl-submit" @click="commitNewLocker(slot)">确认入柜并生成存酒黑卡</view>
+      <view class="px-5 pt-3 pb-6 border-t border-white/[0.06] shrink-0 k64-safe-b">
+        <view class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center font-medium" data-qa="nl-submit" @click="commitNewLocker(slot)">确认入柜并生成存酒黑卡</view>
+      </view>
     </view>
   </view>
 </template>

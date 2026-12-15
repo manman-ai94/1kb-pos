@@ -148,6 +148,7 @@ public class BarMemberController {
             vo.setStaffName(whoId == null ? null : names.computeIfAbsent(whoId, staffNameService::getNickname));
             vo.setTableNo(t.getTableNo());
             vo.setOperatedAt(t.getOperatedAt());
+            vo.setUndone(Boolean.TRUE.equals(t.getUndone()));
             return vo;
         }).toList());
     }
@@ -346,6 +347,8 @@ public class BarMemberController {
         private String staffName;
         private String tableNo;
         private LocalDateTime operatedAt;
+        /** 0.9.0 #1 是否已撤销（前端在充值页签以灰色划杠展示，不计入充值总额） */
+        private Boolean undone;
     }
 
     @Data
