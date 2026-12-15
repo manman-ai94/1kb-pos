@@ -485,7 +485,11 @@ export async function updateTableStaff(tid: string, staffName: string): Promise<
   } finally { live.busy = false }
 }
 
-export async function confirmBatchVoidOrRefund(itemUids: string[], reason: string) {
+export async function confirmBatchVoidOrRefund(
+  itemUids: string[],
+  reason: string,
+  opts?: { autoRefund?: boolean; refundSplits?: { paymentId: number; amount: number }[] },
+) {
   if (live.busy || !itemUids || !itemUids.length) return
   const t: any = state.tables.find((x: any) => x.id === state.activeTableId)
   const sb = t && t.subBills[state.activeSubBillIdx]
@@ -497,21 +501,30 @@ export async function confirmBatchVoidOrRefund(itemUids: string[], reason: strin
   live.busy = true
   let voidedCnt = 0
   let pendingCnt = 0
+  let refundedFenSum = 0
   let failMsg = ''
+  const hasPaidNormal = targets.some((it: any) => it.paidOnline && !it.gifted && !it.isGroupPkg)
   try {
-    for (const it of targets) {
+    for (let idx = 0; idx < targets.length; idx++) {
+      const it = targets[idx]
       try {
         const r = ridKeeper()
+        // P0-1/P0-2：批量退品逐件由后端按实付折后金额精准算退并封顶，严禁把整批分渠道金额压在最后一件上
         const res = await Api.submitVoidRequest({
           itemId: it._id,
           quantity: it.qty,
           reason,
           part: it.gifted ? 'gift' : 'charged',
           requestId: r.get(),
+          autoRefund: !!(opts && opts.autoRefund),
+          refundSplits: targets.length === 1 && opts && opts.autoRefund ? opts.refundSplits : undefined,
         })
         r.done()
         if (res && res.mode === 'pending') pendingCnt++
-        else voidedCnt++
+        else {
+          voidedCnt++
+          refundedFenSum += Number((res && res.refundedAmount) || 0)
+        }
       } catch (e: any) {
         if (!failMsg) failMsg = (e && (e.msg || e.message)) || '部分退品失败'
       }
@@ -519,7 +532,12 @@ export async function confirmBatchVoidOrRefund(itemUids: string[], reason: strin
     await refreshTables()
     reshow()
     if (pendingCnt > 0 && voidedCnt === 0) showToast(`已提交 ${pendingCnt} 项退品审批（挂「审」，待审核后生效）`, true)
-    else if (voidedCnt === targets.length) showToast(`已退品 ${voidedCnt} 项（已标「退」· 记风控）`, true)
+    else if (refundedFenSum > 0) showToast(`已直接退品 ${voidedCnt} 项并原路退款 ${fmt(yuan(refundedFenSum))}`)
+    else if (voidedCnt === targets.length) {
+      showToast(hasPaidNormal && !(opts && opts.autoRefund)
+        ? `已直接退品 ${voidedCnt} 项 · 已付款项请在桌台「退款」由吧台处理`
+        : `已直接退品 ${voidedCnt} 项（已标「退」）`)
+    }
     else if (voidedCnt + pendingCnt > 0) showToast(`已处理 ${voidedCnt + pendingCnt}/${targets.length} 项（${failMsg}）`, true)
     else showToast(failMsg || '退品失败', true)
   } finally { live.busy = false }
@@ -557,7 +575,11 @@ export async function scanVerifyGrouponNow(tid: string, code: string, grouponId?
     await refreshTables()
     ;(state as any).activeTableId = tid
     openOverlay('TableDetailSheet', {})
-    showToast(`核销成功：${res.grouponName} 已加入消费（请同步在平台核销）`)
+    if (res && res.kind === 'member_coupon') {
+      showToast(`系统商品券核销成功：${res.grouponName} 已自动挂入本桌`)
+    } else {
+      showToast(`团购验券成功：${res.grouponName} 已加入消费（请同步在平台核销）`)
+    }
     return true
   } catch (e: any) {
     if (e && e.code === Api.REQUEST_ID_REUSED) scanGrouponRid.done()
@@ -858,9 +880,14 @@ export async function giftItems(itemUids: string[]) {
   } finally { live.busy = false }
 }
 
-// 退品：0.7.2 #4/#5 走统一权限分流接口（有权直接退标「退」；无权挂审标「审」且拦结账）
+// 退品：0.9.2 #6 走统一权限分流接口（无权挂审标「审」；有退品权直接退标「退」；有退款权确认后一步原路退款）
 export const voidRid = ridKeeper()
-export async function confirmVoidOrRefund(itemUid: string, reason: string, isRefund: boolean) {
+export async function confirmVoidOrRefund(
+  itemUid: string,
+  reason: string,
+  _isRefund: boolean,
+  opts?: { autoRefund?: boolean; refundSplits?: { paymentId: number; amount: number }[] },
+) {
   if (live.busy) return
   const { it } = activeItem(itemUid)
   if (!it || it.voided) return
@@ -872,11 +899,28 @@ export async function confirmVoidOrRefund(itemUid: string, reason: string, isRef
       reason,
       part: it.gifted ? 'gift' : 'charged',
       requestId: voidRid.get(),
+      autoRefund: !!(opts && opts.autoRefund),
+      refundSplits: opts && opts.refundSplits && opts.refundSplits.length ? opts.refundSplits : undefined,
     })
     voidRid.done()
     await refreshTables()
     reshow()
-    showToast(`已提交退品审批：${it.name}（标「审」，审核同意后生效）`, true)
+    if (res && res.mode === 'voided_refunded') {
+      showToast(`已退品「${it.name}」并原路退款 ${fmt(yuan(Number(res.refundedAmount || 0)))}`)
+    } else if (res && res.mode === 'voided') {
+      if (it.isGroupPkg && it.paidOnline) {
+        uni.showModal({
+          title: '团购退品已自动冲券',
+          content: '本系统已自动退回该团购套餐与团购券记录。请务必前往美团 / 抖音商家后台同步撤销该团购验券！',
+          showCancel: false,
+          confirmText: '我知道了',
+        })
+      } else {
+        showToast(`已直接退品：${it.name}（已标「退」）`)
+      }
+    } else {
+      showToast(`已提交退品审批：${it.name}（标「审」，审核同意后生效）`, true)
+    }
   } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) voidRid.done(); fail(e) } finally { live.busy = false }
 }
 

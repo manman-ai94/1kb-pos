@@ -175,13 +175,18 @@ public class BarOrderController {
     }
 
     @PostMapping("/void-submit")
-    @Operation(summary = "0.7.2 #4/#5 退品按权限分流：有权限直接退（voided），无权限提交挂审（pending，标「审」且拦结账）")
+    @Operation(summary = "0.9.2 #6 退品按权限分流：无退品权挂审(pending)；有退品权直接退(voided)；有退款权且确认直退则一步退品并原路退款(voided_refunded)")
     public CommonResult<VoidSubmitRespVO> voidSubmit(@Valid @RequestBody VoidSubmitReqVO reqVO) {
+        List<BarVoidApprovalService.RefundSplit> splits = reqVO.getRefundSplits() == null ? null
+                : reqVO.getRefundSplits().stream()
+                .map(s -> new BarVoidApprovalService.RefundSplit(s.getPaymentId(), s.getAmount())).toList();
         BarVoidApprovalService.SubmitResult r = voidApprovalService.submit(
-                reqVO.getItemId(), reqVO.getQuantity(), reqVO.getReason(), reqVO.getPart(), requestId(reqVO.getRequestId()));
+                reqVO.getItemId(), reqVO.getQuantity(), reqVO.getReason(), reqVO.getPart(),
+                requestId(reqVO.getRequestId()), reqVO.getAutoRefund(), splits);
         VoidSubmitRespVO vo = new VoidSubmitRespVO();
         vo.setMode(r.mode());
         vo.setRequestId(r.requestId());
+        vo.setRefundedAmount(r.refundedAmount());
         return success(vo);
     }
 
@@ -203,6 +208,7 @@ public class BarOrderController {
         vo.setGrouponName(r.grouponName());
         vo.setPrice(r.price());
         vo.setPlatform(r.platform());
+        vo.setKind(r.kind());
         return success(vo);
     }
 
@@ -1298,13 +1304,27 @@ public class BarOrderController {
         private String reason;
         private String part;
         private String requestId;
+        /** 0.9.2 #6 有退款权人员确认后一步直接原路退款 */
+        private Boolean autoRefund;
+        /** 可选：组合支付时手动指定各支付流水的退款金额（分） */
+        private List<RefundSplitVO> refundSplits;
+    }
+
+    @Data
+    public static class RefundSplitVO {
+        @NotNull(message = "请选原收款流水")
+        private Long paymentId;
+        @NotNull(message = "请填退款金额")
+        @Min(value = 1, message = "退款金额须大于 0")
+        private Integer amount;
     }
 
     @Data
     public static class VoidSubmitRespVO {
-        /** voided 直接已退 | pending 待审批(审) */
+        /** voided_refunded 直接退并退款 | voided 直接已退 | pending 待审批(审) */
         private String mode;
         private Long requestId;
+        private Integer refundedAmount;
     }
 
     @Data
@@ -1334,6 +1354,8 @@ public class BarOrderController {
         private String grouponName;
         private Integer price;
         private Integer platform;
+        /** groupon（美团/抖音团购） | member_coupon（系统赠送商品券） */
+        private String kind;
     }
 
     @Data

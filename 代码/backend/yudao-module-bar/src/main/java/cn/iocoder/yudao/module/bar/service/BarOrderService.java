@@ -10,6 +10,7 @@ import cn.iocoder.yudao.module.bar.dal.mysql.*;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import jakarta.annotation.Resource;
 import lombok.Data;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -164,6 +165,17 @@ public class BarOrderService {
     private BarOpenGiftService openGiftService;
     @Resource
     private cn.iocoder.yudao.module.bar.dal.mysql.BarVoidRequestMapper voidRequestMapper;
+    @Resource
+    private ObjectProvider<BarPayChannelHook> channelHookProvider;
+    @Resource
+    private BarPayChannelTxnMapper payChannelTxnMapper;
+    @Resource
+    private BarMemberTxnMapper memberTxnMapper;
+
+    private boolean isChannelPay(Long paymentId) {
+        BarPayChannelHook hook = channelHookProvider == null ? null : channelHookProvider.getIfAvailable();
+        return hook != null && hook.viaChannel(paymentId);
+    }
 
     // ========== 开台、撤台、清台 ==========
 
@@ -1608,12 +1620,100 @@ public class BarOrderService {
         }
     }
 
+    /** 0.9.2 #5 锁住仍在桌上的单（进行中，或已结清未清台 pending_clear） */
+    private BarOrderDO lockOnTableOrder(Long id) {
+        BarOrderDO order = lockOrder(id);
+        boolean onTablePaid = order.getStatus() == BarOrderDO.STATUS_PAID && order.getOpenKey() != null;
+        if (order.getStatus() != BarOrderDO.STATUS_OPEN && !onTablePaid) {
+            throw exception(ORDER_NOT_OPEN);
+        }
+        return order;
+    }
+
+    /** 0.9.2 #5 审计加固（P0-5）：转单涉及在座已结清单时，严格走同级反结账权限（店主或开班有退款权）并留存反结账审计字段 */
+    private void reopenOnTableForTransfer(BarOrderDO order) {
+        if (order.getStatus() != BarOrderDO.STATUS_PAID) {
+            return;
+        }
+        if (hasRefundAfterSettle(order.getId())) {
+            throw exception(REOPEN_HAS_REFUND);
+        }
+        if (order.getCreditAmount() != null && order.getCreditAmount() > 0) {
+            throw exception(CREDIT_BLOCKS_REOPEN);
+        }
+        BarOrderSettleDO settle = settleService.latestSettle(order.getId());
+        if (settle == null) {
+            throw exception(ORDER_NOT_SETTLED);
+        }
+        BarShiftLock.Held held = shiftLock.hold("转单");
+        boolean sameShift = settle.getShiftId() != null && settle.getShiftId().equals(held.id());
+        // P0-5：严格复用 requireReopen 权限（本班需有退款权或店主；跨班仅店主）
+        permService.requireReopen(sameShift);
+        settleService.reverse(settle, held);
+        int reopenCount = nz(order.getReopenCount()) + 1;
+        LocalDateTime now = LocalDateTime.now();
+        Long me = SecurityFrameworkUtils.getLoginUserId();
+        orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                .eq(BarOrderDO::getId, order.getId())
+                .set(BarOrderDO::getStatus, BarOrderDO.STATUS_OPEN)
+                .set(BarOrderDO::getPayAmount, null)
+                .set(BarOrderDO::getClosedAt, null)
+                .set(BarOrderDO::getClosedShiftId, null)
+                .set(BarOrderDO::getReopenCount, reopenCount)
+                .set(BarOrderDO::getReopenedAt, now)
+                .set(BarOrderDO::getReopenedBy, me));
+        order.setStatus(BarOrderDO.STATUS_OPEN);
+        order.setPayAmount(null);
+        order.setClosedAt(null);
+        order.setClosedShiftId(null);
+        order.setReopenCount(reopenCount);
+        order.setReopenedAt(now);
+        order.setReopenedBy(me);
+    }
+
+    private static boolean markItemsSubsetOf(String csv, Set<Long> ids) {
+        if (csv == null || csv.isBlank()) return true;
+        for (String s : csv.split(",")) {
+            if (s == null || s.isBlank()) continue;
+            try {
+                if (!ids.contains(Long.parseLong(s.trim()))) return false;
+            } catch (NumberFormatException ignored) {}
+        }
+        return true;
+    }
+
+    private static boolean markItemsIntersects(String csv, Set<Long> ids) {
+        if (csv == null || csv.isBlank() || ids.isEmpty()) return false;
+        for (String s : csv.split(",")) {
+            if (s == null || s.isBlank()) continue;
+            try {
+                if (ids.contains(Long.parseLong(s.trim()))) return true;
+            } catch (NumberFormatException ignored) {}
+        }
+        return false;
+    }
+
+    private static String removeMarkItems(String csv, Set<Long> removeIds) {
+        if (csv == null || csv.isBlank()) return null;
+        List<String> kept = new ArrayList<>();
+        for (String s : csv.split(",")) {
+            if (s == null || s.isBlank()) continue;
+            try {
+                long v = Long.parseLong(s.trim());
+                if (!removeIds.contains(v)) kept.add(String.valueOf(v));
+            } catch (NumberFormatException ignored) {}
+        }
+        return kept.isEmpty() ? null : String.join(",", kept);
+    }
+
     /**
-     * 0.9.1 #25 单笔转单：把 batchId 这一轮点单从原单整笔转到另一张在座单（targetOrderId）或空台（targetTableId）。
+     * 0.9.1 #25 & 0.9.2 #5 单笔转单（含已付款/已核团购券订单转单，业绩归目标桌营销）：
+     * 把 batchId 这一轮点单从原单整笔转到另一张在座单（targetOrderId）或空台（targetTableId）。
      * 财务红线：
-     * 1. 按单号从小到大加行锁，杜绝死锁；空台则锁桌并开新单；
-     * 2. 任一单反结账中、该批次含待审退换赠或待补差、含已付款/已核券/邻桌赠酒明细、原单存在整单折扣/优惠、或转走后原单多收款，一律拦截；
-     * 3. 同步迁移 bar_order_batch / bar_order_item / bar_order_adjust，按整数分重算两单 totalAmount 与 grouponAmount，触发优惠重算与代金券适配。
+     * 1. 按单号从小到大加行锁，杜绝死锁；支持在座已结清单（pending_clear）参与转单；
+     * 2. 拦截反结账中、开台例送、邻桌赠酒、待审退换赠、待补差、原单整单折扣/优惠；
+     * 3. 已付款/部分付款/已核团购券批次同步迁移或精确按整数分拆 bar_payment（全店实收与班次钱箱 1 分不差）；
+     * 4. 迁移后的 bar_order_item.orderedBy 同步归属目标桌营销（to.staffId），确保销售业绩与提成归目标桌营销。
      */
     public Long transferBatch(Long batchId, Long targetTableId, Long targetOrderId) {
         if (batchId == null) {
@@ -1635,12 +1735,12 @@ public class BarOrderService {
                 if (fromId.equals(targetOrderId)) {
                     throw exception(ORDER_MERGE_SELF);
                 }
-                BarOrderDO first = lockOpenOrder(Math.min(fromId, targetOrderId));
-                BarOrderDO second = lockOpenOrder(Math.max(fromId, targetOrderId));
+                BarOrderDO first = lockOnTableOrder(Math.min(fromId, targetOrderId));
+                BarOrderDO second = lockOnTableOrder(Math.max(fromId, targetOrderId));
                 from = first.getId().equals(fromId) ? first : second;
                 to = first.getId().equals(targetOrderId) ? first : second;
             } else {
-                from = lockOpenOrder(fromId);
+                from = lockOnTableOrder(fromId);
                 BarTableDO dstTable = lockFreeTable(targetTableId);
                 rejectOccupied(dstTable, orderMapper.selectOne(BarOrderDO::getOpenKey, targetTableId));
                 String srcLabel = nz(from.getSubNo()) > 0 ? from.getTableNo() + "-拼" + from.getSubNo() : from.getTableNo();
@@ -1663,11 +1763,16 @@ public class BarOrderService {
             if (BarSettleService.inReopen(from) || BarSettleService.inReopen(to)) {
                 throw exception(ORDER_IN_REOPEN, "转单");
             }
+            // P1-6：原单或目标单存在在途扫码付款时严禁转单
+            if (paymentMapper.selectCount(new LambdaQueryWrapperX<BarPaymentDO>()
+                    .in(BarPaymentDO::getOrderId, List.of(from.getId(), to.getId()))
+                    .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_PENDING)) > 0) {
+                throw exception(PAY_HAS_PENDING);
+            }
             BarOrderBatchDO batch = batchMapper.selectById(batchId);
             if (batch == null || !from.getId().equals(batch.getOrderId())) {
                 throw exception(BATCH_MOVED);
             }
-            // Opus 5.5 P1-2：禁止把「开台例送」轮次单笔转走（否则原单撤台找不到例送、目标桌凭空多例送）
             Set<Long> openGiftBatches = openGiftService.rowsOf(from.getId()).stream()
                     .map(BarOrderItemDO::getBatchId).filter(Objects::nonNull).collect(Collectors.toSet());
             if (openGiftBatches.contains(batchId)) {
@@ -1678,6 +1783,7 @@ public class BarOrderService {
                 throw exception(BATCH_NOT_EXISTS);
             }
             List<Long> itemIds = batchItems.stream().map(BarOrderItemDO::getId).toList();
+            Set<Long> itemIdSet = new HashSet<>(itemIds);
             long pendingCount = voidRequestMapper.selectCount(new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO>()
                     .in(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getItemId, itemIds)
                     .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getStatus, cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO.STATUS_PENDING));
@@ -1685,18 +1791,9 @@ public class BarOrderService {
                 throw exception(VOID_APPROVAL_BLOCKS_PAY);
             }
             for (BarOrderItemDO it : batchItems) {
-                if (Boolean.TRUE.equals(it.getPaidMark())
-                        || (it.getCrossFrom() != null && !it.getCrossFrom().isBlank())) {
+                if (it.getCrossFrom() != null && !it.getCrossFrom().isBlank()) {
                     throw exception(BATCH_TRANSFER_PAID);
                 }
-            }
-            long activeSetCoupons = paymentMapper.selectCount(new LambdaQueryWrapperX<BarPaymentDO>()
-                    .eq(BarPaymentDO::getOrderId, from.getId())
-                    .eq(BarPaymentDO::getMethod, BarPaymentDO.METHOD_GROUPON)
-                    .eq(BarPaymentDO::getCouponActive, 1)
-                    .in(BarPaymentDO::getGrouponItemId, itemIds));
-            if (activeSetCoupons > 0) {
-                throw exception(BATCH_TRANSFER_PAID);
             }
             if (rateOf(from) != 100 || nz(from.getReduceAmount()) != 0 || Boolean.TRUE.equals(from.getWipeZero())
                     || from.getPromoId() != null) {
@@ -1712,21 +1809,157 @@ public class BarOrderService {
                     throw exception(ORDER_MERGE_PROMO, from.getTableNo(), to.getTableNo());
                 }
             }
+
+            boolean fromWasSettled = from.getStatus() == BarOrderDO.STATUS_PAID;
+            boolean toWasSettled = to.getStatus() == BarOrderDO.STATUS_PAID;
+            List<BarPaymentDO> setCoupons = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                    .eq(BarPaymentDO::getOrderId, from.getId())
+                    .eq(BarPaymentDO::getMethod, BarPaymentDO.METHOD_GROUPON)
+                    .eq(BarPaymentDO::getGrouponType, BarPaymentDO.GROUPON_SET)
+                    .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
+                    .eq(BarPaymentDO::getCouponActive, BarPaymentDO.COUPON_ACTIVE)
+                    .in(BarPaymentDO::getGrouponItemId, itemIds));
+            boolean batchHasPaidItem = fromWasSettled || toWasSettled || !setCoupons.isEmpty()
+                    || batchItems.stream().anyMatch(it -> Boolean.TRUE.equals(it.getPaidMark()));
+            // P0-5：凡涉及已付款、已核券或已结清订单的转单（会搬迁收款与重归业绩提成），必须具备同级反结账/退款权限
+            if (batchHasPaidItem) {
+                permService.requireReopen(true);
+            }
+            if (fromWasSettled) {
+                reopenOnTableForTransfer(from);
+            }
+            if (toWasSettled) {
+                reopenOnTableForTransfer(to);
+            }
+
             int batchTotal = 0;
             int batchGroupon = 0;
+            int batchNormalAmt = 0;
+            int markedNormalPaidAmt = 0;
+            List<Long> normalItemIds = new ArrayList<>();
             for (BarOrderItemDO it : batchItems) {
-                if (nz(it.getKind()) == BarOrderItemDO.KIND_IN_SET) {
+                int kind = nz(it.getKind());
+                if (kind == BarOrderItemDO.KIND_IN_SET) {
                     continue;
                 }
                 int amt = nz(it.getAmount());
                 batchTotal = Math.addExact(batchTotal, amt);
-                if (nz(it.getKind()) == BarOrderItemDO.KIND_SET) {
+                if (kind == BarOrderItemDO.KIND_SET) {
                     batchGroupon = Math.addExact(batchGroupon, amt);
+                } else {
+                    batchNormalAmt = Math.addExact(batchNormalAmt, amt);
+                    if (amt > 0) {
+                        normalItemIds.add(it.getId());
+                        if (Boolean.TRUE.equals(it.getPaidMark()) || fromWasSettled) {
+                            markedNormalPaidAmt = Math.addExact(markedNormalPaidAmt, amt);
+                        }
+                    }
                 }
             }
+
             int newFromTotal = Math.max(0, nz(from.getTotalAmount()) - batchTotal);
             int newFromGroupon = Math.max(0, nz(from.getGrouponAmount()) - batchGroupon);
             String fromLabel = nz(from.getSubNo()) > 0 ? from.getTableNo() + "-拼" + from.getSubNo() : from.getTableNo();
+
+            // 1) 迁移本批次关联的团购套餐券收款记录
+            int movedSetPaid = 0;
+            for (BarPaymentDO cp : setCoupons) {
+                paymentMapper.update(null, new LambdaUpdateWrapper<BarPaymentDO>()
+                        .eq(BarPaymentDO::getId, cp.getId())
+                        .set(BarPaymentDO::getOrderId, to.getId()));
+                movedSetPaid = Math.addExact(movedSetPaid, nz(cp.getAmount()));
+            }
+
+            // 2) 迁移或精确分拆本批次对应的普通收款记录（排除预订定金；通道/会员卡收款严禁拆单，仅允许整笔搬迁并同步关联单号）
+            List<BarPaymentDO> fromNormalPays = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                            .eq(BarPaymentDO::getOrderId, from.getId())
+                            .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
+                            .ne(BarPaymentDO::getMethod, BarPaymentDO.METHOD_GROUPON)
+                            .orderByDesc(BarPaymentDO::getId))
+                    .stream()
+                    .filter(p -> !BarPayService.DEPOSIT_REMARK.equals(p.getRemark()))
+                    .toList();
+            int availNormalPaid = 0;
+            for (BarPaymentDO p : fromNormalPays) {
+                availNormalPaid = Math.addExact(availNormalPaid, Math.max(0, nz(p.getAmount()) - nz(p.getRefundedAmount())));
+            }
+            int remainingFromNormalPayable = Math.max(0, (newFromTotal - newFromGroupon) - nz(from.getGrouponOff()));
+            int excessNormalPaid = Math.max(0, availNormalPaid - remainingFromNormalPayable);
+            int wantMoveNormalPaid = Math.min(availNormalPaid, Math.min(batchNormalAmt, Math.max(markedNormalPaidAmt, excessNormalPaid)));
+
+            int movedNormalPaid = 0;
+            if (wantMoveNormalPaid > 0) {
+                // 优先选 markItems 明确包含本批次商品的收款流水，其次按最新流水顺序处理
+                List<BarPaymentDO> sortedPays = new ArrayList<>(fromNormalPays);
+                sortedPays.sort((a, b) -> {
+                    boolean ma = markItemsIntersects(a.getMarkItems(), itemIdSet);
+                    boolean mb = markItemsIntersects(b.getMarkItems(), itemIdSet);
+                    if (ma != mb) return ma ? -1 : 1;
+                    return Long.compare(b.getId(), a.getId());
+                });
+                String movedMarkCsv = normalItemIds.isEmpty() ? null
+                        : normalItemIds.stream().map(String::valueOf).collect(Collectors.joining(","));
+                int remain = wantMoveNormalPaid;
+                for (BarPaymentDO p : sortedPays) {
+                    if (remain <= 0) break;
+                    int can = Math.max(0, nz(p.getAmount()) - nz(p.getRefundedAmount()));
+                    if (can <= 0) continue;
+                    int take = Math.min(remain, can);
+                    boolean isChan = isChannelPay(p.getId());
+                    boolean isMem = Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(p.getMethod());
+                    // P1-8：整笔搬迁前提是该笔收款未覆盖其他未转走批次的 markItems
+                    boolean onlyThisBatch = markItemsSubsetOf(p.getMarkItems(), itemIdSet);
+                    if (take == can && nz(p.getRefundedAmount()) == 0 && onlyThisBatch) {
+                        paymentMapper.update(null, new LambdaUpdateWrapper<BarPaymentDO>()
+                                .eq(BarPaymentDO::getId, p.getId())
+                                .set(BarPaymentDO::getOrderId, to.getId())
+                                .set(BarPaymentDO::getMarkItems, movedMarkCsv != null ? movedMarkCsv : p.getMarkItems()));
+                        // P0-6：整笔搬迁通道/会员卡流水时同步迁移关联子表的 order_id，确保后续原路退款与会员退卡严丝合缝
+                        if (isChan) {
+                            payChannelTxnMapper.update(null, new LambdaUpdateWrapper<BarPayChannelTxnDO>()
+                                    .eq(BarPayChannelTxnDO::getPaymentId, p.getId())
+                                    .set(BarPayChannelTxnDO::getOrderId, to.getId()));
+                        }
+                        if (isMem) {
+                            memberTxnMapper.update(null, new LambdaUpdateWrapper<BarMemberTxnDO>()
+                                    .eq(BarMemberTxnDO::getPaymentId, p.getId())
+                                    .set(BarMemberTxnDO::getOrderId, to.getId()));
+                        }
+                    } else if (!isChan && !isMem) {
+                        // 非通道/非会员卡合并收款（现金/手工微信/手工支付宝）：安全分拆镜像流水，原方式/原班次/原营业日不变
+                        paymentMapper.update(null, new LambdaUpdateWrapper<BarPaymentDO>()
+                                .eq(BarPaymentDO::getId, p.getId())
+                                .set(BarPaymentDO::getAmount, nz(p.getAmount()) - take)
+                                .set(BarPaymentDO::getMarkItems, removeMarkItems(p.getMarkItems(), itemIdSet)));
+                        BarPaymentDO split = new BarPaymentDO();
+                        split.setOrderId(to.getId());
+                        split.setMethod(p.getMethod());
+                        split.setAmount(take);
+                        split.setRefundedAmount(0);
+                        split.setStatus(BarPaymentDO.STATUS_RECEIVED);
+                        split.setMemberCardId(null);
+                        split.setReceivedBy(p.getReceivedBy());
+                        split.setPaidAt(p.getPaidAt());
+                        split.setShiftId(p.getShiftId());
+                        split.setBizDate(p.getBizDate());
+                        split.setMarkItems(movedMarkCsv);
+                        String note = "转单分拆自 " + fromLabel;
+                        split.setRemark(note.length() > 100 ? note.substring(0, 100) : note);
+                        paymentMapper.insert(split);
+                    } else {
+                        // P0-6：支付通道与会员卡收款严禁拆单，跳过此笔（若最终无法覆盖则拒绝转单）
+                        continue;
+                    }
+                    movedNormalPaid = Math.addExact(movedNormalPaid, take);
+                    remain -= take;
+                }
+                if (remain > 0) {
+                    throw exception(BATCH_TRANSFER_PAID);
+                }
+            }
+            int totalMovedPaid = Math.addExact(movedSetPaid, movedNormalPaid);
+
+            // 3) 迁移批次、商品明细（业绩归属目标桌营销 to.staffId）及调账记录
             BarOrderBatchDO bUpd = new BarOrderBatchDO();
             bUpd.setId(batchId);
             bUpd.setOrderId(to.getId());
@@ -1735,31 +1968,54 @@ public class BarOrderService {
                     ? batch.getMergedFromTable() : fromLabel);
             batchMapper.updateById(bUpd);
 
-            itemMapper.update(null, new LambdaUpdateWrapper<BarOrderItemDO>()
+            LambdaUpdateWrapper<BarOrderItemDO> itemUw = new LambdaUpdateWrapper<BarOrderItemDO>()
                     .eq(BarOrderItemDO::getBatchId, batchId)
-                    .set(BarOrderItemDO::getOrderId, to.getId()));
-            // Opus 5.5 P1-4：按 batchId 或 itemId IN 双重条件迁移调账记录，防止仅填 itemId 的退/赠/换记录遗留在原单
+                    .set(BarOrderItemDO::getOrderId, to.getId());
+            // 0.9.2 #5 PM 2b：转单后该批次商品业绩与提成 100% 归属目标桌负责营销
+            if (to.getStaffId() != null) {
+                itemUw.set(BarOrderItemDO::getOrderedBy, to.getStaffId());
+            }
+            itemMapper.update(null, itemUw);
+            if (movedNormalPaid >= batchNormalAmt && batchNormalAmt > 0 && !normalItemIds.isEmpty()) {
+                itemMapper.update(null, new LambdaUpdateWrapper<BarOrderItemDO>()
+                        .in(BarOrderItemDO::getId, normalItemIds)
+                        .set(BarOrderItemDO::getPaidMark, true));
+            }
+
             adjustMapper.update(null, new LambdaUpdateWrapper<BarOrderAdjustDO>()
                     .and(w -> w.eq(BarOrderAdjustDO::getBatchId, batchId).or().in(BarOrderAdjustDO::getItemId, itemIds))
                     .set(BarOrderAdjustDO::getOrderId, to.getId()));
 
+            // 4) 同步两单金额与已付汇总
+            int newFromPaid = Math.max(0, nz(from.getPaidAmount()) - totalMovedPaid);
+            int newFromGrouponPaid = Math.max(0, nz(from.getGrouponPaid()) - movedSetPaid);
             BarOrderDO fromUpd = new BarOrderDO();
             fromUpd.setId(from.getId());
             fromUpd.setTotalAmount(newFromTotal);
             fromUpd.setGrouponAmount(newFromGroupon);
+            fromUpd.setPaidAmount(newFromPaid);
+            fromUpd.setGrouponPaid(newFromGrouponPaid);
             orderMapper.updateById(fromUpd);
             from.setTotalAmount(newFromTotal);
             from.setGrouponAmount(newFromGroupon);
+            from.setPaidAmount(newFromPaid);
+            from.setGrouponPaid(newFromGrouponPaid);
 
             int newToTotal = Math.addExact(nz(to.getTotalAmount()), batchTotal);
             int newToGroupon = Math.addExact(nz(to.getGrouponAmount()), batchGroupon);
+            int newToPaid = Math.addExact(nz(to.getPaidAmount()), totalMovedPaid);
+            int newToGrouponPaid = Math.addExact(nz(to.getGrouponPaid()), movedSetPaid);
             BarOrderDO toUpd = new BarOrderDO();
             toUpd.setId(to.getId());
             toUpd.setTotalAmount(newToTotal);
             toUpd.setGrouponAmount(newToGroupon);
+            toUpd.setPaidAmount(newToPaid);
+            toUpd.setGrouponPaid(newToGrouponPaid);
             orderMapper.updateById(toUpd);
             to.setTotalAmount(newToTotal);
             to.setGrouponAmount(newToGroupon);
+            to.setPaidAmount(newToPaid);
+            to.setGrouponPaid(newToGrouponPaid);
 
             totalNotifier.changed(from);
             totalNotifier.changed(to);
@@ -1769,7 +2025,7 @@ public class BarOrderService {
             if (paidNet(to) > 0) {
                 voucherFit.fit(to);
             }
-            // Opus 5.5 P1-3：在代金券/优惠全部重算后，复用结账页同一 BarPayService.payable 复核原单是否多收，超收则抛错整事务回滚
+
             BarOrderDO freshFrom = orderMapper.selectById(from.getId());
             int afterFromPayable = BarPayService.payable(
                     nz(freshFrom.getTotalAmount()), nz(freshFrom.getGrouponAmount()),
@@ -1778,6 +2034,32 @@ public class BarOrderService {
                     nz(freshFrom.getGrouponOff()));
             if (paidNet(freshFrom) > afterFromPayable) {
                 throw exception(BATCH_TRANSFER_OVERPAID);
+            }
+            // P1-6：同时核验目标单不因折扣/满减而产生超收
+            BarOrderDO freshTo = orderMapper.selectById(to.getId());
+            int afterToPayable = BarPayService.payable(
+                    nz(freshTo.getTotalAmount()), nz(freshTo.getGrouponAmount()),
+                    rateOf(freshTo), nz(freshTo.getReduceAmount()),
+                    nz(freshTo.getPromoOff()), Boolean.TRUE.equals(freshTo.getWipeZero()),
+                    nz(freshTo.getGrouponOff()));
+            if (paidNet(freshTo) > afterToPayable) {
+                throw exception(BATCH_TRANSFER_OVERPAID);
+            }
+
+            // P1-5 & P1-1：若原单/目标单原本处于在座已结清态，目标单只要还差为 0（quote.payable 已包含低消差额）即自动重结；
+            //              否则拒绝转入已结清桌，防止静默欠费
+            if (fromWasSettled && nz(freshFrom.getTotalAmount()) > 0) {
+                BarPayService.Quote fq = payService.quote(freshFrom);
+                if (fq.getRemaining() == 0) {
+                    payService.settle(freshFrom.getId(), false);
+                }
+            }
+            if (toWasSettled) {
+                BarPayService.Quote tq = payService.quote(freshTo);
+                if (nz(freshTo.getTotalAmount()) <= 0 || tq.getRemaining() != 0) {
+                    throw exception(BATCH_TRANSFER_OVERPAID);
+                }
+                payService.settle(freshTo.getId(), false);
             }
             return to.getId();
         });

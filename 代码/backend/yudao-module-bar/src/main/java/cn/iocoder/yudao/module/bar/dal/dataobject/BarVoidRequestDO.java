@@ -43,6 +43,9 @@ public class BarVoidRequestDO extends BaseDO {
     private Long reviewerId;
     private LocalDateTime reviewedAt;
     private String reviewNote;
+    /** 0.9.2 审计加固：幂等防重编号与直退退款总额快照(分) */
+    private String requestId;
+    private Integer refundedAmount;
     /** 0.9.0 #9 换品目标商品与补差 */
     private Long swapProductId;
     private String swapProductName;

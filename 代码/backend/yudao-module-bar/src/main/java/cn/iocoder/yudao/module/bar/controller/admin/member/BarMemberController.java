@@ -3,10 +3,12 @@ package cn.iocoder.yudao.module.bar.controller.admin.member;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.module.bar.controller.admin.order.BarOrderController;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberCardDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberCouponDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberTxnDO;
 import cn.iocoder.yudao.module.bar.enums.BarModules;
 import cn.iocoder.yudao.module.bar.enums.BarRoles;
 import cn.iocoder.yudao.module.bar.framework.BarRetryOnDeadlock;
+import cn.iocoder.yudao.module.bar.service.BarMemberCouponService;
 import cn.iocoder.yudao.module.bar.service.BarMemberPresetService;
 import cn.iocoder.yudao.module.bar.service.BarMemberService;
 import cn.iocoder.yudao.module.bar.service.BarModuleService;
@@ -53,6 +55,8 @@ public class BarMemberController {
     private BarStaffNameService staffNameService;
     @Resource
     private BarMemberPresetService presetService;
+    @Resource
+    private BarMemberCouponService couponService;
     @Resource
     private BarSmsCodeService smsCodeService;
 
@@ -196,7 +200,7 @@ public class BarMemberController {
     // ========== 0.6.6 充卡快捷档位（只是充值面板上的快捷按钮，不改充值怎么算钱；规矩见 BarMemberPresetService） ==========
 
     @GetMapping("/presets")
-    @Operation(summary = "充卡快捷档位，按本金从小到大。从没存过回默认四档（200、500、1000、2000 元，不送）。能经手现金的人能看")
+    @Operation(summary = "充卡快捷档位，按本金从小到大（0.9.2 #3 含每档附赠的系统商品券）。能经手现金的人能看")
     public CommonResult<List<PresetVO>> presets() {
         moduleService.require(BarModules.MEMBER);
         permService.requireCash("看会员卡");
@@ -205,21 +209,64 @@ public class BarMemberController {
             vo.setPrincipal(p.principal());
             vo.setGift(p.gift());
             vo.setTag(p.tag() == null ? "" : p.tag());
+            vo.setGiftCoupons(p.giftCoupons() == null ? List.of() : p.giftCoupons().stream().map(c -> {
+                CouponDefVO cv = new CouponDefVO();
+                cv.setProductId(c.productId());
+                cv.setProductName(c.productName());
+                cv.setQuantity(c.quantity());
+                cv.setValidDays(c.validDays());
+                return cv;
+            }).toList());
             return vo;
         }).toList());
     }
 
     @PostMapping("/presets-save")
-    @Operation(summary = "保存充卡快捷档位：整表替换，1 到 6 档，本金不重复。只有店主能改")
+    @Operation(summary = "保存充卡快捷档位：整表替换，1 到 6 档，本金不重复，支持每档配赠送商品券。只有店主能改")
     @PreAuthorize(BarRoles.OWNER)
     public CommonResult<Boolean> presetsSave(@Valid @RequestBody PresetSaveVO reqVO) {
         moduleService.require(BarModules.MEMBER);
-        // 没填的本金、赠送当成 -1：服务里按"金额不对"报
         presetService.save(reqVO.getPresets().stream()
-                .map(p -> new BarMemberPresetService.Preset(p == null || p.getPrincipal() == null ? -1 : p.getPrincipal(),
-                        p == null || p.getGift() == null ? -1 : p.getGift(), p == null ? null : p.getTag()))
+                .map(p -> {
+                    List<BarMemberPresetService.CouponDef> defs = p == null || p.getGiftCoupons() == null ? List.of()
+                            : p.getGiftCoupons().stream()
+                            .filter(c -> c != null && c.getProductId() != null && c.getQuantity() != null && c.getQuantity() > 0)
+                            .map(c -> new BarMemberPresetService.CouponDef(
+                                    c.getProductId(),
+                                    c.getProductName(),
+                                    c.getQuantity(),
+                                    c.getValidDays() == null ? 0 : c.getValidDays()))
+                            .toList();
+                    return new BarMemberPresetService.Preset(
+                            p == null || p.getPrincipal() == null ? -1 : p.getPrincipal(),
+                            p == null || p.getGift() == null ? -1 : p.getGift(),
+                            p == null ? null : p.getTag(),
+                            defs);
+                })
                 .toList());
         return success(true);
+    }
+
+    @GetMapping("/coupons")
+    @Operation(summary = "0.9.2 #4 按完整 11 位手机号查询会员名下可用系统商品券（需收银权限，供桌台「验券」弹窗一键核销）")
+    public CommonResult<List<MemberCouponVO>> coupons(
+            @RequestParam("phone") String phone,
+            @RequestParam(value = "all", required = false) Boolean all) {
+        moduleService.require(BarModules.MEMBER);
+        permService.requireCash("查会员商品券");
+        return success(couponService.listByPhone(phone, !Boolean.TRUE.equals(all)).stream().map(c -> {
+            MemberCouponVO vo = new MemberCouponVO();
+            vo.setId(c.getId());
+            vo.setTopupTxnId(c.getTopupTxnId());
+            vo.setPhoneTail(c.getPhone() != null && c.getPhone().length() >= 4 ? c.getPhone().substring(c.getPhone().length() - 4) : "");
+            vo.setCode(c.getCode());
+            vo.setProductId(c.getProductId());
+            vo.setProductName(c.getProductName());
+            vo.setQuantity(c.getQuantity());
+            vo.setStatus(c.getStatus());
+            vo.setExpireDate(c.getExpireDate());
+            return vo;
+        }).toList());
     }
 
     private static CardVO toVO(BarMemberCardDO c) {
@@ -293,6 +340,27 @@ public class BarMemberController {
         private String requestId;
     }
 
+    @Data
+    public static class CouponDefVO {
+        private Long productId;
+        private String productName;
+        private Integer quantity;
+        private Integer validDays;
+    }
+
+    @Data
+    public static class MemberCouponVO {
+        private Long id;
+        private Long topupTxnId;
+        private String phoneTail;
+        private String code;
+        private Long productId;
+        private String productName;
+        private Integer quantity;
+        private Integer status;
+        private java.time.LocalDate expireDate;
+    }
+
     /** 一档：本金、赠送，单位：分 */
     @Data
     public static class PresetVO {
@@ -300,6 +368,8 @@ public class BarMemberController {
         private Integer gift;
         /** 0.6.7 短标，最多 6 个字。读：没有是空串；存：可不传 */
         private String tag;
+        /** 0.9.2 #3 本档附赠的系统商品券 */
+        private List<CouponDefVO> giftCoupons;
     }
 
     @Data

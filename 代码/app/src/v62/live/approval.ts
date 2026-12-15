@@ -38,11 +38,17 @@ export async function submitSwapItem(itemId: number, newProductId: number, newQu
   if (live.busy) return false
   live.busy = true
   try {
-    await Api.submitSwapRequest({ itemId, newProductId, newQuantity, reason })
+    const res: any = await Api.submitSwapRequest({ itemId, newProductId, newQuantity, reason })
     await Promise.all([refreshTables(), refreshApprovalSummary()])
     closeOverlay()
     openOverlay('TableDetailSheet', {})
-    showToast('换品申请已提交（标「换审」），请等待管理员审批')
+    if (res && res.mode === 'swapped') {
+      showToast('换品已生效 · 平价换品已直接出吧台票')
+    } else if (res && res.mode === 'swapped_diff') {
+      showToast('换品已生效 · 高价新品已挂起待补差，补齐差价后自动出票')
+    } else {
+      showToast('换品申请已提交（标「换审」），请等待管理员审批')
+    }
     return true
   } catch (e) {
     fail(e)

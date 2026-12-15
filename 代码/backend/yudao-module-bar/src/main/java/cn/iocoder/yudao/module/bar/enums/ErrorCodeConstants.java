@@ -507,5 +507,11 @@ public interface ErrorCodeConstants {
     ErrorCode SWAP_CANCEL_HAS_PAY = new ErrorCode(1_100_049_018, "该换品已发生部分补差收款，请先退回已收补差后再取消换品");
     ErrorCode APPROVAL_SELF_DENIED = new ErrorCode(1_100_049_019, "超额赠送审批不可由申请人自审，请由店长或店主审核");
     ErrorCode SWAP_DIFF_PENDING_LOCKED = new ErrorCode(1_100_049_020, "该商品处于换品待补差状态，请先完成补差或点击「取消换品」");
+    // ========== 0.9.2 #3/#4 会员充值赠送「系统商品券」 ==========
+    ErrorCode MEMBER_COUPON_NOT_EXISTS = new ErrorCode(1_100_049_030, "商品券不存在或核销码无效");
+    ErrorCode MEMBER_COUPON_USED = new ErrorCode(1_100_049_031, "该商品券已核销，不能重复使用");
+    ErrorCode MEMBER_COUPON_EXPIRED = new ErrorCode(1_100_049_032, "该商品券已过期");
+    ErrorCode MEMBER_COUPON_VOIDED = new ErrorCode(1_100_049_033, "该商品券已作废");
+    ErrorCode MEMBER_TOPUP_COUPON_USED = new ErrorCode(1_100_049_034, "该笔充值赠送的商品券已有 {} 张已核销，请先对对应商品退品后再撤销充值");
 
 }

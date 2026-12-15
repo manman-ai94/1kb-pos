@@ -15,8 +15,8 @@ const isBatchTransfer = computed(() => props.mode === 'batch_transfer')
 const list = computed(() => {
   const curId = curr.value && curr.value.id
   if (isBatchTransfer.value) {
-    // 0.9.1 #25 单笔转单支持转入其他在座桌台或空台（在座排前、空台排后，排除拼台中占位卡与预订桌）
-    const active = state.tables.filter((t: any) => (t.status === 'occupied' || t.status === 'precheck' || t.status === 'claim') && t.id !== curId)
+    // 0.9.2 #5 单笔转单支持转入其他在座桌台（含已结清留桌 pending_clear）或空台（排除拼台中占位卡与预订桌）
+    const active = state.tables.filter((t: any) => (t.status === 'occupied' || t.status === 'precheck' || t.status === 'claim' || t.status === 'pending_clear') && t.id !== curId)
     const empty = state.tables.filter((t: any) => t.status === 'empty' && t.id !== curId)
     return [...active, ...empty]
   }

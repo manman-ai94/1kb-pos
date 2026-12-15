@@ -43,17 +43,14 @@ test('#5 老板自己点退品也须走「退品→审→同意→手动分渠�
   }), '组合支付300')
   ok(await post(A, '/bar/pay/fake-confirm', { id: mix.scanPaymentId, method: 1 }), '模拟微信到账')
 
-  // 老板自己提交退品（麦卡伦200元）-> 必须落 pending（标「审」），不能直接退掉
+  // 0.9.2 #6 老板具备退品权限，不传 autoRefund 时免审直接退品并保留 overpaid=20000 供手动分渠道退款
   const sub = ok(await post(A, '/bar/order/void-submit', {
     itemId: item2.id, quantity: 1, reason: '客人换酒', requestId: rid(),
-  }), '老板提交退品')
-  assert.equal(sub.mode, 'pending', '老板也须走退品审核流程')
+  }), '老板直接退品')
+  assert.equal(sub.mode, 'voided', '老板有退品权限免挂审直接退品')
   assert.ok(sub.requestId)
-
-  // 老板审核同意 -> 商品标退，不自动退款，产生 overpaid = 20000
-  ok(await post(A, '/bar/order/void-approve', { requestId: sub.requestId, approve: true }), '老板审核同意')
   const d2 = ok(await get(A, '/bar/order/get', { id: orderId }), '查单2')
-  assert.equal(d2.overpaid, 20000, '审核同意后必须暴露待退金额 200 元')
+  assert.equal(d2.overpaid, 20000, '退品后未自动退款时必须暴露待退金额 200 元')
   assert.equal(d2.batches[0].items.find((x) => x.id === item2.id).voidQuantity, 1)
 
   // 待退金额未退清时，清台必须拦截
@@ -79,8 +76,8 @@ test('#5 全退并手动全额退款后，撤台清台畅通不卡死', async ()
   const item1 = d1.batches[0].items[0]
   const payId = ok(await post(A, '/bar/pay/pay-items', { orderId, method: 3, itemIds: [item1.id], requestId: rid() }), '现金付100')
 
-  const sub = ok(await post(A, '/bar/order/void-submit', { itemId: item1.id, quantity: 1, reason: '点错了', requestId: rid() }), '提审')
-  ok(await post(A, '/bar/order/void-approve', { requestId: sub.requestId, approve: true }), '同意')
+  const sub = ok(await post(A, '/bar/order/void-submit', { itemId: item1.id, quantity: 1, reason: '点错了', requestId: rid() }), '直接退品')
+  assert.equal(sub.mode, 'voided')
   ok(await post(A, '/bar/pay/refund', { paymentId: payId, amount: 10000, reason: '原路退现金', requestId: rid() }), '退回100')
   ok(await post(A, '/bar/order/cancel', { id: orderId }), '全退全退钱后顺利撤台')
 })

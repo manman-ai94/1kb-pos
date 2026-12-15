@@ -164,6 +164,9 @@ public class BarAdjustService {
     private BarCouponQuery couponQuery;
     @Resource
     private cn.iocoder.yudao.module.bar.dal.mysql.BarVoidRequestMapper voidRequestMapper;
+    @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarMemberCouponService memberCouponService;
     /** 退单之前问增值模块（BarVoidCheckHook）：用到的时候才去找，启动时不接好，免得核心和模块绕成一个圈 */
     @Resource
     private ApplicationContext applicationContext;
@@ -204,6 +207,15 @@ public class BarAdjustService {
     public void giftItemByPromo(Long itemId, Long promoId, String promoName) {
         String name = cutName(promoName);
         execute(new Req(itemId, 1, PROMO_REASON + (name == null ? "" : name), BarOrderAdjustDO.TYPE_GIFT, promoId, name, null, null, false, false, false));
+    }
+
+    /** 0.9.2 #4 系统商品券核销标记：免额度转 ¥0 赠饮，退品时不回补员工赠送额度（堵死无限刷额度漏洞） */
+    private static final String COUPON_PROMO_NAME = "系统商品券";
+
+    /** 0.9.2 #4 系统商品券核销：把刚挂入的商品免员工赠额直接转为 ¥0 赠饮 */
+    public void giftItemByCoupon(Long itemId, Integer quantity, String reason) {
+        String rsn = reason == null || reason.isBlank() ? "商品券核销" : (reason.length() > 50 ? reason.substring(0, 50) : reason);
+        execute(new Req(itemId, quantity == null || quantity <= 0 ? 1 : quantity, rsn, BarOrderAdjustDO.TYPE_GIFT, null, COUPON_PROMO_NAME, null, null, false, false, false, true, null));
     }
 
     /**
@@ -627,6 +639,10 @@ public class BarAdjustService {
         }
         totalNotifier.changed(order);
         payService.afterTotalChanged(order, preview, req.allowOverpaid());
+        // 0.9.2 #4 PM 1b：若系统商品券核销的商品在桌台被全部退品，自动释放恢复该券为可用，从而解锁对应充值的撤销
+        if (!preview && isVoid && item.getQuantity() - voided <= 0) {
+            memberCouponService.releaseByVoidedItem(item.getId());
+        }
         if (!preview) {
             return new Outcome(payableBefore, 0, afterMade, List.of());
         }
@@ -820,7 +836,8 @@ public class BarAdjustService {
         TreeMap<Long, Integer> back = new TreeMap<>();
         for (GiftPart part : parts) {
             BarOrderAdjustDO gift = part.gift();
-            if (gift == null || gift.getPromoId() != null || !Objects.equals(gift.getShiftId(), held.id())) {
+            if (gift == null || gift.getPromoId() != null || COUPON_PROMO_NAME.equals(gift.getPromoName())
+                    || !Objects.equals(gift.getShiftId(), held.id())) {
                 continue;
             }
             back.merge(gift.getOperatedBy(), part.amount(), Math::addExact);

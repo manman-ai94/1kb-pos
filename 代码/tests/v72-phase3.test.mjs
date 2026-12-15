@@ -75,12 +75,11 @@ test('#4/#5 退品权限分流：无权挂审标「审」并严格拦结账，�
   assert.equal(it1Voided.voidQuantity, 1, '应已退 1 份')
   assert.equal(it1Voided.pendingVoidRequestId, null, '审字应已清除')
 
-  // 0.8.0 #5 老板/店长自己点退品也须走一遍审批流程（submit -> pending -> approve）
+  // 0.9.2 #6 有退品权限的店长直接退品生效（免挂审、不再点二次同意）
   const sub2 = ok(await post(mgr, '/bar/order/void-submit', {
     itemId: item2.id, quantity: 1, reason: '售罄换酒'
-  }), '店长提交退品审批')
-  assert.equal(sub2.mode, 'pending')
-  ok(await post(mgr, '/bar/order/void-approve', { requestId: sub2.requestId, approve: true }), '店长审核通过第二样')
+  }), '店长直接退品')
+  assert.equal(sub2.mode, 'voided')
 
   // 现在无挂审，撤台/结清恢复畅通
   ok(await post(mgr, '/bar/pay/settle', { orderId, clearTable: true }), '审批清零后结清清台')

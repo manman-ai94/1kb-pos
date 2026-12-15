@@ -80,8 +80,8 @@ test('P0-2c & P0-2d：在座已结清台平价换品保持结清态；cancelSwap
   const d2 = ok(await get(voidMgr, '/bar/order/get', { id: o2 }), '查H2')
   assert.equal(d2.status, 1, '此时为已结清留桌')
   const it88 = d2.batches[0].items[0]
-  const sub2 = ok(await post(voidMgr, '/bar/approval/swap-submit', { itemId: it88.id, newProductId: p88b, newQuantity: 1, reason: '平价换' }), '提平价换')
-  ok(await post(voidMgr, '/bar/approval/review', { requestId: sub2.requestId, approve: true }), '同意平价换')
+  const sub2 = ok(await post(voidMgr, '/bar/approval/swap-submit', { itemId: it88.id, newProductId: p88b, newQuantity: 1, reason: '平价换' }), '有权限直接平价换')
+  assert.equal(sub2.mode, 'swapped', '0.9.2 #6 有退品权限人员平价换品直接生效免审批')
   const d2After = ok(await get(voidMgr, '/bar/order/get', { id: o2 }), '平价换后查H2')
   assert.equal(d2After.status, 1, '原已结清单平价换品后必须保持 STATUS_PAID 已结清态，不丢失结清记录')
 
@@ -168,10 +168,11 @@ test('R2-P0 & R2-P1：待补差新品严禁直接退品/改赠；在座已结清
   ok(await post(voidMgr, '/bar/pay/pay', { orderId: o7, method: CASH, amount: 8800, clearTable: false, requestId: rid() }), '付清留桌H7')
   const it7 = ok(await get(voidMgr, '/bar/order/get', { id: o7 }), '查H7').batches[0].items[0]
 
-  // 在座已结清单提交高价换品挂审 -> 挂审期间禁止清台 & 禁止接新单(takeOver)
-  const sw7 = ok(await post(voidMgr, '/bar/approval/swap-submit', {
+  // 普通无退品权店员对在座已结清单提交高价换品挂审 -> 挂审期间禁止清台 & 禁止接新单(takeOver)
+  const sw7 = ok(await post(waiter, '/bar/approval/swap-submit', {
     itemId: it7.id, newProductId: p150, newQuantity: 1, reason: '换150',
-  }), 'H7提交高价换品')
+  }), 'H7无权店员提交高价换品')
+  assert.equal(sw7.mode, 'pending')
   const blkClear = await post(voidMgr, '/bar/order/clear', { orderId: o7 })
   assert.equal(blkClear.code, 1100049001, '在座已结清台挂审期间严禁清台')
   const blkPlace = await post(voidMgr, '/bar/order/place', { orderId: o7, items: [{ productId: p50, quantity: 1 }], requestId: rid() })

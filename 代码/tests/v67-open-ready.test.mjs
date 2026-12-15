@@ -170,13 +170,13 @@ test('② 酒品是否可存酒：新增不传是 false，page 和 get 都回，
 })
 
 test('② 充卡档位的短标：没有是空串（默认四档也是）；存、读对得上；超过 6 个字报"短标最多 6 个字"', async () => {
-  assert.deepEqual(await presets(), [20000, 50000, 100000, 200000].map((principal) => ({ principal, gift: 0, tag: '' })), '默认四档，短标都是空串')
+  assert.deepEqual(await presets(), [20000, 50000, 100000, 200000].map((principal) => ({ principal, gift: 0, tag: '', giftCoupons: [] })), '默认四档，短标都是空串')
   ok(await post(A, '/bar/member/presets-save', { presets: [{ principal: 100000, gift: 10000, tag: ' 最划算 ' }, { principal: 30000, gift: 0 }, { principal: 500000, gift: 80000, tag: '老板推荐款' }, { principal: 50000, gift: 2000, tag: '' }] }), '存四档')
   assert.deepEqual(await presets(), [
-    { principal: 30000, gift: 0, tag: '' },
-    { principal: 50000, gift: 2000, tag: '' },
-    { principal: 100000, gift: 10000, tag: '最划算' },
-    { principal: 500000, gift: 80000, tag: '老板推荐款' }
+    { principal: 30000, gift: 0, tag: '', giftCoupons: [] },
+    { principal: 50000, gift: 2000, tag: '', giftCoupons: [] },
+    { principal: 100000, gift: 10000, tag: '最划算', giftCoupons: [] },
+    { principal: 500000, gift: 80000, tag: '老板推荐款', giftCoupons: [] }
   ], '按本金从小到大；不传、传空的是空串；首尾空格去掉；正好 6 个字能存')
   const r = await post(A, '/bar/member/presets-save', { presets: [{ principal: 30000, gift: 0, tag: '一二三四五六七' }] })
   assert.deepEqual([r.code, r.msg], [PRESET_TAG, '短标最多 6 个字'])

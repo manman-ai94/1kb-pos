@@ -8,6 +8,7 @@ import cn.iocoder.yudao.module.bar.dal.mysql.*;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import jakarta.annotation.Resource;
 import lombok.Data;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -29,7 +30,13 @@ import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.*;
 @Service
 public class BarVoidApprovalService {
 
-    public record SubmitResult(String mode, Long requestId) {}
+    public record SubmitResult(String mode, Long requestId, Integer refundedAmount) {
+        public SubmitResult(String mode, Long requestId) {
+            this(mode, requestId, 0);
+        }
+    }
+
+    public record RefundSplit(Long paymentId, Integer amount) {}
 
     public record PendingSummary(int total, int voidCount, int swapCount, int overGiftCount) {}
 
@@ -71,6 +78,17 @@ public class BarVoidApprovalService {
     private BarTotalChangeNotifier totalNotifier;
     @Resource
     private TransactionTemplate transactionTemplate;
+    @Resource
+    private ObjectProvider<BarPayChannelHook> channelHookProvider;
+
+    private record PlannedRefund(Long paymentId, int amount, String rRid, boolean channel) {}
+    private record SubmitTxResult(SubmitResult result, List<PlannedRefund> deferredChannelRefunds,
+                                  Long orderId, boolean wasOnTablePaid, String refundReason, boolean replayed) {}
+
+    private boolean isChannelPay(Long paymentId) {
+        BarPayChannelHook hook = channelHookProvider == null ? null : channelHookProvider.getIfAvailable();
+        return hook != null && hook.viaChannel(paymentId);
+    }
 
     /** 提取一条审批单覆盖的全部商品明细 ID（含多选超额赠送 extraJson.itemIds） */
     public static Set<Long> coveredItemIds(BarVoidRequestDO r) {
@@ -93,27 +111,69 @@ public class BarVoidApprovalService {
         return out;
     }
 
-    // ==================== 1) 退品审批提交 ====================
+    // ==================== 1) 退品提交（0.9.2 #6 按权限分流：无退品权挂审；有退品权免审直退；有退款权且确认直退则原子退款） ====================
 
     public SubmitResult submit(Long itemId, Integer quantity, String reason, String part, String requestId) {
+        return submit(itemId, quantity, reason, part, requestId, false, null);
+    }
+
+    public SubmitResult submit(Long itemId, Integer quantity, String reason, String part, String requestId,
+                               Boolean autoRefund, List<RefundSplit> refundSplits) {
         String rsn = cleanReason(reason);
         String normPart = BarAdjustService.PART_GIFT.equalsIgnoreCase(part)
                 ? BarAdjustService.PART_GIFT : BarAdjustService.PART_CHARGED;
+        String normRid = requestId == null || requestId.isBlank() ? null : requestId.trim();
+        if (normRid != null && normRid.length() > 64) {
+            normRid = normRid.substring(0, 64);
+        }
+        final String finalRid = normRid;
         BarOrderItemDO item = itemId == null ? null : itemMapper.selectById(itemId);
         if (item == null) {
             throw exception(ADJUST_ITEM_NOT_EXISTS);
         }
         int left = nz(item.getQuantity()) - nz(item.getVoidQuantity());
         int qty = quantity == null || quantity <= 0 ? Math.max(1, left) : quantity;
+        BarPermService.Perms perms = permService.current();
+        boolean directVoid = perms.isOwner() || perms.isCanVoid();
+        boolean directRefund = perms.isOwner() || perms.isCanRefund();
+        boolean wantAutoRefund = Boolean.TRUE.equals(autoRefund) && directRefund;
 
-        Long reqId = transactionTemplate.execute(tx -> {
+        SubmitTxResult txRes = transactionTemplate.execute(tx -> {
             BarOrderDO order = orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
                     .eq(BarOrderDO::getId, item.getOrderId()).last("FOR UPDATE"));
             if (order == null) {
                 throw exception(ORDER_NOT_EXISTS);
             }
-            if (order.getStatus() != BarOrderDO.STATUS_OPEN) {
+            // P0-1 幂等防重：同 requestId 连点或弱网重发，原样返回上次结果，绝不二次退品或双倍退款
+            if (finalRid != null) {
+                BarVoidRequestDO prev = voidRequestMapper.selectOne(new LambdaQueryWrapperX<BarVoidRequestDO>()
+                        .eq(BarVoidRequestDO::getRequestId, finalRid));
+                if (prev != null) {
+                    if (!Objects.equals(prev.getItemId(), itemId)
+                            || BarVoidRequestDO.typeOf(prev.getReqType()) != BarVoidRequestDO.TYPE_VOID
+                            || !Objects.equals(prev.getPart(), normPart)) {
+                        throw exception(REQUEST_ID_REUSED);
+                    }
+                    int prevRef = nz(prev.getRefundedAmount());
+                    String prevMode = Integer.valueOf(BarVoidRequestDO.STATUS_PENDING).equals(prev.getStatus())
+                            ? "pending" : (prevRef > 0 ? "voided_refunded" : "voided");
+                    return new SubmitTxResult(new SubmitResult(prevMode, prev.getId(), prevRef),
+                            List.of(), order.getId(), false, null, true);
+                }
+            }
+            boolean onTablePaid = order.getStatus() == BarOrderDO.STATUS_PAID && order.getOpenKey() != null;
+            if (order.getStatus() != BarOrderDO.STATUS_OPEN && !onTablePaid) {
                 throw exception(ORDER_NOT_OPEN);
+            }
+            if (onTablePaid) {
+                if (order.getCreditAmount() != null && order.getCreditAmount() > 0) {
+                    throw exception(CREDIT_BLOCKS_REOPEN);
+                }
+                List<BarRefundDO> postRefunds = payService.getRefundList(order.getId()).stream()
+                        .filter(r -> Boolean.TRUE.equals(r.getAfterSettle())).toList();
+                if (!postRefunds.isEmpty()) {
+                    throw exception(REOPEN_HAS_REFUND);
+                }
             }
             requireNoPendingPay(order.getId());
             BarOrderItemDO fresh = itemMapper.selectById(itemId);
@@ -124,11 +184,17 @@ public class BarVoidApprovalService {
             int giftAvail = Math.min(nz(fresh.getGiftQuantity()), avail);
             int chargedAvail = Math.max(0, avail - giftAvail);
             int maxPartAvail = BarAdjustService.PART_GIFT.equals(normPart) ? giftAvail : avail;
-            int finalQty = Boolean.TRUE.equals(fresh.getPaidMark()) ? avail : qty;
+            int finalQty = Boolean.TRUE.equals(fresh.getPaidMark()) || onTablePaid ? avail : qty;
             if (avail <= 0 || finalQty <= 0 || finalQty > maxPartAvail || (BarAdjustService.PART_CHARGED.equals(normPart) && chargedAvail <= 0 && giftAvail <= 0)) {
                 throw exception(ADJUST_QUANTITY_INVALID, Math.max(0, maxPartAvail));
             }
             requireNoPendingOnItem(order.getId(), itemId);
+            Long me = SecurityFrameworkUtils.getLoginUserId();
+            LocalDateTime now = LocalDateTime.now();
+
+            // P1-3：在座已结清台需要反结账权限；仅有退品权但无退款权时自动降级为挂审（由店主/有退款权者审批）
+            boolean canExecuteDirect = directVoid && (!onTablePaid || directRefund);
+
             BarVoidRequestDO req = new BarVoidRequestDO();
             req.setOrderId(order.getId());
             req.setReqType(BarVoidRequestDO.TYPE_VOID);
@@ -136,13 +202,207 @@ public class BarVoidApprovalService {
             req.setQuantity(finalQty);
             req.setPart(normPart);
             req.setReason(rsn);
-            req.setStatus(BarVoidRequestDO.STATUS_PENDING);
-            req.setApplicantId(SecurityFrameworkUtils.getLoginUserId());
-            req.setAppliedAt(LocalDateTime.now());
+            req.setRequestId(finalRid);
+            req.setRefundedAmount(0);
+            req.setApplicantId(me);
+            req.setAppliedAt(now);
+            if (!canExecuteDirect) {
+                req.setStatus(BarVoidRequestDO.STATUS_PENDING);
+                voidRequestMapper.insert(req);
+                return new SubmitTxResult(new SubmitResult("pending", req.getId(), 0),
+                        List.of(), order.getId(), false, null, false);
+            }
+
+            // 有退品权限：免挂审直接退品并留存已通过记录
+            req.setStatus(BarVoidRequestDO.STATUS_APPROVED);
+            req.setReviewerId(me);
+            req.setReviewedAt(now);
+            req.setReviewNote(wantAutoRefund ? "有权直接退品并退款" : "有权直接退品");
             voidRequestMapper.insert(req);
-            return req.getId();
+
+            boolean itemPaidMark = Boolean.TRUE.equals(fresh.getPaidMark());
+            int chargedVoidQty = BarAdjustService.PART_GIFT.equals(normPart) ? 0 : Math.min(chargedAvail, finalQty);
+            int voidedChargedAmt = Math.multiplyExact(nz(fresh.getUnitPrice()), chargedVoidQty);
+            if (onTablePaid) {
+                orderService.reopenOrder(order.getId());
+            }
+            // P0-2：退品前先按 quote 算含折扣/抹零/低消的完整应收，作为按品单独付场景的减幅上限基准
+            int payableBefore = payService.quote(orderMapper.selectById(order.getId())).getPayable();
+            approveVoidInTx(req);
+
+            String refundReason = "退品直接退款：" + (rsn == null ? "" : rsn);
+            if (refundReason.length() > 50) {
+                refundReason = refundReason.substring(0, 50);
+            }
+            int localRefunded = 0;
+            List<PlannedRefund> deferredChannel = new ArrayList<>();
+            if (wantAutoRefund && BarOrderItemDO.kindOf(fresh.getKind()) != BarOrderItemDO.KIND_SET) {
+                String itemPayMethod = itemPaidMark
+                        ? payService.paidMethodsByItem(List.of(order.getId())).get(fresh.getId()) : null;
+                List<PlannedRefund> plans = buildDirectRefundPlansInTx(order.getId(), req.getId(), itemPayMethod,
+                        onTablePaid, itemPaidMark, voidedChargedAmt, payableBefore, refundSplits);
+                for (PlannedRefund pl : plans) {
+                    if (pl.channel()) {
+                        // P0-4：支付通道收款严禁在事务内调通道，留待事务提交后在事务外执行
+                        deferredChannel.add(pl);
+                    } else {
+                        payService.refund(pl.paymentId(), pl.amount(), refundReason, pl.rRid(), null, null);
+                        localRefunded = Math.addExact(localRefunded, pl.amount());
+                    }
+                }
+            }
+            if (localRefunded > 0) {
+                voidRequestMapper.update(null, new LambdaUpdateWrapper<BarVoidRequestDO>()
+                        .eq(BarVoidRequestDO::getId, req.getId())
+                        .set(BarVoidRequestDO::getRefundedAmount, localRefunded));
+            }
+            return new SubmitTxResult(new SubmitResult(localRefunded > 0 ? "voided_refunded" : "voided", req.getId(), localRefunded),
+                    deferredChannel, order.getId(), onTablePaid, refundReason, false);
         });
-        return new SubmitResult("pending", reqId);
+
+        if (txRes == null || txRes.replayed()) {
+            return txRes == null ? new SubmitResult("voided", null, 0) : txRes.result();
+        }
+        int totalRefunded = nz(txRes.result().refundedAmount());
+        // P0-4：事务外执行支付通道原路退款（遵循 BarPayService 先通道后本地记账原则）
+        if (!txRes.deferredChannelRefunds().isEmpty()) {
+            for (PlannedRefund cr : txRes.deferredChannelRefunds()) {
+                payService.refund(cr.paymentId(), cr.amount(), txRes.refundReason(), cr.rRid(), null, null);
+                totalRefunded = Math.addExact(totalRefunded, cr.amount());
+            }
+            final int finalRef = totalRefunded;
+            final Long reqId = txRes.result().requestId();
+            transactionTemplate.executeWithoutResult(tx -> voidRequestMapper.update(null, new LambdaUpdateWrapper<BarVoidRequestDO>()
+                    .eq(BarVoidRequestDO::getId, reqId)
+                    .set(BarVoidRequestDO::getRefundedAmount, finalRef)));
+        }
+        // P1-4 & P1-1：原在座已结清台直退后只要还差为 0（quote.payable 已包含低消差额）且仍有商品，自动恢复结清态，避免滞留反结账状态
+        if (txRes.wasOnTablePaid() && txRes.orderId() != null) {
+            final Long oid = txRes.orderId();
+            transactionTemplate.executeWithoutResult(tx -> {
+                BarOrderDO ord = orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
+                        .eq(BarOrderDO::getId, oid).last("FOR UPDATE"));
+                if (ord != null && ord.getStatus() == BarOrderDO.STATUS_OPEN && nz(ord.getTotalAmount()) > 0) {
+                    BarPayService.Quote q = payService.quote(ord);
+                    if (q.getRemaining() == 0) {
+                        payService.settle(ord.getId(), false);
+                    }
+                }
+            });
+        }
+        String finalMode = "pending".equals(txRes.result().mode())
+                ? "pending" : (totalRefunded > 0 ? "voided_refunded" : "voided");
+        return new SubmitResult(finalMode, txRes.result().requestId(), totalRefunded);
+    }
+
+    /**
+     * 0.9.2 #6 审计加固（P0-2 + P0-3 + P0-4）：
+     * 1) 严格由后端调用 payService.quote(afterOrder) 按含折扣/抹零/包厢低消差额的真实应收算封顶 maxRefund，退赠品强制为 0；
+     * 2) 自定义 splits 逐笔校验 paymentId 属于本单、非团购、未超单笔可退、合计不超 maxRefund；
+     * 3) 识别支付通道收款并标记 channel=true，确保通道退款在事务外执行。
+     */
+    private List<PlannedRefund> buildDirectRefundPlansInTx(Long orderId, Long reqId, String itemPaidMethod,
+                                                           boolean onTablePaid, boolean itemPaidMark,
+                                                           int voidedChargedAmt, int payableBefore, List<RefundSplit> splits) {
+        if (voidedChargedAmt <= 0) {
+            if (splits != null && splits.stream().anyMatch(sp -> sp != null && sp.amount() != null && sp.amount() > 0)) {
+                throw exception(REFUND_AMOUNT_INVALID, "0");
+            }
+            return List.of();
+        }
+        BarOrderDO afterOrder = orderMapper.selectById(orderId);
+        int paidNet = Math.max(0, nz(afterOrder.getPaidAmount()) - nz(afterOrder.getRefundAmount()));
+        if (paidNet <= 0) {
+            if (splits != null && splits.stream().anyMatch(sp -> sp != null && sp.amount() != null && sp.amount() > 0)) {
+                throw exception(REFUND_AMOUNT_INVALID, "0");
+            }
+            return List.of();
+        }
+        // P0-2：统一使用 payService.quote(afterOrder).getPayable()（已含折扣/减免/抹零/包厢低消差额），严禁把低消底线钱退漏给通道
+        int afterPayable = payService.quote(afterOrder).getPayable();
+        int maxRefund = (onTablePaid || !itemPaidMark)
+                ? Math.max(0, paidNet - afterPayable)
+                : Math.min(paidNet, Math.max(0, payableBefore - afterPayable));
+        if (maxRefund <= 0) {
+            if (splits != null && splits.stream().anyMatch(sp -> sp != null && sp.amount() != null && sp.amount() > 0)) {
+                throw exception(REFUND_AMOUNT_INVALID, "0");
+            }
+            return List.of();
+        }
+        List<BarPaymentDO> pays = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                .eq(BarPaymentDO::getOrderId, orderId)
+                .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
+                .ne(BarPaymentDO::getMethod, BarPaymentDO.METHOD_GROUPON)
+                .orderByDesc(BarPaymentDO::getId));
+        Map<Long, BarPaymentDO> payById = new HashMap<>();
+        for (BarPaymentDO p : pays) {
+            payById.put(p.getId(), p);
+        }
+        List<PlannedRefund> out = new ArrayList<>();
+        if (splits != null && !splits.isEmpty()) {
+            // P0-3：逐笔严检属于本单、非团购、不超单笔余额、总和不超 maxRefund
+            Map<Long, Integer> usedByPay = new HashMap<>();
+            int sum = 0;
+            int idx = 0;
+            for (RefundSplit sp : splits) {
+                if (sp == null || sp.amount() == null || sp.amount() <= 0) {
+                    continue;
+                }
+                if (sp.paymentId() == null) {
+                    throw exception(REFUND_ORDER_INVALID);
+                }
+                BarPaymentDO p = payById.get(sp.paymentId());
+                if (p == null) {
+                    throw exception(REFUND_ORDER_INVALID);
+                }
+                int can = Math.max(0, nz(p.getAmount()) - nz(p.getRefundedAmount()));
+                int used = usedByPay.getOrDefault(p.getId(), 0);
+                if (Math.addExact(used, sp.amount()) > can) {
+                    throw exception(REFUND_AMOUNT_INVALID, BarDiscountLogService.yuan(can));
+                }
+                usedByPay.put(p.getId(), Math.addExact(used, sp.amount()));
+                sum = Math.addExact(sum, sp.amount());
+                String rRid = "vref-" + reqId + "-" + (++idx);
+                if (rRid.length() > 36) rRid = rRid.substring(0, 36);
+                out.add(new PlannedRefund(p.getId(), sp.amount(), rRid, isChannelPay(p.getId())));
+            }
+            if (sum > maxRefund) {
+                throw exception(REFUND_AMOUNT_INVALID, BarDiscountLogService.yuan(maxRefund));
+            }
+            return out;
+        }
+        Integer preferMethod = methodCodeOf(itemPaidMethod);
+        List<BarPaymentDO> ordered = new ArrayList<>(pays);
+        ordered.sort((a, b) -> {
+            boolean ma = preferMethod != null && preferMethod.equals(a.getMethod());
+            boolean mb = preferMethod != null && preferMethod.equals(b.getMethod());
+            if (ma != mb) return ma ? -1 : 1;
+            return Long.compare(b.getId(), a.getId());
+        });
+        int remain = maxRefund;
+        int seq = 0;
+        for (BarPaymentDO p : ordered) {
+            if (remain <= 0) break;
+            int can = Math.max(0, nz(p.getAmount()) - nz(p.getRefundedAmount()));
+            if (can <= 0) continue;
+            int take = Math.min(remain, can);
+            String rRid = "vref-" + reqId + "-" + (++seq);
+            if (rRid.length() > 36) rRid = rRid.substring(0, 36);
+            out.add(new PlannedRefund(p.getId(), take, rRid, isChannelPay(p.getId())));
+            remain -= take;
+        }
+        return out;
+    }
+
+    private static Integer methodCodeOf(String m) {
+        if (m == null) return null;
+        return switch (m.trim().toLowerCase()) {
+            case "wx", "wechat", "微信" -> BarPaymentDO.METHOD_WECHAT;
+            case "ali", "alipay", "支付宝" -> BarPaymentDO.METHOD_ALIPAY;
+            case "cash", "现金" -> BarPaymentDO.METHOD_CASH;
+            case "card", "member", "会员卡" -> BarPaymentDO.METHOD_MEMBER;
+            default -> null;
+        };
     }
 
     // ==================== 2) 已付款商品换品审批提交（#9） ====================
@@ -157,7 +417,7 @@ public class BarVoidApprovalService {
         if (peekItem == null) {
             throw exception(ADJUST_ITEM_NOT_EXISTS);
         }
-        Long reqId = transactionTemplate.execute(tx -> {
+        return transactionTemplate.execute(tx -> {
             BarOrderDO order = orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
                     .eq(BarOrderDO::getId, peekItem.getOrderId()).last("FOR UPDATE"));
             if (order == null) {
@@ -214,6 +474,11 @@ public class BarVoidApprovalService {
             }
             int diff = newAmt - oldAmt;
 
+            BarPermService.Perms perms = permService.current();
+            boolean directSwap = perms.isOwner() || perms.isCanVoid();
+            Long me = SecurityFrameworkUtils.getLoginUserId();
+            LocalDateTime now = LocalDateTime.now();
+
             BarVoidRequestDO req = new BarVoidRequestDO();
             req.setOrderId(order.getId());
             req.setReqType(BarVoidRequestDO.TYPE_SWAP);
@@ -221,18 +486,27 @@ public class BarVoidApprovalService {
             req.setQuantity(avail);
             req.setPart(BarAdjustService.PART_CHARGED);
             req.setReason(rsn);
-            req.setStatus(BarVoidRequestDO.STATUS_PENDING);
-            req.setApplicantId(SecurityFrameworkUtils.getLoginUserId());
-            req.setAppliedAt(LocalDateTime.now());
+            req.setApplicantId(me);
+            req.setAppliedAt(now);
             req.setSwapProductId(prod.getId());
             req.setSwapProductName(prod.getName());
             req.setSwapUnitPrice(newUnit);
             req.setSwapQuantity(nQty);
             req.setSwapDiffAmount(diff);
+            if (!directSwap) {
+                req.setStatus(BarVoidRequestDO.STATUS_PENDING);
+                voidRequestMapper.insert(req);
+                return new SubmitResult("pending", req.getId(), 0);
+            }
+            // 0.9.2 #6 有权限免审直接换品：平价直接出票、高价直接进待补差
+            req.setStatus(BarVoidRequestDO.STATUS_APPROVED);
+            req.setReviewerId(me);
+            req.setReviewedAt(now);
+            req.setReviewNote("有权直接换品");
             voidRequestMapper.insert(req);
-            return req.getId();
+            approveSwapInTx(order, req, me);
+            return new SubmitResult(diff > 0 ? "swapped_diff" : "swapped", req.getId(), 0);
         });
-        return new SubmitResult("pending", reqId);
     }
 
     // ==================== 3) 超额赠送审批提交（#4） ====================
@@ -411,6 +685,14 @@ public class BarVoidApprovalService {
     }
 
     private void approveVoidInTx(BarVoidRequestDO peek) {
+        // P1-2：若审批通过时该单为在座已结清态，先自动反结账再退品，避免挂审后永远批不下来
+        BarOrderDO curOrd = orderMapper.selectById(peek.getOrderId());
+        if (curOrd != null && curOrd.getStatus() == BarOrderDO.STATUS_PAID) {
+            if (curOrd.getOpenKey() == null) {
+                throw exception(ORDER_NOT_OPEN);
+            }
+            orderService.reopenOrder(curOrd.getId());
+        }
         BarOrderItemDO item = itemMapper.selectById(peek.getItemId());
         if (item == null) {
             throw exception(ADJUST_ITEM_NOT_EXISTS);

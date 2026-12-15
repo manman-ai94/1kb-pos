@@ -189,9 +189,9 @@ test('P0-4 低消桌已付全退品：审核通过不自动关单 → 免低消�
   // 按单现金付清 200 元（保留 STATUS_OPEN）
   const payId = ok(await post(A, '/bar/pay/pay-items', { orderId, method: 3, itemIds: [item.id], requestId: rid() }), '付清200')
 
-  // 退品提审 + 审核通过 -> 虽有低消 200 补齐 remaining=0，但因 allowOverpaid=true 绝不可自动关成 STATUS_PAID
-  const sub = ok(await post(A, '/bar/order/void-submit', { itemId: item.id, quantity: 1, reason: '客人临时离开', requestId: rid() }), '提审全退')
-  ok(await post(A, '/bar/order/void-approve', { requestId: sub.requestId, approve: true }), '审核同意')
+  // 0.9.2 #6 老板直接退品免审批 -> 虽有低消 200 补齐 remaining=0，但因 allowOverpaid=true 绝不可自动关成 STATUS_PAID
+  const sub = ok(await post(A, '/bar/order/void-submit', { itemId: item.id, quantity: 1, reason: '客人临时离开', requestId: rid() }), '直接全退')
+  assert.equal(sub.mode, 'voided')
 
   const d2 = ok(await get(A, '/bar/order/get', { id: orderId }), '查单2')
   assert.equal(d2.status, 0, '低消桌全退后必须保持 STATUS_OPEN，严禁自动关单锁死')

@@ -173,12 +173,16 @@ test('0.9.1 #25 单笔转单：支持转入在座桌台与空台，拦截已付�
   assert.equal(srcD2.amount, 0, '原单全部批次转走后金额归零')
   assert.equal(freeD.amount, 13600, '空台新单承接 2 杯 = 13600 分')
   assert.equal(freeD.tableId, free.id)
-  // 3) 拦截已收部分款且会导致原单多收的情况
+  // 3) 0.9.2 #5：已收部分款/全款的批次转单时，同步迁移对应收款流水，不产生原单超收
   const src2 = await seat()
   const b3 = await place(src2.id, 2)
   ok(await post(jie, '/bar/pay/pay', { orderId: src2.id, method: CASH, amount: 10000, requestId: rid() }), '先收 10000 分')
-  const overRes = await post(jie, '/bar/order/transfer-batch', { batchId: b3, targetOrderId: dst.id })
-  assert.equal(overRes.code, 1100004045, '转走后原单已收大于应付，拦截')
+  ok(await post(jie, '/bar/order/transfer-batch', { batchId: b3, targetOrderId: dst.id }), '部分已付批次同步带钱转单')
+  const src2After = ok(await get(jie, '/bar/pay/info', { orderId: src2.id }), '查原单应付')
+  const dstAfter = ok(await get(jie, '/bar/pay/info', { orderId: dst.id }), '查目标单应付')
+  assert.equal(src2After.payable, 0)
+  assert.equal(src2After.paid, 0, '原单已收款同步转走，无残留超收')
+  assert.equal(dstAfter.paid, 10000, '目标单承接 10000 分已收款')
 })
 
 test('Opus 5.5 P0-1 & P1-2：包厢撤主单后低消继承给拼台子单不丢；开台例送轮次禁止单笔转单', async () => {

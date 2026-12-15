@@ -82,6 +82,15 @@ export async function memberSendSms(phone: string, scene = 'member_pay') {
   }
 }
 
+export async function memberCouponsByPhone(phone: string) {
+  try {
+    return (await Api.getMemberCoupons(phone)) || []
+  } catch (e) {
+    fail(e)
+    return []
+  }
+}
+
 /** 0.8.0 #14 判断是否按“不默认清台留桌（按品标已付，变消费红卡可续单）”路径付款 */
 function unpaidNormalItemIds(tid: string, splitOnly: boolean): number[] {
   const t: any = state.tables.find((x: any) => x.id === tid)

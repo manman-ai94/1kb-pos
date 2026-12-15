@@ -7,7 +7,7 @@ defineOptions({ options: { virtualHost: true } })
 // - #15 充值成功后即时同步当台充值订单并显示在桌台「充值」里
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { state as coreState, tmp, fmt, showToast, closeOverlay } from '../core'
-import { live, memberSearch, memberTopupNow, memberSendSms, memberPayNow, memberTxns, memberCanUndo, memberUndoNow, seatedTableNos, memberPresets, refreshTables } from '../live'
+import { live, memberSearch, memberTopupNow, memberSendSms, memberPayNow, memberTxns, memberCanUndo, memberUndoNow, memberPresets, refreshTables } from '../live'
 import { payNormal, recordPartialTender } from '../logic/checkout'
 import { buildStaffChoices, filterStaffChoices, type StaffChoice } from '../logic/staffSearch'
 
@@ -33,12 +33,8 @@ const staffDisplayText = computed(() => {
 })
 
 const tableSel = ref<string>(initTable)
-const tableOpts = computed<string[]>(() => {
-  const l = live.on
-    ? seatedTableNos()
-    : (state.tables || []).filter((x: any) => x.status === 'occupied' || x.status === 'precheck').map((x: any) => x.id)
-  return initTable && !l.includes(initTable) ? [initTable, ...l] : l
-})
+const showCustomAmt = ref<boolean>(false)
+const pickedPresetIdx = ref<number>(-1)
 
 // 演示模式内置会员卡（便于评审台直接体验 #7 / #14 / #15 全流程）
 function ensureDemoCards(): any[] {
@@ -110,7 +106,17 @@ async function requestSmsCode() {
   showToast(`验证码已发送（体验测试码 ${code}）`)
 }
 
-const presets = ref<any[]>([{ principal: 200, gift: 0 }, { principal: 500, gift: 50 }, { principal: 1000, gift: 150 }, { principal: 2000, gift: 400 }])
+const presets = ref<any[]>([
+  { principal: 200, gift: 0, giftCoupons: [] },
+  { principal: 500, gift: 50, giftCoupons: [] },
+  { principal: 1000, gift: 150, giftCoupons: [{ productId: 1, productName: '招牌精酿', quantity: 2, validDays: 30 }] },
+  { principal: 2000, gift: 400, giftCoupons: [{ productId: 2, productName: '威士忌单杯', quantity: 3, validDays: 90 }] },
+])
+const selectedPresetCoupons = computed<any[]>(() => {
+  if (showCustomAmt.value || pickedPresetIdx.value < 0) return []
+  const p = presets.value[pickedPresetIdx.value]
+  return p && Array.isArray(p.giftCoupons) ? p.giftCoupons : []
+})
 onMounted(async () => {
   if (live.on) {
     try { const p: any = refreshTables(); if (p && p.catch) p.catch(() => {}) } catch (e) {}
@@ -119,7 +125,18 @@ onMounted(async () => {
 })
 
 const anyTag = computed(() => presets.value.some((x: any) => !!x.tag))
-function pickPreset(p: any) { amount.value = String(p.principal); gift.value = p.gift > 0 ? String(p.gift) : '' }
+function pickPreset(p: any, idx: number) {
+  pickedPresetIdx.value = idx
+  showCustomAmt.value = false
+  amount.value = String(p.principal)
+  gift.value = p.gift > 0 ? String(p.gift) : ''
+}
+function toggleCustomAmt() {
+  showCustomAmt.value = !showCustomAmt.value
+  if (showCustomAmt.value) {
+    pickedPresetIdx.value = -1
+  }
+}
 const METHODS = [{ id: 'wx', label: '微信' }, { id: 'ali', label: '支付宝' }, { id: 'cash', label: '现金' }]
 const val = (e: any) => String((e && e.detail && e.detail.value) || '')
 const fullPhone = computed(() => /^1\d{10}$/.test(q.value.trim()))
@@ -184,9 +201,11 @@ async function topup() {
   if (!(pri.value >= 1)) return showToast('请填写充值金额（至少 1 元）', true)
   const useStaff = staff.value === '自来客' ? '' : staff.value
   if (live.on) {
+    const expectedCoupons = (selectedPresetCoupons.value || []).reduce((s: number, gc: any) => s + Math.max(1, Number(gc.quantity) || 1), 0)
     const c = await memberTopupNow({ phone, name: name.value.trim(), principal: pri.value, gift: gif.value, method: method.value, staff: useStaff, table: tableSel.value })
     if (c) {
-      picked.value = c; cards.value = [c]; amount.value = ''; gift.value = ''
+      picked.value = c; cards.value = [c]; amount.value = ''; gift.value = ''; pickedPresetIdx.value = -1
+      if (expectedCoupons > 0) showToast(`充值成功 · 已自动发放 ${expectedCoupons} 张系统商品券`)
       if (showTx.value) await loadTx()
       if (props.mode === 'pay') { mode.value = 'pay'; syncPayAmtDefault() }
     }
@@ -233,8 +252,29 @@ async function topup() {
   cards.value = [picked.value]
   const donePri = pri.value
   const doneGif = gif.value
-  amount.value = ''; gift.value = ''
-  showToast(`充值成功 ${fmt(donePri)}${doneGif > 0 ? ' · 送 ' + fmt(doneGif) : ''}${tableSel.value ? ' · 已关联 ' + tableSel.value : ''}`)
+  const giftCs = selectedPresetCoupons.value || []
+  let issuedCnt = 0
+  if (giftCs.length) {
+    if (!Array.isArray(state._demoCoupons)) state._demoCoupons = []
+    giftCs.forEach((gc: any) => {
+      const cnt = Math.max(1, Number(gc.quantity) || 1)
+      for (let i = 0; i < cnt; i++) {
+        issuedCnt++
+        const suffix = String(Date.now() + issuedCnt).slice(-6) + String(Math.floor(10 + Math.random() * 89))
+        state._demoCoupons.unshift({
+          id: Date.now() + issuedCnt,
+          phone,
+          code: '1K' + suffix,
+          productId: gc.productId,
+          productName: gc.productName,
+          status: 0,
+          expireAt: gc.validDays ? Date.now() + Number(gc.validDays) * 86400000 : null,
+        })
+      }
+    })
+  }
+  amount.value = ''; gift.value = ''; pickedPresetIdx.value = -1
+  showToast(`充值成功 ${fmt(donePri)}${doneGif > 0 ? ' · 送 ' + fmt(doneGif) : ''}${issuedCnt > 0 ? ' · 已发 ' + issuedCnt + ' 张商品券' : ''}${tableSel.value ? ' · 已关联 ' + tableSel.value : ''}`)
   if (props.mode === 'pay') { mode.value = 'pay'; syncPayAmtDefault() }
 }
 
@@ -284,8 +324,11 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
           <view class="k63-op-head-l">
             <view class="k63-op-back" data-qa="member-close" @click="closeOverlay()">‹</view>
             <view class="min-w-0">
-              <view class="text-sm font-semibold text-[#F4F6FA]">{{ paying ? '会员卡扣款 · ' + fmt(due) : '会员储值充值' }}</view>
-              <view class="text-[10px] text-[#8E93A4] mt-0.5 truncate">{{ paying ? '输入手机号查余额 · 短信验证码核验扣款' : '充值直接关联桌台与营销业绩 · 无卡自动建卡' }}</view>
+              <view class="flex items-center gap-1.5">
+                <text v-if="!paying" class="px-2 py-0.5 rounded-full text-[10px] font-mono-num bg-white/[0.08] text-[#CFD6E6] border border-white/[0.12] shrink-0" data-qa="member-table-badge">{{ tableSel ? tableSel + ' 桌' : '吧台' }}</text>
+                <text class="text-sm font-semibold text-[#F4F6FA] truncate">{{ paying ? '会员卡扣款 · ' + fmt(due) : '会员储值充值' }}</text>
+              </view>
+              <view class="text-[10px] text-[#8E93A4] mt-0.5 truncate">{{ paying ? '输入手机号查余额 · 短信验证码核验扣款' : '直接关联本桌与营销业绩 · 无卡自动建卡' }}</view>
             </view>
           </view>
         </view>
@@ -385,21 +428,29 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
       <template v-else>
         <input v-if="!picked" :value="name" :maxlength="16" placeholder="会员姓名（选填）" placeholder-style="color:#6A6E80" class="w-full px-3.5 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8]" data-qa="member-name" @input="name = val($event)" />
 
-        <view class="grid gap-2" :class="anyTag ? 'grid-cols-2' : presets.length > 4 || presets.some((x) => x.gift > 0) ? 'grid-cols-2' : 'grid-cols-4'">
-          <view v-for="p in presets" :key="p.principal" class="as-btn py-2 px-2 rounded-full font-mono-num text-[11px] text-center truncate" :class="pri === p.principal ? 'btn-silver' : 'btn-dark'" :data-qa="'member-amt-' + p.principal" @click="pickPreset(p)">{{ (p.tag ? p.tag + ' · ' : '') + (p.gift > 0 ? '¥' + p.principal + ' 送 ' + p.gift : '¥' + p.principal) }}</view>
-        </view>
-
-        <view class="grid grid-cols-2 gap-2">
-          <input type="digit" :value="amount" placeholder="充值本金（元）" placeholder-style="color:#6A6E80" class="px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-sm text-[#F3F4F8]" data-qa="member-amount" @input="amount = val($event)" />
-          <input type="digit" :value="gift" placeholder="赠送金额（选填）" placeholder-style="color:#6A6E80" class="px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-sm text-[#F3F4F8]" data-qa="member-gift" @input="gift = val($event)" />
-        </view>
-
-        <!-- 关联桌号：默认本桌，可自由切换桌台 -->
-        <view class="flex items-center gap-2" data-qa="member-table-row">
-          <text class="text-[11px] text-[#8E93A4] shrink-0">关联桌号</text>
-          <view class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-            <view class="as-btn px-2.5 py-1 rounded-full text-[10.5px] text-center shrink-0" :class="tableSel === '' ? 'btn-silver' : 'btn-dark'" data-qa="member-table-none" @click="tableSel = ''">吧台（无桌）</view>
-            <view v-for="n in tableOpts" :key="n" class="as-btn px-2.5 py-1 rounded-full font-mono-num text-[10.5px] text-center shrink-0" :class="tableSel === n ? 'btn-silver' : 'btn-dark'" :data-qa="'member-table-' + n" @click="tableSel = n">{{ n }}</view>
+        <!-- 0.9.2 #2 充值方案模块：默认隐藏金额手填，方案区右下角提供「自定义充值」点击展开 -->
+        <view class="space-y-2">
+          <view class="flex items-center justify-between px-1">
+            <text class="text-[11px] text-[#8E93A4]">充值方案</text>
+            <text v-if="!showCustomAmt && pri > 0" class="text-[11px] font-mono-num text-[#CFD6E6]">已选 {{ fmt(pri) }}{{ gif > 0 ? ' · 送 ' + fmt(gif) : '' }}</text>
+          </view>
+          <view class="grid gap-2" :class="anyTag ? 'grid-cols-2' : presets.length > 4 || presets.some((x) => x.gift > 0 || (x.giftCoupons && x.giftCoupons.length)) ? 'grid-cols-2' : 'grid-cols-4'">
+            <view v-for="(p, idx) in presets" :key="p.principal + '_' + idx" class="as-btn py-2 px-2 rounded-full font-mono-num text-[11px] text-center truncate" :class="!showCustomAmt && pickedPresetIdx === idx ? 'btn-silver' : 'btn-dark'" :data-qa="'member-amt-' + p.principal" @click="pickPreset(p, idx)">{{ (p.tag ? p.tag + ' · ' : '') + (p.gift > 0 ? '¥' + p.principal + ' 送 ' + p.gift : '¥' + p.principal) + (p.giftCoupons && p.giftCoupons.length ? ' +券' : '') }}</view>
+          </view>
+          <!-- 0.9.2 #3 选择送券的充值方案后，附赠商品券立即展示在方案下方 -->
+          <view v-if="selectedPresetCoupons.length" class="p-3 rounded-2xl bg-white/[0.04] border border-white/[0.09] space-y-1.5" data-qa="member-preset-coupons">
+            <view class="text-[10.5px] text-[#CFD6E6] font-medium">本方案附赠系统商品券（充值后自动绑定会员手机号）</view>
+            <view v-for="(cp, ci) in selectedPresetCoupons" :key="cp.productId + '_' + ci" class="flex items-center justify-between text-[11px]">
+              <text class="text-[#F3F4F8] truncate">{{ cp.productName }}</text>
+              <text class="font-mono-num text-[#E06478] shrink-0">×{{ cp.quantity }} 张 · {{ cp.validDays > 0 ? cp.validDays + '天有效' : '长期有效' }}</text>
+            </view>
+          </view>
+          <view class="flex items-center justify-end">
+            <view class="as-btn px-3 py-1 rounded-full text-[10.5px] border" :class="showCustomAmt ? 'btn-silver border-white/40' : 'btn-dark border-white/[0.1] text-[#CFD6E6]'" data-qa="member-custom-toggle" @click="toggleCustomAmt()">{{ showCustomAmt ? '收起自定义' : '自定义充值' }}</view>
+          </view>
+          <view v-if="showCustomAmt" class="grid grid-cols-2 gap-2 pt-1">
+            <input type="digit" :value="amount" placeholder="充值本金（元）" placeholder-style="color:#6A6E80" class="px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-sm text-[#F3F4F8]" data-qa="member-amount" @input="amount = val($event)" />
+            <input type="digit" :value="gift" placeholder="赠送金额（选填）" placeholder-style="color:#6A6E80" class="px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-sm text-[#F3F4F8]" data-qa="member-gift" @input="gift = val($event)" />
           </view>
         </view>
 

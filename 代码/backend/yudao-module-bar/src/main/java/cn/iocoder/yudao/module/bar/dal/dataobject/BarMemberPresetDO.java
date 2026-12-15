@@ -20,4 +20,6 @@ public class BarMemberPresetDO extends BaseDO {
     private Integer gift;
     /** 0.6.7 短标（"最划算"这种），最多 6 个字；没有是空 */
     private String tag;
+    /** 0.9.2 #3 充值方案附赠商品券 JSON: [{productId,productName,quantity,validDays}] */
+    private String giftCoupons;
 }

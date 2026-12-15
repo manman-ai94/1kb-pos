@@ -1,8 +1,11 @@
 package cn.iocoder.yudao.module.bar.service;
 
+import cn.hutool.json.JSONUtil;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberPresetDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarProductDO;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarMemberPresetMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarProductMapper;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,26 +20,15 @@ import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionU
 import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.*;
 
 /**
- * 会员充卡的快捷档位（0.6.6，"更多 → 门店管理 → 提成与充卡档"）。
- *
- * 只是充值面板上的快捷按钮：点一下把本金、赠送填好。不碰充值本身怎么算钱：
- * 充值接口（/bar/member/topup）照旧收界面传来的本金和赠送，不来这里核对"是不是某一档"（手填别的数照样能充）。
- *
- * - 一家店 1 到 6 档；每档本金 1 元到 10 万元、赠送 0 到 10 万元（跟充值接口收的范围一样，免得存下一档点了却充不进去）；
- *   同一家店本金不重复。单位都是分。
- * - 从没存过的店：回默认四档（200、500、1000、2000 元，都不送），不往库里插行。
- * - 保存是整表替换，只有店主能存（接口上拦）：先锁住这家店现有的几行，标成删除，再插新的。
- *   两个人同时存：有老行的，后来的等前一个做完再替换；一行都没有的（第一次存）会互相卡住，
- *   数据库挑一个回滚，接口上的死锁重做（BarRetryOnDeadlock）再来一遍。所以一家店不会多出档位来。
- * - 读：能经手现金的人（跟看会员卡同一个口径，接口上拦），按本金从小到大。
- * - 只看本店：底座自动加店铺编号，别家店读不到、改不到。
- * - 0.6.7 每档多一个短标（tag，"最划算"这种）：最多 6 个字，可以没有（读出来是空串）；默认四档都没有。
+ * 会员充卡的快捷档位（0.6.6，"更多 → 门店管理 → 提成与充卡档"；0.9.2 #3 支持每档附赠系统商品券）。
  */
 @Service
 public class BarMemberPresetService {
 
     /** 一家店最多几档 */
     public static final int MAX_COUNT = 6;
+    /** 每档最多附赠几种商品券 */
+    public static final int MAX_COUPON_KINDS = 6;
     /** 本金最少 1 元、本金和赠送最多 10 万元，单位：分（跟 BarMemberService 充值收的范围一样） */
     private static final int MIN_PRINCIPAL = 100;
     private static final int MAX_AMOUNT = 10_000_000;
@@ -45,14 +37,22 @@ public class BarMemberPresetService {
 
     @Resource
     private BarMemberPresetMapper presetMapper;
+    @Resource
+    private BarProductMapper productMapper;
 
     /** 短标最多几个字 */
     public static final int TAG_MAX = 6;
 
-    /** 一档：本金、赠送，单位：分；短标没有是空串 */
-    public record Preset(int principal, int gift, String tag) {
+    /** 0.9.2 #3 充值方案附赠商品券定义：酒水商品 + 张数 + 有效天数（0=长期有效） */
+    public record CouponDef(Long productId, String productName, int quantity, int validDays) {}
+
+    /** 一档：本金、赠送，单位：分；短标没有是空串；附赠商品券列表 */
+    public record Preset(int principal, int gift, String tag, List<CouponDef> giftCoupons) {
         public Preset(int principal, int gift) {
-            this(principal, gift, "");
+            this(principal, gift, "", List.of());
+        }
+        public Preset(int principal, int gift, String tag) {
+            this(principal, gift, tag, List.of());
         }
     }
 
@@ -68,7 +68,7 @@ public class BarMemberPresetService {
             return list;
         }
         for (BarMemberPresetDO row : rows) {
-            list.add(new Preset(row.getPrincipal(), row.getGift(), row.getTag() == null ? "" : row.getTag()));
+            list.add(new Preset(row.getPrincipal(), row.getGift(), row.getTag() == null ? "" : row.getTag(), parseCoupons(row.getGiftCoupons())));
         }
         return list;
     }
@@ -80,6 +80,7 @@ public class BarMemberPresetService {
             throw exception(MEMBER_PRESET_COUNT_INVALID);
         }
         Set<Integer> seen = new HashSet<>();
+        List<Preset> normalized = new ArrayList<>();
         for (Preset p : presets) {
             if (p.principal() < MIN_PRINCIPAL || p.principal() > MAX_AMOUNT || p.gift() < 0 || p.gift() > MAX_AMOUNT) {
                 throw exception(MEMBER_PRESET_AMOUNT_INVALID);
@@ -87,26 +88,49 @@ public class BarMemberPresetService {
             if (!seen.add(p.principal())) {
                 throw exception(MEMBER_PRESET_DUPLICATE);
             }
-            // 短标按"字"数（一个表情也算一个字），去掉首尾空格以后最多 6 个
             String tag = p.tag() == null ? "" : p.tag().trim();
             if (tag.codePointCount(0, tag.length()) > TAG_MAX) {
                 throw exception(MEMBER_PRESET_TAG_TOO_LONG);
             }
+            List<CouponDef> cleanCoupons = new ArrayList<>();
+            if (p.giftCoupons() != null) {
+                for (CouponDef cd : p.giftCoupons()) {
+                    if (cd == null || cd.productId() == null || cd.quantity() <= 0) continue;
+                    if (cleanCoupons.size() >= MAX_COUPON_KINDS) break;
+                    BarProductDO prod = productMapper.selectById(cd.productId());
+                    if (prod == null) {
+                        throw exception(PRODUCT_NOT_EXISTS);
+                    }
+                    int qty = Math.min(20, Math.max(1, cd.quantity()));
+                    int days = Math.min(3650, Math.max(0, cd.validDays()));
+                    cleanCoupons.add(new CouponDef(prod.getId(), prod.getName(), qty, days));
+                }
+            }
+            normalized.add(new Preset(p.principal(), p.gift(), tag, cleanCoupons));
         }
-        // 先锁住这家店现有的几行（这次操作在数据库里做的第一件事），再整表替换
         List<BarMemberPresetDO> old = presetMapper.selectList(new LambdaQueryWrapperX<BarMemberPresetDO>().last("FOR UPDATE"));
         if (!old.isEmpty()) {
             presetMapper.deleteByIds(old.stream().map(BarMemberPresetDO::getId).toList());
         }
-        List<Preset> sorted = new ArrayList<>(presets);
-        sorted.sort(Comparator.comparingInt(Preset::principal));
-        for (Preset p : sorted) {
+        normalized.sort(Comparator.comparingInt(Preset::principal));
+        for (Preset p : normalized) {
             BarMemberPresetDO row = new BarMemberPresetDO();
             row.setPrincipal(p.principal());
             row.setGift(p.gift());
-            String tag = p.tag() == null ? "" : p.tag().trim();
-            row.setTag(tag.isEmpty() ? null : tag);
+            row.setTag(p.tag().isEmpty() ? null : p.tag());
+            row.setGiftCoupons(p.giftCoupons().isEmpty() ? null : JSONUtil.toJsonStr(p.giftCoupons()));
             presetMapper.insert(row);
+        }
+    }
+
+    private static List<CouponDef> parseCoupons(String json) {
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        try {
+            return JSONUtil.toList(json, CouponDef.class);
+        } catch (Exception e) {
+            return List.of();
         }
     }
 

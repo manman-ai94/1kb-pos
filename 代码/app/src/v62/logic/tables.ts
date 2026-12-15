@@ -502,9 +502,14 @@ export function giftItems(itemUids) {
   renderTableDetailSheet();
 }
 
-// 0.7.2 #4/#5 当前账号是否具备直接退品与审批权限（真数据看 state.canVoid，演示版老板视角有权限、店员视角走提审挂「审」）
+// 0.7.2 #4/#5 & 0.9.2 #6 权限分离：canVoidDirect 免审直接退品/换品；canRefundDirect 退品确认后直接一步退款
 export function canVoidDirect() {
   if (live.on) return !!state.canVoid;
+  return state.role === 'boss';
+}
+
+export function canRefundDirect() {
+  if (live.on) return !!state.canRefund;
   return state.role === 'boss';
 }
 
@@ -512,40 +517,69 @@ export function promptVoidOrRefund(itemUid, isRefund, itemUids?) {
   openOverlay('VoidRefundPrompt', { itemUid: itemUid || '', isRefund: !!isRefund, itemUids: Array.isArray(itemUids) ? itemUids : [] });
 }
 
-// 0.8.0 #5 统一退品审批流（含老板也须走一遍：退品 → 标「审」 → 审核同意 → 若已付则手动原路退款）
-export function confirmBatchVoidOrRefund(itemUids, reason) {
+// 0.9.2 #6 退品按权限分流：无退品权挂「审」；有退品权直接退标「退」；有退款权确认后直接退品并原路退款
+export function confirmBatchVoidOrRefund(itemUids, reason, opts?: any) {
   if (!Array.isArray(itemUids) || !itemUids.length) return;
-  if (live.on) return L.confirmBatchVoidOrRefund(itemUids, reason);
+  if (live.on) return L.confirmBatchVoidOrRefund(itemUids, reason, opts);
   const t = state.tables.find(x => x.id === state.activeTableId);
   const sb = t && t.subBills[state.activeSubBillIdx];
   if (!sb) return;
   const set = new Set(itemUids);
+  const direct = canVoidDirect();
+  const autoRef = direct && canRefundDirect() && !!(opts && opts.autoRefund);
   let cnt = 0;
+  let paidSum = 0;
   sb.items.forEach(it => {
     if (!set.has(it.uid) || it._wine || it.voided) return;
-    it.pendingVoid = true;
-    it.pendingVoidRequestId = Date.now() + cnt;
-    it.pendingVoidReason = reason;
-    it.pendingVoidByName = state.currentStaff || '店员';
+    if (direct) {
+      it.voided = true;
+      it.pendingVoid = false;
+      if (it.paidOnline && !it.gifted) paidSum += (Number(it.price) || 0) * (Number(it.qty) || 1);
+    } else {
+      it.pendingVoid = true;
+      it.pendingVoidRequestId = Date.now() + cnt;
+      it.pendingVoidReason = reason;
+      it.pendingVoidByName = state.currentStaff || '店员';
+    }
     cnt++;
   });
+  if (direct && paidSum > 0 && !autoRef) {
+    sb._overpaid = Math.round(((Number(sb._overpaid) || 0) + paidSum) * 100) / 100;
+  }
   state.selectedItemUid = null;
-  showToast(`已提交 ${cnt} 项退品审批（标「审」，请点「审」审核同意）`, true);
+  if (!direct) showToast(`已提交 ${cnt} 项退品审批（标「审」，待审核同意）`, true);
+  else if (autoRef && paidSum > 0) showToast(`已直接退品 ${cnt} 项并原路退款 ${fmt(paidSum)}`);
+  else showToast(`已直接退品 ${cnt} 项（已标「退」）`);
   renderTableDetailSheet();
 }
 
-export function confirmVoidOrRefund(itemUid, reason, isRefund) {
-  if (live.on) return L.confirmVoidOrRefund(itemUid, reason, isRefund);
+export function confirmVoidOrRefund(itemUid, reason, isRefund, opts?: any) {
+  if (live.on) return L.confirmVoidOrRefund(itemUid, reason, isRefund, opts);
   const t = state.tables.find(x => x.id === state.activeTableId);
   const sb = t.subBills[state.activeSubBillIdx];
   const it = sb.items.find(i => i.uid === itemUid);
   if (!it || it.voided) return;
+  const direct = canVoidDirect();
+  const autoRef = direct && canRefundDirect() && !!(opts && opts.autoRefund);
+  if (direct) {
+    it.voided = true;
+    it.pendingVoid = false;
+    const paidAmt = it.paidOnline && !it.gifted ? (Number(it.price) || 0) * (Number(it.qty) || 1) : 0;
+    if (paidAmt > 0 && !autoRef) {
+      sb._overpaid = Math.round(((Number(sb._overpaid) || 0) + paidAmt) * 100) / 100;
+    }
+    state.selectedItemUid = null;
+    if (autoRef && paidAmt > 0) showToast(`已退品「${it.name}」并原路退款 ${fmt(paidAmt)}`);
+    else showToast(`已直接退品：${it.name}（已标「退」）`);
+    renderTableDetailSheet();
+    return;
+  }
   it.pendingVoid = true;
   it.pendingVoidRequestId = Date.now();
   it.pendingVoidReason = reason;
   it.pendingVoidByName = state.currentStaff || '店员';
   state.selectedItemUid = null;
-  showToast(`已提交退品审批：${it.name}（标「审」，请点「审」审核同意）`, true);
+  showToast(`已提交退品审批：${it.name}（标「审」，待审核同意）`, true);
   renderTableDetailSheet();
 }
 
@@ -605,13 +639,36 @@ export function openGrouponScanModal(tid) {
 
 export async function scanVerifyGrouponNow(tid, code, grouponId?) {
   const clean = String(code || '').trim();
-  if (clean.length < 4) { showToast('请输入有效的团购核销码（至少 4 位）', true); return false; }
+  if (clean.length < 4) { showToast('请输入有效的券码（至少 4 位）', true); return false; }
   if (live.on) return L.scanVerifyGrouponNow(tid, clean, grouponId);
-  if (!Array.isArray(state._usedGrouponCodes)) state._usedGrouponCodes = [];
-  if (state._usedGrouponCodes.includes(clean)) { showToast('该团购码已核销过，请勿重复核销', true); return false; }
   const t = state.tables.find(x => x.id === tid);
   const sb = t && t.subBills[state.activeSubBillIdx];
   if (!sb) return false;
+  if (/^1K/i.test(clean)) {
+    const list = Array.isArray(state._demoCoupons) ? state._demoCoupons : [];
+    const found = list.find(c => String(c.code || '').toUpperCase() === clean.toUpperCase());
+    if (!found) {
+      showToast('未找到该系统商品券，请核对券码', true);
+      return false;
+    }
+    if (Number(found.status) !== 0) {
+      showToast('该系统商品券已核销或已作废', true);
+      return false;
+    }
+    const prodName = found.productName || '招牌精酿';
+    found.status = 1;
+    sb.items.unshift({
+      uid: uid(), name: prodName, spec: '系统商品券核销', qty: 1, price: 0,
+      state: 'served', gifted: true, paidOnline: false, isBottle: false, isGroupPkg: false, rushed: false,
+      _batch: 99, _batchTime: '刚刚 · 系统赠券', _couponCode: clean.toUpperCase()
+    });
+    state.activeTableId = tid;
+    openOverlay('TableDetailSheet', {});
+    showToast(`系统商品券核销成功：${prodName} 已自动挂入本桌`);
+    return true;
+  }
+  if (!Array.isArray(state._usedGrouponCodes)) state._usedGrouponCodes = [];
+  if (state._usedGrouponCodes.includes(clean)) { showToast('该团购码已核销过，请勿重复核销', true); return false; }
   const sets = (state.menu || []).filter(m => m.isGroupPkg);
   const pkg = (grouponId && sets.find(m => m.id === grouponId || m._gid === grouponId)) || sets[0] || { id: 'g_demo', name: '美团双人微醺套餐', price: 198 };
   state._usedGrouponCodes.push(clean);
@@ -756,8 +813,8 @@ export function transferOrderBatch(srcTid, batchId, batchNo, orderNo5, targetId,
     showToast('未找到可转单的商品明细', true);
     return;
   }
-  if (moving.some(i => i.paidOnline || i.isCrossGift)) {
-    showToast('已付款或已核券订单暂不支持单笔转单，请整桌转台或先退款', true);
+  if (moving.some(i => i.isCrossGift)) {
+    showToast('邻桌赠酒订单暂不支持单笔转单', true);
     return;
   }
   sb.items = (sb.items || []).filter(it => !moving.includes(it));

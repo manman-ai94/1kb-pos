@@ -316,8 +316,8 @@ const consumeBatches = computed<BatchCard[]>(() => {
       c.payDotCls = 'k63-td-ch-post'
     }
     c.commStaff = batchCommOverride.value[c.id] || staffDef
-    // Opus 5.5 P1-4：仅未付清、无待补差的有效消费轮次展示「转单」按钮（已付清直接不显示，无需点了再弹拦截）
-    c.canTransfer = !allVoided && !allPaid && !hasSwapDiff && c.items.some((i: any) => !i.voided && !i.openGift && !i.isCrossGift)
+    // 0.9.2 #5 付款后的消费订单同样支持单笔「转单」（排除全退品、待补差、开台例送与邻桌赠酒）
+    c.canTransfer = !allVoided && !hasSwapDiff && c.items.some((i: any) => !i.voided && !i.openGift && !i.isCrossGift)
   })
   return orderCards
 })
@@ -377,8 +377,8 @@ const giftBatches = computed<BatchCard[]>(() => {
 
 function onTransferBatch(c: BatchCard) {
   if (!t.value) return
-  if (c.items.some((i: any) => !i.voided && (i.paidOnline || i.isCrossGift))) {
-    showToast('已付款或已核券订单暂不支持单笔转单，请整桌转台或先退款', true)
+  if (c.items.some((i: any) => !i.voided && i.isCrossGift)) {
+    showToast('邻桌赠酒订单暂不支持单笔转单', true)
     return
   }
   if (c.items.some((i: any) => !i.voided && (i.pendingVoid || i.swapDiffPending))) {
@@ -1089,16 +1089,16 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
         </view>
         <view v-if="qrOnly && !allOrdersPaid && qrSetDue > 0" class="k63-td-qr-note" data-qa="table-detail-qr-note">不含团购 {{ fmt(qrSetDue) }}（交吧台核券）</view>
 
-        <!-- 第 2 排（3 等分）：退品 | 换品 | 赠送 -->
+        <!-- 第 2 排（3 等分）：赠送 | 退品 | 换品（0.9.2 #1 赠送前置，退品换品右移） -->
         <view class="k63-td-row3">
+          <view class="as-btn k63-td-act-gift" :class="hasChecked ? 'k63-td-act-gift-on' : ''" data-qa="td-gift" @click="doGiftChecked()">赠送</view>
           <view class="as-btn k63-td-act-void" :class="hasChecked ? 'k63-td-act-void-on' : ''" data-qa="td-void" @click="doVoidChecked()">退品{{ hasChecked ? ' (' + checkedItems.length + ')' : '' }}</view>
           <view class="as-btn k63-td-act-swap" :class="hasChecked ? 'k63-td-act-swap-on' : ''" data-qa="td-swap" @click="doSwapChecked()">换品{{ hasChecked ? ' (' + checkedItems.length + ')' : '' }}</view>
-          <view class="as-btn k63-td-act-gift" :class="hasChecked ? 'k63-td-act-gift-on' : ''" data-qa="td-gift" @click="doGiftChecked()">赠送</view>
         </view>
 
-        <!-- 第 3 排（4 键精干一排）：团购核销 | 充值 | 存酒 | 取酒（赠送已上移顶栏） -->
+        <!-- 第 3 排（4 键精干一排）：验券 | 充值 | 存酒 | 取酒（0.9.2 #4 团购核销改为统一验券） -->
         <view class="k63-td-row4">
-          <view class="as-btn k63-td-sub-btn" data-qa="td-verify" @click="doGroupVerify()">团购核销</view>
+          <view class="as-btn k63-td-sub-btn" data-qa="td-verify" @click="doGroupVerify()">验券</view>
           <view class="as-btn k63-td-sub-btn" data-qa="td-topup" @click="doTopup()">充值</view>
           <view class="as-btn k63-td-sub-btn" data-qa="td-store-wine" @click="doStoreWine()">存酒</view>
           <view class="as-btn k63-td-sub-btn" data-qa="td-take-wine" @click="doTakeWine()">取酒</view>

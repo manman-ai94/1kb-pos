@@ -72,6 +72,8 @@ public class BarMemberService implements BarMemberHook {
     @Resource
     private BarMemberPresetService presetService;
     @Resource
+    private BarMemberCouponService couponService;
+    @Resource
     private BarPermService permService;
     @Resource
     private BarBizDayService bizDayService;
@@ -191,8 +193,14 @@ public class BarMemberService implements BarMemberHook {
             upd.set(BarMemberCardDO::getName, nm);
         }
         cardMapper.update(null, upd);
-        return insert(card.getId(), BarMemberTxnDO.TYPE_TOPUP, principal, g, payMethod, null, null, null, held.id(), held.bizDate(), null, requestId,
+        Long txnId = insert(card.getId(), BarMemberTxnDO.TYPE_TOPUP, principal, g, payMethod, null, null, null, held.id(), held.bizDate(), null, requestId,
                 staff, table);
+        // 0.9.2 #3：命中附赠商品券的充值方案时，自动签发系统商品券并绑定会员手机号
+        presetService.list().stream()
+                .filter(p -> p.principal() == principal && p.gift() == g && p.giftCoupons() != null && !p.giftCoupons().isEmpty())
+                .findFirst()
+                .ifPresent(p -> couponService.issueForTopup(card.getId(), txnId, ph, p.giftCoupons(), held.bizDate()));
+        return txnId;
     }
 
     /** 撤回一笔充值：卡里的本金、赠送都还够这一笔的数才撤得了。记在现在这一班；现金的从这一班的应有现金里减 */
@@ -220,6 +228,8 @@ public class BarMemberService implements BarMemberHook {
         if (Boolean.TRUE.equals(topup.getUndone())) {
             throw exception(MEMBER_TOPUP_UNDONE);
         }
+        // 0.9.2 #4 PM 1b：校验并作废该笔充值签发的商品券（有任一张已核销则拦撤；若已核销商品在桌台被退品，券已恢复未用则允许撤销并作废）
+        couponService.validateAndVoidForUndoTopup(txnId);
         if (card.getPrincipalBalance() < topup.getPrincipalDelta() || card.getGiftBalance() < topup.getGiftDelta()) {
             throw exception(MEMBER_TOPUP_SPENT, yuan(card.getPrincipalBalance()), yuan(card.getGiftBalance()));
         }

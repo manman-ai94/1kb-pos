@@ -23,7 +23,11 @@ import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.*;
 @Service
 public class BarGrouponScanService {
 
-    public record ScanResult(Long itemId, Long grouponId, String grouponName, Integer price, Integer platform) {}
+    public record ScanResult(Long itemId, Long grouponId, String grouponName, Integer price, Integer platform, String kind) {
+        public ScanResult(Long itemId, Long grouponId, String grouponName, Integer price, Integer platform) {
+            this(itemId, grouponId, grouponName, price, platform, "groupon");
+        }
+    }
 
     @Resource
     private BarGrouponService grouponService;
@@ -33,12 +37,19 @@ public class BarGrouponScanService {
     private BarPayService payService;
     @Resource
     private BarOrderItemMapper itemMapper;
+    @Resource
+    private BarMemberCouponService memberCouponService;
 
     @Transactional(rollbackFor = Exception.class)
     public ScanResult scanVerify(Long orderId, String rawCode, Long grouponId, String requestId) {
         String code = rawCode == null ? "" : rawCode.trim();
         if (code.length() < 4 || code.length() > 32) {
             throw exception(GROUPON_SCAN_CODE_INVALID);
+        }
+        // 0.9.2 #4 统一验券入口：1K 开头系统商品券码或命中本店系统商品券时严格走系统赠券通道（严禁输错 1K 券码回落记成虚假团购营收）
+        if (code.toUpperCase().startsWith("1K") || memberCouponService.existsByCode(code)) {
+            BarMemberCouponService.RedeemResult rr = memberCouponService.redeemToOrder(orderId, code, requestId);
+            return new ScanResult(rr.itemId(), rr.couponId(), rr.productName(), 0, 3, "member_coupon");
         }
         List<BarGrouponDO> sets = grouponService.getList().stream()
                 .filter(g -> Integer.valueOf(BarGrouponDO.TYPE_SET).equals(g.getType()) && Boolean.TRUE.equals(g.getEnabled()))

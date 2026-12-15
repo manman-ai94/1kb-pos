@@ -33,8 +33,9 @@ export async function enterLive() {
     shopName: me.shopName, roleLabel: me.owner ? '店主' : '当班店员',
     // 6.3 现金隔离：这个人能不能经手现金（岗位上的 can_cash；老后端不回这一项时当能）
     canCash: (me.perms as any).canCash !== false,
-    // 0.7.2 #4/#5 退品权限：店主或岗位开了 canVoid 可直接退品并审批；否则提审挂「审」
+    // 0.7.2 #4/#5 & 0.9.2 #6 退品权限与退款权限分离控制：canVoid 免审直退，canRefund 支持退品确认一步原路退款
     canVoid: !!me.owner || !!(me.perms as any).canVoid,
+    canRefund: !!me.owner || !!(me.perms as any).canRefund,
     // 0.9.0 #5 岗位可赠送商品白名单（null=全店可赠；数组=仅限列表内商品）；点单模式与本班赠额
     giftProductIds: me.owner ? null : ((me.perms as any).giftProductIds ?? null),
     giftQuota: null,

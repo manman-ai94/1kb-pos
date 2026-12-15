@@ -73,7 +73,19 @@ function setTables(areas: any[], tables: any[]) {
   s.tables = tables.map((t) => ({ id: t.id, no: t.no, areaId: t.areaId, area: areaName[t.areaId] || '', seats: t.seats, minSpend: yuan(t.minSpend), off: t.status === 1, qrToken: t.qrToken || '', _raw: t }))
   s.tablesReady = true
 }
-const presetOf = (p: any) => ({ principal: yuan(p.principal), gift: yuan(p.gift), tag: p.tag ? String(p.tag) : '' })
+const presetOf = (p: any) => ({
+  principal: yuan(p.principal),
+  gift: yuan(p.gift),
+  tag: p.tag ? String(p.tag) : '',
+  giftCoupons: Array.isArray(p.giftCoupons)
+    ? p.giftCoupons.map((c: any) => ({
+        productId: Number(c.productId),
+        productName: String(c.productName || ''),
+        quantity: Math.max(1, Number(c.quantity || 1)),
+        validDays: Math.max(0, Number(c.validDays || 0)),
+      }))
+    : [],
+})
 
 /** 进「更多」页时取一遍四块砖上的小字要的数（几人在职、几张低消桌、比例和档位）。取不到的那一块就空着，不弹提示 */
 export async function refreshShopHome() {
@@ -328,7 +340,19 @@ export async function shopSavePresets(list: { principal: number; gift: number; t
   }
   live.busy = true
   try {
-    await Api.saveMemberPresets(list.map((p) => ({ principal: fen(p.principal), gift: fen(p.gift || 0), tag: (p.tag || '').trim() })))
+    await Api.saveMemberPresets(list.map((p) => ({
+      principal: fen(p.principal),
+      gift: fen(p.gift || 0),
+      tag: (p.tag || '').trim(),
+      giftCoupons: Array.isArray((p as any).giftCoupons)
+        ? (p as any).giftCoupons.map((c: any) => ({
+            productId: Number(c.productId),
+            productName: String(c.productName || ''),
+            quantity: Math.max(1, Number(c.quantity || 1)),
+            validDays: Math.max(0, Number(c.validDays || 0)),
+          }))
+        : [],
+    })))
     showToast(okMsg)
     box().presets = (await Api.getMemberPresets()).map(presetOf)
     return true

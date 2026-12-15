@@ -107,12 +107,20 @@ export const transferOrderBatch = (body: { batchId: number; targetTableId?: numb
   request<number>('POST', '/bar/order/transfer-batch', body)
 
 // ---------- 0.7.2 Phase 3：退品审批 / 团购扫码核销 / 复台 ----------
-export const submitVoidRequest = (b: { itemId: number; quantity?: number; reason: string; part?: string; requestId?: string }) =>
-  request<{ mode: 'voided' | 'pending'; requestId: number | null }>('POST', '/bar/order/void-submit', b)
+export const submitVoidRequest = (b: {
+  itemId: number
+  quantity?: number
+  reason: string
+  part?: string
+  requestId?: string
+  autoRefund?: boolean
+  refundSplits?: { paymentId: number; amount: number }[]
+}) =>
+  request<{ mode: 'voided' | 'voided_refunded' | 'pending'; requestId: number | null; refundedAmount?: number }>('POST', '/bar/order/void-submit', b)
 export const approveVoidRequest = (requestId: number, approve: boolean, note?: string) =>
   request<boolean>('POST', '/bar/order/void-approve', { requestId, approve, note: note || undefined })
 export const scanVerifyGroupon = (b: { orderId: number; code: string; grouponId?: number; requestId?: string }) =>
-  request<{ itemId: number; grouponId: number; grouponName: string; price: number; platform: number }>('POST', '/bar/order/groupon-scan-verify', b)
+  request<{ itemId: number; grouponId: number; grouponName: string; price: number; platform: number; kind?: 'groupon' | 'member_coupon' }>('POST', '/bar/order/groupon-scan-verify', b)
 export interface ReopenCandidate {
   orderId: number
   orderNo5: string
