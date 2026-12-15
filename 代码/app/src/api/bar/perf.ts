@@ -139,7 +139,12 @@ export interface TeamRankBill {
   commission: number | null
   items: TeamRankItem[]
 }
-export interface TeamRankStaff { userId: number; name: string; amount: number; salesAmount: number; orderCount: number; topupAmount: number; bookedTables: number; bills: TeamRankBill[] }
+/**
+ * 0.9.3 #12 每人新加 5 项（分，老后端没有）：commissionableAmount 计提金额、nonCommissionableAmount 不计提金额、
+ * deductAmount 扣减业绩、effectiveAmount 有效业绩（= 计提 − 扣减）、topupAmount 充值业绩（原来就有）；
+ * effectiveCommission 有效业绩那部分的提成、topupCommission 充值提成（看不了提成的人是空）
+ */
+export interface TeamRankStaff { userId: number; name: string; amount: number; salesAmount: number; orderCount: number; topupAmount: number; bookedTables: number; bills: TeamRankBill[]; commissionableAmount?: number | null; nonCommissionableAmount?: number | null; deductAmount?: number | null; effectiveAmount?: number | null; effectiveCommission?: number | null; topupCommission?: number | null }
 export interface TeamRank { totalAmount: number; totalSales: number; bookedTables: number; staff: TeamRankStaff[] }
 /** 一段时间的销售业绩排行和每人每桌的明细。口径：酒水实收加会员卡充值本金算业绩，扣卡消费不算。要能看营业数。参数跟 getPulse 一样 */
 export const getTeamRank = (range: 'today' | 'week' | 'month', opt: { date?: string; back?: number } = {}) => {

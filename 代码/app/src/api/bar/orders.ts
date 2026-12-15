@@ -41,7 +41,15 @@ export interface ClosedOrder {
   reserveKind?: number
   /** 6.2：结清那一刻单上收钱的几行 */
   lines?: { name: string; quantity: number; amount: number }[]
+  /** 0.9.3 #13 本单（或该桌当次）关联的会员充值，分。老后端没有 */
+  topups?: OrderTopupRow[] | null
+  /** 0.9.3 #13 本单送的酒（含开台例送、券核销赠饮；退掉的 voided 为真），amount 是原价，分。老后端没有 */
+  gifts?: OrderGiftRow[] | null
 }
+/** 0.9.3 #13 订单详情「充值」栏的一行 */
+export interface OrderTopupRow { id?: number; cardName?: string | null; phoneTail?: string | null; principal?: number | null; gift?: number | null; amount?: number | null; payMethod?: number | null; staffName?: string | null; at?: number | null; undone?: boolean | null }
+/** 0.9.3 #13 订单详情「赠送」栏的一行 */
+export interface OrderGiftRow { name: string; quantity: number; amount?: number | null; voided?: boolean | null; openGift?: boolean | null; reason?: string | null }
 /** 某一天的退单、赠送、退款明细，晚的在前。退单赠送列的时候先 mergeAdjusts() 合成一次一行，小标签用 adjustTags() */
 export interface DayLog {
   adjusts: AdjustLog[]

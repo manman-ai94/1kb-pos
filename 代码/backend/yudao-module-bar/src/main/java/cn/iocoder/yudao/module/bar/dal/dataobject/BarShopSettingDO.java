@@ -31,5 +31,7 @@ public class BarShopSettingDO extends BaseDO {
     /** 0.9.0 #11 老板看板自定义勾选显示的模块列表（null=默认全展示） */
     @TableField(typeHandler = JacksonTypeHandler.class, updateStrategy = FieldStrategy.ALWAYS)
     private List<String> dashboardCards;
+    /** 0.9.3 支付方式计提六个开关（JSON），只有店主能改。空 = 默认（见 BarPayCommissionService） */
+    private String payCommissionJson;
 
 }

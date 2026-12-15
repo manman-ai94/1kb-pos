@@ -513,5 +513,9 @@ public interface ErrorCodeConstants {
     ErrorCode MEMBER_COUPON_EXPIRED = new ErrorCode(1_100_049_032, "该商品券已过期");
     ErrorCode MEMBER_COUPON_VOIDED = new ErrorCode(1_100_049_033, "该商品券已作废");
     ErrorCode MEMBER_TOPUP_COUPON_USED = new ErrorCode(1_100_049_034, "该笔充值赠送的商品券已有 {} 张已核销，请先对对应商品退品后再撤销充值");
+    // ========== 0.9.3 计提引擎、待收现金带金额 / 按品 ==========
+    ErrorCode PAY_COMMISSION_INVALID = new ErrorCode(1_100_050_001, "支付方式计提开关不对，六项都要是开或关");
+    ErrorCode CASH_CALL_SCAN_PENDING = new ErrorCode(1_100_050_002, "这张单还有扫码没到账，扫码付完后再推剩下的现金");
+    ErrorCode CASH_CALL_AMOUNT_INVALID = new ErrorCode(1_100_050_003, "待收现金金额不对，最多 {} 元");
 
 }

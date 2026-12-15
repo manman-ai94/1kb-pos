@@ -75,6 +75,8 @@ export interface ShopProductBody {
   sort?: number
   /** 0.6.7 整瓶可存酒。修改是整条回写，这一栏也要带上 */
   canStore?: boolean
+  /** 0.9.3 #11 这款酒算不算业绩（计提）。不传后端按"算"；修改是整条回写，这一栏也要带上 */
+  commissionable?: boolean
 }
 export const createShopProduct = (body: ShopProductBody) => request<number>('POST', '/bar/product/create', body)
 export const updateShopProduct = (body: ShopProductBody) => request<boolean>('PUT', '/bar/product/update', body)

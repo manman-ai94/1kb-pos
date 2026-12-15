@@ -27,6 +27,8 @@ public class BarProductRespVO {
     private Boolean featured;
     /** 0.6.7 是否可存酒（只是标记） */
     private Boolean canStore;
+    /** 0.9.3 是否计提（参与营销业绩计提） */
+    private Boolean commissionable;
     private Boolean isNew;
     private Integer status;
     private Integer sort;

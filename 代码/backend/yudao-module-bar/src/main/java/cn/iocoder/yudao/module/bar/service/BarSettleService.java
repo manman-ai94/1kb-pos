@@ -12,6 +12,7 @@ import cn.iocoder.yudao.module.bar.dal.dataobject.BarRefundDO;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderItemMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderSettleMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarPaymentMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarProductMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarRefundMapper;
 import cn.iocoder.yudao.module.bar.service.BarBizDayService.DateRange;
 import jakarta.annotation.Resource;
@@ -64,6 +65,12 @@ public class BarSettleService {
     private BarRefundMapper refundMapper;
     @Resource
     private BarPaymentMapper paymentMapper;
+    @Resource
+    private BarPayCommissionService payCommissionService;
+    @Resource
+    private BarProductMapper productMapper;
+    @Resource
+    private org.springframework.context.ApplicationContext applicationContext;
 
     // ========== 写 ==========
 
@@ -115,7 +122,13 @@ public class BarSettleService {
         s.setGrouponOff(offs.grouponOff());
         s.setPayAmount(pay);
         // 0.6.4：这张单上会员卡扣了多少（这一截不算业绩、不算提成，见 BarShareService 开头第四部分）
-        s.setMemberPaid(memberPaid(order.getId(), pay));
+        // 0.9.3：再拆出本金、赠送，抄下这一刻的"支付方式计提"开关、算好不计提的方式收了多少（M不），以后改开关不动这一条
+        PayFreeze freeze = payFreeze(order.getId(), pay);
+        s.setMemberPaid(freeze.memberPaid());
+        s.setMemberPrincipalPaid(freeze.principal());
+        s.setMemberGiftPaid(freeze.gift());
+        s.setPayCommissionJson(freeze.rules().toJson());
+        s.setPayNocommAmount(freeze.nocomm());
         // 四个位置各记是谁给的（discount_by 不再写）
         s.setRateBy(order.getRateBy());
         s.setReduceBy(order.getReduceBy());
@@ -165,17 +178,31 @@ public class BarSettleService {
     }
 
     /**
-     * 这张单上现在会员卡扣卡收的钱：方式 5 的已收款 − 已经退回卡里的，夹在 0 和应收之间。
-     * 结清那一刻调（单子已经锁住，这一笔扣卡的收款已经记下），之后再退回卡里的不改这个数（那是结清之后的退款，另算）
+     * 0.9.3 结清那一刻冻结的收款样子：会员卡扣的（总、本金、赠送），门店现在的计提开关，不计提的方式收的钱 M不（见 BarEffectivePerf）。
+     * 本金、赠送从会员卡流水按单取（BarMemberHook），加起来跟会员卡扣的对不上（照理不会有）时，以会员卡扣的为准、赠送不超过它
      */
-    private int memberPaid(Long orderId, int pay) {
-        long sum = 0;
+    private PayFreeze payFreeze(Long orderId, int pay) {
+        Map<Integer, Integer> net = new HashMap<>();
         for (BarPaymentDO p : paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
-                .eq(BarPaymentDO::getOrderId, orderId).eq(BarPaymentDO::getMethod, BarPaymentDO.METHOD_MEMBER)
-                .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED))) {
-            sum += nz(p.getAmount()) - nz(p.getRefundedAmount());
+                .eq(BarPaymentDO::getOrderId, orderId).eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED))) {
+            net.merge(p.getMethod(), nz(p.getAmount()) - nz(p.getRefundedAmount()), Integer::sum);
         }
-        return (int) Math.max(0, Math.min(sum, Math.max(pay, 0)));
+        int member = (int) Math.max(0, Math.min((long) net.getOrDefault(BarPaymentDO.METHOD_MEMBER, 0), Math.max(pay, 0)));
+        int gift = 0;
+        for (BarMemberHook h : applicationContext.getBeansOfType(BarMemberHook.class).values()) {
+            int[] split = h.spendSplitOf(orderId);
+            if (split != null && split.length > 1) {
+                gift += Math.max(0, split[1]);
+            }
+        }
+        gift = Math.min(gift, member);
+        int principal = member - gift;
+        BarEffectivePerf.Rules rules = payCommissionService.current();
+        int nocomm = BarEffectivePerf.nocommOf(rules, net, principal, gift, pay);
+        return new PayFreeze(member, principal, gift, rules, nocomm);
+    }
+
+    private record PayFreeze(int memberPaid, int principal, int gift, BarEffectivePerf.Rules rules, int nocomm) {
     }
 
     /**
@@ -186,8 +213,24 @@ public class BarSettleService {
      */
     private List<BarOrderSettleDO.Item> snapshot(Long orderId, int orderPromoOff) {
         List<BarOrderSettleDO.Item> items = new ArrayList<>();
-        for (BarOrderItemDO row : itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
-                .eq(BarOrderItemDO::getOrderId, orderId).orderByAsc(BarOrderItemDO::getId))) {
+        List<BarOrderItemDO> rows = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                .eq(BarOrderItemDO::getOrderId, orderId).orderByAsc(BarOrderItemDO::getId));
+        // 0.9.3：每款商品这一刻"是否计提"（酒单上删掉的、查不到的当计提）
+        Set<Long> productIds = new HashSet<>();
+        rows.forEach(r -> {
+            if (r.getProductId() != null && r.getProductId() > 0) {
+                productIds.add(r.getProductId());
+            }
+        });
+        Set<Long> noComm = new HashSet<>();
+        if (!productIds.isEmpty()) {
+            productMapper.selectBatchIds(productIds).forEach(p -> {
+                if (Boolean.FALSE.equals(p.getCommissionable())) {
+                    noComm.add(p.getId());
+                }
+            });
+        }
+        for (BarOrderItemDO row : rows) {
             int kind = BarOrderItemDO.kindOf(row.getKind());
             if (kind == BarOrderItemDO.KIND_IN_SET) {
                 continue;
@@ -207,6 +250,8 @@ public class BarSettleService {
             item.setPromoOff(kind == BarOrderItemDO.KIND_NORMAL ? Math.max(0, Math.min(nz(row.getPromoOff()), Math.max(amount, 0))) : 0);
             item.setKind(kind);
             item.setGrouponId(kind == BarOrderItemDO.KIND_SET ? row.getGrouponId() : null);
+            // 套餐那一行没有酒款，当计提；单点的抄酒单上这一刻的开关
+            item.setCommissionable(kind == BarOrderItemDO.KIND_SET || row.getProductId() == null || !noComm.contains(row.getProductId()));
             items.add(item);
         }
         long sum = items.stream().mapToLong(i -> nz(i.getPromoOff())).sum();

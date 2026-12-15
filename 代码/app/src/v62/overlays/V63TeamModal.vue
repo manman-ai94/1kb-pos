@@ -23,6 +23,18 @@ const booked = computed(() => v63BookedTotal())
 const open = (p: any) => v63RankUi().expandedStaff === v63StaffKey(p)
 const rankTxt = (rank: number) => (rank <= 3 ? String(rank) : String(rank).padStart(2, '0'))
 const barW = (p: any) => Math.max(8, Math.round((p.amt / maxAmt.value) * 100))
+// 0.9.3 #12 每人五项业绩：计提 / 不计提 / 扣减 / 有效（= 计提 − 扣减）/ 充值。都是后端算好的数；老后端没给的那一项不出
+const perf5 = (p: any) => [
+  { k: '计提', v: p.commAmt, qa: 'comm' },
+  { k: '不计提', v: p.nonCommAmt, qa: 'noncomm' },
+  { k: '扣减', v: p.deductAmt, qa: 'deduct' },
+  { k: '有效', v: p.effAmt, qa: 'eff' },
+  { k: '充值', v: p.effAmt != null ? p.topupAmt : null, qa: 'topup' },
+].filter((x) => x.v != null)
+// 有效业绩加粗提亮；扣减大于 0 用红字、前面带减号（减号放在 ¥ 前面）
+const perfCls = (x: any) => (x.qa === 'eff' ? 'text-[#F4F6FA] font-semibold' : x.qa === 'deduct' && x.v > 0 ? 'text-[#E5687D]' : 'text-[#CFD6E6]')
+const perfTxt = (x: any) => (x.qa === 'deduct' && x.v > 0 ? '−' + fmt(x.v) : fmt(x.v))
+const hasPerf5 = computed(() => teamSorted.value.some((p: any) => p.effAmt != null))
 </script>
 
 <template>
@@ -33,7 +45,7 @@ const barW = (p: any) => Math.max(8, Math.round((p.amt / maxAmt.value) * 100))
       <view class="flex items-start justify-between gap-2 shrink-0">
         <view>
           <view class="text-[15px] font-semibold text-[#F4F6FA]">{{ label }}销售业绩排行</view>
-          <view class="text-[10.5px] text-[#8E95A8] mt-0.5">充卡计业绩 · 扣卡消费不计</view>
+          <view class="text-[10.5px] text-[#8E95A8] mt-0.5">{{ hasPerf5 ? '有效业绩 = 计提 − 扣减 · 充卡计业绩' : '充卡计业绩 · 扣卡消费不计' }}</view>
         </view>
         <view class="w-8 h-8 rounded-full btn-dark text-xs shrink-0 flex items-center justify-center" data-qa="team-close" @click="closeOverlay()">✕</view>
       </view>
@@ -80,6 +92,12 @@ const barW = (p: any) => Math.max(8, Math.round((p.amt / maxAmt.value) * 100))
               <view class="k63-tm-champ-bar">
                 <view class="h-full rounded-full k63-ratio-s1" style="width:100%"></view>
               </view>
+              <view v-if="perf5(champ).length" class="flex items-center justify-between gap-1 mt-2 font-mono-num" data-qa="rank-perf5-0">
+                <view v-for="x in perf5(champ)" :key="x.qa" class="flex flex-col items-center min-w-0 flex-1" :data-qa="'rank-perf-' + x.qa + '-0'">
+                  <text class="text-[10px] text-[#8E95A8]">{{ x.k }}</text>
+                  <text class="text-[11px] truncate" :class="perfCls(x)">{{ perfTxt(x) }}</text>
+                </view>
+              </view>
               <V63RankExpanded v-if="open(champ)" :p="champ" />
             </view>
             <view v-else class="py-10 text-center text-xs text-[#63697B]">暂无业绩记录</view>
@@ -97,6 +115,12 @@ const barW = (p: any) => Math.max(8, Math.round((p.amt / maxAmt.value) * 100))
                       </view>
                       <view class="k63-tm-bar-bg">
                         <view :class="i < 2 ? 'k63-tm-bar-2' : 'k63-tm-bar-n'" :style="'width:' + barW(p) + '%'"></view>
+                      </view>
+                      <view v-if="perf5(p).length" class="flex items-center justify-between gap-1 mt-1.5 font-mono-num" :data-qa="'rank-perf5-' + (i + 1)">
+                        <view v-for="x in perf5(p)" :key="x.qa" class="flex flex-col items-center min-w-0 flex-1">
+                          <text class="text-[10px] text-[#7D8498]">{{ x.k }}</text>
+                          <text class="text-[10.5px] truncate" :class="perfCls(x)">{{ perfTxt(x) }}</text>
+                        </view>
                       </view>
                     </view>
                   </view>

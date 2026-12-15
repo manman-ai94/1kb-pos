@@ -107,6 +107,23 @@ export function v63Surge(text) {
   tmp.pulseSurge = { n: ((tmp.pulseSurge && tmp.pulseSurge.n) || 0) + 1, text: text || '' }
 }
 
+// 0.9.3 #10 看板渠道卡右下角"未结 ¥xxx ›"：切到桌台页，区域放"全部"、状态放"后结"，直接看所有后结未付的桌
+export function jumpToPostpayTables() {
+  state.tab = 'tables'
+  state.subScreen = null
+  closeOverlay()
+  state.areaFilter = '全部'
+  state.statusFilter = 'postpay'
+}
+
+// 0.9.3 #15 实收脉搏上的时段文案：今日写今天的营业时段（后端给的 bizPeriodLabel，没给时照营业日 06:00 换日写），别的段写那一段的名字
+export function v63PeriodText(d) {
+  if (state.bossRange !== 'today') return v63Label(d)
+  if (d && d.bizPeriodLabel) return '今日营业 ' + d.bizPeriodLabel
+  // 后端营业日按早上 06:00 换日（BarBizDayService.CUT_HOUR）
+  return '今日营业 ' + (d && d.bizMd ? d.bizMd + ' ' : '') + '06:00–次日06:00'
+}
+
 export function openV63ReconModal() {
   openOverlay('V63ReconModal', {})
 }

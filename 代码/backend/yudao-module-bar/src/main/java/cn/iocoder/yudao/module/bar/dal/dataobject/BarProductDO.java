@@ -58,6 +58,8 @@ public class BarProductDO extends BaseDO {
     private Boolean featured;
     /** 0.6.7 是否可存酒：只是酒单上的一个标记，存酒流程不看它 */
     private Boolean canStore;
+    /** 0.9.3 是否计提（参与营销业绩计提），默认是。结清那一刻抄进结清记录（BarSettleService），以后再改不动历史账 */
+    private Boolean commissionable;
     /** 状态：0 在售 1 沽清 2 下架 */
     private Integer status;
     /** 排序，小的在前 */

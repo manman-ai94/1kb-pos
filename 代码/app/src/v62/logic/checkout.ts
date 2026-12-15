@@ -109,6 +109,7 @@ export function openWhiteQrPaymentModal(due, initChannel?: 'wx' | 'ali') {
   if (state.checkout.splitMode && !state.checkout.splitSelected.length) { showToast('请先勾选要分账结算的酒水', true); return; }
   if (m.groupDue > 0) { showToast('请先核销团购套餐券', true); return; }
   tmp.pendingMixedScan = null;
+  tmp.pendingCashCall = null;
   tmp.qrChannel = initChannel === 'ali' ? '支付宝' : '微信支付';
   tmp.qrKey = initChannel === 'ali' ? 'ali' : 'wx';
   openOverlay('WhiteQrPaymentModal', { due, tableId: m.t.id });
@@ -119,7 +120,49 @@ export function confirmQrPayment(chLabel, chKey, due) {
   if (live.on && tmp.pendingMixedScan) {
     return L.confirmPendingMixedScan();
   }
+  // 0.9.3 #8 没有现金权限的人组合付：扫码那一部分到账后，把剩下的现金推给吧台
+  if (tmp.pendingCashCall) {
+    if (live.on) return L.confirmScanThenCallCash();
+    const pc = tmp.pendingCashCall;
+    tmp.pendingCashCall = null;
+    const t = state.tables.find(x => x.id === pc.tid);
+    adjustRevenue(pc.chKey, pc.scanYuan, 0);
+    if (t) { t.cashCall = true; t.status = 'precheck'; }
+    state.subScreen = null;
+    state.tab = 'tables';
+    showToast(`${pc.tid} ${pc.chLabel} ${fmt(pc.scanYuan)} 已到账 · 剩余现金 ${fmt(pc.cashYuan)} 已推给吧台收`);
+    return;
+  }
   return payNormal(chLabel, chKey, due);
+}
+
+// 0.9.3 #8 没有"经手现金"权限的人在结账页点现金：不收钱，推一条待收现金给吧台（金额 = 本次应付现金）
+export function requestCashierFromCheckout(cashAmt) {
+  const m = calcCheckoutMetrics();
+  if (m.linkedT) { showToast('联台合并结账请先取消合并，再逐桌呼吧台', true); return; }
+  if (live.on) {
+    if (L.checkoutLost()) return L.leaveLostCheckout();
+    return L.requestCashierForCash(m.t.id, cashAmt, L.checkoutOrderId());
+  }
+  m.t.cashCall = true;
+  m.t.status = 'precheck';
+  state.subScreen = null;
+  state.tab = 'tables';
+  showToast(`已推给吧台收现金 ${m.t.id} ${fmt(cashAmt)}（不算实收，吧台确认入箱才算）`, true);
+}
+
+// 0.9.3 #8 没有"经手现金"权限的人：现金 + 微信/支付宝组合付，先扫码，到账后再推剩下的现金
+export function payScanThenCallCash(cashAmt, chLabel, chKey, scanAmt) {
+  const cash = Math.max(0, Number(cashAmt) || 0);
+  const scan = Math.max(0, Number(scanAmt) || 0);
+  if (live.on) return L.payScanThenCallCash(cash, chLabel, chKey, scan);
+  const m = calcCheckoutMetrics();
+  if (m.groupDue > 0) { showToast('请先核销团购套餐券', true); return; }
+  tmp.pendingMixedScan = null;
+  tmp.pendingCashCall = { tid: m.t.id, cashYuan: cash, scanYuan: scan, chKey, chLabel };
+  tmp.qrChannel = chKey === 'ali' ? '支付宝' : '微信支付';
+  tmp.qrKey = chKey === 'ali' ? 'ali' : 'wx';
+  openOverlay('WhiteQrPaymentModal', { due: scan, tableId: m.t.id });
 }
 
 // 0.7.1 / 0.7.4 / 0.8.0 #6 #14 现金确认后记账

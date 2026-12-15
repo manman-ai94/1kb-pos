@@ -62,6 +62,8 @@ public class BarShopController {
     private BarShopSettingService shopSettingService;
     @Resource
     private BarStaffService staffService;
+    @Resource
+    private cn.iocoder.yudao.module.bar.service.BarPayCommissionService payCommissionService;
 
     @GetMapping("/me")
     @Operation(summary = "我是谁、在哪家店、是不是店主、能做什么、要不要先改密码")
@@ -139,6 +141,46 @@ public class BarShopController {
     public CommonResult<Boolean> dashboardCardsSave(@RequestBody DashboardCardsVO reqVO) {
         shopSettingService.saveDashboardCards(reqVO == null ? null : reqVO.getCards());
         return success(true);
+    }
+
+    // ========== 0.9.3 支付方式计提（BarPayCommissionService） ==========
+
+    @GetMapping("/pay-commission")
+    @Operation(summary = "0.9.3 门店支付方式计提六个开关：wx、ali、cash、groupon、memberPrincipal、memberGift（true 计提）。登录了就能看；"
+            + "没存过是默认（会员本金、会员赠送不计提，别的计提）")
+    public CommonResult<PayCommissionVO> payCommission() {
+        return success(PayCommissionVO.of(payCommissionService.current()));
+    }
+
+    @PostMapping("/pay-commission")
+    @Operation(summary = "0.9.3 保存门店支付方式计提六个开关。只有店主。只影响之后结清的单（结清那一刻冻结），以前的账不动。回存好的样子")
+    @PreAuthorize(BarRoles.OWNER)
+    public CommonResult<PayCommissionVO> payCommissionSave(@Valid @RequestBody PayCommissionVO reqVO) {
+        return success(PayCommissionVO.of(payCommissionService.save(reqVO.getWx(), reqVO.getAli(), reqVO.getCash(),
+                reqVO.getGroupon(), reqVO.getMemberPrincipal(), reqVO.getMemberGift())));
+    }
+
+    /** 0.9.3 支付方式计提六个开关，true 是计提。保存时六项都要给；requestId 防连点（保存本身幂等） */
+    @Data
+    public static class PayCommissionVO {
+        private Boolean wx;
+        private Boolean ali;
+        private Boolean cash;
+        private Boolean groupon;
+        private Boolean memberPrincipal;
+        private Boolean memberGift;
+        private String requestId;
+
+        static PayCommissionVO of(cn.iocoder.yudao.module.bar.service.BarEffectivePerf.Rules r) {
+            PayCommissionVO vo = new PayCommissionVO();
+            vo.setWx(r.wx());
+            vo.setAli(r.ali());
+            vo.setCash(r.cash());
+            vo.setGroupon(r.groupon());
+            vo.setMemberPrincipal(r.memberPrincipal());
+            vo.setMemberGift(r.memberGift());
+            return vo;
+        }
     }
 
     @Data

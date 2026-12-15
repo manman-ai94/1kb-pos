@@ -8,6 +8,7 @@ import { computed } from 'vue'
 import { state as coreState, fmt, closeOverlay, subBillUnpaid, tableUnpaidSpend } from '../core'
 import { openTableDetail } from '../logic/tables'
 import { simulateGuestQrSettle, requestCashierForCash } from '../logic/tables63'
+import { startCheckout } from '../logic/checkout'
 import { live } from '../live'
 
 const props = defineProps<{ tid: string }>()
@@ -54,6 +55,8 @@ const QR = [1,1,1,0,1,1,1, 1,0,1,1,1,0,1, 1,1,1,0,1,1,1, 0,1,0,1,0,1,0, 1,1,1,1,
         <view class="text-[10.5px] text-[#8E93A4]">服务员无手工收现权限 · 现金交吧台</view>
         <view class="as-btn px-3.5 py-2 rounded-full btn-dark text-[11px] text-[#FF8DA3] text-center" data-qa="staff-qr-call-cashier" @click="requestCashierForCash(t.id)">客人付现金 · 呼吧台</view>
       </view>
+      <!-- 0.9.3 #8 现金 + 微信/支付宝组合付：进结账页填现金，先扫码收另一部分，到账后剩下的现金自动推给吧台 -->
+      <view class="as-btn w-full py-2.5 rounded-full btn-dark text-[11px] text-center" data-qa="staff-qr-mix" @click="startCheckout()">现金 + 扫码组合付 ›</view>
     </view>
   </view>
 </template>

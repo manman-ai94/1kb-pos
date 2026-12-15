@@ -97,6 +97,8 @@ public class BarWorkController {
             pulse.setMemberTopup(memberService.topupOf(new BarBizDayService.DateRange(pulse.getFrom(), pulse.getTo())));
             pulse.setMemberSpend(pulse.getMethods() == null ? 0 : pulse.getMethods().getOrDefault(cn.iocoder.yudao.module.bar.dal.dataobject.BarPaymentDO.METHOD_MEMBER, 0));
         }
+        // 0.9.3 #17 #18 会员消费拆本金、赠送，收款总额、营业额（不管会员储值开没开：关了以后老数据照样要对得上）
+        fillReceived(pulse);
         // 这一段里每个人的业绩（开通了业绩和提成才有）：高的在前，客人自助不列
         if (moduleService.isOn(BarModules.PERF)) {
             pulse.setStaff(statsService.performance(new BarBizDayService.DateRange(pulse.getFrom(), pulse.getTo())).entrySet().stream()
@@ -124,6 +126,24 @@ public class BarWorkController {
             pulse.setFixed(fixed);
         }
         return success(pulse);
+    }
+
+    /**
+     * 0.9.3 #17 #18：memberSpend = 方式 5 的净额；赠送那一截从会员卡流水取（BarMemberHook），本金 = memberSpend − 赠送（两个加起来一定等于 memberSpend）；
+     * cardTopup = 充值本金净额（撤回的减掉，赠送不算）；营业额 = 四渠道实收 + memberSpend；收款总额 = 四渠道实收 + cardTopup。
+     * 所以 收款总额 = 微信 + 支付宝 + 现金 + 团购 + cardTopup = 营业额 + cardTopup − (本金 + 赠送)，两式恒等、0 分尾差
+     */
+    private void fillReceived(BarStatsService.Pulse pulse) {
+        BarBizDayService.DateRange range = new BarBizDayService.DateRange(pulse.getFrom(), pulse.getTo());
+        int memberSpend = pulse.getMethods() == null ? 0
+                : pulse.getMethods().getOrDefault(cn.iocoder.yudao.module.bar.dal.dataobject.BarPaymentDO.METHOD_MEMBER, 0);
+        int giftSpend = memberService.giftSpendOf(range);
+        int cardTopup = memberService.topupOf(range);
+        pulse.setMemberGiftSpend(giftSpend);
+        pulse.setMemberPrincipalSpend(memberSpend - giftSpend);
+        pulse.setCardTopup(cardTopup);
+        pulse.setTurnover(pulse.getRev() + memberSpend);
+        pulse.setTotalReceived(pulse.getRev() + cardTopup);
     }
 
     @GetMapping("/team-rank")

@@ -81,6 +81,13 @@ import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.REFUND_ITEMS_
  *   业绩、提成都用"算数的那一份"；按杯退勾的杯值多少、还能退多少照旧用"分到的"（那是真要退出去的钱）。
  *   充值本金算给谁不在这里：BarStatsService.performance 问 BarMemberHook。
  *
+ * 五、0.9.3 商品 + 支付方式双维度计提（BarEffectivePerf，交接单 0.9.3 第 ④ 节）：上面第四部分推广成
+ *   "不计提的商品那几行是 0；扣减 D = max(0, M不 − P不) 从计提商品那几行上按分到的剔掉；有效业绩 = min(P计, M计)"。
+ *   会员卡不再一律不算：按结清那一刻冻结的门店开关（默认会员本金、会员赠送不计提，别的计提），默认开关 + 全部商品计提时
+ *   跟第四部分一模一样。结清后的退款：普通单照旧（业绩账 = 真金白银那本）；别的按退款后重算的有效业绩少了多少扣多少
+ *   （默认开关下退回卡里的不扣、退别的方式扣退的钱，跟第四部分一样）。Split 多带 frozen（冻结的开关和 M不）、deduct（D）、
+ *   commAmount / noncommAmount（P计 / P不）、plain（普通单）。
+ *
  * 报表怎么用（整改 A 的冲红照旧）：结清记录 S 按 split 加；结清后的退款 R 按 replay 里它那一笔扣，扣在退款那天那班；
  * 反结账记录 V 冲掉 S 给的全部（结清后退过款的单不能反结账，所以 V 那一刻 S 一分都没被退款扣过）。
  * 提成在同一个摊法上算（BarPerfService）：按比例的提成按人算一次再摊回每一行，退款按每一行"累计被扣掉的 ÷ 它分到的"扣回。
@@ -193,50 +200,35 @@ public class BarShareService {
         List<ItemShare> shares = new ArrayList<>();
         Map<Long, ItemShare> byKey = new LinkedHashMap<>();
         for (Row r : rows) {
+            // 0.9.3：这一行计不计提看结清那一刻抄下的商品开关；老记录、套餐那一行是空，当计提
             ItemShare x = new ItemShare(r.key, r.item.getItemId(), r.kind, r.item.getProductId(), r.item.getProductName(),
                     r.item.getSpecText(), r.item.getGrouponId(), r.user, nz(r.item.getChargeQty()), r.amount, r.promoOff,
-                    lineShare.getOrDefault(r.key, 0));
+                    lineShare.getOrDefault(r.key, 0), !Boolean.FALSE.equals(r.item.getCommissionable()));
             shares.add(x);
             byKey.put(r.key, x);
         }
-        // 0.6.4：会员卡扣的那一截从每一行上剔掉，剩下的才算业绩（见类开头第四部分）
-        int memberPaid = Math.max(0, Math.min(nz(s.getMemberPaid()), Math.max(pay, 0)));
-        Map<Long, Integer> perf = perfShares(shares, memberPaid);
+        // 0.9.3 有效业绩引擎（见类开头第五部分、BarEffectivePerf）：不计提的商品那几行是 0，扣减 D = max(0, M不 − P不)
+        // 从计提商品那几行上按分到的剔掉。默认开关 + 全部商品计提时 D 就是会员卡扣的，跟 0.6.4 第四部分一模一样
+        BarEffectivePerf.Frozen frozen = BarEffectivePerf.Frozen.of(s, pay);
+        int memberPaid = frozen.memberPaid();
+        BarEffectivePerf.Result result = BarEffectivePerf.perfShares(shares, frozen);
+        Map<Long, Integer> perf = result.perf();
         Map<Long, Integer> perfByUser = new HashMap<>();
         byUser.keySet().forEach(user -> perfByUser.put(user, 0));
+        int commAmount = 0, noncommAmount = 0;
         for (ItemShare x : shares) {
             perfByUser.merge(x.userId(), perf.getOrDefault(x.key(), 0), Integer::sum);
-        }
-        return new Split(Collections.unmodifiableList(shares), Collections.unmodifiableMap(byKey),
-                Collections.unmodifiableMap(byUser), Collections.unmodifiableMap(BarSettleService.weights(s)), setPart,
-                memberPaid, Collections.unmodifiableMap(perf), Collections.unmodifiableMap(perfByUser));
-    }
-
-    /**
-     * 每一行算数的那一份（见类开头第四部分）：没扣过卡就是分到的；扣过卡的，先从单点那几行上按分到的比例剔掉，
-     * 单点不够剔（照理不会有）就连套餐那几行一起剔。键是行
-     */
-    private static Map<Long, Integer> perfShares(List<ItemShare> shares, int memberPaid) {
-        Map<Long, Integer> perf = new HashMap<>();
-        shares.forEach(x -> perf.put(x.key(), x.share()));
-        if (memberPaid <= 0) {
-            return perf;
-        }
-        Map<Long, Integer> normal = new HashMap<>();
-        Map<Long, Integer> all = new HashMap<>();
-        for (ItemShare x : shares) {
-            if (x.share() > 0) {
-                all.put(x.key(), x.share());
-                if (x.isNormal()) {
-                    normal.put(x.key(), x.share());
-                }
+            if (x.commissionable()) {
+                commAmount += x.share();
+            } else {
+                noncommAmount += x.share();
             }
         }
-        Map<Long, Integer> pool = sum(normal) >= memberPaid ? normal : all;
-        int keep = (int) Math.max(0, sum(pool) - memberPaid);
-        Map<Long, Integer> kept = allocate(keep, pool);
-        pool.keySet().forEach(key -> perf.put(key, kept.getOrDefault(key, 0)));
-        return perf;
+        boolean plain = frozen.nocomm() <= 0 && noncommAmount <= 0;
+        return new Split(Collections.unmodifiableList(shares), Collections.unmodifiableMap(byKey),
+                Collections.unmodifiableMap(byUser), Collections.unmodifiableMap(BarSettleService.weights(s)), setPart,
+                memberPaid, Collections.unmodifiableMap(perf), Collections.unmodifiableMap(perfByUser),
+                frozen, result.deduct(), commAmount, noncommAmount, plain);
     }
 
     /** 选中的那几行，每个人的权重加起来 */
@@ -287,7 +279,9 @@ public class BarShareService {
         Map<Long, Map<Long, Integer>> taken = new LinkedHashMap<>();
         Map<Long, Map<Long, Integer>> cumulative = new LinkedHashMap<>();
         // 0.6.4 业绩账（见类开头第四部分）：perfTaken 是每笔退款从每一行的业绩里扣了多少，perfDeducted 是累计
-        boolean hasCard = split.memberPaid() > 0;
+        // 0.9.3：普通单（没有不计提的商品、也没有不计提的方式收的钱）业绩账就是真金白银那本；别的按退款后重算有效业绩（BarEffectivePerf）
+        boolean plain = split.plain();
+        BarEffectivePerf.Ledger ledger = plain ? null : new BarEffectivePerf.Ledger(split);
         Map<Long, Map<Long, Integer>> perfTaken = new LinkedHashMap<>();
         Map<Long, Integer> perfDeducted = new HashMap<>();
         Map<Long, Map<Long, Integer>> perfCumulative = new LinkedHashMap<>();
@@ -334,18 +328,19 @@ public class BarShareService {
                 }
                 allocate(rest, weights).forEach((key, v) -> take.merge(key, v, Integer::sum));
             }
+            Map<Long, Integer> deductedBefore = plain ? Map.of() : Map.copyOf(deducted);
             take.forEach((key, v) -> deducted.merge(key, v, Integer::sum));
             taken.put(r.getId(), Collections.unmodifiableMap(take));
             cumulative.put(r.getId(), Map.copyOf(deducted));
             Map<Long, Integer> perfTake;
-            if (Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(r.getMethod())) {
-                // 退回会员卡里的：不动业绩账
-                perfTake = Map.of();
-            } else if (!hasCard) {
-                // 没扣过卡的单：业绩账就是真金白银那本账，一分不差
+            if (plain) {
+                // 普通单：业绩账就是真金白银那本账，一分不差（0.6.4 没扣过卡的单也是这样）
                 perfTake = take;
             } else {
-                perfTake = perfTake(nz(r.getAmount()), direct, split, perfDeducted);
+                // 0.9.3：按退款之后还剩的重算有效业绩，少了多少就从业绩账上扣多少（先扣勾的那几行，扣不下的按各行剩的业绩摊）。
+                // 默认开关下：退回卡里的少 0（不动业绩账），退别的方式少的就是退的钱，跟 0.6.4 一样
+                int delta = ledger.delta(deductedBefore, deducted, r.getMethod(), nz(r.getAmount()));
+                perfTake = perfTake(delta, direct, split, perfDeducted);
             }
             perfTake.forEach((key, v) -> perfDeducted.merge(key, v, Integer::sum));
             perfTaken.put(r.getId(), Collections.unmodifiableMap(new LinkedHashMap<>(perfTake)));
@@ -671,7 +666,8 @@ public class BarShareService {
      * chargeQty、amount、promoOff 是结清时存下的（收钱的份数、金额、被预设优惠让掉的）；share 是这一行分到的业绩
      */
     public record ItemShare(long key, Long itemId, int kind, Long productId, String productName, String specText,
-                            Long grouponId, long userId, int chargeQty, int amount, int promoOff, int share) {
+                            Long grouponId, long userId, int chargeQty, int amount, int promoOff, int share,
+                            boolean commissionable) {
 
         public boolean isNormal() {
             return kind == BarOrderItemDO.KIND_NORMAL;
@@ -698,17 +694,21 @@ public class BarShareService {
      */
     public record Split(List<ItemShare> items, Map<Long, ItemShare> byKey, Map<Long, Integer> byUser,
                         Map<Long, Integer> weights, int setPart, int memberPaid, Map<Long, Integer> perf,
-                        Map<Long, Integer> perfByUser) {
+                        Map<Long, Integer> perfByUser, BarEffectivePerf.Frozen frozen, int deduct, int commAmount,
+                        int noncommAmount, boolean plain) {
 
         /** 这一行算数的那一份（业绩、提成都按它）；没有这一行是 0 */
         public int perfOf(long key) {
             return perf.getOrDefault(key, 0);
         }
 
-        /** 这一行里会员卡扣的那一截 = 分到的 − 算数的 */
+        /**
+         * 这一行被扣减掉的那一截 = 分到的 − 算数的（0.6.4 时就是会员卡扣的那一截，默认开关下仍是）。
+         * 0.9.3：不计提商品那一行不算"扣减"（它本来就不计提），是 0
+         */
         public int cardOf(long key) {
             ItemShare x = byKey.get(key);
-            return x == null ? 0 : Math.max(0, x.share() - perfOf(key));
+            return x == null || !x.commissionable() ? 0 : Math.max(0, x.share() - perfOf(key));
         }
 
         /**
@@ -719,7 +719,8 @@ public class BarShareService {
             if (weights.getOrDefault(userId, 0) <= 0) {
                 return false;
             }
-            return !(memberPaid > 0 && byUser.getOrDefault(userId, 0) > 0 && perfByUser.getOrDefault(userId, 0) <= 0);
+            // 0.9.3：0.6.4 的"扣过卡"推广成"不是普通单"（默认开关 + 全部商品计提时，两个说法是一回事）
+            return !(!plain && byUser.getOrDefault(userId, 0) > 0 && perfByUser.getOrDefault(userId, 0) <= 0);
         }
 
         /** 某一行；没有是空 */

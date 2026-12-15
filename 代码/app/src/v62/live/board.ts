@@ -6,6 +6,9 @@ import { EXPENSE_NAME, LABEL, hhmm, hm, md, yuan } from './shared'
 import { loadWakeList } from './wake'
 import { refreshApprovalSummary } from './approval'
 
+/** 后端可能还没给的金额字段：有就换成元，没有回空（界面据此决定那一项出不出，不拿 0 冒充） */
+export const optYuan = (fen: any): number | null => (fen === null || fen === undefined || fen === '' ? null : yuan(Number(fen) || 0))
+
 // ---------- 0.9.0 #3/#11 看板扩展统计卡片 ----------
 export let cardsSeq = 0
 export let cardsCfgSeq = 0
@@ -58,6 +61,10 @@ function mapDashboardCards(raw: any) {
       amount: yuan(r.amount || 0),
       itemCount: r.itemCount || 0,
       orderCount: r.orderCount || 0,
+      // 0.9.3 #11 计提 / 不计提 / 单品固定提成：后端没给（老版本）就是空，界面上那一项不出，不拿 0 冒充
+      commissionableAmount: optYuan(r.commissionableAmount),
+      nonCommissionableAmount: optYuan(r.nonCommissionableAmount),
+      fixedCommission: optYuan(r.fixedCommission),
     })),
     topupMethods: Array.isArray(raw.topupMethods)
       ? raw.topupMethods.map((m: any) => ({
@@ -170,6 +177,8 @@ export async function loadTeamRank() {
     staff: (r.staff || []).map((p) => ({
       uid: p.userId, name: p.name, short: String(p.name || '').slice(-1), amt: yuan(p.amount), salesAmt: yuan(p.salesAmount), orders: p.orderCount || 0,
       topupAmt: yuan(p.topupAmount), books: p.bookedTables || 0,
+      // 0.9.3 #12 五项业绩（后端算好的，前端不自己加减）：没给的是空，弹层里那一行就不出
+      commAmt: optYuan(p.commissionableAmount), nonCommAmt: optYuan(p.nonCommissionableAmount), deductAmt: optYuan(p.deductAmount), effAmt: optYuan(p.effectiveAmount), effComm: optYuan(p.effectiveCommission), topupComm: optYuan(p.topupCommission),
       bills: (p.bills || []).map((b) => ({
         kind: b.kind, table: b.tableNo, time: b.at ? hhmm(b.at) : '', pay: b.payText || '', qr: !!b.selfOrder,
         amt: yuan(b.amount), salesAmt: yuan(b.salesAmount), topupAmt: yuan(b.topupAmount), cardPaid: yuan(b.cardPaid), diffNote: b.note || '', comm: b.commission == null ? null : yuan(b.commission),
@@ -196,6 +205,12 @@ export function streakOf(r: number[]) {
   if (r[r.length - 1] >= Math.max(...r) && r[r.length - 1] > 0) return `${head}：这一${unit}最高`
   return `${head}：有起有落`
 }
+// 营业日写成 12-16（后端回 [年, 月, 日] 或 '2026-12-16'）；没有回空
+function bizMdOf(bd: any) {
+  if (Array.isArray(bd) && bd.length >= 3) return `${String(bd[1]).padStart(2, '0')}-${String(bd[2]).padStart(2, '0')}`
+  const t = String(bd || '')
+  return /^\d{4}-\d{2}-\d{2}/.test(t) ? t.slice(5, 10) : ''
+}
 export function pulseOf(p: any) {
   const ms = p.methods || {}
   let points = (p.points || []).map((x: any) => ({ t: x.label, rev: yuan(x.rev), orders: x.orders }))
@@ -205,12 +220,15 @@ export function pulseOf(p: any) {
   // 6.3：母本的"实收"是微信、支付宝、现金、团购四路落袋的钱，会员扣卡单算一路（钱是充值那天进来的）。
   // 后端 pulse 的 rev、走势的点、基线、近几期都已经不含会员扣卡（一个口径）；营业额 = 实收 + 赠送 + 优惠 + 会员消费，页面自己加
   const cardSpend = yuan(p.memberSpend || 0)
+  // 0.9.3 #17 #18 #15：会员本金 / 会员赠送、收款总额、营业额、营业时段文案都是后端算好的；老后端没给就是空，界面上那一项不出
+  const memberPrincipalSpend = optYuan(p.memberPrincipalSpend), memberGiftSpend = optYuan(p.memberGiftSpend)
   const bl: any = {}
   ;(p.baselines || []).forEach((b: any) => { bl[b.key] = { short: b.shortName, tag: b.tag, points: (b.points || []).map((x: number) => yuan(x)) } })
   const recent7 = (p.recent || []).map((x: number) => yuan(x))
   return {
     rev: yuan(p.rev), orders: p.orders, fixedDaily: yuan(p.fixed), expTotal: yuan(p.expense),
-    cardSpend, cardTopup: yuan(p.memberTopup || 0), gift: yuan(p.giftAmount || 0), giftCnt: p.giftCount || 0, disc: yuan(p.discountAmount || 0),
+    cardSpend, cardTopup: yuan(p.memberTopup || 0),
+    memberPrincipalSpend, memberGiftSpend, totalReceived: optYuan(p.totalReceived), turnover: optYuan(p.turnover), bizPeriodLabel: p.bizPeriodLabel ? String(p.bizPeriodLabel) : '', bizMd: bizMdOf(p.bizDate), gift: yuan(p.giftAmount || 0), giftCnt: p.giftCount || 0, disc: yuan(p.discountAmount || 0),
     baselines: Object.keys(bl).length ? bl : undefined, recent7: recent7.length ? recent7 : undefined, streakText: streakOf(recent7),
     team: p.staff ? p.staff.map((x: any) => ({ name: x.name, short: String(x.name || '').slice(-1), amt: yuan(x.amount), orders: x.orderCount || 0 })) : undefined,
     // 今晚这一段才有：这一班跨了几天没交、营业过几个晚上、今晚最晚一张单几点结的（打烊战报用）

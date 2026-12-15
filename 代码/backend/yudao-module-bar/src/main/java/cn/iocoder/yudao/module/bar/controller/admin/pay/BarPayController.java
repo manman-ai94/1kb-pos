@@ -341,9 +341,10 @@ public class BarPayController {
     // ========== 0.6.0 外场呼吧台收现金（BarCashCallService） ==========
 
     @PostMapping("/call-cashier")
-    @Operation(summary = "0.6.0 客人要付现金，外场呼吧台来收。人人能点；一张单同时只挂一条。回这一条的编号")
-    public CommonResult<Long> callCashier(@Valid @RequestBody SettleReqVO reqVO) {
-        return success(cashCallService.call(reqVO.getOrderId()));
+    @Operation(summary = "0.6.0 客人要付现金，外场呼吧台来收。人人能点；一张单同时只挂一条。回这一条的编号。"
+            + "0.9.3 跟 /bar/cash-call/call 一样可带 amount（分）、itemIds")
+    public CommonResult<Long> callCashier(@Valid @RequestBody BarCashCallController.CallReqVO reqVO) {
+        return success(cashCallService.call(reqVO.getOrderId(), reqVO.getAmount(), reqVO.getItemIds()));
     }
 
     @GetMapping("/cash-calls")

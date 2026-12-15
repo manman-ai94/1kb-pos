@@ -7,7 +7,8 @@ defineOptions({ options: { virtualHost: true } })
 // - 点会员卡进入手机号查余额 + 短信验证码核验扣款
 import { computed, ref, watch } from 'vue'
 import { state as coreState, fmt, showToast } from '../core'
-import { calcCheckoutMetrics, toggleSplitPick, verifyGroupVouchersNow, openWhiteQrPaymentModal, openCreditSignerModal, confirmCashCheckout, payCashPlusChannel, applyWipeAmount } from '../logic/checkout'
+import { calcCheckoutMetrics, toggleSplitPick, verifyGroupVouchersNow, openWhiteQrPaymentModal, openCreditSignerModal, confirmCashCheckout, payCashPlusChannel, applyWipeAmount, requestCashierFromCheckout, payScanThenCallCash } from '../logic/checkout'
+import { canCash } from '../logic/tables63'
 import { openTableDetail } from '../logic/tables'
 import { openMemberPaySheet } from '../logic/member63'
 import { live, pendingScanPayments, reopenPendingScan, cancelPendingScanById } from '../live'
@@ -15,6 +16,8 @@ import { quickBottleCheckInFromTable } from '../logic/lockers'
 
 const state = coreState as any
 const memberBtn = computed(() => (!live.on || (state.memberOn && state.canCash !== false)))
+// 0.9.3 #8 这个人能不能经手现金：不能的，点现金是推给吧台收（不算实收、不进钱箱），组合付先扫码、到账后再推剩下的现金；签单也要经手现金
+const cashier = computed(() => canCash())
 
 const m = computed<any>(() => {
   const t = state.tables.find((x: any) => x.id === state.activeTableId)
@@ -106,6 +109,11 @@ function onTapCash() {
   if (!m.value) return
   if (m.value.groupDue > 0) return showToast('请先核销团购套餐券', true)
   if (state.checkout.splitMode && !state.checkout.splitSelected.length) return showToast('请先勾选要分账结算的酒水', true)
+  if (!cashier.value) {
+    if (state.checkout.splitMode) return showToast('按品分账请扫码收；现金请整单呼吧台', true)
+    if (dueNum.value <= 0) return showToast('这张单现在没有要收的现金', true)
+    if (cashNum.value > 0 && cashNum.value < dueNum.value) return showToast('先点下面微信/支付宝收扫码那部分，到账后自动呼吧台收现金', true)
+  }
   cashModal.value = true
 }
 
@@ -113,6 +121,7 @@ function doConfirmCash() {
   const amt = cashToConfirm.value
   cashModal.value = false
   cashInput.value = ''
+  if (!cashier.value) return requestCashierFromCheckout(dueNum.value)
   confirmCashCheckout(amt, dueNum.value)
 }
 
@@ -126,6 +135,7 @@ function onTapChannel(ch: 'wx' | 'ali') {
       cashModal.value = true
       return
     }
+    if (!cashier.value && state.checkout.splitMode) return showToast('按品分账请整笔扫码；现金请整单呼吧台', true)
     mixModal.value = { label, key: ch, cash: cashNum.value, rem: remNum.value }
     return
   }
@@ -137,6 +147,7 @@ function doConfirmMix() {
   if (!info) return
   mixModal.value = null
   cashInput.value = ''
+  if (!cashier.value) return payScanThenCallCash(info.cash, info.label, info.key, info.rem)
   payCashPlusChannel(info.cash, info.label, info.key, info.rem)
 }
 </script>
@@ -244,7 +255,7 @@ function doConfirmMix() {
 
       <!-- 现金行：左「现金」确认按钮 + 右金额填写框（联台合并或按单分账时隐藏拆笔输入框防卡死） -->
       <view class="k63-pay-cash-row">
-        <view class="as-btn k63-pay-cash-btn" data-qa="checkout-cash-btn" @click="onTapCash()">{{ dueNum <= 0 ? '现金结清' : '现金' }}</view>
+        <view class="as-btn k63-pay-cash-btn" data-qa="checkout-cash-btn" @click="onTapCash()">{{ !cashier ? '现金·呼吧台' : dueNum <= 0 ? '现金结清' : '现金' }}</view>
         <view v-if="!disableCashSplit" class="k63-pay-cash-box">
           <text class="k63-pay-cash-pre font-mono-num">¥</text>
           <input
@@ -270,9 +281,9 @@ function doConfirmMix() {
       </view>
 
       <!-- 会员卡（查余额+验证码扣款） / 签单 -->
-      <view class="k63-pay-grid2">
+      <view v-if="memberBtn || cashier" class="k63-pay-grid2">
         <view v-if="memberBtn" class="as-btn k63-pay-sub k63-pay-mem" data-qa="checkout-member" @click="onTapMemberPay()">会员卡扣款</view>
-        <view class="as-btn k63-pay-sub" @click="openCreditSignerModal(dueNum)">签单挂账</view>
+        <view v-if="cashier" class="as-btn k63-pay-sub" @click="openCreditSignerModal(dueNum)">签单挂账</view>
       </view>
     </view>
 
@@ -307,13 +318,14 @@ function doConfirmMix() {
     <view v-if="cashModal" class="k63-cfm-mask">
       <view class="absolute inset-0 bg-black/80" @click="cashModal = false"></view>
       <view class="k63-cfm-card">
-        <view class="text-sm font-semibold text-[#F3F4F8]">现金收款确认结账</view>
-        <view class="text-xs text-[#8E93A4]">
+        <view class="text-sm font-semibold text-[#F3F4F8]">{{ cashier ? '现金收款确认结账' : '呼吧台收现金' }}</view>
+        <view v-if="!cashier" class="text-xs text-[#8E93A4] font-mono-num">{{ `推给吧台收 ${m.t.id} 现金 ${fmt(dueNum)}，吧台确认入箱后才算实收` }}</view>
+        <view v-else class="text-xs text-[#8E93A4]">
           {{ cashToConfirm >= dueNum ? `确认已收到客人现金 ${fmt(cashToConfirm)} 并结清 ${m.t.id} 桌？` : `确认先收现金 ${fmt(cashToConfirm)}？收完后还剩 ${fmt(dueNum - cashToConfirm)} 待结。` }}
         </view>
         <view class="k63-pay-grid2">
           <view class="as-btn k63-pay-sub" @click="cashModal = false">取消</view>
-          <view class="as-btn k63-pay-wx" data-qa="checkout-cash-confirm" @click="doConfirmCash()">确认收现</view>
+          <view class="as-btn k63-pay-wx" data-qa="checkout-cash-confirm" @click="doConfirmCash()">{{ cashier ? '确认收现' : '推给吧台' }}</view>
         </view>
       </view>
     </view>
@@ -322,11 +334,12 @@ function doConfirmMix() {
     <view v-if="mixModal" class="k63-cfm-mask">
       <view class="absolute inset-0 bg-black/80" @click="mixModal = null"></view>
       <view class="k63-cfm-card">
-        <view class="text-sm font-semibold text-[#F3F4F8]">确认混合收款结账</view>
-        <view class="text-xs text-[#8E93A4] font-mono-num">现金 {{ fmt(mixModal.cash) }} + {{ mixModal.label }} {{ fmt(mixModal.rem) }}，合计 {{ fmt(mixModal.cash + mixModal.rem) }}，确认结清 {{ m.t.id }} 桌？</view>
+        <view class="text-sm font-semibold text-[#F3F4F8]">{{ cashier ? '确认混合收款结账' : '先扫码 · 再呼吧台收现' }}</view>
+        <view v-if="!cashier" class="text-xs text-[#8E93A4] font-mono-num">客人先扫{{ mixModal.label }} {{ fmt(mixModal.rem) }}，到账后自动推现金 {{ fmt(mixModal.cash) }} 给吧台收</view>
+        <view v-else class="text-xs text-[#8E93A4] font-mono-num">现金 {{ fmt(mixModal.cash) }} + {{ mixModal.label }} {{ fmt(mixModal.rem) }}，合计 {{ fmt(mixModal.cash + mixModal.rem) }}，确认结清 {{ m.t.id }} 桌？</view>
         <view class="k63-pay-grid2">
           <view class="as-btn k63-pay-sub" @click="mixModal = null">取消</view>
-          <view class="as-btn k63-pay-wx" data-qa="checkout-mix-confirm" @click="doConfirmMix()">确认收款</view>
+          <view class="as-btn k63-pay-wx" data-qa="checkout-mix-confirm" @click="doConfirmMix()">{{ cashier ? '确认收款' : '亮码收款' }}</view>
         </view>
       </view>
     </view>

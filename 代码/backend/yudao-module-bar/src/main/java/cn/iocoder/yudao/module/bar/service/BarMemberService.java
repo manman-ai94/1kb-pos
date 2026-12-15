@@ -362,6 +362,61 @@ public class BarMemberService implements BarMemberHook {
         return out;
     }
 
+    @Override
+    public int[] spendSplitOf(Long orderId) {
+        if (orderId == null) {
+            return new int[]{0, 0};
+        }
+        int principal = 0, gift = 0;
+        for (BarMemberTxnDO t : txnMapper.selectList(new LambdaQueryWrapperX<BarMemberTxnDO>()
+                .eq(BarMemberTxnDO::getOrderId, orderId)
+                .in(BarMemberTxnDO::getType, BarMemberTxnDO.TYPE_SPEND, BarMemberTxnDO.TYPE_BACK))) {
+            // 扣卡是负数、退回是正数：加起来取反就是现在净扣了多少
+            principal -= t.getPrincipalDelta() == null ? 0 : t.getPrincipalDelta();
+            gift -= t.getGiftDelta() == null ? 0 : t.getGiftDelta();
+        }
+        return new int[]{Math.max(0, principal), Math.max(0, gift)};
+    }
+
+    @Override
+    public int giftSpendOf(DateRange range) {
+        return -txnMapper.selectList(new LambdaQueryWrapperX<BarMemberTxnDO>()
+                        .ge(BarMemberTxnDO::getBizDate, range.from()).le(BarMemberTxnDO::getBizDate, range.to())
+                        .in(BarMemberTxnDO::getType, BarMemberTxnDO.TYPE_SPEND, BarMemberTxnDO.TYPE_BACK))
+                .stream().mapToInt(t -> t.getGiftDelta() == null ? 0 : t.getGiftDelta()).sum();
+    }
+
+    @Override
+    public List<TableTopup> tableTopups(String tableNo, LocalDateTime from, LocalDateTime to) {
+        List<TableTopup> out = new ArrayList<>();
+        if (tableNo == null || tableNo.isBlank() || from == null) {
+            return out;
+        }
+        com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<BarMemberTxnDO> q = new LambdaQueryWrapperX<BarMemberTxnDO>()
+                .eq(BarMemberTxnDO::getTableNo, tableNo).eq(BarMemberTxnDO::getType, BarMemberTxnDO.TYPE_TOPUP)
+                .ge(BarMemberTxnDO::getOperatedAt, from);
+        if (to != null) {
+            q.le(BarMemberTxnDO::getOperatedAt, to);
+        }
+        List<BarMemberTxnDO> rows = txnMapper.selectList(q.orderByAsc(BarMemberTxnDO::getId).last("LIMIT 50"));
+        if (rows.isEmpty()) {
+            return out;
+        }
+        Map<Long, BarMemberCardDO> cards = new HashMap<>();
+        cardMapper.selectList(new LambdaQueryWrapperX<BarMemberCardDO>()
+                        .in(BarMemberCardDO::getId, rows.stream().map(BarMemberTxnDO::getCardId).collect(Collectors.toSet())))
+                .forEach(c -> cards.put(c.getId(), c));
+        for (BarMemberTxnDO t : rows) {
+            BarMemberCardDO card = cards.get(t.getCardId());
+            out.add(new TableTopup(t.getId(), t.getPrincipalDelta() == null ? 0 : t.getPrincipalDelta(),
+                    t.getGiftDelta() == null ? 0 : t.getGiftDelta(), t.getPayMethod(),
+                    t.getStaffId() != null ? t.getStaffId() : t.getOperatorId(),
+                    card == null ? null : card.getName(), card == null ? null : card.getPhoneTail(), t.getOperatedAt(),
+                    Boolean.TRUE.equals(t.getUndone())));
+        }
+        return out;
+    }
+
     /** 一段营业日里（两头都含）充值的本金，撤回的减掉。单位：分。看板"今日充值"用 */
     public int topupOf(DateRange range) {
         return txnMapper.selectList(new LambdaQueryWrapperX<BarMemberTxnDO>()

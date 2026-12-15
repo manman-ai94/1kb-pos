@@ -271,6 +271,54 @@ export async function cancelPendingMixedScan() {
   } finally { live.busy = false }
 }
 
+// ---------- 0.9.3 #8 没有"经手现金"权限的人：现金 + 微信/支付宝组合付 ----------
+// 先只亮扫码那一部分的码；客人扫码到账了，再把剩下的现金推成一条"待收现金"挂到桌台页上方，等吧台确认入箱。
+// 客人没扫（关了码）就什么都不推、什么都不记（交接单第 ⑦ 项第 1 条）。现金这一部分不在这里记账
+export function payScanThenCallCash(cashYuan: number, chLabel: string, chKey: string, scanYuan: number) {
+  if (live.busy) return
+  if (checkoutLost()) return leaveLostCheckout()
+  const tid = state.activeTableId as any
+  if (P.info && P.info.setDue > 0) return showToast('请先核销团购套餐券', true)
+  if (P.link && state.checkout.includeLinked && !state.checkout.splitMode) return showToast('联台合并结账请逐桌收：先取消合并', true)
+  if (!(scanYuan > 0) || !(cashYuan > 0)) return showToast('请填现金金额，剩下的再扫码', true)
+  ;(tmp as any).pendingMixedScan = null
+  ;(tmp as any).pendingCashCall = { tid, orderId: P.orderId, cashYuan, scanYuan, chKey, chLabel }
+  ;(tmp as any).qrChannel = chKey === 'ali' ? '支付宝' : '微信支付'
+  ;(tmp as any).qrKey = chKey === 'ali' ? 'ali' : 'wx'
+  openOverlay('WhiteQrPaymentModal', { due: scanYuan, tableId: tid })
+  showToast(`请客人先扫码付 ${fmt(scanYuan)}，到账后自动呼吧台收现金 ${fmt(cashYuan)}`)
+}
+export const cashCallRid = ridKeeper()
+// 码上点"客人已扫码到账"：先收扫码那一笔（模拟到账），到账了才推剩下的现金给吧台
+export async function confirmScanThenCallCash() {
+  const pc = (tmp as any).pendingCashCall
+  if (!pc || live.busy) return
+  ;(tmp as any).pendingCashCall = null
+  live.busy = true
+  let scanDone = false
+  try {
+    const method = METHOD[pc.chKey]
+    const id = await Api.pay(pc.orderId, method, fen(pc.scanYuan), false, cashCallRid.get())
+    cashCallRid.done()
+    await Api.fakeConfirm(id, method)
+    scanDone = true
+    // 推之前再看一眼：扫码到账后这张单还差多少（客人中途加酒、退品，以后端为准；吧台确认时还会按最新的数再核一遍）
+    await loadPay()
+    const left = P.info && P.info.orderId === pc.orderId ? Math.max(0, yuan(P.info.normalDue)) : pc.cashYuan
+    if (left > 0) await Api.callCashier(pc.orderId, fen(left))
+    await refreshTables()
+    closeOverlay()
+    ;(state as any).subScreen = null
+    state.tab = 'tables'
+    showToast(left > 0 ? `${pc.tid} ${pc.chLabel} ${fmt(pc.scanYuan)} 已到账 · 剩余现金 ${fmt(left)} 已推给吧台收` : `${pc.tid} ${pc.chLabel} ${fmt(pc.scanYuan)} 已到账，这张单已不差钱`)
+  } catch (e: any) {
+    if (e && e.code === Api.REQUEST_ID_REUSED) cashCallRid.done()
+    if (scanDone) showToast(`${pc.chLabel} 已到账，但呼吧台没成功：请在亮码页点「客人付现金 · 呼吧台」`, true)
+    else fail(e)
+    syncCheckoutAfterFail()
+  } finally { live.busy = false }
+}
+
 // 0.8.0 P0-1 结账页兜底：取消任意挂起的 STATUS_PENDING 扫码单
 export async function cancelPendingScanById(paymentId: number) {
   if (!paymentId || live.busy) return

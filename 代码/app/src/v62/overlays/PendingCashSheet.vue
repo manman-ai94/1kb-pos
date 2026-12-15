@@ -8,8 +8,14 @@ import { computed } from 'vue'
 import { fmt, closeOverlay } from '../core'
 import { cashCallRows, canCash, confirmCashDrawerIn, openCashBill } from '../logic/tables63'
 
+// only：0.9.3 #9 从桌台页上方横滑卡点进来时只列那一条
+const props = defineProps<{ only?: number | string }>()
 // openPendingCashSheet() 里拼 HTML 之前先算好的那两个
-const list = computed<any[]>(() => cashCallRows())
+const list = computed<any[]>(() => {
+  const all = cashCallRows()
+  if (props.only == null) return all
+  return all.filter((x: any) => x.key === props.only)
+})
 const isCashier = computed(() => canCash())
 </script>
 

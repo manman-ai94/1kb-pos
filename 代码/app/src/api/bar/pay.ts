@@ -603,8 +603,12 @@ export const refund = (paymentId: number, amount: number, reason: string, reques
 // ---------- 0.6.0 外场呼吧台收现金（现金收口到吧台） ----------
 /** 待收现金的一条。金额单位：分（现在该收多少，不是呼叫那一刻的数） */
 export interface CashCall { id: number; orderId: number; tableNo: string; amount: number; subNo?: number; guests?: number; openedAt?: number; calledAt: number; calledBy: string }
-/** 客人要付现金，呼吧台来收。人人能点；一张单同时只挂一条 */
-export const callCashier = (orderId: number) => request<number>('POST', '/bar/pay/call-cashier', { orderId })
+/**
+ * 客人要付现金，呼吧台来收。人人能点；一张单同时只挂一条（重复呼是更新同一条，不多出卡片）。
+ * 0.9.3 #8：amount（分）是组合付扫码到账后剩下要收的现金，只是给后端核对用的；真正该收多少还是后端按单上现在还差的算。
+ * 后端还没接这个字段时会忽略它，不影响原来的呼吧台
+ */
+export const callCashier = (orderId: number, amount?: number) => request<number>('POST', '/bar/pay/call-cashier', { orderId, amount: amount != null && amount > 0 ? amount : undefined })
 /** 待收现金的清单，人人能看；amount 是后端算的现在该收多少（含低消补差） */
 export const getCashCalls = () => request<CashCall[]>('GET', '/bar/pay/cash-calls')
 /** 吧台确认现金入箱：收这张单现在还差的数（现金），收齐就结清、桌子空出来。回收了多少分。要能经手现金 */

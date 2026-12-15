@@ -68,6 +68,8 @@ public class BarOrderController {
     @Resource
     private cn.iocoder.yudao.module.bar.service.BarCashCallService cashCallService;
     @Resource
+    private org.springframework.context.ApplicationContext applicationContext;
+    @Resource
     private cn.iocoder.yudao.module.bar.service.BarMinSpendService minSpendService;
     @Resource
     private BarOrderService orderService;
@@ -561,7 +563,72 @@ public class BarOrderController {
         // 几轮待出品跟桌台列表一个数：占着桌的算上这张桌接新单之前那几张没出品的，不占桌的是 0
         vo.setPendingBatchCount(orderService.pendingCounts(List.of(order)).getOrDefault(id, 0));
         vo.setRecent(orderService.isRecent(order));
+        // 0.9.3 #13 订单详情"消费 / 充值 / 赠送"三栏：这一桌这张单开着的那段时间里的会员充值（含撤回的，带 undone）、本单送出去的
+        fillTopupsAndGifts(vo, order, names);
         return success(vo);
+    }
+
+    /**
+     * 0.9.3 #13：topups = 这一桌从开台到清台（没清台的到结清，都没有的到现在）之间的会员充值（桌台内充卡，按桌号认，跟销售业绩排行一个认法）；
+     * gifts = 本单每一行送出去的（giftQuantity，开台例送也在，带 openGift）、送了又退的（voidGiftQuantity，界面画灰杠）。
+     * 金额单位是分；前端分三栏只用这里回的，不自己加总
+     */
+    private void fillTopupsAndGifts(OrderDetailRespVO vo, BarOrderDO order, Map<Long, String> names) {
+        List<TopupLine> topups = new ArrayList<>();
+        LocalDateTime to = order.getClearedAt() != null ? order.getClearedAt() : order.getClosedAt();
+        for (cn.iocoder.yudao.module.bar.service.BarMemberHook h
+                : applicationContext.getBeansOfType(cn.iocoder.yudao.module.bar.service.BarMemberHook.class).values()) {
+            for (cn.iocoder.yudao.module.bar.service.BarMemberHook.TableTopup t : h.tableTopups(order.getTableNo(), order.getOpenedAt(), to)) {
+                TopupLine l = new TopupLine();
+                l.setId(t.txnId());
+                l.setTxnId(t.txnId());
+                l.setPrincipal(t.principal());
+                l.setGift(t.gift());
+                l.setPayMethod(t.payMethod());
+                l.setStaffId(t.staffId());
+                l.setStaffName(t.staffId() == null ? "" : userName(t.staffId(), names));
+                l.setCardName(t.cardName() == null ? "" : t.cardName());
+                l.setPhoneTail(t.phoneTail() == null ? "" : t.phoneTail());
+                l.setAt(t.at());
+                l.setUndone(t.undone());
+                topups.add(l);
+            }
+        }
+        vo.setTopups(topups);
+        List<GiftLine> gifts = new ArrayList<>();
+        for (BatchRespVO b : vo.getBatches() == null ? List.<BatchRespVO>of() : vo.getBatches()) {
+            for (ItemRespVO it : b.getItems() == null ? List.<ItemRespVO>of() : b.getItems()) {
+                int g = it.getGiftQuantity() == null ? 0 : it.getGiftQuantity();
+                int vg = it.getVoidGiftQuantity() == null ? 0 : it.getVoidGiftQuantity();
+                if (g <= 0 && vg <= 0) {
+                    continue;
+                }
+                // 一行明细拆成两行：还算数的送（voided 假）、送了又退掉的（voided 真，界面画灰杠）
+                if (g > 0) {
+                    gifts.add(giftLine(it, g, false));
+                }
+                if (vg > 0) {
+                    gifts.add(giftLine(it, vg, true));
+                }
+            }
+        }
+        vo.setGifts(gifts);
+        vo.setTopupAmount(topups.stream().filter(t -> !Boolean.TRUE.equals(t.getUndone())).mapToInt(TopupLine::getPrincipal).sum());
+        vo.setGiftAmount(gifts.stream().filter(g -> !Boolean.TRUE.equals(g.getVoided())).mapToInt(GiftLine::getAmount).sum());
+    }
+
+    private static GiftLine giftLine(ItemRespVO it, int quantity, boolean voided) {
+        GiftLine l = new GiftLine();
+        l.setItemId(it.getId());
+        l.setName(it.getProductName());
+        l.setProductName(it.getProductName());
+        l.setSpecText(it.getSpecText());
+        l.setUnitPrice(it.getUnitPrice());
+        l.setQuantity(quantity);
+        l.setAmount(Math.multiplyExact(it.getUnitPrice() == null ? 0 : it.getUnitPrice(), quantity));
+        l.setVoided(voided);
+        l.setOpenGift(Boolean.TRUE.equals(it.getOpenGift()));
+        return l;
     }
 
     @GetMapping("/open-details")
@@ -586,6 +653,8 @@ public class BarOrderController {
             vo.setItemCount(vo.getBatches().stream().mapToInt(BatchRespVO::getItemCount).sum());
             vo.setPendingBatchCount(pending.getOrDefault(order.getId(), 0));
             vo.setRecent(recent.contains(order.getId()));
+            // 0.9.3 #13：跟 /get 回的一模一样（三栏的充值、赠送）
+            fillTopupsAndGifts(vo, order, names);
             return vo;
         }).toList());
     }
@@ -1083,6 +1152,54 @@ public class BarOrderController {
         private Boolean reopened;
         private Boolean canReopen;
         private List<BatchRespVO> batches;
+        /** 0.9.3 #13 "充值"栏：这一桌这张单开着那段时间里的会员充值（撤回的带 undone，界面画灰杠）。只有 /get 回 */
+        private List<TopupLine> topups;
+        /** 0.9.3 #13 "赠送"栏：本单送出去的（含开台例送、送了又退的份数）。只有 /get 回 */
+        private List<GiftLine> gifts;
+        /** 0.9.3 #13 三栏标题上的汇总（分）：充值本金合计（撤回的不算）、赠送原价合计（送了又退的 voided 行不算） */
+        private Integer topupAmount;
+        private Integer giftAmount;
+    }
+
+    /** 0.9.3 #13 订单详情"充值"栏的一笔。金额单位是分 */
+    @Data
+    public static class TopupLine {
+        /** 同 txnId（前端列表的键） */
+        private Long id;
+        private Long txnId;
+        /** 本金 */
+        private Integer principal;
+        /** 赠送 */
+        private Integer gift;
+        /** 1 微信 2 支付宝 3 现金 */
+        private Integer payMethod;
+        /** 业绩归属员工 */
+        private Long staffId;
+        private String staffName;
+        private String cardName;
+        private String phoneTail;
+        private LocalDateTime at;
+        /** 后来被撤回了 */
+        private Boolean undone;
+    }
+
+    /** 0.9.3 #13 订单详情"赠送"栏的一行。金额单位是分 */
+    @Data
+    public static class GiftLine {
+        private Long itemId;
+        /** 酒名（同 productName） */
+        private String name;
+        private String productName;
+        private String specText;
+        private Integer unitPrice;
+        /** 几份 */
+        private Integer quantity;
+        /** 原价 = 单价 × 份数 */
+        private Integer amount;
+        /** 这几份是送了又退掉的（界面画灰杠，不算进 giftAmount） */
+        private Boolean voided;
+        /** 开台例送 */
+        private Boolean openGift;
     }
 
     /** 今日订单的一行：一次结清，或者一次反结账。金额单位是分 */

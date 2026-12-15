@@ -17,10 +17,12 @@ const price = ref(m.value ? String(m.value.price) : '')
 const catId = ref<number>(m.value ? m.value.catId : cats.value.length ? cats.value[0].id : 0)
 // 0.6.7 可存酒：上新酒默认不可存
 const canStore = ref<boolean>(m.value ? !!m.value.canStore : false)
+// 0.9.3 #11 这款酒算不算业绩（计提）：默认算。能进这一页的（店主、有后台管理的）就能改
+const commissionable = ref<boolean>(m.value ? m.value.commissionable !== false : true)
 const val = (e: any) => String(e.detail.value || '')
 async function save() {
   if (live.busy) return
-  if (await shopSaveDrink({ id: props.drinkId || undefined, name: name.value, price: price.value, catId: catId.value, canStore: canStore.value })) closeOverlay()
+  if (await shopSaveDrink({ id: props.drinkId || undefined, name: name.value, price: price.value, catId: catId.value, canStore: canStore.value, commissionable: commissionable.value })) closeOverlay()
 }
 </script>
 
@@ -40,6 +42,13 @@ async function save() {
       <view class="grid grid-cols-2 gap-2">
         <view class="as-btn py-2 rounded-full text-[11px] text-center" :class="canStore ? 'btn-silver' : 'btn-dark'" data-qa="shop-drink-store-yes" @click="canStore = true">整瓶可存酒</view>
         <view class="as-btn py-2 rounded-full text-[11px] text-center" :class="!canStore ? 'btn-silver' : 'btn-dark'" data-qa="shop-drink-store-no" @click="canStore = false">不可存</view>
+      </view>
+      <view class="flex items-center justify-between px-1">
+        <view class="min-w-0">
+          <view class="text-xs text-[#F4F6FA]">计提业绩</view>
+          <view class="text-[10px] text-[#7D8498]">关掉后这款酒卖的钱不算业绩</view>
+        </view>
+        <view class="as-btn px-3.5 py-1.5 rounded-full text-[11px] text-center shrink-0" :class="commissionable ? 'btn-silver' : 'btn-dark'" data-qa="drink-commissionable" @click="commissionable = !commissionable">{{ commissionable ? '计提' : '不计提' }}</view>
       </view>
       <view class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center" data-qa="shop-menu-save" @click="save()">{{ m ? '保存修改（同步点单页）' : '立即上架酒单' }}</view>
     </view>

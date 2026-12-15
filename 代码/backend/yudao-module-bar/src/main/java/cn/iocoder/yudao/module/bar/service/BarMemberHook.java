@@ -34,6 +34,34 @@ public interface BarMemberHook {
     List<TopupPerf> topupPerfOfShift(Long shiftId);
 
     /**
+     * 0.9.3 这张单上会员卡现在一共扣了多少本金、多少赠送（扣卡的减掉退回卡里的），回 {本金, 赠送}，单位：分。
+     * 结清时冻结进结清记录（BarSettleService）。没有实现、没开通、没扣过卡回 {0, 0}
+     */
+    default int[] spendSplitOf(Long orderId) {
+        return new int[]{0, 0};
+    }
+
+    /**
+     * 0.9.3 一段营业日里（两头都含）会员卡消费里的赠送那一截（扣卡的减掉退回卡里的），单位：分。
+     * 看板把"会员消费"拆成本金和赠送用（本金 = 会员消费 − 赠送，两个加起来一定等于会员消费）
+     */
+    default int giftSpendOf(DateRange range) {
+        return 0;
+    }
+
+    /**
+     * 0.9.3 某一桌在 [from, to] 之间的会员充值（含后来撤回的，带 undone 标），订单详情"充值"那一栏用。没有实现回空
+     */
+    default List<TableTopup> tableTopups(String tableNo, LocalDateTime from, LocalDateTime to) {
+        return List.of();
+    }
+
+    /** 0.9.3 订单详情"充值"那一栏的一笔。金额单位是分 */
+    record TableTopup(Long txnId, int principal, int gift, Integer payMethod, Long staffId, String cardName, String phoneTail,
+                      LocalDateTime at, boolean undone) {
+    }
+
+    /**
      * 算业绩用的一笔充值或者撤回。金额单位是分。
      * staffId：业绩归属员工（撤回的是原来那一笔充值的归属员工）；principal：本金，充值是正、撤回是负（赠送的不算业绩，不在这里）；
      * undo：这一条是撤回；refTxnId：撤回的是哪一笔充值；undone：这一笔充值后来被撤回了；

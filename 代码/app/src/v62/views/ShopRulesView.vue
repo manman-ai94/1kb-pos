@@ -11,7 +11,7 @@ defineOptions({ options: { virtualHost: true } })
 //   · 没开通业绩提成、没开通会员储值的店，对应那一半写"未开通"。
 import { computed, ref, watch } from 'vue'
 import { state as coreState, fmt } from '../core'
-import { live, shopIsOwner, shopPerfOn, shopMemberOn, shopPresetReadable, shopSaveRates, shopSetSpecial, bpPct } from '../live'
+import { live, shopIsOwner, shopPerfOn, shopMemberOn, shopPresetReadable, shopSaveRates, shopSetSpecial, bpPct, shopSavePayCommission, PAY_COMM_DEFAULT, PAY_COMM_KEYS } from '../live'
 import { yuan } from '../live/shared'
 import { openEditTopupTierModal, openShopSpecialSheet } from '../logic/shop63'
 
@@ -47,6 +47,17 @@ async function delSpecial(sp: any) {
 // 点一行改金额（sp 是空就是新增）。只有店主
 function editSpecial(sp: any) { if (!owner.value) return; delId.value = 0; openShopSpecialSheet(sp ? sp.id : 0) }
 const tiers = computed<any[]>(() => shop.value.presets || [])
+
+// 0.9.3 #12 支付方式计提：六个开关，只有店主能改；调完点保存才存（只影响以后新结清的单）
+const PAY_COMM_LABEL: Record<string, string> = { wx: '微信支付', ali: '支付宝', cash: '现金', groupon: '团购', memberPrincipal: '会员本金消费', memberGift: '会员赠送消费' }
+const payCommSaved = computed<Record<string, boolean>>(() => shop.value.payComm || PAY_COMM_DEFAULT)
+const payCommDraft = ref<Record<string, boolean>>({ ...PAY_COMM_DEFAULT })
+watch(() => JSON.stringify(payCommSaved.value), () => { payCommDraft.value = { ...payCommSaved.value } }, { immediate: true })
+const payCommDirty = computed(() => PAY_COMM_KEYS.some((k) => payCommDraft.value[k] !== payCommSaved.value[k]))
+function togglePayComm(k: string) {
+  if (!owner.value) return
+  payCommDraft.value = { ...payCommDraft.value, [k]: !payCommDraft.value[k] }
+}
 </script>
 
 <template>
@@ -93,6 +104,22 @@ const tiers = computed<any[]>(() => shop.value.presets || [])
             </view>
           </view>
           <view v-if="perfOn && owner && dirty" class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center" data-qa="shop-rules-save" @click="!live.busy && shopSaveRates(drink, topup)">保存提成比例</view>
+        </view>
+
+        <view v-if="perfOn" class="space-y-2" data-qa="shop-rules-pay-comm">
+          <view class="flex items-center justify-between px-1">
+            <text class="text-[10.5px] text-[#8E95A8]">支付方式计提（改了只影响以后新结清的单）</text>
+            <text class="text-[10px] text-[#CFD6E6]">{{ owner ? '店主可改' : '只有店主能改' }}</text>
+          </view>
+          <view class="k63-sm-card">
+            <view v-for="k in PAY_COMM_KEYS" :key="k" class="k63-sm-div-row gap-2">
+              <text class="text-[#EEF1F7] truncate">{{ PAY_COMM_LABEL[k] }}</text>
+              <view v-if="owner" class="as-btn px-3 py-1 rounded-full text-[10.5px] text-center shrink-0" :class="payCommDraft[k] ? 'btn-silver' : 'btn-dark'" :data-qa="'pay-comm-' + k" @click="togglePayComm(k)">{{ payCommDraft[k] ? '计提' : '不计提' }}</view>
+              <text v-else class="text-[10.5px] shrink-0" :class="payCommDraft[k] ? 'text-[#F4F6FA]' : 'text-[#7D8498]'" :data-qa="'pay-comm-' + k">{{ payCommDraft[k] ? '计提' : '不计提' }}</text>
+            </view>
+          </view>
+          <view v-if="shop.payComm && !shop.payCommReady" class="text-[10px] text-[#7D8498] px-1" data-qa="pay-comm-not-ready">后端还没接上，先按默认显示（会员本金、会员赠送不计提）</view>
+          <view v-if="owner && payCommDirty" class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center" data-qa="pay-comm-save" @click="!live.busy && shopSavePayCommission(payCommDraft)">保存支付方式计提</view>
         </view>
 
         <view v-if="perfOn && rule && (specials.length || owner)" class="space-y-2" data-qa="shop-rules-specials">

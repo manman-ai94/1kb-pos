@@ -11,6 +11,8 @@ defineProps<{ due: number; tableId: string }>()
 const tmp = coreTmp as any
 
 function onCloseQr() {
+  // 0.9.3 #8 没有现金权限的组合付：客人没扫就关了码，什么都不推、什么都不记
+  tmp.pendingCashCall = null
   if (live.on && tmp.pendingMixedScan) {
     cancelPendingMixedScan()
     return
@@ -22,6 +24,7 @@ function pickChannel(label: string, key: 'wx' | 'ali') {
   if (live.on && tmp.pendingMixedScan) return
   tmp.qrChannel = label
   tmp.qrKey = key
+  if (tmp.pendingCashCall) { tmp.pendingCashCall.chKey = key; tmp.pendingCashCall.chLabel = key === 'ali' ? '支付宝' : '微信' }
 }
 
 // 原型：Array.from({length:49}, (_,i) => [...].includes(i) ? 黑 : 透明)
@@ -44,6 +47,7 @@ const qrCells = Array.from({ length: 49 }, (_, i) => QR_ON.includes(i))
           <view class="as-btn px-3 py-1 rounded-full text-[11px] text-center" :class="tmp.qrKey === 'ali' ? 'bg-[#111115] text-white' : 'bg-black/5 text-[#525668] opacity-50'" @click="pickChannel('支付宝', 'ali')">支付宝</view>
         </view>
         <view v-if="live.on && tmp.pendingMixedScan" class="text-[10px] text-[#8E93A4] mt-1.5">待付扫码中 · 如需换方式请点右上角 ✕ 取消待付</view>
+        <view v-if="tmp.pendingCashCall" class="text-[10px] text-[#8E93A4] mt-1.5 font-mono-num" data-qa="qr-cash-call-note">到账后剩余现金 {{ fmt(tmp.pendingCashCall.cashYuan) }} 推给吧台收</view>
       </view>
       <view class="w-44 h-44 mx-auto p-3 rounded-2xl border-2 border-[#111115] bg-white grid grid-cols-7 gap-1">
         <view v-for="(on, i) in qrCells" :key="i" class="rounded-[1px]" :class="on ? 'bg-[#111115]' : 'bg-transparent'"></view>

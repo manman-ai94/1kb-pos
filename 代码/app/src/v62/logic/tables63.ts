@@ -243,8 +243,8 @@ export function cashCallTables() {
 // 待收现金面板和桌台页那一条红条上的每一行。演示数据下照母本按桌算（一桌一行、金额是这桌没付的）；
 // 真数据下一行是一张单（搭了台的各算各的），金额是后端算的该收多少（含低消补差），确认入箱也按这一行来
 export function cashCallRows() {
-  if (live.on) return (state.cashCalls || []).map(c => ({ key: c.key, orderId: c.orderId, tid: c.tid, name: c.tid + ' 桌' + (c.sub ? ' · 搭台 #' + c.sub : ''), staff: c.by, guests: c.guests, openedAt: c.openedAt, amount: c.amount }));
-  return cashCallTables().map(t => ({ key: t.id, tid: t.id, name: t.id + ' 桌', staff: t.staff, guests: t.guests, openedAt: t.openedAt, amount: tableUnpaidSpend(t) }));
+  if (live.on) return (state.cashCalls || []).map(c => ({ key: c.key, orderId: c.orderId, tid: c.tid, sub: c.sub || 0, name: c.tid + ' 桌' + (c.sub ? ' · 搭台 #' + c.sub : ''), staff: c.by, guests: c.guests, openedAt: c.openedAt, calledAt: c.calledAt || '', amount: c.amount }));
+  return cashCallTables().map(t => ({ key: t.id, tid: t.id, sub: 0, name: t.id + ' 桌', staff: t.staff, guests: t.guests, openedAt: t.openedAt, calledAt: '', amount: tableUnpaidSpend(t) }));
 }
 
 // 现在这个人能不能经手现金。母本里是 state.role === 'boss'（老板 / 吧台收银）；
@@ -294,8 +294,16 @@ export function openCashBill(row) {
   if (live.on && row.orderId) { const f = (L as any).subIdxOfOrder; if (typeof f === 'function') state.activeSubBillIdx = f(row.tid, row.orderId); }
 }
 
-export function openPendingCashSheet() {
-  openOverlay('PendingCashSheet', {});
+// only：0.9.3 #9 从桌台页上方横滑卡点进来时只看那一条（直接核对金额、确认收现）
+export function openPendingCashSheet(only?) {
+  openOverlay('PendingCashSheet', only != null ? { only } : {});
+}
+
+// 0.9.3 #9 桌台页上方待收现金横滑卡点一下：能经手现金的直接弹出这一条去确认收现；不能的只提示
+export function tapCashCallCard(row) {
+  if (!row) return;
+  if (!canCash()) { showToast(`${row.tid} 待吧台收现金 ${fmt(row.amount)}（你没有收现金权限）`, true); return; }
+  openPendingCashSheet(row.key);
 }
 
 export function confirmCashDrawerIn(tid) {

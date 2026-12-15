@@ -27,7 +27,7 @@ import { live as liveMode } from '../live'
     <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
       <view class="px-5 py-3 space-y-2.5 pb-6">
         <view v-if="liveMode.on && liveMode.ready && !state.orders.length" class="text-xs text-[#6A6E80] text-center py-3">这一班还没有结过账的单</view>
-        <view v-for="o in state.orders" :key="o.id" class="p-3.5 rounded-2xl card-metal flex items-center justify-between cursor-pointer active:scale-[0.99] transition-transform" @click="openOrderDetailModal(o.id)">
+        <view v-for="o in state.orders" :key="o.id" class="p-3.5 rounded-2xl card-metal flex items-center justify-between cursor-pointer active:scale-[0.99] transition-transform" :data-qa="'order-row-' + o.id" @click="openOrderDetailModal(o.id)">
           <view>
             <view class="flex items-center gap-2">
               <text class="font-display text-sm font-semibold">{{ o.table }}</text>

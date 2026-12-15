@@ -41,6 +41,8 @@ public class BarProductSaveReqVO {
     private Boolean isNew = false;
     /** 0.6.7 是否可存酒（只是标记）。可不传：新增不传当 false，修改不传就不改 */
     private Boolean canStore;
+    /** 0.9.3 是否计提。可不传：新增不传当 true（计提），修改不传就不改 */
+    private Boolean commissionable;
     @Min(value = 0, message = "状态不对") @Max(value = 2, message = "状态不对")
     private Integer status = 0;
     private Integer sort = 0;

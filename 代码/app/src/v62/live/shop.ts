@@ -6,6 +6,7 @@ import * as Api from '@/api/bar'
 import { me } from '@/utils/session'
 import { state, fmt, showToast } from '../core'
 import { fail, fen, live, whoNow, yuan } from './shared'
+import { ridKeeper } from '@/utils/rid'
 import { refreshMenu, refreshStaff, refreshTables } from './tables'
 
 // ---------- 谁能看、谁能改 ----------
@@ -62,7 +63,7 @@ function setMenu(cats: any[], products: any[]) {
   cats.forEach((c) => { catName[c.id] = c.name })
   s.cats = cats.map((c) => ({ id: c.id, name: c.name }))
   // status：0 在售 1 沽清 2 下架。_raw 留着后端原样的一条：改酒是整条写回去的，没改的各栏要原样带上
-  s.products = products.map((p) => ({ id: p.id, name: p.name, catId: p.categoryId, cat: catName[p.categoryId] || '', price: yuan(p.price), soldOut: p.status === 1, off: p.status === 2, canStore: !!p.canStore, _raw: p }))
+  s.products = products.map((p) => ({ id: p.id, name: p.name, catId: p.categoryId, cat: catName[p.categoryId] || '', price: yuan(p.price), soldOut: p.status === 1, off: p.status === 2, canStore: !!p.canStore, commissionable: p.commissionable !== false, _raw: p }))
   s.menuReady = true
 }
 function setTables(areas: any[], tables: any[]) {
@@ -134,6 +135,8 @@ export async function loadShopTables() {
 export async function loadShopRules() {
   if (!shopCan()) return
   const s = box()
+  // 0.9.3 #12 支付方式计提：另取，取不到（后端还没接）就按默认显示，不弹错
+  if (shopPerfOn()) loadPayCommission().catch(() => {})
   try {
     // 没开通的那一半不去取（界面上写"未开通"），不报错
     if (shopPerfOn()) s.rule = await Api.getPerfRule()
@@ -220,7 +223,7 @@ export async function shopToggleSoldOut(m: any) {
   } catch (e) { fail(e); loadShopMenu() } finally { live.busy = false }
 }
 /** 上新酒、改酒：名称、售价（元）、分类。改价只影响以后新下的单（后端的规矩）。成了回真 */
-export async function shopSaveDrink(f: { id?: number; name: string; price: any; catId: number; canStore?: boolean }) {
+export async function shopSaveDrink(f: { id?: number; name: string; price: any; catId: number; canStore?: boolean; commissionable?: boolean }) {
   if (live.busy) return false
   const name = (f.name || '').trim(), price = Number(f.price)
   if (!name) { showToast('请填酒品名称', true); return false }
@@ -233,10 +236,10 @@ export async function shopSaveDrink(f: { id?: number; name: string; price: any; 
       const old = (await Api.getShopProduct(f.id).catch(() => null)) || (box().products.find((x: any) => x.id === f.id) || {})._raw
       if (!old) { showToast('这款酒已经不在酒单上了', true); return false }
       // 整条写回去：英文名、图、规格、口味、状态、排序都照原样带上，只换名称、售价、分类
-      await Api.updateShopProduct({ id: old.id, categoryId: f.catId, name, price: fen(price), enName: old.enName || undefined, picUrl: old.picUrl || undefined, costPrice: old.costPrice == null ? undefined : old.costPrice, specs: old.specs || undefined, flavor: old.flavor || undefined, tone: old.tone || undefined, strength: old.strength || undefined, sweetness: old.sweetness || undefined, freshness: old.freshness || undefined, isNew: !!old.isNew, status: old.status, sort: old.sort || 0, canStore: f.canStore == null ? !!old.canStore : !!f.canStore })
+      await Api.updateShopProduct({ id: old.id, categoryId: f.catId, name, price: fen(price), enName: old.enName || undefined, picUrl: old.picUrl || undefined, costPrice: old.costPrice == null ? undefined : old.costPrice, specs: old.specs || undefined, flavor: old.flavor || undefined, tone: old.tone || undefined, strength: old.strength || undefined, sweetness: old.sweetness || undefined, freshness: old.freshness || undefined, isNew: !!old.isNew, status: old.status, sort: old.sort || 0, canStore: f.canStore == null ? !!old.canStore : !!f.canStore, commissionable: f.commissionable == null ? old.commissionable !== false : !!f.commissionable })
       showToast(`已更新《${name}》售价 ${fmt(price)}`)
     } else {
-      await Api.createShopProduct({ categoryId: f.catId, name, price: fen(price), canStore: !!f.canStore })
+      await Api.createShopProduct({ categoryId: f.catId, name, price: fen(price), canStore: !!f.canStore, commissionable: f.commissionable !== false })
       showToast(`《${name}》已上架，点单页立即可点`)
     }
     await loadShopMenu()
@@ -443,4 +446,41 @@ export async function shopSavePositionGiftProducts(positionId: number, productId
     showToast(productIds == null ? '已设为全店商品可赠' : `已保存 ${productIds.length} 款可赠商品`)
     return true
   } catch (e) { fail(e); return false } finally { live.busy = false }
+}
+
+// ---------- 0.9.3 #12 支付方式计提（门店六个开关，只有店主能改）----------
+// 老板 2026-12-16 拍板的默认：微信、支付宝、现金、团购算业绩；会员本金、会员赠送不算（免得充卡和扣卡同一笔钱算两次）。
+// 后端还没接（取不到）时按这个默认显示、不让存（payCommReady 为假）
+export const PAY_COMM_DEFAULT = { wx: true, ali: true, cash: true, groupon: true, memberPrincipal: false, memberGift: false }
+export const PAY_COMM_KEYS = ['wx', 'ali', 'cash', 'groupon', 'memberPrincipal', 'memberGift'] as const
+const payCommOf = (r: any) => {
+  const o: any = {}
+  PAY_COMM_KEYS.forEach((k) => { o[k] = r && typeof r[k] === 'boolean' ? r[k] : (PAY_COMM_DEFAULT as any)[k] })
+  return o
+}
+export async function loadPayCommission() {
+  if (!shopCan()) return
+  const s = box()
+  try {
+    s.payComm = payCommOf(await Api.getPayCommission())
+    s.payCommReady = true
+  } catch (e) {
+    s.payComm = payCommOf(null)
+    s.payCommReady = false
+  }
+}
+export const payCommRid = ridKeeper()
+/** 存六个开关（只有店主；后端照样拦）。只影响以后新结清的单，历史单按结清那一刻冻结的规则不变。成了回真 */
+export async function shopSavePayCommission(v: Record<string, boolean>) {
+  if (live.busy) return false
+  if (!shopIsOwner()) { showToast('只有店主能改支付方式计提', true); return false }
+  if (!box().payCommReady) { showToast('后端还没接上支付方式计提，暂时存不了', true); return false }
+  live.busy = true
+  try {
+    await Api.savePayCommission(payCommOf(v), payCommRid.get())
+    payCommRid.done()
+    showToast('已保存支付方式计提：只影响以后新结清的单')
+    await loadPayCommission()
+    return true
+  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) payCommRid.done(); fail(e); return false } finally { live.busy = false }
 }

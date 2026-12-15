@@ -10,7 +10,7 @@ import { live } from '../live'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { state as coreState, fmt, showToast, tableUnpaidSpend, tableTotalSpend } from '../core'
 import { handleLiveEvent, openEmptyTableSheet, openReservedTableSheet, openPendingClearSheet, openTableDetail } from '../logic/tables'
-import { selectTableStatus, selectTableArea, getTableVisualState, tableGrouponMeta, formatOpenDuration, tableCustomerLabel, tableGiftAmount, tableTopupAmount, tableWineFlags, cashCallRows, canCash, openPendingCashSheet } from '../logic/tables63'
+import { selectTableStatus, selectTableArea, getTableVisualState, tableGrouponMeta, formatOpenDuration, tableCustomerLabel, tableGiftAmount, tableTopupAmount, tableWineFlags, cashCallRows, canCash, openPendingCashSheet, tapCashCallCard } from '../logic/tables63'
 
 const state = coreState as any
 const nowMs = ref(Date.now())
@@ -38,9 +38,8 @@ const counts = computed(() => {
   return c
 })
 
+// 0.9.3 #9 待收现金横滑区：一张卡一张单（金额是后端算的该收多少）；没有待收时整块不出、不占高度
 const cashCallList = computed<any[]>(() => cashCallRows())
-const cashCallIds = computed(() => cashCallList.value.map((x: any) => x.tid).filter((x: string, i: number, a: string[]) => a.indexOf(x) === i).join('/'))
-const cashCallAmt = computed(() => cashCallList.value.reduce((s: number, t: any) => s + t.amount, 0))
 
 // 母本里区域是写死的五个；真数据用店里自己建的区域
 const areas = computed<string[]>(() => (live.on ? ['全部', ...Array.from(new Set(state.tables.map((t: any) => t.area).filter(Boolean))) as string[]] : ['全部', '大厅', '吧台', '露台', '包厢']))
@@ -156,9 +155,31 @@ const topEv = computed(() => (state.liveEvents || []).find((e: any) => e.kind !=
       <text class="text-[#FF8DA3] shrink-0 whitespace-nowrap">{{ topEv.cta }} ›</text>
     </view>
 
-    <view v-if="cashCallList.length > 0" class="k63-cash-bar font-mono-num" data-qa="tables-cash-bar" @click="openPendingCashSheet()">
-      <text>● 吧台待收现金 · {{ cashCallIds }} 呼叫收银</text>
-      <text style="font-weight:600;">{{ fmt(cashCallAmt) }} {{ canCash() ? '去入箱' : '待吧台收' }} ›</text>
+    <!-- 0.9.3 #9 待收现金横滑区：状态栏下面、桌台网格上面；多单左右滑；能收现金的点卡片直接确认收现，不能的只看 -->
+    <view v-if="cashCallList.length > 0" class="mx-5 mt-2 shrink-0 fade-in" data-qa="tables-cash-strip">
+      <view class="flex items-center justify-between text-[11px] mb-1.5">
+        <view class="flex items-center gap-1.5 min-w-0">
+          <view class="w-1.5 h-1.5 rounded-full shrink-0 bg-[#C4253D]"></view>
+          <text class="text-[#F3F4F8] truncate">待收现金 · {{ cashCallList.length }} 单</text>
+        </view>
+        <text class="text-[#8E93A4] shrink-0" data-qa="tables-cash-all" @click="openPendingCashSheet()">{{ canCash() ? '全部 ›' : '待吧台收 ›' }}</text>
+      </view>
+      <scroll-view scroll-x enhanced :show-scrollbar="false" class="whitespace-nowrap no-scrollbar">
+        <view class="flex items-center gap-2">
+          <view
+            v-for="c in cashCallList"
+            :key="c.key"
+            class="as-btn shrink-0 px-3 py-2 rounded-2xl card-crimson"
+            style="width:132px;"
+            :data-qa="'tables-cash-card-' + c.key"
+            @click="tapCashCallCard(c)"
+          >
+            <view class="text-xs font-semibold text-[#F4F6FA] font-mono-num truncate">{{ c.tid }}{{ c.sub ? ' · 搭#' + c.sub : '' }}</view>
+            <view class="font-mono-num text-lg font-medium text-[#FF8DA3] truncate">{{ fmt(c.amount) }}</view>
+            <view class="text-[10px] text-[#9DA4B8] font-mono-num truncate">{{ c.staff || '值班' }}{{ c.calledAt ? ' · ' + c.calledAt : c.openedAt ? ' · ' + c.openedAt : '' }}</view>
+          </view>
+        </view>
+      </scroll-view>
     </view>
 
     <!-- 3-Column 5-State Luxury Dark-Glass Sculpted Floor Grid -->

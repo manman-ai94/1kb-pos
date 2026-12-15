@@ -75,6 +75,17 @@ export interface Pulse {
   to?: any
   /** 这一段里每个人的业绩，高的在前（开通了业绩和提成才有）。金额单位：分 */
   staff?: { name: string; amount: number }[] | null
+  /** 会员扣卡消费（本金 + 赠送），分 */
+  memberSpend?: number | null
+  /** 0.9.3 #17 会员扣卡里扣的本金、扣的赠送（分）。两者之和 = memberSpend。老后端没有这两个字段 */
+  memberPrincipalSpend?: number | null
+  memberGiftSpend?: number | null
+  /** 0.9.3 #18 收款总额（分）= 营业额 + 会员充值 − 会员消费 = 四渠道 + 会员充值，后端算好的 */
+  totalReceived?: number | null
+  /** 0.9.3 #18 营业额（分），后端有就用它，没有前端照旧用 实收 + 会员消费 */
+  turnover?: number | null
+  /** 0.9.3 #15 这一段的营业时段文案（如 12-16 06:00–次日06:00） */
+  bizPeriodLabel?: string | null
 }
 /** 6.2 风控日志里今天的另外几样：method 改收款方式、credit 签单、shift 盲盘交班（amount 是现金差额）。金额单位：分 */
 export interface AuditEntry {
@@ -127,6 +138,20 @@ export const saveAutoClearSetting = (autoClearAfterPay: boolean) =>
 export const saveDashboardCards = (cards: string[] | null) =>
   request<boolean>('POST', '/bar/shop/dashboard-cards-save', { cards })
 
+/** 0.9.3 #12 门店六种支付方式算不算业绩（计提）。会员本金、会员赠送默认不计（老板 2026-12-16 拍板：避免充卡和扣卡同一笔钱算两次） */
+export interface PayCommission {
+  wx: boolean
+  ali: boolean
+  cash: boolean
+  groupon: boolean
+  memberPrincipal: boolean
+  memberGift: boolean
+}
+export const getPayCommission = () => request<PayCommission>('GET', '/bar/shop/pay-commission')
+/** 只有店主能改；改了只影响以后新结清的单（结清那一刻的规则冻结在快照里） */
+export const savePayCommission = (body: PayCommission, requestId?: string) =>
+  request<PayCommission>('POST', '/bar/shop/pay-commission', { ...body, requestId: requestId || undefined })
+
 export interface DashboardCardsData {
   from: string
   to: string
@@ -142,7 +167,8 @@ export interface DashboardCardsData {
     totalQty: number
     items: { tableNo: string; productName: string; quantity: number; amount: number; reason: string; operatedAt: any }[]
   }[]
-  waiterOrderRank: { staffId: number; staffName: string; amount: number; itemCount: number; orderCount: number }[]
+  /** 0.9.3 #11：commissionableAmount 计提商品金额、nonCommissionableAmount 不计提商品金额、fixedCommission 单品固定提成（都是分，老后端没有） */
+  waiterOrderRank: { staffId: number; staffName: string; amount: number; itemCount: number; orderCount: number; commissionableAmount?: number | null; nonCommissionableAmount?: number | null; fixedCommission?: number | null }[]
   topupMethods?: { method: number; label: string; amount: number; count: number }[]
   topupLogs?: {
     txnId: number

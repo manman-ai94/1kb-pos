@@ -202,7 +202,7 @@ export async function refreshTables(): Promise<void> {
     }
     ;(topupsByTable[tno] = topupsByTable[tno] || []).push(item)
   })
-  ;(state as any).cashCalls = calls.map((c: any) => ({ key: c.id, orderId: c.orderId, tid: c.tableNo, sub: c.subNo || 0, amount: yuan(c.amount), amountFen: c.amount, by: c.calledBy || '', guests: c.guests || 0, openedAt: c.openedAt ? hhmm(c.openedAt) : '' }))
+  ;(state as any).cashCalls = calls.map((c: any) => ({ key: c.id, orderId: c.orderId, tid: c.tableNo, sub: c.subNo || 0, amount: yuan(c.amount), amountFen: c.amount, by: c.calledBy || '', guests: c.guests || 0, openedAt: c.openedAt ? hhmm(c.openedAt) : '', calledAt: c.calledAt ? hhmm(c.calledAt) : '' }))
   // 熟客小抄：按尾号记的称呼和口味，桌台详情顶上、存酒黑卡上带出来
   K.prefByTail = {}
   notes.forEach((n: any) => { K.prefByTail[n.tail] = { name: n.name, pref: n.pref } })
@@ -647,16 +647,21 @@ export async function loadQrDue(tid: string) {
     ;(state as any).qrDue = yuan(info.normalDue); (state as any).qrSetDue = yuan(info.setDue || 0)
   } catch (e) { fail(e) }
 }
-export async function requestCashierForCash(tid: string) {
+// 0.9.3 #8：结账页上没有"经手现金"权限的人点现金，也走这里（cashYuan 是这次要收的现金，orderId 是结账页正在结的那张单，
+// 搭了台的不一定是主单）。推的只是一条"待收现金"，不算实收、不进钱箱；吧台确认入箱才算。重复呼是更新同一条（后端管）
+export async function requestCashierForCash(tid: string, cashYuan?: number, orderId?: number) {
   if (live.busy) return
   const o = ord(tid)
-  if (!o || o.settled) return showToast(`${tid} 现在没有要收的钱`, true)
+  const oid = orderId || (o ? o.id : 0)
+  if (!oid || (!orderId && o && o.settled)) return showToast(`${tid} 现在没有要收的钱`, true)
   live.busy = true
   try {
-    await Api.callCashier(o.id)
+    await Api.callCashier(oid, cashYuan != null && cashYuan > 0 ? fen(cashYuan) : undefined)
     await refreshTables()
     closeOverlay()
-    showToast(`已呼叫吧台收银处理 ${tid} 现金买单（外场无手工收现权限）`, true)
+    // 从结账页呼的：收起结账页回桌台页，上面的待收现金条就能看到这一单
+    if ((state as any).subScreen === 'checkout') { (state as any).subScreen = null; state.tab = 'tables' }
+    showToast(`已推给吧台收现金 ${tid}${cashYuan != null && cashYuan > 0 ? ' ' + fmt(cashYuan) : ''}（不算实收，吧台确认入箱才算）`, true)
   } catch (e) { fail(e) } finally { live.busy = false }
 }
 export const cashRid = ridKeeper()

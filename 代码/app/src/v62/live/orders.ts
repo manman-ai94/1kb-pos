@@ -240,6 +240,8 @@ export const checkoutLost = () => {
   const physTableNo = t.parentTableNo || state.activeTableId
   return !!(P.info && P.info.orderId === P.orderId && (P.info.status !== 0 || P.info.onTable === false || (physTableNo && P.info.tableNo && P.info.tableNo !== physTableNo)))
 }
+/** 0.9.3 #8 结账页正在结的那张单的编号（搭了台的不一定是主单），呼吧台收现金时用 */
+export const checkoutOrderId = () => P.orderId
 export const syncCheckoutAfterFail = () => { Promise.all([loadPay(), refreshTables()]).catch(() => {}) }
 // 正在结的单不在了：收起结账页和它上面的面板，回桌台页（跟结清以后退出是同一套动作），提示一句。
 // 话里不说死"已结清"：也可能是转台、并台走了，钱还没收，让人回桌台看一眼
@@ -391,8 +393,57 @@ export async function refreshOrders() {
       // 明细加起来跟实结金额差多少：多出来的是优惠和抹零，少的是低消补差（订单详情里各补一行，让明细之和等于实结）
       _gap: forfeit ? 0 : yuan((r.lines || []).filter((l) => l.quantity > 0).reduce((s, l) => s + l.amount, 0) - r.payAmount),
       _refunded: reversed ? 0 : yuan(r.refundAmount || 0),
+      // 0.9.3 #13 订单列表直接带回来的充值、赠送（老后端没有就是空，点开详情时再按单取一遍）
+      _topups: Array.isArray((r as any).topups) ? (r as any).topups.map(topupRowOf) : null,
+      _gifts: Array.isArray((r as any).gifts) ? (r as any).gifts.map(giftRowOf) : null,
     }
   })
+}
+
+// ---------- 0.9.3 #13 订单详情的「消费 / 充值 / 赠送」三栏 ----------
+const topupRowOf = (t: any) => ({
+  id: t.id || 0, who: [t.cardName || '会员', t.phoneTail || ''].filter(Boolean).join(' · '),
+  // 金额只用后端给的：有 amount 用 amount，没有用本金（principal / principalDelta）
+  amount: yuan(t.amount != null ? t.amount : t.principal != null ? t.principal : t.principalDelta || 0),
+  gift: yuan(t.gift != null ? t.gift : t.giftDelta || 0),
+  pay: LABEL[t.payMethod] || '', staff: t.staffName || '', time: t.at ? hhmm(t.at) : t.operatedAt ? hhmm(t.operatedAt) : '', undone: !!t.undone,
+})
+const giftRowOf = (g: any) => ({ name: g.name || '', qty: g.quantity || 1, amount: g.amount == null ? null : yuan(g.amount), voided: !!g.voided, openGift: !!g.openGift, reason: g.reason || '' })
+// 单上的赠送（订单列表没带时，从这张单的明细里找：送了几份、退掉的赠品几份）
+function giftsOfDetail(d: any) {
+  const out: any[] = []
+  ;((d && d.batches) || []).forEach((b: any) => (b.items || []).forEach((it: any) => {
+    if (it.kind === Api.KIND_IN_SET) return
+    const left = (it.quantity || 0) - (it.voidQuantity || 0)
+    const gift = Math.min(it.giftQuantity || 0, left)
+    const voidGift = Math.min(it.voidQuantity || 0, Number(it.voidGiftQuantity) || 0)
+    // 每行的原价 = 单价 × 份数（只是这一行写多少，不加总成别的数）；开台例送照桌台详情写 ¥0
+    if (gift > 0) out.push({ name: it.productName || '', qty: gift, amount: it.openGift ? 0 : yuan(it.unitPrice * gift), voided: false, openGift: !!it.openGift, reason: it.crossFrom ? '来自 ' + it.crossFrom : '' })
+    if (voidGift > 0) out.push({ name: it.productName || '', qty: voidGift, amount: it.openGift ? 0 : yuan(it.unitPrice * voidGift), voided: true, openGift: !!it.openGift, reason: '' })
+  }))
+  return out
+}
+let extraSeq = 0
+/** 打开订单详情时取它的充值、赠送两栏。列表里带了就直接用；没带就按单取一遍明细（取不到两栏写"暂无"，消费栏照旧） */
+export async function loadOrderDetailExtra(oid: string) {
+  const o: any = state.orders.find((x: any) => x.id === oid)
+  if (!o) return
+  const seq = ++extraSeq
+  const box: any = { oid, loading: true, topups: o._topups || [], gifts: o._gifts || [] }
+  ;(state as any).orderExtra = box
+  if (o._topups && o._gifts) { box.loading = false; return }
+  try {
+    const d: any = await Api.getOrder(o._orderId)
+    if (seq !== extraSeq) return
+    ;(state as any).orderExtra = {
+      oid, loading: false,
+      topups: o._topups || (Array.isArray(d && d.topups) ? d.topups.map(topupRowOf) : []),
+      gifts: o._gifts || (Array.isArray(d && d.gifts) ? d.gifts.map(giftRowOf) : giftsOfDetail(d)),
+    }
+  } catch (e) {
+    if (seq !== extraSeq) return
+    ;(state as any).orderExtra = { ...box, loading: false }
+  }
 }
 
 export const methodRid = ridKeeper()

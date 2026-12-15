@@ -15,6 +15,9 @@ const activeIdx = computed(() => Math.min(v63RankUi().activeBillIdx[key.value] |
 const b = computed<any>(() => bills.value[activeIdx.value] || {})
 const cardBill = (x: any) => x.kind === 'member_spend'
 const isCard = computed(() => cardBill(b.value))
+// 0.9.3 #12 扣卡消费算不算业绩改由门店"支付方式计提"开关定（默认会员本金、会员赠送都不计）：
+// 后端给这一桌算了业绩（amt > 0）就照实写"计"，没算就还是"不计"
+const cardCounted = computed(() => isCard.value && Number(b.value.amt || 0) > 0)
 // 桌号胶囊的样子：扣卡消费是灰虚线，选中的是亮的
 const chipCls = (x: any, idx: number) => (cardBill(x) ? 'k63-tm-seat-chip-muted ' : '') + (idx === activeIdx.value ? 'k63-tm-seat-chip-on' : '')
 // 母本：没带明细的桌给一行汇总，提成按 8% 估。真数据下明细和提成都是后端给的，没有就是没有，不估
@@ -25,9 +28,9 @@ const items = computed<any[]>(() => b.value.items || (live.on ? [] : [{
 }]))
 // 提成看不看得到：没有"看账和提成"权限的人后端回的是空，这时右边的提成列和下面的提成合计都不出（不能写成 ¥0，会让人以为提成规则坏了）
 const showComm = computed(() => !(live.on && (b.value.comm === null || items.value.some((it: any) => it.comm === null))))
-const totalComm = computed(() => (isCard.value ? 0 : live.on && b.value.comm != null ? b.value.comm : Math.round(items.value.reduce((s: number, it: any) => s + Number(it.comm || 0), 0) * 10) / 10))
+const totalComm = computed(() => (isCard.value && !cardCounted.value ? 0 : live.on && b.value.comm != null ? b.value.comm : Math.round(items.value.reduce((s: number, it: any) => s + Number(it.comm || 0), 0) * 10) / 10))
 // 一行提成怎么写：扣卡消费写"不计"；有正有负（撤回充卡是负的）照实写；0 写 提 ¥0
-const commText = (it: any) => (isCard.value ? '不计' : '提 ' + fmtComm(it.comm))
+const commText = (it: any) => (isCard.value && !cardCounted.value ? '不计' : '提 ' + fmtComm(it.comm))
 const commColor = (it: any) => (it.comm > 0 ? '#F08A9B' : it.comm < 0 ? '#9DA4B8' : '#63697B')
 </script>
 
@@ -36,6 +39,11 @@ const commColor = (it: any) => (it.comm > 0 ? '#F08A9B' : it.comm < 0 ? '#9DA4B8
     <view class="text-[11px] text-[#63697B] py-2 text-center">暂无对应桌台</view>
   </view>
   <view v-else class="k63-tm-acc-box" data-qa="rank-expanded" @click.stop>
+    <!-- 0.9.3 #12 这一段这个人的两块提成：有效业绩那部分、充值那部分（后端算好的；没给或没权限看就不出） -->
+    <view v-if="p.effComm != null || p.topupComm != null" class="k63-tm-det-meta font-mono-num" data-qa="rank-perf-comm">
+      <text v-if="p.effComm != null">有效 {{ fmt(p.effAmt || 0) }} · 提 <text style="color:#F08A9B;">{{ fmtComm(p.effComm) }}</text></text>
+      <text v-if="p.topupComm != null">充值 {{ fmt(p.topupAmt || 0) }} · 提 <text style="color:#F08A9B;">{{ fmtComm(p.topupComm) }}</text></text>
+    </view>
     <!-- 上排：纯桌号切换胶囊（充卡归入对应桌台明细） -->
     <view class="k63-tm-seat-row no-scrollbar">
       <view v-for="(x, idx) in bills" :key="idx" class="k63-tm-seat-chip font-mono-num shrink-0" :class="chipCls(x, idx)" :data-qa="'rank-seat-' + idx" @click.stop="selectV63RankSeat(key, idx)">{{ cardBill(x) ? x.table + '·扣卡' : x.table }}</view>
@@ -44,7 +52,7 @@ const commColor = (it: any) => (it.comm > 0 ? '#F08A9B' : it.comm < 0 ? '#9DA4B8
     <!-- 下方：当前选中桌号的商品、充卡、金额与提成详情 -->
     <view class="k63-tm-det-meta font-mono-num">
       <text>{{ b.table }} · {{ b.time }} · {{ b.pay }}{{ b.qr ? ' · 扫码' : '' }}</text>
-      <text :style="'color:' + (isCard ? '#7D8498' : '#F4F6FA') + ';'">{{ isCard ? `扣卡 ${fmt(b.cardPaid || 0)}（不计）` : `实收 ${fmt(b.amt)}${b.salesAmt !== b.amt ? ` / 销${fmt(b.salesAmt)}` : ''}` }}</text>
+      <text :style="'color:' + (isCard ? '#7D8498' : '#F4F6FA') + ';'">{{ isCard ? `扣卡 ${fmt(b.cardPaid || 0)}${cardCounted ? ' · 计 ' + fmt(b.amt) : '（不计）'}` : `实收 ${fmt(b.amt)}${b.salesAmt !== b.amt ? ` / 销${fmt(b.salesAmt)}` : ''}` }}</text>
     </view>
 
     <view class="k63-tm-det-list no-scrollbar">
@@ -64,7 +72,7 @@ const commColor = (it: any) => (it.comm > 0 ? '#F08A9B' : it.comm < 0 ? '#9DA4B8
     </view>
 
     <view class="k63-tm-det-foot font-mono-num">
-      <text class="text-[10.5px] text-[#8E95A8] truncate">{{ b.diffNote || (isCard ? '充卡时已计提成，本次不重复计' : showComm ? '按实收计提成' : '') }}</text>
+      <text class="text-[10.5px] text-[#8E95A8] truncate">{{ b.diffNote || (isCard && !cardCounted ? '充卡时已计提成，本次不重复计' : showComm ? (p.effAmt != null ? '按有效业绩计提成' : '按实收计提成') : '') }}</text>
       <text v-if="showComm" class="shrink-0 font-medium" :style="'color:' + (totalComm > 0 ? '#F08A9B' : '#7D8498') + ';'">提成合计 {{ totalComm > 0 ? '+' : '' }}{{ fmtComm(totalComm) }}</text>
     </view>
   </view>

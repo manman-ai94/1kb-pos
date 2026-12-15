@@ -1100,7 +1100,8 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
         <view class="k63-td-row4">
           <view class="as-btn k63-td-sub-btn" data-qa="td-verify" @click="doGroupVerify()">验券</view>
           <view class="as-btn k63-td-sub-btn" data-qa="td-topup" @click="doTopup()">充值</view>
-          <view class="as-btn k63-td-sub-btn" data-qa="td-store-wine" @click="doStoreWine()">存酒</view>
+          <!-- 0.9.3 #16 勾了商品时跟「退品 / 换品」一样亮起来，带件数；没勾时照旧点进去挑可存的酒 -->
+          <view class="as-btn" :class="hasChecked ? 'k63-td-act-swap k63-td-act-swap-on' : 'k63-td-sub-btn'" data-qa="td-store-wine" @click="doStoreWine()">存酒{{ hasChecked ? ' (' + checkedItems.length + ')' : '' }}</view>
           <view class="as-btn k63-td-sub-btn" data-qa="td-take-wine" @click="doTakeWine()">取酒</view>
         </view>
       </view>

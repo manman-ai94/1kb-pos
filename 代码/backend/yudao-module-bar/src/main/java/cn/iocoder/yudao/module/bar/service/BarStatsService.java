@@ -156,6 +156,34 @@ public class BarStatsService {
     }
 
     /**
+     * 0.9.3 一段营业日里每个人的计提商品金额（P计）和不计提商品金额（P不），键是点单人，值是 {P计, P不}，单位：分。
+     * 跟 {@link #performance(DateRange)} 取的是同一批结清记录和结清后的退款：结清的加、反结账的减，
+     * 结清后退掉的真金白银按 BarShareService.replay 扣在哪几行就从那几行的类别上减（退回卡里的也减：那几杯的钱确实退了）。
+     * 销售业绩排行（BarTeamRankService）用：有效业绩 = 业绩 − 充值；扣减 = P计 − 有效业绩
+     */
+    public Map<Long, int[]> commissionSplit(DateRange range) {
+        Map<Long, int[]> out = new HashMap<>();
+        for (BarOrderSettleDO s : settleService.listByDates(range)) {
+            int sign = BarSettleService.sign(s);
+            for (BarShareService.ItemShare x : BarShareService.split(s).items()) {
+                if (x.share() == 0) {
+                    continue;
+                }
+                out.computeIfAbsent(x.userId(), k -> new int[2])[x.commissionable() ? 0 : 1] += sign * x.share();
+            }
+        }
+        refundCuts(afterSettleRefunds(range)).values().forEach(cut -> {
+            BarShareService.Replay replay = cut.replay();
+            replay.take(cut.refund().getId()).forEach((key, v) -> {
+                BarShareService.ItemShare x = replay.split().line(key);
+                out.computeIfAbsent(replay.owners().getOrDefault(key, BarShareService.SELF_ORDER), k -> new int[2])
+                        [x == null || x.commissionable() ? 0 : 1] -= v;
+            });
+        });
+        return out;
+    }
+
+    /**
      * 结清之后的这几笔退款，各从哪几行、谁头上扣了多少（键是退款的编号）。业绩（这里）和提成（BarPerfService）都用它，两边扣法一样。
      * 每一笔按它挂的那条结清记录（见 {@link #refundTargets}），连同挂在同一条上的、前前后后的退款，从第一笔起一笔一笔扣
      * （BarShareService.replay：按杯退的照勾的扣，退套餐券只扣它付的那一行套餐，别的只从单点里按还没被扣掉的摊）。
@@ -809,6 +837,8 @@ public class BarStatsService {
         out.setPoints(points);
         out.setFrom(whole.from());
         out.setTo(whole.to());
+        // 0.9.3 #15 营业时段文案：一天是"12-16 06:00–次日06:00"（按开着那一班的营业日，跨 6 点没交班也对得上），几天是"12-15–12-21"
+        out.setBizPeriodLabel(periodLabel(whole));
 
         // ===== 0.6.0（6.3 看板）多带的几样 =====
         // 赠送（手动送的加按优惠送的，原价）和整单优惠让了多少："营业额"是前端拿 实收 + 赠送 + 优惠 现算的
@@ -870,6 +900,16 @@ public class BarStatsService {
         }
         out.setRecent(recent);
         return out;
+    }
+
+    /** 0.9.3 #15 一段营业日的时段文案（6 点只写在 BarBizDayService.CUT_HOUR 一处） */
+    static String periodLabel(DateRange range) {
+        java.time.format.DateTimeFormatter md = java.time.format.DateTimeFormatter.ofPattern("MM-dd");
+        if (range.from().equals(range.to())) {
+            String hh = String.format("%02d:00", BarBizDayService.CUT_HOUR);
+            return range.from().format(md) + " " + hh + "–次日" + hh;
+        }
+        return range.from().format(md) + "–" + range.to().format(md);
     }
 
     private static LocalDateTime later(LocalDateTime a, LocalDateTime b) {
@@ -987,6 +1027,20 @@ public class BarStatsService {
         private Integer memberTopup;
         /** 0.6.0 这一段会员卡扣卡收的（退回卡里的减掉），单位：分，就是各渠道里方式 5 那一路。开通了会员储值才有 */
         private Integer memberSpend;
+        /** 0.9.3 #17 会员消费拆开：本金、赠送（分）。两个加起来 = memberSpend（会员卡扣的，退回卡里的减掉）。控制器填 */
+        private Integer memberPrincipalSpend;
+        private Integer memberGiftSpend;
+        /**
+         * 0.9.3 #18 收款总额（分）= 微信 + 支付宝 + 现金 + 团购 + 会员充值净额（cardTopup，只算本金，撤回的减掉）
+         * = 营业额 turnover + cardTopup − (memberPrincipalSpend + memberGiftSpend)，两式后端恒等、不差一分。控制器填
+         */
+        private Integer totalReceived;
+        /** 0.9.3 #18 折后营业额（分）= 四渠道实收 rev + 会员消费（本金 + 赠送）。控制器填 */
+        private Integer turnover;
+        /** 0.9.3 #18 会员充值净额（分）：充值的本金，撤回的减掉；赠送的不是收到的钱，不算。控制器填 */
+        private Integer cardTopup;
+        /** 0.9.3 #15 营业时段文案：一天 "12-16 06:00–次日06:00"，几天 "12-15–12-21" */
+        private String bizPeriodLabel;
         /** 这一段里每个人的业绩，高的在前（开通了业绩和提成才有，由控制器填）。看板"团队业绩"翻到过去时用 */
         private List<PulseStaff> staff;
     }

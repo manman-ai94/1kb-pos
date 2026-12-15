@@ -71,6 +71,13 @@ public class BarOrderSettleDO extends BaseDO {
      * 怎么从每一行上剔掉见 BarShareService 开头第四部分。老记录由建表脚本 081 补；反结账记录原样照抄
      */
     private Integer memberPaid;
+    /** 0.9.3 结清那一刻会员卡扣的本金、赠送（分），两个加起来 = memberPaid。老记录是 0（加起来对不上时引擎当全是本金，见 BarEffectivePerf） */
+    private Integer memberPrincipalPaid;
+    private Integer memberGiftPaid;
+    /** 0.9.3 结清那一刻冻结的门店"支付方式计提"开关（JSON）。空 = 0.9.3 之前的老记录，按 0.6.4 口径（会员卡扣款不计提） */
+    private String payCommissionJson;
+    /** 0.9.3 结清那一刻按冻结的开关算出的"不计提的支付方式收的钱"（分，M不），夹在 0 和应收之间。空 = 老记录（当 memberPaid） */
+    private Integer payNocommAmount;
     /** 6.2 低消补差：结清时合计不到低消、补上的那一截。已经含在应收里 */
     private Integer minDiff;
     /** 6.2 签单那一刻记的、钱还没回来：不算单数、业绩、提成。回款时另记一条不带这个标记的（见 BarSettleService） */
@@ -135,6 +142,8 @@ public class BarOrderSettleDO extends BaseDO {
         private Integer kind;
         /** 团购套餐那一行：哪个团购项目（提成规则里单设的套餐按它找） */
         private Long grouponId;
+        /** 0.9.3 结清那一刻这款商品"是否计提"（抄的酒单上的开关）。老记录、套餐那一行是空，当计提 */
+        private Boolean commissionable;
     }
 
 }

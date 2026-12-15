@@ -34,5 +34,9 @@ public class BarLiveEventDO extends BaseDO {
     private Integer status;
     private Long handledBy;
     private LocalDateTime handledAt;
+    /** 0.9.3 待收现金（kind cash）：指定收多少（分，组合付扫码到账后剩的现金）。空 = 收这张单还差的全部 */
+    private Integer cashAmount;
+    /** 0.9.3 待收现金：按品分账勾的明细编号（从小到大、逗号分隔）。空 = 整单 */
+    private String cashItems;
 
 }

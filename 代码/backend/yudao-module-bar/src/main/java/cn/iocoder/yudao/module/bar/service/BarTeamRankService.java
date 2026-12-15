@@ -100,6 +100,9 @@ public class BarTeamRankService {
         List<BarRefundDO> refunds = statsService.afterSettleRefunds(range);
         List<TopupPerf> topups = statsService.topupsOf(range);
         Map<Long, BarStatsService.Perf> perf = statsService.performance(range);
+        // 0.9.3 每人的计提商品金额、不计提商品金额（P计、P不）；有提成权限的再取提成表（有效业绩的提成、充值提成）
+        Map<Long, int[]> commSplit = statsService.commissionSplit(range);
+        BarPerfService.Sheet sheet = showCommission ? perfService.sheet(range) : null;
 
         // 这一段里结清又反结账的那几条不列明细（两条抵掉了）
         Set<Long> reversedHere = new HashSet<>();
@@ -165,6 +168,18 @@ public class BarTeamRankService {
             st.setSalesAmount(sold);
             st.setOrderCount(p.getOrderCount());
             st.setTopupAmount(p.getTopupAmount());
+            // 0.9.3 五项（交接单 #12）：有效业绩 = 业绩 − 充值；扣减 = 计提金额 − 有效业绩（所以 有效 = 计提 − 扣减 恒成立）
+            int[] cs = commSplit.getOrDefault(userId, new int[2]);
+            int effective = p.getAmount() - p.getTopupAmount();
+            st.setCommissionableAmount(cs[0]);
+            st.setNonCommissionableAmount(cs[1]);
+            st.setEffectiveAmount(effective);
+            st.setDeductAmount(cs[0] - effective);
+            if (sheet != null) {
+                BarPerfService.Line line = sheet.of(userId);
+                st.setTopupCommission(line.getTopupCommission());
+                st.setEffectiveCommission(line.getCommission() - line.getTopupCommission());
+            }
             st.setBookedTables(booking);
             st.setBills(sorted(mine));
             staff.add(st);
@@ -226,7 +241,7 @@ public class BarTeamRankService {
         // 送出去的那几份：原价算进销售业绩（单上有扣卡的，跟着整张单的比例剔）
         int giftValue = 0;
         for (BarOrderItemDO g : gifts) {
-            int value = part(Math.multiplyExact(nz(g.getUnitPrice()), nz(g.getGiftQuantity())), nz(s.getPayAmount()) - split.memberPaid(), nz(s.getPayAmount()));
+            int value = part(Math.multiplyExact(nz(g.getUnitPrice()), nz(g.getGiftQuantity())), nz(s.getPayAmount()) - split.deduct(), nz(s.getPayAmount()));
             giftValue += value;
             orderItems.add(item(g.getProductName(), nz(g.getGiftQuantity()), 0, value, showCommission ? 0 : null, false, "赠"));
         }
@@ -278,7 +293,7 @@ public class BarTeamRankService {
         }
         for (BarOrderItemDO g : gifts) {
             if (ownerOf(g) == userId) {
-                sum += part(Math.multiplyExact(nz(g.getUnitPrice()), nz(g.getGiftQuantity())), nz(s.getPayAmount()) - split.memberPaid(), nz(s.getPayAmount()));
+                sum += part(Math.multiplyExact(nz(g.getUnitPrice()), nz(g.getGiftQuantity())), nz(s.getPayAmount()) - split.deduct(), nz(s.getPayAmount()));
             }
         }
         return sum;
@@ -554,8 +569,20 @@ public class BarTeamRankService {
         private int salesAmount;
         /** 笔数：结清的单数 + 充值的笔数（反结账、撤回的减掉；全是扣卡付的单不算） */
         private int orderCount;
-        /** 其中充值的本金 */
+        /** 其中充值的本金（0.9.3 五项里的"充值业绩"） */
         private int topupAmount;
+        /** 0.9.3 计提金额（P计）：计提商品分到的钱，结清后退掉的减掉，不含充值 */
+        private int commissionableAmount;
+        /** 0.9.3 不计提金额（P不）：不计提商品分到的钱 */
+        private int nonCommissionableAmount;
+        /** 0.9.3 扣减业绩 = 计提金额 − 有效业绩（默认开关下就是会员卡扣的那一截） */
+        private int deductAmount;
+        /** 0.9.3 有效业绩 = 计提金额 − 扣减业绩 = 实收业绩 amount − 充值业绩 topupAmount */
+        private int effectiveAmount;
+        /** 0.9.3 有效业绩那部分的提成（按比例 + 指定酒款 + 套餐，退款、反结账扣回后）。看不了提成的人是空 */
+        private Integer effectiveCommission;
+        /** 0.9.3 充值提成（撤回的减掉）。看不了提成的人是空 */
+        private Integer topupCommission;
         /** 这个人订了几桌 */
         private int bookedTables;
         /** 明细，新的在前，"吧台"在最后，最多 30 条 */
