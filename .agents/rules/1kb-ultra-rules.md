@@ -13,7 +13,7 @@ description: "1Kb 酒吧收银系统 Antigravity 开发、全自动工具调度�
 
 - **当前模式**：**`GEMINI_PRODUCT_UI` ⇄ `OPUS_CORE_EXEC`**（双 AI 串行接力，各走各的订阅额度）：
   - **Gemini（本终端）**：商业产品把关、前端 UI 设计与实时调优（`v62/views/*.vue`、`overlays/*.vue`、`styles/`、`界面稿/`）、起草分版本交接单 `文档/交接单/<版本号>.md`（9 项齐全）、验收 Opus 代码（改钱的轮次同步做逻辑审查）、执行体验服部署与微信体验版上传、维护总账；
-  - **Claude Opus 5.5（老板 Claude App 原生执行）**：按 `文档/交接单/<版本号>.md` 写 Java 后端/SQL 迁移/自动化测试与前端接口状态层（`api/bar/`、`v62/live/`、`v62/logic/`），跑通 `node --test` + `fast-check.sh --fe`（动数据层加跑模拟器走查）后干净 `git commit` 并在交接单写回执交棒回 Gemini；
+  - **Claude Opus 5.5（老板 Claude App 原生执行）**：按 `文档/交接单/<版本号>.md` 写 Java 后端/SQL 迁移/自动化测试与前端接口状态层（`api/bar/`、`v62/live/`、`v62/logic/`），跑通 1 分钟快门禁（`node --test` 全量 + 动了前端时 `fast-check.sh --fe`）后干净 `git commit` 并在交接单写回执交棒回 Gemini；Gemini 写完界面后 Opus 做「对接复核」（接力顺序和快路径见 CLAUDE.md / GEMINI.md）；
   - 双方**严格串行接力（一方 `git commit` 后另一方才动；干净标准为已入库文件无未提交改动）**，严禁并发改同一批文件；若老板当面指令 Gemini 直接顺手改小 Bug，仍可直接闭环。
 - **UI「小程序发布版同源上网页 → 网页热调确认 → 直接同步发版小程序」铁律（老板 2026-12-13 拍板终定）**：
   1. **以微信小程序现行发布版源码（`代码/app/src/v62/`）为唯一主基线（Single Source of Truth）**，彻底告别双套脱节代码与手工二次抄写复刻；
@@ -31,7 +31,7 @@ description: "1Kb 酒吧收银系统 Antigravity 开发、全自动工具调度�
    - **禁止多轮 `run_workflow` 循环审查**：日常改动只跑本机 **0-Token 硬门禁**；仅在整个大版本发版前且老板需要时，才可跑 **1 次** `flash` 轻量档单路 diff 抽检（严禁 `model="inherit"` 继承 `Carbon` 顶配跑子代理）。
 3. **质量 100% 靠本机 0-Token 硬工具说话**
    - 后端改完直接跑定向测试 `node --test tests/<对应测试>.test.mjs`（几秒跑完，0 Token），提交前跑一遍全量 `node --test tests/` + `vue-tsc --noEmit` + `make_v63_css.py --check` + 小程序打包检查（全部在 Mac 本机 CPU 运行，**0 Token**）；
-   - 114 项微信模拟器全量走查（耗时 12 分钟）**只在改了前端交互/准备上传体验版前跑 1 次**，纯后端小修或中途调试绝不反复重跑。
+   - **日常取消 114 项微信模拟器全量走查**（脚本已过时、耗时 12 分钟）；发版靠 `upload-mp-tiyan.sh` 自带的 15 秒模拟器连体验服校验，只在大改开台 / 结账主流程且老板要求时跑专项走查（届时要先修脚本）。
 4. **日常模型选型与工具全自动按需挂载（零手动开关）**
    - 日常开发建议主窗口常驻 **`Gemini 4 Neon`**；任何必须派发的简单辅助子任务显式指定 `Model: "flash"` 或 `"flash_lite"`；
    - **所有设计/视频/海报插件常驻不关，由 AI 自动识别任务挂载**：写收银代码时绝不乱读设计/视频技能（走 `1kb-feature-delivery` + `fast-check.sh`）；老板一提改界面自动调 `1kb-prototype-studio` / `mobbin` / `frontend-design`；一提做海报/视频/查爆款自动调 `canva-*` / `canvas-design` / `gemini-omni-flash-api` / `last30days-cn`，绝不让老板手动开关任何插件。
