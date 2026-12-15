@@ -168,7 +168,8 @@ export const checkoutLost = () => {
   const t: any = state.tables.find((x: any) => x.id === state.activeTableId)
   const o = t && (K.ordersByNo[t.id] || [])[state.activeSubBillIdx]
   if (!t || !t.subBills[state.activeSubBillIdx] || !o || o.id !== P.orderId) return true
-  return !!(P.info && P.info.orderId === P.orderId && (P.info.status !== 0 || P.info.onTable === false || (state.activeTableId && P.info.tableNo && P.info.tableNo !== state.activeTableId)))
+  const physTableNo = t.parentTableNo || state.activeTableId
+  return !!(P.info && P.info.orderId === P.orderId && (P.info.status !== 0 || P.info.onTable === false || (physTableNo && P.info.tableNo && P.info.tableNo !== physTableNo)))
 }
 export const syncCheckoutAfterFail = () => { Promise.all([loadPay(), refreshTables()]).catch(() => {}) }
 // 正在结的单不在了：收起结账页和它上面的面板，回桌台页（跟结清以后退出是同一套动作），提示一句。
