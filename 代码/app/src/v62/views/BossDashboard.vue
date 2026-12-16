@@ -354,6 +354,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
       <!-- 2+3 五渠道光谱盘（点单消费卡片）。2026-12-17 老板定：拿掉上面「收款总额 + 微信支付宝」那一行胶囊和卡片底部「未结」那一行，
            渠道卡跟营业额那一块拉开 12（营业额明细里照样有「在桌未结」；收款总额明细弹窗的代码先留着，没有入口） -->
       <view class="k63-ch-card" style="margin-top:12px;" data-qa="boss-channels" @click="openV63ReconModal()">
+        <!-- 2026-12-17 减法 1：同一个比例原来画了三遍（顶上彩条、每个金额下的小进度条、百分比），去掉金额下面的小进度条 -->
         <view class="k63-ch-spectrum">
           <view class="k63-ch-seg k63-ch-seg-wx" :style="`width:${ch.wxPct}%`"></view>
           <view class="k63-ch-seg k63-ch-seg-ali" :style="`width:${ch.aliPct}%`"></view>
@@ -368,7 +369,6 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
               <text class="k63-ch-pri-pct font-mono-num">{{ ch.wxPct }}%</text>
             </view>
             <view class="k63-ch-pri-val font-mono-num">{{ fmt(d.wxRev || 0) }}</view>
-            <view class="k63-ch-track"><view class="k63-ch-fill-wx" :style="`width:${ch.wxPct}%`"></view></view>
           </view>
           <view class="k63-ch-pri-cell k63-ch-pri-sep">
             <view class="k63-ch-pri-head">
@@ -376,7 +376,6 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
               <text class="k63-ch-pri-pct font-mono-num">{{ ch.aliPct }}%</text>
             </view>
             <view class="k63-ch-pri-val font-mono-num">{{ fmt(d.aliRev || 0) }}</view>
-            <view class="k63-ch-track"><view class="k63-ch-fill-ali" :style="`width:${ch.aliPct}%`"></view></view>
           </view>
         </view>
         <view class="k63-ch-sec">
@@ -386,7 +385,6 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
               <text class="k63-ch-pri-pct font-mono-num">{{ ch.cashShare }}%</text>
             </view>
             <text class="k63-ch-sec-val font-mono-num">{{ fmt(d.cashRev || 0) }}</text>
-            <view class="k63-ch-mini-track"><view class="k63-ch-mini-fill" :style="`width:${Math.min(100, ch.cashPct * 3)}%;background:#CFD6E6;`"></view></view>
           </view>
           <view class="k63-ch-sec-cell k63-ch-pri-sep">
             <view class="flex items-center justify-between gap-1">
@@ -394,7 +392,6 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
               <text class="k63-ch-pri-pct font-mono-num">{{ ch.grpShare }}%</text>
             </view>
             <text class="k63-ch-sec-val font-mono-num">{{ fmt(d.groupRev || 0) }}</text>
-            <view class="k63-ch-mini-track"><view class="k63-ch-mini-fill" :style="`width:${Math.min(100, ch.grpPct * 3)}%;background:#B088FF;`"></view></view>
           </view>
           <view class="k63-ch-sec-cell k63-ch-pri-sep">
             <view class="flex items-center justify-between gap-1">
@@ -412,7 +409,6 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
               </view>
             </template>
             <text v-else class="k63-ch-sec-val font-mono-num">{{ fmt(d.cardSpend || 0) }}</text>
-            <view class="k63-ch-mini-track"><view class="k63-ch-mini-fill" :style="`width:${Math.min(100, ch.cardPct * 3)}%;background:#E8A85A;`"></view></view>
           </view>
         </view>
       </view>
