@@ -12,14 +12,14 @@ import { computed, onMounted, ref } from 'vue'
 import PulseChart from '../PulseChart.vue'
 import { live, saveDashboardCardConfig, reloadCurrentDashboardCards } from '../live'
 import { me } from '@/utils/session'
-import { state as coreState, tmp as coreTmp, fmt, showToast, totalActiveUnpaid } from '../core'
+import { state as coreState, tmp as coreTmp, fmt, showToast } from '../core'
 import { openMemberSheet } from '../logic/member63'
 import { openShiftCloseModal } from '../logic/more'
 import {
   V63_RANGES, v63Data, v63Label, v63ActiveBaseline, v63PulseReadout, v63Team,
   selectV63Range, selectV63Baseline, openV63ReconModal, openV63TeamModal,
   groupExpiringLockerGuests, openLockerExpiringModal, wakeExpired,
-  jumpToPostpayTables, v63PeriodText,
+  v63PeriodText,
 } from '../logic/board63'
 
 const state = coreState as any
@@ -124,8 +124,6 @@ const receivedModalOpen = ref(false)
 const hasMemberSplit = computed(() => d.value.memberPrincipalSpend != null && d.value.memberGiftSpend != null)
 // 0.9.3 #15 脉搏上的时段文案
 const periodText = computed(() => v63PeriodText(d.value))
-const wxAliSum = computed(() => Math.round((Number(d.value.wxRev || 0) + Number(d.value.aliRev || 0)) * 100) / 100)
-const floating = computed(() => totalActiveUnpaid())
 const base = computed<any>(() => v63ActiveBaseline(d.value))
 
 const cmpOf = (bVal: number) => {
@@ -353,31 +351,9 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
         </view>
       </view>
 
-      <!-- 微信支付宝合计条（已按 #17 去掉点单消费）；0.9.3 #18 最左边加「收款总额」 -->
-      <view class="flex items-center gap-2 pt-2 pb-1 border-t border-white/[0.06] mt-1.5" :class="totalReceived != null ? 'justify-between' : 'justify-end'">
-        <view
-          v-if="totalReceived != null"
-          class="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/[0.06] border border-white/[0.08]"
-          data-qa="boss-total-received"
-          @click="receivedModalOpen = true"
-        >
-          <text class="text-[10px] text-[#CFD6E6]">收款总额</text>
-          <text class="text-[11.5px] font-semibold text-[#F4F6FA] font-mono-num">{{ fmt(totalReceived) }}</text>
-          <text class="text-[10px] text-[#7D8498]">›</text>
-        </view>
-        <view
-          class="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/[0.06] border border-white/[0.08]"
-          data-qa="boss-wx-ali-sum"
-          @click="openV63ReconModal()"
-        >
-          <text class="text-[10px] text-[#CFD6E6]">微信支付宝</text>
-          <text class="text-[11.5px] font-semibold text-[#F4F6FA] font-mono-num">{{ fmt(wxAliSum) }}</text>
-          <text class="text-[10px] text-[#7D8498]">›</text>
-        </view>
-      </view>
-
-      <!-- 2+3 五渠道光谱盘（点单消费卡片；右下角放未结） -->
-      <view class="k63-ch-card" data-qa="boss-channels" @click="openV63ReconModal()">
+      <!-- 2+3 五渠道光谱盘（点单消费卡片）。2026-12-17 老板定：拿掉上面「收款总额 + 微信支付宝」那一行胶囊和卡片底部「未结」那一行，
+           渠道卡跟营业额那一块拉开 12（营业额明细里照样有「在桌未结」；收款总额明细弹窗的代码先留着，没有入口） -->
+      <view class="k63-ch-card" style="margin-top:12px;" data-qa="boss-channels" @click="openV63ReconModal()">
         <view class="k63-ch-spectrum">
           <view class="k63-ch-seg k63-ch-seg-wx" :style="`width:${ch.wxPct}%`"></view>
           <view class="k63-ch-seg k63-ch-seg-ali" :style="`width:${ch.aliPct}%`"></view>
@@ -437,13 +413,6 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
             </template>
             <text v-else class="k63-ch-sec-val font-mono-num">{{ fmt(d.cardSpend || 0) }}</text>
             <view class="k63-ch-mini-track"><view class="k63-ch-mini-fill" :style="`width:${Math.min(100, ch.cardPct * 3)}%;background:#E8A85A;`"></view></view>
-          </view>
-        </view>
-        <view class="flex items-center justify-end px-3 py-1.5 border-t border-white/[0.06]">
-          <view class="flex items-center gap-1 text-[11px] font-mono-num text-[#CFD6E6]" data-qa="boss-floating" @click.stop="jumpToPostpayTables()">
-            <text class="text-[#8E95A8]">未结</text>
-            <text class="font-semibold text-[#F4F6FA]">{{ fmt(floating) }}</text>
-            <text class="text-[#63697B]">›</text>
           </view>
         </view>
       </view>
