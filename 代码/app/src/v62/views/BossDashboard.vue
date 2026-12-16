@@ -423,7 +423,8 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
       <view class="k63-pulse-head">
         <view class="flex items-baseline gap-1.5 min-w-0">
           <text class="shrink-0">实收脉搏</text>
-          <text class="text-[10px] text-[#7D8498] font-mono-num truncate" data-qa="boss-pulse-period">{{ periodText }}</text>
+          <!-- 2026-12-17 减法 5：看「今日」又没有跨天没交班时不写时段（就是今天 06:00 起）；跨天没交班、看昨日 / 本周 / 本月时照写 -->
+          <text v-if="state.bossRange !== 'today' || d.staleDays > 0" class="text-[10px] text-[#7D8498] font-mono-num truncate" data-qa="boss-pulse-period">{{ periodText }}</text>
         </view>
         <!-- 首页改动 8：「已跨 N 天未交班」点一下直接打开交班盲盘 -->
         <text v-if="live.on && tmp.pulseScrub == null && state.bossRange === 'today' && d.staleDays > 0" class="k63-pulse-readout k63-pulse-readout-down font-mono-num" style="padding:6px 0 6px 12px;margin:-6px 0;" data-qa="boss-stale-shift" @click="openShiftCloseModal()">已跨 {{ d.staleDays }} 天未交班 ›</text>
