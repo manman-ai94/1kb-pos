@@ -347,6 +347,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
       </view>
 
       <!-- 微信支付宝合计条（已按 #17 去掉点单消费）；0.9.3 #18 最左边加「收款总额」 -->
+      <!-- 首页改动 2：两颗合计胶囊的数字不加粗、变淡（对账时才看） -->
       <view class="flex items-center gap-2 pt-2 pb-1 border-t border-white/[0.06] mt-1.5" :class="totalReceived != null ? 'justify-between' : 'justify-end'">
         <view
           v-if="totalReceived != null"
@@ -355,7 +356,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
           @click="receivedModalOpen = true"
         >
           <text class="text-[10px] text-[#CFD6E6]">收款总额</text>
-          <text class="text-[11.5px] font-semibold text-[#F4F6FA] font-mono-num">{{ fmt(totalReceived) }}</text>
+          <text class="text-[11.5px] font-mono-num" style="font-weight:500;color:#C3CAD8;">{{ fmt(totalReceived) }}</text>
           <text class="text-[10px] text-[#7D8498]">›</text>
         </view>
         <view
@@ -364,7 +365,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
           @click="openV63ReconModal()"
         >
           <text class="text-[10px] text-[#CFD6E6]">微信支付宝</text>
-          <text class="text-[11.5px] font-semibold text-[#F4F6FA] font-mono-num">{{ fmt(wxAliSum) }}</text>
+          <text class="text-[11.5px] font-mono-num" style="font-weight:500;color:#C3CAD8;">{{ fmt(wxAliSum) }}</text>
           <text class="text-[10px] text-[#7D8498]">›</text>
         </view>
       </view>
