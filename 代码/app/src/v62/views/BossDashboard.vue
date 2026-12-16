@@ -14,6 +14,7 @@ import { live, saveDashboardCardConfig, reloadCurrentDashboardCards } from '../l
 import { me } from '@/utils/session'
 import { state as coreState, tmp as coreTmp, fmt, showToast, totalActiveUnpaid } from '../core'
 import { openMemberSheet } from '../logic/member63'
+import { openShiftCloseModal } from '../logic/more'
 import {
   V63_RANGES, v63Data, v63Label, v63ActiveBaseline, v63PulseReadout, v63Team,
   selectV63Range, selectV63Baseline, openV63ReconModal, openV63TeamModal,
@@ -464,7 +465,8 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
           <text class="shrink-0">实收脉搏</text>
           <text class="text-[10px] text-[#7D8498] font-mono-num truncate" data-qa="boss-pulse-period">{{ periodText }}</text>
         </view>
-        <text v-if="live.on && tmp.pulseScrub == null && state.bossRange === 'today' && d.staleDays > 0" class="k63-pulse-readout k63-pulse-readout-down font-mono-num">已跨 {{ d.staleDays }} 天未交班</text>
+        <!-- 首页改动 8：「已跨 N 天未交班」点一下直接打开交班盲盘 -->
+        <text v-if="live.on && tmp.pulseScrub == null && state.bossRange === 'today' && d.staleDays > 0" class="k63-pulse-readout k63-pulse-readout-down font-mono-num" style="padding:6px 0 6px 12px;margin:-6px 0;" data-qa="boss-stale-shift" @click="openShiftCloseModal()">已跨 {{ d.staleDays }} 天未交班 ›</text>
         <text v-else class="k63-pulse-readout font-mono-num" :class="ro.idle ? 'k63-pulse-readout-idle' : ro.down ? 'k63-pulse-readout-down' : ''" id="v63PulseReadout">{{ ro.text }}</text>
       </view>
       <view class="k63-cmp-row">
