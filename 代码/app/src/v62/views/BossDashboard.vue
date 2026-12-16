@@ -444,15 +444,9 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
         </view>
         <view class="flex items-center justify-end px-3 py-1.5 border-t border-white/[0.06]">
           <view class="flex items-center gap-1 text-[11px] font-mono-num text-[#CFD6E6]" style="padding:8px 0 8px 24px;margin:-8px 0;" data-qa="boss-floating" @click.stop="jumpToPostpayTables()">
-            <!-- 首页改动 7：有没结的钱时「未结」做成一颗按钮（是要去处理的钱）；是 0 时照旧安静 -->
-            <view
-              class="flex items-center gap-1"
-              :style="floating > 0 ? 'padding:3px 10px;border-radius:999px;background:rgba(224,100,120,0.14);border:1px solid rgba(224,100,120,0.32);' : ''"
-            >
-              <text :style="floating > 0 ? 'color:#F09AA9;' : 'color:#8E95A8;'">未结</text>
-              <text class="font-semibold" :style="floating > 0 ? 'color:#FFE3E8;' : 'color:#F4F6FA;'">{{ fmt(floating) }}</text>
-              <text :style="floating > 0 ? 'color:#F09AA9;' : 'color:#63697B;'">›</text>
-            </view>
+            <text class="text-[#8E95A8]">未结</text>
+            <text class="font-semibold text-[#F4F6FA]">{{ fmt(floating) }}</text>
+            <text class="text-[#63697B]">›</text>
           </view>
         </view>
       </view>
