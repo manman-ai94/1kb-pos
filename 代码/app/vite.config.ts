@@ -93,7 +93,9 @@ const liveStudioServe = () => ({
               });
         const ac = new AbortController();
         const timer = setTimeout(() => ac.abort(), 10000);
-        req.on("close", () => {
+        // 浏览器那头真断开了才掐上游。不能挂在 req 的 close 上：新版 Node 读完请求体就会触发 req 的 close，
+        // 登录这类带请求体的请求会被自己立刻掐断（报"体验服代理超时：This operation was aborted"）
+        res.on("close", () => {
           if (!res.writableEnded) ac.abort();
         });
         (async () => {

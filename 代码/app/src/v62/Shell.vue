@@ -14,7 +14,7 @@ import CheckoutView from './views/CheckoutView.vue'
 import OrdersView from './views/OrdersView.vue'
 import BossDashboard from './views/BossDashboard.vue'
 // #ifdef H5
-// 老板首页冻结的原样副本：只在本机网页对比页（/compare-boss.html）左边、state.bossOrig 为真时用，不进小程序包
+// 老板首页冻结的原样副本：只在本机网页对比页（/compare-boss.html）左边那台手机里用（框名叫 boss-orig，或者演示页里 state.bossOrig 为真），不进小程序包
 import BossDashboardOrig from './views/BossDashboardOrig.vue'
 // #endif
 import MoreView from './views/MoreView.vue'
@@ -33,6 +33,9 @@ import ApprovalsView from './views/ApprovalsView.vue'
 const props = defineProps<{ fake?: boolean; top?: number }>()
 // 提示条：原型里在假状态栏（高 34）下面 14 的地方（top-12）；真机上状态栏高不一样，跟着它走
 const s = state as any
+// #ifdef H5
+const origFrame = typeof window !== 'undefined' && window.name === 'boss-orig'
+// #endif
 const tabs = computed(() =>
   s.role === 'boss'
     ? [{ id: 'dashboard', label: '看板' }, { id: 'tables', label: '桌台' }, { id: 'orders', label: '订单' }, { id: 'more', label: '更多' }]
@@ -139,7 +142,7 @@ const hasNav = computed(() => ['dashboard', 'tables', 'orders', 'more'].includes
       <ShopRulesView v-else-if="screen === 'shop_rules'" />
       <ApprovalsView v-else-if="screen === 'approvals'" />
       <!-- #ifdef H5 -->
-      <BossDashboardOrig v-else-if="screen === 'dashboard' && s.bossOrig" />
+      <BossDashboardOrig v-else-if="screen === 'dashboard' && (s.bossOrig || origFrame)" />
       <!-- #endif -->
       <BossDashboard v-else-if="screen === 'dashboard'" />
       <TablesView v-else-if="screen === 'tables'" />
