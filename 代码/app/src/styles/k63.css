@@ -1487,3 +1487,16 @@ page, .v62 {
 .v62 .k63-tw-empty{padding: 18px 12px; border-radius: 13px; background: rgba(255, 255, 255, 0.025); border: 0.5px dashed rgba(255, 255, 255, 0.1); text-align: center; font-size: 11.5px; color: #7C8499;}
 /* 2026-12-17 老板首页优化 2：能点的卡片按下时微微变暗、缩一点点（小程序 hover-class，按下才生效、松手复原；苹果和 Google 的做法） */
 .v62 .k63-press{opacity: 0.72; transform: scale(0.985); transition: opacity 0.08s ease, transform 0.08s ease;}
+/* 2026-12-17 老板首页字号统一成 5 级：46 大数（营业额）/ 22 二级数（充值、存酒人数）/ 15 正文数（渠道金额、营销第一名金额）/
+   12 标签（标题、渠道名、人名、时间段按钮、第 2、3 名金额）/ 11 注释（百分比、对比胶囊、小字说明）；¥ 和排名小徽章当图标不算。
+   只作用在根上带 k63-tidy 的看板（BossDashboard.vue），冻结的原样副本不带，所以不受影响 */
+.v62 .k63-tidy .k63-hero-kicker, .v62 .k63-tidy .k63-topup-kicker{font-size: 12px; line-height: 16px; height: 16px;}
+.v62 .k63-tidy .k63-range-pill{font-size: 12px;}
+.v62 .k63-tidy .k63-ch-pri-name, .v62 .k63-tidy .k63-ch-sec-name{font-size: 12px;}
+.v62 .k63-tidy .k63-ch-pri-pct{font-size: 11px;}
+.v62 .k63-tidy .k63-ch-pri-val, .v62 .k63-tidy .k63-ch-sec-val{font-size: 15px;}
+.v62 .k63-tidy .k63-pulse-head, .v62 .k63-tidy .k63-split-head{font-size: 12px;}
+.v62 .k63-tidy .k63-pulse-readout, .v62 .k63-tidy .k63-cmp-chip, .v62 .k63-tidy .k63-cmp-val, .v62 .k63-tidy .k63-pulse-foot, .v62 .k63-tidy .k63-wake-sub, .v62 .k63-tidy .k63-wake-unit, .v62 .k63-tidy .k63-surge-tag{font-size: 11px;}
+.v62 .k63-tidy .k63-wake-num{font-size: 22px;}
+.v62 .k63-tidy .k63-rank-name-1, .v62 .k63-tidy .k63-rank-name, .v62 .k63-tidy .k63-rank-amt{font-size: 12px;}
+.v62 .k63-tidy .k63-rank-amt-1{font-size: 15px;}
