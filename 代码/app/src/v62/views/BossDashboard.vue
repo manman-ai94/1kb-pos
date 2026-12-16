@@ -340,7 +340,8 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
         </view>
         <view class="k63-topup-btn" data-qa="boss-hero-topup" @click="tapTopup()">
           <view class="k63-topup-kicker"><text>{{ label }}充值</text><text class="text-[#63697B]">›</text></view>
-          <view class="k63-topup-val font-mono-num">{{ fmt(topupVal) }}</view>
+          <!-- 首页改动 1：充值缩小变灰，不跟营业额抢眼 -->
+          <view class="k63-topup-val font-mono-num" style="font-size:22px;background:none;-webkit-text-fill-color:#B9C1D0;color:#B9C1D0;">{{ fmt(topupVal) }}</view>
           <view class="text-[11px] mt-1 opacity-0">&#160;</view>
         </view>
       </view>
