@@ -86,6 +86,8 @@ async function confirmCardCfg() {
 
 const d = computed<any>(() => v63Data())
 const label = computed(() => v63Label(d.value))
+// 2026-12-17 优化 7：红色只留给要处理的提醒（未交班、待审……）和曲线；各排行第一名的徽章改成实心银色、深色字，照样比第 2、3 名醒目
+const NO1 = 'background:#E6EAF2;border:0.5px solid #FFFFFF;color:#15151C;'
 const topupModalOpen = ref(false)
 const tapTopup = () => {
   topupModalOpen.value = true
@@ -505,7 +507,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
           <view v-else class="k63-rank-list">
             <view class="k63-rank-row k63-rank-row-1">
               <view class="k63-rank-left">
-                <text class="k63-rank-badge-1 font-mono-num">NO.1</text>
+                <text class="k63-rank-badge-1 font-mono-num" :style="NO1">NO.1</text>
                 <text class="k63-rank-name-1">{{ lead.name }}</text>
               </view>
               <text class="k63-rank-amt-1 font-mono-num">{{ fmt(staffEff(lead)) }}</text>
@@ -546,7 +548,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
           <view v-else class="k63-rank-list">
             <view v-for="(tr, ti) in tableRankTop3" :key="tr.tableNo" class="k63-rank-row" :class="ti === 0 ? 'k63-rank-row-1' : ''">
               <view class="k63-rank-left">
-                <text :class="ti === 0 ? 'k63-rank-badge-1' : ti === 1 ? 'k63-rank-badge-2' : 'k63-rank-badge-3'" class="font-mono-num">{{ ti === 0 ? '1' : ti + 1 }}</text>
+                <text :class="ti === 0 ? 'k63-rank-badge-1' : ti === 1 ? 'k63-rank-badge-2' : 'k63-rank-badge-3'" class="font-mono-num" :style="ti === 0 ? NO1 : ''">{{ ti === 0 ? '1' : ti + 1 }}</text>
                 <text :class="ti === 0 ? 'k63-rank-name-1' : 'k63-rank-name'" class="font-mono-num">{{ tr.tableNo }} 桌</text>
               </view>
               <text :class="ti === 0 ? 'k63-rank-amt-1' : 'k63-rank-amt'" class="font-mono-num">{{ fmt(tr.totalAmount) }}</text>
@@ -567,7 +569,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
           <view v-else class="k63-rank-list">
             <view v-for="(w, wi) in waiterRankTop3" :key="w.staffId" class="k63-rank-row" :class="wi === 0 ? 'k63-rank-row-1' : ''">
               <view class="k63-rank-left">
-                <text :class="wi === 0 ? 'k63-rank-badge-1' : wi === 1 ? 'k63-rank-badge-2' : 'k63-rank-badge-3'" class="font-mono-num">{{ wi === 0 ? '1' : wi + 1 }}</text>
+                <text :class="wi === 0 ? 'k63-rank-badge-1' : wi === 1 ? 'k63-rank-badge-2' : 'k63-rank-badge-3'" class="font-mono-num" :style="wi === 0 ? NO1 : ''">{{ wi === 0 ? '1' : wi + 1 }}</text>
                 <text :class="wi === 0 ? 'k63-rank-name-1' : 'k63-rank-name'">{{ w.staffName }}</text>
               </view>
               <text :class="wi === 0 ? 'k63-rank-amt-1' : 'k63-rank-amt'" class="font-mono-num">{{ fmt(w.amount) }}</text>
@@ -594,7 +596,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
           <view v-else class="k63-rank-list">
             <view v-for="(p, idx) in productSalesTop3" :key="p.productId + '-' + idx" class="k63-rank-row" :class="idx === 0 ? 'k63-rank-row-1' : ''">
               <view class="k63-rank-left">
-                <text :class="idx === 0 ? 'k63-rank-badge-1' : idx === 1 ? 'k63-rank-badge-2' : 'k63-rank-badge-3'" class="font-mono-num">{{ idx === 0 ? '1' : idx + 1 }}</text>
+                <text :class="idx === 0 ? 'k63-rank-badge-1' : idx === 1 ? 'k63-rank-badge-2' : 'k63-rank-badge-3'" class="font-mono-num" :style="idx === 0 ? NO1 : ''">{{ idx === 0 ? '1' : idx + 1 }}</text>
                 <text :class="idx === 0 ? 'k63-rank-name-1' : 'k63-rank-name'">{{ p.name }}</text>
               </view>
               <text :class="idx === 0 ? 'k63-rank-amt-1' : 'k63-rank-amt'" class="font-mono-num">{{ fmt(p.soldAmount) }}</text>
@@ -615,7 +617,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
           <view v-else class="k63-rank-list">
             <view v-for="(o, oi) in outputTop3" :key="o.productId" class="k63-rank-row" :class="oi === 0 ? 'k63-rank-row-1' : ''">
               <view class="k63-rank-left">
-                <text :class="oi === 0 ? 'k63-rank-badge-1' : oi === 1 ? 'k63-rank-badge-2' : 'k63-rank-badge-3'" class="font-mono-num">{{ oi === 0 ? '1' : oi + 1 }}</text>
+                <text :class="oi === 0 ? 'k63-rank-badge-1' : oi === 1 ? 'k63-rank-badge-2' : 'k63-rank-badge-3'" class="font-mono-num" :style="oi === 0 ? NO1 : ''">{{ oi === 0 ? '1' : oi + 1 }}</text>
                 <text :class="oi === 0 ? 'k63-rank-name-1' : 'k63-rank-name'">{{ o.name }}</text>
               </view>
               <text :class="oi === 0 ? 'k63-rank-amt-1' : 'k63-rank-amt'" class="font-mono-num">{{ o.outputQty }}份</text>
@@ -666,7 +668,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
           <view v-else class="k63-rank-list">
             <view v-for="(s, si) in top3" :key="s.name + '-' + si" class="k63-rank-row" :class="si === 0 ? 'k63-rank-row-1' : ''">
               <view class="k63-rank-left">
-                <text :class="si === 0 ? 'k63-rank-badge-1' : si === 1 ? 'k63-rank-badge-2' : 'k63-rank-badge-3'" class="font-mono-num">{{ si === 0 ? '1' : si + 1 }}</text>
+                <text :class="si === 0 ? 'k63-rank-badge-1' : si === 1 ? 'k63-rank-badge-2' : 'k63-rank-badge-3'" class="font-mono-num" :style="si === 0 ? NO1 : ''">{{ si === 0 ? '1' : si + 1 }}</text>
                 <text :class="si === 0 ? 'k63-rank-name-1' : 'k63-rank-name'">{{ s.name }}</text>
               </view>
               <text :class="si === 0 ? 'k63-rank-amt-1' : 'k63-rank-amt'" class="font-mono-num">{{ fmt(s.amt) }}</text>
@@ -756,7 +758,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
               @click="activeTableRank = tr"
             >
               <view class="flex items-center gap-2.5 min-w-0">
-                <text class="w-6 text-center text-xs font-mono-num shrink-0" :class="idx === 0 ? 'text-[#E06478] font-semibold' : 'text-[#8E95A8]'">{{ idx + 1 }}</text>
+                <text class="w-6 text-center text-xs font-mono-num shrink-0" :class="idx === 0 ? 'text-[#F4F6FA] font-semibold' : 'text-[#8E95A8]'">{{ idx + 1 }}</text>
                 <view class="min-w-0">
                   <view class="flex items-center gap-1.5">
                     <text class="text-xs font-semibold text-[#F4F6FA] font-mono-num">{{ tr.tableNo }} 桌</text>
@@ -1077,7 +1079,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
             <view v-if="!(extCards.waiterOrderRank || []).length" class="py-12 text-center text-xs text-[#7D8498]">这一段暂无服务员点单记录</view>
             <view v-for="(w, idx) in extCards.waiterOrderRank || []" :key="w.staffId" class="p-3 rounded-xl bg-white/[0.03] border border-white/[0.06] flex items-center justify-between gap-2">
               <view class="flex items-center gap-2.5 min-w-0 flex-1">
-                <text class="w-6 text-center text-xs font-mono-num" :class="idx === 0 ? 'text-[#E06478] font-semibold' : 'text-[#8E95A8]'">{{ idx === 0 ? 'NO.1' : idx + 1 }}</text>
+                <text class="w-6 text-center text-xs font-mono-num" :class="idx === 0 ? 'text-[#F4F6FA] font-semibold' : 'text-[#8E95A8]'">{{ idx === 0 ? 'NO.1' : idx + 1 }}</text>
                 <view class="min-w-0 flex-1">
                   <view class="text-xs font-medium text-[#F4F6FA] truncate">{{ w.staffName }}</view>
                   <view class="text-[10.5px] text-[#7D8498] font-mono-num">{{ w.orderCount }} 轮点单 · 共 {{ w.itemCount }} 份</view>
