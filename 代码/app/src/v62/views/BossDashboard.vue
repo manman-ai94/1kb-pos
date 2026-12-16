@@ -338,7 +338,8 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
     <view v-if="showCard('hero')" class="k63-hero">
       <view class="k63-hero-main">
         <view class="k63-hero-btn" data-qa="boss-hero-gross" @click="openV63ReconModal()">
-          <view class="k63-hero-kicker"><text>营业额</text><text class="text-[#63697B]">›</text></view>
+          <!-- 2026-12-17 减法 2：每张卡只留一个箭头。这张卡右上角已有「今日充值 ›」，营业额后面的去掉（大数字照样能点开明细） -->
+          <view class="k63-hero-kicker"><text>营业额</text></view>
           <view class="flex items-baseline">
             <text class="k63-hero-yen font-mono-num" style="opacity:1;color:rgba(232,236,244,0.8)">¥</text>
             <text class="k63-hero-fig font-mono-num" id="v63HeroRev">{{ fmt(turnover).replace(/^¥/, '') }}</text>
@@ -479,11 +480,11 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
           <view class="k63-wake-sub">本店没开通存酒</view>
         </view>
         <view v-else-if="wake.none" class="k63-split-left k63-split-left-clear" data-qa="boss-wake-strip" @click="openLockerExpiringModal()">
+          <!-- 2026-12-17 减法 2：右上角已有箭头、整张卡能点，底下的「查看存酒 ›」去掉 -->
           <view class="k63-split-head"><text>存酒到期提醒</text><text class="text-[#63697B]">›</text></view>
           <!-- 首页改动 4：没人要唤醒时不出大大的 0，写一句小字 -->
           <view class="k63-wake-sub" style="margin-top:8px;color:#CFD6E6;">本周没人要唤醒</view>
           <view class="k63-wake-sub">临期已全部跟进</view>
-          <view class="k63-wake-cta" style="color:#9298AA;">查看存酒 ›</view>
         </view>
         <view v-else class="k63-split-left" data-qa="boss-wake-strip" @click="openLockerExpiringModal()">
           <view class="k63-split-head">
