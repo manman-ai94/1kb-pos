@@ -419,7 +419,8 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
     </view>
 
     <!-- 2. 实收脉搏 -->
-    <view v-if="showCard('pulse')" class="k63-pulse-card">
+    <!-- 2026-12-17：屏幕有富余时脉搏卡伸展、曲线跟着长高，把底下的卡顶到底（三星 S25 Ultra 这类高屏第一屏铺满）；矮屏照旧不压扁、整页滚 -->
+    <view v-if="showCard('pulse')" class="k63-pulse-card" style="flex:1 0 auto;">
       <view class="k63-pulse-head">
         <view class="flex items-baseline gap-1.5 min-w-0">
           <text class="shrink-0">实收脉搏</text>
@@ -439,7 +440,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
           <text class="k63-cmp-val font-mono-num" :class="cmpSingle.down ? 'k63-cmp-val-down' : ''">{{ cmpSingle.val }}<text class="k63-cmp-pct">{{ cmpSingle.pct }}</text></text>
         </view>
       </view>
-      <PulseChart :pts="pulsePts" :base-vals="pulseBase" :intro-key="introKey" :surge="tmp.pulseSurge" :settled="!!tmp.pulseSettled" @scrub="tmp.pulseScrub = $event" />
+      <PulseChart grow :pts="pulsePts" :base-vals="pulseBase" :intro-key="introKey" :surge="tmp.pulseSurge" :settled="!!tmp.pulseSettled" @scrub="tmp.pulseScrub = $event" />
       <view class="k63-pulse-foot">
         <view><view class="k63-trend-bars"><view v-for="(h, i) in spark" :key="i" :class="i === spark.length - 1 ? 'k63-trend-bar k63-trend-hot' : (i >= spark.length - 3 ? 'k63-trend-bar k63-trend-mid' : 'k63-trend-bar')" :style="`height:${h}px`"></view></view><text>{{ d.streakText || '' }}</text></view>
         <text class="font-mono-num text-[#9298AA]" id="v63PulseHint">{{ ro.hint }}</text>

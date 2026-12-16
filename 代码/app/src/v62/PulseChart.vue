@@ -22,6 +22,7 @@ const props = defineProps<{
   introKey: string // 换了时间段、换了对比基准就变：重新从左到右画出来一遍
   surge?: { n: number; text: string } | null // 进了新单：终点弹一下、冒一个小标（n 变了才算一次）
   settled?: boolean // 不要进场动画（截图对比用，对应母本网址上的 settled=1）
+  grow?: boolean // 2026-12-17：外面的卡有富余高度时曲线跟着长高（最高 220），老板首页用；不传照旧固定高
 }>()
 const emit = defineEmits<{ (e: 'scrub', ratio: number | null): void }>()
 
@@ -320,6 +321,8 @@ function measure() {
   // #ifndef H5
   uni.createSelectorQuery().in(inst && inst.proxy).select('#v63PulseWrap').boundingClientRect((r: any) => {
     if (r && r.width) { cv.left = r.left; cv.width = r.width }
+    // 曲线会跟着卡片长高（grow）：高宽变了就按新的画，不然画布被拉伸、线会变形（画的那一帧发现尺寸不对会自己重设画布）
+    if (r && r.width && r.height && cv.canvas) { cv.W = r.width; cv.H = r.height }
   }).exec()
   // #endif
 }
@@ -395,7 +398,7 @@ function mount() {
   // #endif
 }
 
-onMounted(mount)
+onMounted(() => { mount(); remeasure() })
 onUnmounted(() => {
   cv.alive = false
   stopLoop()
@@ -411,8 +414,10 @@ onUnmounted(() => {
 onHide(() => { cv.shown = false; stopLoop(); scrubEnd() })
 onShow(() => { cv.shown = true; startLoop() })
 
-watch(() => props.introKey, () => feed(true))
-watch(() => [props.pts, props.baseVals], () => feed(false), { deep: true })
+watch(() => props.introKey, () => { feed(true); remeasure() })
+watch(() => [props.pts, props.baseVals], () => { feed(false); remeasure() }, { deep: true })
+// 数据回来、别的卡片出现以后版面会变，等它排好再量一次（小程序里画布尺寸只在这里更新）
+function remeasure() { setTimeout(measure, 300); setTimeout(measure, 1200) }
 // 进了新单：终点往上弹一下（阻尼弹簧过冲）、一圈冲击环、冒一个小标（母本 simulateV63LiveOrder 里对画布做的那几样）
 watch(() => props.surge && props.surge.n, (n) => {
   if (!n) return
@@ -426,7 +431,7 @@ watch(() => props.surge && props.surge.n, (n) => {
 </script>
 
 <template>
-  <view class="k63-canvas-wrap" id="v63PulseWrap" data-qa="boss-pulse" @touchstart="onTouchStart" @touchmove.stop.prevent="onTouchMove" @touchend="onTouchEnd" @touchcancel="onTouchEnd">
+  <view class="k63-canvas-wrap" id="v63PulseWrap" :style="grow ? 'flex:1 1 auto;max-height:220px;' : ''" data-qa="boss-pulse" @touchstart="onTouchStart" @touchmove.stop.prevent="onTouchMove" @touchend="onTouchEnd" @touchcancel="onTouchEnd">
     <!-- #ifndef H5 -->
     <!-- 开着弹层时把画布藏起来：小程序的画布是原生的一层，在开发者工具（和个别机型）上会浮在弹层上面，线画到面板上去 -->
     <canvas type="2d" id="v63PulseCanvas" data-qa="boss-pulse-canvas" :style="'position:absolute;left:0;top:0;width:100%;height:100%;display:' + (coreUi.overlay ? 'none' : 'block') + ';'"></canvas>

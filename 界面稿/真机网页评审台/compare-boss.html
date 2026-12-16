@@ -16,13 +16,19 @@
     .col { display: flex; flex-direction: column; align-items: center; gap: 10px; }
     .col h2 { font-size: 14px; font-weight: 500; margin: 0; }
     .col p { font-size: 12px; color: #8e95a8; margin: 0; max-width: 390px; text-align: center; line-height: 1.6; }
-    .phone { width: 390px; height: 844px; border-radius: 44px; border: 10px solid #1c1d24; overflow: hidden; background: #000; }
+    /* 三星 Galaxy S25 Ultra：CSS 可视区 412×891（1440×3120、像素比 3.5，按常见实测值；微信里实际可用高度可能差几像素） */
+    .phone { position: relative; width: 412px; height: 891px; border-radius: 28px; border: 10px solid #1c1d24; overflow: hidden; background: #000; }
     .phone iframe { width: 100%; height: 100%; border: 0; display: block; }
+    /* 跟网页工作台一样盖一层假的状态栏和微信胶囊（不挡点击）；看板在网页里本来就给顶部留了 40 */
+    .chrome { position: absolute; top: 0; left: 0; right: 0; z-index: 5; pointer-events: none; }
+    .status { height: 36px; padding: 10px 22px 0; display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 600; color: rgba(243,244,248,0.9); box-sizing: border-box; }
+    .cam { width: 11px; height: 11px; border-radius: 50%; background: #000; border: 1px solid rgba(255,255,255,0.1); }
+    .capsule { position: absolute; top: 44px; right: 12px; height: 30px; padding: 0 11px; border-radius: 999px; background: rgba(10,10,14,0.58); border: 0.5px solid rgba(255,255,255,0.18); display: flex; align-items: center; gap: 8px; color: rgba(255,255,255,0.92); font-size: 11px; }
   </style>
 </head>
 <body>
   <header>
-    <h1>老板首页 · 原样 vs 改动后</h1>
+    <h1>老板首页 · 原样 vs 改动后 · 三星 S25 Ultra 412×891</h1>
     <span class="hint">两边跑的都是小程序真代码，连的是体验服真数据（跟微信体验版同一个库）。没登录时先在任意一边登录，再点「重新载入」。</span>
     <span class="warn">这是真数据：审批、退款、清台这些按钮点了会真的生效，只看不点。</span>
     <button onclick="resetAll()">重新载入</button>
@@ -31,12 +37,12 @@
     <div class="col">
       <h2>原样（冻结，不会变）</h2>
       <p>改动前的老板首页（照 0.9.5 上线那一版原样冻结）</p>
-      <div class="phone"><iframe id="cur" name="boss-orig"></iframe></div>
+      <div class="phone"><div class="chrome"><div class="status"><span class="clk">23:18</span><span class="cam"></span><span>5G ▮</span></div><div class="capsule">••• | ◎</div></div><iframe id="cur" name="boss-orig"></iframe></div>
     </div>
     <div class="col">
       <h2>改动后（会进小程序）</h2>
       <p>真正的看板代码，改动都在这边（每一处都单独存档，可以单独退回）</p>
-      <div class="phone"><iframe id="lite" name="boss-live"></iframe></div>
+      <div class="phone"><div class="chrome"><div class="status"><span class="clk">23:18</span><span class="cam"></span><span>5G ▮</span></div><div class="capsule">••• | ◎</div></div><iframe id="lite" name="boss-live"></iframe></div>
     </div>
   </main>
   <script>
@@ -45,6 +51,8 @@
       document.getElementById(id).src = '/?_r=' + Date.now() + '#' + SRC
     }
     function resetAll() { boot('cur'); boot('lite') }
+    function clock() { const n = new Date(); const t = String(n.getHours()).padStart(2, '0') + ':' + String(n.getMinutes()).padStart(2, '0'); document.querySelectorAll('.clk').forEach((e) => { e.textContent = t }) }
+    clock(); setInterval(clock, 30000)
     resetAll()
   </script>
 </body>
