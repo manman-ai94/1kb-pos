@@ -524,6 +524,11 @@ TUNING = '''
 .v62 .k63-tidy .k63-wake-num{font-size: 22px;}
 .v62 .k63-tidy .k63-rank-name-1, .v62 .k63-tidy .k63-rank-name, .v62 .k63-tidy .k63-rank-amt{font-size: 12px;}
 .v62 .k63-tidy .k63-rank-amt-1{font-size: 15px;}
+/* 2026-12-17 老板首页圆角统一 16（渠道卡、脉搏卡、审批条本来就是 16，底部双拼卡 18 → 16），卡片里左右边距统一 12
+   （渠道卡下排 11、底部双拼卡 11 / 12 混用 → 12；审批条的 14 在模板里改）。胶囊、按钮、小徽章本来就是全圆，不动。同样只作用在 k63-tidy 上 */
+.v62 .k63-tidy .k63-bottom-split{border-radius: 16px;}
+.v62 .k63-tidy .k63-ch-sec-cell{padding-left: 12px; padding-right: 12px;}
+.v62 .k63-tidy .k63-split-left, .v62 .k63-tidy .k63-split-right{padding-left: 12px; padding-right: 12px;}
 '''
 
 # 母本里只给脚本找元素用的记号类（没有样式，母本拿它们 querySelectorAll）：小程序模板里不写它们，这里也不出

@@ -465,7 +465,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
     <!-- 3. 管理审批卡片（#4 + #11） -->
     <view
       v-if="showCard('approval')"
-      class="px-3.5 rounded-2xl card-metal flex items-center justify-between gap-2 shrink-0"
+      class="px-3 rounded-2xl card-metal flex items-center justify-between gap-2 shrink-0"
       :class="apprSummary.total > 0 ? 'py-2.5' : 'py-1.5'"
       data-qa="boss-approval-card"
       hover-class="k63-press"
