@@ -319,8 +319,8 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
 </script>
 
 <template>
-  <!-- 首页改动 5：卡片间距 9 → 14 -->
   <view class="k63-board no-scrollbar" style="min-height:0;-webkit-overflow-scrolling:touch;overflow-y:auto;gap:14px;">
+    <!-- 首页改动 5：卡片间距 9 → 14（上面 style 里的 gap） -->
     <!-- 顶行：四档时间段 + 自定义模块勾选按钮（严格避让微信右上角胶囊） -->
     <view class="k63-top-row" style="margin-top:calc(var(--cap-top, 4px) - 4px)">
       <view class="k63-range-pills">
