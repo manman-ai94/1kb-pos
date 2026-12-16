@@ -319,8 +319,8 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
 </script>
 
 <template>
+  <!-- 首页改动 5：卡片间距 9 → 14 -->
   <view class="k63-board no-scrollbar" style="min-height:0;-webkit-overflow-scrolling:touch;overflow-y:auto;gap:14px;">
-    <!-- 首页改动 5：卡片间距 9 → 14（上面 style 里的 gap） -->
     <!-- 顶行：四档时间段 + 自定义模块勾选按钮（严格避让微信右上角胶囊） -->
     <view class="k63-top-row" style="margin-top:calc(var(--cap-top, 4px) - 4px)">
       <view class="k63-range-pills">
@@ -356,26 +356,24 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
       <!-- 微信支付宝合计条（已按 #17 去掉点单消费）；0.9.3 #18 最左边加「收款总额」 -->
       <!-- 首页改动 2：两颗合计胶囊的数字不加粗、变淡（对账时才看） -->
       <view class="flex items-center gap-2 pt-2 pb-1 border-t border-white/[0.06] mt-1.5" :class="totalReceived != null ? 'justify-between' : 'justify-end'">
-        <!-- 首页改动 6：胶囊外面包一层透明点击区（上下各多 8），看起来大小不变，手指不容易点偏 -->
-        <view v-if="totalReceived != null" style="padding:8px 0;margin:-8px 0;" @click="receivedModalOpen = true">
         <view
+          v-if="totalReceived != null"
           class="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/[0.06] border border-white/[0.08]"
           data-qa="boss-total-received"
+          @click="receivedModalOpen = true"
         >
           <text class="text-[10px] text-[#CFD6E6]">收款总额</text>
           <text class="text-[11.5px] font-mono-num" style="font-weight:500;color:#C3CAD8;">{{ fmt(totalReceived) }}</text>
           <text class="text-[10px] text-[#7D8498]">›</text>
         </view>
-        </view>
-        <view style="padding:8px 0;margin:-8px 0;" @click="openV63ReconModal()">
         <view
           class="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/[0.06] border border-white/[0.08]"
           data-qa="boss-wx-ali-sum"
+          @click="openV63ReconModal()"
         >
           <text class="text-[10px] text-[#CFD6E6]">微信支付宝</text>
           <text class="text-[11.5px] font-mono-num" style="font-weight:500;color:#C3CAD8;">{{ fmt(wxAliSum) }}</text>
           <text class="text-[10px] text-[#7D8498]">›</text>
-        </view>
         </view>
       </view>
 
@@ -443,7 +441,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
           </view>
         </view>
         <view class="flex items-center justify-end px-3 py-1.5 border-t border-white/[0.06]">
-          <view class="flex items-center gap-1 text-[11px] font-mono-num text-[#CFD6E6]" style="padding:8px 0 8px 24px;margin:-8px 0;" data-qa="boss-floating" @click.stop="jumpToPostpayTables()">
+          <view class="flex items-center gap-1 text-[11px] font-mono-num text-[#CFD6E6]" data-qa="boss-floating" @click.stop="jumpToPostpayTables()">
             <text class="text-[#8E95A8]">未结</text>
             <text class="font-semibold text-[#F4F6FA]">{{ fmt(floating) }}</text>
             <text class="text-[#63697B]">›</text>
