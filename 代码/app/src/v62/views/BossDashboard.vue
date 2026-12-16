@@ -795,7 +795,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
           <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center shrink-0" @click="activeTableRank = null">‹</view>
           <view class="flex-1 min-w-0">
             <view class="text-sm font-semibold text-[#F4F6FA]">{{ activeTableRank.tableNo }} 桌 · 消费订单明细</view>
-            <view class="text-[10.5px] text-[#8E95A8] font-mono-num">{{ activeTableRank.areaName ? activeTableRank.areaName + ' · ' : '' }}{{ activeTableRank.orderCount }} 轮 · 合计 {{ fmt(activeTableRank.totalAmount) }}</view>
+            <view class="text-[10.5px] text-[#8E95A8] font-mono-num">{{ activeTableRank.areaName ? activeTableRank.areaName + ' · ' : '' }}{{ activeTableRank.orderCount }} 张单 · 合计 {{ fmt(activeTableRank.totalAmount) }}</view>
           </view>
         </view>
         <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="min-height:0;">

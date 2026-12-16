@@ -287,6 +287,7 @@ function confirm2Proceed() {
             <text class="text-[#8E93A4]">预计退款</text>
             <text class="text-sm font-semibold text-[#E06478]">{{ fmt(confirmRefundAmt) }}</text>
           </view>
+          <view class="text-[10px] text-[#7D8498]">按原价估算，实际退款金额以后端按折后实付结算为准</view>
           <view class="flex items-center justify-between text-[11px]">
             <text class="text-[#8E93A4]">退回方式</text>
             <text class="text-[#CFD6E6] font-mono-num">{{ singleChannelSummary }}</text>

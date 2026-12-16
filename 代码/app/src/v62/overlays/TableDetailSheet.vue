@@ -89,7 +89,10 @@ const turnExtra = computed<any>(() => {
   if (e && tb.rawOrderId && e.oid === tb.rawOrderId) return e
   return { loading: liveOn.on && !!tb.rawOrderId && !tb.topups && !tb.gifts, topups: tb.topups || [], gifts: tb.gifts || [], staff: tb.staff || '', batches: [] }
 })
-const turnStaff = computed(() => String((turnExtra.value && turnExtra.value.staff) || (activeTurnBill.value && activeTurnBill.value.staff) || ''))
+const turnStaff = computed(() => {
+  if (liveOn.on) return turnExtra.value && turnExtra.value.loading ? '加载中…' : String((turnExtra.value && turnExtra.value.staff) || '自来客')
+  return String((turnExtra.value && turnExtra.value.staff) || (activeTurnBill.value && activeTurnBill.value.staff) || '自来客')
+})
 const turnBatches = computed<any[]>(() => (Array.isArray(turnExtra.value && turnExtra.value.batches) ? turnExtra.value.batches : []))
 const turnTopups = computed<any[]>(() => turnExtra.value.topups || [])
 const turnGifts = computed<any[]>(() => turnExtra.value.gifts || [])
@@ -478,6 +481,7 @@ function canApproveItemReq(it: any): boolean {
   if (it.pendingReqType === 3) return canApproveOverGift.value
   return canApproveVoid.value
 }
+const inlineRefundConfirm = ref<any>(null)
 async function onInlineReview(it: any, approve: boolean) {
   if (!it) return
   if (liveOn.on && (it.pendingReqType === 2 || it.pendingReqType === 3)) {
@@ -487,7 +491,18 @@ async function onInlineReview(it: any, approve: boolean) {
     )
     return
   }
+  // 0.9.5 #15 对接复核 P1-1：桌台详情行内同意已付商品退品，与管理审批页一致先弹二次确认
+  if (approve && it.paidOnline && !it.isGroupPkg) {
+    inlineRefundConfirm.value = it
+    return
+  }
   reviewVoidItem(it, approve)
+}
+function confirmInlineVoidApprove() {
+  const it = inlineRefundConfirm.value
+  inlineRefundConfirm.value = null
+  if (!it) return
+  reviewVoidItem(it, true)
 }
 function onPaySwapDiff(it: any) {
   if (!t.value || !it) return
@@ -1237,6 +1252,24 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
           <!-- 0.9.3 #16 勾了商品时跟「退品 / 换品」一样亮起来，带件数；没勾时照旧点进去挑可存的酒 -->
           <view class="as-btn" :class="hasChecked ? 'k63-td-act-swap k63-td-act-swap-on' : 'k63-td-sub-btn'" data-qa="td-store-wine" @click="doStoreWine()">存酒{{ hasChecked ? ' (' + checkedItems.length + ')' : '' }}</view>
           <view class="as-btn k63-td-sub-btn" data-qa="td-take-wine" @click="doTakeWine()">取酒</view>
+        </view>
+      </view>
+
+      <!-- 0.9.5 #15 对接复核 P1-1：桌台行内同意已付商品退品二次确认弹窗 -->
+      <view v-if="inlineRefundConfirm" class="k63-cfm-mask">
+        <view class="absolute inset-0 bg-black/80" @click="inlineRefundConfirm = null"></view>
+        <view class="k63-cfm-card" data-qa="td-inline-refund-confirm2">
+          <view class="text-sm font-semibold text-[#F3F4F8]">再次确认同意退品</view>
+          <view class="p-3 rounded-xl bg-white/[0.04] border border-white/[0.08] space-y-1 text-xs">
+            <view class="text-[#F4F6FA] font-medium">{{ inlineRefundConfirm.name }} ×{{ inlineRefundConfirm.qty || 1 }}</view>
+            <view class="text-[#E06478] font-mono-num">涉及已付金额 {{ fmt((Number(inlineRefundConfirm.price) || 0) * (Number(inlineRefundConfirm.qty) || 1)) }}（按原价估，实际按折后退）</view>
+            <view class="text-[10.5px] text-[#8E95A8]">原因：{{ inlineRefundConfirm.pendingVoidReason || '申请退品' }}</view>
+          </view>
+          <view class="text-[11px] text-[#9DA4B8]">确认同意后该已付商品将正式退品生效，请核对金额后再操作。</view>
+          <view class="k63-pay-grid2">
+            <view class="as-btn k63-pay-sub" @click="inlineRefundConfirm = null">再想想</view>
+            <view class="as-btn k63-pay-wx" data-qa="td-inline-refund-confirm2-ok" @click="confirmInlineVoidApprove()">确认同意</view>
+          </view>
         </view>
       </view>
 

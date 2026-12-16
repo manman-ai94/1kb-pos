@@ -69,6 +69,10 @@ export function startOrdering(mode: 'order' | 'gift' | 'store' = 'order') {
     const key = currentCartKey();
     const cached = key ? loadCartMap()[key] : null;
     state.orderDraft = Array.isArray(cached) ? cached.map(d => ({ ...d })) : [];
+    if (state.orderDraft.length) {
+      const cnt = state.orderDraft.reduce((s, d) => s + (Number(d.qty) || 1), 0);
+      showToast(`已恢复上次未落单的 ${cnt} 份，请核对本桌已点`);
+    }
   } else {
     state.orderDraft = [];
   }

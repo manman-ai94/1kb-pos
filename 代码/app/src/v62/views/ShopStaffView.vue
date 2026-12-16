@@ -107,7 +107,7 @@ const PERM_ITEMS = [
   { key: 'canShift', label: '交班盲盘', desc: '允许发起当班现金盲盘交班', qa: 'shop-pos-perm-shift' },
   { key: 'canSeeSales', label: '看营业数据', desc: '允许查看看板与营业统计', qa: 'shop-pos-perm-sales' },
   { key: 'canSeeBooks', label: '看账本与提成', desc: '允许查看支出、利润与全店提成明细', qa: 'shop-pos-perm-books' },
-  { key: 'canPromo', label: '折扣 / 优惠权限', desc: '允许使用预设优惠与抹零减免', qa: 'shop-pos-perm-promo' },
+  { key: 'canPromo', label: '建优惠', desc: '允许新建、修改、停用预设优惠（打折由最低折扣控制）', qa: 'shop-pos-perm-promo' },
   { key: 'canAdmin', label: '门店后台管理', desc: '允许维护酒单、桌台、员工与门店规则', qa: 'shop-pos-perm-admin' },
 ] as const
 const permModalPos = ref<any>(null)
