@@ -439,7 +439,8 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
       <PulseChart grow :pts="pulsePts" :base-vals="pulseBase" :intro-key="introKey" :surge="tmp.pulseSurge" :settled="!!tmp.pulseSettled" @scrub="tmp.pulseScrub = $event" />
       <view class="k63-pulse-foot">
         <view><view class="k63-trend-bars"><view v-for="(h, i) in spark" :key="i" :class="i === spark.length - 1 ? 'k63-trend-bar k63-trend-hot' : (i >= spark.length - 3 ? 'k63-trend-bar k63-trend-mid' : 'k63-trend-bar')" :style="`height:${h}px`"></view></view><text>{{ d.streakText || '' }}</text></view>
-        <text class="font-mono-num text-[#9298AA]" id="v63PulseHint">{{ ro.hint }}</text>
+        <!-- 2026-12-17 减法 3：平时那句"虚线：上周四同刻实收"跟上面"较上周四"胶囊重复，不出；手指按住曲线滑动时才出那一刻对比日的数 -->
+        <text v-if="!ro.idle" class="font-mono-num text-[#9298AA]" id="v63PulseHint">{{ ro.hint }}</text>
       </view>
     </view>
 
