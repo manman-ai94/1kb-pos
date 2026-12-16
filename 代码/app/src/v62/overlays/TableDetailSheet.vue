@@ -20,7 +20,7 @@ import { quickBottleCheckInFromTable, openLockerCardModal } from '../logic/locke
 import { openMemberSheet } from '../logic/member63'
 import { startOrdering } from '../logic/ordering'
 import { startCheckout } from '../logic/checkout'
-import { live as liveOn, live, openCustomerNote, loadQrDue, cancelSwapDiffItem, reviewApprovalCenter } from '../live'
+import { live as liveOn, live, openCustomerNote, loadQrDue, cancelSwapDiffItem, reviewApprovalCenter, loadOrderDetailExtra } from '../live'
 import { me } from '@/utils/session'
 import { openStaffQrPaySheet, canCash } from '../logic/tables63'
 
@@ -61,6 +61,7 @@ const turnedBills = computed<any[]>(() => {
     .slice(0, 4)
     .map((o: any, idx: number) => ({
       id: 'turn_' + (o.id || idx),
+      rawOrderId: o.id || '',
       orderNo5: String(o.orderNo || o.id || (4700 + idx)).replace(/\D/g, '').slice(-5).padStart(5, '0'),
       time: o.time || '本场早些时候',
       total: Number(o.total) || 0,
@@ -68,6 +69,8 @@ const turnedBills = computed<any[]>(() => {
       channel: o.channel || 'wx',
       staff: o.staff || '',
       lines: Array.isArray(o.lines) ? o.lines : [],
+      topups: Array.isArray(o._topups) ? o._topups : null,
+      gifts: Array.isArray(o._gifts) ? o._gifts : null,
     }))
 })
 
@@ -75,6 +78,21 @@ const turnedBills = computed<any[]>(() => {
 const viewingTurnId = ref<string>('')
 const activeTurnBill = computed<any>(() => turnedBills.value.find((x: any) => x.id === viewingTurnId.value) || null)
 const hasMultiBills = computed(() => !!t.value && (t.value.subBills.length > 1 || turnedBills.value.length > 0))
+// 0.9.4 #2 翻台历史账单同样拉取并展示充值/赠送两栏（只读，复用到 OrderDetailModal 同款 loadOrderDetailExtra）
+watch(() => activeTurnBill.value && activeTurnBill.value.rawOrderId, (oid) => {
+  if (liveOn.on && oid) loadOrderDetailExtra(String(oid))
+}, { immediate: true })
+const turnExtra = computed<any>(() => {
+  const tb = activeTurnBill.value
+  if (!tb) return { loading: false, topups: [], gifts: [] }
+  const e = state.orderExtra
+  if (e && tb.rawOrderId && e.oid === tb.rawOrderId) return e
+  return { loading: liveOn.on && !!tb.rawOrderId && !tb.topups && !tb.gifts, topups: tb.topups || [], gifts: tb.gifts || [] }
+})
+const turnTopups = computed<any[]>(() => turnExtra.value.topups || [])
+const turnGifts = computed<any[]>(() => turnExtra.value.gifts || [])
+const turnTopupTotal = computed(() => turnTopups.value.filter((x: any) => !x.undone).reduce((s: number, x: any) => s + (Number(x.amount) || 0), 0))
+const turnGiftTotal = computed(() => turnGifts.value.filter((x: any) => !x.voided).reduce((s: number, x: any) => s + (Number(x.amount) || 0), 0))
 
 // 顶部 3 分类：0 = 消费（红） / 1 = 充值（金黄） / 2 = 赠送（霓虹流光）
 const activeTab = ref<number>(0)
@@ -106,8 +124,22 @@ function isPickedStaff(name: string): boolean {
   return cur === name
 }
 
+// 0.9.4 #3 赠送商品成功后自动切换到「赠送」模块（activeTab = 2）展示数据
+watch(() => state.tdTargetTab, (v) => {
+  if (v != null) {
+    viewingTurnId.value = ''
+    activeTab.value = Number(v)
+    state.tdTargetTab = null
+  }
+}, { immediate: true })
+
 watch(() => [t.value && t.value.id, state.activeSubBillIdx], () => {
-  activeTab.value = 0
+  if (state.tdTargetTab != null) {
+    activeTab.value = Number(state.tdTargetTab)
+    state.tdTargetTab = null
+  } else {
+    activeTab.value = 0
+  }
   viewingTurnId.value = ''
   checkedUids.value = []
   editingCommBatch.value = ''
@@ -121,6 +153,7 @@ function switchToSubBill(idx: number) {
 
 function switchToTurnBill(id: string) {
   viewingTurnId.value = id
+  activeTab.value = 0
   checkedUids.value = []
   editingCommBatch.value = ''
 }
@@ -701,15 +734,15 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
           </view>
         </view>
 
-        <!-- 顶部 3 分类（黑曜石极简光丝卡）：消费(红丝) / 充值(金丝) / 赠送(极光发光丝) -->
-        <view v-if="!activeTurnBill" class="k63-td-seg">
+        <!-- 顶部 3 分类（黑曜石极简光丝卡）：消费(红丝) / 充值(金丝) / 赠送(极光发光丝)；0.9.4 #2 翻台# 同样保留三栏 -->
+        <view class="k63-td-seg" data-qa="td-turn-seg">
           <view class="k63-td-seg-i" :class="tabCls(0)" data-qa="td-tab-consume" @click="activeTab = 0">
             <view class="k63-td-wire k63-td-wire-red"></view>
             <view class="k63-td-seg-krow">
               <view class="k63-td-sdot k63-td-sdot-r"></view>
               <text>消费</text>
             </view>
-            <text class="k63-td-seg-v font-mono-num">{{ fmtTabYuan(consumeTotal) }}</text>
+            <text class="k63-td-seg-v font-mono-num">{{ fmtTabYuan(activeTurnBill ? activeTurnBill.total : consumeTotal) }}</text>
           </view>
           <view class="k63-td-seg-i" :class="tabCls(1)" data-qa="td-tab-topup" @click="activeTab = 1">
             <view class="k63-td-wire k63-td-wire-gold"></view>
@@ -717,7 +750,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
               <view class="k63-td-sdot k63-td-sdot-g"></view>
               <text>充值</text>
             </view>
-            <text class="k63-td-seg-v font-mono-num">{{ fmtTabYuan(topupTotal) }}</text>
+            <text class="k63-td-seg-v font-mono-num">{{ activeTurnBill ? (turnExtra.loading ? '…' : fmtTabYuan(turnTopupTotal)) : fmtTabYuan(topupTotal) }}</text>
           </view>
           <view class="k63-td-seg-i" :class="tabCls(2)" data-qa="td-tab-gift" @click="activeTab = 2">
             <view class="k63-td-wire k63-td-wire-glow"></view>
@@ -725,7 +758,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
               <view class="k63-td-sdot k63-td-sdot-p"></view>
               <text>赠送</text>
             </view>
-            <text class="k63-td-seg-v font-mono-num">{{ fmtTabYuan(giftTotal) }}</text>
+            <text class="k63-td-seg-v font-mono-num">{{ activeTurnBill ? (turnExtra.loading ? '…' : fmtTabYuan(turnGiftTotal)) : fmtTabYuan(giftTotal) }}</text>
           </view>
         </view>
 
@@ -788,10 +821,10 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
       <!-- 中段：拉长订单展示区 -->
       <scroll-view scroll-y enhanced :show-scrollbar="false" class="k63-td-scroll-tall no-scrollbar">
         <view class="k63-td-batches">
-          <!-- 若正在查看今晚已翻台结清的历史账单（只读展示，不误动已结账目） -->
+          <!-- 若正在查看今晚已翻台结清的历史账单（0.9.4 #2 保留消费/充值/赠送三栏只读展示） -->
           <template v-if="activeTurnBill">
             <view class="k63-td-turn-tip">本轮已翻台结清（仅查看记录，改收款/全退请前往「订单」页原位处理）</view>
-            <view class="k63-td-bcard">
+            <view v-if="activeTab === 0" class="k63-td-bcard">
               <view class="k63-td-bar k63-td-bar-silver"></view>
               <view class="k63-td-bhead">
                 <text class="k63-td-btime font-mono-num">{{ activeTurnBill.time }}</text>
@@ -817,6 +850,71 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                 </view>
               </view>
             </view>
+
+            <template v-else-if="activeTab === 1">
+              <view v-if="turnExtra.loading" class="py-12 text-center text-xs text-[#525668]">正在加载充值记录…</view>
+              <template v-else-if="turnTopups.length">
+                <view v-for="(tp, ti) in turnTopups" :key="'ttp' + ti" class="k63-td-bcard" :class="tp.undone ? 'opacity-50' : ''">
+                  <view class="k63-td-bar" :class="tp.undone ? 'k63-td-bar-silver' : 'k63-td-bar-gold'"></view>
+                  <view class="k63-td-bhead">
+                    <text class="k63-td-btime font-mono-num">{{ tp.time || activeTurnBill.time }}</text>
+                    <text v-if="tp.undone" class="k63-tag-void">已撤销</text>
+                  </view>
+                  <view class="k63-td-bbody">
+                    <view class="k63-td-bitem">
+                      <view class="k63-td-bitem-row k63-td-bitem-nochk">
+                        <view class="k63-td-bname-wrap">
+                          <text class="k63-td-bname" :class="tp.undone ? 'k63-bname-void' : ''">{{ tp.who || '会员充值' }}</text>
+                        </view>
+                        <text class="k63-td-bunit font-mono-num" :class="tp.undone ? 'k63-bname-void' : ''">{{ tp.gift ? '送 ' + fmt(tp.gift) : '1笔' }}</text>
+                        <text class="k63-td-bprice font-mono-num" :class="tp.undone ? 'k63-bname-void' : ''">{{ fmtMoney2(tp.amount) }}</text>
+                      </view>
+                    </view>
+                  </view>
+                  <view class="k63-td-bfoot">
+                    <text class="k63-td-staff-tap">经手 <text class="k63-td-comm-who">{{ tp.staff || activeTurnBill.staff || '自来客' }}</text></text>
+                    <view class="k63-td-bsum font-mono-num">
+                      <text class="k63-td-chtag">{{ tp.undone ? '已撤销' : (tp.pay || '已付') }}</text>
+                      <text class="k63-td-chamt" :class="tp.undone ? 'k63-bname-void' : ''">{{ fmtMoney2(tp.amount) }}</text>
+                    </view>
+                  </view>
+                </view>
+              </template>
+              <view v-else class="py-12 text-center text-xs text-[#525668]">本轮翻台暂无充值记录</view>
+            </template>
+
+            <template v-else>
+              <view v-if="turnExtra.loading" class="py-12 text-center text-xs text-[#525668]">正在加载赠送记录…</view>
+              <template v-else-if="turnGifts.length">
+                <view class="k63-td-bcard">
+                  <view class="k63-td-bar k63-td-bar-gift"></view>
+                  <view class="k63-td-bhead">
+                    <text class="k63-td-btime font-mono-num">{{ activeTurnBill.time }}</text>
+                    <text class="k63-td-bono font-mono-num">单号 {{ activeTurnBill.orderNo5 }}</text>
+                  </view>
+                  <view class="k63-td-bbody">
+                    <view v-for="(gf, gi) in turnGifts" :key="'tgf' + gi" class="k63-td-bitem" :class="gf.voided ? 'opacity-50' : ''">
+                      <view class="k63-td-bitem-row k63-td-bitem-nochk">
+                        <view class="k63-td-bname-wrap">
+                          <text class="k63-td-bname" :class="gf.voided ? 'k63-bname-void' : 'k63-td-bname-dim'">{{ gf.name }}</text>
+                          <text v-if="gf.voided" class="k63-tag-void">退</text>
+                          <text v-else class="k63-td-mini-tag">{{ gf.openGift ? '例送' : '赠' }}</text>
+                        </view>
+                        <text class="k63-td-bunit font-mono-num" :class="gf.voided ? 'k63-bname-void' : ''">×{{ gf.qty || 1 }}</text>
+                        <text class="k63-td-bprice k63-td-bprice-zero font-mono-num" :class="gf.voided ? 'k63-bname-void' : ''">{{ gf.amount != null ? '原价 ' + fmt(gf.amount) : '¥0.00' }}</text>
+                      </view>
+                    </view>
+                  </view>
+                  <view class="k63-td-bfoot">
+                    <text class="k63-td-staff-tap">服务员 <text class="k63-td-comm-who">{{ activeTurnBill.staff || '自来客' }}</text></text>
+                    <view class="k63-td-bsum font-mono-num">
+                      <text class="k63-td-chtag">原价合计 {{ fmtMoney2(turnGiftTotal) }}</text>
+                    </view>
+                  </view>
+                </view>
+              </template>
+              <view v-else class="py-12 text-center text-xs text-[#525668]">本轮翻台暂无赠送记录</view>
+            </template>
           </template>
 
           <!-- 分类 0：消费（清晰区分：已付订单 / 后结订单 / 未结订单 + 下方取酒与存酒） -->

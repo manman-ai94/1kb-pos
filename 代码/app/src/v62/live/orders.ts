@@ -130,6 +130,7 @@ export async function submitGiftDraft() {
     refreshGiftQuota().catch(() => {})
     state.subScreen = null
     ;(state as any).activeTableId = tid; state.selectedItemUid = null
+    ;(state as any).tdTargetTab = 2
     openOverlay('TableDetailSheet')
     const q = await Api.getGiftQuota().catch(() => null)
     showToast(q && q.left != null ? `已赠送 ${cnt} 份 · 余赠额 ${fmt(yuan(q.left))}` : `已赠送 ${cnt} 份`)

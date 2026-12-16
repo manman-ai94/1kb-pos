@@ -482,8 +482,8 @@ TUNING = '''
 .v62 .k63-bname-void{color: #6E768A; text-decoration: line-through;}
 .v62 .k63-audit-bar{margin-top: 6px; padding: 6px 9px; border-radius: 9px; background: rgba(245, 168, 85, 0.1); border: 0.5px solid rgba(245, 168, 85, 0.35); display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 10px; color: #FFD9A0;}
 .v62 .k63-audit-acts{display: flex; align-items: center; gap: 6px; flex-shrink: 0;}
-.v62 .k63-audit-ok{padding: 2.5px 9px; border-radius: 99px; background: linear-gradient(135deg, #D92644, #921228); color: #FFFFFF; font-size: 10px; font-weight: 600;}
-.v62 .k63-audit-no{padding: 2.5px 8px; border-radius: 99px; background: rgba(255, 255, 255, 0.08); border: 0.5px solid rgba(255, 255, 255, 0.16); color: #DCE2EE; font-size: 10px;}
+.v62 .k63-audit-ok{padding: 2.5px 9px; border-radius: 99px; background: linear-gradient(180deg, #E5EAF5 0%, #BCC4D6 100%); color: #09090D; font-size: 10px; font-weight: 600;}
+.v62 .k63-audit-no{padding: 2.5px 8px; border-radius: 99px; background: rgba(196, 37, 61, 0.16); border: 0.5px solid rgba(196, 37, 61, 0.45); color: #F07D92; font-size: 10px;}
 .v62 .k63-void-tip{padding: 7px 10px; border-radius: 10px; background: rgba(245, 168, 85, 0.12); border: 0.5px solid rgba(245, 168, 85, 0.42); color: #FFD18C; font-size: 11px;}
 .v62 .k63-scan-row{display: flex; align-items: center; gap: 8px;}
 .v62 .k63-scan-btn{height: 40px; padding: 0 14px; border-radius: 12px; background: rgba(240, 110, 202, 0.18); border: 0.5px solid rgba(240, 110, 202, 0.55); color: #FFD0F1; font-size: 12px; font-weight: 600; display: flex; align-items: center; justify-content: center; flex-shrink: 0;}

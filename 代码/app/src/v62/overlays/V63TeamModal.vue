@@ -14,15 +14,18 @@ const d = computed<any>(() => v63Data())
 const label = computed(() => v63Label(d.value))
 const teamSorted = computed<any[]>(() => v63ComputeTeam(d.value))
 const totals = computed(() => v63TeamTotals(teamSorted.value))
-const totalAmt = computed(() => totals.value.amt)
-const totalSales = computed(() => totals.value.sales)
-const maxAmt = computed(() => Math.max((teamSorted.value[0] && teamSorted.value[0].amt) || 0, 1))
+// 0.9.4 #4：营销业绩排行统一以「有效业绩」为主，销售金额 = 计提 + 不计提（不含充值）
+const effOf = (p: any) => (p && p.effAmt != null ? Number(p.effAmt) : Number((p && p.amt) || 0))
+const salesOf = (p: any) => (p && p.orderSalesAmt != null ? Number(p.orderSalesAmt) : Number((p && p.salesAmt) || 0))
+const totalEff = computed(() => (totals.value.eff != null ? totals.value.eff : totals.value.amt))
+const totalOrderSales = computed(() => (totals.value.orderSales != null ? totals.value.orderSales : totals.value.sales))
+const maxAmt = computed(() => Math.max(effOf(teamSorted.value[0]), 1))
 const champ = computed<any>(() => teamSorted.value[0])
 const rest = computed<any[]>(() => teamSorted.value.slice(1))
 const booked = computed(() => v63BookedTotal())
 const open = (p: any) => v63RankUi().expandedStaff === v63StaffKey(p)
 const rankTxt = (rank: number) => (rank <= 3 ? String(rank) : String(rank).padStart(2, '0'))
-const barW = (p: any) => Math.max(8, Math.round((p.amt / maxAmt.value) * 100))
+const barW = (p: any) => Math.max(8, Math.round((effOf(p) / maxAmt.value) * 100))
 // 0.9.3 #12 每人五项业绩：计提 / 不计提 / 扣减 / 有效（= 计提 − 扣减）/ 充值。都是后端算好的数；老后端没给的那一项不出
 const perf5 = (p: any) => [
   { k: '计提', v: p.commAmt, qa: 'comm' },
@@ -44,20 +47,20 @@ const hasPerf5 = computed(() => teamSorted.value.some((p: any) => p.effAmt != nu
       <view class="k63-tm-handle" @click="closeOverlay()"></view>
       <view class="flex items-start justify-between gap-2 shrink-0">
         <view>
-          <view class="text-[15px] font-semibold text-[#F4F6FA]">{{ label }}销售业绩排行</view>
-          <view class="text-[10.5px] text-[#8E95A8] mt-0.5">{{ hasPerf5 ? '有效业绩 = 计提 − 扣减 · 充卡计业绩' : '充卡计业绩 · 扣卡消费不计' }}</view>
+          <view class="text-[15px] font-semibold text-[#F4F6FA]">{{ label }}营销业绩排行</view>
+          <view class="text-[10.5px] text-[#8E95A8] mt-0.5">{{ hasPerf5 ? '有效业绩 = 计提 − 扣减 · 销售 = 计提 + 不计提（不含充值）' : '按有效业绩排序 · 充值单列' }}</view>
         </view>
         <view class="w-8 h-8 rounded-full btn-dark text-xs shrink-0 flex items-center justify-center" data-qa="team-close" @click="closeOverlay()">✕</view>
       </view>
 
       <view class="k63-tm-summary">
         <view class="k63-tm-sum-cell">
-          <text class="k63-tm-sum-k">实收业绩</text>
-          <text class="k63-tm-sum-v font-mono-num">{{ fmt(totalAmt) }}</text>
+          <text class="k63-tm-sum-k">有效业绩</text>
+          <text class="k63-tm-sum-v font-mono-num">{{ fmt(totalEff) }}</text>
         </view>
         <view class="k63-tm-sum-cell k63-tm-sum-sep">
-          <text class="k63-tm-sum-k">销售业绩</text>
-          <text class="k63-tm-sum-v font-mono-num" style="color:#CFD6E6;">{{ fmt(totalSales) }}</text>
+          <text class="k63-tm-sum-k">销售金额</text>
+          <text class="k63-tm-sum-v font-mono-num" style="color:#CFD6E6;">{{ fmt(totalOrderSales) }}</text>
         </view>
         <view class="k63-tm-sum-cell k63-tm-sum-sep">
           <text class="k63-tm-sum-k">{{ label }}总订台</text>
@@ -78,13 +81,13 @@ const hasPerf5 = computed(() => teamSorted.value.some((p: any) => p.effAmt != nu
                       <text class="text-[15px] font-semibold text-white">{{ champ.name }}</text>
                       <text v-if="v63BookedOf(champ)" class="k63-tm-book-pill font-mono-num">订{{ v63BookedOf(champ) }}桌</text>
                     </view>
-                    <view class="font-mono-num text-[10.5px] text-[#8E95A8] mt-0.5">{{ champ.orders }}笔{{ champ.topupAmt ? ' · 含充卡 ' + fmt(champ.topupAmt) : '' }}</view>
+                    <view class="font-mono-num text-[10.5px] text-[#8E95A8] mt-0.5">{{ champ.orders }}笔{{ champ.topupAmt ? ' · 充值 ' + fmt(champ.topupAmt) : '' }}</view>
                   </view>
                 </view>
                 <view class="flex items-center shrink-0">
                   <view class="text-right">
-                    <view class="k63-tm-champ-amt font-mono-num">{{ fmt(champ.amt) }}</view>
-                    <view class="font-mono-num text-[10px] text-[#8E95A8] mt-0.5">销售 {{ fmt(champ.salesAmt) }}</view>
+                    <view class="k63-tm-champ-amt font-mono-num">{{ fmt(effOf(champ)) }}</view>
+                    <view class="font-mono-num text-[10px] text-[#8E95A8] mt-0.5">销售 {{ fmt(salesOf(champ)) }}</view>
                   </view>
                   <view class="k63-tm-chev-btn" :class="open(champ) ? 'k63-tm-chev-btn-open' : ''"><view class="k63-tm-chev-ico"></view></view>
                 </view>
@@ -126,8 +129,8 @@ const hasPerf5 = computed(() => teamSorted.value.some((p: any) => p.effAmt != nu
                   </view>
                   <view class="flex items-center shrink-0 ml-2">
                     <view class="text-right">
-                      <view class="font-mono-num text-[14.5px] font-medium text-[#F4F6FA]">{{ fmt(p.amt) }}</view>
-                      <view class="font-mono-num text-[10px] text-[#7D8498]">销售 {{ fmt(p.salesAmt) }}</view>
+                      <view class="font-mono-num text-[14.5px] font-medium text-[#F4F6FA]">{{ fmt(effOf(p)) }}</view>
+                      <view class="font-mono-num text-[10px] text-[#7D8498]">销售 {{ fmt(salesOf(p)) }}</view>
                     </view>
                     <view class="k63-tm-chev-btn" :class="open(p) ? 'k63-tm-chev-btn-open' : ''"><view class="k63-tm-chev-ico"></view></view>
                   </view>

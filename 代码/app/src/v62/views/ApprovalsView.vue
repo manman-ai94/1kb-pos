@@ -192,8 +192,8 @@ onMounted(async () => {
           <!-- 待审操作栏 -->
           <view v-if="tab !== 'history'" class="pt-1 flex items-center gap-2">
             <template v-if="canReviewItem(r)">
-              <view class="as-btn flex-1 py-2 rounded-full btn-dark text-xs text-center" :data-qa="'appr-reject-' + r.id" @click="onReview(r, false)">驳回</view>
-              <view class="as-btn flex-1 py-2 rounded-full btn-vapor text-xs font-semibold text-center" :data-qa="'appr-approve-' + r.id" @click="onReview(r, true)">同意</view>
+              <view class="as-btn flex-1 py-2 rounded-full bg-[#C4253D]/15 text-[#E06478] border border-[#C4253D]/35 text-xs text-center" :data-qa="'appr-reject-' + r.id" @click="onReview(r, false)">驳回</view>
+              <view class="as-btn flex-1 py-2 rounded-full btn-silver text-xs font-semibold text-center" :data-qa="'appr-approve-' + r.id" @click="onReview(r, true)">同意</view>
             </template>
             <view v-else class="w-full py-1.5 text-center text-[11px] text-[#7D8498]">{{ r.reqType === REQ_TYPE_OVER_GIFT && Number(r.applicantId) === Number(me.userId) ? '超额赠送不可自审，等待店长或店主审批' : '等待有权管理员审批' }}</view>
           </view>

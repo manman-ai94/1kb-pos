@@ -139,18 +139,34 @@ const cmpOf = (bVal: number) => {
   }
   return { sign, down: diff < 0, val: `${sign}${fmt(Math.abs(diff))}`, pct }
 }
+const pulsePts = computed<any[]>(() => d.value.points || [])
+const pulseBase = computed<number[]>(() => (base.value && base.value.points) || [])
+const lastRealIdx = computed(() => {
+  const pts = pulsePts.value
+  if (!pts.length) return 0
+  let idx = pts.length - 1
+  while (idx > 0 && pts[idx] && pts[idx].future) idx--
+  return idx
+})
 const cmpEntries = computed<any[]>(() => {
   const bl = d.value.baselines
   if (state.bossRange !== 'today' || !bl) return []
   return [
     { key: 'yesterday', label: '较昨日', b: bl.yesterday },
     { key: 'lastWeekDay', label: bl.lastWeekDay ? `较${bl.lastWeekDay.short}` : '', b: bl.lastWeekDay },
-  ].filter((e) => e.b && e.b.points && e.b.points.length).map((e) => ({ ...e, on: state.bossBaselineKey === e.key, ...cmpOf(e.b.points[e.b.points.length - 1]) }))
+  ]
+    .filter((e) => e.b && e.b.points && e.b.points.length)
+    .map((e) => {
+      // 0.9.4 #5：今日 7 刻度下基线按同一刻度对齐，须取最后一个非未来点（昨日此时 / 上周此时），绝不能取末尾全天值
+      const idx = Math.min(lastRealIdx.value, e.b.points.length - 1)
+      return { ...e, on: state.bossBaselineKey === e.key, ...cmpOf(e.b.points[idx]) }
+    })
 })
 const cmpSingle = computed<any>(() => {
   const b = base.value
   if (state.bossRange === 'today' || !b || !b.points || !b.points.length) return null
-  const bVal = state.bossRange === 'yesterday' ? b.points[b.points.length - 1] : b.points.reduce((s: number, v: number) => s + v, 0)
+  const isDayRange = state.bossRange === 'yesterday' || (state.bossRange === 'custom' && state.bossCustom && state.bossCustom.mode === 'day')
+  const bVal = isDayRange ? b.points[b.points.length - 1] : b.points.reduce((s: number, v: number) => s + v, 0)
   return { short: b.short, ...cmpOf(bVal) }
 })
 
@@ -174,14 +190,13 @@ const spark = computed<number[]>(() => {
 })
 
 const ro = computed(() => v63PulseReadout(tmp.pulseScrub))
-const pulsePts = computed<any[]>(() => d.value.points || [])
-const pulseBase = computed<number[]>(() => (base.value && base.value.points) || [])
 const introKey = computed(() => `${state.bossRange}|${state.bossRange === 'today' ? state.bossBaselineKey : ''}`)
 
-// 营销业绩 Top 3
-const teamSorted = computed<any[]>(() => [...v63Team(d.value)].sort((a: any, b: any) => b.amt - a.amt))
+// 0.9.4 #4 营销业绩 Top 3：统一展示有效业绩并按有效业绩降序（老后端无 effAmt 时回退 amt）
+const staffEff = (p: any) => (p && p.effAmt != null ? Number(p.effAmt) : Number((p && p.amt) || 0))
+const teamSorted = computed<any[]>(() => [...v63Team(d.value)].sort((a: any, b: any) => staffEff(b) - staffEff(a)))
 const top3 = computed(() => teamSorted.value.slice(0, 3))
-const lead = computed<any>(() => top3.value[0] || { name: '阿杰', short: '杰', amt: 0, orders: 0 })
+const lead = computed<any>(() => top3.value[0] || { name: '阿杰', short: '杰', amt: 0, effAmt: 0, orders: 0 })
 const second = computed<any>(() => top3.value[1])
 const third = computed<any>(() => top3.value[2])
 
@@ -493,21 +508,21 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
                 <text class="k63-rank-badge-1 font-mono-num">NO.1</text>
                 <text class="k63-rank-name-1">{{ lead.name }}</text>
               </view>
-              <text class="k63-rank-amt-1 font-mono-num">{{ fmt(lead.amt) }}</text>
+              <text class="k63-rank-amt-1 font-mono-num">{{ fmt(staffEff(lead)) }}</text>
             </view>
             <view v-if="second" class="k63-rank-row">
               <view class="k63-rank-left">
                 <text class="k63-rank-badge-2 font-mono-num">2</text>
                 <text class="k63-rank-name">{{ second.name }}</text>
               </view>
-              <text class="k63-rank-amt font-mono-num">{{ fmt(second.amt) }}</text>
+              <text class="k63-rank-amt font-mono-num">{{ fmt(staffEff(second)) }}</text>
             </view>
             <view v-if="third" class="k63-rank-row">
               <view class="k63-rank-left">
                 <text class="k63-rank-badge-3 font-mono-num">3</text>
                 <text class="k63-rank-name">{{ third.name }}</text>
               </view>
-              <text class="k63-rank-amt font-mono-num">{{ fmt(third.amt) }}</text>
+              <text class="k63-rank-amt font-mono-num">{{ fmt(staffEff(third)) }}</text>
             </view>
           </view>
         </view>

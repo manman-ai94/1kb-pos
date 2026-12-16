@@ -185,6 +185,7 @@ export function submitGiftDraft() {
   state.orderDraft = [];
   state.orderingMode = 'order';
   state.subScreen = null;
+  state.tdTargetTab = 2;
   openTableDetail(t.id);
   showToast(`已赠送 ${cnt} 份`);
 }

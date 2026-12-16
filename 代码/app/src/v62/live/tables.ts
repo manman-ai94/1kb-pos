@@ -810,6 +810,7 @@ export async function giftItem(itemUid: string) {
     await Api.giftItem(it._id, it.qty, '赠酒', giftRid.get())
     giftRid.done()
     await refreshTables()
+    ;(state as any).tdTargetTab = 2
     reshow()
     const q = await Api.getGiftQuota().catch(() => null)
     showToast(q && q.left != null ? `已赠送 ${it.name} · 余赠额 ${fmt(yuan(q.left))}` : `已赠送 ${it.name}`)
@@ -852,6 +853,7 @@ export async function giftItems(itemUids: string[]) {
     await Api.giftItems(targets.map((it: any) => it._id), '赠酒', giftRid.get())
     giftRid.done()
     await refreshTables()
+    ;(state as any).tdTargetTab = 2
     reshow()
     const q = await Api.getGiftQuota().catch(() => null)
     const tip = targets.length === 1 ? `已赠送 ${targets[0].name}` : `已批量赠送 ${targets.length} 项商品`

@@ -473,6 +473,7 @@ export function giftItem(itemUid) {
   state.shift.giftQuotaUsed += cost;
   state.auditLogs.unshift({ type: 'gift', title: `${t.id} 赠酒 · ${it.name} ${fmt(cost)}`, sub: `赠额已用 ${fmt(state.shift.giftQuotaUsed)}/${fmt(state.shift.giftQuotaTotal)} · ${state.currentStaff} · 刚刚` });
   state.selectedItemUid = null;
+  state.tdTargetTab = 2;
   showToast(`已赠送 ${it.name} · 余赠额 ${fmt(state.shift.giftQuotaTotal - state.shift.giftQuotaUsed)}`);
   renderTableDetailSheet();
 }
@@ -498,6 +499,7 @@ export function giftItems(itemUids) {
     sub: `赠额已用 ${fmt(state.shift.giftQuotaUsed)}/${fmt(state.shift.giftQuotaTotal)} · ${state.currentStaff} · 刚刚`,
   });
   state.selectedItemUid = null;
+  state.tdTargetTab = 2;
   showToast(targets.length === 1 ? `已赠送 ${targets[0].name}` : `已批量赠送 ${targets.length} 项商品 · 余赠额 ${fmt(state.shift.giftQuotaTotal - state.shift.giftQuotaUsed)}`);
   renderTableDetailSheet();
 }
