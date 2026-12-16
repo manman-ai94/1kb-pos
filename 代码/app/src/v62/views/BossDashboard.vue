@@ -180,6 +180,10 @@ const ch = computed(() => {
     cashPct: (v.cashRev || 0) > 0 ? Math.max(4, Math.round(((v.cashRev || 0) / settleTotal) * 100)) : 0,
     grpPct: (v.groupRev || 0) > 0 ? Math.max(4, Math.round(((v.groupRev || 0) / settleTotal) * 100)) : 0,
     cardPct: (v.cardSpend || 0) > 0 ? Math.max(4, Math.round(((v.cardSpend || 0) / settleTotal) * 100)) : 0,
+    // 首页改动 3：现金、团购、会员消费也写占比（上面三个 Pct 是画条用的，最少 4%，不能拿来写字）
+    cashShare: Math.round(((v.cashRev || 0) / settleTotal) * 100),
+    grpShare: Math.round(((v.groupRev || 0) / settleTotal) * 100),
+    cardShare: Math.round(((v.cardSpend || 0) / settleTotal) * 100),
   }
 })
 
@@ -399,17 +403,26 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
         </view>
         <view class="k63-ch-sec">
           <view class="k63-ch-sec-cell">
-            <view class="k63-ch-label-wrap"><view class="k63-ch-dot k63-ch-dot-cash"></view><text class="k63-ch-sec-name">现金</text></view>
+            <view class="flex items-center justify-between gap-1">
+              <view class="k63-ch-label-wrap"><view class="k63-ch-dot k63-ch-dot-cash"></view><text class="k63-ch-sec-name">现金</text></view>
+              <text class="k63-ch-pri-pct font-mono-num">{{ ch.cashShare }}%</text>
+            </view>
             <text class="k63-ch-sec-val font-mono-num">{{ fmt(d.cashRev || 0) }}</text>
             <view class="k63-ch-mini-track"><view class="k63-ch-mini-fill" :style="`width:${Math.min(100, ch.cashPct * 3)}%;background:#CFD6E6;`"></view></view>
           </view>
           <view class="k63-ch-sec-cell k63-ch-pri-sep">
-            <view class="k63-ch-label-wrap"><view class="k63-ch-dot k63-ch-dot-grp"></view><text class="k63-ch-sec-name">团购</text></view>
+            <view class="flex items-center justify-between gap-1">
+              <view class="k63-ch-label-wrap"><view class="k63-ch-dot k63-ch-dot-grp"></view><text class="k63-ch-sec-name">团购</text></view>
+              <text class="k63-ch-pri-pct font-mono-num">{{ ch.grpShare }}%</text>
+            </view>
             <text class="k63-ch-sec-val font-mono-num">{{ fmt(d.groupRev || 0) }}</text>
             <view class="k63-ch-mini-track"><view class="k63-ch-mini-fill" :style="`width:${Math.min(100, ch.grpPct * 3)}%;background:#B088FF;`"></view></view>
           </view>
           <view class="k63-ch-sec-cell k63-ch-pri-sep">
-            <view class="k63-ch-label-wrap"><view class="k63-ch-dot k63-ch-dot-card"></view><text class="k63-ch-sec-name">会员消费</text></view>
+            <view class="flex items-center justify-between gap-1">
+              <view class="k63-ch-label-wrap"><view class="k63-ch-dot k63-ch-dot-card"></view><text class="k63-ch-sec-name">会员消费</text></view>
+              <text class="k63-ch-pri-pct font-mono-num">{{ ch.cardShare }}%</text>
+            </view>
             <template v-if="hasMemberSplit">
               <view class="flex items-baseline justify-between gap-1" data-qa="boss-ch-member-principal">
                 <text class="k63-ch-sec-name">本金</text>
