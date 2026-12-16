@@ -484,8 +484,11 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
           <!-- 2026-12-17 减法 2：右上角已有箭头、整张卡能点，底下的「查看存酒 ›」去掉 -->
           <view class="k63-split-head"><text>存酒到期提醒</text><text class="text-[#63697B]">›</text></view>
           <!-- 首页改动 4：没人要唤醒时不出大大的 0，写一句小字 -->
-          <view class="k63-wake-sub" style="margin-top:8px;color:#CFD6E6;">本周没人要唤醒</view>
-          <view class="k63-wake-sub">临期已全部跟进</view>
+          <!-- 两行小字收在一起、紧跟标题（这张卡是上下撑开排的，不包一层会一行在中间一行沉底） -->
+          <view style="flex:1;margin-top:8px;">
+            <view class="k63-wake-sub" style="color:#CFD6E6;">本周没人要唤醒</view>
+            <view class="k63-wake-sub">临期已全部跟进</view>
+          </view>
         </view>
         <view v-else class="k63-split-left" data-qa="boss-wake-strip" @click="openLockerExpiringModal()">
           <view class="k63-split-head">
