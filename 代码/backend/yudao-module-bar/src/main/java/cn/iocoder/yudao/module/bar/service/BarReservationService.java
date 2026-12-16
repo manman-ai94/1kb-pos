@@ -86,13 +86,11 @@ public class BarReservationService {
     /** 接预订。reserveDate 不带就是今晚；今晚的要这张桌现在空着（当场锁上），以后的不看桌上有没有人。返回预订的编号 */
     public Long create(Long tableId, String name, Integer guests, String arriveTime, Integer deposit, Integer method,
                        Long staffId, Integer minSpend, LocalDate reserveDate, String requestId, String remark, String phone) {
+        // 0.9.5 #5 称呼、手机号都可以不填：称呼不填存空串（库里这一列不许空）；手机号填 11 位或 4 位尾号，不填存空
         String who = name == null ? "" : name.trim();
-        if (who.isEmpty()) {
-            throw exception(RESERVE_NAME_EMPTY);
-        }
         String ph = phone == null || phone.isBlank() ? null : phone.trim();
-        if (ph != null && !ph.matches("1\\d{10}")) {
-            throw exception(SMS_PHONE_INVALID);
+        if (ph != null && !ph.matches("1\\d{10}") && !ph.matches("\\d{4}")) {
+            throw exception(RESERVE_PHONE_INVALID);
         }
         String time = arriveTime == null ? "" : arriveTime.trim();
         if (!time.matches("([01]\\d|2[0-3]):[0-5]\\d")) {
@@ -189,7 +187,10 @@ public class BarReservationService {
         return transactionTemplate.execute(tx -> {
             BarReservationDO r = lock(id, tableId);
             release(r, BarReservationDO.STATUS_ARRIVED);
-            Long orderId = orderService.openOrder(r.getTableId(), r.getGuests(), r.getStaffId(), null, r.getName(), r.getMinSpend(), r.getRemark(), r.getPhone());
+            // 0.9.5 #5 预订只留了 4 位尾号：记成这张单的熟客尾号，不当手机号（不编一个假的 11 位号）
+            String ph = r.getPhone() == null ? "" : r.getPhone().trim();
+            boolean tailOnly = ph.matches("\\d{4}");
+            Long orderId = orderService.openOrder(r.getTableId(), r.getGuests(), r.getStaffId(), tailOnly ? ph : null, r.getName(), r.getMinSpend(), r.getRemark(), tailOnly ? null : r.getPhone());
             Long paymentId = r.getDeposit() > 0 ? payService.recordDeposit(orderId, r.getDepositMethod(), r.getDeposit(), 1) : null;
             link(id, orderId, paymentId);
             return orderId;

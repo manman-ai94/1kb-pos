@@ -12,7 +12,9 @@ export const getOpenOrders = () => request<Order[]>('GET', '/bar/order/open-list
 export const openTable = (tableId: number, guests: number, extra?: { staffId?: number; customerTail?: string; customerName?: string; minSpend?: number; remark?: string; reservePhone?: string }) =>
   request<number>('POST', '/bar/order/open', { tableId, guests, ...(extra || {}) })
 /** 0.7.0/0.7.4 编辑已开台信息（客人名、手机尾号、人数、营销归属、低消、备注） */
-export const updateOpenInfo = (b: { orderId: number; updateStaff?: boolean; staffId?: number | null; customerName?: string; customerTail?: string; guests?: number; minSpend?: number; remark?: string }) =>
+export const updateOpenInfo = (b: { orderId: number; updateStaff?: boolean; staffId?: number | null; customerName?: string; customerTail?: string; guests?: number; minSpend?: number; remark?: string
+  /** 0.9.5 #8 客人 11 位手机号：不带是不改，空串是清掉；带了又没带尾号时，尾号跟着改成后 4 位 */
+  reservePhone?: string }) =>
   request<boolean>('POST', '/bar/order/update-open-info', b)
 /** 6.2 开台时能选的负责员工：这家店的人 */
 export const getStaffOptions = () => request<{ id: number; name: string }[]>('GET', '/bar/order/staff-options')

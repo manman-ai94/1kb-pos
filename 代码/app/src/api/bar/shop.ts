@@ -19,11 +19,37 @@ export interface ShopPosition {
   /** 看账和提成 */
   canSeeBooks: boolean
   canAdmin: boolean
+  /** 0.9.5 #9 交班、建优惠、每班赠送限不限额、整单优惠最低几折（100 不能优惠，10 不限） */
+  canShift?: boolean
+  canPromo?: boolean
+  giftLimited?: boolean
+  discountFloor?: number | null
   staffCount?: number
   editable?: boolean
   /** 看的人能不能把人分进这个岗位（添加员工时能不能选） */
   assignable?: boolean
 }
+/**
+ * 0.9.5 #9 改一个岗位（后端 position-update 是整条覆盖：下面每一项都要带）。
+ * 可赠送商品清单不走这里（另有 savePositionGiftProducts），后端会保留原来的；giftLimited 为假时 giftCap 存空
+ */
+export interface ShopPositionUpdateBody {
+  id: number
+  name: string
+  canVoid: boolean
+  canGift: boolean
+  giftLimited: boolean
+  giftCap: number | null
+  discountFloor: number
+  canRefund: boolean
+  canShift: boolean
+  canCash: boolean
+  canSeeSales: boolean
+  canSeeBooks: boolean
+  canPromo: boolean
+  canAdmin: boolean
+}
+export const updateShopPosition = (body: ShopPositionUpdateBody) => request<boolean>('POST', '/bar/staff/position-update', body)
 /** 店里的一个人：店主、员工、已停用的都在 */
 export interface ShopStaff {
   userId: number

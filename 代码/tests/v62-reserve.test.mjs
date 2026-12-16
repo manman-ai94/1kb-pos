@@ -55,7 +55,8 @@ test('锁台：收定金不算实收；锁着的桌不能开台、不能再锁�
   ok(await post(jie, '/bar/order/open', { tableId: busy.id, guests: 2 }), '开台')
   assert.equal((await reserve(busy)).code, 1100039005, '有人的桌不能锁')
   const free = table()
-  assert.equal((await reserve(free, { name: ' ' })).code, 1100039001)
+  // 0.9.5 #5 起称呼可以不填（原来是 1100039001 报错，见 v95-batch1）；手机号乱填照样不行
+  assert.equal((await reserve(free, { phone: '123' })).code, 1100039010)
   assert.equal((await reserve(free, { arriveTime: '25:00' })).code, 1100039002)
   assert.equal((await reserve(free, { method: CASH })).code, 1100039004, '定金不收现金')
   assert.equal((await reserve(free, { deposit: -1 })).code, 1100039003)

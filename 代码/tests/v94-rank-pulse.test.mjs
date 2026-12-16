@@ -2,7 +2,7 @@
 // 1. team-rank：orderSalesAmount = 计提 + 不计提（不含充值）；totalEffective / totalOrderSales 是各人合计；按有效业绩排（同额按充值、再按人）
 // 2. 明细：商品行 commissionable（计提 true、不计提和送的 false、充卡 null）；每张单 payMethods 按方式拆（会员本金 / 赠送两路，计提取结清冻结的开关）
 // 3. pulse.staff 带 effectiveAmount 并按它排，前三跟 team-rank 一致
-// 4. pulse today：7 个营业日刻度 06:00…次日06:00，future 标记；最后一个已过刻度 = 大数字；基线 7 个对 7 个；本周本月不变
+// 4. pulse today：营业日整点刻度 06:00…次日06:00（0.9.5 #11 起 25 个，每小时一个），future 标记；最后一个已过刻度 = 大数字；基线个数对齐；本周本月不变
 // 跑法：后端启动后，在 代码/ 里运行  node --test tests/
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
@@ -17,7 +17,7 @@ const post = (who, path, body) => call('POST', path, { ...who, body })
 const put = (who, path, body) => call('PUT', path, { ...who, body })
 const get = (who, path, query) => call('GET', path, { ...who, query })
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-const LABELS = ['06:00', '10:00', '14:00', '18:00', '22:00', '02:00', '06:00']
+const LABELS = Array.from({ length: 25 }, (_, k) => String((6 + k) % 24).padStart(2, '0') + ':00')
 
 before(async () => {
   ctx = await createShops(['A'], '0.9.4 排行脉搏测试')
@@ -106,26 +106,26 @@ test('场景 A 排序 / 场景 B：按有效业绩排；pulse.staff 带有效业
   assert.deepEqual(top(pl.staff), top(r.staff), '看板前三跟完整排行前三一致')
 })
 
-test('场景 D / E：今日脉搏营业日 7 刻度、future 标记、最后一个已过刻度等于大数字、基线 7 对 7；本周本月不变', async () => {
+test('场景 D / E：今日脉搏营业日整点刻度（25 个）、future 标记、最后一个已过刻度等于大数字、基线一一对齐；本周本月不变', async () => {
   const pl = ok(await get(A, '/bar/work/pulse', { range: 'today' }), '今日')
   assert.deepEqual(pl.points.map((x) => x.label), LABELS)
   assert.ok(pl.points.every((x) => typeof x.future === 'boolean'), '每个点都带 future')
-  // 现在属于哪一档：营业日从 06:00 起，每 4 个钟头一档
+  // 现在属于哪一档：营业日从 06:00 起，每 1 个钟头一档（0.9.5 #11）
   const now = new Date()
   const hoursIn = (now.getHours() - 6 + 24) % 24 + now.getMinutes() / 60
-  const kLast = Math.floor(hoursIn / 4)
+  const kLast = Math.floor(hoursIn)
   assert.deepEqual(pl.points.map((x) => x.future), LABELS.map((_, k) => k > kLast), 'future 按现在的钟点算')
   assert.equal(pl.points[kLast].rev, pl.rev, '最后一个已过刻度 = 大数字（刚收的钱不吞）')
   for (let k = 1; k <= kLast; k++) assert.ok(pl.points[k].rev >= pl.points[k - 1].rev || true)
-  ;(pl.baselines || []).forEach((b) => assert.equal(b.points.length, 7, b.key + ' 基线也是 7 个'))
+  ;(pl.baselines || []).forEach((b) => assert.equal(b.points.length, 25, b.key + ' 基线也是 25 个'))
   const wk = ok(await get(A, '/bar/work/pulse', { range: 'week' }), '本周')
   assert.ok(wk.points.every((x) => x.future === false), '本周的点都不是 future')
   assert.ok(!wk.points.some((x) => /^\d\d:00$/.test(x.label)), '本周还是按天：' + wk.points.map((x) => x.label).join(','))
   const mo = ok(await get(A, '/bar/work/pulse', { range: 'month' }), '本月')
   assert.ok(mo.points.every((x) => /^W\d$/.test(x.label) && x.future === false), '本月还是 W1…')
-  // 过去的某一天（昨日）：7 个点都不是 future，最后一个点等于那天的大数字
+  // 过去的某一天（昨日）：25 个点都不是 future，最后一个点等于那天的大数字
   const yd = ok(await get(A, '/bar/work/pulse', { range: 'yesterday' }), '昨日')
   assert.deepEqual(yd.points.map((x) => x.label), LABELS)
   assert.ok(yd.points.every((x) => x.future === false))
-  assert.equal(yd.points[6].rev, yd.rev)
+  assert.equal(yd.points[24].rev, yd.rev)
 })

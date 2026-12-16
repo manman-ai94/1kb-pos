@@ -473,3 +473,29 @@ export async function recordPartialTender(label: string, ch: string, maxDue: num
     syncCheckoutAfterFail()
   } finally { live.busy = false }
 }
+
+/**
+ * 0.9.5 #8 这张桌（第 subIdx 张单，主单是 0）开台 / 预订时留的客人电话，给充值、存酒、取酒、会员扣款自动带出用：
+ * - phone：完整 11 位手机号（只有店主拿得到；店员是空串）
+ * - tail：4 位尾号（熟客小抄、存酒取酒提示用；没有是空串）
+ * - hasPhone：这张单登记过完整 11 位号（店员看不到号码也知道能按单查卡）
+ * 只有 4 位尾号时不能拿来查卡扣卡（尾号会撞人），界面只做提示
+ */
+export function tableCustomerPhone(tid: string, subIdx = 0) {
+  const o: any = (K.ordersByNo[tid] || [])[subIdx] || null
+  if (!o) return { orderId: 0, phone: '', tail: '', hasPhone: false }
+  const phone = /^1\d{10}$/.test(String(o.reservePhone || '')) ? String(o.reservePhone) : ''
+  return { orderId: o.id as number, phone, tail: String(o.customerTail || (phone ? phone.slice(-4) : '') || ''), hasPhone: !!phone || !!o.hasReservePhone }
+}
+/**
+ * 0.9.5 #8 按这张桌登记的 11 位手机号查会员卡：店主用完整号码查，店员按单号让后端查（号码不下发）。
+ * 只留了 4 位尾号、没登记号码、没开会员模块、没有经手现金权限的，回空（不报错、不弹提示）
+ */
+export async function findTableMemberCard(tid: string, subIdx = 0) {
+  const c = tableCustomerPhone(tid, subIdx)
+  if (!c.hasPhone || (me.perms as any).canCash === false) return null
+  try {
+    const card = c.phone ? await Api.findMemberCard(c.phone) : await Api.findMemberCardByOrder(c.orderId)
+    return card ? cardOf(card) : null
+  } catch (e) { return null }
+}

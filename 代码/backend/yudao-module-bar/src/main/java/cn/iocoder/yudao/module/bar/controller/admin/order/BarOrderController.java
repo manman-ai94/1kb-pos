@@ -104,7 +104,8 @@ public class BarOrderController {
     public CommonResult<Boolean> updateOpenInfo(@Valid @RequestBody UpdateOpenInfoReqVO reqVO) {
         boolean staffSet = Boolean.TRUE.equals(reqVO.getUpdateStaff()) || reqVO.getStaffId() != null;
         orderService.updateOpenInfo(reqVO.getOrderId(), reqVO.getStaffId(), staffSet,
-                reqVO.getCustomerName(), reqVO.getCustomerTail(), reqVO.getMinSpend(), reqVO.getRemark(), reqVO.getGuests());
+                reqVO.getCustomerName(), reqVO.getCustomerTail(), reqVO.getMinSpend(), reqVO.getRemark(), reqVO.getGuests(),
+                reqVO.getReservePhone());
         return success(true);
     }
 
@@ -865,6 +866,9 @@ public class BarOrderController {
         private Long staffId;
         private String customerName;
         private String customerTail;
+        /** 0.9.5 #8 客人 11 位手机号：不带是不改，空串是清掉 */
+        @Size(max = 20, message = "手机号格式不正确")
+        private String reservePhone;
         @Min(value = 1, message = "人数至少是 1") @Max(value = 99, message = "人数最多 99")
         private Integer guests;
         private Integer minSpend;
@@ -1135,6 +1139,9 @@ public class BarOrderController {
         private Integer status;
         private Long openedBy;
         private String openedByName;
+        /** 0.9.5 #1 业绩归谁（营销 / 负责人）。没指定是空；翻台历史单顶上写这个名字 */
+        private Long staffId;
+        private String staffName;
         private String remark;
         private LocalDateTime openedAt;
         private Integer amount;

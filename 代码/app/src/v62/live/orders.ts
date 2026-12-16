@@ -424,15 +424,39 @@ function giftsOfDetail(d: any) {
   }))
   return out
 }
+/**
+ * 0.9.5 #1 这张单开台到清台的每一轮下单（翻台历史单"消费"栏按轮列）。每一样拆成要收钱的、送的、退掉的几行；
+ * 套餐里的一杯不单列（跟着套餐那一行）。金额是元：要收钱的那行用后端的 amount（单价 × 要收钱的份数），送的写 0，退掉的写原价（界面上灰杠）
+ */
+export function batchesOfDetail(d: any, orderNo5: string) {
+  return ((d && d.batches) || []).slice().sort((a: any, b: any) => (a.batchNo || 0) - (b.batchNo || 0)).map((b: any) => {
+    const items: any[] = []
+    ;(b.items || []).forEach((it: any) => {
+      if (it.kind === Api.KIND_IN_SET) return
+      const left = Math.max(0, (it.quantity || 0) - (it.voidQuantity || 0))
+      const gift = Math.min(it.giftQuantity || 0, left)
+      const charged = left - gift
+      const voidQty = it.voidQuantity || 0
+      const row = { name: it.productName || '', price: yuan(it.unitPrice || 0), openGift: !!it.openGift }
+      if (charged > 0) items.push({ ...row, qty: charged, amount: yuan(it.amount != null ? it.amount : (it.unitPrice || 0) * charged), gifted: false, voided: false })
+      if (gift > 0) items.push({ ...row, qty: gift, price: 0, amount: 0, gifted: true, voided: false })
+      if (voidQty > 0) items.push({ ...row, qty: voidQty, amount: yuan((it.unitPrice || 0) * voidQty), gifted: false, voided: true })
+    })
+    return { batchNo: b.batchNo || 0, time: b.orderedAt ? hhmm(b.orderedAt) : '', orderNo5, staff: b.orderedByName || '', items }
+  })
+}
 let extraSeq = 0
-/** 打开订单详情时取它的充值、赠送两栏。列表里带了就直接用；没带就按单取一遍明细（取不到两栏写"暂无"，消费栏照旧） */
+/**
+ * 打开订单详情时取它的充值、赠送两栏。列表里带了就直接用；没带就按单取一遍明细（取不到两栏写"暂无"，消费栏照旧）。
+ * 0.9.5 #1 同时带出这张单的营销（staff）和开台到清台的每一轮下单（batches）；没取到时 batches 是空数组，界面退回原来的 lines
+ */
 export async function loadOrderDetailExtra(oid: string) {
   const o: any = state.orders.find((x: any) => x.id === oid)
   if (!o) return
   const seq = ++extraSeq
-  const box: any = { oid, loading: true, topups: o._topups || [], gifts: o._gifts || [] }
+  const orderNo5 = String(o.orderNo || o._orderId || '').replace(/\D/g, '').slice(-5).padStart(5, '0')
+  const box: any = { oid, loading: true, topups: o._topups || [], gifts: o._gifts || [], staff: o.staff || '', batches: [] }
   ;(state as any).orderExtra = box
-  if (o._topups && o._gifts) { box.loading = false; return }
   try {
     const d: any = await Api.getOrder(o._orderId)
     if (seq !== extraSeq) return
@@ -440,6 +464,8 @@ export async function loadOrderDetailExtra(oid: string) {
       oid, loading: false,
       topups: o._topups || (Array.isArray(d && d.topups) ? d.topups.map(topupRowOf) : []),
       gifts: o._gifts || (Array.isArray(d && d.gifts) ? d.gifts.map(giftRowOf) : giftsOfDetail(d)),
+      staff: (d && d.staffName) || o.staff || '',
+      batches: batchesOfDetail(d, orderNo5),
     }
   } catch (e) {
     if (seq !== extraSeq) return

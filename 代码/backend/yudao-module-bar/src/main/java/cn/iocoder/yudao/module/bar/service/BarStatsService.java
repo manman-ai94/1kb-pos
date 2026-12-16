@@ -778,7 +778,7 @@ public class BarStatsService {
                         .select("DISTINCT biz_date").isNotNull("biz_date")).size()));
                 out.setLastSettleAt(settles.stream().filter(BarSettleService::isSettle).map(BarOrderSettleDO::getOperatedAt)
                         .filter(Objects::nonNull).max(Comparator.naturalOrder()).orElse(null));
-                // 这一班开了超过一天还没交：照样告诉前端跨了几天（横轴不再按天标，0.9.4 起一律是营业日 7 刻度）
+                // 这一班开了超过一天还没交：照样告诉前端跨了几天（横轴不再按天标，0.9.4 起一律是营业日整点刻度，0.9.5 起 25 个）
                 LocalDateTime start = trendStart(today, money);
                 if (start != null && Duration.between(start, now).toHours() >= 24) {
                     LocalDate d0 = BarBizDayService.naturalDate(start);
@@ -856,15 +856,19 @@ public class BarStatsService {
         return out;
     }
 
-    /** 0.9.4 #5 营业日一天固定 7 个刻度：06:00、10:00 …… 次日 06:00（每 4 个钟头一档，6 点只写在 BarBizDayService.CUT_HOUR 一处） */
-    static final int BIZ_DAY_TICKS = 7;
+    /**
+     * 0.9.5 #11 营业日一天固定 25 个整点：06:00、07:00 …… 次日 06:00（每 1 个钟头一个点，6 点只写在 BarBizDayService.CUT_HOUR 一处）。
+     * 0.9.4 是 7 个刻度、每 4 个钟头一档；别的规则（future、最后已过的点等于大数字、基线一一对齐）都没变
+     */
+    static final int BIZ_DAY_TICKS = 25;
+    static final int BIZ_DAY_STEP_HOURS = 1;
 
     /**
-     * 0.9.4 #5 一天的走势：营业日 06:00 到次日 06:00 固定 7 个点，每个点是到那一刻为止的累计实收（收到的 − 退掉的）。
-     * - 过去的某一天：7 个点都不是 future，最后一个点（次日 06:00）算进这一天的全部，等于大数字；
+     * 0.9.4 #5（0.9.5 #11 改成 25 个整点）一天的走势：营业日 06:00 到次日 06:00 固定 BIZ_DAY_TICKS 个点，每个点是到那一刻为止的累计实收（收到的 − 退掉的）。
+     * - 过去的某一天：每个点都不是 future，最后一个点（次日 06:00）算进这一天的全部，等于大数字；
      * - 今天：已经过了的刻度 future=false；最后一个已过的刻度（kLast）算到现在为止的全部，所以它等于大数字，刚收的钱立刻体现；
      *   还没到的刻度 future=true（rev、orders 填大数字，前端不画线）。跨 6 点没交班的老班次、比今天 06:00 还早进的钱，算进第一个点起步。
-     * 回给基线用的 7 个时刻：kLast 用"现在"（昨日此时、上周此时），没到的刻度和过去某天的最后一个点用"那一天的全部"。
+     * 回给基线用的 BIZ_DAY_TICKS 个时刻：kLast 用"现在"（昨日此时、上周此时），没到的刻度和过去某天的最后一个点用"那一天的全部"。
      */
     private List<LocalDateTime> bizDayPoints(LocalDate ref, boolean isToday, LocalDateTime now, Money money,
                                              List<BarOrderSettleDO> settles, List<PulsePoint> points) {
@@ -873,14 +877,14 @@ public class BarStatsService {
         if (isToday) {
             kLast = 0;
             for (int k = 0; k < BIZ_DAY_TICKS; k++) {
-                if (!dayStart.plusHours(4L * k).isAfter(now)) {
+                if (!dayStart.plusHours((long) BIZ_DAY_STEP_HOURS * k).isAfter(now)) {
                     kLast = k;
                 }
             }
         }
         List<LocalDateTime> marks = new ArrayList<>();
         for (int k = 0; k < BIZ_DAY_TICKS; k++) {
-            LocalDateTime t = dayStart.plusHours(4L * k);
+            LocalDateTime t = dayStart.plusHours((long) BIZ_DAY_STEP_HOURS * k);
             boolean future = isToday && k > kLast;
             // 这个点算到哪一刻：最后一个已过的点和没到的点算全部（跟大数字恒等）；别的算到这个刻度
             LocalDateTime cut = k >= kLast ? LocalDateTime.MAX : t;

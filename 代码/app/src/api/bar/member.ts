@@ -5,6 +5,8 @@ import type { ClosedOrder, DayLog } from './orders'
 // ---------- 0.6.0 会员储值（模块 member） ----------
 export interface MemberCard { id: number; phone: string; phoneTail: string; name: string; principalBalance: number; giftBalance: number; balance: number; totalTopup: number; totalSpend: number; status: number }
 export const findMemberCard = (phone: string) => request<MemberCard | null>('GET', '/bar/member/find', { phone })
+/** 0.9.5 #8 用这张单开台 / 预订登记的 11 位手机号找卡（店员拿不到完整号码时用）。只留了 4 位尾号的单回空，不按尾号猜 */
+export const findMemberCardByOrder = (orderId: number) => request<MemberCard | null>('GET', '/bar/member/find', { orderId })
 export const getMemberCards = (q?: string) => request<MemberCard[]>('GET', '/bar/member/list', q ? { q } : {})
 /** 充值（没有卡就建卡）。金额单位：分；payMethod 1 微信 2 支付宝 3 现金 */
 /** 0.6.4：staffId 是这笔充值的业绩算给谁（不传是操作的人）；tableNo 是在哪一桌充的（不传是无桌散充，排行里归到"吧台"） */

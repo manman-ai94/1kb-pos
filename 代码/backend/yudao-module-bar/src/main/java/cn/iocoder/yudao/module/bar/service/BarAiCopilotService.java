@@ -375,7 +375,7 @@ public class BarAiCopilotService {
         int rev = p.getRev();
         Integer yesterdayNow = null;
         Integer lastWeekNow = null;
-        // 0.9.4 起今天的走势是营业日 7 刻度，没到的刻度标 future：基线上"此时"那个数在最后一个不是 future 的刻度上，不在数组末尾
+        // 0.9.4 起今天的走势是营业日整点刻度（0.9.5 起 25 个），没到的刻度标 future：基线上"此时"那个数在最后一个不是 future 的刻度上，不在数组末尾
         int now = 0;
         if (p.getPoints() != null) {
             for (int k = 0; k < p.getPoints().size(); k++) {
@@ -845,7 +845,7 @@ public class BarAiCopilotService {
         for (BarReservationDO r : list) {
             String state = Integer.valueOf(BarReservationDO.STATUS_ARRIVED).equals(r.getStatus()) ? "已到店"
                     : Integer.valueOf(BarReservationDO.STATUS_FORFEITED).equals(r.getStatus()) ? "爽约没收" : "待到店";
-            rows.add(new Row(r.getTableNo() + " " + r.getName() + " " + nz(r.getGuests()) + "位 " + (r.getArriveTime() == null ? "" : r.getArriveTime() + " ") + state,
+            rows.add(new Row(r.getTableNo() + " " + (r.getName() == null || r.getName().isBlank() ? "预订客人" : r.getName()) + " " + nz(r.getGuests()) + "位 " + (r.getArriveTime() == null ? "" : r.getArriveTime() + " ") + state,
                     nz(r.getDeposit())));
         }
         int deposit = list.stream().mapToInt(r -> nz(r.getDeposit())).sum();

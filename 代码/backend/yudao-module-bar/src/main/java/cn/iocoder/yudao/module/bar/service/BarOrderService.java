@@ -387,6 +387,15 @@ public class BarOrderService {
 
     public void updateOpenInfo(Long orderId, Long staffId, boolean staffSet, String customerName, String customerTail,
                                Integer minSpend, String remark, Integer guests) {
+        updateOpenInfo(orderId, staffId, staffSet, customerName, customerTail, minSpend, remark, guests, null);
+    }
+
+    /**
+     * 0.9.5 #8 多一个 reservePhone：不带（null）是不改；空串是清掉；11 位手机号是改成它，
+     * 这一次又没带尾号（customerTail 为 null）时，尾号跟着改成手机号后 4 位
+     */
+    public void updateOpenInfo(Long orderId, Long staffId, boolean staffSet, String customerName, String customerTail,
+                               Integer minSpend, String remark, Integer guests, String reservePhone) {
         transactionTemplate.executeWithoutResult(tx -> {
             BarOrderDO order = lockOpenOrder(orderId);
             Long me = SecurityFrameworkUtils.getLoginUserId();
@@ -445,6 +454,18 @@ public class BarOrderService {
                     throw exception(ORDER_TAIL_INVALID);
                 }
                 upd.set(BarOrderDO::getCustomerTail, tail.isEmpty() ? null : tail);
+                dirty = true;
+            }
+
+            if (reservePhone != null) {
+                String rp = reservePhone.trim();
+                if (!rp.isEmpty() && !rp.matches("1\\d{10}")) {
+                    throw exception(SMS_PHONE_INVALID);
+                }
+                upd.set(BarOrderDO::getReservePhone, rp.isEmpty() ? null : rp);
+                if (!rp.isEmpty() && customerTail == null) {
+                    upd.set(BarOrderDO::getCustomerTail, rp.substring(7));
+                }
                 dirty = true;
             }
 
@@ -2124,15 +2145,34 @@ public class BarOrderService {
     /** 0.7.2 #11/#12 复台结果：若原桌被占，自动生成「桌台号-复1」独立临时桌 */
     public record ReopenTableResult(Long orderId, Long tableId, String tableNo, boolean spawnedTemp) {}
 
-    /** 0.7.2 #11/#12 查某桌台当营业日已清台的可复台账单（无签单未回、无结后退款、按清台时间倒序） */
+    /**
+     * 0.7.2 #11/#12 查某桌台当营业日已清台的可复台账单（无签单未回、无结后退款、按清台时间倒序）。
+     * 0.9.5 #3：在「A1-复1」「A1-复2」这些临时复台桌上结清清台的单，也归回最初主桌 A1 的列表里；
+     * 查临时复台桌本身返回空。只认桌号正好是「主桌号-复数字」的临时桌（A10、A11-复1 不会混进 A1）
+     */
     public List<BarOrderDO> reopenCandidates(Long tableId) {
         if (tableId == null) {
             return List.of();
         }
+        BarTableDO main = tableMapper.selectById(tableId);
+        if (main == null || Boolean.TRUE.equals(main.getTempReopen())) {
+            return List.of();
+        }
+        List<Long> tableIds = new ArrayList<>();
+        tableIds.add(tableId);
+        String baseNo = main.getNo() == null ? "" : main.getNo();
+        if (!baseNo.isEmpty()) {
+            java.util.regex.Pattern tempNo = java.util.regex.Pattern.compile(java.util.regex.Pattern.quote(baseNo) + "-复\\d+");
+            tableMapper.selectList(new LambdaQueryWrapperX<BarTableDO>()
+                            .likeRight(BarTableDO::getNo, baseNo + "-复")
+                            .eq(BarTableDO::getTempReopen, true))
+                    .stream().filter(t -> t.getNo() != null && tempNo.matcher(t.getNo()).matches())
+                    .forEach(t -> tableIds.add(t.getId()));
+        }
         LocalDate today = bizDayService.today();
         LocalDateTime dayStart = today.atTime(BarBizDayService.CUT_HOUR, 0);
         List<BarOrderDO> paid = orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
-                .eq(BarOrderDO::getTableId, tableId)
+                .in(BarOrderDO::getTableId, tableIds)
                 .eq(BarOrderDO::getStatus, BarOrderDO.STATUS_PAID)
                 .isNull(BarOrderDO::getOpenKey)
                 .ge(BarOrderDO::getClosedAt, dayStart)

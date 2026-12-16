@@ -110,7 +110,8 @@ test('0.6.0 看板多带的数：yesterday 这一档、对比基线跟点一个�
 
 test('0.9.4 今天的走势固定是营业日 7 刻度 06:00–次日06:00（原 0.6.2"最少 5 个整点、末尾叫现在"改了）；字体文件不用登录就能取、带跨域头', async () => {
   const p = ok(await get(A, '/bar/work/pulse', { range: 'today' }), '今天')
-  assert.deepEqual(p.points.map((x) => x.label), ['06:00', '10:00', '14:00', '18:00', '22:00', '02:00', '06:00'])
+  // 0.9.5 #11：营业日 25 个整点 06:00、07:00 …… 次日 06:00（0.9.4 是 7 个刻度）
+  assert.deepEqual(p.points.map((x) => x.label), Array.from({ length: 25 }, (_, k) => String((6 + k) % 24).padStart(2, '0') + ':00'))
   assert.equal(p.points[0].future, false, '06:00 开日那一刻一定已经过了')
   assert.equal(p.points[6].future, true, '次日 06:00 一定还没到')
   const kNow = p.points.reduce((acc, x, i) => (x.future ? acc : i), 0)
@@ -128,5 +129,5 @@ test('0.9.4 今天的走势固定是营业日 7 刻度 06:00–次日06:00（原
   assert.equal(r2.headers.get('access-control-allow-origin'), 'https://servicewechat.com', '只有一个头时取到的就是它；两个会拼成逗号隔开的一串')
   // 过去没营业的一天：0.9.4 起也是营业日 7 刻度，都是 0、都不是 future（原来是 20:00–00:00 五个整点）
   const old = ok(await get(A, '/bar/work/pulse', { range: 'today', date: addDays(today, -40) }), '40 天前')
-  assert.deepEqual(old.points.map((x) => [x.label, x.rev, x.future]), ['06:00', '10:00', '14:00', '18:00', '22:00', '02:00', '06:00'].map((l) => [l, 0, false]))
+  assert.deepEqual(old.points.map((x) => [x.label, x.rev, x.future]), Array.from({ length: 25 }, (_, k) => String((6 + k) % 24).padStart(2, '0') + ':00').map((l) => [l, 0, false]))
 })

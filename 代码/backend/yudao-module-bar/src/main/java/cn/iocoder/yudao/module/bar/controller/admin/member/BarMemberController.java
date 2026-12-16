@@ -59,13 +59,26 @@ public class BarMemberController {
     private BarMemberCouponService couponService;
     @Resource
     private BarSmsCodeService smsCodeService;
+    @Resource
+    private cn.iocoder.yudao.module.bar.service.BarOrderService orderService;
 
     @GetMapping("/find")
-    @Operation(summary = "按手机号找会员卡。没有回空")
-    public CommonResult<CardVO> find(@RequestParam("phone") String phone) {
+    @Operation(summary = "按手机号找会员卡。没有回空。0.9.5 #8 也可以只带 orderId：用这张单开台/预订登记的 11 位手机号找（前端拿不到完整号码时用）")
+    public CommonResult<CardVO> find(@RequestParam(value = "phone", required = false) String phone,
+                                     @RequestParam(value = "orderId", required = false) Long orderId) {
         moduleService.require(BarModules.MEMBER);
         permService.requireCash("看会员卡");
-        return success(toVO(memberService.find(phone)));
+        String p = phone == null ? "" : phone.trim();
+        if (p.isEmpty() && orderId != null) {
+            // 单是按门店查的（别的店的单查不到）；只认登记的完整 11 位号，只留 4 位尾号的不查（尾号会撞人，不能拿来扣卡）
+            cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO order = orderService.getOrder(orderId);
+            String rp = order == null || order.getReservePhone() == null ? "" : order.getReservePhone().trim();
+            if (!rp.matches("1\\d{10}")) {
+                return success(null);
+            }
+            p = rp;
+        }
+        return success(toVO(memberService.find(p)));
     }
 
     @GetMapping("/list")

@@ -31,7 +31,8 @@ export interface Reservation {
 /** 还没处理的预订：今晚的（today）、以后的、过了期没处理的（overdue）都在。桌台上只锁今晚的 */
 export const getReservations = () => request<Reservation[]>('GET', '/bar/reserve/list')
 /** 接预订。reserveDate 不带就是今晚：今晚的要桌子空着、当场锁上；以后的到那一天才锁。定金只收微信（1）、支付宝（2），可以是 0；收定金时不算实收 */
-export const createReservation = (b: { tableId: number; name: string; phone?: string; guests: number; arriveTime: string; reserveDate?: string; deposit: number; method?: number; staffId?: number; minSpend?: number; remark?: string; requestId?: string }) =>
+/** 0.9.5 #5 称呼、手机号都可以不填；手机号填 11 位或 4 位尾号 */
+export const createReservation = (b: { tableId: number; name?: string; phone?: string; guests: number; arriveTime: string; reserveDate?: string; deposit: number; method?: number; staffId?: number; minSpend?: number; remark?: string; requestId?: string }) =>
   request<number>('POST', '/bar/reserve/create', b)
 /** 0.7.0 修改锁桌预订的营销归属或备注 */
 export const updateReservation = (b: { id: number; updateStaff?: boolean; staffId?: number | null; remark?: string }) =>

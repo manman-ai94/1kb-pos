@@ -50,6 +50,15 @@ public class BarDashboardCardsService {
     private BarPerfService perfService;
     @Resource
     private BarPermService permService;
+    @Resource
+    private BarAreaMapper areaMapper;
+    @Resource
+    private BarTableMapper tableMapper;
+    @Resource
+    private BarPaymentMapper paymentMapper;
+
+    /** 0.9.5 #14 每张桌最多带几张单的明细（单店单日单桌远到不了这么多轮） */
+    static final int TABLE_ORDERS_MAX = 30;
 
     public DashboardCardsVO load(BarBizDayService.DateRange range) {
         DashboardCardsVO vo = new DashboardCardsVO();
@@ -115,6 +124,9 @@ public class BarDashboardCardsService {
 
         // 统计容器
         Map<String, TableAcc> tableAccMap = new LinkedHashMap<>();
+        // 0.9.5 #14 每张桌这一段里落过的单（没取消的），和每张单在这一段里的明细行
+        Map<String, Set<Long>> ordersByTable = new HashMap<>();
+        Map<Long, List<BarOrderItemDO>> itemsByOrder = new HashMap<>();
         Map<Long, ProductAcc> prodSalesMap = new LinkedHashMap<>();
         Map<Long, OutputAcc> outputMap = new LinkedHashMap<>();
         Map<Long, WaiterAcc> waiterMap = new LinkedHashMap<>();
@@ -125,6 +137,8 @@ public class BarDashboardCardsService {
                 continue;
             }
             int kind = BarOrderItemDO.kindOf(it.getKind());
+            ordersByTable.computeIfAbsent(tableNoOf(o), k -> new LinkedHashSet<>()).add(o.getId());
+            itemsByOrder.computeIfAbsent(o.getId(), k -> new ArrayList<>()).add(it);
             int qty = nz(it.getQuantity());
             int voidQty = nz(it.getVoidQuantity());
             int giftQty = nz(it.getGiftQuantity());
@@ -134,7 +148,7 @@ public class BarDashboardCardsService {
 
             // (A) 桌台排行：按桌台整体消费额（kind 0 单点 + kind 1 团购套餐，不含 kind 2 子杯防重复）
             if ((kind == BarOrderItemDO.KIND_NORMAL || kind == BarOrderItemDO.KIND_SET) && amt > 0) {
-                String tno = o.getTableNo() == null || o.getTableNo().isBlank() ? "散客" : o.getTableNo().trim();
+                String tno = tableNoOf(o);
                 TableAcc ta = tableAccMap.computeIfAbsent(tno, TableAcc::new);
                 ta.totalAmount += amt;
                 if (ta.orderIds.add(o.getId())) {
@@ -249,15 +263,71 @@ public class BarDashboardCardsService {
         }
 
         // 3) 排序输出
-        vo.setTableRank(tableAccMap.values().stream()
+        // 0.9.5 #14 全店区域（按 sort、id），桌台排行每一行带区域和这一段落在这张桌上的单
+        List<BarAreaDO> areaList = areaMapper.selectList(new LambdaQueryWrapperX<BarAreaDO>()
+                .orderByAsc(BarAreaDO::getSort).orderByAsc(BarAreaDO::getId));
+        Map<Long, String> areaNames = new HashMap<>();
+        List<AreaRow> areaRows = new ArrayList<>();
+        for (BarAreaDO a : areaList) {
+            areaNames.put(a.getId(), a.getName());
+            AreaRow ar = new AreaRow();
+            ar.setId(a.getId());
+            ar.setName(a.getName());
+            areaRows.add(ar);
+        }
+        vo.setAreas(areaRows);
+        // 桌号 → 区域：停用的桌、临时复台桌也认；「A1-复1」去掉「-复数字」按主桌 A1 的区域
+        Map<String, Long> areaByNo = new HashMap<>();
+        tableMapper.selectList().forEach(t -> {
+            if (t.getNo() != null && t.getAreaId() != null && !Boolean.TRUE.equals(t.getTempReopen())) {
+                areaByNo.putIfAbsent(t.getNo().trim(), t.getAreaId());
+            }
+        });
+        tableMapper.selectList().forEach(t -> {
+            if (t.getNo() != null && t.getAreaId() != null) {
+                areaByNo.putIfAbsent(t.getNo().trim(), t.getAreaId());
+            }
+        });
+        List<TableAcc> ranked = tableAccMap.values().stream()
                 .sorted(Comparator.comparingInt((TableAcc a) -> a.totalAmount).reversed().thenComparing(a -> a.tableNo))
-                .limit(30)
+                .limit(30).toList();
+        Set<Long> shownOrderIds = new HashSet<>();
+        Map<String, List<BarOrderDO>> shownOrders = new HashMap<>();
+        for (TableAcc a : ranked) {
+            List<BarOrderDO> list = ordersByTable.getOrDefault(a.tableNo, Set.of()).stream().map(orders::get).filter(Objects::nonNull)
+                    .sorted(Comparator.comparing((BarOrderDO o) -> o.getOpenedAt() == null ? LocalDateTime.MIN : o.getOpenedAt())
+                            .thenComparing(BarOrderDO::getId).reversed())
+                    .limit(TABLE_ORDERS_MAX).toList();
+            shownOrders.put(a.tableNo, list);
+            list.forEach(o -> shownOrderIds.add(o.getId()));
+        }
+        Map<Long, List<Integer>> methodsByOrder = new HashMap<>();
+        if (!shownOrderIds.isEmpty()) {
+            paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                            .in(BarPaymentDO::getOrderId, shownOrderIds)
+                            .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
+                            .orderByAsc(BarPaymentDO::getId))
+                    .forEach(p -> {
+                        List<Integer> ms = methodsByOrder.computeIfAbsent(p.getOrderId(), k -> new ArrayList<>());
+                        if (p.getMethod() != null && !ms.contains(p.getMethod())) {
+                            ms.add(p.getMethod());
+                        }
+                    });
+        }
+        vo.setTableRank(ranked.stream()
                 .map(a -> {
                     TableRankRow r = new TableRankRow();
                     r.setTableNo(a.tableNo);
                     r.setTotalAmount(a.totalAmount);
                     r.setOrderCount(a.orderIds.size());
                     r.setGuests(a.guests);
+                    Long areaId = areaByNo.get(a.tableNo.replaceFirst("-复\\d+$", ""));
+                    boolean known = areaId != null && areaNames.containsKey(areaId);
+                    r.setAreaId(known ? areaId : 0L);
+                    r.setAreaName(known ? areaNames.get(areaId) : "其他");
+                    r.setOrders(shownOrders.getOrDefault(a.tableNo, List.of()).stream()
+                            .map(o -> tableOrderOf(o, itemsByOrder.getOrDefault(o.getId(), List.of()), methodsByOrder.get(o.getId()), nameCache))
+                            .toList());
                     return r;
                 }).toList());
 
@@ -422,6 +492,76 @@ public class BarDashboardCardsService {
         return v == null ? 0 : v;
     }
 
+    private static String tableNoOf(BarOrderDO o) {
+        return o.getTableNo() == null || o.getTableNo().isBlank() ? "散客" : o.getTableNo().trim();
+    }
+
+    /**
+     * 0.9.5 #14 桌台排行里一张单：金额都是分。totalAmount 是这张单的消费合计（订单上的），paidAmount 是收到的减退掉的；
+     * items 是这一段里这张单点的每一样（套餐里的一杯不单列），拆成要收钱的、送的、退掉的几行
+     */
+    private TableRankOrder tableOrderOf(BarOrderDO o, List<BarOrderItemDO> its, List<Integer> methods, Map<Long, String> nameCache) {
+        TableRankOrder t = new TableRankOrder();
+        t.setOrderId(o.getId());
+        t.setOrderNo(String.format("%05d", o.getId() % 100000));
+        t.setOpenedAt(o.getOpenedAt());
+        t.setClosedAt(o.getClosedAt());
+        boolean paid = Integer.valueOf(BarOrderDO.STATUS_PAID).equals(o.getStatus());
+        t.setStatus(paid ? 1 : 0);
+        t.setStaffName(o.getStaffId() == null ? "自来客" : userName(o.getStaffId(), nameCache));
+        t.setTotalAmount(nz(o.getTotalAmount()));
+        t.setPaidAmount(nz(o.getPaidAmount()) - nz(o.getRefundAmount()));
+        String pay = methods == null ? "" : methods.stream().map(BarDashboardCardsService::methodLabel).filter(x -> !x.isEmpty())
+                .collect(Collectors.joining("·"));
+        t.setPayText(!paid ? "未结" : nz(o.getCreditAmount()) > 0 ? (pay.isEmpty() ? "签单" : pay + "·签单") : pay);
+        List<TableRankOrderItem> rows = new ArrayList<>();
+        its.stream().sorted(Comparator.comparing(BarOrderItemDO::getId)).forEach(it -> {
+            int kind = BarOrderItemDO.kindOf(it.getKind());
+            if (kind == BarOrderItemDO.KIND_IN_SET) {
+                return;
+            }
+            int voidQty = nz(it.getVoidQuantity());
+            int active = Math.max(0, nz(it.getQuantity()) - voidQty);
+            int gift = Math.min(nz(it.getGiftQuantity()), active);
+            int charged = active - gift;
+            if (charged > 0) {
+                rows.add(itemRow(it.getProductName(), charged, Math.max(0, nz(it.getAmount()) - nz(it.getPromoOff())), false, false));
+            }
+            if (gift > 0) {
+                rows.add(itemRow(it.getProductName(), gift, 0, true, false));
+            }
+            if (voidQty > 0) {
+                rows.add(itemRow(it.getProductName(), voidQty, Math.multiplyExact(nz(it.getUnitPrice()), voidQty), false, true));
+            }
+        });
+        t.setItems(rows);
+        return t;
+    }
+
+    private static TableRankOrderItem itemRow(String name, int qty, int amount, boolean gifted, boolean voided) {
+        TableRankOrderItem r = new TableRankOrderItem();
+        r.setName(name == null ? "" : name);
+        r.setQuantity(qty);
+        r.setAmount(amount);
+        r.setGifted(gifted);
+        r.setVoided(voided);
+        return r;
+    }
+
+    private static String methodLabel(Integer m) {
+        if (m == null) {
+            return "";
+        }
+        return switch (m) {
+            case BarPaymentDO.METHOD_WECHAT -> "微信";
+            case BarPaymentDO.METHOD_ALIPAY -> "支付宝";
+            case BarPaymentDO.METHOD_CASH -> "现金";
+            case BarPaymentDO.METHOD_GROUPON -> "团购券";
+            case BarPaymentDO.METHOD_MEMBER -> "会员卡";
+            default -> "";
+        };
+    }
+
     private static class TableAcc {
         final String tableNo;
         int totalAmount;
@@ -482,6 +622,8 @@ public class BarDashboardCardsService {
         private String to;
         private List<String> visibleCards;
         private List<CategoryRow> categories = List.of();
+        /** 0.9.5 #14 全店区域，按 sort、id 升序 */
+        private List<AreaRow> areas = List.of();
         private List<TableRankRow> tableRank = List.of();
         private List<ProductSalesRow> productSalesRank = List.of();
         private List<OutputRow> outputStatus = List.of();
@@ -498,11 +640,49 @@ public class BarDashboardCardsService {
     }
 
     @Data
+    public static class AreaRow {
+        private Long id;
+        private String name;
+    }
+
+    @Data
     public static class TableRankRow {
         private String tableNo;
         private Integer totalAmount;
         private Integer orderCount;
         private Integer guests;
+        /** 0.9.5 #14 区域：没有区域、散客是 0 和"其他"；「A1-复1」按主桌 A1 的区域 */
+        private Long areaId;
+        private String areaName;
+        /** 0.9.5 #14 这一段落在这张桌上的单（没取消的），开台晚的在前，最多 TABLE_ORDERS_MAX 张 */
+        private List<TableRankOrder> orders = List.of();
+    }
+
+    @Data
+    public static class TableRankOrder {
+        private Long orderId;
+        private String orderNo;
+        private LocalDateTime openedAt;
+        private LocalDateTime closedAt;
+        /** 0 在座没结，1 已结清 */
+        private Integer status;
+        private String staffName;
+        /** 分 */
+        private Integer totalAmount;
+        private Integer paidAmount;
+        /** 收款方式："微信·现金"这种；没结是"未结" */
+        private String payText;
+        private List<TableRankOrderItem> items = List.of();
+    }
+
+    @Data
+    public static class TableRankOrderItem {
+        private String name;
+        private Integer quantity;
+        /** 分：要收钱的那行是折后金额，送的是 0，退掉的是原价 */
+        private Integer amount;
+        private Boolean gifted;
+        private Boolean voided;
     }
 
     @Data

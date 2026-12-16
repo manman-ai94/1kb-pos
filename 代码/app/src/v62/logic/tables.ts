@@ -118,7 +118,8 @@ export function openEditTableSheet(tid) {
     showStaffDrop: false,
     showTypeCfg: false,
     staffQuery: '',
-    phone: origTail,
+    // 0.9.5 #8 主单登记了 11 位手机号（店主看得到完整号码）就带完整号，不然带尾号
+    phone: (!sb || !state.activeSubBillIdx) && t.reservePhone ? t.reservePhone : origTail,
     tail: origTail,
     matchedLocker: null,
     matchedLockers: [],
@@ -236,15 +237,21 @@ export function confirmOpenTable(tid, goOrder) {
   }
 }
 
+/** 0.9.5 #5 预订手机号：不填、4 位尾号、11 位手机号都行（只看数字） */
+export function reservePhoneOk(digits) {
+  const d = String(digits || '').replace(/\D/g, '');
+  return d === '' || /^\d{4}$/.test(d) || /^1\d{10}$/.test(d);
+}
+
 // 新建预订：真数据走后端锁台；演示模式同步支持锁台体验
 export function createReservation(tid) {
   if (live.on) return L.createReservation(tid);
   const t = state.tables.find(x => x.id === tid);
   const f = state.openForm;
+  // 0.9.5 #5 称呼、手机号都选填；手机号填了就得是 11 位或 4 位尾号
   const name = String(f.customerName || f.reserveName || '').trim();
-  if (!name) return showToast('请先填客人名字再预订', true);
   const digits = String(f.phone || f.tail || '').replace(/\D/g, '');
-  if (!/^1\d{10}$/.test(digits)) return showToast('预订必须填写11位手机号', true);
+  if (!reservePhoneOk(digits)) return showToast('手机号请填 11 位或 4 位尾号，也可不填', true);
   const dep = Math.max(0, Number(f.reserveDeposit) || 0);
   t.status = 'reserved';
   t.guests = f.guests;

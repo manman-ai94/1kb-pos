@@ -441,6 +441,11 @@ export async function saveOpenTableEdit(tid: string) {
       customerTail: tail,
       remark,
     }
+    // 0.9.5 #8 手机号一起维护：填了 11 位就改成它（尾号同步）；清空了就清掉；只填 4 位尾号、又跟原来登记的号对不上时，
+    // 把原来的 11 位号清掉（不然取酒、查卡还按旧号走）。店员这边拿不到完整号码，用后端回的尾号 reservePhoneTail 比
+    if (digits.length === 11) body.reservePhone = digits
+    else if (digits === '') body.reservePhone = ''
+    else if (digits.length === 4 && (o as any).hasReservePhone && (o as any).reservePhoneTail !== digits && digits !== (o.customerTail || '')) body.reservePhone = ''
     // P1-11：仅当营销或低消实际改动时才传，防止停用员工被清空或无退款权限改不了备注
     if (staffChanged) {
       if (!isWalkIn && staffId == null) {
@@ -1242,10 +1247,10 @@ export async function createReservation(tid: string) {
   if (live.busy) return
   const f: any = state.openForm, t = K.tableByNo[tid]
   if (!t) return
+  // 0.9.5 #5 称呼、手机号都选填；手机号填了就得是 11 位或 4 位尾号（4 位尾号到店开台记成熟客尾号）
   const name = String(f.customerName || f.reserveName || '').trim()
-  if (!name) return showToast('请先填客人名字再预订', true)
   const digits = String(f.phone || f.tail || '').replace(/\D/g, '')
-  if (!/^1\d{10}$/.test(digits)) return showToast('预订必须填写11位手机号', true)
+  if (!(digits === '' || /^\d{4}$/.test(digits) || /^1\d{10}$/.test(digits))) return showToast('手机号请填 11 位或 4 位尾号，也可不填', true)
   const arriveTime = f.reserveTime || '21:00'
   const deposit = Math.max(0, Number(f.reserveDeposit) || 0)
   const isWalkIn = !f.staff || f.staff === '自来客'
@@ -1254,7 +1259,7 @@ export async function createReservation(tid: string) {
     const date = f.reserveDate && f.reserveDate >= todayStr() ? f.reserveDate : todayStr()
     const tonight = date === todayStr()
     const remark = String(f.remark || '').trim()
-    await Api.createReservation({ tableId: t.id, name, phone: digits, guests: f.guests, arriveTime, reserveDate: date, deposit: fen(deposit), method: deposit > 0 ? (f.reserveMethod === 'ali' ? 2 : 1) : undefined, staffId: isWalkIn ? undefined : (K.staffByName[f.staff] || undefined), minSpend: f.minSpend ? fen(f.minSpend) : undefined, remark: remark || undefined, requestId: reserveRid.get() })
+    await Api.createReservation({ tableId: t.id, name: name || undefined, phone: digits || undefined, guests: f.guests, arriveTime, reserveDate: date, deposit: fen(deposit), method: deposit > 0 ? (f.reserveMethod === 'ali' ? 2 : 1) : undefined, staffId: isWalkIn ? undefined : (K.staffByName[f.staff] || undefined), minSpend: f.minSpend ? fen(f.minSpend) : undefined, remark: remark || undefined, requestId: reserveRid.get() })
     reserveRid.done()
     await refreshTables()
     closeOverlay()

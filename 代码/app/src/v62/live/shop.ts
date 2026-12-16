@@ -3,7 +3,7 @@
 // 取回来的东西放在 state.shop 里（金额照别处的规矩换成"元"；提交时用 fen() 换回分）。写操作做完一律重新取数，不自己改 state 里的数。
 // 谁能用：店主，或者岗位开了"后台管理"的人（后端 BarRoles.ADMIN）；提成规则、充卡档位只有店主能改（BarRoles.OWNER）。后端照样拦，拦了就照它的话提示。
 import * as Api from '@/api/bar'
-import { me } from '@/utils/session'
+import { me, markStale } from '@/utils/session'
 import { state, fmt, showToast } from '../core'
 import { fail, fen, live, whoNow, yuan } from './shared'
 import { ridKeeper } from '@/utils/rid'
@@ -37,10 +37,15 @@ function setStaffs(list: any[], positions: any[]) {
   const s = box()
   const posById: Record<number, any> = {}
   positions.forEach((p) => { posById[p.id] = p })
+  // 0.9.5 #9 岗位上的权限开关全带上（手机端改权限要整条回给后端，少一项就会被冲掉）；canBooks 是老名字，跟 canSeeBooks 一样
   s.positions = positions.map((p) => ({
     id: p.id, name: p.name, canCash: p.canCash !== false, canBooks: !!p.canSeeBooks,
-    canRefund: !!p.canRefund, canGift: !!p.canGift,
+    canVoid: !!p.canVoid, canRefund: !!p.canRefund, canGift: !!p.canGift,
+    giftLimited: p.giftLimited != null ? !!p.giftLimited : p.giftCap != null, giftCap: p.giftCap != null ? p.giftCap : null,
+    discountFloor: p.discountFloor != null ? p.discountFloor : 100,
+    canShift: !!p.canShift, canSeeSales: !!p.canSeeSales, canSeeBooks: !!p.canSeeBooks, canPromo: !!p.canPromo, canAdmin: !!p.canAdmin,
     giftProductIds: Array.isArray(p.giftProductIds) ? p.giftProductIds.slice() : null,
+    staffCount: p.staffCount || 0,
     assignable: p.assignable !== false, editable: p.editable !== false,
   }))
   s.staffs = list.map((u) => {
@@ -484,3 +489,38 @@ export async function shopSavePayCommission(v: Record<string, boolean>) {
     return true
   } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) payCommRid.done(); fail(e); return false } finally { live.busy = false }
 }
+
+// ---------- 0.9.5 #9 手机端改岗位权限 ----------
+const POS_FLAGS = ['canCash', 'canVoid', 'canRefund', 'canGift', 'canShift', 'canSeeSales', 'canSeeBooks', 'canPromo', 'canAdmin'] as const
+/**
+ * 改一个岗位的权限开关：先重取这个岗位最新的全部字段，合上 patch（只认上面几样开关和 giftLimited、giftCap、discountFloor、name），
+ * 整条交给后端（position-update 是整条覆盖）；可赠送商品清单后端保留原样。成了重取员工和岗位、提示已保存，回 true。
+ * 谁能改、能开到多大由后端拦（不能改自己所在的岗位、不能开出比自己大的权限），拦了照它的话提示。giftCap 是分
+ */
+export async function saveShopPositionPerms(posId: number, patch: Partial<Api.ShopPosition>) {
+  if (!shopCan() || live.busy) return false
+  live.busy = true
+  try {
+    const cur: any = (await Api.getShopPositions()).find((p: any) => p.id === posId)
+    if (!cur) { showToast('这个岗位已经不在了，刷新后再看', true); return false }
+    const m: any = { ...cur, ...patch }
+    const giftLimited = m.giftLimited != null ? !!m.giftLimited : m.giftCap != null
+    const body: Api.ShopPositionUpdateBody = {
+      id: posId, name: String(m.name || cur.name),
+      canVoid: !!m.canVoid, canGift: !!m.canGift, giftLimited, giftCap: giftLimited ? (m.giftCap != null ? m.giftCap : null) : null,
+      discountFloor: m.discountFloor != null ? m.discountFloor : 100,
+      canRefund: !!m.canRefund, canShift: !!m.canShift, canCash: m.canCash !== false,
+      canSeeSales: !!m.canSeeSales, canSeeBooks: !!m.canSeeBooks, canPromo: !!m.canPromo, canAdmin: !!m.canAdmin,
+    }
+    await Api.updateShopPosition(body)
+    showToast(`${body.name} 的权限已保存，马上生效`)
+    // 改的是自己所在的岗位（后端一般会拦）：过一会儿重取"我是谁"，按新权限显示
+    if ((me as any).positionId === posId) markStale()
+    try {
+      const [staffs, positions] = await Promise.all([Api.getShopStaffs(), Api.getShopPositions()])
+      setStaffs(staffs, positions)
+    } catch (e) {}
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
+}
+export const shopPositionFlags = POS_FLAGS

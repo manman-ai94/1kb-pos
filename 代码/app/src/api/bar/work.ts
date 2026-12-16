@@ -154,12 +154,36 @@ export const getPayCommission = () => request<PayCommission>('GET', '/bar/shop/p
 export const savePayCommission = (body: PayCommission, requestId?: string) =>
   request<PayCommission>('POST', '/bar/shop/pay-commission', { ...body, requestId: requestId || undefined })
 
+/** 0.9.5 #14 桌台排行里一张单的一行（金额是分）：要收钱的那行是折后金额，送的是 0，退掉的是原价 */
+export interface DashboardTableOrderItem {
+  name: string
+  quantity: number
+  amount: number // 分
+  gifted?: boolean
+  voided?: boolean
+}
+/** 0.9.5 #14 这一段落在某张桌上的一张单（没取消的） */
+export interface DashboardTableOrder {
+  orderId: number
+  orderNo: string
+  openedAt: any
+  closedAt?: any
+  status: number // 0 在座 / 1 已结清
+  staffName: string
+  totalAmount: number // 分
+  paidAmount: number // 分
+  payText: string
+  items: DashboardTableOrderItem[]
+}
 export interface DashboardCardsData {
   from: string
   to: string
   visibleCards?: string[] | null
   categories: { id: number; name: string }[]
-  tableRank: { tableNo: string; totalAmount: number; orderCount: number; guests: number }[]
+  /** 0.9.5 #14 全店区域（按 sort、id） */
+  areas?: { id: number; name: string }[]
+  /** 0.9.5 #14 areaId：没有区域、散客是 0（areaName "其他"）；「A1-复1」按主桌的区域。orders：开台晚的在前，每桌最多 30 张 */
+  tableRank: { tableNo: string; totalAmount: number; orderCount: number; guests: number; areaId?: number; areaName?: string; orders?: DashboardTableOrder[] }[]
   productSalesRank: { productId: number; name: string; categoryId: number; categoryName: string; soldQty: number; soldAmount: number }[]
   outputStatus: { productId: number; name: string; categoryId: number; categoryName: string; soldQty: number; giftQty: number; outputQty: number }[]
   staffGifts: {

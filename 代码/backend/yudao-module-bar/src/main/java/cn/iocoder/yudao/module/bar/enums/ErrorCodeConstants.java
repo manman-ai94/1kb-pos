@@ -401,6 +401,8 @@ public interface ErrorCodeConstants {
     ErrorCode RESERVE_LOCKED = new ErrorCode(1_100_039_007, "{} 锁着（有预订），点这张桌处理预订");
     ErrorCode RESERVE_DATE_INVALID = new ErrorCode(1_100_039_008, "预订日期从今晚起，最远订到 90 天以后");
     ErrorCode RESERVE_DAY_TAKEN = new ErrorCode(1_100_039_009, "{} 这一天已经有一个预订了");
+    /** 0.9.5 #5 预订手机号：11 位、4 位尾号、不填，三样都行 */
+    ErrorCode RESERVE_PHONE_INVALID = new ErrorCode(1_100_039_010, "手机号请填 11 位或 4 位尾号，也可不填");
 
     // ========== 6.2 熟客小抄 1_100_040_xxx ==========
     ErrorCode CUSTOMER_TAIL_INVALID = new ErrorCode(1_100_040_001, "手机尾号填 4 位数字");

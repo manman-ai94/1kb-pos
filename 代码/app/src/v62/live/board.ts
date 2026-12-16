@@ -12,17 +12,36 @@ export const optYuan = (fen: any): number | null => (fen === null || fen === und
 // ---------- 0.9.0 #3/#11 看板扩展统计卡片 ----------
 export let cardsSeq = 0
 export let cardsCfgSeq = 0
+/** 0.9.5 #14 单上的时刻：今天的写 22:15，别的天写 12-15 22:15；没有回空 */
+function whenOf(ms: any) {
+  if (!ms) return ''
+  const d = new Date(ms), n = new Date()
+  const t = hhmm(ms)
+  return d.toDateString() === n.toDateString() ? t : `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${t}`
+}
 function mapDashboardCards(raw: any) {
   if (!raw) return null
   return {
     from: raw.from || '',
     to: raw.to || '',
     categories: raw.categories || [],
+    // 0.9.5 #14 区域筛选胶囊用（全部 + 各区域）
+    areas: (raw.areas || []).map((a: any) => ({ id: a.id, name: a.name || '' })),
     tableRank: (raw.tableRank || []).map((r: any) => ({
       tableNo: r.tableNo || '',
       totalAmount: yuan(r.totalAmount || 0),
       orderCount: r.orderCount || 0,
       guests: r.guests || 0,
+      areaId: r.areaId || 0,
+      areaName: r.areaName || '其他',
+      // 0.9.5 #14 这张桌这一段的每张单（金额元；时刻今天写 HH:mm，别的天写 MM-DD HH:mm）
+      orders: (r.orders || []).map((o: any) => ({
+        orderId: o.orderId, orderNo: o.orderNo || '',
+        openedAt: whenOf(o.openedAt), closedAt: whenOf(o.closedAt),
+        status: o.status || 0, staffName: o.staffName || '',
+        totalAmount: yuan(o.totalAmount || 0), paidAmount: yuan(o.paidAmount || 0), payText: o.payText || '',
+        items: (o.items || []).map((i: any) => ({ name: i.name || '', quantity: i.quantity || 0, amount: yuan(i.amount || 0), gifted: !!i.gifted, voided: !!i.voided })),
+      })),
     })),
     productSalesRank: (raw.productSalesRank || []).map((r: any) => ({
       productId: r.productId,
