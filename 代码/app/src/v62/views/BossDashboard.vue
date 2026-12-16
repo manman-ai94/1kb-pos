@@ -414,18 +414,10 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
               <view class="k63-ch-label-wrap"><view class="k63-ch-dot k63-ch-dot-card"></view><text class="k63-ch-sec-name">会员消费</text></view>
               <text class="k63-ch-pri-pct font-mono-num">{{ pct(ch.cardShare) }}</text>
             </view>
-            <template v-if="hasMemberSplit">
-              <view class="flex items-baseline justify-between gap-1" data-qa="boss-ch-member-principal">
-                <text class="k63-ch-sec-name">本金</text>
-                <text class="text-xs font-medium text-[#F4F6FA] font-mono-num truncate">{{ fmt(d.memberPrincipalSpend) }}</text>
-              </view>
-              <view class="flex items-baseline justify-between gap-1" data-qa="boss-ch-member-gift">
-                <text class="k63-ch-sec-name">赠送</text>
-                <text class="text-xs font-medium text-[#F4F6FA] font-mono-num truncate">{{ fmt(d.memberGiftSpend) }}</text>
-              </view>
-            </template>
-            <view v-else-if="pending" :style="sk(56, 12) + 'margin-top:4px;'"></view>
+            <!-- 2026-12-17 老板定：会员消费只显示合计（跟现金、团购一样一行，三格一样高）；有赠送时才在下面多一行「含赠送」，本金 = 合计 − 赠送 -->
+            <view v-if="pending" :style="sk(56, 12) + 'margin-top:4px;'"></view>
             <text v-else class="k63-ch-sec-val font-mono-num">{{ money(d.cardSpend || 0) }}</text>
+            <text v-if="!pending && !failed && hasMemberSplit && Number(d.memberGiftSpend) > 0" class="text-[11px] text-[#9EA6BA] font-mono-num truncate" data-qa="boss-ch-member-gift">含赠送 {{ fmt(d.memberGiftSpend) }}</text>
           </view>
         </view>
       </view>
