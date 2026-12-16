@@ -51,6 +51,17 @@ const liveStudioServe = () => ({
         res.end();
         return;
       }
+      // 老板首页改前改后对比页（只在本机 H5 dev，不进小程序包）
+      if (url === "/compare-boss.html") {
+        const cmpPath = resolve(__dirname, "../../界面稿/真机网页评审台/compare-boss.html");
+        if (existsSync(cmpPath)) {
+          res.statusCode = 200;
+          res.setHeader("Content-Type", "text/html; charset=utf-8");
+          res.setHeader("Cache-Control", "no-store");
+          res.end(readFileSync(cmpPath, "utf-8"));
+          return;
+        }
+      }
       if (url === "/studio.html" || url === "/studio") {
         if (existsSync(htmlPath)) {
           res.statusCode = 200;
