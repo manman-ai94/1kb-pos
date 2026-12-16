@@ -465,7 +465,8 @@ export async function loadOrderDetailExtra(oid: string) {
   if (!o) return
   const seq = ++extraSeq
   const orderNo5 = String(o.orderNo || o._orderId || '').replace(/\D/g, '').slice(-5).padStart(5, '0')
-  const box: any = { oid, loading: true, topups: o._topups || [], gifts: o._gifts || [], staff: o.staff || '', batches: [] }
+  // 营销名等明细回来再填：订单列表里的 staff 是开台人，不是营销，不能拿来顶
+  const box: any = { oid, loading: true, topups: o._topups || [], gifts: o._gifts || [], staff: '', batches: [] }
   ;(state as any).orderExtra = box
   try {
     const d: any = await Api.getOrder(o._orderId)
@@ -474,7 +475,8 @@ export async function loadOrderDetailExtra(oid: string) {
       oid, loading: false,
       topups: o._topups || (Array.isArray(d && d.topups) ? d.topups.map(topupRowOf) : []),
       gifts: o._gifts || (Array.isArray(d && d.gifts) ? d.gifts.map(giftRowOf) : giftsOfDetail(d)),
-      staff: (d && d.staffName) || o.staff || '',
+      // 没指定营销的单写「自来客」（后端回空），界面不再拿开台人顶
+      staff: (d && d.staffName) || '自来客',
       batches: batchesOfDetail(d, orderNo5),
     }
   } catch (e) {
