@@ -13,10 +13,6 @@ import OrderingView from './views/OrderingView.vue'
 import CheckoutView from './views/CheckoutView.vue'
 import OrdersView from './views/OrdersView.vue'
 import BossDashboard from './views/BossDashboard.vue'
-// #ifdef H5
-// 老板首页"建议版"原型：只在本机网页对比页（/compare-boss.html）里、state.bossLite 为真时用，不进小程序包
-import BossDashboardLite from './views/BossDashboardLite.vue'
-// #endif
 import MoreView from './views/MoreView.vue'
 import LockersView from './views/LockersView.vue'
 import CommissionsView from './views/CommissionsView.vue'
@@ -138,9 +134,6 @@ const hasNav = computed(() => ['dashboard', 'tables', 'orders', 'more'].includes
       <ShopTablesView v-else-if="screen === 'shop_tables'" />
       <ShopRulesView v-else-if="screen === 'shop_rules'" />
       <ApprovalsView v-else-if="screen === 'approvals'" />
-      <!-- #ifdef H5 -->
-      <BossDashboardLite v-else-if="screen === 'dashboard' && s.bossLite" />
-      <!-- #endif -->
       <BossDashboard v-else-if="screen === 'dashboard'" />
       <TablesView v-else-if="screen === 'tables'" />
       <OrdersView v-else-if="screen === 'orders'" />

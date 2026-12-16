@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>老板首页 · 现在 vs 建议版</title>
+  <title>老板首页 · 原来 vs 调轻重后</title>
   <style>
     html, body { margin: 0; background: #0b0b0e; color: #e8ecf4; font-family: -apple-system, "PingFang SC", "Noto Sans SC", sans-serif; }
     header { display: flex; align-items: center; gap: 12px; padding: 14px 24px; border-bottom: 1px solid #1f2028; flex-wrap: wrap; }
@@ -21,21 +21,21 @@
 </head>
 <body>
   <header>
-    <h1>老板首页 · 现在 vs 建议版</h1>
-    <span class="hint">两边跑的都是小程序真代码 + 演示数据，可以点、可以按住曲线滑。建议版只在本机网页里出现，不进小程序包。</span>
+    <h1>老板首页 · 原来 vs 调轻重后</h1>
+    <span class="hint">两边跑的都是小程序真代码 + 演示数据，可以点、可以按住曲线滑。右边就是改完的样子（小程序里也会是这样）。</span>
     <button onclick="syncRange('today')">两边都看今日</button>
     <button onclick="syncRange('week')">两边都看本周</button>
     <button onclick="resetAll()">重新载入</button>
   </header>
   <main>
     <div class="col">
-      <h2>现在</h2>
-      <p>首屏 15 个左右金额，排行卡每张 3 行</p>
+      <h2>原来</h2>
+      <p>每个金额都是最亮的白色，字号差得不多</p>
       <div class="phone"><iframe id="cur"></iframe></div>
     </div>
     <div class="col">
-      <h2>建议版</h2>
-      <p>大数字 + 一句对比；渠道成比例条（点开看金额）；有事才出提醒；排行只出第一名（点开看前五）</p>
+      <h2>调轻重后</h2>
+      <p>模块、数字一个不删不挪；营业额最大最亮，充值、合计、各渠道金额逐级小一号、淡一档；卡片间距拉开</p>
       <div class="phone"><iframe id="lite"></iframe></div>
     </div>
   </main>
@@ -51,7 +51,8 @@
           const F = f.contentWindow && f.contentWindow.__v62
           if (F && F.switchRole) {
             clearInterval(timer)
-            F.state.bossLite = !!lite
+            // 左边看"原来"：关掉调轻重；右边是改完的默认样子
+            F.state.bossCalmOff = !lite
             F.switchRole('boss')
           }
         } catch (e) {}

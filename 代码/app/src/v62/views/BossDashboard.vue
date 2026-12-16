@@ -85,6 +85,21 @@ async function confirmCardCfg() {
 
 const d = computed<any>(() => v63Data())
 const label = computed(() => v63Label(d.value))
+
+// 首页调轻重（2026-12-16 老板定：模块、数字一个不删不挪，只分主次）：营业额最大最亮；充值、两个合计胶囊、各渠道金额
+// 按重要程度逐级小一号、淡一档；卡片间距 9 → 14。state.bossCalmOff 只给本机网页对比页（/compare-boss.html）左边看"原来"用
+const calm = computed(() => !state.bossCalmOff)
+const CALM = {
+  board: 'gap:14px;',
+  topup: 'font-size:22px;background:none;-webkit-text-fill-color:#B9C1D0;color:#B9C1D0;',
+  pillVal: 'font-weight:500;color:#C3CAD8;',
+  priVal: 'font-size:15px;background:none;-webkit-text-fill-color:#D3D9E5;color:#D3D9E5;',
+  secVal: 'font-size:12.5px;color:#AEB6C6;',
+  memberVal: 'color:#AEB6C6;',
+  // 各排行第 2、3 名：比第 1 名明显小一号、淡一档
+  rankAmt: 'font-size:12.5px;color:#9EA6B6;',
+}
+const cs = (k: keyof typeof CALM) => (calm.value ? CALM[k] : '')
 const topupModalOpen = ref(false)
 const tapTopup = () => {
   topupModalOpen.value = true
@@ -313,7 +328,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
 </script>
 
 <template>
-  <view class="k63-board no-scrollbar" style="min-height:0;-webkit-overflow-scrolling:touch;overflow-y:auto;">
+  <view class="k63-board no-scrollbar" :style="'min-height:0;-webkit-overflow-scrolling:touch;overflow-y:auto;' + cs('board')">
     <!-- 顶行：四档时间段 + 自定义模块勾选按钮（严格避让微信右上角胶囊） -->
     <view class="k63-top-row" style="margin-top:calc(var(--cap-top, 4px) - 4px)">
       <view class="k63-range-pills">
@@ -340,7 +355,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
         </view>
         <view class="k63-topup-btn" data-qa="boss-hero-topup" @click="tapTopup()">
           <view class="k63-topup-kicker"><text>{{ label }}充值</text><text class="text-[#63697B]">›</text></view>
-          <view class="k63-topup-val font-mono-num">{{ fmt(topupVal) }}</view>
+          <view class="k63-topup-val font-mono-num" :style="cs('topup')">{{ fmt(topupVal) }}</view>
           <view class="text-[11px] mt-1 opacity-0">&#160;</view>
         </view>
       </view>
@@ -354,7 +369,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
           @click="receivedModalOpen = true"
         >
           <text class="text-[10px] text-[#CFD6E6]">收款总额</text>
-          <text class="text-[11.5px] font-semibold text-[#F4F6FA] font-mono-num">{{ fmt(totalReceived) }}</text>
+          <text class="text-[11.5px] font-semibold text-[#F4F6FA] font-mono-num" :style="cs('pillVal')">{{ fmt(totalReceived) }}</text>
           <text class="text-[10px] text-[#7D8498]">›</text>
         </view>
         <view
@@ -363,7 +378,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
           @click="openV63ReconModal()"
         >
           <text class="text-[10px] text-[#CFD6E6]">微信支付宝</text>
-          <text class="text-[11.5px] font-semibold text-[#F4F6FA] font-mono-num">{{ fmt(wxAliSum) }}</text>
+          <text class="text-[11.5px] font-semibold text-[#F4F6FA] font-mono-num" :style="cs('pillVal')">{{ fmt(wxAliSum) }}</text>
           <text class="text-[10px] text-[#7D8498]">›</text>
         </view>
       </view>
@@ -383,7 +398,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
               <view class="k63-ch-label-wrap"><view class="k63-ch-dot k63-ch-dot-wx"></view><text class="k63-ch-pri-name">微信支付</text></view>
               <text class="k63-ch-pri-pct font-mono-num">{{ ch.wxPct }}%</text>
             </view>
-            <view class="k63-ch-pri-val font-mono-num">{{ fmt(d.wxRev || 0) }}</view>
+            <view class="k63-ch-pri-val font-mono-num" :style="cs('priVal')">{{ fmt(d.wxRev || 0) }}</view>
             <view class="k63-ch-track"><view class="k63-ch-fill-wx" :style="`width:${ch.wxPct}%`"></view></view>
           </view>
           <view class="k63-ch-pri-cell k63-ch-pri-sep">
@@ -391,19 +406,19 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
               <view class="k63-ch-label-wrap"><view class="k63-ch-dot k63-ch-dot-ali"></view><text class="k63-ch-pri-name">支付宝</text></view>
               <text class="k63-ch-pri-pct font-mono-num">{{ ch.aliPct }}%</text>
             </view>
-            <view class="k63-ch-pri-val font-mono-num">{{ fmt(d.aliRev || 0) }}</view>
+            <view class="k63-ch-pri-val font-mono-num" :style="cs('priVal')">{{ fmt(d.aliRev || 0) }}</view>
             <view class="k63-ch-track"><view class="k63-ch-fill-ali" :style="`width:${ch.aliPct}%`"></view></view>
           </view>
         </view>
         <view class="k63-ch-sec">
           <view class="k63-ch-sec-cell">
             <view class="k63-ch-label-wrap"><view class="k63-ch-dot k63-ch-dot-cash"></view><text class="k63-ch-sec-name">现金</text></view>
-            <text class="k63-ch-sec-val font-mono-num">{{ fmt(d.cashRev || 0) }}</text>
+            <text class="k63-ch-sec-val font-mono-num" :style="cs('secVal')">{{ fmt(d.cashRev || 0) }}</text>
             <view class="k63-ch-mini-track"><view class="k63-ch-mini-fill" :style="`width:${Math.min(100, ch.cashPct * 3)}%;background:#CFD6E6;`"></view></view>
           </view>
           <view class="k63-ch-sec-cell k63-ch-pri-sep">
             <view class="k63-ch-label-wrap"><view class="k63-ch-dot k63-ch-dot-grp"></view><text class="k63-ch-sec-name">团购</text></view>
-            <text class="k63-ch-sec-val font-mono-num">{{ fmt(d.groupRev || 0) }}</text>
+            <text class="k63-ch-sec-val font-mono-num" :style="cs('secVal')">{{ fmt(d.groupRev || 0) }}</text>
             <view class="k63-ch-mini-track"><view class="k63-ch-mini-fill" :style="`width:${Math.min(100, ch.grpPct * 3)}%;background:#B088FF;`"></view></view>
           </view>
           <view class="k63-ch-sec-cell k63-ch-pri-sep">
@@ -411,14 +426,14 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
             <template v-if="hasMemberSplit">
               <view class="flex items-baseline justify-between gap-1" data-qa="boss-ch-member-principal">
                 <text class="k63-ch-sec-name">本金</text>
-                <text class="text-[11.5px] font-medium text-[#F4F6FA] font-mono-num truncate">{{ fmt(d.memberPrincipalSpend) }}</text>
+                <text class="text-[11.5px] font-medium text-[#F4F6FA] font-mono-num truncate" :style="cs('memberVal')">{{ fmt(d.memberPrincipalSpend) }}</text>
               </view>
               <view class="flex items-baseline justify-between gap-1" data-qa="boss-ch-member-gift">
                 <text class="k63-ch-sec-name">赠送</text>
-                <text class="text-[11.5px] font-medium text-[#F4F6FA] font-mono-num truncate">{{ fmt(d.memberGiftSpend) }}</text>
+                <text class="text-[11.5px] font-medium text-[#F4F6FA] font-mono-num truncate" :style="cs('memberVal')">{{ fmt(d.memberGiftSpend) }}</text>
               </view>
             </template>
-            <text v-else class="k63-ch-sec-val font-mono-num">{{ fmt(d.cardSpend || 0) }}</text>
+            <text v-else class="k63-ch-sec-val font-mono-num" :style="cs('secVal')">{{ fmt(d.cardSpend || 0) }}</text>
             <view class="k63-ch-mini-track"><view class="k63-ch-mini-fill" :style="`width:${Math.min(100, ch.cardPct * 3)}%;background:#E8A85A;`"></view></view>
           </view>
         </view>
@@ -527,14 +542,14 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
                 <text class="k63-rank-badge-2 font-mono-num">2</text>
                 <text class="k63-rank-name">{{ second.name }}</text>
               </view>
-              <text class="k63-rank-amt font-mono-num">{{ fmt(staffEff(second)) }}</text>
+              <text class="k63-rank-amt font-mono-num" :style="cs('rankAmt')">{{ fmt(staffEff(second)) }}</text>
             </view>
             <view v-if="third" class="k63-rank-row">
               <view class="k63-rank-left">
                 <text class="k63-rank-badge-3 font-mono-num">3</text>
                 <text class="k63-rank-name">{{ third.name }}</text>
               </view>
-              <text class="k63-rank-amt font-mono-num">{{ fmt(staffEff(third)) }}</text>
+              <text class="k63-rank-amt font-mono-num" :style="cs('rankAmt')">{{ fmt(staffEff(third)) }}</text>
             </view>
           </view>
         </view>
@@ -561,7 +576,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
                 <text :class="ti === 0 ? 'k63-rank-badge-1' : ti === 1 ? 'k63-rank-badge-2' : 'k63-rank-badge-3'" class="font-mono-num">{{ ti === 0 ? '1' : ti + 1 }}</text>
                 <text :class="ti === 0 ? 'k63-rank-name-1' : 'k63-rank-name'" class="font-mono-num">{{ tr.tableNo }} 桌</text>
               </view>
-              <text :class="ti === 0 ? 'k63-rank-amt-1' : 'k63-rank-amt'" class="font-mono-num">{{ fmt(tr.totalAmount) }}</text>
+              <text :class="ti === 0 ? 'k63-rank-amt-1' : 'k63-rank-amt'" class="font-mono-num" :style="ti === 0 ? '' : cs('rankAmt')">{{ fmt(tr.totalAmount) }}</text>
             </view>
           </view>
         </view>
@@ -582,7 +597,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
                 <text :class="wi === 0 ? 'k63-rank-badge-1' : wi === 1 ? 'k63-rank-badge-2' : 'k63-rank-badge-3'" class="font-mono-num">{{ wi === 0 ? '1' : wi + 1 }}</text>
                 <text :class="wi === 0 ? 'k63-rank-name-1' : 'k63-rank-name'">{{ w.staffName }}</text>
               </view>
-              <text :class="wi === 0 ? 'k63-rank-amt-1' : 'k63-rank-amt'" class="font-mono-num">{{ fmt(w.amount) }}</text>
+              <text :class="wi === 0 ? 'k63-rank-amt-1' : 'k63-rank-amt'" class="font-mono-num" :style="wi === 0 ? '' : cs('rankAmt')">{{ fmt(w.amount) }}</text>
             </view>
           </view>
         </view>
@@ -609,7 +624,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
                 <text :class="idx === 0 ? 'k63-rank-badge-1' : idx === 1 ? 'k63-rank-badge-2' : 'k63-rank-badge-3'" class="font-mono-num">{{ idx === 0 ? '1' : idx + 1 }}</text>
                 <text :class="idx === 0 ? 'k63-rank-name-1' : 'k63-rank-name'">{{ p.name }}</text>
               </view>
-              <text :class="idx === 0 ? 'k63-rank-amt-1' : 'k63-rank-amt'" class="font-mono-num">{{ fmt(p.soldAmount) }}</text>
+              <text :class="idx === 0 ? 'k63-rank-amt-1' : 'k63-rank-amt'" class="font-mono-num" :style="idx === 0 ? '' : cs('rankAmt')">{{ fmt(p.soldAmount) }}</text>
             </view>
           </view>
         </view>
@@ -630,7 +645,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
                 <text :class="oi === 0 ? 'k63-rank-badge-1' : oi === 1 ? 'k63-rank-badge-2' : 'k63-rank-badge-3'" class="font-mono-num">{{ oi === 0 ? '1' : oi + 1 }}</text>
                 <text :class="oi === 0 ? 'k63-rank-name-1' : 'k63-rank-name'">{{ o.name }}</text>
               </view>
-              <text :class="oi === 0 ? 'k63-rank-amt-1' : 'k63-rank-amt'" class="font-mono-num">{{ o.outputQty }}份</text>
+              <text :class="oi === 0 ? 'k63-rank-amt-1' : 'k63-rank-amt'" class="font-mono-num" :style="oi === 0 ? '' : cs('rankAmt')">{{ o.outputQty }}份</text>
             </view>
           </view>
         </view>
