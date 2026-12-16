@@ -280,7 +280,7 @@ function onBackTap() {
           <text class="k63-op-k shrink-0">客人名字</text>
           <input
             :value="f.customerName"
-            placeholder="输入称呼（选填，预订必填）"
+            placeholder="输入称呼（选填）"
             placeholder-style="color:#5E667A"
             :maxlength="16"
             class="k63-op-in"
@@ -292,13 +292,13 @@ function onBackTap() {
           <view class="k63-op-row-col">
             <view class="k63-op-row-main">
               <view class="flex items-center gap-2 shrink-0">
-                <text class="k63-op-k">客户手机号<text v-if="f.showReserve" class="text-[#E06478]"> *</text></text>
+                <text class="k63-op-k">客户手机号</text>
                 <text v-if="!live.on" class="k63-op-link" @click="matchOpenTail(tid, '13800138842')">试填 8842</text>
               </view>
               <input
                 type="number"
                 :value="f.phone != null ? f.phone : f.tail"
-                :placeholder="f.showReserve ? '输入11位手机号（预订必填）' : '输入手机号或后 4 位 · 查存酒'"
+                placeholder="11位手机号或4位尾号（选填，查存酒）"
                 placeholder-style="color:#5E667A"
                 :maxlength="11"
                 class="k63-op-in font-mono-num"

@@ -221,14 +221,15 @@ const canEditCards = computed(() => !live.on || !!me.owner)
 // 5 大扩展统计模块 + 充值支付方式明细（真数据下未加载完成返回空结构，不泄露演示假数据）
 const extCards = computed<any>(() => {
   if (live.on) {
-    return state.dashboardCards || { categories: [], tableRank: [], productSalesRank: [], outputStatus: [], staffGifts: [], waiterOrderRank: [], topupMethods: null, topupLogs: [] }
+    return state.dashboardCards || { categories: [], areas: [], tableRank: [], productSalesRank: [], outputStatus: [], staffGifts: [], waiterOrderRank: [], topupMethods: null, topupLogs: [] }
   }
   return {
     categories: [{ id: 1, name: '特调' }, { id: 2, name: '整瓶' }, { id: 3, name: '小食' }],
+    areas: [{ id: 1, name: '卡座区' }, { id: 2, name: '散台区' }],
     tableRank: [
-      { tableNo: 'V1', totalAmount: 3680, orderCount: 2, guests: 8 },
-      { tableNo: 'A1', totalAmount: 1416, orderCount: 1, guests: 3 },
-      { tableNo: 'B2', totalAmount: 860, orderCount: 1, guests: 4 },
+      { tableNo: 'V1', areaId: 1, areaName: '卡座区', totalAmount: 3680, orderCount: 2, guests: 8, orders: [{ orderId: 1, orderNo: '04821', openedAt: '21:10', closedAt: '23:20', status: 1, staffName: '阿杰', totalAmount: 3680, paidAmount: 3680, payText: '微信', items: [{ name: '麦卡伦 12 年双桶', quantity: 2, amount: 2560, gifted: false, voided: false }, { name: '黑松露薯条', quantity: 2, amount: 1120, gifted: false, voided: false }] }] },
+      { tableNo: 'A1', areaId: 2, areaName: '散台区', totalAmount: 1416, orderCount: 1, guests: 3, orders: [{ orderId: 2, orderNo: '04822', openedAt: '21:45', closedAt: '', status: 0, staffName: '林夕', totalAmount: 1416, paidAmount: 0, payText: '未结', items: [{ name: '桂花尼格罗尼', quantity: 4, amount: 352, gifted: false, voided: false }] }] },
+      { tableNo: 'B2', areaId: 2, areaName: '散台区', totalAmount: 860, orderCount: 1, guests: 4, orders: [] },
     ],
     productSalesRank: [
       { productId: 1, name: '麦卡伦 12 年双桶', categoryId: 2, categoryName: '整瓶', soldQty: 3, soldAmount: 3840 },
@@ -275,9 +276,15 @@ const topupMethodRows = computed<any[]>(() => {
   }))
 })
 
-// 1) 桌台排行 Top3 + 完整弹窗
+// 1) 桌台排行 Top3 + 完整弹窗（0.9.5 #14 支持按区域筛选 + 点击查看该桌具体消费订单）
 const tableRankTop3 = computed<any[]>(() => (extCards.value.tableRank || []).slice(0, 3))
 const tableRankModalOpen = ref(false)
+const tableAreaId = ref<number>(0) // 0=全部
+const activeTableRank = ref<any>(null)
+const filteredTableRank = computed<any[]>(() => {
+  const list = extCards.value.tableRank || []
+  return tableAreaId.value === 0 ? list : list.filter((x: any) => Number(x.areaId || 0) === tableAreaId.value)
+})
 
 // 2) 酒水销售排行（按分类筛选，卡片只显示前 3，点击看整体完整排行弹窗）
 const salesCatId = ref<number>(0) // 0=全部
@@ -288,8 +295,13 @@ const filteredProductSales = computed<any[]>(() => {
 })
 const productSalesTop3 = computed<any[]>(() => filteredProductSales.value.slice(0, 3))
 
-// 3) 出品排行（卡片只显示前 3，点击看整体完整排行弹窗）
+// 3) 出品排行（0.9.5 #14 完整弹窗支持按商品分类筛选）
+const outputCatId = ref<number>(0) // 0=全部
 const outputRankModalOpen = ref(false)
+const filteredOutputStatus = computed<any[]>(() => {
+  const list = extCards.value.outputStatus || []
+  return outputCatId.value === 0 ? list : list.filter((x: any) => Number(x.categoryId) === outputCatId.value)
+})
 const outputTop3 = computed<any[]>(() => (extCards.value.outputStatus || []).slice(0, 3))
 
 // 4) 营销赠送金额 + 点击下钻详情弹窗
@@ -718,7 +730,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
       </view>
     </view>
 
-    <!-- 弹窗 2：桌台排行完整榜 -->
+    <!-- 弹窗 2：桌台排行完整榜（0.9.5 #14 支持按区域筛选 + 点击查看该桌具体消费订单） -->
     <view v-if="tableRankModalOpen" class="k63-staff-mask">
       <view class="absolute inset-0 bg-black/80" @click="tableRankModalOpen = false"></view>
       <view class="relative z-10 w-full sheet-up k63-td-sheet k63-td-tall flex flex-col overflow-hidden" data-qa="boss-table-rank-modal">
@@ -726,21 +738,92 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
           <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center shrink-0" @click="tableRankModalOpen = false">‹</view>
           <view class="flex-1 min-w-0">
             <view class="text-sm font-semibold text-[#F4F6FA]">桌台消费完整排行</view>
-            <view class="text-[10.5px] text-[#8E95A8]">按桌台整体折前消费降序</view>
+            <view class="text-[10.5px] text-[#8E95A8]">按区域筛选 · 点桌台查看具体消费订单</view>
           </view>
+        </view>
+        <view v-if="(extCards.areas || []).length" class="px-4 py-2 border-b border-white/[0.06] flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
+          <view
+            class="px-2.5 py-1 rounded-full text-[11px] shrink-0"
+            :class="tableAreaId === 0 ? 'btn-silver font-medium' : 'btn-dark text-[#9DA4B8]'"
+            data-qa="boss-table-area-all"
+            @click="tableAreaId = 0"
+          >全部</view>
+          <view
+            v-for="a in extCards.areas"
+            :key="a.id"
+            class="px-2.5 py-1 rounded-full text-[11px] shrink-0"
+            :class="tableAreaId === Number(a.id) ? 'btn-silver font-medium' : 'btn-dark text-[#9DA4B8]'"
+            :data-qa="'boss-table-area-' + a.id"
+            @click="tableAreaId = Number(a.id)"
+          >{{ a.name }}</view>
         </view>
         <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="min-height:0;">
           <view class="px-4 py-3 space-y-2">
-            <view v-if="!(extCards.tableRank || []).length" class="py-12 text-center text-xs text-[#7D8498]">暂无桌台消费记录</view>
-            <view v-for="(tr, idx) in extCards.tableRank" :key="tr.tableNo" class="p-3 rounded-xl bg-white/[0.03] border border-white/[0.06] flex items-center justify-between">
-              <view class="flex items-center gap-2.5">
-                <text class="w-6 text-center text-xs font-mono-num" :class="idx === 0 ? 'text-[#E06478] font-semibold' : 'text-[#8E95A8]'">{{ idx + 1 }}</text>
-                <view>
-                  <view class="text-xs font-semibold text-[#F4F6FA] font-mono-num">{{ tr.tableNo }} 桌</view>
+            <view v-if="!filteredTableRank.length" class="py-12 text-center text-xs text-[#7D8498]">该区域暂无桌台消费记录</view>
+            <view
+              v-for="(tr, idx) in filteredTableRank"
+              :key="tr.tableNo"
+              class="p-3 rounded-xl bg-white/[0.03] border border-white/[0.06] flex items-center justify-between gap-2"
+              :data-qa="'boss-table-row-' + idx"
+              @click="activeTableRank = tr"
+            >
+              <view class="flex items-center gap-2.5 min-w-0">
+                <text class="w-6 text-center text-xs font-mono-num shrink-0" :class="idx === 0 ? 'text-[#E06478] font-semibold' : 'text-[#8E95A8]'">{{ idx + 1 }}</text>
+                <view class="min-w-0">
+                  <view class="flex items-center gap-1.5">
+                    <text class="text-xs font-semibold text-[#F4F6FA] font-mono-num">{{ tr.tableNo }} 桌</text>
+                    <text v-if="tr.areaName" class="px-1.5 py-0.5 rounded bg-white/[0.08] text-[9.5px] text-[#9DA4B8]">{{ tr.areaName }}</text>
+                  </view>
                   <view class="text-[10.5px] text-[#7D8498] font-mono-num">{{ tr.orderCount }} 轮 · {{ tr.guests }} 位客人</view>
                 </view>
               </view>
-              <text class="text-sm font-semibold text-[#CFD6E6] font-mono-num">{{ fmt(tr.totalAmount) }}</text>
+              <view class="flex items-center gap-1.5 shrink-0">
+                <text class="text-sm font-semibold text-[#CFD6E6] font-mono-num">{{ fmt(tr.totalAmount) }}</text>
+                <text class="text-xs text-[#63697B]">›</text>
+              </view>
+            </view>
+          </view>
+        </scroll-view>
+      </view>
+    </view>
+
+    <!-- 弹窗 2b：0.9.5 #14 单桌具体消费订单明细 -->
+    <view v-if="activeTableRank" class="k63-staff-mask" style="z-index:85;">
+      <view class="absolute inset-0 bg-black/80" @click="activeTableRank = null"></view>
+      <view class="relative z-10 w-full sheet-up k63-td-sheet k63-td-tall flex flex-col overflow-hidden" data-qa="boss-table-orders-modal">
+        <view class="k63-td-head flex items-center gap-2.5 pt-3">
+          <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center shrink-0" @click="activeTableRank = null">‹</view>
+          <view class="flex-1 min-w-0">
+            <view class="text-sm font-semibold text-[#F4F6FA]">{{ activeTableRank.tableNo }} 桌 · 消费订单明细</view>
+            <view class="text-[10.5px] text-[#8E95A8] font-mono-num">{{ activeTableRank.areaName ? activeTableRank.areaName + ' · ' : '' }}{{ activeTableRank.orderCount }} 轮 · 合计 {{ fmt(activeTableRank.totalAmount) }}</view>
+          </view>
+        </view>
+        <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="min-height:0;">
+          <view class="px-4 py-3 space-y-2.5">
+            <view v-if="!(activeTableRank.orders || []).length" class="py-12 text-center text-xs text-[#7D8498]">暂无可展示的订单明细</view>
+            <view v-for="ord in activeTableRank.orders || []" :key="ord.orderId" class="p-3.5 rounded-2xl bg-white/[0.03] border border-white/[0.07] space-y-2">
+              <view class="flex items-center justify-between gap-2 text-[11px] font-mono-num">
+                <view class="flex items-center gap-1.5 min-w-0">
+                  <text class="text-[#F4F6FA] font-semibold">单号 {{ ord.orderNo }}</text>
+                  <text class="px-1.5 py-0.5 rounded text-[9.5px]" :class="ord.status === 1 ? 'bg-white/[0.08] text-[#CFD6E6]' : 'bg-[#C4253D]/20 text-[#E06478]'">{{ ord.status === 1 ? '已结清' : '在座未结' }}</text>
+                </view>
+                <text class="text-[#7D8498] shrink-0">{{ ord.openedAt }}{{ ord.closedAt ? ' – ' + ord.closedAt : '' }}</text>
+              </view>
+              <view class="text-[10.5px] text-[#8E95A8]">营销：{{ ord.staffName || '自来客' }} · {{ ord.payText || '未结' }}</view>
+              <view v-if="(ord.items || []).length" class="pt-1.5 border-t border-white/[0.06] space-y-1">
+                <view v-for="(it, ii) in ord.items" :key="ii" class="flex items-center justify-between gap-2 text-xs" :class="it.voided ? 'opacity-50' : ''">
+                  <view class="flex items-center gap-1.5 min-w-0">
+                    <text class="text-[#E5E8F0] truncate" :class="it.voided ? 'line-through' : ''">{{ it.name }} ×{{ it.quantity }}</text>
+                    <text v-if="it.voided" class="k63-tag-void">退</text>
+                    <text v-else-if="it.gifted" class="k63-td-mini-tag">赠</text>
+                  </view>
+                  <text class="font-mono-num text-[#CFD6E6] shrink-0" :class="it.voided ? 'line-through' : ''">{{ it.gifted ? '¥0' : fmt(it.amount) }}</text>
+                </view>
+              </view>
+              <view class="pt-1.5 border-t border-white/[0.06] flex items-center justify-between text-[11px] font-mono-num">
+                <text class="text-[#8E95A8]">已付 {{ fmt(ord.paidAmount) }}</text>
+                <text class="text-[#F4F6FA] font-semibold">消费 {{ fmt(ord.totalAmount) }}</text>
+              </view>
             </view>
           </view>
         </scroll-view>
@@ -945,7 +1028,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
       </view>
     </view>
 
-    <!-- 弹窗 6：出品完整排行 -->
+    <!-- 弹窗 6：出品完整排行（0.9.5 #14 支持按商品分类筛选） -->
     <view v-if="outputRankModalOpen" class="k63-staff-mask">
       <view class="absolute inset-0 bg-black/80" @click="outputRankModalOpen = false"></view>
       <view class="relative z-10 w-full sheet-up k63-td-sheet k63-td-tall flex flex-col overflow-hidden" data-qa="boss-output-rank-modal">
@@ -953,18 +1036,34 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
           <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center shrink-0" @click="outputRankModalOpen = false">‹</view>
           <view class="flex-1 min-w-0">
             <view class="text-sm font-semibold text-[#F4F6FA]">出品完整排行</view>
-            <view class="text-[10.5px] text-[#8E95A8]">共 {{ (extCards.outputStatus || []).length }} 款 · 出品总数 = 销售 + 赠送</view>
+            <view class="text-[10.5px] text-[#8E95A8]">共 {{ filteredOutputStatus.length }} 款 · 出品总数 = 销售 + 赠送</view>
           </view>
+        </view>
+        <view v-if="(extCards.categories || []).length" class="px-4 py-2 border-b border-white/[0.06] flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
+          <view
+            class="px-2.5 py-1 rounded-full text-[11px] shrink-0"
+            :class="outputCatId === 0 ? 'btn-silver font-medium' : 'btn-dark text-[#9DA4B8]'"
+            data-qa="boss-output-cat-all"
+            @click="outputCatId = 0"
+          >全部</view>
+          <view
+            v-for="c in extCards.categories"
+            :key="c.id"
+            class="px-2.5 py-1 rounded-full text-[11px] shrink-0"
+            :class="outputCatId === Number(c.id) ? 'btn-silver font-medium' : 'btn-dark text-[#9DA4B8]'"
+            :data-qa="'boss-output-cat-' + c.id"
+            @click="outputCatId = Number(c.id)"
+          >{{ c.name }}</view>
         </view>
         <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="min-height:0;">
           <view class="px-4 py-3 space-y-2">
-            <view v-if="!(extCards.outputStatus || []).length" class="py-12 text-center text-xs text-[#7D8498]">这一段暂无出品记录</view>
-            <view v-for="(o, idx) in extCards.outputStatus || []" :key="o.productId + '-' + idx" class="p-3 rounded-xl bg-white/[0.03] border border-white/[0.06] flex items-center justify-between gap-2">
+            <view v-if="!filteredOutputStatus.length" class="py-12 text-center text-xs text-[#7D8498]">该分类暂无出品记录</view>
+            <view v-for="(o, idx) in filteredOutputStatus" :key="o.productId + '-' + idx" class="p-3 rounded-xl bg-white/[0.03] border border-white/[0.06] flex items-center justify-between gap-2">
               <view class="flex items-center gap-2.5 min-w-0 flex-1">
                 <text class="w-6 text-center text-xs font-mono-num" :class="idx === 0 ? 'text-[#E06478] font-semibold' : 'text-[#8E95A8]'">{{ idx + 1 }}</text>
                 <view class="min-w-0 flex-1">
                   <view class="text-xs font-medium text-[#F4F6FA] truncate">{{ o.name }}</view>
-                  <view class="text-[10.5px] text-[#7D8498] font-mono-num">销售 {{ o.soldQty }} 份 · 赠送 {{ o.giftQty }} 份</view>
+                  <view class="text-[10.5px] text-[#7D8498] font-mono-num">{{ o.categoryName ? o.categoryName + ' · ' : '' }}销售 {{ o.soldQty }} 份 · 赠送 {{ o.giftQty }} 份</view>
                 </view>
               </view>
               <text class="text-sm font-semibold text-[#CFD6E6] font-mono-num shrink-0">共 {{ o.outputQty }} 份</text>

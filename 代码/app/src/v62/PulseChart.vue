@@ -101,12 +101,13 @@ function drawPulse63Frame(now: number) {
   // 0.6.1：平滑以后的曲线在陡升前会往下鼓一下、掉穿底轴（本周那条线）。取样完把 y 夹在图的上沿和底轴之间（Gemini 定的）
   const clampY = (list: any[]) => { list.forEach((q: any) => { q.y = Math.min(bottomY, Math.max(padT, q.y)) }); return list }
   const realCs = cs.slice(0, lastReal + 1)
-  // 0.9.4 #5 刚开张（06:00–09:59）仅 1 个非未来点时保留单点画发光光珠，不报错不画空线
+  // 0.9.5 #11 25 整点逐小时数据适当降采样步数保持 60fps 丝滑；刚开张仅 1 点保留单点画发光光珠
+  const smoothSteps = pts.length > 10 ? 8 : 26
   const mainSamples = realCs.length >= 2
-    ? clampY(v63SampleSmooth(realCs, 'y', 26))
+    ? clampY(v63SampleSmooth(realCs, 'y', smoothSteps))
     : clampY([{ x: realCs[0].x, y: realCs[0].y }])
   const hasBase = cs.every((c: any) => c.baseY !== null)
-  const baseSamples = hasBase ? clampY(v63SampleSmooth(cs, 'baseY', 26)) : []
+  const baseSamples = hasBase ? clampY(v63SampleSmooth(cs, 'baseY', smoothSteps)) : []
   v63Pulse.mainSamples = mainSamples; v63Pulse.baseSamples = baseSamples
 
   // Swiss Watch Bottom Rail Ticks
@@ -264,9 +265,12 @@ function drawPulse63Frame(now: number) {
     ctx.restore()
   }
 
-  // X-axis Labels（高亮当前最后已过刻度，未来刻度柔和灰暗）
+  // X-axis Labels（0.9.5 #11 25 个整点逐小时数据时，横轴每 4 小时均匀标 7 个刻度防 375px 屏叠字；滑动仍精确到每小时）
+  const dense = cs.length > 9
+  const activeMajorIdx = dense ? Math.floor(lastReal / 4) * 4 : lastReal
   cs.forEach((c: any, i: number) => {
-    const isActiveEnd = i === lastReal
+    if (dense && i % 4 !== 0 && i !== cs.length - 1) return
+    const isActiveEnd = i === lastReal || (dense && i === activeMajorIdx)
     ctx.font = `${isActiveEnd ? '500' : '400'} 9.5px Outfit, -apple-system, sans-serif`
     ctx.fillStyle = isActiveEnd ? '#CFD6E6' : c.future ? '#454A5B' : '#7D8498'
     ctx.textAlign = 'center'

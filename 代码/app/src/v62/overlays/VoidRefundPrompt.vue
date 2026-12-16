@@ -138,6 +138,19 @@ const submitBtnText = computed(() => {
   return '确认直接退品'
 })
 
+// 0.9.5 #15 有直接退款权限时，同意退款前必须二次弹窗确认
+const confirm2Open = ref<boolean>(false)
+const pendingPayload = ref<{ reason: string; opts: any } | null>(null)
+const confirmRefundAmt = computed<number>(() => (showMultiChannelSplits.value && splitSumYuan.value > 0 ? splitSumYuan.value : paidRefundYuan.value))
+
+function executeSubmit(r: string, opts: any) {
+  if (isBatch.value && props.itemUids) {
+    confirmBatchVoidOrRefund(props.itemUids, r, opts)
+    return
+  }
+  confirmVoidOrRefund(props.itemUid, r, props.isRefund, opts)
+}
+
 function submit() {
   if (loadingPays.value) return
   const r = customReason.value.trim()
@@ -164,12 +177,20 @@ function submit() {
       if (splits.length) customSplits = splits
     }
     opts = { autoRefund: true, refundSplits: customSplits }
-  }
-  if (isBatch.value && props.itemUids) {
-    confirmBatchVoidOrRefund(props.itemUids, r, opts)
+    // 0.9.5 #15 二次确认弹窗，防手滑直接原路退款
+    pendingPayload.value = { reason: r, opts }
+    confirm2Open.value = true
     return
   }
-  confirmVoidOrRefund(props.itemUid, r, props.isRefund, opts)
+  executeSubmit(r, opts)
+}
+
+function confirm2Proceed() {
+  const p = pendingPayload.value
+  confirm2Open.value = false
+  pendingPayload.value = null
+  if (!p) return
+  executeSubmit(p.reason, p.opts)
 }
 </script>
 
@@ -249,6 +270,34 @@ function submit() {
           data-qa="void-submit-btn"
           @click="submit()"
         >{{ submitBtnText }}</view>
+      </view>
+    </view>
+
+    <!-- 0.9.5 #15 退品并原路退款二次确认弹窗 -->
+    <view v-if="confirm2Open" class="absolute inset-0 z-20 flex items-center justify-center p-5">
+      <view class="absolute inset-0 bg-black/80" @click="confirm2Open = false"></view>
+      <view class="relative z-10 w-full max-w-[310px] rounded-[24px] bg-[#13131A] border border-white/[0.14] p-5 space-y-3" data-qa="void-refund-confirm2-modal">
+        <view class="text-sm font-semibold text-[#F4F6FA]">再次确认退品并退款</view>
+        <view class="p-3 rounded-xl bg-white/[0.04] border border-white/[0.08] space-y-1.5 text-xs">
+          <view v-for="it in targetItems" :key="it.uid" class="flex items-center justify-between gap-2">
+            <text class="text-[#F4F6FA] truncate">{{ it.name }} ×{{ it.qty || 1 }}</text>
+            <text class="font-mono-num text-[#CFD6E6] shrink-0">{{ fmt((Number(it.price) || 0) * (Number(it.qty) || 1)) }}</text>
+          </view>
+          <view class="pt-1.5 border-t border-white/[0.06] flex items-center justify-between font-mono-num">
+            <text class="text-[#8E93A4]">预计退款</text>
+            <text class="text-sm font-semibold text-[#E06478]">{{ fmt(confirmRefundAmt) }}</text>
+          </view>
+          <view class="flex items-center justify-between text-[11px]">
+            <text class="text-[#8E93A4]">退回方式</text>
+            <text class="text-[#CFD6E6] font-mono-num">{{ singleChannelSummary }}</text>
+          </view>
+          <view class="text-[10.5px] text-[#8E93A4]">原因：{{ customReason }}</view>
+        </view>
+        <view class="text-[11px] text-[#9DA4B8]">点击「确认退款」后将立即退品并原路退回资金，不可撤销。</view>
+        <view class="grid grid-cols-2 gap-2 pt-1">
+          <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center" @click="confirm2Open = false">再想想</view>
+          <view class="as-btn py-2.5 rounded-full btn-vapor text-xs font-semibold text-center" data-qa="void-refund-confirm2-ok" @click="confirm2Proceed()">确认退款</view>
+        </view>
       </view>
     </view>
   </view>

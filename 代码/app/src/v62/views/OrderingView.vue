@@ -10,7 +10,7 @@ import { live } from '../live'
 import { computed, getCurrentInstance, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { state as coreState, fmt, closeOverlay } from '../core'
 import { img } from '@/utils/format'
-import { quickAddDraft, decMenuDraft, changeDraftItemQty, setMenuDraftQty, setDraftItemQty, clearOrderDraft, openOrderSpecModal, submitOrderDraft, submitAndCheckout, submitGiftDraft, submitStoreDraft } from '../logic/ordering'
+import { quickAddDraft, decMenuDraft, changeDraftItemQty, setMenuDraftQty, setDraftItemQty, clearOrderDraft, saveCurrentOrderDraft, openOrderSpecModal, submitOrderDraft, submitAndCheckout, submitGiftDraft, submitStoreDraft } from '../logic/ordering'
 
 const state = coreState as any
 const cartOpen = ref<boolean>(false)
@@ -108,6 +108,8 @@ const catSections = computed(() =>
 const cats = computed<string[]>(() => catSections.value.map((s) => s.cat))
 
 function exitOrdering() {
+  // 0.9.5 #12 未清台时保留同一服务员当前桌购物车；返回后再次进点单自动恢复
+  if (mode.value === 'order') saveCurrentOrderDraft()
   // 0.9.1 #23 点单界面返回后回到桌台界面
   state.orderingMode = 'order'
   state.subScreen = null
@@ -151,6 +153,7 @@ onMounted(() => {
   nextTick(() => setTimeout(measureSectionTops, 120))
 })
 onUnmounted(() => {
+  if (mode.value === 'order') saveCurrentOrderDraft()
   if (state.orderingMode !== 'order') state.orderingMode = 'order'
 })
 watch(() => [catSections.value.length, mode.value], () => {
@@ -309,7 +312,8 @@ function toggleCartDrawer() {
                 <view class="k63-ord-info">
                   <view class="min-w-0" @click="m.soldOut ? null : openOrderSpecModal(m.id)">
                     <view class="k63-ord-name truncate">{{ m.name }}</view>
-                    <view v-if="m.desc || m.comm" class="k63-ord-desc truncate">{{ m.comm ? '提成 ' + m.comm : m.desc }}</view>
+                    <!-- 0.9.5 #6 点单界面不显示商品提成金额，仅展示口味/描述 -->
+                    <view v-if="m.desc" class="k63-ord-desc truncate">{{ m.desc }}</view>
                   </view>
                   <view class="k63-ord-foot">
                     <text class="k63-ord-price font-mono-num">{{ fmt(m.price) }}</text>

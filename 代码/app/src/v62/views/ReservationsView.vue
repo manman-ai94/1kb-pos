@@ -22,7 +22,7 @@ const state = coreState as any
         <view v-for="r in state.reservations || []" :key="r.id" class="p-3.5 rounded-2xl card-metal text-xs space-y-2.5">
           <view class="flex items-center justify-between">
             <view>
-              <view class="text-[#F3F4F8] font-medium">{{ r.table }} · {{ r.name }} · {{ r.guests }}人</view>
+              <view class="text-[#F3F4F8] font-medium">{{ r.table }} · {{ r.name || '预订客人' }} · {{ r.guests }}人</view>
               <view class="text-[10px] mt-0.5" :class="r.overdue ? 'text-[#E06478]' : 'text-[#8E93A4]'">{{ r.dateLabel }} {{ r.time }} 到店{{ r.staff ? ' · ' + r.staff : '' }}</view>
             </view>
             <view class="font-mono-num text-sm text-[#CFD6E6]">{{ r.deposit > 0 ? '定金 ' + fmt(r.deposit) : '无定金' }}</view>

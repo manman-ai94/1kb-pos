@@ -39,9 +39,10 @@ function canReviewItem(r: any): boolean {
 }
 
 function tabCls(k: TabKey): string {
+  // 0.9.5 #10 提高管理审批页签选中态对比度：选中用拉丝铂金银亮卡深字，未选中用清晰暗卡亮字
   return tab.value === k
-    ? 'bg-white/[0.08] border-white/40 text-[#F4F6FA]'
-    : 'bg-white/[0.03] border-white/[0.07] text-[#8E95A8]'
+    ? 'btn-silver font-semibold border-transparent'
+    : 'bg-white/[0.05] border-white/[0.12] text-[#CFD6E6]'
 }
 
 function typeBadgeCls(rt: number): string {
@@ -83,8 +84,21 @@ async function fetchTab() {
   }
 }
 
+const confirmApproveItem = ref<any>(null)
 async function onReview(item: any, approve: boolean) {
+  // 0.9.5 #15 同意已付商品退品（涉及原路退款）前弹出二次确认弹窗
+  if (approve && item && item.reqType === REQ_TYPE_VOID && item.paidMark && !item.isGroupPkg) {
+    confirmApproveItem.value = item
+    return
+  }
   const ok = await reviewApprovalCenter(item, approve)
+  if (ok) await fetchTab()
+}
+async function confirmApproveNow() {
+  const item = confirmApproveItem.value
+  if (!item) return
+  confirmApproveItem.value = null
+  const ok = await reviewApprovalCenter(item, true)
   if (ok) await fetchTab()
 }
 
@@ -123,7 +137,7 @@ onMounted(async () => {
         @click="tab = tItem.key"
       >
         <text>{{ tItem.label }}</text>
-        <text v-if="tabCount(tItem.key) > 0" class="ml-1 text-[10px] font-mono-num text-[#E06478]">{{ tabCount(tItem.key) }}</text>
+        <text v-if="tabCount(tItem.key) > 0" class="ml-1 text-[10px] font-mono-num" :class="tab === tItem.key ? 'font-semibold' : 'text-[#E06478]'" :style="tab === tItem.key ? 'color:#9C172D;' : ''">{{ tabCount(tItem.key) }}</text>
       </view>
     </view>
 
@@ -200,5 +214,23 @@ onMounted(async () => {
         </view>
       </view>
     </scroll-view>
+
+    <!-- 0.9.5 #15 同意已付商品退品二次确认弹窗 -->
+    <view v-if="confirmApproveItem" class="absolute inset-0 z-30 flex items-center justify-center p-5">
+      <view class="absolute inset-0 bg-black/80" @click="confirmApproveItem = null"></view>
+      <view class="relative z-10 w-full max-w-[310px] rounded-[24px] bg-[#13131A] border border-white/[0.14] p-5 space-y-3" data-qa="appr-refund-confirm2">
+        <view class="text-sm font-semibold text-[#F4F6FA]">再次确认同意退品</view>
+        <view class="p-3 rounded-xl bg-white/[0.04] border border-white/[0.08] space-y-1 text-xs">
+          <view class="text-[#F4F6FA] font-medium">{{ confirmApproveItem.tableNo || '桌台' }} · {{ confirmApproveItem.itemName || '已付商品' }} ×{{ confirmApproveItem.quantity || 1 }}</view>
+          <view class="text-[#E06478] font-mono-num">涉及已付金额 {{ fmt(confirmApproveItem.itemAmountYuan) }}</view>
+          <view class="text-[10.5px] text-[#8E95A8]">原因：{{ confirmApproveItem.reason || '无' }}</view>
+        </view>
+        <view class="text-[11px] text-[#9DA4B8]">确认同意后该商品将正式退品生效，请核对金额后再操作。</view>
+        <view class="grid grid-cols-2 gap-2 pt-1">
+          <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center" @click="confirmApproveItem = null">再想想</view>
+          <view class="as-btn py-2.5 rounded-full btn-silver text-xs font-semibold text-center" data-qa="appr-refund-confirm2-ok" @click="confirmApproveNow()">确认同意</view>
+        </view>
+      </view>
+    </view>
   </view>
 </template>

@@ -84,11 +84,13 @@ watch(() => activeTurnBill.value && activeTurnBill.value.rawOrderId, (oid) => {
 }, { immediate: true })
 const turnExtra = computed<any>(() => {
   const tb = activeTurnBill.value
-  if (!tb) return { loading: false, topups: [], gifts: [] }
+  if (!tb) return { loading: false, topups: [], gifts: [], staff: '', batches: [] }
   const e = state.orderExtra
   if (e && tb.rawOrderId && e.oid === tb.rawOrderId) return e
-  return { loading: liveOn.on && !!tb.rawOrderId && !tb.topups && !tb.gifts, topups: tb.topups || [], gifts: tb.gifts || [] }
+  return { loading: liveOn.on && !!tb.rawOrderId && !tb.topups && !tb.gifts, topups: tb.topups || [], gifts: tb.gifts || [], staff: tb.staff || '', batches: [] }
 })
+const turnStaff = computed(() => String((turnExtra.value && turnExtra.value.staff) || (activeTurnBill.value && activeTurnBill.value.staff) || ''))
+const turnBatches = computed<any[]>(() => (Array.isArray(turnExtra.value && turnExtra.value.batches) ? turnExtra.value.batches : []))
 const turnTopups = computed<any[]>(() => turnExtra.value.topups || [])
 const turnGifts = computed<any[]>(() => turnExtra.value.gifts || [])
 const turnTopupTotal = computed(() => turnTopups.value.filter((x: any) => !x.undone).reduce((s: number, x: any) => s + (Number(x.amount) || 0), 0))
@@ -821,35 +823,69 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
       <!-- 中段：拉长订单展示区 -->
       <scroll-view scroll-y enhanced :show-scrollbar="false" class="k63-td-scroll-tall no-scrollbar">
         <view class="k63-td-batches">
-          <!-- 若正在查看今晚已翻台结清的历史账单（0.9.4 #2 保留消费/充值/赠送三栏只读展示） -->
+          <!-- 若正在查看今晚已翻台结清的历史账单（0.9.5 #1 保留消费/充值/赠送三栏 + 显示营销与开台到清台间全部订单批次） -->
           <template v-if="activeTurnBill">
             <view class="k63-td-turn-tip">本轮已翻台结清（仅查看记录，改收款/全退请前往「订单」页原位处理）</view>
-            <view v-if="activeTab === 0" class="k63-td-bcard">
-              <view class="k63-td-bar k63-td-bar-silver"></view>
-              <view class="k63-td-bhead">
-                <text class="k63-td-btime font-mono-num">{{ activeTurnBill.time }}</text>
-                <text class="k63-td-bono font-mono-num">单号 {{ activeTurnBill.orderNo5 }}</text>
-              </view>
-              <view class="k63-td-bbody">
-                <view v-for="(ln, li) in activeTurnBill.lines" :key="li" class="k63-td-bitem">
-                  <view class="k63-td-bitem-row k63-td-bitem-nochk">
-                    <view class="k63-td-bname-wrap">
-                      <text class="k63-td-bname">{{ ln.name }}</text>
+            <view class="px-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-between gap-2 text-[11px] font-mono-num" data-qa="td-turn-staff">
+              <text class="text-[#9DA4B8] truncate">开台营销 <text class="text-[#F4F6FA] font-medium">{{ turnStaff || '自来客' }}</text></text>
+              <text class="text-[#CFD6E6] shrink-0">{{ activeTurnBill.pay }} {{ fmtMoney2(activeTurnBill.total) }}</text>
+            </view>
+            <template v-if="activeTab === 0">
+              <template v-if="turnBatches.length">
+                <view v-for="(tb, bi) in turnBatches" :key="'tb-' + bi" class="k63-td-bcard" :data-qa="'td-turn-batch-' + bi">
+                  <view class="k63-td-bar k63-td-bar-silver"></view>
+                  <view class="k63-td-bhead">
+                    <text class="k63-td-btime font-mono-num">{{ tb.time || activeTurnBill.time }}{{ tb.batchNo ? ' · 第' + tb.batchNo + '轮' : '' }}</text>
+                    <text class="k63-td-bono font-mono-num">单号 {{ tb.orderNo5 || activeTurnBill.orderNo5 }}</text>
+                  </view>
+                  <view class="k63-td-bbody">
+                    <view v-for="(ln, li) in tb.items" :key="li" class="k63-td-bitem" :class="ln.voided ? 'opacity-50' : ''">
+                      <view class="k63-td-bitem-row k63-td-bitem-nochk">
+                        <view class="k63-td-bname-wrap">
+                          <text class="k63-td-bname" :class="ln.voided ? 'k63-bname-void' : ''">{{ ln.name }}</text>
+                          <text v-if="ln.voided" class="k63-tag-void">退</text>
+                          <text v-else-if="ln.gifted" class="k63-td-mini-tag">{{ ln.openGift ? '例送' : '赠' }}</text>
+                        </view>
+                        <text class="k63-td-bunit font-mono-num" :class="ln.voided ? 'k63-bname-void' : ''">×{{ ln.qty || 1 }}</text>
+                        <text class="k63-td-bprice font-mono-num" :class="ln.gifted || ln.voided ? 'k63-td-bprice-zero' : ''">{{ ln.gifted ? '¥0.00' : fmtMoney2(ln.amount != null ? ln.amount : (Number(ln.price) || 0) * (Number(ln.qty) || 1)) }}</text>
+                      </view>
                     </view>
-                    <text class="k63-td-bunit font-mono-num">×{{ ln.qty || 1 }}</text>
-                    <text class="k63-td-bprice font-mono-num">{{ fmtMoney2((Number(ln.price) || 0) * (Number(ln.qty) || 1)) }}</text>
+                  </view>
+                  <view class="k63-td-bfoot">
+                    <text class="k63-td-staff-tap">点单 <text class="k63-td-comm-who">{{ tb.staff || turnStaff || '自来客' }}</text></text>
+                    <view class="k63-td-bsum font-mono-num">
+                      <text class="k63-td-chtag">本轮 {{ tb.items.length }} 项</text>
+                    </view>
+                  </view>
+                </view>
+              </template>
+              <view v-else class="k63-td-bcard">
+                <view class="k63-td-bar k63-td-bar-silver"></view>
+                <view class="k63-td-bhead">
+                  <text class="k63-td-btime font-mono-num">{{ activeTurnBill.time }}</text>
+                  <text class="k63-td-bono font-mono-num">单号 {{ activeTurnBill.orderNo5 }}</text>
+                </view>
+                <view class="k63-td-bbody">
+                  <view v-for="(ln, li) in activeTurnBill.lines" :key="li" class="k63-td-bitem">
+                    <view class="k63-td-bitem-row k63-td-bitem-nochk">
+                      <view class="k63-td-bname-wrap">
+                        <text class="k63-td-bname">{{ ln.name }}</text>
+                      </view>
+                      <text class="k63-td-bunit font-mono-num">×{{ ln.qty || 1 }}</text>
+                      <text class="k63-td-bprice font-mono-num">{{ fmtMoney2((Number(ln.price) || 0) * (Number(ln.qty) || 1)) }}</text>
+                    </view>
+                  </view>
+                </view>
+                <view class="k63-td-bfoot">
+                  <text class="k63-td-staff-tap">营销 <text class="k63-td-comm-who">{{ turnStaff || '自来客' }}</text></text>
+                  <view class="k63-td-bsum font-mono-num">
+                    <view class="k63-td-chdot k63-td-ch-wx"></view>
+                    <text class="k63-td-chtag">{{ activeTurnBill.pay }}</text>
+                    <text class="k63-td-chamt">{{ fmtMoney2(activeTurnBill.total) }}</text>
                   </view>
                 </view>
               </view>
-              <view class="k63-td-bfoot">
-                <text class="k63-td-staff-tap">服务员 <text class="k63-td-comm-who">{{ activeTurnBill.staff || '自来客' }}</text></text>
-                <view class="k63-td-bsum font-mono-num">
-                  <view class="k63-td-chdot k63-td-ch-wx"></view>
-                  <text class="k63-td-chtag">{{ activeTurnBill.pay }}</text>
-                  <text class="k63-td-chamt">{{ fmtMoney2(activeTurnBill.total) }}</text>
-                </view>
-              </view>
-            </view>
+            </template>
 
             <template v-else-if="activeTab === 1">
               <view v-if="turnExtra.loading" class="py-12 text-center text-xs text-[#525668]">正在加载充值记录…</view>

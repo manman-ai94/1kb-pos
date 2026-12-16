@@ -1,6 +1,7 @@
 // 【v62 真数据层 · 点单和收钱】点单、结账（收款、分开收、按品分账、定金）、团购券、订单页、签单挂账。
 import { reactive, watch, nextTick } from 'vue'
 import * as Api from '@/api/bar'
+import { me } from '@/utils/session'
 import { ridKeeper } from '@/utils/rid'
 import { state, fmt, showToast, closeOverlay, openOverlay } from '../core'
 import { K, LABEL, METHOD, fail, fen, hhmm, live, ord, yuan } from './shared'
@@ -75,6 +76,15 @@ export async function submitOrderDraft(goCheckout = false) {
     await Api.placeOrder(o.id, Object.values(merged), undefined, placeRid.get())
     placeRid.done()
     state.orderDraft = []
+    // 0.9.5 #12 落单成功后清掉本桌暂存购物车，防再次进点单重复下单
+    try {
+      const cacheKey = `u${me.userId || 0}|${tid}|o${o.id}`
+      const cache = (state as any)._orderDraftCache
+      if (cache && cache[cacheKey]) {
+        delete cache[cacheKey]
+        uni.setStorageSync('bar_v62_order_carts_v1', JSON.stringify(cache))
+      }
+    } catch (e) {}
     await refreshTables()
     if (goCheckout) {
       live.busy = false

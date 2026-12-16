@@ -6,8 +6,8 @@ defineOptions({ options: { virtualHost: true } })
 // - #14 扣卡模式：输入手机号查余额 -> 获取 6 位短信验证码 -> 验证并扣除余额
 // - #15 充值成功后即时同步当台充值订单并显示在桌台「充值」里
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { state as coreState, tmp, fmt, showToast, closeOverlay } from '../core'
-import { live, memberSearch, memberTopupNow, memberSendSms, memberPayNow, memberTxns, memberCanUndo, memberUndoNow, memberPresets, refreshTables } from '../live'
+import { state as coreState, tmp, fmt, showToast, closeOverlay, openOverlay } from '../core'
+import { live, memberSearch, tableCustomerPhone, findTableMemberCard, memberTopupNow, memberSendSms, memberPayNow, memberTxns, memberCanUndo, memberUndoNow, memberPresets, refreshTables } from '../live'
 import { payNormal, recordPartialTender } from '../logic/checkout'
 import { buildStaffChoices, filterStaffChoices, type StaffChoice } from '../logic/staffSearch'
 
@@ -117,10 +117,46 @@ const selectedPresetCoupons = computed<any[]>(() => {
   const p = presets.value[pickedPresetIdx.value]
   return p && Array.isArray(p.giftCoupons) ? p.giftCoupons : []
 })
+const autoPhoneHint = ref<string>('')
 onMounted(async () => {
+  const targetTid = initTable || (paying.value ? String(state.activeTableId || '') : '')
   if (live.on) {
     try { const p: any = refreshTables(); if (p && p.catch) p.catch(() => {}) } catch (e) {}
     presets.value = await memberPresets()
+    // 0.9.5 #8 开台/预订留了完整 11 位手机号：店主自动带号、店员按单号查卡（号码不下发，严守 P0-4）；仅 4 位尾号只做提示不猜卡
+    if (targetTid) {
+      const tc = tableCustomerPhone(targetTid, state.activeSubBillIdx || 0)
+      if (tc.phone) q.value = tc.phone
+      if (tc.hasPhone) {
+        const card = await findTableMemberCard(targetTid, state.activeSubBillIdx || 0)
+        if (card) {
+          picked.value = card
+          cards.value = [card]
+          searched.value = true
+          name.value = card.name || ''
+          if (card.phone && /^1\d{10}$/.test(String(card.phone))) q.value = String(card.phone)
+          autoPhoneHint.value = paying.value ? '已自动带出本桌会员卡，可直接验证码扣款' : '已自动带出本桌会员信息'
+          syncPayAmtDefault()
+        } else if (tc.phone) {
+          searched.value = true
+          autoPhoneHint.value = '已自动填入本桌客人手机号'
+        } else if (tc.tail) {
+          autoPhoneHint.value = `本桌已登记手机号（尾号 ${tc.tail}），尚未开通会员卡`
+        }
+      } else if (tc.tail) {
+        autoPhoneHint.value = `本桌仅登记尾号 ${tc.tail}，请核对并输入完整 11 位手机号查卡`
+      }
+    }
+  } else if (targetTid) {
+    const tbl = (state.tables || []).find((x: any) => x.id === targetTid)
+    const rp = String((tbl && tbl.reservePhone) || '').replace(/\D/g, '')
+    if (/^1\d{10}$/.test(rp)) {
+      q.value = rp
+      await search()
+      autoPhoneHint.value = picked.value ? '已自动带出本桌会员卡' : '已自动填入本桌客人手机号'
+    } else if (tbl && tbl._tail) {
+      autoPhoneHint.value = `本桌仅登记尾号 ${tbl._tail}，请输完整手机号查卡`
+    }
   }
 })
 
@@ -207,7 +243,15 @@ async function topup() {
       picked.value = c; cards.value = [c]; amount.value = ''; gift.value = ''; pickedPresetIdx.value = -1
       if (expectedCoupons > 0) showToast(`充值成功 · 已自动发放 ${expectedCoupons} 张系统商品券`)
       if (showTx.value) await loadTx()
-      if (props.mode === 'pay') { mode.value = 'pay'; syncPayAmtDefault() }
+      if (props.mode === 'pay') {
+        mode.value = 'pay'
+        syncPayAmtDefault()
+      } else if (tableSel.value) {
+        // 0.9.5 #2 桌台内充值完成后自动跳回该桌「充值（黄色）」模块展示刚充的订单
+        state.activeTableId = tableSel.value
+        state.tdTargetTab = 1
+        openOverlay('TableDetailSheet')
+      }
     }
     return
   }
@@ -275,7 +319,14 @@ async function topup() {
   }
   amount.value = ''; gift.value = ''; pickedPresetIdx.value = -1
   showToast(`充值成功 ${fmt(donePri)}${doneGif > 0 ? ' · 送 ' + fmt(doneGif) : ''}${issuedCnt > 0 ? ' · 已发 ' + issuedCnt + ' 张商品券' : ''}${tableSel.value ? ' · 已关联 ' + tableSel.value : ''}`)
-  if (props.mode === 'pay') { mode.value = 'pay'; syncPayAmtDefault() }
+  if (props.mode === 'pay') {
+    mode.value = 'pay'
+    syncPayAmtDefault()
+  } else if (tableSel.value) {
+    state.activeTableId = tableSel.value
+    state.tdTargetTab = 1
+    openOverlay('TableDetailSheet')
+  }
 }
 
 async function confirmMemberPay() {
@@ -341,6 +392,7 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
         <input type="number" :value="q" :maxlength="11" :placeholder="paying ? '输入会员手机号或后 4 位' : '输入会员手机号（11 位）'" placeholder-style="color:#6A6E80" class="flex-1 px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-sm text-[#F3F4F8]" data-qa="member-phone" @input="onPhoneInput" />
         <view class="as-btn px-4 py-2.5 rounded-full text-xs text-center" :class="q.trim().length >= 4 ? 'btn-silver' : 'btn-dark'" data-qa="member-search" @click="search()">查卡</view>
       </view>
+      <view v-if="autoPhoneHint" class="text-[10.5px] text-[#CFD6E6] px-1" data-qa="member-auto-phone-hint">{{ autoPhoneHint }}</view>
       <view v-if="!live.on && !picked" class="flex items-center gap-2 text-[10px] text-[#8E93A4] px-1">
         <text>演示快填：</text>
         <text class="text-[#CFD6E6] underline" @click="q = '13800138842'; search()">13800138842 (林先生)</text>

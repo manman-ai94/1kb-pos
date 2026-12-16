@@ -7,7 +7,7 @@ defineOptions({ options: { virtualHost: true } })
 import { computed, ref } from 'vue'
 import { state as coreState, fmt } from '../core'
 import { me } from '@/utils/session'
-import { live, shopToggleStaff, loadShopMenu, shopSavePositionGiftProducts } from '../live'
+import { live, shopToggleStaff, loadShopMenu, shopSavePositionGiftProducts, saveShopPositionPerms } from '../live'
 import { openAddStaffModal, openResetStaffSheet } from '../logic/shop63'
 
 const state = coreState as any
@@ -97,6 +97,47 @@ async function savePosGiftProducts() {
   const ok = await shopSavePositionGiftProducts(p.id, payload)
   if (ok) giftModalPos.value = null
 }
+
+// 0.9.5 #9 手机端岗位权限开关（含「可收现金/会员」等 9 项开关，保存即刻生效）
+const PERM_ITEMS = [
+  { key: 'canCash', label: '可收现金 / 会员', desc: '关闭后结账遇现金须推给吧台收现金（可测无现金权流程）', qa: 'shop-pos-perm-cash' },
+  { key: 'canVoid', label: '直接退品', desc: '关闭后退品须挂「审」走管理审批', qa: 'shop-pos-perm-void' },
+  { key: 'canRefund', label: '原路退款 / 撤充', desc: '配合退品权可直接原路退款，亦可撤销充值', qa: 'shop-pos-perm-refund' },
+  { key: 'canGift', label: '赠酒权限', desc: '允许桌台改赠与赠送点单', qa: 'shop-pos-perm-gift' },
+  { key: 'canShift', label: '交班盲盘', desc: '允许发起当班现金盲盘交班', qa: 'shop-pos-perm-shift' },
+  { key: 'canSeeSales', label: '看营业数据', desc: '允许查看看板与营业统计', qa: 'shop-pos-perm-sales' },
+  { key: 'canSeeBooks', label: '看账本与提成', desc: '允许查看支出、利润与全店提成明细', qa: 'shop-pos-perm-books' },
+  { key: 'canPromo', label: '折扣 / 优惠权限', desc: '允许使用预设优惠与抹零减免', qa: 'shop-pos-perm-promo' },
+  { key: 'canAdmin', label: '门店后台管理', desc: '允许维护酒单、桌台、员工与门店规则', qa: 'shop-pos-perm-admin' },
+] as const
+const permModalPos = ref<any>(null)
+const permDraft = ref<Record<string, boolean>>({})
+const permSaving = ref<boolean>(false)
+
+function openPosPermModal(p: any) {
+  if (!p) return
+  permModalPos.value = p
+  const d: Record<string, boolean> = {}
+  PERM_ITEMS.forEach((it) => { d[it.key] = !!p[it.key] })
+  permDraft.value = d
+}
+
+function togglePermFlag(k: string) {
+  if (!permModalPos.value || !permModalPos.value.editable) return
+  permDraft.value = { ...permDraft.value, [k]: !permDraft.value[k] }
+}
+
+async function commitPosPerms() {
+  const p = permModalPos.value
+  if (!p || permSaving.value || !p.editable) return
+  permSaving.value = true
+  try {
+    const ok = await saveShopPositionPerms(p.id, { ...permDraft.value })
+    if (ok) permModalPos.value = null
+  } finally {
+    permSaving.value = false
+  }
+}
 </script>
 
 <template>
@@ -121,6 +162,26 @@ async function savePosGiftProducts() {
 
     <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
       <view class="px-[18px] pb-6 space-y-2.5">
+        <!-- 0.9.5 #9 岗位权限开关配置（含可收现金/会员） -->
+        <view v-if="positions.length" class="k63-sm-card space-y-2" data-qa="shop-pos-perm-card">
+          <view class="flex items-center justify-between gap-2">
+            <view class="text-[12.5px] font-semibold text-[#F4F6FA]">岗位权限开关</view>
+            <text class="text-[10px] text-[#7D8498]">点岗位开关现金/退品/退款等权限</text>
+          </view>
+          <view class="flex items-center gap-1.5 flex-wrap">
+            <view
+              v-for="p in positions"
+              :key="'pp-' + p.id"
+              class="px-2.5 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] flex items-center gap-1.5"
+              :data-qa="'shop-pos-perm-btn-' + p.id"
+              @click="openPosPermModal(p)"
+            >
+              <text class="text-[11.5px] font-medium text-[#E5E8F0]">{{ p.name }}</text>
+              <text class="text-[10px]" :class="p.canCash ? 'text-[#CFD6E6]' : 'text-[#E06478]'">{{ p.canCash ? '可收现' : '仅扫码' }}</text>
+            </view>
+          </view>
+        </view>
+
         <!-- 0.9.0 #5 按职位设置可赠送商品白名单 -->
         <view v-if="positions.length" class="k63-sm-card space-y-2" data-qa="shop-pos-gift-card">
           <view class="flex items-center justify-between gap-2">
@@ -171,6 +232,49 @@ async function savePosGiftProducts() {
         </view>
       </view>
     </scroll-view>
+
+    <!-- 0.9.5 #9 岗位权限开关抽屉 -->
+    <view v-if="permModalPos" class="k63-staff-mask">
+      <view class="absolute inset-0 bg-black/80" @click="permModalPos = null"></view>
+      <view class="relative z-10 w-full sheet-up k63-td-sheet k63-td-tall flex flex-col overflow-hidden" data-qa="shop-pos-perm-sheet">
+        <view class="k63-td-head flex items-center gap-2.5 pt-3">
+          <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center shrink-0" @click="permModalPos = null">‹</view>
+          <view class="flex-1 min-w-0">
+            <view class="text-sm font-semibold text-[#F4F6FA] truncate">{{ permModalPos.name }} · 权限开关</view>
+            <view class="text-[10px] text-[#8E95A8]">{{ permModalPos.editable ? '保存后立即生效，不改动已配的可赠送商品清单' : '当前账号不可修改此岗位权限（只读）' }}</view>
+          </view>
+        </view>
+        <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="min-height:0;">
+          <view class="px-4 py-3 space-y-2">
+            <view
+              v-for="item in PERM_ITEMS"
+              :key="item.key"
+              class="px-3.5 py-2.5 rounded-2xl bg-white/[0.03] border border-white/[0.07] flex items-center justify-between gap-3"
+              :data-qa="item.qa"
+              @click="togglePermFlag(item.key)"
+            >
+              <view class="min-w-0 flex-1">
+                <view class="text-xs font-medium text-[#F4F6FA]">{{ item.label }}</view>
+                <view class="text-[10px] text-[#7D8498] mt-0.5">{{ item.desc }}</view>
+              </view>
+              <view
+                class="px-3 py-1 rounded-full text-[11px] font-medium shrink-0 text-center"
+                :class="permDraft[item.key] ? 'btn-silver' : 'btn-dark text-[#7D8498]'"
+              >{{ permDraft[item.key] ? '已开启' : '已关闭' }}</view>
+            </view>
+          </view>
+        </scroll-view>
+        <view class="px-4 pt-3 pb-6 border-t border-white/[0.06] shrink-0 k64-safe-b">
+          <view
+            v-if="permModalPos.editable"
+            class="as-btn w-full py-3 rounded-full btn-vapor text-xs font-semibold text-center"
+            data-qa="shop-pos-perm-save"
+            @click="commitPosPerms()"
+          >{{ permSaving ? '保存中…' : '保存权限并立即生效' }}</view>
+          <view v-else class="as-btn w-full py-3 rounded-full btn-dark text-xs text-center" @click="permModalPos = null">关闭</view>
+        </view>
+      </view>
+    </view>
 
     <!-- 0.9.0 #5 职位可赠送商品配置弹窗 -->
     <view v-if="giftModalPos" class="k63-staff-mask">

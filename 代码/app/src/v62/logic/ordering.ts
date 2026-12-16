@@ -3,11 +3,60 @@
 // 规格面板的 HTML 在 overlays/OrderSpecModal.vue。
 import * as L from '../live'
 import { live } from '../live'
+import { me } from '@/utils/session'
 import { state, tmp, uid, showToast, openOverlay, closeOverlay } from '../core'
 import { claimTableResponsibility, openTableDetail } from './tables'
 import { startCheckout } from './checkout'
 import { canCash, openStaffQrPaySheet } from './tables63'
 import { quickBottleCheckInFromTable } from './lockers'
+
+// 0.9.5 #12 同一服务员在未清台桌台下的购物车本地暂存（按 员工 + 桌台 + 订单ID/子单 隔离，清台换单号或换人自动失效）
+const CART_STORE_KEY = 'bar_v62_order_carts_v1'
+function loadCartMap() {
+  if (state._orderDraftCache && typeof state._orderDraftCache === 'object') return state._orderDraftCache
+  let map = {}
+  try {
+    const raw = uni.getStorageSync(CART_STORE_KEY)
+    if (raw && typeof raw === 'string') map = JSON.parse(raw) || {}
+    else if (raw && typeof raw === 'object') map = raw
+  } catch (e) {}
+  state._orderDraftCache = map
+  return map
+}
+function persistCartMap(map) {
+  state._orderDraftCache = map
+  try { uni.setStorageSync(CART_STORE_KEY, JSON.stringify(map)) } catch (e) {}
+}
+function currentCartKey() {
+  const tid = String(state.activeTableId || '')
+  if (!tid) return ''
+  const t = (state.tables || []).find(x => x.id === tid)
+  const sb = t && t.subBills ? (t.subBills[state.activeSubBillIdx] || t.subBills[0]) : null
+  const orderKey = sb && sb._orderId ? 'o' + sb._orderId : 's' + (state.activeSubBillIdx || 0)
+  const staffKey = live.on ? 'u' + (me.userId || 0) : 'd:' + String(state.currentStaff || 'demo')
+  return `${staffKey}|${tid}|${orderKey}`
+}
+export function saveCurrentOrderDraft() {
+  if (state.orderingMode && state.orderingMode !== 'order') return
+  const key = currentCartKey()
+  if (!key) return
+  const map = loadCartMap()
+  if (Array.isArray(state.orderDraft) && state.orderDraft.length) {
+    map[key] = state.orderDraft.map(d => ({ ...d }))
+  } else {
+    delete map[key]
+  }
+  persistCartMap(map)
+}
+export function dropCurrentOrderDraftCache() {
+  const key = currentCartKey()
+  if (!key) return
+  const map = loadCartMap()
+  if (map[key]) {
+    delete map[key]
+    persistCartMap(map)
+  }
+}
 
 // ==================== 2. Staff Ordering ====================
 // mode: 'order' 普通点单 | 'gift' 赠送点单（0.9.0 #5） | 'store' 存酒选品（0.9.0 #5）
@@ -16,7 +65,13 @@ export function startOrdering(mode: 'order' | 'gift' | 'store' = 'order') {
   if (t && t.status === 'claim') claimTableResponsibility(t.id);
   closeOverlay();
   state.orderingMode = mode || 'order';
-  state.orderDraft = [];
+  if (state.orderingMode === 'order') {
+    const key = currentCartKey();
+    const cached = key ? loadCartMap()[key] : null;
+    state.orderDraft = Array.isArray(cached) ? cached.map(d => ({ ...d })) : [];
+  } else {
+    state.orderDraft = [];
+  }
   if (mode === 'gift' && live.on) L.refreshGiftQuota();
   state.subScreen = 'ordering';
 }
@@ -104,6 +159,7 @@ export function setDraftItemQty(draftUid, targetQty) {
 
 export function clearOrderDraft() {
   state.orderDraft = [];
+  if (!state.orderingMode || state.orderingMode === 'order') dropCurrentOrderDraftCache();
 }
 
 export function openOrderSpecModal(menuId) {
@@ -125,6 +181,7 @@ export function submitOrderDraft() {
   t.subBills[state.activeSubBillIdx].items.unshift(...state.orderDraft);
   const cnt = state.orderDraft.reduce((s, d) => s + (Number(d.qty) || 1), 0);
   state.orderDraft = [];
+  dropCurrentOrderDraftCache();
   state.subScreen = null;
   openTableDetail(t.id);
   showToast(`已落单 ${cnt} 份 · 吧台自动出票`);
@@ -151,6 +208,7 @@ export async function submitAndCheckout() {
     });
     t.subBills[state.activeSubBillIdx].items.unshift(...state.orderDraft);
     state.orderDraft = [];
+    dropCurrentOrderDraftCache();
   }
   if (!canCash()) {
     state.subScreen = null;

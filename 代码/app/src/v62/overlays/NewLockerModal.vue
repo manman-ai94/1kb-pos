@@ -6,16 +6,36 @@ defineOptions({ options: { virtualHost: true } })
 // - 存酒名称禁止手动输入，点选名称处从店内酒水单多选；
 // - 去掉「剩余成数」那一行，默认整支入柜；
 // - 「口味备注」改为「备注」；手机号在前必填、姓名选填。
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { state as coreState, tmp as coreTmp, closeOverlay } from '../core'
 import { commitNewLocker } from '../logic/lockers'
-import { live as liveOn } from '../live'
+import { live as liveOn, tableCustomerPhone } from '../live'
 
-defineProps<{ slot: string; fromTable?: string }>()
+const props = defineProps<{ slot: string; fromTable?: string }>()
 
 const state = coreState as any
 const tmp = coreTmp as any
 const val = (e: any) => e.detail.value
+const autoPhoneHint = ref<string>('')
+
+onMounted(() => {
+  if (!props.fromTable) return
+  if (liveOn.on) {
+    const tc = tableCustomerPhone(props.fromTable, state.activeSubBillIdx || 0)
+    if (tc.phone && !tmp.nlPhone) {
+      tmp.nlPhone = tc.phone
+      autoPhoneHint.value = '已自动带入本桌客户手机号'
+    } else if (!tmp.nlPhone && tc.tail) {
+      autoPhoneHint.value = `本桌登记尾号 ${tc.tail}（存酒需核对完整 11 位手机号）`
+    }
+  } else {
+    const tbl = (state.tables || []).find((x: any) => x.id === props.fromTable)
+    if (tbl && /^1\d{10}$/.test(String(tbl.reservePhone || '')) && !tmp.nlPhone) {
+      tmp.nlPhone = String(tbl.reservePhone)
+      autoPhoneHint.value = '已自动带入本桌客户手机号'
+    }
+  }
+})
 
 const pickerOpen = ref<boolean>(false)
 const pickCat = ref<string>('全部')
@@ -164,6 +184,7 @@ function removeItem(idx: number) {
         <input type="number" :maxlength="11" :value="tmp.nlPhone" placeholder="手机号（必填）" placeholder-style="color:#6A6E80" class="px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.14] font-mono-num text-xs text-[#F3F4F8]" data-qa="nl-phone" @input="tmp.nlPhone = val($event)" />
         <input :maxlength="16" :value="tmp.nlGuest" placeholder="姓名（可不填）" placeholder-style="color:#6A6E80" class="px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8]" data-qa="nl-guest" @input="tmp.nlGuest = val($event)" />
       </view>
+      <view v-if="autoPhoneHint" class="text-[10.5px] text-[#CFD6E6] px-1" data-qa="nl-auto-phone-hint">{{ autoPhoneHint }}</view>
 
       <!-- #11 口味备注改为备注；去掉剩余成数那一行 -->
       <input :value="tmp.nlPref" placeholder="备注（选填）" placeholder-style="color:#6A6E80" :maxlength="40" class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8]" data-qa="nl-remark" @input="tmp.nlPref = val($event)" />

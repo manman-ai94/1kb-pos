@@ -224,7 +224,7 @@ const topEv = computed(() => (state.liveEvents || []).find((e: any) => e.kind !=
               <text class="k63-d3-dur k63-d3-dur-res font-mono-num">{{ c.t.reserveTime }}</text>
             </view>
             <view class="k63-d3-body">
-              <text class="k63-d3-res-name truncate">{{ c.t.reserveName }}</text>
+              <text class="k63-d3-res-name truncate">{{ c.t.reserveName || '预订客人' }}</text>
               <text class="k63-d3-cue k63-d3-cue-res truncate">{{ c.t.remark || (c.t.guests ? c.t.guests + '位预订' : '预订锁台') }}</text>
             </view>
             <view class="k63-d3-foot">
