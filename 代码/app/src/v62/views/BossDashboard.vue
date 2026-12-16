@@ -134,8 +134,9 @@ const cmpOf = (bVal: number) => {
   let pct = '0%'
   if (bVal > 0) {
     pct = `${sign}${Math.abs(Math.round((diff / bVal) * 100))}%`
-  } else if (cur > 0) {
-    pct = '新增'
+  } else {
+    // 首页改动 4：对比的那天没营业，算不出涨跌，不写"+¥137,696 新增"（看着像暴涨）
+    return { sign: '', down: false, val: '无营业', pct: '' }
   }
   return { sign, down: diff < 0, val: `${sign}${fmt(Math.abs(diff))}`, pct }
 }
@@ -477,7 +478,8 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
     <!-- 3. 管理审批卡片（#4 + #11） -->
     <view
       v-if="showCard('approval')"
-      class="px-3.5 py-2.5 rounded-2xl card-metal flex items-center justify-between gap-2 shrink-0"
+      class="px-3.5 rounded-2xl card-metal flex items-center justify-between gap-2 shrink-0"
+      :class="apprSummary.total > 0 ? 'py-2.5' : 'py-1.5'"
       data-qa="boss-approval-card"
       @click="state.subScreen = 'approvals'"
     >
@@ -490,7 +492,8 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
           >{{ apprSummary.total }} 项待审</text>
           <text v-else class="text-[10.5px] text-[#7D8498]">暂无待审</text>
         </view>
-        <view class="text-[11px] text-[#8E95A8] font-mono-num">
+        <!-- 首页改动 4：没有待审时只留一行细条（不写"退品 0 · 换品 0 · 超额赠 0"） -->
+        <view v-if="apprSummary.total > 0" class="text-[11px] text-[#8E95A8] font-mono-num">
           退品 {{ apprSummary.voidCount }} · 换品 {{ apprSummary.swapCount }} · 超额赠 {{ apprSummary.overGiftCount }}
         </view>
       </view>
@@ -506,8 +509,9 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
         </view>
         <view v-else-if="wake.none" class="k63-split-left k63-split-left-clear" data-qa="boss-wake-strip" @click="openLockerExpiringModal()">
           <view class="k63-split-head"><text>存酒到期提醒</text><text class="text-[#63697B]">›</text></view>
-          <view class="k63-wake-big"><text class="k63-wake-num font-mono-num" style="background:none;-webkit-text-fill-color:#D2D8E8;">0</text><text class="k63-wake-unit">位待唤醒</text></view>
-          <view class="k63-wake-sub">本周临期已全部跟进</view>
+          <!-- 首页改动 4：没人要唤醒时不出大大的 0，写一句小字 -->
+          <view class="k63-wake-sub" style="margin-top:8px;color:#CFD6E6;">本周没人要唤醒</view>
+          <view class="k63-wake-sub">临期已全部跟进</view>
           <view class="k63-wake-cta" style="color:#9298AA;">查看存酒 ›</view>
         </view>
         <view v-else class="k63-split-left" data-qa="boss-wake-strip" @click="openLockerExpiringModal()">
