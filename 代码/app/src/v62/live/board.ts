@@ -235,6 +235,13 @@ function bizMdOf(bd: any) {
   const t = String(bd || '')
   return /^\d{4}-\d{2}-\d{2}/.test(t) ? t.slice(5, 10) : ''
 }
+/**
+ * 2026-12-17：一段"还在取"的看板数（全是 0，带 _pending）。看板认到 _pending 就画灰色占位、不写 ¥0；
+ * 后端回来后被 pulseOf(真数) 换掉（没有 _pending）。今日那一下取失败时换成 _failed（写"—"），等下一次刷新成功
+ */
+export function pendingPulse() {
+  return { ...pulseOf({}), _pending: true }
+}
 export function pulseOf(p: any) {
   const ms = p.methods || {}
   // 0.9.4 #5 今日、单日是营业日 7 刻度；future 的点前端不画线
@@ -372,7 +379,18 @@ export async function refreshBoard() {
   // 本周、本月哪一段取不到，那一段先空着，不连累今晚的数
   const none = { rev: 0, orders: 0, methods: {}, points: [], expense: 0, fixed: 0 } as any
   const seq = ++boardSeqAll
-  const [t, w, m, boss] = await Promise.all([Api.getPulse('today'), Api.getPulse('week').catch(() => none), Api.getPulse('month').catch(() => none), Api.getWorkBoss()])
+  let t: any, w: any, m: any, boss: any
+  try {
+    ;[t, w, m, boss] = await Promise.all([Api.getPulse('today'), Api.getPulse('week').catch(() => none), Api.getPulse('month').catch(() => none), Api.getWorkBoss()])
+  } catch (e) {
+    // 今日的数取不到：还挂着"还在取"的那几段改成"取不到"（看板写"—"，不一直画占位），下一次刷新成功自然换掉
+    if (seq === boardSeqAll && state.dashboardData) {
+      const dd: any = { ...state.dashboardData }
+      ;['today', 'week', 'month'].forEach((k) => { if (dd[k] && dd[k]._pending) dd[k] = { ...dd[k], _pending: false, _failed: true } })
+      state.dashboardData = dd
+    }
+    throw e
+  }
   if (seq !== boardSeqAll) return
   state.dashboardData = { ...state.dashboardData, today: pulseOf(t), week: pulseOf(w), month: pulseOf(m) }
   state.pulseTooltipIdx = null

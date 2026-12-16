@@ -5,7 +5,7 @@ import { state, closeOverlay } from '../core'
 import { fail, live, whoNow } from './shared'
 import { refreshMenu, refreshStaff, refreshTables } from './tables'
 import { refreshOrders } from './orders'
-import { pulseOf, refreshBoard } from './board'
+import { pendingPulse, refreshBoard } from './board'
 import { refreshLockers } from './wake'
 import { refreshMore, refreshShift } from './more'
 import { refreshApprovalSummary } from './approval'
@@ -27,7 +27,8 @@ export async function enterLive() {
     tables: [], menu: [], menuCats: [], orders: [], lockers: [], commissions: [], liveEvents: [],
     expenses: [], creditTabs: [], auditLogs: [],
     teamPerf: [], copilot: [],
-    dashboardData: { today: pulseOf({}), week: pulseOf({}), month: pulseOf({}), yesterday: pulseOf({}), lastweek: pulseOf({}), lastmonth: pulseOf({}), custom: pulseOf({}) },
+    // 2026-12-17：刚进来时每一段先放一份"还在取"的空数（_pending），看板认到它就画灰色占位，不闪 ¥0；后端回来后换成真的
+    dashboardData: { today: pendingPulse(), week: pendingPulse(), month: pendingPulse(), yesterday: pendingPulse(), lastweek: pendingPulse(), lastmonth: pendingPulse(), custom: pendingPulse() },
     bossRange: 'today', boardExtra: null,
     staffList: [me.nickname], currentStaff: me.nickname,
     shopName: me.shopName, roleLabel: me.owner ? '店主' : '当班店员',

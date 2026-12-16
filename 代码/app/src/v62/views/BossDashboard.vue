@@ -88,6 +88,12 @@ const d = computed<any>(() => v63Data())
 const label = computed(() => v63Label(d.value))
 // 2026-12-17 优化 7：红色只留给要处理的提醒（未交班、待审……）和曲线；各排行第一名的徽章改成实心银色、深色字，照样比第 2、3 名醒目
 const NO1 = 'background:#E6EAF2;border:0.5px solid #FFFFFF;color:#15151C;'
+// 2026-12-17 优化 1：数还没取回来（_pending）时画灰色占位条，不写 ¥0（老板第一眼会吓一跳）；今日那一下取不到（_failed）写"—"
+const pending = computed(() => live.on && !!d.value._pending)
+const failed = computed(() => live.on && !!d.value._failed)
+const sk = (w: number, h: number) => `display:block;width:${w}px;max-width:100%;height:${h}px;border-radius:${Math.min(8, Math.round(h / 2))}px;background:rgba(255,255,255,0.08);`
+const money = (v: number) => (failed.value ? '—' : fmt(v))
+const pct = (v: number) => (pending.value || failed.value ? '' : v + '%')
 const topupModalOpen = ref(false)
 const tapTopup = () => {
   topupModalOpen.value = true
@@ -340,16 +346,19 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
         <view class="k63-hero-btn" data-qa="boss-hero-gross" @click="openV63ReconModal()">
           <!-- 2026-12-17 减法 2：每张卡只留一个箭头。这张卡右上角已有「今日充值 ›」，营业额后面的去掉（大数字照样能点开明细） -->
           <view class="k63-hero-kicker"><text>营业额</text></view>
-          <view class="flex items-baseline">
-            <text class="k63-hero-yen font-mono-num" style="opacity:1;color:rgba(232,236,244,0.8)">¥</text>
-            <text class="k63-hero-fig font-mono-num" id="v63HeroRev">{{ fmt(turnover).replace(/^¥/, '') }}</text>
+          <view v-if="pending" :style="sk(168, 40) + 'margin:3px 0 4px;'"></view>
+          <view v-else class="flex items-baseline">
+            <text v-if="!failed" class="k63-hero-yen font-mono-num" style="opacity:1;color:rgba(232,236,244,0.8)">¥</text>
+            <text class="k63-hero-fig font-mono-num" id="v63HeroRev">{{ failed ? '—' : fmt(turnover).replace(/^¥/, '') }}</text>
           </view>
-          <view class="text-[11px] text-[#CFD6E6] font-mono-num mt-1" data-qa="boss-actual-rev">营业实收 {{ fmt(actualRev) }}</view>
+          <view v-if="pending" :style="sk(96, 11) + 'margin-top:7px;'"></view>
+          <view v-else class="text-[11px] text-[#CFD6E6] font-mono-num mt-1" data-qa="boss-actual-rev">营业实收 {{ money(actualRev) }}</view>
         </view>
         <view class="k63-topup-btn" data-qa="boss-hero-topup" @click="tapTopup()">
           <view class="k63-topup-kicker"><text>{{ label }}充值</text><text class="text-[#63697B]">›</text></view>
           <!-- 首页改动 1：充值缩小变灰，不跟营业额抢眼 -->
-          <view class="k63-topup-val font-mono-num" style="font-size:22px;background:none;-webkit-text-fill-color:#B9C1D0;color:#B9C1D0;">{{ fmt(topupVal) }}</view>
+          <view v-if="pending" :style="sk(78, 22) + 'margin-left:auto;'"></view>
+          <view v-else class="k63-topup-val font-mono-num" style="font-size:22px;background:none;-webkit-text-fill-color:#B9C1D0;color:#B9C1D0;">{{ money(topupVal) }}</view>
           <view class="text-[11px] mt-1 opacity-0">&#160;</view>
         </view>
       </view>
@@ -369,37 +378,41 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
           <view class="k63-ch-pri-cell">
             <view class="k63-ch-pri-head">
               <view class="k63-ch-label-wrap"><view class="k63-ch-dot k63-ch-dot-wx"></view><text class="k63-ch-pri-name">微信支付</text></view>
-              <text class="k63-ch-pri-pct font-mono-num">{{ ch.wxPct }}%</text>
+              <text class="k63-ch-pri-pct font-mono-num">{{ pct(ch.wxPct) }}</text>
             </view>
-            <view class="k63-ch-pri-val font-mono-num">{{ fmt(d.wxRev || 0) }}</view>
+            <view v-if="pending" :style="sk(78, 15) + 'margin-top:5px;'"></view>
+            <view v-else class="k63-ch-pri-val font-mono-num">{{ money(d.wxRev || 0) }}</view>
           </view>
           <view class="k63-ch-pri-cell k63-ch-pri-sep">
             <view class="k63-ch-pri-head">
               <view class="k63-ch-label-wrap"><view class="k63-ch-dot k63-ch-dot-ali"></view><text class="k63-ch-pri-name">支付宝</text></view>
-              <text class="k63-ch-pri-pct font-mono-num">{{ ch.aliPct }}%</text>
+              <text class="k63-ch-pri-pct font-mono-num">{{ pct(ch.aliPct) }}</text>
             </view>
-            <view class="k63-ch-pri-val font-mono-num">{{ fmt(d.aliRev || 0) }}</view>
+            <view v-if="pending" :style="sk(78, 15) + 'margin-top:5px;'"></view>
+            <view v-else class="k63-ch-pri-val font-mono-num">{{ money(d.aliRev || 0) }}</view>
           </view>
         </view>
         <view class="k63-ch-sec">
           <view class="k63-ch-sec-cell">
             <view class="flex items-center justify-between gap-1">
               <view class="k63-ch-label-wrap"><view class="k63-ch-dot k63-ch-dot-cash"></view><text class="k63-ch-sec-name">现金</text></view>
-              <text class="k63-ch-pri-pct font-mono-num">{{ ch.cashShare }}%</text>
+              <text class="k63-ch-pri-pct font-mono-num">{{ pct(ch.cashShare) }}</text>
             </view>
-            <text class="k63-ch-sec-val font-mono-num">{{ fmt(d.cashRev || 0) }}</text>
+            <view v-if="pending" :style="sk(56, 12) + 'margin-top:4px;'"></view>
+            <text v-else class="k63-ch-sec-val font-mono-num">{{ money(d.cashRev || 0) }}</text>
           </view>
           <view class="k63-ch-sec-cell k63-ch-pri-sep">
             <view class="flex items-center justify-between gap-1">
               <view class="k63-ch-label-wrap"><view class="k63-ch-dot k63-ch-dot-grp"></view><text class="k63-ch-sec-name">团购</text></view>
-              <text class="k63-ch-pri-pct font-mono-num">{{ ch.grpShare }}%</text>
+              <text class="k63-ch-pri-pct font-mono-num">{{ pct(ch.grpShare) }}</text>
             </view>
-            <text class="k63-ch-sec-val font-mono-num">{{ fmt(d.groupRev || 0) }}</text>
+            <view v-if="pending" :style="sk(56, 12) + 'margin-top:4px;'"></view>
+            <text v-else class="k63-ch-sec-val font-mono-num">{{ money(d.groupRev || 0) }}</text>
           </view>
           <view class="k63-ch-sec-cell k63-ch-pri-sep">
             <view class="flex items-center justify-between gap-1">
               <view class="k63-ch-label-wrap"><view class="k63-ch-dot k63-ch-dot-card"></view><text class="k63-ch-sec-name">会员消费</text></view>
-              <text class="k63-ch-pri-pct font-mono-num">{{ ch.cardShare }}%</text>
+              <text class="k63-ch-pri-pct font-mono-num">{{ pct(ch.cardShare) }}</text>
             </view>
             <template v-if="hasMemberSplit">
               <view class="flex items-baseline justify-between gap-1" data-qa="boss-ch-member-principal">
@@ -411,7 +424,8 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
                 <text class="text-[11.5px] font-medium text-[#F4F6FA] font-mono-num truncate">{{ fmt(d.memberGiftSpend) }}</text>
               </view>
             </template>
-            <text v-else class="k63-ch-sec-val font-mono-num">{{ fmt(d.cardSpend || 0) }}</text>
+            <view v-else-if="pending" :style="sk(56, 12) + 'margin-top:4px;'"></view>
+            <text v-else class="k63-ch-sec-val font-mono-num">{{ money(d.cardSpend || 0) }}</text>
           </view>
         </view>
       </view>
@@ -508,7 +522,12 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
             <text>营销业绩</text>
             <text class="text-[10.5px] text-[#7D8498] whitespace-nowrap">完整排行 ›</text>
           </view>
-          <view v-if="live.on && !top3.length" class="k63-wake-sub">{{ state.bossRange === 'today' ? '还没有人开张' : '这一段没有业绩' }}</view>
+          <view v-if="pending" style="margin-top:8px;">
+            <view :style="sk(140, 13) + 'margin-bottom:10px;'"></view>
+            <view :style="sk(118, 11) + 'margin-bottom:8px;'"></view>
+            <view :style="sk(118, 11)"></view>
+          </view>
+          <view v-else-if="live.on && !top3.length" class="k63-wake-sub">{{ failed ? '数取不到，稍后自动重试' : state.bossRange === 'today' ? '还没有人开张' : '这一段没有业绩' }}</view>
           <view v-else class="k63-rank-list">
             <view class="k63-rank-row k63-rank-row-1">
               <view class="k63-rank-left">
