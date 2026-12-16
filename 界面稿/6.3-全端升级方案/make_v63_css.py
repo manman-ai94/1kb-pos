@@ -509,6 +509,8 @@ TUNING = '''
 .v62 .k63-tw-mbtn{height: 34px; border-radius: 10px; background: rgba(255, 255, 255, 0.045); border: 0.5px solid rgba(255, 255, 255, 0.1); color: #9AA2B5; font-size: 11.5px; display: flex; align-items: center; justify-content: center;}
 .v62 .k63-tw-mbtn-on{background: rgba(229, 235, 247, 0.13); border-color: rgba(229, 235, 247, 0.36); color: #F5F7FC; font-weight: 600;}
 .v62 .k63-tw-empty{padding: 18px 12px; border-radius: 13px; background: rgba(255, 255, 255, 0.025); border: 0.5px dashed rgba(255, 255, 255, 0.1); text-align: center; font-size: 11.5px; color: #7C8499;}
+/* 2026-12-17 老板首页优化 2：能点的卡片按下时微微变暗、缩一点点（小程序 hover-class，按下才生效、松手复原；苹果和 Google 的做法） */
+.v62 .k63-press{opacity: 0.72; transform: scale(0.985); transition: opacity 0.08s ease, transform 0.08s ease;}
 '''
 
 # 母本里只给脚本找元素用的记号类（没有样式，母本拿它们 querySelectorAll）：小程序模板里不写它们，这里也不出

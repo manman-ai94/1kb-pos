@@ -343,7 +343,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
     <!-- 1. Hero 营收与渠道：营业额=微信+支付宝+现金+团购+会员消费；今日充值点击看支付方式明细；渠道卡右下角显示未结 -->
     <view v-if="showCard('hero')" class="k63-hero">
       <view class="k63-hero-main">
-        <view class="k63-hero-btn" data-qa="boss-hero-gross" @click="openV63ReconModal()">
+        <view class="k63-hero-btn" data-qa="boss-hero-gross" hover-class="k63-press" :hover-stay-time="70" @click="openV63ReconModal()">
           <!-- 2026-12-17 减法 2：每张卡只留一个箭头。这张卡右上角已有「今日充值 ›」，营业额后面的去掉（大数字照样能点开明细） -->
           <view class="k63-hero-kicker"><text>营业额</text></view>
           <view v-if="pending" :style="sk(168, 40) + 'margin:3px 0 4px;'"></view>
@@ -354,7 +354,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
           <view v-if="pending" :style="sk(96, 11) + 'margin-top:7px;'"></view>
           <view v-else class="text-[11px] text-[#CFD6E6] font-mono-num mt-1" data-qa="boss-actual-rev">营业实收 {{ money(actualRev) }}</view>
         </view>
-        <view class="k63-topup-btn" data-qa="boss-hero-topup" @click="tapTopup()">
+        <view class="k63-topup-btn" data-qa="boss-hero-topup" hover-class="k63-press" :hover-stay-time="70" @click="tapTopup()">
           <view class="k63-topup-kicker"><text>{{ label }}充值</text><text class="text-[#63697B]">›</text></view>
           <!-- 首页改动 1：充值缩小变灰，不跟营业额抢眼 -->
           <view v-if="pending" :style="sk(78, 22) + 'margin-left:auto;'"></view>
@@ -365,7 +365,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
 
       <!-- 2+3 五渠道光谱盘（点单消费卡片）。2026-12-17 老板定：拿掉上面「收款总额 + 微信支付宝」那一行胶囊和卡片底部「未结」那一行，
            渠道卡跟营业额那一块拉开 12（营业额明细里照样有「在桌未结」；收款总额明细弹窗的代码先留着，没有入口） -->
-      <view class="k63-ch-card" style="margin-top:12px;" data-qa="boss-channels" @click="openV63ReconModal()">
+      <view class="k63-ch-card" style="margin-top:12px;" data-qa="boss-channels" hover-class="k63-press" :hover-stay-time="70" @click="openV63ReconModal()">
         <!-- 2026-12-17 减法 1：同一个比例原来画了三遍（顶上彩条、每个金额下的小进度条、百分比），去掉金额下面的小进度条 -->
         <view class="k63-ch-spectrum">
           <view class="k63-ch-seg k63-ch-seg-wx" :style="`width:${ch.wxPct}%`"></view>
@@ -468,6 +468,8 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
       class="px-3.5 rounded-2xl card-metal flex items-center justify-between gap-2 shrink-0"
       :class="apprSummary.total > 0 ? 'py-2.5' : 'py-1.5'"
       data-qa="boss-approval-card"
+      hover-class="k63-press"
+      :hover-stay-time="70"
       @click="state.subScreen = 'approvals'"
     >
       <view class="min-w-0 flex-1 space-y-1">
@@ -494,7 +496,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
           <view class="k63-split-head"><text>存酒到期提醒</text></view>
           <view class="k63-wake-sub">本店没开通存酒</view>
         </view>
-        <view v-else-if="wake.none" class="k63-split-left k63-split-left-clear" data-qa="boss-wake-strip" @click="openLockerExpiringModal()">
+        <view v-else-if="wake.none" class="k63-split-left k63-split-left-clear" data-qa="boss-wake-strip" hover-class="k63-press" :hover-stay-time="70" @click="openLockerExpiringModal()">
           <!-- 2026-12-17 减法 2：右上角已有箭头、整张卡能点，底下的「查看存酒 ›」去掉 -->
           <view class="k63-split-head"><text>存酒到期提醒</text><text class="text-[#63697B]">›</text></view>
           <!-- 首页改动 4：没人要唤醒时不出大大的 0，写一句小字 -->
@@ -504,7 +506,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
             <view class="k63-wake-sub">临期已全部跟进</view>
           </view>
         </view>
-        <view v-else class="k63-split-left" data-qa="boss-wake-strip" @click="openLockerExpiringModal()">
+        <view v-else class="k63-split-left" data-qa="boss-wake-strip" hover-class="k63-press" :hover-stay-time="70" @click="openLockerExpiringModal()">
           <view class="k63-split-head">
             <view class="k63-split-title"><view class="k63-risk-dot" style="width:6px;height:6px;display:inline-block;"></view><text>存酒到期提醒</text></view>
             <text class="text-[#F07D92] text-[10.5px]">唤醒 ›</text>
@@ -517,7 +519,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
         </view>
 
         <view class="k63-split-vsep"></view>
-        <view class="k63-split-right" data-qa="boss-team" @click="openV63TeamModal()">
+        <view class="k63-split-right" data-qa="boss-team" hover-class="k63-press" :hover-stay-time="70" @click="openV63TeamModal()">
           <view class="k63-split-head">
             <text>营销业绩</text>
             <text class="text-[10.5px] text-[#7D8498] whitespace-nowrap">完整排行 ›</text>
@@ -561,7 +563,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
         class="k63-bottom-split"
         :class="tableWaiterPaired ? 'k63-bottom-split-50' : 'k63-bottom-split-1'"
       >
-        <view v-if="showCard('table_rank')" class="k63-split-right" data-qa="boss-table-rank" @click="tableRankModalOpen = true">
+        <view v-if="showCard('table_rank')" class="k63-split-right" data-qa="boss-table-rank" hover-class="k63-press" :hover-stay-time="70" @click="tableRankModalOpen = true">
           <view class="k63-split-head">
             <text>桌台排行</text>
             <text class="text-[10px] text-[#7D8498] whitespace-nowrap" data-qa="boss-table-rank-more">全部 ›</text>
@@ -582,7 +584,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
 
         <view v-if="tableWaiterPaired" class="k63-split-vsep"></view>
 
-        <view v-if="showCard('waiter_rank')" class="k63-split-right" data-qa="boss-waiter-rank" @click="waiterRankModalOpen = true">
+        <view v-if="showCard('waiter_rank')" class="k63-split-right" data-qa="boss-waiter-rank" hover-class="k63-press" :hover-stay-time="70" @click="waiterRankModalOpen = true">
           <view class="k63-split-head">
             <text>点单业绩排行</text>
             <text class="text-[10px] text-[#7D8498] whitespace-nowrap" data-qa="boss-waiter-rank-more">全部 ›</text>
@@ -609,7 +611,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
         class="k63-bottom-split"
         :class="prodOutPaired ? 'k63-bottom-split-50' : 'k63-bottom-split-1'"
       >
-        <view v-if="showCard('product_rank')" class="k63-split-right" data-qa="boss-product-rank" @click="salesRankModalOpen = true">
+        <view v-if="showCard('product_rank')" class="k63-split-right" data-qa="boss-product-rank" hover-class="k63-press" :hover-stay-time="70" @click="salesRankModalOpen = true">
           <view class="k63-split-head">
             <text>酒水销售排行</text>
             <text class="text-[10px] text-[#7D8498] whitespace-nowrap" data-qa="boss-product-rank-more">全部 ›</text>
@@ -630,7 +632,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
 
         <view v-if="showCard('product_rank') && showCard('output_status')" class="k63-split-vsep"></view>
 
-        <view v-if="showCard('output_status')" class="k63-split-right" data-qa="boss-output-status" @click="outputRankModalOpen = true">
+        <view v-if="showCard('output_status')" class="k63-split-right" data-qa="boss-output-status" hover-class="k63-press" :hover-stay-time="70" @click="outputRankModalOpen = true">
           <view class="k63-split-head">
             <text>商品出品排行</text>
             <text class="text-[10px] text-[#7D8498] whitespace-nowrap" data-qa="boss-output-rank-more">全部 ›</text>
@@ -667,6 +669,8 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
           class="flex items-center justify-between gap-2 py-1.5 px-2 rounded-xl bg-white/[0.03] border border-white/[0.05]"
           :data-qa="'boss-gift-staff-' + sg.staffId"
           @click="activeGiftStaff = sg"
+          hover-class="k63-press"
+          :hover-stay-time="70"
         >
           <view class="min-w-0">
             <text class="text-xs font-medium text-[#F4F6FA]">{{ sg.staffName }}</text>
@@ -683,7 +687,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
     <!-- 9. 销售业绩排行（0.9.3 #14 点单业绩排行挪到第 5 卡位跟桌台排行双拼，这里只剩销售业绩，勾了才出） -->
     <view v-if="showCard('sales_rank')" class="shrink-0">
       <view class="k63-bottom-split k63-bottom-split-1">
-        <view class="k63-split-right" data-qa="boss-sales-perf-rank" @click="openV63TeamModal()">
+        <view class="k63-split-right" data-qa="boss-sales-perf-rank" hover-class="k63-press" :hover-stay-time="70" @click="openV63TeamModal()">
           <view class="k63-split-head">
             <text>销售业绩排行</text>
             <text class="text-[10px] text-[#7D8498] whitespace-nowrap">全部 ›</text>
