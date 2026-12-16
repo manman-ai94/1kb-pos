@@ -695,7 +695,8 @@ LIVE_FIXES = [
 .v62 .k63-split-right{padding: 10px 12px 10px 11px;  text-align: left; font-family: inherit;'''),
 ]
 
-def build():
+def build(write=True):
+    """生成 k63.css。write=False 只在内存里生成、回文字（给 --check 比对用）；出了问题回 None"""
     html = io.open(SRC, encoding='utf-8').read()
     have = io.open(TW62, encoding='utf-8').read()
     norm = lambda r: re.sub(r';\}', '}', re.sub(r'\s+', '', r))   # 空白、末尾分号不算差别
@@ -725,7 +726,9 @@ def build():
         elif w in MARKERS: pass
         else: bad.append(w)
     if bad:
-        print('这些类母本用了、样式里没有、也不会按 Tailwind 补：', ' '.join(bad)); sys.exit(1)
+        print('这些类母本用了、样式里没有、也不会按 Tailwind 补：', ' '.join(bad))
+        if not write: return None
+        sys.exit(1)
     if fill: out.append('/* ---- 母本页面里用了、母本本地 Tailwind 漏编的类：按 Tailwind 的标准写法补上 ---- */\n' + '\n'.join(fill))
     out.append(TUNING.strip())
     vars_ = ';'.join(x.strip().rstrip(';') for x in root_vars if x.strip())
@@ -742,8 +745,11 @@ page, .v62 {
     text = head + '\n' + '\n\n'.join(out) + '\n'
     for k, (old, new) in enumerate(LIVE_FIXES, 1):
         if text.count(old) != 1:
-            print('0.9.1 后改表第 %d 段在生成结果里出现了 %d 次（应该正好 1 次），不写文件：' % (k, text.count(old)), old[:80]); sys.exit(1)
+            print('0.9.1 后改表第 %d 段在生成结果里出现了 %d 次（应该正好 1 次），不写文件：' % (k, text.count(old)), old[:80])
+            if not write: return None
+            sys.exit(1)
         text = text.replace(old, new)
+    if not write: return text
     io.open(OUT, 'w', encoding='utf-8').write(text)
     print('写好了', OUT, '：母本里', n_in, '条规则，去掉已有的和小程序不认的，留下', sum(len(o.split('\n')) - 1 for o in out), '条')
 
@@ -788,6 +794,20 @@ if __name__ == '__main__':
             new.append('k63.css｜残留 cursor: pointer（会导致小程序真机点击闪蓝框）')
         if '-webkit-tap-highlight-color' not in io.open(APP + 'App.vue', encoding='utf-8').read():
             new.append('App.vue｜缺少 -webkit-tap-highlight-color 清零规则')
+        # 2026-12-17：k63.css 必须跟本脚本生成的一字不差（0.9.0、0.9.1 直接改 k63.css、没回填脚本，攒了 80 多行对不上）。
+        # 要改样式：改上面的 TUNING 或 LIVE_FIXES，再跑 python3 界面稿/6.3-全端升级方案/make_v63_css.py 生成
+        gen = build(write=False)
+        if gen is None:
+            new.append('k63.css｜生成脚本自己跑不通（看上面那句），没法比对')
+        elif gen != k63_txt:
+            a_, b_ = gen.split('\n'), k63_txt.split('\n')
+            k = next((i for i in range(min(len(a_), len(b_))) if a_[i] != b_[i]), min(len(a_), len(b_)))
+            la, lb = (a_[k] if k < len(a_) else ''), (b_[k] if k < len(b_) else '')
+            c = next((i for i in range(min(len(la), len(lb))) if la[i] != lb[i]), min(len(la), len(lb)))
+            cut = lambda t: ('…' if c > 25 else '') + t[max(0, c - 25):c + 35] if t else '（没了）'
+            new.append('k63.css｜跟生成脚本对不上：第 %d 行起不一样（样式表里是「%s」，脚本生成的是「%s」）。'
+                       '改样式请改 make_v63_css.py 的 TUNING 或 LIVE_FIXES 再重新生成；已经直接改了 k63.css 的，把改动补进脚本'
+                       % (k + 1, cut(lb), cut(la)))
         for p in new: print('不过：', p)
         print('门禁：新冒出来的问题 %d 条（基线里原有的 %d 条不算）' % (len(new), len(base) - 1 if base else 0))
         sys.exit(1 if new else 0)
