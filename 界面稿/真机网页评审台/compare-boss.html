@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>老板首页 · 原来 vs 调轻重后</title>
+  <title>老板首页 · 原样 vs 改动后</title>
   <style>
     html, body { margin: 0; background: #0b0b0e; color: #e8ecf4; font-family: -apple-system, "PingFang SC", "Noto Sans SC", sans-serif; }
     header { display: flex; align-items: center; gap: 12px; padding: 14px 24px; border-bottom: 1px solid #1f2028; flex-wrap: wrap; }
@@ -21,21 +21,21 @@
 </head>
 <body>
   <header>
-    <h1>老板首页 · 原来 vs 调轻重后</h1>
-    <span class="hint">两边跑的都是小程序真代码 + 演示数据，可以点、可以按住曲线滑。右边就是改完的样子（小程序里也会是这样）。</span>
+    <h1>老板首页 · 原样 vs 改动后</h1>
+    <span class="hint">两边跑的都是小程序真代码 + 演示数据，可以点、可以按住曲线滑。左边永远是改动前的原样；右边是真正会进小程序的看板，改一处变一处。</span>
     <button onclick="syncRange('today')">两边都看今日</button>
     <button onclick="syncRange('week')">两边都看本周</button>
     <button onclick="resetAll()">重新载入</button>
   </header>
   <main>
     <div class="col">
-      <h2>原来</h2>
-      <p>每个金额都是最亮的白色，字号差得不多</p>
+      <h2>原样（冻结，不会变）</h2>
+      <p>改动前的老板首页</p>
       <div class="phone"><iframe id="cur"></iframe></div>
     </div>
     <div class="col">
-      <h2>调轻重后</h2>
-      <p>模块、数字一个不删不挪；营业额最大最亮，充值、合计、各渠道金额逐级小一号、淡一档；卡片间距拉开</p>
+      <h2>改动后（会进小程序）</h2>
+      <p>现在跟左边一模一样，等你提改动</p>
       <div class="phone"><iframe id="lite"></iframe></div>
     </div>
   </main>
@@ -51,8 +51,8 @@
           const F = f.contentWindow && f.contentWindow.__v62
           if (F && F.switchRole) {
             clearInterval(timer)
-            // 左边看"原来"：关掉调轻重；右边是改完的默认样子
-            F.state.bossCalmOff = !lite
+            // 左边：冻结的原样副本；右边：真正的看板
+            F.state.bossOrig = !lite
             F.switchRole('boss')
           }
         } catch (e) {}
