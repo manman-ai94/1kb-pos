@@ -641,15 +641,15 @@ export async function undoTableTopups(txnIds) {
   return true;
 }
 
-// 0.7.2 #6 团购扫码核销弹窗
-export function openGrouponScanModal(tid) {
-  openOverlay('GrouponScanModal', { tid });
+// 0.7.2 #6 / 0.9.6 #16 团购扫码核销弹窗（支持从结账页传入目标已点团购行或待抵扣团购列表）
+export function openGrouponScanModal(tid, extra?: { fromCheckout?: boolean; targetItem?: any; pendingGrouponItems?: any[] }) {
+  openOverlay('GrouponScanModal', { tid, ...(extra || {}) });
 }
 
-export async function scanVerifyGrouponNow(tid, code, grouponId?) {
+export async function scanVerifyGrouponNow(tid, code, grouponId?, targetItemId?, fromCheckout = false) {
   const clean = String(code || '').trim();
   if (clean.length < 4) { showToast('请输入有效的券码（至少 4 位）', true); return false; }
-  if (live.on) return L.scanVerifyGrouponNow(tid, clean, grouponId);
+  if (live.on) return L.scanVerifyGrouponNow(tid, clean, grouponId, targetItemId, fromCheckout);
   const t = state.tables.find(x => x.id === tid);
   const sb = t && t.subBills[state.activeSubBillIdx];
   if (!sb) return false;
@@ -672,24 +672,55 @@ export async function scanVerifyGrouponNow(tid, code, grouponId?) {
       _batch: 99, _batchTime: '刚刚 · 系统赠券', _couponCode: clean.toUpperCase()
     });
     state.activeTableId = tid;
-    openOverlay('TableDetailSheet', {});
+    if (fromCheckout) closeOverlay();
+    else openOverlay('TableDetailSheet', {});
     showToast(`系统商品券核销成功：${prodName} 已自动挂入本桌`);
     return true;
   }
   if (!Array.isArray(state._usedGrouponCodes)) state._usedGrouponCodes = [];
   if (state._usedGrouponCodes.includes(clean)) { showToast('该团购码已核销过，请勿重复核销', true); return false; }
+  if (targetItemId) {
+    const hit = sb.items.find(i => i.isGroupPkg && !i.paidOnline && (i._id === targetItemId || i.uid === targetItemId));
+    if (hit) {
+      state._usedGrouponCodes.push(clean);
+      hit.paidOnline = true;
+      hit._prepayPending = false;
+      hit._unpaidOrder = false;
+      hit._couponCodes = [...(hit._couponCodes || []), clean];
+      adjustRevenue('group', hit.price * (hit.qty || 1), 0);
+      if (fromCheckout) closeOverlay();
+      else { state.activeTableId = tid; openOverlay('TableDetailSheet', {}); }
+      showToast(`团购抵扣成功：${hit.name}（券码 ${clean}）`);
+      return true;
+    }
+  }
   const sets = (state.menu || []).filter(m => m.isGroupPkg);
   const pkg = (grouponId && sets.find(m => m.id === grouponId || m._gid === grouponId)) || sets[0] || { id: 'g_demo', name: '美团双人微醺套餐', price: 198 };
   state._usedGrouponCodes.push(clean);
   sb.items.unshift({
     uid: uid(), menuId: pkg.id, name: pkg.name, spec: '美团券核销 · 券已核', qty: 1, price: pkg.price,
     state: 'served', gifted: false, paidOnline: true, isBottle: false, isGroupPkg: true, rushed: false,
-    _batch: 99, _batchTime: '刚刚 · 扫码核销'
+    _batch: 99, _batchTime: '刚刚 · 扫码核销', _couponCodes: [clean]
   });
   adjustRevenue('group', pkg.price, 0);
+  if (fromCheckout) {
+    closeOverlay();
+    showToast(`团购验券成功：${pkg.name}（券码 ${clean}）`);
+    return true;
+  }
   state.activeTableId = tid;
   openOverlay('TableDetailSheet', {});
-  showToast(`核销成功：${pkg.name} 已加入本桌消费（请同步在平台后台核销）`);
+  showToast(`团购验券成功：${pkg.name} 已加入消费（券码 ${clean}）`);
+  return true;
+}
+
+export async function cancelPrepayBatchNow(batchId, tid, batchNo?) {
+  if (live.on) return L.cancelPrepayBatchNow(batchId, tid);
+  const t = state.tables.find(x => x.id === tid);
+  const sb = t && t.subBills[state.activeSubBillIdx];
+  if (!sb) return false;
+  sb.items = sb.items.filter(i => !(i._prepayPending && (batchNo == null || i._batch === batchNo)));
+  showToast('已取消该未结订单');
   return true;
 }
 

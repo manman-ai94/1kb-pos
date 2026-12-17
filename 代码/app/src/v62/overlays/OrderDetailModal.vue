@@ -23,6 +23,21 @@ const extra = computed<any>(() => {
 })
 const topups = computed<any[]>(() => extra.value.topups || [])
 const gifts = computed<any[]>(() => extra.value.gifts || [])
+// 0.9.6 #17 历史订单已核销团购券码汇总（从 extra.batches 里的团购明细提取）
+const verifiedCouponCodes = computed<string[]>(() => {
+  const out: string[] = []
+  ;((extra.value && extra.value.batches) || []).forEach((b: any) => {
+    ;(b.items || []).forEach((it: any) => {
+      if (Array.isArray(it.couponCodes)) {
+        it.couponCodes.forEach((c: string) => {
+          const clean = String(c || '').trim()
+          if (clean && !out.includes(clean)) out.push(clean)
+        })
+      }
+    })
+  })
+  return out
+})
 const segCls = (k: number) => (k === 0 ? (tab.value === 0 ? 'k63-td-seg-red-on' : 'k63-td-seg-red') : k === 1 ? (tab.value === 1 ? 'k63-td-seg-gold-on' : 'k63-td-seg-gold') : (tab.value === 2 ? 'k63-td-seg-glow-on' : 'k63-td-seg-glow'))
 </script>
 
@@ -80,6 +95,10 @@ const segCls = (k: number) => (k === 0 ? (tab.value === 0 ? 'k63-td-seg-red-on' 
 
       <view v-if="tab === 0" class="p-3.5 rounded-2xl card-metal space-y-2 text-xs">
         <view v-for="(l, i) in o.lines" :key="i" class="flex justify-between"><text>{{ l.name }} ×{{ l.qty }}</text><text class="font-mono-num">{{ fmt(l.price * l.qty) }}</text></view>
+        <view v-if="verifiedCouponCodes.length" class="flex justify-between gap-2 text-[#CFD6E6]" data-qa="od-groupon-codes">
+          <text class="shrink-0">团购已核券码</text>
+          <text class="font-mono-num truncate">{{ verifiedCouponCodes.join(' / ') }}</text>
+        </view>
         <!-- 明细加起来跟实结对不上的那一截（原型的演示数据没有这种单）：优惠、抹零让掉的，或者低消补上的 -->
         <view v-if="o._gap > 0" class="flex justify-between text-[#CFD6E6]"><text>优惠 / 抹零</text><text class="font-mono-num">−{{ fmt(o._gap) }}</text></view>
         <view v-if="o._gap < 0" class="flex justify-between text-[#CFD6E6]"><text>低消补差</text><text class="font-mono-num">+{{ fmt(-o._gap) }}</text></view>

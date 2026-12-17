@@ -46,6 +46,23 @@ public class BarCouponQuery {
         return counts;
     }
 
+    /** 0.9.6 #17 这几张单上每一行套餐已核销的有效券码列表（按核销先后排）；键是套餐明细编号 */
+    public Map<Long, List<String>> codesByItem(Collection<Long> orderIds) {
+        Map<Long, List<String>> codes = new HashMap<>();
+        if (CollUtil.isEmpty(orderIds)) {
+            return codes;
+        }
+        for (BarPaymentDO p : paymentMapper.selectList(active()
+                .in(BarPaymentDO::getOrderId, orderIds)
+                .eq(BarPaymentDO::getGrouponType, BarPaymentDO.GROUPON_SET)
+                .orderByAsc(BarPaymentDO::getId))) {
+            if (p.getGrouponItemId() != null && p.getCouponCode() != null && !p.getCouponCode().isBlank()) {
+                codes.computeIfAbsent(p.getGrouponItemId(), k -> new ArrayList<>()).add(p.getCouponCode().trim());
+            }
+        }
+        return codes;
+    }
+
     /** 单上这一行套餐收了几张还有效的券 */
     public int recordedOf(Long orderId, Long itemId) {
         if (orderId == null || itemId == null) {

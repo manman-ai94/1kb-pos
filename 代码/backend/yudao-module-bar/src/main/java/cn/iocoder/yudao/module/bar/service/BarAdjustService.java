@@ -480,6 +480,11 @@ public class BarAdjustService {
         if (Boolean.TRUE.equals(item.getSwapDiffPending())) {
             throw exception(SWAP_DIFF_PENDING_LOCKED);
         }
+        // 0.9.6 P0-1：先付未出票或已取消的未结批次严禁退品/改赠（避免扣死员工赠额、写入假赠损或污染审批）
+        BarOrderBatchDO itemBatch = item.getBatchId() == null ? null : batchMapper.selectById(item.getBatchId());
+        if (itemBatch != null && (Boolean.TRUE.equals(itemBatch.getPrepayPending()) || Boolean.TRUE.equals(itemBatch.getPrepayCanceled()))) {
+            throw exception(PREPAY_BATCH_LOCKED);
+        }
         // 团购套餐：套餐里的杯不能单独动，套餐不能送（规矩见类开头）
         int kind = BarOrderItemDO.kindOf(item.getKind());
         if (kind == BarOrderItemDO.KIND_IN_SET) {

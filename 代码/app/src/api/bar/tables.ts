@@ -98,8 +98,11 @@ export const soldOut = (id: number, on: boolean) => request<boolean>('POST', '/b
  * backfill：反结账时从结账页"补单"，这一轮直接算已出品；只有反结账中的单认。
  * 团购套餐跟酒一起点（见 PlaceItem）：价钱只认项目上的团购价；停用了、里面的酒沽清或下架了、规格没了、任选没挑对，后端都会拦
  */
-export const placeOrder = (orderId: number, items: PlaceItem[], remark?: string, requestId?: string, backfill?: boolean) =>
-  request<number>('POST', '/bar/order/place', { orderId, items, remark, requestId: requestId || undefined, backfill: backfill || undefined })
+export const placeOrder = (orderId: number, items: PlaceItem[], remark?: string, requestId?: string, backfill?: boolean, prepay?: boolean) =>
+  request<number>('POST', '/bar/order/place', { orderId, items, remark, requestId: requestId || undefined, backfill: backfill || undefined, prepay: prepay || undefined })
+/** 0.9.6 #4 手动取消先付后出票「未结订单」批次 */
+export const cancelPrepayBatch = (batchId: number) =>
+  request<boolean>('POST', '/bar/order/cancel-prepay-batch', { batchId })
 /** 0.9.0 #5 桌台未勾选直接点「赠送」进赠送点单页：单事务落单即转赠 */
 export const placeGiftOrder = (orderId: number, items: PlaceItem[], remark?: string, requestId?: string) =>
   request<number>('POST', '/bar/order/place-gift', { orderId, items, remark, requestId: requestId || undefined })
@@ -121,8 +124,8 @@ export const submitVoidRequest = (b: {
   request<{ mode: 'voided' | 'voided_refunded' | 'pending'; requestId: number | null; refundedAmount?: number }>('POST', '/bar/order/void-submit', b)
 export const approveVoidRequest = (requestId: number, approve: boolean, note?: string) =>
   request<boolean>('POST', '/bar/order/void-approve', { requestId, approve, note: note || undefined })
-export const scanVerifyGroupon = (b: { orderId: number; code: string; grouponId?: number; requestId?: string }) =>
-  request<{ itemId: number; grouponId: number; grouponName: string; price: number; platform: number; kind?: 'groupon' | 'member_coupon' }>('POST', '/bar/order/groupon-scan-verify', b)
+export const scanVerifyGroupon = (b: { orderId: number; code: string; grouponId?: number; targetItemId?: number; requestId?: string }) =>
+  request<{ itemId: number; grouponId: number; grouponName: string; price: number; platform: number; kind?: 'groupon' | 'groupon_offset' | 'member_coupon' }>('POST', '/bar/order/groupon-scan-verify', b)
 export interface ReopenCandidate {
   orderId: number
   orderNo5: string

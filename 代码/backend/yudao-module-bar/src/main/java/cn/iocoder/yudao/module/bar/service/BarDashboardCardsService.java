@@ -95,6 +95,9 @@ public class BarDashboardCardsService {
 
         List<Long> validBatchIds = batches.stream()
                 .filter(b -> {
+                    if (Boolean.TRUE.equals(b.getPrepayPending()) || Boolean.TRUE.equals(b.getPrepayCanceled())) {
+                        return false;
+                    }
                     BarOrderDO o = orders.get(b.getOrderId());
                     return o != null && !Integer.valueOf(BarOrderDO.STATUS_CANCELED).equals(o.getStatus());
                 })

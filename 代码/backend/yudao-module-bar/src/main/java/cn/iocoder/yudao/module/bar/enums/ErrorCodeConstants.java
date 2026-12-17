@@ -519,5 +519,11 @@ public interface ErrorCodeConstants {
     ErrorCode PAY_COMMISSION_INVALID = new ErrorCode(1_100_050_001, "支付方式计提开关不对，六项都要是开或关");
     ErrorCode CASH_CALL_SCAN_PENDING = new ErrorCode(1_100_050_002, "这张单还有扫码没到账，扫码付完后再推剩下的现金");
     ErrorCode CASH_CALL_AMOUNT_INVALID = new ErrorCode(1_100_050_003, "待收现金金额不对，最多 {} 元");
+    // ========== 0.9.6 #4 先付后出票未结订单 / #7 多品换品 / #16 结账团购抵扣 ==========
+    ErrorCode SHOP_UNPAID_CANCEL_INVALID = new ErrorCode(1_100_050_010, "未结订单自动取消时间请填 0 到 120 分钟（0 为关闭）");
+    ErrorCode PREPAY_CANCEL_INVALID = new ErrorCode(1_100_050_011, "只有未出票的未结订单可以取消");
+    ErrorCode PREPAY_CANCEL_HAS_PAY = new ErrorCode(1_100_050_012, "该未结订单已有收款或已核销团购券，请先退款后再处理");
+    ErrorCode GROUPON_OFFSET_INVALID = new ErrorCode(1_100_050_013, "该团购商品已核销完毕或不可抵扣");
+    ErrorCode PREPAY_BATCH_LOCKED = new ErrorCode(1_100_050_014, "未结未出票订单请付清出票或直接点击取消订单");
 
 }

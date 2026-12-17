@@ -171,6 +171,10 @@ public class BarOrderService {
     private BarPayChannelTxnMapper payChannelTxnMapper;
     @Resource
     private BarMemberTxnMapper memberTxnMapper;
+    @Resource
+    private BarShopSettingService shopSettingService;
+    @Resource
+    private BarCouponQuery couponQuery;
 
     private boolean isChannelPay(Long paymentId) {
         BarPayChannelHook hook = channelHookProvider == null ? null : channelHookProvider.getIfAvailable();
@@ -687,6 +691,15 @@ public class BarOrderService {
             if (!Boolean.TRUE.equals(item.getHeld())) {
                 throw exception(ITEM_NOT_HELD);
             }
+            if (Boolean.TRUE.equals(item.getSwapDiffPending())) {
+                throw exception(SWAP_DIFF_PENDING_LOCKED);
+            }
+            if (item.getBatchId() != null) {
+                BarOrderBatchDO b = batchMapper.selectById(item.getBatchId());
+                if (b != null && Boolean.TRUE.equals(b.getPrepayPending())) {
+                    throw exception(PAY_NOT_SETTLED, "0");
+                }
+            }
             BarOrderItemDO upd = new BarOrderItemDO();
             upd.setId(itemId);
             upd.setHeld(false);
@@ -705,6 +718,16 @@ public class BarOrderService {
             BarOrderItemDO item = itemMapper.selectById(itemId);
             if (item == null || nz(item.getQuantity()) - nz(item.getVoidQuantity()) <= 0) {
                 throw exception(ITEM_GONE);
+            }
+            // 0.9.6 P2：与叫起对称，待补差/未付未出票批次禁止催单
+            if (Boolean.TRUE.equals(item.getSwapDiffPending())) {
+                throw exception(SWAP_DIFF_PENDING_LOCKED);
+            }
+            if (item.getBatchId() != null) {
+                BarOrderBatchDO b = batchMapper.selectById(item.getBatchId());
+                if (b != null && (Boolean.TRUE.equals(b.getPrepayPending()) || Boolean.TRUE.equals(b.getPrepayCanceled()))) {
+                    throw exception(PREPAY_BATCH_LOCKED);
+                }
             }
             BarOrderItemDO upd = new BarOrderItemDO();
             upd.setId(itemId);
@@ -890,6 +913,17 @@ public class BarOrderService {
      */
     @Transactional(rollbackFor = Exception.class)
     public Long placeOrder(Long orderId, List<PlaceItem> items, String remark, String requestId, boolean backfill, boolean selfOrder) {
+        return placeOrder(orderId, items, remark, requestId, backfill, selfOrder, false);
+    }
+
+    /**
+     * 0.9.6 #4 prepay=true：点单页点「结账付款」生成的先付后出票「未结订单」批次：
+     * - made=false, prepayPending=true, 明细 held=true（未付清前不出吧台票，不计入出品与看板销量）；
+     * - 按门店设置 unpaidCancelMinutes 计算 prepayExpireAt（0=不自动取消）；
+     * - 付清后由 BarPayService 原子释放为 made=true 出吧台票；未付时支持手动取消或超时自动取消。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Long placeOrder(Long orderId, List<PlaceItem> items, String remark, String requestId, boolean backfill, boolean selfOrder, boolean prepay) {
         if (CollUtil.isEmpty(items)) {
             throw exception(ORDER_ITEMS_EMPTY);
         }
@@ -944,8 +978,8 @@ public class BarOrderService {
             Entry entry = item.getGrouponId() != null
                     ? setEntry(item, target, owner, products)
                     : new Entry(normalRow(item, target, owner), List.of());
-            // 6.2 挂起：先下单、晚点再叫吧台做（套餐不挂）
-            if (Boolean.TRUE.equals(item.getHold()) && !entry.isSet()) {
+            // 6.2 挂起：先下单、晚点再叫吧台做（套餐不挂）；0.9.6 #4 先付后出票未结批次单点默认挂起待付清出票
+            if ((Boolean.TRUE.equals(item.getHold()) || (prepay && !backfill)) && !entry.isSet()) {
                 entry.row().setHeld(true);
             }
             entries.add(entry);
@@ -969,13 +1003,25 @@ public class BarOrderService {
         batch.setRemark(remark == null || remark.isBlank() ? null : remark.trim());
         batch.setItemCount(count);
         batch.setAmount(amount);
-        // 下单就算交给吧台（2026-12-09 用户定，取消"待出品"）：一律记成已出品，吧台凭小票做、上。
-        // 补单那一轮本来就是这样（补记账，酒早就上过了），backfill 照记，退掉它不算出品后退（见 BarAdjustService）
+        // 下单就算交给吧台（2026-12-09 用户定，取消"待出品"）：普通后结一律记成已出品，吧台凭小票做、上。
+        // 0.9.6 #4 prepay=true（点单直接点结账）：先付清再出票，未付清前 made=false、prepayPending=true，并按门店参数设超时取消截止时间。
+        boolean isPrepay = prepay && !backfill;
         batch.setBackfill(backfill);
         batch.setSelfOrder(selfOrder);
-        batch.setMade(true);
-        batch.setMadeBy(userId);
-        batch.setMadeAt(now);
+        batch.setPrepayPending(isPrepay);
+        batch.setPrepayCanceled(false);
+        if (isPrepay) {
+            int cancelMins = shopSettingService.unpaidCancelMinutes();
+            batch.setPrepayExpireAt(cancelMins > 0 ? now.plusMinutes(cancelMins) : null);
+            batch.setMade(false);
+            batch.setMadeBy(null);
+            batch.setMadeAt(null);
+        } else {
+            batch.setPrepayExpireAt(null);
+            batch.setMade(true);
+            batch.setMadeBy(userId);
+            batch.setMadeAt(now);
+        }
         batch.setOrderedBy(userId);
         batch.setOrderedAt(now);
         batch.setShiftId(held.id());
@@ -1022,6 +1068,10 @@ public class BarOrderService {
         // 单子收过钱：单点部分变多了，抵不满的代金券抵回去
         if (paidNet(order) > 0) {
             voucherFit.fit(order);
+        }
+        // 0.9.6 P1-3：若定金/低消预收已全额覆盖本次先付下单（整单 remaining <= 0），同事务立即释放出吧台票，防止 10 分钟后误自动取消
+        if (isPrepay) {
+            payService.releasePrepayBatches(order);
         }
         return batch.getId();
     }
@@ -1396,6 +1446,9 @@ public class BarOrderService {
             if (Boolean.TRUE.equals(batch.getMade())) {
                 return;
             }
+            if (Boolean.TRUE.equals(batch.getPrepayPending()) || Boolean.TRUE.equals(batch.getPrepayCanceled())) {
+                throw exception(PREPAY_CANCEL_INVALID);
+            }
             BarOrderBatchDO update = new BarOrderBatchDO();
             update.setId(batchId);
             update.setMade(true);
@@ -1465,7 +1518,7 @@ public class BarOrderService {
         return owners;
     }
 
-    /** 这几张单上没出品的轮次（整轮退掉了的不算），早下的在前 */
+    /** 这几张单上没出品的轮次（整轮退掉了的不算；0.9.6 #4 未付先付单与已取消先付单也不进待出品），早下的在前 */
     private List<BarOrderBatchDO> pendingBatchesOf(Collection<Long> orderIds) {
         if (CollUtil.isEmpty(orderIds)) {
             return new ArrayList<>();
@@ -1474,7 +1527,219 @@ public class BarOrderService {
                 .in(BarOrderBatchDO::getOrderId, orderIds)
                 .eq(BarOrderBatchDO::getMade, false)
                 .gt(BarOrderBatchDO::getItemCount, 0)
-                .orderByAsc(BarOrderBatchDO::getOrderedAt).orderByAsc(BarOrderBatchDO::getId));
+                .orderByAsc(BarOrderBatchDO::getOrderedAt).orderByAsc(BarOrderBatchDO::getId))
+                .stream()
+                .filter(b -> !Boolean.TRUE.equals(b.getPrepayPending()) && !Boolean.TRUE.equals(b.getPrepayCanceled()))
+                .toList();
+    }
+
+    // ========== 0.9.6 #4 先付后出票「未结订单」手动取消 & 超时自动取消 ==========
+
+    /** 手动取消未结（未出票）批次：锁单校验无在途支付、无已收款/已核团购券、无待审，原子作废不记退品损耗 */
+    public void cancelPrepayBatch(Long batchId) {
+        cancelPrepayBatchInternal(batchId, false);
+    }
+
+    /** 定时任务或惰性清理调用：到期未结批次原子取消（若已被付清、有在途扫码、或已收到钱则静默跳过，绝不误杀） */
+    public boolean cancelPrepayBatchIfExpired(Long batchId) {
+        return cancelPrepayBatchInternal(batchId, true);
+    }
+
+    /** 本租户惰性清理到期未结批次（游标分页 + 跳过即移出队头，防饥饿） */
+    public int sweepExpiredPrepayForCurrentTenant() {
+        int canceled = 0;
+        long afterId = 0L;
+        LocalDateTime now = LocalDateTime.now();
+        for (int page = 0; page < 3; page++) {
+            List<BarOrderBatchDO> expired = batchMapper.selectList(new LambdaQueryWrapperX<BarOrderBatchDO>()
+                    .eq(BarOrderBatchDO::getPrepayPending, true)
+                    .eq(BarOrderBatchDO::getPrepayCanceled, false)
+                    .isNotNull(BarOrderBatchDO::getPrepayExpireAt)
+                    .le(BarOrderBatchDO::getPrepayExpireAt, now)
+                    .gt(BarOrderBatchDO::getId, afterId)
+                    .orderByAsc(BarOrderBatchDO::getId)
+                    .last("LIMIT 20"));
+            if (expired.isEmpty()) {
+                break;
+            }
+            for (BarOrderBatchDO b : expired) {
+                if (b.getId() != null && b.getId() > afterId) {
+                    afterId = b.getId();
+                }
+                try {
+                    if (cancelPrepayBatchInternal(b.getId(), true)) {
+                        canceled++;
+                    }
+                } catch (Exception ignored) {}
+            }
+            if (expired.size() < 20) {
+                break;
+            }
+        }
+        return canceled;
+    }
+
+    /** 0.9.6 P1-1：自动取消遇到不可逆收款/非进行中单时清掉到期追踪；遇到在途扫码/挂审时顺延 2 分钟让出队列头 */
+    private void updatePrepayExpireAt(Long batchId, LocalDateTime nextExpireAt) {
+        batchMapper.update(null, new LambdaUpdateWrapper<BarOrderBatchDO>()
+                .eq(BarOrderBatchDO::getId, batchId)
+                .set(BarOrderBatchDO::getPrepayExpireAt, nextExpireAt));
+    }
+
+    private boolean cancelPrepayBatchInternal(Long batchId, boolean autoTimeout) {
+        if (batchId == null) {
+            if (autoTimeout) return false;
+            throw exception(BATCH_NOT_EXISTS);
+        }
+        BarOrderBatchDO seen = batchMapper.selectById(batchId);
+        if (seen == null) {
+            if (autoTimeout) return false;
+            throw exception(BATCH_NOT_EXISTS);
+        }
+        if (!Boolean.TRUE.equals(seen.getPrepayPending()) || Boolean.TRUE.equals(seen.getPrepayCanceled())) {
+            if (autoTimeout) return false;
+            throw exception(PREPAY_CANCEL_INVALID);
+        }
+        return Boolean.TRUE.equals(transactionTemplate.execute(tx -> {
+            // 锁序铁律：永远先锁 bar_order FOR UPDATE，防与收款/核券/换品竞态
+            BarOrderDO order = lockOrder(seen.getOrderId());
+            BarOrderBatchDO batch = batchMapper.selectById(batchId);
+            if (batch == null || !order.getId().equals(batch.getOrderId())
+                    || !Boolean.TRUE.equals(batch.getPrepayPending())
+                    || Boolean.TRUE.equals(batch.getPrepayCanceled())) {
+                if (autoTimeout) return false;
+                throw exception(PREPAY_CANCEL_INVALID);
+            }
+            if (autoTimeout && (batch.getPrepayExpireAt() == null || batch.getPrepayExpireAt().isAfter(LocalDateTime.now()))) {
+                return false;
+            }
+            if (order.getStatus() != BarOrderDO.STATUS_OPEN) {
+                if (autoTimeout) {
+                    updatePrepayExpireAt(batchId, null);
+                    return false;
+                }
+                throw exception(ORDER_NOT_OPEN);
+            }
+            // 在途扫码待付单严禁取消（客人可能正在输密码）；自动扫顺延 2 分钟防队头饥饿
+            long pendingPays = paymentMapper.selectCount(new LambdaQueryWrapperX<BarPaymentDO>()
+                    .eq(BarPaymentDO::getOrderId, order.getId())
+                    .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_PENDING));
+            if (pendingPays > 0) {
+                if (autoTimeout) {
+                    updatePrepayExpireAt(batchId, LocalDateTime.now().plusMinutes(2));
+                    return false;
+                }
+                throw exception(PAY_HAS_PENDING);
+            }
+            List<BarOrderItemDO> batchItems = itemMapper.selectList(BarOrderItemDO::getBatchId, batchId);
+            Set<Long> batchItemIds = batchItems.stream().map(BarOrderItemDO::getId).filter(Objects::nonNull).collect(Collectors.toSet());
+            // 待审退/换/赠覆盖本批次商品时不可取消；自动扫顺延 2 分钟防队头饥饿
+            for (BarVoidRequestDO req : voidApprovalService.pendingOfOrder(order.getId())) {
+                for (Long pid : BarVoidApprovalService.coveredItemIds(req)) {
+                    if (batchItemIds.contains(pid)) {
+                        if (autoTimeout) {
+                            updatePrepayExpireAt(batchId, LocalDateTime.now().plusMinutes(2));
+                            return false;
+                        }
+                        throw exception(VOID_APPROVAL_BLOCKS_PAY);
+                    }
+                }
+            }
+            // 校验本批次商品无任何已付标记、关联实收或已核团购券（已有部分收款/核券则不再自动整批作废，清除过期追踪防饥饿）
+            for (BarOrderItemDO it : batchItems) {
+                if (Boolean.TRUE.equals(it.getPaidMark())) {
+                    if (autoTimeout) {
+                        updatePrepayExpireAt(batchId, null);
+                        return false;
+                    }
+                    throw exception(PREPAY_CANCEL_HAS_PAY);
+                }
+                if (BarOrderItemDO.kindOf(it.getKind()) == BarOrderItemDO.KIND_SET
+                        && couponQuery.recordedOf(order.getId(), it.getId()) > 0) {
+                    if (autoTimeout) {
+                        updatePrepayExpireAt(batchId, null);
+                        return false;
+                    }
+                    throw exception(PREPAY_CANCEL_HAS_PAY);
+                }
+            }
+            List<BarPaymentDO> receivedPays = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                    .eq(BarPaymentDO::getOrderId, order.getId())
+                    .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED));
+            for (BarPaymentDO p : receivedPays) {
+                if (nz(p.getAmount()) - nz(p.getRefundedAmount()) <= 0) {
+                    continue;
+                }
+                if (p.getMarkItems() != null && !p.getMarkItems().isBlank()) {
+                    for (String tok : p.getMarkItems().split(",")) {
+                        try {
+                            if (batchItemIds.contains(Long.valueOf(tok.trim()))) {
+                                if (autoTimeout) {
+                                    updatePrepayExpireAt(batchId, null);
+                                    return false;
+                                }
+                                throw exception(PREPAY_CANCEL_HAS_PAY);
+                            }
+                        } catch (NumberFormatException ignored) {}
+                    }
+                }
+            }
+            int removeNormal = 0;
+            int removeSet = 0;
+            for (BarOrderItemDO it : batchItems) {
+                int kind = BarOrderItemDO.kindOf(it.getKind());
+                if (kind == BarOrderItemDO.KIND_SET) {
+                    removeSet = Math.addExact(removeSet, nz(it.getAmount()));
+                } else if (kind == BarOrderItemDO.KIND_NORMAL) {
+                    removeNormal = Math.addExact(removeNormal, nz(it.getAmount()));
+                }
+            }
+            int removeTotal = Math.addExact(removeNormal, removeSet);
+            int afterTotal = Math.max(0, nz(order.getTotalAmount()) - removeTotal);
+            int afterSet = Math.max(0, nz(order.getGrouponAmount()) - removeSet);
+            // 防整单已收款超过取消后剩余应付（说明已有未标项收款覆盖了本批次）
+            if (paidNet(order) > 0) {
+                BarOrderDO sim = cn.iocoder.yudao.framework.common.util.object.BeanUtils.toBean(order, BarOrderDO.class);
+                sim.setTotalAmount(afterTotal);
+                sim.setGrouponAmount(afterSet);
+                if (payService.quote(sim).getNormalDue() < 0) {
+                    if (autoTimeout) {
+                        updatePrepayExpireAt(batchId, null);
+                        return false;
+                    }
+                    throw exception(PREPAY_CANCEL_HAS_PAY);
+                }
+            }
+            // 原子作废本批次明细（不写 bar_order_adjust，因未出票不算退品损耗；兜底清零 giftQuantity 防数量不变量破坏）
+            for (BarOrderItemDO it : batchItems) {
+                BarOrderItemDO iUpd = new BarOrderItemDO();
+                iUpd.setId(it.getId());
+                iUpd.setVoidQuantity(nz(it.getQuantity()));
+                iUpd.setVoidMadeQuantity(0);
+                iUpd.setGiftQuantity(0);
+                iUpd.setAmount(0);
+                iUpd.setHeld(false);
+                itemMapper.updateById(iUpd);
+            }
+            batchMapper.update(null, new LambdaUpdateWrapper<BarOrderBatchDO>()
+                    .eq(BarOrderBatchDO::getId, batchId)
+                    .set(BarOrderBatchDO::getPrepayPending, false)
+                    .set(BarOrderBatchDO::getPrepayCanceled, true)
+                    .set(BarOrderBatchDO::getPrepayExpireAt, null)
+                    .set(BarOrderBatchDO::getItemCount, 0)
+                    .set(BarOrderBatchDO::getAmount, 0)
+                    .set(BarOrderBatchDO::getMade, false));
+            BarOrderDO oUpd = new BarOrderDO();
+            oUpd.setId(order.getId());
+            oUpd.setTotalAmount(afterTotal);
+            oUpd.setGrouponAmount(afterSet);
+            orderMapper.updateById(oUpd);
+            order.setTotalAmount(afterTotal);
+            order.setGrouponAmount(afterSet);
+            totalNotifier.changed(order);
+            payService.afterTotalChanged(order, false, true);
+            return true;
+        }));
     }
 
     // ========== 换桌、并台 ==========
@@ -1794,6 +2059,9 @@ public class BarOrderService {
             if (batch == null || !from.getId().equals(batch.getOrderId())) {
                 throw exception(BATCH_MOVED);
             }
+            if (Boolean.TRUE.equals(batch.getPrepayCanceled())) {
+                throw exception(PREPAY_CANCEL_INVALID);
+            }
             Set<Long> openGiftBatches = openGiftService.rowsOf(from.getId()).stream()
                     .map(BarOrderItemDO::getBatchId).filter(Objects::nonNull).collect(Collectors.toSet());
             if (openGiftBatches.contains(batchId)) {
@@ -1805,10 +2073,9 @@ public class BarOrderService {
             }
             List<Long> itemIds = batchItems.stream().map(BarOrderItemDO::getId).toList();
             Set<Long> itemIdSet = new HashSet<>(itemIds);
-            long pendingCount = voidRequestMapper.selectCount(new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO>()
-                    .in(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getItemId, itemIds)
-                    .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getStatus, cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO.STATUS_PENDING));
-            if (pendingCount > 0 || batchItems.stream().anyMatch(it -> Boolean.TRUE.equals(it.getSwapDiffPending()))) {
+            // 0.9.6 P1-2：用 requireItemsNotPending 覆盖多原品换品/多选超额赠送 extra_json 里的全部关联商品行
+            voidApprovalService.requireItemsNotPending(from.getId(), itemIdSet);
+            if (batchItems.stream().anyMatch(it -> Boolean.TRUE.equals(it.getSwapDiffPending()))) {
                 throw exception(VOID_APPROVAL_BLOCKS_PAY);
             }
             for (BarOrderItemDO it : batchItems) {

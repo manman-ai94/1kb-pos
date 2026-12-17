@@ -201,10 +201,10 @@ public class BarOrderController {
     }
 
     @PostMapping("/groupon-scan-verify")
-    @Operation(summary = "0.7.2 #6 团购扫码/输码核销：防重校验并自动将团购关联套餐加入本桌消费标已核")
+    @Operation(summary = "0.7.2 #6 / 0.9.6 #16 团购扫码/输码核销：支持传 targetItemId 直接抵扣本单已点待验券团购套餐，或不传自动挂入本桌")
     public CommonResult<GrouponScanRespVO> grouponScanVerify(@Valid @RequestBody GrouponScanReqVO reqVO) {
         BarGrouponScanService.ScanResult r = grouponScanService.scanVerify(
-                reqVO.getOrderId(), reqVO.getCode(), reqVO.getGrouponId(), requestId(reqVO.getRequestId()));
+                reqVO.getOrderId(), reqVO.getCode(), reqVO.getGrouponId(), reqVO.getTargetItemId(), requestId(reqVO.getRequestId()));
         GrouponScanRespVO vo = new GrouponScanRespVO();
         vo.setItemId(r.itemId());
         vo.setGrouponId(r.grouponId());
@@ -306,11 +306,19 @@ public class BarOrderController {
     }
 
     @PostMapping("/place")
-    @Operation(summary = "点单、加单：下一轮。一样是一款酒（productId）或者一份团购套餐（grouponId、picks）。已结清还没清台的单再点，在这张桌接一张新单")
+    @Operation(summary = "点单、加单：下一轮。prepay=true 为 0.9.6 #4 点结账生成的先付后出票未结批次（未付清不出吧台票）")
     public CommonResult<Long> place(@Valid @RequestBody PlaceReqVO reqVO) {
         List<BarOrderService.PlaceItem> items = BeanUtils.toBean(reqVO.getItems(), BarOrderService.PlaceItem.class);
         return success(orderService.placeOrder(reqVO.getOrderId(), items, reqVO.getRemark(),
-                requestId(reqVO.getRequestId()), Boolean.TRUE.equals(reqVO.getBackfill())));
+                requestId(reqVO.getRequestId()), Boolean.TRUE.equals(reqVO.getBackfill()), false,
+                Boolean.TRUE.equals(reqVO.getPrepay())));
+    }
+
+    @PostMapping("/cancel-prepay-batch")
+    @Operation(summary = "0.9.6 #4 手动取消先付后出票「未结订单」批次（已有收款/在途待付/待审自动拦截）")
+    public CommonResult<Boolean> cancelPrepayBatch(@Valid @RequestBody CancelPrepayBatchReqVO reqVO) {
+        orderService.cancelPrepayBatch(reqVO.getBatchId());
+        return success(true);
     }
 
     @PostMapping("/place-gift")
@@ -403,6 +411,9 @@ public class BarOrderController {
     @Operation(summary = "桌台上的单：进行中的、已结清还没清台的、反结账中不占桌的。每张带应收（payable，跟结账页同一个算法）；"
             + "几轮待出品只算占着桌的单（含这张桌上接新单之前那几张没出品的），不占桌的是 0")
     public CommonResult<List<OrderRespVO>> openList() {
+        if (!permService.visiting()) {
+            orderService.sweepExpiredPrepayForCurrentTenant();
+        }
         List<BarOrderDO> orders = orderService.getTableOrderList();
         Map<Long, List<BarOrderBatchDO>> batches = orderService.getBatchList(orders.stream().map(BarOrderDO::getId).toList())
                 .stream().collect(Collectors.groupingBy(BarOrderBatchDO::getOrderId));
@@ -553,6 +564,9 @@ public class BarOrderController {
     @GetMapping("/get")
     @Operation(summary = "一张单的详情：每一轮点了什么")
     public CommonResult<OrderDetailRespVO> get(@RequestParam("id") Long id) {
+        if (!permService.visiting()) {
+            orderService.sweepExpiredPrepayForCurrentTenant();
+        }
         BarOrderDO order = orderService.getOrder(id);
         if (order == null) {
             throw exception(ORDER_NOT_EXISTS);
@@ -636,6 +650,9 @@ public class BarOrderController {
     @Operation(summary = "0.6.0-Prep 桌台页一次取齐：所有还占着桌、没结清的单的详情（跟 /get 回的一样）。"
             + "以前商家端刷新桌台时一张单调一次 /get，十几桌就是十几个请求一起发")
     public CommonResult<List<OrderDetailRespVO>> openDetails() {
+        if (!permService.visiting()) {
+            orderService.sweepExpiredPrepayForCurrentTenant();
+        }
         List<BarOrderDO> orders = orderService.getTableOrderList().stream()
                 .filter(o -> o.getOpenKey() != null).toList();
         if (orders.isEmpty()) {
@@ -721,10 +738,10 @@ public class BarOrderController {
         List<BarOrderItemDO> all = orderService.getItemListByBatchIds(batches.stream().map(BarOrderBatchDO::getId).toList());
         Map<Long, List<BarOrderItemDO>> items = all.stream().collect(Collectors.groupingBy(BarOrderItemDO::getBatchId));
         Set<Long> orderIds = batches.stream().map(BarOrderBatchDO::getOrderId).collect(Collectors.toSet());
-        // 团购套餐那一行已经收了几张券：有套餐才去查，这几张单一次查完
-        Map<Long, Integer> coupons = all.stream().anyMatch(i -> BarOrderItemDO.kindOf(i.getKind()) == BarOrderItemDO.KIND_SET)
-                ? couponQuery.recordedByItem(orderIds)
-                : Map.of();
+        // 团购套餐那一行已经收了几张券 + 0.9.6 #17 已核销券码列表：有套餐才去查，这几张单一次查完
+        boolean hasSet = all.stream().anyMatch(i -> BarOrderItemDO.kindOf(i.getKind()) == BarOrderItemDO.KIND_SET);
+        Map<Long, Integer> coupons = hasSet ? couponQuery.recordedByItem(orderIds) : Map.of();
+        Map<Long, List<String>> couponCodesMap = hasSet ? couponQuery.codesByItem(orderIds) : Map.of();
         Map<Long, List<BarVoidRequestDO>> pendingByOrder = voidApprovalService.pendingByOrderIds(orderIds);
         Map<Long, BarVoidRequestDO> pendingByItem = new HashMap<>();
         pendingByOrder.values().forEach(list -> list.forEach(r -> {
@@ -740,21 +757,26 @@ public class BarOrderController {
             vo.setMade(Boolean.TRUE.equals(batch.getMade()));
             vo.setBackfill(Boolean.TRUE.equals(batch.getBackfill()));
             vo.setSelfOrder(Boolean.TRUE.equals(batch.getSelfOrder()));
+            vo.setPrepayPending(Boolean.TRUE.equals(batch.getPrepayPending()));
+            vo.setPrepayCanceled(Boolean.TRUE.equals(batch.getPrepayCanceled()));
+            vo.setPrepayExpireAt(batch.getPrepayExpireAt());
             vo.setOrderedByName(userName(batch.getOrderedBy(), names));
             BarOrderDO order = orders.get(batch.getOrderId());
             vo.setTableNo(order != null ? order.getTableNo() : "");
-            vo.setItems(items.getOrDefault(batch.getId(), List.of()).stream().map(i -> toItemVO(i, coupons, pendingByItem, paidMethods, names)).toList());
+            vo.setItems(items.getOrDefault(batch.getId(), List.of()).stream()
+                    .map(i -> toItemVO(i, coupons, couponCodesMap, pendingByItem, paidMethods, names)).toList());
             return vo;
         }).toList();
     }
 
-    /** 一样明细。kind 空的（老数据）当单点；套餐那一行多回已经收了几张还有效的套餐券，别的是空 */
-    private ItemRespVO toItemVO(BarOrderItemDO item, Map<Long, Integer> coupons,
+    /** 一样明细。kind 空的（老数据）当单点；套餐那一行多回已经收了几张还有效的套餐券与券码列表，别的是空 */
+    private ItemRespVO toItemVO(BarOrderItemDO item, Map<Long, Integer> coupons, Map<Long, List<String>> couponCodesMap,
                                 Map<Long, BarVoidRequestDO> pendingByItem, Map<Long, String> paidMethods, Map<Long, String> names) {
         ItemRespVO vo = BeanUtils.toBean(item, ItemRespVO.class);
         int kind = BarOrderItemDO.kindOf(item.getKind());
         vo.setKind(kind);
         vo.setCouponCount(kind == BarOrderItemDO.KIND_SET ? coupons.getOrDefault(item.getId(), 0) : null);
+        vo.setCouponCodes(kind == BarOrderItemDO.KIND_SET ? couponCodesMap.getOrDefault(item.getId(), List.of()) : null);
         vo.setPaidMethod(Boolean.TRUE.equals(item.getPaidMark()) ? paidMethods.get(item.getId()) : null);
         // 0.6.7 开台例送的那一行：单价 0、整行算送的；靠这两栏跟员工手动送的分开
         vo.setOpenGift(Boolean.TRUE.equals(item.getOpenGift()));
@@ -920,6 +942,14 @@ public class BarOrderController {
         private String requestId;
         /** 补单：反结账时从结账页下的这一轮，直接算已出品。只有反结账中的单认 */
         private Boolean backfill;
+        /** 0.9.6 #4 先付后出票未结批次（点单页点「结账付款」时传 true） */
+        private Boolean prepay;
+    }
+
+    @Data
+    public static class CancelPrepayBatchReqVO {
+        @NotNull(message = "请指定要取消的未结订单批次")
+        private Long batchId;
     }
 
     /**
@@ -1330,6 +1360,10 @@ public class BarOrderController {
         private Boolean selfOrder;
         /** 0.8.0 #9 并台来源桌号（仅被并过来的轮次有值） */
         private String mergedFromTable;
+        /** 0.9.6 #4 先付后出票未结状态与超时自动取消时间 */
+        private Boolean prepayPending;
+        private Boolean prepayCanceled;
+        private LocalDateTime prepayExpireAt;
         private Long orderedBy;
         private String orderedByName;
         private LocalDateTime orderedAt;
@@ -1361,6 +1395,8 @@ public class BarOrderController {
         private Integer setQty;
         /** 团购套餐那一行：已经收了几张还有效的套餐券。别的行是空 */
         private Integer couponCount;
+        /** 0.9.6 #17 团购套餐那一行：已核销的有效券码列表 */
+        private List<String> couponCodes;
         /** 哪款酒。团购套餐那一行是 0 */
         private Long productId;
         /** 酒名；团购套餐那一行是套餐的名字 */
@@ -1468,6 +1504,8 @@ public class BarOrderController {
         @NotBlank(message = "请输入团购核销码")
         private String code;
         private Long grouponId;
+        /** 0.9.6 #16 可选：指定抵扣本单已点待核销的团购套餐明细编号（不重复下单） */
+        private Long targetItemId;
         private String requestId;
     }
 

@@ -103,15 +103,17 @@ public class BarShopController {
         vo.setModulesOff(moduleService.getDisabledList());
         vo.setBizDate(bizDayService.today().toString());
         vo.setAutoClearAfterPay(shopSettingService.autoClearAfterPay());
+        vo.setUnpaidCancelMinutes(shopSettingService.unpaidCancelMinutes());
         return success(vo);
     }
 
     @GetMapping("/setting")
-    @Operation(summary = "门店设置：固定备用金、付款后是否默认自动清台、看板模块勾选。登录了就能看")
+    @Operation(summary = "门店设置：固定备用金、付款后是否默认自动清台、未结订单自动取消分钟数、看板模块勾选。登录了就能看")
     public CommonResult<SettingVO> setting() {
         SettingVO vo = new SettingVO();
         vo.setFloatAmount(shopSettingService.fixedFloat());
         vo.setAutoClearAfterPay(shopSettingService.autoClearAfterPay());
+        vo.setUnpaidCancelMinutes(shopSettingService.unpaidCancelMinutes());
         vo.setDashboardCards(shopSettingService.dashboardCards());
         return success(vo);
     }
@@ -124,6 +126,9 @@ public class BarShopController {
         if (reqVO.getAutoClearAfterPay() != null) {
             shopSettingService.saveAutoClear(Boolean.TRUE.equals(reqVO.getAutoClearAfterPay()));
         }
+        if (reqVO.getUnpaidCancelMinutes() != null) {
+            shopSettingService.saveUnpaidCancelMinutes(reqVO.getUnpaidCancelMinutes());
+        }
         return success(true);
     }
 
@@ -133,6 +138,17 @@ public class BarShopController {
     public CommonResult<Boolean> autoClearSave(@Valid @RequestBody AutoClearVO reqVO) {
         shopSettingService.saveAutoClear(Boolean.TRUE.equals(reqVO.getAutoClearAfterPay()));
         return success(true);
+    }
+
+    @PostMapping("/unpaid-cancel")
+    @Operation(summary = "0.9.6 #4 保存「未结订单超时自动取消」分钟数（0=关闭，1-120=分钟）。仅店主或后台管理权")
+    public CommonResult<Integer> unpaidCancelSave(@Valid @RequestBody UnpaidCancelVO reqVO) {
+        BarPermService.Perms perms = permService.current();
+        if (!perms.isOwner() && !perms.isCanAdmin()) {
+            permService.requireAdmin();
+        }
+        shopSettingService.saveUnpaidCancelMinutes(reqVO.getMinutes());
+        return success(shopSettingService.unpaidCancelMinutes());
     }
 
     @PostMapping("/dashboard-cards-save")
@@ -213,6 +229,8 @@ public class BarShopController {
         private String bizDate;
         /** 0.8.0 #14 付款后是否默认自动清台（false=不默认清台留桌，true=付款后自动清台） */
         private Boolean autoClearAfterPay;
+        /** 0.9.6 #4 未结订单超时自动取消分钟数（0=关闭，默认 10） */
+        private Integer unpaidCancelMinutes;
     }
 
     /** 门店设置。金额单位是分 */
@@ -225,6 +243,10 @@ public class BarShopController {
         private Integer floatAmount;
         /** 0.8.0 #14 付款后是否默认自动清台（可选） */
         private Boolean autoClearAfterPay;
+        /** 0.9.6 #4 未结订单超时自动取消分钟数（0 到 120，可选） */
+        @Min(value = 0, message = "不能小于 0 分钟")
+        @Max(value = BarShopSettingService.UNPAID_CANCEL_MAX, message = "最多 120 分钟")
+        private Integer unpaidCancelMinutes;
         /** 0.9.0 #11 看板勾选显示的模块列表（null=默认全显） */
         private java.util.List<String> dashboardCards;
     }
@@ -233,6 +255,14 @@ public class BarShopController {
     public static class AutoClearVO {
         @NotNull(message = "请选开还是关")
         private Boolean autoClearAfterPay;
+    }
+
+    @Data
+    public static class UnpaidCancelVO {
+        @NotNull(message = "请填分钟数")
+        @Min(value = 0, message = "不能小于 0 分钟")
+        @Max(value = BarShopSettingService.UNPAID_CANCEL_MAX, message = "最多 120 分钟")
+        private Integer minutes;
     }
 
     @Data

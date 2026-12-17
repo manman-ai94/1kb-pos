@@ -50,17 +50,18 @@ export function quickAddDraft(menuId: string, spec?: string, hold?: boolean, qty
 }
 
 export const placeRid = ridKeeper()
-export async function submitOrderDraft(goCheckout = false) {
-  if (live.busy) return
+export async function submitOrderDraft(goCheckout = false, prepay = false): Promise<boolean> {
+  if (live.busy) return false
   const tid = state.activeTableId as any
   const o = ord(tid)
-  if (!o) return
+  if (!o) return false
   if (!state.orderDraft.length) {
     if (goCheckout) {
       await startCheckout()
     }
-    return
+    return true
   }
+  const isPrepay = !!(prepay || goCheckout)
   // 同一样酒同一种规格的并成一行再下
   const merged: Record<string, any> = {}
   state.orderDraft.forEach((d: any) => {
@@ -73,7 +74,7 @@ export async function submitOrderDraft(goCheckout = false) {
   const cnt = state.orderDraft.reduce((s: number, d: any) => s + (Number(d.qty) || 1), 0)
   live.busy = true
   try {
-    await Api.placeOrder(o.id, Object.values(merged), undefined, placeRid.get())
+    await Api.placeOrder(o.id, Object.values(merged), undefined, placeRid.get(), false, isPrepay)
     placeRid.done()
     state.orderDraft = []
     // 0.9.5 #12 落单成功后清掉本桌暂存购物车，防再次进点单重复下单
@@ -88,18 +89,24 @@ export async function submitOrderDraft(goCheckout = false) {
     await refreshTables()
     if (goCheckout) {
       live.busy = false
-      showToast(`已落单 ${cnt} 份 · 进入结账`)
+      showToast(`已生成未结订单 ${cnt} 份 · 付清后自动出票`)
       await startCheckout()
-      return
+      return true
+    }
+    if (isPrepay) {
+      showToast(`已生成未结订单 ${cnt} 份 · 请扫码付清后出票`)
+      return true
     }
     state.subScreen = null
     ;(state as any).activeTableId = tid; state.selectedItemUid = null
     openOverlay('TableDetailSheet')
     showToast(`已落单 ${cnt} 份`)
+    return true
   } catch (e: any) {
     if (e && e.code === Api.REQUEST_ID_REUSED) placeRid.done()
     fail(e)
     refreshMenu().catch(() => {})
+    return false
   } finally { live.busy = false }
 }
 
@@ -292,9 +299,14 @@ export function calcCheckoutMetrics() {
     }
   }
   if (state.checkout.splitMode) {
-    // 按品分账：只算勾了的那几样，并精确扣减该批商品此前已收（如部分扣卡或中断组合支付已收现金）的实收额
+    // 按品分账：只算勾了的那几样（0.9.6 #7 多品换品待补差只按 swapDiffAmount 累加，0 的副行不回落原价）；
+    // 0.9.6 #16 若选中的批次含待核销团购套餐，保留 groupItems/groupDue 让结账页展示团购下方「验券」按钮
     const picked = activeItems.filter((i: any) => !i.isGroupPkg && (state.checkout.splitSelected as any[]).includes(i.uid))
-    const raw = picked.reduce((s: number, i: any) => s + (i.swapDiffPending && i.swapDiffAmount > 0 ? i.swapDiffAmount : i.price * i.qty), 0)
+    const pickedGroups = activeItems.filter((i: any) => i.isGroupPkg && (state.checkout.splitSelected as any[]).includes(i.uid))
+    const splitGroupDue = pickedGroups.length
+      ? Math.min(yuan(info.setDue || 0), pickedGroups.reduce((s: number, i: any) => s + (Number(i.price) || 0) * Math.max(1, (Number(i.qty) || 1) - (Number(i._couponCount) || 0)), 0))
+      : 0
+    const raw = picked.reduce((s: number, i: any) => s + (i.swapDiffPending ? (Number(i.swapDiffAmount) || 0) : i.price * i.qty), 0)
     const ids = picked.map((i: any) => Number(i._id)).filter((n: number) => n > 0).sort((a: number, b: number) => a - b)
     const mark = ids.join(',')
     const batchPaidFen = mark && Array.isArray(info.payments)
@@ -304,7 +316,7 @@ export function calcCheckoutMetrics() {
       : 0
     const batchPaid = yuan(batchPaidFen)
     const batchRem = Math.max(0, Math.round((raw - batchPaid) * 100) / 100)
-    return { t, sb, isSingleSubBill: t.subBills.length === 1, linkedT: null, activeItems, groupItems: [], groupDue: 0, normalRaw: raw, normalDue: Math.max(0, Math.min(batchRem, yuan(info.normalDue))), minDiff: 0, depositDeduct: 0, persistedPaid: batchPaid, depositRefund: 0, wipeAmount: yuan(info.reduceAmount || 0) }
+    return { t, sb, isSingleSubBill: t.subBills.length === 1, linkedT: null, activeItems, groupItems: pickedGroups, groupDue: splitGroupDue, normalRaw: raw, normalDue: Math.max(0, Math.min(batchRem, yuan(info.normalDue))), minDiff: 0, depositDeduct: 0, persistedPaid: batchPaid, depositRefund: 0, wipeAmount: yuan(info.reduceAmount || 0) }
   }
   return {
     t, sb, isSingleSubBill: t.subBills.length === 1, linkedT: null, activeItems, groupItems,
@@ -360,7 +372,7 @@ export async function collectFor(orderId: number, ch: string, amountYuan: number
 export async function afterMoney(tid: string, label: string, amount: number) {
   const autoClear = !!(state as any).autoClearAfterPay
   await loadPay()
-  if (P.info.status !== 1 && P.info.remaining === 0 && autoClear) { await Api.settle(P.orderId, true); await loadPay() }
+  if (P.info.status !== 1 && P.info.remaining === 0 && (autoClear || amount <= 0)) { await Api.settle(P.orderId, autoClear); await loadPay() }
   await refreshTables()
   const still = state.tables.find((x: any) => x.id === tid)
   if (P.info.status === 1 && !autoClear && still && still.status === 'pending_clear') {
@@ -439,21 +451,26 @@ function giftsOfDetail(d: any) {
  * 套餐里的一杯不单列（跟着套餐那一行）。金额是元：要收钱的那行用后端的 amount（单价 × 要收钱的份数），送的写 0，退掉的写原价（界面上灰杠）
  */
 export function batchesOfDetail(d: any, orderNo5: string) {
-  return ((d && d.batches) || []).slice().sort((a: any, b: any) => (a.batchNo || 0) - (b.batchNo || 0)).map((b: any) => {
-    const items: any[] = []
-    ;(b.items || []).forEach((it: any) => {
-      if (it.kind === Api.KIND_IN_SET) return
-      const left = Math.max(0, (it.quantity || 0) - (it.voidQuantity || 0))
-      const gift = Math.min(it.giftQuantity || 0, left)
-      const charged = left - gift
-      const voidQty = it.voidQuantity || 0
-      const row = { name: it.productName || '', price: yuan(it.unitPrice || 0), openGift: !!it.openGift }
-      if (charged > 0) items.push({ ...row, qty: charged, amount: yuan(it.amount != null ? it.amount : (it.unitPrice || 0) * charged), gifted: false, voided: false })
-      if (gift > 0) items.push({ ...row, qty: gift, price: 0, amount: 0, gifted: true, voided: false })
-      if (voidQty > 0) items.push({ ...row, qty: voidQty, amount: yuan((it.unitPrice || 0) * voidQty), gifted: false, voided: true })
+  return ((d && d.batches) || [])
+    .filter((b: any) => !b.prepayCanceled)
+    .slice()
+    .sort((a: any, b: any) => (a.batchNo || 0) - (b.batchNo || 0))
+    .map((b: any) => {
+      const items: any[] = []
+      ;(b.items || []).forEach((it: any) => {
+        if (it.kind === Api.KIND_IN_SET) return
+        const left = Math.max(0, (it.quantity || 0) - (it.voidQuantity || 0))
+        const gift = Math.min(it.giftQuantity || 0, left)
+        const charged = left - gift
+        const voidQty = it.voidQuantity || 0
+        const couponCodes = it.kind === Api.KIND_SET && Array.isArray(it.couponCodes) ? it.couponCodes : []
+        const row = { name: it.productName || '', price: yuan(it.unitPrice || 0), openGift: !!it.openGift, isGroupPkg: it.kind === Api.KIND_SET, couponCodes }
+        if (charged > 0) items.push({ ...row, qty: charged, amount: yuan(it.amount != null ? it.amount : (it.unitPrice || 0) * charged), gifted: false, voided: false })
+        if (gift > 0) items.push({ ...row, qty: gift, price: 0, amount: 0, gifted: true, voided: false })
+        if (voidQty > 0) items.push({ ...row, qty: voidQty, amount: yuan((it.unitPrice || 0) * voidQty), gifted: false, voided: true })
+      })
+      return { batchNo: b.batchNo || 0, time: b.orderedAt ? hhmm(b.orderedAt) : '', orderNo5, staff: b.orderedByName || '', items }
     })
-    return { batchNo: b.batchNo || 0, time: b.orderedAt ? hhmm(b.orderedAt) : '', orderNo5, staff: b.orderedByName || '', items }
-  })
 }
 let extraSeq = 0
 /**

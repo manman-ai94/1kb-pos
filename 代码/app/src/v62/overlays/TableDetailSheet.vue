@@ -13,7 +13,7 @@ import {
   giftItems, promptVoidOrRefund, declineCrossTableGift,
   openTargetTablePicker, openBatchTransferPicker, addSubBill, openEditTableSheet, updateTableStaff,
   canVoidDirect, reviewVoidItem, openManualRefundModal, undoTableTopups,
-  openGrouponScanModal, openReopenTableModal,
+  openGrouponScanModal, openReopenTableModal, cancelPrepayBatchNow,
 } from '../logic/tables'
 import { buildStaffChoices, filterStaffChoices, type StaffChoice } from '../logic/staffSearch'
 import { quickBottleCheckInFromTable, openLockerCardModal } from '../logic/lockers'
@@ -193,6 +193,9 @@ interface BatchCard {
   payTxtCls: string
   payDotCls: string
   payLabel: string
+  couponCodes?: string[]
+  isPrepayPending?: boolean
+  prepayRemainText?: string
   total: number
   commStaff: string
   mergedFrom: string
@@ -234,8 +237,19 @@ function formatRemainBottle(remain: any): string {
   return (n / 10).toFixed(1) + '支'
 }
 
-function resolvePaidLabel(items: any[]): { label: string; cls: string } {
-  if (items.some((i: any) => i.isGroupPkg)) return { label: '团购已核', cls: 'k63-td-ch-grp' }
+function resolvePaidLabel(items: any[]): { label: string; cls: string; couponCodes?: string[] } {
+  if (items.some((i: any) => i.isGroupPkg)) {
+    const codes: string[] = []
+    items.forEach((i: any) => {
+      if (i.isGroupPkg && Array.isArray(i._couponCodes)) {
+        i._couponCodes.forEach((code: string) => {
+          const clean = String(code || '').trim()
+          if (clean && !codes.includes(clean)) codes.push(clean)
+        })
+      }
+    })
+    return { label: '团购已核', cls: 'k63-td-ch-grp', couponCodes: codes }
+  }
   const methods = new Set<string>()
   items.forEach((i: any) => {
     const raw = String((i && i._payMethod) || '').trim()
@@ -308,7 +322,20 @@ const consumeBatches = computed<BatchCard[]>(() => {
     const allPaid = !allVoided && c.items.every((i: any) => i.paidOnline || i.gifted || i.voided)
     const hasGroup = c.items.some((i: any) => i.isGroupPkg && !i.voided)
     const hasSwapDiff = c.items.some((i: any) => !i.voided && i.swapDiffPending)
-    const isUnpaidPending = c.items.some((i: any) => !i.voided && (i._unpaidOrder || (i.isGroupPkg && !i.paidOnline)))
+    const isPrepay = !allVoided && !allPaid && c.items.some((i: any) => !i.voided && i._prepayPending)
+    const isUnpaidPending = isPrepay || c.items.some((i: any) => !i.voided && (i._unpaidOrder || (i.isGroupPkg && !i.paidOnline)))
+    c.isPrepayPending = isPrepay
+    c.prepayRemainText = ''
+    if (isPrepay) {
+      const expRaw = c.items.find((i: any) => i._prepayExpireAt)?._prepayExpireAt
+      if (expRaw) {
+        const expMs = typeof expRaw === 'number' ? expRaw : new Date(String(expRaw).replace(' ', 'T')).getTime()
+        if (!Number.isNaN(expMs)) {
+          const leftMin = Math.max(1, Math.ceil((expMs - Date.now()) / 60000))
+          c.prepayRemainText = `${leftMin}分后自动取消`
+        }
+      }
+    }
     if (allVoided) {
       c.isPostpay = false
       c.payState = 'paid'
@@ -325,7 +352,7 @@ const consumeBatches = computed<BatchCard[]>(() => {
       c.payTxtCls = 'k63-td-unpaid-txt'
       c.payLabel = '待补差'
       c.payDotCls = 'k63-td-ch-wx'
-      c.total = c.items.reduce((s: number, i: any) => s + (i.voided ? 0 : (i.swapDiffPending && i.swapDiffAmount > 0 ? i.swapDiffAmount : i.price * i.qty)), 0)
+      c.total = c.items.reduce((s: number, i: any) => s + (i.voided ? 0 : (i.swapDiffPending ? (Number(i.swapDiffAmount) || 0) : i.price * i.qty)), 0)
     } else if (allPaid) {
       const pm = resolvePaidLabel(c.items)
       c.isPostpay = false
@@ -334,6 +361,7 @@ const consumeBatches = computed<BatchCard[]>(() => {
       c.barCls = hasGroup ? 'k63-td-bar-grp' : 'k63-td-bar-red'
       c.payLabel = pm.label
       c.payDotCls = pm.cls
+      c.couponCodes = pm.couponCodes || []
     } else if (isUnpaidPending) {
       c.isPostpay = true
       c.payState = 'unpaid'
@@ -341,7 +369,7 @@ const consumeBatches = computed<BatchCard[]>(() => {
       c.barCls = hasGroup ? 'k63-td-bar-grp' : 'k63-td-bar-red'
       c.payTapCls = 'k63-td-pay-tap-red'
       c.payTxtCls = 'k63-td-unpaid-txt'
-      c.payLabel = hasGroup ? '未结·待核券' : '未结'
+      c.payLabel = hasGroup ? '未结·待核券' : (isPrepay ? '未结·未出票' : '未结')
       c.payDotCls = 'k63-td-ch-wx'
     } else {
       c.isPostpay = true
@@ -426,6 +454,22 @@ function onTransferBatch(c: BatchCard) {
   openBatchTransferPicker(t.value.id, c.batchId, c.batchNo, c.orderNo5, c.id)
 }
 
+// 0.9.6 #4 手动取消先付后出票「未结订单」
+function onCancelPrepayBatch(c: BatchCard) {
+  if (!t.value || !c.isPrepayPending) return
+  uni.showModal({
+    title: '取消未结订单',
+    content: `确认取消单号 ${c.orderNo5} 的未结订单（未出吧台票，共 ${fmtMoney2(c.total)}）？取消后不会计入退品损耗。`,
+    confirmText: '确认取消',
+    cancelText: '再想想',
+    success: (res) => {
+      if (res.confirm && t.value) {
+        cancelPrepayBatchNow(c.batchId, t.value.id, c.batchNo)
+      }
+    },
+  })
+}
+
 // 4) 充值记录
 const topupOrders = computed<any[]>(() => {
   if (!t.value) return []
@@ -507,7 +551,17 @@ function confirmInlineVoidApprove() {
 function onPaySwapDiff(it: any) {
   if (!t.value || !it) return
   if (qrOnly.value) return openStaffQrPaySheet(t.value.id)
-  startCheckout([it.uid])
+  const reqId = it.swapRequestId
+  const uids = reqId && sb.value
+    ? sb.value.items.filter((x: any) => !x.voided && x.swapDiffPending && x.swapRequestId === reqId).map((x: any) => x.uid)
+    : [it.uid]
+  startCheckout(uids.length ? uids : [it.uid])
+}
+function isPrimarySwapDiffItem(c: BatchCard, it: any): boolean {
+  if (!it || !it.swapDiffPending) return false
+  const first = (c.items || []).find((x: any) => !x.voided && x.swapDiffPending && x.swapRequestId === it.swapRequestId && Number(x.swapDiffAmount) > 0)
+    || (c.items || []).find((x: any) => !x.voided && x.swapDiffPending && x.swapRequestId === it.swapRequestId)
+  return !first || first.uid === it.uid
 }
 function openApprovalsFromTable() {
   closeOverlay()
@@ -602,7 +656,9 @@ function onClearTableBtn() {
 // 0.7.0 #13 支持多选批量退品（R2-P0：换品待补差商品严禁直接退品，须点「取消换品」或补清差价）
 function doVoidChecked() {
   if (!checkedItems.value.length) return showToast('请先勾选要退的商品', true)
-  const list = checkedItems.value.filter((i: any) => !i.swapDiffPending)
+  const nonPrepay = checkedItems.value.filter((i: any) => !i._prepayPending)
+  if (!nonPrepay.length) return showToast('未结未出票订单请直接点击卡片右上角「取消订单」', true)
+  const list = nonPrepay.filter((i: any) => !i.swapDiffPending)
   if (!list.length) return showToast('待补差商品请直接点击「取消换品」或先补清差价', true)
   if (list.length === 1) {
     const first = list[0]
@@ -617,23 +673,39 @@ function doVoidChecked() {
 
 function doSwapChecked() {
   if (!checkedItems.value.length) return showToast('请先勾选要换的商品', true)
-  const first = checkedItems.value[0]
-  if (first.isGroupPkg || first.gifted || first.voided || first.pendingVoid || first.swapDiffPending) {
+  const invalid = checkedItems.value.find((i: any) => i.isGroupPkg || i.gifted || i.voided || i.pendingVoid || i.swapDiffPending || i._wine)
+  if (invalid) {
     return showToast('团购套餐、赠品、挂审或待补差商品不支持换品', true)
   }
-  // 0.9.0 #9 已付款商品走换品审批（新价>=原价，平价直出票、高价挂起待补差）
-  if (first.paidOnline || (sb.value && sb.value._settled)) {
+  const onTablePaid = !!(sb.value && sb.value._settled)
+  const paidList = checkedItems.value.filter((i: any) => i.paidOnline || onTablePaid)
+  // 0.9.6 #7 支持勾选 1 件或多件已付款商品走换品（1换多 / 多换多，新总价>=原总价）
+  if (paidList.length === checkedItems.value.length) {
+    const oldItems = paidList.map((i: any) => ({
+      uid: i.uid,
+      itemId: i._id,
+      name: i.name,
+      qty: Math.max(1, Number(i.qty) || 1),
+      amount: (Number(i.price) || 0) * Math.max(1, Number(i.qty) || 1),
+    }))
+    const totalAmount = oldItems.reduce((s: number, x: any) => s + x.amount, 0)
+    const first = oldItems[0]
     checkedUids.value = []
     openOverlay('SwapItemModal', {
       itemUid: first.uid,
-      itemId: first._id,
+      itemId: first.itemId,
       itemName: first.name,
-      itemQty: Math.max(1, Number(first.qty) || 1),
-      itemAmount: (Number(first.price) || 0) * Math.max(1, Number(first.qty) || 1),
+      itemQty: first.qty,
+      itemAmount: totalAmount,
+      oldItems,
     })
     return
   }
+  if (paidList.length > 0) {
+    return showToast('已付款与未付款商品不能混选换品，请分开勾选', true)
+  }
   // 未付款后结商品直接退品重下单
+  const first = checkedItems.value[0]
   promptVoidOrRefund(first.uid, false)
   showToast(`未付款商品请直接退掉「${first.name}」后重新点单`)
 }
@@ -644,8 +716,8 @@ function doGiftChecked() {
     startOrdering('gift')
     return
   }
-  const targets = checkedItems.value.filter((i: any) => !i.gifted && !i.paidOnline && !i.isGroupPkg && !i.voided && !i.pendingVoid && !i.swapDiffPending && !i._wine)
-  if (!targets.length) return showToast('勾选的商品已付/已赠/挂审/待补差或为团购套餐，无法改赠', true)
+  const targets = checkedItems.value.filter((i: any) => !i._prepayPending && !i.gifted && !i.paidOnline && !i.isGroupPkg && !i.voided && !i.pendingVoid && !i.swapDiffPending && !i._wine)
+  if (!targets.length) return showToast('勾选的商品未付未出票或不可改赠，未结订单请付清后操作或点击取消订单', true)
   const uids = targets.map((i: any) => i.uid)
   giftItems(uids)
   const uidSet = new Set(uids)
@@ -974,8 +1046,12 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
               <view v-for="c in consumeBatches" :key="c.id" class="k63-td-bcard" :class="c.cardCls">
                 <view class="k63-td-bar" :class="c.barCls"></view>
                 <view class="k63-td-bhead">
-                  <text class="k63-td-btime font-mono-num">{{ c.time }}</text>
-                  <view class="flex items-center gap-1.5">
+                  <view class="flex items-center gap-1.5 min-w-0">
+                    <text class="k63-td-btime font-mono-num">{{ c.time }}</text>
+                    <text v-if="c.prepayRemainText" class="text-[9.5px] text-[#E06478] font-mono-num truncate" data-qa="td-prepay-remain">{{ c.prepayRemainText }}</text>
+                  </view>
+                  <view class="flex items-center gap-1.5 shrink-0">
+                    <text v-if="c.isPrepayPending" class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-[#C4253D]/15 text-[#E06478] border border-[#C4253D]/35" data-qa="td-batch-cancel" @click.stop="onCancelPrepayBatch(c)">取消订单</text>
                     <text v-if="c.canTransfer" class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/[0.08] text-[#E5E8F0] border border-white/[0.14]" data-qa="td-batch-transfer" @click.stop="onTransferBatch(c)">转单</text>
                     <text v-if="c.mergedFrom" class="k63-d1-stamp" data-qa="td-merged-badge">并</text>
                     <text class="k63-td-bono font-mono-num">单号 {{ c.orderNo5 }}</text>
@@ -1003,7 +1079,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                       <text class="k63-td-bprice font-mono-num" :class="it.gifted || it.voided ? 'k63-td-bprice-zero' : ''">{{ it.gifted || it.voided ? '¥0.00' : fmtMoney2(it.price * it.qty) }}</text>
                     </view>
                     <view v-if="it.pendingVoid" class="k63-audit-bar" @click.stop>
-                      <text v-if="it.pendingReqType === 2" class="truncate">待审换品：换 {{ it.pendingSwapProductName }} ×{{ it.pendingSwapQty }}{{ it.pendingSwapDiffAmount > 0 ? '（补差 ' + fmt(it.pendingSwapDiffAmount) + '）' : '（平价）' }}</text>
+                      <text v-if="it.pendingReqType === 2" class="truncate">待审换品：换 {{ it.pendingSwapProductName }}{{ String(it.pendingSwapProductName || '').includes('×') ? '' : (' ×' + it.pendingSwapQty) }}{{ it.pendingSwapDiffAmount > 0 ? '（补差 ' + fmt(it.pendingSwapDiffAmount) + '）' : '（平价）' }}</text>
                       <text v-else-if="it.pendingReqType === 3" class="truncate">待审超额赠：{{ it.pendingVoidReason || '超额赠送申请' }}</text>
                       <text v-else class="truncate">待审退品：{{ it.pendingVoidReason || '申请退品' }}</text>
                       <view v-if="canApproveItemReq(it)" class="k63-audit-acts">
@@ -1012,8 +1088,8 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                       </view>
                       <text v-else class="shrink-0">待管理员审批</text>
                     </view>
-                    <view v-if="it.swapDiffPending" class="k63-audit-bar" data-qa="td-swap-diff-bar" @click.stop>
-                      <text class="truncate">换品待补差 {{ fmt(it.swapDiffAmount) }} · 付清后出吧台票</text>
+                    <view v-if="isPrimarySwapDiffItem(c, it)" class="k63-audit-bar" data-qa="td-swap-diff-bar" @click.stop>
+                      <text class="truncate">换品待补差 {{ fmt(c.total) }} · 付清后出吧台票</text>
                       <view class="k63-audit-acts">
                         <view v-if="canApproveVoid" class="k63-audit-no" data-qa="td-swap-cancel-btn" @click="cancelSwapDiffItem(it._id)">取消换品</view>
                         <view class="k63-audit-ok" data-qa="td-swap-pay-btn" @click="onPaySwapDiff(it)">去补差</view>
@@ -1043,7 +1119,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                   </view>
                   <view v-else class="k63-td-bsum font-mono-num">
                     <view class="k63-td-chdot" :class="c.payDotCls"></view>
-                    <text class="k63-td-chtag">{{ c.payLabel }}</text>
+                    <text class="k63-td-chtag" data-qa="td-batch-paid-label">{{ c.payLabel }}{{ c.couponCodes && c.couponCodes.length ? ' · 券码 ' + c.couponCodes.join(' / ') : '' }}</text>
                     <text class="k63-td-chamt">{{ fmtMoney2(c.total) }}</text>
                   </view>
                 </view>
@@ -1154,7 +1230,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                 <view class="k63-td-bar" :class="c.barCls || 'k63-td-bar-gift'"></view>
                 <view class="k63-td-bhead">
                   <text class="k63-td-btime font-mono-num">{{ c.time }}</text>
-                  <view class="flex items-center gap-1.5">
+                  <view class="flex items-center gap-1.5 shrink-0">
                     <text v-if="c.canTransfer" class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/[0.08] text-[#E5E8F0] border border-white/[0.14]" data-qa="td-batch-transfer" @click.stop="onTransferBatch(c)">转单</text>
                     <text v-if="c.mergedFrom" class="k63-d1-stamp" data-qa="td-merged-badge">并</text>
                     <text class="k63-td-bono font-mono-num">单号 {{ c.orderNo5 }}</text>

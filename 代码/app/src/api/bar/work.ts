@@ -131,12 +131,16 @@ export interface ShopSetting {
   floatAmount: number
   /** 0.8.0 #14 付款后是否默认自动清台 */
   autoClearAfterPay?: boolean
+  /** 0.9.6 #4 未结订单超时自动取消分钟数（0=关闭，默认 10） */
+  unpaidCancelMinutes?: number
   /** 0.9.0 #11 看板勾选显示的模块列表（null=全显） */
   dashboardCards?: string[] | null
 }
 export const getShopSetting = () => request<ShopSetting>('GET', '/bar/shop/setting')
 export const saveAutoClearSetting = (autoClearAfterPay: boolean) =>
   request<boolean>('POST', '/bar/shop/auto-clear-save', { autoClearAfterPay })
+export const saveUnpaidCancelMinutes = (minutes: number) =>
+  request<number>('POST', '/bar/shop/unpaid-cancel', { minutes })
 export const saveDashboardCards = (cards: string[] | null) =>
   request<boolean>('POST', '/bar/shop/dashboard-cards-save', { cards })
 

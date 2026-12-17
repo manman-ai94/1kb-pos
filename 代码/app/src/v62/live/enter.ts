@@ -50,6 +50,8 @@ export async function enterLive() {
     memberOn: me.modules.includes('member'),
     // 0.8.0 #14 付款后是否默认自动清台（默认 false：付完留桌变消费红卡，不自动清台）
     autoClearAfterPay: !!(me as any).autoClearAfterPay,
+    // 0.9.6 #4 未结订单超时自动取消分钟数（默认 10 分钟，0=关闭）
+    unpaidCancelMinutes: (me as any).unpaidCancelMinutes != null ? Number((me as any).unpaidCancelMinutes) : 10,
     // 6.3 看板：对比基线默认看上周同一天；存酒唤醒的名单等取到了再填（不清的话会看到演示店的客人）
     bossBaselineKey: 'lastWeekDay', wakeLockers: [], lockerRemindedGuests: {}, smsAutoFallback: false,
     lockerWakeTab: 'urgent', lockerWakeTone: 'casual', lockerWakeGuestTail: null,

@@ -43,6 +43,8 @@ export interface ApprovalItem {
   swapQuantity?: number | null
   swapDiffAmount?: number | null
   swapNewItemId?: number | null
+  swapOldItems?: { itemId: number; productName: string; unitPrice: number; quantity: number; amount: number }[] | null
+  swapNewItems?: { productId: number; productName: string; unitPrice: number; quantity: number; amount: number; newItemId?: number | null }[] | null
   overGiftAmount?: number | null
   overGiftSummary?: string | null
 }
@@ -56,7 +58,14 @@ export const getApprovalList = (tab: 'pending' | 'history' = 'pending', reqType?
   return request<ApprovalItem[]>('GET', '/bar/approval/list', q)
 }
 
-export const submitSwapRequest = (body: { itemId: number; newProductId: number; newQuantity: number; reason: string }) =>
+export const submitSwapRequest = (body: {
+  itemId?: number
+  itemIds?: number[]
+  newProductId?: number
+  newQuantity?: number
+  newItems?: { productId: number; quantity: number }[]
+  reason: string
+}) =>
   request<{ mode: string; requestId: number }>('POST', '/bar/approval/swap-submit', body)
 
 export const submitOverGiftRequest = (body: { orderId: number; itemIds?: number[]; items?: PlaceItem[]; reason: string }) =>

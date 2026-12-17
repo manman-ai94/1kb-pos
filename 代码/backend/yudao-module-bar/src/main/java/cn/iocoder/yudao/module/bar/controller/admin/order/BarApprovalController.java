@@ -114,6 +114,19 @@ public class BarApprovalController {
                 vo.setSwapQuantity(r.getSwapQuantity());
                 vo.setSwapDiffAmount(r.getSwapDiffAmount());
                 vo.setSwapNewItemId(r.getSwapNewItemId());
+                BarVoidApprovalService.SwapPayload sp = BarVoidApprovalService.parseSwapPayload(r);
+                if (sp != null) {
+                    vo.setSwapOldItems(sp.getOldItems());
+                    vo.setSwapNewItems(sp.getNewItems());
+                    if (sp.getOldTotal() != null) {
+                        vo.setItemAmount(sp.getOldTotal());
+                    }
+                    if (sp.getOldItems() != null && sp.getOldItems().size() > 1) {
+                        vo.setItemName(sp.getOldItems().stream()
+                                .map(x -> x.getProductName() + "×" + x.getQuantity())
+                                .collect(Collectors.joining("、")));
+                    }
+                }
             } else if (rt == BarVoidRequestDO.TYPE_OVER_GIFT) {
                 vo.setOverGiftAmount(r.getOverGiftAmount());
                 if (r.getExtraJson() != null && !r.getExtraJson().isBlank()) {
@@ -132,10 +145,18 @@ public class BarApprovalController {
     }
 
     @PostMapping("/swap-submit")
-    @Operation(summary = "0.9.0 #9 提交已付款商品换品审批（新价<原价直接拦截）")
+    @Operation(summary = "0.9.0 #9 / 0.9.6 #7 提交已付款商品换品审批（支持 1 换多 / 多换多，新总价<原总价直接拦截）")
     public CommonResult<SubmitRespVO> submitSwap(@Valid @RequestBody SwapSubmitReqVO reqVO) {
-        BarVoidApprovalService.SubmitResult r = approvalService.submitSwap(
-                reqVO.getItemId(), reqVO.getNewProductId(), reqVO.getNewQuantity(), reqVO.getReason());
+        List<Long> oldIds = (reqVO.getItemIds() != null && !reqVO.getItemIds().isEmpty())
+                ? reqVO.getItemIds()
+                : (reqVO.getItemId() == null ? List.of() : List.of(reqVO.getItemId()));
+        List<BarVoidApprovalService.SwapTarget> targets = (reqVO.getNewItems() != null && !reqVO.getNewItems().isEmpty())
+                ? reqVO.getNewItems().stream()
+                    .map(x -> new BarVoidApprovalService.SwapTarget(x.getProductId(), x.getQuantity()))
+                    .toList()
+                : (reqVO.getNewProductId() == null ? List.of()
+                    : List.of(new BarVoidApprovalService.SwapTarget(reqVO.getNewProductId(), reqVO.getNewQuantity())));
+        BarVoidApprovalService.SubmitResult r = approvalService.submitSwap(oldIds, targets, reqVO.getReason());
         return success(new SubmitRespVO(r.mode(), r.requestId()));
     }
 
@@ -183,14 +204,28 @@ public class BarApprovalController {
     }
 
     @Data
-    public static class SwapSubmitReqVO {
-        @NotNull(message = "请选要换的原商品")
-        private Long itemId;
+    public static class SwapTargetVO {
         @NotNull(message = "请选要换购的新商品")
+        private Long productId;
+        @Min(value = 1, message = "数量至少为 1")
+        @Max(value = 99, message = "数量最多 99")
+        private Integer quantity = 1;
+    }
+
+    @Data
+    public static class SwapSubmitReqVO {
+        /** 兼容旧单品换品入参 */
+        private Long itemId;
+        /** 0.9.6 #7 多原品换品：选中 1 件或多件原已付商品编号 */
+        private List<Long> itemIds;
+        /** 兼容旧单品换品入参 */
         private Long newProductId;
         @Min(value = 1, message = "数量至少为 1")
         @Max(value = 99, message = "数量最多 99")
         private Integer newQuantity = 1;
+        /** 0.9.6 #7 多新品换品：目标新商品及数量列表 */
+        @Valid
+        private List<SwapTargetVO> newItems;
         @NotBlank(message = "请填写或选择换品原因")
         @Size(max = 50, message = "原因最多 50 字")
         private String reason;
@@ -253,6 +288,8 @@ public class BarApprovalController {
         private Integer swapQuantity;
         private Integer swapDiffAmount;
         private Long swapNewItemId;
+        private List<BarVoidApprovalService.SwapOldEntry> swapOldItems;
+        private List<BarVoidApprovalService.SwapNewEntry> swapNewItems;
         private Integer overGiftAmount;
         private String overGiftSummary;
     }

@@ -10,6 +10,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.SHOP_FLOAT_INVALID;
+import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.SHOP_UNPAID_CANCEL_INVALID;
 
 /**
  * 门店设置。
@@ -26,6 +27,9 @@ public class BarShopSettingService {
 
     /** 固定备用金最多 10 万元，单位：分 */
     public static final int FLOAT_MAX = 100_000_00;
+    /** 0.9.6 #4 未结订单默认自动取消分钟数（10 分钟）与上限（120 分钟） */
+    public static final int UNPAID_CANCEL_DEFAULT = 10;
+    public static final int UNPAID_CANCEL_MAX = 120;
 
     @Resource
     private BarShopSettingMapper settingMapper;
@@ -42,7 +46,26 @@ public class BarShopSettingService {
         defaults.setFloatAmount(0);
         defaults.setPositionsSeeded(false);
         defaults.setAutoClearAfterPay(false);
+        defaults.setUnpaidCancelMinutes(UNPAID_CANCEL_DEFAULT);
         return defaults;
+    }
+
+    /** 0.9.6 #4 未结订单超时自动取消分钟数（0=关闭自动取消，默认 10 分钟） */
+    public int unpaidCancelMinutes() {
+        Integer m = get().getUnpaidCancelMinutes();
+        return m == null ? UNPAID_CANCEL_DEFAULT : Math.max(0, Math.min(UNPAID_CANCEL_MAX, m));
+    }
+
+    /** 0.9.6 #4 保存未结订单超时自动取消分钟数（0 到 120 分钟；0=关闭） */
+    public void saveUnpaidCancelMinutes(int minutes) {
+        if (minutes < 0 || minutes > UNPAID_CANCEL_MAX) {
+            throw exception(SHOP_UNPAID_CANCEL_INVALID);
+        }
+        BarShopSettingDO row = ensureRow();
+        BarShopSettingDO update = new BarShopSettingDO();
+        update.setId(row.getId());
+        update.setUnpaidCancelMinutes(minutes);
+        settingMapper.updateById(update);
     }
 
     /** 0.8.0 #14 付款后是否默认自动清台（默认 false：不默认清台） */
@@ -134,6 +157,7 @@ public class BarShopSettingService {
         created.setFloatAmount(0);
         created.setPositionsSeeded(false);
         created.setAutoClearAfterPay(false);
+        created.setUnpaidCancelMinutes(UNPAID_CANCEL_DEFAULT);
         try {
             settingMapper.insert(created);
             return created;

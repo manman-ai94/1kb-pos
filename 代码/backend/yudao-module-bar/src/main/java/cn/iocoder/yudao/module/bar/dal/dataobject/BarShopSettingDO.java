@@ -33,5 +33,7 @@ public class BarShopSettingDO extends BaseDO {
     private List<String> dashboardCards;
     /** 0.9.3 支付方式计提六个开关（JSON），只有店主能改。空 = 默认（见 BarPayCommissionService） */
     private String payCommissionJson;
+    /** 0.9.6 #4 未结订单超时自动取消分钟数（默认 10 分钟，0=关闭自动取消，1-120=分钟） */
+    private Integer unpaidCancelMinutes;
 
 }

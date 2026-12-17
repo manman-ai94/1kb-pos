@@ -42,9 +42,38 @@ public class BarGrouponScanService {
 
     @Transactional(rollbackFor = Exception.class)
     public ScanResult scanVerify(Long orderId, String rawCode, Long grouponId, String requestId) {
+        return scanVerify(orderId, rawCode, grouponId, null, requestId);
+    }
+
+    /**
+     * 0.9.6 #16 扩展 targetItemId：
+     * - targetItemId != null：抵扣本单已点待核销的团购套餐行（不重复下单，直接核销该行）；
+     * - targetItemId == null：扫码验券并自动新挂入对应团购套餐（或 1K 系统商品券）。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public ScanResult scanVerify(Long orderId, String rawCode, Long grouponId, Long targetItemId, String requestId) {
         String code = rawCode == null ? "" : rawCode.trim();
         if (code.length() < 4 || code.length() > 32) {
             throw exception(GROUPON_SCAN_CODE_INVALID);
+        }
+        // 0.9.6 #16 指定抵扣本单已点待核销团购商品行
+        if (targetItemId != null) {
+            // 系统赠送商品券（1K...）不能拿来抵扣第三方团购套餐
+            if (code.toUpperCase().startsWith("1K") || memberCouponService.existsByCode(code)) {
+                throw exception(GROUPON_OFFSET_INVALID);
+            }
+            BarOrderItemDO targetItem = itemMapper.selectById(targetItemId);
+            if (targetItem == null
+                    || !orderId.equals(targetItem.getOrderId())
+                    || BarOrderItemDO.kindOf(targetItem.getKind()) != BarOrderItemDO.KIND_SET) {
+                throw exception(GROUPON_OFFSET_INVALID);
+            }
+            // 同 requestId 弱网重试由 payGroupon 锁单后先查防重原样放行，剩余可核张数在锁内 planSet 严检
+            payService.payGrouponKeepOpen(orderId, BarPaymentDO.GROUPON_SET, targetItem.getId(),
+                    targetItem.getGrouponId(), targetItem.getGrouponPlatform(),
+                    1, null, List.of(code), requestId);
+            return new ScanResult(targetItem.getId(), targetItem.getGrouponId(),
+                    targetItem.getProductName(), targetItem.getUnitPrice(), targetItem.getGrouponPlatform(), "groupon_offset");
         }
         // 0.9.2 #4 统一验券入口：1K 开头系统商品券码或命中本店系统商品券时严格走系统赠券通道（严禁输错 1K 券码回落记成虚假团购营收）
         if (code.toUpperCase().startsWith("1K") || memberCouponService.existsByCode(code)) {

@@ -36,6 +36,8 @@ export interface MeInfo {
   bizDate: string
   /** 0.8.0 #14 付款后是否默认自动清台（false=不默认清台，true=自动清台） */
   autoClearAfterPay?: boolean
+  /** 0.9.6 #4 未结订单超时自动取消分钟数（0=关闭，默认 10） */
+  unpaidCancelMinutes?: number
 }
 
 /**

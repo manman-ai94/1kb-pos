@@ -40,6 +40,36 @@ public class BarVoidApprovalService {
 
     public record PendingSummary(int total, int voidCount, int swapCount, int overGiftCount) {}
 
+    public record SwapTarget(Long productId, Integer quantity) {}
+
+    @Data
+    public static class SwapOldEntry {
+        private Long itemId;
+        private String productName;
+        private Integer unitPrice;
+        private Integer quantity;
+        private Integer amount;
+    }
+
+    @Data
+    public static class SwapNewEntry {
+        private Long productId;
+        private String productName;
+        private Integer unitPrice;
+        private Integer quantity;
+        private Integer amount;
+        private Long newItemId;
+    }
+
+    @Data
+    public static class SwapPayload {
+        private List<SwapOldEntry> oldItems;
+        private List<SwapNewEntry> newItems;
+        private Integer oldTotal;
+        private Integer newTotal;
+        private Long newBatchId;
+    }
+
     @Data
     public static class OverGiftPayload {
         /** items（已有商品改赠） 或 place（赠送点单新选） */
@@ -90,7 +120,7 @@ public class BarVoidApprovalService {
         return hook != null && hook.viaChannel(paymentId);
     }
 
-    /** 提取一条审批单覆盖的全部商品明细 ID（含多选超额赠送 extraJson.itemIds） */
+    /** 提取一条审批单覆盖的全部商品明细 ID（含多选超额赠送与 0.9.6 #7 多原品换品 extraJson） */
     public static Set<Long> coveredItemIds(BarVoidRequestDO r) {
         Set<Long> out = new LinkedHashSet<>();
         if (r == null) {
@@ -99,7 +129,8 @@ public class BarVoidApprovalService {
         if (r.getItemId() != null) {
             out.add(r.getItemId());
         }
-        if (BarVoidRequestDO.typeOf(r.getReqType()) == BarVoidRequestDO.TYPE_OVER_GIFT
+        int rt = BarVoidRequestDO.typeOf(r.getReqType());
+        if (rt == BarVoidRequestDO.TYPE_OVER_GIFT
                 && r.getExtraJson() != null && !r.getExtraJson().isBlank()) {
             try {
                 OverGiftPayload p = JSONUtil.toBean(r.getExtraJson(), OverGiftPayload.class);
@@ -107,8 +138,31 @@ public class BarVoidApprovalService {
                     p.getItemIds().stream().filter(Objects::nonNull).forEach(out::add);
                 }
             } catch (Exception ignored) {}
+        } else if (rt == BarVoidRequestDO.TYPE_SWAP
+                && r.getExtraJson() != null && !r.getExtraJson().isBlank()) {
+            try {
+                SwapPayload sp = JSONUtil.toBean(r.getExtraJson(), SwapPayload.class);
+                if (sp != null && sp.getOldItems() != null) {
+                    sp.getOldItems().stream()
+                            .filter(Objects::nonNull)
+                            .map(SwapOldEntry::getItemId)
+                            .filter(Objects::nonNull)
+                            .forEach(out::add);
+                }
+            } catch (Exception ignored) {}
         }
         return out;
+    }
+
+    public static SwapPayload parseSwapPayload(BarVoidRequestDO r) {
+        if (r == null || r.getExtraJson() == null || r.getExtraJson().isBlank()) {
+            return null;
+        }
+        try {
+            return JSONUtil.toBean(r.getExtraJson(), SwapPayload.class);
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     // ==================== 1) 退品提交（0.9.2 #6 按权限分流：无退品权挂审；有退品权免审直退；有退款权且确认直退则原子退款） ====================
@@ -179,6 +233,11 @@ public class BarVoidApprovalService {
             BarOrderItemDO fresh = itemMapper.selectById(itemId);
             if (Boolean.TRUE.equals(fresh.getSwapDiffPending())) {
                 throw exception(SWAP_DIFF_PENDING_LOCKED);
+            }
+            // 0.9.6 P0-1：先付未出票或已取消批次严禁走退品审批（请付清出票或直接点取消订单）
+            BarOrderBatchDO freshBatch = fresh.getBatchId() == null ? null : batchMapper.selectById(fresh.getBatchId());
+            if (freshBatch != null && (Boolean.TRUE.equals(freshBatch.getPrepayPending()) || Boolean.TRUE.equals(freshBatch.getPrepayCanceled()))) {
+                throw exception(PREPAY_BATCH_LOCKED);
             }
             int avail = nz(fresh.getQuantity()) - nz(fresh.getVoidQuantity());
             int giftAvail = Math.min(nz(fresh.getGiftQuantity()), avail);
@@ -405,15 +464,46 @@ public class BarVoidApprovalService {
         };
     }
 
-    // ==================== 2) 已付款商品换品审批提交（#9） ====================
+    // ==================== 2) 已付款商品换品审批提交（#9 + 0.9.6 #7 支持 1 换多 / 多换多） ====================
 
     public SubmitResult submitSwap(Long itemId, Long newProductId, Integer newQuantity, String reason) {
+        List<Long> ids = itemId == null ? List.of() : List.of(itemId);
+        List<SwapTarget> targets = newProductId == null ? List.of()
+                : List.of(new SwapTarget(newProductId, newQuantity == null ? 1 : newQuantity));
+        return submitSwap(ids, targets, reason);
+    }
+
+    public SubmitResult submitSwap(List<Long> rawItemIds, List<SwapTarget> rawTargets, String reason) {
         String rsn = cleanReason(reason);
-        int nQty = newQuantity == null ? 1 : newQuantity;
-        if (nQty < 1 || nQty > 99) {
-            throw exception(ADJUST_QUANTITY_INVALID, 99);
+        List<Long> cleanOldIds = rawItemIds == null ? List.of()
+                : rawItemIds.stream().filter(Objects::nonNull).distinct().toList();
+        if (cleanOldIds.isEmpty() || cleanOldIds.size() > 30) {
+            throw exception(ADJUST_ITEM_NOT_EXISTS);
         }
-        BarOrderItemDO peekItem = itemId == null ? null : itemMapper.selectById(itemId);
+        if (rawTargets == null || rawTargets.isEmpty()) {
+            throw exception(SWAP_PRODUCT_INVALID);
+        }
+        // 合并相同目标商品的数量（每项 1-99，最多 20 款）
+        Map<Long, Integer> targetQtyMap = new LinkedHashMap<>();
+        for (SwapTarget t : rawTargets) {
+            if (t == null || t.productId() == null) {
+                throw exception(SWAP_PRODUCT_INVALID);
+            }
+            int q = t.quantity() == null ? 1 : t.quantity();
+            if (q < 1 || q > 99) {
+                throw exception(ADJUST_QUANTITY_INVALID, 99);
+            }
+            int merged = Math.addExact(targetQtyMap.getOrDefault(t.productId(), 0), q);
+            if (merged > 99) {
+                throw exception(ADJUST_QUANTITY_INVALID, 99);
+            }
+            targetQtyMap.put(t.productId(), merged);
+        }
+        if (targetQtyMap.size() > 20) {
+            throw exception(SWAP_PRODUCT_INVALID);
+        }
+
+        BarOrderItemDO peekItem = itemMapper.selectById(cleanOldIds.get(0));
         if (peekItem == null) {
             throw exception(ADJUST_ITEM_NOT_EXISTS);
         }
@@ -427,13 +517,9 @@ public class BarVoidApprovalService {
             if (order.getStatus() != BarOrderDO.STATUS_OPEN && !onTablePaid) {
                 throw exception(ORDER_NOT_OPEN);
             }
-            // P0-2c：在座已结清单提前检查签单/售后退款条件，防止审批时才发现无法反结账
             if (onTablePaid) {
                 if (order.getCreditAmount() != null && order.getCreditAmount() > 0) {
                     throw exception(CREDIT_BLOCKS_REOPEN);
-                }
-                if (orderService.getReopenableIds(List.of(order)).isEmpty() && !permService.current().isOwner()) {
-                    // 普通员工提审时只需确认非售后退款/签单；最终审批由有权人执行，此处拦截有售后退款的已结单
                 }
                 List<BarRefundDO> postRefunds = payService.getRefundList(order.getId()).stream()
                         .filter(r -> Boolean.TRUE.equals(r.getAfterSettle())).toList();
@@ -442,37 +528,83 @@ public class BarVoidApprovalService {
                 }
             }
             requireNoPendingPay(order.getId());
-            BarOrderItemDO item = itemMapper.selectById(itemId);
-            if (item == null || !order.getId().equals(item.getOrderId())) {
-                throw exception(ADJUST_ITEM_NOT_EXISTS);
-            }
-            if (BarOrderItemDO.kindOf(item.getKind()) != BarOrderItemDO.KIND_NORMAL
-                    || Boolean.TRUE.equals(item.getOpenGift())
-                    || nz(item.getGiftQuantity()) > 0
-                    || Boolean.TRUE.equals(item.getSwapDiffPending())) {
-                throw exception(SWAP_ITEM_INVALID);
-            }
-            int avail = nz(item.getQuantity()) - nz(item.getVoidQuantity());
-            if (avail <= 0) {
-                throw exception(SWAP_ITEM_INVALID);
-            }
-            boolean itemPaid = Boolean.TRUE.equals(item.getPaidMark()) || onTablePaid;
-            if (!itemPaid) {
-                throw exception(SWAP_ONLY_PAID_ITEM);
-            }
-            requireNoPendingOnItem(order.getId(), itemId);
 
-            BarProductDO prod = newProductId == null ? null : productMapper.selectById(newProductId);
-            if (prod == null || !Integer.valueOf(BarProductDO.STATUS_ON_SALE).equals(prod.getStatus())) {
-                throw exception(SWAP_PRODUCT_INVALID);
+            List<SwapOldEntry> oldEntries = new ArrayList<>();
+            int oldTotal = 0;
+            int totalOldQty = 0;
+            for (Long oid : cleanOldIds) {
+                BarOrderItemDO item = itemMapper.selectById(oid);
+                if (item == null || !order.getId().equals(item.getOrderId())) {
+                    throw exception(ADJUST_ITEM_NOT_EXISTS);
+                }
+                if (BarOrderItemDO.kindOf(item.getKind()) != BarOrderItemDO.KIND_NORMAL
+                        || Boolean.TRUE.equals(item.getOpenGift())
+                        || nz(item.getGiftQuantity()) > 0
+                        || Boolean.TRUE.equals(item.getSwapDiffPending())) {
+                    throw exception(SWAP_ITEM_INVALID);
+                }
+                int avail = nz(item.getQuantity()) - nz(item.getVoidQuantity());
+                if (avail <= 0) {
+                    throw exception(SWAP_ITEM_INVALID);
+                }
+                boolean itemPaid = Boolean.TRUE.equals(item.getPaidMark()) || onTablePaid;
+                if (!itemPaid) {
+                    throw exception(SWAP_ONLY_PAID_ITEM);
+                }
+                requireNoPendingOnItem(order.getId(), oid);
+                int amt = Math.multiplyExact(nz(item.getUnitPrice()), avail);
+                oldTotal = Math.addExact(oldTotal, amt);
+                totalOldQty = Math.addExact(totalOldQty, avail);
+                SwapOldEntry oe = new SwapOldEntry();
+                oe.setItemId(item.getId());
+                oe.setProductName(item.getProductName());
+                oe.setUnitPrice(nz(item.getUnitPrice()));
+                oe.setQuantity(avail);
+                oe.setAmount(amt);
+                oldEntries.add(oe);
             }
-            int oldAmt = Math.multiplyExact(nz(item.getUnitPrice()), avail);
-            int newUnit = nz(prod.getPrice());
-            int newAmt = Math.multiplyExact(newUnit, nQty);
-            if (newAmt < oldAmt) {
+
+            List<SwapNewEntry> newEntries = new ArrayList<>();
+            int newTotal = 0;
+            int totalNewQty = 0;
+            List<String> newLabels = new ArrayList<>();
+            for (Map.Entry<Long, Integer> e : targetQtyMap.entrySet()) {
+                BarProductDO prod = productMapper.selectById(e.getKey());
+                if (prod == null || !Integer.valueOf(BarProductDO.STATUS_ON_SALE).equals(prod.getStatus())) {
+                    throw exception(SWAP_PRODUCT_INVALID);
+                }
+                int unit = nz(prod.getPrice());
+                int q = e.getValue();
+                int amt = Math.multiplyExact(unit, q);
+                newTotal = Math.addExact(newTotal, amt);
+                totalNewQty = Math.addExact(totalNewQty, q);
+                SwapNewEntry ne = new SwapNewEntry();
+                ne.setProductId(prod.getId());
+                ne.setProductName(prod.getName());
+                ne.setUnitPrice(unit);
+                ne.setQuantity(q);
+                ne.setAmount(amt);
+                newEntries.add(ne);
+                newLabels.add(prod.getName() + "×" + q);
+            }
+
+            if (newTotal < oldTotal) {
                 throw exception(SWAP_PRICE_TOO_LOW);
             }
-            int diff = newAmt - oldAmt;
+            int diff = newTotal - oldTotal;
+
+            SwapPayload payload = new SwapPayload();
+            payload.setOldItems(oldEntries);
+            payload.setNewItems(newEntries);
+            payload.setOldTotal(oldTotal);
+            payload.setNewTotal(newTotal);
+
+            String summaryName = newEntries.size() == 1
+                    ? newEntries.get(0).getProductName()
+                    : String.join("+", newLabels);
+            if (summaryName.length() > 64) {
+                summaryName = summaryName.substring(0, 61) + "...";
+            }
 
             BarPermService.Perms perms = permService.current();
             boolean directSwap = perms.isOwner() || perms.isCanVoid();
@@ -482,17 +614,18 @@ public class BarVoidApprovalService {
             BarVoidRequestDO req = new BarVoidRequestDO();
             req.setOrderId(order.getId());
             req.setReqType(BarVoidRequestDO.TYPE_SWAP);
-            req.setItemId(item.getId());
-            req.setQuantity(avail);
+            req.setItemId(oldEntries.get(0).getItemId());
+            req.setQuantity(totalOldQty);
             req.setPart(BarAdjustService.PART_CHARGED);
             req.setReason(rsn);
             req.setApplicantId(me);
             req.setAppliedAt(now);
-            req.setSwapProductId(prod.getId());
-            req.setSwapProductName(prod.getName());
-            req.setSwapUnitPrice(newUnit);
-            req.setSwapQuantity(nQty);
+            req.setSwapProductId(newEntries.get(0).getProductId());
+            req.setSwapProductName(summaryName);
+            req.setSwapUnitPrice(newEntries.size() == 1 ? newEntries.get(0).getUnitPrice() : newTotal);
+            req.setSwapQuantity(totalNewQty);
             req.setSwapDiffAmount(diff);
+            req.setExtraJson(JSONUtil.toJsonStr(payload));
             if (!directSwap) {
                 req.setStatus(BarVoidRequestDO.STATUS_PENDING);
                 voidRequestMapper.insert(req);
@@ -555,6 +688,11 @@ public class BarVoidApprovalService {
                     }
                     if (Boolean.TRUE.equals(it.getSwapDiffPending())) {
                         throw exception(SWAP_DIFF_PENDING_LOCKED);
+                    }
+                    // 0.9.6 P0-1：先付未出票或已取消批次严禁提交超额赠送审批
+                    BarOrderBatchDO itBatch = it.getBatchId() == null ? null : batchMapper.selectById(it.getBatchId());
+                    if (itBatch != null && (Boolean.TRUE.equals(itBatch.getPrepayPending()) || Boolean.TRUE.equals(itBatch.getPrepayCanceled()))) {
+                        throw exception(PREPAY_BATCH_LOCKED);
                     }
                     permService.requireGiftProductAllowed(it.getProductId());
                     int charged = nz(it.getQuantity()) - nz(it.getVoidQuantity()) - nz(it.getGiftQuantity());
@@ -743,68 +881,124 @@ public class BarVoidApprovalService {
             throw exception(ORDER_NOT_OPEN);
         }
         requireNoPendingPay(order.getId());
-        BarOrderItemDO oldItem = itemMapper.selectById(peek.getItemId());
-        if (oldItem == null || !order.getId().equals(oldItem.getOrderId())) {
-            throw exception(ADJUST_ITEM_NOT_EXISTS);
+
+        // 兼容 0.9.6 之前的老单品换品挂审单（无 extraJson）与 0.9.6 多原品/多新品换品单
+        SwapPayload payload = parseSwapPayload(peek);
+        if (payload == null || payload.getOldItems() == null || payload.getOldItems().isEmpty()
+                || payload.getNewItems() == null || payload.getNewItems().isEmpty()) {
+            payload = new SwapPayload();
+            SwapOldEntry oe = new SwapOldEntry();
+            oe.setItemId(peek.getItemId());
+            oe.setQuantity(peek.getQuantity());
+            payload.setOldItems(new ArrayList<>(List.of(oe)));
+            SwapNewEntry ne = new SwapNewEntry();
+            ne.setProductId(peek.getSwapProductId());
+            ne.setProductName(peek.getSwapProductName());
+            ne.setUnitPrice(nz(peek.getSwapUnitPrice()));
+            ne.setQuantity(Math.max(1, nz(peek.getSwapQuantity())));
+            ne.setAmount(Math.multiplyExact(ne.getUnitPrice(), ne.getQuantity()));
+            payload.setNewItems(new ArrayList<>(List.of(ne)));
         }
-        int avail = nz(oldItem.getQuantity()) - nz(oldItem.getVoidQuantity());
-        int swapOldQty = peek.getQuantity() == null ? avail : peek.getQuantity();
-        if (avail <= 0 || swapOldQty <= 0 || swapOldQty > avail) {
-            throw exception(ADJUST_QUANTITY_INVALID, Math.max(0, avail));
+
+        List<BarOrderItemDO> oldDbItems = new ArrayList<>();
+        int oldTotal = 0;
+        for (SwapOldEntry oe : payload.getOldItems()) {
+            BarOrderItemDO oldItem = oe.getItemId() == null ? null : itemMapper.selectById(oe.getItemId());
+            if (oldItem == null || !order.getId().equals(oldItem.getOrderId())) {
+                throw exception(ADJUST_ITEM_NOT_EXISTS);
+            }
+            int avail = nz(oldItem.getQuantity()) - nz(oldItem.getVoidQuantity());
+            int swapOldQty = oe.getQuantity() == null ? avail : oe.getQuantity();
+            if (avail <= 0 || swapOldQty <= 0 || swapOldQty > avail) {
+                throw exception(ADJUST_QUANTITY_INVALID, Math.max(0, avail));
+            }
+            int oldAmt = Math.multiplyExact(nz(oldItem.getUnitPrice()), swapOldQty);
+            oe.setProductName(oldItem.getProductName());
+            oe.setUnitPrice(nz(oldItem.getUnitPrice()));
+            oe.setQuantity(swapOldQty);
+            oe.setAmount(oldAmt);
+            oldTotal = Math.addExact(oldTotal, oldAmt);
+            oldDbItems.add(oldItem);
         }
-        int oldAmt = Math.multiplyExact(nz(oldItem.getUnitPrice()), swapOldQty);
-        int newUnit = nz(peek.getSwapUnitPrice());
-        int newQty = Math.max(1, nz(peek.getSwapQuantity()));
-        int newAmt = Math.multiplyExact(newUnit, newQty);
-        if (newAmt < oldAmt) {
+
+        int newTotal = 0;
+        int totalNewQty = 0;
+        for (SwapNewEntry ne : payload.getNewItems()) {
+            int q = Math.max(1, nz(ne.getQuantity()));
+            int unit = nz(ne.getUnitPrice());
+            int amt = Math.multiplyExact(unit, q);
+            ne.setQuantity(q);
+            ne.setAmount(amt);
+            newTotal = Math.addExact(newTotal, amt);
+            totalNewQty = Math.addExact(totalNewQty, q);
+        }
+        if (newTotal < oldTotal) {
             throw exception(SWAP_PRICE_TOO_LOW);
         }
-        int diff = newAmt - oldAmt;
+        int diff = newTotal - oldTotal;
+        payload.setOldTotal(oldTotal);
+        payload.setNewTotal(newTotal);
 
         BarShiftLock.Held held = shiftLock.hold("换品审批");
         LocalDateTime now = LocalDateTime.now();
 
-        // 1) 退掉原已付商品行并记录调账留痕
-        int newVoided = nz(oldItem.getVoidQuantity()) + swapOldQty;
-        int leftCharged = Math.max(0, nz(oldItem.getQuantity()) - newVoided - nz(oldItem.getGiftQuantity()));
-        BarOrderItemDO oldUpd = new BarOrderItemDO();
-        oldUpd.setId(oldItem.getId());
-        oldUpd.setVoidQuantity(newVoided);
-        oldUpd.setAmount(Math.multiplyExact(nz(oldItem.getUnitPrice()), leftCharged));
-        if (leftCharged <= 0) {
-            oldUpd.setPaidMark(false);
+        // 1) 逐行退掉全部原已付商品并记录调账留痕
+        Long primaryOrderedBy = null;
+        List<Long> oldItemIds = new ArrayList<>();
+        for (int i = 0; i < oldDbItems.size(); i++) {
+            BarOrderItemDO oldItem = oldDbItems.get(i);
+            SwapOldEntry oe = payload.getOldItems().get(i);
+            if (primaryOrderedBy == null && oldItem.getOrderedBy() != null) {
+                primaryOrderedBy = oldItem.getOrderedBy();
+            }
+            oldItemIds.add(oldItem.getId());
+            int swapOldQty = oe.getQuantity();
+            int oldAmt = oe.getAmount();
+            int newVoided = nz(oldItem.getVoidQuantity()) + swapOldQty;
+            int leftCharged = Math.max(0, nz(oldItem.getQuantity()) - newVoided - nz(oldItem.getGiftQuantity()));
+            BarOrderItemDO oldUpd = new BarOrderItemDO();
+            oldUpd.setId(oldItem.getId());
+            oldUpd.setVoidQuantity(newVoided);
+            oldUpd.setAmount(Math.multiplyExact(nz(oldItem.getUnitPrice()), leftCharged));
+            if (leftCharged <= 0) {
+                oldUpd.setPaidMark(false);
+            }
+            itemMapper.updateById(oldUpd);
+
+            BarOrderBatchDO oldBatch = oldItem.getBatchId() == null ? null : batchMapper.selectById(oldItem.getBatchId());
+            if (oldBatch != null) {
+                BarOrderBatchDO bUpd = new BarOrderBatchDO();
+                bUpd.setId(oldBatch.getId());
+                bUpd.setItemCount(Math.max(0, nz(oldBatch.getItemCount()) - swapOldQty));
+                bUpd.setAmount(Math.max(0, nz(oldBatch.getAmount()) - oldAmt));
+                batchMapper.updateById(bUpd);
+            }
+
+            BarOrderAdjustDO adjLog = new BarOrderAdjustDO();
+            adjLog.setOrderId(order.getId());
+            adjLog.setBatchId(oldItem.getBatchId());
+            adjLog.setItemId(oldItem.getId());
+            adjLog.setType(BarOrderAdjustDO.TYPE_VOID);
+            adjLog.setProductName(oldItem.getProductName());
+            adjLog.setQuantity(swapOldQty);
+            adjLog.setAmount(oldAmt);
+            String adjReason = "换品退原品：" + (peek.getReason() == null ? "" : peek.getReason());
+            adjLog.setReason(adjReason.length() > 50 ? adjReason.substring(0, 50) : adjReason);
+            adjLog.setVoidPart(BarOrderAdjustDO.VOID_PART_CHARGED);
+            adjLog.setOperatedBy(reviewer);
+            adjLog.setOperatedAt(now);
+            adjLog.setShiftId(held.id());
+            adjLog.setBizDate(held.bizDate());
+            String aRid = oldDbItems.size() == 1
+                    ? "swap-void-" + peek.getId()
+                    : "sv-" + peek.getId() + "-" + oldItem.getId();
+            if (aRid.length() > 36) aRid = aRid.substring(0, 36);
+            adjLog.setRequestId(aRid);
+            adjustMapper.insert(adjLog);
         }
-        itemMapper.updateById(oldUpd);
 
-        BarOrderBatchDO oldBatch = oldItem.getBatchId() == null ? null : batchMapper.selectById(oldItem.getBatchId());
-        if (oldBatch != null) {
-            BarOrderBatchDO bUpd = new BarOrderBatchDO();
-            bUpd.setId(oldBatch.getId());
-            bUpd.setItemCount(Math.max(0, nz(oldBatch.getItemCount()) - swapOldQty));
-            bUpd.setAmount(Math.max(0, nz(oldBatch.getAmount()) - oldAmt));
-            batchMapper.updateById(bUpd);
-        }
-
-        BarOrderAdjustDO adjLog = new BarOrderAdjustDO();
-        adjLog.setOrderId(order.getId());
-        adjLog.setBatchId(oldItem.getBatchId());
-        adjLog.setItemId(oldItem.getId());
-        adjLog.setType(BarOrderAdjustDO.TYPE_VOID);
-        adjLog.setProductName(oldItem.getProductName());
-        adjLog.setQuantity(swapOldQty);
-        adjLog.setAmount(oldAmt);
-        String adjReason = "换品退原品：" + (peek.getReason() == null ? "" : peek.getReason());
-        adjLog.setReason(adjReason.length() > 50 ? adjReason.substring(0, 50) : adjReason);
-        adjLog.setVoidPart(BarOrderAdjustDO.VOID_PART_CHARGED);
-        adjLog.setOperatedBy(reviewer);
-        adjLog.setOperatedAt(now);
-        adjLog.setShiftId(held.id());
-        adjLog.setBizDate(held.bizDate());
-        adjLog.setRequestId("swap-void-" + peek.getId());
-        adjustMapper.insert(adjLog);
-
-        // 2) 重算订单总额并核查低消/预收是否已覆盖补差（P0-2c：避免低消预付导致 normalDue==0 卡死新品）
-        int nextTotal = nz(order.getTotalAmount()) - oldAmt + newAmt;
+        // 2) 重算订单总额并核查低消/预收是否已覆盖补差
+        int nextTotal = nz(order.getTotalAmount()) - oldTotal + newTotal;
         BarOrderDO oUpd = new BarOrderDO();
         oUpd.setId(order.getId());
         oUpd.setTotalAmount(nextTotal);
@@ -816,15 +1010,15 @@ public class BarVoidApprovalService {
         boolean needDiffPay = diff > 0 && afterQuote.getNormalDue() > 0;
         int effectiveDiff = needDiffPay ? Math.min(diff, afterQuote.getNormalDue()) : 0;
 
-        // 3) 新增换品批次 + 新商品行
+        // 3) 新增 1 个换品批次 + 全部新商品行（仅首行挂 effectiveDiff，其余行挂 0，严防多品换品差价按行数翻倍）
         int nextBatchNo = batchMapper.selectList(BarOrderBatchDO::getOrderId, order.getId()).stream()
                 .mapToInt(b -> nz(b.getBatchNo())).max().orElse(0) + 1;
         BarOrderBatchDO newBatch = new BarOrderBatchDO();
         newBatch.setOrderId(order.getId());
         newBatch.setBatchNo(nextBatchNo);
         newBatch.setRemark(needDiffPay ? "换品待补差" : "平价换品");
-        newBatch.setItemCount(newQty);
-        newBatch.setAmount(newAmt);
+        newBatch.setItemCount(totalNewQty);
+        newBatch.setAmount(newTotal);
         newBatch.setMade(!needDiffPay);
         if (!needDiffPay) {
             newBatch.setMadeBy(reviewer);
@@ -832,50 +1026,59 @@ public class BarVoidApprovalService {
         }
         newBatch.setBackfill(false);
         newBatch.setSelfOrder(false);
-        newBatch.setOrderedBy(oldItem.getOrderedBy() != null ? oldItem.getOrderedBy() : peek.getApplicantId());
+        newBatch.setPrepayPending(false);
+        newBatch.setPrepayCanceled(false);
+        newBatch.setOrderedBy(primaryOrderedBy != null ? primaryOrderedBy : peek.getApplicantId());
         newBatch.setOrderedAt(now);
         newBatch.setShiftId(held.id());
         newBatch.setBizDate(held.bizDate());
         newBatch.setRequestId("swap-batch-" + peek.getId());
         batchMapper.insert(newBatch);
+        payload.setNewBatchId(newBatch.getId());
 
-        BarProductDO prod = peek.getSwapProductId() == null ? null : productMapper.selectById(peek.getSwapProductId());
-        BarOrderItemDO newItem = new BarOrderItemDO();
-        newItem.setOrderId(order.getId());
-        newItem.setBatchId(newBatch.getId());
-        newItem.setKind(BarOrderItemDO.KIND_NORMAL);
-        newItem.setProductId(peek.getSwapProductId());
-        newItem.setProductName(peek.getSwapProductName());
-        newItem.setPicUrl(prod != null ? prod.getPicUrl() : null);
-        newItem.setSpecText(needDiffPay ? "换品·待补差" : "换品·平价直出");
-        newItem.setSpecs(List.of());
-        newItem.setUnitPrice(newUnit);
-        newItem.setQuantity(newQty);
-        newItem.setVoidQuantity(0);
-        newItem.setVoidMadeQuantity(0);
-        newItem.setVoidGiftQuantity(0);
-        newItem.setGiftQuantity(0);
-        newItem.setAmount(newAmt);
-        newItem.setPromoOff(0);
-        newItem.setOrderedBy(oldItem.getOrderedBy() != null ? oldItem.getOrderedBy() : peek.getApplicantId());
-        newItem.setHeld(needDiffPay);
-        newItem.setSwapDiffPending(needDiffPay);
-        newItem.setSwapDiffAmount(needDiffPay ? effectiveDiff : null);
-        newItem.setSwapRequestId(peek.getId());
-        newItem.setPaidMark(!needDiffPay);
-        newItem.setOpenGift(false);
-        itemMapper.insert(newItem);
+        List<Long> newItemIds = new ArrayList<>();
+        for (int idx = 0; idx < payload.getNewItems().size(); idx++) {
+            SwapNewEntry ne = payload.getNewItems().get(idx);
+            BarProductDO prod = ne.getProductId() == null ? null : productMapper.selectById(ne.getProductId());
+            BarOrderItemDO newItem = new BarOrderItemDO();
+            newItem.setOrderId(order.getId());
+            newItem.setBatchId(newBatch.getId());
+            newItem.setKind(BarOrderItemDO.KIND_NORMAL);
+            newItem.setProductId(ne.getProductId());
+            newItem.setProductName(ne.getProductName());
+            newItem.setPicUrl(prod != null ? prod.getPicUrl() : null);
+            newItem.setSpecText(needDiffPay ? "换品·待补差" : "换品·平价直出");
+            newItem.setSpecs(List.of());
+            newItem.setUnitPrice(ne.getUnitPrice());
+            newItem.setQuantity(ne.getQuantity());
+            newItem.setVoidQuantity(0);
+            newItem.setVoidMadeQuantity(0);
+            newItem.setVoidGiftQuantity(0);
+            newItem.setGiftQuantity(0);
+            newItem.setAmount(ne.getAmount());
+            newItem.setPromoOff(0);
+            newItem.setOrderedBy(primaryOrderedBy != null ? primaryOrderedBy : peek.getApplicantId());
+            newItem.setHeld(needDiffPay);
+            newItem.setSwapDiffPending(needDiffPay);
+            newItem.setSwapDiffAmount(needDiffPay ? (idx == 0 ? effectiveDiff : 0) : null);
+            newItem.setSwapRequestId(peek.getId());
+            newItem.setPaidMark(!needDiffPay);
+            newItem.setOpenGift(false);
+            itemMapper.insert(newItem);
+            ne.setNewItemId(newItem.getId());
+            newItemIds.add(newItem.getId());
+        }
 
         // 平价换品同步更新原收款 markItems 以便支付渠道展示准确
         if (!needDiffPay) {
-            replacePaymentMarkItem(order.getId(), oldItem.getId(), newItem.getId());
+            replacePaymentMarkItems(order.getId(), oldItemIds, newItemIds);
         }
 
         voidRequestMapper.update(null, new LambdaUpdateWrapper<BarVoidRequestDO>()
                 .eq(BarVoidRequestDO::getId, peek.getId())
-                .set(BarVoidRequestDO::getSwapNewItemId, newItem.getId()));
+                .set(BarVoidRequestDO::getSwapNewItemId, newItemIds.get(0))
+                .set(BarVoidRequestDO::getExtraJson, JSONUtil.toJsonStr(payload)));
 
-        // P0-2c：原本已在座结清的单，若换品后无欠款（平价或已被低消预收覆盖），显式重新结清保持账本与结清记录完整（仍保留占桌）
         boolean shouldReClose = wasSettled && !needDiffPay && afterQuote.getRemaining() == 0 && afterQuote.getNormalDue() >= 0;
         payService.afterTotalChanged(order, false, true);
         if (shouldReClose) {
@@ -883,23 +1086,35 @@ public class BarVoidApprovalService {
         }
     }
 
-    private void replacePaymentMarkItem(Long orderId, Long oldItemId, Long newItemId) {
-        if (orderId == null || oldItemId == null || newItemId == null) {
+    private void replacePaymentMarkItems(Long orderId, List<Long> oldItemIds, List<Long> newItemIds) {
+        if (orderId == null || oldItemIds == null || oldItemIds.isEmpty() || newItemIds == null || newItemIds.isEmpty()) {
             return;
         }
-        String oldS = String.valueOf(oldItemId);
-        String newS = String.valueOf(newItemId);
+        Set<String> oldSet = oldItemIds.stream().map(String::valueOf).collect(Collectors.toSet());
+        List<String> newStrs = newItemIds.stream().map(String::valueOf).toList();
         List<BarPaymentDO> pays = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
                 .eq(BarPaymentDO::getOrderId, orderId)
                 .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
                 .isNotNull(BarPaymentDO::getMarkItems));
+        boolean injectedNew = false;
         for (BarPaymentDO p : pays) {
             List<String> parts = new ArrayList<>(Arrays.asList(p.getMarkItems().split(",")));
-            if (parts.contains(oldS)) {
-                parts.replaceAll(s -> s.equals(oldS) ? newS : s);
+            if (parts.stream().anyMatch(oldSet::contains)) {
+                List<String> kept = new ArrayList<>();
+                for (String s : parts) {
+                    if (!oldSet.contains(s)) {
+                        kept.add(s);
+                    }
+                }
+                if (!injectedNew) {
+                    for (String ns : newStrs) {
+                        if (!kept.contains(ns)) kept.add(ns);
+                    }
+                    injectedNew = true;
+                }
                 BarPaymentDO upd = new BarPaymentDO();
                 upd.setId(p.getId());
-                upd.setMarkItems(String.join(",", parts));
+                upd.setMarkItems(kept.isEmpty() ? null : String.join(",", kept));
                 paymentMapper.updateById(upd);
             }
         }
@@ -952,70 +1167,100 @@ public class BarVoidApprovalService {
                     || nz(curNew.getVoidQuantity()) > 0 || nz(curNew.getGiftQuantity()) > 0) {
                 throw exception(SWAP_CANCEL_INVALID);
             }
-            // P0-2d：若该待补差新品已收到部分现金/会员卡补差款，严禁直接取消（须先退回已收补差）
-            String newIdStr = String.valueOf(curNew.getId());
+            Long swapReqId = curNew.getSwapRequestId();
+            // 0.9.6 #7 找出同一换品单下全部待补差新品行（多换多/1换多整批一起取消）
+            List<BarOrderItemDO> allNewItems = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                    .eq(BarOrderItemDO::getOrderId, order.getId())
+                    .eq(BarOrderItemDO::getSwapRequestId, swapReqId)
+                    .eq(BarOrderItemDO::getSwapDiffPending, true));
+            if (allNewItems.isEmpty()) {
+                throw exception(SWAP_CANCEL_INVALID);
+            }
+            Set<String> newIdStrs = new HashSet<>();
+            int totalNewAmt = 0;
+            Set<Long> newBatchIds = new HashSet<>();
+            for (BarOrderItemDO ni : allNewItems) {
+                if (nz(ni.getVoidQuantity()) > 0 || nz(ni.getGiftQuantity()) > 0) {
+                    throw exception(SWAP_CANCEL_INVALID);
+                }
+                newIdStrs.add(String.valueOf(ni.getId()));
+                totalNewAmt = Math.addExact(totalNewAmt, nz(ni.getAmount()));
+                if (ni.getBatchId() != null) newBatchIds.add(ni.getBatchId());
+            }
+            // P0-2d：若任一待补差新品已收到部分补差款，严禁直接取消（须先退回已收补差）
             boolean hasDiffPay = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
                             .eq(BarPaymentDO::getOrderId, order.getId())
                             .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
                             .isNotNull(BarPaymentDO::getMarkItems)).stream()
-                    .anyMatch(p -> Arrays.asList(p.getMarkItems().split(",")).contains(newIdStr)
+                    .anyMatch(p -> Arrays.stream(p.getMarkItems().split(",")).map(String::trim).anyMatch(newIdStrs::contains)
                             && (nz(p.getAmount()) - nz(p.getRefundedAmount())) > 0);
             if (hasDiffPay) {
                 throw exception(SWAP_CANCEL_HAS_PAY);
             }
 
-            BarVoidRequestDO req = voidRequestMapper.selectById(curNew.getSwapRequestId());
+            BarVoidRequestDO req = voidRequestMapper.selectById(swapReqId);
             if (req == null || req.getItemId() == null) {
                 throw exception(SWAP_CANCEL_INVALID);
             }
-            BarOrderItemDO oldItem = itemMapper.selectById(req.getItemId());
-            if (oldItem == null) {
-                throw exception(ADJUST_ITEM_NOT_EXISTS);
-            }
-            int newAmt = nz(curNew.getAmount());
-            int restoreQty = Math.min(nz(oldItem.getVoidQuantity()), Math.max(1, nz(req.getQuantity())));
-            int restoreAmt = Math.multiplyExact(nz(oldItem.getUnitPrice()), restoreQty);
+            SwapPayload payload = parseSwapPayload(req);
+            List<SwapOldEntry> oldEntries = (payload != null && payload.getOldItems() != null && !payload.getOldItems().isEmpty())
+                    ? payload.getOldItems()
+                    : List.of(createSingleOldEntry(req.getItemId(), req.getQuantity()));
 
-            // 1) 作废待补差新品及新批次
-            BarOrderItemDO newUpd = new BarOrderItemDO();
-            newUpd.setId(curNew.getId());
-            newUpd.setVoidQuantity(curNew.getQuantity());
-            newUpd.setAmount(0);
-            newUpd.setHeld(false);
-            newUpd.setSwapDiffPending(false);
-            itemMapper.updateById(newUpd);
-            if (curNew.getBatchId() != null) {
+            // 1) 整批作废全部待补差新品及新批次
+            for (BarOrderItemDO ni : allNewItems) {
+                BarOrderItemDO newUpd = new BarOrderItemDO();
+                newUpd.setId(ni.getId());
+                newUpd.setVoidQuantity(ni.getQuantity());
+                newUpd.setAmount(0);
+                newUpd.setHeld(false);
+                newUpd.setSwapDiffPending(false);
+                itemMapper.updateById(newUpd);
+            }
+            for (Long nbid : newBatchIds) {
                 BarOrderBatchDO nb = new BarOrderBatchDO();
-                nb.setId(curNew.getBatchId());
+                nb.setId(nbid);
                 nb.setItemCount(0);
                 nb.setAmount(0);
                 batchMapper.updateById(nb);
             }
 
-            // 2) 恢复原已付款商品及原批次
-            BarOrderItemDO oldUpd = new BarOrderItemDO();
-            oldUpd.setId(oldItem.getId());
-            oldUpd.setVoidQuantity(Math.max(0, nz(oldItem.getVoidQuantity()) - restoreQty));
-            oldUpd.setAmount(nz(oldItem.getAmount()) + restoreAmt);
-            oldUpd.setPaidMark(true);
-            itemMapper.updateById(oldUpd);
-            if (oldItem.getBatchId() != null) {
-                BarOrderBatchDO ob = batchMapper.selectById(oldItem.getBatchId());
-                if (ob != null) {
-                    BarOrderBatchDO obUpd = new BarOrderBatchDO();
-                    obUpd.setId(ob.getId());
-                    obUpd.setItemCount(nz(ob.getItemCount()) + restoreQty);
-                    obUpd.setAmount(nz(ob.getAmount()) + restoreAmt);
-                    batchMapper.updateById(obUpd);
+            // 2) 恢复全部原已付款商品及各自原批次
+            int totalRestoreAmt = 0;
+            for (SwapOldEntry oe : oldEntries) {
+                BarOrderItemDO oldItem = oe.getItemId() == null ? null : itemMapper.selectById(oe.getItemId());
+                if (oldItem == null) {
+                    throw exception(ADJUST_ITEM_NOT_EXISTS);
+                }
+                int restoreQty = Math.min(nz(oldItem.getVoidQuantity()), Math.max(1, nz(oe.getQuantity())));
+                int restoreAmt = Math.multiplyExact(nz(oldItem.getUnitPrice()), restoreQty);
+                totalRestoreAmt = Math.addExact(totalRestoreAmt, restoreAmt);
+                BarOrderItemDO oldUpd = new BarOrderItemDO();
+                oldUpd.setId(oldItem.getId());
+                oldUpd.setVoidQuantity(Math.max(0, nz(oldItem.getVoidQuantity()) - restoreQty));
+                oldUpd.setAmount(nz(oldItem.getAmount()) + restoreAmt);
+                oldUpd.setPaidMark(true);
+                itemMapper.updateById(oldUpd);
+                if (oldItem.getBatchId() != null) {
+                    BarOrderBatchDO ob = batchMapper.selectById(oldItem.getBatchId());
+                    if (ob != null) {
+                        BarOrderBatchDO obUpd = new BarOrderBatchDO();
+                        obUpd.setId(ob.getId());
+                        obUpd.setItemCount(nz(ob.getItemCount()) + restoreQty);
+                        obUpd.setAmount(nz(ob.getAmount()) + restoreAmt);
+                        batchMapper.updateById(obUpd);
+                    }
                 }
             }
 
-            // 3) 逻辑删除换品退原品调账流水，避免看板/风控残留幽灵退品损失
+            // 3) 逻辑删除换品退原品调账流水（兼容单品 swap-void-{id} 与多品 sv-{id}-*）
             adjustMapper.delete(new LambdaQueryWrapperX<BarOrderAdjustDO>()
-                    .eq(BarOrderAdjustDO::getRequestId, "swap-void-" + req.getId()));
+                    .eq(BarOrderAdjustDO::getOrderId, order.getId())
+                    .and(w -> w.eq(BarOrderAdjustDO::getRequestId, "swap-void-" + req.getId())
+                            .or().likeRight(BarOrderAdjustDO::getRequestId, "sv-" + req.getId() + "-")));
 
             // 4) 恢复订单总额
-            int nextTotal = Math.max(0, nz(order.getTotalAmount()) - newAmt + restoreAmt);
+            int nextTotal = Math.max(0, nz(order.getTotalAmount()) - totalNewAmt + totalRestoreAmt);
             BarOrderDO oUpd = new BarOrderDO();
             oUpd.setId(order.getId());
             oUpd.setTotalAmount(nextTotal);
@@ -1182,6 +1427,13 @@ public class BarVoidApprovalService {
                 throw exception(VOID_REQ_ALREADY_PENDING);
             }
         }
+    }
+
+    private static SwapOldEntry createSingleOldEntry(Long itemId, Integer qty) {
+        SwapOldEntry oe = new SwapOldEntry();
+        oe.setItemId(itemId);
+        oe.setQuantity(qty);
+        return oe;
     }
 
     private static int nz(Integer v) {

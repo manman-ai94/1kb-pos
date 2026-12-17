@@ -456,6 +456,24 @@ export async function toggleAutoClearAfterPay() {
     showToast(next ? '已开启：整桌付清后自动清台' : '已关闭：付清后不默认清台（保留在座）')
   } catch (e) { fail(e) } finally { live.busy = false }
 }
+
+// 0.9.6 #4 保存「未结订单超时自动取消」分钟数（0=关闭，1-120=分钟）
+export async function saveUnpaidCancelMinutesNow(minutes: number) {
+  if (live.busy) return false
+  const n = Math.max(0, Math.min(120, Math.floor(Number(minutes) || 0)))
+  live.busy = true
+  try {
+    const saved = await Api.saveUnpaidCancelMinutes(n)
+    const val = typeof saved === 'number' ? saved : n
+    ;(state as any).unpaidCancelMinutes = val
+    ;(me as any).unpaidCancelMinutes = val
+    showToast(val > 0 ? `已设置：未结订单 ${val} 分钟未付自动取消` : '已关闭未结订单自动取消（仅手动取消）')
+    return true
+  } catch (e) {
+    fail(e)
+    return false
+  } finally { live.busy = false }
+}
 // 分开收：先收一部分，落在后端这张单上
 export async function recordPartialTender(label: string, ch: string, maxDue: number) {
   if (live.busy) return

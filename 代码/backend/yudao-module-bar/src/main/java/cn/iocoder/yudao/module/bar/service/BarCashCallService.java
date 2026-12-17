@@ -182,8 +182,8 @@ public class BarCashCallService {
             if (charge <= 0) {
                 continue;
             }
-            sum += Boolean.TRUE.equals(item.getSwapDiffPending()) && item.getSwapDiffAmount() != null && item.getSwapDiffAmount() > 0
-                    ? item.getSwapDiffAmount()
+            sum += Boolean.TRUE.equals(item.getSwapDiffPending())
+                    ? nz(item.getSwapDiffAmount())
                     : (long) nz(item.getUnitPrice()) * charge - nz(item.getPromoOff());
         }
         long paid = 0;

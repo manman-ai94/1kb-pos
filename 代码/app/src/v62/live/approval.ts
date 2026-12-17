@@ -26,6 +26,8 @@ export async function loadApprovalList(tab: 'pending' | 'history' = 'pending', r
       itemAmountYuan: r.itemAmount != null ? yuan(r.itemAmount) : 0,
       swapUnitPriceYuan: r.swapUnitPrice != null ? yuan(r.swapUnitPrice) : 0,
       swapDiffYuan: r.swapDiffAmount != null ? yuan(r.swapDiffAmount) : 0,
+      swapOldItems: Array.isArray(r.swapOldItems) ? r.swapOldItems.map((x: any) => ({ ...x, unitPriceYuan: yuan(x.unitPrice || 0), amountYuan: yuan(x.amount || 0) })) : [],
+      swapNewItems: Array.isArray(r.swapNewItems) ? r.swapNewItems.map((x: any) => ({ ...x, unitPriceYuan: yuan(x.unitPrice || 0), amountYuan: yuan(x.amount || 0) })) : [],
       overGiftYuan: r.overGiftAmount != null ? yuan(r.overGiftAmount) : 0,
     }))
   } catch (e) {
@@ -34,11 +36,19 @@ export async function loadApprovalList(tab: 'pending' | 'history' = 'pending', r
   }
 }
 
-export async function submitSwapItem(itemId: number, newProductId: number, newQuantity: number, reason: string) {
+export async function submitSwapItem(
+  itemIdOrBody: number | { itemIds: number[]; newItems: { productId: number; quantity: number }[]; reason: string },
+  newProductId?: number,
+  newQuantity?: number,
+  reason?: string
+) {
   if (live.busy) return false
   live.busy = true
   try {
-    const res: any = await Api.submitSwapRequest({ itemId, newProductId, newQuantity, reason })
+    const body = typeof itemIdOrBody === 'object'
+      ? itemIdOrBody
+      : { itemId: itemIdOrBody, newProductId: newProductId!, newQuantity: newQuantity || 1, reason: reason || '客人换品' }
+    const res: any = await Api.submitSwapRequest(body)
     await Promise.all([refreshTables(), refreshApprovalSummary()])
     closeOverlay()
     openOverlay('TableDetailSheet', {})

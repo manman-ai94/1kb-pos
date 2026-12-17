@@ -3,13 +3,13 @@
 defineOptions({ options: { virtualHost: true } })
 // 6.2 更多页：照 Gemini 原型 renderMoreView() 原样搬的（结构、类名、文字都不改）。
 import { live } from '../live'
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { state as coreState, fmt } from '../core'
 import { openShiftCloseModal, openAddExpenseModal } from '../logic/more'
 import { openExpenseDetailModal, openCreditTabsModal, openAuditModal, openClosingPosterModal } from '../logic/boss'
 import { openMemberSheet } from '../logic/member63'
 import { openShopScreen, openShopSignerSheet, openShopOpenGiftSheet } from '../logic/shop63'
-import { shopCan, shopIsOwner, shopPerfOn, shopPresetReadable, bpPct, refreshShopHome, loadLeakBrief, leakBriefNow, leakBadCount, toggleAutoClearAfterPay, refreshApprovalSummary } from '../live'
+import { shopCan, shopIsOwner, shopPerfOn, shopPresetReadable, bpPct, refreshShopHome, loadLeakBrief, leakBriefNow, leakBadCount, toggleAutoClearAfterPay, saveUnpaidCancelMinutesNow, refreshApprovalSummary } from '../live'
 import { openLeakSheet, leakCanSee } from '../logic/risk63'
 
 const state = coreState as any
@@ -48,6 +48,13 @@ const giftSub = computed(() => { const g = shop.value.openGift; return g && g.en
 const leakBad = computed(() => leakBadCount(leakBriefNow()))
 const leakSum = computed(() => (leakBad.value === null ? '' : leakBad.value > 0 ? leakBad.value + ' 项要看' : '今日正常'))
 const apprSummary = computed(() => state.approvalSummary || { total: 0, voidCount: 0, swapCount: 0, overGiftCount: 0 })
+const unpaidCancelOpen = ref(false)
+const UNPAID_PRESETS = [0, 5, 10, 15, 30, 60]
+const unpaidCancelCur = computed(() => (state.unpaidCancelMinutes != null ? Number(state.unpaidCancelMinutes) : 10))
+async function pickUnpaidCancel(mins: number) {
+  const ok = await saveUnpaidCancelMinutesNow(mins)
+  if (ok) unpaidCancelOpen.value = false
+}
 onMounted(() => { if (canShop.value) refreshShopHome(); if (leakCanSee()) loadLeakBrief(); if (live.on) refreshApprovalSummary() })
 </script>
 
@@ -135,6 +142,36 @@ onMounted(() => { if (canShop.value) refreshShopHome(); if (leakCanSee()) loadLe
             <view class="text-[10px] text-[#7D8498] mt-0.5 truncate">{{ state.autoClearAfterPay ? '整单付完即刻清台回空桌' : '已关闭 · 付完保留消费红卡，可续单或手动清台' }}</view>
           </view>
           <text class="shrink-0 font-medium" :class="state.autoClearAfterPay ? 'text-[#E06478]' : 'text-[#CFD6E6]'">{{ state.autoClearAfterPay ? '已开启 ›' : '已关闭 ›' }}</text>
+        </view>
+        <!-- 0.9.6 #4 门店参数：未结订单（先付后出票）超时自动取消分钟数 -->
+        <view class="w-full p-3.5 rounded-2xl card-metal flex items-center justify-between text-xs gap-2" data-qa="more-shop-unpaid-cancel" @click="unpaidCancelOpen = true">
+          <view class="min-w-0">
+            <view>未结订单自动取消</view>
+            <view class="text-[10px] text-[#7D8498] mt-0.5 truncate">{{ unpaidCancelCur > 0 ? `点单进结账未付，满 ${unpaidCancelCur} 分钟自动取消（不出票）` : '已关闭 · 仅支持人工点「取消订单」' }}</view>
+          </view>
+          <text class="shrink-0 font-mono-num text-[#CFD6E6]">{{ unpaidCancelCur > 0 ? unpaidCancelCur + ' 分钟 ›' : '已关闭 ›' }}</text>
+        </view>
+      </view>
+
+      <!-- 0.9.6 #4 未结订单超时自动取消参数弹窗 -->
+      <view v-if="unpaidCancelOpen" class="k63-staff-mask">
+        <view class="absolute inset-0 bg-black/80" @click="unpaidCancelOpen = false"></view>
+        <view class="relative z-10 w-full sheet-up k63-staff-sheet k64-safe-b" data-qa="more-unpaid-cancel-modal">
+          <view class="flex items-center justify-between">
+            <view class="text-sm font-semibold text-[#F4F6FA]">未结订单自动取消时长</view>
+            <view class="w-7 h-7 rounded-full btn-dark text-xs flex items-center justify-center" @click="unpaidCancelOpen = false">✕</view>
+          </view>
+          <view class="text-[11px] text-[#8E95A8]">点单点「结账付款」未付返回时生成未结订单（未出吧台票）；超过设定时长仍未付款自动取消。</view>
+          <view class="grid grid-cols-3 gap-2">
+            <view
+              v-for="m in UNPAID_PRESETS"
+              :key="m"
+              class="as-btn py-2.5 rounded-xl text-xs font-mono-num text-center"
+              :class="unpaidCancelCur === m ? 'btn-silver font-semibold' : 'btn-dark text-[#CFD6E6]'"
+              :data-qa="'unpaid-preset-' + m"
+              @click="pickUnpaidCancel(m)"
+            >{{ m === 0 ? '不自动取消' : m + ' 分钟' }}</view>
+          </view>
         </view>
       </view>
 

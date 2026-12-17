@@ -55,11 +55,13 @@ public class BarOutputService {
     @Resource
     private BarShiftMapper shiftMapper;
 
-    /** 一段营业日里（两头都含）出了多少：按每一轮下单记下的营业日 */
+    /** 一段营业日里（两头都含）出了多少：按每一轮下单记下的营业日（0.9.6 #4 未付未出票或已取消的先付批次不计入出品） */
     public Board board(DateRange range) {
         return count(batchMapper.selectList(new LambdaQueryWrapperX<BarOrderBatchDO>()
                         .ge(BarOrderBatchDO::getBizDate, range.from()).le(BarOrderBatchDO::getBizDate, range.to()))
-                .stream().map(BarOrderBatchDO::getId).toList());
+                .stream()
+                .filter(b -> !Boolean.TRUE.equals(b.getPrepayPending()) && !Boolean.TRUE.equals(b.getPrepayCanceled()))
+                .map(BarOrderBatchDO::getId).toList());
     }
 
     /** 某一班里出了多少：按每一轮下单记下的班次 */
@@ -69,7 +71,9 @@ public class BarOutputService {
         }
         return count(batchMapper.selectList(new LambdaQueryWrapperX<BarOrderBatchDO>()
                         .eq(BarOrderBatchDO::getShiftId, shiftId))
-                .stream().map(BarOrderBatchDO::getId).toList());
+                .stream()
+                .filter(b -> !Boolean.TRUE.equals(b.getPrepayPending()) && !Boolean.TRUE.equals(b.getPrepayCanceled()))
+                .map(BarOrderBatchDO::getId).toList());
     }
 
     /** 这几轮下单里出了多少 */

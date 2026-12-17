@@ -191,24 +191,31 @@ export function submitOrderDraft() {
   showToast(`已落单 ${cnt} 份 · 吧台自动出票`);
 }
 
-// 0.7.0 #17 点单界面「结账付款」：有待落单商品先落单再直达结账（外场无现金权限则弹亮码收款）
+// 0.7.0 #17 & 0.9.6 #4 点单界面「结账付款」：有待落单商品按「先付清再出票（prepay=true）」生成未结订单再进结账（外场无现金权弹亮码收款）
 export async function submitAndCheckout() {
   const tid = state.activeTableId;
   if (live.on) {
     if (!canCash()) {
-      if (state.orderDraft.length) await L.submitOrderDraft(false);
+      if (state.orderDraft.length) {
+        const ok = await L.submitOrderDraft(false, true);
+        if (!ok) return;
+      }
       state.subScreen = null;
       openStaffQrPaySheet(tid);
       return;
     }
-    return L.submitOrderDraft(true);
+    return L.submitOrderDraft(true, true);
   }
   const t = state.tables.find(x => x.id === tid);
   if (!t) return;
   if (state.orderDraft.length) {
+    const bNo = Date.now() % 10000;
     state.orderDraft.forEach(d => {
       const m = state.menu.find(x => x.id === d.menuId);
       if (m) m.sales = (m.sales || 0) + d.qty;
+      d._batch = bNo;
+      d._unpaidOrder = true;
+      d._prepayPending = true;
     });
     t.subBills[state.activeSubBillIdx].items.unshift(...state.orderDraft);
     state.orderDraft = [];

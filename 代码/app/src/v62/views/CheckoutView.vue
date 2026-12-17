@@ -7,9 +7,9 @@ defineOptions({ options: { virtualHost: true } })
 // - 点会员卡进入手机号查余额 + 短信验证码核验扣款
 import { computed, ref, watch } from 'vue'
 import { state as coreState, fmt, showToast } from '../core'
-import { calcCheckoutMetrics, toggleSplitPick, verifyGroupVouchersNow, openWhiteQrPaymentModal, openCreditSignerModal, confirmCashCheckout, payCashPlusChannel, applyWipeAmount, requestCashierFromCheckout, payScanThenCallCash } from '../logic/checkout'
+import { calcCheckoutMetrics, toggleSplitPick, openWhiteQrPaymentModal, openCreditSignerModal, confirmCashCheckout, payCashPlusChannel, applyWipeAmount, requestCashierFromCheckout, payScanThenCallCash } from '../logic/checkout'
 import { canCash } from '../logic/tables63'
-import { openTableDetail } from '../logic/tables'
+import { openTableDetail, openGrouponScanModal } from '../logic/tables'
 import { openMemberPaySheet } from '../logic/member63'
 import { live, pendingScanPayments, reopenPendingScan, cancelPendingScanById } from '../live'
 import { quickBottleCheckInFromTable } from '../logic/lockers'
@@ -46,6 +46,34 @@ watch(() => [m.value && m.value.t && m.value.t.id, m.value && m.value.normalDue]
 const dueNum = computed<number>(() => (m.value ? Math.max(0, Number(m.value.normalDue) || 0) : 0))
 const wipeCur = computed<number>(() => (m.value ? Math.max(0, Number(m.value.wipeAmount) || 0) : 0))
 const pendingScans = computed<any[]>(() => (live.on ? pendingScanPayments() : []))
+// 0.9.6 #16 结账页待验券团购商品列表与勾选状态（打钩直抵；未打钩点验券扫码后弹窗询问是否抵扣）
+const unverifiedGroupons = computed<any[]>(() =>
+  m.value ? (m.value.activeItems || []).filter((i: any) => i.isGroupPkg && !i.paidOnline && !i.voided) : []
+)
+const checkedGrouponUid = ref<string>('')
+const checkedGroupon = computed<any>(() =>
+  unverifiedGroupons.value.find((i: any) => i.uid === checkedGrouponUid.value) || null
+)
+function toggleGrouponPick(it: any) {
+  if (!it || !it.isGroupPkg) return
+  checkedGrouponUid.value = checkedGrouponUid.value === it.uid ? '' : it.uid
+}
+function onTapCheckoutItem(it: any) {
+  if (!it) return
+  if (it.isGroupPkg) {
+    toggleGrouponPick(it)
+    return
+  }
+  if (c.value && c.value.splitMode) toggleSplitPick(it.uid)
+}
+function openCheckoutGrouponVerify() {
+  if (!m.value || !m.value.t) return
+  openGrouponScanModal(m.value.t.id, {
+    fromCheckout: true,
+    targetItem: checkedGroupon.value || null,
+    pendingGrouponItems: unverifiedGroupons.value,
+  })
+}
 // 0.8.0 #6 仅联台合并结账时禁用拆笔输入；点击单笔订单（splitMode）允许输入现金组合结账
 const disableCashSplit = computed<boolean>(() => !!(m.value && m.value.linkedT))
 
@@ -194,14 +222,24 @@ function doConfirmMix() {
               v-for="it in m.activeItems"
               :key="it.uid"
               class="py-1.5 flex items-center justify-between text-xs border-b border-white/[0.05] last:border-0"
-              @click="c.splitMode ? toggleSplitPick(it.uid) : null"
+              :data-qa="it.isGroupPkg ? 'checkout-groupon-item-' + it._id : undefined"
+              @click="onTapCheckoutItem(it)"
             >
-              <view class="flex items-center gap-2">
-                <view v-if="c.splitMode" class="w-4 h-4 rounded-full border flex items-center justify-center text-[10px]" :class="c.splitSelected.includes(it.uid) ? 'bg-[#C4253D] border-[#C4253D] text-white' : 'border-white/30'">{{ c.splitSelected.includes(it.uid) ? '✓' : '' }}</view>
-                <text>{{ it.name }} ×{{ it.qty }}</text>
-                <text v-if="it.isGroupPkg" class="text-[9px] px-1 rounded bg-white/[0.09] text-[#CFD6E6]">团购隔离</text>
+              <view class="flex items-center gap-2 min-w-0">
+                <view
+                  v-if="it.isGroupPkg || c.splitMode"
+                  class="w-4 h-4 rounded-full border flex items-center justify-center text-[10px] shrink-0"
+                  :class="(it.isGroupPkg ? checkedGrouponUid === it.uid : c.splitSelected.includes(it.uid)) ? 'bg-[#C4253D] border-[#C4253D] text-white' : 'border-white/30'"
+                >{{ (it.isGroupPkg ? checkedGrouponUid === it.uid : c.splitSelected.includes(it.uid)) ? '✓' : '' }}</view>
+                <text class="truncate">{{ it.name }} ×{{ it.isGroupPkg ? Math.max(1, (Number(it.qty) || 1) - (Number(it._couponCount) || 0)) : it.qty }}</text>
+                <text v-if="it.isGroupPkg" class="text-[9px] px-1 rounded bg-white/[0.09] text-[#CFD6E6] shrink-0">团购待核</text>
               </view>
-              <text class="font-mono-num">{{ fmt(it.price * it.qty) }}</text>
+              <text class="font-mono-num shrink-0">{{ fmt(it.price * (it.isGroupPkg ? Math.max(1, (Number(it.qty) || 1) - (Number(it._couponCount) || 0)) : it.qty)) }}</text>
+            </view>
+            <!-- 0.9.6 #16 团购商品下方直接提供抖音/美团扫码验券操作条（支持勾选直抵或扫码后询问抵扣） -->
+            <view v-if="unverifiedGroupons.length" class="pt-2 border-t border-white/[0.06] flex items-center justify-between gap-2" data-qa="checkout-groupon-bar">
+              <text class="text-[10.5px] text-[#9DA4B8] flex-1 truncate">{{ checkedGroupon ? '已勾：' + checkedGroupon.name + ' · 验券直抵' : '抖音 / 美团扫码验券抵扣本桌团购' }}</text>
+              <view class="as-btn px-3 py-1.5 rounded-full btn-silver text-[11px] font-medium shrink-0 text-center" data-qa="checkout-groupon-verify-btn" @click="openCheckoutGrouponVerify()">{{ checkedGroupon ? '验券抵扣' : '验券' }}</view>
             </view>
           </template>
           <view v-else class="py-4 text-center text-xs text-[#6A6E80]">所有酒水均已付清</view>
@@ -212,7 +250,7 @@ function doConfirmMix() {
             <view class="text-xs font-medium text-[#F3F4F8]">① 团购套餐专段（不参与折扣）</view>
             <view class="text-[10px] text-[#8E93A4] mt-0.5">核销后立即标已付，退出不丢账 · {{ fmt(m.groupDue) }}</view>
           </view>
-          <view class="as-btn px-3 py-1.5 rounded-full btn-silver text-[11px] text-center" @click="verifyGroupVouchersNow()">核销团购券</view>
+          <view class="as-btn px-3 py-1.5 rounded-full btn-silver text-[11px] text-center" data-qa="checkout-groupon-card-btn" @click="openCheckoutGrouponVerify()">抖音/美团验券</view>
         </view>
 
         <!-- 0.8.0 #7 去掉折扣选择，保留「抹零」按钮（点击弹窗自定义抹零金额，默认个位数）与低消/定金明细 -->

@@ -56,6 +56,7 @@ function mdhms(ms?: number | null): string {
 export function itemsOf(detail: any) {
   const out: any[] = []
   for (const b of detail.batches || []) {
+    if ((b as any).prepayCanceled) continue // 0.9.6 #4 已手动/超时取消的未结批次不占桌台账单
     const bTime = b.orderedAt ? mdhms(b.orderedAt) : ''
     const bSrc = b.selfOrder ? '扫码 · 点单' : (b.orderedByName ? b.orderedByName + ' / APP · 点单' : 'APP · 点单')
     // #11 预先收集每个团购套餐（KIND_SET）内含的酒水子项（KIND_IN_SET），供勾选套餐存酒时拆出具体酒水
@@ -97,15 +98,30 @@ export function itemsOf(detail: any) {
       const pendingIsGift = !!(it.pendingVoidRequestId && it.pendingVoidPart === 'gift')
       const swapDiffPending = !!(it as any).swapDiffPending
       const swapDiffAmount = (it as any).swapDiffAmount != null ? yuan((it as any).swapDiffAmount) : 0
+      const prepayPending = !!(b as any).prepayPending
+      const couponCodes: string[] = isSet && Array.isArray((it as any).couponCodes) ? (it as any).couponCodes : []
       const base = {
         name: it.productName,
-        spec: isSet ? (PLATFORM[it.grouponPlatform] || '团购') + '券核销' + (setPaid ? ' · 券已核' : '') : [it.specText || '', b.selfOrder ? '客人扫码' : '', swapDiffPending ? `待补差 ${fmt(swapDiffAmount)}` : (it.held ? '待喊出品' : '')].filter(Boolean).join(' · '),
+        spec: isSet
+          ? (PLATFORM[it.grouponPlatform] || '团购') + '券核销' + (setPaid ? ' · 券已核' : '')
+          : [
+              it.specText || '',
+              b.selfOrder ? '客人扫码' : '',
+              swapDiffPending ? (swapDiffAmount > 0 ? `待补差 ${fmt(swapDiffAmount)}` : '换品·待补差') : (prepayPending ? '未结·未出票' : (it.held ? '待喊出品' : '')),
+            ].filter(Boolean).join(' · '),
         _specText: it.specText || '',
         state: it.held ? 'held' : 'served',
         paidOnline: !!it.paidMark || setPaid,
         swapDiffPending,
         swapDiffAmount,
         swapRequestId: (it as any).swapRequestId || null,
+        _unpaidOrder: prepayPending,
+        _prepayPending: prepayPending,
+        _prepayExpireAt: (b as any).prepayExpireAt || null,
+        _couponCodes: couponCodes,
+        _couponCount: isSet ? (it.couponCount || 0) : 0,
+        _gid: isSet ? (it.grouponId || null) : null,
+        _gPlatform: isSet ? (it.grouponPlatform || 0) : 0,
         _payMethod: (it as any).paidMethod || '',
         _mergedFrom: (b as any).mergedFromTable || '',
         isBottle: isBottleProduct(it.productId),
@@ -569,19 +585,25 @@ export async function reviewVoidItem(requestId: number, approve: boolean, isGrou
 }
 
 export const scanGrouponRid = ridKeeper()
-export async function scanVerifyGrouponNow(tid: string, code: string, grouponId?: number) {
+export async function scanVerifyGrouponNow(tid: string, code: string, grouponId?: number, targetItemId?: number, fromCheckout = false) {
   if (live.busy) return false
   const o = ord(tid)
   if (!o) return false
   live.busy = true
   try {
-    const res = await Api.scanVerifyGroupon({ orderId: o.id, code, grouponId, requestId: scanGrouponRid.get() })
+    const res = await Api.scanVerifyGroupon({ orderId: o.id, code, grouponId, targetItemId, requestId: scanGrouponRid.get() })
     scanGrouponRid.done()
     await refreshTables()
-    ;(state as any).activeTableId = tid
-    openOverlay('TableDetailSheet', {})
+    if (fromCheckout) {
+      closeOverlay()
+    } else {
+      ;(state as any).activeTableId = tid
+      openOverlay('TableDetailSheet', {})
+    }
     if (res && res.kind === 'member_coupon') {
       showToast(`系统商品券核销成功：${res.grouponName} 已自动挂入本桌`)
+    } else if (res && res.kind === 'groupon_offset') {
+      showToast(`团购抵扣成功：${res.grouponName}（券码 ${code}）已核销，请同步在平台核销`)
     } else {
       showToast(`团购验券成功：${res.grouponName} 已加入消费（请同步在平台核销）`)
     }
@@ -589,6 +611,23 @@ export async function scanVerifyGrouponNow(tid: string, code: string, grouponId?
   } catch (e: any) {
     if (e && e.code === Api.REQUEST_ID_REUSED) scanGrouponRid.done()
     fail(e)
+    return false
+  } finally { live.busy = false }
+}
+
+/** 0.9.6 #4 手动取消先付后出票「未结订单」批次 */
+export async function cancelPrepayBatchNow(batchId: number, tid?: string) {
+  if (live.busy || !batchId) return false
+  live.busy = true
+  try {
+    await Api.cancelPrepayBatch(batchId)
+    await refreshTables()
+    if (tid) (state as any).activeTableId = tid
+    showToast('已取消该未结订单')
+    return true
+  } catch (e) {
+    fail(e)
+    refreshTables().catch(() => {})
     return false
   } finally { live.busy = false }
 }

@@ -47,5 +47,11 @@ public class BarOrderBatchDO extends BaseDO {
     private LocalDate bizDate;
     /** 操作编号：前端每次点下单带一个，同一个编号只下一次（防连点、防重试） */
     private String requestId;
+    /** 0.9.6 #4 先付后出票未结批次：true=待支付未出吧台票，付清后自动释放出票 */
+    private Boolean prepayPending;
+    /** 0.9.6 #4 未结批次是否已手动或超时取消 */
+    private Boolean prepayCanceled;
+    /** 0.9.6 #4 未结批次超时自动取消截止时间（null=不自动取消） */
+    private LocalDateTime prepayExpireAt;
 
 }
