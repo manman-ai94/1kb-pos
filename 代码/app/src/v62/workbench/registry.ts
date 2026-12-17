@@ -1,0 +1,210 @@
+import { me } from '@/utils/session'
+import { state as coreState, showToast, switchTab } from '../core'
+import { live, shopCan } from '../live'
+import { openShopScreen } from '../logic/shop63'
+import { openMemberSheet } from '../logic/member63'
+import { openV63ReconModal, openV63TeamModal, openLockerExpiringModal } from '../logic/board63'
+
+export type WbGroupId = 'goods' | 'member' | 'mkt' | 'wine' | 'stock' | 'report' | 'staff' | 'shop'
+
+export interface WbGroupDef {
+  id: WbGroupId
+  name: string
+  icon: string
+  summary: string
+}
+
+export interface WbFeatureDef {
+  id: string
+  group: WbGroupId
+  name: string
+  desc: string
+  icon: string
+  live: boolean
+  staff: boolean
+  accent?: boolean
+  needShopAdmin?: boolean
+  needMemberModule?: boolean
+}
+
+export const WB_ICON_PATH = (name: string): string => `/static/wb-icons/${name}.png`
+
+export const WB_GROUPS: WbGroupDef[] = [
+  { id: 'goods', name: '商品', icon: 'goods', summary: '商品 · 套餐 · 做法 · 估清' },
+  { id: 'member', name: '会员', icon: 'member_card', summary: '列表 · 办卡 · 充值 · 发券' },
+  { id: 'mkt', name: '营销', icon: 'voucher', summary: '礼券 · 折扣 · 拼桌 · 抽奖' },
+  { id: 'wine', name: '存酒', icon: 'wine_mgr', summary: '存酒 · 取酒 · 审核 · 存酒库' },
+  { id: 'stock', name: '库存', icon: 'stock', summary: '库存 · 采购 · 出库 · 盘点 · 回收' },
+  { id: 'report', name: '报表', icon: 'rpt_biz', summary: '营业 · 销售 · 出品 · 业绩 · 赠送' },
+  { id: 'staff', name: '员工', icon: 'staff_mgr', summary: '员工 · 部门 · 职位' },
+  { id: 'shop', name: '门店', icon: 'shop_set', summary: '设置 · 参数 · 支付 · 扫码 · 打印' },
+]
+
+export const WB_FEATURES: WbFeatureDef[] = [
+  // 商品 (4)
+  { id: 'goods', group: 'goods', name: '商品', desc: '酒水上下架、标价与分类管理', icon: 'goods', live: true, staff: false, needShopAdmin: true },
+  { id: 'combo', group: 'goods', name: '商品套餐', desc: '店内酒水组合套餐与打包定价', icon: 'combo', live: false, staff: false },
+  { id: 'recipe', group: 'goods', name: '做法管理', desc: '加冰、去冰、少糖等点单备注', icon: 'recipe', live: false, staff: false },
+  { id: 'soldout', group: 'goods', name: '商品估清', desc: '缺货酒水一键标估清，防超卖', icon: 'soldout', live: true, staff: false, needShopAdmin: true },
+  // 会员 (6)
+  { id: 'member_list', group: 'member', name: '会员列表', desc: '查看全部会员资料、余额与消费', icon: 'member_list', live: true, staff: true, needMemberModule: true },
+  { id: 'member_add', group: 'member', name: '新增会员', desc: '现场帮客人建档开卡并绑手机号', icon: 'member_add', live: true, staff: true, needMemberModule: true },
+  { id: 'member_card', group: 'member', name: '会员卡设置', desc: '设置会员卡样式、等级与权益', icon: 'member_card', live: false, staff: false },
+  { id: 'topup', group: 'member', name: '充值活动', desc: '配置充多少送多少的储值档位', icon: 'topup', live: true, staff: true, needMemberModule: true },
+  { id: 'member_txn', group: 'member', name: '交易记录', desc: '查询会员储值、扣款与退款流水', icon: 'member_txn', live: true, staff: false, needMemberModule: true },
+  { id: 'member_coupon', group: 'member', name: '会员发券', desc: '给指定会员或熟客手动派发礼券', icon: 'member_coupon', live: false, staff: false },
+  // 营销 (4)
+  { id: 'voucher', group: 'mkt', name: '礼券设置', desc: '新建满减券、代金券与商品抵扣券', icon: 'voucher', live: false, staff: false },
+  { id: 'discount', group: 'mkt', name: '活动折扣', desc: '设置限时折扣与整单满减活动', icon: 'discount', live: false, staff: false },
+  { id: 'meetup', group: 'mkt', name: '拼桌', desc: '发起周二三四主题酒局，各扫各付', icon: 'meetup', live: false, staff: false, accent: true },
+  { id: 'lottery', group: 'mkt', name: '抽奖', desc: '扫码付款抽礼券，带动现场复购', icon: 'lottery', live: false, staff: false },
+  // 存酒 (5)
+  { id: 'wine_mgr', group: 'wine', name: '存酒管理', desc: '帮客人拍照存酒并生成取酒凭证', icon: 'wine_mgr', live: true, staff: true },
+  { id: 'wine_take', group: 'wine', name: '取酒', desc: '核销客人存酒记录并出酒上桌', icon: 'wine_take', live: true, staff: true },
+  { id: 'wine_audit', group: 'wine', name: '入库审核', desc: '店员存酒需先审核再入柜', icon: 'wine_audit', live: false, staff: false },
+  { id: 'wine_status', group: 'wine', name: '存酒状况', desc: '查看在存、临期与即将到期酒水', icon: 'wine_status', live: true, staff: true },
+  { id: 'wine_vault', group: 'wine', name: '存酒库', desc: '按酒柜格子管理全部在存瓶装酒', icon: 'wine_vault', live: true, staff: true },
+  // 库存 (5)
+  { id: 'stock', group: 'stock', name: '库存', desc: '查看高值洋酒与酒水实时余量', icon: 'stock', live: false, staff: false },
+  { id: 'stock_in', group: 'stock', name: '采购入库', desc: '进货拍单入库并自动同步支出', icon: 'stock_in', live: false, staff: false },
+  { id: 'stock_out', group: 'stock', name: '商品出库', desc: '记录损毁、自用与调拨出库明细', icon: 'stock_out', live: false, staff: false },
+  { id: 'stock_check', group: 'stock', name: '盘点', desc: '交班抽盘核对洋酒实际余量', icon: 'stock_check', live: false, staff: false },
+  { id: 'wine_recycle', group: 'stock', name: '回收酒水', desc: '客人未喝完整瓶登记回库，防私卖', icon: 'wine_recycle', live: false, staff: false },
+  // 报表 (8)
+  { id: 'rpt_biz', group: 'report', name: '营业报表', desc: '按日或按月汇总实收与各渠道账', icon: 'rpt_biz', live: true, staff: false },
+  { id: 'rpt_sales', group: 'report', name: '商品销售', desc: '查看各酒水销量排行与毛利占比', icon: 'rpt_sales', live: true, staff: false },
+  { id: 'rpt_output', group: 'report', name: '商品出品', desc: '统计吧台与厨房出品杯数与退单', icon: 'rpt_output', live: true, staff: false },
+  { id: 'rpt_mkt', group: 'report', name: '营销业绩', desc: '追踪礼券、活动与拼桌带单转化', icon: 'rpt_mkt', live: true, staff: false },
+  { id: 'rpt_staff', group: 'report', name: '服务员业绩', desc: '核算员工点单与扫码归属提成', icon: 'rpt_staff', live: true, staff: false },
+  { id: 'rpt_order', group: 'report', name: '订单报表', desc: '按营业日回溯全部结清与退款单', icon: 'rpt_order', live: true, staff: false },
+  { id: 'rpt_gift', group: 'report', name: '员工赠送', desc: '明细核查每笔赠酒原因与金额', icon: 'rpt_gift', live: true, staff: false },
+  { id: 'ai_copilot', group: 'report', name: 'AI副驾驶', desc: '智能叫回熟客、查账异动与建议', icon: 'ai_copilot', live: false, staff: false, accent: true },
+  // 员工 (3)
+  { id: 'staff_mgr', group: 'staff', name: '员工管理', desc: '添加在职员工、启停账号与交接', icon: 'staff_mgr', live: true, staff: false, needShopAdmin: true },
+  { id: 'dept_mgr', group: 'staff', name: '部门管理', desc: '按吧台、厅面、厨房划分团队组', icon: 'dept_mgr', live: false, staff: false },
+  { id: 'role_mgr', group: 'staff', name: '职位管理', desc: '配置各岗位退款、免低消等权限', icon: 'role_mgr', live: true, staff: false, needShopAdmin: true },
+  // 门店 (8)
+  { id: 'shop_set', group: 'shop', name: '门店设置', desc: '编辑店名、营业日切点与开台例送', icon: 'shop_set', live: false, staff: false },
+  { id: 'param_set', group: 'shop', name: '参数设置', desc: '配置自动清台、超时取消与审核开关', icon: 'param_set', live: true, staff: false, needShopAdmin: true },
+  { id: 'pay_way', group: 'shop', name: '支付方式', desc: '管理微信、支付宝、现金等收款项', icon: 'pay_way', live: true, staff: false, needShopAdmin: true },
+  { id: 'sms_log', group: 'shop', name: '短信记录', desc: '查看存酒到期与验证码发送明细', icon: 'sms_log', live: false, staff: false },
+  { id: 'qr_order', group: 'shop', name: '扫码点单', desc: '生成桌贴码与客人端扫码点单开关', icon: 'qr_order', live: true, staff: false, needShopAdmin: true },
+  { id: 'table_mgr', group: 'shop', name: '桌台管理', desc: '增改桌号、区域分组与最低消费', icon: 'table_mgr', live: true, staff: false, needShopAdmin: true },
+  { id: 'out_dept', group: 'shop', name: '出品部门', desc: '拆分吧台与厨房出品分单归属', icon: 'out_dept', live: false, staff: false },
+  { id: 'printer', group: 'shop', name: '打印机设置', desc: '绑定云打印机与各出品口出票规则', icon: 'printer', live: false, staff: false },
+]
+
+export const WB_FEATURE_MAP: Record<string, WbFeatureDef> = WB_FEATURES.reduce((acc, f) => {
+  acc[f.id] = f
+  return acc
+}, {} as Record<string, WbFeatureDef>)
+
+export const DEFAULT_BOSS_PINS = ['wine_mgr', 'wine_take', 'goods', 'member_add', 'topup', 'table_mgr', 'rpt_biz', 'ai_copilot']
+export const DEFAULT_STAFF_PINS = ['wine_mgr', 'wine_take', 'member_add', 'topup', 'wine_status', 'wine_vault']
+
+export function isWbFeatureVisible(f: WbFeatureDef): boolean {
+  const s = coreState as any
+  if (f.needShopAdmin && live.on && !shopCan()) return false
+  if (f.needMemberModule && live.on && (s.canCash === false || !s.memberOn)) {
+    return false
+  }
+  const isBoss = s.role === 'boss'
+  if (!isBoss && !f.staff) {
+    return f.needShopAdmin ? live.on && shopCan() : false
+  }
+  return true
+}
+
+function pinStorageKey(): string {
+  const s = coreState as any
+  const shopKey = live.on ? String(me.shopId || me.shopName || 'live') : 'demo'
+  const userKey = live.on ? String(me.userId || me.nickname || s.role) : String(s.role || 'boss')
+  return `bar_v62_wb_pins_v1_${shopKey}_${userKey}`
+}
+
+export function loadWbPins(): string[] {
+  const s = coreState as any
+  const base = s.role === 'boss' ? DEFAULT_BOSS_PINS : DEFAULT_STAFF_PINS
+  const fallback = base.filter((id) => WB_FEATURE_MAP[id] && isWbFeatureVisible(WB_FEATURE_MAP[id]))
+  try {
+    const raw = uni.getStorageSync(pinStorageKey())
+    if (Array.isArray(raw) && raw.length > 0) {
+      const valid = raw.filter((id) => typeof id === 'string' && !!WB_FEATURE_MAP[id] && isWbFeatureVisible(WB_FEATURE_MAP[id]))
+      if (valid.length > 0) return valid.slice(0, 8)
+    }
+  } catch (e) {}
+  return fallback.slice(0, 8)
+}
+
+export function saveWbPins(ids: string[]): void {
+  try {
+    uni.setStorageSync(pinStorageKey(), ids.slice(0, 8))
+  } catch (e) {}
+}
+
+export type WbDispatchResult = 'handled' | 'planned' | 'open_params'
+
+export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
+  const s = coreState as any
+  if (!f.live) return 'planned'
+
+  switch (f.id) {
+    case 'goods':
+    case 'soldout':
+      openShopScreen('menu')
+      return 'handled'
+    case 'member_list':
+    case 'member_add':
+    case 'member_txn':
+      openMemberSheet()
+      return 'handled'
+    case 'topup':
+      if (live.on && shopCan()) openShopScreen('rules')
+      else openMemberSheet()
+      return 'handled'
+    case 'wine_mgr':
+    case 'wine_take':
+    case 'wine_vault':
+      s.subScreen = 'lockers'
+      return 'handled'
+    case 'wine_status':
+      if (s.role === 'boss' && !s.wakeHidden) openLockerExpiringModal(null)
+      else s.subScreen = 'lockers'
+      return 'handled'
+    case 'rpt_biz':
+      openV63ReconModal()
+      return 'handled'
+    case 'rpt_mkt':
+      openV63TeamModal()
+      return 'handled'
+    case 'rpt_order':
+      s.subScreen = 'orders'
+      return 'handled'
+    case 'rpt_sales':
+    case 'rpt_output':
+    case 'rpt_staff':
+    case 'rpt_gift':
+      switchTab('dashboard')
+      showToast(`请在看板查看「${f.name}」`)
+      return 'handled'
+    case 'staff_mgr':
+    case 'role_mgr':
+      openShopScreen('staff')
+      return 'handled'
+    case 'param_set':
+      if (live.on && !shopCan()) {
+        showToast('参数设置仅店主/店长可用', true)
+        return 'handled'
+      }
+      return 'open_params'
+    case 'pay_way':
+      openShopScreen('rules')
+      return 'handled'
+    case 'qr_order':
+    case 'table_mgr':
+      openShopScreen('tables')
+      return 'handled'
+    default:
+      return 'planned'
+  }
+}

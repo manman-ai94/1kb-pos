@@ -3,12 +3,13 @@ import { watch } from 'vue'
 import { me, view } from '@/utils/session'
 import { state, closeOverlay } from '../core'
 import { fail, live, whoNow } from './shared'
-import { refreshMenu, refreshStaff, refreshTables } from './tables'
+import { refreshMenu, refreshStaff, refreshTables, refreshReservations } from './tables'
 import { refreshOrders } from './orders'
 import { pendingPulse, refreshBoard } from './board'
 import { refreshLockers } from './wake'
 import { refreshMore, refreshShift } from './more'
 import { refreshApprovalSummary } from './approval'
+import { loadLeakBrief } from './risk'
 
 // ---------- 进真数据模式 ----------
 export async function enterLive() {
@@ -73,7 +74,22 @@ export async function enterLive() {
 watch(() => state.tab, (tab) => {
   if (!live.on || !live.ready) return
   if (tab === 'orders') refreshOrders().catch(fail)
+  else if (tab === 'workbench') {
+    refreshOrders().catch(() => {})
+    refreshReservations().catch(() => {})
+    if (state.role === 'boss') {
+      refreshApprovalSummary().catch(() => {})
+      loadLeakBrief()
+    }
+  }
   else if (tab === 'tables') refreshTables().catch(fail)
   else if (tab === 'dashboard') refreshBoard().catch(fail)
   else if (tab === 'more') { refreshMore().catch(fail); if (state.role === 'boss') refreshBoard().catch(() => {}) } // 0.6.1：老板经营账本（支出、签单未回、风控）挪到更多页了，进来时一起取
+})
+
+// 工作台进入二级订单/预订页时主动刷新一次（不与组件 onMounted 重复）
+watch(() => state.subScreen, (sub) => {
+  if (!live.on || !live.ready) return
+  if (sub === 'orders') refreshOrders().catch(fail)
+  else if (sub === 'reservations') refreshReservations().catch(() => {})
 })

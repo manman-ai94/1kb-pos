@@ -12,6 +12,7 @@ import TablesView from './views/TablesView.vue'
 import OrderingView from './views/OrderingView.vue'
 import CheckoutView from './views/CheckoutView.vue'
 import OrdersView from './views/OrdersView.vue'
+import WorkbenchView from './views/WorkbenchView.vue'
 import BossDashboard from './views/BossDashboard.vue'
 // #ifdef H5
 // 老板首页冻结的原样副本：只在本机网页对比页（/compare-boss.html）左边那台手机里用（框名叫 boss-orig，或者演示页里 state.bossOrig 为真），不进小程序包
@@ -38,15 +39,16 @@ const origFrame = typeof window !== 'undefined' && window.name === 'boss-orig'
 // #endif
 const tabs = computed(() =>
   s.role === 'boss'
-    ? [{ id: 'dashboard', label: '看板' }, { id: 'tables', label: '桌台' }, { id: 'orders', label: '订单' }, { id: 'more', label: '更多' }]
-    : [{ id: 'tables', label: '桌台' }, { id: 'orders', label: '订单' }, { id: 'more', label: '更多' }]
+    ? [{ id: 'dashboard', label: '看板' }, { id: 'tables', label: '桌台' }, { id: 'workbench', label: '工作台' }, { id: 'more', label: '更多' }]
+    : [{ id: 'tables', label: '桌台' }, { id: 'workbench', label: '工作台' }, { id: 'more', label: '更多' }]
 )
-// 照 renderApp()：客人端、点单、结账、存酒柜、提成这几屏不出底部导航
+// 照 renderApp()：客人端、点单、结账、存酒柜、提成、二级订单页这几屏不出底部导航
 const screen = computed(() => {
   if (s.role === 'guest') return 'guest'
-  if (['ordering', 'checkout', 'lockers', 'commissions', 'reservations', 'approvals', 'shop_staff', 'shop_menu', 'shop_tables', 'shop_rules'].includes(s.subScreen)) return s.subScreen
+  if (['ordering', 'checkout', 'orders', 'lockers', 'commissions', 'reservations', 'approvals', 'shop_staff', 'shop_menu', 'shop_tables', 'shop_rules'].includes(s.subScreen)) return s.subScreen
   if (s.tab === 'dashboard') return 'dashboard'
   if (s.tab === 'tables') return 'tables'
+  if (s.tab === 'workbench') return 'workbench'
   if (s.tab === 'orders') return 'orders'
   return 'more'
 })
@@ -96,7 +98,7 @@ syncFrameCls()
 onMounted(() => { if (typeof window !== 'undefined') window.addEventListener('resize', syncFrameCls) })
 onUnmounted(() => { if (typeof window !== 'undefined') window.removeEventListener('resize', syncFrameCls) })
 // #endif
-const hasNav = computed(() => ['dashboard', 'tables', 'orders', 'more'].includes(screen.value))
+const hasNav = computed(() => ['dashboard', 'tables', 'workbench', 'more'].includes(screen.value))
 </script>
 
 <template>
@@ -146,6 +148,7 @@ const hasNav = computed(() => ['dashboard', 'tables', 'orders', 'more'].includes
       <!-- #endif -->
       <BossDashboard v-else-if="screen === 'dashboard'" />
       <TablesView v-else-if="screen === 'tables'" />
+      <WorkbenchView v-else-if="screen === 'workbench'" />
       <OrdersView v-else-if="screen === 'orders'" />
       <MoreView v-else />
     </view>

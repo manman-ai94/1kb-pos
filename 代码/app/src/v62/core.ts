@@ -295,6 +295,12 @@ export function switchRole(role) {
   }
 }
 export function switchTab(tab) {
+  if (tab === 'orders') {
+    state.tab = 'workbench';
+    state.subScreen = 'orders';
+    closeOverlay();
+    return;
+  }
   state.tab = tab;
   state.subScreen = null;
   closeOverlay();

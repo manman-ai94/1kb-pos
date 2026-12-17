@@ -5,23 +5,28 @@ defineOptions({ options: { virtualHost: true } })
 import { computed } from 'vue'
 import { state as coreState, fmt } from '../core'
 import { openOrderDetailModal } from '../logic/orders'
+import { live as liveMode } from '../live'
 
 const state = coreState as any
 
 const validOrders = computed(() => state.orders.filter((o: any) => !o.reversed))
 // 真数据：每张单真收到的钱（_got，签单没回款的不算）；演示数据照原型
 const sum = computed(() => validOrders.value.reduce((s: number, o: any) => s + (o._got != null ? o._got : o.tag === '签单' ? 0 : o.total), 0))
-import { live as liveMode } from '../live'
 </script>
 
 <template>
   <view class="flex-1 flex flex-col overflow-hidden fade-in">
     <view class="px-5 pt-1 pb-3  border-b border-white/[0.06]" style="padding-right:var(--cap-right, 112px)">
-      <view class="flex items-baseline gap-2">
-        <text class="font-mono-num text-[24px] font-medium silver-text">{{ fmt(sum) }}</text>
-        <text class="text-[11px] text-[#8E93A4]">最近 {{ validOrders.length }} 笔明细</text>
+      <view class="flex items-center gap-2.5">
+        <view v-if="state.subScreen === 'orders'" class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs shrink-0 text-center" hover-class="k63-press" :hover-stay-time="70" data-qa="orders-back" @click="state.subScreen = null">‹</view>
+        <view class="min-w-0">
+          <view class="flex items-baseline gap-2">
+            <text class="font-mono-num text-[24px] font-medium silver-text">{{ fmt(sum) }}</text>
+            <text class="text-[11px] text-[#8E93A4]">最近 {{ validOrders.length }} 笔明细</text>
+          </view>
+          <view class="text-[10px] text-[#6A6E80] mt-0.5">{{ state.shift.name }} · {{ liveMode.on ? '已结实收，不含签单与未结桌扫码' : '支持原位改收款方式或全退冲回' }}</view>
+        </view>
       </view>
-      <view class="text-[10px] text-[#6A6E80] mt-0.5">{{ state.shift.name }} · {{ liveMode.on ? '已结实收，不含签单与未结桌扫码' : '支持原位改收款方式或全退冲回' }}</view>
     </view>
 
     <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
