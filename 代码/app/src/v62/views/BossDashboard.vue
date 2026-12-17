@@ -33,14 +33,14 @@ const ALL_CARD_DEFS = [
   { key: 'table_rank', label: '桌台排行' },
   { key: 'product_rank', label: '酒水销售排行' },
   { key: 'output_status', label: '商品出品排行' },
-  { key: 'sales_rank', label: '销售业绩排行' },
   { key: 'waiter_rank', label: '点单业绩排行' },
   { key: 'staff_gift', label: '营销赠送金额' },
 ] as const
 
-// 默认最开始只展示前面 4 个核心模块；桌台排行等后 5 个按需勾选开启
+// 默认最开始只展示前面 4 个核心模块；其余 5 个扩展模块按需勾选开启
 const DEFAULT_CARD_KEYS = ['hero', 'pulse', 'approval', 'wake_team']
 const ALL_CARD_KEYS = ALL_CARD_DEFS.map((c) => c.key)
+const ALL_CARD_KEY_SET = new Set<string>(ALL_CARD_KEYS)
 const visibleSet = computed<Set<string>>(() => {
   const cfg = state.dashboardVisibleCards
   if (Array.isArray(cfg)) {
@@ -48,7 +48,7 @@ const visibleSet = computed<Set<string>>(() => {
     cfg.forEach((k: string) => {
       if (k === 'table_team') {
         expanded.push('wake_team', 'table_rank')
-      } else {
+      } else if (ALL_CARD_KEY_SET.has(k)) {
         expanded.push(k)
       }
     })
@@ -57,6 +57,7 @@ const visibleSet = computed<Set<string>>(() => {
   return new Set(DEFAULT_CARD_KEYS)
 })
 const showCard = (key: string) => visibleSet.value.has(key)
+const hasAnyCard = computed(() => ALL_CARD_DEFS.some((c) => showCard(c.key)))
 const prodOutPaired = computed(() => showCard('product_rank') && showCard('output_status'))
 // 0.9.3 #14 第 5 卡位：左 桌台排行 | 右 点单业绩排行（两个都勾了才双拼，只勾一个就占整行）
 const tableWaiterPaired = computed(() => showCard('table_rank') && showCard('waiter_rank'))
@@ -125,9 +126,6 @@ const cardSpendVal = computed(() => Number(d.value.cardSpend || 0))
 const totalIncome = computed(() => Math.round((actualRev.value + topupVal.value) * 100) / 100)
 // 营业额：0.9.3 起后端直接给（turnover）；老后端没给时照旧 = 营业实收 + 会员消费
 const turnover = computed(() => (d.value.turnover != null ? Number(d.value.turnover) : Math.round((actualRev.value + cardSpendVal.value) * 100) / 100))
-// 0.9.3 #18 收款总额：只用后端算好的数（= 营业额 + 会员充值 − 会员消费 = 四渠道 + 会员充值）；老后端没给就不出这颗胶囊
-const totalReceived = computed<number | null>(() => (d.value.totalReceived != null ? Number(d.value.totalReceived) : null))
-const receivedModalOpen = ref(false)
 // 0.9.3 #17 会员消费拆成本金、赠送（后端给的两个数）；老后端没给就照旧只出一个会员消费
 const hasMemberSplit = computed(() => d.value.memberPrincipalSpend != null && d.value.memberGiftSpend != null)
 // 0.9.3 #15 脉搏上的时段文案
@@ -327,17 +325,14 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
 <template>
   <view class="k63-board k63-tidy no-scrollbar" style="min-height:0;-webkit-overflow-scrolling:touch;overflow-y:auto;gap:14px;">
     <!-- 首页改动 5：卡片间距 9 → 14（上面 style 里的 gap）。2026-12-17：根上的 k63-tidy 开字号 5 级、圆角统一（规则在 make_v63_css.py 的 TUNING） -->
-    <!-- 顶行：四档时间段 + 自定义模块勾选按钮（严格避让微信右上角胶囊） -->
+    <!-- 2026-12-17：主看板包一层 min-height:100%，保证无论什么屏幕高度，首屏都由核心卡片完整铺满、丰满无挤压；
+         「+ 自定义看板模块」排在首屏之外，老板轻轻往上滑一下才露出来 -->
+    <view :style="hasAnyCard ? 'flex:0 0 auto;min-height:100%;display:flex;flex-direction:column;gap:14px;' : 'display:flex;flex-direction:column;gap:14px;'">
+    <!-- 顶行：四档时间段（严格避让微信右上角胶囊；自定义模块入口移至看板最底部） -->
     <view class="k63-top-row" style="margin-top:calc(var(--cap-top, 4px) - 4px)">
       <view class="k63-range-pills">
         <view v-for="r in V63_RANGES" :key="r.id" class="k63-range-pill" :class="state.bossRange === r.id ? 'k63-range-pill-on' : ''" :data-qa="'boss-range-' + r.id" @click="selectV63Range(r.id)">{{ r.l }}</view>
       </view>
-      <view
-        v-if="canEditCards"
-        class="px-2.5 py-1 rounded-full bg-white/[0.06] border border-white/[0.1] text-[11px] text-[#CFD6E6] shrink-0"
-        data-qa="boss-cfg-btn"
-        @click="openCardCfgModal()"
-      >模块</view>
     </view>
 
     <!-- 1. Hero 营收与渠道：营业额=微信+支付宝+现金+团购+会员消费；今日充值点击看支付方式明细；渠道卡右下角显示未结 -->
@@ -676,32 +671,27 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
       </view>
     </view>
 
-    <!-- 9. 销售业绩排行（0.9.3 #14 点单业绩排行挪到第 5 卡位跟桌台排行双拼，这里只剩销售业绩，勾了才出） -->
-    <view v-if="showCard('sales_rank')" class="shrink-0">
-      <view class="k63-bottom-split k63-bottom-split-1">
-        <view class="k63-split-right" data-qa="boss-sales-perf-rank" hover-class="k63-press" :hover-stay-time="70" @click="openV63TeamModal()">
-          <view class="k63-split-head">
-            <text>销售业绩排行</text>
-            <text class="text-[11px] text-[#7D8498] whitespace-nowrap">全部 ›</text>
-          </view>
-          <view v-if="live.on && !top3.length" class="k63-wake-sub">暂无销售业绩</view>
-          <view v-else class="k63-rank-list">
-            <view v-for="(s, si) in top3" :key="s.name + '-' + si" class="k63-rank-row" :class="si === 0 ? 'k63-rank-row-1' : ''">
-              <view class="k63-rank-left">
-                <text :class="si === 0 ? 'k63-rank-badge-1' : si === 1 ? 'k63-rank-badge-2' : 'k63-rank-badge-3'" class="font-mono-num" :style="si === 0 ? NO1 : ''">{{ si === 0 ? '1' : si + 1 }}</text>
-                <text :class="si === 0 ? 'k63-rank-name-1' : 'k63-rank-name'">{{ s.name }}</text>
-              </view>
-              <text :class="si === 0 ? 'k63-rank-amt-1' : 'k63-rank-amt'" class="font-mono-num">{{ fmt(s.amt) }}</text>
-            </view>
-          </view>
-        </view>
+    </view>
+
+    <!-- 自定义看板模块入口：放在首屏下方（min-height:100% 之外），首屏零露出、轻滑即见 -->
+    <view v-if="canEditCards && hasAnyCard" class="flex items-center justify-center shrink-0" style="padding:2px 0 10px;">
+      <view
+        class="flex items-center justify-center"
+        style="gap:5px;padding:6px 14px;border-radius:999px;background:rgba(255,255,255,0.035);border:0.5px solid rgba(255,255,255,0.09);color:#8E95A8;font-size:11px;letter-spacing:0.02em;"
+        data-qa="boss-cfg-btn"
+        hover-class="k63-press"
+        :hover-stay-time="70"
+        @click="openCardCfgModal()"
+      >
+        <text style="font-size:13px;line-height:1;color:#A6AEBF;">+</text>
+        <text>自定义看板模块</text>
       </view>
     </view>
 
     <!-- 若所有模块均被隐藏时的兜底提示 -->
-    <view v-if="!ALL_CARD_DEFS.some((c) => showCard(c.key))" class="py-12 text-center space-y-2">
+    <view v-if="!hasAnyCard" class="py-12 text-center space-y-2">
       <view class="text-sm text-[#CFD6E6]">当前已隐藏全部看板模块</view>
-      <view class="px-4 py-2 rounded-full btn-vapor text-xs mx-auto" @click="openCardCfgModal()">重新勾选模块</view>
+      <view class="px-4 py-2 rounded-full btn-vapor text-xs mx-auto" data-qa="boss-cfg-btn" @click="openCardCfgModal()">重新勾选模块</view>
     </view>
 
     <!-- 弹窗 1：自定义勾选看板模块（#19 紧凑双列小方块多选框，一屏看完免长列表滚动） -->
@@ -714,7 +704,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
             <text class="text-[10.5px] text-[#7D8498] font-mono-num">已选 {{ cfgDraft.length }}/{{ ALL_CARD_DEFS.length }}</text>
           </view>
           <view class="flex items-center gap-3 shrink-0">
-            <text class="text-[11px] text-[#8E95A8]" @click="cfgDraft = DEFAULT_CARD_KEYS.slice()">默认前4个</text>
+            <text class="text-[11px] text-[#8E95A8]" @click="cfgDraft = DEFAULT_CARD_KEYS.slice()">恢复默认</text>
             <text class="text-xs text-[#E06478]" @click="cfgDraft = ALL_CARD_KEYS.slice()">全选</text>
           </view>
         </view>
@@ -887,9 +877,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
                 <text class="text-xs font-semibold text-[#F4F6FA]">按支付方式汇总</text>
                 <text class="text-xs font-semibold font-mono-num text-[#CFD6E6]">{{ fmt(topupVal) }}</text>
               </view>
-              <view v-if="!topupMethodRows.length" class="py-3 text-center text-[11px] text-[#7D8498]">
-                {{ live.on ? '当前连接的远端后端尚未同步充值分项字段，切换「本机开发库」或发版后立即显示' : '这一段暂无充值记录' }}
-              </view>
+              <view v-if="!topupMethodRows.length" class="py-3 text-center text-[11px] text-[#7D8498]">这一段暂无充值记录</view>
               <view v-else class="space-y-2.5">
                 <view v-for="m in topupMethodRows" :key="m.method" class="space-y-1">
                   <view class="flex items-center justify-between text-xs">
@@ -945,52 +933,6 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
       </view>
     </view>
 
-    <!-- 弹窗 4b：0.9.3 #18 收款总额明细（每个数都是后端给的，前端不自己加减） -->
-    <view v-if="receivedModalOpen && totalReceived != null" class="k63-staff-mask">
-      <view class="absolute inset-0 bg-black/80" @click="receivedModalOpen = false"></view>
-      <view class="relative z-10 w-full sheet-up k63-staff-sheet k64-safe-b" data-qa="boss-received-modal">
-        <view class="flex items-center justify-between gap-2">
-          <view class="min-w-0">
-            <view class="text-sm font-semibold text-[#F4F6FA]">{{ label }}收款总额</view>
-            <view class="text-[10.5px] text-[#8E95A8]">营业额 + 会员充值 − 会员消费</view>
-          </view>
-          <view class="w-8 h-8 rounded-full btn-dark text-xs flex items-center justify-center shrink-0" data-qa="boss-received-close" @click="receivedModalOpen = false">✕</view>
-        </view>
-        <view class="rounded-2xl bg-white/[0.025] border border-white/[0.08] divide-y divide-white/[0.07] text-xs">
-          <view class="p-3 flex justify-between items-center">
-            <text class="text-[#D2D8E8]">营业额</text>
-            <text class="font-mono-num font-medium text-[#F4F6FA]">{{ fmt(turnover) }}</text>
-          </view>
-          <view class="p-3 flex justify-between items-center">
-            <text class="text-[#D2D8E8]">+ 会员充值</text>
-            <text class="font-mono-num font-medium text-[#F4F6FA]">{{ fmt(topupVal) }}</text>
-          </view>
-          <view class="p-3 flex justify-between items-center">
-            <view>
-              <view class="text-[#D2D8E8]">− 会员消费</view>
-              <view v-if="hasMemberSplit" class="text-[10px] text-[#63697B] mt-0.5 font-mono-num">本金 {{ fmt(d.memberPrincipalSpend) }} · 赠送 {{ fmt(d.memberGiftSpend) }}</view>
-            </view>
-            <text class="font-mono-num font-medium text-[#E5687D]">−{{ fmt(cardSpendVal) }}</text>
-          </view>
-          <view class="p-3 flex justify-between items-center bg-white/[0.03]">
-            <text class="text-[#F4F6FA] font-medium">= 收款总额</text>
-            <text class="font-mono-num text-base font-semibold text-[#F4F6FA]">{{ fmt(totalReceived) }}</text>
-          </view>
-        </view>
-        <view class="space-y-1.5">
-          <view class="text-[10.5px] text-[#8E95A8] px-1">落袋核对（两边相等）</view>
-          <view class="rounded-2xl bg-white/[0.025] border border-white/[0.08] divide-y divide-white/[0.07] text-xs">
-            <view class="p-3 flex justify-between items-center"><text class="text-[#D2D8E8]">点单微信</text><text class="font-mono-num text-[#F4F6FA]">{{ fmt(d.wxRev || 0) }}</text></view>
-            <view class="p-3 flex justify-between items-center"><text class="text-[#D2D8E8]">点单支付宝</text><text class="font-mono-num text-[#F4F6FA]">{{ fmt(d.aliRev || 0) }}</text></view>
-            <view class="p-3 flex justify-between items-center"><text class="text-[#D2D8E8]">点单现金</text><text class="font-mono-num text-[#F4F6FA]">{{ fmt(d.cashRev || 0) }}</text></view>
-            <view class="p-3 flex justify-between items-center"><text class="text-[#D2D8E8]">团购</text><text class="font-mono-num text-[#F4F6FA]">{{ fmt(d.groupRev || 0) }}</text></view>
-            <view class="p-3 flex justify-between items-center"><text class="text-[#D2D8E8]">会员充值</text><text class="font-mono-num text-[#F4F6FA]">{{ fmt(topupVal) }}</text></view>
-            <view class="p-3 flex justify-between items-center bg-white/[0.03]"><text class="text-[#F4F6FA] font-medium">= 收款总额</text><text class="font-mono-num font-semibold text-[#F4F6FA]">{{ fmt(totalReceived) }}</text></view>
-          </view>
-        </view>
-      </view>
-    </view>
-
     <!-- 弹窗 5：酒水销售完整排行 -->
     <view v-if="salesRankModalOpen" class="k63-staff-mask">
       <view class="absolute inset-0 bg-black/80" @click="salesRankModalOpen = false"></view>
@@ -1002,30 +944,26 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
             <view class="text-[10.5px] text-[#8E95A8]">共 {{ filteredProductSales.length }} 款 · 可按分类筛选</view>
           </view>
         </view>
-        <view class="px-4 py-2 border-b border-white/[0.06] shrink-0">
-          <scroll-view scroll-x enhanced :show-scrollbar="false" class="whitespace-nowrap">
-            <view class="flex items-center gap-1.5">
-              <view
-                class="px-2.5 py-1 rounded-full text-[10.5px] border shrink-0"
-                :class="salesCatId === 0 ? 'bg-white/[0.08] border-white/40 text-[#F4F6FA]' : 'bg-white/[0.03] border-white/[0.07] text-[#8E95A8]'"
-                @click="salesCatId = 0"
-              >全部</view>
-              <view
-                v-for="c in extCards.categories || []"
-                :key="c.id"
-                class="px-2.5 py-1 rounded-full text-[10.5px] border shrink-0"
-                :class="salesCatId === c.id ? 'bg-white/[0.08] border-white/40 text-[#F4F6FA]' : 'bg-white/[0.03] border-white/[0.07] text-[#8E95A8]'"
-                @click="salesCatId = c.id"
-              >{{ c.name }}</view>
-            </view>
-          </scroll-view>
+        <view v-if="(extCards.categories || []).length" class="px-4 py-2 border-b border-white/[0.06] flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
+          <view
+            class="px-2.5 py-1 rounded-full text-[11px] shrink-0"
+            :class="salesCatId === 0 ? 'btn-silver font-medium' : 'btn-dark text-[#9DA4B8]'"
+            @click="salesCatId = 0"
+          >全部</view>
+          <view
+            v-for="c in extCards.categories || []"
+            :key="c.id"
+            class="px-2.5 py-1 rounded-full text-[11px] shrink-0"
+            :class="salesCatId === c.id ? 'btn-silver font-medium' : 'btn-dark text-[#9DA4B8]'"
+            @click="salesCatId = c.id"
+          >{{ c.name }}</view>
         </view>
         <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="min-height:0;">
           <view class="px-4 py-3 space-y-2">
             <view v-if="!filteredProductSales.length" class="py-12 text-center text-xs text-[#7D8498]">该分类暂无销售数据</view>
             <view v-for="(p, idx) in filteredProductSales" :key="p.productId + '-' + idx" class="p-3 rounded-xl bg-white/[0.03] border border-white/[0.06] flex items-center justify-between gap-2">
               <view class="flex items-center gap-2.5 min-w-0 flex-1">
-                <text class="w-6 text-center text-xs font-mono-num" :class="idx === 0 ? 'text-[#E06478] font-semibold' : 'text-[#8E95A8]'">{{ idx + 1 }}</text>
+                <text class="w-6 text-center text-xs font-mono-num" :class="idx === 0 ? 'text-[#F4F6FA] font-semibold' : 'text-[#8E95A8]'">{{ idx + 1 }}</text>
                 <view class="min-w-0 flex-1">
                   <view class="text-xs font-medium text-[#F4F6FA] truncate">{{ p.name }}</view>
                   <view class="text-[10.5px] text-[#7D8498]">{{ p.categoryName }} · 售 {{ p.soldQty }} 份</view>
@@ -1070,7 +1008,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
             <view v-if="!filteredOutputStatus.length" class="py-12 text-center text-xs text-[#7D8498]">该分类暂无出品记录</view>
             <view v-for="(o, idx) in filteredOutputStatus" :key="o.productId + '-' + idx" class="p-3 rounded-xl bg-white/[0.03] border border-white/[0.06] flex items-center justify-between gap-2">
               <view class="flex items-center gap-2.5 min-w-0 flex-1">
-                <text class="w-6 text-center text-xs font-mono-num" :class="idx === 0 ? 'text-[#E06478] font-semibold' : 'text-[#8E95A8]'">{{ idx + 1 }}</text>
+                <text class="w-6 text-center text-xs font-mono-num" :class="idx === 0 ? 'text-[#F4F6FA] font-semibold' : 'text-[#8E95A8]'">{{ idx + 1 }}</text>
                 <view class="min-w-0 flex-1">
                   <view class="text-xs font-medium text-[#F4F6FA] truncate">{{ o.name }}</view>
                   <view class="text-[10.5px] text-[#7D8498] font-mono-num">{{ o.categoryName ? o.categoryName + ' · ' : '' }}销售 {{ o.soldQty }} 份 · 赠送 {{ o.giftQty }} 份</view>
