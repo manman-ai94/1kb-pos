@@ -12,7 +12,7 @@
 <script setup lang="ts">
 import { HOME_URL } from '@/utils/home'
 import { getCurrentInstance, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { onHide, onLoad, onShow, onUnload } from '@dcloudio/uni-app'
+import { onHide, onLoad, onShareAppMessage, onShow, onUnload } from '@dcloudio/uni-app'
 import { getSession } from '@/utils/session'
 import { ACCOUNT_IN_MULTIPLE_SHOPS, BAD_CREDENTIALS, login } from '@/api/bar'
 import type { ApiError } from '@/utils/request'
@@ -39,6 +39,11 @@ onLoad(() => {
   if (getSession()) setTimeout(() => uni.reLaunch({ url: HOME_URL }), 60)
 })
 // #endif
+// 开启小程序右上角「转发给朋友」（仅分享登录入口，不带当前登录态）
+onShareAppMessage(() => ({
+  title: '1Kb 酒吧收银',
+  path: '/pages/login/index',
+}))
 
 // 报错：母本用顶上的提示条，这里用系统的轻提示（不占版面，不用 showModal）
 // 最近一次提示的字也留一份在页面上（看不见、不占地方）：上传体验版前的自动自查要读它，toast 读不到

@@ -37,9 +37,9 @@ export function measure() {
     const sys = uni.getSystemInfoSync()
     let short = Math.min(sys.screenWidth || 0, sys.screenHeight || 0)
     // #ifdef H5
-    // 手机壳同源评审台（studio-live.html iframe 内）：按 iframe 视口宽高判手机，不拿 Mac/PC 显示器 screenWidth 误判成吧台公用平板
-    if (typeof window !== 'undefined' && window.self !== window.top) {
-      short = Math.min(window.innerWidth || sys.windowWidth || 0, window.innerHeight || sys.windowHeight || 0)
+    // 网页端（手机壳评审台或手机浏览器真机直连）：统一按当前浏览器可视视口宽高判手机/平板，避免误拿系统物理分辨率判成平板
+    if (typeof window !== 'undefined' && window.innerWidth > 0 && window.innerHeight > 0) {
+      short = Math.min(window.innerWidth, window.innerHeight)
     }
     // #endif
     device.pad = short >= PAD_SHORT_SIDE

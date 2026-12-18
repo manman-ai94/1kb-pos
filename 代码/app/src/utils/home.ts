@@ -5,6 +5,11 @@ let url = '/pages/home/index'
 url = '/pages/live62/index'
 // #endif
 // #ifdef H5
-if (typeof window !== 'undefined' && window.self !== window.top) url = '/pages/live62/index'
+if (
+  typeof window !== 'undefined' &&
+  (window.self !== window.top || Math.min(window.innerWidth || 0, window.innerHeight || 0) < 600)
+) {
+  url = '/pages/live62/index'
+}
 // #endif
 export const HOME_URL = url

@@ -77,34 +77,55 @@ if (!props.fake) {
   } catch (e) {}
 }
 // #endif
+let isH5 = false
 // #ifdef H5
 // 真·小程序同源网页评审台（studio-live.html iframe 内）：与微信真机保持一致的状态栏与右上胶囊安全区
+isH5 = true
 if (!props.fake && typeof window !== 'undefined' && window.self !== window.top) {
   headH = 40
   frameVars += '--cap-top:5px;--cap-h:30px;--cap-right:104px;--safe-b:16px;'
 }
 // #endif
+// 手机浏览器（H5）里 100vh 会把浏览器顶部地址栏算进去，导致底部导航栏被顶出屏外；用实时可视高度 + 100dvh 锁死可视区，小程序保持 100vh 不动
+const shellH = ref('100vh')
 // 按屏幕分档：哪个端都分（网页版的对照页拿浏览器窗口当屏幕）
 const syncFrameCls = () => {
   try {
     const w: any = (uni as any).getWindowInfo ? (uni as any).getWindowInfo() : uni.getSystemInfoSync()
     const ww = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : w.windowWidth
     const wh = typeof window !== 'undefined' && window.innerHeight ? window.innerHeight : w.windowHeight
+    // #ifdef H5
+    if (typeof window !== 'undefined' && window.innerHeight > 0) shellH.value = window.innerHeight + 'px'
+    // #endif
     frameCls.value = [ww <= 375 ? 'dev-narrow' : '', wh < 740 ? 'dev-compact' : '', wh >= 850 ? 'dev-tall' : ''].filter(Boolean).join(' ')
   } catch (e) {}
 }
 syncFrameCls()
 // #ifdef H5
-onMounted(() => { if (typeof window !== 'undefined') window.addEventListener('resize', syncFrameCls) })
-onUnmounted(() => { if (typeof window !== 'undefined') window.removeEventListener('resize', syncFrameCls) })
+onMounted(() => {
+  if (typeof window === 'undefined') return
+  window.addEventListener('resize', syncFrameCls)
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', syncFrameCls)
+})
+onUnmounted(() => {
+  if (typeof window === 'undefined') return
+  window.removeEventListener('resize', syncFrameCls)
+  if (window.visualViewport) window.visualViewport.removeEventListener('resize', syncFrameCls)
+})
 // #endif
+const shellStyle = computed(() =>
+  frameVars +
+  `position: relative; height: ${shellH.value};` +
+  (isH5 ? ' height: 100dvh;' : '') +
+  ' overflow: hidden; background: linear-gradient(180deg, #0d090c 0%, #07070a 22%, #060609 100%)'
+)
 const hasNav = computed(() => ['dashboard', 'tables', 'workbench', 'more'].includes(screen.value))
 </script>
 
 <template>
   <!-- 最外面一层只管挂 .v62（样式都写成 .v62 里面的…，所以 .v62 自己身上的类不生效），真正的"手机框"是里面这一层 -->
   <view class="v62">
-  <view class="flex flex-col" :class="frameCls" :style="frameVars + 'position: relative; height: 100vh; overflow: hidden; background: linear-gradient(180deg, #0d090c 0%, #07070a 22%, #060609 100%)'">
+  <view class="flex flex-col" :class="frameCls" :style="shellStyle">
     <view class="vapor-horizon"></view>
     <!-- 左右两团红雾：母本有、样式表里也有，0.6.1 以前这里漏挂了（Gemini 0.6.2） -->
     <view class="k63-side-glow-left"></view>

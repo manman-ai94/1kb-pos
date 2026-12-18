@@ -3,7 +3,7 @@
 // 0.6.3：等"我是谁"取到、角色和落在哪一格定下来（live.ready）再画界面。以前一进来先按默认的店员版画一帧再换成老板版，
 // 底栏"看板""桌台"会同时亮一下；取"我是谁"失败还被吞掉，断网、后端重启时老板会被进成一张空的店员页。
 import { ref } from 'vue'
-import { onHide, onShow, onUnload } from '@dcloudio/uni-app'
+import { onHide, onShareAppMessage, onShow, onUnload } from '@dcloudio/uni-app'
 import Shell from '@/v62/Shell.vue'
 import * as Api from '@/api/bar'
 import { clearSession, getSession } from '@/utils/session'
@@ -53,6 +53,11 @@ const relogin = () => { clearSession(); uni.reLaunch({ url: '/pages/login/index'
 onShow(boot)
 onHide(stop)
 onUnload(stop)
+// 开启小程序右上角「转发给朋友」（仅分享登录入口，不带当前登录态）
+onShareAppMessage(() => ({
+  title: '1Kb 酒吧收银',
+  path: '/pages/login/index',
+}))
 </script>
 
 <template>

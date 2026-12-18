@@ -15,6 +15,13 @@ pos.1kb2027.com {
 	handle @api {
 		reverse_proxy onekb-pos-api:48080
 	}
+	# 手机/产品经理静态 UI 预览口（只读静态前端，零后端/库权限）
+	redir /preview /preview/ permanent
+	handle_path /preview/* {
+		@preview_html path / /index.html
+		header @preview_html Cache-Control "no-store"
+		reverse_proxy onekb-pos-preview:80
+	}
 	handle {
 		respond "Not Found" 404
 	}
