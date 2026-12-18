@@ -138,6 +138,8 @@ public class BarAdjustService {
     @Resource
     private BarOrderMapper orderMapper;
     @Resource
+    private BarMinSpendService minSpendService;
+    @Resource
     private BarOrderBatchMapper batchMapper;
     @Resource
     private BarOrderItemMapper itemMapper;
@@ -449,12 +451,8 @@ public class BarAdjustService {
      */
     private Outcome adjust(Long orderId, Req req, boolean preview) {
         boolean isVoid = req.type() == BarOrderAdjustDO.TYPE_VOID;
-        // 1. 锁单不限状态：上一次可能已经把单子结清了，重试要原样返回，锁完再判断状态
-        BarOrderDO order = orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
-                .eq(BarOrderDO::getId, orderId).last("FOR UPDATE"));
-        if (order == null) {
-            throw exception(ORDER_NOT_EXISTS);
-        }
+        // 1. 锁单不限状态（含搭台整组串行锁，防并发退/赠最后未付酒水同时自动结清逃低消）：上一次可能已经把单子结清了，重试要原样返回，锁完再判断状态
+        BarOrderDO order = minSpendService.lockOrderWithSit(orderId);
         // 2. 操作编号放在锁单之后的第一次普通读去查（预览不带编号）
         if (!preview && req.requestId() != null && done(req)) {
             return null;

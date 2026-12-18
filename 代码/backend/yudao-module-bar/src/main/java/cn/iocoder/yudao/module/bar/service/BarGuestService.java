@@ -235,7 +235,8 @@ public class BarGuestService {
                 Long orderId = wasEmpty ? orderService.openSelf(table.getId()) : main.getId();
                 Long batchId;
                 try {
-                    batchId = orderService.placeOrder(orderId, items, null, requestId, false, true);
+                    batchId = cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
+                            () -> orderService.placeOrder(orderId, items, null, requestId, false, true));
                 } catch (RuntimeException e) {
                     // 0.6.6 盘点时发现的：空台上扫码点单，这一轮没下成（酒刚沽清、下架、规格不对……），上面替客人开的台是另一个事务、
                     // 已经落库了，桌子就白白变成"有人、待认领"的空单。这里把刚开的那张空单撤掉（撤台本身只撤得了没有酒、没收过钱的单：
@@ -261,9 +262,11 @@ public class BarGuestService {
                 if (!rows.isEmpty() && rows.stream().allMatch(x -> Boolean.TRUE.equals(x.getPaidMark()))) {
                     return r;
                 }
-                Long payId = payService.payItems(realOrderId, BarPaymentDO.METHOD_WECHAT, rows.stream().map(BarOrderItemDO::getId).toList(), null);
+                Long payId = cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
+                        () -> payService.payItems(realOrderId, BarPaymentDO.METHOD_WECHAT, rows.stream().map(BarOrderItemDO::getId).toList(), null));
                 try {
-                    payService.fakeConfirm(payId, BarPaymentDO.METHOD_WECHAT);
+                    cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
+                            () -> { payService.fakeConfirm(payId, BarPaymentDO.METHOD_WECHAT); return null; });
                 } catch (RuntimeException e) {
                     payService.cancelPending(payId);
                     throw e;
@@ -356,9 +359,11 @@ public class BarGuestService {
                         .set(BarOrderItemDO::getOrderedBy, fromStaff)
                         .set(BarOrderItemDO::getCrossFrom, fromLabel)
                         .set(BarOrderItemDO::getCrossNote, note));
-                Long payId = payService.payItems(row.getOrderId(), BarPaymentDO.METHOD_WECHAT, List.of(row.getId()), null);
+                Long payId = cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
+                        () -> payService.payItems(row.getOrderId(), BarPaymentDO.METHOD_WECHAT, List.of(row.getId()), null));
                 try {
-                    payService.fakeConfirm(payId, BarPaymentDO.METHOD_WECHAT);
+                    cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
+                            () -> { payService.fakeConfirm(payId, BarPaymentDO.METHOD_WECHAT); return null; });
                 } catch (RuntimeException e) {
                     payService.cancelPending(payId);
                     throw e;

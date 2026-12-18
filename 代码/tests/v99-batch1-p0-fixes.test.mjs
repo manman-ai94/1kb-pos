@@ -16,7 +16,7 @@ before(async () => {
   ;({ A } = ctx.shops)
   await setModules(ctx.root, A, ['member', 'wine'])
   const areaId = ok(await post(A, '/bar/area/create', { name: '大厅' }), '建区域')
-  const ids = ok(await post(A, '/bar/table/batch-create', { areaId, prefix: 'P', start: 1, count: 16, seats: 4 }), '建桌台')
+  const ids = ok(await post(A, '/bar/table/batch-create', { areaId, prefix: 'P', start: 1, count: 20, seats: 4 }), '建桌台')
   ids.forEach((id, i) => tables.push({ id, no: 'P' + (i + 1) }))
   const catId = ok(await post(A, '/bar/category/create', { name: '精选酒水' }), '建分类')
   pSmall = ok(await post(A, '/bar/product/create', { categoryId: catId, name: '苏打水', price: 1000 }), '小额10元')
@@ -211,4 +211,36 @@ test('P0-9 并台与转批次均严禁搬走先付未结（prepayPending）批�
 
   const rMerge = await post(A, '/bar/order/merge', { fromId: o1, toId: o2 })
   assert.notEqual(rMerge.code, 0, 'mergeOrder 必须拦截含 prepayPending 批次的源单')
+})
+
+test('Opus红队P1：搭台最后两单并发退掉各自最后一杯未付酒水，整组锁串行化绝不双双自动结清逃低消', async () => {
+  const t = nextTable()
+  const oA = ok(await post(A, '/bar/order/open', { tableId: t.id, guests: 2, minSpend: 100000 }), '主单A低消1000')
+  ok(await post(A, '/bar/order/place', { orderId: oA, items: [{ productId: p200, quantity: 1 }, { productId: p100, quantity: 1 }], requestId: rid() }), 'A点200+100')
+  const oB = ok(await post(A, '/bar/order/sub-open', { id: oA }), '开搭台子单B')
+  ok(await post(A, '/bar/order/place', { orderId: oB, items: [{ productId: p300, quantity: 1 }, { productId: p100, quantity: 1 }], requestId: rid() }), 'B点300+100')
+
+  const itemsA = ok(await get(A, '/bar/order/get', { id: oA }), '查A').batches[0].items
+  const itemsB = ok(await get(A, '/bar/order/get', { id: oB }), '查B').batches[0].items
+  const paidA = itemsA.find((i) => i.productId === p200).id
+  const unpaidA = itemsA.find((i) => i.productId === p100).id
+  const paidB = itemsB.find((i) => i.productId === p300).id
+  const unpaidB = itemsB.find((i) => i.productId === p100).id
+  // 各自按品付掉已点酒水（A付200，B付300；总低消1000，若两单同时退掉各自100未付酒水，总消费仅500仍差500低消）
+  ok(await post(A, '/bar/pay/pay-items', { orderId: oA, method: 3, itemIds: [paidA], requestId: rid() }), 'A付200')
+  ok(await post(A, '/bar/pay/pay-items', { orderId: oB, method: 3, itemIds: [paidB], requestId: rid() }), 'B付300')
+
+  // 并发退掉 A 和 B 各自最后一杯未付的 100 元酒：最多只能有一单自动结清（另一单因承担 500 低消必须保持 STATUS_OPEN！）
+  const [vA, vB] = await Promise.all([
+    post(A, '/bar/order/void-item', { itemId: unpaidA, quantity: 1, reason: '并发退A' }),
+    post(A, '/bar/order/void-item', { itemId: unpaidB, quantity: 1, reason: '并发退B' }),
+  ])
+  assert.equal(vA.code, 0, `退A应成功：${vA.msg}`)
+  assert.equal(vB.code, 0, `退B应成功：${vB.msg}`)
+  const dA = ok(await get(A, '/bar/order/get', { id: oA }), '退后查A')
+  const dB = ok(await get(A, '/bar/order/get', { id: oB }), '退后查B')
+  const closedCount = [dA, dB].filter((d) => d.status === 1).length
+  assert.equal(closedCount, 1, `并发退最后未付酒只能有一单自动结清，绝不能两单同时逃低消！实际 A.status=${dA.status}, B.status=${dB.status}`)
+  const openId = dA.status === 0 ? oA : oB
+  assert.equal(ok(await get(A, '/bar/pay/info', { orderId: openId }), '余单低消').minDiff, 50000, '留下未结单必须补齐500低消')
 })

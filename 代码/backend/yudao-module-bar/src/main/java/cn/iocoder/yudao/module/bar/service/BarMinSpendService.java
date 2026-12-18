@@ -99,7 +99,7 @@ public class BarMinSpendService {
     /** 这张单的低消补差。已结清的用结清时记下的，别的现算 */
     public int of(BarOrderDO order) {
         if (Integer.valueOf(BarOrderDO.STATUS_PAID).equals(order.getStatus())) {
-            Integer settled = settledMinDiffOrNull(order.getId(), isSitLocked(order.getSitId()));
+            Integer settled = settledMinDiffOrNull(order.getId());
             if (settled != null) {
                 return settled;
             }
@@ -107,13 +107,13 @@ public class BarMinSpendService {
         return live(order);
     }
 
-    /** 取已结清记录冻结的低消补差（仅看 TYPE_SETTLE，避免误取反结账冲红行）；currentRead 时用 FOR UPDATE 绕开 RR 旧快照 */
-    private Integer settledMinDiffOrNull(Long orderId, boolean currentRead) {
+    /** 取已结清记录冻结的低消补差（仅看 TYPE_SETTLE，避免误取反结账冲红行）；因 lockOrderWithSit 首条 SQL 已串行锁同组兄弟单，普通读即可看到最新提交且不给 bar_order_settle 加间隙锁 */
+    private Integer settledMinDiffOrNull(Long orderId) {
         BarOrderSettleDO last = settleMapper.selectOne(new LambdaQueryWrapperX<BarOrderSettleDO>()
                 .eq(BarOrderSettleDO::getOrderId, orderId)
                 .eq(BarOrderSettleDO::getType, BarOrderSettleDO.TYPE_SETTLE)
                 .orderByDesc(BarOrderSettleDO::getId)
-                .last(currentRead ? "LIMIT 1 FOR UPDATE" : "LIMIT 1"));
+                .last("LIMIT 1"));
         return last == null ? null : nz(last.getMinDiff());
     }
 
@@ -131,7 +131,7 @@ public class BarMinSpendService {
             whole += spend(o);
             // 同组已有已结清子单冻结并实收了低消补差：反结另一单重结时必须扣减，严禁重复收取整桌低消
             if (Integer.valueOf(BarOrderDO.STATUS_PAID).equals(o.getStatus())) {
-                Integer d = settledMinDiffOrNull(o.getId(), currentRead);
+                Integer d = settledMinDiffOrNull(o.getId());
                 if (d != null) {
                     settledDiff += d;
                 }

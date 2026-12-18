@@ -160,6 +160,8 @@ public class BarOrderService {
     @Resource
     private BarPayService payService;
     @Resource
+    private BarMinSpendService minSpendService;
+    @Resource
     private TransactionTemplate transactionTemplate;
     @Resource
     private BarOpenGiftService openGiftService;
@@ -1792,12 +1794,15 @@ public class BarOrderService {
                         .set(BarOrderDO::getOpenKey, oldTableId);
                 if (Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(promote.getStatus())) {
                     puw.set(BarOrderDO::getSubNo, 0);
-                    int oldEffMin = Boolean.TRUE.equals(order.getMinWaived()) ? 0 : nz(order.getMinSpend());
-                    int keepEffMin = Boolean.TRUE.equals(promote.getMinWaived()) ? 0 : nz(promote.getMinSpend());
-                    if (oldEffMin > keepEffMin) {
-                        puw.set(BarOrderDO::getMinSpend, oldEffMin)
-                                .set(BarOrderDO::getMinWaived, false)
-                                .set(BarOrderDO::getMinWaivedBy, null);
+                    // 若留守子单已由有权人批过免低消（minWaived=true），尊重已有免低消决定不悄悄撤销
+                    if (!Boolean.TRUE.equals(promote.getMinWaived())) {
+                        int oldEffMin = Boolean.TRUE.equals(order.getMinWaived()) ? 0 : nz(order.getMinSpend());
+                        int keepEffMin = nz(promote.getMinSpend());
+                        if (oldEffMin > keepEffMin) {
+                            puw.set(BarOrderDO::getMinSpend, oldEffMin)
+                                    .set(BarOrderDO::getMinWaived, false)
+                                    .set(BarOrderDO::getMinWaivedBy, null);
+                        }
                     }
                 }
                 orderMapper.update(null, puw);
@@ -2780,14 +2785,9 @@ public class BarOrderService {
 
     // ========== 内部用的 ==========
 
-    /** 锁住一张单，不管它是什么状态。要在事务里调用，事务结束时自动放开 */
+    /** 锁住一张单（若属搭台组则按 id 升序锁全组），不管它是什么状态。要在事务里调用，事务结束时自动放开 */
     private BarOrderDO lockOrder(Long id) {
-        BarOrderDO order = id == null ? null : orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
-                .eq(BarOrderDO::getId, id).last("FOR UPDATE"));
-        if (order == null) {
-            throw exception(ORDER_NOT_EXISTS);
-        }
-        return order;
+        return minSpendService.lockOrderWithSit(id);
     }
 
     /** 锁住一张进行中的单。要在事务里调用，事务结束时自动放开 */

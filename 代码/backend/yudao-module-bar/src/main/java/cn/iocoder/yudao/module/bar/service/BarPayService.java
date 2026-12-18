@@ -1943,9 +1943,12 @@ public class BarPayService {
      */
     private void close(BarOrderDO order, boolean clearTable) {
         Quote q = quote(order);
-        // 防御：每一份套餐都要收了自己的券才能结（调用的地方都先查过了）
+        // 防御：每一份套餐都要收了自己的券、且整单欠款归零无超收才能结（最后一道资金防线，防并发逃低消）
         if (q.getSetDue() != 0) {
             throw exception(GROUPON_SET_PENDING, pendingSetName(order.getId()));
+        }
+        if (q.getRemaining() != 0 || q.getNormalDue() < 0) {
+            throw exception(PAY_NOT_SETTLED, yuan(Math.max(0, q.getRemaining())));
         }
         // 0.9.6 #4 结清/签单收尾前释放全部待出票未结批次
         releasePrepayBatches(order);

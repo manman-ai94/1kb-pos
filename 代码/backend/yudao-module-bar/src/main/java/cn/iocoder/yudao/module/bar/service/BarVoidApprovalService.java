@@ -100,6 +100,8 @@ public class BarVoidApprovalService {
     @Resource
     private BarPayService payService;
     @Resource
+    private BarMinSpendService minSpendService;
+    @Resource
     @Lazy
     private BarOrderService orderService;
     @Resource
@@ -193,11 +195,7 @@ public class BarVoidApprovalService {
         boolean wantAutoRefund = Boolean.TRUE.equals(autoRefund) && directRefund;
 
         SubmitTxResult txRes = transactionTemplate.execute(tx -> {
-            BarOrderDO order = orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
-                    .eq(BarOrderDO::getId, item.getOrderId()).last("FOR UPDATE"));
-            if (order == null) {
-                throw exception(ORDER_NOT_EXISTS);
-            }
+            BarOrderDO order = minSpendService.lockOrderWithSit(item.getOrderId());
             // P0-1 幂等防重：同 requestId 连点或弱网重发，原样返回上次结果，绝不二次退品或双倍退款
             if (finalRid != null) {
                 BarVoidRequestDO prev = voidRequestMapper.selectOne(new LambdaQueryWrapperX<BarVoidRequestDO>()
@@ -339,8 +337,7 @@ public class BarVoidApprovalService {
         if (txRes.wasOnTablePaid() && txRes.orderId() != null) {
             final Long oid = txRes.orderId();
             transactionTemplate.executeWithoutResult(tx -> {
-                BarOrderDO ord = orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
-                        .eq(BarOrderDO::getId, oid).last("FOR UPDATE"));
+                BarOrderDO ord = minSpendService.lockOrderWithSit(oid);
                 if (ord != null && ord.getStatus() == BarOrderDO.STATUS_OPEN && nz(ord.getTotalAmount()) > 0) {
                     BarPayService.Quote q = payService.quote(ord);
                     if (q.getRemaining() == 0) {
@@ -508,11 +505,7 @@ public class BarVoidApprovalService {
             throw exception(ADJUST_ITEM_NOT_EXISTS);
         }
         return transactionTemplate.execute(tx -> {
-            BarOrderDO order = orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
-                    .eq(BarOrderDO::getId, peekItem.getOrderId()).last("FOR UPDATE"));
-            if (order == null) {
-                throw exception(ORDER_NOT_EXISTS);
-            }
+            BarOrderDO order = minSpendService.lockOrderWithSit(peekItem.getOrderId());
             boolean onTablePaid = order.getStatus() == BarOrderDO.STATUS_PAID && order.getOpenKey() != null;
             if (order.getStatus() != BarOrderDO.STATUS_OPEN && !onTablePaid) {
                 throw exception(ORDER_NOT_OPEN);
@@ -656,11 +649,7 @@ public class BarVoidApprovalService {
             throw exception(OVER_GIFT_EMPTY);
         }
         Long reqId = transactionTemplate.execute(tx -> {
-            BarOrderDO order = orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
-                    .eq(BarOrderDO::getId, orderId).last("FOR UPDATE"));
-            if (order == null) {
-                throw exception(ORDER_NOT_EXISTS);
-            }
+            BarOrderDO order = minSpendService.lockOrderWithSit(orderId);
             boolean onTablePaid = order.getStatus() == BarOrderDO.STATUS_PAID && order.getOpenKey() != null;
             if (order.getStatus() != BarOrderDO.STATUS_OPEN && !(byPlace && onTablePaid)) {
                 throw exception(ORDER_NOT_OPEN);
@@ -808,11 +797,7 @@ public class BarVoidApprovalService {
         }
 
         transactionTemplate.executeWithoutResult(tx -> {
-            BarOrderDO order = orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
-                    .eq(BarOrderDO::getId, peek.getOrderId()).last("FOR UPDATE"));
-            if (order == null) {
-                throw exception(ORDER_NOT_EXISTS);
-            }
+            BarOrderDO order = minSpendService.lockOrderWithSit(peek.getOrderId());
             // 锁单后按真实状态二次校验审批权限，彻底消除并发结清/反结账导致的 TOCTOU 越权与非店主自审
             if (reqType != BarVoidRequestDO.TYPE_OVER_GIFT) {
                 boolean lockedOnTablePaid = order.getStatus() == BarOrderDO.STATUS_PAID;
@@ -1182,9 +1167,8 @@ public class BarVoidApprovalService {
             throw exception(SWAP_CANCEL_INVALID);
         }
         transactionTemplate.executeWithoutResult(tx -> {
-            BarOrderDO order = orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
-                    .eq(BarOrderDO::getId, peekItem.getOrderId()).last("FOR UPDATE"));
-            if (order == null || order.getStatus() != BarOrderDO.STATUS_OPEN) {
+            BarOrderDO order = minSpendService.lockOrderWithSit(peekItem.getOrderId());
+            if (order.getStatus() != BarOrderDO.STATUS_OPEN) {
                 throw exception(ORDER_NOT_OPEN);
             }
             requireNoPendingPay(order.getId());
