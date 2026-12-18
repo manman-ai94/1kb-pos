@@ -1,8 +1,8 @@
 // 【v62 真数据层 · 老板看板】看板取数（pulseOf、refreshBoard，连同支出、签单、风控）、翻到别的时间段、销售业绩排行。
 import * as Api from '@/api/bar'
-import { me } from '@/utils/session'
+import { me, sessionGen } from '@/utils/session'
 import { state, fmt, showToast, closeOverlay } from '../core'
-import { EXPENSE_NAME, LABEL, hhmm, hm, md, yuan } from './shared'
+import { EXPENSE_NAME, K, LABEL, hhmm, hm, md, yuan } from './shared'
 import { loadWakeList } from './wake'
 import { refreshApprovalSummary } from './approval'
 
@@ -336,7 +336,8 @@ export async function loadBoardRange() {
   const q = id === 'custom' ? { range: (c.mode === 'day' ? 'today' : c.mode) as 'today' | 'week' | 'month', date: c.date } : BOARD_Q[id]
   if (!q || (id === 'custom' && !c.date)) return
   const seq = ++boardSeq
-  const stale = () => seq !== boardSeq || state.bossRange !== id // 等数的时候又切到别的段了：这一次的不要了
+  const gen = sessionGen()
+  const stale = () => seq !== boardSeq || gen !== sessionGen() || state.bossRange !== id // 等数的时候又切到别的段或换账号了：这一次的不要了
   const p: any = await Api.getPulse(q.range, { date: q.date, back: q.back })
   if (stale()) return
   const from = dayStr(p.from), to = dayStr(p.to)
@@ -375,30 +376,53 @@ export async function refreshCredit() {
   state.creditTabs = list.map((c) => ({ id: 'c' + c.id, _id: c.id, signer: c.signer, table: c.tableNo, amt: yuan(c.amount), time: md(c.signedAt), note: c.note || '台面签单挂账', settled: c.settled }))
 }
 export let boardSeqAll = 0
+export function resetBoardSeq() {
+  boardSeqAll++
+  boardSeq++
+  cardsSeq++
+  cardsCfgSeq++
+}
 export async function refreshBoard() {
-  // 本周、本月哪一段取不到，那一段先空着，不连累今晚的数
-  const none = { rev: 0, orders: 0, methods: {}, points: [], expense: 0, fixed: 0 } as any
+  // 首屏极速渲染：先只取今日脉搏 + 老板核心数据，立刻点亮大数字与走势图；本周/本月等重聚合接口随后各自独立异步回填，绝不拖慢首屏
   const seq = ++boardSeqAll
-  let t: any, w: any, m: any, boss: any
+  const gen = sessionGen()
+  const staleAll = () => seq !== boardSeqAll || gen !== sessionGen()
+  let t: any, boss: any
   try {
-    ;[t, w, m, boss] = await Promise.all([Api.getPulse('today'), Api.getPulse('week').catch(() => none), Api.getPulse('month').catch(() => none), Api.getWorkBoss()])
+    ;[t, boss] = await Promise.all([Api.getPulse('today'), Api.getWorkBoss()])
   } catch (e) {
     // 今日的数取不到：还挂着"还在取"的那几段改成"取不到"（看板写"—"，不一直画占位），下一次刷新成功自然换掉
-    if (seq === boardSeqAll && state.dashboardData) {
+    if (!staleAll() && state.dashboardData) {
       const dd: any = { ...state.dashboardData }
       ;['today', 'week', 'month'].forEach((k) => { if (dd[k] && dd[k]._pending) dd[k] = { ...dd[k], _pending: false, _failed: true } })
       state.dashboardData = dd
     }
     throw e
   }
-  if (seq !== boardSeqAll) return
-  state.dashboardData = { ...state.dashboardData, today: pulseOf(t), week: pulseOf(w), month: pulseOf(m) }
+  if (staleAll()) return
+  state.dashboardData = { ...state.dashboardData, today: pulseOf(t) }
   state.pulseTooltipIdx = null
   reloadCurrentDashboardCards().catch(() => {})
   refreshApprovalSummary().catch(() => {})
   // 团队业绩：只列今晚真有业绩的人，卖得多的在前，最多三个（Gemini 拍板：不列没开张的，"休假"不要，不做排班）
   ;(state as any).teamPerf = (boss.staff || []).filter((s: any) => s.amount > 0 && s.userId !== 0).sort((a: any, b: any) => b.amount - a.amount).slice(0, 3).map((s: any) => ({ name: s.name, text: fmt(yuan(s.amount)), off: false }))
   state.shift.giftQuotaUsed = yuan(boss.giftAmount)
+  // 本周/本月各自独立异步回填：谁先回谁先填，不互等；若用户期间主动切到该时段拉了更新数据（boardSeq 变大）则绝不覆盖，失败标 _failed 绝不伪造 ¥0
+  const rangeSeq0 = boardSeq
+  ;(['week', 'month'] as const).forEach((k) => {
+    Api.getPulse(k).then((d) => {
+      if (staleAll()) return
+      const cur: any = (state.dashboardData as any)?.[k]
+      if (boardSeq !== rangeSeq0 && !(cur && cur._pending)) return
+      state.dashboardData = { ...state.dashboardData, [k]: pulseOf(d) }
+    }).catch(() => {
+      if (staleAll()) return
+      const cur: any = (state.dashboardData as any)?.[k]
+      if (cur && cur._pending) {
+        state.dashboardData = { ...state.dashboardData, [k]: { ...cur, _pending: false, _failed: true } }
+      }
+    })
+  })
   // 下面几样各取各的，哪样取不到（没开通、没权限）就空着，不连累别的
   const [log, out, wines, entries, audit] = await Promise.all([
     Api.getDayLog().catch(() => null),
@@ -407,10 +431,11 @@ export async function refreshBoard() {
     me.modules.includes('ledger') && me.perms.canSeeBooks ? Api.getLedgerEntries().catch(() => null) : null,
     Api.getAudit().catch(() => [] as any[]),
   ])
-  if (seq !== boardSeqAll) return
+  if (staleAll()) return
   state.auditLogs = riskLogs(log, audit, hm)
   const sold: Record<number, number> = {}
   if (out) (out.products || []).forEach((r: any) => { sold[r.id] = r.quantity })
+  K.soldByPid = sold
   state.menu.forEach((x: any) => { x.sales = sold[x._id] || 0 })
   if (entries) {
     // 营业日后端回的是 [年, 月, 日]，记账明细里的日期是 '2026-12-09' 这样的字：先换成同一种再比
@@ -421,9 +446,13 @@ export async function refreshBoard() {
       id: e.source + e.id, cat: EXPENSE_NAME[e.key] || e.key, amt: yuan(e.amount), note: e.note || '', staff: e.spentByName || '', time: hm(e.spentAt), isCash: e.source === 'cash',
     }))
   }
-  // 副驾：照规则出的两条提醒
+  // 副驾：照规则出的两条提醒（若酒单仍在后台预热，直接用出品榜兜底防漏出畅销提醒）
   const tips: any[] = []
-  const best = [...state.menu].filter((x: any) => x.sales > 0).sort((a: any, b: any) => b.sales - a.sales)[0]
+  const bestMenu = [...state.menu].filter((x: any) => x.sales > 0).sort((a: any, b: any) => b.sales - a.sales)[0]
+  const bestOut = !bestMenu && out && Array.isArray(out.products)
+    ? [...out.products].filter((r: any) => r.quantity > 0).sort((a: any, b: any) => b.quantity - a.quantity)[0]
+    : null
+  const best = bestMenu || (bestOut ? { id: 'p' + bestOut.id, name: bestOut.name, sales: bestOut.quantity } : null)
   if (best) tips.push({ kind: 'feature', text: `《${best.name}》今晚卖得最好（${best.sales} 份），建议置顶客人酒单`, menuId: best.id })
   const soon = wines ? (wines.list || []).filter((x: any) => !x.expired && x.daysLeft <= 7).sort((a: any, b: any) => a.daysLeft - b.daysLeft)[0] : null
   if (soon) tips.push({

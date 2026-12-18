@@ -21,7 +21,16 @@ export const whoNow = () => `${me.shopId}:${me.userId}`
 
 // 后端的编号不放进界面用的字段里（界面上桌号就是 id），另记在这里
 // ordersByNo：一张桌上占着桌的单（搭台时不止一张），顺序跟这张桌的 subBills 一样
-export const K = { tableByNo: {} as Record<string, any>, ordersByNo: {} as Record<string, any[]>, reserveByNo: {} as Record<string, any>, prefByTail: {} as Record<string, { name: string; pref: string }>, productById: {} as Record<number, any>, staffByName: {} as Record<string, number> }
+export const K = { tableByNo: {} as Record<string, any>, ordersByNo: {} as Record<string, any[]>, reserveByNo: {} as Record<string, any>, prefByTail: {} as Record<string, { name: string; pref: string }>, productById: {} as Record<number, any>, staffByName: {} as Record<string, number>, soldByPid: {} as Record<number, number> }
+export function resetK() {
+  K.tableByNo = {}
+  K.ordersByNo = {}
+  K.reserveByNo = {}
+  K.prefByTail = {}
+  K.productById = {}
+  K.staffByName = {}
+  K.soldByPid = {}
+}
 // 这张桌现在说的是哪张单：正开着的那张桌看选中的子单，别的桌看第一张
 export const ord = (tid: string) => { const l = K.ordersByNo[tid] || []; return (tid === state.activeTableId ? l[state.activeSubBillIdx] : null) || l[0] }
 export const yuan = (fen: number | null | undefined) => Math.round(fen || 0) / 100
@@ -46,6 +55,7 @@ export function leaveLive() {
   if (!live.on) return
   live.on = false
   live.ready = false
+  resetK()
   const o = JSON.parse(DEMO)
   Object.keys(state).forEach((k) => { if (!(k in o)) delete (state as any)[k] })
   Object.assign(state, o)

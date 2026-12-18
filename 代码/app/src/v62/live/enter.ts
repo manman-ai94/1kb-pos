@@ -1,22 +1,30 @@
 // 【v62 真数据层 · 进门】进真数据模式（enterLive）和定时整体刷新：把各块的取数串起来。它用别的块，别的块不用它。
 import { watch } from 'vue'
-import { me, view } from '@/utils/session'
+import { getSession, me, sessionGen, view } from '@/utils/session'
 import { state, closeOverlay } from '../core'
-import { fail, live, whoNow } from './shared'
-import { refreshMenu, refreshStaff, refreshTables, refreshReservations } from './tables'
+import { fail, live, resetK, whoNow } from './shared'
+import { refreshMenu, refreshStaff, refreshTables, refreshReservations, tablesSeqNow } from './tables'
 import { refreshOrders } from './orders'
-import { pendingPulse, refreshBoard } from './board'
+import { pendingPulse, refreshBoard, resetBoardSeq } from './board'
 import { refreshLockers } from './wake'
 import { refreshMore, refreshShift } from './more'
 import { refreshApprovalSummary } from './approval'
 import { loadLeakBrief } from './risk'
 
+let enterSeq = 0
+
 // ---------- 进真数据模式 ----------
 export async function enterLive() {
+  const seq = ++enterSeq
+  const gen = sessionGen()
+  const who = whoNow()
+  resetK()
+  resetBoardSeq()
+  const tSeq0 = tablesSeqNow()
   live.on = true
   live.ready = false
   live.busy = false
-  live.who = whoNow()
+  live.who = who
   // 原型的演示数据全部清掉：真数据模式下界面上出现的每一样都得是后端来的
   Object.assign(state, {
     // 这台设备上给看营业数的人是老板版四格、落在看板；别人是店员版三格、落在桌台
@@ -62,12 +70,27 @@ export async function enterLive() {
   state.shift.name = bd.length === 3 ? `${Number(bd[1])}月${Number(bd[2])}日 营业班` : '营业班'
   state.openForm.staff = me.nickname
   closeOverlay()
-  try { await Promise.all([refreshTables(), refreshMenu(), refreshStaff()]) } catch (e) { fail(e) }
-  if (me.modules.includes('wine')) refreshLockers().catch(() => {}) // 开台填熟客尾号时要拿它对存酒
-  if (state.role === 'boss') refreshBoard().catch(fail)
-  refreshShift().catch(() => {})
-  refreshApprovalSummary().catch(() => {})
+  // 0.9.9 重新登录秒开改造：状态与占位框架就绪即刻放行首屏渲染（消灭 2~4 秒纯黑「正在进入…」等待），
+  // 按当前落点页签分级拉数：首屏所需接口最优先直发，其余模块延后 180ms 走 8 并发队列平滑预热，绝不打爆微信 10 并发上限
   live.ready = true
+  const isBoss = state.role === 'boss'
+  if (isBoss) {
+    refreshBoard().catch(fail)
+  } else {
+    refreshTables().catch(fail)
+  }
+  setTimeout(() => {
+    if (seq !== enterSeq || !live.on || gen !== sessionGen() || live.who !== who || !getSession()) return
+    if (isBoss) {
+      if (tablesSeqNow() === tSeq0) refreshTables().catch(() => {})
+    } else {
+      refreshApprovalSummary().catch(() => {})
+    }
+    refreshMenu().catch(() => {})
+    refreshStaff().catch(() => {})
+    refreshShift().catch(() => {})
+    if (me.modules.includes('wine')) refreshLockers().catch(() => {})
+  }, 180)
 }
 
 // 换到哪一格，就把那一格的数取一遍

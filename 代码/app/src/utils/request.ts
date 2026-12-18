@@ -29,17 +29,82 @@ export function authHeader(): Record<string, string> {
 /** 现在存着的登录凭证（没登录是空）。请求发出去时记一下用的是哪个，回来 401 时好知道别人是不是已经换过新的了 */
 export const tokenNow = () => { const s = getSession(); return s ? s.accessToken : '' }
 
-function send(method: Method, path: string, data: any, withAuth: boolean): Promise<any> {
-  const header: Record<string, string> = { 'Content-Type': 'application/json', ...(withAuth ? authHeader() : {}) }
+// 微信小程序单域同时仅允许 10 个并发请求：客户端统一控在 8 并发以内并设 15s 超时，
+// 双严格 FIFO 队列（高优写操作/首屏关键接口优先，低优后台预热接口保底防饥饿），杜绝重新登录瞬间打爆并发池
+const MAX_INFLIGHT = 8
+let inflight = 0
+let highStreak = 0
+const highQueue: Array<() => void> = []
+const lowQueue: Array<() => void> = []
+
+function pumpQueue() {
+  while (inflight < MAX_INFLIGHT && (highQueue.length > 0 || lowQueue.length > 0)) {
+    let next: (() => void) | undefined
+    if (highQueue.length > 0 && (lowQueue.length === 0 || highStreak < 6)) {
+      next = highQueue.shift()
+      highStreak++
+    } else {
+      next = lowQueue.shift()
+      highStreak = 0
+    }
+    if (next) next()
+  }
+}
+
+function isPriorityReq(method: Method, path: string): boolean {
+  if (method !== 'GET') return true
+  const qIdx = path.indexOf('?')
+  const p = qIdx >= 0 ? path.slice(0, qIdx) : path
+  const qs = qIdx >= 0 ? path.slice(qIdx + 1) : ''
+  if (p === '/bar/work/pulse') {
+    const isToday = qs === '' || /(?:^|&)range=today(?:&|$)/.test(qs)
+    const isHistory = /(?:^|&)(?:date|back)=/.test(qs)
+    return isToday && !isHistory
+  }
+  return p === '/bar/shop/me' || p === '/bar/work/boss'
+    || p === '/bar/order/open-list' || p === '/bar/order/open-details' || p === '/bar/table/list'
+}
+
+function send(method: Method, path: string, data: any, withAuth: boolean, gen?: number): Promise<any> {
   return new Promise((resolve, reject) => {
-    uni.request({
-      url: API_BASE + path,
-      method,
-      data,
-      header,
-      success: (res) => resolve(res.data),
-      fail: () => reject(new ApiError(-1, '连不上服务器'))
-    })
+    const run = () => {
+      // 排队期间若已退出或切换账号，直接丢弃旧账号挂起请求，绝不拿新账号凭证替旧账号发包
+      if (withAuth && gen != null && gen !== sessionGen()) {
+        reject(new ApiError(401, '请重新登录'))
+        return
+      }
+      let released = false
+      const release = () => {
+        if (released) return
+        released = true
+        inflight = Math.max(0, inflight - 1)
+        pumpQueue()
+      }
+      inflight++
+      try {
+        const header: Record<string, string> = { 'Content-Type': 'application/json', ...(withAuth ? authHeader() : {}) }
+        uni.request({
+          url: API_BASE + path,
+          method,
+          data,
+          header,
+          timeout: 15000,
+          success: (res) => resolve(res.data),
+          fail: () => reject(new ApiError(-1, '连不上服务器')),
+          complete: release,
+        })
+      } catch (e) {
+        release()
+        reject(new ApiError(-1, '连不上服务器'))
+      }
+    }
+    if (inflight < MAX_INFLIGHT) {
+      run()
+    } else if (isPriorityReq(method, path)) {
+      highQueue.push(run)
+    } else {
+      lowQueue.push(run)
+    }
   })
 }
 
@@ -64,7 +129,7 @@ let refreshing: { gen: number; p: Promise<boolean> } | null = null
 async function doRefresh(gen: number): Promise<boolean> {
   const session = getSession()
   if (gen !== sessionGen() || !session?.refreshToken) return false
-  const json = await send('POST', '/system/auth/refresh-token?refreshToken=' + encodeURIComponent(session.refreshToken), undefined, true)
+  const json = await send('POST', '/system/auth/refresh-token?refreshToken=' + encodeURIComponent(session.refreshToken), undefined, true, gen)
   // 回来的不是后端正常的包（网关的报错页、空的），或者后端自己出了错（5xx）：算"连不上"，不算"换不了"，登录不清
   if (!json || typeof json.code !== 'number' || (json.code >= 500 && json.code < 600)) throw new ApiError(-1, '连不上服务器')
   if (json.code !== 0) return false
@@ -99,11 +164,11 @@ export async function request<T = any>(method: Method, path: string, data?: any,
   const withAuth = opts.auth !== false
   const gen = sessionGen()
   const used = withAuth ? tokenNow() : ''
-  let json = await send(method, path, data, withAuth)
+  let json = await send(method, path, data, withAuth, gen)
   if (withAuth && json?.code === 401) {
     // 这个请求在路上的时候，别的请求已经把凭证换成新的了：不用再换，直接拿新的重发
     const swapped = gen === sessionGen() && !!tokenNow() && tokenNow() !== used
-    if (swapped || (await refresh(gen))) json = await send(method, path, data, true)
+    if (swapped || (await refresh(gen))) json = await send(method, path, data, true, gen)
   }
   return unwrap<T>(json, path, gen, withAuth)
 }

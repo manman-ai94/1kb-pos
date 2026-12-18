@@ -1,6 +1,6 @@
 // 【v62 真数据层 · 桌台】取桌台、酒单、员工和在桌的单、开台清台、呼吧台收现和亮码、搭台、叫起催单、对一样酒做的事、预订锁台、熟客小抄、顶部实时任务。
 import * as Api from '@/api/bar'
-import { me } from '@/utils/session'
+import { me, sessionGen } from '@/utils/session'
 import { ridKeeper } from '@/utils/rid'
 import { state, ui, tmp, fmt, showToast, closeOverlay, openOverlay } from '../core'
 import { K, METHOD, fail, fen, hhmm, live, md, notYet, ord, yuan } from './shared'
@@ -36,7 +36,9 @@ function saveOrderRemark(orderId: number, text: string) {
 // ---------- 取数 ----------
 export const PLATFORM: Record<number, string> = { 1: '美团', 2: '抖音' }
 export async function refreshStaff() {
+  const gen = sessionGen()
   const list = await Api.getStaffOptions()
+  if (gen !== sessionGen() || !live.on) return
   K.staffByName = {}
   list.forEach((x) => { K.staffByName[x.name] = x.id })
   state.staffList = list.map((x) => x.name)
@@ -179,16 +181,18 @@ export const isBottleProduct = (pid: number) => { const p = K.productById[pid]; 
 // 防乱序：同一时间可能有好几次刷新在路上（轮询的、刚点完按钮的），慢的那一次回来得晚，不能盖掉新的。
 // 每次刷新领一个号，等数回来时发现后面又有人领了号，这一次的就不要了
 export let tablesSeq = 0
+export const tablesSeqNow = () => tablesSeq
 export const autoCleared = new Set<number>()
 export async function refreshTables(): Promise<void> {
   const seq = ++tablesSeq
+  const gen = sessionGen()
   // 在桌订单的详情一次取齐（/bar/order/open-details）。以前一张单调一次 getOrder，十几桌一刷新就是二十来个请求一起发，
   // 超过小程序同时 10 个请求的上限（Gemini 6.3 体检的第 4 颗雷）。老后端没有这个接口时退回一张张取
   const callsP = Api.getCashCalls().catch(() => [] as Api.CashCall[]) // 待收现金的清单（金额是后端算的该收多少）
   const topupsP = Api.getTodayTopups().catch(() => [] as Api.TableTopup[]) // 0.7.1 #15 当日有效充值单（按桌号回显）
   const [areas, tables, orders, reserves, notes, allDetails] = await Promise.all([Api.getAreas(), Api.getTables(), Api.getOpenOrders(), Api.getReservations().catch(() => [] as any[]), Api.getCustomerNotes().catch(() => [] as any[]), Api.getOpenDetails().catch(() => null)])
   const [calls, todayTopups] = await Promise.all([callsP, topupsP])
-  if (seq !== tablesSeq) return
+  if (seq !== tablesSeq || gen !== sessionGen() || !live.on) return
   const topupsByTable: Record<string, any[]> = {}
   ;(todayTopups || []).forEach((tp: any) => {
     const tno = String(tp.tableNo || '').trim()
@@ -232,7 +236,7 @@ export async function refreshTables(): Promise<void> {
     details = onTable.map((o) => byId[o.id] || null)
   } else {
     details = await Promise.all(onTable.map((o) => Api.getOrder(o.id).catch(() => null)))
-    if (seq !== tablesSeq) return
+    if (seq !== tablesSeq || gen !== sessionGen() || !live.on) return
   }
   // 一张桌上可能不止一张单（搭台）：按桌号归到一起，主单在前、子单按第几张排
   const byNo: Record<string, any[]> = {}
@@ -363,22 +367,29 @@ export async function refreshTables(): Promise<void> {
 }
 
 export async function refreshMenu() {
-  const [cats, products] = await Promise.all([Api.getCategories(), Api.getProducts()])
+  const gen = sessionGen()
+  // 4 个无依赖接口改为 1 轮并行（原 3 轮串行瀑布会多拖慢 2 个 RTT）
+  const [cats, products, rawGroupons, rule] = await Promise.all([
+    Api.getCategories(),
+    Api.getProducts(),
+    Api.getGroupons().catch(() => [] as any[]),
+    me.modules.includes('perf') ? Api.getPerfRule().catch(() => null) : Promise.resolve(null),
+  ])
+  if (gen !== sessionGen() || !live.on) return
   const catName: Record<number, string> = {}
   cats.forEach((c) => { catName[c.id] = c.name })
   K.productById = {}
   const list = products.filter((p) => p.status !== 2).map((p) => {
     const specs: string[] = []
     ;(p.specs || []).forEach((g) => g.options.forEach((op) => specs.push(op.name + (op.priceDelta ? ` +¥${yuan(op.priceDelta)}` : ''))))
-    const m = { id: 'p' + p.id, _id: p.id, _cat: catName[p.categoryId] || '', cat: catName[p.categoryId] || '', name: p.name, en: p.enName || '', picUrl: p.picUrl || '', tone: p.tone || 0, price: yuan(p.price), soldOut: p.status === 1, featured: !!(p as any).featured, canStore: !!(p as any).canStore, sales: 0, abv: (p as any).strength || 0, sweet: (p as any).sweetness || 0, fresh: (p as any).freshness || 0, desc: p.flavor || '', comm: '', specs, isBottle: /瓶/.test(catName[p.categoryId] || ''), isGroupPkg: false, _specs: p.specs || [] }
+    const m = { id: 'p' + p.id, _id: p.id, _cat: catName[p.categoryId] || '', cat: catName[p.categoryId] || '', name: p.name, en: p.enName || '', picUrl: p.picUrl || '', tone: p.tone || 0, price: yuan(p.price), soldOut: p.status === 1, featured: !!(p as any).featured, canStore: !!(p as any).canStore, sales: K.soldByPid[p.id] || 0, abv: (p as any).strength || 0, sweet: (p as any).sweetness || 0, fresh: (p as any).freshness || 0, desc: p.flavor || '', comm: '', specs, isBottle: /瓶/.test(catName[p.categoryId] || ''), isGroupPkg: false, _specs: p.specs || [] }
     K.productById[p.id] = m
     return m
   })
   // 团购套餐：原型里是酒单上"团购"那一类（只有套餐；代金券是结账时记的，原型里没有）
-  const sets = (await Api.getGroupons().catch(() => [] as any[])).filter((g: any) => g.type === 1 && g.enabled)
+  const sets = (rawGroupons || []).filter((g: any) => g.type === 1 && g.enabled)
   sets.forEach((g: any) => list.push({ id: 'g' + g.id, _gid: g.id, _cat: '团购', cat: '团购', name: g.name, en: '', price: yuan(g.price), soldOut: false, featured: false, sales: 0, abv: 0, sweet: 0, fresh: 0, desc: g.text || '', comm: '', specs: [PLATFORM[g.platform] + '券核销'], isBottle: false, isGroupPkg: true, _specs: [], _contents: g.contents || [] } as any))
   // 点单页酒名下面的"提成 8%""提成 固定 ¥80"（照原型）：开通了业绩提成才有，照现在的规则写
-  const rule: any = me.modules.includes('perf') ? await Api.getPerfRule().catch(() => null) : null
   if (rule) {
     const pct = rule.rateBp ? (rule.rateBp % 100 ? (rule.rateBp / 100).toFixed(1) : String(rule.rateBp / 100)) + '%' : ''
     const fixedP: Record<number, number> = {}, fixedG: Record<number, number> = {}

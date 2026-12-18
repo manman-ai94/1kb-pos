@@ -33,10 +33,18 @@ const showPwd = ref(false)
 let remembered = ''
 try { remembered = String(uni.getStorageSync('bar:lastUser') || '') } catch (e) {}
 form.username = remembered
+let redirecting = false
 // #ifdef MP-WEIXIN
 onLoad(() => {
   try { lastError.value = String(uni.getStorageSync('bar:lastError') || '').slice(0, 160) } catch (e) {}
-  if (getSession()) setTimeout(() => uni.reLaunch({ url: HOME_URL }), 60)
+  if (getSession()) {
+    // 已有登录态直接秒跳主页，绝不初始化双 Canvas 陀螺仪动画与传感器拖慢冷启
+    redirecting = true
+    uni.reLaunch({
+      url: HOME_URL,
+      fail: () => { redirecting = false; mount() },
+    })
+  }
 })
 // #endif
 // 开启小程序右上角「转发给朋友」（仅分享登录入口，不带当前登录态）
@@ -56,6 +64,7 @@ const submit = async () => {
   if (!form.password) return tip('请填密码')
   if (needShop.value && !form.shopName.trim()) return tip('请填店铺名')
   loading.value = true
+  stopMotion() // 请求期间先暂停 60fps 动画与传感器，把主线程算力全让给登录与跳转
   try {
     const r = await login(form.username.trim(), form.password, needShop.value ? form.shopName.trim() : undefined)
     try { uni.setStorageSync('bar:lastUser', form.username.trim()) } catch (e) {}
@@ -66,6 +75,7 @@ const submit = async () => {
     const err = e as ApiError
     if (err.code === ACCOUNT_IN_MULTIPLE_SHOPS) needShop.value = true
     tip(err.code === BAD_CREDENTIALS ? '账号或密码不正确' : err.message)
+    resumeMotion()
   } finally {
     loading.value = false
   }
@@ -251,6 +261,7 @@ function measure() {
 watch(needShop, () => { nextTick(() => { setTimeout(measure, 80); setTimeout(measure, 400) }) })
 
 function mount() {
+  if (redirecting || mo.alive) return
   mo.alive = true
   mo.start = Date.now()
   resetParticles()
@@ -295,7 +306,7 @@ function mount() {
     if (!mo.alive || mo.raf) return
     mo.raf = (f: any) => setTimeout(f, 33)
     mo.caf = (id: any) => clearTimeout(id)
-    resumeMotion()
+    if (!loading.value) resumeMotion()
   }
   const grab = () => {
     if (!mo.alive || mo.front) return
@@ -316,7 +327,7 @@ function mount() {
         mo.raf = (fn: any) => canvas.requestAnimationFrame(fn)
         mo.caf = (id: any) => canvas.cancelAnimationFrame(id)
         mo.start = Date.now() // 画布到手才算开始：开场的"星环收拢"从这一刻起
-        resumeMotion()
+        if (!loading.value) resumeMotion()
       } else if (++tries < 12) setTimeout(grab, 120)
       else fallback()
     })
