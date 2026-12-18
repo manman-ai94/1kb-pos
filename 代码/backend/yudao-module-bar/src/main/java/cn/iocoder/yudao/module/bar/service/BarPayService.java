@@ -2953,14 +2953,17 @@ public class BarPayService {
                 BarOrderItemDO updSet = new BarOrderItemDO();
                 updSet.setId(setItem.getId());
                 updSet.setVoidQuantity(nz(setItem.getQuantity()));
-                updSet.setVoidMadeQuantity(0);
+                updSet.setVoidMadeQuantity(nz(setItem.getVoidMadeQuantity()));
                 updSet.setAmount(0);
                 itemMapper.updateById(updSet);
                 for (BarOrderItemDO cup : setChildren) {
+                    if (nz(cup.getQuantity()) - nz(cup.getVoidQuantity()) <= 0) {
+                        continue;
+                    }
                     BarOrderItemDO updCup = new BarOrderItemDO();
                     updCup.setId(cup.getId());
                     updCup.setVoidQuantity(nz(cup.getQuantity()));
-                    updCup.setVoidMadeQuantity(0);
+                    updCup.setVoidMadeQuantity(nz(cup.getVoidMadeQuantity()));
                     updCup.setAmount(0);
                     itemMapper.updateById(updCup);
                 }

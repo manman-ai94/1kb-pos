@@ -1688,8 +1688,9 @@ public class BarOrderService {
             if (net <= 0) continue;
             boolean isDeposit = BarPayService.DEPOSIT_REMARK.equals(p.getRemark());
             boolean touchesBatch = false;
-            if (p.getGrouponItemId() != null && batchItemIds.contains(p.getGrouponItemId())) {
-                touchesBatch = true;
+            if (p.getGrouponItemId() != null) {
+                // 已绑定具体套餐行的团购券仅匹配所属批次，绝不落入 orderOverpaidIfCanceled 误拉无关批次券
+                touchesBatch = batchItemIds.contains(p.getGrouponItemId());
             } else if (p.getMarkItems() != null && !p.getMarkItems().isBlank()) {
                 for (String tok : p.getMarkItems().split(",")) {
                     try {

@@ -52,16 +52,16 @@ const paidRecords = computed<any[]>(() => (live.on ? paidCheckoutPayments() : []
 const verifiedGroupons = computed<any[]>(() => {
   if (!m.value || !m.value.sb) return []
   const list: any[] = []
-  const pushFrom = (items: any[]) => {
+  const pushFrom = (items: any[], ownerTid?: string) => {
     ;(items || []).forEach((i: any) => {
       if (i && i.isGroupPkg && !i.voided && (i.paidOnline || Number(i._couponCount) > 0)) {
-        list.push(i)
+        list.push(ownerTid ? { ...i, _ownerTableId: ownerTid } : i)
       }
     })
   }
-  pushFrom(m.value.sb.items)
+  pushFrom(m.value.sb.items, m.value.t ? m.value.t.id : '')
   if (m.value.linkedT && Array.isArray(m.value.linkedT.subBills)) {
-    m.value.linkedT.subBills.forEach((x: any) => pushFrom(x.items))
+    m.value.linkedT.subBills.forEach((x: any) => pushFrom(x.items, m.value.linkedT.id))
   }
   return list
 })
@@ -303,6 +303,7 @@ function doConfirmMix() {
             >
               <view class="flex items-center justify-between text-xs gap-2">
                 <view class="flex items-center gap-1.5 min-w-0">
+                  <text v-if="m.linkedT && vg._ownerTableId" class="text-[10px] text-[#9DA4B8] shrink-0">{{ vg._ownerTableId }}</text>
                   <text class="truncate text-[#CFD6E6]">{{ vg.name }} ×{{ vg._couponCount || vg.qty }}</text>
                   <text class="text-[9px] px-1.5 py-0.5 rounded shrink-0" style="background:rgba(82,196,138,0.14);color:#7CE0AC;">已核销 {{ vg._couponCount || vg.qty }}/{{ vg.qty }}</text>
                 </view>

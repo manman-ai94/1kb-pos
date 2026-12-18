@@ -144,7 +144,7 @@ function promptOffsetIfNeeded(clean: string) {
       if (res.confirm) {
         const tidVal = live.on ? Number(cand._id) : (cand._id || cand.uid)
         await finishVerify(clean, cand._gid || undefined, tidVal)
-      } else {
+      } else if (res.cancel) {
         const rawId = selectedId.value || String(cand._gid || cand.menuId || '')
         if (grouponSets.value.length > 1 && !rawId) {
           showToast('另生成新商品请先点选下方对应团购套餐', true)

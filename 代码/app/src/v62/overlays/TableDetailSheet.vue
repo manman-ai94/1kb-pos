@@ -561,30 +561,37 @@ async function onCancelPrepayBatch(c: BatchCard) {
   if (!t.value || !c.isPrepayPending || cancelChecking.value || live.busy) return
   if (live.on && c.batchId) {
     cancelChecking.value = true
+    let modalShown = false
+    const release = () => { cancelChecking.value = false }
     try {
       const chk = await checkPrepayCancel(c.batchId)
       if (chk && chk.hasPendingScan) {
+        modalShown = true
         uni.showModal({
           title: '存在扫码支付中',
           content: '客人正在扫码支付中，请先到结账页取消待付扫码或等待到账后再操作。',
           confirmText: '去结账页',
           cancelText: '知道了',
           success: (res) => { if (res.confirm) startCheckout() },
+          complete: release,
         })
         return
       }
       if (chk && chk.hasPendingApproval) {
+        modalShown = true
         uni.showModal({
           title: '无法取消订单',
           content: '该未结订单存在待审核事项，请先处理审批后再取消。',
           showCancel: false,
           confirmText: '知道了',
+          complete: release,
         })
         return
       }
       if (chk && chk.hasPaid) {
         const rawLines = Array.isArray(chk.refundLines) ? chk.refundLines : []
-        const onlyDeposit = rawLines.length > 0 && rawLines.every((x: any) => Number(x.method) === 0 || x.label === '预订定金')
+        const onlyDeposit = rawLines.length > 0 && rawLines.every((x: any) => x.label === '预订定金')
+        const hasDeposit = rawLines.some((x: any) => x.label === '预订定金')
         const lines = rawLines.length
           ? rawLines.map((x: any) => {
             const codes = Array.isArray(x.couponCodes) && x.couponCodes.length ? `（券码 ${x.couponCodes.join('、')}）` : ''
@@ -592,25 +599,32 @@ async function onCancelPrepayBatch(c: BatchCard) {
           }).join('\n')
           : '• 本单已有已结账或已核销款项'
         const sumLine = chk.totalRefundAmount > 0 ? `\n合计涉及金额：${fmtMoney2(chk.totalRefundAmount / 100)}` : ''
+        modalShown = true
         if (onlyDeposit) {
           uni.showModal({
             title: '预订定金超出余款',
             content: `取消后本桌消费将低于已收定金：\n${lines}${sumLine}\n\n请先补点其他商品或在结账时办理定金退余款。`,
             showCancel: false,
             confirmText: '知道了',
+            complete: release,
           })
           return
         }
+        const tailHint = hasDeposit
+          ? '\n\n定金请留足消费或结账时退余款，其余已入账方式请前往结账页撤销。'
+          : '\n\n请先前往结账页撤销上述已结账记录。'
         uni.showModal({
           title: '需先退款再取消',
-          content: `以下支付方式已入账，不能直接取消：\n${lines}${sumLine}\n\n请先前往结账页撤销上述已结账记录。`,
+          content: `以下支付方式已入账，不能直接取消：\n${lines}${sumLine}${tailHint}`,
           confirmText: '去结账页',
           cancelText: '知道了',
           success: (res) => { if (res.confirm) startCheckout() },
+          complete: release,
         })
         return
       }
       const cashNote = chk && chk.hasCashCall ? '\n（将同步撤回已呼叫的待收现金）' : ''
+      modalShown = true
       uni.showModal({
         title: '取消未结订单',
         content: `确认取消单号 ${c.orderNo5} 的未结订单（未出吧台票，共 ${fmtMoney2(c.total)}）？取消后不会计入退品损耗。${cashNote}`,
@@ -621,13 +635,14 @@ async function onCancelPrepayBatch(c: BatchCard) {
             cancelPrepayBatchNow(c.batchId, t.value.id, c.batchNo)
           }
         },
+        complete: release,
       })
       return
     } catch (e: any) {
       showToast((e && e.msg) || '检查订单状态失败，请刷新重试', true)
       return
     } finally {
-      cancelChecking.value = false
+      if (!modalShown) release()
     }
   }
   uni.showModal({
