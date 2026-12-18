@@ -437,7 +437,7 @@ const topupRowOf = (t: any) => ({
   gift: yuan(t.gift != null ? t.gift : t.giftDelta || 0),
   pay: LABEL[t.payMethod] || '', staff: t.staffName || '', time: t.at ? hhmm(t.at) : t.operatedAt ? hhmm(t.operatedAt) : '', undone: !!t.undone,
 })
-const giftRowOf = (g: any) => ({ name: g.name || '', qty: g.quantity || 1, amount: g.amount == null ? null : yuan(g.amount), voided: !!g.voided, openGift: !!g.openGift, reason: g.reason || '' })
+const giftRowOf = (g: any) => ({ name: g.name || '', qty: g.quantity || 1, amount: g.amount == null ? null : yuan(g.amount), voided: !!g.voided, openGift: !!g.openGift, memberCoupon: !!g.memberCoupon, memberCouponCode: g.memberCouponCode || '', reason: g.reason || '' })
 // 单上的赠送（订单列表没带时，从这张单的明细里找：送了几份、退掉的赠品几份）
 function giftsOfDetail(d: any) {
   const out: any[] = []
@@ -447,8 +447,8 @@ function giftsOfDetail(d: any) {
     const gift = Math.min(it.giftQuantity || 0, left)
     const voidGift = Math.min(it.voidQuantity || 0, Number(it.voidGiftQuantity) || 0)
     // 每行的原价 = 单价 × 份数（只是这一行写多少，不加总成别的数）；开台例送照桌台详情写 ¥0
-    if (gift > 0) out.push({ name: it.productName || '', qty: gift, amount: it.openGift ? 0 : yuan(it.unitPrice * gift), voided: false, openGift: !!it.openGift, reason: it.crossFrom ? '来自 ' + it.crossFrom : '' })
-    if (voidGift > 0) out.push({ name: it.productName || '', qty: voidGift, amount: it.openGift ? 0 : yuan(it.unitPrice * voidGift), voided: true, openGift: !!it.openGift, reason: '' })
+    if (gift > 0) out.push({ name: it.productName || '', qty: gift, amount: it.openGift ? 0 : yuan(it.unitPrice * gift), voided: false, openGift: !!it.openGift, memberCoupon: !!it.memberCoupon, memberCouponCode: it.memberCouponCode || '', reason: it.crossFrom ? '来自 ' + it.crossFrom : '' })
+    if (voidGift > 0) out.push({ name: it.productName || '', qty: voidGift, amount: it.openGift ? 0 : yuan(it.unitPrice * voidGift), voided: true, openGift: !!it.openGift, memberCoupon: !!it.memberCoupon, memberCouponCode: it.memberCouponCode || '', reason: '' })
   }))
   return out
 }
@@ -470,7 +470,8 @@ export function batchesOfDetail(d: any, orderNo5: string) {
         const charged = left - gift
         const voidQty = it.voidQuantity || 0
         const couponCodes = it.kind === Api.KIND_SET && Array.isArray(it.couponCodes) ? it.couponCodes : []
-        const row = { name: it.productName || '', price: yuan(it.unitPrice || 0), openGift: !!it.openGift, isGroupPkg: it.kind === Api.KIND_SET, couponCodes }
+        const couponCount = it.kind === Api.KIND_SET ? (it.couponCount || 0) : 0
+        const row = { name: it.productName || '', price: yuan(it.unitPrice || 0), openGift: !!it.openGift, memberCoupon: !!it.memberCoupon, isGroupPkg: it.kind === Api.KIND_SET, couponCodes, couponCount }
         if (charged > 0) items.push({ ...row, qty: charged, amount: yuan(it.amount != null ? it.amount : (it.unitPrice || 0) * charged), gifted: false, voided: false })
         if (gift > 0) items.push({ ...row, qty: gift, price: 0, amount: 0, gifted: true, voided: false })
         if (voidQty > 0) items.push({ ...row, qty: voidQty, amount: yuan((it.unitPrice || 0) * voidQty), gifted: false, voided: true })

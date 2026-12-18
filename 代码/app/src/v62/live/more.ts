@@ -142,13 +142,20 @@ export async function commitAddExpense() {
 
 export function openNewLockerModal(slot: string, fromTable?: string, presetWines?: any) {
   ;(tmp as any).nlGuest = ''; (tmp as any).nlPhone = ''; (tmp as any).nlPref = ''; (tmp as any).nlOrderId = 0
-  const initItems: { productId?: number; name: string; qty: number; specText?: string; fromOrder?: boolean }[] = []
+  const initItems: { productId?: number; name: string; qty: number; maxQty?: number; specText?: string; fromOrder?: boolean }[] = []
   if (Array.isArray(presetWines) && presetWines.length) {
     presetWines.forEach((w: any) => {
       if (!w || !w.name) return
+      const addQty = Math.max(1, Number(w.qty) || 1)
+      const addMax = w.maxQty != null ? Math.max(1, Number(w.maxQty) || 1) : undefined
       const exist = initItems.find((x) => (w.productId && x.productId === w.productId && (x.specText || '') === (w.specText || '')) || x.name === w.name)
-      if (exist) exist.qty = Math.min(20, exist.qty + Math.max(1, Number(w.qty) || 1))
-      else initItems.push({ productId: w.productId || undefined, name: String(w.name), qty: Math.min(20, Math.max(1, Number(w.qty) || 1)), specText: w.specText || undefined, fromOrder: !!w.fromOrder })
+      if (exist) {
+        if (exist.maxQty != null && addMax != null) exist.maxQty = Math.min(20, exist.maxQty + addMax)
+        else if (addMax == null) exist.maxQty = undefined
+        exist.qty = Math.min(exist.maxQty || 20, exist.qty + addQty)
+      } else {
+        initItems.push({ productId: w.productId || undefined, name: String(w.name), qty: addMax != null ? Math.min(addMax, addQty) : addQty, maxQty: addMax, specText: w.specText || undefined, fromOrder: !!w.fromOrder })
+      }
     })
   } else if (typeof presetWines === 'string' && presetWines.trim()) {
     initItems.push({ name: presetWines.trim(), qty: 1 })

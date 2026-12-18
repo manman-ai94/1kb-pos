@@ -125,6 +125,11 @@ export function itemsOf(detail: any) {
         _gid: isSet ? (it.grouponId || null) : null,
         _gPlatform: isSet ? (it.grouponPlatform || 0) : 0,
         _payMethod: (it as any).paidMethod || '',
+        _batchPaidAmt: (b as any).paidAmount != null ? yuan((b as any).paidAmount) : null,
+        _batchUnpaidAmt: (b as any).unpaidAmount != null ? yuan((b as any).unpaidAmount) : null,
+        _batchPaidMethod: (b as any).paidMethodSummary || '',
+        memberCoupon: !!(it as any).memberCoupon,
+        memberCouponCode: (it as any).memberCouponCode || '',
         _mergedFrom: (b as any).mergedFromTable || '',
         isBottle: isBottleProduct(it.productId),
         isGroupPkg: it.kind === Api.KIND_SET,
@@ -171,9 +176,9 @@ export const markedPaid = (detail: any) => {
   }
   return sum
 }
-// 开台顺手取的存酒：在这张单的桌上饮用中的，桌台详情里多一行 ¥0 的"取存酒"（只是给人看，不是单上的酒，不能赠、不能退）
+// 开台顺手取的存酒：在这张单的桌上饮用中的，桌台详情里多一行 ¥0 的"取存酒"（0.9.11 #5 支持勾选存酒，不可退品/换品/赠送）
 export const winesAt = (orderId: number) => state.lockers.filter((l: any) => l.occupied && l._inUseOrderId === orderId).map((l: any) => ({
-  uid: 'w' + l._id, name: `取存酒 · ${l.wine}`, spec: `${/^未编号/.test(l.slot) ? '' : l.slot + ' '}已出库 · 余${l.remain}成`, qty: 1, price: 0, state: 'served', gifted: true, paidOnline: false, isBottle: true, isGroupPkg: false, rushed: false, _wine: true,
+  uid: 'w' + l._id, name: `取存酒 · ${l.wine}`, spec: `${/^未编号/.test(l.slot) ? '' : l.slot + ' '}已出库 · 余${l.remain}成`, qty: 1, price: 0, state: 'served', gifted: true, paidOnline: false, isBottle: true, isGroupPkg: false, rushed: false, _wine: true, _lockerId: l._id, _pid: l._pid || l.productId || 0, _maxStoreQty: 1,
 }))
 // 原型里"整瓶"是酒单上的一个标记，后端的酒单还没有这一项：先按分类名里带"瓶"字认（等酒单加上这个字段再换）
 export const isBottleProduct = (pid: number) => { const p = K.productById[pid]; return !!(p && /瓶/.test(p._cat || '')) }

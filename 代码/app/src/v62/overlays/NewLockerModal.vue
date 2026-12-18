@@ -74,9 +74,10 @@ function toggleMenuPick(m: any) {
 function stepItemQty(idx: number, delta: number) {
   const list = [...selectedItems.value]
   if (!list[idx]) return
+  const cap = list[idx].maxQty != null ? Math.max(1, Number(list[idx].maxQty) || 1) : 20
   const next = (Number(list[idx].qty) || 1) + delta
   if (next <= 0) list.splice(idx, 1)
-  else list[idx] = { ...list[idx], qty: Math.min(20, next) }
+  else list[idx] = { ...list[idx], qty: Math.min(cap, next) }
   tmp.nlItems = list
   tmp.nlWine = list.map((x: any) => x.name).join('、')
 }

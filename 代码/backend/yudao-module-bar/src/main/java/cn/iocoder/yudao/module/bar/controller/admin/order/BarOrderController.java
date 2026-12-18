@@ -91,6 +91,8 @@ public class BarOrderController {
     private BarCouponQuery couponQuery;
     @Resource
     private BarStatsService statsService;
+    @Resource
+    private cn.iocoder.yudao.module.bar.service.BarMemberCouponService memberCouponService;
 
     @PostMapping("/open")
     @Operation(summary = "开台。桌上挂着已结清的单报\"A3 已结清，先清台\"")
@@ -643,6 +645,8 @@ public class BarOrderController {
         l.setAmount(Math.multiplyExact(it.getUnitPrice() == null ? 0 : it.getUnitPrice(), quantity));
         l.setVoided(voided);
         l.setOpenGift(Boolean.TRUE.equals(it.getOpenGift()));
+        l.setMemberCoupon(Boolean.TRUE.equals(it.getMemberCoupon()));
+        l.setMemberCouponCode(it.getMemberCouponCode());
         return l;
     }
 
@@ -752,6 +756,12 @@ public class BarOrderController {
         Map<Long, String> paidMethods = all.stream().anyMatch(i -> Boolean.TRUE.equals(i.getPaidMark()))
                 ? payService.paidMethodsByItem(orderIds)
                 : Map.of();
+        // 0.9.11 #6 查出哪几行赠饮来自 1K 系统商品券（仅在存在赠品/退赠品时查，零多余开销）
+        List<Long> giftItemIds = all.stream()
+                .filter(i -> (i.getGiftQuantity() != null && i.getGiftQuantity() > 0)
+                        || (i.getVoidGiftQuantity() != null && i.getVoidGiftQuantity() > 0))
+                .map(BarOrderItemDO::getId).filter(Objects::nonNull).toList();
+        Map<Long, String> memberCoupons = giftItemIds.isEmpty() ? Map.of() : memberCouponService.codesByUsedItemIds(giftItemIds);
         return batches.stream().map(batch -> {
             BatchRespVO vo = BeanUtils.toBean(batch, BatchRespVO.class);
             vo.setMade(Boolean.TRUE.equals(batch.getMade()));
@@ -763,21 +773,85 @@ public class BarOrderController {
             vo.setOrderedByName(userName(batch.getOrderedBy(), names));
             BarOrderDO order = orders.get(batch.getOrderId());
             vo.setTableNo(order != null ? order.getTableNo() : "");
-            vo.setItems(items.getOrDefault(batch.getId(), List.of()).stream()
-                    .map(i -> toItemVO(i, coupons, couponCodesMap, pendingByItem, paidMethods, names)).toList());
+            List<BarOrderItemDO> bItems = items.getOrDefault(batch.getId(), List.of());
+            // 0.9.11 Bug#5 后端整数分汇总本批次已结金额、未结金额与已付渠道摘要（杜绝前端自行加减错账）
+            int paidSum = 0;
+            int unpaidSum = 0;
+            java.util.LinkedHashSet<String> methodLabels = new java.util.LinkedHashSet<>();
+            boolean orderPaid = order != null && order.getStatus() != null && order.getStatus() == BarOrderDO.STATUS_PAID;
+            for (BarOrderItemDO it : bItems) {
+                int kind = BarOrderItemDO.kindOf(it.getKind());
+                if (kind == BarOrderItemDO.KIND_IN_SET) {
+                    continue;
+                }
+                int left = Math.max(0, (it.getQuantity() == null ? 0 : it.getQuantity()) - (it.getVoidQuantity() == null ? 0 : it.getVoidQuantity()));
+                int gift = Math.min(it.getGiftQuantity() == null ? 0 : it.getGiftQuantity(), left);
+                int charged = Math.max(0, left - gift);
+                if (charged <= 0) {
+                    continue;
+                }
+                int unit = it.getUnitPrice() == null ? 0 : it.getUnitPrice();
+                if (kind == BarOrderItemDO.KIND_SET) {
+                    int usedC = Math.min(charged, coupons.getOrDefault(it.getId(), 0));
+                    if (usedC > 0) {
+                        paidSum += Math.multiplyExact(unit, usedC);
+                        methodLabels.add("团购已核");
+                    }
+                    if (charged > usedC) {
+                        unpaidSum += Math.multiplyExact(unit, charged - usedC);
+                    }
+                } else {
+                    int promoOff = it.getPromoOff() == null ? 0 : it.getPromoOff();
+                    int net = Math.max(0, Math.multiplyExact(unit, charged) - promoOff);
+                    if (Boolean.TRUE.equals(it.getPaidMark()) || orderPaid) {
+                        paidSum += net;
+                        String pm = paidMethods.get(it.getId());
+                        String lbl = paidMethodLabel(pm);
+                        if (lbl != null) {
+                            methodLabels.add(lbl);
+                        }
+                    } else {
+                        unpaidSum += net;
+                    }
+                }
+            }
+            vo.setPaidAmount(paidSum);
+            vo.setUnpaidAmount(unpaidSum);
+            vo.setPaidMethodSummary(methodLabels.isEmpty() ? null : String.join("+", methodLabels));
+            vo.setItems(bItems.stream()
+                    .map(i -> toItemVO(i, coupons, couponCodesMap, pendingByItem, paidMethods, memberCoupons, names)).toList());
             return vo;
         }).toList();
     }
 
+    private static String paidMethodLabel(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        return switch (raw.trim()) {
+            case "wx" -> "微信";
+            case "ali" -> "支付宝";
+            case "cash" -> "现金";
+            case "card", "member" -> "会员卡";
+            case "cash+wx" -> "现金+微信";
+            case "cash+ali" -> "现金+支付宝";
+            case "mix" -> "组合付";
+            case "credit" -> "签单";
+            default -> raw.trim();
+        };
+    }
+
     /** 一样明细。kind 空的（老数据）当单点；套餐那一行多回已经收了几张还有效的套餐券与券码列表，别的是空 */
     private ItemRespVO toItemVO(BarOrderItemDO item, Map<Long, Integer> coupons, Map<Long, List<String>> couponCodesMap,
-                                Map<Long, BarVoidRequestDO> pendingByItem, Map<Long, String> paidMethods, Map<Long, String> names) {
+                                Map<Long, BarVoidRequestDO> pendingByItem, Map<Long, String> paidMethods,
+                                Map<Long, String> memberCoupons, Map<Long, String> names) {
         ItemRespVO vo = BeanUtils.toBean(item, ItemRespVO.class);
         int kind = BarOrderItemDO.kindOf(item.getKind());
         vo.setKind(kind);
         vo.setCouponCount(kind == BarOrderItemDO.KIND_SET ? coupons.getOrDefault(item.getId(), 0) : null);
         vo.setCouponCodes(kind == BarOrderItemDO.KIND_SET ? couponCodesMap.getOrDefault(item.getId(), List.of()) : null);
         vo.setPaidMethod(Boolean.TRUE.equals(item.getPaidMark()) ? paidMethods.get(item.getId()) : null);
+        String mcCode = memberCoupons.get(item.getId());
+        vo.setMemberCoupon(mcCode != null);
+        vo.setMemberCouponCode(mcCode);
         // 0.6.7 开台例送的那一行：单价 0、整行算送的；靠这两栏跟员工手动送的分开
         vo.setOpenGift(Boolean.TRUE.equals(item.getOpenGift()));
         vo.setGiftSource(Boolean.TRUE.equals(item.getOpenGift()) ? cn.iocoder.yudao.module.bar.service.BarOpenGiftService.SOURCE : null);
@@ -1237,6 +1311,9 @@ public class BarOrderController {
         private Boolean voided;
         /** 开台例送 */
         private Boolean openGift;
+        /** 0.9.11 #6 1K 系统商品券核销赠送 */
+        private Boolean memberCoupon;
+        private String memberCouponCode;
     }
 
     /** 今日订单的一行：一次结清，或者一次反结账。金额单位是分 */
@@ -1353,6 +1430,10 @@ public class BarOrderController {
         private Integer itemCount;
         /** 这一轮的金额，单位：分 */
         private Integer amount;
+        /** 0.9.11 Bug#5 这一轮已结清金额与未结金额（单位：分）及已结支付方式摘要 */
+        private Integer paidAmount;
+        private Integer unpaidAmount;
+        private String paidMethodSummary;
         private Boolean made;
         /** 反结账时从结账页"补单"下的这一轮：补记账，直接算已出品 */
         private Boolean backfill;
@@ -1426,6 +1507,9 @@ public class BarOrderController {
         private Boolean openGift;
         /** 0.6.7 送的来源：开台例送的那一行是"开台例送"，别的是空 */
         private String giftSource;
+        /** 0.9.11 #6 1K 系统商品券核销赠送标记与券码 */
+        private Boolean memberCoupon;
+        private String memberCouponCode;
         /** 0.7.2 #4/#5 待审批退品信息（有值时保留原位并标「审」） */
         private Integer pendingVoidQty;
         private Long pendingVoidRequestId;

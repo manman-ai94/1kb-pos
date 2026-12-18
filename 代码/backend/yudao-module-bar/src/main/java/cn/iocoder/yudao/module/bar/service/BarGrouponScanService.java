@@ -116,8 +116,13 @@ public class BarGrouponScanService {
             pi.setPicks(picks);
         }
 
-        String placeRid = (requestId == null || requestId.isBlank()) ? null
-                : (requestId.trim().length() > 32 ? requestId.trim().substring(0, 32) : requestId.trim()) + ":p";
+        String placeRid = null;
+        if (requestId != null && !requestId.isBlank()) {
+            String trimmed = requestId.trim();
+            placeRid = trimmed.length() <= 30
+                    ? trimmed + ":p"
+                    : cn.hutool.crypto.digest.DigestUtil.md5Hex(trimmed).substring(0, 30) + ":p";
+        }
         Long batchId = orderService.placeOrder(orderId, List.of(pi), "团购扫码核销", placeRid, false);
         BarOrderItemDO setItem = itemMapper.selectOne(new LambdaQueryWrapperX<BarOrderItemDO>()
                 .eq(BarOrderItemDO::getBatchId, batchId)

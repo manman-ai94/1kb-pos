@@ -245,10 +245,10 @@ function doConfirmMix() {
                   class="w-4 h-4 rounded-full border flex items-center justify-center text-[10px] shrink-0"
                   :class="(it.isGroupPkg ? checkedGrouponUid === it.uid : c.splitSelected.includes(it.uid)) ? 'bg-[#C4253D] border-[#C4253D] text-white' : 'border-white/30'"
                 >{{ (it.isGroupPkg ? checkedGrouponUid === it.uid : c.splitSelected.includes(it.uid)) ? '✓' : '' }}</view>
-                <text class="truncate">{{ it.name }} ×{{ it.isGroupPkg ? Math.max(1, (Number(it.qty) || 1) - (Number(it._couponCount) || 0)) : it.qty }}</text>
+                <text class="truncate">{{ it.name }} ×{{ it.isGroupPkg ? Math.max(0, (Number(it.qty) || 1) - (Number(it._couponCount) || 0)) : it.qty }}</text>
                 <text v-if="it.isGroupPkg" class="text-[9px] px-1 rounded bg-white/[0.09] text-[#CFD6E6] shrink-0">团购待核</text>
               </view>
-              <text class="font-mono-num shrink-0">{{ fmt(it.price * (it.isGroupPkg ? Math.max(1, (Number(it.qty) || 1) - (Number(it._couponCount) || 0)) : it.qty)) }}</text>
+              <text class="font-mono-num shrink-0">{{ fmt(it.price * (it.isGroupPkg ? Math.max(0, (Number(it.qty) || 1) - (Number(it._couponCount) || 0)) : it.qty)) }}</text>
             </view>
             <!-- 0.9.6 #16 团购商品下方直接提供抖音/美团扫码验券操作条（支持勾选直抵或扫码后询问抵扣） -->
             <view v-if="unverifiedGroupons.length" class="pt-2 border-t border-white/[0.06] flex items-center justify-between gap-2" data-qa="checkout-groupon-bar">

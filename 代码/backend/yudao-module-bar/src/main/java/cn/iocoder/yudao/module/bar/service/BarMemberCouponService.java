@@ -145,6 +145,25 @@ public class BarMemberCouponService {
         return couponMapper.selectCount(BarMemberCouponDO::getCode, code) > 0;
     }
 
+    /** 0.9.11 #6 按已核销的商品明细编号反查 1K 系统商品券码（供桌台/翻台赠送栏精准标「券」而非「赠」） */
+    public java.util.Map<Long, String> codesByUsedItemIds(java.util.Collection<Long> itemIds) {
+        if (itemIds == null || itemIds.isEmpty()) {
+            return java.util.Map.of();
+        }
+        List<BarMemberCouponDO> list = couponMapper.selectList(new LambdaQueryWrapperX<BarMemberCouponDO>()
+                .in(BarMemberCouponDO::getUsedItemId, itemIds));
+        if (list == null || list.isEmpty()) {
+            return java.util.Map.of();
+        }
+        java.util.Map<Long, String> out = new java.util.HashMap<>();
+        for (BarMemberCouponDO c : list) {
+            if (c.getUsedItemId() != null && c.getCode() != null) {
+                out.putIfAbsent(c.getUsedItemId(), c.getCode());
+            }
+        }
+        return out;
+    }
+
     /** 0.9.2 P0-8：必须输入完整 11 位会员手机号精确查询（严禁 4 位尾号枚举他人核销码） */
     public List<BarMemberCouponDO> listByPhone(String keyword, boolean onlyUnused) {
         String k = keyword == null ? "" : keyword.replaceAll("\\D", "").trim();
