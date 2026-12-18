@@ -1,28 +1,29 @@
 ---
 trigger: always_on
-description: "1Kb 酒吧收银系统 Antigravity 全栈单兵开发、防粗心硬门禁与省额度实战总纲（日常 Neon 全栈直推 + 本机 0-Token 门禁 + 关键大版本按需 Opus 5.5 只读红队把关）"
+description: "1Kb 酒吧收银系统 Antigravity 三层开发审计与省额度总纲（Neon 主程全栈 + 本机 0-Token 门禁 + Helium xhigh 高强度常规审计 + Opus 5.5 钱袋子终极红队）"
 ---
 
 # 1Kb · Antigravity 省额度实战轻骑兵总纲
 
-> **最高原则（2026-12-16 老板拍板更新）**：**日常由 Gemini 4 Neon 单兵全栈把活干完、靠本机 0-Token 自动化门禁（751+ 条 `node --test` / `vue-tsc` / `make_v63_css.py --check` / 小程序打包）兜底质量；仅在涉及收银算钱、并发锁、权限、核心状态机的大版本发版前，经老板点头由 Antigravity 托管的 `Opus 5.5` 做 1 轮只读 diff 红队审计，专防粗心大意、守住 $100 Ultra 额度！**
+> **最高原则（2026-12-18 老板拍板终定）**：**日常由 Gemini 4 Neon 单兵全栈开发 + 本机 0-Token 自动化门禁（757+ 条 `node --test` / `vue-tsc` / `make_v63_css.py --check` / 小程序打包）+ `Gemini Helium (xhigh)` 做高强度常规全盘审计（0 消耗 Opus 额度，专扫粗心与漏改）；仅在涉及收银算钱、并发锁、权限、核心状态机的大版本发版前，经老板点头由 `Opus 5.5` 做 1 轮只读 diff 异构终审，专防同源盲区、守住 $100 Ultra 额度！**
 
 ---
 
-## 一、当前开发模式（2026-12-16 老板拍板终定）
+## 一、当前开发模式（2026-12-18 老板拍板终定）
 
-- **当前模式**：**`GEMINI_FULLSTACK_OWNER` + `OPUS_REDTEAM_GATE`**：
-  - **Gemini 4 Neon（本终端主程，单兵全栈）**：包办商业产品把关、前后端全栈开发（Java 后端 / SQL 迁移 / `api/bar` / `v62/live` / `v62/logic` / `v62/views` / `overlays` / `styles` / `tests`）、本机 0-Token 硬门禁、体验服部署、微信体验版上传与总账维护；
+- **当前模式**：**`GEMINI_NEON_OWNER` + `HELIUM_HIGH_INTENSITY_AUDIT` + `OPUS_MONEY_REDTEAM`**：
+  - **1. Gemini 4 Neon（本终端主程，单兵全栈）**：包办商业产品把关、前后端全栈开发（Java 后端 / SQL 迁移 / `api/bar` / `v62/live` / `v62/logic` / `v62/views` / `overlays` / `styles` / `tests`）、本机 0-Token 硬门禁、预览口同步（`sync-preview.sh`）、体验服部署、微信体验版上传与总账维护；
   - **防粗心 4 条机械自查（每次提交前必做）**：
     1. 核对每次 `edit_file` 返回替换次数与预期一致，防同名块误改；
     2. 改写接口/弹窗/权限时全仓 grep 核对所有同类入口，防漏改；
     3. 改资金/统计字段时核对全部下游消费端（如看板顶栏、AI 简报、对账弹窗）；
     4. 提交前跑通 1 分钟本机 0-Token 硬门禁（全量 `node --test tests/` 0 失败 + `fast-check.sh --fe` 0 错 + 改样式须同步 `make_v63_css.py` 逐字节一致）；
-  - **Claude Opus 5.5（Antigravity 合规托管池，仅按需做红队把关）**：日常开发严禁拿 Opus 5.5 写常规代码或拉蜂群；仅在涉及**算钱 / 并发锁 / 权限 / 核心订单状态机**的大版本写完后，向老板提议并获确认后，执行 **1 轮只读 diff 红队审计**（只审本轮改动 diff，查 P0/P1 漏洞、漏锁、越权、遗漏入口）。
-- **UI「小程序发布版同源上网页 → 网页热调确认 → 直接同步发版小程序」铁律（老板 2026-12-13 拍板终定）**：
-  1. **以微信小程序现行发布版源码（`代码/app/src/v62/`）为唯一主基线（Single Source of Truth）**，彻底告别双套脱节代码与手工二次抄写复刻；
-  2. **大版式先过眼、小改动直推**：凡涉及新页面或较大版式重构，先在 Chrome 同源手机壳工作台（`http://localhost:5190/studio.html` 或 `http://localhost:5190/compare-boss.html`）并排对比给老板真点真看、小步单条提交（可随时单条撤回）；
-  3. **确认即同源发版小程序**：老板确认后跑本机 0-Token 门禁（`fast-check.sh --fe` + 小程序编译检查），零二次复刻直接打包上传微信体验版/正式版。
+  - **2. Gemini Helium（`xhigh` 档位 · 高强度常规审计员，0 消耗 Opus 额度）**：每轮中/小版本或跨多文件改动完成后，用独立干净上下文执行高强度地毯式审查（全仓查漏改入口、边界空值、小程序禁区语法与样式门禁、前后端字段核对；Antigravity 推送 Helium 前暂用独立干净上下文 Gemini 兜底），先把 95% 的粗心坑扫清；
+  - **3. Claude Opus 5.5（Antigravity 合规托管池 · 钱袋子终极异构红队）**：日常开发严禁拿 Opus 5.5 写常规代码或拉蜂群；仅在涉及**算钱 / 并发锁 / 权限 / 核心订单状态机**的大版本过完前两层门禁后，向老板提议并获确认，执行 **1 轮只读 diff 终极红队审计**（专门防同家族盲区，查 P0/P1 漏洞、漏锁、越权、串单）。
+- **UI「同源外网预览打磨 → 严审代码 → 正式上小程序」铁律（老板 2026-12-17 拍板升级）**：
+  1. **以微信小程序现行发布版源码（`代码/app/src/v62/`）为唯一主基线（Single Source of Truth）**，做 UI 时自动参考 `demolab`（`gemini-frontend-design`）去 AI 味铁律；
+  2. **先同步预览给老板和产品经理真机把关**：家里 Wi-Fi 用 `http://192.168.1.19:5190/#/pages/live62/index` 实时热调，外网 5G 与产品经理验收跑 `bash 代码/deploy/tiyan/sync-preview.sh` 推到 `https://pos.1kb2027.com/preview/#/pages/live62/index`（纯静态前端，0 碰后端/库）；
+  3. **满意且严审通过再上小程序**：确认无误后过齐本机 0-Token 门禁 + Helium 常规审计（大版本再加 1 轮 Opus 5.5 终审），零二次复刻直接打包上传微信体验版/正式版。
 
 ---
 
