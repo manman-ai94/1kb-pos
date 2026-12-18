@@ -21,6 +21,7 @@ import { openMemberSheet } from '../logic/member63'
 import { startOrdering } from '../logic/ordering'
 import { startCheckout } from '../logic/checkout'
 import { live as liveOn, live, openCustomerNote, loadQrDue, cancelSwapDiffItem, reviewApprovalCenter, loadOrderDetailExtra } from '../live'
+import { checkPrepayCancel } from '@/api/bar'
 import { me } from '@/utils/session'
 import { openStaffQrPaySheet, canCash } from '../logic/tables63'
 
@@ -554,9 +555,81 @@ function onTransferBatch(c: BatchCard) {
   openBatchTransferPicker(t.value.id, c.batchId, c.batchNo, c.orderNo5, c.id)
 }
 
-// 0.9.6 #4 手动取消先付后出票「未结订单」
-function onCancelPrepayBatch(c: BatchCard) {
-  if (!t.value || !c.isPrepayPending) return
+// 0.9.6 #4 & 0.9.11 Bug#2 手动取消先付后出票「未结订单」（已有收款/核券则弹窗明示需退款方式与金额并引导去结账页撤销）
+const cancelChecking = ref(false)
+async function onCancelPrepayBatch(c: BatchCard) {
+  if (!t.value || !c.isPrepayPending || cancelChecking.value || live.busy) return
+  if (live.on && c.batchId) {
+    cancelChecking.value = true
+    try {
+      const chk = await checkPrepayCancel(c.batchId)
+      if (chk && chk.hasPendingScan) {
+        uni.showModal({
+          title: '存在扫码支付中',
+          content: '客人正在扫码支付中，请先到结账页取消待付扫码或等待到账后再操作。',
+          confirmText: '去结账页',
+          cancelText: '知道了',
+          success: (res) => { if (res.confirm) startCheckout() },
+        })
+        return
+      }
+      if (chk && chk.hasPendingApproval) {
+        uni.showModal({
+          title: '无法取消订单',
+          content: '该未结订单存在待审核事项，请先处理审批后再取消。',
+          showCancel: false,
+          confirmText: '知道了',
+        })
+        return
+      }
+      if (chk && chk.hasPaid) {
+        const rawLines = Array.isArray(chk.refundLines) ? chk.refundLines : []
+        const onlyDeposit = rawLines.length > 0 && rawLines.every((x: any) => Number(x.method) === 0 || x.label === '预订定金')
+        const lines = rawLines.length
+          ? rawLines.map((x: any) => {
+            const codes = Array.isArray(x.couponCodes) && x.couponCodes.length ? `（券码 ${x.couponCodes.join('、')}）` : ''
+            return `• ${x.label}${codes}：${fmtMoney2((Number(x.amount) || 0) / 100)}`
+          }).join('\n')
+          : '• 本单已有已结账或已核销款项'
+        const sumLine = chk.totalRefundAmount > 0 ? `\n合计涉及金额：${fmtMoney2(chk.totalRefundAmount / 100)}` : ''
+        if (onlyDeposit) {
+          uni.showModal({
+            title: '预订定金超出余款',
+            content: `取消后本桌消费将低于已收定金：\n${lines}${sumLine}\n\n请先补点其他商品或在结账时办理定金退余款。`,
+            showCancel: false,
+            confirmText: '知道了',
+          })
+          return
+        }
+        uni.showModal({
+          title: '需先退款再取消',
+          content: `以下支付方式已入账，不能直接取消：\n${lines}${sumLine}\n\n请先前往结账页撤销上述已结账记录。`,
+          confirmText: '去结账页',
+          cancelText: '知道了',
+          success: (res) => { if (res.confirm) startCheckout() },
+        })
+        return
+      }
+      const cashNote = chk && chk.hasCashCall ? '\n（将同步撤回已呼叫的待收现金）' : ''
+      uni.showModal({
+        title: '取消未结订单',
+        content: `确认取消单号 ${c.orderNo5} 的未结订单（未出吧台票，共 ${fmtMoney2(c.total)}）？取消后不会计入退品损耗。${cashNote}`,
+        confirmText: '确认取消',
+        cancelText: '再想想',
+        success: (res) => {
+          if (res.confirm && t.value) {
+            cancelPrepayBatchNow(c.batchId, t.value.id, c.batchNo)
+          }
+        },
+      })
+      return
+    } catch (e: any) {
+      showToast((e && e.msg) || '检查订单状态失败，请刷新重试', true)
+      return
+    } finally {
+      cancelChecking.value = false
+    }
+  }
   uni.showModal({
     title: '取消未结订单',
     content: `确认取消单号 ${c.orderNo5} 的未结订单（未出吧台票，共 ${fmtMoney2(c.total)}）？取消后不会计入退品损耗。`,
@@ -948,7 +1021,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
             <view class="k63-td-top-btn" data-qa="td-move" @click="openTargetTablePicker('transfer')">转台</view>
             <view class="k63-td-top-btn" data-qa="td-split" @click="addSubBill()">拼台</view>
             <view class="k63-td-top-btn" data-qa="td-merge" @click="openTargetTablePicker('merge')">并台</view>
-            <view class="k63-td-top-btn" data-qa="td-reopen" @click="openReopenTableModal(t.id)">复台</view>
+            <view v-if="!t.isSubCard" class="k63-td-top-btn" data-qa="td-reopen" @click="openReopenTableModal(t.id)">复台</view>
           </view>
         </view>
 

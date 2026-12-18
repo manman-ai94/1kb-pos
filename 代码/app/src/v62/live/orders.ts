@@ -343,6 +343,78 @@ export function pendingScanPayments() {
   return list.filter((p: any) => p && p.status === 0)
 }
 
+/** 0.9.11 #14 & Bug#1 获取当前结账单（含已合并联台）上已入账的收款/核券记录，供结账页展示与撤销 */
+export function paidCheckoutPayments() {
+  const out: any[] = []
+  const pushFrom = (info: any) => {
+    if (!info || !Array.isArray(info.payments)) return
+    const tblNo = info.tableNo || ''
+    info.payments.forEach((p: any) => {
+      if (!p || p.status !== 1) return
+      const netFen = Math.max(0, (Number(p.amount) || 0) - (Number(p.refundedAmount) || 0))
+      if (netFen <= 0) return
+      const isGroupon = Number(p.method) === 4
+      const isDeposit = String(p.remark || '').trim() === '预订定金'
+      out.push({
+        id: Number(p.id),
+        orderId: Number(info.orderId || 0),
+        tableNo: tblNo,
+        method: Number(p.method || 0),
+        label: isDeposit ? '预订定金' : (LABEL[p.method] || '收款'),
+        netFen,
+        netYuan: yuan(netFen),
+        paidAt: p.paidAt ? hhmm(p.paidAt) : '',
+        isGroupon,
+        grouponType: p.grouponType || null,
+        grouponName: p.grouponName || '',
+        grouponItemId: p.grouponItemId || null,
+        couponCode: p.couponCode || '',
+        isDeposit,
+        remark: p.remark || '',
+        receivedByName: p.receivedByName || '',
+      })
+    })
+  }
+  pushFrom(P.info)
+  if (P.link && state.checkout.includeLinked && !state.checkout.splitMode) {
+    pushFrom(P.link)
+  }
+  return out
+}
+
+export const checkoutUndoRid = ridKeeper()
+/** 0.9.11 #14 & Bug#1 结账页撤销已结账记录（团购券走 undo-groupon，其余走标准红冲 refund） */
+export async function undoCheckoutPayment(p: any) {
+  if (!p || !p.id || live.busy) return false
+  if (checkoutLost()) { leaveLostCheckout(); return false }
+  if (p.isDeposit) {
+    showToast('预订定金请到订台管理办理退订', true)
+    return false
+  }
+  live.busy = true
+  try {
+    if (p.isGroupon) {
+      const res = await Api.undoGrouponVerify(p.id, '结账页撤销团购验券', checkoutUndoRid.get())
+      checkoutUndoRid.done()
+      await loadPay()
+      await refreshTables()
+      showToast(res && res.autoVoidedItem ? `已撤销验券 · 新挂团购已自动作废` : `已撤销验券 · 团购商品已恢复待核销`)
+      return true
+    }
+    await Api.refund(p.id, p.netFen, '结账页撤销收款', checkoutUndoRid.get())
+    checkoutUndoRid.done()
+    await loadPay()
+    await refreshTables()
+    showToast(`已撤销 ${p.label} ${fmt(p.netYuan)}`)
+    return true
+  } catch (e: any) {
+    if (e && e.code === Api.REQUEST_ID_REUSED) checkoutUndoRid.done()
+    fail(e)
+    syncCheckoutAfterFail()
+    return false
+  } finally { live.busy = false }
+}
+
 watch(() => [state.checkout.discountRate, state.checkout.roundZero, state.checkout.waiveMinSpend], async ([rate, wipe, waive]) => {
   if (!live.on || P.syncing || state.subScreen !== 'checkout' || !P.info) return
   try {

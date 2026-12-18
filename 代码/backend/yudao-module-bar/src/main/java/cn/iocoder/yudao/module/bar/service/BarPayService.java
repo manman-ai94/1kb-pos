@@ -1117,6 +1117,8 @@ public class BarPayService {
         if (plan.type() == BarPaymentDO.GROUPON_VOUCHER) {
             voucherFit.fitAfterRecord(order);
         }
+        // 0.9.11 Bug#2：一旦有团购券核销入账，永久停止本单未结批次自动取消倒计时
+        stopPrepayCountdown(orderId);
         // 0.9.6 #4 团购券核销后：若所在先付后出票未结批次已全部付清/核清，立即释放出吧台票
         releasePrepayBatches(order);
         // 10. 收齐了就结清（带了"结清并清台"、还占着桌的顺手清台）
@@ -1917,6 +1919,8 @@ public class BarPayService {
         order.setPaidAmount(paid);
         // 0.9.0 #9 高价换品待补差：整单单点欠款付清后，自动解除挂起并出吧台票
         releasePendingSwapItems(order);
+        // 0.9.11 Bug#2：一旦有任意方式收款到账，永久停止本单未结批次自动取消倒计时
+        stopPrepayCountdown(order.getId());
         // 0.9.6 #4 先付后出票未结批次：付清后自动解除挂起并出吧台票
         releasePrepayBatches(order);
         // 6.2 按品分账、客人扫码自己付的：收齐了也不自动结清（客人还坐着、还会再点），等店员点"已付清 · 结束"
@@ -2849,6 +2853,150 @@ public class BarPayService {
                 }
             }
         }
+    }
+
+    /** 0.9.11 Bug#1 & #14 撤销团购验券结果 */
+    public record UndoGrouponResult(Long refundId, boolean autoVoidedItem, String grouponName, String couponCode) {}
+
+    /**
+     * 0.9.11 Bug#1（Option A）：结账页撤销已核销团购券。
+     * - 仅允许进行中订单（已结账历史单走订单详情退款）；先锁单再查幂等 requestId；
+     * - 走 BarRefundDO 标准冲红流程（永不物理删 bar_payment，同步释放 coupon_active=null 允许同券码重核）；
+     * - 若该团购商品为「扫码验券新挂入」（batch.remark="团购扫码核销"）且撤销后已核张数归零，则原子作废该团购套餐及其子杯行（不记退品损耗）；
+     * - 若该券为「抵扣已点团购商品」，则保留该团购商品并自动恢复为待核销状态。
+     */
+    public UndoGrouponResult undoGrouponVerify(Long paymentId, String reason, String requestId) {
+        BarPaymentDO asked = requirePayment(paymentId);
+        Long orderId = asked.getOrderId();
+        String rid = normRid(requestId);
+        String cleanReason = (reason == null || reason.isBlank()) ? "结账页撤销团购验券" : reason.trim();
+        if (cleanReason.length() > REASON_MAX) {
+            cleanReason = cleanReason.substring(0, REASON_MAX);
+        }
+        final String finalReason = cleanReason;
+        return cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> transactionTemplate.execute(tx -> {
+            BarOrderDO order = lockOrder(orderId);
+            if (rid != null) {
+                BarRefundDO done = refundMapper.selectOne(BarRefundDO::getRequestId, rid);
+                if (done != null) {
+                    if (done.getPaymentId().equals(paymentId)) {
+                        boolean wasVoided = false;
+                        if (asked.getGrouponItemId() != null) {
+                            BarOrderItemDO si = itemMapper.selectById(asked.getGrouponItemId());
+                            wasVoided = si != null && nz(si.getVoidQuantity()) >= nz(si.getQuantity());
+                        }
+                        return new UndoGrouponResult(done.getId(), wasVoided, asked.getGrouponName(), asked.getCouponCode());
+                    }
+                    throw exception(REQUEST_ID_REUSED);
+                }
+            }
+            requireOpen(order);
+            requireNoPendingVoid(orderId);
+            if (hasPending(orderId)) {
+                throw exception(PAY_HAS_PENDING);
+            }
+            BarPaymentDO payment = requirePayment(paymentId);
+            if (!orderId.equals(payment.getOrderId())) {
+                throw exception(BATCH_MOVED);
+            }
+            if (payment.getStatus() != BarPaymentDO.STATUS_RECEIVED) {
+                throw exception(REFUND_PAYMENT_NOT_RECEIVED);
+            }
+            if (!Integer.valueOf(BarPaymentDO.METHOD_GROUPON).equals(payment.getMethod())) {
+                throw exception(GROUPON_INVALID, "该笔记录不是团购券");
+            }
+            if (nz(payment.getRefundedAmount()) != 0) {
+                throw exception(GROUPON_REFUND_WHOLE, yuan(payment.getAmount()));
+            }
+
+            boolean shouldAutoVoid = false;
+            BarOrderItemDO setItem = null;
+            BarOrderBatchDO setBatch = null;
+            List<BarOrderItemDO> setChildren = List.of();
+            if (Integer.valueOf(BarPaymentDO.GROUPON_SET).equals(payment.getGrouponType()) && payment.getGrouponItemId() != null) {
+                setItem = itemMapper.selectById(payment.getGrouponItemId());
+                if (setItem != null && orderId.equals(setItem.getOrderId())
+                        && BarOrderItemDO.kindOf(setItem.getKind()) == BarOrderItemDO.KIND_SET
+                        && nz(setItem.getQuantity()) - nz(setItem.getVoidQuantity()) > 0) {
+                    setBatch = setItem.getBatchId() == null ? null : batchMapper.selectById(setItem.getBatchId());
+                    if (setBatch != null && "团购扫码核销".equals(setBatch.getRemark())
+                            && couponQuery.recordedOf(orderId, setItem.getId()) <= 1) {
+                        shouldAutoVoid = true;
+                        setChildren = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                                .eq(BarOrderItemDO::getOrderId, orderId)
+                                .eq(BarOrderItemDO::getParentId, setItem.getId()));
+                        // 若该扫码新挂套餐内酒水已被存酒，先触发存酒拦截，杜绝先存酒后撤销白嫖
+                        Collection<BarVoidCheckHook> hooks = applicationContext.getBeansOfType(BarVoidCheckHook.class).values();
+                        if (!hooks.isEmpty() && !setChildren.isEmpty()) {
+                            List<BarVoidCheckHook.Cut> cuts = new ArrayList<>();
+                            for (BarOrderItemDO cup : setChildren) {
+                                int avail = nz(cup.getQuantity()) - nz(cup.getVoidQuantity());
+                                if (avail > 0) {
+                                    cuts.add(new BarVoidCheckHook.Cut(cup, avail));
+                                }
+                            }
+                            if (!cuts.isEmpty()) {
+                                hooks.forEach(h -> h.beforeVoid(order, cuts));
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 1) 标准红冲该团购券收款（写 BarRefundDO、置 coupon_active=null、扣回 grouponPaid）
+            Long refundId = refund(paymentId, payment.getAmount(), finalReason, rid, null, null, null);
+
+            // 2) 若为扫码新挂且撤销后该行已核张数归零，原子作废该扫码新挂套餐行及子杯（0 损耗）
+            boolean autoVoided = false;
+            if (shouldAutoVoid && setItem != null && couponQuery.recordedOf(orderId, setItem.getId()) == 0) {
+                int removeAmt = nz(setItem.getAmount());
+                BarOrderItemDO updSet = new BarOrderItemDO();
+                updSet.setId(setItem.getId());
+                updSet.setVoidQuantity(nz(setItem.getQuantity()));
+                updSet.setVoidMadeQuantity(0);
+                updSet.setAmount(0);
+                itemMapper.updateById(updSet);
+                for (BarOrderItemDO cup : setChildren) {
+                    BarOrderItemDO updCup = new BarOrderItemDO();
+                    updCup.setId(cup.getId());
+                    updCup.setVoidQuantity(nz(cup.getQuantity()));
+                    updCup.setVoidMadeQuantity(0);
+                    updCup.setAmount(0);
+                    itemMapper.updateById(updCup);
+                }
+                if (setBatch != null) {
+                    batchMapper.update(null, new LambdaUpdateWrapper<BarOrderBatchDO>()
+                            .eq(BarOrderBatchDO::getId, setBatch.getId())
+                            .set(BarOrderBatchDO::getItemCount, 0)
+                            .set(BarOrderBatchDO::getAmount, 0));
+                }
+                BarOrderDO freshOrder = orderMapper.selectById(orderId);
+                int newTotal = Math.max(0, nz(freshOrder.getTotalAmount()) - removeAmt);
+                int newSet = Math.max(0, nz(freshOrder.getGrouponAmount()) - removeAmt);
+                orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                        .eq(BarOrderDO::getId, orderId)
+                        .set(BarOrderDO::getTotalAmount, newTotal)
+                        .set(BarOrderDO::getGrouponAmount, newSet));
+                freshOrder.setTotalAmount(newTotal);
+                freshOrder.setGrouponAmount(newSet);
+                afterTotalChanged(freshOrder, false, true);
+                autoVoided = true;
+            }
+            return new UndoGrouponResult(refundId, autoVoided, payment.getGrouponName(), payment.getCouponCode());
+        }));
+    }
+
+    /** 0.9.11 Bug#2：永久停止本单所有未结批次的自动取消倒计时（需在锁单事务内调用） */
+    private void stopPrepayCountdown(Long orderId) {
+        if (orderId == null) {
+            return;
+        }
+        batchMapper.update(null, new LambdaUpdateWrapper<BarOrderBatchDO>()
+                .eq(BarOrderBatchDO::getOrderId, orderId)
+                .eq(BarOrderBatchDO::getPrepayPending, true)
+                .eq(BarOrderBatchDO::getPrepayCanceled, false)
+                .isNotNull(BarOrderBatchDO::getPrepayExpireAt)
+                .set(BarOrderBatchDO::getPrepayExpireAt, null));
     }
 
     /** 0.9.6 #4 释放订单上已付清的先付后出票未结批次（调用前订单已加行锁） */

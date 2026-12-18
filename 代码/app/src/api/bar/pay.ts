@@ -599,6 +599,19 @@ export const refund = (paymentId: number, amount: number, reason: string, reques
     lines: lines?.length ? lines : undefined,
     prorate: prorate || undefined
   })
+/** 0.9.11 Bug#1 结账页撤销已核销团购券：需要退款权限；扫码新挂自动作废 0 损耗，抵扣已点恢复待核销 */
+export interface UndoGrouponResult {
+  refundId: number
+  autoVoidedItem: boolean
+  grouponName?: string | null
+  couponCode?: string | null
+}
+export const undoGrouponVerify = (paymentId: number, reason?: string, requestId?: string) =>
+  request<UndoGrouponResult>('POST', '/bar/pay/undo-groupon', {
+    paymentId,
+    reason: reason || undefined,
+    requestId: requestId || undefined,
+  })
 
 // ---------- 0.6.0 外场呼吧台收现金（现金收口到吧台） ----------
 /** 待收现金的一条。金额单位：分（现在该收多少，不是呼叫那一刻的数） */

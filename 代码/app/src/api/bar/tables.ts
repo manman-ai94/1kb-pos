@@ -103,6 +103,18 @@ export const placeOrder = (orderId: number, items: PlaceItem[], remark?: string,
 /** 0.9.6 #4 手动取消先付后出票「未结订单」批次 */
 export const cancelPrepayBatch = (batchId: number) =>
   request<boolean>('POST', '/bar/order/cancel-prepay-batch', { batchId })
+/** 0.9.11 Bug#2 取消未结订单前置检查：返回是否可直接取消及需先撤销退款的渠道/金额明细（单位：分） */
+export interface PrepayCancelCheck {
+  canCancel: boolean
+  hasPendingScan: boolean
+  hasPendingApproval: boolean
+  hasCashCall: boolean
+  hasPaid: boolean
+  totalRefundAmount: number
+  refundLines: { method: number; label: string; amount: number; couponCodes?: string[] }[]
+}
+export const checkPrepayCancel = (batchId: number) =>
+  request<PrepayCancelCheck>('GET', '/bar/order/prepay-cancel-check', { batchId })
 /** 0.9.0 #5 桌台未勾选直接点「赠送」进赠送点单页：单事务落单即转赠 */
 export const placeGiftOrder = (orderId: number, items: PlaceItem[], remark?: string, requestId?: string) =>
   request<number>('POST', '/bar/order/place-gift', { orderId, items, remark, requestId: requestId || undefined })

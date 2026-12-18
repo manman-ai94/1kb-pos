@@ -648,6 +648,9 @@ export async function cancelPrepayBatchNow(batchId: number, tid?: string) {
 }
 
 export async function loadReopenCandidates(tid: string) {
+  // 0.9.11 #12：拼台生成的子卡不挂复台列表，统一归口在原物理桌台下查看与复台
+  const card: any = (state.tables || []).find((x: any) => x.id === tid)
+  if (card && card.isSubCard) return []
   const t = K.tableByNo[tid]
   if (!t) return []
   try {
@@ -673,16 +676,20 @@ export async function loadReopenCandidates(tid: string) {
 
 export async function commitReopenTable(orderId: number, tid: string) {
   if (live.busy) return
-  const t = K.tableByNo[tid]
+  const card: any = (state.tables || []).find((x: any) => x.id === tid)
+  const baseNo = (card && card.parentTableNo) || String(tid).replace(/-拼\d+$/, '')
+  const t = K.tableByNo[baseNo] || K.tableByNo[tid]
   if (!t) return
   live.busy = true
   try {
     const res = await Api.reopenOrderToTable(orderId, t.id)
     await refreshTables()
-    ;(state as any).activeTableId = res.tableNo
+    const landed = (state.tables || []).find((x: any) => (x.subBills || []).some((sb: any) => sb._orderId === orderId))
+    ;(state as any).activeTableId = landed ? landed.id : res.tableNo
     state.activeSubBillIdx = 0
     openOverlay('TableDetailSheet', {})
-    showToast(res.spawnedTemp ? `原桌已占 · 已生成独立复台「${res.tableNo}」` : `${res.tableNo} 复台成功`)
+    const showName = landed ? landed.id : res.tableNo
+    showToast(res.spawnedTemp ? `原桌已占 · 已生成独立复台「${showName}」` : `${showName} 复台成功`)
   } catch (e) {
     fail(e)
     refreshTables().catch(() => {})

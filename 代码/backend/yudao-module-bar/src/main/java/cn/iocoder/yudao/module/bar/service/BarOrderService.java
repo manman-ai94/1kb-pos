@@ -177,6 +177,8 @@ public class BarOrderService {
     private BarShopSettingService shopSettingService;
     @Resource
     private BarCouponQuery couponQuery;
+    @Resource
+    private BarLiveEventMapper liveEventMapper;
 
     private boolean isChannelPay(Long paymentId) {
         BarPayChannelHook hook = channelHookProvider == null ? null : channelHookProvider.getIfAvailable();
@@ -550,7 +552,11 @@ public class BarOrderService {
             throw exception(MIN_SPEND_INVALID);
         }
         return transactionTemplate.execute(tx -> {
-            BarOrderDO main = lockOpenOrder(orderId);
+            // 0.9.11 #12：开台状态（含已结清但未清台在座状态）均可拼台，不再卡死在 STATUS_OPEN
+            BarOrderDO main = lockOrder(orderId);
+            if (main.getStatus() != BarOrderDO.STATUS_OPEN && main.getStatus() != BarOrderDO.STATUS_PAID) {
+                throw exception(ORDER_NOT_OPEN);
+            }
             if (main.getOpenKey() == null) {
                 throw exception(ORDER_TABLE_CHANGED, main.getTableNo());
             }
@@ -1586,6 +1592,148 @@ public class BarOrderService {
         return canceled;
     }
 
+    /** 0.9.11 Bug#2：订单产生现金呼叫或任意已收/核券付款后，永久停止本单所有未结批次的自动取消倒计时（需在锁单事务内调用） */
+    public void stopPrepayCountdown(Long orderId) {
+        if (orderId == null) {
+            return;
+        }
+        batchMapper.update(null, new LambdaUpdateWrapper<BarOrderBatchDO>()
+                .eq(BarOrderBatchDO::getOrderId, orderId)
+                .eq(BarOrderBatchDO::getPrepayPending, true)
+                .eq(BarOrderBatchDO::getPrepayCanceled, false)
+                .isNotNull(BarOrderBatchDO::getPrepayExpireAt)
+                .set(BarOrderBatchDO::getPrepayExpireAt, null));
+    }
+
+    public record PrepayRefundLine(int method, String label, int amount, List<String> couponCodes) {}
+
+    public record PrepayCancelCheck(boolean canCancel, boolean hasPendingScan, boolean hasPendingApproval,
+                                    boolean hasCashCall, boolean hasPaid, int totalRefundAmount,
+                                    List<PrepayRefundLine> refundLines) {}
+
+    /** 0.9.11 Bug#2：取消未结批次前置检查（只读），返回需先撤销退款的支付方式与整数分金额明细 */
+    public PrepayCancelCheck prepayCancelCheck(Long batchId) {
+        BarOrderBatchDO batch = batchId == null ? null : batchMapper.selectById(batchId);
+        if (batch == null) {
+            throw exception(BATCH_NOT_EXISTS);
+        }
+        if (!Boolean.TRUE.equals(batch.getPrepayPending()) || Boolean.TRUE.equals(batch.getPrepayCanceled())) {
+            throw exception(PREPAY_CANCEL_INVALID);
+        }
+        BarOrderDO order = orderMapper.selectById(batch.getOrderId());
+        if (order == null || order.getStatus() != BarOrderDO.STATUS_OPEN) {
+            throw exception(ORDER_NOT_OPEN);
+        }
+        long pendingPays = paymentMapper.selectCount(new LambdaQueryWrapperX<BarPaymentDO>()
+                .eq(BarPaymentDO::getOrderId, order.getId())
+                .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_PENDING));
+        boolean hasPendingScan = pendingPays > 0;
+        List<BarOrderItemDO> batchItems = itemMapper.selectList(BarOrderItemDO::getBatchId, batchId);
+        Set<Long> batchItemIds = batchItems.stream().map(BarOrderItemDO::getId).filter(Objects::nonNull).collect(Collectors.toSet());
+        boolean hasPendingApproval = false;
+        for (BarVoidRequestDO req : voidApprovalService.pendingOfOrder(order.getId())) {
+            for (Long pid : BarVoidApprovalService.coveredItemIds(req)) {
+                if (batchItemIds.contains(pid)) {
+                    hasPendingApproval = true;
+                    break;
+                }
+            }
+            if (hasPendingApproval) break;
+        }
+        boolean hasCashCall = liveEventMapper.selectCount(new LambdaQueryWrapperX<BarLiveEventDO>()
+                .eq(BarLiveEventDO::getKind, BarCashCallService.KIND_CASH)
+                .eq(BarLiveEventDO::getOrderId, order.getId())
+                .eq(BarLiveEventDO::getStatus, BarLiveEventDO.STATUS_OPEN)) > 0;
+
+        int removeNormal = 0;
+        int removeSet = 0;
+        boolean hasPaidItemFlag = false;
+        for (BarOrderItemDO it : batchItems) {
+            if (Boolean.TRUE.equals(it.getPaidMark())) {
+                hasPaidItemFlag = true;
+            }
+            int kind = BarOrderItemDO.kindOf(it.getKind());
+            if (kind == BarOrderItemDO.KIND_SET) {
+                removeSet = Math.addExact(removeSet, nz(it.getAmount()));
+                if (couponQuery.recordedOf(order.getId(), it.getId()) > 0) {
+                    hasPaidItemFlag = true;
+                }
+            } else if (kind == BarOrderItemDO.KIND_NORMAL) {
+                removeNormal = Math.addExact(removeNormal, nz(it.getAmount()));
+            }
+        }
+        int removeTotal = Math.addExact(removeNormal, removeSet);
+        int afterTotal = Math.max(0, nz(order.getTotalAmount()) - removeTotal);
+        int afterSet = Math.max(0, nz(order.getGrouponAmount()) - removeSet);
+        boolean orderOverpaidIfCanceled = false;
+        if (paidNet(order) > 0) {
+            BarOrderDO sim = cn.iocoder.yudao.framework.common.util.object.BeanUtils.toBean(order, BarOrderDO.class);
+            sim.setTotalAmount(afterTotal);
+            sim.setGrouponAmount(afterSet);
+            if (payService.quote(sim).getNormalDue() < 0) {
+                orderOverpaidIfCanceled = true;
+            }
+        }
+
+        List<BarPaymentDO> receivedPays = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                .eq(BarPaymentDO::getOrderId, order.getId())
+                .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
+                .orderByAsc(BarPaymentDO::getId));
+        Map<String, Integer> byKey = new LinkedHashMap<>();
+        Map<String, String> labelByKey = new HashMap<>();
+        Map<String, Integer> methodByKey = new HashMap<>();
+        Map<String, List<String>> codesByKey = new HashMap<>();
+        for (BarPaymentDO p : receivedPays) {
+            int net = nz(p.getAmount()) - nz(p.getRefundedAmount());
+            if (net <= 0) continue;
+            boolean isDeposit = BarPayService.DEPOSIT_REMARK.equals(p.getRemark());
+            boolean touchesBatch = false;
+            if (p.getGrouponItemId() != null && batchItemIds.contains(p.getGrouponItemId())) {
+                touchesBatch = true;
+            } else if (p.getMarkItems() != null && !p.getMarkItems().isBlank()) {
+                for (String tok : p.getMarkItems().split(",")) {
+                    try {
+                        if (batchItemIds.contains(Long.valueOf(tok.trim()))) {
+                            touchesBatch = true;
+                            break;
+                        }
+                    } catch (NumberFormatException ignored) {}
+                }
+            } else if (orderOverpaidIfCanceled) {
+                // 仅当整单未标项实收（含定金）确实导致取消本批次后超收时才纳入需处理明细，避免把无关批次的现金/代金券误算进来
+                touchesBatch = true;
+            }
+            if (!touchesBatch) continue;
+            int m = p.getMethod() == null ? 0 : p.getMethod();
+            String key = isDeposit ? "deposit" : ("m" + m);
+            byKey.merge(key, net, Integer::sum);
+            methodByKey.putIfAbsent(key, isDeposit ? 0 : m);
+            labelByKey.putIfAbsent(key, isDeposit ? "预订定金" : switch (m) {
+                case BarPaymentDO.METHOD_WECHAT -> "微信支付";
+                case BarPaymentDO.METHOD_ALIPAY -> "支付宝";
+                case BarPaymentDO.METHOD_CASH -> "现金";
+                case BarPaymentDO.METHOD_GROUPON -> "团购券";
+                case BarPaymentDO.METHOD_MEMBER -> "会员卡";
+                default -> "其他支付";
+            });
+            if (!isDeposit && m == BarPaymentDO.METHOD_GROUPON && p.getCouponCode() != null && !p.getCouponCode().isBlank()) {
+                codesByKey.computeIfAbsent(key, k -> new ArrayList<>()).add(p.getCouponCode());
+            }
+        }
+        List<PrepayRefundLine> lines = new ArrayList<>();
+        int totalRef = 0;
+        for (Map.Entry<String, Integer> e : byKey.entrySet()) {
+            String key = e.getKey();
+            int amt = e.getValue();
+            totalRef = Math.addExact(totalRef, amt);
+            lines.add(new PrepayRefundLine(methodByKey.getOrDefault(key, 0), labelByKey.getOrDefault(key, "其他支付"),
+                    amt, codesByKey.getOrDefault(key, List.of())));
+        }
+        boolean hasPaid = hasPaidItemFlag || orderOverpaidIfCanceled || !lines.isEmpty();
+        boolean canCancel = !hasPendingScan && !hasPendingApproval && !hasPaid;
+        return new PrepayCancelCheck(canCancel, hasPendingScan, hasPendingApproval, hasCashCall, hasPaid, totalRef, lines);
+    }
+
     /** 0.9.6 P1-1：自动取消遇到不可逆收款/非进行中单时清掉到期追踪；遇到在途扫码/挂审时顺延 2 分钟让出队列头 */
     private void updatePrepayExpireAt(Long batchId, LocalDateTime nextExpireAt) {
         batchMapper.update(null, new LambdaUpdateWrapper<BarOrderBatchDO>()
@@ -1637,6 +1785,17 @@ public class BarOrderService {
                     return false;
                 }
                 throw exception(PAY_HAS_PENDING);
+            }
+            // 0.9.11 Bug#2：若有待吧台确认的现金呼叫，自动超时绝不自动取消（清掉到期时间交给收银判断）；手动取消则同步原子撤销呼叫
+            if (autoTimeout) {
+                long openCashCalls = liveEventMapper.selectCount(new LambdaQueryWrapperX<BarLiveEventDO>()
+                        .eq(BarLiveEventDO::getKind, BarCashCallService.KIND_CASH)
+                        .eq(BarLiveEventDO::getOrderId, order.getId())
+                        .eq(BarLiveEventDO::getStatus, BarLiveEventDO.STATUS_OPEN));
+                if (openCashCalls > 0) {
+                    updatePrepayExpireAt(batchId, null);
+                    return false;
+                }
             }
             List<BarOrderItemDO> batchItems = itemMapper.selectList(BarOrderItemDO::getBatchId, batchId);
             Set<Long> batchItemIds = batchItems.stream().map(BarOrderItemDO::getId).filter(Objects::nonNull).collect(Collectors.toSet());
@@ -1743,6 +1902,16 @@ public class BarOrderService {
             orderMapper.updateById(oUpd);
             order.setTotalAmount(afterTotal);
             order.setGrouponAmount(afterSet);
+            // 0.9.11 Bug#2：手动取消未结批次通过全部校验时，同一锁单事务内原子撤回本单挂起的待收现金呼叫，防吧台并发入箱
+            if (!autoTimeout) {
+                liveEventMapper.update(null, new LambdaUpdateWrapper<BarLiveEventDO>()
+                        .eq(BarLiveEventDO::getKind, BarCashCallService.KIND_CASH)
+                        .eq(BarLiveEventDO::getOrderId, order.getId())
+                        .eq(BarLiveEventDO::getStatus, BarLiveEventDO.STATUS_OPEN)
+                        .set(BarLiveEventDO::getStatus, BarLiveEventDO.STATUS_DONE)
+                        .set(BarLiveEventDO::getHandledBy, SecurityFrameworkUtils.getLoginUserId())
+                        .set(BarLiveEventDO::getHandledAt, LocalDateTime.now()));
+            }
             totalNotifier.changed(order);
             payService.afterTotalChanged(order, false, true);
             return true;
@@ -2530,27 +2699,68 @@ public class BarOrderService {
                 orig = mainTbl;
             }
         }
-        // 锁原桌判断此刻是空闲还是被占用/锁台
+        // 锁原桌后必须用当前读（FOR SHARE）检查在座订单与今晚锁台预订，防止 REPEATABLE READ 旧快照并发撞 uk_open_key 或覆盖预订
         tableMapper.selectOne(new LambdaQueryWrapperX<BarTableDO>().eq(BarTableDO::getId, orig.getId()).last("FOR UPDATE"));
-        boolean occupied = orderMapper.selectCount(new LambdaQueryWrapperX<BarOrderDO>()
-                .eq(BarOrderDO::getTableId, orig.getId()).isNotNull(BarOrderDO::getOpenKey)) > 0;
-        boolean reservedTonight = reservationMapper.selectCount(new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarReservationDO>()
-                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarReservationDO::getTableId, orig.getId())
-                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarReservationDO::getStatus, cn.iocoder.yudao.module.bar.dal.dataobject.BarReservationDO.STATUS_LOCKED)
-                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarReservationDO::getReserveDate, BarReservationService.today())) > 0;
+        List<BarOrderDO> activeOnOrig = orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+                .eq(BarOrderDO::getTableId, orig.getId())
+                .isNotNull(BarOrderDO::getOpenKey)
+                .orderByAsc(BarOrderDO::getId)
+                .last("FOR SHARE"));
+        boolean occupied = !activeOnOrig.isEmpty();
+        boolean reservedTonight = reservationMapper.selectOne(new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarReservationDO>()
+                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarReservationDO::getOpenKey,
+                        BarReservationService.keyOf(orig.getId(), BarReservationService.today()))
+                .last("LIMIT 1 FOR SHARE")) != null;
 
         BarTableDO mount = orig;
         boolean spawned = false;
-        if (occupied || reservedTonight || !Integer.valueOf(BarTableDO.STATUS_ENABLED).equals(orig.getStatus())) {
+        long targetOpenKey = orig.getId();
+        int targetSubNo = 0;
+
+        boolean origEnabled = Integer.valueOf(BarTableDO.STATUS_ENABLED).equals(orig.getStatus());
+        // 0.9.11 #12（Option A）：拼台清台后复台——若原桌仍在座的订单全属同一拼台组（sitId 一致）且未达上限，直接复回原桌；
+        // 若原桌已被全新客人占用（sitId 不同）或今晚预订锁台，则生成隔离临时桌「桌号-复1」防污染新客低消与账单
+        boolean sameSitGroup = occupied && origEnabled && !reservedTonight
+                && order.getSitId() != null
+                && activeOnOrig.size() <= SUB_MAX
+                && activeOnOrig.stream().allMatch(o -> order.getSitId().equals(o.getSitId()));
+
+        if (!origEnabled || reservedTonight || (occupied && !sameSitGroup)) {
             mount = allocateReopenTempTable(orig);
             spawned = true;
+            targetOpenKey = mount.getId();
+            targetSubNo = 0;
+        } else if (sameSitGroup) {
+            final Long origId = orig.getId();
+            Set<Long> usedKeys = activeOnOrig.stream().map(BarOrderDO::getOpenKey).filter(Objects::nonNull).collect(Collectors.toSet());
+            boolean hasMainSub0 = activeOnOrig.stream().anyMatch(o -> nz(o.getSubNo()) == 0);
+            BarOrderDO mainSlotHolder = activeOnOrig.stream().filter(o -> origId.equals(o.getOpenKey())).findFirst().orElse(null);
+            if (!hasMainSub0 && mainSlotHolder == null) {
+                targetOpenKey = origId;
+                targetSubNo = 0;
+            } else if (!hasMainSub0 && nz(mainSlotHolder.getSubNo()) > 0
+                    && !usedKeys.contains(origId + nz(mainSlotHolder.getSubNo()) * SUB_KEY_BASE)) {
+                long restoreKey = origId + nz(mainSlotHolder.getSubNo()) * SUB_KEY_BASE;
+                orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                        .eq(BarOrderDO::getId, mainSlotHolder.getId())
+                        .set(BarOrderDO::getOpenKey, restoreKey));
+                targetOpenKey = origId;
+                targetSubNo = 0;
+            } else {
+                int nextSub = activeOnOrig.stream().mapToInt(o -> nz(o.getSubNo())).max().orElse(0) + 1;
+                while (usedKeys.contains(origId + nextSub * SUB_KEY_BASE)) {
+                    nextSub++;
+                }
+                targetSubNo = nextSub;
+                targetOpenKey = origId + nextSub * SUB_KEY_BASE;
+            }
         }
         orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
                 .eq(BarOrderDO::getId, orderId)
                 .set(BarOrderDO::getTableId, mount.getId())
                 .set(BarOrderDO::getTableNo, mount.getNo())
-                .set(BarOrderDO::getOpenKey, mount.getId())
-                .set(BarOrderDO::getSubNo, 0)
+                .set(BarOrderDO::getOpenKey, targetOpenKey)
+                .set(BarOrderDO::getSubNo, targetSubNo)
                 .set(BarOrderDO::getClearedAt, null)
                 .set(BarOrderDO::getClearedBy, null));
         return new ReopenTableResult(orderId, mount.getId(), mount.getNo(), spawned);

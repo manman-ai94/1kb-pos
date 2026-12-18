@@ -317,10 +317,16 @@ public class BarOrderController {
     }
 
     @PostMapping("/cancel-prepay-batch")
-    @Operation(summary = "0.9.6 #4 手动取消先付后出票「未结订单」批次（已有收款/在途待付/待审自动拦截）")
+    @Operation(summary = "0.9.6 #4 手动取消先付后出票「未结订单」批次（已有收款/在途待付/待审自动拦截；纯未付自动同步撤回现金呼叫）")
     public CommonResult<Boolean> cancelPrepayBatch(@Valid @RequestBody CancelPrepayBatchReqVO reqVO) {
         orderService.cancelPrepayBatch(reqVO.getBatchId());
         return success(true);
+    }
+
+    @GetMapping("/prepay-cancel-check")
+    @Operation(summary = "0.9.11 Bug#2 取消未结订单前置检查：返回是否可直接取消及需先退款的支付方式/金额明细（单位：分）")
+    public CommonResult<BarOrderService.PrepayCancelCheck> prepayCancelCheck(@RequestParam("batchId") Long batchId) {
+        return success(orderService.prepayCancelCheck(batchId));
     }
 
     @PostMapping("/place-gift")

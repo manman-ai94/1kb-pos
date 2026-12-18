@@ -258,6 +258,24 @@ public class BarPayController {
                 BarOrderController.requestId(reqVO.getRequestId()), lines, reqVO.getProrate()));
     }
 
+    @PostMapping("/undo-groupon")
+    @Operation(summary = "0.9.11 Bug#1 结账页撤销已核销团购券：需要退款权限；扫码新挂自动作废 0 损耗，抵扣已点恢复为待核销")
+    public CommonResult<BarPayService.UndoGrouponResult> undoGroupon(@Valid @RequestBody UndoGrouponReqVO reqVO) {
+        permService.requireRefund();
+        return success(payService.undoGrouponVerify(reqVO.getPaymentId(), reqVO.getReason(),
+                BarOrderController.requestId(reqVO.getRequestId())));
+    }
+
+    @Data
+    public static class UndoGrouponReqVO {
+        @NotNull(message = "请选要撤销的团购核销记录")
+        private Long paymentId;
+        @Size(max = 50, message = "原因最多 50 个字")
+        private String reason;
+        @Size(max = 36, message = "操作编号最多 36 位")
+        private String requestId;
+    }
+
     @PostMapping("/refund-item")
     @BarNoDeadlockRetry
     @Operation(summary = "6.2 已经付掉的一行酒（客人扫码自付、按品分账付掉的）原路退：钱从付它的那一笔里退回去，这一行退掉。回退了多少分。要退款权限和退单权限")

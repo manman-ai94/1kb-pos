@@ -14,6 +14,7 @@ const props = defineProps<{
   tid: string
   fromCheckout?: boolean
   targetItem?: any
+  preselectedItem?: any
   pendingGrouponItems?: any[]
 }>()
 const state = coreState as any
@@ -21,14 +22,21 @@ const state = coreState as any
 const grouponSets = computed<any[]>(() => (state.menu || []).filter((m: any) => m.isGroupPkg))
 const pendingList = computed<any[]>(() => Array.isArray(props.pendingGrouponItems) ? props.pendingGrouponItems.filter((x: any) => x && x.isGroupPkg && !x.paidOnline) : [])
 const lockedTarget = computed<any>(() => (props.targetItem && props.targetItem.isGroupPkg ? props.targetItem : null))
+const preferredPending = computed<any>(() =>
+  (props.preselectedItem && props.preselectedItem.isGroupPkg && !props.preselectedItem.paidOnline ? props.preselectedItem : null)
+  || pendingList.value[0]
+  || null
+)
 
-// P1-15：门店仅 1 个团购套餐时默认选中；有多个套餐时默认不预选，强制店员手选防核错
+// P1-15 & 0.9.11 Bug#1：门店仅 1 个团购套餐或结账页已有预选/待核团购商品时默认对准该套餐；其余多套餐场景强制手选防核错
 const selectedId = ref<string>(
   lockedTarget.value
     ? String(lockedTarget.value._gid || lockedTarget.value.menuId || '')
-    : grouponSets.value.length === 1
-      ? String(grouponSets.value[0]._gid || grouponSets.value[0].id)
-      : ''
+    : preferredPending.value
+      ? String(preferredPending.value._gid || preferredPending.value.menuId || '')
+      : grouponSets.value.length === 1
+        ? String(grouponSets.value[0]._gid || grouponSets.value[0].id)
+        : ''
 )
 const code = ref<string>('')
 const phone = ref<string>('')
@@ -116,24 +124,32 @@ async function finishVerify(clean: string, gid?: any, targetItemId?: any) {
 }
 
 function promptOffsetIfNeeded(clean: string) {
-  // 0.9.6 #16 未勾选团购商品但本桌有已点待验券团购商品：弹窗询问是否抵扣
-  const cand = pendingList.value.find((x: any) => selectedId.value && String(x._gid || x.menuId) === selectedId.value) || pendingList.value[0]
+  // 0.9.6 #16 & 0.9.11 Bug#1：结账页点击两个验券统一先找本桌已点关联团购商品，提示是否直接抵扣（是=抵扣已点 / 否=再生成此券商品）
+  const bySel = selectedId.value
+    ? pendingList.value.find((x: any) => String(x._gid || x.menuId) === selectedId.value)
+    : null
+  const byPre = props.preselectedItem
+    ? pendingList.value.find((x: any) => x.uid === props.preselectedItem.uid)
+    : null
+  // 当已选定具体团购套餐（如店员主动切选套餐 B）时仅匹配同套餐待核销项，严禁回退误抵不同 SKU
+  const samePre = byPre && selectedId.value && String(byPre._gid || byPre.menuId) === selectedId.value ? byPre : null
+  const cand = selectedId.value ? (samePre || bySel) : (byPre || pendingList.value[0])
   if (!cand) return false
   uni.showModal({
-    title: '是否抵扣已点团购商品？',
-    content: `本桌已有已点待验券的团购商品「${cand.name}」（${fmt(cand.price)}），是否用券码 ${clean} 直接抵扣该商品？`,
-    confirmText: '抵扣已点团购',
-    cancelText: '另挂新团购',
+    title: '是否抵扣已点团购？',
+    content: `本桌已有已点待验券的团购商品「${cand.name}」（${fmt(cand.price)}），是否用券码 ${clean} 直接抵扣此单内存在的团购商品？`,
+    confirmText: '抵扣此项',
+    cancelText: '另挂新项',
     success: async (res) => {
       if (res.confirm) {
         const tidVal = live.on ? Number(cand._id) : (cand._id || cand.uid)
         await finishVerify(clean, cand._gid || undefined, tidVal)
       } else {
-        if (grouponSets.value.length > 1 && !selectedId.value) {
-          showToast('另挂新团购请先点选下方对应团购套餐', true)
+        const rawId = selectedId.value || String(cand._gid || cand.menuId || '')
+        if (grouponSets.value.length > 1 && !rawId) {
+          showToast('另生成新商品请先点选下方对应团购套餐', true)
           return
         }
-        const rawId = selectedId.value
         const gid = live.on && /^\d+$/.test(rawId) ? Number(rawId) : (rawId || undefined)
         await finishVerify(clean, gid, undefined)
       }

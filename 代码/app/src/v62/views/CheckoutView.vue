@@ -9,9 +9,9 @@ import { computed, ref, watch } from 'vue'
 import { state as coreState, fmt, showToast } from '../core'
 import { calcCheckoutMetrics, toggleSplitPick, openWhiteQrPaymentModal, openCreditSignerModal, confirmCashCheckout, payCashPlusChannel, applyWipeAmount, requestCashierFromCheckout, payScanThenCallCash } from '../logic/checkout'
 import { canCash } from '../logic/tables63'
-import { openTableDetail, openGrouponScanModal } from '../logic/tables'
+import { openTableDetail, openGrouponScanModal, canRefundDirect } from '../logic/tables'
 import { openMemberPaySheet } from '../logic/member63'
-import { live, pendingScanPayments, reopenPendingScan, cancelPendingScanById } from '../live'
+import { live, pendingScanPayments, paidCheckoutPayments, undoCheckoutPayment, reopenPendingScan, cancelPendingScanById } from '../live'
 import { quickBottleCheckInFromTable } from '../logic/lockers'
 
 const state = coreState as any
@@ -46,7 +46,26 @@ watch(() => [m.value && m.value.t && m.value.t.id, m.value && m.value.normalDue]
 const dueNum = computed<number>(() => (m.value ? Math.max(0, Number(m.value.normalDue) || 0) : 0))
 const wipeCur = computed<number>(() => (m.value ? Math.max(0, Number(m.value.wipeAmount) || 0) : 0))
 const pendingScans = computed<any[]>(() => (live.on ? pendingScanPayments() : []))
-// 0.9.6 #16 结账页待验券团购商品列表与勾选状态（打钩直抵；未打钩点验券扫码后弹窗询问是否抵扣）
+const hasRefundPerm = computed<boolean>(() => canRefundDirect())
+const paidRecords = computed<any[]>(() => (live.on ? paidCheckoutPayments() : []))
+// 0.9.11 Bug#1：验券完成后团购商品保留在结账页（含全核与部分已核）
+const verifiedGroupons = computed<any[]>(() => {
+  if (!m.value || !m.value.sb) return []
+  const list: any[] = []
+  const pushFrom = (items: any[]) => {
+    ;(items || []).forEach((i: any) => {
+      if (i && i.isGroupPkg && !i.voided && (i.paidOnline || Number(i._couponCount) > 0)) {
+        list.push(i)
+      }
+    })
+  }
+  pushFrom(m.value.sb.items)
+  if (m.value.linkedT && Array.isArray(m.value.linkedT.subBills)) {
+    m.value.linkedT.subBills.forEach((x: any) => pushFrom(x.items))
+  }
+  return list
+})
+// 0.9.6 #16 & 0.9.11 Bug#1：结账页待验券团购商品列表与勾选状态（两个验券入口统一先找已点团购商品并询问抵扣/另生成）
 const unverifiedGroupons = computed<any[]>(() =>
   m.value ? (m.value.activeItems || []).filter((i: any) => i.isGroupPkg && !i.paidOnline && !i.voided) : []
 )
@@ -74,8 +93,33 @@ function openCheckoutGrouponVerify() {
   const pendingForTid = unverifiedGroupons.value.filter((i: any) => (i._ownerTableId || mainTid) === targetTid)
   openGrouponScanModal(targetTid, {
     fromCheckout: true,
-    targetItem: checkedGroupon.value || null,
+    targetItem: null,
+    preselectedItem: checkedGroupon.value || null,
     pendingGrouponItems: pendingForTid,
+  })
+}
+function onTapUndoPaid(p: any) {
+  if (!p || !hasRefundPerm.value || p.isDeposit) return
+  const title = p.isGroupon ? '撤销团购验券' : `撤销${p.label}收款`
+  const amtTxt = fmt(p.netYuan)
+  const content = p.isGroupon
+    ? `请务必先前往美团 / 抖音商家后台同步撤销券码${p.couponCode ? '「' + p.couponCode + '」' : ''}！\n\n确认撤销本笔 ${amtTxt} 团购核销？（抵扣已点团购将恢复待核销；扫码新挂团购将自动作废）`
+    : p.method === 3
+      ? `确认撤销现金收款 ${amtTxt}？撤销后将从本班应有现金扣回，订单恢复待付 ${amtTxt}。`
+      : p.method === 5
+        ? `确认撤销会员卡扣款 ${amtTxt}？撤销后金额将原路退回会员卡余额，订单恢复待付 ${amtTxt}。`
+        : `确认撤销${p.label}收款 ${amtTxt}？撤销后订单恢复待付 ${amtTxt}（若非系统通道自动退款，请确认已手动原路退回客人）。`
+  uni.showModal({
+    title,
+    content,
+    confirmText: '确认撤销',
+    confirmColor: '#C4253D',
+    cancelText: '取消',
+    success: (res) => {
+      if (res.confirm) {
+        undoCheckoutPayment(p)
+      }
+    },
   })
 }
 // 0.8.0 #6 仅联台合并结账时禁用拆笔输入；点击单笔订单（splitMode）允许输入现金组合结账
@@ -231,7 +275,7 @@ function doConfirmMix() {
             <text>{{ c.splitMode ? '勾选本次先结酒水（结后标已付留原桌）' : '未付明细' }}</text>
             <text>{{ m.activeItems.length }} 项</text>
           </view>
-          <template v-if="m.activeItems.length">
+          <template v-if="m.activeItems.length || verifiedGroupons.length">
             <view
               v-for="it in m.activeItems"
               :key="it.uid"
@@ -250,10 +294,26 @@ function doConfirmMix() {
               </view>
               <text class="font-mono-num shrink-0">{{ fmt(it.price * (it.isGroupPkg ? Math.max(0, (Number(it.qty) || 1) - (Number(it._couponCount) || 0)) : it.qty)) }}</text>
             </view>
-            <!-- 0.9.6 #16 团购商品下方直接提供抖音/美团扫码验券操作条（支持勾选直抵或扫码后询问抵扣） -->
-            <view v-if="unverifiedGroupons.length" class="pt-2 border-t border-white/[0.06] flex items-center justify-between gap-2" data-qa="checkout-groupon-bar">
-              <text class="text-[10.5px] text-[#9DA4B8] flex-1 truncate">{{ checkedGroupon ? '已勾：' + checkedGroupon.name + ' · 验券直抵' : '抖音 / 美团扫码验券抵扣本桌团购' }}</text>
-              <view class="as-btn px-3 py-1.5 rounded-full btn-silver text-[11px] font-medium shrink-0 text-center" data-qa="checkout-groupon-verify-btn" @click="openCheckoutGrouponVerify()">{{ checkedGroupon ? '验券抵扣' : '验券' }}</view>
+            <!-- 0.9.11 Bug#1：验券完成的团购商品保留展示，清晰标示已核销份数与券码 -->
+            <view
+              v-for="vg in verifiedGroupons"
+              :key="'vg-' + vg.uid"
+              class="py-1.5 border-b border-white/[0.05] last:border-0"
+              :data-qa="'checkout-verified-groupon-' + vg._id"
+            >
+              <view class="flex items-center justify-between text-xs gap-2">
+                <view class="flex items-center gap-1.5 min-w-0">
+                  <text class="truncate text-[#CFD6E6]">{{ vg.name }} ×{{ vg._couponCount || vg.qty }}</text>
+                  <text class="text-[9px] px-1.5 py-0.5 rounded shrink-0" style="background:rgba(82,196,138,0.14);color:#7CE0AC;">已核销 {{ vg._couponCount || vg.qty }}/{{ vg.qty }}</text>
+                </view>
+                <text class="font-mono-num shrink-0 text-[#8E93A4]">{{ fmt(vg.price * (vg._couponCount || vg.qty)) }}</text>
+              </view>
+              <view v-if="vg._couponCodes && vg._couponCodes.length" class="text-[10px] text-[#7D8498] font-mono-num mt-0.5 truncate">券码：{{ vg._couponCodes.join(' · ') }}</view>
+            </view>
+            <!-- 0.9.6 #16 & 0.9.11 Bug#1 团购商品下方直接提供抖音/美团扫码验券操作条（两个验券按钮行为完全一致） -->
+            <view v-if="unverifiedGroupons.length || verifiedGroupons.length" class="pt-2 border-t border-white/[0.06] flex items-center justify-between gap-2" data-qa="checkout-groupon-bar">
+              <text class="text-[10.5px] text-[#9DA4B8] flex-1 truncate">{{ checkedGroupon ? '已选：' + checkedGroupon.name + ' · 点验券确认抵扣或另挂' : unverifiedGroupons.length ? '抖音 / 美团扫码验券（自动匹配已点团购）' : '如需继续验团购券可点右侧验券' }}</text>
+              <view class="as-btn px-3 py-1.5 rounded-full btn-silver text-[11px] font-medium shrink-0 text-center" data-qa="checkout-groupon-verify-btn" @click="openCheckoutGrouponVerify()">验券</view>
             </view>
           </template>
           <view v-else class="py-4 text-center text-xs text-[#6A6E80]">所有酒水均已付清</view>
@@ -265,6 +325,40 @@ function doConfirmMix() {
             <view class="text-[10px] text-[#8E93A4] mt-0.5">核销后立即标已付，退出不丢账 · {{ fmt(m.groupDue) }}</view>
           </view>
           <view class="as-btn px-3 py-1.5 rounded-full btn-silver text-[11px] text-center" data-qa="checkout-groupon-card-btn" @click="openCheckoutGrouponVerify()">抖音/美团验券</view>
+        </view>
+
+        <!-- 0.9.11 #14 & Bug#1 已结账 / 已核销部分明细 + 有退款权限提供「撤销 / 撤销验券」按钮 -->
+        <view v-if="paidRecords.length" class="p-3.5 rounded-2xl card-metal space-y-2" data-qa="checkout-paid-section">
+          <view class="text-[11px] text-[#8E93A4] flex items-center justify-between">
+            <text>已结账明细（已入账）</text>
+            <text class="font-mono-num">{{ paidRecords.length }} 笔</text>
+          </view>
+          <view
+            v-for="p in paidRecords"
+            :key="'paid-' + p.id"
+            class="py-1.5 flex items-center justify-between gap-2 text-xs border-b border-white/[0.05] last:border-0"
+            :data-qa="'checkout-paid-row-' + p.id"
+          >
+            <view class="min-w-0 flex-1">
+              <view class="flex items-center gap-1.5 min-w-0">
+                <text v-if="m.linkedT && p.tableNo" class="text-[10px] text-[#9DA4B8] shrink-0">{{ p.tableNo }}</text>
+                <text class="text-[10px] px-1.5 py-0.5 rounded bg-white/[0.08] text-[#CFD6E6] shrink-0">{{ p.label }}</text>
+                <text class="text-[#F3F4F8] truncate">{{ p.isGroupon && p.grouponName ? p.grouponName : p.isDeposit ? '预订预收定金' : (p.receivedByName ? p.receivedByName + '收' : '已收款') }}</text>
+                <text v-if="p.paidAt" class="text-[10px] text-[#6A6E80] font-mono-num shrink-0">{{ p.paidAt }}</text>
+              </view>
+              <view v-if="p.isGroupon && p.couponCode" class="text-[10px] text-[#8E93A4] font-mono-num mt-0.5 truncate">券码 {{ p.couponCode }}</view>
+            </view>
+            <view class="flex items-center gap-2 shrink-0">
+              <text class="font-mono-num text-[#CFD6E6]">{{ fmt(p.netYuan) }}</text>
+              <view
+                v-if="hasRefundPerm && !p.isDeposit"
+                class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-[#E06478] text-center"
+                :data-qa="'checkout-undo-btn-' + p.id"
+                @click="onTapUndoPaid(p)"
+              >{{ p.isGroupon ? '撤销验券' : '撤销' }}</view>
+              <text v-else-if="p.isDeposit" class="text-[10px] text-[#6A6E80]">定金</text>
+            </view>
+          </view>
         </view>
 
         <!-- 0.8.0 #7 去掉折扣选择，保留「抹零」按钮（点击弹窗自定义抹零金额，默认个位数）与低消/定金明细 -->

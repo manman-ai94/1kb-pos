@@ -60,6 +60,9 @@ public class BarCashCallService {
     @Resource
     private BarPayService payService;
     @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarOrderService orderService;
+    @Resource
     private BarMinSpendService minSpendService;
     @Resource
     private BarVoidApprovalService voidApprovalService;
@@ -135,6 +138,8 @@ public class BarCashCallService {
                         .set(BarLiveEventDO::getCreateTime, LocalDateTime.now())
                         .set(BarLiveEventDO::getCashAmount, cash)
                         .set(BarLiveEventDO::getCashItems, items));
+                // 0.9.11 Bug#2：出现待收银判断的现金支付呼叫，永久停止本单未结批次自动取消倒计时
+                orderService.stopPrepayCountdown(orderId);
                 return had.getId();
             }
             String who = staffNameService.getNickname(SecurityFrameworkUtils.getLoginUserId());
@@ -145,6 +150,8 @@ public class BarCashCallService {
                         .set(BarLiveEventDO::getCashAmount, cash)
                         .set(BarLiveEventDO::getCashItems, items));
             }
+            // 0.9.11 Bug#2：出现待收银判断的现金支付呼叫，永久停止本单未结批次自动取消倒计时
+            orderService.stopPrepayCountdown(orderId);
             return id;
         }));
     }

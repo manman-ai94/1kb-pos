@@ -641,8 +641,8 @@ export async function undoTableTopups(txnIds) {
   return true;
 }
 
-// 0.7.2 #6 / 0.9.6 #16 团购扫码核销弹窗（支持从结账页传入目标已点团购行或待抵扣团购列表）
-export function openGrouponScanModal(tid, extra?: { fromCheckout?: boolean; targetItem?: any; pendingGrouponItems?: any[] }) {
+// 0.7.2 #6 / 0.9.6 #16 / 0.9.11 Bug#1 团购扫码核销弹窗（支持从结账页传入目标已点团购行、预选团购或待抵扣团购列表）
+export function openGrouponScanModal(tid, extra?: { fromCheckout?: boolean; targetItem?: any; preselectedItem?: any; pendingGrouponItems?: any[] }) {
   openOverlay('GrouponScanModal', { tid, ...(extra || {}) });
 }
 
