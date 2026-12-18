@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""
+1Kb · Google Drive / NotebookLM 全量原地覆盖同步脚本（永久固定 File ID，绝不新建重复副本）
+
+用法：
+  # 同步全部 7 份 Google Docs（01~06）到最新版本并原地覆盖：
+  python3 代码/scripts/sync-notebooklm-drive.py --version v0.9.12 --desc "本次更新摘要"
+
+  # 仅原地覆盖指定文档（例如仅更新总纲 01 和工作流手册 06）：
+  python3 代码/scripts/sync-notebooklm-drive.py --version v0.9.11 --only 01 06
+
+  # 仅在本地生成检查，不上传：
+  python3 代码/scripts/sync-notebooklm-drive.py --version v0.9.11 --dry-run
+"""
+import argparse
+import datetime
+import glob
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
+MANIFEST_PATH = os.path.join(REPO_ROOT, "文档/notebooklm-drive-manifest.json")
+FORBIDDEN = (".env", "账号", "留言", "secret", "private.key")
+
+
+def is_safe(rel: str) -> bool:
+    low = os.path.basename(rel).lower()
+    return not any(tok in low for tok in FORBIDDEN)
+
+
+def expand_files(entry: dict) -> list[str]:
+    if entry.get("singleFile"):
+        p = os.path.join(REPO_ROOT, entry["singleFile"])
+        return [entry["singleFile"]] if os.path.isfile(p) and is_safe(entry["singleFile"]) else []
+    found = []
+    seen = set()
+    for pat in entry.get("globs", []):
+        matches = sorted(glob.glob(os.path.join(REPO_ROOT, pat), recursive=True))
+        for m in matches:
+            if not os.path.isfile(m):
+                continue
+            rel = os.path.relpath(m, REPO_ROOT)
+            if rel not in seen and is_safe(rel):
+                seen.add(rel)
+                found.append(rel)
+    if entry.get("split"):
+        part, total = entry["split"]
+        mid = (len(found) + total - 1) // total
+        start = (part - 1) * mid
+        end = start + mid
+        found = found[start:end]
+    return found
+
+
+def pack_doc(entry: dict, version: str, desc: str, out_dir: str) -> tuple[str, str]:
+    name = entry["nameTemplate"].format(version=version)
+    out_path = os.path.join(out_dir, name + ".txt")
+    rels = expand_files(entry)
+    with open(out_path, "w", encoding="utf-8") as out:
+        if entry.get("singleFile") and rels:
+            content = open(os.path.join(REPO_ROOT, rels[0]), encoding="utf-8", errors="ignore").read()
+            out.write(content)
+            if not content.endswith("\n"):
+                out.write("\n")
+        else:
+            title = entry["title"].format(version=version)
+            out.write(f"{title}\n\n")
+            out.write(f"> 版本：{version}（{desc}）\n")
+            out.write(f"> 包含文件数：{len(rels)}\n\n")
+            out.write("## 文件目录\n")
+            for r in rels:
+                out.write(f"- `{r}`\n")
+            out.write("\n---\n")
+            for r in rels:
+                body = open(os.path.join(REPO_ROOT, r), encoding="utf-8", errors="ignore").read()
+                out.write(f"\n\n===== FILE: {r} =====\n")
+                out.write(body)
+                if not body.endswith("\n"):
+                    out.write("\n")
+    return name, out_path
+
+
+def run_gdrive(cmd: list[str], retries: int = 3) -> None:
+    for attempt in range(1, retries + 1):
+        p = subprocess.run(cmd, capture_output=True, text=True)
+        if p.returncode == 0:
+            return
+        err = (p.stdout + "\n" + p.stderr).strip()
+        if ("RATE_LIMIT_EXCEEDED" in err or "rateLimitExceeded" in err) and attempt < retries:
+            print(f"  [Drive 限流] 等待 65 秒后自动重试（第 {attempt}/{retries} 次）...", flush=True)
+            time.sleep(65)
+            continue
+        raise SystemExit(f"gdrive 命令失败：{' '.join(cmd)}\n{err}")
+
+
+def main():
+    ap = argparse.ArgumentParser(description="1Kb Google Drive / NotebookLM 固定 ID 原地覆盖同步工具")
+    ap.add_argument("--version", required=True, help="版本号，如 v0.9.11")
+    ap.add_argument("--desc", default="", help="本次更新说明")
+    ap.add_argument("--only", nargs="*", default=[], help="仅同步指定 key（如 01 06）")
+    ap.add_argument("--dry-run", action="store_true", help="仅打包校验，不上传 Drive")
+    args = ap.parse_args()
+
+    manifest = json.load(open(MANIFEST_PATH, encoding="utf-8"))
+    today = datetime.date.today().isoformat()
+    desc = args.desc.strip() or f"{today} 全量原地覆盖同步"
+    only = set(args.only)
+
+    with tempfile.TemporaryDirectory(prefix="1kb_nlm_") as tmp:
+        for entry in manifest["files"]:
+            if entry.get("type") != "document":
+                continue
+            if only and entry["key"] not in only:
+                continue
+            name, local_path = pack_doc(entry, args.version, desc, tmp)
+            kb = os.path.getsize(local_path) / 1024
+            print(f"[{entry['key']}] 打包完成：{name} ({kb:.1f} KB)", flush=True)
+            if args.dry_run:
+                continue
+            fid = entry["id"]
+            run_gdrive(["gdrive", "mutate", "update", fid, local_path])
+            run_gdrive(["gdrive", "mutate", "rename", fid, name])
+            print(f"[{entry['key']}] 已原地覆盖 Google Drive ID={fid}", flush=True)
+            time.sleep(2)
+
+    if not args.dry_run:
+        manifest["version"] = args.version
+        manifest["updatedAt"] = today
+        with open(MANIFEST_PATH, "w", encoding="utf-8") as f:
+            json.dump(manifest, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+        print(f"全部同步完成！Manifest 已更新至 {args.version}")
+
+
+if __name__ == "__main__":
+    main()

@@ -17,7 +17,7 @@
        - ② 新增或修改写接口、弹窗、权限开关时，**全仓 grep 核对所有同类入口**（如退品审批的 3 处入口），杜绝漏改一处；
        - ③ 改动资金或统计字段时，**核对全链路消费端**（如脉搏改刻度同步核对 `BarAiCopilotService` 与 `BossDashboard` 顶栏对比）；
        - ④ 提交前必跑 **1 分钟本机 0-Token 硬门禁**：全量 `node --test tests/`（0 失败）+ `fast-check.sh --fe`（`make_v63_css.py --check` 含逐字节校验 + `vue-tsc --noEmit` 0 错）+ 小程序打包 0 禁用语法；
-    4. **发版与总账闭环**：经老板确认后执行体验服部署（`deploy-tiyan.sh`）与微信体验版上传（`upload-mp-tiyan.sh`，自带 15 秒模拟器连体验服校验），同步更新 `文档/协作总线.md` 与 `文档/整改/进度记录.md`。
+    4. **发版与总账闭环**：经老板确认后执行体验服部署（`deploy-tiyan.sh`）与微信体验版上传（`upload-mp-tiyan.sh`，自带 15 秒模拟器连体验服校验），同步更新 `文档/协作总线.md` 与 `文档/整改/进度记录.md`，并在推送 GitHub 时通过 `python3 代码/scripts/sync-notebooklm-drive.py` **原地覆盖更新** Google Drive 收藏目录 `1Kb酒吧收银系统` 全部 7 份固定 ID 文档（含 `06` AI 多模型协同工作流手册，绝不新建重复副本，方便老板、产品经理与 NotebookLM 一键同步查看最新进度）。
   - **第二层 · `Gemini Helium`（已接通本机 `代码/scripts/helium-audit.py`，默认最高思考档 `xhigh`，刷 Ultra 每月免费 $40 赠金，0 消耗 Opus 额度）**：
     - **全覆盖但分级参与（L1 / L2 / L3 活边界，按需弹性微调）**：
       - **L1 微改动（纯静态表现：文案/颜色/字号/间距/图标，0 逻辑/接口/SQL，≤ 2 文件）**：Neon 改完过本机样式门禁 → `helium-audit.py`（默认 `xhigh`，同时附 diff + 完整改动文件上下文）快审错别字、小程序禁区与安全区 → 同步 `preview`；
