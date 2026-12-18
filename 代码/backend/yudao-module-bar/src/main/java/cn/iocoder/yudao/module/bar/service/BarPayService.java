@@ -494,6 +494,7 @@ public class BarPayService {
         if (hasPending(order.getId())) {
             throw exception(PAY_DISCOUNT_LOCKED);
         }
+        requireNoPendingVoid(orderId);
         int amt = amountFen == null ? 0 : amountFen;
         if (amt < 0) {
             throw exception(PAY_DISCOUNT_INVALID, "抹零金额不能为负数");
@@ -512,9 +513,12 @@ public class BarPayService {
         Long meId = SecurityFrameworkUtils.getLoginUserId();
         int oldReduce = nz(order.getReduceAmount());
         boolean oldWipe = Boolean.TRUE.equals(order.getWipeZero());
-        // P0-5：只要单上已有他人给过的减免且本次要改动或取消，必须先校验「撤/改他人优惠」权限
+        // P0-5：只要单上已有他人给过的减免或比例折扣且本次要改动/叠加，必须先校验「撤/改他人优惠」权限
         if (oldReduce > 0 && amt != oldReduce) {
             requireMine(order.getReduceBy(), me, meId);
+        }
+        if (amt > 0 && rate < 100 && amt != oldReduce) {
+            requireMine(order.getRateBy(), me, meId);
         }
         if (amt == 0) {
             boolean noneManual = rate == 100;
@@ -549,8 +553,9 @@ public class BarPayService {
         if (hadPromo) {
             requirePromoHolder(order);
         }
-        // >= 10 元按折扣底线校验；< 10 元视为常规抹零，允许有收款权限人员直接操作
-        if (amt >= 1000) {
+        // 仅当无比例折扣、金额 < 10 元且不超过单点原价 20% 时视作常规抹零免折扣底线；其余均走岗位折扣底线并维护 manualFloor
+        boolean smallFreeWipe = amt < 1000 && rate == 100 && (long) amt * 100L <= (long) normal * 20L;
+        if (!smallFreeWipe) {
             long newAfter = Math.max(0L, (long) afterRate - amt);
             permService.requireDiscount(normal, rate, amt, newAfter);
         }
@@ -564,13 +569,12 @@ public class BarPayService {
         if (hadPromo) {
             clearPromoFields(order);
         }
-        // 大额抹零（>= 10 元）同步维护 manualFloor，保证后续退品自动触发 autoLower
+        // 同步维护 manualFloor：免审小额抹零也按 80（最多让利 20%）与操作员底线取更宽值记录，防“先抹零再退品”绕过 20% 上限
         Integer manualFloor = order.getManualFloor();
-        if (amt >= 1000) {
-            boolean deeper = amt >= oldReduce;
-            manualFloor = deeper ? Integer.valueOf(me.getDiscountFloor())
-                    : (manualFloor == null ? null : Integer.valueOf(Math.min(manualFloor, me.getDiscountFloor())));
-        }
+        int effFloor = smallFreeWipe ? Math.min(80, me.getDiscountFloor()) : me.getDiscountFloor();
+        boolean deeper = amt >= oldReduce;
+        manualFloor = deeper ? Integer.valueOf(effFloor)
+                : (manualFloor == null ? Integer.valueOf(effFloor) : Integer.valueOf(Math.min(manualFloor, effFloor)));
         LambdaUpdateWrapper<BarOrderDO> uw = new LambdaUpdateWrapper<BarOrderDO>()
                 .eq(BarOrderDO::getId, orderId)
                 .set(BarOrderDO::getWipeZero, false)
@@ -2493,12 +2497,28 @@ public class BarPayService {
     /** 免低消、取消免低消。跟打折一样是让利，要岗位"最多优惠到"不是不许优惠的人（店主一定行）：这里用退款权限把关（Claude 定的，等用户核对） */
     @Transactional(rollbackFor = Exception.class)
     public void waiveMinSpend(Long orderId, boolean waived) {
-        BarOrderDO order = lockOrder(orderId);
-        requireOpen(order);
+        BarOrderDO order = lockOpenOrder(orderId);
+        if (hasPending(orderId)) {
+            throw exception(PAY_HAS_PENDING);
+        }
+        requireNoPendingVoid(orderId);
+        Long waivedBy = waived ? SecurityFrameworkUtils.getLoginUserId() : null;
         orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
                 .eq(BarOrderDO::getId, orderId)
                 .set(BarOrderDO::getMinWaived, waived)
-                .set(BarOrderDO::getMinWaivedBy, waived ? SecurityFrameworkUtils.getLoginUserId() : null));
+                .set(BarOrderDO::getMinWaivedBy, waivedBy));
+        order.setMinWaived(waived);
+        order.setMinWaivedBy(waivedBy);
+        autoLower(order);
+        voucherFit.fit(order);
+        // 若免低消后非反结账单正好付清（有消费、无超收、无欠款、有实收），同步结清避免滞留 0 欠款进行中单；
+        // 若存在超收（如全退后免低消暴露待退额），保持 STATUS_OPEN 由收银员原路退款
+        if (!BarSettleService.inReopen(order)) {
+            Quote q = quote(order);
+            if (q.getNormalDue() == 0 && q.getRemaining() == 0 && q.getPaid() > 0 && q.getPaid() <= q.getPayable() && q.getTotal() > 0) {
+                close(order, false);
+            }
+        }
     }
 
     // ========== 6.2：按品分账 ==========
@@ -3159,14 +3179,9 @@ public class BarPayService {
         return had != null && want != null && (had.equals(want) || (isScan(had) && isScan(want)));
     }
 
-    /** 锁住一张单，不管它是什么状态。要在事务里调用，事务结束时自动放开 */
+    /** 锁住一张单（若属搭台组则按 id 升序锁全组），不管它是什么状态。要在事务里调用，事务结束时自动放开 */
     private BarOrderDO lockOrder(Long id) {
-        BarOrderDO order = id == null ? null : orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
-                .eq(BarOrderDO::getId, id).last("FOR UPDATE"));
-        if (order == null) {
-            throw exception(ORDER_NOT_EXISTS);
-        }
-        return order;
+        return minSpendService.lockOrderWithSit(id);
     }
 
     private static void requireOpen(BarOrderDO order) {

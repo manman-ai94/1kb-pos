@@ -60,6 +60,8 @@ public class BarCashCallService {
     @Resource
     private BarPayService payService;
     @Resource
+    private BarMinSpendService minSpendService;
+    @Resource
     private BarVoidApprovalService voidApprovalService;
     @Resource
     private BarShopSettingService shopSettingService;
@@ -82,7 +84,7 @@ public class BarCashCallService {
      * 同一张单已经挂着一条：更新那一条（不另生成）
      */
     public Long call(Long orderId, Integer amount, List<Long> itemIds) {
-        return transactionTemplate.execute(tx -> {
+        return cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> transactionTemplate.execute(tx -> {
             BarOrderDO order = lock(orderId);
             if (order.getStatus() != BarOrderDO.STATUS_OPEN || order.getOpenKey() == null) {
                 throw exception(CASH_CALL_ORDER_INVALID);
@@ -107,8 +109,12 @@ public class BarCashCallService {
                 if (amount <= 0 || amount > target) {
                     throw exception(CASH_CALL_AMOUNT_INVALID, yuan(target));
                 }
-                // 正好是还差的全部：当整单（之后加了酒，确认时照最新的全收）
-                cash = amount == target && items == null ? null : amount;
+                // 按品分账呼叫现金不允许传小于勾选项总额的零散金额（否则无法标已付且重呼会重复收款）
+                if (items != null && amount < target) {
+                    throw exception(CASH_CALL_AMOUNT_INVALID, yuan(target));
+                }
+                // 正好是还差的全部：置 null（整单按最新还差全收；按品分账走 payItems 标已付并写 markItems）
+                cash = amount == target ? null : amount;
             }
             int show = cash != null ? cash : target;
             String title = order.getTableNo() + " 客人付现金 ¥" + yuan(show) + " · 请吧台收款";
@@ -135,7 +141,7 @@ public class BarCashCallService {
                         .set(BarLiveEventDO::getCashItems, items));
             }
             return id;
-        });
+        }));
     }
 
     /**
@@ -206,7 +212,7 @@ public class BarCashCallService {
             throw exception(CASH_CALL_NOT_EXISTS);
         }
         Long orderId = peek.getOrderId();
-        Integer got = transactionTemplate.execute(tx -> {
+        Integer got = cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> transactionTemplate.execute(tx -> {
             BarOrderDO order = lock(orderId);
             BarLiveEventDO e = eventMapper.selectOne(new LambdaQueryWrapperX<BarLiveEventDO>()
                     .eq(BarLiveEventDO::getId, eventId).last("FOR UPDATE"));
@@ -229,7 +235,7 @@ public class BarCashCallService {
             }
             liveService.handle(eventId);
             return Math.max(0, due);
-        });
+        }));
         return got == null ? 0 : got;
     }
 
@@ -293,12 +299,14 @@ public class BarCashCallService {
     }
 
     private BarOrderDO lock(Long orderId) {
-        BarOrderDO order = orderId == null ? null : orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
-                .eq(BarOrderDO::getId, orderId).last("FOR UPDATE"));
-        if (order == null) {
+        if (orderId == null) {
             throw exception(CASH_CALL_ORDER_INVALID);
         }
-        return order;
+        try {
+            return minSpendService.lockOrderWithSit(orderId);
+        } catch (cn.iocoder.yudao.framework.common.exception.ServiceException e) {
+            throw exception(CASH_CALL_ORDER_INVALID);
+        }
     }
 
     private static String yuan(int fen) {

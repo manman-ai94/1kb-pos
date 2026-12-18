@@ -82,6 +82,7 @@ def main():
     ap.add_argument("--level", type=str, default=DEFAULT_LEVEL, choices=["minimal", "low", "medium", "high", "xhigh"])
     ap.add_argument("--model", type=str, default=DEFAULT_MODEL)
     ap.add_argument("--prompt", type=str, default="", help="自定义补充要求")
+    ap.add_argument("--no-full", action="store_true", help="仅传 git diff（不附加完整源码，适合超大跨文件改动防超窗）")
     args = ap.parse_args()
 
     if not os.path.exists(GEMINI_BIN):
@@ -102,13 +103,15 @@ def main():
             changed = [x.strip() for x in git_output(["diff", "--name-only", "HEAD"]).splitlines() if x.strip()]
             if diff_txt.strip():
                 sections.append("===== GIT DIFF (WORKTREE vs HEAD) =====\n" + diff_txt)
-            full_files.extend(changed)
+            if not args.no_full:
+                full_files.extend(changed)
         elif diff_mode:
             diff_txt = git_output(["diff", diff_mode])
             changed = [x.strip() for x in git_output(["diff", "--name-only", diff_mode]).splitlines() if x.strip()]
             if diff_txt.strip():
                 sections.append(f"===== GIT DIFF ({diff_mode}) =====\n" + diff_txt)
-            full_files.extend(changed)
+            if not args.no_full:
+                full_files.extend(changed)
         full_files.extend(args.files + args.extra)
         prompt = args.prompt or "请结合附件中的精准 git diff 和每个改动文件的完整带行号源码，执行最高强度代码审计与闭环核验。"
 
@@ -129,49 +132,68 @@ def main():
     if not sections and not args.meeting:
         raise SystemExit("没有检测到待审改动或源码文件。")
 
-    tmp_in = None
-    cmd = [
-        GEMINI_BIN, "generate",
-        "-m", args.model,
-        "--stream=false",
-        "-o", "json",
-        "--body", json.dumps({"generation_config": {"thinking_level": args.level}}),
-        "--system", system,
-    ]
+    payload = "\n".join(sections)
+    est_in = int(len(payload) / 3.0)
+    if args.level == "xhigh" and est_in > 50_000:
+        sys.stderr.write(f"[Helium 提示] 预估输入 ~{est_in:,} tokens 较大，若触及 xhigh 65536 思考上限将自动降档 high 重试。\n")
 
+    tmp_in = None
     if sections:
         fd, tmp_in = tempfile.mkstemp(prefix="helium_audit_", suffix=".txt")
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write("\n".join(sections))
-        cmd.extend(["-i", tmp_in])
-    cmd.append(prompt)
+            fh.write(payload)
 
-    t0 = time.time()
-    try:
+    def run_once(level: str):
+        cmd = [
+            GEMINI_BIN, "generate",
+            "-m", args.model,
+            "--stream=false",
+            "-o", "json",
+            "--body", json.dumps({"generation_config": {"thinking_level": level}}),
+            "--system", system,
+        ]
+        if tmp_in:
+            cmd.extend(["-i", tmp_in])
+        cmd.append(prompt)
+        t0 = time.time()
         p = subprocess.run(cmd, capture_output=True, text=True)
+        elapsed = time.time() - t0
+        if p.returncode != 0:
+            sys.stderr.write(p.stderr or p.stdout)
+            raise SystemExit(p.returncode)
+        data = json.loads(p.stdout)
+        texts = []
+        for step in data.get("steps", []):
+            if step.get("type") == "model_output":
+                for item in step.get("content", []):
+                    if isinstance(item, dict) and "text" in item:
+                        texts.append(item["text"])
+        return data, texts, elapsed
+
+    try:
+        used_level = args.level
+        data, texts, elapsed = run_once(used_level)
+        usage = data.get("usage") or {}
+        out_tok = usage.get("total_output_tokens") or 0
+        thk_tok = usage.get("total_thought_tokens") or 0
+        if used_level == "xhigh" and (out_tok == 0 or not "".join(texts).strip()) and thk_tok >= 60_000:
+            sys.stderr.write(f"[Helium 自动防溢出] xhigh 思考耗尽 {thk_tok:,} tokens 导致输出为空，自动降档 high 重试...\n")
+            used_level = "high"
+            data, texts, elapsed = run_once(used_level)
     finally:
         if tmp_in and os.path.exists(tmp_in):
             os.remove(tmp_in)
-    elapsed = time.time() - t0
 
-    if p.returncode != 0:
-        sys.stderr.write(p.stderr or p.stdout)
-        raise SystemExit(p.returncode)
-
-    data = json.loads(p.stdout)
-    usage = data.get("usage", {})
-    in_tok = usage.get("total_input_tokens", 0)
-    out_tok = usage.get("total_output_tokens", 0)
-    thk_tok = usage.get("total_thought_tokens", 0)
+    usage = data.get("usage") or {}
+    in_tok = usage.get("total_input_tokens") or 0
+    out_tok = usage.get("total_output_tokens") or 0
+    thk_tok = usage.get("total_thought_tokens") or 0
     est_usd = (in_tok * 1.50 + (out_tok + thk_tok) * 7.50) / 1_000_000.0
 
-    print(f"[Helium {args.level}] elapsed={elapsed:.1f}s | in={in_tok:,} out={out_tok:,} thought={thk_tok:,} | est=${est_usd:.4f} (~¥{est_usd*7.2:.2f})")
+    print(f"[Helium {used_level}] elapsed={elapsed:.1f}s | in={in_tok:,} out={out_tok:,} thought={thk_tok:,} | est=${est_usd:.4f} (~¥{est_usd*7.2:.2f})")
     print("=" * 60)
-    for step in data.get("steps", []):
-        if step.get("type") == "model_output":
-            for item in step.get("content", []):
-                if isinstance(item, dict) and "text" in item:
-                    print(item["text"])
+    for t in texts:
+        print(t)
 
 
 if __name__ == "__main__":

@@ -7,8 +7,15 @@ import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderSettleMapper;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.ORDER_NOT_EXISTS;
 
 /**
  * 低消补差怎么算（6.2）。只有这一处算，BarPayService 算应收、BarSettleService 记结清都问这里。
@@ -24,47 +31,125 @@ import java.util.List;
 @Service
 public class BarMinSpendService {
 
+    /** 绑定在当前 Spring 事务上的已锁 sitId 集合键（随事务挂起/恢复自动隔离，兼容 REQUIRES_NEW） */
+    private static final Object LOCKED_SITS_KEY = new Object();
+
     @Resource
     private BarOrderMapper orderMapper;
     @Resource
     private BarOrderSettleMapper settleMapper;
 
+    /**
+     * 锁单（含搭台整组串行锁）：
+     * 1. 第一条 SQL 必须是 FOR UPDATE（严禁先做普通 selectById 提前建立 MySQL REPEATABLE READ 旧快照导致并发盲读）；
+     * 2. 若该单属于搭台组（sitId != null），紧接着按 id 升序锁住同组其余订单，保证并发结清最后两单串行化不逃低消；
+     *    极端同时撞锁由 MySQL 毫秒级检测回滚并经 @BarRetryOnDeadlock 自动重做，零漏低消且零快照陈旧。
+     */
+    public BarOrderDO lockOrderWithSit(Long id) {
+        if (id == null) {
+            throw exception(ORDER_NOT_EXISTS);
+        }
+        BarOrderDO locked = orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
+                .eq(BarOrderDO::getId, id).last("FOR UPDATE"));
+        if (locked == null) {
+            throw exception(ORDER_NOT_EXISTS);
+        }
+        Long sitId = locked.getSitId();
+        if (sitId != null && !isSitLocked(sitId)) {
+            orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+                    .eq(BarOrderDO::getSitId, sitId)
+                    .ne(BarOrderDO::getId, id)
+                    .orderByAsc(BarOrderDO::getId)
+                    .last("FOR UPDATE"));
+            markSitLocked(sitId);
+        }
+        return locked;
+    }
+
+    @SuppressWarnings("unchecked")
+    private void markSitLocked(Long sitId) {
+        if (sitId == null || !TransactionSynchronizationManager.isSynchronizationActive()) {
+            return;
+        }
+        Set<Long> set = (Set<Long>) TransactionSynchronizationManager.getResource(LOCKED_SITS_KEY);
+        if (set == null) {
+            set = new HashSet<>();
+            TransactionSynchronizationManager.bindResource(LOCKED_SITS_KEY, set);
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    if (TransactionSynchronizationManager.hasResource(LOCKED_SITS_KEY)) {
+                        TransactionSynchronizationManager.unbindResource(LOCKED_SITS_KEY);
+                    }
+                }
+            });
+        }
+        set.add(sitId);
+    }
+
+    @SuppressWarnings("unchecked")
+    private boolean isSitLocked(Long sitId) {
+        if (sitId == null || !TransactionSynchronizationManager.isSynchronizationActive()) {
+            return false;
+        }
+        Set<Long> set = (Set<Long>) TransactionSynchronizationManager.getResource(LOCKED_SITS_KEY);
+        return set != null && set.contains(sitId);
+    }
+
     /** 这张单的低消补差。已结清的用结清时记下的，别的现算 */
     public int of(BarOrderDO order) {
         if (Integer.valueOf(BarOrderDO.STATUS_PAID).equals(order.getStatus())) {
-            BarOrderSettleDO last = settleMapper.selectOne(new LambdaQueryWrapperX<BarOrderSettleDO>()
-                    .eq(BarOrderSettleDO::getOrderId, order.getId()).orderByDesc(BarOrderSettleDO::getId).last("LIMIT 1"));
-            if (last != null) {
-                return nz(last.getMinDiff());
+            Integer settled = settledMinDiffOrNull(order.getId(), isSitLocked(order.getSitId()));
+            if (settled != null) {
+                return settled;
             }
         }
         return live(order);
     }
 
+    /** 取已结清记录冻结的低消补差（仅看 TYPE_SETTLE，避免误取反结账冲红行）；currentRead 时用 FOR UPDATE 绕开 RR 旧快照 */
+    private Integer settledMinDiffOrNull(Long orderId, boolean currentRead) {
+        BarOrderSettleDO last = settleMapper.selectOne(new LambdaQueryWrapperX<BarOrderSettleDO>()
+                .eq(BarOrderSettleDO::getOrderId, orderId)
+                .eq(BarOrderSettleDO::getType, BarOrderSettleDO.TYPE_SETTLE)
+                .orderByDesc(BarOrderSettleDO::getId)
+                .last(currentRead ? "LIMIT 1 FOR UPDATE" : "LIMIT 1"));
+        return last == null ? null : nz(last.getMinDiff());
+    }
+
     /** 现算：照这张单和同一拨别的单现在的样子 */
     public int live(BarOrderDO order) {
-        List<BarOrderDO> others = sitting(order);
+        boolean currentRead = isSitLocked(order.getSitId());
+        List<BarOrderDO> others = sitting(order, currentRead);
         int min = nz(order.getMinSpend());
         boolean waived = Boolean.TRUE.equals(order.getMinWaived());
         int whole = spend(order);
+        int settledDiff = 0;
         for (BarOrderDO o : others) {
             min = Math.max(min, nz(o.getMinSpend()));
             waived = waived || Boolean.TRUE.equals(o.getMinWaived());
             whole += spend(o);
+            // 同组已有已结清子单冻结并实收了低消补差：反结另一单重结时必须扣减，严禁重复收取整桌低消
+            if (Integer.valueOf(BarOrderDO.STATUS_PAID).equals(o.getStatus())) {
+                Integer d = settledMinDiffOrNull(o.getId(), currentRead);
+                if (d != null) {
+                    settledDiff += d;
+                }
+            }
         }
         if (min <= 0 || waived) {
             return 0;
         }
-        // 这一拨里还有别的单占着桌没结：这张不是最后一张，先不补
-        boolean notLast = others.stream().anyMatch(o -> Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(o.getStatus()) && o.getOpenKey() != null);
-        return notLast ? 0 : Math.max(0, min - whole);
+        // 这一拨里还有别的单未结（无论是否离桌/反结账中）：这张不是最后一张，先不补，避免双倍补低消
+        boolean notLast = others.stream().anyMatch(o -> Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(o.getStatus()));
+        return notLast ? 0 : Math.max(0, min - whole - settledDiff);
     }
 
     /** 整桌的低消和已消费（分）：{低消, 已消费}。桌台上的达标进度用它。没搭过台的就是这张单自己的 */
     public int[] table(BarOrderDO order) {
         int min = nz(order.getMinSpend());
         int whole = spend(order);
-        for (BarOrderDO o : sitting(order)) {
+        for (BarOrderDO o : sitting(order, false)) {
             min = Math.max(min, nz(o.getMinSpend()));
             whole += spend(o);
         }
@@ -72,13 +157,17 @@ public class BarMinSpendService {
     }
 
     /** 同一拨里别的单（进行中的、结清了的；撤掉的、并走的不算）。没搭过台是空 */
-    private List<BarOrderDO> sitting(BarOrderDO order) {
+    private List<BarOrderDO> sitting(BarOrderDO order, boolean currentRead) {
         if (order.getSitId() == null) {
             return List.of();
         }
-        return orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+        var qw = new LambdaQueryWrapperX<BarOrderDO>()
                 .eq(BarOrderDO::getSitId, order.getSitId()).ne(BarOrderDO::getId, order.getId())
-                .in(BarOrderDO::getStatus, BarOrderDO.STATUS_OPEN, BarOrderDO.STATUS_PAID));
+                .in(BarOrderDO::getStatus, BarOrderDO.STATUS_OPEN, BarOrderDO.STATUS_PAID);
+        if (currentRead) {
+            qw.orderByAsc(BarOrderDO::getId).last("FOR UPDATE");
+        }
+        return orderMapper.selectList(qw);
     }
 
     /** 一张单算进低消的消费：合计减掉邻桌送的 */

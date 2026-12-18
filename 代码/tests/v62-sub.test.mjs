@@ -173,11 +173,12 @@ test('0.9.1 #25 单笔转单：支持转入在座桌台与空台，拦截已付�
   assert.equal(srcD2.amount, 0, '原单全部批次转走后金额归零')
   assert.equal(freeD.amount, 13600, '空台新单承接 2 杯 = 13600 分')
   assert.equal(freeD.tableId, free.id)
-  // 3) 0.9.2 #5：已收部分款/全款的批次转单时，同步迁移对应收款流水，不产生原单超收
+  // 3) 0.9.2 #5 + 0.9.9 P0-7：已收部分款/全款的批次转单会搬迁实收款与提成，普通店员必须被拦截，店主/有退款权人员同步迁移流水且无残留超收
   const src2 = await seat()
   const b3 = await place(src2.id, 2)
   ok(await post(jie, '/bar/pay/pay', { orderId: src2.id, method: CASH, amount: 10000, requestId: rid() }), '先收 10000 分')
-  ok(await post(jie, '/bar/order/transfer-batch', { batchId: b3, targetOrderId: dst.id }), '部分已付批次同步带钱转单')
+  assert.notEqual((await post(jie, '/bar/order/transfer-batch', { batchId: b3, targetOrderId: dst.id })).code, 0, '无退款权员工不得带钱转单')
+  ok(await post(A, '/bar/order/transfer-batch', { batchId: b3, targetOrderId: dst.id }), '店主部分已付批次同步带钱转单')
   const src2After = ok(await get(jie, '/bar/pay/info', { orderId: src2.id }), '查原单应付')
   const dstAfter = ok(await get(jie, '/bar/pay/info', { orderId: dst.id }), '查目标单应付')
   assert.equal(src2After.payable, 0)

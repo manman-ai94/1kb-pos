@@ -113,7 +113,7 @@ test('0.9.4 今天的走势固定是营业日 7 刻度 06:00–次日06:00（原
   // 0.9.5 #11：营业日 25 个整点 06:00、07:00 …… 次日 06:00（0.9.4 是 7 个刻度）
   assert.deepEqual(p.points.map((x) => x.label), Array.from({ length: 25 }, (_, k) => String((6 + k) % 24).padStart(2, '0') + ':00'))
   assert.equal(p.points[0].future, false, '06:00 开日那一刻一定已经过了')
-  assert.equal(p.points[6].future, true, '次日 06:00 一定还没到')
+  assert.equal(p.points[p.points.length - 1].future, true, '次日 06:00 一定还没到')
   const kNow = p.points.reduce((acc, x, i) => (x.future ? acc : i), 0)
   assert.equal(p.points[kNow].rev, p.rev, '最后一个已过的刻度等于大数字')
   ;(p.baselines || []).forEach((b) => assert.equal(b.points.length, p.points.length, '基线跟点一个对一个'))

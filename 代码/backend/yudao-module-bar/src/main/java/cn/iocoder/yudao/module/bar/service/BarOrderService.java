@@ -501,13 +501,14 @@ public class BarOrderService {
                 .ne(BarOrderDO::getId, order.getId()).orderByAsc(BarOrderDO::getId));
     }
 
-    /** P0-2：加锁查询同桌仍在座进行中（STATUS_OPEN）的其他单，确保提拔主位不误选已结账单且并发安全 */
-    private List<BarOrderDO> lockOpenSiblings(Long tableId, Long excludeOrderId) {
+    /** P0-2/P0-8：加锁查询同桌仍在座（openKey != null）的其他单，按 STATUS_OPEN 优先、id 升序排列，防止已结未清台子单失管致同桌重复开台 */
+    private List<BarOrderDO> lockOnTableSiblings(Long tableId, Long excludeOrderId) {
         return orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
                 .eq(BarOrderDO::getTableId, tableId)
-                .eq(BarOrderDO::getStatus, BarOrderDO.STATUS_OPEN)
+                .in(BarOrderDO::getStatus, BarOrderDO.STATUS_OPEN, BarOrderDO.STATUS_PAID)
                 .isNotNull(BarOrderDO::getOpenKey)
                 .ne(BarOrderDO::getId, excludeOrderId)
+                .orderByAsc(BarOrderDO::getStatus)
                 .orderByAsc(BarOrderDO::getId)
                 .last("FOR UPDATE"));
     }
@@ -1776,15 +1777,18 @@ public class BarOrderService {
             rejectOccupied(table, lockTableOrder(tableId));
             throw exception(TABLE_ALREADY_OPEN, table.getNo());
         }
-        // P0-2：主单转走后，加锁查询原桌仍处于 STATUS_OPEN 的拼台子单，将最早的一张提拔占住原桌主位
+        // P0-2/P0-8：主单转走后，加锁查询原桌仍在座子单（进行中优先、其次已结未清台），提拔最早一张占住原桌主位防止重复开台
         if (wasMainSlot) {
-            List<BarOrderDO> remainOpen = lockOpenSiblings(oldTableId, orderId);
-            if (!remainOpen.isEmpty()) {
-                BarOrderDO promote = remainOpen.get(0);
-                orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+            List<BarOrderDO> remain = lockOnTableSiblings(oldTableId, orderId);
+            if (!remain.isEmpty()) {
+                BarOrderDO promote = remain.get(0);
+                LambdaUpdateWrapper<BarOrderDO> puw = new LambdaUpdateWrapper<BarOrderDO>()
                         .eq(BarOrderDO::getId, promote.getId())
-                        .set(BarOrderDO::getOpenKey, oldTableId)
-                        .set(BarOrderDO::getSubNo, 0));
+                        .set(BarOrderDO::getOpenKey, oldTableId);
+                if (Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(promote.getStatus())) {
+                    puw.set(BarOrderDO::getSubNo, 0);
+                }
+                orderMapper.update(null, puw);
             }
         }
     }
@@ -1847,6 +1851,9 @@ public class BarOrderService {
         String fromLabel = nz(from.getSubNo()) > 0 ? from.getTableNo() + "-拼" + from.getSubNo() : from.getTableNo();
         List<BarOrderBatchDO> batches = batchMapper.selectList(new LambdaQueryWrapperX<BarOrderBatchDO>()
                 .eq(BarOrderBatchDO::getOrderId, fromId).orderByAsc(BarOrderBatchDO::getBatchNo));
+        if (batches.stream().anyMatch(b -> Boolean.TRUE.equals(b.getPrepayPending()))) {
+            throw exception(PREPAY_BATCH_LOCKED);
+        }
         for (BarOrderBatchDO batch : batches) {
             BarOrderBatchDO update = new BarOrderBatchDO();
             update.setId(batch.getId());
@@ -1884,14 +1891,17 @@ public class BarOrderService {
                 to.setOpenKey(fromOldTableId);
                 to.setSubNo(0);
             } else {
-                List<BarOrderDO> remainOpen = lockOpenSiblings(fromOldTableId, fromId).stream()
+                List<BarOrderDO> remain = lockOnTableSiblings(fromOldTableId, fromId).stream()
                         .filter(s -> !s.getId().equals(toId)).toList();
-                if (!remainOpen.isEmpty()) {
-                    BarOrderDO promote = remainOpen.get(0);
-                    orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                if (!remain.isEmpty()) {
+                    BarOrderDO promote = remain.get(0);
+                    LambdaUpdateWrapper<BarOrderDO> puw = new LambdaUpdateWrapper<BarOrderDO>()
                             .eq(BarOrderDO::getId, promote.getId())
-                            .set(BarOrderDO::getOpenKey, fromOldTableId)
-                            .set(BarOrderDO::getSubNo, 0));
+                            .set(BarOrderDO::getOpenKey, fromOldTableId);
+                    if (Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(promote.getStatus())) {
+                        puw.set(BarOrderDO::getSubNo, 0);
+                    }
+                    orderMapper.update(null, puw);
                 }
             }
         }
@@ -2062,6 +2072,9 @@ public class BarOrderService {
             if (Boolean.TRUE.equals(batch.getPrepayCanceled())) {
                 throw exception(PREPAY_CANCEL_INVALID);
             }
+            if (Boolean.TRUE.equals(batch.getPrepayPending())) {
+                throw exception(PREPAY_BATCH_LOCKED);
+            }
             Set<Long> openGiftBatches = openGiftService.rowsOf(from.getId()).stream()
                     .map(BarOrderItemDO::getBatchId).filter(Objects::nonNull).collect(Collectors.toSet());
             if (openGiftBatches.contains(batchId)) {
@@ -2174,6 +2187,10 @@ public class BarOrderService {
             int remainingFromNormalPayable = Math.max(0, (newFromTotal - newFromGroupon) - nz(from.getGrouponOff()));
             int excessNormalPaid = Math.max(0, availNormalPaid - remainingFromNormalPayable);
             int wantMoveNormalPaid = Math.min(availNormalPaid, Math.min(batchNormalAmt, Math.max(markedNormalPaidAmt, excessNormalPaid)));
+            // P0-7：即使明细未打 paidMark（如整单预收/部分收款），只要本次转单会搬迁真实收款与业绩提成，必须校验反结账/退款权限
+            if (wantMoveNormalPaid > 0 && !batchHasPaidItem) {
+                permService.requireReopen(true);
+            }
 
             int movedNormalPaid = 0;
             if (wantMoveNormalPaid > 0) {
