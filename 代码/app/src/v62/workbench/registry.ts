@@ -147,6 +147,10 @@ export type WbDispatchResult = 'handled' | 'planned' | 'open_params'
 export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
   const s = coreState as any
   if (!f.live) return 'planned'
+  if (!isWbFeatureVisible(f)) {
+    showToast('暂无权限访问', true)
+    return 'handled'
+  }
 
   switch (f.id) {
     case 'goods':

@@ -24,11 +24,14 @@ public class BarPrepayExpireJob {
     @Resource
     private BarOrderService orderService;
 
+    /** 跨轮续扫游标：单次最多扫 10 页（500 条），若积压超 500 条则下轮从断点继续，扫完一轮自动归零，彻底防尾部饥饿 */
+    private volatile long lastAfterId = 0L;
+
     @Scheduled(fixedDelay = 30_000L, initialDelay = 15_000L)
     public void sweep() {
-        long afterId = 0L;
+        long afterId = this.lastAfterId;
         LocalDateTime now = LocalDateTime.now();
-        // 0.9.6 P1-1：按 id 游标分页扫全库（单次最多 10 页 = 500 条），彻底避免头部跳过记录造成后续到期批次饥饿
+        // 0.9.6 P1-1 + 0.9.8 Helium 审计加固：按 id 游标分页且跨轮续扫，遇脏行告警且防游标停滞空转
         for (int page = 0; page < 10; page++) {
             final long cursor = afterId;
             List<Map<String, Object>> rows;
@@ -39,6 +42,7 @@ public class BarPrepayExpireJob {
                 return;
             }
             if (rows == null || rows.isEmpty()) {
+                this.lastAfterId = 0L;
                 return;
             }
             for (Map<String, Object> r : rows) {
@@ -48,6 +52,7 @@ public class BarPrepayExpireJob {
                     afterId = batchId;
                 }
                 if (batchId == null || tenantId == null) {
+                    log.warn("[BarPrepayExpireJob] 跳过异常到期批次行: {}", r);
                     continue;
                 }
                 try {
@@ -57,8 +62,15 @@ public class BarPrepayExpireJob {
                 }
             }
             if (rows.size() < 50) {
+                this.lastAfterId = 0L;
                 return;
             }
+            if (afterId <= cursor) {
+                log.warn("[BarPrepayExpireJob] 游标未推进，提前结束本轮 cursor={}", cursor);
+                this.lastAfterId = 0L;
+                return;
+            }
+            this.lastAfterId = afterId;
         }
     }
 

@@ -46,7 +46,8 @@ const tabs = computed(() =>
 const screen = computed(() => {
   if (s.role === 'guest') return 'guest'
   if (['ordering', 'checkout', 'orders', 'lockers', 'commissions', 'reservations', 'approvals', 'shop_staff', 'shop_menu', 'shop_tables', 'shop_rules'].includes(s.subScreen)) return s.subScreen
-  if (s.tab === 'dashboard') return 'dashboard'
+  if (s.tab === 'dashboard' && s.role === 'boss') return 'dashboard'
+  if (s.tab === 'dashboard') return 'tables'
   if (s.tab === 'tables') return 'tables'
   if (s.tab === 'workbench') return 'workbench'
   if (s.tab === 'orders') return 'orders'
@@ -62,14 +63,16 @@ const screen = computed(() => {
 let frameVars = ''
 const frameCls = ref('')
 // 内容区上面空多高。量到胶囊就按胶囊的顶边定（往上 5）：安卓上胶囊顶边会比状态栏底边还高一两个像素，按状态栏算会差 2 像素；量不到才按状态栏的高
-let headH = props.top || 0
+let fixedHeadH: number | null = null
+let capBottom = 0
 // #ifdef MP-WEIXIN
 if (!props.fake) {
   try {
     const w: any = (uni as any).getWindowInfo ? (uni as any).getWindowInfo() : uni.getSystemInfoSync()
     const r: any = uni.getMenuButtonBoundingClientRect()
     if (r && r.width > 0 && r.height > 0 && w.windowWidth > 0) {
-      headH = Math.max(0, Math.round(r.top) - 5)
+      fixedHeadH = Math.max(0, Math.round(r.top) - 5)
+      capBottom = Math.round(r.bottom)
       frameVars += `--cap-top:5px;--cap-h:${Math.round(r.height)}px;--cap-right:${Math.round(w.windowWidth - r.left + 8)}px;`
     }
     const safeB = w.safeArea && w.screenHeight ? Math.max(0, Math.round(w.screenHeight - w.safeArea.bottom)) : 0
@@ -82,12 +85,15 @@ let isH5 = false
 // 真·小程序同源网页评审台（studio-live.html iframe 内）：与微信真机保持一致的状态栏与右上胶囊安全区
 isH5 = true
 if (!props.fake && typeof window !== 'undefined' && window.self !== window.top) {
-  headH = 40
+  fixedHeadH = 40
+  capBottom = 75
   frameVars += '--cap-top:5px;--cap-h:30px;--cap-right:104px;--safe-b:16px;'
 }
 // #endif
-// 手机浏览器（H5）里 100vh 会把浏览器顶部地址栏算进去，导致底部导航栏被顶出屏外；用实时可视高度 + 100dvh 锁死可视区，小程序保持 100vh 不动
-const shellH = ref('100vh')
+const headH = computed(() => (fixedHeadH !== null ? fixedHeadH : props.top || 0))
+const toastTop = computed(() => (capBottom > 0 ? capBottom + 8 : headH.value + 14))
+// 手机浏览器（H5）里 100vh 会把浏览器顶部地址栏算进去，导致底部导航栏被顶出屏外；优先读取实时可视高度（含软键盘 visualViewport），拿不到才用 100dvh 兜底，小程序保持 100vh 不动
+const shellH = ref(isH5 ? '100dvh' : '100vh')
 // 按屏幕分档：哪个端都分（网页版的对照页拿浏览器窗口当屏幕）
 const syncFrameCls = () => {
   try {
@@ -95,7 +101,10 @@ const syncFrameCls = () => {
     const ww = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : w.windowWidth
     const wh = typeof window !== 'undefined' && window.innerHeight ? window.innerHeight : w.windowHeight
     // #ifdef H5
-    if (typeof window !== 'undefined' && window.innerHeight > 0) shellH.value = window.innerHeight + 'px'
+    if (typeof window !== 'undefined') {
+      const vh = window.visualViewport && window.visualViewport.height > 0 ? window.visualViewport.height : window.innerHeight
+      shellH.value = vh > 0 ? Math.round(vh) + 'px' : '100dvh'
+    }
     // #endif
     frameCls.value = [ww <= 375 ? 'dev-narrow' : '', wh < 740 ? 'dev-compact' : '', wh >= 850 ? 'dev-tall' : ''].filter(Boolean).join(' ')
   } catch (e) {}
@@ -115,9 +124,7 @@ onUnmounted(() => {
 // #endif
 const shellStyle = computed(() =>
   frameVars +
-  `position: relative; height: ${shellH.value};` +
-  (isH5 ? ' height: 100dvh;' : '') +
-  ' overflow: hidden; background: linear-gradient(180deg, #0d090c 0%, #07070a 22%, #060609 100%)'
+  `position: relative; height: ${shellH.value}; overflow: hidden; background: linear-gradient(180deg, #0d090c 0%, #07070a 22%, #060609 100%)`
 )
 const hasNav = computed(() => ['dashboard', 'tables', 'workbench', 'more'].includes(screen.value))
 </script>
@@ -185,10 +192,10 @@ const hasNav = computed(() => ['dashboard', 'tables', 'workbench', 'more'].inclu
 
     <view
       id="toast-bar"
-      class="absolute top-12 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-full bg-[#181820]/95 border border-white/[0.14] shadow-2xl text-[11px] text-[#F3F4F8] whitespace-nowrap pointer-events-none transition-all duration-200 flex items-center gap-2"
-      :style="(fake ? '' : `top: ${(top || 0) + 14}px;`) + (ui.toast.on ? 'opacity: 1; transform: translate(-50%, 0)' : ui.toast.ever ? 'opacity: 0; transform: translate(-50%, -6px)' : 'opacity: 0')"
+      class="absolute top-12 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-2xl bg-[#181820]/95 border border-white/[0.14] shadow-2xl text-[11px] text-[#F3F4F8] pointer-events-none transition-all duration-200 flex items-center gap-2"
+      :style="(fake ? '' : `top: ${toastTop}px;`) + 'width: max-content; max-width: 88%; white-space: normal; word-break: break-word; line-height: 1.35;' + (ui.toast.on ? 'opacity: 1; transform: translate(-50%, 0)' : ui.toast.ever ? 'opacity: 0; transform: translate(-50%, -6px)' : 'opacity: 0')"
     >
-      <view class="w-1.5 h-1.5 rounded-full" :class="ui.toast.alert ? 'bg-[#C4253D]' : 'bg-[#E5E8F0]'"></view>
+      <view class="w-1.5 h-1.5 rounded-full shrink-0" :class="ui.toast.alert ? 'bg-[#C4253D]' : 'bg-[#E5E8F0]'"></view>
       <text>{{ ui.toast.msg }}</text>
     </view>
   </view>

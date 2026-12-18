@@ -1,6 +1,7 @@
 <script setup lang="ts">
 defineOptions({ options: { virtualHost: true } })
 import { computed, onMounted, ref, watch } from 'vue'
+import { me } from '@/utils/session'
 import { state as coreState, showToast } from '../core'
 import {
   live,
@@ -36,13 +37,15 @@ const plannedFeature = ref<WbFeatureDef | null>(null)
 const isBoss = computed(() => state.role === 'boss')
 
 watch(
-  () => state.role,
-  () => {
+  () => [state.role, live.on, state.memberOn, state.canCash, me.shopId, me.userId],
+  ([role, liveOn, _m, _c, shopId, userId], [prevRole, prevLiveOn, _pm, _pc, prevShopId, prevUserId]) => {
     pinIds.value = loadWbPins()
-    activeGroupId.value = null
-    favOpen.value = false
-    paramsOpen.value = false
-    plannedFeature.value = null
+    if (role !== prevRole || liveOn !== prevLiveOn || shopId !== prevShopId || userId !== prevUserId) {
+      activeGroupId.value = null
+      favOpen.value = false
+      paramsOpen.value = false
+      plannedFeature.value = null
+    }
   },
 )
 
@@ -188,13 +191,19 @@ function tapFeature(f: WbFeatureDef) {
   }
 }
 
-// 钉选常用
+// 钉选常用（仅以当前角色/模块下可见的有效列表为准，防止隐藏项幽灵占位锁死 8/8 或删空）
+function effectivePinIds(): string[] {
+  return pinIds.value
+    .filter((id) => !!WB_FEATURE_MAP[id] && isWbFeatureVisible(WB_FEATURE_MAP[id]))
+    .slice(0, 8)
+}
+
 function isPinned(id: string): boolean {
-  return pinIds.value.includes(id)
+  return effectivePinIds().includes(id)
 }
 
 function togglePin(id: string) {
-  const cur = pinIds.value.slice()
+  const cur = effectivePinIds()
   const idx = cur.indexOf(id)
   if (idx >= 0) {
     if (cur.length <= 1) {
@@ -215,7 +224,7 @@ function togglePin(id: string) {
 }
 
 function toggleFavPick(id: string) {
-  const cur = pinIds.value.slice()
+  const cur = effectivePinIds()
   const idx = cur.indexOf(id)
   if (idx >= 0) {
     if (cur.length <= 1) {
@@ -234,29 +243,42 @@ function toggleFavPick(id: string) {
   saveWbPins(cur)
 }
 
-// 参数设置抽屉
+// 参数设置抽屉（加防连点锁，防弱网并发乱序覆盖）
 const UNPAID_PRESETS = [0, 5, 10, 15, 30, 60]
 const unpaidCancelCur = computed(() =>
   state.unpaidCancelMinutes != null ? Number(state.unpaidCancelMinutes) : 10,
 )
 const canToggleAutoClear = computed(() => !live.on || shopIsOwner())
+const paramSaving = ref(false)
 
 async function onToggleAutoClear() {
+  if (paramSaving.value) return
   if (!live.on) {
     state.autoClearAfterPay = !state.autoClearAfterPay
     showToast(state.autoClearAfterPay ? '已开启付款后自动清台' : '已关闭付款后自动清台')
     return
   }
-  await toggleAutoClearAfterPay()
+  paramSaving.value = true
+  try {
+    await toggleAutoClearAfterPay()
+  } finally {
+    paramSaving.value = false
+  }
 }
 
 async function pickUnpaidCancel(mins: number) {
+  if (paramSaving.value) return
   if (!live.on) {
     state.unpaidCancelMinutes = mins
     showToast(mins === 0 ? '已关闭自动取消' : `已设为 ${mins} 分钟`)
     return
   }
-  await saveUnpaidCancelMinutesNow(mins)
+  paramSaving.value = true
+  try {
+    await saveUnpaidCancelMinutesNow(mins)
+  } finally {
+    paramSaving.value = false
+  }
 }
 </script>
 
@@ -547,7 +569,7 @@ async function pickUnpaidCancel(mins: number) {
       <view class="k63-wb-sheet">
         <view class="k63-wb-handle"></view>
         <view class="k63-wb-shead">
-          <text class="k63-wb-stitle">管理常用（{{ pinIds.length }}/8）</text>
+          <text class="k63-wb-stitle">管理常用（{{ favItems.length }}/8）</text>
           <view class="k63-wb-sclose" hover-class="k63-press" :hover-stay-time="70" @click="favOpen = false">✕</view>
         </view>
         <scroll-view scroll-y enhanced :show-scrollbar="false" class="k63-wb-sscroll no-scrollbar">
