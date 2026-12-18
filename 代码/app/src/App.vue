@@ -12,8 +12,8 @@ onShow(() => followScreen())
 import { onError, onLaunch as onMpLaunch, onPageNotFound } from '@dcloudio/uni-app'
 import { loadNumberFont } from '@/utils/font'
 onMpLaunch(() => {
-  // 延迟 800ms 再静默加载字体，不与冷启/重新登录首屏业务接口抢微信 10 并发连接池
-  setTimeout(() => loadNumberFont(), 800)
+  // 0.9.10 延后到首屏稳住 2.5s 后再静默加载数字字体，彻底移出刚进页的黄金 0~2s 交互窗口
+  setTimeout(() => loadNumberFont(), 2500)
   // 有新版本：微信在后台下好以后提示一下，点确定就重启换成新版。不接这个的话，更新完再进来跑的还是手机里存的旧包（0.6.3）
   try {
     const um = uni.getUpdateManager()

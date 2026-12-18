@@ -7,10 +7,10 @@ import { onHide, onShareAppMessage, onShow, onUnload } from '@dcloudio/uni-app'
 import Shell from '@/v62/Shell.vue'
 import * as Api from '@/api/bar'
 import { clearSession, getSession } from '@/utils/session'
-import { live, enterLive, refreshTables, refreshLive, whoNow } from '@/v62/live'
+import { live, enterLive, refreshTables, refreshBoard, refreshBossBooks, refreshMore, refreshLive, whoNow } from '@/v62/live'
 import { state, ui } from '@/v62/core'
 
-const top = uni.getSystemInfoSync().statusBarHeight || 0
+const top = (((uni as any).getWindowInfo ? (uni as any).getWindowInfo() : uni.getSystemInfoSync()).statusBarHeight) || 0
 // 进不来的原因（连不上服务器……）。有字就出"重试"，不出界面
 const err = ref('')
 const booting = ref(false)
@@ -29,7 +29,22 @@ async function boot() {
     // 凭证真的失效（401、续期也换不了）时，请求那一层会清掉登录并转去登录页，这里接到的是"请重新登录"，不用再管
     await Api.loadMe()
     if (!live.ready || live.who !== whoNow()) await enterLive() // 第一次进来，或者换了账号
-    else refreshTables().catch(() => {})
+    else {
+      // 0.9.10 切回前台仅刷当前停留的页签，避免停在看板时误刷整张桌台导致掉帧
+      const tab = (state as any).tab
+      if (tab === 'dashboard' && (state as any).role === 'boss') {
+        refreshBoard().catch(() => {})
+        refreshLive().catch(() => {})
+      } else if (tab === 'tables') {
+        refreshTables().catch(() => {})
+      } else if (tab === 'more') {
+        refreshMore().catch(() => {})
+        if ((state as any).role === 'boss') refreshBossBooks().catch(() => {})
+        refreshLive().catch(() => {})
+      } else {
+        refreshLive().catch(() => {})
+      }
+    }
     mine.value = true
   } catch (e: any) {
     if (e && e.code === 401) return

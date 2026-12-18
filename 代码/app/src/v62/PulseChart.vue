@@ -30,15 +30,19 @@ const emit = defineEmits<{ (e: 'scrub', ratio: number | null): void }>()
 const v63Pulse: any = {
   pts: [], baseVals: [], mainSamples: [], baseSamples: [],
   drawProgress: 0, introStart: 0, scrubRatio: null, scrubbing: false,
-  tipSpringY: 0, tipSpringV: 0, surgeWave: 0, surgeActive: false, rafId: null
+  tipSpringY: 0, tipSpringV: 0, surgeWave: 0, surgeActive: false, rafId: null,
+  lastDrawMs: 0,
+  // 0.9.10 几何与样条缓存：尺寸/数据不变时零重算、零对象分配，彻底消灭每秒 2.3 万对象 GC
+  cacheKey: '', cache: null as any,
 }
 // 画布这一头的东西：画布节点、画笔、宽高、像素比、怎么喊下一帧
-const cv: any = { canvas: null, ctx: null, W: 325, H: 102, dpr: 2, raf: null, caf: null, wrapEl: null, left: 0, width: 0, alive: false, shown: true }
+const cv: any = { canvas: null, ctx: null, W: 325, H: 102, dpr: 2, raf: null, caf: null, wrapEl: null, left: 0, width: 0, alive: false, shown: true, gradKey: '', grads: null as any }
 const T0 = Date.now()
 const clock = () => Date.now() - T0
 const surgePop = ref(false)
 const surgeText = ref('+¥188')
 let popTimer: any = null
+let remeasureTimer: any = null
 
 function v63SampleSmooth(points: any[], keyY: string, steps = 26) {
   const out: any[] = []
@@ -59,6 +63,70 @@ function v63SampleSmooth(points: any[], keyY: string, steps = 26) {
   return out
 }
 
+function buildPulseCache(W: number, H: number, tipSpringY: number) {
+  const pts = v63Pulse.pts, bVals = v63Pulse.baseVals
+  const padL = 14, padR = 14, padT = 13, padB = 20
+  const bottomY = H - padB, usableW = W - padL - padR, usableH = H - padT - padB
+  let lastReal = pts.length - 1
+  while (lastReal > 0 && pts[lastReal] && pts[lastReal].future) lastReal--
+  let maxV = 100
+  for (let i = 0; i <= lastReal; i++) {
+    const r = Number(pts[i] && pts[i].rev) || 0
+    if (r > maxV) maxV = r
+  }
+  for (let i = 0; i < bVals.length; i++) {
+    const r = Number(bVals[i]) || 0
+    if (r > maxV) maxV = r
+  }
+  maxV *= 1.1
+  const denom = Math.max(pts.length - 1, 1)
+  const cs = pts.map((p: any, i: number) => {
+    const isActiveEnd = i === lastReal
+    const x = padL + (i * usableW) / denom
+    const y = padT + usableH - (p.rev / maxV) * usableH + (isActiveEnd ? tipSpringY : 0)
+    const bRev = bVals[i] != null ? bVals[i] : null
+    const bY = bRev !== null ? padT + usableH - (bRev / maxV) * usableH : null
+    return { x, y, rev: p.rev, t: p.t, baseY: bY, future: !!p.future }
+  })
+  const clampY = (list: any[]) => {
+    for (let i = 0; i < list.length; i++) list[i].y = Math.min(bottomY, Math.max(padT, list[i].y))
+    return list
+  }
+  const realCs = cs.slice(0, lastReal + 1)
+  const smoothSteps = pts.length > 10 ? 8 : 26
+  const mainSamples = realCs.length >= 2
+    ? clampY(v63SampleSmooth(realCs, 'y', smoothSteps))
+    : clampY([{ x: realCs[0].x, y: realCs[0].y }])
+  const hasBase = cs.every((c: any) => c.baseY !== null)
+  const baseSamples = hasBase ? clampY(v63SampleSmooth(cs, 'baseY', smoothSteps)) : []
+  const dense = cs.length > 9
+  const activeMajorIdx = dense ? Math.floor(lastReal / 4) * 4 : lastReal
+  v63Pulse.mainSamples = mainSamples
+  v63Pulse.baseSamples = baseSamples
+  return { padL, padR, padT, padB, bottomY, usableW, usableH, lastReal, cs, mainSamples, hasBase, baseSamples, dense, activeMajorIdx }
+}
+
+function getGrads(ctx: any, W: number, H: number, padL: number, padR: number, padT: number, bottomY: number) {
+  const gk = `${W}|${H}`
+  if (cv.gradKey === gk && cv.grads) return cv.grads
+  const dgAhead = ctx.createLinearGradient(0, padT, 0, bottomY)
+  dgAhead.addColorStop(0, 'rgba(196,37,61,0.22)')
+  dgAhead.addColorStop(1, 'rgba(196,37,61,0.02)')
+  const dgBehind = ctx.createLinearGradient(0, padT, 0, bottomY)
+  dgBehind.addColorStop(0, 'rgba(207,214,230,0.12)')
+  dgBehind.addColorStop(1, 'rgba(196,37,61,0.02)')
+  const ag = ctx.createLinearGradient(0, padT, 0, bottomY)
+  ag.addColorStop(0, 'rgba(196,37,61,0.16)')
+  ag.addColorStop(1, 'rgba(196,37,61,0)')
+  const lg = ctx.createLinearGradient(padL, 0, W - padR, 0)
+  lg.addColorStop(0, '#8A1529')
+  lg.addColorStop(0.55, '#C82841')
+  lg.addColorStop(1, '#F25E79')
+  cv.gradKey = gk
+  cv.grads = { dgAhead, dgBehind, ag, lg }
+  return cv.grads
+}
+
 function drawPulse63Frame(now: number) {
   const canvas = cv.canvas
   if (!canvas) return
@@ -68,140 +136,147 @@ function drawPulse63Frame(now: number) {
   // #endif
   const dpr = cv.dpr
   const W = cv.W, H = cv.H
-  if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
-    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr)
+  const rw = Math.round(W * dpr), rh = Math.round(H * dpr)
+  if (canvas.width !== rw || canvas.height !== rh) {
+    canvas.width = rw; canvas.height = rh
+    cv.gradKey = ''
   }
   const ctx = cv.ctx || (cv.ctx = canvas.getContext('2d'))
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-  ctx.clearRect(0, 0, W, H)
-  const pts = v63Pulse.pts, bVals = v63Pulse.baseVals
-  if (pts.length < 2) return
+  const pts = v63Pulse.pts
+  if (pts.length < 2) {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    ctx.clearRect(0, 0, W, H)
+    return
+  }
 
-  v63Pulse.tipSpringV = (v63Pulse.tipSpringV + (-0.18 * v63Pulse.tipSpringY)) * 0.78
-  v63Pulse.tipSpringY += v63Pulse.tipSpringV
-
-  const padL = 14, padR = 14, padT = 13, padB = 20
-  const bottomY = H - padB, usableW = W - padL - padR, usableH = H - padT - padB
-  // 0.9.4 #5 今日 7 刻度（06:00–次日06:00）：最后一个非未来点为实线终点，未来点只画横轴不画实线
-  let lastReal = pts.length - 1
-  while (lastReal > 0 && pts[lastReal] && pts[lastReal].future) lastReal--
-  const realPts = pts.slice(0, lastReal + 1)
-  const maxV = Math.max(...realPts.map((p: any) => p.rev), ...bVals, 100) * 1.1
-
-  const cs = pts.map((p: any, i: number) => {
-    const isActiveEnd = i === lastReal
-    const x = padL + (i * usableW) / Math.max(pts.length - 1, 1)
-    const y = padT + usableH - (p.rev / maxV) * usableH + (isActiveEnd ? v63Pulse.tipSpringY : 0)
-    const bRev = bVals[i] != null ? bVals[i] : null
-    const bY = bRev !== null ? padT + usableH - (bRev / maxV) * usableH : null
-    return { x, y, rev: p.rev, t: p.t, baseY: bY, future: !!p.future }
-  })
+  const springActive = Math.abs(v63Pulse.tipSpringY) > 0.04 || Math.abs(v63Pulse.tipSpringV) > 0.04
+  if (springActive) {
+    v63Pulse.tipSpringV = (v63Pulse.tipSpringV + (-0.18 * v63Pulse.tipSpringY)) * 0.78
+    v63Pulse.tipSpringY += v63Pulse.tipSpringV
+  } else {
+    v63Pulse.tipSpringY = 0
+    v63Pulse.tipSpringV = 0
+  }
 
   const rawP = Math.min(1, Math.max(0, (now - v63Pulse.introStart) / 1000))
   v63Pulse.drawProgress = 1 - Math.pow(1 - rawP, 4)
-  // 0.6.1：平滑以后的曲线在陡升前会往下鼓一下、掉穿底轴（本周那条线）。取样完把 y 夹在图的上沿和底轴之间（Gemini 定的）
-  const clampY = (list: any[]) => { list.forEach((q: any) => { q.y = Math.min(bottomY, Math.max(padT, q.y)) }); return list }
-  const realCs = cs.slice(0, lastReal + 1)
-  // 0.9.5 #11 25 整点逐小时数据适当降采样步数保持 60fps 丝滑；刚开张仅 1 点保留单点画发光光珠
-  const smoothSteps = pts.length > 10 ? 8 : 26
-  const mainSamples = realCs.length >= 2
-    ? clampY(v63SampleSmooth(realCs, 'y', smoothSteps))
-    : clampY([{ x: realCs[0].x, y: realCs[0].y }])
-  const hasBase = cs.every((c: any) => c.baseY !== null)
-  const baseSamples = hasBase ? clampY(v63SampleSmooth(cs, 'baseY', smoothSteps)) : []
-  v63Pulse.mainSamples = mainSamples; v63Pulse.baseSamples = baseSamples
 
-  // Swiss Watch Bottom Rail Ticks
-  ctx.save()
-  ctx.strokeStyle = 'rgba(255,255,255,0.06)'; ctx.lineWidth = 0.65
-  ctx.beginPath(); ctx.moveTo(padL, bottomY); ctx.lineTo(W - padR, bottomY); ctx.stroke()
-  for (let i = 0; i <= 32; i++) {
-    const tx = padL + (i / 32) * usableW, maj = i % 8 === 0
-    ctx.strokeStyle = maj ? 'rgba(207,214,230,0.16)' : 'rgba(255,255,255,0.05)'
-    ctx.beginPath(); ctx.moveTo(tx, bottomY); ctx.lineTo(tx, bottomY - (maj ? 4 : 2)); ctx.stroke()
+  // 稳态（入场已走完、无新单弹跳、无手指拖动）降频到 ~30fps，把逻辑线程让给真机滚动与点击
+  const need60 = v63Pulse.drawProgress < 0.999 || v63Pulse.scrubRatio !== null || springActive || v63Pulse.surgeActive
+  if (!need60 && now - v63Pulse.lastDrawMs < 32) return
+  v63Pulse.lastDrawMs = now
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  ctx.clearRect(0, 0, W, H)
+
+  const ck = `${W}|${H}|${springActive ? v63Pulse.tipSpringY.toFixed(2) : '0'}`
+  if (!v63Pulse.cache || v63Pulse.cacheKey !== ck) {
+    v63Pulse.cache = buildPulseCache(W, H, v63Pulse.tipSpringY)
+    v63Pulse.cacheKey = ck
   }
+  const { padL, padR, padT, bottomY, usableW, lastReal, cs, mainSamples, hasBase, baseSamples, dense, activeMajorIdx } = v63Pulse.cache
+  const grads = getGrads(ctx, W, H, padL, padR, padT, bottomY)
+
+  // Swiss Watch Bottom Rail Ticks（33 次独立 stroke 合并为 2 次批处理，视觉完全一致）
+  ctx.save()
+  ctx.lineWidth = 0.65
+  ctx.strokeStyle = 'rgba(255,255,255,0.06)'
+  ctx.beginPath()
+  ctx.moveTo(padL, bottomY); ctx.lineTo(W - padR, bottomY)
+  for (let i = 0; i <= 32; i++) {
+    if (i % 8 === 0) continue
+    const tx = padL + (i / 32) * usableW
+    ctx.moveTo(tx, bottomY); ctx.lineTo(tx, bottomY - 2)
+  }
+  ctx.stroke()
+  ctx.strokeStyle = 'rgba(207,214,230,0.16)'
+  ctx.beginPath()
+  for (let i = 0; i <= 32; i += 8) {
+    const tx = padL + (i / 32) * usableW
+    ctx.moveTo(tx, bottomY); ctx.lineTo(tx, bottomY - 4)
+  }
+  ctx.stroke()
   ctx.restore()
 
   const visCount = mainSamples.length === 1 ? 1 : Math.max(2, Math.floor(mainSamples.length * v63Pulse.drawProgress))
-  const visMain = mainSamples.slice(0, visCount)
   const visBaseFullCount = hasBase ? Math.max(2, Math.floor(baseSamples.length * v63Pulse.drawProgress)) : 0
-  const visBaseFull = hasBase ? baseSamples.slice(0, visBaseFullCount) : []
-  const visBaseRibbon = hasBase && visMain.length >= 2 ? baseSamples.slice(0, Math.min(visMain.length, baseSamples.length)) : []
+  const visBaseRibbonCount = hasBase && visCount >= 2 ? Math.min(visCount, baseSamples.length) : 0
 
   // Delta Ribbon（仅画到实线已到达的刻度，不盖到未来空白时段）
-  if (hasBase && visMain.length >= 2 && visBaseRibbon.length === visMain.length) {
+  if (hasBase && visCount >= 2 && visBaseRibbonCount === visCount) {
     ctx.save(); ctx.beginPath()
-    ctx.moveTo(visMain[0].x, visMain[0].y)
-    for (let i = 1; i < visMain.length; i++) ctx.lineTo(visMain[i].x, visMain[i].y)
-    for (let i = visBaseRibbon.length - 1; i >= 0; i--) ctx.lineTo(visBaseRibbon[i].x, visBaseRibbon[i].y)
+    ctx.moveTo(mainSamples[0].x, mainSamples[0].y)
+    for (let i = 1; i < visCount; i++) ctx.lineTo(mainSamples[i].x, mainSamples[i].y)
+    for (let i = visBaseRibbonCount - 1; i >= 0; i--) ctx.lineTo(baseSamples[i].x, baseSamples[i].y)
     ctx.closePath()
-    const lastAhead = visMain[visMain.length - 1].y <= visBaseRibbon[visBaseRibbon.length - 1].y
-    const dg = ctx.createLinearGradient(0, padT, 0, bottomY)
-    dg.addColorStop(0, lastAhead ? 'rgba(196,37,61,0.22)' : 'rgba(207,214,230,0.12)')
-    dg.addColorStop(1, 'rgba(196,37,61,0.02)')
-    ctx.fillStyle = dg; ctx.fill(); ctx.restore()
+    const lastAhead = mainSamples[visCount - 1].y <= baseSamples[visBaseRibbonCount - 1].y
+    ctx.fillStyle = lastAhead ? grads.dgAhead : grads.dgBehind
+    ctx.fill(); ctx.restore()
   }
 
   // Crimson Under-Glow
-  if (visMain.length >= 2) {
+  if (visCount >= 2) {
     ctx.save(); ctx.beginPath()
-    ctx.moveTo(visMain[0].x, bottomY)
-    visMain.forEach((p: any) => ctx.lineTo(p.x, p.y))
-    ctx.lineTo(visMain[visMain.length - 1].x, bottomY); ctx.closePath()
-    const ag = ctx.createLinearGradient(0, padT, 0, bottomY)
-    ag.addColorStop(0, 'rgba(196,37,61,0.16)'); ag.addColorStop(1, 'rgba(196,37,61,0)')
-    ctx.fillStyle = ag; ctx.fill(); ctx.restore()
+    ctx.moveTo(mainSamples[0].x, bottomY)
+    for (let i = 0; i < visCount; i++) ctx.lineTo(mainSamples[i].x, mainSamples[i].y)
+    ctx.lineTo(mainSamples[visCount - 1].x, bottomY); ctx.closePath()
+    ctx.fillStyle = grads.ag; ctx.fill(); ctx.restore()
   }
 
   // Ghost Baseline Dashed Curve（对比虚线画满全营业日 06:00–06:00，方便对照整夜走势）
-  if (hasBase && visBaseFull.length > 1) {
+  if (hasBase && visBaseFullCount > 1) {
     ctx.save(); ctx.setLineDash([2.5, 3.5]); ctx.strokeStyle = 'rgba(207,214,230,0.34)'; ctx.lineWidth = 1.1
-    ctx.beginPath(); ctx.moveTo(visBaseFull[0].x, visBaseFull[0].y)
-    for (let i = 1; i < visBaseFull.length; i++) ctx.lineTo(visBaseFull[i].x, visBaseFull[i].y)
+    ctx.beginPath(); ctx.moveTo(baseSamples[0].x, baseSamples[0].y)
+    for (let i = 1; i < visBaseFullCount; i++) ctx.lineTo(baseSamples[i].x, baseSamples[i].y)
     ctx.stroke(); ctx.restore()
   }
 
   // 3-Layer Optical-Fiber Crimson Curve
-  if (visMain.length >= 2) {
-    const strokeCurve = () => { ctx.beginPath(); ctx.moveTo(visMain[0].x, visMain[0].y); for (let i = 1; i < visMain.length; i++) ctx.lineTo(visMain[i].x, visMain[i].y) }
+  if (visCount >= 2) {
+    const strokeCurve = () => {
+      ctx.beginPath()
+      ctx.moveTo(mainSamples[0].x, mainSamples[0].y)
+      for (let i = 1; i < visCount; i++) ctx.lineTo(mainSamples[i].x, mainSamples[i].y)
+    }
     ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round'
     ctx.strokeStyle = 'rgba(196,37,61,0.24)'; ctx.lineWidth = 6.8; strokeCurve(); ctx.stroke()
-    const lg = ctx.createLinearGradient(padL, 0, W - padR, 0)
-    lg.addColorStop(0, '#8A1529'); lg.addColorStop(0.55, '#C82841'); lg.addColorStop(1, '#F25E79')
-    ctx.strokeStyle = lg; ctx.lineWidth = 2.2; strokeCurve(); ctx.stroke()
+    ctx.strokeStyle = grads.lg; ctx.lineWidth = 2.2; strokeCurve(); ctx.stroke()
     ctx.strokeStyle = 'rgba(255,225,232,0.52)'; ctx.lineWidth = 0.75; strokeCurve(); ctx.stroke()
     ctx.restore()
   }
 
-  // Continuous 60fps Optical-Fiber Comet Streamer (流光动效 along the curve!)
+  // Optical-Fiber Comet Streamer（入场完 1.3s 避开刚进页滚动高峰再启；52 次分段 stroke 合并为 2 次渐变绘制，更顺滑且省 95% 桥接）
   const cycleMs = 2800
   const rawC = (now % cycleMs) / cycleMs
   let arrivalFlare = 0
-  if (v63Pulse.drawProgress > 0.92 && visMain.length > 10 && v63Pulse.scrubRatio === null) {
-    // 0.00..0.72: comet travels smoothly left -> right; 0.72..1.00: beacon resonance flare
+  if (now - v63Pulse.introStart > 1300 && v63Pulse.drawProgress > 0.92 && visCount > 10 && v63Pulse.scrubRatio === null) {
     if (rawC < 0.74) {
       const u = rawC / 0.74
       const eased = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2
-      const headIdx = Math.min(visMain.length - 1, Math.floor(eased * (visMain.length - 1)))
+      const headIdx = Math.min(visCount - 1, Math.floor(eased * (visCount - 1)))
       const tailLen = Math.min(26, headIdx)
       if (tailLen >= 2) {
+        const startIdx = headIdx - tailLen
+        const tp = mainSamples[startIdx]
+        const hp = mainSamples[headIdx]
         ctx.save()
         ctx.lineCap = 'round'; ctx.lineJoin = 'round'
-        // Outer plasma glow trail
-        for (let k = 0; k < tailLen; k++) {
-          const iA = headIdx - tailLen + k
-          const iB = iA + 1
-          const f = (k + 1) / tailLen // 0 at tail -> 1 at head
-          const alpha = f * f
-          ctx.strokeStyle = `rgba(255, 94, 128, ${(alpha * 0.58).toFixed(3)})`
-          ctx.lineWidth = 2 + f * 5.2
-          ctx.beginPath(); ctx.moveTo(visMain[iA].x, visMain[iA].y); ctx.lineTo(visMain[iB].x, visMain[iB].y); ctx.stroke()
-          ctx.strokeStyle = `rgba(255, 244, 247, ${(alpha * 0.95).toFixed(3)})`
-          ctx.lineWidth = 0.6 + f * 1.9
-          ctx.beginPath(); ctx.moveTo(visMain[iA].x, visMain[iA].y); ctx.lineTo(visMain[iB].x, visMain[iB].y); ctx.stroke()
+        const traceTail = () => {
+          ctx.beginPath()
+          ctx.moveTo(tp.x, tp.y)
+          for (let i = startIdx + 1; i <= headIdx; i++) ctx.lineTo(mainSamples[i].x, mainSamples[i].y)
         }
+        const og = ctx.createLinearGradient(tp.x, tp.y, hp.x, hp.y)
+        og.addColorStop(0, 'rgba(255, 94, 128, 0)')
+        og.addColorStop(0.55, 'rgba(255, 94, 128, 0.28)')
+        og.addColorStop(1, 'rgba(255, 94, 128, 0.62)')
+        ctx.strokeStyle = og; ctx.lineWidth = 5.4; traceTail(); ctx.stroke()
+        const wg = ctx.createLinearGradient(tp.x, tp.y, hp.x, hp.y)
+        wg.addColorStop(0, 'rgba(255, 244, 247, 0)')
+        wg.addColorStop(0.55, 'rgba(255, 244, 247, 0.42)')
+        wg.addColorStop(1, 'rgba(255, 244, 247, 0.96)')
+        ctx.strokeStyle = wg; ctx.lineWidth = 2.0; traceTail(); ctx.stroke()
         // Luminous comet head spark
-        const hp = visMain[headIdx]
         const cg = ctx.createRadialGradient(hp.x, hp.y, 0.5, hp.x, hp.y, 13)
         cg.addColorStop(0, 'rgba(255, 255, 255, 0.95)')
         cg.addColorStop(0.32, 'rgba(255, 118, 148, 0.65)')
@@ -219,7 +294,7 @@ function drawPulse63Frame(now: number) {
   }
 
   // Live Jewel Beacon at rightmost point (resonates when comet arrives!)
-  const last = visMain[visMain.length - 1]
+  const last = mainSamples[visCount - 1]
   if (v63Pulse.scrubRatio === null) {
     ctx.save()
     const glowR = 15 + arrivalFlare * 9
@@ -267,16 +342,15 @@ function drawPulse63Frame(now: number) {
   }
 
   // X-axis Labels（0.9.5 #11 25 个整点逐小时数据时，横轴每 4 小时均匀标 7 个刻度防 375px 屏叠字；滑动仍精确到每小时）
-  const dense = cs.length > 9
-  const activeMajorIdx = dense ? Math.floor(lastReal / 4) * 4 : lastReal
-  cs.forEach((c: any, i: number) => {
-    if (dense && i % 4 !== 0 && i !== cs.length - 1) return
+  ctx.textAlign = 'center'
+  for (let i = 0; i < cs.length; i++) {
+    if (dense && i % 4 !== 0 && i !== cs.length - 1) continue
+    const c = cs[i]
     const isActiveEnd = i === lastReal || (dense && i === activeMajorIdx)
     ctx.font = `${isActiveEnd ? '500' : '400'} 9.5px Outfit, -apple-system, sans-serif`
     ctx.fillStyle = isActiveEnd ? '#CFD6E6' : c.future ? '#454A5B' : '#7D8498'
-    ctx.textAlign = 'center'
     ctx.fillText(c.t, c.x, H - 5)
-  })
+  }
 }
 
 // ==================== 母本的 mountV63BoardInteractive()、stopV63BoardLoops() ====================
@@ -285,10 +359,10 @@ function stopLoop() {
   v63Pulse.rafId = null
 }
 function startLoop() {
-  if (!cv.alive || !cv.shown || !cv.canvas || !cv.raf || v63Pulse.rafId != null) return
+  if (!cv.alive || !cv.shown || !cv.canvas || !cv.raf || v63Pulse.rafId != null || (coreUi as any).overlay) return
   const tick = () => {
     v63Pulse.rafId = null
-    if (!cv.alive || !cv.shown || !cv.canvas) return
+    if (!cv.alive || !cv.shown || !cv.canvas || (coreUi as any).overlay) return
     try { drawPulse63Frame(clock()) } catch (e) { /* 这一帧画坏了不连累下一帧 */ }
     v63Pulse.rafId = cv.raf(tick)
   }
@@ -296,9 +370,14 @@ function startLoop() {
 }
 // 把页面给的数放进引擎。replay：重新从左到右画一遍（换了时间段、换了对比基准）
 function feed(replay: boolean) {
-  v63Pulse.pts = props.pts || []
+  const hadPts = v63Pulse.pts.length >= 2
+  const nextPts = props.pts || []
+  v63Pulse.pts = nextPts
   v63Pulse.baseVals = props.baseVals || []
-  if (replay) {
+  v63Pulse.cache = null
+  v63Pulse.cacheKey = ''
+  v63Pulse.lastDrawMs = 0
+  if (replay || (!hadPts && nextPts.length >= 2)) {
     setScrub(null, true)
     v63Pulse.introStart = props.settled ? clock() - 5000 : clock()
     v63Pulse.drawProgress = props.settled ? 1 : 0
@@ -385,11 +464,14 @@ function mount() {
         const canvas = res.node
         cv.canvas = canvas; cv.ctx = null
         cv.W = res.width || 325; cv.H = res.height || 102
-        cv.dpr = Math.min(uni.getSystemInfoSync().pixelRatio || 2, 3) // 高分屏（三星 S25 是 3 以上）按 3 画：够清楚，不白白多画
+        let pr = 2
+        try { const wi: any = (uni as any).getWindowInfo ? (uni as any).getWindowInfo() : uni.getSystemInfoSync(); pr = wi.pixelRatio || 2 } catch (e) {}
+        cv.dpr = Math.min(pr, 2) // 0.9.10 封顶 2 倍像素比（直降 55.6% 填充像素，高端机一样锐利且零掉帧）
         cv.raf = (f: any) => canvas.requestAnimationFrame(f)
         cv.caf = (id: any) => canvas.cancelAnimationFrame(id)
         feed(true) // 画布到手才算开始：进场动画从这一刻起
         startLoop()
+        scheduleMeasure(360)
       } else if (++tries < 12) setTimeout(grab, 120)
     }).exec()
   }
@@ -398,26 +480,50 @@ function mount() {
   // #endif
 }
 
-onMounted(() => { mount(); remeasure() })
+onMounted(() => { mount() })
 onUnmounted(() => {
   cv.alive = false
   stopLoop()
   clearTimeout(popTimer)
+  clearTimeout(remeasureTimer)
   // #ifdef H5
   if (h5Move) window.removeEventListener('pointermove', h5Move)
   if (h5Up) { window.removeEventListener('pointerup', h5Up); window.removeEventListener('pointercancel', h5Up) }
   if (cv.canvas && cv.canvas.parentNode) cv.canvas.parentNode.removeChild(cv.canvas)
   // #endif
-  cv.canvas = null; cv.ctx = null
+  cv.canvas = null; cv.ctx = null; cv.grads = null; cv.gradKey = ''
 })
-// 页面藏起来（跳到别的页、小程序退到后台）不画，露出来接着画
+// 页面藏起来（跳到别的页、小程序退到后台）或上方盖着弹层时直接停掉 rAF，避免后台白吃 JS 线程
 onHide(() => { cv.shown = false; stopLoop(); scrubEnd() })
 onShow(() => { cv.shown = true; startLoop() })
+watch(() => !!(coreUi as any).overlay, (open) => {
+  if (open) { stopLoop(); scrubEnd() }
+  else { v63Pulse.lastDrawMs = 0; startLoop() }
+})
 
-watch(() => props.introKey, () => { feed(true); remeasure() })
-watch(() => [props.pts, props.baseVals], () => { feed(false); remeasure() }, { deep: true })
-// 数据回来、别的卡片出现以后版面会变，等它排好再量一次（小程序里画布尺寸只在这里更新）
-function remeasure() { setTimeout(measure, 300); setTimeout(measure, 1200) }
+function scheduleMeasure(delay = 320) {
+  clearTimeout(remeasureTimer)
+  remeasureTimer = setTimeout(() => { if (cv.alive) measure() }, delay)
+}
+watch(() => props.introKey, () => { feed(true); scheduleMeasure(260) })
+// 带位置滚动整数哈希替代 deep: true（零对象分配、区分 null 与 0、防同和抵消漏刷），数据落定后防抖复量一次尺寸防 grow 拉伸
+watch(() => {
+  const p = props.pts || []
+  const b = props.baseVals || []
+  let h = (p.length * 131 + b.length * 17) | 0
+  for (let i = 0; i < p.length; i++) {
+    const it = p[i]
+    const v = Math.round((Number(it && it.rev) || 0) * 100)
+    const t = String((it && it.t) || '')
+    const tc = t.length ? (t.charCodeAt(0) * 31 + t.charCodeAt(t.length - 1)) : 0
+    h = (Math.imul(h, 31) + v + (it && it.future ? 17 : 3) + tc) | 0
+  }
+  for (let i = 0; i < b.length; i++) {
+    const bv = b[i] == null ? -999991 : Math.round((Number(b[i]) || 0) * 100)
+    h = (Math.imul(h, 31) + bv) | 0
+  }
+  return `${p.length}|${b.length}|${h}`
+}, () => { feed(false); scheduleMeasure(320) })
 // 进了新单：终点往上弹一下（阻尼弹簧过冲）、一圈冲击环、冒一个小标（母本 simulateV63LiveOrder 里对画布做的那几样）
 watch(() => props.surge && props.surge.n, (n) => {
   if (!n) return

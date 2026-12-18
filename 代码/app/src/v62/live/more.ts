@@ -1,18 +1,38 @@
 // 【v62 真数据层 · 更多页】交班盲盘、记一笔支出、存酒柜、提成明细。
 import * as Api from '@/api/bar'
-import { me } from '@/utils/session'
+import { me, sessionGen } from '@/utils/session'
 import { ridKeeper } from '@/utils/rid'
 import { state, tmp, fmt, showToast, closeOverlay, openOverlay } from '../core'
 import { K, fail, fen, hhmm, live, ord, yuan } from './shared'
 import { refreshReservations, refreshTables, reshow, saveCustomerNote } from './tables'
-import { refreshBoard } from './board'
+import { refreshBoard, refreshBossBooks } from './board'
 import { refreshLockers } from './wake'
 
 // ---------- 更多：交班盲盘、记一笔、存酒柜、提成 ----------
 export const SH = { id: 0, pendingId: 0, cashExpense: 0 }
+let shiftSeq = 0
+let moreSeq = 0
+let openingShift = false
+export function resetShiftState() {
+  shiftSeq++
+  moreSeq++
+  openingShift = false
+  SH.id = 0
+  SH.pendingId = 0
+  SH.cashExpense = 0
+  state.shift.closed = false
+  ;(state.shift as any).pendingAccept = false
+  ;(state.shift as any).pendingCount = 0
+  ;(state.shift as any).actualCash = null
+  state.shift.diff = 0
+  ;(state.shift as any).closedAt = ''
+}
 export const dayName = (bizDate: string) => { const a = String(bizDate || '').split('-'); return a.length === 3 ? `${Number(a[1])}月${Number(a[2])}日 营业班` : '营业班' }
 export async function refreshShift() {
+  const seq = ++shiftSeq
+  const gen = sessionGen()
   const info = await Api.getBlindInfo()
+  if (seq !== shiftSeq || gen !== sessionGen() || !live.on) return
   SH.id = info.shiftId || 0
   SH.pendingId = info.pendingId || 0
   SH.cashExpense = yuan(info.cashExpense)
@@ -28,18 +48,27 @@ export async function refreshShift() {
   // 等验收的那一张（最早的）：有交班权限的人看得到实点和差额
   if ((state.shift as any).pendingAccept && me.perms.canShift) {
     const p = await Api.getPendingAccept().catch(() => null)
+    if (seq !== shiftSeq || gen !== sessionGen() || !live.on) return
     if (p) { (state.shift as any).actualCash = yuan(p.cashCounted); state.shift.diff = yuan(p.cashDiff); (state.shift as any).closedAt = (p.bizDate ? dayName(p.bizDate).replace(' 营业班', '') + ' ' : '') + (p.closedAt ? hhmm(p.closedAt) : '') }
   }
 }
 export async function refreshMore() {
+  const seq = ++moreSeq
+  const gen = sessionGen()
+  const stale = () => seq !== moreSeq || gen !== sessionGen() || !live.on
   await refreshShift()
+  if (stale()) return
   const jobs: Promise<any>[] = []
-  // 本班现金支出：自己记的（有交班权限的是全班的）
-  jobs.push(Api.getShiftCurrent().then((s: any) => {
-    state.expenses = ((s && s.expenses) || []).filter((e: any) => !e.removedAt).map((e: any) => ({
-      id: 'c' + e.id, cat: CASH_CAT[e.category] || '其他', amt: yuan(e.amount), note: e.note || '', staff: e.spentByName, time: hhmm(e.spentAt), isCash: true,
-    }))
-  }).catch(() => { state.expenses = [] }))
+  // 0.9.10 老板有记账账本权限时，state.expenses 由 refreshBossBooks() 独占写入全量账本，禁止本班现金接口竞态覆盖非现金支出
+  const bossOwnsLedger = state.role === 'boss' && me.modules.includes('ledger') && me.perms.canSeeBooks
+  if (!bossOwnsLedger) {
+    jobs.push(Api.getShiftCurrent().then((s: any) => {
+      if (stale()) return
+      state.expenses = ((s && s.expenses) || []).filter((e: any) => !e.removedAt).map((e: any) => ({
+        id: 'c' + e.id, cat: CASH_CAT[e.category] || '其他', amt: yuan(e.amount), note: e.note || '', staff: e.spentByName, time: hhmm(e.spentAt), isCash: true,
+      }))
+    }).catch(() => { if (!stale()) state.expenses = [] }))
+  }
   if (me.modules.includes('wine') || me.modulesOff.includes('wine')) jobs.push(refreshLockers().catch(() => {}))
   if (me.modules.includes('perf')) jobs.push(refreshCommissions().catch(() => {}))
   jobs.push(refreshReservations().catch(() => {}))
@@ -47,13 +76,25 @@ export async function refreshMore() {
 }
 export const CASH_CAT: Record<number, string> = { 1: '进货', 2: '冰块水果', 3: '维修', 4: '其他' }
 
-export function openShiftCloseModal() {
-  if (!SH.id) return showToast('现在没有开着的班（收下一笔钱时会自动开班）', true)
-  const activeCnt = state.tables.filter((t: any) => ['occupied', 'precheck', 'claim'].includes(t.status)).length
-  const clearCnt = state.tables.filter((t: any) => t.status === 'pending_clear').length
-  ;(tmp as any).blindCashInput = ''
-  // 盲盘：应有现金不取、不给（后端也不回给店员）
-  openOverlay('ShiftCloseModal', { activeCnt, clearCnt, cashExp: SH.cashExpense, expectedCash: 0 })
+export async function openShiftCloseModal() {
+  if (openingShift) return
+  openingShift = true
+  const gen = sessionGen()
+  try {
+    const need: Promise<any>[] = []
+    if (!SH.id) need.push(refreshShift().catch(() => {}))
+    if (!state.tables.length) need.push(refreshTables().catch(() => {}))
+    if (need.length) await Promise.all(need)
+    if (gen !== sessionGen() || !live.on) return
+    if (!SH.id) return showToast('现在没有开着的班（收下一笔钱时会自动开班）', true)
+    const activeCnt = state.tables.filter((t: any) => ['occupied', 'precheck', 'claim'].includes(t.status)).length
+    const clearCnt = state.tables.filter((t: any) => t.status === 'pending_clear').length
+    ;(tmp as any).blindCashInput = ''
+    // 盲盘：应有现金不取、不给（后端也不回给店员）
+    openOverlay('ShiftCloseModal', { activeCnt, clearCnt, cashExp: SH.cashExpense, expectedCash: 0 })
+  } finally {
+    openingShift = false
+  }
 }
 export async function commitBlindShift() {
   const actual = Number((tmp as any).blindCashInput)
@@ -68,9 +109,12 @@ export async function commitBlindShift() {
   } catch (e) { fail(e); refreshShift().catch(() => {}) } finally { live.busy = false }
 }
 export async function acceptShiftAndOpenNew() {
-  if (!SH.pendingId || live.busy) return
+  if (live.busy) return
   live.busy = true
+  const gen = sessionGen()
   try {
+    if (!SH.pendingId) await refreshShift().catch(() => {})
+    if (gen !== sessionGen() || !live.on || !SH.pendingId) return
     // 验收只是老板签字留痕、消红点，不开班也不卡开班
     await Api.acceptShift(SH.pendingId)
     await refreshShift()
@@ -90,7 +134,7 @@ export async function commitAddExpense() {
     await Api.addShiftExpense(fen(amt), cat, String((tmp as any).expNote || '').slice(0, 50) || undefined, expRid.get())
     expRid.done()
     await refreshMore()
-    if (state.role === 'boss') refreshBoard().catch(() => {}) // 看板上的支出跟着变
+    if (state.role === 'boss') refreshBossBooks().catch(() => {}) // 同步刷新今日实收与全量支出账本
     closeOverlay()
     showToast(`已记现金支出 ${fmt(amt)}`)
   } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) expRid.done(); fail(e) } finally { live.busy = false }

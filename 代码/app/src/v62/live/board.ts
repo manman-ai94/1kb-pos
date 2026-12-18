@@ -112,41 +112,49 @@ function mapDashboardCards(raw: any) {
 }
 
 let lastCardsKey = ''
+let cardsInflight: { key: string; gen: number; p: Promise<void> } | null = null
 
 export async function loadDashboardCards(range: 'today' | 'week' | 'month' = 'today', opt: { date?: string; back?: number } = {}) {
+  const gen = sessionGen()
+  const reqKey = `${range}|${opt.date || ''}|${opt.back || 0}`
+  // 0.9.10 同键同账号在途去重：消灭 BossDashboard.onMounted 与 refreshBoard() 并发双发
+  if (cardsInflight && cardsInflight.key === reqKey && cardsInflight.gen === gen) {
+    return cardsInflight.p
+  }
   const seq = ++cardsSeq
   const cfgAtStart = cardsCfgSeq
   // Opus 5.5 P1-1：切换时段/日期时立即清掉旧时段排行榜与充值明细，杜绝新旧时段混显
-  const reqKey = `${range}|${opt.date || ''}|${opt.back || 0}`
   if (reqKey !== lastCardsKey) {
     ;(state as any).dashboardCards = null
     lastCardsKey = reqKey
   }
   ;(state as any).dashboardCardsLoading = true
   ;(state as any).dashboardCardsError = false
-  let raw: any = null
-  let lastErr: any = null
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const job = (async () => {
+    let raw: any = null
+    let lastErr: any = null
     try {
       raw = await Api.getDashboardCards(range, opt)
-      lastErr = null
-      break
     } catch (e) {
       lastErr = e
-      if (seq !== cardsSeq) return
-      if (attempt === 0) await new Promise((r) => setTimeout(r, 600))
     }
-  }
-  if (seq !== cardsSeq) return
-  ;(state as any).dashboardCardsLoading = false
-  if (lastErr || !raw) {
-    ;(state as any).dashboardCardsError = true
-    return
-  }
-  ;(state as any).dashboardCards = mapDashboardCards(raw)
-  // 只有期间没新保存过模块配置，才同步后端返回的 visibleCards，防止覆盖刚保存的勾选
-  if (cfgAtStart === cardsCfgSeq && raw.visibleCards !== undefined) {
-    ;(state as any).dashboardVisibleCards = Array.isArray(raw.visibleCards) ? raw.visibleCards.slice() : null
+    if (seq !== cardsSeq || gen !== sessionGen()) return
+    ;(state as any).dashboardCardsLoading = false
+    if (lastErr || !raw) {
+      ;(state as any).dashboardCardsError = true
+      return
+    }
+    ;(state as any).dashboardCards = mapDashboardCards(raw)
+    // 只有期间没新保存过模块配置，才同步后端返回的 visibleCards，防止覆盖刚保存的勾选
+    if (cfgAtStart === cardsCfgSeq && raw.visibleCards !== undefined) {
+      ;(state as any).dashboardVisibleCards = Array.isArray(raw.visibleCards) ? raw.visibleCards.slice() : null
+    }
+  })()
+  cardsInflight = { key: reqKey, gen, p: job }
+  try {
+    await job
+  } finally {
+    if (cardsInflight && cardsInflight.p === job) cardsInflight = null
   }
 }
 
@@ -371,19 +379,74 @@ export async function loadBoardRange() {
 }
 
 // ---------- 老板看板：整块重拿（今晚、本周、本月的看板，连同支出、签单、风控一起）----------
+let creditSeq = 0
 export async function refreshCredit() {
+  const seq = ++creditSeq
+  const gen = sessionGen()
   const list = await Api.getCreditList()
+  if (seq !== creditSeq || gen !== sessionGen()) return
   state.creditTabs = list.map((c) => ({ id: 'c' + c.id, _id: c.id, signer: c.signer, table: c.tableNo, amt: yuan(c.amount), time: md(c.signedAt), note: c.note || '台面签单挂账', settled: c.settled }))
 }
 export let boardSeqAll = 0
+let booksSeq = 0
 export function resetBoardSeq() {
   boardSeqAll++
   boardSeq++
   cardsSeq++
   cardsCfgSeq++
+  booksSeq++
+  creditSeq++
+  cardsInflight = null
+  lastCardsKey = ''
 }
+
+/** 0.9.10 老板经营账本（风控日志、今日支出构成、出品销量、签单未回）：挪到「更多」页及对应弹窗按需拉取，各子项独立回写不互等 */
+export async function refreshBossBooks() {
+  const seq = ++booksSeq
+  const gen = sessionGen()
+  const bSeq0 = boardSeqAll
+  const stale = () => seq !== booksSeq || gen !== sessionGen()
+  const creditP = refreshCredit().catch(() => {})
+  const todayReq = Api.getPulse('today').then((tp) => {
+    if (stale()) return null
+    if (tp && boardSeqAll === bSeq0) state.dashboardData = { ...state.dashboardData, today: pulseOf(tp) }
+    return tp
+  }).catch(() => null)
+  const auditP = Promise.all([
+    Api.getDayLog().catch(() => null),
+    Api.getAudit().catch(() => [] as any[]),
+  ]).then(([log, audit]) => {
+    if (stale()) return
+    state.auditLogs = riskLogs(log, audit, hm)
+  })
+  const outP = (me.modules.includes('output') ? Api.getOutputBoard('today').catch(() => null) : Promise.resolve(null)).then((out) => {
+    if (stale() || !out) return
+    const sold: Record<number, number> = {}
+    if (out) (out.products || []).forEach((r: any) => { sold[r.id] = r.quantity })
+    K.soldByPid = sold
+    if (state.menu && state.menu.length) {
+      state.menu = state.menu.map((x: any) => {
+        const nextSales = sold[x._id] || 0
+        return x.sales === nextSales ? x : { ...x, sales: nextSales }
+      }) as any
+    }
+  })
+  const expP = (me.modules.includes('ledger') && me.perms.canSeeBooks ? Api.getLedgerEntries().catch(() => null) : Promise.resolve(null)).then(async (entries) => {
+    const tp = await todayReq
+    if (stale() || !entries) return
+    const today = dayStr((tp && tp.bizDate) || me.bizDate)
+    state.expenses = today
+      ? entries.filter((e: any) => !e.removed && e.date === today).map((e: any) => ({
+          id: e.source + e.id, cat: EXPENSE_NAME[e.key] || e.key, amt: yuan(e.amount), note: e.note || '', staff: e.spentByName || '', time: hm(e.spentAt), isCash: e.source === 'cash',
+        }))
+      : []
+  })
+  await Promise.all([creditP, todayReq, auditP, outP, expP])
+}
+
 export async function refreshBoard() {
-  // 首屏极速渲染：先只取今日脉搏 + 老板核心数据，立刻点亮大数字与走势图；本周/本月等重聚合接口随后各自独立异步回填，绝不拖慢首屏
+  // 0.9.10 首屏极简拉数：进看板只拉首屏真看得到的 5 个轻接口（今日脉搏+核心数、去重扩展卡、审批角标、存酒唤醒），
+  // 本周/本月改切段按需拉取，账本/风控/签单挪进 refreshBossBooks()，彻底消除首屏 20+ 请求与连续 setData 风暴
   const seq = ++boardSeqAll
   const gen = sessionGen()
   const staleAll = () => seq !== boardSeqAll || gen !== sessionGen()
@@ -391,10 +454,9 @@ export async function refreshBoard() {
   try {
     ;[t, boss] = await Promise.all([Api.getPulse('today'), Api.getWorkBoss()])
   } catch (e) {
-    // 今日的数取不到：还挂着"还在取"的那几段改成"取不到"（看板写"—"，不一直画占位），下一次刷新成功自然换掉
     if (!staleAll() && state.dashboardData) {
       const dd: any = { ...state.dashboardData }
-      ;['today', 'week', 'month'].forEach((k) => { if (dd[k] && dd[k]._pending) dd[k] = { ...dd[k], _pending: false, _failed: true } })
+      if (dd.today && dd.today._pending) dd.today = { ...dd.today, _pending: false, _failed: true }
       state.dashboardData = dd
     }
     throw e
@@ -402,65 +464,11 @@ export async function refreshBoard() {
   if (staleAll()) return
   state.dashboardData = { ...state.dashboardData, today: pulseOf(t) }
   state.pulseTooltipIdx = null
-  reloadCurrentDashboardCards().catch(() => {})
-  refreshApprovalSummary().catch(() => {})
   // 团队业绩：只列今晚真有业绩的人，卖得多的在前，最多三个（Gemini 拍板：不列没开张的，"休假"不要，不做排班）
   ;(state as any).teamPerf = (boss.staff || []).filter((s: any) => s.amount > 0 && s.userId !== 0).sort((a: any, b: any) => b.amount - a.amount).slice(0, 3).map((s: any) => ({ name: s.name, text: fmt(yuan(s.amount)), off: false }))
   state.shift.giftQuotaUsed = yuan(boss.giftAmount)
-  // 本周/本月各自独立异步回填：谁先回谁先填，不互等；若用户期间主动切到该时段拉了更新数据（boardSeq 变大）则绝不覆盖，失败标 _failed 绝不伪造 ¥0
-  const rangeSeq0 = boardSeq
-  ;(['week', 'month'] as const).forEach((k) => {
-    Api.getPulse(k).then((d) => {
-      if (staleAll()) return
-      const cur: any = (state.dashboardData as any)?.[k]
-      if (boardSeq !== rangeSeq0 && !(cur && cur._pending)) return
-      state.dashboardData = { ...state.dashboardData, [k]: pulseOf(d) }
-    }).catch(() => {
-      if (staleAll()) return
-      const cur: any = (state.dashboardData as any)?.[k]
-      if (cur && cur._pending) {
-        state.dashboardData = { ...state.dashboardData, [k]: { ...cur, _pending: false, _failed: true } }
-      }
-    })
-  })
-  // 下面几样各取各的，哪样取不到（没开通、没权限）就空着，不连累别的
-  const [log, out, wines, entries, audit] = await Promise.all([
-    Api.getDayLog().catch(() => null),
-    me.modules.includes('output') ? Api.getOutputBoard('today').catch(() => null) : null,
-    me.modules.includes('wine') ? Api.getWineList().catch(() => null) : null,
-    me.modules.includes('ledger') && me.perms.canSeeBooks ? Api.getLedgerEntries().catch(() => null) : null,
-    Api.getAudit().catch(() => [] as any[]),
-  ])
-  if (staleAll()) return
-  state.auditLogs = riskLogs(log, audit, hm)
-  const sold: Record<number, number> = {}
-  if (out) (out.products || []).forEach((r: any) => { sold[r.id] = r.quantity })
-  K.soldByPid = sold
-  state.menu.forEach((x: any) => { x.sales = sold[x._id] || 0 })
-  if (entries) {
-    // 营业日后端回的是 [年, 月, 日]，记账明细里的日期是 '2026-12-09' 这样的字：先换成同一种再比
-    // （Gemini 验收第 6 项：以前两样对不上，今天的零散支出一笔都不显示）
-    const bd: any = t.bizDate
-    const today = Array.isArray(bd) ? `${bd[0]}-${String(bd[1]).padStart(2, '0')}-${String(bd[2]).padStart(2, '0')}` : String(bd || '')
-    state.expenses = entries.filter((e: any) => !e.removed && e.date === today).map((e: any) => ({
-      id: e.source + e.id, cat: EXPENSE_NAME[e.key] || e.key, amt: yuan(e.amount), note: e.note || '', staff: e.spentByName || '', time: hm(e.spentAt), isCash: e.source === 'cash',
-    }))
-  }
-  // 副驾：照规则出的两条提醒（若酒单仍在后台预热，直接用出品榜兜底防漏出畅销提醒）
-  const tips: any[] = []
-  const bestMenu = [...state.menu].filter((x: any) => x.sales > 0).sort((a: any, b: any) => b.sales - a.sales)[0]
-  const bestOut = !bestMenu && out && Array.isArray(out.products)
-    ? [...out.products].filter((r: any) => r.quantity > 0).sort((a: any, b: any) => b.quantity - a.quantity)[0]
-    : null
-  const best = bestMenu || (bestOut ? { id: 'p' + bestOut.id, name: bestOut.name, sales: bestOut.quantity } : null)
-  if (best) tips.push({ kind: 'feature', text: `《${best.name}》今晚卖得最好（${best.sales} 份），建议置顶客人酒单`, menuId: best.id })
-  const soon = wines ? (wines.list || []).filter((x: any) => !x.expired && x.daysLeft <= 7).sort((a: any, b: any) => a.daysLeft - b.daysLeft)[0] : null
-  if (soon) tips.push({
-    kind: 'copy', text: `${soon.locker ? soon.locker + ' ' : ''}${soon.customerName}《${soon.productName}》${soon.daysLeft} 天后到期，可发微醺唤醒问候`,
-    copy: `${soon.customerName}您好，您存在${me.shopName}的《${soon.productName}》还有 ${soon.daysLeft} 天到期，这几天有空过来喝一杯呀～`,
-  })
-  ;(state as any).copilot = tips
-  refreshCredit().catch(() => { state.creditTabs = [] })
   if (state.bossRange !== 'today') loadBoardRange().catch(() => {})
-  loadWakeList().catch(() => {})
+  else reloadCurrentDashboardCards().catch(() => {})
+  refreshApprovalSummary().catch(() => {})
+  if (!(state as any).wakeHidden) loadWakeList().catch(() => {})
 }

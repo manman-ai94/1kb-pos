@@ -78,7 +78,8 @@
                第一次在小程序里跑时，记账页就是这样整页是空的（a.me.owner 里的 a 被盖成了空）。关掉以后正常 */
             "es6" : false
         },
-        "usingComponents" : true
+        "usingComponents" : true,
+        "lazyCodeLoading" : "requiredComponents"
     },
     "mp-alipay" : {
         "usingComponents" : true

@@ -5,8 +5,12 @@
 import { API_BASE } from './config'
 import { OUTFIT_400, OUTFIT_500 } from './outfit-data'
 
+let fontStarted = false
+
 export function loadNumberFont() {
   // #ifdef MP-WEIXIN
+  if (fontStarted) return
+  fontStarted = true
   const from: Record<string, string> = {}
   const note = () => { try { uni.setStorageSync('bar:fontFrom', (from['400'] || '…') + '/' + (from['500'] || '…')) } catch (e) {} }
   const one = (weight: string, file: string, data: string) => {

@@ -3,6 +3,7 @@
 // 原型里拼 HTML 的那几段在 overlays/ExpenseDetailModal.vue、CreditTabsModal.vue、AuditModal.vue、ClosingPosterModal.vue。
 import * as L from '../live'
 import { live } from '../live'
+import { sessionGen } from '@/utils/session'
 import { state, tmp, fmt, showToast, openOverlay, closeOverlay, adjustRevenue } from '../core'
 
 export function toggleBossFeatureWine(mid) {
@@ -14,6 +15,7 @@ export function toggleBossFeatureWine(mid) {
 }
 
 export function openExpenseDetailModal() {
+  if (live.on) L.refreshBossBooks().catch(() => {});
   const d = state.dashboardData.today;
   tmp.fixedDailyEdit = d.fixedDaily;
   openOverlay('ExpenseDetailModal', {});
@@ -30,6 +32,7 @@ export function saveFixedDaily() {
 }
 
 export function openCreditTabsModal() {
+  if (live.on) L.refreshCredit().catch(() => {});
   openOverlay('CreditTabsModal', {});
 }
 
@@ -44,6 +47,10 @@ export function settleCreditTab(cid) {
 }
 
 export function openAuditModal() {
+  if (live.on) {
+    L.refreshBossBooks().catch(() => {});
+    L.refreshShift().catch(() => {});
+  }
   openOverlay('AuditModal', {});
 }
 
@@ -57,7 +64,22 @@ export function acceptShiftAndOpenNew() {
   showToast('已验收交班单 · 已开启 12月10日 营业班');
 }
 
-export function openClosingPosterModal() {
+let openingPoster = false;
+export async function openClosingPosterModal() {
+  if (live.on) {
+    if (openingPoster) return;
+    openingPoster = true;
+    const gen = sessionGen();
+    try {
+      await Promise.all([
+        L.refreshBossBooks().catch(() => {}),
+        !state.menu.length ? L.refreshMenu().catch(() => {}) : Promise.resolve(),
+      ]);
+      if (gen !== sessionGen() || !live.on) return;
+    } finally {
+      openingPoster = false;
+    }
+  }
   const totalCups = state.menu.filter(m => !m.isGroupPkg).reduce((s, m) => s + (m.sales || 0), 0);
   const top = [...state.menu].filter(m => !m.isGroupPkg).sort((a, b) => (b.sales || 0) - (a.sales || 0))[0];
   openOverlay('ClosingPosterModal', { totalCups, top });

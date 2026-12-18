@@ -1,17 +1,18 @@
 // 【v62 真数据层 · 进门】进真数据模式（enterLive）和定时整体刷新：把各块的取数串起来。它用别的块，别的块不用它。
 import { watch } from 'vue'
 import { getSession, me, sessionGen, view } from '@/utils/session'
-import { state, closeOverlay } from '../core'
+import { state, ui, closeOverlay } from '../core'
 import { fail, live, resetK, whoNow } from './shared'
 import { refreshMenu, refreshStaff, refreshTables, refreshReservations, tablesSeqNow } from './tables'
 import { refreshOrders } from './orders'
-import { pendingPulse, refreshBoard, resetBoardSeq } from './board'
-import { refreshLockers } from './wake'
-import { refreshMore, refreshShift } from './more'
+import { pendingPulse, refreshBoard, refreshBossBooks, resetBoardSeq } from './board'
+import { refreshMore, refreshShift, resetShiftState } from './more'
 import { refreshApprovalSummary } from './approval'
 import { loadLeakBrief } from './risk'
 
 let enterSeq = 0
+let warmTimer1: any = null
+let warmTimer2: any = null
 
 // ---------- 进真数据模式 ----------
 export async function enterLive() {
@@ -20,6 +21,7 @@ export async function enterLive() {
   const who = whoNow()
   resetK()
   resetBoardSeq()
+  resetShiftState()
   const tSeq0 = tablesSeqNow()
   live.on = true
   live.ready = false
@@ -70,8 +72,9 @@ export async function enterLive() {
   state.shift.name = bd.length === 3 ? `${Number(bd[1])}月${Number(bd[2])}日 营业班` : '营业班'
   state.openForm.staff = me.nickname
   closeOverlay()
-  // 0.9.9 重新登录秒开改造：状态与占位框架就绪即刻放行首屏渲染（消灭 2~4 秒纯黑「正在进入…」等待），
-  // 按当前落点页签分级拉数：首屏所需接口最优先直发，其余模块延后 180ms 走 8 并发队列平滑预热，绝不打爆微信 10 并发上限
+  // 0.9.10 首屏防掉帧改造：彻底取消 180ms 抢跑洪峰，首屏只发当前页签真需要的轻接口；
+  // 其余页面（桌台/酒单/员工）等用户首屏稳住 2 秒后再错峰低并发静默预热，绝不和刚进页的前 2 秒滑屏抢主线程
+  clearTimeout(warmTimer1); clearTimeout(warmTimer2)
   live.ready = true
   const isBoss = state.role === 'boss'
   if (isBoss) {
@@ -79,18 +82,27 @@ export async function enterLive() {
   } else {
     refreshTables().catch(fail)
   }
-  setTimeout(() => {
-    if (seq !== enterSeq || !live.on || gen !== sessionGen() || live.who !== who || !getSession()) return
+  const alive = () => seq === enterSeq && live.on && gen === sessionGen() && live.who === who && !!getSession()
+  warmTimer1 = setTimeout(() => {
+    if (!alive() || ui.overlay) return
     if (isBoss) {
       if (tablesSeqNow() === tSeq0) refreshTables().catch(() => {})
     } else {
-      refreshApprovalSummary().catch(() => {})
+      if (!state.menu.length) refreshMenu().catch(() => {})
+      if (state.staffList.length <= 1) refreshStaff().catch(() => {})
     }
-    refreshMenu().catch(() => {})
-    refreshStaff().catch(() => {})
-    refreshShift().catch(() => {})
-    if (me.modules.includes('wine')) refreshLockers().catch(() => {})
-  }, 180)
+    warmTimer2 = setTimeout(() => {
+      if (!alive() || ui.overlay) return
+      if (isBoss) {
+        if (!state.menu.length) refreshMenu().catch(() => {})
+        if (state.staffList.length <= 1) refreshStaff().catch(() => {})
+        refreshShift().catch(() => {})
+      } else {
+        refreshApprovalSummary().catch(() => {})
+        refreshShift().catch(() => {})
+      }
+    }, 650)
+  }, isBoss ? 2200 : 1500)
 }
 
 // 换到哪一格，就把那一格的数取一遍
@@ -105,14 +117,23 @@ watch(() => state.tab, (tab) => {
       loadLeakBrief()
     }
   }
-  else if (tab === 'tables') refreshTables().catch(fail)
+  else if (tab === 'tables') {
+    refreshTables().catch(fail)
+    if (!state.menu.length) refreshMenu().catch(() => {})
+    if (state.staffList.length <= 1) refreshStaff().catch(() => {})
+  }
   else if (tab === 'dashboard') refreshBoard().catch(fail)
-  else if (tab === 'more') { refreshMore().catch(fail); if (state.role === 'boss') refreshBoard().catch(() => {}) } // 0.6.1：老板经营账本（支出、签单未回、风控）挪到更多页了，进来时一起取
+  else if (tab === 'more') {
+    refreshMore().catch(fail)
+    if (!state.menu.length) refreshMenu().catch(() => {})
+    if (state.role === 'boss') refreshBossBooks().catch(() => {})
+  }
 })
 
-// 工作台进入二级订单/预订页时主动刷新一次（不与组件 onMounted 重复）
+// 工作台进入二级订单/预订/点单页时主动补数（不与组件 onMounted 重复）
 watch(() => state.subScreen, (sub) => {
   if (!live.on || !live.ready) return
   if (sub === 'orders') refreshOrders().catch(fail)
   else if (sub === 'reservations') refreshReservations().catch(() => {})
+  else if (sub === 'ordering' && !state.menu.length) refreshMenu().catch(() => {})
 })
