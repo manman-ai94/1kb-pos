@@ -10,6 +10,7 @@ const props = defineProps<{ tid: string; candidates: any[] }>()
 const state = coreState as any
 
 const selectedIdx = ref<number>(0)
+const submitting = ref(false)
 const picked = computed<any>(() => (props.candidates && props.candidates[selectedIdx.value]) || null)
 const srcTable = computed<any>(() => (state.tables || []).find((x: any) => x.id === props.tid))
 const isOccupied = computed<boolean>(() => !!(srcTable.value && srcTable.value.status !== 'empty'))
@@ -22,9 +23,14 @@ function onBack() {
   closeOverlay()
 }
 
-function onConfirm() {
-  if (!picked.value) return
-  commitReopenTable(picked.value, props.tid)
+async function onConfirm() {
+  if (!picked.value || submitting.value) return
+  submitting.value = true
+  try {
+    await commitReopenTable(picked.value, props.tid)
+  } finally {
+    submitting.value = false
+  }
 }
 </script>
 
@@ -42,8 +48,36 @@ function onConfirm() {
         </view>
       </view>
 
-      <!-- 账单选择列表 -->
+      <!-- 0.9.11 #13 确认复台按钮放最上面，方便一眼操作；防连点锁防误触 -->
+      <view
+        class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center font-medium"
+        :style="!picked || submitting ? 'opacity:0.45;' : ''"
+        data-qa="reopen-confirm-btn"
+        @click="onConfirm()"
+      >
+        {{ submitting ? '正在复台…' : isOccupied ? '确认复台（生成独立复台桌）' : '确认复台至 ' + tid }}
+      </view>
+
+      <view v-if="isOccupied" class="k63-void-tip">
+        当前 {{ tid }} 桌已有客人在座，复台将自动生成独立复台桌（如 {{ tid }}-复1），不影响现有客人消费。
+      </view>
+
+      <!-- 0.9.11 #13 选中账单的开台与消费明细放上面 -->
+      <view v-if="picked" class="k63-reopen-detail">
+        <view class="text-[11px] text-[#8E93A4]">选中账单开台信息（单号 {{ picked.orderNo5 }}）</view>
+        <view class="flex justify-between"><text class="text-[#8E93A4]">营销归属</text><text class="text-[#F3F4F8]">{{ picked.staffName }}</text></view>
+        <view class="flex justify-between"><text class="text-[#8E93A4]">客人信息</text><text class="text-[#F3F4F8]">{{ picked.customerName }} · {{ picked.guests }}位</text></view>
+        <view class="flex justify-between"><text class="text-[#8E93A4]">开台 / 清台</text><text class="font-mono-num text-[#F3F4F8]">{{ picked.openedAt || '--:--' }} → {{ picked.closedAt || '--:--' }}</text></view>
+        <view class="flex justify-between"><text class="text-[#8E93A4]">消费金额</text><text class="font-mono-num text-[#F3F4F8] font-semibold">{{ fmt(picked.amount) }}</text></view>
+        <view v-if="picked.remark" class="flex justify-between gap-2"><text class="text-[#8E93A4] shrink-0">备注</text><text class="text-[#F3F4F8] truncate">{{ picked.remark }}</text></view>
+        <view v-if="picked.itemsSummary && picked.itemsSummary.length" class="pt-1 border-t border-white/[0.06] text-[10.5px] text-[#CFD6E6]">
+          消费明细：{{ picked.itemsSummary.join('、') }}
+        </view>
+      </view>
+
+      <!-- 下方：可复台账单选择列表 -->
       <view class="space-y-2">
+        <view class="text-[11px] text-[#8E93A4]">切换已清台账单</view>
         <view
           v-for="(c, idx) in candidates"
           :key="c.orderId"
@@ -58,27 +92,6 @@ function onConfirm() {
           </view>
           <view class="text-[10.5px] text-[#8E93A4] truncate">营销 {{ c.staffName }} · {{ c.customerName }} · {{ c.guests }}人</view>
         </view>
-      </view>
-
-      <!-- 选中账单的开台与消费详情 -->
-      <view v-if="picked" class="k63-reopen-detail">
-        <view class="text-[11px] text-[#8E93A4]">选中账单开台信息</view>
-        <view class="flex justify-between"><text class="text-[#8E93A4]">营销归属</text><text class="text-[#F3F4F8]">{{ picked.staffName }}</text></view>
-        <view class="flex justify-between"><text class="text-[#8E93A4]">客人信息</text><text class="text-[#F3F4F8]">{{ picked.customerName }} · {{ picked.guests }}位</text></view>
-        <view class="flex justify-between"><text class="text-[#8E93A4]">开台 / 清台</text><text class="font-mono-num text-[#F3F4F8]">{{ picked.openedAt || '--:--' }} → {{ picked.closedAt || '--:--' }}</text></view>
-        <view class="flex justify-between"><text class="text-[#8E93A4]">消费金额</text><text class="font-mono-num text-[#F3F4F8] font-semibold">{{ fmt(picked.amount) }}</text></view>
-        <view v-if="picked.remark" class="flex justify-between gap-2"><text class="text-[#8E93A4] shrink-0">备注</text><text class="text-[#F3F4F8] truncate">{{ picked.remark }}</text></view>
-        <view v-if="picked.itemsSummary && picked.itemsSummary.length" class="pt-1 border-t border-white/[0.06] text-[10.5px] text-[#CFD6E6]">
-          消费明细：{{ picked.itemsSummary.join('、') }}
-        </view>
-      </view>
-
-      <view v-if="isOccupied" class="k63-void-tip">
-        当前 {{ tid }} 桌已有客人在座，复台将自动生成独立复台桌（如 {{ tid }}-复1），不影响现有客人消费。
-      </view>
-
-      <view class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center font-medium" data-qa="reopen-confirm-btn" @click="onConfirm()">
-        {{ isOccupied ? '确认复台（生成独立复台桌）' : '确认复台至 ' + tid }}
       </view>
     </view>
   </view>

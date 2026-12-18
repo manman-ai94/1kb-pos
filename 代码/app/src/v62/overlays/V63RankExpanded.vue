@@ -7,7 +7,21 @@ import { fmt } from '../core'
 import { live } from '../live'
 import { v63RankUi, selectV63RankSeat, v63StaffKey } from '../logic/board63'
 
-const props = defineProps<{ p: any }>()
+const props = defineProps<{ p: any; rowIdx?: number }>()
+const qaIdx = computed(() => (props.rowIdx == null ? 0 : props.rowIdx))
+// 0.9.11 #8 计提/不计提/扣减/有效/充值 五项数据收进点击营销展开后展示，折叠列表保持极简清爽
+const perf5 = computed(() => {
+  const p = props.p || {}
+  return [
+    { k: '计提', v: p.commAmt, qa: 'comm' },
+    { k: '不计提', v: p.nonCommAmt, qa: 'noncomm' },
+    { k: '扣减', v: p.deductAmt, qa: 'deduct' },
+    { k: '有效', v: p.effAmt, qa: 'eff' },
+    { k: '充值', v: p.effAmt != null ? p.topupAmt : null, qa: 'topup' },
+  ].filter((x) => x.v != null)
+})
+const perfCls = (x: any) => (x.qa === 'eff' ? 'text-[#F4F6FA] font-semibold' : x.qa === 'deduct' && x.v > 0 ? 'text-[#E5687D]' : 'text-[#CFD6E6]')
+const perfTxt = (x: any) => (x.qa === 'deduct' && x.v > 0 ? '−' + fmt(x.v) : fmt(x.v))
 const bills = computed<any[]>(() => props.p.bills || [])
 const key = computed(() => v63StaffKey(props.p))
 const activeIdx = computed(() => Math.min(v63RankUi().activeBillIdx[key.value] || 0, Math.max(0, bills.value.length - 1)))
@@ -43,9 +57,21 @@ const payMethods = computed<any[]>(() => {
 
 <template>
   <view v-if="!bills.length" class="k63-tm-acc-box" @click.stop>
+    <view v-if="perf5.length" class="flex items-center justify-between gap-1 pb-2 mb-1 border-b border-white/[0.06] font-mono-num" :data-qa="'rank-perf5-' + qaIdx">
+      <view v-for="x in perf5" :key="x.qa" class="flex flex-col items-center min-w-0 flex-1" :data-qa="'rank-perf-' + x.qa + '-' + qaIdx">
+        <text class="text-[10px] text-[#8E95A8]">{{ x.k }}</text>
+        <text class="text-[11px] truncate" :class="perfCls(x)">{{ perfTxt(x) }}</text>
+      </view>
+    </view>
     <view class="text-[11px] text-[#63697B] py-2 text-center">暂无对应桌台</view>
   </view>
   <view v-else class="k63-tm-acc-box" data-qa="rank-expanded" @click.stop>
+    <view v-if="perf5.length" class="flex items-center justify-between gap-1 pb-2.5 mb-2 border-b border-white/[0.06] font-mono-num" :data-qa="'rank-perf5-' + qaIdx">
+      <view v-for="x in perf5" :key="x.qa" class="flex flex-col items-center min-w-0 flex-1" :data-qa="'rank-perf-' + x.qa + '-' + qaIdx">
+        <text class="text-[10px] text-[#8E95A8]">{{ x.k }}</text>
+        <text class="text-[11px] truncate" :class="perfCls(x)">{{ perfTxt(x) }}</text>
+      </view>
+    </view>
     <!-- 上排：纯桌号切换胶囊（充卡归入对应桌台明细） -->
     <view class="k63-tm-seat-row no-scrollbar">
       <view v-for="(x, idx) in bills" :key="idx" class="k63-tm-seat-chip font-mono-num shrink-0" :class="chipCls(x, idx)" :data-qa="'rank-seat-' + idx" @click.stop="selectV63RankSeat(key, idx)">{{ cardBill(x) ? x.table + '·扣卡' : x.table }}</view>

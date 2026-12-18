@@ -155,8 +155,8 @@ const topEv = computed(() => (state.liveEvents || []).find((e: any) => e.kind !=
       <text class="text-[#FF8DA3] shrink-0 whitespace-nowrap">{{ topEv.cta }} ›</text>
     </view>
 
-    <!-- 0.9.3 #9 待收现金横滑区：状态栏下面、桌台网格上面；多单左右滑；能收现金的点卡片直接确认收现，不能的只看 -->
-    <view v-if="cashCallList.length > 0" class="mx-5 mt-2 shrink-0 fade-in" data-qa="tables-cash-strip">
+    <!-- 0.9.3 #9 & 0.9.11 #9 待收现金横滑区：与下方桌台网格 14px 严格对齐、底留深黑呼吸边；点「全部」打开图形网格总览 -->
+    <view v-if="cashCallList.length > 0" class="shrink-0 fade-in" style="margin:8px 14px 4px;padding-bottom:8px;border-bottom:0.5px solid rgba(255,255,255,0.06);" data-qa="tables-cash-strip">
       <view class="flex items-center justify-between text-[11px] mb-1.5">
         <view class="flex items-center gap-1.5 min-w-0">
           <view class="w-1.5 h-1.5 rounded-full shrink-0 bg-[#C4253D]"></view>

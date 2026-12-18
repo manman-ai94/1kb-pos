@@ -22,16 +22,6 @@ const booked = computed(() => v63BookedTotal())
 const open = (p: any) => v63RankUi().expandedStaff === v63StaffKey(p)
 const rankTxt = (idx: number) => (idx === 0 ? 'NO.1' : String(idx + 1).padStart(2, '0'))
 const barW = (p: any) => Math.max(8, Math.round((effOf(p) / maxAmt.value) * 100))
-// 0.9.3 #12 每人五项业绩：计提 / 不计提 / 扣减 / 有效（= 计提 − 扣减）/ 充值
-const perf5 = (p: any) => [
-  { k: '计提', v: p.commAmt, qa: 'comm' },
-  { k: '不计提', v: p.nonCommAmt, qa: 'noncomm' },
-  { k: '扣减', v: p.deductAmt, qa: 'deduct' },
-  { k: '有效', v: p.effAmt, qa: 'eff' },
-  { k: '充值', v: p.effAmt != null ? p.topupAmt : null, qa: 'topup' },
-].filter((x) => x.v != null)
-const perfCls = (x: any) => (x.qa === 'eff' ? 'text-[#F4F6FA] font-semibold' : x.qa === 'deduct' && x.v > 0 ? 'text-[#E5687D]' : 'text-[#CFD6E6]')
-const perfTxt = (x: any) => (x.qa === 'deduct' && x.v > 0 ? '−' + fmt(x.v) : fmt(x.v))
 const hasPerf5 = computed(() => teamSorted.value.some((p: any) => p.effAmt != null))
 </script>
 
@@ -96,13 +86,7 @@ const hasPerf5 = computed(() => teamSorted.value.some((p: any) => p.effAmt != nu
               <view class="k63-tm-champ-bar">
                 <view class="h-full rounded-full k63-ratio-s1" :style="'width:' + (idx === 0 ? 100 : barW(p)) + '%'"></view>
               </view>
-              <view v-if="perf5(p).length" class="flex items-center justify-between gap-1 mt-2 font-mono-num" :data-qa="'rank-perf5-' + idx">
-                <view v-for="x in perf5(p)" :key="x.qa" class="flex flex-col items-center min-w-0 flex-1" :data-qa="'rank-perf-' + x.qa + '-' + idx">
-                  <text class="text-[10px] text-[#8E95A8]">{{ x.k }}</text>
-                  <text class="text-[11px] truncate" :class="perfCls(x)">{{ perfTxt(x) }}</text>
-                </view>
-              </view>
-              <V63RankExpanded v-if="open(p)" :p="p" />
+              <V63RankExpanded v-if="open(p)" :p="p" :row-idx="idx" />
             </view>
           </view>
           <view v-else class="py-10 text-center text-xs text-[#63697B]">暂无业绩记录</view>

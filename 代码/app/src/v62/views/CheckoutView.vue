@@ -176,6 +176,14 @@ function onTapChannel(ch: 'wx' | 'ali') {
   openWhiteQrPaymentModal(dueNum.value, ch)
 }
 
+function onTapCredit() {
+  if (!m.value) return
+  if (m.value.groupDue > 0) return showToast('含未核销团购套餐，请先验券后再签单', true)
+  if (m.value.linkedT) return showToast('联台合并结账不可直接签单，请先取消合并逐桌签单', true)
+  if (state.checkout.splitMode && !state.checkout.splitSelected.length) return showToast('请先勾选要分账结算的酒水', true)
+  openCreditSignerModal(dueNum.value)
+}
+
 function doConfirmMix() {
   const info = mixModal.value
   if (!info) return
@@ -327,7 +335,7 @@ function doConfirmMix() {
       <!-- 会员卡（查余额+验证码扣款） / 签单 -->
       <view v-if="memberBtn || cashier" class="k63-pay-grid2">
         <view v-if="memberBtn" class="as-btn k63-pay-sub k63-pay-mem" data-qa="checkout-member" @click="onTapMemberPay()">会员卡扣款</view>
-        <view v-if="cashier" class="as-btn k63-pay-sub" @click="openCreditSignerModal(dueNum)">签单挂账</view>
+        <view v-if="cashier" class="as-btn k63-pay-sub" @click="onTapCredit()">签单挂账</view>
       </view>
     </view>
 

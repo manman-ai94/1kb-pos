@@ -56,13 +56,12 @@ const qrSetDue = computed(() => (live.on && state.qrDue != null ? state.qrSetDue
 const qrAmt = computed(() => (live.on && state.qrDue != null ? state.qrDue : Math.max(0, unpaid.value - setLeft.value)))
 watch(() => [qrOnly.value, t.value && t.value.id, state.activeSubBillIdx, unpaid.value], () => { if (live.on && qrOnly.value && t.value) loadQrDue(t.value.id) }, { immediate: true })
 
-// 同桌今晚已翻台结清的历史账单（来自 state.orders 中同桌号未冲红订单，或样板挂载的 t.turnedBills）
+// 0.9.11 #7 同桌今晚已翻台结清的全部历史账单（默认展示最近 4 条，多于 4 条点「更多」展开选择查看）
 const turnedBills = computed<any[]>(() => {
   if (!t.value) return []
   if (Array.isArray(t.value.turnedBills) && t.value.turnedBills.length) return t.value.turnedBills
   return (state.orders || [])
     .filter((o: any) => o && o.table === t.value.id && !o.reversed && o.status !== 'credit_pending')
-    .slice(0, 4)
     .map((o: any, idx: number) => ({
       id: 'turn_' + (o.id || idx),
       rawOrderId: o.id || '',
@@ -77,6 +76,14 @@ const turnedBills = computed<any[]>(() => {
       gifts: Array.isArray(o._gifts) ? o._gifts : null,
     }))
 })
+const turnMoreOpen = ref(false)
+const visibleTurnedBills = computed<any[]>(() => turnedBills.value.slice(0, 4))
+const extraTurnedBills = computed<any[]>(() => turnedBills.value.slice(4))
+const activeExtraTurnIdx = computed(() => {
+  if (!viewingTurnId.value) return -1
+  return extraTurnedBills.value.findIndex((x: any) => x.id === viewingTurnId.value)
+})
+watch(() => t.value && t.value.id, () => { turnMoreOpen.value = false })
 
 // viewingTurnId === '' 表示看当前在座账单（可按 subBills 切换拼台）；非空表示查看同桌某轮已翻台历史单（只读）
 const viewingTurnId = ref<string>('')
@@ -909,15 +916,24 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
               <text class="k63-td-bill-amt">{{ fmtTabYuan(t.subBills.length > 1 ? subBillTotalAmt(s) : spend) }}</text>
             </view>
             <view
-              v-for="(tb, tidx) in turnedBills"
+              v-for="(tb, tidx) in visibleTurnedBills"
               :key="tb.id"
               class="k63-td-bill-chip k63-td-bill-turn font-mono-num"
               :class="viewingTurnId === tb.id ? 'k63-td-bill-on' : ''"
               :data-qa="'td-bill-turn-' + tidx"
-              @click="switchToTurnBill(tb.id)"
+              @click="switchToTurnBill(tb.id); turnMoreOpen = false"
             >
               <text>翻台#{{ turnedBills.length - tidx }}</text>
               <text class="k63-td-bill-amt">{{ fmtTabYuan(tb.total) }}</text>
+            </view>
+            <view
+              v-if="extraTurnedBills.length > 0"
+              class="k63-td-bill-chip k63-td-bill-turn font-mono-num"
+              :class="turnMoreOpen || activeExtraTurnIdx >= 0 ? 'k63-td-bill-on' : ''"
+              data-qa="td-bill-turn-more"
+              @click="turnMoreOpen = !turnMoreOpen"
+            >
+              <text>{{ activeExtraTurnIdx >= 0 ? '翻台#' + (turnedBills.length - 4 - activeExtraTurnIdx) : '更多(' + extraTurnedBills.length + ')' }} {{ turnMoreOpen ? '▴' : '▾' }}</text>
             </view>
           </view>
           <text class="k63-td-meta font-mono-num truncate" @click="liveOn.on && openCustomerNote(t.id)">{{ t.vipHint ? t.vipHint.split(' · ')[0] + ' · ' : '' }}{{ t.minSpend > 0 ? (minGap > 0 ? '低消差' + fmt(minGap) : '低消已达') : '无低消' }}</text>
@@ -925,6 +941,26 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
         <view v-else-if="!activeTurnBill" class="k63-td-sub-row">
           <text class="k63-td-meta font-mono-num truncate">{{ t.staff || '未认领' }} · {{ t.minSpend > 0 ? (minGap > 0 ? '低消差 ' + fmt(minGap) : '低消已达') : '无低消' }}{{ t.openedAt ? ' · ' + t.openedAt + '开' : '' }}</text>
           <text v-if="t.vipHint" class="k63-td-vip-inline truncate" @click="liveOn.on && openCustomerNote(t.id)">{{ t.vipHint.split(' · ')[0] }}</text>
+        </view>
+        <!-- 0.9.11 #7 多于 4 条翻台历史时点开展开选择列表（置于 v-if/v-else-if 链外防打断配对） -->
+        <view v-if="hasMultiBills && turnMoreOpen && extraTurnedBills.length > 0" class="mt-1.5 p-2 rounded-xl bg-white/[0.04] border border-white/[0.08] space-y-1.5" data-qa="td-turn-more-panel">
+          <view class="flex items-center justify-between text-[10.5px] text-[#8E93A4]">
+            <text>更早清台记录（共 {{ extraTurnedBills.length }} 条）</text>
+            <text class="text-[#CFD6E6]" @click="turnMoreOpen = false">收起</text>
+          </view>
+          <view class="flex flex-wrap gap-1.5">
+            <view
+              v-for="(tb, eidx) in extraTurnedBills"
+              :key="tb.id"
+              class="k63-td-bill-chip k63-td-bill-turn font-mono-num"
+              :class="viewingTurnId === tb.id ? 'k63-td-bill-on' : ''"
+              :data-qa="'td-bill-turn-extra-' + eidx"
+              @click="switchToTurnBill(tb.id); turnMoreOpen = false"
+            >
+              <text>翻台#{{ turnedBills.length - 4 - eidx }}</text>
+              <text class="k63-td-bill-amt">{{ fmtTabYuan(tb.total) }}</text>
+            </view>
+          </view>
         </view>
         <view v-if="!activeTurnBill && t.remark" class="k63-td-remark truncate">备注：{{ t.remark }}</view>
 
