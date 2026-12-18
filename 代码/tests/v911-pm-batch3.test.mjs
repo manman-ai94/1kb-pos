@@ -10,7 +10,7 @@ import { call, createShops, addStaff, addGroupon, setModules, rid, sql } from '.
 
 const WX = 1
 const CASH = 3
-let ctx, A, manager, waiter, hall
+let ctx, A, manager, waiter, refundOnlyStaff, hall
 const p = {}
 const T = {}
 let grouponSetId
@@ -50,6 +50,7 @@ before(async () => {
   })
   manager = await addStaff(A, '店长小周', { canVoid: true, canGift: true, canRefund: true, canShift: true, canSeeSales: true, canAdmin: true, canCash: true })
   waiter = await addStaff(A, '服务员阿明', { canVoid: false, canGift: true, canRefund: false, canCash: false })
+  refundOnlyStaff = await addStaff(A, '仅退款无退单', { canVoid: false, canGift: false, canRefund: true, canCash: true })
   // 设未结自动取消时间为 15 分钟
   ok(await post(A, '/bar/shop/unpaid-cancel', { minutes: 15 }), '设置未结超时15分钟')
 })
@@ -134,6 +135,10 @@ test('Bug#1b & 1c 撤销验券（扫码新挂团购）：自动作废 0 损耗 +
   const gp = info.payments.find((x) => x.method === 4 && x.couponCode === code)
   assert.ok(gp, '找到扫码新挂团购收款')
 
+  // Opus 5.5 P1 防跑冒滴漏红线：仅有退款权但无退单权员工严禁撤销并自动作废已出票的扫码新挂团购
+  const denyOnlyRefund = await post(refundOnlyStaff, '/bar/pay/undo-groupon', { paymentId: gp.id, reason: '越权作废', requestId: rid() })
+  assert.notEqual(denyOnlyRefund.code, 0, '仅有退款权但无退单权应拦截扫码新挂撤销自动作废')
+
   // 8 并发不同 requestId 同时撤销同一笔，只允许成功 1 次
   const results = await Promise.all(
     Array.from({ length: 8 }, () => post(A, '/bar/pay/undo-groupon', { paymentId: gp.id, reason: '并发撤销', requestId: rid() }))
@@ -142,13 +147,14 @@ test('Bug#1b & 1c 撤销验券（扫码新挂团购）：自动作废 0 损耗 +
   assert.equal(wins.length, 1, `8 并发撤销只允许成功 1 次，实际 ${wins.length}`)
   assert.equal(wins[0].data.autoVoidedItem, true, '扫码新挂商品应自动作废')
 
-  // 核对账务：总金额回到单点 8000，无退品损耗记录
+  // 核对账务：总金额回到单点 8000，并写入出品后退风控留痕供老板查漏
   info = await payInfo(orderId)
   assert.equal(info.total, 8000, '自动作废后总金额精确回到 8000 分')
   assert.equal(info.grouponAmount, 0, 'grouponAmount 归零')
   assert.equal(info.setDue, 0, 'setDue 归零')
   assert.equal(info.normalDue, 8000, '单点应收仍为 8000 分')
-  assert.equal((info.adjusts || []).length, 0, '自动作废扫码新挂团购不记退品损耗')
+  assert.equal((info.adjusts || []).length, 1, '已出票扫码新挂自动作废写入 1 条风控退单留痕')
+  assert.equal(info.adjusts[0].afterMade, true, '风控退单留痕标明出品后退')
 
   const detail = await getOrder(orderId)
   const setRow = detail.batches.flatMap((b) => b.items).find((it) => it.id === scanRes.itemId)

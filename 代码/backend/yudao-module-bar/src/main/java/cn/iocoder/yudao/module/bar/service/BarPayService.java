@@ -4,6 +4,7 @@ import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarGrouponDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderAdjustDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDiscountLogDO;
@@ -234,6 +235,10 @@ public class BarPayService {
     private TransactionTemplate transactionTemplate;
     @Resource
     private BarPermService permService;
+    @Resource
+    private cn.iocoder.yudao.module.bar.dal.mysql.BarOrderAdjustMapper adjustMapper;
+    @Resource
+    private BarTotalChangeNotifier totalNotifier;
     @Resource
     private BarShiftLock shiftLock;
     @Resource
@@ -2921,6 +2926,8 @@ public class BarPayService {
                     setBatch = setItem.getBatchId() == null ? null : batchMapper.selectById(setItem.getBatchId());
                     if (setBatch != null && "团购扫码核销".equals(setBatch.getRemark())
                             && couponQuery.recordedOf(orderId, setItem.getId()) <= 1) {
+                        // Opus 5.5 P1 防跑冒滴漏红线：扫码新挂套餐已出吧台票，撤销自动作废必须同时具备「退款 + 退单」双权限
+                        permService.requireVoid();
                         shouldAutoVoid = true;
                         setChildren = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
                                 .eq(BarOrderItemDO::getOrderId, orderId)
@@ -2946,14 +2953,16 @@ public class BarPayService {
             // 1) 标准红冲该团购券收款（写 BarRefundDO、置 coupon_active=null、扣回 grouponPaid）
             Long refundId = refund(paymentId, payment.getAmount(), finalReason, rid, null, null, null);
 
-            // 2) 若为扫码新挂且撤销后该行已核张数归零，原子作废该扫码新挂套餐行及子杯（0 损耗）
+            // 2) 若为扫码新挂且撤销后该行已核张数归零，原子作废该扫码新挂套餐行及子杯，并按是否已出品记入退单风控账本
             boolean autoVoided = false;
             if (shouldAutoVoid && setItem != null && couponQuery.recordedOf(orderId, setItem.getId()) == 0) {
                 int removeAmt = nz(setItem.getAmount());
+                int availSetQty = Math.max(0, nz(setItem.getQuantity()) - nz(setItem.getVoidQuantity()));
+                boolean batchMade = setBatch != null && Boolean.TRUE.equals(setBatch.getMade());
                 BarOrderItemDO updSet = new BarOrderItemDO();
                 updSet.setId(setItem.getId());
                 updSet.setVoidQuantity(nz(setItem.getQuantity()));
-                updSet.setVoidMadeQuantity(nz(setItem.getVoidMadeQuantity()));
+                updSet.setVoidMadeQuantity(batchMade ? nz(setItem.getQuantity()) : nz(setItem.getVoidMadeQuantity()));
                 updSet.setAmount(0);
                 itemMapper.updateById(updSet);
                 for (BarOrderItemDO cup : setChildren) {
@@ -2963,7 +2972,7 @@ public class BarPayService {
                     BarOrderItemDO updCup = new BarOrderItemDO();
                     updCup.setId(cup.getId());
                     updCup.setVoidQuantity(nz(cup.getQuantity()));
-                    updCup.setVoidMadeQuantity(nz(cup.getVoidMadeQuantity()));
+                    updCup.setVoidMadeQuantity(batchMade ? nz(cup.getQuantity()) : nz(cup.getVoidMadeQuantity()));
                     updCup.setAmount(0);
                     itemMapper.updateById(updCup);
                 }
@@ -2972,6 +2981,30 @@ public class BarPayService {
                             .eq(BarOrderBatchDO::getId, setBatch.getId())
                             .set(BarOrderBatchDO::getItemCount, 0)
                             .set(BarOrderBatchDO::getAmount, 0));
+                }
+                if (availSetQty > 0) {
+                    BarShiftLock.Held held = shiftLock.hold("撤销验券作废");
+                    String adjReason = ("撤销验券自动作废：" + finalReason);
+                    if (adjReason.length() > REASON_MAX) {
+                        adjReason = adjReason.substring(0, REASON_MAX);
+                    }
+                    BarOrderAdjustDO adj = new BarOrderAdjustDO();
+                    adj.setOrderId(orderId);
+                    adj.setBatchId(setItem.getBatchId());
+                    adj.setItemId(setItem.getId());
+                    adj.setType(BarOrderAdjustDO.TYPE_VOID);
+                    adj.setProductName(setItem.getProductName() == null ? "团购套餐" : setItem.getProductName());
+                    adj.setQuantity(availSetQty);
+                    adj.setAmount(removeAmt);
+                    adj.setReason(adjReason);
+                    adj.setOperatedBy(SecurityFrameworkUtils.getLoginUserId());
+                    adj.setOperatedAt(LocalDateTime.now());
+                    adj.setShiftId(held.id());
+                    adj.setBizDate(held.bizDate());
+                    adj.setFromGift(false);
+                    adj.setAfterMade(batchMade);
+                    adj.setVoidPart(BarOrderAdjustDO.VOID_PART_CHARGED);
+                    adjustMapper.insert(adj);
                 }
                 BarOrderDO freshOrder = orderMapper.selectById(orderId);
                 int newTotal = Math.max(0, nz(freshOrder.getTotalAmount()) - removeAmt);
@@ -2982,6 +3015,7 @@ public class BarPayService {
                         .set(BarOrderDO::getGrouponAmount, newSet));
                 freshOrder.setTotalAmount(newTotal);
                 freshOrder.setGrouponAmount(newSet);
+                totalNotifier.changed(freshOrder);
                 afterTotalChanged(freshOrder, false, true);
                 autoVoided = true;
             }

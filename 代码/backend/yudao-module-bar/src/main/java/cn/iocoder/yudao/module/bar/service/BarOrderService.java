@@ -601,11 +601,16 @@ public class BarOrderService {
         }
         List<BarOrderDO> all = new ArrayList<>(siblings(seen));
         all.add(seen);
-        BarOrderDO main = all.stream().filter(o -> o.getTableId().equals(o.getOpenKey())).findFirst()
-                .orElse(all.stream().min(Comparator.comparing(BarOrderDO::getId)).get());
+        // Opus 5.5 P2-#4：主单已结清留桌（STATUS_PAID）时，合并拼台只从进行中（STATUS_OPEN）子单里选并入目标
+        List<BarOrderDO> openList = all.stream().filter(o -> o.getStatus() == BarOrderDO.STATUS_OPEN).toList();
+        if (openList.size() < 2) {
+            return;
+        }
+        BarOrderDO main = openList.stream().filter(o -> o.getTableId().equals(o.getOpenKey())).findFirst()
+                .orElse(openList.stream().min(Comparator.comparing(BarOrderDO::getId)).get());
         transactionTemplate.executeWithoutResult(tx -> {
-            for (BarOrderDO o : all) {
-                if (!o.getId().equals(main.getId()) && o.getStatus() == BarOrderDO.STATUS_OPEN) {
+            for (BarOrderDO o : openList) {
+                if (!o.getId().equals(main.getId())) {
                     mergeOrder(o.getId(), main.getId(), true);
                 }
             }
@@ -1903,18 +1908,42 @@ public class BarOrderService {
             orderMapper.updateById(oUpd);
             order.setTotalAmount(afterTotal);
             order.setGrouponAmount(afterSet);
-            // 0.9.11 Bug#2：手动取消未结批次通过全部校验时，同一锁单事务内原子撤回本单挂起的待收现金呼叫，防吧台并发入箱
+            totalNotifier.changed(order);
+            payService.afterTotalChanged(order, false, true);
+            // 0.9.11 Bug#2 + Opus 5.5 P2-#3：手动取消未结批次通过后，仅当取消后整单单点欠款归零，或呼叫的 cashItems 全属本批次时，才原子撤回待收现金呼叫（防误撤同桌其余后结批次的余款呼叫）
             if (!autoTimeout) {
-                liveEventMapper.update(null, new LambdaUpdateWrapper<BarLiveEventDO>()
+                boolean zeroNormalDue = payService.quote(order).getNormalDue() <= 0;
+                List<BarLiveEventDO> openCash = liveEventMapper.selectList(new LambdaQueryWrapperX<BarLiveEventDO>()
                         .eq(BarLiveEventDO::getKind, BarCashCallService.KIND_CASH)
                         .eq(BarLiveEventDO::getOrderId, order.getId())
                         .eq(BarLiveEventDO::getStatus, BarLiveEventDO.STATUS_OPEN)
-                        .set(BarLiveEventDO::getStatus, BarLiveEventDO.STATUS_DONE)
-                        .set(BarLiveEventDO::getHandledBy, SecurityFrameworkUtils.getLoginUserId())
-                        .set(BarLiveEventDO::getHandledAt, LocalDateTime.now()));
+                        .last("FOR UPDATE"));
+                for (BarLiveEventDO ev : openCash) {
+                    boolean onlyThisBatch = false;
+                    if (ev.getCashItems() != null && !ev.getCashItems().isBlank()) {
+                        onlyThisBatch = true;
+                        for (String tok : ev.getCashItems().split(",")) {
+                            try {
+                                if (!batchItemIds.contains(Long.valueOf(tok.trim()))) {
+                                    onlyThisBatch = false;
+                                    break;
+                                }
+                            } catch (NumberFormatException e) {
+                                onlyThisBatch = false;
+                                break;
+                            }
+                        }
+                    }
+                    if (zeroNormalDue || onlyThisBatch) {
+                        liveEventMapper.update(null, new LambdaUpdateWrapper<BarLiveEventDO>()
+                                .eq(BarLiveEventDO::getId, ev.getId())
+                                .eq(BarLiveEventDO::getStatus, BarLiveEventDO.STATUS_OPEN)
+                                .set(BarLiveEventDO::getStatus, BarLiveEventDO.STATUS_DONE)
+                                .set(BarLiveEventDO::getHandledBy, SecurityFrameworkUtils.getLoginUserId())
+                                .set(BarLiveEventDO::getHandledAt, LocalDateTime.now()));
+                    }
+                }
             }
-            totalNotifier.changed(order);
-            payService.afterTotalChanged(order, false, true);
             return true;
         }));
     }
