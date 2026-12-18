@@ -163,8 +163,9 @@ public class BarMemberService implements BarMemberHook {
         if (staffId != null && !staffId.equals(me) && staffMapper.selectCount(BarStaffDO::getUserId, staffId) == 0) {
             throw exception(ORDER_STAFF_INVALID);
         }
+        String rid = requestId == null || requestId.isBlank() ? null : requestId.trim();
         // 同一个编号已经充过了（先后两次点）：直接回上一次的结果，不碰班次也不碰卡
-        Long replay = replayOfTopup(requestId, ph, principal, g, staff, table);
+        Long replay = replayOfTopup(rid, ph, principal, g, staff, table);
         if (replay != null) {
             return replay;
         }
@@ -193,7 +194,7 @@ public class BarMemberService implements BarMemberHook {
             upd.set(BarMemberCardDO::getName, nm);
         }
         cardMapper.update(null, upd);
-        Long txnId = insert(card.getId(), BarMemberTxnDO.TYPE_TOPUP, principal, g, payMethod, null, null, null, held.id(), held.bizDate(), null, requestId,
+        Long txnId = insert(card.getId(), BarMemberTxnDO.TYPE_TOPUP, principal, g, payMethod, null, null, null, held.id(), held.bizDate(), null, rid,
                 staff, table);
         // 0.9.2 #3：命中附赠商品券的充值方案时，自动签发系统商品券并绑定会员手机号
         presetService.list().stream()
@@ -206,9 +207,10 @@ public class BarMemberService implements BarMemberHook {
     /** 撤回一笔充值：卡里的本金、赠送都还够这一笔的数才撤得了。记在现在这一班；现金的从这一班的应有现金里减 */
     @Transactional(rollbackFor = Exception.class)
     public Long undoTopup(Long txnId, String reason, String requestId) {
+        String rid = requestId == null || requestId.isBlank() ? null : requestId.trim();
         // 同一个编号已经撤过了（先后两次点）：直接回上一次的结果
-        if (requestId != null) {
-            BarMemberTxnDO done = txnMapper.selectOne(BarMemberTxnDO::getRequestId, requestId);
+        if (rid != null) {
+            BarMemberTxnDO done = txnMapper.selectOne(BarMemberTxnDO::getRequestId, rid);
             if (done != null) {
                 if (done.getType() == BarMemberTxnDO.TYPE_UNDO && txnId != null && txnId.equals(done.getRefTxnId())) {
                     return done.getId();
@@ -243,7 +245,7 @@ public class BarMemberService implements BarMemberHook {
         String note = reason == null || reason.isBlank() ? null : reason.trim().substring(0, Math.min(64, reason.trim().length()));
         // 0.6.4：撤回带上原来那一笔的业绩归属员工和桌号，业绩、提成冲减到原归属员工头上（老数据没记归属的，算经手人）
         return insert(card.getId(), BarMemberTxnDO.TYPE_UNDO, -topup.getPrincipalDelta(), -topup.getGiftDelta(), topup.getPayMethod(),
-                null, null, txnId, held.id(), held.bizDate(), note, requestId,
+                null, null, txnId, held.id(), held.bizDate(), note, rid,
                 topup.getStaffId() != null ? topup.getStaffId() : topup.getOperatorId(), topup.getTableNo());
     }
 

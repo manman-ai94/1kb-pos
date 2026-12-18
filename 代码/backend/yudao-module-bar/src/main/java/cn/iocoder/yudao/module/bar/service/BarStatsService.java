@@ -592,16 +592,17 @@ public class BarStatsService {
         BossBoard board = new BossBoard();
         board.setBizDate(today);
         board.setWeekday(today.getDayOfWeek().getValue());
-        Money money = money(day);
-        board.setToday(money.net());
-        // 跟上周同一个营业日比，只比到上周的这个钟点，不然拿半天比一整天不公平
-        board.setLastWeekSameTime(receivedBefore(today.minusDays(7), now.minusDays(7)));
+        Money all = money(day);
+        Money cashOnly = all.withoutMember();
+        board.setToday(cashOnly.net());
+        // 跟上周同一个营业日比，只比到上周的这个钟点，不然拿半天比一整天不公平（与 pulse/交班单统一剔除会员卡消费）
+        board.setLastWeekSameTime(receivedBeforeCash(today.minusDays(7), now.minusDays(7)));
         // 本周、本月都从同一个"今天"推，免得中途有人开班交班，几个数各算各的
-        board.setWeek(received(new DateRange(today.with(DayOfWeek.MONDAY), today)));
-        board.setMonth(received(new DateRange(today.withDayOfMonth(1), today)));
+        board.setWeek(receivedCash(new DateRange(today.with(DayOfWeek.MONDAY), today)));
+        board.setMonth(receivedCash(new DateRange(today.withDayOfMonth(1), today)));
 
-        // 今天每个钟头的实收：从今天最早那一班开班的那个钟头画起，画到现在
-        LocalDateTime start = trendStart(today, money);
+        // 今天每个钟头的实收：从今天最早那一班开班的那个钟头画起，画到现在（剔除会员卡消费，methods 明细仍保留方式 5 单列）
+        LocalDateTime start = trendStart(today, cashOnly);
         Map<Integer, Integer> byMethod = new TreeMap<>();
         int refundTotal = 0;
         int[] hourly = new int[0];
@@ -614,14 +615,14 @@ public class BarStatsService {
             }
             hourly = new int[(int) Math.max(1, span)];
         }
-        for (BarPaymentDO p : money.payments) {
-            if (hourly.length > 0) {
+        for (BarPaymentDO p : all.payments) {
+            if (hourly.length > 0 && !Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(p.getMethod())) {
                 hourly[hourOf(start, p.getPaidAt(), hourly.length)] += p.getAmount();
             }
             byMethod.merge(p.getMethod(), p.getAmount(), Integer::sum);
         }
-        for (BarRefundDO r : money.refunds) {
-            if (hourly.length > 0) {
+        for (BarRefundDO r : all.refunds) {
+            if (hourly.length > 0 && !Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(r.getMethod())) {
                 hourly[hourOf(start, r.getRefundedAt(), hourly.length)] -= r.getAmount();
             }
             byMethod.merge(r.getMethod(), -r.getAmount(), Integer::sum);
@@ -630,12 +631,12 @@ public class BarStatsService {
         board.setDayStart(start);
         board.setHourly(Arrays.stream(hourly).boxed().toList());
         board.setMethods(byMethod);
-        board.setRefundCount(money.refunds.size());
+        board.setRefundCount(all.refunds.size());
         board.setRefundAmount(refundTotal);
 
         // 今天送了多少、退了多少：赠送是手动送的净数（送了又退只算一次，算退单）；退单全算，其中出品后退单列，按动手退的人拆
         List<BarOrderAdjustDO> adjusts = adjustsByDates(day);
-        Losses losses = lossesOf(adjusts, money.refunds);
+        Losses losses = lossesOf(adjusts, all.refunds);
         board.setGiftCount(losses.getGiftCount());
         board.setGiftAmount(losses.getGiftAmount());
         board.setVoidCount(losses.getVoidCount());
@@ -659,7 +660,7 @@ public class BarStatsService {
 
         // 每个人的业绩、结了几单：今天的结清记录（反结账的减掉），今天"结清之后才退"的钱从原来那几个人头上扣
         List<BarOrderSettleDO> settles = settleService.listByDates(day);
-        board.setStaff(performance(settles, money.refunds.stream().filter(r -> Boolean.TRUE.equals(r.getAfterSettle())).toList(),
+        board.setStaff(performance(settles, all.refunds.stream().filter(r -> Boolean.TRUE.equals(r.getAfterSettle())).toList(),
                 topupsOf(day)));
         board.setOrderCount(settles.stream().mapToInt(BarSettleService::sign).sum());
 

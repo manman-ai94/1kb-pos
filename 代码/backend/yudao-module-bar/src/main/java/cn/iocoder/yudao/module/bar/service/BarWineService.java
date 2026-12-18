@@ -256,31 +256,64 @@ public class BarWineService implements BarVoidCheckHook {
         final String phoneTrim = StrUtil.trim(customerPhone);
         final String resolvedName = StrUtil.isNotBlank(customerName) ? StrUtil.trim(customerName)
                 : (phoneTrim != null && phoneTrim.length() >= 4 ? "尾号" + phoneTrim.substring(phoneTrim.length() - 4) : "客人");
-        return transactionTemplate.execute(tx -> {
-            List<Long> allIds = new ArrayList<>();
-            int idx = 0;
-            for (StoreBatchItem it : items) {
-                if (it == null || it.count() <= 0) {
-                    continue;
-                }
-                if (it.productId() == null) {
-                    throw exception(PRODUCT_NOT_EXISTS);
-                }
-                String subRid = ridPrefix == null ? null : ridPrefix + ":" + (idx++);
-                Long bindOrderId = (orderId != null && it.fromOrder()) ? orderId : null;
-                List<Long> created = store(new StoreCmd(it.productId(), it.productName(), bindOrderId != null ? it.specText() : null,
-                        bindOrderId, null, resolvedName, phoneTrim, 100, it.count(), locker, days, null, subRid));
-                allIds.addAll(created);
+        List<StoreCmd> cmds = new ArrayList<>();
+        int idx = 0;
+        boolean needOrderLock = false;
+        for (StoreBatchItem it : items) {
+            if (it == null || it.count() <= 0) {
+                continue;
             }
-            if (allIds.isEmpty()) {
-                throw exception(WINE_COUNT_INVALID);
+            if (it.productId() == null) {
+                throw exception(PRODUCT_NOT_EXISTS);
             }
-            return allIds;
-        });
+            String subRid = ridPrefix == null ? null : ridPrefix + ":" + (idx++);
+            Long bindOrderId = (orderId != null && it.fromOrder()) ? orderId : null;
+            if (bindOrderId != null) {
+                needOrderLock = true;
+            }
+            StoreCmd cmd = new StoreCmd(it.productId(), it.productName(), bindOrderId != null ? it.specText() : null,
+                    bindOrderId, null, resolvedName, phoneTrim, 100, it.count(), locker, days, null, subRid);
+            validateStoreCmd(cmd);
+            cmds.add(cmd);
+        }
+        if (cmds.isEmpty()) {
+            throw exception(WINE_COUNT_INVALID);
+        }
+        Long userId = SecurityFrameworkUtils.getLoginUserId();
+        final boolean lockFirst = needOrderLock;
+        try {
+            return transactionTemplate.execute(tx -> {
+                // 锁序铁律：凡本批包含单上存酒，必须先锁 bar_order 再按班次锁，严禁先非单上存酒持班次锁后再锁订单引发 AB-BA 死锁
+                if (lockFirst) {
+                    lockOrder(orderId);
+                }
+                List<Long> allIds = new ArrayList<>();
+                for (StoreCmd cmd : cmds) {
+                    String rid = StrUtil.blankToDefault(StrUtil.trim(cmd.requestId()), null);
+                    String sig = rid == null ? null : sigOf(cmd);
+                    allIds.addAll(doStore(cmd, rid, sig, userId));
+                }
+                return allIds;
+            });
+        } catch (DuplicateKeyException e) {
+            if (ridPrefix == null) {
+                throw e;
+            }
+            // 事务外重放比对整批幂等结果，避免嵌套事务吞 DuplicateKeyException 导致 UnexpectedRollbackException(500)
+            List<Long> replayed = new ArrayList<>();
+            for (StoreCmd cmd : cmds) {
+                String rid = StrUtil.blankToDefault(StrUtil.trim(cmd.requestId()), null);
+                List<BarWineDO> done = byRequest(rid);
+                if (done.isEmpty()) {
+                    throw e;
+                }
+                replayed.addAll(sameStore(done, sigOf(cmd), cmd.count(), userId));
+            }
+            return replayed;
+        }
     }
 
-    /** 存酒。返回新存的每一瓶的编号（同一个操作编号重复来的，回上次那几瓶） */
-    public List<Long> store(StoreCmd c) {
+    private void validateStoreCmd(StoreCmd c) {
         if (c.remain() != 100 && !OPENED.contains(c.remain())) {
             throw exception(WINE_REMAIN_INVALID);
         }
@@ -290,6 +323,11 @@ public class BarWineService implements BarVoidCheckHook {
         if (c.photoId() != null && c.count() != 1) {
             throw exception(WINE_PHOTO_ONE_BOTTLE);
         }
+    }
+
+    /** 存酒。返回新存的每一瓶的编号（同一个操作编号重复来的，回上次那几瓶） */
+    public List<Long> store(StoreCmd c) {
+        validateStoreCmd(c);
         String rid = StrUtil.blankToDefault(StrUtil.trim(c.requestId()), null);
         String sig = rid == null ? null : sigOf(c);
         Long userId = SecurityFrameworkUtils.getLoginUserId();
@@ -1553,7 +1591,8 @@ public class BarWineService implements BarVoidCheckHook {
                 .toList();
         if (matched.isEmpty()) {
             if (!owner) {
-                int maxMiss = bumpCardMiss(byCard.stream().map(BarWineDO::getId).toList());
+                // 严格按 id 升序加锁，消除与 smartTake(id ASC) 并发时的 AB-BA 死锁
+                int maxMiss = bumpCardMiss(byCard.stream().map(BarWineDO::getId).distinct().sorted().toList());
                 if (maxMiss >= PHONE_MISS_MAX) {
                     throw exception(WINE_CARD_LOCKED);
                 }

@@ -93,11 +93,11 @@ public class BarSettleService {
         int reduce = nz(order.getReduceAmount());
         int promoOff = nz(order.getPromoOff());
         boolean wipe = Boolean.TRUE.equals(order.getWipeZero());
-        int pay = order.getPayAmount() != null ? order.getPayAmount()
-                : BarPayService.payable(total, setPart, rate, reduce, promoOff, wipe, grouponOff);
         // 6.2 低消补差含在应收里，但它不是优惠：倒推各项优惠时先拿掉
         // 现算（这张单正在结清，还没有它自己的结清记录）；搭台的按整桌算，见 BarMinSpendService
         int minDiff = minSpendService.live(order);
+        int pay = order.getPayAmount() != null ? order.getPayAmount()
+                : BarPayService.payable(total, setPart, rate, reduce, promoOff, wipe, grouponOff) + minDiff;
         Offs offs = offs(total, setPart, rate, reduce, promoOff, wipe, grouponOff, pay - minDiff);
         LocalDateTime first = firstRuleAt(order.getId());
 
@@ -136,7 +136,7 @@ public class BarSettleService {
         s.setPromoBy(order.getPromoBy());
         s.setPromoId(order.getPromoId());
         s.setPromoName(order.getPromoName());
-        s.setItems(snapshot(order.getId(), promoOff));
+        s.setItems(snapshot(order.getId(), offs.promoOff()));
         s.setRuleAt(first != null ? first : at);
         s.setShiftId(held == null ? null : held.id());
         s.setBizDate(held == null ? BarBizDayService.naturalDate(at) : held.bizDate());

@@ -905,12 +905,16 @@ public class BarPayService {
     }
 
     private Long pay(Long orderId, Integer method, Integer amount, String remark, boolean clearTable, String requestId, Long memberCardId, Runnable verifyBeforeNewPay) {
+        String rid = normRid(requestId);
         // 锁单是第一件事。不限状态：上一次可能已经收齐结清了，重试要原样返回
         BarOrderDO order = lockOrder(orderId);
-        if (requestId != null) {
-            BarPaymentDO done = paymentMapper.selectOne(BarPaymentDO::getRequestId, requestId);
+        if (rid != null) {
+            BarPaymentDO done = paymentMapper.selectOne(BarPaymentDO::getRequestId, rid);
             if (done != null) {
-                if (done.getOrderId().equals(orderId) && done.getAmount().equals(amount) && sameMethod(done.getMethod(), method)) {
+                boolean cardOk = !Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(method)
+                        || Objects.equals(done.getMemberCardId(), memberCardId);
+                if (done.getOrderId().equals(orderId) && done.getAmount().equals(amount)
+                        && sameMethod(done.getMethod(), method) && cardOk) {
                     return done.getId();
                 }
                 throw exception(REQUEST_ID_REUSED);
@@ -952,11 +956,15 @@ public class BarPayService {
         payment.setMethod(method);
         payment.setAmount(amount);
         payment.setStatus(scan ? BarPaymentDO.STATUS_PENDING : BarPaymentDO.STATUS_RECEIVED);
-        payment.setRemark(remark == null || remark.isBlank() ? null : remark.trim());
+        String cleanRemark = remark == null || remark.isBlank() ? null : remark.trim();
+        if (DEPOSIT_REMARK.equals(cleanRemark)) {
+            cleanRemark = "收款";
+        }
+        payment.setRemark(cleanRemark);
         // 扫码的"结清并清台"只管这一笔，记在这一笔上；现金当场就办了，不用记
         payment.setClearTable(scan && clearTable);
         payment.setReceivedBy(SecurityFrameworkUtils.getLoginUserId());
-        payment.setRequestId(requestId);
+        payment.setRequestId(rid);
         payment.setMemberCardId(member ? memberCardId : null);
         if (!scan) {
             // 钱当场到了：按住班次（没班自动开一班），记下这笔钱属于哪一班、哪个营业日
@@ -1005,9 +1013,11 @@ public class BarPayService {
         }
         // 3. 单子还能收
         requireOpen(order);
-        // P0-3a：结账页团购券记账同样拦截待审退品（扫码新增团购套餐 KEEP_OPEN 不关单不误拦）
+        // P0-3a：结账页团购券记账同样拦截待审退品（扫码新增团购套餐 KEEP_OPEN 时精准拦目标套餐行待审）
         if (!Boolean.TRUE.equals(KEEP_OPEN.get())) {
             requireNoPendingVoid(orderId);
+        } else if (Integer.valueOf(BarPaymentDO.GROUPON_SET).equals(type) && itemId != null) {
+            requireItemsNotPending(orderId, List.of(itemId));
         }
         if (hasPending(orderId)) {
             throw exception(PAY_HAS_PENDING);
@@ -1424,8 +1434,21 @@ public class BarPayService {
                         refundItemMapper.insert(row);
                     }
                 }
-                // 没结清的单：单点部分空出来了（或者少了一张代金券），单上的代金券跟着重算。结清的单不动（团购优惠跟应收一起定死）
+                // 没结清的单：仅当该笔按品分账收款已全额退清且同批 markItems 净实收归零时，重置对应明细 paidMark=false（避免部分退款误清同批其余仍有效杯的已付标记）；
+                // 单点部分空出来了（或者少了一张代金券），单上的代金券跟着重算。结清的单不动（团购优惠跟应收一起定死）
                 if (!settled) {
+                    boolean fullyRefunded = Math.addExact(payment.getRefundedAmount(), amount) >= payment.getAmount();
+                    if (fullyRefunded && payment.getMarkItems() != null && !payment.getMarkItems().isBlank()
+                            && batchAlreadyPaid(orderId, payment.getMarkItems()) <= 0) {
+                        List<Long> markIds = Arrays.stream(payment.getMarkItems().split(","))
+                                .map(String::trim).filter(s -> !s.isEmpty()).map(Long::valueOf).toList();
+                        if (!markIds.isEmpty()) {
+                            itemMapper.update(null, new LambdaUpdateWrapper<BarOrderItemDO>()
+                                    .eq(BarOrderItemDO::getOrderId, orderId)
+                                    .in(BarOrderItemDO::getId, markIds)
+                                    .set(BarOrderItemDO::getPaidMark, false));
+                        }
+                    }
                     voucherFit.fit(order);
                 }
                 return refund.getId();
@@ -2536,12 +2559,16 @@ public class BarPayService {
         if (itemIds == null || itemIds.isEmpty()) {
             throw exception(SPLIT_ITEMS_EMPTY);
         }
-        List<Long> ids = itemIds.stream().distinct().sorted().toList();
+        List<Long> ids = itemIds.stream().filter(Objects::nonNull).distinct().sorted().toList();
+        if (ids.isEmpty()) {
+            throw exception(SPLIT_ITEMS_EMPTY);
+        }
         String mark = ids.stream().map(String::valueOf).collect(Collectors.joining(","));
-        if (requestId != null) {
-            BarPaymentDO done = paymentMapper.selectOne(BarPaymentDO::getRequestId, requestId);
+        String rid = normRid(requestId);
+        if (rid != null) {
+            BarPaymentDO done = paymentMapper.selectOne(BarPaymentDO::getRequestId, rid);
             if (done != null) {
-                if (done.getOrderId().equals(orderId) && mark.equals(done.getMarkItems())) {
+                if (done.getOrderId().equals(orderId) && mark.equals(done.getMarkItems()) && sameMethod(done.getMethod(), method)) {
                     return done.getId();
                 }
                 throw exception(REQUEST_ID_REUSED);
@@ -2602,17 +2629,22 @@ public class BarPayService {
         if (otherMethod == null || !isScan(otherMethod)) {
             throw exception(PAY_METHOD_INVALID);
         }
-        List<Long> ids = itemIds.stream().distinct().sorted().toList();
+        List<Long> ids = itemIds.stream().filter(Objects::nonNull).distinct().sorted().toList();
+        if (ids.isEmpty()) {
+            throw exception(SPLIT_ITEMS_EMPTY);
+        }
         String mark = ids.stream().map(String::valueOf).collect(Collectors.joining(","));
-        String baseRid = requestId == null || requestId.isBlank() ? null
-                : requestId.trim().substring(0, Math.min(34, requestId.trim().length()));
+        String trimmedRid = normRid(requestId);
+        String baseRid = trimmedRid == null ? null
+                : (trimmedRid.length() > 34 ? trimmedRid.substring(trimmedRid.length() - 34) : trimmedRid);
         String cRid = baseRid == null ? null : baseRid + ":c";
         String oRid = baseRid == null ? null : baseRid + ":o";
         if (cRid != null) {
             BarPaymentDO doneC = paymentMapper.selectOne(BarPaymentDO::getRequestId, cRid);
             BarPaymentDO doneO = paymentMapper.selectOne(BarPaymentDO::getRequestId, oRid);
             if (doneC != null && doneO != null) {
-                if (doneC.getOrderId().equals(orderId) && mark.equals(doneC.getMarkItems())) {
+                if (doneC.getOrderId().equals(orderId) && mark.equals(doneC.getMarkItems())
+                        && Objects.equals(doneC.getAmount(), cashAmount) && sameMethod(doneO.getMethod(), otherMethod)) {
                     return new MixedPayItemsResult(doneC.getId(), doneO.getId(), doneO.getAmount());
                 }
                 throw exception(REQUEST_ID_REUSED);
@@ -3172,6 +3204,11 @@ public class BarPayService {
 
     private static boolean isScan(Integer method) {
         return method != null && (method == BarPaymentDO.METHOD_WECHAT || method == BarPaymentDO.METHOD_ALIPAY);
+    }
+
+    /** 归一化幂等操作编号：空白转 null，防止空串 "" 撞唯一键 */
+    private static String normRid(String rid) {
+        return rid == null || rid.isBlank() ? null : rid.trim();
     }
 
     /** 防重复时算不算同一种收款方式：扫码的微信、支付宝算一种（客人用哪家由到账时定，出码时选的可能被改过） */

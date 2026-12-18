@@ -323,17 +323,17 @@ public class BarVoidApprovalService {
             return txRes == null ? new SubmitResult("voided", null, 0) : txRes.result();
         }
         int totalRefunded = nz(txRes.result().refundedAmount());
-        // P0-4：事务外执行支付通道原路退款（遵循 BarPayService 先通道后本地记账原则）
+        // P0-4：事务外执行支付通道原路退款（遵循 BarPayService 先通道后本地记账原则），每成功一笔立即独立短事务累加回写，防中途失败丢账
         if (!txRes.deferredChannelRefunds().isEmpty()) {
+            final Long reqId = txRes.result().requestId();
             for (PlannedRefund cr : txRes.deferredChannelRefunds()) {
                 payService.refund(cr.paymentId(), cr.amount(), txRes.refundReason(), cr.rRid(), null, null);
                 totalRefunded = Math.addExact(totalRefunded, cr.amount());
+                final int stepRef = totalRefunded;
+                transactionTemplate.executeWithoutResult(tx -> voidRequestMapper.update(null, new LambdaUpdateWrapper<BarVoidRequestDO>()
+                        .eq(BarVoidRequestDO::getId, reqId)
+                        .set(BarVoidRequestDO::getRefundedAmount, stepRef)));
             }
-            final int finalRef = totalRefunded;
-            final Long reqId = txRes.result().requestId();
-            transactionTemplate.executeWithoutResult(tx -> voidRequestMapper.update(null, new LambdaUpdateWrapper<BarVoidRequestDO>()
-                    .eq(BarVoidRequestDO::getId, reqId)
-                    .set(BarVoidRequestDO::getRefundedAmount, finalRef)));
         }
         // P1-4 & P1-1：原在座已结清台直退后只要还差为 0（quote.payable 已包含低消差额）且仍有商品，自动恢复结清态，避免滞留反结账状态
         if (txRes.wasOnTablePaid() && txRes.orderId() != null) {
@@ -608,6 +608,9 @@ public class BarVoidApprovalService {
 
             BarPermService.Perms perms = permService.current();
             boolean directSwap = perms.isOwner() || perms.isCanVoid();
+            boolean directRefund = perms.isOwner() || perms.isCanRefund();
+            // 对齐 submit()：在座已结清台换品会触发反结账，必须同时具备退款/反结账权限方可免审直换，否则自动降级为挂审
+            boolean canExecuteDirect = directSwap && (!onTablePaid || directRefund);
             Long me = SecurityFrameworkUtils.getLoginUserId();
             LocalDateTime now = LocalDateTime.now();
 
@@ -626,7 +629,7 @@ public class BarVoidApprovalService {
             req.setSwapQuantity(totalNewQty);
             req.setSwapDiffAmount(diff);
             req.setExtraJson(JSONUtil.toJsonStr(payload));
-            if (!directSwap) {
+            if (!canExecuteDirect) {
                 req.setStatus(BarVoidRequestDO.STATUS_PENDING);
                 voidRequestMapper.insert(req);
                 return new SubmitResult("pending", req.getId(), 0);
@@ -770,7 +773,16 @@ public class BarVoidApprovalService {
                 throw exception(APPROVAL_SELF_DENIED);
             }
         } else {
-            if (!perms.isOwner() && !perms.isCanVoid()) {
+            BarOrderDO peekOrd = peek.getOrderId() == null ? null : orderMapper.selectById(peek.getOrderId());
+            boolean onTablePaid = peekOrd != null && peekOrd.getStatus() == BarOrderDO.STATUS_PAID;
+            if (onTablePaid) {
+                if (!perms.isOwner() && !perms.isCanRefund()) {
+                    throw exception(PERM_DENIED);
+                }
+                if (!perms.isOwner() && Objects.equals(peek.getApplicantId(), reviewer)) {
+                    throw exception(APPROVAL_SELF_DENIED);
+                }
+            } else if (!perms.isOwner() && !perms.isCanVoid()) {
                 permService.requireVoid();
             }
         }
@@ -800,6 +812,20 @@ public class BarVoidApprovalService {
                     .eq(BarOrderDO::getId, peek.getOrderId()).last("FOR UPDATE"));
             if (order == null) {
                 throw exception(ORDER_NOT_EXISTS);
+            }
+            // 锁单后按真实状态二次校验审批权限，彻底消除并发结清/反结账导致的 TOCTOU 越权与非店主自审
+            if (reqType != BarVoidRequestDO.TYPE_OVER_GIFT) {
+                boolean lockedOnTablePaid = order.getStatus() == BarOrderDO.STATUS_PAID;
+                if (lockedOnTablePaid) {
+                    if (!perms.isOwner() && !perms.isCanRefund()) {
+                        throw exception(PERM_DENIED);
+                    }
+                    if (!perms.isOwner() && Objects.equals(peek.getApplicantId(), reviewer)) {
+                        throw exception(APPROVAL_SELF_DENIED);
+                    }
+                } else if (!perms.isOwner() && !perms.isCanVoid()) {
+                    permService.requireVoid();
+                }
             }
             int claimed = voidRequestMapper.update(null, new LambdaUpdateWrapper<BarVoidRequestDO>()
                     .eq(BarVoidRequestDO::getId, requestId)
@@ -1268,6 +1294,10 @@ public class BarVoidApprovalService {
             order.setTotalAmount(nextTotal);
             totalNotifier.changed(order);
             BarPayService.Quote restoredQuote = payService.quote(order);
+            // 若恢复原品后出现超付（说明存在未带 markItems 的整单部分收款覆盖了补差），禁止直接取消换品以免吞款复结
+            if (restoredQuote.getNormalDue() < 0) {
+                throw exception(SWAP_CANCEL_HAS_PAY);
+            }
             boolean reClose = BarSettleService.inReopen(order) && restoredQuote.getRemaining() == 0 && restoredQuote.getNormalDue() >= 0;
             payService.afterTotalChanged(order, false, true);
             if (reClose) {
@@ -1333,18 +1363,32 @@ public class BarVoidApprovalService {
         return voidRequestMapper.selectList(qw);
     }
 
-    /** 直接退品时自动关闭该商品下残留的待审批记录，防止旧「审」卡死结账 */
+    /** 直接退品时自动关闭该商品下残留的待审批记录（含多原品换品/多选超额赠送 extra_json 覆盖的非首行），防止旧「审」卡死结账 */
     public void closePendingByItem(Long itemId, Long operatorId, String note) {
         if (itemId == null) {
             return;
         }
-        voidRequestMapper.update(null, new LambdaUpdateWrapper<BarVoidRequestDO>()
-                .eq(BarVoidRequestDO::getItemId, itemId)
+        BarOrderItemDO item = itemMapper.selectById(itemId);
+        List<Long> hitIds = new ArrayList<>();
+        if (item != null && item.getOrderId() != null) {
+            for (BarVoidRequestDO r : pendingOfOrder(item.getOrderId())) {
+                if (coveredItemIds(r).contains(itemId)) {
+                    hitIds.add(r.getId());
+                }
+            }
+        }
+        LambdaUpdateWrapper<BarVoidRequestDO> uw = new LambdaUpdateWrapper<BarVoidRequestDO>()
                 .eq(BarVoidRequestDO::getStatus, BarVoidRequestDO.STATUS_PENDING)
                 .set(BarVoidRequestDO::getStatus, BarVoidRequestDO.STATUS_REJECTED)
                 .set(BarVoidRequestDO::getReviewerId, operatorId)
                 .set(BarVoidRequestDO::getReviewedAt, LocalDateTime.now())
-                .set(BarVoidRequestDO::getReviewNote, note));
+                .set(BarVoidRequestDO::getReviewNote, note);
+        if (!hitIds.isEmpty()) {
+            uw.in(BarVoidRequestDO::getId, hitIds);
+        } else {
+            uw.eq(BarVoidRequestDO::getItemId, itemId);
+        }
+        voidRequestMapper.update(null, uw);
     }
 
     /** 整单存在待审事项（退品/换品/超额赠送）时拦住结账/呼叫收现/并台 */

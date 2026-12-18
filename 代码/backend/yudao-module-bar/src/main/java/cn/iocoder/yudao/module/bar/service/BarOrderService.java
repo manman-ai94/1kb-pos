@@ -645,8 +645,12 @@ public class BarOrderService {
             return;
         }
         orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
-                .in(BarOrderDO::getId, id, partner)
+                .eq(BarOrderDO::getId, id)
                 .isNotNull(BarOrderDO::getLinkedOrderId)
+                .set(BarOrderDO::getLinkedOrderId, null));
+        orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                .eq(BarOrderDO::getId, partner)
+                .eq(BarOrderDO::getLinkedOrderId, id)
                 .set(BarOrderDO::getLinkedOrderId, null));
     }
 
@@ -1777,7 +1781,8 @@ public class BarOrderService {
             rejectOccupied(table, lockTableOrder(tableId));
             throw exception(TABLE_ALREADY_OPEN, table.getNo());
         }
-        // P0-2/P0-8：主单转走后，加锁查询原桌仍在座子单（进行中优先、其次已结未清台），提拔最早一张占住原桌主位防止重复开台
+        // P0-2/P0-8：主单转走后，加锁查询原桌仍在座子单（进行中优先、其次已结未清台），提拔最早一张占住原桌主位防止重复开台；
+        // 若留守子单仍进行中且原包厢存在未免低消，同步继承低消防逃单
         if (wasMainSlot) {
             List<BarOrderDO> remain = lockOnTableSiblings(oldTableId, orderId);
             if (!remain.isEmpty()) {
@@ -1787,6 +1792,13 @@ public class BarOrderService {
                         .set(BarOrderDO::getOpenKey, oldTableId);
                 if (Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(promote.getStatus())) {
                     puw.set(BarOrderDO::getSubNo, 0);
+                    int oldEffMin = Boolean.TRUE.equals(order.getMinWaived()) ? 0 : nz(order.getMinSpend());
+                    int keepEffMin = Boolean.TRUE.equals(promote.getMinWaived()) ? 0 : nz(promote.getMinSpend());
+                    if (oldEffMin > keepEffMin) {
+                        puw.set(BarOrderDO::getMinSpend, oldEffMin)
+                                .set(BarOrderDO::getMinWaived, false)
+                                .set(BarOrderDO::getMinWaivedBy, null);
+                    }
                 }
                 orderMapper.update(null, puw);
             }
@@ -1873,7 +1885,7 @@ public class BarOrderService {
         // 0.6.10 防把高消包厢并进无低消散台逃低消：跨桌并台取两单有效低消较大值
         int fromEffMin = Boolean.TRUE.equals(from.getMinWaived()) ? 0 : nz(from.getMinSpend());
         int toEffMin = Boolean.TRUE.equals(to.getMinWaived()) ? 0 : nz(to.getMinSpend());
-        if (!sameTable && fromEffMin > toEffMin) {
+        if (fromEffMin > toEffMin) {
             update.setMinSpend(fromEffMin);
             update.setMinWaived(false);
             update.setMinWaivedBy(null);

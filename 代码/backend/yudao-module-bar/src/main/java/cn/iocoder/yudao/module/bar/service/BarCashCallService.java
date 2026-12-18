@@ -122,12 +122,17 @@ public class BarCashCallService {
                     .eq(BarLiveEventDO::getKind, KIND_CASH).eq(BarLiveEventDO::getOrderId, orderId)
                     .eq(BarLiveEventDO::getStatus, BarLiveEventDO.STATUS_OPEN).last("LIMIT 1 FOR UPDATE"));
             if (had != null) {
-                // 重复推：幂等更新同一条
+                // 重复推：幂等更新同一条，并刷新创建时间、呼叫人与 creator，防超 24h 旧呼单重呼隐身或新呼叫人无法撤回
+                Long me = SecurityFrameworkUtils.getLoginUserId();
+                String who = staffNameService.getNickname(me);
                 eventMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BarLiveEventDO>()
                         .eq(BarLiveEventDO::getId, had.getId())
                         .set(BarLiveEventDO::getRefId, (long) show)
                         .set(BarLiveEventDO::getTableNo, order.getTableNo() == null ? "" : order.getTableNo())
                         .set(BarLiveEventDO::getTitle, title)
+                        .set(BarLiveEventDO::getSub, (who == null ? "" : who + " ") + "呼叫")
+                        .set(BarLiveEventDO::getCreator, me == null ? had.getCreator() : String.valueOf(me))
+                        .set(BarLiveEventDO::getCreateTime, LocalDateTime.now())
                         .set(BarLiveEventDO::getCashAmount, cash)
                         .set(BarLiveEventDO::getCashItems, items));
                 return had.getId();
@@ -257,9 +262,12 @@ public class BarCashCallService {
         List<BarLiveEventDO> events = eventMapper.selectList(new LambdaQueryWrapperX<BarLiveEventDO>()
                 .eq(BarLiveEventDO::getKind, KIND_CASH).eq(BarLiveEventDO::getStatus, BarLiveEventDO.STATUS_OPEN)
                 .ge(BarLiveEventDO::getCreateTime, LocalDateTime.now().minusHours(24))
-                .orderByAsc(BarLiveEventDO::getId).last("LIMIT 50"));
+                .orderByAsc(BarLiveEventDO::getId).last("LIMIT 200"));
         List<Line> out = new ArrayList<>();
         for (BarLiveEventDO e : events) {
+            if (out.size() >= 50) {
+                break;
+            }
             BarOrderDO order = e.getOrderId() == null ? null : orderMapper.selectById(e.getOrderId());
             if (order == null || order.getStatus() != BarOrderDO.STATUS_OPEN) {
                 // 0.9.3 第 ⑦ 项 3：并台（单子并进了别的单）、撤台以后这张单没了：划掉这一条，不留孤儿卡。

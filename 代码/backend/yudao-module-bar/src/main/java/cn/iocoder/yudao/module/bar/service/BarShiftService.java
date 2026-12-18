@@ -896,12 +896,13 @@ public class BarShiftService {
         List<BarRefundDO> couponRefunds = refunds.stream()
                 .filter(f -> Integer.valueOf(BarPaymentDO.METHOD_GROUPON).equals(f.getMethod())).toList();
         if (!couponRefunds.isEmpty()) {
-            Map<Long, BarPaymentDO> paid = paymentMapper.selectList(BarPaymentDO::getId,
-                            couponRefunds.stream().map(BarRefundDO::getPaymentId).filter(Objects::nonNull).collect(Collectors.toSet()))
-                    .stream().collect(Collectors.toMap(BarPaymentDO::getId, p -> p, (a, b) -> a));
+            Set<Long> paymentIds = couponRefunds.stream().map(BarRefundDO::getPaymentId).filter(Objects::nonNull).collect(Collectors.toSet());
+            Map<Long, BarPaymentDO> paid = paymentIds.isEmpty() ? java.util.Collections.emptyMap()
+                    : paymentMapper.selectList(BarPaymentDO::getId, paymentIds)
+                            .stream().collect(Collectors.toMap(BarPaymentDO::getId, p -> p, (a, b) -> a));
             for (BarRefundDO f : couponRefunds) {
                 int amount = nz(f.getAmount());
-                BarPaymentDO p = paid.get(f.getPaymentId());
+                BarPaymentDO p = f.getPaymentId() == null ? null : paid.get(f.getPaymentId());
                 // 整张退的算一张；以前退过一部分的老团购券只减钱
                 int count = p != null && amount == nz(p.getAmount()) ? 1 : 0;
                 GrouponRow row = grouponRow(rows, p == null ? null : p.getGrouponPlatform(), p == null || isManual(p));
