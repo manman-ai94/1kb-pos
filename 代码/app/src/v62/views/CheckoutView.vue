@@ -68,10 +68,14 @@ function onTapCheckoutItem(it: any) {
 }
 function openCheckoutGrouponVerify() {
   if (!m.value || !m.value.t) return
-  openGrouponScanModal(m.value.t.id, {
+  const mainTid = m.value.t.id
+  const baseItem = checkedGroupon.value || unverifiedGroupons.value[0] || null
+  const targetTid = (baseItem && baseItem._ownerTableId) || mainTid
+  const pendingForTid = unverifiedGroupons.value.filter((i: any) => (i._ownerTableId || mainTid) === targetTid)
+  openGrouponScanModal(targetTid, {
     fromCheckout: true,
     targetItem: checkedGroupon.value || null,
-    pendingGrouponItems: unverifiedGroupons.value,
+    pendingGrouponItems: pendingForTid,
   })
 }
 // 0.8.0 #6 仅联台合并结账时禁用拆笔输入；点击单笔订单（splitMode）允许输入现金组合结账
@@ -97,6 +101,7 @@ function onWipeInput(e: any) {
 }
 
 function confirmWipe() {
+  if (!wipeModal.value) return
   const raw = Number(wipeInput.value)
   if (wipeInput.value.trim() === '' || !Number.isFinite(raw) || raw < 0) {
     return showToast('请输入有效的抹零金额', true)
@@ -146,6 +151,7 @@ function onTapCash() {
 }
 
 function doConfirmCash() {
+  if (!cashModal.value) return
   const amt = cashToConfirm.value
   cashModal.value = false
   cashInput.value = ''

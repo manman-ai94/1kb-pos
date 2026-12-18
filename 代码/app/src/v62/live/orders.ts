@@ -142,10 +142,10 @@ export async function submitGiftDraft() {
     await Api.placeGiftOrder(o.id, rows, '赠酒', giftPlaceRid.get())
     giftPlaceRid.done()
     state.orderDraft = []
-    ;(state as any).orderingMode = 'order'
     await refreshTables()
     refreshGiftQuota().catch(() => {})
     state.subScreen = null
+    ;(state as any).orderingMode = 'order'
     ;(state as any).activeTableId = tid; state.selectedItemUid = null
     ;(state as any).tdTargetTab = 2
     openOverlay('TableDetailSheet')
@@ -164,8 +164,8 @@ export async function submitGiftDraft() {
             const ok = await submitOverGiftOrder({ orderId: o.id, items: rows, reason: '超额赠送申请' })
             if (ok) {
               state.orderDraft = []
-              ;(state as any).orderingMode = 'order'
               state.subScreen = null
+              ;(state as any).orderingMode = 'order'
               ;(state as any).activeTableId = tid; state.selectedItemUid = null
               openOverlay('TableDetailSheet')
             }
@@ -282,11 +282,17 @@ export function calcCheckoutMetrics() {
   const info = P.info || {}
   const activeItems = sb.items.filter((i: any) => !i.gifted && !i.paidOnline && !i.voided)
   const groupItems = activeItems.filter((i: any) => i.isGroupPkg)
-  // 联台一起结：两桌的酒放在一起看，应收是两张单各自还差的加起来（钱还是各记各的单）
+  // 联台一起结：两桌的酒放在一起看，应收是两张单各自还差的加起来（钱还是各记各的单）；副桌若全部子单已在别处结清则剔除避免残留旧应收
   const withLink = !!P.link && state.checkout.includeLinked && !state.checkout.splitMode && t.subBills.length === 1
-  const linkedT: any = withLink ? state.tables.find((x: any) => x.id === t.linkedTo) : null
+  const rawLinkedT: any = withLink ? state.tables.find((x: any) => x.id === t.linkedTo) : null
+  const allSubSettled = Array.isArray(rawLinkedT && rawLinkedT.subBills)
+    && rawLinkedT.subBills.length > 0
+    && rawLinkedT.subBills.every((x: any) => x._settled)
+  const linkedT: any = rawLinkedT && rawLinkedT.status !== 'pending_clear' && !allSubSettled ? rawLinkedT : null
   if (linkedT) {
-    const more = linkedT.subBills.flatMap((x: any) => x.items).filter((i: any) => !i.gifted && !i.paidOnline && !i.voided)
+    const more = linkedT.subBills.flatMap((x: any) => x.items)
+      .filter((i: any) => !i.gifted && !i.paidOnline && !i.voided)
+      .map((i: any) => ({ ...i, _ownerTableId: linkedT.id }))
     return {
       t, sb, isSingleSubBill: true, linkedT, activeItems: [...activeItems, ...more], groupItems: [...groupItems, ...more.filter((i: any) => i.isGroupPkg)],
       groupDue: yuan(info.setDue + P.link.setDue), normalRaw: yuan((info.total || 0) - (info.grouponAmount || 0) + (P.link.total || 0) - (P.link.grouponAmount || 0)),

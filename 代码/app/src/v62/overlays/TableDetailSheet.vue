@@ -41,13 +41,17 @@ const minGap = computed(() => {
 const hasPaidMoney = computed(() => !!(sb.value && ((Number(sb.value._paidNet) || 0) > 0 || (sb.value.partialPaid || 0) > 0)) || !!(t.value && t.value.deposit > 0))
 
 const hasOpenGift = computed(() => !!sb.value && sb.value.items.some((i: any) => i.openGift && !i.voided))
-// P1-6：排除已退品（voided）行，整桌全部退光时应走撤台而非 ¥0 结清计入客单价
-const hasAnyItems = computed(() => !!sb.value && (hasOpenGift.value ? sb.value.items.some((i: any) => !i.openGift && !i._wine && !i.voided) : sb.value.items.some((i: any) => !i.voided)))
+// P1-6：排除已退品（voided）与取存酒（_wine）行，空台仅取存酒或整桌全部退光时应走撤台而非 ¥0 结清计入客单价
+const hasAnyItems = computed(() => !!sb.value && (hasOpenGift.value ? sb.value.items.some((i: any) => !i.openGift && !i._wine && !i.voided) : sb.value.items.some((i: any) => !i._wine && !i.voided)))
 const giftOnly = computed(() => hasOpenGift.value && !hasAnyItems.value && unpaid.value === 0 && !(t.value && t.value.deposit > 0) && !(sb.value && sb.value.partialPaid > 0))
 const canQuickFinish = computed(() => !!(sb.value && sb.value._settled) || (hasAnyItems.value && unpaid.value === 0 && minGap.value === 0 && !(t.value && t.value.linkedTo)))
 
 const qrOnly = computed(() => !canCash())
-const setLeft = computed(() => (sb.value ? sb.value.items.filter((i: any) => i.isGroupPkg && !i.paidOnline && !i.gifted).reduce((s: number, i: any) => s + i.price * i.qty, 0) : 0))
+const setLeft = computed(() => (sb.value
+  ? sb.value.items
+    .filter((i: any) => i.isGroupPkg && !i.paidOnline && !i.gifted && !i.voided)
+    .reduce((s: number, i: any) => s + (Number(i.price) || 0) * Math.max(0, (Number(i.qty) || 1) - (Number(i._couponCount) || 0)), 0)
+  : 0))
 const qrSetDue = computed(() => (live.on && state.qrDue != null ? state.qrSetDue || 0 : setLeft.value))
 const qrAmt = computed(() => (live.on && state.qrDue != null ? state.qrDue : Math.max(0, unpaid.value - setLeft.value)))
 watch(() => [qrOnly.value, t.value && t.value.id, state.activeSubBillIdx, unpaid.value], () => { if (live.on && qrOnly.value && t.value) loadQrDue(t.value.id) }, { immediate: true })
@@ -124,8 +128,12 @@ function closeStaffFilter() {
   staffFilterQuery.value = ''
 }
 
+function commKey(bid: string): string {
+  return `${(t.value && t.value.id) || ''}|${bid}`
+}
+
 function isPickedStaff(name: string): boolean {
-  const cur = batchCommOverride.value[editingCommBatch.value] || (t.value && t.value.staff) || '自来客'
+  const cur = batchCommOverride.value[commKey(editingCommBatch.value)] || (t.value && t.value.staff) || '自来客'
   return cur === name
 }
 
@@ -147,7 +155,14 @@ watch(() => [t.value && t.value.id, state.activeSubBillIdx], () => {
   }
   viewingTurnId.value = ''
   checkedUids.value = []
+  checkedTopupIds.value = []
+  undoTopupConfirm.value = false
+  inlineRefundConfirm.value = null
+  batchCommOverride.value = {}
   editingCommBatch.value = ''
+})
+watch(activeTab, () => {
+  checkedUids.value = []
 })
 
 function switchToSubBill(idx: number) {
@@ -196,6 +211,7 @@ interface BatchCard {
   couponCodes?: string[]
   isPrepayPending?: boolean
   prepayRemainText?: string
+  swapDiffTotal?: number
   total: number
   commStaff: string
   mergedFrom: string
@@ -209,7 +225,7 @@ function fmtMoney2(v: number): string {
 
 function subBillTotalAmt(s: any): number {
   if (!s || !Array.isArray(s.items)) return 0
-  return s.items.reduce((sum: number, i: any) => sum + (i.gifted ? 0 : (Number(i.price) || 0) * (Number(i.qty) || 1)), 0)
+  return s.items.reduce((sum: number, i: any) => sum + ((i.gifted || i.voided) ? 0 : (Number(i.price) || 0) * (Number(i.qty) || 1)), 0)
 }
 
 function fmtTabYuan(v: number): string {
@@ -262,7 +278,9 @@ function resolvePaidLabel(items: any[]): { label: string; cls: string; couponCod
   if (m === 'ali' || m === '支付宝') return { label: '支付宝已付', cls: 'k63-td-ch-ali' }
   if (m === 'cash' || m === '现金') return { label: '现金已付', cls: 'k63-td-ch-cash' }
   if (m === 'card' || m === 'member' || m === '会员卡') return { label: '会员卡已付', cls: 'k63-td-ch-card' }
-  return { label: '微信已付', cls: 'k63-td-ch-wx' }
+  if (m === 'credit' || m === '签单') return { label: '签单挂账', cls: 'k63-td-ch-cash' }
+  if (m === 'wx' || m === '微信') return { label: '微信已付', cls: 'k63-td-ch-wx' }
+  return { label: '已结清', cls: 'k63-td-ch-wx' }
 }
 
 function openedMdPrefix(): string {
@@ -305,7 +323,7 @@ const consumeBatches = computed<BatchCard[]>(() => {
         payDotCls: 'k63-td-ch-post',
         payLabel: '后结',
         total: 0,
-        commStaff: batchCommOverride.value[bKey] || staffDef,
+        commStaff: batchCommOverride.value[commKey(bKey)] || staffDef,
         mergedFrom: String(it._mergedFrom || ''),
         items: [],
       }
@@ -327,9 +345,18 @@ const consumeBatches = computed<BatchCard[]>(() => {
     c.isPrepayPending = isPrepay
     c.prepayRemainText = ''
     if (isPrepay) {
-      const expRaw = c.items.find((i: any) => i._prepayExpireAt)?._prepayExpireAt
+      const expHit = c.items.find((i: any) => i._prepayExpireAt)
+      const expRaw = expHit ? expHit._prepayExpireAt : null
       if (expRaw) {
-        const expMs = typeof expRaw === 'number' ? expRaw : new Date(String(expRaw).replace(' ', 'T')).getTime()
+        let expMs = NaN
+        if (typeof expRaw === 'number') {
+          expMs = expRaw
+        } else {
+          const s = String(expRaw).trim()
+          expMs = /(Z|[+-]\d{2}:?\d{2})$/i.test(s)
+            ? new Date(s).getTime()
+            : new Date(s.replace(/-/g, '/').replace('T', ' ').replace(/\.\d+$/, '')).getTime()
+        }
         if (!Number.isNaN(expMs)) {
           const leftMin = Math.max(1, Math.ceil((expMs - Date.now()) / 60000))
           c.prepayRemainText = `${leftMin}分后自动取消`
@@ -352,7 +379,8 @@ const consumeBatches = computed<BatchCard[]>(() => {
       c.payTxtCls = 'k63-td-unpaid-txt'
       c.payLabel = '待补差'
       c.payDotCls = 'k63-td-ch-wx'
-      c.total = c.items.reduce((s: number, i: any) => s + (i.voided ? 0 : (i.swapDiffPending ? (Number(i.swapDiffAmount) || 0) : i.price * i.qty)), 0)
+      c.swapDiffTotal = c.items.reduce((s: number, i: any) => s + (!i.voided && i.swapDiffPending ? (Number(i.swapDiffAmount) || 0) : 0), 0)
+      c.total = c.items.reduce((s: number, i: any) => s + (i.voided || i.gifted ? 0 : (i.swapDiffPending ? (Number(i.swapDiffAmount) || 0) : (Number(i.price) || 0) * (Number(i.qty) || 1))), 0)
     } else if (allPaid) {
       const pm = resolvePaidLabel(c.items)
       c.isPostpay = false
@@ -381,7 +409,7 @@ const consumeBatches = computed<BatchCard[]>(() => {
       c.payLabel = '后结'
       c.payDotCls = 'k63-td-ch-post'
     }
-    c.commStaff = batchCommOverride.value[c.id] || staffDef
+    c.commStaff = batchCommOverride.value[commKey(c.id)] || staffDef
     // 0.9.2 #5 付款后的消费订单同样支持单笔「转单」（排除全退品、待补差、开台例送与邻桌赠酒）
     c.canTransfer = !allVoided && !hasSwapDiff && c.items.some((i: any) => !i.voided && !i.openGift && !i.isCrossGift)
   })
@@ -416,7 +444,7 @@ const giftBatches = computed<BatchCard[]>(() => {
         payDotCls: 'k63-td-ch-cash',
         payLabel: it.openGift ? '开台例送' : '赠送免单',
         total: 0,
-        commStaff: batchCommOverride.value[bKey] || staffDef,
+        commStaff: batchCommOverride.value[commKey(bKey)] || staffDef,
         mergedFrom: String(it._mergedFrom || ''),
         items: [],
       }
@@ -496,6 +524,7 @@ const storedWines = computed<any[]>(() => {
   const cname = String(t.value._cname || '').trim()
   return (state.lockers || []).filter((l: any) => {
     if (!l || !l.occupied || l.inUseTable) return false
+    if (tail && l.tail && String(l.tail) !== tail) return false
     if (tail && String(l.tail || '') === tail) return true
     if (cname && String(l.guest || '') === cname) return true
     return false
@@ -512,11 +541,11 @@ const consumeTotal = computed(() => consumeBatches.value.reduce((s, c) => s + c.
 const topupTotal = computed(() => topupOrders.value.filter((x: any) => !x.undone).reduce((s, x) => s + (Number(x.amount) || 0), 0))
 const giftTotal = computed(() => giftBatches.value.reduce((s, c) => s + c.total, 0))
 const dueTotal = computed(() => Math.max(0, unpaid.value + minGap.value))
-const isEmptyOpened = computed(() => (!hasAnyItems.value || giftOnly.value) && !hasPaidMoney.value && overpaidAmt.value === 0)
+const isEmptyOpened = computed(() => !(sb.value && sb.value._settled) && (!hasAnyItems.value || giftOnly.value) && !hasPaidMoney.value && overpaidAmt.value === 0)
 const minBlocksRefund = computed(() => !(sb.value && sb.value._settled) && !hasAnyItems.value && hasPaidMoney.value && overpaidAmt.value === 0 && minGap.value > 0)
 const allOrdersPaid = computed(() => !!(sb.value && sb.value._settled) || (!isEmptyOpened.value && !minBlocksRefund.value && dueTotal.value === 0 && !(t.value && t.value.linkedTo)))
-const payBtnAmt = computed(() => (qrOnly.value ? (qrAmt.value > 0 ? qrAmt.value : dueTotal.value) : dueTotal.value))
-const isLinkedZero = computed(() => !isEmptyOpened.value && !!(t.value && t.value.linkedTo) && payBtnAmt.value === 0)
+const payBtnAmt = computed(() => (qrOnly.value ? (qrAmt.value > 0 ? qrAmt.value : (qrSetDue.value > 0 ? 0 : dueTotal.value)) : dueTotal.value))
+const isLinkedZero = computed(() => !isEmptyOpened.value && !!(t.value && t.value.linkedTo) && payBtnAmt.value === 0 && !(qrOnly.value && qrSetDue.value > 0))
 const hasPendingAudit = computed(() => !!(t.value && (t.value.pendingVoidCount > 0 || (t.value.subBills || []).some((s: any) => (s.items || []).some((i: any) => i.pendingVoid)))))
 const canApproveVoid = computed(() => canVoidDirect())
 const canApproveOverGift = computed(() => !liveOn.on || !!me.owner || !!((me.perms as any) && (me.perms as any).canAdmin))
@@ -530,7 +559,7 @@ async function onInlineReview(it: any, approve: boolean) {
   if (!it) return
   if (liveOn.on && (it.pendingReqType === 2 || it.pendingReqType === 3)) {
     await reviewApprovalCenter(
-      { id: it.pendingVoidRequestId, reqType: it.pendingReqType, swapDiffAmount: (Number(it.pendingSwapDiffAmount) || 0) * 100, isGroupPkg: !!it.isGroupPkg },
+      { id: it.pendingVoidRequestId, reqType: it.pendingReqType, swapDiffAmount: Math.round((Number(it.pendingSwapDiffAmount) || 0) * 100), isGroupPkg: !!it.isGroupPkg },
       approve,
     )
     return
@@ -591,7 +620,7 @@ async function pickBatchComm(bid: string, name: string) {
   if (!t.value) return
   const ok = await updateTableStaff(t.value.id, name)
   if (ok) {
-    batchCommOverride.value = { ...batchCommOverride.value, [bid]: name }
+    batchCommOverride.value = { ...batchCommOverride.value, [commKey(bid)]: name }
   }
 }
 
@@ -609,10 +638,18 @@ function onPayBatch(batch: BatchCard) {
   if (hasPendingAudit.value) return showToast('本桌有待审批退品（审），请先审核后再结账', true)
   if (qrOnly.value) return openStaffQrPaySheet(t.value.id)
   const uids = (batch.items || [])
-    .filter((i: any) => !i.paidOnline && !i.gifted && !i._wine && !i.voided)
+    .filter((i: any) => !i.paidOnline && !i.gifted && !i._wine && !i.voided && !i.isGroupPkg)
     .map((i: any) => i.uid)
-  if (uids.length) startCheckout(uids)
-  else startCheckout()
+  if (uids.length) {
+    startCheckout(uids)
+    return
+  }
+  const pendingGrps = (batch.items || []).filter((i: any) => i.isGroupPkg && !i.paidOnline && !i.voided)
+  if (pendingGrps.length) {
+    openGrouponScanModal(t.value.id, { targetItem: pendingGrps[0], pendingGrouponItems: pendingGrps })
+    return
+  }
+  startCheckout()
 }
 
 // 0.8.0 #4 充值订单勾选撤销
@@ -673,9 +710,9 @@ function doVoidChecked() {
 
 function doSwapChecked() {
   if (!checkedItems.value.length) return showToast('请先勾选要换的商品', true)
-  const invalid = checkedItems.value.find((i: any) => i.isGroupPkg || i.gifted || i.voided || i.pendingVoid || i.swapDiffPending || i._wine)
+  const invalid = checkedItems.value.find((i: any) => i.isGroupPkg || i.gifted || i.voided || i.pendingVoid || i.swapDiffPending || i._wine || i._prepayPending)
   if (invalid) {
-    return showToast('团购套餐、赠品、挂审或待补差商品不支持换品', true)
+    return showToast('团购套餐、赠品、未结未出票、挂审或待补差商品不支持换品', true)
   }
   const onTablePaid = !!(sb.value && sb.value._settled)
   const paidList = checkedItems.value.filter((i: any) => i.paidOnline || onTablePaid)
@@ -731,7 +768,7 @@ function doGroupVerify() {
 
 function doTopup() {
   if (!t.value) return
-  openMemberSheet(t.value.parentTableNo || t.value.id, t.value.staff || state.currentStaff || '')
+  openMemberSheet(t.value.id, t.value.staff || state.currentStaff || '')
 }
 
 function doStoreWine() {
@@ -1089,7 +1126,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                       <text v-else class="shrink-0">待管理员审批</text>
                     </view>
                     <view v-if="isPrimarySwapDiffItem(c, it)" class="k63-audit-bar" data-qa="td-swap-diff-bar" @click.stop>
-                      <text class="truncate">换品待补差 {{ fmt(c.total) }} · 付清后出吧台票</text>
+                      <text class="truncate">换品待补差 {{ fmt(c.swapDiffTotal != null ? c.swapDiffTotal : c.total) }} · 付清后出吧台票</text>
                       <view class="k63-audit-acts">
                         <view v-if="canApproveVoid" class="k63-audit-no" data-qa="td-swap-cancel-btn" @click="cancelSwapDiffItem(it._id)">取消换品</view>
                         <view class="k63-audit-ok" data-qa="td-swap-pay-btn" @click="onPaySwapDiff(it)">去补差</view>
@@ -1115,7 +1152,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                     @click="onPayBatch(c)"
                   >
                     <view class="k63-td-chdot" :class="c.payDotCls"></view>
-                    <text :class="c.payTxtCls">{{ c.payLabel }} {{ fmtMoney2(c.total) }} ›</text>
+                    <text :class="c.payTxtCls">{{ c.payLabel }} {{ fmtMoney2(c.swapDiffTotal != null ? c.swapDiffTotal : c.total) }} ›</text>
                   </view>
                   <view v-else class="k63-td-bsum font-mono-num">
                     <view class="k63-td-chdot" :class="c.payDotCls"></view>

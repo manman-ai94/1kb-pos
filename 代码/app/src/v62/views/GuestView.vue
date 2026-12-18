@@ -3,7 +3,7 @@
 defineOptions({ options: { virtualHost: true } })
 // 6.2 客人端小程序的酒单页：照 Gemini 原型 renderGuestView() 原样搬的（结构、类名、文字都不改）。
 import { live } from '../live'
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import { state as _state, fmt } from '../core'
 import {
   guestCartTotals,
@@ -23,8 +23,20 @@ const state = _state as any
 // 逻辑文件不做类型检查，这两个函数回来的数在这里说明一下是数字
 const guestMenuQty = _guestMenuQty as (menuId: string) => number
 
-// 原型里分类是写死的；真数据用店里酒单自己的分类
-const cats = computed<string[]>(() => (live.on ? ['全部', ...(state.menuCats || [])] : ['全部', '特调', '整瓶', '小食']))
+// 原型里分类是写死的；真数据用店里酒单自己的分类（过滤空分类及客人端不展示的「团购」）
+const cats = computed<string[]>(() => {
+  if (!live.on) return ['全部', '特调', '整瓶', '小食']
+  const nonGrp = (state.menu || []).filter((m: any) => !m.isGroupPkg)
+  const valid = (state.menuCats || []).filter((c: string) => c !== '团购' && nonGrp.some((m: any) => m.cat === c))
+  return ['全部', ...valid]
+})
+watch(cats, (arr) => {
+  if (!arr.includes(state.guestCategory)) state.guestCategory = '全部'
+}, { immediate: true })
+function abvDots(v: any): string {
+  const n = Math.max(0, Math.min(5, Math.round(Number(v) || 0)))
+  return '●'.repeat(n) + '○'.repeat(5 - n)
+}
 const list = computed(() =>
   state.menu
     .filter((m: any) => !m.isGroupPkg && (state.guestCategory === '全部' || m.cat === state.guestCategory))
@@ -70,15 +82,17 @@ const cartSum = computed(() => cart.value.sum)
           <view @click="guestAddCart(lastDrink.id)" class="as-btn px-3 py-1.5 rounded-full btn-silver text-[11px] shrink-0 text-center">一键续杯</view>
         </view>
 
-        <view class="flex gap-4 border-b border-white/[0.06]">
-          <view
-            v-for="c in cats"
-            :key="c"
-            @click="state.guestCategory = c"
-            class="as-btn pb-1.5 text-xs text-center"
-            :class="state.guestCategory === c ? 'text-[#F3F4F8] font-semibold border-b border-[#C4253D]' : 'text-[#6A6E80]'"
-          >{{ c }}</view>
-        </view>
+        <scroll-view scroll-x enhanced enable-flex :show-scrollbar="false" class="w-full whitespace-nowrap border-b border-white/[0.06] no-scrollbar">
+          <view class="gap-4" style="display:inline-flex;min-width:100%;">
+            <view
+              v-for="c in cats"
+              :key="c"
+              @click="state.guestCategory = c"
+              class="as-btn pb-1.5 text-xs text-center shrink-0"
+              :class="state.guestCategory === c ? 'text-[#F3F4F8] font-semibold border-b border-[#C4253D]' : 'text-[#6A6E80]'"
+            >{{ c }}</view>
+          </view>
+        </scroll-view>
 
         <view class="space-y-3">
           <view
@@ -97,7 +111,7 @@ const cartSum = computed(() => cart.value.sum)
               <view class="text-[11px] text-[#8E93A4] mt-1">{{ m.desc }}</view>
               <view class="flex items-center gap-3 mt-1.5 font-mono-num text-[11px]">
                 <text class="text-[#F3F4F8] text-sm font-medium">{{ fmt(m.price) }}</text>
-                <text v-if="m.abv > 0" class="text-[10px] text-[#6A6E80]">酒感 {{ '●'.repeat(m.abv) }}{{ '○'.repeat(5 - m.abv) }}</text>
+                <text v-if="m.abv > 0" class="text-[10px] text-[#6A6E80]">酒感 {{ abvDots(m.abv) }}</text>
                 <text v-if="!m.soldOut" class="text-[10px] text-[#8E93A4]">选规格 ›</text>
               </view>
             </view>

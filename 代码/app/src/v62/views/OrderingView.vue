@@ -83,14 +83,14 @@ const giftQuotaInfo = computed(() => {
     if (q.unlimited) return { text: '店主/不限赠送额度', over: false, unlimited: true, left: null }
     const left = Math.max(0, Number(q.left) || 0)
     const cap = Number(q.cap) || 0
-    const over = draftTotal.value > left
+    const over = Math.round(draftTotal.value * 100) > Math.round(left * 100)
     return { text: `本班剩余赠额 ${fmt(left)} / 总额 ${fmt(cap)}`, over, unlimited: false, left }
   }
   if (state.role === 'boss') return { text: '店主 · 不限赠送额度', over: false, unlimited: true, left: null }
   const cap = Number(state.shift.giftQuotaTotal) || 0
   const used = Number(state.shift.giftQuotaUsed) || 0
   const left = Math.max(0, cap - used)
-  return { text: `本班剩余赠额 ${fmt(left)} / 总额 ${fmt(cap)}`, over: draftTotal.value > left, unlimited: false, left }
+  return { text: `本班剩余赠额 ${fmt(left)} / 总额 ${fmt(cap)}`, over: Math.round(draftTotal.value * 100) > Math.round(left * 100), unlimited: false, left }
 })
 
 const rawCats = computed<string[]>(() => (live.on ? state.menuCats : ['特调', '整瓶', '小食', '团购']))
@@ -135,25 +135,29 @@ function measureSectionTops() {
   try {
     const q = uni.createSelectorQuery().in(inst && inst.proxy ? inst.proxy : undefined)
     q.select('#ord-right-scroll').boundingClientRect()
+    q.select('#ord-right-scroll').scrollOffset(() => {})
     q.selectAll('.k63-ord-sec').boundingClientRect()
     q.exec((res: any) => {
-      if (!Array.isArray(res) || !res[0] || !Array.isArray(res[1]) || !res[1].length) return
+      if (!Array.isArray(res) || !res[0] || !Array.isArray(res[2]) || !res[2].length) return
       const baseTop = Number(res[0].top) || 0
+      const scrollTop = Number((res[1] && res[1].scrollTop) || 0)
       const measured: { cat: string; top: number }[] = []
-      res[1].forEach((r: any, i: number) => {
-        if (secs[i]) measured.push({ cat: secs[i].cat, top: Math.max(0, Math.round((Number(r.top) || 0) - baseTop)) })
+      res[2].forEach((r: any, i: number) => {
+        if (secs[i]) measured.push({ cat: secs[i].cat, top: Math.max(0, Math.round((Number(r.top) || 0) - baseTop + scrollTop)) })
       })
       if (measured.length) secTops.value = measured
     })
   } catch (e) {}
 }
 
+let enteredMode: 'order' | 'gift' | 'store' = 'order'
 onMounted(() => {
+  enteredMode = mode.value
   if (cats.value.length && !cats.value.includes(state.orderMenuCat)) state.orderMenuCat = cats.value[0]
   nextTick(() => setTimeout(measureSectionTops, 120))
 })
 onUnmounted(() => {
-  if (mode.value === 'order') saveCurrentOrderDraft()
+  if (enteredMode === 'order' && mode.value === 'order') saveCurrentOrderDraft()
   if (state.orderingMode !== 'order') state.orderingMode = 'order'
 })
 watch(() => [catSections.value.length, mode.value], () => {
@@ -426,5 +430,9 @@ function toggleCartDrawer() {
         >结账付款</view>
       </view>
     </view>
+  </view>
+  <view v-else class="flex-1 flex flex-col items-center justify-center gap-3 bg-[#09090D] px-6 text-center">
+    <view class="text-sm text-[#CFD6E6]">当前桌台已变更或已清台</view>
+    <view class="as-btn px-5 py-2.5 rounded-full btn-silver text-xs" @click="exitOrdering()">返回桌台</view>
   </view>
 </template>

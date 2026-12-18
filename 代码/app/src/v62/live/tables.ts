@@ -191,8 +191,7 @@ export async function refreshTables(): Promise<void> {
   if (seq !== tablesSeq) return
   const topupsByTable: Record<string, any[]> = {}
   ;(todayTopups || []).forEach((tp: any) => {
-    const rawTno = String(tp.tableNo || '').trim()
-    const tno = rawTno.replace(/-拼\d+$/, '')
+    const tno = String(tp.tableNo || '').trim()
     if (!tno) return
     const m = tp.payMethod
     const payLabel = m === 2 ? '支付宝已付' : m === 3 ? '现金已付' : '微信已付'
@@ -293,7 +292,7 @@ export async function refreshTables(): Promise<void> {
       if (isSub) K.tableByNo[cardId] = t
       const orderRemark = (o as any).remark != null ? String((o as any).remark) : (remarkMap[String(o.id)] || '')
       const openedMs = Number(o.openedAt || 0)
-      const tblTopups = (topupsByTable[t.no] || []).filter((tp: any) => !openedMs || !tp._operatedAt || tp._operatedAt >= openedMs)
+      const tblTopups = (topupsByTable[cardId] || []).filter((tp: any) => !openedMs || !tp._operatedAt || tp._operatedAt >= openedMs)
       const tblTopupSum = tblTopups.filter((x: any) => !x.undone).reduce((s: number, x: any) => s + (Number(x.amount) || 0), 0)
       const rawItems = [...(h.d ? itemsOf(h.d) : []), ...winesAt(o.id)]
       const finalItems = o.settled
@@ -559,7 +558,7 @@ export async function confirmBatchVoidOrRefund(
         ? `已直接退品 ${voidedCnt} 项 · 已付款项请在桌台「退款」由吧台处理`
         : `已直接退品 ${voidedCnt} 项（已标「退」）`)
     }
-    else if (voidedCnt + pendingCnt > 0) showToast(`已处理 ${voidedCnt + pendingCnt}/${targets.length} 项（${failMsg}）`, true)
+    else if (voidedCnt + pendingCnt > 0) showToast(`已处理 ${voidedCnt + pendingCnt}/${targets.length} 项${failMsg ? '（' + failMsg + '）' : '（含待审批项）'}`, true)
     else showToast(failMsg || '退品失败', true)
   } finally { live.busy = false }
 }
