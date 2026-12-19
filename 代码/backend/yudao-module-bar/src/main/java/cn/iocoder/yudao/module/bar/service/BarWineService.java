@@ -2040,4 +2040,404 @@ public class BarWineService implements BarVoidCheckHook {
         return takenCount;
     }
 
+    // ========== 1.0.6 Batch 2（#7/#8）：存取酒全维筛选 + 查看全部存酒权限 + 存酒状况合并总存酒库 ==========
+
+    public boolean canViewAllWine() {
+        BarPermService.Perms me = permService.current();
+        return me.isOwner() || me.isCanViewAllWine();
+    }
+
+    public static boolean isPhoneSearchKeyword(String kw) {
+        String s = StrUtil.trim(kw);
+        return s != null && DIGITS.matcher(s).matches() && (s.length() == 4 || s.length() == 11);
+    }
+
+    public record ManageQuery(
+            LocalDate storedFrom,
+            LocalDate storedTo,
+            LocalDate expireFrom,
+            LocalDate expireTo,
+            String phone,
+            String cardNo,
+            String tableNo,
+            String customerName,
+            String productName,
+            String bottleType,
+            String status
+    ) {}
+
+    public List<BarWineDO> manageList(ManageQuery q, boolean owner) {
+        LambdaQueryWrapperX<BarWineDO> w = new LambdaQueryWrapperX<>();
+        String st = StrUtil.blankToDefault(StrUtil.trim(q.status()), "stored");
+        if (owner && "taken".equalsIgnoreCase(st)) {
+            w.eq(BarWineDO::getStatus, BarWineDO.STATUS_TAKEN);
+        } else if (owner && "all".equalsIgnoreCase(st)) {
+            w.in(BarWineDO::getStatus, BarWineDO.STATUS_STORED, BarWineDO.STATUS_TAKEN);
+        } else {
+            w.eq(BarWineDO::getStatus, BarWineDO.STATUS_STORED);
+        }
+        String ph = StrUtil.trim(q.phone());
+        if (StrUtil.isNotEmpty(ph)) {
+            if (DIGITS.matcher(ph).matches() && ph.length() == 11) {
+                if (owner) {
+                    w.eq(BarWineDO::getCustomerPhone, ph);
+                } else {
+                    // 安全红线：非店主输 11 位仍只匹配后 4 位尾号，杜绝绕过 5 次防暴力锁
+                    w.likeLeft(BarWineDO::getCustomerPhone, ph.substring(7));
+                }
+            } else if (DIGITS.matcher(ph).matches() && ph.length() == 4) {
+                w.likeLeft(BarWineDO::getCustomerPhone, ph);
+            } else {
+                return List.of();
+            }
+        }
+        String cn = StrUtil.trim(q.cardNo());
+        if (StrUtil.isNotEmpty(cn)) {
+            w.and(sub -> sub.like(BarWineDO::getCardNo, cn).or().like(BarWineDO::getLocker, cn));
+        }
+        String tn = StrUtil.trim(q.tableNo());
+        if (StrUtil.isNotEmpty(tn)) {
+            w.like(BarWineDO::getTableNo, tn);
+        }
+        String cust = StrUtil.trim(q.customerName());
+        if (StrUtil.isNotEmpty(cust)) {
+            w.like(BarWineDO::getCustomerName, cust);
+        }
+        String prod = StrUtil.trim(q.productName());
+        if (StrUtil.isNotEmpty(prod)) {
+            w.like(BarWineDO::getProductName, prod);
+        }
+        if (q.expireFrom() != null) {
+            w.ge(BarWineDO::getExpireAt, q.expireFrom());
+        }
+        if (q.expireTo() != null) {
+            w.le(BarWineDO::getExpireAt, q.expireTo());
+        }
+        String bt = StrUtil.blankToDefault(StrUtil.trim(q.bottleType()), "all");
+        if ("whole".equalsIgnoreCase(bt)) {
+            w.ge(BarWineDO::getRemain, 100);
+        } else if ("partial".equalsIgnoreCase(bt)) {
+            w.gt(BarWineDO::getRemain, 0).lt(BarWineDO::getRemain, 100);
+        }
+        List<BarWineDO> list = wineMapper.selectList(w.orderByDesc(BarWineDO::getStoredAt).orderByDesc(BarWineDO::getId).last("LIMIT 500"));
+        if (list.isEmpty() || (q.storedFrom() == null && q.storedTo() == null)) {
+            return list;
+        }
+        Map<Long, LocalDate> sDates = storedDates(list);
+        return list.stream().filter(item -> {
+            LocalDate sd = sDates.get(item.getId());
+            if (sd == null && item.getStoredAt() != null) {
+                sd = item.getStoredAt().minusHours(6).toLocalDate();
+            }
+            if (sd == null) {
+                return false;
+            }
+            if (q.storedFrom() != null && sd.isBefore(q.storedFrom())) {
+                return false;
+            }
+            if (q.storedTo() != null && sd.isAfter(q.storedTo())) {
+                return false;
+            }
+            return true;
+        }).toList();
+    }
+
+    private void requireStockStatsPerm() {
+        BarPermService.Perms me = permService.current();
+        if (!me.isOwner() && !me.isCanViewAllWine()) {
+            throw exception(PERM_DENIED, "查看存酒库统计");
+        }
+    }
+
+    private LocalDate[] resolveStockRange(String range, LocalDate startDate, LocalDate endDate) {
+        LocalDate today = bizDayService.today();
+        String r = StrUtil.blankToDefault(StrUtil.trim(range), "today").toLowerCase(Locale.ROOT);
+        return switch (r) {
+            case "all" -> new LocalDate[]{null, null};
+            case "yesterday" -> new LocalDate[]{today.minusDays(1), today.minusDays(1)};
+            case "month" -> new LocalDate[]{today.withDayOfMonth(1), today};
+            case "custom" -> {
+                LocalDate s = startDate == null ? today : startDate;
+                LocalDate e = endDate == null ? s : endDate;
+                if (s.isAfter(e)) {
+                    throw invalidParamException("开始日期不能晚于结束日期");
+                }
+                if (ChronoUnit.DAYS.between(s, e) > 366) {
+                    throw invalidParamException("自定义查询区间最多 366 天");
+                }
+                yield new LocalDate[]{s, e};
+            }
+            default -> new LocalDate[]{today, today};
+        };
+    }
+
+    private static boolean matchesBottleType(Integer remain, String bottleType) {
+        String bt = StrUtil.blankToDefault(StrUtil.trim(bottleType), "all").toLowerCase(Locale.ROOT);
+        int rv = remain == null ? 100 : remain;
+        if ("whole".equals(bt)) {
+            return rv >= 100;
+        }
+        if ("partial".equals(bt)) {
+            return rv > 0 && rv < 100;
+        }
+        return true;
+    }
+
+    private static boolean isEffectiveTakeLog(BarWineLogDO log) {
+        // 1.0.6 #7b/#8c：统一按整支取完（remainAfter == 0 且未撤销）统计取酒数，杜绝部分取酒重复计数导致负数净增
+        return log != null
+                && Objects.equals(log.getType(), BarWineLogDO.TYPE_TAKE)
+                && log.getUndoneAt() == null
+                && Integer.valueOf(0).equals(log.getRemainAfter());
+    }
+
+    public record TotalStockSummary(int total, int whole, int partial, int expired) {}
+
+    public record RangeStockSummary(int storedCount, int takenCount, int expiredCount, int netDelta) {}
+
+    public record ProductStockRow(
+            Long productId,
+            String productName,
+            int inStockCount,
+            int wholeInStock,
+            int partialInStock,
+            int storedCount,
+            int takenCount,
+            int expiredCount,
+            int netDelta
+    ) {}
+
+    public record StockStatsResult(
+            String range,
+            String startDate,
+            String endDate,
+            String bottleType,
+            TotalStockSummary totalStock,
+            RangeStockSummary rangeSummary,
+            List<ProductStockRow> items
+    ) {}
+
+    public record StockDetailRow(
+            Long logId,
+            Long wineId,
+            String productName,
+            String specText,
+            String customerName,
+            String phoneTail,
+            String customerPhone,
+            String cardNo,
+            String locker,
+            String tableNo,
+            Integer remain,
+            String operatedByName,
+            LocalDateTime operatedAt,
+            String bizDate,
+            String expireAt,
+            Integer status
+    ) {}
+
+    public StockStatsResult stockStats(String range, LocalDate startDate, LocalDate endDate, String bottleType) {
+        requireStockStatsPerm();
+        LocalDate today = bizDayService.today();
+        String normRange = StrUtil.blankToDefault(StrUtil.trim(range), "today").toLowerCase(Locale.ROOT);
+        String normBt = StrUtil.blankToDefault(StrUtil.trim(bottleType), "all").toLowerCase(Locale.ROOT);
+        LocalDate[] span = resolveStockRange(normRange, startDate, endDate);
+        LocalDate from = span[0];
+        LocalDate to = span[1];
+
+        List<BarWineDO> allWines = wineMapper.selectList(new LambdaQueryWrapperX<BarWineDO>()
+                .in(BarWineDO::getStatus, BarWineDO.STATUS_STORED, BarWineDO.STATUS_TAKEN));
+        Map<Long, BarWineDO> wineById = new HashMap<>(allWines.size() * 2);
+        for (BarWineDO w : allWines) {
+            wineById.put(w.getId(), w);
+        }
+
+        // 总存酒库概览（全时间当前在库）
+        int tTotal = 0, tWhole = 0, tPartial = 0, tExpired = 0;
+        Map<String, int[]> acc = new LinkedHashMap<>();
+        Map<String, Long> prodIdByName = new HashMap<>();
+        // acc[name] = [inStock, wholeInStock, partialInStock, stored, taken, expired]
+        for (BarWineDO w : allWines) {
+            if (!Objects.equals(w.getStatus(), BarWineDO.STATUS_STORED)) {
+                continue;
+            }
+            int rv = w.getRemain() == null ? 100 : w.getRemain();
+            boolean isWhole = rv >= 100;
+            boolean isExpired = w.getExpireAt() != null && w.getExpireAt().isBefore(today);
+            tTotal++;
+            if (isWhole) {
+                tWhole++;
+            } else if (rv > 0) {
+                tPartial++;
+            }
+            if (isExpired) {
+                tExpired++;
+            }
+            if (!matchesBottleType(rv, normBt)) {
+                continue;
+            }
+            String pname = StrUtil.blankToDefault(StrUtil.trim(w.getProductName()), "未命名酒水");
+            prodIdByName.putIfAbsent(pname, w.getProductId());
+            int[] row = acc.computeIfAbsent(pname, k -> new int[6]);
+            row[0]++;
+            if (isWhole) {
+                row[1]++;
+            } else if (rv > 0) {
+                row[2]++;
+            }
+            if (isExpired) {
+                // 到期日当天仍可取，实际过期归属营业日为 expireAt + 1 天
+                LocalDate expiredOn = w.getExpireAt().plusDays(1);
+                boolean inExpRange = from == null || (!expiredOn.isBefore(from) && !expiredOn.isAfter(to));
+                if (inExpRange) {
+                    row[5]++;
+                }
+            }
+        }
+
+        LambdaQueryWrapperX<BarWineLogDO> lq = new LambdaQueryWrapperX<>();
+        lq.in(BarWineLogDO::getType, BarWineLogDO.TYPE_STORE, BarWineLogDO.TYPE_TAKE);
+        if (from != null) {
+            lq.ge(BarWineLogDO::getBizDate, from).le(BarWineLogDO::getBizDate, to);
+        }
+        List<BarWineLogDO> logs = logMapper.selectList(lq);
+        for (BarWineLogDO l : logs) {
+            BarWineDO w = wineById.get(l.getWineId());
+            if (w == null) {
+                continue;
+            }
+            String pname = StrUtil.blankToDefault(StrUtil.trim(w.getProductName()), "未命名酒水");
+            if (Objects.equals(l.getType(), BarWineLogDO.TYPE_STORE)) {
+                if (!matchesBottleType(l.getRemainAfter(), normBt)) {
+                    continue;
+                }
+                prodIdByName.putIfAbsent(pname, w.getProductId());
+                acc.computeIfAbsent(pname, k -> new int[6])[3]++;
+            } else if (isEffectiveTakeLog(l)) {
+                int takeRemain = l.getRemainBefore() != null ? l.getRemainBefore() : (w.getRemain() != null && w.getRemain() > 0 ? w.getRemain() : 100);
+                if (!matchesBottleType(takeRemain, normBt)) {
+                    continue;
+                }
+                prodIdByName.putIfAbsent(pname, w.getProductId());
+                acc.computeIfAbsent(pname, k -> new int[6])[4]++;
+            }
+        }
+
+        int sumStored = 0, sumTaken = 0, sumExpired = 0;
+        List<ProductStockRow> rows = new ArrayList<>(acc.size());
+        for (Map.Entry<String, int[]> e : acc.entrySet()) {
+            int[] v = e.getValue();
+            int net = v[3] - v[4] - v[5];
+            sumStored += v[3];
+            sumTaken += v[4];
+            sumExpired += v[5];
+            rows.add(new ProductStockRow(prodIdByName.get(e.getKey()), e.getKey(), v[0], v[1], v[2], v[3], v[4], v[5], net));
+        }
+        rows.sort(Comparator.comparingInt(ProductStockRow::inStockCount).reversed()
+                .thenComparing(Comparator.comparingInt(ProductStockRow::storedCount).reversed())
+                .thenComparing(Comparator.comparingInt(ProductStockRow::takenCount).reversed())
+                .thenComparing(ProductStockRow::productName));
+
+        return new StockStatsResult(
+                normRange,
+                from == null ? null : from.toString(),
+                to == null ? null : to.toString(),
+                normBt,
+                new TotalStockSummary(tTotal, tWhole, tPartial, tExpired),
+                new RangeStockSummary(sumStored, sumTaken, sumExpired, sumStored - sumTaken - sumExpired),
+                rows
+        );
+    }
+
+    public List<StockDetailRow> stockDetail(String kind, String productName, String range, LocalDate startDate, LocalDate endDate,
+                                            String bottleType, boolean owner) {
+        requireStockStatsPerm();
+        String targetProd = StrUtil.trim(productName);
+        if (StrUtil.isEmpty(targetProd)) {
+            throw invalidParamException("请指定酒水名称");
+        }
+        boolean isTake = "take".equalsIgnoreCase(StrUtil.trim(kind));
+        // 安全红线：已取完历史存酒记录仅店主可查看（与 BarWineController 既有口径一致）
+        if (isTake && !owner) {
+            throw exception(PERM_DENIED, "查看已取完酒水明细（仅店主可见）");
+        }
+        String normRange = StrUtil.blankToDefault(StrUtil.trim(range), "today").toLowerCase(Locale.ROOT);
+        String normBt = StrUtil.blankToDefault(StrUtil.trim(bottleType), "all").toLowerCase(Locale.ROOT);
+        LocalDate[] span = resolveStockRange(normRange, startDate, endDate);
+        LocalDate from = span[0];
+        LocalDate to = span[1];
+
+        LambdaQueryWrapperX<BarWineLogDO> lq = new LambdaQueryWrapperX<>();
+        lq.eq(BarWineLogDO::getType, isTake ? BarWineLogDO.TYPE_TAKE : BarWineLogDO.TYPE_STORE);
+        if (from != null) {
+            lq.ge(BarWineLogDO::getBizDate, from).le(BarWineLogDO::getBizDate, to);
+        }
+        List<BarWineLogDO> logs = logMapper.selectList(lq.orderByDesc(BarWineLogDO::getOperatedAt).orderByDesc(BarWineLogDO::getId).last("LIMIT 1000"));
+        if (logs.isEmpty()) {
+            return List.of();
+        }
+        Set<Long> wineIds = logs.stream().map(BarWineLogDO::getWineId).filter(Objects::nonNull).collect(Collectors.toSet());
+        if (wineIds.isEmpty()) {
+            return List.of();
+        }
+        LambdaQueryWrapperX<BarWineDO> wq = new LambdaQueryWrapperX<>();
+        wq.in(BarWineDO::getId, wineIds);
+        if (owner) {
+            wq.in(BarWineDO::getStatus, BarWineDO.STATUS_STORED, BarWineDO.STATUS_TAKEN);
+        } else {
+            wq.eq(BarWineDO::getStatus, BarWineDO.STATUS_STORED);
+        }
+        List<BarWineDO> matchedWines = wineMapper.selectList(wq);
+        Map<Long, BarWineDO> wineById = new HashMap<>(matchedWines.size() * 2);
+        for (BarWineDO w : matchedWines) {
+            String pn = StrUtil.blankToDefault(StrUtil.trim(w.getProductName()), "未命名酒水");
+            if (pn.equals(targetProd)) {
+                wineById.put(w.getId(), w);
+            }
+        }
+        if (wineById.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, String> names = new HashMap<>();
+        List<StockDetailRow> out = new ArrayList<>();
+        for (BarWineLogDO l : logs) {
+            BarWineDO w = wineById.get(l.getWineId());
+            if (w == null) {
+                continue;
+            }
+            int rv;
+            if (isTake) {
+                if (!isEffectiveTakeLog(l)) {
+                    continue;
+                }
+                rv = l.getRemainBefore() != null ? l.getRemainBefore() : (w.getRemain() != null && w.getRemain() > 0 ? w.getRemain() : 100);
+            } else {
+                rv = l.getRemainAfter() == null ? 100 : l.getRemainAfter();
+            }
+            if (!matchesBottleType(rv, normBt)) {
+                continue;
+            }
+            String opName = l.getOperatedBy() == null ? "" : names.computeIfAbsent(l.getOperatedBy(), staffNameService::getNickname);
+            out.add(new StockDetailRow(
+                    l.getId(),
+                    w.getId(),
+                    w.getProductName(),
+                    w.getSpecText(),
+                    w.getCustomerName(),
+                    tailOf(w.getCustomerPhone()),
+                    owner ? w.getCustomerPhone() : null,
+                    w.getCardNo(),
+                    w.getLocker(),
+                    w.getTableNo(),
+                    rv,
+                    opName,
+                    l.getOperatedAt(),
+                    l.getBizDate() == null ? null : l.getBizDate().toString(),
+                    w.getExpireAt() == null ? null : w.getExpireAt().toString(),
+                    w.getStatus()
+            ));
+        }
+        return out;
+    }
+
 }

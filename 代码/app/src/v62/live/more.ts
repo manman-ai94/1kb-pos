@@ -296,7 +296,8 @@ export function openLockerCardModal(slot: string) {
 }
 export const takeRid = ridKeeper()
 export async function pickUpLocker(slot: string, full: boolean) {
-  const l: any = state.lockers.find((x: any) => x.slot === slot)
+  const act: any = (tmp as any).activeLockerCard
+  const l: any = (act && act.slot === slot) ? act : state.lockers.find((x: any) => x.slot === slot)
   if (!l || live.busy) return
   const phone = String((tmp as any).verifyPhone || '').trim()
   if (!/^1\d{10}$/.test(phone)) return showToast('请输入客人报的 11 位手机号', true)
@@ -308,17 +309,22 @@ export async function pickUpLocker(slot: string, full: boolean) {
   try {
     await Api.takeWine(l._id, after, phone, undefined, takeRid.get())
     takeRid.done()
+    ;(tmp as any).activeLockerCard = null
+    ;(state as any)._wineDirtySeq = ((state as any)._wineDirtySeq || 0) + 1
     await refreshLockers()
     closeOverlay()
     showToast(full ? `${slot} 已核验全部取完` : `${slot} 已取酒 · 余 ${after / 10} 成继续存柜`)
   } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) takeRid.done(); fail(e) } finally { live.busy = false }
 }
 export async function l_extend(slot: string) {
-  const l: any = state.lockers.find((x: any) => x.slot === slot)
+  const act: any = (tmp as any).activeLockerCard
+  const l: any = (act && act.slot === slot) ? act : state.lockers.find((x: any) => x.slot === slot)
   if (!l || live.busy) return
   live.busy = true
   try {
     await Api.extendWine(l._id, 30, l._expireAt)
+    ;(tmp as any).activeLockerCard = null
+    ;(state as any)._wineDirtySeq = ((state as any)._wineDirtySeq || 0) + 1
     await refreshLockers()
     showToast(`${slot} 已延期 30 天`)
   } catch (e) { fail(e) } finally { live.busy = false }

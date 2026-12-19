@@ -44,6 +44,7 @@ function setStaffs(list: any[], positions: any[]) {
     id: p.id, name: p.name, canCash: p.canCash !== false, canBooks: !!p.canSeeBooks,
     canStoreWineDirect: p.canStoreWineDirect !== false,
     canAuditWine: p.canAuditWine != null ? !!p.canAuditWine : !!p.canAdmin,
+    canViewAllWine: p.canViewAllWine !== false,
     canVoid: !!p.canVoid, canRefund: !!p.canRefund, canGift: !!p.canGift,
     giftLimited: p.giftLimited != null ? !!p.giftLimited : p.giftCap != null, giftCap: p.giftCap != null ? p.giftCap : null,
     discountFloor: p.discountFloor != null ? p.discountFloor : 100,
@@ -870,7 +871,7 @@ export async function shopSavePayCommission(v: Record<string, boolean>) {
 }
 
 // ---------- 0.9.5 #9 手机端改岗位权限 ----------
-const POS_FLAGS = ['canCash', 'canStoreWineDirect', 'canAuditWine', 'canVoid', 'canRefund', 'canGift', 'canShift', 'canSeeSales', 'canSeeBooks', 'canPromo', 'canAdmin'] as const
+const POS_FLAGS = ['canCash', 'canStoreWineDirect', 'canAuditWine', 'canViewAllWine', 'canVoid', 'canRefund', 'canGift', 'canShift', 'canSeeSales', 'canSeeBooks', 'canPromo', 'canAdmin'] as const
 /**
  * 改一个岗位的权限开关：先重取这个岗位最新的全部字段，合上 patch（只认上面几样开关和 giftLimited、giftCap、discountFloor、name），
  * 整条交给后端（position-update 是整条覆盖）；可赠送商品清单后端保留原样。成了重取员工和岗位、提示已保存，回 true。
@@ -891,6 +892,7 @@ export async function saveShopPositionPerms(posId: number, patch: Partial<Api.Sh
       canRefund: !!m.canRefund, canShift: !!m.canShift, canCash: m.canCash !== false,
       canStoreWineDirect: m.canStoreWineDirect !== false,
       canAuditWine: m.canAuditWine != null ? !!m.canAuditWine : !!m.canAdmin,
+      canViewAllWine: m.canViewAllWine !== false,
       canSeeSales: !!m.canSeeSales, canSeeBooks: !!m.canSeeBooks, canPromo: !!m.canPromo, canAdmin: !!m.canAdmin,
     }
     await Api.updateShopPosition(body)

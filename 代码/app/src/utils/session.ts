@@ -42,6 +42,8 @@ export interface Perms {
   canStoreWineDirect?: boolean
   /** 1.0.4 #3 (2A) 存酒入库审批：允许在管理审批中审核他人存酒入库 */
   canAuditWine?: boolean
+  /** 1.0.6 #7d 查看全部存酒订单：关闭后仅可按手机号/后4位精确查询 */
+  canViewAllWine?: boolean
   /** 看营业数：老板版工作台、出品、小结、业绩排行、每人卖了多少、以前的交班单。界面上看 view.sales */
   canSeeSales: boolean
   /** 看账和提成：记账、房租工资、全员的提成。界面上看 view.books */
@@ -67,6 +69,7 @@ export const noPerms = (): Perms => ({
   canCash: true,
   canStoreWineDirect: true,
   canAuditWine: false,
+  canViewAllWine: true,
   canSeeSales: false,
   canSeeBooks: false,
   canPromo: false,

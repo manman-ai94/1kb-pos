@@ -93,6 +93,9 @@ export interface Wine {
   locker?: string | null
   /** 0.7.3 #9 酒卡号（存酒自动生成） */
   cardNo?: string | null
+  /** 1.0.6 #7b 存酒单分组键 */
+  orderKey?: string | null
+  orderId?: number | null
   /** 0.7.3 #9 取酒号（6 位核验码，未验码按手机号查时后端不返回） */
   takeCode?: string | null
   /** 0 存着 1 已取完 2 已作废（WINE_STORED、WINE_TAKEN、WINE_VOIDED）。店员只拿得到存着的 */
@@ -129,8 +132,92 @@ export interface WineList {
   expiredCount: number
   /** 存酒模块现在关着（以前开过）：没有"新增存酒"和拍照，顶上写"已停用"；查、取、延期、作废、编辑、撤销照常 */
   readonly: boolean
+  canViewAll?: boolean
+  needPhoneSearch?: boolean
   /** 还存着的酒，快到期的在前 */
   list: Wine[]
+}
+
+export interface WineManageQuery {
+  storedFrom?: string
+  storedTo?: string
+  expireFrom?: string
+  expireTo?: string
+  phone?: string
+  cardNo?: string
+  tableNo?: string
+  customerName?: string
+  productName?: string
+  bottleType?: 'all' | 'whole' | 'partial'
+  status?: 'stored' | 'taken' | 'all'
+}
+export interface WineManageResp {
+  readonly: boolean
+  canViewAll: boolean
+  needPhoneSearch: boolean
+  list: Wine[]
+}
+export interface WineStockRow {
+  productId?: number | null
+  productName: string
+  inStockCount: number
+  wholeInStock: number
+  partialInStock: number
+  storedCount: number
+  takenCount: number
+  expiredCount: number
+  netDelta: number
+}
+export interface WineStockStats {
+  range: string
+  startDate?: string | null
+  endDate?: string | null
+  bottleType: string
+  totalStock: { total: number; whole: number; partial: number; expired: number }
+  rangeSummary: { storedCount: number; takenCount: number; expiredCount: number; netDelta: number }
+  items: WineStockRow[]
+}
+export interface WineStockDetailRow {
+  logId: number
+  wineId: number
+  productName: string
+  specText?: string | null
+  customerName: string
+  phoneTail: string
+  customerPhone?: string | null
+  cardNo?: string | null
+  locker?: string | null
+  tableNo?: string | null
+  remain: number
+  operatedByName: string
+  operatedAt: number
+  bizDate?: string | null
+  expireAt?: string | null
+  status: number
+}
+export const getWineManage = (q: WineManageQuery = {}) => {
+  const params: Record<string, any> = {}
+  Object.keys(q).forEach((k) => {
+    const v = (q as any)[k]
+    if (v != null && String(v).trim() !== '') params[k] = String(v).trim()
+  })
+  return request<WineManageResp>('GET', '/bar/wine/manage', params)
+}
+export const getWineStockStats = (params: { range?: string; startDate?: string; endDate?: string; bottleType?: string } = {}) => {
+  const p: Record<string, any> = {}
+  if (params.range) p.range = params.range
+  if (params.startDate) p.startDate = params.startDate
+  if (params.endDate) p.endDate = params.endDate
+  if (params.bottleType) p.bottleType = params.bottleType
+  return request<WineStockStats>('GET', '/bar/wine/stock-stats', p)
+}
+export const getWineStockDetail = (params: { kind: 'store' | 'take'; productName: string; range?: string; startDate?: string; endDate?: string; bottleType?: string }) => {
+  const p: Record<string, any> = { kind: params.kind, productName: params.productName }
+  if (params.range) p.range = params.range
+  if (params.startDate) p.startDate = params.startDate
+  if (params.endDate) p.endDate = params.endDate
+  if (params.bottleType) p.bottleType = params.bottleType
+  return request<WineStockDetailRow[]>('GET', '/bar/wine/stock-detail', p)
 }
 /**
  * 还存着的酒。keyword：店员能按称呼、4 位尾号找（输满 11 位后端只拿最后 4 位当尾号找，不比前面几位）；

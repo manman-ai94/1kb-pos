@@ -65,5 +65,7 @@ public class BarPositionDO extends BaseDO {
     private Boolean canStoreWineDirect;
     /** 1.0.4 #3 (2A) 存酒入库审批：1=可在「管理审批 → 存酒」中通过/驳回他人提交的存酒入库 */
     private Boolean canAuditWine;
+    /** 1.0.6 #7d 查看全部存酒订单：1=可浏览全店存酒，0=仅可按手机号/后4位精确查找 */
+    private Boolean canViewAllWine;
 
 }

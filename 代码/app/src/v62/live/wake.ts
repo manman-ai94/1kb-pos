@@ -22,6 +22,7 @@ export async function refreshLockers() {
   })
   if (!res.readonly) list.push({ slot: '新存', occupied: false, inUseTable: null } as any)
   state.lockers = list
+  ;(state as any)._wineDirtySeq = ((state as any)._wineDirtySeq || 0) + 1
 }
 // 后端按手机号一位客人一行（/bar/wine/wake-list）；页面要的是一瓶一行、按 tail 合并，这里摊开。
 // tail 用的是整个手机号（同一位客人一样、不同客人不一样），动作都拿它找人

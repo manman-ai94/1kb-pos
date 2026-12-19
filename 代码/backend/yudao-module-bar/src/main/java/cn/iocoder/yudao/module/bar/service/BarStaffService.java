@@ -146,6 +146,7 @@ public class BarStaffService {
         p.setCanAdmin(false);
         p.setCanStoreWineDirect(true);
         p.setCanAuditWine(false);
+        p.setCanViewAllWine(true);
         return p;
     }
 
@@ -165,6 +166,7 @@ public class BarStaffService {
         p.setCanAdmin(true);
         p.setCanStoreWineDirect(true);
         p.setCanAuditWine(true);
+        p.setCanViewAllWine(true);
         return p;
     }
 
@@ -178,6 +180,9 @@ public class BarStaffService {
         }
         if (position.getCanAuditWine() == null) {
             position.setCanAuditWine(Boolean.TRUE.equals(position.getCanAdmin()));
+        }
+        if (position.getCanViewAllWine() == null) {
+            position.setCanViewAllWine(Boolean.TRUE);
         }
         validatePosition(null, position, giftLimited);
         permService.requireWithin(permService.current(), position);
@@ -208,6 +213,9 @@ public class BarStaffService {
         }
         if (position.getCanAuditWine() == null) {
             position.setCanAuditWine(old.getCanAuditWine() != null ? old.getCanAuditWine() : Boolean.TRUE.equals(old.getCanAdmin()));
+        }
+        if (position.getCanViewAllWine() == null) {
+            position.setCanViewAllWine(old.getCanViewAllWine() == null ? Boolean.TRUE : old.getCanViewAllWine());
         }
         permService.requireWithin(me, position);
         position.setSort(null);

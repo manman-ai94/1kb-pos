@@ -363,6 +363,9 @@ public class BarPermService {
         if (pAuditWine && !me.isCanAuditWine()) {
             return "存酒入库审批";
         }
+        if ((p.getCanViewAllWine() == null || p.getCanViewAllWine()) && !me.isCanViewAllWine()) {
+            return "查看全部存酒订单";
+        }
         if (on(p.getCanSeeSales()) && !me.isCanSeeSales()) {
             return "看营业数";
         }
@@ -490,6 +493,8 @@ public class BarPermService {
         private boolean canStoreWineDirect = true;
         /** 1.0.4 #3 (2A) 存酒入库审批：可在管理审批通过/驳回他人存酒 */
         private boolean canAuditWine;
+        /** 1.0.6 #7d 查看全部存酒订单：只有岗位明确关掉的人是假（须按手机号查） */
+        private boolean canViewAllWine = true;
         /** 看营业数 */
         private boolean canSeeSales;
         /** 看账和提成 */
@@ -508,7 +513,7 @@ public class BarPermService {
             p.positionName = "店主";
             p.canVoid = p.canGift = p.canRefund = p.canShift = true;
             p.canSeeSales = p.canSeeBooks = p.canPromo = p.canAdmin = true;
-            p.canStoreWineDirect = p.canAuditWine = true;
+            p.canStoreWineDirect = p.canAuditWine = p.canViewAllWine = true;
             p.discountFloor = BarPositionDO.FLOOR_ANY;
             return p;
         }
@@ -521,6 +526,7 @@ public class BarPermService {
             p.canCash = false;
             p.canStoreWineDirect = false;
             p.canAuditWine = false;
+            p.canViewAllWine = false;
             return p;
         }
 
@@ -538,6 +544,7 @@ public class BarPermService {
             p.canCash = position.getCanCash() == null || position.getCanCash();
             p.canStoreWineDirect = position.getCanStoreWineDirect() == null || position.getCanStoreWineDirect();
             p.canAuditWine = position.getCanAuditWine() != null ? on(position.getCanAuditWine()) : on(position.getCanAdmin());
+            p.canViewAllWine = position.getCanViewAllWine() == null || position.getCanViewAllWine();
             p.canSeeSales = on(position.getCanSeeSales());
             p.canSeeBooks = on(position.getCanSeeBooks());
             p.canPromo = on(position.getCanPromo());

@@ -15,6 +15,8 @@ export interface ShopPosition {
   canStoreWineDirect?: boolean | null
   /** 1.0.4 #3 (2A) 存酒入库审批 */
   canAuditWine?: boolean | null
+  /** 1.0.6 #7d 查看全部存酒订单 */
+  canViewAllWine?: boolean | null
   canVoid: boolean
   canGift?: boolean
   giftCap?: number | null
@@ -52,6 +54,7 @@ export interface ShopPositionUpdateBody {
   canCash: boolean
   canStoreWineDirect?: boolean
   canAuditWine?: boolean
+  canViewAllWine?: boolean
   canSeeSales: boolean
   canSeeBooks: boolean
   canPromo: boolean

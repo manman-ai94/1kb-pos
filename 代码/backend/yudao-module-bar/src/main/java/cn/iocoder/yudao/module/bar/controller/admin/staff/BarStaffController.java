@@ -64,6 +64,7 @@ public class BarStaffController {
             PositionVO vo = BeanUtils.toBean(p, PositionVO.class);
             vo.setCanStoreWineDirect(p.getCanStoreWineDirect() == null || p.getCanStoreWineDirect());
             vo.setCanAuditWine(p.getCanAuditWine() != null ? p.getCanAuditWine() : Boolean.TRUE.equals(p.getCanAdmin()));
+            vo.setCanViewAllWine(p.getCanViewAllWine() == null || p.getCanViewAllWine());
             vo.setGiftLimited(p.getGiftCap() != null);
             vo.setStaffCount(counts.getOrDefault(p.getId(), 0L).intValue());
             BarStaffService.PositionFlags flags = staffService.positionFlags(me, p);
@@ -115,6 +116,7 @@ public class BarStaffController {
         p.setCanCash(reqVO.getCanCash() == null ? Boolean.TRUE : reqVO.getCanCash());
         p.setCanStoreWineDirect(reqVO.getCanStoreWineDirect());
         p.setCanAuditWine(reqVO.getCanAuditWine());
+        p.setCanViewAllWine(reqVO.getCanViewAllWine());
         p.setCanSeeSales(reqVO.getCanSeeSales());
         p.setCanSeeBooks(reqVO.getCanSeeBooks());
         p.setCanPromo(reqVO.getCanPromo());
@@ -236,6 +238,8 @@ public class BarStaffController {
         private Boolean canStoreWineDirect;
         /** 1.0.4 #3 (2A) 存酒入库审批（不传新建默认跟 canAdmin 走、更新保留原值） */
         private Boolean canAuditWine;
+        /** 1.0.6 #7d 查看全部存酒订单（不传新建默认真、更新保留原值） */
+        private Boolean canViewAllWine;
         /** 看营业数：老板版工作台、出品、小结、业绩排行、每人卖了多少、以前的交班单 */
         @NotNull(message = "请选能不能看营业数")
         private Boolean canSeeSales;

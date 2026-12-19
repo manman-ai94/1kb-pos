@@ -72,6 +72,7 @@ export function leaveLive() {
   ;(tmp as any).returnToPendingCash = null
   ;(tmp as any).returnToWorkClearBoard = null
   ;(tmp as any).returnToOrders = null
+  ;(tmp as any).activeLockerCard = null
   ;(state as any).clearBoardClearable = null
   if (!live.on) return
   live.on = false
