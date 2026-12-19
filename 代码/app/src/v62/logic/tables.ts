@@ -397,6 +397,7 @@ export function openTableDetail(tid, opts?) {
   // 1.0.1 Helium P1-#4 + 1.0.4 #1：默认打开任意桌台详情一律清空旧返回栈（防止绕过主入口打开他桌后误回跳）
   if (!(opts && opts.keepCashReturn)) tmp.returnToPendingCash = null;
   if (!(opts && opts.keepClearBoardReturn)) tmp.returnToWorkClearBoard = null;
+  tmp.returnToOrders = null;
   state.activeTableId = tid;
   state.activeSubBillIdx = 0;
   state.selectedItemUid = null;

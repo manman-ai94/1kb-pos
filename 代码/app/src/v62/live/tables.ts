@@ -376,6 +376,13 @@ export async function refreshTables(): Promise<void> {
         _tail: o.customerTail || '',
         _cname: o.customerName || '',
         _total: yuan(o.amount),
+        _orderId: o.id,
+        _openedByName: o.openedByName || '',
+        _marketingName: o.staffId ? (o.staffName || '') : '',
+        _payable: yuan(o.payable || 0),
+        _paid: Math.max(0, yuan(o.paid || 0)),
+        _unpaid: o.settled ? 0 : Math.max(0, yuan(o.unpaid || 0)),
+        _itemCount: Number(o.itemCount || 0),
         subBills: [sbObj],
       })
     })
@@ -812,8 +819,18 @@ export async function requestCashierForCash(tid: string, cashYuan?: number, orde
     await Api.callCashier(oid, cashYuan != null && cashYuan > 0 ? fen(cashYuan) : undefined)
     await refreshTables()
     closeOverlay()
-    // 从结账页呼的：收起结账页回桌台页，上面的待收现金条就能看到这一单
-    if ((state as any).subScreen === 'checkout') { (state as any).subScreen = null; state.tab = 'tables' }
+    // 从结账页呼的：若由今日订单进入则返回今日订单，否则回桌台页查看待收现金条
+    const retOrd = !!(tmp as any).returnToOrders
+    ;(tmp as any).returnToOrders = null
+    ;(tmp as any).returnToWorkClearBoard = null
+    if ((state as any).subScreen === 'checkout') {
+      if (retOrd) {
+        ;(state as any).subScreen = 'orders'
+      } else {
+        ;(state as any).subScreen = null
+        state.tab = 'tables'
+      }
+    }
     showToast(`已推给吧台收现金 ${tid}${cashYuan != null && cashYuan > 0 ? ' ' + fmt(cashYuan) : ''}（不算实收，吧台确认入箱才算）`, true)
   } catch (e) { fail(e) } finally { live.busy = false }
 }

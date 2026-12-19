@@ -61,12 +61,12 @@ function onPick(targetId: string) {
 <template>
   <view v-if="curr" class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
     <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @click="onCancel()"></view>
-    <view class="relative z-10 w-full sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3 flex flex-col overflow-hidden" style="max-height:72%;">
+    <view class="relative z-10 w-full sheet-up k63-td-sheet k63-td-tall p-5 pb-7 space-y-3 flex flex-col overflow-hidden">
       <view class="flex items-center justify-between shrink-0">
         <text class="text-sm font-semibold">{{ curr.id }} · {{ title }}</text>
         <view class="w-8 h-8 rounded-full btn-dark text-xs flex items-center justify-center" @click="onCancel()">✕</view>
       </view>
-      <scroll-view scroll-y class="flex-1 overflow-y-auto no-scrollbar" style="min-height:0;">
+      <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:0;min-height:0;">
         <view class="grid grid-cols-3 gap-2">
           <template v-if="list.length">
             <view v-for="t in list" :key="t.id" class="as-btn p-3 rounded-xl btn-dark text-center" :data-qa="'pick-target-' + t.id" @click="onPick(t.id)">

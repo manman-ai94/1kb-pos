@@ -202,7 +202,7 @@ function onBackTap() {
 <template>
   <view v-if="t" class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
     <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @click="onBackTap()"></view>
-    <view class="relative sheet-up k63-op-sheet k63-op-compact flex flex-col overflow-hidden">
+    <view class="relative sheet-up k63-op-sheet k63-td-tall flex flex-col overflow-hidden">
       <view class="k63-op-top-pin">
         <view class="k63-op-grabber"></view>
         <!-- 0.7.0 #3 返回键置顶左上角 + 紧凑顶栏（支持编辑已开台信息模式 #16） -->

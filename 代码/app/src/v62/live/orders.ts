@@ -1,7 +1,7 @@
 // 【v62 真数据层 · 点单和收钱】点单、结账（收款、分开收、按品分账、定金）、团购券、订单页、签单挂账。
 import { reactive, watch, nextTick } from 'vue'
 import * as Api from '@/api/bar'
-import { me } from '@/utils/session'
+import { me, sessionGen } from '@/utils/session'
 import { ridKeeper } from '@/utils/rid'
 import { state, tmp, fmt, showToast, closeOverlay, openOverlay } from '../core'
 import { K, LABEL, METHOD, fail, fen, hhmm, live, ord, yuan } from './shared'
@@ -358,7 +358,10 @@ export async function applyWipeAmount(amountYuan: number) {
 
 export async function startCheckout(splitUids?: string[]) {
   const o = ord(state.activeTableId as any)
-  if (!o || live.busy) return
+  if (!o || live.busy) {
+    ;(tmp as any).returnToOrders = null
+    return
+  }
   live.busy = true
   try {
     P.orderId = o.id
@@ -367,7 +370,10 @@ export async function startCheckout(splitUids?: string[]) {
     await loadPay()
     closeOverlay()
     ;(state as any).subScreen = 'checkout'
-  } catch (e) { fail(e) } finally { live.busy = false }
+  } catch (e) {
+    ;(tmp as any).returnToOrders = null
+    fail(e)
+  } finally { live.busy = false }
 }
 
 // 0.6.9 结账页上正在结的那张单，还在不在这张桌的这个位置上。
@@ -385,8 +391,17 @@ export const syncCheckoutAfterFail = () => { Promise.all([loadPay(), refreshTabl
 // 正在结的单不在了：收起结账页和它上面的面板，回桌台页（跟结清以后退出是同一套动作），提示一句。
 // 话里不说死"已结清"：也可能是转台、并台走了，钱还没收，让人回桌台看一眼
 export function leaveLostCheckout() {
+  const retOrd = !!(tmp as any).returnToOrders
   ;(tmp as any).returnToWorkClearBoard = null
+  ;(tmp as any).returnToOrders = null
   closeOverlay()
+  if (retOrd) {
+    ;(state as any).subScreen = 'orders'
+    refreshOrders().catch(() => {})
+    refreshTables().catch(() => {})
+    showToast('这张单已在别处结清或变动，已刷新订单列表', true)
+    return
+  }
   state.subScreen = null
   state.tab = 'tables'
   showToast('这张单已在别处结清或变动，请到桌台核对', true)
@@ -579,7 +594,17 @@ export async function afterMoney(tid: string, label: string, amount: number) {
   await refreshTables()
   const still = state.tables.find((x: any) => x.id === tid)
   const wcb = (tmp as any).returnToWorkClearBoard
-  if (P.info.status === 1 && wcb && wcb.mode === 'table' && wcb.tid === tid) {
+  const retOrd = !!(tmp as any).returnToOrders
+  if (P.info.status === 1 && retOrd) {
+    ;(tmp as any).returnToOrders = null
+    ;(tmp as any).returnToWorkClearBoard = null
+    closeOverlay()
+    ;(state as any).subScreen = 'orders'
+    refreshOrders().catch(() => {})
+    showToast(!autoClear && still && still.status === 'pending_clear'
+      ? `${tid} 已付清 ${fmt(amount)} · 客人离开后请手动清台`
+      : `${tid} 结清成功 · ${label} ${fmt(amount)}`)
+  } else if (P.info.status === 1 && wcb && wcb.mode === 'table' && wcb.tid === tid) {
     ;(tmp as any).returnToWorkClearBoard = null
     closeOverlay()
     state.subScreen = null
@@ -613,8 +638,12 @@ export async function afterMoney(tid: string, label: string, amount: number) {
 }
 // ---------- 订单页 ----------
 export const CH: Record<number, string> = { 1: 'wx', 2: 'ali', 3: 'cash', 4: 'group', 5: 'member', 6: 'credit' }
+let ordersSeq = 0
 export async function refreshOrders() {
+  const seq = ++ordersSeq
+  const gen = sessionGen()
   const list = await Api.getClosedOrders()
+  if (seq !== ordersSeq || gen !== sessionGen() || !live.on) return
   state.orders = list.filter((r) => r.kind === 'settle' && !r.reopened).map((r) => {
     const ms = [...(r.methods || [])]
     const voided = r.voidedCredit || 0
@@ -832,10 +861,17 @@ export async function commitCreditTab(signer: string) {
     await Api.signCredit(P.orderId, signer, '台面签单挂账', creditRid.get(), true)
     creditRid.done()
     await refreshTables()
+    const retOrd = !!(tmp as any).returnToOrders
     ;(tmp as any).returnToWorkClearBoard = null
+    ;(tmp as any).returnToOrders = null
     closeOverlay()
-    state.subScreen = null
-    state.tab = 'tables'
+    if (retOrd) {
+      ;(state as any).subScreen = 'orders'
+      refreshOrders().catch(() => {})
+    } else {
+      state.subScreen = null
+      state.tab = 'tables'
+    }
     showToast(`${tid} 已挂账至 ${signer} · 不计入今日实收`)
   } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) creditRid.done(); fail(e); syncCheckoutAfterFail() } finally { live.busy = false }
 }
@@ -875,7 +911,15 @@ export async function verifyGroupVouchersNow() {
     await loadPay()
     await refreshTables()
     const wcb = (tmp as any).returnToWorkClearBoard
-    if (P.info.status === 1 && wcb && wcb.mode === 'table' && wcb.tid === tid) {
+    const retOrd = !!(tmp as any).returnToOrders
+    if (P.info.status === 1 && retOrd) {
+      ;(tmp as any).returnToOrders = null
+      ;(tmp as any).returnToWorkClearBoard = null
+      closeOverlay()
+      ;(state as any).subScreen = 'orders'
+      refreshOrders().catch(() => {})
+      showToast(`${tid} 结清成功 · 团购券 ${fmt(sum)}`)
+    } else if (P.info.status === 1 && wcb && wcb.mode === 'table' && wcb.tid === tid) {
       ;(tmp as any).returnToWorkClearBoard = null
       closeOverlay()
       state.subScreen = null

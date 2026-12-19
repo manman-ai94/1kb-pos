@@ -71,6 +71,7 @@ export function leaveLive() {
   resetColdStartLock()
   ;(tmp as any).returnToPendingCash = null
   ;(tmp as any).returnToWorkClearBoard = null
+  ;(tmp as any).returnToOrders = null
   ;(state as any).clearBoardClearable = null
   if (!live.on) return
   live.on = false

@@ -1171,7 +1171,7 @@ page, .v62 {
 .v62 .k63-op-compact{max-height: 76%;}
 .v62 .k63-ord-body{min-height: 0;}
 .v62 .k63-op-top-pin{padding: 8px 16px 0; flex-shrink: 0;}
-.v62 .k63-op-body-scroll{flex: 1 1 auto; min-height: 0; max-height: 46vh; overflow-y: auto;}
+.v62 .k63-op-body-scroll{flex: 1 1 auto; height: 0; min-height: 0; overflow-y: auto;}
 .v62 .k63-op-body-in{padding: 0 16px 6px;}
 .v62 .k63-op-foot-pin{padding: 9px 16px 14px; flex-shrink: 0; border-top: 0.5px solid rgba(255, 255, 255, 0.06); background: rgba(12, 13, 19, 0.96);}
 .v62 .k63-op-grabber{width: 34px; height: 3.5px; border-radius: 99px; background: rgba(255, 255, 255, 0.16); margin: 0 auto 8px;}
@@ -1254,7 +1254,7 @@ page, .v62 {
 .v62 .k63-op-btn-open{height: 45px; border-radius: 999px; background: linear-gradient(135deg, #C4253D 0%, #8C1327 100%); color: #FFFFFF; font-size: 14px; font-weight: 600; display: flex; align-items: center; justify-content: center; box-shadow: 0 8px 22px rgba(196, 37, 61, 0.36);}
 /* 2026-12-13 已开台桌台详情 · 版本② 黑曜石极简光丝卡 + 暗房绯红微雾 + 纯圆高定胶囊 + 放大点单主钮 */
 .v62 .k63-td-sheet{background: radial-gradient(300px 180px at 85% 0%, rgba(196, 37, 61, 0.13) 0%, transparent 68%), radial-gradient(260px 220px at 10% 100%, rgba(196, 37, 61, 0.08) 0%, transparent 65%), linear-gradient(180deg, rgba(16, 16, 22, 0.97) 0%, rgba(8, 8, 12, 0.99) 100%); border-top: 0.5px solid rgba(255, 255, 255, 0.14); border-radius: 28px 28px 0 0; box-shadow: 0 -16px 48px rgba(0, 0, 0, 0.72);}
-.v62 .k63-td-tall{height: 82%; max-height: calc(100% - 96px);}
+.v62 .k63-td-tall{height: 82%; max-height: calc(100% - 96px); box-sizing: border-box;}
 .v62 .k63-td-head{padding: 0 18px 9px; border-bottom: 0.5px solid rgba(255, 255, 255, 0.06); flex-shrink: 0;}
 .v62 .k63-td-top{display: flex; align-items: center; justify-content: space-between; gap: 6px;}
 .v62 .k63-td-id-group{display: flex; align-items: center; gap: 7px; min-width: 0;}

@@ -33,6 +33,83 @@ const loading = ref(false)
 const reviewingKey = ref<string>('')
 let fetchSeq = 0
 
+// 1.0.6 #2 审核记录筛选：桌台 / 审批类型 / 审核人（审核人严格按当前记录动态提取）
+const hFilterOpen = ref(false)
+const hTable = ref('')
+const hType = ref<number>(0)
+const hReviewer = ref('')
+
+const historyTableOptions = computed<string[]>(() => {
+  if (tab.value !== 'history') return []
+  const set = new Set<string>()
+  let hasEmpty = false
+  rows.value.forEach((r: any) => {
+    const tno = r && r.tableNo ? String(r.tableNo).trim() : ''
+    if (tno) set.add(tno)
+    else hasEmpty = true
+  })
+  const sorted = Array.from(set).sort((a, b) => a.localeCompare(b, 'zh-CN', { numeric: true }))
+  if (hasEmpty) sorted.push('无桌台')
+  return sorted
+})
+
+const historyTypeOptions = computed<{ val: number; label: string }[]>(() => {
+  const list: { val: number; label: string }[] = [
+    { val: 0, label: '全部类型' },
+    { val: REQ_TYPE_VOID, label: '退品' },
+    { val: REQ_TYPE_SWAP, label: '换品' },
+    { val: REQ_TYPE_OVER_GIFT, label: '超额赠' },
+  ]
+  if (showWineTab.value || rows.value.some((r: any) => r && r.reqType === REQ_TYPE_WINE_IN)) {
+    list.push({ val: REQ_TYPE_WINE_IN, label: '存酒入库' })
+  }
+  return list
+})
+
+const historyReviewerOptions = computed<string[]>(() => {
+  if (tab.value !== 'history') return []
+  const set = new Set<string>()
+  rows.value.forEach((r: any) => {
+    const nm = r && r.reviewerName ? String(r.reviewerName).trim() : ''
+    if (nm) set.add(nm)
+  })
+  return Array.from(set)
+})
+
+const historyFilterCount = computed(() => {
+  let n = 0
+  if (hTable.value) n++
+  if (hType.value) n++
+  if (hReviewer.value) n++
+  return n
+})
+
+const displayRows = computed<any[]>(() => {
+  if (tab.value !== 'history') return rows.value
+  const ft = hTable.value
+  const ftp = hType.value
+  const fr = hReviewer.value
+  return rows.value.filter((r: any) => {
+    if (ft) {
+      const tno = r && r.tableNo ? String(r.tableNo).trim() : ''
+      if (ft === '无桌台') {
+        if (tno) return false
+      } else if (tno !== ft) {
+        return false
+      }
+    }
+    if (ftp && Number(r && r.reqType ? r.reqType : 0) !== ftp) return false
+    if (fr && String(r && r.reviewerName ? r.reviewerName : '').trim() !== fr) return false
+    return true
+  })
+})
+
+function resetHistoryFilters() {
+  hTable.value = ''
+  hType.value = 0
+  hReviewer.value = ''
+}
+
 function goBack() {
   const wcb = tmp.returnToWorkClearBoard
   const retBoard = !!(wcb && wcb.mode === 'approvals')
@@ -125,6 +202,10 @@ async function fetchTab() {
     }
     if (seq !== fetchSeq) return
     rows.value = list
+    if (tab.value === 'history') {
+      if (hTable.value && !historyTableOptions.value.includes(hTable.value)) hTable.value = ''
+      if (hReviewer.value && !historyReviewerOptions.value.includes(hReviewer.value)) hReviewer.value = ''
+    }
     refreshApprovalSummary().catch(() => {})
   } finally {
     if (seq === fetchSeq) loading.value = false
@@ -166,7 +247,8 @@ async function confirmApproveNow() {
 }
 
 let mountedDone = false
-watch(tab, () => {
+watch(tab, (next) => {
+  if (next !== 'history') hFilterOpen.value = false
   if (mountedDone) fetchTab()
 })
 
@@ -218,6 +300,81 @@ onMounted(async () => {
       </view>
     </view>
 
+    <!-- 1.0.6 #2 审核记录筛选栏：桌台 / 审批类型 / 审核人（按当前记录动态提取） -->
+    <view v-if="tab === 'history'" class="px-4 py-2 border-b border-white/[0.06] shrink-0 space-y-2" data-qa="appr-history-bar">
+      <view class="flex items-center justify-between gap-2">
+        <text class="text-[11px] text-[#8E95A8] font-mono-num">
+          {{ historyFilterCount > 0 ? ('筛选 ' + displayRows.length + ' / ' + rows.length + ' 条记录') : ('共 ' + rows.length + ' 条审核记录') }}
+        </text>
+        <view class="flex items-center gap-1.5">
+          <view v-if="historyFilterCount > 0" class="appr-fchip" data-qa="appr-h-reset" @click="resetHistoryFilters()">重置</view>
+          <view
+            class="appr-fchip"
+            :class="hFilterOpen || historyFilterCount > 0 ? 'appr-fchip-on' : ''"
+            data-qa="appr-h-filter-toggle"
+            @click="hFilterOpen = !hFilterOpen"
+          >
+            筛选{{ historyFilterCount > 0 ? ' (' + historyFilterCount + ')' : '' }} {{ hFilterOpen ? '▴' : '▾' }}
+          </view>
+        </view>
+      </view>
+
+      <view v-if="hFilterOpen" class="appr-filter-panel" data-qa="appr-h-filter-panel">
+        <scroll-view scroll-y enhanced :show-scrollbar="false" class="no-scrollbar" style="max-height:38vh;">
+          <view class="space-y-2.5" style="padding-right:2px;">
+            <view class="space-y-1.5">
+              <view class="appr-flbl">审批类型</view>
+              <view class="flex flex-wrap gap-1.5">
+                <view
+                  v-for="tp in historyTypeOptions"
+                  :key="'ht-' + tp.val"
+                  class="appr-fchip"
+                  :class="hType === tp.val ? 'appr-fchip-on' : ''"
+                  :data-qa="'appr-h-type-' + tp.val"
+                  @click="hType = tp.val"
+                >{{ tp.label }}</view>
+              </view>
+            </view>
+
+            <view v-if="historyTableOptions.length" class="space-y-1.5">
+              <view class="appr-flbl">桌台</view>
+              <view class="flex flex-wrap gap-1.5">
+                <view class="appr-fchip" :class="hTable === '' ? 'appr-fchip-on' : ''" @click="hTable = ''">全部</view>
+                <view
+                  v-for="tb in historyTableOptions"
+                  :key="'htb-' + tb"
+                  class="appr-fchip font-mono-num"
+                  :class="hTable === tb ? 'appr-fchip-on' : ''"
+                  :data-qa="'appr-h-table-' + tb"
+                  @click="hTable = hTable === tb ? '' : tb"
+                >{{ tb }}</view>
+              </view>
+            </view>
+
+            <view class="space-y-1.5">
+              <view class="appr-flbl">审核人（按当前记录）</view>
+              <view v-if="historyReviewerOptions.length" class="flex flex-wrap gap-1.5">
+                <view class="appr-fchip" :class="hReviewer === '' ? 'appr-fchip-on' : ''" @click="hReviewer = ''">全部</view>
+                <view
+                  v-for="rv in historyReviewerOptions"
+                  :key="'hrv-' + rv"
+                  class="appr-fchip"
+                  :class="hReviewer === rv ? 'appr-fchip-on' : ''"
+                  :data-qa="'appr-h-reviewer-' + rv"
+                  @click="hReviewer = hReviewer === rv ? '' : rv"
+                >{{ rv }}</view>
+              </view>
+              <view v-else class="text-[11px] text-[#6A6E80]">当前记录暂无审核人</view>
+            </view>
+          </view>
+        </scroll-view>
+        <view class="flex items-center justify-end gap-2 pt-1.5 border-t border-white/[0.06]">
+          <view v-if="historyFilterCount > 0" class="appr-fchip" @click="resetHistoryFilters()">清空条件</view>
+          <view class="appr-fchip appr-fchip-on" @click="hFilterOpen = false">收起</view>
+        </view>
+      </view>
+    </view>
+
     <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
       <view class="px-4 py-3 pb-8 space-y-2.5">
         <view v-if="loading" class="py-12 text-center text-xs text-[#7D8498]">加载中...</view>
@@ -225,8 +382,12 @@ onMounted(async () => {
           <view class="text-sm font-medium text-[#CFD6E6]">{{ tab === 'history' ? '暂无审核记录' : (tab === 'wine' ? '当前无待审核存酒' : '当前无待审批事项') }}</view>
           <view class="text-[11px] text-[#7D8498]">{{ tab === 'wine' ? '可在「员工与岗位 → 岗位权限」关闭某岗位的「存酒免审直入柜」，该岗位提交的存酒将汇总到这里' : '所有退品、已付换品、超额赠送与存酒入库申请都会汇总到这里' }}</view>
         </view>
+        <view v-else-if="!displayRows.length" class="py-12 text-center space-y-2">
+          <view class="text-sm font-medium text-[#CFD6E6]">当前筛选条件下暂无审核记录</view>
+          <view class="appr-fchip appr-fchip-on" style="display:inline-block;" @click="resetHistoryFilters()">清空筛选条件</view>
+        </view>
 
-        <view v-for="r in rows" :key="itemKey(r)" class="p-3.5 rounded-2xl card-metal space-y-2.5" :data-qa="'appr-card-' + itemKey(r)">
+        <view v-for="r in displayRows" :key="itemKey(r)" class="p-3.5 rounded-2xl card-metal space-y-2.5" :data-qa="'appr-card-' + itemKey(r)">
           <!-- 头部：桌号 + 类型标 + 状态/时间 -->
           <view class="flex items-center justify-between gap-2">
             <view class="flex items-center gap-1.5 min-w-0">
@@ -269,7 +430,7 @@ onMounted(async () => {
               <text class="font-mono-num text-[#CFD6E6] shrink-0">{{ fmt(r.swapNewItems && r.swapNewItems.length ? r.swapNewItems.reduce((s: number, x: any) => s + (x.amountYuan || 0), 0) : r.swapUnitPriceYuan * (r.swapQuantity || 1)) }}</text>
             </view>
             <view class="text-[11px] font-mono-num mt-0.5" :style="r.swapDiffAmount > 0 ? 'color:#E06478;' : 'color:#8E95A8;'">
-              {{ r.swapDiffAmount > 0 ? `需补差 ${fmt(r.swapDiffYuan)}（同意后挂起，付清差价自动出吧台票）` : '平价换品（差价 ¥0，同意后直接出新品票）' }}
+              {{ r.swapDiffAmount > 0 ? ('需补差 ' + fmt(r.swapDiffYuan) + '（同意后挂起，付清差价自动出吧台票）') : '平价换品（差价 ¥0，同意后直接出新品票）' }}
             </view>
           </view>
 
@@ -369,5 +530,32 @@ onMounted(async () => {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+}
+.appr-filter-panel {
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 0.5px solid rgba(255, 255, 255, 0.09);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.appr-flbl {
+  font-size: 10.5px;
+  color: #7D8498;
+}
+.appr-fchip {
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 0.5px solid rgba(255, 255, 255, 0.09);
+  color: #CFD6E6;
+  font-size: 11px;
+}
+.appr-fchip-on {
+  background: rgba(196, 37, 61, 0.24);
+  border-color: rgba(224, 100, 120, 0.55);
+  color: #FFF5F7;
+  font-weight: 600;
 }
 </style>

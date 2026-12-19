@@ -6,15 +6,32 @@ defineOptions({ options: { virtualHost: true } })
 // - 现金按钮右侧配现金金额填写框；点现金弹确认结账框；输入部分现金后微信/支付宝实时扣减显示剩余金额
 // - 点会员卡进入手机号查余额 + 短信验证码核验扣款
 import { computed, ref, watch } from 'vue'
-import { state as coreState, fmt, showToast } from '../core'
+import { state as coreState, tmp as coreTmp, fmt, showToast } from '../core'
 import { calcCheckoutMetrics, toggleSplitPick, openWhiteQrPaymentModal, openCreditSignerModal, confirmCashCheckout, payCashPlusChannel, applyWipeAmount, requestCashierFromCheckout, payScanThenCallCash } from '../logic/checkout'
 import { canCash } from '../logic/tables63'
 import { openTableDetail, openGrouponScanModal, canRefundDirect } from '../logic/tables'
 import { openMemberPaySheet } from '../logic/member63'
-import { live, pendingScanPayments, paidCheckoutPayments, undoCheckoutPayment, reopenPendingScan, cancelPendingScanById } from '../live'
+import { live, pendingScanPayments, paidCheckoutPayments, undoCheckoutPayment, reopenPendingScan, cancelPendingScanById, refreshOrders, refreshTables } from '../live'
 import { quickBottleCheckInFromTable } from '../logic/lockers'
 
 const state = coreState as any
+const tmp = coreTmp as any
+function onCheckoutBack() {
+  if (live.on && live.busy) return
+  if (tmp.returnToOrders) {
+    tmp.returnToOrders = null
+    state.subScreen = 'orders'
+    if (live.on) {
+      refreshOrders().catch(() => {})
+      refreshTables().catch(() => {})
+    }
+    return
+  }
+  state.subScreen = null
+  if (m.value && m.value.t) {
+    openTableDetail(m.value.t.id, { keepCashReturn: true, keepClearBoardReturn: true })
+  }
+}
 const memberBtn = computed(() => (!live.on || (state.memberOn && state.canCash !== false)))
 // 0.9.3 #8 这个人能不能经手现金：不能的，点现金是推给吧台收（不算实收、不进钱箱），组合付先扫码、到账后再推剩下的现金；签单也要经手现金
 const cashier = computed(() => canCash())
@@ -242,7 +259,7 @@ function doConfirmMix() {
   <view v-if="m" class="flex-1 flex flex-col overflow-hidden fade-in">
     <view class="px-5 pt-1 pb-2.5 flex items-center justify-between gap-2 border-b border-white/[0.07]" style="padding-right:var(--cap-right, 112px)">
       <view class="flex items-center gap-2 min-w-0 flex-1">
-        <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center shrink-0" @click="state.subScreen = null; openTableDetail(m.t.id, { keepCashReturn: true, keepClearBoardReturn: true })">‹</view>
+        <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center shrink-0" @click="onCheckoutBack()">‹</view>
         <view class="min-w-0">
           <view class="text-sm font-semibold truncate">{{ m.t.id }} 结账 {{ !m.isSingleSubBill ? '· ' + m.sb.label : '' }}</view>
           <view class="text-[10px] text-[#8E93A4] truncate">{{ m.linkedT ? `含联台 ${m.linkedT.id}` : !m.isSingleSubBill ? '独立结算本搭台，其余搭台保留在座' : c.splitMode ? '按勾选订单金额结账' : '单桌结算' }}</view>

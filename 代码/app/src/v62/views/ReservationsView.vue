@@ -1,9 +1,10 @@
 <script setup lang="ts">
 defineOptions({ options: { virtualHost: true } })
-// 1.0.4 #4 预订管理：取消打字搜索框，改为直接点选筛选（日期 / 桌台 / 营销 / 定金）
-import { computed, onMounted, ref } from 'vue'
+// 1.0.4 #4 & 1.0.6 #3 预订管理：日期/桌台/定金直接筛选 + 营销下拉输入筛选（工号/姓名/首拼）+ 客人姓名/手机后4位查找
+import { computed, onMounted, ref, watch } from 'vue'
 import { me } from '@/utils/session'
 import { state as coreState, fmt, showToast } from '../core'
+import { buildStaffChoices, filterStaffChoices, pinyinInitials, type StaffChoice } from '../logic/staffSearch'
 import { live, arriveReservation, cancelReservationById, editReservationById, refreshReservations, refreshStaff } from '../live'
 
 const state = coreState as any
@@ -12,7 +13,10 @@ const filterOpen = ref(false)
 const fDate = ref<'all' | 'today' | 'future' | 'overdue'>('all')
 const fTable = ref('')
 const fStaff = ref('')
+const fCustomer = ref('')
 const fDeposit = ref<'all' | 'paid' | 'none'>('all')
+const staffQuery = ref('')
+const showStaffDrop = ref(false)
 const editTarget = ref<any>(null)
 const cancelTarget = ref<any>(null)
 const saving = ref(false)
@@ -70,23 +74,87 @@ const availableTables = computed<string[]>(() => {
 const allReservations = computed<any[]>(() => state.reservations || [])
 const rsvTableOptions = computed<string[]>(() => {
   const set = new Set<string>()
+  ;(state.tables || []).forEach((t: any) => {
+    if (!t || !t.id) return
+    if (t.isSubCard || String(t.id).includes('-拼') || String(t.id).includes('-复')) return
+    set.add(String(t.id))
+  })
   allReservations.value.forEach((r: any) => { if (r && r.table) set.add(String(r.table)) })
   return Array.from(set).sort((a, b) => a.localeCompare(b, 'zh-CN', { numeric: true }))
 })
-const rsvStaffOptions = computed<string[]>(() => {
-  const set = new Set<string>()
-  allReservations.value.forEach((r: any) => { set.add(r && r.staff ? String(r.staff) : '自来客') })
-  return Array.from(set)
+const rsvStaffChoices = computed<StaffChoice[]>(() => {
+  const base = buildStaffChoices(state.staffOptions || [], state.staffList || [])
+  const seen = new Set(base.map((c) => c.name))
+  allReservations.value.forEach((r: any) => {
+    const nm = r && r.staff ? String(r.staff).trim() : ''
+    if (nm && !seen.has(nm)) {
+      seen.add(nm)
+      base.push({
+        code: '历史',
+        id: 0,
+        name: nm,
+        py: pinyinInitials(nm),
+      })
+    }
+  })
+  return base
 })
+const filteredRsvStaffChoices = computed<StaffChoice[]>(() =>
+  filterStaffChoices(rsvStaffChoices.value, staffQuery.value),
+)
+const selectedRsvStaffChoice = computed<StaffChoice | null>(() =>
+  fStaff.value ? (rsvStaffChoices.value.find((c) => c.name === fStaff.value) || null) : null,
+)
+const rsvStaffDisplayText = computed(() => {
+  if (showStaffDrop.value) return staffQuery.value
+  if (!fStaff.value) return ''
+  const hit = selectedRsvStaffChoice.value
+  if (!hit) return fStaff.value
+  if (hit.isWalkIn) return '000 · 自来客'
+  return `${hit.code} · ${hit.name}`
+})
+function openRsvStaffDrop() {
+  if (showStaffDrop.value) return
+  showStaffDrop.value = true
+  staffQuery.value = ''
+}
+watch(filterOpen, (open) => {
+  if (!open) {
+    showStaffDrop.value = false
+    staffQuery.value = ''
+  }
+})
+function toggleRsvStaffDrop() {
+  if (showStaffDrop.value) {
+    showStaffDrop.value = false
+    staffQuery.value = ''
+  } else {
+    openRsvStaffDrop()
+  }
+}
+function onRsvStaffInput(ev: any) {
+  showStaffDrop.value = true
+  staffQuery.value = String((ev && ev.detail && ev.detail.value) != null ? ev.detail.value : '')
+}
+function pickRsvStaff(name: string) {
+  fStaff.value = name
+  staffQuery.value = ''
+  showStaffDrop.value = false
+}
+function onCustomerQueryInput(ev: any) {
+  fCustomer.value = String((ev && ev.detail && ev.detail.value) != null ? ev.detail.value : '')
+}
 const activeFilterCount = computed(() => {
   let n = 0
   if (fDate.value !== 'all') n++
   if (fTable.value) n++
   if (fStaff.value) n++
+  if (fCustomer.value.trim()) n++
   if (fDeposit.value !== 'all') n++
   return n
 })
 const filteredList = computed<any[]>(() => {
+  const cq = fCustomer.value.trim().toLowerCase()
   return allReservations.value.filter((r: any) => {
     const isToday = r.today != null ? !!r.today : (!r.overdue && (!r.dateLabel || r.dateLabel === '今晚'))
     if (fDate.value === 'today' && !(isToday && !r.overdue)) return false
@@ -96,6 +164,12 @@ const filteredList = computed<any[]>(() => {
     if (fStaff.value) {
       const rs = r.staff ? String(r.staff) : '自来客'
       if (rs !== fStaff.value) return false
+    }
+    if (cq) {
+      const nameL = String(r.name || '').toLowerCase()
+      // 严守非店主手机号脱敏红线：仅匹配客人姓名或手机号后4位
+      const tail = String(r.phoneTail || (r.phone ? String(r.phone).slice(-4) : '')).toLowerCase()
+      if (!nameL.includes(cq) && !tail.includes(cq)) return false
     }
     if (fDeposit.value === 'paid' && !(Number(r.deposit) > 0)) return false
     if (fDeposit.value === 'none' && Number(r.deposit) > 0) return false
@@ -117,7 +191,10 @@ function resetRsvFilters() {
   fDate.value = 'all'
   fTable.value = ''
   fStaff.value = ''
+  fCustomer.value = ''
   fDeposit.value = 'all'
+  staffQuery.value = ''
+  showStaffDrop.value = false
 }
 
 function openEditModal(r: any) {
@@ -231,7 +308,7 @@ async function confirmCancel(mode: 'refund' | 'forfeit') {
 onMounted(() => {
   if (live.on) {
     refreshReservations().catch(() => {})
-    if (!(state.staffList && state.staffList.length > 1)) refreshStaff().catch(() => {})
+    refreshStaff().catch(() => {})
   }
 })
 </script>
@@ -246,8 +323,22 @@ onMounted(() => {
       </view>
     </view>
 
-    <!-- 1.0.4 #4 直接筛选区（无输入键盘：日期胶囊 + 桌台/营销/定金筛选面板） -->
+    <!-- 1.0.6 #3 筛选区：客人姓名/手机后4位查找 + 日期胶囊 + 营销下拉输入/桌台/定金筛选面板 -->
     <view class="px-4 py-2 border-b border-white/[0.06] shrink-0 space-y-2">
+      <view class="rsv-search-box" data-qa="rsv-customer-search">
+        <text class="rsv-search-ico">⌕</text>
+        <input
+          :value="fCustomer"
+          class="rsv-search-inp"
+          placeholder="搜客人姓名或手机后4位"
+          placeholder-style="color:#6E7588;"
+          maxlength="24"
+          data-qa="rsv-customer-input"
+          @input="onCustomerQueryInput"
+        />
+        <view v-if="fCustomer" class="rsv-search-clr" data-qa="rsv-customer-clear" @click="fCustomer = ''">✕</view>
+      </view>
+
       <view class="flex items-center justify-between gap-2">
         <view class="flex items-center gap-1.5 flex-1 min-w-0 flex-wrap">
           <view
@@ -265,20 +356,58 @@ onMounted(() => {
       </view>
 
       <view v-if="filterOpen" class="p-3 rounded-2xl bg-white/[0.03] border border-white/[0.08] space-y-2.5" data-qa="rsv-filter-panel">
-        <scroll-view scroll-y enhanced :show-scrollbar="false" class="no-scrollbar" style="max-height:42vh;">
+        <scroll-view scroll-y enhanced :show-scrollbar="false" class="no-scrollbar" style="max-height:46vh;">
           <view class="space-y-2.5" style="padding-right:2px;">
+            <view class="space-y-1.5">
+              <view class="text-[10.5px] text-[#8E95A8]">营销（下拉或输入工号 / 姓名 / 首拼筛选）</view>
+              <view class="rsv-dd-box" data-qa="rsv-staff-select" @click="openRsvStaffDrop()">
+                <text class="rsv-search-ico">⌕</text>
+                <input
+                  :value="rsvStaffDisplayText"
+                  placeholder="全部营销 · 输入工号或姓名查找"
+                  placeholder-style="color:#6E7588;"
+                  class="rsv-search-inp font-mono-num"
+                  data-qa="rsv-staff-input"
+                  @focus="openRsvStaffDrop()"
+                  @input="onRsvStaffInput"
+                />
+                <view v-if="fStaff || staffQuery" class="rsv-search-clr" data-qa="rsv-staff-clear" @click.stop="pickRsvStaff('')">✕</view>
+                <text class="rsv-dd-caret" @click.stop="toggleRsvStaffDrop()">{{ showStaffDrop ? '▴' : '▾' }}</text>
+              </view>
+              <view v-if="showStaffDrop" class="rsv-dd-list" data-qa="rsv-staff-dropdown">
+                <view class="rsv-dd-scroll no-scrollbar">
+                  <view
+                    class="rsv-dd-item"
+                    :class="fStaff === '' ? 'rsv-dd-item-on' : ''"
+                    data-qa="rsv-staff-opt-all"
+                    @click="pickRsvStaff('')"
+                  >
+                    <text>全部营销</text>
+                    <text class="rsv-dd-py">{{ fStaff === '' ? '已选' : '' }}</text>
+                  </view>
+                  <view v-if="filteredRsvStaffChoices.length === 0" class="rsv-dd-empty">未匹配到对应工号或姓名</view>
+                  <view
+                    v-for="c in filteredRsvStaffChoices"
+                    :key="c.code + '-' + c.name"
+                    class="rsv-dd-item"
+                    :class="fStaff === c.name ? 'rsv-dd-item-on' : ''"
+                    :data-qa="'rsv-staff-opt-' + c.name"
+                    @click="pickRsvStaff(c.name)"
+                  >
+                    <view class="rsv-dd-left">
+                      <text class="rsv-dd-code font-mono-num">{{ c.code }}</text>
+                      <text>{{ c.isWalkIn ? '自来客（无营销）' : c.name }}</text>
+                    </view>
+                    <text class="rsv-dd-py font-mono-num">{{ c.py.toUpperCase() }}{{ fStaff === c.name ? ' · 已选' : '' }}</text>
+                  </view>
+                </view>
+              </view>
+            </view>
             <view v-if="rsvTableOptions.length" class="space-y-1.5">
               <view class="text-[10.5px] text-[#8E95A8]">桌台</view>
               <view class="flex flex-wrap gap-1.5">
                 <view class="rsv-chip" :class="!fTable ? 'rsv-chip-on' : ''" @click="fTable = ''">全部</view>
                 <view v-for="tb in rsvTableOptions" :key="'rt-' + tb" class="rsv-chip font-mono-num" :class="fTable === tb ? 'rsv-chip-on' : ''" @click="fTable = fTable === tb ? '' : tb">{{ tb }}</view>
-              </view>
-            </view>
-            <view v-if="rsvStaffOptions.length" class="space-y-1.5">
-              <view class="text-[10.5px] text-[#8E95A8]">营销</view>
-              <view class="flex flex-wrap gap-1.5">
-                <view class="rsv-chip" :class="!fStaff ? 'rsv-chip-on' : ''" @click="fStaff = ''">全部</view>
-                <view v-for="st in rsvStaffOptions" :key="'rs-' + st" class="rsv-chip" :class="fStaff === st ? 'rsv-chip-on' : ''" @click="fStaff = fStaff === st ? '' : st">{{ st }}</view>
               </view>
             </view>
             <view class="space-y-1.5">
@@ -638,5 +767,67 @@ onMounted(() => {
   border-color: rgba(224, 100, 120, 0.56);
   color: #FFF5F7;
   font-weight: 600;
+}
+.rsv-dd-box {
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.055);
+  border: 0.5px solid rgba(229, 235, 247, 0.16);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.rsv-dd-caret {
+  font-size: 10px;
+  color: #8E95A8;
+  padding: 2px 2px 2px 4px;
+  flex-shrink: 0;
+}
+.rsv-dd-list {
+  margin-top: 4px;
+  border-radius: 12px;
+  background: #171923;
+  border: 0.5px solid rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+.rsv-dd-scroll {
+  /* 随外层 scroll-view 流式展开，避免 iOS / Skyline 嵌套滚动抢手势 */
+}
+.rsv-dd-empty {
+  padding: 12px;
+  text-align: center;
+  font-size: 11px;
+  color: #6E768A;
+}
+.rsv-dd-item {
+  padding: 9px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #DCE2EE;
+  border-bottom: 0.5px solid rgba(255, 255, 255, 0.05);
+}
+.rsv-dd-item-on {
+  background: rgba(196, 37, 61, 0.20);
+  color: #FFFFFF;
+}
+.rsv-dd-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rsv-dd-code {
+  font-size: 10px;
+  color: #9DA5B8;
+  background: rgba(255, 255, 255, 0.07);
+  padding: 1.5px 6px;
+  border-radius: 4px;
+}
+.rsv-dd-py {
+  font-size: 10px;
+  color: #757D92;
+  letter-spacing: 0.04em;
 }
 </style>
