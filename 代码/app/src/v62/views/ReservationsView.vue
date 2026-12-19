@@ -44,12 +44,24 @@ const staffOptions = computed<string[]>(() => {
 })
 const availableTables = computed<string[]>(() => {
   const cur = editForm.value.origTable
+  const isToday = !editTarget.value || editTarget.value.today !== false
+  const sameDayTaken = new Set<string>(
+    !isToday && editTarget.value && editTarget.value.date
+      ? (state.reservations || [])
+          .filter((x: any) => x && x.id !== editTarget.value.id && x.date === editTarget.value.date && x.table)
+          .map((x: any) => String(x.table))
+      : [],
+  )
   const list: string[] = []
   if (cur) list.push(cur)
   ;(state.tables || []).forEach((t: any) => {
     if (!t || !t.id || t.id === cur) return
     if (t.isSubCard || String(t.id).includes('-拼') || String(t.id).includes('-复')) return
-    if (t.status === 'empty') list.push(t.id)
+    if (isToday) {
+      if (t.status === 'empty') list.push(t.id)
+    } else if (!sameDayTaken.has(t.id)) {
+      list.push(t.id)
+    }
   })
   return list
 })

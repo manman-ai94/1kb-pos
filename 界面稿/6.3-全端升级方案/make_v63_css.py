@@ -936,6 +936,21 @@ if __name__ == '__main__':
             new.append('k63.css｜残留 cursor: pointer（会导致小程序真机点击闪蓝框）')
         if '-webkit-tap-highlight-color' not in io.open(APP + 'App.vue', encoding='utf-8').read():
             new.append('App.vue｜缺少 -webkit-tap-highlight-color 清零规则')
+        # 1.0.3 永久防漏导门禁：扫描 v62 下全部带 @ts-nocheck 的 .ts 文件，严防使用 state/ui/tmp/live 等核心符号却漏写 import
+        core_syms = ('state', 'ui', 'tmp', 'live', 'uid', 'fmt', 'showToast', 'openOverlay', 'closeOverlay')
+        for dp, _, fs in os.walk(APP + 'v62'):
+            for fn in sorted(fs):
+                if not fn.endswith('.ts'): continue
+                fp = os.path.join(dp, fn)
+                src = io.open(fp, encoding='utf-8').read()
+                if '@ts-nocheck' not in src[:240]: continue
+                body = re.sub(r'//.*', '', src)
+                body = re.sub(r'/\*.*?\*/', '', body, flags=re.S)
+                for sym in core_syms:
+                    if re.search(r'(?<![.\w\$])' + sym + r'\s*(?:\.|\()', body):
+                        has_decl = bool(re.search(r'\bimport\b[^;\n]*\b' + sym + r'\b', body)) or bool(re.search(r'\b(?:const|let|var|function)\s+' + sym + r'\b', body))
+                        if not has_decl:
+                            new.append('%s｜带 @ts-nocheck 但使用了 %s 却未 import/声明（运行必报 is not defined）' % (os.path.relpath(fp, APP), sym))
         # 2026-12-17：k63.css 必须跟本脚本生成的一字不差（0.9.0、0.9.1 直接改 k63.css、没回填脚本，攒了 80 多行对不上）。
         # 要改样式：改上面的 TUNING 或 LIVE_FIXES，再跑 python3 界面稿/6.3-全端升级方案/make_v63_css.py 生成
         gen = build(write=False)

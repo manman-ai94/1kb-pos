@@ -21,7 +21,10 @@ const canSwitchChannel = computed(() =>
   && !!o.value.channel
   && (!live.on || !!me.owner || !!((me.perms as any) && (me.perms as any).canRefund)),
 )
-const canRefundAll = computed(() => !live.on || !!me.owner || !!((me.perms as any) && (me.perms as any).canRefund))
+const canRefundAll = computed(() =>
+  (!live.on || !!me.owner || !!((me.perms as any) && (me.perms as any).canRefund))
+  && (!live.on || totalRefundableYuan.value > 0 || hasCreditVoidLine.value),
+)
 const channels = [{ k: 'wx', l: '微信支付' }, { k: 'ali', l: '支付宝' }, { k: 'cash', l: '现金' }]
 
 const tab = ref(0)

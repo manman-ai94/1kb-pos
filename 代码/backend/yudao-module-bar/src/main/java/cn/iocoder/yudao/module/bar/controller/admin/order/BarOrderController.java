@@ -591,6 +591,8 @@ public class BarOrderController {
                 blockWhy = "仍在桌上未清台";
             } else if (after > 0) {
                 blockWhy = "已发生退款不可复台";
+            } else if (unpaid > 0) {
+                blockWhy = "签单未回款不可复台";
             } else if (!reopenable.contains(r.getOrderId())) {
                 blockWhy = "已跨班或无权限复台";
             } else {

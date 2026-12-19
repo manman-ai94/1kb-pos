@@ -278,8 +278,15 @@ public class BarReservationService {
                 dirty = true;
             }
             if (updatePhone) {
-                w.set(BarReservationDO::getPhone, finalPhone);
-                dirty = true;
+                // 1.0.3 Carbon P2-#3：库中已有 11 位真手机号且店员手输相同后 4 位尾号时保留原 11 位号，防降级覆盖
+                String existingPhone = r.getPhone();
+                boolean sameTail = existingPhone != null && existingPhone.length() == 11
+                        && finalPhone != null && finalPhone.length() == 4
+                        && existingPhone.endsWith(finalPhone);
+                if (!sameTail) {
+                    w.set(BarReservationDO::getPhone, finalPhone);
+                    dirty = true;
+                }
             }
             if (guests != null) {
                 w.set(BarReservationDO::getGuests, guests < 1 ? 1 : Math.min(99, guests));

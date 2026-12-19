@@ -235,6 +235,7 @@ public interface ErrorCodeConstants {
     ErrorCode WINE_ORDER_TOO_OLD = new ErrorCode(1_100_011_029, "超过 {} 天的单，请从存酒页新增");
     ErrorCode WINE_AUDIT_NOT_PENDING = new ErrorCode(1_100_011_030, "这条存酒入库审核已处理过了，请刷新后再看");
     ErrorCode WINE_AUDIT_SELF_FORBIDDEN = new ErrorCode(1_100_011_031, "本人提交的存酒入库不能自审，请找店主或其他管理员审核");
+    ErrorCode WINE_AUDIT_ORDER_REFUNDED = new ErrorCode(1_100_011_032, "关联订单已退款或已撤台，无法同意入柜，请点击驳回");
 
     // ========== 业绩和提成 1-100-012-000 ==========
     ErrorCode COMMISSION_RATE_INVALID = new ErrorCode(1_100_012_000, "提成比例填 0 到 50%，一次半个点");

@@ -217,3 +217,63 @@ test('#6 今日订单(closed-list)补齐营销/下单人/下单时间/分通道�
   assert.equal(rowAfter.canReopenTable, false, '全退冲回单绝不可复台')
   assert.equal(rowAfter.reopenBlockReason, '已全退冲回')
 })
+
+test('v1.0.3 Carbon 红队回归：退空单禁审存酒入柜 + 折扣免差结清释放换品待补差可清台 + 预订同尾号不降级 11 位号', async () => {
+  // 1) P1-#2b：单上待审存酒后，若原单按金额手工全退，审批员点「同意入柜」必须被拦（1100011032），只许点「驳回」
+  ok(await post(A, '/bar/wine/audit-setting', { auditRequired: true }), '开启存酒入库审核')
+  const o8 = ok(await post(A, '/bar/order/open', { tableId: T.Q8, guests: 2 }), '开台Q8')
+  ok(await post(A, '/bar/order/place', { orderId: o8, items: [{ productId: p.whisky, quantity: 1 }], requestId: rid() }), 'Q8点威士忌')
+  const payId = ok(await post(A, '/bar/pay/pay', { orderId: o8, method: CASH, amount: 158000, clearTable: true, requestId: rid() }), 'Q8现金结清清台')
+  const [wRefunded] = ok(await post(waiter, '/bar/wine/store', {
+    orderId: o8, productId: p.whisky, customerName: '退单客', customerPhone: '13611223344', remain: 100, count: 1, requestId: rid()
+  }), '外场提交单上存酒待审')
+  // 按金额全额退款（不带 lines，不触发按杯 hook）
+  ok(await post(A, '/bar/pay/refund', { orderId: o8, paymentId: payId, amount: 158000, reason: '手工按金额全退', requestId: rid() }), '手工按金额退全款')
+  const tryApprove = await post(manager, '/bar/approval/review', { requestId: wRefunded, reqType: 4, approve: true, note: '尝试放行' })
+  assert.equal(tryApprove.code, 1100011032, '关联订单已退空时绝不可同意存酒入柜白喝')
+  ok(await post(manager, '/bar/approval/review', { requestId: wRefunded, reqType: 4, approve: false, note: '已退单驳回' }), '驳回已退单存酒成功')
+  ok(await post(A, '/bar/wine/audit-setting', { auditRequired: false }), '恢复关闭存酒入库审核')
+
+  // 2) P1-#3：换品待补差后通过「退他项/调账使欠款归零自动结清（走 BarPayService.close）」，必须释放 swapDiffPending，待清台可正常清台
+  const oSwap = ok(await post(A, '/bar/order/open', { tableId: T.Q8, guests: 2 }), '再开Q8测换品自动结清')
+  const catExtra = ok(await post(A, '/bar/category/create', { name: '特调' }), '建特调分类')
+  const p136 = ok(await post(A, '/bar/product/create', { categoryId: catExtra, name: '双倍金汤力', price: 13600 }), '建136元酒')
+  ok(await post(A, '/bar/order/place', { orderId: oSwap, items: [{ productId: p.beer, quantity: 1 }], requestId: rid() }), '点1杯白啤68元')
+  ok(await post(A, '/bar/order/place', { orderId: oSwap, items: [{ productId: p.beer, quantity: 1 }], requestId: rid() }), '再点1杯白啤68元')
+  const detSwap = ok(await get(A, '/bar/order/get', { id: oSwap }), '查Q8明细')
+  const item1 = detSwap.batches[0].items[0]
+  const item2 = detSwap.batches[1].items[0]
+  // 先对第一杯白啤分账付 68 元，再加收 68 元现金（累计实收 136 元）
+  ok(await post(A, '/bar/pay/pay-items', { orderId: oSwap, method: CASH, itemIds: [item1.id], requestId: rid() }), '按品付清第一杯白啤')
+  // 把第一杯白啤换购 136 元特调（产生 68 元待补差，整单应收变 204 元、实收 68 元）
+  const sw = ok(await post(manager, '/bar/approval/swap-submit', {
+    itemId: item1.id, newProductId: p136, newQuantity: 1, reason: '升级特调'
+  }), '店长免审直接换品产生待补差')
+  assert.equal(sw.mode, 'swapped_diff')
+  // 未结清且有换品待补差时，待清台必须拦截
+  const boardBlocked = ok(await get(A, '/bar/order/clear-board'), '换品待补差未付清时查待清台')
+  assert.ok(boardBlocked.blocked.some((x) => x.tableId === T.Q8), '未结清换品待补差必须进阻塞区')
+  // 退掉第二杯未付白啤 68 元 -> 现只需补 68 元；用一般现金收 68 元，或先多收现金再退他项：这里测先收 68 元现金（不带 itemIds）再退第二杯触发 afterTotalChanged -> close()
+  ok(await post(A, '/bar/pay/pay', { orderId: oSwap, method: CASH, amount: 6800, clearTable: false, requestId: rid() }), '收一般现金68元(不按品)')
+  ok(await post(A, '/bar/order/void-item', { itemId: item2.id, quantity: 1, reason: '退第二杯白啤使欠款归零触发close' }), '退第二杯触发afterTotalChanged自动结清')
+  const detAfterClose = ok(await get(A, '/bar/order/get', { id: oSwap }), '查自动结清后明细')
+  assert.equal(detAfterClose.status, 1, '欠款归零后订单已自动结清')
+  const swappedNew = detAfterClose.batches.flatMap((b) => b.items).find((x) => x.productId === p136)
+  assert.equal(swappedNew.swapDiffPending, false, 'BarPayService.close 必须统一释放 swapDiffPending')
+  const boardAfterSwap = ok(await get(A, '/bar/order/clear-board'), '自动结清后查待清台总览')
+  assert.ok(boardAfterSwap.clearable.some((x) => x.tableId === T.Q8), '自动结清释放 swapDiffPending 后必须进入可清台')
+  const batchSwap = ok(await post(A, '/bar/order/clear-batch', { tableIds: [T.Q8] }), '一键清台Q8')
+  assert.equal(batchSwap.clearedTables, 1, '一键清台应成功清台')
+
+  // 3) P2-#3：预订库中已有 11 位真手机号，店员传 updatePhone=true 但手输相同后 4 位尾号时保留原 11 位号不降级
+  const resId = ok(await post(A, '/bar/reserve/create', {
+    tableId: T.Q8, name: '林总', phone: '13899887766', guests: 3, arriveTime: '22:00'
+  }), '创建11位手机号预订')
+  ok(await post(A, '/bar/reserve/update', {
+    id: resId, name: '林总VIP', updatePhone: true, phone: '7766'
+  }), '传相同后4位尾号编辑预订')
+  const resList = ok(await get(A, '/bar/reserve/list'), '店主查预订核验完整号未降级')
+  const foundRes = resList.find((x) => x.id === resId)
+  assert.equal(foundRes.phone, '13899887766', '相同4位尾号编辑绝不可降级覆盖原11位完整手机号')
+  ok(await post(A, '/bar/reserve/cancel', { id: resId, forfeit: false }), '清理测试预订')
+})

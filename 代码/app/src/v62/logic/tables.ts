@@ -4,7 +4,7 @@
 // 那一段 HTML 在 overlays/ 里同名的 .vue 里。
 import * as L from '../live'
 import { live } from '../live'
-import { state, ui, uid, fmt, showToast, openOverlay, closeOverlay, adjustRevenue, unlinkPartnerSafely } from '../core'
+import { state, ui, tmp, uid, fmt, showToast, openOverlay, closeOverlay, adjustRevenue, unlinkPartnerSafely } from '../core'
 import { startOrdering } from './ordering'
 import { openLockerCardModal } from './lockers'
 import { buildStaffChoices, loadOpenTypeDefaults, resolveDefaultStaffForType } from './staffSearch'

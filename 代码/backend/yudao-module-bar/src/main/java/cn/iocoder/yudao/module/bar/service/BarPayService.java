@@ -1985,6 +1985,8 @@ public class BarPayService {
         if (q.getRemaining() != 0 || q.getNormalDue() < 0) {
             throw exception(PAY_NOT_SETTLED, yuan(Math.max(0, q.getRemaining())));
         }
+        // 1.0.3 Carbon P1-#3：所有结清出口（含折扣/减免/抹零/免低消/反结账结清）统一释放换品待补差标记，防永久卡死待清台
+        releasePendingSwapItems(order);
         // 0.9.6 #4 结清/签单收尾前释放全部待出票未结批次
         releasePrepayBatches(order);
         BarShiftLock.Held held = shiftLock.hold("结清");

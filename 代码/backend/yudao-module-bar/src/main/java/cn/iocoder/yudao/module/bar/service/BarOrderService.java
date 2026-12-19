@@ -830,6 +830,18 @@ public class BarOrderService {
             return;
         }
         voidApprovalService.requireNoPending(id);
+        // 1.0.3 Carbon P2-#1：与 clearTablesBatch / getClearBoard 保持 100% 同源门禁（拦截在途扫码与换品待补差）
+        if (paymentMapper.selectCount(new LambdaQueryWrapperX<BarPaymentDO>()
+                .eq(BarPaymentDO::getOrderId, id)
+                .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_PENDING)) > 0) {
+            throw exception(PAY_HAS_PENDING);
+        }
+        if (itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                        .eq(BarOrderItemDO::getOrderId, id)
+                        .eq(BarOrderItemDO::getSwapDiffPending, true))
+                .stream().anyMatch(it -> (it.getQuantity() == null ? 0 : it.getQuantity()) - (it.getVoidQuantity() == null ? 0 : it.getVoidQuantity()) > 0)) {
+            throw exception(SWAP_DIFF_PENDING_LOCKED);
+        }
         clearTable(id, SecurityFrameworkUtils.getLoginUserId());
     }
 
@@ -870,6 +882,12 @@ public class BarOrderService {
                 }
                 if (paymentMapper.selectCount(new LambdaQueryWrapperX<BarPaymentDO>()
                         .eq(BarPaymentDO::getOrderId, id).eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_PENDING)) > 0) {
+                    continue;
+                }
+                if (itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                                .eq(BarOrderItemDO::getOrderId, id)
+                                .eq(BarOrderItemDO::getSwapDiffPending, true))
+                        .stream().anyMatch(it -> (it.getQuantity() == null ? 0 : it.getQuantity()) - (it.getVoidQuantity() == null ? 0 : it.getVoidQuantity()) > 0)) {
                     continue;
                 }
                 clearTable(id, userId);
@@ -1072,50 +1090,77 @@ public class BarOrderService {
 
         for (Long tid : targets) {
             final Long curTid = tid;
-            Object[] res = cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> transactionTemplate.execute(tx -> {
-                BarTableDO tbl = tableMapper.selectOne(new LambdaQueryWrapperX<BarTableDO>()
-                        .eq(BarTableDO::getId, curTid).last("FOR UPDATE"));
-                if (tbl == null) {
+            Object[] res = cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> {
+                // 1.0.3 Carbon P1-#1：在事务外先无锁查候选在桌单主键（避免提前建立 MVCC 旧快照），
+                // 进事务后先按全仓统一锁序「bar_order(主键升序) → bar_table」加锁，双锁拿齐后的首次读即见最新已提交拼台/复台单，
+                // 彻底消除无 table_id 索引 FOR UPDATE 导致的全店跨桌间隙锁放大与 AB-BA 逆序死锁
+                BarTableDO tblSnapshot = tableMapper.selectById(curTid);
+                if (tblSnapshot == null) {
                     return null;
                 }
-                List<BarOrderDO> orders = orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
-                        .eq(BarOrderDO::getTableId, curTid)
-                        .isNotNull(BarOrderDO::getOpenKey)
-                        .orderByAsc(BarOrderDO::getId)
-                        .last("FOR UPDATE"));
-                if (orders.isEmpty()) {
-                    // 已被别人清过：幂等跳过
-                    return new Object[] { "empty", tbl.getNo(), 0 };
+                List<Long> candIds = orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+                                .select(BarOrderDO::getId)
+                                .eq(BarOrderDO::getTableId, curTid)
+                                .isNotNull(BarOrderDO::getOpenKey)
+                                .orderByAsc(BarOrderDO::getId))
+                        .stream().map(BarOrderDO::getId).toList();
+                if (candIds.isEmpty()) {
+                    return new Object[] { "empty", tblSnapshot.getNo(), 0 };
                 }
-                Set<Long> oids = orders.stream().map(BarOrderDO::getId).collect(Collectors.toSet());
-                for (BarOrderDO o : orders) {
-                    if (!Integer.valueOf(BarOrderDO.STATUS_PAID).equals(o.getStatus())) {
+                return transactionTemplate.execute(tx -> {
+                    List<BarOrderDO> orders = orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+                                    .in(BarOrderDO::getId, candIds)
+                                    .orderByAsc(BarOrderDO::getId)
+                                    .last("FOR UPDATE"))
+                            .stream()
+                            .filter(o -> o.getOpenKey() != null && curTid.equals(o.getTableId()))
+                            .toList();
+                    BarTableDO tbl = tableMapper.selectOne(new LambdaQueryWrapperX<BarTableDO>()
+                            .eq(BarTableDO::getId, curTid).last("FOR UPDATE"));
+                    if (tbl == null) {
+                        return null;
+                    }
+                    if (orders.isEmpty()) {
+                        // 已被别人清过：幂等跳过
+                        return new Object[] { "empty", tbl.getNo(), 0 };
+                    }
+                    // 双锁拿齐后首次普通读建立最新 ReadView：防止窗口期并发新拼台/复台单落在本桌
+                    if (orderMapper.selectCount(new LambdaQueryWrapperX<BarOrderDO>()
+                            .eq(BarOrderDO::getTableId, curTid)
+                            .isNotNull(BarOrderDO::getOpenKey)
+                            .notIn(BarOrderDO::getId, candIds)) > 0) {
                         return new Object[] { "skip", tbl.getNo(), "有未结算订单" };
                     }
-                    if (!voidApprovalService.pendingOfOrder(o.getId()).isEmpty()) {
-                        return new Object[] { "skip", tbl.getNo(), "有待审核未处理" };
+                    Set<Long> oids = orders.stream().map(BarOrderDO::getId).collect(Collectors.toSet());
+                    for (BarOrderDO o : orders) {
+                        if (!Integer.valueOf(BarOrderDO.STATUS_PAID).equals(o.getStatus())) {
+                            return new Object[] { "skip", tbl.getNo(), "有未结算订单" };
+                        }
+                        if (!voidApprovalService.pendingOfOrder(o.getId()).isEmpty()) {
+                            return new Object[] { "skip", tbl.getNo(), "有待审核未处理" };
+                        }
                     }
-                }
-                if (paymentMapper.selectCount(new LambdaQueryWrapperX<BarPaymentDO>()
-                        .in(BarPaymentDO::getOrderId, oids)
-                        .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_PENDING)) > 0) {
-                    return new Object[] { "skip", tbl.getNo(), "扫码支付处理中" };
-                }
-                if (itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
-                                .in(BarOrderItemDO::getOrderId, oids)
-                                .eq(BarOrderItemDO::getSwapDiffPending, true))
-                        .stream().anyMatch(it -> (it.getQuantity() == null ? 0 : it.getQuantity()) - (it.getVoidQuantity() == null ? 0 : it.getVoidQuantity()) > 0)) {
-                    return new Object[] { "skip", tbl.getNo(), "换品待补差未付清" };
-                }
-                Set<Long> called = cashCallService == null ? Set.of() : new HashSet<>(cashCallService.calledOrderIds());
-                if (oids.stream().anyMatch(called::contains)) {
-                    return new Object[] { "skip", tbl.getNo(), "待收现金呼叫中" };
-                }
-                for (BarOrderDO o : orders) {
-                    clearTable(o.getId(), userId, false);
-                }
-                return new Object[] { "ok", tbl.getNo(), orders.size() };
-            }));
+                    if (paymentMapper.selectCount(new LambdaQueryWrapperX<BarPaymentDO>()
+                            .in(BarPaymentDO::getOrderId, oids)
+                            .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_PENDING)) > 0) {
+                        return new Object[] { "skip", tbl.getNo(), "扫码支付处理中" };
+                    }
+                    if (itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                                    .in(BarOrderItemDO::getOrderId, oids)
+                                    .eq(BarOrderItemDO::getSwapDiffPending, true))
+                            .stream().anyMatch(it -> (it.getQuantity() == null ? 0 : it.getQuantity()) - (it.getVoidQuantity() == null ? 0 : it.getVoidQuantity()) > 0)) {
+                        return new Object[] { "skip", tbl.getNo(), "换品待补差未付清" };
+                    }
+                    Set<Long> called = cashCallService == null ? Set.of() : new HashSet<>(cashCallService.calledOrderIds());
+                    if (oids.stream().anyMatch(called::contains)) {
+                        return new Object[] { "skip", tbl.getNo(), "待收现金呼叫中" };
+                    }
+                    for (BarOrderDO o : orders) {
+                        clearTable(o.getId(), userId, false);
+                    }
+                    return new Object[] { "ok", tbl.getNo(), orders.size() };
+                });
+            });
             if (res == null) {
                 continue;
             }

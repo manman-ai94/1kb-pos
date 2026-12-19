@@ -149,15 +149,32 @@ const nextResvLabel = computed(() => {
   return t ? `${t} 起` : `${list.length} 桌已锁`
 })
 
-const pendingClearTables = computed(() =>
-  (state.tables || []).filter((t: any) => t.status === 'pending_clear'),
-)
+// 1.0.3 Carbon P2-#4：按物理桌整组聚合可立即清台桌数（同桌全部在桌卡均为 pending_clear 且无挂审/现金呼叫），与《待清台总览》弹窗口径 100% 一致
+const pendingClearTables = computed(() => {
+  const byPhys = new Map<string, any[]>()
+  ;((state.tables || []) as any[]).forEach((t: any) => {
+    if (!t || t.status === 'empty' || t.status === 'reserved' || t.status === 'sharing') return
+    const key = String(t.parentTableNo || t.id || '')
+    if (!key) return
+    const arr = byPhys.get(key) || []
+    arr.push(t)
+    byPhys.set(key, arr)
+  })
+  const out: { id: string; name: string }[] = []
+  byPhys.forEach((cards, key) => {
+    const allClearable = cards.every((c: any) =>
+      c.status === 'pending_clear' && !(c.pendingVoidCount > 0) && !c.cashCall,
+    )
+    if (allClearable) out.push({ id: key, name: key })
+  })
+  return out
+})
 const pendingClearCount = computed(() => pendingClearTables.value.length)
 const pendingClearSub = computed(() => {
   if (!pendingClearTables.value.length) return '全部清爽'
   return pendingClearTables.value
     .slice(0, 2)
-    .map((t: any) => t.name || t.tableNo || t.id)
+    .map((t) => t.name || t.id)
     .join(' · ')
 })
 

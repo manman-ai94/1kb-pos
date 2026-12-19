@@ -1328,7 +1328,7 @@ public class BarWineService implements BarVoidCheckHook {
         return wineMapper.selectList(q);
     }
 
-    /** 1.0.2 #5 审核存酒入库：通过则正式入柜（STATUS_STORED），驳回则置 STATUS_REJECTED 留底释放订单存酒名额 */
+    /** 1.0.2 #5 + 1.0.3 Carbon P1-#2：审核存酒入库：通过则正式入柜（STATUS_STORED，先按 order→wine→shift 锁序复核原单未退空且余量足够防白喝），驳回则置 STATUS_REJECTED 留底释放订单存酒名额 */
     public void reviewStoreAudit(Long wineId, boolean approve, String note) {
         moduleService.requireEverOn(cn.iocoder.yudao.module.bar.enums.BarModules.WINE);
         permService.requireAdmin();
@@ -1339,13 +1339,51 @@ public class BarWineService implements BarVoidCheckHook {
             trimmed = trimmed.substring(0, 120);
         }
         final String auditNote = trimmed;
+        // 事务外先读取不可变的 orderId，确保事务内严格遵守全仓「bar_order → bar_wine → bar_shift」加锁顺序，绝不逆序死锁
+        BarWineDO pre = wineId == null ? null : wineMapper.selectById(wineId);
+        final Long preOrderId = pre == null ? null : pre.getOrderId();
         transactionTemplate.executeWithoutResult(tx -> {
+            BarOrderDO ord = (approve && preOrderId != null) ? lockOrder(preOrderId) : null;
             BarWineDO wine = lockAny(wineId);
             if (!Objects.equals(wine.getStatus(), BarWineDO.STATUS_PENDING_AUDIT)) {
                 throw exception(WINE_AUDIT_NOT_PENDING);
             }
             if (!isOwner && Objects.equals(wine.getStoredBy(), userId)) {
                 throw exception(WINE_AUDIT_SELF_FORBIDDEN);
+            }
+            if (approve && wine.getOrderId() != null) {
+                if (ord == null) {
+                    ord = lockOrder(wine.getOrderId());
+                }
+                if (ord == null || !storable(ord)) {
+                    throw exception(WINE_AUDIT_ORDER_REFUNDED);
+                }
+                // 拦截按金额全退或整单冲回后仍点同意入柜白喝
+                if (Integer.valueOf(BarOrderDO.STATUS_PAID).equals(ord.getStatus())
+                        && nz(ord.getPayAmount()) > 0
+                        && nz(ord.getPaidAmount()) - nz(ord.getRefundAmount()) <= 0
+                        && nz(ord.getCreditAmount()) <= 0) {
+                    throw exception(WINE_AUDIT_ORDER_REFUNDED);
+                }
+                if (wine.getProductId() != null) {
+                    String spec = specOf(wine.getSpecText());
+                    List<BarOrderItemDO> items = drinkItems(ord.getId(), wine.getProductId(), spec);
+                    int room = items.isEmpty() ? 0 : roomOf(items, payService.refundTakenCups(ord.getId()));
+                    Set<Long> family = orderFamily(ord.getId());
+                    LambdaQueryWrapperX<BarWineDO> storedQ = new LambdaQueryWrapperX<>();
+                    storedQ.in(BarWineDO::getOrderId, family);
+                    storedQ.eq(BarWineDO::getProductId, wine.getProductId());
+                    storedQ.notIn(BarWineDO::getStatus, BarWineDO.STATUS_VOID, BarWineDO.STATUS_REJECTED, BarWineDO.STATUS_PENDING_AUDIT);
+                    if (spec == null) {
+                        storedQ.isNull(BarWineDO::getSpecText);
+                    } else {
+                        storedQ.eq(BarWineDO::getSpecText, spec);
+                    }
+                    long alreadyInCabinet = wineMapper.selectCount(storedQ);
+                    if (alreadyInCabinet + 1 > room) {
+                        throw exception(WINE_AUDIT_ORDER_REFUNDED);
+                    }
+                }
             }
             BarShiftLock.Held held = shiftLock.holdIfOpen();
             LocalDateTime now = LocalDateTime.now();
@@ -1362,16 +1400,40 @@ public class BarWineService implements BarVoidCheckHook {
         });
     }
 
-    /** 1.0.2 #6 批量查询订单是否关联在柜或待审存酒（供今日订单详情与全退弹窗高亮提醒，0 N+1） */
+    /** 1.0.2 #6 + 1.0.3 Carbon P2-#2：批量查询订单（含并台并入的源单）是否关联在柜或待审存酒（供今日订单详情与全退弹窗高亮提醒，0 N+1） */
     public Set<Long> orderIdsWithActiveWine(Collection<Long> orderIds) {
         if (orderIds == null || orderIds.isEmpty() || !moduleService.everOn(cn.iocoder.yudao.module.bar.enums.BarModules.WINE)) {
             return Set.of();
         }
-        return wineMapper.selectList(new LambdaQueryWrapperX<BarWineDO>()
-                        .select(BarWineDO::getOrderId)
-                        .in(BarWineDO::getOrderId, orderIds)
-                        .in(BarWineDO::getStatus, BarWineDO.STATUS_STORED, BarWineDO.STATUS_PENDING_AUDIT))
-                .stream().map(BarWineDO::getOrderId).filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, Long> childToTarget = new HashMap<>();
+        Set<Long> queryIds = new HashSet<>(orderIds);
+        List<BarOrderDO> mergedSources = orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+                .select(BarOrderDO::getId, BarOrderDO::getMergedInto)
+                .in(BarOrderDO::getMergedInto, orderIds));
+        for (BarOrderDO src : mergedSources) {
+            if (src.getId() != null && src.getMergedInto() != null) {
+                childToTarget.put(src.getId(), src.getMergedInto());
+                queryIds.add(src.getId());
+            }
+        }
+        Set<Long> result = new HashSet<>();
+        for (BarWineDO w : wineMapper.selectList(new LambdaQueryWrapperX<BarWineDO>()
+                .select(BarWineDO::getOrderId)
+                .in(BarWineDO::getOrderId, queryIds)
+                .in(BarWineDO::getStatus, BarWineDO.STATUS_STORED, BarWineDO.STATUS_PENDING_AUDIT))) {
+            Long oid = w.getOrderId();
+            if (oid == null) {
+                continue;
+            }
+            if (orderIds.contains(oid)) {
+                result.add(oid);
+            }
+            Long target = childToTarget.get(oid);
+            if (target != null) {
+                result.add(target);
+            }
+        }
+        return result;
     }
 
     /** 店主设默认存放天数：30、60、90、180 选一个。这家店还没有设置那一行就插一行（同时插撞了唯一键就改那一行） */
