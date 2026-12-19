@@ -1364,7 +1364,8 @@ public class BarPayChannelService implements BarPayChannelHook {
                 : LocalDateTime.now().plusSeconds(QUERY_BACKOFF_SECONDS[Math.min(cnt, QUERY_BACKOFF_SECONDS.length - 1)]);
         txnMapper.update(null, new LambdaUpdateWrapper<BarPayChannelTxnDO>()
                 .eq(BarPayChannelTxnDO::getId, txn.getId())
-                .eq(BarPayChannelTxnDO::getStatus, BarPayChannelTxnDO.PAY_PENDING)
+                // Opus P1-N1：同时兼容 PAY_PENDING(0) 与 REFUND_PENDING(10)，确保退款查单退避与 24h 转人工生效
+                .eq(BarPayChannelTxnDO::getStatus, txn.getStatus())
                 .set(BarPayChannelTxnDO::getQueryCount, cnt)
                 .set(BarPayChannelTxnDO::getNextQueryAt, next));
     }

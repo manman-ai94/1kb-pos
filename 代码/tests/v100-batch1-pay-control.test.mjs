@@ -388,6 +388,16 @@ test('Opus 5.5 红队回归（P1-1 + P1-2）：退款 PROCESSING 挂起由补偿
   const refRow1 = String(sql(`SELECT txn_no FROM bar_pay_channel_txn WHERE pay_txn_no = '${co.payNo}' AND kind = 3 AND status = 10 LIMIT 1`)).trim()
   assert.ok(refRow1.startsWith('R'), '退款单应留在 REFUND_PENDING(10) 且锁住同一退款单号')
 
+  // Opus P1-N1：先连续 3 次查退款均返回 PENDING，验证 query_count 真实递增且 next_query_at 指数后推（不再死循环每30秒打爆通道）
+  for (let i = 1; i <= 3; i++) {
+    sql(`UPDATE bar_pay_channel_txn SET next_query_at = NOW() - INTERVAL 1 MINUTE WHERE pay_txn_no = '${co.payNo}' AND kind = 3`)
+    ok(await call('POST', '/bar/pay/platform/sync-sweep', { ...platform, query: { forceAll: true } }), `退款查单退避第${i}次`)
+    const qCnt = Number(sql(`SELECT query_count FROM bar_pay_channel_txn WHERE pay_txn_no = '${co.payNo}' AND kind = 3 LIMIT 1`))
+    assert.equal(qCnt, i, `第 ${i} 次退款查单仍为 PENDING 时 query_count 必须递增到 ${i}`)
+    const futureOk = Number(sql(`SELECT CASE WHEN next_query_at > NOW() THEN 1 ELSE 0 END FROM bar_pay_channel_txn WHERE pay_txn_no = '${co.payNo}' AND kind = 3 LIMIT 1`))
+    assert.equal(futureOk, 1, `第 ${i} 次退款查单后 next_query_at 必须向未来退避`)
+  }
+
   // 把 next_query_at 调到期，安排 queryRefund 返回 success，手动触发补偿任务 → 自动完成退款并消警（不换新退款号）
   sql(`UPDATE bar_pay_channel_txn SET next_query_at = NOW() - INTERVAL 1 MINUTE WHERE pay_txn_no = '${co.payNo}' AND kind = 3`)
   ok(await post(A, '/bar/pay/channel-mock-debug', { payNo: co.payNo, op: 'refund_query', mode: 'success', times: 1 }), '设退款查单成功')
