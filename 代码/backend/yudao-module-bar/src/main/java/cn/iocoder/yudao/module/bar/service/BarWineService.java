@@ -1431,6 +1431,60 @@ public class BarWineService implements BarVoidCheckHook {
                 .eq(BarWineDO::getId, wineId).set(BarWineDO::getInUseOrderId, orderId));
     }
 
+    /**
+     * 1.0.1 PM-Bug#1 + Helium P1-#1：取酒在桌饮用后回存原柜。
+     * 锁定原 bar_wine 行清空 inUseOrderId，保留原余量（允许按实测调低 10-90 整十、严禁高于原余量虚增为整支），
+     * 绝不往 bar_wine 新插重复记录，彻底杜绝「一瓶变两瓶」与无限回存。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Long returnToLocker(Long wineId, Integer remain, String locker, String requestId) {
+        if (wineId == null) {
+            throw exception(WINE_NOT_EXISTS);
+        }
+        String rid = StrUtil.blankToDefault(StrUtil.trim(requestId), null);
+        BarWineDO wine = wineMapper.selectOne(new LambdaQueryWrapperX<BarWineDO>()
+                .eq(BarWineDO::getId, wineId).last("FOR UPDATE"));
+        if (wine == null || !Integer.valueOf(BarWineDO.STATUS_STORED).equals(wine.getStatus())) {
+            throw exception(WINE_NOT_EXISTS);
+        }
+        if (rid != null) {
+            BarWineLogDO dup = logMapper.selectOne(new LambdaQueryWrapperX<BarWineLogDO>()
+                    .eq(BarWineLogDO::getRequestId, rid).last("LIMIT 1"));
+            if (dup != null) {
+                if (wineId.equals(dup.getWineId())) {
+                    return wineId;
+                }
+                throw exception(REQUEST_ID_REUSED);
+            }
+        }
+        if (wine.getInUseOrderId() == null) {
+            throw invalidParamException("这瓶酒已在存酒柜中，无需重复回存");
+        }
+        int curRemain = wine.getRemain() == null ? 100 : wine.getRemain();
+        int nextRemain = remain == null ? curRemain : remain;
+        if (nextRemain != 100 && (nextRemain < 10 || nextRemain > 90 || nextRemain % 10 != 0)) {
+            throw exception(WINE_REMAIN_INVALID);
+        }
+        if (nextRemain > curRemain) {
+            throw invalidParamException("回存余量不能超过取酒时的余量");
+        }
+        String nextLocker = StrUtil.trimToNull(locker);
+        if ("新存".equals(nextLocker) || "未编号".equals(nextLocker)) {
+            nextLocker = null;
+        }
+        String finalLocker = nextLocker != null ? nextLocker : wine.getLocker();
+        BarShiftLock.Held held = shiftLock.holdIfOpen();
+        LocalDateTime now = LocalDateTime.now();
+        wineMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BarWineDO>()
+                .eq(BarWineDO::getId, wineId)
+                .set(BarWineDO::getInUseOrderId, null)
+                .set(BarWineDO::getRemain, nextRemain)
+                .set(BarWineDO::getLocker, finalLocker));
+        String note = "桌台饮用回存原柜" + (finalLocker != null ? "（" + finalLocker + "）" : "");
+        log(wineId, BarWineLogDO.TYPE_EDIT, nextRemain, curRemain, note, held, now, rid);
+        return wineId;
+    }
+
     /** 这张单还占着桌的话，回它的桌号；不占了（清台、撤台、并走）回空 */
     public String inUseTableNo(Long orderId) {
         cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO o = orderId == null ? null : useOrderMapper.selectById(orderId);

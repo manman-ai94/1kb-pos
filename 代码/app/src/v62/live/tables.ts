@@ -179,7 +179,7 @@ export const markedPaid = (detail: any) => {
 }
 // 开台顺手取的存酒：在这张单的桌上饮用中的，桌台详情里多一行 ¥0 的"取存酒"（0.9.11 #5 支持勾选存酒，不可退品/换品/赠送）
 export const winesAt = (orderId: number) => state.lockers.filter((l: any) => l.occupied && l._inUseOrderId === orderId).map((l: any) => ({
-  uid: 'w' + l._id, name: `取存酒 · ${l.wine}`, spec: `${/^未编号/.test(l.slot) ? '' : l.slot + ' '}已出库 · 余${l.remain}成`, qty: 1, price: 0, state: 'served', gifted: true, paidOnline: false, isBottle: true, isGroupPkg: false, rushed: false, _wine: true, _lockerId: l._id, _pid: l._pid || l.productId || 0, _maxStoreQty: 1,
+  uid: 'w' + l._id, name: `取存酒 · ${l.wine}`, spec: `${/^未编号/.test(l.slot) ? '' : l.slot + ' '}已出库 · 余${l.remain}成`, qty: 1, price: 0, state: 'served', gifted: true, paidOnline: false, isBottle: true, isGroupPkg: false, rushed: false, _wine: true, _lockerId: l._id, _pid: l._pid || l.productId || 0, _remain: l._remain || 100, _lockerSlot: l.slot || '', _maxStoreQty: 1,
 }))
 // 原型里"整瓶"是酒单上的一个标记，后端的酒单还没有这一项：先按分类名里带"瓶"字认（等酒单加上这个字段再换）
 export const isBottleProduct = (pid: number) => { const p = K.productById[pid]; return !!(p && /瓶/.test(p._cat || '')) }
@@ -660,6 +660,10 @@ export async function loadReopenCandidates(tid: string) {
       orderId: c.orderId,
       orderNo5: c.orderNo5 || String((c.orderId || 0) % 100000).padStart(5, '0'),
       tableNo: c.tableNo || tid,
+      subNo: Number(c.subNo) || 0,
+      sameSitGroup: !!c.sameSitGroup,
+      previewTableNo: c.previewTableNo || c.tableNo || tid,
+      previewSubNo: c.previewSubNo != null ? Number(c.previewSubNo) : 0,
       openedAt: c.openedAt ? hhmm(c.openedAt) : '',
       closedAt: c.closedAt ? hhmm(c.closedAt) : '',
       staffName: c.staffName || '自来客',
@@ -748,6 +752,15 @@ export async function confirmCashDrawerIn(key: number) {
   } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) cashRid.done(); fail(e); // 后端说这个操作编号用过了（比如上一次其实做成了、回应丢了）：换一个新的，不然之后每一桌都报重复
     refreshTables().catch(() => {}) } finally { live.busy = false }
 }
+export async function cancelCashCall(key: number) {
+  if (live.busy || !key) return
+  live.busy = true
+  try {
+    await Api.cashCallCancel(key)
+    await refreshTables()
+    showToast('已撤回该条待收现金呼叫')
+  } catch (e) { fail(e); refreshTables().catch(() => {}) } finally { live.busy = false }
+}
 // 亮码面板上的"模拟客人已扫码付款"：现在没有真的支付通道，只有开着"模拟到账"的本机和体验环境能做成（后端拦着）；
 // 接上通道以后这个按钮拿掉，换成等通道的到账通知
 export const qrRid = ridKeeper()
@@ -778,6 +791,7 @@ export async function simulateGuestQrSettle(tid: string) {
 
 export async function clearTableNow(tid: string, reopen: boolean) {
   if (live.busy) return
+  ;(tmp as any).returnToPendingCash = null
   const o = ord(tid)
   if (!o) return
   live.busy = true
@@ -821,6 +835,7 @@ export async function clearTableNow(tid: string, reopen: boolean) {
 // 没点过单的桌撤台（原型的 cancelActiveTable）
 export async function cancelActiveTable() {
   if (live.busy) return
+  ;(tmp as any).returnToPendingCash = null
   const tid = state.activeTableId as any
   const o = ord(tid)
   if (!o) return
@@ -1072,6 +1087,7 @@ export async function undoTableTopups(txnIds: number[]) {
 // 转台、并台、联台
 export async function executeTableRelation(mode: string, targetId: string) {
   if (live.busy) return
+  if (mode === 'transfer' || mode === 'merge') (tmp as any).returnToPendingCash = null
   const srcId = state.activeTableId as any
   const o = ord(srcId)
   if (!o) return
@@ -1209,6 +1225,7 @@ export function removeEmptySubBill(idx: number) {
 export async function finishAlreadyPaidSubBill() {
   const tid = state.activeTableId as any, o = ord(tid)
   if (!o || live.busy) return
+  ;(tmp as any).returnToPendingCash = null
   live.busy = true
   try {
     if (o.settled) await Api.clearOrder(o.id)

@@ -23,6 +23,24 @@ const due = computed(() => (live.on ? (state.qrDue == null ? '' : fmt(state.qrDu
 
 // 母本画的示意码：7×7，1 是黑、0 是白
 const QR = [1,1,1,0,1,1,1, 1,0,1,1,1,0,1, 1,1,1,0,1,1,1, 0,1,0,1,0,1,0, 1,1,1,1,0,1,1, 1,0,1,0,1,0,1, 1,1,1,0,1,1,0]
+
+// 1.0.1 PM-Bug#4：呼吧台收现金增加二次确认，防止外场亮码屏误触直接把未操作付款订单推入「待收现金」
+function onCallCashier() {
+  if (!t.value) return
+  const tid = t.value.id
+  uni.showModal({
+    title: '呼叫吧台收现金',
+    content: `确认客人要使用现金支付 ${tid} 桌${due.value ? '（' + due.value + '）' : ''}？确认后将推送至吧台「待收现金」列表。`,
+    confirmText: '确认呼叫',
+    confirmColor: '#C4253D',
+    cancelText: '取消',
+    success: (res) => {
+      if (res.confirm) {
+        requestCashierForCash(tid)
+      }
+    },
+  })
+}
 </script>
 
 <template>
@@ -53,7 +71,7 @@ const QR = [1,1,1,0,1,1,1, 1,0,1,1,1,0,1, 1,1,1,0,1,1,1, 0,1,0,1,0,1,0, 1,1,1,1,
 
       <view class="pt-1 border-t border-white/[0.06] flex items-center justify-between gap-2">
         <view class="text-[10.5px] text-[#8E93A4]">服务员无手工收现权限 · 现金交吧台</view>
-        <view class="as-btn px-3.5 py-2 rounded-full btn-dark text-[11px] text-[#FF8DA3] text-center" data-qa="staff-qr-call-cashier" @click="requestCashierForCash(t.id)">客人付现金 · 呼吧台</view>
+        <view class="as-btn px-3.5 py-2 rounded-full btn-dark text-[11px] text-[#FF8DA3] text-center" data-qa="staff-qr-call-cashier" @click="onCallCashier()">客人付现金 · 呼吧台</view>
       </view>
       <!-- 0.9.3 #8 现金 + 微信/支付宝组合付：进结账页填现金，先扫码收另一部分，到账后剩下的现金自动推给吧台 -->
       <view class="as-btn w-full py-2.5 rounded-full btn-dark text-[11px] text-center" data-qa="staff-qr-mix" @click="startCheckout()">现金 + 扫码组合付 ›</view>

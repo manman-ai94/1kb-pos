@@ -179,6 +179,9 @@ public class BarOrderService {
     private BarCouponQuery couponQuery;
     @Resource
     private BarLiveEventMapper liveEventMapper;
+    @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarCashCallService cashCallService;
 
     private boolean isChannelPay(Long paymentId) {
         BarPayChannelHook hook = channelHookProvider == null ? null : channelHookProvider.getIfAvailable();
@@ -1012,6 +1015,8 @@ public class BarOrderService {
                 count = Math.addExact(count, item.getQuantity());
             }
         }
+        // 1.0.1 PM-Bug#4 + Helium P1-#3：在加上本轮新点金额前，清理该单实际应呼现金已归零的僵尸呼叫（含「旧轮已微信付清 + 在途未呼先付批次」场景），彻底防借尸还魂
+        cashCallService.closeZeroDueCalls(order, userId);
         // 点单真做成了才按住班次；没班时自动开一班。这一轮记下属于哪一班、哪个营业日（出品的"本班"按这个数）
         BarShiftLock.Held held = shiftLock.hold("点单");
         LocalDateTime now = LocalDateTime.now();
@@ -1028,6 +1033,7 @@ public class BarOrderService {
         batch.setSelfOrder(selfOrder);
         batch.setPrepayPending(isPrepay);
         batch.setPrepayCanceled(false);
+        batch.setCashCalled(false);
         if (isPrepay) {
             int cancelMins = shopSettingService.unpaidCancelMinutes();
             batch.setPrepayExpireAt(cancelMins > 0 ? now.plusMinutes(cancelMins) : null);
@@ -1352,12 +1358,20 @@ public class BarOrderService {
      */
     private BarOrderDO takeOver(BarOrderDO old, Long userId) {
         BarTableDO table = requireUsableTable(old.getTableId());
+        Long prevOpenKey = old.getOpenKey();
+        int prevSubNo = nz(old.getSubNo());
+        Long prevSitId = old.getSitId();
         clearTable(old.getId(), userId, false);
         BarOrderDO order = newOrder(table, old.getGuests());
-        // 6.2：客人还是那一桌，负责员工、熟客照旧
+        // 6.2：客人还是那一桌，负责员工、熟客照旧；1.0.1 PM-Bug#3：同步继承拼台组 sitId / subNo / openKey，防止已结留桌加单后断组导致复台误生 -复1 或拼台子单撞主位
         order.setStaffId(old.getStaffId());
         order.setCustomerTail(old.getCustomerTail());
         order.setCustomerName(old.getCustomerName());
+        order.setSitId(prevSitId);
+        if (prevSubNo > 0) {
+            order.setSubNo(prevSubNo);
+            order.setOpenKey(prevOpenKey != null ? prevOpenKey : (table.getId() + prevSubNo * SUB_KEY_BASE));
+        }
         // 低消是这一桌客人的：旧单结的时候已经按它算过了，接出来的新单不再带
         try {
             orderMapper.insert(order);
@@ -1602,7 +1616,7 @@ public class BarOrderService {
         return canceled;
     }
 
-    /** 0.9.11 Bug#2：订单产生现金呼叫或任意已收/核券付款后，永久停止本单所有未结批次的自动取消倒计时（需在锁单事务内调用） */
+    /** 0.9.11 Bug#2：订单产生已收/核券付款后，永久停止本单所有未结批次的自动取消倒计时（需在锁单事务内调用） */
     public void stopPrepayCountdown(Long orderId) {
         if (orderId == null) {
             return;
@@ -1613,6 +1627,30 @@ public class BarOrderService {
                 .eq(BarOrderBatchDO::getPrepayCanceled, false)
                 .isNotNull(BarOrderBatchDO::getPrepayExpireAt)
                 .set(BarOrderBatchDO::getPrepayExpireAt, null));
+    }
+
+    /** 1.0.1 PM-Bug#4 + Helium P1-#2：外场显式「呼吧台收现」时，把本单（或按品指定批次）未结未出票批次原子标为 cashCalled=true 并停表 */
+    public void markPrepayCashCalled(Long orderId) {
+        markPrepayCashCalled(orderId, null);
+    }
+
+    public void markPrepayCashCalled(Long orderId, Collection<Long> batchIds) {
+        if (orderId == null) {
+            return;
+        }
+        if (batchIds != null && batchIds.isEmpty()) {
+            return;
+        }
+        LambdaUpdateWrapper<BarOrderBatchDO> uw = new LambdaUpdateWrapper<BarOrderBatchDO>()
+                .eq(BarOrderBatchDO::getOrderId, orderId)
+                .eq(BarOrderBatchDO::getPrepayPending, true)
+                .eq(BarOrderBatchDO::getPrepayCanceled, false)
+                .set(BarOrderBatchDO::getCashCalled, true)
+                .set(BarOrderBatchDO::getPrepayExpireAt, null);
+        if (batchIds != null) {
+            uw.in(BarOrderBatchDO::getId, batchIds);
+        }
+        batchMapper.update(null, uw);
     }
 
     public record PrepayRefundLine(int method, String label, int amount, List<String> couponCodes) {}
@@ -1797,8 +1835,8 @@ public class BarOrderService {
                 }
                 throw exception(PAY_HAS_PENDING);
             }
-            // 0.9.11 Bug#2：若有待吧台确认的现金呼叫，自动超时绝不自动取消（清掉到期时间交给收银判断）；手动取消则同步原子撤销呼叫
-            if (autoTimeout) {
+            // 0.9.11 Bug#2 + 1.0.1 PM-Bug#4 & Helium P1-#2：仅当本批次已被显式标记 cashCalled=true 且仍有开放现金呼叫时，自动超时才保单停表
+            if (autoTimeout && Boolean.TRUE.equals(batch.getCashCalled())) {
                 long openCashCalls = liveEventMapper.selectCount(new LambdaQueryWrapperX<BarLiveEventDO>()
                         .eq(BarLiveEventDO::getKind, BarCashCallService.KIND_CASH)
                         .eq(BarLiveEventDO::getOrderId, order.getId())
@@ -1915,9 +1953,10 @@ public class BarOrderService {
             order.setGrouponAmount(afterSet);
             totalNotifier.changed(order);
             payService.afterTotalChanged(order, false, true);
-            // 0.9.11 Bug#2 + Opus 5.5 P2-#3：手动取消未结批次通过后，仅当取消后整单单点欠款归零，或呼叫的 cashItems 全属本批次时，才原子撤回待收现金呼叫（防误撤同桌其余后结批次的余款呼叫）
-            if (!autoTimeout) {
-                boolean zeroNormalDue = payService.quote(order).getNormalDue() <= 0;
+            // 0.9.11 Bug#2 + Opus 5.5 P2-#3 + 1.0.1 Helium P1-#3：
+            // 取消未结批次后，若整单单点欠款归零（无论手动还是超时自动取消），或手动取消且呼叫的 cashItems 全属本批次时，原子撤回待收现金呼叫
+            boolean zeroNormalDue = payService.quote(order).getNormalDue() <= 0;
+            if (!autoTimeout || zeroNormalDue) {
                 List<BarLiveEventDO> openCash = liveEventMapper.selectList(new LambdaQueryWrapperX<BarLiveEventDO>()
                         .eq(BarLiveEventDO::getKind, BarCashCallService.KIND_CASH)
                         .eq(BarLiveEventDO::getOrderId, order.getId())
@@ -1925,7 +1964,7 @@ public class BarOrderService {
                         .last("FOR UPDATE"));
                 for (BarLiveEventDO ev : openCash) {
                     boolean onlyThisBatch = false;
-                    if (ev.getCashItems() != null && !ev.getCashItems().isBlank()) {
+                    if (!autoTimeout && ev.getCashItems() != null && !ev.getCashItems().isBlank()) {
                         onlyThisBatch = true;
                         for (String tok : ev.getCashItems().split(",")) {
                             try {
@@ -2718,6 +2757,76 @@ public class BarOrderService {
         return out;
     }
 
+    public record ReopenPreview(boolean sameSitGroup, String previewTableNo, int previewSubNo) {}
+
+    /** 1.0.1 PM-Bug#3 + Helium P2-#5：与 reopenToTable 共用的同拼台组落位算法（0=回主桌，>=1=归回 -拼N） */
+    private static int resolveSameSitSubNo(Long origId, List<BarOrderDO> activeOnOrig, BarOrderDO order) {
+        Set<Long> usedKeys = activeOnOrig.stream().map(BarOrderDO::getOpenKey).filter(Objects::nonNull).collect(Collectors.toSet());
+        boolean hasMainSub0 = activeOnOrig.stream().anyMatch(o -> nz(o.getSubNo()) == 0);
+        BarOrderDO mainSlotHolder = activeOnOrig.stream().filter(o -> origId.equals(o.getOpenKey())).findFirst().orElse(null);
+        if (!hasMainSub0 && mainSlotHolder == null) {
+            return 0;
+        }
+        if (!hasMainSub0 && nz(mainSlotHolder.getSubNo()) > 0
+                && !usedKeys.contains(origId + nz(mainSlotHolder.getSubNo()) * SUB_KEY_BASE)) {
+            return 0;
+        }
+        int prefSub = nz(order.getSubNo());
+        if (prefSub > 0 && !usedKeys.contains(origId + prefSub * SUB_KEY_BASE)) {
+            return prefSub;
+        }
+        int nextSub = 1;
+        while (usedKeys.contains(origId + nextSub * SUB_KEY_BASE)) {
+            nextSub++;
+        }
+        return nextSub;
+    }
+
+    /** 1.0.1 PM-Bug#3 + Helium P2-#5：按与 reopenToTable 同一口径预测每条复台候选单的实际落位，供弹窗精确预告 */
+    public Map<Long, ReopenPreview> previewReopenCandidates(Long tableId, List<BarOrderDO> candidates) {
+        if (tableId == null || candidates == null || candidates.isEmpty()) {
+            return Map.of();
+        }
+        BarTableDO orig = tableMapper.selectById(tableId);
+        if (orig == null) {
+            return Map.of();
+        }
+        String baseNo = orig.getNo() == null ? "" : orig.getNo().replaceFirst("-复\\d+$", "");
+        boolean origEnabled = Integer.valueOf(BarTableDO.STATUS_ENABLED).equals(orig.getStatus());
+        List<BarOrderDO> activeOnOrig = orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+                .eq(BarOrderDO::getTableId, orig.getId())
+                .isNotNull(BarOrderDO::getOpenKey)
+                .orderByAsc(BarOrderDO::getId));
+        boolean occupied = !activeOnOrig.isEmpty();
+        boolean reservedTonight = reservationMapper.selectOne(new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarReservationDO>()
+                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarReservationDO::getOpenKey,
+                        BarReservationService.keyOf(orig.getId(), BarReservationService.today()))
+                .last("LIMIT 1")) != null;
+
+        Map<Long, ReopenPreview> map = new HashMap<>();
+        for (BarOrderDO c : candidates) {
+            if (!origEnabled || reservedTonight) {
+                map.put(c.getId(), new ReopenPreview(false, baseNo + "-复1", -1));
+                continue;
+            }
+            if (!occupied) {
+                map.put(c.getId(), new ReopenPreview(false, orig.getNo(), 0));
+                continue;
+            }
+            boolean sameSit = c.getSitId() != null
+                    && activeOnOrig.size() <= SUB_MAX
+                    && activeOnOrig.stream().allMatch(a -> c.getSitId().equals(a.getSitId()));
+            if (sameSit) {
+                int sub = resolveSameSitSubNo(orig.getId(), activeOnOrig, c);
+                String tno = sub > 0 ? (orig.getNo() + "-拼" + sub) : orig.getNo();
+                map.put(c.getId(), new ReopenPreview(true, tno, sub));
+            } else {
+                map.put(c.getId(), new ReopenPreview(false, baseNo + "-复1", -1));
+            }
+        }
+        return map;
+    }
+
     /**
      * 0.7.2 #11/#12 复台：把当营业日已清台的账单重新恢复到桌台。
      * - 原桌空闲：直接挂回原桌；
@@ -2786,27 +2895,18 @@ public class BarOrderService {
             targetSubNo = 0;
         } else if (sameSitGroup) {
             final Long origId = orig.getId();
-            Set<Long> usedKeys = activeOnOrig.stream().map(BarOrderDO::getOpenKey).filter(Objects::nonNull).collect(Collectors.toSet());
-            boolean hasMainSub0 = activeOnOrig.stream().anyMatch(o -> nz(o.getSubNo()) == 0);
-            BarOrderDO mainSlotHolder = activeOnOrig.stream().filter(o -> origId.equals(o.getOpenKey())).findFirst().orElse(null);
-            if (!hasMainSub0 && mainSlotHolder == null) {
-                targetOpenKey = origId;
-                targetSubNo = 0;
-            } else if (!hasMainSub0 && nz(mainSlotHolder.getSubNo()) > 0
-                    && !usedKeys.contains(origId + nz(mainSlotHolder.getSubNo()) * SUB_KEY_BASE)) {
-                long restoreKey = origId + nz(mainSlotHolder.getSubNo()) * SUB_KEY_BASE;
-                orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
-                        .eq(BarOrderDO::getId, mainSlotHolder.getId())
-                        .set(BarOrderDO::getOpenKey, restoreKey));
-                targetOpenKey = origId;
-                targetSubNo = 0;
-            } else {
-                int nextSub = activeOnOrig.stream().mapToInt(o -> nz(o.getSubNo())).max().orElse(0) + 1;
-                while (usedKeys.contains(origId + nextSub * SUB_KEY_BASE)) {
-                    nextSub++;
+            targetSubNo = resolveSameSitSubNo(origId, activeOnOrig, order);
+            if (targetSubNo == 0) {
+                BarOrderDO mainSlotHolder = activeOnOrig.stream().filter(o -> origId.equals(o.getOpenKey())).findFirst().orElse(null);
+                if (mainSlotHolder != null && nz(mainSlotHolder.getSubNo()) > 0) {
+                    long restoreKey = origId + nz(mainSlotHolder.getSubNo()) * SUB_KEY_BASE;
+                    orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                            .eq(BarOrderDO::getId, mainSlotHolder.getId())
+                            .set(BarOrderDO::getOpenKey, restoreKey));
                 }
-                targetSubNo = nextSub;
-                targetOpenKey = origId + nextSub * SUB_KEY_BASE;
+                targetOpenKey = origId;
+            } else {
+                targetOpenKey = origId + targetSubNo * SUB_KEY_BASE;
             }
         }
         orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
@@ -2886,10 +2986,17 @@ public class BarOrderService {
         permService.requireReopen(settle.getShiftId() != null && settle.getShiftId().equals(held.id()));
         // 6. 写反结账记录：把那次结清原样抄一份冲掉，班次、营业日、谁、几点是这一次的
         settleService.reverse(settle, held);
-        // 7. 单子改回进行中。桌子不动（open_key 不改）
+        // 7. 单子改回进行中。桌子不动（open_key 不改）；同步清理结清前遗留的僵尸待收现金呼叫，防止反结账/复台后无故跳回待收现金
         int reopenCount = (order.getReopenCount() == null ? 0 : order.getReopenCount()) + 1;
         LocalDateTime now = LocalDateTime.now();
         Long me = SecurityFrameworkUtils.getLoginUserId();
+        liveEventMapper.update(null, new LambdaUpdateWrapper<BarLiveEventDO>()
+                .eq(BarLiveEventDO::getKind, BarCashCallService.KIND_CASH)
+                .eq(BarLiveEventDO::getOrderId, id)
+                .eq(BarLiveEventDO::getStatus, BarLiveEventDO.STATUS_OPEN)
+                .set(BarLiveEventDO::getStatus, BarLiveEventDO.STATUS_DONE)
+                .set(BarLiveEventDO::getHandledBy, me)
+                .set(BarLiveEventDO::getHandledAt, now));
         orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
                 .eq(BarOrderDO::getId, id)
                 .set(BarOrderDO::getStatus, BarOrderDO.STATUS_OPEN)

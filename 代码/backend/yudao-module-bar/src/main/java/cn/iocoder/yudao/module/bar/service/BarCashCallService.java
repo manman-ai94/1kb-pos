@@ -76,6 +76,8 @@ public class BarCashCallService {
     private cn.iocoder.yudao.module.bar.dal.mysql.BarPaymentMapper paymentMapper;
     @Resource
     private cn.iocoder.yudao.module.bar.dal.mysql.BarOrderItemMapper itemMapper;
+    @Resource
+    private cn.iocoder.yudao.module.bar.dal.mysql.BarOrderBatchMapper batchMapper;
 
     /** 呼吧台收现金（整单）。回这一条的编号 */
     public Long call(Long orderId) {
@@ -124,6 +126,8 @@ public class BarCashCallService {
             BarLiveEventDO had = eventMapper.selectOne(new LambdaQueryWrapperX<BarLiveEventDO>()
                     .eq(BarLiveEventDO::getKind, KIND_CASH).eq(BarLiveEventDO::getOrderId, orderId)
                     .eq(BarLiveEventDO::getStatus, BarLiveEventDO.STATUS_OPEN).last("LIMIT 1 FOR UPDATE"));
+            // 1.0.1 Helium P1-#2：按品分账呼叫只标记勾选明细所属批次的 cashCalled，绝不误停同桌无关未结批次倒计时
+            List<Long> calledBatchIds = items == null ? null : batchIdsOfItems(orderId, items);
             if (had != null) {
                 // 重复推：幂等更新同一条，并刷新创建时间、呼叫人与 creator，防超 24h 旧呼单重呼隐身或新呼叫人无法撤回
                 Long me = SecurityFrameworkUtils.getLoginUserId();
@@ -138,8 +142,7 @@ public class BarCashCallService {
                         .set(BarLiveEventDO::getCreateTime, LocalDateTime.now())
                         .set(BarLiveEventDO::getCashAmount, cash)
                         .set(BarLiveEventDO::getCashItems, items));
-                // 0.9.11 Bug#2：出现待收银判断的现金支付呼叫，永久停止本单未结批次自动取消倒计时
-                orderService.stopPrepayCountdown(orderId);
+                orderService.markPrepayCashCalled(orderId, calledBatchIds);
                 return had.getId();
             }
             String who = staffNameService.getNickname(SecurityFrameworkUtils.getLoginUserId());
@@ -150,8 +153,7 @@ public class BarCashCallService {
                         .set(BarLiveEventDO::getCashAmount, cash)
                         .set(BarLiveEventDO::getCashItems, items));
             }
-            // 0.9.11 Bug#2：出现待收银判断的现金支付呼叫，永久停止本单未结批次自动取消倒计时
-            orderService.stopPrepayCountdown(orderId);
+            orderService.markPrepayCashCalled(orderId, calledBatchIds);
             return id;
         }));
     }
@@ -160,19 +162,109 @@ public class BarCashCallService {
      * 0.9.3 这一条现在该收多少现金（确认那一刻按最新的算）：整单 = 还差的；带金额 = min(金额, 还差的)；
      * 按品 = min(这几样还没付的, 还差的)，再跟金额取小的。单子已经不在收钱（结清了）是 0
      */
-    private int collectOf(BarLiveEventDO e, BarOrderDO order) {
+    /**
+     * 0.9.3 + 1.0.1 PM-Bug#4 & Helium P1-#2/#3：
+     * 这一条现在该收多少现金（确认那一刻按最新的算）：
+     * - 整单模式：若单上存在「未呼现金的先付未结未出票（prepayPending=true && !cashCalled）」批次，
+     *   按剔除这些批次后的模拟单调 payService.quote(sim) 精确整数分重算（自动对齐满减、折扣、低消补差与抹零）；
+     * - 按品分账：min(这几样还没付的, 整单还差的)；带指定现金金额：再跟 cashAmount 取小。
+     */
+    int collectOf(BarLiveEventDO e, BarOrderDO order) {
         if (order == null || order.getStatus() != BarOrderDO.STATUS_OPEN) {
             return 0;
         }
-        int due = payService.quote(order).getNormalDue();
-        int v = due;
+        int v;
         if (e.getCashItems() != null && !e.getCashItems().isBlank()) {
-            v = Math.min(v, itemsDue(order.getId(), e.getCashItems()));
+            v = Math.min(payService.quote(order).getNormalDue(), itemsDue(order.getId(), e.getCashItems()));
+        } else {
+            v = quoteExcludingUncalledPrepay(order);
         }
         if (e.getCashAmount() != null) {
             v = Math.min(v, e.getCashAmount());
         }
         return Math.max(0, v);
+    }
+
+    /**
+     * 1.0.1 PM-Bug#4 + Helium P1-#2/#3：剔除所有未显式呼现金的先付未结批次（prepayPending=true && !prepayCanceled && !cashCalled），
+     * 用模拟单调 payService.quote(sim) 计算真实应由现金覆盖的单点欠款（全整数分、与满减/折扣/低消完全同源）。
+     */
+    private int quoteExcludingUncalledPrepay(BarOrderDO order) {
+        List<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO> uncalledBatches = batchMapper.selectList(
+                new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO>()
+                        .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO::getOrderId, order.getId())
+                        .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO::getPrepayPending, true)
+                        .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO::getPrepayCanceled, false)
+                        .and(w -> w.isNull(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO::getCashCalled)
+                                .or().eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO::getCashCalled, false)));
+        if (uncalledBatches.isEmpty()) {
+            return payService.quote(order).getNormalDue();
+        }
+        List<Long> uncalledIds = uncalledBatches.stream().map(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO::getId).toList();
+        List<BarOrderItemDO> rows = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                .eq(BarOrderItemDO::getOrderId, order.getId())
+                .in(BarOrderItemDO::getBatchId, uncalledIds));
+        int removeNormal = 0;
+        int removeSet = 0;
+        int removePromoOff = 0;
+        for (BarOrderItemDO it : rows) {
+            int kind = BarOrderItemDO.kindOf(it.getKind());
+            if (kind == BarOrderItemDO.KIND_SET) {
+                removeSet = Math.addExact(removeSet, nz(it.getAmount()));
+            } else if (kind == BarOrderItemDO.KIND_NORMAL) {
+                removeNormal = Math.addExact(removeNormal, nz(it.getAmount()));
+                removePromoOff = Math.addExact(removePromoOff, nz(it.getPromoOff()));
+            }
+        }
+        int removeTotal = Math.addExact(removeNormal, removeSet);
+        if (removeTotal <= 0) {
+            return payService.quote(order).getNormalDue();
+        }
+        int afterTotal = Math.max(0, nz(order.getTotalAmount()) - removeTotal);
+        int afterSet = Math.max(0, nz(order.getGrouponAmount()) - removeSet);
+        int afterNormalTotal = Math.max(0, afterTotal - afterSet);
+        int afterPromoOff = nz(order.getPromoOff());
+        if (afterPromoOff > 0) {
+            BarOrderDO.PromoRule rule = order.getPromoRule();
+            if (rule != null && Integer.valueOf(2).equals(rule.getType()) && rule.getThreshold() != null) {
+                // 单次固定满减（BarPromoDO.TYPE_FULL_REDUCE）：剔除未呼先付后若仍达门槛，保留原满减额（不扣未呼批次分摊额）；未达门槛则归 0
+                int fullReduce = rule.getReduce() != null ? Math.min(afterNormalTotal, rule.getReduce()) : afterPromoOff;
+                afterPromoOff = afterNormalTotal < rule.getThreshold() ? 0 : fullReduce;
+            } else {
+                afterPromoOff = Math.max(0, afterPromoOff - removePromoOff);
+            }
+        }
+        BarOrderDO sim = cn.iocoder.yudao.framework.common.util.object.BeanUtils.toBean(order, BarOrderDO.class);
+        sim.setTotalAmount(afterTotal);
+        sim.setGrouponAmount(afterSet);
+        sim.setPromoOff(afterPromoOff);
+        return Math.max(0, payService.quote(sim).getNormalDue());
+    }
+
+    /** 1.0.1 PM-Bug#4 + Helium P1-#3：在锁单事务内关闭该单当前实际应呼金额已归零的僵尸待收现金呼叫（防加单借尸还魂） */
+    void closeZeroDueCalls(BarOrderDO order, Long handledBy) {
+        if (order == null || order.getId() == null) {
+            return;
+        }
+        List<BarLiveEventDO> openCash = eventMapper.selectList(new LambdaQueryWrapperX<BarLiveEventDO>()
+                .eq(BarLiveEventDO::getKind, KIND_CASH)
+                .eq(BarLiveEventDO::getOrderId, order.getId())
+                .eq(BarLiveEventDO::getStatus, BarLiveEventDO.STATUS_OPEN)
+                .last("FOR UPDATE"));
+        if (openCash.isEmpty()) {
+            return;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        for (BarLiveEventDO ev : openCash) {
+            if (collectOf(ev, order) <= 0) {
+                eventMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BarLiveEventDO>()
+                        .eq(BarLiveEventDO::getId, ev.getId())
+                        .eq(BarLiveEventDO::getStatus, BarLiveEventDO.STATUS_OPEN)
+                        .set(BarLiveEventDO::getStatus, BarLiveEventDO.STATUS_DONE)
+                        .set(BarLiveEventDO::getHandledBy, handledBy)
+                        .set(BarLiveEventDO::getHandledAt, now));
+            }
+        }
     }
 
     /** 勾的几样排好序、去重，写成"1,2,3"（跟 BarPayService.payItems 记在收款上的 markItems 一个写法）。没勾是空 */
@@ -182,6 +274,20 @@ public class BarCashCallService {
         }
         List<Long> ids = itemIds.stream().filter(java.util.Objects::nonNull).distinct().sorted().toList();
         return ids.isEmpty() ? null : ids.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(","));
+    }
+
+    /** 1.0.1 Helium P1-#2：查勾选明细所属的批次 ID 列表，供按品呼叫精准标 cashCalled */
+    private List<Long> batchIdsOfItems(Long orderId, String mark) {
+        List<Long> out = new ArrayList<>();
+        for (String part : mark.split(",")) {
+            try {
+                BarOrderItemDO it = itemMapper.selectById(Long.valueOf(part.trim()));
+                if (it != null && orderId.equals(it.getOrderId()) && it.getBatchId() != null && !out.contains(it.getBatchId())) {
+                    out.add(it.getBatchId());
+                }
+            } catch (NumberFormatException ignored) {}
+        }
+        return out;
     }
 
     /**
@@ -305,12 +411,22 @@ public class BarCashCallService {
         return out;
     }
 
-    /** 这几张单里哪些挂着待收现金（桌台页给桌子打标用） */
+    /** 这几张单里哪些挂着有效待收现金（桌台页给桌子打标用；1.0.1 Helium P1-#3 与 open() 口径对齐，剔除已付清或实际应呼为 0 的单） */
     public List<Long> calledOrderIds() {
-        return eventMapper.selectList(new LambdaQueryWrapperX<BarLiveEventDO>()
-                        .eq(BarLiveEventDO::getKind, KIND_CASH).eq(BarLiveEventDO::getStatus, BarLiveEventDO.STATUS_OPEN)
-                        .ge(BarLiveEventDO::getCreateTime, LocalDateTime.now().minusHours(24)))
-                .stream().map(BarLiveEventDO::getOrderId).filter(java.util.Objects::nonNull).distinct().toList();
+        List<BarLiveEventDO> events = eventMapper.selectList(new LambdaQueryWrapperX<BarLiveEventDO>()
+                .eq(BarLiveEventDO::getKind, KIND_CASH).eq(BarLiveEventDO::getStatus, BarLiveEventDO.STATUS_OPEN)
+                .ge(BarLiveEventDO::getCreateTime, LocalDateTime.now().minusHours(24)));
+        List<Long> out = new ArrayList<>();
+        for (BarLiveEventDO e : events) {
+            if (e.getOrderId() == null || out.contains(e.getOrderId())) {
+                continue;
+            }
+            BarOrderDO order = orderMapper.selectById(e.getOrderId());
+            if (order != null && order.getStatus() == BarOrderDO.STATUS_OPEN && collectOf(e, order) > 0) {
+                out.add(order.getId());
+            }
+        }
+        return out;
     }
 
     private BarOrderDO lock(Long orderId) {

@@ -42,6 +42,8 @@ const pickCat = ref<string>('全部')
 const pickQuery = ref<string>('')
 
 const selectedItems = computed<any[]>(() => (Array.isArray(tmp.nlItems) ? tmp.nlItems : []))
+const allFromTake = computed<boolean>(() => selectedItems.value.length > 0 && selectedItems.value.every((x: any) => !!(x && x.fromTake && Number(x.lockerId) > 0)))
+const hasTakeReturn = computed<boolean>(() => selectedItems.value.some((x: any) => !!(x && x.fromTake && Number(x.lockerId) > 0)))
 
 const menuProducts = computed<any[]>(() => (state.menu || []).filter((m: any) => m && !m.isGroupPkg))
 const menuCats = computed<string[]>(() => {
@@ -59,12 +61,12 @@ const filteredMenu = computed<any[]>(() => {
 })
 
 function isPicked(m: any): boolean {
-  return selectedItems.value.some((x: any) => (m._id && x.productId === m._id) || x.name === m.name)
+  return selectedItems.value.some((x: any) => !x.lockerId && ((m._id && x.productId === m._id) || x.name === m.name))
 }
 
 function toggleMenuPick(m: any) {
   const list = [...selectedItems.value]
-  const idx = list.findIndex((x: any) => (m._id && x.productId === m._id) || x.name === m.name)
+  const idx = list.findIndex((x: any) => !x.lockerId && ((m._id && x.productId === m._id) || x.name === m.name))
   if (idx >= 0) list.splice(idx, 1)
   else list.push({ productId: m._id || undefined, name: m.name, qty: 1 })
   tmp.nlItems = list
@@ -100,8 +102,8 @@ function removeItem(idx: number) {
           <view class="k63-op-head-l">
             <view class="k63-op-back" @click="closeOverlay()">‹</view>
             <view class="min-w-0">
-              <view class="text-sm font-semibold text-[#F3F4F8]">{{ slot }} 登记存酒{{ fromTable ? ' · ' + fromTable : '' }}</view>
-              <view class="text-[10px] text-[#8E93A4] mt-0.5">从酒水单选择商品（支持多选）· 手机号必填</view>
+              <view class="text-sm font-semibold text-[#F3F4F8]">{{ allFromTake ? '原瓶回存入柜' : slot + ' 登记存酒' }}{{ fromTable ? ' · ' + fromTable : '' }}</view>
+              <view class="text-[10px] text-[#8E93A4] mt-0.5">{{ allFromTake ? '沿用原客存酒卡与余量归柜，不新增重复存酒' : '从酒水单选择商品（支持多选）· 手机号必填' }}</view>
             </view>
           </view>
         </view>
@@ -130,13 +132,17 @@ function removeItem(idx: number) {
             :key="(item.productId || item.name) + '-' + idx"
             class="px-3 py-2 rounded-xl card-metal flex items-center justify-between gap-2 text-xs"
           >
-            <text class="text-[#F3F4F8] truncate flex-1">{{ item.name }}</text>
+            <view class="min-w-0 flex-1">
+              <text class="text-[#F3F4F8] truncate">{{ item.name }}</text>
+              <view v-if="item.fromTake && item.lockerId" class="text-[10px] text-[#9DA4B8] font-mono-num">原瓶归柜 · 余{{ Math.max(1, Math.round((Number(item.remain) || 100) / 10)) }}成{{ item.origSlot && item.origSlot !== '未编号' ? ' · 原' + item.origSlot : '' }}</view>
+            </view>
             <view class="flex items-center gap-2 shrink-0">
-              <view class="k63-ord-step">
+              <view v-if="!(item.fromTake && item.lockerId)" class="k63-ord-step">
                 <view class="k63-ord-sbtn font-mono-num" @click="stepItemQty(idx, -1)">−</view>
                 <text class="k63-ord-sqty font-mono-num">{{ item.qty }}</text>
                 <view class="k63-ord-sbtn k63-ord-sbtn-p font-mono-num" @click="stepItemQty(idx, 1)">+</view>
               </view>
+              <text v-else class="text-[10.5px] text-[#CFD6E6] font-mono-num">×1</text>
               <text class="text-[11px] text-[#8E93A4]" @click="removeItem(idx)">✕</text>
             </view>
           </view>
@@ -180,20 +186,23 @@ function removeItem(idx: number) {
         </view>
       </view>
 
-      <!-- #8 手机号在前必填，姓名在后可不填 -->
-      <view class="grid grid-cols-2 gap-2">
+      <!-- #8 手机号在前必填，姓名在后可不填（纯取酒回存沿用原瓶客信息，手机号选填） -->
+      <view v-if="!allFromTake" class="grid grid-cols-2 gap-2">
         <input type="number" :maxlength="11" :value="tmp.nlPhone" placeholder="手机号（必填）" placeholder-style="color:#6A6E80" class="px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.14] font-mono-num text-xs text-[#F3F4F8]" data-qa="nl-phone" @input="tmp.nlPhone = val($event)" />
         <input :maxlength="16" :value="tmp.nlGuest" placeholder="姓名（可不填）" placeholder-style="color:#6A6E80" class="px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8]" data-qa="nl-guest" @input="tmp.nlGuest = val($event)" />
       </view>
-      <view v-if="autoPhoneHint" class="text-[10.5px] text-[#CFD6E6] px-1" data-qa="nl-auto-phone-hint">{{ autoPhoneHint }}</view>
+      <view v-else class="px-3 py-2 rounded-xl bg-white/[0.04] text-[11px] text-[#CFD6E6]">
+        原存酒卡已绑定客人信息（{{ tmp.nlGuest || '原存酒客人' }}），确认后直接原瓶归柜并从本桌移除饮用态。
+      </view>
+      <view v-if="!allFromTake && autoPhoneHint" class="text-[10.5px] text-[#CFD6E6] px-1" data-qa="nl-auto-phone-hint">{{ autoPhoneHint }}</view>
 
       <!-- #11 口味备注改为备注；去掉剩余成数那一行 -->
-      <input :value="tmp.nlPref" placeholder="备注（选填）" placeholder-style="color:#6A6E80" :maxlength="40" class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8]" data-qa="nl-remark" @input="tmp.nlPref = val($event)" />
+      <input v-if="!allFromTake" :value="tmp.nlPref" placeholder="备注（选填）" placeholder-style="color:#6A6E80" :maxlength="40" class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8]" data-qa="nl-remark" @input="tmp.nlPref = val($event)" />
         </view>
       </scroll-view>
 
       <view class="px-5 pt-3 pb-6 border-t border-white/[0.06] shrink-0 k64-safe-b">
-        <view class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center font-medium" data-qa="nl-submit" @click="commitNewLocker(slot)">确认入柜并生成存酒黑卡</view>
+        <view class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center font-medium" data-qa="nl-submit" @click="commitNewLocker(slot)">{{ allFromTake ? '确认原瓶回存入柜' : hasTakeReturn ? '确认归柜并登记新存酒' : '确认入柜并生成存酒黑卡' }}</view>
       </view>
     </view>
   </view>

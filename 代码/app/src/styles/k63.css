@@ -1111,6 +1111,15 @@ page, .v62 {
     box-shadow: inset 0 2.5px 0 #F06ECA, 0 8px 20px rgba(224, 72, 180, 0.16);}
 /* 2026-12-13 桌台页「方向 ① 精奢账本 · 瑞士私行左右对位 + 经典暗玻璃全卡色彩区分」（彻底零绿色） */
 .v62 .k63-tbl-grid{padding: 12px 14px 18px; gap: 9px;}
+/* 1.0.1 PM-Bug#2 + Helium P2-#6 待收现金横滑小框宽度与下方 3 列桌台卡片像素对齐；小程序 scroll-x 用官方稳健 nowrap + inline-block 防第 4+ 卡裁切 */
+.v62 .k63-cash-strip{margin: 8px 14px 4px; padding-bottom: 8px; border-bottom: 0.5px solid rgba(255, 255, 255, 0.06);}
+.v62 .k63-cash-scroll{width: 100%; white-space: nowrap;}
+.v62 .k63-cash-track{display: block; white-space: nowrap; font-size: 0;}
+.v62 .k63-cash-card{display: inline-block; vertical-align: top; box-sizing: border-box; width: calc((100% - 18px) / 3); margin-right: 9px; padding: 8px 10px; border-radius: 16px; white-space: normal; font-size: 12px;}
+.v62 .k63-cash-card:last-child{margin-right: 0;}
+.v62 .dev-narrow .k63-cash-strip{margin: 8px 13px 4px;}
+.v62 .dev-narrow .k63-cash-card{width: calc((100% - 16px) / 3); margin-right: 8px;}
+.v62 .dev-narrow .k63-cash-card:last-child{margin-right: 0;}
 .v62 .k63-tbl-card{height: 176px; padding: 10px 10px 11px; border-radius: 16px;}
 .v62 .k63-d3-top{display: flex; flex-direction: column; gap: 2px; width: 100%;}
 .v62 .k63-d3-head{display: flex; align-items: center; justify-content: space-between; gap: 4px; width: 100%;}

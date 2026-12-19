@@ -215,6 +215,14 @@ export const storeWineBatch = (b: {
     locker: b.locker || undefined,
     requestId: b.requestId || undefined,
   })
+/** 1.0.1 PM-Bug#1 取酒回存原柜：锁定原存酒记录清空在桌饮用态，保持/调低余量，绝不新建重复酒卡 */
+export const returnWineToLocker = (b: { id: number; remain?: number; locker?: string; requestId?: string }) =>
+  request<number>('POST', '/bar/wine/return-locker', {
+    id: b.id,
+    remain: b.remain != null ? b.remain : undefined,
+    locker: b.locker || undefined,
+    requestId: b.requestId || undefined,
+  })
 /**
  * 取酒：可以只取一部分。remainAfter 是取完之后还剩多少（0 是取完；别的只能选比现在少的几档，见 wineTakeOptions）。
  * customerPhone：客人报的完整手机号，11 位，后端跟这一瓶的比对：

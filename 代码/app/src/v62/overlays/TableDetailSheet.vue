@@ -7,7 +7,7 @@ defineOptions({ options: { virtualHost: true } })
 // - 6 分类带金额/数量：消费 / 充值 / 赠送 / 后结 / 存酒 / 取酒（去掉「订单」二字）
 // - 底部主栏：点单 / 清台 + 3 排按钮（退品/换品、团购核销/赠送/充值、存酒/取酒）
 import { computed, ref, watch } from 'vue'
-import { state as coreState, fmt, showToast, closeOverlay, openOverlay, tableTotalSpend, subBillUnpaid } from '../core'
+import { state as coreState, tmp as coreTmp, fmt, showToast, closeOverlay, openOverlay, tableTotalSpend, subBillUnpaid } from '../core'
 import {
   claimTableResponsibility, finishAlreadyPaidSubBill, removeEmptySubBill, cancelActiveTable,
   giftItems, promptVoidOrRefund, declineCrossTableGift,
@@ -23,9 +23,23 @@ import { startCheckout } from '../logic/checkout'
 import { live as liveOn, live, openCustomerNote, loadQrDue, cancelSwapDiffItem, reviewApprovalCenter, loadOrderDetailExtra } from '../live'
 import { checkPrepayCancel } from '@/api/bar'
 import { me } from '@/utils/session'
-import { openStaffQrPaySheet, canCash } from '../logic/tables63'
+import { openStaffQrPaySheet, openPendingCashSheet, canCash } from '../logic/tables63'
 
 const state = coreState as any
+const tmp = coreTmp as any
+
+// 1.0.1 PM-Bug#2 + Helium P1-#4：仅当来源待收现金栈的桌号与当前活跃桌台完全一致时才回跳，防他桌误跳
+function closeTableDetail() {
+  state.highlightedItemUid = null
+  const ret = tmp.returnToPendingCash
+  if (ret && ret.tid && ret.tid === state.activeTableId) {
+    tmp.returnToPendingCash = null
+    openPendingCashSheet(ret.only != null ? ret.only : undefined, ret.initKey != null ? ret.initKey : undefined)
+    return
+  }
+  tmp.returnToPendingCash = null
+  closeOverlay()
+}
 
 const t = computed(() => state.tables.find((x: any) => x.id === state.activeTableId))
 const sb = computed(() => (t.value ? t.value.subBills[state.activeSubBillIdx] || t.value.subBills[0] : null))
@@ -753,6 +767,7 @@ function isPrimarySwapDiffItem(c: BatchCard, it: any): boolean {
   return !first || first.uid === it.uid
 }
 function openApprovalsFromTable() {
+  tmp.returnToPendingCash = null
   closeOverlay()
   state.subScreen = 'approvals'
 }
@@ -957,12 +972,17 @@ function doStoreWine() {
       if (i._wine) {
         const cleanName = cleanTakeName(i.name)
         const matchedMenu = i._pid ? menuById.get(Number(i._pid)) : menuList.find((x: any) => !x.isGroupPkg && x.name === cleanName)
+        // 1.0.1 PM-Bug#1 + Helium P1-#1：取存酒回存保留原瓶 lockerId 与余量，提交走原瓶归柜接口绝不新建重复存酒
         pickedList.push({
           productId: (matchedMenu && matchedMenu._id) || i._pid || undefined,
           name: cleanName,
           qty: 1,
-          maxQty: Math.max(1, Number(i._maxStoreQty) || 1),
-          fromOrder: true,
+          maxQty: 1,
+          fromOrder: false,
+          fromTake: true,
+          lockerId: Number(i._lockerId) || 0,
+          remain: i._remain != null ? Number(i._remain) : undefined,
+          origSlot: i._lockerSlot || '',
         })
         return
       }
@@ -1020,7 +1040,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
 
 <template>
   <view v-if="t && sb" class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
-    <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @click="closeOverlay(); state.highlightedItemUid = null"></view>
+    <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @click="closeTableDetail()"></view>
     <view class="relative sheet-up k63-td-sheet k63-td-tall flex flex-col overflow-hidden">
       <view class="k63-op-grabber"></view>
 
@@ -1028,7 +1048,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
       <view class="k63-td-head">
         <view class="k63-td-top">
           <view class="k63-td-id-group">
-            <view class="k63-op-back" data-qa="td-back" @click="closeOverlay(); state.highlightedItemUid = null">‹</view>
+            <view class="k63-op-back" data-qa="td-back" @click="closeTableDetail()">‹</view>
             <text class="k63-td-id font-display">{{ t.id }}</text>
             <view class="k63-td-edit-btn" data-qa="td-edit-open" @click="openEditTableSheet(t.id)">编辑</view>
           </view>

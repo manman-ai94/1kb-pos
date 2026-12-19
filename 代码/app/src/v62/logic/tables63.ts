@@ -9,7 +9,7 @@
 import * as L from '../live'
 import { live } from '../live'
 import { openTableDetail } from './tables'
-import { state, uid, fmt, showToast, openOverlay, closeOverlay, adjustRevenue, tableTotalSpend, tableUnpaidSpend } from '../core'
+import { state, tmp, uid, fmt, showToast, openOverlay, closeOverlay, adjustRevenue, tableTotalSpend, tableUnpaidSpend } from '../core'
 
 // 真数据下调 live.ts 里的同名函数；live.ts 还没接上这一个时不报错、也不假做，只提示一句
 function viaLive(name, ...args) {
@@ -289,14 +289,40 @@ export function requestCashierForCash(tid) {
 }
 
 // 待收现金面板点"看账单"：打开那张桌的详情，并切到呼吧台的那一张单（搭了台的桌子，不一定是主单）
-export function openCashBill(row) {
-  openTableDetail(row.tid);
-  if (live.on && row.orderId) { const f = (L as any).subIdxOfOrder; if (typeof f === 'function') state.activeSubBillIdx = f(row.tid, row.orderId); }
+// 1.0.1 PM-Bug#2 + Helium P1-#4/P2-#8：拼台子单路由到「桌号-拼N」卡片，并在 openTableDetail 后记录精确来源返回栈
+export function openCashBill(row, backCtx?) {
+  let targetTid = row.tid;
+  if (live.on && row && row.sub > 0) {
+    const subCardId = `${row.tid}-拼${row.sub}`;
+    if ((state.tables || []).some((x: any) => x && x.id === subCardId)) targetTid = subCardId;
+  }
+  openTableDetail(targetTid);
+  tmp.returnToPendingCash = {
+    tid: targetTid,
+    only: backCtx && backCtx.only != null ? backCtx.only : null,
+    initKey: row && row.key != null ? row.key : null,
+  };
+  if (live.on && row.orderId && targetTid === row.tid) {
+    const f = (L as any).subIdxOfOrder;
+    if (typeof f === 'function') state.activeSubBillIdx = f(targetTid, row.orderId);
+  }
 }
 
-// only：0.9.3 #9 从桌台页上方横滑卡点进来时只看那一条（直接核对金额、确认收现）
-export function openPendingCashSheet(only?) {
-  openOverlay('PendingCashSheet', only != null ? { only } : {});
+// only：0.9.3 #9 从桌台页上方横滑卡点进来时只看那一条（直接核对金额、确认收现）；initKey：从看账单返回时保持原选中桌
+export function openPendingCashSheet(only?, initKey?) {
+  tmp.returnToPendingCash = null;
+  const props: any = {};
+  if (only != null) props.only = only;
+  if (initKey != null) props.initKey = initKey;
+  openOverlay('PendingCashSheet', props);
+}
+
+// 1.0.1 PM-Bug#4：吧台撤回误呼的待收现金条目
+export function cancelCashCall(key) {
+  if (live.on) return viaLive('cancelCashCall', key);
+  const t = state.tables.find(x => x.id === key);
+  if (t) { t.cashCall = false; if (t.status === 'precheck') t.status = 'occupied'; }
+  showToast('已撤回该条待收现金呼叫');
 }
 
 // 0.9.3 #9 桌台页上方待收现金横滑卡点一下：能经手现金的直接弹出这一条去确认收现；不能的只提示

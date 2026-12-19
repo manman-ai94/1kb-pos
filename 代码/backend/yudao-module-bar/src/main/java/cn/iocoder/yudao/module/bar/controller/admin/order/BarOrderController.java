@@ -144,11 +144,17 @@ public class BarOrderController {
         List<BarOrderBatchDO> allBatches = orderService.getBatchList(oids);
         List<BarOrderItemDO> allItems = allBatches.isEmpty() ? List.of() : orderService.getItemListByBatchIds(allBatches.stream().map(BarOrderBatchDO::getId).toList());
         Map<Long, List<BarOrderItemDO>> itemsByOrder = allItems.stream().collect(Collectors.groupingBy(BarOrderItemDO::getOrderId));
+        Map<Long, BarOrderService.ReopenPreview> previews = orderService.previewReopenCandidates(tableId, list);
         return success(list.stream().map(o -> {
             ReopenCandidateVO vo = new ReopenCandidateVO();
             vo.setOrderId(o.getId());
             vo.setOrderNo5(String.format("%05d", o.getId() % 100000));
             vo.setTableNo(o.getTableNo());
+            vo.setSubNo(o.getSubNo() == null ? 0 : o.getSubNo());
+            BarOrderService.ReopenPreview pv = previews.get(o.getId());
+            vo.setSameSitGroup(pv != null && pv.sameSitGroup());
+            vo.setPreviewTableNo(pv != null ? pv.previewTableNo() : o.getTableNo());
+            vo.setPreviewSubNo(pv != null ? pv.previewSubNo() : 0);
             vo.setOpenedAt(o.getOpenedAt());
             vo.setClosedAt(o.getClosedAt());
             vo.setStaffName(o.getStaffId() == null ? "自来客" : userName(o.getStaffId(), names));
@@ -1615,6 +1621,11 @@ public class BarOrderController {
         private Long orderId;
         private String orderNo5;
         private String tableNo;
+        /** 1.0.1 PM-Bug#3 + Helium P2-#5：原拼台序号、是否归回同组及精确落位预告 */
+        private Integer subNo;
+        private Boolean sameSitGroup;
+        private String previewTableNo;
+        private Integer previewSubNo;
         private LocalDateTime openedAt;
         private LocalDateTime closedAt;
         private String staffName;

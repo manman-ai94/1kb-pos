@@ -161,6 +161,13 @@ public class BarWineController {
         return success(wineService.storeBatch(list, r.getOrderId(), r.getCustomerName(), r.getCustomerPhone(), r.getLocker(), r.getDays(), r.getRequestId()));
     }
 
+    @PostMapping("/return-locker")
+    @Operation(summary = "1.0.1 PM-Bug#1 取酒回存原柜：锁定原存酒记录清空在桌饮用状态，保留原余量（允许按实测调低或换格口），杜绝新增重复存酒与虚增整支")
+    public CommonResult<Long> returnLocker(@Valid @RequestBody ReturnLockerVO r) {
+        moduleService.require(BarModules.WINE);
+        return success(wineService.returnToLocker(r.getId(), r.getRemain(), r.getLocker(), r.getRequestId()));
+    }
+
     @GetMapping("/order-items")
     @Operation(summary = "在单上存酒之前：这张单上能存的酒（按酒款 + 规格分开）、每样还能存几瓶、能沿用的客人（还存着的那几瓶里最近的，只有尾号）")
     public CommonResult<OrderItemsVO> orderItems(@RequestParam("orderId") Long orderId) {
@@ -383,6 +390,7 @@ public class BarWineController {
         vo.setCustomerName(w.getCustomerName());
         vo.setCustomerPhone(owner ? w.getCustomerPhone() : null);
         vo.setPhoneTail(BarWineService.tailOf(w.getCustomerPhone()));
+        vo.setProductId(w.getProductId());
         vo.setProductName(w.getProductName());
         vo.setSpecText(w.getSpecText());
         vo.setPicUrl(w.getPicUrl());
@@ -454,6 +462,8 @@ public class BarWineController {
         private String customerPhone;
         /** 手机尾号，4 位 */
         private String phoneTail;
+        /** 1.0.1 P2-#7：对应酒单商品 ID（手填自带酒为 null） */
+        private Long productId;
         private String productName;
         /** 从单上存的：单上那一行的规格（比如"整瓶""单杯"），界面上写在酒名后面"麦卡伦 12 年 · 整瓶"。没有规格是空 */
         private String specText;
@@ -647,6 +657,19 @@ public class BarWineController {
         @Min(value = 1, message = "至少 1 瓶")
         @Max(value = 20, message = "单款最多 20 瓶")
         private Integer count;
+    }
+
+    @Data
+    public static class ReturnLockerVO {
+        @NotNull(message = "请选要回存的那一瓶酒")
+        private Long id;
+        /** 回存余量（10-100 整十，不能高于原余量；不传则保持原余量不变） */
+        private Integer remain;
+        /** 回存格口（不传或留空则保持原格口） */
+        @Size(max = 20, message = "酒柜格子最多 20 个字")
+        private String locker;
+        @Size(max = 36, message = "操作编号最多 36 位")
+        private String requestId;
     }
 
     @Data

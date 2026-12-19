@@ -142,6 +142,10 @@ export interface ReopenCandidate {
   orderId: number
   orderNo5: string
   tableNo: string
+  subNo?: number
+  sameSitGroup?: boolean
+  previewTableNo?: string
+  previewSubNo?: number
   openedAt: number
   closedAt: number
   staffName: string

@@ -8,11 +8,13 @@ defineOptions({ options: { virtualHost: true } })
 // 6.2 的那一版留在 备份/6.3桌台前-2026-12-10/。
 import { live } from '../live'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { state as coreState, fmt, showToast, tableUnpaidSpend, tableTotalSpend } from '../core'
+import { state as coreState, tmp as coreTmp, fmt, showToast, tableUnpaidSpend, tableTotalSpend } from '../core'
 import { handleLiveEvent, openEmptyTableSheet, openReservedTableSheet, openPendingClearSheet, openTableDetail } from '../logic/tables'
 import { selectTableStatus, selectTableArea, getTableVisualState, tableGrouponMeta, formatOpenDuration, tableCustomerLabel, tableGiftAmount, tableTopupAmount, tableWineFlags, cashCallRows, canCash, openPendingCashSheet, tapCashCallCard } from '../logic/tables63'
 
 const state = coreState as any
+const tmp = coreTmp as any
+const openTableDirect = (tid: string) => { tmp.returnToPendingCash = null; openTableDetail(tid) }
 const nowMs = ref(Date.now())
 let durTimer: ReturnType<typeof setInterval> | null = null
 onMounted(() => { durTimer = setInterval(() => { nowMs.value = Date.now() }, 30000) })
@@ -107,7 +109,7 @@ const tapEmpty = (t: any) => (t.status === 'pending_clear' ? openPendingClearShe
 const tapSharing = (t: any) => {
   const firstSub = Array.isArray(t.shareSubIds) && t.shareSubIds.length ? t.shareSubIds[0] : ''
   showToast(`${t.id} 拼台中（桌台已占用，全部拼台清台后释放）`)
-  if (firstSub) openTableDetail(firstSub)
+  if (firstSub) openTableDirect(firstSub)
 }
 
 // 顶上的实时任务母本没有。真数据下只有要人去办的（呼叫服务、申请取酒、跨桌赠酒、空桌扫码要认领）才出，而且只是一条极细的单行；
@@ -155,8 +157,8 @@ const topEv = computed(() => (state.liveEvents || []).find((e: any) => e.kind !=
       <text class="text-[#FF8DA3] shrink-0 whitespace-nowrap">{{ topEv.cta }} ›</text>
     </view>
 
-    <!-- 0.9.3 #9 & 0.9.11 #9 待收现金横滑区：与下方桌台网格 14px 严格对齐、底留深黑呼吸边；点「全部」打开图形网格总览 -->
-    <view v-if="cashCallList.length > 0" class="shrink-0 fade-in" style="margin:8px 14px 4px;padding-bottom:8px;border-bottom:0.5px solid rgba(255,255,255,0.06);" data-qa="tables-cash-strip">
+    <!-- 0.9.3 #9 & 0.9.11 #9 & 1.0.1 PM-Bug#2 待收现金横滑区：与下方 3 列桌台卡片宽度与边距逐像素对齐，底留深黑呼吸边 -->
+    <view v-if="cashCallList.length > 0" class="shrink-0 fade-in k63-cash-strip" data-qa="tables-cash-strip">
       <view class="flex items-center justify-between text-[11px] mb-1.5">
         <view class="flex items-center gap-1.5 min-w-0">
           <view class="w-1.5 h-1.5 rounded-full shrink-0 bg-[#C4253D]"></view>
@@ -164,13 +166,12 @@ const topEv = computed(() => (state.liveEvents || []).find((e: any) => e.kind !=
         </view>
         <text class="text-[#8E93A4] shrink-0" data-qa="tables-cash-all" @click="openPendingCashSheet()">{{ canCash() ? '全部 ›' : '待吧台收 ›' }}</text>
       </view>
-      <scroll-view scroll-x enhanced :show-scrollbar="false" class="whitespace-nowrap no-scrollbar">
-        <view class="flex items-center gap-2">
+      <scroll-view scroll-x enhanced :show-scrollbar="false" class="k63-cash-scroll no-scrollbar">
+        <view class="k63-cash-track">
           <view
             v-for="c in cashCallList"
             :key="c.key"
-            class="as-btn shrink-0 px-3 py-2 rounded-2xl card-crimson"
-            style="width:132px;"
+            class="as-btn k63-cash-card card-crimson"
             :data-qa="'tables-cash-card-' + c.key"
             @click="tapCashCallCard(c)"
           >
@@ -241,7 +242,7 @@ const topEv = computed(() => (state.liveEvents || []).find((e: any) => e.kind !=
             class="k63-tbl-card"
             :class="c.isOpened ? 'k63-tbl-opened' : c.isGroup ? 'k63-tbl-group' : c.isPaid ? 'k63-tbl-paid' : 'k63-tbl-postpay'"
             :data-qa="'table-card-' + c.t.id"
-            @click="openTableDetail(c.t.id)"
+            @click="openTableDirect(c.t.id)"
           >
             <view class="k63-d3-top">
               <view class="k63-d3-sub">

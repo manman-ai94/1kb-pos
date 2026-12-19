@@ -143,19 +143,36 @@ export async function commitAddExpense() {
 
 export function openNewLockerModal(slot: string, fromTable?: string, presetWines?: any) {
   ;(tmp as any).nlGuest = ''; (tmp as any).nlPhone = ''; (tmp as any).nlPref = ''; (tmp as any).nlOrderId = 0
-  const initItems: { productId?: number; name: string; qty: number; maxQty?: number; specText?: string; fromOrder?: boolean }[] = []
+  const initItems: { productId?: number; name: string; qty: number; maxQty?: number; specText?: string; fromOrder?: boolean; fromTake?: boolean; lockerId?: number; remain?: number; origSlot?: string }[] = []
   if (Array.isArray(presetWines) && presetWines.length) {
     presetWines.forEach((w: any) => {
       if (!w || !w.name) return
       const addQty = Math.max(1, Number(w.qty) || 1)
       const addMax = w.maxQty != null ? Math.max(1, Number(w.maxQty) || 1) : undefined
-      const exist = initItems.find((x) => (w.productId && x.productId === w.productId && (x.specText || '') === (w.specText || '')) || x.name === w.name)
+      const lockerId = Number(w.lockerId || w._lockerId) || 0
+      // 取酒回存按原瓶 lockerId 独立成项，绝不与本桌新点同名酒合并
+      const exist = lockerId > 0
+        ? initItems.find((x) => x.lockerId === lockerId)
+        : initItems.find((x) => !x.lockerId && ((w.productId && x.productId === w.productId && (x.specText || '') === (w.specText || '') && !!x.fromOrder === !!w.fromOrder) || (x.name === w.name && !!x.fromOrder === !!w.fromOrder)))
       if (exist) {
-        if (exist.maxQty != null && addMax != null) exist.maxQty = Math.min(20, exist.maxQty + addMax)
-        else if (addMax == null) exist.maxQty = undefined
-        exist.qty = Math.min(exist.maxQty || 20, exist.qty + addQty)
+        if (!lockerId) {
+          if (exist.maxQty != null && addMax != null) exist.maxQty = Math.min(20, exist.maxQty + addMax)
+          else if (addMax == null) exist.maxQty = undefined
+          exist.qty = Math.min(exist.maxQty || 20, exist.qty + addQty)
+        }
       } else {
-        initItems.push({ productId: w.productId || undefined, name: String(w.name), qty: addMax != null ? Math.min(addMax, addQty) : addQty, maxQty: addMax, specText: w.specText || undefined, fromOrder: !!w.fromOrder })
+        initItems.push({
+          productId: w.productId || undefined,
+          name: String(w.name),
+          qty: lockerId > 0 ? 1 : (addMax != null ? Math.min(addMax, addQty) : addQty),
+          maxQty: lockerId > 0 ? 1 : addMax,
+          specText: w.specText || undefined,
+          fromOrder: lockerId > 0 ? false : !!w.fromOrder,
+          fromTake: !!w.fromTake || lockerId > 0,
+          lockerId: lockerId > 0 ? lockerId : undefined,
+          remain: w.remain != null ? Number(w.remain) : (w._remain != null ? Number(w._remain) : undefined),
+          origSlot: w.origSlot || w._lockerSlot || undefined,
+        })
       }
     })
   } else if (typeof presetWines === 'string' && presetWines.trim()) {
@@ -172,6 +189,15 @@ export function openNewLockerModal(slot: string, fromTable?: string, presetWines
     if (t && t._cname) (tmp as any).nlGuest = t._cname
     if (t && t.reservePhone && /^1\d{10}$/.test(String(t.reservePhone))) (tmp as any).nlPhone = String(t.reservePhone)
   }
+  // 1.0.1 PM-Bug#1：取酒回存优先带入原存酒卡上的客人称呼与完整手机号（如有）
+  const firstTake = initItems.find((x) => x.lockerId && x.lockerId > 0)
+  if (firstTake) {
+    const lk: any = (state.lockers || []).find((l: any) => l && l._id === firstTake.lockerId)
+    if (lk) {
+      if (!(tmp as any).nlGuest && lk.guest) (tmp as any).nlGuest = lk.guest
+      if (!(tmp as any).nlPhone && lk.phone && /^1\d{10}$/.test(String(lk.phone))) (tmp as any).nlPhone = String(lk.phone)
+    }
+  }
   ;(tmp as any).nlItems = initItems
   ;(tmp as any).nlWine = initItems.map((x) => x.name).join('、')
   openOverlay('NewLockerModal', { slot, fromTable })
@@ -182,16 +208,21 @@ export async function commitNewLocker(slot: string) {
   const items: any[] = Array.isArray((tmp as any).nlItems) ? (tmp as any).nlItems.filter((x: any) => x && x.name && (Number(x.qty) || 0) > 0) : []
   const rawGuest = String((tmp as any).nlGuest || '').trim(), phone = String((tmp as any).nlPhone || '').trim()
   if (!items.length) return showToast('请先从酒水单选择要存的酒水', true)
-  if (!/^1\d{10}$/.test(phone)) return showToast('请先填 11 位手机号（必填）', true)
-  const resolvedItems: { productId: number; productName?: string; specText?: string; fromOrder?: boolean; count: number }[] = []
-  for (const x of items) {
+  const invalidTake = items.find((x: any) => x.fromTake && !(Number(x.lockerId) > 0))
+  if (invalidTake) return showToast(`「${invalidTake.name}」原存酒编号异常，请刷新桌台后重试`, true)
+  const takeReturnItems = items.filter((x: any) => x.fromTake && Number(x.lockerId) > 0)
+  const newStoreItems = items.filter((x: any) => !(x.fromTake && Number(x.lockerId) > 0))
+  // 1.0.1 PM-Bug#1 + Helium P1-#1：仅当存在新存酒项时校验 11 位手机号；纯取酒回存沿用原瓶客信息直接归柜（非店主看不到完整手机号也能回存）
+  if (newStoreItems.length && !/^1\d{10}$/.test(phone)) return showToast('请先填 11 位手机号（必填）', true)
+  const resolvedNew: { productId: number; productName?: string; specText?: string; fromOrder?: boolean; count: number }[] = []
+  for (const x of newStoreItems) {
     let pid = Number(x.productId) || 0
     if (!pid) {
       const hit: any = (state.menu || []).find((m: any) => !m.isGroupPkg && m.name === x.name && m._id)
       pid = hit ? Number(hit._id) || 0 : 0
     }
     if (!pid) return showToast(`「${x.name}」未匹配到酒水单商品，请从酒水单重新选择`, true)
-    resolvedItems.push({
+    resolvedNew.push({
       productId: pid,
       productName: x.name,
       specText: x.specText || undefined,
@@ -199,29 +230,59 @@ export async function commitNewLocker(slot: string) {
       count: Math.min(20, Math.max(1, Number(x.qty) || 1)),
     })
   }
-  const guest = rawGuest || ('尾号' + phone.slice(-4))
+  const guest = rawGuest || (phone.length >= 4 ? '尾号' + phone.slice(-4) : '客人')
   const orderId = Number((tmp as any).nlOrderId) || 0
+  const lockerArg = slot === '新存' || slot === '未编号' ? undefined : slot
   live.busy = true
+  let returnedCnt = 0
   try {
-    await Api.storeWineBatch({
-      orderId: orderId > 0 ? orderId : undefined,
-      customerName: guest,
-      customerPhone: phone,
-      items: resolvedItems,
-      locker: slot === '新存' || slot === '未编号' ? undefined : slot,
-      requestId: storeRid.get(),
-    })
+    const baseRid = storeRid.get()
+    // 1) 取酒回存项：逐瓶原瓶归位（幂等键绑定稳定 lockerId 防删项错位；清空 inUseOrderId、保留原余量不虚增为整支）
+    for (let idx = 0; idx < takeReturnItems.length; idx++) {
+      const tk = takeReturnItems[idx]
+      const lid = Number(tk.lockerId)
+      const rId = baseRid ? `${baseRid.slice(0, 20)}:w${lid}`.slice(0, 36) : undefined
+      await Api.returnWineToLocker({
+        id: lid,
+        remain: tk.remain != null ? Number(tk.remain) : undefined,
+        locker: lockerArg,
+        requestId: rId,
+      })
+      returnedCnt++
+    }
+    // 2) 新存酒项：走原有批量入柜接口
+    if (resolvedNew.length) {
+      await Api.storeWineBatch({
+        orderId: orderId > 0 ? orderId : undefined,
+        customerName: guest,
+        customerPhone: phone,
+        items: resolvedNew,
+        locker: lockerArg,
+        requestId: baseRid,
+      })
+    }
     storeRid.done()
     const pref = String((tmp as any).nlPref || '').trim().slice(0, 60)
-    if (pref) {
+    if (pref && /^1\d{10}$/.test(phone)) {
       await Api.saveCustomerNote({ tail: phone.slice(-4), name: guest, pref }).catch(() => {})
       K.prefByTail[phone.slice(-4)] = { name: guest, pref }
     }
-    await refreshLockers()
+    await Promise.all([refreshLockers(), refreshTables()])
     closeOverlay()
-    const totalQty = items.reduce((s, x) => s + (Number(x.qty) || 1), 0)
-    showToast(`已登记存酒 ${items.length} 款（共 ${totalQty} 支）`)
-  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) storeRid.done(); fail(e) } finally { live.busy = false }
+    if (takeReturnItems.length && !resolvedNew.length) {
+      showToast(`已将 ${takeReturnItems.length} 瓶取用存酒原瓶归柜`)
+    } else if (takeReturnItems.length && resolvedNew.length) {
+      const newQty = resolvedNew.reduce((s, x) => s + x.count, 0)
+      showToast(`已原瓶归柜 ${takeReturnItems.length} 瓶，并新存 ${newQty} 支`)
+    } else {
+      const totalQty = resolvedNew.reduce((s, x) => s + x.count, 0)
+      showToast(`已登记存酒 ${resolvedNew.length} 款（共 ${totalQty} 支）`)
+    }
+  } catch (e: any) {
+    if (e && e.code === Api.REQUEST_ID_REUSED) storeRid.done()
+    if (returnedCnt > 0) Promise.all([refreshLockers(), refreshTables()]).catch(() => {})
+    fail(e)
+  } finally { live.busy = false }
 }
 export function openLockerCardModal(slot: string) {
   const l: any = state.lockers.find((x: any) => x.slot === slot)

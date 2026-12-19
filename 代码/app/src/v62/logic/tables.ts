@@ -393,7 +393,9 @@ export function clearTableNow(tid, reopen) {
 }
 
 // ==================== Table Detail Sheet ====================
-export function openTableDetail(tid) {
+export function openTableDetail(tid, opts?) {
+  // 1.0.1 Helium P1-#4：默认打开任意桌台详情一律清空旧的待收现金返回栈（防止绕过主入口打开他桌后误回跳）
+  if (!(opts && opts.keepCashReturn)) tmp.returnToPendingCash = null;
   state.activeTableId = tid;
   state.activeSubBillIdx = 0;
   state.selectedItemUid = null;

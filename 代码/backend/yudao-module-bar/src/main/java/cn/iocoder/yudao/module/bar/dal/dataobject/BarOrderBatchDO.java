@@ -53,5 +53,7 @@ public class BarOrderBatchDO extends BaseDO {
     private Boolean prepayCanceled;
     /** 0.9.6 #4 未结批次超时自动取消截止时间（null=不自动取消） */
     private LocalDateTime prepayExpireAt;
+    /** 1.0.1 PM-Bug#4：是否已被外场显式「呼叫吧台收现金」覆盖（false=未呼现金的先付未结批次，不计入待收现金） */
+    private Boolean cashCalled;
 
 }
