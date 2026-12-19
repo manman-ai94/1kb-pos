@@ -3,12 +3,32 @@
 defineOptions({ options: { virtualHost: true } })
 // 6.2 风控与交班审计弹层：照 Gemini 原型 openAuditModal() 里拼的那一段原样搬的。
 // 原型里能滚的那一层（max-h-[82%] overflow-y-auto）换成了 scroll-view，内边距和 space-y-3 挪到了里面包的一层 view 上。
+import { ref } from 'vue'
 import { state as coreState, fmt, closeOverlay } from '../core'
-import { acceptShiftAndOpenNew } from '../logic/boss'
+import { acceptShiftAndOpenNew, openClosingPosterModal } from '../logic/boss'
 
 const state = coreState as any
+const justAccepted = ref(false)
+const posterLoading = ref(false)
 // 看板翻到别的时间段时（真数据下才有），列的是那一段的日志
 const x = () => (state.bossRange !== 'today' && state.boardExtra && state.boardExtra.key === state.bossRange ? state.boardExtra : null)
+
+async function onAcceptShift() {
+  const ok = await acceptShiftAndOpenNew(true)
+  if (ok && !(state.shift.closed || state.shift.pendingAccept)) {
+    justAccepted.value = true
+  }
+}
+
+async function goClosingPoster() {
+  if (posterLoading.value) return
+  posterLoading.value = true
+  try {
+    await openClosingPosterModal(true)
+  } finally {
+    posterLoading.value = false
+  }
+}
 </script>
 
 <template>
@@ -25,7 +45,17 @@ const x = () => (state.bossRange !== 'today' && state.boardExtra && state.boardE
             <view class="font-semibold text-[#F3F4F8]">待验收交班盲盘单 · {{ state.shift.closedAt }}</view>
             <view class="text-[11px] text-[#CFD2DC] mt-1 font-mono-num">实点现金 {{ fmt(state.shift.actualCash) }} · 差额 {{ fmt(state.shift.diff) }}</view>
           </view>
-          <view class="as-btn w-full py-2.5 rounded-full btn-silver text-xs text-center" @click="acceptShiftAndOpenNew()">{{ state.shift.pendingAccept ? '老板确认验收（签字留痕）' : '老板确认验收 · 开启下一营业班' }}</view>
+          <view class="as-btn w-full py-2.5 rounded-full btn-silver text-xs text-center" @click="onAcceptShift()">{{ state.shift.pendingAccept ? '老板确认验收（签字留痕）' : '老板确认验收 · 开启下一营业班' }}</view>
+        </view>
+        <view v-else-if="justAccepted" class="p-4 rounded-2xl card-metal text-xs space-y-2.5" data-qa="audit-accepted-poster-card">
+          <view>
+            <view class="font-semibold text-[#E5E8F0]">✓ 交班单已验收留痕</view>
+            <view class="text-[11px] text-[#8E93A4] mt-1">今晚账目已清，顺手生成一张脱敏打烊战报发朋友圈？</view>
+          </view>
+          <view class="flex items-center gap-2">
+            <view class="as-btn flex-1 py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" @click="closeOverlay()">稍后再说</view>
+            <view class="as-btn flex-1 py-2.5 rounded-full btn-silver text-xs text-center font-medium" data-qa="audit-go-poster" @click="goClosingPoster()">{{ posterLoading ? '生成中…' : '生成打烊战报 ›' }}</view>
+          </view>
         </view>
         <view v-if="x()" class="text-[10px] text-[#8E93A4]">{{ x().label }} · {{ x().logs.length }} 条</view>
         <view v-for="(a, i) in (x() ? x().logs : state.auditLogs)" :key="i" class="p-3.5 rounded-2xl card-metal text-xs">

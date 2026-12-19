@@ -7,6 +7,7 @@ import { onHide, onShareAppMessage, onShow, onUnload } from '@dcloudio/uni-app'
 import Shell from '@/v62/Shell.vue'
 import * as Api from '@/api/bar'
 import { clearSession, getSession } from '@/utils/session'
+import { applyKeepScreenOn } from '@/utils/devicePrefs'
 import { live, enterLive, refreshTables, refreshBoard, refreshBossBooks, refreshMore, refreshLive, whoNow } from '@/v62/live'
 import { state, ui } from '@/v62/core'
 
@@ -20,6 +21,7 @@ let timer: any = null
 const stop = () => { if (timer) clearInterval(timer); timer = null }
 
 async function boot() {
+  applyKeepScreenOn()
   if (booting.value) return
   if (!getSession()) return uni.reLaunch({ url: '/pages/login/index' })
   booting.value = true
@@ -37,10 +39,14 @@ async function boot() {
         refreshLive().catch(() => {})
       } else if (tab === 'tables') {
         refreshTables().catch(() => {})
-      } else if (tab === 'more') {
+      } else if (tab === 'workbench') {
         refreshMore().catch(() => {})
         if ((state as any).role === 'boss') refreshBossBooks().catch(() => {})
         refreshLive().catch(() => {})
+      } else if (tab === 'more') {
+        refreshMore().catch(() => {})
+        refreshLive().catch(() => {})
+        uni.$emit('bar-mine-show')
       } else {
         refreshLive().catch(() => {})
       }

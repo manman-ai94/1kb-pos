@@ -1,5 +1,5 @@
 // 商家端接口的总入口：按领域拆在同目录的几个文件里，这里把对外的名字统一转出去。外面一律从 @/api/bar 引（那个文件再转到这里）。
-export { login, loadMe, changePassword } from './auth'
+export { login, loadMe, changePassword, verifyOwnPassword } from './auth'
 export type { LoginResult, MeInfo, PasswordResult } from './auth'
 export { orderPayable, KIND_NORMAL, KIND_SET, KIND_IN_SET, ACCOUNT_IN_MULTIPLE_SHOPS, BAD_CREDENTIALS, ORDER_TABLE_SETTLED, ORDER_TABLE_CHANGED, PAY_OVERPAID, SHIFT_NOT_OPEN, SHIFT_CHANGED, SHIFT_BUSY, REQUEST_ID_REUSED, PAYMENT_NOT_PENDING, PREPAY_CANCEL_INVALID, PAY_PAYLOAD_MISMATCH, BATCH_MOVED, PAY_REPLACES_PROMO, PROMO_REPLACES_MANUAL, PERM_DENIED, MODULE_OFF, GIFT_CAP_EXCEEDED, PRODUCT_OFF_SHELF, PASSWORD_OLD_WRONG, WINE_NOT_EXISTS, WINE_NOT_STORED, WINE_TAKE_INVALID, WINE_EXPIRED, WINE_PHONE_WRONG, WINE_PHONE_LOCKED, WINE_ORDER_EXCEEDED, WINE_CUSTOMER_INVALID, PHOTO_NOT_EXISTS, LEDGER_EXPENSE_REMOVED, SHIFT_EXPENSE_REMOVED } from './base'
 export type { Area, Table, Order, OrderItem, Batch, OrderDetail, Category, SpecOption, SpecGroup, Product, PlaceItem, SetPick } from './base'

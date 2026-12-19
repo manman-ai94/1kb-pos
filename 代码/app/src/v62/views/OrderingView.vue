@@ -283,7 +283,7 @@ function toggleCartDrawer() {
         <view class="pb-6">
           <view v-if="!catSections.length" class="px-4 py-12 text-center space-y-1.5">
             <view class="text-sm font-medium text-[#CFD6E6]">{{ mode === 'gift' ? '当前职位暂无可赠送商品' : '暂无可选商品' }}</view>
-            <view class="text-[11px] text-[#7D8498]">{{ mode === 'gift' ? '请联系店主在「更多 → 员工与岗位」中勾选本职位可赠送商品' : '请先在酒单中上架酒水' }}</view>
+            <view class="text-[11px] text-[#7D8498]">{{ mode === 'gift' ? '请联系店主在「工作台 → 职位管理」中勾选本职位可赠送商品' : '请先在酒单中上架酒水' }}</view>
           </view>
           <view v-for="sec in catSections" :key="sec.cat" :id="sec.anchorId" class="k63-ord-sec">
             <view class="px-3 pt-2.5 pb-1 flex items-center justify-between">

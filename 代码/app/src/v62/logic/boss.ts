@@ -4,7 +4,7 @@
 import * as L from '../live'
 import { live } from '../live'
 import { sessionGen } from '@/utils/session'
-import { state, tmp, fmt, showToast, openOverlay, closeOverlay, adjustRevenue } from '../core'
+import { state, tmp, ui, fmt, showToast, openOverlay, closeOverlay, adjustRevenue } from '../core'
 
 export function toggleBossFeatureWine(mid) {
   if (live.on) return L.toggleBossFeatureWine(mid);
@@ -54,18 +54,19 @@ export function openAuditModal() {
   openOverlay('AuditModal', {});
 }
 
-export function acceptShiftAndOpenNew() {
-  if (live.on) return L.acceptShiftAndOpenNew();
+export async function acceptShiftAndOpenNew(keepOpen = false): Promise<boolean> {
+  if (live.on) return L.acceptShiftAndOpenNew(keepOpen);
   state.shift.closed = false;
   state.shift.name = '12月10日 营业班';
   state.shift.actualCash = null;
   state.shift.diff = 0;
-  closeOverlay();
+  if (!keepOpen) closeOverlay();
   showToast('已验收交班单 · 已开启 12月10日 营业班');
+  return true;
 }
 
 let openingPoster = false;
-export async function openClosingPosterModal() {
+export async function openClosingPosterModal(fromAudit = false) {
   if (live.on) {
     if (openingPoster) return;
     openingPoster = true;
@@ -76,6 +77,7 @@ export async function openClosingPosterModal() {
         !state.menu.length ? L.refreshMenu().catch(() => {}) : Promise.resolve(),
       ]);
       if (gen !== sessionGen() || !live.on) return;
+      if (fromAudit && (!ui.overlay || ui.overlay.name !== 'AuditModal')) return;
     } finally {
       openingPoster = false;
     }

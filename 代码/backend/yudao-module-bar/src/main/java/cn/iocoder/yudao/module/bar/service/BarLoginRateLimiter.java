@@ -24,6 +24,7 @@ public class BarLoginRateLimiter {
 
     private static final String KEY_PAIR = "bar:login:fail:pair:";
     private static final String KEY_IP = "bar:login:fail:ip:";
+    private static final String KEY_OWN_UNLOCK = "bar:own-unlock:fail:";
     private static final int FALLBACK_MAX = 4096;
 
     /** 原子 INCR + 补齐 EXPIRE，杜绝进程崩溃产生永不过期死锁键 */
@@ -78,6 +79,28 @@ public class BarLoginRateLimiter {
     public void unlock(String username, String ip) {
         delete(pairKey(username, ip));
         delete(ipKey(ip));
+    }
+
+    /** 1.0.1（1A + Helium P1-#6）：公用机切回管理视图二次验密独立限流桶（仅按 tenantId:userId 计错，与登录 IP 桶彻底隔离，换 IP 绕不过且绝不误伤正常登录） */
+    public void checkOwnUnlockAllowed(Long tenantId, Long userId) {
+        if (getCount(ownUnlockKey(tenantId, userId)) >= maxFailPerPair) {
+            throw exception(AUTH_LOGIN_LOCKED, lockMinutes);
+        }
+    }
+
+    public void recordOwnUnlockFailure(Long tenantId, Long userId) {
+        long count = increment(ownUnlockKey(tenantId, userId));
+        if (count == maxFailPerPair) {
+            log.warn("[公用机验密限流] tenantId={} userId={} 连续失败 {} 次，触发 {} 分钟保护锁", tenantId, userId, count, lockMinutes);
+        }
+    }
+
+    public void clearOwnUnlockOnSuccess(Long tenantId, Long userId) {
+        delete(ownUnlockKey(tenantId, userId));
+    }
+
+    private String ownUnlockKey(Long tenantId, Long userId) {
+        return KEY_OWN_UNLOCK + (tenantId == null ? 0L : tenantId) + ":" + (userId == null ? 0L : userId);
     }
 
     private long getCount(String key) {

@@ -49,9 +49,26 @@ export const md = (ms: number) => { const d = new Date(ms); return String(d.getM
 export const EXPENSE_NAME: Record<string, string> = { stock: '进货', fresh: '冰块水果', repair: '维修', other: '其他', rent: '房租', salary: '工资', utility: '水电', fixedOther: '其他固定', fee: '手续费' }
 export const hm = (ms: number) => hhmm(ms)
 
+import { resetColdStartLock } from '@/utils/devicePrefs'
 // 原型的演示数据，模块刚装进来时照一份：对照页（pages/demo62）要用它，从真数据页回到对照页时放回去
 export const DEMO = JSON.stringify(state)
+export function purgeBossSensitiveCache() {
+  if (!live.on) return
+  const s = state as any
+  s.role = 'staff'
+  if (s.tab === 'dashboard') s.tab = 'tables'
+  s.dashboardData = { today: {}, week: {}, month: {}, yesterday: {}, lastweek: {}, lastmonth: {}, custom: {} }
+  s.dashboardCards = null
+  s.creditTabs = []
+  s.auditLogs = []
+  s.boardExtra = null
+  s.teamPerf = []
+  s.teamRank = null
+  s.expenses = []
+  s.commissions = []
+}
 export function leaveLive() {
+  resetColdStartLock()
   if (!live.on) return
   live.on = false
   live.ready = false

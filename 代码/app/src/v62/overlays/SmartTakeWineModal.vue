@@ -516,7 +516,7 @@ function backToTable() {
 
 function goLockerWall() {
   closeOverlay()
-  state.tab = 'more'
+  state.tab = 'workbench'
   state.subScreen = 'lockers'
 }
 

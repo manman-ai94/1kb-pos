@@ -39,8 +39,8 @@ const origFrame = typeof window !== 'undefined' && window.name === 'boss-orig'
 // #endif
 const tabs = computed(() =>
   s.role === 'boss'
-    ? [{ id: 'dashboard', label: '看板' }, { id: 'tables', label: '桌台' }, { id: 'workbench', label: '工作台' }, { id: 'more', label: '更多' }]
-    : [{ id: 'tables', label: '桌台' }, { id: 'workbench', label: '工作台' }, { id: 'more', label: '更多' }]
+    ? [{ id: 'dashboard', label: '看板' }, { id: 'tables', label: '桌台' }, { id: 'workbench', label: '工作台' }, { id: 'more', label: '我的' }]
+    : [{ id: 'tables', label: '桌台' }, { id: 'workbench', label: '工作台' }, { id: 'more', label: '我的' }]
 )
 // 照 renderApp()：客人端、点单、结账、存酒柜、提成、二级订单页这几屏不出底部导航
 const screen = computed(() => {

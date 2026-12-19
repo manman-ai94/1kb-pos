@@ -2,16 +2,27 @@
 defineOptions({ options: { virtualHost: true } })
 import { computed, onMounted, ref, watch } from 'vue'
 import { me } from '@/utils/session'
-import { state as coreState, showToast } from '../core'
+import { fmtMacro } from '@/utils/devicePrefs'
+import { state as coreState, fmt, showToast } from '../core'
 import {
   live,
+  shopCan,
   shopIsOwner,
   leakBriefNow,
   leakBadCount,
+  refreshShopHome,
+  loadLeakBrief,
+  refreshApprovalSummary,
+  refreshMore,
+  refreshOrders,
+  refreshMenu,
+  refreshBossBooks,
   toggleAutoClearAfterPay,
   saveUnpaidCancelMinutesNow,
 } from '../live'
 import { openLeakSheet, leakCanSee } from '../logic/risk63'
+import { openShiftCloseModal, openAddExpenseModal } from '../logic/more'
+import { openExpenseDetailModal, openCreditTabsModal, openAuditModal, openClosingPosterModal } from '../logic/boss'
 import OrphanAlertBanner from '../components/OrphanAlertBanner.vue'
 import {
   WB_GROUPS,
@@ -37,22 +48,67 @@ const plannedFeature = ref<WbFeatureDef | null>(null)
 
 const isBoss = computed(() => state.role === 'boss')
 
+function refreshWbLiveData() {
+  if (!live.on || !live.ready) return
+  refreshOrders().catch(() => {})
+  refreshApprovalSummary().catch(() => {})
+  refreshMore().catch(() => {})
+  if (!state.menu.length) refreshMenu().catch(() => {})
+  if (shopCan()) refreshShopHome()
+  if (isBoss.value) {
+    if (leakCanSee()) loadLeakBrief()
+    refreshBossBooks().catch(() => {})
+  }
+}
+
 watch(
-  () => [state.role, live.on, state.memberOn, state.canCash, me.shopId, me.userId],
-  ([role, liveOn, _m, _c, shopId, userId], [prevRole, prevLiveOn, _pm, _pc, prevShopId, prevUserId]) => {
+  () => [state.role, live.on, live.ready, state.memberOn, state.canCash, me.shopId, me.userId],
+  ([role, liveOn, ready, _m, _c, shopId, userId], [prevRole, prevLiveOn, prevReady, _pm, _pc, prevShopId, prevUserId]) => {
     pinIds.value = loadWbPins()
-    if (role !== prevRole || liveOn !== prevLiveOn || shopId !== prevShopId || userId !== prevUserId) {
-      activeGroupId.value = null
-      favOpen.value = false
-      paramsOpen.value = false
-      plannedFeature.value = null
+    if (role !== prevRole || liveOn !== prevLiveOn || ready !== prevReady || shopId !== prevShopId || userId !== prevUserId) {
+      if (role !== prevRole || liveOn !== prevLiveOn || shopId !== prevShopId || userId !== prevUserId) {
+        activeGroupId.value = null
+        favOpen.value = false
+        paramsOpen.value = false
+        plannedFeature.value = null
+      }
+      if (liveOn && ready) refreshWbLiveData()
     }
   },
 )
 
 onMounted(() => {
   pinIds.value = loadWbPins()
+  refreshWbLiveData()
 })
+
+// 当班快捷与老板今日账本（原 MoreView 收编，全真口径，零假数据）
+const canShiftPill = computed(() => !live.on || !!me.owner || !!me.perms.canShift)
+const canExpensePill = computed(() => !live.on || !!me.owner || (state.canCash !== false && !!me.perms.canCash))
+const shiftCashExp = computed(() =>
+  (state.expenses || []).filter((e: any) => e.isCash).reduce((s: number, e: any) => s + (Number(e.amt) || 0), 0),
+)
+const shiftWaiting = computed(() => !!(state.shift && (state.shift.closed || state.shift.pendingAccept)))
+const todayData = computed<any>(() => (state.dashboardData && state.dashboardData.today) || {})
+const totalExp = computed(() =>
+  todayData.value.expTotal != null
+    ? todayData.value.expTotal
+    : (todayData.value.fixedDaily || 0) + (state.expenses || []).reduce((s: number, e: any) => s + (Number(e.amt) || 0), 0),
+)
+const netToday = computed(() => (todayData.value.rev || 0) - totalExp.value)
+const unpaidCredit = computed(() =>
+  (state.creditTabs || []).filter((c: any) => !c.settled).reduce((s: number, c: any) => s + (Number(c.amt) || 0), 0),
+)
+const auditCount = computed(() => (state.auditLogs || []).length)
+const giftUsed = computed(() => (state.shift && state.shift.giftQuotaUsed) || 0)
+
+function onShiftPillTap() {
+  if (isBoss.value && shiftWaiting.value) {
+    openAuditModal()
+  } else {
+    openShiftCloseModal()
+  }
+}
 
 // Bento 数据（全真口径，零假数据）
 const apprSummary = computed(() => state.approvalSummary || { total: 0, voidCount: 0, swapCount: 0, overGiftCount: 0 })
@@ -436,6 +492,57 @@ async function pickUnpaidCancel(mins: number) {
             </view>
           </view>
 
+          <!-- 块 1.5 · 当班双胶囊条（按交班/现金权限收口，单颗自适应整行防留白） -->
+          <view
+            v-if="canShiftPill || canExpensePill"
+            class="wb-duty-row"
+            :class="canShiftPill && canExpensePill ? '' : 'wb-duty-row-one'"
+            data-qa="wb-duty-bar"
+          >
+            <view
+              v-if="canShiftPill"
+              class="wb-duty-pill"
+              hover-class="k63-press"
+              :hover-stay-time="70"
+              data-qa="wb-shift-close"
+              @click="onShiftPillTap()"
+            >
+              <view class="wb-duty-l">
+                <view v-if="isBoss && shiftWaiting" class="k63-wb-dot-red"></view>
+                <text class="wb-duty-name">交班盲盘</text>
+              </view>
+              <text class="wb-duty-sub" :class="isBoss && shiftWaiting ? 'wb-duty-sub-red' : ''">{{ isBoss && shiftWaiting ? '待验收 ›' : '去交班 ›' }}</text>
+            </view>
+            <view
+              v-if="canExpensePill"
+              class="wb-duty-pill"
+              hover-class="k63-press"
+              :hover-stay-time="70"
+              data-qa="wb-cash-expense"
+              @click="openAddExpenseModal()"
+            >
+              <text class="wb-duty-name">记现金支出</text>
+              <text class="font-mono-num wb-duty-sub">{{ fmt(shiftCashExp) }} ›</text>
+            </view>
+          </view>
+
+          <!-- 店员待审批轻条（仅非老板且有待审记录时出现，0 待审时零占位） -->
+          <view
+            v-if="live.on && !isBoss && apprTotal > 0"
+            class="wb-staff-appr"
+            hover-class="k63-press"
+            :hover-stay-time="70"
+            data-qa="wb-staff-approvals"
+            @click="openApprovalsScreen()"
+          >
+            <view class="wb-duty-l">
+              <view class="k63-wb-dot-red"></view>
+              <text class="wb-duty-name">我的退换赠审批</text>
+              <text class="font-mono-num wb-appr-badge">{{ apprTotal }}</text>
+            </view>
+            <text class="wb-duty-sub">查看进度 ›</text>
+          </view>
+
           <!-- 独立 1 行经营体检提醒条（仅老板/有体检权限可见） -->
           <view
             v-if="showInsightBar"
@@ -452,6 +559,59 @@ async function pickUnpaidCancel(mins: number) {
               <text class="k63-wb-insight-txt">{{ insightText }}</text>
             </view>
             <text class="k63-wb-chev">›</text>
+          </view>
+
+          <!-- 块 1.8 · 老板今日经营账本（真数据老板可见，从原「更多」收编；3A 金额隐身白名单仅遮此处宏观账目） -->
+          <view v-if="live.on && isBoss" class="wb-books-card" data-qa="wb-boss-books">
+            <view class="wb-books-top">
+              <view
+                class="wb-books-cell"
+                hover-class="k63-press"
+                :hover-stay-time="70"
+                data-qa="wb-expense"
+                @click="openExpenseDetailModal()"
+              >
+                <text class="wb-books-lbl">今日支出 ›</text>
+                <text class="font-mono-num wb-books-val">{{ fmtMacro(totalExp) }}</text>
+              </view>
+              <view class="wb-books-cell wb-books-sep">
+                <text class="wb-books-lbl">今日净结余</text>
+                <text class="font-mono-num wb-books-val" :class="netToday >= 0 ? 'wb-val-plat' : 'wb-val-red'">{{ fmtMacro(netToday) }}</text>
+              </view>
+              <view
+                class="wb-books-cell wb-books-sep"
+                hover-class="k63-press"
+                :hover-stay-time="70"
+                data-qa="wb-credit"
+                @click="openCreditTabsModal()"
+              >
+                <text class="wb-books-lbl">签单未回 ›</text>
+                <text class="font-mono-num wb-books-val" :class="unpaidCredit > 0 ? 'wb-val-red' : 'wb-val-plat'">{{ fmtMacro(unpaidCredit) }}</text>
+              </view>
+            </view>
+            <view class="wb-books-foot">
+              <view
+                class="wb-books-act wb-books-act-l"
+                hover-class="k63-press"
+                :hover-stay-time="70"
+                data-qa="wb-audit"
+                @click="openAuditModal()"
+              >
+                <view v-if="shiftWaiting" class="k63-wb-dot-red"></view>
+                <text class="wb-books-act-txt" :class="shiftWaiting ? 'wb-val-red' : ''">
+                  {{ shiftWaiting ? '待验收 · ' : '' }}风控 {{ auditCount }} 条 · 赠 {{ fmtMacro(giftUsed) }} ›
+                </text>
+              </view>
+              <view
+                class="wb-books-act wb-books-act-r"
+                hover-class="k63-press"
+                :hover-stay-time="70"
+                data-qa="wb-poster"
+                @click="openClosingPosterModal()"
+              >
+                <text class="wb-books-poster">打烊战报 ›</text>
+              </view>
+            </view>
           </view>
 
           <!-- 块 2 · 常用 8 格 -->
@@ -666,3 +826,141 @@ async function pickUnpaidCancel(mins: number) {
     </view>
   </view>
 </template>
+
+<style scoped>
+.wb-duty-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.wb-duty-row-one {
+  grid-template-columns: minmax(0, 1fr);
+}
+.wb-duty-pill {
+  height: 44px;
+  padding: 0 12px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.045) 0%, rgba(255, 255, 255, 0.02) 100%);
+  border: 0.5px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.wb-duty-l {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.wb-duty-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: #E5E8F0;
+  white-space: nowrap;
+}
+.wb-duty-sub {
+  font-size: 11px;
+  color: #8E93A4;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.wb-duty-sub-red {
+  color: #E06478;
+  font-weight: 500;
+}
+.wb-staff-appr {
+  height: 38px;
+  padding: 0 13px;
+  border-radius: 14px;
+  background: rgba(196, 37, 61, 0.08);
+  border: 0.5px solid rgba(196, 37, 61, 0.24);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.wb-appr-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #C4253D;
+  color: #FFFFFF;
+  font-size: 10px;
+  line-height: 15px;
+}
+.wb-books-card {
+  border-radius: 16px;
+  background: #0F0F14;
+  border: 0.5px solid rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+.wb-books-top {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.wb-books-cell {
+  padding: 12px 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.wb-books-sep {
+  border-left: 0.5px solid rgba(255, 255, 255, 0.06);
+}
+.wb-books-lbl {
+  font-size: 10px;
+  color: #8E93A4;
+  white-space: nowrap;
+}
+.wb-books-val {
+  font-size: 14px;
+  font-weight: 500;
+  color: #E5E8F0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wb-val-plat {
+  color: #CFD6E6;
+}
+.wb-val-red {
+  color: #E06478;
+}
+.wb-books-foot {
+  border-top: 0.5px solid rgba(255, 255, 255, 0.06);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px;
+  height: 38px;
+  gap: 8px;
+}
+.wb-books-act {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: 100%;
+}
+.wb-books-act-l {
+  flex: 1;
+}
+.wb-books-act-r {
+  flex-shrink: 0;
+  padding-left: 10px;
+  border-left: 0.5px solid rgba(255, 255, 255, 0.06);
+}
+.wb-books-act-txt {
+  font-size: 11px;
+  color: #9FA5B5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wb-books-poster {
+  font-size: 11px;
+  font-weight: 500;
+  color: #CFD6E6;
+  white-space: nowrap;
+}
+</style>

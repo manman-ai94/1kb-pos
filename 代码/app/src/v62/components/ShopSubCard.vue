@@ -1,27 +1,57 @@
 <script setup lang="ts">
 // 1.0.0 Batch 2（3A + 4C + 5A）：门店服务授权与真实通道免单进度卡
-// 严守微信 iOS 虚拟支付审核红线（5A）：通过编译期 #ifndef MP-WEIXIN 将一切续期按钮、价格引导、弹窗与下单调用彻底剥离出小程序包；
-// 小程序端仅展示到期时间、本月进度与联系顾问中性提示；独立 H5 / PC 网页端支持扫码自助续期与真实二维码渲染。
+// 严守微信 iOS 虚拟支付审核红线（5A）：通过编译期 #ifndef MP-WEIXIN 将一切续期按钮、试用/达标免单文案、价格引导、弹窗与下单调用彻底剥离出小程序包；
+// 小程序端仅向本人设备上的店主展示中性服务状态与到期时间；独立 H5 / PC 网页端支持店主查看本月达标进度与扫码自助续期。
 defineOptions({ options: { virtualHost: true } })
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import * as Api from '@/api/bar'
-import { me } from '@/utils/session'
+import { me, view } from '@/utils/session'
+import { fmtMacro } from '@/utils/devicePrefs'
 import { live } from '../live'
 import { fmt, showToast } from '../core'
 // #ifndef MP-WEIXIN
 import qrcode from 'qrcode-generator'
 // #endif
 
-const sub = ref<Api.SubStatus | null>(null)
+const props = defineProps<{ inDrawer?: boolean; initialSub?: Api.SubStatus | null }>()
+const sub = ref<Api.SubStatus | null>(props.initialSub || null)
+const loadingSub = ref(!props.initialSub)
 let loadSeq = 0
 
 // #ifndef MP-WEIXIN
 const checkoutOpen = ref(false)
 const busy = ref(false)
 const checkoutData = ref<Api.SubCheckoutResult | null>(null)
+const checkoutKind = ref<number>(0)
 const qrDataUrl = ref('')
 let checkoutSeq = 0
-const ridByKind: Record<number, string> = {}
+const RID_TTL_MS = 15 * 60 * 1000
+
+function ridKey(shopId: number, kind: number): string {
+  return `bar_sub_rid_v2_${shopId}_${kind}`
+}
+
+function getOrCreateRid(shopId: number, kind: number): string {
+  const key = ridKey(shopId, kind)
+  try {
+    const cached = uni.getStorageSync(key)
+    if (cached && typeof cached === 'object' && typeof cached.rid === 'string' && cached.rid.length > 8) {
+      if (Date.now() - Number(cached.ts || 0) < RID_TTL_MS) return cached.rid
+    }
+  } catch (_) {}
+  const fresh = 'sub-' + shopId + '-' + kind + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6)
+  try {
+    uni.setStorageSync(key, { rid: fresh, ts: Date.now() })
+  } catch (_) {}
+  return fresh
+}
+
+function clearRid(shopId: number, kind: number): void {
+  if (!shopId || !kind) return
+  try {
+    uni.removeStorageSync(ridKey(shopId, kind))
+  } catch (_) {}
+}
 
 function buildQrImage(content: string): string {
   try {
@@ -35,16 +65,11 @@ function buildQrImage(content: string): string {
 }
 // #endif
 
-const canSee = computed(() => {
-  if (!live.on) return false
-  return !!(me.owner || (me.perms && (me.perms.canAdmin || me.perms.canSeeSales)))
-})
+// 严格仅店主本人且非公用店员视图下可见，防公用设备店员或店长越权窥探
+const canSee = computed(() => live.on && !!me.owner && (!view.ownSwitch || !!me.ownDevice))
 
 // #ifndef MP-WEIXIN
-const canOnlineRenew = computed(() => {
-  if (me.readOnly) return false
-  return !!(me.owner || (me.perms && me.perms.canAdmin))
-})
+const canOnlineRenew = computed(() => !me.readOnly && !!me.owner && (!view.ownSwitch || !!me.ownDevice))
 // #endif
 
 async function loadSub() {
@@ -53,13 +78,18 @@ async function loadSub() {
   const userAtCall = me.userId
   if (!canSee.value) {
     sub.value = null
+    loadingSub.value = false
     return
   }
+  if (!sub.value) loadingSub.value = true
   try {
     const res = await Api.getSubStatus()
     if (seq !== loadSeq || !canSee.value || me.shopId !== shopAtCall || me.userId !== userAtCall) return
     sub.value = res
-  } catch (_) {}
+  } catch (_) {
+  } finally {
+    if (seq === loadSeq) loadingSub.value = false
+  }
 }
 
 function fmtDate(raw?: number | string | null) {
@@ -79,21 +109,54 @@ function yuanText(fen: number) {
   return fmt((Number(fen) || 0) / 100)
 }
 
+function macroYuanText(fen: number) {
+  return fmtMacro((Number(fen) || 0) / 100)
+}
+
+// #ifndef MP-WEIXIN
 const progressPct = computed(() => {
   if (!sub.value || !sub.value.effectiveThresholdFen) return 0
   const eff = Math.max(0, Number(sub.value.currentEffectiveNetFen) || 0)
   // 用 Math.floor 杜绝差 ¥1 就提前显示 100% 满条
   return Math.min(100, Math.floor((eff * 100) / sub.value.effectiveThresholdFen))
 })
+// #endif
 
 const statusLabel = computed(() => {
-  if (!sub.value) return ''
-  if (sub.value.status === 0) return '服务已停用'
-  if (sub.value.inTrial) return '5天全功能试用中'
-  if (sub.value.baseExpired) return '基础服务已到期'
-  if (sub.value.planType === 'ANNUAL_BUYOUT' && sub.value.aiActive) return '年度方案生效中'
-  if (sub.value.aiActive) return '服务有效'
-  return '增值服务已到期'
+  const s = sub.value
+  if (!s) return ''
+  if (s.status === 0) return '服务已停用'
+  let label = '服务有效'
+  // #ifdef MP-WEIXIN
+  label = s.baseExpired ? '服务已到期' : '服务有效'
+  // #endif
+  // #ifndef MP-WEIXIN
+  if (s.inTrial) label = '5天全功能试用中'
+  else if (s.baseExpired) label = '基础服务已到期'
+  else if (s.planType === 'ANNUAL_BUYOUT' && s.aiActive) label = '年度方案生效中'
+  else if (s.aiActive) label = '服务有效'
+  else label = '增值服务已到期'
+  // #endif
+  return label
+})
+
+const statusAlert = computed(() => {
+  const s = sub.value
+  if (!s) return false
+  let alert = s.status === 0 || !!s.baseExpired
+  // #ifndef MP-WEIXIN
+  alert = s.status === 0 || !!s.baseExpired || !s.aiActive
+  // #endif
+  return alert
+})
+
+const aiDateLabel = computed(() => {
+  const s = sub.value
+  let label = 'AI 管家有效期'
+  // #ifndef MP-WEIXIN
+  label = s && s.inTrial ? '试用期截止' : 'AI 管家与增值到期'
+  // #endif
+  return label
 })
 
 // #ifndef MP-WEIXIN
@@ -102,29 +165,29 @@ async function startCheckout(kind: number) {
   const seq = ++checkoutSeq
   const shopAtCall = me.shopId
   const userAtCall = me.userId
-  if (!ridByKind[kind]) {
-    ridByKind[kind] = 'sub-' + shopAtCall + '-' + kind + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6)
-  }
+  const rid = getOrCreateRid(shopAtCall, kind)
   busy.value = true
   try {
-    const res = await Api.createSubCheckout(kind, 1, ridByKind[kind])
+    const res = await Api.createSubCheckout(kind, 1, rid)
     if (seq !== checkoutSeq || me.shopId !== shopAtCall || me.userId !== userAtCall) return
     if (res.paid) {
-      delete ridByKind[kind]
+      clearRid(shopAtCall, kind)
       checkoutOpen.value = false
       checkoutData.value = null
+      checkoutKind.value = 0
       qrDataUrl.value = ''
-      showToast('已生效，服务有效期已延长')
+      showToast('检测到上笔账单已支付，已刷新有效期；如需继续续期请再点一次')
       await loadSub()
       return
     }
+    checkoutKind.value = kind
     checkoutData.value = res
     qrDataUrl.value = res.codeContent ? buildQrImage(res.codeContent) : ''
     checkoutOpen.value = true
   } catch (e: any) {
     if (seq !== checkoutSeq || me.shopId !== shopAtCall || me.userId !== userAtCall) return
     if (e && (e.code === Api.REQUEST_ID_REUSED || e.code === Api.PAYMENT_NOT_PENDING)) {
-      delete ridByKind[kind]
+      clearRid(shopAtCall, kind)
     }
     showToast((e && e.msg) || '创建账单失败', true)
   } finally {
@@ -138,24 +201,25 @@ async function checkPaidNow() {
   const shopAtCall = me.shopId
   const userAtCall = me.userId
   const billId = checkoutData.value.billId
+  const paidKind = checkoutKind.value
   busy.value = true
   try {
     const st = await Api.getSubBillStatus(billId, true)
-    if (seq !== checkoutSeq || !checkoutOpen.value || me.shopId !== shopAtCall || me.userId !== userAtCall) return
+    if (seq !== checkoutSeq || me.shopId !== shopAtCall || me.userId !== userAtCall) return
     if (st.paid) {
-      delete ridByKind[1]
-      delete ridByKind[2]
-      showToast('支付已确认，服务有效期已延长')
+      clearRid(shopAtCall, paidKind)
       checkoutOpen.value = false
       checkoutData.value = null
+      checkoutKind.value = 0
       qrDataUrl.value = ''
+      showToast('支付已确认，服务有效期已延长')
       await loadSub()
-    } else {
+    } else if (checkoutOpen.value) {
       showToast('暂未收到到账通知，请完成支付后再查', true)
     }
   } catch (e: any) {
     if (seq !== checkoutSeq || me.shopId !== shopAtCall || me.userId !== userAtCall) return
-    showToast((e && e.msg) || '查单失败', true)
+    if (checkoutOpen.value) showToast((e && e.msg) || '查单失败', true)
   } finally {
     if (seq === checkoutSeq) busy.value = false
   }
@@ -179,10 +243,9 @@ watch(
     checkoutSeq++
     checkoutOpen.value = false
     checkoutData.value = null
+    checkoutKind.value = 0
     qrDataUrl.value = ''
     busy.value = false
-    delete ridByKind[1]
-    delete ridByKind[2]
     // #endif
     if (see) loadSub()
   },
@@ -193,6 +256,7 @@ watch(canOnlineRenew, (ok) => {
     checkoutSeq++
     checkoutOpen.value = false
     checkoutData.value = null
+    checkoutKind.value = 0
     qrDataUrl.value = ''
     busy.value = false
   }
@@ -201,14 +265,24 @@ watch(canOnlineRenew, (ok) => {
 
 onMounted(() => {
   loadSub()
+  uni.$on('bar-mine-show', loadSub)
+})
+
+onUnmounted(() => {
+  loadSeq++
+  // #ifndef MP-WEIXIN
+  checkoutSeq++
+  // #endif
+  uni.$off('bar-mine-show', loadSub)
 })
 </script>
 
 <template>
-  <view v-if="canSee && sub && sub.initialized" class="space-y-2" data-qa="more-shop-sub">
-    <view class="flex items-center justify-between px-1">
+  <view v-if="canSee && loadingSub && !sub" class="p-4 rounded-2xl card-metal text-center text-xs text-[#8E93A4]" data-qa="more-shop-sub-loading">正在同步门店服务授权…</view>
+  <view v-else-if="canSee && sub && sub.initialized" class="space-y-2" data-qa="more-shop-sub">
+    <view v-if="!props.inDrawer" class="flex items-center justify-between px-1">
       <text class="text-[10px] text-[#6A6E80]">门店服务授权</text>
-      <text class="text-[10px]" :style="sub.aiActive ? 'color:#CFD6E6;' : 'color:#E06478;'">{{ statusLabel }}</text>
+      <text class="text-[10px]" :style="statusAlert ? 'color:#E06478;' : 'color:#CFD6E6;'">{{ statusLabel }}</text>
     </view>
     <view class="w-full p-3.5 rounded-2xl card-metal space-y-2.5 text-xs">
       <view class="flex items-center justify-between">
@@ -216,15 +290,17 @@ onMounted(() => {
         <text class="font-mono-num text-[#E5E8F0]">{{ fmtDate(sub.baseExpireAt) }}</text>
       </view>
       <view class="flex items-center justify-between">
-        <text class="text-[#8E93A4]">{{ sub.inTrial ? '试用期截止' : 'AI 管家与增值到期' }}</text>
+        <text class="text-[#8E93A4]">{{ aiDateLabel }}</text>
         <text class="font-mono-num" :style="sub.aiActive ? 'color:#CFD6E6;' : 'color:#E06478;'">
           {{ fmtDate(sub.inTrial ? sub.trialEndAt : sub.aiExpireAt) }}
         </text>
       </view>
+
+      <!-- #ifndef MP-WEIXIN -->
       <view v-if="sub.planType === 'TRIAL_MONTHLY_WAIVE'" class="pt-1 space-y-1.5" style="border-top:0.5px solid rgba(255,255,255,0.06);">
         <view class="flex items-center justify-between text-[11px]">
           <text class="text-[#8E93A4]">{{ sub.currentMonth }} 真实通道达标进度</text>
-          <text class="font-mono-num text-[#CFD6E6]">{{ yuanText(sub.currentEffectiveNetFen) }} / {{ yuanText(sub.effectiveThresholdFen) }}</text>
+          <text class="font-mono-num text-[#CFD6E6]">{{ macroYuanText(sub.currentEffectiveNetFen) }} / {{ yuanText(sub.effectiveThresholdFen) }}</text>
         </view>
         <view class="w-full rounded-full overflow-hidden" style="height:5px;background:rgba(255,255,255,0.08);">
           <view class="rounded-full" :style="`height:5px;width:${progressPct}%;background:${sub.waiverReached ? '#CFD6E6' : '#C4253D'};`" />
@@ -233,14 +309,15 @@ onMounted(() => {
           {{ sub.waiverReached ? '本月真实通道净流水已达标，次月自动享增值权益延续' : '含真实通道收款及扫码储值净额（不含现金/签单/手工充卡）' }}
         </view>
         <view v-if="sub.currentCarryInFen < 0" class="text-[10px]" style="color:#E06478;">
-          含上月跨月退款冲红 {{ yuanText(sub.currentCarryInFen) }}
+          含上月跨月退款冲红 {{ macroYuanText(sub.currentCarryInFen) }}
         </view>
       </view>
+      <!-- #endif -->
 
-      <!-- 5A 合规铁律：小程序编译产物彻底剥离一切缴费按钮/弹窗/价格引导，仅展示有效期与联系顾问中性提示 -->
+      <!-- 5A 合规铁律：小程序编译产物彻底剥离一切缴费按钮/弹窗/达标免单/导流引导，仅展示中性状态与到期时间 -->
       <!-- #ifdef MP-WEIXIN -->
       <view class="pt-1 text-[11px] text-[#8E95A8]" style="border-top:0.5px solid rgba(255,255,255,0.06);">
-        如需了解或调整门店服务方案，请联系您的 1Kb 专属顾问。
+        服务有效期由门店管理员线下统一维护。
       </view>
       <!-- #endif -->
 

@@ -1,9 +1,11 @@
 import { me } from '@/utils/session'
 import { state as coreState, showToast, switchTab } from '../core'
 import { live, shopCan } from '../live'
-import { openShopScreen } from '../logic/shop63'
+import { openShopScreen, openShopSignerSheet, openShopOpenGiftSheet } from '../logic/shop63'
 import { openMemberSheet } from '../logic/member63'
 import { openV63ReconModal, openV63TeamModal, openLockerExpiringModal } from '../logic/board63'
+import { openShiftCloseModal, openAddExpenseModal } from '../logic/more'
+import { openCreditTabsModal, openAuditModal, openClosingPosterModal } from '../logic/boss'
 
 export type WbGroupId = 'goods' | 'member' | 'mkt' | 'wine' | 'stock' | 'report' | 'staff' | 'shop'
 
@@ -25,6 +27,9 @@ export interface WbFeatureDef {
   accent?: boolean
   needShopAdmin?: boolean
   needMemberModule?: boolean
+  needCash?: boolean
+  needShift?: boolean
+  liveOnly?: boolean
 }
 
 export const WB_ICON_PATH = (name: string): string => `/static/wb-icons/${name}.png`
@@ -35,9 +40,9 @@ export const WB_GROUPS: WbGroupDef[] = [
   { id: 'mkt', name: '营销', icon: 'voucher', summary: '礼券 · 折扣 · 拼桌 · 抽奖' },
   { id: 'wine', name: '存酒', icon: 'wine_mgr', summary: '存酒 · 取酒 · 审核 · 存酒库' },
   { id: 'stock', name: '库存', icon: 'stock', summary: '库存 · 采购 · 出库 · 盘点 · 回收' },
-  { id: 'report', name: '报表', icon: 'rpt_biz', summary: '营业 · 销售 · 出品 · 业绩 · 赠送' },
+  { id: 'report', name: '报表', icon: 'rpt_biz', summary: '营业 · 支出 · 签单 · 风控 · 战报' },
   { id: 'staff', name: '员工', icon: 'staff_mgr', summary: '员工 · 部门 · 职位' },
-  { id: 'shop', name: '门店', icon: 'shop_set', summary: '设置 · 参数 · 支付 · 扫码 · 打印' },
+  { id: 'shop', name: '门店', icon: 'shop_set', summary: '交班 · 参数 · 签单人 · 例送 · 桌台' },
 ]
 
 export const WB_FEATURES: WbFeatureDef[] = [
@@ -70,8 +75,12 @@ export const WB_FEATURES: WbFeatureDef[] = [
   { id: 'stock_out', group: 'stock', name: '商品出库', desc: '记录损毁、自用与调拨出库明细', icon: 'stock_out', live: false, staff: false },
   { id: 'stock_check', group: 'stock', name: '盘点', desc: '交班抽盘核对洋酒实际余量', icon: 'stock_check', live: false, staff: false },
   { id: 'wine_recycle', group: 'stock', name: '回收酒水', desc: '客人未喝完整瓶登记回库，防私卖', icon: 'wine_recycle', live: false, staff: false },
-  // 报表 (8)
+  // 报表 (12)
   { id: 'rpt_biz', group: 'report', name: '营业报表', desc: '按日或按月汇总实收与各渠道账', icon: 'rpt_biz', live: true, staff: false },
+  { id: 'cash_expense', group: 'report', name: '记现金支出', desc: '登记冰块、水果、采购等当班零散现金支出', icon: 'pay_way', live: true, staff: true, needCash: true },
+  { id: 'credit_tabs', group: 'report', name: '签单未回', desc: '查看待回款签单台账并登记回款入账', icon: 'member_txn', live: true, staff: false, liveOnly: true },
+  { id: 'audit_log', group: 'report', name: '风控与验收', desc: '验收交班盲盘单与核查退品赠酒风控日志', icon: 'wine_audit', live: true, staff: false, liveOnly: true },
+  { id: 'closing_poster', group: 'report', name: '打烊战报', desc: '生成脱敏版今晚营业战报海报，一键发圈', icon: 'rpt_biz', live: true, staff: false, liveOnly: true },
   { id: 'rpt_sales', group: 'report', name: '商品销售', desc: '查看各酒水销量排行与毛利占比', icon: 'rpt_sales', live: true, staff: false },
   { id: 'rpt_output', group: 'report', name: '商品出品', desc: '统计吧台与厨房出品杯数与退单', icon: 'rpt_output', live: true, staff: false },
   { id: 'rpt_mkt', group: 'report', name: '营销业绩', desc: '追踪礼券、活动与拼桌带单转化', icon: 'rpt_mkt', live: true, staff: false },
@@ -83,8 +92,12 @@ export const WB_FEATURES: WbFeatureDef[] = [
   { id: 'staff_mgr', group: 'staff', name: '员工管理', desc: '添加在职员工、启停账号与交接', icon: 'staff_mgr', live: true, staff: false, needShopAdmin: true },
   { id: 'dept_mgr', group: 'staff', name: '部门管理', desc: '按吧台、厅面、厨房划分团队组', icon: 'dept_mgr', live: false, staff: false },
   { id: 'role_mgr', group: 'staff', name: '职位管理', desc: '配置各岗位退款、免低消等权限', icon: 'role_mgr', live: true, staff: false, needShopAdmin: true },
-  // 门店 (8)
-  { id: 'shop_set', group: 'shop', name: '门店设置', desc: '编辑店名、营业日切点与开台例送', icon: 'shop_set', live: false, staff: false },
+  // 门店 (12)
+  { id: 'shift_close', group: 'shop', name: '交班盲盘', desc: '实点当班现金并提交盲盘交班单', icon: 'stock_check', live: true, staff: true, needShift: true },
+  { id: 'my_approvals', group: 'shop', name: '审批记录', desc: '查看退品、换品与超额赠酒审批进度', icon: 'wine_audit', live: true, staff: true, liveOnly: true },
+  { id: 'signer_mgr', group: 'shop', name: '常用签单人', desc: '维护股东、常客与协议挂账白名单', icon: 'member_list', live: true, staff: false, needShopAdmin: true, liveOnly: true },
+  { id: 'open_gift', group: 'shop', name: '开台例送', desc: '设置新开台自动赠送的果盘或小食', icon: 'rpt_gift', live: true, staff: false, needShopAdmin: true, liveOnly: true },
+  { id: 'shop_set', group: 'shop', name: '门店设置', desc: '编辑店名、营业日切点与基础资料', icon: 'shop_set', live: false, staff: false },
   { id: 'param_set', group: 'shop', name: '参数设置', desc: '配置自动清台、超时取消与审核开关', icon: 'param_set', live: true, staff: false, needShopAdmin: true },
   { id: 'pay_way', group: 'shop', name: '支付方式', desc: '管理微信、支付宝、现金等收款项', icon: 'pay_way', live: true, staff: false, needShopAdmin: true },
   { id: 'sms_log', group: 'shop', name: '短信记录', desc: '查看存酒到期与验证码发送明细', icon: 'sms_log', live: false, staff: false },
@@ -99,12 +112,15 @@ export const WB_FEATURE_MAP: Record<string, WbFeatureDef> = WB_FEATURES.reduce((
   return acc
 }, {} as Record<string, WbFeatureDef>)
 
-export const DEFAULT_BOSS_PINS = ['wine_mgr', 'wine_take', 'goods', 'member_add', 'topup', 'table_mgr', 'rpt_biz', 'ai_copilot']
+export const DEFAULT_BOSS_PINS = ['wine_mgr', 'wine_take', 'goods', 'member_add', 'topup', 'table_mgr', 'rpt_biz', 'closing_poster']
 export const DEFAULT_STAFF_PINS = ['wine_mgr', 'wine_take', 'member_add', 'topup', 'wine_status', 'wine_vault']
 
 export function isWbFeatureVisible(f: WbFeatureDef): boolean {
   const s = coreState as any
+  if (f.liveOnly && !live.on) return false
   if (f.needShopAdmin && live.on && !shopCan()) return false
+  if (f.needCash && live.on && !me.owner && (s.canCash === false || !me.perms.canCash)) return false
+  if (f.needShift && live.on && !me.owner && !me.perms.canShift) return false
   if (f.needMemberModule && live.on && (s.canCash === false || !s.memberOn)) {
     return false
   }
@@ -178,6 +194,18 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
     case 'rpt_biz':
       openV63ReconModal()
       return 'handled'
+    case 'cash_expense':
+      openAddExpenseModal()
+      return 'handled'
+    case 'credit_tabs':
+      openCreditTabsModal()
+      return 'handled'
+    case 'audit_log':
+      openAuditModal()
+      return 'handled'
+    case 'closing_poster':
+      openClosingPosterModal()
+      return 'handled'
     case 'rpt_mkt':
       openV63TeamModal()
       return 'handled'
@@ -194,6 +222,18 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
     case 'staff_mgr':
     case 'role_mgr':
       openShopScreen('staff')
+      return 'handled'
+    case 'shift_close':
+      openShiftCloseModal()
+      return 'handled'
+    case 'my_approvals':
+      s.subScreen = 'approvals'
+      return 'handled'
+    case 'signer_mgr':
+      openShopSignerSheet()
+      return 'handled'
+    case 'open_gift':
+      openShopOpenGiftSheet()
       return 'handled'
     case 'param_set':
       if (live.on && !shopCan()) {

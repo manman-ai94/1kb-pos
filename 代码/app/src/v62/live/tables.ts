@@ -1,6 +1,7 @@
 // 【v62 真数据层 · 桌台】取桌台、酒单、员工和在桌的单、开台清台、呼吧台收现和亮码、搭台、叫起催单、对一样酒做的事、预订锁台、熟客小抄、顶部实时任务。
 import * as Api from '@/api/bar'
 import { me, sessionGen } from '@/utils/session'
+import { playNewOrderChime } from '@/utils/devicePrefs'
 import { ridKeeper } from '@/utils/rid'
 import { state, ui, tmp, fmt, showToast, closeOverlay, openOverlay } from '../core'
 import { K, METHOD, fail, fen, hhmm, live, md, notYet, ord, yuan } from './shared'
@@ -839,7 +840,7 @@ export const activeItem = (itemUid: string) => {
   const sb = t && t.subBills[state.activeSubBillIdx]
   const it = sb && sb.items.find((i: any) => i.uid === itemUid)
   // "取存酒"那一行不是单上的酒：对它做不了再来一杯、退品这些事，喝完到酒柜黑卡上登记
-  if (it && it._wine) { showToast('这是存酒：喝完剩多少，到"更多 → 数字酒柜"里登记', true); return { t, it: null } }
+  if (it && it._wine) { showToast('这是存酒：喝完剩多少，到「工作台 → 存酒管理」里登记', true); return { t, it: null } }
   return { t, it }
 }
 export const reshow = () => { state.selectedItemUid = null; if (!ui.overlay || (ui.overlay as any).name !== 'TableDetailSheet') openOverlay('TableDetailSheet', {}) }
@@ -1247,8 +1248,27 @@ export async function claimTableResponsibility(tid: string) {
 // ---------- 顶部实时任务（店员）----------
 export const CTA: Record<string, string> = { call: '我来送', wine: '我来取', gift: '我来送', qr_known: '查看', qr_empty: '认领本桌' }
 export const seenKnown = new Set<number>()
+let chimeGen = -1
+const seenChime = new Set<number>()
 export async function refreshLive() {
+  const gen = sessionGen()
   const list = await Api.getLiveList()
+  if (gen !== sessionGen() || !live.on) return
+  // 前台新单轻提醒音（4A：默认关、遵守静音键、首轮初始化不响旧单，仅对后续新到达的扫码/呼叫响轻音）
+  if (chimeGen !== gen) {
+    chimeGen = gen
+    seenChime.clear()
+    list.forEach((e) => seenChime.add(e.id))
+  } else {
+    let hasFresh = false
+    list.forEach((e) => {
+      if (!seenChime.has(e.id)) {
+        seenChime.add(e.id)
+        hasFresh = true
+      }
+    })
+    if (hasFresh) playNewOrderChime()
+  }
   // 原型里只分两种样子：qr_known（银色，只提示）和别的（绯红，要人去办）
   // 熟桌扫码加单只是个提示（酒已经出了、钱已经付了）：0.6.1 起不在桌台页顶上占地方，取到就替它划掉（每条只划一次），不进任务列表
   list.filter((e) => e.kind === 'qr_known' && !seenKnown.has(e.id)).forEach((e) => { seenKnown.add(e.id); Api.handleLive(e.id).catch(() => {}) })

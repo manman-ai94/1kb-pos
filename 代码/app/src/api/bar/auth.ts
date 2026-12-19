@@ -114,3 +114,8 @@ export async function changePassword(oldPassword: string, newPassword: string) {
   pendingPassword.value = ''
   return r
 }
+
+/** 公用机切回店主视图前二次验密（错 5 次锁 15 分钟，不锁店主正常登录） */
+export async function verifyOwnPassword(password: string): Promise<boolean> {
+  return request<boolean>('POST', '/bar/auth/verify-password', { password })
+}

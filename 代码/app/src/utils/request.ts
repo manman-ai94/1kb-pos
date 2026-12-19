@@ -5,6 +5,7 @@
 // 把后端回的包换成数据或报错（unwrap），所以登录、续期、退回登录页、碰壁重取"我是谁"这几件事两边一个样。
 import { API_BASE } from './config'
 import { clearSession, getSession, markStale, sessionGen, setTokens } from './session'
+import { recordDiagError } from './devicePrefs'
 
 export class ApiError extends Error {
   code: number
@@ -155,6 +156,7 @@ export function unwrap<T>(json: any, path: string, gen: number, withAuth = true)
   }
   if (!json || json.code !== 0) {
     if (withAuth && typeof json?.code === 'number' && path.split('?')[0] !== ME_PATH) markStale()
+    recordDiagError(json?.code ?? -1, path)
     throw new ApiError(json?.code ?? -1, json?.msg || '出错了')
   }
   return json.data as T

@@ -13,6 +13,7 @@ import PulseChart from '../PulseChart.vue'
 import OrphanAlertBanner from '../components/OrphanAlertBanner.vue'
 import { live, saveDashboardCardConfig, reloadCurrentDashboardCards } from '../live'
 import { me } from '@/utils/session'
+import { fmtMacro, isMoneyMasked } from '@/utils/devicePrefs'
 import { state as coreState, tmp as coreTmp, fmt, showToast } from '../core'
 import { openMemberSheet } from '../logic/member63'
 import { openShiftCloseModal } from '../logic/more'
@@ -94,7 +95,7 @@ const NO1 = 'background:#E6EAF2;border:0.5px solid #FFFFFF;color:#15151C;'
 const pending = computed(() => live.on && !!d.value._pending)
 const failed = computed(() => live.on && !!d.value._failed)
 const sk = (w: number, h: number) => `display:block;width:${w}px;max-width:100%;height:${h}px;border-radius:${Math.min(8, Math.round(h / 2))}px;background:rgba(255,255,255,0.08);`
-const money = (v: number) => (failed.value ? '—' : fmt(v))
+const money = (v: number) => (failed.value ? '—' : fmtMacro(v))
 const pct = (v: number) => (pending.value || failed.value ? '' : v + '%')
 const topupModalOpen = ref(false)
 const tapTopup = () => {
@@ -144,7 +145,7 @@ const cmpOf = (bVal: number) => {
     // 首页改动 4：对比的那天没营业，算不出涨跌，不写"+¥137,696 新增"（看着像暴涨）
     return { sign: '', down: false, val: '无营业', pct: '' }
   }
-  return { sign, down: diff < 0, val: `${sign}${fmt(Math.abs(diff))}`, pct }
+  return { sign, down: diff < 0, val: isMoneyMasked.value ? '••••' : `${sign}${fmt(Math.abs(diff))}`, pct }
 }
 const pulsePts = computed<any[]>(() => d.value.points || [])
 const pulseBase = computed<number[]>(() => (base.value && base.value.points) || [])
@@ -348,7 +349,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
           <view v-if="pending" :style="sk(168, 40) + 'margin:3px 0 4px;'"></view>
           <view v-else class="flex items-baseline">
             <text v-if="!failed" class="k63-hero-yen font-mono-num" style="opacity:1;color:rgba(232,236,244,0.8)">¥</text>
-            <text class="k63-hero-fig font-mono-num" id="v63HeroRev">{{ failed ? '—' : fmt(turnover).replace(/^¥/, '') }}</text>
+            <text class="k63-hero-fig font-mono-num" id="v63HeroRev">{{ failed ? '—' : isMoneyMasked ? '••••' : fmt(turnover).replace(/^¥/, '') }}</text>
           </view>
           <view v-if="pending" :style="sk(96, 11) + 'margin-top:7px;'"></view>
           <view v-else class="text-xs text-[#CFD6E6] font-mono-num mt-1" data-qa="boss-actual-rev">营业实收 {{ money(actualRev) }}</view>
@@ -416,7 +417,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
             <!-- 2026-12-17 老板定：会员消费只显示合计（跟现金、团购一样一行，三格一样高）；有赠送时才在下面多一行「含赠送」，本金 = 合计 − 赠送 -->
             <view v-if="pending" :style="sk(56, 12) + 'margin-top:4px;'"></view>
             <text v-else class="k63-ch-sec-val font-mono-num">{{ money(d.cardSpend || 0) }}</text>
-            <text v-if="!pending && !failed && hasMemberSplit && Number(d.memberGiftSpend) > 0" class="text-[11px] text-[#9EA6BA] font-mono-num truncate" data-qa="boss-ch-member-gift">含赠送 {{ fmt(d.memberGiftSpend) }}</text>
+            <text v-if="!pending && !failed && hasMemberSplit && Number(d.memberGiftSpend) > 0" class="text-[11px] text-[#9EA6BA] font-mono-num truncate" data-qa="boss-ch-member-gift">含赠送 {{ fmtMacro(d.memberGiftSpend) }}</text>
           </view>
         </view>
       </view>
@@ -433,7 +434,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
         </view>
         <!-- 首页改动 8：「已跨 N 天未交班」点一下直接打开交班盲盘 -->
         <text v-if="live.on && tmp.pulseScrub == null && state.bossRange === 'today' && d.staleDays > 0" class="k63-pulse-readout k63-pulse-readout-down font-mono-num" style="padding:6px 0 6px 12px;margin:-6px 0;" data-qa="boss-stale-shift" @click="openShiftCloseModal()">已跨 {{ d.staleDays }} 天未交班 ›</text>
-        <text v-else class="k63-pulse-readout font-mono-num" :class="ro.idle ? 'k63-pulse-readout-idle' : ro.down ? 'k63-pulse-readout-down' : ''" id="v63PulseReadout">{{ ro.text }}</text>
+        <text v-else class="k63-pulse-readout font-mono-num" :class="ro.idle ? 'k63-pulse-readout-idle' : ro.down ? 'k63-pulse-readout-down' : ''" id="v63PulseReadout">{{ isMoneyMasked ? '金额已隐身' : ro.text }}</text>
       </view>
       <view class="k63-cmp-row">
         <view v-for="e in cmpEntries" :key="e.key" class="k63-cmp-chip" :class="e.on ? 'k63-cmp-chip-on' : ''" :data-qa="'boss-cmp-' + e.key" @click="selectV63Baseline(e.key)">
@@ -449,7 +450,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
       <view class="k63-pulse-foot">
         <view><view class="k63-trend-bars"><view v-for="(h, i) in spark" :key="i" :class="i === spark.length - 1 ? 'k63-trend-bar k63-trend-hot' : (i >= spark.length - 3 ? 'k63-trend-bar k63-trend-mid' : 'k63-trend-bar')" :style="`height:${h}px`"></view></view><text>{{ d.streakText || '' }}</text></view>
         <!-- 2026-12-17 减法 3：平时那句"虚线：上周四同刻实收"跟上面"较上周四"胶囊重复，不出；手指按住曲线滑动时才出那一刻对比日的数 -->
-        <text v-if="!ro.idle" class="font-mono-num text-[#9298AA]" id="v63PulseHint">{{ ro.hint }}</text>
+        <text v-if="!ro.idle" class="font-mono-num text-[#9298AA]" id="v63PulseHint">{{ isMoneyMasked ? '已隐身' : ro.hint }}</text>
       </view>
     </view>
 
@@ -527,21 +528,21 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
                 <text class="k63-rank-badge-1 font-mono-num" :style="NO1">NO.1</text>
                 <text class="k63-rank-name-1">{{ lead.name }}</text>
               </view>
-              <text class="k63-rank-amt-1 font-mono-num">{{ fmt(staffEff(lead)) }}</text>
+              <text class="k63-rank-amt-1 font-mono-num">{{ fmtMacro(staffEff(lead)) }}</text>
             </view>
             <view v-if="second" class="k63-rank-row">
               <view class="k63-rank-left">
                 <text class="k63-rank-badge-2 font-mono-num">2</text>
                 <text class="k63-rank-name">{{ second.name }}</text>
               </view>
-              <text class="k63-rank-amt font-mono-num">{{ fmt(staffEff(second)) }}</text>
+              <text class="k63-rank-amt font-mono-num">{{ fmtMacro(staffEff(second)) }}</text>
             </view>
             <view v-if="third" class="k63-rank-row">
               <view class="k63-rank-left">
                 <text class="k63-rank-badge-3 font-mono-num">3</text>
                 <text class="k63-rank-name">{{ third.name }}</text>
               </view>
-              <text class="k63-rank-amt font-mono-num">{{ fmt(staffEff(third)) }}</text>
+              <text class="k63-rank-amt font-mono-num">{{ fmtMacro(staffEff(third)) }}</text>
             </view>
           </view>
         </view>
@@ -568,7 +569,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
                 <text :class="ti === 0 ? 'k63-rank-badge-1' : ti === 1 ? 'k63-rank-badge-2' : 'k63-rank-badge-3'" class="font-mono-num" :style="ti === 0 ? NO1 : ''">{{ ti === 0 ? '1' : ti + 1 }}</text>
                 <text :class="ti === 0 ? 'k63-rank-name-1' : 'k63-rank-name'" class="font-mono-num">{{ tr.tableNo }} 桌</text>
               </view>
-              <text :class="ti === 0 ? 'k63-rank-amt-1' : 'k63-rank-amt'" class="font-mono-num">{{ fmt(tr.totalAmount) }}</text>
+              <text :class="ti === 0 ? 'k63-rank-amt-1' : 'k63-rank-amt'" class="font-mono-num">{{ fmtMacro(tr.totalAmount) }}</text>
             </view>
           </view>
         </view>
@@ -589,7 +590,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
                 <text :class="wi === 0 ? 'k63-rank-badge-1' : wi === 1 ? 'k63-rank-badge-2' : 'k63-rank-badge-3'" class="font-mono-num" :style="wi === 0 ? NO1 : ''">{{ wi === 0 ? '1' : wi + 1 }}</text>
                 <text :class="wi === 0 ? 'k63-rank-name-1' : 'k63-rank-name'">{{ w.staffName }}</text>
               </view>
-              <text :class="wi === 0 ? 'k63-rank-amt-1' : 'k63-rank-amt'" class="font-mono-num">{{ fmt(w.amount) }}</text>
+              <text :class="wi === 0 ? 'k63-rank-amt-1' : 'k63-rank-amt'" class="font-mono-num">{{ fmtMacro(w.amount) }}</text>
             </view>
           </view>
         </view>
@@ -616,7 +617,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
                 <text :class="idx === 0 ? 'k63-rank-badge-1' : idx === 1 ? 'k63-rank-badge-2' : 'k63-rank-badge-3'" class="font-mono-num" :style="idx === 0 ? NO1 : ''">{{ idx === 0 ? '1' : idx + 1 }}</text>
                 <text :class="idx === 0 ? 'k63-rank-name-1' : 'k63-rank-name'">{{ p.name }}</text>
               </view>
-              <text :class="idx === 0 ? 'k63-rank-amt-1' : 'k63-rank-amt'" class="font-mono-num">{{ fmt(p.soldAmount) }}</text>
+              <text :class="idx === 0 ? 'k63-rank-amt-1' : 'k63-rank-amt'" class="font-mono-num">{{ fmtMacro(p.soldAmount) }}</text>
             </view>
           </view>
         </view>
@@ -668,7 +669,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
             <text class="text-[10.5px] text-[#8E95A8] ml-2 font-mono-num">共 {{ sg.totalQty }} 份</text>
           </view>
           <view class="flex items-center gap-1 shrink-0 font-mono-num">
-            <text class="text-xs font-semibold text-[#E06478]">{{ fmt(sg.totalAmount) }}</text>
+            <text class="text-xs font-semibold text-[#E06478]">{{ fmtMacro(sg.totalAmount) }}</text>
             <text class="text-[10.5px] text-[#7D8498]">›</text>
           </view>
         </view>
@@ -782,7 +783,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
                 </view>
               </view>
               <view class="flex items-center gap-1.5 shrink-0">
-                <text class="text-sm font-semibold text-[#CFD6E6] font-mono-num">{{ fmt(tr.totalAmount) }}</text>
+                <text class="text-sm font-semibold text-[#CFD6E6] font-mono-num">{{ fmtMacro(tr.totalAmount) }}</text>
                 <text class="text-xs text-[#63697B]">›</text>
               </view>
             </view>
@@ -799,7 +800,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
           <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center shrink-0" @click="activeTableRank = null">‹</view>
           <view class="flex-1 min-w-0">
             <view class="text-sm font-semibold text-[#F4F6FA]">{{ activeTableRank.tableNo }} 桌 · 消费订单明细</view>
-            <view class="text-[10.5px] text-[#8E95A8] font-mono-num">{{ activeTableRank.areaName ? activeTableRank.areaName + ' · ' : '' }}{{ activeTableRank.orderCount }} 张单 · 合计 {{ fmt(activeTableRank.totalAmount) }}</view>
+            <view class="text-[10.5px] text-[#8E95A8] font-mono-num">{{ activeTableRank.areaName ? activeTableRank.areaName + ' · ' : '' }}{{ activeTableRank.orderCount }} 张单 · 合计 {{ fmtMacro(activeTableRank.totalAmount) }}</view>
           </view>
         </view>
         <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="min-height:0;">
@@ -821,12 +822,12 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
                     <text v-if="it.voided" class="k63-tag-void">退</text>
                     <text v-else-if="it.gifted" class="k63-td-mini-tag">赠</text>
                   </view>
-                  <text class="font-mono-num text-[#CFD6E6] shrink-0" :class="it.voided ? 'line-through' : ''">{{ it.gifted ? '¥0' : fmt(it.amount) }}</text>
+                  <text class="font-mono-num text-[#CFD6E6] shrink-0" :class="it.voided ? 'line-through' : ''">{{ it.gifted ? '¥0' : fmtMacro(it.amount) }}</text>
                 </view>
               </view>
               <view class="pt-1.5 border-t border-white/[0.06] flex items-center justify-between text-[11px] font-mono-num">
-                <text class="text-[#8E95A8]">已付 {{ fmt(ord.paidAmount) }}</text>
-                <text class="text-[#F4F6FA] font-semibold">消费 {{ fmt(ord.totalAmount) }}</text>
+                <text class="text-[#8E95A8]">已付 {{ fmtMacro(ord.paidAmount) }}</text>
+                <text class="text-[#F4F6FA] font-semibold">消费 {{ fmtMacro(ord.totalAmount) }}</text>
               </view>
             </view>
           </view>
@@ -842,7 +843,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
           <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center shrink-0" @click="activeGiftStaff = null">‹</view>
           <view class="flex-1 min-w-0">
             <view class="text-sm font-semibold text-[#F4F6FA]">{{ activeGiftStaff.staffName }} · 赠送明细</view>
-            <view class="text-[10.5px] text-[#8E95A8] font-mono-num">共 {{ activeGiftStaff.totalQty }} 份 · 合计 {{ fmt(activeGiftStaff.totalAmount) }}</view>
+            <view class="text-[10.5px] text-[#8E95A8] font-mono-num">共 {{ activeGiftStaff.totalQty }} 份 · 合计 {{ fmtMacro(activeGiftStaff.totalAmount) }}</view>
           </view>
         </view>
         <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="min-height:0;">
@@ -853,7 +854,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
                   <text class="px-1.5 py-0.5 rounded bg-white/[0.08] text-[10px] font-mono-num text-[#CFD6E6]">{{ it.tableNo || '桌台' }}</text>
                   <text class="text-xs font-medium text-[#F4F6FA] truncate">{{ it.productName }} ×{{ it.quantity }}</text>
                 </view>
-                <text class="text-xs font-semibold font-mono-num text-[#E06478] shrink-0">{{ fmt(it.amount) }}</text>
+                <text class="text-xs font-semibold font-mono-num text-[#E06478] shrink-0">{{ fmtMacro(it.amount) }}</text>
               </view>
               <view class="text-[10.5px] text-[#7D8498]">原因：{{ it.reason || '赠酒' }}{{ it.operatedAt ? ' · ' + it.operatedAt : '' }}</view>
             </view>
@@ -870,7 +871,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
           <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center shrink-0" @click="topupModalOpen = false">‹</view>
           <view class="flex-1 min-w-0">
             <view class="text-sm font-semibold text-[#F4F6FA]">{{ label }}充值 · 支付方式明细</view>
-            <view class="text-[10.5px] text-[#8E95A8] font-mono-num">净充值合计 {{ fmt(topupVal) }}</view>
+            <view class="text-[10.5px] text-[#8E95A8] font-mono-num">净充值合计 {{ fmtMacro(topupVal) }}</view>
           </view>
         </view>
         <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="min-height:0;">
@@ -879,7 +880,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
             <view class="p-3.5 rounded-2xl bg-white/[0.03] border border-white/[0.07] space-y-2.5">
               <view class="flex items-center justify-between">
                 <text class="text-xs font-semibold text-[#F4F6FA]">按支付方式汇总</text>
-                <text class="text-xs font-semibold font-mono-num text-[#CFD6E6]">{{ fmt(topupVal) }}</text>
+                <text class="text-xs font-semibold font-mono-num text-[#CFD6E6]">{{ fmtMacro(topupVal) }}</text>
               </view>
               <view v-if="!topupMethodRows.length" class="py-3 text-center text-[11px] text-[#7D8498]">这一段暂无充值记录</view>
               <view v-else class="space-y-2.5">
@@ -892,7 +893,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
                     </view>
                     <view class="flex items-center gap-2 font-mono-num">
                       <text class="text-[10.5px] text-[#8E95A8]">{{ m.pct }}%</text>
-                      <text class="font-semibold text-[#F4F6FA]">{{ fmt(m.amount) }}</text>
+                      <text class="font-semibold text-[#F4F6FA]">{{ fmtMacro(m.amount) }}</text>
                     </view>
                   </view>
                   <view class="h-1.5 rounded-full bg-white/[0.06] overflow-hidden">
@@ -924,7 +925,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
                   </view>
                 </view>
                 <text class="text-xs font-semibold font-mono-num shrink-0" :class="t.undo ? 'text-[#E06478]' : t.undone ? 'line-through text-[#7D8498]' : 'text-[#F4F6FA]'">
-                  {{ t.undo ? '−' + fmt(Math.abs(t.amount)) : fmt(t.amount) }}
+                  {{ isMoneyMasked ? '¥••••' : (t.undo ? '−' + fmt(Math.abs(t.amount)) : fmt(t.amount)) }}
                 </text>
               </view>
             </view>
@@ -973,7 +974,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
                   <view class="text-[10.5px] text-[#7D8498]">{{ p.categoryName }} · 售 {{ p.soldQty }} 份</view>
                 </view>
               </view>
-              <text class="text-sm font-semibold text-[#CFD6E6] font-mono-num shrink-0">{{ fmt(p.soldAmount) }}</text>
+              <text class="text-sm font-semibold text-[#CFD6E6] font-mono-num shrink-0">{{ fmtMacro(p.soldAmount) }}</text>
             </view>
           </view>
         </scroll-view>
@@ -1047,15 +1048,15 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
                   <view class="text-[10.5px] text-[#7D8498] font-mono-num">{{ w.orderCount }} 轮点单 · 共 {{ w.itemCount }} 份</view>
                   <!-- 0.9.3 #11 计提 / 不计提 / 单品固定提成（后端算好的；老后端没给的那一项不出） -->
                   <view v-if="w.commissionableAmount != null || w.nonCommissionableAmount != null || w.fixedCommission != null" class="text-[10.5px] text-[#8E95A8] font-mono-num truncate" :data-qa="'boss-waiter-comm-' + w.staffId">
-                    <text v-if="w.commissionableAmount != null">计提 {{ fmt(w.commissionableAmount) }}</text>
-                    <text v-if="w.nonCommissionableAmount != null"> · 不计提 {{ fmt(w.nonCommissionableAmount) }}</text>
-                    <text v-if="w.fixedCommission != null" class="k63-c-peach"> · 固定提成 {{ fmt(w.fixedCommission) }}</text>
+                    <text v-if="w.commissionableAmount != null">计提 {{ fmtMacro(w.commissionableAmount) }}</text>
+                    <text v-if="w.nonCommissionableAmount != null"> · 不计提 {{ fmtMacro(w.nonCommissionableAmount) }}</text>
+                    <text v-if="w.fixedCommission != null" class="k63-c-peach"> · 固定提成 {{ fmtMacro(w.fixedCommission) }}</text>
                   </view>
                 </view>
               </view>
               <view class="shrink-0 text-right">
                 <view class="text-[10px] text-[#7D8498]">点单总额</view>
-                <text class="text-sm font-semibold text-[#CFD6E6] font-mono-num">{{ fmt(w.amount) }}</text>
+                <text class="text-sm font-semibold text-[#CFD6E6] font-mono-num">{{ fmtMacro(w.amount) }}</text>
               </view>
             </view>
           </view>

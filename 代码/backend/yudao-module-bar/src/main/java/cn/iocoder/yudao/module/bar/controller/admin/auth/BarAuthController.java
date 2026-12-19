@@ -6,7 +6,9 @@ import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.framework.datapermission.core.util.DataPermissionUtils;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
+import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import cn.iocoder.yudao.framework.tenant.core.aop.TenantIgnore;
+import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
 import cn.iocoder.yudao.module.bar.service.BarLoginRateLimiter;
 import cn.iocoder.yudao.module.bar.service.BarSmsCodeService;
@@ -20,6 +22,7 @@ import cn.iocoder.yudao.module.system.dal.mysql.user.AdminUserMapper;
 import cn.iocoder.yudao.module.system.service.auth.AdminAuthService;
 import cn.iocoder.yudao.module.system.service.permission.PermissionService;
 import cn.iocoder.yudao.module.system.service.tenant.TenantService;
+import cn.iocoder.yudao.module.system.service.user.AdminUserService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.Resource;
@@ -42,6 +45,7 @@ import java.util.List;
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
 import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.ACCOUNT_IN_MULTIPLE_SHOPS;
+import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.PASSWORD_OLD_WRONG;
 import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.SMS_CODE_INVALID;
 
 /**
@@ -60,6 +64,8 @@ public class BarAuthController {
     private AdminAuthService authService;
     @Resource
     private AdminUserMapper userMapper;
+    @Resource
+    private AdminUserService userService;
     @Resource
     private TenantService tenantService;
     @Resource
@@ -162,6 +168,26 @@ public class BarAuthController {
             respVO.setExpiresTime(token.getExpiresTime());
         }
         return success(respVO);
+    }
+
+    @PostMapping("/verify-password")
+    @ApiAccessLog(responseEnable = false, sanitizeKeys = {"password"})
+    @Operation(summary = "公用机切回店主视图前二次验密（复用同套哈希校验 + 独立按账号连错5次锁15分钟，与登录 IP 桶彻底隔离）")
+    public CommonResult<Boolean> verifyPassword(@Valid @RequestBody VerifyPasswordVO reqVO) {
+        Long userId = SecurityFrameworkUtils.getLoginUserId();
+        Long tenantId = TenantContextHolder.getTenantId();
+        loginRateLimiter.checkOwnUnlockAllowed(tenantId, userId);
+        // 仅查询已通过令牌鉴权的本人记录；兼容平台 super_admin 进店体验时跨租户查询，普通用户严格校验归属当前门店租户
+        AdminUserDO user = userId == null ? null : TenantUtils.executeIgnore(() -> userMapper.selectById(userId));
+        boolean tenantAllowed = user != null && (
+                (tenantId != null && tenantId.equals(user.getTenantId()))
+                        || permissionService.hasAnyRoles(userId, "super_admin"));
+        if (!tenantAllowed || !userService.isPasswordMatch(reqVO.getPassword(), user.getPassword())) {
+            loginRateLimiter.recordOwnUnlockFailure(tenantId, userId);
+            throw exception(PASSWORD_OLD_WRONG);
+        }
+        loginRateLimiter.clearOwnUnlockOnSuccess(tenantId, userId);
+        return success(true);
     }
 
     private Long resolveTenantId(LoginReqVO reqVO) {
@@ -270,6 +296,13 @@ public class BarAuthController {
         private String accessToken;
         private String refreshToken;
         private LocalDateTime expiresTime;
+    }
+
+    @Data
+    public static class VerifyPasswordVO {
+        @NotEmpty(message = "请填当前登录密码")
+        @Size(max = 64, message = "密码格式不对")
+        private String password;
     }
 
 }

@@ -1,6 +1,7 @@
 // 【v62 真数据层 · 进门】进真数据模式（enterLive）和定时整体刷新：把各块的取数串起来。它用别的块，别的块不用它。
 import { watch } from 'vue'
 import { getSession, me, sessionGen, view } from '@/utils/session'
+import { enforceColdStartPublicLock, resolveInitialTab } from '@/utils/devicePrefs'
 import { state, ui, closeOverlay } from '../core'
 import { fail, live, resetK, whoNow } from './shared'
 import { refreshMenu, refreshStaff, refreshTables, refreshReservations, tablesSeqNow } from './tables'
@@ -23,15 +24,19 @@ export async function enterLive() {
   resetBoardSeq()
   resetShiftState()
   const tSeq0 = tablesSeqNow()
+  // 1A 公用机冷启自动回锁：平板开启冷启保护时默认落回公用店员视图，防老板忘锁泄露账本
+  enforceColdStartPublicLock(me.shopId, me.userId)
   live.on = true
   live.ready = false
   live.busy = false
   live.who = who
+  const initBoss = !!view.sales
+  const initTab = resolveInitialTab(initBoss)
   // 原型的演示数据全部清掉：真数据模式下界面上出现的每一样都得是后端来的
   Object.assign(state, {
-    // 这台设备上给看营业数的人是老板版四格、落在看板；别人是店员版三格、落在桌台
-    role: view.sales ? 'boss' : 'staff',
-    tab: view.sales ? 'dashboard' : 'tables',
+    // 这台设备上给看营业数的人是老板版四格，按本机偏好落屏（公用态自动兜底回桌台）
+    role: initBoss ? 'boss' : 'staff',
+    tab: initTab,
     subScreen: null, areaFilter: '全部', statusFilter: 'all',
     activeTableId: null, activeSubBillIdx: 0, selectedItemUid: null, highlightedItemUid: null,
     orderMenuCat: '', orderDraft: [],
@@ -77,17 +82,19 @@ export async function enterLive() {
   clearTimeout(warmTimer1); clearTimeout(warmTimer2)
   live.ready = true
   const isBoss = state.role === 'boss'
-  if (isBoss) {
+  if (state.tab === 'dashboard' && isBoss) {
     refreshBoard().catch(fail)
-  } else {
+  } else if (state.tab === 'tables') {
     refreshTables().catch(fail)
   }
   const alive = () => seq === enterSeq && live.on && gen === sessionGen() && live.who === who && !!getSession()
   warmTimer1 = setTimeout(() => {
     if (!alive() || ui.overlay) return
     if (isBoss) {
+      if (state.tab !== 'dashboard') refreshBoard().catch(() => {})
       if (tablesSeqNow() === tSeq0) refreshTables().catch(() => {})
     } else {
+      if (tablesSeqNow() === tSeq0) refreshTables().catch(() => {})
       if (!state.menu.length) refreshMenu().catch(() => {})
       if (state.staffList.length <= 1) refreshStaff().catch(() => {})
     }
@@ -110,12 +117,7 @@ watch(() => state.tab, (tab) => {
   if (!live.on || !live.ready) return
   if (tab === 'orders') refreshOrders().catch(fail)
   else if (tab === 'workbench') {
-    refreshOrders().catch(() => {})
-    refreshReservations().catch(() => {})
-    if (state.role === 'boss') {
-      refreshApprovalSummary().catch(() => {})
-      loadLeakBrief()
-    }
+    // 由 WorkbenchView.onMounted 统一拉取，避免双触发突破微信小程序 10 并发上限
   }
   else if (tab === 'tables') {
     refreshTables().catch(fail)
@@ -125,8 +127,6 @@ watch(() => state.tab, (tab) => {
   else if (tab === 'dashboard') refreshBoard().catch(fail)
   else if (tab === 'more') {
     refreshMore().catch(fail)
-    if (!state.menu.length) refreshMenu().catch(() => {})
-    if (state.role === 'boss') refreshBossBooks().catch(() => {})
   }
 })
 

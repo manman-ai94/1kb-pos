@@ -108,19 +108,20 @@ export async function commitBlindShift() {
     showToast(`交班完成 · 现金差额 ${fmt(diff)} · 交班单已留给老板验收`, diff !== 0)
   } catch (e) { fail(e); refreshShift().catch(() => {}) } finally { live.busy = false }
 }
-export async function acceptShiftAndOpenNew() {
-  if (live.busy) return
+export async function acceptShiftAndOpenNew(keepOpen = false): Promise<boolean> {
+  if (live.busy) return false
   live.busy = true
   const gen = sessionGen()
   try {
     if (!SH.pendingId) await refreshShift().catch(() => {})
-    if (gen !== sessionGen() || !live.on || !SH.pendingId) return
+    if (gen !== sessionGen() || !live.on || !SH.pendingId) return false
     // 验收只是老板签字留痕、消红点，不开班也不卡开班
     await Api.acceptShift(SH.pendingId)
     await refreshShift()
-    if (!(state.shift as any).pendingAccept) closeOverlay()
+    if (!keepOpen && !(state.shift as any).pendingAccept) closeOverlay()
     showToast((state.shift as any).pendingAccept ? `已验收 · 还有 ${(state.shift as any).pendingCount} 张交班单待验收` : '已验收交班单')
-  } catch (e) { fail(e) } finally { live.busy = false }
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
 }
 
 export const expRid = ridKeeper()
@@ -271,6 +272,7 @@ export async function refreshCommissions() {
     table: l.tableNo, staff: me.nickname, time: l.at ? hhmm(l.at) : '',
     rule: l.kind === 'topup' ? `${l.rateBp / 100}% · 充值入账` : l.kind !== 'sale' ? '扣回' : l.fixed ? '按份固定 · 已入账' : `${l.rateBp / 100}% · 已入账`,
     earn: yuan(l.commission),
+    _kind: l.kind,
   }))
 }
 
