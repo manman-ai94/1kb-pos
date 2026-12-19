@@ -232,7 +232,7 @@ export function recordDiagError(code: string | number, path?: string) {
     const d = new Date()
     const pad = (v: number) => (v < 10 ? '0' + v : String(v))
     const ts = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
-    const safePath = String(path || '').replace(/\?.*/, '').slice(0, 48)
+    const safePath = String(path || '').split('?')[0].slice(0, 48)
     list.unshift({ ts, code: String(code || 'ERR').slice(0, 24), path: safePath })
     uni.setStorageSync(ERR_LOG_KEY, list.slice(0, 5))
   } catch (_) {}
@@ -247,11 +247,11 @@ export function getAppVersionLabel(): string {
       const ver = mp.version || ''
       const env = mp.envVersion === 'trial' ? '体验版' : mp.envVersion === 'develop' ? '开发版' : ''
       if (ver) return `v${ver}${env ? ' (' + env + ')' : ''}`
-      if (env) return `v1.0.0 (${env})`
+      if (env) return `v1.0.1 (${env})`
     }
   } catch (_) {}
   // #endif
-  return 'v1.0.0'
+  return 'v1.0.1'
 }
 
 export function buildDiagnosticBundle(latencyMs: number | null, netOk: boolean): string {
