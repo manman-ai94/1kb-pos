@@ -98,6 +98,8 @@ public class BarVoidApprovalService {
     @Resource
     private BarSoldoutService soldoutService;
     @Resource
+    private BarComboService comboService;
+    @Resource
     private BarPermService permService;
     @Resource
     private BarAdjustService adjustService;
@@ -238,6 +240,13 @@ public class BarVoidApprovalService {
             }
             requireNoPendingPay(order.getId());
             BarOrderItemDO fresh = itemMapper.selectById(itemId);
+            if (fresh == null || !order.getId().equals(fresh.getOrderId())) {
+                throw exception(ADJUST_ITEM_NOT_EXISTS);
+            }
+            // 1.0.5 Batch 4B（Carbon P0-5）：严禁对套餐子杯发起退品审批（请对套餐父行整份退）
+            if (BarOrderItemDO.kindOf(fresh.getKind()) == BarOrderItemDO.KIND_IN_SET) {
+                throw exception(GROUPON_ITEM_LOCKED);
+            }
             if (Boolean.TRUE.equals(fresh.getSwapDiffPending())) {
                 throw exception(SWAP_DIFF_PENDING_LOCKED);
             }
@@ -539,6 +548,9 @@ public class BarVoidApprovalService {
                 if (item == null || !order.getId().equals(item.getOrderId())) {
                     throw exception(ADJUST_ITEM_NOT_EXISTS);
                 }
+                if (BarOrderItemDO.isCombo(item) || BarOrderItemDO.isBundleChild(item)) {
+                    throw exception(COMBO_SWAP_NOT_ALLOWED);
+                }
                 if (BarOrderItemDO.kindOf(item.getKind()) != BarOrderItemDO.KIND_NORMAL
                         || Boolean.TRUE.equals(item.getOpenGift())
                         || nz(item.getGiftQuantity()) > 0
@@ -572,6 +584,9 @@ public class BarVoidApprovalService {
             List<String> newLabels = new ArrayList<>();
             for (Map.Entry<Long, Integer> e : targetQtyMap.entrySet()) {
                 BarProductDO prod = productMapper.selectById(e.getKey());
+                if (prod != null && Objects.equals(prod.getProductType(), BarProductDO.TYPE_COMBO)) {
+                    throw exception(COMBO_SWAP_NOT_ALLOWED);
+                }
                 if (prod == null || Objects.equals(prod.getStatus(), BarProductDO.STATUS_OFF)
                         || Boolean.FALSE.equals(prod.getAllowSale())) {
                     throw exception(SWAP_PRODUCT_INVALID);
@@ -726,16 +741,22 @@ public class BarVoidApprovalService {
                     if (q < 1 || q > 99) {
                         throw exception(ADJUST_QUANTITY_INVALID, 99);
                     }
-                    // Carbon P0-2：复用下单权威 SKU + 规格计价（同时校验 allowSale 与 SKU 状态），彻底杜绝按单杯低价骗批、按整支高价免单
+                    // Carbon P0-2 & P1-2：复用下单权威 SKU + 规格/套餐计价与换品强校验，杜绝低价骗批或毒丸挂审
                     BarOrderService.NormalPreview np;
+                    BarComboService.ResolvedCombo rc = null;
                     try {
                         np = orderService.previewNormalItem(pi, false);
+                        if (Objects.equals(np.product().getProductType(), BarProductDO.TYPE_COMBO)) {
+                            rc = comboService.resolveOrderCombo(np.product(), q, pi.getComboPicks(), false);
+                        }
                     } catch (cn.iocoder.yudao.framework.common.exception.ServiceException se) {
                         throw exception(SWAP_PRODUCT_INVALID);
                     }
-                    totalAmt = Math.addExact(totalAmt, Math.multiplyExact(np.unitPrice(), q));
+                    int unitP = rc != null ? np.basePrice() : np.unitPrice();
+                    totalAmt = Math.addExact(totalAmt, Math.multiplyExact(unitP, q));
                     totalQty += q;
-                    String spText = np.specText() != null && !np.specText().isBlank() ? "(" + np.specText() + ")" : "";
+                    String rawSpec = rc != null ? rc.getSpecText() : np.specText();
+                    String spText = rawSpec != null && !rawSpec.isBlank() ? "(" + rawSpec + ")" : "";
                     labels.add(np.product().getName() + spText + "×" + q);
                 }
                 payload.setMode("place");

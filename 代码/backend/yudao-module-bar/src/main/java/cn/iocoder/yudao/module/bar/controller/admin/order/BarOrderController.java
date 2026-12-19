@@ -714,6 +714,9 @@ public class BarOrderController {
         List<GiftLine> gifts = new ArrayList<>();
         for (BatchRespVO b : vo.getBatches() == null ? List.<BatchRespVO>of() : vo.getBatches()) {
             for (ItemRespVO it : b.getItems() == null ? List.<ItemRespVO>of() : b.getItems()) {
+                if (BarOrderItemDO.kindOf(it.getKind()) == BarOrderItemDO.KIND_IN_SET) {
+                    continue;
+                }
                 int g = it.getGiftQuantity() == null ? 0 : it.getGiftQuantity();
                 int vg = it.getVoidGiftQuantity() == null ? 0 : it.getVoidGiftQuantity();
                 if (g <= 0 && vg <= 0) {
@@ -1147,6 +1150,9 @@ public class BarOrderController {
         /** 1.0.5 Batch 3：选中的做法选项 ID 列表（null=按默认做法自动填充；[]表示明确不选非必选做法） */
         @Size(max = 50, message = "做法选得太多了")
         private List<Long> recipeOptionIds;
+        /** 1.0.5 Batch 4B：店内商品套餐换品组选品列表（空则按默认配置下单） */
+        @Size(max = 20, message = "换品组选得太多了")
+        private List<cn.iocoder.yudao.module.bar.service.BarComboService.ComboPickGroupReq> comboPicks;
         /** 6.2 挂起：先下单、晚点再叫吧台做 */
         private Boolean hold;
         /** 团购套餐里任选的组挑了哪几杯，只给任选的组 */
@@ -1603,8 +1609,12 @@ public class BarOrderController {
         /** 6.2 跨桌赠酒：来自谁、附言。不是赠酒是空 */
         private String crossFrom;
         private String crossNote;
-        /** 0 单点 1 团购套餐（这一行带钱，不算出品份数） 2 套餐里的一杯（出品用，金额 0，只画在它的套餐下面） */
+        /** 0 单点（含店内商品套餐父行） 1 团购套餐（这一行带钱，不算出品份数） 2 套餐里的一杯（出品用，金额 0，只画在它的套餐下面） */
         private Integer kind;
+        /** 1.0.5 Batch 4B：是否店内商品套餐父行 */
+        private Boolean isCombo;
+        /** 1.0.5 Batch 4B：店内套餐分组与选品快照 JSON */
+        private String comboSnapshot;
         /** 套餐里的一杯：属于哪一行套餐 */
         private Long parentId;
         /** 团购套餐那一行：哪个团购项目 */

@@ -46,6 +46,8 @@ public class BarCatalogService {
     @Resource
     private BarRecipeService recipeService;
     @Resource
+    private BarComboService comboService;
+    @Resource
     @org.springframework.context.annotation.Lazy
     private BarPerfService perfService;
 
@@ -104,9 +106,10 @@ public class BarCatalogService {
         validateCategoryExists(reqVO.getCategoryId());
         BarProductDO product = BeanUtils.toBean(reqVO, BarProductDO.class);
         product.setId(null);
-        product.setProductType(reqVO.getProductType() != null ? reqVO.getProductType() : BarProductDO.TYPE_SINGLE);
+        boolean isCombo = Objects.equals(reqVO.getProductType(), BarProductDO.TYPE_COMBO);
+        product.setProductType(isCombo ? BarProductDO.TYPE_COMBO : BarProductDO.TYPE_SINGLE);
         product.setStationId(reqVO.getStationId() != null ? reqVO.getStationId() : BarProductDO.STATION_BAR);
-        int storagePolicy = resolveStoragePolicyOnCreate(reqVO);
+        int storagePolicy = isCombo ? BarProductDO.STORAGE_NONE : resolveStoragePolicyOnCreate(reqVO);
         product.setStoragePolicy(storagePolicy);
         product.setCanStore(storagePolicy > BarProductDO.STORAGE_NONE);
         product.setStorageDays(storagePolicy == BarProductDO.STORAGE_NONE || Boolean.TRUE.equals(reqVO.getClearStorageDays())
@@ -151,7 +154,9 @@ public class BarCatalogService {
             productMapper.updateById(picUpd);
         }
         syncSkus(product, normalizedSkus, List.of());
-        if (reqVO.getRecipeGroupIds() != null && !reqVO.getRecipeGroupIds().isEmpty()) {
+        if (isCombo) {
+            comboService.saveComboGroupsInTx(product.getId(), product.getMemberPayPolicy(), reqVO.getComboGroups());
+        } else if (reqVO.getRecipeGroupIds() != null && !reqVO.getRecipeGroupIds().isEmpty()) {
             recipeService.bindProductGroupsInTx(product.getId(), reqVO.getRecipeGroupIds());
         }
         if (reqVO.getCommissionMode() != null && reqVO.getCommissionMode() != 0) {
@@ -173,26 +178,31 @@ public class BarCatalogService {
         }
         validateCategoryExists(reqVO.getCategoryId());
         BarProductDO product = BeanUtils.toBean(reqVO, BarProductDO.class);
-        if (reqVO.getProductType() == null) {
-            product.setProductType(existing.getProductType() != null ? existing.getProductType() : BarProductDO.TYPE_SINGLE);
+        int existingType = existing.getProductType() != null ? existing.getProductType() : BarProductDO.TYPE_SINGLE;
+        if (reqVO.getProductType() != null && !Objects.equals(reqVO.getProductType(), existingType)) {
+            throw exception(COMBO_PRODUCT_TYPE_IMMUTABLE);
         }
-        // 存酒策略双向兼容（兼容老端 `{...get(), canStore: x}` 回传旧 storagePolicy 时以真实变更项为准）
+        boolean isCombo = existingType == BarProductDO.TYPE_COMBO;
+        product.setProductType(existingType);
+        // 存酒策略双向兼容（店内套餐强制不可存，防父行误进存酒列表；单品兼容老端回传）
         int oldSp = existing.getStoragePolicy() != null ? existing.getStoragePolicy()
                 : (Boolean.TRUE.equals(existing.getCanStore()) ? BarProductDO.STORAGE_WHOLE_ONLY : BarProductDO.STORAGE_NONE);
         boolean oldCanStore = oldSp > BarProductDO.STORAGE_NONE;
         boolean spChanged = reqVO.getStoragePolicy() != null && !Objects.equals(reqVO.getStoragePolicy(), oldSp);
         boolean csChanged = reqVO.getCanStore() != null && !Objects.equals(reqVO.getCanStore(), oldCanStore);
-        int finalSp = oldSp;
-        if (spChanged) {
-            finalSp = reqVO.getStoragePolicy();
-        } else if (csChanged) {
-            finalSp = reqVO.getCanStore() ? (oldSp > 0 ? oldSp : BarProductDO.STORAGE_WHOLE_ONLY) : BarProductDO.STORAGE_NONE;
-        } else if (reqVO.getStoragePolicy() != null) {
-            finalSp = reqVO.getStoragePolicy();
-        } else if (reqVO.getCanStore() != null) {
-            finalSp = reqVO.getCanStore() ? (oldSp > 0 ? oldSp : BarProductDO.STORAGE_WHOLE_ONLY) : BarProductDO.STORAGE_NONE;
+        int finalSp = isCombo ? BarProductDO.STORAGE_NONE : oldSp;
+        if (!isCombo) {
+            if (spChanged) {
+                finalSp = reqVO.getStoragePolicy();
+            } else if (csChanged) {
+                finalSp = reqVO.getCanStore() ? (oldSp > 0 ? oldSp : BarProductDO.STORAGE_WHOLE_ONLY) : BarProductDO.STORAGE_NONE;
+            } else if (reqVO.getStoragePolicy() != null) {
+                finalSp = reqVO.getStoragePolicy();
+            } else if (reqVO.getCanStore() != null) {
+                finalSp = reqVO.getCanStore() ? (oldSp > 0 ? oldSp : BarProductDO.STORAGE_WHOLE_ONLY) : BarProductDO.STORAGE_NONE;
+            }
         }
-        if (reqVO.getStoragePolicy() != null || reqVO.getCanStore() != null) {
+        if (isCombo || reqVO.getStoragePolicy() != null || reqVO.getCanStore() != null) {
             product.setStoragePolicy(finalSp);
             product.setCanStore(finalSp > BarProductDO.STORAGE_NONE);
         }
@@ -309,7 +319,11 @@ public class BarCatalogService {
                     (reqVO.getStoragePolicy() != null || reqVO.getCanStore() != null) ? finalSp : null,
                     restoreOffSkus, offAllSkus);
         }
-        if (reqVO.getRecipeGroupIds() != null) {
+        if (isCombo && reqVO.getComboGroups() != null) {
+            int effPol = product.getMemberPayPolicy() != null ? product.getMemberPayPolicy()
+                    : (existing.getMemberPayPolicy() != null ? existing.getMemberPayPolicy() : BarProductDO.MEMBER_PAY_ALL);
+            comboService.saveComboGroupsInTx(existing.getId(), effPol, reqVO.getComboGroups());
+        } else if (!isCombo && reqVO.getRecipeGroupIds() != null) {
             recipeService.bindProductGroupsInTx(existing.getId(), reqVO.getRecipeGroupIds());
         }
         if (reqVO.getCommissionMode() != null) {
@@ -348,8 +362,12 @@ public class BarCatalogService {
             return 0;
         }
         List<Long> foundIds = locked.stream().map(BarProductDO::getId).toList();
+        List<Long> singleIds = locked.stream()
+                .filter(p -> !Objects.equals(p.getProductType(), BarProductDO.TYPE_COMBO))
+                .map(BarProductDO::getId).toList();
         LambdaUpdateWrapper<BarProductDO> uw = new LambdaUpdateWrapper<BarProductDO>().in(BarProductDO::getId, foundIds);
         boolean changed = false;
+        boolean storageChanged = false;
         if (reqVO.getCategoryId() != null) {
             uw.set(BarProductDO::getCategoryId, reqVO.getCategoryId());
             changed = true;
@@ -362,20 +380,8 @@ public class BarCatalogService {
             uw.set(BarProductDO::getStationId, reqVO.getStationId());
             changed = true;
         }
-        if (reqVO.getStoragePolicy() != null) {
-            uw.set(BarProductDO::getStoragePolicy, reqVO.getStoragePolicy());
-            uw.set(BarProductDO::getCanStore, reqVO.getStoragePolicy() > BarProductDO.STORAGE_NONE);
-            if (reqVO.getStoragePolicy() == BarProductDO.STORAGE_NONE) {
-                uw.set(BarProductDO::getStorageDays, null);
-            }
-            changed = true;
-        }
-        if (Boolean.TRUE.equals(reqVO.getClearStorageDays())) {
-            uw.set(BarProductDO::getStorageDays, null);
-            changed = true;
-        } else if (reqVO.getStorageDays() != null && !Integer.valueOf(BarProductDO.STORAGE_NONE).equals(reqVO.getStoragePolicy())) {
-            uw.set(BarProductDO::getStorageDays, reqVO.getStorageDays());
-            changed = true;
+        if (reqVO.getStoragePolicy() != null || Boolean.TRUE.equals(reqVO.getClearStorageDays()) || reqVO.getStorageDays() != null) {
+            storageChanged = true;
         }
         if (reqVO.getAllowSale() != null) {
             uw.set(BarProductDO::getAllowSale, reqVO.getAllowSale());
@@ -403,11 +409,28 @@ public class BarCatalogService {
             changed = true;
         }
         boolean hasCommBatch = reqVO.getCommissionMode() != null;
-        if (!changed && !hasCommBatch) {
+        if (!changed && !storageChanged && !hasCommBatch) {
             throw invalidParamException("请至少选择一项要调整的设置");
         }
         if (changed) {
             productMapper.update(null, uw);
+        }
+        // 1.0.5 Batch 4B：存酒设置仅作用于单品，绝不破坏店内套餐 canStore=false 不变量
+        if (storageChanged && !singleIds.isEmpty()) {
+            LambdaUpdateWrapper<BarProductDO> suw = new LambdaUpdateWrapper<BarProductDO>().in(BarProductDO::getId, singleIds);
+            if (reqVO.getStoragePolicy() != null) {
+                suw.set(BarProductDO::getStoragePolicy, reqVO.getStoragePolicy());
+                suw.set(BarProductDO::getCanStore, reqVO.getStoragePolicy() > BarProductDO.STORAGE_NONE);
+                if (reqVO.getStoragePolicy() == BarProductDO.STORAGE_NONE) {
+                    suw.set(BarProductDO::getStorageDays, null);
+                }
+            }
+            if (Boolean.TRUE.equals(reqVO.getClearStorageDays())) {
+                suw.set(BarProductDO::getStorageDays, null);
+            } else if (reqVO.getStorageDays() != null && !Integer.valueOf(BarProductDO.STORAGE_NONE).equals(reqVO.getStoragePolicy())) {
+                suw.set(BarProductDO::getStorageDays, reqVO.getStorageDays());
+            }
+            productMapper.update(null, suw);
         }
         if (reqVO.getStatus() != null) {
             skuMapper.update(null, new LambdaUpdateWrapper<BarProductSkuDO>()
@@ -484,6 +507,14 @@ public class BarCatalogService {
         if (!sets.isEmpty()) {
             throw exception(GROUPON_PRODUCT_IN_USE, product.getName(), String.join("」「", sets));
         }
+        List<String> usingCombos = comboService.combosUsing(product.getId()).stream()
+                .map(BarProductDO::getName).distinct().toList();
+        if (!usingCombos.isEmpty()) {
+            throw exception(GROUPON_PRODUCT_IN_USE, product.getName(), String.join("」「", usingCombos));
+        }
+        if (Objects.equals(product.getProductType(), BarProductDO.TYPE_COMBO)) {
+            comboService.deleteByComboProductId(id);
+        }
         soldoutService.deleteByProductId(id);
         recipeService.deleteRelByProductId(id);
         skuMapper.update(null, new LambdaUpdateWrapper<BarProductSkuDO>()
@@ -508,6 +539,7 @@ public class BarCatalogService {
     public PageResult<BarProductDO> getProductPage(BarProductPageReqVO reqVO) {
         return productMapper.selectPage(reqVO, new LambdaQueryWrapperX<BarProductDO>()
                 .eqIfPresent(BarProductDO::getCategoryId, reqVO.getCategoryId())
+                .eqIfPresent(BarProductDO::getProductType, reqVO.getProductType())
                 .eqIfPresent(BarProductDO::getStatus, reqVO.getStatus())
                 .likeIfPresent(BarProductDO::getName, reqVO.getName())
                 .orderByAsc(BarProductDO::getSort).orderByAsc(BarProductDO::getId));
@@ -521,6 +553,7 @@ public class BarCatalogService {
         // 按状态筛选时须结合 bar_sku_soldout 当日实时估清与时段品动态状态过滤（保 06:00 自动复原与老接口 ?status=1 100% 准确）
         List<BarProductDO> all = productMapper.selectList(new LambdaQueryWrapperX<BarProductDO>()
                 .eqIfPresent(BarProductDO::getCategoryId, reqVO.getCategoryId())
+                .eqIfPresent(BarProductDO::getProductType, reqVO.getProductType())
                 .likeIfPresent(BarProductDO::getName, reqVO.getName())
                 .orderByAsc(BarProductDO::getSort).orderByAsc(BarProductDO::getId));
         List<BarProductRespVO> enriched = toRespList(all).stream()
@@ -559,6 +592,7 @@ public class BarCatalogService {
         List<BarProductSkuDO> allSkus = skuMap.values().stream().flatMap(List::stream).toList();
         Map<Long, BarSoldoutService.EffectiveState> soldMap = soldoutService.effectiveMap(allSkus, prodMap);
         Map<Long, List<BarRecipeService.RecipeGroupVO>> recipeMap = recipeService.mapGroupsByProductIds(prodMap.keySet());
+        Map<Long, BarComboService.ComboMeta> comboMap = comboService.hydrateCombos(list);
         Map<Long, BarCommissionRuleDO.Fixed> commMap = perfService.currentProductCommissions();
         List<BarProductRespVO> out = new ArrayList<>(list.size());
         for (BarProductDO p : list) {
@@ -575,6 +609,22 @@ public class BarCatalogService {
             List<BarRecipeService.RecipeGroupVO> rGroups = recipeMap.getOrDefault(p.getId(), List.of());
             vo.setRecipeGroups(rGroups);
             vo.setRecipeGroupIds(rGroups.stream().map(BarRecipeService.RecipeGroupVO::getId).toList());
+            if (Objects.equals(vo.getProductType(), BarProductDO.TYPE_COMBO)) {
+                BarComboService.ComboMeta cm = comboMap.get(p.getId());
+                if (cm != null) {
+                    vo.setComboGroups(cm.getGroups());
+                    vo.setComboWarnings(cm.getWarnings());
+                    vo.setComboAvailable(cm.isAvailable());
+                    vo.setComboDefaultSoldOut(cm.isDefaultSoldOut());
+                    vo.setComboUnavailableReason(cm.getUnavailableReason());
+                } else {
+                    vo.setComboGroups(List.of());
+                    vo.setComboWarnings(List.of());
+                    vo.setComboAvailable(false);
+                    vo.setComboDefaultSoldOut(false);
+                    vo.setComboUnavailableReason("套餐尚未配置商品明细");
+                }
+            }
             if (vo.getMemberPayPolicy() == null) vo.setMemberPayPolicy(BarProductDO.MEMBER_PAY_ALL);
             BarCommissionRuleDO.Fixed prodComm = commMap.get(p.getId());
             if (prodComm == null) {
@@ -847,6 +897,11 @@ public class BarCatalogService {
         List<Long> dropIds = existing.stream().map(BarProductSkuDO::getId)
                 .filter(id -> !keepIds.contains(id)).toList();
         if (!dropIds.isEmpty()) {
+            List<String> usingCombos = comboService.combosUsingSkus(dropIds).stream()
+                    .map(BarProductDO::getName).distinct().toList();
+            if (!usingCombos.isEmpty()) {
+                throw exception(GROUPON_PRODUCT_IN_USE, product.getName(), String.join("」「", usingCombos));
+            }
             soldoutService.deleteBySkuIds(dropIds);
             skuMapper.update(null, new LambdaUpdateWrapper<BarProductSkuDO>()
                     .in(BarProductSkuDO::getId, dropIds)

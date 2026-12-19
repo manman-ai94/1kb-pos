@@ -226,6 +226,7 @@ export interface SpecGroup {
 export interface Product {
   id: number
   categoryId: number
+  productType?: number
   name: string
   enName?: string
   picUrl?: string
@@ -255,6 +256,8 @@ export interface PlaceItem {
   specs?: { group: string; option: string }[]
   /** 1.0.5 Batch 3：选中的做法选项 ID 列表（不传则自动带默认做法） */
   recipeOptionIds?: number[]
+  /** 1.0.5 Batch 4B：店内商品套餐换品组选品（不传则按默认配置下单） */
+  comboPicks?: { groupId: number; items: { skuId: number; qty: number }[] }[]
   /** 团购套餐里任选的组挑了哪几款。固定的组不用给；没有任选的组就不给 */
   picks?: SetPick[]
 }

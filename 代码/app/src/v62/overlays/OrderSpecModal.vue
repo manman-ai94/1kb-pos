@@ -26,6 +26,103 @@ const artClass = computed(() => {
 })
 const skus = computed<any[]>(() => (m.value && Array.isArray(m.value._skus) ? m.value._skus : []))
 const recipes = computed<any[]>(() => (m.value && Array.isArray(m.value._recipes) ? m.value._recipes : []))
+// 1.0.5 Batch 4B：店内商品套餐与换品组选择
+const isCombo = computed<boolean>(() => !!(m.value && m.value.isCombo))
+const comboGroups = computed<any[]>(() => (m.value && Array.isArray(m.value._comboGroups) ? m.value._comboGroups : []))
+const fixedGroups = computed<any[]>(() => comboGroups.value.filter((g: any) => Number(g.groupType) === 1))
+const swapGroups = computed<any[]>(() => comboGroups.value.filter((g: any) => Number(g.groupType) === 2))
+const fixedSummary = computed<string>(() => {
+  const parts: string[] = []
+  fixedGroups.value.forEach((g: any) => {
+    ;(g.items || []).forEach((it: any) => {
+      const sk = it.skuName && it.skuName !== '份' ? `(${it.skuName})` : ''
+      parts.push(`${it.productName || ''}${sk}×${it.qty || 1}`)
+    })
+  })
+  return parts.join('、')
+})
+const swapPicked = ref<Record<number, Record<number, number>>>({})
+
+function initComboPicks() {
+  const next: Record<number, Record<number, number>> = {}
+  swapGroups.value.forEach((g: any) => {
+    const gid = Number(g.id)
+    const pickQty = Math.max(1, Number(g.pickQty) || 1)
+    const items: any[] = Array.isArray(g.items) ? g.items : []
+    const gMap: Record<number, number> = {}
+    const defItems = items.filter((it: any) => Number(it.qty) > 0)
+    const defOk = defItems.length > 0
+      && defItems.every((it: any) => !it.soldOut && (it.remainQty == null || Number(it.remainQty) >= Number(it.qty)))
+      && defItems.reduce((s: number, it: any) => s + Number(it.qty || 0), 0) === pickQty
+    if (defOk) {
+      defItems.forEach((it: any) => { gMap[Number(it.skuId)] = Number(it.qty) })
+    } else {
+      let left = pickQty
+      for (const it of items) {
+        if (left <= 0 || it.soldOut) continue
+        const cap = it.remainQty != null ? Math.max(0, Number(it.remainQty)) : left
+        const take = Math.min(left, cap)
+        if (take > 0) {
+          gMap[Number(it.skuId)] = take
+          left -= take
+        }
+      }
+    }
+    next[gid] = gMap
+  })
+  swapPicked.value = next
+}
+
+function swapItemQty(gid: number, skuId: number): number {
+  const gm = swapPicked.value[gid]
+  return gm ? Number(gm[skuId] || 0) : 0
+}
+function swapGroupSum(gid: number): number {
+  const gm = swapPicked.value[gid]
+  if (!gm) return 0
+  return Object.values(gm).reduce((s, n) => s + (Number(n) || 0), 0)
+}
+function pickSwapSingle(g: any, it: any) {
+  if (it.soldOut) return
+  const gid = Number(g.id)
+  const sid = Number(it.skuId)
+  swapPicked.value = { ...swapPicked.value, [gid]: { [sid]: 1 } }
+}
+function stepSwapItem(g: any, it: any, d: number) {
+  if (d > 0 && it.soldOut) return
+  const gid = Number(g.id)
+  const sid = Number(it.skuId)
+  const pickQty = Math.max(1, Number(g.pickQty) || 1)
+  const gm = { ...(swapPicked.value[gid] || {}) }
+  const cur = Number(gm[sid] || 0)
+  if (d > 0) {
+    if (it.remainQty != null && cur >= Number(it.remainQty)) {
+      showToast('「' + (it.productName || '该商品') + '」今日仅剩 ' + it.remainQty + ' 份', true)
+      return
+    }
+    if (swapGroupSum(gid) >= pickQty) {
+      showToast(`「${g.name}」最多选 ${pickQty} 份，请先减少其他选项`, true)
+      return
+    }
+    gm[sid] = cur + 1
+  } else {
+    const nv = Math.max(0, cur - 1)
+    if (nv === 0) delete gm[sid]
+    else gm[sid] = nv
+  }
+  swapPicked.value = { ...swapPicked.value, [gid]: gm }
+}
+const comboMissingText = computed<string>(() => {
+  if (!isCombo.value) return ''
+  if (m.value && m.value.comboAvailable === false) return m.value.comboUnavailableReason || '套餐含售罄固定项'
+  for (const g of swapGroups.value) {
+    const pickQty = Math.max(1, Number(g.pickQty) || 1)
+    const cur = swapGroupSum(Number(g.id))
+    if (cur < pickQty) return `还差 ${pickQty - cur} 份：${g.name}`
+    if (cur > pickQty) return `${g.name} 多选了 ${cur - pickQty} 份`
+  }
+  return ''
+})
 const pickedSku = computed<any>(() => {
   if (!skus.value.length) return null
   return skus.value.find((s: any) => Number(s.id) === Number(tmp.specSkuId))
@@ -48,11 +145,13 @@ function initDefaultRecipes() {
   pickedRecipeIds.value = defs
 }
 initDefaultRecipes()
+initComboPicks()
 
 const qtyText = ref<string>(String(Math.max(1, Number(tmp.specQty) || 1)))
 watch(() => props.menuId, () => {
   qtyText.value = String(Math.max(1, Number(tmp.specQty) || 1))
   initDefaultRecipes()
+  initComboPicks()
 })
 const qty = computed<number>(() => Math.max(1, Math.min(99, parseInt(qtyText.value, 10) || Number(tmp.specQty) || 1)))
 
@@ -120,6 +219,39 @@ function onSpecQtyBlur() {
 
 function confirmAdd() {
   if (!m.value) return
+  if (isCombo.value) {
+    if (m.value.soldOut || m.value.comboAvailable === false) {
+      showToast(m.value.comboUnavailableReason || '该套餐已售罄或不在可售时段', true)
+      return
+    }
+    if (comboMissingText.value) {
+      showToast(comboMissingText.value, true)
+      return
+    }
+    onSpecQtyBlur()
+    const picks: { groupId: number; items: { skuId: number; qty: number }[] }[] = []
+    const labelParts: string[] = []
+    swapGroups.value.forEach((g: any) => {
+      const gid = Number(g.id)
+      const gm = swapPicked.value[gid] || {}
+      const gItems: { skuId: number; qty: number }[] = []
+      ;(g.items || []).forEach((it: any) => {
+        const sid = Number(it.skuId)
+        const n = Number(gm[sid] || 0)
+        if (n > 0) {
+          gItems.push({ skuId: sid, qty: n })
+          const sk = it.skuName && it.skuName !== '份' ? `(${it.skuName})` : ''
+          labelParts.push(`${it.productName || ''}${sk}×${n}`)
+        }
+      })
+      if (gItems.length) picks.push({ groupId: gid, items: gItems })
+    })
+    const specText = labelParts.length ? labelParts.join('、') : '标准套餐'
+    quickAddDraft(m.value.id, '', !!tmp.specHold, qty.value, undefined, undefined, picks, specText)
+    tmp.specHold = false
+    closeOverlay()
+    return
+  }
   if (pickedSku.value && pickedSku.value.soldOut) {
     showToast('该规格已售罄或不在可售时段', true)
     return
@@ -165,8 +297,55 @@ function confirmAdd() {
 
       <scroll-view scroll-y enhanced :show-scrollbar="false" style="max-height:46vh;" class="no-scrollbar">
         <view class="space-y-3">
+          <!-- 1.0.5 Batch 4B：店内商品套餐固定摘要 + 换品组 -->
+          <template v-if="isCombo">
+            <view v-if="fixedSummary" class="px-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.07]">
+              <view class="text-[10px] text-[#7D8498]">套餐固定含</view>
+              <view class="text-xs text-[#CFD6E6] mt-0.5">{{ fixedSummary }}</view>
+            </view>
+            <view v-for="g in swapGroups" :key="g.id" class="space-y-2" :data-qa="'spec-combo-group-' + g.id">
+              <view class="flex items-center justify-between text-[11px]">
+                <text class="text-[#CFD6E6] font-medium">{{ g.name }}</text>
+                <text class="font-mono-num" :class="swapGroupSum(Number(g.id)) === Number(g.pickQty) ? 'text-[#8E93A4]' : 'text-[#E06478]'">
+                  已选 {{ swapGroupSum(Number(g.id)) }} / {{ g.pickQty }} 份
+                </text>
+              </view>
+              <!-- 任选 1 份：点击即切，零多余步进 -->
+              <view v-if="Number(g.pickQty) === 1" class="flex gap-2 flex-wrap">
+                <view
+                  v-for="it in (g.items || [])"
+                  :key="it.skuId"
+                  class="as-btn px-3.5 py-2 rounded-full text-xs text-center"
+                  :class="it.soldOut ? 'btn-dark opacity-45' : (swapItemQty(Number(g.id), Number(it.skuId)) > 0 ? 'btn-silver' : 'btn-dark')"
+                  @click="pickSwapSingle(g, it)"
+                >{{ it.productName }}{{ it.skuName && it.skuName !== '份' ? '·' + it.skuName : '' }}{{ it.soldOut ? ' · 沽清' : '' }}</view>
+              </view>
+              <!-- 任选多份：内联步进器 -->
+              <view v-else class="space-y-1.5">
+                <view
+                  v-for="it in (g.items || [])"
+                  :key="it.skuId"
+                  class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.07]"
+                  :class="it.soldOut ? 'opacity-45' : ''"
+                >
+                  <view class="min-w-0 flex-1">
+                    <text class="text-xs text-[#F3F4F8]">{{ it.productName }}</text>
+                    <text v-if="it.skuName && it.skuName !== '份'" class="text-[10.5px] text-[#8E93A4] ml-1">{{ it.skuName }}</text>
+                    <text v-if="it.soldOut" class="text-[10px] text-[#E06478] ml-1.5">沽清</text>
+                    <text v-else-if="it.remainQty != null" class="text-[10px] text-[#8E93A4] ml-1.5 font-mono-num">剩{{ it.remainQty }}</text>
+                  </view>
+                  <view v-if="!it.soldOut" class="k63-op-stepper">
+                    <view class="k63-op-step-btn font-mono-num" @click="stepSwapItem(g, it, -1)">−</view>
+                    <text class="k63-op-step-val font-mono-num text-center text-[#F3F4F8]" style="min-width:24px;">{{ swapItemQty(Number(g.id), Number(it.skuId)) }}</text>
+                    <view class="k63-op-step-btn font-mono-num" @click="stepSwapItem(g, it, 1)">+</view>
+                  </view>
+                </view>
+              </view>
+            </view>
+          </template>
+
           <!-- 多规格 SKU 选择（1.0.5 Batch 1：单杯/整瓶/打等） -->
-          <view v-if="skus.length > 1" class="space-y-2" data-qa="spec-sku-group">
+          <view v-if="!isCombo && skus.length > 1" class="space-y-2" data-qa="spec-sku-group">
             <view class="text-[11px] text-[#8E93A4]">规格</view>
             <view class="flex gap-2 flex-wrap">
               <view
@@ -181,26 +360,28 @@ function confirmAdd() {
           </view>
 
           <!-- 1.0.5 Batch 3 关联做法组（冰度 / 甜度 / 加料升级） -->
-          <view v-for="rg in recipes" :key="rg.id" class="space-y-2" :data-qa="'spec-recipe-' + rg.id">
-            <view class="flex items-center gap-1.5 text-[11px] text-[#8E93A4]">
-              <text>{{ rg.name }}</text>
-              <text v-if="rg.required" class="text-[10px]" style="color:#E06478;">必选</text>
-              <text v-if="rg.multiSelect" class="text-[10px] text-[#CFD6E6]">可多选</text>
+          <template v-if="!isCombo">
+            <view v-for="rg in recipes" :key="rg.id" class="space-y-2" :data-qa="'spec-recipe-' + rg.id">
+              <view class="flex items-center gap-1.5 text-[11px] text-[#8E93A4]">
+                <text>{{ rg.name }}</text>
+                <text v-if="rg.required" class="text-[10px]" style="color:#E06478;">必选</text>
+                <text v-if="rg.multiSelect" class="text-[10px] text-[#CFD6E6]">可多选</text>
+              </view>
+              <view class="flex gap-2 flex-wrap">
+                <view
+                  v-for="op in (rg.options || [])"
+                  :key="op.id"
+                  class="as-btn px-3.5 py-2 rounded-full text-xs text-center"
+                  :class="isRecipePicked(op.id) ? 'btn-silver' : 'btn-dark'"
+                  :data-qa="'spec-recipe-opt-' + op.id"
+                  @click="toggleRecipeOpt(rg, op)"
+                >{{ op.name }}{{ op.extraPrice > 0 ? ' +' + fmt(op.extraPrice) : '' }}</view>
+              </view>
             </view>
-            <view class="flex gap-2 flex-wrap">
-              <view
-                v-for="op in (rg.options || [])"
-                :key="op.id"
-                class="as-btn px-3.5 py-2 rounded-full text-xs text-center"
-                :class="isRecipePicked(op.id) ? 'btn-silver' : 'btn-dark'"
-                :data-qa="'spec-recipe-opt-' + op.id"
-                @click="toggleRecipeOpt(rg, op)"
-              >{{ op.name }}{{ op.extraPrice > 0 ? ` +${fmt(op.extraPrice)}` : '' }}</view>
-            </view>
-          </view>
+          </template>
 
           <!-- 旧版规格/口味选择 -->
-          <view v-if="m.specs && m.specs.length" class="space-y-2">
+          <view v-if="!isCombo && m.specs && m.specs.length" class="space-y-2">
             <view class="text-[11px] text-[#8E93A4]">{{ skus.length > 1 || recipes.length ? '备注' : '规格' }}</view>
             <view class="flex gap-2 flex-wrap">
               <view
@@ -236,7 +417,9 @@ function confirmAdd() {
         </view>
       </view>
 
-      <view class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center font-medium" data-qa="spec-confirm-add" @click="confirmAdd()">加入购物车 · {{ fmt(unitPrice * qty) }}</view>
+      <view class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center font-medium" data-qa="spec-confirm-add" @click="confirmAdd()">
+        {{ isCombo && comboMissingText ? comboMissingText : '加入购物车 · ' + fmt(unitPrice * qty) }}
+      </view>
     </view>
   </view>
 </template>

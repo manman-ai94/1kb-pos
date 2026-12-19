@@ -30,9 +30,52 @@ export function openGuestDrinkDetailModal(menuId) {
 }
 
 // chosenSpec 可以不传（原型里就是 guestAddCart('m1') 这么调的）；这个问号只是给类型检查看的
-export function guestAddCart(menuId, chosenSpec?, chosenRecipeIds?, chosenRecipeExtra?) {
+export function guestAddCart(menuId, chosenSpec?, chosenRecipeIds?, chosenRecipeExtra?, chosenComboPicks?, chosenComboLabel?) {
   const m = state.menu.find(x => x.id === menuId);
   if (!m) return false;
+  if (live.on && m.isCombo) {
+    if (m.soldOut || m.comboAvailable === false) {
+      showToast(m.comboUnavailableReason || '该套餐暂不可售', true);
+      return false;
+    }
+    if (!chosenComboPicks && m.comboDefaultSoldOut) {
+      openGuestDrinkDetailModal(menuId);
+      return false;
+    }
+    const cPicks = Array.isArray(chosenComboPicks) && chosenComboPicks.length ? chosenComboPicks : undefined;
+    const defSwapKey = (m._comboGroups || [])
+      .filter(g => Number(g.groupType) === 2)
+      .slice()
+      .sort((a, b) => Number(a.id) - Number(b.id))
+      .map(g => Number(g.id) + '=' + (g.items || []).filter(x => Number(x.qty || 0) > 0).sort((a, b) => Number(a.skuId) - Number(b.skuId)).map(x => `${Number(x.skuId)}:${Number(x.qty)}`).join(','))
+      .join(';');
+    const pickedKey = cPicks
+      ? [...cPicks]
+          .sort((a, b) => a.groupId - b.groupId)
+          .map(g => g.groupId + '=' + (g.items || []).filter(x => x.qty > 0).sort((a, b) => a.skuId - b.skuId).map(x => `${x.skuId}:${x.qty}`).join(','))
+          .join(';')
+      : '';
+    const cKey = (!pickedKey || (defSwapKey && pickedKey === defSwapKey)) ? 'def' : pickedKey;
+    const key = menuId + '__combo:' + cKey;
+    let displaySpec = chosenComboLabel || '';
+    if (!displaySpec) {
+      const parts = [];
+      (m._comboGroups || []).forEach(g => {
+        (g.items || []).forEach(it => {
+          if (Number(it.qty || 0) > 0) {
+            const sk = it.skuName && it.skuName !== '份' ? `(${it.skuName})` : '';
+            parts.push(`${it.productName}${sk}×${it.qty}`);
+          }
+        });
+      });
+      displaySpec = parts.length > 4 ? parts.slice(0, 4).join(' + ') + ' 等' : (parts.join(' + ') || '标准套餐');
+    }
+    if (!state.guestCart[key]) {
+      state.guestCart[key] = { menuId, spec: displaySpec, displaySpec, extra: 0, qty: 0, comboPicks: cPicks };
+    }
+    state.guestCart[key].qty += 1;
+    return true;
+  }
   let recipeIds = chosenRecipeIds;
   let recipeExtra = Number(chosenRecipeExtra || 0);
   let recipeLabel = '';
@@ -165,7 +208,7 @@ export function openFlavorRadarModal() {
 // 弹层 overlays/CrossTableGift.vue
 export function openCrossTableGiftModal() {
   const neighbors = state.tables.filter(t => (t.status === 'occupied' || t.status === 'precheck') && t.id !== state.guestTableId);
-  const giftMenu = state.menu.filter(m => !m.isGroupPkg && !m.isBottle && !m.soldOut && m.cat !== '小食'
+  const giftMenu = state.menu.filter(m => !m.isGroupPkg && !m.isCombo && !m.isBottle && !m.soldOut && m.cat !== '小食'
     && !(live.on && Array.isArray(m._recipes) && m._recipes.some(g => g.required && !(g.options || []).some(o => o.isDefault))));
   const f = state.crossGiftForm;
 

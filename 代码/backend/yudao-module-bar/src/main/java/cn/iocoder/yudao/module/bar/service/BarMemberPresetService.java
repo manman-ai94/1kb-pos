@@ -101,6 +101,9 @@ public class BarMemberPresetService {
                     if (prod == null) {
                         throw exception(PRODUCT_NOT_EXISTS);
                     }
+                    if (java.util.Objects.equals(prod.getProductType(), BarProductDO.TYPE_COMBO)) {
+                        throw exception(COMBO_NESTING_FORBIDDEN);
+                    }
                     int qty = Math.min(20, Math.max(1, cd.quantity()));
                     int days = Math.min(3650, Math.max(0, cd.validDays()));
                     cleanCoupons.add(new CouponDef(prod.getId(), prod.getName(), qty, days));

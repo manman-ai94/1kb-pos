@@ -29,7 +29,7 @@ const delAsk = ref(false)
 const val = (e: any) => String((e && e.detail && e.detail.value) || '')
 
 const menuProducts = computed<any[]>(() =>
-  (state.menu || []).filter((m: any) => !m.isGroupPkg && m._id).filter((m: any) => {
+  (state.menu || []).filter((m: any) => !m.isGroupPkg && !m.isCombo && m._id).filter((m: any) => {
     const kw = pickQuery.value.trim().toLowerCase()
     return !kw || String(m.name || '').toLowerCase().includes(kw)
   })

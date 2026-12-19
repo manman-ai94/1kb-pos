@@ -291,6 +291,7 @@ public class BarMemberCouponService {
         Long batchId = orderService.placeOrder(orderId, List.of(pi), "商品券核销 " + code, placeRid, false);
         BarOrderItemDO placed = itemMapper.selectOne(new LambdaQueryWrapperX<BarOrderItemDO>()
                 .eq(BarOrderItemDO::getBatchId, batchId)
+                .eq(BarOrderItemDO::getKind, BarOrderItemDO.KIND_NORMAL)
                 .orderByDesc(BarOrderItemDO::getId)
                 .last("LIMIT 1"));
         if (placed == null) {

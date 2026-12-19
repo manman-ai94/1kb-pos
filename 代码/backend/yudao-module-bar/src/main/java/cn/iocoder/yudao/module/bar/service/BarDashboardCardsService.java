@@ -170,8 +170,8 @@ public class BarDashboardCardsService {
                 pa.soldAmount += amt;
             }
 
-            // (C) 出品状况（#11c）：单品名称 + 出品数量（销售数量 + 赠送数量，退品不计入；含单点与套餐子杯，不含套餐壳行）
-            if ((kind == BarOrderItemDO.KIND_NORMAL || kind == BarOrderItemDO.KIND_IN_SET) && activeQty > 0) {
+            // (C) 出品状况（#11c）：单品名称 + 出品数量（销售数量 + 赠送数量，退品不计入；含普通单点与套餐子杯，不含团购/店内套餐父壳行）
+            if (BarOrderItemDO.countsForOps(it) && activeQty > 0) {
                 Long pid = it.getProductId() != null ? it.getProductId() : -Math.abs((long) Objects.hashCode(it.getProductName()));
                 BarProductDO p = it.getProductId() != null ? prodById.get(it.getProductId()) : null;
                 Long cid = p != null ? p.getCategoryId() : 0L;

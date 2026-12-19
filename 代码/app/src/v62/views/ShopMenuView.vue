@@ -5,7 +5,7 @@
 defineOptions({ options: { virtualHost: true } })
 import { computed, ref } from 'vue'
 import { state as coreState, fmt, showToast } from '../core'
-import { live, shopToggleSoldOut, shopCommNote, shopBatchUpdateDrinks } from '../live'
+import { live, shopToggleSoldOut, shopCommNote, shopBatchUpdateDrinks, shopIsOwner, shopPerfOn } from '../live'
 import { openEditDrinkModal, openShopScreen } from '../logic/shop63'
 import { img } from '@/utils/format'
 
@@ -15,12 +15,32 @@ const all = computed<any[]>(() => shop.value.products || [])
 const cats = computed<any[]>(() => shop.value.cats || [])
 
 const cat = ref(0)
+const typeFilter = ref<number>(0) // 0 全部 1 单品 2 套餐
+const singleCnt = computed(() => all.value.filter((x: any) => !x.isCombo).length)
+const comboCnt = computed(() => all.value.filter((x: any) => !!x.isCombo).length)
 const list = computed<any[]>(() =>
-  (cat.value === 0 ? all.value : all.value.filter((m: any) => m.catId === cat.value))
+  all.value
+    .filter((m: any) => {
+      if (typeFilter.value === 1 && m.isCombo) return false
+      if (typeFilter.value === 2 && !m.isCombo) return false
+      if (cat.value !== 0 && m.catId !== cat.value) return false
+      return true
+    })
     .map((m: any) => ({ ...m, note: shopCommNote(m.id) })),
 )
 const onCnt = computed(() => all.value.filter((x: any) => !x.soldOut && !x.off).length)
 const outCnt = computed(() => all.value.filter((x: any) => x.soldOut).length)
+
+function comboSummary(m: any): string {
+  const gs: any[] = Array.isArray(m.comboGroups) ? m.comboGroups : []
+  if (!gs.length) return '未配明细'
+  const fixedCnt = gs.filter((g: any) => Number(g.groupType) === 1).reduce((s: number, g: any) => s + (Array.isArray(g.items) ? g.items.length : 0), 0)
+  const swapCnt = gs.filter((g: any) => Number(g.groupType) === 2).length
+  const parts: string[] = []
+  if (fixedCnt > 0) parts.push(`${fixedCnt} 项固定`)
+  if (swapCnt > 0) parts.push(`${swapCnt} 组换品`)
+  return parts.join(' + ') || `${gs.length} 组`
+}
 
 // 批量调整模式
 const batchMode = ref(false)
@@ -38,6 +58,23 @@ const bOrderPerf = ref<boolean | null>(null)
 const bMktPerf = ref<boolean | null>(null)
 const bMinSpend = ref<boolean | null>(null)
 const bMemberPay = ref<number | null>(null)
+const canEditComm = computed(() => shopIsOwner() && shopPerfOn())
+const bCommMode = ref<number | null>(null)
+const bCommAmtYuan = ref<string>('')
+const bCommRatePct = ref<string>('5')
+const pickedOnlyCombos = computed<boolean>(() =>
+  pickedIds.value.length > 0 && pickedIds.value.every((id) => {
+    const p = all.value.find((x: any) => x.id === id)
+    return !!(p && p.isCombo)
+  }),
+)
+const pickedHasCombos = computed<boolean>(() =>
+  pickedIds.value.some((id) => {
+    const p = all.value.find((x: any) => x.id === id)
+    return !!(p && p.isCombo)
+  }),
+)
+const val = (e: any) => String((e && e.detail && e.detail.value) || '')
 
 const STATIONS = [
   { id: 1, label: '吧台' },
@@ -105,6 +142,9 @@ function resetBatchFields() {
   bMktPerf.value = null
   bMinSpend.value = null
   bMemberPay.value = null
+  bCommMode.value = null
+  bCommAmtYuan.value = ''
+  bCommRatePct.value = '5'
 }
 
 function openBatchSheet() {
@@ -148,6 +188,37 @@ function submitBatch() {
   if (bMemberPay.value != null) {
     payload.memberPayPolicy = bMemberPay.value
     summary.push(`会员卡→${bMemberPay.value === 1 ? '仅本金' : bMemberPay.value === 2 ? '仅赠金' : bMemberPay.value === 3 ? '禁卡' : '全卡'}`)
+  }
+  if (canEditComm.value && bCommMode.value != null) {
+    if (bCommMode.value === 1) {
+      const raw = bCommAmtYuan.value.trim()
+      if (!/^\d+(\.\d{1,2})?$/.test(raw)) {
+        showToast('固定提成请填正确金额（最多 2 位小数）', true)
+        return
+      }
+      const fenVal = Math.round(Number(raw) * 100)
+      if (fenVal < 0 || fenVal > 1000000) {
+        showToast('固定提成范围 0–10000 元', true)
+        return
+      }
+      payload.commissionMode = 1
+      payload.commissionAmount = fenVal
+      summary.push(`提成→固定¥${raw}/份`)
+    } else if (bCommMode.value === 2) {
+      const raw = bCommRatePct.value.trim()
+      const pct = Number(raw)
+      const bp = Math.round(pct * 100)
+      if (!/^\d+(\.\d{1,2})?$/.test(raw) || !Number.isFinite(pct) || bp < 0 || bp > 5000 || bp % 50 !== 0) {
+        showToast('提成比例填 0%–50%，步长 0.5%', true)
+        return
+      }
+      payload.commissionMode = 2
+      payload.commissionRateBp = bp
+      summary.push(`提成→比例${raw}%`)
+    } else {
+      payload.commissionMode = 0
+      summary.push('提成→跟随全店')
+    }
   }
   if (!summary.length) {
     showToast('请至少点选一项要修改的设置', true)
@@ -206,7 +277,16 @@ function submitBatch() {
         <view v-for="c in cats" :key="c.id" class="k63-sm-chip" :class="cat === c.id ? 'k63-sm-chip-on' : ''" :data-qa="'shop-menu-cat-' + c.id" @click="cat = c.id">{{ c.name }}</view>
       </view>
       <view v-if="batchMode" class="k63-sm-add-btn" data-qa="shop-menu-pick-all" @click="pickAllVisible()">全选本类</view>
-      <view v-else class="k63-sm-add-btn" data-qa="shop-menu-add" @click="openEditDrinkModal(0)">+ 上新商品</view>
+      <view v-else class="flex items-center gap-1.5 shrink-0">
+        <view class="k63-sm-add-btn sm-add-combo" data-qa="shop-menu-add-combo" @click="openEditDrinkModal(0, 1)">+ 套餐</view>
+        <view class="k63-sm-add-btn" data-qa="shop-menu-add" @click="openEditDrinkModal(0, 0)">+ 单品</view>
+      </view>
+    </view>
+
+    <view class="px-[18px] pb-2 flex items-center gap-1.5" data-qa="shop-menu-type-bar">
+      <view class="sm-type-pill" :class="typeFilter === 0 ? 'sm-type-pill-on' : ''" data-qa="shop-menu-type-all" @click="typeFilter = 0">全部 {{ all.length }}</view>
+      <view class="sm-type-pill" :class="typeFilter === 1 ? 'sm-type-pill-on' : ''" data-qa="shop-menu-type-single" @click="typeFilter = 1">单品 {{ singleCnt }}</view>
+      <view class="sm-type-pill" :class="typeFilter === 2 ? 'sm-type-pill-on' : ''" data-qa="shop-menu-type-combo" @click="typeFilter = 2">套餐 {{ comboCnt }}</view>
     </view>
 
     <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
@@ -219,7 +299,7 @@ function submitBatch() {
           :data-qa="'shop-menu-row-' + m.id"
           @click="batchMode ? togglePick(m.id) : null"
         >
-          <view class="flex items-center gap-2.5 min-w-0 flex-1" :data-qa="'shop-menu-edit-' + m.id" @click="!batchMode && openEditDrinkModal(m.id)">
+          <view class="flex items-center gap-2.5 min-w-0 flex-1" :data-qa="'shop-menu-edit-' + m.id" @click="!batchMode && openEditDrinkModal(m.id, m.isCombo ? 1 : 0)">
             <view v-if="batchMode" class="sm-check" :class="isPicked(m.id) ? 'sm-check-on' : ''">{{ isPicked(m.id) ? '✓' : '' }}</view>
             <view class="sm-thumb shrink-0">
               <image v-if="m.picUrl" :src="img(m.picUrl)" mode="aspectFill" class="sm-thumb-img" />
@@ -227,10 +307,13 @@ function submitBatch() {
             </view>
             <view class="min-w-0 flex-1">
               <view class="flex items-center gap-1.5 flex-wrap">
+                <text v-if="m.isCombo" class="sm-tag-combo">套餐</text>
                 <text class="text-[13.5px] font-medium text-[#F4F6FA] truncate">{{ m.name }}</text>
-                <text v-if="m.skuCount > 1" class="sm-tag-silver">{{ m.skuCount }}规格</text>
-                <text v-if="storageLabel(m.storagePolicy)" class="k63-sm-perm k63-sm-perm-amber">{{ storageLabel(m.storagePolicy) }}</text>
+                <text v-if="!m.isCombo && m.skuCount > 1" class="sm-tag-silver">{{ m.skuCount }}规格</text>
+                <text v-if="!m.isCombo && storageLabel(m.storagePolicy)" class="k63-sm-perm k63-sm-perm-amber">{{ storageLabel(m.storagePolicy) }}</text>
                 <text v-if="m.soldOut" class="k63-sm-perm k63-sm-perm-red">已沽清</text>
+                <text v-else-if="m.isCombo && m.comboAvailable === false" class="k63-sm-perm k63-sm-perm-red">组件售罄</text>
+                <text v-else-if="m.isCombo && m.comboDefaultSoldOut" class="k63-sm-perm k63-sm-perm-amber">默认估清</text>
                 <text v-if="m.off" class="k63-sm-perm">已下架</text>
                 <text v-if="!m.allowSale" class="k63-sm-perm k63-sm-perm-red">禁售</text>
                 <text v-else-if="!m.allowQrOrder" class="k63-sm-perm">禁扫码</text>
@@ -238,16 +321,21 @@ function submitBatch() {
               <view class="text-[10.5px] text-[#7D8498] mt-0.5 flex items-center gap-1.5 flex-wrap">
                 <text>{{ m.cat }}</text>
                 <text>·</text>
-                <text>{{ stationLabel(m.stationId) }}</text>
+                <text v-if="m.isCombo">{{ comboSummary(m) }}</text>
+                <text v-else>{{ stationLabel(m.stationId) }}</text>
                 <text v-if="!m.countMinSpend">· 不计低消</text>
                 <text v-if="m.memberPayPolicy === 1">· 仅本金</text>
+                <text v-else-if="m.memberPayPolicy === 2">· 仅赠金</text>
                 <text v-else-if="m.memberPayPolicy === 3">· 禁会员卡</text>
                 <text v-if="m.note">· {{ m.note }}</text>
+              </view>
+              <view v-if="m.isCombo && m.comboWarnings && m.comboWarnings.length" class="text-[10px] text-[#E06478] mt-0.5 truncate">
+                ⚠ {{ m.comboWarnings[0] }}
               </view>
             </view>
           </view>
           <view class="flex items-center gap-2 shrink-0">
-            <view class="text-right" @click="!batchMode && openEditDrinkModal(m.id)">
+            <view class="text-right" @click="!batchMode && openEditDrinkModal(m.id, m.isCombo ? 1 : 0)">
               <text class="font-mono-num text-[15px] font-medium text-[#E5E8F0]">{{ fmt(m.skuCount > 1 ? m.minPrice : m.price) }}</text>
               <text v-if="m.skuCount > 1" class="text-[9.5px] text-[#7D8498]">起</text>
             </view>
@@ -301,15 +389,15 @@ function submitBatch() {
               </view>
             </view>
 
-            <view class="space-y-1.5">
-              <view class="text-[11px] text-[#8E95A8]">出品部门</view>
+            <view v-if="!pickedOnlyCombos" class="space-y-1.5">
+              <view class="text-[11px] text-[#8E95A8]">出品部门{{ pickedHasCombos ? '（仅对单品生效）' : '' }}</view>
               <view class="flex gap-2">
                 <view v-for="st in STATIONS" :key="st.id" class="sm-bchip" :class="bStationId === st.id ? 'sm-bchip-on' : ''" @click="bStationId = bStationId === st.id ? null : st.id">{{ st.label }}</view>
               </view>
             </view>
 
-            <view class="space-y-1.5">
-              <view class="text-[11px] text-[#8E95A8]">存酒类型</view>
+            <view v-if="!pickedOnlyCombos" class="space-y-1.5">
+              <view class="text-[11px] text-[#8E95A8]">存酒类型{{ pickedHasCombos ? '（套餐始终不可存）' : '' }}</view>
               <view class="flex gap-2">
                 <view v-for="sp in STORAGE_OPTS" :key="sp.id" class="sm-bchip" :class="bStoragePolicy === sp.id ? 'sm-bchip-on' : ''" @click="bStoragePolicy = bStoragePolicy === sp.id ? null : sp.id">{{ sp.label }}</view>
               </view>
@@ -319,6 +407,37 @@ function submitBatch() {
               <view class="text-[11px] text-[#8E95A8]">会员卡结账限制</view>
               <view class="flex gap-2">
                 <view v-for="mp in MEMBER_PAY_OPTS" :key="mp.id" class="sm-bchip" :class="bMemberPay === mp.id ? 'sm-bchip-on' : ''" @click="bMemberPay = bMemberPay === mp.id ? null : mp.id">{{ mp.label }}</view>
+              </view>
+            </view>
+
+            <view v-if="canEditComm" class="space-y-1.5">
+              <view class="text-[11px] text-[#8E95A8]">服务员提成（自动写入新版规则）</view>
+              <view class="flex gap-2 flex-wrap">
+                <view class="sm-bchip" :class="bCommMode === 0 ? 'sm-bchip-on' : ''" @click="bCommMode = bCommMode === 0 ? null : 0">跟随全店</view>
+                <view class="sm-bchip" :class="bCommMode === 1 ? 'sm-bchip-on' : ''" @click="bCommMode = bCommMode === 1 ? null : 1">固定金额(元)</view>
+                <view class="sm-bchip" :class="bCommMode === 2 ? 'sm-bchip-on' : ''" @click="bCommMode = bCommMode === 2 ? null : 2">按比例(%)</view>
+              </view>
+              <view v-if="bCommMode === 1" class="flex items-center gap-2 pt-1">
+                <input
+                  type="digit"
+                  :value="bCommAmtYuan"
+                  placeholder="每份提成（元，0=不提成）"
+                  placeholder-style="color:#6A6E80"
+                  class="sm-binp font-mono-num flex-1"
+                  @input="bCommAmtYuan = val($event)"
+                />
+                <text class="text-[11px] text-[#8E95A8]">元/份</text>
+              </view>
+              <view v-if="bCommMode === 2" class="flex items-center gap-2 pt-1">
+                <input
+                  type="digit"
+                  :value="bCommRatePct"
+                  placeholder="0–50，步长 0.5"
+                  placeholder-style="color:#6A6E80"
+                  class="sm-binp font-mono-num flex-1"
+                  @input="bCommRatePct = val($event)"
+                />
+                <text class="text-[11px] text-[#8E95A8]">%</text>
               </view>
             </view>
 
@@ -430,6 +549,44 @@ function submitBatch() {
   background: rgba(207, 214, 230, 0.14);
   color: #DCE1EC;
   font-size: 9.5px;
+}
+.sm-tag-combo {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(196, 37, 61, 0.24);
+  border: 0.5px solid rgba(224, 100, 120, 0.45);
+  color: #FFF5F7;
+  font-size: 9.5px;
+  font-weight: 600;
+}
+.sm-add-combo {
+  background: rgba(207, 214, 230, 0.12);
+  border: 0.5px solid rgba(229, 232, 240, 0.26);
+  color: #E5E8F0;
+}
+.sm-type-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 0.5px solid rgba(255, 255, 255, 0.08);
+  color: #8E95A8;
+  font-size: 10.5px;
+}
+.sm-type-pill-on {
+  background: rgba(207, 214, 230, 0.16);
+  border-color: rgba(229, 232, 240, 0.45);
+  color: #FFFFFF;
+  font-weight: 600;
+}
+.sm-binp {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 10px;
+  background: #08080C;
+  border: 0.5px solid rgba(255, 255, 255, 0.12);
+  font-size: 12px;
+  color: #F4F6FA;
+  box-sizing: border-box;
 }
 .sm-batch-bar {
   position: absolute;

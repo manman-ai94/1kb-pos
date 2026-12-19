@@ -602,4 +602,13 @@ public interface ErrorCodeConstants {
     ErrorCode MERCHANT_APPLY_PRECHECK_FAILED = new ErrorCode(1_100_054_014, "进件资料尚未通过 AI+规则预审，请先按提示补正后再提交");
     ErrorCode MERCHANT_APPLY_STATUS_INVALID = new ErrorCode(1_100_054_015, "当前进件单状态不允许执行此操作");
 
+    // ========== 1.0.5 Batch 4B 店内商品套餐与换品组 1_100_055_xxx ==========
+    ErrorCode COMBO_NESTING_FORBIDDEN = new ErrorCode(1_100_055_001, "套餐组件只能选择普通单品，禁止套餐套娃");
+    ErrorCode COMBO_GROUPS_EMPTY = new ErrorCode(1_100_055_002, "商品套餐至少要添加一个固定商品或换品组");
+    ErrorCode COMBO_PICK_INVALID = new ErrorCode(1_100_055_003, "套餐换品组所选数量不正确：{}");
+    ErrorCode COMBO_SWAP_NOT_ALLOWED = new ErrorCode(1_100_055_004, "店内商品套餐及套餐内杯品暂不支持售后换品，请整份退单后重下");
+    ErrorCode COMBO_PRODUCT_TYPE_IMMUTABLE = new ErrorCode(1_100_055_005, "商品类型（单品/套餐）建好后不可互转");
+    ErrorCode COMBO_COMPONENT_UNAVAILABLE = new ErrorCode(1_100_055_006, "套餐内商品「{}」已下架、停售或估清，请重新确认");
+    ErrorCode COMBO_CROSS_GIFT_NOT_ALLOWED = new ErrorCode(1_100_055_007, "店内套餐暂不支持跨桌赠酒，请选择单品");
+
 }

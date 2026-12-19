@@ -55,7 +55,7 @@ const oldTotal = computed<number>(() =>
 )
 
 const availableProducts = computed<any[]>(() =>
-  (state.menu || []).filter((m: any) => !m.isGroupPkg && !m.soldOut && m._id)
+  (state.menu || []).filter((m: any) => !m.isGroupPkg && !m.isCombo && !m.soldOut && m._id)
 )
 const cats = computed<string[]>(() => {
   const set = new Set<string>()

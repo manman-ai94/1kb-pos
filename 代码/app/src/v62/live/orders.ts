@@ -18,9 +18,21 @@ export function specsFor(m: any, chosen?: string) {
     return { group: g.name, option: (hit || g.options[0]).name, _delta: (hit || g.options[0]).priceDelta || 0 }
   })
 }
-export function quickAddDraft(menuId: string, spec?: string, hold?: boolean, qty = 1, skuId?: number, recipeOptionIds?: number[]) {
+export function quickAddDraft(
+  menuId: string,
+  spec?: string,
+  hold?: boolean,
+  qty = 1,
+  skuId?: number,
+  recipeOptionIds?: number[],
+  comboPicks?: { groupId: number; items: { skuId: number; qty: number }[] }[],
+  comboSpecText?: string,
+) {
   const m: any = state.menu.find((x: any) => x.id === menuId)
-  if (!m || m.soldOut) return
+  if (!m || m.soldOut) {
+    if (m && m.isCombo && m.comboUnavailableReason) showToast(m.comboUnavailableReason, true)
+    return
+  }
   const addQty = Math.max(1, Number(qty) || 1)
   if (m.isGroupPkg) {
     const setPicks: any[] = []
@@ -31,6 +43,62 @@ export function quickAddDraft(menuId: string, spec?: string, hold?: boolean, qty
     } else {
       ;(state.orderDraft as any[]).push({ uid: 'd' + Date.now() + Math.random().toString(36).slice(2, 6), menuId: m.id, name: m.name, spec: m.specs[0], qty: addQty, price: m.price, state: 'served', gifted: false, paidOnline: false, isBottle: false, isGroupPkg: true, rushed: false, _gid: m._gid, _picks: setPicks })
     }
+    return
+  }
+  // 1.0.5 Batch 4B：店内商品套餐——默认全有货支持暗场一指直下，默认项估清则自动弹抽屉让服务员换选
+  if (m.isCombo) {
+    if (comboPicks == null && m.comboDefaultSoldOut) {
+      const tAny = tmp as any
+      tAny.specQty = addQty
+      tAny.specHold = !!hold
+      openOverlay('OrderSpecModal', { menuId: m.id })
+      return
+    }
+    const skusC: any[] = Array.isArray(m._skus) ? m._skus : []
+    const defSku = skusC.find((s: any) => s.isDefault && !s.soldOut) || skusC.find((s: any) => !s.soldOut) || skusC[0]
+    const resolvedSkuId = defSku && defSku.id ? Number(defSku.id) : undefined
+    const basePrice = defSku && defSku.price != null ? defSku.price : m.price
+    const st = hold ? 'held' : 'served'
+    const defSwapKey = (m._comboGroups || [])
+      .filter((g: any) => Number(g.groupType) === 2)
+      .slice()
+      .sort((a: any, b: any) => Number(a.id) - Number(b.id))
+      .map((g: any) => Number(g.id) + '=' + (g.items || []).filter((x: any) => Number(x.qty || 0) > 0).sort((a: any, b: any) => Number(a.skuId) - Number(b.skuId)).map((x: any) => `${Number(x.skuId)}:${Number(x.qty)}`).join(','))
+      .join(';')
+    const pickedKey = comboPicks && comboPicks.length
+      ? comboPicks
+          .slice()
+          .sort((a, b) => a.groupId - b.groupId)
+          .map((g) => g.groupId + '=' + (g.items || []).filter((x) => x.qty > 0).sort((a, b) => a.skuId - b.skuId).map((x) => `${x.skuId}:${x.qty}`).join(','))
+          .join(';')
+      : ''
+    const cKey = (!pickedKey || (defSwapKey && pickedKey === defSwapKey)) ? 'default' : pickedKey
+    let labelText = comboSpecText || ''
+    if (!labelText) {
+      const parts: string[] = []
+      ;(m._comboGroups || []).forEach((g: any) => {
+        ;(g.items || []).forEach((it: any) => {
+          if (Number(it.qty || 0) > 0) {
+            const sk = it.skuName && it.skuName !== '份' ? `(${it.skuName})` : ''
+            parts.push(`${it.productName}${sk}×${it.qty}`)
+          }
+        })
+      })
+      labelText = parts.length > 4 ? parts.slice(0, 4).join(' + ') + ' 等' : (parts.join(' + ') || '店内套餐')
+    }
+    const exist = (state.orderDraft as any[]).find((d: any) =>
+      d.menuId === m.id && d.state === st && String(d._cKey || '') === cKey && !d.isGroupPkg,
+    )
+    if (exist) {
+      exist.qty += addQty
+      return
+    }
+    ;(state.orderDraft as any[]).push({
+      uid: 'd' + Date.now() + Math.random().toString(36).slice(2, 6),
+      menuId: m.id, name: m.name, spec: labelText, qty: addQty, price: basePrice,
+      state: st, gifted: false, paidOnline: false, isBottle: false, isGroupPkg: false, isCombo: true, rushed: false,
+      _pid: m._id, _skuId: resolvedSkuId, _specs: [], _comboPicks: comboPicks && comboPicks.length ? comboPicks : undefined, _cKey: cKey,
+    })
     return
   }
   const skus: any[] = Array.isArray(m._skus) ? m._skus : []
@@ -120,9 +188,9 @@ export async function submitOrderDraft(goCheckout = false, prepay = false): Prom
   state.orderDraft.forEach((d: any) => {
     if (d._gid) { const k = 'g' + d._gid; if (merged[k]) merged[k].quantity += d.qty; else merged[k] = { grouponId: d._gid, quantity: d.qty, picks: d._picks && d._picks.length ? d._picks : undefined }; return }
     const hold = d.state === 'held'
-    const key = d._pid + '|' + (d._skuId || '') + '|' + (d._rKey || '') + '|' + d._specs.map((s: any) => s.option).join('|') + (hold ? '|hold' : '')
+    const key = d._pid + '|' + (d._skuId || '') + '|' + (d._rKey || '') + '|' + (d._cKey || '') + '|' + (d._specs || []).map((s: any) => s.option).join('|') + (hold ? '|hold' : '')
     if (merged[key]) merged[key].quantity += d.qty
-    else merged[key] = { productId: d._pid, skuId: d._skuId || undefined, quantity: d.qty, specs: d._specs, recipeOptionIds: d._recipeIds, hold: hold || undefined }
+    else merged[key] = { productId: d._pid, skuId: d._skuId || undefined, quantity: d.qty, specs: d._specs, recipeOptionIds: d._recipeIds, comboPicks: d._comboPicks, hold: hold || undefined }
   })
   const cnt = state.orderDraft.reduce((s: number, d: any) => s + (Number(d.qty) || 1), 0)
   live.busy = true
@@ -183,9 +251,9 @@ export async function submitGiftDraft() {
   const merged: Record<string, any> = {}
   state.orderDraft.forEach((d: any) => {
     if (d._gid) return
-    const key = d._pid + '|' + (d._skuId || '') + '|' + (d._rKey || '') + '|' + (d._specs || []).map((s: any) => s.option).join('|')
+    const key = d._pid + '|' + (d._skuId || '') + '|' + (d._rKey || '') + '|' + (d._cKey || '') + '|' + (d._specs || []).map((s: any) => s.option).join('|')
     if (merged[key]) merged[key].quantity += d.qty
-    else merged[key] = { productId: d._pid, skuId: d._skuId || undefined, quantity: d.qty, specs: d._specs || [], recipeOptionIds: d._recipeIds }
+    else merged[key] = { productId: d._pid, skuId: d._skuId || undefined, quantity: d.qty, specs: d._specs || [], recipeOptionIds: d._recipeIds, comboPicks: d._comboPicks }
   })
   const rows = Object.values(merged)
   if (!rows.length) return showToast('团购套餐不可赠送，请选择酒水', true)

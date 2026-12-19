@@ -172,6 +172,8 @@ public class BarOrderService {
     @Resource
     private BarRecipeService recipeService;
     @Resource
+    private BarComboService comboService;
+    @Resource
     private cn.iocoder.yudao.module.bar.dal.mysql.BarVoidRequestMapper voidRequestMapper;
     @Resource
     private ObjectProvider<BarPayChannelHook> channelHookProvider;
@@ -717,6 +719,10 @@ public class BarOrderService {
             if (item == null || nz(item.getQuantity()) - nz(item.getVoidQuantity()) <= 0) {
                 throw exception(ITEM_GONE);
             }
+            // 1.0.5 Batch 4B（Carbon P1-1）：严禁单独叫起套餐子杯，防止父子 held 状态分裂导致出品后退账实撕裂
+            if (BarOrderItemDO.kindOf(item.getKind()) == BarOrderItemDO.KIND_IN_SET) {
+                throw exception(GROUPON_ITEM_LOCKED);
+            }
             if (!Boolean.TRUE.equals(item.getHeld())) {
                 throw exception(ITEM_NOT_HELD);
             }
@@ -733,6 +739,12 @@ public class BarOrderService {
             upd.setId(itemId);
             upd.setHeld(false);
             itemMapper.updateById(upd);
+            if (BarOrderItemDO.isCombo(item)) {
+                itemMapper.update(null, new LambdaUpdateWrapper<BarOrderItemDO>()
+                        .eq(BarOrderItemDO::getOrderId, item.getOrderId())
+                        .eq(BarOrderItemDO::getParentId, itemId)
+                        .set(BarOrderItemDO::getHeld, false));
+            }
         });
     }
 
@@ -748,6 +760,10 @@ public class BarOrderService {
             if (item == null || nz(item.getQuantity()) - nz(item.getVoidQuantity()) <= 0) {
                 throw exception(ITEM_GONE);
             }
+            // 1.0.5 Batch 4B（Carbon P1-1）：严禁单独催套餐子杯，统一由套餐父行整套级联
+            if (BarOrderItemDO.kindOf(item.getKind()) == BarOrderItemDO.KIND_IN_SET) {
+                throw exception(GROUPON_ITEM_LOCKED);
+            }
             // 0.9.6 P2：与叫起对称，待补差/未付未出票批次禁止催单
             if (Boolean.TRUE.equals(item.getSwapDiffPending())) {
                 throw exception(SWAP_DIFF_PENDING_LOCKED);
@@ -758,10 +774,17 @@ public class BarOrderService {
                     throw exception(PREPAY_BATCH_LOCKED);
                 }
             }
+            LocalDateTime now = LocalDateTime.now();
             BarOrderItemDO upd = new BarOrderItemDO();
             upd.setId(itemId);
-            upd.setRushedAt(LocalDateTime.now());
+            upd.setRushedAt(now);
             itemMapper.updateById(upd);
+            if (BarOrderItemDO.isCombo(item)) {
+                itemMapper.update(null, new LambdaUpdateWrapper<BarOrderItemDO>()
+                        .eq(BarOrderItemDO::getOrderId, item.getOrderId())
+                        .eq(BarOrderItemDO::getParentId, itemId)
+                        .set(BarOrderItemDO::getRushedAt, now));
+            }
         });
     }
 
@@ -1384,16 +1407,21 @@ public class BarOrderService {
         for (PlaceItem item : items) {
             Entry entry = item.getGrouponId() != null
                     ? setEntry(item, target, owner, products)
-                    : new Entry(normalRow(item, target, owner, selfOrder), List.of());
-            // 6.2 挂起：先下单、晚点再叫吧台做（套餐不挂）；0.9.6 #4 先付后出票未结批次单点默认挂起待付清出票
+                    : productOrComboEntry(item, target, owner, selfOrder);
+            // 6.2 挂起：先下单、晚点再叫吧台做（团购套餐不挂）；0.9.6 #4 先付后出票未结批次单点/店内套餐默认挂起待付清出票
             if ((Boolean.TRUE.equals(item.getHold()) || (prepay && !backfill)) && !entry.isSet()) {
                 entry.row().setHeld(true);
+                for (BarOrderItemDO cup : entry.cups()) {
+                    cup.setHeld(true);
+                }
             }
             entries.add(entry);
             amount = Math.addExact(amount, entry.row().getAmount());
             if (entry.isSet()) {
                 setAmount = Math.addExact(setAmount, entry.row().getAmount());
-                // 这一轮"几份"说的是要出品的份数：套餐那一行不算，算下面的杯
+            }
+            if (entry.hasCups()) {
+                // 这一轮"几份"说的是要出品的份数：团购/店内套餐父行不算，算下面的子杯
                 for (BarOrderItemDO cup : entry.cups()) {
                     count = Math.addExact(count, cup.getQuantity());
                 }
@@ -1449,18 +1477,22 @@ public class BarOrderService {
         List<BarOrderItemDO> insertedForSoldout = new ArrayList<>();
         for (Entry entry : entries) {
             entry.row().setBatchId(batch.getId());
-            if (!entry.isSet()) {
+            if (!entry.hasCups()) {
                 pending.add(entry.row());
                 insertedForSoldout.add(entry.row());
                 continue;
             }
             insertRows(pending);
             itemMapper.insert(entry.row());
+            // 店内商品套餐父行保留真实 skuId，自身估清同样纳入并发扣减（团购套餐 productId=0 无 skuId）
+            if (!entry.isSet()) {
+                insertedForSoldout.add(entry.row());
+            }
             for (BarOrderItemDO cup : entry.cups()) {
                 cup.setBatchId(batch.getId());
                 cup.setParentId(entry.row().getId());
             }
-            // Carbon P1-3：团购套餐子杯行同样纳入并发估清扣减（防套餐击穿限量库存）
+            // Carbon P1-3 + Batch 4B：团购/店内套餐子杯行全部纳入并发估清扣减（按 sku_id ASC 原子锁防死锁超卖）
             List<BarOrderItemDO> cupCopy = new ArrayList<>(entry.cups());
             insertRows(new ArrayList<>(cupCopy));
             insertedForSoldout.addAll(cupCopy);
@@ -1593,14 +1625,19 @@ public class BarOrderService {
         return new NormalPreview(product, pickedSku, chosen, recipes, basePrice, unitPrice, fullSpecText);
     }
 
-    /** 一款酒的一行：单价按酒单 SKU/价格加规格加价与做法加价算，前端传什么价格都不认（1.0.5 Batch 1/3） */
-    private BarOrderItemDO normalRow(PlaceItem item, Long orderId, Long userId, boolean selfOrder) {
+    /** 1.0.5 Batch 4B：普通单品返回单行；店内商品套餐（productType=1）展开为 kind=0+isCombo=true 父行与 kind=2 子杯 */
+    private Entry productOrComboEntry(PlaceItem item, Long orderId, Long userId, boolean selfOrder) {
         NormalPreview np = previewNormalItem(item, selfOrder);
         BarProductDO product = np.product();
         BarProductSkuDO pickedSku = np.sku();
+        boolean isCombo = Objects.equals(product.getProductType(), BarProductDO.TYPE_COMBO);
+        BarComboService.ResolvedCombo resolved = isCombo
+                ? comboService.resolveOrderCombo(product, item.getQuantity(), item.getComboPicks(), selfOrder)
+                : null;
         BarOrderItemDO row = new BarOrderItemDO();
         row.setOrderId(orderId);
         row.setKind(BarOrderItemDO.KIND_NORMAL);
+        row.setIsCombo(isCombo);
         row.setProductId(product.getId());
         if (pickedSku != null) {
             row.setSkuId(pickedSku.getId());
@@ -1608,19 +1645,21 @@ public class BarOrderService {
         }
         row.setProductName(product.getName());
         row.setPicUrl(product.getPicUrl());
-        row.setSpecs(np.chosen());
-        row.setSpecText(np.specText());
+        row.setSpecs(isCombo ? List.of() : np.chosen());
+        row.setSpecText(isCombo ? resolved.getSpecText() : np.specText());
         row.setOrigUnitPrice(np.basePrice());
         row.setMemberUnitPrice(pickedSku != null && pickedSku.getMemberPrice() != null && pickedSku.getMemberPrice() > 0
                 ? pickedSku.getMemberPrice() : null);
-        row.setRecipeExtraUnit(np.recipes().getExtraUnit());
-        row.setRecipeSnapshot(np.recipes().getSnaps().isEmpty() ? null
+        row.setRecipeExtraUnit(isCombo ? 0 : np.recipes().getExtraUnit());
+        row.setRecipeSnapshot(isCombo || np.recipes().getSnaps().isEmpty() ? null
                 : cn.hutool.json.JSONUtil.toJsonStr(np.recipes().getSnaps()));
-        row.setUnitPrice(np.unitPrice());
+        row.setComboSnapshot(isCombo ? resolved.getSnapshotJson() : null);
+        int unitPrice = isCombo ? np.basePrice() : np.unitPrice();
+        row.setUnitPrice(unitPrice);
         row.setQuantity(item.getQuantity());
         row.setVoidQuantity(0);
         row.setGiftQuantity(0);
-        row.setAmount(Math.multiplyExact(np.unitPrice(), item.getQuantity()));
+        row.setAmount(Math.multiplyExact(unitPrice, item.getQuantity()));
         row.setMemberPriceOff(0);
         row.setOrderedBy(userId);
         row.setStationId(product.getStationId() != null ? product.getStationId() : BarProductDO.STATION_BAR);
@@ -1628,7 +1667,44 @@ public class BarOrderService {
         row.setCountOrderPerf(!Boolean.FALSE.equals(product.getCountOrderPerf()));
         row.setCountMktPerf(product.getCountMktPerf() != null ? product.getCountMktPerf() : !Boolean.FALSE.equals(product.getCommissionable()));
         row.setMemberPayPolicy(product.getMemberPayPolicy() != null ? product.getMemberPayPolicy() : BarOrderItemDO.MEMBER_PAY_ALL);
-        return row;
+
+        if (!isCombo) {
+            return new Entry(row, List.of());
+        }
+        List<BarOrderItemDO> cups = new ArrayList<>(resolved.getChildren().size());
+        for (BarComboService.ResolvedChild rc : resolved.getChildren()) {
+            BarOrderItemDO cup = new BarOrderItemDO();
+            cup.setOrderId(orderId);
+            cup.setKind(BarOrderItemDO.KIND_IN_SET);
+            cup.setIsCombo(false);
+            cup.setProductId(rc.getProductId());
+            cup.setSkuId(rc.getSkuId());
+            cup.setSkuName(rc.getSkuName());
+            cup.setProductName(rc.getProductName());
+            cup.setPicUrl(rc.getPicUrl());
+            cup.setSpecText(rc.getSkuName() != null && !"份".equals(rc.getSkuName()) ? rc.getSkuName() : "");
+            cup.setSpecs(List.of());
+            cup.setUnitPrice(0);
+            cup.setOrigUnitPrice(0);
+            cup.setRecipeExtraUnit(0);
+            cup.setQuantity(Math.multiplyExact(rc.getSetQty(), item.getQuantity()));
+            cup.setSetQty(rc.getSetQty());
+            cup.setVoidQuantity(0);
+            cup.setVoidMadeQuantity(0);
+            cup.setVoidGiftQuantity(0);
+            cup.setGiftQuantity(0);
+            cup.setAmount(0);
+            cup.setPromoOff(0);
+            cup.setMemberPriceOff(0);
+            cup.setOrderedBy(userId);
+            cup.setStationId(rc.getStationId());
+            cup.setCountMinSpend(false);
+            cup.setCountOrderPerf(false);
+            cup.setCountMktPerf(false);
+            cup.setMemberPayPolicy(BarOrderItemDO.MEMBER_PAY_ALL);
+            cups.add(cup);
+        }
+        return new Entry(row, cups);
     }
 
     /**
@@ -1741,6 +1817,9 @@ public class BarOrderService {
         BarProductDO product = product(productId, products);
         if (product == null) {
             throw exception(GROUPON_PRODUCT_GONE, savedName);
+        }
+        if (Objects.equals(product.getProductType(), BarProductDO.TYPE_COMBO)) {
+            throw exception(COMBO_NESTING_FORBIDDEN);
         }
         if (soldoutService.effectiveProductStatus(product) != BarProductDO.STATUS_ON_SALE || Boolean.FALSE.equals(product.getAllowSale())) {
             throw exception(PRODUCT_NOT_ON_SALE, product.getName());
@@ -1931,7 +2010,11 @@ public class BarOrderService {
                     ? "p" + i.getProductId() + "s" + (i.getSkuId() == null ? "0" : i.getSkuId()) + "x" + i.getQuantity()
                     : "p" + i.getProductId() + "x" + i.getQuantity();
             String rSig = canon.stream().map(String::valueOf).collect(Collectors.joining(","));
-            want.add(base + "r[" + rSig + "]");
+            String cSig = comboService.canonicalPicksSigForCompare(i.getProductId(), i.getComboPicks());
+            if (cSig == null) {
+                return false;
+            }
+            want.add(base + "r[" + rSig + "]c[" + cSig + "]");
         }
         Collections.sort(want);
         List<String> had = doneItems.stream()
@@ -1945,7 +2028,8 @@ public class BarOrderService {
                     String rSig = BarRecipeService.parseSnapshot(i.getRecipeSnapshot()).stream()
                             .map(BarRecipeService.RecipeSnap::getOptionId).filter(Objects::nonNull)
                             .distinct().sorted().map(String::valueOf).collect(Collectors.joining(","));
-                    return base + "r[" + rSig + "]";
+                    String cSig = BarOrderItemDO.isCombo(i) ? BarComboService.snapshotSwapSig(i.getComboSnapshot()) : "";
+                    return base + "r[" + rSig + "]c[" + cSig + "]";
                 })
                 .sorted().toList();
         return want.equals(had);
@@ -3969,11 +4053,14 @@ public class BarOrderService {
         boolean isSet() {
             return BarOrderItemDO.kindOf(row.getKind()) == BarOrderItemDO.KIND_SET;
         }
+        boolean hasCups() {
+            return cups != null && !cups.isEmpty();
+        }
     }
 
     /**
-     * 下单时的一样：一款酒（productId、几份、选了哪些规格），或者一份团购套餐（grouponId、几份、任选的组挑了哪几杯），两样只能有一样。
-     * 注意这里没有价格，价格由后端自己算（酒按酒单，套餐按团购项目上的团购价）
+     * 下单时的一样：一款酒（productId、几份、选了哪些规格），或一份店内商品套餐（productId、comboPicks），或者一份团购套餐（grouponId、picks）。
+     * 注意这里没有价格，价格由后端自己算（酒/店内套餐按酒单，团购套餐按团购项目上的团购价）
      */
     @Data
     public static class PlaceItem {
@@ -3989,6 +4076,8 @@ public class BarOrderService {
         private List<SpecInput> specs;
         /** 1.0.5 Batch 3：选中的做法选项 ID 列表 */
         private List<Long> recipeOptionIds;
+        /** 1.0.5 Batch 4B：店内商品套餐换品组选品列表（空则按组内默认数量下单） */
+        private List<BarComboService.ComboPickGroupReq> comboPicks;
         /** 团购套餐里任选的组挑了哪几杯。只给任选的组；固定的组不用传 */
         private List<Pick> picks;
     }

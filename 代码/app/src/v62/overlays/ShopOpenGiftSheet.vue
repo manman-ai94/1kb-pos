@@ -17,7 +17,7 @@ const qty = ref<number>(Math.max(1, Math.min(20, g.value.quantity || 1)))
 // 勾中的区域；一个都不勾就是全店
 const areaIds = ref<number[]>((g.value.areaIds || []).slice())
 // 能选的酒：没下架的。原来配的那一款要是下架了也列出来（不然看不出现在送的是什么）
-const picks = computed<any[]>(() => ((state.shop && state.shop.products) || []).filter((m: any) => !m.off || m.id === productId.value))
+const picks = computed<any[]>(() => ((state.shop && state.shop.products) || []).filter((m: any) => !m.isCombo && (!m.off || m.id === productId.value)))
 function toggleArea(id: number) {
   const i = areaIds.value.indexOf(id)
   if (i >= 0) areaIds.value = areaIds.value.filter((x) => x !== id)

@@ -74,6 +74,8 @@ public class BarGuestService {
     @Resource
     private BarRecipeService recipeService;
     @Resource
+    private BarComboService comboService;
+    @Resource
     private BarPaymentMapper paymentMapper;
     @Resource
     private BarOrderBatchMapper batchMapper;
@@ -144,11 +146,13 @@ public class BarGuestService {
             List<BarProductSkuDO> allSkus = skuMap.values().stream().flatMap(List::stream).toList();
             Map<Long, BarSoldoutService.EffectiveState> soldMap = soldoutService.effectiveMap(allSkus, prodMap);
             Map<Long, List<BarRecipeService.RecipeGroupVO>> recipeMap = recipeService.mapGroupsByProductIds(prodMap.keySet());
+            Map<Long, BarComboService.ComboMeta> comboMap = comboService.hydrateCombos(visibleProducts);
             List<Drink> drinks = new ArrayList<>();
             visibleProducts.forEach(p -> {
                 Drink d = new Drink();
                 d.setId(p.getId());
                 d.setCategoryId(p.getCategoryId());
+                d.setProductType(p.getProductType() != null ? p.getProductType() : BarProductDO.TYPE_SINGLE);
                 d.setName(p.getName());
                 d.setEnName(p.getEnName());
                 d.setPicUrl(p.getPicUrl());
@@ -194,6 +198,22 @@ public class BarGuestService {
                     d.setWindowText(rep.getWindowText());
                 }
                 d.setFeatured(Boolean.TRUE.equals(p.getFeatured()));
+                if (Objects.equals(p.getProductType(), BarProductDO.TYPE_COMBO)) {
+                    BarComboService.ComboMeta cm = comboMap.get(p.getId());
+                    if (cm != null) {
+                        d.setComboGroups(cm.getGroups());
+                        d.setComboAvailable(cm.isAvailable());
+                        d.setComboDefaultSoldOut(cm.isDefaultSoldOut());
+                        d.setComboUnavailableReason(cm.getUnavailableReason());
+                        if (!cm.isAvailable()) {
+                            d.setSoldOut(true);
+                        }
+                    } else {
+                        d.setComboGroups(List.of());
+                        d.setComboAvailable(false);
+                        d.setSoldOut(true);
+                    }
+                }
                 drinks.add(d);
             });
             m.setProducts(drinks);
@@ -505,12 +525,16 @@ public class BarGuestService {
             String openId = (useChannel && wxCode != null && !wxCode.isBlank()) ? wxCodeService.jscode2OpenId(wxCode) : null;
             String fromLabel = anonymous ? "神秘邻桌" : from.getNo() + " 桌";
             String note = message == null || message.isBlank() ? "今晚开心" : message.trim().substring(0, Math.min(40, message.trim().length()));
+            BarProductDO giftProd = productId == null ? null : productMapper.selectById(productId);
+            if (giftProd == null) {
+                throw exception(PRODUCT_NOT_EXISTS);
+            }
+            if (Objects.equals(giftProd.getProductType(), BarProductDO.TYPE_COMBO)) {
+                throw exception(COMBO_CROSS_GIFT_NOT_ALLOWED);
+            }
             // Helium P0-#3：真通道跨桌赠酒走独立支付意图（bar_pay_channel_txn），付款前绝不往受赠桌 B2 落批次/明细/待付单，彻底杜绝恶意锁死邻桌结账
             if (useChannel) {
-                BarProductDO prod = productId == null ? null : productMapper.selectById(productId);
-                if (prod == null) {
-                    throw exception(PRODUCT_NOT_EXISTS);
-                }
+                BarProductDO prod = giftProd;
                 if (Objects.equals(prod.getStatus(), BarProductDO.STATUS_OFF) || Boolean.FALSE.equals(prod.getAllowSale())) {
                     throw exception(PRODUCT_NOT_ON_SALE, prod.getName());
                 }
@@ -810,6 +834,9 @@ public class BarGuestService {
         permService.requireRefund();
         permService.requireVoid();
         BarOrderItemDO seen = itemId == null ? null : itemMapper.selectById(itemId);
+        if (seen != null && BarOrderItemDO.kindOf(seen.getKind()) == BarOrderItemDO.KIND_IN_SET) {
+            throw exception(GROUPON_ITEM_LOCKED);
+        }
         int left = seen == null ? 0 : nz(seen.getQuantity()) - nz(seen.getVoidQuantity());
         if (seen == null || !Boolean.TRUE.equals(seen.getPaidMark()) || seen.getCrossFrom() != null || left <= 0) {
             throw exception(SPLIT_ITEM_NOT_PAID);
@@ -832,6 +859,8 @@ public class BarGuestService {
                     || nz(cur.getQuantity()) - nz(cur.getVoidQuantity()) != left) {
                 throw exception(SPLIT_ITEM_NOT_PAID);
             }
+            // Carbon P0-1：调外部支付通道退款前先校存酒等退单前置钩子（含套餐子杯已存酒检查），杜绝通道已退钱但本地退单被拦截造成资金流失
+            adjustService.checkVoidBeforeRefund(seen.getOrderId(), itemId, left);
             BarPaymentDO curPay = payment == null ? null : paymentMapper.selectById(payment.getId());
             if (paidItemRefundAmount(curPay, cur) != amount) {
                 throw exception(PAY_CHANNEL_REFUND_RETRY);
@@ -1085,6 +1114,7 @@ public class BarGuestService {
     public static class Drink {
         private Long id;
         private Long categoryId;
+        private Integer productType;
         private String name;
         private String enName;
         private String picUrl;
@@ -1106,6 +1136,11 @@ public class BarGuestService {
         private String windowText;
         /** 置顶（主理人推荐） */
         private boolean featured;
+        /** 1.0.5 Batch 4B：店内商品套餐分组与可用态 */
+        private List<BarComboService.ComboGroupResp> comboGroups;
+        private Boolean comboAvailable;
+        private Boolean comboDefaultSoldOut;
+        private String comboUnavailableReason;
     }
 
     @Data

@@ -495,13 +495,15 @@ public class BarAdjustService {
         if (itemBatch != null && (Boolean.TRUE.equals(itemBatch.getPrepayPending()) || Boolean.TRUE.equals(itemBatch.getPrepayCanceled()))) {
             throw exception(PREPAY_BATCH_LOCKED);
         }
-        // 团购套餐：套餐里的杯不能单独动，套餐不能送（规矩见类开头）
+        // 团购套餐与店内商品套餐：子杯(KIND_IN_SET)严禁单独退/赠；团购套餐不可赠；店内套餐支持整份退/赠并联动子杯
         int kind = BarOrderItemDO.kindOf(item.getKind());
         if (kind == BarOrderItemDO.KIND_IN_SET) {
             throw exception(GROUPON_ITEM_LOCKED);
         }
-        boolean set = kind == BarOrderItemDO.KIND_SET;
-        if (set && !isVoid) {
+        boolean grouponSet = kind == BarOrderItemDO.KIND_SET;
+        boolean comboParent = BarOrderItemDO.isCombo(item);
+        boolean bundle = grouponSet || comboParent;
+        if (grouponSet && !isVoid) {
             throw exception(GROUPON_NO_GIFT);
         }
         if (!isVoid && req.promoId() == null && !req.bypassGiftCap()) {
@@ -531,13 +533,13 @@ public class BarAdjustService {
                 throw exception(ADJUST_QUANTITY_INVALID, max);
             }
         }
-        // 套餐收了券的那几份不能退，要先退券：退完剩下的份数不能少于这一行还有效的套餐券张数（普通读，这张单已经锁住）
-        if (set && item.getQuantity() - voided - quantity < couponQuery.recordedOf(orderId, item.getId())) {
+        // 团购套餐收了券的那几份不能退，要先退券：退完剩下的份数不能少于这一行还有效的套餐券张数（普通读，这张单已经锁住）
+        if (grouponSet && item.getQuantity() - voided - quantity < couponQuery.recordedOf(orderId, item.getId())) {
             throw exception(GROUPON_VOID_RECORDED);
         }
         // 退单之前问一下增值模块（现在只有存酒：从单上存起来的那几瓶不能退，要先在存酒里作废，见 BarVoidCheckHook）
         if (isVoid) {
-            checkVoid(order, item, set, quantity);
+            checkVoid(order, item, bundle, quantity);
         }
         // 退单先退要收钱的，不够退的从送出去的里面退；选了"只退送的"就全从送出去的里面退
         int fromGift = !isVoid ? 0 : giftPart ? quantity : Math.max(0, quantity - oldCharged);
@@ -585,33 +587,38 @@ public class BarAdjustService {
         if (isVoid && req.allowPaidMark() && Boolean.TRUE.equals(item.getPaidMark()) && newCharged <= 0) {
             itemUpdate.setPaidMark(false);
         }
-        if (afterMade && !set) {
+        if (afterMade && !bundle) {
             itemUpdate.setVoidMadeQuantity(Math.addExact(nz(item.getVoidMadeQuantity()), quantity));
         }
         if (fromGift > 0) {
             itemUpdate.setVoidGiftQuantity(Math.addExact(nz(item.getVoidGiftQuantity()), fromGift));
         }
         itemMapper.updateById(itemUpdate);
-        // 退套餐：下面每一杯跟着退"几份 × set_qty"杯（杯的金额本来是 0，不用改钱）；出品后退的，杯上一起记
+        // 退套餐（团购/店内）：下面每一杯跟着退"几份 × set_qty"杯；赠送店内套餐时同步子杯 giftQuantity 作展示标记
         List<BarSoldoutService.RestoreTarget> voidedCupTargets = new ArrayList<>();
-        int cupsVoided = set ? voidCups(orderId, item.getId(), quantity, afterMade, voidedCupTargets) : 0;
+        int cupsVoided = 0;
+        if (isVoid && bundle) {
+            cupsVoided = voidCups(orderId, item.getId(), quantity, fromGift, afterMade, voidedCupTargets);
+        } else if (!isVoid && comboParent) {
+            giftCups(orderId, item.getId(), quantity);
+        }
 
-        // 10. 这一轮"几份"说的是要出品的份数：退掉的不用出，送的照出。退套餐减的是下面跟着退的杯数（套餐那一行本来就不算份数）
+        // 10. 这一轮"几份"说的是要出品的份数：退掉的不用出，送的照出。退套餐减的是下面跟着退的杯数（套餐父行本来就不算份数）
         if (batch != null) {
             BarOrderBatchDO batchUpdate = new BarOrderBatchDO();
             batchUpdate.setId(batch.getId());
-            int lessCount = isVoid ? (set ? cupsVoided : quantity) : 0;
+            int lessCount = isVoid ? (bundle ? cupsVoided : quantity) : 0;
             batchUpdate.setItemCount(batch.getItemCount() - lessCount);
             batchUpdate.setAmount(batch.getAmount() - less);
             batchMapper.updateById(batchUpdate);
         }
 
-        // 11. 合计（有套餐的，套餐部分跟着减）
+        // 11. 合计（团购套餐才扣 grouponAmount；店内套餐走常规营收不扣 grouponAmount）
         int total = order.getTotalAmount() - less;
         BarOrderDO orderUpdate = new BarOrderDO();
         orderUpdate.setId(orderId);
         orderUpdate.setTotalAmount(total);
-        if (set) {
+        if (grouponSet) {
             orderUpdate.setGrouponAmount(Math.subtractExact(nz(order.getGrouponAmount()), less));
         }
         orderMapper.updateById(orderUpdate);
@@ -650,7 +657,7 @@ public class BarAdjustService {
         // 13. 内存里的 order 先同步好（合计、套餐部分），再喊"合计变了"：预设优惠要跟着重算；
         //     然后减免自动降、代金券重算、看收没收多、正好收齐了没有（预览不结清）
         order.setTotalAmount(total);
-        if (set) {
+        if (grouponSet) {
             order.setGrouponAmount(orderUpdate.getGrouponAmount());
         }
         totalNotifier.changed(order);
@@ -672,13 +679,21 @@ public class BarAdjustService {
                     ? !Boolean.FALSE.equals(req.restoreSoldout())
                     : Boolean.TRUE.equals(req.restoreSoldout());
             if (shouldRestore) {
-                if (set) {
+                if (grouponSet) {
                     if (!voidedCupTargets.isEmpty()) {
                         soldoutService.restoreItemsInTx(
                                 voidedCupTargets,
                                 cn.iocoder.yudao.module.bar.dal.dataobject.BarSoldoutLogDO.ACTION_RESTORE_VOID,
                                 "void-set:" + first.getId());
                     }
+                } else if (comboParent) {
+                    List<BarSoldoutService.RestoreTarget> allRestore = new ArrayList<>();
+                    allRestore.add(new BarSoldoutService.RestoreTarget(item, quantity));
+                    allRestore.addAll(voidedCupTargets);
+                    soldoutService.restoreItemsInTx(
+                            allRestore,
+                            cn.iocoder.yudao.module.bar.dal.dataobject.BarSoldoutLogDO.ACTION_RESTORE_VOID,
+                            "void-combo:" + first.getId());
                 } else {
                     soldoutService.restoreItemsInTx(
                             List.of(new BarSoldoutService.RestoreTarget(item, quantity)),
@@ -712,6 +727,23 @@ public class BarAdjustService {
     }
 
     /**
+     * 供 refundPaidItem 在调外部通道退款前做同源退单/存酒前置校验（拦截 KIND_IN_SET 子杯，并校验套餐全部子杯是否已存酒，避免通道先退款、本地校验后回滚造成资损）。
+     */
+    public void checkVoidBeforeRefund(Long orderId, Long itemId, int quantity) {
+        BarOrderDO order = orderMapper.selectById(orderId);
+        BarOrderItemDO item = itemId == null ? null : itemMapper.selectById(itemId);
+        if (order == null || item == null || !orderId.equals(item.getOrderId())) {
+            throw exception(ADJUST_ITEM_NOT_EXISTS);
+        }
+        int kind = BarOrderItemDO.kindOf(item.getKind());
+        if (kind == BarOrderItemDO.KIND_IN_SET) {
+            throw exception(GROUPON_ITEM_LOCKED);
+        }
+        boolean bundle = kind == BarOrderItemDO.KIND_SET || BarOrderItemDO.isCombo(item);
+        checkVoid(order, item, bundle, quantity);
+    }
+
+    /**
      * 退单之前问一下增值模块能不能退（BarVoidCheckHook，现在只有存酒）。告诉它这次退完单上哪几行各少几份：
      * 单点退的就是这一行；退套餐时是套餐下面的每一杯，"几份 × set_qty"杯（跟 voidCups 一样算）。
      * 调用时这张单已经锁住，还没改任何东西；没有模块要管就不多查
@@ -740,10 +772,10 @@ public class BarAdjustService {
     }
 
     /**
-     * 退掉几份套餐时，下面每一杯跟着退"几份 × set_qty"杯。afterMade：这次算出品后退，杯上的出品后退份数一起加。
-     * 回一共退了几杯（这一轮"几份"要减掉的）。调用前这张单已经锁住；杯只在套餐那一行下面（parent_id），跟套餐在同一张单、同一轮
+     * 退掉几份套餐（团购或店内商品套餐）时，下面每一杯跟着退"几份 × set_qty"杯。
+     * 每个子杯按自身挂起状态（!held）精准计入 voidMadeQuantity（防跨档口半挂起乱记出品后退），并同步扣减被退赠的 giftQuantity。
      */
-    private int voidCups(Long orderId, Long setItemId, int sets, boolean afterMade,
+    private int voidCups(Long orderId, Long setItemId, int sets, int fromGiftSets, boolean afterMade,
                          List<BarSoldoutService.RestoreTarget> cupTargets) {
         int total = 0;
         for (BarOrderItemDO cup : itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
@@ -755,7 +787,12 @@ public class BarAdjustService {
             BarOrderItemDO cupUpdate = new BarOrderItemDO();
             cupUpdate.setId(cup.getId());
             cupUpdate.setVoidQuantity(Math.addExact(nz(cup.getVoidQuantity()), cups));
-            if (afterMade) {
+            if (fromGiftSets > 0 && nz(cup.getGiftQuantity()) > 0) {
+                int giftDrop = Math.min(nz(cup.getGiftQuantity()), Math.multiplyExact(fromGiftSets, nz(cup.getSetQty())));
+                cupUpdate.setGiftQuantity(nz(cup.getGiftQuantity()) - giftDrop);
+                cupUpdate.setVoidGiftQuantity(Math.addExact(nz(cup.getVoidGiftQuantity()), giftDrop));
+            }
+            if (afterMade && !Boolean.TRUE.equals(cup.getHeld())) {
                 cupUpdate.setVoidMadeQuantity(Math.addExact(nz(cup.getVoidMadeQuantity()), cups));
             }
             itemMapper.updateById(cupUpdate);
@@ -765,6 +802,19 @@ public class BarAdjustService {
             total = Math.addExact(total, cups);
         }
         return total;
+    }
+
+    /** 赠送店内商品套餐时同步更新子杯 giftQuantity 作展示标记（子杯照常出品，金额恒为 0） */
+    private void giftCups(Long orderId, Long comboItemId, int sets) {
+        for (BarOrderItemDO cup : itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                .eq(BarOrderItemDO::getOrderId, orderId).eq(BarOrderItemDO::getParentId, comboItemId))) {
+            int cups = Math.multiplyExact(sets, nz(cup.getSetQty()));
+            if (cups <= 0) continue;
+            BarOrderItemDO cupUpdate = new BarOrderItemDO();
+            cupUpdate.setId(cup.getId());
+            cupUpdate.setGiftQuantity(Math.addExact(nz(cup.getGiftQuantity()), cups));
+            itemMapper.updateById(cupUpdate);
+        }
     }
 
     /**

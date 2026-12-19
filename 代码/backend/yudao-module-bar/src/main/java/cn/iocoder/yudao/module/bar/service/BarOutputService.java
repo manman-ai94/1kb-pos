@@ -96,8 +96,8 @@ public class BarOutputService {
         Map<Long, Row> products = new LinkedHashMap<>();
         Map<Long, Row> staff = new LinkedHashMap<>();
         for (BarOrderItemDO item : items) {
-            // 套餐那一行只管钱，不算份数：出品数它下面的杯
-            if (BarOrderItemDO.kindOf(item.getKind()) == BarOrderItemDO.KIND_SET) {
+            // 团购套餐与店内商品套餐父行只管钱，不算出品杯数：出品数其旗下 kind=2 子杯
+            if (!BarOrderItemDO.countsForOps(item)) {
                 continue;
             }
             int voidMade = nz(item.getVoidMadeQuantity());
@@ -128,12 +128,15 @@ public class BarOutputService {
         adjusts.forEach(a -> gifts.put(a.getId(), a));
         for (BarOrderAdjustDO a : adjusts) {
             int quantity = nz(a.getQuantity());
+            BarOrderItemDO adjItem = byId.get(a.getItemId());
+            boolean adjBundle = BarOrderItemDO.isBundleParent(adjItem);
+            int adjCups = adjBundle ? Math.multiplyExact(quantity, cupsPerSet.getOrDefault(adjItem.getId(), 0)) : quantity;
             if (Integer.valueOf(BarOrderAdjustDO.TYPE_GIFT).equals(a.getType())) {
                 if (a.getOperatedBy() != null) {
-                    row(staff, a.getOperatedBy()).giftQuantity += quantity;
+                    row(staff, a.getOperatedBy()).giftQuantity += adjCups;
                 }
                 if (a.getPromoId() != null) {
-                    board.promoGiftQuantity += quantity;
+                    board.promoGiftQuantity += adjCups;
                 }
                 continue;
             }
@@ -141,18 +144,15 @@ public class BarOutputService {
             BarOrderAdjustDO gift = BarStatsService.isGiftReversal(a) ? gifts.get(a.getRefId()) : null;
             if (gift != null) {
                 if (gift.getOperatedBy() != null) {
-                    row(staff, gift.getOperatedBy()).giftQuantity -= quantity;
+                    row(staff, gift.getOperatedBy()).giftQuantity -= adjCups;
                 }
                 if (gift.getPromoId() != null) {
-                    board.promoGiftQuantity -= quantity;
+                    board.promoGiftQuantity -= adjCups;
                 }
             }
             if (Boolean.TRUE.equals(a.getAfterMade()) && a.getOperatedBy() != null) {
-                // 套餐那一行的退单按份记，出品后退折成杯：退几份 × 每份几杯
-                BarOrderItemDO item = byId.get(a.getItemId());
-                boolean set = item != null && BarOrderItemDO.kindOf(item.getKind()) == BarOrderItemDO.KIND_SET;
-                int cups = set ? Math.multiplyExact(quantity, cupsPerSet.getOrDefault(item.getId(), 0)) : quantity;
-                row(staff, a.getOperatedBy()).voidMadeQuantity += cups;
+                // 团购/店内套餐父行退单按份记，出品后退折成杯：退几份 × 每份几杯
+                row(staff, a.getOperatedBy()).voidMadeQuantity += adjCups;
             }
         }
         // 一样都没剩的人不列（比如送了又退、点的又全退了）

@@ -677,9 +677,9 @@ public class BarWineService implements BarVoidCheckHook {
         return StrUtil.trimToNull(specText);
     }
 
-    /** 能从单上存的一样：单点的和套餐里的杯，有酒款（套餐那一行的酒款是 0） */
+    /** 能从单上存的一样：普通单点（不含店内套餐父行）和套餐子杯，且有酒款编号 */
     private static boolean isDrink(BarOrderItemDO item) {
-        return BarOrderItemDO.kindOf(item.getKind()) != BarOrderItemDO.KIND_SET
+        return BarOrderItemDO.countsForOps(item)
                 && item.getProductId() != null && item.getProductId() > 0;
     }
 

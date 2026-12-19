@@ -41,10 +41,17 @@ export async function refreshGuest() {
     ;(p.specs || []).forEach((g) => g.options.forEach((op) => specs.push(op.name + (op.priceDelta ? ` +¥${yuan(op.priceDelta)}` : ''))))
     return {
       id: 'p' + p.id, _id: p.id, cat: catName[p.categoryId] || '', name: p.name, en: p.enName || '', price: yuan(p.price),
-      soldOut: p.soldOut, remainQty: p.remainQty != null ? Number(p.remainQty) : null,
+      soldOut: p.soldOut || (Number((p as any).productType || 0) === 1 && (p as any).comboAvailable === false),
+      remainQty: p.remainQty != null ? Number(p.remainQty) : null,
       soldOutReason: p.soldOutReason || null, windowText: p.windowText || null,
       featured: !!p.featured, sales: 0, abv: p.strength || 0, sweet: p.sweetness || 0, fresh: p.freshness || 0,
       desc: p.intro || p.flavor || '', comm: '', specs, isBottle: /瓶/.test(catName[p.categoryId] || ''), isGroupPkg: false,
+      productType: Number((p as any).productType || 0),
+      isCombo: Number((p as any).productType || 0) === 1,
+      _comboGroups: Array.isArray((p as any).comboGroups) ? (p as any).comboGroups : [],
+      comboAvailable: (p as any).comboAvailable !== false,
+      comboDefaultSoldOut: !!(p as any).comboDefaultSoldOut,
+      comboUnavailableReason: (p as any).comboUnavailableReason || '',
       _specs: p.specs || [], _recipes: p.recipes || [], _defaultAvailSkuId: p.defaultAvailSkuId || null,
       _skus: (p.skus || []).map((sk: any) => ({ ...sk, price: yuan(sk.price) })),
     }
@@ -136,6 +143,7 @@ export async function guestPayCart() {
       quantity: e.qty,
       specs: specsFor(m, e.spec).map((x: any) => ({ group: x.group, option: x.option })),
       recipeOptionIds: Array.isArray(e.recipeOptionIds) ? e.recipeOptionIds : undefined,
+      comboPicks: Array.isArray(e.comboPicks) && e.comboPicks.length ? e.comboPicks : undefined,
     })
   })
   if (!items.length) return

@@ -45,7 +45,7 @@ const selectedItems = computed<any[]>(() => (Array.isArray(tmp.nlItems) ? tmp.nl
 const allFromTake = computed<boolean>(() => selectedItems.value.length > 0 && selectedItems.value.every((x: any) => !!(x && x.fromTake && Number(x.lockerId) > 0)))
 const hasTakeReturn = computed<boolean>(() => selectedItems.value.some((x: any) => !!(x && x.fromTake && Number(x.lockerId) > 0)))
 
-const menuProducts = computed<any[]>(() => (state.menu || []).filter((m: any) => m && !m.isGroupPkg))
+const menuProducts = computed<any[]>(() => (state.menu || []).filter((m: any) => m && !m.isGroupPkg && !m.isCombo))
 const menuCats = computed<string[]>(() => {
   const set = new Set<string>()
   menuProducts.value.forEach((m: any) => { if (m.cat) set.add(String(m.cat)) })

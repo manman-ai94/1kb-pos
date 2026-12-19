@@ -103,6 +103,23 @@ export interface ShopProductSkuBody {
   sort?: number
 }
 
+export interface ComboItemSaveReq {
+  productId: number
+  skuId?: number
+  qty: number
+  sort?: number
+}
+
+export interface ComboGroupSaveReq {
+  name: string
+  /** 1 固定商品组 2 换品组 */
+  groupType: number
+  /** 换品组必选总杯数(>=1)；固定组传 0 */
+  pickQty?: number
+  sort?: number
+  items: ComboItemSaveReq[]
+}
+
 export interface ShopProductBody {
   id?: number
   categoryId: number
@@ -118,6 +135,7 @@ export interface ShopProductBody {
   costPrice?: number
   skus?: ShopProductSkuBody[]
   recipeGroupIds?: number[]
+  comboGroups?: ComboGroupSaveReq[]
   specs?: any[]
   flavor?: string
   intro?: string

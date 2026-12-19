@@ -62,16 +62,17 @@ export function itemsOf(detail: any) {
     if ((b as any).prepayCanceled) continue // 0.9.6 #4 已手动/超时取消的未结批次不占桌台账单
     const bTime = b.orderedAt ? mdhms(b.orderedAt) : ''
     const bSrc = b.selfOrder ? '扫码 · 点单' : (b.orderedByName ? b.orderedByName + ' / APP · 点单' : 'APP · 点单')
-    // #11 预先收集每个团购套餐（KIND_SET）内含的酒水子项（KIND_IN_SET），供勾选套餐存酒时拆出具体酒水
-    const setChildMap: Record<number, { productId: number; name: string; specText: string; qty: number }[]> = {}
+    // #11 预先收集每个团购套餐（KIND_SET）与店内商品套餐（isCombo）内含的酒水子项（KIND_IN_SET），供勾选套餐存酒时拆出具体酒水
+    const setChildMap: Record<number, { productId: number; skuId?: number; name: string; specText: string; qty: number }[]> = {}
     for (const rawIt of b.items || []) {
       if (rawIt.kind !== Api.KIND_IN_SET) continue
-      const pid = Number(rawIt.parentItemId || 0)
+      const pid = Number((rawIt as any).parentId || (rawIt as any).parentItemId || 0)
       const q = Math.max(0, (rawIt.quantity || 0) - (rawIt.voidQuantity || 0))
       if (pid <= 0 || q <= 0 || !rawIt.productId) continue
       if (!setChildMap[pid]) setChildMap[pid] = []
       setChildMap[pid].push({
         productId: Number(rawIt.productId),
+        skuId: (rawIt as any).skuId ? Number((rawIt as any).skuId) : undefined,
         name: rawIt.productName || '',
         specText: rawIt.specText || '',
         qty: q,
@@ -134,11 +135,13 @@ export function itemsOf(detail: any) {
         _mergedFrom: (b as any).mergedFromTable || '',
         isBottle: isBottleProduct(it.productId, (it as any).skuId),
         isGroupPkg: it.kind === Api.KIND_SET,
-        _setChildren: isSet ? (setChildMap[it.id] || []) : undefined,
+        _setChildren: (isSet || !!(it as any).isCombo) ? (setChildMap[it.id] || []) : undefined,
         rushed: !!it.rushedAt,
         _id: it.id,
         _pid: it.productId,
         _skuId: (it as any).skuId || undefined,
+        isCombo: !!(it as any).isCombo,
+        _comboSnapshot: (it as any).comboSnapshot || '',
         _memberPayPolicy: Number((it as any).memberPayPolicy || 0),
         _promoOff: Number((it as any).promoOff || 0),
         _memberPriceOff: Number((it as any).memberPriceOff || 0),
@@ -429,10 +432,16 @@ export async function refreshMenu() {
     const activeSkuPrices = skus.filter((s: any) => !s.soldOut).map((s: any) => s.price)
     const minPrice = activeSkuPrices.length ? Math.min(...activeSkuPrices) : (skus.length ? Math.min(...skus.map((s: any) => s.price)) : yuan(p.price))
     const storagePolicy = (p as any).storagePolicy != null ? Number((p as any).storagePolicy) : ((p as any).canStore ? 1 : 0)
+    const isCombo = Number((p as any).productType || 0) === 1
+    const comboAvailable = isCombo ? (p as any).comboAvailable !== false : true
     const m = {
-      id: 'p' + p.id, _id: p.id, _cat: catName[p.categoryId] || '', cat: catName[p.categoryId] || '',
+      id: 'p' + p.id, _id: p.id, productType: isCombo ? 1 : 0, isCombo, _cat: catName[p.categoryId] || '', cat: catName[p.categoryId] || '',
       name: p.name, en: p.enName || '', picUrl: p.picUrl || '', tone: p.tone || 0, price: yuan(p.price), minPrice,
-      soldOut: p.status === 1, featured: !!(p as any).featured,
+      soldOut: p.status === 1 || (isCombo && !comboAvailable), featured: !!(p as any).featured,
+      comboAvailable,
+      comboDefaultSoldOut: isCombo && !!(p as any).comboDefaultSoldOut,
+      comboUnavailableReason: (p as any).comboUnavailableReason || '',
+      _comboGroups: isCombo && Array.isArray((p as any).comboGroups) ? (p as any).comboGroups : [],
       soldOutMode: (p as any).soldOutMode != null ? Number((p as any).soldOutMode) : 0,
       remainQty: (p as any).remainQty != null ? Number((p as any).remainQty) : null,
       soldOutReason: (p as any).soldOutReason || null,
@@ -944,6 +953,25 @@ export async function reorderOneMore(itemUid: string) {
   if (!it || !o) return
   const m = K.productById[it._pid]
   if (!m) return showToast('这款酒已经不在酒单上了', true)
+  // Carbon P2-2：店内商品套餐「再来一杯」从原 comboSnapshot 还原换品组选品，避免换品丢失
+  let reqComboPicks: { groupId: number; items: { skuId: number; qty: number }[] }[] | undefined = undefined
+  if ((it as any).isCombo && (it as any)._comboSnapshot) {
+    try {
+      const snap = JSON.parse(String((it as any)._comboSnapshot))
+      if (Array.isArray(snap)) {
+        const parsed: { groupId: number; items: { skuId: number; qty: number }[] }[] = []
+        snap.forEach((g: any) => {
+          if (g && Number(g.groupType) === 2 && Number(g.groupId) > 0 && Array.isArray(g.items)) {
+            const gIts = g.items
+              .filter((x: any) => Number(x.skuId) > 0 && Number(x.qty) > 0)
+              .map((x: any) => ({ skuId: Number(x.skuId), qty: Number(x.qty) }))
+            if (gIts.length) parsed.push({ groupId: Number(g.groupId), items: gIts })
+          }
+        })
+        if (parsed.length) reqComboPicks = parsed
+      }
+    } catch (_) {}
+  }
   // Helium P1-1 + Carbon P1-2：多规格商品「再来一杯」透传原 skuId，若原规格已售罄/删掉则拦截提醒重选，绝不静默按默认规格错计价
   const reqSkuId = it._skuId ? Number(it._skuId) : undefined
   if (reqSkuId && Array.isArray(m._skus) && m._skus.length) {
@@ -979,7 +1007,7 @@ export async function reorderOneMore(itemUid: string) {
   }
   live.busy = true
   try {
-    await Api.placeOrder(o.id, [{ productId: it._pid, skuId: reqSkuId, quantity: 1, specs, recipeOptionIds: reqRecipeIds }], undefined, againRid.get())
+    await Api.placeOrder(o.id, [{ productId: it._pid, skuId: reqSkuId, quantity: 1, specs, recipeOptionIds: reqRecipeIds, comboPicks: reqComboPicks }], undefined, againRid.get())
     againRid.done()
     await refreshTables()
     reshow()

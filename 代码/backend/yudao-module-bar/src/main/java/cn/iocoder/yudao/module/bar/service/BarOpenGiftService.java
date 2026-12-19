@@ -123,6 +123,9 @@ public class BarOpenGiftService {
             if (product == null || (on && soldoutService.effectiveProductStatus(product) != BarProductDO.STATUS_ON_SALE)) {
                 throw exception(OPEN_GIFT_PRODUCT_INVALID);
             }
+            if (Objects.equals(product.getProductType(), BarProductDO.TYPE_COMBO)) {
+                throw exception(COMBO_NESTING_FORBIDDEN);
+            }
         }
         int qty = quantity == null && !on ? 1 : quantity == null ? 0 : quantity;
         if (qty < 1 || qty > QUANTITY_MAX) {
@@ -204,6 +207,10 @@ public class BarOpenGiftService {
         BarProductSkuDO defSku = skus.stream()
                 .filter(s -> !Objects.equals(s.getStatus(), BarProductSkuDO.STATUS_OFF))
                 .findFirst().orElse(null);
+        // 兜底拦截店内套餐，防止产生无子杯幽灵例送单
+        if (Objects.equals(product.getProductType(), BarProductDO.TYPE_COMBO)) {
+            return null;
+        }
         // Helium P2-4：若商品有 SKU 但全部 SKU 均已下架，严禁绕过下架继续落例送
         if ((!skus.isEmpty() && defSku == null) || (skus.isEmpty() && !Objects.equals(product.getStatus(), BarProductDO.STATUS_ON_SALE))) {
             return null;

@@ -95,6 +95,8 @@ public class BarProductSaveReqVO {
     private Integer sort = 0;
     /** 1.0.5 Batch 3：关联的做法组 ID 列表（null=不修改原关联，空列表=清空关联） */
     private List<Long> recipeGroupIds;
+    /** 1.0.5 Batch 4B：店内套餐分组（productType=1 时必填，含固定商品组与换品组） */
+    private List<cn.iocoder.yudao.module.bar.service.BarComboService.ComboGroupSaveReq> comboGroups;
     /** 1.0.5 Batch 4A（5A）：商品级服务员提成（null=不修改；0=跟随全店无单设；1=固定分/份；2=按实收比例万分之几；仅店主可改） */
     @Min(0) @Max(2)
     private Integer commissionMode;

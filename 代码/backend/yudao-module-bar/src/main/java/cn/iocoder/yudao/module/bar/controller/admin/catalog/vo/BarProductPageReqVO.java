@@ -8,6 +8,7 @@ import lombok.EqualsAndHashCode;
 @EqualsAndHashCode(callSuper = true)
 public class BarProductPageReqVO extends PageParam {
     private Long categoryId;
+    private Integer productType;
     private Integer status;
     private String name;
 }

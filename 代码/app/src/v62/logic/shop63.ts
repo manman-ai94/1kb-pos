@@ -32,8 +32,8 @@ export function openAddStaffModal() { if (ok()) openOverlay('ShopStaffSheet', { 
 /** 重置密码：先出一个暗色弹层确认，确认了才调后端，新的临时密码只在这个弹层里显示 */
 export function openResetStaffSheet(st) { if (ok() && st && !st.owner) openOverlay('ShopStaffSheet', { mode: 'reset', staffId: st.id, staffName: st.name, account: st.account }) }
 
-// 2) 酒单与沽清：不带 id 是上新酒，带 id 是改这一款
-export function openEditDrinkModal(id) { if (ok()) openOverlay('ShopDrinkSheet', { drinkId: id || 0 }) }
+// 2) 酒单与沽清：不带 id 是上新酒，带 id 是改这一款；productType=1 新建店内商品套餐
+export function openEditDrinkModal(id, productType = 0) { if (ok()) openOverlay('ShopDrinkSheet', { drinkId: id || 0, productType: productType || 0 }) }
 
 // 3) 桌台与低消
 export function openEditTableMinModal(tableId) { if (ok()) openOverlay('ShopTableSheet', { mode: 'min', tableId }) }

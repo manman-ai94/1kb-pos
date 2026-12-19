@@ -100,6 +100,8 @@ function setMenu(cats: any[], products: any[]) {
     const storagePolicy = p.storagePolicy != null ? Number(p.storagePolicy) : (p.canStore ? 1 : 0)
     return {
       id: p.id,
+      productType: p.productType != null ? Number(p.productType) : 0,
+      isCombo: Number(p.productType || 0) === 1,
       name: p.name,
       unitName: p.unitName || skus[0].name || '份',
       catId: p.categoryId,
@@ -134,6 +136,11 @@ function setMenu(cats: any[], products: any[]) {
       commissionRateBp: p.commissionRateBp != null ? Number(p.commissionRateBp) : null,
       recipeGroupIds: Array.isArray(p.recipeGroupIds) ? p.recipeGroupIds.map((x: any) => Number(x)) : [],
       recipeGroups: Array.isArray(p.recipeGroups) ? p.recipeGroups : [],
+      comboGroups: Array.isArray(p.comboGroups) ? p.comboGroups : [],
+      comboWarnings: Array.isArray(p.comboWarnings) ? p.comboWarnings : [],
+      comboAvailable: p.comboAvailable !== false,
+      comboDefaultSoldOut: !!p.comboDefaultSoldOut,
+      comboUnavailableReason: p.comboUnavailableReason || '',
       _raw: p,
     }
   })
@@ -413,6 +420,7 @@ export async function shopToggleSoldOut(m: any) {
 /** 1.0.5 Batch 1 上新酒、改酒（支持多规格 SKU、配图、出品档口、存酒类型/天数、售卖/业绩/低消/限卡开关） */
 export async function shopSaveDrink(f: {
   id?: number
+  productType?: number
   name: string
   price?: any
   catId: number
@@ -421,6 +429,7 @@ export async function shopSaveDrink(f: {
   photoIds?: number[]
   skus?: { id?: number; name: string; price: any; memberPrice?: any; barcode?: string; isWholeBottle?: boolean; isDefault?: boolean; status?: number }[]
   recipeGroupIds?: number[]
+  comboGroups?: Api.ComboGroupSaveReq[]
   stationId?: number
   storagePolicy?: number
   storageDays?: any
@@ -484,7 +493,8 @@ export async function shopSaveDrink(f: {
     mainPriceFen = fen(price)
   }
 
-  const sp = f.storagePolicy != null ? Number(f.storagePolicy) : (f.canStore ? 1 : 0)
+  const isCombo = Number(f.productType || 0) === 1
+  const sp = isCombo ? 0 : (f.storagePolicy != null ? Number(f.storagePolicy) : (f.canStore ? 1 : 0))
   const rawDays = String(f.storageDays == null ? '' : f.storageDays).trim()
   let storageDays: number | undefined
   let clearStorageDays = false
@@ -514,7 +524,8 @@ export async function shopSaveDrink(f: {
         photoIds: f.photoIds && f.photoIds.length ? f.photoIds : undefined,
         costPrice: old.costPrice == null ? undefined : old.costPrice,
         skus: skuBodies,
-        recipeGroupIds: Array.isArray(f.recipeGroupIds) ? f.recipeGroupIds : undefined,
+        recipeGroupIds: isCombo ? undefined : (Array.isArray(f.recipeGroupIds) ? f.recipeGroupIds : undefined),
+        comboGroups: isCombo && Array.isArray(f.comboGroups) ? f.comboGroups : undefined,
         specs: old.specs || undefined,
         flavor: old.flavor || undefined,
         intro: f.intro != null ? f.intro.trim() : (old.intro || undefined),
@@ -543,15 +554,17 @@ export async function shopSaveDrink(f: {
       })
       showToast(`已更新《${name}》`)
     } else {
-      await Api.createShopProduct({
+      const newId = await Api.createShopProduct({
         categoryId: f.catId,
+        productType: isCombo ? 1 : 0,
         name,
         unitName: (f.unitName || (skuBodies && (skuBodies.find((x) => x.isDefault) || skuBodies[0]).name) || '份').trim(),
         price: mainPriceFen,
         picUrls: f.picUrls && f.picUrls.length ? f.picUrls : undefined,
         photoIds: f.photoIds && f.photoIds.length ? f.photoIds : undefined,
         skus: skuBodies,
-        recipeGroupIds: Array.isArray(f.recipeGroupIds) && f.recipeGroupIds.length ? f.recipeGroupIds : undefined,
+        recipeGroupIds: isCombo ? undefined : (Array.isArray(f.recipeGroupIds) && f.recipeGroupIds.length ? f.recipeGroupIds : undefined),
+        comboGroups: isCombo && Array.isArray(f.comboGroups) ? f.comboGroups : undefined,
         intro: f.intro ? f.intro.trim() : undefined,
         sort: sortNum,
         stationId: f.stationId != null ? f.stationId : 1,
@@ -571,8 +584,23 @@ export async function shopSaveDrink(f: {
         allowQrOrder: f.allowQrOrder !== false,
       })
       showToast(`《${name}》已上架，点单页立即可点`)
+      if (isCombo && newId) {
+        const saved = await Api.getShopProduct(newId).catch(() => null)
+        if (saved && Array.isArray((saved as any).comboWarnings) && (saved as any).comboWarnings.length) {
+          showToast('已上架 · 注意：' + (saved as any).comboWarnings[0], true)
+        }
+      }
     }
     await loadShopMenu()
+    if (f.commissionMode != null && shopPerfOn()) {
+      box().rule = await Api.getPerfRule().catch(() => box().rule)
+    }
+    if (isCombo && f.id) {
+      const updated = (box().products || []).find((x: any) => x.id === f.id)
+      if (updated && Array.isArray(updated.comboWarnings) && updated.comboWarnings.length) {
+        showToast('已更新 · 注意：' + updated.comboWarnings[0], true)
+      }
+    }
     refreshMenu().catch(() => {})
     return true
   } catch (e) { fail(e); return false } finally { live.busy = false }
@@ -591,6 +619,9 @@ export async function shopBatchUpdateDrinks(body: Api.ShopProductBatchBody): Pro
     }
     showToast(`已批量更新 ${total} 款商品`)
     await loadShopMenu()
+    if (body.commissionMode != null && shopPerfOn()) {
+      box().rule = await Api.getPerfRule().catch(() => box().rule)
+    }
     refreshMenu().catch(() => {})
     return true
   } catch (e) { fail(e); return false } finally { live.busy = false }

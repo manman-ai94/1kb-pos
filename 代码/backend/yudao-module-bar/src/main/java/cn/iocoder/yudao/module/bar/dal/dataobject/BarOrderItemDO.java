@@ -13,11 +13,11 @@ import java.util.List;
 /**
  * 订单明细：一轮里的一样酒。名字、价格是下单那一刻抄下来的，以后改酒单不影响旧单。
  *
- * 整改 C 起分三种（kind）。点一份团购套餐，单上是一行"套餐"带钱（团购价 × 份数），下面几行"杯"不带钱、只管出品：
- * - 管钱的（应收、业绩、提成、结清记录、预设优惠、退款摊到谁头上）只看 kind 0 和 1；kind 1 的金额之和就是订单的套餐部分。
- * - 管活的（待出品、吧台单子、出品统计、从单上选酒存酒）只看 kind 0 和 2；kind 1 不算份数。
- * - 退单、赠送：kind 0 照旧；kind 1 只能整份退、不能送；kind 2 不能单独动（跟着套餐退）。
- * 套餐那一行的 productId 是 0。新加的读明细的代码，一定要分清这三种（见 BarOrderService 开头）。
+ * 整改 C 起分三种（kind）；1.0.5 Batch 4B 新增店内商品套餐（kind=KIND_NORMAL 且 isCombo=true）：
+ * - 管钱的（{@link #countsForMoney}）：kind 0（含店内套餐父行）和 kind 1（团购套餐）；kind 2 子杯永远 0 元。
+ * - 管活的（{@link #countsForOps}）：普通单点（kind 0 且非店内套餐）和 kind 2 子杯；团购/店内套餐父行不算出品杯数、不直接存酒。
+ * - 套餐父行（{@link #isBundleParent}）：kind 1 或 isCombo=true；退单时整份联动旗下 parent_id 子杯；kind 2 子杯严禁单独退/赠/换/按品勾选。
+ * 团购套餐那一行的 productId 是 0；店内套餐父行保留真实 bar_product.id (product_type=1)。
  */
 @TableName(value = "bar_order_item", autoResultMap = true)
 @Data
@@ -41,8 +41,10 @@ public class BarOrderItemDO extends BaseDO {
     private Long id;
     private Long orderId;
     private Long batchId;
-    /** 哪一种：0 单点 1 团购套餐 2 套餐里的一杯。数据库里默认 0；刚 new 出来没设的是空，按单点算（见 kindOf） */
+    /** 哪一种：0 单点（含店内商品套餐父行） 1 团购套餐 2 套餐里的一杯。数据库里默认 0；刚 new 出来没设的是空，按单点算（见 kindOf） */
     private Integer kind;
+    /** 1.0.5 Batch 4B：是否店内商品套餐父行（仅 kind=0 可为 true；承接全部金额/会员价/4桶限卡/5A提成，出品与存酒由 kind=2 子杯承担） */
+    private Boolean isCombo;
     /** 套餐里的一杯：属于哪一行套餐（订单明细的编号） */
     private Long parentId;
     /** 团购套餐那一行：哪个团购项目 */
@@ -74,6 +76,8 @@ public class BarOrderItemDO extends BaseDO {
     private Integer recipeExtraUnit;
     /** 1.0.5 Batch 3：下单做法不可变快照 JSON 数组 */
     private String recipeSnapshot;
+    /** 1.0.5 Batch 4B：下单时店内套餐分组与实选组件不可变快照 JSON */
+    private String comboSnapshot;
     /** 点了几份。退单、赠送都不改这个数 */
     private Integer quantity;
     /** 退掉了几份 */
@@ -145,6 +149,37 @@ public class BarOrderItemDO extends BaseDO {
     /** 明细是哪一种：空（刚 new 出来没设的、老记录）按单点算 */
     public static int kindOf(Integer kind) {
         return kind == null ? KIND_NORMAL : kind;
+    }
+
+    /** 是否店内商品套餐父行（仅 kind=0 且 isCombo=true） */
+    public static boolean isCombo(BarOrderItemDO it) {
+        return it != null && kindOf(it.getKind()) == KIND_NORMAL && Boolean.TRUE.equals(it.getIsCombo());
+    }
+
+    /** 管钱的（应收/业绩/提成/会员价/4桶限卡/低消）：普通单点 + 店内套餐父行 + 团购套餐父行 */
+    public static boolean countsForMoney(BarOrderItemDO it) {
+        if (it == null) return false;
+        int k = kindOf(it.getKind());
+        return k == KIND_NORMAL || k == KIND_SET;
+    }
+
+    /** 管活的（出品/档口票/杯数统计/选酒存酒）：普通单点（非店内套餐父行）+ 套餐子杯 */
+    public static boolean countsForOps(BarOrderItemDO it) {
+        if (it == null) return false;
+        int k = kindOf(it.getKind());
+        return (k == KIND_NORMAL && !Boolean.TRUE.equals(it.getIsCombo())) || k == KIND_IN_SET;
+    }
+
+    /** 是否套餐父行（团购套餐 kind=1 或 店内商品套餐 isCombo=true） */
+    public static boolean isBundleParent(BarOrderItemDO it) {
+        if (it == null) return false;
+        int k = kindOf(it.getKind());
+        return k == KIND_SET || (k == KIND_NORMAL && Boolean.TRUE.equals(it.getIsCombo()));
+    }
+
+    /** 是否套餐子杯（kind=2，金额恒 0，只能随父行联动） */
+    public static boolean isBundleChild(BarOrderItemDO it) {
+        return it != null && kindOf(it.getKind()) == KIND_IN_SET;
     }
 
     /** 选中的一个规格：哪一组、选了哪个、加了多少钱 */

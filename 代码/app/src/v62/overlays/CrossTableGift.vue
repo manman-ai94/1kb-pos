@@ -28,7 +28,7 @@ function giftPrice(m: any): number {
 }
 
 const neighbors = computed<any[]>(() => state.tables.filter((t: any) => (t.status === 'occupied' || t.status === 'precheck') && t.id !== state.guestTableId))
-const giftMenu = computed<any[]>(() => state.menu.filter((m: any) => !m.isGroupPkg && !m.isBottle && !m.soldOut && m.cat !== '小食' && !hasReqNoDefault(m)))
+const giftMenu = computed<any[]>(() => state.menu.filter((m: any) => !m.isGroupPkg && !m.isCombo && !m.isBottle && !m.soldOut && m.cat !== '小食' && !hasReqNoDefault(m)))
 const f = computed(() => state.crossGiftForm)
 const chosenDrink = computed(() => giftMenu.value.find((m) => m.id === f.value.drinkId) || giftMenu.value[0])
 const presets = ['这杯算我的，今晚开心', '敬邻桌一杯', '祝今晚微醺愉快']

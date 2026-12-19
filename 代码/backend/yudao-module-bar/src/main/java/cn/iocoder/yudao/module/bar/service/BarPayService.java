@@ -1879,7 +1879,20 @@ public class BarPayService {
                 int more = replay.takenCupsAfter(x.key(), line.quantity(), parts.getOrDefault(line.itemId(), 0))
                         - replay.takenCups(x.key());
                 if (more > 0) {
-                    cuts.add(new BarVoidCheckHook.Cut(item, more));
+                    if (BarOrderItemDO.isCombo(item)) {
+                        // Carbon P0-1：已结清分项退店内套餐时，必须展开其 KIND_IN_SET 子杯送入存酒钩子，堵死先存洋酒再全退套餐资产穿仓
+                        for (BarOrderItemDO cup : itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                                .eq(BarOrderItemDO::getOrderId, order.getId())
+                                .eq(BarOrderItemDO::getKind, BarOrderItemDO.KIND_IN_SET)
+                                .eq(BarOrderItemDO::getParentId, item.getId()))) {
+                            int cups = Math.multiplyExact(more, nz(cup.getSetQty()));
+                            if (cups > 0) {
+                                cuts.add(new BarVoidCheckHook.Cut(cup, cups));
+                            }
+                        }
+                    } else {
+                        cuts.add(new BarVoidCheckHook.Cut(item, more));
+                    }
                 }
             }
         } else if (Integer.valueOf(BarPaymentDO.METHOD_GROUPON).equals(payment.getMethod())
@@ -2199,8 +2212,8 @@ public class BarPayService {
             return taken;
         }
         BarShareService.Replay replay = shareService.replayOf(settle);
-        // 套餐那一行编号 → 退掉了几份
-        Map<Long, Integer> sets = new HashMap<>();
+        // 团购套餐与店内商品套餐父行编号 → 已退掉几份（统一展开其 KIND_IN_SET 子杯，防已全额退款套餐仍可免费存酒）
+        Map<Long, Integer> bundleSets = new HashMap<>();
         for (BarShareService.ItemShare x : replay.split().items()) {
             if (x.itemId() == null) {
                 continue;
@@ -2209,18 +2222,21 @@ public class BarPayService {
                 int cups = replay.takenCups(x.key());
                 if (cups > 0) {
                     taken.merge(x.itemId(), cups, Integer::sum);
+                    bundleSets.merge(x.itemId(), cups, Integer::sum);
                 }
             } else if (x.isSet()) {
                 int n = replay.couponSetsOf(x.key());
                 if (n > 0) {
-                    sets.merge(x.itemId(), n, Integer::sum);
+                    bundleSets.merge(x.itemId(), n, Integer::sum);
                 }
             }
         }
-        if (!sets.isEmpty()) {
+        if (!bundleSets.isEmpty()) {
             for (BarOrderItemDO cup : itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
-                    .eq(BarOrderItemDO::getOrderId, orderId).in(BarOrderItemDO::getParentId, sets.keySet()))) {
-                int cups = Math.multiplyExact(sets.getOrDefault(cup.getParentId(), 0), nz(cup.getSetQty()));
+                    .eq(BarOrderItemDO::getOrderId, orderId)
+                    .eq(BarOrderItemDO::getKind, BarOrderItemDO.KIND_IN_SET)
+                    .in(BarOrderItemDO::getParentId, bundleSets.keySet()))) {
+                int cups = Math.multiplyExact(bundleSets.getOrDefault(cup.getParentId(), 0), nz(cup.getSetQty()));
                 if (cups > 0) {
                     taken.merge(cup.getId(), cups, Integer::sum);
                 }

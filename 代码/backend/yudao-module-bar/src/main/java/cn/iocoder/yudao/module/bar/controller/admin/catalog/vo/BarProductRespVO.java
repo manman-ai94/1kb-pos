@@ -29,6 +29,12 @@ public class BarProductRespVO {
     private List<cn.iocoder.yudao.module.bar.service.BarRecipeService.RecipeGroupVO> recipeGroups;
     /** 1.0.5 Batch 3：商品关联的做法组 ID 列表 */
     private List<Long> recipeGroupIds;
+    /** 1.0.5 Batch 4B：店内套餐分组明细、6A 限卡预警与实时可用态（仅 productType=1 填充） */
+    private List<cn.iocoder.yudao.module.bar.service.BarComboService.ComboGroupResp> comboGroups;
+    private List<String> comboWarnings;
+    private Boolean comboAvailable;
+    private Boolean comboDefaultSoldOut;
+    private String comboUnavailableReason;
     private List<BarProductDO.SpecGroup> specs;
     private String flavor;
     /** 1.0.5 商品简介 */

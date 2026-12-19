@@ -901,9 +901,9 @@ function doVoidChecked() {
 function doSwapChecked() {
   if (!checkedItems.value.length) return showToast('请先勾选要换的商品', true)
   if (hasWineChecked.value) return showToast('取酒记录仅支持存酒，不支持换品', true)
-  const invalid = checkedItems.value.find((i: any) => i.isGroupPkg || i.gifted || i.voided || i.pendingVoid || i.swapDiffPending || i._wine || i._prepayPending)
+  const invalid = checkedItems.value.find((i: any) => i.isGroupPkg || i.isCombo || i.gifted || i.voided || i.pendingVoid || i.swapDiffPending || i._wine || i._prepayPending)
   if (invalid) {
-    return showToast('团购套餐、赠品、未结未出票、挂审或待补差商品不支持换品', true)
+    return showToast('套餐、赠品、未结未出票、挂审或待补差商品不支持换品', true)
   }
   const onTablePaid = !!(sb.value && sb.value._settled)
   const paidList = checkedItems.value.filter((i: any) => i.paidOnline || onTablePaid)
@@ -998,9 +998,9 @@ function doStoreWine() {
         })
         return
       }
-      if (i.isGroupPkg) {
+      if (i.isGroupPkg || i.isCombo) {
         let children: any[] = Array.isArray(i._setChildren) ? i._setChildren : []
-        if (!children.length) {
+        if (!children.length && i.isGroupPkg) {
           const pkgDef = menuList.find((m: any) => m && m.isGroupPkg && m.name === i.name)
           const contents: any[] = Array.isArray(pkgDef && pkgDef._contents) ? pkgDef._contents : []
           children = contents.map((c: any) => ({
@@ -1011,11 +1011,15 @@ function doStoreWine() {
           })).filter((c: any) => c.name)
         }
         if (children.length) {
-          // 优先过滤出已开启可存酒的套餐酒水；若套餐里都未单独勾 canStore，则全部展示供店员增减
+          // 优先过滤出已开启可存酒的套餐子单品；店内套餐若无任何可存酒单品直接友好提醒，防把不可存父壳塞进存酒弹窗
           const storable = children.filter((c: any) => {
-            const m = c.productId ? menuById.get(Number(c.productId)) : menuList.find((x: any) => !x.isGroupPkg && x.name === c.name)
+            const m = c.productId ? menuById.get(Number(c.productId)) : menuList.find((x: any) => !x.isGroupPkg && !x.isCombo && x.name === c.name)
             return m && m.canStore
           })
+          if (i.isCombo && !storable.length) {
+            showToast('「' + i.name + '」内不含可存酒单品', true)
+            return
+          }
           const finalChildren = storable.length ? storable : children
           finalChildren.forEach((c: any) => {
             pickedList.push({
@@ -1028,7 +1032,7 @@ function doStoreWine() {
           })
           return
         }
-        showToast(`「${i.name}」未配置套餐内酒水明细，请在存酒单中手动选酒`, true)
+        showToast('「' + i.name + '」未配置套餐内酒水明细，请在存酒单中手动选酒', true)
         return
       }
       pickedList.push({

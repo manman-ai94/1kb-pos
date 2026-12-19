@@ -246,10 +246,15 @@ public class BarGrouponService {
             }
             ids.addAll(line.getProductIds());
         }
-        // 酒必须是本店酒单上的：酒单上删掉的、别家店的编号在这里查不到
+        // 酒必须是本店酒单上的：酒单上删掉的、别家店的编号在这里查不到；严禁团购套餐嵌套店内商品套餐
         Map<Long, BarProductDO> products = loadProducts(ids);
         if (products.size() != ids.size()) {
             throw invalid("有的酒已经不在酒单上了，刷新后再试");
+        }
+        for (BarProductDO p : products.values()) {
+            if (Objects.equals(p.getProductType(), BarProductDO.TYPE_COMBO)) {
+                throw exception(COMBO_NESTING_FORBIDDEN);
+            }
         }
         List<Line> cleaned = new ArrayList<>();
         for (Line line : lines) {
