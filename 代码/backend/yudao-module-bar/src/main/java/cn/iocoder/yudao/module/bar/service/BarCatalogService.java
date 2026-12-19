@@ -1,48 +1,46 @@
 package cn.iocoder.yudao.module.bar.service;
 
+import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
-import cn.iocoder.yudao.module.bar.controller.admin.catalog.vo.BarCategorySaveReqVO;
-import cn.iocoder.yudao.module.bar.controller.admin.catalog.vo.BarProductPageReqVO;
-import cn.iocoder.yudao.module.bar.controller.admin.catalog.vo.BarProductSaveReqVO;
-import cn.iocoder.yudao.module.bar.dal.dataobject.BarCategoryDO;
-import cn.iocoder.yudao.module.bar.dal.dataobject.BarGrouponDO;
-import cn.iocoder.yudao.module.bar.dal.dataobject.BarProductDO;
+import cn.iocoder.yudao.module.bar.controller.admin.catalog.vo.*;
+import cn.iocoder.yudao.module.bar.dal.dataobject.*;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarCategoryMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarProductMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarProductSkuMapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import jakarta.annotation.Resource;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
-import java.util.List;
-import java.util.Objects;
+import java.util.*;
+import java.util.stream.Collectors;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException;
 import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.*;
 
 /**
- * 酒单：分类和商品。
- * 所有查询都由底座自动加上"只看本店"的条件，这里不用、也不许自己绕开。
- *
- * 谁能改（门在控制器上）：
- * - 分类、商品的增改删、改价、在售/沽清/下架（update-status），要"后台管理"（店主，或者岗位开了后台管理的人，BarRoles.ADMIN）。
- * - 沽清、恢复在售（{@link #setSoldOut}）店里人人能点：卖完了要马上停掉，不能等老板。只在"在售"和"沽清"之间切，
- *   下架的不动（下架还是要后台管理）；用一句带条件的更新做完，不先查再改。不记是谁点的。
- *
- * 团购套餐（整改 C，见 BarGrouponService）：套餐里用到的酒，删之前要先从套餐里去掉（{@link #deleteProduct}，停用的套餐也算）。
- * 沽清、下架、改名、改价、改规格不拦：沽清、下架的点套餐时报"已沽清或下架"；套餐指定的规格被删了，点套餐时报"规格已经没有了"。
- * 套餐里抄着保存时的酒名，改了名后台照样认得出；改价不影响团购价（团购价只认套餐上写的），只影响后台显示的原价。
+ * 酒单：分类、商品与多规格 SKU（1.0.5 Batch 1 升级）。
+ * 全类写操作严格遵守「bar_product → bar_product_sku」统一锁序，防并发 AB-BA 死锁。
  */
 @Service
 public class BarCatalogService {
+
+    private static final int MAX_PRODUCT_PHOTOS = 6;
 
     @Resource
     private BarCategoryMapper categoryMapper;
     @Resource
     private BarProductMapper productMapper;
     @Resource
+    private BarProductSkuMapper skuMapper;
+    @Resource
     private BarGrouponService grouponService;
+    @Resource
+    private BarPhotoService photoService;
 
     // ========== 分类 ==========
 
@@ -94,34 +92,307 @@ public class BarCatalogService {
 
     // ========== 商品 ==========
 
+    @Transactional(rollbackFor = Exception.class)
     public Long createProduct(BarProductSaveReqVO reqVO) {
         validateCategoryExists(reqVO.getCategoryId());
         BarProductDO product = BeanUtils.toBean(reqVO, BarProductDO.class);
         product.setId(null);
-        // 0.6.7 是否可存酒：新增不传当 false（修改不传是空，updateById 不写空栏，就是不改）
-        product.setCanStore(Boolean.TRUE.equals(reqVO.getCanStore()));
-        // 0.9.3 是否计提：新增不传当 true（修改不传是空，updateById 不写空栏，就是不改）
-        product.setCommissionable(!Boolean.FALSE.equals(reqVO.getCommissionable()));
+        product.setProductType(reqVO.getProductType() != null ? reqVO.getProductType() : BarProductDO.TYPE_SINGLE);
+        product.setStationId(reqVO.getStationId() != null ? reqVO.getStationId() : BarProductDO.STATION_BAR);
+        int storagePolicy = resolveStoragePolicyOnCreate(reqVO);
+        product.setStoragePolicy(storagePolicy);
+        product.setCanStore(storagePolicy > BarProductDO.STORAGE_NONE);
+        product.setStorageDays(storagePolicy == BarProductDO.STORAGE_NONE || Boolean.TRUE.equals(reqVO.getClearStorageDays())
+                ? null : reqVO.getStorageDays());
+        boolean mktPerf = resolveMktPerfOnCreate(reqVO);
+        product.setCommissionable(mktPerf);
+        product.setCountMktPerf(mktPerf);
+        product.setCountOrderPerf(!Boolean.FALSE.equals(reqVO.getCountOrderPerf()));
+        product.setCountMinSpend(!Boolean.FALSE.equals(reqVO.getCountMinSpend()));
+        product.setTrackInventory(!Boolean.FALSE.equals(reqVO.getTrackInventory()));
+        product.setAllowSale(!Boolean.FALSE.equals(reqVO.getAllowSale()));
+        product.setAllowQrOrder(!Boolean.FALSE.equals(reqVO.getAllowQrOrder()));
+        product.setMemberPayPolicy(reqVO.getMemberPayPolicy() != null ? reqVO.getMemberPayPolicy() : BarProductDO.MEMBER_PAY_ALL);
+        product.setIntro(StrUtil.trimToNull(reqVO.getIntro()));
+        product.setUnitName(StrUtil.trimToNull(reqVO.getUnitName()));
+
+        List<String> keptUrls = sanitizeInputUrls(reqVO.getPicUrls(), reqVO.getPicUrl(), Set.of());
+        int remainPhotoSlots = Math.max(0, MAX_PRODUCT_PHOTOS - keptUrls.size());
+        List<Long> cleanPhotoIds = dedupPhotoIds(reqVO.getPhotoIds());
+        if (cleanPhotoIds.size() > remainPhotoSlots) {
+            throw invalidParamException("商品图片最多 6 张");
+        }
+        applyFinalUrls(product, keptUrls, List.of());
         normalizeSpecs(product);
+
+        List<BarProductSaveReqVO.SkuSaveVO> normalizedSkus = prepareSkusForSave(reqVO, null, Map.of(), false);
+        BarProductSaveReqVO.SkuSaveVO defSku = normalizedSkus.stream()
+                .filter(s -> Boolean.TRUE.equals(s.getIsDefault())).findFirst().orElse(normalizedSkus.get(0));
+        product.setPrice(defSku.getPrice());
+        if (StrUtil.isBlank(product.getUnitName())) {
+            product.setUnitName(StrUtil.isNotBlank(defSku.getUnitName()) ? defSku.getUnitName() : defSku.getName());
+        }
+
         productMapper.insert(product);
+        if (!cleanPhotoIds.isEmpty()) {
+            List<String> attached = attachPhotos(cleanPhotoIds, product.getId());
+            applyFinalUrls(product, keptUrls, attached);
+            BarProductDO picUpd = new BarProductDO();
+            picUpd.setId(product.getId());
+            picUpd.setPicUrl(product.getPicUrl());
+            picUpd.setPicUrls(product.getPicUrls());
+            productMapper.updateById(picUpd);
+        }
+        syncSkus(product, normalizedSkus, List.of());
         return product.getId();
     }
 
+    @Transactional(rollbackFor = Exception.class)
     public void updateProduct(BarProductSaveReqVO reqVO) {
-        validateProductExists(reqVO.getId());
+        // 先锁主表行，严格遵守 bar_product → bar_product_sku 全局锁序
+        BarProductDO existing = reqVO.getId() == null ? null : productMapper.selectOne(
+                new LambdaQueryWrapperX<BarProductDO>().eq(BarProductDO::getId, reqVO.getId()).last("FOR UPDATE"));
+        if (existing == null) {
+            throw exception(PRODUCT_NOT_EXISTS);
+        }
         validateCategoryExists(reqVO.getCategoryId());
         BarProductDO product = BeanUtils.toBean(reqVO, BarProductDO.class);
+        if (reqVO.getProductType() == null) {
+            product.setProductType(existing.getProductType() != null ? existing.getProductType() : BarProductDO.TYPE_SINGLE);
+        }
+        // 存酒策略双向兼容（兼容老端 `{...get(), canStore: x}` 回传旧 storagePolicy 时以真实变更项为准）
+        int oldSp = existing.getStoragePolicy() != null ? existing.getStoragePolicy()
+                : (Boolean.TRUE.equals(existing.getCanStore()) ? BarProductDO.STORAGE_WHOLE_ONLY : BarProductDO.STORAGE_NONE);
+        boolean oldCanStore = oldSp > BarProductDO.STORAGE_NONE;
+        boolean spChanged = reqVO.getStoragePolicy() != null && !Objects.equals(reqVO.getStoragePolicy(), oldSp);
+        boolean csChanged = reqVO.getCanStore() != null && !Objects.equals(reqVO.getCanStore(), oldCanStore);
+        int finalSp = oldSp;
+        if (spChanged) {
+            finalSp = reqVO.getStoragePolicy();
+        } else if (csChanged) {
+            finalSp = reqVO.getCanStore() ? (oldSp > 0 ? oldSp : BarProductDO.STORAGE_WHOLE_ONLY) : BarProductDO.STORAGE_NONE;
+        } else if (reqVO.getStoragePolicy() != null) {
+            finalSp = reqVO.getStoragePolicy();
+        } else if (reqVO.getCanStore() != null) {
+            finalSp = reqVO.getCanStore() ? (oldSp > 0 ? oldSp : BarProductDO.STORAGE_WHOLE_ONLY) : BarProductDO.STORAGE_NONE;
+        }
+        if (reqVO.getStoragePolicy() != null || reqVO.getCanStore() != null) {
+            product.setStoragePolicy(finalSp);
+            product.setCanStore(finalSp > BarProductDO.STORAGE_NONE);
+        }
+
+        // 双业绩开关双向兼容（兼容老端 `{...get(), commissionable: x}` 回传旧 countMktPerf 时以真实变更项为准）
+        boolean oldMkt = existing.getCountMktPerf() != null ? existing.getCountMktPerf() : !Boolean.FALSE.equals(existing.getCommissionable());
+        boolean mktChanged = reqVO.getCountMktPerf() != null && !Objects.equals(reqVO.getCountMktPerf(), oldMkt);
+        boolean commChanged = reqVO.getCommissionable() != null && !Objects.equals(reqVO.getCommissionable(), oldMkt);
+        if (mktChanged) {
+            product.setCountMktPerf(reqVO.getCountMktPerf());
+            product.setCommissionable(reqVO.getCountMktPerf());
+        } else if (commChanged) {
+            product.setCommissionable(reqVO.getCommissionable());
+            product.setCountMktPerf(reqVO.getCommissionable());
+        } else if (reqVO.getCountMktPerf() != null) {
+            product.setCountMktPerf(reqVO.getCountMktPerf());
+            product.setCommissionable(reqVO.getCountMktPerf());
+        } else if (reqVO.getCommissionable() != null) {
+            product.setCommissionable(reqVO.getCommissionable());
+            product.setCountMktPerf(reqVO.getCommissionable());
+        }
+
+        boolean clearIntro = reqVO.getIntro() != null && StrUtil.isBlank(reqVO.getIntro());
+        if (reqVO.getIntro() != null) {
+            product.setIntro(StrUtil.trimToNull(reqVO.getIntro()));
+        }
+        if (reqVO.getUnitName() != null) {
+            product.setUnitName(StrUtil.trimToNull(reqVO.getUnitName()));
+        }
+
+        // 图片安全校验 + 先校槽位再 attach，防任意外链注入、伪造 /bar/photo/ 与超限孤儿图
+        Set<String> allowedExistingPhotos = collectExistingUrls(existing);
+        List<Long> cleanPhotoIds = dedupPhotoIds(reqVO.getPhotoIds());
+        boolean photoTouched = reqVO.getPicUrls() != null || !cleanPhotoIds.isEmpty() || reqVO.getPicUrl() != null;
+        List<String> keptUrls = null;
+        if (photoTouched) {
+            if (reqVO.getPicUrls() != null) {
+                keptUrls = sanitizeInputUrls(reqVO.getPicUrls(), null, allowedExistingPhotos);
+            } else if (reqVO.getPicUrl() != null) {
+                keptUrls = sanitizeInputUrls(null, reqVO.getPicUrl(), allowedExistingPhotos);
+            } else {
+                keptUrls = new ArrayList<>(allowedExistingPhotos);
+            }
+            if (keptUrls.size() + cleanPhotoIds.size() > MAX_PRODUCT_PHOTOS) {
+                throw invalidParamException("商品图片最多 6 张");
+            }
+            List<String> attached = cleanPhotoIds.isEmpty() ? List.of() : attachPhotos(cleanPhotoIds, existing.getId());
+            applyFinalUrls(product, keptUrls, attached);
+        }
         normalizeSpecs(product);
+
+        // 加载并锁住该商品全部已有 SKU
+        List<BarProductSkuDO> existingSkus = skuMapper.selectList(new LambdaQueryWrapperX<BarProductSkuDO>()
+                .eq(BarProductSkuDO::getProductId, existing.getId())
+                .orderByAsc(BarProductSkuDO::getId)
+                .last("FOR UPDATE"));
+        Map<Long, BarProductSkuDO> existingSkuById = existingSkus.stream()
+                .collect(Collectors.toMap(BarProductSkuDO::getId, x -> x, (a, b) -> a));
+
+        boolean restoreOffSkus = Objects.equals(existing.getStatus(), BarProductDO.STATUS_OFF)
+                && Objects.equals(reqVO.getStatus(), BarProductDO.STATUS_ON_SALE);
+        boolean offAllSkus = !Objects.equals(existing.getStatus(), BarProductDO.STATUS_OFF)
+                && Objects.equals(reqVO.getStatus(), BarProductDO.STATUS_OFF);
+
+        List<BarProductSaveReqVO.SkuSaveVO> normalizedSkus = (reqVO.getSkus() != null && !reqVO.getSkus().isEmpty())
+                ? prepareSkusForSave(reqVO, existing.getId(), existingSkuById, restoreOffSkus) : null;
+        if (normalizedSkus != null) {
+            if (offAllSkus) {
+                normalizedSkus.forEach(s -> s.setStatus(BarProductSkuDO.STATUS_OFF));
+            }
+            BarProductSaveReqVO.SkuSaveVO defSku = normalizedSkus.stream()
+                    .filter(s -> Boolean.TRUE.equals(s.getIsDefault())).findFirst().orElse(normalizedSkus.get(0));
+            // 兼容老端 `{...get(), price: newPrice}` 只改顶层 price、原样回传单条旧 SKU 的场景
+            if (normalizedSkus.size() == 1 && reqVO.getPrice() != null
+                    && !Objects.equals(reqVO.getPrice(), existing.getPrice())
+                    && Objects.equals(defSku.getPrice(), existing.getPrice())) {
+                defSku.setPrice(reqVO.getPrice());
+                if (defSku.getMemberPrice() != null && defSku.getMemberPrice() > reqVO.getPrice()) {
+                    defSku.setMemberPrice(reqVO.getPrice());
+                }
+            }
+            product.setPrice(defSku.getPrice());
+            if (StrUtil.isBlank(product.getUnitName())) {
+                product.setUnitName(StrUtil.isNotBlank(defSku.getUnitName()) ? defSku.getUnitName() : defSku.getName());
+            }
+        }
+
         productMapper.updateById(product);
+        if (Boolean.TRUE.equals(reqVO.getClearStorageDays()) || finalSp == BarProductDO.STORAGE_NONE) {
+            productMapper.update(null, new LambdaUpdateWrapper<BarProductDO>()
+                    .eq(BarProductDO::getId, existing.getId())
+                    .set(BarProductDO::getStorageDays, null));
+        }
+        if (clearIntro) {
+            productMapper.update(null, new LambdaUpdateWrapper<BarProductDO>()
+                    .eq(BarProductDO::getId, existing.getId())
+                    .set(BarProductDO::getIntro, null));
+        }
+        if (photoTouched && (product.getPicUrls() == null || product.getPicUrls().isEmpty())) {
+            productMapper.update(null, new LambdaUpdateWrapper<BarProductDO>()
+                    .eq(BarProductDO::getId, existing.getId())
+                    .set(BarProductDO::getPicUrl, null)
+                    .set(BarProductDO::getPicUrls, null));
+        }
+
+        if (normalizedSkus != null) {
+            syncSkus(product, normalizedSkus, existingSkus);
+        } else {
+            syncLegacyDefaultSku(existing.getId(), existingSkus, product.getPrice(), product.getStatus(),
+                    (reqVO.getStoragePolicy() != null || reqVO.getCanStore() != null) ? finalSp : null,
+                    restoreOffSkus, offAllSkus);
+        }
+    }
+
+    /** 1.0.5 Batch 1：精简批量调整（单事务锁行，仅覆盖显式传入的非空字段，绝不跨店或误清未选字段） */
+    @Transactional(rollbackFor = Exception.class)
+    public int batchUpdateProducts(BarProductBatchReqVO reqVO) {
+        List<Long> ids = reqVO.getProductIds().stream().filter(Objects::nonNull).distinct().sorted().toList();
+        if (ids.isEmpty()) {
+            throw invalidParamException("请先选择要调整的商品");
+        }
+        if (reqVO.getCategoryId() != null) {
+            validateCategoryExists(reqVO.getCategoryId());
+        }
+        if (reqVO.getStatus() != null && reqVO.getStatus() != BarProductDO.STATUS_ON_SALE && reqVO.getStatus() != BarProductDO.STATUS_OFF) {
+            throw invalidParamException("批量状态仅支持改为在售或下架");
+        }
+        List<BarProductDO> locked = productMapper.selectList(new LambdaQueryWrapperX<BarProductDO>()
+                .in(BarProductDO::getId, ids)
+                .orderByAsc(BarProductDO::getId)
+                .last("FOR UPDATE"));
+        if (locked.isEmpty()) {
+            return 0;
+        }
+        List<Long> foundIds = locked.stream().map(BarProductDO::getId).toList();
+        LambdaUpdateWrapper<BarProductDO> uw = new LambdaUpdateWrapper<BarProductDO>().in(BarProductDO::getId, foundIds);
+        boolean changed = false;
+        if (reqVO.getCategoryId() != null) {
+            uw.set(BarProductDO::getCategoryId, reqVO.getCategoryId());
+            changed = true;
+        }
+        if (reqVO.getStatus() != null) {
+            uw.set(BarProductDO::getStatus, reqVO.getStatus());
+            changed = true;
+        }
+        if (reqVO.getStationId() != null) {
+            uw.set(BarProductDO::getStationId, reqVO.getStationId());
+            changed = true;
+        }
+        if (reqVO.getStoragePolicy() != null) {
+            uw.set(BarProductDO::getStoragePolicy, reqVO.getStoragePolicy());
+            uw.set(BarProductDO::getCanStore, reqVO.getStoragePolicy() > BarProductDO.STORAGE_NONE);
+            if (reqVO.getStoragePolicy() == BarProductDO.STORAGE_NONE) {
+                uw.set(BarProductDO::getStorageDays, null);
+            }
+            changed = true;
+        }
+        if (Boolean.TRUE.equals(reqVO.getClearStorageDays())) {
+            uw.set(BarProductDO::getStorageDays, null);
+            changed = true;
+        } else if (reqVO.getStorageDays() != null && !Integer.valueOf(BarProductDO.STORAGE_NONE).equals(reqVO.getStoragePolicy())) {
+            uw.set(BarProductDO::getStorageDays, reqVO.getStorageDays());
+            changed = true;
+        }
+        if (reqVO.getAllowSale() != null) {
+            uw.set(BarProductDO::getAllowSale, reqVO.getAllowSale());
+            changed = true;
+        }
+        if (reqVO.getAllowQrOrder() != null) {
+            uw.set(BarProductDO::getAllowQrOrder, reqVO.getAllowQrOrder());
+            changed = true;
+        }
+        if (reqVO.getCountOrderPerf() != null) {
+            uw.set(BarProductDO::getCountOrderPerf, reqVO.getCountOrderPerf());
+            changed = true;
+        }
+        if (reqVO.getCountMktPerf() != null) {
+            uw.set(BarProductDO::getCountMktPerf, reqVO.getCountMktPerf());
+            uw.set(BarProductDO::getCommissionable, reqVO.getCountMktPerf());
+            changed = true;
+        }
+        if (reqVO.getCountMinSpend() != null) {
+            uw.set(BarProductDO::getCountMinSpend, reqVO.getCountMinSpend());
+            changed = true;
+        }
+        if (reqVO.getMemberPayPolicy() != null) {
+            uw.set(BarProductDO::getMemberPayPolicy, reqVO.getMemberPayPolicy());
+            changed = true;
+        }
+        if (!changed) {
+            throw invalidParamException("请至少选择一项要调整的设置");
+        }
+        productMapper.update(null, uw);
+        if (reqVO.getStatus() != null) {
+            skuMapper.update(null, new LambdaUpdateWrapper<BarProductSkuDO>()
+                    .in(BarProductSkuDO::getProductId, foundIds)
+                    .set(BarProductSkuDO::getStatus, reqVO.getStatus()));
+        }
+        return foundIds.size();
     }
 
     /** 改状态：在售、沽清、下架都能改（要后台管理） */
+    @Transactional(rollbackFor = Exception.class)
     public void updateProductStatus(Long id, Integer status) {
-        validateProductExists(id);
+        BarProductDO existing = id == null ? null : productMapper.selectOne(
+                new LambdaQueryWrapperX<BarProductDO>().eq(BarProductDO::getId, id).last("FOR UPDATE"));
+        if (existing == null) {
+            throw exception(PRODUCT_NOT_EXISTS);
+        }
         BarProductDO update = new BarProductDO();
         update.setId(id);
         update.setStatus(status);
         productMapper.updateById(update);
+        skuMapper.update(null, new LambdaUpdateWrapper<BarProductSkuDO>()
+                .eq(BarProductSkuDO::getProductId, id)
+                .set(BarProductSkuDO::getStatus, status));
     }
 
     /** 6.2 置顶到客人酒单、取消置顶（老板看板"一键置顶"）。下架的不行 */
@@ -139,57 +410,58 @@ public class BarCatalogService {
         productMapper.updateById(update);
     }
 
-    /**
-     * 沽清（soldOut 为 true）或恢复在售（false）。店里人人能点，只在"在售"和"沽清"之间切。
-     * 一句带条件的更新：只改现在是在售或沽清的那一款。不先查再改：店员点沽清的同一刻店长点了下架，
-     * 先查再改会把"下架"盖回"沽清"，下架的酒又回到点单页。
-     * 改到 0 行再查一次，分清是不存在（别家店的也查不到）还是已经下架了。
-     */
+    /** Helium P1-5：整方法加事务，主表与 SKU 状态在单锁内原子更新，杜绝并发撕裂 */
+    @Transactional(rollbackFor = Exception.class)
     public void setSoldOut(Long id, boolean soldOut) {
-        int target = soldOut ? BarProductDO.STATUS_SOLD_OUT : BarProductDO.STATUS_ON_SALE;
-        // 最多做两遍：头一遍改到 0 行、再查却是在售或沽清，是这中间正好有人把它重新上架了，再做一遍
-        for (int attempt = 0; attempt < 2; attempt++) {
-            BarProductDO update = new BarProductDO();
-            update.setStatus(target);
-            int rows = productMapper.update(update, new LambdaUpdateWrapper<BarProductDO>()
-                    .eq(BarProductDO::getId, id)
-                    .in(BarProductDO::getStatus, BarProductDO.STATUS_ON_SALE, BarProductDO.STATUS_SOLD_OUT));
-            if (rows > 0) {
-                return;
-            }
-            BarProductDO product = id == null ? null : productMapper.selectById(id);
-            if (product == null) {
-                throw exception(PRODUCT_NOT_EXISTS);
-            }
-            if (Objects.equals(product.getStatus(), target)) {
-                // 本来就是这个样子（数据库连接要是只数真改了的行，会回 0）
-                return;
-            }
-            if (Objects.equals(product.getStatus(), BarProductDO.STATUS_OFF)) {
-                throw exception(PRODUCT_OFF_SHELF);
-            }
+        BarProductDO product = id == null ? null : productMapper.selectOne(
+                new LambdaQueryWrapperX<BarProductDO>().eq(BarProductDO::getId, id).last("FOR UPDATE"));
+        if (product == null) {
+            throw exception(PRODUCT_NOT_EXISTS);
         }
-        // 两遍都没改上：这一刻它在上架、下架之间来回变，按下架报，让人刷新再看
-        throw exception(PRODUCT_OFF_SHELF);
+        if (Objects.equals(product.getStatus(), BarProductDO.STATUS_OFF)) {
+            throw exception(PRODUCT_OFF_SHELF);
+        }
+        int target = soldOut ? BarProductDO.STATUS_SOLD_OUT : BarProductDO.STATUS_ON_SALE;
+        BarProductDO update = new BarProductDO();
+        update.setId(id);
+        update.setStatus(target);
+        productMapper.updateById(update);
+        skuMapper.update(null, new LambdaUpdateWrapper<BarProductSkuDO>()
+                .eq(BarProductSkuDO::getProductId, id)
+                .in(BarProductSkuDO::getStatus, BarProductSkuDO.STATUS_ON_SALE, BarProductSkuDO.STATUS_SOLD_OUT)
+                .set(BarProductSkuDO::getStatus, target));
     }
 
-    /**
-     * 删一款酒。它要是在没删的团购套餐里（停用的也算），拦住并说出是哪个套餐（整改 C）：不拦的话老板删了酒，晚上店员点这个套餐才报错。
-     * 先从套餐里去掉、或者把套餐删了，再删酒。沽清、下架不拦（点套餐时才报"已沽清或下架"）
-     */
+    @Transactional(rollbackFor = Exception.class)
     public void deleteProduct(Long id) {
-        BarProductDO product = validateProductExists(id);
+        // Helium P2-8：先锁 bar_product 再操作 bar_product_sku，严守全局锁序防 AB-BA 死锁
+        BarProductDO product = id == null ? null : productMapper.selectOne(
+                new LambdaQueryWrapperX<BarProductDO>().eq(BarProductDO::getId, id).last("FOR UPDATE"));
+        if (product == null) {
+            throw exception(PRODUCT_NOT_EXISTS);
+        }
         List<String> sets = grouponService.setsUsing(product.getId()).stream()
                 .map(BarGrouponDO::getName).distinct().toList();
         if (!sets.isEmpty()) {
-            // 在几个套餐里就都说出来：「双人特调」「微醺两杯」
             throw exception(GROUPON_PRODUCT_IN_USE, product.getName(), String.join("」「", sets));
         }
+        skuMapper.update(null, new LambdaUpdateWrapper<BarProductSkuDO>()
+                .eq(BarProductSkuDO::getProductId, id)
+                .set(BarProductSkuDO::getBarcode, null));
+        skuMapper.delete(new LambdaQueryWrapperX<BarProductSkuDO>().eq(BarProductSkuDO::getProductId, id));
         productMapper.deleteById(id);
     }
 
     public BarProductDO getProduct(Long id) {
         return productMapper.selectById(id);
+    }
+
+    public BarProductRespVO getProductResp(Long id) {
+        BarProductDO p = productMapper.selectById(id);
+        if (p == null) {
+            return null;
+        }
+        return toRespList(List.of(p)).get(0);
     }
 
     public PageResult<BarProductDO> getProductPage(BarProductPageReqVO reqVO) {
@@ -200,15 +472,352 @@ public class BarCatalogService {
                 .orderByAsc(BarProductDO::getSort).orderByAsc(BarProductDO::getId));
     }
 
-    private BarProductDO validateProductExists(Long id) {
-        BarProductDO product = id == null ? null : productMapper.selectById(id);
-        if (product == null) {
-            throw exception(PRODUCT_NOT_EXISTS);
-        }
-        return product;
+    public PageResult<BarProductRespVO> getProductPageResp(BarProductPageReqVO reqVO) {
+        PageResult<BarProductDO> page = getProductPage(reqVO);
+        return new PageResult<>(toRespList(page.getList()), page.getTotal());
     }
 
-    /** 规格里没填加价的，按 0 算；加价不许是负数 */
+    /** 批量按商品 ID 查全部 SKU（单次 IN 查询，0 N+1） */
+    public Map<Long, List<BarProductSkuDO>> listSkusByProductIds(Collection<Long> productIds) {
+        if (productIds == null || productIds.isEmpty()) {
+            return Map.of();
+        }
+        List<BarProductSkuDO> all = skuMapper.selectList(new LambdaQueryWrapperX<BarProductSkuDO>()
+                .in(BarProductSkuDO::getProductId, productIds)
+                .orderByDesc(BarProductSkuDO::getIsDefault)
+                .orderByAsc(BarProductSkuDO::getSort)
+                .orderByAsc(BarProductSkuDO::getId));
+        return all.stream().collect(Collectors.groupingBy(BarProductSkuDO::getProductId, LinkedHashMap::new, Collectors.toList()));
+    }
+
+    private List<BarProductRespVO> toRespList(List<BarProductDO> list) {
+        if (list == null || list.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, List<BarProductSkuDO>> skuMap = listSkusByProductIds(list.stream().map(BarProductDO::getId).toList());
+        List<BarProductRespVO> out = new ArrayList<>(list.size());
+        for (BarProductDO p : list) {
+            BarProductRespVO vo = BeanUtils.toBean(p, BarProductRespVO.class);
+            if (vo.getProductType() == null) vo.setProductType(BarProductDO.TYPE_SINGLE);
+            if (vo.getStationId() == null) vo.setStationId(BarProductDO.STATION_BAR);
+            if (vo.getStoragePolicy() == null) vo.setStoragePolicy(Boolean.TRUE.equals(p.getCanStore()) ? BarProductDO.STORAGE_WHOLE_ONLY : BarProductDO.STORAGE_NONE);
+            if (vo.getCountOrderPerf() == null) vo.setCountOrderPerf(true);
+            if (vo.getCountMktPerf() == null) vo.setCountMktPerf(!Boolean.FALSE.equals(p.getCommissionable()));
+            if (vo.getCountMinSpend() == null) vo.setCountMinSpend(true);
+            if (vo.getTrackInventory() == null) vo.setTrackInventory(true);
+            if (vo.getAllowSale() == null) vo.setAllowSale(true);
+            if (vo.getAllowQrOrder() == null) vo.setAllowQrOrder(true);
+            if (vo.getMemberPayPolicy() == null) vo.setMemberPayPolicy(BarProductDO.MEMBER_PAY_ALL);
+            List<BarProductSkuDO> rows = skuMap.getOrDefault(p.getId(), List.of());
+            if (rows.isEmpty()) {
+                BarProductRespVO.SkuRespVO fallback = new BarProductRespVO.SkuRespVO();
+                fallback.setProductId(p.getId());
+                fallback.setName(StrUtil.isNotBlank(p.getUnitName()) ? p.getUnitName() : "份");
+                fallback.setUnitName(fallback.getName());
+                fallback.setPrice(p.getPrice() == null ? 0 : p.getPrice());
+                fallback.setIsWholeBottle(vo.getStoragePolicy() == BarProductDO.STORAGE_WHOLE_ONLY);
+                fallback.setIsDefault(true);
+                fallback.setStatus(p.getStatus() == null ? 0 : p.getStatus());
+                fallback.setSort(0);
+                vo.setSkus(List.of(fallback));
+            } else {
+                vo.setSkus(BeanUtils.toBean(rows, BarProductRespVO.SkuRespVO.class));
+            }
+            out.add(vo);
+        }
+        return out;
+    }
+
+    // ========== 内部校验与同步工具 ==========
+
+    private static int resolveStoragePolicyOnCreate(BarProductSaveReqVO reqVO) {
+        if (reqVO.getStoragePolicy() != null) {
+            return reqVO.getStoragePolicy();
+        }
+        return Boolean.TRUE.equals(reqVO.getCanStore()) ? BarProductDO.STORAGE_WHOLE_ONLY : BarProductDO.STORAGE_NONE;
+    }
+
+    private static boolean resolveMktPerfOnCreate(BarProductSaveReqVO reqVO) {
+        if (reqVO.getCountMktPerf() != null) {
+            return reqVO.getCountMktPerf();
+        }
+        return !Boolean.FALSE.equals(reqVO.getCommissionable());
+    }
+
+    private static List<Long> dedupPhotoIds(List<Long> photoIds) {
+        if (photoIds == null || photoIds.isEmpty()) {
+            return List.of();
+        }
+        return photoIds.stream().filter(Objects::nonNull).distinct().toList();
+    }
+
+    private static Set<String> collectExistingUrls(BarProductDO existing) {
+        Set<String> out = new LinkedHashSet<>();
+        if (existing.getPicUrls() != null) {
+            for (String u : existing.getPicUrls()) {
+                if (StrUtil.isNotBlank(u)) out.add(u.trim());
+            }
+        }
+        if (StrUtil.isNotBlank(existing.getPicUrl())) {
+            out.add(existing.getPicUrl().trim());
+        }
+        return out;
+    }
+
+    /** Carbon P1-4：严禁 javascript:/data:/http:// 注入，严禁手工塞入非本商品挂靠的 /bar/photo/ 地址 */
+    private static List<String> sanitizeInputUrls(List<String> inputUrls, String fallbackUrl, Set<String> allowedExistingPhotos) {
+        List<String> raw = new ArrayList<>();
+        if (inputUrls != null) {
+            raw.addAll(inputUrls);
+        } else if (StrUtil.isNotBlank(fallbackUrl)) {
+            raw.add(fallbackUrl);
+        }
+        List<String> out = new ArrayList<>();
+        for (String u : raw) {
+            String clean = StrUtil.trimToNull(u);
+            if (clean == null) continue;
+            String low = clean.toLowerCase(Locale.ROOT);
+            if (low.startsWith("/bar/photo/")) {
+                if (!allowedExistingPhotos.contains(clean)) {
+                    throw invalidParamException("图片地址无效，请重新上传");
+                }
+            } else if (!(low.startsWith("https://") || ((low.startsWith("/static/") || low.startsWith("/demo/")) && !low.contains("..")))) {
+                throw invalidParamException("图片地址仅支持本站上传或 HTTPS 链接");
+            }
+            if (!out.contains(clean)) {
+                out.add(clean);
+            }
+        }
+        return out;
+    }
+
+    private List<String> attachPhotos(List<Long> photoIds, Long productId) {
+        List<String> urls = new ArrayList<>();
+        for (Long pid : photoIds) {
+            urls.add(photoService.attach(pid, BarPhotoDO.BIZ_PRODUCT, productId));
+        }
+        return urls;
+    }
+
+    private static void applyFinalUrls(BarProductDO product, List<String> keptUrls, List<String> newlyAttached) {
+        List<String> merged = new ArrayList<>();
+        if (keptUrls != null) {
+            for (String u : keptUrls) {
+                if (StrUtil.isNotBlank(u) && !merged.contains(u)) merged.add(u);
+            }
+        }
+        if (newlyAttached != null) {
+            for (String u : newlyAttached) {
+                if (StrUtil.isNotBlank(u) && !merged.contains(u)) merged.add(u);
+            }
+        }
+        if (merged.size() > MAX_PRODUCT_PHOTOS) {
+            merged = new ArrayList<>(merged.subList(0, MAX_PRODUCT_PHOTOS));
+        }
+        product.setPicUrls(merged.isEmpty() ? null : merged);
+        product.setPicUrl(merged.isEmpty() ? null : merged.get(0));
+    }
+
+    private List<BarProductSaveReqVO.SkuSaveVO> prepareSkusForSave(
+            BarProductSaveReqVO reqVO, Long productId, Map<Long, BarProductSkuDO> existingById, boolean restoreOffSkus) {
+        List<BarProductSaveReqVO.SkuSaveVO> raw = reqVO.getSkus();
+        if (raw == null || raw.isEmpty()) {
+            BarProductSaveReqVO.SkuSaveVO def = new BarProductSaveReqVO.SkuSaveVO();
+            String uName = StrUtil.isNotBlank(reqVO.getUnitName()) ? reqVO.getUnitName().trim() : "份";
+            def.setName(uName);
+            def.setUnitName(uName);
+            def.setPrice(reqVO.getPrice() == null ? 0 : reqVO.getPrice());
+            def.setIsWholeBottle(resolveStoragePolicyOnCreate(reqVO) == BarProductDO.STORAGE_WHOLE_ONLY);
+            def.setIsDefault(true);
+            def.setStatus(reqVO.getStatus() == null ? 0 : reqVO.getStatus());
+            def.setSort(0);
+            return List.of(def);
+        }
+        List<BarProductSaveReqVO.SkuSaveVO> out = new ArrayList<>(raw.size());
+        Set<String> names = new HashSet<>();
+        Set<String> barcodes = new HashSet<>();
+        Set<Long> seenIds = new HashSet<>();
+        int defIdx = -1;
+        for (int i = 0; i < raw.size(); i++) {
+            BarProductSaveReqVO.SkuSaveVO s = raw.get(i);
+            String nm = StrUtil.trim(s.getName());
+            if (StrUtil.isBlank(nm)) {
+                throw exception(PRODUCT_SKU_INVALID, "规格名称不能为空");
+            }
+            if (!names.add(nm)) {
+                throw exception(PRODUCT_SKU_INVALID, "规格「" + nm + "」重复");
+            }
+            if (s.getId() != null) {
+                if (!seenIds.add(s.getId())) {
+                    throw exception(PRODUCT_SKU_INVALID, "重复的规格编号");
+                }
+                if (productId == null || !existingById.containsKey(s.getId())) {
+                    throw exception(PRODUCT_SKU_INVALID, "规格编号不属于当前商品");
+                }
+            }
+            int price = s.getPrice() == null ? 0 : s.getPrice();
+            if (price < 0 || price > 10_000_000) {
+                throw exception(PRODUCT_SKU_INVALID, "售价须在 0~100000 元之间");
+            }
+            Integer mp = s.getMemberPrice();
+            if (mp != null && (mp < 0 || mp > price)) {
+                throw exception(PRODUCT_SKU_INVALID, "规格「" + nm + "」会员价不能高于售价");
+            }
+            String bc = StrUtil.trimToNull(s.getBarcode());
+            if (bc != null) {
+                if (!barcodes.add(bc)) {
+                    throw exception(PRODUCT_BARCODE_DUPLICATE, bc);
+                }
+                List<BarProductSkuDO> dup = skuMapper.selectList(new LambdaQueryWrapperX<BarProductSkuDO>()
+                        .eq(BarProductSkuDO::getBarcode, bc));
+                for (BarProductSkuDO d : dup) {
+                    if (productId == null || !Objects.equals(d.getProductId(), productId)) {
+                        throw exception(PRODUCT_BARCODE_DUPLICATE, bc);
+                    }
+                }
+            }
+            if (Boolean.TRUE.equals(s.getIsDefault()) && defIdx < 0) {
+                defIdx = i;
+            }
+            BarProductSkuDO oldSku = s.getId() != null ? existingById.get(s.getId()) : null;
+            int resolvedStatus;
+            if (restoreOffSkus) {
+                int baseSt = s.getStatus() != null ? s.getStatus() : (oldSku != null && oldSku.getStatus() != null ? oldSku.getStatus() : 0);
+                resolvedStatus = baseSt == BarProductSkuDO.STATUS_OFF ? BarProductSkuDO.STATUS_ON_SALE : baseSt;
+            } else if (s.getStatus() != null) {
+                resolvedStatus = s.getStatus();
+            } else if (oldSku != null && oldSku.getStatus() != null) {
+                resolvedStatus = oldSku.getStatus();
+            } else {
+                resolvedStatus = reqVO.getStatus() != null ? reqVO.getStatus() : 0;
+            }
+            BarProductSaveReqVO.SkuSaveVO copy = new BarProductSaveReqVO.SkuSaveVO();
+            copy.setId(s.getId());
+            copy.setName(nm);
+            copy.setUnitName(StrUtil.isNotBlank(s.getUnitName()) ? s.getUnitName().trim() : nm);
+            copy.setPrice(price);
+            copy.setMemberPrice(mp);
+            copy.setBarcode(bc);
+            copy.setIsWholeBottle(Boolean.TRUE.equals(s.getIsWholeBottle()));
+            copy.setIsDefault(false);
+            copy.setStatus(resolvedStatus);
+            copy.setSort(s.getSort() != null ? s.getSort() : i);
+            out.add(copy);
+        }
+        if (defIdx < 0) {
+            defIdx = 0;
+        }
+        out.get(defIdx).setIsDefault(true);
+        return out;
+    }
+
+    private void syncSkus(BarProductDO product, List<BarProductSaveReqVO.SkuSaveVO> skus, List<BarProductSkuDO> existing) {
+        Map<Long, BarProductSkuDO> byId = existing.stream()
+                .collect(Collectors.toMap(BarProductSkuDO::getId, x -> x, (a, b) -> a));
+        Set<Long> keepIds = skus.stream().map(BarProductSaveReqVO.SkuSaveVO::getId)
+                .filter(Objects::nonNull).filter(byId::containsKey).collect(Collectors.toSet());
+        // Helium P2-7：先清理待删 SKU 的 barcode 再执行新增/更新，防止同商品删旧建新复用同一条码撞唯一键
+        List<Long> dropIds = existing.stream().map(BarProductSkuDO::getId)
+                .filter(id -> !keepIds.contains(id)).toList();
+        if (!dropIds.isEmpty()) {
+            skuMapper.update(null, new LambdaUpdateWrapper<BarProductSkuDO>()
+                    .in(BarProductSkuDO::getId, dropIds)
+                    .set(BarProductSkuDO::getBarcode, null));
+            skuMapper.deleteBatchIds(dropIds);
+        }
+        // 同商品内互换条码时先清冲突旧码再写新码，杜绝唯一索引瞬间碰撞
+        List<Long> keepList = new ArrayList<>(keepIds);
+        if (keepList.size() > 1 && skus.stream().anyMatch(s -> StrUtil.isNotBlank(s.getBarcode()))) {
+            skuMapper.update(null, new LambdaUpdateWrapper<BarProductSkuDO>()
+                    .in(BarProductSkuDO::getId, keepList)
+                    .set(BarProductSkuDO::getBarcode, null));
+        }
+        try {
+            for (BarProductSaveReqVO.SkuSaveVO s : skus) {
+                BarProductSkuDO old = (s.getId() != null) ? byId.get(s.getId()) : null;
+                if (old != null) {
+                    skuMapper.update(null, new LambdaUpdateWrapper<BarProductSkuDO>()
+                            .eq(BarProductSkuDO::getId, old.getId())
+                            .set(BarProductSkuDO::getName, s.getName())
+                            .set(BarProductSkuDO::getUnitName, s.getUnitName())
+                            .set(BarProductSkuDO::getPrice, s.getPrice())
+                            .set(BarProductSkuDO::getMemberPrice, s.getMemberPrice())
+                            .set(BarProductSkuDO::getBarcode, s.getBarcode())
+                            .set(BarProductSkuDO::getIsWholeBottle, Boolean.TRUE.equals(s.getIsWholeBottle()))
+                            .set(BarProductSkuDO::getIsDefault, Boolean.TRUE.equals(s.getIsDefault()))
+                            .set(BarProductSkuDO::getStatus, s.getStatus())
+                            .set(BarProductSkuDO::getSort, s.getSort()));
+                } else {
+                    BarProductSkuDO row = new BarProductSkuDO();
+                    row.setProductId(product.getId());
+                    row.setName(s.getName());
+                    row.setUnitName(s.getUnitName());
+                    row.setPrice(s.getPrice());
+                    row.setMemberPrice(s.getMemberPrice());
+                    row.setBarcode(s.getBarcode());
+                    row.setIsWholeBottle(Boolean.TRUE.equals(s.getIsWholeBottle()));
+                    row.setIsDefault(Boolean.TRUE.equals(s.getIsDefault()));
+                    row.setStatus(s.getStatus());
+                    row.setSort(s.getSort());
+                    skuMapper.insert(row);
+                }
+            }
+        } catch (DuplicateKeyException e) {
+            String firstBc = skus.stream().map(BarProductSaveReqVO.SkuSaveVO::getBarcode)
+                    .filter(StrUtil::isNotBlank).findFirst().orElse("");
+            throw exception(PRODUCT_BARCODE_DUPLICATE, firstBc);
+        }
+    }
+
+    private void syncLegacyDefaultSku(Long productId, List<BarProductSkuDO> existingSkus, Integer price, Integer status,
+                                      Integer storagePolicy, boolean restoreOffSkus, boolean offAllSkus) {
+        if (existingSkus == null || existingSkus.isEmpty()) {
+            BarProductSkuDO row = new BarProductSkuDO();
+            row.setProductId(productId);
+            row.setName("份");
+            row.setUnitName("份");
+            row.setPrice(price == null ? 0 : price);
+            row.setIsWholeBottle(Integer.valueOf(BarProductDO.STORAGE_WHOLE_ONLY).equals(storagePolicy));
+            row.setIsDefault(true);
+            row.setStatus(status == null ? 0 : status);
+            row.setSort(0);
+            skuMapper.insert(row);
+            return;
+        }
+        if (restoreOffSkus) {
+            skuMapper.update(null, new LambdaUpdateWrapper<BarProductSkuDO>()
+                    .eq(BarProductSkuDO::getProductId, productId)
+                    .eq(BarProductSkuDO::getStatus, BarProductSkuDO.STATUS_OFF)
+                    .set(BarProductSkuDO::getStatus, BarProductSkuDO.STATUS_ON_SALE));
+        } else if (offAllSkus) {
+            skuMapper.update(null, new LambdaUpdateWrapper<BarProductSkuDO>()
+                    .eq(BarProductSkuDO::getProductId, productId)
+                    .set(BarProductSkuDO::getStatus, BarProductSkuDO.STATUS_OFF));
+        }
+        BarProductSkuDO def = existingSkus.stream().filter(s -> Boolean.TRUE.equals(s.getIsDefault()))
+                .findFirst().orElse(existingSkus.get(0));
+        LambdaUpdateWrapper<BarProductSkuDO> uw = new LambdaUpdateWrapper<BarProductSkuDO>().eq(BarProductSkuDO::getId, def.getId());
+        boolean dirty = false;
+        if (price != null) {
+            uw.set(BarProductSkuDO::getPrice, price);
+            if (def.getMemberPrice() != null && def.getMemberPrice() > price) {
+                uw.set(BarProductSkuDO::getMemberPrice, price);
+            }
+            dirty = true;
+        }
+        if (status != null && !restoreOffSkus && !offAllSkus) {
+            uw.set(BarProductSkuDO::getStatus, status);
+            dirty = true;
+        }
+        if (existingSkus.size() == 1 && storagePolicy != null) {
+            uw.set(BarProductSkuDO::getIsWholeBottle, storagePolicy == BarProductDO.STORAGE_WHOLE_ONLY);
+            dirty = true;
+        }
+        if (dirty) {
+            skuMapper.update(null, uw);
+        }
+    }
+
     private void normalizeSpecs(BarProductDO product) {
         if (product.getSpecs() == null) {
             return;

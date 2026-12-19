@@ -1133,6 +1133,8 @@ public class BarOrderController {
     public static class PlaceItemVO {
         /** 哪款酒。点团购套餐时不填 */
         private Long productId;
+        /** 1.0.5 Batch 1：所选规格 SKU ID（可空兼容老端） */
+        private Long skuId;
         /** 团购套餐：哪个团购项目。点酒时不填 */
         private Long grouponId;
         @NotNull(message = "请填数量")
@@ -1610,6 +1612,9 @@ public class BarOrderController {
         private List<String> couponCodes;
         /** 哪款酒。团购套餐那一行是 0 */
         private Long productId;
+        /** 1.0.5 Batch 1：所选多规格 SKU ID 与名称 */
+        private Long skuId;
+        private String skuName;
         /** 酒名；团购套餐那一行是套餐的名字 */
         private String productName;
         private String picUrl;

@@ -45,6 +45,10 @@ public class BarOrderItemDO extends BaseDO {
     private Integer grouponPlatform;
     /** 哪款商品。团购套餐那一行是 0 */
     private Long productId;
+    /** 1.0.5 Batch 1：下单所选 SKU ID（可空兼容老单） */
+    private Long skuId;
+    /** 1.0.5 Batch 1：下单所选 SKU 名称快照 */
+    private String skuName;
     /** 下单时的名称 */
     private String productName;
     /** 下单时的图片 */
@@ -103,6 +107,14 @@ public class BarOrderItemDO extends BaseDO {
      * 不写赠送记录（不占谁的赠送额度、不进赠送的统计）。照常出品。规矩见 BarOpenGiftService
      */
     private Boolean openGift;
+    /** 1.0.5 Batch 1：下单时出品档口快照（1 吧台 2 厨房 3 前厅） */
+    private Integer stationId;
+    /** 1.0.5 Batch 1：下单时是否计入低消快照（默认 true） */
+    private Boolean countMinSpend;
+    /** 1.0.5 Batch 1：下单时是否计入点单业绩快照（默认 true） */
+    private Boolean countOrderPerf;
+    /** 1.0.5 Batch 1：下单时是否计入营销业绩快照（默认 true） */
+    private Boolean countMktPerf;
 
     /** 明细是哪一种：空（刚 new 出来没设的、老记录）按单点算 */
     public static int kindOf(Integer kind) {

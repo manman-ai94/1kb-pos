@@ -1,34 +1,193 @@
 <script setup lang="ts">
-// 小程序里组件外面会多一层壳，弹性排法传不进去；virtualHost 让这一层不存在（跟网页版一样）
+// 1.0.5 Batch 1 商品管理主屏：
+// - 展示封面缩略图、多规格起价/规格数、出品档口、存酒类型、停售/禁扫码/下架/估清状态
+// - 右上角「批量调整」进入多选模式，支持高频项批量设置并在保存前强制二次确认防误触
 defineOptions({ options: { virtualHost: true } })
-// 0.6.6 手机管店 · 酒单与一键沽清：照 6.3 母本 renderShopMenuView() 搬的。只有真数据下才有。
-// 跟母本不一样的地方：分类是这家店自己的分类（母本写死四个）；
-// 已下架的酒也列出来（写"已下架"，不出沽清按钮：后端不让对下架的酒点沽清）。
 import { computed, ref } from 'vue'
-import { state as coreState, fmt } from '../core'
-import { live, shopToggleSoldOut, shopCommNote } from '../live'
+import { state as coreState, fmt, showToast } from '../core'
+import { live, shopToggleSoldOut, shopCommNote, shopBatchUpdateDrinks } from '../live'
 import { openEditDrinkModal } from '../logic/shop63'
+import { img } from '@/utils/format'
 
 const state = coreState as any
 const shop = computed<any>(() => state.shop || {})
 const all = computed<any[]>(() => shop.value.products || [])
 const cats = computed<any[]>(() => shop.value.cats || [])
-// 选中的分类：0 是全部
+
 const cat = ref(0)
-const list = computed<any[]>(() => (cat.value === 0 ? all.value : all.value.filter((m: any) => m.catId === cat.value)).map((m: any) => ({ ...m, note: shopCommNote(m.id) })))
+const list = computed<any[]>(() =>
+  (cat.value === 0 ? all.value : all.value.filter((m: any) => m.catId === cat.value))
+    .map((m: any) => ({ ...m, note: shopCommNote(m.id) })),
+)
 const onCnt = computed(() => all.value.filter((x: any) => !x.soldOut && !x.off).length)
 const outCnt = computed(() => all.value.filter((x: any) => x.soldOut).length)
+
+// 批量调整模式
+const batchMode = ref(false)
+const pickedIds = ref<number[]>([])
+const batchSheetOpen = ref(false)
+
+// 批量调整字段（undefined/null 表示「不改」）
+const bCatId = ref<number | null>(null)
+const bStatus = ref<number | null>(null)
+const bStationId = ref<number | null>(null)
+const bStoragePolicy = ref<number | null>(null)
+const bAllowSale = ref<boolean | null>(null)
+const bAllowQr = ref<boolean | null>(null)
+const bOrderPerf = ref<boolean | null>(null)
+const bMktPerf = ref<boolean | null>(null)
+const bMinSpend = ref<boolean | null>(null)
+const bMemberPay = ref<number | null>(null)
+
+const STATIONS = [
+  { id: 1, label: '吧台' },
+  { id: 2, label: '厨房' },
+  { id: 3, label: '前厅' },
+]
+const STORAGE_OPTS = [
+  { id: 0, label: '不可存' },
+  { id: 1, label: '仅整支' },
+  { id: 2, label: '全部可存' },
+]
+const MEMBER_PAY_OPTS = [
+  { id: 0, label: '全卡' },
+  { id: 1, label: '仅本金' },
+  { id: 3, label: '禁卡' },
+]
+
+function stationLabel(id: number): string {
+  if (id === 2) return '厨房'
+  if (id === 3) return '前厅'
+  return '吧台'
+}
+function storageLabel(p: number): string {
+  if (p === 1) return '整支可存'
+  if (p === 2) return '全部可存'
+  return ''
+}
+
+function toggleBatchMode() {
+  batchMode.value = !batchMode.value
+  pickedIds.value = []
+  batchSheetOpen.value = false
+}
+
+function isPicked(id: number): boolean {
+  return pickedIds.value.includes(id)
+}
+
+function togglePick(id: number) {
+  const idx = pickedIds.value.indexOf(id)
+  if (idx >= 0) pickedIds.value.splice(idx, 1)
+  else pickedIds.value.push(id)
+}
+
+function pickAllVisible() {
+  const visIds = list.value.map((x: any) => Number(x.id))
+  const allIn = visIds.length > 0 && visIds.every((id) => pickedIds.value.includes(id))
+  if (allIn) {
+    pickedIds.value = pickedIds.value.filter((id) => !visIds.includes(id))
+  } else {
+    const merged = new Set([...pickedIds.value, ...visIds])
+    pickedIds.value = Array.from(merged)
+  }
+}
+
+function resetBatchFields() {
+  bCatId.value = null
+  bStatus.value = null
+  bStationId.value = null
+  bStoragePolicy.value = null
+  bAllowSale.value = null
+  bAllowQr.value = null
+  bOrderPerf.value = null
+  bMktPerf.value = null
+  bMinSpend.value = null
+  bMemberPay.value = null
+}
+
+function openBatchSheet() {
+  if (!pickedIds.value.length) {
+    showToast('请先勾选要批量调整的商品', true)
+    return
+  }
+  resetBatchFields()
+  batchSheetOpen.value = true
+}
+
+function toggleTriBool(cur: boolean | null, target: boolean): boolean | null {
+  return cur === target ? null : target
+}
+
+function submitBatch() {
+  const payload: any = { productIds: pickedIds.value.slice() }
+  const summary: string[] = []
+  if (bCatId.value != null) {
+    payload.categoryId = bCatId.value
+    const c = cats.value.find((x: any) => x.id === bCatId.value)
+    summary.push(`分类→${c ? c.name : ''}`)
+  }
+  if (bStatus.value != null) {
+    payload.status = bStatus.value
+    summary.push(bStatus.value === 0 ? '改为在售' : '改为下架')
+  }
+  if (bStationId.value != null) {
+    payload.stationId = bStationId.value
+    summary.push(`档口→${stationLabel(bStationId.value)}`)
+  }
+  if (bStoragePolicy.value != null) {
+    payload.storagePolicy = bStoragePolicy.value
+    summary.push(`存酒→${bStoragePolicy.value === 0 ? '不可存' : bStoragePolicy.value === 1 ? '仅整支' : '全部可存'}`)
+  }
+  if (bAllowSale.value != null) { payload.allowSale = bAllowSale.value; summary.push(bAllowSale.value ? '允许销售' : '禁止销售') }
+  if (bAllowQr.value != null) { payload.allowQrOrder = bAllowQr.value; summary.push(bAllowQr.value ? '允许扫码' : '禁止扫码') }
+  if (bOrderPerf.value != null) { payload.countOrderPerf = bOrderPerf.value; summary.push(bOrderPerf.value ? '计点单业绩' : '不计点单业绩') }
+  if (bMktPerf.value != null) { payload.countMktPerf = bMktPerf.value; summary.push(bMktPerf.value ? '计营销业绩' : '不计营销业绩') }
+  if (bMinSpend.value != null) { payload.countMinSpend = bMinSpend.value; summary.push(bMinSpend.value ? '计入低消' : '不计低消') }
+  if (bMemberPay.value != null) {
+    payload.memberPayPolicy = bMemberPay.value
+    summary.push(`会员卡→${bMemberPay.value === 1 ? '仅本金' : bMemberPay.value === 3 ? '禁卡' : '全卡'}`)
+  }
+  if (!summary.length) {
+    showToast('请至少点选一项要修改的设置', true)
+    return
+  }
+  const n = pickedIds.value.length
+  uni.showModal({
+    title: `批量调整 ${n} 款商品`,
+    content: `即将对选中的 ${n} 款商品执行：${summary.join('、')}。确认修改吗？`,
+    cancelText: '再检查',
+    confirmText: '确认修改',
+    success: async (r) => {
+      if (!r.confirm) return
+      const ok = await shopBatchUpdateDrinks(payload)
+      if (ok) {
+        batchSheetOpen.value = false
+        batchMode.value = false
+        pickedIds.value = []
+      }
+    },
+  })
+}
 </script>
 
 <template>
   <view v-if="live.on" class="flex-1 flex flex-col overflow-hidden fade-in" data-qa="shop-menu-view">
-    <view class="k63-sub-head">
-      <view class="flex items-center gap-2 min-w-0">
-        <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs shrink-0 text-center" data-qa="shop-back" @click="state.subScreen = null">‹</view>
-        <view class="min-w-0">
-          <view class="text-sm font-semibold text-[#F4F6FA] truncate">酒单与沽清</view>
-          <view class="text-[10px] text-[#8E95A8]">在售 {{ onCnt }} 款 · 已沽清 {{ outCnt }} 款</view>
+    <view class="k63-sub-head" style="padding-right:var(--cap-right, 112px);">
+      <view class="flex items-center justify-between gap-2 w-full">
+        <view class="flex items-center gap-2 min-w-0 flex-1">
+          <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs shrink-0 text-center" data-qa="shop-back" @click="state.subScreen = null">‹</view>
+          <view class="min-w-0">
+            <view class="text-sm font-semibold text-[#F4F6FA] truncate">商品管理</view>
+            <view class="text-[10px] text-[#8E95A8]">在售 {{ onCnt }} 款 · 已沽清 {{ outCnt }} 款</view>
+          </view>
         </view>
+        <view
+          class="as-btn sm-batch-btn shrink-0"
+          :class="batchMode ? 'sm-batch-btn-on' : ''"
+          data-qa="shop-menu-batch-toggle"
+          @click="toggleBatchMode()"
+        >{{ batchMode ? '退出批量' : '批量调整' }}</view>
       </view>
     </view>
 
@@ -37,31 +196,293 @@ const outCnt = computed(() => all.value.filter((x: any) => x.soldOut).length)
         <view class="k63-sm-chip" :class="cat === 0 ? 'k63-sm-chip-on' : ''" data-qa="shop-menu-cat-all" @click="cat = 0">全部</view>
         <view v-for="c in cats" :key="c.id" class="k63-sm-chip" :class="cat === c.id ? 'k63-sm-chip-on' : ''" :data-qa="'shop-menu-cat-' + c.id" @click="cat = c.id">{{ c.name }}</view>
       </view>
-      <view class="k63-sm-add-btn" data-qa="shop-menu-add" @click="openEditDrinkModal(0)">+ 上新酒</view>
+      <view v-if="batchMode" class="k63-sm-add-btn" data-qa="shop-menu-pick-all" @click="pickAllVisible()">全选本类</view>
+      <view v-else class="k63-sm-add-btn" data-qa="shop-menu-add" @click="openEditDrinkModal(0)">+ 上新商品</view>
     </view>
 
     <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
-      <view class="px-[18px] pb-6 space-y-2">
-        <view v-for="m in list" :key="m.id" class="k63-sm-card flex items-center justify-between gap-2.5" :class="m.soldOut || m.off ? 'k63-sm-card-off' : ''" :data-qa="'shop-menu-row-' + m.id">
-          <view class="min-w-0 flex-1" :data-qa="'shop-menu-edit-' + m.id" @click="openEditDrinkModal(m.id)">
-            <view class="flex items-center gap-1.5">
-              <text class="text-[13.5px] font-medium text-[#F4F6FA] truncate">{{ m.name }}</text>
-              <text v-if="m.canStore" class="k63-sm-perm k63-sm-perm-amber">可存酒</text>
-              <text v-if="m.soldOut" class="k63-sm-perm k63-sm-perm-red">已沽清</text>
-              <text v-if="m.off" class="k63-sm-perm">已下架</text>
+      <view class="px-[18px] space-y-2" style="padding-bottom:84px;">
+        <view
+          v-for="m in list"
+          :key="m.id"
+          class="k63-sm-card flex items-center justify-between gap-2.5"
+          :class="m.soldOut || m.off || !m.allowSale ? 'k63-sm-card-off' : ''"
+          :data-qa="'shop-menu-row-' + m.id"
+          @click="batchMode ? togglePick(m.id) : null"
+        >
+          <view class="flex items-center gap-2.5 min-w-0 flex-1" :data-qa="'shop-menu-edit-' + m.id" @click="!batchMode && openEditDrinkModal(m.id)">
+            <view v-if="batchMode" class="sm-check" :class="isPicked(m.id) ? 'sm-check-on' : ''">{{ isPicked(m.id) ? '✓' : '' }}</view>
+            <view class="sm-thumb shrink-0">
+              <image v-if="m.picUrl" :src="img(m.picUrl)" mode="aspectFill" class="sm-thumb-img" />
+              <text v-else class="sm-thumb-ch">{{ m.name ? m.name.slice(0, 1) : '酒' }}</text>
             </view>
-            <view class="text-[10.5px] text-[#7D8498] mt-0.5 flex items-center gap-2">
-              <text>{{ m.cat }}</text>
-              <text v-if="m.note">·</text>
-              <text v-if="m.note" class="font-mono-num">{{ m.note }}</text>
+            <view class="min-w-0 flex-1">
+              <view class="flex items-center gap-1.5 flex-wrap">
+                <text class="text-[13.5px] font-medium text-[#F4F6FA] truncate">{{ m.name }}</text>
+                <text v-if="m.skuCount > 1" class="sm-tag-silver">{{ m.skuCount }}规格</text>
+                <text v-if="storageLabel(m.storagePolicy)" class="k63-sm-perm k63-sm-perm-amber">{{ storageLabel(m.storagePolicy) }}</text>
+                <text v-if="m.soldOut" class="k63-sm-perm k63-sm-perm-red">已沽清</text>
+                <text v-if="m.off" class="k63-sm-perm">已下架</text>
+                <text v-if="!m.allowSale" class="k63-sm-perm k63-sm-perm-red">禁售</text>
+                <text v-else-if="!m.allowQrOrder" class="k63-sm-perm">禁扫码</text>
+              </view>
+              <view class="text-[10.5px] text-[#7D8498] mt-0.5 flex items-center gap-1.5 flex-wrap">
+                <text>{{ m.cat }}</text>
+                <text>·</text>
+                <text>{{ stationLabel(m.stationId) }}</text>
+                <text v-if="!m.countMinSpend">· 不计低消</text>
+                <text v-if="m.memberPayPolicy === 1">· 仅本金</text>
+                <text v-else-if="m.memberPayPolicy === 3">· 禁会员卡</text>
+                <text v-if="m.note">· {{ m.note }}</text>
+              </view>
             </view>
           </view>
-          <view class="flex items-center gap-2.5 shrink-0">
-            <text class="font-mono-num text-[15px] font-medium text-[#E5E8F0]" @click="openEditDrinkModal(m.id)">{{ fmt(m.price) }}</text>
-            <view v-if="!m.off" class="k63-sm-soldout-btn" :class="m.soldOut ? 'k63-sm-soldout-on' : 'k63-sm-soldout-off'" :data-qa="'shop-menu-soldout-' + m.id" @click="!live.busy && shopToggleSoldOut(m)">{{ m.soldOut ? '恢复上架' : '沽清' }}</view>
+          <view class="flex items-center gap-2 shrink-0">
+            <view class="text-right" @click="!batchMode && openEditDrinkModal(m.id)">
+              <text class="font-mono-num text-[15px] font-medium text-[#E5E8F0]">{{ fmt(m.skuCount > 1 ? m.minPrice : m.price) }}</text>
+              <text v-if="m.skuCount > 1" class="text-[9.5px] text-[#7D8498]">起</text>
+            </view>
+            <view
+              v-if="!batchMode && !m.off"
+              class="k63-sm-soldout-btn"
+              :class="m.soldOut ? 'k63-sm-soldout-on' : 'k63-sm-soldout-off'"
+              :data-qa="'shop-menu-soldout-' + m.id"
+              @click.stop="!live.busy && shopToggleSoldOut(m)"
+            >{{ m.soldOut ? '恢复上架' : '沽清' }}</view>
           </view>
         </view>
       </view>
     </scroll-view>
+
+    <!-- 批量调整底部浮动栏 -->
+    <view v-if="batchMode" class="sm-batch-bar k64-safe-b" data-qa="shop-menu-batch-bar">
+      <view class="text-xs text-[#CFD6E6]">已选 <text class="font-mono-num font-semibold text-white">{{ pickedIds.length }}</text> 款商品</view>
+      <view class="flex items-center gap-2">
+        <view v-if="pickedIds.length" class="as-btn px-3 py-2 rounded-full btn-dark text-xs" @click="pickedIds = []">清空</view>
+        <view class="as-btn px-4 py-2 rounded-full btn-vapor text-xs font-semibold" data-qa="shop-menu-batch-open" @click="openBatchSheet()">设置选中项</view>
+      </view>
+    </view>
+
+    <!-- 批量调整设置抽屉 -->
+    <view v-if="batchSheetOpen" class="sm-mask" data-qa="shop-menu-batch-sheet">
+      <view class="absolute inset-0 bg-black/80" @touchmove.stop.prevent @click="batchSheetOpen = false"></view>
+      <view class="relative sheet-up sm-sheet">
+        <view class="flex items-center justify-between pb-3 border-b border-white/[0.07]">
+          <view>
+            <view class="text-sm font-semibold text-[#F4F6FA]">批量调整（{{ pickedIds.length }} 款商品）</view>
+            <view class="text-[10px] text-[#7D8498] mt-0.5">仅点选需要统一修改的项目，未选项目保持原样</view>
+          </view>
+          <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center" @click="batchSheetOpen = false">✕</view>
+        </view>
+
+        <scroll-view scroll-y enhanced :show-scrollbar="false" class="no-scrollbar" style="max-height:56vh;">
+          <view class="py-3 space-y-3.5">
+            <view class="space-y-1.5">
+              <view class="text-[11px] text-[#8E95A8]">调整分类</view>
+              <view class="flex flex-wrap gap-1.5">
+                <view v-for="c in cats" :key="c.id" class="sm-bchip" :class="bCatId === c.id ? 'sm-bchip-on' : ''" @click="bCatId = bCatId === c.id ? null : c.id">{{ c.name }}</view>
+              </view>
+            </view>
+
+            <view class="space-y-1.5">
+              <view class="text-[11px] text-[#8E95A8]">上架状态</view>
+              <view class="flex gap-2">
+                <view class="sm-bchip" :class="bStatus === 0 ? 'sm-bchip-on' : ''" @click="bStatus = bStatus === 0 ? null : 0">批量上架(在售)</view>
+                <view class="sm-bchip" :class="bStatus === 2 ? 'sm-bchip-red' : ''" @click="bStatus = bStatus === 2 ? null : 2">批量下架</view>
+              </view>
+            </view>
+
+            <view class="space-y-1.5">
+              <view class="text-[11px] text-[#8E95A8]">出品部门</view>
+              <view class="flex gap-2">
+                <view v-for="st in STATIONS" :key="st.id" class="sm-bchip" :class="bStationId === st.id ? 'sm-bchip-on' : ''" @click="bStationId = bStationId === st.id ? null : st.id">{{ st.label }}</view>
+              </view>
+            </view>
+
+            <view class="space-y-1.5">
+              <view class="text-[11px] text-[#8E95A8]">存酒类型</view>
+              <view class="flex gap-2">
+                <view v-for="sp in STORAGE_OPTS" :key="sp.id" class="sm-bchip" :class="bStoragePolicy === sp.id ? 'sm-bchip-on' : ''" @click="bStoragePolicy = bStoragePolicy === sp.id ? null : sp.id">{{ sp.label }}</view>
+              </view>
+            </view>
+
+            <view class="space-y-1.5">
+              <view class="text-[11px] text-[#8E95A8]">会员卡结账限制</view>
+              <view class="flex gap-2">
+                <view v-for="mp in MEMBER_PAY_OPTS" :key="mp.id" class="sm-bchip" :class="bMemberPay === mp.id ? 'sm-bchip-on' : ''" @click="bMemberPay = bMemberPay === mp.id ? null : mp.id">{{ mp.label }}</view>
+              </view>
+            </view>
+
+            <view class="space-y-2">
+              <view class="text-[11px] text-[#8E95A8]">售卖、业绩与低消开关</view>
+              <view class="grid grid-cols-2 gap-2">
+                <view class="sm-tri-row">
+                  <text class="text-[11px] text-[#CFD6E6]">允许销售</text>
+                  <view class="flex gap-1">
+                    <text class="sm-tri" :class="bAllowSale === true ? 'sm-bchip-on' : ''" @click="bAllowSale = toggleTriBool(bAllowSale, true)">开</text>
+                    <text class="sm-tri" :class="bAllowSale === false ? 'sm-bchip-red' : ''" @click="bAllowSale = toggleTriBool(bAllowSale, false)">关</text>
+                  </view>
+                </view>
+                <view class="sm-tri-row">
+                  <text class="text-[11px] text-[#CFD6E6]">扫码点单</text>
+                  <view class="flex gap-1">
+                    <text class="sm-tri" :class="bAllowQr === true ? 'sm-bchip-on' : ''" @click="bAllowQr = toggleTriBool(bAllowQr, true)">开</text>
+                    <text class="sm-tri" :class="bAllowQr === false ? 'sm-bchip-red' : ''" @click="bAllowQr = toggleTriBool(bAllowQr, false)">关</text>
+                  </view>
+                </view>
+                <view class="sm-tri-row">
+                  <text class="text-[11px] text-[#CFD6E6]">点单业绩</text>
+                  <view class="flex gap-1">
+                    <text class="sm-tri" :class="bOrderPerf === true ? 'sm-bchip-on' : ''" @click="bOrderPerf = toggleTriBool(bOrderPerf, true)">计</text>
+                    <text class="sm-tri" :class="bOrderPerf === false ? 'sm-bchip-red' : ''" @click="bOrderPerf = toggleTriBool(bOrderPerf, false)">不计</text>
+                  </view>
+                </view>
+                <view class="sm-tri-row">
+                  <text class="text-[11px] text-[#CFD6E6]">营销业绩</text>
+                  <view class="flex gap-1">
+                    <text class="sm-tri" :class="bMktPerf === true ? 'sm-bchip-on' : ''" @click="bMktPerf = toggleTriBool(bMktPerf, true)">计</text>
+                    <text class="sm-tri" :class="bMktPerf === false ? 'sm-bchip-red' : ''" @click="bMktPerf = toggleTriBool(bMktPerf, false)">不计</text>
+                  </view>
+                </view>
+                <view class="sm-tri-row">
+                  <text class="text-[11px] text-[#CFD6E6]">计入低消</text>
+                  <view class="flex gap-1">
+                    <text class="sm-tri" :class="bMinSpend === true ? 'sm-bchip-on' : ''" @click="bMinSpend = toggleTriBool(bMinSpend, true)">计</text>
+                    <text class="sm-tri" :class="bMinSpend === false ? 'sm-bchip-red' : ''" @click="bMinSpend = toggleTriBool(bMinSpend, false)">不计</text>
+                  </view>
+                </view>
+              </view>
+            </view>
+          </view>
+        </scroll-view>
+
+        <view class="pt-3 border-t border-white/[0.07] k64-safe-b">
+          <view class="as-btn w-full py-3 rounded-full btn-vapor text-xs font-semibold text-center" data-qa="shop-menu-batch-submit" @click="submitBatch()">确认批量调整</view>
+        </view>
+      </view>
+    </view>
   </view>
 </template>
+
+<style scoped>
+.sm-batch-btn {
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 0.5px solid rgba(255, 255, 255, 0.12);
+  color: #CFD6E6;
+  font-size: 11px;
+}
+.sm-batch-btn-on {
+  background: rgba(196, 37, 61, 0.24);
+  border-color: rgba(224, 100, 120, 0.55);
+  color: #FFF5F7;
+  font-weight: 600;
+}
+.sm-check {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  color: #FFFFFF;
+  flex-shrink: 0;
+}
+.sm-check-on {
+  background: #C4253D;
+  border-color: #E06478;
+}
+.sm-thumb {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.05);
+  border: 0.5px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.sm-thumb-img {
+  width: 40px;
+  height: 40px;
+}
+.sm-thumb-ch {
+  font-size: 14px;
+  color: #8E95A8;
+  font-weight: 500;
+}
+.sm-tag-silver {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(207, 214, 230, 0.14);
+  color: #DCE1EC;
+  font-size: 9.5px;
+}
+.sm-batch-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 10px 18px 14px;
+  background: #12121A;
+  border-top: 0.5px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  z-index: 30;
+}
+.sm-mask {
+  position: absolute;
+  inset: 0;
+  z-index: 35;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+.sm-sheet {
+  border-radius: 26px 26px 0 0;
+  background: #0F0F15;
+  border-top: 0.5px solid rgba(255, 255, 255, 0.12);
+  padding: 16px 18px 14px;
+}
+.sm-bchip {
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 0.5px solid rgba(255, 255, 255, 0.10);
+  color: #B4BACB;
+  font-size: 11px;
+}
+.sm-bchip-on {
+  background: rgba(207, 214, 230, 0.22);
+  border-color: rgba(229, 232, 240, 0.55);
+  color: #FFFFFF;
+  font-weight: 600;
+}
+.sm-bchip-red {
+  background: rgba(196, 37, 61, 0.26);
+  border-color: rgba(224, 100, 120, 0.55);
+  color: #FFF5F7;
+  font-weight: 600;
+}
+.sm-tri-row {
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 0.5px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.sm-tri {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  color: #8E95A8;
+  font-size: 10px;
+}
+</style>

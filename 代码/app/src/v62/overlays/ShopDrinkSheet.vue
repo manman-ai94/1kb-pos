@@ -1,56 +1,764 @@
 <script setup lang="ts">
-// 小程序里组件外面会多一层壳，弹性排法传不进去；virtualHost 让这一层不存在（跟网页版一样）
+// 1.0.5 Batch 1 商品极速建档 / 编辑弹层：
+// 「10 秒极速建品（首屏 6 项）+ 2 个折叠抽屉（进阶售卖 / 业绩低消限卡）」
+// 严守 90/8/2 黑曜石极简，暗场单手友好，不把新手老板吓跑。
 defineOptions({ options: { virtualHost: true } })
-// 0.6.6 手机管店 · 上新酒 / 改酒：照 6.3 母本 openEditDrinkModal() 搬的。drinkId 是 0 就是上新酒。
-// 跟母本不一样：分类是这家店自己的分类；售价那一格占整行；"可存酒"母本是一个来回按的钮，这里是两个胶囊（0.6.7 后端的酒品上有了 canStore）。
-// 售价填的是元，提交时换成分；改价只影响以后新下的单（后端的规矩）。
 import { computed, ref } from 'vue'
-import { state as coreState, closeOverlay } from '../core'
-import { live, shopSaveDrink } from '../live'
+import { state as coreState, showToast, closeOverlay } from '../core'
+import { live, shopSaveDrink, shopUploadDrinkPhoto } from '../live'
+import { choosePhoto } from '@/utils/upload'
+import { img } from '@/utils/format'
+
+interface SkuRow {
+  uid: string
+  id?: number
+  name: string
+  price: string
+  memberPrice: string
+  barcode: string
+  isWholeBottle: boolean
+  isDefault: boolean
+  status?: number
+}
+
+interface PhotoItem {
+  key: string
+  url?: string
+  photoId?: number
+  preview: string
+}
 
 const props = defineProps<{ drinkId: number }>()
 const state = coreState as any
 const m = computed<any>(() => (props.drinkId ? ((state.shop && state.shop.products) || []).find((x: any) => x.id === props.drinkId) : null))
 const cats = computed<any[]>(() => (state.shop && state.shop.cats) || [])
-const name = ref(m.value ? m.value.name : '')
-const price = ref(m.value ? String(m.value.price) : '')
+
+const STATIONS = [
+  { id: 1, label: '吧台' },
+  { id: 2, label: '厨房/小吃' },
+  { id: 3, label: '前厅/水吧' },
+]
+const STORAGE_OPTS = [
+  { id: 0, label: '不可存' },
+  { id: 1, label: '仅整支' },
+  { id: 2, label: '全部可存' },
+]
+// Boss 拍板 4A：P0 UI 只露全卡/仅本金/禁止使用，隐藏极低频「仅赠金」
+const MEMBER_PAY_OPTS = [
+  { id: 0, label: '所有卡可用' },
+  { id: 1, label: '仅扣本金' },
+  { id: 3, label: '禁会员卡' },
+]
+const QUICK_SKU_NAMES = ['份', '支', '打', '件']
+
+function initSkus(): SkuRow[] {
+  const existing = m.value && Array.isArray(m.value.skus) && m.value.skus.length ? m.value.skus : null
+  if (existing) {
+    return existing.map((sk: any, idx: number) => ({
+      uid: 'sk-' + (sk.id || idx) + '-' + idx,
+      id: sk.id,
+      name: sk.name || '份',
+      price: sk.price != null ? String(sk.price) : '',
+      memberPrice: sk.memberPrice != null ? String(sk.memberPrice) : '',
+      barcode: sk.barcode || '',
+      isWholeBottle: !!sk.isWholeBottle,
+      isDefault: !!sk.isDefault,
+      status: sk.status == null ? undefined : Number(sk.status),
+    }))
+  }
+  return [{
+    uid: 'sk-def',
+    name: (m.value && m.value.unitName) || '份',
+    price: m.value ? String(m.value.price) : '',
+    memberPrice: '',
+    barcode: '',
+    isWholeBottle: !!(m.value && m.value.storagePolicy === 1),
+    isDefault: true,
+  }]
+}
+
+function initPhotos(): PhotoItem[] {
+  const urls: string[] = m.value && Array.isArray(m.value.picUrls) && m.value.picUrls.length
+    ? m.value.picUrls
+    : (m.value && m.value.picUrl ? [m.value.picUrl] : [])
+  return urls.map((u, idx) => ({ key: 'old-' + idx + '-' + u, url: u, preview: img(u) }))
+}
+
+const name = ref<string>(m.value ? m.value.name : '')
 const catId = ref<number>(m.value ? m.value.catId : cats.value.length ? cats.value[0].id : 0)
-// 0.6.7 可存酒：上新酒默认不可存
-const canStore = ref<boolean>(m.value ? !!m.value.canStore : false)
-// 0.9.3 #11 这款酒算不算业绩（计提）：默认算。能进这一页的（店主、有后台管理的）就能改
-const commissionable = ref<boolean>(m.value ? m.value.commissionable !== false : true)
-const val = (e: any) => String(e.detail.value || '')
+const skus = ref<SkuRow[]>(initSkus())
+const photos = ref<PhotoItem[]>(initPhotos())
+const uploadingPhoto = ref(false)
+const stationId = ref<number>(m.value ? (m.value.stationId || 1) : 1)
+// Boss 拍板 2A：新建商品默认「不可存（0）」，天数默认空（跟随门店默认 90 天）
+const storagePolicy = ref<number>(m.value ? Number(m.value.storagePolicy || 0) : 0)
+const storageDays = ref<string>(m.value && m.value.storageDays != null ? String(m.value.storageDays) : '')
+
+// 折叠抽屉 1：进阶售卖、简介与排序
+const drawerSaleOpen = ref(false)
+const allowSale = ref<boolean>(m.value ? m.value.allowSale !== false : true)
+const allowQrOrder = ref<boolean>(m.value ? m.value.allowQrOrder !== false : true)
+const intro = ref<string>(m.value ? (m.value.intro || '') : '')
+const sort = ref<string>(m.value ? String(m.value.sort || 0) : '0')
+const statusVal = ref<number>(m.value ? (m.value.off ? 2 : m.value.soldOut ? 1 : 0) : 0)
+const statusTouched = ref(false)
+
+// 折叠抽屉 2：业绩、低消与会员卡限制
+const drawerFinOpen = ref(false)
+const countOrderPerf = ref<boolean>(m.value ? m.value.countOrderPerf !== false : true)
+const countMktPerf = ref<boolean>(m.value ? m.value.countMktPerf !== false : true)
+const countMinSpend = ref<boolean>(m.value ? m.value.countMinSpend !== false : true)
+const memberPayPolicy = ref<number>(m.value ? Number(m.value.memberPayPolicy || 0) : 0)
+
+const saleSummary = computed(() => {
+  const parts: string[] = []
+  parts.push(allowSale.value ? '允许销售' : '已禁售')
+  parts.push(allowQrOrder.value ? '允许扫码' : '禁扫码')
+  if (intro.value.trim()) parts.push('有简介')
+  if (Number(sort.value) > 0) parts.push(`排序 ${sort.value}`)
+  return parts.join(' · ')
+})
+
+const finSummary = computed(() => {
+  const mpLabel = memberPayPolicy.value === 1 ? '仅本金' : memberPayPolicy.value === 2 ? '仅赠金' : memberPayPolicy.value === 3 ? '禁会员卡' : '全卡可用'
+  const flags: string[] = []
+  if (countMinSpend.value) flags.push('计低消')
+  if (countOrderPerf.value && countMktPerf.value) flags.push('双业绩')
+  else if (countOrderPerf.value) flags.push('仅点单业绩')
+  else if (countMktPerf.value) flags.push('仅营销业绩')
+  else flags.push('不计业绩')
+  return `${mpLabel} · ${flags.join('/')}`
+})
+
+const val = (e: any) => String((e && e.detail && e.detail.value) || '')
+
+function addSku(presetName?: string) {
+  if (skus.value.length >= 20) {
+    showToast('最多添加 20 个规格', true)
+    return
+  }
+  const used = new Set(skus.value.map((x) => x.name))
+  const pick = presetName || QUICK_SKU_NAMES.find((n) => !used.has(n)) || `规格${skus.value.length + 1}`
+  skus.value.push({
+    uid: 'sk-new-' + Date.now() + '-' + skus.value.length,
+    name: pick,
+    price: '',
+    memberPrice: '',
+    barcode: '',
+    isWholeBottle: pick === '支' || pick === '瓶',
+    isDefault: false,
+  })
+}
+
+function setDefaultSku(idx: number) {
+  skus.value.forEach((s, i) => { s.isDefault = i === idx })
+}
+
+function removeSku(idx: number) {
+  if (skus.value.length <= 1) {
+    showToast('至少保留 1 个规格', true)
+    return
+  }
+  const wasDef = skus.value[idx].isDefault
+  skus.value.splice(idx, 1)
+  if (wasDef && skus.value.length) skus.value[0].isDefault = true
+}
+
+async function onPickPhoto() {
+  if (uploadingPhoto.value) return
+  if (photos.value.length >= 6) {
+    showToast('最多上传 6 张商品图片', true)
+    return
+  }
+  try {
+    const path = await choosePhoto()
+    if (!path) return
+    uploadingPhoto.value = true
+    const saved = await shopUploadDrinkPhoto(path)
+    photos.value.push({ key: 'new-' + saved.id, photoId: saved.id, preview: path })
+    showToast('图片已上传，保存商品后生效')
+  } catch (e: any) {
+    if (e && e.msg) showToast(e.msg, true)
+  } finally {
+    uploadingPhoto.value = false
+  }
+}
+
+function removePhoto(idx: number) {
+  photos.value.splice(idx, 1)
+}
+
 async function save() {
-  if (live.busy) return
-  if (await shopSaveDrink({ id: props.drinkId || undefined, name: name.value, price: price.value, catId: catId.value, canStore: canStore.value, commissionable: commissionable.value })) closeOverlay()
+  if (live.busy || uploadingPhoto.value) return
+  const keptUrls = photos.value.filter((p) => !!p.url).map((p) => p.url as string)
+  const newPhotoIds = photos.value.filter((p) => !!p.photoId).map((p) => p.photoId as number)
+  const ok = await shopSaveDrink({
+    id: props.drinkId || undefined,
+    name: name.value,
+    catId: catId.value,
+    picUrls: keptUrls,
+    photoIds: newPhotoIds,
+    skus: skus.value.map((s) => ({
+      id: s.id,
+      name: s.name,
+      price: s.price,
+      memberPrice: s.memberPrice,
+      barcode: s.barcode,
+      isWholeBottle: s.isWholeBottle,
+      isDefault: s.isDefault,
+      status: s.status,
+    })),
+    stationId: stationId.value,
+    storagePolicy: storagePolicy.value,
+    storageDays: storagePolicy.value > 0 ? storageDays.value : '',
+    allowSale: allowSale.value,
+    allowQrOrder: allowQrOrder.value,
+    intro: intro.value,
+    sort: sort.value,
+    status: m.value ? (statusTouched.value ? statusVal.value : undefined) : 0,
+    countOrderPerf: countOrderPerf.value,
+    countMktPerf: countMktPerf.value,
+    countMinSpend: countMinSpend.value,
+    memberPayPolicy: memberPayPolicy.value,
+  })
+  if (ok) closeOverlay()
 }
 </script>
 
 <template>
-  <view v-if="live.on" class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
-    <view class="absolute inset-0 bg-black/82 backdrop-blur-sm" @click="closeOverlay()"></view>
-    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3" data-qa="shop-drink-sheet">
-      <view class="flex items-center justify-between">
-        <view class="text-sm font-semibold text-[#F4F6FA]">{{ m ? '编辑酒品 · ' + m.name : '手机上新酒' }}</view>
-        <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center" data-qa="shop-drink-close" @click="closeOverlay()">✕</view>
-      </view>
-      <input type="text" :value="name" :maxlength="64" placeholder="酒品名称（如 伯爵茶酸酒）" placeholder-style="color:#6A6E80" class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8]" data-qa="shop-drink-name" @input="name = val($event)" />
-      <input type="digit" :value="price" placeholder="售价（元）" placeholder-style="color:#6A6E80" class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-sm text-[#F3F4F8]" data-qa="shop-drink-price" @input="price = val($event)" />
-      <view class="grid grid-cols-4 gap-1.5">
-        <view v-for="c in cats" :key="c.id" class="as-btn py-2 rounded-full text-[10.5px] text-center" :class="c.id === catId ? 'btn-silver' : 'btn-dark'" :data-qa="'shop-drink-cat-' + c.id" @click="catId = c.id">{{ c.name }}</view>
-      </view>
-      <view class="grid grid-cols-2 gap-2">
-        <view class="as-btn py-2 rounded-full text-[11px] text-center" :class="canStore ? 'btn-silver' : 'btn-dark'" data-qa="shop-drink-store-yes" @click="canStore = true">整瓶可存酒</view>
-        <view class="as-btn py-2 rounded-full text-[11px] text-center" :class="!canStore ? 'btn-silver' : 'btn-dark'" data-qa="shop-drink-store-no" @click="canStore = false">不可存</view>
-      </view>
-      <view class="flex items-center justify-between px-1">
-        <view class="min-w-0">
-          <view class="text-xs text-[#F4F6FA]">计提业绩</view>
-          <view class="text-[10px] text-[#7D8498]">关掉后这款酒卖的钱不算业绩</view>
+  <view v-if="live.on" class="absolute inset-0 pointer-events-auto flex flex-col justify-end" style="z-index:72;">
+    <view class="absolute inset-0 bg-black/82 backdrop-blur-sm" @touchmove.stop.prevent @click="closeOverlay()"></view>
+    <view class="relative sheet-up sds-sheet" data-qa="shop-drink-sheet">
+      <view class="sds-head">
+        <view class="min-w-0 flex-1">
+          <view class="text-sm font-semibold text-[#F4F6FA] truncate">{{ m ? '编辑商品 · ' + m.name : '极速上新商品' }}</view>
+          <view class="text-[10px] text-[#7D8498] mt-0.5">填名称、分类与售价即可上架，进阶项按需展开</view>
         </view>
-        <view class="as-btn px-3.5 py-1.5 rounded-full text-[11px] text-center shrink-0" :class="commissionable ? 'btn-silver' : 'btn-dark'" data-qa="drink-commissionable" @click="commissionable = !commissionable">{{ commissionable ? '计提' : '不计提' }}</view>
+        <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center shrink-0" data-qa="shop-drink-close" @click="closeOverlay()">✕</view>
       </view>
-      <view class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center" data-qa="shop-menu-save" @click="save()">{{ m ? '保存修改（同步点单页）' : '立即上架酒单' }}</view>
+
+      <scroll-view scroll-y enhanced :show-scrollbar="false" class="sds-scroll no-scrollbar">
+        <view class="sds-body">
+          <!-- 1. 商品名称（必填） -->
+          <view class="sds-block">
+            <view class="sds-lbl">商品名称 <text class="sds-req">*</text></view>
+            <input
+              type="text"
+              :value="name"
+              :maxlength="64"
+              placeholder="如 伯爵茶酸酒 / 麦卡伦12年"
+              placeholder-style="color:#6A6E80"
+              class="sds-inp"
+              data-qa="shop-drink-name"
+              @input="name = val($event)"
+            />
+          </view>
+
+          <!-- 2. 商品分类（必填） -->
+          <view class="sds-block">
+            <view class="sds-lbl">商品分类 <text class="sds-req">*</text></view>
+            <view class="flex flex-wrap gap-1.5">
+              <view
+                v-for="c in cats"
+                :key="c.id"
+                class="as-btn sds-chip"
+                :class="c.id === catId ? 'sds-chip-on' : ''"
+                :data-qa="'shop-drink-cat-' + c.id"
+                @click="catId = c.id"
+              >{{ c.name }}</view>
+            </view>
+          </view>
+
+          <!-- 3. 商品规格与售价（支持单规格默认「份」或点 + 加规格） -->
+          <view class="sds-block">
+            <view class="flex items-center justify-between gap-2">
+              <view class="sds-lbl">商品规格与售价 <text class="sds-req">*</text></view>
+              <view class="sds-add-sku" data-qa="shop-drink-add-sku" @click="addSku()">+ 加规格</view>
+            </view>
+            <view class="space-y-2">
+              <view v-for="(sk, idx) in skus" :key="sk.uid" class="sds-sku-card" :data-qa="'shop-drink-sku-' + idx">
+                <view class="flex items-center gap-2">
+                  <input
+                    type="text"
+                    :value="sk.name"
+                    :maxlength="32"
+                    placeholder="规格名（份/支/打）"
+                    placeholder-style="color:#6A6E80"
+                    class="sds-inp-sm"
+                    style="width:86px;flex:none;"
+                    :data-qa="'shop-drink-sku-name-' + idx"
+                    @input="sk.name = val($event)"
+                  />
+                  <input
+                    type="digit"
+                    :value="sk.price"
+                    placeholder="售价(元)"
+                    placeholder-style="color:#6A6E80"
+                    class="sds-inp-sm font-mono-num flex-1"
+                    :data-qa="idx === 0 ? 'shop-drink-price' : 'shop-drink-sku-price-' + idx"
+                    @input="sk.price = val($event)"
+                  />
+                  <input
+                    type="digit"
+                    :value="sk.memberPrice"
+                    placeholder="会员价(选填)"
+                    placeholder-style="color:#6A6E80"
+                    class="sds-inp-sm font-mono-num flex-1"
+                    :data-qa="'shop-drink-sku-mprice-' + idx"
+                    @input="sk.memberPrice = val($event)"
+                  />
+                </view>
+                <view class="flex items-center justify-between gap-2 pt-1.5">
+                  <view class="flex items-center gap-1.5 flex-wrap">
+                    <view
+                      v-for="qn in QUICK_SKU_NAMES"
+                      :key="qn"
+                      class="sds-mini-tag"
+                      :class="sk.name === qn ? 'sds-mini-tag-on' : ''"
+                      @click="sk.name = qn; if (qn === '支') sk.isWholeBottle = true"
+                    >{{ qn }}</view>
+                    <view
+                      class="sds-mini-tag"
+                      :class="sk.isWholeBottle ? 'sds-mini-tag-on' : ''"
+                      :data-qa="'shop-drink-sku-bottle-' + idx"
+                      @click="sk.isWholeBottle = !sk.isWholeBottle"
+                    >{{ sk.isWholeBottle ? '✓ 整支' : '整支' }}</view>
+                  </view>
+                  <view class="flex items-center gap-2 shrink-0">
+                    <view
+                      class="sds-mini-tag"
+                      :class="sk.isDefault ? 'sds-mini-tag-red' : ''"
+                      @click="setDefaultSku(idx)"
+                    >{{ sk.isDefault ? '默认' : '设默认' }}</view>
+                    <view v-if="skus.length > 1" class="sds-del-txt" @click="removeSku(idx)">删</view>
+                  </view>
+                </view>
+                <view v-if="drawerSaleOpen" class="pt-1.5">
+                  <input
+                    type="text"
+                    :value="sk.barcode"
+                    :maxlength="64"
+                    placeholder="商品条码（选填，留空不生成假码）"
+                    placeholder-style="color:#6A6E80"
+                    class="sds-inp-sm font-mono-num"
+                    @input="sk.barcode = val($event)"
+                  />
+                </view>
+              </view>
+            </view>
+          </view>
+
+          <!-- 4. 商品图片（建议 128x128，最多 6 张） -->
+          <view class="sds-block">
+            <view class="flex items-center justify-between">
+              <view class="sds-lbl">商品图片</view>
+              <text class="text-[10px] text-[#6A6E80]">建议 128×128 · 最多 6 张</text>
+            </view>
+            <view class="flex items-center gap-2 flex-wrap">
+              <view v-for="(ph, idx) in photos" :key="ph.key" class="sds-photo-item">
+                <image :src="ph.preview" mode="aspectFill" class="sds-photo-img" />
+                <view class="sds-photo-del" @click="removePhoto(idx)">✕</view>
+                <view v-if="idx === 0" class="sds-photo-cover">首图</view>
+              </view>
+              <view v-if="photos.length < 6" class="sds-photo-add" data-qa="shop-drink-photo-add" @click="onPickPhoto()">
+                <text class="text-base text-[#8E95A8]">{{ uploadingPhoto ? '…' : '+' }}</text>
+                <text class="text-[9.5px] text-[#6A6E80] mt-0.5">{{ uploadingPhoto ? '上传中' : '传图' }}</text>
+              </view>
+            </view>
+          </view>
+
+          <!-- 5. 出品部门（默认吧台） -->
+          <view class="sds-block">
+            <view class="sds-lbl">出品部门（关联后续打印机分单）</view>
+            <view class="grid grid-cols-3 gap-2">
+              <view
+                v-for="st in STATIONS"
+                :key="st.id"
+                class="as-btn sds-seg"
+                :class="stationId === st.id ? 'sds-seg-on' : ''"
+                :data-qa="'shop-drink-station-' + st.id"
+                @click="stationId = st.id"
+              >{{ st.label }}</view>
+            </view>
+          </view>
+
+          <!-- 6. 存酒类型（默认不可存，按 2A 拍板反转） -->
+          <view class="sds-block">
+            <view class="sds-lbl">存酒类型（默认不可存）</view>
+            <view class="grid grid-cols-3 gap-2">
+              <view
+                v-for="sp in STORAGE_OPTS"
+                :key="sp.id"
+                class="as-btn sds-seg"
+                :class="storagePolicy === sp.id ? 'sds-seg-on' : ''"
+                :data-qa="'shop-drink-storage-' + sp.id"
+                @click="storagePolicy = sp.id"
+              >{{ sp.label }}</view>
+            </view>
+            <view v-if="storagePolicy > 0" class="flex items-center gap-2 pt-2">
+              <text class="text-[11px] text-[#8E95A8] shrink-0">存放期（天）</text>
+              <input
+                type="number"
+                :value="storageDays"
+                :maxlength="4"
+                placeholder="留空跟随门店默认（90天）"
+                placeholder-style="color:#6A6E80"
+                class="sds-inp-sm font-mono-num flex-1"
+                data-qa="shop-drink-storage-days"
+                @input="storageDays = val($event).replace(/\D/g, '')"
+              />
+            </view>
+          </view>
+
+          <!-- 折叠抽屉 1：进阶售卖、简介与排序 -->
+          <view class="sds-drawer">
+            <view class="sds-drawer-head" data-qa="shop-drink-drawer-sale" @click="drawerSaleOpen = !drawerSaleOpen">
+              <view class="min-w-0 flex-1">
+                <view class="text-xs font-medium text-[#F4F6FA]">进阶售卖、简介与排序</view>
+                <view class="text-[10px] text-[#7D8498] mt-0.5 truncate">{{ saleSummary }}</view>
+              </view>
+              <text class="text-xs text-[#8E95A8] shrink-0">{{ drawerSaleOpen ? '收起 ▴' : '展开 ▾' }}</text>
+            </view>
+            <view v-if="drawerSaleOpen" class="sds-drawer-body">
+              <view class="sds-switch-row">
+                <view class="min-w-0">
+                  <view class="text-xs text-[#F4F6FA]">允许销售</view>
+                  <view class="text-[10px] text-[#7D8498]">关闭后点单页隐藏，不可下单</view>
+                </view>
+                <view class="as-btn sds-tog" :class="allowSale ? 'sds-tog-on' : ''" data-qa="shop-drink-allow-sale" @click="allowSale = !allowSale">{{ allowSale ? '开启' : '关闭' }}</view>
+              </view>
+              <view class="sds-switch-row">
+                <view class="min-w-0">
+                  <view class="text-xs text-[#F4F6FA]">允许扫码点单</view>
+                  <view class="text-[10px] text-[#7D8498]">关闭后仅店员可点，客人桌码不可见</view>
+                </view>
+                <view class="as-btn sds-tog" :class="allowQrOrder ? 'sds-tog-on' : ''" data-qa="shop-drink-allow-qr" @click="allowQrOrder = !allowQrOrder">{{ allowQrOrder ? '开启' : '关闭' }}</view>
+              </view>
+              <view v-if="m" class="sds-switch-row">
+                <view class="min-w-0">
+                  <view class="text-xs text-[#F4F6FA]">上架状态</view>
+                  <view class="text-[10px] text-[#7D8498]">长期断货请下架，当日卖完走估清</view>
+                </view>
+                <view class="flex items-center gap-1.5">
+                  <view class="sds-mini-tag" :class="statusVal === 0 ? 'sds-mini-tag-on' : ''" @click="statusVal = 0; statusTouched = true">在售</view>
+                  <view class="sds-mini-tag" :class="statusVal === 2 ? 'sds-mini-tag-red' : ''" @click="statusVal = 2; statusTouched = true">下架</view>
+                </view>
+              </view>
+              <view class="space-y-1">
+                <view class="sds-lbl">商品简介（点单页展示 1 行）</view>
+                <input
+                  type="text"
+                  :value="intro"
+                  :maxlength="100"
+                  placeholder="如 清爽微酸 · 佛手柑茶香"
+                  placeholder-style="color:#6A6E80"
+                  class="sds-inp-sm"
+                  data-qa="shop-drink-intro"
+                  @input="intro = val($event)"
+                />
+              </view>
+              <view class="flex items-center gap-2">
+                <text class="text-[11px] text-[#8E95A8] shrink-0">排序（越小越靠前）</text>
+                <input
+                  type="number"
+                  :value="sort"
+                  :maxlength="5"
+                  placeholder="0"
+                  placeholder-style="color:#6A6E80"
+                  class="sds-inp-sm font-mono-num flex-1"
+                  data-qa="shop-drink-sort"
+                  @input="sort = val($event).replace(/\D/g, '')"
+                />
+              </view>
+            </view>
+          </view>
+
+          <!-- 折叠抽屉 2：业绩、低消与会员卡限制 -->
+          <view class="sds-drawer">
+            <view class="sds-drawer-head" data-qa="shop-drink-drawer-fin" @click="drawerFinOpen = !drawerFinOpen">
+              <view class="min-w-0 flex-1">
+                <view class="text-xs font-medium text-[#F4F6FA]">业绩、低消与会员卡限制</view>
+                <view class="text-[10px] text-[#7D8498] mt-0.5 truncate">{{ finSummary }}</view>
+              </view>
+              <text class="text-xs text-[#8E95A8] shrink-0">{{ drawerFinOpen ? '收起 ▴' : '展开 ▾' }}</text>
+            </view>
+            <view v-if="drawerFinOpen" class="sds-drawer-body">
+              <view class="sds-switch-row">
+                <view class="min-w-0">
+                  <view class="text-xs text-[#F4F6FA]">计入点单业绩</view>
+                  <view class="text-[10px] text-[#7D8498]">关闭后服务员点此酒不计点单业绩</view>
+                </view>
+                <view class="as-btn sds-tog" :class="countOrderPerf ? 'sds-tog-on' : ''" data-qa="shop-drink-order-perf" @click="countOrderPerf = !countOrderPerf">{{ countOrderPerf ? '计入' : '不计' }}</view>
+              </view>
+              <view class="sds-switch-row">
+                <view class="min-w-0">
+                  <view class="text-xs text-[#F4F6FA]">计入营销业绩</view>
+                  <view class="text-[10px] text-[#7D8498]">关闭后此酒销售额不计入营销计提</view>
+                </view>
+                <view class="as-btn sds-tog" :class="countMktPerf ? 'sds-tog-on' : ''" data-qa="drink-commissionable" @click="countMktPerf = !countMktPerf">{{ countMktPerf ? '计入' : '不计' }}</view>
+              </view>
+              <view class="sds-switch-row">
+                <view class="min-w-0">
+                  <view class="text-xs text-[#F4F6FA]">计入低消</view>
+                  <view class="text-[10px] text-[#7D8498]">关闭后（如香烟/杂费）不抵扣卡座低消</view>
+                </view>
+                <view class="as-btn sds-tog" :class="countMinSpend ? 'sds-tog-on' : ''" data-qa="shop-drink-min-spend" @click="countMinSpend = !countMinSpend">{{ countMinSpend ? '计入' : '不计' }}</view>
+              </view>
+              <view class="space-y-1.5 pt-1">
+                <view class="sds-lbl">会员卡结账限制</view>
+                <view class="grid grid-cols-3 gap-2">
+                  <view
+                    v-for="mp in MEMBER_PAY_OPTS"
+                    :key="mp.id"
+                    class="as-btn sds-seg"
+                    :class="memberPayPolicy === mp.id ? 'sds-seg-on' : ''"
+                    :data-qa="'shop-drink-mp-' + mp.id"
+                    @click="memberPayPolicy = mp.id"
+                  >{{ mp.label }}</view>
+                </view>
+              </view>
+              <view class="text-[10px] text-[#6A6E80] pt-1">
+                单品提成规则由全店版本化提成统一管理（可在「工作台 → 提成设置」调整，不漂移历史账）。
+              </view>
+            </view>
+          </view>
+        </view>
+      </scroll-view>
+
+      <view class="sds-foot k64-safe-b">
+        <view class="as-btn w-full py-3 rounded-full btn-vapor text-xs font-semibold text-center" data-qa="shop-menu-save" @click="save()">
+          {{ m ? '保存修改（同步点单页）' : '立即上架商品' }}
+        </view>
+      </view>
     </view>
   </view>
 </template>
+
+<style scoped>
+.sds-sheet {
+  border-radius: 26px 26px 0 0;
+  background: #0F0F15;
+  border-top: 0.5px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  flex-direction: column;
+  max-height: 88vh;
+  overflow: hidden;
+}
+.sds-head {
+  padding: 16px 18px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-bottom: 0.5px solid rgba(255, 255, 255, 0.07);
+  flex-shrink: 0;
+}
+.sds-scroll {
+  flex: 1;
+  min-height: 0;
+  max-height: 70vh;
+}
+.sds-body {
+  padding: 14px 18px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.sds-block {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.sds-lbl {
+  font-size: 11px;
+  color: #8E95A8;
+  font-weight: 500;
+}
+.sds-req {
+  color: #E06478;
+}
+.sds-inp {
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: #08080C;
+  border: 0.5px solid rgba(255, 255, 255, 0.10);
+  font-size: 13px;
+  color: #F4F6FA;
+  box-sizing: border-box;
+}
+.sds-inp-sm {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 10px;
+  background: #08080C;
+  border: 0.5px solid rgba(255, 255, 255, 0.10);
+  font-size: 12px;
+  color: #F4F6FA;
+  box-sizing: border-box;
+}
+.sds-chip {
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 0.5px solid rgba(255, 255, 255, 0.10);
+  color: #CFD6E6;
+  font-size: 11px;
+}
+.sds-chip-on {
+  background: rgba(207, 214, 230, 0.18);
+  border-color: rgba(229, 232, 240, 0.52);
+  color: #FFFFFF;
+  font-weight: 600;
+}
+.sds-seg {
+  padding: 8px 6px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 0.5px solid rgba(255, 255, 255, 0.09);
+  color: #B4BACB;
+  font-size: 11.5px;
+  text-align: center;
+}
+.sds-seg-on {
+  background: rgba(207, 214, 230, 0.18);
+  border-color: rgba(229, 232, 240, 0.50);
+  color: #FFFFFF;
+  font-weight: 600;
+}
+.sds-add-sku {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(196, 37, 61, 0.20);
+  border: 0.5px solid rgba(224, 100, 120, 0.45);
+  color: #FFF5F7;
+  font-size: 10.5px;
+  font-weight: 500;
+}
+.sds-sku-card {
+  padding: 10px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 0.5px solid rgba(255, 255, 255, 0.08);
+}
+.sds-mini-tag {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 0.5px solid rgba(255, 255, 255, 0.09);
+  color: #9DA4B8;
+  font-size: 10px;
+}
+.sds-mini-tag-on {
+  background: rgba(207, 214, 230, 0.18);
+  border-color: rgba(229, 232, 240, 0.45);
+  color: #FFFFFF;
+}
+.sds-mini-tag-red {
+  background: rgba(196, 37, 61, 0.22);
+  border-color: rgba(224, 100, 120, 0.52);
+  color: #FFF5F7;
+}
+.sds-del-txt {
+  font-size: 10.5px;
+  color: #E06478;
+  padding: 2px 6px;
+}
+.sds-photo-item {
+  position: relative;
+  width: 58px;
+  height: 58px;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 0.5px solid rgba(255, 255, 255, 0.12);
+  background: #08080C;
+}
+.sds-photo-img {
+  width: 58px;
+  height: 58px;
+}
+.sds-photo-del {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.72);
+  color: #FFFFFF;
+  font-size: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.sds-photo-cover {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.65);
+  color: #E5E8F0;
+  font-size: 9px;
+  text-align: center;
+  padding: 1px 0;
+}
+.sds-photo-add {
+  width: 58px;
+  height: 58px;
+  border-radius: 12px;
+  border: 0.5px dashed rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.03);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.sds-drawer {
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 0.5px solid rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+.sds-drawer-head {
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.sds-drawer-body {
+  padding: 0 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-top: 0.5px solid rgba(255, 255, 255, 0.06);
+  padding-top: 12px;
+}
+.sds-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.sds-tog {
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 0.5px solid rgba(255, 255, 255, 0.10);
+  color: #8E95A8;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+.sds-tog-on {
+  background: rgba(207, 214, 230, 0.20);
+  border-color: rgba(229, 232, 240, 0.50);
+  color: #FFFFFF;
+  font-weight: 600;
+}
+.sds-foot {
+  padding: 12px 18px 16px;
+  border-top: 0.5px solid rgba(255, 255, 255, 0.07);
+  flex-shrink: 0;
+}
+</style>

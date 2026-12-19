@@ -420,7 +420,17 @@ public class BarWineService implements BarVoidCheckHook {
         }
         // ④ 客人：沿用同一张单上那一瓶的（店员手里拿不到完整号码），或者现填的
         String[] customer = customerOf(c, family);
-        int days = c.days() != null ? c.days() : defaultDays();
+        // 1.0.5 Batch 1：若未手工指定天数，优先取商品单品覆盖天数（storageDays），为空则跟随门店默认天数（90天），存入瞬间落死 expireAt
+        Integer prodDays = null;
+        if (c.days() == null && c.productId() != null) {
+            BarProductDO prodForDays = productMapper.selectById(c.productId());
+            if (prodForDays != null
+                    && (prodForDays.getStoragePolicy() == null || prodForDays.getStoragePolicy() > BarProductDO.STORAGE_NONE)
+                    && prodForDays.getStorageDays() != null && prodForDays.getStorageDays() > 0) {
+                prodDays = prodForDays.getStorageDays();
+            }
+        }
+        int days = c.days() != null ? c.days() : (prodDays != null ? prodDays : defaultDays());
         // ⑤ 按住班次（有班记在这一班，没班不开），到期日 = 这一次的营业日 + 存几天
         BarShiftLock.Held held = shiftLock.holdIfOpen();
         LocalDateTime now = LocalDateTime.now();

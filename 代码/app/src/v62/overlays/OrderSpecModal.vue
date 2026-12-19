@@ -24,15 +24,23 @@ const artClass = computed(() => {
   if (k === 4) return 'k63-ord-art-4'
   return 'k63-ord-art-0'
 })
+const skus = computed<any[]>(() => (m.value && Array.isArray(m.value._skus) ? m.value._skus : []))
+const pickedSku = computed<any>(() => {
+  if (!skus.value.length) return null
+  return skus.value.find((s: any) => Number(s.id) === Number(tmp.specSkuId))
+    || skus.value.find((s: any) => s.isDefault && !s.soldOut)
+    || skus.value[0]
+})
 const qtyText = ref<string>(String(Math.max(1, Number(tmp.specQty) || 1)))
 watch(() => props.menuId, () => { qtyText.value = String(Math.max(1, Number(tmp.specQty) || 1)) })
 const qty = computed<number>(() => Math.max(1, Math.min(99, parseInt(qtyText.value, 10) || Number(tmp.specQty) || 1)))
 const unitPrice = computed<number>(() => {
   if (!m.value) return 0
+  const base = pickedSku.value && pickedSku.value.price != null ? Number(pickedSku.value.price) : (Number(m.value.price) || 0)
   const chosen = String(tmp.specChosen || '')
   const match = chosen.match(/\+¥(\d+(?:\.\d+)?)/)
   const extra = match ? Number(match[1]) || 0 : 0
-  return (Number(m.value.price) || 0) + extra
+  return base + extra
 })
 
 function stepQty(d: number) {
@@ -58,7 +66,8 @@ function onSpecQtyBlur() {
 function confirmAdd() {
   if (!m.value) return
   onSpecQtyBlur()
-  quickAddDraft(m.value.id, tmp.specChosen, false, qty.value)
+  const skuId = pickedSku.value && pickedSku.value.id ? Number(pickedSku.value.id) : undefined
+  quickAddDraft(m.value.id, tmp.specChosen, false, qty.value, skuId)
   closeOverlay()
 }
 </script>
@@ -86,9 +95,24 @@ function confirmAdd() {
         </template>
       </view>
 
-      <!-- 规格选择 -->
-      <view v-if="m.specs && m.specs.length" class="space-y-2">
+      <!-- 多规格 SKU 选择（1.0.5 Batch 1：单杯/整瓶/打等） -->
+      <view v-if="skus.length > 1" class="space-y-2" data-qa="spec-sku-group">
         <view class="text-[11px] text-[#8E93A4]">规格</view>
+        <view class="flex gap-2 flex-wrap">
+          <view
+            v-for="sk in skus"
+            :key="sk.id || sk.name"
+            class="as-btn px-3.5 py-2 rounded-full text-xs text-center font-mono-num"
+            :class="sk.soldOut ? 'btn-dark opacity-50' : (pickedSku && pickedSku.id === sk.id ? 'btn-silver' : 'btn-dark')"
+            :data-qa="'spec-sku-' + (sk.id || sk.name)"
+            @click="!sk.soldOut && (tmp.specSkuId = sk.id)"
+          >{{ sk.name }} {{ fmt(sk.price) }}{{ sk.soldOut ? ' · 售罄' : '' }}</view>
+        </view>
+      </view>
+
+      <!-- 规格/口味选择 -->
+      <view v-if="m.specs && m.specs.length" class="space-y-2">
+        <view class="text-[11px] text-[#8E93A4]">{{ skus.length > 1 ? '口味 / 备注' : '规格' }}</view>
         <view class="flex gap-2 flex-wrap">
           <view
             v-for="s in m.specs"

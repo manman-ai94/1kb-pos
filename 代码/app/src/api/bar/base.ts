@@ -246,6 +246,8 @@ export interface PlaceItem {
   /** 6.2 挂起：先下单、晚点再叫吧台做 */
   hold?: boolean
   productId?: number
+  /** 1.0.5 Batch 1：多规格 SKU ID（可空兼容老端） */
+  skuId?: number
   /** 团购套餐：哪个团购项目 */
   grouponId?: number
   /** 几份（套餐是几份套餐），1 到 99 */

@@ -70,7 +70,54 @@ function setMenu(cats: any[], products: any[]) {
   cats.forEach((c) => { catName[c.id] = c.name })
   s.cats = cats.map((c) => ({ id: c.id, name: c.name }))
   // status：0 在售 1 沽清 2 下架。_raw 留着后端原样的一条：改酒是整条写回去的，没改的各栏要原样带上
-  s.products = products.map((p) => ({ id: p.id, name: p.name, catId: p.categoryId, cat: catName[p.categoryId] || '', price: yuan(p.price), soldOut: p.status === 1, off: p.status === 2, canStore: !!p.canStore, commissionable: p.commissionable !== false, _raw: p }))
+  s.products = products.map((p) => {
+    const skus = Array.isArray(p.skus) && p.skus.length
+      ? p.skus.map((sk: any) => ({
+          id: sk.id,
+          name: sk.name || '份',
+          unitName: sk.unitName || sk.name || '份',
+          price: yuan(sk.price),
+          memberPrice: sk.memberPrice == null ? null : yuan(sk.memberPrice),
+          barcode: sk.barcode || '',
+          isWholeBottle: !!sk.isWholeBottle,
+          isDefault: !!sk.isDefault,
+          status: sk.status == null ? 0 : sk.status,
+          sort: sk.sort || 0,
+        }))
+      : [{ id: undefined, name: p.unitName || '份', unitName: p.unitName || '份', price: yuan(p.price), memberPrice: null, barcode: '', isWholeBottle: !!p.canStore, isDefault: true, status: p.status || 0, sort: 0 }]
+    const prices = skus.map((x: any) => x.price)
+    const minPrice = prices.length ? Math.min(...prices) : yuan(p.price)
+    const storagePolicy = p.storagePolicy != null ? Number(p.storagePolicy) : (p.canStore ? 1 : 0)
+    return {
+      id: p.id,
+      name: p.name,
+      unitName: p.unitName || skus[0].name || '份',
+      catId: p.categoryId,
+      cat: catName[p.categoryId] || '',
+      price: yuan(p.price),
+      minPrice,
+      skuCount: skus.length,
+      skus,
+      picUrl: p.picUrl || '',
+      picUrls: Array.isArray(p.picUrls) && p.picUrls.length ? p.picUrls : (p.picUrl ? [p.picUrl] : []),
+      intro: p.intro || '',
+      sort: p.sort || 0,
+      stationId: p.stationId != null ? Number(p.stationId) : 1,
+      storagePolicy,
+      storageDays: p.storageDays != null ? Number(p.storageDays) : null,
+      soldOut: p.status === 1,
+      off: p.status === 2,
+      allowSale: p.allowSale !== false,
+      allowQrOrder: p.allowQrOrder !== false,
+      canStore: storagePolicy > 0,
+      commissionable: p.commissionable !== false,
+      countOrderPerf: p.countOrderPerf !== false,
+      countMktPerf: p.countMktPerf != null ? !!p.countMktPerf : p.commissionable !== false,
+      countMinSpend: p.countMinSpend !== false,
+      memberPayPolicy: p.memberPayPolicy != null ? Number(p.memberPayPolicy) : 0,
+      _raw: p,
+    }
+  })
   s.menuReady = true
 }
 function setTables(areas: any[], tables: any[]) {
@@ -229,30 +276,183 @@ export async function shopToggleSoldOut(m: any) {
     refreshMenu().catch(() => {})
   } catch (e) { fail(e); loadShopMenu() } finally { live.busy = false }
 }
-/** 上新酒、改酒：名称、售价（元）、分类。改价只影响以后新下的单（后端的规矩）。成了回真 */
-export async function shopSaveDrink(f: { id?: number; name: string; price: any; catId: number; canStore?: boolean; commissionable?: boolean }) {
+/** 1.0.5 Batch 1 上新酒、改酒（支持多规格 SKU、配图、出品档口、存酒类型/天数、售卖/业绩/低消/限卡开关） */
+export async function shopSaveDrink(f: {
+  id?: number
+  name: string
+  price?: any
+  catId: number
+  unitName?: string
+  picUrls?: string[]
+  photoIds?: number[]
+  skus?: { id?: number; name: string; price: any; memberPrice?: any; barcode?: string; isWholeBottle?: boolean; isDefault?: boolean; status?: number }[]
+  stationId?: number
+  storagePolicy?: number
+  storageDays?: any
+  canStore?: boolean
+  commissionable?: boolean
+  countOrderPerf?: boolean
+  countMktPerf?: boolean
+  countMinSpend?: boolean
+  memberPayPolicy?: number
+  allowSale?: boolean
+  allowQrOrder?: boolean
+  intro?: string
+  sort?: any
+  status?: number
+}) {
   if (live.busy) return false
-  const name = (f.name || '').trim(), price = Number(f.price)
-  if (!name) { showToast('请填酒品名称', true); return false }
-  if (!(price >= 0) || String(f.price).trim() === '') { showToast('请填售价', true); return false }
-  if (!f.catId) { showToast('请选分类', true); return false }
+  const name = (f.name || '').trim()
+  if (!name) { showToast('请填商品名称', true); return false }
+  if (!f.catId) { showToast('请选商品分类', true); return false }
+
+  let skuBodies: Api.ShopProductSkuBody[] | undefined
+  let mainPriceFen = 0
+  if (Array.isArray(f.skus) && f.skus.length) {
+    skuBodies = []
+    for (let i = 0; i < f.skus.length; i++) {
+      const sk = f.skus[i]
+      const sn = String(sk.name || '').trim()
+      if (!sn) { showToast(`第 ${i + 1} 个规格请填名称`, true); return false }
+      const pNum = Number(sk.price)
+      if (!(pNum >= 0) || String(sk.price == null ? '' : sk.price).trim() === '') { showToast(`规格「${sn}」请填售价`, true); return false }
+      const mpRaw = String(sk.memberPrice == null ? '' : sk.memberPrice).trim()
+      let mpFen: number | null = null
+      if (mpRaw !== '') {
+        const mpNum = Number(mpRaw)
+        if (!(mpNum >= 0)) { showToast(`规格「${sn}」会员价格式不对`, true); return false }
+        if (mpNum > pNum) { showToast(`规格「${sn}」会员价不能高于售价`, true); return false }
+        mpFen = fen(mpNum)
+      }
+      skuBodies.push({
+        id: sk.id || undefined,
+        name: sn,
+        unitName: sn,
+        price: fen(pNum),
+        memberPrice: mpFen,
+        barcode: (sk.barcode || '').trim() || null,
+        isWholeBottle: !!sk.isWholeBottle,
+        isDefault: !!sk.isDefault,
+        status: sk.status == null ? undefined : sk.status,
+        sort: i,
+      })
+    }
+    const defSku = skuBodies.find((x) => x.isDefault) || skuBodies[0]
+    defSku.isDefault = true
+    mainPriceFen = defSku.price
+  } else {
+    const price = Number(f.price)
+    if (!(price >= 0) || String(f.price == null ? '' : f.price).trim() === '') { showToast('请填售价', true); return false }
+    mainPriceFen = fen(price)
+  }
+
+  const sp = f.storagePolicy != null ? Number(f.storagePolicy) : (f.canStore ? 1 : 0)
+  const rawDays = String(f.storageDays == null ? '' : f.storageDays).trim()
+  let storageDays: number | undefined
+  let clearStorageDays = false
+  if (sp === 0 || rawDays === '') {
+    clearStorageDays = true
+  } else {
+    const dNum = Math.floor(Number(rawDays))
+    if (!(dNum >= 1 && dNum <= 3650)) { showToast('存放期请填 1 到 3650 天（留空跟门店默认）', true); return false }
+    storageDays = dNum
+  }
+
+  const sortNum = String(f.sort == null ? '' : f.sort).trim() === '' ? 0 : Math.floor(Number(f.sort) || 0)
   live.busy = true
   try {
     if (f.id) {
-      // 先取这款酒现在的样子再整条回写：打开弹层这段时间里吧台要是把它沽清了，不能拿旧的状态盖回去
       const old = (await Api.getShopProduct(f.id).catch(() => null)) || (box().products.find((x: any) => x.id === f.id) || {})._raw
-      if (!old) { showToast('这款酒已经不在酒单上了', true); return false }
-      // 整条写回去：英文名、图、规格、口味、状态、排序都照原样带上，只换名称、售价、分类
-      await Api.updateShopProduct({ id: old.id, categoryId: f.catId, name, price: fen(price), enName: old.enName || undefined, picUrl: old.picUrl || undefined, costPrice: old.costPrice == null ? undefined : old.costPrice, specs: old.specs || undefined, flavor: old.flavor || undefined, tone: old.tone || undefined, strength: old.strength || undefined, sweetness: old.sweetness || undefined, freshness: old.freshness || undefined, isNew: !!old.isNew, status: old.status, sort: old.sort || 0, canStore: f.canStore == null ? !!old.canStore : !!f.canStore, commissionable: f.commissionable == null ? old.commissionable !== false : !!f.commissionable })
-      showToast(`已更新《${name}》售价 ${fmt(price)}`)
+      if (!old) { showToast('这款商品已经不在酒单上了', true); return false }
+      await Api.updateShopProduct({
+        id: old.id,
+        categoryId: f.catId,
+        name,
+        unitName: (f.unitName || (skuBodies && (skuBodies.find((x) => x.isDefault) || skuBodies[0]).name) || old.unitName || '份').trim(),
+        price: mainPriceFen,
+        enName: old.enName || undefined,
+        picUrl: f.picUrls != null ? (f.picUrls[0] || undefined) : (old.picUrl || undefined),
+        picUrls: f.picUrls != null ? f.picUrls : undefined,
+        photoIds: f.photoIds && f.photoIds.length ? f.photoIds : undefined,
+        costPrice: old.costPrice == null ? undefined : old.costPrice,
+        skus: skuBodies,
+        specs: old.specs || undefined,
+        flavor: old.flavor || undefined,
+        intro: f.intro != null ? f.intro.trim() : (old.intro || undefined),
+        tone: old.tone || undefined,
+        strength: old.strength || undefined,
+        sweetness: old.sweetness || undefined,
+        freshness: old.freshness || undefined,
+        isNew: !!old.isNew,
+        status: f.status != null ? f.status : old.status,
+        sort: f.sort != null ? sortNum : (old.sort || 0),
+        stationId: f.stationId != null ? f.stationId : (old.stationId || 1),
+        storagePolicy: sp,
+        storageDays,
+        clearStorageDays,
+        canStore: sp > 0,
+        commissionable: f.countMktPerf != null ? !!f.countMktPerf : (f.commissionable == null ? old.commissionable !== false : !!f.commissionable),
+        countOrderPerf: f.countOrderPerf == null ? old.countOrderPerf !== false : !!f.countOrderPerf,
+        countMktPerf: f.countMktPerf != null ? !!f.countMktPerf : (f.commissionable == null ? old.commissionable !== false : !!f.commissionable),
+        countMinSpend: f.countMinSpend == null ? old.countMinSpend !== false : !!f.countMinSpend,
+        memberPayPolicy: f.memberPayPolicy != null ? f.memberPayPolicy : (old.memberPayPolicy || 0),
+        allowSale: f.allowSale == null ? old.allowSale !== false : !!f.allowSale,
+        allowQrOrder: f.allowQrOrder == null ? old.allowQrOrder !== false : !!f.allowQrOrder,
+      })
+      showToast(`已更新《${name}》`)
     } else {
-      await Api.createShopProduct({ categoryId: f.catId, name, price: fen(price), canStore: !!f.canStore, commissionable: f.commissionable !== false })
+      await Api.createShopProduct({
+        categoryId: f.catId,
+        name,
+        unitName: (f.unitName || (skuBodies && (skuBodies.find((x) => x.isDefault) || skuBodies[0]).name) || '份').trim(),
+        price: mainPriceFen,
+        picUrls: f.picUrls && f.picUrls.length ? f.picUrls : undefined,
+        photoIds: f.photoIds && f.photoIds.length ? f.photoIds : undefined,
+        skus: skuBodies,
+        intro: f.intro ? f.intro.trim() : undefined,
+        sort: sortNum,
+        stationId: f.stationId != null ? f.stationId : 1,
+        storagePolicy: sp,
+        storageDays,
+        clearStorageDays,
+        canStore: sp > 0,
+        commissionable: f.countMktPerf != null ? !!f.countMktPerf : (f.commissionable !== false),
+        countOrderPerf: f.countOrderPerf !== false,
+        countMktPerf: f.countMktPerf != null ? !!f.countMktPerf : (f.commissionable !== false),
+        countMinSpend: f.countMinSpend !== false,
+        memberPayPolicy: f.memberPayPolicy != null ? f.memberPayPolicy : 0,
+        allowSale: f.allowSale !== false,
+        allowQrOrder: f.allowQrOrder !== false,
+      })
       showToast(`《${name}》已上架，点单页立即可点`)
     }
     await loadShopMenu()
     refreshMenu().catch(() => {})
     return true
   } catch (e) { fail(e); return false } finally { live.busy = false }
+}
+
+/** 1.0.5 Batch 1：精简批量调整商品（Carbon P2-2：超过 200 款自动按每批 200 款分片提交） */
+export async function shopBatchUpdateDrinks(body: Api.ShopProductBatchBody): Promise<boolean> {
+  if (live.busy) return false
+  if (!body.productIds || !body.productIds.length) { showToast('请先选择商品', true); return false }
+  live.busy = true
+  try {
+    let total = 0
+    for (let i = 0; i < body.productIds.length; i += 200) {
+      const chunk = body.productIds.slice(i, i + 200)
+      total += await Api.batchUpdateShopProducts({ ...body, productIds: chunk })
+    }
+    showToast(`已批量更新 ${total} 款商品`)
+    await loadShopMenu()
+    refreshMenu().catch(() => {})
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
+}
+
+/** 1.0.5 Batch 1：上传商品封面/配图（≤4MB，保存商品时由后端挂靠） */
+export async function shopUploadDrinkPhoto(filePath: string) {
+  return await Api.uploadProductPhoto(filePath)
 }
 
 // ---------- 3) 桌台与包厢低消 ----------

@@ -118,11 +118,16 @@ public class BarPhotoService {
      * 只挂本店的、用途对得上的、还没挂过的（带条件更新，两个请求拿同一张照片只成功一个）；挂不上报"照片没传上，请重拍"
      */
     public String attach(Long photoId, String biz, Long refId) {
-        int rows = photoId == null ? 0 : photoMapper.update(null, new LambdaUpdateWrapper<BarPhotoDO>()
+        Long loginUserId = SecurityFrameworkUtils.getLoginUserId();
+        LambdaUpdateWrapper<BarPhotoDO> uw = new LambdaUpdateWrapper<BarPhotoDO>()
                 .set(BarPhotoDO::getRefId, refId)
                 .eq(BarPhotoDO::getId, photoId)
                 .eq(BarPhotoDO::getBiz, biz)
-                .isNull(BarPhotoDO::getRefId));
+                .isNull(BarPhotoDO::getRefId);
+        if (loginUserId != null) {
+            uw.eq(BarPhotoDO::getUploadedBy, loginUserId);
+        }
+        int rows = photoId == null ? 0 : photoMapper.update(null, uw);
         if (rows == 0) {
             throw exception(PHOTO_NOT_EXISTS);
         }

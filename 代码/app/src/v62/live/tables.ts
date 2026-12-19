@@ -132,12 +132,13 @@ export function itemsOf(detail: any) {
         memberCoupon: !!(it as any).memberCoupon,
         memberCouponCode: (it as any).memberCouponCode || '',
         _mergedFrom: (b as any).mergedFromTable || '',
-        isBottle: isBottleProduct(it.productId),
+        isBottle: isBottleProduct(it.productId, (it as any).skuId),
         isGroupPkg: it.kind === Api.KIND_SET,
         _setChildren: isSet ? (setChildMap[it.id] || []) : undefined,
         rushed: !!it.rushedAt,
         _id: it.id,
         _pid: it.productId,
+        _skuId: (it as any).skuId || undefined,
         _batchId: b.id,
         _batch: b.batchNo,
         _batchTime: bTime,
@@ -181,8 +182,21 @@ export const markedPaid = (detail: any) => {
 export const winesAt = (orderId: number) => state.lockers.filter((l: any) => l.occupied && l._inUseOrderId === orderId).map((l: any) => ({
   uid: 'w' + l._id, name: `取存酒 · ${l.wine}`, spec: `${/^未编号/.test(l.slot) ? '' : l.slot + ' '}已出库 · 余${l.remain}成`, qty: 1, price: 0, state: 'served', gifted: true, paidOnline: false, isBottle: true, isGroupPkg: false, rushed: false, _wine: true, _lockerId: l._id, _pid: l._pid || l.productId || 0, _remain: l._remain || 100, _lockerSlot: l.slot || '', _maxStoreQty: 1,
 }))
-// 原型里"整瓶"是酒单上的一个标记，后端的酒单还没有这一项：先按分类名里带"瓶"字认（等酒单加上这个字段再换）
-export const isBottleProduct = (pid: number) => { const p = K.productById[pid]; return !!(p && /瓶/.test(p._cat || '')) }
+// 1.0.5 Batch 1 + Carbon P1-7：按商品存酒类型 storagePolicy 与下单 SKU.isWholeBottle 判断，storagePolicy=0 强制为 false
+export const isBottleProduct = (pid: number, skuId?: number) => {
+  const p = K.productById[pid]
+  if (!p) return false
+  if (p.storagePolicy === 0) return false
+  if (p.storagePolicy === 2) return true
+  if (p.storagePolicy === 1) {
+    if (skuId && Array.isArray(p._skus) && p._skus.length) {
+      const sk = p._skus.find((x: any) => Number(x.id) === Number(skuId))
+      if (sk) return !!sk.isWholeBottle
+    }
+    return true
+  }
+  return !!(p.canStore || /瓶/.test(p._cat || ''))
+}
 
 // 防乱序：同一时间可能有好几次刷新在路上（轮询的、刚点完按钮的），慢的那一次回来得晚，不能盖掉新的。
 // 每次刷新领一个号，等数回来时发现后面又有人领了号，这一次的就不要了
@@ -386,10 +400,35 @@ export async function refreshMenu() {
   const catName: Record<number, string> = {}
   cats.forEach((c) => { catName[c.id] = c.name })
   K.productById = {}
-  const list = products.filter((p) => p.status !== 2).map((p) => {
+  const list = products.filter((p) => p.status !== 2 && (p as any).allowSale !== false).map((p) => {
     const specs: string[] = []
     ;(p.specs || []).forEach((g) => g.options.forEach((op) => specs.push(op.name + (op.priceDelta ? ` +¥${yuan(op.priceDelta)}` : ''))))
-    const m = { id: 'p' + p.id, _id: p.id, _cat: catName[p.categoryId] || '', cat: catName[p.categoryId] || '', name: p.name, en: p.enName || '', picUrl: p.picUrl || '', tone: p.tone || 0, price: yuan(p.price), soldOut: p.status === 1, featured: !!(p as any).featured, canStore: !!(p as any).canStore, sales: K.soldByPid[p.id] || 0, abv: (p as any).strength || 0, sweet: (p as any).sweetness || 0, fresh: (p as any).freshness || 0, desc: p.flavor || '', comm: '', specs, isBottle: /瓶/.test(catName[p.categoryId] || ''), isGroupPkg: false, _specs: p.specs || [] }
+    const rawSkus: any[] = Array.isArray((p as any).skus) ? (p as any).skus : []
+    const skus = rawSkus
+      .filter((s: any) => s && s.status !== 2)
+      .map((s: any) => ({
+        id: s.id,
+        name: s.name || '份',
+        price: yuan(s.price),
+        memberPrice: s.memberPrice == null ? null : yuan(s.memberPrice),
+        isWholeBottle: !!s.isWholeBottle,
+        isDefault: !!s.isDefault,
+        soldOut: s.status === 1,
+      }))
+    const activeSkuPrices = skus.filter((s: any) => !s.soldOut).map((s: any) => s.price)
+    const minPrice = activeSkuPrices.length ? Math.min(...activeSkuPrices) : (skus.length ? Math.min(...skus.map((s: any) => s.price)) : yuan(p.price))
+    const storagePolicy = (p as any).storagePolicy != null ? Number((p as any).storagePolicy) : ((p as any).canStore ? 1 : 0)
+    const m = {
+      id: 'p' + p.id, _id: p.id, _cat: catName[p.categoryId] || '', cat: catName[p.categoryId] || '',
+      name: p.name, en: p.enName || '', picUrl: p.picUrl || '', tone: p.tone || 0, price: yuan(p.price), minPrice,
+      soldOut: p.status === 1, featured: !!(p as any).featured,
+      canStore: storagePolicy > 0, storagePolicy,
+      stationId: (p as any).stationId != null ? Number((p as any).stationId) : 1,
+      sales: K.soldByPid[p.id] || 0, abv: (p as any).strength || 0, sweet: (p as any).sweetness || 0, fresh: (p as any).freshness || 0,
+      desc: (p as any).intro || p.flavor || '', comm: '', specs,
+      isBottle: storagePolicy > 0 && (storagePolicy === 1 || /瓶/.test(catName[p.categoryId] || '')), isGroupPkg: false,
+      _specs: p.specs || [], _skus: skus,
+    }
     K.productById[p.id] = m
     return m
   })
@@ -872,11 +911,19 @@ export async function reorderOneMore(itemUid: string) {
   if (!it || !o) return
   const m = K.productById[it._pid]
   if (!m) return showToast('这款酒已经不在酒单上了', true)
+  // Helium P1-1 + Carbon P1-2：多规格商品「再来一杯」透传原 skuId，若原规格已售罄/删掉则拦截提醒重选，绝不静默按默认规格错计价
+  const reqSkuId = it._skuId ? Number(it._skuId) : undefined
+  if (reqSkuId && Array.isArray(m._skus) && m._skus.length) {
+    const matchedSku = m._skus.find((sk: any) => Number(sk.id) === reqSkuId)
+    if (!matchedSku || matchedSku.soldOut) {
+      return showToast('原规格已售罄或变更，请进点单页重新选规格', true)
+    }
+  }
   const had = String(it.spec || '').split(' · ')
   const specs = (m._specs || []).map((g: any) => ({ group: g.name, option: (g.options.find((op: any) => had.includes(op.name)) || g.options[0]).name }))
   live.busy = true
   try {
-    await Api.placeOrder(o.id, [{ productId: it._pid, quantity: 1, specs }], undefined, againRid.get())
+    await Api.placeOrder(o.id, [{ productId: it._pid, skuId: reqSkuId, quantity: 1, specs }], undefined, againRid.get())
     againRid.done()
     await refreshTables()
     reshow()

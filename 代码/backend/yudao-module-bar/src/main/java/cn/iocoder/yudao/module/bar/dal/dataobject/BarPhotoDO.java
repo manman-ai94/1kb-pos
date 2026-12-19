@@ -19,6 +19,8 @@ public class BarPhotoDO extends BaseDO {
 
     /** 用在哪：存酒 */
     public static final String BIZ_WINE = "wine";
+    /** 用在哪：商品封面/配图（1.0.5 Batch 1） */
+    public static final String BIZ_PRODUCT = "product";
 
     @TableId
     private Long id;

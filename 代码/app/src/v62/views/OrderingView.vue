@@ -53,7 +53,7 @@ const modeSub = computed(() => {
 const storeFallback = computed<boolean>(() => {
   if (mode.value !== 'store') return false
   const all = (state.menu || []).filter((m: any) => !m.isGroupPkg)
-  return all.length > 0 && !all.some((m: any) => m.canStore || m.isBottle)
+  return all.length > 0 && !all.some((m: any) => !!m.canStore)
 })
 
 const filteredMenu = computed<any[]>(() => {
@@ -69,7 +69,7 @@ const filteredMenu = computed<any[]>(() => {
   }
   if (mode.value === 'store') {
     const nonGrp = all.filter((m: any) => !m.isGroupPkg)
-    const marked = nonGrp.filter((m: any) => m.canStore || m.isBottle)
+    const marked = nonGrp.filter((m: any) => !!m.canStore)
     return marked.length ? marked : nonGrp
   }
   return all
@@ -309,7 +309,7 @@ function toggleCartDrawer() {
                   </template>
                   <text v-if="m.isGroupPkg" class="k63-ord-grp-tag">团购</text>
                   <text v-if="m.soldOut" class="k63-ord-spec-tag">已售罄</text>
-                  <text v-else-if="m.specs && m.specs.length > 1" class="k63-ord-spec-tag">选规格</text>
+                  <text v-else-if="(m._skus && m._skus.length > 1) || (m.specs && m.specs.length > 1)" class="k63-ord-spec-tag">{{ m._skus && m._skus.length > 1 ? '多规格' : '选规格' }}</text>
                 </view>
 
                 <!-- 信息区 + 价格与内联步进器（− N +） -->
@@ -320,14 +320,14 @@ function toggleCartDrawer() {
                     <view v-if="m.desc" class="k63-ord-desc truncate">{{ m.desc }}</view>
                   </view>
                   <view class="k63-ord-foot">
-                    <text class="k63-ord-price font-mono-num">{{ fmt(m.price) }}</text>
+                    <text class="k63-ord-price font-mono-num">{{ fmt(m._skus && m._skus.length > 1 && m.minPrice != null ? m.minPrice : m.price) }}{{ m._skus && m._skus.length > 1 ? '起' : '' }}</text>
                     <view v-if="!m.soldOut" class="shrink-0">
                       <view v-if="qtyOf(m.id) > 0" class="k63-ord-step">
                         <view class="k63-ord-sbtn font-mono-num" :data-qa="'ord-minus-' + m.id" @click.stop="decMenuDraft(m.id)">−</view>
                         <text class="k63-ord-sqty font-mono-num" :data-qa="'ord-qty-' + m.id" @click.stop="openQtyEdit('menu', m.id, m.name, qtyOf(m.id))">{{ qtyOf(m.id) }}</text>
-                        <view class="k63-ord-sbtn k63-ord-sbtn-p font-mono-num" :data-qa="'ord-plus-' + m.id" @click.stop="quickAddDraft(m.id)">+</view>
+                        <view class="k63-ord-sbtn k63-ord-sbtn-p font-mono-num" :data-qa="'ord-plus-' + m.id" @click.stop="m._skus && m._skus.length > 1 ? openOrderSpecModal(m.id) : quickAddDraft(m.id)">+</view>
                       </view>
-                      <view v-else class="k63-ord-plus font-mono-num" :data-qa="'ord-add-' + m.id" @click.stop="quickAddDraft(m.id)">+</view>
+                      <view v-else class="k63-ord-plus font-mono-num" :data-qa="'ord-add-' + m.id" @click.stop="m._skus && m._skus.length > 1 ? openOrderSpecModal(m.id) : quickAddDraft(m.id)">+</view>
                     </view>
                   </view>
                 </view>

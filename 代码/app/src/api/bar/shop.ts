@@ -1,6 +1,8 @@
 // 【接口 · 手机管店】0.6.6「更多 → 门店管理」四件套用的：员工和岗位、酒单增改、桌台增改、提成规则保存、会员充卡快捷档位。
 // 查区域、桌台、分类、酒单、沽清、提成规则这些原来就有的接口在 tables.ts、perf.ts 里，这里只补缺的。金额单位一律是分。
 import { request } from '@/utils/request'
+import { uploadPhoto } from '@/utils/upload'
+import type { PhotoSaved } from '@/utils/upload'
 
 // ---------- 员工和岗位（店主，或者岗位开了"后台管理"的人）----------
 /** 一个岗位和它的权限开关（只列手机管店用得到的几样） */
@@ -86,17 +88,38 @@ export const resetShopStaffPassword = (userId: number) => request<string>('POST'
 
 // ---------- 酒单增改（要后台管理）----------
 /** 新增、修改一款酒。修改是整条写回去的：没带的状态、排序会被写成默认值，所以改的时候把原来的各栏原样带上 */
+export interface ShopProductSkuBody {
+  id?: number
+  name: string
+  unitName?: string
+  /** 售价，分 */
+  price: number
+  /** 会员价，分（可空） */
+  memberPrice?: number | null
+  barcode?: string | null
+  isWholeBottle?: boolean
+  isDefault?: boolean
+  status?: number
+  sort?: number
+}
+
 export interface ShopProductBody {
   id?: number
   categoryId: number
+  productType?: number
   name: string
+  unitName?: string
   /** 售价，分 */
   price: number
   enName?: string
   picUrl?: string
+  picUrls?: string[]
+  photoIds?: number[]
   costPrice?: number
+  skus?: ShopProductSkuBody[]
   specs?: any[]
   flavor?: string
+  intro?: string
   tone?: number
   strength?: number
   sweetness?: number
@@ -105,13 +128,47 @@ export interface ShopProductBody {
   /** 0 在售 1 沽清 2 下架 */
   status?: number
   sort?: number
-  /** 0.6.7 整瓶可存酒。修改是整条回写，这一栏也要带上 */
+  /** 0.6.7 整瓶可存酒（与 storagePolicy > 0 双向同步） */
   canStore?: boolean
-  /** 0.9.3 #11 这款酒算不算业绩（计提）。不传后端按"算"；修改是整条回写，这一栏也要带上 */
+  /** 1.0.5 Batch 1 存酒类型：0 不可存 1 仅整支 2 全部 */
+  storagePolicy?: number
+  /** 1.0.5 Batch 1 单品存酒天数覆盖（null 跟随门店） */
+  storageDays?: number | null
+  clearStorageDays?: boolean
+  /** 0.9.3 #11 计入营销业绩（与 countMktPerf 双向同步） */
   commissionable?: boolean
+  countOrderPerf?: boolean
+  countMktPerf?: boolean
+  countMinSpend?: boolean
+  trackInventory?: boolean
+  /** 1.0.5 Batch 1 会员卡结账：0 全卡 1 仅本金 2 仅赠金 3 禁止使用 */
+  memberPayPolicy?: number
+  allowSale?: boolean
+  allowQrOrder?: boolean
+  /** 1.0.5 Batch 1 出品档口：1 吧台 2 厨房/小吃 3 前厅/水吧 */
+  stationId?: number
 }
+
+export interface ShopProductBatchBody {
+  productIds: number[]
+  categoryId?: number
+  status?: number
+  stationId?: number
+  storagePolicy?: number
+  storageDays?: number
+  clearStorageDays?: boolean
+  allowSale?: boolean
+  allowQrOrder?: boolean
+  countOrderPerf?: boolean
+  countMktPerf?: boolean
+  countMinSpend?: boolean
+  memberPayPolicy?: number
+}
+
 export const createShopProduct = (body: ShopProductBody) => request<number>('POST', '/bar/product/create', body)
 export const updateShopProduct = (body: ShopProductBody) => request<boolean>('PUT', '/bar/product/update', body)
+export const batchUpdateShopProducts = (body: ShopProductBatchBody) => request<number>('POST', '/bar/product/batch-update', body)
+export const uploadProductPhoto = (filePath: string): Promise<PhotoSaved> => uploadPhoto('/bar/product/photo-upload', filePath)
 
 // ---------- 桌台增改（要后台管理）----------
 /** 新增、修改一张桌台。minSpend 是默认低消（分），0 是没有；修改时区域、桌号、座位数、状态都要原样带上 */

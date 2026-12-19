@@ -2,7 +2,9 @@ package cn.iocoder.yudao.module.bar.service;
 
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderSettleDO;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderItemMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderSettleMapper;
 import jakarta.annotation.Resource;
@@ -10,8 +12,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
@@ -36,6 +41,8 @@ public class BarMinSpendService {
 
     @Resource
     private BarOrderMapper orderMapper;
+    @Resource
+    private BarOrderItemMapper itemMapper;
     @Resource
     private BarOrderSettleMapper settleMapper;
 
@@ -121,14 +128,15 @@ public class BarMinSpendService {
     public int live(BarOrderDO order) {
         boolean currentRead = isSitLocked(order.getSitId());
         List<BarOrderDO> others = sitting(order, currentRead);
+        Map<Long, Integer> excl = excludedMinSpendMap(order, others);
         int min = nz(order.getMinSpend());
         boolean waived = Boolean.TRUE.equals(order.getMinWaived());
-        int whole = spend(order);
+        int whole = spend(order, excl);
         int settledDiff = 0;
         for (BarOrderDO o : others) {
             min = Math.max(min, nz(o.getMinSpend()));
             waived = waived || Boolean.TRUE.equals(o.getMinWaived());
-            whole += spend(o);
+            whole += spend(o, excl);
             // 同组已有已结清子单冻结并实收了低消补差：反结另一单重结时必须扣减，严禁重复收取整桌低消
             if (Integer.valueOf(BarOrderDO.STATUS_PAID).equals(o.getStatus())) {
                 Integer d = settledMinDiffOrNull(o.getId());
@@ -152,14 +160,15 @@ public class BarMinSpendService {
         }
         boolean currentRead = isSitLocked(order.getSitId());
         List<BarOrderDO> others = sitting(order, currentRead);
+        Map<Long, Integer> excl = excludedMinSpendMap(order, others);
         int min = nz(order.getMinSpend());
         boolean waived = Boolean.TRUE.equals(order.getMinWaived());
-        int whole = spend(order);
+        int whole = spend(order, excl);
         int settledDiff = 0;
         for (BarOrderDO o : others) {
             min = Math.max(min, nz(o.getMinSpend()));
             waived = waived || Boolean.TRUE.equals(o.getMinWaived());
-            whole += spend(o);
+            whole += spend(o, excl);
             if (Integer.valueOf(BarOrderDO.STATUS_PAID).equals(o.getStatus())) {
                 Integer d = settledMinDiffOrNull(o.getId());
                 if (d != null) {
@@ -175,11 +184,13 @@ public class BarMinSpendService {
 
     /** 整桌的低消和已消费（分）：{低消, 已消费}。桌台上的达标进度用它。没搭过台的就是这张单自己的 */
     public int[] table(BarOrderDO order) {
+        List<BarOrderDO> others = sitting(order, false);
+        Map<Long, Integer> excl = excludedMinSpendMap(order, others);
         int min = nz(order.getMinSpend());
-        int whole = spend(order);
-        for (BarOrderDO o : sitting(order, false)) {
+        int whole = spend(order, excl);
+        for (BarOrderDO o : others) {
             min = Math.max(min, nz(o.getMinSpend()));
-            whole += spend(o);
+            whole += spend(o, excl);
         }
         return new int[]{min, whole};
     }
@@ -198,9 +209,48 @@ public class BarMinSpendService {
         return orderMapper.selectList(qw);
     }
 
-    /** 一张单算进低消的消费：合计减掉邻桌送的 */
-    private static int spend(BarOrderDO o) {
-        return Math.max(0, nz(o.getTotalAmount()) - nz(o.getCrossAmount()));
+    /** 1.0.5 Batch 1：单次 IN 查出整组订单中标记「不计入低消（countMinSpend=false）」的非邻桌赠酒明细金额，严防绕过低消 */
+    private Map<Long, Integer> excludedMinSpendMap(BarOrderDO order, List<BarOrderDO> others) {
+        List<Long> ids = new ArrayList<>(1 + others.size());
+        if (order.getId() != null) {
+            ids.add(order.getId());
+        }
+        for (BarOrderDO o : others) {
+            if (o.getId() != null) {
+                ids.add(o.getId());
+            }
+        }
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        List<BarOrderItemDO> rows = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                .select(BarOrderItemDO::getOrderId, BarOrderItemDO::getAmount, BarOrderItemDO::getKind, BarOrderItemDO::getCrossFrom)
+                .in(BarOrderItemDO::getOrderId, ids)
+                .eq(BarOrderItemDO::getCountMinSpend, false));
+        if (rows.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, Integer> map = new HashMap<>();
+        for (BarOrderItemDO r : rows) {
+            if (BarOrderItemDO.kindOf(r.getKind()) == BarOrderItemDO.KIND_IN_SET) {
+                continue;
+            }
+            if (r.getCrossFrom() != null && !r.getCrossFrom().isBlank()) {
+                continue;
+            }
+            int amt = nz(r.getAmount());
+            if (amt > 0) {
+                map.merge(r.getOrderId(), amt, Integer::sum);
+            }
+        }
+        return map;
+    }
+
+    /** 一张单算进低消的消费：合计减掉邻桌送的与不计入低消的商品（兼容内存模拟单剔除未呼/作废批次防二次扣减） */
+    private static int spend(BarOrderDO o, Map<Long, Integer> excl) {
+        int rawNonMin = o.getId() == null ? 0 : excl.getOrDefault(o.getId(), 0);
+        int nonMin = Math.max(0, rawNonMin - nz(o.getSimRemovedNonMinSpend()));
+        return Math.max(0, nz(o.getTotalAmount()) - nz(o.getCrossAmount()) - nonMin);
     }
 
     private static int nz(Integer v) {

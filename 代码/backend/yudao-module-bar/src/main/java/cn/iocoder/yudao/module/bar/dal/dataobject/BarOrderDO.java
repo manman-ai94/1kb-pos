@@ -164,6 +164,9 @@ public class BarOrderDO extends BaseDO {
     private Long sitId;
     /** 6.2 客人扫码自己开的桌（还没人认领时桌台上显示待认领） */
     private Boolean selfOpened;
+    /** 1.0.5 Carbon P0-1：仅内存模拟单（sim）使用——本轮仿真已从 totalAmount 扣掉的「不计低消」明细额，防 BarMinSpendService 查库二次扣减 */
+    @TableField(exist = false)
+    private Integer simRemovedNonMinSpend;
 
     /**
      * 用预设优惠那一刻这条优惠的样子（存在单上，JSON）。字段名跟 bar_promo 的栏一一对应，补老数据的 SQL 也按这几个键写。

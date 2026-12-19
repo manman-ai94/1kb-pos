@@ -185,7 +185,8 @@ public class BarOpenGiftService {
             return null;
         }
         BarProductDO product = productMapper.selectById(rule.getProductId());
-        if (product == null || !Objects.equals(product.getStatus(), BarProductDO.STATUS_ON_SALE)) {
+        if (product == null || !Objects.equals(product.getStatus(), BarProductDO.STATUS_ON_SALE)
+                || Boolean.FALSE.equals(product.getAllowSale())) {
             return null;
         }
         int qty = Math.max(1, Math.min(QUANTITY_MAX, rule.getQuantity() == null ? 1 : rule.getQuantity()));
@@ -240,6 +241,7 @@ public class BarOpenGiftService {
         // 记在这张桌的负责员工（没有就是开台的人）名下：只是"这一行是谁那桌的"，这一行不带钱，不算他的业绩
         row.setOrderedBy(order.getStaffId() != null ? order.getStaffId() : userId);
         row.setOpenGift(true);
+        row.setStationId(product.getStationId() != null ? product.getStationId() : BarProductDO.STATION_BAR);
         itemMapper.insert(row);
         return batch.getId();
     }

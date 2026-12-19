@@ -128,26 +128,44 @@ public class BarGuestService {
                 cats.add(x);
             });
             m.setCategories(cats);
+            List<BarProductDO> rawProducts = productMapper.selectList(new LambdaQueryWrapperX<BarProductDO>()
+                    .ne(BarProductDO::getStatus, BarProductDO.STATUS_OFF)
+                    .orderByAsc(BarProductDO::getSort).orderByAsc(BarProductDO::getId));
+            List<BarProductDO> visibleProducts = rawProducts.stream()
+                    .filter(p -> !Boolean.FALSE.equals(p.getAllowSale()) && !Boolean.FALSE.equals(p.getAllowQrOrder()))
+                    .toList();
+            Map<Long, List<BarProductSkuDO>> skuMap = catalogService.listSkusByProductIds(
+                    visibleProducts.stream().map(BarProductDO::getId).toList());
             List<Drink> drinks = new ArrayList<>();
-            productMapper.selectList(new LambdaQueryWrapperX<BarProductDO>()
-                            .ne(BarProductDO::getStatus, BarProductDO.STATUS_OFF)
-                            .orderByAsc(BarProductDO::getSort).orderByAsc(BarProductDO::getId))
-                    .forEach(p -> {
-                        Drink d = new Drink();
-                        d.setId(p.getId());
-                        d.setCategoryId(p.getCategoryId());
-                        d.setName(p.getName());
-                        d.setEnName(p.getEnName());
-                        d.setPrice(p.getPrice());
-                        d.setFlavor(p.getFlavor());
-                        d.setStrength(p.getStrength());
-                        d.setSweetness(p.getSweetness());
-                        d.setFreshness(p.getFreshness());
-                        d.setSpecs(p.getSpecs());
-                        d.setSoldOut(Integer.valueOf(BarProductDO.STATUS_SOLD_OUT).equals(p.getStatus()));
-                        d.setFeatured(Boolean.TRUE.equals(p.getFeatured()));
-                        drinks.add(d);
-                    });
+            visibleProducts.forEach(p -> {
+                Drink d = new Drink();
+                d.setId(p.getId());
+                d.setCategoryId(p.getCategoryId());
+                d.setName(p.getName());
+                d.setEnName(p.getEnName());
+                d.setPicUrl(p.getPicUrl());
+                d.setIntro(p.getIntro());
+                d.setPrice(p.getPrice());
+                d.setFlavor(p.getFlavor());
+                d.setStrength(p.getStrength());
+                d.setSweetness(p.getSweetness());
+                d.setFreshness(p.getFreshness());
+                d.setSpecs(p.getSpecs());
+                d.setSkus(skuMap.getOrDefault(p.getId(), List.of()).stream()
+                        .filter(s -> !Integer.valueOf(BarProductSkuDO.STATUS_OFF).equals(s.getStatus()))
+                        .map(s -> {
+                            DrinkSku ds = new DrinkSku();
+                            ds.setId(s.getId());
+                            ds.setName(s.getName());
+                            ds.setPrice(s.getPrice());
+                            ds.setIsDefault(Boolean.TRUE.equals(s.getIsDefault()));
+                            ds.setSoldOut(Integer.valueOf(BarProductSkuDO.STATUS_SOLD_OUT).equals(s.getStatus()));
+                            return ds;
+                        }).toList());
+                d.setSoldOut(Integer.valueOf(BarProductDO.STATUS_SOLD_OUT).equals(p.getStatus()));
+                d.setFeatured(Boolean.TRUE.equals(p.getFeatured()));
+                drinks.add(d);
+            });
             m.setProducts(drinks);
             // 刚才喝过：这张桌现在的单上最后点的那一样单点酒
             List<BarOrderDO> orders = ordersOn(table);
@@ -463,10 +481,26 @@ public class BarGuestService {
                 if (prod == null) {
                     throw exception(PRODUCT_NOT_EXISTS);
                 }
-                if (!Integer.valueOf(BarProductDO.STATUS_ON_SALE).equals(prod.getStatus())) {
-                    throw exception(PRODUCT_NOT_ON_SALE);
+                if (!Integer.valueOf(BarProductDO.STATUS_ON_SALE).equals(prod.getStatus()) || Boolean.FALSE.equals(prod.getAllowSale())) {
+                    throw exception(PRODUCT_NOT_ON_SALE, prod.getName());
                 }
-                int priceFen = nz(prod.getPrice());
+                if (Boolean.FALSE.equals(prod.getAllowQrOrder())) {
+                    throw exception(PRODUCT_NOT_FOR_QR, prod.getName());
+                }
+                // Carbon P1-1：若商品存在 SKU，优先取首个在售 SKU 价格；全部 SKU 非在售则拦截
+                List<BarProductSkuDO> gSkus = catalogService.listSkusByProductIds(List.of(prod.getId())).getOrDefault(prod.getId(), List.of());
+                int priceFen;
+                if (!gSkus.isEmpty()) {
+                    BarProductSkuDO activeSku = gSkus.stream()
+                            .filter(s -> Integer.valueOf(BarProductSkuDO.STATUS_ON_SALE).equals(s.getStatus()))
+                            .findFirst().orElse(null);
+                    if (activeSku == null) {
+                        throw exception(PRODUCT_NOT_ON_SALE, prod.getName());
+                    }
+                    priceFen = nz(activeSku.getPrice());
+                } else {
+                    priceFen = nz(prod.getPrice());
+                }
                 if (priceFen <= 0) {
                     throw exception(PAY_NOTHING_TO_PAY);
                 }
@@ -1008,6 +1042,8 @@ public class BarGuestService {
         private Long categoryId;
         private String name;
         private String enName;
+        private String picUrl;
+        private String intro;
         /** 单位：分 */
         private Integer price;
         private String flavor;
@@ -1016,9 +1052,19 @@ public class BarGuestService {
         private Integer sweetness;
         private Integer freshness;
         private List<BarProductDO.SpecGroup> specs;
+        private List<DrinkSku> skus;
         private boolean soldOut;
         /** 置顶（主理人推荐） */
         private boolean featured;
+    }
+
+    @Data
+    public static class DrinkSku {
+        private Long id;
+        private String name;
+        private Integer price;
+        private Boolean isDefault;
+        private boolean soldOut;
     }
 
     @Data

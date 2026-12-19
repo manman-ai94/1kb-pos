@@ -114,7 +114,7 @@ const o = computed(() => (ui as any).overlay)
   <LockerGuestDetailSheet v-else-if="o && o.name === 'LockerGuestDetailSheet'" v-bind="o.props" />
   <RenewLockerModal v-else-if="o && o.name === 'RenewLockerModal'" v-bind="o.props" />
   <ShopStaffSheet v-else-if="o && o.name === 'ShopStaffSheet'" v-bind="o.props" />
-  <ShopDrinkSheet v-else-if="o && o.name === 'ShopDrinkSheet'" v-bind="o.props" />
+  <ShopDrinkSheet v-else-if="o && o.name === 'ShopDrinkSheet'" :key="(o.props && o.props.drinkId) || 0" v-bind="o.props" />
   <ShopTableSheet v-else-if="o && o.name === 'ShopTableSheet'" v-bind="o.props" />
   <ShopTierSheet v-else-if="o && o.name === 'ShopTierSheet'" v-bind="o.props" />
   <ShopSpecialSheet v-else-if="o && o.name === 'ShopSpecialSheet'" v-bind="o.props" />

@@ -2,13 +2,11 @@ package cn.iocoder.yudao.module.bar.controller.admin.catalog;
 
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
-import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
-import cn.iocoder.yudao.module.bar.controller.admin.catalog.vo.BarProductPageReqVO;
-import cn.iocoder.yudao.module.bar.controller.admin.catalog.vo.BarProductRespVO;
-import cn.iocoder.yudao.module.bar.controller.admin.catalog.vo.BarProductSaveReqVO;
-import cn.iocoder.yudao.module.bar.controller.admin.catalog.vo.BarStatusReqVO;
+import cn.iocoder.yudao.module.bar.controller.admin.catalog.vo.*;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarPhotoDO;
 import cn.iocoder.yudao.module.bar.enums.BarRoles;
 import cn.iocoder.yudao.module.bar.service.BarCatalogService;
+import cn.iocoder.yudao.module.bar.service.BarPhotoService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.Resource;
@@ -18,12 +16,14 @@ import lombok.Data;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.io.IOException;
 
 import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
 
 /**
- * 商品的接口。看人人能看；增改删、改价、在售/沽清/下架要"后台管理"（店主或者岗位开了后台管理的人）；
- * 沽清、恢复在售（/sold-out）店里人人能点，只在在售和沽清之间切。平台进店时改的请求一律被 BarVisitGuard 拦下。
+ * 商品的接口（1.0.5 Batch 1 升级：支持多规格 SKU、商品配图安全上传与精简批量调整）。
  */
 @Tag(name = "酒吧 - 商品")
 @RestController
@@ -35,6 +35,8 @@ public class BarProductController {
     private BarCatalogService catalogService;
     @Resource
     private cn.iocoder.yudao.module.bar.service.BarPermService permService;
+    @Resource
+    private BarPhotoService photoService;
 
     @PostMapping("/create")
     @Operation(summary = "新增商品")
@@ -49,6 +51,25 @@ public class BarProductController {
     public CommonResult<Boolean> update(@Valid @RequestBody BarProductSaveReqVO reqVO) {
         catalogService.updateProduct(reqVO);
         return success(true);
+    }
+
+    @PostMapping("/batch-update")
+    @Operation(summary = "1.0.5 Batch 1：商品精简批量调整（分类/上下架/存酒/档口/开关）")
+    @PreAuthorize(BarRoles.ADMIN)
+    public CommonResult<Integer> batchUpdate(@Valid @RequestBody BarProductBatchReqVO reqVO) {
+        return success(catalogService.batchUpdateProducts(reqVO));
+    }
+
+    @PostMapping("/photo-upload")
+    @Operation(summary = "1.0.5 Batch 1：上传商品封面/配图（≤4MB，仅 JPG/PNG/WEBP，保存商品时由后端挂靠防图床滥用）")
+    @PreAuthorize(BarRoles.ADMIN)
+    public CommonResult<PhotoVO> photoUpload(@RequestParam("file") MultipartFile file) throws IOException {
+        BarPhotoService.checkSize(file.getSize());
+        BarPhotoService.Saved saved = photoService.save(BarPhotoDO.BIZ_PRODUCT, file.getBytes());
+        PhotoVO vo = new PhotoVO();
+        vo.setId(saved.id());
+        vo.setUrl(saved.url());
+        return success(vo);
     }
 
     @PutMapping("/update-status")
@@ -67,9 +88,9 @@ public class BarProductController {
         return success(true);
     }
 
-    @lombok.Data
+    @Data
     public static class FeatureVO {
-        @jakarta.validation.constraints.NotNull(message = "请选哪款酒")
+        @NotNull(message = "请选哪款酒")
         private Long id;
         private Boolean on;
     }
@@ -90,15 +111,15 @@ public class BarProductController {
     }
 
     @GetMapping("/get")
-    @Operation(summary = "一款商品")
+    @Operation(summary = "一款商品（含多规格 SKU）")
     public CommonResult<BarProductRespVO> get(@RequestParam("id") Long id) {
-        return success(BeanUtils.toBean(catalogService.getProduct(id), BarProductRespVO.class));
+        return success(catalogService.getProductResp(id));
     }
 
     @GetMapping("/page")
-    @Operation(summary = "商品列表，分页")
+    @Operation(summary = "商品列表，分页（含多规格 SKU）")
     public CommonResult<PageResult<BarProductRespVO>> page(@Validated BarProductPageReqVO reqVO) {
-        return success(BeanUtils.toBean(catalogService.getProductPage(reqVO), BarProductRespVO.class));
+        return success(catalogService.getProductPageResp(reqVO));
     }
 
     @Data
@@ -108,6 +129,12 @@ public class BarProductController {
         /** true 沽清，false 恢复在售 */
         @NotNull(message = "请选沽清还是在售")
         private Boolean soldOut;
+    }
+
+    @Data
+    public static class PhotoVO {
+        private Long id;
+        private String url;
     }
 
 }

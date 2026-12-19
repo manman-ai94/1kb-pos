@@ -207,6 +207,7 @@ public class BarCashCallService {
         int removeNormal = 0;
         int removeSet = 0;
         int removePromoOff = 0;
+        int removeNonMinSpend = 0;
         for (BarOrderItemDO it : rows) {
             int kind = BarOrderItemDO.kindOf(it.getKind());
             if (kind == BarOrderItemDO.KIND_SET) {
@@ -214,6 +215,9 @@ public class BarCashCallService {
             } else if (kind == BarOrderItemDO.KIND_NORMAL) {
                 removeNormal = Math.addExact(removeNormal, nz(it.getAmount()));
                 removePromoOff = Math.addExact(removePromoOff, nz(it.getPromoOff()));
+                if (Boolean.FALSE.equals(it.getCountMinSpend()) && (it.getCrossFrom() == null || it.getCrossFrom().isBlank())) {
+                    removeNonMinSpend = Math.addExact(removeNonMinSpend, nz(it.getAmount()));
+                }
             }
         }
         int removeTotal = Math.addExact(removeNormal, removeSet);
@@ -238,6 +242,7 @@ public class BarCashCallService {
         sim.setTotalAmount(afterTotal);
         sim.setGrouponAmount(afterSet);
         sim.setPromoOff(afterPromoOff);
+        sim.setSimRemovedNonMinSpend(removeNonMinSpend);
         return Math.max(0, payService.quote(sim).getNormalDue());
     }
 

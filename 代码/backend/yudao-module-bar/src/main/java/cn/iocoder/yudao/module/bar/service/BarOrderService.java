@@ -184,6 +184,8 @@ public class BarOrderService {
     @Resource
     @org.springframework.context.annotation.Lazy
     private BarCashCallService cashCallService;
+    @Resource
+    private cn.iocoder.yudao.module.bar.dal.mysql.BarProductSkuMapper productSkuMapper;
 
     private boolean isChannelPay(Long paymentId) {
         BarPayChannelHook hook = channelHookProvider == null ? null : channelHookProvider.getIfAvailable();
@@ -1378,7 +1380,7 @@ public class BarOrderService {
         for (PlaceItem item : items) {
             Entry entry = item.getGrouponId() != null
                     ? setEntry(item, target, owner, products)
-                    : new Entry(normalRow(item, target, owner), List.of());
+                    : new Entry(normalRow(item, target, owner, selfOrder), List.of());
             // 6.2 挂起：先下单、晚点再叫吧台做（套餐不挂）；0.9.6 #4 先付后出票未结批次单点默认挂起待付清出票
             if ((Boolean.TRUE.equals(item.getHold()) || (prepay && !backfill)) && !entry.isSet()) {
                 entry.row().setHeld(true);
@@ -1489,34 +1491,88 @@ public class BarOrderService {
         rows.clear();
     }
 
-    /** 一款酒的一行：单价按酒单的价格加规格加价算，前端传什么价格都不认 */
-    private BarOrderItemDO normalRow(PlaceItem item, Long orderId, Long userId) {
-        BarProductDO product = productMapper.selectById(item.getProductId());
+    /** 1.0.5 Batch 1：权威单品 SKU + 规格单价试算（供下单 normalRow 与超额赠酒审批 submitOverGift 复用，统一口径防低价骗批） */
+    public record NormalPreview(BarProductDO product, BarProductSkuDO sku, List<ChosenSpec> chosen, int unitPrice, String specText) {
+    }
+
+    public NormalPreview previewNormalItem(PlaceItem item, boolean selfOrder) {
+        BarProductDO product = item == null || item.getProductId() == null ? null : productMapper.selectById(item.getProductId());
         if (product == null) {
             throw exception(PRODUCT_NOT_EXISTS);
         }
-        if (product.getStatus() != BarProductDO.STATUS_ON_SALE) {
+        if (product.getStatus() != BarProductDO.STATUS_ON_SALE || Boolean.FALSE.equals(product.getAllowSale())) {
             throw exception(PRODUCT_NOT_ON_SALE, product.getName());
         }
+        if (selfOrder && Boolean.FALSE.equals(product.getAllowQrOrder())) {
+            throw exception(PRODUCT_NOT_FOR_QR, product.getName());
+        }
+        List<BarProductSkuDO> allSkus = productSkuMapper.selectList(new LambdaQueryWrapperX<BarProductSkuDO>()
+                .eq(BarProductSkuDO::getProductId, product.getId())
+                .orderByDesc(BarProductSkuDO::getIsDefault)
+                .orderByAsc(BarProductSkuDO::getSort)
+                .orderByAsc(BarProductSkuDO::getId));
+        BarProductSkuDO pickedSku = null;
+        if (item.getSkuId() != null) {
+            pickedSku = allSkus.stream().filter(s -> item.getSkuId().equals(s.getId())).findFirst().orElse(null);
+            if (pickedSku == null) {
+                throw exception(PRODUCT_SKU_INVALID, product.getName() + " 规格不存在");
+            }
+            if (!Integer.valueOf(BarProductSkuDO.STATUS_ON_SALE).equals(pickedSku.getStatus())) {
+                throw exception(PRODUCT_NOT_ON_SALE, product.getName() + "(" + pickedSku.getName() + ")");
+            }
+        } else if (!allSkus.isEmpty()) {
+            // 未传 skuId（老端/客人端简化入参）：优先选在售默认 SKU，否则退回首个在售 SKU；全非在售则拦截
+            pickedSku = allSkus.stream()
+                    .filter(s -> Integer.valueOf(BarProductSkuDO.STATUS_ON_SALE).equals(s.getStatus()))
+                    .findFirst().orElse(null);
+            if (pickedSku == null) {
+                throw exception(PRODUCT_NOT_ON_SALE, product.getName());
+            }
+        }
         List<ChosenSpec> chosen = resolveSpecs(product, item.getSpecs());
-        int unitPrice = product.getPrice();
+        int basePrice = pickedSku != null
+                ? (pickedSku.getPrice() == null ? 0 : pickedSku.getPrice())
+                : (product.getPrice() == null ? 0 : product.getPrice());
+        int unitPrice = basePrice;
         for (ChosenSpec spec : chosen) {
             unitPrice = Math.addExact(unitPrice, spec.getPriceDelta());
         }
+        String specJoin = chosen.stream().map(ChosenSpec::getOption).collect(Collectors.joining(" · "));
+        boolean showSkuInSpec = pickedSku != null && pickedSku.getName() != null && !pickedSku.getName().isBlank()
+                && (allSkus.size() > 1 || !"份".equals(pickedSku.getName()));
+        String fullSpecText = showSkuInSpec
+                ? (specJoin.isEmpty() ? pickedSku.getName() : pickedSku.getName() + " · " + specJoin)
+                : specJoin;
+        return new NormalPreview(product, pickedSku, chosen, unitPrice, fullSpecText);
+    }
+
+    /** 一款酒的一行：单价按酒单 SKU/价格加规格加价算，前端传什么价格都不认（1.0.5 Batch 1 支持 skuId、allowSale/allowQrOrder 与下单快照） */
+    private BarOrderItemDO normalRow(PlaceItem item, Long orderId, Long userId, boolean selfOrder) {
+        NormalPreview np = previewNormalItem(item, selfOrder);
+        BarProductDO product = np.product();
+        BarProductSkuDO pickedSku = np.sku();
         BarOrderItemDO row = new BarOrderItemDO();
         row.setOrderId(orderId);
         row.setKind(BarOrderItemDO.KIND_NORMAL);
         row.setProductId(product.getId());
+        if (pickedSku != null) {
+            row.setSkuId(pickedSku.getId());
+            row.setSkuName(pickedSku.getName());
+        }
         row.setProductName(product.getName());
         row.setPicUrl(product.getPicUrl());
-        row.setSpecs(chosen);
-        row.setSpecText(chosen.stream().map(ChosenSpec::getOption).collect(Collectors.joining(" · ")));
-        row.setUnitPrice(unitPrice);
+        row.setSpecs(np.chosen());
+        row.setSpecText(np.specText());
+        row.setUnitPrice(np.unitPrice());
         row.setQuantity(item.getQuantity());
         row.setVoidQuantity(0);
         row.setGiftQuantity(0);
-        row.setAmount(Math.multiplyExact(unitPrice, item.getQuantity()));
+        row.setAmount(Math.multiplyExact(np.unitPrice(), item.getQuantity()));
         row.setOrderedBy(userId);
+        row.setStationId(product.getStationId() != null ? product.getStationId() : BarProductDO.STATION_BAR);
+        row.setCountMinSpend(!Boolean.FALSE.equals(product.getCountMinSpend()));
+        row.setCountOrderPerf(!Boolean.FALSE.equals(product.getCountOrderPerf()));
+        row.setCountMktPerf(product.getCountMktPerf() != null ? product.getCountMktPerf() : !Boolean.FALSE.equals(product.getCommissionable()));
         return row;
     }
 
@@ -1631,7 +1687,7 @@ public class BarOrderService {
         if (product == null) {
             throw exception(GROUPON_PRODUCT_GONE, savedName);
         }
-        if (product.getStatus() != BarProductDO.STATUS_ON_SALE) {
+        if (product.getStatus() != BarProductDO.STATUS_ON_SALE || Boolean.FALSE.equals(product.getAllowSale())) {
             throw exception(PRODUCT_NOT_ON_SALE, product.getName());
         }
         return product;
@@ -1712,6 +1768,7 @@ public class BarOrderService {
             c.setGiftQuantity(0);
             c.setAmount(0);
             c.setSetQty(0);
+            c.setStationId(product.getStationId() != null ? product.getStationId() : BarProductDO.STATION_BAR);
             return c;
         });
         cup.setSetQty(Math.addExact(cup.getSetQty(), qty));
@@ -1779,13 +1836,28 @@ public class BarOrderService {
                 return false;
             }
         }
-        List<String> want = items.stream()
-                .map(i -> i.getGrouponId() != null ? "g" + i.getGrouponId() + "x" + i.getQuantity() : "p" + i.getProductId() + "x" + i.getQuantity())
-                .sorted().toList();
-        List<String> had = itemMapper.selectList(BarOrderItemDO::getBatchId, done.getId()).stream()
+        List<BarOrderItemDO> doneItems = itemMapper.selectList(BarOrderItemDO::getBatchId, done.getId()).stream()
                 .filter(i -> BarOrderItemDO.kindOf(i.getKind()) != BarOrderItemDO.KIND_IN_SET)
-                .map(i -> BarOrderItemDO.kindOf(i.getKind()) == BarOrderItemDO.KIND_SET
-                        ? "g" + i.getGrouponId() + "x" + i.getQuantity() : "p" + i.getProductId() + "x" + i.getQuantity())
+                .toList();
+        boolean anyWantSku = items.stream().anyMatch(i -> i.getGrouponId() == null && i.getSkuId() != null);
+        // 若重试请求带了 skuId，严格比对 skuId，防换规格复用旧 requestId 静默吞单
+        List<String> want = items.stream()
+                .map(i -> {
+                    if (i.getGrouponId() != null) return "g" + i.getGrouponId() + "x" + i.getQuantity();
+                    return anyWantSku
+                            ? "p" + i.getProductId() + "s" + (i.getSkuId() == null ? "0" : i.getSkuId()) + "x" + i.getQuantity()
+                            : "p" + i.getProductId() + "x" + i.getQuantity();
+                })
+                .sorted().toList();
+        List<String> had = doneItems.stream()
+                .map(i -> {
+                    if (BarOrderItemDO.kindOf(i.getKind()) == BarOrderItemDO.KIND_SET) {
+                        return "g" + i.getGrouponId() + "x" + i.getQuantity();
+                    }
+                    return anyWantSku
+                            ? "p" + i.getProductId() + "s" + (i.getSkuId() == null ? "0" : i.getSkuId()) + "x" + i.getQuantity()
+                            : "p" + i.getProductId() + "x" + i.getQuantity();
+                })
                 .sorted().toList();
         return want.equals(had);
     }
@@ -2075,6 +2147,7 @@ public class BarOrderService {
 
         int removeNormal = 0;
         int removeSet = 0;
+        int removeNonMinSpend = 0;
         boolean hasPaidItemFlag = false;
         for (BarOrderItemDO it : batchItems) {
             if (Boolean.TRUE.equals(it.getPaidMark())) {
@@ -2088,6 +2161,9 @@ public class BarOrderService {
                 }
             } else if (kind == BarOrderItemDO.KIND_NORMAL) {
                 removeNormal = Math.addExact(removeNormal, nz(it.getAmount()));
+                if (Boolean.FALSE.equals(it.getCountMinSpend()) && (it.getCrossFrom() == null || it.getCrossFrom().isBlank())) {
+                    removeNonMinSpend = Math.addExact(removeNonMinSpend, nz(it.getAmount()));
+                }
             }
         }
         int removeTotal = Math.addExact(removeNormal, removeSet);
@@ -2098,6 +2174,7 @@ public class BarOrderService {
             BarOrderDO sim = cn.iocoder.yudao.framework.common.util.object.BeanUtils.toBean(order, BarOrderDO.class);
             sim.setTotalAmount(afterTotal);
             sim.setGrouponAmount(afterSet);
+            sim.setSimRemovedNonMinSpend(removeNonMinSpend);
             if (payService.quote(sim).getNormalDue() < 0) {
                 orderOverpaidIfCanceled = true;
             }
@@ -2281,12 +2358,16 @@ public class BarOrderService {
             }
             int removeNormal = 0;
             int removeSet = 0;
+            int removeNonMinSpend = 0;
             for (BarOrderItemDO it : batchItems) {
                 int kind = BarOrderItemDO.kindOf(it.getKind());
                 if (kind == BarOrderItemDO.KIND_SET) {
                     removeSet = Math.addExact(removeSet, nz(it.getAmount()));
                 } else if (kind == BarOrderItemDO.KIND_NORMAL) {
                     removeNormal = Math.addExact(removeNormal, nz(it.getAmount()));
+                    if (Boolean.FALSE.equals(it.getCountMinSpend()) && (it.getCrossFrom() == null || it.getCrossFrom().isBlank())) {
+                        removeNonMinSpend = Math.addExact(removeNonMinSpend, nz(it.getAmount()));
+                    }
                 }
             }
             int removeTotal = Math.addExact(removeNormal, removeSet);
@@ -2297,6 +2378,7 @@ public class BarOrderService {
                 BarOrderDO sim = cn.iocoder.yudao.framework.common.util.object.BeanUtils.toBean(order, BarOrderDO.class);
                 sim.setTotalAmount(afterTotal);
                 sim.setGrouponAmount(afterSet);
+                sim.setSimRemovedNonMinSpend(removeNonMinSpend);
                 if (payService.quote(sim).getNormalDue() < 0) {
                     if (autoTimeout) {
                         updatePrepayExpireAt(batchId, null);
@@ -3730,6 +3812,8 @@ public class BarOrderService {
     @Data
     public static class PlaceItem {
         private Long productId;
+        /** 1.0.5 Batch 1：所选规格 SKU ID（可空兼容老端） */
+        private Long skuId;
         /** 团购套餐：哪个团购项目 */
         private Long grouponId;
         /** 几份 */

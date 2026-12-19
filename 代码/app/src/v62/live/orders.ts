@@ -18,7 +18,7 @@ export function specsFor(m: any, chosen?: string) {
     return { group: g.name, option: (hit || g.options[0]).name, _delta: (hit || g.options[0]).priceDelta || 0 }
   })
 }
-export function quickAddDraft(menuId: string, spec?: string, hold?: boolean, qty = 1) {
+export function quickAddDraft(menuId: string, spec?: string, hold?: boolean, qty = 1, skuId?: number) {
   const m: any = state.menu.find((x: any) => x.id === menuId)
   if (!m || m.soldOut) return
   const addQty = Math.max(1, Number(qty) || 1)
@@ -33,19 +33,28 @@ export function quickAddDraft(menuId: string, spec?: string, hold?: boolean, qty
     }
     return
   }
+  const skus: any[] = Array.isArray(m._skus) ? m._skus : []
+  const pickedSku = skuId
+    ? skus.find((s: any) => Number(s.id) === Number(skuId))
+    : (skus.find((s: any) => s.isDefault && !s.soldOut) || skus.find((s: any) => !s.soldOut) || skus[0])
+  if (pickedSku && pickedSku.soldOut) { showToast(`${m.name}（${pickedSku.name}）已售罄`, true); return }
   const picks = specsFor(m, spec)
-  const text = picks.map((x: any) => x.option).join(' · ')
+  const specJoin = picks.map((x: any) => x.option).join(' · ')
+  const showSku = pickedSku && pickedSku.name && (skus.length > 1 || pickedSku.name !== '份')
+  const text = showSku ? (specJoin ? `${pickedSku.name} · ${specJoin}` : pickedSku.name) : specJoin
+  const basePrice = pickedSku && pickedSku.price != null ? pickedSku.price : m.price
+  const resolvedSkuId = pickedSku && pickedSku.id ? Number(pickedSku.id) : undefined
   const st = hold ? 'held' : 'served'
-  const exist = (state.orderDraft as any[]).find((d: any) => d.menuId === m.id && d.spec === text && d.state === st && !d.isGroupPkg)
+  const exist = (state.orderDraft as any[]).find((d: any) => d.menuId === m.id && d.spec === text && d.state === st && Number(d._skuId || 0) === Number(resolvedSkuId || 0) && !d.isGroupPkg)
   if (exist) {
     exist.qty += addQty
     return
   }
   ;(state.orderDraft as any[]).push({
     uid: 'd' + Date.now() + Math.random().toString(36).slice(2, 6), menuId: m.id, name: m.name, spec: text, qty: addQty,
-    price: m.price + yuan(picks.reduce((s: number, x: any) => s + x._delta, 0)),
-    state: st, gifted: false, paidOnline: false, isBottle: !!m.isBottle, isGroupPkg: false, rushed: false,
-    _pid: m._id, _specs: picks.map((x: any) => ({ group: x.group, option: x.option })),
+    price: basePrice + yuan(picks.reduce((s: number, x: any) => s + x._delta, 0)),
+    state: st, gifted: false, paidOnline: false, isBottle: !!(pickedSku ? pickedSku.isWholeBottle : m.isBottle), isGroupPkg: false, rushed: false,
+    _pid: m._id, _skuId: resolvedSkuId, _specs: picks.map((x: any) => ({ group: x.group, option: x.option })),
   })
 }
 
@@ -65,9 +74,9 @@ export async function submitOrderDraft(goCheckout = false, prepay = false): Prom
   state.orderDraft.forEach((d: any) => {
     if (d._gid) { const k = 'g' + d._gid; if (merged[k]) merged[k].quantity += d.qty; else merged[k] = { grouponId: d._gid, quantity: d.qty, picks: d._picks && d._picks.length ? d._picks : undefined }; return }
     const hold = d.state === 'held'
-    const key = d._pid + '|' + d._specs.map((s: any) => s.option).join('|') + (hold ? '|hold' : '')
+    const key = d._pid + '|' + (d._skuId || '') + '|' + d._specs.map((s: any) => s.option).join('|') + (hold ? '|hold' : '')
     if (merged[key]) merged[key].quantity += d.qty
-    else merged[key] = { productId: d._pid, quantity: d.qty, specs: d._specs, hold: hold || undefined }
+    else merged[key] = { productId: d._pid, skuId: d._skuId || undefined, quantity: d.qty, specs: d._specs, hold: hold || undefined }
   })
   const cnt = state.orderDraft.reduce((s: number, d: any) => s + (Number(d.qty) || 1), 0)
   live.busy = true
@@ -128,9 +137,9 @@ export async function submitGiftDraft() {
   const merged: Record<string, any> = {}
   state.orderDraft.forEach((d: any) => {
     if (d._gid) return
-    const key = d._pid + '|' + (d._specs || []).map((s: any) => s.option).join('|')
+    const key = d._pid + '|' + (d._skuId || '') + '|' + (d._specs || []).map((s: any) => s.option).join('|')
     if (merged[key]) merged[key].quantity += d.qty
-    else merged[key] = { productId: d._pid, quantity: d.qty, specs: d._specs || [] }
+    else merged[key] = { productId: d._pid, skuId: d._skuId || undefined, quantity: d.qty, specs: d._specs || [] }
   })
   const rows = Object.values(merged)
   if (!rows.length) return showToast('团购套餐不可赠送，请选择酒水', true)

@@ -88,8 +88,8 @@ export function toggleSoldOut(menuId) {
   showToast(m.soldOut ? `${m.name} 已沽清 · 客人端同步售罄` : `${m.name} 已恢复在售`);
 }
 
-export function quickAddDraft(menuId, spec?, hold?, qty = 1) {
-  if (live.on) return L.quickAddDraft(menuId, spec, hold, qty);
+export function quickAddDraft(menuId, spec?, hold?, qty = 1, skuId?) {
+  if (live.on) return L.quickAddDraft(menuId, spec, hold, qty, skuId);
   const m = state.menu.find(x => x.id === menuId);
   if (!m) return;
   const addQty = Math.max(1, Number(qty) || 1);
@@ -168,6 +168,9 @@ export function clearOrderDraft() {
 
 export function openOrderSpecModal(menuId) {
   const m = state.menu.find(x => x.id === menuId);
+  const skus = (m && Array.isArray(m._skus)) ? m._skus : [];
+  const defSku = skus.find(s => s.isDefault && !s.soldOut) || skus.find(s => !s.soldOut) || skus[0];
+  tmp.specSkuId = defSku && defSku.id ? Number(defSku.id) : 0;
   tmp.specChosen = (m && m.specs && m.specs[0]) || '标准';
   tmp.specHold = false;
   tmp.specQty = 1;

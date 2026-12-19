@@ -14,6 +14,9 @@ public interface ErrorCodeConstants {
 
     // ========== 商品 1-100-001-000 ==========
     ErrorCode PRODUCT_NOT_EXISTS = new ErrorCode(1_100_001_000, "商品不存在");
+    ErrorCode PRODUCT_SKU_INVALID = new ErrorCode(1_100_001_001, "商品规格信息不对：{}");
+    ErrorCode PRODUCT_BARCODE_DUPLICATE = new ErrorCode(1_100_001_002, "条码 {} 已被其他商品使用");
+    ErrorCode PRODUCT_NOT_FOR_QR = new ErrorCode(1_100_001_003, "{} 仅限店内点单，不支持扫码点单");
 
     // ========== 区域 1-100-002-000 ==========
     ErrorCode AREA_NOT_EXISTS = new ErrorCode(1_100_002_000, "区域不存在");
