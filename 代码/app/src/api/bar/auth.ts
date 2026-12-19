@@ -40,6 +40,8 @@ export interface MeInfo {
   unpaidCancelMinutes?: number
   /** 1.0.0 Batch 1（2A）：本店待处理孤儿单数量 */
   orphanCount?: number
+  /** 1.0.0 Batch 2（3A）：订阅到期但仍有正余额老会员卡的只读/消费/退卡保护期 */
+  memberBalanceGrace?: boolean
 }
 
 /**

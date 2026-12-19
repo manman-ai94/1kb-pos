@@ -57,8 +57,8 @@ export async function enterLive() {
     dashboardVisibleCards: null,
     teamRank: null,
     reservations: [], // 演示数据里现在带着母本的预订了：真数据进来前先清掉
-    // 0.6.1 会员储值：这家店开没开通（没开通的，更多页不出入口、结账页不出"会员卡"）
-    memberOn: me.modules.includes('member'),
+    // 0.6.1 会员储值：这家店开没开通（1.0.0 Batch 2 3A：订阅到期且有正余额老卡时保持入口可见，仅允许查/扣卡/退卡）
+    memberOn: me.modules.includes('member') || !!(me as any).memberBalanceGrace,
     // 0.8.0 #14 付款后是否默认自动清台（默认 false：付完留桌变消费红卡，不自动清台）
     autoClearAfterPay: !!(me as any).autoClearAfterPay,
     // 0.9.6 #4 未结订单超时自动取消分钟数（默认 10 分钟，0=关闭）

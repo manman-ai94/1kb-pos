@@ -40,7 +40,6 @@ import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
 @Tag(name = "酒吧 - 会员储值")
 @RestController
 @RequestMapping("/bar/member")
-@BarRetryOnDeadlock
 public class BarMemberController {
 
     @Resource
@@ -66,7 +65,7 @@ public class BarMemberController {
     @Operation(summary = "按手机号找会员卡。没有回空。0.9.5 #8 也可以只带 orderId：用这张单开台/预订登记的 11 位手机号找（前端拿不到完整号码时用）")
     public CommonResult<CardVO> find(@RequestParam(value = "phone", required = false) String phone,
                                      @RequestParam(value = "orderId", required = false) Long orderId) {
-        moduleService.require(BarModules.MEMBER);
+        moduleService.requireMemberReadOrSpend();
         permService.requireCash("看会员卡");
         String p = phone == null ? "" : phone.trim();
         if (p.isEmpty() && orderId != null) {
@@ -84,7 +83,7 @@ public class BarMemberController {
     @GetMapping("/list")
     @Operation(summary = "会员卡列表：q 是手机号、尾号或称呼的一部分，不填是全部；最近动过的在前，最多 200 张")
     public CommonResult<List<CardVO>> list(@RequestParam(value = "q", required = false) String q) {
-        moduleService.require(BarModules.MEMBER);
+        moduleService.requireMemberReadOrSpend();
         permService.requireCash("看会员卡");
         return success(memberService.list(q).stream().map(BarMemberController::toVO).toList());
     }
@@ -92,7 +91,7 @@ public class BarMemberController {
     @GetMapping("/txns")
     @Operation(summary = "一张卡的流水，新的在前，最多 200 条")
     public CommonResult<List<TxnVO>> txns(@RequestParam("cardId") Long cardId) {
-        moduleService.require(BarModules.MEMBER);
+        moduleService.requireMemberReadOrSpend();
         permService.requireCash("看会员卡");
         Map<Long, String> names = new HashMap<>();
         return success(memberService.txns(cardId).stream().map(t -> {
@@ -104,6 +103,7 @@ public class BarMemberController {
             vo.setPayMethod(t.getPayMethod());
             vo.setOrderId(t.getOrderId());
             vo.setUndone(Boolean.TRUE.equals(t.getUndone()));
+            vo.setUndoStatus(t.getUndoStatus() == null ? (Boolean.TRUE.equals(t.getUndone()) ? 2 : 0) : t.getUndoStatus());
             vo.setOperatedAt(t.getOperatedAt());
             vo.setNote(t.getNote());
             vo.setWho(t.getOperatorId() == null ? null : names.computeIfAbsent(t.getOperatorId(), staffNameService::getNickname));
@@ -120,14 +120,24 @@ public class BarMemberController {
     public CommonResult<Long> topup(@Valid @RequestBody TopupVO reqVO) {
         moduleService.require(BarModules.MEMBER);
         permService.requireCash("会员充值");
-        return success(memberService.topup(reqVO.getPhone(), reqVO.getName(), reqVO.getPrincipal(), reqVO.getGift(), reqVO.getPayMethod(),
-                reqVO.getStaffId(), reqVO.getTableNo(), BarOrderController.requestId(reqVO.getRequestId())));
+        return success(cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
+                () -> memberService.topup(reqVO.getPhone(), reqVO.getName(), reqVO.getPrincipal(), reqVO.getGift(), reqVO.getPayMethod(),
+                        reqVO.getStaffId(), reqVO.getTableNo(), BarOrderController.requestId(reqVO.getRequestId()))));
+    }
+
+    @PostMapping("/topup-channel-create")
+    @Operation(summary = "1.0.0 Batch 2（4C）：通过真实支付通道发起扫码会员储值下单（biz_scene=2，到账后自动入卡并计入免单达标流水）")
+    public CommonResult<cn.iocoder.yudao.module.bar.service.BarPayChannelService.OrderResult> topupChannelCreate(@Valid @RequestBody TopupVO reqVO) {
+        moduleService.require(BarModules.MEMBER);
+        permService.requireCash("会员充值");
+        return success(memberService.topupChannelCreate(reqVO.getPhone(), reqVO.getName(), reqVO.getPrincipal(), reqVO.getGift(),
+                reqVO.getPayMethod(), reqVO.getStaffId(), reqVO.getTableNo(), BarOrderController.requestId(reqVO.getRequestId())));
     }
 
     @PostMapping("/topup-undo")
-    @Operation(summary = "撤回一笔充值：卡里的本金、赠送都还够这一笔的数才撤得了。要有退款权限；记进风控日志")
+    @Operation(summary = "撤回一笔充值：卡里的本金、赠送都还够这一笔的数才撤得了。要有退款权限；记进风控日志（3A：老会员余额保护期允许退卡）")
     public CommonResult<Long> topupUndo(@Valid @RequestBody UndoVO reqVO) {
-        moduleService.require(BarModules.MEMBER);
+        moduleService.requireMemberReadOrSpend();
         permService.requireCash("撤回充值");
         // 撤回充值是把收进来的钱退出去：跟退款一个权限（岗位上没开"退款"的收银员撤不了），撤了的记进风控日志
         permService.requireRefund();
@@ -166,6 +176,7 @@ public class BarMemberController {
             vo.setTableNo(t.getTableNo());
             vo.setOperatedAt(t.getOperatedAt());
             vo.setUndone(Boolean.TRUE.equals(t.getUndone()));
+            vo.setUndoStatus(t.getUndoStatus() == null ? (Boolean.TRUE.equals(t.getUndone()) ? 2 : 0) : t.getUndoStatus());
             return vo;
         }).toList());
     }
@@ -188,9 +199,9 @@ public class BarMemberController {
     }
 
     @PostMapping("/pay")
-    @Operation(summary = "扣卡结账：从会员卡里收这张单单点部分的钱（最多收到还差的数），记成一笔方式 5 的收款。回这笔收款的编号")
+    @Operation(summary = "扣卡结账：从会员卡里收这张单单点部分的钱（最多收到还差的数），记成一笔方式 5 的收款。回这笔收款的编号（3A：余额保护期照常可扣卡）")
     public CommonResult<Long> pay(@Valid @RequestBody PayVO reqVO) {
-        moduleService.require(BarModules.MEMBER);
+        moduleService.requireMemberReadOrSpend();
         permService.requireCash("会员卡扣款");
         // P1-5：生产环境（!mockEnabled）或显式 requireSms=true 时强制校验 6 位短信验证码，且放到 payMember 幂等检查之后，避免弱网重试误报验证码失效
         boolean needSms = !smsCodeService.isMockEnabled()
@@ -203,11 +214,13 @@ public class BarMemberController {
             }
         };
         if (reqVO.getItemIds() != null && !reqVO.getItemIds().isEmpty()) {
-            return success(payService.payMemberItems(reqVO.getOrderId(), reqVO.getCardId(), reqVO.getAmount(),
-                    reqVO.getItemIds(), BarOrderController.requestId(reqVO.getRequestId()), verifyHook));
+            return success(cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
+                    () -> payService.payMemberItems(reqVO.getOrderId(), reqVO.getCardId(), reqVO.getAmount(),
+                            reqVO.getItemIds(), BarOrderController.requestId(reqVO.getRequestId()), verifyHook)));
         }
-        return success(payService.payMember(reqVO.getOrderId(), reqVO.getCardId(), reqVO.getAmount(),
-                Boolean.TRUE.equals(reqVO.getClearTable()), BarOrderController.requestId(reqVO.getRequestId()), verifyHook));
+        return success(cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
+                () -> payService.payMember(reqVO.getOrderId(), reqVO.getCardId(), reqVO.getAmount(),
+                        Boolean.TRUE.equals(reqVO.getClearTable()), BarOrderController.requestId(reqVO.getRequestId()), verifyHook)));
     }
 
     // ========== 0.6.6 充卡快捷档位（只是充值面板上的快捷按钮，不改充值怎么算钱；规矩见 BarMemberPresetService） ==========
@@ -265,7 +278,7 @@ public class BarMemberController {
     public CommonResult<List<MemberCouponVO>> coupons(
             @RequestParam("phone") String phone,
             @RequestParam(value = "all", required = false) Boolean all) {
-        moduleService.require(BarModules.MEMBER);
+        moduleService.requireMemberReadOrSpend();
         permService.requireCash("查会员商品券");
         return success(couponService.listByPhone(phone, !Boolean.TRUE.equals(all)).stream().map(c -> {
             MemberCouponVO vo = new MemberCouponVO();
@@ -325,6 +338,8 @@ public class BarMemberController {
         private Integer payMethod;
         private Long orderId;
         private Boolean undone;
+        /** 0 正常 1 通道原路退款中 2 已撤销 */
+        private Integer undoStatus;
         private LocalDateTime operatedAt;
         private String note;
         private String who;
@@ -432,6 +447,8 @@ public class BarMemberController {
         private LocalDateTime operatedAt;
         /** 0.9.0 #1 是否已撤销（前端在充值页签以灰色划杠展示，不计入充值总额） */
         private Boolean undone;
+        /** 0 正常 1 通道原路退款中 2 已撤销 */
+        private Integer undoStatus;
     }
 
     @Data

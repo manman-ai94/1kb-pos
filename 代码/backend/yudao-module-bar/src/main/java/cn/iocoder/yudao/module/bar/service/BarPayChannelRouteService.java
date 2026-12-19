@@ -33,6 +33,15 @@ public class BarPayChannelRouteService {
     @Value("${BARPOS_PAY_CHANNEL:mock}")
     private String globalChannel;
 
+    @Value("${BARPOS_SAAS_PAY_CHANNEL:}")
+    private String saasChannel;
+
+    @Value("${BARPOS_SAAS_SUB_MCH_ID:}")
+    private String saasSubMchId;
+
+    @Value("${BARPOS_SAAS_APP_ID:}")
+    private String saasAppId;
+
     @Autowired
     private List<BarPayChannel> channels;
 
@@ -66,6 +75,15 @@ public class BarPayChannelRouteService {
             }
         }
         return BarPayChannel.RouteContext.of(globalChannelCode());
+    }
+
+    /** 1.0.0 Batch 2（5A）：解析平台自有 SaaS 订阅收款通道（固定 configKey="platform"，严禁混用任何门店特约商户号） */
+    public BarPayChannel.RouteContext resolveForPlatformSaas() {
+        String code = (saasChannel != null && !saasChannel.isBlank())
+                ? saasChannel.trim().toLowerCase() : globalChannelCode();
+        String subMch = (saasSubMchId == null || saasSubMchId.isBlank()) ? null : saasSubMchId.trim();
+        String appId = (saasAppId == null || saasAppId.isBlank()) ? null : saasAppId.trim();
+        return new BarPayChannel.RouteContext(code, "platform", subMch, appId);
     }
 
     /** 门店是否配置了显式启用路由（用于客人端判断是否走真通道异步链路） */

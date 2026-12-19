@@ -11,6 +11,7 @@ import { openMemberSheet } from '../logic/member63'
 import { openShopScreen, openShopSignerSheet, openShopOpenGiftSheet } from '../logic/shop63'
 import { shopCan, shopIsOwner, shopPerfOn, shopPresetReadable, bpPct, refreshShopHome, loadLeakBrief, leakBriefNow, leakBadCount, toggleAutoClearAfterPay, saveUnpaidCancelMinutesNow, refreshApprovalSummary } from '../live'
 import { openLeakSheet, leakCanSee } from '../logic/risk63'
+import ShopSubCard from '../components/ShopSubCard.vue'
 
 const state = coreState as any
 // 真数据：点顶上自己的名字进"我的"（改密码、退出登录）。原型里没有这个入口，演示数据下点了没反应
@@ -152,6 +153,9 @@ onMounted(() => { if (canShop.value) refreshShopHome(); if (leakCanSee()) loadLe
           <text class="shrink-0 font-mono-num text-[#CFD6E6]">{{ unpaidCancelCur > 0 ? unpaidCancelCur + ' 分钟 ›' : '已关闭 ›' }}</text>
         </view>
       </view>
+
+      <!-- 1.0.0 Batch 2（3A + 4C + 5A）：门店商业服务授权与达标免单进度（仅真数据下展示，iOS 小程序严守零支付引导） -->
+      <ShopSubCard v-if="live.on" />
 
       <!-- 0.9.6 #4 未结订单超时自动取消参数弹窗 -->
       <view v-if="unpaidCancelOpen" class="k63-staff-mask">

@@ -33,6 +33,10 @@ public class BarMemberTxnDO extends BaseDO {
     private Long paymentId;
     private Long refTxnId;
     private Boolean undone;
+    /** 1.0.0 Batch 2 加固（Helium P0-1）：0 正常 1 通道原路退款中(已预扣卡余额防双花) 2 已撤销 */
+    private Integer undoStatus;
+    /** 1.0.0 Batch 2 加固（Helium R2 P0）：首笔冻结锁定的稳定退款幂等号，防止换 rid 重试误解冻双花 */
+    private String undoRid;
     private Long shiftId;
     private LocalDate bizDate;
     private Long operatorId;
@@ -43,4 +47,6 @@ public class BarMemberTxnDO extends BaseDO {
     private LocalDateTime operatedAt;
     private String note;
     private String requestId;
+    /** 1.0.0 Batch 2（4C）：通过真实支付通道完成扣费的扫码储值/退款流水号（biz_scene=2）；线下手工记账为空 */
+    private String channelTxnNo;
 }

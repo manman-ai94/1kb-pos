@@ -540,4 +540,16 @@ public interface ErrorCodeConstants {
     ErrorCode SMS_SCENE_INVALID = new ErrorCode(1_100_051_011, "不支持的短信验证码场景");
     ErrorCode GUEST_WX_CODE_INVALID = new ErrorCode(1_100_051_012, "微信登录凭证无效，请重新扫码重试");
 
+    // ========== 1.0.0 Batch 2 商业订阅 / 5天试用 / 流水达标免单 / 扫码储值 1_100_052_xxx ==========
+    ErrorCode SUB_PLAN_INVALID = new ErrorCode(1_100_052_001, "订阅方案类型不对，仅支持 TRIAL_MONTHLY_WAIVE 或 ANNUAL_BUYOUT");
+    ErrorCode SUB_BASE_FEE_TOO_LOW = new ErrorCode(1_100_052_002, "基础收银软件年费不可低于 ¥2,000/年");
+    ErrorCode SUB_THRESHOLD_INVALID = new ErrorCode(1_100_052_003, "月流水免单门槛设置不对，须为正整数分");
+    ErrorCode SUB_NOT_EXISTS = new ErrorCode(1_100_052_004, "当前门店尚未初始化订阅记录");
+    ErrorCode SUB_BILL_NOT_EXISTS = new ErrorCode(1_100_052_005, "订阅账单不存在");
+    ErrorCode SUB_MONTH_INVALID = new ErrorCode(1_100_052_006, "考核月份格式不对，请使用 YYYY-MM");
+    ErrorCode AI_DAILY_LIMIT_EXCEEDED = new ErrorCode(1_100_052_007, "本店今日 AI 经营管家调用次数已达上限，请明日 06:00 后再试");
+    ErrorCode SUB_CHECKOUT_NOT_ALLOWED = new ErrorCode(1_100_052_008, "当前方案或缴费类型不支持自助在线续期，请联系顾问办理");
+    ErrorCode SUB_AMOUNT_INVALID = new ErrorCode(1_100_052_009, "缴费金额不对，请核对整数分金额");
+    ErrorCode MEMBER_CHANNEL_TOPUP_NOT_READY = new ErrorCode(1_100_052_010, "门店尚未配置就绪的支付通道，暂无法发起扫码储值");
+
 }

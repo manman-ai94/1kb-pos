@@ -23,6 +23,8 @@ public class BarMemberCouponDO extends BaseDO {
     public static final int STATUS_UNUSED = 0;
     public static final int STATUS_USED = 1;
     public static final int STATUS_VOIDED = 2;
+    /** 1.0.0 Batch 2（Helium R2 P1）：扫码储值原路退款在途临时冻结，禁核销；退款成功转 STATUS_VOIDED，通道拒退恢复 STATUS_UNUSED */
+    public static final int STATUS_UNDO_FROZEN = 3;
 
     @TableId
     private Long id;

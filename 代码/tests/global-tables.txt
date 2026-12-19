@@ -49,3 +49,6 @@ system_tenant_package
 
 # 记录执行过哪些建表脚本（给 scripts/migrate-db.sh 用，不是哪家店的数据）
 bar_schema_migration
+
+# 1.0.0 平台级全局商业参数（免单门槛、最低年费等，非单店数据）
+bar_platform_kv

@@ -404,6 +404,9 @@ yudao:
       - /admin-api/system/auth/**
     ignore-tables:
       - bar_pay_merchant_route
+      - bar_platform_kv
+      - bar_shop_sub
+      - bar_shop_sub_bill
       - bar_agent
       - bar_agent_bind
       - bar_agent_ledger_daily

@@ -121,6 +121,55 @@ public class BarMemberCouponService {
         }
     }
 
+    /** 1.0.0 Batch 2（Helium R2 P1）：扫码储值三阶段撤回 Step 1——锁券、拦已核销、临时冻结未用券（通道拒退可无损恢复） */
+    public void freezeForUndoTopup(Long topupTxnId) {
+        if (topupTxnId == null) {
+            return;
+        }
+        List<BarMemberCouponDO> rows = couponMapper.selectList(new LambdaQueryWrapperX<BarMemberCouponDO>()
+                .eq(BarMemberCouponDO::getTopupTxnId, topupTxnId)
+                .orderByAsc(BarMemberCouponDO::getId)
+                .last("FOR UPDATE"));
+        if (rows.isEmpty()) {
+            return;
+        }
+        long usedCount = rows.stream().filter(r -> Integer.valueOf(BarMemberCouponDO.STATUS_USED).equals(r.getStatus())).count();
+        if (usedCount > 0) {
+            throw exception(MEMBER_TOPUP_COUPON_USED, usedCount);
+        }
+        List<Long> unusedIds = rows.stream()
+                .filter(r -> Integer.valueOf(BarMemberCouponDO.STATUS_UNUSED).equals(r.getStatus()))
+                .map(BarMemberCouponDO::getId).toList();
+        if (!unusedIds.isEmpty()) {
+            couponMapper.update(null, new LambdaUpdateWrapper<BarMemberCouponDO>()
+                    .in(BarMemberCouponDO::getId, unusedIds)
+                    .eq(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_UNUSED)
+                    .set(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_UNDO_FROZEN));
+        }
+    }
+
+    /** 1.0.0 Batch 2（Helium R2 P1）：扫码储值三阶段撤回 Step 3——通道退款成功后正式作废冻结券 */
+    public void finalizeVoidForUndoTopup(Long topupTxnId) {
+        if (topupTxnId == null) {
+            return;
+        }
+        couponMapper.update(null, new LambdaUpdateWrapper<BarMemberCouponDO>()
+                .eq(BarMemberCouponDO::getTopupTxnId, topupTxnId)
+                .in(BarMemberCouponDO::getStatus, List.of(BarMemberCouponDO.STATUS_UNDO_FROZEN, BarMemberCouponDO.STATUS_UNUSED))
+                .set(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_VOIDED));
+    }
+
+    /** 1.0.0 Batch 2（Helium R2 P1）：通道明确拒退时，仅恢复因本笔撤回而处于冻结态的赠券为可用 */
+    public void unfreezeForUndoTopup(Long topupTxnId) {
+        if (topupTxnId == null) {
+            return;
+        }
+        couponMapper.update(null, new LambdaUpdateWrapper<BarMemberCouponDO>()
+                .eq(BarMemberCouponDO::getTopupTxnId, topupTxnId)
+                .eq(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_UNDO_FROZEN)
+                .set(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_UNUSED));
+    }
+
     /** 0.9.2 #4 PM 1b：已核销商品券在桌台被退品后，恢复券为可用状态，从而解除原充值的撤销锁定 */
     public void releaseByVoidedItem(Long itemId) {
         if (itemId == null) {
@@ -178,7 +227,7 @@ public class BarMemberCouponService {
         if (onlyUnused) {
             qw.eq(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_UNUSED);
         } else {
-            qw.ne(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_VOIDED);
+            qw.notIn(BarMemberCouponDO::getStatus, List.of(BarMemberCouponDO.STATUS_VOIDED, BarMemberCouponDO.STATUS_UNDO_FROZEN));
         }
         List<BarMemberCouponDO> list = couponMapper.selectList(qw);
         if (!onlyUnused) {
@@ -217,7 +266,8 @@ public class BarMemberCouponService {
         if (Integer.valueOf(BarMemberCouponDO.STATUS_USED).equals(coupon.getStatus())) {
             throw exception(MEMBER_COUPON_USED);
         }
-        if (Integer.valueOf(BarMemberCouponDO.STATUS_VOIDED).equals(coupon.getStatus())) {
+        if (Integer.valueOf(BarMemberCouponDO.STATUS_VOIDED).equals(coupon.getStatus())
+                || Integer.valueOf(BarMemberCouponDO.STATUS_UNDO_FROZEN).equals(coupon.getStatus())) {
             throw exception(MEMBER_COUPON_VOIDED);
         }
         LocalDate today = bizDayService.today();

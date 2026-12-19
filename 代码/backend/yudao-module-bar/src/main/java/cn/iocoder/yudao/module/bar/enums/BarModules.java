@@ -17,6 +17,8 @@ public interface BarModules {
     String PROMO = "promo";
     /** 0.6.0 会员储值 */
     String MEMBER = "member";
+    /** 1.0.0 Batch 2 AI 经营管家 */
+    String AI = "ai";
 
     /** 模块的名字，给人看的 */
     Map<String, String> NAMES = names();
@@ -30,6 +32,7 @@ public interface BarModules {
         m.put(DIGEST, "每日经营小结");
         m.put(PROMO, "预设优惠");
         m.put(MEMBER, "会员储值");
+        m.put(AI, "AI 经营管家");
         return m;
     }
 

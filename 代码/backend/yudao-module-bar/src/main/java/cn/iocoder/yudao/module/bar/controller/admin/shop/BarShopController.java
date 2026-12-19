@@ -103,6 +103,7 @@ public class BarShopController {
         vo.setPerms(perms);
         vo.setModules(moduleService.getEnabledList());
         vo.setModulesOff(moduleService.getDisabledList());
+        vo.setMemberBalanceGrace(moduleService.isMemberBalanceGrace());
         vo.setBizDate(bizDayService.today().toString());
         vo.setAutoClearAfterPay(shopSettingService.autoClearAfterPay());
         vo.setUnpaidCancelMinutes(shopSettingService.unpaidCancelMinutes());
@@ -237,6 +238,8 @@ public class BarShopController {
         private Integer unpaidCancelMinutes;
         /** 1.0.0 Batch 1（2A）：本店待原路退回的孤儿单数量（老板/有退款权店长可见，供工作台显著提醒） */
         private Long orphanCount;
+        /** 1.0.0 Batch 2（3A）：订阅到期但本店尚有正余额会员卡，仅放行查/扣卡消费/退卡（禁新开卡与新充值） */
+        private Boolean memberBalanceGrace;
     }
 
     /** 门店设置。金额单位是分 */
