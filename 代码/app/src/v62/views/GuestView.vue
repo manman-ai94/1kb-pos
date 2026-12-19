@@ -105,7 +105,8 @@ const cartSum = computed(() => cart.value.sum)
               <view class="flex items-center gap-1.5">
                 <text class="font-serif-bar text-[15px] text-[#F3F4F8]">{{ m.name }}</text>
                 <text v-if="m.featured" class="text-[9px] px-1.5 py-0.5 rounded bg-[#C4253D]/25 text-[#E06478]">主理人推荐</text>
-                <text v-if="m.soldOut" class="text-[9px] px-1.5 py-0.5 rounded bg-white/[0.08] text-[#8E93A4]">今日售罄</text>
+                <text v-if="m.soldOut" class="text-[9px] px-1.5 py-0.5 rounded bg-white/[0.08] text-[#8E93A4]">{{ m.soldOutReason === 'WINDOW' ? (m.windowText || '暂未开售') : '今日售罄' }}</text>
+                <text v-else-if="m.remainQty != null" class="text-[9px] px-1.5 py-0.5 rounded bg-white/[0.08] text-[#CFD6E6]">仅剩 {{ m.remainQty }}</text>
               </view>
               <view class="text-[10px] text-[#6A6E80] tracking-wide mt-0.5">{{ m.en }}</view>
               <view class="text-[11px] text-[#8E93A4] mt-1">{{ m.desc }}</view>

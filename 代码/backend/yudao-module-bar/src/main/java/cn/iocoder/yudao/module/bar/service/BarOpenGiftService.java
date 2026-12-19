@@ -9,12 +9,14 @@ import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO.ChosenSpec;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarProductDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarProductSkuDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarTableDO;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarAreaMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarOpenGiftRuleMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderBatchMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderItemMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarProductMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarProductSkuMapper;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
@@ -76,6 +78,10 @@ public class BarOpenGiftService {
     @Resource
     private BarProductMapper productMapper;
     @Resource
+    private BarProductSkuMapper productSkuMapper;
+    @Resource
+    private BarSoldoutService soldoutService;
+    @Resource
     private BarAreaMapper areaMapper;
     @Resource
     private BarOrderBatchMapper batchMapper;
@@ -98,7 +104,8 @@ public class BarOpenGiftService {
         }
         BarProductDO product = rule.getProductId() == null ? null : productMapper.selectById(rule.getProductId());
         return new View(Boolean.TRUE.equals(rule.getEnabled()), rule.getProductId(),
-                product == null ? null : product.getName(), product == null ? null : product.getStatus(),
+                product == null ? null : product.getName(),
+                product == null ? null : soldoutService.effectiveProductStatus(product),
                 rule.getQuantity() == null ? 1 : rule.getQuantity(),
                 rule.getAreaIds() == null ? List.of() : rule.getAreaIds());
     }
@@ -113,7 +120,7 @@ public class BarOpenGiftService {
         if (productId != null) {
             // 别家店的编号、删掉的酒，在这里都查不到；开着的必须在售（沽清、下架的不行）
             BarProductDO product = productMapper.selectById(productId);
-            if (product == null || (on && !Objects.equals(product.getStatus(), BarProductDO.STATUS_ON_SALE))) {
+            if (product == null || (on && soldoutService.effectiveProductStatus(product) != BarProductDO.STATUS_ON_SALE)) {
                 throw exception(OPEN_GIFT_PRODUCT_INVALID);
             }
         }
@@ -185,65 +192,87 @@ public class BarOpenGiftService {
             return null;
         }
         BarProductDO product = productMapper.selectById(rule.getProductId());
-        if (product == null || !Objects.equals(product.getStatus(), BarProductDO.STATUS_ON_SALE)
+        if (product == null || Objects.equals(product.getStatus(), BarProductDO.STATUS_OFF)
                 || Boolean.FALSE.equals(product.getAllowSale())) {
             return null;
         }
-        int qty = Math.max(1, Math.min(QUANTITY_MAX, rule.getQuantity() == null ? 1 : rule.getQuantity()));
-        Long userId = SecurityFrameworkUtils.getLoginUserId();
-        LocalDateTime now = LocalDateTime.now();
-        // 单开一轮：下单就算出品（跟普通下单一样），记在开台这一班、这个营业日
-        BarOrderBatchDO batch = new BarOrderBatchDO();
-        batch.setOrderId(order.getId());
-        batch.setBatchNo(1);
-        batch.setRemark(SOURCE);
-        batch.setItemCount(qty);
-        batch.setAmount(0);
-        batch.setBackfill(false);
-        batch.setSelfOrder(false);
-        batch.setMade(true);
-        batch.setMadeBy(userId);
-        batch.setMadeAt(now);
-        batch.setOrderedBy(userId);
-        batch.setOrderedAt(now);
-        batch.setShiftId(held == null ? null : held.id());
-        batch.setBizDate(held == null ? BarBizDayService.naturalDate(now) : held.bizDate());
-        batchMapper.insert(batch);
-        // 规格：每组第一个选项，加价记 0（这一行不带钱）
-        List<ChosenSpec> chosen = new ArrayList<>();
-        if (product.getSpecs() != null) {
-            for (BarProductDO.SpecGroup group : product.getSpecs()) {
-                if (group.getOptions() == null || group.getOptions().isEmpty()) {
-                    continue;
-                }
-                ChosenSpec spec = new ChosenSpec();
-                spec.setGroup(group.getName());
-                spec.setOption(group.getOptions().get(0).getName());
-                spec.setPriceDelta(0);
-                chosen.add(spec);
-            }
+        List<BarProductSkuDO> skus = productSkuMapper.selectList(new LambdaQueryWrapperX<BarProductSkuDO>()
+                .eq(BarProductSkuDO::getProductId, product.getId())
+                .orderByDesc(BarProductSkuDO::getIsDefault)
+                .orderByAsc(BarProductSkuDO::getSort)
+                .orderByAsc(BarProductSkuDO::getId));
+        BarProductSkuDO defSku = skus.stream()
+                .filter(s -> !Objects.equals(s.getStatus(), BarProductSkuDO.STATUS_OFF))
+                .findFirst().orElse(null);
+        // Helium P2-4：若商品有 SKU 但全部 SKU 均已下架，严禁绕过下架继续落例送
+        if ((!skus.isEmpty() && defSku == null) || (skus.isEmpty() && !Objects.equals(product.getStatus(), BarProductDO.STATUS_ON_SALE))) {
+            return null;
         }
-        String specText = chosen.stream().map(ChosenSpec::getOption).collect(Collectors.joining(" · "));
-        BarOrderItemDO row = new BarOrderItemDO();
-        row.setOrderId(order.getId());
-        row.setBatchId(batch.getId());
-        row.setKind(BarOrderItemDO.KIND_NORMAL);
-        row.setProductId(product.getId());
-        row.setProductName(product.getName());
-        row.setPicUrl(product.getPicUrl());
-        row.setSpecs(chosen);
-        row.setSpecText(specText.length() <= SPEC_TEXT_MAX ? specText : specText.substring(0, SPEC_TEXT_MAX));
-        row.setUnitPrice(0);
-        row.setQuantity(qty);
-        row.setVoidQuantity(0);
-        row.setGiftQuantity(qty);
-        row.setAmount(0);
-        // 记在这张桌的负责员工（没有就是开台的人）名下：只是"这一行是谁那桌的"，这一行不带钱，不算他的业绩
-        row.setOrderedBy(order.getStaffId() != null ? order.getStaffId() : userId);
-        row.setOpenGift(true);
-        row.setStationId(product.getStationId() != null ? product.getStationId() : BarProductDO.STATION_BAR);
-        itemMapper.insert(row);
-        return batch.getId();
+        if (defSku != null && soldoutService.effectiveOfSku(defSku, product).isSoldOut()) {
+            return null;
+        }
+        int qty = Math.max(1, Math.min(QUANTITY_MAX, rule.getQuantity() == null ? 1 : rule.getQuantity()));
+        final Long[] batchIdHolder = new Long[1];
+        boolean ok = soldoutService.tryDeductOpenGiftInTx(order.getId(),
+                defSku == null ? null : defSku.getId(), product.getId(), qty, () -> {
+                    Long userId = SecurityFrameworkUtils.getLoginUserId();
+                    LocalDateTime now = LocalDateTime.now();
+                    BarOrderBatchDO batch = new BarOrderBatchDO();
+                    batch.setOrderId(order.getId());
+                    batch.setBatchNo(1);
+                    batch.setRemark(SOURCE);
+                    batch.setItemCount(qty);
+                    batch.setAmount(0);
+                    batch.setBackfill(false);
+                    batch.setSelfOrder(false);
+                    batch.setMade(true);
+                    batch.setMadeBy(userId);
+                    batch.setMadeAt(now);
+                    batch.setOrderedBy(userId);
+                    batch.setOrderedAt(now);
+                    batch.setShiftId(held == null ? null : held.id());
+                    batch.setBizDate(held == null ? BarBizDayService.naturalDate(now) : held.bizDate());
+                    batchMapper.insert(batch);
+                    List<ChosenSpec> chosen = new ArrayList<>();
+                    if (product.getSpecs() != null) {
+                        for (BarProductDO.SpecGroup group : product.getSpecs()) {
+                            if (group.getOptions() == null || group.getOptions().isEmpty()) {
+                                continue;
+                            }
+                            ChosenSpec spec = new ChosenSpec();
+                            spec.setGroup(group.getName());
+                            spec.setOption(group.getOptions().get(0).getName());
+                            spec.setPriceDelta(0);
+                            chosen.add(spec);
+                        }
+                    }
+                    String specText = chosen.stream().map(ChosenSpec::getOption).collect(Collectors.joining(" · "));
+                    BarOrderItemDO row = new BarOrderItemDO();
+                    row.setOrderId(order.getId());
+                    row.setBatchId(batch.getId());
+                    row.setKind(BarOrderItemDO.KIND_NORMAL);
+                    row.setProductId(product.getId());
+                    if (defSku != null) {
+                        row.setSkuId(defSku.getId());
+                        row.setSkuName(defSku.getName());
+                    }
+                    row.setProductName(product.getName());
+                    row.setPicUrl(product.getPicUrl());
+                    row.setSpecs(chosen);
+                    row.setSpecText(specText.length() <= SPEC_TEXT_MAX ? specText : specText.substring(0, SPEC_TEXT_MAX));
+                    row.setUnitPrice(0);
+                    row.setQuantity(qty);
+                    row.setVoidQuantity(0);
+                    row.setGiftQuantity(qty);
+                    row.setAmount(0);
+                    row.setOrderedBy(order.getStaffId() != null ? order.getStaffId() : userId);
+                    row.setOpenGift(true);
+                    row.setStationId(product.getStationId() != null ? product.getStationId() : BarProductDO.STATION_BAR);
+                    itemMapper.insert(row);
+                    batchIdHolder[0] = batch.getId();
+                    return row;
+                });
+        return ok ? batchIdHolder[0] : null;
     }
 
     // ========== 撤台 ==========
@@ -265,6 +294,7 @@ public class BarOpenGiftService {
      */
     public void clearOnCancel(List<BarOrderItemDO> rows, List<BarOrderBatchDO> batches) {
         Map<Long, Integer> lessByBatch = new HashMap<>();
+        List<BarSoldoutService.RestoreTarget> restoreTargets = new ArrayList<>();
         for (BarOrderItemDO r : rows) {
             int live = Math.max(0, nz(r.getQuantity()) - nz(r.getVoidQuantity()));
             if (live <= 0) {
@@ -277,6 +307,16 @@ public class BarOpenGiftService {
             upd.setAmount(0);
             itemMapper.updateById(upd);
             lessByBatch.merge(r.getBatchId(), live, Integer::sum);
+            if (nz(r.getSoldoutDeductedQty()) > nz(r.getSoldoutRestoredQty())) {
+                restoreTargets.add(new BarSoldoutService.RestoreTarget(r, live));
+            }
+        }
+        // Carbon P1-4：误开台立即撤台时，自动回补开台例送扣减的同日同 epoch 数量估清
+        if (!restoreTargets.isEmpty()) {
+            soldoutService.restoreItemsInTx(
+                    restoreTargets,
+                    cn.iocoder.yudao.module.bar.dal.dataobject.BarSoldoutLogDO.ACTION_RESTORE_VOID,
+                    "cancel-opengift");
         }
         for (BarOrderBatchDO b : batches) {
             Integer less = lessByBatch.get(b.getId());

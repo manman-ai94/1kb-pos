@@ -168,6 +168,8 @@ public class BarOrderService {
     @Resource
     private BarOpenGiftService openGiftService;
     @Resource
+    private BarSoldoutService soldoutService;
+    @Resource
     private cn.iocoder.yudao.module.bar.dal.mysql.BarVoidRequestMapper voidRequestMapper;
     @Resource
     private ObjectProvider<BarPayChannelHook> channelHookProvider;
@@ -1442,10 +1444,12 @@ public class BarOrderService {
         // 按点的先后插（明细按编号排，界面上的顺序就是点的顺序）：单点的攒着一起插；
         // 碰到套餐，先插套餐那一行拿到编号，再插下面几杯（parent_id 指向它）
         List<BarOrderItemDO> pending = new ArrayList<>();
+        List<BarOrderItemDO> insertedForSoldout = new ArrayList<>();
         for (Entry entry : entries) {
             entry.row().setBatchId(batch.getId());
             if (!entry.isSet()) {
                 pending.add(entry.row());
+                insertedForSoldout.add(entry.row());
                 continue;
             }
             insertRows(pending);
@@ -1454,9 +1458,16 @@ public class BarOrderService {
                 cup.setBatchId(batch.getId());
                 cup.setParentId(entry.row().getId());
             }
-            insertRows(new ArrayList<>(entry.cups()));
+            // Carbon P1-3：团购套餐子杯行同样纳入并发估清扣减（防套餐击穿限量库存）
+            List<BarOrderItemDO> cupCopy = new ArrayList<>(entry.cups());
+            insertRows(new ArrayList<>(cupCopy));
+            insertedForSoldout.addAll(cupCopy);
         }
         insertRows(pending);
+        // 1.0.5 Batch 2：并发防超卖原子扣减（锁序 bar_order -> bar_sku_soldout ASC，补单 backfill 不扣今日实时估清）
+        if (!backfill && !insertedForSoldout.isEmpty()) {
+            soldoutService.deductForItemsInTx(target, insertedForSoldout);
+        }
         // 这张单已经锁住了，直接在原来的总额上加；有套餐的，套餐部分一起加
         BarOrderDO update = new BarOrderDO();
         update.setId(target);
@@ -1500,7 +1511,7 @@ public class BarOrderService {
         if (product == null) {
             throw exception(PRODUCT_NOT_EXISTS);
         }
-        if (product.getStatus() != BarProductDO.STATUS_ON_SALE || Boolean.FALSE.equals(product.getAllowSale())) {
+        if (Objects.equals(product.getStatus(), BarProductDO.STATUS_OFF) || Boolean.FALSE.equals(product.getAllowSale())) {
             throw exception(PRODUCT_NOT_ON_SALE, product.getName());
         }
         if (selfOrder && Boolean.FALSE.equals(product.getAllowQrOrder())) {
@@ -1517,17 +1528,37 @@ public class BarOrderService {
             if (pickedSku == null) {
                 throw exception(PRODUCT_SKU_INVALID, product.getName() + " 规格不存在");
             }
-            if (!Integer.valueOf(BarProductSkuDO.STATUS_ON_SALE).equals(pickedSku.getStatus())) {
+            if (Objects.equals(pickedSku.getStatus(), BarProductSkuDO.STATUS_OFF)) {
+                throw exception(PRODUCT_NOT_ON_SALE, product.getName() + "(" + pickedSku.getName() + ")");
+            }
+            BarSoldoutService.EffectiveState st = soldoutService.effectiveOfSku(pickedSku, product);
+            if (st.isSoldOut()) {
+                if (BarSoldoutService.REASON_WINDOW.equals(st.getReason())) {
+                    throw exception(PRODUCT_SOLDOUT_WINDOW, product.getName() + "(" + pickedSku.getName() + ")", st.getWindowText());
+                }
                 throw exception(PRODUCT_NOT_ON_SALE, product.getName() + "(" + pickedSku.getName() + ")");
             }
         } else if (!allSkus.isEmpty()) {
-            // 未传 skuId（老端/客人端简化入参）：优先选在售默认 SKU，否则退回首个在售 SKU；全非在售则拦截
-            pickedSku = allSkus.stream()
-                    .filter(s -> Integer.valueOf(BarProductSkuDO.STATUS_ON_SALE).equals(s.getStatus()))
-                    .findFirst().orElse(null);
+            // 未传 skuId（老端/客人端简化入参）：优先选未下架且当前未估清的默认/首个 SKU
+            Map<Long, BarSoldoutService.EffectiveState> stMap = soldoutService.effectiveMap(allSkus, Map.of(product.getId(), product));
+            BarSoldoutService.EffectiveState firstBlocked = null;
+            for (BarProductSkuDO cand : allSkus) {
+                if (Objects.equals(cand.getStatus(), BarProductSkuDO.STATUS_OFF)) continue;
+                BarSoldoutService.EffectiveState st = stMap.getOrDefault(cand.getId(), BarSoldoutService.EffectiveState.NORMAL);
+                if (!st.isSoldOut()) {
+                    pickedSku = cand;
+                    break;
+                }
+                if (firstBlocked == null) firstBlocked = st;
+            }
             if (pickedSku == null) {
+                if (firstBlocked != null && BarSoldoutService.REASON_WINDOW.equals(firstBlocked.getReason())) {
+                    throw exception(PRODUCT_SOLDOUT_WINDOW, product.getName(), firstBlocked.getWindowText());
+                }
                 throw exception(PRODUCT_NOT_ON_SALE, product.getName());
             }
+        } else if (product.getStatus() != BarProductDO.STATUS_ON_SALE) {
+            throw exception(PRODUCT_NOT_ON_SALE, product.getName());
         }
         List<ChosenSpec> chosen = resolveSpecs(product, item.getSpecs());
         int basePrice = pickedSku != null
@@ -1687,7 +1718,7 @@ public class BarOrderService {
         if (product == null) {
             throw exception(GROUPON_PRODUCT_GONE, savedName);
         }
-        if (product.getStatus() != BarProductDO.STATUS_ON_SALE || Boolean.FALSE.equals(product.getAllowSale())) {
+        if (soldoutService.effectiveProductStatus(product) != BarProductDO.STATUS_ON_SALE || Boolean.FALSE.equals(product.getAllowSale())) {
             throw exception(PRODUCT_NOT_ON_SALE, product.getName());
         }
         return product;
@@ -1751,14 +1782,29 @@ public class BarOrderService {
      * 加一杯到套餐的杯里：同一款酒、同一个规格的合成一行，set_qty（每份几杯）相加。
      * label 是这一杯在内容摘要里怎么写，合成一行的用先加进来的那个
      */
-    private static void addCup(Map<String, BarOrderItemDO> cups, Map<String, String> labels, BarProductDO product,
-                               List<ChosenSpec> specs, String label, int qty) {
+    private void addCup(Map<String, BarOrderItemDO> cups, Map<String, String> labels, BarProductDO product,
+                        List<ChosenSpec> specs, String label, int qty) {
         String key = product.getId() + specs.stream().map(s -> "|" + s.getGroup() + "=" + s.getOption()).collect(Collectors.joining());
         labels.putIfAbsent(key, label);
         BarOrderItemDO cup = cups.computeIfAbsent(key, k -> {
             BarOrderItemDO c = new BarOrderItemDO();
             c.setKind(BarOrderItemDO.KIND_IN_SET);
             c.setProductId(product.getId());
+            // Carbon P1-3：为套餐子杯解析默认可售 SKU，供并发估清校验与扣减
+            List<BarProductSkuDO> pSkus = productSkuMapper.selectList(new LambdaQueryWrapperX<BarProductSkuDO>()
+                    .eq(BarProductSkuDO::getProductId, product.getId())
+                    .ne(BarProductSkuDO::getStatus, BarProductSkuDO.STATUS_OFF)
+                    .orderByDesc(BarProductSkuDO::getIsDefault)
+                    .orderByAsc(BarProductSkuDO::getSort)
+                    .orderByAsc(BarProductSkuDO::getId));
+            if (!pSkus.isEmpty()) {
+                Map<Long, BarSoldoutService.EffectiveState> stMap = soldoutService.effectiveMap(pSkus, Map.of(product.getId(), product));
+                BarProductSkuDO avail = pSkus.stream()
+                        .filter(s -> !stMap.getOrDefault(s.getId(), BarSoldoutService.EffectiveState.NORMAL).isSoldOut())
+                        .findFirst().orElse(pSkus.get(0));
+                c.setSkuId(avail.getId());
+                c.setSkuName(avail.getName());
+            }
             c.setProductName(product.getName());
             c.setPicUrl(product.getPicUrl());
             c.setSpecs(specs);
@@ -2397,6 +2443,14 @@ public class BarOrderService {
                 iUpd.setAmount(0);
                 iUpd.setHeld(false);
                 itemMapper.updateById(iUpd);
+            }
+            // 1.0.5 Batch 2 (7A)：先付未结批次手动取消或超时自动取消，商品未出品 → 原子回补同日同 epoch 数量估清
+            List<BarSoldoutService.RestoreTarget> restoreTargets = batchItems.stream()
+                    .filter(it -> nz(it.getSoldoutDeductedQty()) > nz(it.getSoldoutRestoredQty()))
+                    .map(it -> new BarSoldoutService.RestoreTarget(it, nz(it.getSoldoutDeductedQty()) - nz(it.getSoldoutRestoredQty())))
+                    .toList();
+            if (!restoreTargets.isEmpty()) {
+                soldoutService.restoreItemsInTx(restoreTargets, BarSoldoutLogDO.ACTION_RESTORE_PREPAY, "cancel-prepay");
             }
             batchMapper.update(null, new LambdaUpdateWrapper<BarOrderBatchDO>()
                     .eq(BarOrderBatchDO::getId, batchId)

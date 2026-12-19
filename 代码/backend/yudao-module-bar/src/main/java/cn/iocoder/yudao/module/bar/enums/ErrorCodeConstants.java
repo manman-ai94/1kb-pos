@@ -17,6 +17,9 @@ public interface ErrorCodeConstants {
     ErrorCode PRODUCT_SKU_INVALID = new ErrorCode(1_100_001_001, "商品规格信息不对：{}");
     ErrorCode PRODUCT_BARCODE_DUPLICATE = new ErrorCode(1_100_001_002, "条码 {} 已被其他商品使用");
     ErrorCode PRODUCT_NOT_FOR_QR = new ErrorCode(1_100_001_003, "{} 仅限店内点单，不支持扫码点单");
+    ErrorCode PRODUCT_SOLDOUT_INSUFFICIENT = new ErrorCode(1_100_001_004, "{} 仅剩 {} 份，被隔壁桌先手了");
+    ErrorCode PRODUCT_SOLDOUT_WINDOW = new ErrorCode(1_100_001_005, "{} 当前不在可售时段（{}）");
+    ErrorCode SOLDOUT_WINDOW_INVALID = new ErrorCode(1_100_001_006, "可售时段格式不对：{}");
 
     // ========== 区域 1-100-002-000 ==========
     ErrorCode AREA_NOT_EXISTS = new ErrorCode(1_100_002_000, "区域不存在");

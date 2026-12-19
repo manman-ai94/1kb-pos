@@ -10,8 +10,14 @@ const ok = () => {
   if (!L.shopCan()) { showToast('门店管理仅店主/店长可用', true); return false }
   return true
 }
-/** 「更多」页四块砖点开的：which 是 staff / menu / tables / rules。先切页，数取回来页面自己跟着变 */
+/** 「更多」页四块砖点开的：which 是 staff / menu / soldout / tables / rules。先切页，数取回来页面自己跟着变 */
 export function openShopScreen(which) {
+  if (which === 'soldout') {
+    if (!live.on) { showToast('商品估清：登录真账号以后才能用', true); return }
+    state.subScreen = 'shop_soldout'
+    L.loadShopSoldout()
+    return
+  }
   if (!ok()) return
   state.subScreen = 'shop_' + which
   if (which === 'staff') L.loadShopStaff()

@@ -169,6 +169,8 @@ public class BarAdjustService {
     @Resource
     @org.springframework.context.annotation.Lazy
     private BarMemberCouponService memberCouponService;
+    @Resource
+    private BarSoldoutService soldoutService;
     /** 退单之前问增值模块（BarVoidCheckHook）：用到的时候才去找，启动时不接好，免得核心和模块绕成一个圈 */
     @Resource
     private ApplicationContext applicationContext;
@@ -184,7 +186,13 @@ public class BarAdjustService {
      * requestId 是操作编号，可以不带
      */
     public void voidItem(Long itemId, Integer quantity, String reason, String requestId, String part, Boolean notMade) {
-        execute(new Req(itemId, quantity, reason, BarOrderAdjustDO.TYPE_VOID, null, null, requestId, part, Boolean.TRUE.equals(notMade), false, false));
+        voidItem(itemId, quantity, reason, requestId, part, notMade, null);
+    }
+
+    /** 1.0.5 Batch 2 (7A)：restoreSoldout 可选——未出品默认自动回补，已出品默认不回补（店长显式传 true 才回补） */
+    public void voidItem(Long itemId, Integer quantity, String reason, String requestId, String part, Boolean notMade, Boolean restoreSoldout) {
+        execute(new Req(itemId, quantity, reason, BarOrderAdjustDO.TYPE_VOID, null, null, requestId, part,
+                Boolean.TRUE.equals(notMade), false, false, false, null, restoreSoldout));
     }
 
     /** 已经付过钱的一行（按品分账已付、邻桌赠酒）随原路退款一起退掉：只供 BarGuestService 在同事务内联动调用 */
@@ -194,7 +202,11 @@ public class BarAdjustService {
 
     /** 0.8.0 #5 退品审核通过：支持已付/未付商品统一标退，产生待退金额时不抛超收异常，交由手工原路退款面板分渠道退回 */
     public void voidItemAfterApprove(Long itemId, Integer quantity, String reason, String requestId, String part) {
-        execute(new Req(itemId, quantity, reason, BarOrderAdjustDO.TYPE_VOID, null, null, requestId, part, false, true, true));
+        voidItemAfterApprove(itemId, quantity, reason, requestId, part, null);
+    }
+
+    public void voidItemAfterApprove(Long itemId, Integer quantity, String reason, String requestId, String part, Boolean restoreSoldout) {
+        execute(new Req(itemId, quantity, reason, BarOrderAdjustDO.TYPE_VOID, null, null, requestId, part, false, true, true, false, null, restoreSoldout));
     }
 
     /** 赠送：把一样酒里的几份送给客人。超了这一班的赠送额度报 GIFT_CAP_EXCEEDED。requestId 是操作编号，可以不带 */
@@ -581,7 +593,8 @@ public class BarAdjustService {
         }
         itemMapper.updateById(itemUpdate);
         // 退套餐：下面每一杯跟着退"几份 × set_qty"杯（杯的金额本来是 0，不用改钱）；出品后退的，杯上一起记
-        int cupsVoided = set ? voidCups(orderId, item.getId(), quantity, afterMade) : 0;
+        List<BarSoldoutService.RestoreTarget> voidedCupTargets = new ArrayList<>();
+        int cupsVoided = set ? voidCups(orderId, item.getId(), quantity, afterMade, voidedCupTargets) : 0;
 
         // 10. 这一轮"几份"说的是要出品的份数：退掉的不用出，送的照出。退套餐减的是下面跟着退的杯数（套餐那一行本来就不算份数）
         if (batch != null) {
@@ -646,6 +659,34 @@ public class BarAdjustService {
         if (!preview && isVoid && item.getQuantity() - voided <= 0) {
             memberCouponService.releaseByVoidedItem(item.getId());
         }
+        // 1.0.5 Batch 2 (7A + Carbon P1-1 / P1-3)：
+        // - 未出品（或挂起未叫起）退单自动回补同日同 epoch 数量估清；
+        // - 已出品退单默认不回补，仅店长/管理员(requireAdmin)显式传 restoreSoldout=true 才补；
+        // - 团购套餐退品同步按子杯比例回补。
+        if (!preview && isVoid) {
+            boolean unmade = !afterMade || Boolean.TRUE.equals(item.getHeld());
+            if (!unmade && Boolean.TRUE.equals(req.restoreSoldout())) {
+                permService.requireAdmin();
+            }
+            boolean shouldRestore = unmade
+                    ? !Boolean.FALSE.equals(req.restoreSoldout())
+                    : Boolean.TRUE.equals(req.restoreSoldout());
+            if (shouldRestore) {
+                if (set) {
+                    if (!voidedCupTargets.isEmpty()) {
+                        soldoutService.restoreItemsInTx(
+                                voidedCupTargets,
+                                cn.iocoder.yudao.module.bar.dal.dataobject.BarSoldoutLogDO.ACTION_RESTORE_VOID,
+                                "void-set:" + first.getId());
+                    }
+                } else {
+                    soldoutService.restoreItemsInTx(
+                            List.of(new BarSoldoutService.RestoreTarget(item, quantity)),
+                            cn.iocoder.yudao.module.bar.dal.dataobject.BarSoldoutLogDO.ACTION_RESTORE_VOID,
+                            "void:" + first.getId());
+                }
+            }
+        }
         if (!preview) {
             return new Outcome(payableBefore, 0, afterMade, List.of());
         }
@@ -702,7 +743,8 @@ public class BarAdjustService {
      * 退掉几份套餐时，下面每一杯跟着退"几份 × set_qty"杯。afterMade：这次算出品后退，杯上的出品后退份数一起加。
      * 回一共退了几杯（这一轮"几份"要减掉的）。调用前这张单已经锁住；杯只在套餐那一行下面（parent_id），跟套餐在同一张单、同一轮
      */
-    private int voidCups(Long orderId, Long setItemId, int sets, boolean afterMade) {
+    private int voidCups(Long orderId, Long setItemId, int sets, boolean afterMade,
+                         List<BarSoldoutService.RestoreTarget> cupTargets) {
         int total = 0;
         for (BarOrderItemDO cup : itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
                 .eq(BarOrderItemDO::getOrderId, orderId).eq(BarOrderItemDO::getParentId, setItemId))) {
@@ -717,6 +759,9 @@ public class BarAdjustService {
                 cupUpdate.setVoidMadeQuantity(Math.addExact(nz(cup.getVoidMadeQuantity()), cups));
             }
             itemMapper.updateById(cupUpdate);
+            if (cupTargets != null) {
+                cupTargets.add(new BarSoldoutService.RestoreTarget(cup, cups));
+            }
             total = Math.addExact(total, cups);
         }
         return total;
@@ -929,10 +974,16 @@ public class BarAdjustService {
      */
     private record Req(Long itemId, Integer quantity, String reason, int type, Long promoId, String promoName,
                        String requestId, String part, boolean notMade, boolean allowPaidMark, boolean allowOverpaid,
-                       boolean bypassGiftCap, Long actorId) {
+                       boolean bypassGiftCap, Long actorId, Boolean restoreSoldout) {
         Req(Long itemId, Integer quantity, String reason, int type, Long promoId, String promoName,
             String requestId, String part, boolean notMade, boolean allowPaidMark, boolean allowOverpaid) {
-            this(itemId, quantity, reason, type, promoId, promoName, requestId, part, notMade, allowPaidMark, allowOverpaid, false, null);
+            this(itemId, quantity, reason, type, promoId, promoName, requestId, part, notMade, allowPaidMark, allowOverpaid, false, null, null);
+        }
+
+        Req(Long itemId, Integer quantity, String reason, int type, Long promoId, String promoName,
+            String requestId, String part, boolean notMade, boolean allowPaidMark, boolean allowOverpaid,
+            boolean bypassGiftCap, Long actorId) {
+            this(itemId, quantity, reason, type, promoId, promoName, requestId, part, notMade, allowPaidMark, allowOverpaid, bypassGiftCap, actorId, null);
         }
     }
 

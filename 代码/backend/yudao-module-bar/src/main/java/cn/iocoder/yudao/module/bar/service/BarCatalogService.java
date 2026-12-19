@@ -41,6 +41,8 @@ public class BarCatalogService {
     private BarGrouponService grouponService;
     @Resource
     private BarPhotoService photoService;
+    @Resource
+    private BarSoldoutService soldoutService;
 
     // ========== 分类 ==========
 
@@ -264,6 +266,10 @@ public class BarCatalogService {
             }
         }
 
+        // Carbon P1-2 + Helium P1-4：主表与 SKU 表仅持久化 0(在售)/2(下架)，严禁把前端回传的动态估清态 1 写死进库
+        if (Objects.equals(product.getStatus(), BarProductDO.STATUS_SOLD_OUT)) {
+            product.setStatus(BarProductDO.STATUS_ON_SALE);
+        }
         productMapper.updateById(product);
         if (Boolean.TRUE.equals(reqVO.getClearStorageDays()) || finalSp == BarProductDO.STORAGE_NONE) {
             productMapper.update(null, new LambdaUpdateWrapper<BarProductDO>()
@@ -378,21 +384,29 @@ public class BarCatalogService {
         return foundIds.size();
     }
 
-    /** 改状态：在售、沽清、下架都能改（要后台管理） */
+    /** 改状态：在售、沽清、下架都能改（Carbon P1-2 / Helium P1-4：估清态统一走 bar_sku_soldout 保证次日 06:00 自动复原） */
     @Transactional(rollbackFor = Exception.class)
     public void updateProductStatus(Long id, Integer status) {
+        if (Objects.equals(status, BarProductDO.STATUS_SOLD_OUT)) {
+            soldoutService.setProductManualSoldout(id, true);
+            return;
+        }
         BarProductDO existing = id == null ? null : productMapper.selectOne(
                 new LambdaQueryWrapperX<BarProductDO>().eq(BarProductDO::getId, id).last("FOR UPDATE"));
         if (existing == null) {
             throw exception(PRODUCT_NOT_EXISTS);
         }
+        int dbStatus = Objects.equals(status, BarProductDO.STATUS_OFF) ? BarProductDO.STATUS_OFF : BarProductDO.STATUS_ON_SALE;
         BarProductDO update = new BarProductDO();
         update.setId(id);
-        update.setStatus(status);
+        update.setStatus(dbStatus);
         productMapper.updateById(update);
         skuMapper.update(null, new LambdaUpdateWrapper<BarProductSkuDO>()
                 .eq(BarProductSkuDO::getProductId, id)
-                .set(BarProductSkuDO::getStatus, status));
+                .set(BarProductSkuDO::getStatus, dbStatus));
+        if (dbStatus == BarProductDO.STATUS_ON_SALE) {
+            soldoutService.setProductManualSoldout(id, false);
+        }
     }
 
     /** 6.2 置顶到客人酒单、取消置顶（老板看板"一键置顶"）。下架的不行 */
@@ -410,31 +424,14 @@ public class BarCatalogService {
         productMapper.updateById(update);
     }
 
-    /** Helium P1-5：整方法加事务，主表与 SKU 状态在单锁内原子更新，杜绝并发撕裂 */
-    @Transactional(rollbackFor = Exception.class)
+    /** 1.0.5 Batch 2：统一委托 BarSoldoutService 写当日手动估清（跨 06:00 自动复原），保底锁序 bar_product -> bar_sku_soldout */
     public void setSoldOut(Long id, boolean soldOut) {
-        BarProductDO product = id == null ? null : productMapper.selectOne(
-                new LambdaQueryWrapperX<BarProductDO>().eq(BarProductDO::getId, id).last("FOR UPDATE"));
-        if (product == null) {
-            throw exception(PRODUCT_NOT_EXISTS);
-        }
-        if (Objects.equals(product.getStatus(), BarProductDO.STATUS_OFF)) {
-            throw exception(PRODUCT_OFF_SHELF);
-        }
-        int target = soldOut ? BarProductDO.STATUS_SOLD_OUT : BarProductDO.STATUS_ON_SALE;
-        BarProductDO update = new BarProductDO();
-        update.setId(id);
-        update.setStatus(target);
-        productMapper.updateById(update);
-        skuMapper.update(null, new LambdaUpdateWrapper<BarProductSkuDO>()
-                .eq(BarProductSkuDO::getProductId, id)
-                .in(BarProductSkuDO::getStatus, BarProductSkuDO.STATUS_ON_SALE, BarProductSkuDO.STATUS_SOLD_OUT)
-                .set(BarProductSkuDO::getStatus, target));
+        soldoutService.setProductManualSoldout(id, soldOut);
     }
 
     @Transactional(rollbackFor = Exception.class)
     public void deleteProduct(Long id) {
-        // Helium P2-8：先锁 bar_product 再操作 bar_product_sku，严守全局锁序防 AB-BA 死锁
+        // Helium P2-8：先锁 bar_product 再操作 bar_product_sku / bar_sku_soldout，严守全局锁序防 AB-BA 死锁
         BarProductDO product = id == null ? null : productMapper.selectOne(
                 new LambdaQueryWrapperX<BarProductDO>().eq(BarProductDO::getId, id).last("FOR UPDATE"));
         if (product == null) {
@@ -445,6 +442,7 @@ public class BarCatalogService {
         if (!sets.isEmpty()) {
             throw exception(GROUPON_PRODUCT_IN_USE, product.getName(), String.join("」「", sets));
         }
+        soldoutService.deleteByProductId(id);
         skuMapper.update(null, new LambdaUpdateWrapper<BarProductSkuDO>()
                 .eq(BarProductSkuDO::getProductId, id)
                 .set(BarProductSkuDO::getBarcode, null));
@@ -473,8 +471,27 @@ public class BarCatalogService {
     }
 
     public PageResult<BarProductRespVO> getProductPageResp(BarProductPageReqVO reqVO) {
-        PageResult<BarProductDO> page = getProductPage(reqVO);
-        return new PageResult<>(toRespList(page.getList()), page.getTotal());
+        if (reqVO.getStatus() == null) {
+            PageResult<BarProductDO> page = getProductPage(reqVO);
+            return new PageResult<>(toRespList(page.getList()), page.getTotal());
+        }
+        // 按状态筛选时须结合 bar_sku_soldout 当日实时估清与时段品动态状态过滤（保 06:00 自动复原与老接口 ?status=1 100% 准确）
+        List<BarProductDO> all = productMapper.selectList(new LambdaQueryWrapperX<BarProductDO>()
+                .eqIfPresent(BarProductDO::getCategoryId, reqVO.getCategoryId())
+                .likeIfPresent(BarProductDO::getName, reqVO.getName())
+                .orderByAsc(BarProductDO::getSort).orderByAsc(BarProductDO::getId));
+        List<BarProductRespVO> enriched = toRespList(all).stream()
+                .filter(v -> Objects.equals(v.getStatus(), reqVO.getStatus()))
+                .toList();
+        int pageNo = reqVO.getPageNo() == null || reqVO.getPageNo() < 1 ? 1 : reqVO.getPageNo();
+        Integer rawSize = reqVO.getPageSize();
+        if (Integer.valueOf(cn.iocoder.yudao.framework.common.pojo.PageParam.PAGE_SIZE_NONE).equals(rawSize)) {
+            return new PageResult<>(enriched, (long) enriched.size());
+        }
+        int pageSize = rawSize == null || rawSize < 1 ? 10 : rawSize;
+        long fromL = Math.min((long) (pageNo - 1) * pageSize, enriched.size());
+        long toL = Math.min(fromL + pageSize, enriched.size());
+        return new PageResult<>(enriched.subList((int) fromL, (int) toL), (long) enriched.size());
     }
 
     /** 批量按商品 ID 查全部 SKU（单次 IN 查询，0 N+1） */
@@ -494,7 +511,10 @@ public class BarCatalogService {
         if (list == null || list.isEmpty()) {
             return List.of();
         }
-        Map<Long, List<BarProductSkuDO>> skuMap = listSkusByProductIds(list.stream().map(BarProductDO::getId).toList());
+        Map<Long, BarProductDO> prodMap = list.stream().collect(Collectors.toMap(BarProductDO::getId, p -> p, (a, b) -> a));
+        Map<Long, List<BarProductSkuDO>> skuMap = listSkusByProductIds(prodMap.keySet());
+        List<BarProductSkuDO> allSkus = skuMap.values().stream().flatMap(List::stream).toList();
+        Map<Long, BarSoldoutService.EffectiveState> soldMap = soldoutService.effectiveMap(allSkus, prodMap);
         List<BarProductRespVO> out = new ArrayList<>(list.size());
         for (BarProductDO p : list) {
             BarProductRespVO vo = BeanUtils.toBean(p, BarProductRespVO.class);
@@ -519,9 +539,50 @@ public class BarCatalogService {
                 fallback.setIsDefault(true);
                 fallback.setStatus(p.getStatus() == null ? 0 : p.getStatus());
                 fallback.setSort(0);
+                boolean legSold = Objects.equals(p.getStatus(), BarProductDO.STATUS_SOLD_OUT);
+                fallback.setSoldOutMode(legSold ? BarSkuSoldoutDO.MODE_MANUAL : BarSkuSoldoutDO.MODE_NORMAL);
+                fallback.setWindowMode(BarSkuSoldoutDO.WINDOW_OFF);
+                fallback.setWindows(List.of());
+                fallback.setEffectiveSoldOut(legSold);
+                fallback.setSoldOutReason(legSold ? BarSoldoutService.REASON_MANUAL : null);
                 vo.setSkus(List.of(fallback));
+                vo.setSoldOutMode(fallback.getSoldOutMode());
+                vo.setSoldOutReason(fallback.getSoldOutReason());
             } else {
-                vo.setSkus(BeanUtils.toBean(rows, BarProductRespVO.SkuRespVO.class));
+                List<BarProductRespVO.SkuRespVO> skuVos = new ArrayList<>(rows.size());
+                for (BarProductSkuDO r : rows) {
+                    BarProductRespVO.SkuRespVO sv = BeanUtils.toBean(r, BarProductRespVO.SkuRespVO.class);
+                    BarSoldoutService.EffectiveState st = soldMap.getOrDefault(r.getId(), BarSoldoutService.EffectiveState.NORMAL);
+                    sv.setSoldOutMode(st.getMode());
+                    sv.setRemainQty(st.getRemainQty());
+                    sv.setInitQty(st.getInitQty());
+                    sv.setWindowMode(st.getWindowMode());
+                    sv.setWindows(st.getWindows());
+                    sv.setWindowText(st.getWindowText());
+                    sv.setEffectiveSoldOut(st.isSoldOut());
+                    sv.setSoldOutReason(st.getReason());
+                    if (!Objects.equals(sv.getStatus(), BarProductSkuDO.STATUS_OFF)) {
+                        sv.setStatus(st.isSoldOut() ? BarProductSkuDO.STATUS_SOLD_OUT : BarProductSkuDO.STATUS_ON_SALE);
+                    }
+                    skuVos.add(sv);
+                }
+                vo.setSkus(skuVos);
+                if (!Objects.equals(p.getStatus(), BarProductDO.STATUS_OFF)) {
+                    List<BarProductRespVO.SkuRespVO> activeSkus = skuVos.stream()
+                            .filter(s -> !Objects.equals(s.getStatus(), BarProductSkuDO.STATUS_OFF)).toList();
+                    if (!activeSkus.isEmpty()) {
+                        boolean allSold = activeSkus.stream().allMatch(s -> Boolean.TRUE.equals(s.getEffectiveSoldOut()));
+                        vo.setStatus(allSold ? BarProductDO.STATUS_SOLD_OUT : BarProductDO.STATUS_ON_SALE);
+                        // Carbon P0-1 / Helium P1-3：未全部估清时优先从当前可售 SKU 取代表，杜绝可售商品顶栏打出「剩0」
+                        BarProductRespVO.SkuRespVO rep = allSold
+                                ? activeSkus.stream().filter(s -> Boolean.TRUE.equals(s.getIsDefault())).findFirst().orElse(activeSkus.get(0))
+                                : activeSkus.stream().filter(s -> !Boolean.TRUE.equals(s.getEffectiveSoldOut())).findFirst().orElse(activeSkus.get(0));
+                        vo.setSoldOutMode(rep.getSoldOutMode());
+                        vo.setRemainQty(rep.getRemainQty());
+                        vo.setSoldOutReason(allSold ? rep.getSoldOutReason() : null);
+                        vo.setWindowText(rep.getWindowText());
+                    }
+                }
             }
             out.add(vo);
         }
@@ -691,6 +752,10 @@ public class BarCatalogService {
             } else {
                 resolvedStatus = reqVO.getStatus() != null ? reqVO.getStatus() : 0;
             }
+            // Carbon P1-2 / Helium P1-4：SKU 表持久化状态只保留 0(在售) 或 2(下架)，估清态统一由 bar_sku_soldout 承载
+            if (resolvedStatus == BarProductSkuDO.STATUS_SOLD_OUT) {
+                resolvedStatus = BarProductSkuDO.STATUS_ON_SALE;
+            }
             BarProductSaveReqVO.SkuSaveVO copy = new BarProductSaveReqVO.SkuSaveVO();
             copy.setId(s.getId());
             copy.setName(nm);
@@ -720,6 +785,7 @@ public class BarCatalogService {
         List<Long> dropIds = existing.stream().map(BarProductSkuDO::getId)
                 .filter(id -> !keepIds.contains(id)).toList();
         if (!dropIds.isEmpty()) {
+            soldoutService.deleteBySkuIds(dropIds);
             skuMapper.update(null, new LambdaUpdateWrapper<BarProductSkuDO>()
                     .in(BarProductSkuDO::getId, dropIds)
                     .set(BarProductSkuDO::getBarcode, null));

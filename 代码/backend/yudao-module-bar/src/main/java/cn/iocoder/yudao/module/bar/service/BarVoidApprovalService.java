@@ -94,6 +94,10 @@ public class BarVoidApprovalService {
     @Resource
     private BarProductMapper productMapper;
     @Resource
+    private BarProductSkuMapper productSkuMapper;
+    @Resource
+    private BarSoldoutService soldoutService;
+    @Resource
     private BarPermService permService;
     @Resource
     private BarAdjustService adjustService;
@@ -170,11 +174,16 @@ public class BarVoidApprovalService {
     // ==================== 1) 退品提交（0.9.2 #6 按权限分流：无退品权挂审；有退品权免审直退；有退款权且确认直退则原子退款） ====================
 
     public SubmitResult submit(Long itemId, Integer quantity, String reason, String part, String requestId) {
-        return submit(itemId, quantity, reason, part, requestId, false, null);
+        return submit(itemId, quantity, reason, part, requestId, false, null, null);
     }
 
     public SubmitResult submit(Long itemId, Integer quantity, String reason, String part, String requestId,
                                Boolean autoRefund, List<RefundSplit> refundSplits) {
+        return submit(itemId, quantity, reason, part, requestId, autoRefund, refundSplits, null);
+    }
+
+    public SubmitResult submit(Long itemId, Integer quantity, String reason, String part, String requestId,
+                               Boolean autoRefund, List<RefundSplit> refundSplits, Boolean restoreSoldout) {
         String rsn = cleanReason(reason);
         String normPart = BarAdjustService.PART_GIFT.equalsIgnoreCase(part)
                 ? BarAdjustService.PART_GIFT : BarAdjustService.PART_CHARGED;
@@ -285,7 +294,7 @@ public class BarVoidApprovalService {
             }
             // P0-2：退品前先按 quote 算含折扣/抹零/低消的完整应收，作为按品单独付场景的减幅上限基准
             int payableBefore = payService.quote(orderMapper.selectById(order.getId())).getPayable();
-            approveVoidInTx(req);
+            approveVoidInTx(req, restoreSoldout);
 
             String refundReason = "退品直接退款：" + (rsn == null ? "" : rsn);
             if (refundReason.length() > 50) {
@@ -563,11 +572,16 @@ public class BarVoidApprovalService {
             List<String> newLabels = new ArrayList<>();
             for (Map.Entry<Long, Integer> e : targetQtyMap.entrySet()) {
                 BarProductDO prod = productMapper.selectById(e.getKey());
-                if (prod == null || !Integer.valueOf(BarProductDO.STATUS_ON_SALE).equals(prod.getStatus())
+                if (prod == null || Objects.equals(prod.getStatus(), BarProductDO.STATUS_OFF)
                         || Boolean.FALSE.equals(prod.getAllowSale())) {
                     throw exception(SWAP_PRODUCT_INVALID);
                 }
-                int unit = nz(prod.getPrice());
+                BarProductSkuDO swapSku = resolveSwapSku(prod);
+                if (soldoutService.effectiveOfSku(swapSku, prod).isSoldOut()) {
+                    throw exception(SWAP_PRODUCT_INVALID);
+                }
+                // Helium P1-5：单价必须与实际扣减的 swapSku 价格一致，防低价默认规格下架后误按低价卖高价规格
+                int unit = swapSku != null ? nz(swapSku.getPrice()) : nz(prod.getPrice());
                 int q = e.getValue();
                 int amt = Math.multiplyExact(unit, q);
                 newTotal = Math.addExact(newTotal, amt);
@@ -750,6 +764,10 @@ public class BarVoidApprovalService {
     // ==================== 4) 统一审核（通过 / 驳回，P0-3 双路径严密鉴权 + 防自审） ====================
 
     public void review(Long requestId, boolean approve, String note) {
+        review(requestId, approve, note, null);
+    }
+
+    public void review(Long requestId, boolean approve, String note, Boolean restoreSoldout) {
         BarVoidRequestDO peek = requestId == null ? null : voidRequestMapper.selectById(requestId);
         if (peek == null || !Integer.valueOf(BarVoidRequestDO.STATUS_PENDING).equals(peek.getStatus())) {
             throw exception(VOID_REQ_NOT_EXISTS);
@@ -829,7 +847,7 @@ public class BarVoidApprovalService {
             }
 
             if (reqType == BarVoidRequestDO.TYPE_VOID) {
-                approveVoidInTx(peek);
+                approveVoidInTx(peek, restoreSoldout);
             } else if (reqType == BarVoidRequestDO.TYPE_SWAP) {
                 approveSwapInTx(order, peek, reviewer);
             } else if (reqType == BarVoidRequestDO.TYPE_OVER_GIFT) {
@@ -838,7 +856,7 @@ public class BarVoidApprovalService {
         });
     }
 
-    private void approveVoidInTx(BarVoidRequestDO peek) {
+    private void approveVoidInTx(BarVoidRequestDO peek, Boolean restoreSoldout) {
         // P1-2：若审批通过时该单为在座已结清态，先自动反结账再退品，避免挂审后永远批不下来
         BarOrderDO curOrd = orderMapper.selectById(peek.getOrderId());
         if (curOrd != null && curOrd.getStatus() == BarOrderDO.STATUS_PAID) {
@@ -881,7 +899,18 @@ public class BarVoidApprovalService {
         }
         String fixedRid = "void-req-" + peek.getId();
         String part = peek.getPart() == null ? BarAdjustService.PART_CHARGED : peek.getPart();
-        adjustService.voidItemAfterApprove(item.getId(), peek.getQuantity(), peek.getReason(), fixedRid, part);
+        adjustService.voidItemAfterApprove(item.getId(), peek.getQuantity(), peek.getReason(), fixedRid, part, restoreSoldout);
+    }
+
+    private BarProductSkuDO resolveSwapSku(BarProductDO prod) {
+        List<BarProductSkuDO> skus = productSkuMapper.selectList(new LambdaQueryWrapperX<BarProductSkuDO>()
+                .eq(BarProductSkuDO::getProductId, prod.getId())
+                .orderByDesc(BarProductSkuDO::getIsDefault)
+                .orderByAsc(BarProductSkuDO::getSort)
+                .orderByAsc(BarProductSkuDO::getId));
+        return skus.stream()
+                .filter(s -> !Objects.equals(s.getStatus(), BarProductSkuDO.STATUS_OFF))
+                .findFirst().orElse(null);
     }
 
     private boolean approveSwapInTx(BarOrderDO order, BarVoidRequestDO peek, Long reviewer) {
@@ -940,13 +969,21 @@ public class BarVoidApprovalService {
         int newTotal = 0;
         int totalNewQty = 0;
         Map<Long, BarProductDO> newProdMap = new HashMap<>();
+        Map<Long, BarProductSkuDO> newSkuMap = new HashMap<>();
         for (SwapNewEntry ne : payload.getNewItems()) {
             BarProductDO prod = ne.getProductId() == null ? null : productMapper.selectById(ne.getProductId());
-            if (prod == null || !Integer.valueOf(BarProductDO.STATUS_ON_SALE).equals(prod.getStatus())
+            if (prod == null || Objects.equals(prod.getStatus(), BarProductDO.STATUS_OFF)
                     || Boolean.FALSE.equals(prod.getAllowSale())) {
                 throw exception(SWAP_PRODUCT_INVALID);
             }
+            BarProductSkuDO swapSku = resolveSwapSku(prod);
+            if (soldoutService.effectiveOfSku(swapSku, prod).isSoldOut()) {
+                throw exception(SWAP_PRODUCT_INVALID);
+            }
             newProdMap.put(prod.getId(), prod);
+            if (swapSku != null) {
+                newSkuMap.put(prod.getId(), swapSku);
+            }
             int q = Math.max(1, nz(ne.getQuantity()));
             int unit = nz(ne.getUnitPrice());
             int amt = Math.multiplyExact(unit, q);
@@ -1062,6 +1099,11 @@ public class BarVoidApprovalService {
             newItem.setBatchId(newBatch.getId());
             newItem.setKind(BarOrderItemDO.KIND_NORMAL);
             newItem.setProductId(ne.getProductId());
+            BarProductSkuDO swapSku = newSkuMap.get(ne.getProductId());
+            if (swapSku != null) {
+                newItem.setSkuId(swapSku.getId());
+                newItem.setSkuName(swapSku.getName());
+            }
             newItem.setProductName(ne.getProductName());
             newItem.setPicUrl(prod != null ? prod.getPicUrl() : null);
             newItem.setSpecText("换品");
@@ -1090,6 +1132,8 @@ public class BarVoidApprovalService {
             insertedItems.add(newItem);
             newItemIds.add(newItem.getId());
         }
+        // 1.0.5 Batch 2：换入新品同样受并发估清防超卖约束（锁序 bar_order -> bar_sku_soldout ASC）
+        soldoutService.deductForItemsInTx(order.getId(), insertedItems);
 
         // 3) 新明细全部入库后再重算 quote：精准捕捉因换入不计低消商品导致的新增应付缺口
         BarPayService.Quote afterQuote = payService.quote(order);
@@ -1266,6 +1310,14 @@ public class BarVoidApprovalService {
                 newUpd.setHeld(false);
                 newUpd.setSwapDiffPending(false);
                 itemMapper.updateById(newUpd);
+            }
+            // 1.0.5 Batch 2 (7A)：高价换品待补差新品未出品，撤销时原子回补同日同 epoch 数量估清
+            List<BarSoldoutService.RestoreTarget> restoreTargets = allNewItems.stream()
+                    .filter(ni -> nz(ni.getSoldoutDeductedQty()) > nz(ni.getSoldoutRestoredQty()))
+                    .map(ni -> new BarSoldoutService.RestoreTarget(ni, nz(ni.getSoldoutDeductedQty()) - nz(ni.getSoldoutRestoredQty())))
+                    .toList();
+            if (!restoreTargets.isEmpty()) {
+                soldoutService.restoreItemsInTx(restoreTargets, BarSoldoutLogDO.ACTION_RESTORE_SWAP, "cancel-swap:" + swapReqId);
             }
             for (Long nbid : newBatchIds) {
                 BarOrderBatchDO nb = new BarOrderBatchDO();

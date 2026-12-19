@@ -308,7 +308,8 @@ function toggleCartDrawer() {
                     <text class="k63-ord-art-en font-mono-num">{{ emblemEn(m) }}</text>
                   </template>
                   <text v-if="m.isGroupPkg" class="k63-ord-grp-tag">团购</text>
-                  <text v-if="m.soldOut" class="k63-ord-spec-tag">已售罄</text>
+                  <text v-if="m.soldOut" class="k63-ord-spec-tag">{{ m.soldOutReason === 'WINDOW' ? '非时段' : '已售罄' }}</text>
+                  <text v-else-if="m.remainQty != null" class="k63-ord-spec-tag">剩{{ m.remainQty }}</text>
                   <text v-else-if="(m._skus && m._skus.length > 1) || (m.specs && m.specs.length > 1)" class="k63-ord-spec-tag">{{ m._skus && m._skus.length > 1 ? '多规格' : '选规格' }}</text>
                 </view>
 

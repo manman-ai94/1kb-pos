@@ -413,7 +413,12 @@ export async function refreshMenu() {
         memberPrice: s.memberPrice == null ? null : yuan(s.memberPrice),
         isWholeBottle: !!s.isWholeBottle,
         isDefault: !!s.isDefault,
-        soldOut: s.status === 1,
+        soldOut: s.effectiveSoldOut != null ? !!s.effectiveSoldOut : s.status === 1,
+        soldOutMode: s.soldOutMode != null ? Number(s.soldOutMode) : 0,
+        remainQty: s.remainQty != null ? Number(s.remainQty) : null,
+        initQty: s.initQty != null ? Number(s.initQty) : null,
+        soldOutReason: s.soldOutReason || null,
+        windowText: s.windowText || null,
       }))
     const activeSkuPrices = skus.filter((s: any) => !s.soldOut).map((s: any) => s.price)
     const minPrice = activeSkuPrices.length ? Math.min(...activeSkuPrices) : (skus.length ? Math.min(...skus.map((s: any) => s.price)) : yuan(p.price))
@@ -422,6 +427,10 @@ export async function refreshMenu() {
       id: 'p' + p.id, _id: p.id, _cat: catName[p.categoryId] || '', cat: catName[p.categoryId] || '',
       name: p.name, en: p.enName || '', picUrl: p.picUrl || '', tone: p.tone || 0, price: yuan(p.price), minPrice,
       soldOut: p.status === 1, featured: !!(p as any).featured,
+      soldOutMode: (p as any).soldOutMode != null ? Number((p as any).soldOutMode) : 0,
+      remainQty: (p as any).remainQty != null ? Number((p as any).remainQty) : null,
+      soldOutReason: (p as any).soldOutReason || null,
+      windowText: (p as any).windowText || null,
       canStore: storagePolicy > 0, storagePolicy,
       stationId: (p as any).stationId != null ? Number((p as any).stationId) : 1,
       sales: K.soldByPid[p.id] || 0, abv: (p as any).strength || 0, sweet: (p as any).sweetness || 0, fresh: (p as any).freshness || 0,

@@ -83,8 +83,16 @@ function setMenu(cats: any[], products: any[]) {
           isDefault: !!sk.isDefault,
           status: sk.status == null ? 0 : sk.status,
           sort: sk.sort || 0,
+          soldOutMode: sk.soldOutMode != null ? Number(sk.soldOutMode) : 0,
+          remainQty: sk.remainQty != null ? Number(sk.remainQty) : null,
+          initQty: sk.initQty != null ? Number(sk.initQty) : null,
+          windowMode: sk.windowMode != null ? Number(sk.windowMode) : 0,
+          windows: Array.isArray(sk.windows) ? sk.windows : [],
+          windowText: sk.windowText || '',
+          effectiveSoldOut: sk.effectiveSoldOut != null ? !!sk.effectiveSoldOut : sk.status === 1,
+          soldOutReason: sk.soldOutReason || '',
         }))
-      : [{ id: undefined, name: p.unitName || '份', unitName: p.unitName || '份', price: yuan(p.price), memberPrice: null, barcode: '', isWholeBottle: !!p.canStore, isDefault: true, status: p.status || 0, sort: 0 }]
+      : [{ id: undefined, name: p.unitName || '份', unitName: p.unitName || '份', price: yuan(p.price), memberPrice: null, barcode: '', isWholeBottle: !!p.canStore, isDefault: true, status: p.status || 0, sort: 0, soldOutMode: p.status === 1 ? 1 : 0, remainQty: null, initQty: null, windowMode: 0, windows: [], windowText: '', effectiveSoldOut: p.status === 1, soldOutReason: p.status === 1 ? 'MANUAL' : '' }]
     const prices = skus.map((x: any) => x.price)
     const minPrice = prices.length ? Math.min(...prices) : yuan(p.price)
     const storagePolicy = p.storagePolicy != null ? Number(p.storagePolicy) : (p.canStore ? 1 : 0)
@@ -106,6 +114,10 @@ function setMenu(cats: any[], products: any[]) {
       storagePolicy,
       storageDays: p.storageDays != null ? Number(p.storageDays) : null,
       soldOut: p.status === 1,
+      soldOutMode: p.soldOutMode != null ? Number(p.soldOutMode) : 0,
+      remainQty: p.remainQty != null ? Number(p.remainQty) : null,
+      soldOutReason: p.soldOutReason || '',
+      windowText: p.windowText || '',
       off: p.status === 2,
       allowSale: p.allowSale !== false,
       allowQrOrder: p.allowQrOrder !== false,
@@ -178,6 +190,63 @@ export async function loadShopMenu() {
     const s = box()
     if (shopPerfOn() && !s.rule) s.rule = await Api.getPerfRule().catch(() => null)
   } catch (e) { fail(e) }
+}
+/** 1.0.5 Batch 2：商品估清管理页（店员与老板均可用；切店重置 box 并校验 whoNow 防慢网跨店污染） */
+export async function loadShopSoldout() {
+  if (!live.on) return
+  const who = whoNow()
+  box()
+  try {
+    const [cats, products] = await Promise.all([Api.getCategories(), Api.getProducts()])
+    if (who !== whoNow() || !live.on) return
+    setMenu(cats, products)
+  } catch (e) { fail(e) }
+}
+export async function shopSetSkuSoldout(body: Api.SetSoldoutBody) {
+  if (live.busy) return false
+  live.busy = true
+  try {
+    await Api.setSkuSoldout(body)
+    if (body.windowMode != null && body.mode == null) {
+      showToast(body.windowMode === 1 ? '已开启时段品可售窗口' : '已关闭时段品限制')
+    } else if (body.mode === 1) {
+      showToast('已标今日估清 · 次日 06:00 自动恢复')
+    } else if (body.mode === 2) {
+      showToast(`已设今日限量 ${body.qty} 份 · 售完自动估清`)
+    } else {
+      showToast('已恢复正常在售')
+    }
+    await Promise.all([loadShopSoldout(), refreshMenu().catch(() => {})])
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
+}
+export async function shopBatchSetSoldout(body: { skuIds: number[]; mode: number; qty?: number }) {
+  if (!shopCan() || live.busy) return false
+  if (!body.skuIds || !body.skuIds.length) { showToast('请先选择商品规格', true); return false }
+  live.busy = true
+  try {
+    // Helium P2-6：每批最多 200 个 SKU 分片提交
+    let total = 0
+    for (let i = 0; i < body.skuIds.length; i += 200) {
+      const slice = body.skuIds.slice(i, i + 200)
+      total += Number(await Api.batchSetSoldout({ skuIds: slice, mode: body.mode, qty: body.qty }) || 0)
+    }
+    if (body.mode === 1) showToast(`已批量估清 ${total} 个规格`)
+    else if (body.mode === 2) showToast(`已批量设限量 ${body.qty} 份（${total} 个规格）`)
+    else showToast(`已批量恢复在售（${total} 个规格）`)
+    await Promise.all([loadShopSoldout(), refreshMenu().catch(() => {})])
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
+}
+export async function shopClearAllSoldout() {
+  if (!shopCan() || live.busy) return false
+  live.busy = true
+  try {
+    const n = await Api.clearAllSoldout()
+    showToast(n > 0 ? `已一键取消 ${n} 项当日估清` : '当前没有当日估清商品')
+    await Promise.all([loadShopSoldout(), refreshMenu().catch(() => {})])
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
 }
 export async function loadShopTables() {
   if (!shopCan()) return
@@ -384,7 +453,7 @@ export async function shopSaveDrink(f: {
         sweetness: old.sweetness || undefined,
         freshness: old.freshness || undefined,
         isNew: !!old.isNew,
-        status: f.status != null ? f.status : old.status,
+        status: (f.status != null ? f.status : old.status) === 2 ? 2 : 0,
         sort: f.sort != null ? sortNum : (old.sort || 0),
         stationId: f.stationId != null ? f.stationId : (old.stationId || 1),
         storagePolicy: sp,

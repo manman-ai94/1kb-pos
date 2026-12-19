@@ -195,7 +195,7 @@ public class BarOrderController {
                 .map(s -> new BarVoidApprovalService.RefundSplit(s.getPaymentId(), s.getAmount())).toList();
         BarVoidApprovalService.SubmitResult r = voidApprovalService.submit(
                 reqVO.getItemId(), reqVO.getQuantity(), reqVO.getReason(), reqVO.getPart(),
-                requestId(reqVO.getRequestId()), reqVO.getAutoRefund(), splits);
+                requestId(reqVO.getRequestId()), reqVO.getAutoRefund(), splits, reqVO.getRestoreSoldout());
         VoidSubmitRespVO vo = new VoidSubmitRespVO();
         vo.setMode(r.mode());
         vo.setRequestId(r.requestId());
@@ -206,7 +206,7 @@ public class BarOrderController {
     @PostMapping("/void-approve")
     @Operation(summary = "0.7.2 #4/#5 审核退品申请：approve=true 通过执行真实退品，false 驳回解除挂审")
     public CommonResult<Boolean> voidApprove(@Valid @RequestBody VoidApproveReqVO reqVO) {
-        voidApprovalService.review(reqVO.getRequestId(), Boolean.TRUE.equals(reqVO.getApprove()), reqVO.getNote());
+        voidApprovalService.review(reqVO.getRequestId(), Boolean.TRUE.equals(reqVO.getApprove()), reqVO.getNote(), reqVO.getRestoreSoldout());
         return success(true);
     }
 
@@ -353,11 +353,11 @@ public class BarOrderController {
     }
 
     @PostMapping("/void-item")
-    @Operation(summary = "退单：把一样酒退掉几份。part 选退哪种（charged 先退收钱的，gift 只退送的）；notMade 把已出品的这一轮记为还没做（不算出品后退）")
+    @Operation(summary = "退单：把一样酒退掉几份。part 选退哪种（charged 先退收钱的，gift 只退送的）；notMade 把已出品的这一轮记为还没做（不算出品后退）；restoreSoldout 已出品退单是否回补估清(默认否)")
     public CommonResult<Boolean> voidItem(@Valid @RequestBody AdjustReqVO reqVO) {
         permService.requireVoid();
         adjustService.voidItem(reqVO.getItemId(), reqVO.getQuantity(), reqVO.getReason(), requestId(reqVO.getRequestId()),
-                reqVO.getPart(), reqVO.getNotMade());
+                reqVO.getPart(), reqVO.getNotMade(), reqVO.getRestoreSoldout());
         return success(true);
     }
 
@@ -1191,6 +1191,8 @@ public class BarOrderController {
         private String part;
         /** 这一轮已出品、不是补单时：记为还没做（这次不算出品后退，记下是谁改的）。别的时候传了也不管。12-09 以前只有反结账中能用 */
         private Boolean notMade;
+        /** 1.0.5 Batch 2 (7A)：退单是否回补数量估清（未出品默认回补，已出品默认不回补，仅店长显式传 true 才补） */
+        private Boolean restoreSoldout;
     }
 
     @Data
@@ -1687,6 +1689,8 @@ public class BarOrderController {
         private Boolean autoRefund;
         /** 可选：组合支付时手动指定各支付流水的退款金额（分） */
         private List<RefundSplitVO> refundSplits;
+        /** 1.0.5 Batch 2 (7A)：有管理权直退已出品商品时是否回补数量估清（默认 false） */
+        private Boolean restoreSoldout;
     }
 
     @Data
@@ -1714,6 +1718,8 @@ public class BarOrderController {
         private Boolean approve;
         @Size(max = 100, message = "备注最多 100 字")
         private String note;
+        /** 1.0.5 Batch 2 (7A)：审批通过已出品退单时是否回补数量估清（默认 false，需管理权） */
+        private Boolean restoreSoldout;
     }
 
     @Data

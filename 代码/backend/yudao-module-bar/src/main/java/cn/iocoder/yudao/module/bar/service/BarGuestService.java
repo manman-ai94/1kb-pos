@@ -70,6 +70,8 @@ public class BarGuestService {
     @Resource
     private BarAdjustService adjustService;
     @Resource
+    private BarSoldoutService soldoutService;
+    @Resource
     private BarPaymentMapper paymentMapper;
     @Resource
     private BarOrderBatchMapper batchMapper;
@@ -134,8 +136,11 @@ public class BarGuestService {
             List<BarProductDO> visibleProducts = rawProducts.stream()
                     .filter(p -> !Boolean.FALSE.equals(p.getAllowSale()) && !Boolean.FALSE.equals(p.getAllowQrOrder()))
                     .toList();
-            Map<Long, List<BarProductSkuDO>> skuMap = catalogService.listSkusByProductIds(
-                    visibleProducts.stream().map(BarProductDO::getId).toList());
+            Map<Long, BarProductDO> prodMap = visibleProducts.stream()
+                    .collect(java.util.stream.Collectors.toMap(BarProductDO::getId, p -> p, (a, b) -> a));
+            Map<Long, List<BarProductSkuDO>> skuMap = catalogService.listSkusByProductIds(prodMap.keySet());
+            List<BarProductSkuDO> allSkus = skuMap.values().stream().flatMap(List::stream).toList();
+            Map<Long, BarSoldoutService.EffectiveState> soldMap = soldoutService.effectiveMap(allSkus, prodMap);
             List<Drink> drinks = new ArrayList<>();
             visibleProducts.forEach(p -> {
                 Drink d = new Drink();
@@ -151,18 +156,39 @@ public class BarGuestService {
                 d.setSweetness(p.getSweetness());
                 d.setFreshness(p.getFreshness());
                 d.setSpecs(p.getSpecs());
-                d.setSkus(skuMap.getOrDefault(p.getId(), List.of()).stream()
+                List<DrinkSku> activeSkus = skuMap.getOrDefault(p.getId(), List.of()).stream()
                         .filter(s -> !Integer.valueOf(BarProductSkuDO.STATUS_OFF).equals(s.getStatus()))
                         .map(s -> {
+                            BarSoldoutService.EffectiveState st = soldMap.getOrDefault(s.getId(), BarSoldoutService.EffectiveState.NORMAL);
                             DrinkSku ds = new DrinkSku();
                             ds.setId(s.getId());
                             ds.setName(s.getName());
                             ds.setPrice(s.getPrice());
                             ds.setIsDefault(Boolean.TRUE.equals(s.getIsDefault()));
-                            ds.setSoldOut(Integer.valueOf(BarProductSkuDO.STATUS_SOLD_OUT).equals(s.getStatus()));
+                            ds.setSoldOut(st.isSoldOut());
+                            ds.setRemainQty(st.getRemainQty());
+                            ds.setSoldOutReason(st.getReason());
+                            ds.setWindowText(st.getWindowText());
                             return ds;
-                        }).toList());
-                d.setSoldOut(Integer.valueOf(BarProductDO.STATUS_SOLD_OUT).equals(p.getStatus()));
+                        }).toList();
+                d.setSkus(activeSkus);
+                if (activeSkus.isEmpty()) {
+                    d.setSoldOut(Integer.valueOf(BarProductDO.STATUS_SOLD_OUT).equals(p.getStatus()));
+                } else {
+                    boolean allSold = activeSkus.stream().allMatch(DrinkSku::isSoldOut);
+                    d.setSoldOut(allSold);
+                    // Carbon P0-1 + Helium P1-3：未全部估清时优先选首个当前可售 SKU（与 previewNormalItem 100% 同序），同步展示真实售价与余量，严禁展示¥68实扣¥1280或打出「仅剩0」
+                    DrinkSku rep = allSold
+                            ? activeSkus.stream().filter(s -> Boolean.TRUE.equals(s.getIsDefault())).findFirst().orElse(activeSkus.get(0))
+                            : activeSkus.stream().filter(s -> !s.isSoldOut()).findFirst().orElse(activeSkus.get(0));
+                    if (!allSold && rep.getPrice() != null) {
+                        d.setPrice(rep.getPrice());
+                    }
+                    d.setDefaultAvailSkuId(allSold ? null : rep.getId());
+                    d.setRemainQty(allSold ? null : rep.getRemainQty());
+                    d.setSoldOutReason(allSold ? rep.getSoldOutReason() : null);
+                    d.setWindowText(rep.getWindowText());
+                }
                 d.setFeatured(Boolean.TRUE.equals(p.getFeatured()));
                 drinks.add(d);
             });
@@ -481,24 +507,31 @@ public class BarGuestService {
                 if (prod == null) {
                     throw exception(PRODUCT_NOT_EXISTS);
                 }
-                if (!Integer.valueOf(BarProductDO.STATUS_ON_SALE).equals(prod.getStatus()) || Boolean.FALSE.equals(prod.getAllowSale())) {
+                if (Objects.equals(prod.getStatus(), BarProductDO.STATUS_OFF) || Boolean.FALSE.equals(prod.getAllowSale())) {
                     throw exception(PRODUCT_NOT_ON_SALE, prod.getName());
                 }
                 if (Boolean.FALSE.equals(prod.getAllowQrOrder())) {
                     throw exception(PRODUCT_NOT_FOR_QR, prod.getName());
                 }
-                // Carbon P1-1：若商品存在 SKU，优先取首个在售 SKU 价格；全部 SKU 非在售则拦截
+                // Carbon P1-1 + Batch 2：结合 bar_sku_soldout 实时判断可售 SKU，售罄或不在时段直接拦截
                 List<BarProductSkuDO> gSkus = catalogService.listSkusByProductIds(List.of(prod.getId())).getOrDefault(prod.getId(), List.of());
                 int priceFen;
+                Long pickedGiftSkuId = null;
                 if (!gSkus.isEmpty()) {
+                    Map<Long, BarSoldoutService.EffectiveState> stMap = soldoutService.effectiveMap(gSkus, Map.of(prod.getId(), prod));
                     BarProductSkuDO activeSku = gSkus.stream()
-                            .filter(s -> Integer.valueOf(BarProductSkuDO.STATUS_ON_SALE).equals(s.getStatus()))
+                            .filter(s -> !Objects.equals(s.getStatus(), BarProductSkuDO.STATUS_OFF))
+                            .filter(s -> !stMap.getOrDefault(s.getId(), BarSoldoutService.EffectiveState.NORMAL).isSoldOut())
                             .findFirst().orElse(null);
                     if (activeSku == null) {
                         throw exception(PRODUCT_NOT_ON_SALE, prod.getName());
                     }
+                    pickedGiftSkuId = activeSku.getId();
                     priceFen = nz(activeSku.getPrice());
                 } else {
+                    if (!Integer.valueOf(BarProductDO.STATUS_ON_SALE).equals(prod.getStatus())) {
+                        throw exception(PRODUCT_NOT_ON_SALE, prod.getName());
+                    }
                     priceFen = nz(prod.getPrice());
                 }
                 if (priceFen <= 0) {
@@ -514,6 +547,9 @@ public class BarGuestService {
                 meta.put("targetOrderId", target.getId());
                 meta.put("tableNo", to.getNo());
                 meta.put("productId", prod.getId());
+                if (pickedGiftSkuId != null) {
+                    meta.put("skuId", pickedGiftSkuId);
+                }
                 meta.put("drinkName", prod.getName());
                 meta.put("fromStaffId", fromStaff);
                 meta.put("actingUserId", acting);
@@ -1053,7 +1089,11 @@ public class BarGuestService {
         private Integer freshness;
         private List<BarProductDO.SpecGroup> specs;
         private List<DrinkSku> skus;
+        private Long defaultAvailSkuId;
         private boolean soldOut;
+        private Integer remainQty;
+        private String soldOutReason;
+        private String windowText;
         /** 置顶（主理人推荐） */
         private boolean featured;
     }
@@ -1065,6 +1105,9 @@ public class BarGuestService {
         private Integer price;
         private Boolean isDefault;
         private boolean soldOut;
+        private Integer remainQty;
+        private String soldOutReason;
+        private String windowText;
     }
 
     @Data

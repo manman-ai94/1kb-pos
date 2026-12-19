@@ -115,6 +115,14 @@ public class BarOrderItemDO extends BaseDO {
     private Boolean countOrderPerf;
     /** 1.0.5 Batch 1：下单时是否计入营销业绩快照（默认 true） */
     private Boolean countMktPerf;
+    /** 1.0.5 Batch 2：下单扣减数量估清时的营业日 */
+    private java.time.LocalDate soldoutBizDay;
+    /** 1.0.5 Batch 2：下单扣减数量估清时的 epoch 版本号 */
+    private Integer soldoutEpoch;
+    /** 1.0.5 Batch 2：下单从数量估清扣减的份数 */
+    private Integer soldoutDeductedQty;
+    /** 1.0.5 Batch 2：已回补至数量估清的份数（防多次部分退单超额回补） */
+    private Integer soldoutRestoredQty;
 
     /** 明细是哪一种：空（刚 new 出来没设的、老记录）按单点算 */
     public static int kindOf(Integer kind) {

@@ -230,7 +230,7 @@ public class BarApprovalController {
             wineService.reviewStoreAudit(reqVO.getRequestId(), Boolean.TRUE.equals(reqVO.getApprove()), reqVO.getNote());
             return success(true);
         }
-        approvalService.review(reqVO.getRequestId(), Boolean.TRUE.equals(reqVO.getApprove()), reqVO.getNote());
+        approvalService.review(reqVO.getRequestId(), Boolean.TRUE.equals(reqVO.getApprove()), reqVO.getNote(), reqVO.getRestoreSoldout());
         return success(true);
     }
 
@@ -315,6 +315,8 @@ public class BarApprovalController {
         private Boolean approve;
         @Size(max = 100, message = "审核备注最多 100 字")
         private String note;
+        /** 1.0.5 Batch 2 (7A)：退品审批通过时是否回补数量估清（已出品默认不回补，店长勾选才补） */
+        private Boolean restoreSoldout;
     }
 
     @Data

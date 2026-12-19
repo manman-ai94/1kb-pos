@@ -25,7 +25,7 @@ export interface GuestMenu {
   tableNo: string
   staffName?: string | null
   categories: { id: number; name: string }[]
-  products: { id: number; categoryId: number; name: string; enName?: string | null; price: number; flavor?: string | null; strength?: number | null; sweetness?: number | null; freshness?: number | null; specs?: SpecGroup[] | null; soldOut: boolean; featured?: boolean }[]
+  products: { id: number; categoryId: number; name: string; enName?: string | null; price: number; flavor?: string | null; intro?: string | null; strength?: number | null; sweetness?: number | null; freshness?: number | null; specs?: SpecGroup[] | null; skus?: { id: number; name: string; price: number; isDefault?: boolean; soldOut: boolean; remainQty?: number | null; soldOutReason?: string | null; windowText?: string | null }[]; defaultAvailSkuId?: number | null; soldOut: boolean; remainQty?: number | null; soldOutReason?: string | null; windowText?: string | null; featured?: boolean }[]
   lastProductId?: number | null
   /** 客人能不能自己下单付款（接上支付通道以前是假） */
   canOrder: boolean

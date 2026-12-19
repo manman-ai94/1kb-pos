@@ -514,14 +514,15 @@ export type AdjustPart = 'charged' | 'gift'
  * 12-09 以前只有反结账中认它。
  * 操作编号：后端查重比的是哪一样、退单、几份、part，这几样没变就用同一个编号（原因、notMade 不比）
  */
-export const voidItem = (itemId: number, quantity: number, reason: string, requestId?: string, part?: AdjustPart, notMade?: boolean) =>
+export const voidItem = (itemId: number, quantity: number, reason: string, requestId?: string, part?: AdjustPart, notMade?: boolean, restoreSoldout?: boolean) =>
   request<boolean>('POST', '/bar/order/void-item', {
     itemId,
     quantity,
     reason,
     requestId: requestId || undefined,
     part: part || undefined,
-    notMade: notMade || undefined
+    notMade: notMade || undefined,
+    restoreSoldout
   })
 /** 赠送：把一样酒里的几份送给客人。超了这一班的赠送额度报"超出本班赠送额度，可赠 X 元"（GIFT_CAP_EXCEEDED） */
 export const giftItem = (itemId: number, quantity: number, reason: string, requestId?: string) =>

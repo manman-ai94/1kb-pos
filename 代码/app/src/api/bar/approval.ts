@@ -83,8 +83,8 @@ export const submitSwapRequest = (body: {
 export const submitOverGiftRequest = (body: { orderId: number; itemIds?: number[]; items?: PlaceItem[]; reason: string }) =>
   request<{ mode: string; requestId: number }>('POST', '/bar/approval/over-gift-submit', body)
 
-export const reviewApproval = (requestId: number, approve: boolean, note?: string, reqType?: number) =>
-  request<boolean>('POST', '/bar/approval/review', { requestId, approve, note, reqType })
+export const reviewApproval = (requestId: number, approve: boolean, note?: string, reqType?: number, restoreSoldout?: boolean) =>
+  request<boolean>('POST', '/bar/approval/review', { requestId, approve, note, reqType, restoreSoldout })
 
 export const cancelSwapDiff = (itemId: number) =>
   request<boolean>('POST', '/bar/approval/cancel-swap-diff', { itemId })

@@ -3,7 +3,7 @@
 defineOptions({ options: { virtualHost: true } })
 // 0.7.0 #10 点单规格与数量弹窗：去掉「下单先挂起」，改为顶部商品图片展示 + 规格选择 + 数量选择
 import { computed, ref, watch } from 'vue'
-import { state as coreState, tmp as coreTmp, fmt, closeOverlay } from '../core'
+import { state as coreState, tmp as coreTmp, fmt, closeOverlay, showToast } from '../core'
 import { img } from '@/utils/format'
 import { quickAddDraft } from '../logic/ordering'
 
@@ -29,6 +29,7 @@ const pickedSku = computed<any>(() => {
   if (!skus.value.length) return null
   return skus.value.find((s: any) => Number(s.id) === Number(tmp.specSkuId))
     || skus.value.find((s: any) => s.isDefault && !s.soldOut)
+    || skus.value.find((s: any) => !s.soldOut)
     || skus.value[0]
 })
 const qtyText = ref<string>(String(Math.max(1, Number(tmp.specQty) || 1)))
@@ -65,6 +66,10 @@ function onSpecQtyBlur() {
 
 function confirmAdd() {
   if (!m.value) return
+  if (pickedSku.value && pickedSku.value.soldOut) {
+    showToast('该规格已售罄或不在可售时段', true)
+    return
+  }
   onSpecQtyBlur()
   const skuId = pickedSku.value && pickedSku.value.id ? Number(pickedSku.value.id) : undefined
   quickAddDraft(m.value.id, tmp.specChosen, false, qty.value, skuId)
@@ -106,7 +111,7 @@ function confirmAdd() {
             :class="sk.soldOut ? 'btn-dark opacity-50' : (pickedSku && pickedSku.id === sk.id ? 'btn-silver' : 'btn-dark')"
             :data-qa="'spec-sku-' + (sk.id || sk.name)"
             @click="!sk.soldOut && (tmp.specSkuId = sk.id)"
-          >{{ sk.name }} {{ fmt(sk.price) }}{{ sk.soldOut ? ' · 售罄' : '' }}</view>
+          >{{ sk.name }} {{ fmt(sk.price) }}{{ sk.soldOut ? (sk.soldOutReason === 'WINDOW' ? ' · 非时段' : ' · 售罄') : (sk.remainQty != null ? ` · 剩${sk.remainQty}` : '') }}</view>
         </view>
       </view>
 

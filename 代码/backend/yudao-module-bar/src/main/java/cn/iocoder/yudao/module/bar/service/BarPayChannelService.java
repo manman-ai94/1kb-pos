@@ -1022,6 +1022,10 @@ public class BarPayChannelService implements BarPayChannelHook {
                 }
                 BarOrderService.PlaceItem one = new BarOrderService.PlaceItem();
                 one.setProductId(productId);
+                Long giftSkuId = meta.has("skuId") && !meta.get("skuId").isNull() ? meta.get("skuId").asLong() : null;
+                if (giftSkuId != null) {
+                    one.setSkuId(giftSkuId);
+                }
                 one.setQuantity(1);
                 String batchRid = "gi-" + txn.getTxnNo();
                 Long batchId = orderService.placeOrder(targetOrderId, List.of(one), null, batchRid, false, true, false);
@@ -1084,6 +1088,9 @@ public class BarPayChannelService implements BarPayChannelHook {
             boolean terminal = TERMINAL_ORPHAN_CODES.contains(e.getCode())
                     || PRODUCT_NOT_ON_SALE.getCode().equals(e.getCode())
                     || PRODUCT_NOT_EXISTS.getCode().equals(e.getCode())
+                    || PRODUCT_SOLDOUT_INSUFFICIENT.getCode().equals(e.getCode())
+                    || PRODUCT_SOLDOUT_WINDOW.getCode().equals(e.getCode())
+                    || PRODUCT_NOT_FOR_QR.getCode().equals(e.getCode())
                     || SPLIT_NOTHING_DUE.getCode().equals(e.getCode())
                     || PAY_CHANNEL_AMOUNT_MISMATCH.getCode().equals(e.getCode());
             if (!terminal) {

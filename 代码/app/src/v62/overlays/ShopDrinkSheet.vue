@@ -63,7 +63,7 @@ function initSkus(): SkuRow[] {
       barcode: sk.barcode || '',
       isWholeBottle: !!sk.isWholeBottle,
       isDefault: !!sk.isDefault,
-      status: sk.status == null ? undefined : Number(sk.status),
+      status: sk.status === 2 ? 2 : 0,
     }))
   }
   return [{
@@ -100,7 +100,7 @@ const allowSale = ref<boolean>(m.value ? m.value.allowSale !== false : true)
 const allowQrOrder = ref<boolean>(m.value ? m.value.allowQrOrder !== false : true)
 const intro = ref<string>(m.value ? (m.value.intro || '') : '')
 const sort = ref<string>(m.value ? String(m.value.sort || 0) : '0')
-const statusVal = ref<number>(m.value ? (m.value.off ? 2 : m.value.soldOut ? 1 : 0) : 0)
+const statusVal = ref<number>(m.value && m.value.off ? 2 : 0)
 const statusTouched = ref(false)
 
 // 折叠抽屉 2：业绩、低消与会员卡限制

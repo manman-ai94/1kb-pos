@@ -6,7 +6,7 @@ defineOptions({ options: { virtualHost: true } })
 import { computed, ref } from 'vue'
 import { state as coreState, fmt, showToast } from '../core'
 import { live, shopToggleSoldOut, shopCommNote, shopBatchUpdateDrinks } from '../live'
-import { openEditDrinkModal } from '../logic/shop63'
+import { openEditDrinkModal, openShopScreen } from '../logic/shop63'
 import { img } from '@/utils/format'
 
 const state = coreState as any
@@ -182,12 +182,20 @@ function submitBatch() {
             <view class="text-[10px] text-[#8E95A8]">在售 {{ onCnt }} 款 · 已沽清 {{ outCnt }} 款</view>
           </view>
         </view>
-        <view
-          class="as-btn sm-batch-btn shrink-0"
-          :class="batchMode ? 'sm-batch-btn-on' : ''"
-          data-qa="shop-menu-batch-toggle"
-          @click="toggleBatchMode()"
-        >{{ batchMode ? '退出批量' : '批量调整' }}</view>
+        <view class="flex items-center gap-1.5 shrink-0">
+          <view
+            v-if="!batchMode"
+            class="as-btn sm-batch-btn shrink-0"
+            data-qa="shop-menu-goto-soldout"
+            @click="openShopScreen('soldout')"
+          >估清</view>
+          <view
+            class="as-btn sm-batch-btn shrink-0"
+            :class="batchMode ? 'sm-batch-btn-on' : ''"
+            data-qa="shop-menu-batch-toggle"
+            @click="toggleBatchMode()"
+          >{{ batchMode ? '退出批量' : '批量调整' }}</view>
+        </view>
       </view>
     </view>
 

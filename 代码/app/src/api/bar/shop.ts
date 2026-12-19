@@ -170,6 +170,33 @@ export const updateShopProduct = (body: ShopProductBody) => request<boolean>('PU
 export const batchUpdateShopProducts = (body: ShopProductBatchBody) => request<number>('POST', '/bar/product/batch-update', body)
 export const uploadProductPhoto = (filePath: string): Promise<PhotoSaved> => uploadPhoto('/bar/product/photo-upload', filePath)
 
+// ---------- 1.0.5 Batch 2：商品估清与时段品 ----------
+export interface SoldoutTimeWindow {
+  start: string
+  end: string
+}
+export interface SoldoutEffectiveState {
+  mode: number
+  remainQty: number | null
+  initQty: number | null
+  windowMode: number
+  windows: SoldoutTimeWindow[]
+  windowText: string | null
+  soldOut: boolean
+  reason: string | null
+}
+export interface SetSoldoutBody {
+  skuId: number
+  mode?: number
+  qty?: number
+  windowMode?: number
+  windows?: SoldoutTimeWindow[]
+}
+export const setSkuSoldout = (body: SetSoldoutBody) => request<SoldoutEffectiveState>('POST', '/bar/soldout/set', body)
+export const batchSetSoldout = (body: { skuIds: number[]; mode: number; qty?: number }) =>
+  request<number>('POST', '/bar/soldout/batch-set', body)
+export const clearAllSoldout = () => request<number>('POST', '/bar/soldout/clear-all', {})
+
 // ---------- 桌台增改（要后台管理）----------
 /** 新增、修改一张桌台。minSpend 是默认低消（分），0 是没有；修改时区域、桌号、座位数、状态都要原样带上 */
 export interface ShopTableBody {

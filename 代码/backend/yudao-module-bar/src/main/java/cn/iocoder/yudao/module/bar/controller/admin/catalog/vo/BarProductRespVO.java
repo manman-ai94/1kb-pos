@@ -61,6 +61,14 @@ public class BarProductRespVO {
     private Integer stationId;
     private Boolean isNew;
     private Integer status;
+    /** 1.0.5 Batch 2：汇总估清模式（0 正常 1 手动估清 2 数量估清） */
+    private Integer soldOutMode;
+    /** 1.0.5 Batch 2：数量估清剩余份数（单规格直出，多规格展示默认规格余量） */
+    private Integer remainQty;
+    /** 1.0.5 Batch 2：售罄原因（null / MANUAL / QTY_ZERO / WINDOW） */
+    private String soldOutReason;
+    /** 1.0.5 Batch 2：时段品人话回显（如 "每天 21:00–02:00 可售"） */
+    private String windowText;
     private Integer sort;
     private LocalDateTime createTime;
 
@@ -77,5 +85,21 @@ public class BarProductRespVO {
         private Boolean isDefault;
         private Integer status;
         private Integer sort;
+        /** 1.0.5 Batch 2：当日有效估清模式（0 正常 1 手动估清 2 数量估清） */
+        private Integer soldOutMode;
+        /** 1.0.5 Batch 2：数量估清剩余份数 */
+        private Integer remainQty;
+        /** 1.0.5 Batch 2：数量估清初始份数 */
+        private Integer initQty;
+        /** 1.0.5 Batch 2：时段品模式（0 关闭 1 仅所设时段可售） */
+        private Integer windowMode;
+        /** 1.0.5 Batch 2：可售时段列表 */
+        private List<cn.iocoder.yudao.module.bar.dal.dataobject.BarSkuSoldoutDO.TimeWindow> windows;
+        /** 1.0.5 Batch 2：时段品人话回显 */
+        private String windowText;
+        /** 1.0.5 Batch 2：当前时刻是否处于估清不可售态 */
+        private Boolean effectiveSoldOut;
+        /** 1.0.5 Batch 2：售罄原因（null / MANUAL / QTY_ZERO / WINDOW） */
+        private String soldOutReason;
     }
 }

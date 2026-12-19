@@ -39,7 +39,15 @@ export async function refreshGuest() {
   state.menu = m.products.map((p) => {
     const specs: string[] = []
     ;(p.specs || []).forEach((g) => g.options.forEach((op) => specs.push(op.name + (op.priceDelta ? ` +¥${yuan(op.priceDelta)}` : ''))))
-    return { id: 'p' + p.id, _id: p.id, cat: catName[p.categoryId] || '', name: p.name, en: p.enName || '', price: yuan(p.price), soldOut: p.soldOut, featured: !!p.featured, sales: 0, abv: p.strength || 0, sweet: p.sweetness || 0, fresh: p.freshness || 0, desc: p.flavor || '', comm: '', specs, isBottle: /瓶/.test(catName[p.categoryId] || ''), isGroupPkg: false, _specs: p.specs || [] }
+    return {
+      id: 'p' + p.id, _id: p.id, cat: catName[p.categoryId] || '', name: p.name, en: p.enName || '', price: yuan(p.price),
+      soldOut: p.soldOut, remainQty: p.remainQty != null ? Number(p.remainQty) : null,
+      soldOutReason: p.soldOutReason || null, windowText: p.windowText || null,
+      featured: !!p.featured, sales: 0, abv: p.strength || 0, sweet: p.sweetness || 0, fresh: p.freshness || 0,
+      desc: p.intro || p.flavor || '', comm: '', specs, isBottle: /瓶/.test(catName[p.categoryId] || ''), isGroupPkg: false,
+      _specs: p.specs || [], _defaultAvailSkuId: p.defaultAvailSkuId || null,
+      _skus: (p.skus || []).map((sk: any) => ({ ...sk, price: yuan(sk.price) })),
+    }
   }) as any
   ;(state as any).menuCats = m.categories.map((c) => c.name).filter((n) => state.menu.some((x: any) => x.cat === n))
   state.lastGuestDrinkId = m.lastProductId ? 'p' + m.lastProductId : null as any
@@ -122,7 +130,7 @@ export async function guestPayCart() {
     const e = (state.guestCart as any)[k]
     const m: any = state.menu.find((x: any) => x.id === e.menuId)
     if (!m || !e.qty) return
-    items.push({ productId: m._id, quantity: e.qty, specs: specsFor(m, e.spec).map((x: any) => ({ group: x.group, option: x.option })) })
+    items.push({ productId: m._id, skuId: m._defaultAvailSkuId || undefined, quantity: e.qty, specs: specsFor(m, e.spec).map((x: any) => ({ group: x.group, option: x.option })) })
   })
   if (!items.length) return
   const cartSig = JSON.stringify(items)
