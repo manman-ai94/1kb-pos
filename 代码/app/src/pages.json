@@ -34,7 +34,8 @@
     { "path": "pages/live62/index", "style": { "navigationStyle": "custom" } },
     // #endif
     { "path": "pages/guest/index", "style": { "navigationStyle": "custom" } },
-    { "path": "pages/agent/index", "style": { "navigationStyle": "custom" } }
+    { "path": "pages/agent/index", "style": { "navigationStyle": "custom" } },
+    { "path": "pages/onboarding/index", "style": { "navigationStyle": "custom" } }
 	],
 	"globalStyle": {
 		"navigationStyle": "custom",

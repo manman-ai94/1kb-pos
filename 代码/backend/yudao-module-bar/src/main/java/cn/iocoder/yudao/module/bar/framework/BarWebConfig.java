@@ -79,7 +79,8 @@ public class BarWebConfig implements WebMvcConfigurer {
         registry.addInterceptor(new BarPlatformApiGuard())
                 .addPathPatterns("/admin-api/system/tenant/**", "/admin-api/system/tenant-package/**",
                         "/admin-api/system/menu/**", "/admin-api/infra/**",
-                        "/admin-api/bar/agent/platform/**")
+                        "/admin-api/bar/agent/platform/**",
+                        "/admin-api/bar/kyc/platform/**")
                 .order(Ordered.HIGHEST_PRECEDENCE);
         // 1.0.0 Batch 3（6A）：代理商独立鉴权拦截器（物理隔离于 Admin OAuth2 Token 与多租户上下文）
         registry.addInterceptor(new BarAgentAuthInterceptor(agentTokenStore, agentMapper))

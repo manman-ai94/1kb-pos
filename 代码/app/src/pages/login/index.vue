@@ -57,6 +57,19 @@ onShareAppMessage(() => ({
 // 最近一次提示的字也留一份在页面上（看不见、不占地方）：上传体验版前的自动自查要读它，toast 读不到
 const tipText = ref('')
 const tip = (msg: string) => { tipText.value = msg; uni.showToast({ title: msg, icon: 'none', duration: 2200 }) }
+let navBusy = false
+const safeNav = (url: string) => {
+  if (loading.value || navBusy) return
+  navBusy = true
+  stopMotion()
+  uni.navigateTo({
+    url,
+    fail: () => { resumeMotion() },
+    complete: () => { setTimeout(() => { navBusy = false }, 500) },
+  })
+}
+const goOnboarding = () => safeNav('/pages/onboarding/index')
+const goAgentPortal = () => safeNav('/pages/agent/index')
 
 const submit = async () => {
   if (loading.value) return
@@ -425,8 +438,12 @@ onUnmounted(() => {
         </view>
       </view>
 
-      <!-- 母本里底部导航那一层登录时是空的，但留白还占着，照原样 -->
-      <view class="relative z-20 px-5 pt-1 shrink-0 k64-nav-pad"></view>
+      <!-- 母本里底部导航那一层登录时是空的，但留白还占着；放入低打扰极简文字入口（30秒自助开店 / 代理商看板），不挤压陀螺仪与登录卡 -->
+      <view class="relative z-20 px-5 pt-1 shrink-0 k64-nav-pad flex items-center justify-center gap-4">
+        <text class="text-[11px] text-[#8E93A4]" data-qa="login-go-onboarding" @click="goOnboarding">新店 30 秒自助开店 ›</text>
+        <text class="text-[11px] text-[#545A6C]">|</text>
+        <text class="text-[11px] text-[#8E93A4]" data-qa="login-go-agent" @click="goAgentPortal">代理商入口 ›</text>
+      </view>
 
       <!-- 上次出过的错：只有有的时候才在最底角极淡地写一行 -->
       <view class="lg-tip-qa" data-qa="login-tip" style="position: absolute; width: 0; height: 0; overflow: hidden;">{{ tipText }}</view>

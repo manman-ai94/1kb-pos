@@ -48,6 +48,9 @@ public class BarProdSecurityGuard implements ApplicationRunner {
     @Value("${BARPOS_PAY_CHANNEL:mock}")
     private String payChannel;
 
+    @Value("${BARPOS_SENSITIVE_AES_KEY:}")
+    private String sensitiveAesKey;
+
     @Resource
     private Environment environment;
     @Resource
@@ -129,6 +132,9 @@ public class BarProdSecurityGuard implements ApplicationRunner {
         r.setBaseRegisterEnabled(registerEnabled);
         if (registerEnabled) {
             fails.add("底座系统参数 system.user.register-enabled 未关闭或校验失败（应设为 false）");
+        }
+        if (sensitiveAesKey == null || sensitiveAesKey.trim().length() < 32) {
+            fails.add("BARPOS_SENSITIVE_AES_KEY 未配置强密钥（生产环境敏感证照 AES-256-GCM 加密必须独立注入至少 32 位密钥）");
         }
         r.setFailures(fails);
         r.setPassed(fails.isEmpty());

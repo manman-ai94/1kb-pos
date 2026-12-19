@@ -47,7 +47,7 @@ import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.*;
 public class BarAgentService {
 
     private static final int BIZ_DAY_CUT_HOUR = 6;
-    private static final String INVITE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    private static final String INVITE_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
     private static final SecureRandom RNG = new SecureRandom();
     private static final String KEY_TODAY_CACHE = "bar:agent:today:";
 

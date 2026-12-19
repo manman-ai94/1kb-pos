@@ -565,4 +565,21 @@ public interface ErrorCodeConstants {
     ErrorCode AGENT_PAYOUT_ALREADY_PAID = new ErrorCode(1_100_053_010, "该代理打款单已标记打款，请勿重复操作");
     ErrorCode AGENT_PAYOUT_NOTHING_TO_SETTLE = new ErrorCode(1_100_053_011, "截至当前冻结日期暂无新的可结算日分润账单");
 
+    // ========== 1.0.0 Batch 4 AI 零人工开店 / 加密证照 / 支付进件 1_100_054_xxx ==========
+    ErrorCode ONBOARDING_SHOP_NAME_TAKEN = new ErrorCode(1_100_054_001, "该酒吧名称已被注册，请换一个店名");
+    ErrorCode ONBOARDING_PHONE_TAKEN = new ErrorCode(1_100_054_002, "该手机号已绑定现有门店账号，请直接登录或更换手机号");
+    ErrorCode ONBOARDING_PACKAGE_MISSING = new ErrorCode(1_100_054_003, "系统未配置「店铺」标准套餐，请联系平台运维");
+    ErrorCode ONBOARDING_PASSWORD_INVALID = new ErrorCode(1_100_054_004, "密码长度须为 6 到 16 位");
+    ErrorCode ONBOARDING_SHOP_NAME_INVALID = new ErrorCode(1_100_054_005, "门店名称长度须为 2 到 30 个字");
+    ErrorCode ONBOARDING_AI_QUOTA_EXCEEDED = new ErrorCode(1_100_054_006, "本店今日 AI 解析次数已达上限，请手工微调或明日再试");
+    ErrorCode ONBOARDING_PARSE_EMPTY = new ErrorCode(1_100_054_007, "未识别出有效酒单或桌台内容，请补充清晰的酒名与价格后再试");
+    ErrorCode ONBOARDING_ANOMALY_PRICE = new ErrorCode(1_100_054_008, "存在异常价格（须大于 0 且不超过 50,000 元），请先核对修正后再一键导入");
+    ErrorCode SENSITIVE_FILE_TYPE_INVALID = new ErrorCode(1_100_054_009, "证照仅支持真实 JPG、PNG 或 WEBP 图片文件");
+    ErrorCode SENSITIVE_FILE_TOO_BIG = new ErrorCode(1_100_054_010, "单张证照文件不可超过 5 MB");
+    ErrorCode SENSITIVE_FILE_NOT_EXISTS = new ErrorCode(1_100_054_011, "证照文件不存在或已过期清理");
+    ErrorCode SENSITIVE_FILE_DENIED = new ErrorCode(1_100_054_012, "无权访问该敏感证照文件（仅限本店店主或平台管理员）");
+    ErrorCode MERCHANT_APPLY_NOT_EXISTS = new ErrorCode(1_100_054_013, "支付进件申请单不存在");
+    ErrorCode MERCHANT_APPLY_PRECHECK_FAILED = new ErrorCode(1_100_054_014, "进件资料尚未通过 AI+规则预审，请先按提示补正后再提交");
+    ErrorCode MERCHANT_APPLY_STATUS_INVALID = new ErrorCode(1_100_054_015, "当前进件单状态不允许执行此操作");
+
 }
