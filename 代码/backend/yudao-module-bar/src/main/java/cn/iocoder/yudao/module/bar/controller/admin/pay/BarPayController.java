@@ -63,6 +63,8 @@ public class BarPayController {
     @Resource
     private BarPayService payService;
     @Resource
+    private cn.iocoder.yudao.module.bar.service.BarMemberPricingService memberPricingService;
+    @Resource
     private BarOrderService orderService;
     @Resource
     private BarAdjustService adjustService;
@@ -95,6 +97,11 @@ public class BarPayController {
         vo.setCanReopen(orderService.getReopenableIds(List.of(order)).contains(orderId));
         vo.setPromoId(order.getPromoId());
         vo.setPromoName(order.getPromoName());
+        vo.setMemberPriceCardId(order.getMemberPriceCardId());
+        vo.setMemberPriceOff(order.getMemberPriceOff() == null ? 0 : order.getMemberPriceOff());
+        vo.setPotentialMemberPriceOff(order.getMemberPriceCardId() != null
+                ? (order.getMemberPriceOff() == null ? 0 : order.getMemberPriceOff())
+                : memberPricingService.previewPotentialMemberPriceOff(order));
         vo.setFakePay(payService.isFakePayEnabled());
         Map<Long, String> names = new HashMap<>();
         Function<Long, String> name = userId -> names.computeIfAbsent(userId, staffNameService::getNickname);
@@ -255,7 +262,7 @@ public class BarPayController {
         List<BarShareService.Line> lines = reqVO.getLines() == null ? null
                 : reqVO.getLines().stream().map(l -> new BarShareService.Line(l.getItemId(), l.getQuantity())).toList();
         return success(payService.refund(reqVO.getPaymentId(), reqVO.getAmount(), reqVO.getReason(),
-                BarOrderController.requestId(reqVO.getRequestId()), lines, reqVO.getProrate()));
+                BarOrderController.requestId(reqVO.getRequestId()), lines, reqVO.getProrate(), null, reqVO.getPrincipalFirst()));
     }
 
     @PostMapping("/undo-groupon")
@@ -529,6 +536,8 @@ public class BarPayController {
         private List<RefundLineVO> lines;
         /** 结清后的按比例退。两样都不带的当按比例 */
         private Boolean prorate;
+        /** 1.0.5 Batch 4A（4A）：结清前部分退会员卡是否优先退本金（解除退 B1 限卡品项死锁；null 自动智能判定） */
+        private Boolean principalFirst;
     }
 
     /** 按杯退勾的一样酒 */
@@ -692,6 +701,10 @@ public class BarPayController {
         private String promoName;
         /** 预设优惠（打折、满减）让掉多少（整改 D）。用着手动折扣时是 0 */
         private Integer promoOff;
+        /** 1.0.5 Batch 4A（3A）：结账启用会员价绑定的会员卡 ID、已省会员价（分）、未启用时若绑卡可省金额（分） */
+        private Long memberPriceCardId;
+        private Integer memberPriceOff;
+        private Integer potentialMemberPriceOff;
         /** 优惠 = 打折 + 减免 + 预设优惠 + 抹零（团购优惠不在里面） */
         private Integer discount;
         // ---------- 三个位置各是谁给的（整改 D）：编号和名字，是自己时也给，页面决定写不写；没有的是空 ----------

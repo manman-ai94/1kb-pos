@@ -31,6 +31,12 @@ public class BarOrderItemDO extends BaseDO {
     /** 套餐里的一杯：出品用，金额 0 */
     public static final int KIND_IN_SET = 2;
 
+    /** 1.0.5 Batch 4A（4A）：会员卡限卡策略快照 */
+    public static final int MEMBER_PAY_ALL = 0;
+    public static final int MEMBER_PAY_PRINCIPAL = 1;
+    public static final int MEMBER_PAY_GIFT = 2;
+    public static final int MEMBER_PAY_FORBIDDEN = 3;
+
     @TableId
     private Long id;
     private Long orderId;
@@ -62,6 +68,8 @@ public class BarOrderItemDO extends BaseDO {
     private Integer unitPrice;
     /** 1.0.5 Batch 3：下单时 SKU 基础单价（分，不含做法加价；供会员价替换底价保留加价用） */
     private Integer origUnitPrice;
+    /** 1.0.5 Batch 4A（3A）：下单时 SKU 会员价快照（分，空=无会员价） */
+    private Integer memberUnitPrice;
     /** 1.0.5 Batch 3：每份做法加价合计（分）；总额 = (origUnitPrice + specsDelta + recipeExtraUnit) * quantity */
     private Integer recipeExtraUnit;
     /** 1.0.5 Batch 3：下单做法不可变快照 JSON 数组 */
@@ -88,6 +96,8 @@ public class BarOrderItemDO extends BaseDO {
      * 不在时段、不在范围的，团购套餐那一行和套餐里的杯都是 0；用着手动折扣的单全是 0
      */
     private Integer promoOff;
+    /** 1.0.5 Batch 4A（3A）：启用会员价后本行会员价优惠额（分；与 promoOff 同行取更低不叠加，且不打折做法加价） */
+    private Integer memberPriceOff;
     /**
      * 谁点的，业绩记在这个人名下。客人自己扫码点的是空（第 2 批才有），算"客人自助"，
      * 业绩、提成里记在 BarShareService.SELF_ORDER（0）名下。读它的代码一律先判空
@@ -121,6 +131,8 @@ public class BarOrderItemDO extends BaseDO {
     private Boolean countOrderPerf;
     /** 1.0.5 Batch 1：下单时是否计入营销业绩快照（默认 true） */
     private Boolean countMktPerf;
+    /** 1.0.5 Batch 4A（4A）：下单时会员卡限卡策略快照（0全卡 1仅本金 2仅赠金 3禁会员卡） */
+    private Integer memberPayPolicy;
     /** 1.0.5 Batch 2：下单扣减数量估清时的营业日 */
     private java.time.LocalDate soldoutBizDay;
     /** 1.0.5 Batch 2：下单扣减数量估清时的 epoch 版本号 */

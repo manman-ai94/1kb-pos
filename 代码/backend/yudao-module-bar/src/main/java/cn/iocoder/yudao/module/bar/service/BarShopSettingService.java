@@ -142,6 +142,18 @@ public class BarShopSettingService {
         });
     }
 
+    /** 1.0.5 Batch 4A：锁住本店设置行（FOR UPDATE），用于串行化提成规则等全店级 JSON 快照写入，防并发 R-M-W 丢失更新 */
+    public void lockShopSettingForUpdate() {
+        // 先无锁读判空，绝不先 FOR UPDATE 拿间隙锁再开 REQUIRES_NEW 插行导致自死锁
+        if (find() == null) {
+            org.springframework.transaction.support.TransactionTemplate fresh =
+                    new org.springframework.transaction.support.TransactionTemplate(transactionTemplate.getTransactionManager());
+            fresh.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            fresh.executeWithoutResult(st -> ensureRow());
+        }
+        settingMapper.selectOne(new LambdaQueryWrapperX<BarShopSettingDO>().last("FOR UPDATE"));
+    }
+
     private BarShopSettingDO find() {
         // 不用带条件：底座会自动加上"只看本店"
         return settingMapper.selectOne(new LambdaQueryWrapperX<BarShopSettingDO>());

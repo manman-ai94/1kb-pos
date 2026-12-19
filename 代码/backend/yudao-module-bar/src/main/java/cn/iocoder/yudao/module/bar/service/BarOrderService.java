@@ -1611,6 +1611,8 @@ public class BarOrderService {
         row.setSpecs(np.chosen());
         row.setSpecText(np.specText());
         row.setOrigUnitPrice(np.basePrice());
+        row.setMemberUnitPrice(pickedSku != null && pickedSku.getMemberPrice() != null && pickedSku.getMemberPrice() > 0
+                ? pickedSku.getMemberPrice() : null);
         row.setRecipeExtraUnit(np.recipes().getExtraUnit());
         row.setRecipeSnapshot(np.recipes().getSnaps().isEmpty() ? null
                 : cn.hutool.json.JSONUtil.toJsonStr(np.recipes().getSnaps()));
@@ -1619,11 +1621,13 @@ public class BarOrderService {
         row.setVoidQuantity(0);
         row.setGiftQuantity(0);
         row.setAmount(Math.multiplyExact(np.unitPrice(), item.getQuantity()));
+        row.setMemberPriceOff(0);
         row.setOrderedBy(userId);
         row.setStationId(product.getStationId() != null ? product.getStationId() : BarProductDO.STATION_BAR);
         row.setCountMinSpend(!Boolean.FALSE.equals(product.getCountMinSpend()));
         row.setCountOrderPerf(!Boolean.FALSE.equals(product.getCountOrderPerf()));
         row.setCountMktPerf(product.getCountMktPerf() != null ? product.getCountMktPerf() : !Boolean.FALSE.equals(product.getCommissionable()));
+        row.setMemberPayPolicy(product.getMemberPayPolicy() != null ? product.getMemberPayPolicy() : BarOrderItemDO.MEMBER_PAY_ALL);
         return row;
     }
 
@@ -2678,6 +2682,30 @@ public class BarOrderService {
         if (hasPromoGift(fromId) && (to.getPromoId() != null || hasPromoGift(toId))) {
             throw exception(ORDER_MERGE_PROMO, from.getTableNo(), to.getTableNo());
         }
+        // 1.0.5 Batch 4A（3A + Carbon P0-4 + Helium P1-5）：两张单绑了不同会员卡禁并台；
+        // 仅 from 绑了卡继承给 to 时，必须拦截 to 已有按品结清明细或已用异卡扣款
+        if (from.getMemberPriceCardId() != null && to.getMemberPriceCardId() != null
+                && !from.getMemberPriceCardId().equals(to.getMemberPriceCardId())) {
+            throw exception(MEMBER_PRICE_LOCKED, "两桌绑定了不同会员卡，请先取消一桌会员价再并台");
+        }
+        if (from.getMemberPriceCardId() != null && to.getMemberPriceCardId() == null) {
+            long toPaidMarkCnt = itemMapper.selectCount(new LambdaQueryWrapperX<BarOrderItemDO>()
+                    .eq(BarOrderItemDO::getOrderId, toId)
+                    .eq(BarOrderItemDO::getPaidMark, true));
+            if (toPaidMarkCnt > 0) {
+                throw exception(MEMBER_PRICE_LOCKED, "目标桌已有按品结清明细，请先取消源桌会员价再并台");
+            }
+            List<BarPaymentDO> toMemPays = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                    .eq(BarPaymentDO::getOrderId, toId)
+                    .eq(BarPaymentDO::getMethod, BarPaymentDO.METHOD_MEMBER)
+                    .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED));
+            for (BarPaymentDO mp : toMemPays) {
+                if (nz(mp.getAmount()) - nz(mp.getRefundedAmount()) > 0
+                        && mp.getMemberCardId() != null && !mp.getMemberCardId().equals(from.getMemberPriceCardId())) {
+                    throw exception(MEMBER_PRICE_LOCKED, "目标桌已用其他会员卡扣款，请先取消源桌会员价再并台");
+                }
+            }
+        }
         // 3、4. 并进打过折、用着预设优惠的单，要有那个权限
         requireMergeInto(to);
         // 挪过去的轮次接着排号，并记下并台来源桌号（0.8.0 #9 仅被并过来的轮次在单号左边标「并」）
@@ -2743,10 +2771,30 @@ public class BarOrderService {
         to.setTotalAmount(update.getTotalAmount());
         to.setGrouponAmount(update.getGrouponAmount());
         to.setGuests(update.getGuests());
+        boolean inheritedMemberPrice = false;
+        if (from.getMemberPriceCardId() != null && to.getMemberPriceCardId() == null) {
+            orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                    .eq(BarOrderDO::getId, to.getId())
+                    .set(BarOrderDO::getMemberPriceCardId, from.getMemberPriceCardId()));
+            to.setMemberPriceCardId(from.getMemberPriceCardId());
+            inheritedMemberPrice = true;
+        }
         totalNotifier.changed(to);
-        // to 收过钱：单点部分变多了，抵不满的代金券抵回去
+        if (inheritedMemberPrice) {
+            int normalAfterMember = Math.max(0, nz(to.getTotalAmount()) - nz(to.getGrouponAmount()) - nz(to.getMemberPriceOff()));
+            int afterRate = BarGrouponMath.afterRate(normalAfterMember, rateOf(to));
+            if (nz(to.getReduceAmount()) > afterRate) {
+                throw exception(MEMBER_PRICE_LOCKED, "目标桌减免大于并台会员价后金额，请先调整减免或取消会员价");
+            }
+        }
+        // to 收过钱：单点部分变多了，抵不满的代金券抵回去；同时强校不因继承会员价产生超收或击穿 4 桶限卡红线
         if (paidNet(to) > 0) {
             voucherFit.fit(to);
+            BarPayService.Quote toQ = payService.quote(to);
+            if (!BarSettleService.inReopen(to) && toQ.getNormalDue() < 0) {
+                throw exception(MEMBER_PRICE_LOCKED, "并台继承会员价后目标桌已收金额超额，请先取消会员价或退款");
+            }
+            payService.requireBucketInvariants(to);
         }
     }
 
@@ -2982,11 +3030,12 @@ public class BarOrderService {
                 if (kind == BarOrderItemDO.KIND_SET) {
                     batchGroupon = Math.addExact(batchGroupon, amt);
                 } else {
-                    batchNormalAmt = Math.addExact(batchNormalAmt, amt);
+                    int netAmt = Math.max(0, amt - nz(it.getPromoOff()) - nz(it.getMemberPriceOff()));
+                    batchNormalAmt = Math.addExact(batchNormalAmt, netAmt);
                     if (amt > 0) {
                         normalItemIds.add(it.getId());
                         if (Boolean.TRUE.equals(it.getPaidMark()) || fromWasSettled) {
-                            markedNormalPaidAmt = Math.addExact(markedNormalPaidAmt, amt);
+                            markedNormalPaidAmt = Math.addExact(markedNormalPaidAmt, netAmt);
                         }
                     }
                 }
@@ -3018,7 +3067,20 @@ public class BarOrderService {
             for (BarPaymentDO p : fromNormalPays) {
                 availNormalPaid = Math.addExact(availNormalPaid, Math.max(0, nz(p.getAmount()) - nz(p.getRefundedAmount())));
             }
-            int remainingFromNormalPayable = Math.max(0, (newFromTotal - newFromGroupon) - nz(from.getGrouponOff()));
+            // Carbon P2-R2-1：累加源桌未迁出明细的 promoOff + memberPriceOff，精准估算迁出桌剩余应付，避免绑卡预收单合法转单误报超收
+            int remPromoOff = 0;
+            int remMemberOff = 0;
+            for (BarOrderItemDO it : itemMapper.selectList(BarOrderItemDO::getOrderId, from.getId())) {
+                if (itemIdSet.contains(it.getId()) || BarOrderItemDO.kindOf(it.getKind()) != BarOrderItemDO.KIND_NORMAL) {
+                    continue;
+                }
+                remPromoOff = Math.addExact(remPromoOff, nz(it.getPromoOff()));
+                remMemberOff = Math.addExact(remMemberOff, nz(it.getMemberPriceOff()));
+            }
+            int remainingFromPayable = BarPayService.payable(newFromTotal, newFromGroupon, rateOf(from),
+                    nz(from.getReduceAmount()), remPromoOff, remMemberOff,
+                    Boolean.TRUE.equals(from.getWipeZero()), nz(from.getGrouponOff()));
+            int remainingFromNormalPayable = Math.max(0, remainingFromPayable - newFromGroupon);
             int excessNormalPaid = Math.max(0, availNormalPaid - remainingFromNormalPayable);
             int wantMoveNormalPaid = Math.min(availNormalPaid, Math.min(batchNormalAmt, Math.max(markedNormalPaidAmt, excessNormalPaid)));
             // P0-7：即使明细未打 paidMark（如整单预收/部分收款），只要本次转单会搬迁真实收款与业绩提成，必须校验反结账/退款权限
@@ -3060,6 +3122,10 @@ public class BarOrderService {
                                     .set(BarPayChannelTxnDO::getOrderId, to.getId()));
                         }
                         if (isMem) {
+                            if (to.getMemberPriceCardId() != null && p.getMemberCardId() != null
+                                    && !to.getMemberPriceCardId().equals(p.getMemberCardId())) {
+                                throw exception(MEMBER_PRICE_LOCKED, "目标桌已绑定其他会员卡享会员价，禁止转入异卡收款");
+                            }
                             memberTxnMapper.update(null, new LambdaUpdateWrapper<BarMemberTxnDO>()
                                     .eq(BarMemberTxnDO::getPaymentId, p.getId())
                                     .set(BarMemberTxnDO::getOrderId, to.getId()));
@@ -3109,7 +3175,9 @@ public class BarOrderService {
 
             LambdaUpdateWrapper<BarOrderItemDO> itemUw = new LambdaUpdateWrapper<BarOrderItemDO>()
                     .eq(BarOrderItemDO::getBatchId, batchId)
-                    .set(BarOrderItemDO::getOrderId, to.getId());
+                    .set(BarOrderItemDO::getOrderId, to.getId())
+                    // Carbon P0-4 + Helium P1-4：迁出时先清零行级 member_price_off（若目标桌绑卡，下方 totalNotifier.changed(to) 会立即按目标桌重算）
+                    .set(BarOrderItemDO::getMemberPriceOff, 0);
             // 0.9.2 #5 PM 2b：转单后该批次商品业绩与提成 100% 归属目标桌负责营销
             if (to.getStaffId() != null) {
                 itemUw.set(BarOrderItemDO::getOrderedBy, to.getStaffId());
@@ -3169,7 +3237,8 @@ public class BarOrderService {
             int afterFromPayable = BarPayService.payable(
                     nz(freshFrom.getTotalAmount()), nz(freshFrom.getGrouponAmount()),
                     rateOf(freshFrom), nz(freshFrom.getReduceAmount()),
-                    nz(freshFrom.getPromoOff()), Boolean.TRUE.equals(freshFrom.getWipeZero()),
+                    nz(freshFrom.getPromoOff()), nz(freshFrom.getMemberPriceOff()),
+                    Boolean.TRUE.equals(freshFrom.getWipeZero()),
                     nz(freshFrom.getGrouponOff()));
             if (paidNet(freshFrom) > afterFromPayable) {
                 throw exception(BATCH_TRANSFER_OVERPAID);
@@ -3179,11 +3248,15 @@ public class BarOrderService {
             int afterToPayable = BarPayService.payable(
                     nz(freshTo.getTotalAmount()), nz(freshTo.getGrouponAmount()),
                     rateOf(freshTo), nz(freshTo.getReduceAmount()),
-                    nz(freshTo.getPromoOff()), Boolean.TRUE.equals(freshTo.getWipeZero()),
+                    nz(freshTo.getPromoOff()), nz(freshTo.getMemberPriceOff()),
+                    Boolean.TRUE.equals(freshTo.getWipeZero()),
                     nz(freshTo.getGrouponOff()));
             if (paidNet(freshTo) > afterToPayable) {
                 throw exception(BATCH_TRANSFER_OVERPAID);
             }
+            // Carbon P0-1 #5 + Helium P1-4：转单后对迁出桌与目标桌均强校 4 桶不变量（防把 B0 移走留下赠金去买 B3 禁卡品）
+            payService.requireBucketInvariants(freshFrom);
+            payService.requireBucketInvariants(freshTo);
 
             // P1-5 & P1-1：若原单/目标单原本处于在座已结清态，目标单只要还差为 0（quote.payable 已包含低消差额）即自动重结；
             //              否则拒绝转入已结清桌，防止静默欠费

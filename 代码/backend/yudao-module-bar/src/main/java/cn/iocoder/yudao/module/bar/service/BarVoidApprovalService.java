@@ -1001,6 +1001,19 @@ public class BarVoidApprovalService {
         // Carbon P0-3：先记录换品前真实应付（含低消补差），供新明细落库后再重算应付增幅
         int beforePayable = payService.quote(order).getPayable();
 
+        // Carbon P1-R2-1：记录换出原品折后净额（按换出份数比例扣减行级 promoOff + memberPriceOff），防未结绑卡单拿原价差多收补差款
+        int oldNetTotal = 0;
+        for (int i = 0; i < oldDbItems.size(); i++) {
+            BarOrderItemDO oldItem = oldDbItems.get(i);
+            SwapOldEntry oe = payload.getOldItems().get(i);
+            int curCharged = Math.max(0, nz(oldItem.getQuantity()) - nz(oldItem.getVoidQuantity()) - nz(oldItem.getGiftQuantity()));
+            int rowOff = Math.addExact(nz(oldItem.getPromoOff()), nz(oldItem.getMemberPriceOff()));
+            int swapOff = curCharged <= 0 ? 0
+                    : (oe.getQuantity() >= curCharged ? rowOff
+                    : (int) Math.round((double) rowOff * oe.getQuantity() / curCharged));
+            oldNetTotal = Math.addExact(oldNetTotal, Math.max(0, oe.getAmount() - swapOff));
+        }
+
         BarShiftLock.Held held = shiftLock.hold("换品审批");
         LocalDateTime now = LocalDateTime.now();
 
@@ -1066,7 +1079,6 @@ public class BarVoidApprovalService {
         oUpd.setTotalAmount(nextTotal);
         orderMapper.updateById(oUpd);
         order.setTotalAmount(nextTotal);
-        totalNotifier.changed(order);
 
         int nextBatchNo = batchMapper.selectList(BarOrderBatchDO::getOrderId, order.getId()).stream()
                 .mapToInt(b -> nz(b.getBatchNo())).max().orElse(0) + 1;
@@ -1109,6 +1121,10 @@ public class BarVoidApprovalService {
             newItem.setSpecText("换品");
             newItem.setSpecs(List.of());
             newItem.setUnitPrice(ne.getUnitPrice());
+            newItem.setOrigUnitPrice(swapSku != null && swapSku.getPrice() != null ? swapSku.getPrice() : ne.getUnitPrice());
+            newItem.setMemberUnitPrice(swapSku != null ? swapSku.getMemberPrice() : null);
+            newItem.setMemberPriceOff(0);
+            newItem.setMemberPayPolicy(BarMemberPricingService.clampPolicy(prod != null ? prod.getMemberPayPolicy() : null));
             newItem.setQuantity(ne.getQuantity());
             newItem.setVoidQuantity(0);
             newItem.setVoidMadeQuantity(0);
@@ -1135,9 +1151,18 @@ public class BarVoidApprovalService {
         // 1.0.5 Batch 2：换入新品同样受并发估清防超卖约束（锁序 bar_order -> bar_sku_soldout ASC）
         soldoutService.deductForItemsInTx(order.getId(), insertedItems);
 
-        // 3) 新明细全部入库后再重算 quote：精准捕捉因换入不计低消商品导致的新增应付缺口
+        // Carbon P0-1 #4 + Carbon P1-R2-1：新明细全部入库（含完整 memberUnitPrice/memberPayPolicy 快照）后再触发预设优惠与 3A 会员价重算，
+        // 重查新品折后净额计算 netDiff，彻底消除未结绑卡单按原价差多收补差款
+        totalNotifier.changed(order);
+        int newNetTotal = 0;
+        for (BarOrderItemDO freshNew : itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                .in(BarOrderItemDO::getId, newItemIds))) {
+            newNetTotal = Math.addExact(newNetTotal,
+                    Math.max(0, nz(freshNew.getAmount()) - nz(freshNew.getPromoOff()) - nz(freshNew.getMemberPriceOff())));
+        }
+        int netDiff = Math.max(0, newNetTotal - oldNetTotal);
         BarPayService.Quote afterQuote = payService.quote(order);
-        int payableDelta = Math.max(diff, afterQuote.getPayable() - beforePayable);
+        int payableDelta = Math.max(netDiff, afterQuote.getPayable() - beforePayable);
         boolean needDiffPay = payableDelta > 0 && afterQuote.getNormalDue() > 0;
         int effectiveDiff = needDiffPay ? Math.min(payableDelta, afterQuote.getNormalDue()) : 0;
 
@@ -1170,7 +1195,7 @@ public class BarVoidApprovalService {
         voidRequestMapper.update(null, new LambdaUpdateWrapper<BarVoidRequestDO>()
                 .eq(BarVoidRequestDO::getId, peek.getId())
                 .set(BarVoidRequestDO::getSwapNewItemId, newItemIds.get(0))
-                .set(BarVoidRequestDO::getSwapDiffAmount, needDiffPay ? effectiveDiff : diff)
+                .set(BarVoidRequestDO::getSwapDiffAmount, needDiffPay ? effectiveDiff : netDiff)
                 .set(BarVoidRequestDO::getExtraJson, JSONUtil.toJsonStr(payload)));
 
         boolean shouldReClose = wasSettled && !needDiffPay && afterQuote.getRemaining() == 0 && afterQuote.getNormalDue() >= 0;

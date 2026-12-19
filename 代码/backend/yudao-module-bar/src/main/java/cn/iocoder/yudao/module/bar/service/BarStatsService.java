@@ -217,6 +217,7 @@ public class BarStatsService {
         }
         Map<Long, List<BarRefundItemDO>> lines = shareService.linesOf(history);
         Map<Long, BarPaymentDO> payments = shareService.paymentsOf(history);
+        Map<Long, List<int[]>> memberBacks = shareService.memberRefundBacksOf(history);
         Map<Long, BarShareService.Replay> replays = new HashMap<>();
         List<BarRefundDO> sorted = new ArrayList<>(refunds);
         sorted.sort(Comparator.comparing(BarRefundDO::getId, Comparator.nullsLast(Comparator.naturalOrder())));
@@ -226,7 +227,7 @@ public class BarStatsService {
                 continue;
             }
             BarShareService.Replay replay = replays.computeIfAbsent(s.getId(),
-                    k -> BarShareService.replay(s, bySettle.getOrDefault(k, List.of()), lines, payments));
+                    k -> BarShareService.replay(s, bySettle.getOrDefault(k, List.of()), lines, payments, memberBacks));
             result.put(r.getId(), new RefundCut(r, s, replay));
         }
         return result;
@@ -499,6 +500,7 @@ public class BarStatsService {
             int reduce = nz(s.getReduceOff());
             int promo = nz(s.getPromoOff());
             int wipe = nz(s.getWipeOff());
+            int memberPrice = nz(s.getMemberPriceOff());
             if (rate > 0) {
                 d.rateCount += sign;
                 d.rateAmount += sign * rate;
@@ -515,7 +517,11 @@ public class BarStatsService {
                 d.wipeCount += sign;
                 d.wipeAmount += sign * wipe;
             }
-            int off = rate + reduce + promo + wipe;
+            if (memberPrice > 0) {
+                d.memberPriceCount += sign;
+                d.memberPriceAmount += sign * memberPrice;
+            }
+            int off = rate + reduce + promo + wipe + memberPrice;
             if (off > 0) {
                 d.count += sign;
                 d.amount += sign * off;
@@ -1242,6 +1248,9 @@ public class BarStatsService {
         private int promoAmount;
         private int wipeCount;
         private int wipeAmount;
+        /** 1.0.5 Batch 4A（3A）：结账动态会员价优惠，几单、让了多少 */
+        private int memberPriceCount;
+        private int memberPriceAmount;
     }
 
     /** 一个人今天出品后退了几份、多少钱（记在动手退的人头上） */

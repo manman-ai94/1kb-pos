@@ -46,14 +46,26 @@ public class BarCommissionRuleDO extends BaseDO {
     private Boolean backdated;
     private Long savedBy;
 
-    /** 一款指定酒款 */
+    /** 一款指定酒款（1.0.5 Batch 4A 5A：兼容固定金额与按商品实收比例两种模式，写入同一版本化规则表） */
     @Data
     public static class Fixed {
+        /** 1 或 null = 按份固定金额（amount 分）；2 = 按该品实收有效业绩比例（rateBp 万分之几，0~5000 步长 50） */
+        public static final int MODE_FIXED = 1;
+        public static final int MODE_RATE = 2;
+
         private Long productId;
         /** 保存规则时的酒名。酒单上这款酒后来删了，也还认得出是哪款 */
         private String name;
-        /** 每卖一份提多少，单位：分。填 0 就是这款酒不算提成 */
+        /** 模式：null/1=固定金额（分/份），2=按商品实收比例（rateBp 万分之几） */
+        private Integer mode;
+        /** 每卖一份提多少，单位：分。mode=1/null 时生效（填 0 就是这款酒不算提成）；mode=2 时强制 null */
         private Integer amount;
+        /** 单品提成比例，万分之几（0~5000，50 的倍数）。mode=2 时生效（0 表示明确 0% 提成，不回退全店比例） */
+        private Integer rateBp;
+
+        public boolean isRateMode() {
+            return Integer.valueOf(MODE_RATE).equals(mode);
+        }
     }
 
     /** 一个单设了提成的团购套餐 */

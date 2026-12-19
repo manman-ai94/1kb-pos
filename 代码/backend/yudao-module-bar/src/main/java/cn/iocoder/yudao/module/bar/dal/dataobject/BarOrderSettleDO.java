@@ -58,6 +58,10 @@ public class BarOrderSettleDO extends BaseDO {
     private Integer reduceOff;
     /** 预设优惠（打折、满减）让掉多少，单位：分（整改 D）。整改 D 之前的记录补数据时从打折、减免里挪过来 */
     private Integer promoOff;
+    /** 1.0.5 Batch 4A（3A）：结清时启用会员价绑定的会员卡 ID */
+    private Long memberPriceCardId;
+    /** 1.0.5 Batch 4A（3A）：结清时整单会员价优惠额（分） */
+    private Integer memberPriceOff;
     /** 抹零让掉多少，单位：分。打折、减免、预设优惠、抹零、团购优惠五样加起来 = 合计 − 应收 */
     private Integer wipeOff;
     /** 当时的套餐部分（没退的团购套餐行金额之和），单位：分（整改 C）。老记录是 0 */
@@ -138,6 +142,10 @@ public class BarOrderSettleDO extends BaseDO {
          * 所以预设优惠只落在打了折的那几杯上。套餐那一行是 0；老记录是空，当 0
          */
         private Integer promoOff;
+        /** 1.0.5 Batch 4A（3A）：结清时本行会员价优惠额（分）。老记录是空，当 0 */
+        private Integer memberOff;
+        /** 1.0.5 Batch 4A（4A）：下单时会员卡限卡策略快照（0全卡 1仅本金 2仅赠金 3禁卡） */
+        private Integer memberPayPolicy;
         /** 哪一种：0 单点 1 团购套餐（见 BarOrderItemDO）。老记录是空，按单点算 */
         private Integer kind;
         /** 团购套餐那一行：哪个团购项目（提成规则里单设的套餐按它找） */

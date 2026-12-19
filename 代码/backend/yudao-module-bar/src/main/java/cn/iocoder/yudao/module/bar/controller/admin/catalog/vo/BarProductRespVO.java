@@ -57,6 +57,10 @@ public class BarProductRespVO {
     private Boolean trackInventory;
     /** 1.0.5 会员卡结账：0 全卡 1 仅本金 2 仅赠金 3 禁止使用 */
     private Integer memberPayPolicy;
+    /** 1.0.5 Batch 4A（5A）：当前生效提成规则里本商品的服务员提成（0=跟随全店 1=固定分/份 2=按比例万分之几） */
+    private Integer commissionMode;
+    private Integer commissionAmount;
+    private Integer commissionRateBp;
     /** 1.0.5 允许销售 */
     private Boolean allowSale;
     /** 1.0.5 允许扫码点单 */

@@ -77,9 +77,9 @@ public class BarVoucherFit {
         int total = nz(order.getTotalAmount());
         int setPart = nz(order.getGrouponAmount());
         int rate = order.getDiscountRate() == null ? 100 : order.getDiscountRate();
-        // 单点应收要减掉预设优惠让的（整改 D）：跟 BarPayService.quote 同一个算式，不然用着预设优惠的单代金券会多抵
+        // 单点应收要减掉预设优惠与 3A 动态会员价让的：跟 BarPayService.quote 同一个算式，严禁代金券按折前原价套满减
         int nw = BarPayService.normalPayable(total - setPart, rate, nz(order.getReduceAmount()), nz(order.getPromoOff()),
-                Boolean.TRUE.equals(order.getWipeZero()));
+                nz(order.getMemberPriceOff()), Boolean.TRUE.equals(order.getWipeZero()));
 
         List<BarPaymentDO> vouchers = couponQuery.activeVouchers(order.getId());
         int k = vouchers.size();

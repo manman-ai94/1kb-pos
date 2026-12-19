@@ -113,6 +113,9 @@ export interface ShiftReport {
   /** 预设优惠里打折、满减让的：几单、让了多少（不含按优惠送的酒；反结账冲掉的记负的） */
   promoOffCount: number
   promoOffAmount: number
+  /** 1.0.5 Batch 4A（3A）：结账动态会员价让利：几单、让了多少（反结账冲掉的记负的） */
+  memberPriceCount?: number
+  memberPriceAmount?: number
   /**
    * 预设优惠一共：用了几次、让了多少 = 打折满减（让了 0 元的不算一次）加上按优惠送的酒（按原价；送了又退的冲掉钱、次数不减）。
    * 格子上"优惠"那一格用它（有才显示），每一条看 promos
@@ -204,7 +207,8 @@ export interface ShiftReport {
  * 认法跟后端一样：打折 + 减免 + 抹零 + 预设优惠的打折满减（promoOffAmount）不等于合计的就是老的。
  * 整改 A 到 D 之间交的班 promoOffAmount 读出来是 0，那时预设优惠混在打折、减免里，等式照样成立
  */
-export const isOldReport = (r: ShiftReport) => r.rateAmount + r.reduceAmount + r.wipeAmount + (r.promoOffAmount || 0) !== r.discountAmount
+export const isOldReport = (r: ShiftReport) =>
+  r.rateAmount + r.reduceAmount + r.wipeAmount + (r.promoOffAmount || 0) + (r.memberPriceAmount || 0) !== r.discountAmount
 /** 一笔现金支出。金额单位：分 */
 export interface CashExpense {
   id: number

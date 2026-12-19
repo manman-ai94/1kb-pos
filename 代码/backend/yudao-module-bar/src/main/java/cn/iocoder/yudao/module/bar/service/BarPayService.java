@@ -240,6 +240,8 @@ public class BarPayService {
     @Resource
     private BarTotalChangeNotifier totalNotifier;
     @Resource
+    private BarMemberPricingService memberPricingService;
+    @Resource
     private BarShiftLock shiftLock;
     @Resource
     private BarSettleService settleService;
@@ -300,6 +302,8 @@ public class BarPayService {
         q.setDiscountRate(order.getDiscountRate() == null ? 100 : order.getDiscountRate());
         q.setReduceAmount(nz(order.getReduceAmount()));
         q.setPromoOff(nz(order.getPromoOff()));
+        q.setMemberPriceCardId(order.getMemberPriceCardId());
+        q.setMemberPriceOff(nz(order.getMemberPriceOff()));
         q.setWipeZero(Boolean.TRUE.equals(order.getWipeZero()));
         q.setGrouponAmount(setPart);
         q.setGrouponPaid(setPaid);
@@ -318,7 +322,7 @@ public class BarPayService {
             // 已经结清的单，应收以结清那一刻记下的为准（团购优惠跟它一起定死）
             q.setPayable(order.getPayAmount());
         } else {
-            q.setPayable(payable(total, setPart, q.getDiscountRate(), q.getReduceAmount(), q.getPromoOff(), q.isWipeZero(), grouponOff) + minDiff);
+            q.setPayable(payable(total, setPart, q.getDiscountRate(), q.getReduceAmount(), q.getPromoOff(), q.getMemberPriceOff(), q.isWipeZero(), grouponOff) + minDiff);
         }
         // 优惠是打折、减免、预设优惠、抹零四样；团购优惠单独一样（低消补差不是优惠，先拿掉再算）
         q.setDiscount(total - (q.getPayable() - minDiff) - grouponOff);
@@ -341,13 +345,25 @@ public class BarPayService {
      * 单点应收 = 抹零(max(0, round(N × 折扣 ÷ 100) − 减免 − 预设优惠让的))，N = 合计 − 套餐部分
      */
     public static int payable(int total, int grouponAmount, int rate, int reduce, int promoOff, boolean wipeZero, int grouponOff) {
-        // 预设优惠让的跟手动减免一样，都是打完折以后再减，最少减到 0
-        return BarGrouponMath.payable(total, grouponAmount, rate, Math.addExact(reduce, Math.max(promoOff, 0)), wipeZero, grouponOff);
+        return payable(total, grouponAmount, rate, reduce, promoOff, 0, wipeZero, grouponOff);
+    }
+
+    /** 1.0.5 Batch 4A（3A）：含动态会员价的应收计算（会员价仅扣单点部分底价，手动折扣在其后计算） */
+    public static int payable(int total, int grouponAmount, int rate, int reduce, int promoOff, int memberPriceOff, boolean wipeZero, int grouponOff) {
+        int n = Math.max(0, total - grouponAmount);
+        int nw = normalPayable(n, rate, reduce, promoOff, memberPriceOff, wipeZero);
+        return Math.max(0, Math.addExact(nw, grouponAmount) - Math.max(grouponOff, 0));
     }
 
     /** 单点应收 Nw = 抹零(max(0, round(N × 折扣) − 减免 − 预设优惠让的))。n 是单点部分 */
     public static int normalPayable(int n, int rate, int reduce, int promoOff, boolean wipeZero) {
-        return BarGrouponMath.normalAfter(n, rate, Math.addExact(reduce, Math.max(promoOff, 0)), wipeZero);
+        return normalPayable(n, rate, reduce, promoOff, 0, wipeZero);
+    }
+
+    /** 1.0.5 Batch 4A（3A）：单点应收（先扣动态会员价 memberPriceOff，再走手动折扣、减免、预设优惠与抹零） */
+    public static int normalPayable(int n, int rate, int reduce, int promoOff, int memberPriceOff, boolean wipeZero) {
+        int nAfterMember = Math.max(0, n - Math.max(memberPriceOff, 0));
+        return BarGrouponMath.normalAfter(nAfterMember, rate, Math.addExact(reduce, Math.max(promoOff, 0)), wipeZero);
     }
 
     // ========== 整单优惠：手动折扣、抹零 ==========
@@ -375,7 +391,12 @@ public class BarPayService {
             throw exception(PAY_DISCOUNT_INVALID, "折扣要在 1 折到不打折之间");
         }
         int setPart = nz(order.getGrouponAmount());
-        int normal = nz(order.getTotalAmount()) - setPart;
+        boolean hadPromo = order.getPromoId() != null;
+        // Carbon P1-5：若本次手动折扣会清掉预设优惠，按清掉活动后生效的真实 memberPriceOff 算 normal 与预览应收
+        int effMemberOff = hadPromo
+                ? memberPricingService.previewMemberPriceOffWithPromo(orderId, order.getMemberPriceCardId() != null, Map.of())
+                : nz(order.getMemberPriceOff());
+        int normal = Math.max(0, nz(order.getTotalAmount()) - setPart - effMemberOff);
         if (setPart > 0 && normal <= 0 && (rate != 100 || (reduceAmount != null && reduceAmount != 0))) {
             throw exception(GROUPON_NO_DISCOUNT);
         }
@@ -385,7 +406,6 @@ public class BarPayService {
         }
         boolean wipe = Boolean.TRUE.equals(order.getWipeZero());
         // 用着预设优惠：先看能不能动它，能动、这次的折扣也给得出，才问要不要换（不然白点一次"确认换"才被拦）
-        boolean hadPromo = order.getPromoId() != null;
         if (hadPromo) {
             requirePromoHolder(order);
         }
@@ -418,7 +438,7 @@ public class BarPayService {
         }
         // 都能做，才问要不要换掉预设优惠
         if (hadPromo && !Boolean.TRUE.equals(confirmReplace)) {
-            int after = payable(nz(order.getTotalAmount()), setPart, rate, reduceAmount, 0, wipe, nz(order.getGrouponOff()));
+            int after = payable(nz(order.getTotalAmount()), setPart, rate, reduceAmount, 0, effMemberOff, wipe, nz(order.getGrouponOff()));
             throw exception(PAY_REPLACES_PROMO, BarDiscountLogService.promoText(order.getPromoName()), yuan(after));
         }
         Long rateBy = rate == 100 ? null : (rateChanged ? meId : order.getRateBy());
@@ -505,7 +525,11 @@ public class BarPayService {
             throw exception(PAY_DISCOUNT_INVALID, "抹零金额不能为负数");
         }
         int setPart = nz(order.getGrouponAmount());
-        int normal = nz(order.getTotalAmount()) - setPart;
+        boolean hadPromo = order.getPromoId() != null;
+        int effMemberOff = (amt > 0 && hadPromo)
+                ? memberPricingService.previewMemberPriceOffWithPromo(orderId, order.getMemberPriceCardId() != null, Map.of())
+                : nz(order.getMemberPriceOff());
+        int normal = Math.max(0, nz(order.getTotalAmount()) - setPart - effMemberOff);
         if (amt > 0 && setPart > 0 && normal <= 0) {
             throw exception(GROUPON_NO_DISCOUNT);
         }
@@ -554,7 +578,6 @@ public class BarPayService {
             return;
         }
         // P0-5：禁止预设优惠与手动抹零/减免双折叠加；若有预设优惠则先验权并替换清掉
-        boolean hadPromo = order.getPromoId() != null;
         if (hadPromo) {
             requirePromoHolder(order);
         }
@@ -564,8 +587,8 @@ public class BarPayService {
             long newAfter = Math.max(0L, (long) afterRate - amt);
             permService.requireDiscount(normal, rate, amt, newAfter);
         }
-        // 校验抹零后不会导致待付为负（超收），同时考虑低消补差与团购实付口径
-        int newNormalPayable = normalPayable(normal, rate, amt, 0, false);
+        // 校验抹零后不会导致待付为负（超收），同时考虑低消补差、会员价（清活动后真实值）与团购实付口径
+        int newNormalPayable = normalPayable(nz(order.getTotalAmount()) - setPart, rate, amt, 0, effMemberOff, false);
         int minDiff = quote(order).getMinDiff();
         if (newNormalPayable + minDiff < normalPaid(order)) {
             throw exception(PAY_DISCOUNT_INVALID, "抹零金额不能大于当前待付金额");
@@ -760,7 +783,7 @@ public class BarPayService {
         if (floor == null || floor <= BarPositionDO.FLOOR_ANY || reduce <= 0) {
             return false;
         }
-        int normal = Math.max(0, nz(order.getTotalAmount()) - nz(order.getGrouponAmount()));
+        int normal = Math.max(0, nz(order.getTotalAmount()) - nz(order.getGrouponAmount()) - nz(order.getMemberPriceOff()));
         int afterRate = BarGrouponMath.afterRate(normal, rateOf(order));
         long min = ((long) normal * floor + 99) / 100;
         if ((long) afterRate - reduce >= min) {
@@ -839,8 +862,9 @@ public class BarPayService {
             throw exception(SPLIT_ITEMS_EMPTY);
         }
         String mark = ids.stream().map(String::valueOf).collect(Collectors.joining(","));
-        if (requestId != null) {
-            BarPaymentDO done = paymentMapper.selectOne(BarPaymentDO::getRequestId, requestId);
+        String rid = normRid(requestId);
+        if (rid != null) {
+            BarPaymentDO done = paymentMapper.selectOne(BarPaymentDO::getRequestId, rid);
             if (done != null) {
                 if (done.getOrderId().equals(orderId)
                         && Objects.equals(done.getMethod(), BarPaymentDO.METHOD_MEMBER)
@@ -854,7 +878,15 @@ public class BarPayService {
         }
         requireOpen(order);
         requireItemsNotPending(orderId, ids);
+        BarMemberHook hook = memberHook();
+        if (hook == null) {
+            throw exception(PAY_METHOD_INVALID);
+        }
+        if (order.getMemberPriceCardId() != null && !order.getMemberPriceCardId().equals(cardId)) {
+            throw exception(MEMBER_POLICY_EXCEEDED, "本单已绑定其他会员卡享会员价，请使用同一张卡扣款或先取消会员价");
+        }
         int sum = 0;
+        List<BarOrderItemDO> pickedItems = new ArrayList<>(ids.size());
         for (Long id : ids) {
             BarOrderItemDO item = itemMapper.selectById(id);
             int charge = item == null ? 0 : nz(item.getQuantity()) - nz(item.getVoidQuantity()) - nz(item.getGiftQuantity());
@@ -862,13 +894,18 @@ public class BarPayService {
                     || Boolean.TRUE.equals(item.getPaidMark()) || charge <= 0) {
                 throw exception(SPLIT_ITEMS_INVALID);
             }
-            // P0-2b + 0.9.6 #7：会员卡按品扣款精准按待补差额计算（多商品换品副行 swapDiffAmount=0 不回落原价）
+            if (BarMemberPricingService.clampPolicy(item.getMemberPayPolicy()) == BarOrderItemDO.MEMBER_PAY_FORBIDDEN) {
+                throw exception(MEMBER_POLICY_EXCEEDED, "「" + item.getProductName() + "」禁止使用会员卡支付");
+            }
+            pickedItems.add(item);
+            // P0-2b + 0.9.6 #7 + 1.0.5 Batch 4A：按品扣款精准扣减预设优惠与会员价优惠
             sum += Boolean.TRUE.equals(item.getSwapDiffPending())
                     ? nz(item.getSwapDiffAmount())
-                    : nz(item.getUnitPrice()) * charge - nz(item.getPromoOff());
+                    : Math.max(0, nz(item.getUnitPrice()) * charge - nz(item.getPromoOff()) - nz(item.getMemberPriceOff()));
         }
         Quote q = quote(order);
-        int batchRemain = Math.max(0, sum - batchAlreadyPaid(orderId, mark));
+        int alreadyBatch = batchAlreadyPaid(orderId, mark);
+        int batchRemain = Math.max(0, sum - alreadyBatch);
         int dueCap = Math.min(batchRemain, q.getNormalDue());
         if (dueCap <= 0) {
             throw exception(SPLIT_NOTHING_DUE);
@@ -877,11 +914,36 @@ public class BarPayService {
         if (payAmt <= 0 || payAmt > dueCap) {
             throw exception(PAY_DISCOUNT_INVALID, "扣卡金额须大于 0 且不超过本笔待付");
         }
+        // Carbon P0-6：严守全局锁序 bar_order -> bar_shift -> bar_member_card -> 核销一次性验证码，彻底杜绝 AB-BA 死锁与验证码烧毁
+        BarShiftLock.Held held = shiftLock.hold("收款");
+        BarMemberHook.CardBalance bal = hook.lockCardBalance(cardId);
+        if (bal.status() != cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberCardDO.STATUS_ON) {
+            throw exception(MEMBER_CARD_OFF);
+        }
+        // Carbon P1-2 + Helium P1-2：按未缩放原始选集桶 + 本批实扣(pBatch,gBatch) + 本批非卡实付 与整单约束联合求解，彻底消除顺序误拒
+        BarMemberPricingService.Buckets selBuckets = memberPricingService.computeItemSelectionBuckets(pickedItems);
+        int[] batchMemUsed = batchMemberSpendSplit(orderId, mark, hook);
+        int selNonCard = Math.max(0, alreadyBatch - batchMemUsed[0] - batchMemUsed[1]);
+        BarMemberPricingService.Buckets orderBuckets = memberPricingService.computeOrderBuckets(order, q);
+        int[] usedOrder = hook.spendSplitOf(orderId);
+        BarMemberPricingService.CardPayPlan selPlan = BarMemberPricingService.solveJointCardPay(
+                selBuckets, batchMemUsed[0], batchMemUsed[1], selNonCard,
+                orderBuckets, usedOrder[0], usedOrder[1],
+                bal.principal(), bal.gift(), dueCap, payAmt);
+        if (!selPlan.valid()) {
+            throw selPlan.balanceLow()
+                    ? exception(MEMBER_BALANCE_LOW, yuan(bal.total()))
+                    : exception(MEMBER_POLICY_EXCEEDED, selPlan.rejectReason());
+        }
         Long paymentId;
         KEEP_OPEN.set(true);
+        PRE_HELD_SHIFT.set(held);
+        ITEM_MEMBER_SPLIT.set(new int[]{selPlan.fromPrincipal(), selPlan.fromGift()});
         try {
-            paymentId = pay(orderId, BarPaymentDO.METHOD_MEMBER, payAmt, null, false, requestId, cardId, verifyBeforeNewPay);
+            paymentId = pay(orderId, BarPaymentDO.METHOD_MEMBER, payAmt, null, false, rid, cardId, verifyBeforeNewPay);
         } finally {
+            ITEM_MEMBER_SPLIT.remove();
+            PRE_HELD_SHIFT.remove();
             KEEP_OPEN.remove();
         }
         // 无论全额或部分扣卡均记录 markItems，确保 paidMethodsByItem 准确保留「会员卡」渠道且后续余款不重收；
@@ -951,11 +1013,49 @@ public class BarPayService {
         if (amount == null || amount <= 0 || amount > q.getNormalDue()) {
             throw normalTooMuch(order, q);
         }
-        // 所有前置校验通过、确认非重试且可入账后，再校验并消费一次性验证码（P1-5）
+        boolean scan = isScan(method);
+        // Carbon P0-6：钱当场到账（含会员卡/现金）必须先按住班次（bar_shift FOR SHARE），再锁 bar_member_card（FOR UPDATE），
+        // 最后核销一次性短信验证码，严守全仓 bar_order -> bar_shift -> bar_member_card 锁序，防死锁重试烧毁验证码
+        BarShiftLock.Held held = null;
+        if (!scan) {
+            held = PRE_HELD_SHIFT.get();
+            if (held == null) {
+                held = shiftLock.hold("收款");
+            }
+        }
+        // 1.0.5 Batch 4A（4A 混单 4 桶会员卡扣款）：在消费验证码与落收款前锁卡并完成 4 桶整数求解
+        int memberFromPrincipal = 0;
+        int memberFromGift = 0;
+        if (member) {
+            int[] preSplit = ITEM_MEMBER_SPLIT.get();
+            if (preSplit != null) {
+                memberFromPrincipal = preSplit[0];
+                memberFromGift = preSplit[1];
+            } else {
+                if (order.getMemberPriceCardId() != null && !order.getMemberPriceCardId().equals(memberCardId)) {
+                    throw exception(MEMBER_POLICY_EXCEEDED, "本单已绑定其他会员卡享会员价，请使用同一张卡扣款或先取消会员价");
+                }
+                BarMemberHook.CardBalance bal = memberHook.lockCardBalance(memberCardId);
+                if (bal.status() != cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberCardDO.STATUS_ON) {
+                    throw exception(MEMBER_CARD_OFF);
+                }
+                BarMemberPricingService.Buckets buckets = memberPricingService.computeOrderBuckets(order, q);
+                int[] used = memberHook.spendSplitOf(orderId);
+                BarMemberPricingService.CardPayPlan plan = BarMemberPricingService.solveCardPay(
+                        buckets, used[0], used[1], bal.principal(), bal.gift(), q.getNormalDue(), amount);
+                if (!plan.valid()) {
+                    throw plan.balanceLow()
+                            ? exception(MEMBER_BALANCE_LOW, yuan(bal.total()))
+                            : exception(MEMBER_POLICY_EXCEEDED, plan.rejectReason());
+                }
+                memberFromPrincipal = plan.fromPrincipal();
+                memberFromGift = plan.fromGift();
+            }
+        }
+        // 所有前置锁与校验通过、确认非重试且可入账后，再校验并消费一次性验证码（P1-5 + Carbon P0-6）
         if (verifyBeforeNewPay != null) {
             verifyBeforeNewPay.run();
         }
-        boolean scan = isScan(method);
         BarPaymentDO payment = new BarPaymentDO();
         payment.setOrderId(orderId);
         payment.setMethod(method);
@@ -972,8 +1072,6 @@ public class BarPayService {
         payment.setRequestId(rid);
         payment.setMemberCardId(member ? memberCardId : null);
         if (!scan) {
-            // 钱当场到了：按住班次（没班自动开一班），记下这笔钱属于哪一班、哪个营业日
-            BarShiftLock.Held held = shiftLock.hold("收款");
             payment.setPaidAt(LocalDateTime.now());
             payment.setShiftId(held.id());
             payment.setBizDate(held.bizDate());
@@ -984,8 +1082,8 @@ public class BarPayService {
             throw exception(REQUEST_ID_REUSED);
         }
         if (member) {
-            // 卡里的钱在同一个事务里扣：余额不够这里报错，上面那笔收款跟着回滚
-            memberHook.deduct(memberCardId, amount, payment, payment.getShiftId(), payment.getBizDate());
+            // 卡里的钱在同一个事务里按 4A 求解结果精确拆扣本金/赠金
+            memberHook.deductSplit(memberCardId, memberFromPrincipal, memberFromGift, payment, payment.getShiftId(), payment.getBizDate());
         }
         if (!scan) {
             received(order, amount, clearTable);
@@ -1381,6 +1479,11 @@ public class BarPayService {
      */
     public Long refund(Long paymentId, Integer amount, String reason, String requestId,
                        List<BarShareService.Line> lines, Boolean prorate, RefundPrep prep) {
+        return refund(paymentId, amount, reason, requestId, lines, prorate, prep, null);
+    }
+
+    public Long refund(Long paymentId, Integer amount, String reason, String requestId,
+                       List<BarShareService.Line> lines, Boolean prorate, RefundPrep prep, Boolean principalFirst) {
         BarPaymentDO asked = requirePayment(paymentId);
         Long orderId = asked.getOrderId();
         boolean byItem = lines != null && !lines.isEmpty();
@@ -1467,11 +1570,31 @@ public class BarPayService {
                 if (channelTicket != null) {
                     channelHook().afterRefundRecorded(channelTicket, refund.getId());
                 }
-                // 0.6.0 扣卡的那一笔退款：钱原路退回卡里（同一个事务）
+                // 0.6.0 & 1.0.5 Batch 4A（Carbon P1-1 + Helium P1-7）：扣卡退款原路退回卡里；
+                // 结清前支持显式 principalFirst 或自动破局选择先退本金，彻底消除退 B1 品项时的退卡死锁
                 if (Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(payment.getMethod())) {
                     BarMemberHook memberHook = memberHook();
                     if (memberHook != null) {
-                        memberHook.giveBack(payment, amount, held.id(), held.bizDate());
+                        boolean pFirst = false;
+                        if (!settled) {
+                            if (Boolean.TRUE.equals(principalFirst)) {
+                                pFirst = true;
+                            } else if (principalFirst == null) {
+                                int[] used = memberHook.spendSplitOf(orderId);
+                                int[] payLeft = memberHook.spendSplitOfPayments(List.of(payment.getId()));
+                                BarMemberPricingService.Buckets curB = memberPricingService.computeOrderBuckets(order, quote(order));
+                                int gDef = Math.min(Math.max(0, payLeft[1]), amount);
+                                int pDef = amount - gDef;
+                                int pAlt = Math.min(Math.max(0, payLeft[0]), amount);
+                                int gAlt = amount - pAlt;
+                                boolean defOk = BarMemberPricingService.checkBucketInvariants(curB, used[0] - pDef, used[1] - gDef);
+                                boolean altOk = BarMemberPricingService.checkBucketInvariants(curB, used[0] - pAlt, used[1] - gAlt);
+                                if ((!defOk && altOk) || (used[0] > curB.maxP() && pAlt > pDef)) {
+                                    pFirst = true;
+                                }
+                            }
+                        }
+                        memberHook.giveBack(payment, amount, pFirst, held.id(), held.bizDate());
                     }
                 }
                 // 按杯退：退款金额按勾的这几样各自的值摊开（上面算好的 parts），每样酒记一条，记下点单人（扣谁的业绩）
@@ -1822,6 +1945,10 @@ public class BarPayService {
      * allowOverpaid=true（0.8.0 #5 退品审核通过）：允许退品后出现待退金额（normalDue < 0），由收银员后续在「去退款」面板手工按原渠道退回，不在此处抛异常也不自动结清。
      */
     public void afterTotalChanged(BarOrderDO order, boolean preview, boolean allowOverpaid) {
+        // 1.0.5 Batch 4A（3A）：任何合计/优惠变化均先同步重算会员价，杜绝漂移
+        if (order.getMemberPriceCardId() != null || nz(order.getMemberPriceOff()) > 0) {
+            memberPricingService.recalcMemberPrice(order);
+        }
         autoLower(order);
         voucherFit.fit(order);
         if (BarSettleService.inReopen(order)) {
@@ -1834,9 +1961,193 @@ public class BarPayService {
             }
             throw overpaidAfterChange(order, q);
         }
+        // 1.0.5 Batch 4A（Helium P0-1 + Carbon P0-1）：只要 normalDue >= 0，无论是否 allowOverpaid 都强校 4 桶不等式，
+        // 严禁借退品/换品审批把已扣会员卡额转嫁到 B3 禁卡品或 B1 仅本金品
+        requireBucketInvariants(order, q);
         if (q.getRemaining() == 0 && q.getPaid() > 0 && !preview && !allowOverpaid) {
             close(order, false);
         }
+    }
+
+    /** 1.0.5 Batch 4A：统一 4 桶不变量闸门（供 afterTotalChanged / close / waiveMinSpend / merge / transfer 共用） */
+    void requireBucketInvariants(BarOrderDO order) {
+        if (order == null || order.getId() == null) return;
+        requireBucketInvariants(order, quote(order));
+    }
+
+    private void requireBucketInvariants(BarOrderDO order, Quote q) {
+        BarMemberHook hook = memberHook();
+        if (hook == null || order == null || order.getId() == null) {
+            return;
+        }
+        int[] used = hook.spendSplitOf(order.getId());
+        if (used[0] + used[1] > 0) {
+            BarMemberPricingService.Buckets b = memberPricingService.computeOrderBuckets(order, q);
+            if (!BarMemberPricingService.checkBucketInvariants(b, used[0], used[1])) {
+                throw exception(MEMBER_POLICY_EXCEEDED, "该操作会使已扣会员卡金额超出可刷品项，请先退卡");
+            }
+        }
+    }
+
+    private int[] batchMemberSpendSplit(Long orderId, String mark, BarMemberHook hook) {
+        if (hook == null || mark == null || mark.isBlank()) {
+            return new int[]{0, 0};
+        }
+        List<Long> payIds = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                        .eq(BarPaymentDO::getOrderId, orderId)
+                        .eq(BarPaymentDO::getMethod, BarPaymentDO.METHOD_MEMBER)
+                        .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
+                        .eq(BarPaymentDO::getMarkItems, mark))
+                .stream().map(BarPaymentDO::getId).toList();
+        return hook.spendSplitOfPayments(payIds);
+    }
+
+    /**
+     * 1.0.5 Batch 4A（3A 结账动态会员价）：绑定/取消绑定会员卡启用动态会员价（cardId=null 表示取消会员价）。
+     * 严守：仅替换 SKU 底价不打折做法加价、与预设优惠同行取更低不叠加、已按品结清禁切换、不静默砍手动减免、满足已收款与 4 桶不等式。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Quote applyMemberPrice(Long orderId, Long cardId) {
+        BarOrderDO order = lockOpenOrder(orderId);
+        requireNoPending(orderId);
+        long paidItemCount = itemMapper.selectCount(new LambdaQueryWrapperX<BarOrderItemDO>()
+                .eq(BarOrderItemDO::getOrderId, orderId)
+                .eq(BarOrderItemDO::getPaidMark, true));
+        if (paidItemCount > 0) {
+            throw exception(MEMBER_PRICE_LOCKED, "本单已有按品结清明细，暂不支持切换会员价");
+        }
+        BarMemberHook hook = memberHook();
+        if (cardId != null) {
+            if (hook == null) {
+                throw exception(PAY_METHOD_INVALID);
+            }
+            BarMemberHook.CardBalance bal = hook.lockCardBalance(cardId);
+            if (bal.status() != cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberCardDO.STATUS_ON) {
+                throw exception(MEMBER_CARD_OFF);
+            }
+            List<BarPaymentDO> memPays = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                    .eq(BarPaymentDO::getOrderId, orderId)
+                    .eq(BarPaymentDO::getMethod, BarPaymentDO.METHOD_MEMBER)
+                    .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED));
+            for (BarPaymentDO mp : memPays) {
+                if (nz(mp.getAmount()) - nz(mp.getRefundedAmount()) > 0
+                        && mp.getMemberCardId() != null && !mp.getMemberCardId().equals(cardId)) {
+                    throw exception(MEMBER_PRICE_LOCKED, "本单已用其他会员卡扣款，请先退卡再切换会员价");
+                }
+            }
+        }
+        Long prevCardId = order.getMemberPriceCardId();
+        int prevOff = nz(order.getMemberPriceOff());
+        orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                .eq(BarOrderDO::getId, orderId)
+                .set(BarOrderDO::getMemberPriceCardId, cardId));
+        order.setMemberPriceCardId(cardId);
+        memberPricingService.recalcMemberPrice(order);
+
+        int normalAfterMember = Math.max(0, nz(order.getTotalAmount()) - nz(order.getGrouponAmount()) - nz(order.getMemberPriceOff()));
+        int afterRate = BarGrouponMath.afterRate(normalAfterMember, rateOf(order));
+        if (nz(order.getReduceAmount()) > afterRate) {
+            throw exception(MEMBER_PRICE_LOCKED, "已设减免大于会员价后金额，请先调整减免");
+        }
+        voucherFit.fit(order);
+        Quote q = quote(order);
+        if (!BarSettleService.inReopen(order) && q.getNormalDue() < 0) {
+            throw exception(MEMBER_PRICE_LOCKED, "已收金额超过改价后应付金额，请先退款");
+        }
+        requireBucketInvariants(order, q);
+        if (!Objects.equals(prevCardId, cardId)) {
+            String beforeText = prevCardId == null ? "无会员价" : "会员价(省 ¥" + yuan(prevOff) + ")";
+            String afterText = cardId == null ? "取消会员价" : "会员价(省 ¥" + yuan(nz(order.getMemberPriceOff())) + ")";
+            discountLogService.log(orderId, BarOrderDiscountLogDO.ACTION_MEMBER_PRICE,
+                    beforeText, afterText, SecurityFrameworkUtils.getLoginUserId());
+        }
+        return q;
+    }
+
+    /** 1.0.5 Batch 4A（3A + 4A 只读预览）：与 pay / payMemberItems 共享同一套多拟阵联合求解与拦截口径 */
+    public MemberPayPreview previewMemberPay(Long orderId, Long cardId, List<Long> itemIds) {
+        BarOrderDO order = orderMapper.selectById(orderId);
+        if (order == null) {
+            throw exception(ORDER_NOT_EXISTS);
+        }
+        Quote q = quote(order);
+        BarMemberHook hook = memberHook();
+        int availP = 0, availG = 0;
+        boolean cardOff = false;
+        if (cardId != null && hook != null) {
+            BarMemberHook.CardBalance bal = hook.readCardBalance(cardId);
+            cardOff = bal.status() != cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberCardDO.STATUS_ON;
+            availP = bal.principal();
+            availG = bal.gift();
+        }
+        boolean cardConflict = cardId != null && order.getMemberPriceCardId() != null
+                && !order.getMemberPriceCardId().equals(cardId);
+        int[] used = hook == null ? new int[]{0, 0} : hook.spendSplitOf(orderId);
+        BarMemberPricingService.Buckets orderBuckets = memberPricingService.computeOrderBuckets(order, q);
+        BarMemberPricingService.Buckets displayBuckets;
+        int due;
+        BarMemberPricingService.CardPayPlan plan;
+        String overrideReject = null;
+        if (itemIds != null && !itemIds.isEmpty()) {
+            List<Long> cleanIds = itemIds.stream().filter(Objects::nonNull).distinct().sorted().toList();
+            String mark = cleanIds.stream().map(String::valueOf).collect(Collectors.joining(","));
+            List<BarOrderItemDO> picked = cleanIds.isEmpty() ? List.of()
+                    : itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                    .eq(BarOrderItemDO::getOrderId, orderId).in(BarOrderItemDO::getId, cleanIds));
+            displayBuckets = memberPricingService.computeItemSelectionBuckets(picked);
+            int already = batchAlreadyPaid(orderId, mark);
+            due = Math.min(Math.max(0, displayBuckets.total() - already), Math.max(0, q.getNormalDue()));
+            if (displayBuckets.hasForbidden()) {
+                overrideReject = "所选商品含禁止使用会员卡支付的品项，请取消勾选禁卡商品或改用其他支付方式";
+                plan = new BarMemberPricingService.CardPayPlan(0, 0, 0, 0, false, 0, 0, overrideReject, false);
+            } else {
+                int[] batchMemUsed = batchMemberSpendSplit(orderId, mark, hook);
+                int selNonCard = Math.max(0, already - batchMemUsed[0] - batchMemUsed[1]);
+                plan = BarMemberPricingService.solveJointCardPay(
+                        displayBuckets, batchMemUsed[0], batchMemUsed[1], selNonCard,
+                        orderBuckets, used[0], used[1], availP, availG, due, null);
+            }
+        } else {
+            displayBuckets = orderBuckets;
+            due = Math.max(0, q.getNormalDue());
+            plan = BarMemberPricingService.solveCardPay(
+                    orderBuckets, used[0], used[1], availP, availG, due, null);
+        }
+        int maxPay = (cardOff || cardConflict || overrideReject != null) ? 0 : plan.maxPayable();
+        int defP = 0, defG = 0;
+        if (maxPay > 0 && plan.valid()) {
+            defP = plan.fromPrincipal();
+            defG = plan.fromGift();
+        }
+        int potentialOff = order.getMemberPriceCardId() != null
+                ? nz(order.getMemberPriceOff())
+                : memberPricingService.previewPotentialMemberPriceOff(order);
+        String rejectReason = cardOff ? "这张会员卡已停用"
+                : cardConflict ? "本单已绑定其他会员卡享会员价，请使用同一张卡扣款或先取消会员价"
+                : overrideReject != null ? overrideReject
+                : (maxPay <= 0 ? plan.rejectReason() : null);
+        MemberPayPreview out = new MemberPayPreview();
+        out.setOrderId(orderId);
+        out.setDue(due);
+        out.setMaxPayable(maxPay);
+        out.setCapAll(plan.capAll());
+        out.setCapPrincipal(plan.capPrincipal());
+        out.setCapGift(plan.capGift());
+        out.setB0(displayBuckets.b0());
+        out.setB1(displayBuckets.b1());
+        out.setB2(displayBuckets.b2());
+        out.setB3(displayBuckets.b3());
+        out.setPUsed(used[0]);
+        out.setGUsed(used[1]);
+        out.setDefaultFromPrincipal(defP);
+        out.setDefaultFromGift(defG);
+        out.setHasForbidden(displayBuckets.hasForbidden());
+        out.setHasRestricted(displayBuckets.hasRestricted());
+        out.setMemberPriceCardId(order.getMemberPriceCardId());
+        out.setCurrentMemberPriceOff(nz(order.getMemberPriceOff()));
+        out.setPotentialMemberPriceOff(potentialOff);
+        out.setRejectReason(rejectReason);
+        return out;
     }
 
     /**
@@ -1987,6 +2298,9 @@ public class BarPayService {
 
     /** 这一次收款收齐了也先不结清（按品分账、客人扫码自己付）。只在当前这一次调用里有效 */
     private static final ThreadLocal<Boolean> KEEP_OPEN = new ThreadLocal<>();
+    /** 1.0.5 Batch 4A：按品扣卡向内部 pay() 传递已校验的 (fromPrincipal, fromGift) */
+    private static final ThreadLocal<int[]> ITEM_MEMBER_SPLIT = new ThreadLocal<>();
+    private static final ThreadLocal<BarShiftLock.Held> PRE_HELD_SHIFT = new ThreadLocal<>();
 
     /** 收齐了（还差是 0、单点没多收，也就是每一份套餐都收了自己的券）就结清。调用前这张单必须已经锁住 */
     private void closeIfDone(BarOrderDO order, boolean clearTable) {
@@ -2009,6 +2323,8 @@ public class BarPayService {
         if (q.getRemaining() != 0 || q.getNormalDue() < 0) {
             throw exception(PAY_NOT_SETTLED, yuan(Math.max(0, q.getRemaining())));
         }
+        // Carbon P0-1 + Helium P0-1：结清总闸门强校 4 桶不变量（封死反结账、免低消、退换品、转单等一切绕过通道）
+        requireBucketInvariants(order, q);
         // 1.0.3 Carbon P1-#3：所有结清出口（含折扣/减免/抹零/免低消/反结账结清）统一释放换品待补差标记，防永久卡死待清台
         releasePendingSwapItems(order);
         // 0.9.6 #4 结清/签单收尾前释放全部待出票未结批次
@@ -2106,7 +2422,7 @@ public class BarPayService {
     private ServiceException overpaidAfterChange(BarOrderDO order, Quote q) {
         int voucherPrice = couponQuery.activeVouchers(order.getId()).stream().mapToInt(v -> nz(v.getAmount())).sum();
         int normalPaid = q.getPaid() - q.getGrouponPaid();
-        int nw = normalPayable(q.getTotal() - q.getGrouponAmount(), q.getDiscountRate(), q.getReduceAmount(), q.getPromoOff(), q.isWipeZero());
+        int nw = normalPayable(q.getTotal() - q.getGrouponAmount(), q.getDiscountRate(), q.getReduceAmount(), q.getPromoOff(), q.getMemberPriceOff(), q.isWipeZero());
         // 单点部分只收了代金券：售价都抵不满了，只能先退券
         if (voucherPrice > 0 && normalPaid - voucherPrice <= 0) {
             return exception(GROUPON_VOUCHER_UNCOVERED, yuan(voucherPrice), yuan(nw));
@@ -2657,6 +2973,10 @@ public class BarPayService {
         // 若存在超收（如全退后免低消暴露待退额），保持 STATUS_OPEN 由收银员原路退款
         if (!BarSettleService.inReopen(order)) {
             Quote q = quote(order);
+            if (q.getNormalDue() >= 0) {
+                // Carbon P0-1：免低消后若已扣会员卡额超出剩余可刷品项（如低消补差原占 B1 被免掉、单上只剩 B3 禁卡品），拦停要求先退卡
+                requireBucketInvariants(order, q);
+            }
             if (q.getNormalDue() == 0 && q.getRemaining() == 0 && q.getPaid() > 0 && q.getPaid() <= q.getPayable() && q.getTotal() > 0) {
                 close(order, false);
             }
@@ -2706,7 +3026,7 @@ public class BarPayService {
             }
             sum += Boolean.TRUE.equals(item.getSwapDiffPending())
                     ? nz(item.getSwapDiffAmount())
-                    : nz(item.getUnitPrice()) * charge - nz(item.getPromoOff());
+                    : Math.max(0, nz(item.getUnitPrice()) * charge - nz(item.getPromoOff()) - nz(item.getMemberPriceOff()));
         }
         Quote q = quote(order);
         int batchRemain = Math.max(0, sum - batchAlreadyPaid(orderId, mark));
@@ -2781,7 +3101,7 @@ public class BarPayService {
             }
             sum += Boolean.TRUE.equals(item.getSwapDiffPending())
                     ? nz(item.getSwapDiffAmount())
-                    : nz(item.getUnitPrice()) * charge - nz(item.getPromoOff());
+                    : Math.max(0, nz(item.getUnitPrice()) * charge - nz(item.getPromoOff()) - nz(item.getMemberPriceOff()));
         }
         Quote q = quote(order);
         int batchRemain = Math.max(0, sum - batchAlreadyPaid(orderId, mark));
@@ -3635,6 +3955,9 @@ public class BarPayService {
         private int reduceAmount;
         /** 预设优惠（打折、满减）让掉多少（整改 D）。只让单点部分；用着手动折扣时是 0 */
         private int promoOff;
+        /** 1.0.5 Batch 4A（3A）：启用动态会员价绑定的会员卡 ID 及会员价优惠总额（分） */
+        private Long memberPriceCardId;
+        private int memberPriceOff;
         /** 抹零。只抹单点部分 */
         private boolean wipeZero;
         /** 优惠 = 打折 + 减免 + 预设优惠 + 抹零（= 单点部分 − 单点应收），团购优惠不算在里面 */
@@ -3711,6 +4034,31 @@ public class BarPayService {
         private int couponCount;
         /** 第几轮点的 */
         private Integer batchNo;
+    }
+
+    /** 1.0.5 Batch 4A（3A + 4A）：会员卡扣款前只读预览（4 桶上限 + 本/赠推荐拆分 + 会员价省额） */
+    @Data
+    public static class MemberPayPreview {
+        private Long orderId;
+        private int due;
+        private int maxPayable;
+        private int capAll;
+        private int capPrincipal;
+        private int capGift;
+        private int b0;
+        private int b1;
+        private int b2;
+        private int b3;
+        private int pUsed;
+        private int gUsed;
+        private int defaultFromPrincipal;
+        private int defaultFromGift;
+        private boolean hasForbidden;
+        private boolean hasRestricted;
+        private Long memberPriceCardId;
+        private int currentMemberPriceOff;
+        private int potentialMemberPriceOff;
+        private String rejectReason;
     }
 
 }

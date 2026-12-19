@@ -95,6 +95,15 @@ public class BarProductSaveReqVO {
     private Integer sort = 0;
     /** 1.0.5 Batch 3：关联的做法组 ID 列表（null=不修改原关联，空列表=清空关联） */
     private List<Long> recipeGroupIds;
+    /** 1.0.5 Batch 4A（5A）：商品级服务员提成（null=不修改；0=跟随全店无单设；1=固定分/份；2=按实收比例万分之几；仅店主可改） */
+    @Min(0) @Max(2)
+    private Integer commissionMode;
+    /** 固定提成金额（分/份，commissionMode=1 时生效） */
+    @Min(0) @Max(1_000_000)
+    private Integer commissionAmount;
+    /** 比例提成万分之几（0~5000 步长 50，commissionMode=2 时生效） */
+    @Min(0) @Max(5000)
+    private Integer commissionRateBp;
 
     @Data
     public static class SkuSaveVO {

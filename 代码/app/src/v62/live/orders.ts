@@ -366,7 +366,10 @@ export function calcCheckoutMetrics() {
     const splitGroupDue = pickedGroups.length
       ? Math.min(yuan(info.setDue || 0), pickedGroups.reduce((s: number, i: any) => s + (Number(i.price) || 0) * Math.max(1, (Number(i.qty) || 1) - (Number(i._couponCount) || 0)), 0))
       : 0
-    const raw = picked.reduce((s: number, i: any) => s + (i.swapDiffPending ? (Number(i.swapDiffAmount) || 0) : i.price * i.qty), 0)
+    const rawFen = picked.reduce((s: number, i: any) => s + (i.swapDiffPending
+      ? fen(Number(i.swapDiffAmount) || 0)
+      : Math.max(0, fen(i.price) * i.qty - (Number(i._promoOff) || 0) - (Number(i._memberPriceOff) || 0))), 0)
+    const raw = yuan(rawFen)
     const ids = picked.map((i: any) => Number(i._id)).filter((n: number) => n > 0).sort((a: number, b: number) => a - b)
     const mark = ids.join(',')
     const batchPaidFen = mark && Array.isArray(info.payments)

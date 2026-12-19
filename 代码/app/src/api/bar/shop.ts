@@ -148,6 +148,10 @@ export interface ShopProductBody {
   allowQrOrder?: boolean
   /** 1.0.5 Batch 1 出品档口：1 吧台 2 厨房/小吃 3 前厅/水吧 */
   stationId?: number
+  /** 1.0.5 Batch 4A（5A）：商品级服务员提成（0 跟随全店 / 1 固定分 / 2 按比例万分之几；仅店主可改） */
+  commissionMode?: number
+  commissionAmount?: number
+  commissionRateBp?: number
 }
 
 export interface ShopProductBatchBody {
@@ -164,6 +168,9 @@ export interface ShopProductBatchBody {
   countMktPerf?: boolean
   countMinSpend?: boolean
   memberPayPolicy?: number
+  commissionMode?: number
+  commissionAmount?: number
+  commissionRateBp?: number
 }
 
 export const createShopProduct = (body: ShopProductBody) => request<number>('POST', '/bar/product/create', body)

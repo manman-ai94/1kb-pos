@@ -222,7 +222,8 @@ public class BarDigestService {
         // "优惠"拆成两部分看（加起来就是 promo）：结清记录里的打折满减（给的、冲回的分开），剩下的是按优惠送的酒
         // （送了又退的冲掉，就是 promoUsage 里赠送记录那部分）
         int promoGift = promo - (offs.promo[GIVEN] - offs.promo[BACK]);
-        int offAmount = discounts.getRateAmount() + discounts.getReduceAmount() + discounts.getWipeAmount() + promo;
+        int offAmount = discounts.getRateAmount() + discounts.getReduceAmount() + discounts.getWipeAmount()
+                + discounts.getMemberPriceAmount() + promo;
         int grouponOff = offs.groupon[GIVEN] - offs.groupon[BACK];
         d.setOffAmount(offAmount);
         d.setGrouponOff(grouponOff);
@@ -235,6 +236,7 @@ public class BarDigestService {
         both(given, back, "打折", offs.rate);
         both(given, back, "减免", offs.reduce);
         both(given, back, "抹零", offs.wipe);
+        both(given, back, "会员价", offs.member);
         // 按优惠送的酒是负的（送在前一天、退在这一天）：那杯已经算在退单里，跟手动赠送一样不写，也不说成反结账冲回
         both(given, back, "优惠", new int[]{offs.promo[GIVEN] + Math.max(promoGift, 0), offs.promo[BACK]});
         List<String> money = new ArrayList<>();
@@ -360,6 +362,7 @@ public class BarDigestService {
             if (s.getPromoId() != null) {
                 o.promo[side] += Math.max(nz(s.getPromoOff()), 0);
             }
+            o.member[side] += Math.max(nz(s.getMemberPriceOff()), 0);
             o.groupon[side] += Math.max(nz(s.getGrouponOff()), 0);
         }
         return o;
@@ -375,6 +378,7 @@ public class BarDigestService {
         final int[] reduce = new int[2];
         final int[] wipe = new int[2];
         final int[] promo = new int[2];
+        final int[] member = new int[2];
         final int[] groupon = new int[2];
     }
 

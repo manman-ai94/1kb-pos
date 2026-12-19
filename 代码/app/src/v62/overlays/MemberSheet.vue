@@ -7,7 +7,7 @@ defineOptions({ options: { virtualHost: true } })
 // - #15 充值成功后即时同步当台充值订单并显示在桌台「充值」里
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { state as coreState, tmp, fmt, showToast, closeOverlay, openOverlay } from '../core'
-import { live, memberSearch, tableCustomerPhone, findTableMemberCard, memberTopupNow, memberSendSms, memberPayNow, memberTxns, memberCanUndo, memberUndoNow, memberPresets, refreshTables } from '../live'
+import { live, memberSearch, memberPreviewPayNow, memberApplyPriceNow, tableCustomerPhone, findTableMemberCard, memberTopupNow, memberSendSms, memberPayNow, memberTxns, memberCanUndo, memberUndoNow, memberPresets, refreshTables } from '../live'
 import { payNormal, recordPartialTender } from '../logic/checkout'
 import { buildStaffChoices, filterStaffChoices, type StaffChoice } from '../logic/staffSearch'
 
@@ -59,6 +59,7 @@ async function undo(t: any) {
   confirmId.value = 0
   if (c) { picked.value = c; cards.value = [c] }
   await loadTx()
+  if (props.mode === 'pay') await refreshPayPreview()
 }
 
 const q = ref('')
@@ -137,6 +138,7 @@ onMounted(async () => {
           if (card.phone && /^1\d{10}$/.test(String(card.phone))) q.value = String(card.phone)
           autoPhoneHint.value = paying.value ? '已自动带出本桌会员卡，可直接验证码扣款' : '已自动带出本桌会员信息'
           syncPayAmtDefault()
+          await refreshPayPreview()
         } else if (tc.phone) {
           searched.value = true
           autoPhoneHint.value = '已自动填入本桌客人手机号'
@@ -146,6 +148,9 @@ onMounted(async () => {
       } else if (tc.tail) {
         autoPhoneHint.value = `本桌仅登记尾号 ${tc.tail}，请核对并输入完整 11 位手机号查卡`
       }
+    }
+    if (paying.value && !picked.value) {
+      await refreshPayPreview()
     }
   } else if (targetTid) {
     const tbl = (state.tables || []).find((x: any) => x.id === targetTid)
@@ -178,9 +183,41 @@ const val = (e: any) => String((e && e.detail && e.detail.value) || '')
 const fullPhone = computed(() => /^1\d{10}$/.test(q.value.trim()))
 const pri = computed(() => Number(amount.value) || 0)
 const gif = computed(() => Number(gift.value) || 0)
-// 0.8.0 #13 会员卡扣款支持手动输入自定义扣款金额（上限为 min(卡余额, 待付金额)）
+// 0.8.0 #13 & 1.0.5 Batch 4A（3A 会员价 + 4A 4 桶上限）：实时拉取后端权威预览，绝不让吧员自己算桶
 const payAmtInput = ref<string>('')
-const maxTake = computed(() => (picked.value ? Math.max(0, Math.round(Math.min(Number(picked.value.balance) || 0, Number(props.due) || 0) * 100) / 100) : 0))
+const payPreview = ref<any>(null)
+let previewSeq = 0
+async function refreshPayPreview() {
+  if (!live.on || !paying.value) { payPreview.value = null; return }
+  const seq = ++previewSeq
+  const res = await memberPreviewPayNow(picked.value ? picked.value.id : null)
+  if (seq !== previewSeq) return
+  payPreview.value = res
+  if (picked.value) syncPayAmtDefault()
+}
+const effDue = computed(() => {
+  if (live.on && payPreview.value && payPreview.value.due != null) {
+    return Math.round(Number(payPreview.value.due)) / 100
+  }
+  return Number(props.due) || 0
+})
+const maxTake = computed(() => {
+  if (!picked.value) return 0
+  if (live.on && payPreview.value) {
+    return Math.max(0, Math.round(Number(payPreview.value.maxPayable || 0)) / 100)
+  }
+  return Math.max(0, Math.round(Math.min(Number(picked.value.balance) || 0, effDue.value) * 100) / 100)
+})
+const memPriceBoundHere = computed(() => !!(picked.value && payPreview.value && Number(payPreview.value.memberPriceCardId) === Number(picked.value.id)))
+const memPriceBoundOther = computed(() => !!(picked.value && payPreview.value && payPreview.value.memberPriceCardId && Number(payPreview.value.memberPriceCardId) !== Number(picked.value.id)))
+const memPriceBoundAny = computed(() => !!(payPreview.value && payPreview.value.memberPriceCardId))
+const memPriceOffYuan = computed(() => (payPreview.value ? Math.round(Number(payPreview.value.currentMemberPriceOff || 0)) / 100 : 0))
+const memPotentialOffYuan = computed(() => (payPreview.value ? Math.round(Number(payPreview.value.potentialMemberPriceOff || 0)) / 100 : 0))
+async function toggleMemberPrice(enable: boolean) {
+  if (enable && !picked.value) return
+  const ok = await memberApplyPriceNow(enable ? picked.value.id : null)
+  if (ok) await refreshPayPreview()
+}
 const payAmtOver = computed(() => {
   const raw = Number(payAmtInput.value)
   return Number.isFinite(raw) && raw > maxTake.value + 0.001
@@ -210,8 +247,12 @@ async function search() {
   if (picked.value) {
     name.value = picked.value.name || ''
     syncPayAmtDefault()
+    refreshPayPreview()
   } else {
+    previewSeq++
     payAmtInput.value = ''
+    payPreview.value = null
+    if (paying.value && live.on) refreshPayPreview()
   }
 }
 
@@ -220,15 +261,18 @@ function pick(c: any) {
   showTx.value = false; txns.value = []; confirmId.value = 0
   smsCode.value = ''; smsHint.value = ''
   syncPayAmtDefault()
+  refreshPayPreview()
 }
 
 function onPhoneInput(e: any) {
+  previewSeq++
   q.value = val(e)
   picked.value = null
   searched.value = false
   smsCode.value = ''
   smsHint.value = ''
   payAmtInput.value = ''
+  payPreview.value = null
 }
 
 async function topup() {
@@ -245,7 +289,7 @@ async function topup() {
       if (showTx.value) await loadTx()
       if (props.mode === 'pay') {
         mode.value = 'pay'
-        syncPayAmtDefault()
+        await refreshPayPreview()
       } else if (tableSel.value) {
         // 0.9.5 #2 桌台内充值完成后自动跳回该桌「充值（黄色）」模块展示刚充的订单
         state.activeTableId = tableSel.value
@@ -377,7 +421,7 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
             <view class="min-w-0">
               <view class="flex items-center gap-1.5">
                 <text v-if="!paying" class="px-2 py-0.5 rounded-full text-[10px] font-mono-num bg-white/[0.08] text-[#CFD6E6] border border-white/[0.12] shrink-0" data-qa="member-table-badge">{{ tableSel ? tableSel + ' 桌' : '吧台' }}</text>
-                <text class="text-sm font-semibold text-[#F4F6FA] truncate">{{ paying ? '会员卡扣款 · ' + fmt(due) : '会员储值充值' }}</text>
+                <text class="text-sm font-semibold text-[#F4F6FA] truncate">{{ paying ? '会员卡扣款 · ' + fmt(effDue) : '会员储值充值' }}</text>
               </view>
               <view class="text-[10px] text-[#8E93A4] mt-0.5 truncate">{{ paying ? '输入手机号查余额 · 短信验证码核验扣款' : '直接关联本桌与营销业绩 · 无卡自动建卡' }}</view>
             </view>
@@ -445,20 +489,40 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
         </view>
       </view>
 
-      <!-- #13 #14 扣卡模式：查出余额 + 自定义扣款金额 + 接短信验证码 + 扣除余额 -->
+      <!-- #13 #14 & 1.0.5 Batch 4A 扣卡模式：3A 动态会员价一键启停 + 4A 四桶限卡预览 + 验证码扣款 -->
       <template v-if="paying">
+        <!-- 3A 结账动态会员价条（未选卡时若本单已绑会员价也支持一键取消） -->
+        <view v-if="live.on && (memPriceBoundAny || (picked && memPotentialOffYuan > 0))" class="p-3 rounded-2xl bg-white/[0.04] border border-white/[0.1] flex items-center justify-between gap-2" data-qa="member-price-bar">
+          <view class="min-w-0">
+            <view class="text-xs text-[#F3F4F8] font-medium">
+              {{ memPriceBoundHere ? '已享会员价 · 省 ' + fmt(memPriceOffYuan) : memPriceBoundOther ? '本单已绑其他会员卡享会员价' : memPriceBoundAny ? '本单已享会员价 · 省 ' + fmt(memPriceOffYuan) : '本单可享会员价 · 立省 ' + fmt(memPotentialOffYuan) }}
+            </view>
+            <view class="text-[10px] text-[#8E93A4] mt-0.5">仅替换商品底价，做法加价不打折 · 与活动取更低不叠加</view>
+          </view>
+          <view v-if="memPriceBoundAny" class="as-btn px-3 py-1.5 rounded-full btn-dark text-[11px] text-[#E06478] shrink-0" data-qa="member-price-cancel" @click="toggleMemberPrice(false)">取消会员价</view>
+          <view v-else class="as-btn px-3 py-1.5 rounded-full btn-silver text-[11px] shrink-0" data-qa="member-price-apply" @click="toggleMemberPrice(true)">启用会员价</view>
+        </view>
+
+        <!-- 4A 四桶限卡提示（有禁卡/仅本金/仅赠金/低消补差时清晰告知，绝不让吧员自己心算） -->
+        <view v-if="live.on && picked && payPreview && (payPreview.hasForbidden || payPreview.hasRestricted)" class="px-3 py-2 rounded-xl bg-white/[0.03] border border-white/[0.08] space-y-1 text-[10.5px]" data-qa="member-bucket-tip">
+          <view v-if="payPreview.b3 > 0" class="text-[#E06478]">含禁会员卡品项 {{ fmt(payPreview.b3 / 100) }}，该部分须用微信 / 支付宝 / 现金支付</view>
+          <view v-if="payPreview.b1 > 0" class="text-[#CFD6E6]">含仅限本金品项/低消 {{ fmt(payPreview.b1 / 100) }} · 本金可用上限 {{ fmt(payPreview.capPrincipal / 100) }}</view>
+          <view v-if="payPreview.b2 > 0" class="text-[#CFD6E6]">含仅限赠金品项 {{ fmt(payPreview.b2 / 100) }} · 赠金可用上限 {{ fmt(payPreview.capGift / 100) }}</view>
+          <view v-if="payPreview.maxPayable > 0" class="text-[#8E93A4] font-mono-num">推荐拆扣：本金 {{ fmt(payPreview.defaultFromPrincipal / 100) }} + 赠金 {{ fmt(payPreview.defaultFromGift / 100) }}</view>
+        </view>
+
         <template v-if="picked && maxTake > 0">
           <view class="space-y-1.5">
             <view class="flex items-center justify-between px-1 text-[10.5px]">
               <text class="text-[#8E93A4]">本次扣款金额（上限 {{ fmt(maxTake) }}）</text>
-              <text v-if="picked.balance < due" class="text-[#CFD6E6] underline shrink-0" data-qa="member-go-topup" @click="mode = 'manage'">余额不足 · 先充值 ›</text>
+              <text v-if="picked.balance < effDue" class="text-[#CFD6E6] underline shrink-0" data-qa="member-go-topup" @click="mode = 'manage'">余额不足 · 先充值 ›</text>
             </view>
             <view class="flex items-center gap-2">
               <input type="digit" :value="payAmtInput" placeholder="输入扣款金额（元）" placeholder-style="color:#6A6E80" class="flex-1 px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.12] font-mono-num text-sm text-[#F3F4F8]" data-qa="member-pay-amt" @input="payAmtInput = val($event)" />
               <view class="as-btn px-3.5 py-2.5 rounded-full btn-dark text-xs text-[#CFD6E6] text-center shrink-0" data-qa="member-pay-max" @click="payAmtInput = String(maxTake)">全扣</view>
             </view>
             <view v-if="payAmtOver" class="px-1 text-[10px] text-[#E06478]">输入金额已超出可扣上限 {{ fmt(maxTake) }}</view>
-            <view v-else-if="take > 0 && take < due - 0.001" class="px-1 text-[10px] text-[#E06478]">本次先扣 {{ fmt(take) }}，余款 {{ fmt(Math.max(0, Math.round((due - take) * 100) / 100)) }} 可用现金 / 微信 / 支付宝另付</view>
+            <view v-else-if="take > 0 && take < effDue - 0.001" class="px-1 text-[10px] text-[#E06478]">本次先扣 {{ fmt(take) }}，余款 {{ fmt(Math.max(0, Math.round((effDue - take) * 100) / 100)) }} 可用现金 / 微信 / 支付宝另付</view>
           </view>
 
           <view class="k63-sms-row">
@@ -471,7 +535,7 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
           </view>
         </template>
         <view v-else-if="picked" class="flex items-center justify-between px-1">
-          <text class="text-[10px] text-[#E06478]">当前卡余额不足，无法扣款</text>
+          <text class="text-[10px] text-[#E06478]">{{ (payPreview && payPreview.rejectReason) || '当前卡余额不足，无法扣款' }}</text>
           <text class="text-[10px] text-[#CFD6E6] underline shrink-0 ml-2" data-qa="member-go-topup" @click="mode = 'manage'">先充值 ›</text>
         </view>
       </template>

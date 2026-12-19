@@ -6,7 +6,9 @@ import cn.iocoder.yudao.module.bar.service.BarBizDayService.DateRange;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 核心（收款、退款、交班）留给会员储值的三个接缝（0.6.0）；0.6.4 多两个只读的：充值算谁的业绩（topupPerfOf、topupPerfOfShift）。核心不认识会员卡：用到的时候才去找实现（BarMemberService），
@@ -15,11 +17,30 @@ import java.util.List;
  */
 public interface BarMemberHook {
 
-    /** 扣卡：从这张卡里扣 amount 分（先扣本金、再扣赠送），余额不够就报错。payment 是刚记下的那一笔收款（方式 5） */
+    /** 1.0.5 Batch 4A：锁住会员卡并返回状态与本金/赠金余额（调用前订单已锁，严守 bar_order -> bar_member_card 全局锁序） */
+    record CardBalance(Long cardId, int status, int principal, int gift) {
+        public int total() { return principal + gift; }
+    }
+
+    /** 锁卡并读取实时余额（FOR UPDATE） */
+    CardBalance lockCardBalance(Long cardId);
+
+    /** 只读查询卡余额（用于结账前预览） */
+    CardBalance readCardBalance(Long cardId);
+
+    /** 扣卡：按 4A 求解结果显式从本金扣 fromPrincipal 分、从赠金扣 fromGift 分，带余额条件更新双保险 */
+    void deductSplit(Long cardId, int fromPrincipal, int fromGift, BarPaymentDO payment, Long shiftId, LocalDate bizDate);
+
+    /** 兼容旧签名（默认先本后赠，内部转调 deductSplit） */
     void deduct(Long cardId, int amount, BarPaymentDO payment, Long shiftId, LocalDate bizDate);
 
     /** 退款原路退回卡里：payment 是当初扣卡的那一笔，amount 是这次退多少分（先退回赠送、再退回本金，各不超过当初扣的） */
     void giveBack(BarPaymentDO payment, int amount, Long shiftId, LocalDate bizDate);
+
+    /** 1.0.5 Batch 4A：结清前部分退卡可指定优先退本金或赠金，防止退 B1 品项时死锁 */
+    default void giveBack(BarPaymentDO payment, int amount, boolean principalFirst, Long shiftId, LocalDate bizDate) {
+        giveBack(payment, amount, shiftId, bizDate);
+    }
 
     /** 这一班收的现金充值（撤回的减掉），单位：分。算进交班单的应有现金 */
     int cashTopupOfShift(Long shiftId);
@@ -39,6 +60,16 @@ public interface BarMemberHook {
      */
     default int[] spendSplitOf(Long orderId) {
         return new int[]{0, 0};
+    }
+
+    /** 1.0.5 Batch 4A：查询指定几笔收款（如按品扣卡同一 markItems 批次）累计净扣的 {本金, 赠金}（分） */
+    default int[] spendSplitOfPayments(Collection<Long> paymentIds) {
+        return new int[]{0, 0};
+    }
+
+    /** 1.0.5 Batch 4A（Carbon P1-6）：查询指定几笔收款全部 TYPE_BACK 退款流水的 {退本金, 退赠金}（按 id 升序） */
+    default Map<Long, List<int[]>> memberRefundBacksOfPayments(Collection<Long> paymentIds) {
+        return Map.of();
     }
 
     /**

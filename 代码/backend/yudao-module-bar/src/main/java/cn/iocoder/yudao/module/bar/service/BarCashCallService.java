@@ -207,6 +207,7 @@ public class BarCashCallService {
         int removeNormal = 0;
         int removeSet = 0;
         int removePromoOff = 0;
+        int removeMemberPriceOff = 0;
         int removeNonMinSpend = 0;
         for (BarOrderItemDO it : rows) {
             int kind = BarOrderItemDO.kindOf(it.getKind());
@@ -215,8 +216,9 @@ public class BarCashCallService {
             } else if (kind == BarOrderItemDO.KIND_NORMAL) {
                 removeNormal = Math.addExact(removeNormal, nz(it.getAmount()));
                 removePromoOff = Math.addExact(removePromoOff, nz(it.getPromoOff()));
+                removeMemberPriceOff = Math.addExact(removeMemberPriceOff, nz(it.getMemberPriceOff()));
                 if (Boolean.FALSE.equals(it.getCountMinSpend()) && (it.getCrossFrom() == null || it.getCrossFrom().isBlank())) {
-                    removeNonMinSpend = Math.addExact(removeNonMinSpend, nz(it.getAmount()));
+                    removeNonMinSpend = Math.addExact(removeNonMinSpend, Math.max(0, nz(it.getAmount()) - nz(it.getMemberPriceOff())));
                 }
             }
         }
@@ -242,6 +244,7 @@ public class BarCashCallService {
         sim.setTotalAmount(afterTotal);
         sim.setGrouponAmount(afterSet);
         sim.setPromoOff(afterPromoOff);
+        sim.setMemberPriceOff(Math.max(0, nz(order.getMemberPriceOff()) - removeMemberPriceOff));
         sim.setSimRemovedNonMinSpend(removeNonMinSpend);
         return Math.max(0, payService.quote(sim).getNormalDue());
     }
@@ -313,7 +316,7 @@ public class BarCashCallService {
             }
             sum += Boolean.TRUE.equals(item.getSwapDiffPending())
                     ? nz(item.getSwapDiffAmount())
-                    : (long) nz(item.getUnitPrice()) * charge - nz(item.getPromoOff());
+                    : Math.max(0L, (long) nz(item.getUnitPrice()) * charge - nz(item.getPromoOff()) - nz(item.getMemberPriceOff()));
         }
         long paid = 0;
         for (BarPaymentDO p : paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()

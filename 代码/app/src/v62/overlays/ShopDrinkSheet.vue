@@ -5,7 +5,7 @@
 defineOptions({ options: { virtualHost: true } })
 import { computed, ref } from 'vue'
 import { state as coreState, showToast, closeOverlay } from '../core'
-import { live, shopSaveDrink, shopUploadDrinkPhoto } from '../live'
+import { live, shopSaveDrink, shopUploadDrinkPhoto, shopIsOwner, shopPerfOn } from '../live'
 import { choosePhoto } from '@/utils/upload'
 import { img } from '@/utils/format'
 
@@ -119,6 +119,38 @@ const countOrderPerf = ref<boolean>(m.value ? m.value.countOrderPerf !== false :
 const countMktPerf = ref<boolean>(m.value ? m.value.countMktPerf !== false : true)
 const countMinSpend = ref<boolean>(m.value ? m.value.countMinSpend !== false : true)
 const memberPayPolicy = ref<number>(m.value ? Number(m.value.memberPayPolicy || 0) : 0)
+// 1.0.5 Batch 4A（5A）：商品级服务员提成（写入版本化 BarCommissionRuleDO；仅店主且开通提成模块可见）
+const canEditComm = computed(() => shopIsOwner() && shopPerfOn())
+const COMM_MODES = [
+  { id: 0, label: '跟随全店' },
+  { id: 1, label: '固定(元)' },
+  { id: 2, label: '比例(%)' },
+]
+const QUICK_RATE_BPS = [0, 500, 1000, 1500]
+const commMode = ref<number>(m.value && m.value.commissionMode != null ? Number(m.value.commissionMode) : 0)
+const commAmtYuan = ref<string>(
+  m.value && m.value.commissionMode === 1 && m.value.commissionAmount != null
+    ? String(Math.round(Number(m.value.commissionAmount)) / 100)
+    : '',
+)
+const commRateBp = ref<number>(
+  m.value && m.value.commissionMode === 2 && m.value.commissionRateBp != null
+    ? Number(m.value.commissionRateBp)
+    : 500,
+)
+const commRatePctText = ref<string>(String(commRateBp.value / 100))
+function pickQuickRateBp(bp: number) {
+  commRateBp.value = bp
+  commRatePctText.value = String(bp / 100)
+}
+function onCommRateInput(e: any) {
+  const txt = val(e)
+  commRatePctText.value = txt
+  const n = Number(txt)
+  if (Number.isFinite(n) && n >= 0 && n <= 50) {
+    commRateBp.value = Math.round(n * 100)
+  }
+}
 
 const saleSummary = computed(() => {
   const parts: string[] = []
@@ -200,6 +232,33 @@ function removePhoto(idx: number) {
 
 async function save() {
   if (live.busy || uploadingPhoto.value) return
+  let sendCommMode: number | undefined = undefined
+  let sendCommAmt: number | undefined = undefined
+  let sendCommRateBp: number | undefined = undefined
+  if (canEditComm.value) {
+    if (commMode.value === 1) {
+      const raw = commAmtYuan.value.trim()
+      if (!/^\d+(\.\d{1,2})?$/.test(raw)) return showToast('固定提成请填正确金额（最多 2 位小数）', true)
+      const fenVal = Math.round(Number(raw) * 100)
+      if (fenVal < 0 || fenVal > 1000000) return showToast('固定提成范围 0–10000 元', true)
+      sendCommMode = 1
+      sendCommAmt = fenVal
+    } else if (commMode.value === 2) {
+      const raw = commRatePctText.value.trim()
+      if (!/^\d+(\.\d{1,2})?$/.test(raw)) {
+        return showToast('提成比例填 0%–50% 的数字（步长 0.5%）', true)
+      }
+      const pct = Number(raw)
+      const bp = Math.round(pct * 100)
+      if (!Number.isFinite(pct) || bp < 0 || bp > 5000 || bp % 50 !== 0) {
+        return showToast('提成比例填 0%–50%，步长 0.5%', true)
+      }
+      sendCommMode = 2
+      sendCommRateBp = bp
+    } else {
+      sendCommMode = 0
+    }
+  }
   const keptUrls = photos.value.filter((p) => !!p.url).map((p) => p.url as string)
   const newPhotoIds = photos.value.filter((p) => !!p.photoId).map((p) => p.photoId as number)
   const ok = await shopSaveDrink({
@@ -231,6 +290,9 @@ async function save() {
     countMktPerf: countMktPerf.value,
     countMinSpend: countMinSpend.value,
     memberPayPolicy: memberPayPolicy.value,
+    commissionMode: sendCommMode,
+    commissionAmount: sendCommAmt,
+    commissionRateBp: sendCommRateBp,
   })
   if (ok) closeOverlay()
 }
@@ -540,8 +602,56 @@ async function save() {
                   >{{ mp.label }}</view>
                 </view>
               </view>
-              <view class="text-[10px] text-[#6A6E80] pt-1">
-                单品提成规则由全店版本化提成统一管理（可在「工作台 → 提成设置」调整，不漂移历史账）。
+              <view v-if="canEditComm" class="space-y-2 pt-1.5" style="border-top:0.5px solid rgba(255,255,255,0.06);">
+                <view class="sds-lbl">服务员单品提成（自动写入新版规则，不漂移老账）</view>
+                <view class="grid grid-cols-3 gap-2">
+                  <view
+                    v-for="cm in COMM_MODES"
+                    :key="cm.id"
+                    class="as-btn sds-seg"
+                    :class="commMode === cm.id ? 'sds-seg-on' : ''"
+                    :data-qa="'shop-drink-cm-' + cm.id"
+                    @click="commMode = cm.id"
+                  >{{ cm.label }}</view>
+                </view>
+                <view v-if="commMode === 1" class="flex items-center gap-2">
+                  <input
+                    type="digit"
+                    :value="commAmtYuan"
+                    placeholder="每卖 1 份提成（元，0=不提成）"
+                    placeholder-style="color:#6A6E80"
+                    class="sds-inp-sm font-mono-num flex-1"
+                    data-qa="shop-drink-comm-amt"
+                    @input="commAmtYuan = val($event)"
+                  />
+                  <text class="text-[11px] text-[#8E95A8] shrink-0">元 / 份</text>
+                </view>
+                <view v-if="commMode === 2" class="space-y-1.5">
+                  <view class="flex items-center gap-1.5 flex-wrap">
+                    <view
+                      v-for="bp in QUICK_RATE_BPS"
+                      :key="bp"
+                      class="as-btn sds-mini-tag font-mono-num"
+                      :class="commRateBp === bp ? 'sds-mini-tag-on' : ''"
+                      @click="pickQuickRateBp(bp)"
+                    >{{ bp / 100 }}%</view>
+                  </view>
+                  <view class="flex items-center gap-2">
+                    <input
+                      type="digit"
+                      :value="commRatePctText"
+                      placeholder="按实收比例（0–50，步长 0.5）"
+                      placeholder-style="color:#6A6E80"
+                      class="sds-inp-sm font-mono-num flex-1"
+                      data-qa="shop-drink-comm-rate"
+                      @input="onCommRateInput"
+                    />
+                    <text class="text-[11px] text-[#8E95A8] shrink-0">%</text>
+                  </view>
+                </view>
+              </view>
+              <view v-else class="text-[10px] text-[#6A6E80] pt-1">
+                单品提成规则由店主在「工作台 → 提成设置」统一版本化管理，不漂移历史账。
               </view>
             </view>
           </view>

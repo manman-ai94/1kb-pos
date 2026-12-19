@@ -246,7 +246,7 @@ public class BarGuestService {
                     if (it.getBatchId() != null && unpaidPrepayBatches.contains(it.getBatchId())
                             && !Boolean.TRUE.equals(it.getPaidMark())) {
                         int gQty = Math.min(nz(it.getGiftQuantity()), left);
-                        hiddenPrepaySum += Math.max(0, nz(it.getUnitPrice()) * (left - gQty) - nz(it.getPromoOff()));
+                        hiddenPrepaySum += Math.max(0, nz(it.getUnitPrice()) * (left - gQty) - nz(it.getPromoOff()) - nz(it.getMemberPriceOff()));
                         continue;
                     }
                     int gift = Math.min(nz(it.getGiftQuantity()), left);
@@ -881,7 +881,7 @@ public class BarGuestService {
                 if (charge <= 0) {
                     continue;
                 }
-                weights.put(mid, Math.max(0, nz(it.getUnitPrice()) * charge - nz(it.getPromoOff())));
+                weights.put(mid, Math.max(0, nz(it.getUnitPrice()) * charge - nz(it.getPromoOff()) - nz(it.getMemberPriceOff())));
             }
         }
         if (!weights.containsKey(target.getId())) {
@@ -889,7 +889,7 @@ public class BarGuestService {
             if (charge <= 0) {
                 return 0;
             }
-            weights.put(target.getId(), Math.max(0, nz(target.getUnitPrice()) * charge - nz(target.getPromoOff())));
+            weights.put(target.getId(), Math.max(0, nz(target.getUnitPrice()) * charge - nz(target.getPromoOff()) - nz(target.getMemberPriceOff())));
         }
         int sumW = weights.values().stream().mapToInt(Integer::intValue).sum();
         if (sumW <= 0) {
@@ -1166,15 +1166,27 @@ public class BarGuestService {
         if (rule == null) {
             return 0;
         }
-        java.util.Map<Long, Integer> fixed = new java.util.HashMap<>();
+        java.util.Map<Long, cn.iocoder.yudao.module.bar.dal.dataobject.BarCommissionRuleDO.Fixed> byPid = new java.util.HashMap<>();
         if (rule.getProducts() != null) {
-            rule.getProducts().forEach(f -> fixed.put(f.getProductId(), f.getAmount()));
+            rule.getProducts().forEach(f -> {
+                if (f != null && f.getProductId() != null) {
+                    byPid.put(f.getProductId(), f);
+                }
+            });
         }
+        int defRate = rule.getRateBp() == null ? 0 : rule.getRateBp();
         long sum = 0;
         for (BarOrderItemDO x : rows) {
-            Integer each = x.getProductId() == null ? null : fixed.get(x.getProductId());
-            sum += each != null ? (long) each * nz(x.getQuantity())
-                    : Math.round((double) nz(x.getUnitPrice()) * nz(x.getQuantity()) * (rule.getRateBp() == null ? 0 : rule.getRateBp()) / 10000);
+            if (Boolean.FALSE.equals(x.getCountMktPerf())) {
+                continue;
+            }
+            cn.iocoder.yudao.module.bar.dal.dataobject.BarCommissionRuleDO.Fixed fp = x.getProductId() == null ? null : byPid.get(x.getProductId());
+            if (fp != null && !fp.isRateMode() && fp.getAmount() != null) {
+                sum += (long) fp.getAmount() * nz(x.getQuantity());
+            } else {
+                int bp = (fp != null && fp.isRateMode()) ? (fp.getRateBp() == null ? 0 : fp.getRateBp()) : defRate;
+                sum += Math.round((double) nz(x.getUnitPrice()) * nz(x.getQuantity()) * bp / 10000.0);
+            }
         }
         // 估数取到整元（原型上写的是 +¥7）
         return (int) (Math.round(sum / 100.0) * 100);

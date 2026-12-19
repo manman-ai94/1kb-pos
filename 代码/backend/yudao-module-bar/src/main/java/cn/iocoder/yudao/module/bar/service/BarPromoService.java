@@ -138,6 +138,8 @@ public class BarPromoService implements BarTotalChangedHook {
     @Resource
     private BarPayService payService;
     @Resource
+    private BarMemberPricingService memberPricingService;
+    @Resource
     private BarAdjustService adjustService;
     @Resource
     private BarPermService permService;
@@ -658,7 +660,7 @@ public class BarPromoService implements BarTotalChangedHook {
                 payService.requireManualHolder(order);
                 if (!confirmReplace) {
                     String text = BarDiscountLogService.manualText(order.getDiscountRate(), order.getReduceAmount());
-                    throw exception(PROMO_REPLACES_MANUAL, manualGivers(order), spaced(text), yuan(payableAfter(order, deal.off)));
+                    throw exception(PROMO_REPLACES_MANUAL, manualGivers(order), spaced(text), yuan(payableAfter(order, deal)));
                 }
                 payService.clearManual(order, myId, promo.getName());
             }
@@ -751,9 +753,12 @@ public class BarPromoService implements BarTotalChangedHook {
         return names.isEmpty() ? "手动" : names;
     }
 
-    /** 换完以后的应收：手动折扣清掉、预设优惠让 promoOff，别的照这张单现在的样子（抹零、套餐、团购优惠） */
-    private static int payableAfter(BarOrderDO order, int promoOff) {
-        return BarPayService.payable(nz(order.getTotalAmount()), nz(order.getGrouponAmount()), 100, 0, promoOff,
+    /** 换完以后的应收：手动折扣清掉、预设优惠让 deal.off，并按 deal.perItem 精准投影不叠加的 memberPriceOff */
+    private int payableAfter(BarOrderDO order, Deal deal) {
+        int projMemberOff = memberPricingService.previewMemberPriceOffWithPromo(
+                order.getId(), order.getMemberPriceCardId() != null, deal == null ? Map.of() : deal.perItem);
+        return BarPayService.payable(nz(order.getTotalAmount()), nz(order.getGrouponAmount()), 100, 0,
+                deal == null ? 0 : deal.off, projMemberOff,
                 Boolean.TRUE.equals(order.getWipeZero()), nz(order.getGrouponOff()));
     }
 

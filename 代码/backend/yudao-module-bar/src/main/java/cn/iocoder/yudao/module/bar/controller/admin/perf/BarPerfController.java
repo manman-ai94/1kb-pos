@@ -130,7 +130,9 @@ public class BarPerfController {
             pv.setPicUrl(p != null ? p.getPicUrl() : null);
             pv.setPrice(p != null ? p.getPrice() : null);
             pv.setRemoved(p == null);
+            pv.setMode(f.isRateMode() ? BarCommissionRuleDO.Fixed.MODE_RATE : BarCommissionRuleDO.Fixed.MODE_FIXED);
             pv.setAmount(f.getAmount());
+            pv.setRateBp(f.getRateBp());
             if (stats != null) {
                 BarPerfService.ProductStat stat = stats.getOrDefault(f.getProductId(), new BarPerfService.ProductStat());
                 if (perms.isCanSeeSales()) {
@@ -190,7 +192,9 @@ public class BarPerfController {
             for (RuleSaveProductVO p : reqVO.getProducts()) {
                 BarCommissionRuleDO.Fixed f = new BarCommissionRuleDO.Fixed();
                 f.setProductId(p.getProductId());
+                f.setMode(p.getMode());
                 f.setAmount(p.getAmount());
+                f.setRateBp(p.getRateBp());
                 products.add(f);
             }
         }
@@ -557,8 +561,12 @@ public class BarPerfController {
         private Integer price;
         /** 酒单上已经删掉了（下次保存规则时自动去掉） */
         private Boolean removed;
-        /** 每卖一份提多少，单位：分 */
+        /** 1.0.5 Batch 4A：1 固定金额(分/份) 2 按实收比例(万分之几) */
+        private Integer mode;
+        /** 每卖一份提多少，单位：分（mode=1） */
         private Integer amount;
+        /** 按实收比例万分之几（mode=2，0~5000 步长 50） */
+        private Integer rateBp;
         /** 本月卖了几份（含店主卖的；反结账冲掉的减掉）。没有"看营业数"的人看不到，是空 */
         private Integer monthQuantity;
         /** 本月这款酒提了多少（不含店主），单位：分。没有"看账和提成"的人看不到，是空 */
@@ -584,8 +592,12 @@ public class BarPerfController {
     public static class RuleSaveProductVO {
         @NotNull(message = "请选酒款")
         private Long productId;
-        @NotNull(message = "请填每份提多少")
+        /** 1 或空 = 固定金额（分/份）；2 = 按实收比例（万分之几） */
+        @jakarta.validation.constraints.Min(value = 1, message = "提成方式无效")
+        @jakarta.validation.constraints.Max(value = 2, message = "提成方式无效")
+        private Integer mode;
         private Integer amount;
+        private Integer rateBp;
     }
 
     @Data

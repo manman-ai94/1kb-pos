@@ -217,15 +217,29 @@ public final class BarEffectivePerf {
          * （BarShareService.replay 里的 deducted）；method、amount 是这一笔怎么退的、退了多少
          */
         int delta(Map<Long, Integer> deductedBefore, Map<Long, Integer> deductedAfter, Integer method, int amount) {
+            return delta(deductedBefore, deductedAfter, method, amount, null);
+        }
+
+        /**
+         * Carbon P1-6：支持按该笔会员卡退款真实退回的 actualMemberBack = {toPrincipal, toGift} 扣减 nocommLeft，
+         * 解决“同一单多笔异构会员卡收款（B2纯赠+B1纯本）结清后退纯本金笔时与 giveBack 失步”问题；老数据无流水时回退先赠后本。
+         */
+        int delta(Map<Long, Integer> deductedBefore, Map<Long, Integer> deductedAfter, Integer method, int amount, int[] actualMemberBack) {
             int before = effective(deductedBefore, nocommLeft);
             int x = Math.max(0, amount);
             int nocommX;
             if (Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(method)) {
-                // 退回卡里：先退赠送，再退本金（跟 BarMemberService.giveBack 一样）
-                int g = Math.min(x, Math.max(0, giftLeft));
-                int p = x - g;
-                giftLeft -= g;
-                principalLeft -= p;
+                int p, g;
+                if (actualMemberBack != null && actualMemberBack.length >= 2 && actualMemberBack[0] + actualMemberBack[1] == x) {
+                    p = actualMemberBack[0];
+                    g = actualMemberBack[1];
+                } else {
+                    // 回退：先退赠送，再退本金（跟 BarMemberService.giveBack 默认一致）
+                    g = Math.min(x, Math.max(0, giftLeft));
+                    p = x - g;
+                }
+                giftLeft = Math.max(0, giftLeft - g);
+                principalLeft = Math.max(0, principalLeft - p);
                 nocommX = (rules.memberGift() ? 0 : g) + (rules.memberPrincipal() ? 0 : p);
             } else {
                 nocommX = rules.comm(method) ? 0 : x;

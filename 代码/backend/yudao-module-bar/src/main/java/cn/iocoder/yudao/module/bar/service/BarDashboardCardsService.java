@@ -147,7 +147,7 @@ public class BarDashboardCardsService {
             int giftQty = nz(it.getGiftQuantity());
             int activeQty = Math.max(0, qty - voidQty);
             int soldQty = Math.max(0, activeQty - giftQty);
-            int amt = Math.max(0, nz(it.getAmount()) - nz(it.getPromoOff()));
+            int amt = Math.max(0, nz(it.getAmount()) - nz(it.getPromoOff()) - nz(it.getMemberPriceOff()));
 
             // (A) 桌台排行：按桌台整体消费额（kind 0 单点 + kind 1 团购套餐，不含 kind 2 子杯防重复）
             if ((kind == BarOrderItemDO.KIND_NORMAL || kind == BarOrderItemDO.KIND_SET) && amt > 0) {
@@ -528,7 +528,7 @@ public class BarDashboardCardsService {
             int gift = Math.min(nz(it.getGiftQuantity()), active);
             int charged = active - gift;
             if (charged > 0) {
-                rows.add(itemRow(it.getProductName(), charged, Math.max(0, nz(it.getAmount()) - nz(it.getPromoOff())), false, false));
+                rows.add(itemRow(it.getProductName(), charged, Math.max(0, nz(it.getAmount()) - nz(it.getPromoOff()) - nz(it.getMemberPriceOff())), false, false));
             }
             if (gift > 0) {
                 rows.add(itemRow(it.getProductName(), gift, 0, true, false));

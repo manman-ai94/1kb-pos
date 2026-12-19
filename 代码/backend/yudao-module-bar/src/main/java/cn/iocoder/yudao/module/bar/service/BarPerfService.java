@@ -113,6 +113,10 @@ public class BarPerfService {
     private BarStaffService staffService;
     @Resource
     private BarBizDayService bizDayService;
+    @Resource
+    private BarShopSettingService shopSettingService;
+    @Resource
+    private BarModuleService moduleService;
 
     // ========== 提成规则 ==========
 
@@ -120,6 +124,15 @@ public class BarPerfService {
     public BarCommissionRuleDO currentRule() {
         return ruleMapper.selectOne(new LambdaQueryWrapperX<BarCommissionRuleDO>()
                 .orderByDesc(BarCommissionRuleDO::getId).last("LIMIT 1"));
+    }
+
+    /**
+     * Carbon P0-5 + Helium P1-6：InnoDB 当前读最新规则版本（绕过 REPEATABLE READ 旧 ReadView 与 MyBatis 一级缓存）。
+     * 必须在 lockShopSettingForUpdate() 之后调用。
+     */
+    private BarCommissionRuleDO currentRuleForUpdate() {
+        return ruleMapper.selectOne(new LambdaQueryWrapperX<BarCommissionRuleDO>()
+                .orderByDesc(BarCommissionRuleDO::getId).last("LIMIT 1 FOR UPDATE"));
     }
 
     /** 这一版规则里会员充值的提成比例（万分之几）：从没设过规则、老规则没写的，是默认的 5% */
@@ -155,10 +168,174 @@ public class BarPerfService {
         return saveRule(rateBp, null, products, groupons, fromMonthStart);
     }
 
+    /** 1.0.5 Batch 4A（5A）：商品侧单品提成配置入参（mode: 0=跟随全店无单设, 1=固定金额分/份, 2=按商品实收比例万分之几） */
+    public record ProductCommSpec(int mode, Integer amount, Integer rateBp) {}
+
+    /** 读取当前生效规则下的全部单品提成配置（供商品列表/编辑页一次性回显，0 N+1） */
+    public Map<Long, BarCommissionRuleDO.Fixed> currentProductCommissions() {
+        if (!moduleService.isOn(cn.iocoder.yudao.module.bar.enums.BarModules.PERF)) {
+            return Map.of();
+        }
+        BarCommissionRuleDO rule = currentRule();
+        if (rule == null || rule.getProducts() == null || rule.getProducts().isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, BarCommissionRuleDO.Fixed> map = new HashMap<>();
+        for (BarCommissionRuleDO.Fixed f : rule.getProducts()) {
+            if (f != null && f.getProductId() != null) {
+                map.put(f.getProductId(), f);
+            }
+        }
+        return map;
+    }
+
+    /**
+     * 1.0.5 Batch 4A（5A）：从商品编辑/批量调整页将单品服务员提成以新版本写入 BarCommissionRuleDO：
+     * - 仅店主可改（非店主一律拦截 COMMISSION_OWNER_ONLY）；
+     * - 表空时拒绝隐式初始化全店规则（保护整改 D 首版 backdated 选择权）；
+     * - 锁 bar_shop_setting 串行化 R-M-W，彻底消除并发丢失更新；
+     * - 若目标商品提成无实质变化，不生成冗余版本。
+     */
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
+    public boolean upsertProductCommissions(Map<Long, ProductCommSpec> changes) {
+        if (changes == null || changes.isEmpty()) {
+            return false;
+        }
+        if (!moduleService.isOn(cn.iocoder.yudao.module.bar.enums.BarModules.PERF)) {
+            throw exception(COMMISSION_RULE_NOT_INIT);
+        }
+        BarPermService.Perms me = permService.current();
+        if (!me.isOwner() || me.isReadOnly()) {
+            throw exception(COMMISSION_OWNER_ONLY);
+        }
+        for (Map.Entry<Long, ProductCommSpec> e : changes.entrySet()) {
+            if (e.getKey() == null || e.getValue() == null) {
+                throw exception(COMMISSION_AMOUNT_INVALID);
+            }
+            ProductCommSpec sp = e.getValue();
+            if (sp.mode() == 0) {
+                continue;
+            }
+            if (sp.mode() == BarCommissionRuleDO.Fixed.MODE_FIXED) {
+                if (sp.amount() == null || sp.amount() < 0 || sp.amount() > FIXED_MAX) {
+                    throw exception(COMMISSION_AMOUNT_INVALID);
+                }
+            } else if (sp.mode() == BarCommissionRuleDO.Fixed.MODE_RATE) {
+                if (sp.rateBp() == null || sp.rateBp() < 0 || sp.rateBp() > RATE_MAX || sp.rateBp() % RATE_STEP != 0) {
+                    throw exception(COMMISSION_RATE_INVALID);
+                }
+            } else {
+                throw exception(COMMISSION_AMOUNT_INVALID);
+            }
+        }
+
+        shopSettingService.lockShopSettingForUpdate();
+        BarCommissionRuleDO last = currentRuleForUpdate();
+        if (last == null) {
+            throw exception(COMMISSION_RULE_NOT_INIT);
+        }
+
+        Map<Long, BarCommissionRuleDO.Fixed> existingByPid = new LinkedHashMap<>();
+        if (last.getProducts() != null) {
+            for (BarCommissionRuleDO.Fixed f : last.getProducts()) {
+                if (f != null && f.getProductId() != null) {
+                    existingByPid.put(f.getProductId(), f);
+                }
+            }
+        }
+
+        boolean dirty = false;
+        for (Map.Entry<Long, ProductCommSpec> e : changes.entrySet()) {
+            BarCommissionRuleDO.Fixed cur = existingByPid.get(e.getKey());
+            if (!sameProductComm(cur, e.getValue())) {
+                dirty = true;
+                break;
+            }
+        }
+        if (!dirty) {
+            return false;
+        }
+
+        // 校验所有新增/保留的 target product 属于本店
+        Set<Long> needNames = new LinkedHashSet<>();
+        for (Map.Entry<Long, ProductCommSpec> e : changes.entrySet()) {
+            if (e.getValue().mode() != 0) {
+                needNames.add(e.getKey());
+            }
+        }
+        Map<Long, String> prodNames = new HashMap<>();
+        if (!needNames.isEmpty()) {
+            productMapper.selectList(new LambdaQueryWrapperX<BarProductDO>().in(BarProductDO::getId, needNames))
+                    .forEach(p -> prodNames.put(p.getId(), p.getName()));
+            if (!prodNames.keySet().containsAll(needNames)) {
+                throw exception(COMMISSION_PRODUCT_NOT_EXISTS);
+            }
+        }
+
+        Map<Long, BarCommissionRuleDO.Fixed> merged = new LinkedHashMap<>();
+        for (Map.Entry<Long, BarCommissionRuleDO.Fixed> e : existingByPid.entrySet()) {
+            BarCommissionRuleDO.Fixed clone = new BarCommissionRuleDO.Fixed();
+            clone.setProductId(e.getValue().getProductId());
+            clone.setName(e.getValue().getName());
+            clone.setMode(e.getValue().isRateMode() ? BarCommissionRuleDO.Fixed.MODE_RATE : BarCommissionRuleDO.Fixed.MODE_FIXED);
+            clone.setAmount(e.getValue().isRateMode() ? null : e.getValue().getAmount());
+            clone.setRateBp(e.getValue().isRateMode() ? e.getValue().getRateBp() : null);
+            merged.put(e.getKey(), clone);
+        }
+        for (Map.Entry<Long, ProductCommSpec> e : changes.entrySet()) {
+            Long pid = e.getKey();
+            ProductCommSpec sp = e.getValue();
+            if (sp.mode() == 0) {
+                merged.remove(pid);
+            } else {
+                BarCommissionRuleDO.Fixed row = new BarCommissionRuleDO.Fixed();
+                row.setProductId(pid);
+                row.setName(prodNames.get(pid));
+                row.setMode(sp.mode());
+                if (sp.mode() == BarCommissionRuleDO.Fixed.MODE_RATE) {
+                    row.setAmount(null);
+                    row.setRateBp(sp.rateBp());
+                } else {
+                    row.setAmount(sp.amount());
+                    row.setRateBp(null);
+                }
+                merged.put(pid, row);
+            }
+        }
+        if (merged.size() > FIXED_LIMIT) {
+            throw exception(COMMISSION_TOO_MANY);
+        }
+
+        BarCommissionRuleDO rule = new BarCommissionRuleDO();
+        rule.setRateBp(last.getRateBp() == null ? 0 : last.getRateBp());
+        rule.setTopupRateBp(topupRateOf(last));
+        rule.setProducts(new ArrayList<>(merged.values()));
+        rule.setGroupons(last.getGroupons() == null ? List.of() : new ArrayList<>(last.getGroupons()));
+        rule.setEffectiveFrom(effectiveFrom(LocalDateTime.now()));
+        rule.setBackdated(false);
+        rule.setSavedBy(SecurityFrameworkUtils.getLoginUserId());
+        ruleMapper.insert(rule);
+        return true;
+    }
+
+    private static boolean sameProductComm(BarCommissionRuleDO.Fixed cur, ProductCommSpec spec) {
+        if (spec.mode() == 0) {
+            return cur == null;
+        }
+        if (cur == null) {
+            return false;
+        }
+        if (spec.mode() == BarCommissionRuleDO.Fixed.MODE_RATE) {
+            return cur.isRateMode() && Objects.equals(cur.getRateBp(), spec.rateBp());
+        }
+        return !cur.isRateMode() && Objects.equals(cur.getAmount(), spec.amount());
+    }
+
     /**
      * 同上，多一项 topupRateBp：会员充值的提成比例（0.6.4，万分之几，范围和步子跟全店比例一样）。
      * 不传就照上一版的；从没存过规则就是默认的 5%（{@link #TOPUP_RATE_DEFAULT}）
      */
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public List<String> saveRule(Integer rateBp, Integer topupRateBp, List<BarCommissionRuleDO.Fixed> products,
                                  List<BarCommissionRuleDO.FixedSet> groupons, boolean fromMonthStart) {
         if (rateBp == null || rateBp < 0 || rateBp > RATE_MAX || rateBp % RATE_STEP != 0) {
@@ -176,11 +353,23 @@ public class BarPerfService {
             if (f.getProductId() == null || !ids.add(f.getProductId())) {
                 throw exception(COMMISSION_PRODUCT_DUPLICATE);
             }
-            if (f.getAmount() == null || f.getAmount() < 0 || f.getAmount() > FIXED_MAX) {
+            if (f.getMode() != null
+                    && f.getMode() != BarCommissionRuleDO.Fixed.MODE_FIXED
+                    && f.getMode() != BarCommissionRuleDO.Fixed.MODE_RATE) {
                 throw exception(COMMISSION_AMOUNT_INVALID);
             }
+            if (f.isRateMode()) {
+                if (f.getRateBp() == null || f.getRateBp() < 0 || f.getRateBp() > RATE_MAX || f.getRateBp() % RATE_STEP != 0) {
+                    throw exception(COMMISSION_RATE_INVALID);
+                }
+            } else {
+                if (f.getAmount() == null || f.getAmount() < 0 || f.getAmount() > FIXED_MAX) {
+                    throw exception(COMMISSION_AMOUNT_INVALID);
+                }
+            }
         }
-        BarCommissionRuleDO last = currentRule();
+        shopSettingService.lockShopSettingForUpdate();
+        BarCommissionRuleDO last = currentRuleForUpdate();
         if (fromMonthStart && last != null) {
             throw exception(COMMISSION_BACKDATE_DENIED);
         }
@@ -210,7 +399,15 @@ public class BarPerfService {
             BarCommissionRuleDO.Fixed row = new BarCommissionRuleDO.Fixed();
             row.setProductId(f.getProductId());
             row.setName(names.get(f.getProductId()));
-            row.setAmount(f.getAmount());
+            if (f.isRateMode()) {
+                row.setMode(BarCommissionRuleDO.Fixed.MODE_RATE);
+                row.setAmount(null);
+                row.setRateBp(f.getRateBp());
+            } else {
+                row.setMode(BarCommissionRuleDO.Fixed.MODE_FIXED);
+                row.setAmount(f.getAmount());
+                row.setRateBp(null);
+            }
             saved.add(row);
         }
         List<BarCommissionRuleDO.FixedSet> sets = savedSets(groupons, last, dropped);
@@ -389,10 +586,11 @@ public class BarPerfService {
             }
             BarCommissionRuleDO rule = ruleAt(rules, ruleTime(s));
             OrderCalc c = calc(s, rule, owner);
-            Set<Long> fixed = new HashSet<>();
+            Map<Long, BarCommissionRuleDO.Fixed> fixedMap = new HashMap<>();
             if (rule != null && rule.getProducts() != null) {
-                rule.getProducts().forEach(f -> fixed.add(f.getProductId()));
+                rule.getProducts().forEach(f -> fixedMap.put(f.getProductId(), f));
             }
+            int defRate = rule == null || rule.getRateBp() == null ? 0 : rule.getRateBp();
             for (BarShareService.ItemShare x : c.split.linesOf(userId)) {
                 if (x.chargeQty() <= 0 && x.share() <= 0) {
                     continue;
@@ -405,8 +603,9 @@ public class BarPerfService {
                 l.setAt(s.getOperatedAt());
                 l.setAmount(c.split.perfOf(x.key()));
                 l.setCommission(c.rowCommission.getOrDefault(x.key(), 0));
-                l.setFixed(!x.isSet() && x.productId() != null && fixed.contains(x.productId()));
-                l.setRateBp(rule == null || rule.getRateBp() == null ? 0 : rule.getRateBp());
+                BarCommissionRuleDO.Fixed fp = !x.isSet() && x.productId() != null ? fixedMap.get(x.productId()) : null;
+                l.setFixed(fp != null && !fp.isRateMode());
+                l.setRateBp(fp != null && fp.isRateMode() ? (fp.getRateBp() == null ? 0 : fp.getRateBp()) : defRate);
                 out.add(l);
             }
         }
@@ -704,9 +903,9 @@ public class BarPerfService {
         c.split = split;
         c.weights.putAll(split.weights());
         int rateBp = rule == null || rule.getRateBp() == null ? 0 : rule.getRateBp();
-        Map<Long, Integer> fixed = new HashMap<>();
+        Map<Long, BarCommissionRuleDO.Fixed> fixed = new HashMap<>();
         if (rule != null && rule.getProducts() != null) {
-            rule.getProducts().forEach(f -> fixed.put(f.getProductId(), f.getAmount()));
+            rule.getProducts().forEach(f -> fixed.put(f.getProductId(), f));
         }
         Map<Long, Integer> fixedSets = new HashMap<>();
         if (rule != null && rule.getGroupons() != null) {
@@ -717,26 +916,28 @@ public class BarPerfService {
             // 0.6.4：业绩是剔掉会员卡扣的那一截以后的（见类开头第 13 条）；没扣过卡的单跟分到的一样
             st.share = split.perfByUser().getOrDefault(userId, 0);
             c.staff.put(userId, st);
-            // 客人自助、店主不算提成（份数照算）
+            // 客人自助、店主不算提成（份数照算；先于分桶剔除防止店主行抢走员工舍入 1 分）
             boolean self = userId == SELF_ORDER;
             boolean paid = !self && !owner.test(userId);
-            // 按比例算的那几行（没设固定金额的酒、没单设的套餐）：这个人一共分到多少，算一次提成，再按分到的摊回这几行
-            Map<Long, Integer> rateRows = new LinkedHashMap<>();
-            long rateBase = 0;
+            // 1.0.5 Batch 4A（5A）：按 (staffId, appliedRateBp) 分桶汇总后 allocate 摊回每行，
+            // 保证全店默认比例与单品比例提成 100% 统一恒等，且 rateBp=0 明确为 0% 不回退全店比例
+            Map<Integer, Map<Long, Integer>> rateBuckets = new LinkedHashMap<>();
+            Map<Long, Long> prodRateRowOwnerProd = new HashMap<>();
             for (BarShareService.ItemShare x : split.linesOf(userId)) {
                 int charged = x.chargeQty();
                 // rowShare 是这一行分到的真金白银（给不给整份看它）；rowPerf 是其中算数的那一份（按比例的提成、按份给的打几成看它）
                 int rowShare = x.share();
                 int rowPerf = split.perfOf(x.key());
                 if (x.isSet()) {
-                    // 团购套餐那一行：单设了的按份给，没单设的跟别的酒一起按比例
+                    // 团购套餐那一行：单设了的按份给，没单设的跟别的酒一起按全店比例
                     ProductStat stat = x.grouponId() == null ? new ProductStat()
                             : c.groupons.computeIfAbsent(x.grouponId(), k -> new ProductStat());
                     stat.quantity += Math.max(charged, 0);
                     Integer perSet = x.grouponId() == null ? null : fixedSets.get(x.grouponId());
                     if (perSet == null) {
-                        rateBase += rowPerf;
-                        rateRows.put(x.key(), rowPerf);
+                        if (rateBp > 0) {
+                            rateBuckets.computeIfAbsent(rateBp, k -> new LinkedHashMap<>()).put(x.key(), rowPerf);
+                        }
                     } else if (perSet > 0 && rowShare > 0 && charged > 0 && !self) {
                         // 每份填 0 的套餐是"不算提成"，既不按比例，也不算进套餐份数
                         st.setQuantity += charged;
@@ -751,24 +952,49 @@ public class BarPerfService {
                 }
                 ProductStat stat = c.products.computeIfAbsent(x.productId(), k -> new ProductStat());
                 stat.quantity += Math.max(charged, 0);
-                Integer perUnit = fixed.get(x.productId());
-                if (perUnit == null) {
-                    rateBase += rowPerf;
-                    rateRows.put(x.key(), rowPerf);
-                } else if (perUnit > 0 && rowShare > 0 && charged > 0 && !self) {
-                    // 每份填 0 的酒款是"不算提成"，既不按比例，也不算进指定酒款的份数；打了折也给整份
-                    st.fixedQuantity += charged;
-                    if (paid) {
-                        int v = perfPart(Math.multiplyExact(perUnit, charged), rowPerf, rowShare);
-                        st.fixedCommission += v;
-                        stat.commission += v;
-                        c.rowCommission.merge(x.key(), v, Integer::sum);
+                BarCommissionRuleDO.Fixed fp = fixed.get(x.productId());
+                if (fp == null) {
+                    if (rateBp > 0) {
+                        rateBuckets.computeIfAbsent(rateBp, k -> new LinkedHashMap<>()).put(x.key(), rowPerf);
+                    }
+                } else if (fp.isRateMode()) {
+                    int pRate = fp.getRateBp() == null ? 0 : fp.getRateBp();
+                    if (pRate > 0) {
+                        rateBuckets.computeIfAbsent(pRate, k -> new LinkedHashMap<>()).put(x.key(), rowPerf);
+                        prodRateRowOwnerProd.put(x.key(), x.productId());
+                    }
+                } else {
+                    Integer perUnit = fp.getAmount();
+                    if (perUnit != null && perUnit > 0 && rowShare > 0 && charged > 0 && !self) {
+                        // 每份填 0 的酒款是"不算提成"，既不按比例，也不算进指定酒款的份数；打了折也给整份
+                        st.fixedQuantity += charged;
+                        if (paid) {
+                            int v = perfPart(Math.multiplyExact(perUnit, charged), rowPerf, rowShare);
+                            st.fixedCommission += v;
+                            stat.commission += v;
+                            c.rowCommission.merge(x.key(), v, Integer::sum);
+                        }
                     }
                 }
             }
             if (paid) {
-                st.rateCommission = (int) roundDiv(rateBase * rateBp, 10000);
-                BarShareService.allocate(st.rateCommission, rateRows).forEach((key, v) -> c.rowCommission.merge(key, v, Integer::sum));
+                for (Map.Entry<Integer, Map<Long, Integer>> bucket : rateBuckets.entrySet()) {
+                    int appliedBp = bucket.getKey();
+                    Map<Long, Integer> rows = bucket.getValue();
+                    long bucketBase = rows.values().stream().mapToLong(Integer::longValue).sum();
+                    if (bucketBase <= 0 || appliedBp <= 0) {
+                        continue;
+                    }
+                    int bucketComm = (int) roundDiv(bucketBase * appliedBp, 10000);
+                    st.rateCommission += bucketComm;
+                    BarShareService.allocate(bucketComm, rows).forEach((key, v) -> {
+                        c.rowCommission.merge(key, v, Integer::sum);
+                        Long pid = prodRateRowOwnerProd.get(key);
+                        if (pid != null) {
+                            c.products.computeIfAbsent(pid, k -> new ProductStat()).commission += v;
+                        }
+                    });
+                }
             }
         });
         return c;

@@ -901,7 +901,8 @@ public class BarOrderController {
                     }
                 } else {
                     int promoOff = it.getPromoOff() == null ? 0 : it.getPromoOff();
-                    int net = Math.max(0, Math.multiplyExact(unit, charged) - promoOff);
+                    int memberOff = it.getMemberPriceOff() == null ? 0 : it.getMemberPriceOff();
+                    int net = Math.max(0, Math.multiplyExact(unit, charged) - promoOff - memberOff);
                     if (Boolean.TRUE.equals(it.getPaidMark()) || orderPaid) {
                         paidSum += net;
                         String pm = paidMethods.get(it.getId());
@@ -1630,6 +1631,10 @@ public class BarOrderController {
         private Integer unitPrice;
         /** 1.0.5 Batch 3：下单时 SKU 原底价（分，不含做法加价） */
         private Integer origUnitPrice;
+        /** 1.0.5 Batch 4A：下单时 SKU 会员价快照（分）、已生效会员价优惠（分）、会员卡限卡策略（0/1/2/3） */
+        private Integer memberUnitPrice;
+        private Integer memberPriceOff;
+        private Integer memberPayPolicy;
         /** 1.0.5 Batch 3：每份做法加价合计（分） */
         private Integer recipeExtraUnit;
         /** 1.0.5 Batch 3：下单做法不可变快照列表 */

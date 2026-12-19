@@ -92,13 +92,14 @@ public class BarSettleService {
         int rate = order.getDiscountRate() == null ? 100 : order.getDiscountRate();
         int reduce = nz(order.getReduceAmount());
         int promoOff = nz(order.getPromoOff());
+        int memberPriceOff = nz(order.getMemberPriceOff());
         boolean wipe = Boolean.TRUE.equals(order.getWipeZero());
         // 6.2 低消补差含在应收里，但它不是优惠：倒推各项优惠时先拿掉
         // 现算（这张单正在结清，还没有它自己的结清记录）；搭台的按整桌算，见 BarMinSpendService
         int minDiff = minSpendService.live(order);
         int pay = order.getPayAmount() != null ? order.getPayAmount()
-                : BarPayService.payable(total, setPart, rate, reduce, promoOff, wipe, grouponOff) + minDiff;
-        Offs offs = offs(total, setPart, rate, reduce, promoOff, wipe, grouponOff, pay - minDiff);
+                : BarPayService.payable(total, setPart, rate, reduce, promoOff, memberPriceOff, wipe, grouponOff) + minDiff;
+        Offs offs = offs(total, setPart, rate, reduce, promoOff, memberPriceOff, wipe, grouponOff, pay - minDiff);
         LocalDateTime first = firstRuleAt(order.getId());
 
         BarOrderSettleDO s = new BarOrderSettleDO();
@@ -117,6 +118,8 @@ public class BarSettleService {
         s.setRateOff(offs.rateOff());
         s.setReduceOff(offs.reduceOff());
         s.setPromoOff(offs.promoOff());
+        s.setMemberPriceCardId(order.getMemberPriceCardId());
+        s.setMemberPriceOff(memberPriceOff);
         s.setWipeOff(offs.wipeOff());
         s.setGrouponAmount(setPart);
         s.setGrouponOff(offs.grouponOff());
@@ -168,6 +171,7 @@ public class BarSettleService {
         v.setGrouponAmount(nz(settle.getGrouponAmount()));
         v.setGrouponOff(nz(settle.getGrouponOff()));
         v.setPromoOff(nz(settle.getPromoOff()));
+        v.setMemberPriceOff(nz(settle.getMemberPriceOff()));
         v.setItems(settle.getItems() == null ? new ArrayList<>() : new ArrayList<>(settle.getItems()));
         v.setShiftId(held == null ? null : held.id());
         v.setBizDate(held == null ? BarBizDayService.naturalDate(now) : held.bizDate());
@@ -246,8 +250,14 @@ public class BarSettleService {
             item.setOrderedBy(row.getOrderedBy());
             item.setChargeQty(chargeQty);
             item.setAmount(amount);
-            // 预设优惠只落在单点上，夹在 0 和金额之间
-            item.setPromoOff(kind == BarOrderItemDO.KIND_NORMAL ? Math.max(0, Math.min(nz(row.getPromoOff()), Math.max(amount, 0))) : 0);
+            // 预设优惠与 3A 动态会员价只落在单点上，夹在 0 和金额之间
+            int itemPromo = kind == BarOrderItemDO.KIND_NORMAL ? Math.max(0, Math.min(nz(row.getPromoOff()), Math.max(amount, 0))) : 0;
+            item.setPromoOff(itemPromo);
+            int itemMemberOff = kind == BarOrderItemDO.KIND_NORMAL
+                    ? Math.max(0, Math.min(nz(row.getMemberPriceOff()), Math.max(0, amount - itemPromo))) : 0;
+            item.setMemberOff(itemMemberOff);
+            item.setMemberPayPolicy(kind == BarOrderItemDO.KIND_SET
+                    ? BarOrderItemDO.MEMBER_PAY_FORBIDDEN : BarMemberPricingService.clampPolicy(row.getMemberPayPolicy()));
             item.setKind(kind);
             item.setGrouponId(kind == BarOrderItemDO.KIND_SET ? row.getGrouponId() : null);
             // 套餐那一行没有酒款，当计提；单点的抄酒单上这一刻的开关
@@ -390,7 +400,11 @@ public class BarSettleService {
      * 没有预设优惠的单，跟整改 D 之前一样；没有套餐、没有代金券的单，跟整改 C 之前一样。
      */
     public static Offs offs(int total, int grouponAmount, int rate, int reduce, int promoOff, boolean wipe, int grouponOff, int pay) {
-        long normal = (long) total - grouponAmount;
+        return offs(total, grouponAmount, rate, reduce, promoOff, 0, wipe, grouponOff, pay);
+    }
+
+    public static Offs offs(int total, int grouponAmount, int rate, int reduce, int promoOff, int memberPriceOff, boolean wipe, int grouponOff, int pay) {
+        long normal = Math.max(0L, (long) total - grouponAmount - Math.max(memberPriceOff, 0));
         long afterRate = (Math.multiplyExact(normal, rate) + 50) / 100;
         long afterReduce = Math.max(0, afterRate - reduce);
         long afterPromo = Math.max(0, afterReduce - Math.max(promoOff, 0));

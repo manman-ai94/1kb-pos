@@ -106,6 +106,8 @@ public class BarShareService {
     private BarPaymentMapper paymentMapper;
     @Resource
     private BarOrderSettleMapper settleMapper;
+    @Resource
+    private org.springframework.context.ApplicationContext applicationContext;
 
     // ========== 摊钱的基本功 ==========
 
@@ -267,6 +269,11 @@ public class BarShareService {
      */
     public static Replay replay(BarOrderSettleDO s, List<BarRefundDO> refunds, Map<Long, List<BarRefundItemDO>> lines,
                                 Map<Long, BarPaymentDO> payments) {
+        return replay(s, refunds, lines, payments, Map.of());
+    }
+
+    public static Replay replay(BarOrderSettleDO s, List<BarRefundDO> refunds, Map<Long, List<BarRefundItemDO>> lines,
+                                Map<Long, BarPaymentDO> payments, Map<Long, List<int[]>> memberBacksByPayment) {
         Split split = split(s);
         Map<Long, Integer> deducted = new HashMap<>();
         // 杯账：每一行按杯退过几杯、多少钱（见类开头第三部分）
@@ -287,6 +294,36 @@ public class BarShareService {
         Map<Long, Map<Long, Integer>> perfCumulative = new LinkedHashMap<>();
         List<BarRefundDO> sorted = new ArrayList<>(refunds == null ? List.of() : refunds);
         sorted.sort(Comparator.comparing(BarRefundDO::getId, Comparator.nullsLast(Comparator.naturalOrder())));
+        // Carbon P1-6：为每笔结清后会员卡退款精准匹配对应 BarMemberTxnDO(TYPE_BACK) 真实退回的 {本金, 赠金}
+        Map<Long, int[]> exactBackByRefundId = new HashMap<>();
+        if (!plain && memberBacksByPayment != null && !memberBacksByPayment.isEmpty()) {
+            Map<Long, List<BarRefundDO>> memRefsByPay = new HashMap<>();
+            for (BarRefundDO r : sorted) {
+                if (Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(r.getMethod()) && r.getPaymentId() != null && r.getId() != null) {
+                    memRefsByPay.computeIfAbsent(r.getPaymentId(), k -> new ArrayList<>()).add(r);
+                }
+            }
+            for (Map.Entry<Long, List<BarRefundDO>> e : memRefsByPay.entrySet()) {
+                List<int[]> backs = memberBacksByPayment.get(e.getKey());
+                List<BarRefundDO> rList = e.getValue();
+                if (backs != null && backs.size() >= rList.size()) {
+                    int offset = backs.size() - rList.size();
+                    boolean allMatch = true;
+                    for (int i = 0; i < rList.size(); i++) {
+                        int[] bg = backs.get(offset + i);
+                        if (bg == null || bg.length < 2 || bg[0] + bg[1] != nz(rList.get(i).getAmount())) {
+                            allMatch = false;
+                            break;
+                        }
+                    }
+                    if (allMatch) {
+                        for (int i = 0; i < rList.size(); i++) {
+                            exactBackByRefundId.put(rList.get(i).getId(), backs.get(offset + i));
+                        }
+                    }
+                }
+            }
+        }
         for (BarRefundDO r : sorted) {
             Map<Long, Integer> take = new LinkedHashMap<>();
             // 指明了扣在哪一行的（按杯退勾的、退套餐券付的那一行）：业绩账上先在这一行扣
@@ -339,7 +376,8 @@ public class BarShareService {
             } else {
                 // 0.9.3：按退款之后还剩的重算有效业绩，少了多少就从业绩账上扣多少（先扣勾的那几行，扣不下的按各行剩的业绩摊）。
                 // 默认开关下：退回卡里的少 0（不动业绩账），退别的方式少的就是退的钱，跟 0.6.4 一样
-                int delta = ledger.delta(deductedBefore, deducted, r.getMethod(), nz(r.getAmount()));
+                int delta = ledger.delta(deductedBefore, deducted, r.getMethod(), nz(r.getAmount()),
+                        r.getId() == null ? null : exactBackByRefundId.get(r.getId()));
                 perfTake = perfTake(delta, direct, split, perfDeducted);
             }
             perfTake.forEach((key, v) -> perfDeducted.merge(key, v, Integer::sum));
@@ -405,7 +443,7 @@ public class BarShareService {
 
     /** 同 {@link #replay(BarOrderSettleDO, List, Map, Map)}，退的是哪一笔收款从数据库取 */
     public Replay replay(BarOrderSettleDO s, List<BarRefundDO> refunds, Map<Long, List<BarRefundItemDO>> lines) {
-        return replay(s, refunds, lines, paymentsOf(refunds));
+        return replay(s, refunds, lines, paymentsOf(refunds), memberRefundBacksOf(refunds));
     }
 
     /**
@@ -421,7 +459,25 @@ public class BarShareService {
         boolean last = hasOrphan && isLastSettle(s);
         List<BarRefundDO> refunds = all.stream()
                 .filter(r -> Objects.equals(r.getSettleId(), s.getId()) || (r.getSettleId() == null && last)).toList();
-        return replay(s, refunds, linesOf(refunds), paymentsOf(refunds));
+        return replay(s, refunds, linesOf(refunds), paymentsOf(refunds), memberRefundBacksOf(refunds));
+    }
+
+    /** Carbon P1-6：批量拉取这批退款关联的会员卡 TYPE_BACK 实退 {本金, 赠金} 明细 */
+    public Map<Long, List<int[]>> memberRefundBacksOf(Collection<BarRefundDO> refunds) {
+        if (refunds == null || refunds.isEmpty()) {
+            return Map.of();
+        }
+        Set<Long> payIds = new HashSet<>();
+        for (BarRefundDO r : refunds) {
+            if (Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(r.getMethod()) && r.getPaymentId() != null) {
+                payIds.add(r.getPaymentId());
+            }
+        }
+        if (payIds.isEmpty()) {
+            return Map.of();
+        }
+        BarMemberHook hook = applicationContext.getBeansOfType(BarMemberHook.class).values().stream().findFirst().orElse(null);
+        return hook == null ? Map.of() : hook.memberRefundBacksOfPayments(payIds);
     }
 
     /** 这几笔退款按杯退时勾了哪几杯，键是退款的编号，按写的先后 */
@@ -626,6 +682,8 @@ public class BarShareService {
         final int amount;
         /** 被预设优惠让掉的，夹在 0 和金额之间（老记录没有，当 0） */
         final int promoOff;
+        /** 1.0.5 Batch 4A（3A）：结清时本行动态会员价让掉的，夹在 0 和 amount-promoOff 之间（老记录为 null 当 0） */
+        final int memberOff;
 
         Row(long key, BarOrderSettleDO.Item item, int kind) {
             this.key = key;
@@ -634,6 +692,7 @@ public class BarShareService {
             this.user = userOf(item);
             this.amount = nz(item.getAmount());
             this.promoOff = Math.max(0, Math.min(nz(item.getPromoOff()), Math.max(this.amount, 0)));
+            this.memberOff = Math.max(0, Math.min(nz(item.getMemberOff()), Math.max(0, this.amount - this.promoOff)));
         }
 
         boolean isSet() {
@@ -644,9 +703,9 @@ public class BarShareService {
             return kind == BarOrderItemDO.KIND_NORMAL;
         }
 
-        /** 折后底数 = 金额 − 被预设优惠让掉的 */
+        /** 折后底数 = 金额 − 预设优惠 − 会员价优惠 */
         int base() {
-            return Math.max(0, amount - promoOff);
+            return Math.max(0, amount - promoOff - memberOff);
         }
 
         int amountWeight() {

@@ -44,5 +44,12 @@ public class BarProductBatchReqVO {
     /** 会员卡结账限制：0 所有卡 1 仅本金 2 仅赠金 3 禁止使用 */
     @Min(0) @Max(3)
     private Integer memberPayPolicy;
+    /** 1.0.5 Batch 4A（5A）：批量设置服务员提成（0 跟随全店 / 1 固定分 / 2 按比例万分之几；仅店主可改） */
+    @Min(0) @Max(2)
+    private Integer commissionMode;
+    @Min(0) @Max(1_000_000)
+    private Integer commissionAmount;
+    @Min(0) @Max(5000)
+    private Integer commissionRateBp;
 
 }

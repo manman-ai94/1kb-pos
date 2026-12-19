@@ -108,6 +108,9 @@ public class BarShiftDO extends BaseDO {
          */
         private int promoOffCount;
         private int promoOffAmount;
+        /** 1.0.5 Batch 4A（3A）：结账动态会员价优惠，几单、让了多少（结清记录的 member_price_off，结清正、反结账负） */
+        private int memberPriceCount;
+        private int memberPriceAmount;
         /**
          * 预设优惠一共用了几次、让了多少（整改 D，"优惠"那一格）：打折满减按结清记录数（让了 0 元的不算一次），
          * 加上按优惠送的酒（按原价；送了又退的冲掉钱、不减次数）。每一条的明细在 promos

@@ -45,6 +45,9 @@ public class BarCatalogService {
     private BarSoldoutService soldoutService;
     @Resource
     private BarRecipeService recipeService;
+    @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarPerfService perfService;
 
     // ========== 分类 ==========
 
@@ -150,6 +153,12 @@ public class BarCatalogService {
         syncSkus(product, normalizedSkus, List.of());
         if (reqVO.getRecipeGroupIds() != null && !reqVO.getRecipeGroupIds().isEmpty()) {
             recipeService.bindProductGroupsInTx(product.getId(), reqVO.getRecipeGroupIds());
+        }
+        if (reqVO.getCommissionMode() != null && reqVO.getCommissionMode() != 0) {
+            perfService.upsertProductCommissions(Map.of(
+                    product.getId(),
+                    new BarPerfService.ProductCommSpec(reqVO.getCommissionMode(), reqVO.getCommissionAmount(), reqVO.getCommissionRateBp())
+            ));
         }
         return product.getId();
     }
@@ -303,6 +312,19 @@ public class BarCatalogService {
         if (reqVO.getRecipeGroupIds() != null) {
             recipeService.bindProductGroupsInTx(existing.getId(), reqVO.getRecipeGroupIds());
         }
+        if (reqVO.getCommissionMode() != null) {
+            BarCommissionRuleDO.Fixed curComm = perfService.currentProductCommissions().get(existing.getId());
+            int curMode = curComm == null ? 0 : (curComm.isRateMode() ? BarCommissionRuleDO.Fixed.MODE_RATE : BarCommissionRuleDO.Fixed.MODE_FIXED);
+            boolean commDirty = !Objects.equals(reqVO.getCommissionMode(), curMode)
+                    || (reqVO.getCommissionMode() == BarCommissionRuleDO.Fixed.MODE_FIXED && (curComm == null || !Objects.equals(reqVO.getCommissionAmount(), curComm.getAmount())))
+                    || (reqVO.getCommissionMode() == BarCommissionRuleDO.Fixed.MODE_RATE && (curComm == null || !Objects.equals(reqVO.getCommissionRateBp(), curComm.getRateBp())));
+            if (commDirty) {
+                perfService.upsertProductCommissions(Map.of(
+                        existing.getId(),
+                        new BarPerfService.ProductCommSpec(reqVO.getCommissionMode(), reqVO.getCommissionAmount(), reqVO.getCommissionRateBp())
+                ));
+            }
+        }
     }
 
     /** 1.0.5 Batch 1：精简批量调整（单事务锁行，仅覆盖显式传入的非空字段，绝不跨店或误清未选字段） */
@@ -380,14 +402,26 @@ public class BarCatalogService {
             uw.set(BarProductDO::getMemberPayPolicy, reqVO.getMemberPayPolicy());
             changed = true;
         }
-        if (!changed) {
+        boolean hasCommBatch = reqVO.getCommissionMode() != null;
+        if (!changed && !hasCommBatch) {
             throw invalidParamException("请至少选择一项要调整的设置");
         }
-        productMapper.update(null, uw);
+        if (changed) {
+            productMapper.update(null, uw);
+        }
         if (reqVO.getStatus() != null) {
             skuMapper.update(null, new LambdaUpdateWrapper<BarProductSkuDO>()
                     .in(BarProductSkuDO::getProductId, foundIds)
                     .set(BarProductSkuDO::getStatus, reqVO.getStatus()));
+        }
+        if (hasCommBatch) {
+            Map<Long, BarPerfService.ProductCommSpec> commMap = new LinkedHashMap<>();
+            BarPerfService.ProductCommSpec spec = new BarPerfService.ProductCommSpec(
+                    reqVO.getCommissionMode(), reqVO.getCommissionAmount(), reqVO.getCommissionRateBp());
+            for (Long fid : foundIds) {
+                commMap.put(fid, spec);
+            }
+            perfService.upsertProductCommissions(commMap);
         }
         return foundIds.size();
     }
@@ -525,6 +559,7 @@ public class BarCatalogService {
         List<BarProductSkuDO> allSkus = skuMap.values().stream().flatMap(List::stream).toList();
         Map<Long, BarSoldoutService.EffectiveState> soldMap = soldoutService.effectiveMap(allSkus, prodMap);
         Map<Long, List<BarRecipeService.RecipeGroupVO>> recipeMap = recipeService.mapGroupsByProductIds(prodMap.keySet());
+        Map<Long, BarCommissionRuleDO.Fixed> commMap = perfService.currentProductCommissions();
         List<BarProductRespVO> out = new ArrayList<>(list.size());
         for (BarProductDO p : list) {
             BarProductRespVO vo = BeanUtils.toBean(p, BarProductRespVO.class);
@@ -541,6 +576,20 @@ public class BarCatalogService {
             vo.setRecipeGroups(rGroups);
             vo.setRecipeGroupIds(rGroups.stream().map(BarRecipeService.RecipeGroupVO::getId).toList());
             if (vo.getMemberPayPolicy() == null) vo.setMemberPayPolicy(BarProductDO.MEMBER_PAY_ALL);
+            BarCommissionRuleDO.Fixed prodComm = commMap.get(p.getId());
+            if (prodComm == null) {
+                vo.setCommissionMode(0);
+                vo.setCommissionAmount(null);
+                vo.setCommissionRateBp(null);
+            } else if (prodComm.isRateMode()) {
+                vo.setCommissionMode(BarCommissionRuleDO.Fixed.MODE_RATE);
+                vo.setCommissionAmount(null);
+                vo.setCommissionRateBp(prodComm.getRateBp());
+            } else {
+                vo.setCommissionMode(BarCommissionRuleDO.Fixed.MODE_FIXED);
+                vo.setCommissionAmount(prodComm.getAmount());
+                vo.setCommissionRateBp(null);
+            }
             List<BarProductSkuDO> rows = skuMap.getOrDefault(p.getId(), List.of());
             if (rows.isEmpty()) {
                 BarProductRespVO.SkuRespVO fallback = new BarProductRespVO.SkuRespVO();

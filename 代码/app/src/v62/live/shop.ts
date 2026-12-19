@@ -129,6 +129,9 @@ function setMenu(cats: any[], products: any[]) {
       countMktPerf: p.countMktPerf != null ? !!p.countMktPerf : p.commissionable !== false,
       countMinSpend: p.countMinSpend !== false,
       memberPayPolicy: p.memberPayPolicy != null ? Number(p.memberPayPolicy) : 0,
+      commissionMode: p.commissionMode != null ? Number(p.commissionMode) : 0,
+      commissionAmount: p.commissionAmount != null ? Number(p.commissionAmount) : null,
+      commissionRateBp: p.commissionRateBp != null ? Number(p.commissionRateBp) : null,
       recipeGroupIds: Array.isArray(p.recipeGroupIds) ? p.recipeGroupIds.map((x: any) => Number(x)) : [],
       recipeGroups: Array.isArray(p.recipeGroups) ? p.recipeGroups : [],
       _raw: p,
@@ -427,6 +430,9 @@ export async function shopSaveDrink(f: {
   countMktPerf?: boolean
   countMinSpend?: boolean
   memberPayPolicy?: number
+  commissionMode?: number
+  commissionAmount?: number | null
+  commissionRateBp?: number | null
   allowSale?: boolean
   allowQrOrder?: boolean
   intro?: string
@@ -529,6 +535,9 @@ export async function shopSaveDrink(f: {
         countMktPerf: f.countMktPerf != null ? !!f.countMktPerf : (f.commissionable == null ? old.commissionable !== false : !!f.commissionable),
         countMinSpend: f.countMinSpend == null ? old.countMinSpend !== false : !!f.countMinSpend,
         memberPayPolicy: f.memberPayPolicy != null ? f.memberPayPolicy : (old.memberPayPolicy || 0),
+        commissionMode: f.commissionMode != null ? f.commissionMode : undefined,
+        commissionAmount: f.commissionMode === 1 && f.commissionAmount != null ? f.commissionAmount : undefined,
+        commissionRateBp: f.commissionMode === 2 && f.commissionRateBp != null ? f.commissionRateBp : undefined,
         allowSale: f.allowSale == null ? old.allowSale !== false : !!f.allowSale,
         allowQrOrder: f.allowQrOrder == null ? old.allowQrOrder !== false : !!f.allowQrOrder,
       })
@@ -555,6 +564,9 @@ export async function shopSaveDrink(f: {
         countMktPerf: f.countMktPerf != null ? !!f.countMktPerf : (f.commissionable !== false),
         countMinSpend: f.countMinSpend !== false,
         memberPayPolicy: f.memberPayPolicy != null ? f.memberPayPolicy : 0,
+        commissionMode: f.commissionMode != null ? f.commissionMode : undefined,
+        commissionAmount: f.commissionMode === 1 && f.commissionAmount != null ? f.commissionAmount : undefined,
+        commissionRateBp: f.commissionMode === 2 && f.commissionRateBp != null ? f.commissionRateBp : undefined,
         allowSale: f.allowSale !== false,
         allowQrOrder: f.allowQrOrder !== false,
       })

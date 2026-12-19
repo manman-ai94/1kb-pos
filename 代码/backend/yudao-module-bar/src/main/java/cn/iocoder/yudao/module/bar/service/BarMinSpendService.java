@@ -224,7 +224,7 @@ public class BarMinSpendService {
             return Map.of();
         }
         List<BarOrderItemDO> rows = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
-                .select(BarOrderItemDO::getOrderId, BarOrderItemDO::getAmount, BarOrderItemDO::getKind, BarOrderItemDO::getCrossFrom)
+                .select(BarOrderItemDO::getOrderId, BarOrderItemDO::getAmount, BarOrderItemDO::getMemberPriceOff, BarOrderItemDO::getKind, BarOrderItemDO::getCrossFrom)
                 .in(BarOrderItemDO::getOrderId, ids)
                 .eq(BarOrderItemDO::getCountMinSpend, false));
         if (rows.isEmpty()) {
@@ -238,7 +238,8 @@ public class BarMinSpendService {
             if (r.getCrossFrom() != null && !r.getCrossFrom().isBlank()) {
                 continue;
             }
-            int amt = nz(r.getAmount());
+            // 不计低消项净额 = 原额减其自身会员价优惠（避免与整单 memberPriceOff 双重扣减）
+            int amt = Math.max(0, nz(r.getAmount()) - nz(r.getMemberPriceOff()));
             if (amt > 0) {
                 map.merge(r.getOrderId(), amt, Integer::sum);
             }
@@ -246,11 +247,11 @@ public class BarMinSpendService {
         return map;
     }
 
-    /** 一张单算进低消的消费：合计减掉邻桌送的与不计入低消的商品（兼容内存模拟单剔除未呼/作废批次防二次扣减） */
+    /** 一张单算进低消的消费：合计减掉邻桌送的、3A 动态会员价优惠与不计入低消的商品（防 VIP 会员价白嫖包厢低消） */
     private static int spend(BarOrderDO o, Map<Long, Integer> excl) {
         int rawNonMin = o.getId() == null ? 0 : excl.getOrDefault(o.getId(), 0);
         int nonMin = Math.max(0, rawNonMin - nz(o.getSimRemovedNonMinSpend()));
-        return Math.max(0, nz(o.getTotalAmount()) - nz(o.getCrossAmount()) - nonMin);
+        return Math.max(0, nz(o.getTotalAmount()) - nz(o.getMemberPriceOff()) - nz(o.getCrossAmount()) - nonMin);
     }
 
     private static int nz(Integer v) {

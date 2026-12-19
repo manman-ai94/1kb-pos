@@ -52,6 +52,7 @@ const STORAGE_OPTS = [
 const MEMBER_PAY_OPTS = [
   { id: 0, label: '全卡' },
   { id: 1, label: '仅本金' },
+  { id: 2, label: '仅赠金' },
   { id: 3, label: '禁卡' },
 ]
 
@@ -146,7 +147,7 @@ function submitBatch() {
   if (bMinSpend.value != null) { payload.countMinSpend = bMinSpend.value; summary.push(bMinSpend.value ? '计入低消' : '不计低消') }
   if (bMemberPay.value != null) {
     payload.memberPayPolicy = bMemberPay.value
-    summary.push(`会员卡→${bMemberPay.value === 1 ? '仅本金' : bMemberPay.value === 3 ? '禁卡' : '全卡'}`)
+    summary.push(`会员卡→${bMemberPay.value === 1 ? '仅本金' : bMemberPay.value === 2 ? '仅赠金' : bMemberPay.value === 3 ? '禁卡' : '全卡'}`)
   }
   if (!summary.length) {
     showToast('请至少点选一项要修改的设置', true)

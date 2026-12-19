@@ -223,6 +223,26 @@ public class BarMemberController {
                         Boolean.TRUE.equals(reqVO.getClearTable()), BarOrderController.requestId(reqVO.getRequestId()), verifyHook)));
     }
 
+    @PostMapping("/apply-price")
+    @Operation(summary = "1.0.5 Batch 4A（3A 结账动态会员价）：绑定或取消绑定会员卡启用动态会员价（cardId 传空取消；不打折做法加价，与预设优惠取更低不叠加）")
+    public CommonResult<BarPayService.Quote> applyPrice(@Valid @RequestBody ApplyPriceVO reqVO) {
+        moduleService.requireMemberReadOrSpend();
+        permService.requireCash("启用会员价");
+        return success(cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
+                () -> payService.applyMemberPrice(reqVO.getOrderId(), reqVO.getCardId())));
+    }
+
+    @GetMapping("/pay-preview")
+    @Operation(summary = "1.0.5 Batch 4A（3A + 4A 会员卡结账预览）：返回 4 桶上限、卡余额下的最大可刷额、默认先本后赠拆分及会员价省额")
+    public CommonResult<BarPayService.MemberPayPreview> payPreview(
+            @RequestParam("orderId") Long orderId,
+            @RequestParam(value = "cardId", required = false) Long cardId,
+            @RequestParam(value = "itemIds", required = false) List<Long> itemIds) {
+        moduleService.requireMemberReadOrSpend();
+        permService.requireCash("会员卡扣款");
+        return success(payService.previewMemberPay(orderId, cardId, itemIds));
+    }
+
     // ========== 0.6.6 充卡快捷档位（只是充值面板上的快捷按钮，不改充值怎么算钱；规矩见 BarMemberPresetService） ==========
 
     @GetMapping("/presets")
@@ -429,6 +449,14 @@ public class BarMemberController {
         /** 0.8.0 #13 按单/分账扣卡时传入勾选的商品明细 ID 列表（全额扣清即标「会员卡已付」，不默认清台） */
         private List<Long> itemIds;
         private String requestId;
+    }
+
+    @Data
+    public static class ApplyPriceVO {
+        @NotNull(message = "请选订单")
+        private Long orderId;
+        /** 传空表示取消会员价 */
+        private Long cardId;
     }
 
     @Data

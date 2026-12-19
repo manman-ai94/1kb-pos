@@ -256,6 +256,8 @@ public interface ErrorCodeConstants {
     ErrorCode PERF_RANGE_INVALID = new ErrorCode(1_100_012_005, "时间范围不对");
     /** 存过规则以后，再选"本月已结的单也算"（整改 D） */
     ErrorCode COMMISSION_BACKDATE_DENIED = new ErrorCode(1_100_012_040, "已设过规则，不能从 1 号算起");
+    ErrorCode COMMISSION_RULE_NOT_INIT = new ErrorCode(1_100_012_041, "请先在提成规则里初始化全店规则");
+    ErrorCode COMMISSION_OWNER_ONLY = new ErrorCode(1_100_012_042, "只有店主才能修改商品提成");
 
     // ========== 出品数量统计 1-100-013-000 ==========
     ErrorCode OUTPUT_RANGE_INVALID = new ErrorCode(1_100_013_000, "时间范围不对");
@@ -442,6 +444,8 @@ public interface ErrorCodeConstants {
     ErrorCode MEMBER_PRESET_DUPLICATE = new ErrorCode(1_100_041_014, "有两档本金一样，改掉一档");
     ErrorCode MEMBER_PRESET_TAG_TOO_LONG = new ErrorCode(1_100_041_015, "短标最多 6 个字");
     ErrorCode MEMBER_GIFT_EXCEED_CAP = new ErrorCode(1_100_041_016, "自定义赠送不能超过本金的 30%，更高赠送请店主操作或先设充卡档位");
+    ErrorCode MEMBER_POLICY_EXCEEDED = new ErrorCode(1_100_041_017, "{}");
+    ErrorCode MEMBER_PRICE_LOCKED = new ErrorCode(1_100_041_018, "{}");
 
     // ========== 0.6.0 存酒到期唤醒 1_100_042_xxx ==========
     ErrorCode WAKE_CHANNEL_INVALID = new ErrorCode(1_100_042_001, "联系方式不对");

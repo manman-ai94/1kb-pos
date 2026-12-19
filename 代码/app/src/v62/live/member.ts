@@ -25,6 +25,41 @@ export function memberPayAllowed() {
 export async function memberSearch(q: string) {
   try { return (await Api.getMemberCards(q)).filter((c) => c.status === 0 || c.status == null).map(cardOf) } catch (e) { fail(e); return [] }
 }
+
+/** 1.0.5 Batch 4A（3A + 4A）：拉取当前结账单的会员卡 4 桶上限、推荐拆分与会员价省额预览 */
+export async function memberPreviewPayNow(cardId?: number | null): Promise<Api.MemberPayPreview | null> {
+  if (!P.orderId) return null
+  try {
+    const tid = state.activeTableId as any
+    const itemIds = state.checkout.splitMode ? unpaidNormalItemIds(tid, true) : undefined
+    return await Api.memberPayPreview(P.orderId, cardId != null ? cardId : null, itemIds)
+  } catch (e) {
+    return null
+  }
+}
+
+/** 1.0.5 Batch 4A（3A）：结账页启用或取消动态会员价（cardId=null 取消），同步刷新账单与桌台 */
+export async function memberApplyPriceNow(cardId: number | null): Promise<boolean> {
+  if (!P.orderId || live.busy) return false
+  live.busy = true
+  try {
+    const q = await Api.memberApplyPrice(P.orderId, cardId)
+    await loadPay()
+    await refreshTables().catch(() => {})
+    const offYuan = yuan((q && q.memberPriceOff) || 0)
+    if (cardId != null) {
+      showToast(offYuan > 0 ? `已启用会员价，立省 ${fmt(offYuan)}` : '已绑定会员卡（本单暂无会员价差额）')
+    } else {
+      showToast('已取消会员价')
+    }
+    return true
+  } catch (e) {
+    fail(e)
+    return false
+  } finally {
+    live.busy = false
+  }
+}
 export const topupRid = ridKeeper()
 export async function memberTopupNow(f: { phone: string; name: string; principal: number; gift: number; method: string; staff?: string; table?: string }) {
   if (live.busy) return null
@@ -116,6 +151,13 @@ function shouldKeepOpenMarkPaid(tid: string): boolean {
   return unpaidNormalItemIds(tid, false).length > 0
 }
 
+function hasForbiddenUnpaidItem(tid: string): boolean {
+  const t: any = state.tables.find((x: any) => x.id === tid)
+  const sb = t && t.subBills[state.activeSubBillIdx]
+  if (!sb) return false
+  return (sb.items || []).some((i: any) => !i.gifted && !i.paidOnline && !i.isGroupPkg && !i.voided && Number(i._memberPayPolicy || 0) === 3)
+}
+
 export const memberRid = ridKeeper()
 export async function memberPayNow(cardId: number, amountYuan: number, smsCode?: string) {
   if (live.busy) return
@@ -123,7 +165,13 @@ export async function memberPayNow(cardId: number, amountYuan: number, smsCode?:
   const tid = state.activeTableId as any
   const autoClear = !!(state as any).autoClearAfterPay
   const isSplit = !!state.checkout.splitMode
-  const keepOpenItems = isSplit ? unpaidNormalItemIds(tid, true) : (shouldKeepOpenMarkPaid(tid) ? unpaidNormalItemIds(tid, false) : [])
+  // Carbon P0-7：非按品分账时，仅当“本次扣款足以结清全部剩余待付 且 全部未付明细不含 B3 禁卡品”才走 keepOpenItems 标已付留桌；
+  // 混单部分扣卡走整单 memberPay（不传 itemIds），天然保持 STATUS_OPEN 在座并执行整单 4 桶求解
+  const canKeepOpenFull = !isSplit
+    && shouldKeepOpenMarkPaid(tid)
+    && fen(amountYuan) >= ((P.info && P.info.normalDue) || 0)
+    && !hasForbiddenUnpaidItem(tid)
+  const keepOpenItems = isSplit ? unpaidNormalItemIds(tid, true) : (canKeepOpenFull ? unpaidNormalItemIds(tid, false) : [])
   live.busy = true
   try {
     if (keepOpenItems.length > 0) {

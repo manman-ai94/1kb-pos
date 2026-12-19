@@ -602,6 +602,47 @@ public class BarMemberService implements BarMemberHook {
     // ========== 核心那边调过来的（BarMemberHook） ==========
 
     @Override
+    public CardBalance lockCardBalance(Long cardId) {
+        BarMemberCardDO card = lockById(cardId);
+        return new CardBalance(card.getId(), card.getStatus(), card.getPrincipalBalance(), card.getGiftBalance());
+    }
+
+    @Override
+    public CardBalance readCardBalance(Long cardId) {
+        BarMemberCardDO card = cardId == null ? null : cardMapper.selectById(cardId);
+        if (card == null) {
+            throw exception(MEMBER_CARD_NOT_EXISTS);
+        }
+        return new CardBalance(card.getId(), card.getStatus(), card.getPrincipalBalance(), card.getGiftBalance());
+    }
+
+    @Override
+    public void deductSplit(Long cardId, int fromPrincipal, int fromGift, BarPaymentDO payment, Long shiftId, LocalDate bizDate) {
+        BarMemberCardDO card = lockById(cardId);
+        if (card.getStatus() != BarMemberCardDO.STATUS_ON) {
+            throw exception(MEMBER_CARD_OFF);
+        }
+        int amount = Math.addExact(fromPrincipal, fromGift);
+        int have = card.getPrincipalBalance() + card.getGiftBalance();
+        if (fromPrincipal < 0 || fromGift < 0 || amount <= 0 || have < amount
+                || card.getPrincipalBalance() < fromPrincipal || card.getGiftBalance() < fromGift) {
+            throw exception(MEMBER_BALANCE_LOW, yuan(have));
+        }
+        int rows = cardMapper.update(null, new LambdaUpdateWrapper<BarMemberCardDO>()
+                .eq(BarMemberCardDO::getId, cardId)
+                .ge(BarMemberCardDO::getPrincipalBalance, fromPrincipal)
+                .ge(BarMemberCardDO::getGiftBalance, fromGift)
+                .set(BarMemberCardDO::getPrincipalBalance, card.getPrincipalBalance() - fromPrincipal)
+                .set(BarMemberCardDO::getGiftBalance, card.getGiftBalance() - fromGift)
+                .set(BarMemberCardDO::getTotalSpend, card.getTotalSpend() + amount));
+        if (rows != 1) {
+            throw exception(MEMBER_BALANCE_LOW, yuan(have));
+        }
+        insert(cardId, BarMemberTxnDO.TYPE_SPEND, -fromPrincipal, -fromGift, null, payment.getOrderId(), payment.getId(), null, shiftId, bizDate, null, null,
+                null, null);
+    }
+
+    @Override
     public void deduct(Long cardId, int amount, BarPaymentDO payment, Long shiftId, LocalDate bizDate) {
         BarMemberCardDO card = lockById(cardId);
         if (card.getStatus() != BarMemberCardDO.STATUS_ON) {
@@ -614,17 +655,16 @@ public class BarMemberService implements BarMemberHook {
         // 先扣本金，再扣赠送
         int fromPrincipal = Math.min(card.getPrincipalBalance(), amount);
         int fromGift = amount - fromPrincipal;
-        cardMapper.update(null, new LambdaUpdateWrapper<BarMemberCardDO>()
-                .eq(BarMemberCardDO::getId, cardId)
-                .set(BarMemberCardDO::getPrincipalBalance, card.getPrincipalBalance() - fromPrincipal)
-                .set(BarMemberCardDO::getGiftBalance, card.getGiftBalance() - fromGift)
-                .set(BarMemberCardDO::getTotalSpend, card.getTotalSpend() + amount));
-        insert(cardId, BarMemberTxnDO.TYPE_SPEND, -fromPrincipal, -fromGift, null, payment.getOrderId(), payment.getId(), null, shiftId, bizDate, null, null,
-                null, null);
+        deductSplit(cardId, fromPrincipal, fromGift, payment, shiftId, bizDate);
     }
 
     @Override
     public void giveBack(BarPaymentDO payment, int amount, Long shiftId, LocalDate bizDate) {
+        giveBack(payment, amount, false, shiftId, bizDate);
+    }
+
+    @Override
+    public void giveBack(BarPaymentDO payment, int amount, boolean principalFirst, Long shiftId, LocalDate bizDate) {
         if (payment.getMemberCardId() == null || amount <= 0) {
             return;
         }
@@ -637,9 +677,17 @@ public class BarMemberService implements BarMemberHook {
             principalLeft -= t.getPrincipalDelta();
             giftLeft -= t.getGiftDelta();
         }
-        // 倒着来：先退回赠送，再退回本金
-        int toGift = Math.min(Math.max(0, giftLeft), amount);
-        int toPrincipal = Math.min(Math.max(0, principalLeft), amount - toGift);
+        int toGift;
+        int toPrincipal;
+        if (principalFirst) {
+            // 结清前为解除 B1 桶约束可优先退本金，再退赠送
+            toPrincipal = Math.min(Math.max(0, principalLeft), amount);
+            toGift = Math.min(Math.max(0, giftLeft), amount - toPrincipal);
+        } else {
+            // 默认倒着来：先退回赠送，再退回本金
+            toGift = Math.min(Math.max(0, giftLeft), amount);
+            toPrincipal = Math.min(Math.max(0, principalLeft), amount - toGift);
+        }
         if (toGift + toPrincipal != amount) {
             // 退的比当初扣的还多：不该发生（上面按这一笔收款的金额拦过），宁可报错也不多退
             throw exception(MEMBER_BALANCE_LOW, yuan(principalLeft + giftLeft));
@@ -728,6 +776,39 @@ public class BarMemberService implements BarMemberHook {
             gift -= t.getGiftDelta() == null ? 0 : t.getGiftDelta();
         }
         return new int[]{Math.max(0, principal), Math.max(0, gift)};
+    }
+
+    @Override
+    public int[] spendSplitOfPayments(java.util.Collection<Long> paymentIds) {
+        if (paymentIds == null || paymentIds.isEmpty()) {
+            return new int[]{0, 0};
+        }
+        int principal = 0, gift = 0;
+        for (BarMemberTxnDO t : txnMapper.selectList(new LambdaQueryWrapperX<BarMemberTxnDO>()
+                .in(BarMemberTxnDO::getPaymentId, paymentIds)
+                .in(BarMemberTxnDO::getType, BarMemberTxnDO.TYPE_SPEND, BarMemberTxnDO.TYPE_BACK))) {
+            principal -= t.getPrincipalDelta() == null ? 0 : t.getPrincipalDelta();
+            gift -= t.getGiftDelta() == null ? 0 : t.getGiftDelta();
+        }
+        return new int[]{Math.max(0, principal), Math.max(0, gift)};
+    }
+
+    @Override
+    public Map<Long, List<int[]>> memberRefundBacksOfPayments(java.util.Collection<Long> paymentIds) {
+        Map<Long, List<int[]>> out = new HashMap<>();
+        if (paymentIds == null || paymentIds.isEmpty()) {
+            return out;
+        }
+        for (BarMemberTxnDO t : txnMapper.selectList(new LambdaQueryWrapperX<BarMemberTxnDO>()
+                .in(BarMemberTxnDO::getPaymentId, paymentIds)
+                .eq(BarMemberTxnDO::getType, BarMemberTxnDO.TYPE_BACK)
+                .orderByAsc(BarMemberTxnDO::getId))) {
+            if (t.getPaymentId() == null) continue;
+            int p = Math.max(0, t.getPrincipalDelta() == null ? 0 : t.getPrincipalDelta());
+            int g = Math.max(0, t.getGiftDelta() == null ? 0 : t.getGiftDelta());
+            out.computeIfAbsent(t.getPaymentId(), k -> new ArrayList<>()).add(new int[]{p, g});
+        }
+        return out;
     }
 
     @Override

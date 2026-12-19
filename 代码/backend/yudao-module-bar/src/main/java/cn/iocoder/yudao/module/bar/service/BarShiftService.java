@@ -682,6 +682,8 @@ public class BarShiftService {
         r.setWipeAmount(discounts.getWipeAmount());
         r.setPromoOffCount(discounts.getPromoCount());
         r.setPromoOffAmount(discounts.getPromoAmount());
+        r.setMemberPriceCount(discounts.getMemberPriceCount());
+        r.setMemberPriceAmount(discounts.getMemberPriceAmount());
         r.setDiscountCount(discounts.getCount());
         r.setDiscountAmount(discounts.getAmount());
         for (BarOrderSettleDO s : settles) {

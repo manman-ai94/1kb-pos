@@ -139,6 +139,9 @@ export function itemsOf(detail: any) {
         _id: it.id,
         _pid: it.productId,
         _skuId: (it as any).skuId || undefined,
+        _memberPayPolicy: Number((it as any).memberPayPolicy || 0),
+        _promoOff: Number((it as any).promoOff || 0),
+        _memberPriceOff: Number((it as any).memberPriceOff || 0),
         _recipeOptionIds: Array.isArray((it as any).recipeSnaps)
           ? (it as any).recipeSnaps.map((rs: any) => Number(rs.optionId)).filter((n: number) => n > 0)
           : [],
@@ -175,7 +178,7 @@ export function itemsOf(detail: any) {
 export const markedPaid = (detail: any) => {
   let sum = 0
   for (const b of (detail && detail.batches) || []) for (const it of b.items || []) {
-    if (it.paidMark) sum += Math.max(0, it.unitPrice * Math.max(0, it.quantity - it.voidQuantity - (it.giftQuantity || 0)) - (it.promoOff || 0))
+    if (it.paidMark) sum += Math.max(0, it.unitPrice * Math.max(0, it.quantity - it.voidQuantity - (it.giftQuantity || 0)) - (it.promoOff || 0) - (it.memberPriceOff || 0))
     // 团购套餐收了券的那几份也一样：钱是跟着套餐那一行收的（一张券抵一份），不算分开收（Gemini 第二轮复验查出来的：不扣的话收完券结账页会多出一行"本单已分开实收"）
     else if (it.kind === Api.KIND_SET && (it.couponCount || 0) > 0) sum += it.unitPrice * it.couponCount
   }

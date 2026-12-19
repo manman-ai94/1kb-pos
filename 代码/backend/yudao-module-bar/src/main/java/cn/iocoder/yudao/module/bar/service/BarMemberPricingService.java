@@ -1,0 +1,520 @@
+package cn.iocoder.yudao.module.bar.service;
+
+import cn.hutool.json.JSONArray;
+import cn.hutool.json.JSONObject;
+import cn.hutool.json.JSONUtil;
+import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarPaymentDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderItemMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarPaymentMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarVoidRequestMapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import jakarta.annotation.Resource;
+import org.springframework.stereotype.Service;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Queue;
+import java.util.Set;
+
+/**
+ * 1.0.5 Batch 4A（3A 动态会员价 + 4A 混单 4 桶会员卡扣款）单一真理源引擎：
+ * - 3A：仅替换 SKU 基础底价（origUnitPrice -> memberUnitPrice，不打折做法加价与规格加价），
+ *   与预设优惠（promoOff）同行取更低不叠加且不覆盖原 promoOff（取消绑定会员价零丢失）；
+ * - 4A：将订单待付按商品限卡策略快照（0全卡 / 1仅本金 / 2仅赠金 / 3禁会员卡）经 BarShareService.allocate 整数分分配为四桶，
+ *   低消补差归入 B1（仅本金），并以 Hall/多拟阵 3 条充要不等式在 O(1) 时间内求解默认“先本后赠”且零顺序误拒的最优扣款方案。
+ */
+@Service
+public class BarMemberPricingService {
+
+    @Resource
+    private BarOrderMapper orderMapper;
+    @Resource
+    private BarOrderItemMapper itemMapper;
+    @Resource
+    private BarPaymentMapper paymentMapper;
+    @Resource
+    private BarVoidRequestMapper voidRequestMapper;
+
+    /**
+     * 4 桶额度及多拟阵非卡按品占用（eAll/eP/eG）：
+     * - b0 全卡可用, b1 仅本金（含低消补差）, b2 仅赠金, b3 禁会员卡；
+     * - eAll/eP/eG：由非会员卡按品实付（如客人微信扫码先付了 B0 酒水）强制吃掉的整单卡付/本金/赠金上限，
+     *   既堵死“微信付 B0 后赠金白嫖 B3 禁卡品”，又避免对 {B1,B2} 部分付现导致合法赠金被误拒。
+     */
+    public record Buckets(int b0, int b1, int b2, int b3, boolean hasForbidden, boolean hasRestricted,
+                          int eAll, int eP, int eG) {
+        public Buckets(int b0, int b1, int b2, int b3, boolean hasForbidden, boolean hasRestricted) {
+            this(b0, b1, b2, b3, hasForbidden, hasRestricted, 0, 0, 0);
+        }
+        public int total() {
+            return b0 + b1 + b2 + b3;
+        }
+        public int maxAll() {
+            return Math.max(0, b0 + b1 + b2 - Math.max(0, eAll));
+        }
+        public int maxP() {
+            return Math.max(0, b0 + b1 - Math.max(0, eP));
+        }
+        public int maxG() {
+            return Math.max(0, b0 + b2 - Math.max(0, eG));
+        }
+    }
+
+    public record CardPayPlan(
+            int maxPayable,
+            int capAll,
+            int capPrincipal,
+            int capGift,
+            boolean valid,
+            int fromPrincipal,
+            int fromGift,
+            String rejectReason,
+            boolean balanceLow
+    ) {}
+
+    /**
+     * 3A 纯重算：在已锁订单事务内，根据 order.memberPriceCardId 重算全部单点明细的 memberPriceOff 及整单 memberPriceOff。
+     * 严禁增量加减防漂移；不修改原 unitPrice/amount/promoOff。
+     */
+    public int recalcMemberPrice(BarOrderDO order) {
+        if (order == null || order.getId() == null) {
+            return 0;
+        }
+        List<BarOrderItemDO> items = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                .eq(BarOrderItemDO::getOrderId, order.getId())
+                .orderByAsc(BarOrderItemDO::getId));
+        boolean enabled = order.getMemberPriceCardId() != null;
+        int totalOff = 0;
+        for (BarOrderItemDO it : items) {
+            int wantOff = enabled ? calcItemMemberOff(it) : 0;
+            if (nz(it.getMemberPriceOff()) != wantOff) {
+                itemMapper.update(null, new LambdaUpdateWrapper<BarOrderItemDO>()
+                        .eq(BarOrderItemDO::getId, it.getId())
+                        .set(BarOrderItemDO::getMemberPriceOff, wantOff));
+                it.setMemberPriceOff(wantOff);
+            }
+            totalOff = Math.addExact(totalOff, wantOff);
+        }
+        if (nz(order.getMemberPriceOff()) != totalOff) {
+            orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                    .eq(BarOrderDO::getId, order.getId())
+                    .set(BarOrderDO::getMemberPriceOff, totalOff));
+            order.setMemberPriceOff(totalOff);
+        }
+        return totalOff;
+    }
+
+    /** 只读预览：若此刻绑定会员卡，整单会员价可多省多少分（不改库） */
+    public int previewPotentialMemberPriceOff(BarOrderDO order) {
+        if (order == null || order.getId() == null) {
+            return 0;
+        }
+        List<BarOrderItemDO> items = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                .eq(BarOrderItemDO::getOrderId, order.getId()));
+        int sum = 0;
+        for (BarOrderItemDO it : items) {
+            sum = Math.addExact(sum, calcItemMemberOff(it));
+        }
+        return sum;
+    }
+
+    /**
+     * 只读投影：在假定各明细 promoOff = itemPromoMap（null/缺项按 0）且启用状态为 enabled 时的整单 memberPriceOff。
+     * 供手动折扣/抹零替换预设优惠、预设优惠替换手动折扣时精准校验与弹窗预览，杜绝旧 memberPriceOff 时序错位。
+     */
+    public int previewMemberPriceOffWithPromo(Long orderId, boolean enabled, Map<Long, Integer> itemPromoMap) {
+        if (!enabled || orderId == null) {
+            return 0;
+        }
+        List<BarOrderItemDO> items = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                .eq(BarOrderItemDO::getOrderId, orderId));
+        int sum = 0;
+        for (BarOrderItemDO it : items) {
+            int pOff = itemPromoMap == null ? 0 : Math.max(0, nz(itemPromoMap.get(it.getId())));
+            sum = Math.addExact(sum, calcItemMemberOffWithPromo(it, pOff));
+        }
+        return sum;
+    }
+
+    /** 计算单条明细在启用会员价时应生效的 memberPriceOff（分）：仅替换 SKU 底价，不打折做法加价，与 promoOff 同行取更低不叠加 */
+    public static int calcItemMemberOff(BarOrderItemDO it) {
+        if (it == null) {
+            return 0;
+        }
+        return calcItemMemberOffWithPromo(it, Math.max(0, nz(it.getPromoOff())));
+    }
+
+    public static int calcItemMemberOffWithPromo(BarOrderItemDO it, int promoOff) {
+        if (it == null || BarOrderItemDO.kindOf(it.getKind()) != BarOrderItemDO.KIND_NORMAL) {
+            return 0;
+        }
+        if (Boolean.TRUE.equals(it.getOpenGift())
+                || (it.getCrossFrom() != null && !it.getCrossFrom().isBlank())) {
+            return 0;
+        }
+        int chargeQty = Math.max(0, nz(it.getQuantity()) - nz(it.getVoidQuantity()) - nz(it.getGiftQuantity()));
+        if (chargeQty <= 0) {
+            return 0;
+        }
+        Integer mp = it.getMemberUnitPrice();
+        if (mp == null || mp <= 0) {
+            return 0;
+        }
+        int orig = it.getOrigUnitPrice() != null
+                ? it.getOrigUnitPrice()
+                : Math.max(0, nz(it.getUnitPrice()) - nz(it.getRecipeExtraUnit()));
+        if (mp >= orig) {
+            return 0;
+        }
+        int rawOff = Math.multiplyExact(orig - mp, chargeQty);
+        int safePromo = Math.max(0, promoOff);
+        int effOff = Math.max(0, rawOff - safePromo);
+        int cap = Math.max(0, nz(it.getAmount()) - safePromo);
+        return Math.min(effOff, cap);
+    }
+
+    /**
+     * 4A Step 1：按明细 memberPayPolicy 快照（0/1/2/3）将整单单点净应收分配至 4 个整数分桶，低消补差归入 B1（仅本金）；
+     * 同时按多拟阵精准扣除“非会员卡按品实付（含客人微信扫码自付）”对可刷桶的占用，杜绝 B0 扫码付清后赠金白嫖 B3 禁卡品。
+     */
+    public Buckets computeOrderBuckets(BarOrderDO order, BarPayService.Quote q) {
+        List<BarOrderItemDO> items = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                .eq(BarOrderItemDO::getOrderId, order.getId()));
+        int[] weights = new int[4];
+        Map<Long, BarOrderItemDO> itemById = new HashMap<>(items.size() * 2);
+        Map<Long, Integer> itemBaseById = new HashMap<>(items.size() * 2);
+        boolean hasForbidden = false;
+        boolean hasRestricted = false;
+        for (BarOrderItemDO it : items) {
+            itemById.put(it.getId(), it);
+            if (BarOrderItemDO.kindOf(it.getKind()) != BarOrderItemDO.KIND_NORMAL) {
+                continue;
+            }
+            if (it.getCrossFrom() != null && !it.getCrossFrom().isBlank()) {
+                continue;
+            }
+            int chargeQty = Math.max(0, nz(it.getQuantity()) - nz(it.getVoidQuantity()) - nz(it.getGiftQuantity()));
+            if (chargeQty <= 0) {
+                continue;
+            }
+            int base = Math.max(0, nz(it.getAmount()) - nz(it.getPromoOff()) - nz(it.getMemberPriceOff()));
+            if (base <= 0) {
+                continue;
+            }
+            itemBaseById.put(it.getId(), base);
+            int p = clampPolicy(it.getMemberPayPolicy());
+            weights[p] = Math.addExact(weights[p], base);
+            if (p == BarOrderItemDO.MEMBER_PAY_FORBIDDEN) {
+                hasForbidden = true;
+                hasRestricted = true;
+            } else if (p != BarOrderItemDO.MEMBER_PAY_ALL) {
+                hasRestricted = true;
+            }
+        }
+        int minDiff = Math.max(0, q.getMinDiff());
+        int netNormal = Math.max(0, q.getPayable() - q.getGrouponAmount() - minDiff);
+        int b0 = 0, b1 = 0, b2 = 0, b3 = 0;
+        long wSum = (long) weights[0] + weights[1] + weights[2] + weights[3];
+        if (netNormal > 0) {
+            if (wSum > 0) {
+                Map<Long, Integer> wMap = new LinkedHashMap<>();
+                for (int i = 0; i < 4; i++) {
+                    if (weights[i] > 0) {
+                        wMap.put((long) i, weights[i]);
+                    }
+                }
+                Map<Long, Integer> alloc = BarShareService.allocate(netNormal, wMap);
+                b0 = alloc.getOrDefault(0L, 0);
+                b1 = alloc.getOrDefault(1L, 0);
+                b2 = alloc.getOrDefault(2L, 0);
+                b3 = alloc.getOrDefault(3L, 0);
+            } else {
+                b0 = netNormal;
+            }
+        }
+        // Carbon P0-2：统计非会员卡按品实付（含客人微信/支付宝扫码自付）对各桶的强制占用（多拟阵秩函数）
+        int eAll = 0, eP = 0, eG = 0;
+        List<BarPaymentDO> pays = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                .eq(BarPaymentDO::getOrderId, order.getId())
+                .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED));
+        Map<String, Integer> nonCardByMark = new LinkedHashMap<>();
+        for (BarPaymentDO p : pays) {
+            if (Integer.valueOf(BarPaymentDO.METHOD_MEMBER).equals(p.getMethod())) {
+                continue;
+            }
+            if (p.getMarkItems() == null || p.getMarkItems().isBlank()) {
+                continue;
+            }
+            if (BarPayService.DEPOSIT_REMARK.equals(p.getRemark())) {
+                continue;
+            }
+            int net = Math.max(0, nz(p.getAmount()) - nz(p.getRefundedAmount()));
+            if (net > 0) {
+                nonCardByMark.merge(p.getMarkItems(), net, Integer::sum);
+            }
+        }
+        Map<Long, List<Long>> swapLineage = null;
+        for (Map.Entry<String, Integer> entry : nonCardByMark.entrySet()) {
+            int net = entry.getValue();
+            int[] s = new int[4];
+            Set<Long> resolvedIds = new LinkedHashSet<>();
+            for (String raw : entry.getKey().split(",")) {
+                if (raw == null || raw.isBlank()) continue;
+                Long id;
+                try {
+                    id = Long.valueOf(raw.trim());
+                } catch (NumberFormatException ignored) {
+                    continue;
+                }
+                if (itemBaseById.containsKey(id)) {
+                    resolvedIds.add(id);
+                } else {
+                    // Carbon P0-R2-2：穿透已审批高价换品作废原品的非卡 markItems 血缘，精准归集到当前有效新品桶
+                    if (swapLineage == null) {
+                        swapLineage = loadApprovedSwapLineage(order.getId());
+                    }
+                    resolveActiveSwapTargets(id, swapLineage, itemBaseById, resolvedIds);
+                }
+            }
+            for (Long id : resolvedIds) {
+                Integer base = itemBaseById.get(id);
+                BarOrderItemDO it = itemById.get(id);
+                if (base == null || base <= 0 || it == null) continue;
+                int pol = clampPolicy(it.getMemberPayPolicy());
+                s[pol] = Math.addExact(s[pol], base);
+            }
+            int sSum = s[0] + s[1] + s[2] + s[3];
+            if (sSum <= 0) continue;
+            // 若整单存在折扣使 netNormal < wSum，按比例折算该按品集合在整单净应收里的权重
+            if (wSum > 0 && netNormal < wSum) {
+                int targetS = (int) Math.min(netNormal, Math.round((double) sSum * netNormal / wSum));
+                Map<Long, Integer> sm = new LinkedHashMap<>();
+                for (int i = 0; i < 4; i++) if (s[i] > 0) sm.put((long) i, s[i]);
+                Map<Long, Integer> sa = BarShareService.allocate(targetS, sm);
+                s[0] = sa.getOrDefault(0L, 0);
+                s[1] = sa.getOrDefault(1L, 0);
+                s[2] = sa.getOrDefault(2L, 0);
+                s[3] = sa.getOrDefault(3L, 0);
+            }
+            eAll = Math.addExact(eAll, Math.min(s[0] + s[1] + s[2], Math.max(0, net - s[3])));
+            eP = Math.addExact(eP, Math.min(s[0] + s[1], Math.max(0, net - s[3] - s[2])));
+            eG = Math.addExact(eG, Math.min(s[0] + s[2], Math.max(0, net - s[3] - s[1])));
+        }
+        eAll = Math.min(b0 + b1 + b2, eAll);
+        eP = Math.min(b0 + b1, eP);
+        eG = Math.min(b0 + b2, eG);
+        // 低消补差归入 B1（仅本金）：放在非卡按品扣除之后加入，防非卡买单吃掉低消补差且防赠金白嫖低消
+        if (minDiff > 0) {
+            b1 = Math.addExact(b1, minDiff);
+            hasRestricted = true;
+        }
+        return new Buckets(b0, b1, b2, b3, hasForbidden, hasRestricted, eAll, eP, eG);
+    }
+
+    /** 4A Step 1b：按品扣卡选中明细集的未缩放原始 4 桶计算（绝不按已付比例缩桶，防同批分次刷卡误拒） */
+    public Buckets computeItemSelectionBuckets(List<BarOrderItemDO> selectedItems) {
+        int[] weights = new int[4];
+        boolean hasForbidden = false;
+        boolean hasRestricted = false;
+        for (BarOrderItemDO it : selectedItems) {
+            int chargeQty = Math.max(0, nz(it.getQuantity()) - nz(it.getVoidQuantity()) - nz(it.getGiftQuantity()));
+            if (chargeQty <= 0) continue;
+            int lineVal = Boolean.TRUE.equals(it.getSwapDiffPending())
+                    ? nz(it.getSwapDiffAmount())
+                    : Math.max(0, nz(it.getUnitPrice()) * chargeQty - nz(it.getPromoOff()) - nz(it.getMemberPriceOff()));
+            if (lineVal <= 0) continue;
+            int p = clampPolicy(it.getMemberPayPolicy());
+            weights[p] = Math.addExact(weights[p], lineVal);
+            if (p == BarOrderItemDO.MEMBER_PAY_FORBIDDEN) {
+                hasForbidden = true;
+                hasRestricted = true;
+            } else if (p != BarOrderItemDO.MEMBER_PAY_ALL) {
+                hasRestricted = true;
+            }
+        }
+        return new Buckets(weights[0], weights[1], weights[2], weights[3], hasForbidden, hasRestricted);
+    }
+
+    /** 4A Step 2 & 3：Hall/多拟阵充要不等式闭式求解，默认“先扣本金再扣赠金”且绝不因顺序误拒 */
+    public static CardPayPlan solveCardPay(Buckets b, int pUsed, int gUsed, int availP, int availG, int due, Integer requestedAmount) {
+        if (!checkBucketInvariants(b, pUsed, gUsed)) {
+            return new CardPayPlan(0, 0, 0, 0, false, 0, 0,
+                    "本单已扣会员卡金额超出当前可刷品项上限，请先退卡", false);
+        }
+        int capP = Math.max(0, b.maxP() - Math.max(0, pUsed));
+        int capG = Math.max(0, b.maxG() - Math.max(0, gUsed));
+        int capAll = Math.max(0, b.maxAll() - Math.max(0, pUsed) - Math.max(0, gUsed));
+        return solveWithCaps(capAll, capP, capG, b.hasForbidden(), availP, availG, due, requestedAmount);
+    }
+
+    /**
+     * 4A Step 3b（Carbon P1-2 + Helium P1-2）：按品扣卡联合求解选集与整单两组多拟阵约束，彻底消除顺序误拒与分次刷卡死锁。
+     * - selB 为未缩放原始选集桶；selPUsed/selGUsed 为本批已扣会员卡；selNonCard 为本批已收现金/扫码（可灵活覆盖任意桶）
+     * - ordB 为整单桶（已含非卡按品占用）；ordPUsed/ordGUsed 为整单已扣会员卡
+     */
+    public static CardPayPlan solveJointCardPay(
+            Buckets selB, int selPUsed, int selGUsed, int selNonCard,
+            Buckets ordB, int ordPUsed, int ordGUsed,
+            int availP, int availG, int due, Integer requestedAmount) {
+        if (!checkBucketInvariants(ordB, ordPUsed, ordGUsed) || !checkBucketInvariants(selB, selPUsed, selGUsed)) {
+            return new CardPayPlan(0, 0, 0, 0, false, 0, 0,
+                    "本单已扣会员卡金额超出当前可刷品项上限，请先退卡", false);
+        }
+        int nonCard = Math.max(0, selNonCard);
+        int selEAll = Math.min(selB.b0() + selB.b1() + selB.b2(), Math.max(0, nonCard - selB.b3()));
+        int selEP = Math.min(selB.b0() + selB.b1(), Math.max(0, nonCard - selB.b3() - selB.b2()));
+        int selEG = Math.min(selB.b0() + selB.b2(), Math.max(0, nonCard - selB.b3() - selB.b1()));
+        int selCapP = Math.max(0, selB.b0() + selB.b1() - selEP - Math.max(0, selPUsed));
+        int selCapG = Math.max(0, selB.b0() + selB.b2() - selEG - Math.max(0, selGUsed));
+        int selCapAll = Math.max(0, selB.b0() + selB.b1() + selB.b2() - selEAll - Math.max(0, selPUsed) - Math.max(0, selGUsed));
+
+        int ordCapP = Math.max(0, ordB.maxP() - Math.max(0, ordPUsed));
+        int ordCapG = Math.max(0, ordB.maxG() - Math.max(0, ordGUsed));
+        int ordCapAll = Math.max(0, ordB.maxAll() - Math.max(0, ordPUsed) - Math.max(0, ordGUsed));
+
+        int capP = Math.min(selCapP, ordCapP);
+        int capG = Math.min(selCapG, ordCapG);
+        int capAll = Math.min(selCapAll, ordCapAll);
+        return solveWithCaps(capAll, capP, capG, selB.hasForbidden() || ordB.hasForbidden(), availP, availG, due, requestedAmount);
+    }
+
+    private static CardPayPlan solveWithCaps(
+            int capAll, int capP, int capG, boolean hasForbidden,
+            int availP, int availG, int due, Integer requestedAmount) {
+        int safeDue = Math.max(0, due);
+        int safeP = Math.max(0, availP);
+        int safeG = Math.max(0, availG);
+        int maxPayable = Math.min(safeDue, Math.min(capAll, Math.min(safeP, capP) + Math.min(safeG, capG)));
+
+        int target = requestedAmount == null ? maxPayable : requestedAmount;
+        if (target <= 0) {
+            return new CardPayPlan(maxPayable, capAll, capP, capG, false, 0, 0,
+                    hasForbidden && capAll == 0 ? "本单商品全部禁止使用会员卡支付" : "当前无可用会员卡扣款额度", false);
+        }
+        if (safeP + safeG < target) {
+            return new CardPayPlan(maxPayable, capAll, capP, capG, false, 0, 0,
+                    "卡里余额不够，还有 " + yuan(safeP + safeG) + " 元", true);
+        }
+        if (target > capAll) {
+            int allow = Math.min(safeDue, capAll);
+            String msg = allow <= 0
+                    ? "本单商品禁止使用会员卡支付，请改用微信/支付宝/现金"
+                    : "本单含禁会员卡商品，会员卡最多可付 ¥" + yuan(allow) + "，余款请用其他方式";
+            return new CardPayPlan(maxPayable, capAll, capP, capG, false, 0, 0, msg, false);
+        }
+        int pMin = Math.max(0, Math.max(target - safeG, target - capG));
+        int pMax = Math.min(target, Math.min(safeP, capP));
+        if (pMin > pMax) {
+            String msg = safeP < target - Math.min(safeG, capG)
+                    ? "本单含仅限本金商品，卡内本金不足（本单最多可刷会员卡 ¥" + yuan(maxPayable) + "）"
+                    : "本单含仅限赠金商品，卡内赠金不足（本单最多可刷会员卡 ¥" + yuan(maxPayable) + "）";
+            return new CardPayPlan(maxPayable, capAll, capP, capG, false, 0, 0, msg, false);
+        }
+        int fromP = pMax;
+        int fromG = target - pMax;
+        return new CardPayPlan(maxPayable, capAll, capP, capG, true, fromP, fromG, null, false);
+    }
+
+    /** 4A Step 4：校验历史已扣 (pUsed, gUsed) 是否仍严格满足当前订单 4 桶的 3 条充要不等式（防退品/改价击穿限卡红线） */
+    public static boolean checkBucketInvariants(Buckets b, int pUsed, int gUsed) {
+        int p = Math.max(0, pUsed);
+        int g = Math.max(0, gUsed);
+        if (p == 0 && g == 0) {
+            return true;
+        }
+        return p <= b.maxP()
+                && g <= b.maxG()
+                && p + g <= b.maxAll();
+    }
+
+    public static int clampPolicy(Integer policy) {
+        if (policy == null) return BarOrderItemDO.MEMBER_PAY_ALL;
+        return (policy >= 0 && policy <= 3) ? policy : BarOrderItemDO.MEMBER_PAY_ALL;
+    }
+
+    private Map<Long, List<Long>> loadApprovedSwapLineage(Long orderId) {
+        Map<Long, List<Long>> edges = new HashMap<>();
+        List<BarVoidRequestDO> swaps = voidRequestMapper.selectList(new LambdaQueryWrapperX<BarVoidRequestDO>()
+                .eq(BarVoidRequestDO::getOrderId, orderId)
+                .eq(BarVoidRequestDO::getReqType, BarVoidRequestDO.TYPE_SWAP)
+                .eq(BarVoidRequestDO::getStatus, BarVoidRequestDO.STATUS_APPROVED)
+                .orderByAsc(BarVoidRequestDO::getId));
+        for (BarVoidRequestDO req : swaps) {
+            List<Long> oldIds = new ArrayList<>();
+            List<Long> newIds = new ArrayList<>();
+            if (req.getExtraJson() != null && !req.getExtraJson().isBlank()) {
+                try {
+                    JSONObject obj = JSONUtil.parseObj(req.getExtraJson());
+                    JSONArray olds = obj.getJSONArray("oldItems");
+                    if (olds != null) {
+                        for (int i = 0; i < olds.size(); i++) {
+                            JSONObject o = olds.getJSONObject(i);
+                            if (o != null && o.getLong("itemId") != null) oldIds.add(o.getLong("itemId"));
+                        }
+                    }
+                    JSONArray news = obj.getJSONArray("newItems");
+                    if (news != null) {
+                        for (int i = 0; i < news.size(); i++) {
+                            JSONObject n = news.getJSONObject(i);
+                            if (n != null && n.getLong("newItemId") != null) newIds.add(n.getLong("newItemId"));
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            if (oldIds.isEmpty() && req.getItemId() != null) {
+                oldIds.add(req.getItemId());
+            }
+            if (newIds.isEmpty() && req.getSwapNewItemId() != null) {
+                newIds.add(req.getSwapNewItemId());
+            }
+            for (Long oid : oldIds) {
+                edges.computeIfAbsent(oid, k -> new ArrayList<>()).addAll(newIds);
+            }
+        }
+        return edges;
+    }
+
+    private static void resolveActiveSwapTargets(Long startId, Map<Long, List<Long>> edges,
+                                                 Map<Long, Integer> activeBaseById, Set<Long> out) {
+        if (edges == null || edges.isEmpty() || startId == null) {
+            return;
+        }
+        Queue<Long> q = new ArrayDeque<>();
+        Set<Long> visited = new HashSet<>();
+        q.add(startId);
+        visited.add(startId);
+        while (!q.isEmpty()) {
+            Long cur = q.poll();
+            List<Long> nexts = edges.get(cur);
+            if (nexts == null) continue;
+            for (Long nxt : nexts) {
+                if (nxt == null || !visited.add(nxt)) continue;
+                if (activeBaseById.containsKey(nxt)) {
+                    out.add(nxt);
+                } else {
+                    q.add(nxt);
+                }
+            }
+        }
+    }
+
+    private static int nz(Integer v) {
+        return v == null ? 0 : v;
+    }
+
+    private static String yuan(int fen) {
+        return fen % 100 == 0 ? String.valueOf(fen / 100) : String.format("%.2f", fen / 100.0);
+    }
+}

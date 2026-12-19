@@ -34,6 +34,8 @@ public class BarOrderDiscountLogDO extends BaseDO {
     public static final int ACTION_AUTO_LOWER = 7;
     /** 这条优惠已经删了，自动取消（只有补数据之前没存样子的老单会碰上） */
     public static final int ACTION_PROMO_GONE = 8;
+    /** 1.0.5 Batch 4A（3A）：结账动态会员价绑定或取消 */
+    public static final int ACTION_MEMBER_PRICE = 9;
 
     @TableId
     private Long id;

@@ -87,6 +87,10 @@ public class BarOrderDO extends BaseDO {
     private String promoName;
     /** 预设优惠（打折、满减）让掉多少，单位：分。等于这张单每样酒的 promoOff 之和；用着手动折扣时是 0 */
     private Integer promoOff;
+    /** 1.0.5 Batch 4A（3A）：结账启用动态会员价绑定的会员卡 ID（null = 未启用会员价） */
+    private Long memberPriceCardId;
+    /** 1.0.5 Batch 4A（3A）：整单会员价优惠总额（分；每行仅替换 SKU 底价，不打折做法加价，与预设优惠同行取更低不叠加） */
+    private Integer memberPriceOff;
     /** 谁用的预设优惠 */
     private Long promoBy;
     /**

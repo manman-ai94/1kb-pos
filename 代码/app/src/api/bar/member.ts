@@ -49,6 +49,40 @@ export const memberPay = (orderId: number, cardId: number, amount: number, clear
     itemIds: itemIds && itemIds.length ? itemIds : undefined,
   })
 
+/** 1.0.5 Batch 4A（3A 结账动态会员价）：绑定/取消绑定会员卡启用动态会员价（cardId 传 null 取消） */
+export const memberApplyPrice = (orderId: number, cardId: number | null) =>
+  request<any>('POST', '/bar/member/apply-price', { orderId, cardId })
+
+/** 1.0.5 Batch 4A（3A + 4A 会员卡结账只读预览） */
+export interface MemberPayPreview {
+  orderId: number
+  due: number
+  maxPayable: number
+  capAll: number
+  capPrincipal: number
+  capGift: number
+  b0: number
+  b1: number
+  b2: number
+  b3: number
+  pUsed: number
+  gUsed: number
+  defaultFromPrincipal: number
+  defaultFromGift: number
+  hasForbidden: boolean
+  hasRestricted: boolean
+  memberPriceCardId: number | null
+  currentMemberPriceOff: number
+  potentialMemberPriceOff: number
+  rejectReason: string | null
+}
+export const memberPayPreview = (orderId: number, cardId?: number | null, itemIds?: number[]) =>
+  request<MemberPayPreview>('GET', '/bar/member/pay-preview', {
+    orderId,
+    cardId: cardId != null ? cardId : undefined,
+    itemIds: itemIds && itemIds.length ? itemIds.join(',') : undefined,
+  })
+
 /** 桌台页一次取齐：所有还占着桌、没结清的单的详情（每一张跟 getOrder 回的一样）。0.6.0-Prep 加的，省得一张单调一次 */
 export const getOpenDetails = () => request<any[]>('GET', '/bar/order/open-details')
 export const getClosedOrders = (date?: string) => request<ClosedOrder[]>('GET', '/bar/order/closed-list', date ? { date } : {})
