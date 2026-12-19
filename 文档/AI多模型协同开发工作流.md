@@ -1,6 +1,6 @@
 # 1Kb 酒吧收银系统 · AI 多模型协同开发与红队审计工作流
 
-> **现行版本**：v0.9.11（最后更新：2026-12-19）  
+> **现行版本**：v1.0.3（最后更新：2026-12-19）  
 > **适用对象**：老板、产品经理、协作伙伴与 NotebookLM 知识库（本文件每次迭代均在 Google Drive 收藏目录 `1Kb酒吧收银系统` 内**原地覆盖更新**，保留原文件 ID 与共享链接，绝不产生重复副本）
 
 ---
@@ -26,7 +26,7 @@
    ├─ 后端 Java / SQL 迁移 / 前端 uni-app（小程序 + H5 同源）
    ├─ 补齐自动化测试（正常路径 + 权限越权 + 并发防双冲 + 边界路径）
    ├─ 执行「防粗心 4 道机械锁」
-   └─ 跑通「本机 0-Token 硬门禁」（775+ 条全量测试 + CSS 逐字节门禁 + vue-tsc + 小程序构建）
+   └─ 跑通「本机 0-Token 硬门禁」（798+ 条全量测试 + CSS 逐字节门禁 + vue-tsc + 小程序构建）
    │
    ▼
 【第二层 · 常规全盘深审】Gemini Helium (xhigh 最高思考档，刷免费赠金，0 耗 Opus 额度)
@@ -35,9 +35,10 @@
    └─ 清零全部 P0 / P1 / 高危 P2 后再跑复审确认
    │
    ▼
-【第三层 · 钱袋子终极异构红队】Claude Opus 5.5（仅 L3 核心资金/并发/状态机启用）
-   ├─ 严格只读：仅审精准生产 diff（~1,000 行，绝不扫全仓、不写 CRUD，省额度）
-   ├─ 专防 Gemini 同家族盲区：查跨服务漏锁、权限绕过、跑冒滴漏、风控账本缺失
+【第三层 · 钱袋子终极异构红队】首选 Claude Opus 5.5（额度耗尽自动切 Gemini Carbon High 零上下文复核）
+   ├─ 严格只读：仅审精准生产 diff（绝不扫全仓、不写 CRUD，省额度）
+   ├─ 专防思维盲区：查跨服务漏锁、权限绕过、跑冒滴漏、风控账本缺失
+   ├─ 自动兜底：Opus 第三方额度耗尽（429）时，严禁主程 Neon 自审，自动起独立零上下文 `Gemini Carbon (High)` 代替复核
    └─ 发现 P0/P1 立即由 Neon 修复 + 补自动化回归测试 + 重跑全量门禁
    │
    ▼
@@ -55,9 +56,9 @@
 | 层级 | 角色 / 工具 | 负责什么 | 明确不做什么 | 成本与额度策略 |
 | --- | --- | --- | --- | --- |
 | **第一层** | **Gemini 4 Neon**（终端主程） | 商业产品把关、前后端全栈编码、写自动化测试、本机门禁、发版部署、总账维护 | 绝不靠记忆拍胸脯，绝不未经确认发体验服/推 GitHub | 主力常驻，单兵直推，按行号精准读文件，不拉多余蜂群 |
-| **第 1.5 层** | **本机 0-Token 硬门禁** | 775+ 条后端 `node --test` 并发/资金/隔离测试、`make_v63_css.py --check` 样式逐字节校验、`vue-tsc --noEmit`、`uni build -p mp-weixin` | 不依赖模型主观判断 | **0 Token**，1 分钟内把绝大多数低级错误消灭在本地 |
+| **第 1.5 层** | **本机 0-Token 硬门禁** | 798+ 条后端 `node --test` 并发/资金/隔离测试、`make_v63_css.py --check` 样式逐字节校验、`vue-tsc --noEmit`、`uni build -p mp-weixin` | 不依赖模型主观判断 | **0 Token**，1 分钟内把绝大多数低级错误消灭在本地 |
 | **第二层** | **Gemini Helium (`xhigh`)** | 复杂需求前置闭门研讨（`--meeting`）；所有 L1/L2/L3 改动的全量上下文深度找虫与复审 | 不直接改代码（只读挑刺，避免双头改乱代码） | 走 Google AI Studio API 刷 Ultra 每月免费 `$40` 赠金，**0 消耗 Opus 额度** |
-| **第三层** | **Claude Opus 5.5** | 仅在 L3 核心资金/并发/权限/状态机大版本发版前，做 **1 轮只读生产 diff 异构终审** | 严禁拿来写常规 CRUD、严禁通读全仓、严禁多轮循环 | 精准投喂千行级生产 diff，把宝贵额度 100% 花在守住钱袋子上 |
+| **第三层** | **Claude Opus 5.5（兜底：零上下文 `Gemini Carbon (High)`）** | 仅在 L3 核心资金/并发/权限/状态机大版本发版前，做 **1 轮只读生产 diff 终极红队复核**；Opus 额度耗尽时严禁 Neon 自审，自动改由独立零历史上下文的 `Gemini Carbon (High)`（`gemini-4-carbon-high`）接棒异构复核 | 严禁拿来写常规 CRUD、严禁通读全仓、严禁多轮循环 | 精准投喂核心生产 diff；有 Opus 额度时用 Opus，无额度时用自家大架构 `Carbon (High)` 零第三方消耗无缝兜底 |
 
 ---
 
@@ -70,7 +71,7 @@
 - **L3 核心大改动（凡涉及算钱/分账/退款/撤销/签单/低消/提成、并发锁/定时任务/幂等、权限/多租户、订单主状态机/SQL 改表、或整块新模块）**
   - 动手前：Neon × Helium `xhigh` 开闭门架构会，收敛成 1 页定稿 + 选择题交老板拍板；
   - 开发时：按「纯 UI → 展示状态 → L3 核心资金状态机」**三批分步提交**，每批独立过测与审计，随时可单批回滚；
-  - 发版前：本机 775+ 全量测试 + 两轮 Helium `xhigh` 审净 + **1 轮 Claude Opus 5.5 只读 diff 异构终审** → 全部清零后再上线。
+  - 发版前：本机 798+ 全量测试 + 两轮 Helium `xhigh` 审净 + **1 轮第三层只读 diff 异构红队终审（首选 Claude Opus 5.5；若第三方额度耗尽，严禁 Neon 自审，自动切独立零历史上下文的 `Gemini Carbon (High)` 代替复核）** → 全部清零后再上线。
 
 ---
 
@@ -92,9 +93,10 @@
   - 拦下 `reopenToTable` 在 MySQL `REPEATABLE READ` 下普通读读到旧快照导致并发复台撞唯一键或覆盖预订台的 P1；
   - 拦下 `undoGrouponVerify` 与并发转单竞态漏校验 `BATCH_MOVED` 的 P1，以及多团购套餐切换误抵不同 SKU 的 P1；
   - 在 `v0.9.10` 首屏卡顿重构中，两轮清零 6 个 P1 与 5 个 P2（换号串班、切 tab 误清缓存、Canvas DPR 缩放失真等）。
-- **Claude Opus 5.5 异构红队实战拦截（专破同源盲区）**：
-  - 在 `v0.9.9` 终审中，精准揪出 `BarAdjustService` / `BarVoidApprovalService` 6 处单行锁漏走 `lockOrderWithSit` 导致的「搭台最后两单并发退品逃低消」跨服务隐蔽竞态 P1；
-  - 在 `v0.9.11` 终审中，精准揪出「扫码新挂团购已出吧台票，撤销验券自动作废时仅校验了退款权而绕过退单权与出品后退风控账本」的跑冒滴漏口子 P1，促成立刻补齐双权限拦截 + `bar_order_adjust` 风控留痕 + 回归专测。
+- **Claude Opus 5.5 / 零上下文 `Gemini Carbon (High)` 第三层异构红队实战拦截（专破同源盲区）**：
+  - 在 `v0.9.9` 终审中，Opus 5.5 精准揪出 `BarAdjustService` / `BarVoidApprovalService` 6 处单行锁漏走 `lockOrderWithSit` 导致的「搭台最后两单并发退品逃低消」跨服务隐蔽竞态 P1；
+  - 在 `v0.9.11` 终审中，Opus 5.5 精准揪出「扫码新挂团购已出吧台票，撤销验券自动作废时仅校验了退款权而绕过退单权与出品后退风控账本」的跑冒滴漏口子 P1，促成立刻补齐双权限拦截 + `bar_order_adjust` 风控留痕 + 回归专测；
+  - 在 `v1.0.2 → v1.0.3` 实战中，Opus 5.5 本周第三方额度耗尽后**首次启用独立零历史上下文的 `Gemini Carbon (High)` 自动替补复核**，一轮即抓出主程 Neon 与两轮 Helium 均漏掉的 **3 条深层并发/状态机 P1**（① `clearTablesBatch` 无 `table_id` 索引 `FOR UPDATE` 引发全店间隙锁放大 + `bar_table → bar_order` 逆序死锁；② `BarWineMapper.countStored()` 漏算 `status=3` 致试用到期死锁订单 + `reviewStoreAudit` 同意前未复核原单是否已全额退款防白喝；③ `BarPayService.close()` 漏调 `releasePendingSwapItems` 致非收款路径结清换品单永久卡死待清台）与 4 条高价值 P2，经 Neon 一次性修复并补回归测试后由 Carbon 二轮 `0 P0 / 0 P1` 签收放行。
 
 ---
 
@@ -112,7 +114,7 @@
 
 ## 七、活规程自我递进 + 谷歌云盘全量原地覆盖铁律
 
-1. **活规程自我递进（绝不写死）**：每次重要配合、审计或发版结束后，复盘「哪一步抓出了真 Bug、哪一步拖慢或误报」，直接把新经验固化进 `GEMINI.md`、`.agents/rules/1kb-ultra-rules.md` 与 `代码/scripts/helium-audit.py`（例如 v0.9.11 后已把「`wx.showModal` 按钮 ≤ 4 字」永久写进 Helium 审计系统提示词）。
+1. **活规程自我递进（绝不写死）**：每次重要配合、审计或发版结束后，复盘「哪一步抓出了真 Bug、哪一步拖慢或误报」，直接把新经验固化进 `GEMINI.md`、`.agents/rules/1kb-ultra-rules.md`、`代码/scripts/helium-audit.py` 与本机 0-Token 门禁脚本（例如 v0.9.11 后已把「`wx.showModal` 按钮 ≤ 4 字」写入 Helium 审计提示词；v1.0.3 因 `v62/logic/tables.ts` 带 `@ts-nocheck` 漏导 `tmp` 引发真机报错后，已将全仓 `@ts-nocheck` 核心符号导入检查永久固化进 `make_v63_css.py --check` 0-Token 硬门禁；同时固化了 Opus 额度耗尽严禁 Neon 自审、自动切独立零上下文 `Gemini Carbon (High)` 的第三层兜底机制）。
 2. **Google Drive / NotebookLM 永久原地覆盖同步铁律（2026-12-19 老板拍板）**：
    - 收藏目录 `1Kb酒吧收银系统`（固定目录 ID：`1gv--3hQpXs5RQ4mh9JF97d7MhB5QWa1P`）内全部核心文档均绑定**永久固定 File ID**（登记在 `文档/notebooklm-drive-manifest.json`）：
      - `00`：现有 UI 全界面实拍图册（PDF）
