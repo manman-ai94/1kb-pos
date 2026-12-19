@@ -79,6 +79,9 @@ services:
       BARPOS_WX_ENV_VERSION: ${BARPOS_WX_ENV_VERSION:-trial}
       BARPOS_WX_CHECK_PATH: ${BARPOS_WX_CHECK_PATH:-}
       BARPOS_WX_API_BASE: ${BARPOS_WX_API_BASE:-https://api.weixin.qq.com}
+      # 1.0.0：敏感证照 AES-256-GCM 独立随机强密钥（至少 32 位，仅存于服务器 .env，绝不入库）及月度达标免单默认门槛
+      BARPOS_SENSITIVE_AES_KEY: ${BARPOS_SENSITIVE_AES_KEY:-}
+      BARPOS_WAIVER_THRESHOLD_FEN: ${BARPOS_WAIVER_THRESHOLD_FEN:-6000000}
     command:
       - java
       - -Xms256m
