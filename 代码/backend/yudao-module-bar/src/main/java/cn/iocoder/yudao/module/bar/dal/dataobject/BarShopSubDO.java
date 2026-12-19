@@ -10,9 +10,9 @@ import lombok.EqualsAndHashCode;
 import java.time.LocalDateTime;
 
 /**
- * 1.0.0 Batch 2（3A + 4C）：门店商业订阅与试用授权表。
- * - 基础收银软件年费不免（最低 ¥2,000/年 = 200000 分）；
- * - 兼容两种销售模式：TRIAL_MONTHLY_WAIVE（5天试用 + ¥99/月或真实通道流水达标免次月）与 ANNUAL_BUYOUT（年费买断增值模块）；
+ * 1.0.0 Batch 2（3A + 4C 双轨兼容）：门店商业订阅与试用授权表。
+ * - 直客轨（TRIAL_MONTHLY_WAIVE）：基础收银免费（base_annual_fee_fen >= 0，默认 0）+ 5 天全功能试用 + ¥99/月或真实通道月净流水达标免次月；
+ * - 代理/年费买断轨（ANNUAL_BUYOUT）：年费开户包底价 ¥2,000/年（base_annual_fee_fen >= 200000 分）；
  * - 所有到期时间统一对齐 06:00 营业日切点，严禁凌晨营业中突停服务。
  */
 @TenantIgnore

@@ -171,10 +171,10 @@ public class BarSubscriptionService {
         if (!VALID_PLANS.contains(plan)) {
             throw exception(SUB_PLAN_INVALID);
         }
-        int baseFee = baseAnnualFeeFen == null ? BarShopSubDO.MIN_BASE_ANNUAL_FEE_FEN : baseAnnualFeeFen;
-        if (baseFee < BarShopSubDO.MIN_BASE_ANNUAL_FEE_FEN) {
-            throw exception(SUB_BASE_FEE_TOO_LOW);
-        }
+        // 双轨兼容校验：直客轨（TRIAL_MONTHLY_WAIVE）默认 0 且 >= 0；年费开户包/买断轨（ANNUAL_BUYOUT）最低 ¥2,000/年
+        int defaultFee = BarShopSubDO.PLAN_ANNUAL_BUYOUT.equals(plan) ? BarShopSubDO.MIN_BASE_ANNUAL_FEE_FEN : 0;
+        int baseFee = baseAnnualFeeFen == null ? defaultFee : baseAnnualFeeFen;
+        validateBaseFeeForPlan(plan, baseFee);
         LocalDateTime reg = registeredAt == null ? LocalDateTime.now() : registeredAt;
         LocalDate bizDay = bizDateOf(reg);
         // 5 天全功能试用，统一对齐第 6 个营业日 06:00（如今日开店，可完整覆盖 5 个营业夜）
@@ -222,8 +222,8 @@ public class BarSubscriptionService {
         if (req.getPlanType() != null && !VALID_PLANS.contains(req.getPlanType().trim())) {
             throw exception(SUB_PLAN_INVALID);
         }
-        if (req.getBaseAnnualFeeFen() != null && req.getBaseAnnualFeeFen() < BarShopSubDO.MIN_BASE_ANNUAL_FEE_FEN) {
-            throw exception(SUB_BASE_FEE_TOO_LOW);
+        if (req.getBaseAnnualFeeFen() != null && req.getBaseAnnualFeeFen() < 0) {
+            throw exception(SUB_AMOUNT_INVALID);
         }
         if (req.getMonthlyThresholdFen() != null && req.getMonthlyThresholdFen() <= 0) {
             throw exception(SUB_THRESHOLD_INVALID);
@@ -242,10 +242,14 @@ public class BarSubscriptionService {
         return TenantUtils.execute(req.getTenantId(), () -> txTemplate().execute(tx -> {
             BarShopSubDO sub = subMapper.selectByTenantIdForUpdate(req.getTenantId());
             if (sub == null) {
+                String effPlan = req.getPlanType() == null ? BarShopSubDO.PLAN_TRIAL_MONTHLY_WAIVE : req.getPlanType().trim();
+                int defFee = BarShopSubDO.PLAN_ANNUAL_BUYOUT.equals(effPlan) ? BarShopSubDO.MIN_BASE_ANNUAL_FEE_FEN : 0;
+                int effBaseFee = req.getBaseAnnualFeeFen() == null ? defFee : req.getBaseAnnualFeeFen();
+                validateBaseFeeForPlan(effPlan, effBaseFee);
                 sub = new BarShopSubDO();
                 sub.setTenantId(req.getTenantId());
-                sub.setPlanType(req.getPlanType() == null ? BarShopSubDO.PLAN_TRIAL_MONTHLY_WAIVE : req.getPlanType().trim());
-                sub.setBaseAnnualFeeFen(req.getBaseAnnualFeeFen() == null ? BarShopSubDO.MIN_BASE_ANNUAL_FEE_FEN : req.getBaseAnnualFeeFen());
+                sub.setPlanType(effPlan);
+                sub.setBaseAnnualFeeFen(effBaseFee);
                 sub.setBaseExpireAt(alignBizDaySixAm(req.getBaseExpireAt()));
                 sub.setTrialStartAt(req.getTrialStartAt());
                 sub.setTrialEndAt(alignBizDaySixAm(req.getTrialEndAt()));
@@ -260,6 +264,10 @@ public class BarSubscriptionService {
                 subMapper.insert(sub);
                 return sub;
             }
+            String effPlan = req.getPlanType() != null ? req.getPlanType().trim() : sub.getPlanType();
+            int effBaseFee = req.getBaseAnnualFeeFen() != null ? req.getBaseAnnualFeeFen()
+                    : (sub.getBaseAnnualFeeFen() == null ? 0 : sub.getBaseAnnualFeeFen());
+            validateBaseFeeForPlan(effPlan, effBaseFee);
             LambdaUpdateWrapper<BarShopSubDO> u = new LambdaUpdateWrapper<BarShopSubDO>()
                     .eq(BarShopSubDO::getId, sub.getId())
                     .eq(BarShopSubDO::getTenantId, req.getTenantId())
@@ -312,7 +320,11 @@ public class BarSubscriptionService {
         }
         String rid = normalizeRid(req.getRequestId());
         if (subMapper.selectByTenantId(req.getTenantId()) == null) {
-            initNewShopTrial(req.getTenantId(), LocalDateTime.now(), BarShopSubDO.MIN_BASE_ANNUAL_FEE_FEN, BarShopSubDO.PLAN_TRIAL_MONTHLY_WAIVE);
+            String initPlan = kind == BarShopSubBillDO.KIND_ANNUAL_BUYOUT
+                    ? BarShopSubDO.PLAN_ANNUAL_BUYOUT : BarShopSubDO.PLAN_TRIAL_MONTHLY_WAIVE;
+            int initBaseFee = (kind == BarShopSubBillDO.KIND_BASE_ANNUAL || kind == BarShopSubBillDO.KIND_ANNUAL_BUYOUT)
+                    ? BarShopSubDO.MIN_BASE_ANNUAL_FEE_FEN : 0;
+            initNewShopTrial(req.getTenantId(), LocalDateTime.now(), initBaseFee, initPlan);
         }
         return TenantUtils.execute(req.getTenantId(), () -> txTemplate().execute(tx -> {
             BarShopSubDO sub = subMapper.selectByTenantIdForUpdate(req.getTenantId());
@@ -377,6 +389,9 @@ public class BarSubscriptionService {
                 u.set(BarShopSubDO::getAiExpireAt, end);
                 if (kind == BarShopSubBillDO.KIND_ANNUAL_BUYOUT) {
                     u.set(BarShopSubDO::getPlanType, BarShopSubDO.PLAN_ANNUAL_BUYOUT);
+                    if (sub.getBaseAnnualFeeFen() == null || sub.getBaseAnnualFeeFen() < BarShopSubDO.MIN_BASE_ANNUAL_FEE_FEN) {
+                        u.set(BarShopSubDO::getBaseAnnualFeeFen, BarShopSubDO.MIN_BASE_ANNUAL_FEE_FEN);
+                    }
                 }
             }
             int rows = subMapper.update(null, u);
@@ -794,7 +809,7 @@ public class BarSubscriptionService {
         vo.setCurrentMemberTopupNetFen(curNet.memberTopupNetFen());
         if (sub == null) {
             vo.setPlanType(BarShopSubDO.PLAN_TRIAL_MONTHLY_WAIVE);
-            vo.setBaseAnnualFeeFen(BarShopSubDO.MIN_BASE_ANNUAL_FEE_FEN);
+            vo.setBaseAnnualFeeFen(0);
             vo.setAiMonthlyFeeFen(BarShopSubDO.DEFAULT_AI_MONTHLY_FEE_FEN);
             vo.setEffectiveThresholdFen(globalThreshold);
             vo.setCurrentCarryInFen(0L);
@@ -837,6 +852,16 @@ public class BarSubscriptionService {
     }
 
     // ========== 内部辅助 ==========
+
+    /** 双轨兼容底价校验：直客轨（TRIAL_MONTHLY_WAIVE）允许 baseFee >= 0；年费买断/开户包轨（ANNUAL_BUYOUT）必须 >= ¥2,000/年 */
+    private static void validateBaseFeeForPlan(String planType, int baseFeeFen) {
+        if (baseFeeFen < 0) {
+            throw exception(SUB_AMOUNT_INVALID);
+        }
+        if (BarShopSubDO.PLAN_ANNUAL_BUYOUT.equals(planType) && baseFeeFen < BarShopSubDO.MIN_BASE_ANNUAL_FEE_FEN) {
+            throw exception(SUB_BASE_FEE_TOO_LOW);
+        }
+    }
 
     private int effectiveThreshold(BarShopSubDO sub) {
         return effectiveThreshold(sub, getGlobalThresholdFen());

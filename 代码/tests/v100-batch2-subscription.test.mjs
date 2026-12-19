@@ -62,20 +62,38 @@ after(async () => {
   await ctx.cleanup()
 })
 
-test('3A：基础年费最低 ¥2,000 硬拦截；5天试用全开且绝不污染 bar_shop_module；到期锁 AI 与新增，但放行在存存酒与正余额老会员卡', async () => {
-  // 1. 基础年费低于 ¥2,000 必须拦截
-  const badFee = await post(platform, '/bar/sub/platform/init-trial', { tenantId: A.tenantId, baseAnnualFeeFen: 199999 })
-  assert.equal(badFee.code, SUB_BASE_FEE_TOO_LOW, '基础年费不可低于 2000 元')
+test('3A：双轨年费校验（直客轨>=0免费收银，年费买断轨最低¥2,000硬拦截）；5天试用全开且绝不污染 bar_shop_module；到期锁 AI 与新增，但放行在存存酒与正余额老会员卡', async () => {
+  // 1. 年费开户包/买断轨低于 ¥2,000 必须拦截；直客轨负数拦截、0元基础免费放行
+  const badAnnualFee = await post(platform, '/bar/sub/platform/init-trial', {
+    tenantId: A.tenantId,
+    planType: 'ANNUAL_BUYOUT',
+    baseAnnualFeeFen: 199999,
+  })
+  assert.equal(badAnnualFee.code, SUB_BASE_FEE_TOO_LOW, '年费买断轨不可低于 2000 元')
+  const negDirectFee = await post(platform, '/bar/sub/platform/init-trial', {
+    tenantId: A.tenantId,
+    planType: 'TRIAL_MONTHLY_WAIVE',
+    baseAnnualFeeFen: -1,
+  })
+  assert.equal(negDirectFee.code, 1100052009, '直客轨基础年费不可为负数')
 
-  // 2. 初始化 5 天全功能试用（2026-10-15 月中注册，验证观察期顺延至次月 2026-11）
+  // 2. 初始化直客轨 5 天全功能试用（baseAnnualFeeFen=0 免费收银，2026-10-15 月中注册观察期顺延至 2026-11）
   const subA = ok(await post(platform, '/bar/sub/platform/init-trial', {
     tenantId: A.tenantId,
     registeredAt: '2026-10-15T20:00:00',
-    baseAnnualFeeFen: 200000,
+    baseAnnualFeeFen: 0,
     planType: 'TRIAL_MONTHLY_WAIVE',
-  }), '初始化A试用')
+  }), '初始化A直客免费收银+5天试用')
+  assert.equal(subA.baseAnnualFeeFen, 0, '直客轨支持基础收银 0 元免费')
   assert.equal(subA.graceUntilMonth, '2026-11', '月中注册应顺延首个完整自然月观察期')
   assert.ok(isSixAm(subA.trialEndAt), '试用到期必须对齐 06:00 营业日切点')
+
+  // 切换至年费买断轨但未同步抬高年费至 >=200000 必须被拦截
+  const badSwitch = await post(platform, '/bar/sub/platform/save', {
+    tenantId: A.tenantId,
+    planType: 'ANNUAL_BUYOUT',
+  })
+  assert.equal(badSwitch.code, SUB_BASE_FEE_TOO_LOW, '0元直客切年费买断轨须同步配齐 >=200000 年费')
 
   // 试用期间把到期时间调到未来 5 天以确认全部模块动态解锁，且 bar_shop_module 0 行污染
   const futureTrial = new Date(Date.now() + 5 * 86400 * 1000).toISOString().slice(0, 10) + 'T06:00:00'

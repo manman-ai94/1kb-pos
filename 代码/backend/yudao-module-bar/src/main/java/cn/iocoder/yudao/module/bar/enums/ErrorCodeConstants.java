@@ -542,7 +542,7 @@ public interface ErrorCodeConstants {
 
     // ========== 1.0.0 Batch 2 商业订阅 / 5天试用 / 流水达标免单 / 扫码储值 1_100_052_xxx ==========
     ErrorCode SUB_PLAN_INVALID = new ErrorCode(1_100_052_001, "订阅方案类型不对，仅支持 TRIAL_MONTHLY_WAIVE 或 ANNUAL_BUYOUT");
-    ErrorCode SUB_BASE_FEE_TOO_LOW = new ErrorCode(1_100_052_002, "基础收银软件年费不可低于 ¥2,000/年");
+    ErrorCode SUB_BASE_FEE_TOO_LOW = new ErrorCode(1_100_052_002, "年费开户包/买断模式年费不可低于 ¥2,000/年");
     ErrorCode SUB_THRESHOLD_INVALID = new ErrorCode(1_100_052_003, "月流水免单门槛设置不对，须为正整数分");
     ErrorCode SUB_NOT_EXISTS = new ErrorCode(1_100_052_004, "当前门店尚未初始化订阅记录");
     ErrorCode SUB_BILL_NOT_EXISTS = new ErrorCode(1_100_052_005, "订阅账单不存在");

@@ -208,7 +208,7 @@ public class BarOnboardingService {
             }
 
             BarShopSubDO sub = runWithZeroSystemCreator(() -> subscriptionService.initNewShopTrial(
-                    tid, LocalDateTime.now(), BarShopSubDO.MIN_BASE_ANNUAL_FEE_FEN, BarShopSubDO.PLAN_TRIAL_MONTHLY_WAIVE));
+                    tid, LocalDateTime.now(), 0, BarShopSubDO.PLAN_TRIAL_MONTHLY_WAIVE));
             boolean agentBound = false;
             if (agent != null) {
                 runWithZeroSystemCreator(() -> agentService.bindShop(tid, agent.getInviteCode(), null, "30秒自助开店自动绑定"));
