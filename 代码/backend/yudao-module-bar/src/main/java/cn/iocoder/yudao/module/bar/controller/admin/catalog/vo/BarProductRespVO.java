@@ -25,6 +25,10 @@ public class BarProductRespVO {
     private Integer costPrice;
     /** 1.0.5 多规格 SKU 列表 */
     private List<SkuRespVO> skus;
+    /** 1.0.5 Batch 3：商品关联的做法组及组内做法 */
+    private List<cn.iocoder.yudao.module.bar.service.BarRecipeService.RecipeGroupVO> recipeGroups;
+    /** 1.0.5 Batch 3：商品关联的做法组 ID 列表 */
+    private List<Long> recipeGroupIds;
     private List<BarProductDO.SpecGroup> specs;
     private String flavor;
     /** 1.0.5 商品简介 */

@@ -12,6 +12,13 @@ const state = _state as any
 const moods = [{ id: 'fresh', l: '干爽草本' }, { id: 'sweet', l: '酸甜果香' }, { id: 'smoky', l: '烟熏微苦' }]
 const abvs = [{ id: 'low', l: '轻微醺' }, { id: 'mid', l: '恰到好处' }, { id: 'high', l: '重酒感' }]
 const pick = computed(() => (state.radarAbv === 'high' ? state.menu[2] : state.radarMood === 'sweet' ? state.menu[3] : state.menu[0]))
+function pickDrink() {
+  if (!pick.value) return
+  if (guestAddCart(pick.value.id)) {
+    closeOverlay()
+    showToast('已加入酒单：' + pick.value.name)
+  }
+}
 </script>
 
 <template>
@@ -35,7 +42,7 @@ const pick = computed(() => (state.radarAbv === 'high' ? state.menu[2] : state.r
           <view class="font-serif-bar text-base text-[#F3F4F8] mt-0.5">{{ pick.name }}</view>
           <view class="text-[11px] text-[#8E93A4] mt-0.5">{{ pick.desc }}</view>
         </view>
-        <view @click="guestAddCart(pick.id); closeOverlay(); showToast('已加入酒单：' + pick.name)" class="as-btn px-3.5 py-2 rounded-full btn-silver text-xs shrink-0 text-center">点这杯 {{ fmt(pick.price) }}</view>
+        <view @click="pickDrink()" class="as-btn px-3.5 py-2 rounded-full btn-silver text-xs shrink-0 text-center">点这杯 {{ fmt(pick.price) }}</view>
       </view>
     </view>
   </view>

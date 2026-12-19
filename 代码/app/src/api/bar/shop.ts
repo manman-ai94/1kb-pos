@@ -117,6 +117,7 @@ export interface ShopProductBody {
   photoIds?: number[]
   costPrice?: number
   skus?: ShopProductSkuBody[]
+  recipeGroupIds?: number[]
   specs?: any[]
   flavor?: string
   intro?: string
@@ -196,6 +197,50 @@ export const setSkuSoldout = (body: SetSoldoutBody) => request<SoldoutEffectiveS
 export const batchSetSoldout = (body: { skuIds: number[]; mode: number; qty?: number }) =>
   request<number>('POST', '/bar/soldout/batch-set', body)
 export const clearAllSoldout = () => request<number>('POST', '/bar/soldout/clear-all', {})
+
+// ---------- 1.0.5 Batch 3：做法管理 ----------
+export interface RecipeOptionVO {
+  id: number
+  groupId?: number
+  name: string
+  /** 加价，分 */
+  extraPrice: number
+  isDefault: boolean
+  sort?: number
+}
+export interface RecipeGroupVO {
+  id: number
+  name: string
+  required: boolean
+  multiSelect: boolean
+  sort?: number
+  options: RecipeOptionVO[]
+  productIds?: number[]
+}
+export interface SaveRecipeGroupBody {
+  id?: number
+  name: string
+  required: boolean
+  multiSelect: boolean
+  sort?: number
+  options: { id?: number; name: string; extraPrice: number; isDefault: boolean; sort?: number }[]
+  productIds?: number[]
+}
+export interface RecipeSalesStatVO {
+  optionId: number
+  groupId: number
+  groupName: string
+  optionName: string
+  salesQty: number
+  salesAmount: number
+}
+export const getRecipeGroups = () => request<RecipeGroupVO[]>('GET', '/bar/recipe/list')
+export const saveRecipeGroup = (body: SaveRecipeGroupBody) => request<number>('POST', '/bar/recipe/save', body)
+export const deleteRecipeGroup = (id: number) => request<boolean>('DELETE', '/bar/recipe/delete', { id })
+export const bindRecipeGroupProducts = (groupId: number, productIds: number[]) =>
+  request<number>('POST', '/bar/recipe/bind-products', { groupId, productIds })
+export const getRecipeSalesStats = (from?: string, to?: string, paidOnly?: boolean) =>
+  request<RecipeSalesStatVO[]>('GET', '/bar/recipe/sales-stats', { from, to, paidOnly })
 
 // ---------- 桌台增改（要后台管理）----------
 /** 新增、修改一张桌台。minSpend 是默认低消（分），0 是没有；修改时区域、桌号、座位数、状态都要原样带上 */

@@ -1,6 +1,7 @@
 // 【接口 · 客人端和实时任务】店员顶部实时任务；客人扫桌码（不登录）用的接口。
 import { request } from '@/utils/request'
 import type { PlaceItem, SpecGroup } from './base'
+import type { RecipeGroupVO } from './shop'
 
 // ---------- 6.2 顶部实时任务（店员）、客人端（不登录，只认桌码） ----------
 
@@ -25,7 +26,7 @@ export interface GuestMenu {
   tableNo: string
   staffName?: string | null
   categories: { id: number; name: string }[]
-  products: { id: number; categoryId: number; name: string; enName?: string | null; price: number; flavor?: string | null; intro?: string | null; strength?: number | null; sweetness?: number | null; freshness?: number | null; specs?: SpecGroup[] | null; skus?: { id: number; name: string; price: number; isDefault?: boolean; soldOut: boolean; remainQty?: number | null; soldOutReason?: string | null; windowText?: string | null }[]; defaultAvailSkuId?: number | null; soldOut: boolean; remainQty?: number | null; soldOutReason?: string | null; windowText?: string | null; featured?: boolean }[]
+  products: { id: number; categoryId: number; name: string; enName?: string | null; price: number; flavor?: string | null; intro?: string | null; strength?: number | null; sweetness?: number | null; freshness?: number | null; specs?: SpecGroup[] | null; recipes?: RecipeGroupVO[] | null; skus?: { id: number; name: string; price: number; isDefault?: boolean; soldOut: boolean; remainQty?: number | null; soldOutReason?: string | null; windowText?: string | null }[]; defaultAvailSkuId?: number | null; soldOut: boolean; remainQty?: number | null; soldOutReason?: string | null; windowText?: string | null; featured?: boolean }[]
   lastProductId?: number | null
   /** 客人能不能自己下单付款（接上支付通道以前是假） */
   canOrder: boolean

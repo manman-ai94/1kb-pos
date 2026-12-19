@@ -14,6 +14,8 @@ import { refreshMenu, refreshStaff, refreshTables } from './tables'
 export const shopCan = () => live.on && !me.readOnly && (!!me.owner || !!me.perms.canAdmin)
 /** 是不是店主：提成规则、充卡档位只有店主能改 */
 export const shopIsOwner = () => live.on && !me.readOnly && !!me.owner
+/** 能不能看营业数据（用于控制做法加价统计等敏感汇总入口） */
+export const shopCanSeeSales = () => live.on && (!!me.owner || !!me.perms.canSeeSales)
 /** 这家店开没开通业绩提成、会员储值 */
 export const shopPerfOn = () => me.modules.includes('perf')
 export const shopMemberOn = () => me.modules.includes('member')
@@ -23,7 +25,7 @@ export const shopPresetReadable = () => shopMemberOn() && (me.perms as any).canC
 /** state.shop：门店管理这几页的数。换了账号整个重来 */
 function box() {
   if (!(state as any).shop || (state as any).shop.who !== whoNow()) {
-    (state as any).shop = { who: whoNow(), staffs: [], positions: [], cats: [], products: [], areas: [], tables: [], rule: null, presets: [], signers: [], openGift: null, staffReady: false, menuReady: false, tablesReady: false, rulesReady: false }
+    (state as any).shop = { who: whoNow(), staffs: [], positions: [], cats: [], products: [], recipes: [], areas: [], tables: [], rule: null, presets: [], signers: [], openGift: null, staffReady: false, menuReady: false, recipesReady: false, tablesReady: false, rulesReady: false }
   }
   return (state as any).shop
 }
@@ -127,6 +129,8 @@ function setMenu(cats: any[], products: any[]) {
       countMktPerf: p.countMktPerf != null ? !!p.countMktPerf : p.commissionable !== false,
       countMinSpend: p.countMinSpend !== false,
       memberPayPolicy: p.memberPayPolicy != null ? Number(p.memberPayPolicy) : 0,
+      recipeGroupIds: Array.isArray(p.recipeGroupIds) ? p.recipeGroupIds.map((x: any) => Number(x)) : [],
+      recipeGroups: Array.isArray(p.recipeGroups) ? p.recipeGroups : [],
       _raw: p,
     }
   })
@@ -183,13 +187,71 @@ export async function loadShopStaff() {
 }
 export async function loadShopMenu() {
   if (!shopCan()) return
+  const who = whoNow()
   try {
-    const [cats, products] = await Promise.all([Api.getCategories(), Api.getProducts()])
+    const [cats, products, recipes] = await Promise.all([
+      Api.getCategories(),
+      Api.getProducts(),
+      Api.getRecipeGroups().catch(() => null),
+    ])
+    if (who !== whoNow() || !live.on) return
     setMenu(cats, products)
-    // 每款酒下面那行小字"全店 8%"／"单瓶定提 ¥80"：开通了业绩提成才有，照现在的规则写
     const s = box()
+    if (recipes) {
+      s.recipes = recipes
+      s.recipesReady = true
+    }
+    // 每款酒下面那行小字"全店 8%"／"单瓶定提 ¥80"：开通了业绩提成才有，照现在的规则写
     if (shopPerfOn() && !s.rule) s.rule = await Api.getPerfRule().catch(() => null)
   } catch (e) { fail(e) }
+}
+/** 1.0.5 Batch 3：做法管理页（加载做法组 + 商品列表供按分组批量关联商品，严守 whoNow 防跨店污染） */
+export async function loadShopRecipes() {
+  if (!shopCan()) return
+  const who = whoNow()
+  box()
+  try {
+    const [groups, cats, products] = await Promise.all([
+      Api.getRecipeGroups(),
+      Api.getCategories(),
+      Api.getProducts(),
+    ])
+    if (who !== whoNow() || !live.on) return
+    setMenu(cats, products)
+    const s = box()
+    s.recipes = groups || []
+    s.recipesReady = true
+  } catch (e) { fail(e) }
+}
+export async function shopSaveRecipeGroup(body: Api.SaveRecipeGroupBody) {
+  if (!shopCan() || live.busy) return false
+  live.busy = true
+  try {
+    await Api.saveRecipeGroup(body)
+    showToast(body.id ? `已更新做法组「${body.name}」` : `已新增做法组「${body.name}」`)
+    await Promise.all([loadShopRecipes(), refreshMenu().catch(() => {})])
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
+}
+export async function shopDeleteRecipeGroup(id: number, name: string) {
+  if (!shopCan() || live.busy) return false
+  live.busy = true
+  try {
+    await Api.deleteRecipeGroup(id)
+    showToast(`已删除做法组「${name}」`)
+    await Promise.all([loadShopRecipes(), refreshMenu().catch(() => {})])
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
+}
+export async function shopBindRecipeGroupProducts(groupId: number, productIds: number[]) {
+  if (!shopCan() || live.busy) return false
+  live.busy = true
+  try {
+    const n = await Api.bindRecipeGroupProducts(groupId, productIds)
+    showToast(`已关联 ${n} 款商品`)
+    await Promise.all([loadShopRecipes(), refreshMenu().catch(() => {})])
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
 }
 /** 1.0.5 Batch 2：商品估清管理页（店员与老板均可用；切店重置 box 并校验 whoNow 防慢网跨店污染） */
 export async function loadShopSoldout() {
@@ -355,6 +417,7 @@ export async function shopSaveDrink(f: {
   picUrls?: string[]
   photoIds?: number[]
   skus?: { id?: number; name: string; price: any; memberPrice?: any; barcode?: string; isWholeBottle?: boolean; isDefault?: boolean; status?: number }[]
+  recipeGroupIds?: number[]
   stationId?: number
   storagePolicy?: number
   storageDays?: any
@@ -445,6 +508,7 @@ export async function shopSaveDrink(f: {
         photoIds: f.photoIds && f.photoIds.length ? f.photoIds : undefined,
         costPrice: old.costPrice == null ? undefined : old.costPrice,
         skus: skuBodies,
+        recipeGroupIds: Array.isArray(f.recipeGroupIds) ? f.recipeGroupIds : undefined,
         specs: old.specs || undefined,
         flavor: old.flavor || undefined,
         intro: f.intro != null ? f.intro.trim() : (old.intro || undefined),
@@ -478,6 +542,7 @@ export async function shopSaveDrink(f: {
         picUrls: f.picUrls && f.picUrls.length ? f.picUrls : undefined,
         photoIds: f.photoIds && f.photoIds.length ? f.photoIds : undefined,
         skus: skuBodies,
+        recipeGroupIds: Array.isArray(f.recipeGroupIds) && f.recipeGroupIds.length ? f.recipeGroupIds : undefined,
         intro: f.intro ? f.intro.trim() : undefined,
         sort: sortNum,
         stationId: f.stationId != null ? f.stationId : 1,

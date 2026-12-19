@@ -170,6 +170,8 @@ public class BarOrderService {
     @Resource
     private BarSoldoutService soldoutService;
     @Resource
+    private BarRecipeService recipeService;
+    @Resource
     private cn.iocoder.yudao.module.bar.dal.mysql.BarVoidRequestMapper voidRequestMapper;
     @Resource
     private ObjectProvider<BarPayChannelHook> channelHookProvider;
@@ -1502,8 +1504,9 @@ public class BarOrderService {
         rows.clear();
     }
 
-    /** 1.0.5 Batch 1：权威单品 SKU + 规格单价试算（供下单 normalRow 与超额赠酒审批 submitOverGift 复用，统一口径防低价骗批） */
-    public record NormalPreview(BarProductDO product, BarProductSkuDO sku, List<ChosenSpec> chosen, int unitPrice, String specText) {
+    /** 1.0.5 Batch 1/3：权威单品 SKU + 规格 + 做法单价试算（供下单 normalRow 与超额赠酒审批 submitOverGift 复用，统一口径防低价骗批） */
+    public record NormalPreview(BarProductDO product, BarProductSkuDO sku, List<ChosenSpec> chosen,
+                                BarRecipeService.ResolvedRecipes recipes, int basePrice, int unitPrice, String specText) {
     }
 
     public NormalPreview previewNormalItem(PlaceItem item, boolean selfOrder) {
@@ -1561,6 +1564,7 @@ public class BarOrderService {
             throw exception(PRODUCT_NOT_ON_SALE, product.getName());
         }
         List<ChosenSpec> chosen = resolveSpecs(product, item.getSpecs());
+        BarRecipeService.ResolvedRecipes recipes = recipeService.resolveForOrder(product, item.getRecipeOptionIds());
         int basePrice = pickedSku != null
                 ? (pickedSku.getPrice() == null ? 0 : pickedSku.getPrice())
                 : (product.getPrice() == null ? 0 : product.getPrice());
@@ -1568,16 +1572,28 @@ public class BarOrderService {
         for (ChosenSpec spec : chosen) {
             unitPrice = Math.addExact(unitPrice, spec.getPriceDelta());
         }
-        String specJoin = chosen.stream().map(ChosenSpec::getOption).collect(Collectors.joining(" · "));
+        unitPrice = Math.addExact(unitPrice, recipes.getExtraUnit());
+        List<String> textParts = new ArrayList<>();
         boolean showSkuInSpec = pickedSku != null && pickedSku.getName() != null && !pickedSku.getName().isBlank()
                 && (allSkus.size() > 1 || !"份".equals(pickedSku.getName()));
-        String fullSpecText = showSkuInSpec
-                ? (specJoin.isEmpty() ? pickedSku.getName() : pickedSku.getName() + " · " + specJoin)
-                : specJoin;
-        return new NormalPreview(product, pickedSku, chosen, unitPrice, fullSpecText);
+        if (showSkuInSpec) {
+            textParts.add(pickedSku.getName());
+        }
+        String specJoin = chosen.stream().map(ChosenSpec::getOption).collect(Collectors.joining(" · "));
+        if (!specJoin.isEmpty()) {
+            textParts.add(specJoin);
+        }
+        if (recipes.getLabelText() != null && !recipes.getLabelText().isEmpty()) {
+            textParts.add(recipes.getLabelText());
+        }
+        String fullSpecText = String.join(" · ", textParts);
+        if (fullSpecText.length() > 200) {
+            fullSpecText = fullSpecText.substring(0, 200);
+        }
+        return new NormalPreview(product, pickedSku, chosen, recipes, basePrice, unitPrice, fullSpecText);
     }
 
-    /** 一款酒的一行：单价按酒单 SKU/价格加规格加价算，前端传什么价格都不认（1.0.5 Batch 1 支持 skuId、allowSale/allowQrOrder 与下单快照） */
+    /** 一款酒的一行：单价按酒单 SKU/价格加规格加价与做法加价算，前端传什么价格都不认（1.0.5 Batch 1/3） */
     private BarOrderItemDO normalRow(PlaceItem item, Long orderId, Long userId, boolean selfOrder) {
         NormalPreview np = previewNormalItem(item, selfOrder);
         BarProductDO product = np.product();
@@ -1594,6 +1610,10 @@ public class BarOrderService {
         row.setPicUrl(product.getPicUrl());
         row.setSpecs(np.chosen());
         row.setSpecText(np.specText());
+        row.setOrigUnitPrice(np.basePrice());
+        row.setRecipeExtraUnit(np.recipes().getExtraUnit());
+        row.setRecipeSnapshot(np.recipes().getSnaps().isEmpty() ? null
+                : cn.hutool.json.JSONUtil.toJsonStr(np.recipes().getSnaps()));
         row.setUnitPrice(np.unitPrice());
         row.setQuantity(item.getQuantity());
         row.setVoidQuantity(0);
@@ -1886,23 +1906,42 @@ public class BarOrderService {
                 .filter(i -> BarOrderItemDO.kindOf(i.getKind()) != BarOrderItemDO.KIND_IN_SET)
                 .toList();
         boolean anyWantSku = items.stream().anyMatch(i -> i.getGrouponId() == null && i.getSkuId() != null);
-        // 若重试请求带了 skuId，严格比对 skuId，防换规格复用旧 requestId 静默吞单
-        List<String> want = items.stream()
-                .map(i -> {
-                    if (i.getGrouponId() != null) return "g" + i.getGrouponId() + "x" + i.getQuantity();
-                    return anyWantSku
-                            ? "p" + i.getProductId() + "s" + (i.getSkuId() == null ? "0" : i.getSkuId()) + "x" + i.getQuantity()
-                            : "p" + i.getProductId() + "x" + i.getQuantity();
-                })
-                .sorted().toList();
+        // 逐行归一化做法指纹：无论传 null（暗场默认项）、[] 还是明确 optionIds 均与已落库快照严格对齐，
+        // 彻底消除“同批混点 null+自选合法重试误报错”与“先传做法后传 null 复用 requestId 静默吞单”双向缺陷
+        Set<Long> nullRecipePids = items.stream()
+                .filter(i -> i.getGrouponId() == null && i.getRecipeOptionIds() == null && i.getProductId() != null)
+                .map(PlaceItem::getProductId).collect(Collectors.toSet());
+        Map<Long, List<BarRecipeService.RecipeGroupVO>> groupsForCompare = nullRecipePids.isEmpty()
+                ? Map.of() : recipeService.mapGroupsByProductIds(nullRecipePids);
+        List<String> want = new ArrayList<>(items.size());
+        for (PlaceItem i : items) {
+            if (i.getGrouponId() != null) {
+                want.add("g" + i.getGrouponId() + "x" + i.getQuantity());
+                continue;
+            }
+            List<Long> canon = BarRecipeService.canonicalOptionIdsForCompare(groupsForCompare, i.getProductId(), i.getRecipeOptionIds());
+            if (canon == null) {
+                return false;
+            }
+            String base = anyWantSku
+                    ? "p" + i.getProductId() + "s" + (i.getSkuId() == null ? "0" : i.getSkuId()) + "x" + i.getQuantity()
+                    : "p" + i.getProductId() + "x" + i.getQuantity();
+            String rSig = canon.stream().map(String::valueOf).collect(Collectors.joining(","));
+            want.add(base + "r[" + rSig + "]");
+        }
+        Collections.sort(want);
         List<String> had = doneItems.stream()
                 .map(i -> {
                     if (BarOrderItemDO.kindOf(i.getKind()) == BarOrderItemDO.KIND_SET) {
                         return "g" + i.getGrouponId() + "x" + i.getQuantity();
                     }
-                    return anyWantSku
+                    String base = anyWantSku
                             ? "p" + i.getProductId() + "s" + (i.getSkuId() == null ? "0" : i.getSkuId()) + "x" + i.getQuantity()
                             : "p" + i.getProductId() + "x" + i.getQuantity();
+                    String rSig = BarRecipeService.parseSnapshot(i.getRecipeSnapshot()).stream()
+                            .map(BarRecipeService.RecipeSnap::getOptionId).filter(Objects::nonNull)
+                            .distinct().sorted().map(String::valueOf).collect(Collectors.joining(","));
+                    return base + "r[" + rSig + "]";
                 })
                 .sorted().toList();
         return want.equals(had);
@@ -3875,6 +3914,8 @@ public class BarOrderService {
         /** 6.2 挂起：先下单、晚点再叫吧台做 */
         private Boolean hold;
         private List<SpecInput> specs;
+        /** 1.0.5 Batch 3：选中的做法选项 ID 列表 */
+        private List<Long> recipeOptionIds;
         /** 团购套餐里任选的组挑了哪几杯。只给任选的组；固定的组不用传 */
         private List<Pick> picks;
     }

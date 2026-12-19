@@ -102,6 +102,16 @@ const intro = ref<string>(m.value ? (m.value.intro || '') : '')
 const sort = ref<string>(m.value ? String(m.value.sort || 0) : '0')
 const statusVal = ref<number>(m.value && m.value.off ? 2 : 0)
 const statusTouched = ref(false)
+// 1.0.5 Batch 3：商品关联的做法组
+const allRecipeGroups = computed<any[]>(() => (state.shop && Array.isArray(state.shop.recipes) ? state.shop.recipes : []))
+const recipeGroupIds = ref<number[]>(
+  m.value && Array.isArray(m.value.recipeGroupIds) ? m.value.recipeGroupIds.map((x: any) => Number(x)) : [],
+)
+function toggleRecipeGroup(gid: number) {
+  const idx = recipeGroupIds.value.indexOf(gid)
+  if (idx >= 0) recipeGroupIds.value.splice(idx, 1)
+  else recipeGroupIds.value.push(gid)
+}
 
 // 折叠抽屉 2：业绩、低消与会员卡限制
 const drawerFinOpen = ref(false)
@@ -208,6 +218,7 @@ async function save() {
       isDefault: s.isDefault,
       status: s.status,
     })),
+    recipeGroupIds: [...recipeGroupIds.value],
     stationId: stationId.value,
     storagePolicy: storagePolicy.value,
     storageDays: storagePolicy.value > 0 ? storageDays.value : '',
@@ -442,6 +453,18 @@ async function save() {
                 <view class="flex items-center gap-1.5">
                   <view class="sds-mini-tag" :class="statusVal === 0 ? 'sds-mini-tag-on' : ''" @click="statusVal = 0; statusTouched = true">在售</view>
                   <view class="sds-mini-tag" :class="statusVal === 2 ? 'sds-mini-tag-red' : ''" @click="statusVal = 2; statusTouched = true">下架</view>
+                </view>
+              </view>
+              <view v-if="allRecipeGroups.length" class="space-y-1.5">
+                <view class="sds-lbl">关联做法组（点单可选冰度 / 甜度 / 加料）</view>
+                <view class="flex items-center gap-1.5 flex-wrap">
+                  <view
+                    v-for="rg in allRecipeGroups"
+                    :key="rg.id"
+                    class="as-btn sds-mini-tag"
+                    :class="recipeGroupIds.includes(Number(rg.id)) ? 'sds-mini-tag-on' : ''"
+                    @click="toggleRecipeGroup(Number(rg.id))"
+                  >{{ rg.name }}{{ rg.required ? '·必选' : '' }}</view>
                 </view>
               </view>
               <view class="space-y-1">

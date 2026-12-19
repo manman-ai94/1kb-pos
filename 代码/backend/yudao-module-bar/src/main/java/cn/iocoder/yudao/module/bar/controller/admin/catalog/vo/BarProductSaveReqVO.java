@@ -93,6 +93,8 @@ public class BarProductSaveReqVO {
     @Min(value = 0, message = "状态不对") @Max(value = 2, message = "状态不对")
     private Integer status = 0;
     private Integer sort = 0;
+    /** 1.0.5 Batch 3：关联的做法组 ID 列表（null=不修改原关联，空列表=清空关联） */
+    private List<Long> recipeGroupIds;
 
     @Data
     public static class SkuSaveVO {

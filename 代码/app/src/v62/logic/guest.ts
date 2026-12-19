@@ -30,14 +30,55 @@ export function openGuestDrinkDetailModal(menuId) {
 }
 
 // chosenSpec 可以不传（原型里就是 guestAddCart('m1') 这么调的）；这个问号只是给类型检查看的
-export function guestAddCart(menuId, chosenSpec?) {
+export function guestAddCart(menuId, chosenSpec?, chosenRecipeIds?, chosenRecipeExtra?) {
   const m = state.menu.find(x => x.id === menuId);
-  if (!m) return;
+  if (!m) return false;
+  let recipeIds = chosenRecipeIds;
+  let recipeExtra = Number(chosenRecipeExtra || 0);
+  let recipeLabel = '';
+  if (live.on && Array.isArray(m._recipes) && m._recipes.length) {
+    if (recipeIds === undefined) {
+      const missingReq = m._recipes.some(g => g.required && !(g.options || []).some(o => o.isDefault));
+      if (missingReq) {
+        openGuestDrinkDetailModal(menuId);
+        return false;
+      }
+      recipeIds = [];
+      let extraFen = 0;
+      const names = [];
+      m._recipes.forEach(g => {
+        const defs = (g.options || []).filter(o => o.isDefault);
+        const list = g.multiSelect ? defs : (defs.length ? [defs[0]] : []);
+        list.forEach(o => {
+          recipeIds.push(Number(o.id));
+          extraFen += Number(o.extraPrice || 0);
+          names.push(o.name);
+        });
+      });
+      recipeExtra = Math.round(extraFen) / 100;
+      recipeLabel = names.join('/');
+    } else {
+      const names = [];
+      const pickedSet = new Set((recipeIds || []).map(x => Number(x)));
+      m._recipes.forEach(g => {
+        (g.options || []).forEach(o => {
+          if (pickedSet.has(Number(o.id))) names.push(o.name);
+        });
+      });
+      recipeLabel = names.join('/');
+    }
+  }
   const spec = chosenSpec || m.specs[0] || '标准';
-  const extra = (/\+¥(\d+(\.\d+)?)/.exec(spec) ? Number(/\+¥(\d+(\.\d+)?)/.exec(spec)[1]) : 0);
-  const key = menuId + '__' + spec;
-  if (!state.guestCart[key]) state.guestCart[key] = { menuId, spec, extra, qty: 0 };
+  const specExtra = (/\+¥(\d+(\.\d+)?)/.exec(spec) ? Number(/\+¥(\d+(\.\d+)?)/.exec(spec)[1]) : 0);
+  const extra = Math.round((specExtra + recipeExtra) * 100) / 100;
+  const rKey = Array.isArray(recipeIds) && recipeIds.length ? [...recipeIds].sort((a, b) => a - b).join(',') : '';
+  const key = rKey ? (menuId + '__' + spec + '__r:' + rKey) : (menuId + '__' + spec);
+  const displaySpec = recipeLabel ? (spec && spec !== '标准' ? `${spec} · ${recipeLabel}` : recipeLabel) : spec;
+  if (!state.guestCart[key]) {
+    state.guestCart[key] = { menuId, spec, displaySpec, extra, qty: 0, recipeOptionIds: Array.isArray(recipeIds) ? recipeIds : undefined };
+  }
   state.guestCart[key].qty += 1;
+  return true;
 }
 
 export function guestSubCartDefault(menuId) {
@@ -124,7 +165,8 @@ export function openFlavorRadarModal() {
 // 弹层 overlays/CrossTableGift.vue
 export function openCrossTableGiftModal() {
   const neighbors = state.tables.filter(t => (t.status === 'occupied' || t.status === 'precheck') && t.id !== state.guestTableId);
-  const giftMenu = state.menu.filter(m => !m.isGroupPkg && !m.isBottle && !m.soldOut && m.cat !== '小食');
+  const giftMenu = state.menu.filter(m => !m.isGroupPkg && !m.isBottle && !m.soldOut && m.cat !== '小食'
+    && !(live.on && Array.isArray(m._recipes) && m._recipes.some(g => g.required && !(g.options || []).some(o => o.isDefault))));
   const f = state.crossGiftForm;
 
   if (!neighbors.length) { showToast('当前场内暂无其他在座邻桌', true); return; }

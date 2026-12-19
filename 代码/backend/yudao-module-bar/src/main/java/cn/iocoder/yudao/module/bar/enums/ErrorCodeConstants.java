@@ -20,6 +20,10 @@ public interface ErrorCodeConstants {
     ErrorCode PRODUCT_SOLDOUT_INSUFFICIENT = new ErrorCode(1_100_001_004, "{} 仅剩 {} 份，被隔壁桌先手了");
     ErrorCode PRODUCT_SOLDOUT_WINDOW = new ErrorCode(1_100_001_005, "{} 当前不在可售时段（{}）");
     ErrorCode SOLDOUT_WINDOW_INVALID = new ErrorCode(1_100_001_006, "可售时段格式不对：{}");
+    ErrorCode RECIPE_GROUP_NOT_EXISTS = new ErrorCode(1_100_001_007, "做法组不存在");
+    ErrorCode RECIPE_GROUP_NAME_DUPLICATE = new ErrorCode(1_100_001_008, "已经有同名的做法组");
+    ErrorCode RECIPE_REQUIRED = new ErrorCode(1_100_001_009, "{} 必须选择「{}」");
+    ErrorCode RECIPE_INVALID = new ErrorCode(1_100_001_010, "做法选择不对：{}");
 
     // ========== 区域 1-100-002-000 ==========
     ErrorCode AREA_NOT_EXISTS = new ErrorCode(1_100_002_000, "区域不存在");

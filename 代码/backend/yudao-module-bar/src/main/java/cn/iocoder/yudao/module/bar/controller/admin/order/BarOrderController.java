@@ -951,6 +951,7 @@ public class BarOrderController {
         String mcCode = memberCoupons.get(item.getId());
         vo.setMemberCoupon(mcCode != null);
         vo.setMemberCouponCode(mcCode);
+        vo.setRecipeSnaps(cn.iocoder.yudao.module.bar.service.BarRecipeService.parseSnapshot(item.getRecipeSnapshot()));
         // 0.6.7 开台例送的那一行：单价 0、整行算送的；靠这两栏跟员工手动送的分开
         vo.setOpenGift(Boolean.TRUE.equals(item.getOpenGift()));
         vo.setGiftSource(Boolean.TRUE.equals(item.getOpenGift()) ? cn.iocoder.yudao.module.bar.service.BarOpenGiftService.SOURCE : null);
@@ -1142,6 +1143,9 @@ public class BarOrderController {
         private Integer quantity;
         @Valid
         private List<SpecVO> specs;
+        /** 1.0.5 Batch 3：选中的做法选项 ID 列表（null=按默认做法自动填充；[]表示明确不选非必选做法） */
+        @Size(max = 50, message = "做法选得太多了")
+        private List<Long> recipeOptionIds;
         /** 6.2 挂起：先下单、晚点再叫吧台做 */
         private Boolean hold;
         /** 团购套餐里任选的组挑了哪几杯，只给任选的组 */
@@ -1622,8 +1626,14 @@ public class BarOrderController {
         private String picUrl;
         /** 选的规格；团购套餐那一行是内容摘要（"金汤力 · 莫吉托 · 盐烤坚果"） */
         private String specText;
-        /** 单价（含规格加价），单位：分。团购套餐那一行是团购价；套餐里的杯是 0 */
+        /** 单价（含规格加价与做法加价），单位：分。团购套餐那一行是团购价；套餐里的杯是 0 */
         private Integer unitPrice;
+        /** 1.0.5 Batch 3：下单时 SKU 原底价（分，不含做法加价） */
+        private Integer origUnitPrice;
+        /** 1.0.5 Batch 3：每份做法加价合计（分） */
+        private Integer recipeExtraUnit;
+        /** 1.0.5 Batch 3：下单做法不可变快照列表 */
+        private List<cn.iocoder.yudao.module.bar.service.BarRecipeService.RecipeSnap> recipeSnaps;
         /** 点了几份。套餐里的杯 = 每份几杯 × 点了几份套餐 */
         private Integer quantity;
         /** 退掉了几份 */

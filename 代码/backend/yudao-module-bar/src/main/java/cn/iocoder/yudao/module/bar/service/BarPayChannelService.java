@@ -1026,6 +1026,11 @@ public class BarPayChannelService implements BarPayChannelHook {
                 if (giftSkuId != null) {
                     one.setSkuId(giftSkuId);
                 }
+                if (meta.has("recipeOptionIds") && meta.get("recipeOptionIds").isArray()) {
+                    List<Long> rids = new ArrayList<>();
+                    meta.get("recipeOptionIds").forEach(n -> { if (n != null && !n.isNull()) rids.add(n.asLong()); });
+                    one.setRecipeOptionIds(rids);
+                }
                 one.setQuantity(1);
                 String batchRid = "gi-" + txn.getTxnNo();
                 Long batchId = orderService.placeOrder(targetOrderId, List.of(one), null, batchRid, false, true, false);
@@ -1091,6 +1096,8 @@ public class BarPayChannelService implements BarPayChannelHook {
                     || PRODUCT_SOLDOUT_INSUFFICIENT.getCode().equals(e.getCode())
                     || PRODUCT_SOLDOUT_WINDOW.getCode().equals(e.getCode())
                     || PRODUCT_NOT_FOR_QR.getCode().equals(e.getCode())
+                    || RECIPE_REQUIRED.getCode().equals(e.getCode())
+                    || RECIPE_INVALID.getCode().equals(e.getCode())
                     || SPLIT_NOTHING_DUE.getCode().equals(e.getCode())
                     || PAY_CHANNEL_AMOUNT_MISMATCH.getCode().equals(e.getCode());
             if (!terminal) {

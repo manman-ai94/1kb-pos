@@ -139,6 +139,9 @@ export function itemsOf(detail: any) {
         _id: it.id,
         _pid: it.productId,
         _skuId: (it as any).skuId || undefined,
+        _recipeOptionIds: Array.isArray((it as any).recipeSnaps)
+          ? (it as any).recipeSnaps.map((rs: any) => Number(rs.optionId)).filter((n: number) => n > 0)
+          : [],
         _batchId: b.id,
         _batch: b.batchNo,
         _batchTime: bTime,
@@ -437,6 +440,24 @@ export async function refreshMenu() {
       desc: (p as any).intro || p.flavor || '', comm: '', specs,
       isBottle: storagePolicy > 0 && (storagePolicy === 1 || /瓶/.test(catName[p.categoryId] || '')), isGroupPkg: false,
       _specs: p.specs || [], _skus: skus,
+      _recipes: Array.isArray((p as any).recipeGroups)
+        ? (p as any).recipeGroups.map((g: any) => ({
+            id: Number(g.id),
+            name: g.name || '',
+            required: !!g.required,
+            multiSelect: !!g.multiSelect,
+            options: Array.isArray(g.options)
+              ? g.options.map((o: any) => ({
+                  id: Number(o.id),
+                  groupId: Number(g.id),
+                  name: o.name || '',
+                  extraPrice: yuan(o.extraPrice || 0),
+                  extraFen: Number(o.extraPrice || 0),
+                  isDefault: !!o.isDefault,
+                }))
+              : [],
+          }))
+        : [],
     }
     K.productById[p.id] = m
     return m
@@ -930,9 +951,32 @@ export async function reorderOneMore(itemUid: string) {
   }
   const had = String(it.spec || '').split(' · ')
   const specs = (m._specs || []).map((g: any) => ({ group: g.name, option: (g.options.find((op: any) => had.includes(op.name)) || g.options[0]).name }))
+  // Carbon P1-2：续杯（+1 再来一杯）严格透传原明细做法快照，防止加价做法漏收钱或必选无默认做法商品报错
+  const origRecipeIds: number[] = Array.isArray((it as any)._recipeOptionIds) ? (it as any)._recipeOptionIds : []
+  const curRecipes: any[] = Array.isArray(m._recipes) ? m._recipes : []
+  let reqRecipeIds: number[] | undefined = undefined
+  if (origRecipeIds.length > 0) {
+    const validOptIds = new Set<number>()
+    curRecipes.forEach((g: any) => { (g.options || []).forEach((o: any) => validOptIds.add(Number(o.id))) })
+    if (!origRecipeIds.every((id) => validOptIds.has(id))) {
+      return showToast('原做法已变更，请进点单页重新选择', true)
+    }
+    // 同时校验是否新增了未包含在原快照中的必选做法组
+    const pickedSet = new Set(origRecipeIds)
+    const missingReq = curRecipes.some((g: any) => g.required && !(g.options || []).some((o: any) => pickedSet.has(Number(o.id))))
+    if (missingReq) {
+      return showToast('原做法已变更，请进点单页重新选择', true)
+    }
+    reqRecipeIds = origRecipeIds
+  } else if (curRecipes.length > 0) {
+    if (curRecipes.some((g: any) => g.required)) {
+      return showToast('该商品需先选必选做法，请进点单页选择', true)
+    }
+    reqRecipeIds = []
+  }
   live.busy = true
   try {
-    await Api.placeOrder(o.id, [{ productId: it._pid, skuId: reqSkuId, quantity: 1, specs }], undefined, againRid.get())
+    await Api.placeOrder(o.id, [{ productId: it._pid, skuId: reqSkuId, quantity: 1, specs, recipeOptionIds: reqRecipeIds }], undefined, againRid.get())
     againRid.done()
     await refreshTables()
     reshow()

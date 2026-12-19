@@ -22,6 +22,7 @@ export function openShopScreen(which) {
   state.subScreen = 'shop_' + which
   if (which === 'staff') L.loadShopStaff()
   else if (which === 'menu') L.loadShopMenu()
+  else if (which === 'recipe') L.loadShopRecipes()
   else if (which === 'tables') L.loadShopTables()
   else L.loadShopRules()
 }

@@ -253,6 +253,8 @@ export interface PlaceItem {
   /** 几份（套餐是几份套餐），1 到 99 */
   quantity: number
   specs?: { group: string; option: string }[]
+  /** 1.0.5 Batch 3：选中的做法选项 ID 列表（不传则自动带默认做法） */
+  recipeOptionIds?: number[]
   /** 团购套餐里任选的组挑了哪几款。固定的组不用给；没有任选的组就不给 */
   picks?: SetPick[]
 }

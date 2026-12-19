@@ -49,7 +49,7 @@ export const WB_FEATURES: WbFeatureDef[] = [
   // 商品 (4)
   { id: 'goods', group: 'goods', name: '商品', desc: '酒水上下架、标价与分类管理', icon: 'goods', live: true, staff: false, needShopAdmin: true },
   { id: 'combo', group: 'goods', name: '商品套餐', desc: '店内酒水组合套餐与打包定价', icon: 'combo', live: false, staff: false },
-  { id: 'recipe', group: 'goods', name: '做法管理', desc: '加冰、去冰、少糖等点单备注', icon: 'recipe', live: false, staff: false },
+  { id: 'recipe', group: 'goods', name: '做法管理', desc: '加冰、甜度、加料加价与关联商品', icon: 'recipe', live: true, staff: false, needShopAdmin: true },
   { id: 'soldout', group: 'goods', name: '商品估清', desc: '缺货酒水估清、限量防超卖与时段品', icon: 'soldout', live: true, staff: true },
   // 会员 (6)
   { id: 'member_list', group: 'member', name: '会员列表', desc: '查看全部会员资料、余额与消费', icon: 'member_list', live: true, staff: true, needMemberModule: true },
@@ -173,6 +173,9 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
   switch (f.id) {
     case 'goods':
       openShopScreen('menu')
+      return 'handled'
+    case 'recipe':
+      openShopScreen('recipe')
       return 'handled'
     case 'soldout':
       openShopScreen('soldout')

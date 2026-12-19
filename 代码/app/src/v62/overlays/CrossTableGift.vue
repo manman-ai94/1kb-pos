@@ -6,12 +6,29 @@ defineOptions({ options: { virtualHost: true } })
 // 打开之前的准备（没有邻桌就提示、默认选第一桌和第一款酒）还在 logic/guest.ts 的 openCrossTableGiftModal() 里。
 import { computed } from 'vue'
 import { state as _state, fmt, closeOverlay } from '../core'
+import { live } from '../live'
 import { commitCrossTableGift } from '../logic/guest'
 
 const state = _state as any
 
+function hasReqNoDefault(m: any): boolean {
+  return live.on && Array.isArray(m._recipes) && m._recipes.some((g: any) => g.required && !(g.options || []).some((o: any) => o.isDefault))
+}
+function giftPrice(m: any): number {
+  if (!m) return 0
+  if (!live.on || !Array.isArray(m._recipes) || !m._recipes.length) return Number(m.price || 0)
+  let extraFen = 0
+  m._recipes.forEach((g: any) => {
+    const defs = (g.options || []).filter((o: any) => o.isDefault)
+    if (!defs.length) return
+    const list = g.multiSelect ? defs : [defs[0]]
+    list.forEach((o: any) => { extraFen += Number(o.extraPrice || 0) })
+  })
+  return Math.round(Number(m.price || 0) * 100 + extraFen) / 100
+}
+
 const neighbors = computed<any[]>(() => state.tables.filter((t: any) => (t.status === 'occupied' || t.status === 'precheck') && t.id !== state.guestTableId))
-const giftMenu = computed<any[]>(() => state.menu.filter((m: any) => !m.isGroupPkg && !m.isBottle && !m.soldOut && m.cat !== '小食'))
+const giftMenu = computed<any[]>(() => state.menu.filter((m: any) => !m.isGroupPkg && !m.isBottle && !m.soldOut && m.cat !== '小食' && !hasReqNoDefault(m)))
 const f = computed(() => state.crossGiftForm)
 const chosenDrink = computed(() => giftMenu.value.find((m) => m.id === f.value.drinkId) || giftMenu.value[0])
 const presets = ['这杯算我的，今晚开心', '敬邻桌一杯', '祝今晚微醺愉快']
@@ -57,7 +74,7 @@ const presets = ['这杯算我的，今晚开心', '敬邻桌一杯', '祝今晚
               :class="f.drinkId === m.id ? 'card-crimson border-[#C4253D]/60' : 'btn-dark'"
             >
               <text class="font-serif-bar text-[#F3F4F8]">{{ m.name }}</text>
-              <text class="font-mono-num text-[#CFD6E6]">{{ fmt(m.price) }}</text>
+              <text class="font-mono-num text-[#CFD6E6]">{{ fmt(giftPrice(m)) }}</text>
             </view>
           </view>
         </view>
@@ -84,7 +101,7 @@ const presets = ['这杯算我的，今晚开心', '敬邻桌一杯', '祝今晚
         </view>
 
         <view v-if="chosenDrink" @click="commitCrossTableGift()" class="as-btn w-full py-3.5 rounded-full btn-vapor text-sm text-center">
-          微信支付 {{ fmt(chosenDrink.price) }} · 送给 {{ f.targetTable }} 桌
+          微信支付 {{ fmt(giftPrice(chosenDrink)) }} · 送给 {{ f.targetTable }} 桌
         </view>
       </view>
     </scroll-view>

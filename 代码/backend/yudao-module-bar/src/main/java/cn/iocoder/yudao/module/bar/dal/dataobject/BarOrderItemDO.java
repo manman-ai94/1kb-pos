@@ -58,8 +58,14 @@ public class BarOrderItemDO extends BaseDO {
     /** 选的规格 */
     @TableField(typeHandler = JacksonTypeHandler.class)
     private List<ChosenSpec> specs;
-    /** 下单时的单价（含规格加价），单位：分 */
+    /** 下单时的单价（含规格加价与做法加价），单位：分 */
     private Integer unitPrice;
+    /** 1.0.5 Batch 3：下单时 SKU 基础单价（分，不含做法加价；供会员价替换底价保留加价用） */
+    private Integer origUnitPrice;
+    /** 1.0.5 Batch 3：每份做法加价合计（分）；总额 = (origUnitPrice + specsDelta + recipeExtraUnit) * quantity */
+    private Integer recipeExtraUnit;
+    /** 1.0.5 Batch 3：下单做法不可变快照 JSON 数组 */
+    private String recipeSnapshot;
     /** 点了几份。退单、赠送都不改这个数 */
     private Integer quantity;
     /** 退掉了几份 */

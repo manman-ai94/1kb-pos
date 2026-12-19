@@ -43,6 +43,8 @@ public class BarCatalogService {
     private BarPhotoService photoService;
     @Resource
     private BarSoldoutService soldoutService;
+    @Resource
+    private BarRecipeService recipeService;
 
     // ========== 分类 ==========
 
@@ -146,6 +148,9 @@ public class BarCatalogService {
             productMapper.updateById(picUpd);
         }
         syncSkus(product, normalizedSkus, List.of());
+        if (reqVO.getRecipeGroupIds() != null && !reqVO.getRecipeGroupIds().isEmpty()) {
+            recipeService.bindProductGroupsInTx(product.getId(), reqVO.getRecipeGroupIds());
+        }
         return product.getId();
     }
 
@@ -295,6 +300,9 @@ public class BarCatalogService {
                     (reqVO.getStoragePolicy() != null || reqVO.getCanStore() != null) ? finalSp : null,
                     restoreOffSkus, offAllSkus);
         }
+        if (reqVO.getRecipeGroupIds() != null) {
+            recipeService.bindProductGroupsInTx(existing.getId(), reqVO.getRecipeGroupIds());
+        }
     }
 
     /** 1.0.5 Batch 1：精简批量调整（单事务锁行，仅覆盖显式传入的非空字段，绝不跨店或误清未选字段） */
@@ -443,6 +451,7 @@ public class BarCatalogService {
             throw exception(GROUPON_PRODUCT_IN_USE, product.getName(), String.join("」「", sets));
         }
         soldoutService.deleteByProductId(id);
+        recipeService.deleteRelByProductId(id);
         skuMapper.update(null, new LambdaUpdateWrapper<BarProductSkuDO>()
                 .eq(BarProductSkuDO::getProductId, id)
                 .set(BarProductSkuDO::getBarcode, null));
@@ -515,6 +524,7 @@ public class BarCatalogService {
         Map<Long, List<BarProductSkuDO>> skuMap = listSkusByProductIds(prodMap.keySet());
         List<BarProductSkuDO> allSkus = skuMap.values().stream().flatMap(List::stream).toList();
         Map<Long, BarSoldoutService.EffectiveState> soldMap = soldoutService.effectiveMap(allSkus, prodMap);
+        Map<Long, List<BarRecipeService.RecipeGroupVO>> recipeMap = recipeService.mapGroupsByProductIds(prodMap.keySet());
         List<BarProductRespVO> out = new ArrayList<>(list.size());
         for (BarProductDO p : list) {
             BarProductRespVO vo = BeanUtils.toBean(p, BarProductRespVO.class);
@@ -526,7 +536,10 @@ public class BarCatalogService {
             if (vo.getCountMinSpend() == null) vo.setCountMinSpend(true);
             if (vo.getTrackInventory() == null) vo.setTrackInventory(true);
             if (vo.getAllowSale() == null) vo.setAllowSale(true);
-            if (vo.getAllowQrOrder() == null) vo.setAllowQrOrder(true);
+            vo.setAllowQrOrder(vo.getAllowQrOrder() != null ? vo.getAllowQrOrder() : true);
+            List<BarRecipeService.RecipeGroupVO> rGroups = recipeMap.getOrDefault(p.getId(), List.of());
+            vo.setRecipeGroups(rGroups);
+            vo.setRecipeGroupIds(rGroups.stream().map(BarRecipeService.RecipeGroupVO::getId).toList());
             if (vo.getMemberPayPolicy() == null) vo.setMemberPayPolicy(BarProductDO.MEMBER_PAY_ALL);
             List<BarProductSkuDO> rows = skuMap.getOrDefault(p.getId(), List.of());
             if (rows.isEmpty()) {

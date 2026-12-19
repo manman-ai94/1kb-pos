@@ -3,8 +3,9 @@
 defineOptions({ options: { virtualHost: true } })
 // 6.2 客人端：一款酒的详情、选规格。照 Gemini 原型 openGuestDrinkDetailModal() 里拼的那一段原样搬的。
 // 原型用 window._gSpec 记选中的规格、window._redrawGSpec 重画自己；这里是 tmp.gSpec，改了页面自己变。
-import { computed } from 'vue'
-import { state as _state, tmp as _tmp, fmt, closeOverlay } from '../core'
+import { computed, reactive, watch } from 'vue'
+import { state as _state, tmp as _tmp, fmt, closeOverlay, showToast } from '../core'
+import { live } from '../live'
 import { guestAddCart } from '../logic/guest'
 
 const props = defineProps<{ menuId: string }>()
@@ -12,10 +13,64 @@ const state = _state as any
 const tmp = _tmp as any
 
 const m = computed(() => state.menu.find((x: any) => x.id === props.menuId))
+const recipeGroups = computed<any[]>(() => (live.on && m.value && Array.isArray(m.value._recipes) ? m.value._recipes : []))
+const recipePicked = reactive<Record<number, number[]>>({})
+
+watch(() => props.menuId, () => {
+  Object.keys(recipePicked).forEach((k) => { delete recipePicked[Number(k)] })
+  recipeGroups.value.forEach((g: any) => {
+    const defs = (g.options || []).filter((o: any) => o.isDefault).map((o: any) => Number(o.id))
+    recipePicked[g.id] = g.multiSelect ? defs : (defs.length ? [defs[0]] : [])
+  })
+}, { immediate: true })
+
+function isRecipeOn(gid: number, oid: number): boolean {
+  return (recipePicked[gid] || []).includes(Number(oid))
+}
+function toggleRecipe(g: any, oid: number) {
+  const nid = Number(oid)
+  const cur = recipePicked[g.id] || []
+  if (g.multiSelect) {
+    recipePicked[g.id] = cur.includes(nid) ? cur.filter((x) => x !== nid) : [...cur, nid]
+  } else {
+    recipePicked[g.id] = cur.includes(nid) ? (g.required ? [nid] : []) : [nid]
+  }
+}
+
+const recipeExtra = computed(() => {
+  let fen = 0
+  recipeGroups.value.forEach((g: any) => {
+    const picked = recipePicked[g.id] || []
+    ;(g.options || []).forEach((o: any) => {
+      if (picked.includes(Number(o.id))) fen += Number(o.extraPrice || 0)
+    })
+  })
+  return Math.round(fen) / 100
+})
+
 const extra = computed(() => {
   const g = String(tmp.gSpec || '')
-  return (/\+¥(\d+(\.\d+)?)/.exec(g) ? Number(/\+¥(\d+(\.\d+)?)/.exec(g)![1]) : 0)
+  return (/\+¥(\d+(\.\d+)?)/.exec(g) ? Number(/\+¥(\d+(\.\d+)?)/.exec(g)![1]) : 0) + recipeExtra.value
 })
+
+function confirmAdd() {
+  if (!m.value) return
+  if (recipeGroups.value.length) {
+    const missing = recipeGroups.value.find((g: any) => g.required && !(recipePicked[g.id] || []).length)
+    if (missing) {
+      showToast(`请先选择「${missing.name}」`, true)
+      return
+    }
+    const ids: number[] = []
+    recipeGroups.value.forEach((g: any) => {
+      ;(recipePicked[g.id] || []).forEach((id) => ids.push(id))
+    })
+    guestAddCart(m.value.id, tmp.gSpec, ids, recipeExtra.value)
+  } else {
+    guestAddCart(m.value.id, tmp.gSpec)
+  }
+  closeOverlay()
+}
 </script>
 
 <template>
@@ -35,7 +90,7 @@ const extra = computed(() => {
         <view>甜度 <text class="text-[#F3F4F8] ml-1">{{ '●'.repeat(m.sweet) }}{{ '○'.repeat(5 - m.sweet) }}</text></view>
         <view>清爽 <text class="text-[#F3F4F8] ml-1">{{ '●'.repeat(m.fresh) }}{{ '○'.repeat(5 - m.fresh) }}</text></view>
       </view>
-      <view>
+      <view v-if="!live.on || (m.specs && m.specs.length)">
         <view class="text-[11px] text-[#8E93A4] mb-2">选择冰度 / 规格</view>
         <view class="flex gap-2 flex-wrap">
           <view
@@ -47,7 +102,27 @@ const extra = computed(() => {
           >{{ s }}</view>
         </view>
       </view>
-      <view @click="guestAddCart(m.id, tmp.gSpec); closeOverlay()" class="as-btn w-full py-3.5 rounded-full btn-vapor text-xs text-center">
+      <view v-if="recipeGroups.length" class="space-y-3">
+        <view v-for="g in recipeGroups" :key="g.id">
+          <view class="flex items-center gap-1.5 mb-2">
+            <text class="text-[11px] text-[#CFD6E6]">{{ g.name }}</text>
+            <text v-if="g.required" class="text-[9px] px-1.5 py-0.5 rounded bg-[#C4253D]/20 text-[#E06478]">必选</text>
+            <text class="text-[9px] text-[#6A6E80]">{{ g.multiSelect ? '可多选' : '单选' }}</text>
+          </view>
+          <view class="flex gap-2 flex-wrap">
+            <view
+              v-for="op in (g.options || [])"
+              :key="op.id"
+              @click="toggleRecipe(g, Number(op.id))"
+              class="as-btn px-3.5 py-2 rounded-full text-xs text-center"
+              :class="isRecipeOn(g.id, Number(op.id)) ? 'btn-silver' : 'btn-dark'"
+            >
+              {{ op.name }}<text v-if="op.extraPrice > 0" class="font-mono-num ml-1">+¥{{ (op.extraPrice / 100).toFixed(op.extraPrice % 100 === 0 ? 0 : 2) }}</text>
+            </view>
+          </view>
+        </view>
+      </view>
+      <view @click="confirmAdd()" class="as-btn w-full py-3.5 rounded-full btn-vapor text-xs text-center">
         加入酒单 · {{ fmt(m.price + extra) }}
       </view>
     </view>

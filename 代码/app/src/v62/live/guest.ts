@@ -45,7 +45,7 @@ export async function refreshGuest() {
       soldOutReason: p.soldOutReason || null, windowText: p.windowText || null,
       featured: !!p.featured, sales: 0, abv: p.strength || 0, sweet: p.sweetness || 0, fresh: p.freshness || 0,
       desc: p.intro || p.flavor || '', comm: '', specs, isBottle: /瓶/.test(catName[p.categoryId] || ''), isGroupPkg: false,
-      _specs: p.specs || [], _defaultAvailSkuId: p.defaultAvailSkuId || null,
+      _specs: p.specs || [], _recipes: p.recipes || [], _defaultAvailSkuId: p.defaultAvailSkuId || null,
       _skus: (p.skus || []).map((sk: any) => ({ ...sk, price: yuan(sk.price) })),
     }
   }) as any
@@ -130,7 +130,13 @@ export async function guestPayCart() {
     const e = (state.guestCart as any)[k]
     const m: any = state.menu.find((x: any) => x.id === e.menuId)
     if (!m || !e.qty) return
-    items.push({ productId: m._id, skuId: m._defaultAvailSkuId || undefined, quantity: e.qty, specs: specsFor(m, e.spec).map((x: any) => ({ group: x.group, option: x.option })) })
+    items.push({
+      productId: m._id,
+      skuId: m._defaultAvailSkuId || undefined,
+      quantity: e.qty,
+      specs: specsFor(m, e.spec).map((x: any) => ({ group: x.group, option: x.option })),
+      recipeOptionIds: Array.isArray(e.recipeOptionIds) ? e.recipeOptionIds : undefined,
+    })
   })
   if (!items.length) return
   const cartSig = JSON.stringify(items)

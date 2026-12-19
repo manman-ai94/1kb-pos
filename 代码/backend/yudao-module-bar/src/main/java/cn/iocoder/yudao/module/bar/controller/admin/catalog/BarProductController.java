@@ -5,6 +5,7 @@ import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.bar.controller.admin.catalog.vo.*;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarPhotoDO;
 import cn.iocoder.yudao.module.bar.enums.BarRoles;
+import cn.iocoder.yudao.module.bar.framework.BarRetryOnDeadlock;
 import cn.iocoder.yudao.module.bar.service.BarCatalogService;
 import cn.iocoder.yudao.module.bar.service.BarPhotoService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -29,6 +30,7 @@ import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
 @RestController
 @RequestMapping("/bar/product")
 @Validated
+@BarRetryOnDeadlock
 public class BarProductController {
 
     @Resource

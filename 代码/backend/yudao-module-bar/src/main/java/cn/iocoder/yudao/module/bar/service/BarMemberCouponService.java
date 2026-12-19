@@ -62,6 +62,8 @@ public class BarMemberCouponService {
     @Resource
     @Lazy
     private BarAdjustService adjustService;
+    @Resource
+    private BarRecipeService recipeService;
 
     /** 按充值方案附赠配置签发商品券（调用前已在 topup 事务内） */
     public List<BarMemberCouponDO> issueForTopup(Long cardId, Long topupTxnId, String phone,
@@ -279,6 +281,10 @@ public class BarMemberCouponService {
         pi.setProductId(coupon.getProductId());
         int qty = coupon.getQuantity() == null || coupon.getQuantity() <= 0 ? 1 : coupon.getQuantity();
         pi.setQuantity(qty);
+        List<Long> couponRecipeIds = recipeService.defaultOrFallbackOptionIds(coupon.getProductId());
+        if (!couponRecipeIds.isEmpty()) {
+            pi.setRecipeOptionIds(couponRecipeIds);
+        }
 
         String placeRid = (requestId == null || requestId.isBlank()) ? null
                 : (requestId.trim().length() > 30 ? requestId.trim().substring(0, 30) : requestId.trim()) + ":cp";

@@ -72,6 +72,8 @@ public class BarGuestService {
     @Resource
     private BarSoldoutService soldoutService;
     @Resource
+    private BarRecipeService recipeService;
+    @Resource
     private BarPaymentMapper paymentMapper;
     @Resource
     private BarOrderBatchMapper batchMapper;
@@ -141,6 +143,7 @@ public class BarGuestService {
             Map<Long, List<BarProductSkuDO>> skuMap = catalogService.listSkusByProductIds(prodMap.keySet());
             List<BarProductSkuDO> allSkus = skuMap.values().stream().flatMap(List::stream).toList();
             Map<Long, BarSoldoutService.EffectiveState> soldMap = soldoutService.effectiveMap(allSkus, prodMap);
+            Map<Long, List<BarRecipeService.RecipeGroupVO>> recipeMap = recipeService.mapGroupsByProductIds(prodMap.keySet());
             List<Drink> drinks = new ArrayList<>();
             visibleProducts.forEach(p -> {
                 Drink d = new Drink();
@@ -156,6 +159,7 @@ public class BarGuestService {
                 d.setSweetness(p.getSweetness());
                 d.setFreshness(p.getFreshness());
                 d.setSpecs(p.getSpecs());
+                d.setRecipes(recipeMap.getOrDefault(p.getId(), List.of()));
                 List<DrinkSku> activeSkus = skuMap.getOrDefault(p.getId(), List.of()).stream()
                         .filter(s -> !Integer.valueOf(BarProductSkuDO.STATUS_OFF).equals(s.getStatus()))
                         .map(s -> {
@@ -534,6 +538,9 @@ public class BarGuestService {
                     }
                     priceFen = nz(prod.getPrice());
                 }
+                // 1.0.5 Batch 3：跨桌赠酒核算默认做法加价并校验无未填必选做法，同时锁定 recipeOptionIds 到 gift_intent 防止履约差价
+                BarRecipeService.ResolvedRecipes giftRecipes = recipeService.resolveForOrder(prod, null);
+                priceFen = Math.addExact(priceFen, giftRecipes.getExtraUnit());
                 if (priceFen <= 0) {
                     throw exception(PAY_NOTHING_TO_PAY);
                 }
@@ -550,6 +557,8 @@ public class BarGuestService {
                 if (pickedGiftSkuId != null) {
                     meta.put("skuId", pickedGiftSkuId);
                 }
+                // 始终显式锁定 recipeOptionIds（即便为空列表 [] 也写入），防止回调落单前后台新设付费默认做法导致价格漂移误变孤儿单
+                meta.put("recipeOptionIds", giftRecipes.getCanonicalOptionIds());
                 meta.put("drinkName", prod.getName());
                 meta.put("fromStaffId", fromStaff);
                 meta.put("actingUserId", acting);
@@ -1088,6 +1097,7 @@ public class BarGuestService {
         private Integer sweetness;
         private Integer freshness;
         private List<BarProductDO.SpecGroup> specs;
+        private List<BarRecipeService.RecipeGroupVO> recipes;
         private List<DrinkSku> skus;
         private Long defaultAvailSkuId;
         private boolean soldOut;
