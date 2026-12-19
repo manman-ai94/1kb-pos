@@ -462,7 +462,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
       data-qa="boss-approval-card"
       hover-class="k63-press"
       :hover-stay-time="70"
-      @click="state.subScreen = 'approvals'"
+      @click="(coreTmp as any).returnToWorkClearBoard = null; state.subScreen = 'approvals'"
     >
       <view class="min-w-0 flex-1 space-y-1">
         <view class="flex items-center gap-2">

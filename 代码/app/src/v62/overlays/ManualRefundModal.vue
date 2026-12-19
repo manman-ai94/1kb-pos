@@ -91,7 +91,7 @@ function fillMax(r: RefundRow) {
 }
 
 function goBack() {
-  openTableDetail(props.tid)
+  openTableDetail(props.tid, { keepCashReturn: true, keepClearBoardReturn: true })
 }
 
 async function submit() {
@@ -111,11 +111,11 @@ async function submit() {
       sb._overpaid = Math.max(0, Math.round(((Number(sb._overpaid) || 0) - enteredSum.value) * 100) / 100)
     }
     showToast(`已手动原路退款 ${fmt(enteredSum.value)}`)
-    openTableDetail(props.tid)
+    openTableDetail(props.tid, { keepCashReturn: true, keepClearBoardReturn: true })
     return
   }
   const ok = await commitManualRefunds(orderId.value, picks, reason.value)
-  if (ok) openTableDetail(props.tid)
+  if (ok) openTableDetail(props.tid, { keepCashReturn: true, keepClearBoardReturn: true })
   else await init()
 }
 </script>

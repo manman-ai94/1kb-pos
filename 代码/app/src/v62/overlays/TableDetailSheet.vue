@@ -28,16 +28,27 @@ import { openStaffQrPaySheet, openPendingCashSheet, canCash } from '../logic/tab
 const state = coreState as any
 const tmp = coreTmp as any
 
-// 1.0.1 PM-Bug#2 + Helium P1-#4：仅当来源待收现金栈的桌号与当前活跃桌台完全一致时才回跳，防他桌误跳
+// 1.0.1 PM-Bug#2 + 1.0.4 #1：优先按待收现金返回栈回跳，其次若从「待清台总览」跳转进来则返回待清台总览并自动刷新
 function closeTableDetail() {
   state.highlightedItemUid = null
   const ret = tmp.returnToPendingCash
   if (ret && ret.tid && ret.tid === state.activeTableId) {
     tmp.returnToPendingCash = null
+    tmp.returnToWorkClearBoard = null
     openPendingCashSheet(ret.only != null ? ret.only : undefined, ret.initKey != null ? ret.initKey : undefined)
     return
   }
   tmp.returnToPendingCash = null
+  const wcb = tmp.returnToWorkClearBoard
+  if (wcb && wcb.mode === 'table' && wcb.tid === state.activeTableId) {
+    tmp.returnToWorkClearBoard = null
+    closeOverlay()
+    state.subScreen = null
+    state.tab = 'workbench'
+    openOverlay('WorkClearBoardModal', {})
+    return
+  }
+  tmp.returnToWorkClearBoard = null
   closeOverlay()
 }
 
@@ -768,6 +779,7 @@ function isPrimarySwapDiffItem(c: BatchCard, it: any): boolean {
 }
 function openApprovalsFromTable() {
   tmp.returnToPendingCash = null
+  tmp.returnToWorkClearBoard = null
   closeOverlay()
   state.subScreen = 'approvals'
 }

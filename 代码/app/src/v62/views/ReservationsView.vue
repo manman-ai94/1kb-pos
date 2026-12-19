@@ -1,9 +1,6 @@
 <script setup lang="ts">
 defineOptions({ options: { virtualHost: true } })
-// 1.0.2 #4 预订管理重塑：
-// - 实时搜索（桌台 / 客人姓名 / 营销姓名 / 手机后 4 位，守 P0-4 隐私）
-// - 去「无定金」文案、大桌号放最左、信息重排
-// - 按钮改为「到店开台 / 编辑 / 取消预订」，编辑守 updatePhone 防非店主覆写 11 位号，取消弹确认框（有定金区分退定金/没收定金）
+// 1.0.4 #4 预订管理：取消打字搜索框，改为直接点选筛选（日期 / 桌台 / 营销 / 定金）
 import { computed, onMounted, ref } from 'vue'
 import { me } from '@/utils/session'
 import { state as coreState, fmt, showToast } from '../core'
@@ -11,7 +8,11 @@ import { live, arriveReservation, cancelReservationById, editReservationById, re
 
 const state = coreState as any
 
-const searchText = ref('')
+const filterOpen = ref(false)
+const fDate = ref<'all' | 'today' | 'future' | 'overdue'>('all')
+const fTable = ref('')
+const fStaff = ref('')
+const fDeposit = ref<'all' | 'paid' | 'none'>('all')
 const editTarget = ref<any>(null)
 const cancelTarget = ref<any>(null)
 const saving = ref(false)
@@ -67,18 +68,57 @@ const availableTables = computed<string[]>(() => {
 })
 
 const allReservations = computed<any[]>(() => state.reservations || [])
+const rsvTableOptions = computed<string[]>(() => {
+  const set = new Set<string>()
+  allReservations.value.forEach((r: any) => { if (r && r.table) set.add(String(r.table)) })
+  return Array.from(set).sort((a, b) => a.localeCompare(b, 'zh-CN', { numeric: true }))
+})
+const rsvStaffOptions = computed<string[]>(() => {
+  const set = new Set<string>()
+  allReservations.value.forEach((r: any) => { set.add(r && r.staff ? String(r.staff) : '自来客') })
+  return Array.from(set)
+})
+const activeFilterCount = computed(() => {
+  let n = 0
+  if (fDate.value !== 'all') n++
+  if (fTable.value) n++
+  if (fStaff.value) n++
+  if (fDeposit.value !== 'all') n++
+  return n
+})
 const filteredList = computed<any[]>(() => {
-  const q = searchText.value.trim().toLowerCase()
-  if (!q) return allReservations.value
   return allReservations.value.filter((r: any) => {
-    const table = String(r.table || '').toLowerCase()
-    const name = String(r.name || '').toLowerCase()
-    const staff = String(r.staff || '').toLowerCase()
-    const tail = String(r.phoneTail || (r.phone ? String(r.phone).slice(-4) : '') || '').toLowerCase()
-    const fullPhone = String(r.phone || '').toLowerCase()
-    return table.includes(q) || name.includes(q) || staff.includes(q) || tail.includes(q) || (fullPhone && fullPhone.endsWith(q))
+    const isToday = r.today != null ? !!r.today : (!r.overdue && (!r.dateLabel || r.dateLabel === '今晚'))
+    if (fDate.value === 'today' && !(isToday && !r.overdue)) return false
+    if (fDate.value === 'future' && !(!isToday && !r.overdue)) return false
+    if (fDate.value === 'overdue' && !r.overdue) return false
+    if (fTable.value && String(r.table || '') !== fTable.value) return false
+    if (fStaff.value) {
+      const rs = r.staff ? String(r.staff) : '自来客'
+      if (rs !== fStaff.value) return false
+    }
+    if (fDeposit.value === 'paid' && !(Number(r.deposit) > 0)) return false
+    if (fDeposit.value === 'none' && Number(r.deposit) > 0) return false
+    return true
   })
 })
+const DATE_FILTERS: { key: 'all' | 'today' | 'future' | 'overdue'; label: string; qa: string }[] = [
+  { key: 'all', label: '全部', qa: 'rsv-filter-all' },
+  { key: 'today', label: '今晚', qa: 'rsv-filter-today' },
+  { key: 'future', label: '明后天', qa: 'rsv-filter-future' },
+  { key: 'overdue', label: '已过期', qa: 'rsv-filter-overdue' },
+]
+const DEP_FILTERS: { key: 'all' | 'paid' | 'none'; label: string }[] = [
+  { key: 'all', label: '全部' },
+  { key: 'paid', label: '已收定金' },
+  { key: 'none', label: '无定金' },
+]
+function resetRsvFilters() {
+  fDate.value = 'all'
+  fTable.value = ''
+  fStaff.value = ''
+  fDeposit.value = 'all'
+}
 
 function openEditModal(r: any) {
   editTarget.value = r
@@ -202,23 +242,63 @@ onMounted(() => {
       <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center shrink-0" data-qa="reserve-back" @click="state.subScreen = null">‹</view>
       <view class="min-w-0">
         <view class="text-sm font-semibold text-[#F4F6FA]">订台管理 · {{ allReservations.length }} 个预订</view>
-        <view class="text-[10px] text-[#8E93A4]">桌台只锁今晚预订 · 可按桌台/客人/营销/尾号检索</view>
+        <view class="text-[10px] text-[#8E93A4]">桌台只锁今晚预订 · 点下方条件快速筛选</view>
       </view>
     </view>
 
-    <!-- 搜索框 -->
-    <view class="px-4 py-2.5 border-b border-white/[0.06] shrink-0">
-      <view class="rsv-search-box">
-        <text class="rsv-search-ico">⌕</text>
-        <input
-          v-model="searchText"
-          class="rsv-search-inp"
-          type="text"
-          placeholder="搜桌台号、客人姓名、营销姓名、手机后4位"
-          placeholder-style="color:#6E7588;"
-          data-qa="reserve-search"
-        />
-        <view v-if="searchText" class="rsv-search-clr" @click="searchText = ''">✕</view>
+    <!-- 1.0.4 #4 直接筛选区（无输入键盘：日期胶囊 + 桌台/营销/定金筛选面板） -->
+    <view class="px-4 py-2 border-b border-white/[0.06] shrink-0 space-y-2">
+      <view class="flex items-center justify-between gap-2">
+        <view class="flex items-center gap-1.5 flex-1 min-w-0 flex-wrap">
+          <view
+            v-for="df in DATE_FILTERS"
+            :key="df.key"
+            class="rsv-chip"
+            :class="fDate === df.key ? 'rsv-chip-on' : ''"
+            :data-qa="df.qa"
+            @click="fDate = df.key"
+          >{{ df.label }}</view>
+        </view>
+        <view class="rsv-chip shrink-0" :class="filterOpen || activeFilterCount > 0 ? 'rsv-chip-on' : ''" data-qa="rsv-filter-toggle" @click="filterOpen = !filterOpen">
+          筛选{{ activeFilterCount > 0 ? ' (' + activeFilterCount + ')' : '' }} ▾
+        </view>
+      </view>
+
+      <view v-if="filterOpen" class="p-3 rounded-2xl bg-white/[0.03] border border-white/[0.08] space-y-2.5" data-qa="rsv-filter-panel">
+        <scroll-view scroll-y enhanced :show-scrollbar="false" class="no-scrollbar" style="max-height:42vh;">
+          <view class="space-y-2.5" style="padding-right:2px;">
+            <view v-if="rsvTableOptions.length" class="space-y-1.5">
+              <view class="text-[10.5px] text-[#8E95A8]">桌台</view>
+              <view class="flex flex-wrap gap-1.5">
+                <view class="rsv-chip" :class="!fTable ? 'rsv-chip-on' : ''" @click="fTable = ''">全部</view>
+                <view v-for="tb in rsvTableOptions" :key="'rt-' + tb" class="rsv-chip font-mono-num" :class="fTable === tb ? 'rsv-chip-on' : ''" @click="fTable = fTable === tb ? '' : tb">{{ tb }}</view>
+              </view>
+            </view>
+            <view v-if="rsvStaffOptions.length" class="space-y-1.5">
+              <view class="text-[10.5px] text-[#8E95A8]">营销</view>
+              <view class="flex flex-wrap gap-1.5">
+                <view class="rsv-chip" :class="!fStaff ? 'rsv-chip-on' : ''" @click="fStaff = ''">全部</view>
+                <view v-for="st in rsvStaffOptions" :key="'rs-' + st" class="rsv-chip" :class="fStaff === st ? 'rsv-chip-on' : ''" @click="fStaff = fStaff === st ? '' : st">{{ st }}</view>
+              </view>
+            </view>
+            <view class="space-y-1.5">
+              <view class="text-[10.5px] text-[#8E95A8]">定金</view>
+              <view class="flex flex-wrap gap-1.5">
+                <view
+                  v-for="dp in DEP_FILTERS"
+                  :key="dp.key"
+                  class="rsv-chip"
+                  :class="fDeposit === dp.key ? 'rsv-chip-on' : ''"
+                  @click="fDeposit = dp.key"
+                >{{ dp.label }}</view>
+              </view>
+            </view>
+          </view>
+        </scroll-view>
+        <view class="flex items-center justify-end gap-2 pt-1.5 border-t border-white/[0.06]">
+          <view v-if="activeFilterCount > 0" class="rsv-chip" @click="resetRsvFilters()">清空筛选</view>
+          <view class="rsv-chip rsv-chip-on" @click="filterOpen = false">收起</view>
+        </view>
       </view>
     </view>
 

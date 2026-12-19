@@ -85,7 +85,7 @@ test('PM-Bug#1 + Helium P1-#1/P2-#7 取酒原瓶回存入柜：不双倍虚增�
   assert.notEqual(badOrder.code, 0, '单上未点过的酒传 fromOrder=true 仍须拦截')
 })
 
-test('PM-Bug#3a + Helium P2-#5 主单takeOver后拼台清台再复台：仍归回-拼1且previewTableNo精准预告', async () => {
+test('PM-Bug#3a（1.0.4 3B 对齐）主单takeOver后原桌有客在座时复台拼1：一律按顺序生成 P2-复1 且 previewTableNo 精准预告', async () => {
   const mainId = ok(await post(A, '/bar/order/open', { tableId: T.P2, guests: 2 }), '开台P2')
   ok(await post(A, '/bar/order/place', { orderId: mainId, items: [{ productId: p.beer, quantity: 1 }], requestId: rid() }), '主单点酒')
   ok(await post(A, '/bar/pay/pay', { orderId: mainId, method: CASH, amount: 6800, clearTable: false, requestId: rid() }), '主单结清留桌')
@@ -94,57 +94,52 @@ test('PM-Bug#3a + Helium P2-#5 主单takeOver后拼台清台再复台：仍归�
   const sub1 = ok(await post(A, '/bar/order/sub-open', { id: mainId, guests: 2 }), '开拼台P2-拼1')
   ok(await post(A, '/bar/order/place', { orderId: sub1, items: [{ productId: p.gin, quantity: 1 }], requestId: rid() }), '拼1点酒')
 
-  // 主单再次加点 -> 触发 takeOver 接新单（必须继承 sitId）
+  // 主单再次加点 -> 触发 takeOver 接新单
   ok(await post(A, '/bar/order/place', { orderId: mainId, items: [{ productId: p.beer, quantity: 1 }], requestId: rid() }), '主单再加单触发takeOver')
 
   // 拼1结清清台
   ok(await post(A, '/bar/pay/pay', { orderId: sub1, method: CASH, amount: 8000, clearTable: true, requestId: rid() }), '拼1结清清台')
 
-  // 查复台候选：必须标记 sameSitGroup=true、subNo=1 且 previewTableNo='P2-拼1'
+  // 查复台候选：1.0.4 3B 原桌非空一律按顺序预告 P2-复1
   const cands = ok(await get(A, '/bar/order/reopen-candidates', { tableId: T.P2 }), '查P2复台候选')
   const hit = cands.find((c) => c.orderId === sub1)
   assert.ok(hit, '拼1在原桌P2复台候选列表里')
-  assert.equal(hit.sameSitGroup, true, 'takeOver后仍识别为同一拼台组')
-  assert.equal(hit.subNo, 1, '保留原拼台序号 1')
-  assert.equal(hit.previewTableNo, 'P2-拼1', '精确预告落位 P2-拼1')
-  assert.equal(hit.previewSubNo, 1)
+  assert.equal(hit.previewTableNo, 'P2-复1', '原桌非空精确预告落位 P2-复1')
 
-  // 复台拼1：必须归回 P2-拼1（spawnedTemp=false, subNo=1），绝不是 P2-复1
+  // 复台拼1：按 1.0.4 3B 生成独立临时复台桌 P2-复1
   const r = ok(await post(A, '/bar/order/reopen-table', { orderId: sub1, tableId: T.P2 }), '复台拼1')
-  assert.equal(r.spawnedTemp, false, '不生成临时复台桌 -复1')
-  assert.equal(r.tableNo, 'P2', '归属原桌 P2')
+  assert.equal(r.spawnedTemp, true, '原桌非空生成临时复台桌 -复1')
+  assert.equal(r.tableNo, 'P2-复1', '命名为 P2-复1')
   const openOrders = ok(await get(A, '/bar/order/open-list'), '查在座订单')
   const reopened = openOrders.find((o) => o.id === sub1)
-  assert.ok(reopened, '拼1回到在座列表')
-  assert.equal(reopened.subNo, 1, '复台后 subNo 仍为 1（前端显示 P2-拼1）')
+  assert.ok(reopened, '复台单回到在座列表')
+  assert.equal(reopened.tableNo, 'P2-复1', '复台后桌号为 P2-复1')
 })
 
-test('PM-Bug#3b 已有拼2在座时复台原拼1优先恢复-拼1；最后在座子单结清留桌再点单(takeOver)保持subNo=2且继承sitId', async () => {
+test('PM-Bug#3b（1.0.4 3B 对齐）已有拼2在座时复台原拼1按顺序生成 P3-复1；最后在座子单结清留桌再点单(takeOver)保持subNo=2', async () => {
   const mainId = ok(await post(A, '/bar/order/open', { tableId: T.P3, guests: 2 }), '开台P3')
   const sub1 = ok(await post(A, '/bar/order/sub-open', { id: mainId, guests: 2 }), '开拼1')
   const sub2 = ok(await post(A, '/bar/order/sub-open', { id: mainId, guests: 2 }), '开拼2')
   ok(await post(A, '/bar/order/place', { orderId: sub1, items: [{ productId: p.beer, quantity: 1 }], requestId: rid() }), '拼1点酒')
   ok(await post(A, '/bar/pay/pay', { orderId: sub1, method: CASH, amount: 6800, clearTable: true, requestId: rid() }), '拼1结清清台')
 
-  // 复台 sub1：即使 sub2(subNo=2) 仍在座，也应优先复回原槽位 subNo=1（P3-拼1）而非跳号成 P3-拼3
-  const r = ok(await post(A, '/bar/order/reopen-table', { orderId: sub1, tableId: T.P3 }), '复台拼1回原槽位')
-  assert.equal(r.spawnedTemp, false)
-  let openOrders = ok(await get(A, '/bar/order/open-list'), '查在座订单')
-  assert.equal(openOrders.find((o) => o.id === sub1)?.subNo, 1, '优先复原为 P3-拼1')
+  // 复台 sub1：原桌非空，按 1.0.4 3B 生成 P3-复1
+  const r = ok(await post(A, '/bar/order/reopen-table', { orderId: sub1, tableId: T.P3 }), '复台拼1生成P3-复1')
+  assert.equal(r.spawnedTemp, true)
+  assert.equal(r.tableNo, 'P3-复1')
 
-  // 把主单与拼1都清走，仅剩拼2在座 -> 拼2结清留桌 -> 再点单触发 takeOver -> 保持 subNo=2 并继承 sitId
+  // 把主单与拼1都清走，仅剩拼2在座 -> 拼2结清留桌 -> 再点单触发 takeOver -> 保持 subNo=2
   ok(await post(A, '/bar/pay/settle', { orderId: sub1, clearTable: true }), '拼1重新结清离桌')
   ok(await post(A, '/bar/order/cancel', { id: mainId }), '主单撤台')
   ok(await post(A, '/bar/order/place', { orderId: sub2, items: [{ productId: p.gin, quantity: 1 }], requestId: rid() }), '拼2点酒')
   ok(await post(A, '/bar/pay/pay', { orderId: sub2, method: CASH, amount: 8000, clearTable: false, requestId: rid() }), '拼2最后在座结清留桌')
   ok(await post(A, '/bar/order/place', { orderId: sub2, items: [{ productId: p.beer, quantity: 1 }], requestId: rid() }), '拼2结清留桌再点单触发takeOver')
-  openOrders = ok(await get(A, '/bar/order/open-list'), '查在座订单')
+  const openOrders = ok(await get(A, '/bar/order/open-list'), '查在座订单')
   const sub2New = openOrders.find((o) => o.tableId === T.P3 && o.subNo === 2 && o.id !== sub2)
   assert.ok(sub2New, '拼2接新单后仍保持 subNo=2（P3-拼2）')
-  // 此时查复台候选：原拼1应识别为同组（因为 sub2New 继承了 sitId！）
   const cands = ok(await get(A, '/bar/order/reopen-candidates', { tableId: T.P3 }), '查P3复台候选')
   const hit1 = cands.find((c) => c.orderId === sub1)
-  assert.equal(hit1?.sameSitGroup, true, '拼2 takeOver 继承 sitId，同组拼1仍可归回原桌')
+  assert.equal(hit1?.previewTableNo, 'P3-复1', '原桌仍有拼2在座时复台精准预告 P3-复1')
 })
 
 test('PM-Bug#4 + Helium P1-#2/#3 点单点付款未付绝不入待收现金（含同秒/低消补差/部分微信付清防复活）', async () => {

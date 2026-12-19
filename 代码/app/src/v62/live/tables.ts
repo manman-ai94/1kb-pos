@@ -312,6 +312,7 @@ export async function refreshTables(): Promise<void> {
         label: isSub ? `拼台 #${o.subNo || idx}` : '主单',
         _orderId: o.id,
         _settled: !!o.settled,
+        _reopened: !!o.reopened,
         _orderNo5: String((Number(o.id) || 0) % 100000).padStart(5, '0'),
         _guests: o.guests || 2,
         _staff: o.selfOpened && !o.staffId ? '' : !o.staffId ? '自来客' : who(o),
@@ -792,6 +793,7 @@ export async function simulateGuestQrSettle(tid: string) {
 export async function clearTableNow(tid: string, reopen: boolean) {
   if (live.busy) return
   ;(tmp as any).returnToPendingCash = null
+  ;(tmp as any).returnToWorkClearBoard = null
   const o = ord(tid)
   if (!o) return
   live.busy = true
@@ -836,6 +838,7 @@ export async function clearTableNow(tid: string, reopen: boolean) {
 export async function cancelActiveTable() {
   if (live.busy) return
   ;(tmp as any).returnToPendingCash = null
+  ;(tmp as any).returnToWorkClearBoard = null
   const tid = state.activeTableId as any
   const o = ord(tid)
   if (!o) return
@@ -1087,7 +1090,10 @@ export async function undoTableTopups(txnIds: number[]) {
 // 转台、并台、联台
 export async function executeTableRelation(mode: string, targetId: string) {
   if (live.busy) return
-  if (mode === 'transfer' || mode === 'merge') (tmp as any).returnToPendingCash = null
+  if (mode === 'transfer' || mode === 'merge') {
+    ;(tmp as any).returnToPendingCash = null
+    ;(tmp as any).returnToWorkClearBoard = null
+  }
   const srcId = state.activeTableId as any
   const o = ord(srcId)
   if (!o) return
@@ -1226,6 +1232,7 @@ export async function finishAlreadyPaidSubBill() {
   const tid = state.activeTableId as any, o = ord(tid)
   if (!o || live.busy) return
   ;(tmp as any).returnToPendingCash = null
+  ;(tmp as any).returnToWorkClearBoard = null
   live.busy = true
   try {
     if (o.settled) await Api.clearOrder(o.id)
@@ -1527,7 +1534,9 @@ export async function loadClearBoard() {
       }))
     return { clearable, blocked }
   }
-  return await Api.getClearBoard()
+  const res = await Api.getClearBoard()
+  ;(state as any).clearBoardClearable = Array.isArray(res && res.clearable) ? res.clearable : []
+  return res
 }
 
 export async function clearTablesBatchNow(tableIds?: number[]) {

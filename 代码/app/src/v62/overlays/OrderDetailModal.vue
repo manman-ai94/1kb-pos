@@ -17,8 +17,8 @@ const o = computed<any>(() => (state.orders || []).find((x: any) => x.id === pro
 const canSwitchChannel = computed(() =>
   !!o.value && !o.value.reversed && !(o.value._refunded > 0)
   && o.value.tag !== '签单' && o.value.tag !== '签单已作废' && o.value.tag !== '没收定金'
-  && o.value.channel !== 'group' && o.value.channel !== 'mix' && o.value.channel !== 'member' && o.value.channel !== 'credit'
-  && !!o.value.channel
+  // 1.0.4 #2 (1B)：严格禁止直接修改微信、支付宝、团购、会员卡与混合支付，仅保留纯现金单可原位修正
+  && o.value.channel === 'cash'
   && (!live.on || !!me.owner || !!((me.perms as any) && (me.perms as any).canRefund)),
 )
 const canRefundAll = computed(() =>
@@ -216,7 +216,7 @@ async function confirmRefundAllFinal() {
             </view>
 
             <view v-if="canSwitchChannel" class="space-y-1.5">
-              <view class="text-[10px] text-[#8E93A4]">原位改收款方式（手滑点错现金/微信时直改，不占桌台）</view>
+              <view class="text-[10px] text-[#8E93A4]">纯现金单原位修正（微信 / 支付宝 / 团购 / 会员卡不可直接修改，需走复台或全退）</view>
               <view class="grid grid-cols-3 gap-2 text-xs">
                 <view v-for="ch in channels" :key="ch.k" class="as-btn py-2 rounded-full text-center" :class="o.channel === ch.k ? 'btn-silver' : 'btn-dark'" @click="changeOrderChannel(o.id, ch.k, ch.l)">{{ ch.l }}</view>
               </view>
@@ -243,7 +243,7 @@ async function confirmRefundAllFinal() {
       <view class="od-pop-box">
         <view class="text-sm font-semibold text-[#F4F6FA]">确认将 {{ o.table }} 复台？</view>
         <view class="text-xs text-[#9DA4B8] leading-relaxed">
-          复台将冲回上次结清记录并将本单恢复为进行中。若原桌空闲或同拼台组在座，将直接复回原桌（含原拼台号）；若原桌已有新客占用，将自动建隔离临时桌「{{ o.table }}-复1」。
+          复台将冲回上次结清记录并将本单恢复为进行中。若原桌空闲，将直接复回原桌；若原桌已有客人（含原拼台）或今晚已预订，将按顺序自动生成独立临时桌「{{ o.table }}-复1、复2…」。
         </view>
         <view class="grid grid-cols-2 gap-2.5 pt-1">
           <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center" @click="reopenAsk = false">取消</view>

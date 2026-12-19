@@ -1,5 +1,5 @@
 import { me } from '@/utils/session'
-import { state as coreState, showToast, switchTab } from '../core'
+import { state as coreState, tmp as coreTmp, showToast, switchTab } from '../core'
 import { live, shopCan } from '../live'
 import { openShopScreen, openShopSignerSheet, openShopOpenGiftSheet } from '../logic/shop63'
 import { openMemberSheet } from '../logic/member63'
@@ -190,6 +190,7 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
       s.subScreen = 'lockers'
       return 'handled'
     case 'wine_audit':
+      ;(coreTmp as any).returnToWorkClearBoard = null
       s._approvalInitTab = 'wine'
       s.subScreen = 'approvals'
       return 'handled'
@@ -233,6 +234,7 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
       openShiftCloseModal()
       return 'handled'
     case 'my_approvals':
+      ;(coreTmp as any).returnToWorkClearBoard = null
       s.subScreen = 'approvals'
       return 'handled'
     case 'signer_mgr':

@@ -3,7 +3,7 @@ defineOptions({ options: { virtualHost: true } })
 import { computed, onMounted, ref, watch } from 'vue'
 import { me } from '@/utils/session'
 import { fmtMacro } from '@/utils/devicePrefs'
-import { state as coreState, fmt, showToast, openOverlay } from '../core'
+import { state as coreState, tmp as coreTmp, fmt, showToast, openOverlay, tableTotalSpend, tableUnpaidSpend } from '../core'
 import {
   live,
   shopCan,
@@ -13,11 +13,11 @@ import {
   refreshShopHome,
   loadLeakBrief,
   refreshApprovalSummary,
-  toggleWineAuditSetting,
   refreshMore,
   refreshOrders,
   refreshMenu,
   refreshBossBooks,
+  loadClearBoard,
   toggleAutoClearAfterPay,
   saveUnpaidCancelMinutesNow,
 } from '../live'
@@ -40,6 +40,7 @@ import {
 } from '../workbench/registry'
 
 const state = coreState as any
+const tmp = coreTmp as any
 
 const searchQuery = ref('')
 const pinIds = ref<string[]>(loadWbPins())
@@ -55,6 +56,7 @@ function refreshWbLiveData() {
   refreshOrders().catch(() => {})
   refreshApprovalSummary().catch(() => {})
   refreshMore().catch(() => {})
+  loadClearBoard().catch(() => {})
   if (!state.menu.length) refreshMenu().catch(() => {})
   if (shopCan()) refreshShopHome()
   if (isBoss.value) {
@@ -149,8 +151,14 @@ const nextResvLabel = computed(() => {
   return t ? `${t} 起` : `${list.length} 桌已锁`
 })
 
-// 1.0.3 Carbon P2-#4：按物理桌整组聚合可立即清台桌数（同桌全部在桌卡均为 pending_clear 且无挂审/现金呼叫），与《待清台总览》弹窗口径 100% 一致
+// 1.0.4 #1 + Carbon P0-1 / Helium P2-1：真数据优先采用后端 /bar/order/clear-board 权威口径，兜底按物理桌严格排除反结账/定金/0元/低消差额桌
 const pendingClearTables = computed(() => {
+  if (live.on && Array.isArray(state.clearBoardClearable)) {
+    return (state.clearBoardClearable as any[]).map((x: any) => ({
+      id: String(x.tableNo || x.tableId || ''),
+      name: String(x.tableNo || x.tableId || ''),
+    }))
+  }
   const byPhys = new Map<string, any[]>()
   ;((state.tables || []) as any[]).forEach((t: any) => {
     if (!t || t.status === 'empty' || t.status === 'reserved' || t.status === 'sharing') return
@@ -162,9 +170,16 @@ const pendingClearTables = computed(() => {
   })
   const out: { id: string; name: string }[] = []
   byPhys.forEach((cards, key) => {
-    const allClearable = cards.every((c: any) =>
-      c.status === 'pending_clear' && !(c.pendingVoidCount > 0) && !c.cashCall,
-    )
+    const allClearable = cards.every((c: any) => {
+      if ((c.pendingVoidCount > 0) || c.cashCall) return false
+      if (c.status === 'pending_clear') return true
+      const sb = Array.isArray(c.subBills) && c.subBills[0]
+      if (!sb || sb._reopened || (Number(c.deposit) || 0) > 0) return false
+      const hasPaid = (Number(sb._paidNet) || 0) > 0 || (Number(sb.partialPaid) || 0) > 0
+      const noOverpaid = !(Number(sb._overpaid) > 0)
+      const noMinDiff = !(Number(sb._minDiff) > 0)
+      return tableUnpaidSpend(c) === 0 && tableTotalSpend(c) > 0 && hasPaid && noOverpaid && noMinDiff
+    })
     if (allClearable) out.push({ id: key, name: key })
   })
   return out
@@ -246,6 +261,7 @@ function openOrdersScreen() {
 }
 
 function openApprovalsScreen() {
+  tmp.returnToWorkClearBoard = null
   state.subScreen = 'approvals'
 }
 
@@ -324,18 +340,6 @@ function toggleFavPick(id: string) {
   }
   pinIds.value = cur
   saveWbPins(cur)
-}
-
-const showWineAuditToggle = computed(() => live.on && !!apprSummary.value.canToggleWineAudit)
-const wineAuditOn = computed(() => !!apprSummary.value.wineAuditRequired)
-async function onToggleWineAudit() {
-  if (paramSaving.value) return
-  paramSaving.value = true
-  try {
-    await toggleWineAuditSetting(!wineAuditOn.value)
-  } finally {
-    paramSaving.value = false
-  }
 }
 
 // 参数设置抽屉（加防连点锁，防弱网并发乱序覆盖）
@@ -833,22 +837,6 @@ async function pickUnpaidCancel(mins: number) {
                   :hover-stay-time="70"
                   @click="pickUnpaidCancel(m)"
                 >{{ m === 0 ? '关闭' : m + ' 分钟' }}</view>
-              </view>
-              <view
-                v-if="showWineAuditToggle"
-                class="k63-wb-pr-row k63-wb-frow-sep"
-                hover-class="k63-press"
-                :hover-stay-time="70"
-                data-qa="wb-param-wine-audit"
-                @click="onToggleWineAudit()"
-              >
-                <view class="k63-wb-fmain">
-                  <view class="k63-wb-fname">存酒入库需审核</view>
-                  <view class="k63-wb-fdesc">{{ wineAuditOn ? '非管理员存酒需在「管理审批 → 存酒」审核入柜' : '开启后普通员工存酒需审核通过再入柜' }}</view>
-                </view>
-                <view class="k63-wb-tog" :class="wineAuditOn ? 'k63-wb-tog-on' : ''">
-                  <view :class="wineAuditOn ? 'k63-wb-tog-knob-on' : 'k63-wb-tog-knob'"></view>
-                </view>
               </view>
             </view>
           </view>

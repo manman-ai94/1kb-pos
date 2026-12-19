@@ -336,8 +336,8 @@ test('#12a 已结清未清台在座桌台允许拼台', async () => {
   assert.equal(subOrder.tableNo, 'B6', '归属原物理桌台 B6')
 })
 
-test('#12b 拼台清台后复台：同拼台组/空桌回原桌；新客占桌隔离生成 -复1', async () => {
-  // 场景 1 & 2：B7 开台 -> 拼出 B7-拼1 -> B7-拼1 结清清台 -> 原桌仍有主单（同 sitId）时复台回原桌，不生成 B7-复1
+test('#12b 拼台清台后复台（1.0.4 3B）：空桌回原桌；原桌有人（含同拼台组或新客）一律按顺序生成 -复1', async () => {
+  // 场景 1：B7 开台 -> 拼出 B7-拼1 -> B7-拼1 结清清台 -> 原桌仍有主单在座，1.0.4 3B 一律生成 B7-复1
   const mainId = await openTable(A, T.B7)
   const subId = ok(await post(A, '/bar/order/sub-open', { id: mainId, guests: 2 }), 'B7 拼台')
   ok(await post(A, '/bar/order/place', { orderId: subId, items: [{ productId: p.beer, quantity: 1 }], requestId: rid() }), '拼台点单')
@@ -347,10 +347,10 @@ test('#12b 拼台清台后复台：同拼台组/空桌回原桌；新客占桌�
   const cands = ok(await get(A, '/bar/order/reopen-candidates', { tableId: T.B7 }), '查 B7 复台候选')
   assert.ok(cands.some((c) => c.orderId === subId), '清台后的拼台订单出现在原桌 B7 复台列表中')
 
-  // 场景 1：主单仍在座（同 sitId）-> 复台直接回原桌 B7，不生成 B7-复1
-  const r1 = ok(await post(A, '/bar/order/reopen-table', { orderId: subId, tableId: T.B7 }), '同拼台组在座复台')
-  assert.equal(r1.spawnedTemp, false, '同拼台组仍在座，不生成临时桌')
-  assert.equal(r1.tableNo, 'B7', '复台直接归属原桌 B7')
+  // 场景 1：原桌有人（含同拼台主单在座）-> 1.0.4 3B 一律按顺序生成 B7-复1
+  const r1 = ok(await post(A, '/bar/order/reopen-table', { orderId: subId, tableId: T.B7 }), '原桌有拼台在座复台')
+  assert.equal(r1.spawnedTemp, true, '原桌非空时生成独立临时复台桌')
+  assert.equal(r1.tableNo, 'B7-复1', '按顺序命名为 B7-复1')
 
   // 场景 2：全部结清清台后，在空桌 B7 复台原拼台单 -> 直接落回 B7 主位
   ok(await post(A, '/bar/pay/settle', { orderId: subId, clearTable: true }), '拼台单重新结清离桌')

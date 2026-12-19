@@ -62,6 +62,8 @@ public class BarStaffController {
                 .collect(Collectors.groupingBy(Function.identity(), Collectors.counting()));
         return success(staffService.getPositionList().stream().map(p -> {
             PositionVO vo = BeanUtils.toBean(p, PositionVO.class);
+            vo.setCanStoreWineDirect(p.getCanStoreWineDirect() == null || p.getCanStoreWineDirect());
+            vo.setCanAuditWine(p.getCanAuditWine() != null ? p.getCanAuditWine() : Boolean.TRUE.equals(p.getCanAdmin()));
             vo.setGiftLimited(p.getGiftCap() != null);
             vo.setStaffCount(counts.getOrDefault(p.getId(), 0L).intValue());
             BarStaffService.PositionFlags flags = staffService.positionFlags(me, p);
@@ -111,6 +113,8 @@ public class BarStaffController {
         p.setCanShift(reqVO.getCanShift());
         // 没传就是能（老的后台页面不传这一项）
         p.setCanCash(reqVO.getCanCash() == null ? Boolean.TRUE : reqVO.getCanCash());
+        p.setCanStoreWineDirect(reqVO.getCanStoreWineDirect());
+        p.setCanAuditWine(reqVO.getCanAuditWine());
         p.setCanSeeSales(reqVO.getCanSeeSales());
         p.setCanSeeBooks(reqVO.getCanSeeBooks());
         p.setCanPromo(reqVO.getCanPromo());
@@ -228,6 +232,10 @@ public class BarStaffController {
         private Boolean canShift;
         /** 经手现金和挂账（收现金、签单、交班盲盘）。不传就是能 */
         private Boolean canCash;
+        /** 1.0.4 #3 (2A) 存酒免审直入柜（不传新建默认真、更新保留原值） */
+        private Boolean canStoreWineDirect;
+        /** 1.0.4 #3 (2A) 存酒入库审批（不传新建默认跟 canAdmin 走、更新保留原值） */
+        private Boolean canAuditWine;
         /** 看营业数：老板版工作台、出品、小结、业绩排行、每人卖了多少、以前的交班单 */
         @NotNull(message = "请选能不能看营业数")
         private Boolean canSeeSales;

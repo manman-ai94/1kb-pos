@@ -145,6 +145,34 @@ public class BarMinSpendService {
         return notLast ? 0 : Math.max(0, min - whole - settledDiff);
     }
 
+    /** 1.0.4 #1：整组搭台实际还差多少低消（不因还有多张未结单而返回 0，供待清台看板与批量清台提前拦截未达低消的拼台已付单） */
+    public int groupShortfall(BarOrderDO order) {
+        if (order == null) {
+            return 0;
+        }
+        boolean currentRead = isSitLocked(order.getSitId());
+        List<BarOrderDO> others = sitting(order, currentRead);
+        int min = nz(order.getMinSpend());
+        boolean waived = Boolean.TRUE.equals(order.getMinWaived());
+        int whole = spend(order);
+        int settledDiff = 0;
+        for (BarOrderDO o : others) {
+            min = Math.max(min, nz(o.getMinSpend()));
+            waived = waived || Boolean.TRUE.equals(o.getMinWaived());
+            whole += spend(o);
+            if (Integer.valueOf(BarOrderDO.STATUS_PAID).equals(o.getStatus())) {
+                Integer d = settledMinDiffOrNull(o.getId());
+                if (d != null) {
+                    settledDiff += d;
+                }
+            }
+        }
+        if (min <= 0 || waived) {
+            return 0;
+        }
+        return Math.max(0, min - whole - settledDiff);
+    }
+
     /** 整桌的低消和已消费（分）：{低消, 已消费}。桌台上的达标进度用它。没搭过台的就是这张单自己的 */
     public int[] table(BarOrderDO order) {
         int min = nz(order.getMinSpend());

@@ -1298,6 +1298,30 @@ public class BarPayService {
     }
 
     /**
+     * 1.0.4 #1：判断进行中订单是否已全部付清可直接结清清台（兼容门店关闭「付款后自动清台」时整单走 payItems 标已付留桌的红卡）。
+     * 严格排除：
+     * - 刚开台未点酒、仅含开台例送或已全部退空（q.getTotal() <= 0）的 0 元单；
+     * - 反结账编辑中的订单（inReopen）；
+     * - 含预订定金的订单（depositAmount > 0，防预订定金抵扣低消或消费刚好等于定金时仍在消费中被一键清台强结并没收余款）；
+     * - 低消补差未满足（minDiff != 0）、多收待退（normalDue < 0）或团购未核券（setDue > 0）的单。
+     */
+    public boolean isFullyPaidReadyToClear(BarOrderDO order, Quote q) {
+        if (order == null || !Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(order.getStatus()) || q == null) {
+            return false;
+        }
+        if (BarSettleService.inReopen(order)) {
+            return false;
+        }
+        if (q.getNormalDue() != 0 || q.getSetDue() != 0 || q.getRemaining() != 0) {
+            return false;
+        }
+        if (q.getTotal() <= 0 || q.getMinDiff() != 0 || nz(order.getDepositAmount()) > 0) {
+            return false;
+        }
+        return q.getPaid() > 0 || q.getGrouponOff() > 0 || q.getCredit() > 0;
+    }
+
+    /**
      * 0.6.7 兜底（Gemini 验收）：单上除了开台例送什么都没有、一分钱没收没签的单，不能结清成一张 0 元的正式单
      * （不然看板和交班单的单数 +1、客单价被拉低）。这种单直接撤台（BarOrderService.cancelOrder 会把例送随单清掉）。
      * 只拦这一种，别的 0 元结清照旧放行：
@@ -2480,11 +2504,27 @@ public class BarPayService {
             if (order.getStatus() != BarOrderDO.STATUS_PAID) {
                 throw exception(INPLACE_NOT_SETTLED);
             }
+            // 1.0.4 #2 (1B)：整单级校验——凡含已发生退款、签单、团购券、微信/支付宝或会员卡实收（含混合支付），整单禁止直接原位修改支付方式
+            if (nz(order.getRefundAmount()) > 0) {
+                throw exception(INPLACE_METHOD_REFUNDED);
+            }
+            if (nz(order.getCreditAmount()) > 0) {
+                throw exception(INPLACE_METHOD_INVALID);
+            }
             BarPaymentDO payment = requirePayment(paymentId);
             if (payment.getStatus() != BarPaymentDO.STATUS_RECEIVED) {
                 throw exception(REFUND_PAYMENT_NOT_RECEIVED);
             }
-            if (!changeable(payment.getMethod()) || !changeable(method)) {
+            if (isScan(payment.getMethod())) {
+                throw exception(INPLACE_METHOD_CHANNEL);
+            }
+            if (!Integer.valueOf(BarPaymentDO.METHOD_CASH).equals(payment.getMethod()) || !changeable(method)) {
+                throw exception(INPLACE_METHOD_INVALID);
+            }
+            List<BarPaymentDO> orderReceived = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                    .eq(BarPaymentDO::getOrderId, orderId)
+                    .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED));
+            if (orderReceived.isEmpty() || orderReceived.stream().anyMatch(p -> !Integer.valueOf(BarPaymentDO.METHOD_CASH).equals(p.getMethod()))) {
                 throw exception(INPLACE_METHOD_INVALID);
             }
             if (payment.getMethod().equals(method)) {
@@ -2493,8 +2533,7 @@ public class BarPayService {
             if (nz(payment.getRefundedAmount()) != 0) {
                 throw exception(INPLACE_METHOD_REFUNDED);
             }
-            if ((!fakePay && (isScan(payment.getMethod()) || isScan(method)))
-                    || (isScan(payment.getMethod()) && channelHook() != null && channelHook().viaChannel(paymentId))) {
+            if (!fakePay && isScan(method)) {
                 throw exception(INPLACE_METHOD_CHANNEL);
             }
             BarShiftLock.Held held = shiftLock.holdIfOpen();

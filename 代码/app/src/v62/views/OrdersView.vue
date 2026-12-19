@@ -12,7 +12,7 @@ import { live as liveMode, refreshOrders } from '../live'
 const state = coreState as any
 
 const filterOpen = ref(false)
-const qTable = ref('')
+const fTable = ref('')
 const fMarketing = ref('')
 const fStaff = ref('')
 const fPay = ref('')
@@ -35,6 +35,14 @@ const validOrders = computed(() => allOrders.value.filter((o: any) => !o.reverse
 // 顶部大数字始终保持本班实收总计，绝不因筛选乱跳造成误会
 const sum = computed(() => validOrders.value.reduce((s: number, o: any) => s + (o._got != null ? o._got : o.tag === '签单' ? 0 : o.total), 0))
 
+const tableOptions = computed<string[]>(() => {
+  const set = new Set<string>()
+  allOrders.value.forEach((o: any) => {
+    if (o && o.table) set.add(String(o.table))
+  })
+  return Array.from(set).sort((a, b) => a.localeCompare(b, 'zh-CN', { numeric: true }))
+})
+
 const marketingOptions = computed<string[]>(() => {
   const set = new Set<string>()
   allOrders.value.forEach((o: any) => {
@@ -53,7 +61,7 @@ const staffOptions = computed<string[]>(() => {
 
 const activeFilterCount = computed(() => {
   let n = 0
-  if (qTable.value.trim()) n++
+  if (fTable.value) n++
   if (fMarketing.value) n++
   if (fStaff.value) n++
   if (fPay.value) n++
@@ -61,12 +69,12 @@ const activeFilterCount = computed(() => {
 })
 
 const filteredOrders = computed<any[]>(() => {
-  const tq = qTable.value.trim().toLowerCase()
+  const ft = fTable.value
   const mk = fMarketing.value
   const st = fStaff.value
   const py = fPay.value
   const list = allOrders.value.filter((o: any) => {
-    if (tq && !String(o.table || '').toLowerCase().includes(tq)) return false
+    if (ft && String(o.table || '') !== ft) return false
     if (mk) {
       const om = o.marketing ? String(o.marketing) : '自来客'
       if (om !== mk) return false
@@ -94,7 +102,7 @@ const filteredOrders = computed<any[]>(() => {
 })
 
 function resetFilters() {
-  qTable.value = ''
+  fTable.value = ''
   fMarketing.value = ''
   fStaff.value = ''
   fPay.value = ''
@@ -124,20 +132,16 @@ onMounted(() => {
       </view>
     </view>
 
-    <!-- 1.0.2 #6 筛选与排序工具条 -->
+    <!-- 1.0.4 #2 改为直接筛选桌台（不打字输入）+ 多维筛选与排序工具条 -->
     <view class="px-4 py-2 border-b border-white/[0.06] shrink-0 space-y-2">
       <view class="flex items-center gap-2">
-        <view class="ord-search-box">
-          <text class="ord-search-ico">⌕</text>
-          <input
-            v-model="qTable"
-            class="ord-search-inp"
-            type="text"
-            placeholder="搜台号，如 A3"
-            placeholder-style="color:#6E7588;"
-            data-qa="orders-search-table"
-          />
-          <view v-if="qTable" class="ord-search-clr" @click="qTable = ''">✕</view>
+        <view
+          class="ord-tool-btn flex-1 text-center"
+          :class="filterOpen || fTable ? 'ord-tool-btn-on' : ''"
+          data-qa="orders-filter-table-btn"
+          @click="filterOpen = !filterOpen"
+        >
+          {{ fTable ? '桌台：' + fTable : '全部桌台' }} ▾
         </view>
         <view class="ord-tool-btn" :class="filterOpen || activeFilterCount > 0 ? 'ord-tool-btn-on' : ''" data-qa="orders-filter-toggle" @click="filterOpen = !filterOpen">
           筛选{{ activeFilterCount > 0 ? ' (' + activeFilterCount + ')' : '' }}
@@ -147,50 +151,82 @@ onMounted(() => {
         </view>
       </view>
 
-      <!-- 展开多维筛选：营销 / 下单人 / 支付方式 -->
+      <!-- 桌台快捷横滑筛选条（直接点选，不弹出键盘） -->
+      <scroll-view v-if="tableOptions.length" scroll-x enhanced :show-scrollbar="false" class="no-scrollbar" style="white-space:nowrap;">
+        <view style="display:inline-flex;align-items:center;gap:6px;padding:1px 0;">
+          <view class="ord-fchip" :class="fTable === '' ? 'ord-fchip-on' : ''" data-qa="orders-chip-table-all" @click="fTable = ''">全部桌台</view>
+          <view
+            v-for="tb in tableOptions"
+            :key="'tb-' + tb"
+            class="ord-fchip font-mono-num"
+            :class="fTable === tb ? 'ord-fchip-on' : ''"
+            :data-qa="'orders-chip-table-' + tb"
+            @click="fTable = fTable === tb ? '' : tb"
+          >{{ tb }}</view>
+        </view>
+      </scroll-view>
+
+      <!-- 展开多维筛选：桌台 / 支付方式 / 营销 / 下单人（42vh 封顶滚动防大店桌号挤占订单列表） -->
       <view v-if="filterOpen" class="ord-filter-panel" data-qa="orders-filter-panel">
-        <view class="space-y-1.5">
-          <view class="ord-flbl">支付方式</view>
-          <view class="flex flex-wrap gap-1.5">
-            <view
-              v-for="p in PAY_OPTIONS"
-              :key="p.key || 'all'"
-              class="ord-fchip"
-              :class="fPay === p.key ? 'ord-fchip-on' : ''"
-              @click="fPay = p.key"
-            >{{ p.label }}</view>
-          </view>
-        </view>
+        <scroll-view scroll-y enhanced :show-scrollbar="false" class="no-scrollbar" style="max-height:42vh;">
+          <view class="space-y-2.5" style="padding-right:2px;">
+            <view v-if="tableOptions.length" class="space-y-1.5">
+              <view class="ord-flbl">桌台</view>
+              <view class="flex flex-wrap gap-1.5">
+                <view class="ord-fchip" :class="fTable === '' ? 'ord-fchip-on' : ''" @click="fTable = ''">全部</view>
+                <view
+                  v-for="tb in tableOptions"
+                  :key="'fp-tb-' + tb"
+                  class="ord-fchip font-mono-num"
+                  :class="fTable === tb ? 'ord-fchip-on' : ''"
+                  @click="fTable = fTable === tb ? '' : tb"
+                >{{ tb }}</view>
+              </view>
+            </view>
+            <view class="space-y-1.5">
+              <view class="ord-flbl">支付方式</view>
+              <view class="flex flex-wrap gap-1.5">
+                <view
+                  v-for="p in PAY_OPTIONS"
+                  :key="p.key || 'all'"
+                  class="ord-fchip"
+                  :class="fPay === p.key ? 'ord-fchip-on' : ''"
+                  @click="fPay = p.key"
+                >{{ p.label }}</view>
+              </view>
+            </view>
 
-        <view v-if="marketingOptions.length" class="space-y-1.5">
-          <view class="ord-flbl">营销</view>
-          <view class="flex flex-wrap gap-1.5">
-            <view class="ord-fchip" :class="fMarketing === '' ? 'ord-fchip-on' : ''" @click="fMarketing = ''">全部</view>
-            <view
-              v-for="m in marketingOptions"
-              :key="m"
-              class="ord-fchip"
-              :class="fMarketing === m ? 'ord-fchip-on' : ''"
-              @click="fMarketing = m"
-            >{{ m }}</view>
-          </view>
-        </view>
+            <view v-if="marketingOptions.length" class="space-y-1.5">
+              <view class="ord-flbl">营销</view>
+              <view class="flex flex-wrap gap-1.5">
+                <view class="ord-fchip" :class="fMarketing === '' ? 'ord-fchip-on' : ''" @click="fMarketing = ''">全部</view>
+                <view
+                  v-for="m in marketingOptions"
+                  :key="m"
+                  class="ord-fchip"
+                  :class="fMarketing === m ? 'ord-fchip-on' : ''"
+                  @click="fMarketing = m"
+                >{{ m }}</view>
+              </view>
+            </view>
 
-        <view v-if="staffOptions.length" class="space-y-1.5">
-          <view class="ord-flbl">下单人</view>
-          <view class="flex flex-wrap gap-1.5">
-            <view class="ord-fchip" :class="fStaff === '' ? 'ord-fchip-on' : ''" @click="fStaff = ''">全部</view>
-            <view
-              v-for="st in staffOptions"
-              :key="st"
-              class="ord-fchip"
-              :class="fStaff === st ? 'ord-fchip-on' : ''"
-              @click="fStaff = st"
-            >{{ st }}</view>
+            <view v-if="staffOptions.length" class="space-y-1.5">
+              <view class="ord-flbl">下单人</view>
+              <view class="flex flex-wrap gap-1.5">
+                <view class="ord-fchip" :class="fStaff === '' ? 'ord-fchip-on' : ''" @click="fStaff = ''">全部</view>
+                <view
+                  v-for="st in staffOptions"
+                  :key="st"
+                  class="ord-fchip"
+                  :class="fStaff === st ? 'ord-fchip-on' : ''"
+                  @click="fStaff = st"
+                >{{ st }}</view>
+              </view>
+            </view>
           </view>
-        </view>
+        </scroll-view>
 
-        <view class="flex items-center justify-end gap-2 pt-1">
+        <view class="flex items-center justify-end gap-2 pt-1.5 border-t border-white/[0.06]">
           <view v-if="activeFilterCount > 0" class="ord-freset" @click="resetFilters()">清空条件</view>
           <view class="ord-fdone" @click="filterOpen = false">收起</view>
         </view>

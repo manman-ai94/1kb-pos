@@ -1,16 +1,16 @@
 <script setup lang="ts">
 defineOptions({ options: { virtualHost: true } })
-// 0.9.0 #4 / 1.0.2 #5 独立管理审批中心：退品 / 换品 / 超额赠 / 存酒入库 / 审核记录
-// - 彻底清除 JS 函数返回 Tailwind 方括号动态类名（修复小程序未转义退化为白边 + 刺眼白底看不清）
-// - 存酒入库审核按现有权限（owner || canAdmin 且禁非店主自审）显隐操作，支持一键开关存酒入库审核
+// 0.9.0 #4 / 1.0.4 #3 (2A) 独立管理审批中心：退品 / 换品 / 超额赠 / 存酒入库 / 审核记录
+// - 存酒入库审核权限已下沉至「员工与岗位」，管理审批页不再展示审核开关，仅按 canAuditWine 权限审核并禁非店主自审
 import { computed, onMounted, ref, watch } from 'vue'
-import { state as coreState, fmt } from '../core'
-import { live, loadApprovalList, refreshApprovalSummary, reviewApprovalCenter, toggleWineAuditSetting } from '../live'
+import { state as coreState, tmp as coreTmp, fmt, openOverlay } from '../core'
+import { live, loadApprovalList, refreshApprovalSummary, reviewApprovalCenter } from '../live'
 import { me } from '@/utils/session'
 import { img } from '@/utils/format'
 import { REQ_TYPE_VOID, REQ_TYPE_SWAP, REQ_TYPE_OVER_GIFT, REQ_TYPE_WINE_IN } from '@/api/bar'
 
 const state = coreState as any
+const tmp = coreTmp as any
 type TabKey = 'void' | 'swap' | 'over_gift' | 'wine' | 'history'
 
 const showWineTab = computed(() => !live.on || me.modules.includes('wine') || me.modulesOff.includes('wine'))
@@ -31,8 +31,18 @@ const tab = ref<TabKey>('void')
 const rows = ref<any[]>([])
 const loading = ref(false)
 const reviewingKey = ref<string>('')
-const togglingWine = ref(false)
 let fetchSeq = 0
+
+function goBack() {
+  const wcb = tmp.returnToWorkClearBoard
+  const retBoard = !!(wcb && wcb.mode === 'approvals')
+  tmp.returnToWorkClearBoard = null
+  state.subScreen = null
+  if (retBoard) {
+    state.tab = 'workbench'
+    openOverlay('WorkClearBoardModal', {})
+  }
+}
 
 const summary = computed(() => state.approvalSummary || {
   total: 0, voidCount: 0, swapCount: 0, overGiftCount: 0, wineCount: 0, wineAuditRequired: false, canAuditWine: false, canToggleWineAudit: false,
@@ -51,7 +61,8 @@ function canReviewItem(r: any): boolean {
   if (!live.on) return true
   if (!r) return false
   if (r.reqType === REQ_TYPE_WINE_IN) {
-    if (!me.owner && !((me.perms as any) && (me.perms as any).canAdmin)) return false
+    const canAudit = state.approvalSummary ? !!summary.value.canAuditWine : (!!me.owner || !!((me.perms as any) && (me.perms as any).canAuditWine))
+    if (!canAudit) return false
     if (!me.owner && Number(r.applicantId) === Number(me.userId)) return false
     return true
   }
@@ -154,16 +165,6 @@ async function confirmApproveNow() {
   }
 }
 
-async function onToggleWineAudit() {
-  if (togglingWine.value) return
-  togglingWine.value = true
-  try {
-    await toggleWineAuditSetting(!summary.value.wineAuditRequired)
-  } finally {
-    togglingWine.value = false
-  }
-}
-
 let mountedDone = false
 watch(tab, () => {
   if (mountedDone) fetchTab()
@@ -194,7 +195,7 @@ onMounted(async () => {
   <view class="flex-1 flex flex-col overflow-hidden fade-in bg-[#09090D]" data-qa="approvals-view">
     <view class="k63-sub-head" style="padding-top:calc(var(--cap-top, 6px) + 2px);padding-right:var(--cap-right, 112px)">
       <view class="flex items-center gap-2.5 min-w-0">
-        <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs shrink-0 text-center" data-qa="approvals-back" @click="state.subScreen = null">‹</view>
+        <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs shrink-0 text-center" data-qa="approvals-back" @click="goBack()">‹</view>
         <view class="min-w-0">
           <view class="text-sm font-semibold text-[#F4F6FA] truncate">管理审批</view>
           <view class="text-[10px] text-[#8E95A8] font-mono-num">待处理 {{ summary.total }} 项 · 退换赠挂审锁定桌台结账，存酒未审不可取</view>
@@ -217,25 +218,12 @@ onMounted(async () => {
       </view>
     </view>
 
-    <!-- 存酒入库审核开关条（仅当存酒模块当前开启且具备管理权时展示，停用时防误触报错） -->
-    <view v-if="tab === 'wine' && live.on && summary.canToggleWineAudit" class="px-4 pt-2.5 shrink-0">
-      <view class="appr-wine-bar" hover-class="k63-press" :hover-stay-time="70" data-qa="appr-wine-toggle" @click="onToggleWineAudit()">
-        <view class="min-w-0 flex-1">
-          <view class="text-xs font-medium text-[#F4F6FA]">存酒入库需审核：{{ summary.wineAuditRequired ? '已开启' : '已关闭' }}</view>
-          <view class="text-[10.5px] text-[#8E95A8] mt-0.5">{{ summary.wineAuditRequired ? '普通员工存酒需在此审核通过后才正式入柜' : '开启后普通员工存酒须经管理员审核通过才能入柜' }}</view>
-        </view>
-        <view class="k63-wb-tog" :class="summary.wineAuditRequired ? 'k63-wb-tog-on' : ''">
-          <view :class="summary.wineAuditRequired ? 'k63-wb-tog-knob-on' : 'k63-wb-tog-knob'"></view>
-        </view>
-      </view>
-    </view>
-
     <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
       <view class="px-4 py-3 pb-8 space-y-2.5">
         <view v-if="loading" class="py-12 text-center text-xs text-[#7D8498]">加载中...</view>
         <view v-else-if="!rows.length" class="py-12 text-center space-y-1.5">
           <view class="text-sm font-medium text-[#CFD6E6]">{{ tab === 'history' ? '暂无审核记录' : (tab === 'wine' ? '当前无待审核存酒' : '当前无待审批事项') }}</view>
-          <view class="text-[11px] text-[#7D8498]">{{ tab === 'wine' ? '开启存酒入库审核后，普通员工提交的存酒申请会汇总到这里' : '所有退品、已付换品、超额赠送与存酒入库申请都会汇总到这里' }}</view>
+          <view class="text-[11px] text-[#7D8498]">{{ tab === 'wine' ? '可在「员工与岗位 → 岗位权限」关闭某岗位的「存酒免审直入柜」，该岗位提交的存酒将汇总到这里' : '所有退品、已付换品、超额赠送与存酒入库申请都会汇总到这里' }}</view>
         </view>
 
         <view v-for="r in rows" :key="itemKey(r)" class="p-3.5 rounded-2xl card-metal space-y-2.5" :data-qa="'appr-card-' + itemKey(r)">

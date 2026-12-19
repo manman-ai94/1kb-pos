@@ -191,6 +191,13 @@ public class BarPermService {
         }
     }
 
+    /** 1.0.4 #3 (2A) 存酒入库审批 */
+    public void requireAuditWine() {
+        if (!current().isCanAuditWine()) {
+            throw exception(PERM_DENIED, "存酒入库审批");
+        }
+    }
+
     /** 建优惠（建、改、停用、删预设优惠）。建出来的不能超过自己，另外用 {@link #requirePromoWithin} 查 */
     public void requirePromo() {
         if (!current().isCanPromo()) {
@@ -349,6 +356,13 @@ public class BarPermService {
         if ((p.getCanCash() == null || p.getCanCash()) && !me.isCanCash()) {
             return "经手现金和挂账";
         }
+        if ((p.getCanStoreWineDirect() == null || p.getCanStoreWineDirect()) && !me.isCanStoreWineDirect()) {
+            return "存酒免审直入柜";
+        }
+        boolean pAuditWine = p.getCanAuditWine() != null ? on(p.getCanAuditWine()) : on(p.getCanAdmin());
+        if (pAuditWine && !me.isCanAuditWine()) {
+            return "存酒入库审批";
+        }
         if (on(p.getCanSeeSales()) && !me.isCanSeeSales()) {
             return "看营业数";
         }
@@ -472,6 +486,10 @@ public class BarPermService {
         private boolean canShift;
         /** 经手现金和挂账：手工收现金、签单、交班盲盘。只有岗位上明确关掉的人是假 */
         private boolean canCash = true;
+        /** 1.0.4 #3 (2A) 存酒免审直入柜：只有岗位上明确关掉的人是假（须进管理审批） */
+        private boolean canStoreWineDirect = true;
+        /** 1.0.4 #3 (2A) 存酒入库审批：可在管理审批通过/驳回他人存酒 */
+        private boolean canAuditWine;
         /** 看营业数 */
         private boolean canSeeSales;
         /** 看账和提成 */
@@ -490,6 +508,7 @@ public class BarPermService {
             p.positionName = "店主";
             p.canVoid = p.canGift = p.canRefund = p.canShift = true;
             p.canSeeSales = p.canSeeBooks = p.canPromo = p.canAdmin = true;
+            p.canStoreWineDirect = p.canAuditWine = true;
             p.discountFloor = BarPositionDO.FLOOR_ANY;
             return p;
         }
@@ -500,6 +519,8 @@ public class BarPermService {
             p.positionName = "";
             p.discountFloor = BarPositionDO.FLOOR_NONE;
             p.canCash = false;
+            p.canStoreWineDirect = false;
+            p.canAuditWine = false;
             return p;
         }
 
@@ -515,6 +536,8 @@ public class BarPermService {
             p.canRefund = on(position.getCanRefund());
             p.canShift = on(position.getCanShift());
             p.canCash = position.getCanCash() == null || position.getCanCash();
+            p.canStoreWineDirect = position.getCanStoreWineDirect() == null || position.getCanStoreWineDirect();
+            p.canAuditWine = position.getCanAuditWine() != null ? on(position.getCanAuditWine()) : on(position.getCanAdmin());
             p.canSeeSales = on(position.getCanSeeSales());
             p.canSeeBooks = on(position.getCanSeeBooks());
             p.canPromo = on(position.getCanPromo());

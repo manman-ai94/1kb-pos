@@ -66,7 +66,8 @@ public class BarApprovalController {
         vo.setWineCount(wineCnt);
         vo.setWineAuditRequired(wineEverOn && wineService.isAuditRequired());
         vo.setCanAuditWine(wineEverOn && wineService.canAuditWine());
-        vo.setCanToggleWineAudit(wineNowOn && wineService.canAuditWine());
+        // 1.0.4 #3 (2A)：存酒入库审核权限已下沉至「员工与岗位」，管理审批页不再展示开关
+        vo.setCanToggleWineAudit(false);
         return success(vo);
     }
 

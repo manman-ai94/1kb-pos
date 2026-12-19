@@ -425,6 +425,7 @@ function toggleCartDrawer() {
         >落单出吧台票</view>
         <view
           class="as-btn k63-ord-btn-pay"
+          :class="draftCount > 0 ? '' : 'k63-ord-btn-dim'"
           data-qa="ord-pay-btn"
           @click="cartOpen = false; submitAndCheckout()"
         >结账付款</view>

@@ -144,6 +144,8 @@ public class BarStaffService {
         p.setCanSeeBooks(false);
         p.setCanPromo(false);
         p.setCanAdmin(false);
+        p.setCanStoreWineDirect(true);
+        p.setCanAuditWine(false);
         return p;
     }
 
@@ -161,6 +163,8 @@ public class BarStaffService {
         p.setCanSeeSales(true);
         p.setCanPromo(true);
         p.setCanAdmin(true);
+        p.setCanStoreWineDirect(true);
+        p.setCanAuditWine(true);
         return p;
     }
 
@@ -169,6 +173,12 @@ public class BarStaffService {
      * 管后台的人加的岗位不能超过自己
      */
     public Long createPosition(BarPositionDO position, boolean giftLimited) {
+        if (position.getCanStoreWineDirect() == null) {
+            position.setCanStoreWineDirect(Boolean.TRUE);
+        }
+        if (position.getCanAuditWine() == null) {
+            position.setCanAuditWine(Boolean.TRUE.equals(position.getCanAdmin()));
+        }
         validatePosition(null, position, giftLimited);
         permService.requireWithin(permService.current(), position);
         position.setId(null);
@@ -189,9 +199,15 @@ public class BarStaffService {
         Perms me = permService.current();
         requireManageable(me, old);
         validatePosition(old.getId(), position, giftLimited);
-        // R2-P1-5：先回填未在旧接口修改的 giftProductIds 再校验 requireWithin，避免受限管理员改下级岗位其他栏时被 null 误拒
+        // R2-P1-5：先回填未在旧接口修改的 giftProductIds 与 1.0.4 存酒权限字段再校验 requireWithin，避免老客户端漏传误覆写
         if (position.getGiftProductIds() == null) {
             position.setGiftProductIds(old.getGiftProductIds());
+        }
+        if (position.getCanStoreWineDirect() == null) {
+            position.setCanStoreWineDirect(old.getCanStoreWineDirect() == null ? Boolean.TRUE : old.getCanStoreWineDirect());
+        }
+        if (position.getCanAuditWine() == null) {
+            position.setCanAuditWine(old.getCanAuditWine() != null ? old.getCanAuditWine() : Boolean.TRUE.equals(old.getCanAdmin()));
         }
         permService.requireWithin(me, position);
         position.setSort(null);

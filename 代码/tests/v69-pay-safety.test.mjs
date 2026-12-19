@@ -299,7 +299,7 @@ test('原位全退：整单先校防半截卡死；通道在事务外逐笔退�
   assert.equal((await post(A, '/bar/order/reopen', { orderId: pureCredit.id })).code, 1100004017, '反结账接口同样拦截已作废纯签单')
 })
 
-test('原位改收款方式：走通道入账的扫码款即使开着 fakePay 也严禁改方式；现金与模拟确认照旧', async () => {
+test('原位改收款方式：走通道入账的扫码款与含扫码的混合单严禁改方式；纯现金单照旧可修正（1.0.4 1B）', async () => {
   const { id } = await seat(2)
   const chPay = await scanPaid(id, 6800)
   const cashId = ok(await post(A, '/bar/pay/pay', { orderId: id, method: CASH, amount: 6800, clearTable: true, requestId: rid() }), '现金收齐清台')
@@ -307,9 +307,13 @@ test('原位改收款方式：走通道入账的扫码款即使开着 fakePay �
   assert.equal((await post(A, '/bar/pay/change-method', { paymentId: chPay.payId, method: CASH, requestId: rid() })).code, INPLACE_METHOD_CHANNEL)
   assert.equal((await post(A, '/bar/pay/change-method', { paymentId: chPay.payId, method: ALI, requestId: rid() })).code, INPLACE_METHOD_CHANNEL)
   assert.equal((await info(A, id)).payments.find((x) => x.id === chPay.payId).method, WX, '通道入账那笔方式丝毫未变')
+  assert.equal((await post(A, '/bar/pay/change-method', { paymentId: cashId, method: ALI, requestId: rid() })).code, 1100031002, '含扫码的混合支付单，其现金分笔亦严禁直接改方式')
 
-  ok(await post(A, '/bar/pay/change-method', { paymentId: cashId, method: ALI, requestId: rid() }), '非通道现金那笔照常能改')
-  assert.equal((await info(A, id)).payments.find((x) => x.id === cashId).method, ALI)
+  // 纯现金单照旧允许原位修正
+  const pure = await seat(1)
+  const pureCashId = ok(await post(A, '/bar/pay/pay', { orderId: pure.id, method: CASH, amount: 6800, clearTable: true, requestId: rid() }), '纯现金收齐清台')
+  ok(await post(A, '/bar/pay/change-method', { paymentId: pureCashId, method: ALI, requestId: rid() }), '纯现金单照常能改')
+  assert.equal((await info(A, pure.id)).payments.find((x) => x.id === pureCashId).method, ALI)
 })
 
 test('取消等待支付先联动通道关单：正常关单、客人其实已付自动转入账、通道已付但单子已结转待人工、通道没回话不取消', async () => {

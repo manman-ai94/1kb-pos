@@ -98,9 +98,11 @@ async function savePosGiftProducts() {
   if (ok) giftModalPos.value = null
 }
 
-// 0.9.5 #9 手机端岗位权限开关（含「可收现金/会员」等 9 项开关，保存即刻生效）
+// 0.9.5 #9 / 1.0.4 #3 (2A) 手机端岗位权限开关（含「存酒免审直入柜」「存酒入库审批」等 11 项开关，保存即刻生效）
 const PERM_ITEMS = [
   { key: 'canCash', label: '可收现金 / 会员', desc: '关闭后结账遇现金须推给吧台收现金（可测无现金权流程）', qa: 'shop-pos-perm-cash' },
+  { key: 'canStoreWineDirect', label: '存酒免审直入柜', desc: '关闭后该岗位员工存酒须进「管理审批 → 存酒」审核通过才入柜', qa: 'shop-pos-perm-wine-direct' },
+  { key: 'canAuditWine', label: '存酒入库审批', desc: '允许在「管理审批 → 存酒」中通过或驳回他人提交的存酒入库', qa: 'shop-pos-perm-wine-audit' },
   { key: 'canVoid', label: '直接退品', desc: '关闭后退品须挂「审」走管理审批', qa: 'shop-pos-perm-void' },
   { key: 'canRefund', label: '原路退款 / 撤充', desc: '配合退品权可直接原路退款，亦可撤销充值', qa: 'shop-pos-perm-refund' },
   { key: 'canGift', label: '赠酒权限', desc: '允许桌台改赠与赠送点单', qa: 'shop-pos-perm-gift' },
@@ -178,6 +180,7 @@ async function commitPosPerms() {
             >
               <text class="text-[11.5px] font-medium text-[#E5E8F0]">{{ p.name }}</text>
               <text class="text-[10px]" :class="p.canCash ? 'text-[#CFD6E6]' : 'text-[#E06478]'">{{ p.canCash ? '可收现' : '仅扫码' }}</text>
+              <text v-if="p.canStoreWineDirect === false" class="text-[10px] text-[#E06478]">存酒需审</text>
             </view>
           </view>
         </view>

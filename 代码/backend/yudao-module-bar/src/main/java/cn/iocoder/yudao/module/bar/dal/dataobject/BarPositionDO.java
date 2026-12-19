@@ -61,5 +61,9 @@ public class BarPositionDO extends BaseDO {
      * 给 6.3"外场服务员不收银、现金收口到吧台"用
      */
     private Boolean canCash;
+    /** 1.0.4 #3 (2A) 存酒免审直入柜：空着和真都是直入柜（老岗位照旧），明确关掉后该岗位员工存酒须进「管理审批 → 存酒」审核 */
+    private Boolean canStoreWineDirect;
+    /** 1.0.4 #3 (2A) 存酒入库审批：1=可在「管理审批 → 存酒」中通过/驳回他人提交的存酒入库 */
+    private Boolean canAuditWine;
 
 }

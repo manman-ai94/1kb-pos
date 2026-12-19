@@ -9,6 +9,10 @@ export interface ShopPosition {
   name: string
   /** 经手现金和挂账（收现金、会员充扣、签单、交班盲盘）。老后端不回这一项时当能 */
   canCash?: boolean | null
+  /** 1.0.4 #3 (2A) 存酒免审直入柜 */
+  canStoreWineDirect?: boolean | null
+  /** 1.0.4 #3 (2A) 存酒入库审批 */
+  canAuditWine?: boolean | null
   canVoid: boolean
   canGift?: boolean
   giftCap?: number | null
@@ -44,6 +48,8 @@ export interface ShopPositionUpdateBody {
   canRefund: boolean
   canShift: boolean
   canCash: boolean
+  canStoreWineDirect?: boolean
+  canAuditWine?: boolean
   canSeeSales: boolean
   canSeeBooks: boolean
   canPromo: boolean

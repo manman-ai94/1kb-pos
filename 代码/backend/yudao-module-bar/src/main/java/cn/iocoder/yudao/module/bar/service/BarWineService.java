@@ -7,12 +7,14 @@ import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarPhotoDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarPositionDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarProductDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarWineDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarWineLogDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarWineSettingDO;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderItemMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarPositionMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarProductMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarWineLogMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarWineMapper;
@@ -214,6 +216,8 @@ public class BarWineService implements BarVoidCheckHook {
     private BarSmsCodeService smsCodeService;
     @Resource
     private BarModuleService moduleService;
+    @Resource
+    private BarPositionMapper positionMapper;
 
     private static final java.security.SecureRandom CARD_RNG = new java.security.SecureRandom();
 
@@ -424,8 +428,8 @@ public class BarWineService implements BarVoidCheckHook {
         String locker = StrUtil.trimToNull(c.locker());
         List<Long> ids = new ArrayList<>();
         BarWineLogDO firstLog = null;
-        // 1.0.2 #5 存酒入库审核：门店开启审核开关时，无管理权限(canAdmin)的普通员工存酒先进待审核状态
-        boolean needAudit = isAuditRequired() && !canAuditWine();
+        // 1.0.4 #3 (2A) + Carbon P1-2：岗位级「存酒免审直入柜」为唯一真相源（老门店 audit_required=1 已在 SQL 106 迁移至岗位并清零）
+        boolean needAudit = !permService.current().isCanStoreWineDirect();
         for (int i = 0; i < c.count(); i++) {
             BarWineDO wine = new BarWineDO();
             wine.setCustomerName(customer[0]);
@@ -1260,14 +1264,18 @@ public class BarWineService implements BarVoidCheckHook {
         return setting != null && Boolean.TRUE.equals(setting.getAuditRequired());
     }
 
-    /** 1.0.2 #5 谁能审核存酒入库与开关审核：复用现有管理权限（店主或 canAdmin），绝不复用退品权限 */
+    /** 1.0.4 #3 (2A) 谁能审核存酒入库：按「员工与岗位」独立权限 canAuditWine 判定（店主默认有） */
     public boolean canAuditWine() {
-        return permService.canAdmin();
+        return permService.current().isCanAuditWine();
     }
 
-    /** 1.0.2 #5 保存存酒入库审核开关（仅影响新提交存酒，已挂待审记录仍留在管理审批中处理） */
+    /** 1.0.2 #5 兼容旧接口：同步更新全店非审批岗位的「存酒免审直入柜」（前端 UI 已下沉至员工与岗位，由岗位权限做唯一真相源） */
     public void saveAuditRequired(boolean required) {
         permService.requireAdmin();
+        permService.requireAuditWine();
+        if (!required && !permService.current().isCanStoreWineDirect()) {
+            throw exception(PERM_GRANT_SWITCH, "存酒免审直入柜");
+        }
         BarWineSettingDO setting = findSetting();
         if (setting == null) {
             BarWineSettingDO created = new BarWineSettingDO();
@@ -1275,15 +1283,24 @@ public class BarWineService implements BarVoidCheckHook {
             created.setAuditRequired(required);
             try {
                 settingMapper.insert(created);
-                return;
             } catch (DuplicateKeyException e) {
                 setting = findSetting();
+                if (setting != null) {
+                    BarWineSettingDO update = new BarWineSettingDO();
+                    update.setId(setting.getId());
+                    update.setAuditRequired(required);
+                    settingMapper.updateById(update);
+                }
             }
+        } else {
+            BarWineSettingDO update = new BarWineSettingDO();
+            update.setId(setting.getId());
+            update.setAuditRequired(required);
+            settingMapper.updateById(update);
         }
-        BarWineSettingDO update = new BarWineSettingDO();
-        update.setId(setting.getId());
-        update.setAuditRequired(required);
-        settingMapper.updateById(update);
+        positionMapper.update(null, new LambdaUpdateWrapper<BarPositionDO>()
+                .eq(BarPositionDO::getCanAuditWine, false)
+                .set(BarPositionDO::getCanStoreWineDirect, !required));
     }
 
     /** 1.0.2 #5 待入库审核存酒列表（管理员看全店，普通员工仅看本人提交；模块曾开通过即可查以清零尾单） */
@@ -1331,7 +1348,7 @@ public class BarWineService implements BarVoidCheckHook {
     /** 1.0.2 #5 + 1.0.3 Carbon P1-#2：审核存酒入库：通过则正式入柜（STATUS_STORED，先按 order→wine→shift 锁序复核原单未退空且余量足够防白喝），驳回则置 STATUS_REJECTED 留底释放订单存酒名额 */
     public void reviewStoreAudit(Long wineId, boolean approve, String note) {
         moduleService.requireEverOn(cn.iocoder.yudao.module.bar.enums.BarModules.WINE);
-        permService.requireAdmin();
+        permService.requireAuditWine();
         Long userId = SecurityFrameworkUtils.getLoginUserId();
         boolean isOwner = permService.current().isOwner();
         String trimmed = StrUtil.trimToNull(note);

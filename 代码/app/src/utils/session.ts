@@ -38,6 +38,10 @@ export interface Perms {
   canShift: boolean
   /** 0.6.0 经手现金和挂账：手工收现金、签单、交班盲盘。只有岗位上明确关掉的人是假 */
   canCash: boolean
+  /** 1.0.4 #3 (2A) 存酒免审直入柜：关闭后该岗位存酒须进「管理审批 → 存酒」审核 */
+  canStoreWineDirect?: boolean
+  /** 1.0.4 #3 (2A) 存酒入库审批：允许在管理审批中审核他人存酒入库 */
+  canAuditWine?: boolean
   /** 看营业数：老板版工作台、出品、小结、业绩排行、每人卖了多少、以前的交班单。界面上看 view.sales */
   canSeeSales: boolean
   /** 看账和提成：记账、房租工资、全员的提成。界面上看 view.books */
@@ -61,6 +65,8 @@ export const noPerms = (): Perms => ({
   canRefund: false,
   canShift: false,
   canCash: true,
+  canStoreWineDirect: true,
+  canAuditWine: false,
   canSeeSales: false,
   canSeeBooks: false,
   canPromo: false,

@@ -14,7 +14,7 @@ import { selectTableStatus, selectTableArea, getTableVisualState, tableGrouponMe
 
 const state = coreState as any
 const tmp = coreTmp as any
-const openTableDirect = (tid: string) => { tmp.returnToPendingCash = null; openTableDetail(tid) }
+const openTableDirect = (tid: string) => { tmp.returnToPendingCash = null; tmp.returnToWorkClearBoard = null; openTableDetail(tid) }
 const nowMs = ref(Date.now())
 let durTimer: ReturnType<typeof setInterval> | null = null
 onMounted(() => { durTimer = setInterval(() => { nowMs.value = Date.now() }, 30000) })

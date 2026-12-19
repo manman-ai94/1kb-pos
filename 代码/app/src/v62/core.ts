@@ -295,6 +295,8 @@ export function switchRole(role) {
   }
 }
 export function switchTab(tab) {
+  tmp.returnToPendingCash = null;
+  tmp.returnToWorkClearBoard = null;
   if (tab === 'orders') {
     state.tab = 'workbench';
     state.subScreen = 'orders';

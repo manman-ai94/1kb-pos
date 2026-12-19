@@ -14,10 +14,8 @@ const submitting = ref(false)
 const picked = computed<any>(() => (props.candidates && props.candidates[selectedIdx.value]) || null)
 const srcTable = computed<any>(() => (state.tables || []).find((x: any) => x.id === props.tid))
 const isOccupied = computed<boolean>(() => !!(srcTable.value && srcTable.value.status !== 'empty'))
-const willJoinSplit = computed<boolean>(() => !!(isOccupied.value && picked.value && picked.value.sameSitGroup))
 const previewTargetNo = computed<string>(() => {
   if (picked.value && picked.value.previewTableNo) return String(picked.value.previewTableNo)
-  if (willJoinSplit.value) return `${props.tid}-拼${picked.value && Number(picked.value.subNo) > 0 ? Number(picked.value.subNo) : 1}`
   return isOccupied.value ? `${props.tid}-复1` : props.tid
 })
 
@@ -54,21 +52,18 @@ async function onConfirm() {
         </view>
       </view>
 
-      <!-- 0.9.11 #13 & 1.0.1 PM-Bug#3 确认复台按钮放最上面；同拼台组精准预告「归回拼台」不误写 -复1 -->
+      <!-- 1.0.4 #5 (3B) 原桌空闲回原桌；原桌非空（含原拼台）一律按顺序生成「桌号-复1、复2…」 -->
       <view
         class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center font-medium"
         :style="!picked || submitting ? 'opacity:0.45;' : ''"
         data-qa="reopen-confirm-btn"
         @click="onConfirm()"
       >
-        {{ submitting ? '正在复台…' : willJoinSplit ? '确认复台（归回 ' + previewTargetNo + '）' : isOccupied ? '确认复台（生成独立复台桌）' : '确认复台至 ' + previewTargetNo }}
+        {{ submitting ? '正在复台…' : isOccupied ? '确认复台（生成 ' + previewTargetNo + '）' : '确认复台至 ' + previewTargetNo }}
       </view>
 
-      <view v-if="willJoinSplit" class="k63-void-tip">
-        该账单属于当前 {{ tid }} 桌同一拼台组，复台后将归回为 {{ previewTargetNo }}，与在座主桌保持同组。
-      </view>
-      <view v-else-if="isOccupied" class="k63-void-tip">
-        当前 {{ tid }} 桌已有其他客人在座，复台将自动生成独立复台桌（如 {{ tid }}-复1），不影响现有客人消费。
+      <view v-if="isOccupied" class="k63-void-tip">
+        当前 {{ tid }} 桌已有客人在座，复台将按顺序自动生成独立复台桌 {{ previewTargetNo }}，不影响现有客人消费。
       </view>
 
       <!-- 0.9.11 #13 选中账单的开台与消费明细放上面 -->

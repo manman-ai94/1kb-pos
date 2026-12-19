@@ -3,7 +3,7 @@ import { reactive, watch, nextTick } from 'vue'
 import * as Api from '@/api/bar'
 import { me } from '@/utils/session'
 import { ridKeeper } from '@/utils/rid'
-import { state, fmt, showToast, closeOverlay, openOverlay } from '../core'
+import { state, tmp, fmt, showToast, closeOverlay, openOverlay } from '../core'
 import { K, LABEL, METHOD, fail, fen, hhmm, live, ord, yuan } from './shared'
 import { refreshMenu, refreshTables } from './tables'
 import { refreshBoard, refreshCredit } from './board'
@@ -56,10 +56,8 @@ export async function submitOrderDraft(goCheckout = false, prepay = false): Prom
   const o = ord(tid)
   if (!o) return false
   if (!state.orderDraft.length) {
-    if (goCheckout) {
-      await startCheckout()
-    }
-    return true
+    showToast('请先选择商品', true)
+    return false
   }
   const isPrepay = !!(prepay || goCheckout)
   // 同一样酒同一种规格的并成一行再下
@@ -264,6 +262,7 @@ export const syncCheckoutAfterFail = () => { Promise.all([loadPay(), refreshTabl
 // 正在结的单不在了：收起结账页和它上面的面板，回桌台页（跟结清以后退出是同一套动作），提示一句。
 // 话里不说死"已结清"：也可能是转台、并台走了，钱还没收，让人回桌台看一眼
 export function leaveLostCheckout() {
+  ;(tmp as any).returnToWorkClearBoard = null
   closeOverlay()
   state.subScreen = null
   state.tab = 'tables'
@@ -453,19 +452,30 @@ export async function afterMoney(tid: string, label: string, amount: number) {
   if (P.info.status !== 1 && P.info.remaining === 0 && (autoClear || amount <= 0)) { await Api.settle(P.orderId, autoClear); await loadPay() }
   await refreshTables()
   const still = state.tables.find((x: any) => x.id === tid)
-  if (P.info.status === 1 && !autoClear && still && still.status === 'pending_clear') {
+  const wcb = (tmp as any).returnToWorkClearBoard
+  if (P.info.status === 1 && wcb && wcb.mode === 'table' && wcb.tid === tid) {
+    ;(tmp as any).returnToWorkClearBoard = null
+    closeOverlay()
+    state.subScreen = null
+    state.tab = 'workbench'
+    openOverlay('WorkClearBoardModal', {})
+    showToast(`${tid} 已结清 ${fmt(amount)}`)
+  } else if (P.info.status === 1 && !autoClear && still && still.status === 'pending_clear') {
+    ;(tmp as any).returnToWorkClearBoard = null
     closeOverlay()
     state.subScreen = null
     state.tab = 'tables'
     showToast(`${tid} 已付清 ${fmt(amount)} · 未自动清台，客人离开后请手动清台`)
   } else if (P.info.status === 1 && still && still.status !== 'pending_clear' && still.status !== 'empty' && still.subBills.length) {
     // 搭台：结清的是其中一张子单，别的还在座，回桌台详情接着看（不清整桌）
+    ;(tmp as any).returnToWorkClearBoard = null
     closeOverlay()
     state.subScreen = null
     ;(state as any).activeTableId = tid; state.activeSubBillIdx = 0; state.selectedItemUid = null
     openOverlay('TableDetailSheet', {})
     showToast(`${tid} 这一张子单已结清 · ${label} ${fmt(amount)}（其余搭台继续在座）`)
   } else if (P.info.status === 1) {
+    ;(tmp as any).returnToWorkClearBoard = null
     closeOverlay()
     state.subScreen = null
     state.tab = 'tables'
@@ -696,6 +706,7 @@ export async function commitCreditTab(signer: string) {
     await Api.signCredit(P.orderId, signer, '台面签单挂账', creditRid.get(), true)
     creditRid.done()
     await refreshTables()
+    ;(tmp as any).returnToWorkClearBoard = null
     closeOverlay()
     state.subScreen = null
     state.tab = 'tables'
@@ -737,7 +748,21 @@ export async function verifyGroupVouchersNow() {
     }
     await loadPay()
     await refreshTables()
-    if (P.info.status === 1) { closeOverlay(); state.subScreen = null; state.tab = 'tables'; showToast(`${tid} 结清成功 · 团购券 ${fmt(sum)}`) }
+    const wcb = (tmp as any).returnToWorkClearBoard
+    if (P.info.status === 1 && wcb && wcb.mode === 'table' && wcb.tid === tid) {
+      ;(tmp as any).returnToWorkClearBoard = null
+      closeOverlay()
+      state.subScreen = null
+      state.tab = 'workbench'
+      openOverlay('WorkClearBoardModal', {})
+      showToast(`${tid} 结清成功 · 团购券 ${fmt(sum)}`)
+    } else if (P.info.status === 1) {
+      ;(tmp as any).returnToWorkClearBoard = null
+      closeOverlay()
+      state.subScreen = null
+      state.tab = 'tables'
+      showToast(`${tid} 结清成功 · 团购券 ${fmt(sum)}`)
+    }
     else showToast(`已记团购券 ${fmt(sum)} · 记得去平台后台核销`)
   } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) couponRid.done(); fail(e); syncCheckoutAfterFail() } finally { live.busy = false }
 }

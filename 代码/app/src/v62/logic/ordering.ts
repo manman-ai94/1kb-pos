@@ -175,8 +175,11 @@ export function openOrderSpecModal(menuId) {
 }
 
 export function submitOrderDraft() {
+  if (!state.orderDraft.length) {
+    showToast('请先选择商品', true);
+    return;
+  }
   if (live.on) return L.submitOrderDraft(false);
-  if (!state.orderDraft.length) return;
   const t = state.tables.find(x => x.id === state.activeTableId);
   state.orderDraft.forEach(d => {
     const m = state.menu.find(x => x.id === d.menuId);
@@ -191,8 +194,12 @@ export function submitOrderDraft() {
   showToast(`已落单 ${cnt} 份 · 吧台自动出票`);
 }
 
-// 0.7.0 #17 & 0.9.6 #4 点单界面「结账付款」：有待落单商品按「先付清再出票（prepay=true）」生成未结订单再进结账（外场无现金权弹亮码收款）
+// 0.7.0 #17 & 0.9.6 #4 & 1.0.4 #6 点单界面「结账付款」：未选任何商品时明确提示先选择商品，绝不空跳结账页
 export async function submitAndCheckout() {
+  if (!state.orderDraft.length) {
+    showToast('请先选择商品', true);
+    return;
+  }
   const tid = state.activeTableId;
   if (live.on) {
     if (!canCash()) {

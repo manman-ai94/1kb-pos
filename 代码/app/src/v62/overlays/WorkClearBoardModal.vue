@@ -6,11 +6,12 @@ defineOptions({ options: { virtualHost: true } })
 // - 右上角「一键清台」按物理桌逐桌批量安全清台，严禁强清未结或挂审桌台。
 import { computed, onMounted, ref } from 'vue'
 import type { BlockedTableItem, ClearTableItem } from '@/api/bar'
-import { state as coreState, fmt, closeOverlay, openOverlay } from '../core'
+import { state as coreState, tmp as coreTmp, fmt, closeOverlay, openOverlay } from '../core'
 import { loadClearBoard, clearTablesBatchNow } from '../live'
 import { yuan } from '../live/shared'
 
 const state = coreState as any
+const tmp = coreTmp as any
 
 const loading = ref(true)
 const loadError = ref('')
@@ -36,6 +37,7 @@ async function fetchBoard() {
     const res = await loadClearBoard()
     clearable.value = Array.isArray(res && res.clearable) ? res.clearable : []
     blocked.value = Array.isArray(res && res.blocked) ? res.blocked : []
+    state.clearBoardClearable = clearable.value
   } catch (e: any) {
     loadError.value = (e && e.msg) || '加载失败，请检查网络后重试'
   } finally {
@@ -88,6 +90,12 @@ function onTapClearAll() {
 }
 
 function onTapBlocked(item: BlockedTableItem) {
+  // 1.0.4 #1 + Carbon P1-5：带目标身份的返回栈，仅从本入口跳出的同桌/审批才自动回跳待清台总览
+  const targetTid = item.focusCardId || item.tableNo
+  tmp.returnToPendingCash = null
+  tmp.returnToWorkClearBoard = item.blockType === 'approval'
+    ? { mode: 'approvals' }
+    : { mode: 'table', tid: targetTid }
   closeOverlay()
   if (item.blockType === 'approval') {
     state.subScreen = 'approvals'
@@ -96,7 +104,7 @@ function onTapBlocked(item: BlockedTableItem) {
   state.subScreen = null
   state.tab = 'tables'
   state.statusFilter = 'all'
-  state.activeTableId = item.focusCardId || item.tableNo
+  state.activeTableId = targetTid
   state.activeSubBillIdx = 0
   state.selectedItemUid = null
   openOverlay('TableDetailSheet', {})
@@ -112,11 +120,14 @@ onMounted(() => {
     <view class="absolute inset-0 bg-black/80" @touchmove.stop.prevent @click="closeOverlay()"></view>
     <view class="relative sheet-up wcb-sheet">
       <view class="k63-wb-handle"></view>
-      <!-- 顶部栏：左标题 + 右上角一键清台与关闭 -->
+      <!-- 顶部栏：最左上角返回键 + 标题 + 右上角一键清台 -->
       <view class="wcb-head">
-        <view class="min-w-0 flex-1">
-          <view class="wcb-title">待清台总览</view>
-          <view class="wcb-sub font-mono-num">可清台 {{ clearCount }} 桌 · 暂不可清 {{ blockedCount }} 桌</view>
+        <view class="flex items-center gap-2.5 min-w-0 flex-1">
+          <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs shrink-0 text-center" hover-class="k63-press" :hover-stay-time="70" data-qa="wcb-back" @click="closeOverlay()">‹</view>
+          <view class="min-w-0 flex-1">
+            <view class="wcb-title">待清台总览</view>
+            <view class="wcb-sub font-mono-num">可清台 {{ clearCount }} 桌 · 暂不可清 {{ blockedCount }} 桌</view>
+          </view>
         </view>
         <view class="flex items-center gap-2 shrink-0">
           <view
@@ -127,7 +138,6 @@ onMounted(() => {
             data-qa="wcb-clear-all"
             @click="onTapClearAll()"
           >一键清台{{ clearCount > 0 ? ' (' + clearCount + ')' : '' }}</view>
-          <view class="k63-wb-sclose" hover-class="k63-press" :hover-stay-time="70" data-qa="wcb-close" @click="closeOverlay()">✕</view>
         </view>
       </view>
 

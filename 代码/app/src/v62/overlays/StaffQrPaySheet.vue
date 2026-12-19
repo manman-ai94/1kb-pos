@@ -52,7 +52,7 @@ function onCallCashier() {
           <view class="text-sm font-semibold text-[#F4F6FA]">{{ t.id }} 桌 · 亮码请客人扫码买单</view>
           <view class="text-[11px] text-[#9298AA] mt-0.5">客人扫码直进系统通道 · 业绩提成 100% 归属 {{ t.staff || state.currentStaff }}</view>
         </view>
-        <view class="w-8 h-8 rounded-full btn-dark text-xs flex items-center justify-center" data-qa="staff-qr-close" @click="openTableDetail(t.id)">✕</view>
+        <view class="w-8 h-8 rounded-full btn-dark text-xs flex items-center justify-center" data-qa="staff-qr-close" @click="openTableDetail(t.id, { keepCashReturn: true, keepClearBoardReturn: true })">✕</view>
       </view>
 
       <!-- Dark-room high-contrast pure white QR card (GEMINI.md iron rule) -->

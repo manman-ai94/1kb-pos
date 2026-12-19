@@ -143,8 +143,8 @@ test('造数：昨天两张（一张在此时之前、一张之后）、上周�
   assert.equal(ok(await get(A, '/bar/shift/current'), '现在没有班') ?? null, null)
 
   // —— 今天（这里起自动开出新的一班）——
-  // 实收四笔：t1 微信 204（阿杰，待会儿改成支付宝）、t2 现金 156（林夕）、签单回款 微信 68、免低消那桌 现金 68
-  const t1 = await open(jie); await place(t1, p.gt, 3); p.t1pay = await pay(t1, WX, GT * 3)
+  // 实收四笔：t1 现金 204（阿杰，待会儿改成支付宝，符合 1.0.4 1B 仅纯现金单可改方式）、t2 现金 156（林夕）、签单回款 微信 68、免低消那桌 现金 68
+  const t1 = await open(jie); await place(t1, p.gt, 3); p.t1pay = await pay(t1, CASH, GT * 3)
   const t2 = await open(xi); await place(t2, p.ng, 2, xi); await pay(t2, CASH, NG * 2, xi)
   // 签单三笔：王总 68、李姐 78 没回款；王总另一笔 68 回了款（微信）
   const c1 = await open(jie); await place(c1, p.gt, 1); ok(await post(jie, '/bar/pay/credit-sign', { orderId: c1, signer: '王总', requestId: rid() }), '签单')
