@@ -4,10 +4,12 @@ import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberCardDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarPaymentDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarMemberCardMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderItemMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarPaymentMapper;
@@ -45,6 +47,8 @@ public class BarMemberPricingService {
     private BarPaymentMapper paymentMapper;
     @Resource
     private BarVoidRequestMapper voidRequestMapper;
+    @Resource
+    private BarMemberCardMapper memberCardMapper;
 
     /**
      * 4 桶额度及多拟阵非卡按品占用（eAll/eP/eG）：
@@ -95,9 +99,18 @@ public class BarMemberPricingService {
                 .eq(BarOrderItemDO::getOrderId, order.getId())
                 .orderByAsc(BarOrderItemDO::getId));
         boolean enabled = order.getMemberPriceCardId() != null;
+        BarMemberCardDO card = enabled ? memberCardMapper.selectById(order.getMemberPriceCardId()) : null;
+        // Helium P1-10：停用卡不再享受会员价/等级折扣
+        if (enabled && (card == null || !Integer.valueOf(BarMemberCardDO.STATUS_ON).equals(card.getStatus()))) {
+            enabled = false;
+        }
+        // 1.0.6 #9/#10：支持卡价格类型（null/1=会员价, 0=零售价）与等级折扣（100=无折），按 Boss 2A 默认不与限时折扣叠加（仅 promo.stackWithMember=true 同享）
+        boolean useMemberPrice = card == null || card.getPriceType() == null || card.getPriceType() == 1;
+        int cardDiscountRate = card != null && card.getDiscountRate() != null ? Math.max(10, Math.min(100, card.getDiscountRate())) : 100;
+        boolean stackWithPromo = order.getPromoRule() != null && Boolean.TRUE.equals(order.getPromoRule().getStackWithMember());
         int totalOff = 0;
         for (BarOrderItemDO it : items) {
-            int wantOff = enabled ? calcItemMemberOff(it) : 0;
+            int wantOff = enabled ? calcItemMemberOffWithCard(it, Math.max(0, nz(it.getPromoOff())), useMemberPrice, cardDiscountRate, stackWithPromo) : 0;
             if (nz(it.getMemberPriceOff()) != wantOff) {
                 itemMapper.update(null, new LambdaUpdateWrapper<BarOrderItemDO>()
                         .eq(BarOrderItemDO::getId, it.getId())
@@ -122,27 +135,40 @@ public class BarMemberPricingService {
         }
         List<BarOrderItemDO> items = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
                 .eq(BarOrderItemDO::getOrderId, order.getId()));
+        boolean stackWithPromo = order.getPromoRule() != null && Boolean.TRUE.equals(order.getPromoRule().getStackWithMember());
         int sum = 0;
         for (BarOrderItemDO it : items) {
-            sum = Math.addExact(sum, calcItemMemberOff(it));
+            sum = Math.addExact(sum, calcItemMemberOffWithCard(it, Math.max(0, nz(it.getPromoOff())), true, 100, stackWithPromo));
         }
         return sum;
     }
 
     /**
      * 只读投影：在假定各明细 promoOff = itemPromoMap（null/缺项按 0）且启用状态为 enabled 时的整单 memberPriceOff。
-     * 供手动折扣/抹零替换预设优惠、预设优惠替换手动折扣时精准校验与弹窗预览，杜绝旧 memberPriceOff 时序错位。
+     * Helium P0-6：同步适配卡价格类型、等级折扣与同享口径，杜绝校验与落库重算不一致。
      */
     public int previewMemberPriceOffWithPromo(Long orderId, boolean enabled, Map<Long, Integer> itemPromoMap) {
+        return previewMemberPriceOffWithPromo(orderId, enabled, itemPromoMap, false);
+    }
+
+    public int previewMemberPriceOffWithPromo(Long orderId, boolean enabled, Map<Long, Integer> itemPromoMap, boolean stackWithPromo) {
         if (!enabled || orderId == null) {
             return 0;
         }
+        BarOrderDO order = orderMapper.selectById(orderId);
+        BarMemberCardDO card = order != null && order.getMemberPriceCardId() != null
+                ? memberCardMapper.selectById(order.getMemberPriceCardId()) : null;
+        if (card != null && !Integer.valueOf(BarMemberCardDO.STATUS_ON).equals(card.getStatus())) {
+            return 0;
+        }
+        boolean useMemberPrice = card == null || card.getPriceType() == null || card.getPriceType() == 1;
+        int cardDiscountRate = card != null && card.getDiscountRate() != null ? Math.max(10, Math.min(100, card.getDiscountRate())) : 100;
         List<BarOrderItemDO> items = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
                 .eq(BarOrderItemDO::getOrderId, orderId));
         int sum = 0;
         for (BarOrderItemDO it : items) {
             int pOff = itemPromoMap == null ? 0 : Math.max(0, nz(itemPromoMap.get(it.getId())));
-            sum = Math.addExact(sum, calcItemMemberOffWithPromo(it, pOff));
+            sum = Math.addExact(sum, calcItemMemberOffWithCard(it, pOff, useMemberPrice, cardDiscountRate, stackWithPromo));
         }
         return sum;
     }
@@ -181,6 +207,61 @@ public class BarMemberPricingService {
         int safePromo = Math.max(0, promoOff);
         int effOff = Math.max(0, rawOff - safePromo);
         int cap = Math.max(0, nz(it.getAmount()) - safePromo);
+        return Math.min(effOff, cap);
+    }
+
+    /**
+     * 1.0.6 #9/#10（Boss 2A 防亏本规则）：
+     * - 卡享会员价时计算 SKU 会员价优惠；卡享等级折扣（<100）时计算等级折扣优惠，两者取单一最高不折上折；
+     * - 与预设/限时折扣活动相比：stackWithPromo=false（默认）严格互斥取最高不叠加；仅显式开启同享才在残额上叠加且不低于 0。
+     */
+    public static int calcItemMemberOffWithCard(BarOrderItemDO it, int promoOff, boolean useMemberPrice, int discountRate, boolean stackWithPromo) {
+        if (it == null || BarOrderItemDO.kindOf(it.getKind()) != BarOrderItemDO.KIND_NORMAL) {
+            return 0;
+        }
+        if (Boolean.TRUE.equals(it.getOpenGift())
+                || (it.getCrossFrom() != null && !it.getCrossFrom().isBlank())) {
+            return 0;
+        }
+        int chargeQty = Math.max(0, nz(it.getQuantity()) - nz(it.getVoidQuantity()) - nz(it.getGiftQuantity()));
+        if (chargeQty <= 0) {
+            return 0;
+        }
+        int orig = it.getOrigUnitPrice() != null
+                ? it.getOrigUnitPrice()
+                : Math.max(0, nz(it.getUnitPrice()) - nz(it.getRecipeExtraUnit()));
+        int skuOff = 0;
+        if (useMemberPrice) {
+            Integer mp = it.getMemberUnitPrice();
+            if (mp != null && mp > 0 && mp < orig) {
+                skuOff = Math.multiplyExact(orig - mp, chargeQty);
+            }
+        }
+        int levelOff = 0;
+        if (discountRate >= 10 && discountRate < 100) {
+            int baseAmt = Math.multiplyExact(orig, chargeQty);
+            levelOff = baseAmt - BarGrouponMath.afterRate(baseAmt, discountRate);
+        }
+        int rawOff = Math.max(skuOff, levelOff);
+        if (rawOff <= 0) {
+            return 0;
+        }
+        int safePromo = Math.max(0, promoOff);
+        int cap = Math.max(0, nz(it.getAmount()) - safePromo);
+        if (stackWithPromo) {
+            // Helium P0-6：同享时严禁把原价减免线性相加（防 5 折+5 折=0 元）；等级折扣在活动折后残额上折上折，SKU会员价按比例/差额封顶残额
+            int baseAmt = Math.multiplyExact(orig, chargeQty);
+            int baseAfterPromo = Math.max(0, baseAmt - safePromo);
+            int stackLevelOff = (discountRate >= 10 && discountRate < 100)
+                    ? baseAfterPromo - BarGrouponMath.afterRate(baseAfterPromo, discountRate)
+                    : 0;
+            int stackSkuOff = 0;
+            if (skuOff > 0 && baseAmt > 0) {
+                stackSkuOff = (int) Math.min(skuOff, Math.round((double) skuOff * baseAfterPromo / baseAmt));
+            }
+            return Math.min(Math.max(stackSkuOff, stackLevelOff), cap);
+        }
+        int effOff = Math.max(0, rawOff - safePromo);
         return Math.min(effOff, cap);
     }
 

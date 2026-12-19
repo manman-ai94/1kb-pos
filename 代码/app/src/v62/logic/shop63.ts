@@ -11,11 +11,26 @@ const ok = () => {
   return true
 }
 /** 「更多」页四块砖点开的：which 是 staff / menu / soldout / tables / rules。先切页，数取回来页面自己跟着变 */
-export function openShopScreen(which) {
+export function openShopScreen(which, opts: any = null) {
   if (which === 'soldout') {
     if (!live.on) { showToast('商品估清：登录真账号以后才能用', true); return }
     state.subScreen = 'shop_soldout'
     L.loadShopSoldout()
+    return
+  }
+  if (which === 'members') {
+    if (!live.on) { showToast('会员列表：登录真账号以后才能用', true); return }
+    if (!L.shopMemberOn()) { showToast('这家店还没开通会员储值', true); return }
+    state._shopMembersTab = (opts && opts.tab) || 'list'
+    state.subScreen = 'shop_members'
+    L.loadShopMembers()
+    return
+  }
+  if (which === 'promos') {
+    if (!live.on) { showToast('活动折扣：登录真账号以后才能用', true); return }
+    if (!L.shopCanPromo()) { showToast('活动折扣需要店主或建优惠权限', true); return }
+    state.subScreen = 'shop_promos'
+    L.loadShopPromos()
     return
   }
   if (!ok()) return
@@ -42,8 +57,15 @@ export function openAddTableModal() { if (ok()) openOverlay('ShopTableSheet', { 
 // 4) 充卡快捷档位：idx 是第几档（从 0 数），不带是新增。只有店主
 export function openEditTopupTierModal(idx) {
   if (!ok()) return
-  if (!L.shopIsOwner()) return showToast('充卡档位只有店主能改', true)
+  if (!L.shopIsOwner()) return showToast('充卡方案只有店主能改', true)
   openOverlay('ShopTierSheet', { idx: idx == null ? -1 : idx })
+}
+
+// 4b) 1.0.6 礼品券模板（商品券 / 代金券）：tplId 是 0 表示新建。只有店主
+export function openCouponTemplateModal(tplId, defaultType) {
+  if (!ok()) return
+  if (!L.shopIsOwner()) return showToast('礼品券仅店主可管理', true)
+  openOverlay('ShopCouponSheet', { tplId: tplId || 0, defaultType: defaultType || 1 })
 }
 
 // 0.6.7 高毛利单品固定提成：productId 是 0 就是新增（从酒单里挑一款），带 id 是改这一款。只有店主

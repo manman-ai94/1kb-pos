@@ -17,6 +17,22 @@ export interface Promo {
   name: string
   /** 1 打折 2 满减 3 送一杯指定的酒 */
   type: number
+  rate?: number | null
+  threshold?: number | null
+  reduce?: number | null
+  categoryIds?: number[]
+  productIds?: number[]
+  validStartDate?: string | null
+  validEndDate?: string | null
+  allowScan?: boolean
+  allowCashier?: boolean
+  stackWithMember?: boolean
+  autoApplyCashier?: boolean
+  autoApplyScan?: boolean
+  enabled?: boolean
+  editable?: boolean
+  monthCount?: number | null
+  monthAmount?: number | null
   /** 方式，给人看的：8 折、满 300 减 30、送金汤力 1 杯 */
   ruleText: string
   /** 时段，给人看的：每天 19:00–21:00、不限。过了时段照样能点，只给时段里下单的那几轮打折 */
@@ -35,6 +51,29 @@ export interface Promo {
   /** on 的那条：我能不能取消、换掉（别人用的，要店主、他本人或者岗位能用这一条的人）。别的是空 */
   canTouch?: boolean | null
 }
+export interface PromoSaveBody {
+  id?: number
+  name: string
+  type: number
+  rate?: number | null
+  threshold?: number | null
+  reduce?: number | null
+  categoryIds?: number[]
+  productIds?: number[]
+  validStartDate?: string | null
+  validEndDate?: string | null
+  allowScan?: boolean
+  allowCashier?: boolean
+  stackWithMember?: boolean
+  autoApplyCashier?: boolean
+  autoApplyScan?: boolean
+  enabled?: boolean
+}
+export const getPromoList = () => request<Promo[]>('GET', '/bar/promo/list')
+export const createPromo = (body: PromoSaveBody) => request<number>('POST', '/bar/promo/create', body)
+export const updatePromo = (body: PromoSaveBody) => request<{ dropped: string[] }>('POST', '/bar/promo/update', body)
+export const enablePromo = (id: number, enabled: boolean) => request<boolean>('POST', '/bar/promo/enable', { id, enabled })
+export const deletePromo = (id: number) => request<boolean>('POST', '/bar/promo/delete', { id })
 /**
  * 结账页能选的优惠。不带 orderId：我的岗位能用的、启用着的（店主都能用），没有状态。
  * 带 orderId（结账页一定带）：再加上这张单正在用的、用过的那条（不管我能不能用），每条多 state、hint、off、canTouch。

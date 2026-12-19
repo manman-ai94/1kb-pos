@@ -11,6 +11,7 @@ import cn.iocoder.yudao.module.bar.framework.BarNoDeadlockRetry;
 import cn.iocoder.yudao.module.bar.framework.BarRetryOnDeadlock;
 import cn.iocoder.yudao.module.bar.service.BarAdjustService;
 import cn.iocoder.yudao.module.bar.service.BarDiscountLogService;
+import cn.iocoder.yudao.module.bar.service.BarMemberCouponService;
 import cn.iocoder.yudao.module.bar.service.BarOrderService;
 import cn.iocoder.yudao.module.bar.service.BarPayService;
 import cn.iocoder.yudao.module.bar.service.BarPermService;
@@ -78,6 +79,8 @@ public class BarPayController {
     private BarStaffNameService staffNameService;
     @Resource
     private BarDiscountLogService discountLogService;
+    @Resource
+    private BarMemberCouponService memberCouponService;
 
     @GetMapping("/info")
     @Operation(summary = "一张单的账：合计、优惠、团购优惠、应收、已收、还差（套餐待收、单点还差），单上的团购套餐，每一笔收款、退款，退单赠送和反结账的记录")
@@ -86,7 +89,8 @@ public class BarPayController {
         if (order == null) {
             throw exception(ORDER_NOT_EXISTS);
         }
-        PayInfoRespVO vo = BeanUtils.toBean(payService.quote(order), PayInfoRespVO.class);
+        BarPayService.Quote quote = payService.quote(order);
+        PayInfoRespVO vo = BeanUtils.toBean(quote, PayInfoRespVO.class);
         vo.setOrderId(orderId);
         vo.setTableNo(order.getTableNo());
         vo.setStatus(order.getStatus());
@@ -99,6 +103,8 @@ public class BarPayController {
         vo.setPromoName(order.getPromoName());
         vo.setMemberPriceCardId(order.getMemberPriceCardId());
         vo.setMemberPriceOff(order.getMemberPriceOff() == null ? 0 : order.getMemberPriceOff());
+        vo.setVoucherOff(quote.getVoucherOff());
+        vo.setRedeemedVouchers(memberCouponService.listUsedVouchers(orderId));
         vo.setPotentialMemberPriceOff(order.getMemberPriceCardId() != null
                 ? (order.getMemberPriceOff() == null ? 0 : order.getMemberPriceOff())
                 : memberPricingService.previewPotentialMemberPriceOff(order));
@@ -704,6 +710,9 @@ public class BarPayController {
         /** 1.0.5 Batch 4A（3A）：结账启用会员价绑定的会员卡 ID、已省会员价（分）、未启用时若绑卡可省金额（分） */
         private Long memberPriceCardId;
         private Integer memberPriceOff;
+        private Integer voucherOff;
+        /** 1.0.6 已核销门店代金券明细，供结账页重进后持久展示与撤销 */
+        private List<BarMemberCouponService.VoucherRedeemResult> redeemedVouchers;
         private Integer potentialMemberPriceOff;
         /** 优惠 = 打折 + 减免 + 预设优惠 + 抹零（团购优惠不在里面） */
         private Integer discount;

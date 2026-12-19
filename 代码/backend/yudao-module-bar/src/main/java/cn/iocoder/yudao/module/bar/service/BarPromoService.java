@@ -189,6 +189,12 @@ public class BarPromoService implements BarTotalChangedHook {
         BarPromoDO old = require(input.getId());
         BarPermService.Perms me = permService.current();
         permService.requirePromoWithin(me, old, true);
+        // Helium P0-5：编辑时若前端未传 days/startTime/endTime，保留原值不置空，防止破坏已有周期时段限制
+        if (input.getDays() == null && input.getStartTime() == null && input.getEndTime() == null) {
+            input.setDays(old.getDays());
+            input.setStartTime(old.getStartTime());
+            input.setEndTime(old.getEndTime());
+        }
         Cleaned cleaned = clean(input, old);
         BarPromoDO row = cleaned.row();
         permService.requirePromoWithin(me, row, false);
@@ -199,7 +205,11 @@ public class BarPromoService implements BarTotalChangedHook {
                 .set(BarPromoDO::getScope, row.getScope() == null ? null : JsonUtils.toJsonString(row.getScope()))
                 .set(BarPromoDO::getThreshold, row.getThreshold()).set(BarPromoDO::getReduce, row.getReduce())
                 .set(BarPromoDO::getGiftProductId, row.getGiftProductId()).set(BarPromoDO::getGiftProductName, row.getGiftProductName())
-                .set(BarPromoDO::getDays, row.getDays()).set(BarPromoDO::getStartTime, row.getStartTime()).set(BarPromoDO::getEndTime, row.getEndTime());
+                .set(BarPromoDO::getDays, row.getDays()).set(BarPromoDO::getStartTime, row.getStartTime()).set(BarPromoDO::getEndTime, row.getEndTime())
+                .set(BarPromoDO::getValidStartDate, row.getValidStartDate()).set(BarPromoDO::getValidEndDate, row.getValidEndDate())
+                .set(BarPromoDO::getAllowScan, row.getAllowScan()).set(BarPromoDO::getAllowCashier, row.getAllowCashier())
+                .set(BarPromoDO::getStackWithMember, row.getStackWithMember())
+                .set(BarPromoDO::getAutoApplyCashier, row.getAutoApplyCashier()).set(BarPromoDO::getAutoApplyScan, row.getAutoApplyScan());
         if (row.getPositionIds() != null) {
             update.set(BarPromoDO::getPositionIds, toJson(row.getPositionIds()));
         }
@@ -343,6 +353,17 @@ public class BarPromoService implements BarTotalChangedHook {
             row.setStartTime(String.format("%02d:%02d", start.getHour(), start.getMinute()));
             row.setEndTime(String.format("%02d:%02d", end.getHour(), end.getMinute()));
         }
+        if (in.getValidStartDate() != null && in.getValidEndDate() != null && in.getValidStartDate().isAfter(in.getValidEndDate())) {
+            throw exception(PROMO_INVALID, "活动开始日期不能晚于结束日期");
+        }
+        row.setValidStartDate(in.getValidStartDate());
+        row.setValidEndDate(in.getValidEndDate());
+        row.setAllowScan(in.getAllowScan() == null || in.getAllowScan());
+        row.setAllowCashier(in.getAllowCashier() == null || in.getAllowCashier());
+        // 1.0.6 #10 (Boss 2A)：默认不与会员优惠叠加防亏本，仅显式传 true 才同享
+        row.setStackWithMember(Boolean.TRUE.equals(in.getStackWithMember()));
+        row.setAutoApplyCashier(Boolean.TRUE.equals(in.getAutoApplyCashier()));
+        row.setAutoApplyScan(Boolean.TRUE.equals(in.getAutoApplyScan()));
         // 勾哪些岗位：没传就留空（新建时由 create 填成当时所有的岗位，改的时候不动）；传了要都是本店现有的，去重
         if (in.getPositionIds() != null) {
             List<Long> ids = in.getPositionIds().stream().filter(Objects::nonNull).distinct().toList();
@@ -565,8 +586,14 @@ public class BarPromoService implements BarTotalChangedHook {
         return start.isBefore(end) ? !time.isBefore(start) && time.isBefore(end) : !time.isBefore(start) || time.isBefore(end);
     }
 
-    /** 同上，按单上存的样子 */
+    /** 同上，按单上存的样子（含 1.0.6 活动日期区间校验） */
     public static boolean inTime(PromoRule rule, LocalDate bizDate, LocalTime time) {
+        if (rule.getValidStartDate() != null && bizDate.isBefore(rule.getValidStartDate())) {
+            return false;
+        }
+        if (rule.getValidEndDate() != null && bizDate.isAfter(rule.getValidEndDate())) {
+            return false;
+        }
         return inTime(rule.getDays(), rule.getStartTime(), rule.getEndTime(), bizDate, time);
     }
 
@@ -581,6 +608,9 @@ public class BarPromoService implements BarTotalChangedHook {
         rule.setDays(promo.getDays());
         rule.setStartTime(promo.getStartTime());
         rule.setEndTime(promo.getEndTime());
+        rule.setValidStartDate(promo.getValidStartDate());
+        rule.setValidEndDate(promo.getValidEndDate());
+        rule.setStackWithMember(Boolean.TRUE.equals(promo.getStackWithMember()));
         rule.setPositionIds(promo.getPositionIds() == null ? List.of() : new ArrayList<>(promo.getPositionIds()));
         return rule;
     }
@@ -612,6 +642,9 @@ public class BarPromoService implements BarTotalChangedHook {
             BarPromoDO promo = require(promoId);
             if (!Boolean.TRUE.equals(promo.getEnabled())) {
                 throw exception(PROMO_DISABLED);
+            }
+            if (Boolean.FALSE.equals(promo.getAllowCashier())) {
+                throw exception(PROMO_NOT_QUALIFIED, "该活动仅限扫码点单，收银台不可用");
             }
             BarPermService.Perms me = permService.current();
             if (!permService.canUsePromo(me, promo)) {
@@ -660,7 +693,7 @@ public class BarPromoService implements BarTotalChangedHook {
                 payService.requireManualHolder(order);
                 if (!confirmReplace) {
                     String text = BarDiscountLogService.manualText(order.getDiscountRate(), order.getReduceAmount());
-                    throw exception(PROMO_REPLACES_MANUAL, manualGivers(order), spaced(text), yuan(payableAfter(order, deal)));
+                    throw exception(PROMO_REPLACES_MANUAL, manualGivers(order), spaced(text), yuan(payableAfter(order, deal, Boolean.TRUE.equals(rule.getStackWithMember()))));
                 }
                 payService.clearManual(order, myId, promo.getName());
             }
@@ -753,10 +786,10 @@ public class BarPromoService implements BarTotalChangedHook {
         return names.isEmpty() ? "手动" : names;
     }
 
-    /** 换完以后的应收：手动折扣清掉、预设优惠让 deal.off，并按 deal.perItem 精准投影不叠加的 memberPriceOff */
-    private int payableAfter(BarOrderDO order, Deal deal) {
+    /** 换完以后的应收：手动折扣清掉、预设优惠让 deal.off，并按 stackWithMember 精准投影 memberPriceOff */
+    private int payableAfter(BarOrderDO order, Deal deal, boolean stackWithMember) {
         int projMemberOff = memberPricingService.previewMemberPriceOffWithPromo(
-                order.getId(), order.getMemberPriceCardId() != null, deal == null ? Map.of() : deal.perItem);
+                order.getId(), order.getMemberPriceCardId() != null, deal == null ? Map.of() : deal.perItem, stackWithMember);
         return BarPayService.payable(nz(order.getTotalAmount()), nz(order.getGrouponAmount()), 100, 0,
                 deal == null ? 0 : deal.off, projMemberOff,
                 Boolean.TRUE.equals(order.getWipeZero()), nz(order.getGrouponOff()));
@@ -901,7 +934,7 @@ public class BarPromoService implements BarTotalChangedHook {
                 continue;
             }
             BarOrderBatchDO batch = ctx.batches.get(item.getBatchId());
-            if (!inTime(promo.getDays(), promo.getStartTime(), promo.getEndTime(), bizDateOf(batch), timeOf(batch))) {
+            if (!inTime(snapshot(promo), bizDateOf(batch), timeOf(batch))) {
                 continue;
             }
             if (best == null || nz(item.getUnitPrice()) < nz(best.getUnitPrice())
@@ -1034,6 +1067,8 @@ public class BarPromoService implements BarTotalChangedHook {
                 o.block(giftName(firstGift));
             } else if (discountLock != null) {
                 o.no(discountLock);
+            } else if (Boolean.FALSE.equals(p.getAllowCashier())) {
+                o.no("仅限扫码点单使用");
             } else {
                 Deal deal = compute(ctx, snapshot(p), true);
                 if (deal.reason != null) {
@@ -1067,6 +1102,9 @@ public class BarPromoService implements BarTotalChangedHook {
         view.setDays(rule.getDays());
         view.setStartTime(rule.getStartTime());
         view.setEndTime(rule.getEndTime());
+        view.setValidStartDate(rule.getValidStartDate());
+        view.setValidEndDate(rule.getValidEndDate());
+        view.setStackWithMember(rule.getStackWithMember());
         view.setPositionIds(rule.getPositionIds());
         view.setEnabled(current != null && Boolean.TRUE.equals(current.getEnabled()));
         return view;
@@ -1262,6 +1300,13 @@ public class BarPromoService implements BarTotalChangedHook {
         private String days;
         private String startTime;
         private String endTime;
+        private java.time.LocalDate validStartDate;
+        private java.time.LocalDate validEndDate;
+        private Boolean allowScan;
+        private Boolean allowCashier;
+        private Boolean stackWithMember;
+        private Boolean autoApplyCashier;
+        private Boolean autoApplyScan;
         /** 哪些岗位能用。新建时空是当时所有的岗位；改的时候空是不变；[] 是仅店主 */
         private List<Long> positionIds;
         /** 新建时启用不启用：空是启用。改的时候不看 */

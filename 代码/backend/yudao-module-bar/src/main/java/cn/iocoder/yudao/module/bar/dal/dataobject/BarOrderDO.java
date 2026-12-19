@@ -91,6 +91,8 @@ public class BarOrderDO extends BaseDO {
     private Long memberPriceCardId;
     /** 1.0.5 Batch 4A（3A）：整单会员价优惠总额（分；每行仅替换 SKU 底价，不打折做法加价，与预设优惠同行取更低不叠加） */
     private Integer memberPriceOff;
+    /** 1.0.6 Batch 3（#6）：会员代金券抵扣总额（分，纯优惠，严禁计入实收） */
+    private Integer voucherDiscountAmount;
     /** 谁用的预设优惠 */
     private Long promoBy;
     /**
@@ -194,6 +196,10 @@ public class BarOrderDO extends BaseDO {
         private String startTime;
         /** 几点结束。比开始早就是跨过半夜 */
         private String endTime;
+        /** 1.0.6 #10 活动有效日期区间与与会员优惠同享开关快照 */
+        private java.time.LocalDate validStartDate;
+        private java.time.LocalDate validEndDate;
+        private Boolean stackWithMember;
         /** 哪些岗位能用（用的那一刻的名单）。空着或空列表是只有店主能用 */
         private List<Long> positionIds;
     }

@@ -11,7 +11,7 @@ import { calcCheckoutMetrics, toggleSplitPick, openWhiteQrPaymentModal, openCred
 import { canCash } from '../logic/tables63'
 import { openTableDetail, openGrouponScanModal, canRefundDirect } from '../logic/tables'
 import { openMemberPaySheet } from '../logic/member63'
-import { live, pendingScanPayments, paidCheckoutPayments, undoCheckoutPayment, reopenPendingScan, cancelPendingScanById, refreshOrders, refreshTables } from '../live'
+import { live, pendingScanPayments, paidCheckoutPayments, undoCheckoutPayment, reopenPendingScan, cancelPendingScanById, refreshOrders, refreshTables, redeemVoucherNow, unredeemVoucherNow } from '../live'
 import { quickBottleCheckInFromTable } from '../logic/lockers'
 
 const state = coreState as any
@@ -253,6 +253,35 @@ function doConfirmMix() {
   if (!cashier.value) return payScanThenCallCash(info.cash, info.label, info.key, info.rem)
   payCashPlusChannel(info.cash, info.label, info.key, info.rem)
 }
+
+const voucherModal = ref(false)
+const voucherCode = ref('')
+const redeemedVouchers = computed<{ couponId: number; code: string; name?: string; discount: number }[]>(() =>
+  (m.value && Array.isArray(m.value.redeemedVouchers) ? m.value.redeemedVouchers : []),
+)
+watch(
+  () => [state.activeTableId, state.activeSubBillIdx],
+  () => {
+    voucherModal.value = false
+    voucherCode.value = ''
+  },
+)
+function onVoucherInput(e: any) {
+  voucherCode.value = String((e && e.detail && e.detail.value) || '')
+}
+async function confirmRedeemVoucher() {
+  const code = voucherCode.value.trim().toUpperCase()
+  if (!code) return showToast('请输入代金券券码', true)
+  const res = await redeemVoucherNow(code)
+  if (res) {
+    voucherCode.value = ''
+    voucherModal.value = false
+  }
+}
+async function undoRedeemedVoucher(couponId: number) {
+  if (!hasRefundPerm.value) return showToast('需退款权限才可撤销已核销代金券', true)
+  await unredeemVoucherNow(couponId)
+}
 </script>
 
 <template>
@@ -384,6 +413,7 @@ function doConfirmMix() {
           <view v-if="!c.splitMode" class="flex items-center justify-between">
             <text class="text-[#8E93A4]">{{ wipeCur > 0 ? '已抹零 −' + fmt(wipeCur) : '抹零减免' }}</text>
             <view class="flex items-center gap-1.5">
+              <view v-if="live.on && state.memberOn && state.canCash !== false" class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-[#CFD6E6] text-center" data-qa="checkout-voucher-btn" @click="voucherCode = ''; voucherModal = true">核销代金券</view>
               <view v-if="wipeCur > 0" class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-center" data-qa="checkout-wipe-clear" @click="clearWipe()">取消抹零</view>
               <view class="as-btn px-3 py-1 rounded-full text-[10.5px] text-center" :class="wipeCur > 0 ? 'btn-silver' : 'btn-dark'" data-qa="checkout-wipe-btn" @click="openWipeModal()">{{ wipeCur > 0 ? '改抹零' : '抹零' }}</view>
             </view>
@@ -391,6 +421,14 @@ function doConfirmMix() {
           <view v-else class="flex items-center justify-between text-[11px] text-[#7D8498]">
             <text>按单分账模式</text>
             <text>如需整单抹零请从桌台总「待支付」进入</text>
+          </view>
+          <view v-if="m.voucherOff > 0" class="flex items-center justify-between text-[#CFD6E6]" data-qa="checkout-voucher-off">
+            <text>门店代金券抵扣（不计实收）</text>
+            <text class="font-mono-num">−{{ fmt(m.voucherOff) }}</text>
+          </view>
+          <view v-for="rv in redeemedVouchers" :key="rv.couponId" class="flex items-center justify-between text-[10.5px] text-[#8E93A4]">
+            <text class="font-mono-num truncate">已核券 {{ rv.code }}（−{{ fmt(rv.discount) }}）</text>
+            <text v-if="hasRefundPerm" class="text-[#E06478] shrink-0" @click="undoRedeemedVoucher(rv.couponId)">撤销</text>
           </view>
           <view v-if="m.minDiff > 0" class="flex items-center justify-between text-[#E06478]">
             <text>未达低消补差</text>
@@ -504,6 +542,20 @@ function doConfirmMix() {
         <view class="k63-pay-grid2">
           <view class="as-btn k63-pay-sub" @click="mixModal = null">取消</view>
           <view class="as-btn k63-pay-wx" data-qa="checkout-mix-confirm" @click="doConfirmMix()">{{ cashier ? '确认收款' : '亮码收款' }}</view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 1.0.6 核销门店代金券弹窗（纯优惠抵扣，不计入实收） -->
+    <view v-if="voucherModal" class="k63-cfm-mask">
+      <view class="absolute inset-0 bg-black/80" @click="voucherModal = false"></view>
+      <view class="k63-cfm-card">
+        <view class="text-sm font-semibold text-[#F3F4F8]">核销门店代金券</view>
+        <view class="text-[11px] text-[#8E93A4]">输入会员代金券券码，按纯优惠直接抵扣应收（严禁计入营业实收）</view>
+        <input :value="voucherCode" placeholder="输入券码（如 1K...）" placeholder-style="color:#5E667A" class="w-full px-3 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.12] font-mono-num text-sm text-[#F3F4F8]" @input="onVoucherInput" />
+        <view class="k63-pay-grid2">
+          <view class="as-btn k63-pay-sub" @click="voucherModal = false">取消</view>
+          <view class="as-btn k63-pay-wx" @click="confirmRedeemVoucher()">确认核销</view>
         </view>
       </view>
     </view>

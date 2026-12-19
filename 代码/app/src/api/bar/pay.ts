@@ -153,6 +153,10 @@ export interface PayInfo {
   grouponPaid: number
   /** 团购优惠：还有效的代金券"抵掉的 − 售价"之和，应收里最后减掉。没有就是 0 */
   grouponOff: number
+  /** 1.0.6 门店自发代金券抵扣额（纯优惠不计实收） */
+  voucherOff?: number
+  /** 1.0.6 已核销门店代金券明细 */
+  redeemedVouchers?: { couponId: number; code: string; name: string; faceValue: number; actualDiscount: number }[]
   /** 6.2 签单还没回款的（不在已收里）；低消、免没免、低消补差（已经含在应收、单点还差里） */
   credit?: number
   minSpend?: number

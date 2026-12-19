@@ -12,6 +12,8 @@ import { refreshMenu, refreshStaff, refreshTables } from './tables'
 // ---------- 谁能看、谁能改 ----------
 /** 能不能进门店管理：店主或有"后台管理"的人（平台进店只读的不给） */
 export const shopCan = () => live.on && !me.readOnly && (!!me.owner || !!me.perms.canAdmin)
+/** 能不能管限时折扣活动：与后端 BarPromoController.requirePromo 对齐（店主或有建优惠权限） */
+export const shopCanPromo = () => live.on && !me.readOnly && (!!me.owner || !!me.perms.canPromo)
 /** 是不是店主：提成规则、充卡档位只有店主能改 */
 export const shopIsOwner = () => live.on && !me.readOnly && !!me.owner
 /** 能不能看营业数据（用于控制做法加价统计等敏感汇总入口） */
@@ -25,7 +27,7 @@ export const shopPresetReadable = () => shopMemberOn() && (me.perms as any).canC
 /** state.shop：门店管理这几页的数。换了账号整个重来 */
 function box() {
   if (!(state as any).shop || (state as any).shop.who !== whoNow()) {
-    (state as any).shop = { who: whoNow(), staffs: [], positions: [], cats: [], products: [], recipes: [], areas: [], tables: [], rule: null, presets: [], signers: [], openGift: null, staffReady: false, menuReady: false, recipesReady: false, tablesReady: false, rulesReady: false }
+    (state as any).shop = { who: whoNow(), staffs: [], positions: [], cats: [], products: [], recipes: [], areas: [], tables: [], rule: null, presets: [], plans: [], couponTemplates: [], members: [], memberLevels: [], promos: [], signers: [], openGift: null, staffReady: false, menuReady: false, recipesReady: false, tablesReady: false, rulesReady: false, membersReady: false, promosReady: false }
   }
   return (state as any).shop
 }
@@ -330,17 +332,43 @@ export async function loadShopTables() {
 }
 export async function loadShopRules() {
   if (!shopCan()) return
+  const who = whoNow()
   const s = box()
   // 0.9.3 #12 支付方式计提：另取，取不到（后端还没接）就按默认显示，不弹错
   if (shopPerfOn()) loadPayCommission().catch(() => {})
   try {
     // 没开通的那一半不去取（界面上写"未开通"），不报错
-    if (shopPerfOn()) s.rule = await Api.getPerfRule()
-    if (shopPresetReadable()) s.presets = (await Api.getMemberPresets()).map(presetOf)
-    // 0.6.7 店主给酒设固定提成要从酒单里挑：酒单还没取过就取一遍
-    if (shopPerfOn() && shopIsOwner() && !s.menuReady) setMenu(await Api.getCategories(), await Api.getProducts())
+    if (shopPerfOn()) {
+      const r = await Api.getPerfRule()
+      if (who !== whoNow() || !live.on) return
+      s.rule = r
+    }
+    if (shopPresetReadable()) {
+      let plansFailed = false
+      const [presets, plans, tpls] = await Promise.all([
+        Api.getMemberPresets().catch(() => []),
+        Api.getMemberPlans().catch(() => { plansFailed = true; return [] }),
+        Api.getCouponTemplates().catch(() => []),
+      ])
+      if (who !== whoNow() || !live.on) return
+      s.presets = (presets || []).map(presetOf)
+      s.plansLoadFailed = plansFailed
+      if (!plansFailed) s.plans = (plans || []).map(planOf)
+      s.couponTemplates = (tpls || []).map(couponTplOf)
+    }
+    // 0.6.7 店主给酒设固定提成 / 1.0.6 礼品券选酒与区域：酒单和区域还没取过就取一遍
+    if (!s.menuReady) {
+      const [cats, prods] = await Promise.all([Api.getCategories(), Api.getProducts()])
+      if (who !== whoNow() || !live.on) return
+      setMenu(cats, prods)
+    }
+    if (!s.areas || !s.areas.length) {
+      const areas = await Api.getAreas().catch(() => [])
+      if (who !== whoNow() || !live.on) return
+      s.areas = (areas || []).map((a: any) => ({ id: a.id, name: a.name }))
+    }
   } catch (e) { fail(e) }
-  s.rulesReady = true
+  if (who === whoNow() && live.on) s.rulesReady = true
 }
 /** 一款酒下面那行提成的小字（照母本的写法）。没开通业绩提成、还没设规则的不写 */
 export function shopCommNote(productId: number) {
@@ -907,3 +935,287 @@ export async function saveShopPositionPerms(posId: number, patch: Partial<Api.Sh
   } catch (e) { fail(e); return false } finally { live.busy = false }
 }
 export const shopPositionFlags = POS_FLAGS
+
+// ---------- 1.0.6 Batch 3 & 4：不限数量充值方案、礼品券模板、会员列表/等级、限时折扣活动 ----------
+const planOf = (p: any) => ({
+  id: p.id,
+  name: p.name || '',
+  presetType: p.presetType === 2 ? 2 : 1,
+  principal: yuan(p.principal || 0),
+  gift: yuan(p.gift || 0),
+  minAmount: p.minAmount != null ? yuan(p.minAmount) : 0,
+  maxAmount: p.maxAmount != null ? yuan(p.maxAmount) : null,
+  giftRateBp: Number(p.giftRateBp || 0),
+  giftPoints: Number(p.giftPoints || 0),
+  pointsRateBp: Number(p.pointsRateBp || 0),
+  allowCashier: p.allowCashier !== false,
+  allowWaiter: p.allowWaiter !== false,
+  allowMember: p.allowMember !== false,
+  tag: p.tag || '',
+  giftCoupons: Array.isArray(p.giftCoupons) ? p.giftCoupons : [],
+  giftTemplates: Array.isArray(p.giftTemplates) ? p.giftTemplates : [],
+})
+
+const couponTplOf = (t: any) => ({
+  id: t.id,
+  name: t.name || '',
+  couponType: t.couponType === 2 ? 2 : 1,
+  totalStock: t.totalStock != null ? Number(t.totalStock) : 999999,
+  issuedCount: Number(t.issuedCount || 0),
+  faceValue: t.faceValue != null ? yuan(t.faceValue) : 0,
+  productId: t.productId || null,
+  productName: t.productName || '',
+  itemLimitMode: Number(t.itemLimitMode || 0),
+  itemLimitJson: t.itemLimitJson || '',
+  validMode: Number(t.validMode || 2),
+  validStart: t.validStart || '',
+  validEnd: t.validEnd || '',
+  delayValue: Number(t.delayValue || 0),
+  delayUnit: Number(t.delayUnit || 1),
+  validDays: Number(t.validDays != null ? t.validDays : 30),
+  thresholdMode: Number(t.thresholdMode || 0),
+  thresholdAmount: t.thresholdAmount != null ? yuan(t.thresholdAmount) : 0,
+  maxPerTable: t.maxPerTable != null ? Number(t.maxPerTable) : 99,
+  areaMode: Number(t.areaMode || 0),
+  areaIds: Array.isArray(t.areaIds) ? t.areaIds.slice() : [],
+  allowScan: t.allowScan !== false,
+  allowWaiter: t.allowWaiter !== false,
+  allowCashier: t.allowCashier !== false,
+  usageNote: t.usageNote || '',
+  enabled: t.enabled !== false,
+})
+
+export async function shopSavePlans(list: any[], okMsg: string) {
+  if (live.busy) return false
+  if (!shopIsOwner()) { showToast('充值方案仅店主可修改', true); return false }
+  if (!list.length) { showToast('至少保留 1 个充值方案', true); return false }
+  live.busy = true
+  try {
+    const payload: Api.MemberPlan[] = list.map((p: any) => ({
+      name: String(p.name || '').trim(),
+      presetType: p.presetType === 2 ? 2 : 1,
+      principal: p.presetType === 2 ? 0 : fen(Number(p.principal) || 0),
+      gift: p.presetType === 2 ? 0 : fen(Math.max(0, Number(p.gift) || 0)),
+      minAmount: p.presetType === 2 ? fen(Math.max(0, Number(p.minAmount) || 0)) : 0,
+      maxAmount: p.presetType === 2 && p.maxAmount != null && String(p.maxAmount).trim() !== '' ? fen(Math.max(0, Number(p.maxAmount) || 0)) : null,
+      giftRateBp: p.presetType === 2 ? Math.max(0, Math.round(Number(p.giftRateBp) || 0)) : 0,
+      giftPoints: p.presetType === 2 ? 0 : Math.max(0, Math.round(Number(p.giftPoints) || 0)),
+      pointsRateBp: p.presetType === 2 ? Math.max(0, Math.round(Number(p.pointsRateBp) || 0)) : 0,
+      allowCashier: p.allowCashier !== false,
+      allowWaiter: p.allowWaiter !== false,
+      allowMember: p.allowMember !== false,
+      tag: String(p.tag || '').trim(),
+      giftCoupons: Array.isArray(p.giftCoupons) ? p.giftCoupons : [],
+      giftTemplates: Array.isArray(p.giftTemplates)
+        ? p.giftTemplates.map((gt: any) => ({ templateId: Number(gt.templateId), quantity: Math.max(1, Number(gt.quantity || 1)) }))
+        : [],
+    }))
+    await Api.saveMemberPlans(payload)
+    showToast(okMsg)
+    const [plans, presets] = await Promise.all([Api.getMemberPlans().catch(() => []), Api.getMemberPresets().catch(() => [])])
+    box().plans = (plans || []).map(planOf)
+    box().presets = (presets || []).map(presetOf)
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
+}
+
+export async function memberPlans() {
+  try {
+    const l = (await Api.getMemberPlans()).map(planOf)
+    return l.length ? l : PRESET_FALLBACK.map((x, i) => ({ ...x, name: `第 ${i + 1} 档`, presetType: 1, minAmount: 0, maxAmount: null, giftRateBp: 0, giftPoints: 0, pointsRateBp: 0, allowCashier: true, allowWaiter: true, allowMember: true, tag: '', giftCoupons: [], giftTemplates: [] }))
+  } catch (e) {
+    return (await memberPresets()).map((x: any, i: number) => ({ ...x, name: x.tag || `第 ${i + 1} 档`, presetType: 1, minAmount: 0, maxAmount: null, giftRateBp: 0, giftPoints: 0, pointsRateBp: 0, allowCashier: true, allowWaiter: true, allowMember: true, giftTemplates: [] }))
+  }
+}
+
+export async function shopSaveCouponTemplate(f: any) {
+  if (live.busy) return false
+  if (!shopIsOwner()) { showToast('礼品券仅店主可管理', true); return false }
+  const name = String(f.name || '').trim()
+  if (!name) { showToast('请填写礼品券名称', true); return false }
+  live.busy = true
+  try {
+    const body: Api.CouponTemplate = {
+      id: f.id || undefined,
+      name,
+      couponType: f.couponType === 2 ? 2 : 1,
+      totalStock: Math.max(1, Math.round(Number(f.totalStock) || 999999)),
+      faceValue: f.couponType === 2 ? fen(Math.max(0, Number(f.faceValue) || 0)) : 0,
+      productId: f.couponType === 1 && f.productId ? Number(f.productId) : null,
+      itemLimitMode: Number(f.itemLimitMode || 0),
+      itemLimitJson: f.itemLimitJson || undefined,
+      validMode: Number(f.validMode || 2),
+      validStart: f.validStart || null,
+      validEnd: f.validEnd || null,
+      delayValue: Math.max(0, Math.round(Number(f.delayValue) || 0)),
+      delayUnit: Number(f.delayUnit || 1),
+      validDays: Math.max(1, Math.round(Number(f.validDays) || 30)),
+      thresholdMode: Number(f.thresholdMode || 0),
+      thresholdAmount: f.thresholdMode ? fen(Math.max(0, Number(f.thresholdAmount) || 0)) : 0,
+      maxPerTable: Math.max(1, Math.round(Number(f.maxPerTable) || 99)),
+      areaMode: Number(f.areaMode || 0),
+      areaIds: f.areaMode === 1 && Array.isArray(f.areaIds) ? f.areaIds : [],
+      allowScan: f.allowScan !== false,
+      allowWaiter: f.allowWaiter !== false,
+      allowCashier: f.allowCashier !== false,
+      usageNote: String(f.usageNote || '').trim(),
+      enabled: f.enabled !== false,
+    }
+    await Api.saveCouponTemplate(body)
+    showToast(f.id ? `已更新礼券「${name}」` : `已新建礼券「${name}」`)
+    box().couponTemplates = (await Api.getCouponTemplates()).map(couponTplOf)
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
+}
+
+export async function shopToggleCouponTemplate(id: number, enabled: boolean, name: string) {
+  if (live.busy || !shopIsOwner()) return false
+  live.busy = true
+  try {
+    await Api.toggleCouponTemplate(id, enabled)
+    showToast(enabled ? `已启用礼券「${name}」` : `已停用礼券「${name}」`, !enabled)
+    box().couponTemplates = (await Api.getCouponTemplates()).map(couponTplOf)
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
+}
+
+export async function loadShopMembers(q?: string) {
+  if (!live.on || !shopMemberOn()) return
+  const who = whoNow()
+  const s = box()
+  try {
+    const [cards, levels] = await Promise.all([
+      Api.getMemberCards(q || undefined),
+      Api.getMemberLevels().catch(() => []),
+    ])
+    if (who !== whoNow() || !live.on) return
+    s.members = (cards || []).map((c: any) => ({
+      id: c.id,
+      phone: c.phone || '',
+      phoneTail: c.phoneTail || '',
+      name: c.name || '',
+      principal: yuan(c.principalBalance),
+      gift: yuan(c.giftBalance),
+      balance: yuan(c.balance),
+      totalTopup: yuan(c.totalTopup),
+      totalSpend: yuan(c.totalSpend || 0),
+      points: Number(c.points || 0),
+      levelCode: c.levelCode || 'V0',
+      priceType: c.priceType != null ? Number(c.priceType) : null,
+      discountRate: c.discountRate != null ? Number(c.discountRate) : 100,
+      status: c.status != null ? Number(c.status) : 0,
+    }))
+    s.memberLevels = (levels || []).map((lv: any) => ({
+      id: lv.id,
+      levelCode: lv.levelCode || 'V0',
+      name: lv.name || lv.levelCode || 'V0',
+      sort: Number(lv.sort || 0),
+      upgradeMode: Number(lv.upgradeMode || 0),
+      upgradeThreshold: yuan(lv.upgradeThreshold || 0),
+      priceType: Number(lv.priceType || 0),
+      discountRate: lv.discountRate != null ? Number(lv.discountRate) : 100,
+      enabled: lv.enabled !== false,
+    }))
+    s.membersReady = true
+  } catch (e) { fail(e) }
+}
+
+export async function shopSaveMemberLevels(levels: any[]) {
+  if (live.busy || !shopIsOwner()) return false
+  live.busy = true
+  try {
+    const payload: Api.MemberLevel[] = levels.map((lv: any, idx: number) => ({
+      levelCode: String(lv.levelCode || `V${idx}`).toUpperCase(),
+      name: String(lv.name || lv.levelCode || `V${idx}`).trim(),
+      sort: idx,
+      upgradeMode: Number(lv.upgradeMode || 0),
+      upgradeThreshold: fen(Math.max(0, Number(lv.upgradeThreshold) || 0)),
+      priceType: Number(lv.priceType || 0),
+      discountRate: Math.max(10, Math.min(100, Math.round(Number(lv.discountRate) || 100))),
+      enabled: lv.enabled !== false,
+    }))
+    await Api.saveMemberLevels(payload)
+    showToast('会员等级规则已保存')
+    await loadShopMembers()
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
+}
+
+export async function shopUpdateMemberCard(body: { cardId: number; levelCode?: string; priceType?: number; discountRate?: number; status?: number }, q?: string) {
+  if (live.busy || !shopCan()) return false
+  live.busy = true
+  try {
+    await Api.updateMemberCard(body)
+    showToast('会员资料已更新')
+    await loadShopMembers(q)
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
+}
+
+export async function shopAdjustMemberPoints(body: { cardId: number; delta: number; reason?: string }, q?: string) {
+  if (live.busy || !shopCan()) return false
+  if (!body.delta) { showToast('请输入非零积分变动值', true); return false }
+  live.busy = true
+  try {
+    await Api.adjustMemberPoints(body)
+    showToast(`积分已${body.delta > 0 ? '增加 +' : '扣减 '}${body.delta}`)
+    await loadShopMembers(q)
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
+}
+
+export async function loadShopPromos() {
+  if (!live.on || !shopCanPromo()) return
+  const who = whoNow()
+  const s = box()
+  try {
+    const [promos, cats, products] = await Promise.all([
+      Api.getPromoList(),
+      s.menuReady ? Promise.resolve(null) : Api.getCategories(),
+      s.menuReady ? Promise.resolve(null) : Api.getProducts(),
+    ])
+    if (who !== whoNow() || !live.on) return
+    if (cats && products) setMenu(cats, products)
+    s.promos = promos || []
+    s.promosReady = true
+  } catch (e) { fail(e) }
+}
+
+export async function shopSavePromo(body: Api.PromoSaveBody) {
+  if (live.busy || !shopCanPromo()) return false
+  if (!String(body.name || '').trim()) { showToast('请填写活动名称', true); return false }
+  live.busy = true
+  try {
+    if (body.id) {
+      await Api.updatePromo(body)
+      showToast(`已更新折扣活动「${body.name}」`)
+    } else {
+      await Api.createPromo(body)
+      showToast(`已新建折扣活动「${body.name}」`)
+    }
+    await loadShopPromos()
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
+}
+
+export async function shopEnablePromo(id: number, enabled: boolean, name: string) {
+  if (live.busy || !shopCanPromo()) return false
+  live.busy = true
+  try {
+    await Api.enablePromo(id, enabled)
+    showToast(enabled ? `已启用「${name}」` : `已停用「${name}」`, !enabled)
+    await loadShopPromos()
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
+}
+
+export async function shopDeletePromo(id: number, name: string) {
+  if (live.busy || !shopCanPromo()) return false
+  live.busy = true
+  try {
+    await Api.deletePromo(id)
+    showToast(`已删除「${name}」`, true)
+    await loadShopPromos()
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
+}

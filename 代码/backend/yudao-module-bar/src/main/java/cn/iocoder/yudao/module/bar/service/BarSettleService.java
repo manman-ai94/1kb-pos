@@ -93,13 +93,17 @@ public class BarSettleService {
         int reduce = nz(order.getReduceAmount());
         int promoOff = nz(order.getPromoOff());
         int memberPriceOff = nz(order.getMemberPriceOff());
+        int voucherOff = nz(order.getVoucherDiscountAmount());
         boolean wipe = Boolean.TRUE.equals(order.getWipeZero());
         // 6.2 低消补差含在应收里，但它不是优惠：倒推各项优惠时先拿掉
         // 现算（这张单正在结清，还没有它自己的结清记录）；搭台的按整桌算，见 BarMinSpendService
         int minDiff = minSpendService.live(order);
+        int rawPay = BarPayService.payable(total, setPart, rate, reduce, promoOff, memberPriceOff, wipe, grouponOff);
+        int effVoucherOff = Math.min(Math.max(0, rawPay - setPart), voucherOff);
         int pay = order.getPayAmount() != null ? order.getPayAmount()
-                : BarPayService.payable(total, setPart, rate, reduce, promoOff, memberPriceOff, wipe, grouponOff) + minDiff;
-        Offs offs = offs(total, setPart, rate, reduce, promoOff, memberPriceOff, wipe, grouponOff, pay - minDiff);
+                : Math.max(setPart, rawPay - effVoucherOff) + minDiff;
+        // Helium P0-3：门店代金券纯优惠归入 reduceOff，绝不扭曲 promoOff/wipeOff 统计且保持优惠总恒等
+        Offs offs = offs(total, setPart, rate, reduce + effVoucherOff, promoOff, memberPriceOff, wipe, grouponOff, pay - minDiff);
         LocalDateTime first = firstRuleAt(order.getId());
 
         BarOrderSettleDO s = new BarOrderSettleDO();

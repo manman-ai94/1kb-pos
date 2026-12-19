@@ -30,6 +30,15 @@ public class BarMemberCouponDO extends BaseDO {
     private Long id;
     private Long cardId;
     private Long topupTxnId;
+    /** 1.0.6 #6 来源礼券模板 ID */
+    private Long templateId;
+    /** 1.0.6 #6 1=商品券 2=代金券 */
+    private Integer couponType;
+    /** 1.0.6 #6 代金券面值（分，核销纯优惠 0 实收） */
+    private Integer faceValue;
+    private Integer thresholdMode;
+    private Integer thresholdAmount;
+    private Integer maxPerTable;
     private String phone;
     private String code;
     private Long productId;
@@ -37,8 +46,11 @@ public class BarMemberCouponDO extends BaseDO {
     private Integer quantity;
     private Integer status;
     private LocalDate expireDate;
+    private LocalDateTime validFrom;
     private Long usedOrderId;
     private Long usedItemId;
+    /** 1.0.6 #6 代金券实际抵扣金额（分，纯优惠 0 实收） */
+    private Integer usedDiscountAmount;
     private LocalDateTime usedAt;
     private Long usedBy;
 }

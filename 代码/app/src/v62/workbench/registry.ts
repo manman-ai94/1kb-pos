@@ -54,13 +54,13 @@ export const WB_FEATURES: WbFeatureDef[] = [
   // 会员 (6)
   { id: 'member_list', group: 'member', name: '会员列表', desc: '查看全部会员资料、余额与消费', icon: 'member_list', live: true, staff: true, needMemberModule: true },
   { id: 'member_add', group: 'member', name: '新增会员', desc: '现场帮客人建档开卡并绑手机号', icon: 'member_add', live: true, staff: true, needMemberModule: true },
-  { id: 'member_card', group: 'member', name: '会员卡设置', desc: '设置会员卡样式、等级与权益', icon: 'member_card', live: false, staff: false },
+  { id: 'member_card', group: 'member', name: '会员等级设置', desc: '设置 V0–V9 等级升级规则与专属价/折扣', icon: 'member_card', live: true, staff: false, needShopAdmin: true, needMemberModule: true },
   { id: 'topup', group: 'member', name: '充值活动', desc: '配置充多少送多少的储值档位', icon: 'topup', live: true, staff: true, needMemberModule: true },
   { id: 'member_txn', group: 'member', name: '交易记录', desc: '查询会员储值、扣款与退款流水', icon: 'member_txn', live: true, staff: false, needMemberModule: true },
   { id: 'member_coupon', group: 'member', name: '会员发券', desc: '给指定会员或熟客手动派发礼券', icon: 'member_coupon', live: false, staff: false },
   // 营销 (4)
-  { id: 'voucher', group: 'mkt', name: '礼券设置', desc: '新建满减券、代金券与商品抵扣券', icon: 'voucher', live: false, staff: false },
-  { id: 'discount', group: 'mkt', name: '活动折扣', desc: '设置限时折扣与整单满减活动', icon: 'discount', live: false, staff: false },
+  { id: 'voucher', group: 'mkt', name: '礼券设置', desc: '新建商品券与代金券（纯优惠不计实收）', icon: 'voucher', live: true, staff: false, needShopAdmin: true, needMemberModule: true },
+  { id: 'discount', group: 'mkt', name: '活动折扣', desc: '设置限时折扣、渠道与会员互斥开关', icon: 'discount', live: true, staff: false },
   { id: 'meetup', group: 'mkt', name: '拼桌', desc: '发起周二三四主题酒局，各扫各付', icon: 'meetup', live: false, staff: false, accent: true },
   { id: 'lottery', group: 'mkt', name: '抽奖', desc: '扫码付款抽礼券，带动现场复购', icon: 'lottery', live: false, staff: false },
   // 存酒 (5)
@@ -120,6 +120,7 @@ export function isWbFeatureVisible(f: WbFeatureDef): boolean {
   const s = coreState as any
   if (f.liveOnly && !live.on) return false
   if (f.id === 'wine_audit' && live.on && !me.modules.includes('wine') && !me.modulesOff.includes('wine')) return false
+  if (f.id === 'discount' && live.on && !me.owner && !me.perms.canPromo) return false
   if (f.needShopAdmin && live.on && !shopCan()) return false
   if (f.needCash && live.on && !me.owner && (s.canCash === false || !me.perms.canCash)) return false
   if (f.needShift && live.on && !me.owner && !me.perms.canShift) return false
@@ -181,13 +182,23 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
       openShopScreen('soldout')
       return 'handled'
     case 'member_list':
+      if (live.on) openShopScreen('members', { tab: 'list' })
+      else openMemberSheet()
+      return 'handled'
+    case 'member_card':
+      openShopScreen('members', { tab: 'levels' })
+      return 'handled'
     case 'member_add':
     case 'member_txn':
       openMemberSheet()
       return 'handled'
     case 'topup':
+    case 'voucher':
       if (live.on && shopCan()) openShopScreen('rules')
       else openMemberSheet()
+      return 'handled'
+    case 'discount':
+      openShopScreen('promos')
       return 'handled'
     case 'wine_mgr':
     case 'wine_take':

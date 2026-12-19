@@ -7,7 +7,7 @@ defineOptions({ options: { virtualHost: true } })
 // - #15 充值成功后即时同步当台充值订单并显示在桌台「充值」里
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { state as coreState, tmp, fmt, showToast, closeOverlay, openOverlay } from '../core'
-import { live, memberSearch, memberPreviewPayNow, memberApplyPriceNow, tableCustomerPhone, findTableMemberCard, memberTopupNow, memberSendSms, memberPayNow, memberTxns, memberCanUndo, memberUndoNow, memberPresets, refreshTables } from '../live'
+import { live, memberSearch, memberPreviewPayNow, memberApplyPriceNow, tableCustomerPhone, findTableMemberCard, memberTopupNow, memberSendSms, memberPayNow, memberTxns, memberCanUndo, memberUndoNow, memberPlans, refreshTables } from '../live'
 import { payNormal, recordPartialTender } from '../logic/checkout'
 import { buildStaffChoices, filterStaffChoices, type StaffChoice } from '../logic/staffSearch'
 
@@ -113,17 +113,35 @@ const presets = ref<any[]>([
   { principal: 1000, gift: 150, giftCoupons: [{ productId: 1, productName: '招牌精酿', quantity: 2, validDays: 30 }] },
   { principal: 2000, gift: 400, giftCoupons: [{ productId: 2, productName: '威士忌单杯', quantity: 3, validDays: 90 }] },
 ])
+const ratioPlans = ref<any[]>([])
+const matchedRatioPlan = computed<any>(() => {
+  if (!showCustomAmt.value || pri.value <= 0 || !ratioPlans.value.length) return null
+  return ratioPlans.value.find((p: any) => pri.value >= (Number(p.minAmount) || 0) && (p.maxAmount == null || pri.value <= Number(p.maxAmount))) || null
+})
 const selectedPresetCoupons = computed<any[]>(() => {
   if (showCustomAmt.value || pickedPresetIdx.value < 0) return []
   const p = presets.value[pickedPresetIdx.value]
   return p && Array.isArray(p.giftCoupons) ? p.giftCoupons : []
+})
+const selectedPresetTemplates = computed<any[]>(() => {
+  if (showCustomAmt.value || pickedPresetIdx.value < 0) return []
+  const p = presets.value[pickedPresetIdx.value]
+  return p && Array.isArray(p.giftTemplates) ? p.giftTemplates : []
+})
+const selectedPresetPoints = computed<number>(() => {
+  if (showCustomAmt.value || pickedPresetIdx.value < 0) return 0
+  const p = presets.value[pickedPresetIdx.value]
+  return p ? Number(p.giftPoints || 0) : 0
 })
 const autoPhoneHint = ref<string>('')
 onMounted(async () => {
   const targetTid = initTable || (paying.value ? String(state.activeTableId || '') : '')
   if (live.on) {
     try { const p: any = refreshTables(); if (p && p.catch) p.catch(() => {}) } catch (e) {}
-    presets.value = await memberPresets()
+    const allPlans = await memberPlans()
+    const allowed = allPlans.filter((p: any) => p.allowCashier !== false || p.allowWaiter !== false)
+    presets.value = allowed.filter((p: any) => p.presetType !== 2 && p.principal > 0)
+    ratioPlans.value = allowed.filter((p: any) => p.presetType === 2)
     // 0.9.5 #8 开台/预订留了完整 11 位手机号：店主自动带号、店员按单号查卡（号码不下发，严守 P0-4）；仅 4 位尾号只做提示不猜卡
     if (targetTid) {
       const tc = tableCustomerPhone(targetTid, state.activeSubBillIdx || 0)
@@ -452,8 +470,11 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
       <!-- 查到卡后的余额卡片 -->
       <view v-if="picked" class="p-3.5 rounded-2xl card-metal flex items-center justify-between" data-qa="member-card">
         <view>
-          <view class="text-xs text-[#F3F4F8] font-medium">{{ picked.name || '会员' }} · <text class="font-mono-num">{{ picked.phone }}</text></view>
-          <view class="text-[10px] text-[#8E93A4] mt-1 font-mono-num">本金 {{ fmt(picked.principal) }} · 赠送 {{ fmt(picked.gift) }} · 累充 {{ fmt(picked.totalTopup) }}</view>
+          <view class="flex items-center gap-1.5">
+            <text v-if="picked.levelCode" class="px-1.5 py-0.5 rounded-full text-[9.5px] font-mono-num font-semibold bg-white/[0.1] text-[#E5E8F0]">{{ picked.levelCode }}</text>
+            <text class="text-xs text-[#F3F4F8] font-medium">{{ picked.name || '会员' }} · <text class="font-mono-num">{{ picked.phone }}</text></text>
+          </view>
+          <view class="text-[10px] text-[#8E93A4] mt-1 font-mono-num">本金 {{ fmt(picked.principal) }} · 赠送 {{ fmt(picked.gift) }} · 积分 {{ picked.points || 0 }}</view>
         </view>
         <view class="text-right">
           <view class="text-[10px] text-[#8E93A4]">余额</view>
@@ -553,13 +574,24 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
           <view class="grid gap-2" :class="anyTag ? 'grid-cols-2' : presets.length > 4 || presets.some((x) => x.gift > 0 || (x.giftCoupons && x.giftCoupons.length)) ? 'grid-cols-2' : 'grid-cols-4'">
             <view v-for="(p, idx) in presets" :key="p.principal + '_' + idx" class="as-btn py-2 px-2 rounded-full font-mono-num text-[11px] text-center truncate" :class="!showCustomAmt && pickedPresetIdx === idx ? 'btn-silver' : 'btn-dark'" :data-qa="'member-amt-' + p.principal" @click="pickPreset(p, idx)">{{ (p.tag ? p.tag + ' · ' : '') + (p.gift > 0 ? '¥' + p.principal + ' 送 ' + p.gift : '¥' + p.principal) + (p.giftCoupons && p.giftCoupons.length ? ' +券' : '') }}</view>
           </view>
-          <!-- 0.9.2 #3 选择送券的充值方案后，附赠商品券立即展示在方案下方 -->
-          <view v-if="selectedPresetCoupons.length" class="p-3 rounded-2xl bg-white/[0.04] border border-white/[0.09] space-y-1.5" data-qa="member-preset-coupons">
-            <view class="text-[10.5px] text-[#CFD6E6] font-medium">本方案附赠系统商品券（充值后自动绑定会员手机号）</view>
+          <!-- 0.9.2 #3 & 1.0.6 选择送券/赠积分的充值方案后，清晰展示附赠明细 -->
+          <view v-if="selectedPresetCoupons.length || selectedPresetTemplates.length || selectedPresetPoints > 0" class="p-3 rounded-2xl bg-white/[0.04] border border-white/[0.09] space-y-1.5" data-qa="member-preset-coupons">
+            <view class="text-[10.5px] text-[#CFD6E6] font-medium">本方案附赠权益（充值后自动到账）</view>
+            <view v-if="selectedPresetPoints > 0" class="flex items-center justify-between text-[11px]">
+              <text class="text-[#F3F4F8]">赠送积分</text>
+              <text class="font-mono-num text-[#CFD6E6] shrink-0">+{{ selectedPresetPoints }} 积分</text>
+            </view>
+            <view v-for="(gt, gi) in selectedPresetTemplates" :key="'gt-' + gt.templateId + '_' + gi" class="flex items-center justify-between text-[11px]">
+              <text class="text-[#F3F4F8] truncate">{{ gt.templateName || '礼品券' }}</text>
+              <text class="font-mono-num text-[#E06478] shrink-0">×{{ gt.quantity }} 张</text>
+            </view>
             <view v-for="(cp, ci) in selectedPresetCoupons" :key="cp.productId + '_' + ci" class="flex items-center justify-between text-[11px]">
               <text class="text-[#F3F4F8] truncate">{{ cp.productName }}</text>
               <text class="font-mono-num text-[#E06478] shrink-0">×{{ cp.quantity }} 张 · {{ cp.validDays > 0 ? cp.validDays + '天有效' : '长期有效' }}</text>
             </view>
+          </view>
+          <view v-if="matchedRatioPlan" class="px-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.09] text-[10.5px] text-[#CFD6E6]">
+            命中比例方案「{{ matchedRatioPlan.name }}」：赠金比例 {{ (matchedRatioPlan.giftRateBp || 0) / 100 }}%{{ matchedRatioPlan.pointsRateBp ? ' · 赠积分 ' + (matchedRatioPlan.pointsRateBp / 100) + '%' : '' }}（充值提交后后端按权威比例自动发放）
           </view>
           <view class="flex items-center justify-end">
             <view class="as-btn px-3 py-1 rounded-full text-[10.5px] border" :class="showCustomAmt ? 'btn-silver border-white/40' : 'btn-dark border-white/[0.1] text-[#CFD6E6]'" data-qa="member-custom-toggle" @click="toggleCustomAmt()">{{ showCustomAmt ? '收起自定义' : '自定义充值' }}</view>

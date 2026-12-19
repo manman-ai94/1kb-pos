@@ -9,7 +9,22 @@ import { P, afterMoney, checkoutLost, collect, collectFor, leaveLostCheckout, li
 import { loadTeamRank, refreshBoard } from './board'
 
 // ---------- 0.6.1 会员储值（界面在 overlays/MemberSheet.vue、logic/member63.ts）----------
-export const cardOf = (c: any) => ({ id: c.id, phone: c.phone, name: c.name || '', principal: yuan(c.principalBalance), gift: yuan(c.giftBalance), balance: yuan(c.balance), totalTopup: yuan(c.totalTopup) })
+export const cardOf = (c: any) => ({
+  id: c.id,
+  phone: c.phone || '',
+  phoneTail: c.phoneTail || (c.phone && c.phone.length >= 4 ? c.phone.slice(-4) : ''),
+  name: c.name || '',
+  principal: yuan(c.principalBalance),
+  gift: yuan(c.giftBalance),
+  balance: yuan(c.balance),
+  totalTopup: yuan(c.totalTopup),
+  totalSpend: yuan(c.totalSpend || 0),
+  points: Number(c.points || 0),
+  levelCode: c.levelCode || 'V0',
+  priceType: c.priceType != null ? Number(c.priceType) : null,
+  discountRate: c.discountRate != null ? Number(c.discountRate) : 100,
+  status: c.status != null ? Number(c.status) : 0,
+})
 export function memberReady() {
   if (!me.modules.includes('member')) { showToast('这家店还没开通会员储值', true); return false }
   if ((me.perms as any).canCash === false) { showToast('会员储值要能经手现金，请交给吧台', true); return false }
@@ -52,6 +67,45 @@ export async function memberApplyPriceNow(cardId: number | null): Promise<boolea
     } else {
       showToast('已取消会员价')
     }
+    return true
+  } catch (e) {
+    fail(e)
+    return false
+  } finally {
+    live.busy = false
+  }
+}
+
+/** 1.0.6 结账页核销门店代金券（纯优惠抵扣，严禁计入实收） */
+export async function redeemVoucherNow(code: string): Promise<{ couponId: number; discount: number } | null> {
+  if (!P.orderId || live.busy) return null
+  const c = (code || '').trim().toUpperCase()
+  if (!c) { showToast('请输入代金券券码', true); return null }
+  live.busy = true
+  try {
+    const res = await Api.redeemMemberVoucher(P.orderId, c)
+    await loadPay()
+    await refreshTables().catch(() => {})
+    const offYuan = yuan((res && res.actualDiscount) || 0)
+    showToast(`已核销代金券，优惠抵扣 ${fmt(offYuan)}（不计入实收）`)
+    return { couponId: res.couponId, discount: offYuan }
+  } catch (e) {
+    fail(e)
+    return null
+  } finally {
+    live.busy = false
+  }
+}
+
+/** 1.0.6 结账页撤销已核销的门店代金券 */
+export async function unredeemVoucherNow(couponId: number): Promise<boolean> {
+  if (!P.orderId || !couponId || live.busy) return false
+  live.busy = true
+  try {
+    await Api.unredeemMemberVoucher(P.orderId, couponId)
+    await loadPay()
+    await refreshTables().catch(() => {})
+    showToast('已撤销代金券核销')
     return true
   } catch (e) {
     fail(e)

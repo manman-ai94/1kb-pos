@@ -50,6 +50,7 @@ import ShopStaffSheet from './overlays/ShopStaffSheet.vue'
 import ShopDrinkSheet from './overlays/ShopDrinkSheet.vue'
 import ShopTableSheet from './overlays/ShopTableSheet.vue'
 import ShopTierSheet from './overlays/ShopTierSheet.vue'
+import ShopCouponSheet from './overlays/ShopCouponSheet.vue'
 // 0.6.7：固定提成、常用签单人、开台例送、桌贴码海报
 import ShopSpecialSheet from './overlays/ShopSpecialSheet.vue'
 import ShopSignerSheet from './overlays/ShopSignerSheet.vue'
@@ -117,6 +118,7 @@ const o = computed(() => (ui as any).overlay)
   <ShopDrinkSheet v-else-if="o && o.name === 'ShopDrinkSheet'" :key="String((o.props && o.props.drinkId) || 0) + '-' + String((o.props && o.props.productType) || 0)" v-bind="o.props" />
   <ShopTableSheet v-else-if="o && o.name === 'ShopTableSheet'" v-bind="o.props" />
   <ShopTierSheet v-else-if="o && o.name === 'ShopTierSheet'" v-bind="o.props" />
+  <ShopCouponSheet v-else-if="o && o.name === 'ShopCouponSheet'" v-bind="o.props" />
   <ShopSpecialSheet v-else-if="o && o.name === 'ShopSpecialSheet'" v-bind="o.props" />
   <ShopSignerSheet v-else-if="o && o.name === 'ShopSignerSheet'" v-bind="o.props" />
   <ShopOpenGiftSheet v-else-if="o && o.name === 'ShopOpenGiftSheet'" v-bind="o.props" />

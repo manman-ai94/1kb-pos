@@ -2,12 +2,14 @@ package cn.iocoder.yudao.module.bar.controller.admin.member;
 
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.module.bar.controller.admin.order.BarOrderController;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarCouponTemplateDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberCardDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberCouponDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberTxnDO;
 import cn.iocoder.yudao.module.bar.enums.BarModules;
 import cn.iocoder.yudao.module.bar.enums.BarRoles;
 import cn.iocoder.yudao.module.bar.framework.BarRetryOnDeadlock;
+import cn.iocoder.yudao.module.bar.service.BarCouponTemplateService;
 import cn.iocoder.yudao.module.bar.service.BarMemberCouponService;
 import cn.iocoder.yudao.module.bar.service.BarMemberPresetService;
 import cn.iocoder.yudao.module.bar.service.BarMemberService;
@@ -57,6 +59,10 @@ public class BarMemberController {
     @Resource
     private BarMemberCouponService couponService;
     @Resource
+    private BarCouponTemplateService couponTemplateService;
+    @Resource
+    private cn.iocoder.yudao.module.bar.service.BarMemberLevelService levelService;
+    @Resource
     private BarSmsCodeService smsCodeService;
     @Resource
     private cn.iocoder.yudao.module.bar.service.BarOrderService orderService;
@@ -85,7 +91,9 @@ public class BarMemberController {
     public CommonResult<List<CardVO>> list(@RequestParam(value = "q", required = false) String q) {
         moduleService.requireMemberReadOrSpend();
         permService.requireCash("看会员卡");
-        return success(memberService.list(q).stream().map(BarMemberController::toVO).toList());
+        boolean owner = permService.current().isOwner();
+        String qTrim = q == null ? "" : q.trim();
+        return success(memberService.list(q).stream().map(c -> toVO(c, !owner && !qTrim.equals(c.getPhone()))).toList());
     }
 
     @GetMapping("/txns")
@@ -100,6 +108,7 @@ public class BarMemberController {
             vo.setType(t.getType());
             vo.setPrincipalDelta(t.getPrincipalDelta());
             vo.setGiftDelta(t.getGiftDelta());
+            vo.setPointsDelta(t.getPointsDelta() == null ? 0 : t.getPointsDelta());
             vo.setPayMethod(t.getPayMethod());
             vo.setOrderId(t.getOrderId());
             vo.setUndone(Boolean.TRUE.equals(t.getUndone()));
@@ -304,6 +313,14 @@ public class BarMemberController {
             MemberCouponVO vo = new MemberCouponVO();
             vo.setId(c.getId());
             vo.setTopupTxnId(c.getTopupTxnId());
+            vo.setTemplateId(c.getTemplateId());
+            vo.setCouponType(c.getCouponType() == null ? 1 : c.getCouponType());
+            vo.setFaceValue(c.getFaceValue() == null ? 0 : c.getFaceValue());
+            vo.setThresholdMode(c.getThresholdMode() == null ? 0 : c.getThresholdMode());
+            vo.setThresholdAmount(c.getThresholdAmount() == null ? 0 : c.getThresholdAmount());
+            vo.setMaxPerTable(c.getMaxPerTable() == null ? 99 : c.getMaxPerTable());
+            vo.setValidFrom(c.getValidFrom());
+            vo.setUsedDiscountAmount(c.getUsedDiscountAmount() == null ? 0 : c.getUsedDiscountAmount());
             vo.setPhoneTail(c.getPhone() != null && c.getPhone().length() >= 4 ? c.getPhone().substring(c.getPhone().length() - 4) : "");
             vo.setCode(c.getCode());
             vo.setProductId(c.getProductId());
@@ -315,13 +332,217 @@ public class BarMemberController {
         }).toList());
     }
 
+    // ========== 1.0.6 Batch 3（#5 升级版充值方案 + #6 礼品券模板与代金券 0 实收核销） ==========
+
+    @GetMapping("/plans")
+    @Operation(summary = "1.0.6 #5 升级版充值方案列表（支持按方案/按比例、赠积分、三端开关、礼券模板，不限 6 档）")
+    public CommonResult<List<PlanVO>> plans() {
+        moduleService.require(BarModules.MEMBER);
+        permService.requireCash("看会员卡");
+        return success(presetService.listPlans().stream().map(p -> {
+            PlanVO vo = new PlanVO();
+            vo.setId(p.id());
+            vo.setName(p.name());
+            vo.setPresetType(p.presetType());
+            vo.setPrincipal(p.principal());
+            vo.setGift(p.gift());
+            vo.setMinAmount(p.minAmount());
+            vo.setMaxAmount(p.maxAmount());
+            vo.setGiftRateBp(p.giftRateBp());
+            vo.setGiftPoints(p.giftPoints());
+            vo.setPointsRateBp(p.pointsRateBp());
+            vo.setAllowCashier(p.allowCashier());
+            vo.setAllowWaiter(p.allowWaiter());
+            vo.setAllowMember(p.allowMember());
+            vo.setTag(p.tag());
+            vo.setGiftCoupons(p.giftCoupons().stream().map(c -> {
+                CouponDefVO cv = new CouponDefVO();
+                cv.setProductId(c.productId());
+                cv.setProductName(c.productName());
+                cv.setQuantity(c.quantity());
+                cv.setValidDays(c.validDays());
+                return cv;
+            }).toList());
+            vo.setGiftTemplates(p.giftTemplates().stream().map(t -> {
+                TemplateDefVO tv = new TemplateDefVO();
+                tv.setTemplateId(t.templateId());
+                tv.setTemplateName(t.templateName());
+                tv.setCouponType(t.couponType());
+                tv.setQuantity(t.quantity());
+                return tv;
+            }).toList());
+            return vo;
+        }).toList());
+    }
+
+    @PostMapping("/plans-save")
+    @Operation(summary = "1.0.6 #5 保存升级版充值方案（仅店主，最多 50 档）")
+    @PreAuthorize(BarRoles.OWNER)
+    public CommonResult<Boolean> plansSave(@Valid @RequestBody PlanSaveVO reqVO) {
+        moduleService.require(BarModules.MEMBER);
+        List<BarMemberPresetService.Plan> list = reqVO.getPlans().stream().map(p -> {
+            List<BarMemberPresetService.CouponDef> cDefs = p.getGiftCoupons() == null ? List.of() : p.getGiftCoupons().stream()
+                    .filter(c -> c != null && c.getProductId() != null && c.getQuantity() != null && c.getQuantity() > 0)
+                    .map(c -> new BarMemberPresetService.CouponDef(c.getProductId(), c.getProductName(), c.getQuantity(), c.getValidDays() == null ? 0 : c.getValidDays()))
+                    .toList();
+            List<BarMemberPresetService.TemplateDef> tDefs = p.getGiftTemplates() == null ? List.of() : p.getGiftTemplates().stream()
+                    .filter(t -> t != null && t.getTemplateId() != null && t.getQuantity() != null && t.getQuantity() > 0)
+                    .map(t -> new BarMemberPresetService.TemplateDef(t.getTemplateId(), t.getTemplateName(), t.getCouponType() == null ? 1 : t.getCouponType(), t.getQuantity()))
+                    .toList();
+            return new BarMemberPresetService.Plan(
+                    p.getId(),
+                    p.getName(),
+                    p.getPresetType() == null ? 1 : p.getPresetType(),
+                    p.getPrincipal() == null ? 0 : p.getPrincipal(),
+                    p.getGift() == null ? 0 : p.getGift(),
+                    p.getMinAmount() == null ? 0 : p.getMinAmount(),
+                    p.getMaxAmount(),
+                    p.getGiftRateBp() == null ? 0 : p.getGiftRateBp(),
+                    p.getGiftPoints() == null ? 0 : p.getGiftPoints(),
+                    p.getPointsRateBp() == null ? 0 : p.getPointsRateBp(),
+                    p.getAllowCashier() == null || p.getAllowCashier(),
+                    p.getAllowWaiter() == null || p.getAllowWaiter(),
+                    p.getAllowMember() == null || p.getAllowMember(),
+                    p.getTag(),
+                    cDefs,
+                    tDefs
+            );
+        }).toList();
+        presetService.savePlans(list);
+        return success(true);
+    }
+
+    @GetMapping("/coupon-templates")
+    @Operation(summary = "1.0.6 #6 礼品券模板列表（商品券 + 代金券）")
+    public CommonResult<List<CouponTemplateVO>> couponTemplates(@RequestParam(value = "onlyEnabled", required = false) Boolean onlyEnabled) {
+        moduleService.require(BarModules.MEMBER);
+        permService.requireCash("看礼品券模板");
+        return success(couponTemplateService.list(Boolean.TRUE.equals(onlyEnabled)).stream().map(BarMemberController::toTemplateVO).toList());
+    }
+
+    @PostMapping("/coupon-template-save")
+    @Operation(summary = "1.0.6 #6 新增/修改礼品券模板（仅店主或管理员）")
+    @PreAuthorize(BarRoles.ADMIN)
+    public CommonResult<Long> couponTemplateSave(@Valid @RequestBody CouponTemplateSaveVO r) {
+        moduleService.require(BarModules.MEMBER);
+        return success(couponTemplateService.save(new BarCouponTemplateService.SaveCmd(
+                r.getId(), r.getName(), r.getCouponType(), r.getTotalStock(), r.getFaceValue(), r.getProductId(),
+                r.getItemLimitMode(), r.getItemLimitJson(), r.getValidMode(), r.getValidStart(), r.getValidEnd(),
+                r.getDelayValue(), r.getDelayUnit(), r.getValidDays(), r.getThresholdMode(), r.getThresholdAmount(),
+                r.getMaxPerTable(), r.getAreaMode(), r.getAreaIds(), r.getAllowScan(), r.getAllowWaiter(), r.getAllowCashier(),
+                r.getUsageNote(), r.getEnabled())));
+    }
+
+    @PostMapping("/coupon-template-toggle")
+    @Operation(summary = "1.0.6 #6 启用/停用礼品券模板")
+    @PreAuthorize(BarRoles.ADMIN)
+    public CommonResult<Boolean> couponTemplateToggle(@Valid @RequestBody CouponTemplateToggleVO r) {
+        moduleService.require(BarModules.MEMBER);
+        couponTemplateService.toggle(r.getId(), Boolean.TRUE.equals(r.getEnabled()));
+        return success(true);
+    }
+
+    @PostMapping("/coupon-redeem-voucher")
+    @Operation(summary = "1.0.6 #6 核销会员代金券（纯优惠抵扣，严禁计入实收！）")
+    public CommonResult<BarMemberCouponService.VoucherRedeemResult> redeemVoucher(@Valid @RequestBody VoucherRedeemVO r) {
+        moduleService.require(BarModules.MEMBER);
+        permService.requireCash("核销代金券");
+        // Helium P1-8：渠道由服务端端点权威判定，禁止采信客户端伪造 channel
+        return success(cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
+                () -> couponService.redeemVoucherToOrder(r.getOrderId(), r.getCode(), "cashier")));
+    }
+
+    @PostMapping("/coupon-unredeem-voucher")
+    @Operation(summary = "1.0.6 #6 撤销本桌已核销代金券（需退款权或店主）")
+    public CommonResult<Boolean> unredeemVoucher(@Valid @RequestBody VoucherUnredeemVO r) {
+        moduleService.requireMemberReadOrSpend();
+        cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> {
+            couponService.unredeemVoucher(r.getOrderId(), r.getCouponId());
+            return true;
+        });
+        return success(true);
+    }
+
+    // ========== 1.0.6 Batch 4（#9 会员等级 V0-V9 / 卡片设置 / 积分调整） ==========
+
+    @GetMapping("/levels")
+    @Operation(summary = "1.0.6 #9 会员等级配置列表（V0-V9，默认内置 V0-V5）")
+    public CommonResult<List<LevelVO>> levels() {
+        moduleService.requireMemberReadOrSpend();
+        permService.requireCash("看会员等级");
+        return success(levelService.list().stream().map(lv -> {
+            LevelVO vo = new LevelVO();
+            vo.setId(lv.id());
+            vo.setLevelCode(lv.levelCode());
+            vo.setName(lv.name());
+            vo.setSort(lv.sort());
+            vo.setUpgradeMode(lv.upgradeMode());
+            vo.setUpgradeThreshold(lv.upgradeThreshold());
+            vo.setPriceType(lv.priceType());
+            vo.setDiscountRate(lv.discountRate());
+            vo.setEnabled(lv.enabled());
+            return vo;
+        }).toList());
+    }
+
+    @PostMapping("/levels-save")
+    @Operation(summary = "1.0.6 #9 保存会员等级体系 V0-V9（仅店主）")
+    @PreAuthorize(BarRoles.OWNER)
+    public CommonResult<Boolean> levelsSave(@Valid @RequestBody LevelSaveVO r) {
+        moduleService.require(BarModules.MEMBER);
+        List<cn.iocoder.yudao.module.bar.service.BarMemberLevelService.LevelItem> list = r.getLevels().stream()
+                .map(x -> new cn.iocoder.yudao.module.bar.service.BarMemberLevelService.LevelItem(
+                        x.getId(),
+                        x.getLevelCode(),
+                        x.getName(),
+                        x.getSort() == null ? 0 : x.getSort(),
+                        x.getUpgradeMode() == null ? 1 : x.getUpgradeMode(),
+                        x.getUpgradeThreshold() == null ? 0 : x.getUpgradeThreshold(),
+                        x.getPriceType() == null ? 0 : x.getPriceType(),
+                        x.getDiscountRate() == null ? 100 : x.getDiscountRate(),
+                        x.getEnabled() == null || x.getEnabled()))
+                .toList();
+        levelService.save(list);
+        return success(true);
+    }
+
+    @PostMapping("/card-update")
+    @Operation(summary = "1.0.6 #9b 修改会员等级 / 价格类型 / 折扣 / 停用启用（需管理员或店主）")
+    @PreAuthorize(BarRoles.ADMIN)
+    public CommonResult<Boolean> cardUpdate(@Valid @RequestBody CardUpdateVO r) {
+        moduleService.require(BarModules.MEMBER);
+        cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> {
+            memberService.updateCardProfile(r.getCardId(), r.getLevelCode(), r.getPriceType(), r.getDiscountRate(), r.getStatus());
+            return true;
+        });
+        return success(true);
+    }
+
+    @PostMapping("/points-adjust")
+    @Operation(summary = "1.0.6 #9b 手工调整会员积分（加/减，仅管理员或店主，不抵现金）")
+    @PreAuthorize(BarRoles.ADMIN)
+    public CommonResult<Integer> pointsAdjust(@Valid @RequestBody PointsAdjustVO r) {
+        moduleService.require(BarModules.MEMBER);
+        return success(cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
+                () -> memberService.adjustPoints(r.getCardId(), r.getDelta(), r.getReason())));
+    }
+
     private static CardVO toVO(BarMemberCardDO c) {
+        return toVO(c, false);
+    }
+
+    private static CardVO toVO(BarMemberCardDO c, boolean maskPhone) {
         if (c == null) {
             return null;
         }
         CardVO vo = new CardVO();
         vo.setId(c.getId());
-        vo.setPhone(c.getPhone());
+        String ph = c.getPhone();
+        if (maskPhone && ph != null && ph.length() == 11) {
+            vo.setPhone(ph.substring(0, 3) + "****" + ph.substring(7));
+        } else {
+            vo.setPhone(ph);
+        }
         vo.setPhoneTail(c.getPhoneTail());
         vo.setName(c.getName());
         vo.setPrincipalBalance(c.getPrincipalBalance());
@@ -329,7 +550,42 @@ public class BarMemberController {
         vo.setBalance(c.getPrincipalBalance() + c.getGiftBalance());
         vo.setTotalTopup(c.getTotalTopup());
         vo.setTotalSpend(c.getTotalSpend());
+        vo.setPoints(c.getPoints() == null ? 0 : c.getPoints());
+        vo.setLevelCode(c.getLevelCode() == null ? "V0" : c.getLevelCode());
+        vo.setPriceType(c.getPriceType() == null ? 1 : c.getPriceType());
+        vo.setDiscountRate(c.getDiscountRate() == null ? 100 : c.getDiscountRate());
         vo.setStatus(c.getStatus());
+        return vo;
+    }
+
+    private static CouponTemplateVO toTemplateVO(BarCouponTemplateDO t) {
+        CouponTemplateVO vo = new CouponTemplateVO();
+        vo.setId(t.getId());
+        vo.setName(t.getName());
+        vo.setCouponType(t.getCouponType() == null ? 1 : t.getCouponType());
+        vo.setTotalStock(t.getTotalStock() == null ? 999999 : t.getTotalStock());
+        vo.setIssuedCount(t.getIssuedCount() == null ? 0 : t.getIssuedCount());
+        vo.setFaceValue(t.getFaceValue() == null ? 0 : t.getFaceValue());
+        vo.setProductId(t.getProductId());
+        vo.setProductName(t.getProductName());
+        vo.setItemLimitMode(t.getItemLimitMode() == null ? 0 : t.getItemLimitMode());
+        vo.setItemLimitJson(t.getItemLimitJson());
+        vo.setValidMode(t.getValidMode() == null ? 2 : t.getValidMode());
+        vo.setValidStart(t.getValidStart());
+        vo.setValidEnd(t.getValidEnd());
+        vo.setDelayValue(t.getDelayValue() == null ? 0 : t.getDelayValue());
+        vo.setDelayUnit(t.getDelayUnit() == null ? 1 : t.getDelayUnit());
+        vo.setValidDays(t.getValidDays() == null ? 30 : t.getValidDays());
+        vo.setThresholdMode(t.getThresholdMode() == null ? 0 : t.getThresholdMode());
+        vo.setThresholdAmount(t.getThresholdAmount() == null ? 0 : t.getThresholdAmount());
+        vo.setMaxPerTable(t.getMaxPerTable() == null ? 99 : t.getMaxPerTable());
+        vo.setAreaMode(t.getAreaMode() == null ? 0 : t.getAreaMode());
+        vo.setAreaIds(t.getAreaIdsJson() == null || t.getAreaIdsJson().isBlank() ? List.of() : cn.hutool.json.JSONUtil.toList(t.getAreaIdsJson(), Long.class));
+        vo.setAllowScan(t.getAllowScan() == null || t.getAllowScan());
+        vo.setAllowWaiter(t.getAllowWaiter() == null || t.getAllowWaiter());
+        vo.setAllowCashier(t.getAllowCashier() == null || t.getAllowCashier());
+        vo.setUsageNote(t.getUsageNote());
+        vo.setEnabled(t.getEnabled() == null || t.getEnabled());
         return vo;
     }
 
@@ -345,16 +601,21 @@ public class BarMemberController {
         private Integer balance;
         private Integer totalTopup;
         private Integer totalSpend;
+        private Integer points;
+        private String levelCode;
+        private Integer priceType;
+        private Integer discountRate;
         private Integer status;
     }
 
     @Data
     public static class TxnVO {
         private Long id;
-        /** 1 充值 2 消费扣卡 3 退款退回卡里 4 充值撤回 */
+        /** 1 充值 2 消费扣卡 3 退款退回卡里 4 充值撤回 5 手工积分调整 */
         private Integer type;
         private Integer principalDelta;
         private Integer giftDelta;
+        private Integer pointsDelta;
         private Integer payMethod;
         private Long orderId;
         private Boolean undone;
@@ -400,6 +661,14 @@ public class BarMemberController {
     public static class MemberCouponVO {
         private Long id;
         private Long topupTxnId;
+        private Long templateId;
+        private Integer couponType;
+        private Integer faceValue;
+        private Integer thresholdMode;
+        private Integer thresholdAmount;
+        private Integer maxPerTable;
+        private LocalDateTime validFrom;
+        private Integer usedDiscountAmount;
         private String phoneTail;
         private String code;
         private Long productId;
@@ -499,6 +768,162 @@ public class BarMemberController {
         private String scene;
         @NotNull(message = "请填验证码")
         private String code;
+    }
+
+    @Data
+    public static class TemplateDefVO {
+        private Long templateId;
+        private String templateName;
+        private Integer couponType;
+        private Integer quantity;
+    }
+
+    @Data
+    public static class PlanVO {
+        private Long id;
+        private String name;
+        private Integer presetType;
+        private Integer principal;
+        private Integer gift;
+        private Integer minAmount;
+        private Integer maxAmount;
+        private Integer giftRateBp;
+        private Integer giftPoints;
+        private Integer pointsRateBp;
+        private Boolean allowCashier;
+        private Boolean allowWaiter;
+        private Boolean allowMember;
+        private String tag;
+        private List<CouponDefVO> giftCoupons;
+        private List<TemplateDefVO> giftTemplates;
+    }
+
+    @Data
+    public static class PlanSaveVO {
+        @NotNull(message = "请传入充值方案列表")
+        private List<PlanVO> plans;
+    }
+
+    @Data
+    public static class CouponTemplateVO {
+        private Long id;
+        private String name;
+        private Integer couponType;
+        private Integer totalStock;
+        private Integer issuedCount;
+        private Integer faceValue;
+        private Long productId;
+        private String productName;
+        private Integer itemLimitMode;
+        private String itemLimitJson;
+        private Integer validMode;
+        private java.time.LocalDate validStart;
+        private java.time.LocalDate validEnd;
+        private Integer delayValue;
+        private Integer delayUnit;
+        private Integer validDays;
+        private Integer thresholdMode;
+        private Integer thresholdAmount;
+        private Integer maxPerTable;
+        private Integer areaMode;
+        private List<Long> areaIds;
+        private Boolean allowScan;
+        private Boolean allowWaiter;
+        private Boolean allowCashier;
+        private String usageNote;
+        private Boolean enabled;
+    }
+
+    @Data
+    public static class CouponTemplateSaveVO {
+        private Long id;
+        @NotNull(message = "请填礼品券名称")
+        private String name;
+        private Integer couponType;
+        private Integer totalStock;
+        private Integer faceValue;
+        private Long productId;
+        private Integer itemLimitMode;
+        private String itemLimitJson;
+        private Integer validMode;
+        private java.time.LocalDate validStart;
+        private java.time.LocalDate validEnd;
+        private Integer delayValue;
+        private Integer delayUnit;
+        private Integer validDays;
+        private Integer thresholdMode;
+        private Integer thresholdAmount;
+        private Integer maxPerTable;
+        private Integer areaMode;
+        private List<Long> areaIds;
+        private Boolean allowScan;
+        private Boolean allowWaiter;
+        private Boolean allowCashier;
+        private String usageNote;
+        private Boolean enabled;
+    }
+
+    @Data
+    public static class CouponTemplateToggleVO {
+        @NotNull(message = "请选礼品券模板")
+        private Long id;
+        @NotNull(message = "请指定启停状态")
+        private Boolean enabled;
+    }
+
+    @Data
+    public static class VoucherRedeemVO {
+        @NotNull(message = "请选订单")
+        private Long orderId;
+        @NotNull(message = "请输入券码")
+        private String code;
+        private String channel;
+    }
+
+    @Data
+    public static class VoucherUnredeemVO {
+        @NotNull(message = "请选订单")
+        private Long orderId;
+        @NotNull(message = "请选代金券")
+        private Long couponId;
+    }
+
+    @Data
+    public static class LevelVO {
+        private Long id;
+        private String levelCode;
+        private String name;
+        private Integer sort;
+        private Integer upgradeMode;
+        private Integer upgradeThreshold;
+        private Integer priceType;
+        private Integer discountRate;
+        private Boolean enabled;
+    }
+
+    @Data
+    public static class LevelSaveVO {
+        @NotNull(message = "请传入等级配置")
+        private List<LevelVO> levels;
+    }
+
+    @Data
+    public static class CardUpdateVO {
+        @NotNull(message = "请选会员卡")
+        private Long cardId;
+        private String levelCode;
+        private Integer priceType;
+        private Integer discountRate;
+        private Integer status;
+    }
+
+    @Data
+    public static class PointsAdjustVO {
+        @NotNull(message = "请选会员卡")
+        private Long cardId;
+        @NotNull(message = "请填积分变动值")
+        private Integer delta;
+        private String reason;
     }
 
 }

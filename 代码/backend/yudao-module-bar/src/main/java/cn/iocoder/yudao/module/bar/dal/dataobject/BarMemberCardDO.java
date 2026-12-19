@@ -26,5 +26,13 @@ public class BarMemberCardDO extends BaseDO {
     private Integer giftBalance;
     private Integer totalTopup;
     private Integer totalSpend;
+    /** 1.0.6 #5/#9 积分余额 */
+    private Integer points;
+    /** 1.0.6 #9 会员等级 V0..V9 */
+    private String levelCode;
+    /** 1.0.6 #9 价格类型：0=零售价 1=会员价 */
+    private Integer priceType;
+    /** 1.0.6 #9 会员等级折扣（100=无折，85=8.5折） */
+    private Integer discountRate;
     private Integer status;
 }

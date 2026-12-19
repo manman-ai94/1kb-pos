@@ -19,6 +19,8 @@ public class BarMemberTxnDO extends BaseDO {
     public static final int TYPE_SPEND = 2;
     public static final int TYPE_BACK = 3;
     public static final int TYPE_UNDO = 4;
+    /** 1.0.6 #9b 手工积分调整 */
+    public static final int TYPE_POINTS_ADJUST = 5;
 
     @TableId
     private Long id;
@@ -27,6 +29,8 @@ public class BarMemberTxnDO extends BaseDO {
     /** 本金变了多少，单位：分（充值、退回是正，扣卡、撤回是负） */
     private Integer principalDelta;
     private Integer giftDelta;
+    /** 1.0.6 本次积分变动 */
+    private Integer pointsDelta;
     /** 充值、撤回：钱是怎么收（退）的 1 微信 2 支付宝 3 现金 */
     private Integer payMethod;
     private Long orderId;

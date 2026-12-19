@@ -1,0 +1,206 @@
+package cn.iocoder.yudao.module.bar.service;
+
+import cn.hutool.core.util.StrUtil;
+import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberCardDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberLevelDO;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarMemberCardMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarMemberLevelMapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import jakarta.annotation.Resource;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.*;
+
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException;
+
+/**
+ * 1.0.6 #9 会员等级配置与自动升级服务（V0..V9，默认内置 V0-V5 可扩展至 V9）。
+ */
+@Service
+public class BarMemberLevelService {
+
+    @Resource
+    private BarMemberLevelMapper levelMapper;
+    @Resource
+    private BarMemberCardMapper cardMapper;
+
+    public record LevelItem(
+            Long id,
+            String levelCode,
+            String name,
+            int sort,
+            int upgradeMode,
+            int upgradeThreshold,
+            int priceType,
+            int discountRate,
+            boolean enabled
+    ) {}
+
+    public List<LevelItem> list() {
+        List<BarMemberLevelDO> rows = levelMapper.selectList(new LambdaQueryWrapperX<BarMemberLevelDO>()
+                .orderByAsc(BarMemberLevelDO::getSort).orderByAsc(BarMemberLevelDO::getId));
+        if (rows.isEmpty()) {
+            return defaultLevels();
+        }
+        return toItems(rows);
+    }
+
+    private static List<LevelItem> toItems(List<BarMemberLevelDO> rows) {
+        return rows.stream().map(r -> new LevelItem(
+                r.getId(),
+                r.getLevelCode(),
+                r.getName(),
+                r.getSort() == null ? 0 : r.getSort(),
+                r.getUpgradeMode() == null ? 1 : r.getUpgradeMode(),
+                r.getUpgradeThreshold() == null ? 0 : r.getUpgradeThreshold(),
+                r.getPriceType() == null ? 0 : r.getPriceType(),
+                r.getDiscountRate() == null ? 100 : r.getDiscountRate(),
+                r.getEnabled() == null || r.getEnabled()
+        )).toList();
+    }
+
+    /** Helium P1-10：默认未配置店铺采用安全中性值（零售价/100无折），避免老店升级后静默赠送85折 */
+    private static List<LevelItem> defaultLevels() {
+        return List.of(
+                new LevelItem(null, "V0", "普通会员", 0, 1, 0, 0, 100, true),
+                new LevelItem(null, "V1", "银卡会员", 1, 1, 100000, 0, 100, true),
+                new LevelItem(null, "V2", "金卡会员", 2, 1, 300000, 0, 100, true),
+                new LevelItem(null, "V3", "铂金会员", 3, 1, 600000, 0, 100, true),
+                new LevelItem(null, "V4", "黑钻会员", 4, 1, 1500000, 0, 100, true),
+                new LevelItem(null, "V5", "黑金殿堂", 5, 1, 3000000, 0, 100, true)
+        );
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void save(List<LevelItem> items) {
+        if (items == null || items.isEmpty() || items.size() > 10) {
+            throw invalidParamException("会员等级需配置 1 到 10 级（V0–V9）");
+        }
+        Set<String> seen = new HashSet<>();
+        List<LevelItem> clean = new ArrayList<>();
+        for (LevelItem it : items) {
+            String code = StrUtil.trim(it.levelCode()).toUpperCase(Locale.ROOT);
+            if (!code.matches("^V[0-9]$")) {
+                throw invalidParamException("等级编码只能为 V0 到 V9");
+            }
+            if (!seen.add(code)) {
+                throw invalidParamException("等级编码重复：" + code);
+            }
+            String nm = StrUtil.trim(it.name());
+            if (StrUtil.isEmpty(nm) || nm.length() > 32) {
+                throw invalidParamException("请填写等级名称（1-32字）");
+            }
+            int sort = Integer.parseInt(code.substring(1));
+            int uMode = it.upgradeMode() >= 0 && it.upgradeMode() <= 2 ? it.upgradeMode() : 1;
+            int threshold = Math.max(0, Math.min(100_000_000, it.upgradeThreshold()));
+            int pType = it.priceType() == 1 ? 1 : 0;
+            int dRate = Math.max(10, Math.min(100, it.discountRate()));
+            clean.add(new LevelItem(null, code, nm, sort, uMode, threshold, pType, dRate, it.enabled()));
+        }
+        clean.sort(Comparator.comparingInt(LevelItem::sort));
+        List<BarMemberLevelDO> old = levelMapper.selectList(new LambdaQueryWrapperX<BarMemberLevelDO>().last("FOR UPDATE"));
+        if (!old.isEmpty()) {
+            levelMapper.deleteByIds(old.stream().map(BarMemberLevelDO::getId).toList());
+        }
+        for (LevelItem it : clean) {
+            BarMemberLevelDO row = new BarMemberLevelDO();
+            row.setLevelCode(it.levelCode());
+            row.setName(it.name());
+            row.setSort(it.sort());
+            row.setUpgradeMode(it.upgradeMode());
+            row.setUpgradeThreshold(it.upgradeThreshold());
+            row.setPriceType(it.priceType());
+            row.setDiscountRate(it.discountRate());
+            row.setEnabled(it.enabled());
+            levelMapper.insert(row);
+        }
+    }
+
+    /** 充值或消费后自动评估是否满足更高会员等级（仅当门店已配置过等级表时自动生效，防未配店老卡被静默改价） */
+    public void evaluateAutoUpgrade(Long cardId, int totalTopup, int totalSpend, String currentCode) {
+        if (cardId == null) {
+            return;
+        }
+        List<BarMemberLevelDO> persisted = levelMapper.selectList(new LambdaQueryWrapperX<BarMemberLevelDO>()
+                .orderByAsc(BarMemberLevelDO::getSort).orderByAsc(BarMemberLevelDO::getId));
+        if (persisted.isEmpty()) {
+            return;
+        }
+        List<LevelItem> levels = toItems(persisted).stream().filter(LevelItem::enabled).toList();
+        int curRank = parseRank(currentCode);
+        LevelItem best = null;
+        for (LevelItem lv : levels) {
+            if (lv.sort() <= curRank || lv.upgradeMode() == BarMemberLevelDO.UPGRADE_MANUAL) {
+                continue;
+            }
+            boolean hit = (lv.upgradeMode() == BarMemberLevelDO.UPGRADE_BY_TOPUP && totalTopup >= lv.upgradeThreshold())
+                    || (lv.upgradeMode() == BarMemberLevelDO.UPGRADE_BY_SPEND && totalSpend >= lv.upgradeThreshold());
+            if (hit && (best == null || lv.sort() > best.sort())) {
+                best = lv;
+            }
+        }
+        if (best != null) {
+            cardMapper.update(null, new LambdaUpdateWrapper<BarMemberCardDO>()
+                    .eq(BarMemberCardDO::getId, cardId)
+                    .set(BarMemberCardDO::getLevelCode, best.levelCode())
+                    .set(BarMemberCardDO::getPriceType, best.priceType())
+                    .set(BarMemberCardDO::getDiscountRate, best.discountRate()));
+        }
+    }
+
+    /** Helium P1-10：撤回充值后按剩余累计充值/消费重算自动等级，杜绝“充3万升V5再撤充白嫖永久85折” */
+    public void reevaluateAfterUndo(Long cardId, int totalTopup, int totalSpend, String currentCode) {
+        if (cardId == null) {
+            return;
+        }
+        List<BarMemberLevelDO> persisted = levelMapper.selectList(new LambdaQueryWrapperX<BarMemberLevelDO>()
+                .orderByAsc(BarMemberLevelDO::getSort).orderByAsc(BarMemberLevelDO::getId));
+        if (persisted.isEmpty()) {
+            return;
+        }
+        List<LevelItem> levels = toItems(persisted).stream().filter(LevelItem::enabled).toList();
+        if (levels.isEmpty()) {
+            return;
+        }
+        LevelItem curLv = levels.stream().filter(x -> x.levelCode().equalsIgnoreCase(currentCode)).findFirst().orElse(null);
+        // 若当前等级本来就是仅手工等级，不自动降级
+        if (curLv != null && curLv.upgradeMode() == BarMemberLevelDO.UPGRADE_MANUAL) {
+            return;
+        }
+        LevelItem qualified = levels.get(0);
+        for (LevelItem lv : levels) {
+            if (lv.upgradeMode() == BarMemberLevelDO.UPGRADE_MANUAL) {
+                continue;
+            }
+            boolean hit = (lv.upgradeMode() == BarMemberLevelDO.UPGRADE_BY_TOPUP && totalTopup >= lv.upgradeThreshold())
+                    || (lv.upgradeMode() == BarMemberLevelDO.UPGRADE_BY_SPEND && totalSpend >= lv.upgradeThreshold());
+            if (hit && lv.sort() >= qualified.sort()) {
+                qualified = lv;
+            }
+        }
+        if (qualified.sort() < parseRank(currentCode)) {
+            cardMapper.update(null, new LambdaUpdateWrapper<BarMemberCardDO>()
+                    .eq(BarMemberCardDO::getId, cardId)
+                    .set(BarMemberCardDO::getLevelCode, qualified.levelCode())
+                    .set(BarMemberCardDO::getPriceType, qualified.priceType())
+                    .set(BarMemberCardDO::getDiscountRate, qualified.discountRate()));
+        }
+    }
+
+    public LevelItem findByCode(String code) {
+        if (code == null || code.isBlank()) {
+            return null;
+        }
+        String norm = code.trim().toUpperCase(Locale.ROOT);
+        return list().stream().filter(x -> x.levelCode().equals(norm)).findFirst().orElse(null);
+    }
+
+    private static int parseRank(String code) {
+        if (code == null || !code.matches("^[vV][0-9]$")) {
+            return 0;
+        }
+        return Integer.parseInt(code.substring(1));
+    }
+}

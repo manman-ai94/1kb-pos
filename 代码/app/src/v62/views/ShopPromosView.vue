@@ -1,0 +1,227 @@
+<script setup lang="ts">
+defineOptions({ options: { virtualHost: true } })
+// 1.0.6 #10 限时折扣活动管理：活动时间区间、折扣率、扫码/收银台渠道、与会员优惠同享（默认关防亏本）、自动参与、适用范围
+import { computed, onMounted, ref } from 'vue'
+import { state as coreState, showToast } from '../core'
+import { live, loadShopPromos, shopSavePromo, shopEnablePromo, shopDeletePromo } from '../live'
+
+const state = coreState as any
+const shop = computed<any>(() => state.shop || {})
+const promos = computed<any[]>(() => shop.value.promos || [])
+const cats = computed<any[]>(() => shop.value.cats || [])
+const products = computed<any[]>(() => (shop.value.products || []).filter((p: any) => !p.off))
+
+const sheetOpen = ref(false)
+const editId = ref<number>(0)
+const name = ref('')
+const rate = ref('90')
+const validStartDate = ref('')
+const validEndDate = ref('')
+const allowScan = ref(true)
+const allowCashier = ref(true)
+const stackWithMember = ref(false)
+const autoApplyCashier = ref(false)
+const autoApplyScan = ref(false)
+const scopeMode = ref<number>(0)
+const categoryIds = ref<number[]>([])
+const productIds = ref<number[]>([])
+const delAsk = ref(false)
+
+onMounted(() => {
+  loadShopPromos()
+})
+
+const val = (e: any) => String((e && e.detail && e.detail.value) || '')
+
+function openCreate() {
+  editId.value = 0
+  name.value = ''
+  rate.value = '88'
+  validStartDate.value = ''
+  validEndDate.value = ''
+  allowScan.value = true
+  allowCashier.value = true
+  stackWithMember.value = false
+  autoApplyCashier.value = false
+  autoApplyScan.value = false
+  scopeMode.value = 0
+  categoryIds.value = []
+  productIds.value = []
+  delAsk.value = false
+  sheetOpen.value = true
+}
+
+function openEdit(p: any) {
+  if (p.type !== 1) return showToast('满减/送酒类老规则请在后台调整', true)
+  editId.value = p.id
+  name.value = p.name || ''
+  rate.value = String(p.rate || 90)
+  validStartDate.value = p.validStartDate || ''
+  validEndDate.value = p.validEndDate || ''
+  allowScan.value = p.allowScan !== false
+  allowCashier.value = p.allowCashier !== false
+  stackWithMember.value = !!p.stackWithMember
+  autoApplyCashier.value = !!p.autoApplyCashier
+  autoApplyScan.value = !!p.autoApplyScan
+  const cIds = Array.isArray(p.categoryIds) ? p.categoryIds.slice() : []
+  const pIds = Array.isArray(p.productIds) ? p.productIds.slice() : []
+  categoryIds.value = cIds
+  productIds.value = pIds
+  scopeMode.value = cIds.length ? 1 : pIds.length ? 2 : 0
+  delAsk.value = false
+  sheetOpen.value = true
+}
+
+function toggleId(arr: number[], id: number) {
+  const idx = arr.indexOf(id)
+  if (idx >= 0) arr.splice(idx, 1)
+  else arr.push(id)
+}
+
+async function save() {
+  if (live.busy) return
+  const r = Math.round(Number(rate.value) || 0)
+  if (!name.value.trim()) return showToast('请填写活动名称', true)
+  if (r < 10 || r > 99) return showToast('折扣率请填 10 到 99（如 88 表示 8.8 折）', true)
+  if (scopeMode.value === 1 && !categoryIds.value.length) return showToast('请至少选择一个分类', true)
+  if (scopeMode.value === 2 && !productIds.value.length) return showToast('请至少选择一款商品', true)
+  const ok = await shopSavePromo({
+    id: editId.value || undefined,
+    name: name.value.trim(),
+    type: 1,
+    rate: r,
+    validStartDate: validStartDate.value.trim() || null,
+    validEndDate: validEndDate.value.trim() || null,
+    allowScan: allowScan.value,
+    allowCashier: allowCashier.value,
+    stackWithMember: stackWithMember.value,
+    autoApplyCashier: autoApplyCashier.value,
+    autoApplyScan: autoApplyScan.value,
+    categoryIds: scopeMode.value === 1 ? categoryIds.value.slice() : [],
+    productIds: scopeMode.value === 2 ? productIds.value.slice() : [],
+  })
+  if (ok) sheetOpen.value = false
+}
+
+async function doDelete() {
+  if (!editId.value || live.busy) return
+  if (!delAsk.value) { delAsk.value = true; return }
+  const ok = await shopDeletePromo(editId.value, name.value)
+  if (ok) sheetOpen.value = false
+}
+</script>
+
+<template>
+  <view v-if="live.on" class="flex-1 flex flex-col overflow-hidden fade-in" data-qa="shop-promos-view">
+    <view class="k63-sub-head">
+      <view class="flex items-center gap-2 min-w-0">
+        <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs shrink-0 text-center" @click="state.subScreen = null">‹</view>
+        <view class="min-w-0">
+          <view class="text-sm font-semibold text-[#F4F6FA] truncate">活动折扣管理</view>
+          <view class="text-[10px] text-[#8E95A8]">默认与会员优惠互斥防亏本 · 可单独勾选同享</view>
+        </view>
+      </view>
+    </view>
+
+    <view class="px-[18px] pb-2 shrink-0 flex items-center justify-between gap-2">
+      <text class="text-[10.5px] text-[#8E95A8]">共 {{ promos.length }} 个活动</text>
+      <view class="as-btn px-3.5 py-1.5 rounded-full btn-silver text-[11px] font-medium shrink-0" @click="openCreate()">+ 新建限时折扣</view>
+    </view>
+
+    <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
+      <view class="px-[18px] py-3 pb-8 space-y-2.5">
+        <view v-if="!promos.length" class="k63-sm-card py-10 text-center text-xs text-[#7D8498]">暂无折扣活动，点右上角新建</view>
+        <view v-for="p in promos" :key="p.id" class="k63-sm-card space-y-2" @click="openEdit(p)">
+          <view class="flex items-center justify-between gap-2">
+            <view class="flex items-center gap-2 min-w-0">
+              <text class="text-[13px] font-semibold text-[#F4F6FA] truncate">{{ p.name }}</text>
+              <text class="px-2 py-0.5 rounded-full text-[10px] font-mono-num bg-white/[0.08] text-[#E5E8F0] shrink-0">{{ p.ruleText }}</text>
+            </view>
+            <view class="as-btn px-2.5 py-1 rounded-full text-[10px] shrink-0" :class="p.enabled ? 'btn-silver' : 'btn-dark text-[#7D8498]'" @click.stop="shopEnablePromo(p.id, !p.enabled, p.name)">{{ p.enabled ? '启用中' : '已停用' }}</view>
+          </view>
+          <view class="flex flex-wrap items-center gap-1.5 text-[10px] text-[#8E95A8]">
+            <text v-if="p.validStartDate || p.validEndDate" class="px-2 py-0.5 rounded bg-white/[0.04] font-mono-num">{{ p.validStartDate || '不限' }} ~ {{ p.validEndDate || '不限' }}</text>
+            <text class="px-2 py-0.5 rounded bg-white/[0.04]">{{ p.scopeText || '整单适用' }}</text>
+            <text class="px-2 py-0.5 rounded" :class="p.stackWithMember ? 'bg-[#C4253D]/20 text-[#E5687D]' : 'bg-white/[0.04] text-[#CFD6E6]'">{{ p.stackWithMember ? '与会员优惠同享' : '与会员互斥（取更优）' }}</text>
+            <text v-if="p.autoApplyCashier || p.autoApplyScan" class="px-2 py-0.5 rounded bg-white/[0.04] text-[#CFD6E6]">自动参与</text>
+          </view>
+        </view>
+      </view>
+    </scroll-view>
+
+    <!-- 新建/编辑折扣活动底栏弹窗 -->
+    <view v-if="sheetOpen" class="absolute inset-0 z-30 flex flex-col justify-end">
+      <view class="absolute inset-0 bg-black/80" @click="sheetOpen = false"></view>
+      <view class="relative z-10 w-full sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 k63-td-tall flex flex-col overflow-hidden">
+        <view class="flex items-center justify-between shrink-0 pb-3">
+          <view class="text-sm font-semibold text-[#F4F6FA]">{{ editId ? '编辑折扣活动' : '新建限时折扣活动' }}</view>
+          <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center" @click="sheetOpen = false">✕</view>
+        </view>
+
+        <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar k63-op-body-scroll">
+          <view class="space-y-3.5 pb-4">
+            <view class="grid grid-cols-3 gap-2">
+              <view class="col-span-2 space-y-1">
+                <view class="text-[10.5px] text-[#8E95A8]">活动名称（12字内）</view>
+                <input :value="name" :maxlength="12" placeholder="如：周三女士之夜" placeholder-style="color:#6A6E80" class="w-full px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8]" @input="name = val($event)" />
+              </view>
+              <view class="space-y-1">
+                <view class="text-[10.5px] text-[#8E95A8]">折扣率（%）</view>
+                <input type="number" :value="rate" placeholder="88" placeholder-style="color:#6A6E80" class="w-full px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" @input="rate = val($event)" />
+              </view>
+            </view>
+
+            <view class="grid grid-cols-2 gap-2">
+              <view class="space-y-1">
+                <view class="text-[10.5px] text-[#8E95A8]">开始日期（留空不限）</view>
+                <input :value="validStartDate" placeholder="YYYY-MM-DD" placeholder-style="color:#6A6E80" class="w-full px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" @input="validStartDate = val($event)" />
+              </view>
+              <view class="space-y-1">
+                <view class="text-[10.5px] text-[#8E95A8]">结束日期（留空不限）</view>
+                <input :value="validEndDate" placeholder="YYYY-MM-DD" placeholder-style="color:#6A6E80" class="w-full px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" @input="validEndDate = val($event)" />
+              </view>
+            </view>
+
+            <view class="space-y-1.5">
+              <view class="text-[10.5px] text-[#8E95A8]">参与渠道与自动折扣</view>
+              <view class="grid grid-cols-2 gap-1.5">
+                <view class="as-btn py-2 rounded-xl text-[11px] text-center" :class="allowCashier ? 'btn-silver' : 'btn-dark text-[#7D8498]'" @click="allowCashier = !allowCashier">{{ allowCashier ? '✓ 收银台参与' : '收银台参与' }}</view>
+                <view class="as-btn py-2 rounded-xl text-[11px] text-center" :class="allowScan ? 'btn-silver' : 'btn-dark text-[#7D8498]'" @click="allowScan = !allowScan">{{ allowScan ? '✓ 扫码点单参与' : '扫码点单参与' }}</view>
+                <view class="as-btn py-2 rounded-xl text-[11px] text-center" :class="autoApplyCashier ? 'btn-silver' : 'btn-dark text-[#7D8498]'" @click="autoApplyCashier = !autoApplyCashier">{{ autoApplyCashier ? '✓ 收银台自动折扣' : '收银台自动折扣' }}</view>
+                <view class="as-btn py-2 rounded-xl text-[11px] text-center" :class="autoApplyScan ? 'btn-silver' : 'btn-dark text-[#7D8498]'" @click="autoApplyScan = !autoApplyScan">{{ autoApplyScan ? '✓ 扫码点单自动折扣' : '扫码点单自动折扣' }}</view>
+              </view>
+            </view>
+
+            <view class="p-3 rounded-2xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-between gap-3">
+              <view class="min-w-0 flex-1">
+                <view class="text-xs font-medium text-[#F4F6FA]">是否与会员优惠同享</view>
+                <view class="text-[10px] text-[#8E95A8] mt-0.5">关闭时防折上折：会员价/等级折与本活动自动取更优</view>
+              </view>
+              <view class="as-btn px-3 py-1.5 rounded-full text-[11px] shrink-0" :class="stackWithMember ? 'btn-vapor' : 'btn-dark text-[#CFD6E6]'" @click="stackWithMember = !stackWithMember">{{ stackWithMember ? '同享' : '互斥' }}</view>
+            </view>
+
+            <view class="space-y-2">
+              <view class="text-[10.5px] text-[#8E95A8]">适用商品范围</view>
+              <view class="grid grid-cols-3 gap-1.5">
+                <view class="as-btn py-2 rounded-xl text-[11px] text-center" :class="scopeMode === 0 ? 'btn-silver' : 'btn-dark text-[#9DA4B8]'" @click="scopeMode = 0">全店整单</view>
+                <view class="as-btn py-2 rounded-xl text-[11px] text-center" :class="scopeMode === 1 ? 'btn-silver' : 'btn-dark text-[#9DA4B8]'" @click="scopeMode = 1">指定分类</view>
+                <view class="as-btn py-2 rounded-xl text-[11px] text-center" :class="scopeMode === 2 ? 'btn-silver' : 'btn-dark text-[#9DA4B8]'" @click="scopeMode = 2">指定商品</view>
+              </view>
+              <view v-if="scopeMode === 1" class="flex flex-wrap gap-1.5">
+                <view v-for="c in cats" :key="c.id" class="as-btn px-2.5 py-1 rounded-full text-[10.5px]" :class="categoryIds.includes(c.id) ? 'btn-silver' : 'btn-dark text-[#9DA4B8]'" @click="toggleId(categoryIds, c.id)">{{ c.name }}</view>
+              </view>
+              <view v-if="scopeMode === 2" class="grid grid-cols-2 gap-1.5" style="max-height:150px;overflow-y:auto;">
+                <view v-for="p in products" :key="p.id" class="as-btn px-2.5 py-1.5 rounded-lg text-[10.5px] truncate" :class="productIds.includes(p.id) ? 'btn-silver' : 'btn-dark text-[#9DA4B8]'" @click="toggleId(productIds, p.id)">{{ p.name }}</view>
+              </view>
+            </view>
+          </view>
+        </scroll-view>
+
+        <view class="space-y-2 pt-2.5 border-t border-white/[0.06] shrink-0 k64-safe-b">
+          <view class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center font-medium" @click="save()">保存折扣活动</view>
+          <view v-if="editId" class="as-btn w-full py-2.5 rounded-full btn-dark text-xs text-center" :class="delAsk ? 'text-[#E5687D]' : 'text-[#8E95A8]'" @click="doDelete()">{{ delAsk ? '再点一下确认删除' : '删除此活动' }}</view>
+        </view>
+      </view>
+    </view>
+  </view>
+</template>

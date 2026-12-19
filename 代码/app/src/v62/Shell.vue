@@ -30,6 +30,8 @@ import ShopRecipeView from './views/ShopRecipeView.vue'
 import ShopSoldoutView from './views/ShopSoldoutView.vue'
 import ShopTablesView from './views/ShopTablesView.vue'
 import ShopRulesView from './views/ShopRulesView.vue'
+import ShopMembersView from './views/ShopMembersView.vue'
+import ShopPromosView from './views/ShopPromosView.vue'
 // 0.9.0 #4 统一管理审批中心
 import ApprovalsView from './views/ApprovalsView.vue'
 
@@ -47,7 +49,7 @@ const tabs = computed(() =>
 // 照 renderApp()：客人端、点单、结账、存酒柜、提成、二级订单页这几屏不出底部导航
 const screen = computed(() => {
   if (s.role === 'guest') return 'guest'
-  if (['ordering', 'checkout', 'orders', 'lockers', 'commissions', 'reservations', 'approvals', 'shop_staff', 'shop_menu', 'shop_recipe', 'shop_soldout', 'shop_tables', 'shop_rules'].includes(s.subScreen)) return s.subScreen
+  if (['ordering', 'checkout', 'orders', 'lockers', 'commissions', 'reservations', 'approvals', 'shop_staff', 'shop_menu', 'shop_recipe', 'shop_soldout', 'shop_tables', 'shop_rules', 'shop_members', 'shop_promos'].includes(s.subScreen)) return s.subScreen
   if (s.tab === 'dashboard' && s.role === 'boss') return 'dashboard'
   if (s.tab === 'dashboard') return 'tables'
   if (s.tab === 'tables') return 'tables'
@@ -174,6 +176,8 @@ const hasNav = computed(() => ['dashboard', 'tables', 'workbench', 'more'].inclu
       <ShopSoldoutView v-else-if="screen === 'shop_soldout'" />
       <ShopTablesView v-else-if="screen === 'shop_tables'" />
       <ShopRulesView v-else-if="screen === 'shop_rules'" />
+      <ShopMembersView v-else-if="screen === 'shop_members'" />
+      <ShopPromosView v-else-if="screen === 'shop_promos'" />
       <ApprovalsView v-else-if="screen === 'approvals'" />
       <!-- #ifdef H5 -->
       <BossDashboardOrig v-else-if="screen === 'dashboard' && (s.bossOrig || origFrame)" />

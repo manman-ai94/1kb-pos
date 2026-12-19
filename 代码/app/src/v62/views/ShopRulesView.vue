@@ -13,7 +13,7 @@ import { computed, ref, watch } from 'vue'
 import { state as coreState, fmt } from '../core'
 import { live, shopIsOwner, shopPerfOn, shopMemberOn, shopPresetReadable, shopSaveRates, shopSetSpecial, bpPct, shopSavePayCommission, PAY_COMM_DEFAULT, PAY_COMM_KEYS } from '../live'
 import { yuan } from '../live/shared'
-import { openEditTopupTierModal, openShopSpecialSheet } from '../logic/shop63'
+import { openEditTopupTierModal, openShopSpecialSheet, openCouponTemplateModal } from '../logic/shop63'
 
 const state = coreState as any
 const shop = computed<any>(() => state.shop || {})
@@ -46,7 +46,18 @@ async function delSpecial(sp: any) {
 }
 // 点一行改金额（sp 是空就是新增）。只有店主
 function editSpecial(sp: any) { if (!owner.value) return; delId.value = 0; openShopSpecialSheet(sp ? sp.id : 0) }
-const tiers = computed<any[]>(() => shop.value.presets || [])
+const tiers = computed<any[]>(() => (shop.value.plans && shop.value.plans.length ? shop.value.plans : shop.value.presets) || [])
+const couponTemplates = computed<any[]>(() => shop.value.couponTemplates || [])
+function planTitle(tr: any, i: number) {
+  return tr.name || tr.tag || '第 ' + (i + 1) + ' 档'
+}
+function planChannels(tr: any) {
+  const arr: string[] = []
+  if (tr.allowCashier !== false) arr.push('收银')
+  if (tr.allowWaiter !== false) arr.push('服务员')
+  if (tr.allowMember !== false) arr.push('会员')
+  return arr.join('/')
+}
 
 // 0.9.3 #12 支付方式计提：六个开关，只有店主能改；调完点保存才存（只影响以后新结清的单）
 const PAY_COMM_LABEL: Record<string, string> = { wx: '微信支付', ali: '支付宝', cash: '现金', groupon: '团购', memberPrincipal: '会员本金消费', memberGift: '会员赠送消费' }
@@ -140,20 +151,60 @@ function togglePayComm(k: string) {
           <view v-else class="k63-sm-card text-xs text-[#8E95A8]">还没有固定提成的酒</view>
         </view>
 
+        <!-- 1.0.6 #5b & #6 礼品券设置卡片（商品券 / 代金券，图形券卡展示） -->
+        <view v-if="memberOn && presetOn" class="space-y-2" data-qa="shop-rules-coupons">
+          <view class="flex items-center justify-between px-1">
+            <text class="text-[10.5px] text-[#8E95A8]">礼品券设置（可关联充值赠送或核销）</text>
+            <text v-if="owner" class="text-[10.5px] k63-c-peach" data-qa="shop-coupon-add" @click="openCouponTemplateModal(0, 1)">+ 添加礼券</text>
+          </view>
+          <view v-if="!couponTemplates.length" class="k63-sm-card py-4 text-center space-y-2">
+            <view class="text-xs text-[#8E95A8]">还没有礼品券，可建商品券或代金券</view>
+            <view v-if="owner" class="flex items-center justify-center gap-2">
+              <view class="as-btn px-3 py-1.5 rounded-full btn-silver text-[11px]" @click="openCouponTemplateModal(0, 1)">+ 商品券</view>
+              <view class="as-btn px-3 py-1.5 rounded-full btn-dark text-[11px] text-[#CFD6E6]" @click="openCouponTemplateModal(0, 2)">+ 代金券</view>
+            </view>
+          </view>
+          <view v-else class="grid grid-cols-2 gap-2">
+            <view
+              v-for="tpl in couponTemplates"
+              :key="tpl.id"
+              class="k63-sm-tier-card text-left space-y-1.5"
+              :class="tpl.enabled === false ? 'opacity-50' : ''"
+              @click="owner && openCouponTemplateModal(tpl.id, tpl.couponType)"
+            >
+              <view class="flex items-center justify-between gap-1">
+                <text class="k63-sm-tier-pill">{{ tpl.couponType === 2 ? '代金券' : '商品券' }}</text>
+                <text class="text-[9.5px] text-[#8E95A8]">{{ tpl.enabled === false ? '停用' : '余 ' + Math.max(0, (tpl.totalStock || 0) - (tpl.issuedCount || 0)) }}</text>
+              </view>
+              <view class="text-xs font-semibold text-[#F4F6FA] truncate">{{ tpl.name }}</view>
+              <view v-if="tpl.couponType === 2" class="font-mono-num text-[11px] k63-c-peach">抵 {{ fmt(tpl.faceValue) }} · 不计实收</view>
+              <view v-else class="text-[10.5px] text-[#CFD6E6] truncate">{{ tpl.productName || '关联商品券' }}</view>
+            </view>
+          </view>
+        </view>
+
+        <!-- 1.0.6 #5c/d/e/g/h 会员充值活动方案（不限档位数量，支持固定方案 + 按比例赠送 + 赠积分 + 礼券） -->
         <view v-if="!memberOn || presetOn" class="space-y-2" data-qa="shop-rules-presets">
           <view class="flex items-center justify-between px-1">
-            <text class="text-[10.5px] text-[#8E95A8]">会员充值快捷档位（防暗场手抖输错赠送）</text>
-            <text v-if="memberOn && owner && tiers.length < 6" class="text-[10.5px] k63-c-peach" data-qa="shop-preset-add" @click="openEditTopupTierModal(-1)">+ 新增档位</text>
+            <text class="text-[10.5px] text-[#8E95A8]">会员充值快捷方案（不限数量 · 支持按比例/赠积分/礼券）</text>
+            <text v-if="memberOn && owner" class="text-[10.5px] k63-c-peach" data-qa="shop-preset-add" @click="openEditTopupTierModal(-1)">+ 新增方案</text>
           </view>
           <view v-if="!memberOn" class="k63-sm-card text-xs text-[#8E95A8]" data-qa="shop-rules-member-off">未开通</view>
           <view v-else class="grid grid-cols-2 gap-2">
-            <view v-for="(tr, i) in tiers" :key="tr.principal" class="k63-sm-tier-card text-left space-y-1" :data-qa="'shop-preset-' + tr.principal" @click="owner && openEditTopupTierModal(i)">
-              <view class="flex items-center justify-between">
-                <text class="k63-sm-tier-pill">{{ tr.tag || '第 ' + (i + 1) + ' 档' }}</text>
-                <text v-if="owner" class="text-[10px] text-[#8E95A8]">改 ›</text>
+            <view v-for="(tr, i) in tiers" :key="(tr.id || i) + '-' + tr.principal" class="k63-sm-tier-card text-left space-y-1" :data-qa="'shop-preset-' + tr.principal" @click="owner && openEditTopupTierModal(i)">
+              <view class="flex items-center justify-between gap-1">
+                <text class="k63-sm-tier-pill truncate">{{ planTitle(tr, i) }}</text>
+                <text v-if="owner" class="text-[10px] text-[#8E95A8] shrink-0">改 ›</text>
               </view>
-              <view class="font-mono-num text-[16px] font-semibold text-[#F4F6FA]">充 {{ fmt(tr.principal) }}</view>
-              <view class="font-mono-num text-[11px] k63-c-peach">送 {{ fmt(tr.gift) }} · 到账 {{ fmt(tr.principal + tr.gift) }}</view>
+              <template v-if="tr.presetType === 2">
+                <view class="font-mono-num text-[14px] font-semibold text-[#F4F6FA]">满 {{ fmt(tr.minAmount || 0) }}{{ tr.maxAmount ? '~' + fmt(tr.maxAmount) : '+' }}</view>
+                <view class="font-mono-num text-[11px] k63-c-peach">按比例送 {{ bpPct(tr.giftRateBp || 0) }}%{{ tr.pointsRateBp ? ' · 积 ' + bpPct(tr.pointsRateBp) + '%' : '' }}</view>
+              </template>
+              <template v-else>
+                <view class="font-mono-num text-[16px] font-semibold text-[#F4F6FA]">充 {{ fmt(tr.principal) }}</view>
+                <view class="font-mono-num text-[11px] k63-c-peach">送 {{ fmt(tr.gift) }}{{ tr.giftPoints > 0 ? ' · +' + tr.giftPoints + '分' : '' }}</view>
+              </template>
+              <view class="text-[9.5px] text-[#7D8498] truncate">{{ planChannels(tr) }}{{ (tr.giftTemplates && tr.giftTemplates.length) ? ' · 赠礼券×' + tr.giftTemplates.length : '' }}</view>
             </view>
           </view>
         </view>

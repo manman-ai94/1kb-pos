@@ -60,6 +60,17 @@ public class BarPromoDO extends BaseDO {
     private String startTime;
     /** 几点结束。比开始早就是跨过半夜 */
     private String endTime;
+    /** 1.0.6 #10 活动有效日期区间（可空=长期有效） */
+    private java.time.LocalDate validStartDate;
+    private java.time.LocalDate validEndDate;
+    /** 1.0.6 #10 参与渠道：扫码点单 / 收银台 */
+    private Boolean allowScan;
+    private Boolean allowCashier;
+    /** 1.0.6 #10 (Boss 2A) 是否与会员优惠同享（默认 false 互斥防亏本） */
+    private Boolean stackWithMember;
+    /** 1.0.6 #10 收银台 / 扫码点单自动参与折扣 */
+    private Boolean autoApplyCashier;
+    private Boolean autoApplyScan;
     private Boolean enabled;
     /**
      * 哪些岗位能用：存岗位编号。空着或者是空列表就是只有店主能用；没分岗位的人一律不能用；店主都能用。

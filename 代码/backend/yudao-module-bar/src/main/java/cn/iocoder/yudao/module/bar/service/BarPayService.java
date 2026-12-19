@@ -318,11 +318,15 @@ public class BarPayService {
         q.setMinSpend(nz(order.getMinSpend()));
         q.setMinWaived(Boolean.TRUE.equals(order.getMinWaived()));
         q.setMinDiff(minDiff);
+        int rawPayable = payable(total, setPart, q.getDiscountRate(), q.getReduceAmount(), q.getPromoOff(), q.getMemberPriceOff(), q.isWipeZero(), grouponOff);
+        // 1.0.6 #6 财务红线：会员代金券纯优惠抵扣（仅扣单点应付，不抵团购，绝不计入实收！）
+        int voucherOff = Math.min(Math.max(0, rawPayable - setPart), nz(order.getVoucherDiscountAmount()));
+        q.setVoucherOff(voucherOff);
         if (settled && order.getPayAmount() != null) {
             // 已经结清的单，应收以结清那一刻记下的为准（团购优惠跟它一起定死）
             q.setPayable(order.getPayAmount());
         } else {
-            q.setPayable(payable(total, setPart, q.getDiscountRate(), q.getReduceAmount(), q.getPromoOff(), q.getMemberPriceOff(), q.isWipeZero(), grouponOff) + minDiff);
+            q.setPayable(Math.max(setPart, rawPayable - voucherOff) + minDiff);
         }
         // 优惠是打折、减免、预设优惠、抹零四样；团购优惠单独一样（低消补差不是优惠，先拿掉再算）
         q.setDiscount(total - (q.getPayable() - minDiff) - grouponOff);
@@ -587,8 +591,8 @@ public class BarPayService {
             long newAfter = Math.max(0L, (long) afterRate - amt);
             permService.requireDiscount(normal, rate, amt, newAfter);
         }
-        // 校验抹零后不会导致待付为负（超收），同时考虑低消补差、会员价（清活动后真实值）与团购实付口径
-        int newNormalPayable = normalPayable(nz(order.getTotalAmount()) - setPart, rate, amt, 0, effMemberOff, false);
+        // 校验抹零后不会导致待付为负（超收），同时考虑低消补差、会员价（清活动后真实值）、门店代金券与团购实付口径
+        int newNormalPayable = Math.max(0, normalPayable(nz(order.getTotalAmount()) - setPart, rate, amt, 0, effMemberOff, false) - nz(order.getVoucherDiscountAmount()));
         int minDiff = quote(order).getMinDiff();
         if (newNormalPayable + minDiff < normalPaid(order)) {
             throw exception(PAY_DISCOUNT_INVALID, "抹零金额不能大于当前待付金额");
@@ -2438,7 +2442,7 @@ public class BarPayService {
     private ServiceException overpaidAfterChange(BarOrderDO order, Quote q) {
         int voucherPrice = couponQuery.activeVouchers(order.getId()).stream().mapToInt(v -> nz(v.getAmount())).sum();
         int normalPaid = q.getPaid() - q.getGrouponPaid();
-        int nw = normalPayable(q.getTotal() - q.getGrouponAmount(), q.getDiscountRate(), q.getReduceAmount(), q.getPromoOff(), q.getMemberPriceOff(), q.isWipeZero());
+        int nw = Math.max(0, normalPayable(q.getTotal() - q.getGrouponAmount(), q.getDiscountRate(), q.getReduceAmount(), q.getPromoOff(), q.getMemberPriceOff(), q.isWipeZero()) - q.getVoucherOff());
         // 单点部分只收了代金券：售价都抵不满了，只能先退券
         if (voucherPrice > 0 && normalPaid - voucherPrice <= 0) {
             return exception(GROUPON_VOUCHER_UNCOVERED, yuan(voucherPrice), yuan(nw));
@@ -3974,6 +3978,8 @@ public class BarPayService {
         /** 1.0.5 Batch 4A（3A）：启用动态会员价绑定的会员卡 ID 及会员价优惠总额（分） */
         private Long memberPriceCardId;
         private int memberPriceOff;
+        /** 1.0.6 #6 会员代金券纯优惠抵扣（分，绝不计入实收） */
+        private int voucherOff;
         /** 抹零。只抹单点部分 */
         private boolean wipeZero;
         /** 优惠 = 打折 + 减免 + 预设优惠 + 抹零（= 单点部分 − 单点应收），团购优惠不算在里面 */

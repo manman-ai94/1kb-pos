@@ -439,6 +439,10 @@ export function calcCheckoutMetrics() {
       persistedPaid: (sb.partialPaid || 0) + linkedT.subBills.reduce((s: number, x: any) => s + (x.partialPaid || 0), 0),
       depositRefund: yuan(overDeposit(info) + overDeposit(P.link)),
       wipeAmount: yuan((info.reduceAmount || 0) + (P.link.reduceAmount || 0)),
+      voucherOff: yuan((info.voucherOff || 0) + (P.link.voucherOff || 0)),
+      redeemedVouchers: (info.redeemedVouchers || []).map((v: any) => ({
+        couponId: v.couponId, code: v.code || '', name: v.name || '', discount: yuan(v.actualDiscount || 0),
+      })),
     }
   }
   if (state.checkout.splitMode) {
@@ -462,7 +466,7 @@ export function calcCheckoutMetrics() {
       : 0
     const batchPaid = yuan(batchPaidFen)
     const batchRem = Math.max(0, Math.round((raw - batchPaid) * 100) / 100)
-    return { t, sb, isSingleSubBill: t.subBills.length === 1, linkedT: null, activeItems, groupItems: pickedGroups, groupDue: splitGroupDue, normalRaw: raw, normalDue: Math.max(0, Math.min(batchRem, yuan(info.normalDue))), minDiff: 0, depositDeduct: 0, persistedPaid: batchPaid, depositRefund: 0, wipeAmount: yuan(info.reduceAmount || 0) }
+    return { t, sb, isSingleSubBill: t.subBills.length === 1, linkedT: null, activeItems, groupItems: pickedGroups, groupDue: splitGroupDue, normalRaw: raw, normalDue: Math.max(0, Math.min(batchRem, yuan(info.normalDue))), minDiff: 0, depositDeduct: 0, persistedPaid: batchPaid, depositRefund: 0, wipeAmount: yuan(info.reduceAmount || 0), voucherOff: yuan(info.voucherOff || 0), redeemedVouchers: (info.redeemedVouchers || []).map((v: any) => ({ couponId: v.couponId, code: v.code || '', name: v.name || '', discount: yuan(v.actualDiscount || 0) })) }
   }
   return {
     t, sb, isSingleSubBill: t.subBills.length === 1, linkedT: null, activeItems, groupItems,
@@ -470,7 +474,8 @@ export function calcCheckoutMetrics() {
     // 预订定金：到店时已经记成这张单的一笔收款，这里单列成"定金抵消"；比消费多的那一截结清时退回去
     // "本单已分开实收"只说先收一部分的钱：按品付掉的、客人扫码自付的那几行已经不在未付明细里了，不能在这里再减一遍
     // （Gemini 验收第 1 项：A1 未付 ¥1,328、中间又扣一行 −¥88、底下还是 ¥1,328）。跟桌台上算的是同一个数
-    minDiff: yuan(info.minDiff), depositDeduct: yuan(info.deposit), persistedPaid: sb.partialPaid || 0, depositRefund: yuan(overDeposit(info)), wipeAmount: yuan(info.reduceAmount || 0),
+    minDiff: yuan(info.minDiff), depositDeduct: yuan(info.deposit), persistedPaid: sb.partialPaid || 0, depositRefund: yuan(overDeposit(info)), wipeAmount: yuan(info.reduceAmount || 0), voucherOff: yuan(info.voucherOff || 0),
+    redeemedVouchers: (info.redeemedVouchers || []).map((v: any) => ({ couponId: v.couponId, code: v.code || '', name: v.name || '', discount: yuan(v.actualDiscount || 0) })),
   }
 }
 

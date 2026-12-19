@@ -208,6 +208,13 @@ public class BarPromoController {
                 : Arrays.stream(p.getDays().split(",")).map(String::trim).map(Integer::parseInt).toList());
         vo.setStartTime(p.getStartTime());
         vo.setEndTime(p.getEndTime());
+        vo.setValidStartDate(p.getValidStartDate());
+        vo.setValidEndDate(p.getValidEndDate());
+        vo.setAllowScan(p.getAllowScan() == null || p.getAllowScan());
+        vo.setAllowCashier(p.getAllowCashier() == null || p.getAllowCashier());
+        vo.setStackWithMember(Boolean.TRUE.equals(p.getStackWithMember()));
+        vo.setAutoApplyCashier(Boolean.TRUE.equals(p.getAutoApplyCashier()));
+        vo.setAutoApplyScan(Boolean.TRUE.equals(p.getAutoApplyScan()));
         vo.setEnabled(Boolean.TRUE.equals(p.getEnabled()));
         vo.setPositionIds(p.getPositionIds() == null ? List.of() : p.getPositionIds());
         vo.setRuleText(BarPromoService.ruleText(p));
@@ -231,6 +238,13 @@ public class BarPromoController {
         in.setDays(vo.getDays() == null ? null : vo.getDays().stream().map(String::valueOf).collect(Collectors.joining(",")));
         in.setStartTime(vo.getStartTime());
         in.setEndTime(vo.getEndTime());
+        in.setValidStartDate(vo.getValidStartDate());
+        in.setValidEndDate(vo.getValidEndDate());
+        in.setAllowScan(vo.getAllowScan());
+        in.setAllowCashier(vo.getAllowCashier());
+        in.setStackWithMember(vo.getStackWithMember());
+        in.setAutoApplyCashier(vo.getAutoApplyCashier());
+        in.setAutoApplyScan(vo.getAutoApplyScan());
         in.setPositionIds(vo.getPositionIds());
         return in;
     }
@@ -259,6 +273,13 @@ public class BarPromoController {
         private List<Integer> days;
         private String startTime;
         private String endTime;
+        private java.time.LocalDate validStartDate;
+        private java.time.LocalDate validEndDate;
+        private Boolean allowScan;
+        private Boolean allowCashier;
+        private Boolean stackWithMember;
+        private Boolean autoApplyCashier;
+        private Boolean autoApplyScan;
         private Boolean enabled;
         /** 哪些岗位能用（岗位编号）。空的是仅店主 */
         private List<Long> positionIds;
@@ -307,6 +328,13 @@ public class BarPromoController {
         private List<Integer> days;
         private String startTime;
         private String endTime;
+        private java.time.LocalDate validStartDate;
+        private java.time.LocalDate validEndDate;
+        private Boolean allowScan;
+        private Boolean allowCashier;
+        private Boolean stackWithMember;
+        private Boolean autoApplyCashier;
+        private Boolean autoApplyScan;
         /** 哪些岗位能用（岗位编号）。新建时不传是当时所有的岗位；改的时候不传是不变；[] 是仅店主。最多 100 个（一家店用不到这么多岗位） */
         @Size(max = 100, message = "适用岗位最多 100 个")
         private List<Long> positionIds;
