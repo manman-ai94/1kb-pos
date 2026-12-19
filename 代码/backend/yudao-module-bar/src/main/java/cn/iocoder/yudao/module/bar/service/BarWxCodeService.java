@@ -23,6 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.GUEST_WX_CODE_INVALID;
 import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.TABLE_NOT_EXISTS;
 
 /**
@@ -79,6 +80,8 @@ public class BarWxCodeService {
 
     @Resource
     private BarTableMapper tableMapper;
+    @Resource
+    private org.springframework.core.env.Environment environment;
 
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
 
@@ -94,6 +97,51 @@ public class BarWxCodeService {
 
     private boolean configured() {
         return appId != null && !appId.isBlank() && appSecret != null && !appSecret.isBlank();
+    }
+
+    /** 1.0.0 Batch 1：客人小程序扫码真支付换取 openid（调微信 sns/jscode2session；绝不记录 session_key 与 AppSecret） */
+    public String jscode2OpenId(String jsCode) {
+        if (jsCode == null || jsCode.isBlank()) {
+            return null;
+        }
+        String clean = jsCode.trim();
+        // 本机/体验模拟测试凭证：仅 local/tiyan 且未配置真实 AppSecret 时透传 mock_openid:，生产环境绝对禁止
+        boolean devEnv = environment != null && environment.acceptsProfiles(org.springframework.core.env.Profiles.of("local", "tiyan"));
+        if (devEnv && !configured() && clean.startsWith("mock_openid:") && clean.length() > 12) {
+            return clean.substring("mock_openid:".length());
+        }
+        if (!configured()) {
+            throw exception(GUEST_WX_CODE_INVALID);
+        }
+        String base = base();
+        String url = base + "/sns/jscode2session?appid=" + URLEncoder.encode(appId.trim(), StandardCharsets.UTF_8)
+                + "&secret=" + URLEncoder.encode(appSecret.trim(), StandardCharsets.UTF_8)
+                + "&js_code=" + URLEncoder.encode(clean, StandardCharsets.UTF_8)
+                + "&grant_type=authorization_code";
+        try {
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .timeout(Duration.ofSeconds(8))
+                    .GET()
+                    .build();
+            HttpResponse<String> resp = http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            JsonNode json = resp.body() == null ? null : JsonUtils.parseTreeQuietly(resp.body());
+            JsonNode openid = json == null ? null : json.get("openid");
+            if (openid == null || !openid.isTextual() || openid.asText().isBlank()) {
+                int err = json == null || json.get("errcode") == null ? -1 : json.get("errcode").asInt(-1);
+                log.warn("微信 jscode2session 失败：HTTP {}，errcode={}", resp.statusCode(), err);
+                throw exception(GUEST_WX_CODE_INVALID);
+            }
+            return openid.asText().trim();
+        } catch (cn.iocoder.yudao.framework.common.exception.ServiceException se) {
+            throw se;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw exception(GUEST_WX_CODE_INVALID);
+        } catch (Exception e) {
+            log.warn("微信 jscode2session 请求异常：{}", e.getClass().getSimpleName());
+            throw exception(GUEST_WX_CODE_INVALID);
+        }
     }
 
     /** release、trial、develop 之外的一律当 release */

@@ -1246,6 +1246,32 @@ public class BarPayService {
         });
     }
 
+    /** 1.0.0 Batch 1：通道已确认关单（CLOSED）后的本地待付单原子取消（不重复调通道 close；非待付状态静默跳过） */
+    public boolean cancelPendingAfterChannelClosed(Long paymentId) {
+        BarPaymentDO asked = paymentId == null ? null : paymentMapper.selectById(paymentId);
+        if (asked == null || asked.getStatus() != BarPaymentDO.STATUS_PENDING) {
+            return false;
+        }
+        Long orderId = asked.getOrderId();
+        return Boolean.TRUE.equals(cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() ->
+                transactionTemplate.execute(tx -> {
+                    BarOrderDO order = orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
+                            .eq(BarOrderDO::getId, orderId).last("FOR UPDATE"));
+                    if (order == null || order.getStatus() != BarOrderDO.STATUS_OPEN) {
+                        return false;
+                    }
+                    BarPaymentDO payment = paymentMapper.selectById(paymentId);
+                    if (payment == null || payment.getStatus() != BarPaymentDO.STATUS_PENDING) {
+                        return false;
+                    }
+                    BarPaymentDO update = new BarPaymentDO();
+                    update.setId(paymentId);
+                    update.setStatus(BarPaymentDO.STATUS_CANCELED);
+                    paymentMapper.updateById(update);
+                    return true;
+                })));
+    }
+
     /**
      * 不差钱了，点结清：应收是 0 的单（比如全免了），反结账中改到正好的单。
      * 单点多收着报"多收了 X 元，先退款"；有套餐还没收券报"双人特调 还没收券"；还差钱报"还差 X 元没收"。clearTable：结清并清台

@@ -64,6 +64,8 @@ public class BarShopController {
     private BarStaffService staffService;
     @Resource
     private cn.iocoder.yudao.module.bar.service.BarPayCommissionService payCommissionService;
+    @Resource
+    private cn.iocoder.yudao.module.bar.service.BarPayChannelService payChannelService;
 
     @GetMapping("/me")
     @Operation(summary = "我是谁、在哪家店、是不是店主、能做什么、要不要先改密码")
@@ -104,6 +106,8 @@ public class BarShopController {
         vo.setBizDate(bizDayService.today().toString());
         vo.setAutoClearAfterPay(shopSettingService.autoClearAfterPay());
         vo.setUnpaidCancelMinutes(shopSettingService.unpaidCancelMinutes());
+        vo.setOrphanCount((perms.isOwner() || perms.isCanRefund() || perms.isCanAdmin())
+                ? payChannelService.pendingOrphanCountForCurrentShop() : 0L);
         return success(vo);
     }
 
@@ -231,6 +235,8 @@ public class BarShopController {
         private Boolean autoClearAfterPay;
         /** 0.9.6 #4 未结订单超时自动取消分钟数（0=关闭，默认 10） */
         private Integer unpaidCancelMinutes;
+        /** 1.0.0 Batch 1（2A）：本店待原路退回的孤儿单数量（老板/有退款权店长可见，供工作台显著提醒） */
+        private Long orphanCount;
     }
 
     /** 门店设置。金额单位是分 */

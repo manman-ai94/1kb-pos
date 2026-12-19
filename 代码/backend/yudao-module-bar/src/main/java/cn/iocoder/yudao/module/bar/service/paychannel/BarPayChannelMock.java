@@ -66,6 +66,11 @@ public class BarPayChannelMock implements BarPayChannel {
     }
 
     @Override
+    public boolean isRealChannel() {
+        return false;
+    }
+
+    @Override
     public String notReadyReason() {
         return fakePay ? null : "这里没开模拟到账，模拟通道用不了";
     }
@@ -124,7 +129,8 @@ public class BarPayChannelMock implements BarPayChannel {
         }
         JsonNode m = json.get("method");
         Integer method = m != null && m.isIntegralNumber() && (m.intValue() == 1 || m.intValue() == 2) ? m.intValue() : null;
-        return new Notify(payNo, tradeNo, amount.intValue(), status, method);
+        String subMchId = text(json, "subMchId");
+        return new Notify(payNo, tradeNo, amount.intValue(), status, method, subMchId);
     }
 
     @Override
@@ -182,8 +188,27 @@ public class BarPayChannelMock implements BarPayChannel {
 
     @Override
     public QueryResult query(String payNo) {
+        return query(payNo, RouteContext.of(code()));
+    }
+
+    @Override
+    public QueryResult query(String payNo, RouteContext route) {
         requireReady();
         probe.called("query", payNo);
+        BarPayChannelMockProbe.Plan plan = probe.take("query", payNo);
+        if (plan != null) {
+            switch (plan.mode()) {
+                case "paid" -> {
+                    int amt = plan.delayMs() > 0 ? plan.delayMs() : 0;
+                    return new QueryResult(payNo, "MOCKQUERY" + payNo.substring(1), amt > 0 ? amt : null, Status.SUCCESS, 1);
+                }
+                case "closed" -> {
+                    return new QueryResult(payNo, null, null, Status.CLOSED, null);
+                }
+                case "unknown" -> throw exception(PAY_CHANNEL_CLOSE_UNKNOWN);
+                default -> pause(plan.delayMs());
+            }
+        }
         // 没有对面可问：永远是"还没付"。模拟的到账靠"模拟客人已扫码"按钮，或者打到账通知入口
         return new QueryResult(payNo, null, null, Status.PENDING, null);
     }

@@ -403,6 +403,14 @@ yudao:
       - /admin-api/system/user/profile/**
       - /admin-api/system/auth/**
     ignore-tables:
+      - bar_pay_merchant_route
+      - bar_agent
+      - bar_agent_bind
+      - bar_agent_ledger_daily
+      - bar_agent_payout
+      - bar_onboarding_draft
+      - bar_merchant_apply
+      - bar_sensitive_file
     ignore-caches:
       - user_role_ids
       - permission_menu_ids

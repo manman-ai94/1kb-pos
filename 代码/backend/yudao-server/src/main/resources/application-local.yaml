@@ -311,3 +311,7 @@ justauth:
 
 # 酒吧收银：模拟"客人已经扫码付了"的开关不放在任何打包进程序的配置文件里（代码里默认是关的）。
 # 本机要用时，在 代码/.env.local 里写 BAR_FAKE_PAY=true，由 scripts/start-backend.sh 在启动时传进来。
+bar:
+  auth:
+    # 本机全量 780+ 自动化测试集中从 127.0.0.1 连续跑错密码用例：放宽单 IP 阈值（单账号+IP 仍严格 5 次锁），生产默认 60
+    login-max-fail-per-ip: 500

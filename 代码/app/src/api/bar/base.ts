@@ -284,6 +284,10 @@ export const SHIFT_CHANGED = 1100008007
 export const SHIFT_BUSY = 1100008009
 /** "操作编号重复了，刷新后再试"：同一个操作编号换了参数。刷新页面、换一个新编号 */
 export const REQUEST_ID_REUSED = 1100017001
+/** 1.0.0 Batch 1：支付非待付/预付已取消/支付参数已过期或付款人变更（前端须重置 rid 重新下单） */
+export const PAYMENT_NOT_PENDING = 1100005007
+export const PREPAY_CANCEL_INVALID = 1100050011
+export const PAY_PAYLOAD_MISMATCH = 1100051009
 /** "刚并了台，刷新后再点"：点出品时，这一轮刚被并到别的单上。重新取一遍桌台和这张单 */
 export const BATCH_MOVED = 1100004043
 // 要点两下确认的（整改 D）：第一次不带 confirmReplace 调，换掉的是别的优惠时后端回下面两个编号之一，

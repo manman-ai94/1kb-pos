@@ -10,6 +10,7 @@ defineOptions({ options: { virtualHost: true } })
 // - 所有卡片支持老板自行勾选显隐（不勾选即隐藏）
 import { computed, onMounted, ref } from 'vue'
 import PulseChart from '../PulseChart.vue'
+import OrphanAlertBanner from '../components/OrphanAlertBanner.vue'
 import { live, saveDashboardCardConfig, reloadCurrentDashboardCards } from '../live'
 import { me } from '@/utils/session'
 import { state as coreState, tmp as coreTmp, fmt, showToast } from '../core'
@@ -334,6 +335,9 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
         <view v-for="r in V63_RANGES" :key="r.id" class="k63-range-pill" :class="state.bossRange === r.id ? 'k63-range-pill-on' : ''" :data-qa="'boss-range-' + r.id" @click="selectV63Range(r.id)">{{ r.l }}</view>
       </view>
     </view>
+
+    <!-- 1.0.0 Batch 1（2A）：本店孤儿单异常收款显著告警与二次确认原路退回 -->
+    <OrphanAlertBanner v-if="live.on" />
 
     <!-- 1. Hero 营收与渠道：营业额=微信+支付宝+现金+团购+会员消费；今日充值点击看支付方式明细；渠道卡右下角显示未结 -->
     <view v-if="showCard('hero')" class="k63-hero">

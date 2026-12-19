@@ -1087,8 +1087,8 @@ public class BarOrderService {
         if (paidNet(order) > 0) {
             voucherFit.fit(order);
         }
-        // 0.9.6 P1-3：若定金/低消预收已全额覆盖本次先付下单（整单 remaining <= 0），同事务立即释放出吧台票，防止 10 分钟后误自动取消
-        if (isPrepay) {
+        // 0.9.6 P1-3 + 1.0.0 Helium P0-#2：店员先付下单若已被定金覆盖则立释出票；客人自助扫码(selfOrder)严禁动用桌台定金免费自动出票
+        if (isPrepay && !selfOrder) {
             payService.releasePrepayBatches(order);
         }
         return batch.getId();
@@ -1555,12 +1555,17 @@ public class BarOrderService {
 
     /** 手动取消未结（未出票）批次：锁单校验无在途支付、无已收款/已核团购券、无待审，原子作废不记退品损耗 */
     public void cancelPrepayBatch(Long batchId) {
-        cancelPrepayBatchInternal(batchId, false);
+        cancelPrepayBatchInternal(batchId, false, false);
     }
 
     /** 定时任务或惰性清理调用：到期未结批次原子取消（若已被付清、有在途扫码、或已收到钱则静默跳过，绝不误杀） */
     public boolean cancelPrepayBatchIfExpired(Long batchId) {
-        return cancelPrepayBatchInternal(batchId, true);
+        return cancelPrepayBatchInternal(batchId, true, true);
+    }
+
+    /** 1.0.0 Batch 1（Helium P1-#8）：通道确认关单后精准取消对应未结批次（不受 unpaidCancelMinutes=0 或未达批次超时约束，仍严守无已付/无待付/无待审校验） */
+    public boolean cancelPrepayBatchAfterChannelClosed(Long batchId) {
+        return cancelPrepayBatchInternal(batchId, true, false);
     }
 
     /** 本租户惰性清理到期未结批次（游标分页 + 跳过即移出队头，防饥饿） */
@@ -1585,7 +1590,7 @@ public class BarOrderService {
                     afterId = b.getId();
                 }
                 try {
-                    if (cancelPrepayBatchInternal(b.getId(), true)) {
+                    if (cancelPrepayBatchInternal(b.getId(), true, false)) {
                         canceled++;
                     }
                 } catch (Exception ignored) {}
@@ -1747,7 +1752,7 @@ public class BarOrderService {
                 .set(BarOrderBatchDO::getPrepayExpireAt, nextExpireAt));
     }
 
-    private boolean cancelPrepayBatchInternal(Long batchId, boolean autoTimeout) {
+    private boolean cancelPrepayBatchInternal(Long batchId, boolean autoTimeout, boolean requireExpired) {
         if (batchId == null) {
             if (autoTimeout) return false;
             throw exception(BATCH_NOT_EXISTS);
@@ -1771,7 +1776,7 @@ public class BarOrderService {
                 if (autoTimeout) return false;
                 throw exception(PREPAY_CANCEL_INVALID);
             }
-            if (autoTimeout && (batch.getPrepayExpireAt() == null || batch.getPrepayExpireAt().isAfter(LocalDateTime.now()))) {
+            if (autoTimeout && requireExpired && (batch.getPrepayExpireAt() == null || batch.getPrepayExpireAt().isAfter(LocalDateTime.now()))) {
                 return false;
             }
             if (order.getStatus() != BarOrderDO.STATUS_OPEN) {
@@ -1942,6 +1947,25 @@ public class BarOrderService {
                                 .set(BarLiveEventDO::getHandledBy, SecurityFrameworkUtils.getLoginUserId())
                                 .set(BarLiveEventDO::getHandledAt, LocalDateTime.now()));
                     }
+                }
+            }
+            // 1.0.0 Batch 1（客人真支付弃单防幽灵空台 + Helium P1-#14 严禁误撤店员开的未指定营销桌）：
+            // 仅当本单为客人自助开台（selfOpened=true）且为无人认领主单、取消后整单无任何有效酒水/收款/其他批次/拼台时才原子撤台
+            if (Boolean.TRUE.equals(batch.getSelfOrder()) && Boolean.TRUE.equals(order.getSelfOpened())
+                    && order.getStaffId() == null && order.getOpenKey() != null
+                    && (order.getSubNo() == null || order.getSubNo() == 0)) {
+                List<BarOrderBatchDO> allBatches = batchMapper.selectList(BarOrderBatchDO::getOrderId, order.getId());
+                int liveCount = allBatches.stream().mapToInt(b -> nz(b.getItemCount())).sum();
+                boolean hasOtherActiveBatch = allBatches.stream().anyMatch(b -> !b.getId().equals(batchId)
+                        && !Boolean.TRUE.equals(b.getPrepayCanceled()) && nz(b.getItemCount()) > 0);
+                long otherSubs = orderMapper.selectCount(new LambdaQueryWrapperX<BarOrderDO>()
+                        .eq(BarOrderDO::getTableId, order.getTableId())
+                        .ne(BarOrderDO::getId, order.getId())
+                        .isNotNull(BarOrderDO::getOpenKey));
+                long prevLinked = orderMapper.selectCount(BarOrderDO::getNextOrderId, order.getId());
+                if (liveCount == 0 && !hasOtherActiveBatch && paidNet(order) == 0 && otherSubs == 0 && prevLinked == 0
+                        && voidApprovalService.pendingOfOrder(order.getId()).isEmpty()) {
+                    closeOrder(order.getId(), BarOrderDO.STATUS_CANCELED, null, null);
                 }
             }
             return true;

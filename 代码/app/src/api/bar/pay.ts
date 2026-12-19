@@ -627,3 +627,31 @@ export const getCashCalls = () => request<CashCall[]>('GET', '/bar/pay/cash-call
 /** 吧台确认现金入箱：收这张单现在还差的数（现金），收齐就结清、桌子空出来。回收了多少分。要能经手现金 */
 export const cashConfirm = (id: number, requestId?: string, expectedAmount?: number) => request<number>('POST', '/bar/pay/cash-confirm', { id, expectedAmount: expectedAmount != null ? expectedAmount : undefined, requestId: requestId || undefined })
 export const cashCallCancel = (id: number) => request<boolean>('POST', '/bar/pay/cash-call-cancel', { id })
+
+// ---------- 1.0.0 Batch 1（2A）：本店孤儿单提醒与一键原路退回 ----------
+export interface PayOrphan {
+  id: number
+  tenantId: number
+  shopName?: string | null
+  tableNo?: string | null
+  txnNo: string
+  channel: string
+  subMchId?: string | null
+  orderId?: number | null
+  paymentId?: number | null
+  amount: number
+  channelTradeNo?: string | null
+  note?: string | null
+  orphanRefundStatus: number
+  createTime?: number | string | null
+  lastNotifyAt?: number | string | null
+}
+export interface OrphanRefundResult {
+  payTxnId: number
+  refundTxnNo: string
+  channelRefundNo?: string | null
+  amount: number
+}
+export const getShopOrphans = (onlyPending = true) => request<PayOrphan[]>('GET', '/bar/pay/orphans', { onlyPending })
+export const refundShopOrphan = (payTxnId: number, reason?: string, requestId?: string) =>
+  request<OrphanRefundResult>('POST', '/bar/pay/orphan-refund', { payTxnId, reason: reason || undefined, requestId: requestId || undefined })

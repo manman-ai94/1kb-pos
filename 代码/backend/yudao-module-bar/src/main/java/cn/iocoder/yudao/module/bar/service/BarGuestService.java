@@ -72,7 +72,19 @@ public class BarGuestService {
     @Resource
     private BarPaymentMapper paymentMapper;
     @Resource
+    private BarOrderBatchMapper batchMapper;
+    @Resource
+    private BarPayChannelService channelService;
+    @Resource
+    private BarPayChannelRouteService routeService;
+    @Resource
+    private BarWxCodeService wxCodeService;
+    @Resource
+    private cn.iocoder.yudao.module.system.dal.mysql.user.AdminUserMapper adminUserMapper;
+    @Resource
     private org.springframework.transaction.support.TransactionTemplate transactionTemplate;
+    @Resource
+    private org.springframework.data.redis.core.StringRedisTemplate stringRedisTemplate;
 
     /** 拿桌码认出是哪家店的哪张桌，在这家店里做 work。桌码不对、桌子停用了，报"桌码不对" */
     public <T> T atTable(String token, java.util.function.Function<BarTableDO, T> work) {
@@ -150,8 +162,10 @@ public class BarGuestService {
                     m.setLastProductId(last.getProductId());
                 }
             }
-            // 客人自己下单付款：现在只有开着"模拟到账"的环境能点（没有真的支付通道）
-            m.setCanOrder(payService.isFakePayEnabled());
+            // 1.0.0 Batch 1：客人可自助下单条件 = 模拟到账开启 OR 门店已配置就绪的支付通道路由
+            Long tid = TenantContextHolder.getRequiredTenantId();
+            m.setCanOrder(payService.isFakePayEnabled()
+                    || routeService.isChannelReadyForShop(tid, BarPayMerchantRouteDO.SCENE_GUEST_MP));
             return m;
         });
     }
@@ -164,13 +178,27 @@ public class BarGuestService {
             int unpaid = 0;
             for (BarOrderDO o : ordersOn(table)) {
                 BarPayService.Quote q = payService.quote(o);
-                unpaid += Math.max(0, q.getRemaining() - q.getMinDiff());
+                int orderUnpaid = Math.max(0, q.getRemaining() - q.getMinDiff());
+                int hiddenPrepaySum = 0;
                 boolean settled = Integer.valueOf(BarOrderDO.STATUS_PAID).equals(o.getStatus());
+                // 1.0.0 Batch 1：过滤掉尚未付款的先付后出票（prepayPending）客人未付批次，绝不在未付前污染本桌账单与未结金额
+                Set<Long> unpaidPrepayBatches = new HashSet<>();
+                batchMapper.selectList(new LambdaQueryWrapperX<BarOrderBatchDO>()
+                        .eq(BarOrderBatchDO::getOrderId, o.getId())
+                        .eq(BarOrderBatchDO::getPrepayPending, true)
+                        .eq(BarOrderBatchDO::getPrepayCanceled, false))
+                        .forEach(bt -> unpaidPrepayBatches.add(bt.getId()));
                 for (BarOrderItemDO it : itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
                         .eq(BarOrderItemDO::getOrderId, o.getId()).orderByDesc(BarOrderItemDO::getId))) {
                     int kind = BarOrderItemDO.kindOf(it.getKind());
                     int left = nz(it.getQuantity()) - nz(it.getVoidQuantity());
                     if (kind == BarOrderItemDO.KIND_IN_SET || left <= 0) {
+                        continue;
+                    }
+                    if (it.getBatchId() != null && unpaidPrepayBatches.contains(it.getBatchId())
+                            && !Boolean.TRUE.equals(it.getPaidMark())) {
+                        int gQty = Math.min(nz(it.getGiftQuantity()), left);
+                        hiddenPrepaySum += Math.max(0, nz(it.getUnitPrice()) * (left - gQty) - nz(it.getPromoOff()));
                         continue;
                     }
                     int gift = Math.min(nz(it.getGiftQuantity()), left);
@@ -191,6 +219,7 @@ public class BarGuestService {
                     }
                     lines.add(l);
                 }
+                unpaid += Math.max(0, orderUnpaid - hiddenPrepaySum);
             }
             b.setLines(lines);
             b.setUnpaid(unpaid);
@@ -205,14 +234,21 @@ public class BarGuestService {
     // 这只是填技术栏。业绩归谁另算：有负责员工归他，没有就空着（客人自助），等店员认领这张桌再归认领的人。
 
     public OrderResult order(String token, List<BarOrderService.PlaceItem> items, String requestId, HttpServletRequest request) {
-        if (!payService.isFakePayEnabled()) {
-            throw exception(GUEST_PAY_NOT_READY);
-        }
+        return order(token, items, requestId, null, null, request);
+    }
+
+    /**
+     * 1.0.0 Batch 1：客人自己点单（先付后出）。
+     * - 当门店配置了显式支付路由、或非 fakePay 环境、或 payMode="channel" 时，走真通道异步闭环：
+     *   prepay=true 下单（未付前不出吧台票、不加销量、不刷任务）→ 调通道下单拿 mp/qr 参数 → 到账回调/查单补偿释放出票与任务；
+     * - 当纯 fakePay 体验模式且无门店路由时，保持原有当场模拟到账体验兼容既有测试。
+     */
+    public OrderResult order(String token, List<BarOrderService.PlaceItem> items, String requestId,
+                             String wxCode, String payMode, HttpServletRequest request) {
         if (items == null || items.isEmpty() || items.size() > 30) {
             throw exception(ORDER_ITEMS_EMPTY);
         }
         for (BarOrderService.PlaceItem it : items) {
-            // 客人只能点酒单上的酒：团购套餐要店员核券，不能挂起
             if (it == null || it.getProductId() == null || it.getGrouponId() != null) {
                 throw exception(PRODUCT_NOT_EXISTS);
             }
@@ -221,32 +257,34 @@ public class BarGuestService {
         }
         return atTable(token, table -> {
             Long tenantId = TenantContextHolder.getRequiredTenantId();
+            boolean useChannel = !payService.isFakePayEnabled()
+                    || "channel".equalsIgnoreCase(payMode)
+                    || routeService.hasExplicitEnabledRoute(tenantId, BarPayMerchantRouteDO.SCENE_GUEST_MP);
+            if (!useChannel && !payService.isFakePayEnabled()) {
+                throw exception(GUEST_PAY_NOT_READY);
+            }
+            if (useChannel && !routeService.isChannelReadyForShop(tenantId, BarPayMerchantRouteDO.SCENE_GUEST_MP)) {
+                throw exception(GUEST_PAY_NOT_READY);
+            }
             List<BarOrderDO> orders = ordersOn(table);
             BarOrderDO main = orders.stream().filter(o -> Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(o.getStatus())).findFirst()
                     .orElse(orders.isEmpty() ? null : orders.get(0));
             Long staffId = main == null ? null : main.getStaffId();
-            TenantDO shop = tenantService.getTenant(tenantId);
-            Long acting = staffId != null ? staffId : shop == null ? null : shop.getContactUserId();
+            Long acting = resolveActingUser(tenantId, staffId, null);
             if (acting == null) {
                 throw exception(GUEST_PAY_NOT_READY);
             }
+            String openId = (useChannel && wxCode != null && !wxCode.isBlank()) ? wxCodeService.jscode2OpenId(wxCode) : null;
             return asUser(acting, tenantId, request, () -> {
                 boolean wasEmpty = main == null;
                 Long orderId = wasEmpty ? orderService.openSelf(table.getId()) : main.getId();
                 Long batchId;
                 try {
                     batchId = cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
-                            () -> orderService.placeOrder(orderId, items, null, requestId, false, true));
+                            () -> orderService.placeOrder(orderId, items, null, requestId, false, true, useChannel));
                 } catch (RuntimeException e) {
-                    // 0.6.6 盘点时发现的：空台上扫码点单，这一轮没下成（酒刚沽清、下架、规格不对……），上面替客人开的台是另一个事务、
-                    // 已经落库了，桌子就白白变成"有人、待认领"的空单。这里把刚开的那张空单撤掉（撤台本身只撤得了没有酒、没收过钱的单：
-                    // 这一瞬间要是店员已经在这张单上点了东西，撤不掉就留着），再把原来的错报给客人
                     if (wasEmpty) {
-                        try {
-                            orderService.cancelOrder(orderId);
-                        } catch (RuntimeException ignored) {
-                            // 撤不掉就留着，不盖住原来的错
-                        }
+                        try { orderService.cancelOrder(orderId); } catch (RuntimeException ignored) {}
                     }
                     throw e;
                 }
@@ -258,12 +296,82 @@ public class BarGuestService {
                 r.setTableNo(table.getNo());
                 r.setNames(rows.stream().map(x -> x.getProductName() + (x.getSpecText() == null || x.getSpecText().isBlank() ? "" : "(" + x.getSpecText() + ")") + "×" + x.getQuantity()).toList());
                 r.setAmount(rows.stream().mapToInt(x -> nz(x.getUnitPrice()) * nz(x.getQuantity())).sum());
-                // 重试：这一轮已经付过了，原样回
                 if (!rows.isEmpty() && rows.stream().allMatch(x -> Boolean.TRUE.equals(x.getPaidMark()))) {
+                    r.setPaid(true);
                     return r;
                 }
-                Long payId = cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
-                        () -> payService.payItems(realOrderId, BarPaymentDO.METHOD_WECHAT, rows.stream().map(BarOrderItemDO::getId).toList(), null));
+                String payRid = requestId == null || requestId.isBlank() ? null : requestId.trim();
+                if (payRid != null && payRid.length() > 36) {
+                    payRid = payRid.substring(0, 36);
+                }
+                final String finalPayRid = payRid;
+                Long payId;
+                try {
+                    payId = cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
+                            () -> payService.payItems(realOrderId, BarPaymentDO.METHOD_WECHAT, rows.stream().map(BarOrderItemDO::getId).toList(), finalPayRid));
+                } catch (RuntimeException e) {
+                    // Helium P0-1：仅在非“操作编号重复/已有在途支付”时尝试安全清理（cancelPrepayBatchAfterChannelClosed 内部严守无待付/无已付）
+                    boolean skipCleanup = e instanceof cn.iocoder.yudao.framework.common.exception.ServiceException se
+                            && (REQUEST_ID_REUSED.getCode().equals(se.getCode()) || PAY_HAS_PENDING.getCode().equals(se.getCode()));
+                    if (!skipCleanup) {
+                        if (useChannel) {
+                            try { orderService.cancelPrepayBatchAfterChannelClosed(batchId); } catch (RuntimeException ignored) {}
+                        } else if (wasEmpty) {
+                            try { orderService.cancelOrder(orderId); } catch (RuntimeException ignored) {}
+                        }
+                    }
+                    throw e;
+                }
+                String staffName = staffId == null ? null : staffNameService.getNickname(staffId);
+                String list = rows.stream().limit(3).map(x -> x.getProductName() + " ×" + x.getQuantity())
+                        .collect(java.util.stream.Collectors.joining("、"))
+                        + (rows.size() > 3 ? " 等" + rows.size() + "样" : "");
+                if (useChannel) {
+                    Map<String, Object> meta = new LinkedHashMap<>();
+                    meta.put("kind", (wasEmpty || staffId == null) ? "order_empty" : "order_known");
+                    meta.put("fromTableId", table.getId());
+                    meta.put("tableNo", table.getNo());
+                    meta.put("refId", rows.isEmpty() ? null : rows.get(0).getId());
+                    if (wasEmpty || staffId == null) {
+                        meta.put("title", table.getNo() + " 空台扫码新单 " + yuan(r.getAmount()));
+                        meta.put("sub", list + " · 吧台已出单，请认领本桌");
+                    } else {
+                        int comm = estimateCommission(rows);
+                        meta.put("title", table.getNo() + " 扫码加单 " + yuan(r.getAmount()) + " · 吧台已出单");
+                        meta.put("sub", list + (comm > 0 ? " · 提成 +" + yuan(comm) : "") + " 归 " + staffName);
+                    }
+                    BarPayChannelService.OrderResult co;
+                    try {
+                        co = channelService.createGuestOrder(payId, openId, cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(meta));
+                    } catch (RuntimeException e) {
+                        // Helium P0-1：遇到“原单已存在/付款人变更/状态已变”绝不误杀原单；且仅当 cancelPending 明确成功才清理预付批次
+                        boolean keepExisting = e instanceof cn.iocoder.yudao.framework.common.exception.ServiceException se
+                                && (PAY_PAYLOAD_MISMATCH.getCode().equals(se.getCode())
+                                || PAYMENT_NOT_PENDING.getCode().equals(se.getCode())
+                                || PAY_CHANNEL_CHANGED.getCode().equals(se.getCode())
+                                || PAY_CHANNEL_IN_TX.getCode().equals(se.getCode()));
+                        if (!keepExisting) {
+                            boolean canceledOk = false;
+                            try {
+                                payService.cancelPending(payId);
+                                canceledOk = true;
+                            } catch (RuntimeException ignored) {
+                            }
+                            if (canceledOk) {
+                                try { orderService.cancelPrepayBatchAfterChannelClosed(batchId); } catch (RuntimeException ignored) {}
+                            }
+                        }
+                        throw e;
+                    }
+                    r.setPaid(false);
+                    r.setPaymentId(payId);
+                    r.setPayNo(co.getPayNo());
+                    r.setChannel(co.getChannel());
+                    r.setPayKind(co.getKind());
+                    r.setCodeContent(co.getCodeContent());
+                    r.setPayParams(co.getParams());
+                    return r;
+                }
                 try {
                     cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
                             () -> { payService.fakeConfirm(payId, BarPaymentDO.METHOD_WECHAT); return null; });
@@ -271,9 +379,8 @@ public class BarGuestService {
                     payService.cancelPending(payId);
                     throw e;
                 }
-                String staffName = staffId == null ? null : staffNameService.getNickname(staffId);
-                // 任务条上的字照原型："A1 扫码加单 ¥88 · 吧台已出单"、"桂花尼格罗尼 ×1 · 提成 +¥7 归 阿杰"
-                String list = rows.stream().map(x -> x.getProductName() + " ×" + x.getQuantity()).collect(java.util.stream.Collectors.joining("、"));
+                r.setPaid(true);
+                r.setPaymentId(payId);
                 if (wasEmpty || staffId == null) {
                     liveService.add(BarLiveEventDO.KIND_QR_EMPTY, table.getNo(), realOrderId, rows.isEmpty() ? null : rows.get(0).getId(),
                             table.getNo() + " 空台扫码新单 " + yuan(r.getAmount()), list + " · 吧台已出单，请认领本桌");
@@ -317,11 +424,23 @@ public class BarGuestService {
 
     public GiftResult gift(String token, String toTableNo, Long productId, boolean anonymous, String message, String requestId,
                            HttpServletRequest request) {
-        if (!payService.isFakePayEnabled()) {
-            throw exception(GUEST_PAY_NOT_READY);
-        }
+        return gift(token, toTableNo, productId, anonymous, message, requestId, null, null, request);
+    }
+
+    /** 1.0.0 Batch 1：跨桌赠酒支持真支付异步闭环（未付前 prepay=true 绝不污染受赠桌账单/低消/吧台任务） */
+    public GiftResult gift(String token, String toTableNo, Long productId, boolean anonymous, String message, String requestId,
+                           String wxCode, String payMode, HttpServletRequest request) {
         return atTable(token, from -> {
             Long tenantId = TenantContextHolder.getRequiredTenantId();
+            boolean useChannel = !payService.isFakePayEnabled()
+                    || "channel".equalsIgnoreCase(payMode)
+                    || routeService.hasExplicitEnabledRoute(tenantId, BarPayMerchantRouteDO.SCENE_GUEST_MP);
+            if (!useChannel && !payService.isFakePayEnabled()) {
+                throw exception(GUEST_PAY_NOT_READY);
+            }
+            if (useChannel && !routeService.isChannelReadyForShop(tenantId, BarPayMerchantRouteDO.SCENE_GUEST_MP)) {
+                throw exception(GUEST_PAY_NOT_READY);
+            }
             BarTableDO to = toTableNo == null ? null : tableMapper.selectOne(BarTableDO::getNo, toTableNo.trim());
             if (to == null || to.getId().equals(from.getId())) {
                 throw exception(GUEST_GIFT_TARGET);
@@ -331,18 +450,66 @@ public class BarGuestService {
                 throw exception(GUEST_GIFT_TARGET);
             }
             Long fromStaff = ordersOn(from).stream().map(BarOrderDO::getStaffId).filter(Objects::nonNull).findFirst().orElse(null);
-            TenantDO shop = tenantService.getTenant(tenantId);
-            Long acting = fromStaff != null ? fromStaff : target.getStaffId() != null ? target.getStaffId() : shop == null ? null : shop.getContactUserId();
+            Long acting = resolveActingUser(tenantId, fromStaff, target.getStaffId());
             if (acting == null) {
                 throw exception(GUEST_PAY_NOT_READY);
             }
+            String openId = (useChannel && wxCode != null && !wxCode.isBlank()) ? wxCodeService.jscode2OpenId(wxCode) : null;
             String fromLabel = anonymous ? "神秘邻桌" : from.getNo() + " 桌";
             String note = message == null || message.isBlank() ? "今晚开心" : message.trim().substring(0, Math.min(40, message.trim().length()));
+            // Helium P0-#3：真通道跨桌赠酒走独立支付意图（bar_pay_channel_txn），付款前绝不往受赠桌 B2 落批次/明细/待付单，彻底杜绝恶意锁死邻桌结账
+            if (useChannel) {
+                BarProductDO prod = productId == null ? null : productMapper.selectById(productId);
+                if (prod == null) {
+                    throw exception(PRODUCT_NOT_EXISTS);
+                }
+                if (!Integer.valueOf(BarProductDO.STATUS_ON_SALE).equals(prod.getStatus())) {
+                    throw exception(PRODUCT_NOT_ON_SALE);
+                }
+                int priceFen = nz(prod.getPrice());
+                if (priceFen <= 0) {
+                    throw exception(PAY_NOTHING_TO_PAY);
+                }
+                String giftRid = requestId == null || requestId.isBlank() ? null : requestId.trim();
+                if (giftRid != null && giftRid.length() > 64) {
+                    giftRid = giftRid.substring(0, 64);
+                }
+                Map<String, Object> meta = new LinkedHashMap<>();
+                meta.put("kind", "gift_intent");
+                meta.put("fromTableId", from.getId());
+                meta.put("targetOrderId", target.getId());
+                meta.put("tableNo", to.getNo());
+                meta.put("productId", prod.getId());
+                meta.put("drinkName", prod.getName());
+                meta.put("fromStaffId", fromStaff);
+                meta.put("actingUserId", acting);
+                meta.put("fromLabel", fromLabel);
+                meta.put("message", note);
+                meta.put("price", priceFen);
+                BarPayChannelService.OrderResult co = channelService.createGiftIntentOrder(
+                        target.getId(), to.getNo(), priceFen, openId,
+                        cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(meta), giftRid);
+                GiftResult r = new GiftResult();
+                r.setTargetNo(to.getNo());
+                r.setDrinkName(prod.getName());
+                r.setPrice(co.getAmount() != null ? co.getAmount() : priceFen);
+                r.setFromLabel(fromLabel);
+                r.setMessage(note);
+                r.setPaid(false);
+                r.setPaymentId(null);
+                r.setPayNo(co.getPayNo());
+                r.setChannel(co.getChannel());
+                r.setPayKind(co.getKind());
+                r.setCodeContent(co.getCodeContent());
+                r.setPayParams(co.getParams());
+                return r;
+            }
             return asUser(acting, tenantId, request, () -> {
                 BarOrderService.PlaceItem one = new BarOrderService.PlaceItem();
                 one.setProductId(productId);
                 one.setQuantity(1);
-                Long batchId = orderService.placeOrder(target.getId(), List.of(one), null, requestId, false, true);
+                Long batchId = cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
+                        () -> orderService.placeOrder(target.getId(), List.of(one), null, requestId, false, true, false));
                 BarOrderItemDO row = itemMapper.selectOne(new LambdaQueryWrapperX<BarOrderItemDO>()
                         .eq(BarOrderItemDO::getBatchId, batchId).orderByAsc(BarOrderItemDO::getId).last("LIMIT 1"));
                 GiftResult r = new GiftResult();
@@ -352,15 +519,21 @@ public class BarGuestService {
                 r.setFromLabel(fromLabel);
                 r.setMessage(note);
                 if (Boolean.TRUE.equals(row.getPaidMark())) {
-                    return r; // 重试：已经付过了
+                    r.setPaid(true);
+                    return r;
                 }
                 itemMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BarOrderItemDO>()
                         .eq(BarOrderItemDO::getId, row.getId())
                         .set(BarOrderItemDO::getOrderedBy, fromStaff)
                         .set(BarOrderItemDO::getCrossFrom, fromLabel)
                         .set(BarOrderItemDO::getCrossNote, note));
+                String payRid = requestId == null || requestId.isBlank() ? null : requestId.trim();
+                if (payRid != null && payRid.length() > 36) {
+                    payRid = payRid.substring(0, 36);
+                }
+                final String finalPayRid = payRid;
                 Long payId = cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
-                        () -> payService.payItems(row.getOrderId(), BarPaymentDO.METHOD_WECHAT, List.of(row.getId()), null));
+                        () -> payService.payItems(row.getOrderId(), BarPaymentDO.METHOD_WECHAT, List.of(row.getId()), finalPayRid));
                 try {
                     cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
                             () -> { payService.fakeConfirm(payId, BarPaymentDO.METHOD_WECHAT); return null; });
@@ -368,7 +541,8 @@ public class BarGuestService {
                     payService.cancelPending(payId);
                     throw e;
                 }
-                // 邻桌送的酒不算受赠桌的低消：记下送了多少钱
+                r.setPaid(true);
+                r.setPaymentId(payId);
                 addCross(row.getOrderId(), r.getPrice());
                 liveService.add(BarLiveEventDO.KIND_GIFT, to.getNo(), row.getOrderId(), row.getId(),
                         "跨桌赠酒 · " + fromLabel + " → " + to.getNo(),
@@ -376,6 +550,118 @@ public class BarGuestService {
                 return r;
             });
         });
+    }
+
+    public PayStatusResult payStatus(String token, Long paymentId, boolean syncChannel) {
+        return payStatus(token, paymentId, null, syncChannel);
+    }
+
+    /**
+     * 1.0.0 Batch 1（Helium P1-#4）：客人支付结果轮询（支持 paymentId 或 payNo）。
+     * 1. 强属主校验：只允许查询由当前桌码发起的支付（guestMeta.fromTableId == table.id 或 order.tableId == table.id），彻底封死跨桌 IDOR；
+     * 2. sync=true 走 3 秒单流水 Redis 冷却，防止恶意高频刷上游通道查单配额。
+     */
+    public PayStatusResult payStatus(String token, Long paymentId, String payNo, boolean syncChannel) {
+        return atTable(token, table -> {
+            boolean hasPayNo = payNo != null && !payNo.isBlank();
+            if (!hasPayNo && (paymentId == null || paymentId <= 0L)) {
+                throw exception(PAYMENT_NOT_EXISTS);
+            }
+            // Helium P1-1：严禁混传 A1 的 paymentId + B2 的 payNo 绕过属主校验
+            BarPayChannelTxnDO txn;
+            BarPaymentDO p;
+            if (hasPayNo) {
+                txn = channelService.payTxnByNo(payNo);
+                if (txn == null) {
+                    throw exception(PAYMENT_NOT_EXISTS);
+                }
+                if (paymentId != null && paymentId > 0 && !paymentId.equals(txn.getPaymentId())) {
+                    throw exception(PAYMENT_NOT_EXISTS);
+                }
+                p = (txn.getPaymentId() != null && txn.getPaymentId() > 0) ? paymentMapper.selectById(txn.getPaymentId()) : null;
+            } else {
+                p = paymentMapper.selectById(paymentId);
+                txn = channelService.payTxnEntity(paymentId, null);
+                if (txn == null && p == null) {
+                    throw exception(PAYMENT_NOT_EXISTS);
+                }
+            }
+            // 严格属主校验：guestMeta 含 fromTableId 时只认 fromTableId，不再回退到 p.orderId（防止受赠桌越权看送酒方支付状态）
+            boolean hasFromMeta = false;
+            boolean owned = false;
+            if (txn != null && txn.getGuestMeta() != null) {
+                com.fasterxml.jackson.databind.JsonNode meta = cn.iocoder.yudao.framework.common.util.json.JsonUtils.parseTreeQuietly(txn.getGuestMeta());
+                if (meta != null && meta.has("fromTableId") && !meta.get("fromTableId").isNull()) {
+                    hasFromMeta = true;
+                    owned = table.getId().equals(meta.get("fromTableId").asLong());
+                }
+            }
+            if (!hasFromMeta && p != null && p.getOrderId() != null) {
+                BarOrderDO ord = orderMapper.selectById(p.getOrderId());
+                owned = ord != null && table.getId().equals(ord.getTableId());
+            }
+            if (!owned) {
+                throw exception(PAYMENT_NOT_EXISTS);
+            }
+            if (syncChannel && txn != null && txn.getStatus() == BarPayChannelTxnDO.PAY_PENDING) {
+                boolean allowSync = false;
+                try {
+                    allowSync = Boolean.TRUE.equals(stringRedisTemplate.opsForValue().setIfAbsent(
+                            "bar:guest:sync:" + txn.getTxnNo(), "1", java.time.Duration.ofSeconds(3)));
+                } catch (RuntimeException ignored) {
+                }
+                if (allowSync) {
+                    try {
+                        channelService.syncByPayNo(txn.getTxnNo());
+                    } catch (RuntimeException ignored) {
+                    }
+                    txn = channelService.payTxnEntity(paymentId, txn.getTxnNo());
+                    if (txn != null && txn.getPaymentId() != null && txn.getPaymentId() > 0) {
+                        p = paymentMapper.selectById(txn.getPaymentId());
+                    } else if (paymentId != null && paymentId > 0) {
+                        p = paymentMapper.selectById(paymentId);
+                    }
+                }
+            }
+            boolean paid = (p != null && Integer.valueOf(BarPaymentDO.STATUS_RECEIVED).equals(p.getStatus()))
+                    || (txn != null && Integer.valueOf(BarPayChannelTxnDO.PAY_PAID).equals(txn.getStatus()));
+            boolean orphan = txn != null && Integer.valueOf(BarPayChannelTxnDO.PAY_ORPHAN).equals(txn.getStatus());
+            boolean canceled = !paid && !orphan && (
+                    (p != null && Integer.valueOf(BarPaymentDO.STATUS_CANCELED).equals(p.getStatus()))
+                            || (txn != null && Integer.valueOf(BarPayChannelTxnDO.PAY_CLOSED).equals(txn.getStatus())));
+            PayStatusResult out = new PayStatusResult();
+            out.setPaymentId(p != null ? p.getId() : (txn != null && txn.getPaymentId() != null && txn.getPaymentId() > 0 ? txn.getPaymentId() : paymentId));
+            out.setPayNo(txn != null ? txn.getTxnNo() : payNo);
+            out.setPaid(paid);
+            out.setCanceled(canceled);
+            out.setOrphan(orphan);
+            out.setStatusText(out.isPaid() ? "已支付 · 吧台已出单"
+                    : out.isOrphan() ? "支付已扣款但受赠桌/本桌已结账，已通知门店原路退回"
+                    : out.isCanceled() ? "支付已取消" : "等待支付确认中");
+            return out;
+        });
+    }
+
+    /** 选出在职可用的技术代理操作人（优先负责员工 → 目标桌员工 → 店主 → 本店任一在职账号，避免回退到已停用账号） */
+    private Long resolveActingUser(Long tenantId, Long primaryStaffId, Long secondaryStaffId) {
+        if (primaryStaffId != null) return primaryStaffId;
+        if (secondaryStaffId != null) return secondaryStaffId;
+        TenantDO shop = tenantService.getTenant(tenantId);
+        if (shop != null && shop.getContactUserId() != null) {
+            cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO u =
+                    cn.iocoder.yudao.framework.datapermission.core.util.DataPermissionUtils.executeIgnore(
+                            () -> adminUserMapper.selectById(shop.getContactUserId()));
+            if (u != null && Integer.valueOf(0).equals(u.getStatus())) {
+                return u.getId();
+            }
+        }
+        cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO any =
+                cn.iocoder.yudao.framework.datapermission.core.util.DataPermissionUtils.executeIgnore(
+                        () -> adminUserMapper.selectOne(new LambdaQueryWrapperX<cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO>()
+                                .eq(cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO::getStatus, 0)
+                                .orderByAsc(cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO::getId)
+                                .last("LIMIT 1")));
+        return any != null ? any.getId() : (shop == null ? null : shop.getContactUserId());
     }
 
     /** 店员点了"我来送"：这杯赠酒还没人名下的（送酒那一桌没有负责员工），归送的人 */
@@ -563,6 +849,24 @@ public class BarGuestService {
         private int price;
         private String fromLabel;
         private String message;
+        /** 1.0.0 Batch 1：是否已当场完成支付（真通道异步模式为 false，需拉起支付后轮询 payStatus） */
+        private boolean paid;
+        private Long paymentId;
+        private String payNo;
+        private String channel;
+        private String payKind;
+        private String codeContent;
+        private Map<String, String> payParams;
+    }
+
+    @Data
+    public static class PayStatusResult {
+        private Long paymentId;
+        private String payNo;
+        private boolean paid;
+        private boolean canceled;
+        private boolean orphan;
+        private String statusText;
     }
 
     /** 临时当成某个人在做（只在客人下单这一条路上用），做完把"现在是谁"清掉 */
@@ -589,6 +893,14 @@ public class BarGuestService {
         private List<String> names;
         /** 这一轮付了多少，单位：分 */
         private int amount;
+        /** 1.0.0 Batch 1：是否已当场完成支付（真通道异步模式为 false，需拉起 wx.requestPayment 或扫码并轮询 payStatus） */
+        private boolean paid;
+        private Long paymentId;
+        private String payNo;
+        private String channel;
+        private String payKind;
+        private String codeContent;
+        private Map<String, String> payParams;
     }
 
     /** 呼叫服务：在店员的顶部任务里加一条。同一张桌同时最多挂 5 条 */

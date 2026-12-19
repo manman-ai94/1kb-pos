@@ -13,6 +13,10 @@ import { refreshBoard } from './board'
 // 自己下单付款、跨桌赠酒要等接上支付通道（现在没有真的收款码），点了照实提示。
 export const G = { t: '', canOrder: false }
 export async function enterGuest(token: string) {
+  guestRid.done()
+  giftGuestRid.done()
+  guestCartSig = ''
+  giftFormSig = ''
   live.on = true
   live.ready = false
   live.who = 'guest'
@@ -48,42 +52,169 @@ export async function refreshGuest() {
   state.lockers = ws.map((w, i) => ({ slot: w.locker || `存酒${i + 1}`, occupied: true, inUseTable: null, guest: w.customerName, phone: '', tail: '', wine: w.productName, remain: Math.round(w.remain / 10), expireDays: w.daysLeft != null ? w.daysLeft : 0, code: '1KB', cardNo: '', takeCode: '', pref: '', _id: w.id, _requested: !!w.requested }))
   state.guestPickupRequested = ws.some((w) => w.requested)
 }
-// 客人自己点单：现在只有开着"模拟到账"的环境能点（没有真的支付通道），点了当场算付了
+// 1.0.0 Batch 1：微信小程序获取登录 code 与拉起原生支付（H5/体验环境优雅降级）
+function getMpWxCode(): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    // #ifdef MP-WEIXIN
+    try {
+      uni.login({
+        provider: 'weixin',
+        success: (res: any) => resolve(res && res.code ? String(res.code) : undefined),
+        fail: () => resolve(undefined),
+      })
+      return
+    } catch (_) {}
+    // #endif
+    resolve(undefined)
+  })
+}
+
+function invokeMpPay(params: Record<string, string>): Promise<boolean> {
+  return new Promise((resolve) => {
+    // #ifdef MP-WEIXIN
+    try {
+      ;(uni as any).requestPayment({
+        provider: 'wxpay',
+        timeStamp: params.timeStamp || '',
+        nonceStr: params.nonceStr || '',
+        package: params.package || '',
+        signType: params.signType || 'RSA',
+        paySign: params.paySign || '',
+        success: () => resolve(true),
+        fail: () => resolve(false),
+      })
+      return
+    } catch (_) {}
+    // #endif
+    resolve(false)
+  })
+}
+
+async function pollGuestPayment(target: { paymentId?: number | null; payNo?: string | null }): Promise<'paid' | 'orphan' | 'canceled' | 'pending'> {
+  for (let i = 0; i < 8; i++) {
+    try {
+      const st = await Api.guestPayStatus(G.t, target, i >= 2)
+      if (st.paid) return 'paid'
+      if (st.orphan) return 'orphan'
+      if (st.canceled) return 'canceled'
+    } catch (_) {}
+    await new Promise((r) => setTimeout(r, 1200))
+  }
+  return 'pending'
+}
+
+function shouldResetPayRid(e: any): boolean {
+  const code = e && e.code
+  return code === Api.REQUEST_ID_REUSED
+    || code === Api.PAYMENT_NOT_PENDING
+    || code === Api.PREPAY_CANCEL_INVALID
+    || code === Api.PAY_PAYLOAD_MISMATCH
+}
+
+// 客人自己点单（1.0.0 Batch 1：同时支持模拟到账与真支付通道异步闭环；按购物车指纹自动换 rid 防改单错付）
 export const guestRid = ridKeeper()
+let guestCartSig = ''
 export async function guestPayCart() {
   if (!G.canOrder) return notYet('扫码付款要等支付通道开通，先请店员点单')
   if (live.busy) return
   const items: any[] = []
-  Object.keys(state.guestCart || {}).forEach((k) => {
+  Object.keys(state.guestCart || {}).sort().forEach((k) => {
     const e = (state.guestCart as any)[k]
     const m: any = state.menu.find((x: any) => x.id === e.menuId)
     if (!m || !e.qty) return
     items.push({ productId: m._id, quantity: e.qty, specs: specsFor(m, e.spec).map((x: any) => ({ group: x.group, option: x.option })) })
   })
   if (!items.length) return
+  const cartSig = JSON.stringify(items)
+  if (cartSig !== guestCartSig) {
+    guestRid.done()
+    guestCartSig = cartSig
+  }
   live.busy = true
   try {
-    const r = await Api.guestOrder(G.t, items, guestRid.get())
-    guestRid.done()
+    const wxCode = await getMpWxCode()
+    const r = await Api.guestOrder(G.t, items, guestRid.get(), wxCode)
+    if (r.paid === false && (r.paymentId || r.payNo)) {
+      if (r.payKind === 'mp' && r.payParams && Object.keys(r.payParams).length > 0) {
+        const okPay = await invokeMpPay(r.payParams)
+        if (!okPay) {
+          showToast('已取消支付，未出单', true)
+          return
+        }
+      } else if (r.payKind === 'qr') {
+        showToast('请使用微信扫桌码在小程序内完成支付', true)
+        return
+      }
+      const st = await pollGuestPayment({ paymentId: r.paymentId, payNo: r.payNo })
+      if (st === 'paid') {
+        guestRid.done(); guestCartSig = ''
+        state.guestCart = {}
+        await refreshGuest().catch(() => {})
+        openOverlay('GuestPayTicket', { tableId: r.tableNo, names: r.names, sum: yuan(r.amount) })
+      } else if (st === 'orphan') {
+        guestRid.done(); guestCartSig = ''
+        showToast('支付已扣款但本桌已结账，系统已通知门店原路退回', true)
+      } else if (st === 'canceled') {
+        guestRid.done(); guestCartSig = ''
+        showToast('订单支付已取消', true)
+      } else {
+        showToast('支付确认中，请稍后刷新查看已点清单', true)
+      }
+      return
+    }
+    guestRid.done(); guestCartSig = ''
     state.guestCart = {}
     await refreshGuest().catch(() => {})
     openOverlay('GuestPayTicket', { tableId: r.tableNo, names: r.names, sum: yuan(r.amount) })
-  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) guestRid.done(); fail(e) } finally { live.busy = false }
+  } catch (e: any) { if (shouldResetPayRid(e)) { guestRid.done(); guestCartSig = '' } fail(e) } finally { live.busy = false }
 }
-// 请邻桌喝一杯：先付后出（现在只有开着"模拟到账"的环境能点）
+// 请邻桌喝一杯：先付后出（1.0.0 Batch 1：支持真通道异步支付；按赠酒参数指纹自动换 rid 防改桌改酒错付）
 export const giftGuestRid = ridKeeper()
+let giftFormSig = ''
 export async function commitCrossTableGift() {
   if (!G.canOrder) return notYet('请邻桌喝一杯要等支付通道开通')
   if (live.busy) return
   const f = state.crossGiftForm
   const drink: any = state.menu.find((x: any) => x.id === f.drinkId)
   if (!f.targetTable || !drink) return
+  const formSig = `${f.targetTable}|${drink._id}|${!!f.anonymous}|${f.message || ''}`
+  if (formSig !== giftFormSig) {
+    giftGuestRid.done()
+    giftFormSig = formSig
+  }
   live.busy = true
   try {
-    const r = await Api.guestGift(G.t, f.targetTable, drink._id, !!f.anonymous, f.message || '', giftGuestRid.get())
-    giftGuestRid.done()
+    const wxCode = await getMpWxCode()
+    const r = await Api.guestGift(G.t, f.targetTable, drink._id, !!f.anonymous, f.message || '', giftGuestRid.get(), wxCode)
+    if (r.paid === false && (r.paymentId || r.payNo)) {
+      if (r.payKind === 'mp' && r.payParams && Object.keys(r.payParams).length > 0) {
+        const okPay = await invokeMpPay(r.payParams)
+        if (!okPay) {
+          showToast('已取消支付，未送出', true)
+          return
+        }
+      } else if (r.payKind === 'qr') {
+        showToast('请使用微信扫桌码在小程序内完成支付', true)
+        return
+      }
+      const st = await pollGuestPayment({ paymentId: r.paymentId, payNo: r.payNo })
+      if (st === 'paid') {
+        giftGuestRid.done(); giftFormSig = ''
+        openOverlay('CrossGiftSuccess', { targetId: r.targetNo, drinkName: r.drinkName, drinkPrice: yuan(r.price), fromLabel: r.fromLabel, message: r.message })
+      } else if (st === 'orphan') {
+        giftGuestRid.done(); giftFormSig = ''
+        showToast('邻桌刚已结账离场，已通知门店原路退回您的付款', true)
+      } else if (st === 'canceled') {
+        giftGuestRid.done(); giftFormSig = ''
+        showToast('赠酒支付已取消', true)
+      } else {
+        showToast('支付确认中，确认后将自动送达邻桌', true)
+      }
+      return
+    }
+    giftGuestRid.done(); giftFormSig = ''
     openOverlay('CrossGiftSuccess', { targetId: r.targetNo, drinkName: r.drinkName, drinkPrice: yuan(r.price), fromLabel: r.fromLabel, message: r.message })
-  } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) giftGuestRid.done(); fail(e) } finally { live.busy = false }
+  } catch (e: any) { if (shouldResetPayRid(e)) { giftGuestRid.done(); giftFormSig = '' } fail(e) } finally { live.busy = false }
 }
 // 邻桌婉拒（店员在桌台详情里点）
 export async function declineCrossTableGift(itemUid: string) {

@@ -12,6 +12,7 @@ import {
   saveUnpaidCancelMinutesNow,
 } from '../live'
 import { openLeakSheet, leakCanSee } from '../logic/risk63'
+import OrphanAlertBanner from '../components/OrphanAlertBanner.vue'
 import {
   WB_GROUPS,
   WB_FEATURES,
@@ -308,6 +309,8 @@ async function pickUnpaidCancel(mins: number) {
     <!-- 主内容滚动区 -->
     <scroll-view scroll-y enhanced :show-scrollbar="false" class="k63-wb-scroll no-scrollbar">
       <view class="k63-wb-body">
+        <!-- 1.0.0 Batch 1（2A）：老板/店长工作台孤儿单显著提醒与一键原路退回 -->
+        <OrphanAlertBanner v-if="live.on" />
         <!-- 搜索结果态 -->
         <template v-if="searchQuery.trim()">
           <view v-if="searchHits.length" class="k63-wb-slist">

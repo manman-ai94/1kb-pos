@@ -38,6 +38,8 @@ export interface MeInfo {
   autoClearAfterPay?: boolean
   /** 0.9.6 #4 未结订单超时自动取消分钟数（0=关闭，默认 10） */
   unpaidCancelMinutes?: number
+  /** 1.0.0 Batch 1（2A）：本店待处理孤儿单数量 */
+  orphanCount?: number
 }
 
 /**

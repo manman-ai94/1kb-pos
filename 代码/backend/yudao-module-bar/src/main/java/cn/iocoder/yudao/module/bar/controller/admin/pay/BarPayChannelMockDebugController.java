@@ -59,10 +59,10 @@ public class BarPayChannelMockDebugController {
     public static class PlanReqVO {
         @NotBlank(message = "哪一笔")
         private String payNo;
-        @Pattern(regexp = "refund|close", message = "op 只能是 refund、close")
+        @Pattern(regexp = "refund|close|query", message = "op 只能是 refund、close、query")
         @NotBlank(message = "哪一种调用")
         private String op;
-        @Pattern(regexp = "fail|unknown|delay|paid", message = "mode 只能是 fail、unknown、delay、paid")
+        @Pattern(regexp = "fail|unknown|delay|paid|closed", message = "mode 只能是 fail、unknown、delay、paid、closed")
         @NotBlank(message = "怎么回")
         private String mode;
         private Integer times;

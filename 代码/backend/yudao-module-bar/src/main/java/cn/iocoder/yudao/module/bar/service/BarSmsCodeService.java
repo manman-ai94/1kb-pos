@@ -1,40 +1,78 @@
 package cn.iocoder.yudao.module.bar.service;
 
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
+import jakarta.annotation.Resource;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 
 import java.security.SecureRandom;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.*;
 
 /**
- * 0.7.1 / 0.7.4 短信验证码服务（会员卡扣款、取酒核验共用）：
- * - 按租户 + 场景 + 手机号严格隔离，5 分钟有效，最多连续错 5 次作废；
- * - 核验通过时采用 ConcurrentHashMap.remove(key, entry) 原子消费，杜绝并发双消费（P1-5）；
- * - P0-8：mockCode 受 bar.sms.mock-enabled（默认跟随 bar.fake-pay，生产默认 false）硬开关控制，生产环境绝不下发测试码；
- * - 生产环境下按手机号限频（默认 60 秒 1 条），防止接入真短信通道后被恶意刷费。
+ * 1.0.0 Batch 1 加固短信验证码服务（Helium P1-#5 + P2-#15/#18 全清）：
+ * - 严格场景白名单（防任意 scene 绕过限频）；
+ * - Redis 可用时 100% 走 Redis + Lua 原子核验消费（杜绝多节点本地缓存重放与旧码复用），仅 Redis 不可用时降级有界内存；
+ * - 同号冷却、按场景隔离的手机号日上限（防解锁轰炸挤占扣卡/取酒额度）、IP 日上限均使用原子 Lua INCR+EXPIRE 并带本地降级。
  */
 @Service
 public class BarSmsCodeService {
 
+    public static final String SCENE_MEMBER_PAY = "member_pay";
+    public static final String SCENE_WINE_TAKE = "wine_take";
+    public static final String SCENE_SHOP_REGISTER = "shop_register";
+    public static final String SCENE_LOGIN_UNLOCK = "login_unlock";
+    public static final String SCENE_AGENT_LOGIN = "agent_login";
+
+    private static final Set<String> ALLOWED_SCENES = Set.of(
+            SCENE_MEMBER_PAY, SCENE_WINE_TAKE, SCENE_SHOP_REGISTER, SCENE_LOGIN_UNLOCK, SCENE_AGENT_LOGIN);
+
     private static final long TTL_MS = 5 * 60 * 1000L;
+    private static final long TTL_SEC = 300L;
     private static final int MAX_ATTEMPTS = 5;
+    private static final int PHONE_DAILY_CAP = 15;
+    private static final int IP_DAILY_CAP = 50;
+    private static final int LOCAL_MAX = 4096;
     private static final SecureRandom RNG = new SecureRandom();
 
-    /** 默认跟随 bar.fake-pay（仅 local/tiyan 为 true，生产默认 false 绝不返回 mockCode） */
+    /** Lua 原子核验：1=成功已消费，0=无效/错码（自动累计错次达上限即销毁） */
+    private static final DefaultRedisScript<Long> VERIFY_LUA = new DefaultRedisScript<>(
+            "local saved = redis.call('GET', KEYS[1]) "
+                    + "if not saved then return 0 end "
+                    + "if saved == ARGV[1] then redis.call('DEL', KEYS[1], KEYS[2]); return 1 end "
+                    + "local att = redis.call('INCR', KEYS[2]) "
+                    + "if att == 1 or redis.call('TTL', KEYS[2]) < 0 then redis.call('EXPIRE', KEYS[2], tonumber(ARGV[3])) end "
+                    + "if att >= tonumber(ARGV[2]) then redis.call('DEL', KEYS[1], KEYS[2]) end "
+                    + "return 0",
+            Long.class);
+
+    private static final DefaultRedisScript<Long> INCR_EXPIRE_LUA = new DefaultRedisScript<>(
+            "local n = redis.call('INCR', KEYS[1]) "
+                    + "if n == 1 or redis.call('TTL', KEYS[1]) < 0 then redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1])) end "
+                    + "return n",
+            Long.class);
+
     @Value("${bar.sms.mock-enabled:${bar.fake-pay:false}}")
     private boolean mockEnabled;
 
-    /** 生产环境同手机号发送间隔（秒）；mock 体验模式下免等待便于测试 */
     @Value("${bar.sms.send-interval-sec:60}")
     private int sendIntervalSec;
 
+    @Resource
+    private StringRedisTemplate redis;
+
     private final Map<String, Entry> store = new ConcurrentHashMap<>();
     private final Map<String, Long> lastSendAt = new ConcurrentHashMap<>();
+    private final Map<String, DayCount> localDaily = new ConcurrentHashMap<>();
 
     public record SendResult(int expiresIn, String mockCode) {}
 
@@ -49,29 +87,30 @@ public class BarSmsCodeService {
         }
     }
 
+    private static final class DayCount {
+        int count;
+        long expireAt;
+    }
+
     public boolean isMockEnabled() {
         return mockEnabled;
     }
 
     public SendResult send(String scene, String phone) {
+        return send(scene, phone, null);
+    }
+
+    public SendResult send(String scene, String phone, String clientIp) {
         String ph = normalizePhone(phone);
         String sc = normalizeScene(scene);
         long now = System.currentTimeMillis();
         String key = keyOf(sc, ph);
-        if (!mockEnabled && sendIntervalSec > 0) {
-            Long prev = lastSendAt.get(key);
-            if (prev != null && now - prev < sendIntervalSec * 1000L) {
-                throw exception(SMS_RATE_LIMITED);
-            }
+        if (!mockEnabled) {
+            enforceRateLimit(sc, ph, clientIp, now);
         }
         String code = String.format("%06d", RNG.nextInt(1_000_000));
-        store.put(key, new Entry(code, now + TTL_MS));
-        lastSendAt.put(key, now);
-        if (store.size() > 2000) {
-            store.entrySet().removeIf(e -> e.getValue().expireAt < now);
-            lastSendAt.entrySet().removeIf(e -> now - e.getValue() > TTL_MS);
-        }
-        return new SendResult((int) (TTL_MS / 1000), mockEnabled ? code : null);
+        saveCode(key, code, now);
+        return new SendResult((int) TTL_SEC, mockEnabled ? code : null);
     }
 
     public void verify(String scene, String phone, String code) {
@@ -82,12 +121,31 @@ public class BarSmsCodeService {
             throw exception(SMS_CODE_INVALID);
         }
         String key = keyOf(sc, ph);
+        // Redis 可用时独占 Redis 原子 Lua 核验（杜绝多节点缓存重放与旧码生效）
+        if (redis != null) {
+            try {
+                Long ok = redis.execute(VERIFY_LUA,
+                        List.of("bar:sms:code:" + key, "bar:sms:att:" + key),
+                        input, String.valueOf(MAX_ATTEMPTS), String.valueOf(TTL_SEC));
+                if (Long.valueOf(1L).equals(ok)) {
+                    store.remove(key);
+                    return;
+                }
+                throw exception(SMS_CODE_INVALID);
+            } catch (cn.iocoder.yudao.framework.common.exception.ServiceException se) {
+                throw se;
+            } catch (Exception ignored) {
+                // 仅 Redis 故障时降级本机内存
+            }
+        }
+        verifyLocal(key, input);
+    }
+
+    private void verifyLocal(String key, String input) {
         Entry entry = store.get(key);
         long now = System.currentTimeMillis();
         if (entry == null || entry.expireAt < now) {
-            if (entry != null) {
-                store.remove(key, entry);
-            }
+            if (entry != null) store.remove(key, entry);
             throw exception(SMS_CODE_INVALID);
         }
         synchronized (entry) {
@@ -102,11 +160,92 @@ public class BarSmsCodeService {
                 }
                 throw exception(SMS_CODE_INVALID);
             }
-            // 原子摘除：并发拿到同一 Entry 的第二个请求返回 false，杜绝一码双用
             if (!store.remove(key, entry)) {
                 throw exception(SMS_CODE_INVALID);
             }
         }
+    }
+
+    private void enforceRateLimit(String scene, String phone, String clientIp, long now) {
+        String cdKey = "bar:sms:cd:" + scene + ":" + phone;
+        if (sendIntervalSec > 0) {
+            boolean usedRedis = false;
+            if (redis != null) {
+                try {
+                    Boolean ok = redis.opsForValue().setIfAbsent(cdKey, "1", Duration.ofSeconds(sendIntervalSec));
+                    usedRedis = true;
+                    if (Boolean.FALSE.equals(ok)) {
+                        throw exception(SMS_RATE_LIMITED);
+                    }
+                } catch (cn.iocoder.yudao.framework.common.exception.ServiceException se) {
+                    throw se;
+                } catch (Exception ignored) {
+                }
+            }
+            if (!usedRedis) {
+                Long prev = lastSendAt.get(cdKey);
+                if (prev != null && now - prev < sendIntervalSec * 1000L) {
+                    throw exception(SMS_RATE_LIMITED);
+                }
+                lastSendAt.put(cdKey, now);
+            }
+        }
+        String day = LocalDate.now().toString();
+        // 按场景隔离手机号日配额（防外部解锁场景刷爆门店收银扣卡/取酒短信额度）
+        bumpDailyCap("bar:sms:day:ph:" + day + ":" + scene + ":" + phone, PHONE_DAILY_CAP, now);
+        if (clientIp != null && !clientIp.isBlank()) {
+            bumpDailyCap("bar:sms:day:ip:" + day + ":" + clientIp.trim(), IP_DAILY_CAP, now);
+        }
+    }
+
+    private void bumpDailyCap(String key, int cap, long now) {
+        long ttlSec = 25 * 3600L;
+        if (redis != null) {
+            try {
+                Long n = redis.execute(INCR_EXPIRE_LUA, List.of(key), String.valueOf(ttlSec));
+                if (n != null && n > cap) {
+                    throw exception(SMS_RATE_LIMITED);
+                }
+                return;
+            } catch (cn.iocoder.yudao.framework.common.exception.ServiceException se) {
+                throw se;
+            } catch (Exception ignored) {
+            }
+        }
+        if (localDaily.size() >= LOCAL_MAX) {
+            localDaily.entrySet().removeIf(e -> e.getValue().expireAt < now);
+            if (localDaily.size() >= LOCAL_MAX) localDaily.clear();
+        }
+        DayCount dc = localDaily.compute(key, (k, old) -> {
+            if (old == null || old.expireAt < now) {
+                DayCount nd = new DayCount();
+                nd.count = 1;
+                nd.expireAt = now + ttlSec * 1000L;
+                return nd;
+            }
+            old.count++;
+            return old;
+        });
+        if (dc.count > cap) {
+            throw exception(SMS_RATE_LIMITED);
+        }
+    }
+
+    private void saveCode(String key, String code, long now) {
+        if (redis != null) {
+            try {
+                redis.opsForValue().set("bar:sms:code:" + key, code, Duration.ofSeconds(TTL_SEC));
+                redis.delete("bar:sms:att:" + key);
+                store.remove(key);
+                return;
+            } catch (Exception ignored) {
+            }
+        }
+        if (store.size() >= LOCAL_MAX) {
+            store.entrySet().removeIf(e -> e.getValue().expireAt < now);
+            lastSendAt.entrySet().removeIf(e -> now - e.getValue() > TTL_MS);
+        }
+        store.put(key, new Entry(code, now + TTL_MS));
     }
 
     private static String normalizePhone(String phone) {
@@ -119,10 +258,19 @@ public class BarSmsCodeService {
 
     private static String normalizeScene(String scene) {
         String sc = scene == null ? "" : scene.trim().toLowerCase();
-        return sc.isEmpty() ? "member_pay" : sc;
+        if (sc.isEmpty()) {
+            return SCENE_MEMBER_PAY;
+        }
+        if (!ALLOWED_SCENES.contains(sc)) {
+            throw exception(SMS_SCENE_INVALID);
+        }
+        return sc;
     }
 
     private static String keyOf(String scene, String phone) {
+        if (SCENE_SHOP_REGISTER.equals(scene) || SCENE_LOGIN_UNLOCK.equals(scene) || SCENE_AGENT_LOGIN.equals(scene)) {
+            return "0:" + scene + ":" + phone;
+        }
         Long tid = TenantContextHolder.getTenantId();
         return (tid == null ? 0L : tid) + ":" + scene + ":" + phone;
     }

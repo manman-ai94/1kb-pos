@@ -47,14 +47,58 @@ export interface GuestWine {
 export const guest = { auth: false as const }
 export const guestMenu = (t: string) => request<GuestMenu>('GET', '/bar/guest/menu', { t }, guest)
 export const guestBill = (t: string) => request<GuestBill>('GET', '/bar/guest/bill', { t }, guest)
-/** 客人自己点单（先付后出）。现在只有开着模拟到账的环境能点。回这一轮的酒名和付了多少（分） */
-export const guestOrder = (t: string, items: PlaceItem[], requestId?: string) =>
-  request<{ tableNo: string; names: string[]; amount: number }>('POST', '/bar/guest/order', { t, items, requestId: requestId || undefined }, guest)
+export interface GuestOrderResp {
+  tableNo: string
+  names: string[]
+  amount: number
+  paid?: boolean
+  paymentId?: number
+  payNo?: string
+  channel?: string
+  payKind?: string
+  codeContent?: string
+  payParams?: Record<string, string>
+}
+export interface GuestGiftResp {
+  targetNo: string
+  drinkName: string
+  price: number
+  fromLabel: string
+  message: string
+  paid?: boolean
+  paymentId?: number
+  payNo?: string
+  channel?: string
+  payKind?: string
+  codeContent?: string
+  payParams?: Record<string, string>
+}
+export interface GuestPayStatus {
+  paymentId?: number | null
+  payNo?: string
+  paid: boolean
+  canceled: boolean
+  orphan: boolean
+  statusText: string
+}
+export const guestOrder = (t: string, items: PlaceItem[], requestId?: string, wxCode?: string, payMode?: string) =>
+  request<GuestOrderResp>('POST', '/bar/guest/order', { t, items, requestId: requestId || undefined, wxCode: wxCode || undefined, payMode: payMode || undefined }, guest)
 /** 请邻桌喝一杯：能送的邻桌（别的在座的桌，只有桌号和人数） */
 export const guestNeighbors = (t: string) => request<{ tableNo: string; guests: number }[]>('GET', '/bar/guest/neighbors', { t }, guest)
-/** 请邻桌喝一杯（先付后出）。现在只有开着模拟到账的环境能点。price 单位：分 */
-export const guestGift = (t: string, toTableNo: string, productId: number, anonymous: boolean, message: string, requestId?: string) =>
-  request<{ targetNo: string; drinkName: string; price: number; fromLabel: string; message: string }>('POST', '/bar/guest/gift', { t, toTableNo, productId, anonymous, message, requestId: requestId || undefined }, guest)
+/** 请邻桌喝一杯（先付后出，1.0.0 支持真通道异步支付）。price 单位：分 */
+export const guestGift = (t: string, toTableNo: string, productId: number, anonymous: boolean, message: string, requestId?: string, wxCode?: string, payMode?: string) =>
+  request<GuestGiftResp>('POST', '/bar/guest/gift', { t, toTableNo, productId, anonymous, message, requestId: requestId || undefined, wxCode: wxCode || undefined, payMode: payMode || undefined }, guest)
+/** 1.0.0 Batch 1：客人支付结果轮询（支持 paymentId 或 payNo） */
+export const guestPayStatus = (t: string, target: number | { paymentId?: number | null; payNo?: string | null }, sync = false) => {
+  const q: Record<string, any> = { t, sync }
+  if (typeof target === 'number') {
+    q.paymentId = target
+  } else {
+    if (target.paymentId != null) q.paymentId = target.paymentId
+    if (target.payNo) q.payNo = target.payNo
+  }
+  return request<GuestPayStatus>('GET', '/bar/guest/pay-status', q, guest)
+}
 /** 邻桌婉拒赠酒（店员在桌台详情里点）：钱原路退回送酒的人，这一行退掉。回退了多少分 */
 export const declineGift = (itemId: number) => request<number>('POST', '/bar/live/gift-decline', { id: itemId })
 export const guestCall = (t: string, text: string) => request<boolean>('POST', '/bar/guest/call', { t, text }, guest)

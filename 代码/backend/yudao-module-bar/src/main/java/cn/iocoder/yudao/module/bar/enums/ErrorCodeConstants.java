@@ -526,4 +526,18 @@ public interface ErrorCodeConstants {
     ErrorCode GROUPON_OFFSET_INVALID = new ErrorCode(1_100_050_013, "该团购商品已核销完毕或不可抵扣");
     ErrorCode PREPAY_BATCH_LOCKED = new ErrorCode(1_100_050_014, "未结未出票订单请付清出票或直接点击取消订单");
 
+    // ========== 1.0.0 Batch 1 支付自主可控 / 孤儿单 / 安全加固 1_100_051_xxx ==========
+    ErrorCode PAY_ROUTE_CHANNEL_INVALID = new ErrorCode(1_100_051_001, "不支持的支付通道：{}");
+    ErrorCode PAY_ROUTE_SUB_MCH_REQUIRED = new ErrorCode(1_100_051_002, "真实支付通道必须绑定门店特约商户号（sub_mch_id），严禁公用商户号");
+    ErrorCode PAY_ROUTE_SUB_MCH_TAKEN = new ErrorCode(1_100_051_003, "该特约商户号已绑定到其他门店，禁止跨店共用");
+    ErrorCode PAY_ROUTE_SCENE_INVALID = new ErrorCode(1_100_051_004, "路由场景不对（仅支持 0 默认 / 1 店员出码 / 2 客人小程序）");
+    ErrorCode PAY_SUB_MCH_MISMATCH = new ErrorCode(1_100_051_005, "回调商户号与本笔流水的特约商户号不一致，已拒绝入账");
+    ErrorCode PAY_ORPHAN_NOT_ORPHAN = new ErrorCode(1_100_051_006, "该流水不是待处理的孤儿单，无法走孤儿原路退回");
+    ErrorCode PAY_ORPHAN_ALREADY_REFUNDED = new ErrorCode(1_100_051_007, "该孤儿单已完成原路退回，请勿重复操作");
+    ErrorCode PAY_ORPHAN_LOCAL_PAID = new ErrorCode(1_100_051_008, "该笔收款已在本地入账，请走正常订单退款流程");
+    ErrorCode PAY_PAYLOAD_MISMATCH = new ErrorCode(1_100_051_009, "支付参数已过期或付款人已变更，请重新发起支付");
+    ErrorCode AUTH_LOGIN_LOCKED = new ErrorCode(1_100_051_010, "密码连续输错过多，请 {} 分钟后再试或由店主短信验证解锁");
+    ErrorCode SMS_SCENE_INVALID = new ErrorCode(1_100_051_011, "不支持的短信验证码场景");
+    ErrorCode GUEST_WX_CODE_INVALID = new ErrorCode(1_100_051_012, "微信登录凭证无效，请重新扫码重试");
+
 }
