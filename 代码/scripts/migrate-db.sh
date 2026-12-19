@@ -1,6 +1,7 @@
 #!/bin/bash
 # 把 backend/sql/bar/ 里还没执行过的建表脚本按文件名顺序执行一遍。执行过的记在 bar_schema_migration 表里，不会重复执行。
 set -euo pipefail
+export LC_COLLATE=C
 . "$(dirname "$0")/env.sh"
 export MYSQL_PWD="$BARPOS_DB_PASSWORD"
 Q() { mysql -u"$BARPOS_DB_USER" -N -B "$BARPOS_DB_NAME" -e "$1"; }

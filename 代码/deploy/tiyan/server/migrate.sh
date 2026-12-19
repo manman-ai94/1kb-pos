@@ -2,6 +2,7 @@
 # 把 sql/bar/ 里还没执行过的建表脚本按文件名顺序执行一遍。执行过的记在 bar_schema_migration 表里，不会重复执行。
 # 跟本机的 代码/scripts/migrate-db.sh 是同一套做法。以后更新程序带了新的建表脚本：先 bash backup-db.sh，再把新脚本传到 sql/bar/，再跑这个。
 set -euo pipefail
+export LC_COLLATE=C
 cd "$(dirname "$0")"
 . ./lib.sh
 need_db

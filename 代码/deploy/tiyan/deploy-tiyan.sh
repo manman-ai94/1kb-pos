@@ -64,7 +64,7 @@ done
 
 echo "== 6. 核对校验码、停后端、跑建表脚本、换包、启动"
 cat > "$TMP/swap.sh" <<EOF
-set -e
+set -eo pipefail
 cd $R
 cat app/part/p_* > app/yudao-server.jar.new
 [ "\$(sha256sum app/yudao-server.jar.new | cut -c1-64)" = "$SUM" ] || { echo "新包校验码不对，不换"; exit 1; }
