@@ -211,6 +211,13 @@ public abstract class AbstractAggPayChannel implements BarPayChannel {
         return new NotifyReply(ok ? 200 : 500, "application/json;charset=UTF-8", JsonUtils.toJsonString(out));
     }
 
+    /** Opus P1-2：退款明确未扣款终态错误码白名单；仅命中白名单才判 REFUND_FAILED，其余业务错一律按 UNKNOWN 保留原退款号重试防双退 */
+    private static final java.util.Set<String> TERMINAL_REFUND_ERROR_CODES = java.util.Set.of(
+            "INSUFFICIENT_BALANCE", "BALANCE_NOT_ENOUGH", "NOTENOUGH",
+            "ORDER_NOT_EXIST", "TRADE_NOT_EXIST", "ORDERNOTEXIST",
+            "REFUND_EXCEED_TOTAL", "ALREADY_FULL_REFUNDED", "REFUND_AMOUNT_INVALID",
+            "INVALID_AMOUNT", "INVALID_PARAM", "MERCHANT_REFUND_FORBIDDEN");
+
     @Override
     public RefundResult refund(RefundReq req) {
         RouteContext route = req.route();
@@ -232,6 +239,24 @@ public abstract class AbstractAggPayChannel implements BarPayChannel {
         }
         if (st == Status.CLOSED) {
             throw exception(PAY_CHANNEL_REFUND_FAILED, text(resp, "failReason") == null ? "通道拒绝退款" : text(resp, "failReason"));
+        }
+        // Opus P1-1：若返回 PENDING/PROCESSING，原样透传 Status.PENDING，由服务层锁号挂起待 queryRefund 对账，绝不当成已退成！
+        return new RefundResult(text(resp, "channelRefundNo"), st);
+    }
+
+    @Override
+    public RefundResult queryRefund(String refundNo, String payNo, RouteContext route) {
+        requireReady(route);
+        ConfigGroup cfg = resolveConfig(route.safeConfigKey());
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("isvId", cfg.isvId());
+        body.put("subMchId", route.subMchId());
+        body.put("outRefundNo", refundNo);
+        body.put("outTradeNo", payNo);
+        JsonNode resp = postSigned(cfg, "/v1/pay/refund-query", body, PAY_CHANNEL_REFUND_UNKNOWN);
+        Status st = parseStatus(text(resp, "status"));
+        if (st == null) {
+            return new RefundResult(text(resp, "channelRefundNo"), Status.PENDING);
         }
         return new RefundResult(text(resp, "channelRefundNo"), st);
     }
@@ -315,7 +340,16 @@ public abstract class AbstractAggPayChannel implements BarPayChannel {
             if (json.has("bizError") && json.get("bizError").asBoolean(false)) {
                 String msg = text(json, "message");
                 if (unknownErr == PAY_CHANNEL_REFUND_UNKNOWN) {
-                    throw exception(PAY_CHANNEL_REFUND_FAILED, msg == null ? "通道拒绝退款" : msg);
+                    String errCode = text(json, "errorCode");
+                    if (errCode == null) errCode = text(json, "errCode");
+                    if (errCode == null) errCode = text(json, "code");
+                    boolean definiteReject = json.path("definiteNotRefunded").asBoolean(false)
+                            || (errCode != null && TERMINAL_REFUND_ERROR_CODES.contains(errCode.toUpperCase()));
+                    if (definiteReject) {
+                        throw exception(PAY_CHANNEL_REFUND_FAILED, msg == null ? "通道拒绝退款" : msg);
+                    }
+                    log.warn("[聚合通道 {}] 退款业务错未命中终态白名单(code={})，按 UNKNOWN 保留原退款号幂等重试", code(), errCode);
+                    throw exception(PAY_CHANNEL_REFUND_UNKNOWN);
                 }
                 throw exception(unknownErr);
             }

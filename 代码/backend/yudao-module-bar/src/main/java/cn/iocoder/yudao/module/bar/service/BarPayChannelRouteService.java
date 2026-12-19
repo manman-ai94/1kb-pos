@@ -9,11 +9,18 @@ import jakarta.annotation.Resource;
 import lombok.Data;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.*;
@@ -47,6 +54,13 @@ public class BarPayChannelRouteService {
 
     @Resource
     private BarPayMerchantRouteMapper routeMapper;
+    @Resource
+    private StringRedisTemplate stringRedisTemplate;
+
+    private static final DefaultRedisScript<Long> UNLOCK_LUA = new DefaultRedisScript<>(
+            "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
+            Long.class);
+    private final Set<String> localSubMchLocks = ConcurrentHashMap.newKeySet();
 
     public BarPayChannel findChannel(String code) {
         if (code == null || code.isBlank()) {
@@ -144,43 +158,86 @@ public class BarPayChannelRouteService {
         if (status == BarPayMerchantRouteDO.STATUS_ENABLED && ch.isRealChannel() && subMchId == null) {
             throw exception(PAY_ROUTE_SUB_MCH_REQUIRED);
         }
-        if (subMchId != null) {
-            long conflict = routeMapper.countOtherTenantSubMchForUpdate(code, subMchId, req.getTenantId());
-            if (conflict > 0) {
+        // Opus P2-3：按 (channel_code, sub_mch_id) 加串行互斥锁 + 库级 uk_channel_scene_sub_mch 兜底，杜绝 READ COMMITTED 跨店并发抢占同一特约号
+        String lockKey = subMchId == null ? null : (code + ":" + subMchId);
+        String lockToken = lockKey == null ? null : acquireSubMchLock(lockKey);
+        if (lockKey != null && lockToken == null) {
+            throw exception(PAY_ROUTE_SUB_MCH_TAKEN);
+        }
+        try {
+            if (subMchId != null) {
+                long conflict = routeMapper.countOtherTenantSubMchForUpdate(code, subMchId, req.getTenantId());
+                if (conflict > 0) {
+                    throw exception(PAY_ROUTE_SUB_MCH_TAKEN);
+                }
+            }
+            BarPayMerchantRouteDO existing = routeMapper.selectByTenantAndScene(req.getTenantId(), scene);
+            if (existing == null) {
+                BarPayMerchantRouteDO row = new BarPayMerchantRouteDO();
+                row.setTenantId(req.getTenantId());
+                row.setRouteScene(scene);
+                row.setChannelCode(code);
+                row.setConfigKey(cfgKey);
+                row.setSubMchId(subMchId);
+                row.setChannelAppId(appId);
+                row.setStatus(status);
+                row.setVersion(1);
+                row.setRemark(cut(req.getRemark(), 200));
+                try {
+                    routeMapper.insert(row);
+                } catch (DuplicateKeyException dup) {
+                    throw exception(PAY_ROUTE_SUB_MCH_TAKEN);
+                }
+                return row;
+            }
+            int curVer = existing.getVersion() == null ? 0 : existing.getVersion();
+            int nextVer = curVer + 1;
+            int rows;
+            try {
+                rows = routeMapper.update(null, new LambdaUpdateWrapper<BarPayMerchantRouteDO>()
+                        .eq(BarPayMerchantRouteDO::getId, existing.getId())
+                        .eq(BarPayMerchantRouteDO::getVersion, curVer)
+                        .set(BarPayMerchantRouteDO::getChannelCode, code)
+                        .set(BarPayMerchantRouteDO::getConfigKey, cfgKey)
+                        .set(BarPayMerchantRouteDO::getSubMchId, subMchId)
+                        .set(BarPayMerchantRouteDO::getChannelAppId, appId)
+                        .set(BarPayMerchantRouteDO::getStatus, status)
+                        .set(BarPayMerchantRouteDO::getVersion, nextVer)
+                        .set(BarPayMerchantRouteDO::getRemark, cut(req.getRemark(), 200)));
+            } catch (DuplicateKeyException dup) {
                 throw exception(PAY_ROUTE_SUB_MCH_TAKEN);
             }
+            if (rows != 1) {
+                throw exception(PAY_CHANNEL_REFUND_RETRY);
+            }
+            return routeMapper.selectById(existing.getId());
+        } finally {
+            if (lockKey != null && lockToken != null) {
+                releaseSubMchLock(lockKey, lockToken);
+            }
         }
-        BarPayMerchantRouteDO existing = routeMapper.selectByTenantAndScene(req.getTenantId(), scene);
-        if (existing == null) {
-            BarPayMerchantRouteDO row = new BarPayMerchantRouteDO();
-            row.setTenantId(req.getTenantId());
-            row.setRouteScene(scene);
-            row.setChannelCode(code);
-            row.setConfigKey(cfgKey);
-            row.setSubMchId(subMchId);
-            row.setChannelAppId(appId);
-            row.setStatus(status);
-            row.setVersion(1);
-            row.setRemark(cut(req.getRemark(), 200));
-            routeMapper.insert(row);
-            return row;
+    }
+
+    private String acquireSubMchLock(String lockKey) {
+        String token = UUID.randomUUID().toString();
+        if (stringRedisTemplate != null) {
+            try {
+                Boolean ok = stringRedisTemplate.opsForValue().setIfAbsent("bar:route:submch:" + lockKey, token, Duration.ofSeconds(15));
+                return Boolean.TRUE.equals(ok) ? token : null;
+            } catch (Exception ignored) {
+            }
         }
-        int curVer = existing.getVersion() == null ? 0 : existing.getVersion();
-        int nextVer = curVer + 1;
-        int rows = routeMapper.update(null, new LambdaUpdateWrapper<BarPayMerchantRouteDO>()
-                .eq(BarPayMerchantRouteDO::getId, existing.getId())
-                .eq(BarPayMerchantRouteDO::getVersion, curVer)
-                .set(BarPayMerchantRouteDO::getChannelCode, code)
-                .set(BarPayMerchantRouteDO::getConfigKey, cfgKey)
-                .set(BarPayMerchantRouteDO::getSubMchId, subMchId)
-                .set(BarPayMerchantRouteDO::getChannelAppId, appId)
-                .set(BarPayMerchantRouteDO::getStatus, status)
-                .set(BarPayMerchantRouteDO::getVersion, nextVer)
-                .set(BarPayMerchantRouteDO::getRemark, cut(req.getRemark(), 200)));
-        if (rows != 1) {
-            throw exception(PAY_CHANNEL_REFUND_RETRY);
+        return localSubMchLocks.add(lockKey) ? token : null;
+    }
+
+    private void releaseSubMchLock(String lockKey, String token) {
+        localSubMchLocks.remove(lockKey);
+        if (stringRedisTemplate != null) {
+            try {
+                stringRedisTemplate.execute(UNLOCK_LUA, List.of("bar:route:submch:" + lockKey), token);
+            } catch (Exception ignored) {
+            }
         }
-        return routeMapper.selectById(existing.getId());
     }
 
     public List<BarPayMerchantRouteDO> listByTenant(Long tenantId) {

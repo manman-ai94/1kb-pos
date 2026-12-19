@@ -39,64 +39,108 @@ public class BarPayChannelSyncJob {
     private StringRedisTemplate redis;
 
     private volatile long lastAfterId = 0L;
+    private volatile long lastRefundAfterId = 0L;
 
     @Scheduled(fixedDelay = 30_000L, initialDelay = 20_000L)
     public void sweep() {
         runSweepOnce(LocalDateTime.now());
     }
 
-    /** 串行安全补偿扫描（定时任务与平台手动触发统一走锁） */
+    /** 串行安全补偿扫描（支付待查单 + Opus P1-1 处理中退款查单对账，定时任务与平台手动触发统一走锁） */
     public int runSweepOnce(LocalDateTime cutoff) {
         String token = tryLock();
         if (token == null) {
             return 0;
         }
         try {
-            int handled = 0;
-            long afterId = this.lastAfterId;
-            for (int page = 0; page < 2; page++) {
-                final long cursor = afterId;
-                List<Map<String, Object>> rows;
-                try {
-                    rows = TenantUtils.executeIgnore(() -> txnMapper.selectPendingForSync(cutoff, cursor, 50));
-                } catch (Exception e) {
-                    log.warn("[BarPayChannelSyncJob] 查待补偿流水失败: {}", e.getMessage());
-                    return handled;
-                }
-                if (rows == null || rows.isEmpty()) {
-                    this.lastAfterId = 0L;
-                    return handled;
-                }
-                for (Map<String, Object> r : rows) {
-                    Long txnId = toLong(r.get("id"));
-                    Long tenantId = toLong(r.get("tenant_id"));
-                    if (txnId != null && txnId > afterId) {
-                        afterId = txnId;
-                    }
-                    if (txnId == null || tenantId == null) {
-                        continue;
-                    }
-                    try {
-                        TenantUtils.execute(tenantId, () -> channelService.compensatePendingTxn(tenantId, txnId));
-                        handled++;
-                    } catch (Exception e) {
-                        log.warn("[BarPayChannelSyncJob] 补偿失败 tenant={} txnId={}: {}", tenantId, txnId, e.getMessage());
-                    }
-                }
-                if (rows.size() < 50) {
-                    this.lastAfterId = 0L;
-                    return handled;
-                }
-                if (afterId <= cursor) {
-                    this.lastAfterId = 0L;
-                    return handled;
-                }
-                this.lastAfterId = afterId;
-            }
+            int handled = sweepPendingPayments(cutoff);
+            handled += sweepPendingRefunds(cutoff);
             return handled;
         } finally {
             unlock(token);
         }
+    }
+
+    private int sweepPendingPayments(LocalDateTime cutoff) {
+        int handled = 0;
+        long afterId = this.lastAfterId;
+        for (int page = 0; page < 2; page++) {
+            final long cursor = afterId;
+            List<Map<String, Object>> rows;
+            try {
+                rows = TenantUtils.executeIgnore(() -> txnMapper.selectPendingForSync(cutoff, cursor, 50));
+            } catch (Exception e) {
+                log.warn("[BarPayChannelSyncJob] 查待补偿流水失败: {}", e.getMessage());
+                return handled;
+            }
+            if (rows == null || rows.isEmpty()) {
+                this.lastAfterId = 0L;
+                return handled;
+            }
+            for (Map<String, Object> r : rows) {
+                Long txnId = toLong(r.get("id"));
+                Long tenantId = toLong(r.get("tenant_id"));
+                if (txnId != null && txnId > afterId) {
+                    afterId = txnId;
+                }
+                if (txnId == null || tenantId == null) {
+                    continue;
+                }
+                try {
+                    TenantUtils.execute(tenantId, () -> channelService.compensatePendingTxn(tenantId, txnId));
+                    handled++;
+                } catch (Exception e) {
+                    log.warn("[BarPayChannelSyncJob] 补偿失败 tenant={} txnId={}: {}", tenantId, txnId, e.getMessage());
+                }
+            }
+            if (rows.size() < 50 || afterId <= cursor) {
+                this.lastAfterId = 0L;
+                return handled;
+            }
+            this.lastAfterId = afterId;
+        }
+        return handled;
+    }
+
+    private int sweepPendingRefunds(LocalDateTime cutoff) {
+        int handled = 0;
+        long afterId = this.lastRefundAfterId;
+        for (int page = 0; page < 2; page++) {
+            final long cursor = afterId;
+            List<Map<String, Object>> rows;
+            try {
+                rows = TenantUtils.executeIgnore(() -> txnMapper.selectPendingRefundsForSync(cutoff, cursor, 50));
+            } catch (Exception e) {
+                log.warn("[BarPayChannelSyncJob] 查待对账退款流水失败: {}", e.getMessage());
+                return handled;
+            }
+            if (rows == null || rows.isEmpty()) {
+                this.lastRefundAfterId = 0L;
+                return handled;
+            }
+            for (Map<String, Object> r : rows) {
+                Long txnId = toLong(r.get("id"));
+                Long tenantId = toLong(r.get("tenant_id"));
+                if (txnId != null && txnId > afterId) {
+                    afterId = txnId;
+                }
+                if (txnId == null || tenantId == null) {
+                    continue;
+                }
+                try {
+                    TenantUtils.execute(tenantId, () -> channelService.compensatePendingRefund(tenantId, txnId));
+                    handled++;
+                } catch (Exception e) {
+                    log.warn("[BarPayChannelSyncJob] 退款对账失败 tenant={} txnId={}: {}", tenantId, txnId, e.getMessage());
+                }
+            }
+            if (rows.size() < 50 || afterId <= cursor) {
+                this.lastRefundAfterId = 0L;
+                return handled;
+            }
+            this.lastRefundAfterId = afterId;
+        }
+        return handled;
     }
 
     private String tryLock() {

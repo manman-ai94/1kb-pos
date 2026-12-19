@@ -32,8 +32,8 @@ public class BarMonthlyWaiverJob {
     @Resource
     private StringRedisTemplate redis;
 
-    /** 每月 3 号 06:30 考核上一个自然月 */
-    @Scheduled(cron = "0 30 6 3 * ?")
+    /** 每月 3 号至 6 号 06:30 连续考核上一个自然月（Opus P2-2：防 3 号单次 Redis 抖动漏跑致达标店 4 号断服；库内 uk_tenant_waiver_once 保严格幂等） */
+    @Scheduled(cron = "0 30 6 3-6 * ?")
     public void runMonthly() {
         YearMonth prevMonth = YearMonth.from(LocalDate.now()).minusMonths(1);
         runForMonth(prevMonth, false);

@@ -217,6 +217,16 @@ test('4C：真实通道月净流水达标免单（默认¥60,000 + 单店覆写�
   const billAGrace = ok(await post(platform, '/bar/sub/platform/run-waiver', { tenantId: A.tenantId, billingMonth: '2026-10' }), 'A店首月观察期免单')
   assert.equal(billAGrace.payStatus, 2, '注册当月不满整月应触发观察期自动顺延免单')
   assert.equal(billAGrace.amountFen, 0)
+
+  // Opus P2-5：已预付 AI 至 2027-05-01 06:00 的 A 店，2026-11（已过观察期）达标免单时必须在现有到期日基础上顺延 +1 个月至 2027-06-01 06:00
+  ok(await post(platform, '/bar/sub/platform/save', { tenantId: A.tenantId, aiExpireAt: '2027-05-01T06:00:00' }), 'A预付AI至2027-05-01')
+  const txANov = 'P_REAL_ANOV_' + randomBytes(6).toString('hex')
+  sql(`INSERT INTO bar_pay_channel_txn (kind, txn_no, channel, config_key, sub_mch_id, biz_scene, order_id, payment_id, amount, status, done_at, tenant_id)
+       VALUES (1, '${txANov}', 'agg_primary', 'default', 'SUB_A_1', 1, 0, 0, 6200000, 1, '2026-11-10 22:00:00', ${A.tenantId})`)
+  const billANov = ok(await post(platform, '/bar/sub/platform/run-waiver', { tenantId: A.tenantId, billingMonth: '2026-11' }), 'A预付店11月达标顺延')
+  assert.equal(billANov.payStatus, 2)
+  const stA = ok(await get(A, '/bar/sub/status'), '查A顺延后到期日')
+  assert.equal(ymd(stA.aiExpireAt), '2027-06-01', '预付 AI 门店达标免单必须在原到期日基础上顺延 1 个月')
 })
 
 test('5A & 4C 闭环：独立 H5 自助续期（平台主商户 config_key=platform）+ 真实通道扫码储值与撤销原路退回', async () => {

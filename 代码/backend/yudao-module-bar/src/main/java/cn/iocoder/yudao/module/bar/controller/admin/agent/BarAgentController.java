@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.bar.controller.admin.agent;
 
+import cn.iocoder.yudao.framework.apilog.core.annotation.ApiAccessLog;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.tenant.core.aop.TenantIgnore;
 import cn.iocoder.yudao.module.bar.controller.admin.auth.BarAuthController;
@@ -56,6 +57,7 @@ public class BarAgentController {
     @PostMapping("/login")
     @PermitAll
     @TenantIgnore
+    @ApiAccessLog(responseEnable = false, sanitizeKeys = {"password", "smsCode", "token"})
     @Operation(summary = "代理商独立登录（签发 X-Agent-Token，绝不写入后台 OAuth2 体系）")
     public CommonResult<BarAgentService.LoginResultVO> login(@Valid @RequestBody LoginReq req, HttpServletRequest request) {
         return success(agentService.login(req.getPhone(), req.getPassword(), req.getSmsCode(), BarAuthController.clientIp(request)));
@@ -113,6 +115,7 @@ public class BarAgentController {
     @PostMapping("/platform/create")
     @TenantIgnore
     @PreAuthorize("@ss.hasRole('super_admin')")
+    @ApiAccessLog(responseEnable = false, sanitizeKeys = {"password"})
     @Operation(summary = "平台新增代理商（生成脱歧义 8 位专属邀请码）")
     public CommonResult<BarAgentService.AgentSummaryVO> platformCreate(@Valid @RequestBody BarAgentService.CreateAgentReq req) {
         return success(agentService.createAgent(req));
@@ -121,6 +124,7 @@ public class BarAgentController {
     @PostMapping("/platform/update")
     @TenantIgnore
     @PreAuthorize("@ss.hasRole('super_admin')")
+    @ApiAccessLog(responseEnable = false, sanitizeKeys = {"password", "newPassword"})
     @Operation(summary = "平台修改代理分润比例、冻结天数或重置密码（重置密码立即踢下线）")
     public CommonResult<BarAgentService.AgentSummaryVO> platformUpdate(@Valid @RequestBody BarAgentService.UpdateAgentReq req) {
         return success(agentService.updateAgent(req));

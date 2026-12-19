@@ -153,11 +153,34 @@ public class BarPayChannelMock implements BarPayChannel {
             switch (plan.mode()) {
                 case "fail" -> throw exception(PAY_CHANNEL_REFUND_FAILED, "模拟通道照测试的安排说没退成");
                 case "unknown" -> throw exception(PAY_CHANNEL_REFUND_UNKNOWN);
+                case "pending" -> {
+                    return new RefundResult("mockrefund-ing-" + req.refundNo(), Status.PENDING);
+                }
                 default -> pause(plan.delayMs());
             }
         }
         // 没有对面：当场算退成了（钱只是本地记一笔，跟原来模拟的一样）
         return new RefundResult("mockrefund-" + req.refundNo(), Status.SUCCESS);
+    }
+
+    @Override
+    public RefundResult queryRefund(String refundNo, String payNo, RouteContext route) {
+        requireReady();
+        probe.called("refund_query", payNo);
+        BarPayChannelMockProbe.Plan plan = probe.take("refund_query", payNo);
+        if (plan != null) {
+            switch (plan.mode()) {
+                case "paid", "success" -> {
+                    return new RefundResult("mockrefund-" + refundNo, Status.SUCCESS);
+                }
+                case "closed", "fail" -> {
+                    return new RefundResult(null, Status.CLOSED);
+                }
+                case "unknown" -> throw exception(PAY_CHANNEL_REFUND_UNKNOWN);
+                default -> pause(plan.delayMs());
+            }
+        }
+        return new RefundResult(null, Status.PENDING);
     }
 
     @Override

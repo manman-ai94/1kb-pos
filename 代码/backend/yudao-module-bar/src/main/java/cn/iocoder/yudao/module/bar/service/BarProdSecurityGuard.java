@@ -98,8 +98,10 @@ public class BarProdSecurityGuard implements ApplicationRunner {
         if (BarPayChannelMock.CODE.equals(ch) || "mock_backup".equals(ch)) {
             fails.add("BARPOS_PAY_CHANNEL 当前为 " + ch + "，生产环境必须切到真实支付通道");
         }
-        List<String> activeDemos = TenantUtils.executeIgnore(() -> DataPermissionUtils.executeIgnore(() ->
+        List<Long> builtInTenants = resolveBuiltInAndDemoTenantIds();
+        List<String> activeDemos = builtInTenants.isEmpty() ? List.of() : TenantUtils.executeIgnore(() -> DataPermissionUtils.executeIgnore(() ->
                 userMapper.selectList(new LambdaQueryWrapperX<AdminUserDO>()
+                        .in(AdminUserDO::getTenantId, builtInTenants)
                         .in(AdminUserDO::getUsername, DEFAULT_DEMO_USERNAMES)
                         .eq(AdminUserDO::getStatus, CommonStatusEnum.ENABLE.getStatus()))
                         .stream().map(AdminUserDO::getUsername).distinct().toList()));
@@ -141,10 +143,12 @@ public class BarProdSecurityGuard implements ApplicationRunner {
         return r;
     }
 
-    /** 一键停用全部芋道底座默认演示账号，并同步清理 DB + Redis OAuth2 Token 缓存 */
+    /** 一键停用平台与演示租户中的全部芋道底座默认演示账号，绝不误伤普通商家门店同名员工账号（Opus P2-4） */
     public DisableResult disableDefaultBaseAccounts() {
+        List<Long> builtInTenants = resolveBuiltInAndDemoTenantIds();
         return TenantUtils.executeIgnore(() -> DataPermissionUtils.executeIgnore(() -> {
-            List<AdminUserDO> targets = userMapper.selectList(new LambdaQueryWrapperX<AdminUserDO>()
+            List<AdminUserDO> targets = builtInTenants.isEmpty() ? List.of() : userMapper.selectList(new LambdaQueryWrapperX<AdminUserDO>()
+                    .in(AdminUserDO::getTenantId, builtInTenants)
                     .in(AdminUserDO::getUsername, DEFAULT_DEMO_USERNAMES));
             List<String> disabled = new ArrayList<>();
             int evictedTokens = 0;
@@ -180,6 +184,22 @@ public class BarProdSecurityGuard implements ApplicationRunner {
             res.setEvictedTokens(evictedTokens);
             return res;
         }));
+    }
+
+    /** Opus P2-4：仅扫描平台租户（id=1）及底座内置/演示租户，避免普通真店员工恰好叫 test/admin1 被误拦或误停 */
+    private List<Long> resolveBuiltInAndDemoTenantIds() {
+        try {
+            List<Long> ids = jdbcTemplate.queryForList(
+                    "SELECT id FROM system_tenant WHERE deleted = 0 AND (id = 1 OR package_id = 0 OR name LIKE '%演示%' OR name LIKE '%芋道%')",
+                    Long.class);
+            if (ids == null || ids.isEmpty()) {
+                return List.of(1L);
+            }
+            return ids;
+        } catch (Exception e) {
+            log.warn("[安全自检] 查询平台/演示租户清单失败，退回仅检平台租户 1：{}", e.getMessage());
+            return List.of(1L);
+        }
     }
 
     @Data

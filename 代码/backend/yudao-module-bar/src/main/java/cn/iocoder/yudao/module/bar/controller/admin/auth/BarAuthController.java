@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.bar.controller.admin.auth;
 
 import cn.hutool.core.util.StrUtil;
+import cn.iocoder.yudao.framework.apilog.core.annotation.ApiAccessLog;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.framework.datapermission.core.util.DataPermissionUtils;
@@ -73,6 +74,7 @@ public class BarAuthController {
     @PostMapping("/login")
     @PermitAll
     @TenantIgnore
+    @ApiAccessLog(responseEnable = false, sanitizeKeys = {"password", "accessToken", "refreshToken"})
     @Operation(summary = "只用账号和密码登录，自动认出是哪家店（含双维失败限流锁号）")
     public CommonResult<LoginRespVO> login(@Valid @RequestBody LoginReqVO reqVO, HttpServletRequest request) {
         String username = reqVO.getUsername().trim();
@@ -113,6 +115,7 @@ public class BarAuthController {
     @PostMapping("/unlock-by-sms")
     @PermitAll
     @TenantIgnore
+    @ApiAccessLog(responseEnable = false, sanitizeKeys = {"code", "smsCode"})
     @Operation(summary = "1.0.0 Batch 1：店主手机号短信验证码秒解账号与当前 IP 登录锁")
     public CommonResult<Boolean> unlockBySms(@Valid @RequestBody UnlockVerifyVO reqVO, HttpServletRequest request) {
         String phone = reqVO.getPhone().trim();
@@ -147,6 +150,7 @@ public class BarAuthController {
     }
 
     @PostMapping("/password")
+    @ApiAccessLog(responseEnable = false, sanitizeKeys = {"oldPassword", "newPassword", "accessToken", "refreshToken"})
     @Operation(summary = "自己改密码。人人能用（店主也能）；原密码对不对交给底座去核对，新密码 6 到 16 位、不能跟原来一样。"
             + "改好以后这个账号以前的登录都作废（别的设备掉线），回一份新的凭证给这台设备接着用")
     public CommonResult<PasswordRespVO> password(@Valid @RequestBody PasswordVO reqVO) {

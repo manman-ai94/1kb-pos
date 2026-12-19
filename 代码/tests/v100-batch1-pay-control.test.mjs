@@ -362,3 +362,60 @@ test('1A 防跳码预警（通道实收 ÷ 系统已结总额）+ 生产安全�
   }).then((r) => r.json())
   assert.equal(okIp1After.code, 0, '短信解锁后 IP1 应立刻恢复登录')
 })
+
+test('Opus 5.5 红队回归（P1-1 + P1-2）：退款 PROCESSING 挂起由补偿查单确认才消孤儿告警；孤儿单失败后门店禁自助重试防双退', async () => {
+  ok(await post(platform, '/bar/pay/platform/route-save', {
+    tenantId: A.tenantId, routeScene: 0, channelCode: 'mock', configKey: 'default', status: 1,
+  }), '确保A回到mock通道')
+  // 构造一笔 A 店孤儿单（已付但本地已取消）
+  const tOp = tablesA.shift()
+  const o = ok(await post(A, '/bar/order/open', { tableId: tOp.id, guests: 2 }), '开台建孤儿1')
+  ok(await post(A, '/bar/order/place', { orderId: o, items: [{ productId: pGt, quantity: 1 }], requestId: rid() }), '点酒')
+  const p = ok(await post(A, '/bar/pay/pay', { orderId: o, method: WX, amount: 6800, requestId: rid() }), '创扫码待付')
+  const co = ok(await post(A, '/bar/pay/channel-order', { id: p }), '通道下单')
+  ok(await post(A, '/bar/pay/cancel-pending', { id: p }), '取消本地待付')
+  const n1 = await notify('mock', { payNo: co.payNo, channelTradeNo: 'T_OPUS_P11_' + Date.now(), amount: 6800, status: 'SUCCESS', method: WX })
+  assert.equal(n1.status, 200)
+  const orphanRow = ok(await get(A, '/bar/pay/orphans'), '查孤儿1').find((x) => x.txnNo === co.payNo)
+  assert.ok(orphanRow, '应出现孤儿单')
+
+  // P1-1：安排 mock 通道退款返回 PENDING (PROCESSING) → 严禁当场消警，须返回未知并排入补偿查退款队列
+  ok(await post(A, '/bar/pay/channel-mock-debug', { payNo: co.payNo, op: 'refund', mode: 'pending', times: 1 }), '设退款处理中')
+  const pendingRes = await post(A, '/bar/pay/orphan-refund', { payTxnId: orphanRow.id, reason: '处理中测试', requestId: 'op-p11-' + orphanRow.id })
+  assert.equal(pendingRes.code, 1100047013, '退款返回 PROCESSING 必须按未知挂起，严禁当场标已退')
+  const stillOrphan = ok(await get(A, '/bar/pay/orphans'), '处理中时孤儿告警必须仍在').find((x) => x.id === orphanRow.id)
+  assert.ok(stillOrphan && stillOrphan.orphanRefundStatus === 1, '孤儿单应保持退款处理中(1)而非已退成(2)')
+  const refRow1 = String(sql(`SELECT txn_no FROM bar_pay_channel_txn WHERE pay_txn_no = '${co.payNo}' AND kind = 3 AND status = 10 LIMIT 1`)).trim()
+  assert.ok(refRow1.startsWith('R'), '退款单应留在 REFUND_PENDING(10) 且锁住同一退款单号')
+
+  // 把 next_query_at 调到期，安排 queryRefund 返回 success，手动触发补偿任务 → 自动完成退款并消警（不换新退款号）
+  sql(`UPDATE bar_pay_channel_txn SET next_query_at = NOW() - INTERVAL 1 MINUTE WHERE pay_txn_no = '${co.payNo}' AND kind = 3`)
+  ok(await post(A, '/bar/pay/channel-mock-debug', { payNo: co.payNo, op: 'refund_query', mode: 'success', times: 1 }), '设退款查单成功')
+  ok(await call('POST', '/bar/pay/platform/sync-sweep', { ...platform, query: { forceAll: true } }), '触发补偿查退款')
+  const doneOrphan = ok(await get(A, '/bar/pay/orphans', { onlyPending: true }), '查待处理孤儿').find((x) => x.id === orphanRow.id)
+  assert.equal(doneOrphan, undefined, 'queryRefund 明确返回 SUCCESS 后孤儿单应正式消警')
+  const refCnt = Number(sql(`SELECT COUNT(*) FROM bar_pay_channel_txn WHERE pay_txn_no = '${co.payNo}' AND kind = 3`))
+  assert.equal(refCnt, 1, '全程只建一笔退款单，绝不双退')
+
+  // P1-2：第二笔孤儿单，首次退款明确失败后，门店侧严禁自助换号重试，必须由平台核查带新 requestId 处理
+  const p2 = ok(await post(A, '/bar/pay/pay', { orderId: o, method: WX, amount: 6800, requestId: rid() }), '创扫码2')
+  const co2 = ok(await post(A, '/bar/pay/channel-order', { id: p2 }), '通道下单2')
+  ok(await post(A, '/bar/pay/cancel-pending', { id: p2 }), '取消本地待付2')
+  assert.equal((await notify('mock', { payNo: co2.payNo, channelTradeNo: 'T_OPUS_P12_' + Date.now(), amount: 6800, status: 'SUCCESS', method: WX })).status, 200)
+  const orp2 = ok(await get(A, '/bar/pay/orphans'), '查孤儿2').find((x) => x.txnNo === co2.payNo)
+  assert.ok(orp2)
+
+  ok(await post(A, '/bar/pay/channel-mock-debug', { payNo: co2.payNo, op: 'refund', mode: 'fail', times: 1 }), '设孤儿2首次退款失败')
+  const failRid = 'op-p12-fail-' + orp2.id
+  const rFail = await post(A, '/bar/pay/orphan-refund', { payTxnId: orp2.id, reason: '首次失败', requestId: failRid })
+  assert.equal(rFail.code, 1100047012)
+
+  // 门店侧再次点重试必须被硬拦（防双退）
+  const shopRetry = await post(A, '/bar/pay/orphan-refund', { payTxnId: orp2.id, reason: '门店重试', requestId: 'op-p12-shop2-' + orp2.id })
+  assert.equal(shopRetry.code, 1100047012, '失败后门店侧严禁自助换号重退')
+  // 平台用旧失败 rid 重放被拦，换新 rid 人工确认可成功退回
+  const platSameRid = await post(platform, '/bar/pay/platform/orphan-refund', { payTxnId: orp2.id, reason: '平台旧号', requestId: failRid })
+  assert.equal(platSameRid.code, 1100017001, '平台重放失败 rid 必须拦截')
+  const platOk = ok(await post(platform, '/bar/pay/platform/orphan-refund', { payTxnId: orp2.id, reason: '平台人工核查重退', requestId: 'op-p12-plat-' + orp2.id }), '平台新号退回')
+  assert.equal(platOk.amount, 6800)
+})

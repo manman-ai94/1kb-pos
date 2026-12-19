@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.bar.controller.admin.onboarding;
 
+import cn.iocoder.yudao.framework.apilog.core.annotation.ApiAccessLog;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.tenant.core.aop.TenantIgnore;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
@@ -49,6 +50,7 @@ public class BarOnboardingController {
     @PostMapping("/register")
     @PermitAll
     @TenantIgnore
+    @ApiAccessLog(responseEnable = false, sanitizeKeys = {"password", "smsCode", "accessToken", "refreshToken"})
     @Operation(summary = "30 秒手机号自助开店（自动初始化「店铺」套餐、3个默认岗位、5天全功能试用、代理锁绑与登录态）")
     public CommonResult<BarOnboardingService.RegisterResp> register(@Valid @RequestBody BarOnboardingService.RegisterReq req,
                                                                     HttpServletRequest request) {

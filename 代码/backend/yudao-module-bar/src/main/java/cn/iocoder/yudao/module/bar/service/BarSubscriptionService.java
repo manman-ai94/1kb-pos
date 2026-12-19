@@ -17,6 +17,8 @@ import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
@@ -76,6 +78,8 @@ public class BarSubscriptionService {
     private BarPayService payService;
     @Resource
     private StringRedisTemplate stringRedisTemplate;
+    @Resource
+    private Environment environment;
     @Resource
     private PlatformTransactionManager transactionManager;
 
@@ -144,7 +148,9 @@ public class BarSubscriptionService {
             return false;
         }
         if (sub == null) {
-            return BarModules.AI.equals(module);
+            // Opus P2-5：生产环境未初始化订阅记录的门店严禁永久免费用 AI（仅 local/tiyan 兼容存量演示与老测试）
+            boolean allowLegacy = environment != null && environment.acceptsProfiles(Profiles.of("local", "tiyan"));
+            return allowLegacy && BarModules.AI.equals(module);
         }
         if (!Integer.valueOf(BarShopSubDO.STATUS_ACTIVE).equals(sub.getStatus())) {
             return false;
@@ -524,8 +530,13 @@ public class BarSubscriptionService {
             }
 
             LocalDateTime nextAiExpire = sub.getAiExpireAt();
-            if (waived && (nextAiExpire == null || periodEnd.isAfter(nextAiExpire))) {
-                nextAiExpire = periodEnd;
+            if (waived) {
+                if (!inGrace && nextAiExpire != null && nextAiExpire.isAfter(periodStart.plusDays(10))) {
+                    // Opus P2-5：已预付 AI 订阅费的门店当月达标，在现有到期日基础上顺延 1 个月，不吞预付权益
+                    nextAiExpire = addMonthsAligned(nextAiExpire, 1);
+                } else if (nextAiExpire == null || periodEnd.isAfter(nextAiExpire)) {
+                    nextAiExpire = periodEnd;
+                }
             }
             int rows = subMapper.update(null, new LambdaUpdateWrapper<BarShopSubDO>()
                     .eq(BarShopSubDO::getId, sub.getId())

@@ -491,9 +491,18 @@ public class BarPayChannelService implements BarPayChannelHook {
             releaseRefund(row.getId());
             throw exception(PAY_CHANNEL_REFUND_UNKNOWN);
         }
-        if (result == null || result.status() == BarPayChannel.Status.CLOSED) {
+        if (result == null) {
+            releaseRefund(row.getId());
+            throw exception(PAY_CHANNEL_REFUND_UNKNOWN);
+        }
+        if (result.status() == BarPayChannel.Status.CLOSED) {
             closeRefund(row.getId(), BarPayChannelTxnDO.REFUND_FAILED, null, "通道说没退成");
             throw exception(PAY_CHANNEL_REFUND_FAILED, "通道说没退成");
+        }
+        // Opus P1-1：退款返回 PENDING/PROCESSING 严禁当场标已退并记本地账，锁住原退款号并挂补偿查单
+        if (result.status() != BarPayChannel.Status.SUCCESS) {
+            markRefundProcessing(row.getId(), result.channelRefundNo());
+            throw exception(PAY_CHANNEL_REFUND_UNKNOWN);
         }
         closeRefund(row.getId(), BarPayChannelTxnDO.REFUND_CHANNEL_DONE, result.channelRefundNo(), null);
         return new Ticket(row.getId());
@@ -1234,6 +1243,76 @@ public class BarPayChannelService implements BarPayChannelHook {
     }
 
     /**
+     * 1.0.0 Opus P1-1：处理中退款单主动查单对账（仅当通道 queryRefund 明确返回 SUCCESS 才落账；
+     * 返回 CLOSED 才转 REFUND_FAILED；返回 PENDING 或异常则指数退避下轮再查，全程锁住同一退款单号绝不双退）。
+     */
+    public void compensatePendingRefund(Long tenantId, Long refundTxnId) {
+        requireNoTx();
+        BarPayChannelTxnDO row = txnMapper.selectById(refundTxnId);
+        if (row == null || (row.getKind() != BarPayChannelTxnDO.KIND_REFUND && row.getKind() != BarPayChannelTxnDO.KIND_ORPHAN_REFUND)
+                || row.getStatus() != BarPayChannelTxnDO.REFUND_PENDING) {
+            return;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        if (row.getCallingUntil() != null && row.getCallingUntil().isAfter(now)) {
+            return;
+        }
+        BarPayChannel ch = find(row.getChannel());
+        if (ch == null || ch.notReadyReason(routeOf(row)) != null) {
+            scheduleNextBackoff(row);
+            return;
+        }
+        BarPayChannel.RefundResult qr;
+        try {
+            qr = ch.queryRefund(row.getTxnNo(), row.getPayTxnNo(), routeOf(row));
+        } catch (RuntimeException e) {
+            log.warn("[补偿查退款] 退款流水 {} 查单异常，退避重试：{}", refundTxnId, e.getMessage());
+            scheduleNextBackoff(row);
+            return;
+        }
+        if (qr != null && qr.status() == BarPayChannel.Status.SUCCESS) {
+            String chRefNo = qr.channelRefundNo() != null ? cut(qr.channelRefundNo(), 64) : row.getChannelTradeNo();
+            if (row.getKind() == BarPayChannelTxnDO.KIND_ORPHAN_REFUND) {
+                freshTx.executeWithoutResult(tx -> {
+                    LocalDateTime doneAt = LocalDateTime.now();
+                    int updated = txnMapper.update(null, new LambdaUpdateWrapper<BarPayChannelTxnDO>()
+                            .eq(BarPayChannelTxnDO::getId, row.getId())
+                            .eq(BarPayChannelTxnDO::getStatus, BarPayChannelTxnDO.REFUND_PENDING)
+                            .set(BarPayChannelTxnDO::getStatus, BarPayChannelTxnDO.REFUND_RECORDED)
+                            .set(chRefNo != null, BarPayChannelTxnDO::getChannelTradeNo, chRefNo)
+                            .set(BarPayChannelTxnDO::getCallingUntil, null)
+                            .set(BarPayChannelTxnDO::getNextQueryAt, null)
+                            .set(BarPayChannelTxnDO::getNote, "补偿查退款确认已退成")
+                            .setSql("done_at = COALESCE(done_at, NOW())"));
+                    if (updated == 1 && row.getPayTxnNo() != null) {
+                        txnMapper.update(null, new LambdaUpdateWrapper<BarPayChannelTxnDO>()
+                                .eq(BarPayChannelTxnDO::getTxnNo, row.getPayTxnNo())
+                                .eq(BarPayChannelTxnDO::getKind, BarPayChannelTxnDO.KIND_PAY)
+                                .set(BarPayChannelTxnDO::getOrphanRefundStatus, BarPayChannelTxnDO.ORPHAN_REFUND_DONE)
+                                .set(BarPayChannelTxnDO::getDoneAt, doneAt)
+                                .set(BarPayChannelTxnDO::getNote, cut("孤儿单已原路退回(" + row.getTxnNo() + ")", 200)));
+                    }
+                });
+            } else {
+                closeRefund(row.getId(), BarPayChannelTxnDO.REFUND_CHANNEL_DONE, chRefNo, "补偿查退款确认通道已退，待本地续记");
+            }
+            return;
+        }
+        if (qr != null && qr.status() == BarPayChannel.Status.CLOSED) {
+            closeRefund(row.getId(), BarPayChannelTxnDO.REFUND_FAILED, null, "补偿查退款确认通道已拒退");
+            if (row.getKind() == BarPayChannelTxnDO.KIND_ORPHAN_REFUND && row.getPayTxnNo() != null) {
+                freshTx.executeWithoutResult(tx -> txnMapper.update(null, new LambdaUpdateWrapper<BarPayChannelTxnDO>()
+                        .eq(BarPayChannelTxnDO::getTxnNo, row.getPayTxnNo())
+                        .eq(BarPayChannelTxnDO::getKind, BarPayChannelTxnDO.KIND_PAY)
+                        .eq(BarPayChannelTxnDO::getOrphanRefundStatus, BarPayChannelTxnDO.ORPHAN_REFUND_ING)
+                        .set(BarPayChannelTxnDO::getOrphanRefundStatus, BarPayChannelTxnDO.ORPHAN_REFUND_NONE)));
+            }
+            return;
+        }
+        scheduleNextBackoff(row);
+    }
+
+    /**
      * 1.0.0 Batch 1（Helium 复审 P1-2）：单事务原子关单 + 本地收款/预付批次清理。
      * 遵守全仓锁序（先 bar_order/bar_payment 再 bar_pay_channel_txn）：
      * 若遭遇瞬时锁冲突/死锁，整笔事务回滚、txn 仍为 PAY_PENDING（保留 next_query_at），由通道重发或补偿 Job 自动重试，绝不永久遗留挂死待付单。
@@ -1366,10 +1445,10 @@ public class BarPayChannelService implements BarPayChannelHook {
         }
         String cleanReason = (reason == null || reason.isBlank()) ? "孤儿单原路退回" : cut(reason.trim(), 50);
         String rid = (requestId == null || requestId.isBlank()) ? ("orphan-" + payTxnId) : cut(requestId.trim(), 64);
-        return TenantUtils.execute(targetTenant, () -> executeOrphanRefund(payTxnId, cleanReason, rid));
+        return TenantUtils.execute(targetTenant, () -> executeOrphanRefund(payTxnId, cleanReason, rid, platformMode));
     }
 
-    private OrphanRefundResult executeOrphanRefund(Long payTxnId, String reason, String rid) {
+    private OrphanRefundResult executeOrphanRefund(Long payTxnId, String reason, String rid, boolean platformMode) {
         // 1. 独立事务加行锁抢占/复用 kind=3 孤儿退款单
         OrphanReserve reserved = freshTx.execute(tx -> {
             txnMapper.lockById(payTxnId);
@@ -1423,6 +1502,17 @@ public class BarPayChannelService implements BarPayChannelHook {
                 }
                 return new OrphanReserve(pay, open);
             }
+            // Opus P1-2：若该孤儿单曾有失败退款记录，门店侧严禁自助换号重试（必须由平台人工核查后带新 requestId 发起，防双退）
+            boolean hasPriorFailed = existing.stream().anyMatch(r -> r.getStatus() == BarPayChannelTxnDO.REFUND_FAILED);
+            if (hasPriorFailed) {
+                if (!platformMode) {
+                    throw exception(PAY_CHANNEL_REFUND_FAILED, "上次孤儿单退款失败，为防重复退款请联系平台人工核查后再处理");
+                }
+                if (rid != null && existing.stream().anyMatch(r -> rid.equals(r.getRequestId())
+                        && r.getStatus() == BarPayChannelTxnDO.REFUND_FAILED)) {
+                    throw exception(REQUEST_ID_REUSED);
+                }
+            }
             BarPayChannelTxnDO row = new BarPayChannelTxnDO();
             row.setKind(BarPayChannelTxnDO.KIND_ORPHAN_REFUND);
             row.setTxnNo(newNo("R"));
@@ -1473,10 +1563,19 @@ public class BarPayChannelService implements BarPayChannelHook {
                 releaseRefund(refundRow.getId());
                 throw exception(PAY_CHANNEL_REFUND_UNKNOWN);
             }
-            if (res == null || res.status() == BarPayChannel.Status.CLOSED) {
+            if (res == null) {
+                releaseRefund(refundRow.getId());
+                throw exception(PAY_CHANNEL_REFUND_UNKNOWN);
+            }
+            if (res.status() == BarPayChannel.Status.CLOSED) {
                 closeRefund(refundRow.getId(), BarPayChannelTxnDO.REFUND_FAILED, null, "通道拒绝孤儿单退款");
                 resetOrphanStatusToNone(pay.getId());
                 throw exception(PAY_CHANNEL_REFUND_FAILED, "通道拒绝孤儿单退款");
+            }
+            // Opus P1-1：孤儿单退款返回 PENDING/PROCESSING 严禁消警标已退，保持 ORPHAN_REFUND_ING + 同一退款号待查单对账
+            if (res.status() != BarPayChannel.Status.SUCCESS) {
+                markRefundProcessing(refundRow.getId(), res.channelRefundNo());
+                throw exception(PAY_CHANNEL_REFUND_UNKNOWN);
             }
             channelRefundNo = res.channelRefundNo();
         }
@@ -1652,9 +1751,18 @@ public class BarPayChannelService implements BarPayChannelHook {
             log.error("[支付通道 {}] 退款流水 {} 调通道出了意外：{}", ch.code(), row.getId(), e.getClass().getSimpleName());
             throw exception(PAY_CHANNEL_REFUND_UNKNOWN);
         }
-        if (result == null || result.status() == BarPayChannel.Status.CLOSED) {
+        if (result == null) {
+            releaseRefund(row.getId());
+            throw exception(PAY_CHANNEL_REFUND_UNKNOWN);
+        }
+        if (result.status() == BarPayChannel.Status.CLOSED) {
             closeRefund(row.getId(), BarPayChannelTxnDO.REFUND_FAILED, null, "通道说没退成");
             throw exception(PAY_CHANNEL_REFUND_FAILED, "通道说没退成");
+        }
+        // Opus P1-1：退款返回 PENDING/PROCESSING 严禁当场标已退并记本地账，锁住原退款号并挂补偿查单
+        if (result.status() != BarPayChannel.Status.SUCCESS) {
+            markRefundProcessing(row.getId(), result.channelRefundNo());
+            throw exception(PAY_CHANNEL_REFUND_UNKNOWN);
         }
         closeRefund(row.getId(), BarPayChannelTxnDO.REFUND_CHANNEL_DONE, result.channelRefundNo(), null);
         return new Ticket(row.getId());
@@ -1719,15 +1827,32 @@ public class BarPayChannelService implements BarPayChannelHook {
                 .set(channelRefundNo != null, BarPayChannelTxnDO::getChannelTradeNo, cut(channelRefundNo, 64))
                 .set(note != null, BarPayChannelTxnDO::getNote, cut(note, 200))
                 .set(BarPayChannelTxnDO::getCallingUntil, null)
-                .set(status == BarPayChannelTxnDO.REFUND_FAILED, BarPayChannelTxnDO::getDoneAt, LocalDateTime.now())));
+                .set(BarPayChannelTxnDO::getNextQueryAt, null)
+                // Opus P2-1：通道退成或失败当下即写死完成时间，后续本地记账不覆盖，防跨 06:00 营业日代理分润重复扣减
+                .set(status == BarPayChannelTxnDO.REFUND_CHANNEL_DONE || status == BarPayChannelTxnDO.REFUND_FAILED,
+                        BarPayChannelTxnDO::getDoneAt, LocalDateTime.now())));
+    }
+
+    /** Opus P1-1：通道返回 PROCESSING/PENDING 时释放即时占位但保持 REFUND_PENDING 与原退款号，并排入补偿查退款队列 */
+    private void markRefundProcessing(Long id, String channelRefundNo) {
+        LocalDateTime nextAt = LocalDateTime.now().plusSeconds(30);
+        freshTx.executeWithoutResult(tx -> txnMapper.update(null, new LambdaUpdateWrapper<BarPayChannelTxnDO>()
+                .eq(BarPayChannelTxnDO::getId, id)
+                .eq(BarPayChannelTxnDO::getStatus, BarPayChannelTxnDO.REFUND_PENDING)
+                .set(channelRefundNo != null, BarPayChannelTxnDO::getChannelTradeNo, cut(channelRefundNo, 64))
+                .set(BarPayChannelTxnDO::getCallingUntil, null)
+                .set(BarPayChannelTxnDO::getNextQueryAt, nextAt)
+                .set(BarPayChannelTxnDO::getNote, "通道退款处理中，已锁定原退款单号并排入自动查单对账，请勿重复操作")));
     }
 
     private void releaseRefund(Long id) {
+        LocalDateTime nextAt = LocalDateTime.now().plusSeconds(30);
         freshTx.executeWithoutResult(tx -> txnMapper.update(null, new LambdaUpdateWrapper<BarPayChannelTxnDO>()
                 .eq(BarPayChannelTxnDO::getId, id)
                 .eq(BarPayChannelTxnDO::getStatus, BarPayChannelTxnDO.REFUND_PENDING)
                 .set(BarPayChannelTxnDO::getCallingUntil, null)
-                .set(BarPayChannelTxnDO::getNote, "通道没回话，不知道退没退：按同样的金额再退一次（带同一个流水号再问，不会多退）")));
+                .set(BarPayChannelTxnDO::getNextQueryAt, nextAt)
+                .set(BarPayChannelTxnDO::getNote, "通道没回话，不知道退没退：已排入自动查单，按同样金额再退也会带同一个流水号再问，不会多退")));
     }
 
     @Override
@@ -1761,7 +1886,8 @@ public class BarPayChannelService implements BarPayChannelHook {
                 .set(BarPayChannelTxnDO::getStatus, BarPayChannelTxnDO.REFUND_RECORDED)
                 .set(BarPayChannelTxnDO::getNote, null)
                 .set(BarPayChannelTxnDO::getRefundId, refundId)
-                .set(BarPayChannelTxnDO::getDoneAt, LocalDateTime.now()));
+                // Opus P2-1：保留通道退成时刻的 done_at，不再覆盖，防止跨 06:00 营业日归属漂移
+                .setSql("done_at = COALESCE(done_at, NOW())"));
         if (rows != 1) {
             throw exception(PAY_CHANNEL_REFUND_RETRY);
         }

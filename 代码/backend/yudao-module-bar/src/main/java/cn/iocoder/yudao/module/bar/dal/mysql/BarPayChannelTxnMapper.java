@@ -45,6 +45,17 @@ public interface BarPayChannelTxnMapper extends BaseMapperX<BarPayChannelTxnDO> 
                                                    @Param("afterId") long afterId,
                                                    @Param("limit") int limit);
 
+    /** 1.0.0 Opus P1-1：跨租户按游标扫描处于处理中(REFUND_PENDING=10)且到期需主动查退款单对账的流水（调用方须包在 TenantUtils.executeIgnore 内） */
+    @Select("SELECT id, tenant_id FROM bar_pay_channel_txn "
+            + "WHERE deleted = 0 AND kind IN (2, 3) AND status = 10 "
+            + "AND next_query_at IS NOT NULL AND next_query_at <= #{now} "
+            + "AND (calling_until IS NULL OR calling_until <= #{now}) "
+            + "AND id > #{afterId} "
+            + "ORDER BY id ASC LIMIT #{limit}")
+    List<Map<String, Object>> selectPendingRefundsForSync(@Param("now") LocalDateTime now,
+                                                          @Param("afterId") long afterId,
+                                                          @Param("limit") int limit);
+
     /** 1.0.0 Batch 1：跨租户查孤儿单列表（平台运维看全部或指定店；调用方须包在 TenantUtils.executeIgnore 内） */
     @Select("<script>"
             + "SELECT id, tenant_id, txn_no, channel, config_key, sub_mch_id, biz_scene, order_id, payment_id, "

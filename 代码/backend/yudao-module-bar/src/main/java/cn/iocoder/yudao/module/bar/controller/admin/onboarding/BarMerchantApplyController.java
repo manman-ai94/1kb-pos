@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.bar.controller.admin.onboarding;
 
+import cn.iocoder.yudao.framework.apilog.core.annotation.ApiAccessLog;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.tenant.core.aop.TenantIgnore;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
@@ -54,6 +55,7 @@ public class BarMerchantApplyController {
     }
 
     @PostMapping(value = "/file-upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @ApiAccessLog(requestEnable = false, responseEnable = false)
     @Operation(summary = "上传支付进件敏感证照（AES-256-GCM 私有加密，严禁入 bar_photo，仅本店店主）")
     public CommonResult<BarSensitiveFileService.UploadResult> uploadFile(
             @RequestParam("bizType") String bizType,
@@ -72,6 +74,7 @@ public class BarMerchantApplyController {
     @GetMapping("/file-view")
     @PermitAll
     @TenantIgnore
+    @ApiAccessLog(requestEnable = false, responseEnable = false, sanitizeKeys = {"sig"})
     @Operation(summary = "120 秒短效 HMAC 签名链接读取解密证照（严禁缓存、防篡改防跨店）")
     public ResponseEntity<byte[]> viewFile(@RequestParam("id") Long id,
                                            @RequestParam("tid") Long tenantId,
@@ -91,6 +94,7 @@ public class BarMerchantApplyController {
     }
 
     @PostMapping("/apply-save")
+    @ApiAccessLog(responseEnable = false, sanitizeKeys = {"legalIdNo", "bankNo", "creditCode", "legalName"})
     @Operation(summary = "保存/更新支付进件资料草稿（敏感字段 AES-GCM 加密存库、回脱敏串，仅本店店主）")
     public CommonResult<BarMerchantApplyService.ApplyDetailVO> saveApply(@Valid @RequestBody BarMerchantApplyService.SaveApplyReq req) {
         requireShopOwnerOnly();

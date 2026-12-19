@@ -67,6 +67,11 @@ public interface BarPayChannel {
     /** 原路退款（不在锁单事务内调用；req 中必须携带原交易快照的 route） */
     RefundResult refund(RefundReq req);
 
+    /** 主动查退款结果（Opus P1-1：退款返回 PROCESSING/PENDING 时供补偿任务用同一退款号对账，只有明确 SUCCESS 才落账） */
+    default RefundResult queryRefund(String refundNo, String payNo, RouteContext route) {
+        return new RefundResult(null, Status.PENDING);
+    }
+
     /** 主动查单（旧签名保留兼容） */
     QueryResult query(String payNo);
 
