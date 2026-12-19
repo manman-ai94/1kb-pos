@@ -101,7 +101,8 @@ def main():
     ap = argparse.ArgumentParser(description="1Kb Google Drive / NotebookLM 固定 ID 原地覆盖同步工具")
     ap.add_argument("--version", required=True, help="版本号，如 v0.9.11")
     ap.add_argument("--desc", default="", help="本次更新说明")
-    ap.add_argument("--only", nargs="*", default=[], help="仅同步指定 key（如 01 06）")
+    ap.add_argument("--only", nargs="*", default=[], help="仅同步指定 key（如 00 01 06）")
+    ap.add_argument("--pdf", default="", help="可选：若提供最新本地 PDF 路径，则同时原地覆盖 00 图册内容并重命名")
     ap.add_argument("--dry-run", action="store_true", help="仅打包校验，不上传 Drive")
     args = ap.parse_args()
 
@@ -112,9 +113,27 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="1kb_nlm_") as tmp:
         for entry in manifest["files"]:
-            if entry.get("type") != "document":
-                continue
             if only and entry["key"] not in only:
+                continue
+            if entry.get("type") == "application/pdf":
+                name = entry["nameTemplate"].format(version=args.version)
+                fid = entry["id"]
+                if args.pdf and os.path.isfile(args.pdf):
+                    kb = os.path.getsize(args.pdf) / 1024
+                    print(f"[{entry['key']}] PDF 就绪：{name} ({kb:.1f} KB)", flush=True)
+                    if not args.dry_run:
+                        run_gdrive(["gdrive", "mutate", "update", fid, args.pdf])
+                        run_gdrive(["gdrive", "mutate", "rename", fid, name])
+                        print(f"[{entry['key']}] 已原地覆盖并刷名 Google Drive ID={fid}", flush=True)
+                        time.sleep(2)
+                else:
+                    print(f"[{entry['key']}] 同步刷版本号命名：{name}", flush=True)
+                    if not args.dry_run:
+                        run_gdrive(["gdrive", "mutate", "rename", fid, name])
+                        print(f"[{entry['key']}] 已原地刷新命名 Google Drive ID={fid}", flush=True)
+                        time.sleep(1)
+                continue
+            if entry.get("type") != "document":
                 continue
             name, local_path = pack_doc(entry, args.version, desc, tmp)
             kb = os.path.getsize(local_path) / 1024
