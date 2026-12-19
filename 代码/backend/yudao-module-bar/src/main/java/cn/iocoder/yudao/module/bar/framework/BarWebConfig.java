@@ -2,6 +2,8 @@ package cn.iocoder.yudao.module.bar.framework;
 
 import cn.iocoder.yudao.framework.tenant.config.TenantProperties;
 import cn.iocoder.yudao.framework.common.enums.WebFilterOrderEnum;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarAgentMapper;
+import cn.iocoder.yudao.module.bar.service.BarAgentTokenStore;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
@@ -35,6 +37,10 @@ public class BarWebConfig implements WebMvcConfigurer {
     /** 底座关掉多租户时没有这一项（我们一直开着），没有就不跳过 */
     @Autowired(required = false)
     private TenantProperties tenantProperties;
+    @Autowired
+    private BarAgentTokenStore agentTokenStore;
+    @Autowired
+    private BarAgentMapper agentMapper;
 
     /**
      * 0.6.9 支付通道到账通知入口门口的限流和请求体大小上限（BarPayNotifyGuard）：只挂在 /admin-api/bar/pay/notify/* 上，
@@ -72,8 +78,16 @@ public class BarWebConfig implements WebMvcConfigurer {
                 .order(Ordered.HIGHEST_PRECEDENCE);
         registry.addInterceptor(new BarPlatformApiGuard())
                 .addPathPatterns("/admin-api/system/tenant/**", "/admin-api/system/tenant-package/**",
-                        "/admin-api/system/menu/**", "/admin-api/infra/**")
+                        "/admin-api/system/menu/**", "/admin-api/infra/**",
+                        "/admin-api/bar/agent/platform/**")
                 .order(Ordered.HIGHEST_PRECEDENCE);
+        // 1.0.0 Batch 3（6A）：代理商独立鉴权拦截器（物理隔离于 Admin OAuth2 Token 与多租户上下文）
+        registry.addInterceptor(new BarAgentAuthInterceptor(agentTokenStore, agentMapper))
+                .addPathPatterns("/admin-api/bar/agent/**")
+                .excludePathPatterns("/admin-api/bar/agent/login",
+                        "/admin-api/bar/agent/sms-send",
+                        "/admin-api/bar/agent/platform/**")
+                .order(Ordered.HIGHEST_PRECEDENCE + 1);
     }
 
 }

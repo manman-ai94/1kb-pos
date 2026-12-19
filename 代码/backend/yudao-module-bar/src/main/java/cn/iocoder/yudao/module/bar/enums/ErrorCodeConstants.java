@@ -552,4 +552,17 @@ public interface ErrorCodeConstants {
     ErrorCode SUB_AMOUNT_INVALID = new ErrorCode(1_100_052_009, "缴费金额不对，请核对整数分金额");
     ErrorCode MEMBER_CHANNEL_TOPUP_NOT_READY = new ErrorCode(1_100_052_010, "门店尚未配置就绪的支付通道，暂无法发起扫码储值");
 
+    // ========== 1.0.0 Batch 3 代理商单级直推裂变与只读分润看板 1_100_053_xxx ==========
+    ErrorCode AGENT_AUTH_INVALID = new ErrorCode(1_100_053_001, "代理账号或密码不正确");
+    ErrorCode AGENT_DISABLED = new ErrorCode(1_100_053_002, "该代理账号已停用，请联系平台管理员");
+    ErrorCode AGENT_PHONE_EXISTS = new ErrorCode(1_100_053_003, "该手机号已注册为代理商");
+    ErrorCode AGENT_NOT_EXISTS = new ErrorCode(1_100_053_004, "代理商不存在");
+    ErrorCode AGENT_INVITE_INVALID = new ErrorCode(1_100_053_005, "代理邀请码无效或代理已停用");
+    ErrorCode AGENT_ALREADY_BOUND = new ErrorCode(1_100_053_006, "该门店已永久绑定归属代理，不可重复绑定或改绑");
+    ErrorCode AGENT_RATE_INVALID = new ErrorCode(1_100_053_007, "代理分润比例不对，须在 1 到 500 万分比（0.01%–5%）之间");
+    ErrorCode AGENT_SETTLE_DATE_INVALID = new ErrorCode(1_100_053_008, "仅允许结算已结束的历史营业日，不可提前结算当日或未来日");
+    ErrorCode AGENT_PAYOUT_NOT_EXISTS = new ErrorCode(1_100_053_009, "代理打款单不存在");
+    ErrorCode AGENT_PAYOUT_ALREADY_PAID = new ErrorCode(1_100_053_010, "该代理打款单已标记打款，请勿重复操作");
+    ErrorCode AGENT_PAYOUT_NOTHING_TO_SETTLE = new ErrorCode(1_100_053_011, "截至当前冻结日期暂无新的可结算日分润账单");
+
 }

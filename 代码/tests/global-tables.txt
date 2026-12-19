@@ -52,3 +52,7 @@ bar_schema_migration
 
 # 1.0.0 平台级全局商业参数（免单门槛、最低年费等，非单店数据）
 bar_platform_kv
+
+# 1.0.0 代理商独立账号与平台打款结算单（物理隔离于门店租户体系，非单店数据）
+bar_agent
+bar_agent_payout

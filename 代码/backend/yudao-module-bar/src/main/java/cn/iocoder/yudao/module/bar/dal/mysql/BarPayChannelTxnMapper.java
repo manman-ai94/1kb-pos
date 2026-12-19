@@ -109,4 +109,38 @@ public interface BarPayChannelTxnMapper extends BaseMapperX<BarPayChannelTxnDO> 
                                                       @Param("tenantId") Long tenantId,
                                                       @Param("includeMock") boolean includeMock);
 
+    /** 1.0.0 Batch 3 加固（Helium P1-1）：按指定门店集合汇总时间窗内真实通道收款总额与原路退款总额，强制过滤 >= bar_agent_bind.bound_at 防吃绑前历史流水 */
+    @Select("<script>"
+            + "SELECT t.tenant_id, "
+            + "SUM(CASE WHEN t.kind = 1 AND t.status = 1 THEN t.amount ELSE 0 END) AS gross_fen, "
+            + "SUM(CASE WHEN t.kind = 2 AND t.status IN (11, 12) THEN t.amount ELSE 0 END) AS refund_fen "
+            + "FROM bar_pay_channel_txn t "
+            + "INNER JOIN bar_agent_bind b ON b.tenant_id = t.tenant_id AND b.deleted = 0 "
+            + "WHERE t.deleted = 0 AND t.biz_scene IN (1, 2) "
+            + "<if test='!includeMock'> AND t.channel &lt;&gt; 'mock' AND t.channel &lt;&gt; 'mock_backup' </if> "
+            + "AND COALESCE(t.done_at, t.create_time) &gt;= GREATEST(#{fromAt}, b.bound_at) "
+            + "AND COALESCE(t.done_at, t.create_time) &lt; #{toAt} "
+            + "AND t.tenant_id IN <foreach collection='tenantIds' item='tid' open='(' separator=',' close=')'>#{tid}</foreach> "
+            + "GROUP BY t.tenant_id"
+            + "</script>")
+    List<Map<String, Object>> selectChannelGrossRefundByTenants(@Param("fromAt") LocalDateTime fromAt,
+                                                                @Param("toAt") LocalDateTime toAt,
+                                                                @Param("tenantIds") List<Long> tenantIds,
+                                                                @Param("includeMock") boolean includeMock);
+
+    /** 1.0.0 Batch 3 加固（Helium P1-1）：查指定门店集合近 N 日且绑定后是否存在真实通道收款流水 */
+    @Select("<script>"
+            + "SELECT t.tenant_id, MAX(COALESCE(t.done_at, t.create_time)) AS last_paid_at "
+            + "FROM bar_pay_channel_txn t "
+            + "INNER JOIN bar_agent_bind b ON b.tenant_id = t.tenant_id AND b.deleted = 0 "
+            + "WHERE t.deleted = 0 AND t.biz_scene IN (1, 2) AND t.kind = 1 AND t.status = 1 "
+            + "<if test='!includeMock'> AND t.channel &lt;&gt; 'mock' AND t.channel &lt;&gt; 'mock_backup' </if> "
+            + "AND COALESCE(t.done_at, t.create_time) &gt;= GREATEST(#{sinceAt}, b.bound_at) "
+            + "AND t.tenant_id IN <foreach collection='tenantIds' item='tid' open='(' separator=',' close=')'>#{tid}</foreach> "
+            + "GROUP BY t.tenant_id"
+            + "</script>")
+    List<Map<String, Object>> selectLastChannelPaidByTenants(@Param("sinceAt") LocalDateTime sinceAt,
+                                                             @Param("tenantIds") List<Long> tenantIds,
+                                                             @Param("includeMock") boolean includeMock);
+
 }

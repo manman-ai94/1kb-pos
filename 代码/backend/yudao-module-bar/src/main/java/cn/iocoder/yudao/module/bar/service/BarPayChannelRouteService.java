@@ -101,6 +101,17 @@ public class BarPayChannelRouteService {
         return def != null && Integer.valueOf(BarPayMerchantRouteDO.STATUS_ENABLED).equals(def.getStatus());
     }
 
+    /** 1.0.0 Batch 3（Helium P2-4）：批量查询一组门店中已启用显式支付路由的 tenantId 集合，消除 N+1 查询 */
+    public java.util.Set<Long> enabledRouteTenantIds(java.util.Collection<Long> tenantIds) {
+        if (tenantIds == null || tenantIds.isEmpty()) {
+            return java.util.Set.of();
+        }
+        return routeMapper.selectList(new cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX<BarPayMerchantRouteDO>()
+                .in(BarPayMerchantRouteDO::getTenantId, tenantIds)
+                .eq(BarPayMerchantRouteDO::getStatus, BarPayMerchantRouteDO.STATUS_ENABLED))
+                .stream().map(BarPayMerchantRouteDO::getTenantId).collect(java.util.stream.Collectors.toSet());
+    }
+
     /** 门店在指定场景下当前路由的通道是否已配置就绪（可下单） */
     public boolean isChannelReadyForShop(Long tenantId, int scene) {
         BarPayChannel.RouteContext ctx = resolveForShop(tenantId, scene);

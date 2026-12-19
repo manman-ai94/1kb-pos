@@ -174,7 +174,7 @@ public class BarAuthController {
     }
 
     /** 1.0.0 Batch 1（Helium P1-#6）：仅来源 remoteAddr 为受信任内网/本机反代时才解析转发头，防外网直连伪造 XFF 绕过限流 */
-    private static String clientIp(HttpServletRequest req) {
+    public static String clientIp(HttpServletRequest req) {
         if (req == null) return "unknown";
         String remote = req.getRemoteAddr() == null ? "unknown" : req.getRemoteAddr().trim();
         if (isTrustedProxy(remote)) {
