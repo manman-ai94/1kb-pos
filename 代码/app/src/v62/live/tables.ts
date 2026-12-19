@@ -1332,8 +1332,22 @@ export function setReservations(list: any[]) {
   K.reserveByNo = {}
   ;(list || []).forEach((r) => { if (r.today !== false) K.reserveByNo[r.tableNo] = r })
   state.reservations = (list || []).map((r) => ({
-    id: r.id, table: r.tableNo, name: r.name, guests: r.guests, time: r.arriveTime, date: r.reserveDate || '', dateLabel: dayLabel(r.reserveDate, r.today !== false, !!r.overdue),
-    today: r.today !== false, overdue: !!r.overdue, deposit: yuan(r.deposit), staff: r.staffName || '', remark: r.remark || '',
+    id: r.id,
+    tableId: r.tableId,
+    table: r.tableNo,
+    name: r.name || '',
+    phone: r.phone || '',
+    phoneTail: r.phoneTail || '',
+    guests: r.guests,
+    time: r.arriveTime,
+    date: r.reserveDate || '',
+    dateLabel: dayLabel(r.reserveDate, r.today !== false, !!r.overdue),
+    today: r.today !== false,
+    overdue: !!r.overdue,
+    deposit: yuan(r.deposit),
+    staffId: r.staffId || null,
+    staff: r.staffName || '',
+    remark: r.remark || '',
   }))
 }
 export async function refreshReservations() {
@@ -1430,6 +1444,124 @@ export async function arriveReservation(rid: number) {
     showToast(`${r.table} 已到店开台${r.deposit > 0 ? ' · 含预收 ' + fmt(r.deposit) : ''}`)
   } catch (e) { fail(e); refreshTables().catch(() => {}) } finally { live.busy = false }
 }
+export async function editReservationById(body: {
+  id: number
+  name?: string
+  updatePhone?: boolean
+  phone?: string
+  guests?: number
+  arriveTime?: string
+  updateStaff?: boolean
+  staffName?: string
+  remark?: string
+  targetTableNo?: string
+}): Promise<boolean> {
+  if (!body || !body.id || live.busy) return false
+  const wantStaff = !!body.updateStaff
+  const isWalkIn = !body.staffName || body.staffName === '自来客'
+  const staffId = isWalkIn ? null : (K.staffByName[body.staffName || ''] || null)
+  if (wantStaff && !isWalkIn && staffId == null) {
+    showToast('所选营销信息尚未同步，请稍后重试', true)
+    return false
+  }
+  const targetTbl = body.targetTableNo ? K.tableByNo[body.targetTableNo] : null
+  if (body.targetTableNo && !targetTbl) {
+    showToast('目标桌台信息尚未同步，请稍后重试', true)
+    return false
+  }
+  live.busy = true
+  try {
+    await Api.updateReservation({
+      id: body.id,
+      name: body.name,
+      updatePhone: !!body.updatePhone,
+      phone: body.updatePhone ? body.phone : undefined,
+      guests: body.guests,
+      arriveTime: body.arriveTime,
+      updateStaff: wantStaff,
+      staffId: wantStaff ? staffId : undefined,
+      remark: body.remark != null ? String(body.remark).trim() : undefined,
+      targetTableId: targetTbl ? targetTbl.id : undefined,
+    })
+    await refreshTables()
+    showToast('预订信息已保存')
+    return true
+  } catch (e) {
+    fail(e)
+    refreshTables().catch(() => {})
+    return false
+  } finally { live.busy = false }
+}
+
+export async function loadClearBoard() {
+  if (!live.on) {
+    const clearable = (state.tables || [])
+      .filter((t: any) => t.status === 'pending_clear')
+      .map((t: any) => ({
+        tableId: t._id || 0,
+        tableNo: t.id,
+        areaName: t.area || '',
+        orderIds: [],
+        orderCount: 1,
+        splitCount: 0,
+        totalAmount: 0,
+        guestLabel: t.vipHint || '账单已结清',
+        staffName: t.staff || '',
+      }))
+    const blocked = (state.tables || [])
+      .filter((t: any) => ['occupied', 'precheck', 'claim'].includes(t.status))
+      .map((t: any) => ({
+        tableId: t._id || 0,
+        tableNo: t.id,
+        areaName: t.area || '',
+        focusOrderId: 0,
+        focusCardId: t.id,
+        orderCount: (t.subBills || []).length || 1,
+        paidOrderCount: 0,
+        openOrderCount: (t.subBills || []).length || 1,
+        unpaidAmount: 0,
+        pendingApprovalCount: 0,
+        blockType: 'order' as const,
+        blockReason: '有订单未结算',
+        guestLabel: t.vipHint || '在桌消费',
+      }))
+    return { clearable, blocked }
+  }
+  return await Api.getClearBoard()
+}
+
+export async function clearTablesBatchNow(tableIds?: number[]) {
+  if (live.busy) return null
+  if (!live.on) {
+    ;(state.tables || []).forEach((t: any) => {
+      if (t.status === 'pending_clear') { t.status = 'empty'; t.subBills = []; t.vipHint = '' }
+    })
+    showToast('已一键清台')
+    return { clearedTables: 1, clearedOrders: 1, clearedTableNos: [], skipped: [] }
+  }
+  live.busy = true
+  try {
+    const res = await Api.clearTablesBatch(tableIds)
+    await refreshTables()
+    if (res.clearedTables > 0 && res.skipped && res.skipped.length > 0) {
+      const skipTxt = res.skipped.slice(0, 2).map((s) => `${s.tableNo}(${s.reason})`).join('、')
+      showToast(`已清 ${res.clearedTables} 桌 · 跳过 ${skipTxt}`, true)
+    } else if (res.clearedTables > 0) {
+      showToast(res.clearedTables === 1 && res.clearedTableNos.length ? `${res.clearedTableNos[0]} 已清台` : `已一键清台 ${res.clearedTables} 桌`)
+    } else if (res.skipped && res.skipped.length > 0) {
+      const s = res.skipped[0]
+      showToast(`${s.tableNo} 暂不可清台：${s.reason}`, true)
+    } else {
+      showToast('当前没有可清的桌台')
+    }
+    return res
+  } catch (e) {
+    fail(e)
+    refreshTables().catch(() => {})
+    return null
+  } finally { live.busy = false }
+}
+
 export async function cancelReservationById(rid: number, mode: string) {
   const r = (state.reservations || []).find((x: any) => x.id === rid)
   if (!r || live.busy) return

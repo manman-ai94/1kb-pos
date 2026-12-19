@@ -45,6 +45,23 @@ export interface ClosedOrder {
   topups?: OrderTopupRow[] | null
   /** 0.9.3 #13 本单送的酒（含开台例送、券核销赠饮；退掉的 voided 为真），amount 是原价，分。老后端没有 */
   gifts?: OrderGiftRow[] | null
+  /** 1.0.2 #6 物理桌台编号、营销姓名、下单时间、可复台判定、在柜存酒提醒、精确分通道可退明细 */
+  tableId?: number | null
+  staffName?: string | null
+  openedAt?: number | null
+  canReopenTable?: boolean | null
+  reopenBlockReason?: string | null
+  hasActiveWine?: boolean | null
+  methodBreakdown?: {
+    method: number
+    label: string
+    paidAmount: number
+    refundedAmount: number
+    refundableAmount: number
+    online?: boolean
+    groupon?: boolean
+    credit?: boolean
+  }[] | null
 }
 /** 0.9.3 #13 订单详情「充值」栏的一行 */
 export interface OrderTopupRow { id?: number; cardName?: string | null; phoneTail?: string | null; principal?: number | null; gift?: number | null; amount?: number | null; payMethod?: number | null; staffName?: string | null; at?: number | null; undone?: boolean | null }

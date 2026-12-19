@@ -88,6 +88,8 @@ public class BarOrderController {
     @Resource
     private BarStaffNameService staffNameService;
     @Resource
+    private cn.iocoder.yudao.module.bar.service.BarWineService wineService;
+    @Resource
     private BarCouponQuery couponQuery;
     @Resource
     private BarStatsService statsService;
@@ -465,6 +467,22 @@ public class BarOrderController {
         return success(orderService.clearSettled(reqVO == null ? null : reqVO.getOrderIds()));
     }
 
+    @GetMapping("/clear-board")
+    @Operation(summary = "1.0.2 #1/#7 工作台《待清台》总览：按物理桌整组区分可清台与暂不可清台（含阻塞原因）")
+    public CommonResult<BarOrderService.ClearBoardResult> clearBoard() {
+        if (!permService.visiting()) {
+            orderService.sweepExpiredPrepayForCurrentTenant();
+        }
+        return success(orderService.getClearBoard());
+    }
+
+    @PostMapping("/clear-batch")
+    @cn.iocoder.yudao.module.bar.framework.BarNoDeadlockRetry
+    @Operation(summary = "1.0.2 #1/#7 按物理桌逐桌一键清台（部分成功并回跳过原因，严禁强清未结或挂审桌）")
+    public CommonResult<BarOrderService.ClearBatchResult> clearBatch(@Valid @RequestBody(required = false) ClearBatchReqVO reqVO) {
+        return success(orderService.clearTablesBatch(reqVO == null ? null : reqVO.getTableIds()));
+    }
+
     @GetMapping("/closed-list")
     @Operation(summary = "某个营业日的订单：一行是一次结清或一次反结账，晚的在前。不填日期是今天，最多往前 7 天")
     public CommonResult<List<ClosedOrderRespVO>> closedList(@RequestParam(value = "date", required = false) String date) {
@@ -481,11 +499,16 @@ public class BarOrderController {
         // 结清之后退掉的（不管哪天退的）
         Map<Long, Integer> refunded = settleService.refundsAgainst(settleIds);
         records.sort(Comparator.comparing(BarOrderSettleDO::getOperatedAt).thenComparing(BarOrderSettleDO::getId).reversed());
-        Map<Long, List<Integer>> methods = payService.methodsOf(records.stream().map(BarOrderSettleDO::getOrderId).collect(java.util.stream.Collectors.toSet()));
-        Map<Long, Integer> credits = payService.creditOf(records.stream().map(BarOrderSettleDO::getOrderId).collect(java.util.stream.Collectors.toSet()));
+        Set<Long> oids = records.stream().map(BarOrderSettleDO::getOrderId).collect(java.util.stream.Collectors.toSet());
+        Map<Long, BarOrderDO> orderMap = orderService.getOrderMap(oids);
+        Set<Long> reopenable = orderService.getReopenableIds(orderMap.values());
+        Map<Long, List<Integer>> methods = payService.methodsOf(oids);
+        Map<Long, List<BarPayService.MethodBreakdown>> breakdowns = payService.breakdownOf(oids);
+        Map<Long, Integer> credits = payService.creditOf(oids);
         Map<Long, Integer> signed = payService.signedOf(records.stream().filter(r -> Boolean.TRUE.equals(r.getCreditPending())).map(BarOrderSettleDO::getOrderId).collect(java.util.stream.Collectors.toSet()));
-        Map<Long, Integer> voidedCredits = payService.voidedCreditOf(records.stream().map(BarOrderSettleDO::getOrderId).collect(java.util.stream.Collectors.toSet()));
-        Map<Long, Integer> reserveKinds = orderService.reserveKinds(records.stream().map(BarOrderSettleDO::getOrderId).collect(java.util.stream.Collectors.toSet()));
+        Map<Long, Integer> voidedCredits = payService.voidedCreditOf(oids);
+        Map<Long, Integer> reserveKinds = orderService.reserveKinds(oids);
+        Set<Long> wineOrders = wineService.orderIdsWithActiveWine(oids);
         Map<Long, String> names = new HashMap<>();
         return success(records.stream().map(r -> {
             boolean settle = BarSettleService.isSettle(r);
@@ -505,14 +528,76 @@ public class BarOrderController {
             vo.setRefundAmount(after);
             vo.setVoidedCredit(voided);
             vo.setAmount(settle ? Math.max(0, r.getPayAmount() - after - voided) : -r.getPayAmount());
-            vo.setReopened(settle && reversed.contains(r.getId()));
+            boolean isReopened = settle && reversed.contains(r.getId());
+            vo.setReopened(isReopened);
             vo.setMethods(methods.getOrDefault(r.getOrderId(), List.of()));
             // 签单那一刻记的那一行：credit 是当时签了多少（回没回款都是这个数，这一行的实收 = 应收 − 它）；
             // 真回了款的才标 creditRepaid（原位全退作废了签单的不算已回款）。回款那天另记的那一行是真收到钱的，credit 是 0
             int unpaid = credits.getOrDefault(r.getOrderId(), 0);
-            vo.setCredit(!settle ? 0 : pending ? Math.max(unpaid, signed.getOrDefault(r.getOrderId(), 0)) : unpaid);
+            int creditAmt = !settle ? 0 : pending ? Math.max(unpaid, signed.getOrDefault(r.getOrderId(), 0)) : unpaid;
+            vo.setCredit(creditAmt);
             vo.setCreditRepaid(pending && unpaid == 0 && voided == 0);
-            vo.setReserveKind(reserveKinds.getOrDefault(r.getOrderId(), 0));
+            int rk = reserveKinds.getOrDefault(r.getOrderId(), 0);
+            vo.setReserveKind(rk);
+            // 1.0.2 #6 补齐物理桌台、营销归属、下单时间、可复台判定、在柜存酒提醒与精确分通道可退明细
+            BarOrderDO ord = orderMap.get(r.getOrderId());
+            if (ord != null) {
+                vo.setTableId(ord.getTableId());
+                vo.setStaffName(ord.getStaffId() == null ? "" : userName(ord.getStaffId(), names));
+                vo.setOpenedAt(ord.getOpenedAt() != null ? ord.getOpenedAt() : ord.getCreateTime());
+            }
+            vo.setHasActiveWine(wineOrders.contains(r.getOrderId()));
+            List<MethodBreakdownVO> mbList = new ArrayList<>();
+            for (BarPayService.MethodBreakdown b : breakdowns.getOrDefault(r.getOrderId(), List.of())) {
+                if (b.refundableAmount() <= 0) {
+                    continue;
+                }
+                MethodBreakdownVO mb = new MethodBreakdownVO();
+                mb.setMethod(b.method());
+                mb.setLabel(b.label());
+                mb.setPaidAmount(b.paidAmount());
+                mb.setRefundedAmount(b.refundedAmount());
+                mb.setRefundableAmount(b.refundableAmount());
+                mb.setOnline(b.online());
+                mb.setGroupon(b.method() == BarPaymentDO.METHOD_GROUPON);
+                mb.setCredit(false);
+                mbList.add(mb);
+            }
+            if (unpaid > 0) {
+                MethodBreakdownVO cb = new MethodBreakdownVO();
+                cb.setMethod(6);
+                cb.setLabel("签单挂账（作废应收，不扣实收）");
+                cb.setPaidAmount(unpaid);
+                cb.setRefundedAmount(0);
+                cb.setRefundableAmount(unpaid);
+                cb.setOnline(false);
+                cb.setGroupon(false);
+                cb.setCredit(true);
+                mbList.add(cb);
+            }
+            vo.setMethodBreakdown(mbList);
+            boolean fullReversed = r.getPayAmount() != null && r.getPayAmount() > 0 && (after + voided) >= r.getPayAmount();
+            boolean canRt = false;
+            String blockWhy = null;
+            if (!settle || isReopened) {
+                blockWhy = "已反结账";
+            } else if (fullReversed) {
+                blockWhy = "已全退冲回";
+            } else if (rk == 2) {
+                blockWhy = "没收定金单不可复台";
+            } else if (ord == null || ord.getTableId() == null) {
+                blockWhy = "订单未关联桌台";
+            } else if (ord.getOpenKey() != null) {
+                blockWhy = "仍在桌上未清台";
+            } else if (after > 0) {
+                blockWhy = "已发生退款不可复台";
+            } else if (!reopenable.contains(r.getOrderId())) {
+                blockWhy = "已跨班或无权限复台";
+            } else {
+                canRt = true;
+            }
+            vo.setCanReopenTable(canRt);
+            vo.setReopenBlockReason(blockWhy);
             vo.setLines(r.getItems() == null ? List.of() : r.getItems().stream()
                     .filter(i -> i.getKind() == null || i.getKind() != BarOrderItemDO.KIND_IN_SET)
                     .map(i -> { ClosedLine l = new ClosedLine(); l.setName(i.getProductName()); l.setQuantity(i.getChargeQty()); l.setAmount(i.getAmount()); return l; })
@@ -1364,6 +1449,37 @@ public class BarOrderController {
         private Integer reserveKind;
         /** 6.2：结清那一刻单上收钱的几行（酒名、几份、多少钱），订单详情直接用 */
         private List<ClosedLine> lines;
+        /** 1.0.2 #6 物理桌台编号（用于今日订单详情直接复台） */
+        private Long tableId;
+        /** 1.0.2 #6 营销姓名（与 openedByName 下单人分离，空串表示自来客） */
+        private String staffName;
+        /** 1.0.2 #6 下单/开台时间（用于按下单顺序排序） */
+        private LocalDateTime openedAt;
+        /** 1.0.2 #6 是否允许在订单详情直接复台 */
+        private Boolean canReopenTable;
+        private String reopenBlockReason;
+        /** 1.0.2 #6 是否关联在柜或待审存酒 */
+        private Boolean hasActiveWine;
+        /** 1.0.2 #6 精确各支付方式可退明细（单位：分） */
+        private List<MethodBreakdownVO> methodBreakdown;
+    }
+
+    @Data
+    public static class ClearBatchReqVO {
+        @Size(max = 500, message = "一次最多清 500 桌")
+        private List<Long> tableIds;
+    }
+
+    @Data
+    public static class MethodBreakdownVO {
+        private Integer method;
+        private String label;
+        private Integer paidAmount;
+        private Integer refundedAmount;
+        private Integer refundableAmount;
+        private Boolean online;
+        private Boolean groupon;
+        private Boolean credit;
     }
 
     @Data

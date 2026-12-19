@@ -67,6 +67,8 @@ import ManualRefundModal from './overlays/ManualRefundModal.vue'
 import SwapItemModal from './overlays/SwapItemModal.vue'
 // 1.0.1：黑曜石收工战绩卡（Canvas 2D 双模式真保存）
 import ShiftPosterModal from './overlays/ShiftPosterModal.vue'
+// 1.0.2 #1/#7：工作台《待清台》图形总览与一键清台弹窗
+import WorkClearBoardModal from './overlays/WorkClearBoardModal.vue'
 const o = computed(() => (ui as any).overlay)
 </script>
 
@@ -96,6 +98,7 @@ const o = computed(() => (ui as any).overlay)
   <ReservedTableSheet v-else-if="o && o.name === 'ReservedTableSheet'" v-bind="o.props" />
   <ShiftCloseModal v-else-if="o && o.name === 'ShiftCloseModal'" v-bind="o.props" />
   <ShiftPosterModal v-else-if="o && o.name === 'ShiftPosterModal'" v-bind="o.props" />
+  <WorkClearBoardModal v-else-if="o && o.name === 'WorkClearBoardModal'" v-bind="o.props" />
   <SplitTenderModal v-else-if="o && o.name === 'SplitTenderModal'" v-bind="o.props" />
   <TableActionsMenu v-else-if="o && o.name === 'TableActionsMenu'" v-bind="o.props" />
   <TableDetailSheet v-else-if="o && o.name === 'TableDetailSheet'" v-bind="o.props" />

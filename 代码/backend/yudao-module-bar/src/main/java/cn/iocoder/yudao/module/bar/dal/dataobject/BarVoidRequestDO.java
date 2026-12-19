@@ -22,10 +22,11 @@ public class BarVoidRequestDO extends BaseDO {
     public static final int STATUS_APPROVED = 1;
     public static final int STATUS_REJECTED = 2;
 
-    /** 0.9.0 #4 统一管理审批类型：1 退品 2 换品 3 超额赠送 */
+    /** 0.9.0 #4 / 1.0.2 #5 统一管理审批类型：1 退品 2 换品 3 超额赠送 4 存酒入库审核（单表挂 bar_wine） */
     public static final int TYPE_VOID = 1;
     public static final int TYPE_SWAP = 2;
     public static final int TYPE_OVER_GIFT = 3;
+    public static final int TYPE_WINE_IN = 4;
 
     @TableId
     private Long id;

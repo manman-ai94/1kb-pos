@@ -28,7 +28,7 @@ export const WINE_TAKEN = 1
 /** 已作废 */
 export const WINE_VOIDED = 2
 /** 存酒状态的叫法，下标就是 status。查历史时每瓶后面标"在存""已取完""已作废" */
-export const WINE_STATUS_NAMES = ['在存', '已取完', '已作废']
+export const WINE_STATUS_NAMES = ['在存', '已取完', '已作废', '待审核', '已驳回']
 /** 存取记录的种类（WineLog.type）：存入 */
 export const WINE_LOG_STORE = 1
 /** 取酒（店主能撤销最近的一次，见 Wine.canUndo） */
@@ -339,9 +339,14 @@ export const getWineOrderItems = (orderId: number) => request<WineOrderItems>('G
 export interface WineSetting {
   /** 新存的酒默认存几天：30、60、90、180（店主在店铺后台"门店设置"里设，默认 90）。新增存酒面板上默认选中它 */
   defaultDays: number
+  /** 1.0.2 #5 存酒入库审核开关 */
+  auditRequired?: boolean
 }
 /** 存酒的设置（新增存酒面板打开时取）。存酒关了报"还没开通" */
 export const getWineSetting = () => request<WineSetting>('GET', '/bar/wine/setting')
+/** 1.0.2 #5 切换存酒入库审核开关（店主或 canAdmin） */
+export const saveWineAuditSetting = (auditRequired: boolean) =>
+  request<boolean>('POST', '/bar/wine/audit-setting', { auditRequired })
 /**
  * 传一张存酒照片，回 { id, url }：存酒、取酒、编辑时带 photoId: id。
  * url 是相对地址，挂到记录上以后才打得开（还没挂上的一律 404）：拍完的缩略图用本机那一张（filePath），不用它。

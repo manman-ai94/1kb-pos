@@ -2313,7 +2313,7 @@ public class BarPayService {
             }
         }
         if (channelPays.isEmpty()) {
-            return refundAllLocal(orderId, why, requestId);
+            return refundAllLocal(orderId, why, requestId, false);
         }
         if (TransactionSynchronizationManager.isActualTransactionActive()) {
             throw exception(PAY_CHANNEL_IN_TX);
@@ -2330,6 +2330,7 @@ public class BarPayService {
             if (order.getStatus() != BarOrderDO.STATUS_PAID) {
                 throw exception(INPLACE_NOT_SETTLED);
             }
+            checkWholeOrderRefundHooks(order);
             for (BarPaymentDO p : channelPays) {
                 int left = p.getAmount() - nz(p.getRefundedAmount());
                 RefundPrep dry = new RefundPrep(p.getId(), left, null, null, true);
@@ -2357,7 +2358,7 @@ public class BarPayService {
             }
         }
         try {
-            return sum + refundAllLocal(orderId, why, requestId);
+            return sum + refundAllLocal(orderId, why, requestId, doneCount > 0);
         } catch (ServiceException e) {
             int localLeft = localPays.stream().mapToInt(p -> Math.max(0, p.getAmount() - nz(p.getRefundedAmount()))).sum();
             if (doneCount > 0 && localLeft > 0) {
@@ -2367,7 +2368,7 @@ public class BarPayService {
         }
     }
 
-    private int refundAllLocal(Long orderId, String why, String requestId) {
+    private int refundAllLocal(Long orderId, String why, String requestId, boolean channelAlreadyRefunded) {
         Integer total = cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> transactionTemplate.execute(tx -> {
             // 锁单是第一件事
             BarOrderDO order = orderMapper.selectOne(new LambdaQueryWrapperX<BarOrderDO>()
@@ -2381,6 +2382,21 @@ public class BarPayService {
             List<BarPaymentDO> list = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
                     .eq(BarPaymentDO::getOrderId, orderId).eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
                     .orderByAsc(BarPaymentDO::getId));
+            boolean hasWork = nz(order.getCreditAmount()) > 0
+                    || list.stream().anyMatch(p -> p.getAmount() - nz(p.getRefundedAmount()) > 0);
+            if (hasWork) {
+                if (channelAlreadyRefunded) {
+                    // 1.0.2 Round2-P1：微信/支付宝通道真钱已原路退回，严禁因窗口期并发存酒回滚本地退款账导致账实不符，改为告警留痕人工核销存酒
+                    try {
+                        checkWholeOrderRefundHooks(order);
+                    } catch (ServiceException concurrentWineEx) {
+                        log.error("[refundAll][并发存酒告警] 订单 {} 支付通道已真退但窗口期内出现存酒拦阻，跳过回滚保障账实一致，请人工核查并作废关联存酒: {}",
+                                orderId, concurrentWineEx.getMessage());
+                    }
+                } else {
+                    checkWholeOrderRefundHooks(order);
+                }
+            }
             int sum = 0;
             for (BarPaymentDO p : list) {
                 int left = p.getAmount() - nz(p.getRefundedAmount());
@@ -2401,6 +2417,30 @@ public class BarPayService {
             return sum;
         }));
         return total == null ? 0 : total;
+    }
+
+    /** 1.0.2 #5/#6 原位全退冲回整单前核对所有在柜/待审存酒，杜绝全退钱后客人仍可凭柜中/待审存酒白喝 */
+    private void checkWholeOrderRefundHooks(BarOrderDO order) {
+        Collection<BarVoidCheckHook> hooks = applicationContext.getBeansOfType(BarVoidCheckHook.class).values();
+        if (hooks.isEmpty()) {
+            return;
+        }
+        List<BarOrderItemDO> allItems = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                .eq(BarOrderItemDO::getOrderId, order.getId()));
+        Map<Long, Integer> taken = refundTakenCups(order.getId());
+        List<BarVoidCheckHook.Cut> cuts = new ArrayList<>();
+        for (BarOrderItemDO it : allItems) {
+            if (it.getProductId() == null || BarOrderItemDO.kindOf(it.getKind()) == BarOrderItemDO.KIND_SET) {
+                continue;
+            }
+            int net = nz(it.getQuantity()) - nz(it.getVoidQuantity()) - taken.getOrDefault(it.getId(), 0);
+            if (net > 0) {
+                cuts.add(new BarVoidCheckHook.Cut(it, net));
+            }
+        }
+        if (!cuts.isEmpty()) {
+            hooks.forEach(hook -> hook.beforeRefund(order, cuts, null));
+        }
     }
 
     /** 从一次操作的编号派生出其中一笔的编号（不超过 36 个字，同一次操作同一笔永远是同一个） */
@@ -3231,6 +3271,7 @@ public class BarPayService {
         orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
                 .eq(BarOrderDO::getId, orderId).set(BarOrderDO::getCreditAmount, credit));
         order.setCreditAmount(credit);
+        releasePendingSwapItems(order);
         close(order, clearTable);
         return tab.getId();
     }
@@ -3401,6 +3442,60 @@ public class BarPayService {
         sums.forEach((orderId, byMethod) -> out.put(orderId, byMethod.entrySet().stream()
                 .sorted((a, b) -> b.getValue() - a.getValue()).map(Map.Entry::getKey).toList()));
         return out;
+    }
+
+    /** 1.0.2 #6 订单各支付方式可退明细（单位：分，精准区分真通道原路退/线下手工退/团购券/会员卡） */
+    public record MethodBreakdown(int method, String label, int paidAmount, int refundedAmount, int refundableAmount, boolean online) {}
+
+    public Map<Long, List<MethodBreakdown>> breakdownOf(Collection<Long> orderIds) {
+        Map<Long, List<MethodBreakdown>> out = new HashMap<>();
+        if (orderIds == null || orderIds.isEmpty()) {
+            return out;
+        }
+        BarPayChannelHook hook = channelHook();
+        List<BarPaymentDO> list = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                .in(BarPaymentDO::getOrderId, orderIds)
+                .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
+                .orderByAsc(BarPaymentDO::getId));
+        Set<Long> scanIds = list.stream()
+                .filter(p -> isScan(p.getMethod()))
+                .map(BarPaymentDO::getId).filter(Objects::nonNull).collect(Collectors.toSet());
+        Set<Long> channelIds = (hook == null || scanIds.isEmpty()) ? Set.of() : hook.viaChannelIds(scanIds);
+        // key: orderId -> (method + ":" + online) -> [paid, refunded]
+        Map<Long, Map<String, int[]>> agg = new HashMap<>();
+        for (BarPaymentDO p : list) {
+            int m = p.getMethod() == null ? 0 : p.getMethod();
+            boolean online = isScan(m) && channelIds.contains(p.getId());
+            String k = m + ":" + (online ? "1" : "0");
+            int[] pair = agg.computeIfAbsent(p.getOrderId(), x -> new LinkedHashMap<>())
+                    .computeIfAbsent(k, x -> new int[2]);
+            pair[0] += nz(p.getAmount());
+            pair[1] += nz(p.getRefundedAmount());
+        }
+        agg.forEach((oid, map) -> {
+            List<MethodBreakdown> rows = new ArrayList<>();
+            map.forEach((k, pair) -> {
+                String[] sp = k.split(":");
+                int m = Integer.parseInt(sp[0]);
+                boolean online = "1".equals(sp[1]);
+                int refundable = Math.max(0, pair[0] - pair[1]);
+                rows.add(new MethodBreakdown(m, methodLabel(m), pair[0], pair[1], refundable, online));
+            });
+            rows.sort((a, b) -> b.paidAmount() - a.paidAmount());
+            out.put(oid, rows);
+        });
+        return out;
+    }
+
+    private static String methodLabel(int m) {
+        return switch (m) {
+            case BarPaymentDO.METHOD_WECHAT -> "微信";
+            case BarPaymentDO.METHOD_ALIPAY -> "支付宝";
+            case BarPaymentDO.METHOD_CASH -> "现金";
+            case BarPaymentDO.METHOD_GROUPON -> "团购券";
+            case BarPaymentDO.METHOD_MEMBER -> "会员卡";
+            default -> "其他";
+        };
     }
 
     private boolean hasPending(Long orderId) {

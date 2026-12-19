@@ -1704,6 +1704,20 @@ public class BarPayChannelService implements BarPayChannelHook {
         return pay != null && pay.getStatus() == BarPayChannelTxnDO.PAY_PAID;
     }
 
+    @Override
+    public java.util.Set<Long> viaChannelIds(java.util.Collection<Long> paymentIds) {
+        if (paymentIds == null || paymentIds.isEmpty()) {
+            return java.util.Set.of();
+        }
+        return txnMapper.selectList(new LambdaQueryWrapperX<BarPayChannelTxnDO>()
+                        .select(BarPayChannelTxnDO::getPaymentId)
+                        .in(BarPayChannelTxnDO::getPaymentId, paymentIds)
+                        .eq(BarPayChannelTxnDO::getKind, BarPayChannelTxnDO.KIND_PAY)
+                        .eq(BarPayChannelTxnDO::getStatus, BarPayChannelTxnDO.PAY_PAID))
+                .stream().map(BarPayChannelTxnDO::getPaymentId).filter(java.util.Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+    }
+
     private static void requireNoTx() {
         if (TransactionSynchronizationManager.isActualTransactionActive()) {
             throw exception(PAY_CHANNEL_IN_TX);

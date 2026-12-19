@@ -24,5 +24,7 @@ public class BarWineSettingDO extends BaseDO {
     private Long id;
     /** 新存的酒默认存几天：30、60、90、180 选一个。存酒时不传天数就用它；店主在店铺后台"门店设置"里设 */
     private Integer defaultDays;
+    /** 1.0.2 #5 存酒入库审核开关：开启后非管理员工（无 canAdmin）存酒需在「管理审批 → 存酒」审核通过后才正式入柜 */
+    private Boolean auditRequired;
 
 }

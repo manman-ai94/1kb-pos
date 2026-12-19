@@ -59,6 +59,48 @@ export const clearOrder = (orderId: number) => request<boolean>('POST', '/bar/or
  */
 export const clearAllTables = (orderIds?: number[]) =>
   request<number>('POST', '/bar/order/clear-all', orderIds ? { orderIds } : {})
+
+/** 1.0.2 #1/#7 工作台《待清台》总览接口 */
+export interface ClearTableItem {
+  tableId: number
+  tableNo: string
+  areaName: string
+  orderIds: number[]
+  orderCount: number
+  splitCount: number
+  totalAmount: number
+  paidAt?: number | string | null
+  guestLabel: string
+  staffName: string
+}
+export interface BlockedTableItem {
+  tableId: number
+  tableNo: string
+  areaName: string
+  focusOrderId: number
+  focusCardId: string
+  orderCount: number
+  paidOrderCount: number
+  openOrderCount: number
+  unpaidAmount: number
+  pendingApprovalCount: number
+  blockType: 'approval' | 'order'
+  blockReason: string
+  guestLabel: string
+}
+export interface ClearBoardResult {
+  clearable: ClearTableItem[]
+  blocked: BlockedTableItem[]
+}
+export interface ClearBatchResult {
+  clearedTables: number
+  clearedOrders: number
+  clearedTableNos: string[]
+  skipped: { tableId: number; tableNo: string; reason: string }[]
+}
+export const getClearBoard = () => request<ClearBoardResult>('GET', '/bar/order/clear-board')
+export const clearTablesBatch = (tableIds?: number[]) =>
+  request<ClearBatchResult>('POST', '/bar/order/clear-batch', tableIds && tableIds.length ? { tableIds } : {})
 /** 反结账：已结清的单重新打开来改。没交班的店主和岗位能退款的能做，交了班的只有店主 */
 export const reopenOrder = (orderId: number) => request<boolean>('POST', '/bar/order/reopen', { orderId })
 

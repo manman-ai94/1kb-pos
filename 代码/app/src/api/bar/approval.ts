@@ -5,12 +5,17 @@ import type { PlaceItem } from './base'
 export const REQ_TYPE_VOID = 1
 export const REQ_TYPE_SWAP = 2
 export const REQ_TYPE_OVER_GIFT = 3
+export const REQ_TYPE_WINE_IN = 4
 
 export interface ApprovalSummary {
   total: number
   voidCount: number
   swapCount: number
   overGiftCount: number
+  wineCount?: number
+  wineAuditRequired?: boolean
+  canAuditWine?: boolean
+  canToggleWineAudit?: boolean
 }
 
 export interface ApprovalItem {
@@ -47,6 +52,13 @@ export interface ApprovalItem {
   swapNewItems?: { productId: number; productName: string; unitPrice: number; quantity: number; amount: number; newItemId?: number | null }[] | null
   overGiftAmount?: number | null
   overGiftSummary?: string | null
+  wineCustomerName?: string | null
+  winePhoneTail?: string | null
+  wineRemain?: number | null
+  wineRemainText?: string | null
+  wineLocker?: string | null
+  wineExpireAt?: string | null
+  winePhotoUrl?: string | null
 }
 
 export const getApprovalSummary = () =>
@@ -71,8 +83,8 @@ export const submitSwapRequest = (body: {
 export const submitOverGiftRequest = (body: { orderId: number; itemIds?: number[]; items?: PlaceItem[]; reason: string }) =>
   request<{ mode: string; requestId: number }>('POST', '/bar/approval/over-gift-submit', body)
 
-export const reviewApproval = (requestId: number, approve: boolean, note?: string) =>
-  request<boolean>('POST', '/bar/approval/review', { requestId, approve, note })
+export const reviewApproval = (requestId: number, approve: boolean, note?: string, reqType?: number) =>
+  request<boolean>('POST', '/bar/approval/review', { requestId, approve, note, reqType })
 
 export const cancelSwapDiff = (itemId: number) =>
   request<boolean>('POST', '/bar/approval/cancel-swap-diff', { itemId })

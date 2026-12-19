@@ -599,13 +599,30 @@ TUNING = '''
 .v62 .k63-wb-mask{position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; justify-content: flex-end;}
 .v62 .k63-wb-backdrop{position: absolute; inset: 0; background: rgba(0, 0, 0, 0.78);}
 .v62 .k63-wb-sheet{position: relative; z-index: 1; max-height: 82vh; border-radius: 22px 22px 0 0; overflow: hidden; display: flex; flex-direction: column; background: radial-gradient(ellipse 75% 40% at 18% 0%, rgba(196, 37, 61, 0.18), transparent 68%), linear-gradient(180deg, #13131B 0%, #0B0B10 100%); border-top: 0.5px solid rgba(255, 255, 255, 0.13); box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.14);}
+.v62 .k63-wb-sheet-fixed{height: 76vh; max-height: 76vh; box-sizing: border-box;}
 .v62 .k63-wb-handle{width: 34px; height: 3.5px; border-radius: 999px; background: rgba(255, 255, 255, 0.18); margin: 8px auto 0; flex-shrink: 0;}
 .v62 .k63-wb-shead{padding: 12px 16px; border-bottom: 0.5px solid rgba(255, 255, 255, 0.07); display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-shrink: 0;}
 .v62 .k63-wb-shead-l{display: flex; align-items: center; gap: 10px;}
 .v62 .k63-wb-stitle{font-size: 15px; font-weight: 500; color: #F4F6FA;}
 .v62 .k63-wb-sclose{width: 26px; height: 26px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); color: #CFD6E6; font-size: 12px; display: flex; align-items: center; justify-content: center; flex-shrink: 0;}
 .v62 .k63-wb-sscroll{min-height: 0; max-height: 66vh; flex: 1;}
+.v62 .k63-wb-sheet-fixed .k63-wb-sscroll{height: 0; max-height: none; flex: 1;}
 .v62 .k63-wb-sbody{padding: 14px 16px 20px; display: flex; flex-direction: column; gap: 10px;}
+.v62 .k63-wb-sfoot{padding: 10px 16px calc(12px + var(--safe-b, 12px)); border-top: 0.5px solid rgba(255, 255, 255, 0.08); background: rgba(11, 11, 16, 0.96); flex-shrink: 0;}
+.v62 .k63-wb-fsec-head{display: flex; align-items: center; justify-content: space-between; margin: 12px 0 7px;}
+.v62 .k63-wb-fsec-first{margin-top: 2px;}
+.v62 .k63-wb-fsec-l{display: flex; align-items: center; gap: 7px;}
+.v62 .k63-wb-fsec-name{font-size: 12px; font-weight: 500; color: #DCE1EC;}
+.v62 .k63-wb-fsec-cnt{font-size: 10.5px; color: #7D8498;}
+.v62 .k63-appr-tab{padding: 8px 4px; border-radius: 12px; text-align: center; font-size: 11.5px; font-weight: 500; background: rgba(255, 255, 255, 0.055); border: 0.5px solid rgba(255, 255, 255, 0.11); color: #CFD6E6; white-space: nowrap;}
+.v62 .k63-appr-tab-on{background: linear-gradient(180deg, rgba(196, 37, 61, 0.28) 0%, rgba(140, 19, 39, 0.22) 100%); border: 0.5px solid rgba(224, 100, 120, 0.58); color: #FFF5F7; font-weight: 600;}
+.v62 .k63-appr-badge-void{padding: 2px 6px; border-radius: 6px; font-size: 10px; font-weight: 500; background: rgba(255, 255, 255, 0.08); color: #CFD6E6;}
+.v62 .k63-appr-badge-swap{padding: 2px 6px; border-radius: 6px; font-size: 10px; font-weight: 500; background: rgba(207, 214, 230, 0.14); color: #EEF1F7;}
+.v62 .k63-appr-badge-gift{padding: 2px 6px; border-radius: 6px; font-size: 10px; font-weight: 500; background: rgba(196, 37, 61, 0.22); color: #F08093;}
+.v62 .k63-appr-badge-wine{padding: 2px 6px; border-radius: 6px; font-size: 10px; font-weight: 500; background: rgba(108, 175, 255, 0.16); color: #A6D0FF;}
+.v62 .k63-appr-btn-no{flex: 1; padding: 9px 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.07); border: 0.5px solid rgba(255, 255, 255, 0.16); color: #DCE1EC; font-size: 12px; font-weight: 500; text-align: center;}
+.v62 .k63-appr-btn-ok{flex: 1; padding: 9px 10px; border-radius: 999px; background: linear-gradient(180deg, #C4253D 0%, #8C1327 100%); border: 0.5px solid rgba(255, 160, 175, 0.32); color: #FFF5F7; font-size: 12px; font-weight: 600; text-align: center;}
+.v62 .k63-appr-btn-dis{opacity: 0.5;}
 .v62 .k63-wb-slist{border-radius: 15px; overflow: hidden; background: rgba(255, 255, 255, 0.035); border: 0.5px solid rgba(255, 255, 255, 0.085);}
 .v62 .k63-wb-frow{min-height: 62px; padding: 10px 12px; display: flex; align-items: center; gap: 12px;}
 .v62 .k63-wb-frow-sep{border-top: 0.5px solid rgba(255, 255, 255, 0.065);}

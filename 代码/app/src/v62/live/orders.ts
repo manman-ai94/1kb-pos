@@ -487,9 +487,33 @@ export async function refreshOrders() {
     if (credit || voided) ms.push(6)
     const forfeit = r.reserveKind === 2
     return {
-      id: 's' + r.settleId, _orderId: r.id, table: r.tableNo, time: hhmm(r.closedAt), staff: r.openedByName, tag: credit ? (r.creditRepaid ? '签单已回' : '签单') : voided ? '签单已作废' : forfeit ? '没收定金' : '', reversed, _got: reversed ? 0 : yuan(r.amount - credit),
+      id: 's' + r.settleId,
+      _orderId: r.id,
+      _tableId: r.tableId || 0,
+      table: r.tableNo,
+      time: hhmm(r.closedAt),
+      openedAt: r.openedAt || r.closedAt || 0,
+      openedTime: hhmm(r.openedAt || r.closedAt),
+      staff: r.openedByName || '',
+      marketing: r.staffName || '',
+      tag: credit ? (r.creditRepaid ? '签单已回' : '签单') : voided ? '签单已作废' : forfeit ? '没收定金' : '',
+      reversed,
+      _got: reversed ? 0 : yuan(r.amount - credit),
       total: yuan(reversed ? r.payAmount : r.amount),
-      pay: ms.length > 1 ? '混合支付' : ms[0] === 6 ? '签单挂账' : LABEL[ms[0]] || '未收款', channel: ms.length > 1 ? 'mix' : CH[ms[0]] || '',
+      pay: ms.length > 1 ? '混合支付' : ms[0] === 6 ? '签单挂账' : LABEL[ms[0]] || '未收款',
+      channel: ms.length > 1 ? 'mix' : CH[ms[0]] || '',
+      methods: ms,
+      canReopenTable: !!r.canReopenTable,
+      reopenBlockReason: r.reopenBlockReason || '',
+      hasActiveWine: !!r.hasActiveWine,
+      methodBreakdown: Array.isArray(r.methodBreakdown)
+        ? r.methodBreakdown.map((b) => ({
+            ...b,
+            paidYuan: yuan(b.paidAmount || 0),
+            refundedYuan: yuan(b.refundedAmount || 0),
+            refundableYuan: yuan(b.refundableAmount || 0),
+          }))
+        : [],
       lines: forfeit ? [{ name: '预订爽约 · 没收定金', qty: 1, price: yuan(r.payAmount) }] : (r.lines || []).filter((l) => l.quantity > 0).map((l) => ({ name: l.name, qty: l.quantity, price: yuan(l.amount) / l.quantity })),
       // 明细加起来跟实结金额差多少：多出来的是优惠和抹零，少的是低消补差（订单详情里各补一行，让明细之和等于实结）
       _gap: forfeit ? 0 : yuan((r.lines || []).filter((l) => l.quantity > 0).reduce((s, l) => s + l.amount, 0) - r.payAmount),
@@ -595,6 +619,40 @@ export async function changeOrderChannel(oid: string, newCh: string, newLabel: s
     await refreshOrders()
     showToast(`已改为 ${newLabel} · 渠道与现金账同步修正`)
   } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) methodRid.done(); fail(e) } finally { live.busy = false }
+}
+
+export async function reopenClosedOrderFromDetail(oid: string): Promise<boolean> {
+  const o: any = state.orders.find((x: any) => x.id === oid)
+  if (!o || !o._orderId || live.busy) return false
+  if (!live.on) {
+    showToast('演示模式暂不支持复台')
+    return false
+  }
+  live.busy = true
+  try {
+    const res = await Api.reopenOrderToTable(o._orderId, o._tableId || undefined)
+    await Promise.all([refreshOrders().catch(() => {}), refreshTables()])
+    closeOverlay()
+    state.subScreen = null
+    state.tab = 'tables'
+    const landed = (state.tables || []).find((x: any) =>
+      Array.isArray(x.subBills) && x.subBills.some((sb: any) => sb._orderId === o._orderId),
+    )
+    const landCard = landed ? landed.id : (res && res.tableNo ? res.tableNo : o.table)
+    const subIdx = landed && Array.isArray(landed.subBills)
+      ? landed.subBills.findIndex((sb: any) => sb._orderId === o._orderId)
+      : 0
+    ;(state as any).activeTableId = landCard
+    state.activeSubBillIdx = subIdx >= 0 ? subIdx : 0
+    state.selectedItemUid = null
+    openOverlay('TableDetailSheet', {})
+    showToast(res && res.spawnedTemp ? `已复台至临时桌 ${landCard}` : `已复台至 ${landCard}`)
+    return true
+  } catch (e) {
+    fail(e)
+    refreshOrders().catch(() => {})
+    return false
+  } finally { live.busy = false }
 }
 
 export const reverseRid = ridKeeper()

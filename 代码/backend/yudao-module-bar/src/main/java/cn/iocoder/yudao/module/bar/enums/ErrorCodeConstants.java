@@ -58,6 +58,8 @@ public interface ErrorCodeConstants {
     ErrorCode BATCH_TRANSFER_PAID = new ErrorCode(1_100_004_044, "已付款或已核券订单暂不支持单笔转单，请整桌转台或先退款");
     /** 0.9.1 #25 单笔转单后原桌已收款大于剩余应付 */
     ErrorCode BATCH_TRANSFER_OVERPAID = new ErrorCode(1_100_004_045, "原桌已收款大于转单后剩余应付，请先处理退款再转单");
+    /** 1.0.2 #6 没收定金离桌单不可复台 */
+    ErrorCode REOPEN_FORFEIT_FORBIDDEN = new ErrorCode(1_100_004_046, "预订没收定金单不能复台");
 
     // ========== 结账 1-100-005-000 ==========
     ErrorCode PAY_DISCOUNT_LOCKED = new ErrorCode(1_100_005_000, "已经收过钱，优惠不能再改");
@@ -231,6 +233,8 @@ public interface ErrorCodeConstants {
     // 整改简报以后（2026-12-01，用户定的小事 5）
     /** 在单上存酒只认营业日在最近 7 天以内的单（跟今日订单能往回翻的天数一样）。{} 是天数（BarOrderService.DAY_LOG_MAX_DAYS） */
     ErrorCode WINE_ORDER_TOO_OLD = new ErrorCode(1_100_011_029, "超过 {} 天的单，请从存酒页新增");
+    ErrorCode WINE_AUDIT_NOT_PENDING = new ErrorCode(1_100_011_030, "这条存酒入库审核已处理过了，请刷新后再看");
+    ErrorCode WINE_AUDIT_SELF_FORBIDDEN = new ErrorCode(1_100_011_031, "本人提交的存酒入库不能自审，请找店主或其他管理员审核");
 
     // ========== 业绩和提成 1-100-012-000 ==========
     ErrorCode COMMISSION_RATE_INVALID = new ErrorCode(1_100_012_000, "提成比例填 0 到 50%，一次半个点");
@@ -403,6 +407,7 @@ public interface ErrorCodeConstants {
     ErrorCode RESERVE_DAY_TAKEN = new ErrorCode(1_100_039_009, "{} 这一天已经有一个预订了");
     /** 0.9.5 #5 预订手机号：11 位、4 位尾号、不填，三样都行 */
     ErrorCode RESERVE_PHONE_INVALID = new ErrorCode(1_100_039_010, "手机号请填 11 位或 4 位尾号，也可不填");
+    ErrorCode RESERVE_FORFEIT_ZERO = new ErrorCode(1_100_039_011, "这个预订没有收定金，直接取消即可");
 
     // ========== 6.2 熟客小抄 1_100_040_xxx ==========
     ErrorCode CUSTOMER_TAIL_INVALID = new ErrorCode(1_100_040_001, "手机尾号填 4 位数字");

@@ -66,7 +66,7 @@ export const WB_FEATURES: WbFeatureDef[] = [
   // 存酒 (5)
   { id: 'wine_mgr', group: 'wine', name: '存酒管理', desc: '帮客人拍照存酒并生成取酒凭证', icon: 'wine_mgr', live: true, staff: true },
   { id: 'wine_take', group: 'wine', name: '取酒', desc: '核销客人存酒记录并出酒上桌', icon: 'wine_take', live: true, staff: true },
-  { id: 'wine_audit', group: 'wine', name: '入库审核', desc: '店员存酒需先审核再入柜', icon: 'wine_audit', live: false, staff: false },
+  { id: 'wine_audit', group: 'wine', name: '入库审核', desc: '审核店员提交的存酒入库申请', icon: 'wine_audit', live: true, staff: true, liveOnly: true },
   { id: 'wine_status', group: 'wine', name: '存酒状况', desc: '查看在存、临期与即将到期酒水', icon: 'wine_status', live: true, staff: true },
   { id: 'wine_vault', group: 'wine', name: '存酒库', desc: '按酒柜格子管理全部在存瓶装酒', icon: 'wine_vault', live: true, staff: true },
   // 库存 (5)
@@ -112,12 +112,14 @@ export const WB_FEATURE_MAP: Record<string, WbFeatureDef> = WB_FEATURES.reduce((
   return acc
 }, {} as Record<string, WbFeatureDef>)
 
+export const MAX_WB_PINS = 20
 export const DEFAULT_BOSS_PINS = ['wine_mgr', 'wine_take', 'goods', 'member_add', 'topup', 'table_mgr', 'rpt_biz', 'closing_poster']
 export const DEFAULT_STAFF_PINS = ['wine_mgr', 'wine_take', 'member_add', 'topup', 'wine_status', 'wine_vault']
 
 export function isWbFeatureVisible(f: WbFeatureDef): boolean {
   const s = coreState as any
   if (f.liveOnly && !live.on) return false
+  if (f.id === 'wine_audit' && live.on && !me.modules.includes('wine') && !me.modulesOff.includes('wine')) return false
   if (f.needShopAdmin && live.on && !shopCan()) return false
   if (f.needCash && live.on && !me.owner && (s.canCash === false || !me.perms.canCash)) return false
   if (f.needShift && live.on && !me.owner && !me.perms.canShift) return false
@@ -146,15 +148,15 @@ export function loadWbPins(): string[] {
     const raw = uni.getStorageSync(pinStorageKey())
     if (Array.isArray(raw) && raw.length > 0) {
       const valid = raw.filter((id) => typeof id === 'string' && !!WB_FEATURE_MAP[id] && isWbFeatureVisible(WB_FEATURE_MAP[id]))
-      if (valid.length > 0) return valid.slice(0, 8)
+      if (valid.length > 0) return valid.slice(0, MAX_WB_PINS)
     }
   } catch (e) {}
-  return fallback.slice(0, 8)
+  return fallback.slice(0, MAX_WB_PINS)
 }
 
 export function saveWbPins(ids: string[]): void {
   try {
-    uni.setStorageSync(pinStorageKey(), ids.slice(0, 8))
+    uni.setStorageSync(pinStorageKey(), ids.slice(0, MAX_WB_PINS))
   } catch (e) {}
 }
 
@@ -186,6 +188,10 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
     case 'wine_take':
     case 'wine_vault':
       s.subScreen = 'lockers'
+      return 'handled'
+    case 'wine_audit':
+      s._approvalInitTab = 'wine'
+      s.subScreen = 'approvals'
       return 'handled'
     case 'wine_status':
       if (s.role === 'boss' && !s.wakeHidden) openLockerExpiringModal(null)

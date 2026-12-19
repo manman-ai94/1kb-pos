@@ -59,11 +59,17 @@ public class BarReserveController {
     }
 
     @PostMapping("/update")
-    @Operation(summary = "0.7.0 修改锁桌预订的营销归属或备注")
+    @Operation(summary = "0.7.0 / 1.0.2 #4 编辑预订（称呼/手机号/人数/到店时间/营销/备注/换桌，严禁改定金）")
     public CommonResult<Boolean> update(@Valid @RequestBody UpdateVO reqVO) {
         boolean staffSet = Boolean.TRUE.equals(reqVO.getUpdateStaff()) || reqVO.getStaffId() != null;
-        reservationService.update(reqVO.getId(), reqVO.getStaffId(), staffSet,
-                reqVO.getRemark(), reqVO.getRemark() != null);
+        reservationService.update(
+                reqVO.getId(),
+                reqVO.getName(), reqVO.getName() != null,
+                reqVO.getPhone(), Boolean.TRUE.equals(reqVO.getUpdatePhone()),
+                reqVO.getGuests(), reqVO.getArriveTime(),
+                reqVO.getStaffId(), staffSet,
+                reqVO.getRemark(), reqVO.getRemark() != null,
+                reqVO.getTargetTableId());
         return success(true);
     }
 
@@ -149,10 +155,20 @@ public class BarReserveController {
     public static class UpdateVO {
         @NotNull(message = "编号不能为空")
         private Long id;
+        @Size(max = 32, message = "称呼最多 32 字")
+        private String name;
+        /** 显式开关：仅 true 时才修改手机号，守 P0-4 防非店主误覆盖 11 位真手机号 */
+        private Boolean updatePhone;
+        @Size(max = 20, message = "手机号格式不正确")
+        private String phone;
+        private Integer guests;
+        private String arriveTime;
         private Boolean updateStaff;
         private Long staffId;
         @Size(max = 200, message = "备注最多 200 字")
         private String remark;
+        /** 可选换桌目标桌台编号 */
+        private Long targetTableId;
     }
 
     @Data

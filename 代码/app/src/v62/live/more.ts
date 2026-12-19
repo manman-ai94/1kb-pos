@@ -7,6 +7,7 @@ import { K, fail, fen, hhmm, live, ord, yuan } from './shared'
 import { refreshReservations, refreshTables, reshow, saveCustomerNote } from './tables'
 import { refreshBoard, refreshBossBooks } from './board'
 import { refreshLockers } from './wake'
+import { refreshApprovalSummary } from './approval'
 
 // ---------- 更多：交班盲盘、记一笔、存酒柜、提成 ----------
 export const SH = { id: 0, pendingId: 0, cashExpense: 0 }
@@ -267,16 +268,18 @@ export async function commitNewLocker(slot: string) {
       await Api.saveCustomerNote({ tail: phone.slice(-4), name: guest, pref }).catch(() => {})
       K.prefByTail[phone.slice(-4)] = { name: guest, pref }
     }
-    await Promise.all([refreshLockers(), refreshTables()])
+    await Promise.all([refreshLockers(), refreshTables(), resolvedNew.length ? refreshApprovalSummary() : Promise.resolve()])
     closeOverlay()
+    const apprSum: any = (state as any).approvalSummary
+    const needWineAudit = !!(resolvedNew.length && apprSum && apprSum.wineAuditRequired && !apprSum.canAuditWine)
     if (takeReturnItems.length && !resolvedNew.length) {
       showToast(`已将 ${takeReturnItems.length} 瓶取用存酒原瓶归柜`)
     } else if (takeReturnItems.length && resolvedNew.length) {
       const newQty = resolvedNew.reduce((s, x) => s + x.count, 0)
-      showToast(`已原瓶归柜 ${takeReturnItems.length} 瓶，并新存 ${newQty} 支`)
+      showToast(needWineAudit ? `已原瓶归柜 ${takeReturnItems.length} 瓶，另 ${newQty} 支已提交入库审核` : `已原瓶归柜 ${takeReturnItems.length} 瓶，并新存 ${newQty} 支`)
     } else {
       const totalQty = resolvedNew.reduce((s, x) => s + x.count, 0)
-      showToast(`已登记存酒 ${resolvedNew.length} 款（共 ${totalQty} 支）`)
+      showToast(needWineAudit ? `已提交存酒入库审核（共 ${totalQty} 支），通过后入柜` : `已登记存酒 ${resolvedNew.length} 款（共 ${totalQty} 支）`)
     }
   } catch (e: any) {
     if (e && e.code === Api.REQUEST_ID_REUSED) storeRid.done()

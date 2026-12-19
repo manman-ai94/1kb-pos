@@ -3,7 +3,7 @@ defineOptions({ options: { virtualHost: true } })
 import { computed, onMounted, ref, watch } from 'vue'
 import { me } from '@/utils/session'
 import { fmtMacro } from '@/utils/devicePrefs'
-import { state as coreState, fmt, showToast } from '../core'
+import { state as coreState, fmt, showToast, openOverlay } from '../core'
 import {
   live,
   shopCan,
@@ -13,6 +13,7 @@ import {
   refreshShopHome,
   loadLeakBrief,
   refreshApprovalSummary,
+  toggleWineAuditSetting,
   refreshMore,
   refreshOrders,
   refreshMenu,
@@ -25,6 +26,7 @@ import { openShiftCloseModal, openAddExpenseModal } from '../logic/more'
 import { openExpenseDetailModal, openCreditTabsModal, openAuditModal, openClosingPosterModal } from '../logic/boss'
 import OrphanAlertBanner from '../components/OrphanAlertBanner.vue'
 import {
+  MAX_WB_PINS,
   WB_GROUPS,
   WB_FEATURES,
   WB_FEATURE_MAP,
@@ -111,7 +113,7 @@ function onShiftPillTap() {
 }
 
 // Bento 数据（全真口径，零假数据）
-const apprSummary = computed(() => state.approvalSummary || { total: 0, voidCount: 0, swapCount: 0, overGiftCount: 0 })
+const apprSummary = computed(() => state.approvalSummary || { total: 0, voidCount: 0, swapCount: 0, overGiftCount: 0, wineCount: 0, wineAuditRequired: false, canAuditWine: false })
 const apprTotal = computed(() => Number(apprSummary.value.total || 0))
 const apprSub = computed(() => {
   const s = apprSummary.value
@@ -119,6 +121,7 @@ const apprSub = computed(() => {
   if (s.voidCount > 0) parts.push('退品')
   if (s.swapCount > 0) parts.push('换品')
   if (s.overGiftCount > 0) parts.push('超额赠')
+  if (s.wineCount > 0) parts.push('存酒')
   if (!parts.length) return apprTotal.value > 0 ? '待处理' : '全部已清'
   return parts.slice(0, 2).join(' · ')
 })
@@ -168,14 +171,21 @@ const insightText = computed(() => {
   return '经营体检 · 今日正常'
 })
 
-// 常用 8 格 & 8 行目录
+// 常用最多 20 格 & 8 行目录
 const visibleFeatures = computed(() => WB_FEATURES.filter((f) => isWbFeatureVisible(f)))
 
 const favItems = computed(() =>
   pinIds.value
     .map((id) => WB_FEATURE_MAP[id])
     .filter((f): f is WbFeatureDef => !!f && isWbFeatureVisible(f))
-    .slice(0, 8),
+    .slice(0, MAX_WB_PINS),
+)
+
+const favGrouped = computed(() =>
+  dirGroups.value.map((g) => ({
+    ...g,
+    pickedCount: g.items.filter((it) => isPinned(it.id)).length,
+  })),
 )
 
 const dirGroups = computed(() =>
@@ -227,9 +237,7 @@ function openReservationsScreen() {
 }
 
 function jumpPendingClear() {
-  state.tab = 'tables'
-  state.subScreen = null
-  state.statusFilter = 'paid'
+  openOverlay('WorkClearBoardModal', {})
 }
 
 function tapInsightBar() {
@@ -248,11 +256,11 @@ function tapFeature(f: WbFeatureDef) {
   }
 }
 
-// 钉选常用（仅以当前角色/模块下可见的有效列表为准，防止隐藏项幽灵占位锁死 8/8 或删空）
+// 钉选常用（仅以当前角色/模块下可见的有效列表为准，最多 20 项）
 function effectivePinIds(): string[] {
   return pinIds.value
     .filter((id) => !!WB_FEATURE_MAP[id] && isWbFeatureVisible(WB_FEATURE_MAP[id]))
-    .slice(0, 8)
+    .slice(0, MAX_WB_PINS)
 }
 
 function isPinned(id: string): boolean {
@@ -270,8 +278,9 @@ function togglePin(id: string) {
     cur.splice(idx, 1)
     showToast('已移出常用')
   } else {
-    if (cur.length >= 8) {
-      cur.pop()
+    if (cur.length >= MAX_WB_PINS) {
+      showToast(`常用最多置顶 ${MAX_WB_PINS} 项`)
+      return
     }
     cur.unshift(id)
     showToast('已钉到首页常用')
@@ -290,14 +299,26 @@ function toggleFavPick(id: string) {
     }
     cur.splice(idx, 1)
   } else {
-    if (cur.length >= 8) {
-      showToast('常用最多置顶 8 项')
+    if (cur.length >= MAX_WB_PINS) {
+      showToast(`常用最多置顶 ${MAX_WB_PINS} 项`)
       return
     }
     cur.push(id)
   }
   pinIds.value = cur
   saveWbPins(cur)
+}
+
+const showWineAuditToggle = computed(() => live.on && !!apprSummary.value.canToggleWineAudit)
+const wineAuditOn = computed(() => !!apprSummary.value.wineAuditRequired)
+async function onToggleWineAudit() {
+  if (paramSaving.value) return
+  paramSaving.value = true
+  try {
+    await toggleWineAuditSetting(!wineAuditOn.value)
+  } finally {
+    paramSaving.value = false
+  }
 }
 
 // 参数设置抽屉（加防连点锁，防弱网并发乱序覆盖）
@@ -400,7 +421,6 @@ async function pickUnpaidCancel(mins: number) {
           <!-- 块 1 · Bento 独立微卡（老板 2×2 / 店员 1×2） -->
           <view class="k63-wb-bento-grid">
             <view
-              v-if="isBoss"
               class="k63-wb-bento-card"
               hover-class="k63-press"
               :hover-stay-time="70"
@@ -471,7 +491,6 @@ async function pickUnpaidCancel(mins: number) {
             </view>
 
             <view
-              v-if="isBoss"
               class="k63-wb-bento-card"
               hover-class="k63-press"
               :hover-stay-time="70"
@@ -524,23 +543,6 @@ async function pickUnpaidCancel(mins: number) {
               <text class="wb-duty-name">记现金支出</text>
               <text class="font-mono-num wb-duty-sub">{{ fmt(shiftCashExp) }} ›</text>
             </view>
-          </view>
-
-          <!-- 店员待审批轻条（仅非老板且有待审记录时出现，0 待审时零占位） -->
-          <view
-            v-if="live.on && !isBoss && apprTotal > 0"
-            class="wb-staff-appr"
-            hover-class="k63-press"
-            :hover-stay-time="70"
-            data-qa="wb-staff-approvals"
-            @click="openApprovalsScreen()"
-          >
-            <view class="wb-duty-l">
-              <view class="k63-wb-dot-red"></view>
-              <text class="wb-duty-name">我的退换赠审批</text>
-              <text class="font-mono-num wb-appr-badge">{{ apprTotal }}</text>
-            </view>
-            <text class="wb-duty-sub">查看进度 ›</text>
           </view>
 
           <!-- 独立 1 行经营体检提醒条（仅老板/有体检权限可见） -->
@@ -672,10 +674,10 @@ async function pickUnpaidCancel(mins: number) {
       </view>
     </scroll-view>
 
-    <!-- 底部抽屉 1：大类功能抽屉（单列大行 + 钉到常用） -->
+    <!-- 底部抽屉 1：大类功能抽屉（1.0.2 #2 与报表抽屉高度统一固定 76vh） -->
     <view v-if="activeGroup" class="k63-wb-mask" data-qa="wb-cat-drawer">
-      <view class="k63-wb-backdrop" @click="activeGroupId = null"></view>
-      <view class="k63-wb-sheet">
+      <view class="k63-wb-backdrop" @touchmove.stop.prevent @click="activeGroupId = null"></view>
+      <view class="k63-wb-sheet k63-wb-sheet-fixed">
         <view class="k63-wb-handle"></view>
         <view class="k63-wb-shead">
           <view class="k63-wb-shead-l">
@@ -686,7 +688,7 @@ async function pickUnpaidCancel(mins: number) {
           </view>
           <view class="k63-wb-sclose" hover-class="k63-press" :hover-stay-time="70" @click="activeGroupId = null">✕</view>
         </view>
-        <scroll-view scroll-y enhanced :show-scrollbar="false" class="k63-wb-sscroll no-scrollbar">
+        <scroll-view :key="activeGroup.id" scroll-y enhanced :show-scrollbar="false" class="k63-wb-sscroll no-scrollbar">
           <view class="k63-wb-sbody k64-safe-b">
             <view class="k63-wb-slist">
               <view
@@ -726,34 +728,47 @@ async function pickUnpaidCancel(mins: number) {
       </view>
     </view>
 
-    <!-- 底部抽屉 2：管理常用 -->
+    <!-- 底部抽屉 2：管理常用（1.0.2 #3 上限 20 项，按分类分组展示，完成按钮吸底） -->
     <view v-if="favOpen" class="k63-wb-mask" data-qa="wb-fav-drawer">
-      <view class="k63-wb-backdrop" @click="favOpen = false"></view>
-      <view class="k63-wb-sheet">
+      <view class="k63-wb-backdrop" @touchmove.stop.prevent @click="favOpen = false"></view>
+      <view class="k63-wb-sheet k63-wb-sheet-fixed">
         <view class="k63-wb-handle"></view>
         <view class="k63-wb-shead">
-          <text class="k63-wb-stitle">管理常用（{{ favItems.length }}/8）</text>
+          <text class="k63-wb-stitle">管理常用（{{ favItems.length }}/{{ MAX_WB_PINS }}）</text>
           <view class="k63-wb-sclose" hover-class="k63-press" :hover-stay-time="70" @click="favOpen = false">✕</view>
         </view>
         <scroll-view scroll-y enhanced :show-scrollbar="false" class="k63-wb-sscroll no-scrollbar">
-          <view class="k63-wb-sbody k64-safe-b">
-            <view class="k63-wb-fgrid">
-              <view
-                v-for="f in visibleFeatures"
-                :key="f.id"
-                class="k63-wb-fpick"
-                :class="isPinned(f.id) ? 'k63-wb-fpick-on' : ''"
-                hover-class="k63-press"
-                :hover-stay-time="70"
-                @click="toggleFavPick(f.id)"
-              >
-                <view>{{ f.name }}</view>
-                <view v-if="!f.live" class="k63-wb-fpick-sub">待开发</view>
+          <view class="k63-wb-sbody">
+            <view v-for="(g, gi) in favGrouped" :key="g.id">
+              <view class="k63-wb-fsec-head" :class="gi === 0 ? 'k63-wb-fsec-first' : ''">
+                <view class="k63-wb-fsec-l">
+                  <view class="k63-wb-dir-ico" style="width:22px;height:22px;border-radius:7px;">
+                    <image class="k63-wb-dir-img" style="width:13px;height:13px;" :src="WB_ICON_PATH(g.icon)" mode="aspectFit" />
+                  </view>
+                  <text class="k63-wb-fsec-name">{{ g.name }}</text>
+                </view>
+                <text class="font-mono-num k63-wb-fsec-cnt">已选 {{ g.pickedCount }}/{{ g.items.length }}</text>
+              </view>
+              <view class="k63-wb-fgrid">
+                <view
+                  v-for="f in g.items"
+                  :key="f.id"
+                  class="k63-wb-fpick"
+                  :class="isPinned(f.id) ? 'k63-wb-fpick-on' : ''"
+                  hover-class="k63-press"
+                  :hover-stay-time="70"
+                  @click="toggleFavPick(f.id)"
+                >
+                  <view>{{ f.name }}</view>
+                  <view v-if="!f.live" class="k63-wb-fpick-sub">待开发</view>
+                </view>
               </view>
             </view>
-            <view class="k63-wb-btn-plat" hover-class="k63-press" :hover-stay-time="70" @click="favOpen = false">完成</view>
           </view>
         </scroll-view>
+        <view class="k63-wb-sfoot">
+          <view class="k63-wb-btn-plat" hover-class="k63-press" :hover-stay-time="70" @click="favOpen = false">完成（{{ favItems.length }}/{{ MAX_WB_PINS }}）</view>
+        </view>
       </view>
     </view>
 
@@ -801,6 +816,22 @@ async function pickUnpaidCancel(mins: number) {
                   :hover-stay-time="70"
                   @click="pickUnpaidCancel(m)"
                 >{{ m === 0 ? '关闭' : m + ' 分钟' }}</view>
+              </view>
+              <view
+                v-if="showWineAuditToggle"
+                class="k63-wb-pr-row k63-wb-frow-sep"
+                hover-class="k63-press"
+                :hover-stay-time="70"
+                data-qa="wb-param-wine-audit"
+                @click="onToggleWineAudit()"
+              >
+                <view class="k63-wb-fmain">
+                  <view class="k63-wb-fname">存酒入库需审核</view>
+                  <view class="k63-wb-fdesc">{{ wineAuditOn ? '非管理员存酒需在「管理审批 → 存酒」审核入柜' : '开启后普通员工存酒需审核通过再入柜' }}</view>
+                </view>
+                <view class="k63-wb-tog" :class="wineAuditOn ? 'k63-wb-tog-on' : ''">
+                  <view :class="wineAuditOn ? 'k63-wb-tog-knob-on' : 'k63-wb-tog-knob'"></view>
+                </view>
               </view>
             </view>
           </view>

@@ -24,6 +24,10 @@ public class BarWineDO extends BaseDO {
     public static final int STATUS_TAKEN = 1;
     /** 已作废 */
     public static final int STATUS_VOID = 2;
+    /** 1.0.2 #5 待入库审核（开启存酒审核后由非管理员提交，审核通过转 STATUS_STORED，不可提前取酒） */
+    public static final int STATUS_PENDING_AUDIT = 3;
+    /** 1.0.2 #5 入库审核驳回（留底，不算在柜、不占订单存酒名额） */
+    public static final int STATUS_REJECTED = 4;
 
     @TableId
     private Long id;
@@ -49,8 +53,12 @@ public class BarWineDO extends BaseDO {
     private String cardNo;
     /** 0.7.3 #9 取酒号（存酒自动生成 6 位核验码） */
     private String takeCode;
-    /** 状态：0 存着 1 已取完 2 已作废 */
+    /** 状态：0 存着 1 已取完 2 已作废 3 待入库审核 4 审核驳回 */
     private Integer status;
+    /** 1.0.2 #5 入库审核人 / 审核时间 / 审核备注 */
+    private Long reviewerId;
+    private LocalDateTime reviewedAt;
+    private String auditNote;
     private Long storedBy;
     private LocalDateTime storedAt;
     /** 到期日（这一天还能取，过了这一天算过期） */

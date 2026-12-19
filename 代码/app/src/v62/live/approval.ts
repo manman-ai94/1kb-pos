@@ -4,6 +4,7 @@ import { me } from '@/utils/session'
 import { state, showToast, closeOverlay, openOverlay } from '../core'
 import { fail, live, yuan } from './shared'
 import { refreshTables } from './tables'
+import { refreshLockers } from './wake'
 
 export const canApproveAny = () =>
   !live.on || !!me.owner || !!(me.perms as any).canVoid || !!(me.perms as any).canAdmin
@@ -12,8 +13,22 @@ export async function refreshApprovalSummary() {
   if (!live.on) return
   try {
     const s = await Api.getApprovalSummary()
-    ;(state as any).approvalSummary = s || { total: 0, voidCount: 0, swapCount: 0, overGiftCount: 0 }
+    ;(state as any).approvalSummary = s || { total: 0, voidCount: 0, swapCount: 0, overGiftCount: 0, wineCount: 0, wineAuditRequired: false, canAuditWine: false }
   } catch (e) {}
+}
+
+export async function toggleWineAuditSetting(next: boolean): Promise<boolean> {
+  if (!live.on || live.busy) return false
+  live.busy = true
+  try {
+    await Api.saveWineAuditSetting(next)
+    await refreshApprovalSummary()
+    showToast(next ? '已开启存酒入库审核（非管理员存酒需审核入柜）' : '已关闭存酒入库审核（新存酒直接入柜）')
+    return true
+  } catch (e) {
+    fail(e)
+    return false
+  } finally { live.busy = false }
 }
 
 export async function loadApprovalList(tab: 'pending' | 'history' = 'pending', reqType?: number) {
@@ -84,7 +99,12 @@ export async function reviewApprovalCenter(item: any, approve: boolean, note?: s
   if (live.busy || !item || !item.id) return false
   live.busy = true
   try {
-    await Api.reviewApproval(item.id, approve, note)
+    await Api.reviewApproval(item.id, approve, note, item.reqType)
+    if (item.reqType === Api.REQ_TYPE_WINE_IN) {
+      await Promise.all([refreshLockers().catch(() => {}), refreshApprovalSummary()])
+      showToast(approve ? '存酒入库已审核通过，正式入柜' : '已驳回该条存酒入库申请')
+      return true
+    }
     await Promise.all([refreshTables(), refreshApprovalSummary()])
     if (approve && item.reqType === Api.REQ_TYPE_VOID && item.isGroupPkg) {
       uni.showModal({

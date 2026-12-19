@@ -34,8 +34,19 @@ export const getReservations = () => request<Reservation[]>('GET', '/bar/reserve
 /** 0.9.5 #5 称呼、手机号都可以不填；手机号填 11 位或 4 位尾号 */
 export const createReservation = (b: { tableId: number; name?: string; phone?: string; guests: number; arriveTime: string; reserveDate?: string; deposit: number; method?: number; staffId?: number; minSpend?: number; remark?: string; requestId?: string }) =>
   request<number>('POST', '/bar/reserve/create', b)
-/** 0.7.0 修改锁桌预订的营销归属或备注 */
-export const updateReservation = (b: { id: number; updateStaff?: boolean; staffId?: number | null; remark?: string }) =>
+/** 0.7.0 / 1.0.2 #4 编辑锁桌预订（称呼/手机号/人数/到店时间/营销/备注/换桌，严禁改定金；仅 updatePhone=true 改手机号） */
+export const updateReservation = (b: {
+  id: number
+  name?: string
+  updatePhone?: boolean
+  phone?: string
+  guests?: number
+  arriveTime?: string
+  updateStaff?: boolean
+  staffId?: number | null
+  remark?: string
+  targetTableId?: number
+}) =>
   request<boolean>('POST', '/bar/reserve/update', b)
 /** 0.7.0 转预订：换到另一张空台 */
 export const moveReservation = (id: number, targetTableId: number) =>

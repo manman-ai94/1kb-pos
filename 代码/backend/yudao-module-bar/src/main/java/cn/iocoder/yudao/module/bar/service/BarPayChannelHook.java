@@ -15,6 +15,20 @@ public interface BarPayChannelHook {
     /** 这笔收款是不是支付通道收的（有一条已到账的通道流水）。只读 */
     boolean viaChannel(Long paymentId);
 
+    /** 1.0.2 P2-#7 批量判定哪些收款编号是真支付通道入账（消除 closed-list N+1 查询） */
+    default java.util.Set<Long> viaChannelIds(java.util.Collection<Long> paymentIds) {
+        if (paymentIds == null || paymentIds.isEmpty()) {
+            return java.util.Set.of();
+        }
+        java.util.Set<Long> hit = new java.util.HashSet<>();
+        for (Long pid : paymentIds) {
+            if (pid != null && viaChannel(pid)) {
+                hit.add(pid);
+            }
+        }
+        return hit;
+    }
+
     /**
      * 退款之前，先让通道把钱原路退回去。在 BarPayService.refund 开锁单的那个事务之前调，
      * 调之前 BarPayService 已经把本地的只读核对做完了（0.6.9 先校后退）。线程上开着数据库事务时直接拒（PAY_CHANNEL_IN_TX）。

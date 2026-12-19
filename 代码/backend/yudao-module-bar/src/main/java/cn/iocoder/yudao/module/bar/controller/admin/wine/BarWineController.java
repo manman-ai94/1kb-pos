@@ -353,20 +353,32 @@ public class BarWineController {
     }
 
     @GetMapping("/setting")
-    @Operation(summary = "存酒的设置：新存的酒默认存几天")
+    @Operation(summary = "存酒的设置：新存的酒默认存几天、是否开启存酒入库审核")
     public CommonResult<SettingVO> setting() {
         moduleService.require(BarModules.WINE);
         SettingVO vo = new SettingVO();
         vo.setDefaultDays(wineService.defaultDays());
+        vo.setAuditRequired(wineService.isAuditRequired());
         return success(vo);
     }
 
     @PostMapping("/setting-save")
-    @Operation(summary = "改默认存放天数：30、60、90、180 选一个。只有店主")
+    @Operation(summary = "改默认存放天数：30、60、90、180 选一个（可选同步保存入库审核开关）。只有店主")
     public CommonResult<Boolean> settingSave(@Valid @RequestBody SettingVO r) {
         moduleService.require(BarModules.WINE);
         permService.requireOwner("改默认存放天数");
         wineService.saveDefaultDays(r.getDefaultDays());
+        if (r.getAuditRequired() != null) {
+            wineService.saveAuditRequired(Boolean.TRUE.equals(r.getAuditRequired()));
+        }
+        return success(true);
+    }
+
+    @PostMapping("/audit-setting")
+    @Operation(summary = "1.0.2 #5 切换存酒入库审核开关（店主或有后台管理权可改）")
+    public CommonResult<Boolean> saveAuditSetting(@Valid @RequestBody AuditSettingVO r) {
+        moduleService.require(BarModules.WINE);
+        wineService.saveAuditRequired(Boolean.TRUE.equals(r.getAuditRequired()));
         return success(true);
     }
 
@@ -781,6 +793,14 @@ public class BarWineController {
         /** 新存的酒默认存几天：30、60、90、180 */
         @NotNull(message = "请选默认存放天数")
         private Integer defaultDays;
+        /** 1.0.2 #5 是否开启存酒入库审核 */
+        private Boolean auditRequired;
+    }
+
+    @Data
+    public static class AuditSettingVO {
+        @NotNull(message = "请指定开启或关闭")
+        private Boolean auditRequired;
     }
 
 }

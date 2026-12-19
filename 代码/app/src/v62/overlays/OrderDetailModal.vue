@@ -1,28 +1,91 @@
 <script setup lang="ts">
-// 小程序里组件外面会多一层壳，弹性排法传不进去；virtualHost 让这一层不存在（跟网页版一样）
 defineOptions({ options: { virtualHost: true } })
-// 6.2 订单详情弹层：照 Gemini 原型 openOrderDetailModal() 里拼的那一段原样搬的。
-// 0.9.3 #13 顶上加「消费 | 充值 | 赠送」三栏（跟桌台详情一样）：消费是原来那一块；充值、赠送是打开时按单取的（live.ts 的 loadOrderDetailExtra）
+// 1.0.2 #6 订单详情弹层升级：
+// - 放大桌台号字号，清晰展示营销、下单人、支付方式与下单/结清时间
+// - 新增「复台」按钮（附确认弹窗，调用既有 /bar/order/reopen-table）
+// - 「原位全退冲回」增加两层差异化确认弹窗（第 1 层列明各支付方式精确可退金额与渠道属性 + 存酒提醒；第 2 层高危终极确认），按退款权限显隐
 import { computed, ref, watch } from 'vue'
+import { me } from '@/utils/session'
 import { state as coreState, fmt, closeOverlay } from '../core'
-import { live, loadOrderDetailExtra } from '../live'
+import { live, loadOrderDetailExtra, reopenClosedOrderFromDetail } from '../live'
 import { changeOrderChannel, reverseOrderInPlace } from '../logic/orders'
 
 const props = defineProps<{ oid: string }>()
 const state = coreState as any
 
-const o = computed<any>(() => state.orders.find((x: any) => x.id === props.oid))
-const canSwitchChannel = computed(() => !o.value.reversed && o.value.tag !== '签单' && o.value.tag !== '签单已作废' && o.value.channel !== 'group' && o.value.channel !== 'mix' && o.value.channel !== 'member' && o.value.channel !== 'credit' && !!o.value.channel) // mix、member、credit、空：不能整单改收款方式
+const o = computed<any>(() => (state.orders || []).find((x: any) => x.id === props.oid))
+const canSwitchChannel = computed(() =>
+  !!o.value && !o.value.reversed && !(o.value._refunded > 0)
+  && o.value.tag !== '签单' && o.value.tag !== '签单已作废' && o.value.tag !== '没收定金'
+  && o.value.channel !== 'group' && o.value.channel !== 'mix' && o.value.channel !== 'member' && o.value.channel !== 'credit'
+  && !!o.value.channel
+  && (!live.on || !!me.owner || !!((me.perms as any) && (me.perms as any).canRefund)),
+)
+const canRefundAll = computed(() => !live.on || !!me.owner || !!((me.perms as any) && (me.perms as any).canRefund))
 const channels = [{ k: 'wx', l: '微信支付' }, { k: 'ali', l: '支付宝' }, { k: 'cash', l: '现金' }]
 
 const tab = ref(0)
-watch(() => props.oid, (v) => { tab.value = 0; if (live.on && v) loadOrderDetailExtra(v) }, { immediate: true })
+const refundStep = ref<0 | 1 | 2>(0)
+const reopenAsk = ref(false)
+const submitting = ref(false)
+
+watch(() => props.oid, (v) => {
+  tab.value = 0
+  refundStep.value = 0
+  reopenAsk.value = false
+  if (live.on && v) loadOrderDetailExtra(v)
+}, { immediate: true })
+
 const extra = computed<any>(() => {
   const e = state.orderExtra
-  return e && e.oid === props.oid ? e : { loading: live.on, topups: [], gifts: [] }
+  return e && e.oid === props.oid ? e : { loading: live.on, topups: [], gifts: [], staff: '' }
 })
 const topups = computed<any[]>(() => extra.value.topups || [])
 const gifts = computed<any[]>(() => extra.value.gifts || [])
+const marketingName = computed<string>(() => {
+  if (o.value && o.value.marketing) return o.value.marketing
+  if (extra.value && extra.value.staff) return extra.value.staff
+  return '自来客'
+})
+const breakdownRows = computed<any[]>(() => {
+  if (!o.value) return []
+  if (Array.isArray(o.value.methodBreakdown) && o.value.methodBreakdown.length) {
+    return o.value.methodBreakdown.filter((b: any) => (Number(b.refundableAmount) || 0) > 0 || (Number(b.refundableYuan) || 0) > 0)
+  }
+  return [{
+    method: 0,
+    label: o.value.pay || '原支付方式',
+    refundableAmount: Math.round((Number(o.value.total) || 0) * 100),
+    refundableYuan: o.value.total || 0,
+    online: false,
+    groupon: o.value.channel === 'group',
+    credit: o.value.channel === 'credit',
+  }]
+})
+const totalRefundableYuan = computed<number>(() => {
+  if (!o.value) return 0
+  if (Array.isArray(o.value.methodBreakdown) && o.value.methodBreakdown.length) {
+    const sumFen = o.value.methodBreakdown.reduce(
+      (s: number, b: any) => s + (b.credit ? 0 : Math.max(0, Number(b.refundableAmount) || 0)),
+      0,
+    )
+    return Math.round(sumFen) / 100
+  }
+  return o.value.tag === '签单' ? 0 : (Number(o.value.total) || 0)
+})
+const hasCreditVoidLine = computed<boolean>(() =>
+  breakdownRows.value.some((b: any) => !!b.credit && Number(b.refundableYuan) > 0),
+)
+
+function channelModeHint(b: any): string {
+  if (b.credit) return '作废挂账应收 · 不扣今日实收'
+  if (b.groupon) return '系统退券 · 请同步去美团/抖音后台退券'
+  if (b.method === 5) return '原比例退回客人会员卡余额'
+  if (b.method === 3) return '扣当班现金账 · 请从钱箱人工退现金'
+  if (b.online) return '走支付通道自动原路退回客人账户'
+  return '原渠道退回（线下记账款请人工核对退还）'
+}
+
 // 0.9.6 #17 历史订单已核销团购券码汇总（从 extra.batches 里的团购明细提取）
 const verifiedCouponCodes = computed<string[]>(() => {
   const out: string[] = []
@@ -38,18 +101,58 @@ const verifiedCouponCodes = computed<string[]>(() => {
   })
   return out
 })
+
 const segCls = (k: number) => (k === 0 ? (tab.value === 0 ? 'k63-td-seg-red-on' : 'k63-td-seg-red') : k === 1 ? (tab.value === 1 ? 'k63-td-seg-gold-on' : 'k63-td-seg-gold') : (tab.value === 2 ? 'k63-td-seg-glow-on' : 'k63-td-seg-glow'))
+
+async function confirmReopenNow() {
+  if (submitting.value || !o.value) return
+  submitting.value = true
+  try {
+    const ok = await reopenClosedOrderFromDetail(o.value.id)
+    if (ok) reopenAsk.value = false
+  } finally {
+    submitting.value = false
+  }
+}
+
+async function confirmRefundAllFinal() {
+  if (submitting.value || !o.value) return
+  submitting.value = true
+  try {
+    await reverseOrderInPlace(o.value.id)
+    refundStep.value = 0
+  } finally {
+    submitting.value = false
+  }
+}
 </script>
 
 <template>
-  <view v-if="o" class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
-    <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @click="closeOverlay()"></view>
-    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-4">
-      <view class="flex items-center justify-between">
-        <view><view class="font-display text-base font-semibold">{{ o.table }} 订单详情</view><view class="text-[11px] text-[#8E93A4]">{{ o.time }} · {{ o.pay }} · {{ o.staff }}</view></view>
-        <view class="w-8 h-8 rounded-full btn-dark text-xs flex items-center justify-center" @click="closeOverlay()">✕</view>
+  <view v-if="o" class="absolute inset-0 pointer-events-auto flex flex-col justify-end" data-qa="order-detail-modal">
+    <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @touchmove.stop.prevent @click="closeOverlay()"></view>
+    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3.5 flex flex-col overflow-hidden" style="max-height:86vh;">
+      <!-- 顶部：放大桌台号 + 营销/支付方式/下单人清晰展示 -->
+      <view class="flex items-start justify-between gap-2 shrink-0">
+        <view class="min-w-0 flex-1 space-y-1.5">
+          <view class="flex items-baseline gap-2.5">
+            <text class="font-display text-[24px] font-bold text-[#F4F6FA] leading-none">{{ o.table }}</text>
+            <text class="text-xs font-medium text-[#CFD6E6]">订单详情</text>
+            <text v-if="o.reversed" class="od-pill-red">已冲回</text>
+            <text v-else-if="o.tag" class="od-pill-silver">{{ o.tag }}</text>
+          </view>
+          <view class="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <text class="od-meta-pill">营销：{{ marketingName }}</text>
+            <text class="od-meta-pill">支付：{{ o.pay }}</text>
+            <text class="od-meta-pill">下单：{{ o.staff || '—' }}</text>
+          </view>
+          <view class="text-[10px] text-[#7D8498] font-mono-num">
+            下单 {{ o.openedTime || o.time }} · 结清 {{ o.time }}
+          </view>
+        </view>
+        <view class="w-8 h-8 rounded-full btn-dark text-xs flex items-center justify-center shrink-0" @click="closeOverlay()">✕</view>
       </view>
-      <view class="k63-td-seg" style="margin-top:0;">
+
+      <view class="k63-td-seg shrink-0" style="margin-top:0;">
         <view class="k63-td-seg-i" :class="segCls(0)" data-qa="od-tab-consume" @click="tab = 0">
           <view class="k63-td-wire k63-td-wire-red"></view>
           <view class="k63-td-seg-krow"><view class="k63-td-sdot k63-td-sdot-r"></view><text>消费</text></view>
@@ -67,52 +170,201 @@ const segCls = (k: number) => (k === 0 ? (tab.value === 0 ? 'k63-td-seg-red-on' 
         </view>
       </view>
 
-      <!-- 充值：本单（或这一桌当次）的会员充值，撤销了的灰杠 -->
-      <view v-if="tab === 1" class="p-3.5 rounded-2xl card-metal space-y-2 text-xs" data-qa="od-topup-list">
-        <view v-if="extra.loading" class="py-4 text-center text-[#6A6E80]">正在取…</view>
-        <view v-else-if="!topups.length" class="py-4 text-center text-[#6A6E80]">本单暂无充值记录</view>
-        <view v-for="(t, i) in topups" :key="'tp' + i" class="flex justify-between gap-2" :class="t.undone ? 'opacity-50' : ''">
-          <view class="min-w-0">
-            <view class="truncate" :class="t.undone ? 'line-through' : ''">{{ t.who }}</view>
-            <view class="text-[10px] text-[#7D8498] font-mono-num">{{ [t.pay, t.staff, t.time].filter(Boolean).join(' · ') }}{{ t.gift ? ' · 送 ' + fmt(t.gift) : '' }}{{ t.undone ? ' · 已撤销' : '' }}</view>
+      <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 no-scrollbar" style="min-height:0;max-height:54vh;">
+        <view class="space-y-3.5 pb-2">
+          <!-- 充值：本单（或这一桌当次）的会员充值，撤销了的灰杠 -->
+          <view v-if="tab === 1" class="p-3.5 rounded-2xl card-metal space-y-2 text-xs" data-qa="od-topup-list">
+            <view v-if="extra.loading" class="py-4 text-center text-[#6A6E80]">正在取…</view>
+            <view v-else-if="!topups.length" class="py-4 text-center text-[#6A6E80]">本单暂无充值记录</view>
+            <view v-for="(t, i) in topups" :key="'tp' + i" class="flex justify-between gap-2" :class="t.undone ? 'opacity-50' : ''">
+              <view class="min-w-0">
+                <view class="truncate" :class="t.undone ? 'line-through' : ''">{{ t.who }}</view>
+                <view class="text-[10px] text-[#7D8498] font-mono-num">{{ [t.pay, t.staff, t.time].filter(Boolean).join(' · ') }}{{ t.gift ? ' · 送 ' + fmt(t.gift) : '' }}{{ t.undone ? ' · 已撤销' : '' }}</view>
+              </view>
+              <text class="font-mono-num shrink-0" :class="t.undone ? 'line-through' : ''">{{ fmt(t.amount) }}</text>
+            </view>
           </view>
-          <text class="font-mono-num shrink-0" :class="t.undone ? 'line-through' : ''">{{ fmt(t.amount) }}</text>
-        </view>
-      </view>
 
-      <!-- 赠送：本单送的酒（含开台例送、券核销赠饮），退掉的灰杠 -->
-      <view v-else-if="tab === 2" class="p-3.5 rounded-2xl card-metal space-y-2 text-xs" data-qa="od-gift-list">
-        <view v-if="extra.loading" class="py-4 text-center text-[#6A6E80]">正在取…</view>
-        <view v-else-if="!gifts.length" class="py-4 text-center text-[#6A6E80]">本单暂无赠送</view>
-        <view v-for="(g, i) in gifts" :key="'gf' + i" class="flex justify-between gap-2" :class="g.voided ? 'opacity-50' : ''">
-          <view class="min-w-0 flex items-center gap-1.5">
-            <text class="truncate" :class="g.voided ? 'line-through' : ''">{{ g.name }} ×{{ g.qty }}</text>
-            <text class="k63-td-mini-tag shrink-0">{{ g.voided ? '退' : g.openGift ? '例送' : '赠' }}</text>
+          <!-- 赠送：本单送的酒（含开台例送、券核销赠饮），退掉的灰杠 -->
+          <view v-else-if="tab === 2" class="p-3.5 rounded-2xl card-metal space-y-2 text-xs" data-qa="od-gift-list">
+            <view v-if="extra.loading" class="py-4 text-center text-[#6A6E80]">正在取…</view>
+            <view v-else-if="!gifts.length" class="py-4 text-center text-[#6A6E80]">本单暂无赠送</view>
+            <view v-for="(g, i) in gifts" :key="'gf' + i" class="flex justify-between gap-2" :class="g.voided ? 'opacity-50' : ''">
+              <view class="min-w-0 flex items-center gap-1.5">
+                <text class="truncate" :class="g.voided ? 'line-through' : ''">{{ g.name }} ×{{ g.qty }}</text>
+                <text class="k63-td-mini-tag shrink-0">{{ g.voided ? '退' : g.openGift ? '例送' : '赠' }}</text>
+              </view>
+              <text class="font-mono-num shrink-0 text-[#8E93A4]" :class="g.voided ? 'line-through' : ''">{{ g.amount == null ? '' : '原价 ' + fmt(g.amount) }}</text>
+            </view>
           </view>
-          <text class="font-mono-num shrink-0 text-[#8E93A4]" :class="g.voided ? 'line-through' : ''">{{ g.amount == null ? '' : '原价 ' + fmt(g.amount) }}</text>
-        </view>
-      </view>
 
-      <view v-if="tab === 0" class="p-3.5 rounded-2xl card-metal space-y-2 text-xs">
-        <view v-for="(l, i) in o.lines" :key="i" class="flex justify-between"><text>{{ l.name }} ×{{ l.qty }}</text><text class="font-mono-num">{{ fmt(l.price * l.qty) }}</text></view>
-        <view v-if="verifiedCouponCodes.length" class="flex justify-between gap-2 text-[#CFD6E6]" data-qa="od-groupon-codes">
-          <text class="shrink-0">团购已核券码</text>
-          <text class="font-mono-num truncate">{{ verifiedCouponCodes.join(' / ') }}</text>
+          <!-- 消费明细 -->
+          <template v-if="tab === 0">
+            <view class="p-3.5 rounded-2xl card-metal space-y-2 text-xs">
+              <view v-for="(l, i) in o.lines" :key="i" class="flex justify-between"><text>{{ l.name }} ×{{ l.qty }}</text><text class="font-mono-num">{{ fmt(l.price * l.qty) }}</text></view>
+              <view v-if="verifiedCouponCodes.length" class="flex justify-between gap-2 text-[#CFD6E6]" data-qa="od-groupon-codes">
+                <text class="shrink-0">团购已核券码</text>
+                <text class="font-mono-num truncate">{{ verifiedCouponCodes.join(' / ') }}</text>
+              </view>
+              <view v-if="o._gap > 0" class="flex justify-between text-[#CFD6E6]"><text>优惠 / 抹零</text><text class="font-mono-num">−{{ fmt(o._gap) }}</text></view>
+              <view v-if="o._gap < 0" class="flex justify-between text-[#CFD6E6]"><text>低消补差</text><text class="font-mono-num">+{{ fmt(-o._gap) }}</text></view>
+              <view v-if="live.on && o._refunded > 0" class="flex justify-between text-[#E06478]"><text>已原路退回</text><text class="font-mono-num">−{{ fmt(o._refunded) }}</text></view>
+              <view class="pt-2 border-t border-white/[0.06] flex justify-between font-semibold"><text>实结金额</text><text class="font-mono-num">{{ fmt(o.total) }}</text></view>
+            </view>
+
+            <view v-if="canSwitchChannel" class="space-y-1.5">
+              <view class="text-[10px] text-[#8E93A4]">原位改收款方式（手滑点错现金/微信时直改，不占桌台）</view>
+              <view class="grid grid-cols-3 gap-2 text-xs">
+                <view v-for="ch in channels" :key="ch.k" class="as-btn py-2 rounded-full text-center" :class="o.channel === ch.k ? 'btn-silver' : 'btn-dark'" @click="changeOrderChannel(o.id, ch.k, ch.l)">{{ ch.l }}</view>
+              </view>
+            </view>
+
+            <!-- 1.0.2 #6 复台 + 原位全退冲回 -->
+            <view v-if="!o.reversed" class="space-y-2" style="padding-top:2px;">
+              <view v-if="live.on && o.canReopenTable" class="as-btn w-full py-2.5 rounded-full od-btn-reopen text-xs font-semibold text-center" data-qa="od-reopen-btn" @click="reopenAsk = true">复台（重新放回桌台续单/调账）</view>
+              <view v-else-if="live.on && o.reopenBlockReason" class="text-center text-[10.5px]" style="color:#6E7588;">不可复台：{{ o.reopenBlockReason }}</view>
+
+              <view v-if="canRefundAll" class="as-btn w-full py-3 rounded-full bg-[#C4253D]/15 text-[#E06478] border border-[#C4253D]/35 text-xs font-medium text-center" data-qa="od-refund-all-btn" @click="refundStep = 1">
+                原位全退冲回（整单商品全退 · 支付方式原路退回）
+              </view>
+            </view>
+            <view v-else class="text-center text-xs text-[#E06478]">该单已冲回并写入风控审计</view>
+          </template>
         </view>
-        <!-- 明细加起来跟实结对不上的那一截（原型的演示数据没有这种单）：优惠、抹零让掉的，或者低消补上的 -->
-        <view v-if="o._gap > 0" class="flex justify-between text-[#CFD6E6]"><text>优惠 / 抹零</text><text class="font-mono-num">−{{ fmt(o._gap) }}</text></view>
-        <view v-if="o._gap < 0" class="flex justify-between text-[#CFD6E6]"><text>低消补差</text><text class="font-mono-num">+{{ fmt(-o._gap) }}</text></view>
-        <view v-if="live.on && o._refunded > 0" class="flex justify-between text-[#E06478]"><text>已原路退回</text><text class="font-mono-num">−{{ fmt(o._refunded) }}</text></view>
-        <view class="pt-2 border-t border-white/[0.06] flex justify-between font-semibold"><text>实结金额</text><text class="font-mono-num">{{ fmt(o.total) }}</text></view>
-      </view>
-      <view v-if="tab === 0 && canSwitchChannel" class="space-y-1.5">
-        <view class="text-[10px] text-[#8E93A4]">原位改收款方式（手滑点错现金/微信时直改，不占桌台）</view>
-        <view class="grid grid-cols-3 gap-2 text-xs">
-          <view v-for="ch in channels" :key="ch.k" class="as-btn py-2 rounded-full text-center" :class="o.channel === ch.k ? 'btn-silver' : 'btn-dark'" @click="changeOrderChannel(o.id, ch.k, ch.l)">{{ ch.l }}</view>
+      </scroll-view>
+    </view>
+
+    <!-- 复台确认弹窗 -->
+    <view v-if="reopenAsk" class="od-pop-mask" data-qa="od-reopen-confirm">
+      <view class="od-pop-bg" @touchmove.stop.prevent @click="reopenAsk = false"></view>
+      <view class="od-pop-box">
+        <view class="text-sm font-semibold text-[#F4F6FA]">确认将 {{ o.table }} 复台？</view>
+        <view class="text-xs text-[#9DA4B8] leading-relaxed">
+          复台将冲回上次结清记录并将本单恢复为进行中。若原桌空闲或同拼台组在座，将直接复回原桌（含原拼台号）；若原桌已有新客占用，将自动建隔离临时桌「{{ o.table }}-复1」。
+        </view>
+        <view class="grid grid-cols-2 gap-2.5 pt-1">
+          <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center" @click="reopenAsk = false">取消</view>
+          <view class="as-btn py-2.5 rounded-full btn-vapor text-xs font-semibold text-center" :class="submitting ? 'opacity-50' : ''" data-qa="od-reopen-confirm-ok" @click="confirmReopenNow()">{{ submitting ? '复台中...' : '确认复台' }}</view>
         </view>
       </view>
-      <view v-if="tab === 0 && !o.reversed" class="as-btn w-full py-3 rounded-full bg-[#C4253D]/15 text-[#E06478] border border-[#C4253D]/35 text-xs font-medium text-center" @click="reverseOrderInPlace(o.id)">原位全退冲回（按原渠道扣实收 · 不回桌台）</view>
-      <view v-else-if="tab === 0" class="text-center text-xs text-[#E06478]">该单已冲回并写入风控审计</view>
+    </view>
+
+    <!-- 原位全退冲回 · 第 1 次确认弹窗（核对整单与每路支付原路退回明细） -->
+    <view v-if="refundStep === 1" class="od-pop-mask" data-qa="od-refund-confirm-1">
+      <view class="od-pop-bg" @touchmove.stop.prevent @click="refundStep = 0"></view>
+      <view class="od-pop-box">
+        <view class="text-sm font-semibold text-[#F4F6FA]">第 1 次确认 · 核对原位全退冲回</view>
+        <view class="text-[11px] text-[#9DA4B8]">原位全退冲回相当于整单 {{ (o.lines || []).length }} 项商品全退，以下支付方式将全部按原渠道退回：</view>
+        <view class="p-3 rounded-xl bg-white/[0.04] border border-white/[0.08] space-y-2 text-xs">
+          <view v-for="(b, idx) in breakdownRows" :key="idx" style="display:flex;flex-direction:column;gap:2px;">
+            <view class="flex items-center justify-between gap-2">
+              <text class="text-[#F4F6FA] font-medium">{{ b.label }}</text>
+              <text class="font-mono-num font-semibold" style="color:#F08093;">{{ fmt(b.refundableYuan) }}</text>
+            </view>
+            <view class="text-[10px] text-[#8E95A8]">{{ channelModeHint(b) }}</view>
+          </view>
+        </view>
+        <view v-if="o.hasActiveWine" class="od-wine-warn">
+          本单关联在柜或待审存酒，全退将被后端拦截——请先在存酒管理作废（或在管理审批驳回待审存酒）后再全退。
+        </view>
+        <view class="grid grid-cols-2 gap-2.5 pt-1">
+          <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center" @click="refundStep = 0">取消</view>
+          <view class="as-btn py-2.5 rounded-full od-btn-step1 text-xs font-semibold text-center" data-qa="od-refund-confirm-1-next" @click="refundStep = 2">下一步确认 ›</view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 原位全退冲回 · 第 2 次高危终极确认弹窗 -->
+    <view v-if="refundStep === 2" class="od-pop-mask" data-qa="od-refund-confirm-2">
+      <view class="od-pop-bg" @touchmove.stop.prevent @click="refundStep = 0"></view>
+      <view class="od-pop-box od-pop-danger">
+        <view class="text-sm font-semibold" style="color:#FFE4E9;">第 2 次最终确认 · 不可撤销</view>
+        <view class="text-xs leading-relaxed" style="color:#DCE1EC;">
+          确认立即对 <text class="font-display font-bold" style="color:#FFF5F7;">{{ o.table }}</text> 执行原位全退冲回？
+          <text v-if="totalRefundableYuan > 0"> 本次共退回 <text class="font-mono-num font-bold" style="color:#F08093;">{{ fmt(totalRefundableYuan) }}</text></text>
+          <text v-if="hasCreditVoidLine">（同时作废未回款签单应收）</text>，冲回后将同步扣减今日渠道实收并写入风控审计。
+        </view>
+        <view class="grid grid-cols-2 gap-2.5 pt-1">
+          <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center" @click="refundStep = 0">再想想</view>
+          <view class="as-btn py-2.5 rounded-full btn-vapor text-xs font-semibold text-center" :class="submitting ? 'opacity-50' : ''" data-qa="od-refund-confirm-2-ok" @click="confirmRefundAllFinal()">
+            {{ submitting ? '冲回中...' : '确认全退冲回' }}
+          </view>
+        </view>
+      </view>
     </view>
   </view>
 </template>
+
+<style scoped>
+.od-meta-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 0.5px solid rgba(255, 255, 255, 0.09);
+  color: #CFD6E6;
+}
+.od-pill-red {
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(196, 37, 61, 0.24);
+  color: #F08093;
+  font-size: 10px;
+}
+.od-pill-silver {
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.10);
+  color: #CFD6E6;
+  font-size: 10px;
+}
+.od-btn-reopen {
+  background: rgba(207, 214, 230, 0.12);
+  border: 0.5px solid rgba(207, 214, 230, 0.34);
+  color: #F4F6FA;
+}
+.od-btn-step1 {
+  background: rgba(196, 37, 61, 0.28);
+  border: 0.5px solid rgba(224, 100, 120, 0.52);
+  color: #FFF5F7;
+}
+.od-pop-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.od-pop-bg {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.82);
+}
+.od-pop-box {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 325px;
+  border-radius: 22px;
+  background: #13131B;
+  border: 0.5px solid rgba(255, 255, 255, 0.14);
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.od-pop-danger {
+  background: linear-gradient(180deg, #1E1117 0%, #110C10 100%);
+  border-color: rgba(224, 100, 120, 0.45);
+}
+.od-wine-warn {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(196, 37, 61, 0.18);
+  border: 0.5px solid rgba(224, 100, 120, 0.45);
+  font-size: 11px;
+  color: #FFD4DC;
+  line-height: 1.45;
+}
+</style>
