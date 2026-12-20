@@ -355,11 +355,14 @@ public class BarPayService {
         return payable(total, grouponAmount, rate, reduce, promoOff, 0, wipeZero, grouponOff);
     }
 
-    /** 1.0.5 Batch 4A（3A）：含动态会员价的应收计算（会员价仅扣单点部分底价，手动折扣在其后计算） */
+    private static final ThreadLocal<Boolean> SKIP_WINE_CHECK_AFTER_CHANNEL = new ThreadLocal<>();
+
+    /** 1.0.5 Batch 4A（3A）+ 1.0.8 必改 18：含动态会员价的应收计算（long 中间运算防极端大数溢出抛 ArithmeticException） */
     public static int payable(int total, int grouponAmount, int rate, int reduce, int promoOff, int memberPriceOff, boolean wipeZero, int grouponOff) {
         int n = Math.max(0, total - grouponAmount);
         int nw = normalPayable(n, rate, reduce, promoOff, memberPriceOff, wipeZero);
-        return Math.max(0, Math.addExact(nw, grouponAmount) - Math.max(grouponOff, 0));
+        long res = Math.max(0L, (long) nw + grouponAmount - Math.max(grouponOff, 0));
+        return (int) Math.min(Integer.MAX_VALUE, res);
     }
 
     /** 单点应收 Nw = 抹零(max(0, round(N × 折扣) − 减免 − 预设优惠让的))。n 是单点部分 */
@@ -367,10 +370,11 @@ public class BarPayService {
         return normalPayable(n, rate, reduce, promoOff, 0, wipeZero);
     }
 
-    /** 1.0.5 Batch 4A（3A）：单点应收（先扣动态会员价 memberPriceOff，再走手动折扣、减免、预设优惠与抹零） */
+    /** 1.0.5 Batch 4A（3A）+ 1.0.8 必改 18：单点应收（先扣动态会员价 memberPriceOff，long 合并减免+活动防溢出） */
     public static int normalPayable(int n, int rate, int reduce, int promoOff, int memberPriceOff, boolean wipeZero) {
         int nAfterMember = Math.max(0, n - Math.max(memberPriceOff, 0));
-        return BarGrouponMath.normalAfter(nAfterMember, rate, Math.addExact(reduce, Math.max(promoOff, 0)), wipeZero);
+        int totalReduce = (int) Math.min(Integer.MAX_VALUE, Math.max(0L, (long) Math.max(reduce, 0) + Math.max(promoOff, 0)));
+        return BarGrouponMath.normalAfter(nAfterMember, rate, totalReduce, wipeZero);
     }
 
     // ========== 整单优惠：手动折扣、抹零 ==========
@@ -911,6 +915,7 @@ public class BarPayService {
                     : Math.max(0, nz(item.getUnitPrice()) * charge - nz(item.getPromoOff()) - nz(item.getMemberPriceOff()));
         }
         Quote q = quote(order);
+        requireNoIntersectingSplitPay(orderId, ids);
         int alreadyBatch = batchAlreadyPaid(orderId, mark);
         int batchRemain = Math.max(0, sum - alreadyBatch);
         int dueCap = Math.min(batchRemain, q.getNormalDue());
@@ -1625,14 +1630,15 @@ public class BarPayService {
                 // 单点部分空出来了（或者少了一张代金券），单上的代金券跟着重算。结清的单不动（团购优惠跟应收一起定死）
                 if (!settled) {
                     boolean fullyRefunded = Math.addExact(payment.getRefundedAmount(), amount) >= payment.getAmount();
-                    if (fullyRefunded && payment.getMarkItems() != null && !payment.getMarkItems().isBlank()
-                            && batchAlreadyPaid(orderId, payment.getMarkItems()) <= 0) {
-                        List<Long> markIds = Arrays.stream(payment.getMarkItems().split(","))
-                                .map(String::trim).filter(s -> !s.isEmpty()).map(Long::valueOf).toList();
-                        if (!markIds.isEmpty()) {
+                    if (fullyRefunded && payment.getMarkItems() != null && !payment.getMarkItems().isBlank()) {
+                        // 1.0.8 必改 15：按商品 ID 交集逐个核实已无任何剩余有效收款后再清 paidMark=false，杜绝交叉分账误清标记
+                        Set<Long> stillCovered = activeMarkedItemIds(orderId);
+                        List<Long> toUnmark = parseMarkItemIds(payment.getMarkItems()).stream()
+                                .filter(id -> !stillCovered.contains(id)).toList();
+                        if (!toUnmark.isEmpty()) {
                             itemMapper.update(null, new LambdaUpdateWrapper<BarOrderItemDO>()
                                     .eq(BarOrderItemDO::getOrderId, orderId)
-                                    .in(BarOrderItemDO::getId, markIds)
+                                    .in(BarOrderItemDO::getId, toUnmark)
                                     .set(BarOrderItemDO::getPaidMark, false));
                         }
                     }
@@ -1703,6 +1709,8 @@ public class BarPayService {
         // 按杯退：核对勾的杯，算这几杯值多少，退的钱不能比它多；退款按这几杯各自的值摊开（分毫不差）
         BarShareService.Replay replay = null;
         Map<Long, Integer> parts = null;
+        BarShareService.Replay wineReplay = null;
+        Map<Long, Integer> wineParts = null;
         if (byItem) {
             // 套餐券付的是套餐那一行，不分杯（套餐要退：反结账、退券、退单）；没有结清记录的老单也不能分杯
             if (settle == null || (coupon && Integer.valueOf(BarPaymentDO.GROUPON_SET).equals(payment.getGrouponType()))) {
@@ -1715,11 +1723,30 @@ public class BarPayService {
                 throw exception(REFUND_ITEMS_TOO_MUCH, yuan(worth));
             }
             parts = BarShareService.allocate(amount, values);
+        } else if (settled && settle != null && !(coupon && Integer.valueOf(BarPaymentDO.GROUPON_SET).equals(payment.getGrouponType()))) {
+            // 1.0.8 必改 14（P0）：按比例退款同样预演本笔分摊到各单点/套餐行的退款额，只要退后任一行净实收归零必须过存酒钩子
+            // wineReplay / wineParts 仅作局部变量传入 checkRefund，保持 RefundCheck.replay()/parts() 仅在按杯退分支非空
+            wineReplay = shareService.replayOf(settle);
+            Map<Long, Integer> leftWeights = new LinkedHashMap<>();
+            long totalLeft = 0L;
+            for (BarShareService.ItemShare x : wineReplay.split().items()) {
+                if (!x.isNormal() || x.share() <= 0) {
+                    continue;
+                }
+                int l = Math.max(0, wineReplay.left(x.key()));
+                if (l > 0) {
+                    leftWeights.put(x.key(), l);
+                    totalLeft += l;
+                }
+            }
+            if (totalLeft > 0) {
+                int cap = (int) Math.min(amount, totalLeft);
+                wineParts = BarShareService.allocate(cap, leftWeights);
+            }
         }
-        // 已结清的单：按杯退把钱退满的杯（补偿不算）、退套餐券那一份下面的杯算从单上拿掉了，先问增值模块（现在只有存酒：存着的要先作废）。
-        // 锁单、查过操作编号之后，写任何东西之前（按住班次可能会开一班）；没结清的单（含反结账中）不问（类开头"存了酒以后退钱"）
-        if (settled) {
-            checkRefund(order, payment, replay, lines, parts);
+        // 已结清的单：按杯退、按比例退把任意一行净实收退光、退套餐券那一份下面的杯，均须先问增值模块（存酒须先作废）
+        if (settled && !Boolean.TRUE.equals(SKIP_WINE_CHECK_AFTER_CHANNEL.get())) {
+            checkRefund(order, payment, replay != null ? replay : wineReplay, lines, parts != null ? parts : wineParts);
         }
         return new RefundCheck(null, settled, coupon, payment, settle, replay, parts);
     }
@@ -1886,19 +1913,32 @@ public class BarPayService {
                 int more = replay.takenCupsAfter(x.key(), line.quantity(), parts.getOrDefault(line.itemId(), 0))
                         - replay.takenCups(x.key());
                 if (more > 0) {
-                    if (BarOrderItemDO.isCombo(item)) {
-                        // Carbon P0-1：已结清分项退店内套餐时，必须展开其 KIND_IN_SET 子杯送入存酒钩子，堵死先存洋酒再全退套餐资产穿仓
-                        for (BarOrderItemDO cup : itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
-                                .eq(BarOrderItemDO::getOrderId, order.getId())
-                                .eq(BarOrderItemDO::getKind, BarOrderItemDO.KIND_IN_SET)
-                                .eq(BarOrderItemDO::getParentId, item.getId()))) {
-                            int cups = Math.multiplyExact(more, nz(cup.getSetQty()));
-                            if (cups > 0) {
-                                cuts.add(new BarVoidCheckHook.Cut(cup, cups));
-                            }
-                        }
-                    } else {
-                        cuts.add(new BarVoidCheckHook.Cut(item, more));
+                    addRefundCuts(order.getId(), item, more, cuts);
+                }
+            }
+        } else if (replay != null && parts != null && !parts.isEmpty()) {
+            // 1.0.8 必改 14（P0）：按比例退款（含 refundAll）导致单点/套餐行净实收归零时，同样送入存酒钩子拦截白嫖
+            List<Long> candIds = replay.split().items().stream()
+                    .filter(x -> x.isNormal() && x.itemId() != null && parts.getOrDefault(x.key(), 0) > 0)
+                    .map(BarShareService.ItemShare::itemId).toList();
+            if (!candIds.isEmpty()) {
+                Map<Long, BarOrderItemDO> rows = itemMapper.selectList(BarOrderItemDO::getId, candIds)
+                        .stream().collect(Collectors.toMap(BarOrderItemDO::getId, i -> i, (a, b) -> a));
+                for (BarShareService.ItemShare x : replay.split().items()) {
+                    if (!x.isNormal() || x.itemId() == null) {
+                        continue;
+                    }
+                    int partAmt = parts.getOrDefault(x.key(), 0);
+                    if (partAmt <= 0) {
+                        continue;
+                    }
+                    BarOrderItemDO item = rows.get(x.itemId());
+                    if (item == null) {
+                        continue;
+                    }
+                    int more = replay.takenCupsAfter(x.key(), 0, partAmt) - replay.takenCups(x.key());
+                    if (more > 0) {
+                        addRefundCuts(order.getId(), item, more, cuts);
                     }
                 }
             }
@@ -1918,6 +1958,22 @@ public class BarPayService {
         }
         String name = setName;
         hooks.forEach(hook -> hook.beforeRefund(order, cuts, name));
+    }
+
+    private void addRefundCuts(Long orderId, BarOrderItemDO item, int more, List<BarVoidCheckHook.Cut> cuts) {
+        if (BarOrderItemDO.isCombo(item)) {
+            for (BarOrderItemDO cup : itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                    .eq(BarOrderItemDO::getOrderId, orderId)
+                    .eq(BarOrderItemDO::getKind, BarOrderItemDO.KIND_IN_SET)
+                    .eq(BarOrderItemDO::getParentId, item.getId()))) {
+                int cups = Math.multiplyExact(more, nz(cup.getSetQty()));
+                if (cups > 0) {
+                    cuts.add(new BarVoidCheckHook.Cut(cup, cups));
+                }
+            }
+        } else {
+            cuts.add(new BarVoidCheckHook.Cut(item, more));
+        }
     }
 
     public List<BarRefundDO> getRefundList(Long orderId) {
@@ -2117,9 +2173,14 @@ public class BarPayService {
                     : itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
                     .eq(BarOrderItemDO::getOrderId, orderId).in(BarOrderItemDO::getId, cleanIds));
             displayBuckets = memberPricingService.computeItemSelectionBuckets(picked);
+            if (hasIntersectingSplitPay(orderId, cleanIds)) {
+                overrideReject = "所选商品包含未结清的组合分账收款，请先按原组合结清或退款后再拆分";
+            }
             int already = batchAlreadyPaid(orderId, mark);
             due = Math.min(Math.max(0, displayBuckets.total() - already), Math.max(0, q.getNormalDue()));
-            if (displayBuckets.hasForbidden()) {
+            if (overrideReject != null) {
+                plan = new BarMemberPricingService.CardPayPlan(0, 0, 0, 0, false, 0, 0, overrideReject, false);
+            } else if (displayBuckets.hasForbidden()) {
                 overrideReject = "所选商品含禁止使用会员卡支付的品项，请取消勾选禁卡商品或改用其他支付方式";
                 plan = new BarMemberPricingService.CardPayPlan(0, 0, 0, 0, false, 0, 0, overrideReject, false);
             } else {
@@ -2765,13 +2826,20 @@ public class BarPayService {
                 }
             }
             int sum = 0;
-            for (BarPaymentDO p : list) {
-                int left = p.getAmount() - nz(p.getRefundedAmount());
-                if (left <= 0) {
-                    continue;
+            if (channelAlreadyRefunded) {
+                SKIP_WINE_CHECK_AFTER_CHANNEL.set(Boolean.TRUE);
+            }
+            try {
+                for (BarPaymentDO p : list) {
+                    int left = p.getAmount() - nz(p.getRefundedAmount());
+                    if (left <= 0) {
+                        continue;
+                    }
+                    refund(p.getId(), left, why, derivedRequestId(requestId, p.getId()), null, true);
+                    sum += left;
                 }
-                refund(p.getId(), left, why, derivedRequestId(requestId, p.getId()), null, true);
-                sum += left;
+            } finally {
+                SKIP_WINE_CHECK_AFTER_CHANNEL.remove();
             }
             // Carbon P0-1：原位全退冲回整单时，同步释放本单已核销的门店代金券，绝不吞券或锁死原充值撤回
             if (nz(order.getVoucherDiscountAmount()) > 0) {
@@ -2951,32 +3019,83 @@ public class BarPayService {
      * 带着定金的单结清：定金比消费还多的（单点多收了），把多的那一截从定金那一笔里退回去，再结清。返回退了多少分（不用退是 0）。
      * 多收的不是定金造成的（单上没有定金、定金那一笔不够退），照旧报"多收了 X 元，先退款"。人人能点（退的只能是定金多出来的那一截）。
      */
-    @Transactional(rollbackFor = Exception.class)
     public int settleWithDeposit(Long orderId) {
         return settleWithDeposit(orderId, false);
     }
 
-    /** clearTable：结清以后顺手清台（6.3 要取消"待清台"，前端到时候统一传真；不传就是老样子） */
-    @Transactional(rollbackFor = Exception.class)
+    /** 仅当定金余款需要走真通道事务外原路退款时，由第一阶段锁定事务返回给外层 refundWithLocal */
+    private record DepositChannelPlan(Long paymentId, int excess, int refundedBefore) {
+    }
+
+    /**
+     * 1.0.8 必改 17：clearTable 结清以后顺手清台；
+     * 若定金多出消费需要退还余款：现金定金强校验现金经手权限；真通道定金必须走 refundWithLocal（干跑校验 -> 事务外调通道 -> 事务内落账+结清），
+     * 彻底杜绝非开放单误退真钱、事务内外 TOCTOU 触发 PAY_CHANNEL_IN_TX、重复 requestId 碰撞以及自调用丢事务。
+     */
     public int settleWithDeposit(Long orderId, boolean clearTable) {
-        BarOrderDO order = lockOpenOrder(orderId);
-        requireNoPendingVoid(orderId);
-        if (hasPending(orderId)) {
-            throw exception(PAY_HAS_PENDING);
-        }
-        Quote q = quote(order);
-        int excess = Math.max(0, -q.getNormalDue());
-        if (excess > 0) {
-            BarPaymentDO dep = nz(order.getDepositAmount()) <= 0 ? null : paymentMapper.selectOne(new LambdaQueryWrapperX<BarPaymentDO>()
-                    .eq(BarPaymentDO::getOrderId, orderId).eq(BarPaymentDO::getRemark, DEPOSIT_REMARK)
-                    .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED).orderByDesc(BarPaymentDO::getId).last("LIMIT 1"));
-            if (dep == null || dep.getAmount() - nz(dep.getRefundedAmount()) < excess) {
-                throw exception(PAY_OVERPAID, yuan(excess));
+        Object step = cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> transactionTemplate.execute(tx -> {
+            BarOrderDO order = lockOpenOrder(orderId);
+            requireNoPendingVoid(orderId);
+            if (hasPending(orderId)) {
+                throw exception(PAY_HAS_PENDING);
             }
-            refund(dep.getId(), excess, "定金退余款", null, null, null);
+            Quote q = quote(order);
+            int excess = Math.max(0, -q.getNormalDue());
+            if (excess > 0) {
+                BarPaymentDO dep = nz(order.getDepositAmount()) <= 0 ? null : paymentMapper.selectOne(new LambdaQueryWrapperX<BarPaymentDO>()
+                        .eq(BarPaymentDO::getOrderId, orderId).eq(BarPaymentDO::getRemark, DEPOSIT_REMARK)
+                        .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED).orderByDesc(BarPaymentDO::getId).last("LIMIT 1"));
+                if (dep == null || dep.getAmount() - nz(dep.getRefundedAmount()) < excess) {
+                    throw exception(PAY_OVERPAID, yuan(excess));
+                }
+                if (Integer.valueOf(BarPaymentDO.METHOD_CASH).equals(dep.getMethod())) {
+                    permService.requireCash("退还现金定金余款");
+                }
+                BarPayChannelHook hook = isScan(dep.getMethod()) ? channelHook() : null;
+                if (hook != null && hook.viaChannel(dep.getId())) {
+                    return new DepositChannelPlan(dep.getId(), excess, nz(dep.getRefundedAmount()));
+                }
+                refund(dep.getId(), excess, "定金退余款", null, null, null);
+            }
+            settle(orderId, clearTable);
+            return Integer.valueOf(excess);
+        }));
+        if (step instanceof Integer done) {
+            return done;
         }
-        settle(orderId, clearTable);
-        return excess;
+        DepositChannelPlan plan = (DepositChannelPlan) step;
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw exception(PAY_CHANNEL_IN_TX);
+        }
+        // 幂等键拼入退款前已退额：同笔并发/重试精准去重，反结账二次退余款自动获得新键
+        String rid = "dep-excess-" + orderId + "-" + plan.paymentId() + "-" + plan.refundedBefore();
+        Integer res = refundWithLocal(plan.paymentId(), plan.excess(), "定金退余款", rid, null, prep -> {
+            if (prep != null && prep.dry()) {
+                // 干跑阶段（调外部通道之前）：完整校验开放单、无待审/待付、余款一致及可结清，任一不满足立刻阻断不调通道
+                BarOrderDO order = lockOpenOrder(orderId);
+                requireNoPendingVoid(orderId);
+                if (hasPending(orderId)) {
+                    throw exception(PAY_HAS_PENDING);
+                }
+                Quote q = quote(order);
+                int excess = Math.max(0, -q.getNormalDue());
+                if (excess != plan.excess()) {
+                    throw exception(excess > 0 ? PAY_OVERPAID : PAY_NOT_SETTLED, yuan(Math.abs(q.getNormalDue())));
+                }
+                refund(plan.paymentId(), plan.excess(), "定金退余款", rid, null, null, prep, null);
+                settle(orderId, clearTable);
+                return plan.excess();
+            }
+            // 真出款后本地落账阶段：通道真钱已退给客人，必须无条件先提交本地退款记录与 refundedAmount，绝不因并发加菜把已出款记录回滚
+            refund(plan.paymentId(), plan.excess(), "定金退余款", rid, null, null, prep, null);
+            return plan.excess();
+        });
+        // 退款已落库提交后，再在独立事务内执行结清（若 HTTP 往返期间发生加菜/退菜，已退定金准确落账，结清安全提示最新应收余额）
+        cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> transactionTemplate.execute(tx -> {
+            settle(orderId, clearTable);
+            return null;
+        }));
+        return res == null ? 0 : res;
     }
 
     // ========== 6.2：低消 ==========
@@ -3060,6 +3179,7 @@ public class BarPayService {
                     : Math.max(0, nz(item.getUnitPrice()) * charge - nz(item.getPromoOff()) - nz(item.getMemberPriceOff()));
         }
         Quote q = quote(order);
+        requireNoIntersectingSplitPay(orderId, ids);
         int batchRemain = Math.max(0, sum - batchAlreadyPaid(orderId, mark));
         int amount = Math.min(batchRemain, q.getNormalDue());
         if (amount <= 0) {
@@ -3135,6 +3255,7 @@ public class BarPayService {
                     : Math.max(0, nz(item.getUnitPrice()) * charge - nz(item.getPromoOff()) - nz(item.getMemberPriceOff()));
         }
         Quote q = quote(order);
+        requireNoIntersectingSplitPay(orderId, ids);
         int batchRemain = Math.max(0, sum - batchAlreadyPaid(orderId, mark));
         int amount = Math.min(batchRemain, q.getNormalDue());
         if (amount <= 0) {
@@ -3163,6 +3284,73 @@ public class BarPayService {
             KEEP_OPEN.remove();
         }
         return new MixedPayItemsResult(cashPayId, scanPayId, scanAmt);
+    }
+
+    /** 1.0.8 必改 15：解析 markItems 逗号串为商品 ID 集合 */
+    private static Set<Long> parseMarkItemIds(String mark) {
+        if (mark == null || mark.isBlank()) {
+            return Set.of();
+        }
+        Set<Long> set = new HashSet<>();
+        for (String part : mark.split(",")) {
+            String s = part.trim();
+            if (!s.isEmpty()) {
+                try {
+                    set.add(Long.valueOf(s));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return set;
+    }
+
+    /** 1.0.8 必改 15：查本单仍存在有效净实收（amount - refunded > 0）的全部按品分账商品 ID */
+    private Set<Long> activeMarkedItemIds(Long orderId) {
+        List<BarPaymentDO> pays = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                .eq(BarPaymentDO::getOrderId, orderId)
+                .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
+                .isNotNull(BarPaymentDO::getMarkItems));
+        Set<Long> covered = new HashSet<>();
+        for (BarPaymentDO p : pays) {
+            if (nz(p.getAmount()) - nz(p.getRefundedAmount()) > 0) {
+                covered.addAll(parseMarkItemIds(p.getMarkItems()));
+            }
+        }
+        return covered;
+    }
+
+    /** 1.0.8 必改 15：检测是否存在与当前勾选项有交集但不完全相等的有效按品分账收款 */
+    private boolean hasIntersectingSplitPay(Long orderId, List<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return false;
+        }
+        Set<Long> reqSet = new HashSet<>(ids);
+        List<BarPaymentDO> pays = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                .eq(BarPaymentDO::getOrderId, orderId)
+                .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
+                .isNotNull(BarPaymentDO::getMarkItems));
+        for (BarPaymentDO p : pays) {
+            if (nz(p.getAmount()) - nz(p.getRefundedAmount()) <= 0) {
+                continue;
+            }
+            Set<Long> pSet = parseMarkItemIds(p.getMarkItems());
+            if (pSet.isEmpty() || pSet.equals(reqSet)) {
+                continue;
+            }
+            for (Long id : reqSet) {
+                if (pSet.contains(id)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private void requireNoIntersectingSplitPay(Long orderId, List<Long> ids) {
+        if (hasIntersectingSplitPay(orderId, ids)) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException(
+                    "所选商品包含未结清的组合分账收款，请先按原组合结清或退款后再拆分");
+        }
     }
 
     /** 0.8.0 #6/#13 计算本批商品（markItems == mark）此前已经实收（含部分扣卡或中断组合支付前已收现金）的净额 */
@@ -3699,6 +3887,11 @@ public class BarPayService {
         }
         if (method == null || method < BarPaymentDO.METHOD_WECHAT || method > BarPaymentDO.METHOD_CASH) {
             throw exception(PAY_METHOD_INVALID);
+        }
+        // 1.0.8 必改 16：正式真支付通道下（!fakePay）严禁微信/支付宝零资金直记实收核销签单，仅放行现金直核
+        if (!fakePay && !Integer.valueOf(BarPaymentDO.METHOD_CASH).equals(method)) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException(
+                    "正式支付通道下签单回款仅支持现金直核，微信/支付宝回款请走通道收款");
         }
         BarShiftLock.Held held = shiftLock.hold("签单回款");
         LocalDateTime now = LocalDateTime.now();

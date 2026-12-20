@@ -985,7 +985,7 @@ public class BarPerfService {
                     if (bucketBase <= 0 || appliedBp <= 0) {
                         continue;
                     }
-                    int bucketComm = (int) roundDiv(bucketBase * appliedBp, 10000);
+                    int bucketComm = (int) Math.min(Integer.MAX_VALUE, roundDiv(bucketBase * (long) appliedBp, 10000L));
                     st.rateCommission += bucketComm;
                     BarShareService.allocate(bucketComm, rows).forEach((key, v) -> {
                         c.rowCommission.merge(key, v, Integer::sum);

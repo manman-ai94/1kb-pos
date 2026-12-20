@@ -205,7 +205,7 @@ public class BarShareService {
             // 0.9.3：这一行计不计提看结清那一刻抄下的商品开关；老记录、套餐那一行是空，当计提
             ItemShare x = new ItemShare(r.key, r.item.getItemId(), r.kind, r.item.getProductId(), r.item.getProductName(),
                     r.item.getSpecText(), r.item.getGrouponId(), r.user, nz(r.item.getChargeQty()), r.amount, r.promoOff,
-                    lineShare.getOrDefault(r.key, 0), !Boolean.FALSE.equals(r.item.getCommissionable()));
+                    r.memberOff, lineShare.getOrDefault(r.key, 0), !Boolean.FALSE.equals(r.item.getCommissionable()));
             shares.add(x);
             byKey.put(r.key, x);
         }
@@ -606,6 +606,10 @@ public class BarShareService {
             int full = replay.fullCups(x.key());
             int left = Math.max(0, replay.left(x.key()));
             long worth = (long) cupsWorth(x.share(), x.chargeQty(), full + line.quantity()) - replay.cupMoneyOf(x.key());
+            // 1.0.8 必改 18：极低折后单杯按四舍五入可能算成 ≤0 分，只要该行还有剩余实收且勾了 ≥1 杯，向上兜底 1 分防止退不动
+            if (left > 0 && line.quantity() >= 1 && worth <= 0L) {
+                worth = 1L;
+            }
             values.put(line.itemId(), (int) Math.max(0L, Math.min(worth, left)));
         }
         return values;
@@ -725,7 +729,7 @@ public class BarShareService {
      * chargeQty、amount、promoOff 是结清时存下的（收钱的份数、金额、被预设优惠让掉的）；share 是这一行分到的业绩
      */
     public record ItemShare(long key, Long itemId, int kind, Long productId, String productName, String specText,
-                            Long grouponId, long userId, int chargeQty, int amount, int promoOff, int share,
+                            Long grouponId, long userId, int chargeQty, int amount, int promoOff, int memberOff, int share,
                             boolean commissionable) {
 
         public boolean isNormal() {
@@ -736,9 +740,9 @@ public class BarShareService {
             return kind == BarOrderItemDO.KIND_SET;
         }
 
-        /** 折后底数 = 金额 − 被预设优惠让掉的 */
+        /** 折后底数 = 金额 − 预设优惠 − 会员价优惠（与 Row.base 一致） */
         public int base() {
-            return Math.max(0, amount - promoOff);
+            return Math.max(0, amount - promoOff - memberOff);
         }
     }
 
@@ -912,18 +916,27 @@ public class BarShareService {
         }
 
         /**
-         * 这一行有几杯从单上拿掉了（存酒用，见类开头第三部分最后一段）：就是钱已经按杯退满的杯（{@link #fullCups}）。
-         * 按杯只退了一部分（补偿）的那杯不算；同一杯分几笔退，退满了才算一杯；不超过收钱的份数
+         * 这一行有几杯从单上拿掉了（存酒用，见类开头第三部分最后一段）：
+         * 1.0.8 必改 14（P0）：只要该行实收已退光（share > 0 && left <= 0），无论是否走过按比例退款/混合退款，均视为全部 chargeQty 杯已拿掉，
+         * 彻底堵死“先按比例退 1 分再按杯退剩余”绕过存酒钩子白嫖酒水。
          */
         public int takenCups(long key) {
+            ItemShare x = split.line(key);
+            if (x != null && x.share() > 0 && left(key) <= 0) {
+                return x.chargeQty();
+            }
             return fullCups(key);
         }
 
         /**
-         * 这一行再按杯勾 qty 杯、退 money 以后，有几杯从单上拿掉了（退款之前算"这一次新拿掉几杯"，见 BarPayService.checkRefund）：
-         * 同 {@link #fullCupsAfter}
+         * 这一行再退 money（按杯勾 qty 杯或按比例 qty=0）以后，有几杯从单上拿掉了（见 BarPayService.checkRefund）。
+         * 退后该行剩余实收 <= 0 时一律视为拿掉全部 chargeQty 杯。
          */
         public int takenCupsAfter(long key, int qty, int money) {
+            ItemShare x = split.line(key);
+            if (x != null && x.share() > 0 && left(key) - money <= 0) {
+                return x.chargeQty();
+            }
             return fullCupsAfter(key, qty, money);
         }
 

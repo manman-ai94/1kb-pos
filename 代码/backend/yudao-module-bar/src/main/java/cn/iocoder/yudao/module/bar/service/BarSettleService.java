@@ -102,8 +102,8 @@ public class BarSettleService {
         int effVoucherOff = Math.min(Math.max(0, rawPay - setPart), voucherOff);
         int pay = order.getPayAmount() != null ? order.getPayAmount()
                 : Math.max(setPart, rawPay - effVoucherOff) + minDiff;
-        // Helium P0-3：门店代金券纯优惠归入 reduceOff，绝不扭曲 promoOff/wipeOff 统计且保持优惠总恒等
-        Offs offs = offs(total, setPart, rate, reduce + effVoucherOff, promoOff, memberPriceOff, wipe, grouponOff, pay - minDiff);
+        // 1.0.8 必改 18：拆出独立 voucherOff 参数，严格按 normal -> rate -> reduce -> promoOff -> wipeZero -> voucherOff 顺序归因，绝不扭曲 promoOff/wipeOff
+        Offs offs = offs(total, setPart, rate, reduce, promoOff, memberPriceOff, effVoucherOff, wipe, grouponOff, pay - minDiff);
         LocalDateTime first = firstRuleAt(order.getId());
 
         BarOrderSettleDO s = new BarOrderSettleDO();
@@ -120,7 +120,7 @@ public class BarSettleService {
         s.setReduceAmount(reduce);
         s.setWipeZero(wipe);
         s.setRateOff(offs.rateOff());
-        s.setReduceOff(offs.reduceOff());
+        s.setReduceOff(Math.addExact(offs.reduceOff(), offs.voucherOff()));
         s.setPromoOff(offs.promoOff());
         s.setMemberPriceCardId(order.getMemberPriceCardId());
         s.setMemberPriceOff(memberPriceOff);
@@ -408,29 +408,45 @@ public class BarSettleService {
     }
 
     public static Offs offs(int total, int grouponAmount, int rate, int reduce, int promoOff, int memberPriceOff, boolean wipe, int grouponOff, int pay) {
+        return offs(total, grouponAmount, rate, reduce, promoOff, memberPriceOff, 0, wipe, grouponOff, pay);
+    }
+
+    /** 1.0.8 必改 18：按 normal -> rate -> reduce -> promoOff -> wipeZero -> voucherOff 严格顺序归因，绝不把 voucherOff 混入 reduce 吞掉 promoOff/wipeOff */
+    public static Offs offs(int total, int grouponAmount, int rate, int reduce, int promoOff, int memberPriceOff, int voucherOff, boolean wipe, int grouponOff, int pay) {
         long normal = Math.max(0L, (long) total - grouponAmount - Math.max(memberPriceOff, 0));
-        long afterRate = (Math.multiplyExact(normal, rate) + 50) / 100;
-        long afterReduce = Math.max(0, afterRate - reduce);
-        long afterPromo = Math.max(0, afterReduce - Math.max(promoOff, 0));
+        long afterRate = (Math.multiplyExact(normal, rate) + 50L) / 100L;
+        long afterReduce = Math.max(0L, afterRate - Math.max(reduce, 0));
+        long afterPromo = Math.max(0L, afterReduce - Math.max(promoOff, 0));
         long normalPay = (long) pay - grouponAmount + grouponOff;
         long rateOff = normal - afterRate;
         long reduceOff;
         long promo;
         long wipeOff;
-        if (wipe) {
+        long voucher;
+        if (voucherOff > 0) {
+            long afterWipe = wipe ? (afterPromo - afterPromo % 100L) : afterPromo;
+            reduceOff = afterRate - afterReduce;
+            promo = afterReduce - afterPromo;
+            wipeOff = afterPromo - afterWipe;
+            voucher = Math.max(0L, afterWipe - normalPay);
+        } else if (wipe) {
             reduceOff = afterRate - afterReduce;
             promo = afterReduce - afterPromo;
             wipeOff = afterPromo - normalPay;
+            voucher = 0L;
         } else if (promoOff > 0) {
             reduceOff = afterRate - afterReduce;
             promo = afterReduce - normalPay;
-            wipeOff = 0;
+            wipeOff = 0L;
+            voucher = 0L;
         } else {
             reduceOff = afterRate - normalPay;
-            promo = 0;
-            wipeOff = 0;
+            promo = 0L;
+            wipeOff = 0L;
+            voucher = 0L;
         }
-        return new Offs(Math.toIntExact(rateOff), Math.toIntExact(reduceOff), Math.toIntExact(promo), Math.toIntExact(wipeOff), grouponOff);
+        return new Offs(Math.toIntExact(rateOff), Math.toIntExact(reduceOff), Math.toIntExact(promo),
+                Math.toIntExact(wipeOff), grouponOff, Math.toIntExact(voucher));
     }
 
     /**
@@ -452,12 +468,16 @@ public class BarSettleService {
         return value == null ? 0 : value;
     }
 
-    /** 手动打折、手动减免、预设优惠（打折、满减）、抹零、团购优惠各让掉多少，单位：分 */
-    public record Offs(int rateOff, int reduceOff, int promoOff, int wipeOff, int grouponOff) {
+    /** 手动打折、手动减免、预设优惠（打折、满减）、抹零、团购优惠、门店代金券各让掉多少，单位：分 */
+    public record Offs(int rateOff, int reduceOff, int promoOff, int wipeOff, int grouponOff, int voucherOff) {
 
-        /** 优惠：打折、减免、预设优惠、抹零四样（团购优惠单独算，不在里面） */
+        public Offs(int rateOff, int reduceOff, int promoOff, int wipeOff, int grouponOff) {
+            this(rateOff, reduceOff, promoOff, wipeOff, grouponOff, 0);
+        }
+
+        /** 优惠：打折、减免、预设优惠、抹零、代金券（团购优惠单独算，不在里面） */
         public int total() {
-            return rateOff + reduceOff + promoOff + wipeOff;
+            return rateOff + reduceOff + promoOff + wipeOff + voucherOff;
         }
 
     }

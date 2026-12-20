@@ -297,6 +297,7 @@ public class BarPayController {
     }
 
     @PostMapping("/settle-deposit")
+    @BarNoDeadlockRetry
     @Operation(summary = "6.2 带着定金的单结清：定金比消费多的，把多的那一截退回去再结清。回退了多少分")
     public CommonResult<Integer> settleDeposit(@Valid @RequestBody SettleReqVO reqVO) {
         return success(payService.settleWithDeposit(reqVO.getOrderId(), Boolean.TRUE.equals(reqVO.getClearTable())));

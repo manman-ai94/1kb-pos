@@ -227,11 +227,15 @@ test('v1.0.3 Carbon 红队回归：退空单禁审存酒入柜 + 折扣免差结
   const [wRefunded] = ok(await post(waiter, '/bar/wine/store', {
     orderId: o8, productId: p.whisky, customerName: '退单客', customerPhone: '13611223344', remain: 100, count: 1, requestId: rid()
   }), '外场提交单上存酒待审')
-  // 按金额全额退款（不带 lines，不触发按杯 hook）
-  ok(await post(A, '/bar/pay/refund', { orderId: o8, paymentId: payId, amount: 158000, reason: '手工按金额全退', requestId: rid() }), '手工按金额退全款')
-  const tryApprove = await post(manager, '/bar/approval/review', { requestId: wRefunded, reqType: 4, approve: true, note: '尝试放行' })
-  assert.equal(tryApprove.code, 1100011032, '关联订单已退空时绝不可同意存酒入柜白喝')
-  ok(await post(manager, '/bar/approval/review', { requestId: wRefunded, reqType: 4, approve: false, note: '已退单驳回' }), '驳回已退单存酒成功')
+  // 1.0.8 必改 14（P0）：单上有待审存酒时，按金额手工全退必须直接被存酒钩子拦下（1100011025），彻底防先退钱再白嫖
+  const tryRefund = await post(A, '/bar/pay/refund', { orderId: o8, paymentId: payId, amount: 158000, reason: '手工按金额全退', requestId: rid() })
+  assert.equal(tryRefund.code, 1100011025, '单上有待审存酒时手工按金额全退必须先驳回待审存酒再退')
+  ok(await post(manager, '/bar/approval/review', { requestId: wRefunded, reqType: 4, approve: false, note: '驳回后才可全退' }), '驳回待审存酒成功')
+  ok(await post(A, '/bar/pay/refund', { orderId: o8, paymentId: payId, amount: 158000, reason: '驳回后手工按金额全退', requestId: rid() }), '驳回待审存酒后手工全退成功')
+  const tryStoreAfterRefund = await post(waiter, '/bar/wine/store', {
+    orderId: o8, productId: p.whisky, customerName: '退单客', customerPhone: '13611223344', remain: 100, count: 1, requestId: rid()
+  })
+  assert.equal(tryStoreAfterRefund.code, 1100011010, '全退单严禁再次提交单上存酒')
   ok(await post(A, '/bar/wine/audit-setting', { auditRequired: false }), '恢复关闭存酒入库审核')
 
   // 2) P1-#3：换品待补差后通过「退他项/调账使欠款归零自动结清（走 BarPayService.close）」，必须释放 swapDiffPending，待清台可正常清台

@@ -390,8 +390,8 @@ public class BarWineService implements BarVoidCheckHook {
             if (items.isEmpty()) {
                 throw exception(WINE_ORDER_PRODUCT_INVALID);
             }
-            // 单上这个规格还算客人的几份：点的 − 退的 − 结清后退款拿掉的（先退掉这瓶的钱再存，存不进）
-            int quantity = roomOf(items, payService.refundTakenCups(order.getId()));
+            // 单上这个规格还算客人的几份：点的 − 退的 − 结清后退款拿掉的（已全退单可存份数归零，先退掉这瓶的钱再存，存不进）
+            int quantity = isOrderFullyRefunded(order) ? 0 : roomOf(items, payService.refundTakenCups(order.getId()));
             LambdaQueryWrapperX<BarWineDO> sameSpec = new LambdaQueryWrapperX<>();
             sameSpec.in(BarWineDO::getOrderId, family);
             sameSpec.eq(BarWineDO::getProductId, c.productId());
@@ -601,7 +601,8 @@ public class BarWineService implements BarVoidCheckHook {
         // 每样记两个数：[0] 扣掉退款拿掉的以后还算客人的几份，[1] 点的 − 退的（还在单上的几份），两个之差就是退款拿掉的
         Map<DrinkKey, int[]> quantity = new LinkedHashMap<>();
         Map<DrinkKey, BarOrderItemDO> firstItem = new HashMap<>();
-        Map<Long, Integer> taken = payService.refundTakenCups(order.getId());
+        boolean fullyRefunded = isOrderFullyRefunded(order);
+        Map<Long, Integer> taken = fullyRefunded ? Map.of() : payService.refundTakenCups(order.getId());
         List<BarOrderItemDO> items = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
                 .eq(BarOrderItemDO::getOrderId, order.getId()).orderByAsc(BarOrderItemDO::getId));
         for (BarOrderItemDO item : items) {
@@ -610,7 +611,7 @@ public class BarWineService implements BarVoidCheckHook {
             }
             DrinkKey key = new DrinkKey(item.getProductId(), specOf(item.getSpecText()));
             int[] q = quantity.computeIfAbsent(key, k -> new int[2]);
-            q[0] += roomOf(item, taken);
+            q[0] += fullyRefunded ? 0 : roomOf(item, taken);
             q[1] += Math.max(0, netQuantity(item));
             BarOrderItemDO seen = firstItem.get(key);
             if (seen == null || (StrUtil.isBlank(seen.getPicUrl()) && StrUtil.isNotBlank(item.getPicUrl()))) {
@@ -1390,10 +1391,7 @@ public class BarWineService implements BarVoidCheckHook {
                     throw exception(WINE_AUDIT_ORDER_REFUNDED);
                 }
                 // 拦截按金额全退或整单冲回后仍点同意入柜白喝
-                if (Integer.valueOf(BarOrderDO.STATUS_PAID).equals(ord.getStatus())
-                        && nz(ord.getPayAmount()) > 0
-                        && nz(ord.getPaidAmount()) - nz(ord.getRefundAmount()) <= 0
-                        && nz(ord.getCreditAmount()) <= 0) {
+                if (isOrderFullyRefunded(ord)) {
                     throw exception(WINE_AUDIT_ORDER_REFUNDED);
                 }
                 if (wine.getProductId() != null) {
@@ -1636,6 +1634,15 @@ public class BarWineService implements BarVoidCheckHook {
         logMapper.updateById(update);
         log.setPhotoUrl(url);
         return url;
+    }
+
+    /** 1.0.8 必改 14（P0）：已结清且实收已被全额退光（且无挂账签单）的订单严禁继续从单上存酒 */
+    private static boolean isOrderFullyRefunded(BarOrderDO ord) {
+        return ord != null
+                && Integer.valueOf(BarOrderDO.STATUS_PAID).equals(ord.getStatus())
+                && nz(ord.getPayAmount()) > 0
+                && nz(ord.getPaidAmount()) - nz(ord.getRefundAmount()) <= 0
+                && nz(ord.getCreditAmount()) <= 0;
     }
 
     private static int nz(Integer v) {

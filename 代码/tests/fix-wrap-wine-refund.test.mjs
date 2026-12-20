@@ -211,7 +211,9 @@ test('⑤ 客人各付各的：同一瓶分几笔按杯退，退满了才算拿�
   failWith(second, WINE_REFUND_STORED, '第二笔：接着退就退满了')
   assert.equal(second.msg, '麦卡伦 12 年 存着酒（王先生 · 尾号 6621），请店主在存酒里作废后再退款')
   assert.equal((await info(o)).refunded, 64000, '第二笔一分没动')
-  ok(await refund(pays[1], 64000, { prorate: true }), '第二笔按比例照常')
+  // 1.0.8 必改 14（P0）：第二笔改按比例退满同样退光整瓶，必须拦截防白嫖；部分补偿（如 100 元）照常放行
+  failWith(await refund(pays[1], 64000, { prorate: true }), WINE_REFUND_STORED, '第二笔按比例退满存酒同样被拦')
+  ok(await refund(pays[1], 10000, { prorate: true }), '第二笔按比例部分补偿照常')
   assert.equal(await wineStatus(w), STORED, '酒还存着')
   // 没存的：退了第一笔里的这瓶（只退了一半）照样能存；第二笔接着退满了，就存不进了
   const o2 = await openWith([{ productId: p.mac, quantity: 1 }])
@@ -238,9 +240,11 @@ test('⑤ 客人各付各的：同一瓶分几笔按杯退，退满了才算拿�
   const [w3] = await storeOn(o3, p.mac)
   ok(await refund(pays3[2], 64000, { lines: cups([mac3.id, 1]) }), '第三笔：存着那瓶退一半（没退满）照常')
   failWith(await refund(pays3[3], 64000, { lines: cups([mac3.id, 1]) }), WINE_REFUND_STORED, '第四笔：接着退满存着的那瓶')
-  ok(await refund(pays3[3], 64000, { prorate: true }), '第四笔按比例照常')
+  // 1.0.8 必改 14（P0）：第四笔改按比例退光同样被存酒钩子拦下；部分补偿放行
+  failWith(await refund(pays3[3], 64000, { prorate: true }), WINE_REFUND_STORED, '第四笔按比例退满存酒被拦')
+  ok(await refund(pays3[3], 10000, { prorate: true }), '第四笔按比例部分补偿照常')
   assert.equal(await wineStatus(w3), STORED, '酒还存着')
-  assert.equal((await info(o3)).refunded, 256000)
+  assert.equal((await info(o3)).refunded, 202000)
 })
 
 test('⑥ 并台：从并走的单上存的也算；先按杯退满了钱再从并进去的单上存，存不进', async () => {
@@ -310,11 +314,12 @@ test('⑧ 代金券不对应哪样酒：存了酒以后，结清后整张退代�
   assert.equal(await wineStatus(w), STORED, '酒还存着')
 })
 
-test('⑨ 按比例退款不拦（退的是一部分钱，不对应哪一瓶）；反结账中退款也不拦（收错改回，客人还得付）', async () => {
+test('⑨ 按比例部分补偿不拦，按比例退光存酒必拦（1.0.8 P0 防白嫖）；反结账中退款不拦（收错改回，客人还得付）', async () => {
   const o = await openWith([{ productId: p.mac, quantity: 1 }])
   const pay = await payCash(o, 128000)
   const [w] = await storeOn(o, p.mac)
-  ok(await refund(pay, 128000, { prorate: true }), '按比例整笔退')
+  ok(await refund(pay, 20000, { prorate: true }), '按比例部分补偿 200 元照常')
+  failWith(await refund(pay, 108000, { prorate: true }), WINE_REFUND_STORED, '按比例把存酒退光必须拦截')
   assert.equal(await wineStatus(w), STORED, '酒还存着')
   // 反结账中（没结清）的退款是收错改回：不拦，单子还差这么多，客人还得付
   const o2 = await openWith([{ productId: p.mac, quantity: 1 }])
