@@ -142,6 +142,21 @@ public class BarMemberLevelService {
             }
         }
         if (best != null) {
+            // 1.0.8 必改 11：加行锁重读当前会员卡等级，严防并发手工调级/更高自动升级被旧快照回退覆盖
+            BarMemberCardDO locked = cardMapper.selectOne(new LambdaQueryWrapperX<BarMemberCardDO>()
+                    .eq(BarMemberCardDO::getId, cardId).last("FOR UPDATE"));
+            if (locked == null) {
+                return;
+            }
+            String liveCode = locked.getLevelCode();
+            LevelItem liveLv = liveCode == null ? null : levels.stream()
+                    .filter(x -> x.levelCode().equalsIgnoreCase(liveCode)).findFirst().orElse(null);
+            if (liveLv != null && liveLv.upgradeMode() == BarMemberLevelDO.UPGRADE_MANUAL) {
+                return;
+            }
+            if (parseRank(liveCode) >= best.sort()) {
+                return;
+            }
             cardMapper.update(null, new LambdaUpdateWrapper<BarMemberCardDO>()
                     .eq(BarMemberCardDO::getId, cardId)
                     .set(BarMemberCardDO::getLevelCode, best.levelCode())

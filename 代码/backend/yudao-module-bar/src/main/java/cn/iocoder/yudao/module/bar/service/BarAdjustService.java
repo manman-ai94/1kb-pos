@@ -128,6 +128,8 @@ public class BarAdjustService {
     public static final String PART_CHARGED = "charged";
     /** 退单退哪种：只退送出去的那几份 */
     public static final String PART_GIFT = "gift";
+    /** 1.0.8 必改 8：超额赠酒审批豁免员工本班赠额，退品时同样必须跳过释放，严防洗白员工既有本班已用赠额 */
+    private static final String OVER_GIFT_PROMO_NAME = "超额赠审批";
     /** 按预设优惠送的那条赠送记录，原因写成"优惠：生日赠饮" */
     private static final String PROMO_REASON = "优惠：";
     /** 预览时记录上写的原因（整个事务最后回滚，不会留下） */
@@ -324,7 +326,7 @@ public class BarAdjustService {
                 continue;
             }
             String subRid = baseRid == null ? null : baseRid + ":i" + (idx++);
-            adjust(orderId, new Req(itemId, charged, reason, BarOrderAdjustDO.TYPE_GIFT, null, null, subRid,
+            adjust(orderId, new Req(itemId, charged, reason, BarOrderAdjustDO.TYPE_GIFT, null, OVER_GIFT_PROMO_NAME, subRid,
                     null, false, false, false, true, applicantId), false);
         }
     }
@@ -353,7 +355,7 @@ public class BarAdjustService {
                 continue;
             }
             String subRid = baseRid == null ? null : baseRid + ":g" + (idx++);
-            adjust(it.getOrderId(), new Req(it.getId(), charged, rsn, BarOrderAdjustDO.TYPE_GIFT, null, null, subRid,
+            adjust(it.getOrderId(), new Req(it.getId(), charged, rsn, BarOrderAdjustDO.TYPE_GIFT, null, OVER_GIFT_PROMO_NAME, subRid,
                     null, false, false, false, true, applicantId), false);
         }
         return batchId;
@@ -434,16 +436,31 @@ public class BarAdjustService {
         Long orderId = orderOf(req.itemId());
         transactionTemplate.executeWithoutResult(tx -> {
             adjust(orderId, req, false);
-            // P1-7：有权人员直接退单后自动结掉该商品残留的待审单（审批通过本身自带 void-req- 前缀已在外部置为已通过，不动）
+            // P1-7 + 1.0.8 必改 9：有权人员直接退单后自动结掉该商品关联的全部待审单（含多原品换品/多选超额赠送 extra_json 中的非首项），防残留「审」卡死结账
             if (req.type() == BarOrderAdjustDO.TYPE_VOID
                     && (req.requestId() == null || !req.requestId().startsWith("void-req-"))) {
-                voidRequestMapper.update(null, new LambdaUpdateWrapper<cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO>()
-                        .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getItemId, req.itemId())
-                        .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getStatus, cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO.STATUS_PENDING)
-                        .set(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getStatus, cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO.STATUS_REJECTED)
-                        .set(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getReviewerId, SecurityFrameworkUtils.getLoginUserId())
-                        .set(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getReviewedAt, LocalDateTime.now())
-                        .set(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getReviewNote, "有权人员已直接退品"));
+                List<cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO> pendings = voidRequestMapper.selectList(
+                        new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO>()
+                                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getOrderId, orderId)
+                                .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getStatus,
+                                        cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO.STATUS_PENDING));
+                List<Long> hitIds = new ArrayList<>();
+                for (cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO pr : pendings) {
+                    if (BarVoidApprovalService.coveredItemIds(pr).contains(req.itemId())) {
+                        hitIds.add(pr.getId());
+                    }
+                }
+                if (!hitIds.isEmpty()) {
+                    voidRequestMapper.update(null, new LambdaUpdateWrapper<cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO>()
+                            .in(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getId, hitIds)
+                            .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getStatus,
+                                    cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO.STATUS_PENDING)
+                            .set(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getStatus,
+                                    cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO.STATUS_REJECTED)
+                            .set(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getReviewerId, SecurityFrameworkUtils.getLoginUserId())
+                            .set(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getReviewedAt, LocalDateTime.now())
+                            .set(cn.iocoder.yudao.module.bar.dal.dataobject.BarVoidRequestDO::getReviewNote, "有权人员已直接退品"));
+                }
             }
         });
     }
@@ -935,6 +952,7 @@ public class BarAdjustService {
         for (GiftPart part : parts) {
             BarOrderAdjustDO gift = part.gift();
             if (gift == null || gift.getPromoId() != null || COUPON_PROMO_NAME.equals(gift.getPromoName())
+                    || OVER_GIFT_PROMO_NAME.equals(gift.getPromoName())
                     || !Objects.equals(gift.getShiftId(), held.id())) {
                 continue;
             }

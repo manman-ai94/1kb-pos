@@ -129,7 +129,7 @@ test('存取酒进交班单：开通了存酒的店，这一班存了几瓶、�
   assert.equal(part.rows.length, 4, '逐条记录')
   assert.deepEqual(part.rows.map((x) => x.who), ['阿杰', '小周', '小周', '阿杰'], '晚的在前，写着谁做的')
   assert.equal(part.rows[0].text, '取 · 王先生 · 麦卡伦 12 年 · 取完')
-  assert.equal(part.rows[3].text, '存 · 王先生 · 麦卡伦 12 年 · 剩余约 5 成', '整改 E：余量按几成说')
+  assert.equal(part.rows[3].text, '存 · 王先生 · 麦卡伦 12 年 · 余瓶 0.5 支', 'v1.0.8 统一余瓶 0.X 支口径')
   assert.ok(part.rows.every((x) => x.at > 0), '写着几点')
   // 没开通存酒的店：交班单上没有这一块
   ok(await post(C, '/bar/shift/open', {}), 'C 店开班')

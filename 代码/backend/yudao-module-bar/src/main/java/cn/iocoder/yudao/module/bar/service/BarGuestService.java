@@ -799,6 +799,11 @@ public class BarGuestService {
         if (seen == null || seen.getCrossFrom() == null || left <= 0) {
             throw exception(GUEST_GIFT_ITEM);
         }
+        // 1.0.8 必改 12：未送达允许任意服务员现场婉拒退回；一旦已认领送达，必须具备退款 + 退单双权限（前置快速拦截 + 事务内 FOR UPDATE 复核杜绝 TOCTOU）
+        if (liveService.isGiftDelivered(seen.getOrderId(), itemId, false)) {
+            permService.requireRefund();
+            permService.requireVoid();
+        }
         BarPaymentDO payment = paymentMapper.selectOne(new LambdaQueryWrapperX<BarPaymentDO>()
                 .eq(BarPaymentDO::getOrderId, seen.getOrderId()).eq(BarPaymentDO::getMarkItems, String.valueOf(itemId))
                 .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED).last("LIMIT 1"));
@@ -809,6 +814,10 @@ public class BarGuestService {
             BarOrderItemDO cur = itemMapper.selectById(itemId);
             if (cur == null || cur.getCrossFrom() == null || nz(cur.getQuantity()) - nz(cur.getVoidQuantity()) != left) {
                 throw exception(GUEST_GIFT_ITEM);
+            }
+            if (liveService.isGiftDelivered(seen.getOrderId(), itemId, true)) {
+                permService.requireRefund();
+                permService.requireVoid();
             }
         };
         Integer back = payService.refundWithLocal(payment == null ? null : payment.getId(), amount, why, reqId, checkStillOpen, prep -> {

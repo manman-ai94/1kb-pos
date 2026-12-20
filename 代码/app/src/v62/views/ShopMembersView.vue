@@ -165,13 +165,16 @@ function phoneText(c: any) {
 
 async function saveCardMeta() {
   if (!activeCard.value || live.busy) return
-  const disc = Math.max(10, Math.min(100, Math.round(Number(editDiscount.value) || 100)))
+  const rawDisc = Number(editDiscount.value)
+  if (!Number.isFinite(rawDisc) || !Number.isInteger(rawDisc) || rawDisc < 10 || rawDisc > 100) {
+    return showToast('折扣须填 10~100 整数（如 8.5 折请填 85）', true)
+  }
   const ok = await shopUpdateMemberCard(
     {
       cardId: activeCard.value.id,
       levelCode: editLevel.value,
       priceType: editPriceType.value,
-      discountRate: disc,
+      discountRate: rawDisc,
     },
     searchQ.value.trim(),
   )
@@ -236,10 +239,16 @@ function addNextLevel() {
 
 async function saveLevels() {
   if (!isOwner.value || live.busy) return
+  for (const lv of levelDrafts.value) {
+    const d = Number(lv.discountStr)
+    if (!Number.isFinite(d) || !Number.isInteger(d) || d < 10 || d > 100) {
+      return showToast(`${lv.levelCode} 折扣须填 10~100 整数（如 8.5 折请填 85）`, true)
+    }
+  }
   const payload = levelDrafts.value.map((lv: any) => ({
     ...lv,
     upgradeThreshold: Math.max(0, Number(lv.thresholdStr) || 0),
-    discountRate: Math.max(10, Math.min(100, Math.round(Number(lv.discountStr) || 100))),
+    discountRate: Number(lv.discountStr),
   }))
   await shopSaveMemberLevels(payload)
 }

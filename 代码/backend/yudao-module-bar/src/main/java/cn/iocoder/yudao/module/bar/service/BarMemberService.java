@@ -754,8 +754,10 @@ public class BarMemberService implements BarMemberHook {
             dirty = true;
         }
         if (discountRate != null) {
-            int dr = Math.max(10, Math.min(100, discountRate));
-            uw.set(BarMemberCardDO::getDiscountRate, dr);
+            if (discountRate < 10 || discountRate > 100) {
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("折扣须填 10~100（如 8.5 折请填 85）");
+            }
+            uw.set(BarMemberCardDO::getDiscountRate, discountRate);
             dirty = true;
         }
         if (status != null) {

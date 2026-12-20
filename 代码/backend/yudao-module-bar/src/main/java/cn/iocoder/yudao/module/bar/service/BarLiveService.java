@@ -67,6 +67,22 @@ public class BarLiveService {
                 .set(BarLiveEventDO::getHandledAt, LocalDateTime.now())) > 0;
     }
 
+    /** 1.0.8 必改 12：判断某条跨桌赠酒是否已被员工认领送达（走 SQL 115 idx_tenant_order_kind_status；lock=true 时 FOR UPDATE 杜绝 TOCTOU 竞态） */
+    public boolean isGiftDelivered(Long orderId, Long itemId, boolean lock) {
+        if (orderId == null || itemId == null) {
+            return false;
+        }
+        LambdaQueryWrapperX<BarLiveEventDO> qw = new LambdaQueryWrapperX<BarLiveEventDO>()
+                .eq(BarLiveEventDO::getOrderId, orderId)
+                .eq(BarLiveEventDO::getKind, BarLiveEventDO.KIND_GIFT)
+                .eq(BarLiveEventDO::getRefId, itemId);
+        if (lock) {
+            qw.last("FOR UPDATE");
+        }
+        return eventMapper.selectList(qw).stream()
+                .anyMatch(e -> Integer.valueOf(BarLiveEventDO.STATUS_DONE).equals(e.getStatus()));
+    }
+
     private static String cut(String s, int max) {
         return s == null ? null : s.length() <= max ? s : s.substring(0, max);
     }

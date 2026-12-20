@@ -259,7 +259,7 @@ public class BarWineService implements BarVoidCheckHook {
         }
         String baseRid = StrUtil.blankToDefault(StrUtil.trim(requestId), null);
         if (baseRid != null && baseRid.length() > 30) {
-            baseRid = baseRid.substring(0, 30);
+            baseRid = cn.hutool.crypto.digest.DigestUtil.sha256Hex(baseRid).substring(0, 24);
         }
         final String ridPrefix = baseRid;
         final String phoneTrim = StrUtil.trim(customerPhone);
@@ -1506,21 +1506,21 @@ public class BarWineService implements BarVoidCheckHook {
     }
 
     /**
-     * 余量怎么说：未开封、剩余约 7 成、已取完；整改 E 之前的老记录写"剩余约 3/4"。
-     * 跟商家端 utils/format 的 remainText 一个说法；交班单上存取酒那一块用它拼字（见 BarWineShiftPart）
+     * 余量怎么说（v1.0.7/1.0.8 统一口径）：整瓶 1 支、余瓶 0.5 支、已取完；整改 E 之前的老记录保留原比例写法。
+     * 存酒审批与交班单上存取酒那一块共用它拼字（见 BarWineShiftPart）
      */
     public static String remainText(int remain) {
         if (remain >= 100) {
-            return "未开封";
+            return "整瓶 1 支";
         }
         if (remain <= 0) {
             return "已取完";
         }
         if (remain % 10 == 0) {
-            return "剩余约 " + remain / 10 + " 成";
+            return "余瓶 0." + remain / 10 + " 支";
         }
         String old = OLD_REMAIN.get(remain);
-        return "剩余约 " + (old != null ? old : remain + "%");
+        return "余瓶 " + (old != null ? old : remain + "%");
     }
 
     /**
@@ -1539,16 +1539,16 @@ public class BarWineService implements BarVoidCheckHook {
         return m.matches() ? "延到 " + m.group(1) : note;
     }
 
-    /** 余量的短说法，编辑记录里用："约5成"、"未开封"、老数据"约3/4" */
+    /** 余量的短说法，编辑记录里用："0.5支"、"整瓶 1支"、老数据"约3/4" */
     private static String remainShort(int remain) {
         if (remain >= 100) {
-            return "未开封";
+            return "整瓶 1支";
         }
         if (remain <= 0) {
             return "取完";
         }
         if (remain % 10 == 0) {
-            return "约" + remain / 10 + "成";
+            return "0." + remain / 10 + "支";
         }
         String old = OLD_REMAIN.get(remain);
         return "约" + (old != null ? old : remain + "%");
@@ -1644,14 +1644,23 @@ public class BarWineService implements BarVoidCheckHook {
 
     // ========== 6.2 开台顺手取酒 ==========
 
-    /** 把这瓶存着的酒标成在某张单的桌上饮用中；orderId 空是取消。那张单得是这家店里占着桌的单 */
+    /** 把这瓶存着的酒标成在某张单的桌上饮用中；orderId 空是取消。那张单得是这家店里占着桌的单（1.0.8 必改 10：事务行锁 + 防抢别桌在饮 + 防过期取用） */
+    @Transactional(rollbackFor = Exception.class)
     public void useAt(Long wineId, Long orderId) {
-        BarWineDO wine = wineId == null ? null : wineMapper.selectById(wineId);
-        if (wine == null || !Integer.valueOf(BarWineDO.STATUS_STORED).equals(wine.getStatus())) {
-            throw exception(WINE_NOT_EXISTS);
-        }
-        if (orderId != null && inUseTableNo(orderId) == null) {
-            throw exception(ORDER_NOT_OPEN);
+        BarWineDO wine = lockStored(wineId);
+        if (orderId != null) {
+            if (inUseTableNo(orderId) == null) {
+                throw exception(ORDER_NOT_OPEN);
+            }
+            if (wine.getExpireAt() != null && wine.getExpireAt().isBefore(bizDayService.today())) {
+                throw invalidParamException("这瓶存酒已过期，请先延期后再取用");
+            }
+            if (wine.getInUseOrderId() != null && !orderId.equals(wine.getInUseOrderId())) {
+                String busyTable = inUseTableNo(wine.getInUseOrderId());
+                if (busyTable != null) {
+                    throw invalidParamException("这瓶存酒正在 " + busyTable + " 桌饮用中");
+                }
+            }
         }
         wineMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BarWineDO>()
                 .eq(BarWineDO::getId, wineId).set(BarWineDO::getInUseOrderId, orderId));

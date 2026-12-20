@@ -22,6 +22,8 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.Resource;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -898,6 +900,8 @@ public class BarMemberController {
         private Integer upgradeMode;
         private Integer upgradeThreshold;
         private Integer priceType;
+        @Min(value = 10, message = "折扣须填 10~100（如 8.5 折请填 85）")
+        @Max(value = 100, message = "折扣须填 10~100（如 8.5 折请填 85）")
         private Integer discountRate;
         private Boolean enabled;
     }
@@ -914,6 +918,8 @@ public class BarMemberController {
         private Long cardId;
         private String levelCode;
         private Integer priceType;
+        @Min(value = 10, message = "折扣须填 10~100（如 8.5 折请填 85）")
+        @Max(value = 100, message = "折扣须填 10~100（如 8.5 折请填 85）")
         private Integer discountRate;
         private Integer status;
     }

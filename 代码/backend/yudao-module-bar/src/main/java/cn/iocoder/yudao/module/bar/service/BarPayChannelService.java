@@ -2093,10 +2093,17 @@ public class BarPayChannelService implements BarPayChannelHook {
         if (a == null || b == null) {
             throw exception(REQUEST_ID_REUSED);
         }
-        for (String k : List.of("kind", "fromTableId", "targetOrderId", "productId", "fromLabel", "message")) {
+        for (String k : List.of("kind", "fromTableId", "targetOrderId", "productId", "skuId", "fromLabel", "message")) {
             if (!Objects.equals(textOf(a, k), textOf(b, k))) {
                 throw exception(REQUEST_ID_REUSED);
             }
+        }
+        JsonNode ra = a.get("recipeOptionIds");
+        JsonNode rb = b.get("recipeOptionIds");
+        boolean aEmpty = ra == null || ra.isNull() || (ra.isArray() && ra.isEmpty());
+        boolean bEmpty = rb == null || rb.isNull() || (rb.isArray() && rb.isEmpty());
+        if (aEmpty != bEmpty || (!aEmpty && !Objects.equals(ra, rb))) {
+            throw exception(REQUEST_ID_REUSED);
         }
     }
 

@@ -163,9 +163,10 @@ test('请邻桌喝一杯：酒和钱都记在受赠那一桌、那一桌不用�
   assert.deepEqual(sql(`SELECT ordered_by IS NULL FROM bar_order_item WHERE tenant_id = ${A.tenantId} AND id = ${item.id}`), ['1'], '送酒那一桌没有负责员工，先不记在谁名下')
   ok(await post(jie, '/bar/live/handle', { id: ev.id }), '阿杰：我来送')
   assert.deepEqual(sql(`SELECT ordered_by IS NULL FROM bar_order_item WHERE tenant_id = ${A.tenantId} AND id = ${item.id}`), ['0'], '归送的人')
-  // 邻桌婉拒：什么权限都没有的林夕也能点，钱原路退、这一行退掉
+  // 1.0.8 必改 12：已送达的跨桌赠酒婉拒退真钱需退款+退单双权限（无权限员工林夕被拦截，店主可婉拒原路退）
   assert.notEqual((await post(B, '/bar/live/gift-decline', { id: item.id })).code, 0, 'B 店碰不到')
-  assert.equal(ok(await post(xi, '/bar/live/gift-decline', { id: item.id }), '婉拒'), 6800)
+  assert.notEqual((await post(xi, '/bar/live/gift-decline', { id: item.id })).code, 0, '已送达后无退款/退单权限不可直接退真钱')
+  assert.equal(ok(await post(A, '/bar/live/gift-decline', { id: item.id }), '店主婉拒已送达赠酒'), 6800)
   row = ok(await get(jie, '/bar/order/open-list'), '桌台上的单').find((o) => o.tableId === to.id)
   assert.deepEqual([row.amount - before.amount, row.paid - before.paid, row.unpaid - before.unpaid], [0, 0, 0], '回到送之前的样子')
   assert.equal((await post(xi, '/bar/live/gift-decline', { id: item.id })).code, 1100038007, '处理过的不能再点')

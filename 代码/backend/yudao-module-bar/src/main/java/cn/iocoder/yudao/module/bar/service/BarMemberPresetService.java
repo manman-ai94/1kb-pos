@@ -179,7 +179,8 @@ public class BarMemberPresetService {
     private static boolean channelAllowed(Plan p, String channel) {
         if ("member".equals(channel)) return p.allowMember();
         if ("waiter".equals(channel)) return p.allowWaiter();
-        return p.allowCashier() || p.allowWaiter();
+        if ("cashier".equals(channel)) return p.allowCashier();
+        return false;
     }
 
     /** 1.0.6 #5 整表保存升级版充值方案（支持不限数量、按方案/按比例、赠积分、三端开关、礼券模板） */

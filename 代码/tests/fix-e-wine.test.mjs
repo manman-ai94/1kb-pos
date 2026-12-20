@@ -321,7 +321,7 @@ test('⑧ 编辑：只有店主；改手机号、余量（可以改多）、酒�
   assert.deepEqual([w.phoneTail, w.remain, w.locker], ['8888', 70, 'B-1'])
   const log = w.logs[0]
   assert.deepEqual([log.type, log.remainAfter, log.operatedByName], [EDIT, 70, owner])
-  assert.equal(log.note, '手机号 尾号6621→尾号8888；余量 约5成→约7成；酒柜 A-3→B-1')
+  assert.equal(log.note, '手机号 尾号6621→尾号8888；余量 0.5支→0.7支；酒柜 A-3→B-1')
   failWith(await take(jie, id, 0), WINE_PHONE_WRONG, '改完以后旧号码取不了')
   ok(await take(jie, id, 60, '13800008888'), '新号码能取')
   // 改了手机号，错误次数清零
@@ -347,7 +347,7 @@ test('⑧ 编辑：只有店主；改手机号、余量（可以改多）、酒�
   failWith(await edit(A, { id, remain: 0 }), WINE_REMAIN_INVALID, '改成 0（取完要走取酒）')
   failWith(await edit(A, { id, remain: 35 }), WINE_REMAIN_INVALID, '改成 35')
   ok(await edit(A, { id, remain: 100 }), '改成未开封')
-  assert.equal((await one(A, id)).logs[0].note, '余量 约6成→未开封')
+  assert.equal((await one(A, id)).logs[0].note, '余量 0.6支→整瓶 1支')
   // 取完、作废的不能改
   ok(await take(A, id, 0, '13800009999'), '取完')
   failWith(await edit(A, { id, customerName: '李先生' }), WINE_NOT_STORED, '取完的不能改')
@@ -567,10 +567,10 @@ test('⑭ 交班单：取酒、编辑、撤销都记在这一班；被撤销的�
   const texts = part.rows.map((r) => r.text)
   assert.match(texts[0], /^撤销取酒 · 王先生 · 交班单 · 撤销 \d{2}-\d{2} \d{2}:\d{2} 阿杰的取酒$/)
   assert.deepEqual(texts.slice(1), [
-    '取 · 王先生 · 交班单 · 剩余约 3 成（已撤销）',
+    '取 · 王先生 · 交班单 · 余瓶 0.3 支（已撤销）',
     '编辑 · 王先生 · 交班单 · 酒柜 无→D-1',
-    '取 · 王先生 · 交班单 · 剩余约 5 成',
-    '存 · 王先生 · 交班单 · 未开封'
+    '取 · 王先生 · 交班单 · 余瓶 0.5 支',
+    '存 · 王先生 · 交班单 · 整瓶 1 支'
   ])
   assert.deepEqual(part.rows.map((r) => r.who), [owner, '阿杰', owner, '阿杰', '阿杰'])
 
@@ -608,7 +608,7 @@ test('⑭ 没有班时：店主编辑、撤销不开班，记录上没有班次�
     ok(await take(jie, id, 20), '关着时取酒')
     const part = await winePart()
     assert.ok(part, '关着存酒，交班单里照样有这一块')
-    assert.deepEqual([part.cells.find((c) => c.label === '取').value, part.rows[0].text], ['1 次', '取 · 王先生 · 没班时 · 剩余约 2 成'])
+    assert.deepEqual([part.cells.find((c) => c.label === '取').value, part.rows[0].text], ['1 次', '取 · 王先生 · 没班时 · 余瓶 0.2 支'])
   } finally {
     await setModules(ctx.root, A, ['wine'])
   }
@@ -716,7 +716,7 @@ test('⑧ 编辑改余量要带上打开时看到的余量：打开以后有人�
   assert.deepEqual([w.remain, w.locker, w.logs[0].note], [50, 'K-1', '酒柜 无→K-1'])
   ok(await edit(A, { id, remain: 70, remainSeen: 50 }), '刷新以后再改')
   w = await one(A, id)
-  assert.deepEqual([w.remain, w.logs[0].note], [70, '余量 约5成→约7成'])
+  assert.deepEqual([w.remain, w.logs[0].note], [70, '余量 0.5支→0.7支'])
   const n = w.logs.length
   ok(await edit(A, { id, remain: 70, remainSeen: 50 }), '回包丢了再点同一个')
   assert.deepEqual([(await one(A, id)).remain, (await one(A, id)).logs.length], [70, n], '已经是 7 成，什么都没改，不多记一条')
@@ -781,7 +781,7 @@ test('⑯ 在单上存按"酒款 + 规格"分开数："单杯""整瓶"各数各�
   assert.deepEqual((await orderItems(jie, o)).products.map((x) => [x.specText, x.stored]), [['单杯', 1], ['整瓶', 2]])
   // 交班单上那一块：酒名后面跟着规格
   const part = await winePart()
-  assert.ok(part && part.rows.some((r) => r.text === '存 · 王先生 · 麦卡伦 18 年 · 单杯 · 未开封'), part ? part.rows.map((r) => r.text).join(' / ') : '没有存取酒那一块')
+  assert.ok(part && part.rows.some((r) => r.text === '存 · 王先生 · 麦卡伦 18 年 · 单杯 · 整瓶 1 支'), part ? part.rows.map((r) => r.text).join(' / ') : '没有存取酒那一块')
   // 从存酒页存（不是从单上存的）：带了规格也不看
   const [own] = await storeOk(jie, { productId: m, specText: '整瓶' }, '从存酒页存')
   assert.equal((await one(jie, own)).specText, null)

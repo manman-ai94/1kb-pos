@@ -637,22 +637,51 @@ public class BarOrderService {
     // 两张在座的桌互相指着（linked_order_id），各记各的单。算不算数在读的时候看（linkedPartner）：两张单都占着桌、互相指着才算。
     // 所以一边清了台、并走了、撤了台，另一边的指针自动不算数，不会留下孤儿联台；这里几个写的地方顺手把指针清掉只是为了干净。
 
-    /** 联台：两张进行中、在座的单互相指上。各自原来联着别的桌的，先解掉。按编号从小到大锁 */
+    /** 联台：两张进行中、在座的单互相指上。各自原来联着别的桌的，先解掉（1.0.8 必改 13：预收全部关联订单按 ID 升序加锁并复核重试，彻底消 AB-BA 死锁） */
     public void linkOrders(Long aId, Long bId) {
-        if (aId == null || aId.equals(bId)) {
+        if (aId == null || bId == null || aId.equals(bId)) {
             throw exception(LINK_SELF);
         }
-        transactionTemplate.executeWithoutResult(tx -> {
-            BarOrderDO first = lockOpenOrder(Math.min(aId, bId));
-            BarOrderDO second = lockOpenOrder(Math.max(aId, bId));
-            if (first.getOpenKey() == null || second.getOpenKey() == null) {
-                throw exception(LINK_NOT_ON_TABLE);
+        for (int attempt = 0; attempt < 3; attempt++) {
+            TreeSet<Long> ids = new TreeSet<>();
+            ids.add(aId);
+            ids.add(bId);
+            for (BarOrderDO pre : orderMapper.selectBatchIds(List.of(aId, bId))) {
+                if (pre.getLinkedOrderId() != null) {
+                    ids.add(pre.getLinkedOrderId());
+                }
             }
-            dropLinks(aId);
-            dropLinks(bId);
-            orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>().eq(BarOrderDO::getId, aId).set(BarOrderDO::getLinkedOrderId, bId));
-            orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>().eq(BarOrderDO::getId, bId).set(BarOrderDO::getLinkedOrderId, aId));
-        });
+            final Set<Long> snapIds = new HashSet<>(ids);
+            Boolean done = transactionTemplate.execute(tx -> {
+                List<BarOrderDO> locked = orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+                        .in(BarOrderDO::getId, ids).orderByAsc(BarOrderDO::getId).last("FOR UPDATE"));
+                Map<Long, BarOrderDO> byId = locked.stream().collect(Collectors.toMap(BarOrderDO::getId, o -> o, (x, y) -> x));
+                BarOrderDO a = byId.get(aId);
+                BarOrderDO b = byId.get(bId);
+                if (a == null || b == null) {
+                    throw exception(ORDER_NOT_EXISTS);
+                }
+                if (a.getStatus() != BarOrderDO.STATUS_OPEN || b.getStatus() != BarOrderDO.STATUS_OPEN) {
+                    throw exception(ORDER_NOT_OPEN);
+                }
+                if (a.getOpenKey() == null || b.getOpenKey() == null) {
+                    throw exception(LINK_NOT_ON_TABLE);
+                }
+                if ((a.getLinkedOrderId() != null && !snapIds.contains(a.getLinkedOrderId()))
+                        || (b.getLinkedOrderId() != null && !snapIds.contains(b.getLinkedOrderId()))) {
+                    return Boolean.FALSE;
+                }
+                dropLinks(aId);
+                dropLinks(bId);
+                orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>().eq(BarOrderDO::getId, aId).set(BarOrderDO::getLinkedOrderId, bId));
+                orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>().eq(BarOrderDO::getId, bId).set(BarOrderDO::getLinkedOrderId, aId));
+                return Boolean.TRUE;
+            });
+            if (Boolean.TRUE.equals(done)) {
+                return;
+            }
+        }
+        throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("桌台联台状态刚发生变化，请重试");
     }
 
     /** 解除联台：这张单和指着它的单，指针都清掉 */
@@ -2674,9 +2703,9 @@ public class BarOrderService {
         }
         Long oldTableId = order.getTableId();
         boolean wasMainSlot = oldTableId != null && oldTableId.equals(order.getOpenKey());
-        // 6.2 预订锁着的桌也不能换过去
+        // 6.2 预订锁着的桌也不能换过去（1.0.8 必改 13：改为当前读 lockTableOrder 避免 RR 快照撞唯一键）
         BarTableDO table = lockFreeTable(tableId);
-        rejectOccupied(table, orderMapper.selectOne(BarOrderDO::getOpenKey, tableId));
+        rejectOccupied(table, lockTableOrder(tableId));
         LambdaUpdateWrapper<BarOrderDO> uw = new LambdaUpdateWrapper<BarOrderDO>()
                 .eq(BarOrderDO::getId, orderId)
                 .set(BarOrderDO::getTableId, tableId)
@@ -2733,22 +2762,85 @@ public class BarOrderService {
      * 4. 并进用着预设优惠的单：要能动这条优惠（BarPayService.requirePromoHolder 那一关）。不然报"A7 用着「熟客 9 折」 · 需相应权限"。
      * 并进来的轮次带着自己的下单时间和营业日，时段优惠照样按它们自己的时间算（预设优惠模块重算）
      */
-    @Transactional(rollbackFor = Exception.class)
     public void mergeOrder(Long fromId, Long toId) {
         mergeOrder(fromId, toId, false);
     }
 
-    /** sameTable：合并搭台子单（同一张桌上的并进主单），不查"有子单不能并台" */
-    @Transactional(rollbackFor = Exception.class)
+    /** sameTable：合并搭台子单（同一张桌上的并进主单），不查"有子单不能并台"（1.0.8 必改 13：先无锁展开两侧同组与原桌兄弟单，再单事务按 ID 升序锁齐消 AB-BA 死锁） */
     public void mergeOrder(Long fromId, Long toId, boolean sameTable) {
-        if (fromId == null || fromId.equals(toId)) {
+        if (fromId == null || toId == null || fromId.equals(toId)) {
             throw exception(ORDER_MERGE_SELF);
         }
-        // 两张单按编号从小到大锁，免得两个人反着并的时候互相卡死
-        BarOrderDO first = lockOpenOrder(Math.min(fromId, toId));
-        BarOrderDO second = lockOpenOrder(Math.max(fromId, toId));
-        BarOrderDO from = first.getId().equals(fromId) ? first : second;
-        BarOrderDO to = first.getId().equals(toId) ? first : second;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            TreeSet<Long> lockIds = new TreeSet<>();
+            lockIds.add(fromId);
+            lockIds.add(toId);
+            List<BarOrderDO> preList = orderMapper.selectBatchIds(List.of(fromId, toId));
+            Set<Long> preSits = new HashSet<>();
+            Long preFromTable = null;
+            for (BarOrderDO p : preList) {
+                if (p.getSitId() != null) preSits.add(p.getSitId());
+                if (p.getLinkedOrderId() != null) lockIds.add(p.getLinkedOrderId());
+                if (fromId.equals(p.getId())) preFromTable = p.getTableId();
+            }
+            if (!preSits.isEmpty()) {
+                orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>().in(BarOrderDO::getSitId, preSits))
+                        .forEach(s -> lockIds.add(s.getId()));
+            }
+            if (preFromTable != null) {
+                orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+                                .eq(BarOrderDO::getTableId, preFromTable)
+                                .in(BarOrderDO::getStatus, BarOrderDO.STATUS_OPEN, BarOrderDO.STATUS_PAID))
+                        .forEach(s -> lockIds.add(s.getId()));
+            }
+            final Set<Long> snapIds = new HashSet<>(lockIds);
+            final Long snapFromTable = preFromTable;
+            Boolean done = transactionTemplate.execute(tx -> {
+                List<BarOrderDO> locked = orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+                        .in(BarOrderDO::getId, lockIds).orderByAsc(BarOrderDO::getId).last("FOR UPDATE"));
+                Map<Long, BarOrderDO> byId = locked.stream().collect(Collectors.toMap(BarOrderDO::getId, o -> o, (a, b) -> a));
+                BarOrderDO from = byId.get(fromId);
+                BarOrderDO to = byId.get(toId);
+                if (from == null || to == null) {
+                    throw exception(ORDER_NOT_EXISTS);
+                }
+                if (from.getStatus() != BarOrderDO.STATUS_OPEN || to.getStatus() != BarOrderDO.STATUS_OPEN) {
+                    throw exception(ORDER_NOT_OPEN);
+                }
+                // 每次尝试都严格复核 linkedOrderId、sitId、from.tableId 及其全部在座兄弟单是否完整涵盖在已锁集合内
+                boolean needRetry = (from.getLinkedOrderId() != null && !snapIds.contains(from.getLinkedOrderId()))
+                        || (to.getLinkedOrderId() != null && !snapIds.contains(to.getLinkedOrderId()))
+                        || !Objects.equals(from.getTableId(), snapFromTable);
+                if (!needRetry && from.getSitId() != null) {
+                    needRetry = orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+                            .eq(BarOrderDO::getSitId, from.getSitId())).stream().anyMatch(x -> !snapIds.contains(x.getId()));
+                }
+                if (!needRetry && to.getSitId() != null) {
+                    needRetry = orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+                            .eq(BarOrderDO::getSitId, to.getSitId())).stream().anyMatch(x -> !snapIds.contains(x.getId()));
+                }
+                if (!needRetry && from.getTableId() != null) {
+                    needRetry = orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+                                    .eq(BarOrderDO::getTableId, from.getTableId())
+                                    .in(BarOrderDO::getStatus, BarOrderDO.STATUS_OPEN, BarOrderDO.STATUS_PAID))
+                            .stream().anyMatch(x -> !snapIds.contains(x.getId()));
+                }
+                if (needRetry) {
+                    return Boolean.FALSE;
+                }
+                doMergeOrderLocked(from, to, sameTable);
+                return Boolean.TRUE;
+            });
+            if (Boolean.TRUE.equals(done)) {
+                return;
+            }
+        }
+        throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("桌台状态刚发生变化，请重试");
+    }
+
+    private void doMergeOrderLocked(BarOrderDO from, BarOrderDO to, boolean sameTable) {
+        Long fromId = from.getId();
+        Long toId = to.getId();
         if (BarSettleService.inReopen(from) || BarSettleService.inReopen(to)) {
             throw exception(ORDER_IN_REOPEN, "并台");
         }
