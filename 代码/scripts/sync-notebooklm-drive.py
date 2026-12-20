@@ -56,31 +56,45 @@ def expand_files(entry: dict) -> list[str]:
     return found
 
 
+def compact_code(text: str) -> str:
+    out_lines = []
+    for raw in text.splitlines():
+        s = raw.strip()
+        if not s or s.startswith("//") or (s.startswith("<!--") and s.endswith("-->")):
+            continue
+        out_lines.append(s)
+    return "\n".join(out_lines) + "\n"
+
+
 def pack_doc(entry: dict, version: str, desc: str, out_dir: str) -> tuple[str, str]:
     name = entry["nameTemplate"].format(version=version)
     out_path = os.path.join(out_dir, name + ".txt")
-    rels = expand_files(entry)
-    with open(out_path, "w", encoding="utf-8") as out:
+    rels = [r for r in expand_files(entry) if "BossDashboardOrig.vue" not in r]
+    def render(compact: bool) -> str:
+        chunks = []
         if entry.get("singleFile") and rels:
             content = open(os.path.join(REPO_ROOT, rels[0]), encoding="utf-8", errors="ignore").read()
-            out.write(content)
-            if not content.endswith("\n"):
-                out.write("\n")
+            chunks.append(content if content.endswith("\n") else content + "\n")
         else:
             title = entry["title"].format(version=version)
-            out.write(f"{title}\n\n")
-            out.write(f"> 版本：{version}（{desc}）\n")
-            out.write(f"> 包含文件数：{len(rels)}\n\n")
-            out.write("## 文件目录\n")
+            chunks.append(f"{title}\n\n> 版本：{version}（{desc}）\n> 包含文件数：{len(rels)}\n\n## 文件目录\n")
             for r in rels:
-                out.write(f"- `{r}`\n")
-            out.write("\n---\n")
+                chunks.append(f"- `{r}`\n")
+            chunks.append("\n---\n")
             for r in rels:
                 body = open(os.path.join(REPO_ROOT, r), encoding="utf-8", errors="ignore").read()
-                out.write(f"\n\n===== FILE: {r} =====\n")
-                out.write(body)
-                if not body.endswith("\n"):
-                    out.write("\n")
+                if compact:
+                    body = compact_code(body)
+                chunks.append(f"\n===== FILE: {r} =====\n")
+                chunks.append(body if body.endswith("\n") else body + "\n")
+        return "".join(chunks)
+
+    text = render(False)
+    # Google Docs 单文转换有 ~1.02M 字符 / ~1.5MB 硬上限；超限时自动去掉空行、缩进与单行注释，保住固定 File ID 原地覆盖
+    if len(text.encode("utf-8")) > 1_450_000:
+        text = render(True)
+    with open(out_path, "w", encoding="utf-8") as out:
+        out.write(text)
     return name, out_path
 
 
