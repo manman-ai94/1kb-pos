@@ -93,7 +93,7 @@ public class BarMemberController {
         permService.requireCash("看会员卡");
         boolean owner = permService.current().isOwner();
         String qTrim = q == null ? "" : q.trim();
-        return success(memberService.list(q).stream().map(c -> toVO(c, !owner && !qTrim.equals(c.getPhone()))).toList());
+        return success(memberService.list(q, owner).stream().map(c -> toVO(c, !owner && !qTrim.equals(c.getPhone()))).toList());
     }
 
     @GetMapping("/txns")
@@ -538,8 +538,9 @@ public class BarMemberController {
         CardVO vo = new CardVO();
         vo.setId(c.getId());
         String ph = c.getPhone();
-        if (maskPhone && ph != null && ph.length() == 11) {
-            vo.setPhone(ph.substring(0, 3) + "****" + ph.substring(7));
+        if (maskPhone && ph != null && ph.length() >= 4) {
+            // Carbon P0-3：非店主脱敏彻底隐去前 3 位号段，仅保留后 4 位防子串枚举
+            vo.setPhone("****" + ph.substring(ph.length() - 4));
         } else {
             vo.setPhone(ph);
         }

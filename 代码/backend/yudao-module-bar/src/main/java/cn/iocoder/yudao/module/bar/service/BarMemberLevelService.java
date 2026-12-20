@@ -169,16 +169,27 @@ public class BarMemberLevelService {
         if (curLv != null && curLv.upgradeMode() == BarMemberLevelDO.UPGRADE_MANUAL) {
             return;
         }
-        LevelItem qualified = levels.get(0);
+        // Carbon P1-4：严禁默认 levels.get(0) 保底；未命中任何启用等级门槛时一律回退安全中性基线（V0/零售价/100无折）
+        LevelItem qualified = null;
         for (LevelItem lv : levels) {
             if (lv.upgradeMode() == BarMemberLevelDO.UPGRADE_MANUAL) {
                 continue;
             }
             boolean hit = (lv.upgradeMode() == BarMemberLevelDO.UPGRADE_BY_TOPUP && totalTopup >= lv.upgradeThreshold())
                     || (lv.upgradeMode() == BarMemberLevelDO.UPGRADE_BY_SPEND && totalSpend >= lv.upgradeThreshold());
-            if (hit && lv.sort() >= qualified.sort()) {
+            if (hit && (qualified == null || lv.sort() >= qualified.sort())) {
                 qualified = lv;
             }
+        }
+        if (qualified == null) {
+            if (parseRank(currentCode) > 0) {
+                cardMapper.update(null, new LambdaUpdateWrapper<BarMemberCardDO>()
+                        .eq(BarMemberCardDO::getId, cardId)
+                        .set(BarMemberCardDO::getLevelCode, "V0")
+                        .set(BarMemberCardDO::getPriceType, 0)
+                        .set(BarMemberCardDO::getDiscountRate, 100));
+            }
+            return;
         }
         if (qualified.sort() < parseRank(currentCode)) {
             cardMapper.update(null, new LambdaUpdateWrapper<BarMemberCardDO>()

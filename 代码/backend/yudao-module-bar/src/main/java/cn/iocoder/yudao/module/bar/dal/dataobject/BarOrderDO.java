@@ -196,9 +196,11 @@ public class BarOrderDO extends BaseDO {
         private String startTime;
         /** 几点结束。比开始早就是跨过半夜 */
         private String endTime;
-        /** 1.0.6 #10 活动有效日期区间与与会员优惠同享开关快照 */
+        /** 1.0.6 #10 活动有效日期区间、参与渠道与与会员优惠同享开关快照 */
         private java.time.LocalDate validStartDate;
         private java.time.LocalDate validEndDate;
+        private Boolean allowScan;
+        private Boolean allowCashier;
         private Boolean stackWithMember;
         /** 哪些岗位能用（用的那一刻的名单）。空着或空列表是只有店主能用 */
         private List<Long> positionIds;

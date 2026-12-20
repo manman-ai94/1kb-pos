@@ -87,6 +87,8 @@ public class BarMemberService implements BarMemberHook {
     @Resource
     private BarMemberCouponService couponService;
     @Resource
+    private BarCouponTemplateService couponTemplateService;
+    @Resource
     private BarPermService permService;
     @Resource
     private BarBizDayService bizDayService;
@@ -104,12 +106,24 @@ public class BarMemberService implements BarMemberHook {
         return id == null ? null : cardMapper.selectById(id);
     }
 
-    /** 会员卡列表：按手机号、尾号或称呼找（不填是全部），最近动过的在前，最多 200 张 */
+    /** 会员卡列表：店主可按手机号/称呼模糊找；Carbon P0-3 非店主严禁对完整手机号 LIKE 子串枚举，仅允称呼/4位尾号/完整11位精确查 */
     public List<BarMemberCardDO> list(String q) {
+        return list(q, false);
+    }
+
+    public List<BarMemberCardDO> list(String q, boolean owner) {
         String k = q == null ? "" : q.trim();
         LambdaQueryWrapperX<BarMemberCardDO> w = new LambdaQueryWrapperX<>();
         if (!k.isEmpty()) {
-            w.and(x -> x.like(BarMemberCardDO::getPhone, k).or().like(BarMemberCardDO::getName, k));
+            if (owner) {
+                w.and(x -> x.like(BarMemberCardDO::getPhone, k).or().like(BarMemberCardDO::getName, k));
+            } else if (k.matches("^1\\d{10}$")) {
+                w.and(x -> x.eq(BarMemberCardDO::getPhone, k).or().like(BarMemberCardDO::getName, k));
+            } else if (k.matches("^\\d{4}$")) {
+                w.and(x -> x.eq(BarMemberCardDO::getPhoneTail, k).or().like(BarMemberCardDO::getName, k));
+            } else {
+                w.like(BarMemberCardDO::getName, k);
+            }
         }
         return cardMapper.selectList(w.orderByDesc(BarMemberCardDO::getUpdateTime).last("LIMIT 200"));
     }
@@ -276,6 +290,20 @@ public class BarMemberService implements BarMemberHook {
         if (existingCard != null && existingCard.getStatus() != BarMemberCardDO.STATUS_ON) {
             throw exception(MEMBER_CARD_OFF);
         }
+        // Carbon P0-2：出码前预检关联礼券模板启用与余量，避免客付真钱后回调缺库存
+        if (chMatched != null && chMatched.giftTemplates() != null) {
+            for (BarMemberPresetService.TemplateDef td : chMatched.giftTemplates()) {
+                if (td == null || td.templateId() == null || td.quantity() <= 0) continue;
+                cn.iocoder.yudao.module.bar.dal.dataobject.BarCouponTemplateDO tpl = couponTemplateService.get(td.templateId());
+                if (tpl == null || Boolean.FALSE.equals(tpl.getEnabled())) {
+                    throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("关联赠送礼券已停用，请先调整充值方案");
+                }
+                int remain = (tpl.getTotalStock() == null ? 0 : tpl.getTotalStock()) - (tpl.getIssuedCount() == null ? 0 : tpl.getIssuedCount());
+                if (remain < td.quantity()) {
+                    throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("关联赠送礼券「" + tpl.getName() + "」库存不足，请先补充库存");
+                }
+            }
+        }
         Map<String, Object> meta = new java.util.LinkedHashMap<>();
         meta.put("kind", "member_topup");
         meta.put("phone", ph);
@@ -342,7 +370,17 @@ public class BarMemberService implements BarMemberHook {
                 couponService.issueForTopup(card.getId(), txnId, ph, matched.giftCoupons(), held.bizDate());
             }
             if (matched.giftTemplates() != null && !matched.giftTemplates().isEmpty()) {
-                couponService.issueFromTemplates(card.getId(), txnId, ph, matched.giftTemplates(), held.bizDate());
+                // Carbon P0-2 & Helium SAVEPOINT：使用 PROPAGATION_NESTED 独立保存点发放礼券；
+                // 任一模板缺库/停用仅回滚该保存点（零半发脏券），绝不污染外层真实通道本金与赠金入账事务！
+                try {
+                    TransactionTemplate nestedTx = new TransactionTemplate(transactionManager);
+                    nestedTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
+                    nestedTx.executeWithoutResult(st ->
+                            couponService.issueFromTemplates(card.getId(), txnId, ph, matched.giftTemplates(), held.bizDate()));
+                } catch (Exception tplEx) {
+                    log.error("[真实通道扫码储值][礼券模板降级补发告警] txnId={} cardId={} channelTxnNo={} 礼券未发（已保障本金与赠金入卡）: {}",
+                            txnId, card.getId(), channelTxnNo, tplEx.getMessage());
+                }
             }
         }
         levelService.evaluateAutoUpgrade(card.getId(), card.getTotalTopup() + principal, card.getTotalSpend(), card.getLevelCode());

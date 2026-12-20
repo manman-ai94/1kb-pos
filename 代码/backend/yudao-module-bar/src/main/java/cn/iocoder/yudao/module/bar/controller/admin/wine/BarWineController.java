@@ -360,18 +360,27 @@ public class BarWineController {
     // ========== 0.6.0 存酒到期唤醒（BarWineWakeService） ==========
 
     @GetMapping("/wake-list")
-    @Operation(summary = "0.6.0 存酒到期唤醒的名单：7 天之内到期和已经过期的，按手机号一位客人一行，带手机号。要看营业数")
+    @Operation(summary = "0.6.0 存酒到期唤醒的名单：7 天之内到期和已经过期的，按手机号一位客人一行，带手机号。要看营业数且有查看全部存酒权")
     public CommonResult<List<cn.iocoder.yudao.module.bar.service.BarWineWakeService.Guest>> wakeList() {
         moduleService.requireEverOn(BarModules.WINE);
         permService.requireSeeSales();
+        // Carbon P1-2：关闭 canViewAllWine 权限的岗位禁止拉取全店存酒客户名单
+        if (!wineService.canViewAllWine()) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception(
+                    cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.PERM_DENIED, "查看全部存酒订单");
+        }
         return success(wakeService.wakeList());
     }
 
     @PostMapping("/wake-mark")
-    @Operation(summary = "0.6.0 记一次联系（channel 1 打电话 2 发短信 3 复制话术），3 天之内这位客人归到已唤醒。回发没发出短信。要看营业数")
+    @Operation(summary = "0.6.0 记一次联系（channel 1 打电话 2 发短信 3 复制话术），3 天之内这位客人归到已唤醒。回发没发出短信。要看营业数且有查看全部存酒权")
     public CommonResult<Boolean> wakeMark(@Valid @RequestBody WakeMarkVO r) {
         moduleService.requireEverOn(BarModules.WINE);
         permService.requireSeeSales();
+        if (!wineService.canViewAllWine()) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception(
+                    cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.PERM_DENIED, "查看全部存酒订单");
+        }
         return success(wakeService.mark(r.getPhone(), r.getChannel(), null));
     }
 

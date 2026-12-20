@@ -168,6 +168,9 @@ public class BarOrderService {
     @Resource
     private BarOpenGiftService openGiftService;
     @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarMemberCouponService memberCouponService;
+    @Resource
     private BarSoldoutService soldoutService;
     @Resource
     private BarRecipeService recipeService;
@@ -819,6 +822,8 @@ public class BarOrderService {
                 throw exception(ORDER_HAS_ITEMS);
             }
             openGiftService.clearOnCancel(openGifts, batches);
+            // Carbon P0-1：撤台原子释放本单已核销的门店代金券，绝不吞券或锁死原充值撤销
+            memberCouponService.releaseVouchersOfOrder(id);
             // 点过酒、全退掉又撤台的，交班单上算"整单作废"：有班就记在这一班；没班不开班（撤台不动钱）。
             // 只有例送那一轮的不算点过酒
             Set<Long> giftBatches = openGifts.stream().map(BarOrderItemDO::getBatchId).collect(Collectors.toSet());
@@ -2647,6 +2652,7 @@ public class BarOrderService {
                 long prevLinked = orderMapper.selectCount(BarOrderDO::getNextOrderId, order.getId());
                 if (liveCount == 0 && !hasOtherActiveBatch && paidNet(order) == 0 && otherSubs == 0 && prevLinked == 0
                         && voidApprovalService.pendingOfOrder(order.getId()).isEmpty()) {
+                    memberCouponService.releaseVouchersOfOrder(order.getId());
                     closeOrder(order.getId(), BarOrderDO.STATUS_CANCELED, null, null);
                 }
             }
@@ -2756,9 +2762,9 @@ public class BarOrderService {
         if (pendingMerge > 0) {
             throw exception(VOID_APPROVAL_BLOCKS_PAY);
         }
-        // 1. 被并走的那张干不干净（用着打折满减类的预设优惠也算不干净：先取消）
+        // 1. 被并走的那张干不干净（用着打折满减类预设优惠或已核销门店代金券也算不干净：先取消/撤券，防并台吞券超收）
         if (rateOf(from) != 100 || nz(from.getReduceAmount()) != 0 || Boolean.TRUE.equals(from.getWipeZero())
-                || from.getPromoId() != null
+                || from.getPromoId() != null || nz(from.getVoucherDiscountAmount()) != 0
                 || nz(from.getPaidAmount()) != 0 || paymentMapper.selectCount(BarPaymentDO::getOrderId, fromId) > 0) {
             throw exception(ORDER_MERGE_DIRTY);
         }
@@ -3063,7 +3069,7 @@ public class BarOrderService {
                 }
             }
             if (rateOf(from) != 100 || nz(from.getReduceAmount()) != 0 || Boolean.TRUE.equals(from.getWipeZero())
-                    || from.getPromoId() != null) {
+                    || from.getPromoId() != null || nz(from.getVoucherDiscountAmount()) != 0) {
                 throw exception(ORDER_MERGE_DIRTY);
             }
             if (!openedNewTarget) {
@@ -3318,23 +3324,27 @@ public class BarOrderService {
             }
 
             BarOrderDO freshFrom = orderMapper.selectById(from.getId());
-            int afterFromPayable = BarPayService.payable(
+            int rawFromPayable = BarPayService.payable(
                     nz(freshFrom.getTotalAmount()), nz(freshFrom.getGrouponAmount()),
                     rateOf(freshFrom), nz(freshFrom.getReduceAmount()),
                     nz(freshFrom.getPromoOff()), nz(freshFrom.getMemberPriceOff()),
                     Boolean.TRUE.equals(freshFrom.getWipeZero()),
                     nz(freshFrom.getGrouponOff()));
+            int fromVoucherOff = Math.min(Math.max(0, rawFromPayable - nz(freshFrom.getGrouponAmount())), nz(freshFrom.getVoucherDiscountAmount()));
+            int afterFromPayable = Math.max(nz(freshFrom.getGrouponAmount()), rawFromPayable - fromVoucherOff);
             if (paidNet(freshFrom) > afterFromPayable) {
                 throw exception(BATCH_TRANSFER_OVERPAID);
             }
-            // P1-6：同时核验目标单不因折扣/满减而产生超收
+            // P1-6 & Carbon P0-1：同时核验目标单不因折扣/满减/门店代金券而产生超收
             BarOrderDO freshTo = orderMapper.selectById(to.getId());
-            int afterToPayable = BarPayService.payable(
+            int rawToPayable = BarPayService.payable(
                     nz(freshTo.getTotalAmount()), nz(freshTo.getGrouponAmount()),
                     rateOf(freshTo), nz(freshTo.getReduceAmount()),
                     nz(freshTo.getPromoOff()), nz(freshTo.getMemberPriceOff()),
                     Boolean.TRUE.equals(freshTo.getWipeZero()),
                     nz(freshTo.getGrouponOff()));
+            int toVoucherOff = Math.min(Math.max(0, rawToPayable - nz(freshTo.getGrouponAmount())), nz(freshTo.getVoucherDiscountAmount()));
+            int afterToPayable = Math.max(nz(freshTo.getGrouponAmount()), rawToPayable - toVoucherOff);
             if (paidNet(freshTo) > afterToPayable) {
                 throw exception(BATCH_TRANSFER_OVERPAID);
             }

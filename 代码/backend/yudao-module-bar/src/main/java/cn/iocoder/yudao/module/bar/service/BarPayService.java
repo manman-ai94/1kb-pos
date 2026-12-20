@@ -232,6 +232,9 @@ public class BarPayService {
     @Resource
     private BarVoucherFit voucherFit;
     @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarMemberCouponService memberCouponService;
+    @Resource
     private TransactionTemplate transactionTemplate;
     @Resource
     private BarPermService permService;
@@ -1967,6 +1970,8 @@ public class BarPayService {
             memberPricingService.recalcMemberPrice(order);
         }
         autoLower(order);
+        // Carbon P1-1：退品/改优惠后重验本单已核销门店代金券门槛与上限，失格自动退券防凑单套利
+        memberCouponService.recheckVouchersAfterChange(order);
         voucherFit.fit(order);
         if (BarSettleService.inReopen(order)) {
             return;
@@ -2768,6 +2773,10 @@ public class BarPayService {
                 refund(p.getId(), left, why, derivedRequestId(requestId, p.getId()), null, true);
                 sum += left;
             }
+            // Carbon P0-1：原位全退冲回整单时，同步释放本单已核销的门店代金券，绝不吞券或锁死原充值撤回
+            if (nz(order.getVoucherDiscountAmount()) > 0) {
+                memberCouponService.releaseVouchersOfOrder(orderId);
+            }
             // 这张单上签了还没回款的，一起作废（单子都冲回了，不用再回款）
             if (nz(order.getCreditAmount()) > 0) {
                 creditMapper.update(null, new LambdaUpdateWrapper<BarCreditTabDO>()
@@ -2988,6 +2997,8 @@ public class BarPayService {
         order.setMinWaived(waived);
         order.setMinWaivedBy(waivedBy);
         autoLower(order);
+        // Carbon P1-1：退品/改优惠后重验本单已核销门店代金券门槛与上限，失格自动退券防凑单套利
+        memberCouponService.recheckVouchersAfterChange(order);
         voucherFit.fit(order);
         // 若免低消后非反结账单正好付清（有消费、无超收、无欠款、有实收），同步结清避免滞留 0 欠款进行中单；
         // 若存在超收（如全退后免低消暴露待退额），保持 STATUS_OPEN 由收银员原路退款

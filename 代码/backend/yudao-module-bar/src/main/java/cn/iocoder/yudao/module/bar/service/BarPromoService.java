@@ -144,6 +144,8 @@ public class BarPromoService implements BarTotalChangedHook {
     @Resource
     private BarPermService permService;
     @Resource
+    private BarModuleService moduleService;
+    @Resource
     private BarStaffService staffService;
     @Resource
     private BarStaffNameService staffNameService;
@@ -610,6 +612,8 @@ public class BarPromoService implements BarTotalChangedHook {
         rule.setEndTime(promo.getEndTime());
         rule.setValidStartDate(promo.getValidStartDate());
         rule.setValidEndDate(promo.getValidEndDate());
+        rule.setAllowScan(promo.getAllowScan() == null || promo.getAllowScan());
+        rule.setAllowCashier(promo.getAllowCashier() == null || promo.getAllowCashier());
         rule.setStackWithMember(Boolean.TRUE.equals(promo.getStackWithMember()));
         rule.setPositionIds(promo.getPositionIds() == null ? List.of() : new ArrayList<>(promo.getPositionIds()));
         return rule;
@@ -730,6 +734,8 @@ public class BarPromoService implements BarTotalChangedHook {
     @Override
     public void onTotalChanged(BarOrderDO order) {
         if (order.getPromoId() == null) {
+            // Carbon P1-3：无已用优惠、无手动折扣且单点未收款时，自动检查是否命中启用中的「自动参与折扣」活动（收银台 / 扫码点单分渠道匹配最优）
+            tryAutoApply(order);
             return;
         }
         PromoRule rule = order.getPromoRule();
@@ -749,6 +755,58 @@ public class BarPromoService implements BarTotalChangedHook {
             orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>().eq(BarOrderDO::getId, order.getId())
                     .set(BarOrderDO::getPromoOff, deal.off));
             order.setPromoOff(deal.off);
+        }
+    }
+
+    /** Carbon P1-3：按批次渠道（扫码点单 / 收银台）自动挂载最优「自动参与」限时折扣活动 */
+    private void tryAutoApply(BarOrderDO order) {
+        if (order == null || !Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(order.getStatus())) {
+            return;
+        }
+        if (hasManual(order) || normalPaid(order) > 0 || !moduleService.isOn(cn.iocoder.yudao.module.bar.enums.BarModules.PROMO)) {
+            return;
+        }
+        List<BarPromoDO> autos = promoMapper.selectList(new LambdaQueryWrapperX<BarPromoDO>()
+                .eq(BarPromoDO::getEnabled, true)
+                .eq(BarPromoDO::getType, BarPromoDO.TYPE_DISCOUNT)
+                .and(w -> w.eq(BarPromoDO::getAutoApplyCashier, true).or().eq(BarPromoDO::getAutoApplyScan, true))
+                .orderByAsc(BarPromoDO::getId));
+        if (autos.isEmpty()) {
+            return;
+        }
+        OrderCtx ctx = load(order);
+        if (!ctx.promoGifts().isEmpty()) {
+            return;
+        }
+        // Helium P2：仅按仍含未退有效金额明细的批次判定渠道，防已全退空批次误触发跨渠道自动折扣
+        Set<Long> activeBatchIds = ctx.items.stream()
+                .filter(it -> BarOrderItemDO.kindOf(it.getKind()) == BarOrderItemDO.KIND_NORMAL && nz(it.getAmount()) > 0 && it.getBatchId() != null)
+                .map(BarOrderItemDO::getBatchId)
+                .collect(Collectors.toSet());
+        if (activeBatchIds.isEmpty()) {
+            return;
+        }
+        boolean hasScanBatch = activeBatchIds.stream().map(ctx.batches::get).anyMatch(b -> b != null && Boolean.TRUE.equals(b.getSelfOrder()));
+        boolean hasCashierBatch = activeBatchIds.stream().map(ctx.batches::get).anyMatch(b -> b == null || !Boolean.TRUE.equals(b.getSelfOrder()));
+        BarPromoDO bestPromo = null;
+        PromoRule bestRule = null;
+        Deal bestDeal = null;
+        for (BarPromoDO p : autos) {
+            boolean okScan = Boolean.TRUE.equals(p.getAutoApplyScan()) && !Boolean.FALSE.equals(p.getAllowScan()) && hasScanBatch;
+            boolean okCashier = Boolean.TRUE.equals(p.getAutoApplyCashier()) && !Boolean.FALSE.equals(p.getAllowCashier()) && hasCashierBatch;
+            if (!okScan && !okCashier) {
+                continue;
+            }
+            PromoRule r = snapshot(p);
+            Deal d = compute(ctx, r, true);
+            if (d.reason == null && d.off > 0 && (bestDeal == null || d.off > bestDeal.off)) {
+                bestPromo = p;
+                bestRule = r;
+                bestDeal = d;
+            }
+        }
+        if (bestPromo != null && bestRule != null && bestDeal != null) {
+            writeApplied(ctx, bestPromo, bestRule, bestDeal, null);
         }
     }
 
@@ -853,6 +911,14 @@ public class BarPromoService implements BarTotalChangedHook {
                 continue;
             }
             BarOrderBatchDO batch = ctx.batches.get(item.getBatchId());
+            // Carbon P1-3：按批次下单渠道（扫码 vs 收银台）强过滤 allowScan / allowCashier
+            boolean isScanBatch = batch != null && Boolean.TRUE.equals(batch.getSelfOrder());
+            if (isScanBatch && Boolean.FALSE.equals(rule.getAllowScan())) {
+                continue;
+            }
+            if (!isScanBatch && Boolean.FALSE.equals(rule.getAllowCashier())) {
+                continue;
+            }
             if (!inTime(rule, bizDateOf(batch), timeOf(batch))) {
                 continue;
             }

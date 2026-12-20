@@ -544,6 +544,8 @@ public class BarMemberCouponService {
                 .set(BarOrderDO::getVoucherDiscountAmount, nextVoucherOff));
         order.setVoucherDiscountAmount(nextVoucherOff);
         voucherFit.fit(order);
+        // Carbon P1-1：核销代金券压低应收后，强校 4 桶限卡不变量，杜绝已刷赠金超桶把结账锁死
+        payService.requireBucketInvariants(order);
         return new VoucherRedeemResult(coupon.getId(), code, coupon.getProductName(), face, actualOff);
     }
 
@@ -590,6 +592,100 @@ public class BarMemberCouponService {
                 .set(BarOrderDO::getVoucherDiscountAmount, next));
         order.setVoucherDiscountAmount(next);
         voucherFit.fit(order);
+    }
+
+    /** Carbon P0-1：撤台 / 取消先付自动撤台 / 原位全退冲回时，原子释放本单已核销的门店代金券并清零 voucherDiscountAmount，防吞券锁撤充 */
+    public void releaseVouchersOfOrder(Long orderId) {
+        if (orderId == null) {
+            return;
+        }
+        List<BarMemberCouponDO> used = couponMapper.selectList(new LambdaQueryWrapperX<BarMemberCouponDO>()
+                .eq(BarMemberCouponDO::getUsedOrderId, orderId)
+                .eq(BarMemberCouponDO::getCouponType, BarCouponTemplateDO.TYPE_VOUCHER)
+                .eq(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_USED)
+                .orderByAsc(BarMemberCouponDO::getId)
+                .last("FOR UPDATE"));
+        if (!used.isEmpty()) {
+            List<Long> ids = used.stream().map(BarMemberCouponDO::getId).toList();
+            couponMapper.update(null, new LambdaUpdateWrapper<BarMemberCouponDO>()
+                    .in(BarMemberCouponDO::getId, ids)
+                    .eq(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_USED)
+                    .set(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_UNUSED)
+                    .set(BarMemberCouponDO::getUsedOrderId, null)
+                    .set(BarMemberCouponDO::getUsedDiscountAmount, 0)
+                    .set(BarMemberCouponDO::getUsedAt, null)
+                    .set(BarMemberCouponDO::getUsedBy, null));
+        }
+        orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                .eq(BarOrderDO::getId, orderId)
+                .set(BarOrderDO::getVoucherDiscountAmount, 0));
+    }
+
+    /** Carbon P1-1：退品/改优惠后重验本单已核销代金券门槛与可抵上限，失格或溢出时自动退回对应券并同步 voucherDiscountAmount，防凑单套利 */
+    public void recheckVouchersAfterChange(BarOrderDO order) {
+        if (order == null || order.getId() == null) {
+            return;
+        }
+        if ((order.getVoucherDiscountAmount() == null || order.getVoucherDiscountAmount() <= 0)) {
+            return;
+        }
+        List<BarMemberCouponDO> used = couponMapper.selectList(new LambdaQueryWrapperX<BarMemberCouponDO>()
+                .eq(BarMemberCouponDO::getUsedOrderId, order.getId())
+                .eq(BarMemberCouponDO::getCouponType, BarCouponTemplateDO.TYPE_VOUCHER)
+                .eq(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_USED)
+                .orderByAsc(BarMemberCouponDO::getId)
+                .last("FOR UPDATE"));
+        if (used.isEmpty()) {
+            orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                    .eq(BarOrderDO::getId, order.getId())
+                    .set(BarOrderDO::getVoucherDiscountAmount, 0));
+            order.setVoucherDiscountAmount(0);
+            return;
+        }
+        BarPayService.Quote q = payService.quote(order);
+        int normalBeforeVoucher = Math.max(0, q.getPayable() - q.getMinDiff() - q.getGrouponAmount() + q.getVoucherOff());
+        int remainNormal = normalBeforeVoucher;
+        java.util.Map<Long, Integer> keptByTpl = new java.util.HashMap<>();
+        int totalKeptOff = 0;
+        for (BarMemberCouponDO c : used) {
+            int thMode = c.getThresholdMode() == null ? 0 : c.getThresholdMode();
+            int thAmt = c.getThresholdAmount() == null ? 0 : c.getThresholdAmount();
+            Long tplKey = c.getTemplateId() == null ? -1L : c.getTemplateId();
+            int already = keptByTpl.getOrDefault(tplKey, 0);
+            boolean qualified = true;
+            if (thMode == BarCouponTemplateDO.THRESHOLD_FULL && thAmt > 0) {
+                qualified = normalBeforeVoucher >= thAmt && already < 1;
+            } else if (thMode == BarCouponTemplateDO.THRESHOLD_EVERY_FULL && thAmt > 0) {
+                qualified = (normalBeforeVoucher / thAmt) > already;
+            }
+            int face = c.getFaceValue() == null ? 0 : c.getFaceValue();
+            int newOff = qualified ? Math.min(face, remainNormal) : 0;
+            if (!qualified || newOff <= 0) {
+                couponMapper.update(null, new LambdaUpdateWrapper<BarMemberCouponDO>()
+                        .eq(BarMemberCouponDO::getId, c.getId())
+                        .eq(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_USED)
+                        .set(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_UNUSED)
+                        .set(BarMemberCouponDO::getUsedOrderId, null)
+                        .set(BarMemberCouponDO::getUsedDiscountAmount, 0)
+                        .set(BarMemberCouponDO::getUsedAt, null)
+                        .set(BarMemberCouponDO::getUsedBy, null));
+            } else {
+                keptByTpl.put(tplKey, already + 1);
+                remainNormal -= newOff;
+                totalKeptOff += newOff;
+                if (!Integer.valueOf(newOff).equals(c.getUsedDiscountAmount())) {
+                    couponMapper.update(null, new LambdaUpdateWrapper<BarMemberCouponDO>()
+                            .eq(BarMemberCouponDO::getId, c.getId())
+                            .set(BarMemberCouponDO::getUsedDiscountAmount, newOff));
+                }
+            }
+        }
+        if (!Integer.valueOf(totalKeptOff).equals(order.getVoucherDiscountAmount())) {
+            orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                    .eq(BarOrderDO::getId, order.getId())
+                    .set(BarOrderDO::getVoucherDiscountAmount, totalKeptOff));
+            order.setVoucherDiscountAmount(totalKeptOff);
+        }
     }
 
     /** Helium P1-9：查订单当前已核销的门店代金券，供结账页持久展示与撤销 */

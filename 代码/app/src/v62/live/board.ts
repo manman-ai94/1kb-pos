@@ -470,5 +470,5 @@ export async function refreshBoard() {
   if (state.bossRange !== 'today') loadBoardRange().catch(() => {})
   else reloadCurrentDashboardCards().catch(() => {})
   refreshApprovalSummary().catch(() => {})
-  if (!(state as any).wakeHidden) loadWakeList().catch(() => {})
+  if (!(state as any).wakeHidden && (me.owner || (me.perms && me.perms.canViewAllWine !== false))) loadWakeList().catch(() => {})
 }
