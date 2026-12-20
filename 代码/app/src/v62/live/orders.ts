@@ -107,8 +107,9 @@ export function quickAddDraft(
     : (skus.find((s: any) => s.isDefault && !s.soldOut) || skus.find((s: any) => !s.soldOut) || skus[0])
   if (pickedSku && pickedSku.soldOut) { showToast(`${m.name}（${pickedSku.name}）已售罄`, true); return }
   const picks = specsFor(m, spec)
-  // 1.0.5 Batch 3：做法解析（未传 recipeOptionIds 时暗场自动带入各关联组默认做法；已传则严格按用户所选）
-  const rGroups: any[] = Array.isArray(m._recipes) ? m._recipes : []
+  // 1.0.5 Batch 3 & 1.0.9 #10：做法解析（存酒选酒 mode='store' 严禁弹做法框也不带默认做法；点单/赠送按用户所选或自动带入默认做法）
+  const isStoreMode = state.orderingMode === 'store'
+  const rGroups: any[] = isStoreMode ? [] : (Array.isArray(m._recipes) ? m._recipes : [])
   const chosenRecipes: any[] = []
   let resolvedRecipeIds: number[] | undefined = undefined
   if (rGroups.length > 0) {
@@ -145,7 +146,11 @@ export function quickAddDraft(
   if (showSku) textParts.push(pickedSku.name)
   const specJoin = picks.map((x: any) => x.option).join(' · ')
   if (specJoin) textParts.push(specJoin)
-  const recipeJoin = chosenRecipes.map((o: any) => o.name).join(' · ')
+  const skuSpecText = textParts.join(' · ')
+  const recipeJoin = chosenRecipes.map((o: any) => {
+    const ex = Number(o.extraFen || 0)
+    return ex > 0 ? `${o.name} +¥${yuan(ex)}` : String(o.name || '')
+  }).filter(Boolean).join(' · ')
   if (recipeJoin) textParts.push(recipeJoin)
   const text = textParts.join(' · ')
   const basePrice = pickedSku && pickedSku.price != null ? pickedSku.price : m.price
@@ -164,7 +169,7 @@ export function quickAddDraft(
     return
   }
   ;(state.orderDraft as any[]).push({
-    uid: 'd' + Date.now() + Math.random().toString(36).slice(2, 6), menuId: m.id, name: m.name, spec: text, qty: addQty,
+    uid: 'd' + Date.now() + Math.random().toString(36).slice(2, 6), menuId: m.id, name: m.name, spec: text, skuSpecText, recipeText: recipeJoin, qty: addQty,
     price: Math.round((basePrice + yuan(picks.reduce((s: number, x: any) => s + x._delta, 0)) + recipeExtraYuan) * 100) / 100,
     state: st, gifted: false, paidOnline: false, isBottle: !!(pickedSku ? pickedSku.isWholeBottle : m.isBottle), isGroupPkg: false, rushed: false,
     _pid: m._id, _skuId: resolvedSkuId, _specs: picks.map((x: any) => ({ group: x.group, option: x.option })),
@@ -723,7 +728,7 @@ export async function refreshOrders() {
             refundableYuan: yuan(b.refundableAmount || 0),
           }))
         : [],
-      lines: forfeit ? [{ name: '预订爽约 · 没收定金', qty: 1, price: yuan(r.payAmount) }] : (r.lines || []).filter((l) => l.quantity > 0).map((l) => ({ name: l.name, qty: l.quantity, price: yuan(l.amount) / l.quantity })),
+      lines: forfeit ? [{ name: '预订爽约 · 没收定金', qty: 1, price: yuan(r.payAmount), recipeText: '' }] : (r.lines || []).filter((l) => l.quantity > 0).map((l: any) => ({ name: l.name, qty: l.quantity, price: yuan(l.amount) / l.quantity, recipeText: l.recipeText || '' })),
       // 明细加起来跟实结金额差多少：多出来的是优惠和抹零，少的是低消补差（订单详情里各补一行，让明细之和等于实结）
       _gap: forfeit ? 0 : yuan((r.lines || []).filter((l) => l.quantity > 0).reduce((s, l) => s + l.amount, 0) - r.payAmount),
       _refunded: reversed ? 0 : yuan(r.refundAmount || 0),
@@ -742,7 +747,7 @@ const topupRowOf = (t: any) => ({
   gift: yuan(t.gift != null ? t.gift : t.giftDelta || 0),
   pay: LABEL[t.payMethod] || '', staff: t.staffName || '', time: t.at ? hhmm(t.at) : t.operatedAt ? hhmm(t.operatedAt) : '', undone: !!t.undone,
 })
-const giftRowOf = (g: any) => ({ name: g.name || '', qty: g.quantity || 1, amount: g.amount == null ? null : yuan(g.amount), voided: !!g.voided, openGift: !!g.openGift, memberCoupon: !!g.memberCoupon, memberCouponCode: g.memberCouponCode || '', reason: g.reason || '' })
+const giftRowOf = (g: any) => ({ name: g.name || '', recipeText: g.recipeText || '', qty: g.quantity || 1, amount: g.amount == null ? null : yuan(g.amount), voided: !!g.voided, openGift: !!g.openGift, memberCoupon: !!g.memberCoupon, memberCouponCode: g.memberCouponCode || '', reason: g.reason || '' })
 // 单上的赠送（订单列表没带时，从这张单的明细里找：送了几份、退掉的赠品几份）
 function giftsOfDetail(d: any) {
   const out: any[] = []
@@ -751,9 +756,10 @@ function giftsOfDetail(d: any) {
     const left = (it.quantity || 0) - (it.voidQuantity || 0)
     const gift = Math.min(it.giftQuantity || 0, left)
     const voidGift = Math.min(it.voidQuantity || 0, Number(it.voidGiftQuantity) || 0)
+    const rt = String(it.recipeText || '').trim()
     // 每行的原价 = 单价 × 份数（只是这一行写多少，不加总成别的数）；开台例送照桌台详情写 ¥0
-    if (gift > 0) out.push({ name: it.productName || '', qty: gift, amount: it.openGift ? 0 : yuan(it.unitPrice * gift), voided: false, openGift: !!it.openGift, memberCoupon: !!it.memberCoupon, memberCouponCode: it.memberCouponCode || '', reason: it.crossFrom ? '来自 ' + it.crossFrom : '' })
-    if (voidGift > 0) out.push({ name: it.productName || '', qty: voidGift, amount: it.openGift ? 0 : yuan(it.unitPrice * voidGift), voided: true, openGift: !!it.openGift, memberCoupon: !!it.memberCoupon, memberCouponCode: it.memberCouponCode || '', reason: '' })
+    if (gift > 0) out.push({ name: it.productName || '', recipeText: rt, qty: gift, amount: it.openGift ? 0 : yuan(it.unitPrice * gift), voided: false, openGift: !!it.openGift, memberCoupon: !!it.memberCoupon, memberCouponCode: it.memberCouponCode || '', reason: it.crossFrom ? '来自 ' + it.crossFrom : '' })
+    if (voidGift > 0) out.push({ name: it.productName || '', recipeText: rt, qty: voidGift, amount: it.openGift ? 0 : yuan(it.unitPrice * voidGift), voided: true, openGift: !!it.openGift, memberCoupon: !!it.memberCoupon, memberCouponCode: it.memberCouponCode || '', reason: '' })
   }))
   return out
 }

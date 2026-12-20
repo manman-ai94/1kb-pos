@@ -33,18 +33,26 @@ const SHRINK_WAIT = 10000
  * 网页版靠浏览器告诉"取消了"，老一点的浏览器不告诉，这时一直不回：选照片之前别把面板锁住（"上传中"等选好了再显示）
  */
 export function choosePhoto(): Promise<string | null> {
+  return choosePhotos(1).then((list) => list[0] || null)
+}
+
+/** 1.0.9 #6：一次可选多张图片（最多 maxCount 张，默认 6 张），按选择顺序返回本机临时地址数组；点取消返回空数组 */
+export function choosePhotos(maxCount = 6): Promise<string[]> {
+  const count = Math.max(1, Math.min(9, Math.floor(Number(maxCount) || 1)))
   return new Promise((resolve, reject) => {
     uni.chooseImage({
-      count: 1,
+      count,
       sizeType: ['compressed'],
       sourceType: ['camera', 'album'],
       success: (res) => {
         const paths = res.tempFilePaths
-        resolve((Array.isArray(paths) ? paths[0] : paths) || null)
+        if (Array.isArray(paths)) resolve(paths.filter(Boolean))
+        else if (typeof paths === 'string' && paths) resolve([paths])
+        else resolve([])
       },
       fail: (err: { errMsg?: string }) => {
-        if (/cancel/i.test(err?.errMsg || '')) resolve(null)
-        else reject(new ApiError(-1, '打不开相机'))
+        if (/cancel/i.test(err?.errMsg || '')) resolve([])
+        else reject(new ApiError(-1, '打不开相机或相册'))
       }
     })
   })

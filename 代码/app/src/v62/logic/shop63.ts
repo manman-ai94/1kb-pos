@@ -14,6 +14,7 @@ const ok = () => {
 export function openShopScreen(which, opts: any = null) {
   if (which === 'soldout') {
     if (!live.on) { showToast('商品估清：登录真账号以后才能用', true); return }
+    state._soldoutReturnTo = (opts && opts.from) || null
     state.subScreen = 'shop_soldout'
     L.loadShopSoldout()
     return

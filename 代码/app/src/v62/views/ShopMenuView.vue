@@ -259,7 +259,7 @@ function submitBatch() {
             v-if="!batchMode"
             class="as-btn sm-batch-btn shrink-0"
             data-qa="shop-menu-goto-soldout"
-            @click="openShopScreen('soldout')"
+            @click="openShopScreen('soldout', { from: 'shop_menu' })"
           >估清</view>
           <view
             class="as-btn sm-batch-btn shrink-0"

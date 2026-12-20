@@ -202,13 +202,30 @@ function qtyOf(menuId: string): number {
   return qtyByMenu.value[menuId] || 0
 }
 
-/** 1.0.5 Batch 3/4B 暗场 1 秒加单判断：多规格、套餐默认项估清或存在“必选且无默认项”的做法组时弹窗选；默认套餐与默认做法直接 1 秒入单 */
+/** 1.0.5 Batch 3/4B & 1.0.9 #10：暗场 1 秒加单判断；存酒选酒态（mode='store'）永不弹做法框 */
 function needsSpecModal(m: any): boolean {
-  if (!m) return false
+  if (!m || mode.value === 'store') return false
   if (m.isCombo) return !!m.comboDefaultSoldOut
   if (m._skus && m._skus.length > 1) return true
   const rgs: any[] = Array.isArray(m._recipes) ? m._recipes : []
   return rgs.some((g: any) => g.required && !(g.options || []).some((o: any) => o.isDefault))
+}
+function onTapCard(m: any) {
+  if (isUnavailable(m)) return
+  if (mode.value === 'store') {
+    quickAddDraft(m.id)
+    return
+  }
+  openOrderSpecModal(m.id)
+}
+function picsOf(m: any): string[] {
+  if (!m) return []
+  const arr: string[] = Array.isArray(m.picUrls) && m.picUrls.length
+    ? m.picUrls.map((u: string) => (u ? img(u) : '')).filter(Boolean)
+    : []
+  if (arr.length) return arr
+  const single = picOf(m)
+  return single ? [single] : []
 }
 function isUnavailable(m: any): boolean {
   if (!m) return true
@@ -314,9 +331,21 @@ function toggleCartDrawer() {
                 :class="isUnavailable(m) ? 'k63-ord-card-dim' : ''"
                 :data-qa="'ord-card-' + m.id"
               >
-                <!-- 图片区：点击弹规格/换品与数量选择 -->
-                <view class="k63-ord-img-box" :class="artCls(m, idx)" @click="isUnavailable(m) ? null : openOrderSpecModal(m.id)">
-                  <image v-if="picOf(m)" :src="picOf(m)" mode="aspectFill" class="k63-ord-img" />
+                <!-- 图片区：1.0.9 #6 多图支持轮播滑动；#10 存酒态直加不弹做法框 -->
+                <view class="k63-ord-img-box" :class="artCls(m, idx)" @click="onTapCard(m)">
+                  <swiper
+                    v-if="picsOf(m).length > 1"
+                    class="k63-ord-img"
+                    circular
+                    indicator-dots
+                    indicator-color="rgba(255,255,255,0.28)"
+                    indicator-active-color="#CFD6E6"
+                  >
+                    <swiper-item v-for="(u, pi) in picsOf(m)" :key="pi">
+                      <image :src="u" mode="aspectFill" class="k63-ord-img" />
+                    </swiper-item>
+                  </swiper>
+                  <image v-else-if="picOf(m)" :src="picOf(m)" mode="aspectFill" class="k63-ord-img" />
                   <template v-else>
                     <view class="k63-ord-art-emblem">
                       <text class="k63-ord-art-ch">{{ emblemChar(m.name) }}</text>
@@ -329,12 +358,12 @@ function toggleCartDrawer() {
                   <text v-else-if="m.isCombo && m.comboDefaultSoldOut" class="k63-ord-spec-tag">需换选</text>
                   <text v-else-if="hasSwapGroup(m)" class="k63-ord-spec-tag">可换品</text>
                   <text v-else-if="m.remainQty != null" class="k63-ord-spec-tag">剩{{ m.remainQty }}</text>
-                  <text v-else-if="(m._skus && m._skus.length > 1) || (m._recipes && m._recipes.length) || (m.specs && m.specs.length > 1)" class="k63-ord-spec-tag">{{ m._skus && m._skus.length > 1 ? '多规格' : (m._recipes && m._recipes.length ? '选做法' : '选规格') }}</text>
+                  <text v-else-if="mode !== 'store' && ((m._skus && m._skus.length > 1) || (m._recipes && m._recipes.length) || (m.specs && m.specs.length > 1))" class="k63-ord-spec-tag">{{ m._skus && m._skus.length > 1 ? '多规格' : (m._recipes && m._recipes.length ? '选做法' : '选规格') }}</text>
                 </view>
 
                 <!-- 信息区 + 价格与内联步进器（− N +） -->
                 <view class="k63-ord-info">
-                  <view class="min-w-0" @click="isUnavailable(m) ? null : openOrderSpecModal(m.id)">
+                  <view class="min-w-0" @click="onTapCard(m)">
                     <view class="k63-ord-name truncate">{{ m.name }}</view>
                     <!-- 0.9.5 #6 点单界面不显示商品提成金额，仅展示口味/描述 -->
                     <view v-if="m.desc" class="k63-ord-desc truncate">{{ m.desc }}</view>
@@ -370,7 +399,7 @@ function toggleCartDrawer() {
           <view v-for="d in state.orderDraft" :key="d.uid" class="k63-cart-row">
             <view class="min-w-0 flex-1">
               <view class="text-xs font-medium text-[#F3F4F8] truncate">{{ d.name }}</view>
-              <view class="text-[10px] text-[#8E93A4] truncate mt-0.5">{{ d.spec || '标准' }} · {{ fmt(d.price) }}</view>
+              <view class="text-[10px] text-[#8E93A4] mt-0.5" style="white-space:normal;word-break:break-all;">{{ (d.skuSpecText ? d.skuSpecText + ' · ' : (!d.recipeText ? ((d.spec || '标准') + ' · ') : '')) + (d.recipeText ? '做法：' + d.recipeText + ' · ' : '') + fmt(d.price) }}</view>
             </view>
             <view class="k63-ord-step">
               <view class="k63-ord-sbtn font-mono-num" @click="changeDraftItemQty(d.uid, -1); if (!state.orderDraft.length) cartOpen = false">−</view>

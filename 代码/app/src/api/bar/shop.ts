@@ -123,6 +123,9 @@ export interface ComboGroupSaveReq {
   items: ComboItemSaveReq[]
 }
 
+export const createShopCategory = (body: { name: string; sort?: number }) =>
+  request<number>('POST', '/bar/category/create', body)
+
 export interface ShopProductBody {
   id?: number
   categoryId: number

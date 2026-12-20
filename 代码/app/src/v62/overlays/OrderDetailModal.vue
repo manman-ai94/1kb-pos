@@ -192,19 +192,25 @@ async function confirmRefundAllFinal() {
           <view v-else-if="tab === 2" class="p-3.5 rounded-2xl card-metal space-y-2 text-xs" data-qa="od-gift-list">
             <view v-if="extra.loading" class="py-4 text-center text-[#6A6E80]">正在取…</view>
             <view v-else-if="!gifts.length" class="py-4 text-center text-[#6A6E80]">本单暂无赠送</view>
-            <view v-for="(g, i) in gifts" :key="'gf' + i" class="flex justify-between gap-2" :class="g.voided ? 'opacity-50' : ''">
-              <view class="min-w-0 flex items-center gap-1.5">
-                <text class="truncate" :class="g.voided ? 'line-through' : ''">{{ g.name }} ×{{ g.qty }}</text>
-                <text class="k63-td-mini-tag shrink-0">{{ g.voided ? '退' : g.openGift ? '例送' : '赠' }}</text>
+            <view v-for="(g, i) in gifts" :key="'gf' + i" :class="g.voided ? 'opacity-50' : ''">
+              <view class="flex justify-between gap-2">
+                <view class="min-w-0 flex items-center gap-1.5">
+                  <text class="truncate" :class="g.voided ? 'line-through' : ''">{{ g.name }} ×{{ g.qty }}</text>
+                  <text class="k63-td-mini-tag shrink-0">{{ g.voided ? '退' : g.openGift ? '例送' : '赠' }}</text>
+                </view>
+                <text class="font-mono-num shrink-0 text-[#8E93A4]" :class="g.voided ? 'line-through' : ''">{{ g.amount == null ? '' : '原价 ' + fmt(g.amount) }}</text>
               </view>
-              <text class="font-mono-num shrink-0 text-[#8E93A4]" :class="g.voided ? 'line-through' : ''">{{ g.amount == null ? '' : '原价 ' + fmt(g.amount) }}</text>
+              <view v-if="g.recipeText" class="text-[10.5px] text-[#8E95A8]" style="white-space:normal;word-break:break-all;">做法：{{ g.recipeText }}</view>
             </view>
           </view>
 
           <!-- 消费明细 -->
           <template v-if="tab === 0">
             <view class="p-3.5 rounded-2xl card-metal space-y-2 text-xs">
-              <view v-for="(l, i) in o.lines" :key="i" class="flex justify-between"><text>{{ l.name }} ×{{ l.qty }}</text><text class="font-mono-num">{{ fmt(l.price * l.qty) }}</text></view>
+              <view v-for="(l, i) in o.lines" :key="i">
+                <view class="flex justify-between"><text>{{ l.name }} ×{{ l.qty }}</text><text class="font-mono-num">{{ fmt(l.price * l.qty) }}</text></view>
+                <view v-if="l.recipeText" class="text-[10.5px] text-[#8E95A8]" style="white-space:normal;word-break:break-all;">做法：{{ l.recipeText }}</view>
+              </view>
               <view v-if="verifiedCouponCodes.length" class="flex justify-between gap-2 text-[#CFD6E6]" data-qa="od-groupon-codes">
                 <text class="shrink-0">团购已核券码</text>
                 <text class="font-mono-num truncate">{{ verifiedCouponCodes.join(' / ') }}</text>

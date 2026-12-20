@@ -195,6 +195,18 @@ function toggleBindProd(pid: number) {
   else bindPickedIds.value.push(pid)
 }
 
+const bindAllVisibleSelected = computed<boolean>(() => {
+  const ids = bindVisibleProducts.value.map((p: any) => Number(p.id))
+  return ids.length > 0 && ids.every((id) => bindPickedIds.value.includes(id))
+})
+const bindVisibleSelectedCount = computed<number>(() =>
+  bindVisibleProducts.value.filter((p: any) => bindPickedIds.value.includes(Number(p.id))).length,
+)
+const editPickedProducts = computed<any[]>(() => {
+  const set = new Set(editPickedProductIds.value)
+  return allProducts.value.filter((p: any) => set.has(Number(p.id)))
+})
+
 function pickAllBindCat() {
   const ids = bindVisibleProducts.value.map((p: any) => Number(p.id))
   const allIn = ids.length > 0 && ids.every((id) => bindPickedIds.value.includes(id))
@@ -319,16 +331,16 @@ function openStatsModal() {
       </view>
     </scroll-view>
 
-    <!-- 新增 / 编辑做法组抽屉（兼容微信小程序：独立遮罩兄弟节点） -->
+    <!-- 新增 / 编辑做法组抽屉（1.0.9 #8/#9 + 附则定高 84vh，下方常驻关联商品与按钮，右下角仅保留保存） -->
     <view v-if="editOpen" class="rc-mask">
       <view class="rc-backdrop" @touchmove.stop.prevent @click="editOpen = false"></view>
-      <view class="rc-sheet k64-safe-b">
-        <view class="flex items-center justify-between mb-3">
+      <view class="rc-sheet rc-sheet-tall k64-safe-b">
+        <view class="flex items-center justify-between mb-3 shrink-0">
           <view class="text-sm font-semibold text-[#F4F6FA]">{{ editId ? '编辑做法组' : '新增做法组' }}</view>
           <view class="as-btn-c w-7 h-7 rounded-full btn-dark text-xs text-center" @click="editOpen = false">✕</view>
         </view>
 
-        <scroll-view scroll-y enhanced :show-scrollbar="false" style="max-height:62vh;" class="no-scrollbar">
+        <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 no-scrollbar" style="height:0;min-height:0;">
           <view class="space-y-3" style="padding-bottom:12px;">
             <view>
               <view class="text-[11px] text-[#8E95A8] mb-1">组名称（必填）</view>
@@ -351,7 +363,7 @@ function openStatsModal() {
                 :class="editMulti ? 'rc-sw-on' : 'rc-sw-off'"
                 @click="toggleMultiSelect()"
               >
-                <text>支持多选</text>
+                <text>是否多选</text>
                 <text class="font-semibold">{{ editMulti ? '多选' : '单选' }}</text>
               </view>
             </view>
@@ -377,43 +389,73 @@ function openStatsModal() {
                 <view class="as-btn rc-del-btn" @click="removeOptRow(idx)">✕</view>
               </view>
             </view>
+
+            <!-- 1.0.9 #8：下方常驻展示已关联商品 + 关联商品按钮 -->
+            <view class="pt-2 space-y-2" style="border-top:1px solid rgba(255,255,255,0.07);">
+              <view class="flex items-center justify-between">
+                <text class="text-[11px] text-[#8E95A8]">关联商品（已选 {{ editPickedProductIds.length }} 款）</text>
+                <view class="as-btn rc-mini-btn" data-qa="recipe-bind-btn" @click="openBindFromEdit()">
+                  + 关联商品
+                </view>
+              </view>
+              <view v-if="editPickedProducts.length" class="flex flex-wrap gap-1.5">
+                <view
+                  v-for="p in editPickedProducts.slice(0, 12)"
+                  :key="p.id"
+                  class="rc-opt-chip"
+                >{{ p.name }}</view>
+                <view v-if="editPickedProducts.length > 12" class="rc-opt-chip rc-dim">等 {{ editPickedProducts.length }} 款</view>
+              </view>
+              <view v-else class="text-[11px] rc-dim py-1">暂未关联商品，点击右侧「+ 关联商品」勾选</view>
+            </view>
           </view>
         </scroll-view>
 
-        <!-- 左下角按分组关联商品 + 右下角确定（对齐 PM 需求 5 & 6） -->
-        <view class="flex items-center gap-2 pt-3" style="border-top:1px solid rgba(255,255,255,0.08);">
-          <view class="as-btn flex-1 text-center py-2.5 rounded-full btn-dark text-xs" data-qa="recipe-bind-btn" @click="openBindFromEdit()">
-            按分组关联商品({{ editPickedProductIds.length }})
-          </view>
-          <view class="as-btn flex-1 text-center py-2.5 rounded-full btn-vapor text-xs font-semibold" data-qa="recipe-save-btn" @click="submitEditGroup()">
-            确定
+        <!-- 1.0.9 #8：右下角仅保留保存按钮 -->
+        <view class="flex items-center justify-end pt-3 shrink-0" style="border-top:1px solid rgba(255,255,255,0.08);">
+          <view class="as-btn py-2.5 rounded-full btn-vapor text-xs font-semibold text-center" style="padding-left:32px;padding-right:32px;" data-qa="recipe-save-btn" @click="submitEditGroup()">
+            保存
           </view>
         </view>
       </view>
     </view>
 
-    <!-- 按分组关联商品抽屉 -->
+    <!-- 按分组关联商品抽屉（定高 82vh，商品列表上方方框勾选全选当前分类） -->
     <view v-if="bindOpen" class="rc-mask" style="z-index:55;">
       <view class="rc-backdrop" @touchmove.stop.prevent @click="bindOpen = false"></view>
-      <view class="rc-sheet k64-safe-b">
-        <view class="flex items-center justify-between mb-2">
+      <view class="rc-sheet rc-sheet-bind k64-safe-b">
+        <view class="flex items-center justify-between mb-2 shrink-0">
           <view class="text-sm font-semibold text-[#F4F6FA]">关联商品 · {{ bindGroupTitle }}</view>
           <view class="as-btn-c w-7 h-7 rounded-full btn-dark text-xs text-center" @click="bindOpen = false">✕</view>
         </view>
 
-        <view class="flex items-center gap-2 mb-2">
-          <view class="flex-1 rc-input-box">
+        <view class="mb-2 shrink-0">
+          <view class="rc-input-box">
             <input v-model="bindKw" class="w-full text-xs text-[#F4F6FA]" placeholder="搜索商品名" placeholder-style="color:#6E7488" />
           </view>
-          <view class="as-btn rc-mini-btn" @click="pickAllBindCat()">全选本类</view>
         </view>
 
-        <view class="k63-sm-chip-row no-scrollbar mb-2">
+        <view class="k63-sm-chip-row no-scrollbar mb-2 shrink-0">
           <view class="k63-sm-chip" :class="bindCatId === 0 ? 'k63-sm-chip-on' : ''" @click="bindCatId = 0">全部</view>
           <view v-for="c in cats" :key="c.id" class="k63-sm-chip" :class="bindCatId === c.id ? 'k63-sm-chip-on' : ''" @click="bindCatId = c.id">{{ c.name }}</view>
         </view>
 
-        <scroll-view scroll-y enhanced :show-scrollbar="false" style="max-height:46vh;" class="no-scrollbar">
+        <!-- 1.0.9 #8：在商品列表上方以方框勾选方式全选本类 -->
+        <view
+          v-if="bindVisibleProducts.length"
+          class="rc-prod-row mb-1.5 shrink-0"
+          style="background:rgba(207,214,230,0.06);border-color:rgba(207,214,230,0.16);"
+          data-qa="recipe-bind-select-all"
+          @click="pickAllBindCat()"
+        >
+          <view class="rc-chk" :class="bindAllVisibleSelected ? 'rc-chk-on' : ''">
+            {{ bindAllVisibleSelected ? '✓' : '' }}
+          </view>
+          <text class="text-xs font-medium text-[#F4F6FA] flex-1">全选当前分类</text>
+          <text class="text-[11px] rc-dim font-mono-num">{{ bindVisibleSelectedCount }} / {{ bindVisibleProducts.length }}</text>
+        </view>
+
+        <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 no-scrollbar" style="height:0;min-height:0;">
           <view class="space-y-1.5" style="padding-bottom:10px;">
             <view
               v-for="p in bindVisibleProducts"
@@ -431,7 +473,7 @@ function openStatsModal() {
           </view>
         </scroll-view>
 
-        <view class="flex items-center gap-2 pt-3" style="border-top:1px solid rgba(255,255,255,0.08);">
+        <view class="flex items-center gap-2 pt-3 shrink-0" style="border-top:1px solid rgba(255,255,255,0.08);">
           <view class="text-xs text-[#CFD6E6] flex-1">已选 <text class="font-mono-num font-semibold text-white">{{ bindPickedIds.length }}</text> 款</view>
           <view class="as-btn px-5 py-2 rounded-full btn-silver text-xs font-semibold" @click="confirmBindModal()">保存关联</view>
         </view>
@@ -542,6 +584,15 @@ function openStatsModal() {
   border-top-right-radius: 22px;
   border-top: 1px solid rgba(255, 255, 255, 0.12);
   padding: 18px 18px 20px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.rc-sheet-tall {
+  height: 84vh;
+}
+.rc-sheet-bind {
+  height: 82vh;
 }
 .rc-input-box {
   padding: 8px 10px;

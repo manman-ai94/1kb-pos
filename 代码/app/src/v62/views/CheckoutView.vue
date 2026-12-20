@@ -325,20 +325,23 @@ async function undoRedeemedVoucher(couponId: number) {
             <view
               v-for="it in m.activeItems"
               :key="it.uid"
-              class="py-1.5 flex items-center justify-between text-xs border-b border-white/[0.05] last:border-0"
+              class="py-1.5 border-b border-white/[0.05] last:border-0"
               :data-qa="it.isGroupPkg ? 'checkout-groupon-item-' + it._id : undefined"
               @click="onTapCheckoutItem(it)"
             >
-              <view class="flex items-center gap-2 min-w-0">
-                <view
-                  v-if="it.isGroupPkg || c.splitMode"
-                  class="w-4 h-4 rounded-full border flex items-center justify-center text-[10px] shrink-0"
-                  :class="(it.isGroupPkg ? checkedGrouponUid === it.uid : c.splitSelected.includes(it.uid)) ? 'bg-[#C4253D] border-[#C4253D] text-white' : 'border-white/30'"
-                >{{ (it.isGroupPkg ? checkedGrouponUid === it.uid : c.splitSelected.includes(it.uid)) ? '✓' : '' }}</view>
-                <text class="truncate">{{ it.name }} ×{{ it.isGroupPkg ? Math.max(0, (Number(it.qty) || 1) - (Number(it._couponCount) || 0)) : it.qty }}</text>
-                <text v-if="it.isGroupPkg" class="text-[9px] px-1 rounded bg-white/[0.09] text-[#CFD6E6] shrink-0">团购待核</text>
+              <view class="flex items-center justify-between text-xs">
+                <view class="flex items-center gap-2 min-w-0">
+                  <view
+                    v-if="it.isGroupPkg || c.splitMode"
+                    class="w-4 h-4 rounded-full border flex items-center justify-center text-[10px] shrink-0"
+                    :class="(it.isGroupPkg ? checkedGrouponUid === it.uid : c.splitSelected.includes(it.uid)) ? 'bg-[#C4253D] border-[#C4253D] text-white' : 'border-white/30'"
+                  >{{ (it.isGroupPkg ? checkedGrouponUid === it.uid : c.splitSelected.includes(it.uid)) ? '✓' : '' }}</view>
+                  <text class="truncate">{{ it.name }} ×{{ it.isGroupPkg ? Math.max(0, (Number(it.qty) || 1) - (Number(it._couponCount) || 0)) : it.qty }}</text>
+                  <text v-if="it.isGroupPkg" class="text-[9px] px-1 rounded bg-white/[0.09] text-[#CFD6E6] shrink-0">团购待核</text>
+                </view>
+                <text class="font-mono-num shrink-0">{{ fmt(it.price * (it.isGroupPkg ? Math.max(0, (Number(it.qty) || 1) - (Number(it._couponCount) || 0)) : it.qty)) }}</text>
               </view>
-              <text class="font-mono-num shrink-0">{{ fmt(it.price * (it.isGroupPkg ? Math.max(0, (Number(it.qty) || 1) - (Number(it._couponCount) || 0)) : it.qty)) }}</text>
+              <view v-if="it.recipeText" class="text-[10px] text-[#8E95A8] mt-0.5" style="white-space:normal;word-break:break-all;">做法：{{ it.recipeText }}</view>
             </view>
             <!-- 0.9.11 Bug#1：验券完成的团购商品保留展示，清晰标示已核销份数与券码 -->
             <view

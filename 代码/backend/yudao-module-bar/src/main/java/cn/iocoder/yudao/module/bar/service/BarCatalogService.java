@@ -889,6 +889,10 @@ public class BarCatalogService {
     }
 
     private void syncSkus(BarProductDO product, List<BarProductSaveReqVO.SkuSaveVO> skus, List<BarProductSkuDO> existing) {
+        // 1.0.9 #5：单规格商品编辑/改名时若调用方未带回旧 SKU ID，自动继承原唯一 SKU ID，杜绝误触发“被套餐引用不能删”
+        if (existing.size() == 1 && skus.size() == 1 && skus.get(0).getId() == null) {
+            skus.get(0).setId(existing.get(0).getId());
+        }
         Map<Long, BarProductSkuDO> byId = existing.stream()
                 .collect(Collectors.toMap(BarProductSkuDO::getId, x -> x, (a, b) -> a));
         Set<Long> keepIds = skus.stream().map(BarProductSaveReqVO.SkuSaveVO::getId)

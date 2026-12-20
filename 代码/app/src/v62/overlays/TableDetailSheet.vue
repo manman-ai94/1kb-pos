@@ -1364,6 +1364,10 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                       <text class="k63-td-bunit font-mono-num">{{ unitQtyText(it) }}</text>
                       <text class="k63-td-bprice font-mono-num" :class="it.gifted || it.voided ? 'k63-td-bprice-zero' : ''">{{ it.gifted || it.voided ? '¥0.00' : fmtMoney2(it.price * it.qty) }}</text>
                     </view>
+                    <!-- 1.0.9 #11：点单做法完整换行展示在商品下方，绝不裁切 -->
+                    <view v-if="it.recipeText" class="text-[10.5px] text-[#9DA4B8] mt-0.5" style="padding-left:24px;white-space:normal;word-break:break-all;line-height:1.4;" data-qa="td-item-recipe-text">
+                      做法：{{ it.recipeText }}
+                    </view>
                     <!-- 0.9.11 Bug#6 团购已核销与券码直接展示在对应商品下方 -->
                     <view v-if="it.isGroupPkg && it._couponCodes && it._couponCodes.length" class="text-[10px] text-[#9DA4B8] font-mono-num mt-0.5" style="padding-left:24px;" data-qa="td-item-coupon-codes">
                       已核销{{ it._couponCount ? ' ' + it._couponCount + '/' + (it.qty || 1) : '' }} · 券码 {{ it._couponCodes.join(' / ') }}
@@ -1545,6 +1549,9 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                       </view>
                       <text class="k63-td-bunit font-mono-num" :class="it.voided ? 'k63-bname-void' : ''">{{ unitQtyText(it) }}</text>
                       <text class="k63-td-bprice k63-td-bprice-zero font-mono-num" :class="it.voided ? 'k63-bname-void' : ''">¥0.00</text>
+                    </view>
+                    <view v-if="it.recipeText" class="text-[10.5px] text-[#9DA4B8] mt-0.5" style="padding-left:24px;white-space:normal;word-break:break-all;line-height:1.4;">
+                      做法：{{ it.recipeText }}
                     </view>
                     <!-- 赠品退品审批操作条 -->
                     <view v-if="it.pendingVoid" class="k63-audit-bar" @click.stop>

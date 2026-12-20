@@ -104,8 +104,17 @@ export function itemsOf(detail: any) {
       const swapDiffAmount = (it as any).swapDiffAmount != null ? yuan((it as any).swapDiffAmount) : 0
       const prepayPending = !!(b as any).prepayPending
       const couponCodes: string[] = isSet && Array.isArray((it as any).couponCodes) ? (it as any).couponCodes : []
+      const recipeSnapsArr: any[] = Array.isArray((it as any).recipeSnaps) ? (it as any).recipeSnaps : []
+      const recipeText = String((it as any).recipeText || '').trim()
+        || recipeSnapsArr.map((rs: any) => {
+          const nm = String(rs && rs.optionName || '').trim()
+          if (!nm) return ''
+          const ex = Number(rs && rs.extraPrice || 0)
+          return ex > 0 ? `${nm} +¥${yuan(ex)}` : nm
+        }).filter(Boolean).join(' · ')
       const base = {
         name: it.productName,
+        recipeText,
         spec: isSet
           ? (PLATFORM[it.grouponPlatform] || '团购') + '券核销' + (setPaid ? ' · 券已核' : '')
           : [
@@ -443,7 +452,9 @@ export async function refreshMenu() {
     const comboAvailable = isCombo ? (p as any).comboAvailable !== false : true
     const m = {
       id: 'p' + p.id, _id: p.id, productType: isCombo ? 1 : 0, isCombo, _cat: catName[p.categoryId] || '', cat: catName[p.categoryId] || '',
-      name: p.name, en: p.enName || '', picUrl: p.picUrl || '', tone: p.tone || 0, price: yuan(p.price), minPrice,
+      name: p.name, en: p.enName || '', picUrl: p.picUrl || '',
+      picUrls: Array.isArray((p as any).picUrls) && (p as any).picUrls.length ? (p as any).picUrls : (p.picUrl ? [p.picUrl] : []),
+      tone: p.tone || 0, price: yuan(p.price), minPrice,
       soldOut: p.status === 1 || (isCombo && !comboAvailable), featured: !!(p as any).featured,
       comboAvailable,
       comboDefaultSoldOut: isCombo && !!(p as any).comboDefaultSoldOut,

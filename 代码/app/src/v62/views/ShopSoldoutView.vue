@@ -253,6 +253,11 @@ function reasonBadge(r: any) {
   }
   return ''
 }
+function goBackSoldout() {
+  const prev = (state as any)._soldoutReturnTo || null
+  ;(state as any)._soldoutReturnTo = null
+  state.subScreen = prev
+}
 </script>
 
 <template>
@@ -261,7 +266,7 @@ function reasonBadge(r: any) {
     <view class="k63-sub-head" style="padding-right:var(--cap-right, 112px);">
       <view class="flex items-center justify-between gap-2 w-full">
         <view class="flex items-center gap-2 min-w-0 flex-1">
-          <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs shrink-0 text-center" data-qa="soldout-back" @click="state.subScreen = null">‹</view>
+          <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs shrink-0 text-center" data-qa="soldout-back" @click="goBackSoldout()">‹</view>
           <view class="min-w-0">
             <view class="text-sm font-semibold text-[#F4F6FA] truncate">商品估清</view>
             <view class="text-[10px] text-[#8E95A8]">估清 {{ soldoutCnt }} · 限量 {{ qtyCnt }} · 时段品 {{ windowCnt }}</view>

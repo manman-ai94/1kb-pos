@@ -509,6 +509,21 @@ public class BarOrderController {
         Map<Long, Integer> voidedCredits = payService.voidedCreditOf(oids);
         Map<Long, Integer> reserveKinds = orderService.reserveKinds(oids);
         Set<Long> wineOrders = wineService.orderIdsWithActiveWine(oids);
+        // 1.0.9 #11：批量预取本页订单明细的做法快照，补齐 ClosedLine.recipeText（零 N+1）
+        Map<Long, String> recipeTextByItemId = new HashMap<>();
+        if (!oids.isEmpty()) {
+            List<BarOrderBatchDO> allBatches = orderService.getBatchList(oids);
+            if (!allBatches.isEmpty()) {
+                for (BarOrderItemDO oi : orderService.getItemListByBatchIds(allBatches.stream().map(BarOrderBatchDO::getId).toList())) {
+                    if (oi.getRecipeSnapshot() != null && !oi.getRecipeSnapshot().isBlank()) {
+                        String rt = recipeTextOf(cn.iocoder.yudao.module.bar.service.BarRecipeService.parseSnapshot(oi.getRecipeSnapshot()));
+                        if (!rt.isEmpty()) {
+                            recipeTextByItemId.put(oi.getId(), rt);
+                        }
+                    }
+                }
+            }
+        }
         Map<Long, String> names = new HashMap<>();
         return success(records.stream().map(r -> {
             boolean settle = BarSettleService.isSettle(r);
@@ -602,7 +617,14 @@ public class BarOrderController {
             vo.setReopenBlockReason(blockWhy);
             vo.setLines(r.getItems() == null ? List.of() : r.getItems().stream()
                     .filter(i -> i.getKind() == null || i.getKind() != BarOrderItemDO.KIND_IN_SET)
-                    .map(i -> { ClosedLine l = new ClosedLine(); l.setName(i.getProductName()); l.setQuantity(i.getChargeQty()); l.setAmount(i.getAmount()); return l; })
+                    .map(i -> {
+                        ClosedLine l = new ClosedLine();
+                        l.setName(i.getProductName());
+                        l.setQuantity(i.getChargeQty());
+                        l.setAmount(i.getAmount());
+                        l.setRecipeText(i.getItemId() == null ? null : recipeTextByItemId.get(i.getItemId()));
+                        return l;
+                    })
                     .toList());
             return vo;
         }).toList());
@@ -742,6 +764,7 @@ public class BarOrderController {
         l.setName(it.getProductName());
         l.setProductName(it.getProductName());
         l.setSpecText(it.getSpecText());
+        l.setRecipeText(it.getRecipeText());
         l.setUnitPrice(it.getUnitPrice());
         l.setQuantity(quantity);
         l.setAmount(Math.multiplyExact(it.getUnitPrice() == null ? 0 : it.getUnitPrice(), quantity));
@@ -955,7 +978,10 @@ public class BarOrderController {
         String mcCode = memberCoupons.get(item.getId());
         vo.setMemberCoupon(mcCode != null);
         vo.setMemberCouponCode(mcCode);
-        vo.setRecipeSnaps(cn.iocoder.yudao.module.bar.service.BarRecipeService.parseSnapshot(item.getRecipeSnapshot()));
+        List<cn.iocoder.yudao.module.bar.service.BarRecipeService.RecipeSnap> snaps =
+                cn.iocoder.yudao.module.bar.service.BarRecipeService.parseSnapshot(item.getRecipeSnapshot());
+        vo.setRecipeSnaps(snaps);
+        vo.setRecipeText(recipeTextOf(snaps));
         // 0.6.7 开台例送的那一行：单价 0、整行算送的；靠这两栏跟员工手动送的分开
         vo.setOpenGift(Boolean.TRUE.equals(item.getOpenGift()));
         vo.setGiftSource(Boolean.TRUE.equals(item.getOpenGift()) ? cn.iocoder.yudao.module.bar.service.BarOpenGiftService.SOURCE : null);
@@ -1416,6 +1442,8 @@ public class BarOrderController {
         private String name;
         private String productName;
         private String specText;
+        /** 1.0.9 #11：下单所选做法文案（如 "少冰 · +Shot +¥20"） */
+        private String recipeText;
         private Integer unitPrice;
         /** 几份 */
         private Integer quantity;
@@ -1504,6 +1532,28 @@ public class BarOrderController {
         private String name;
         private Integer quantity;
         private Integer amount;
+        /** 1.0.9 #11：下单所选做法文案 */
+        private String recipeText;
+    }
+
+    private static String recipeTextOf(List<cn.iocoder.yudao.module.bar.service.BarRecipeService.RecipeSnap> snaps) {
+        if (snaps == null || snaps.isEmpty()) {
+            return "";
+        }
+        List<String> parts = new ArrayList<>();
+        for (cn.iocoder.yudao.module.bar.service.BarRecipeService.RecipeSnap rs : snaps) {
+            if (rs == null || rs.getOptionName() == null || rs.getOptionName().isBlank()) {
+                continue;
+            }
+            int extra = rs.getExtraPrice() == null ? 0 : rs.getExtraPrice();
+            if (extra > 0) {
+                String y = (extra % 100 == 0) ? String.valueOf(extra / 100) : String.format(java.util.Locale.ROOT, "%.2f", extra / 100.0).replaceAll("0+$", "").replaceAll("\\.$", "");
+                parts.add(rs.getOptionName().trim() + " +¥" + y);
+            } else {
+                parts.add(rs.getOptionName().trim());
+            }
+        }
+        return String.join(" · ", parts);
     }
 
     /** 某个营业日的退单、赠送、退款明细，晚的在前 */
@@ -1649,6 +1699,8 @@ public class BarOrderController {
         private Integer recipeExtraUnit;
         /** 1.0.5 Batch 3：下单做法不可变快照列表 */
         private List<cn.iocoder.yudao.module.bar.service.BarRecipeService.RecipeSnap> recipeSnaps;
+        /** 1.0.9 #11：下单所选做法汇总文案 */
+        private String recipeText;
         /** 点了几份。套餐里的杯 = 每份几杯 × 点了几份套餐 */
         private Integer quantity;
         /** 退掉了几份 */

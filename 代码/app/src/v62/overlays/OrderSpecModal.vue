@@ -12,10 +12,20 @@ const state = coreState as any
 const tmp = coreTmp as any
 
 const m = computed<any>(() => state.menu.find((x: any) => x.id === props.menuId))
-const picUrl = computed(() => {
-  const raw = m.value && (m.value.picUrl || m.value.image || '')
-  return raw ? img(raw) : ''
+const picUrls = computed<string[]>(() => {
+  if (!m.value) return []
+  const arr: string[] = Array.isArray(m.value.picUrls) && m.value.picUrls.length
+    ? m.value.picUrls.map((u: string) => (u ? img(u) : '')).filter(Boolean)
+    : []
+  if (arr.length) return arr
+  const raw = m.value.picUrl || m.value.image || ''
+  return raw ? [img(raw)] : []
 })
+const picUrl = computed(() => picUrls.value[0] || '')
+const heroIdx = ref<number>(0)
+function onHeroChange(e: any) {
+  heroIdx.value = Number(e && e.detail && e.detail.current) || 0
+}
 const artClass = computed(() => {
   const k = m.value && m.value.tone ? (Number(m.value.tone) % 5) : 0
   if (k === 1) return 'k63-ord-art-1'
@@ -149,6 +159,7 @@ initComboPicks()
 
 const qtyText = ref<string>(String(Math.max(1, Number(tmp.specQty) || 1)))
 watch(() => props.menuId, () => {
+  heroIdx.value = 0
   qtyText.value = String(Math.max(1, Number(tmp.specQty) || 1))
   initDefaultRecipes()
   initComboPicks()
@@ -275,8 +286,8 @@ function confirmAdd() {
 <template>
   <view v-if="m" class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
     <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @click="closeOverlay()"></view>
-    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3.5">
-      <view class="flex items-center justify-between gap-2">
+    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 flex flex-col overflow-hidden" style="height:82vh;gap:12px;">
+      <view class="flex items-center justify-between gap-2 shrink-0">
         <view class="min-w-0">
           <view class="font-serif-bar text-base text-[#F3F4F8] truncate">{{ m.name }}</view>
           <view v-if="m.desc" class="text-[11px] text-[#8E93A4] mt-0.5 truncate">{{ m.desc }}</view>
@@ -284,18 +295,37 @@ function confirmAdd() {
         <view class="k63-op-close" @click="closeOverlay()">✕</view>
       </view>
 
-      <!-- 商品图片展示（替代原来的「下单先挂起」） -->
-      <view class="k63-spec-hero" :class="artClass">
-        <image v-if="picUrl" :src="picUrl" mode="aspectFill" class="k63-ord-img" />
+      <!-- 1.0.9 #6：多图滑动轮播 + 展开详情图片严格 aspectFit 保持原比例不裁切 -->
+      <view class="k63-spec-hero shrink-0 relative" :class="artClass" style="background:#0B0B10;">
+        <swiper
+          v-if="picUrls.length > 1"
+          class="k63-ord-img"
+          :current="heroIdx"
+          circular
+          indicator-dots
+          indicator-color="rgba(255,255,255,0.28)"
+          indicator-active-color="#CFD6E6"
+          @change="onHeroChange"
+        >
+          <swiper-item v-for="(u, i) in picUrls" :key="i">
+            <image :src="u" mode="aspectFit" class="k63-ord-img" />
+          </swiper-item>
+        </swiper>
+        <image v-else-if="picUrl" :src="picUrl" mode="aspectFit" class="k63-ord-img" />
         <template v-else>
           <view class="k63-ord-art-emblem">
             <text class="k63-ord-art-ch">{{ m.name ? m.name.slice(0, 1) : '酒' }}</text>
           </view>
           <text class="k63-ord-art-en font-mono-num">{{ m.en ? String(m.en).slice(0, 14).toUpperCase() : 'SIGNATURE' }}</text>
         </template>
+        <view
+          v-if="picUrls.length > 1"
+          class="font-mono-num text-[10px] text-[#F4F6FA] px-2 py-0.5 rounded-full"
+          style="position:absolute;right:10px;bottom:10px;background:rgba(0,0,0,0.58);"
+        >{{ heroIdx + 1 }} / {{ picUrls.length }}</view>
       </view>
 
-      <scroll-view scroll-y enhanced :show-scrollbar="false" style="max-height:46vh;" class="no-scrollbar">
+      <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 no-scrollbar" style="height:0;min-height:0;">
         <view class="space-y-3">
           <!-- 1.0.5 Batch 4B：店内商品套餐固定摘要 + 换品组 -->
           <template v-if="isCombo">

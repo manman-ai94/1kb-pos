@@ -446,6 +446,31 @@ export async function shopToggleSoldOut(m: any) {
     refreshMenu().catch(() => {})
   } catch (e) { fail(e); loadShopMenu() } finally { live.busy = false }
 }
+/** 1.0.9 #2：商品/套餐弹窗内随手新增分类（带后台管理权限校验 + 去重，创建后立即刷新分类并返回新 ID，不丢已填表单） */
+export async function shopCreateCategory(rawName: string): Promise<number | null> {
+  if (!shopCan()) { showToast('仅店主/店长可新增分类', true); return null }
+  if (live.busy) return null
+  const name = String(rawName || '').trim()
+  if (!name) { showToast('请输入分类名称', true); return null }
+  if (name.length > 24) { showToast('分类名称最多 24 个字', true); return null }
+  const s = box()
+  const dup = (s.cats || []).find((c: any) => String(c.name || '').trim() === name)
+  if (dup) { showToast(`已切换到现有分类「${name}」`); return Number(dup.id) }
+  live.busy = true
+  try {
+    const newId = await Api.createShopCategory({ name, sort: (s.cats || []).length + 1 })
+    const id = Number(newId)
+    if (newId == null || !Number.isFinite(id) || id <= 0) {
+      showToast('新增分类失败，请重试', true)
+      return null
+    }
+    const cats = await Api.getCategories()
+    s.cats = cats.map((c: any) => ({ id: c.id, name: c.name }))
+    refreshMenu().catch(() => {})
+    showToast(`已新增分类「${name}」`)
+    return id
+  } catch (e) { fail(e); return null } finally { live.busy = false }
+}
 /** 1.0.5 Batch 1 上新酒、改酒（支持多规格 SKU、配图、出品档口、存酒类型/天数、售卖/业绩/低消/限卡开关） */
 export async function shopSaveDrink(f: {
   id?: number
