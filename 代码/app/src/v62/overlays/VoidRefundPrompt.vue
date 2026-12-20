@@ -171,10 +171,13 @@ function submit() {
           splits.push({ paymentId: row.id, amount: Math.round(n * 100) })
         }
       }
-      if (splits.length > 0 && splitSumYuan.value > paidRefundYuan.value + 0.001) {
+      if (splits.length === 0) {
+        return showToast('请至少填写一个渠道的退款金额', true)
+      }
+      if (splitSumYuan.value > paidRefundYuan.value + 0.001) {
         return showToast(`填写退款合计 ${fmt(splitSumYuan.value)} 超过退品金额 ${fmt(paidRefundYuan.value)}`, true)
       }
-      if (splits.length) customSplits = splits
+      customSplits = splits
     }
     opts = { autoRefund: true, refundSplits: customSplits }
     // 0.9.5 #15 二次确认弹窗，防手滑直接原路退款

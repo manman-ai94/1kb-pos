@@ -6,7 +6,7 @@ defineOptions({ options: { virtualHost: true } })
 // - 结账页打钩团购点验券：锁定 targetItem 直接抵扣，不重复挂单
 // - 结账页未打钩点验券：扫码或确认时若本桌有已点待验券团购商品，弹窗询问是否抵扣该已点团购商品
 import { computed, onMounted, ref } from 'vue'
-import { state as coreState, fmt, showToast, closeOverlay } from '../core'
+import { state as coreState, fmt, showToast, closeOverlay, activeSubBill } from '../core'
 import { renderTableDetailSheet, scanVerifyGrouponNow } from '../logic/tables'
 import { live, memberCouponsByPhone, loadPay } from '../live'
 
@@ -112,7 +112,7 @@ async function finishVerify(clean: string, gid?: any, targetItemId?: any) {
     // 0.9.6 P1-4：若从「未结·待核券」按单分账入口进入且抵扣完已无待付单品，自动退出 splitMode 以便直接 ¥0 结清退回
     if (state.checkout.splitMode) {
       const t = state.tables.find((x: any) => x.id === props.tid)
-      const sb = t && t.subBills[state.activeSubBillIdx]
+      const sb = activeSubBill(t)
       const sel = state.checkout.splitSelected || []
       const hasNormalLeft = !!(sb && sb.items.some((i: any) => sel.includes(i.uid) && !i.isGroupPkg && !i.gifted && !i.paidOnline && !i.voided))
       if (!hasNormalLeft) {

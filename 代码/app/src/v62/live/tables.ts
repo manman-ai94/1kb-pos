@@ -3,7 +3,7 @@ import * as Api from '@/api/bar'
 import { me, sessionGen } from '@/utils/session'
 import { playNewOrderChime } from '@/utils/devicePrefs'
 import { ridKeeper } from '@/utils/rid'
-import { state, ui, tmp, fmt, showToast, closeOverlay, openOverlay } from '../core'
+import { state, ui, tmp, fmt, showToast, closeOverlay, openOverlay, activeSubBill } from '../core'
 import { K, METHOD, fail, fen, hhmm, live, md, notYet, ord, yuan } from './shared'
 import { refreshBoard } from './board'
 import { refreshLockers } from './wake'
@@ -618,7 +618,7 @@ export async function confirmBatchVoidOrRefund(
 ) {
   if (live.busy || !itemUids || !itemUids.length) return
   const t: any = state.tables.find((x: any) => x.id === state.activeTableId)
-  const sb = t && t.subBills[state.activeSubBillIdx]
+  const sb = activeSubBill(t)
   if (!sb) return
   const targets = itemUids
     .map((u) => sb.items.find((i: any) => i.uid === u))
@@ -953,7 +953,7 @@ export async function cancelActiveTable() {
 // ---------- 桌台详情里对一样酒做的事 ----------
 export const activeItem = (itemUid: string) => {
   const t: any = state.tables.find((x: any) => x.id === state.activeTableId)
-  const sb = t && t.subBills[state.activeSubBillIdx]
+  const sb = activeSubBill(t)
   const it = sb && sb.items.find((i: any) => i.uid === itemUid)
   // "取存酒"那一行不是单上的酒：对它做不了再来一杯、退品这些事，喝完到酒柜黑卡上登记
   if (it && it._wine) { showToast('这是存酒：喝完剩多少，到「工作台 → 存酒管理」里登记', true); return { t, it: null } }

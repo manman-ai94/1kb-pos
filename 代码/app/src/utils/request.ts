@@ -146,10 +146,16 @@ async function doRefresh(gen: number): Promise<boolean> {
  * - 别的业务错误（后端回了错误码）：权限、开通情况可能变了，"我是谁"过一会儿重取
  * gen：发请求时是第几个登录的人；path：接口地址（认出是不是"我是谁"自己）；withAuth：是不是带了登录凭证
  */
+const sessionClearedHooks: (() => void)[] = []
+export function onSessionCleared(fn: () => void) {
+  if (!sessionClearedHooks.includes(fn)) sessionClearedHooks.push(fn)
+}
+
 export function unwrap<T>(json: any, path: string, gen: number, withAuth = true): T {
   if (withAuth && json?.code === 401) {
     if (gen === sessionGen()) {
       clearSession()
+      sessionClearedHooks.forEach((fn) => { try { fn() } catch (_) {} })
       uni.reLaunch({ url: '/pages/login/index' })
     }
     throw new ApiError(401, '请重新登录')

@@ -101,7 +101,7 @@ test('模块默认没开；建、改、删只有店主能做；填错的存不�
   ok(await post(A, '/bar/promo/update', { id: promo.nine, name: '熟客 9 折', type: 1, rate: 88, days: [6, 5] }), '改')
   all = await list(A)
   assert.deepEqual([all[1].ruleText, all[1].timeText, all[1].days], ['8.8 折', '周五、周六', [5, 6]])
-  ok(await post(A, '/bar/promo/update', { id: promo.nine, ...nine }), '改回来')
+  ok(await post(A, '/bar/promo/update', { id: promo.nine, ...nine, days: [] }), '改回来')
   fail(await post(zhou, '/bar/promo/update', { id: promo.nine, ...nine }), '员工不能改')
   fail(await post(A, '/bar/promo/update', { id: promo.nine, ...nine, name: '欢乐时光' }), '改成重名的不行')
   // 结账时能选的：启用着的都列出来（时段不看现在：过了时段照样能点，只给时段里下单的那几轮打折）。不带单号没有状态

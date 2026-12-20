@@ -4,7 +4,7 @@
 // 那一段 HTML 在 overlays/ 里同名的 .vue 里。
 import * as L from '../live'
 import { live } from '../live'
-import { state, ui, tmp, uid, fmt, showToast, openOverlay, closeOverlay, adjustRevenue, unlinkPartnerSafely } from '../core'
+import { state, ui, tmp, uid, fmt, showToast, openOverlay, closeOverlay, adjustRevenue, unlinkPartnerSafely, activeSubBill } from '../core'
 import { startOrdering } from './ordering'
 import { openLockerCardModal } from './lockers'
 import { buildStaffChoices, loadOpenTypeDefaults, resolveDefaultStaffForType } from './staffSearch'
@@ -419,7 +419,8 @@ export function finishAlreadyPaidSubBill() {
   if (live.on) return L.finishAlreadyPaidSubBill();
   const t = state.tables.find(x => x.id === state.activeTableId);
   if (t.subBills.length > 1) {
-    const label = t.subBills[state.activeSubBillIdx].label;
+    const sbCur = activeSubBill(t);
+    const label = sbCur ? sbCur.label : '子单';
     t.subBills.splice(state.activeSubBillIdx, 1);
     state.activeSubBillIdx = 0;
     showToast(`${t.id} · ${label} 已付清结束（其余搭台继续在座）`);
@@ -447,7 +448,8 @@ export function reorderOneMore(itemUid) {
   if (live.on) return L.reorderOneMore(itemUid);
   const t = state.tables.find(x => x.id === state.activeTableId);
   if (t.status === 'claim') claimTableResponsibility(t.id);
-  const sb = t.subBills[state.activeSubBillIdx];
+  const sb = activeSubBill(t);
+  if (!sb) return;
   const orig = sb.items.find(i => i.uid === itemUid);
   if (!orig) return;
   sb.items.unshift({ ...orig, uid: uid(), qty: 1, paidOnline: false, gifted: false, state: 'served', rushed: false, spec: orig.spec.replace(' · 客人扫码', '') + ' · 续杯' });
@@ -459,7 +461,8 @@ export function reorderOneMore(itemUid) {
 export function fireHeldItem(itemUid) {
   if (live.on) return L.fireHeldItem(itemUid);
   const t = state.tables.find(x => x.id === state.activeTableId);
-  const it = t.subBills[state.activeSubBillIdx].items.find(i => i.uid === itemUid);
+  const sb = activeSubBill(t);
+  const it = sb && sb.items.find(i => i.uid === itemUid);
   if (it) { it.state = 'served'; showToast(`已叫起出品：${it.name}`); }
   state.selectedItemUid = null; renderTableDetailSheet();
 }
@@ -467,7 +470,8 @@ export function fireHeldItem(itemUid) {
 export function rushItem(itemUid) {
   if (live.on) return L.rushItem(itemUid);
   const t = state.tables.find(x => x.id === state.activeTableId);
-  const it = t.subBills[state.activeSubBillIdx].items.find(i => i.uid === itemUid);
+  const sb = activeSubBill(t);
+  const it = sb && sb.items.find(i => i.uid === itemUid);
   if (it) { it.rushed = true; showToast(`已重打加急催单票：${it.name}`, true); }
   state.selectedItemUid = null; renderTableDetailSheet();
 }
@@ -475,7 +479,8 @@ export function rushItem(itemUid) {
 export function giftItem(itemUid) {
   if (live.on) return L.giftItem(itemUid);
   const t = state.tables.find(x => x.id === state.activeTableId);
-  const it = t.subBills[state.activeSubBillIdx].items.find(i => i.uid === itemUid);
+  const sb = activeSubBill(t);
+  const it = sb && sb.items.find(i => i.uid === itemUid);
   if (!it) return;
   const cost = it.price * it.qty;
   const remain = state.shift.giftQuotaTotal - state.shift.giftQuotaUsed;
@@ -494,7 +499,7 @@ export function giftItems(itemUids) {
   if (!Array.isArray(itemUids) || !itemUids.length) return;
   if (live.on) return L.giftItems(itemUids);
   const t = state.tables.find(x => x.id === state.activeTableId);
-  const sb = t && t.subBills[state.activeSubBillIdx];
+  const sb = activeSubBill(t);
   if (!sb) return;
   const set = new Set(itemUids);
   const targets = sb.items.filter(i => set.has(i.uid) && !i.gifted && !i.paidOnline && !i.isGroupPkg && !i.voided && !i.pendingVoid && !i._wine);
@@ -535,7 +540,7 @@ export function confirmBatchVoidOrRefund(itemUids, reason, opts?: any) {
   if (!Array.isArray(itemUids) || !itemUids.length) return;
   if (live.on) return L.confirmBatchVoidOrRefund(itemUids, reason, opts);
   const t = state.tables.find(x => x.id === state.activeTableId);
-  const sb = t && t.subBills[state.activeSubBillIdx];
+  const sb = activeSubBill(t);
   if (!sb) return;
   const set = new Set(itemUids);
   const direct = canVoidDirect();
@@ -602,7 +607,7 @@ export function reviewVoidItem(it, approve) {
   if (!canVoidDirect()) return showToast('需要管理员或具备退品权限的人员审批', true);
   if (live.on) return L.reviewVoidItem(it.pendingVoidRequestId, approve, !!(it.isGroupPkg && it.paidOnline));
   const t = state.tables.find(x => x.id === state.activeTableId);
-  const sb = t && t.subBills[state.activeSubBillIdx];
+  const sb = activeSubBill(t);
   if (!approve) {
     it.pendingVoid = false;
     it.pendingVoidRequestId = null;
@@ -803,7 +808,7 @@ export async function commitReopenTable(candidate, tid) {
 export function declineCrossTableGift(itemUid) {
   if (live.on) return L.declineCrossTableGift(itemUid);
   const t = state.tables.find(x => x.id === state.activeTableId);
-  const sb = t?.subBills[state.activeSubBillIdx];
+  const sb = activeSubBill(t);
   if (!sb) return;
   const idx = sb.items.findIndex(i => i.uid === itemUid);
   if (idx === -1) return;
@@ -842,7 +847,7 @@ export function transferOrderBatch(srcTid, batchId, batchNo, orderNo5, targetId,
   const src = state.tables.find(x => x.id === srcTid);
   const dst = state.tables.find(x => x.id === targetId);
   if (!src || !dst) return;
-  const sb = src.subBills && src.subBills[state.activeSubBillIdx];
+  const sb = activeSubBill(src);
   if (!sb) return;
   const matchFn = (it) => {
     if (it._wine || (it.name && String(it.name).startsWith('取存酒'))) return false;

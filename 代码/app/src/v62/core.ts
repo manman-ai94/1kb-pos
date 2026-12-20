@@ -254,6 +254,13 @@ export function adjustRevenue(channel, delta, orderDelta = 0) {
     if (d.team && d.team.length) { d.team[0].amt = Math.max(0, d.team[0].amt + delta); d.team[0].orders = Math.max(0, d.team[0].orders + orderDelta); }
   });
 }
+export function activeSubBill(t) {
+  const list = t && Array.isArray(t.subBills) ? t.subBills : []
+  if (!list.length) return null
+  const idx = Number(state.activeSubBillIdx) || 0
+  return idx >= 0 && idx < list.length ? list[idx] : list[0]
+}
+
 export function tableTotalSpend(t) {
   if (t._live) return t._total || 0; // 真数据：合计用后端算的（见 live.ts）
   return t.subBills.reduce((s, sb) => s + sb.items.reduce((a, it) => a + (it.gifted || it.voided ? 0 : it.price * it.qty), 0), 0);

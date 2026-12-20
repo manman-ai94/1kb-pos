@@ -3,25 +3,37 @@
 defineOptions({ options: { virtualHost: true } })
 // 6.2 结账页的白底收款码：照 Gemini 原型 openWhiteQrPaymentModal() 里 renderOverlay 的那一段原样搬的。
 // 原型靠 window._redrawQr 自己重画自己；这里选的是微信还是支付宝放在 tmp.qrChannel / tmp.qrKey，改了页面自己变。
+import { computed } from 'vue'
 import { tmp as coreTmp, fmt, closeOverlay } from '../core'
 import { confirmQrPayment } from '../logic/checkout'
-import { live, cancelPendingMixedScan } from '../live'
+import { live, cancelPendingMixedScan, cancelPendingScanById, isFakePayEnabled, refreshQrStatus } from '../live'
 
-defineProps<{ due: number; tableId: string }>()
+const props = defineProps<{ due: number; tableId: string }>()
 const tmp = coreTmp as any
+const fakePayOn = computed(() => !live.on || isFakePayEnabled())
 
 function onCloseQr() {
+  if (live.busy) return
+  const splitPid = live.on && tmp.pendingSplitQr && tmp.pendingSplitQr.paymentId ? Number(tmp.pendingSplitQr.paymentId) : 0
+  const cashPid = live.on && tmp.pendingCashCall && tmp.pendingCashCall.paymentId ? Number(tmp.pendingCashCall.paymentId) : 0
   // 0.9.3 #8 没有现金权限的组合付：客人没扫就关了码，什么都不推、什么都不记
   tmp.pendingCashCall = null
+  tmp.pendingSplitQr = null
   if (live.on && tmp.pendingMixedScan) {
     cancelPendingMixedScan()
     return
   }
   closeOverlay()
+  if (splitPid > 0) cancelPendingScanById(splitPid)
+  else if (cashPid > 0) cancelPendingScanById(cashPid)
+}
+
+async function onConfirmQr() {
+  await confirmQrPayment(tmp.qrChannel, tmp.qrKey, props.due)
 }
 
 function pickChannel(label: string, key: 'wx' | 'ali') {
-  if (live.on && tmp.pendingMixedScan) return
+  if (live.on && (tmp.pendingMixedScan || (tmp.pendingSplitQr && tmp.pendingSplitQr.paymentId) || (tmp.pendingCashCall && tmp.pendingCashCall.paymentId))) return
   tmp.qrChannel = label
   tmp.qrKey = key
   if (tmp.pendingCashCall) { tmp.pendingCashCall.chKey = key; tmp.pendingCashCall.chLabel = key === 'ali' ? '支付宝' : '微信' }
@@ -52,7 +64,11 @@ const qrCells = Array.from({ length: 49 }, (_, i) => QR_ON.includes(i))
       <view class="w-44 h-44 mx-auto p-3 rounded-2xl border-2 border-[#111115] bg-white grid grid-cols-7 gap-1">
         <view v-for="(on, i) in qrCells" :key="i" class="rounded-[1px]" :class="on ? 'bg-[#111115]' : 'bg-transparent'"></view>
       </view>
-      <view class="as-btn w-full py-3 rounded-full bg-[#C4253D] text-white text-xs font-semibold text-center" @click="confirmQrPayment(tmp.qrChannel, tmp.qrKey, due); if (!tmp.pendingMixedScan) closeOverlay()">模拟客人已扫码到账</view>
+      <view v-if="fakePayOn" class="as-btn w-full py-3 rounded-full bg-[#C4253D] text-white text-xs font-semibold text-center" @click="onConfirmQr()">模拟客人已扫码到账</view>
+      <view v-else class="space-y-2">
+        <view class="text-center text-[10.5px] text-[#525668]">等待客人扫码支付 · 到账后自动回写</view>
+        <view class="as-btn w-full py-3 rounded-full bg-[#111115] text-white text-xs font-semibold text-center" @click="refreshQrStatus()">刷新查看到账状态</view>
+      </view>
     </view>
   </view>
 </template>

@@ -2,10 +2,10 @@
 import * as Api from '@/api/bar'
 import { me } from '@/utils/session'
 import { ridKeeper } from '@/utils/rid'
-import { state, tmp, fmt, showToast, closeOverlay, openOverlay } from '../core'
+import { state, tmp, fmt, showToast, closeOverlay, openOverlay, activeSubBill } from '../core'
 import { K, LABEL, METHOD, fail, fen, hhmmOn, live, yuan } from './shared'
 import { refreshTables } from './tables'
-import { P, afterMoney, checkoutLost, collect, collectFor, leaveLostCheckout, linkRid, loadPay, overDeposit, payRid, syncCheckoutAfterFail } from './orders'
+import { P, afterMoney, checkoutLost, collect, collectFor, isFakePayEnabled, leaveLostCheckout, linkRid, loadPay, overDeposit, payRid, syncCheckoutAfterFail } from './orders'
 import { loadTeamRank, refreshBoard } from './board'
 
 // ---------- 0.6.1 会员储值（界面在 overlays/MemberSheet.vue、logic/member63.ts）----------
@@ -183,7 +183,7 @@ export async function memberCouponsByPhone(phone: string) {
 /** 0.8.0 #14 判断是否按“不默认清台留桌（按品标已付，变消费红卡可续单）”路径付款 */
 function unpaidNormalItemIds(tid: string, splitOnly: boolean): number[] {
   const t: any = state.tables.find((x: any) => x.id === tid)
-  const sb = t && t.subBills[state.activeSubBillIdx]
+  const sb = activeSubBill(t)
   if (!sb) return []
   return (sb.items || [])
     .filter((i: any) => {
@@ -200,14 +200,14 @@ function shouldKeepOpenMarkPaid(tid: string): boolean {
   if (!P.info) return false
   if ((P.info.minDiff || 0) > 0 || (P.info.deposit || 0) > 0 || (P.info.setDue || 0) > 0) return false
   const t: any = state.tables.find((x: any) => x.id === tid)
-  const sb = t && t.subBills[state.activeSubBillIdx]
+  const sb = activeSubBill(t)
   if (sb && (sb.partialPaid || 0) > 0) return false
   return unpaidNormalItemIds(tid, false).length > 0
 }
 
 function hasForbiddenUnpaidItem(tid: string): boolean {
   const t: any = state.tables.find((x: any) => x.id === tid)
-  const sb = t && t.subBills[state.activeSubBillIdx]
+  const sb = activeSubBill(t)
   if (!sb) return false
   return (sb.items || []).some((i: any) => !i.gifted && !i.paidOnline && !i.isGroupPkg && !i.voided && Number(i._memberPayPolicy || 0) === 3)
 }
@@ -273,8 +273,10 @@ export async function payCashPlusChannel(cashYuan: number, chLabel: string, chKe
     live.busy = true
     try {
       const otherMethod = METHOD[chKey]
-      const r = await Api.payItemsMixed(P.orderId, keepOpenIds, fen(cashYuan), otherMethod, splitRid.get())
-      splitRid.done()
+      const cashFen = fen(cashYuan)
+      const sig = `mix:${P.orderId}:${otherMethod}:${cashFen}:${keepOpenIds.join(',')}`
+      const r = await Api.payItemsMixed(P.orderId, keepOpenIds, cashFen, otherMethod, mixedSplitRid.get(sig))
+      mixedSplitRid.done()
       const scanYuan = yuan(r.scanAmount)
       ;(tmp as any).pendingMixedScan = { paymentId: r.scanPaymentId, method: otherMethod, tid, cashYuan, scanYuan, chLabel }
       ;(tmp as any).qrChannel = chKey === 'ali' ? '支付宝' : '微信支付'
@@ -284,7 +286,7 @@ export async function payCashPlusChannel(cashYuan: number, chLabel: string, chKe
       openOverlay('WhiteQrPaymentModal', { due: scanYuan, tableId: tid })
       showToast(`现金 ${fmt(cashYuan)} 已入账，请客人扫码付余款 ${fmt(scanYuan)}`)
     } catch (e: any) {
-      if (e && e.code === Api.REQUEST_ID_REUSED) splitRid.done()
+      if (e && e.code === Api.REQUEST_ID_REUSED) mixedSplitRid.done()
       fail(e)
       syncCheckoutAfterFail()
     } finally { live.busy = false }
@@ -395,19 +397,24 @@ export const cashCallRid = ridKeeper()
 export async function confirmScanThenCallCash() {
   const pc = (tmp as any).pendingCashCall
   if (!pc || live.busy) return
-  ;(tmp as any).pendingCashCall = null
+  if (!isFakePayEnabled()) {
+    return showToast('正式通道请等待客人扫码到账后刷新状态', true)
+  }
   live.busy = true
   let scanDone = false
   try {
     const method = METHOD[pc.chKey]
-    const id = await Api.pay(pc.orderId, method, fen(pc.scanYuan), false, cashCallRid.get())
-    cashCallRid.done()
+    const scanFen = fen(pc.scanYuan)
+    const id = pc.paymentId || await Api.pay(pc.orderId, method, scanFen, false, cashCallRid.get(`cashcall:${pc.orderId}:${method}:${scanFen}`))
+    pc.paymentId = id
     await Api.fakeConfirm(id, method)
+    cashCallRid.done()
     scanDone = true
     // 推之前再看一眼：扫码到账后这张单还差多少（客人中途加酒、退品，以后端为准；吧台确认时还会按最新的数再核一遍）
     await loadPay()
     const left = P.info && P.info.orderId === pc.orderId ? Math.max(0, yuan(P.info.normalDue)) : pc.cashYuan
     if (left > 0) await Api.callCashier(pc.orderId, fen(left))
+    ;(tmp as any).pendingCashCall = null
     await refreshTables()
     closeOverlay()
     ;(state as any).subScreen = null
@@ -415,8 +422,10 @@ export async function confirmScanThenCallCash() {
     showToast(left > 0 ? `${pc.tid} ${pc.chLabel} ${fmt(pc.scanYuan)} 已到账 · 剩余现金 ${fmt(left)} 已推给吧台收` : `${pc.tid} ${pc.chLabel} ${fmt(pc.scanYuan)} 已到账，这张单已不差钱`)
   } catch (e: any) {
     if (e && e.code === Api.REQUEST_ID_REUSED) cashCallRid.done()
-    if (scanDone) showToast(`${pc.chLabel} 已到账，但呼吧台没成功：请在亮码页点「客人付现金 · 呼吧台」`, true)
-    else fail(e)
+    if (scanDone) {
+      ;(tmp as any).pendingCashCall = null
+      showToast(`${pc.chLabel} 已到账，但呼吧台没成功：请在亮码页点「客人付现金 · 呼吧台」`, true)
+    } else fail(e)
     syncCheckoutAfterFail()
   } finally { live.busy = false }
 }
@@ -452,6 +461,9 @@ export function reopenPendingScan(p: any) {
   openOverlay('WhiteQrPaymentModal', { due: scanYuan, tableId: tid })
 }
 
+export const mixedSplitRid = ridKeeper()
+export const keepOpenPayRid = ridKeeper()
+export const splitQrRid = ridKeeper()
 export const splitRid = ridKeeper()
 // 按品分账：勾的那几样付掉，付完回桌台详情（还有没付的）或者结清
 export async function paySplit(label: string, ch: string) {
@@ -460,22 +472,37 @@ export async function paySplit(label: string, ch: string) {
   if (checkoutLost()) return leaveLostCheckout()
   const tid = state.activeTableId
   const t: any = state.tables.find((x: any) => x.id === tid)
-  const picked = t.subBills[state.activeSubBillIdx].items.filter((i: any) => (state.checkout.splitSelected as any[]).includes(i.uid) && !i.gifted && !i.paidOnline && !i.isGroupPkg)
+  const sb = activeSubBill(t)
+  const picked = sb ? sb.items.filter((i: any) => (state.checkout.splitSelected as any[]).includes(i.uid) && !i.gifted && !i.paidOnline && !i.isGroupPkg) : []
   if (!picked.length) return showToast('请先勾选要分账结算的酒水', true)
   live.busy = true
   try {
     const method = METHOD[ch]
-    const id = await Api.payItems(P.orderId, method, picked.map((i: any) => i._id), splitRid.get())
+    const ids = picked.map((i: any) => i._id)
+    const beforePaidFen = P.info ? Number(P.info.paid || 0) : 0
+    const id = await Api.payItems(P.orderId, method, ids, splitRid.get(`split:${P.orderId}:${method}:${ids.join(',')}`))
     splitRid.done()
+    if (method !== METHOD.cash && !isFakePayEnabled()) {
+      await loadPay()
+      await refreshTables()
+      const pRow = ((P.info && P.info.payments) || []).find((x: any) => x.id === id)
+      const scanYuan = pRow ? yuan(pRow.amount) : 0
+      ;(tmp as any).pendingMixedScan = { paymentId: id, method, tid, cashYuan: 0, scanYuan, chLabel: label }
+      ;(tmp as any).qrChannel = label
+      ;(tmp as any).qrKey = ch === 'ali' ? 'ali' : 'wx'
+      openOverlay('WhiteQrPaymentModal', { due: scanYuan, tableId: tid })
+      showToast(`已生成待付单 · 请客人扫码支付`)
+      return
+    }
     if (method !== METHOD.cash) await Api.fakeConfirm(id, method)
-    const got = picked.reduce((s: number, i: any) => s + i.price * i.qty, 0)
     state.checkout.splitMode = false; state.checkout.splitSelected = []
     await loadPay()
+    const deltaYuan = P.info ? Math.max(0, yuan(Number(P.info.paid || 0) - beforePaidFen)) : 0
     await refreshTables()
     closeOverlay()
     state.subScreen = null
     if (P.info.status === 1) { state.tab = 'tables'; showToast(`${tid} 结清成功 · ${label}`) }
-    else { state.activeTableId = tid; state.selectedItemUid = null; openOverlay('TableDetailSheet', {}); showToast(`已分账收款 ${label} ${fmt(Math.min(got, yuan(P.info.paid)))}`) }
+    else { state.activeTableId = tid; state.selectedItemUid = null; openOverlay('TableDetailSheet', {}); showToast(`已分账收款 ${label} ${fmt(deltaYuan)}`) }
   } catch (e: any) {
     if (e && e.code === Api.REQUEST_ID_REUSED) splitRid.done()
     fail(e)
@@ -495,8 +522,18 @@ export async function payNormal(label: string, ch: string, due: number) {
       live.busy = true
       try {
         const method = METHOD[ch]
-        const id = await Api.payItems(P.orderId, method, ids, splitRid.get())
-        splitRid.done()
+        const id = await Api.payItems(P.orderId, method, ids, keepOpenPayRid.get(`keep:${P.orderId}:${method}:${ids.join(',')}`))
+        keepOpenPayRid.done()
+        if (method !== METHOD.cash && !isFakePayEnabled()) {
+          await loadPay()
+          await refreshTables()
+          ;(tmp as any).pendingMixedScan = { paymentId: id, method, tid, cashYuan: 0, scanYuan: due, chLabel: label }
+          ;(tmp as any).qrChannel = label
+          ;(tmp as any).qrKey = ch === 'ali' ? 'ali' : 'wx'
+          openOverlay('WhiteQrPaymentModal', { due, tableId: tid })
+          showToast(`已生成待付单 · 请客人扫码支付 ${fmt(due)}`)
+          return
+        }
         if (method !== METHOD.cash) await Api.fakeConfirm(id, method)
         await loadPay()
         await refreshTables()
@@ -507,7 +544,7 @@ export async function payNormal(label: string, ch: string, due: number) {
         openOverlay('TableDetailSheet', {})
         showToast(`${tid} 已收款 ${label} ${fmt(due)} · 保留在座（可续单或手动清台）`)
       } catch (e: any) {
-        if (e && e.code === Api.REQUEST_ID_REUSED) splitRid.done()
+        if (e && e.code === Api.REQUEST_ID_REUSED) keepOpenPayRid.done()
         fail(e)
         syncCheckoutAfterFail()
       } finally { live.busy = false }
@@ -576,21 +613,124 @@ export async function saveUnpaidCancelMinutesNow(minutes: number) {
     return false
   } finally { live.busy = false }
 }
-// 分开收：先收一部分，落在后端这张单上
+// 分开收：先收一部分，落在后端这张单上（非现金改为弹出白底收款码，绝不绕过通道直调 fakeConfirm）
 export async function recordPartialTender(label: string, ch: string, maxDue: number) {
   if (live.busy) return
   const v = Math.min(maxDue, Math.max(0, Number((tmp as any).splitTenderVal) || 0))
-  if (v <= 0) return
+  if (v <= 0) return showToast('请输入大于 0 的收款金额', true)
+  if (state.checkout.splitMode) return showToast('按品分账模式下请先退出分账或直接按品组合收款', true)
   if (checkoutLost()) return leaveLostCheckout()
   const tid = state.activeTableId as any
+  if (ch !== 'cash') {
+    const beforePaidFen = P.info ? Number(P.info.paid || 0) : 0
+    ;(tmp as any).pendingMixedScan = null
+    ;(tmp as any).pendingCashCall = null
+    ;(tmp as any).qrChannel = ch === 'ali' ? '支付宝' : '微信支付'
+    ;(tmp as any).qrKey = ch === 'ali' ? 'ali' : 'wx'
+    if (!isFakePayEnabled()) {
+      live.busy = true
+      try {
+        const method = METHOD[ch === 'ali' ? 'ali' : 'wx']
+        const amtFen = fen(v)
+        const autoClear = !!(state as any).autoClearAfterPay
+        const id = await Api.pay(P.orderId, method, amtFen, autoClear, splitQrRid.get(`splitqr:${P.orderId}:${method}:${amtFen}`))
+        splitQrRid.done()
+        ;(tmp as any).pendingSplitQr = { tid, amountYuan: v, paymentId: id, beforePaidFen }
+        await loadPay()
+        await refreshTables()
+        openOverlay('WhiteQrPaymentModal', { due: v, tableId: tid })
+        showToast(`已生成待付单 ${fmt(v)} · 请客人扫码支付`)
+      } catch (e: any) {
+        if (e && e.code === Api.REQUEST_ID_REUSED) splitQrRid.done()
+        fail(e)
+        syncCheckoutAfterFail()
+      } finally { live.busy = false }
+      return
+    }
+    ;(tmp as any).pendingSplitQr = { tid, amountYuan: v, beforePaidFen }
+    openOverlay('WhiteQrPaymentModal', { due: v, tableId: tid })
+    return
+  }
   live.busy = true
   try {
-    await collect(ch === 'cash' ? 'cash' : 'wx', v)
+    await collect('cash', v)
     await afterMoney(tid, label, v)
   } catch (e: any) {
     if (e && e.code === Api.REQUEST_ID_REUSED) payRid.done()
     fail(e)
     syncCheckoutAfterFail()
+  } finally { live.busy = false }
+}
+
+export async function confirmSplitQr(chLabel: string, chKey: string, due: number) {
+  const sq = (tmp as any).pendingSplitQr
+  if (!sq || live.busy) return
+  if (!isFakePayEnabled()) {
+    return showToast('正式通道请等待客人扫码到账后刷新状态', true)
+  }
+  if (checkoutLost()) return leaveLostCheckout()
+  const tid = sq.tid || (state.activeTableId as any)
+  const v = Number(sq.amountYuan || due) || 0
+  if (v <= 0) {
+    ;(tmp as any).pendingSplitQr = null
+    closeOverlay()
+    return
+  }
+  live.busy = true
+  try {
+    const method = METHOD[chKey === 'ali' ? 'ali' : 'wx']
+    const amtFen = fen(v)
+    const autoClear = !!(state as any).autoClearAfterPay
+    const id = sq.paymentId || await Api.pay(P.orderId, method, amtFen, autoClear, splitQrRid.get(`splitqr:${P.orderId}:${method}:${amtFen}`))
+    sq.paymentId = id
+    await Api.fakeConfirm(id, method)
+    splitQrRid.done()
+    ;(tmp as any).pendingSplitQr = null
+    closeOverlay()
+    await afterMoney(tid, chLabel, v)
+  } catch (e: any) {
+    if (e && e.code === Api.REQUEST_ID_REUSED) splitQrRid.done()
+    fail(e)
+    syncCheckoutAfterFail()
+  } finally { live.busy = false }
+}
+
+export async function refreshQrStatus() {
+  if (!live.on || live.busy) return
+  live.busy = true
+  try {
+    await loadPay()
+    await refreshTables()
+    const payments: any[] = (P.info && P.info.payments) || []
+    const pm = (tmp as any).pendingMixedScan
+    const sq = (tmp as any).pendingSplitQr
+    const pc = (tmp as any).pendingCashCall
+    const targetPayId = (pm && pm.paymentId) || (sq && sq.paymentId) || (pc && pc.paymentId) || 0
+    const targetRow = targetPayId ? payments.find((x: any) => x.id === targetPayId) : null
+    const paidByRow = !!(targetRow && targetRow.status === 1)
+    const paidByDelta = !targetPayId && !!(sq && sq.beforePaidFen != null && P.info && Number(P.info.paid || 0) > Number(sq.beforePaidFen))
+    const settled = !!(P.info && (P.info.status === 1 || P.info.normalDue <= 0))
+    if (paidByRow || paidByDelta || settled) {
+      let pushedCash = false
+      if (pc && P.info && P.info.orderId === pc.orderId) {
+        const left = Math.max(0, yuan(P.info.normalDue))
+        if (left > 0) await Api.callCashier(pc.orderId, fen(left))
+        pushedCash = true
+      }
+      ;(tmp as any).pendingMixedScan = null
+      ;(tmp as any).pendingCashCall = null
+      ;(tmp as any).pendingSplitQr = null
+      closeOverlay()
+      if (pushedCash || (P.info && P.info.status === 1)) {
+        ;(state as any).subScreen = null
+        state.tab = 'tables'
+      }
+      showToast('已确认到账')
+    } else {
+      showToast('暂未收到到账回调，请稍后再刷新', true)
+    }
+  } catch (e: any) {
+    fail(e)
   } finally { live.busy = false }
 }
 

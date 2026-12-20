@@ -46,6 +46,7 @@ total = demo = files = 0
 has_api = False
 local_hits = []
 new_syntax = []
+dom_hits = []
 for root, _, names in os.walk(out):
     for name in names:
         p = os.path.join(root, name)
@@ -64,6 +65,11 @@ for root, _, names in os.walk(out):
             n_new = len(re.findall(r'\?\?', t)) + len(re.findall(r'\?\.(?!\d)', t))
             if n_new:
                 new_syntax.append('%s（%d 处）' % (os.path.relpath(p, out), n_new))
+            rel = os.path.relpath(p, out)
+            if rel != 'common/vendor.js':
+                n_dom = len(re.findall(r'\bdocument\.|\bnew\s+Image\s*\(', t))
+                if n_dom:
+                    dom_hits.append('%s（%d 处）' % (rel, n_dom))
 
 problems = []
 if not has_api:
@@ -75,6 +81,8 @@ if es6 != 'false':
 if new_syntax:
     problems.append('包里有开发者工具上传时不认的新写法（??、?.）：' + '、'.join(new_syntax)
                     + '。看 app/vite.config.ts 的 build.target')
+if dom_hits:
+    problems.append('小程序产物残留浏览器 DOM 写法（document. / new Image(）：' + '、'.join(dom_hits))
 if total > 2 * 1024 * 1024:
     problems.append('包超过 2 MB 了（%.2f MB）' % (total / 1024 / 1024))
 

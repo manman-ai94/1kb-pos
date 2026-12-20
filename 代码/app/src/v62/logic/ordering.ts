@@ -4,7 +4,7 @@
 import * as L from '../live'
 import { live } from '../live'
 import { me } from '@/utils/session'
-import { state, tmp, uid, showToast, openOverlay, closeOverlay } from '../core'
+import { state, tmp, uid, showToast, openOverlay, closeOverlay, activeSubBill } from '../core'
 import { claimTableResponsibility, openTableDetail } from './tables'
 import { startCheckout } from './checkout'
 import { canCash, openStaffQrPaySheet } from './tables63'
@@ -188,7 +188,9 @@ export function submitOrderDraft() {
     const m = state.menu.find(x => x.id === d.menuId);
     if (m) m.sales = (m.sales || 0) + d.qty;
   });
-  t.subBills[state.activeSubBillIdx].items.unshift(...state.orderDraft);
+  const sbOrd = activeSubBill(t);
+  if (!sbOrd) return;
+  sbOrd.items.unshift(...state.orderDraft);
   const cnt = state.orderDraft.reduce((s, d) => s + (Number(d.qty) || 1), 0);
   state.orderDraft = [];
   dropCurrentOrderDraftCache();
@@ -227,7 +229,8 @@ export async function submitAndCheckout() {
       d._unpaidOrder = true;
       d._prepayPending = true;
     });
-    t.subBills[state.activeSubBillIdx].items.unshift(...state.orderDraft);
+    const sbChk = activeSubBill(t);
+    if (sbChk) sbChk.items.unshift(...state.orderDraft);
     state.orderDraft = [];
     dropCurrentOrderDraftCache();
   }
@@ -258,7 +261,8 @@ export function submitGiftDraft() {
     price: 0,
     spec: `${d.spec || '标准'} · 赠送`,
   }));
-  t.subBills[state.activeSubBillIdx].items.unshift(...giftedItems);
+  const sbGift = activeSubBill(t);
+  if (sbGift) sbGift.items.unshift(...giftedItems);
   state.shift.giftQuotaUsed = (state.shift.giftQuotaUsed || 0) + totalVal;
   const cnt = state.orderDraft.reduce((s, d) => s + (Number(d.qty) || 1), 0);
   state.orderDraft = [];

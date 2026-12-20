@@ -3,7 +3,7 @@
 // 三块弹层的 HTML 在 overlays/SplitTenderModal.vue、WhiteQrPaymentModal.vue、CreditSignerModal.vue。
 import * as L from '../live'
 import { live } from '../live'
-import { state, tmp, uid, fmt, showToast, openOverlay, closeOverlay, adjustRevenue, tableTotalSpend } from '../core'
+import { state, tmp, uid, fmt, showToast, openOverlay, closeOverlay, adjustRevenue, tableTotalSpend, activeSubBill } from '../core'
 import { openTableDetail } from './tables'
 
 // ==================== 3. Checkout ====================
@@ -33,7 +33,7 @@ export function applyWipeAmount(amountYuan) {
 export function calcCheckoutMetrics() {
   if (live.on) return L.calcCheckoutMetrics();
   const t = state.tables.find(x => x.id === state.activeTableId);
-  const sb = t.subBills[state.activeSubBillIdx];
+  const sb = activeSubBill(t) || { items: [], partialPaid: 0 };
   const isSingleSubBill = t.subBills.length === 1;
   const linkedT = isSingleSubBill && t.linkedTo && state.checkout.includeLinked ? state.tables.find(x => x.id === t.linkedTo) : null;
   const activeItems = [...sb.items, ...(linkedT ? linkedT.subBills.flatMap(x => x.items) : [])].filter(i => !i.gifted && !i.paidOnline && !i.voided);
@@ -110,15 +110,19 @@ export function openWhiteQrPaymentModal(due, initChannel?: 'wx' | 'ali') {
   if (m.groupDue > 0) { showToast('请先核销团购套餐券', true); return; }
   tmp.pendingMixedScan = null;
   tmp.pendingCashCall = null;
+  tmp.pendingSplitQr = null;
   tmp.qrChannel = initChannel === 'ali' ? '支付宝' : '微信支付';
   tmp.qrKey = initChannel === 'ali' ? 'ali' : 'wx';
   openOverlay('WhiteQrPaymentModal', { due, tableId: m.t.id });
 }
 
-// 0.8.0 #6 白底收款码确认入口（支持普通整单/按单扫码，也支持按单组合支付的余款扫码确认）
-export function confirmQrPayment(chLabel, chKey, due) {
+// 0.8.0 #6 白底收款码确认入口（支持普通整单/按单扫码、分开收扫码与组合付余款扫码；统一由内部 await 成功后关窗）
+export async function confirmQrPayment(chLabel, chKey, due) {
   if (live.on && tmp.pendingMixedScan) {
     return L.confirmPendingMixedScan();
+  }
+  if (live.on && tmp.pendingSplitQr) {
+    return L.confirmSplitQr(chLabel, chKey, due);
   }
   // 0.9.3 #8 没有现金权限的人组合付：扫码那一部分到账后，把剩下的现金推给吧台
   if (tmp.pendingCashCall) {
@@ -128,12 +132,15 @@ export function confirmQrPayment(chLabel, chKey, due) {
     const t = state.tables.find(x => x.id === pc.tid);
     adjustRevenue(pc.chKey, pc.scanYuan, 0);
     if (t) { t.cashCall = true; t.status = 'precheck'; }
+    closeOverlay();
     state.subScreen = null;
     state.tab = 'tables';
     showToast(`${pc.tid} ${pc.chLabel} ${fmt(pc.scanYuan)} 已到账 · 剩余现金 ${fmt(pc.cashYuan)} 已推给吧台收`);
     return;
   }
-  return payNormal(chLabel, chKey, due);
+  const r = await payNormal(chLabel, chKey, due);
+  if (!live.on) closeOverlay();
+  return r;
 }
 
 // 0.9.3 #8 没有"经手现金"权限的人在结账页点现金：不收钱，推一条待收现金给吧台（金额 = 本次应付现金）

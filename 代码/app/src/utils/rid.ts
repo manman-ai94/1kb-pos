@@ -19,17 +19,26 @@ export function rid(): string {
  */
 export function ridKeeper() {
   let current = ''
+  let currentSig = ''
   return {
-    get(): string {
-      if (!current) current = rid()
+    get(sig?: string): string {
+      const nextSig = sig == null ? '' : String(sig)
+      if (!current || (nextSig && currentSig && nextSig !== currentSig)) {
+        current = rid()
+        currentSig = nextSig
+      } else if (nextSig && !currentSig) {
+        currentSig = nextSig
+      }
       return current
     },
-    fresh(): string {
+    fresh(sig?: string): string {
       current = rid()
+      currentSig = sig == null ? '' : String(sig)
       return current
     },
     done() {
       current = ''
+      currentSig = ''
     }
   }
 }

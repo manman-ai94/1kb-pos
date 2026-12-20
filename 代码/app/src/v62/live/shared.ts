@@ -1,6 +1,7 @@
 // 【v62 真数据层 · 共用】真数据开关（live）、后端编号的对照（K）、几个小工具（yuan、hhmm、fail……）、回到演示数据。别的几块都从这里拿。
 import { reactive } from 'vue'
 import { me } from '@/utils/session'
+import { onSessionCleared } from '@/utils/request'
 import { state, tmp, showToast, closeOverlay } from '../core'
 
 // 6.2 接真数据的那一层。原型的界面（views、overlays）只认 core.ts 里 state 的那个形状；
@@ -73,6 +74,17 @@ export function leaveLive() {
   ;(tmp as any).returnToWorkClearBoard = null
   ;(tmp as any).returnToOrders = null
   ;(tmp as any).activeLockerCard = null
+  ;(tmp as any).blindCashInput = ''
+  ;(tmp as any).pendingCashCall = null
+  ;(tmp as any).pendingMixedScan = null
+  ;(tmp as any).pendingSplitQr = null
+  ;(tmp as any).splitTenderVal = ''
+  ;(tmp as any).qrChannel = ''
+  ;(tmp as any).qrKey = ''
+  ;(tmp as any).nlPhone = ''
+  ;(tmp as any).nlGuest = ''
+  ;(tmp as any).nlItems = []
+  ;(tmp as any).nlWine = ''
   ;(state as any).clearBoardClearable = null
   if (!live.on) return
   live.on = false
@@ -83,3 +95,4 @@ export function leaveLive() {
   Object.assign(state, o)
   closeOverlay()
 }
+onSessionCleared(leaveLive)

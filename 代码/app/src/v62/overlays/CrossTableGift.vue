@@ -31,6 +31,7 @@ const neighbors = computed<any[]>(() => state.tables.filter((t: any) => (t.statu
 const giftMenu = computed<any[]>(() => state.menu.filter((m: any) => !m.isGroupPkg && !m.isCombo && !m.isBottle && !m.soldOut && m.cat !== '小食' && !hasReqNoDefault(m)))
 const f = computed(() => state.crossGiftForm)
 const chosenDrink = computed(() => giftMenu.value.find((m) => m.id === f.value.drinkId) || giftMenu.value[0])
+const canSubmit = computed(() => !!(chosenDrink.value && neighbors.value.length > 0 && neighbors.value.some((n: any) => n.id === f.value.targetTable)))
 const presets = ['这杯算我的，今晚开心', '敬邻桌一杯', '祝今晚微醺愉快']
 </script>
 
@@ -100,8 +101,11 @@ const presets = ['这杯算我的，今晚开心', '敬邻桌一杯', '祝今晚
           <view><input :value="f.message" @input="state.crossGiftForm.message = ($event as any).detail.value" placeholder="写一句祝福语..." class="w-full px-3.5 py-2.5 rounded-xl bg-[#09090D] border border-white/[0.09] text-xs text-[#F3F4F8] outline-none" /></view>
         </view>
 
-        <view v-if="chosenDrink" @click="commitCrossTableGift()" class="as-btn w-full py-3.5 rounded-full btn-vapor text-sm text-center">
+        <view v-if="canSubmit" @click="commitCrossTableGift()" class="as-btn w-full py-3.5 rounded-full btn-vapor text-sm text-center">
           微信支付 {{ fmt(giftPrice(chosenDrink)) }} · 送给 {{ f.targetTable }} 桌
+        </view>
+        <view v-else class="w-full py-3.5 rounded-full btn-dark text-xs text-[#7D8498] text-center">
+          {{ neighbors.length ? '请先选择在座邻桌与酒水' : '暂无在座邻桌' }}
         </view>
       </view>
     </scroll-view>

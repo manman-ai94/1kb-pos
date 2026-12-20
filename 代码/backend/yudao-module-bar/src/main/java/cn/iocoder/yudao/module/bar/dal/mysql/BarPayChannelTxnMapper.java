@@ -86,15 +86,15 @@ public interface BarPayChannelTxnMapper extends BaseMapperX<BarPayChannelTxnDO> 
 
     /** 1.0.0 Batch 1（1A 防跳码）：按租户 + 营业日汇总通过支付通道入账的实收净额（收款减退款，调用方须包在 TenantUtils.executeIgnore 内） */
     @Select("<script>"
-            + "SELECT t.tenant_id, DATE(DATE_SUB(COALESCE(t.done_at, t.create_time), INTERVAL 6 HOUR)) AS biz_date, "
+            + "SELECT t.tenant_id, DATE(DATE_SUB(t.done_at, INTERVAL 6 HOUR)) AS biz_date, "
             + "SUM(CASE WHEN t.kind = 1 AND t.status = 1 THEN t.amount "
             + "         WHEN t.kind = 2 AND t.status IN (11, 12) THEN -t.amount ELSE 0 END) AS channel_net_fen "
             + "FROM bar_pay_channel_txn t "
-            + "WHERE t.deleted = 0 AND t.biz_scene IN (1, 2) "
+            + "WHERE t.deleted = 0 AND t.biz_scene IN (1, 2) AND t.status IN (1, 11, 12) "
             + "<if test='!includeMock'> AND t.channel &lt;&gt; 'mock' AND t.channel &lt;&gt; 'mock_backup' </if> "
-            + "AND COALESCE(t.done_at, t.create_time) &gt;= #{fromAt} AND COALESCE(t.done_at, t.create_time) &lt; #{toAt} "
+            + "AND t.done_at &gt;= #{fromAt} AND t.done_at &lt; #{toAt} "
             + "<if test='tenantId != null'> AND t.tenant_id = #{tenantId} </if> "
-            + "GROUP BY t.tenant_id, DATE(DATE_SUB(COALESCE(t.done_at, t.create_time), INTERVAL 6 HOUR))"
+            + "GROUP BY t.tenant_id, DATE(DATE_SUB(t.done_at, INTERVAL 6 HOUR))"
             + "</script>")
     List<Map<String, Object>> selectDailyChannelNetByShop(@Param("fromAt") LocalDateTime fromAt,
                                                           @Param("toAt") LocalDateTime toAt,
@@ -109,9 +109,9 @@ public interface BarPayChannelTxnMapper extends BaseMapperX<BarPayChannelTxnDO> 
             + "SUM(CASE WHEN t.biz_scene = 2 AND t.kind = 1 AND t.status = 1 THEN t.amount "
             + "         WHEN t.biz_scene = 2 AND t.kind = 2 AND t.status IN (11, 12) THEN -t.amount ELSE 0 END) AS member_topup_net_fen "
             + "FROM bar_pay_channel_txn t "
-            + "WHERE t.deleted = 0 AND t.biz_scene IN (1, 2) "
+            + "WHERE t.deleted = 0 AND t.biz_scene IN (1, 2) AND t.status IN (1, 11, 12) "
             + "<if test='!includeMock'> AND t.channel &lt;&gt; 'mock' AND t.channel &lt;&gt; 'mock_backup' </if> "
-            + "AND COALESCE(t.done_at, t.create_time) &gt;= #{fromAt} AND COALESCE(t.done_at, t.create_time) &lt; #{toAt} "
+            + "AND t.done_at &gt;= #{fromAt} AND t.done_at &lt; #{toAt} "
             + "<if test='tenantId != null'> AND t.tenant_id = #{tenantId} </if> "
             + "GROUP BY t.tenant_id, t.channel"
             + "</script>")
@@ -127,10 +127,10 @@ public interface BarPayChannelTxnMapper extends BaseMapperX<BarPayChannelTxnDO> 
             + "SUM(CASE WHEN t.kind = 2 AND t.status IN (11, 12) THEN t.amount ELSE 0 END) AS refund_fen "
             + "FROM bar_pay_channel_txn t "
             + "INNER JOIN bar_agent_bind b ON b.tenant_id = t.tenant_id AND b.deleted = 0 "
-            + "WHERE t.deleted = 0 AND t.biz_scene IN (1, 2) "
+            + "WHERE t.deleted = 0 AND t.biz_scene IN (1, 2) AND t.status IN (1, 11, 12) "
             + "<if test='!includeMock'> AND t.channel &lt;&gt; 'mock' AND t.channel &lt;&gt; 'mock_backup' </if> "
-            + "AND COALESCE(t.done_at, t.create_time) &gt;= GREATEST(#{fromAt}, b.bound_at) "
-            + "AND COALESCE(t.done_at, t.create_time) &lt; #{toAt} "
+            + "AND t.done_at &gt;= GREATEST(#{fromAt}, b.bound_at) "
+            + "AND t.done_at &lt; #{toAt} "
             + "AND t.tenant_id IN <foreach collection='tenantIds' item='tid' open='(' separator=',' close=')'>#{tid}</foreach> "
             + "GROUP BY t.tenant_id"
             + "</script>")
@@ -141,12 +141,12 @@ public interface BarPayChannelTxnMapper extends BaseMapperX<BarPayChannelTxnDO> 
 
     /** 1.0.0 Batch 3 加固（Helium P1-1）：查指定门店集合近 N 日且绑定后是否存在真实通道收款流水 */
     @Select("<script>"
-            + "SELECT t.tenant_id, MAX(COALESCE(t.done_at, t.create_time)) AS last_paid_at "
+            + "SELECT t.tenant_id, MAX(t.done_at) AS last_paid_at "
             + "FROM bar_pay_channel_txn t "
             + "INNER JOIN bar_agent_bind b ON b.tenant_id = t.tenant_id AND b.deleted = 0 "
             + "WHERE t.deleted = 0 AND t.biz_scene IN (1, 2) AND t.kind = 1 AND t.status = 1 "
             + "<if test='!includeMock'> AND t.channel &lt;&gt; 'mock' AND t.channel &lt;&gt; 'mock_backup' </if> "
-            + "AND COALESCE(t.done_at, t.create_time) &gt;= GREATEST(#{sinceAt}, b.bound_at) "
+            + "AND t.done_at &gt;= GREATEST(#{sinceAt}, b.bound_at) "
             + "AND t.tenant_id IN <foreach collection='tenantIds' item='tid' open='(' separator=',' close=')'>#{tid}</foreach> "
             + "GROUP BY t.tenant_id"
             + "</script>")

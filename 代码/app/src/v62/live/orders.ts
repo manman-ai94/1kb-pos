@@ -561,18 +561,44 @@ export async function undoCheckoutPayment(p: any) {
 }
 
 watch(() => [state.checkout.discountRate, state.checkout.roundZero, state.checkout.waiveMinSpend], async ([rate, wipe, waive]) => {
-  if (!live.on || P.syncing || state.subScreen !== 'checkout' || !P.info) return
+  if (!live.on || P.syncing || live.busy || state.subScreen !== 'checkout' || !P.info) return
+  const want = Math.round((rate as number) * 100)
+  const both = P.link && state.checkout.includeLinked ? [P.orderId, P.linkId] : [P.orderId]
+  const needDiscount = want !== P.info.discountRate
+  const needWipe = !needDiscount && !!wipe !== !!P.info.wipeZero
+  const needWaive = !needDiscount && !needWipe && !!waive !== !!P.info.minWaived
+  if (!needDiscount && !needWipe && !needWaive) return
+  live.busy = true
+  let curId = 0
   try {
-    const want = Math.round((rate as number) * 100)
-    const both = P.link && state.checkout.includeLinked ? [P.orderId, P.linkId] : [P.orderId]
-    if (want !== P.info.discountRate) { for (const id of both) await Api.setDiscount(id, want, 0, true) }
-    else if (!!wipe !== !!P.info.wipeZero) { for (const id of both) await Api.setWipe(id, !!wipe) }
-    else if (!!waive !== !!P.info.minWaived) { for (const id of both) await Api.waiveMinSpend(id, !!waive) }
-    else return
-  } catch (e) { fail(e) }
-  await loadPay().catch(fail)
+    if (needDiscount) {
+      for (const id of both) {
+        curId = id
+        const curReduce = id === P.linkId ? (P.link ? P.link.reduceAmount || 0 : 0) : (P.info.reduceAmount || 0)
+        await Api.setDiscount(id, want, curReduce, true)
+      }
+    } else if (needWipe) {
+      for (const id of both) { curId = id; await Api.setWipe(id, !!wipe) }
+    } else if (needWaive) {
+      for (const id of both) { curId = id; await Api.waiveMinSpend(id, !!waive) }
+    }
+    await loadPay().catch(fail)
+  } catch (e: any) {
+    if (both.length > 1 && curId === P.linkId && P.link) {
+      showToast(`联台桌 ${P.link.tableNo || ''} 优惠设置失败：${(e && e.message) || '请检查权限'}，已同步最新账单`, true)
+    } else {
+      fail(e)
+    }
+    await loadPay().catch(fail)
+  } finally {
+    live.busy = false
+  }
   await refreshTables().catch(fail)
 })
+
+export function isFakePayEnabled(): boolean {
+  return !live.on || !!(P.info && P.info.fakePay === true)
+}
 
 export const payRid = ridKeeper()
 // 收一笔。0.8.0 #14 clearTable 受门店开关 autoClearAfterPay 控制（默认 false 不自动清台）
@@ -580,17 +606,19 @@ export async function collect(ch: string, amountYuan: number) {
   const method = METHOD[ch]
   if (!method) throw new Error('这种收款方式后端还在做')
   const autoClear = !!(state as any).autoClearAfterPay
-  const id = await Api.pay(P.orderId, method, fen(amountYuan), autoClear, payRid.get())
+  const amtFen = fen(amountYuan)
+  const id = await Api.pay(P.orderId, method, amtFen, autoClear, payRid.get(`pay:${P.orderId}:${method}:${amtFen}:${autoClear ? 1 : 0}`))
   payRid.done()
-  if (method !== METHOD.cash) await Api.fakeConfirm(id, method)
+  if (method !== METHOD.cash && isFakePayEnabled()) await Api.fakeConfirm(id, method)
 }
 export const linkRid = ridKeeper()
 export async function collectFor(orderId: number, ch: string, amountYuan: number) {
   const method = METHOD[ch]
   const autoClear = !!(state as any).autoClearAfterPay
-  const id = await Api.pay(orderId, method, fen(amountYuan), autoClear, linkRid.get())
+  const amtFen = fen(amountYuan)
+  const id = await Api.pay(orderId, method, amtFen, autoClear, linkRid.get(`link:${orderId}:${method}:${amtFen}:${autoClear ? 1 : 0}`))
   linkRid.done()
-  if (method !== METHOD.cash) await Api.fakeConfirm(id, method)
+  if (method !== METHOD.cash && isFakePayEnabled()) await Api.fakeConfirm(id, method)
 }
 export async function afterMoney(tid: string, label: string, amount: number) {
   const autoClear = !!(state as any).autoClearAfterPay

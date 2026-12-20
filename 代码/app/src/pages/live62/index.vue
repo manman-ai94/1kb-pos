@@ -8,7 +8,7 @@ import Shell from '@/v62/Shell.vue'
 import * as Api from '@/api/bar'
 import { clearSession, getSession } from '@/utils/session'
 import { applyKeepScreenOn } from '@/utils/devicePrefs'
-import { live, enterLive, refreshTables, refreshBoard, refreshBossBooks, refreshMore, refreshLive, whoNow } from '@/v62/live'
+import { live, enterLive, leaveLive, refreshTables, refreshBoard, refreshBossBooks, refreshMore, refreshLive, whoNow } from '@/v62/live'
 import { state, ui } from '@/v62/core'
 
 const top = (((uni as any).getWindowInfo ? (uni as any).getWindowInfo() : uni.getSystemInfoSync()).statusBarHeight) || 0
@@ -70,7 +70,7 @@ async function boot() {
     else refreshLive().catch(() => {})
   }, 5000)
 }
-const relogin = () => { clearSession(); uni.reLaunch({ url: '/pages/login/index' }) }
+const relogin = () => { leaveLive(); clearSession(); uni.reLaunch({ url: '/pages/login/index' }) }
 onShow(boot)
 onHide(stop)
 onUnload(stop)
