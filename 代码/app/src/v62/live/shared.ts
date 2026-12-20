@@ -68,8 +68,13 @@ export function purgeBossSensitiveCache() {
   s.expenses = []
   s.commissions = []
 }
+const leaveHooks: Array<() => void> = []
+export function onLeaveLive(fn: () => void) {
+  if (!leaveHooks.includes(fn)) leaveHooks.push(fn)
+}
 export function leaveLive() {
   resetColdStartLock()
+  leaveHooks.forEach((fn) => { try { fn() } catch (_) {} })
   ;(tmp as any).returnToPendingCash = null
   ;(tmp as any).returnToWorkClearBoard = null
   ;(tmp as any).returnToOrders = null

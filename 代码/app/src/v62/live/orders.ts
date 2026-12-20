@@ -4,7 +4,7 @@ import * as Api from '@/api/bar'
 import { me, sessionGen } from '@/utils/session'
 import { ridKeeper } from '@/utils/rid'
 import { state, tmp, fmt, showToast, closeOverlay, openOverlay } from '../core'
-import { K, LABEL, METHOD, fail, fen, hhmm, live, ord, yuan } from './shared'
+import { K, LABEL, METHOD, fail, fen, hhmm, live, onLeaveLive, ord, yuan } from './shared'
 import { refreshMenu, refreshTables } from './tables'
 import { refreshBoard, refreshCredit } from './board'
 import { submitOverGiftOrder } from './approval'
@@ -319,6 +319,15 @@ export async function toggleSoldOut(menuId: string) {
 // link：联着的那张单的账（联台、而且选了"已合并"一起结时用）；linkId 是它的单号
 export const P = reactive({ info: null as any, orderId: 0, syncing: false, link: null as any, linkId: 0 })
 let paySeq = 0
+export function resetPayState() {
+  paySeq++
+  P.info = null
+  P.orderId = 0
+  P.syncing = false
+  P.link = null
+  P.linkId = 0
+}
+onLeaveLive(resetPayState)
 
 export async function loadPay() {
   const seq = ++paySeq, oid = P.orderId
@@ -610,6 +619,7 @@ export async function collect(ch: string, amountYuan: number) {
   const id = await Api.pay(P.orderId, method, amtFen, autoClear, payRid.get(`pay:${P.orderId}:${method}:${amtFen}:${autoClear ? 1 : 0}`))
   payRid.done()
   if (method !== METHOD.cash && isFakePayEnabled()) await Api.fakeConfirm(id, method)
+  return id
 }
 export const linkRid = ridKeeper()
 export async function collectFor(orderId: number, ch: string, amountYuan: number) {
@@ -619,6 +629,7 @@ export async function collectFor(orderId: number, ch: string, amountYuan: number
   const id = await Api.pay(orderId, method, amtFen, autoClear, linkRid.get(`link:${orderId}:${method}:${amtFen}:${autoClear ? 1 : 0}`))
   linkRid.done()
   if (method !== METHOD.cash && isFakePayEnabled()) await Api.fakeConfirm(id, method)
+  return id
 }
 export async function afterMoney(tid: string, label: string, amount: number) {
   const autoClear = !!(state as any).autoClearAfterPay

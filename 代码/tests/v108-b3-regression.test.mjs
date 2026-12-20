@@ -130,3 +130,32 @@ test('必改 17：带定金结清多退少补全链路（含定金退余款）',
   const back = ok(await post(A, '/bar/pay/settle-deposit', { orderId: o3, clearTable: true }), '店主带定金结清退400')
   assert.equal(back, 40000)
 })
+
+test('Carbon 终审回归：P0-1 二级分摊按比例退款预演存酒拦截 + P1-3 会员等级保存禁静默截断1折', async () => {
+  // P1-3: /bar/member/levels-save 传 discountRate=8 必须报错拒绝，绝不能静默截断为 10（1折）
+  const badLvl = await post(A, '/bar/member/levels-save', {
+    levels: [{ levelCode: 'V1', name: '白银', upgradeMode: 1, upgradeThreshold: 10000, priceType: 0, discountRate: 8, enabled: true }],
+  })
+  assert.notEqual(badLvl.code, 0, '会员等级折扣填8必须被后端校验拒绝，严禁静默截断为1折')
+
+  // P0-1: 两人各点 50 元（总 100 元），userA 点 10+40(存酒洋酒)，userB 点 20+30；按比例退 99.99 元时二级分摊会扣满 40 元洋酒 -> 必须被存酒钩子拦截！
+  const cat = ok(await post(A, '/bar/category/create', { name: '碳审测试', sort: 10 }), '建类')
+  const p10 = ok(await post(A, '/bar/product/create', { categoryId: cat, name: '小食10', price: 1000, status: 0, sort: 1 }), '建10元')
+  const p20 = ok(await post(A, '/bar/product/create', { categoryId: cat, name: '小食20', price: 2000, status: 0, sort: 2 }), '建20元')
+  const p30 = ok(await post(A, '/bar/product/create', { categoryId: cat, name: '小食30', price: 3000, status: 0, sort: 3 }), '建30元')
+  const p40 = ok(await post(A, '/bar/product/create', { categoryId: cat, name: '精酿洋酒40', price: 4000, status: 0, sort: 4 }), '建40元洋酒')
+
+  const o = ok(await post(A, '/bar/order/open', { tableId: t2, guests: 2 }), '开台测二级分摊')
+  // 员工 noCashStaff（ID 较大）点 20 + 30；店主 A（ID 较小）点 10 + 40
+  ok(await post(noCashStaff, '/bar/order/place', { orderId: o, items: [{ productId: p20, quantity: 1 }, { productId: p30, quantity: 1 }], requestId: rid() }), '员工点20+30')
+  ok(await post(A, '/bar/order/place', { orderId: o, items: [{ productId: p10, quantity: 1 }, { productId: p40, quantity: 1 }], requestId: rid() }), '店主点10+40')
+  const payId = ok(await post(A, '/bar/pay/pay', { orderId: o, method: 3, amount: 10000, clearTable: true, requestId: rid() }), '100元现结清台')
+  ok(await post(A, '/bar/wine/store', {
+    orderId: o, productId: p40, customerName: '碳审客', customerPhone: '13900009999',
+    remain: 100, count: 1, locker: 'C-1', requestId: rid(),
+  }), '存入40元洋酒')
+
+  // 发起按比例退 99.99 元（9999分）：真实二级分摊会优先给 ID 较小的店主分配 5000 分扣满 40 元洋酒 -> 必须立即拦截！
+  const r9999 = await post(A, '/bar/pay/refund', { paymentId: payId, amount: 9999, reason: '测试二级分摊99.99', requestId: rid() })
+  assert.equal(r9999.code, 1100011025, '二级分摊下99.99会退光已存酒水，必须被存酒钩子精准拦截')
+})

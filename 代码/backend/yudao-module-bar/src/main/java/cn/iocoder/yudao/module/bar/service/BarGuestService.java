@@ -810,11 +810,14 @@ public class BarGuestService {
         int amount = payment == null ? 0 : payment.getAmount() - nz(payment.getRefundedAmount());
         String why = "邻桌婉拒赠酒";
         String reqId = "gift-decline-" + itemId;
-        Runnable checkStillOpen = () -> {
+        Runnable checkItemOnly = () -> {
             BarOrderItemDO cur = itemMapper.selectById(itemId);
             if (cur == null || cur.getCrossFrom() == null || nz(cur.getQuantity()) - nz(cur.getVoidQuantity()) != left) {
                 throw exception(GUEST_GIFT_ITEM);
             }
+        };
+        Runnable checkStillOpen = () -> {
+            checkItemOnly.run();
             if (liveService.isGiftDelivered(seen.getOrderId(), itemId, true)) {
                 permService.requireRefund();
                 permService.requireVoid();
@@ -822,7 +825,13 @@ public class BarGuestService {
         };
         Integer back = payService.refundWithLocal(payment == null ? null : payment.getId(), amount, why, reqId, checkStillOpen, prep -> {
             payService.lockOpenOrder(seen.getOrderId());
-            checkStillOpen.run();
+            // 1.0.8 P1-2：仅在非通道或干跑阶段（出款前）校验送达权限；一旦真通道已出款（prep != null && !prep.dry()），
+            // 严禁因并发认领送达抛权限异常回滚已出款的本地退款与赠酒作废（防钱退酒不作废双损）
+            if (prep == null || prep.dry()) {
+                checkStillOpen.run();
+            } else {
+                checkItemOnly.run();
+            }
             if (amount > 0) {
                 payService.refund(payment.getId(), amount, why, reqId, null, null, prep);
             }

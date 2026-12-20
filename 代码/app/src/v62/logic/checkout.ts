@@ -108,11 +108,18 @@ export function openWhiteQrPaymentModal(due, initChannel?: 'wx' | 'ali') {
   const m = calcCheckoutMetrics();
   if (state.checkout.splitMode && !state.checkout.splitSelected.length) { showToast('请先勾选要分账结算的酒水', true); return; }
   if (m.groupDue > 0) { showToast('请先核销团购套餐券', true); return; }
+  const label = initChannel === 'ali' ? '支付宝' : '微信支付';
+  const chKey = initChannel === 'ali' ? 'ali' : 'wx';
   tmp.pendingMixedScan = null;
   tmp.pendingCashCall = null;
   tmp.pendingSplitQr = null;
-  tmp.qrChannel = initChannel === 'ali' ? '支付宝' : '微信支付';
-  tmp.qrKey = initChannel === 'ali' ? 'ali' : 'wx';
+  tmp.qrChannel = label;
+  tmp.qrKey = chKey;
+  // 1.0.8 P1-1：¥0 结清/定金退余款直接走后端结清；正式真支付通道（!fakePay）必先调后端建待付单再开 WhiteQrPaymentModal
+  if (live.on && (due <= 0 || !L.isFakePayEnabled())) {
+    L.payNormal(label, chKey, due);
+    return;
+  }
   openOverlay('WhiteQrPaymentModal', { due, tableId: m.t.id });
 }
 

@@ -574,7 +574,8 @@ export function confirmBatchVoidOrRefund(itemUids, reason, opts?: any) {
 export function confirmVoidOrRefund(itemUid, reason, isRefund, opts?: any) {
   if (live.on) return L.confirmVoidOrRefund(itemUid, reason, isRefund, opts);
   const t = state.tables.find(x => x.id === state.activeTableId);
-  const sb = t.subBills[state.activeSubBillIdx];
+  const sb = activeSubBill(t);
+  if (!sb) return;
   const it = sb.items.find(i => i.uid === itemUid);
   if (!it || it.voided) return;
   const direct = canVoidDirect();

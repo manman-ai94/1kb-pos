@@ -1724,25 +1724,10 @@ public class BarPayService {
             }
             parts = BarShareService.allocate(amount, values);
         } else if (settled && settle != null && !(coupon && Integer.valueOf(BarPaymentDO.GROUPON_SET).equals(payment.getGrouponType()))) {
-            // 1.0.8 必改 14（P0）：按比例退款同样预演本笔分摊到各单点/套餐行的退款额，只要退后任一行净实收归零必须过存酒钩子
-            // wineReplay / wineParts 仅作局部变量传入 checkRefund，保持 RefundCheck.replay()/parts() 仅在按杯退分支非空
+            // 1.0.8 必改 14（P0）：按比例退款严格调用同源二级分摊 previewProrate 预演本笔落到各单点/套餐行的退款额，
+            // 只要退后任一行净实收归零必须过存酒钩子；wineReplay / wineParts 仅作局部变量传入 checkRefund，保持 RefundCheck 语义纯净
             wineReplay = shareService.replayOf(settle);
-            Map<Long, Integer> leftWeights = new LinkedHashMap<>();
-            long totalLeft = 0L;
-            for (BarShareService.ItemShare x : wineReplay.split().items()) {
-                if (!x.isNormal() || x.share() <= 0) {
-                    continue;
-                }
-                int l = Math.max(0, wineReplay.left(x.key()));
-                if (l > 0) {
-                    leftWeights.put(x.key(), l);
-                    totalLeft += l;
-                }
-            }
-            if (totalLeft > 0) {
-                int cap = (int) Math.min(amount, totalLeft);
-                wineParts = BarShareService.allocate(cap, leftWeights);
-            }
+            wineParts = wineReplay.previewProrate(amount);
         }
         // 已结清的单：按杯退、按比例退把任意一行净实收退光、退套餐券那一份下面的杯，均须先问增值模块（存酒须先作废）
         if (settled && !Boolean.TRUE.equals(SKIP_WINE_CHECK_AFTER_CHANNEL.get())) {

@@ -944,6 +944,17 @@ public class BarShareService {
         public int couponSetsOf(long key) {
             return couponSets.getOrDefault(key, 0);
         }
+
+        /**
+         * 1.0.8 必改 14（P0）：严格复刻 replayOf 二级分摊（先按点单人、再按明细行；先单点、不够再套餐）预演一笔按比例退款落到各行的金额，
+         * 彻底消除一级平铺分摊与真实账本二级分摊的 1 分舍入差。
+         */
+        public Map<Long, Integer> previewProrate(int amount) {
+            Map<Long, Integer> take = new HashMap<>();
+            int rest = BarShareService.prorate(amount, split, deducted, take, ItemShare::isNormal);
+            BarShareService.prorate(rest, split, deducted, take, ItemShare::isSet);
+            return take;
+        }
     }
 
 }

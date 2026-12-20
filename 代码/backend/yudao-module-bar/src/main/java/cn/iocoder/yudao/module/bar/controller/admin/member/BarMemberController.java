@@ -908,8 +908,9 @@ public class BarMemberController {
 
     @Data
     public static class LevelSaveVO {
+        @Valid
         @NotNull(message = "请传入等级配置")
-        private List<LevelVO> levels;
+        private List<@Valid LevelVO> levels;
     }
 
     @Data

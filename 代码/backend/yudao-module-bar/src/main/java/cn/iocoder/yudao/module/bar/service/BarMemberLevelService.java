@@ -96,7 +96,10 @@ public class BarMemberLevelService {
             int uMode = it.upgradeMode() >= 0 && it.upgradeMode() <= 2 ? it.upgradeMode() : 1;
             int threshold = Math.max(0, Math.min(100_000_000, it.upgradeThreshold()));
             int pType = it.priceType() == 1 ? 1 : 0;
-            int dRate = Math.max(10, Math.min(100, it.discountRate()));
+            if (it.discountRate() < 10 || it.discountRate() > 100) {
+                throw invalidParamException("折扣须填 10~100（如 8.5 折请填 85）");
+            }
+            int dRate = it.discountRate();
             clean.add(new LevelItem(null, code, nm, sort, uMode, threshold, pType, dRate, it.enabled()));
         }
         clean.sort(Comparator.comparingInt(LevelItem::sort));
