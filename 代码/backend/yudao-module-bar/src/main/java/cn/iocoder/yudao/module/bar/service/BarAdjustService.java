@@ -289,7 +289,7 @@ public class BarAdjustService {
         final String finalReason = rsn;
         return transactionTemplate.execute(tx -> {
             String placeRid = baseRid == null ? null : baseRid + ":p";
-            Long batchId = orderService.placeOrder(orderId, items, null, placeRid, false, false);
+            Long batchId = orderService.placeOrder(orderId, items, null, placeRid, false, false, false, true);
             List<BarOrderItemDO> created = itemMapper.selectList(BarOrderItemDO::getBatchId, batchId);
             int idx = 0;
             for (BarOrderItemDO it : created) {
@@ -343,7 +343,7 @@ public class BarAdjustService {
         String baseRid = requestId == null || requestId.isBlank() ? null
                 : requestId.trim().substring(0, Math.min(28, requestId.trim().length()));
         String placeRid = baseRid == null ? null : baseRid + ":p";
-        Long batchId = orderService.placeOrder(orderId, items, null, placeRid, false, false);
+        Long batchId = orderService.placeOrder(orderId, items, null, placeRid, false, false, false, true);
         List<BarOrderItemDO> created = itemMapper.selectList(BarOrderItemDO::getBatchId, batchId);
         int idx = 0;
         for (BarOrderItemDO it : created) {

@@ -438,6 +438,8 @@ export async function refreshMenu() {
         memberPrice: s.memberPrice == null ? null : yuan(s.memberPrice),
         isWholeBottle: !!s.isWholeBottle,
         isDefault: !!s.isDefault,
+        sellable: s.sellable !== false,
+        unitRatio: Math.max(1, Number(s.unitRatio) || 1),
         soldOut: s.effectiveSoldOut != null ? !!s.effectiveSoldOut : s.status === 1,
         soldOutMode: s.soldOutMode != null ? Number(s.soldOutMode) : 0,
         remainQty: s.remainQty != null ? Number(s.remainQty) : null,
@@ -445,13 +447,17 @@ export async function refreshMenu() {
         soldOutReason: s.soldOutReason || null,
         windowText: s.windowText || null,
       }))
-    const activeSkuPrices = skus.filter((s: any) => !s.soldOut).map((s: any) => s.price)
-    const minPrice = activeSkuPrices.length ? Math.min(...activeSkuPrices) : (skus.length ? Math.min(...skus.map((s: any) => s.price)) : yuan(p.price))
+    const sellableSkus = skus.filter((s: any) => s.sellable !== false)
+    const activeSkuPrices = (sellableSkus.length ? sellableSkus : skus).filter((s: any) => !s.soldOut).map((s: any) => s.price)
+    const minPrice = activeSkuPrices.length
+      ? Math.min(...activeSkuPrices)
+      : (sellableSkus.length ? Math.min(...sellableSkus.map((s: any) => s.price)) : (skus.length ? Math.min(...skus.map((s: any) => s.price)) : yuan(p.price)))
     const storagePolicy = (p as any).storagePolicy != null ? Number((p as any).storagePolicy) : ((p as any).canStore ? 1 : 0)
     const isCombo = Number((p as any).productType || 0) === 1
+    const hasSellableSku = isCombo ? true : (skus.length === 0 || sellableSkus.length > 0)
     const comboAvailable = isCombo ? (p as any).comboAvailable !== false : true
     const m = {
-      id: 'p' + p.id, _id: p.id, productType: isCombo ? 1 : 0, isCombo, _cat: catName[p.categoryId] || '', cat: catName[p.categoryId] || '',
+      id: 'p' + p.id, _id: p.id, productType: isCombo ? 1 : 0, isCombo, hasSellableSku, _cat: catName[p.categoryId] || '', cat: catName[p.categoryId] || '',
       name: p.name, en: p.enName || '', picUrl: p.picUrl || '',
       picUrls: Array.isArray((p as any).picUrls) && (p as any).picUrls.length ? (p as any).picUrls : (p.picUrl ? [p.picUrl] : []),
       tone: p.tone || 0, price: yuan(p.price), minPrice,

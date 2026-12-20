@@ -1532,7 +1532,8 @@ public class BarOrderController {
         private String name;
         private Integer quantity;
         private Integer amount;
-        /** 1.0.9 #11：下单所选做法文案 */
+        /** 1.0.9 #11：下单所选做法文案（无做法时不序列化，保持历史接口向后兼容） */
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
         private String recipeText;
     }
 

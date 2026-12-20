@@ -34,7 +34,11 @@ const artClass = computed(() => {
   if (k === 4) return 'k63-ord-art-4'
   return 'k63-ord-art-0'
 })
-const skus = computed<any[]>(() => (m.value && Array.isArray(m.value._skus) ? m.value._skus : []))
+const skus = computed<any[]>(() => {
+  const list: any[] = m.value && Array.isArray(m.value._skus) ? m.value._skus : []
+  if (state.orderingMode === 'gift' || state.orderingMode === 'store') return list
+  return list.filter((s: any) => s.sellable !== false)
+})
 const recipes = computed<any[]>(() => (m.value && Array.isArray(m.value._recipes) ? m.value._recipes : []))
 // 1.0.5 Batch 4B：店内商品套餐与换品组选择
 const isCombo = computed<boolean>(() => !!(m.value && m.value.isCombo))

@@ -36,8 +36,12 @@ public class BarProductSkuDO extends BaseDO {
     private String barcode;
     /** 是否整支（供存酒类型=仅整支时准确判断，不靠字面匹配） */
     private Boolean isWholeBottle;
-    /** 是否默认选中规格（每个商品恰好 1 条为 true） */
+    /** 是否默认选中规格（每个商品恰好 1 条为 true，默认关联库存单位与存酒单位） */
     private Boolean isDefault;
+    /** 1.0.9 #3：点单是否可见可卖（默认 true；false 时点单隐藏，但存酒与赠送仍可选） */
+    private Boolean sellable;
+    /** 1.0.9 #3（1A）：与默认规格的换算数量关系（正整数 >= 1，默认规格固定为 1，如 1 打 = 12 支、1 件 = 24 支） */
+    private Integer unitRatio;
     /** 状态：0 在售 1 沽清 2 下架 */
     private Integer status;
     /** 排序，小的在前 */

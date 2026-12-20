@@ -97,6 +97,10 @@ public class BarProductRespVO {
         private String barcode;
         private Boolean isWholeBottle;
         private Boolean isDefault;
+        /** 1.0.9 #3：点单是否可见可卖（false 时仅存酒/赠送可选） */
+        private Boolean sellable;
+        /** 1.0.9 #3（1A）：与默认单位换算数量（默认单位恒为 1） */
+        private Integer unitRatio;
         private Integer status;
         private Integer sort;
         /** 1.0.5 Batch 2：当日有效估清模式（0 正常 1 手动估清 2 数量估清） */

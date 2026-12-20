@@ -72,7 +72,8 @@ const filteredMenu = computed<any[]>(() => {
     const marked = nonGrp.filter((m: any) => !!m.canStore)
     return marked.length ? marked : nonGrp
   }
-  return all
+  // 1.0.9 #3：普通点单隐藏所有规格均不勾选“为售卖”的商品；赠送与存酒照常展示
+  return all.filter((m: any) => m.hasSellableSku !== false)
 })
 
 const giftQuotaInfo = computed(() => {
@@ -202,11 +203,24 @@ function qtyOf(menuId: string): number {
   return qtyByMenu.value[menuId] || 0
 }
 
+function visibleSkusOf(m: any): any[] {
+  const list: any[] = m && Array.isArray(m._skus) ? m._skus : []
+  if (mode.value === 'gift' || mode.value === 'store') return list
+  return list.filter((s: any) => s.sellable !== false)
+}
+function displayPriceOf(m: any): number {
+  const vis = visibleSkusOf(m)
+  if (!vis.length) return m && m.minPrice != null ? m.minPrice : (m ? m.price : 0)
+  const avail = vis.filter((s: any) => !s.soldOut)
+  const pool = avail.length ? avail : vis
+  return Math.min(...pool.map((s: any) => Number(s.price) || 0))
+}
+
 /** 1.0.5 Batch 3/4B & 1.0.9 #10：暗场 1 秒加单判断；存酒选酒态（mode='store'）永不弹做法框 */
 function needsSpecModal(m: any): boolean {
   if (!m || mode.value === 'store') return false
   if (m.isCombo) return !!m.comboDefaultSoldOut
-  if (m._skus && m._skus.length > 1) return true
+  if (visibleSkusOf(m).length > 1) return true
   const rgs: any[] = Array.isArray(m._recipes) ? m._recipes : []
   return rgs.some((g: any) => g.required && !(g.options || []).some((o: any) => o.isDefault))
 }
@@ -358,7 +372,7 @@ function toggleCartDrawer() {
                   <text v-else-if="m.isCombo && m.comboDefaultSoldOut" class="k63-ord-spec-tag">需换选</text>
                   <text v-else-if="hasSwapGroup(m)" class="k63-ord-spec-tag">可换品</text>
                   <text v-else-if="m.remainQty != null" class="k63-ord-spec-tag">剩{{ m.remainQty }}</text>
-                  <text v-else-if="mode !== 'store' && ((m._skus && m._skus.length > 1) || (m._recipes && m._recipes.length) || (m.specs && m.specs.length > 1))" class="k63-ord-spec-tag">{{ m._skus && m._skus.length > 1 ? '多规格' : (m._recipes && m._recipes.length ? '选做法' : '选规格') }}</text>
+                  <text v-else-if="mode !== 'store' && (visibleSkusOf(m).length > 1 || (m._recipes && m._recipes.length) || (m.specs && m.specs.length > 1))" class="k63-ord-spec-tag">{{ visibleSkusOf(m).length > 1 ? '多规格' : (m._recipes && m._recipes.length ? '选做法' : '选规格') }}</text>
                 </view>
 
                 <!-- 信息区 + 价格与内联步进器（− N +） -->
@@ -369,7 +383,7 @@ function toggleCartDrawer() {
                     <view v-if="m.desc" class="k63-ord-desc truncate">{{ m.desc }}</view>
                   </view>
                   <view class="k63-ord-foot">
-                    <text class="k63-ord-price font-mono-num">{{ fmt(m._skus && m._skus.length > 1 && m.minPrice != null ? m.minPrice : m.price) }}{{ m._skus && m._skus.length > 1 ? '起' : '' }}</text>
+                    <text class="k63-ord-price font-mono-num">{{ fmt(displayPriceOf(m)) }}{{ visibleSkusOf(m).length > 1 ? '起' : '' }}</text>
                     <view v-if="!isUnavailable(m)" class="shrink-0">
                       <view v-if="qtyOf(m.id) > 0" class="k63-ord-step">
                         <view class="k63-ord-sbtn font-mono-num" :data-qa="'ord-minus-' + m.id" @click.stop="decMenuDraft(m.id)">−</view>

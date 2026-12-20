@@ -1388,6 +1388,12 @@ public class BarOrderService {
      */
     @Transactional(rollbackFor = Exception.class)
     public Long placeOrder(Long orderId, List<PlaceItem> items, String remark, String requestId, boolean backfill, boolean selfOrder, boolean prepay) {
+        return placeOrder(orderId, items, remark, requestId, backfill, selfOrder, prepay, false);
+    }
+
+    /** 1.0.9 #3（1A）：allowNonSellable=true 供赠送/超额赠审批放行默认非售卖单位 SKU；普通点单/客人扫码严格拦截 */
+    @Transactional(rollbackFor = Exception.class)
+    public Long placeOrder(Long orderId, List<PlaceItem> items, String remark, String requestId, boolean backfill, boolean selfOrder, boolean prepay, boolean allowNonSellable) {
         if (CollUtil.isEmpty(items)) {
             throw exception(ORDER_ITEMS_EMPTY);
         }
@@ -1441,7 +1447,7 @@ public class BarOrderService {
         for (PlaceItem item : items) {
             Entry entry = item.getGrouponId() != null
                     ? setEntry(item, target, owner, products)
-                    : productOrComboEntry(item, target, owner, selfOrder);
+                    : productOrComboEntry(item, target, owner, selfOrder, allowNonSellable);
             // 6.2 挂起：先下单、晚点再叫吧台做（团购套餐不挂）；0.9.6 #4 先付后出票未结批次单点/店内套餐默认挂起待付清出票
             if ((Boolean.TRUE.equals(item.getHold()) || (prepay && !backfill)) && !entry.isSet()) {
                 entry.row().setHeld(true);
@@ -1576,6 +1582,10 @@ public class BarOrderService {
     }
 
     public NormalPreview previewNormalItem(PlaceItem item, boolean selfOrder) {
+        return previewNormalItem(item, selfOrder, false);
+    }
+
+    public NormalPreview previewNormalItem(PlaceItem item, boolean selfOrder, boolean allowNonSellable) {
         BarProductDO product = item == null || item.getProductId() == null ? null : productMapper.selectById(item.getProductId());
         if (product == null) {
             throw exception(PRODUCT_NOT_EXISTS);
@@ -1600,6 +1610,9 @@ public class BarOrderService {
             if (Objects.equals(pickedSku.getStatus(), BarProductSkuDO.STATUS_OFF)) {
                 throw exception(PRODUCT_NOT_ON_SALE, product.getName() + "(" + pickedSku.getName() + ")");
             }
+            if (!allowNonSellable && Boolean.FALSE.equals(pickedSku.getSellable())) {
+                throw exception(PRODUCT_NOT_ON_SALE, product.getName() + "(" + pickedSku.getName() + "仅作存酒/赠送)");
+            }
             BarSoldoutService.EffectiveState st = soldoutService.effectiveOfSku(pickedSku, product);
             if (st.isSoldOut()) {
                 if (BarSoldoutService.REASON_WINDOW.equals(st.getReason())) {
@@ -1608,11 +1621,12 @@ public class BarOrderService {
                 throw exception(PRODUCT_NOT_ON_SALE, product.getName() + "(" + pickedSku.getName() + ")");
             }
         } else if (!allSkus.isEmpty()) {
-            // 未传 skuId（老端/客人端简化入参）：优先选未下架且当前未估清的默认/首个 SKU
+            // 未传 skuId（老端/客人端简化入参）：普通点单只挑 sellable!=false 且未下架/未估清的首个 SKU；赠送可挑默认非售卖单位
             Map<Long, BarSoldoutService.EffectiveState> stMap = soldoutService.effectiveMap(allSkus, Map.of(product.getId(), product));
             BarSoldoutService.EffectiveState firstBlocked = null;
             for (BarProductSkuDO cand : allSkus) {
                 if (Objects.equals(cand.getStatus(), BarProductSkuDO.STATUS_OFF)) continue;
+                if (!allowNonSellable && Boolean.FALSE.equals(cand.getSellable())) continue;
                 BarSoldoutService.EffectiveState st = stMap.getOrDefault(cand.getId(), BarSoldoutService.EffectiveState.NORMAL);
                 if (!st.isSoldOut()) {
                     pickedSku = cand;
@@ -1660,8 +1674,8 @@ public class BarOrderService {
     }
 
     /** 1.0.5 Batch 4B：普通单品返回单行；店内商品套餐（productType=1）展开为 kind=0+isCombo=true 父行与 kind=2 子杯 */
-    private Entry productOrComboEntry(PlaceItem item, Long orderId, Long userId, boolean selfOrder) {
-        NormalPreview np = previewNormalItem(item, selfOrder);
+    private Entry productOrComboEntry(PlaceItem item, Long orderId, Long userId, boolean selfOrder, boolean allowNonSellable) {
+        NormalPreview np = previewNormalItem(item, selfOrder, allowNonSellable);
         BarProductDO product = np.product();
         BarProductSkuDO pickedSku = np.sku();
         boolean isCombo = Objects.equals(product.getProductType(), BarProductDO.TYPE_COMBO);

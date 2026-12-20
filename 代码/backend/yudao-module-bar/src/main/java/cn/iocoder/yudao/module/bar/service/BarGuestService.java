@@ -164,8 +164,11 @@ public class BarGuestService {
                 d.setFreshness(p.getFreshness());
                 d.setSpecs(p.getSpecs());
                 d.setRecipes(recipeMap.getOrDefault(p.getId(), List.of()));
-                List<DrinkSku> activeSkus = skuMap.getOrDefault(p.getId(), List.of()).stream()
-                        .filter(s -> !Integer.valueOf(BarProductSkuDO.STATUS_OFF).equals(s.getStatus()))
+                List<BarProductSkuDO> rawSkus = skuMap.getOrDefault(p.getId(), List.of());
+                // 1.0.9 #3：客人扫码点单严格过滤 sellable=false 的默认非售卖规格；若商品所有规格均不可售卖则不向客人展示
+                List<DrinkSku> activeSkus = rawSkus.stream()
+                        .filter(s -> !Integer.valueOf(BarProductSkuDO.STATUS_OFF).equals(s.getStatus())
+                                && !Boolean.FALSE.equals(s.getSellable()))
                         .map(s -> {
                             BarSoldoutService.EffectiveState st = soldMap.getOrDefault(s.getId(), BarSoldoutService.EffectiveState.NORMAL);
                             DrinkSku ds = new DrinkSku();
@@ -179,6 +182,9 @@ public class BarGuestService {
                             ds.setWindowText(st.getWindowText());
                             return ds;
                         }).toList();
+                if (!rawSkus.isEmpty() && activeSkus.isEmpty() && !Objects.equals(p.getProductType(), BarProductDO.TYPE_COMBO)) {
+                    return;
+                }
                 d.setSkus(activeSkus);
                 if (activeSkus.isEmpty()) {
                     d.setSoldOut(Integer.valueOf(BarProductDO.STATUS_SOLD_OUT).equals(p.getStatus()));

@@ -102,6 +102,10 @@ export interface ShopProductSkuBody {
   barcode?: string | null
   isWholeBottle?: boolean
   isDefault?: boolean
+  /** 1.0.9 #3：点单是否可见可卖（默认 true；false 时仅存酒/赠送可选） */
+  sellable?: boolean
+  /** 1.0.9 #3（1A）：与默认规格的换算数量关系（正整数 >= 1，默认规格固定 1） */
+  unitRatio?: number
   status?: number
   sort?: number
 }

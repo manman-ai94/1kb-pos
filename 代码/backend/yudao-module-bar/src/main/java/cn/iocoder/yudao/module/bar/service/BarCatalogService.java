@@ -138,7 +138,12 @@ public class BarCatalogService {
         List<BarProductSaveReqVO.SkuSaveVO> normalizedSkus = prepareSkusForSave(reqVO, null, Map.of(), false);
         BarProductSaveReqVO.SkuSaveVO defSku = normalizedSkus.stream()
                 .filter(s -> Boolean.TRUE.equals(s.getIsDefault())).findFirst().orElse(normalizedSkus.get(0));
-        product.setPrice(defSku.getPrice());
+        // 1.0.9 #3：主表展示价优先取可售规格最低价（默认单位不售卖时，取其他可售规格价），兜底默认规格价
+        Integer repPrice = normalizedSkus.stream()
+                .filter(s -> !Objects.equals(s.getStatus(), BarProductSkuDO.STATUS_OFF) && !Boolean.FALSE.equals(s.getSellable()))
+                .map(BarProductSaveReqVO.SkuSaveVO::getPrice).filter(Objects::nonNull)
+                .min(Integer::compareTo).orElse(defSku.getPrice());
+        product.setPrice(repPrice);
         if (StrUtil.isBlank(product.getUnitName())) {
             product.setUnitName(StrUtil.isNotBlank(defSku.getUnitName()) ? defSku.getUnitName() : defSku.getName());
         }
@@ -284,7 +289,11 @@ public class BarCatalogService {
                     defSku.setMemberPrice(reqVO.getPrice());
                 }
             }
-            product.setPrice(defSku.getPrice());
+            Integer repPrice = normalizedSkus.stream()
+                    .filter(s -> !Objects.equals(s.getStatus(), BarProductSkuDO.STATUS_OFF) && !Boolean.FALSE.equals(s.getSellable()))
+                    .map(BarProductSaveReqVO.SkuSaveVO::getPrice).filter(Objects::nonNull)
+                    .min(Integer::compareTo).orElse(defSku.getPrice());
+            product.setPrice(repPrice);
             if (StrUtil.isBlank(product.getUnitName())) {
                 product.setUnitName(StrUtil.isNotBlank(defSku.getUnitName()) ? defSku.getUnitName() : defSku.getName());
             }
@@ -649,6 +658,8 @@ public class BarCatalogService {
                 fallback.setPrice(p.getPrice() == null ? 0 : p.getPrice());
                 fallback.setIsWholeBottle(vo.getStoragePolicy() == BarProductDO.STORAGE_WHOLE_ONLY);
                 fallback.setIsDefault(true);
+                fallback.setSellable(true);
+                fallback.setUnitRatio(1);
                 fallback.setStatus(p.getStatus() == null ? 0 : p.getStatus());
                 fallback.setSort(0);
                 boolean legSold = Objects.equals(p.getStatus(), BarProductDO.STATUS_SOLD_OUT);
@@ -802,6 +813,8 @@ public class BarCatalogService {
             def.setPrice(reqVO.getPrice() == null ? 0 : reqVO.getPrice());
             def.setIsWholeBottle(resolveStoragePolicyOnCreate(reqVO) == BarProductDO.STORAGE_WHOLE_ONLY);
             def.setIsDefault(true);
+            def.setSellable(true);
+            def.setUnitRatio(1);
             def.setStatus(reqVO.getStatus() == null ? 0 : reqVO.getStatus());
             def.setSort(0);
             return List.of(def);
@@ -868,6 +881,15 @@ public class BarCatalogService {
             if (resolvedStatus == BarProductSkuDO.STATUS_SOLD_OUT) {
                 resolvedStatus = BarProductSkuDO.STATUS_ON_SALE;
             }
+            Integer ratio = s.getUnitRatio();
+            if (ratio == null) {
+                ratio = (oldSku != null && oldSku.getUnitRatio() != null && oldSku.getUnitRatio() >= 1) ? oldSku.getUnitRatio() : 1;
+            } else if (ratio < 1 || ratio > 9999) {
+                throw exception(PRODUCT_SKU_INVALID, "规格「" + nm + "」换算数量须为 1~9999 的正整数");
+            }
+            Boolean sellableVal = s.getSellable() != null
+                    ? Boolean.TRUE.equals(s.getSellable())
+                    : (oldSku == null || oldSku.getSellable() == null || Boolean.TRUE.equals(oldSku.getSellable()));
             BarProductSaveReqVO.SkuSaveVO copy = new BarProductSaveReqVO.SkuSaveVO();
             copy.setId(s.getId());
             copy.setName(nm);
@@ -877,6 +899,8 @@ public class BarCatalogService {
             copy.setBarcode(bc);
             copy.setIsWholeBottle(Boolean.TRUE.equals(s.getIsWholeBottle()));
             copy.setIsDefault(false);
+            copy.setSellable(sellableVal);
+            copy.setUnitRatio(ratio);
             copy.setStatus(resolvedStatus);
             copy.setSort(s.getSort() != null ? s.getSort() : i);
             out.add(copy);
@@ -884,13 +908,21 @@ public class BarCatalogService {
         if (defIdx < 0) {
             defIdx = 0;
         }
+        // 1.0.9 #3（1A）：默认单位自身换算比恒为 1；其他非默认新增规格保持可售
         out.get(defIdx).setIsDefault(true);
+        out.get(defIdx).setUnitRatio(1);
+        for (int i = 0; i < out.size(); i++) {
+            if (i != defIdx) {
+                out.get(i).setSellable(true);
+            }
+        }
         return out;
     }
 
     private void syncSkus(BarProductDO product, List<BarProductSaveReqVO.SkuSaveVO> skus, List<BarProductSkuDO> existing) {
-        // 1.0.9 #5：单规格商品编辑/改名时若调用方未带回旧 SKU ID，自动继承原唯一 SKU ID，杜绝误触发“被套餐引用不能删”
-        if (existing.size() == 1 && skus.size() == 1 && skus.get(0).getId() == null) {
+        // 1.0.9 #5：单规格商品仅改商品名（规格名未变）且调用方未带回旧 SKU ID 时，自动继承原唯一 SKU ID，杜绝误触发“被套餐引用不能删”；若规格名已换则照常拦删防断套餐
+        if (existing.size() == 1 && skus.size() == 1 && skus.get(0).getId() == null
+                && Objects.equals(existing.get(0).getName(), skus.get(0).getName())) {
             skus.get(0).setId(existing.get(0).getId());
         }
         Map<Long, BarProductSkuDO> byId = existing.stream()
@@ -932,6 +964,8 @@ public class BarCatalogService {
                             .set(BarProductSkuDO::getBarcode, s.getBarcode())
                             .set(BarProductSkuDO::getIsWholeBottle, Boolean.TRUE.equals(s.getIsWholeBottle()))
                             .set(BarProductSkuDO::getIsDefault, Boolean.TRUE.equals(s.getIsDefault()))
+                            .set(BarProductSkuDO::getSellable, s.getSellable() == null || Boolean.TRUE.equals(s.getSellable()))
+                            .set(BarProductSkuDO::getUnitRatio, s.getUnitRatio() != null && s.getUnitRatio() >= 1 ? s.getUnitRatio() : 1)
                             .set(BarProductSkuDO::getStatus, s.getStatus())
                             .set(BarProductSkuDO::getSort, s.getSort()));
                 } else {
@@ -944,6 +978,8 @@ public class BarCatalogService {
                     row.setBarcode(s.getBarcode());
                     row.setIsWholeBottle(Boolean.TRUE.equals(s.getIsWholeBottle()));
                     row.setIsDefault(Boolean.TRUE.equals(s.getIsDefault()));
+                    row.setSellable(s.getSellable() == null || Boolean.TRUE.equals(s.getSellable()));
+                    row.setUnitRatio(s.getUnitRatio() != null && s.getUnitRatio() >= 1 ? s.getUnitRatio() : 1);
                     row.setStatus(s.getStatus());
                     row.setSort(s.getSort());
                     skuMapper.insert(row);
@@ -966,6 +1002,8 @@ public class BarCatalogService {
             row.setPrice(price == null ? 0 : price);
             row.setIsWholeBottle(Integer.valueOf(BarProductDO.STORAGE_WHOLE_ONLY).equals(storagePolicy));
             row.setIsDefault(true);
+            row.setSellable(true);
+            row.setUnitRatio(1);
             row.setStatus(status == null ? 0 : status);
             row.setSort(0);
             skuMapper.insert(row);

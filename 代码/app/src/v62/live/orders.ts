@@ -102,9 +102,12 @@ export function quickAddDraft(
     return
   }
   const skus: any[] = Array.isArray(m._skus) ? m._skus : []
+  const allowHiddenSku = state.orderingMode === 'gift' || state.orderingMode === 'store'
+  const availSkus = allowHiddenSku ? skus : skus.filter((s: any) => s.sellable !== false)
   const pickedSku = skuId
-    ? skus.find((s: any) => Number(s.id) === Number(skuId))
-    : (skus.find((s: any) => s.isDefault && !s.soldOut) || skus.find((s: any) => !s.soldOut) || skus[0])
+    ? availSkus.find((s: any) => Number(s.id) === Number(skuId))
+    : (availSkus.find((s: any) => s.isDefault && !s.soldOut) || availSkus.find((s: any) => !s.soldOut) || availSkus[0])
+  if (!allowHiddenSku && skus.length > 0 && !pickedSku) { showToast(`${m.name} 仅作存酒/赠送，不可直接点单售卖`, true); return }
   if (pickedSku && pickedSku.soldOut) { showToast(`${m.name}（${pickedSku.name}）已售罄`, true); return }
   const picks = specsFor(m, spec)
   // 1.0.5 Batch 3 & 1.0.9 #10：做法解析（存酒选酒 mode='store' 严禁弹做法框也不带默认做法；点单/赠送按用户所选或自动带入默认做法）

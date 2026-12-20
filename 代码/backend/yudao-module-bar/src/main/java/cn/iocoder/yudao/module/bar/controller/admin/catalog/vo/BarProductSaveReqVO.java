@@ -127,6 +127,12 @@ public class BarProductSaveReqVO {
         private String barcode;
         private Boolean isWholeBottle;
         private Boolean isDefault;
+        /** 1.0.9 #3：点单是否可见可卖（默认 true；仅默认单位可取消勾选以作纯库存/存酒/赠送单位） */
+        private Boolean sellable;
+        /** 1.0.9 #3（1A）：相对默认单位的换算数量（正整数 1~9999，默认单位恒为 1） */
+        @Min(value = 1, message = "换算数量须为 1~9999 的正整数")
+        @Max(value = 9999, message = "换算数量须为 1~9999 的正整数")
+        private Integer unitRatio;
         @Min(0) @Max(2)
         private Integer status;
         private Integer sort;

@@ -745,7 +745,7 @@ public class BarVoidApprovalService {
                     BarOrderService.NormalPreview np;
                     BarComboService.ResolvedCombo rc = null;
                     try {
-                        np = orderService.previewNormalItem(pi, false);
+                        np = orderService.previewNormalItem(pi, false, true);
                         if (Objects.equals(np.product().getProductType(), BarProductDO.TYPE_COMBO)) {
                             rc = comboService.resolveOrderCombo(np.product(), q, pi.getComboPicks(), false);
                         }

@@ -86,6 +86,8 @@ function setMenu(cats: any[], products: any[]) {
           barcode: sk.barcode || '',
           isWholeBottle: !!sk.isWholeBottle,
           isDefault: !!sk.isDefault,
+          sellable: sk.sellable !== false,
+          unitRatio: Math.max(1, Number(sk.unitRatio) || 1),
           status: sk.status == null ? 0 : sk.status,
           sort: sk.sort || 0,
           soldOutMode: sk.soldOutMode != null ? Number(sk.soldOutMode) : 0,
@@ -481,7 +483,7 @@ export async function shopSaveDrink(f: {
   unitName?: string
   picUrls?: string[]
   photoIds?: number[]
-  skus?: { id?: number; name: string; price: any; memberPrice?: any; barcode?: string; isWholeBottle?: boolean; isDefault?: boolean; status?: number }[]
+  skus?: { id?: number; name: string; price: any; memberPrice?: any; barcode?: string; isWholeBottle?: boolean; isDefault?: boolean; sellable?: boolean; unitRatio?: any; status?: number }[]
   recipeGroupIds?: number[]
   comboGroups?: Api.ComboGroupSaveReq[]
   stationId?: number
@@ -525,6 +527,15 @@ export async function shopSaveDrink(f: {
         if (mpNum > pNum) { showToast(`规格「${sn}」会员价不能高于售价`, true); return false }
         mpFen = fen(mpNum)
       }
+      let ratioInt = 1
+      if (!sk.isDefault) {
+        const rawRatio = String(sk.unitRatio == null ? '' : sk.unitRatio).trim()
+        if (rawRatio !== '') {
+          if (!/^\d+$/.test(rawRatio)) { showToast(`规格「${sn}」换算数量须填正整数`, true); return false }
+          ratioInt = parseInt(rawRatio, 10)
+          if (!(ratioInt >= 1 && ratioInt <= 9999)) { showToast(`规格「${sn}」换算数量须为 1~9999 的正整数`, true); return false }
+        }
+      }
       skuBodies.push({
         id: sk.id || undefined,
         name: sn,
@@ -534,6 +545,8 @@ export async function shopSaveDrink(f: {
         barcode: (sk.barcode || '').trim() || null,
         isWholeBottle: !!sk.isWholeBottle,
         isDefault: !!sk.isDefault,
+        sellable: sk.isDefault ? sk.sellable !== false : true,
+        unitRatio: sk.isDefault ? 1 : ratioInt,
         status: sk.status == null ? undefined : sk.status,
         sort: i,
       })

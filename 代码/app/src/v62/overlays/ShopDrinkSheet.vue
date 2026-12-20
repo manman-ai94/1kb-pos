@@ -18,6 +18,8 @@ interface SkuRow {
   barcode: string
   isWholeBottle: boolean
   isDefault: boolean
+  sellable: boolean
+  unitRatio: string
   status?: number
 }
 
@@ -72,6 +74,7 @@ const MEMBER_PAY_OPTS = [
   { id: 3, label: '禁会员卡' },
 ]
 const QUICK_SKU_NAMES = ['份', '支', '打', '件']
+const DEFAULT_UNIT_RATIO: Record<string, string> = { 份: '1', 支: '1', 打: '12', 件: '24' }
 
 function initSkus(): SkuRow[] {
   const existing = m.value && Array.isArray(m.value.skus) && m.value.skus.length ? m.value.skus : null
@@ -85,6 +88,8 @@ function initSkus(): SkuRow[] {
       barcode: sk.barcode || '',
       isWholeBottle: !!sk.isWholeBottle,
       isDefault: !!sk.isDefault,
+      sellable: sk.sellable !== false,
+      unitRatio: sk.isDefault ? '1' : String(Math.max(1, Number(sk.unitRatio) || 1)),
       status: sk.status === 2 ? 2 : 0,
     }))
   }
@@ -96,6 +101,8 @@ function initSkus(): SkuRow[] {
     barcode: '',
     isWholeBottle: !!(m.value && m.value.storagePolicy === 1),
     isDefault: true,
+    sellable: true,
+    unitRatio: '1',
   }]
 }
 
@@ -446,6 +453,19 @@ const finSummary = computed(() => {
 
 const val = (e: any) => String((e && e.detail && e.detail.value) || '')
 
+const defaultSkuName = computed<string>(() => {
+  const def = skus.value.find((s) => s.isDefault) || skus.value[0]
+  return (def && def.name && def.name.trim()) || '默认单位'
+})
+
+function pickQuickSkuName(sk: SkuRow, qn: string) {
+  sk.name = qn
+  if (qn === '支') sk.isWholeBottle = true
+  if (!sk.isDefault) {
+    sk.unitRatio = DEFAULT_UNIT_RATIO[qn] || '1'
+  }
+}
+
 function addSku(presetName?: string) {
   if (skus.value.length >= 20) {
     showToast('最多添加 20 个规格', true)
@@ -461,11 +481,20 @@ function addSku(presetName?: string) {
     barcode: '',
     isWholeBottle: pick === '支' || pick === '瓶',
     isDefault: false,
+    sellable: true,
+    unitRatio: DEFAULT_UNIT_RATIO[pick] || '1',
   })
 }
 
 function setDefaultSku(idx: number) {
-  skus.value.forEach((s, i) => { s.isDefault = i === idx })
+  skus.value.forEach((s, i) => {
+    s.isDefault = i === idx
+    if (i === idx) {
+      s.unitRatio = '1'
+    } else {
+      s.sellable = true
+    }
+  })
 }
 
 function removeSku(idx: number) {
@@ -475,7 +504,10 @@ function removeSku(idx: number) {
   }
   const wasDef = skus.value[idx].isDefault
   skus.value.splice(idx, 1)
-  if (wasDef && skus.value.length) skus.value[0].isDefault = true
+  if (wasDef && skus.value.length) {
+    skus.value[0].isDefault = true
+    skus.value[0].unitRatio = '1'
+  }
 }
 
 let uploadTasks = 0
@@ -613,6 +645,8 @@ async function save() {
           barcode: s.barcode,
           isWholeBottle: s.isWholeBottle,
           isDefault: s.isDefault,
+          sellable: s.isDefault ? s.sellable : true,
+          unitRatio: s.isDefault ? 1 : s.unitRatio,
           status: s.status,
         })),
     recipeGroupIds: isCombo.value ? undefined : [...recipeGroupIds.value],
@@ -743,7 +777,7 @@ async function save() {
               <input
                 type="digit"
                 :value="skus[0].memberPrice"
-                placeholder="会员价(选填)"
+                placeholder="会员价(不填同售价)"
                 placeholder-style="color:#6A6E80"
                 class="sds-inp font-mono-num flex-1"
                 data-qa="shop-drink-sku-mprice-0"
@@ -837,15 +871,27 @@ async function save() {
             </view>
             <view class="space-y-2">
               <view v-for="(sk, idx) in skus" :key="sk.uid" class="sds-sku-card" :data-qa="'shop-drink-sku-' + idx">
+                <view class="flex items-center justify-between gap-2 pb-1.5">
+                  <text class="text-[10px]" :class="sk.isDefault ? 'text-[#CFD6E6]' : 'text-[#7D8498]'">
+                    {{ sk.isDefault ? '默认单位（关联库存与存酒单位）' : '新增规格' }}
+                  </text>
+                  <view
+                    v-if="sk.isDefault"
+                    class="as-btn sds-mini-tag"
+                    :class="sk.sellable ? 'sds-mini-tag-on' : 'sds-mini-tag-red'"
+                    :data-qa="'shop-drink-sku-sellable-' + idx"
+                    @click="sk.sellable = !sk.sellable"
+                  >{{ sk.sellable ? '✓ 为售卖' : '☐ 不售卖(仅存酒/赠送)' }}</view>
+                </view>
                 <view class="flex items-center gap-2">
                   <input
                     type="text"
                     :value="sk.name"
                     :maxlength="32"
-                    placeholder="规格名（份/支/打）"
+                    placeholder="规格名（份/支/打/件）"
                     placeholder-style="color:#6A6E80"
                     class="sds-inp-sm"
-                    style="width:86px;flex:none;"
+                    style="width:80px;flex:none;"
                     :data-qa="'shop-drink-sku-name-' + idx"
                     @input="sk.name = val($event)"
                   />
@@ -861,12 +907,28 @@ async function save() {
                   <input
                     type="digit"
                     :value="sk.memberPrice"
-                    placeholder="会员价(选填)"
+                    placeholder="会员价(不填同售价)"
                     placeholder-style="color:#6A6E80"
                     class="sds-inp-sm font-mono-num flex-1"
                     :data-qa="'shop-drink-sku-mprice-' + idx"
                     @input="sk.memberPrice = val($event)"
                   />
+                </view>
+                <!-- 1.0.9 #3（1A）：非默认规格右侧填写相对默认单位的正整数换算数量 -->
+                <view v-if="!sk.isDefault" class="flex items-center justify-end gap-1.5 pt-1.5" :data-qa="'shop-drink-sku-ratio-row-' + idx">
+                  <text class="text-[10.5px] text-[#8E95A8]">换算：1 {{ sk.name || '规格' }} =</text>
+                  <input
+                    type="number"
+                    :value="sk.unitRatio"
+                    :maxlength="4"
+                    placeholder="1"
+                    placeholder-style="color:#6A6E80"
+                    class="sds-inp-sm font-mono-num text-center"
+                    style="width:60px;flex:none;"
+                    :data-qa="'shop-drink-sku-ratio-' + idx"
+                    @input="sk.unitRatio = val($event).replace(/\D/g, '')"
+                  />
+                  <text class="text-[10.5px] text-[#CFD6E6]">{{ defaultSkuName }}</text>
                 </view>
                 <view class="flex items-center justify-between gap-2 pt-1.5">
                   <view class="flex items-center gap-1.5 flex-wrap">
@@ -875,7 +937,7 @@ async function save() {
                       :key="qn"
                       class="sds-mini-tag"
                       :class="sk.name === qn ? 'sds-mini-tag-on' : ''"
-                      @click="sk.name = qn; if (qn === '支') sk.isWholeBottle = true"
+                      @click="pickQuickSkuName(sk, qn)"
                     >{{ qn }}</view>
                     <view
                       class="sds-mini-tag"
