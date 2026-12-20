@@ -194,7 +194,7 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
       return 'handled'
     case 'topup':
     case 'voucher':
-      if (live.on && shopCan()) openShopScreen('rules')
+      if (live.on && shopCan()) openShopScreen('rules', { mode: 'topup' })
       else openMemberSheet()
       return 'handled'
     case 'discount':
@@ -266,7 +266,7 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
       }
       return 'open_params'
     case 'pay_way':
-      openShopScreen('rules')
+      openShopScreen('rules', { mode: 'comm' })
       return 'handled'
     case 'qr_order':
     case 'table_mgr':

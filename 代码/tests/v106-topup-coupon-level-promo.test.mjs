@@ -143,7 +143,8 @@ test('Batch 4：会员等级 V0-V9 自动升级 + 手工积分调整 + 限时折
   fail(await post(A, '/bar/member/points-adjust', { cardId: card3.id, delta: -300, reason: '超扣拦截' }), '积分不足禁止扣负')
 
   // 3. 限时折扣（9折，默认 stackWithMember=false 防亏本互斥）vs 会员 V2 85折
-  const today = new Date(Date.now() - 6 * 3600 * 1000).toISOString().slice(0, 10)
+  const dBiz = new Date(Date.now() - 6 * 3600 * 1000)
+  const today = `${dBiz.getFullYear()}-${String(dBiz.getMonth() + 1).padStart(2, '0')}-${String(dBiz.getDate()).padStart(2, '0')}`
   const pNoStack = ok(await post(A, '/bar/promo/create', {
     name: '全场9折互斥', type: 1, rate: 90,
     validStartDate: today, validEndDate: today,

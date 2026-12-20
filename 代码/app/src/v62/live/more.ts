@@ -144,7 +144,7 @@ export async function commitAddExpense() {
 
 export function openNewLockerModal(slot: string, fromTable?: string, presetWines?: any) {
   ;(tmp as any).nlGuest = ''; (tmp as any).nlPhone = ''; (tmp as any).nlPref = ''; (tmp as any).nlOrderId = 0
-  const initItems: { productId?: number; name: string; qty: number; maxQty?: number; specText?: string; fromOrder?: boolean; fromTake?: boolean; lockerId?: number; remain?: number; origSlot?: string }[] = []
+  const initItems: { productId?: number; name: string; qty: number; maxQty?: number; specText?: string; fromOrder?: boolean; fromTake?: boolean; lockerId?: number; remain?: number; origRemain?: number; origSlot?: string }[] = []
   if (Array.isArray(presetWines) && presetWines.length) {
     presetWines.forEach((w: any) => {
       if (!w || !w.name) return
@@ -162,6 +162,9 @@ export function openNewLockerModal(slot: string, fromTable?: string, presetWines
           exist.qty = Math.min(exist.maxQty || 20, exist.qty + addQty)
         }
       } else {
+        const rawPct = w._remain != null ? Number(w._remain)
+          : (w.remain != null ? (Number(w.remain) > 0 && Number(w.remain) <= 10 ? Number(w.remain) * 10 : Number(w.remain)) : 100)
+        const safePct = Number.isFinite(rawPct) && rawPct >= 10 && rawPct <= 100 ? Math.round(rawPct / 10) * 10 : 100
         initItems.push({
           productId: w.productId || undefined,
           name: String(w.name),
@@ -171,7 +174,8 @@ export function openNewLockerModal(slot: string, fromTable?: string, presetWines
           fromOrder: lockerId > 0 ? false : !!w.fromOrder,
           fromTake: !!w.fromTake || lockerId > 0,
           lockerId: lockerId > 0 ? lockerId : undefined,
-          remain: w.remain != null ? Number(w.remain) : (w._remain != null ? Number(w._remain) : undefined),
+          remain: safePct,
+          origRemain: safePct,
           origSlot: w.origSlot || w._lockerSlot || undefined,
         })
       }
@@ -215,7 +219,7 @@ export async function commitNewLocker(slot: string) {
   const newStoreItems = items.filter((x: any) => !(x.fromTake && Number(x.lockerId) > 0))
   // 1.0.1 PM-Bug#1 + Helium P1-#1：仅当存在新存酒项时校验 11 位手机号；纯取酒回存沿用原瓶客信息直接归柜（非店主看不到完整手机号也能回存）
   if (newStoreItems.length && !/^1\d{10}$/.test(phone)) return showToast('请先填 11 位手机号（必填）', true)
-  const resolvedNew: { productId: number; productName?: string; specText?: string; fromOrder?: boolean; count: number }[] = []
+  const resolvedNew: { productId: number; productName?: string; specText?: string; fromOrder?: boolean; count: number; remain?: number }[] = []
   for (const x of newStoreItems) {
     let pid = Number(x.productId) || 0
     if (!pid) {
@@ -223,12 +227,17 @@ export async function commitNewLocker(slot: string) {
       pid = hit ? Number(hit._id) || 0 : 0
     }
     if (!pid) return showToast(`「${x.name}」未匹配到酒水单商品，请从酒水单重新选择`, true)
+    const rv = x.remain == null ? 100 : Number(x.remain)
+    if (!Number.isInteger(rv) || rv < 10 || rv > 100 || rv % 10 !== 0) {
+      return showToast(`「${x.name}」余量参数无效，请重新选择`, true)
+    }
     resolvedNew.push({
       productId: pid,
       productName: x.name,
       specText: x.specText || undefined,
       fromOrder: !!x.fromOrder,
       count: Math.min(20, Math.max(1, Number(x.qty) || 1)),
+      remain: rv,
     })
   }
   const guest = rawGuest || (phone.length >= 4 ? '尾号' + phone.slice(-4) : '客人')
@@ -304,7 +313,7 @@ export async function pickUpLocker(slot: string, full: boolean) {
   // 取酒留余量：取完以后还剩几成，店员在黑卡上点选（1 成到比现在少 1 成）；没选的照原型少 2 成、最少留 1 成
   const keep = Number((tmp as any).keepRemain)
   const after = full ? 0 : (keep >= 1 && keep < l.remain ? keep : Math.max(1, l.remain - 2)) * 10
-  if (!full && after >= l._remain) return showToast('只剩 1 成了，请点"全部取完"', true)
+  if (!full && after >= l._remain) return showToast('只剩 0.1 支了，请点"全部取完"', true)
   live.busy = true
   try {
     await Api.takeWine(l._id, after, phone, undefined, takeRid.get())
@@ -313,7 +322,7 @@ export async function pickUpLocker(slot: string, full: boolean) {
     ;(state as any)._wineDirtySeq = ((state as any)._wineDirtySeq || 0) + 1
     await refreshLockers()
     closeOverlay()
-    showToast(full ? `${slot} 已核验全部取完` : `${slot} 已取酒 · 余 ${after / 10} 成继续存柜`)
+    showToast(full ? `${slot} 已核验全部取完` : `${slot} 已取酒 · 余瓶 0.${Math.max(1, Math.min(9, Math.round(after / 10)))} 支继续存柜`)
   } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) takeRid.done(); fail(e) } finally { live.busy = false }
 }
 export async function l_extend(slot: string) {

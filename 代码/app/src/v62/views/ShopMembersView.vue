@@ -12,6 +12,8 @@ import {
   shopUpdateMemberCard,
   shopAdjustMemberPoints,
 } from '../live'
+import * as Api from '@/api/bar'
+import { yuan } from '../live/shared'
 import { openMemberSheet } from '../logic/member63'
 
 const state = coreState as any
@@ -32,6 +34,12 @@ const editDiscount = ref<string>('100')
 const pointsDelta = ref<string>('')
 const pointsReason = ref<string>('')
 const disableAsk = ref(false)
+// 1.0.7 #9b 单人完整交易流水（充值 / 消费 / 退款 / 撤充 / 积分）
+const txnsOpen = ref(false)
+const txnsLoading = ref(false)
+const txnsErr = ref('')
+const cardTxns = ref<any[]>([])
+let txnsSeq = 0
 const levelChoices = computed<any[]>(() =>
   levels.value.length ? levels.value : [{ levelCode: 'V0', priceType: 0, discountRate: 100 }, { levelCode: 'V1', priceType: 0, discountRate: 100 }, { levelCode: 'V2', priceType: 0, discountRate: 100 }, { levelCode: 'V3', priceType: 0, discountRate: 100 }],
 )
@@ -75,6 +83,79 @@ function openCardEdit(c: any) {
   pointsDelta.value = ''
   pointsReason.value = ''
   disableAsk.value = false
+  txnsOpen.value = false
+  txnsLoading.value = false
+  txnsErr.value = ''
+  cardTxns.value = []
+  txnsSeq++
+}
+
+async function loadCardTxns(cardId: number) {
+  if (!live.on) return
+  const seq = ++txnsSeq
+  txnsLoading.value = true
+  txnsErr.value = ''
+  try {
+    const list = await Api.getMemberTxns(cardId)
+    if (seq !== txnsSeq || !activeCard.value || activeCard.value.id !== cardId) return
+    cardTxns.value = Array.isArray(list) ? list : []
+  } catch (e: any) {
+    if (seq !== txnsSeq || !activeCard.value || activeCard.value.id !== cardId) return
+    txnsErr.value = (e && e.message) || '暂无权限查看流水或网络异常'
+    cardTxns.value = []
+  } finally {
+    if (seq === txnsSeq) txnsLoading.value = false
+  }
+}
+
+function toggleCardTxns() {
+  if (!activeCard.value) return
+  txnsOpen.value = !txnsOpen.value
+  if (txnsOpen.value) loadCardTxns(activeCard.value.id)
+}
+
+function txnTypeText(t: number): string {
+  if (t === 1) return '充值'
+  if (t === 2) return '消费'
+  if (t === 3) return '退回卡'
+  if (t === 4) return '撤回充值'
+  if (t === 5) return '积分调整'
+  return '记录'
+}
+
+function fmtTxnTime(ms?: number | null): string {
+  if (!ms) return ''
+  const d = new Date(ms)
+  if (Number.isNaN(d.getTime())) return ''
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+function txnDeltaText(tx: any): string {
+  if (tx.type === 5) {
+    const pd = Number(tx.pointsDelta || 0)
+    return (pd >= 0 ? '+' : '') + pd + ' 积分'
+  }
+  const totalFen = Number(tx.principalDelta || 0) + Number(tx.giftDelta || 0)
+  const sign = totalFen > 0 ? '+' : (totalFen < 0 ? '-' : '')
+  const base = sign + fmt(yuan(Math.abs(totalFen)))
+  const pd = Number(tx.pointsDelta || 0)
+  return pd ? `${base} · ${pd > 0 ? '+' : ''}${pd}分` : base
+}
+
+function txnSubText(tx: any): string {
+  const parts: string[] = []
+  if (tx.type !== 5) {
+    const p = Number(tx.principalDelta || 0)
+    const g = Number(tx.giftDelta || 0)
+    if (p) parts.push(`本金${p > 0 ? '+' : '-'}${fmt(yuan(Math.abs(p)))}`)
+    if (g) parts.push(`赠金${g > 0 ? '+' : '-'}${fmt(yuan(Math.abs(g)))}`)
+  }
+  if (tx.tableNo) parts.push(tx.tableNo + '桌')
+  if (tx.who) parts.push(tx.who)
+  if (tx.note) parts.push(tx.note)
+  if (tx.undone) parts.push('已撤销')
+  return parts.join(' · ')
 }
 
 function phoneText(c: any) {
@@ -126,6 +207,7 @@ async function commitPoints(sign: number) {
     if (activeCard.value && activeCard.value.id === cardId) {
       const updated = members.value.find((x: any) => x.id === cardId)
       activeCard.value = updated || null
+      if (txnsOpen.value && activeCard.value) loadCardTxns(cardId)
     }
   }
 }
@@ -321,6 +403,31 @@ function upgradeModeText(m: number) {
               <view class="grid grid-cols-2 gap-2">
                 <view class="as-btn py-2.5 rounded-xl btn-dark text-xs text-center text-[#CFD6E6]" @click="commitPoints(1)">+ 增加积分</view>
                 <view class="as-btn py-2.5 rounded-xl btn-dark text-xs text-center text-[#E5687D]" @click="commitPoints(-1)">− 扣减积分</view>
+              </view>
+            </view>
+
+            <!-- 1.0.7 #9b 完整交易流水（充值 / 消费 / 退款 / 积分） -->
+            <view class="pt-3 border-t border-white/[0.08] space-y-2" data-qa="member-txns-section">
+              <view class="flex items-center justify-between gap-2">
+                <text class="text-[10.5px] text-[#8E95A8]">交易记录（充值 / 消费 / 退款 / 积分）</text>
+                <view class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10.5px] text-[#CFD6E6]" data-qa="member-txns-toggle" @click="toggleCardTxns()">{{ txnsOpen ? '收起 ▴' : '查看流水 ▾' }}</view>
+              </view>
+              <view v-if="txnsOpen" class="space-y-1.5">
+                <view v-if="txnsLoading" class="py-3 text-center text-[11px] text-[#7D8498]">加载交易流水中...</view>
+                <view v-else-if="txnsErr" class="py-2 text-center text-[11px] text-[#E5687D]">{{ txnsErr }}</view>
+                <view v-else-if="!cardTxns.length" class="py-3 text-center text-[11px] text-[#7D8498]">暂无充值、消费或积分记录</view>
+                <view v-else class="space-y-1.5">
+                  <view v-for="tx in cardTxns" :key="tx.id" class="px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.08] space-y-1">
+                    <view class="flex items-center justify-between gap-2">
+                      <view class="flex items-center gap-1.5 min-w-0">
+                        <text class="px-2 py-0.5 rounded-full text-[9.5px] bg-white/[0.1] text-[#E5E8F0] shrink-0">{{ txnTypeText(tx.type) }}</text>
+                        <text class="text-[10px] font-mono-num text-[#7D8498] truncate">{{ fmtTxnTime(tx.operatedAt) }}</text>
+                      </view>
+                      <text class="font-mono-num text-xs font-semibold shrink-0" :class="(tx.type === 2 || tx.type === 4 || (tx.type === 5 && (tx.pointsDelta || 0) < 0)) ? 'text-[#E5687D]' : 'text-[#F4F6FA]'">{{ txnDeltaText(tx) }}</text>
+                    </view>
+                    <view v-if="txnSubText(tx)" class="text-[10px] text-[#8E95A8] truncate">{{ txnSubText(tx) }}</view>
+                  </view>
+                </view>
               </view>
             </view>
           </view>

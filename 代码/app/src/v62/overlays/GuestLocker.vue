@@ -27,7 +27,7 @@ const l = computed(() => mine.value[Math.min(idx.value, Math.max(0, mine.value.l
           <view v-for="(w, i) in mine" :key="w.slot + i" class="as-btn flex-1 py-1 rounded-full text-[10px] text-center truncate" :class="i === idx ? 'bg-[#E5E8F0] text-[#060609] font-semibold' : 'text-[#8E93A4]'" @click="idx = i">第 {{ i + 1 }} 瓶</view>
         </view>
         <view class="font-serif-bar text-lg">{{ l.wine }}</view>
-        <view class="text-xs text-[#8E93A4]">{{ l.slot }} 柜 · 剩余约 {{ l.remain }} 成 · {{ l.expireDays }} 天到期</view>
+        <view class="text-xs text-[#8E93A4]">{{ l.slot }} 柜 · {{ l.remain >= 10 ? '整瓶 1 支' : ('余瓶 0.' + Math.max(1, Math.min(9, Math.round(Number(l.remain) || 1))) + ' 支') }} · {{ l.expireDays }} 天到期</view>
         <view v-if="live.on ? l._requested : state.guestPickupRequested" class="w-full py-3 rounded-full btn-dark text-center text-xs text-[#CFD6E6]">已通知服务员前往取酒…</view>
         <view v-else @click="guestRequestBottlePickup(live.on ? l._id : l.slot)" class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center">今晚开这瓶（呼叫服务员取酒）</view>
         <view v-if="!live.on" @click="giveFriend()" class="as-btn w-full py-2.5 rounded-full btn-dark text-xs text-center">转赠好友喝一杯</view>

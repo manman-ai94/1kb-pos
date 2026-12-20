@@ -290,7 +290,7 @@ export const storeWineBatch = (b: {
   orderId?: number
   customerName?: string
   customerPhone: string
-  items: { productId: number; productName?: string; specText?: string; fromOrder?: boolean; count: number }[]
+  items: { productId: number; productName?: string; specText?: string; fromOrder?: boolean; count: number; remain?: number }[]
   locker?: string
   days?: number
   requestId?: string

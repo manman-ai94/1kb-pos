@@ -22,7 +22,7 @@ const on = computed<any>(() => ({ urgent: tab.value === 'urgent', week: tab.valu
 const wineShort = (b: any) => String(b.wine || '').split(' ')[0]
 const bottleSummary = (g: any) => (g.bottles.length > 1
   ? `${g.bottles.length}瓶 · ${g.bottles.map((b: any) => wineShort(b)).join(' / ')}`
-  : `${g.bottles[0].slot} · ${wineShort(g.bottles[0])} · 余${g.bottles[0].remain}成`)
+  : `${g.bottles[0].slot} · ${wineShort(g.bottles[0])} · ${Number(g.bottles[0].remain) >= 10 ? '整瓶 1 支' : '余瓶 0.' + Math.max(1, Math.min(9, Math.round(Number(g.bottles[0].remain) || 1))) + ' 支'}`)
 const doneType = (g: any) => (state.lockerRemindedGuests || {})[g.tail]
 </script>
 

@@ -183,7 +183,7 @@ function currentOrderId(): number | undefined {
 
 function mapLiveWine(w: Api.Wine): WineRow {
   const r = Number(w.remain || 0)
-  const label = r >= 100 ? '未开封' : ('剩 ' + Math.max(1, Math.round(r / 10)) + ' 成')
+  const label = r >= 100 ? '整瓶 1 支' : ('余瓶 0.' + Math.max(1, Math.min(9, Math.round(r / 10))) + ' 支')
   return {
     key: 'w_' + w.id,
     id: w.id,
@@ -203,7 +203,7 @@ function mapLiveWine(w: Api.Wine): WineRow {
 
 function mapDemoLocker(l: any, idx: number): WineRow {
   const r10 = Number(l.remain || 0)
-  const label = r10 >= 10 ? '未开封' : ('剩 ' + Math.max(1, r10) + ' 成')
+  const label = r10 >= 10 ? '整瓶 1 支' : ('余瓶 0.' + Math.max(1, Math.min(9, Math.round(r10))) + ' 支')
   return {
     key: 'd_' + (l.slot || idx),
     id: null,
@@ -483,7 +483,7 @@ async function doSubmitTake(chosen: WineRow[]) {
             sb.items.push({
               uid: uid(),
               name: '取存酒 · ' + l.wine,
-              spec: l.slot + ' 柜已核验出库 · 余' + l.remain + '成',
+              spec: l.slot + ' 柜已核验出库 · ' + (Number(l.remain) >= 10 ? '整瓶 1 支' : ('余瓶 0.' + Math.max(1, Math.min(9, Math.round(Number(l.remain) || 1))) + ' 支')),
               qty: 1,
               price: 0,
               state: 'served',

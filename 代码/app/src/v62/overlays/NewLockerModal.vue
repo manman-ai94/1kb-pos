@@ -68,9 +68,50 @@ function toggleMenuPick(m: any) {
   const list = [...selectedItems.value]
   const idx = list.findIndex((x: any) => !x.lockerId && ((m._id && x.productId === m._id) || x.name === m.name))
   if (idx >= 0) list.splice(idx, 1)
-  else list.push({ productId: m._id || undefined, name: m.name, qty: 1 })
+  else list.push({ productId: m._id || undefined, name: m.name, qty: 1, remain: 100 })
   tmp.nlItems = list
   tmp.nlWine = list.map((x: any) => x.name).join('、')
+}
+
+function itemRemainLabel(r: any): string {
+  const rv = r == null ? 100 : Number(r)
+  if (!Number.isFinite(rv) || rv < 10) return '余瓶 0.1 支'
+  if (rv >= 100) return '整瓶 1 支'
+  const tenth = Math.max(1, Math.min(9, Math.round(rv / 10)))
+  return '余瓶 0.' + tenth + ' 支'
+}
+
+function remainCapOf(item: any): number {
+  const raw = item && item.origRemain != null ? Number(item.origRemain) : (item && item.remain != null ? Number(item.remain) : 100)
+  return Number.isFinite(raw) && raw >= 10 && raw <= 100 ? raw : 100
+}
+
+function remainChipsFor(item: any): { val: number; label: string }[] {
+  const base = [
+    { val: 100, label: '整瓶 1支' },
+    { val: 80, label: '0.8支' },
+    { val: 50, label: '0.5支' },
+    { val: 30, label: '0.3支' },
+  ]
+  if (item && item.fromTake && item.lockerId) {
+    const cap = remainCapOf(item)
+    const filtered = base.filter((x) => x.val <= cap)
+    if (!filtered.some((x) => x.val === cap) && cap >= 10 && cap <= 100) {
+      const tenth = Math.max(1, Math.min(9, Math.round(cap / 10)))
+      filtered.unshift({ val: cap, label: cap >= 100 ? '整瓶 1支' : '0.' + tenth + '支' })
+    }
+    return filtered.length ? filtered : [{ val: cap, label: itemRemainLabel(cap) }]
+  }
+  return base
+}
+
+function setItemRemain(idx: number, v: number) {
+  const list = [...selectedItems.value]
+  const cur = list[idx]
+  if (!cur) return
+  if (cur.fromTake && cur.lockerId && v > remainCapOf(cur)) return
+  list[idx] = { ...cur, remain: v }
+  tmp.nlItems = list
 }
 
 function stepItemQty(idx: number, delta: number) {
@@ -126,24 +167,35 @@ function removeItem(idx: number) {
         </view>
 
         <!-- 已选存酒商品清单 -->
-        <view v-if="selectedItems.length" class="space-y-1.5" style="max-height:140px;overflow-y:auto" data-qa="nl-selected-list">
+        <view v-if="selectedItems.length" class="space-y-1.5" style="max-height:220px;overflow-y:auto" data-qa="nl-selected-list">
           <view
             v-for="(item, idx) in selectedItems"
             :key="(item.productId || item.name) + '-' + idx"
-            class="px-3 py-2 rounded-xl card-metal flex items-center justify-between gap-2 text-xs"
+            class="px-3 py-2 rounded-xl card-metal space-y-1.5 text-xs"
           >
-            <view class="min-w-0 flex-1">
-              <text class="text-[#F3F4F8] truncate">{{ item.name }}</text>
-              <view v-if="item.fromTake && item.lockerId" class="text-[10px] text-[#9DA4B8] font-mono-num">原瓶归柜 · 余{{ Math.max(1, Math.round((Number(item.remain) || 100) / 10)) }}成{{ item.origSlot && item.origSlot !== '未编号' ? ' · 原' + item.origSlot : '' }}</view>
-            </view>
-            <view class="flex items-center gap-2 shrink-0">
-              <view v-if="!(item.fromTake && item.lockerId)" class="k63-ord-step">
-                <view class="k63-ord-sbtn font-mono-num" @click="stepItemQty(idx, -1)">−</view>
-                <text class="k63-ord-sqty font-mono-num">{{ item.qty }}</text>
-                <view class="k63-ord-sbtn k63-ord-sbtn-p font-mono-num" @click="stepItemQty(idx, 1)">+</view>
+            <view class="flex items-center justify-between gap-2">
+              <view class="min-w-0 flex-1">
+                <text class="text-[#F3F4F8] truncate">{{ item.name }}</text>
+                <view v-if="item.fromTake && item.lockerId" class="text-[10px] text-[#9DA4B8] font-mono-num">原瓶归柜 · {{ itemRemainLabel(item.remain) }}{{ item.origSlot && item.origSlot !== '未编号' ? ' · 原' + item.origSlot : '' }}</view>
               </view>
-              <text v-else class="text-[10.5px] text-[#CFD6E6] font-mono-num">×1</text>
-              <text class="text-[11px] text-[#8E93A4]" @click="removeItem(idx)">✕</text>
+              <view class="flex items-center gap-2 shrink-0">
+                <view v-if="!(item.fromTake && item.lockerId)" class="k63-ord-step">
+                  <view class="k63-ord-sbtn font-mono-num" @click="stepItemQty(idx, -1)">−</view>
+                  <text class="k63-ord-sqty font-mono-num">{{ item.qty }}</text>
+                  <view class="k63-ord-sbtn k63-ord-sbtn-p font-mono-num" @click="stepItemQty(idx, 1)">+</view>
+                </view>
+                <text v-else class="text-[10.5px] text-[#CFD6E6] font-mono-num">×1</text>
+                <text class="text-[11px] text-[#8E93A4]" @click="removeItem(idx)">✕</text>
+              </view>
+            </view>
+            <view class="flex flex-wrap gap-1.5 pt-1 border-t border-white/[0.05]">
+              <view
+                v-for="opt in remainChipsFor(item)"
+                :key="opt.val"
+                class="as-btn px-2 py-0.5 rounded-full text-[10px] font-mono-num"
+                :class="(Number(item.remain != null ? item.remain : 100) === opt.val) ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'"
+                @click="setItemRemain(idx, opt.val)"
+              >{{ opt.label }}</view>
             </view>
           </view>
         </view>

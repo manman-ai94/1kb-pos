@@ -108,9 +108,9 @@ function todayYmd(): string {
 
 function remainLabel(remainPct: number): string {
   const rv = Number(remainPct || 0)
-  if (rv >= 100) return '整瓶'
-  const tenth = Math.max(1, Math.round(rv / 10))
-  return '余' + tenth + '成'
+  if (rv >= 100) return '整瓶 1 支'
+  const tenth = Math.max(1, Math.min(9, Math.round(rv / 10)))
+  return '余瓶 0.' + tenth + ' 支'
 }
 
 function fmtDateTime(ms?: number | null): string {

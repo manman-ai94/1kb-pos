@@ -33,7 +33,7 @@ import { live as liveOn } from '../live'
       <view class="laser-line"></view>
       <view>
         <view class="font-serif-bar text-lg text-[#F3F4F8]">{{ l.wine }}</view>
-        <view class="text-xs text-[#8E93A4] mt-1">{{ l.guest }}（尾号 {{ l.tail }}）· {{ l.remain >= 10 ? '整瓶' : ('余 ' + l.remain + ' 成') }} · {{ l.inUseTable ? ('正在 ' + l.inUseTable + ' 饮用') : (l.expireDays < 0 ? ('已过期 ' + Math.abs(l.expireDays) + ' 天') : (l.expireDays + '天到期')) }}</view>
+        <view class="text-xs text-[#8E93A4] mt-1">{{ l.guest }}（尾号 {{ l.tail }}）· {{ l.remain >= 10 ? '整瓶 1 支' : ('余瓶 0.' + Math.max(1, Math.min(9, Math.round(Number(l.remain) || 1))) + ' 支') }} · {{ l.inUseTable ? ('正在 ' + l.inUseTable + ' 饮用') : (l.expireDays < 0 ? ('已过期 ' + Math.abs(l.expireDays) + ' 天') : (l.expireDays + '天到期')) }}</view>
         <view v-if="l.cardNo" class="text-[11px] text-[#CFD6E6] font-mono-num mt-1">酒卡号 {{ l.cardNo }}{{ l.takeCode ? ' · 取酒号 ' + l.takeCode : '' }}</view>
         <!-- 熟客小抄里记的口味（原型的黑卡上没有这一行）：取酒的时候顺眼看到 -->
         <view v-if="liveOn.on && l.pref" class="text-xs text-[#8E93A4] mt-1">口味 · {{ l.pref }}</view>

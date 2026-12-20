@@ -53,7 +53,7 @@ const RENEW_DAYS = [7, 15, 30, 60]
         <!-- Grouped Bottles -->
         <view class="flex flex-wrap gap-1.5">
           <view v-for="b in g.bottles" :key="b._id || b.slot" class="px-2.5 py-1 rounded-xl bg-white/[0.035] border border-white/[0.08] text-[10.5px] text-[#D2D8E8] font-mono-num">
-            {{ b.slot }} {{ b.wine }} · 余{{ b.remain }}成 · <text :class="b.expireDays <= 3 ? 'text-[#E5687D]' : 'text-[#9298AA]'">{{ wakeDaysText(b.expireDays) }}</text>
+            {{ b.slot }} {{ b.wine }} · {{ Number(b.remain) >= 10 ? '整瓶 1 支' : ('余瓶 0.' + Math.max(1, Math.min(9, Math.round(Number(b.remain) || 1))) + ' 支') }} · <text :class="b.expireDays <= 3 ? 'text-[#E5687D]' : 'text-[#9298AA]'">{{ wakeDaysText(b.expireDays) }}</text>
           </view>
         </view>
 

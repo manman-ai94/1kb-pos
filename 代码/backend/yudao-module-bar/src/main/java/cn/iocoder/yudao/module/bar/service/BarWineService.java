@@ -243,9 +243,12 @@ public class BarWineService implements BarVoidCheckHook {
     }
 
     /** 0.8.0 #11 批量存酒单项（fromOrder=true 时关联本桌订单并防超存） */
-    public record StoreBatchItem(Long productId, String productName, int count, String specText, boolean fromOrder) {
+    public record StoreBatchItem(Long productId, String productName, int count, String specText, boolean fromOrder, Integer remain) {
+        public StoreBatchItem(Long productId, String productName, int count, String specText, boolean fromOrder) {
+            this(productId, productName, count, specText, fromOrder, 100);
+        }
         public StoreBatchItem(Long productId, String productName, int count) {
-            this(productId, productName, count, null, false);
+            this(productId, productName, count, null, false, 100);
         }
     }
 
@@ -277,8 +280,9 @@ public class BarWineService implements BarVoidCheckHook {
             if (bindOrderId != null) {
                 needOrderLock = true;
             }
+            int initRemain = it.remain() == null ? 100 : it.remain();
             StoreCmd cmd = new StoreCmd(it.productId(), it.productName(), bindOrderId != null ? it.specText() : null,
-                    bindOrderId, null, resolvedName, phoneTrim, 100, it.count(), locker, days, null, subRid);
+                    bindOrderId, null, resolvedName, phoneTrim, initRemain, it.count(), locker, days, null, subRid);
             validateStoreCmd(cmd);
             cmds.add(cmd);
         }

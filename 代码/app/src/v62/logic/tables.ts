@@ -226,7 +226,7 @@ export function confirmOpenTable(tid, goOrder) {
     : (f.matchedLocker && f.takeOutLocker && !f.matchedLocker.inUseTable ? [f.matchedLocker] : []));
   toTake.forEach(l => {
     l.inUseTable = tid;
-    items.push({ uid: uid(), name: `取存酒 · ${l.wine}`, spec: `${l.slot} 柜已出库 · 余${l.remain}成`, qty: 1, price: 0, state: 'served', gifted: true, paidOnline: false, isBottle: true, isGroupPkg: false, rushed: false, _wine: true });
+    items.push({ uid: uid(), name: `取存酒 · ${l.wine}`, spec: `${l.slot} 柜已出库 · ${l.remain >= 10 ? '整瓶 1 支' : '余瓶 0.' + Math.max(1, Math.min(9, Math.round(l.remain))) + ' 支'}`, qty: 1, price: 0, state: 'served', gifted: true, paidOnline: false, isBottle: true, isGroupPkg: false, rushed: false, _wine: true });
   });
   t.subBills = [{ label: '主单', partialPaid: 0, partialLogs: [], items }];
   closeOverlay();
@@ -1021,7 +1021,7 @@ export function confirmSubOpenTable(tid, goOrder = false) {
   const toTake = (f.matchedLockers || []).filter(l => l && !l.inUseTable && slotSet.has(lockerKeyOf(l)));
   toTake.forEach(l => {
     l.inUseTable = newId;
-    items.push({ uid: uid(), name: `取存酒 · ${l.wine}`, spec: `${l.slot} 柜已出库 · 余${l.remain}成`, qty: 1, price: 0, state: 'served', gifted: true, paidOnline: false, isBottle: true, isGroupPkg: false, rushed: false, _wine: true });
+    items.push({ uid: uid(), name: `取存酒 · ${l.wine}`, spec: `${l.slot} 柜已出库 · ${l.remain >= 10 ? '整瓶 1 支' : '余瓶 0.' + Math.max(1, Math.min(9, Math.round(l.remain))) + ' 支'}`, qty: 1, price: 0, state: 'served', gifted: true, paidOnline: false, isBottle: true, isGroupPkg: false, rushed: false, _wine: true });
   });
   const card = {
     id: newId,

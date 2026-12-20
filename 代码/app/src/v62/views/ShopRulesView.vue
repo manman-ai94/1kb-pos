@@ -18,6 +18,19 @@ import { openEditTopupTierModal, openShopSpecialSheet, openCouponTemplateModal }
 const state = coreState as any
 const shop = computed<any>(() => state.shop || {})
 const rule = computed<any>(() => shop.value.rule)
+const rulesMode = computed<string>(() => state._shopRulesMode || 'all')
+const showComm = computed<boolean>(() => rulesMode.value !== 'topup')
+const showTopup = computed<boolean>(() => rulesMode.value !== 'comm')
+const pageTitle = computed<string>(() => {
+  if (rulesMode.value === 'topup') return '充值活动与礼券'
+  if (rulesMode.value === 'comm') return '提成与支付计提'
+  return '提成与充卡档位'
+})
+const pageSubtitle = computed<string>(() => {
+  if (rulesMode.value === 'topup') return '礼品券设置与会员充值快捷方案 · 支持按比例/赠积分'
+  if (rulesMode.value === 'comm') return '全店默认提成、支付方式计提与单品固定提成'
+  return '充卡算本金业绩 · 扣卡消费不重复算提成'
+})
 const owner = computed(() => shopIsOwner())
 const perfOn = computed(() => shopPerfOn())
 const memberOn = computed(() => shopMemberOn())
@@ -77,15 +90,15 @@ function togglePayComm(k: string) {
       <view class="flex items-center gap-2 min-w-0">
         <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs shrink-0 text-center" data-qa="shop-back" @click="state.subScreen = null">‹</view>
         <view class="min-w-0">
-          <view class="text-sm font-semibold text-[#F4F6FA] truncate">提成与充卡档位</view>
-          <view class="text-[10px] text-[#8E95A8]">充卡算本金业绩 · 扣卡消费不重复算提成</view>
+          <view class="text-sm font-semibold text-[#F4F6FA] truncate">{{ pageTitle }}</view>
+          <view class="text-[10px] text-[#8E95A8]">{{ pageSubtitle }}</view>
         </view>
       </view>
     </view>
 
     <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
       <view class="px-[18px] py-3.5 pb-6 space-y-4">
-        <view class="space-y-2" data-qa="shop-rules-rates">
+        <view v-if="showComm" class="space-y-2" data-qa="shop-rules-rates">
           <view class="text-[10.5px] text-[#8E95A8] px-1">全店默认提成比例</view>
           <view v-if="!perfOn" class="k63-sm-card text-xs text-[#8E95A8]" data-qa="shop-rules-perf-off">未开通</view>
           <view v-else-if="rule" class="k63-sm-card space-y-3">
@@ -117,7 +130,7 @@ function togglePayComm(k: string) {
           <view v-if="perfOn && owner && dirty" class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center" data-qa="shop-rules-save" @click="!live.busy && shopSaveRates(drink, topup)">保存提成比例</view>
         </view>
 
-        <view v-if="perfOn" class="space-y-2" data-qa="shop-rules-pay-comm">
+        <view v-if="showComm && perfOn" class="space-y-2" data-qa="shop-rules-pay-comm">
           <view class="flex items-center justify-between px-1">
             <text class="text-[10.5px] text-[#8E95A8]">支付方式计提（改了只影响以后新结清的单）</text>
             <text class="text-[10px] text-[#CFD6E6]">{{ owner ? '店主可改' : '只有店主能改' }}</text>
@@ -133,7 +146,7 @@ function togglePayComm(k: string) {
           <view v-if="owner && payCommDirty" class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center" data-qa="pay-comm-save" @click="!live.busy && shopSavePayCommission(payCommDraft)">保存支付方式计提</view>
         </view>
 
-        <view v-if="perfOn && rule && (specials.length || owner)" class="space-y-2" data-qa="shop-rules-specials">
+        <view v-if="showComm && perfOn && rule && (specials.length || owner)" class="space-y-2" data-qa="shop-rules-specials">
           <view class="flex items-center justify-between px-1">
             <text class="text-[10.5px] text-[#8E95A8]">高毛利整瓶固定提成（优先于全店比例）</text>
             <text v-if="owner" class="text-[10.5px] k63-c-peach" data-qa="shop-special-add" @click="editSpecial(null)">+ 新增</text>
@@ -152,7 +165,7 @@ function togglePayComm(k: string) {
         </view>
 
         <!-- 1.0.6 #5b & #6 礼品券设置卡片（商品券 / 代金券，图形券卡展示） -->
-        <view v-if="memberOn && presetOn" class="space-y-2" data-qa="shop-rules-coupons">
+        <view v-if="showTopup && memberOn && presetOn" class="space-y-2" data-qa="shop-rules-coupons">
           <view class="flex items-center justify-between px-1">
             <text class="text-[10.5px] text-[#8E95A8]">礼品券设置（可关联充值赠送或核销）</text>
             <text v-if="owner" class="text-[10.5px] k63-c-peach" data-qa="shop-coupon-add" @click="openCouponTemplateModal(0, 1)">+ 添加礼券</text>
@@ -184,7 +197,7 @@ function togglePayComm(k: string) {
         </view>
 
         <!-- 1.0.6 #5c/d/e/g/h 会员充值活动方案（不限档位数量，支持固定方案 + 按比例赠送 + 赠积分 + 礼券） -->
-        <view v-if="!memberOn || presetOn" class="space-y-2" data-qa="shop-rules-presets">
+        <view v-if="showTopup && (!memberOn || presetOn)" class="space-y-2" data-qa="shop-rules-presets">
           <view class="flex items-center justify-between px-1">
             <text class="text-[10.5px] text-[#8E95A8]">会员充值快捷方案（不限数量 · 支持按比例/赠积分/礼券）</text>
             <text v-if="memberOn && owner" class="text-[10.5px] k63-c-peach" data-qa="shop-preset-add" @click="openEditTopupTierModal(-1)">+ 新增方案</text>

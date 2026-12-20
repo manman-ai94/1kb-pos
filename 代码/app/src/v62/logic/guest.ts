@@ -185,7 +185,7 @@ export function guestRequestBottlePickup(slot) {
   if (live.on) return L.guestRequestBottlePickup(slot);
   const l = state.lockers.find(x => x.slot === slot);
   state.guestPickupRequested = true;
-  state.liveEvents.unshift({ id: uid(), kind: 'runner', table: state.guestTableId, lockerSlot: slot, title: `${state.guestTableId} 申请取存酒 · ${slot} ${l.wine}`, sub: `${l.guest}（余 ${l.remain} 成）`, cta: '我来取' });
+  state.liveEvents.unshift({ id: uid(), kind: 'runner', table: state.guestTableId, lockerSlot: slot, title: `${state.guestTableId} 申请取存酒 · ${slot} ${l.wine}`, sub: `${l.guest}（${l.remain >= 10 ? '整瓶 1 支' : '余瓶 0.' + Math.max(1, Math.min(9, Math.round(l.remain))) + ' 支'}）`, cta: '我来取' });
   closeOverlay(); showToast('已通知服务员前往酒柜取酒');
 }
 

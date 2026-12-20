@@ -191,7 +191,7 @@ export const state = reactive({
   ],
   liveEvents: [
     { id: 'ev1', kind: 'qr_known', table: 'A1', itemUid: 'i2', title: 'A1 扫码加单 ¥88 · 吧台已出单', sub: '桂花尼格罗尼 ×1 · 提成 +¥7 归阿杰', cta: '查看' },
-    { id: 'ev2', kind: 'runner', table: 'A1', lockerSlot: 'A01', title: 'A1 申请取存酒 · A01 麦卡伦', sub: '林先生（尾号 8842 · 余 6 成）', cta: '我来取' }
+    { id: 'ev2', kind: 'runner', table: 'A1', lockerSlot: 'A01', title: 'A1 申请取存酒 · A01 麦卡伦', sub: '林先生（尾号 8842 · 余瓶 0.6 支）', cta: '我来取' }
   ],
 
   guestTableId: 'A1',

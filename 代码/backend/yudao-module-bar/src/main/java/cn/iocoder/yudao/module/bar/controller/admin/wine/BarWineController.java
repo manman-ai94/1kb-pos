@@ -228,7 +228,7 @@ public class BarWineController {
     public CommonResult<List<Long>> storeBatch(@Valid @RequestBody StoreBatchVO r) {
         moduleService.require(BarModules.WINE);
         List<BarWineService.StoreBatchItem> list = r.getItems().stream()
-                .map(x -> new BarWineService.StoreBatchItem(x.getProductId(), x.getProductName(), x.getCount(), x.getSpecText(), Boolean.TRUE.equals(x.getFromOrder())))
+                .map(x -> new BarWineService.StoreBatchItem(x.getProductId(), x.getProductName(), x.getCount(), x.getSpecText(), Boolean.TRUE.equals(x.getFromOrder()), x.getRemain()))
                 .toList();
         return success(wineService.storeBatch(list, r.getOrderId(), r.getCustomerName(), r.getCustomerPhone(), r.getLocker(), r.getDays(), r.getRequestId()));
     }
@@ -770,6 +770,10 @@ public class BarWineController {
         @Min(value = 1, message = "至少 1 瓶")
         @Max(value = 20, message = "单款最多 20 瓶")
         private Integer count;
+        /** 1.0.7 入柜余量（10-100 整十，如 50=余瓶0.5支；不传默认 100 整瓶1支） */
+        @Min(value = 10, message = "余量至少 0.1 支")
+        @Max(value = 100, message = "余量最多 1 支")
+        private Integer remain;
     }
 
     @Data

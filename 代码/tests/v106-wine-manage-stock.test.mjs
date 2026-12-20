@@ -141,4 +141,22 @@ test('1.0.6 Batch 2：存酒全维管理 + 限号查酒权限 + 存酒状况合�
   assert.equal(sStoreDet.length, 1, '非店主只看在存那1支，不漏已取完那1支')
   assert.equal(sStoreDet[0].customerPhone, null, '非店主不漏完整手机号')
   fail(await get(sViewWine, '/bar/wine/stock-detail', { kind: 'take', productName: '麦卡伦12年V106', range: 'today' }), '非店主不可看已取完取酒明细')
+
+  // 8. 1.0.7 批量存酒支持合法余量（如 50=余瓶0.5支）+ 严格拒绝非法余量（0/-20/55，严防静默放大成整瓶100）
+  const partialBatchIds = ok(await post(A, '/bar/wine/store-batch', {
+    customerName: '余瓶测试客', customerPhone: '13800001077', locker: 'P-07',
+    items: [{ productId: p1, count: 1, remain: 50 }], requestId: rid(),
+  }), '批量入柜余瓶0.5支')
+  assert.equal(partialBatchIds.length, 1)
+  const partialRes = ok(await get(A, '/bar/wine/manage', { phone: '13800001077' }), '查余瓶入柜记录')
+  assert.equal(partialRes.list.length, 1)
+  assert.equal(partialRes.list[0].remain, 50, '入柜余量精确落库50（余瓶0.5支）')
+  fail(await post(A, '/bar/wine/store-batch', {
+    customerName: '非法余量0', customerPhone: '13800001078',
+    items: [{ productId: p1, count: 1, remain: 0 }], requestId: rid(),
+  }), 'remain=0禁止静默放大成100')
+  fail(await post(A, '/bar/wine/store-batch', {
+    customerName: '非法余量55', customerPhone: '13800001079',
+    items: [{ productId: p1, count: 1, remain: 55 }], requestId: rid(),
+  }), 'remain=55非整十必须拦截')
 })

@@ -34,6 +34,7 @@ export function openShopScreen(which, opts: any = null) {
     return
   }
   if (!ok()) return
+  if (which === 'rules') state._shopRulesMode = (opts && opts.mode) || 'all'
   state.subScreen = 'shop_' + which
   if (which === 'staff') L.loadShopStaff()
   else if (which === 'menu') L.loadShopMenu()

@@ -80,7 +80,7 @@ export function pickUpLocker(slot, full) {
   } else {
     l.remain = Math.max(1, l.remain - 2);
     l.inUseTable = null;
-    showToast(`${slot} 已取酒 · 余 ${l.remain} 成继续存柜`);
+    showToast(`${slot} 已取酒 · ${l.remain >= 10 ? '整瓶 1 支' : '余瓶 0.' + Math.max(1, Math.min(9, Math.round(l.remain))) + ' 支'}继续存柜`);
   }
   closeOverlay();
 }
