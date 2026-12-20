@@ -694,12 +694,16 @@ public class BarCatalogService {
                     List<BarProductRespVO.SkuRespVO> activeSkus = skuVos.stream()
                             .filter(s -> !Objects.equals(s.getStatus(), BarProductSkuDO.STATUS_OFF)).toList();
                     if (!activeSkus.isEmpty()) {
-                        boolean allSold = activeSkus.stream().allMatch(s -> Boolean.TRUE.equals(s.getEffectiveSoldOut()));
+                        // 1.0.9 P1-5：整品估清态与代表角标优先基于可售规格（sellable!=false），对齐 BarGuestService.menu；仅当全无 sellable 规格时回退 activeSkus
+                        List<BarProductRespVO.SkuRespVO> sellableSkus = activeSkus.stream()
+                                .filter(s -> !Boolean.FALSE.equals(s.getSellable())).toList();
+                        List<BarProductRespVO.SkuRespVO> evalSkus = sellableSkus.isEmpty() ? activeSkus : sellableSkus;
+                        boolean allSold = evalSkus.stream().allMatch(s -> Boolean.TRUE.equals(s.getEffectiveSoldOut()));
                         vo.setStatus(allSold ? BarProductDO.STATUS_SOLD_OUT : BarProductDO.STATUS_ON_SALE);
                         // Carbon P0-1 / Helium P1-3：未全部估清时优先从当前可售 SKU 取代表，杜绝可售商品顶栏打出「剩0」
                         BarProductRespVO.SkuRespVO rep = allSold
-                                ? activeSkus.stream().filter(s -> Boolean.TRUE.equals(s.getIsDefault())).findFirst().orElse(activeSkus.get(0))
-                                : activeSkus.stream().filter(s -> !Boolean.TRUE.equals(s.getEffectiveSoldOut())).findFirst().orElse(activeSkus.get(0));
+                                ? evalSkus.stream().filter(s -> Boolean.TRUE.equals(s.getIsDefault())).findFirst().orElse(evalSkus.get(0))
+                                : evalSkus.stream().filter(s -> !Boolean.TRUE.equals(s.getEffectiveSoldOut())).findFirst().orElse(evalSkus.get(0));
                         vo.setSoldOutMode(rep.getSoldOutMode());
                         vo.setRemainQty(rep.getRemainQty());
                         vo.setSoldOutReason(allSold ? rep.getSoldOutReason() : null);
@@ -920,10 +924,29 @@ public class BarCatalogService {
     }
 
     private void syncSkus(BarProductDO product, List<BarProductSaveReqVO.SkuSaveVO> skus, List<BarProductSkuDO> existing) {
-        // 1.0.9 #5：单规格商品仅改商品名（规格名未变）且调用方未带回旧 SKU ID 时，自动继承原唯一 SKU ID，杜绝误触发“被套餐引用不能删”；若规格名已换则照常拦删防断套餐
-        if (existing.size() == 1 && skus.size() == 1 && skus.get(0).getId() == null
-                && Objects.equals(existing.get(0).getName(), skus.get(0).getName())) {
-            skus.get(0).setId(existing.get(0).getId());
+        // 1.0.9 #5 + P2-1：多规格或单规格商品保存时，对未带 id 的规格逐项按无冲突同名匹配继承原 SKU ID，避免误删被套餐引用的规格
+        Set<Long> claimedIds = skus.stream().map(BarProductSaveReqVO.SkuSaveVO::getId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<String, List<BarProductSkuDO>> existingByName = new HashMap<>();
+        for (BarProductSkuDO ex : existing) {
+            if (!claimedIds.contains(ex.getId()) && StrUtil.isNotBlank(ex.getName())) {
+                existingByName.computeIfAbsent(ex.getName(), k -> new ArrayList<>()).add(ex);
+            }
+        }
+        Map<String, Long> newNullNameCount = new HashMap<>();
+        for (BarProductSaveReqVO.SkuSaveVO s : skus) {
+            if (s.getId() == null && StrUtil.isNotBlank(s.getName())) {
+                newNullNameCount.merge(s.getName(), 1L, Long::sum);
+            }
+        }
+        for (BarProductSaveReqVO.SkuSaveVO s : skus) {
+            if (s.getId() == null && StrUtil.isNotBlank(s.getName())
+                    && Long.valueOf(1L).equals(newNullNameCount.get(s.getName()))) {
+                List<BarProductSkuDO> cands = existingByName.get(s.getName());
+                if (cands != null && cands.size() == 1) {
+                    s.setId(cands.get(0).getId());
+                }
+            }
         }
         Map<Long, BarProductSkuDO> byId = existing.stream()
                 .collect(Collectors.toMap(BarProductSkuDO::getId, x -> x, (a, b) -> a));

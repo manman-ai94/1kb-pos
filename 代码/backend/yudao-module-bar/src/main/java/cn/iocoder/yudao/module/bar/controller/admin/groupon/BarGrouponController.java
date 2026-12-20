@@ -87,6 +87,7 @@ public class BarGrouponController {
         vo.setEnabled(Boolean.TRUE.equals(g.getEnabled()));
         vo.setSort(g.getSort());
         // 代金券没有内容，回空列表；没指定规格的组回空列表，界面不用再判空
+        // 1.0.9 P1-6：用已查出的 products Map 按 productId 实时覆盖最新商品名（仅商品已删时回退历史 names），并基于最新名生成 vo.text
         List<BarGrouponDO.Line> contents = new ArrayList<>();
         if (g.getContents() != null) {
             for (BarGrouponDO.Line line : g.getContents()) {
@@ -95,14 +96,32 @@ public class BarGrouponController {
                 }
                 BarGrouponDO.Line out = new BarGrouponDO.Line();
                 out.setQty(line.getQty());
-                out.setProductIds(line.getProductIds() == null ? List.of() : line.getProductIds());
-                out.setNames(line.getNames() == null ? List.of() : line.getNames());
+                List<Long> pids = line.getProductIds() == null ? List.of() : line.getProductIds();
+                List<String> oldNames = line.getNames() == null ? List.of() : line.getNames();
+                List<String> freshNames = new ArrayList<>(Math.max(pids.size(), oldNames.size()));
+                for (int i = 0; i < pids.size(); i++) {
+                    Long pid = pids.get(i);
+                    BarProductDO latestProd = (products != null && pid != null) ? products.get(pid) : null;
+                    String fallback = i < oldNames.size() ? oldNames.get(i) : "";
+                    freshNames.add(latestProd != null && latestProd.getName() != null && !latestProd.getName().isBlank()
+                            ? latestProd.getName() : fallback);
+                }
+                for (int i = pids.size(); i < oldNames.size(); i++) {
+                    freshNames.add(oldNames.get(i));
+                }
+                out.setProductIds(pids);
+                out.setNames(freshNames);
                 out.setSpecs(line.getSpecs() == null ? List.of() : line.getSpecs());
                 contents.add(out);
             }
         }
         vo.setContents(contents);
-        vo.setText(BarGrouponService.contentText(g));
+        BarGrouponDO liveCopy = new BarGrouponDO();
+        liveCopy.setType(g.getType());
+        liveCopy.setPrice(g.getPrice());
+        liveCopy.setFace(g.getFace());
+        liveCopy.setContents(contents);
+        vo.setText(BarGrouponService.contentText(liveCopy));
         long[] list = BarGrouponService.listPrice(g, products);
         if (list != null) {
             vo.setListMin(list[0]);

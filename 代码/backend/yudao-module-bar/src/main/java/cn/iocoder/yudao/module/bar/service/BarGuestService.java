@@ -538,36 +538,38 @@ public class BarGuestService {
             if (Objects.equals(giftProd.getProductType(), BarProductDO.TYPE_COMBO)) {
                 throw exception(COMBO_CROSS_GIFT_NOT_ALLOWED);
             }
+            // 1.0.9 P0-2 + P2-2：真通道与 fakePay 统一预选可售且未估清规格（过滤 sellable=false），杜绝错价收款及回调炸 PAY_ORPHAN
+            if (Objects.equals(giftProd.getStatus(), BarProductDO.STATUS_OFF) || Boolean.FALSE.equals(giftProd.getAllowSale())) {
+                throw exception(PRODUCT_NOT_ON_SALE, giftProd.getName());
+            }
+            if (Boolean.FALSE.equals(giftProd.getAllowQrOrder())) {
+                throw exception(PRODUCT_NOT_FOR_QR, giftProd.getName());
+            }
+            List<BarProductSkuDO> gSkus = catalogService.listSkusByProductIds(List.of(giftProd.getId())).getOrDefault(giftProd.getId(), List.of());
+            int priceFen;
+            Long pickedGiftSkuId = null;
+            if (!gSkus.isEmpty()) {
+                Map<Long, BarSoldoutService.EffectiveState> stMap = soldoutService.effectiveMap(gSkus, Map.of(giftProd.getId(), giftProd));
+                BarProductSkuDO activeSku = gSkus.stream()
+                        .filter(s -> !Objects.equals(s.getStatus(), BarProductSkuDO.STATUS_OFF))
+                        .filter(s -> !Boolean.FALSE.equals(s.getSellable()))
+                        .filter(s -> !stMap.getOrDefault(s.getId(), BarSoldoutService.EffectiveState.NORMAL).isSoldOut())
+                        .findFirst().orElse(null);
+                if (activeSku == null) {
+                    throw exception(PRODUCT_NOT_ON_SALE, giftProd.getName());
+                }
+                pickedGiftSkuId = activeSku.getId();
+                priceFen = nz(activeSku.getPrice());
+            } else {
+                if (!Integer.valueOf(BarProductDO.STATUS_ON_SALE).equals(giftProd.getStatus())) {
+                    throw exception(PRODUCT_NOT_ON_SALE, giftProd.getName());
+                }
+                priceFen = nz(giftProd.getPrice());
+            }
+            final Long finalPickedGiftSkuId = pickedGiftSkuId;
             // Helium P0-#3：真通道跨桌赠酒走独立支付意图（bar_pay_channel_txn），付款前绝不往受赠桌 B2 落批次/明细/待付单，彻底杜绝恶意锁死邻桌结账
             if (useChannel) {
                 BarProductDO prod = giftProd;
-                if (Objects.equals(prod.getStatus(), BarProductDO.STATUS_OFF) || Boolean.FALSE.equals(prod.getAllowSale())) {
-                    throw exception(PRODUCT_NOT_ON_SALE, prod.getName());
-                }
-                if (Boolean.FALSE.equals(prod.getAllowQrOrder())) {
-                    throw exception(PRODUCT_NOT_FOR_QR, prod.getName());
-                }
-                // Carbon P1-1 + Batch 2：结合 bar_sku_soldout 实时判断可售 SKU，售罄或不在时段直接拦截
-                List<BarProductSkuDO> gSkus = catalogService.listSkusByProductIds(List.of(prod.getId())).getOrDefault(prod.getId(), List.of());
-                int priceFen;
-                Long pickedGiftSkuId = null;
-                if (!gSkus.isEmpty()) {
-                    Map<Long, BarSoldoutService.EffectiveState> stMap = soldoutService.effectiveMap(gSkus, Map.of(prod.getId(), prod));
-                    BarProductSkuDO activeSku = gSkus.stream()
-                            .filter(s -> !Objects.equals(s.getStatus(), BarProductSkuDO.STATUS_OFF))
-                            .filter(s -> !stMap.getOrDefault(s.getId(), BarSoldoutService.EffectiveState.NORMAL).isSoldOut())
-                            .findFirst().orElse(null);
-                    if (activeSku == null) {
-                        throw exception(PRODUCT_NOT_ON_SALE, prod.getName());
-                    }
-                    pickedGiftSkuId = activeSku.getId();
-                    priceFen = nz(activeSku.getPrice());
-                } else {
-                    if (!Integer.valueOf(BarProductDO.STATUS_ON_SALE).equals(prod.getStatus())) {
-                        throw exception(PRODUCT_NOT_ON_SALE, prod.getName());
-                    }
-                    priceFen = nz(prod.getPrice());
-                }
                 // 1.0.5 Batch 3：跨桌赠酒核算默认做法加价并校验无未填必选做法，同时锁定 recipeOptionIds 到 gift_intent 防止履约差价
                 BarRecipeService.ResolvedRecipes giftRecipes = recipeService.resolveForOrder(prod, null);
                 priceFen = Math.addExact(priceFen, giftRecipes.getExtraUnit());
@@ -584,8 +586,8 @@ public class BarGuestService {
                 meta.put("targetOrderId", target.getId());
                 meta.put("tableNo", to.getNo());
                 meta.put("productId", prod.getId());
-                if (pickedGiftSkuId != null) {
-                    meta.put("skuId", pickedGiftSkuId);
+                if (finalPickedGiftSkuId != null) {
+                    meta.put("skuId", finalPickedGiftSkuId);
                 }
                 // 始终显式锁定 recipeOptionIds（即便为空列表 [] 也写入），防止回调落单前后台新设付费默认做法导致价格漂移误变孤儿单
                 meta.put("recipeOptionIds", giftRecipes.getCanonicalOptionIds());
@@ -616,6 +618,9 @@ public class BarGuestService {
             return asUser(acting, tenantId, request, () -> {
                 BarOrderService.PlaceItem one = new BarOrderService.PlaceItem();
                 one.setProductId(productId);
+                if (finalPickedGiftSkuId != null) {
+                    one.setSkuId(finalPickedGiftSkuId);
+                }
                 one.setQuantity(1);
                 Long batchId = cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
                         () -> orderService.placeOrder(target.getId(), List.of(one), null, requestId, false, true, false));

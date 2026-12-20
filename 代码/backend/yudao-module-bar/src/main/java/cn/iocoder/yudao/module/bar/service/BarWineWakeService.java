@@ -135,8 +135,12 @@ public class BarWineWakeService {
     }
 
     /** 批量续期：ids 这几瓶各延 days 天（7、15、30、60）。回延了几瓶 */
-    @Transactional(rollbackFor = Exception.class)
     public int extendBatch(Collection<Long> ids, Integer days) {
+        return extendBatch(ids, days, null);
+    }
+
+    /** 1.0.9 P1-2：批量续期支持可选 requestId 幂等保护（按 id ASC 锁后校验重放，防弱网重试双延） */
+    public int extendBatch(Collection<Long> ids, Integer days, String requestId) {
         if (days == null || !EXTEND_DAYS.contains(days)) {
             throw exception(WAKE_DAYS_INVALID);
         }
@@ -144,10 +148,7 @@ public class BarWineWakeService {
         if (sorted.isEmpty() || sorted.size() > 100) {
             throw exception(WAKE_IDS_INVALID);
         }
-        for (Long id : sorted) {
-            wineService.extend(id, days, null);
-        }
-        return sorted.size();
+        return wineService.extendBatch(sorted, days, requestId);
     }
 
     @Data

@@ -141,13 +141,14 @@ test('1.0.9 #13-#16 存酒管理：营销/桌号精确筛选、详情字段、�
   const extN = ok(await post(A, '/bar/wine/extend-batch', { ids: [wA10[0]], days: 15 }), '店主延期1瓶')
   assert.equal(extN, 1)
 
-  // #16 库存明细（store 与 take）均返回桌台号与营销姓名，并支持组合筛选
+  // #16 + P1-6b 库存明细：在 A10 挂桌取酒返回 tableNo=A10；无挂桌吧台直取的 2 支 tableNo=null（不误回退原存酒桌 A1）
   const takeRows = ok(await get(A, '/bar/wine/stock-detail', {
-    kind: 'take', productName: '山崎12年V109', range: 'today', tableNo: 'A1', staffId: staffMkt.userId,
-  }), '取酒明细按桌号+营销筛选')
-  assert.equal(takeRows.length, 2, '应精准筛出 A1 + 金牌营销阿明 的 2 条取酒明细')
-  assert.equal(takeRows[0].tableNo, 'A1')
+    kind: 'take', productName: '山崎12年V109', range: 'today', staffId: staffMkt.userId,
+  }), '取酒明细按营销筛选')
+  assert.equal(takeRows.length, 3, '应精准筛出金牌营销阿明关联的 3 条取酒明细')
   assert.ok(String(takeRows[0].marketingName || '').includes('v109mkt_'))
+  assert.equal(takeRows.filter((r) => r.tableNo === 'A10').length, 1, '挂A10取酒的1支 tableNo=A10')
+  assert.equal(takeRows.filter((r) => r.tableNo === null).length, 2, '吧台直取的2支 tableNo=null，不回退存酒桌A1')
 
   const storeByName = ok(await get(A, '/bar/wine/stock-detail', {
     kind: 'store', productName: '山崎12年V109', range: 'today', customerName: '赵女士', phone: '2222',

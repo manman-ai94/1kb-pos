@@ -10,8 +10,9 @@ export interface WakeGuest { phone: string; name: string; segment: 'd3' | 'd7' |
 export const getWakeList = () => request<WakeGuest[]>('GET', '/bar/wine/wake-list')
 /** 记一次联系：1 打电话 2 发短信（现在没开通，会报错）3 复制话术 */
 export const wakeMark = (phone: string, channel: number) => request<boolean>('POST', '/bar/wine/wake-mark', { phone, channel })
-/** 批量续期：days 只能 7、15、30、60。只有店主 */
-export const extendWineBatch = (ids: number[], days: number) => request<number>('POST', '/bar/wine/extend-batch', { ids, days })
+/** 批量续期：days 只能 7、15、30、60，支持 requestId 幂等。只有店主 */
+export const extendWineBatch = (ids: number[], days: number, requestId?: string) =>
+  request<number>('POST', '/bar/wine/extend-batch', { ids, days, requestId: requestId || undefined })
 
 // ---------- 存酒取酒（增值模块 wine） ----------
 // 存酒是客人的东西：平台关掉存酒以后（以前开过），查名单、看详情、取酒、延期、作废、编辑、撤销、查历史照常，

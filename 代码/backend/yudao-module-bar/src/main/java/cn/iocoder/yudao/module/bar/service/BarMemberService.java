@@ -259,12 +259,24 @@ public class BarMemberService implements BarMemberHook {
     }
 
     /**
-     * 1.0.0 Batch 2（4C）：通过真实支付通道发起会员扫码储值下单（biz_scene=2，事务外调通道）。
-     * 到账回调后经 confirmChannelTopup 原子入账 bar_member_txn（带 channel_txn_no），计入免单达标流水与代理分润。
+     * 1.0.0 Batch 2（4C）+ 1.0.9 P1-3：通过真实支付通道发起会员扫码储值下单（biz_scene=2，事务外调通道）。
+     * 支持按 cardId 在当前租户下解析手机号（非店主无 11 位全号时不断链）；到账回调后经 confirmChannelTopup 原子入账 bar_member_txn。
      */
     public BarPayChannelService.OrderResult topupChannelCreate(String phone, String name, Integer principal, Integer gift,
                                                                Integer payMethod, Long staffId, String tableNo, String requestId) {
+        return topupChannelCreate(null, phone, name, principal, gift, payMethod, staffId, tableNo, requestId);
+    }
+
+    public BarPayChannelService.OrderResult topupChannelCreate(Long cardId, String phone, String name, Integer principal, Integer gift,
+                                                               Integer payMethod, Long staffId, String tableNo, String requestId) {
         String ph = phone == null ? "" : phone.trim();
+        if (ph.isEmpty() && cardId != null) {
+            BarMemberCardDO card = cardMapper.selectById(cardId);
+            if (card == null) {
+                throw exception(MEMBER_CARD_NOT_EXISTS);
+            }
+            ph = card.getPhone() == null ? "" : card.getPhone().trim();
+        }
         if (!ph.matches("1\\d{10}")) {
             throw exception(MEMBER_PHONE_INVALID);
         }
@@ -1110,9 +1122,11 @@ public class BarMemberService implements BarMemberHook {
 
     @Override
     public int giftSpendOf(DateRange range) {
+        // 1.0.9 P0-1：仅统计关联了真实订单收款单（paymentId 非空）的赠金消费，严禁 manualConsume 手工扣赠金污染老板看板本赠拆分
         return -txnMapper.selectList(new LambdaQueryWrapperX<BarMemberTxnDO>()
                         .ge(BarMemberTxnDO::getBizDate, range.from()).le(BarMemberTxnDO::getBizDate, range.to())
-                        .in(BarMemberTxnDO::getType, BarMemberTxnDO.TYPE_SPEND, BarMemberTxnDO.TYPE_BACK))
+                        .in(BarMemberTxnDO::getType, BarMemberTxnDO.TYPE_SPEND, BarMemberTxnDO.TYPE_BACK)
+                        .isNotNull(BarMemberTxnDO::getPaymentId))
                 .stream().mapToInt(t -> t.getGiftDelta() == null ? 0 : t.getGiftDelta()).sum();
     }
 

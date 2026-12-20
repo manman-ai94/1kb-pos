@@ -745,7 +745,7 @@ async function save() {
                 class="sds-inp-sm w-full"
                 @input="catFilterKw = val($event)"
               />
-              <scroll-view scroll-y enhanced :show-scrollbar="false" class="no-scrollbar" style="max-height:132px;">
+              <view class="no-scrollbar" style="max-height:132px;overflow-y:auto;">
                 <view class="flex flex-wrap gap-1.5">
                   <view
                     v-for="c in filteredCats"
@@ -757,7 +757,7 @@ async function save() {
                   >{{ c.name }}</view>
                   <view v-if="!filteredCats.length" class="text-[11px] text-[#6A6E80] py-1">未找到匹配分类，可点右上角「+ 添加分类」</view>
                 </view>
-              </scroll-view>
+              </view>
             </view>
           </view>
 
@@ -1250,7 +1250,7 @@ async function save() {
           />
         </view>
         <scroll-view scroll-y enhanced :show-scrollbar="false" class="sds-scroll no-scrollbar">
-          <view class="px-[18px] py-2 space-y-2 pb-6">
+          <view class="px-[18px] py-2 space-y-2 pb-6 k64-safe-b">
             <view v-if="!filteredSingles.length" class="text-center text-xs text-[#7D8498] py-8">没有可选单品，请先上架普通单品</view>
             <view v-for="p in filteredSingles" :key="p.id" class="sds-sku-card">
               <view class="flex items-center justify-between gap-2">
@@ -1312,6 +1312,7 @@ async function save() {
 }
 .sds-scroll {
   flex: 1;
+  height: 0;
   min-height: 0;
   max-height: 70vh;
 }

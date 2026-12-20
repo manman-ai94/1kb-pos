@@ -137,11 +137,11 @@ public class BarMemberController {
     }
 
     @PostMapping("/topup-channel-create")
-    @Operation(summary = "1.0.0 Batch 2（4C）：通过真实支付通道发起扫码会员储值下单（biz_scene=2，到账后自动入卡并计入免单达标流水）")
+    @Operation(summary = "1.0.0 Batch 2（4C）+ 1.0.9 P1-3：通过真实支付通道发起扫码会员储值下单（支持按 cardId 解析手机号，biz_scene=2）")
     public CommonResult<cn.iocoder.yudao.module.bar.service.BarPayChannelService.OrderResult> topupChannelCreate(@Valid @RequestBody TopupVO reqVO) {
         moduleService.require(BarModules.MEMBER);
         permService.requireCash("会员充值");
-        return success(memberService.topupChannelCreate(reqVO.getPhone(), reqVO.getName(), reqVO.getPrincipal(), reqVO.getGift(),
+        return success(memberService.topupChannelCreate(reqVO.getCardId(), reqVO.getPhone(), reqVO.getName(), reqVO.getPrincipal(), reqVO.getGift(),
                 reqVO.getPayMethod(), reqVO.getStaffId(), reqVO.getTableNo(), BarOrderController.requestId(reqVO.getRequestId())));
     }
 

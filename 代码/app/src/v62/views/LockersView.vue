@@ -73,6 +73,8 @@ const takeModal = ref<{ title: string; bottles: Api.Wine[]; phone: string; busy:
 const extendModal = ref<{ title: string; bottles: Api.Wine[]; days: number; busy: boolean } | null>(null)
 const EXTEND_DAYS_OPTS = [7, 15, 30, 60]
 const takeBatchRid = ridKeeper()
+const extendBatchRid = ridKeeper()
+let lastExtendBatchKey = ''
 
 // 1.0.9 #14 订单 / 人员卡片详情抽屉
 const cardDetailModal = ref<{ title: string; bottles: Api.Wine[] } | null>(null)
@@ -556,6 +558,8 @@ function openGroupExtend(title: string, bottles: Api.Wine[]) {
   const picked = groupSelected(bottles)
   const targets = picked.length ? picked : bottles
   if (!targets.length) return showToast('没有可延期的酒水', true)
+  extendBatchRid.done()
+  lastExtendBatchKey = ''
   extendModal.value = { title, bottles: targets, days: 30, busy: false }
 }
 
@@ -568,10 +572,17 @@ async function confirmGroupExtend() {
     selectedIds.value = {}
     return
   }
+  const ids = m.bottles.map((b) => b.id)
+  const extKey = ids.slice().sort((a, b) => a - b).join(',') + ':' + m.days
+  if (extKey !== lastExtendBatchKey) {
+    extendBatchRid.done()
+    lastExtendBatchKey = extKey
+  }
   m.busy = true
   try {
-    const ids = m.bottles.map((b) => b.id)
-    await Api.extendWineBatch(ids, m.days)
+    await Api.extendWineBatch(ids, m.days, extendBatchRid.get())
+    extendBatchRid.done()
+    lastExtendBatchKey = ''
     extendModal.value = null
     const nextSel = { ...selectedIds.value }
     ids.forEach((id) => { delete nextSel[id] })
@@ -580,6 +591,10 @@ async function confirmGroupExtend() {
     showToast(`已为 ${ids.length} 支存酒延期 ${m.days} 天`)
     await Promise.all([fetchManage(), refreshLockers().catch(() => {})])
   } catch (e: any) {
+    if (e && e.code === Api.REQUEST_ID_REUSED) {
+      extendBatchRid.done()
+      lastExtendBatchKey = ''
+    }
     showToast((e && (e.msg || e.message)) || '延期失败', true)
   } finally {
     if (extendModal.value) extendModal.value.busy = false

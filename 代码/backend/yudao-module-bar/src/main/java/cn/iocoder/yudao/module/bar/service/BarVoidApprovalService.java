@@ -929,9 +929,20 @@ public class BarVoidApprovalService {
                 .orderByDesc(BarProductSkuDO::getIsDefault)
                 .orderByAsc(BarProductSkuDO::getSort)
                 .orderByAsc(BarProductSkuDO::getId));
-        return skus.stream()
+        if (skus.isEmpty()) {
+            return null;
+        }
+        // 1.0.9 P0-3：过滤停用、sellable=false 及已估清规格；若商品存在 SKU 但全部不可售直接抛 SWAP_PRODUCT_INVALID，严禁回退 prod.getPrice() 无 SKU 入单
+        Map<Long, BarSoldoutService.EffectiveState> stMap = soldoutService.effectiveMap(skus, Map.of(prod.getId(), prod));
+        BarProductSkuDO picked = skus.stream()
                 .filter(s -> !Objects.equals(s.getStatus(), BarProductSkuDO.STATUS_OFF))
+                .filter(s -> !Boolean.FALSE.equals(s.getSellable()))
+                .filter(s -> !stMap.getOrDefault(s.getId(), BarSoldoutService.EffectiveState.NORMAL).isSoldOut())
                 .findFirst().orElse(null);
+        if (picked == null) {
+            throw exception(SWAP_PRODUCT_INVALID);
+        }
+        return picked;
     }
 
     private boolean approveSwapInTx(BarOrderDO order, BarVoidRequestDO peek, Long reviewer) {

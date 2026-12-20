@@ -402,11 +402,11 @@ public class BarWineController {
     }
 
     @PostMapping("/extend-batch")
-    @Operation(summary = "0.6.0 批量续期：几瓶一起延 7、15、30、60 天，有一瓶不成全都不成。只有店主（跟单瓶延期一样）")
+    @Operation(summary = "0.6.0 / 1.0.9 P1-2 批量续期：几瓶一起延 7、15、30、60 天（支持 requestId 幂等），有一瓶不成全都不成。只有店主")
     public CommonResult<Integer> extendBatch(@Valid @RequestBody ExtendBatchVO r) {
         moduleService.requireEverOn(BarModules.WINE);
         permService.requireOwner("延期");
-        return success(wakeService.extendBatch(r.getIds(), r.getDays()));
+        return success(wakeService.extendBatch(r.getIds(), r.getDays(), r.getRequestId()));
     }
 
     @Data
@@ -419,6 +419,8 @@ public class BarWineController {
     public static class ExtendBatchVO {
         private List<Long> ids;
         private Integer days;
+        @Size(max = 64, message = "操作编号最多 64 位")
+        private String requestId;
     }
 
     @PostMapping("/void")

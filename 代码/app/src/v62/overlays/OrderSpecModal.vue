@@ -290,7 +290,7 @@ function confirmAdd() {
 <template>
   <view v-if="m" class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
     <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @click="closeOverlay()"></view>
-    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 flex flex-col overflow-hidden" style="height:82vh;gap:12px;">
+    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 k64-safe-b flex flex-col overflow-hidden" style="height:82vh;gap:12px;">
       <view class="flex items-center justify-between gap-2 shrink-0">
         <view class="min-w-0">
           <view class="font-serif-bar text-base text-[#F3F4F8] truncate">{{ m.name }}</view>

@@ -137,9 +137,9 @@ test('1.0.6 Batch 2：存酒全维管理 + 限号查酒权限 + 存酒状况合�
     canSeeSales: false, canSeeBooks: false, canPromo: false, canAdmin: false,
   }), '建可看存酒岗')
   const sViewWine = await addStaff(A, 'v106v_' + Date.now().toString().slice(-5), '存酒岗员工', posViewWine)
-  const sStoreDet = ok(await get(sViewWine, '/bar/wine/stock-detail', { kind: 'store', productName: '麦卡伦12年V106', range: 'today' }), '可看在存明细')
-  assert.equal(sStoreDet.length, 1, '非店主只看在存那1支，不漏已取完那1支')
-  assert.equal(sStoreDet[0].customerPhone, null, '非店主不漏完整手机号')
+  const sStoreDet = ok(await get(sViewWine, '/bar/wine/stock-detail', { kind: 'store', productName: '麦卡伦12年V106', range: 'today' }), '可看存入明细')
+  assert.equal(sStoreDet.length, 2, '1.0.9 P1-6：非店主存入明细含已取完瓶以对齐 stockStats.storedCount，仍严守脱敏不漏完整手机号')
+  assert.ok(sStoreDet.every((r) => r.customerPhone === null), '非店主不漏完整手机号')
   fail(await get(sViewWine, '/bar/wine/stock-detail', { kind: 'take', productName: '麦卡伦12年V106', range: 'today' }), '非店主不可看已取完取酒明细')
 
   // 8. 1.0.7 批量存酒支持合法余量（如 50=余瓶0.5支）+ 严格拒绝非法余量（0/-20/55，严防静默放大成整瓶100）
