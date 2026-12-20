@@ -1202,6 +1202,80 @@ export async function shopAdjustMemberPoints(body: { cardId: number; delta: numb
   } catch (e) { fail(e); return false } finally { live.busy = false }
 }
 
+const shopMemberTopupRid = ridKeeper()
+let lastShopTopupKey = ''
+const shopMemberConsumeRid = ridKeeper()
+let lastShopConsumeKey = ''
+
+export async function shopCreateMember(body: { phone: string; name?: string; levelCode?: string; priceType?: number; discountRate?: number }, q?: string) {
+  if (live.busy || !shopCan()) return false
+  const ph = String(body.phone || '').trim()
+  if (!/^1\d{10}$/.test(ph)) { showToast('请填完整的 11 位手机号', true); return false }
+  live.busy = true
+  try {
+    await Api.createMemberCard({ ...body, phone: ph })
+    showToast('已新增会员')
+    await loadShopMembers(q)
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
+}
+
+export async function shopTopupMemberCard(body: { cardId: number; principalYuan: number; giftYuan?: number; payMethod: number }, q?: string) {
+  if (live.busy || !shopCan()) return false
+  if (!(body.principalYuan >= 1)) { showToast('充值本金至少 1 元', true); return false }
+  if (body.giftYuan != null && body.giftYuan < 0) { showToast('赠送金额不能为负数', true); return false }
+  const pFen = fen(body.principalYuan)
+  const gFen = body.giftYuan && body.giftYuan > 0 ? fen(body.giftYuan) : 0
+  const key = `${body.cardId}:${pFen}:${gFen}:${body.payMethod}`
+  if (key !== lastShopTopupKey) { shopMemberTopupRid.done(); lastShopTopupKey = key }
+  live.busy = true
+  try {
+    await Api.memberTopup({
+      cardId: body.cardId,
+      principal: pFen,
+      gift: gFen > 0 ? gFen : undefined,
+      payMethod: body.payMethod,
+      requestId: shopMemberTopupRid.get(),
+    })
+    shopMemberTopupRid.done()
+    lastShopTopupKey = ''
+    showToast(`充值成功 ${fmt(body.principalYuan)}${body.giftYuan && body.giftYuan > 0 ? ' · 送 ' + fmt(body.giftYuan) : ''}`)
+    await loadShopMembers(q)
+    return true
+  } catch (e: any) {
+    if (e && e.code === Api.REQUEST_ID_REUSED) { shopMemberTopupRid.done(); lastShopTopupKey = '' }
+    fail(e)
+    return false
+  } finally { live.busy = false }
+}
+
+export async function shopManualConsumeMember(body: { cardId: number; amountYuan: number; reason?: string }, q?: string) {
+  if (live.busy || !shopCan()) return false
+  if (!(body.amountYuan > 0)) { showToast('扣减金额须大于 0', true); return false }
+  const amtFen = fen(body.amountYuan)
+  const rsn = body.reason && body.reason.trim() ? body.reason.trim() : ''
+  const key = `${body.cardId}:${amtFen}:${rsn}`
+  if (key !== lastShopConsumeKey) { shopMemberConsumeRid.done(); lastShopConsumeKey = key }
+  live.busy = true
+  try {
+    await Api.manualConsumeMember({
+      cardId: body.cardId,
+      amount: amtFen,
+      reason: rsn || undefined,
+      requestId: shopMemberConsumeRid.get(),
+    })
+    shopMemberConsumeRid.done()
+    lastShopConsumeKey = ''
+    showToast(`已扣减余额 ${fmt(body.amountYuan)}`)
+    await loadShopMembers(q)
+    return true
+  } catch (e: any) {
+    if (e && e.code === Api.REQUEST_ID_REUSED) { shopMemberConsumeRid.done(); lastShopConsumeKey = '' }
+    fail(e)
+    return false
+  } finally { live.busy = false }
+}
+
 export async function loadShopPromos() {
   if (!live.on || !shopCanPromo()) return
   const who = whoNow()

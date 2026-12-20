@@ -11,23 +11,40 @@ import {
   shopSaveMemberLevels,
   shopUpdateMemberCard,
   shopAdjustMemberPoints,
+  shopCreateMember,
+  shopTopupMemberCard,
+  shopManualConsumeMember,
 } from '../live'
 import * as Api from '@/api/bar'
 import { yuan } from '../live/shared'
-import { openMemberSheet } from '../logic/member63'
 
 const state = coreState as any
 const shop = computed<any>(() => state.shop || {})
 const isAdmin = computed(() => shopCan())
 const isOwner = computed(() => shopIsOwner())
 
-const tab = ref<number>(state._shopMembersTab === 'levels' ? 1 : 0)
+// 1.0.9 #22：会员列表去掉等级管理页签；仅从工作台「会员等级设置」入口进入时展示等级规则
+const isLevelsMode = computed<boolean>(() => state._shopMembersTab === 'levels')
 const searchQ = ref('')
 const members = computed<any[]>(() => shop.value.members || [])
 const levels = computed<any[]>(() => shop.value.memberLevels || [])
 
-// 选中一位会员进行编辑
+// 1.0.9 #22 新增会员弹层
+const createOpen = ref(false)
+const createPhone = ref('')
+const createName = ref('')
+const createLevel = ref('V0')
+const createPriceType = ref<number>(0)
+const createDiscount = ref<string>('100')
+
+// 选中一位会员进行编辑 / 充值 / 消费扣减余额
 const activeCard = ref<any>(null)
+const topupPrincipal = ref<string>('')
+const topupGift = ref<string>('')
+const topupMethod = ref<number>(3) // 默认 3 现金；1 微信；2 支付宝
+const consumeAmount = ref<string>('')
+const consumeReason = ref<string>('')
+const consumeAsk = ref(false)
 const editLevel = ref('V0')
 const editPriceType = ref<number>(0)
 const editDiscount = ref<string>('100')
@@ -64,7 +81,6 @@ watch(
 )
 
 onMounted(() => {
-  if (state._shopMembersTab === 'levels') tab.value = 1
   loadShopMembers()
 })
 
@@ -74,9 +90,53 @@ async function doSearch() {
   await loadShopMembers(searchQ.value.trim())
 }
 
+function openCreateModal() {
+  if (!isAdmin.value) return
+  createPhone.value = ''
+  createName.value = ''
+  const firstLv = levelChoices.value[0]
+  createLevel.value = (firstLv && firstLv.levelCode) || 'V0'
+  createPriceType.value = (firstLv && firstLv.priceType === 1) ? 1 : 0
+  createDiscount.value = String((firstLv && firstLv.discountRate != null) ? firstLv.discountRate : 100)
+  createOpen.value = true
+}
+
+function selectCreateLevel(lv: any) {
+  createLevel.value = lv.levelCode
+  if (lv.priceType != null) createPriceType.value = lv.priceType === 1 ? 1 : 0
+  if (lv.discountRate != null) createDiscount.value = String(lv.discountRate)
+}
+
+async function commitCreateMember() {
+  if (live.busy) return
+  const ph = createPhone.value.trim()
+  if (!/^1\d{10}$/.test(ph)) return showToast('请输入完整的 11 位手机号', true)
+  const rawDisc = Number(createDiscount.value)
+  if (!Number.isFinite(rawDisc) || !Number.isInteger(rawDisc) || rawDisc < 10 || rawDisc > 100) {
+    return showToast('折扣须填 10~100 整数（如 8.5 折请填 85）', true)
+  }
+  const ok = await shopCreateMember(
+    {
+      phone: ph,
+      name: createName.value.trim() || undefined,
+      levelCode: createLevel.value,
+      priceType: createPriceType.value,
+      discountRate: rawDisc,
+    },
+    searchQ.value.trim(),
+  )
+  if (ok) createOpen.value = false
+}
+
 function openCardEdit(c: any) {
   if (!isAdmin.value) return
   activeCard.value = c
+  topupPrincipal.value = ''
+  topupGift.value = ''
+  topupMethod.value = 3
+  consumeAmount.value = ''
+  consumeReason.value = ''
+  consumeAsk.value = false
   editLevel.value = c.levelCode || 'V0'
   editPriceType.value = c.priceType === 1 ? 1 : 0
   editDiscount.value = String(c.discountRate != null ? c.discountRate : 100)
@@ -215,9 +275,56 @@ async function commitPoints(sign: number) {
   }
 }
 
-function goTopupForCard(c: any) {
-  activeCard.value = null
-  openMemberSheet()
+async function commitTopup() {
+  if (!activeCard.value || live.busy) return
+  if (activeCard.value.status === 1) return showToast('该会员卡已停用，请先恢复启用', true)
+  const cardId = activeCard.value.id
+  const p = Number(topupPrincipal.value)
+  const g = topupGift.value.trim() ? Number(topupGift.value) : 0
+  if (!Number.isFinite(p) || p < 1) return showToast('充值本金至少 1 元', true)
+  if (!Number.isFinite(g) || g < 0) return showToast('赠送金额不能为负数', true)
+  const ok = await shopTopupMemberCard(
+    { cardId, principalYuan: p, giftYuan: g, payMethod: topupMethod.value },
+    searchQ.value.trim(),
+  )
+  if (ok) {
+    topupPrincipal.value = ''
+    topupGift.value = ''
+    if (activeCard.value && activeCard.value.id === cardId) {
+      const updated = members.value.find((x: any) => x.id === cardId)
+      if (updated) activeCard.value = updated
+      if (txnsOpen.value) loadCardTxns(cardId)
+    }
+  }
+}
+
+async function commitManualConsume() {
+  if (!activeCard.value || live.busy) return
+  if (activeCard.value.status === 1) return showToast('该会员卡已停用，无法扣减余额', true)
+  const cardId = activeCard.value.id
+  const amt = Number(consumeAmount.value)
+  if (!Number.isFinite(amt) || amt <= 0) return showToast('请输入大于 0 的扣减金额', true)
+  if (amt > Number(activeCard.value.balance || 0) + 0.001) {
+    return showToast(`余额不足，当前仅剩 ${fmt(activeCard.value.balance)}`, true)
+  }
+  if (!consumeAsk.value) {
+    consumeAsk.value = true
+    return
+  }
+  const ok = await shopManualConsumeMember(
+    { cardId, amountYuan: amt, reason: consumeReason.value.trim() || undefined },
+    searchQ.value.trim(),
+  )
+  if (ok) {
+    consumeAmount.value = ''
+    consumeReason.value = ''
+    consumeAsk.value = false
+    if (activeCard.value && activeCard.value.id === cardId) {
+      const updated = members.value.find((x: any) => x.id === cardId)
+      if (updated) activeCard.value = updated
+      if (txnsOpen.value) loadCardTxns(cardId)
+    }
+  }
 }
 
 function addNextLevel() {
@@ -266,22 +373,18 @@ function upgradeModeText(m: number) {
 <template>
   <view v-if="live.on" class="flex-1 flex flex-col overflow-hidden fade-in" data-qa="shop-members-view">
     <view class="k63-sub-head">
-      <view class="flex items-center gap-2 min-w-0">
+      <view class="flex items-center gap-2 min-w-0 flex-1">
         <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs shrink-0 text-center" @click="state.subScreen = null">‹</view>
         <view class="min-w-0">
-          <view class="text-sm font-semibold text-[#F4F6FA] truncate">会员与等级管理</view>
-          <view class="text-[10px] text-[#8E95A8]">共 {{ members.length }} 位会员 · 支持 V0–V9 自动升级</view>
+          <view class="text-sm font-semibold text-[#F4F6FA] truncate">{{ isLevelsMode ? '会员等级设置' : '会员列表' }}</view>
+          <view class="text-[10px] text-[#8E95A8] truncate">{{ isLevelsMode ? 'V0–V9 自动升级与价格规则' : ('共 ' + members.length + ' 位会员 · 点卡片可充值与扣减余额') }}</view>
         </view>
       </view>
+      <view v-if="!isLevelsMode && isAdmin" class="as-btn px-3 py-1.5 rounded-full btn-vapor text-xs font-medium shrink-0" data-qa="member-add-btn" @click="openCreateModal()">+ 新增会员</view>
     </view>
 
-    <view class="px-[18px] pb-2 shrink-0 flex items-center gap-2">
-      <view class="as-btn flex-1 py-2 rounded-full text-xs text-center" :class="tab === 0 ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" @click="tab = 0">会员列表</view>
-      <view class="as-btn flex-1 py-2 rounded-full text-xs text-center" :class="tab === 1 ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" @click="tab = 1">等级规则 V0–V9</view>
-    </view>
-
-    <!-- Tab 1: 会员列表 -->
-    <template v-if="tab === 0">
+    <!-- 会员列表（1.0.9 #22 去掉等级管理页签） -->
+    <template v-if="!isLevelsMode">
       <view class="px-[18px] pb-2.5 shrink-0 flex items-center gap-2">
         <input :value="searchQ" placeholder="搜会员姓名或手机号..." placeholder-style="color:#6A6E80" class="flex-1 px-3.5 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8]" @input="searchQ = val($event)" @confirm="doSearch()" />
         <view class="as-btn px-3.5 py-2 rounded-xl btn-silver text-xs shrink-0 text-center" @click="doSearch()">查询</view>
@@ -380,7 +483,37 @@ function upgradeModeText(m: number) {
 
         <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar k63-op-body-scroll">
           <view class="space-y-3.5 pb-4">
-            <view class="space-y-1.5">
+            <!-- 1.0.9 #22 会员卡片内直接充值 -->
+            <view class="p-3 rounded-2xl bg-white/[0.03] border border-white/[0.08] space-y-2" data-qa="member-card-topup-section">
+              <view class="text-[11px] font-medium text-[#E5E8F0]">会员充值</view>
+              <view class="grid grid-cols-2 gap-2">
+                <input type="digit" :value="topupPrincipal" placeholder="充值本金（元）" placeholder-style="color:#6A6E80" class="px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" data-qa="member-topup-principal-inp" @input="topupPrincipal = val($event)" />
+                <input type="digit" :value="topupGift" placeholder="赠送金额（元，选填）" placeholder-style="color:#6A6E80" class="px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" data-qa="member-topup-gift-inp" @input="topupGift = val($event)" />
+              </view>
+              <view class="grid grid-cols-3 gap-1.5">
+                <view class="as-btn py-1.5 rounded-xl text-xs text-center" :class="topupMethod === 3 ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" @click="topupMethod = 3">现金</view>
+                <view class="as-btn py-1.5 rounded-xl text-xs text-center" :class="topupMethod === 1 ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" @click="topupMethod = 1">微信</view>
+                <view class="as-btn py-1.5 rounded-xl text-xs text-center" :class="topupMethod === 2 ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" @click="topupMethod = 2">支付宝</view>
+              </view>
+              <view class="as-btn w-full py-2.5 rounded-full btn-vapor text-xs text-center font-medium" data-qa="member-card-topup-btn" @click="commitTopup()">确认充值</view>
+            </view>
+
+            <!-- 1.0.9 #22 会员卡片内直接消费扣减余额 -->
+            <view class="p-3 rounded-2xl bg-white/[0.03] border border-white/[0.08] space-y-2" data-qa="member-card-consume-section">
+              <view class="flex items-center justify-between gap-2">
+                <text class="text-[11px] font-medium text-[#E5E8F0]">消费扣减余额</text>
+                <text class="text-[10px] text-[#8E95A8]">先扣本金，再扣赠金</text>
+              </view>
+              <view class="grid grid-cols-2 gap-2">
+                <input type="digit" :value="consumeAmount" placeholder="扣减金额（元）" placeholder-style="color:#6A6E80" class="px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" data-qa="member-consume-amount-inp" @input="consumeAmount = val($event); consumeAsk = false" />
+                <input type="text" :value="consumeReason" placeholder="扣减备注（选填）" placeholder-style="color:#6A6E80" class="px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8]" data-qa="member-consume-reason-inp" @input="consumeReason = val($event)" />
+              </view>
+              <view class="as-btn w-full py-2.5 rounded-full text-xs text-center font-medium" :class="consumeAsk ? 'btn-vapor' : 'btn-dark text-[#E5687D]'" data-qa="member-card-consume-btn" @click="commitManualConsume()">
+                {{ consumeAsk ? ('再点确认扣减 ¥' + consumeAmount) : '确认消费扣减余额' }}
+              </view>
+            </view>
+
+            <view class="pt-2 border-t border-white/[0.08] space-y-1.5">
               <view class="text-[10.5px] text-[#8E95A8]">会员等级</view>
               <view class="flex flex-wrap gap-1.5">
                 <view v-for="lv in levelChoices" :key="lv.levelCode" class="as-btn px-3 py-1.5 rounded-full text-xs font-mono-num" :class="editLevel === lv.levelCode ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" @click="selectCardLevel(lv)">{{ lv.levelCode }}</view>
@@ -443,8 +576,56 @@ function upgradeModeText(m: number) {
         </scroll-view>
 
         <view class="grid grid-cols-2 gap-2 pt-2.5 border-t border-white/[0.06] shrink-0 k64-safe-b">
-          <view class="as-btn py-2.5 rounded-full btn-vapor text-xs text-center" @click="goTopupForCard(activeCard)">去充值 / 查流水</view>
+          <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" @click="activeCard = null">关闭</view>
           <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center" :class="activeCard.status === 1 ? 'text-[#CFD6E6]' : 'text-[#E5687D]'" @click="toggleCardStatus()">{{ activeCard.status === 1 ? '恢复启用' : (disableAsk ? '再点确认停用' : '停用此卡') }}</view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 1.0.9 #22 新增会员底栏抽屉（固定高度 k63-td-tall） -->
+    <view v-if="createOpen" class="absolute inset-0 z-30 flex flex-col justify-end" data-qa="member-create-modal">
+      <view class="absolute inset-0 bg-black/80" @click="createOpen = false"></view>
+      <view class="relative z-10 w-full sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 k63-td-tall flex flex-col overflow-hidden">
+        <view class="flex items-center justify-between shrink-0 pb-3">
+          <view>
+            <view class="text-sm font-semibold text-[#F4F6FA]">新增会员</view>
+            <view class="text-[10.5px] text-[#8E95A8] mt-0.5">填写手机号即可建卡，后续可在卡片内充值或扣减</view>
+          </view>
+          <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center" @click="createOpen = false">✕</view>
+        </view>
+        <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar k63-op-body-scroll">
+          <view class="space-y-3.5 pb-4">
+            <view class="space-y-1.5">
+              <view class="text-[10.5px] text-[#8E95A8]">手机号（11 位必填）</view>
+              <input type="number" maxlength="11" :value="createPhone" placeholder="输入客人 11 位手机号" placeholder-style="color:#6A6E80" class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" data-qa="member-create-phone-inp" @input="createPhone = val($event)" />
+            </view>
+            <view class="space-y-1.5">
+              <view class="text-[10.5px] text-[#8E95A8]">会员姓名（选填）</view>
+              <input type="text" maxlength="32" :value="createName" placeholder="不填默认按手机尾号命名" placeholder-style="color:#6A6E80" class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8]" data-qa="member-create-name-inp" @input="createName = val($event)" />
+            </view>
+            <view class="space-y-1.5">
+              <view class="text-[10.5px] text-[#8E95A8]">初始等级</view>
+              <view class="flex flex-wrap gap-1.5">
+                <view v-for="lv in levelChoices" :key="'clv-' + lv.levelCode" class="as-btn px-3 py-1.5 rounded-full text-xs font-mono-num" :class="createLevel === lv.levelCode ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" @click="selectCreateLevel(lv)">{{ lv.levelCode }}</view>
+              </view>
+            </view>
+            <view class="grid grid-cols-2 gap-2">
+              <view class="space-y-1.5">
+                <view class="text-[10.5px] text-[#8E95A8]">价格类型</view>
+                <view class="grid grid-cols-2 gap-1.5">
+                  <view class="as-btn py-2 rounded-xl text-xs text-center" :class="createPriceType === 0 ? 'btn-silver' : 'btn-dark text-[#9DA4B8]'" @click="createPriceType = 0">零售价</view>
+                  <view class="as-btn py-2 rounded-xl text-xs text-center" :class="createPriceType === 1 ? 'btn-silver' : 'btn-dark text-[#9DA4B8]'" @click="createPriceType = 1">会员价</view>
+                </view>
+              </view>
+              <view class="space-y-1.5">
+                <view class="text-[10.5px] text-[#8E95A8]">专属折扣（100 无折）</view>
+                <input type="number" :value="createDiscount" class="w-full px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" @input="createDiscount = val($event)" />
+              </view>
+            </view>
+          </view>
+        </scroll-view>
+        <view class="pt-2.5 border-t border-white/[0.06] shrink-0 k64-safe-b">
+          <view class="as-btn w-full py-2.5 rounded-full btn-vapor text-xs text-center font-medium" data-qa="member-create-confirm-btn" @click="commitCreateMember()">确认新增会员</view>
         </view>
       </view>
     </view>

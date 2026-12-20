@@ -117,7 +117,8 @@ public class BarWineController {
         // 能不能撤销上次取酒只有店主看得到，店员不用去查
         Map<Long, BarWineLogDO> latest = owner ? wineService.latestLogs(found.stream().map(BarWineDO::getId).toList()) : Map.of();
         Map<Long, LocalDate> storedDates = wineService.storedDates(found);
-        vo.setList(found.stream().map(w -> toVO(w, today, owner, names, latest.get(w.getId()), storedDates.get(w.getId()))).toList());
+        Map<Long, Long> marketingMap = wineService.marketingStaffByOrderIds(found.stream().map(BarWineDO::getOrderId).toList());
+        vo.setList(found.stream().map(w -> toVO(w, today, owner, names, latest.get(w.getId()), storedDates.get(w.getId()), marketingMap)).toList());
         // 上面那几个数说的是全店，不跟着搜索变（无查看全店权限时仅返回匹配数）
         List<BarWineDO> whole = !canViewAll ? found : (keyword == null || keyword.isBlank() ? found : wineService.getStoredList(null, owner));
         vo.setStoredCount(whole.size());
@@ -127,7 +128,7 @@ public class BarWineController {
     }
 
     @GetMapping("/manage")
-    @Operation(summary = "1.0.6 #7 存取酒全维管理查询（存酒时间/手机号/酒卡号/桌号/姓名/酒名/到期时间/整瓶余瓶，从最近到过去）")
+    @Operation(summary = "1.0.6 #7 / 1.0.9 #15 存取酒全维管理查询（存酒时间/手机号/酒卡号/桌号/营销/姓名/酒名/到期时间/整瓶余瓶，从最近到过去）")
     public CommonResult<ManageRespVO> manage(
             @RequestParam(value = "storedFrom", required = false) LocalDate storedFrom,
             @RequestParam(value = "storedTo", required = false) LocalDate storedTo,
@@ -139,7 +140,8 @@ public class BarWineController {
             @RequestParam(value = "customerName", required = false) String customerName,
             @RequestParam(value = "productName", required = false) String productName,
             @RequestParam(value = "bottleType", required = false) String bottleType,
-            @RequestParam(value = "status", required = false) String status) {
+            @RequestParam(value = "status", required = false) String status,
+            @RequestParam(value = "staffId", required = false) Long staffId) {
         moduleService.requireEverOn(BarModules.WINE);
         boolean owner = permService.current().isOwner();
         boolean canViewAll = wineService.canViewAllWine();
@@ -155,10 +157,11 @@ public class BarWineController {
         LocalDate today = bizDayService.today();
         Map<Long, String> names = new HashMap<>();
         List<BarWineDO> found = wineService.manageList(new BarWineService.ManageQuery(
-                storedFrom, storedTo, expireFrom, expireTo, phone, cardNo, tableNo, customerName, productName, bottleType, status), owner);
+                storedFrom, storedTo, expireFrom, expireTo, phone, cardNo, tableNo, customerName, productName, bottleType, status, staffId), owner);
         Map<Long, BarWineLogDO> latest = owner ? wineService.latestLogs(found.stream().map(BarWineDO::getId).toList()) : Map.of();
         Map<Long, LocalDate> storedDates = wineService.storedDates(found);
-        vo.setList(found.stream().map(w -> toVO(w, today, owner, names, latest.get(w.getId()), storedDates.get(w.getId()))).toList());
+        Map<Long, Long> marketingMap = wineService.marketingStaffByOrderIds(found.stream().map(BarWineDO::getOrderId).toList());
+        vo.setList(found.stream().map(w -> toVO(w, today, owner, names, latest.get(w.getId()), storedDates.get(w.getId()), marketingMap)).toList());
         return success(vo);
     }
 
@@ -174,17 +177,22 @@ public class BarWineController {
     }
 
     @GetMapping("/stock-detail")
-    @Operation(summary = "1.0.6 #8e 单品存酒/取酒订单明细下钻")
+    @Operation(summary = "1.0.6 #8e / 1.0.9 #16 单品存酒/取酒订单明细下钻（支持电话/客人姓名/桌台号/营销筛选）")
     public CommonResult<List<BarWineService.StockDetailRow>> stockDetail(
             @RequestParam("kind") String kind,
             @RequestParam("productName") String productName,
             @RequestParam(value = "range", required = false) String range,
             @RequestParam(value = "startDate", required = false) LocalDate startDate,
             @RequestParam(value = "endDate", required = false) LocalDate endDate,
-            @RequestParam(value = "bottleType", required = false) String bottleType) {
+            @RequestParam(value = "bottleType", required = false) String bottleType,
+            @RequestParam(value = "phone", required = false) String phone,
+            @RequestParam(value = "customerName", required = false) String customerName,
+            @RequestParam(value = "tableNo", required = false) String tableNo,
+            @RequestParam(value = "staffId", required = false) Long staffId) {
         moduleService.requireEverOn(BarModules.WINE);
         boolean owner = permService.current().isOwner();
-        return success(wineService.stockDetail(kind, productName, range, startDate, endDate, bottleType, owner));
+        return success(wineService.stockDetail(kind, productName, range, startDate, endDate, bottleType, owner,
+                phone, customerName, tableNo, staffId));
     }
 
     @GetMapping("/get")
@@ -195,8 +203,9 @@ public class BarWineController {
         BarWineDO wine = wineService.get(id, owner);
         List<BarWineLogDO> logs = wineService.getLogList(wine.getId());
         Map<Long, String> names = new HashMap<>();
+        Map<Long, Long> marketingMap = wine.getOrderId() == null ? Map.of() : wineService.marketingStaffByOrderIds(List.of(wine.getOrderId()));
         WineVO vo = toVO(wine, bizDayService.today(), owner, names, logs.isEmpty() ? null : logs.get(0),
-                wineService.storedDates(List.of(wine)).get(wine.getId()));
+                wineService.storedDates(List.of(wine)).get(wine.getId()), marketingMap);
         vo.setLogs(logs.stream().map(l -> toLogVO(l, names)).toList());
         return success(vo);
     }
@@ -211,7 +220,8 @@ public class BarWineController {
         List<BarWineDO> wines = wineService.history(phone);
         Map<Long, BarWineLogDO> latest = wineService.latestLogs(wines.stream().map(BarWineDO::getId).toList());
         Map<Long, LocalDate> storedDates = wineService.storedDates(wines);
-        return success(wines.stream().map(w -> toVO(w, today, true, names, latest.get(w.getId()), storedDates.get(w.getId()))).toList());
+        Map<Long, Long> marketingMap = wineService.marketingStaffByOrderIds(wines.stream().map(BarWineDO::getOrderId).toList());
+        return success(wines.stream().map(w -> toVO(w, today, true, names, latest.get(w.getId()), storedDates.get(w.getId()), marketingMap)).toList());
     }
 
     @PostMapping("/store")
@@ -288,6 +298,13 @@ public class BarWineController {
         moduleService.requireEverOn(BarModules.WINE);
         wineService.take(r.getId(), r.getCustomerPhone(), r.getRemainAfter(), r.getPhotoId(), r.getRequestId());
         return success(true);
+    }
+
+    @PostMapping("/take-batch")
+    @Operation(summary = "1.0.9 #13 原子批量整支取酒：支持整单取或勾选多瓶核验完整手机号一次取走")
+    public CommonResult<Integer> takeBatch(@Valid @RequestBody TakeBatchVO r) {
+        moduleService.requireEverOn(BarModules.WINE);
+        return success(wineService.takeBatch(r.getIds(), r.getCustomerPhone(), r.getRequestId()));
     }
 
     @GetMapping("/table-phones")
@@ -475,6 +492,11 @@ public class BarWineController {
      */
     private WineVO toVO(BarWineDO w, LocalDate today, boolean owner, Map<Long, String> names, BarWineLogDO latest,
                         LocalDate storedDate) {
+        return toVO(w, today, owner, names, latest, storedDate, Map.of());
+    }
+
+    private WineVO toVO(BarWineDO w, LocalDate today, boolean owner, Map<Long, String> names, BarWineLogDO latest,
+                        LocalDate storedDate, Map<Long, Long> marketingByOrderId) {
         WineVO vo = new WineVO();
         vo.setId(w.getId());
         String usingAt = w.getInUseOrderId() == null ? null : wineService.inUseTableNo(w.getInUseOrderId());
@@ -489,6 +511,10 @@ public class BarWineController {
         vo.setPicUrl(w.getPicUrl());
         vo.setPhotoUrl(w.getPhotoUrl());
         vo.setTableNo(w.getTableNo());
+        Long mStaffId = (w.getOrderId() != null && marketingByOrderId != null) ? marketingByOrderId.get(w.getOrderId()) : null;
+        vo.setMarketingStaffId(mStaffId);
+        vo.setMarketingName(mStaffId == null ? null : names.computeIfAbsent(mStaffId, staffNameService::getNickname));
+        vo.setReviewerName(w.getReviewerId() == null ? null : names.computeIfAbsent(w.getReviewerId(), staffNameService::getNickname));
         vo.setRemain(w.getRemain());
         vo.setLocker(w.getLocker());
         vo.setCardNo(w.getCardNo());
@@ -581,6 +607,11 @@ public class BarWineController {
         private String photoUrl;
         /** 从哪张单上存的：那张单当时的桌号。从存酒页直接存的是空 */
         private String tableNo;
+        /** 1.0.9 #14/#15 关联订单的营销员工 ID 与姓名 */
+        private Long marketingStaffId;
+        private String marketingName;
+        /** 1.0.9 #14 入库审核人姓名（免审直入为空） */
+        private String reviewerName;
         /** 还剩多少，百分数：100 没开封，10–90 是大概剩几成，0 是取完了；整改 E 之前的老记录可能是 75、67、33、25 */
         private Integer remain;
         private String locker;
@@ -802,6 +833,18 @@ public class BarWineController {
         /** 剩的不是 0 时挂一张照片（photo-upload 回的编号） */
         private Long photoId;
         /** 操作编号（防重复）：同一次取酒用同一个，回包丢了再点后端认出取过了，不会多取 */
+        @Size(max = 36, message = "操作编号最多 36 位")
+        private String requestId;
+    }
+
+    @Data
+    public static class TakeBatchVO {
+        @NotEmpty(message = "请至少选择一瓶要取的酒")
+        @Size(max = 100, message = "一次最多取 100 瓶")
+        private List<Long> ids;
+        @NotBlank(message = "请填客人的手机号")
+        @Pattern(regexp = "^1\\d{10}$", message = "手机号填 11 位")
+        private String customerPhone;
         @Size(max = 36, message = "操作编号最多 36 位")
         private String requestId;
     }

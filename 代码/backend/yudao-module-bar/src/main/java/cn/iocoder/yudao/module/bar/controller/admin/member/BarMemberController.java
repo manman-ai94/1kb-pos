@@ -126,13 +126,13 @@ public class BarMemberController {
     }
 
     @PostMapping("/topup")
-    @Operation(summary = "充值（没有卡就建卡）。回这一笔流水的编号。充值不算酒水实收；现金的算进这一班的应有现金。"
+    @Operation(summary = "充值（没有卡就建卡，1.0.9 #22 支持按 cardId 充值）。回这一笔流水的编号。充值不算酒水实收；现金的算进这一班的应有现金。"
             + "0.6.4：本金算业绩归属员工（staffId，不传是自己）的业绩和提成；桌台内充卡带 tableNo")
     public CommonResult<Long> topup(@Valid @RequestBody TopupVO reqVO) {
         moduleService.require(BarModules.MEMBER);
         permService.requireCash("会员充值");
         return success(cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
-                () -> memberService.topup(reqVO.getPhone(), reqVO.getName(), reqVO.getPrincipal(), reqVO.getGift(), reqVO.getPayMethod(),
+                () -> memberService.topupByCardOrPhone(reqVO.getCardId(), reqVO.getPhone(), reqVO.getName(), reqVO.getPrincipal(), reqVO.getGift(), reqVO.getPayMethod(),
                         reqVO.getStaffId(), reqVO.getTableNo(), BarOrderController.requestId(reqVO.getRequestId()))));
     }
 
@@ -529,6 +529,25 @@ public class BarMemberController {
                 () -> memberService.adjustPoints(r.getCardId(), r.getDelta(), r.getReason())));
     }
 
+    @PostMapping("/create")
+    @Operation(summary = "1.0.9 #22 会员列表新增会员（0 余额开卡，需管理员/店主且可经手现金）")
+    @PreAuthorize(BarRoles.ADMIN)
+    public CommonResult<Long> create(@Valid @RequestBody CardCreateVO r) {
+        moduleService.require(BarModules.MEMBER);
+        permService.requireCash("新增会员");
+        return success(cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
+                () -> memberService.createCard(r.getPhone(), r.getName(), r.getLevelCode(), r.getPriceType(), r.getDiscountRate())));
+    }
+
+    @PostMapping("/manual-consume")
+    @Operation(summary = "1.0.9 #22 会员列表手工消费扣减余额（先本后赠，仅管理员/店主且可经手现金，绝不虚增收款）")
+    @PreAuthorize(BarRoles.ADMIN)
+    public CommonResult<Long> manualConsume(@Valid @RequestBody ManualConsumeVO r) {
+        moduleService.requireMemberReadOrSpend();
+        permService.requireCash("会员余额扣减");
+        return success(memberService.manualConsume(r.getCardId(), r.getAmount(), r.getReason(), BarOrderController.requestId(r.getRequestId())));
+    }
+
     private static CardVO toVO(BarMemberCardDO c) {
         return toVO(c, false);
     }
@@ -635,6 +654,8 @@ public class BarMemberController {
 
     @Data
     public static class TopupVO {
+        /** 1.0.9 #22 可选：按会员卡 ID 充值（与 phone 二选一，非店主列表页不暴露完整号时使用） */
+        private Long cardId;
         private String phone;
         private String name;
         /** 本金，分 */
@@ -649,6 +670,27 @@ public class BarMemberController {
         private Long staffId;
         /** 0.6.4 在哪一桌充的（桌台内充卡带桌号）。不传就是无桌散充 */
         private String tableNo;
+        private String requestId;
+    }
+
+    @Data
+    public static class CardCreateVO {
+        @jakarta.validation.constraints.NotBlank(message = "请填 11 位手机号")
+        private String phone;
+        private String name;
+        private String levelCode;
+        private Integer priceType;
+        private Integer discountRate;
+    }
+
+    @Data
+    public static class ManualConsumeVO {
+        @NotNull(message = "请选会员卡")
+        private Long cardId;
+        @NotNull(message = "请填扣减金额")
+        @Min(value = 1, message = "扣减金额至少 1 分")
+        private Integer amount;
+        private String reason;
         private String requestId;
     }
 

@@ -912,8 +912,10 @@ public class BarWineService implements BarVoidCheckHook {
             throw exception(WINE_TAKE_INVALID);
         }
         BarShiftLock.Held held = shiftLock.holdIfOpen();
+        String inUseTakeTable = wine.getInUseOrderId() == null ? null : inUseTableNo(wine.getInUseOrderId());
+        String takeNote = inUseTakeTable != null ? ("取出到 " + inUseTakeTable + " 饮用") : null;
         // 同一个编号同时取两瓶：后一个在这里撞唯一索引（DuplicateKeyException），整个回滚，见 take
-        BarWineLogDO log = log(wine.getId(), BarWineLogDO.TYPE_TAKE, remainAfter, wine.getRemain(), null, held,
+        BarWineLogDO log = log(wine.getId(), BarWineLogDO.TYPE_TAKE, remainAfter, wine.getRemain(), takeNote, held,
                 LocalDateTime.now(), rid);
         BarWineDO update = new BarWineDO();
         update.setId(wine.getId());
@@ -921,6 +923,7 @@ public class BarWineService implements BarVoidCheckHook {
         update.setPhoneMiss(0);
         if (remainAfter == 0) {
             update.setStatus(BarWineDO.STATUS_TAKEN);
+            update.setInUseOrderId(null);
         } else if (photoId != null) {
             update.setPhotoUrl(attachPhoto(photoId, log));
         }
@@ -945,6 +948,172 @@ public class BarWineService implements BarVoidCheckHook {
         if (!same) {
             throw exception(REQUEST_ID_REUSED);
         }
+    }
+
+    /**
+     * 1.0.9 #13 原子批量整支取酒：支持整单取或勾选多瓶一起核验完整手机号取出（remainAfter = 0）。
+     * 严格按 id 升序加锁防 AB-BA 死锁；跨客人误选先拒不计 phoneMiss；支持 requestId 幂等重放。
+     */
+    public int takeBatch(List<Long> wineIds, String phone, String requestId) {
+        List<Long> ids = wineIds == null ? List.of()
+                : wineIds.stream().filter(Objects::nonNull).distinct().sorted().toList();
+        if (ids.isEmpty() || ids.size() > 100) {
+            throw invalidParamException("请至少选择 1 瓶（最多 100 瓶）要取的酒");
+        }
+        String asked = StrUtil.trim(phone);
+        if (asked == null || !PHONE.matcher(asked).matches()) {
+            throw invalidParamException("请填客人的 11 位完整手机号");
+        }
+        String rid = StrUtil.blankToDefault(StrUtil.trim(requestId), null);
+        if (rid != null && rid.length() > 30) {
+            rid = cn.hutool.crypto.digest.DigestUtil.sha256Hex(rid).substring(0, 24);
+        }
+        final String normRid = rid;
+        Long userId = SecurityFrameworkUtils.getLoginUserId();
+        boolean owner = permService.current().isOwner();
+        List<Long> phoneFailIds = new ArrayList<>();
+        Integer taken;
+        try {
+            taken = transactionTemplate.execute(tx -> {
+                // ① 严格按 id 升序锁住全部目标瓶，杜绝与 smartTake / extendBatch / bumpCardMiss AB-BA 死锁
+                List<BarWineDO> locked = new ArrayList<>(ids.size());
+                for (Long id : ids) {
+                    locked.add(lockAny(id));
+                }
+                // ② 锁后全批幂等检查（Helium P1-1：逐瓶校验数量、每瓶 wineId 与未撤销态，禁止仅验首瓶 :1）
+                if (normRid != null && verifyBatchTakeReplay(normRid, ids, userId)) {
+                    return ids.size();
+                }
+                LocalDate today = bizDayService.today();
+                String expectedPhone = null;
+                for (BarWineDO w : locked) {
+                    if (!Objects.equals(w.getStatus(), BarWineDO.STATUS_STORED)) {
+                        throw exception(WINE_NOT_STORED);
+                    }
+                    if (w.getExpireAt().isBefore(today)) {
+                        throw exception(WINE_EXPIRED, ChronoUnit.DAYS.between(w.getExpireAt(), today));
+                    }
+                    if (!owner && nz(w.getPhoneMiss()) >= PHONE_MISS_MAX) {
+                        throw exception(WINE_PHONE_LOCKED);
+                    }
+                    String cp = StrUtil.trim(w.getCustomerPhone());
+                    if (expectedPhone == null) {
+                        expectedPhone = cp;
+                    } else if (!Objects.equals(expectedPhone, cp)) {
+                        throw invalidParamException("所选存酒属于不同客人，请只勾选同一位客人的酒水一起取");
+                    }
+                }
+                if (!Objects.equals(asked, expectedPhone)) {
+                    if (owner) {
+                        throw exception0(WINE_PHONE_WRONG.getCode(), "手机号不对");
+                    }
+                    phoneFailIds.addAll(ids);
+                    return null;
+                }
+                BarShiftLock.Held held = shiftLock.holdIfOpen();
+                LocalDateTime now = LocalDateTime.now();
+                int idx = 0;
+                for (BarWineDO w : locked) {
+                    String bottleRid = normRid == null ? null : (locked.size() == 1 ? normRid : normRid + ":" + (++idx));
+                    // Helium P1-3：清空 inUseOrderId 前若存在在饮桌台，将取酒桌台写入日志备注供库存取酒明细精确展示
+                    String curTakeTable = w.getInUseOrderId() == null ? null : inUseTableNo(w.getInUseOrderId());
+                    String takeNote = curTakeTable != null ? ("取出到 " + curTakeTable + " 饮用") : null;
+                    log(w.getId(), BarWineLogDO.TYPE_TAKE, 0, w.getRemain(), takeNote, held, now, bottleRid);
+                    wineMapper.update(null, new LambdaUpdateWrapper<BarWineDO>()
+                            .eq(BarWineDO::getId, w.getId())
+                            .set(BarWineDO::getRemain, 0)
+                            .set(BarWineDO::getStatus, BarWineDO.STATUS_TAKEN)
+                            .set(BarWineDO::getInUseOrderId, null)
+                            .set(BarWineDO::getPhoneMiss, 0));
+                }
+                return locked.size();
+            });
+        } catch (DuplicateKeyException e) {
+            if (normRid == null) {
+                throw e;
+            }
+            if (!verifyBatchTakeReplay(normRid, ids, userId)) {
+                throw exception(REQUEST_ID_REUSED);
+            }
+            return ids.size();
+        }
+        if (taken == null) {
+            int maxMiss = bumpPhoneMiss(phoneFailIds);
+            throw maxMiss >= PHONE_MISS_MAX ? exception(WINE_PHONE_LOCKED) : exception(WINE_PHONE_WRONG, PHONE_MISS_MAX - maxMiss);
+        }
+        return taken;
+    }
+
+    /** Helium P1-1：整批取酒幂等重放校验（逐瓶核对数量、每瓶 wineId 与未撤销态；前缀已占用但不匹配一律抛 REQUEST_ID_REUSED） */
+    private boolean verifyBatchTakeReplay(String normRid, List<Long> ids, Long userId) {
+        List<BarWineLogDO> matched = logMapper.selectList(new LambdaQueryWrapperX<BarWineLogDO>()
+                .and(q -> q.eq(BarWineLogDO::getRequestId, normRid).or().likeRight(BarWineLogDO::getRequestId, normRid + ":")));
+        if (matched.isEmpty()) {
+            return false;
+        }
+        if (matched.size() != ids.size()) {
+            throw exception(REQUEST_ID_REUSED);
+        }
+        if (ids.size() == 1) {
+            BarWineLogDO only = matched.get(0);
+            if (!normRid.equals(only.getRequestId())) {
+                throw exception(REQUEST_ID_REUSED);
+            }
+            sameTake(only, ids.get(0), 0, userId);
+            return true;
+        }
+        Map<String, BarWineLogDO> byRid = new HashMap<>(matched.size() * 2);
+        for (BarWineLogDO l : matched) {
+            byRid.put(l.getRequestId(), l);
+        }
+        for (int i = 0; i < ids.size(); i++) {
+            BarWineLogDO l = byRid.get(normRid + ":" + (i + 1));
+            if (l == null) {
+                throw exception(REQUEST_ID_REUSED);
+            }
+            sameTake(l, ids.get(i), 0, userId);
+        }
+        return true;
+    }
+
+    private int bumpPhoneMiss(List<Long> wineIds) {
+        if (wineIds == null || wineIds.isEmpty()) {
+            return 0;
+        }
+        Integer max = transactionTemplate.execute(tx -> {
+            int highest = 0;
+            for (Long id : wineIds) {
+                BarWineDO w = wineMapper.selectOne(new LambdaQueryWrapperX<BarWineDO>()
+                        .eq(BarWineDO::getId, id).last("FOR UPDATE"));
+                if (w == null) {
+                    continue;
+                }
+                int next = Math.min(nz(w.getPhoneMiss()) + 1, PHONE_MISS_CAP);
+                wineMapper.update(null, new LambdaUpdateWrapper<BarWineDO>()
+                        .eq(BarWineDO::getId, id).set(BarWineDO::getPhoneMiss, next));
+                highest = Math.max(highest, next);
+            }
+            return highest;
+        });
+        return max == null ? 0 : max;
+    }
+
+    /** 1.0.9 #14/#15/#16 批量解析存酒关联订单的营销员工 ID（无 N+1 查询） */
+    public Map<Long, Long> marketingStaffByOrderIds(Collection<Long> orderIds) {
+        if (orderIds == null || orderIds.isEmpty()) {
+            return Map.of();
+        }
+        Set<Long> uniq = orderIds.stream().filter(Objects::nonNull).collect(Collectors.toSet());
+        if (uniq.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, Long> map = new HashMap<>(uniq.size() * 2);
+        for (BarOrderDO o : orderMapper.selectBatchIds(uniq)) {
+            if (o != null && o.getId() != null && o.getStaffId() != null) {
+                map.put(o.getId(), o.getStaffId());
+            }
+        }
+        return map;
     }
 
     // ========== 延期、作废（只有店主，控制器里拦） ==========
@@ -2037,7 +2206,11 @@ public class BarWineService implements BarVoidCheckHook {
             int idx = 0;
             for (BarWineDO wine : locked) {
                 String bottleRid = rid == null ? null : (locked.size() == 1 ? rid : rid + ":" + (++idx));
-                log(wine.getId(), BarWineLogDO.TYPE_TAKE, targetRemain, wine.getRemain(), modeNote, held, now, bottleRid);
+                // Helium P1-3：整支取出时同步记录取酒桌台（优先入参 orderId 对应桌台，其次原在饮桌台），供库存取酒明细准确展示
+                String resolvedTakeTable = tableNo != null ? tableNo
+                        : (wine.getInUseOrderId() != null ? inUseTableNo(wine.getInUseOrderId()) : null);
+                String takeNote = resolvedTakeTable != null ? (modeNote + " · 取出到 " + resolvedTakeTable + " 饮用") : modeNote;
+                log(wine.getId(), BarWineLogDO.TYPE_TAKE, targetRemain, wine.getRemain(), takeNote, held, now, bottleRid);
                 LambdaUpdateWrapper<BarWineDO> uw = new LambdaUpdateWrapper<BarWineDO>()
                         .eq(BarWineDO::getId, wine.getId())
                         .set(BarWineDO::getRemain, targetRemain)
@@ -2083,8 +2256,15 @@ public class BarWineService implements BarVoidCheckHook {
             String customerName,
             String productName,
             String bottleType,
-            String status
-    ) {}
+            String status,
+            Long staffId
+    ) {
+        public ManageQuery(LocalDate storedFrom, LocalDate storedTo, LocalDate expireFrom, LocalDate expireTo,
+                           String phone, String cardNo, String tableNo, String customerName, String productName,
+                           String bottleType, String status) {
+            this(storedFrom, storedTo, expireFrom, expireTo, phone, cardNo, tableNo, customerName, productName, bottleType, status, null);
+        }
+    }
 
     public List<BarWineDO> manageList(ManageQuery q, boolean owner) {
         LambdaQueryWrapperX<BarWineDO> w = new LambdaQueryWrapperX<>();
@@ -2117,7 +2297,8 @@ public class BarWineService implements BarVoidCheckHook {
         }
         String tn = StrUtil.trim(q.tableNo());
         if (StrUtil.isNotEmpty(tn)) {
-            w.like(BarWineDO::getTableNo, tn);
+            // 1.0.9 #15 下拉选择桌台精确匹配，避免选 A1 误命中 A10
+            w.eq(BarWineDO::getTableNo, tn);
         }
         String cust = StrUtil.trim(q.customerName());
         if (StrUtil.isNotEmpty(cust)) {
@@ -2139,27 +2320,42 @@ public class BarWineService implements BarVoidCheckHook {
         } else if ("partial".equalsIgnoreCase(bt)) {
             w.gt(BarWineDO::getRemain, 0).lt(BarWineDO::getRemain, 100);
         }
-        List<BarWineDO> list = wineMapper.selectList(w.orderByDesc(BarWineDO::getStoredAt).orderByDesc(BarWineDO::getId).last("LIMIT 500"));
-        if (list.isEmpty() || (q.storedFrom() == null && q.storedTo() == null)) {
+        if (q.staffId() != null) {
+            w.isNotNull(BarWineDO::getOrderId);
+        }
+        boolean hasMemFilter = q.staffId() != null || q.storedFrom() != null || q.storedTo() != null;
+        int sqlLimit = hasMemFilter ? 2000 : 500;
+        List<BarWineDO> list = wineMapper.selectList(w.orderByDesc(BarWineDO::getStoredAt).orderByDesc(BarWineDO::getId).last("LIMIT " + sqlLimit));
+        if (list.isEmpty()) {
             return list;
         }
-        Map<Long, LocalDate> sDates = storedDates(list);
-        return list.stream().filter(item -> {
-            LocalDate sd = sDates.get(item.getId());
-            if (sd == null && item.getStoredAt() != null) {
-                sd = item.getStoredAt().minusHours(6).toLocalDate();
+        if (q.staffId() != null) {
+            Map<Long, Long> staffMap = marketingStaffByOrderIds(list.stream().map(BarWineDO::getOrderId).toList());
+            list = list.stream().filter(item -> q.staffId().equals(staffMap.get(item.getOrderId()))).toList();
+            if (list.isEmpty()) {
+                return list;
             }
-            if (sd == null) {
-                return false;
-            }
-            if (q.storedFrom() != null && sd.isBefore(q.storedFrom())) {
-                return false;
-            }
-            if (q.storedTo() != null && sd.isAfter(q.storedTo())) {
-                return false;
-            }
-            return true;
-        }).toList();
+        }
+        if (q.storedFrom() != null || q.storedTo() != null) {
+            Map<Long, LocalDate> sDates = storedDates(list);
+            list = list.stream().filter(item -> {
+                LocalDate sd = sDates.get(item.getId());
+                if (sd == null && item.getStoredAt() != null) {
+                    sd = item.getStoredAt().minusHours(6).toLocalDate();
+                }
+                if (sd == null) {
+                    return false;
+                }
+                if (q.storedFrom() != null && sd.isBefore(q.storedFrom())) {
+                    return false;
+                }
+                if (q.storedTo() != null && sd.isAfter(q.storedTo())) {
+                    return false;
+                }
+                return true;
+            }).toList();
+        }
+        return list.size() > 500 ? list.subList(0, 500) : list;
     }
 
     private void requireStockStatsPerm() {
@@ -2248,6 +2444,8 @@ public class BarWineService implements BarVoidCheckHook {
             String cardNo,
             String locker,
             String tableNo,
+            Long marketingStaffId,
+            String marketingName,
             Integer remain,
             String operatedByName,
             LocalDateTime operatedAt,
@@ -2371,6 +2569,14 @@ public class BarWineService implements BarVoidCheckHook {
 
     public List<StockDetailRow> stockDetail(String kind, String productName, String range, LocalDate startDate, LocalDate endDate,
                                             String bottleType, boolean owner) {
+        return stockDetail(kind, productName, range, startDate, endDate, bottleType, owner, null, null, null, null);
+    }
+
+    private static final Pattern TAKE_TABLE_NOTE = Pattern.compile("取出到\\s+([^\\s]+)\\s+饮用");
+
+    public List<StockDetailRow> stockDetail(String kind, String productName, String range, LocalDate startDate, LocalDate endDate,
+                                            String bottleType, boolean owner,
+                                            String phone, String customerName, String tableNo, Long staffId) {
         requireStockStatsPerm();
         String targetProd = StrUtil.trim(productName);
         if (StrUtil.isEmpty(targetProd)) {
@@ -2387,8 +2593,43 @@ public class BarWineService implements BarVoidCheckHook {
         LocalDate from = span[0];
         LocalDate to = span[1];
 
+        String fPhone = StrUtil.trim(phone);
+        String fCust = StrUtil.trim(customerName);
+        String fTable = StrUtil.trim(tableNo);
+        // Helium P2-1：先按酒名/状态/客人姓名/电话尾号下推查 bar_wine，再按目标 wineIds 查对应日志，杜绝全局 LIMIT 1000 截断无关酒水
+        LambdaQueryWrapperX<BarWineDO> wq = new LambdaQueryWrapperX<>();
+        wq.eq(BarWineDO::getProductName, targetProd);
+        if (owner) {
+            wq.in(BarWineDO::getStatus, BarWineDO.STATUS_STORED, BarWineDO.STATUS_TAKEN);
+        } else {
+            wq.eq(BarWineDO::getStatus, BarWineDO.STATUS_STORED);
+        }
+        if (StrUtil.isNotEmpty(fCust)) {
+            wq.like(BarWineDO::getCustomerName, fCust);
+        }
+        if (StrUtil.isNotEmpty(fPhone)) {
+            if (owner) {
+                wq.like(BarWineDO::getCustomerPhone, fPhone);
+            } else {
+                String tailQ = fPhone.length() >= 4 ? fPhone.substring(fPhone.length() - 4) : fPhone;
+                wq.likeLeft(BarWineDO::getCustomerPhone, tailQ);
+            }
+        }
+        List<BarWineDO> matchedWines = wineMapper.selectList(wq);
+        if (matchedWines.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, BarWineDO> wineById = new HashMap<>(matchedWines.size() * 2);
+        for (BarWineDO w : matchedWines) {
+            wineById.put(w.getId(), w);
+        }
+
         LambdaQueryWrapperX<BarWineLogDO> lq = new LambdaQueryWrapperX<>();
+        lq.in(BarWineLogDO::getWineId, wineById.keySet());
         lq.eq(BarWineLogDO::getType, isTake ? BarWineLogDO.TYPE_TAKE : BarWineLogDO.TYPE_STORE);
+        if (isTake) {
+            lq.eq(BarWineLogDO::getRemainAfter, 0).isNull(BarWineLogDO::getUndoneAt);
+        }
         if (from != null) {
             lq.ge(BarWineLogDO::getBizDate, from).le(BarWineLogDO::getBizDate, to);
         }
@@ -2396,28 +2637,16 @@ public class BarWineService implements BarVoidCheckHook {
         if (logs.isEmpty()) {
             return List.of();
         }
-        Set<Long> wineIds = logs.stream().map(BarWineLogDO::getWineId).filter(Objects::nonNull).collect(Collectors.toSet());
-        if (wineIds.isEmpty()) {
-            return List.of();
+        // 1.0.9 #16 批量查来源单与饮用中订单，解析营销员工与取酒桌台号（无 N+1）
+        Set<Long> relOrderIds = new HashSet<>();
+        for (BarWineDO w : wineById.values()) {
+            if (w.getOrderId() != null) relOrderIds.add(w.getOrderId());
+            if (w.getInUseOrderId() != null) relOrderIds.add(w.getInUseOrderId());
         }
-        LambdaQueryWrapperX<BarWineDO> wq = new LambdaQueryWrapperX<>();
-        wq.in(BarWineDO::getId, wineIds);
-        if (owner) {
-            wq.in(BarWineDO::getStatus, BarWineDO.STATUS_STORED, BarWineDO.STATUS_TAKEN);
-        } else {
-            wq.eq(BarWineDO::getStatus, BarWineDO.STATUS_STORED);
-        }
-        List<BarWineDO> matchedWines = wineMapper.selectList(wq);
-        Map<Long, BarWineDO> wineById = new HashMap<>(matchedWines.size() * 2);
-        for (BarWineDO w : matchedWines) {
-            String pn = StrUtil.blankToDefault(StrUtil.trim(w.getProductName()), "未命名酒水");
-            if (pn.equals(targetProd)) {
-                wineById.put(w.getId(), w);
-            }
-        }
-        if (wineById.isEmpty()) {
-            return List.of();
-        }
+        Map<Long, BarOrderDO> orderMap = relOrderIds.isEmpty() ? Map.of()
+                : orderMapper.selectBatchIds(relOrderIds).stream()
+                .filter(Objects::nonNull)
+                .collect(Collectors.toMap(BarOrderDO::getId, o -> o, (a, b) -> a));
         Map<Long, String> names = new HashMap<>();
         List<StockDetailRow> out = new ArrayList<>();
         for (BarWineLogDO l : logs) {
@@ -2437,6 +2666,49 @@ public class BarWineService implements BarVoidCheckHook {
             if (!matchesBottleType(rv, normBt)) {
                 continue;
             }
+            // 解析桌台号：取酒优先读备注中的取出桌台，其次饮用中订单桌台，最后存酒来源桌台
+            String resolvedTable = null;
+            if (isTake && StrUtil.isNotBlank(l.getNote())) {
+                Matcher m = TAKE_TABLE_NOTE.matcher(l.getNote());
+                if (m.find()) {
+                    resolvedTable = m.group(1);
+                }
+            }
+            if (StrUtil.isBlank(resolvedTable) && isTake && w.getInUseOrderId() != null) {
+                BarOrderDO uo = orderMap.get(w.getInUseOrderId());
+                if (uo != null) resolvedTable = uo.getTableNo();
+            }
+            if (StrUtil.isBlank(resolvedTable)) {
+                resolvedTable = StrUtil.trimToNull(w.getTableNo());
+                if (resolvedTable == null && w.getOrderId() != null) {
+                    BarOrderDO so = orderMap.get(w.getOrderId());
+                    if (so != null) resolvedTable = so.getTableNo();
+                }
+            }
+            BarOrderDO srcOrder = w.getOrderId() == null ? null : orderMap.get(w.getOrderId());
+            Long mStaffId = srcOrder == null ? null : srcOrder.getStaffId();
+            String mStaffName = mStaffId == null ? null : names.computeIfAbsent(mStaffId, staffNameService::getNickname);
+            // #16 筛选条件（电话、客人姓名、桌台号、营销；非店主查电话只认后 4 位防枚举）
+            if (StrUtil.isNotEmpty(fPhone)) {
+                String tail = tailOf(w.getCustomerPhone());
+                if (owner) {
+                    String cp = StrUtil.blankToDefault(w.getCustomerPhone(), "");
+                    if (!cp.contains(fPhone)) continue;
+                } else {
+                    String tailQ = fPhone.length() >= 4 ? fPhone.substring(fPhone.length() - 4) : fPhone;
+                    if (tail == null || !tail.contains(tailQ)) continue;
+                }
+            }
+            if (StrUtil.isNotEmpty(fCust)) {
+                String cn = StrUtil.blankToDefault(w.getCustomerName(), "");
+                if (!cn.toLowerCase(Locale.ROOT).contains(fCust.toLowerCase(Locale.ROOT))) continue;
+            }
+            if (StrUtil.isNotEmpty(fTable)) {
+                if (!fTable.equals(resolvedTable)) continue;
+            }
+            if (staffId != null) {
+                if (!staffId.equals(mStaffId)) continue;
+            }
             String opName = l.getOperatedBy() == null ? "" : names.computeIfAbsent(l.getOperatedBy(), staffNameService::getNickname);
             out.add(new StockDetailRow(
                     l.getId(),
@@ -2448,7 +2720,9 @@ public class BarWineService implements BarVoidCheckHook {
                     owner ? w.getCustomerPhone() : null,
                     w.getCardNo(),
                     w.getLocker(),
-                    w.getTableNo(),
+                    resolvedTable,
+                    mStaffId,
+                    mStaffName,
                     rv,
                     opName,
                     l.getOperatedAt(),

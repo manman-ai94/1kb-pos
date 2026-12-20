@@ -85,6 +85,11 @@ export interface Wine {
   photoUrl?: string | null
   /** 从哪张单上存的：那张单当时的桌号，详情写"来自 A3 · 11-29"（日子用 storedDate）。从存酒页直接存的是空 */
   tableNo?: string | null
+  /** 1.0.9 #14/#15 关联订单的营销员工 ID 与姓名 */
+  marketingStaffId?: number | null
+  marketingName?: string | null
+  /** 1.0.9 #14 入库审核人姓名 */
+  reviewerName?: string | null
   /**
    * 还剩多少，百分数：100 没开封；开过的是 10、20……90（大概剩几成）；0 是取完了。
    * 整改 E 之前存的老记录里可能是 75、67、33、25（几分之几），remainText 照样认
@@ -146,6 +151,7 @@ export interface WineManageQuery {
   phone?: string
   cardNo?: string
   tableNo?: string
+  staffId?: number
   customerName?: string
   productName?: string
   bottleType?: 'all' | 'whole' | 'partial'
@@ -188,6 +194,8 @@ export interface WineStockDetailRow {
   cardNo?: string | null
   locker?: string | null
   tableNo?: string | null
+  marketingStaffId?: number | null
+  marketingName?: string | null
   remain: number
   operatedByName: string
   operatedAt: number
@@ -211,14 +219,32 @@ export const getWineStockStats = (params: { range?: string; startDate?: string; 
   if (params.bottleType) p.bottleType = params.bottleType
   return request<WineStockStats>('GET', '/bar/wine/stock-stats', p)
 }
-export const getWineStockDetail = (params: { kind: 'store' | 'take'; productName: string; range?: string; startDate?: string; endDate?: string; bottleType?: string }) => {
+export const getWineStockDetail = (params: {
+  kind: 'store' | 'take'
+  productName: string
+  range?: string
+  startDate?: string
+  endDate?: string
+  bottleType?: string
+  phone?: string
+  customerName?: string
+  tableNo?: string
+  staffId?: number
+}) => {
   const p: Record<string, any> = { kind: params.kind, productName: params.productName }
   if (params.range) p.range = params.range
   if (params.startDate) p.startDate = params.startDate
   if (params.endDate) p.endDate = params.endDate
   if (params.bottleType) p.bottleType = params.bottleType
+  if (params.phone && params.phone.trim()) p.phone = params.phone.trim()
+  if (params.customerName && params.customerName.trim()) p.customerName = params.customerName.trim()
+  if (params.tableNo && params.tableNo.trim()) p.tableNo = params.tableNo.trim()
+  if (params.staffId != null) p.staffId = params.staffId
   return request<WineStockDetailRow[]>('GET', '/bar/wine/stock-detail', p)
 }
+/** 1.0.9 #13 原子批量整支取酒：整单取或勾选多瓶核验完整手机号一次取走 */
+export const takeWineBatch = (ids: number[], customerPhone: string, requestId?: string) =>
+  request<number>('POST', '/bar/wine/take-batch', { ids, customerPhone, requestId: requestId || undefined })
 /**
  * 还存着的酒。keyword：店员能按称呼、4 位尾号找（输满 11 位后端只拿最后 4 位当尾号找，不比前面几位）；
  * 店主多一种：完整的 11 位手机号，号码完全一样才算。别的长度的数字只按称呼找

@@ -153,6 +153,21 @@ public class BarMemberService implements BarMemberHook {
                 .collect(Collectors.toMap(BarMemberCardDO::getId, c -> c, (a, b) -> a));
     }
 
+    /** 1.0.9 #22 支持传 cardId 或 phone 充值（非店主列表页无完整 11 位号时可按 cardId 服务端解析充值） */
+    @Transactional(rollbackFor = Exception.class)
+    public Long topupByCardOrPhone(Long cardId, String phone, String name, Integer principal, Integer gift, Integer payMethod,
+                                   Long staffId, String tableNo, String requestId) {
+        String ph = phone == null ? "" : phone.trim();
+        if (ph.isEmpty() && cardId != null) {
+            BarMemberCardDO card = cardMapper.selectById(cardId);
+            if (card == null) {
+                throw exception(MEMBER_CARD_NOT_EXISTS);
+            }
+            ph = card.getPhone();
+        }
+        return topup(ph, name, principal, gift, payMethod, staffId, tableNo, requestId);
+    }
+
     /**
      * 充值（没有卡就建卡）。principal 本金、gift 赠送（分），payMethod 1 微信 2 支付宝 3 现金。回这一笔流水的编号。
      * requestId：同一个编号只充一次。
@@ -790,6 +805,138 @@ public class BarMemberService implements BarMemberHook {
                 held == null ? null : held.id(), bd, note, null, SecurityFrameworkUtils.getLoginUserId(), null, null,
                 SecurityFrameworkUtils.getLoginUserId(), delta);
         return next;
+    }
+
+    /** 1.0.9 #22 新增会员卡（0 余额建卡，校验 11 位手机号唯一性、可选等级/价格类型/折扣） */
+    @Transactional(rollbackFor = Exception.class)
+    public Long createCard(String phone, String name, String levelCode, Integer priceType, Integer discountRate) {
+        String ph = phone == null ? "" : phone.trim();
+        if (!ph.matches("^1\\d{10}$")) {
+            throw exception(MEMBER_PHONE_INVALID);
+        }
+        String nm = name == null ? "" : name.trim();
+        if (nm.length() > 32) {
+            throw exception(MEMBER_NAME_TOO_LONG);
+        }
+        if (nm.isEmpty()) {
+            nm = "尾号" + ph.substring(7);
+        }
+        if (cardMapper.selectOne(BarMemberCardDO::getPhone, ph) != null) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("该手机号已是会员，无需重复新增");
+        }
+        String lc = (levelCode == null || levelCode.isBlank()) ? "V0" : levelCode.trim().toUpperCase(java.util.Locale.ROOT);
+        if (!lc.matches("^V[0-9]$")) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("等级编码只能为 V0 到 V9");
+        }
+        BarMemberLevelService.LevelItem lv = levelService.findByCode(lc);
+        int pt = priceType != null ? (priceType == 1 ? 1 : 0) : (lv != null ? lv.priceType() : 0);
+        int dr = discountRate != null ? discountRate : (lv != null ? lv.discountRate() : 100);
+        if (dr < 10 || dr > 100) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("折扣须填 10~100（如 8.5 折请填 85）");
+        }
+        BarMemberCardDO fresh = new BarMemberCardDO();
+        fresh.setPhone(ph);
+        fresh.setPhoneTail(ph.substring(7));
+        fresh.setName(nm);
+        fresh.setPrincipalBalance(0);
+        fresh.setGiftBalance(0);
+        fresh.setTotalTopup(0);
+        fresh.setTotalSpend(0);
+        fresh.setPoints(0);
+        fresh.setLevelCode(lc);
+        fresh.setPriceType(pt);
+        fresh.setDiscountRate(dr);
+        fresh.setStatus(BarMemberCardDO.STATUS_ON);
+        try {
+            cardMapper.insert(fresh);
+        } catch (DuplicateKeyException e) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("该手机号已是会员，无需重复新增");
+        }
+        return fresh.getId();
+    }
+
+    /**
+     * 1.0.9 #22 会员列表手工消费扣减余额（先本后赠，整数分校验，绝不生成虚假订单收款，严禁扣成负余额）。
+     * Helium P1-2：锁序 班次(holdIfOpen) → 会员卡(FOR UPDATE)，锁前不做普通读避免 REPEATABLE READ 旧 ReadView；
+     * 事务外捕获 DuplicateKeyException 二次核对同 rid 幂等重放。
+     */
+    public Long manualConsume(Long cardId, Integer amount, String reason, String requestId) {
+        if (cardId == null) {
+            throw exception(MEMBER_CARD_NOT_EXISTS);
+        }
+        if (amount == null || amount < 1 || amount > MAX) {
+            throw exception(MEMBER_AMOUNT_INVALID);
+        }
+        final String rid = requestId == null || requestId.isBlank() ? null : requestId.trim();
+        if (rid != null && rid.length() > 64) {
+            throw exception(REQUEST_ID_REUSED);
+        }
+        final String note = (reason == null || reason.isBlank()) ? "手工消费扣减"
+                : reason.trim().substring(0, Math.min(64, reason.trim().length()));
+        final Long me = SecurityFrameworkUtils.getLoginUserId();
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        try {
+            return cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> tx.execute(st -> {
+                BarShiftLock.Held held = shiftLock.holdIfOpen();
+                BarMemberCardDO card = lockById(cardId);
+                // 锁卡后首次普通读（InnoDB REPEATABLE READ 下能立即读到前序并发提交的同 rid 流水）
+                if (rid != null) {
+                    Long replayId = replayOfManualConsume(rid, cardId, amount);
+                    if (replayId != null) {
+                        return replayId;
+                    }
+                }
+                if (card.getStatus() != BarMemberCardDO.STATUS_ON) {
+                    throw exception(MEMBER_CARD_OFF);
+                }
+                int have = card.getPrincipalBalance() + card.getGiftBalance();
+                if (have < amount) {
+                    throw exception(MEMBER_BALANCE_LOW, yuan(have));
+                }
+                int fromPrincipal = Math.min(card.getPrincipalBalance(), amount);
+                int fromGift = amount - fromPrincipal;
+                int rows = cardMapper.update(null, new LambdaUpdateWrapper<BarMemberCardDO>()
+                        .eq(BarMemberCardDO::getId, card.getId())
+                        .ge(BarMemberCardDO::getPrincipalBalance, fromPrincipal)
+                        .ge(BarMemberCardDO::getGiftBalance, fromGift)
+                        .set(BarMemberCardDO::getPrincipalBalance, card.getPrincipalBalance() - fromPrincipal)
+                        .set(BarMemberCardDO::getGiftBalance, card.getGiftBalance() - fromGift)
+                        .set(BarMemberCardDO::getTotalSpend, card.getTotalSpend() + amount));
+                if (rows != 1) {
+                    throw exception(MEMBER_BALANCE_LOW, yuan(have));
+                }
+                LocalDate bd = held != null ? held.bizDate() : bizDayService.today();
+                Long txnId = insert(card.getId(), BarMemberTxnDO.TYPE_SPEND, -fromPrincipal, -fromGift, null, null, null, null,
+                        held == null ? null : held.id(), bd, note, rid, me, null, null, me, 0);
+                levelService.evaluateAutoUpgrade(card.getId(), card.getTotalTopup(), card.getTotalSpend() + amount, card.getLevelCode());
+                return txnId;
+            }));
+        } catch (DuplicateKeyException e) {
+            if (rid == null) {
+                throw e;
+            }
+            Long replayId = replayOfManualConsume(rid, cardId, amount);
+            if (replayId != null) {
+                return replayId;
+            }
+            throw exception(REQUEST_ID_REUSED);
+        }
+    }
+
+    private Long replayOfManualConsume(String rid, Long cardId, int amount) {
+        BarMemberTxnDO done = txnMapper.selectOne(BarMemberTxnDO::getRequestId, rid);
+        if (done == null) {
+            return null;
+        }
+        int deducted = -((done.getPrincipalDelta() == null ? 0 : done.getPrincipalDelta())
+                + (done.getGiftDelta() == null ? 0 : done.getGiftDelta()));
+        if (Objects.equals(done.getType(), BarMemberTxnDO.TYPE_SPEND)
+                && cardId.equals(done.getCardId())
+                && done.getOrderId() == null
+                && deducted == amount) {
+            return done.getId();
+        }
+        throw exception(REQUEST_ID_REUSED);
     }
 
     @Override

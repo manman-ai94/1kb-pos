@@ -25,7 +25,13 @@ export const findMemberCardByOrder = (orderId: number) => request<MemberCard | n
 export const getMemberCards = (q?: string) => request<MemberCard[]>('GET', '/bar/member/list', q ? { q } : {})
 /** 充值（没有卡就建卡）。金额单位：分；payMethod 1 微信 2 支付宝 3 现金 */
 /** 0.6.4：staffId 是这笔充值的业绩算给谁（不传是操作的人）；tableNo 是在哪一桌充的（不传是无桌散充，排行里归到"吧台"） */
-export const memberTopup = (body: { phone: string; name?: string; principal: number; gift?: number; payMethod: number; staffId?: number; tableNo?: string; requestId?: string }) => request<number>('POST', '/bar/member/topup', body)
+export const memberTopup = (body: { cardId?: number; phone?: string; name?: string; principal: number; gift?: number; payMethod: number; staffId?: number; tableNo?: string; requestId?: string }) => request<number>('POST', '/bar/member/topup', body)
+/** 1.0.9 #22 会员列表新增会员（0 余额建卡） */
+export const createMemberCard = (body: { phone: string; name?: string; levelCode?: string; priceType?: number; discountRate?: number }) =>
+  request<number>('POST', '/bar/member/create', body)
+/** 1.0.9 #22 会员列表手工消费扣减余额（金额单位：分，先本后赠） */
+export const manualConsumeMember = (body: { cardId: number; amount: number; reason?: string; requestId?: string }) =>
+  request<number>('POST', '/bar/member/manual-consume', body)
 /** 一张卡的一条流水。type：1 充值 2 扣卡消费 3 退款退回卡里 4 撤回充值 5 积分调整；金额单位分，扣的是负数 */
 export interface MemberTxn { id: number; type: number; principalDelta: number; giftDelta: number; pointsDelta?: number; payMethod: number | null; orderId: number | null; undone: boolean; operatedAt: number; note: string | null; who: string | null; staffId: number | null; staffName: string | null; tableNo: string | null }
 /** 一张卡的流水，新的在前，最多 200 条。要能经手现金 */
