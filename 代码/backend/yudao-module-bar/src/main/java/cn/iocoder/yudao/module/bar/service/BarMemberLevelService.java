@@ -162,13 +162,13 @@ public class BarMemberLevelService {
         }
     }
 
-    /** 1.0.10-rc2 P1-6：事务内当前读(FOR UPDATE)复核目标等级存在性（与 deleteLevel/save 互斥防悬空等级） */
+    /** 1.0.10-rc2 P1-6 / rc3：事务内共享锁当前读(FOR SHARE)复核目标等级存在性（跨卡并发完全兼容、打断 AB-BA 死锁，同时与 deleteLevel/save 的 FOR UPDATE 严格互斥防悬空等级） */
     public LevelItem lockAndFindByCode(String code) {
         if (StrUtil.isBlank(code)) return null;
         String upper = code.trim().toUpperCase(Locale.ROOT);
         List<BarMemberLevelDO> persisted = levelMapper.selectList(new LambdaQueryWrapperX<BarMemberLevelDO>()
                 .orderByAsc(BarMemberLevelDO::getSort).orderByAsc(BarMemberLevelDO::getId)
-                .last("FOR UPDATE"));
+                .last("FOR SHARE"));
         if (persisted.isEmpty()) {
             return defaultLevels().stream().filter(x -> x.levelCode().equalsIgnoreCase(upper)).findFirst().orElse(null);
         }
@@ -180,10 +180,10 @@ public class BarMemberLevelService {
         if (cardId == null) {
             return;
         }
-        // 1.0.10-rc2 P1-6：使用当前读(FOR UPDATE)读取等级表，杜绝与并发 deleteLevel 竞态产生悬空等级
+        // 1.0.10-rc2 P1-6 / rc3：使用共享锁当前读(FOR SHARE)读取等级表，兼容全店跨卡并发充值/扣款且与并发 deleteLevel(FOR UPDATE) 严格互斥防悬空等级
         List<BarMemberLevelDO> persisted = levelMapper.selectList(new LambdaQueryWrapperX<BarMemberLevelDO>()
                 .orderByAsc(BarMemberLevelDO::getSort).orderByAsc(BarMemberLevelDO::getId)
-                .last("FOR UPDATE"));
+                .last("FOR SHARE"));
         if (persisted.isEmpty()) {
             return;
         }

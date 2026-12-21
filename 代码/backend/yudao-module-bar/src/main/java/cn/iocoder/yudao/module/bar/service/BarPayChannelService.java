@@ -945,28 +945,31 @@ public class BarPayChannelService implements BarPayChannelHook {
         Long staffId = meta.has("staffId") && !meta.get("staffId").isNull() ? meta.get("staffId").asLong() : null;
         Long operatorId = meta.has("operatorId") && !meta.get("operatorId").isNull() ? meta.get("operatorId").asLong() : staffId;
         String tableNo = textOf(meta, "tableNo");
-        Runnable work = () -> txTemplate.executeWithoutResult(tx -> {
-            BarPayChannelTxnDO cur = txnMapper.selectById(txnId);
-            if (cur == null || cur.getStatus() == BarPayChannelTxnDO.PAY_PAID || cur.getStatus() == BarPayChannelTxnDO.PAY_ORPHAN) {
-                return;
-            }
-            if (!Integer.valueOf(principal).equals(cur.getAmount())) {
-                throw exception(PAY_CHANNEL_AMOUNT_MISMATCH);
-            }
-            Runnable markPaid = () -> {
-                int rows = txnMapper.update(null, new LambdaUpdateWrapper<BarPayChannelTxnDO>()
-                        .eq(BarPayChannelTxnDO::getId, txnId)
-                        .in(BarPayChannelTxnDO::getStatus, BarPayChannelTxnDO.PAY_PENDING, BarPayChannelTxnDO.PAY_CLOSED)
-                        .set(BarPayChannelTxnDO::getStatus, BarPayChannelTxnDO.PAY_PAID)
-                        .set(BarPayChannelTxnDO::getChannelTradeNo, tradeNo)
-                        .set(BarPayChannelTxnDO::getDoneAt, LocalDateTime.now())
-                        .set(BarPayChannelTxnDO::getNextQueryAt, null)
-                        .set(BarPayChannelTxnDO::getNote, null));
-                if (rows != 1) {
-                    throw new IllegalStateException("会员扫码储值流水 " + txnId + " 状态变化");
+        Runnable work = () -> cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> {
+            txTemplate.executeWithoutResult(tx -> {
+                BarPayChannelTxnDO cur = txnMapper.selectById(txnId);
+                if (cur == null || cur.getStatus() == BarPayChannelTxnDO.PAY_PAID || cur.getStatus() == BarPayChannelTxnDO.PAY_ORPHAN) {
+                    return;
                 }
-            };
-            memberService.confirmChannelTopup(phone, name, principal, gift, payMethod, staffId, operatorId, tableNo, cur.getTxnNo(), markPaid);
+                if (!Integer.valueOf(principal).equals(cur.getAmount())) {
+                    throw exception(PAY_CHANNEL_AMOUNT_MISMATCH);
+                }
+                Runnable markPaid = () -> {
+                    int rows = txnMapper.update(null, new LambdaUpdateWrapper<BarPayChannelTxnDO>()
+                            .eq(BarPayChannelTxnDO::getId, txnId)
+                            .in(BarPayChannelTxnDO::getStatus, BarPayChannelTxnDO.PAY_PENDING, BarPayChannelTxnDO.PAY_CLOSED)
+                            .set(BarPayChannelTxnDO::getStatus, BarPayChannelTxnDO.PAY_PAID)
+                            .set(BarPayChannelTxnDO::getChannelTradeNo, tradeNo)
+                            .set(BarPayChannelTxnDO::getDoneAt, LocalDateTime.now())
+                            .set(BarPayChannelTxnDO::getNextQueryAt, null)
+                            .set(BarPayChannelTxnDO::getNote, null));
+                    if (rows != 1) {
+                        throw new IllegalStateException("会员扫码储值流水 " + txnId + " 状态变化");
+                    }
+                };
+                memberService.confirmChannelTopup(phone, name, principal, gift, payMethod, staffId, operatorId, tableNo, cur.getTxnNo(), markPaid);
+            });
+            return null;
         });
         try {
             if (operatorId != null) {

@@ -234,3 +234,51 @@ test('P1-5 & P1-6：txn-query 按套餐子杯名检索不漏单；删等级后�
   const rowsByParent = ok(await get(A, '/bar/member/txn-query', { productName: '尊享双杯组' }), '按套餐父名查交易记录')
   assert.ok(rowsByParent.some((r) => r.orderId === oid), '按套餐父名搜索必须命中该会员消费单')
 })
+
+test('rc3 复核闭环：void-item 未出票同 rid 重试防双退 + 补差付清回补原未出品估清 + 跨卡并发充值/改级零死锁', async () => {
+  // 1) P1-2 残余：/bar/order/void-item 对 quantity=2 的 prepay=true 单品同 requestId 重试 2 次，只能退 1 份绝不双退
+  const tVoid = ok(await post(A, '/bar/table/batch-create', { areaId, prefix: 'Z', start: 1, count: 2, seats: 4 }), '建rc3测试桌')
+  const oidV = ok(await post(A, '/bar/order/open', { tableId: tVoid[0], guests: 2 }), '开桌Z1')
+  ok(await post(A, '/bar/order/place', { orderId: oidV, prepay: true, items: [{ productId: prod1, quantity: 2 }], requestId: rid('rc3-pl') }), '点2份未出票prod1')
+  let dV = ok(await get(A, '/bar/order/get', { id: oidV }), '拉Z1详情')
+  const vItem = dV.batches[0].items[0]
+  const sameVoidRid = rid('rc3-vr')
+  ok(await post(A, '/bar/order/void-item', { itemId: vItem.id, quantity: 1, reason: '客人减1份', requestId: sameVoidRid }), '第1次void-item')
+  ok(await post(A, '/bar/order/void-item', { itemId: vItem.id, quantity: 1, reason: '客人减1份', requestId: sameVoidRid }), '同rid重试void-item必须幂等')
+  dV = ok(await get(A, '/bar/order/get', { id: oidV }), '复查Z1详情')
+  assert.equal(dV.batches[0].items[0].voidQuantity, 1, '同 rid 重试 void-item 绝不可双退成 2 份')
+
+  // 2) P1-3 残余：等叫(held=true)已付限量商品换高价商品进待补差，客人付清补差款后原未出品估清必须回补（不永久吞库存）
+  const p1Info = ok(await get(A, '/bar/product/get', { id: prod1 }), '拉prod1详情')
+  const p1SkuId = p1Info.skus[0].id
+  ok(await post(A, '/bar/soldout/set', { skuId: p1SkuId, mode: 2, qty: 5 }), '设prod1限量5份')
+  const oidS = ok(await post(A, '/bar/order/open', { tableId: tVoid[1], guests: 2 }), '开桌Z2')
+  ok(await post(A, '/bar/order/place', { orderId: oidS, items: [{ productId: prod1, quantity: 2, hold: true }], requestId: rid('rc3-hs') }), '点2份等叫prod1(余3)')
+  assert.equal(ok(await get(A, '/bar/product/get', { id: prod1 }), '下单后余量').skus[0].remainQty, 3)
+  let dS = ok(await get(A, '/bar/order/get', { id: oidS }), '拉Z2详情')
+  const heldItem = dS.batches[0].items[0]
+  ok(await post(A, '/bar/pay/pay', { orderId: oidS, method: 3, amount: 10000, itemIds: [heldItem.id], clearTable: false, requestId: rid('rc3-hp') }), '按品付清2份等叫prod1')
+  const sw = ok(await post(A, '/bar/approval/swap-submit', {
+    itemIds: [heldItem.id], newItems: [{ productId: prodHigh, quantity: 1 }], reason: '补差升威士忌',
+  }), '升价换品进待补差')
+  assert.equal(sw.mode, 'swapped_diff')
+  // 待补差挂起时余量仍为 3（防取消超卖）
+  assert.equal(ok(await get(A, '/bar/product/get', { id: prod1 }), '挂起期余量').skus[0].remainQty, 3)
+  // 客人付清 100 元补差款 -> 原等叫未出品的 2 份 prod1 估清必须回补至 5！
+  ok(await post(A, '/bar/pay/pay', { orderId: oidS, method: 3, amount: 10000, clearTable: false, requestId: rid('rc3-dp') }), '付清100元补差款')
+  assert.equal(ok(await get(A, '/bar/product/get', { id: prod1 }), '补差付清后余量').skus[0].remainQty, 5, '补差付清后原未出品/等叫限量商品估清必须回补')
+  ok(await post(A, '/bar/soldout/clear-all', {}), '清估清')
+
+  // 3) 新 P1 死锁回归：双卡并发充值(触发 evaluateAutoUpgrade 共享锁) + 改级(lockAndFindByCode 共享锁) 全部零死锁成功
+  const c1 = ok(await post(A, '/bar/member/create', { phone: '13900131111', name: '并发卡1', levelCode: 'V0' }), '建卡1')
+  const c2 = ok(await post(A, '/bar/member/create', { phone: '13900132222', name: '并发卡2', levelCode: 'V0' }), '建卡2')
+  const resAll = await Promise.all([
+    post(A, '/bar/member/topup', { cardId: c1, principal: 60000, payMethod: 1, requestId: rid('rc3-c1') }),
+    post(A, '/bar/member/topup', { cardId: c2, principal: 60000, payMethod: 1, requestId: rid('rc3-c2') }),
+    post(A, '/bar/member/card-update', { cardId: c1, levelCode: 'V1' }),
+    post(A, '/bar/member/card-update', { cardId: c2, levelCode: 'V1' }),
+  ])
+  for (const r of resAll) {
+    assert.equal(r.code, 0, `共享锁并发充值/改级不应死锁报错: ${r.code} ${r.msg}`)
+  }
+})

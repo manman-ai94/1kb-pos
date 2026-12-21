@@ -356,7 +356,14 @@ public class BarOrderController {
     @Operation(summary = "退单：把一样酒退掉几份。part 选退哪种（charged 先退收钱的，gift 只退送的）；notMade 把已出品的这一轮记为还没做（不算出品后退）；restoreSoldout 已出品退单是否回补估清(默认否)")
     public CommonResult<Boolean> voidItem(@Valid @RequestBody AdjustReqVO reqVO) {
         permService.requireVoid();
-        adjustService.voidItem(reqVO.getItemId(), reqVO.getQuantity(), reqVO.getReason(), requestId(reqVO.getRequestId()),
+        String rid = requestId(reqVO.getRequestId());
+        // 1.0.10-rc3 P1-2：未付先结未出票（prepayPending）单品统一委派 voidApprovalService.submit，复用 bar_void_request.request_id 唯一键防弱网重试双退
+        if (voidApprovalService.isUnpaidPrepayOrHandledByVoidReq(reqVO.getItemId(), rid)) {
+            voidApprovalService.submit(reqVO.getItemId(), reqVO.getQuantity(), reqVO.getReason(), reqVO.getPart(),
+                    rid, false, null, reqVO.getRestoreSoldout());
+            return success(true);
+        }
+        adjustService.voidItem(reqVO.getItemId(), reqVO.getQuantity(), reqVO.getReason(), rid,
                 reqVO.getPart(), reqVO.getNotMade(), reqVO.getRestoreSoldout());
         return success(true);
     }

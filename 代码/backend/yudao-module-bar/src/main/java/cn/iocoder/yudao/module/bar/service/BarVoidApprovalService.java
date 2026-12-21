@@ -1491,6 +1491,93 @@ public class BarVoidApprovalService {
         return needDiffPay;
     }
 
+    /** 1.0.10-rc3 P1-2：判断目标商品是否属于未付先结未出票（prepayPending）批次，或该 requestId 已由 bar_void_request 受理（保障重试幂等） */
+    public boolean isUnpaidPrepayOrHandledByVoidReq(Long itemId, String requestId) {
+        if (requestId != null && !requestId.isBlank()
+                && voidRequestMapper.selectCount(new LambdaQueryWrapperX<BarVoidRequestDO>()
+                        .eq(BarVoidRequestDO::getRequestId, requestId.trim())) > 0) {
+            return true;
+        }
+        if (itemId == null) {
+            return false;
+        }
+        BarOrderItemDO item = itemMapper.selectById(itemId);
+        if (item == null || Boolean.TRUE.equals(item.getPaidMark()) || item.getBatchId() == null) {
+            return false;
+        }
+        BarOrderBatchDO batch = batchMapper.selectById(item.getBatchId());
+        return batch != null && Boolean.TRUE.equals(batch.getPrepayPending());
+    }
+
+    /** 1.0.10-rc3 P1-3：高价换品补差付清解除挂起后，事务内补回原未出品/等叫商品（含套餐子杯）的限量估清并迁移收款 markItems，防库存永久被吞 */
+    public void onSwapDiffSettledInTx(Long orderId, java.util.Collection<Long> swapRequestIds) {
+        if (orderId == null || swapRequestIds == null || swapRequestIds.isEmpty()) {
+            return;
+        }
+        Set<Long> uniqueIds = new java.util.LinkedHashSet<>(swapRequestIds);
+        for (Long reqId : uniqueIds) {
+            if (reqId == null) {
+                continue;
+            }
+            BarVoidRequestDO req = voidRequestMapper.selectById(reqId);
+            if (req == null || !Objects.equals(req.getOrderId(), orderId)
+                    || !Objects.equals(req.getReqType(), BarVoidRequestDO.TYPE_SWAP)) {
+                continue;
+            }
+            SwapPayload payload = parseSwapPayload(req);
+            List<SwapOldEntry> oldEntries = (payload != null && payload.getOldItems() != null && !payload.getOldItems().isEmpty())
+                    ? payload.getOldItems()
+                    : (req.getItemId() == null ? List.of() : List.of(createSingleOldEntry(req.getItemId(), req.getQuantity())));
+            List<Long> oldItemIds = new ArrayList<>();
+            List<BarSoldoutService.RestoreTarget> oldRestoreTargets = new ArrayList<>();
+            for (SwapOldEntry oe : oldEntries) {
+                if (oe == null || oe.getItemId() == null) {
+                    continue;
+                }
+                BarOrderItemDO oldItem = itemMapper.selectById(oe.getItemId());
+                if (oldItem == null || !Objects.equals(oldItem.getOrderId(), orderId)) {
+                    continue;
+                }
+                oldItemIds.add(oldItem.getId());
+                BarOrderBatchDO oldBatch = oldItem.getBatchId() == null ? null : batchMapper.selectById(oldItem.getBatchId());
+                boolean oldUnmade = Boolean.TRUE.equals(oldItem.getHeld())
+                        || (oldBatch != null && !Boolean.TRUE.equals(oldBatch.getMade()));
+                if (!oldUnmade) {
+                    continue;
+                }
+                int swapQty = Math.max(1, nz(oe.getQuantity()));
+                int availParent = nz(oldItem.getSoldoutDeductedQty()) - nz(oldItem.getSoldoutRestoredQty());
+                if (availParent > 0) {
+                    oldRestoreTargets.add(new BarSoldoutService.RestoreTarget(oldItem, Math.min(swapQty, availParent)));
+                }
+                if (Boolean.TRUE.equals(oldItem.getIsCombo())) {
+                    List<BarOrderItemDO> children = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                            .eq(BarOrderItemDO::getOrderId, orderId)
+                            .eq(BarOrderItemDO::getParentId, oldItem.getId())
+                            .eq(BarOrderItemDO::getKind, BarOrderItemDO.KIND_IN_SET));
+                    for (BarOrderItemDO ch : children) {
+                        int availCh = nz(ch.getSoldoutDeductedQty()) - nz(ch.getSoldoutRestoredQty());
+                        int chVoided = nz(ch.getVoidQuantity());
+                        if (availCh > 0 && chVoided > 0) {
+                            oldRestoreTargets.add(new BarSoldoutService.RestoreTarget(ch, Math.min(chVoided, availCh)));
+                        }
+                    }
+                }
+            }
+            if (!oldRestoreTargets.isEmpty()) {
+                soldoutService.restoreItemsInTx(oldRestoreTargets, BarSoldoutLogDO.ACTION_RESTORE_SWAP, "swap-paid:" + reqId);
+            }
+            List<Long> newItemIds = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                            .eq(BarOrderItemDO::getOrderId, orderId)
+                            .eq(BarOrderItemDO::getSwapRequestId, reqId)
+                            .ne(BarOrderItemDO::getKind, BarOrderItemDO.KIND_IN_SET))
+                    .stream().map(BarOrderItemDO::getId).toList();
+            if (!oldItemIds.isEmpty() && !newItemIds.isEmpty()) {
+                replacePaymentMarkItems(orderId, oldItemIds, newItemIds);
+            }
+        }
+    }
+
     private void replacePaymentMarkItems(Long orderId, List<Long> oldItemIds, List<Long> newItemIds) {
         if (orderId == null || oldItemIds == null || oldItemIds.isEmpty() || newItemIds == null || newItemIds.isEmpty()) {
             return;

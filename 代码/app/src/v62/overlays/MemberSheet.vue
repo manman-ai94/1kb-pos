@@ -104,7 +104,16 @@ async function loadPayCoupons(overridePhone?: string) {
     const list = await memberCouponsByPhone(hasFull ? raw : '', targetCardId || undefined)
     if (seq !== couponSeq) return
     if (targetCardId > 0 && (!picked.value || Number(picked.value.id) !== targetCardId)) return
-    payCoupons.value = (list || []).filter((x: any) => Number(x.status) === 0)
+    const nowMs = Date.now()
+    payCoupons.value = (list || []).filter((x: any) => {
+      if (Number(x.status) !== 0) return false
+      if (x.allowCashier === false) return false
+      if (x.validFrom) {
+        const vf = typeof x.validFrom === 'number' ? x.validFrom : Date.parse(String(x.validFrom).replace(' ', 'T'))
+        if (Number.isFinite(vf) && vf > nowMs) return false
+      }
+      return true
+    })
   } finally {
     if (seq === couponSeq) payCouponsLoading.value = false
   }
@@ -613,6 +622,7 @@ async function topup() {
 }
 
 async function confirmMemberPay() {
+  if (redeemingBusy.value) return
   if (!picked.value || maxTake.value <= 0) return
   if (payAmtOver.value) return showToast(`扣款金额不能超过 ${fmt(maxTake.value)}`, true)
   if (take.value <= 0) return showToast('请输入大于 0 的扣款金额', true)

@@ -213,6 +213,9 @@ public class BarPayService {
 
     @Resource
     private BarOrderMapper orderMapper;
+    @org.springframework.context.annotation.Lazy
+    @Resource
+    private BarVoidApprovalService voidApprovalService;
     @Resource
     private BarPaymentMapper paymentMapper;
     @Resource
@@ -3470,6 +3473,8 @@ public class BarPayService {
                     releasedSwapBatches.add(sib.getBatchId());
                 }
             }
+            // 1.0.10-rc3 P1-3：按品补差付清后回补原未出品/等叫商品估清并迁移原收款 markItems
+            voidApprovalService.onSwapDiffSettledInTx(orderId, releasedSwapReqIds);
         }
         LocalDateTime now = LocalDateTime.now();
         for (Long bid : releasedSwapBatches) {
@@ -3747,6 +3752,7 @@ public class BarPayService {
             return;
         }
         Set<Long> batchIds = new HashSet<>();
+        Set<Long> releasedSwapReqIds = new java.util.LinkedHashSet<>();
         for (BarOrderItemDO it : pendingSwaps) {
             BarOrderItemDO upd = new BarOrderItemDO();
             upd.setId(it.getId());
@@ -3757,6 +3763,9 @@ public class BarPayService {
             if (it.getBatchId() != null) {
                 batchIds.add(it.getBatchId());
             }
+            if (it.getSwapRequestId() != null) {
+                releasedSwapReqIds.add(it.getSwapRequestId());
+            }
         }
         LocalDateTime now = LocalDateTime.now();
         for (Long bid : batchIds) {
@@ -3765,6 +3774,10 @@ public class BarPayService {
             b.setMade(true);
             b.setMadeAt(now);
             batchMapper.updateById(b);
+        }
+        // 1.0.10-rc3 P1-3：整单补差付清后回补原未出品/等叫商品估清并迁移原收款 markItems
+        if (!releasedSwapReqIds.isEmpty()) {
+            voidApprovalService.onSwapDiffSettledInTx(order.getId(), releasedSwapReqIds);
         }
     }
 
