@@ -190,7 +190,8 @@ test('#13 #15 #17 #18：会员本金、赠送拆开，收款总额两式恒等�
   }
   assert.equal(ps.bizPeriodLabel, `${md(ps.from)} 06:00–次日06:00`)
   const wk = await pulse('week')
-  assert.equal(wk.bizPeriodLabel, `${md(wk.from)}–${md(wk.to)}`)
+  const expWkLabel = md(wk.from) === md(wk.to) ? `${md(wk.from)} 06:00–次日06:00` : `${md(wk.from)}–${md(wk.to)}`
+  assert.equal(wk.bizPeriodLabel, expWkLabel)
   identities(wk)
   // #13 订单详情：充值（含撤回的灰杠）、赠送
   const od = ok(await get(bar, '/bar/order/get', { id }), '订单详情')

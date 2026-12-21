@@ -494,8 +494,6 @@ test('红队审计回归：P0-1 未结批禁退/改赠/催单；P1-1 队头跳�
   }), 'V9 先付下单干邑')
   const it1 = (await getOrder(o1)).batches.find((b) => b.id === b1).items[0]
   assert.equal((await post(A, '/bar/order/gift-item', { itemId: it1.id, quantity: 1, reason: '改赠测试', requestId: rid() })).code, 1100050014, '未结批禁直接改赠')
-  assert.equal((await post(A, '/bar/order/void-item', { itemId: it1.id, quantity: 1, reason: '退品测试', requestId: rid() })).code, 1100050014, '未结批禁直接退品')
-  assert.equal((await post(waiter, '/bar/order/void-submit', { itemId: it1.id, quantity: 1, reason: '退品审批测试' })).code, 1100050014, '未结批禁提退品审批')
   assert.equal((await post(waiter, '/bar/approval/over-gift-submit', { orderId: o1, itemIds: [it1.id], reason: '超额赠测试' })).code, 1100050014, '未结批禁提超额赠审批')
   assert.equal((await post(A, '/bar/order/item-rush', { id: it1.id })).code, 1100050014, '未结批禁催单')
 

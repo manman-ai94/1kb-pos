@@ -9,9 +9,10 @@ import { computed, ref, watch } from 'vue'
 import { state as coreState, tmp as coreTmp, fmt, showToast } from '../core'
 import { calcCheckoutMetrics, toggleSplitPick, openWhiteQrPaymentModal, openCreditSignerModal, confirmCashCheckout, payCashPlusChannel, applyWipeAmount, requestCashierFromCheckout, payScanThenCallCash } from '../logic/checkout'
 import { canCash } from '../logic/tables63'
-import { openTableDetail, openGrouponScanModal, canRefundDirect } from '../logic/tables'
+import { openTableDetail, openGrouponScanModal, canRefundDirect, scanVerifyGrouponNow } from '../logic/tables'
 import { openMemberPaySheet } from '../logic/member63'
-import { live, pendingScanPayments, paidCheckoutPayments, undoCheckoutPayment, reopenPendingScan, cancelPendingScanById, refreshOrders, refreshTables, redeemVoucherNow, unredeemVoucherNow } from '../live'
+import { live, whoNow, pendingScanPayments, paidCheckoutPayments, undoCheckoutPayment, reopenPendingScan, cancelPendingScanById, refreshOrders, refreshTables, redeemVoucherNow, unredeemVoucherNow, memberCouponsByPhone, loadPay } from '../live'
+import { yuan } from '../live/shared'
 import { quickBottleCheckInFromTable } from '../logic/lockers'
 
 const state = coreState as any
@@ -256,6 +257,12 @@ function doConfirmMix() {
 
 const voucherModal = ref(false)
 const voucherCode = ref('')
+const voucherPhone = ref('')
+const voucherCouponsList = ref<any[]>([])
+const voucherLoading = ref(false)
+const voucherQueried = ref(false)
+const voucherProdList = computed<any[]>(() => voucherCouponsList.value.filter((x: any) => Number(x.couponType || 1) !== 2))
+const voucherCashList = computed<any[]>(() => voucherCouponsList.value.filter((x: any) => Number(x.couponType || 1) === 2))
 const redeemedVouchers = computed<{ couponId: number; code: string; name?: string; discount: number }[]>(() =>
   (m.value && Array.isArray(m.value.redeemedVouchers) ? m.value.redeemedVouchers : []),
 )
@@ -264,10 +271,61 @@ watch(
   () => {
     voucherModal.value = false
     voucherCode.value = ''
+    voucherPhone.value = ''
+    voucherCouponsList.value = []
+    voucherQueried.value = false
   },
 )
 function onVoucherInput(e: any) {
   voucherCode.value = String((e && e.detail && e.detail.value) || '')
+}
+function onVoucherPhoneInput(e: any) {
+  voucherPhone.value = String((e && e.detail && e.detail.value) || '')
+}
+async function queryVoucherByPhone() {
+  const clean = voucherPhone.value.replace(/\D/g, '').trim()
+  if (!/^1\d{10}$/.test(clean)) return showToast('请输入 11 位会员手机号查询券包', true)
+  voucherPhone.value = clean
+  voucherQueried.value = true
+  const curTid = m.value && m.value.t ? m.value.t.id : ''
+  const curOid = Number((m.value && m.value.sb && m.value.sb._orderId) || 0)
+  tmp._lastVerifyPhone = { phone: clean, tid: curTid, orderId: curOid, who: whoNow(), ts: Date.now() }
+  if (!live.on) { voucherCouponsList.value = []; return }
+  voucherLoading.value = true
+  try {
+    const list = await memberCouponsByPhone(clean)
+    voucherCouponsList.value = (list || []).filter((x: any) => Number(x.status) === 0)
+  } finally {
+    voucherLoading.value = false
+  }
+}
+function openVoucherModal() {
+  voucherCode.value = ''
+  voucherCouponsList.value = []
+  voucherQueried.value = false
+  const curTid = m.value && m.value.t ? m.value.t.id : ''
+  const curOid = Number((m.value && m.value.sb && m.value.sb._orderId) || 0)
+  const mem = tmp._lastVerifyPhone
+  const memOk = !!(mem && mem.who === whoNow() && mem.tid === curTid && curOid > 0 && Number(mem.orderId) === curOid && (Date.now() - Number(mem.ts || 0) < 300000) && /^1\d{10}$/.test(String(mem.phone || '')))
+  const tblPhone = m.value && m.value.t && /^1\d{10}$/.test(String(m.value.t.reservePhone || '')) ? String(m.value.t.reservePhone) : ''
+  voucherPhone.value = memOk ? String(mem.phone) : tblPhone
+  voucherModal.value = true
+  if (/^1\d{10}$/.test(voucherPhone.value)) queryVoucherByPhone()
+}
+async function redeemVoucherFromList(cp: any) {
+  if (!cp || !cp.code || live.busy) return
+  if (Number(cp.couponType || 1) === 2) {
+    const res = await redeemVoucherNow(String(cp.code))
+    if (res && /^1\d{10}$/.test(voucherPhone.value)) await queryVoucherByPhone()
+    return
+  }
+  const curTid = m.value && m.value.t ? m.value.t.id : ''
+  if (!curTid) return
+  const ok = await scanVerifyGrouponNow(curTid, String(cp.code), undefined, undefined, true, true)
+  if (ok) {
+    if (live.on) await loadPay().catch(() => {})
+    if (/^1\d{10}$/.test(voucherPhone.value)) await queryVoucherByPhone()
+  }
 }
 async function confirmRedeemVoucher() {
   const code = voucherCode.value.trim().toUpperCase()
@@ -416,7 +474,7 @@ async function undoRedeemedVoucher(couponId: number) {
           <view v-if="!c.splitMode" class="flex items-center justify-between">
             <text class="text-[#8E93A4]">{{ wipeCur > 0 ? '已抹零 −' + fmt(wipeCur) : '抹零减免' }}</text>
             <view class="flex items-center gap-1.5">
-              <view v-if="live.on && state.memberOn && state.canCash !== false" class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-[#CFD6E6] text-center" data-qa="checkout-voucher-btn" @click="voucherCode = ''; voucherModal = true">核销代金券</view>
+              <view v-if="live.on && state.memberOn && state.canCash !== false" class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-[#CFD6E6] text-center" data-qa="checkout-voucher-btn" @click="openVoucherModal()">核销代金券</view>
               <view v-if="wipeCur > 0" class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-center" data-qa="checkout-wipe-clear" @click="clearWipe()">取消抹零</view>
               <view class="as-btn px-3 py-1 rounded-full text-[10.5px] text-center" :class="wipeCur > 0 ? 'btn-silver' : 'btn-dark'" data-qa="checkout-wipe-btn" @click="openWipeModal()">{{ wipeCur > 0 ? '改抹零' : '抹零' }}</view>
             </view>
@@ -549,17 +607,51 @@ async function undoRedeemedVoucher(couponId: number) {
       </view>
     </view>
 
-    <!-- 1.0.6 核销门店代金券弹窗（纯优惠抵扣，不计入实收） -->
+    <!-- 1.0.6 & 1.0.10 昨日-29 核销门店代金券 / 手机号查会员券弹窗（先核商品券转¥0，再抵代金券不计实收） -->
     <view v-if="voucherModal" class="k63-cfm-mask">
       <view class="absolute inset-0 bg-black/80" @click="voucherModal = false"></view>
-      <view class="k63-cfm-card">
-        <view class="text-sm font-semibold text-[#F3F4F8]">核销门店代金券</view>
-        <view class="text-[11px] text-[#8E93A4]">输入会员代金券券码，按纯优惠直接抵扣应收（严禁计入营业实收）</view>
-        <input :value="voucherCode" placeholder="输入券码（如 1K...）" placeholder-style="color:#5E667A" class="w-full px-3 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.12] font-mono-num text-sm text-[#F3F4F8]" @input="onVoucherInput" />
-        <view class="k63-pay-grid2">
-          <view class="as-btn k63-pay-sub" @click="voucherModal = false">取消</view>
-          <view class="as-btn k63-pay-wx" @click="confirmRedeemVoucher()">确认核销</view>
+      <view class="k63-cfm-card" style="max-height:80vh;display:flex;flex-direction:column;" data-qa="checkout-voucher-modal">
+        <view class="flex items-center justify-between">
+          <view class="text-sm font-semibold text-[#F3F4F8]">核销会员代金券 / 商品券</view>
+          <view class="as-btn-c w-7 h-7 rounded-full btn-dark text-xs text-center" @click="voucherModal = false">✕</view>
         </view>
+        <view class="text-[11px] text-[#8E93A4]">可输券码或输入 11 位会员手机号查券（商品券先转 ¥0 赠饮，代金券纯优惠抵扣不计实收）</view>
+        <view class="flex items-center gap-2">
+          <input :value="voucherCode" placeholder="输入券码（如 1K...）" placeholder-style="color:#5E667A" class="flex-1 px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.12] font-mono-num text-xs text-[#F3F4F8]" @input="onVoucherInput" />
+          <view class="as-btn px-3.5 py-2 rounded-xl btn-vapor text-xs shrink-0" @click="confirmRedeemVoucher()">核销券码</view>
+        </view>
+        <view class="pt-2 border-t border-white/[0.08] space-y-2">
+          <view class="flex items-center gap-2">
+            <input type="number" :maxlength="11" :value="voucherPhone" placeholder="输入 11 位会员手机号查券" placeholder-style="color:#5E667A" class="flex-1 px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.12] font-mono-num text-xs text-[#F3F4F8]" data-qa="checkout-voucher-phone" @input="onVoucherPhoneInput" />
+            <view class="as-btn px-3.5 py-2 rounded-xl btn-silver text-xs shrink-0" data-qa="checkout-voucher-search" @click="queryVoucherByPhone()">{{ voucherLoading ? '查询中' : '查券' }}</view>
+          </view>
+          <scroll-view v-if="voucherProdList.length || voucherCashList.length" scroll-y enhanced :show-scrollbar="false" style="max-height:220px;">
+            <view class="space-y-1.5">
+              <view v-for="cp in voucherProdList" :key="'vp-' + (cp.id || cp.code)" class="px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.08] flex items-center justify-between gap-2">
+                <view class="min-w-0">
+                  <view class="flex items-center gap-1.5">
+                    <text class="px-1.5 py-0.5 rounded text-[9px] bg-white/[0.1] text-[#E5E8F0] shrink-0">商品券</text>
+                    <text class="text-xs font-medium text-[#F3F4F8] truncate">{{ cp.productName }}</text>
+                  </view>
+                  <view class="text-[10px] text-[#8E93A4] font-mono-num">{{ cp.code }}</view>
+                </view>
+                <view class="as-btn px-3 py-1 rounded-full btn-silver text-[10.5px] shrink-0" @click="redeemVoucherFromList(cp)">核销</view>
+              </view>
+              <view v-for="vc in voucherCashList" :key="'vc-' + (vc.id || vc.code)" class="px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.08] flex items-center justify-between gap-2">
+                <view class="min-w-0">
+                  <view class="flex items-center gap-1.5">
+                    <text class="px-1.5 py-0.5 rounded text-[9px] bg-[#C4253D]/25 text-[#E5687D] shrink-0">代金券</text>
+                    <text class="text-xs font-medium text-[#F3F4F8] truncate">{{ vc.productName || '代金券' }} · 抵 {{ fmt(yuan(vc.faceValue || 0)) }}</text>
+                  </view>
+                  <view class="text-[10px] text-[#8E93A4] font-mono-num">{{ vc.code }}</view>
+                </view>
+                <view class="as-btn px-3 py-1 rounded-full btn-vapor text-[10.5px] shrink-0" @click="redeemVoucherFromList(vc)">抵扣</view>
+              </view>
+            </view>
+          </scroll-view>
+          <view v-else-if="voucherQueried && !voucherLoading" class="text-[10.5px] text-[#6A6E80] text-center py-2">该手机号暂无可用商品券或代金券</view>
+        </view>
+        <view class="as-btn w-full py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" @click="voucherModal = false">关闭</view>
       </view>
     </view>
   </view>

@@ -656,10 +656,10 @@ export function openGrouponScanModal(tid, extra?: { fromCheckout?: boolean; targ
   openOverlay('GrouponScanModal', { tid, ...(extra || {}) });
 }
 
-export async function scanVerifyGrouponNow(tid, code, grouponId?, targetItemId?, fromCheckout = false) {
+export async function scanVerifyGrouponNow(tid, code, grouponId?, targetItemId?, fromCheckout = false, keepOverlay = false) {
   const clean = String(code || '').trim();
   if (clean.length < 4) { showToast('请输入有效的券码（至少 4 位）', true); return false; }
-  if (live.on) return L.scanVerifyGrouponNow(tid, clean, grouponId, targetItemId, fromCheckout);
+  if (live.on) return L.scanVerifyGrouponNow(tid, clean, grouponId, targetItemId, fromCheckout, keepOverlay);
   const t = state.tables.find(x => x.id === tid);
   const sb = t && t.subBills[state.activeSubBillIdx];
   if (!sb) return false;

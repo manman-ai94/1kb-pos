@@ -37,11 +37,12 @@ test('#9 换品红线：未付款禁换、低价禁换；平价换品审批通�
   const d1 = ok(await get(waiter, '/bar/order/get', { id: orderId }), '查单1')
   const item = d1.batches[0].items[0]
 
-  // 1) 未付款商品不可走换品审批
-  const unpaidSwap = await post(waiter, '/bar/approval/swap-submit', {
+  // 1) 1.0.10 昨日-26（3-2A）：无退品权服务员对已出票未付款商品换品须走换品审批（先挂审再驳回，继续后续已付换品用例）
+  const unpaidSwap = ok(await post(waiter, '/bar/approval/swap-submit', {
     itemId: item.id, newProductId: p88b, newQuantity: 1, reason: '想换口味',
-  })
-  assert.equal(unpaidSwap.code, 1100049011, '未付款商品必须拦截并提示直接退品重下单')
+  }), '未付款已出票商品换品挂审')
+  assert.equal(unpaidSwap.mode, 'pending', '无权服务员换已出票未付商品须挂审')
+  ok(await post(mgr, '/bar/approval/review', { requestId: unpaidSwap.requestId, approve: false, note: '先驳回测已付换品' }), '驳回未付换品')
 
   // 2) 按品现金付款该商品（paidMark=true）
   ok(await post(waiter, '/bar/pay/pay-items', { orderId, method: CASH, itemIds: [item.id], requestId: rid() }), '现金按品付88')

@@ -179,7 +179,12 @@ export function itemsOf(detail: any) {
         out.push({ ...base, uid: 'vg' + it.id, qty: voidGift, price: 0, gifted: true, openGift: !!it.openGift, _giftVal: 0, _origGiftVal: yuan(it.unitPrice * voidGift), paidOnline: false, voided: true, pendingVoid: false, pendingVoidRequestId: null })
       }
       if (voidCharged > 0) {
-        out.push({ ...base, uid: 'v' + it.id, qty: voidCharged, price: yuan(it.unitPrice), gifted: false, paidOnline: false, voided: true, pendingVoid: false, pendingVoidRequestId: null })
+        // 1.0.10 昨日-26（3-2A）：未结单换品后原商品标记「已换品隐藏」，前端不显示旧灰行直接更换（后端审计留痕完整保留）
+        const hiddenBySwap = charged <= 0 && String((it as any).specText || '') === '已换品隐藏'
+        if (!hiddenBySwap) {
+          const isUnprintedVoid = !b.made && !b.backfill
+          out.push({ ...base, uid: 'v' + it.id, qty: voidCharged, price: yuan(it.unitPrice), gifted: false, paidOnline: false, voided: true, _isUnprintedVoid: isUnprintedVoid, pendingVoid: false, pendingVoidRequestId: null })
+        }
       }
     }
   }
@@ -708,7 +713,7 @@ export async function reviewVoidItem(requestId: number, approve: boolean, isGrou
 }
 
 export const scanGrouponRid = ridKeeper()
-export async function scanVerifyGrouponNow(tid: string, code: string, grouponId?: number, targetItemId?: number, fromCheckout = false) {
+export async function scanVerifyGrouponNow(tid: string, code: string, grouponId?: number, targetItemId?: number, fromCheckout = false, keepOverlay = false) {
   if (live.busy) return false
   const o = ord(tid)
   if (!o) return false
@@ -717,11 +722,13 @@ export async function scanVerifyGrouponNow(tid: string, code: string, grouponId?
     const res = await Api.scanVerifyGroupon({ orderId: o.id, code, grouponId, targetItemId, requestId: scanGrouponRid.get() })
     scanGrouponRid.done()
     await refreshTables()
-    if (fromCheckout) {
-      closeOverlay()
-    } else {
-      ;(state as any).activeTableId = tid
-      openOverlay('TableDetailSheet', {})
+    if (!keepOverlay) {
+      if (fromCheckout) {
+        closeOverlay()
+      } else {
+        ;(state as any).activeTableId = tid
+        openOverlay('TableDetailSheet', {})
+      }
     }
     if (res && res.kind === 'member_coupon') {
       showToast(`系统商品券核销成功：${res.grouponName} 已自动挂入本桌`)

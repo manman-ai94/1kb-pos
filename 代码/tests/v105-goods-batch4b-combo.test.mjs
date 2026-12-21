@@ -346,29 +346,15 @@ test('4) 整份退/赠套餐级联子项 + 原子估清扣减与整份退回补 
   const normalChild = all4.find((it) => it.kind === 2 && it.parentId === normalParent.id)
   assert.ok(heldParent && normalParent && normalChild)
 
-  // 拦截单子项退品、单子项赠送、套餐换品、子项换品、换入目标为套餐
+  // 拦截单子项退品、单子项赠送、子项换品（1.0.10 昨日-26 / 3-1A 起放开整份套餐换品与换入套餐，仍严禁单独动子杯）
   const childVoidErr = await post(A, '/bar/order/void-item', { itemId: normalChild.id, quantity: 1, reason: '单退子杯', requestId: rid() })
   assert.ok(childVoidErr.code !== 0 && childVoidErr.code !== 404, `严禁单独退套餐内子杯，实际: ${childVoidErr.code}`)
   const childGiftErr = await post(A, '/bar/order/gift-item', { itemId: normalChild.id, quantity: 1, reason: '单赠子杯', requestId: rid() })
   assert.ok(childGiftErr.code !== 0 && childGiftErr.code !== 404, `严禁单独赠套餐内子杯，实际: ${childGiftErr.code}`)
-  const swapParentErr = await post(A, '/bar/approval/swap-submit', {
-    itemId: normalParent.id, newProductId: pWhiskey, newQuantity: 1, reason: '退换套餐',
-  })
-  assert.equal(swapParentErr.code, 1100055004, '套餐本身禁止售后换品')
   const swapChildErr = await post(A, '/bar/approval/swap-submit', {
     itemId: normalChild.id, newProductId: pCoke, newQuantity: 1, reason: '换子杯',
   })
   assert.equal(swapChildErr.code, 1100055004, '套餐子杯禁止售后换品')
-  // 单品（已付款）换入目标为套餐同样拦截 COMBO_SWAP_NOT_ALLOWED
-  ok(await post(waiterA, '/bar/order/place', { orderId: o4, requestId: rid(), items: [{ productId: pSnack, quantity: 1 }] }), 'C4补1份薯条测试换入目标')
-  const detForTarget = ok(await get(A, '/bar/order/get', { id: o4 }), '查C4薯条')
-  const snackRow = detForTarget.batches.flatMap((b) => b.items).find((it) => it.productId === pSnack && it.kind === 0 && !it.isCombo)
-  ok(await post(A, '/bar/pay/pay-items', { orderId: o4, method: CASH, itemIds: [snackRow.id], requestId: rid() }), '按品付清薯条')
-  const swapTargetComboErr = await post(A, '/bar/approval/swap-submit', {
-    itemId: snackRow.id, newProductId: comboId, newQuantity: 1, reason: '单品换入套餐',
-  })
-  assert.equal(swapTargetComboErr.code, 1100055004, '已付单品换品目标为套餐须拦截')
-  ok(await post(A, '/bar/pay/refund-item', { itemId: snackRow.id, reason: '退掉测试薯条' }), '原路退掉测试薯条')
 
   // 叫起挂起套餐 -> 级联子项全部 held=false
   ok(await post(A, '/bar/order/item-fire', { id: heldParent.id }), '叫起挂起套餐')

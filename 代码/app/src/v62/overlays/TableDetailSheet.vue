@@ -879,13 +879,11 @@ function onClearTableBtn() {
 }
 
 // ---------- 底部 3 排按钮动作 ----------
-// 0.7.0 #13 支持多选批量退品（R2-P0：换品待补差商品严禁直接退品，须点「取消换品」或补清差价）
+// 0.7.0 #13 & 1.0.10 昨日-26：支持多选批量退品（含未结未出票单品直接取消划掉；待补差商品仍严禁直接退品）
 function doVoidChecked() {
   if (!checkedItems.value.length) return showToast('请先勾选要退的商品', true)
   if (hasWineChecked.value) return showToast('取酒记录仅支持存酒，不支持退品', true)
-  const nonPrepay = checkedItems.value.filter((i: any) => !i._prepayPending)
-  if (!nonPrepay.length) return showToast('未结未出票订单请直接点击卡片右上角「取消订单」', true)
-  const list = nonPrepay.filter((i: any) => !i.swapDiffPending)
+  const list = checkedItems.value.filter((i: any) => !i.swapDiffPending)
   if (!list.length) return showToast('待补差商品请直接点击「取消换品」或先补清差价', true)
   if (list.length === 1) {
     const first = list[0]
@@ -901,41 +899,43 @@ function doVoidChecked() {
 function doSwapChecked() {
   if (!checkedItems.value.length) return showToast('请先勾选要换的商品', true)
   if (hasWineChecked.value) return showToast('取酒记录仅支持存酒，不支持换品', true)
-  const invalid = checkedItems.value.find((i: any) => i.isGroupPkg || i.isCombo || i.gifted || i.voided || i.pendingVoid || i.swapDiffPending || i._wine || i._prepayPending)
+  // 1.0.10 昨日-26（3A）：放开套餐(isCombo)与未结单(_prepayPending / 后结未付)换品；仅拦团购/赠品/已退/挂审/待补差/取酒
+  const invalid = checkedItems.value.find((i: any) => i.isGroupPkg || i.gifted || i.voided || i.pendingVoid || i.swapDiffPending || i._wine)
   if (invalid) {
-    return showToast('套餐、赠品、未结未出票、挂审或待补差商品不支持换品', true)
+    return showToast('团购券、赠品、挂审或待补差商品不支持换品', true)
   }
   const onTablePaid = !!(sb.value && sb.value._settled)
   const paidList = checkedItems.value.filter((i: any) => i.paidOnline || onTablePaid)
-  // 0.9.6 #7 支持勾选 1 件或多件已付款商品走换品（1换多 / 多换多，新总价>=原总价）
-  if (paidList.length === checkedItems.value.length) {
-    const oldItems = paidList.map((i: any) => ({
-      uid: i.uid,
-      itemId: i._id,
-      name: i.name,
-      qty: Math.max(1, Number(i.qty) || 1),
-      amount: (Number(i.price) || 0) * Math.max(1, Number(i.qty) || 1),
-    }))
-    const totalAmount = oldItems.reduce((s: number, x: any) => s + x.amount, 0)
-    const first = oldItems[0]
-    checkedUids.value = []
-    openOverlay('SwapItemModal', {
-      itemUid: first.uid,
-      itemId: first.itemId,
-      itemName: first.name,
-      itemQty: first.qty,
-      itemAmount: totalAmount,
-      oldItems,
-    })
-    return
-  }
-  if (paidList.length > 0) {
+  const unpaidList = checkedItems.value.filter((i: any) => !i.paidOnline && !onTablePaid)
+  if (paidList.length > 0 && unpaidList.length > 0) {
     return showToast('已付款与未付款商品不能混选换品，请分开勾选', true)
   }
-  // 未付款后结商品直接退品重下单
-  const first = checkedItems.value[0]
-  promptVoidOrRefund(first.uid, false)
-  showToast(`未付款商品请直接退掉「${first.name}」后重新点单`)
+  const isUnpaid = unpaidList.length === checkedItems.value.length
+  const anyPrepay = unpaidList.some((i: any) => !!i._prepayPending)
+  const anyNonPrepay = unpaidList.some((i: any) => !i._prepayPending)
+  if (isUnpaid && anyPrepay && anyNonPrepay) {
+    return showToast('未结未出票与已出票后结商品不能混选换品，请分开勾选', true)
+  }
+  const oldItems = checkedItems.value.map((i: any) => ({
+    uid: i.uid,
+    itemId: i._id,
+    name: i.name,
+    qty: Math.max(1, Number(i.qty) || 1),
+    amount: (Number(i.price) || 0) * Math.max(1, Number(i.qty) || 1),
+  }))
+  const totalAmount = oldItems.reduce((s: number, x: any) => s + x.amount, 0)
+  const first = oldItems[0]
+  checkedUids.value = []
+  openOverlay('SwapItemModal', {
+    itemUid: first.uid,
+    itemId: first.itemId,
+    itemName: first.name,
+    itemQty: first.qty,
+    itemAmount: totalAmount,
+    oldItems,
+    isUnpaid,
+    isPrepayPending: isUnpaid && anyPrepay,
+  })
 }
 
 // 0.8.0 #2 支持勾选多个已点商品批量改赠；0.9.0 #5 未勾选时直接进入「赠送点单」界面
@@ -1356,7 +1356,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                         <text class="k63-td-bname" :class="it.voided ? 'k63-bname-void' : ''">{{ it.name }}</text>
                         <text v-if="it.pendingVoid" class="k63-tag-audit" data-qa="td-item-audit-tag">{{ it.pendingReqType === 2 ? '换审' : it.pendingReqType === 3 ? '赠审' : '审' }}</text>
                         <text v-if="it.swapDiffPending" class="k63-tag-audit" data-qa="td-item-swap-diff-tag">待补差</text>
-                        <text v-if="it.voided" class="k63-tag-void" data-qa="td-item-void-tag">退</text>
+                        <text v-if="it.voided" class="k63-tag-void" data-qa="td-item-void-tag">{{ (c.isPrepayPending || it._isUnprintedVoid) ? '取消' : '退' }}</text>
                         <text v-if="it.isGroupPkg" class="k63-td-mini-tag k63-td-mini-grp">团购</text>
                         <text v-if="c.isPostpay && itemPaidBadge(it)" class="k63-td-mini-tag" style="color:#CFD6E6;border-color:rgba(207,214,230,0.3);background:rgba(207,214,230,0.08);" data-qa="td-item-paid-tag">{{ itemPaidBadge(it) }}</text>
                         <text v-if="it.isCrossGift" class="k63-td-mini-tag k63-td-mini-red">邻桌赠</text>

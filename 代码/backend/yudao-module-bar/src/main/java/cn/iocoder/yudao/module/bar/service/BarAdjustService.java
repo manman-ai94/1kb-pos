@@ -507,9 +507,12 @@ public class BarAdjustService {
         if (Boolean.TRUE.equals(item.getSwapDiffPending())) {
             throw exception(SWAP_DIFF_PENDING_LOCKED);
         }
-        // 0.9.6 P0-1：先付未出票或已取消的未结批次严禁退品/改赠（避免扣死员工赠额、写入假赠损或污染审批）
+        // 0.9.6 P0-1 & 1.0.10 昨日-26：已取消批次仍禁止操作；先付未出票批次禁止赠送（防扣赠额），但放行单品退品（划掉标「取消」）
         BarOrderBatchDO itemBatch = item.getBatchId() == null ? null : batchMapper.selectById(item.getBatchId());
-        if (itemBatch != null && (Boolean.TRUE.equals(itemBatch.getPrepayPending()) || Boolean.TRUE.equals(itemBatch.getPrepayCanceled()))) {
+        if (itemBatch != null && Boolean.TRUE.equals(itemBatch.getPrepayCanceled())) {
+            throw exception(PREPAY_BATCH_LOCKED);
+        }
+        if (!isVoid && itemBatch != null && Boolean.TRUE.equals(itemBatch.getPrepayPending())) {
             throw exception(PREPAY_BATCH_LOCKED);
         }
         // 团购套餐与店内商品套餐：子杯(KIND_IN_SET)严禁单独退/赠；团购套餐不可赠；店内套餐支持整份退/赠并联动子杯
@@ -625,8 +628,20 @@ public class BarAdjustService {
             BarOrderBatchDO batchUpdate = new BarOrderBatchDO();
             batchUpdate.setId(batch.getId());
             int lessCount = isVoid ? (bundle ? cupsVoided : quantity) : 0;
-            batchUpdate.setItemCount(batch.getItemCount() - lessCount);
-            batchUpdate.setAmount(batch.getAmount() - less);
+            int nextBatchCount = Math.max(0, batch.getItemCount() - lessCount);
+            int nextBatchAmt = Math.max(0, batch.getAmount() - less);
+            batchUpdate.setItemCount(nextBatchCount);
+            batchUpdate.setAmount(nextBatchAmt);
+            // 1.0.10 昨日-26：先付未出票批次内全部商品均退光后释放 prepayPending（不置 prepayCanceled，保留划掉「取消」痕迹且不阻塞清台/并台）
+            if (isVoid && Boolean.TRUE.equals(batch.getPrepayPending())) {
+                List<BarOrderItemDO> siblings = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                        .eq(BarOrderItemDO::getBatchId, batch.getId())
+                        .ne(BarOrderItemDO::getKind, BarOrderItemDO.KIND_IN_SET));
+                boolean allVoided = siblings.stream().allMatch(x -> nz(x.getVoidQuantity()) >= nz(x.getQuantity()));
+                if (allVoided) {
+                    batchUpdate.setPrepayPending(false);
+                }
+            }
             batchMapper.updateById(batchUpdate);
         }
 

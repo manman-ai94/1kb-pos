@@ -122,7 +122,7 @@ export async function memberTopupNow(f: { phone: string; name: string; principal
   if (!(f.principal >= 1)) { showToast('充值金额至少 1 元', true); return null }
   live.busy = true
   try {
-    await Api.memberTopup({ phone: f.phone, name: f.name || undefined, principal: fen(f.principal), gift: f.gift > 0 ? fen(f.gift) : undefined, payMethod: METHOD[f.method],
+    const txnId = await Api.memberTopup({ phone: f.phone, name: f.name || undefined, principal: fen(f.principal), gift: f.gift > 0 ? fen(f.gift) : undefined, payMethod: METHOD[f.method],
       // 0.6.4：充值算业绩。算给谁（选的那位员工，没选是操作的人）、在哪一桌充的（没有就是无桌散充）
       staffId: (f.staff && K.staffByName[f.staff]) || undefined, tableNo: f.table || undefined, requestId: topupRid.get() })
     topupRid.done()
@@ -130,7 +130,7 @@ export async function memberTopupNow(f: { phone: string; name: string; principal
     await refreshTables().catch(() => {})
     if (state.role === 'boss') refreshBoard().catch(() => {})
     showToast(`充值成功 ${fmt(f.principal)}${f.gift > 0 ? ' · 送 ' + fmt(f.gift) : ''}${c ? ' · 余额 ' + fmt(yuan(c.balance)) : ''}`)
-    return c ? cardOf(c) : null
+    return c ? { ...cardOf(c), _topupTxnId: txnId } : null
   } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) topupRid.done(); fail(e); return null } finally { live.busy = false }
 }
 // 充值流水（只列充值和撤回这两种，会员面板"充值流水"用）

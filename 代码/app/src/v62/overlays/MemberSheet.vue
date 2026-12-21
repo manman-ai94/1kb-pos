@@ -7,9 +7,11 @@ defineOptions({ options: { virtualHost: true } })
 // - #15 充值成功后即时同步当台充值订单并显示在桌台「充值」里
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { state as coreState, tmp, fmt, showToast, closeOverlay, openOverlay } from '../core'
-import { live, shopCan, memberSearch, memberPreviewPayNow, memberApplyPriceNow, tableCustomerPhone, findTableMemberCard, memberTopupNow, memberSendSms, memberPayNow, memberTxns, memberCanUndo, memberUndoNow, memberPlans, refreshTables } from '../live'
+import { live, shopCan, memberSearch, memberPreviewPayNow, memberApplyPriceNow, tableCustomerPhone, findTableMemberCard, memberTopupNow, memberSendSms, memberPayNow, memberTxns, memberCanUndo, memberUndoNow, memberPlans, refreshTables, memberCouponsByPhone, redeemVoucherNow, loadPay } from '../live'
 import * as Api from '@/api/bar'
+import { yuan } from '../live/shared'
 import { payNormal, recordPartialTender } from '../logic/checkout'
+import { scanVerifyGrouponNow } from '../logic/tables'
 import { buildStaffChoices, filterStaffChoices, type StaffChoice } from '../logic/staffSearch'
 
 const props = defineProps<{ mode: string; due: number; table?: string; staff?: string }>()
@@ -80,6 +82,110 @@ const canPickHighLevel = computed(() => !live.on || shopCan())
 const openLevelChoices = computed(() =>
   canPickHighLevel.value ? levelOpts.value : [{ levelCode: 'V0', name: 'V0 会员' }],
 )
+// 1.0.10 昨日-29（5AA）：会员卡扣款模式内置礼券选择（先核商品券转¥0，再抵代金券不计实收）
+const payCoupons = ref<any[]>([])
+const payCouponPhone = ref<string>('')
+const payCouponsLoading = ref(false)
+const payProductCoupons = computed<any[]>(() => payCoupons.value.filter((x: any) => Number(x.couponType || 1) !== 2))
+const payVoucherCoupons = computed<any[]>(() => payCoupons.value.filter((x: any) => Number(x.couponType || 1) === 2))
+async function loadPayCoupons(overridePhone?: string) {
+  if (!live.on || !paying.value) { payCoupons.value = []; payCouponPhone.value = ''; return }
+  const pickedPhone = picked.value && /^1\d{10}$/.test(String(picked.value.phone || '')) ? String(picked.value.phone) : ''
+  const raw = String(overridePhone != null ? overridePhone : (pickedPhone || payCouponPhone.value)).replace(/\D/g, '').trim()
+  if (!/^1\d{10}$/.test(raw)) { payCoupons.value = []; payCouponPhone.value = ''; return }
+  payCouponPhone.value = raw
+  payCouponsLoading.value = true
+  try {
+    const list = await memberCouponsByPhone(raw)
+    payCoupons.value = (list || []).filter((x: any) => Number(x.status) === 0)
+  } finally {
+    payCouponsLoading.value = false
+  }
+}
+async function redeemPayCoupon(cp: any) {
+  if (!cp || !cp.code || live.busy) return
+  if (Number(cp.couponType || 1) === 2) {
+    const res = await redeemVoucherNow(String(cp.code))
+    if (res) {
+      await refreshPayPreview()
+      await loadPayCoupons()
+    }
+    return
+  }
+  const tid = String(state.activeTableId || initTable || '')
+  if (!tid) return
+  const ok = await scanVerifyGrouponNow(tid, String(cp.code), undefined, undefined, true, true)
+  if (ok) {
+    await loadPay().catch(() => {})
+    await refreshPayPreview()
+    await loadPayCoupons()
+  }
+}
+
+// 1.0.10 今日-14（4A）：充值赠商品券后的独立双幂等验券出单确认弹窗
+const topupRedeemOpen = ref(false)
+const topupRedeemCoupons = ref<any[]>([])
+const topupRedeemTxnId = ref<number>(0)
+const topupRedeemTable = ref<string>('')
+const topupRedeemBusy = ref(false)
+const seatedTables = computed<{ tid: string; orderId: number }[]>(() => {
+  const out: { tid: string; orderId: number }[] = []
+  ;(state.tables || []).forEach((t: any) => {
+    if (!t || t.status === 'empty' || !Array.isArray(t.subBills)) return
+    const openSb = t.subBills.find((sb: any) => sb && sb._orderId && !sb._settled)
+    if (openSb) out.push({ tid: String(t.id), orderId: Number(openSb._orderId) })
+  })
+  return out
+})
+function skipTopupRedeem() {
+  topupRedeemOpen.value = false
+  topupRedeemCoupons.value = []
+  showToast('赠送商品券已存至会员券包，可随时核销')
+  if (tableSel.value) {
+    state.activeTableId = tableSel.value
+    state.tdTargetTab = 1
+    openOverlay('TableDetailSheet')
+  }
+}
+async function confirmTopupRedeem() {
+  if (topupRedeemBusy.value || !topupRedeemCoupons.value.length) return
+  const target = seatedTables.value.find((x) => x.tid === topupRedeemTable.value)
+  if (!target || !target.orderId) {
+    return showToast('请先选择已开台的桌台，或点击「暂不核销」留存券包', true)
+  }
+  topupRedeemBusy.value = true
+  let okCnt = 0
+  let failMsg = ''
+  try {
+    for (const cp of topupRedeemCoupons.value) {
+      try {
+        await Api.scanVerifyGroupon({
+          orderId: target.orderId,
+          code: String(cp.code),
+          requestId: `tpr-${topupRedeemTxnId.value}-${cp.id}`,
+        })
+        okCnt++
+      } catch (e: any) {
+        if (!failMsg) failMsg = (e && e.message) || '部分商品券核销失败'
+      }
+    }
+    await refreshTables().catch(() => {})
+    topupRedeemOpen.value = false
+    topupRedeemCoupons.value = []
+    if (okCnt > 0 && !failMsg) {
+      showToast(`已验掉 ${okCnt} 张充值赠券并出单至 ${target.tid} 桌`)
+    } else if (okCnt > 0) {
+      showToast(`已出单 ${okCnt} 张，其余留存券包（${failMsg}）`, true)
+    } else {
+      showToast(`验券未成功，券保留在会员券包中（${failMsg}）`, true)
+    }
+    state.activeTableId = target.tid
+    state.tdTargetTab = 0
+    openOverlay('TableDetailSheet')
+  } finally {
+    topupRedeemBusy.value = false
+  }
+}
 
 // #14 短信验证码状态（体验期返回 6 位测试码）
 const smsCode = ref('')
@@ -172,6 +278,7 @@ onMounted(async () => {
           autoPhoneHint.value = paying.value ? '已自动带出本桌会员卡，可直接验证码扣款' : '已自动带出本桌会员信息'
           syncPayAmtDefault()
           await refreshPayPreview()
+          if (paying.value) loadPayCoupons(card.phone && /^1\d{10}$/.test(String(card.phone)) ? String(card.phone) : q.value)
         } else if (tc.phone) {
           searched.value = true
           autoPhoneHint.value = '已自动填入本桌客人手机号'
@@ -281,10 +388,13 @@ async function search() {
     name.value = picked.value.name || ''
     syncPayAmtDefault()
     refreshPayPreview()
+    if (paying.value) loadPayCoupons(picked.value.phone && /^1\d{10}$/.test(String(picked.value.phone)) ? String(picked.value.phone) : q.value)
   } else {
     previewSeq++
     payAmtInput.value = ''
     payPreview.value = null
+    payCoupons.value = []
+    payCouponPhone.value = ''
     if (paying.value && live.on) refreshPayPreview()
   }
 }
@@ -295,6 +405,7 @@ function pick(c: any) {
   smsCode.value = ''; smsHint.value = ''
   syncPayAmtDefault()
   refreshPayPreview()
+  if (paying.value) loadPayCoupons(c.phone && /^1\d{10}$/.test(String(c.phone)) ? String(c.phone) : q.value)
 }
 
 function onPhoneInput(e: any) {
@@ -306,6 +417,8 @@ function onPhoneInput(e: any) {
   smsHint.value = ''
   payAmtInput.value = ''
   payPreview.value = null
+  payCoupons.value = []
+  payCouponPhone.value = ''
 }
 
 async function openCardOnly() {
@@ -355,11 +468,30 @@ async function topup() {
     const c = await memberTopupNow({ phone, name: name.value.trim(), principal: pri.value, gift: gif.value, method: method.value, staff: useStaff, table: tableSel.value })
     if (c) {
       picked.value = c; cards.value = [c]; amount.value = ''; gift.value = ''; pickedPresetIdx.value = -1
-      if (expectedCoupons > 0) showToast(`充值成功 · 已自动发放 ${expectedCoupons} 张系统商品券`)
       if (showTx.value) await loadTx()
+      // 1.0.10 今日-14（4A 双幂等解耦）：充值落账后按 topupTxnId 精确查本次获赠的商品券，询问是否立即验券出单
+      const txnId = Number((c as any)._topupTxnId || 0)
+      if (txnId > 0 && props.mode !== 'pay') {
+        const allCs = await Api.getMemberCoupons(phone).catch(() => [])
+        const giftedProd = (allCs || []).filter((x: any) =>
+          Number(x.topupTxnId) === txnId && Number(x.status) === 0 && Number(x.couponType || 1) === 1,
+        )
+        if (giftedProd.length > 0) {
+          topupRedeemTxnId.value = txnId
+          topupRedeemCoupons.value = giftedProd
+          const matchedSeated = tableSel.value && seatedTables.value.some((s) => s.tid === tableSel.value)
+            ? tableSel.value
+            : (seatedTables.value[0] ? seatedTables.value[0].tid : '')
+          topupRedeemTable.value = matchedSeated
+          topupRedeemOpen.value = true
+          return
+        }
+      }
+      if (expectedCoupons > 0) showToast(`充值成功 · 已自动发放 ${expectedCoupons} 张系统商品券`)
       if (props.mode === 'pay') {
         mode.value = 'pay'
         await refreshPayPreview()
+        await loadPayCoupons(phone)
       } else if (tableSel.value) {
         // 0.9.5 #2 桌台内充值完成后自动跳回该桌「充值（黄色）」模块展示刚充的订单
         state.activeTableId = tableSel.value
@@ -577,6 +709,34 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
           <view v-else class="as-btn px-3 py-1.5 rounded-full btn-silver text-[11px] shrink-0" data-qa="member-price-apply" @click="toggleMemberPrice(true)">启用会员价</view>
         </view>
 
+        <!-- 1.0.10 昨日-29（5AA）：会员卡扣款内可选用会员代金券与商品券（商品券先转¥0，代金券纯优惠不计实收，重算后刷新余额上限） -->
+        <view v-if="live.on && picked && (payProductCoupons.length || payVoucherCoupons.length || payCouponsLoading)" class="p-3 rounded-2xl bg-white/[0.03] border border-white/[0.09] space-y-2" data-qa="member-pay-coupons-box">
+          <view class="flex items-center justify-between text-[11px]">
+            <text class="text-[#CFD6E6] font-medium">可用礼券（先核商品券，再抵代金券）</text>
+            <text class="text-[10px] font-mono-num text-[#8E93A4]">{{ payCouponsLoading ? '查询中' : ((payProductCoupons.length + payVoucherCoupons.length) + ' 张') }}</text>
+          </view>
+          <view v-for="cp in payProductCoupons" :key="'mp-p-' + cp.id" class="px-2.5 py-1.5 rounded-xl bg-[#08080C] border border-white/[0.08] flex items-center justify-between gap-2">
+            <view class="min-w-0">
+              <view class="flex items-center gap-1.5">
+                <text class="px-1.5 py-0.5 rounded text-[9px] bg-white/[0.1] text-[#E5E8F0] shrink-0">商品券</text>
+                <text class="text-xs text-[#F3F4F8] truncate">{{ cp.productName }}</text>
+              </view>
+              <view class="text-[9.5px] text-[#8E93A4] font-mono-num">{{ cp.code }}</view>
+            </view>
+            <view class="as-btn px-2.5 py-1 rounded-full btn-silver text-[10.5px] shrink-0" @click="redeemPayCoupon(cp)">核销</view>
+          </view>
+          <view v-for="vc in payVoucherCoupons" :key="'mp-v-' + vc.id" class="px-2.5 py-1.5 rounded-xl bg-[#08080C] border border-white/[0.08] flex items-center justify-between gap-2">
+            <view class="min-w-0">
+              <view class="flex items-center gap-1.5">
+                <text class="px-1.5 py-0.5 rounded text-[9px] bg-[#C4253D]/25 text-[#E5687D] shrink-0">代金券</text>
+                <text class="text-xs text-[#F3F4F8] truncate">{{ vc.productName || '代金券' }} · 抵 {{ fmt(yuan(vc.faceValue || 0)) }}</text>
+              </view>
+              <view class="text-[9.5px] text-[#8E93A4] font-mono-num">{{ vc.code }}</view>
+            </view>
+            <view class="as-btn px-2.5 py-1 rounded-full btn-vapor text-[10.5px] shrink-0" @click="redeemPayCoupon(vc)">抵扣</view>
+          </view>
+        </view>
+
         <!-- 4A 四桶限卡提示（有禁卡/仅本金/仅赠金/低消补差时清晰告知，绝不让吧员自己心算） -->
         <view v-if="live.on && picked && payPreview && (payPreview.hasForbidden || payPreview.hasRestricted)" class="px-3 py-2 rounded-xl bg-white/[0.03] border border-white/[0.08] space-y-1 text-[10.5px]" data-qa="member-bucket-tip">
           <view v-if="payPreview.b3 > 0" class="text-[#E06478]">含禁会员卡品项 {{ fmt(payPreview.b3 / 100) }}，该部分须用微信 / 支付宝 / 现金支付</view>
@@ -719,6 +879,37 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
         <view v-if="paying" class="as-btn w-full py-3 rounded-full text-xs text-center font-medium" :class="picked && take > 0 && !payAmtOver && smsCode.trim().length === 6 ? 'btn-vapor' : 'btn-dark'" data-qa="member-pay" @click="confirmMemberPay()">{{ picked ? (maxTake > 0 ? (take > 0 ? '验证并扣除余额 ' + fmt(take) : '请输入扣款金额') : '卡里没有余额') : '请先输入手机号查卡' }}</view>
         <view v-else-if="cardOnlyMode" class="as-btn w-full py-3 rounded-full text-xs text-center font-medium" :class="fullPhone ? 'btn-vapor' : 'btn-dark opacity-50'" data-qa="member-open-card-confirm" @click="fullPhone && !live.busy && openCardOnly()">{{ fullPhone ? ('确认仅办卡（' + (canPickHighLevel ? openLevelCode : 'V0') + '）') : '请先在上方输入 11 位手机号' }}</view>
         <view v-else class="as-btn w-full py-3 rounded-full text-xs text-center font-medium" :class="pri > 0 ? 'btn-vapor' : 'btn-dark'" data-qa="member-topup" @click="pri > 0 && !live.busy && topup()">{{ pri > 0 ? '确认充值 ' + fmt(pri) + (gif > 0 ? ' · 送 ' + fmt(gif) : '') : '请填写充值金额' }}</view>
+      </view>
+
+      <!-- 1.0.10 今日-14（4A）：充值赠商品券一键验券出单确认层（独立幂等，充值与验券彻底解耦） -->
+      <view v-if="topupRedeemOpen" class="absolute inset-0 z-20 flex flex-col justify-end" data-qa="topup-redeem-modal">
+        <view class="absolute inset-0 bg-black/80" @click="skipTopupRedeem()"></view>
+        <view class="relative z-10 w-full sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.14] p-5 space-y-3 k64-safe-b">
+          <view class="text-sm font-semibold text-[#F4F6FA]">充值已到账 · 是否立即验券出单？</view>
+          <view class="text-[11px] text-[#8E95A8]">本次充值获赠 {{ topupRedeemCoupons.length }} 张商品券，确认将自动核销出单（暂不核销则保留在会员券包）：</view>
+          <view class="p-3 rounded-2xl bg-[#08080C] border border-white/[0.08] space-y-1.5" style="max-height:130px;overflow-y:auto;">
+            <view v-for="cp in topupRedeemCoupons" :key="'tr-' + cp.id" class="flex items-center justify-between text-xs">
+              <text class="text-[#F4F6FA] truncate">{{ cp.productName }}</text>
+              <text class="font-mono-num text-[10px] text-[#8E95A8] shrink-0">{{ cp.code }}</text>
+            </view>
+          </view>
+          <view class="space-y-1.5">
+            <view class="text-[10.5px] text-[#8E95A8]">出单桌台{{ seatedTables.length ? '' : '（当前无在座桌台，请暂存券包）' }}</view>
+            <view v-if="seatedTables.length" class="flex flex-wrap gap-1.5">
+              <view
+                v-for="st in seatedTables"
+                :key="'st-' + st.tid"
+                class="as-btn px-3 py-1.5 rounded-full text-xs font-mono-num"
+                :class="topupRedeemTable === st.tid ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'"
+                @click="topupRedeemTable = st.tid"
+              >{{ st.tid }} 桌</view>
+            </view>
+          </view>
+          <view class="grid grid-cols-2 gap-2 pt-1">
+            <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" data-qa="topup-redeem-skip" @click="skipTopupRedeem()">暂不核销，留存券包</view>
+            <view class="as-btn py-2.5 rounded-full text-xs text-center font-medium" :class="topupRedeemTable && !topupRedeemBusy ? 'btn-vapor' : 'btn-dark opacity-50'" data-qa="topup-redeem-confirm" @click="confirmTopupRedeem()">{{ topupRedeemBusy ? '出单中...' : '确认验券出单' }}</view>
+          </view>
+        </view>
       </view>
     </view>
   </view>
