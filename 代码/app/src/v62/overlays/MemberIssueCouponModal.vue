@@ -181,7 +181,7 @@ async function confirmIssue() {
                 <input :value="memberQuery" placeholder="搜会员姓名 / 手机号 / 尾号..." placeholder-style="color:#6A6E80" class="flex-1 px-3 py-2 rounded-xl bg-[#101016] border border-white/[0.1] text-xs text-[#F3F4F8]" @input="memberQuery = val($event)" @confirm="loadMembers(memberQuery.trim())" />
                 <view class="as-btn px-3 py-2 rounded-xl btn-silver text-xs shrink-0" @click="loadMembers(memberQuery.trim())">搜索</view>
               </view>
-              <view class="space-y-1.5" style="max-height:156px;overflow-y:auto;">
+              <view class="space-y-1.5">
                 <view v-if="!members.length" class="py-3 text-center text-[11px] text-[#7D8498]">暂无可选启用会员</view>
                 <view v-for="m in members" :key="m.id" class="px-3 py-2 rounded-xl flex items-center justify-between gap-2" :class="pickedCard && pickedCard.id === m.id ? 'btn-silver' : 'btn-dark'" @click="chooseMember(m)">
                   <view class="flex items-center gap-1.5 min-w-0">

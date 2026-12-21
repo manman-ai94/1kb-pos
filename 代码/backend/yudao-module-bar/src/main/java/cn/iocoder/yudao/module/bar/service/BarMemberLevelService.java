@@ -162,13 +162,28 @@ public class BarMemberLevelService {
         }
     }
 
+    /** 1.0.10-rc2 P1-6：事务内当前读(FOR UPDATE)复核目标等级存在性（与 deleteLevel/save 互斥防悬空等级） */
+    public LevelItem lockAndFindByCode(String code) {
+        if (StrUtil.isBlank(code)) return null;
+        String upper = code.trim().toUpperCase(Locale.ROOT);
+        List<BarMemberLevelDO> persisted = levelMapper.selectList(new LambdaQueryWrapperX<BarMemberLevelDO>()
+                .orderByAsc(BarMemberLevelDO::getSort).orderByAsc(BarMemberLevelDO::getId)
+                .last("FOR UPDATE"));
+        if (persisted.isEmpty()) {
+            return defaultLevels().stream().filter(x -> x.levelCode().equalsIgnoreCase(upper)).findFirst().orElse(null);
+        }
+        return toItems(persisted).stream().filter(x -> x.levelCode().equalsIgnoreCase(upper)).findFirst().orElse(null);
+    }
+
     /** 充值或消费后自动评估是否满足更高会员等级（仅当门店已配置过等级表时自动生效，防未配店老卡被静默改价） */
     public void evaluateAutoUpgrade(Long cardId, int totalTopup, int totalSpend, String currentCode) {
         if (cardId == null) {
             return;
         }
+        // 1.0.10-rc2 P1-6：使用当前读(FOR UPDATE)读取等级表，杜绝与并发 deleteLevel 竞态产生悬空等级
         List<BarMemberLevelDO> persisted = levelMapper.selectList(new LambdaQueryWrapperX<BarMemberLevelDO>()
-                .orderByAsc(BarMemberLevelDO::getSort).orderByAsc(BarMemberLevelDO::getId));
+                .orderByAsc(BarMemberLevelDO::getSort).orderByAsc(BarMemberLevelDO::getId)
+                .last("FOR UPDATE"));
         if (persisted.isEmpty()) {
             return;
         }

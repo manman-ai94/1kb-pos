@@ -200,11 +200,9 @@ async function toggleEnabled() {
             </view>
             <view v-if="productPickOpen" class="p-2.5 rounded-2xl bg-[#08080C] border border-white/[0.08] space-y-2">
               <input :value="productQuery" placeholder="搜商品或套餐名..." placeholder-style="color:#5E667A" class="w-full px-2.5 py-1.5 rounded-lg bg-white/[0.04] text-xs text-[#F3F4F8]" @input="productQuery = val($event)" />
-              <scroll-view scroll-y enhanced :show-scrollbar="false" style="max-height:160px;">
-                <view class="grid grid-cols-2 gap-1.5">
-                  <view v-for="p in filteredProducts" :key="p.id" class="px-2.5 py-1.5 rounded-lg text-[11px] truncate" :class="isItemPicked(p.id) ? 'btn-silver' : 'btn-dark text-[#CFD6E6]'" @click="togglePickItem(p)">{{ isItemPicked(p.id) ? '✓ ' : '+ ' }}{{ p.name }}</view>
-                </view>
-              </scroll-view>
+              <view class="grid grid-cols-2 gap-1.5">
+                <view v-for="p in filteredProducts" :key="p.id" class="px-2.5 py-1.5 rounded-lg text-[11px] truncate" :class="isItemPicked(p.id) ? 'btn-silver' : 'btn-dark text-[#CFD6E6]'" @click="togglePickItem(p)">{{ isItemPicked(p.id) ? '✓ ' : '+ ' }}{{ p.name }}</view>
+              </view>
             </view>
           </view>
 

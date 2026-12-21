@@ -57,8 +57,12 @@ export interface TableTopup {
 }
 export const getTodayTopups = (tableNo?: string) =>
   request<TableTopup[]>('GET', '/bar/member/today-topups', tableNo ? { tableNo } : {})
-export const sendSmsCode = (phone: string, scene?: string) =>
-  request<{ expiresIn: number; mockCode: string }>('POST', '/bar/member/sms-send', { phone, scene: scene || 'member_pay' })
+export const sendSmsCode = (phone: string, scene?: string, cardId?: number) =>
+  request<{ expiresIn: number; mockCode: string }>('POST', '/bar/member/sms-send', {
+    phone: phone || undefined,
+    cardId: cardId || undefined,
+    scene: scene || 'member_pay',
+  })
 export const verifySmsCode = (phone: string, code: string, scene?: string) =>
   request<boolean>('POST', '/bar/member/sms-verify', { phone, code, scene: scene || 'member_pay' })
 export const memberPay = (orderId: number, cardId: number, amount: number, clearTable?: boolean, requestId?: string, smsCode?: string, requireSms?: boolean, itemIds?: number[]) =>

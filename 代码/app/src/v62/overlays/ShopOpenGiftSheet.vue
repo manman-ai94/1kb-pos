@@ -33,7 +33,7 @@ async function save() {
 <template>
   <view v-if="live.on" class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
     <view class="absolute inset-0 bg-black/82 backdrop-blur-sm" @click="closeOverlay()"></view>
-    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3 k63-td-tall" style="overflow-y:auto;" data-qa="shop-opengift-sheet">
+    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3 k63-td-tall k64-safe-b" style="overflow-y:auto;" data-qa="shop-opengift-sheet">
       <view class="flex items-center justify-between">
         <view>
           <view class="text-sm font-semibold text-[#F4F6FA]">开台例送</view>

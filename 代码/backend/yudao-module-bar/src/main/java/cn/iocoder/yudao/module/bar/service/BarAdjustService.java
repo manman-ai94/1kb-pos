@@ -211,6 +211,11 @@ public class BarAdjustService {
         execute(new Req(itemId, quantity, reason, BarOrderAdjustDO.TYPE_VOID, null, null, requestId, part, false, true, true, false, null, restoreSoldout));
     }
 
+    /** 1.0.10-rc2 P0-1：未结未出票单品免审直取消，严禁 allowOverpaid=true（若已有定金/部分收款覆盖则回滚拦截，不记退单损耗） */
+    public void voidItemUnpaidPrepay(Long itemId, Integer quantity, String reason, String requestId, String part, Boolean restoreSoldout) {
+        execute(new Req(itemId, quantity, reason, BarOrderAdjustDO.TYPE_VOID, null, null, requestId, part, false, false, false, false, null, restoreSoldout));
+    }
+
     /** 赠送：把一样酒里的几份送给客人。超了这一班的赠送额度报 GIFT_CAP_EXCEEDED。requestId 是操作编号，可以不带 */
     public void giftItem(Long itemId, Integer quantity, String reason, String requestId) {
         execute(new Req(itemId, quantity, reason, BarOrderAdjustDO.TYPE_GIFT, null, null, requestId, null, false, false, false));
@@ -578,9 +583,10 @@ public class BarAdjustService {
         }
 
         // 6. 退到送出去的：退的是哪几条赠送（普通读，这张单已经锁住）
+        boolean isUnpaidPrepayVoid = isVoid && batch != null && Boolean.TRUE.equals(batch.getPrepayPending());
         List<GiftPart> parts = fromGift > 0 ? reverseGifts(item, fromGift) : List.of();
-        // 7. 做成了：按住班次（没班自动开一班），这次的记录属于哪一班、哪个营业日。预览有班才按住、没班不开（回空）
-        BarShiftLock.Held held = preview ? shiftLock.holdIfOpen() : shiftLock.hold(isVoid ? "退单" : "赠送");
+        // 7. 做成了：按住班次（没班自动开一班）；1.0.10-rc2 P1-2 未结未出票取消改用 holdIfOpen 不强开班
+        BarShiftLock.Held held = (preview || isUnpaidPrepayVoid) ? shiftLock.holdIfOpen() : shiftLock.hold(isVoid ? "退单" : "赠送");
         // 8. 班次之后锁员工行：手动赠送占自己的额度（超额审批通过的豁免额度拦截）；退掉这一班送出去的，送的人额度回来
         if (!isVoid && req.promoId() == null && !req.bypassGiftCap()) {
             BarPermService.Perms perms = permService.current();
@@ -624,6 +630,7 @@ public class BarAdjustService {
         }
 
         // 10. 这一轮"几份"说的是要出品的份数：退掉的不用出，送的照出。退套餐减的是下面跟着退的杯数（套餐父行本来就不算份数）
+        boolean prepayBatchCleared = false;
         if (batch != null) {
             BarOrderBatchDO batchUpdate = new BarOrderBatchDO();
             batchUpdate.setId(batch.getId());
@@ -632,7 +639,7 @@ public class BarAdjustService {
             int nextBatchAmt = Math.max(0, batch.getAmount() - less);
             batchUpdate.setItemCount(nextBatchCount);
             batchUpdate.setAmount(nextBatchAmt);
-            // 1.0.10 昨日-26：先付未出票批次内全部商品均退光后释放 prepayPending（不置 prepayCanceled，保留划掉「取消」痕迹且不阻塞清台/并台）
+            // 1.0.10 昨日-26 & rc2 P1-2：先付未出票批次内全部商品均退光后释放 prepayPending 与过期时间（保留划掉「取消」痕迹且不阻塞清台/并台）
             if (isVoid && Boolean.TRUE.equals(batch.getPrepayPending())) {
                 List<BarOrderItemDO> siblings = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
                         .eq(BarOrderItemDO::getBatchId, batch.getId())
@@ -640,6 +647,8 @@ public class BarAdjustService {
                 boolean allVoided = siblings.stream().allMatch(x -> nz(x.getVoidQuantity()) >= nz(x.getQuantity()));
                 if (allVoided) {
                     batchUpdate.setPrepayPending(false);
+                    batchUpdate.setPrepayExpireAt(null);
+                    prepayBatchCleared = true;
                 }
             }
             batchMapper.updateById(batchUpdate);
@@ -655,35 +664,39 @@ public class BarAdjustService {
         }
         orderMapper.updateById(orderUpdate);
 
-        // 12. 记录：退收钱的（或者送的）一条；退送出去的，每碰到一条赠送拆一条。同一次操作用同一个时间
-        LocalDateTime now = LocalDateTime.now();
-        String reason = req.reason();
-        List<BarOrderAdjustDO> logs = new ArrayList<>();
-        if (quantity - fromGift > 0) {
-            logs.add(newLog(item, req.type(), quantity - fromGift, reason, me, now, held, req.promoId(),
-                    isVoid ? null : req.promoName(), null, afterMade, madeSetBy));
-        }
-        for (GiftPart part : parts) {
-            logs.add(newLog(item, BarOrderAdjustDO.TYPE_VOID, part.quantity(), reason, me, now, held, null,
-                    part.gift() == null ? null : promoNameOf(part.gift()), part, afterMade, madeSetBy));
-        }
-        // 退单记下这一次选的是哪种（拆成几条的每条都记），核对操作编号时严格比（见 done）
-        if (isVoid) {
-            int voidPart = giftPart ? BarOrderAdjustDO.VOID_PART_GIFT : BarOrderAdjustDO.VOID_PART_CHARGED;
-            logs.forEach(log -> log.setVoidPart(voidPart));
-        }
-        // 操作编号只写在第一条上（唯一索引），后面几条串到第一条。预览不写编号
-        BarOrderAdjustDO first = logs.get(0);
-        first.setRequestId(preview ? null : req.requestId());
-        try {
-            adjustMapper.insert(first);
-        } catch (DuplicateKeyException e) {
-            // 同一个编号同时用在别的单上：同一张单上的重试已经被锁单排好队，到不了这里
-            throw exception(REQUEST_ID_REUSED);
-        }
-        for (BarOrderAdjustDO log : logs.subList(1, logs.size())) {
-            log.setSplitOf(first.getId());
-            adjustMapper.insert(log);
+        // 12. 记录：退收钱的（或者送的）一条；1.0.10-rc2 P1-2 未结未出票取消不写 bar_order_adjust，避免污染老板看板退单损耗统计
+        Long firstLogId = null;
+        if (!isUnpaidPrepayVoid) {
+            LocalDateTime now = LocalDateTime.now();
+            String reason = req.reason();
+            List<BarOrderAdjustDO> logs = new ArrayList<>();
+            if (quantity - fromGift > 0) {
+                logs.add(newLog(item, req.type(), quantity - fromGift, reason, me, now, held, req.promoId(),
+                        isVoid ? null : req.promoName(), null, afterMade, madeSetBy));
+            }
+            for (GiftPart part : parts) {
+                logs.add(newLog(item, BarOrderAdjustDO.TYPE_VOID, part.quantity(), reason, me, now, held, null,
+                        part.gift() == null ? null : promoNameOf(part.gift()), part, afterMade, madeSetBy));
+            }
+            // 退单记下这一次选的是哪种（拆成几条的每条都记），核对操作编号时严格比（见 done）
+            if (isVoid) {
+                int voidPart = giftPart ? BarOrderAdjustDO.VOID_PART_GIFT : BarOrderAdjustDO.VOID_PART_CHARGED;
+                logs.forEach(log -> log.setVoidPart(voidPart));
+            }
+            // 操作编号只写在第一条上（唯一索引），后面几条串到第一条。预览不写编号
+            BarOrderAdjustDO first = logs.get(0);
+            first.setRequestId(preview ? null : req.requestId());
+            try {
+                adjustMapper.insert(first);
+            } catch (DuplicateKeyException e) {
+                // 同一个编号同时用在别的单上：同一张单上的重试已经被锁单排好队，到不了这里
+                throw exception(REQUEST_ID_REUSED);
+            }
+            firstLogId = first.getId();
+            for (BarOrderAdjustDO log : logs.subList(1, logs.size())) {
+                log.setSplitOf(first.getId());
+                adjustMapper.insert(log);
+            }
         }
 
         // 13. 内存里的 order 先同步好（合计、套餐部分），再喊"合计变了"：预设优惠要跟着重算；
@@ -694,6 +707,12 @@ public class BarAdjustService {
         }
         totalNotifier.changed(order);
         payService.afterTotalChanged(order, preview, req.allowOverpaid());
+        if (!preview && isVoid && !req.allowOverpaid()) {
+            payService.requireBucketInvariants(order);
+        }
+        if (!preview && prepayBatchCleared && batch != null) {
+            orderService.cleanupAfterPrepayBatchClearedInTx(order, batch);
+        }
         // 0.9.2 #4 PM 1b：若系统商品券核销的商品在桌台被全部退品，自动释放恢复该券为可用，从而解锁对应充值的撤销
         if (!preview && isVoid && item.getQuantity() - voided <= 0) {
             memberCouponService.releaseByVoidedItem(item.getId());
@@ -711,12 +730,13 @@ public class BarAdjustService {
                     ? !Boolean.FALSE.equals(req.restoreSoldout())
                     : Boolean.TRUE.equals(req.restoreSoldout());
             if (shouldRestore) {
+                String restoreTag = firstLogId != null ? String.valueOf(firstLogId) : ("item-" + item.getId());
                 if (grouponSet) {
                     if (!voidedCupTargets.isEmpty()) {
                         soldoutService.restoreItemsInTx(
                                 voidedCupTargets,
                                 cn.iocoder.yudao.module.bar.dal.dataobject.BarSoldoutLogDO.ACTION_RESTORE_VOID,
-                                "void-set:" + first.getId());
+                                "void-set:" + restoreTag);
                     }
                 } else if (comboParent) {
                     List<BarSoldoutService.RestoreTarget> allRestore = new ArrayList<>();
@@ -725,12 +745,12 @@ public class BarAdjustService {
                     soldoutService.restoreItemsInTx(
                             allRestore,
                             cn.iocoder.yudao.module.bar.dal.dataobject.BarSoldoutLogDO.ACTION_RESTORE_VOID,
-                            "void-combo:" + first.getId());
+                            "void-combo:" + restoreTag);
                 } else {
                     soldoutService.restoreItemsInTx(
                             List.of(new BarSoldoutService.RestoreTarget(item, quantity)),
                             cn.iocoder.yudao.module.bar.dal.dataobject.BarSoldoutLogDO.ACTION_RESTORE_VOID,
-                            "void:" + first.getId());
+                            "void:" + restoreTag);
                 }
             }
         }

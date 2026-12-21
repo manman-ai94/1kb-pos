@@ -193,7 +193,7 @@ function removeItem(idx: number) {
         </view>
       </view>
 
-      <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
+      <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:0;min-height:0">
         <view class="p-5 space-y-3">
 
       <!-- 1.0.10 昨日-20：桌台下拉框（默认不选桌台，支持吧台无桌直存） -->

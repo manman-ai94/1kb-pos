@@ -82,43 +82,55 @@ const canPickHighLevel = computed(() => !live.on || shopCan())
 const openLevelChoices = computed(() =>
   canPickHighLevel.value ? levelOpts.value : [{ levelCode: 'V0', name: 'V0 会员' }],
 )
-// 1.0.10 昨日-29（5AA）：会员卡扣款模式内置礼券选择（先核商品券转¥0，再抵代金券不计实收）
+// 1.0.10 昨日-29（5AA）+ rc2 P0-4：会员卡扣款模式内置礼券选择（带 couponSeq 防弱网切卡串号 + redeemingBusy 独占锁防连点）
 const payCoupons = ref<any[]>([])
 const payCouponPhone = ref<string>('')
 const payCouponsLoading = ref(false)
+const redeemingBusy = ref(false)
+let couponSeq = 0
 const payProductCoupons = computed<any[]>(() => payCoupons.value.filter((x: any) => Number(x.couponType || 1) !== 2))
 const payVoucherCoupons = computed<any[]>(() => payCoupons.value.filter((x: any) => Number(x.couponType || 1) === 2))
 async function loadPayCoupons(overridePhone?: string) {
-  if (!live.on || !paying.value) { payCoupons.value = []; payCouponPhone.value = ''; return }
+  if (!live.on || !paying.value) { couponSeq++; payCoupons.value = []; payCouponPhone.value = ''; payCouponsLoading.value = false; return }
+  const targetCardId = picked.value && picked.value.id ? Number(picked.value.id) : 0
   const pickedPhone = picked.value && /^1\d{10}$/.test(String(picked.value.phone || '')) ? String(picked.value.phone) : ''
   const raw = String(overridePhone != null ? overridePhone : (pickedPhone || payCouponPhone.value)).replace(/\D/g, '').trim()
-  if (!/^1\d{10}$/.test(raw)) { payCoupons.value = []; payCouponPhone.value = ''; return }
-  payCouponPhone.value = raw
+  const hasFull = /^1\d{10}$/.test(raw)
+  if (!hasFull && !targetCardId) { couponSeq++; payCoupons.value = []; payCouponPhone.value = ''; payCouponsLoading.value = false; return }
+  const seq = ++couponSeq
+  payCouponPhone.value = hasFull ? raw : ''
   payCouponsLoading.value = true
   try {
-    const list = await memberCouponsByPhone(raw)
+    const list = await memberCouponsByPhone(hasFull ? raw : '', targetCardId || undefined)
+    if (seq !== couponSeq) return
+    if (targetCardId > 0 && (!picked.value || Number(picked.value.id) !== targetCardId)) return
     payCoupons.value = (list || []).filter((x: any) => Number(x.status) === 0)
   } finally {
-    payCouponsLoading.value = false
+    if (seq === couponSeq) payCouponsLoading.value = false
   }
 }
 async function redeemPayCoupon(cp: any) {
-  if (!cp || !cp.code || live.busy) return
-  if (Number(cp.couponType || 1) === 2) {
-    const res = await redeemVoucherNow(String(cp.code))
-    if (res) {
+  if (!cp || !cp.code || live.busy || redeemingBusy.value) return
+  redeemingBusy.value = true
+  try {
+    if (Number(cp.couponType || 1) === 2) {
+      const res = await redeemVoucherNow(String(cp.code))
+      if (res) {
+        await refreshPayPreview()
+        await loadPayCoupons()
+      }
+      return
+    }
+    const tid = String(state.activeTableId || initTable || '')
+    if (!tid) return
+    const ok = await scanVerifyGrouponNow(tid, String(cp.code), undefined, undefined, true, true)
+    if (ok) {
+      await loadPay().catch(() => {})
       await refreshPayPreview()
       await loadPayCoupons()
     }
-    return
-  }
-  const tid = String(state.activeTableId || initTable || '')
-  if (!tid) return
-  const ok = await scanVerifyGrouponNow(tid, String(cp.code), undefined, undefined, true, true)
-  if (ok) {
-    await loadPay().catch(() => {})
-    await refreshPayPreview()
-    await loadPayCoupons()
+  } finally {
+    redeemingBusy.value = false
   }
 }
 
@@ -207,10 +219,12 @@ function startSmsCountdown() {
 }
 
 async function requestSmsCode() {
-  if (!picked.value || !picked.value.phone) return showToast('请先输入手机号查卡', true)
+  if (!picked.value || (!picked.value.id && !picked.value.phone)) return showToast('请先输入手机号查卡', true)
   if (smsSec.value > 0) return
   if (live.on) {
-    const res = await memberSendSms(picked.value.phone, 'member_pay')
+    const rawPh = String(picked.value.phone || '')
+    const fullPh = /^1\d{10}$/.test(rawPh) ? rawPh : ''
+    const res = await memberSendSms(fullPh, 'member_pay', picked.value.id || undefined)
     if (!res) return
     smsHint.value = res.mockCode || ''
     startSmsCountdown()
@@ -388,19 +402,30 @@ async function search() {
     name.value = picked.value.name || ''
     syncPayAmtDefault()
     refreshPayPreview()
+    couponSeq++
+    payCoupons.value = []
+    payCouponPhone.value = ''
     if (paying.value) loadPayCoupons(picked.value.phone && /^1\d{10}$/.test(String(picked.value.phone)) ? String(picked.value.phone) : q.value)
   } else {
     previewSeq++
+    couponSeq++
     payAmtInput.value = ''
     payPreview.value = null
     payCoupons.value = []
     payCouponPhone.value = ''
+    payCouponsLoading.value = false
     if (paying.value && live.on) refreshPayPreview()
   }
 }
 
 function pick(c: any) {
-  picked.value = c; q.value = c.phone; name.value = c.name || ''
+  couponSeq++
+  payCoupons.value = []
+  payCouponPhone.value = ''
+  payCouponsLoading.value = false
+  picked.value = c
+  if (c && /^1\d{10}$/.test(String(c.phone || ''))) q.value = String(c.phone)
+  name.value = c.name || ''
   showTx.value = false; txns.value = []; confirmId.value = 0
   smsCode.value = ''; smsHint.value = ''
   syncPayAmtDefault()
@@ -410,6 +435,7 @@ function pick(c: any) {
 
 function onPhoneInput(e: any) {
   previewSeq++
+  couponSeq++
   q.value = val(e)
   picked.value = null
   searched.value = false
@@ -419,6 +445,7 @@ function onPhoneInput(e: any) {
   payPreview.value = null
   payCoupons.value = []
   payCouponPhone.value = ''
+  payCouponsLoading.value = false
 }
 
 async function openCardOnly() {
@@ -459,23 +486,33 @@ async function openCardOnly() {
 }
 
 async function topup() {
-  const phone = picked.value ? picked.value.phone : q.value.trim()
-  if (!/^1\d{10}$/.test(phone)) return showToast('请先输入 11 位手机号', true)
+  const pickedId = picked.value && picked.value.id ? Number(picked.value.id) : 0
+  const rawPhone = picked.value ? String(picked.value.phone || '') : q.value.trim()
+  const phone = /^1\d{10}$/.test(rawPhone) ? rawPhone : ''
+  if (!phone && !(live.on && pickedId > 0)) return showToast('请先输入 11 位手机号', true)
   if (!(pri.value >= 1)) return showToast('请填写充值金额（至少 1 元）', true)
   const useStaff = staff.value === '自来客' ? '' : staff.value
   if (live.on) {
     const expectedCoupons = (selectedPresetCoupons.value || []).reduce((s: number, gc: any) => s + Math.max(1, Number(gc.quantity) || 1), 0)
-    const c = await memberTopupNow({ phone, name: name.value.trim(), principal: pri.value, gift: gif.value, method: method.value, staff: useStaff, table: tableSel.value })
+    const c = await memberTopupNow({ cardId: pickedId || undefined, phone: phone || undefined, name: name.value.trim(), principal: pri.value, gift: gif.value, method: method.value, staff: useStaff, table: tableSel.value })
     if (c) {
-      picked.value = c; cards.value = [c]; amount.value = ''; gift.value = ''; pickedPresetIdx.value = -1
+      if ((c as any).balance != null) { picked.value = c; cards.value = [c] }
+      amount.value = ''; gift.value = ''; pickedPresetIdx.value = -1
       if (showTx.value) await loadTx()
-      // 1.0.10 今日-14（4A 双幂等解耦）：充值落账后按 topupTxnId 精确查本次获赠的商品券，询问是否立即验券出单
+      // 1.0.10 今日-14（4A 双幂等解耦）+ rc2 P1-8：按 topupTxnId 精确查本次获赠商品券，并过滤未生效延迟券及禁收银核销券
       const txnId = Number((c as any)._topupTxnId || 0)
       if (txnId > 0 && props.mode !== 'pay') {
-        const allCs = await Api.getMemberCoupons(phone).catch(() => [])
-        const giftedProd = (allCs || []).filter((x: any) =>
-          Number(x.topupTxnId) === txnId && Number(x.status) === 0 && Number(x.couponType || 1) === 1,
-        )
+        const allCs = await Api.getMemberCoupons({ topupTxnId: txnId }).catch(() => [])
+        const nowMs = Date.now()
+        const giftedProd = (allCs || []).filter((x: any) => {
+          if (Number(x.topupTxnId) !== txnId || Number(x.status) !== 0 || Number(x.couponType || 1) !== 1) return false
+          if (x.allowCashier === false) return false
+          if (x.validFrom) {
+            const vf = typeof x.validFrom === 'number' ? x.validFrom : Date.parse(String(x.validFrom).replace(' ', 'T'))
+            if (Number.isFinite(vf) && vf > nowMs) return false
+          }
+          return true
+        })
         if (giftedProd.length > 0) {
           topupRedeemTxnId.value = txnId
           topupRedeemCoupons.value = giftedProd
@@ -491,7 +528,7 @@ async function topup() {
       if (props.mode === 'pay') {
         mode.value = 'pay'
         await refreshPayPreview()
-        await loadPayCoupons(phone)
+        await loadPayCoupons(phone || undefined)
       } else if (tableSel.value) {
         // 0.9.5 #2 桌台内充值完成后自动跳回该桌「充值（黄色）」模块展示刚充的订单
         state.activeTableId = tableSel.value
@@ -631,7 +668,7 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
           <view v-if="!paying" class="as-btn px-3 py-1 rounded-full text-[10.5px] shrink-0" :class="cardOnlyMode ? 'btn-silver font-semibold' : 'btn-dark text-[#CFD6E6]'" data-qa="member-card-only-btn" @click="cardOnlyMode = !cardOnlyMode">{{ cardOnlyMode ? '返回储值' : '仅办卡' }}</view>
         </view>
       </view>
-      <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
+      <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:0;min-height:0">
         <view class="p-5 space-y-3">
 
       <!-- 手机号查卡 -->
@@ -723,7 +760,7 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
               </view>
               <view class="text-[9.5px] text-[#8E93A4] font-mono-num">{{ cp.code }}</view>
             </view>
-            <view class="as-btn px-2.5 py-1 rounded-full btn-silver text-[10.5px] shrink-0" @click="redeemPayCoupon(cp)">核销</view>
+            <view class="as-btn px-2.5 py-1 rounded-full btn-silver text-[10.5px] shrink-0" :class="redeemingBusy ? 'opacity-50' : ''" @click="redeemPayCoupon(cp)">{{ redeemingBusy ? '核销中' : '核销' }}</view>
           </view>
           <view v-for="vc in payVoucherCoupons" :key="'mp-v-' + vc.id" class="px-2.5 py-1.5 rounded-xl bg-[#08080C] border border-white/[0.08] flex items-center justify-between gap-2">
             <view class="min-w-0">
@@ -733,7 +770,7 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
               </view>
               <view class="text-[9.5px] text-[#8E93A4] font-mono-num">{{ vc.code }}</view>
             </view>
-            <view class="as-btn px-2.5 py-1 rounded-full btn-vapor text-[10.5px] shrink-0" @click="redeemPayCoupon(vc)">抵扣</view>
+            <view class="as-btn px-2.5 py-1 rounded-full btn-vapor text-[10.5px] shrink-0" :class="redeemingBusy ? 'opacity-50' : ''" @click="redeemPayCoupon(vc)">{{ redeemingBusy ? '处理中' : '抵扣' }}</view>
           </view>
         </view>
 

@@ -330,7 +330,7 @@ onMounted(() => {
                   </view>
                   <view>
                     <view class="text-[10px] text-[#7D8498]">状态</view>
-                    <view class="text-xs text-[#CFD6E6]">{{ detailOrder.status === 1 ? '已结清' : '进行中' }}</view>
+                    <view class="text-xs text-[#CFD6E6]">{{ detailOrder.status === 1 ? '已结清' : detailOrder.status === 2 ? '已撤台' : detailOrder.status === 3 ? '已并台' : '进行中' }}</view>
                   </view>
                 </view>
                 <view v-for="b in detailBatches" :key="b.id" class="p-3 rounded-2xl bg-[#08080C] border border-white/[0.08] space-y-1.5">
@@ -338,14 +338,16 @@ onMounted(() => {
                     <text>第 {{ b.batchNo }} 轮 · {{ b.orderedByName || '吧台' }}</text>
                     <text class="font-mono-num">{{ fmtTime(b.orderedAt) }}</text>
                   </view>
-                  <view v-for="it in (b.items || [])" :key="it.id" class="flex items-center justify-between gap-2 text-xs py-1 border-t border-white/[0.05]">
+                  <view v-for="it in (b.items || [])" :key="it.id" class="flex items-center justify-between gap-2 text-xs py-1 border-t border-white/[0.05]" :style="it.kind === 2 ? 'padding-left:14px;opacity:0.75;' : ''">
                     <view class="min-w-0">
-                      <text class="text-[#F4F6FA]" :class="it.voidQuantity >= it.quantity ? 'line-through opacity-50' : ''">{{ it.productName }}</text>
+                      <text class="text-[#F4F6FA]" :class="it.voidQuantity >= it.quantity ? 'line-through opacity-50' : ''">{{ it.kind === 2 ? ('└ ' + it.productName) : it.productName }}</text>
+                      <text v-if="it.specText && it.kind !== 2" class="text-[10px] text-[#8E95A8] ml-1">{{ it.specText }}</text>
                       <text v-if="it.recipeText" class="text-[10px] text-[#8E95A8] ml-1">({{ it.recipeText }})</text>
-                      <text v-if="it.giftQuantity > 0" class="text-[9.5px] text-[#E5687D] ml-1">赠</text>
+                      <text v-if="it.giftQuantity > 0 && it.kind !== 2" class="text-[9.5px] text-[#E5687D] ml-1">赠</text>
                       <text v-if="it.voidQuantity >= it.quantity" class="text-[9.5px] text-[#8E95A8] ml-1">已退</text>
                     </view>
-                    <text class="font-mono-num text-[#CFD6E6] shrink-0">×{{ it.quantity }} · {{ fmt(yuan(it.amount || 0)) }}</text>
+                    <text v-if="it.kind === 2" class="font-mono-num text-[10.5px] text-[#8E95A8] shrink-0">×{{ it.quantity }}（套餐含）</text>
+                    <text v-else class="font-mono-num text-[#CFD6E6] shrink-0">×{{ it.quantity }} · {{ fmt(yuan(it.amount || 0)) }}</text>
                   </view>
                 </view>
               </template>

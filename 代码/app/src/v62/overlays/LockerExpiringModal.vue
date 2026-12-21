@@ -29,7 +29,7 @@ const doneType = (g: any) => (state.lockerRemindedGuests || {})[g.tail]
 <template>
   <view class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
     <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @click="closeOverlay()"></view>
-    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-6 flex flex-col k63-td-tall overflow-hidden">
+    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-6 flex flex-col k63-td-tall k64-safe-b overflow-hidden">
       <!-- Clean Header -->
       <view class="flex items-center justify-between mb-3 shrink-0">
         <view>
@@ -51,7 +51,7 @@ const doneType = (g: any) => (state.lockerRemindedGuests || {})[g.tail]
       </view>
 
       <!-- High-Density Guest Rows (Scales cleanly from 2 to 50 guests!) -->
-      <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
+      <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:0;min-height:0">
         <view class="space-y-2 pb-3">
           <view v-if="list.length === 0" class="py-10 text-center text-xs text-[#63697B]">当前分组暂无待处理熟客</view>
           <view v-for="g in list" :key="g.tail" class="k63-wake-row" :data-qa="'wake-row-' + g.tail" @click="openLockerExpiringModal(g.tail)">

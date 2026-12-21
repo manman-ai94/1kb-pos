@@ -337,7 +337,8 @@ public class BarVoidApprovalService {
             }
             // P0-2：退品前先按 quote 算含折扣/抹零/低消的完整应收，作为按品单独付场景的减幅上限基准
             int payableBefore = payService.quote(orderMapper.selectById(order.getId())).getPayable();
-            approveVoidInTx(req, restoreSoldout);
+            // 1.0.10-rc2 P0-1：未结未出票免审直取消严禁走 allowOverpaid=true，防止已有定金/部分收款被打穿成负应收待退
+            approveVoidInTx(req, restoreSoldout, isUnpaidPrepayItem);
 
             String refundReason = "退品直接退款：" + (rsn == null ? "" : rsn);
             if (refundReason.length() > 50) {
@@ -651,8 +652,9 @@ public class BarVoidApprovalService {
                 int q = e.getValue();
                 boolean isTargetCombo = Objects.equals(prod.getProductType(), BarProductDO.TYPE_COMBO);
                 if (isTargetCombo) {
-                    // 1.0.10 昨日-26（3-1A）：校验套餐及组件完整可售
-                    comboService.resolveOrderCombo(prod, q, null, false);
+                    // 1.0.10 昨日-26（3-1A）& rc2 P1-4：校验套餐及展开的全部子杯未估清且限量充足，杜绝挂审锁单后审批硬崩
+                    BarComboService.ResolvedCombo rc = comboService.resolveOrderCombo(prod, q, null, false);
+                    requireComboChildrenAvailable(rc, q);
                 }
                 BarProductSkuDO swapSku = resolveSwapSku(prod);
                 if (soldoutService.effectiveOfSku(swapSku, prod).isSoldOut()) {
@@ -943,6 +945,10 @@ public class BarVoidApprovalService {
     }
 
     private void approveVoidInTx(BarVoidRequestDO peek, Boolean restoreSoldout) {
+        approveVoidInTx(peek, restoreSoldout, false);
+    }
+
+    private void approveVoidInTx(BarVoidRequestDO peek, Boolean restoreSoldout, boolean unpaidPrepayDirect) {
         // P1-2：若审批通过时该单为在座已结清态，先自动反结账再退品，避免挂审后永远批不下来
         BarOrderDO curOrd = orderMapper.selectById(peek.getOrderId());
         if (curOrd != null && curOrd.getStatus() == BarOrderDO.STATUS_PAID) {
@@ -985,7 +991,36 @@ public class BarVoidApprovalService {
         }
         String fixedRid = "void-req-" + peek.getId();
         String part = peek.getPart() == null ? BarAdjustService.PART_CHARGED : peek.getPart();
-        adjustService.voidItemAfterApprove(item.getId(), peek.getQuantity(), peek.getReason(), fixedRid, part, restoreSoldout);
+        if (unpaidPrepayDirect) {
+            adjustService.voidItemUnpaidPrepay(item.getId(), peek.getQuantity(), peek.getReason(), fixedRid, part, restoreSoldout);
+        } else {
+            adjustService.voidItemAfterApprove(item.getId(), peek.getQuantity(), peek.getReason(), fixedRid, part, restoreSoldout);
+        }
+    }
+
+    /** 1.0.10-rc2 P1-4：提交套餐换品前预检展开的全部子杯估清与剩余限量，防挂审后审批硬崩 */
+    private void requireComboChildrenAvailable(BarComboService.ResolvedCombo rc, int comboQty) {
+        if (rc == null || rc.getChildren() == null || rc.getChildren().isEmpty()) {
+            return;
+        }
+        Map<Long, Integer> needBySku = new LinkedHashMap<>();
+        Map<Long, Long> prodIdBySku = new HashMap<>();
+        for (BarComboService.ResolvedChild ch : rc.getChildren()) {
+            if (ch.getSkuId() == null) continue;
+            needBySku.merge(ch.getSkuId(), Math.multiplyExact(Math.max(1, ch.getSetQty()), comboQty), Math::addExact);
+            prodIdBySku.put(ch.getSkuId(), ch.getProductId());
+        }
+        if (needBySku.isEmpty()) return;
+        List<BarProductSkuDO> skus = productSkuMapper.selectBatchIds(needBySku.keySet());
+        Map<Long, BarProductDO> prodMap = productMapper.selectBatchIds(new HashSet<>(prodIdBySku.values())).stream()
+                .collect(Collectors.toMap(BarProductDO::getId, x -> x, (a, b) -> a));
+        Map<Long, BarSoldoutService.EffectiveState> effMap = soldoutService.effectiveMap(skus, prodMap);
+        for (Map.Entry<Long, Integer> en : needBySku.entrySet()) {
+            BarSoldoutService.EffectiveState st = effMap.getOrDefault(en.getKey(), BarSoldoutService.EffectiveState.NORMAL);
+            if (st.isSoldOut() || (st.getRemainQty() != null && st.getRemainQty() < en.getValue())) {
+                throw exception(SWAP_PRODUCT_INVALID);
+            }
+        }
     }
 
     private BarProductSkuDO resolveSwapSku(BarProductDO prod) {
@@ -1087,6 +1122,7 @@ public class BarVoidApprovalService {
             int q = Math.max(1, nz(ne.getQuantity()));
             if (Objects.equals(prod.getProductType(), BarProductDO.TYPE_COMBO)) {
                 BarComboService.ResolvedCombo rc = comboService.resolveOrderCombo(prod, q, null, false);
+                requireComboChildrenAvailable(rc, q);
                 newComboMap.put(prod.getId(), rc);
             }
             BarProductSkuDO swapSku = resolveSwapSku(prod);
@@ -1126,7 +1162,8 @@ public class BarVoidApprovalService {
             oldNetTotal = Math.addExact(oldNetTotal, Math.max(0, oe.getAmount() - swapOff));
         }
 
-        BarShiftLock.Held held = shiftLock.hold("换品审批");
+        // 1.0.10-rc2 P1-2：未结未出票换品用 holdIfOpen 不强开班，且不写退单损耗流水
+        BarShiftLock.Held held = isPrepaySwap ? shiftLock.holdIfOpen() : shiftLock.hold("换品审批");
         LocalDateTime now = LocalDateTime.now();
 
         // 1) 逐行退掉全部原商品（含套餐子杯联动）并记录调账留痕
@@ -1202,31 +1239,31 @@ public class BarVoidApprovalService {
                 }
             }
 
-            BarOrderAdjustDO adjLog = new BarOrderAdjustDO();
-            adjLog.setOrderId(order.getId());
-            adjLog.setBatchId(oldItem.getBatchId());
-            adjLog.setItemId(oldItem.getId());
-            adjLog.setType(BarOrderAdjustDO.TYPE_VOID);
-            adjLog.setProductName(oldItem.getProductName());
-            adjLog.setQuantity(swapOldQty);
-            adjLog.setAmount(oldAmt);
-            String adjReason = "换品退原品：" + (peek.getReason() == null ? "" : peek.getReason());
-            adjLog.setReason(adjReason.length() > 50 ? adjReason.substring(0, 50) : adjReason);
-            adjLog.setVoidPart(BarOrderAdjustDO.VOID_PART_CHARGED);
-            adjLog.setOperatedBy(reviewer);
-            adjLog.setOperatedAt(now);
-            adjLog.setShiftId(held.id());
-            adjLog.setBizDate(held.bizDate());
-            String aRid = oldDbItems.size() == 1
-                    ? "swap-void-" + peek.getId()
-                    : "sv-" + peek.getId() + "-" + oldItem.getId();
-            if (aRid.length() > 36) aRid = aRid.substring(0, 36);
-            adjLog.setRequestId(aRid);
-            adjustMapper.insert(adjLog);
+            if (!isPrepaySwap) {
+                BarOrderAdjustDO adjLog = new BarOrderAdjustDO();
+                adjLog.setOrderId(order.getId());
+                adjLog.setBatchId(oldItem.getBatchId());
+                adjLog.setItemId(oldItem.getId());
+                adjLog.setType(BarOrderAdjustDO.TYPE_VOID);
+                adjLog.setProductName(oldItem.getProductName());
+                adjLog.setQuantity(swapOldQty);
+                adjLog.setAmount(oldAmt);
+                String adjReason = "换品退原品：" + (peek.getReason() == null ? "" : peek.getReason());
+                adjLog.setReason(adjReason.length() > 50 ? adjReason.substring(0, 50) : adjReason);
+                adjLog.setVoidPart(BarOrderAdjustDO.VOID_PART_CHARGED);
+                adjLog.setOperatedBy(reviewer);
+                adjLog.setOperatedAt(now);
+                adjLog.setShiftId(held == null ? null : held.id());
+                adjLog.setBizDate(held == null ? null : held.bizDate());
+                String aRid = oldDbItems.size() == 1
+                        ? "swap-void-" + peek.getId()
+                        : "sv-" + peek.getId() + "-" + oldItem.getId();
+                if (aRid.length() > 36) aRid = aRid.substring(0, 36);
+                adjLog.setRequestId(aRid);
+                adjustMapper.insert(adjLog);
+            }
         }
-        if (!oldRestoreTargets.isEmpty()) {
-            soldoutService.restoreItemsInTx(oldRestoreTargets, BarSoldoutLogDO.ACTION_RESTORE_SWAP, "swap-old:" + peek.getId());
-        }
+        // 1.0.10-rc2 P1-3：先暂存 oldRestoreTargets，待判定 needDiffPay=false 后再回补估清，防待补差撤销恢复原品时超卖
         for (Long pbId : touchedPrepayBatches) {
             List<BarOrderItemDO> remItems = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
                     .eq(BarOrderItemDO::getBatchId, pbId)
@@ -1234,7 +1271,8 @@ public class BarVoidApprovalService {
             if (remItems.stream().allMatch(x -> nz(x.getVoidQuantity()) >= nz(x.getQuantity()))) {
                 batchMapper.update(null, new LambdaUpdateWrapper<BarOrderBatchDO>()
                         .eq(BarOrderBatchDO::getId, pbId)
-                        .set(BarOrderBatchDO::getPrepayPending, false));
+                        .set(BarOrderBatchDO::getPrepayPending, false)
+                        .set(BarOrderBatchDO::getPrepayExpireAt, null));
             }
         }
 
@@ -1262,8 +1300,8 @@ public class BarVoidApprovalService {
         newBatch.setPrepayCanceled(false);
         newBatch.setOrderedBy(primaryOrderedBy != null ? primaryOrderedBy : peek.getApplicantId());
         newBatch.setOrderedAt(now);
-        newBatch.setShiftId(held.id());
-        newBatch.setBizDate(held.bizDate());
+        newBatch.setShiftId(held == null ? null : held.id());
+        newBatch.setBizDate(held == null ? null : held.bizDate());
         newBatch.setRequestId("swap-batch-" + peek.getId());
         batchMapper.insert(newBatch);
         payload.setNewBatchId(newBatch.getId());
@@ -1371,6 +1409,9 @@ public class BarVoidApprovalService {
         totalNotifier.changed(order);
 
         if (isUnpaidSwap) {
+            if (!oldRestoreTargets.isEmpty()) {
+                soldoutService.restoreItemsInTx(oldRestoreTargets, BarSoldoutLogDO.ACTION_RESTORE_SWAP, "swap-old:" + peek.getId());
+            }
             BarOrderBatchDO bUpd = new BarOrderBatchDO();
             bUpd.setId(newBatch.getId());
             bUpd.setItemCount(actualNewItemCount);
@@ -1428,8 +1469,11 @@ public class BarVoidApprovalService {
                     .set(BarOrderItemDO::getPaidMark, !needDiffPay));
         }
 
-        // 平价换品同步更新原收款 markItems 以便支付渠道展示准确
+        // 平价换品同步更新原收款 markItems 并回补原未出品品项估清（待补差挂起时暂不回补，防撤销补差后超卖）
         if (!needDiffPay) {
+            if (!oldRestoreTargets.isEmpty()) {
+                soldoutService.restoreItemsInTx(oldRestoreTargets, BarSoldoutLogDO.ACTION_RESTORE_SWAP, "swap-old:" + peek.getId());
+            }
             replacePaymentMarkItems(order.getId(), oldItemIds, newItemIds);
         }
 

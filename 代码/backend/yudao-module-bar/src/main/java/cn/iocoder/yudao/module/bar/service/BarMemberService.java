@@ -762,23 +762,31 @@ public class BarMemberService implements BarMemberHook {
 
     @Transactional(rollbackFor = Exception.class)
     public void updateCardProfile(Long cardId, String levelCode, Integer priceType, Integer discountRate, Integer status) {
+        String normLc = null;
+        BarMemberLevelService.LevelItem lockedLv = null;
+        if (levelCode != null && !levelCode.isBlank()) {
+            normLc = levelCode.trim().toUpperCase(java.util.Locale.ROOT);
+            if (!normLc.matches("^V[0-9]$")) {
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("等级编码只能为 V0 到 V9");
+            }
+            // 1.0.10-rc2 P1-6：与 deleteLevel/save 保持统一锁序（level -> card），并对非 V0 等级强校存在性防并发悬空等级
+            lockedLv = levelService.lockAndFindByCode(normLc);
+            if (!"V0".equals(normLc) && lockedLv == null) {
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("等级 " + normLc + " 不存在或已被删除");
+            }
+        }
         BarMemberCardDO card = lockById(cardId);
         LambdaUpdateWrapper<BarMemberCardDO> uw = new LambdaUpdateWrapper<BarMemberCardDO>().eq(BarMemberCardDO::getId, card.getId());
         boolean dirty = false;
-        if (levelCode != null && !levelCode.isBlank()) {
-            String lc = levelCode.trim().toUpperCase(java.util.Locale.ROOT);
-            if (!lc.matches("^V[0-9]$")) {
-                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("等级编码只能为 V0 到 V9");
-            }
-            uw.set(BarMemberCardDO::getLevelCode, lc);
+        if (normLc != null) {
+            uw.set(BarMemberCardDO::getLevelCode, normLc);
             dirty = true;
-            BarMemberLevelService.LevelItem lv = levelService.findByCode(lc);
-            if (lv != null) {
+            if (lockedLv != null) {
                 if (priceType == null) {
-                    uw.set(BarMemberCardDO::getPriceType, lv.priceType());
+                    uw.set(BarMemberCardDO::getPriceType, lockedLv.priceType());
                 }
                 if (discountRate == null) {
-                    uw.set(BarMemberCardDO::getDiscountRate, lv.discountRate());
+                    uw.set(BarMemberCardDO::getDiscountRate, lockedLv.discountRate());
                 }
             }
         }
@@ -861,7 +869,11 @@ public class BarMemberService implements BarMemberHook {
         if ((!"V0".equals(lc) || priceType != null || discountRate != null) && !permService.current().isCanAdmin()) {
             throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("仅管理员/店主可直接办理高阶等级或定制折扣卡，普通收银仅可办 V0 卡");
         }
-        BarMemberLevelService.LevelItem lv = levelService.findByCode(lc);
+        // 1.0.10-rc2 P1-6：当前读复核非 V0 等级存在性，防并发删级造成悬空等级
+        BarMemberLevelService.LevelItem lv = levelService.lockAndFindByCode(lc);
+        if (!"V0".equals(lc) && lv == null) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("等级 " + lc + " 不存在或已被删除");
+        }
         int pt = priceType != null ? (priceType == 1 ? 1 : 0) : (lv != null ? lv.priceType() : 0);
         int dr = discountRate != null ? discountRate : (lv != null ? lv.discountRate() : 100);
         if (dr < 10 || dr > 100) {
@@ -953,28 +965,16 @@ public class BarMemberService implements BarMemberHook {
                 return List.of();
             }
         }
-        Set<Long> preOrderIds = null;
-        if (!prodKw.isEmpty()) {
-            List<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO> hitItems = orderItemMapper.selectList(
-                    new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO>()
-                            .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO::getKind, cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO.KIND_NORMAL)
-                            .like(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO::getProductName, productName.trim())
-                            .select(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO::getOrderId)
-                            .last("LIMIT 2000"));
-            preOrderIds = hitItems.stream().map(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO::getOrderId)
-                    .filter(Objects::nonNull).collect(Collectors.toSet());
-            if (preOrderIds.isEmpty()) {
-                return List.of();
-            }
-        }
+        // 1.0.10-rc2 P1-5：禁止对全表 bar_order_item 无时间无倒序 LIMIT 2000 漏近单；
+        // 先按 biz_date 区间与 cardId/tableNo/staffId/orderId 非空过滤拉取区间内交易，再在关联 orderIds 内查全类型未全退明细（含普通/套餐/子杯）
         com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<BarMemberTxnDO> txnQ = new LambdaQueryWrapperX<BarMemberTxnDO>()
                 .ge(BarMemberTxnDO::getBizDate, from)
                 .le(BarMemberTxnDO::getBizDate, to);
         if (preCardIds != null) {
             txnQ.in(BarMemberTxnDO::getCardId, preCardIds);
         }
-        if (preOrderIds != null) {
-            txnQ.in(BarMemberTxnDO::getOrderId, preOrderIds);
+        if (!prodKw.isEmpty()) {
+            txnQ.isNotNull(BarMemberTxnDO::getOrderId);
         }
         List<BarMemberTxnDO> txns = txnMapper.selectList(txnQ
                 .orderByDesc(BarMemberTxnDO::getOperatedAt)
@@ -1005,10 +1005,13 @@ public class BarMemberService implements BarMemberHook {
         if (!orderIds.isEmpty()) {
             List<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO> allItems = orderItemMapper.selectList(
                     new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO>()
-                            .in(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO::getOrderId, orderIds)
-                            .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO::getKind, cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO.KIND_NORMAL));
+                            .in(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO::getOrderId, orderIds));
             for (cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO it : allItems) {
-                itemsByOrder.computeIfAbsent(it.getOrderId(), k -> new ArrayList<>()).add(it);
+                int q = it.getQuantity() == null ? 0 : it.getQuantity();
+                int vq = it.getVoidQuantity() == null ? 0 : it.getVoidQuantity();
+                if (q > vq) {
+                    itemsByOrder.computeIfAbsent(it.getOrderId(), k -> new ArrayList<>()).add(it);
+                }
             }
         }
         Map<Long, String> staffNames = new HashMap<>();
@@ -1052,6 +1055,7 @@ public class BarMemberService implements BarMemberHook {
                 if (!hitProd) continue;
             }
             String summary = oItems.isEmpty() ? null : oItems.stream()
+                    .filter(it -> !Integer.valueOf(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO.KIND_IN_SET).equals(it.getKind()))
                     .filter(it -> (it.getQuantity() == null ? 0 : it.getQuantity()) > (it.getVoidQuantity() == null ? 0 : it.getVoidQuantity()))
                     .limit(4)
                     .map(it -> it.getProductName() + "×" + ((it.getQuantity() == null ? 0 : it.getQuantity()) - (it.getVoidQuantity() == null ? 0 : it.getVoidQuantity())))

@@ -116,21 +116,37 @@ export async function unredeemVoucherNow(couponId: number): Promise<boolean> {
   }
 }
 export const topupRid = ridKeeper()
-export async function memberTopupNow(f: { phone: string; name: string; principal: number; gift: number; method: string; staff?: string; table?: string }) {
+export async function memberTopupNow(f: { cardId?: number; phone?: string; name: string; principal: number; gift: number; method: string; staff?: string; table?: string }) {
   if (live.busy) return null
-  if (!/^1\d{10}$/.test(f.phone)) { showToast('请填完整的 11 位手机号', true); return null }
+  const validPhone = f.phone && /^1\d{10}$/.test(f.phone) ? f.phone : ''
+  if (!validPhone && !f.cardId) { showToast('请填完整的 11 位手机号', true); return null }
   if (!(f.principal >= 1)) { showToast('充值金额至少 1 元', true); return null }
   live.busy = true
   try {
-    const txnId = await Api.memberTopup({ phone: f.phone, name: f.name || undefined, principal: fen(f.principal), gift: f.gift > 0 ? fen(f.gift) : undefined, payMethod: METHOD[f.method],
+    const txnId = await Api.memberTopup({
+      cardId: f.cardId || undefined,
+      phone: validPhone || undefined,
+      name: f.name || undefined,
+      principal: fen(f.principal),
+      gift: f.gift > 0 ? fen(f.gift) : undefined,
+      payMethod: METHOD[f.method],
       // 0.6.4：充值算业绩。算给谁（选的那位员工，没选是操作的人）、在哪一桌充的（没有就是无桌散充）
-      staffId: (f.staff && K.staffByName[f.staff]) || undefined, tableNo: f.table || undefined, requestId: topupRid.get() })
+      staffId: (f.staff && K.staffByName[f.staff]) || undefined,
+      tableNo: f.table || undefined,
+      requestId: topupRid.get(),
+    })
     topupRid.done()
-    const c = await Api.findMemberCard(f.phone)
+    let c: any = null
+    if (validPhone) {
+      c = await Api.findMemberCard(validPhone)
+    } else if (f.cardId) {
+      const list = await Api.getMemberCards().catch(() => [])
+      c = (list || []).find((x: any) => Number(x.id) === Number(f.cardId)) || null
+    }
     await refreshTables().catch(() => {})
     if (state.role === 'boss') refreshBoard().catch(() => {})
     showToast(`充值成功 ${fmt(f.principal)}${f.gift > 0 ? ' · 送 ' + fmt(f.gift) : ''}${c ? ' · 余额 ' + fmt(yuan(c.balance)) : ''}`)
-    return c ? { ...cardOf(c), _topupTxnId: txnId } : null
+    return c ? { ...cardOf(c), _topupTxnId: txnId } : { id: f.cardId || 0, _topupTxnId: txnId }
   } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) topupRid.done(); fail(e); return null } finally { live.busy = false }
 }
 // 充值流水（只列充值和撤回这两种，会员面板"充值流水"用）
@@ -163,18 +179,19 @@ export const seatedTableNos = () => state.tables.filter((t: any) => t.subBills &
 // 这张单是这张桌上的第几张（待收现金"看账单"要切到对应的搭台子单）
 export const subIdxOfOrder = (tid: string, orderId: number) => Math.max(0, (K.ordersByNo[tid] || []).findIndex((o: any) => o.id === orderId))
 
-export async function memberSendSms(phone: string, scene = 'member_pay') {
+export async function memberSendSms(phone: string, scene = 'member_pay', cardId?: number) {
   try {
-    return await Api.sendSmsCode(phone, scene)
+    return await Api.sendSmsCode(phone, scene, cardId)
   } catch (e) {
     fail(e)
     return null
   }
 }
 
-export async function memberCouponsByPhone(phone: string) {
+export async function memberCouponsByPhone(phone: string, cardId?: number) {
   try {
-    return (await Api.getMemberCoupons(phone)) || []
+    const opts = cardId ? { phone: /^1\d{10}$/.test(phone) ? phone : undefined, cardId } : phone
+    return (await Api.getMemberCoupons(opts)) || []
   } catch (e) {
     fail(e)
     return []

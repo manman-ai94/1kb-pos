@@ -56,9 +56,9 @@ const oldTotal = computed<number>(() =>
   Math.round(oldList.value.reduce((s, x) => s + (Number(x.amount) || 0), 0) * 100) / 100
 )
 
-// 1.0.10 昨日-26（3-1A）：允许换入店内套餐（仅排除第三方团购券套餐 isGroupPkg、估清与不可售规格）
+// 1.0.10 昨日-26（3-1A）+ rc2 P1-4：允许换入店内套餐（排除第三方团购券、估清、不可售规格及默认子杯估清的套餐）
 const availableProducts = computed<any[]>(() =>
-  (state.menu || []).filter((m: any) => !m.isGroupPkg && !m.soldOut && m.hasSellableSku !== false && m._id)
+  (state.menu || []).filter((m: any) => !m.isGroupPkg && !m.soldOut && !(m.isCombo && m.comboDefaultSoldOut) && m.hasSellableSku !== false && m._id)
 )
 const cats = computed<string[]>(() => {
   const set = new Set<string>()

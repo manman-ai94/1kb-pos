@@ -127,7 +127,9 @@ test('#8 改开台信息能改手机号（尾号同步、能清掉）；按单�
   // 会员卡：13900139001 有卡
   ok(await post(jie, '/bar/member/topup', { phone: '13900139001', name: '赵姐', principal: 50000, gift: 0, payMethod: CASH, requestId: rid() }), '建卡')
   const byOrder = ok(await get(jie, '/bar/member/find', { orderId: T.o4 }), '店员按单号查卡')
-  assert.equal(byOrder && byOrder.phone, '13900139001', '查到这张单登记号码的卡')
+  assert.equal(byOrder && byOrder.phone, '****9001', '非店主按单查卡必须脱敏为 ****尾号')
+  assert.equal(byOrder && byOrder.name, '赵姐', '查到这张单登记号码的卡')
+  assert.equal(ok(await get(A, '/bar/member/find', { orderId: T.o4 }), '店主按单号查卡').phone, '13900139001', '店主按单查卡保留完整号')
   assert.equal(ok(await get(jie, '/bar/member/find', { orderId: T.o5 }), '有号没卡'), null, '号码没开卡回空')
   // 只有尾号 9001 的单：不按尾号猜（同尾号的卡就在店里）
   const tailOnly = await openWith(A, T.Q6, [], { customerTail: '9001' })

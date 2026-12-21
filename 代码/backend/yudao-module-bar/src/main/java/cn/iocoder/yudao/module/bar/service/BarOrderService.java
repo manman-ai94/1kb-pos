@@ -2671,61 +2671,74 @@ public class BarOrderService {
             payService.afterTotalChanged(order, false, true);
             // 0.9.11 Bug#2 + Opus 5.5 P2-#3 + 1.0.1 Helium P1-#3：
             // 取消未结批次后，若整单单点欠款归零（无论手动还是超时自动取消），或手动取消且呼叫的 cashItems 全属本批次时，原子撤回待收现金呼叫
-            boolean zeroNormalDue = payService.quote(order).getNormalDue() <= 0;
-            if (!autoTimeout || zeroNormalDue) {
-                List<BarLiveEventDO> openCash = liveEventMapper.selectList(new LambdaQueryWrapperX<BarLiveEventDO>()
-                        .eq(BarLiveEventDO::getKind, BarCashCallService.KIND_CASH)
-                        .eq(BarLiveEventDO::getOrderId, order.getId())
-                        .eq(BarLiveEventDO::getStatus, BarLiveEventDO.STATUS_OPEN)
-                        .last("FOR UPDATE"));
-                for (BarLiveEventDO ev : openCash) {
-                    boolean onlyThisBatch = false;
-                    if (!autoTimeout && ev.getCashItems() != null && !ev.getCashItems().isBlank()) {
-                        onlyThisBatch = true;
-                        for (String tok : ev.getCashItems().split(",")) {
-                            try {
-                                if (!batchItemIds.contains(Long.valueOf(tok.trim()))) {
-                                    onlyThisBatch = false;
-                                    break;
-                                }
-                            } catch (NumberFormatException e) {
+            cleanupAfterPrepayBatchClearedInTx(order, batch, batchItemIds, autoTimeout);
+            return true;
+        }));
+    }
+
+    /** 1.0.10-rc2 P1-2：先付未出票批次被整批取消或单品退光后，统一清理关联待收现金呼叫与客人自助无消费幽灵空台 */
+    public void cleanupAfterPrepayBatchClearedInTx(BarOrderDO order, BarOrderBatchDO batch) {
+        if (order == null || batch == null) return;
+        Set<Long> batchItemIds = itemMapper.selectList(BarOrderItemDO::getBatchId, batch.getId()).stream()
+                .map(BarOrderItemDO::getId).collect(Collectors.toSet());
+        cleanupAfterPrepayBatchClearedInTx(order, batch, batchItemIds, false);
+    }
+
+    private void cleanupAfterPrepayBatchClearedInTx(BarOrderDO order, BarOrderBatchDO batch, Set<Long> batchItemIds, boolean autoTimeout) {
+        Long batchId = batch.getId();
+        boolean zeroNormalDue = payService.quote(order).getNormalDue() <= 0;
+        if (!autoTimeout || zeroNormalDue) {
+            List<BarLiveEventDO> openCash = liveEventMapper.selectList(new LambdaQueryWrapperX<BarLiveEventDO>()
+                    .eq(BarLiveEventDO::getKind, BarCashCallService.KIND_CASH)
+                    .eq(BarLiveEventDO::getOrderId, order.getId())
+                    .eq(BarLiveEventDO::getStatus, BarLiveEventDO.STATUS_OPEN)
+                    .last("FOR UPDATE"));
+            for (BarLiveEventDO ev : openCash) {
+                boolean onlyThisBatch = false;
+                if (!autoTimeout && ev.getCashItems() != null && !ev.getCashItems().isBlank()) {
+                    onlyThisBatch = true;
+                    for (String tok : ev.getCashItems().split(",")) {
+                        try {
+                            if (!batchItemIds.contains(Long.valueOf(tok.trim()))) {
                                 onlyThisBatch = false;
                                 break;
                             }
+                        } catch (NumberFormatException e) {
+                            onlyThisBatch = false;
+                            break;
                         }
                     }
-                    if (zeroNormalDue || onlyThisBatch) {
-                        liveEventMapper.update(null, new LambdaUpdateWrapper<BarLiveEventDO>()
-                                .eq(BarLiveEventDO::getId, ev.getId())
-                                .eq(BarLiveEventDO::getStatus, BarLiveEventDO.STATUS_OPEN)
-                                .set(BarLiveEventDO::getStatus, BarLiveEventDO.STATUS_DONE)
-                                .set(BarLiveEventDO::getHandledBy, SecurityFrameworkUtils.getLoginUserId())
-                                .set(BarLiveEventDO::getHandledAt, LocalDateTime.now()));
-                    }
+                }
+                if (zeroNormalDue || onlyThisBatch) {
+                    liveEventMapper.update(null, new LambdaUpdateWrapper<BarLiveEventDO>()
+                            .eq(BarLiveEventDO::getId, ev.getId())
+                            .eq(BarLiveEventDO::getStatus, BarLiveEventDO.STATUS_OPEN)
+                            .set(BarLiveEventDO::getStatus, BarLiveEventDO.STATUS_DONE)
+                            .set(BarLiveEventDO::getHandledBy, SecurityFrameworkUtils.getLoginUserId())
+                            .set(BarLiveEventDO::getHandledAt, LocalDateTime.now()));
                 }
             }
-            // 1.0.0 Batch 1（客人真支付弃单防幽灵空台 + Helium P1-#14 严禁误撤店员开的未指定营销桌）：
-            // 仅当本单为客人自助开台（selfOpened=true）且为无人认领主单、取消后整单无任何有效酒水/收款/其他批次/拼台时才原子撤台
-            if (Boolean.TRUE.equals(batch.getSelfOrder()) && Boolean.TRUE.equals(order.getSelfOpened())
-                    && order.getStaffId() == null && order.getOpenKey() != null
-                    && (order.getSubNo() == null || order.getSubNo() == 0)) {
-                List<BarOrderBatchDO> allBatches = batchMapper.selectList(BarOrderBatchDO::getOrderId, order.getId());
-                int liveCount = allBatches.stream().mapToInt(b -> nz(b.getItemCount())).sum();
-                boolean hasOtherActiveBatch = allBatches.stream().anyMatch(b -> !b.getId().equals(batchId)
-                        && !Boolean.TRUE.equals(b.getPrepayCanceled()) && nz(b.getItemCount()) > 0);
-                long otherSubs = orderMapper.selectCount(new LambdaQueryWrapperX<BarOrderDO>()
-                        .eq(BarOrderDO::getTableId, order.getTableId())
-                        .ne(BarOrderDO::getId, order.getId())
-                        .isNotNull(BarOrderDO::getOpenKey));
-                long prevLinked = orderMapper.selectCount(BarOrderDO::getNextOrderId, order.getId());
-                if (liveCount == 0 && !hasOtherActiveBatch && paidNet(order) == 0 && otherSubs == 0 && prevLinked == 0
-                        && voidApprovalService.pendingOfOrder(order.getId()).isEmpty()) {
-                    memberCouponService.releaseVouchersOfOrder(order.getId());
-                    closeOrder(order.getId(), BarOrderDO.STATUS_CANCELED, null, null);
-                }
+        }
+        // 1.0.0 Batch 1（客人真支付弃单防幽灵空台 + Helium P1-#14 严禁误撤店员开的未指定营销桌）：
+        // 仅当本单为客人自助开台（selfOpened=true）且为无人认领主单、取消后整单无任何有效酒水/收款/其他批次/拼台时才原子撤台
+        if (Boolean.TRUE.equals(batch.getSelfOrder()) && Boolean.TRUE.equals(order.getSelfOpened())
+                && order.getStaffId() == null && order.getOpenKey() != null
+                && (order.getSubNo() == null || order.getSubNo() == 0)) {
+            List<BarOrderBatchDO> allBatches = batchMapper.selectList(BarOrderBatchDO::getOrderId, order.getId());
+            int liveCount = allBatches.stream().mapToInt(b -> nz(b.getItemCount())).sum();
+            boolean hasOtherActiveBatch = allBatches.stream().anyMatch(b -> !b.getId().equals(batchId)
+                    && !Boolean.TRUE.equals(b.getPrepayCanceled()) && nz(b.getItemCount()) > 0);
+            long otherSubs = orderMapper.selectCount(new LambdaQueryWrapperX<BarOrderDO>()
+                    .eq(BarOrderDO::getTableId, order.getTableId())
+                    .ne(BarOrderDO::getId, order.getId())
+                    .isNotNull(BarOrderDO::getOpenKey));
+            long prevLinked = orderMapper.selectCount(BarOrderDO::getNextOrderId, order.getId());
+            if (liveCount == 0 && !hasOtherActiveBatch && paidNet(order) == 0 && otherSubs == 0 && prevLinked == 0
+                    && voidApprovalService.pendingOfOrder(order.getId()).isEmpty()) {
+                memberCouponService.releaseVouchersOfOrder(order.getId());
+                closeOrder(order.getId(), BarOrderDO.STATUS_CANCELED, null, null);
             }
-            return true;
-        }));
+        }
     }
 
     // ========== 换桌、并台 ==========

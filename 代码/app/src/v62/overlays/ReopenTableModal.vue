@@ -41,7 +41,7 @@ async function onConfirm() {
 <template>
   <view class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
     <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @click="onBack()"></view>
-    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3.5 k63-td-tall flex flex-col" style="overflow-y:auto;" data-qa="reopen-table-modal">
+    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3.5 k63-td-tall k64-safe-b flex flex-col" style="overflow-y:auto;" data-qa="reopen-table-modal">
       <view class="k63-op-head">
         <view class="k63-op-head-l">
           <view class="k63-op-back" @click="onBack()">‹</view>

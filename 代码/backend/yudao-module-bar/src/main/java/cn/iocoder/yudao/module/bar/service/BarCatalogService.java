@@ -455,9 +455,13 @@ public class BarCatalogService {
             productMapper.update(null, suw);
         }
         if (reqVO.getStatus() != null) {
-            skuMapper.update(null, new LambdaUpdateWrapper<BarProductSkuDO>()
-                    .in(BarProductSkuDO::getProductId, foundIds)
-                    .set(BarProductSkuDO::getStatus, reqVO.getStatus()));
+            // 1.0.10-rc2 P0-3：上下架仅改 bar_product.status，严禁无条件复活曾被单独停用的子规格 SKU；
+            // 仅当恢复上架且该商品已无任何在售 SKU 时，才兜底恢复默认 SKU
+            if (Objects.equals(reqVO.getStatus(), BarProductDO.STATUS_ON_SALE)) {
+                for (Long fid : foundIds) {
+                    ensureAtLeastOneActiveSku(fid);
+                }
+            }
         }
         if (hasCommBatch) {
             Map<Long, BarPerfService.ProductCommSpec> commMap = new LinkedHashMap<>();
@@ -488,11 +492,26 @@ public class BarCatalogService {
         update.setId(id);
         update.setStatus(dbStatus);
         productMapper.updateById(update);
-        skuMapper.update(null, new LambdaUpdateWrapper<BarProductSkuDO>()
-                .eq(BarProductSkuDO::getProductId, id)
-                .set(BarProductSkuDO::getStatus, dbStatus));
         if (dbStatus == BarProductDO.STATUS_ON_SALE) {
+            // 1.0.10-rc2 P0-3：仅当该商品无任何在售 SKU 时兜底启用默认 SKU，绝不复活历史停用低价规格
+            ensureAtLeastOneActiveSku(id);
             soldoutService.setProductManualSoldout(id, false);
+        }
+    }
+
+    private void ensureAtLeastOneActiveSku(Long productId) {
+        if (productId == null) return;
+        List<BarProductSkuDO> skus = skuMapper.selectList(new LambdaQueryWrapperX<BarProductSkuDO>()
+                .eq(BarProductSkuDO::getProductId, productId)
+                .orderByDesc(BarProductSkuDO::getIsDefault)
+                .orderByAsc(BarProductSkuDO::getSort)
+                .orderByAsc(BarProductSkuDO::getId));
+        if (skus.isEmpty()) return;
+        boolean hasActive = skus.stream().anyMatch(s -> !Objects.equals(s.getStatus(), BarProductSkuDO.STATUS_OFF));
+        if (!hasActive) {
+            skuMapper.update(null, new LambdaUpdateWrapper<BarProductSkuDO>()
+                    .eq(BarProductSkuDO::getId, skus.get(0).getId())
+                    .set(BarProductSkuDO::getStatus, BarProductSkuDO.STATUS_ON_SALE));
         }
     }
 

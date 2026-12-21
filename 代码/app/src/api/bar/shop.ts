@@ -330,7 +330,7 @@ export interface MemberPreset {
 }
 export interface MemberCouponItem {
   id: number
-  topupTxnId: number
+  topupTxnId?: number | null
   phoneTail: string
   code: string
   productId: number
@@ -338,14 +338,31 @@ export interface MemberCouponItem {
   quantity: number
   status: number
   expireDate?: string | null
+  templateId?: number | null
+  couponType?: number
+  faceValue?: number
+  validFrom?: string | number | null
+  allowCashier?: boolean
 }
 /** 充值面板上的快捷档位。能经手现金的人可读；店里没存过时后端回默认四档 */
 export const getMemberPresets = () => request<MemberPreset[]>('GET', '/bar/member/presets')
 /** 保存快捷档位（只有店主）：整表替换，1 到 6 档，本金不重复 */
 export const saveMemberPresets = (presets: MemberPreset[]) => request<boolean>('POST', '/bar/member/presets-save', { presets })
-/** 0.9.2 #4 按手机号或后 4 位查询会员名下可用系统商品券 */
-export const getMemberCoupons = (phone: string, all = false) =>
-  request<MemberCouponItem[]>('GET', '/bar/member/coupons', all ? { phone, all: true } : { phone })
+/** 0.9.2 #4 / 1.0.10-rc2 按手机号、cardId 或 topupTxnId 查询会员名下可用系统商品券/代金券 */
+export const getMemberCoupons = (
+  phoneOrOpts: string | { phone?: string; cardId?: number; topupTxnId?: number; all?: boolean },
+  all = false,
+) => {
+  if (typeof phoneOrOpts === 'object' && phoneOrOpts !== null) {
+    const q: Record<string, any> = {}
+    if (phoneOrOpts.phone) q.phone = phoneOrOpts.phone
+    if (phoneOrOpts.cardId) q.cardId = phoneOrOpts.cardId
+    if (phoneOrOpts.topupTxnId) q.topupTxnId = phoneOrOpts.topupTxnId
+    if (phoneOrOpts.all) q.all = true
+    return request<MemberCouponItem[]>('GET', '/bar/member/coupons', q)
+  }
+  return request<MemberCouponItem[]>('GET', '/bar/member/coupons', all ? { phone: phoneOrOpts, all: true } : { phone: phoneOrOpts })
+}
 
 // ---------- 0.6.7 常用签单人白名单 ----------
 export interface CreditSigner { id: number; name: string }

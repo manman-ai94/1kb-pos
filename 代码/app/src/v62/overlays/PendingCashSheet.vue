@@ -63,7 +63,7 @@ function onCancelCall(row: any) {
 <template>
   <view class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
     <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @click="closeOverlay()"></view>
-    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-8 space-y-3.5 k63-td-tall flex flex-col overflow-hidden">
+    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-8 space-y-3.5 k63-td-tall k64-safe-b flex flex-col overflow-hidden">
       <view class="k63-op-head shrink-0">
         <view class="k63-op-head-l">
           <view class="k63-op-back" data-qa="cash-sheet-close" @click="closeOverlay()">‹</view>

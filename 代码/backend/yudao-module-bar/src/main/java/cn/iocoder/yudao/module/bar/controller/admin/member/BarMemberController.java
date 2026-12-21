@@ -76,6 +76,7 @@ public class BarMemberController {
         moduleService.requireMemberReadOrSpend();
         permService.requireCash("看会员卡");
         String p = phone == null ? "" : phone.trim();
+        boolean fromOrder = false;
         if (p.isEmpty() && orderId != null) {
             // 单是按门店查的（别的店的单查不到）；只认登记的完整 11 位号，只留 4 位尾号的不查（尾号会撞人，不能拿来扣卡）
             cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO order = orderService.getOrder(orderId);
@@ -84,8 +85,11 @@ public class BarMemberController {
                 return success(null);
             }
             p = rp;
+            fromOrder = true;
         }
-        return success(toVO(memberService.find(p)));
+        // 1.0.10-rc2 P0-2：非店主通过 orderId 查卡严禁下发 11 位明文手机号，统一脱敏为 ****尾号
+        boolean mask = fromOrder && !permService.current().isOwner();
+        return success(toVO(memberService.find(p), mask));
     }
 
     @GetMapping("/list")
@@ -193,9 +197,22 @@ public class BarMemberController {
     }
 
     @PostMapping("/sms-send")
-    @Operation(summary = "0.7.1 发送 6 位验证码（会员扣卡/取酒通用，体验期回测试码）")
+    @Operation(summary = "0.7.1 发送 6 位验证码（会员扣卡/取酒通用，体验期回测试码；1.0.10-rc2 支持按 cardId 服务端解析手机号防非店主脱敏断链）")
     public CommonResult<SmsSendRespVO> smsSend(@Valid @RequestBody SmsSendReqVO reqVO) {
-        BarSmsCodeService.SendResult r = smsCodeService.send(reqVO.getScene(), reqVO.getPhone());
+        String ph = reqVO.getPhone() == null ? "" : reqVO.getPhone().trim();
+        if (!ph.matches("^1\\d{10}$") && reqVO.getCardId() != null) {
+            moduleService.requireMemberReadOrSpend();
+            permService.requireCash("会员验证码");
+            BarMemberCardDO card = memberService.get(reqVO.getCardId());
+            if (card == null || card.getPhone() == null || !card.getPhone().matches("^1\\d{10}$")) {
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("未找到该会员卡或手机号无效");
+            }
+            ph = card.getPhone();
+        }
+        if (!ph.matches("^1\\d{10}$")) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("请填完整的 11 位手机号");
+        }
+        BarSmsCodeService.SendResult r = smsCodeService.send(reqVO.getScene(), ph);
         SmsSendRespVO vo = new SmsSendRespVO();
         vo.setExpiresIn(r.expiresIn());
         vo.setMockCode(r.mockCode());
@@ -305,13 +322,35 @@ public class BarMemberController {
     }
 
     @GetMapping("/coupons")
-    @Operation(summary = "0.9.2 #4 按完整 11 位手机号查询会员名下可用系统商品券（需收银权限，供桌台「验券」弹窗一键核销）")
+    @Operation(summary = "0.9.2 #4 查询会员名下可用系统商品券/代金券（支持按 phone / cardId / topupTxnId 查询，含 allowCashier 字段）")
     public CommonResult<List<MemberCouponVO>> coupons(
-            @RequestParam("phone") String phone,
+            @RequestParam(value = "phone", required = false) String phone,
+            @RequestParam(value = "cardId", required = false) Long cardId,
+            @RequestParam(value = "topupTxnId", required = false) Long topupTxnId,
             @RequestParam(value = "all", required = false) Boolean all) {
         moduleService.requireMemberReadOrSpend();
         permService.requireCash("查会员商品券");
-        return success(couponService.listByPhone(phone, !Boolean.TRUE.equals(all)).stream().map(c -> {
+        List<cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberCouponDO> rawList;
+        if (topupTxnId != null) {
+            rawList = couponService.listByTopupTxnId(topupTxnId);
+        } else {
+            String ph = phone == null ? "" : phone.trim();
+            if (!ph.matches("^1\\d{10}$") && cardId != null) {
+                BarMemberCardDO card = memberService.get(cardId);
+                ph = card == null || card.getPhone() == null ? "" : card.getPhone().trim();
+            }
+            rawList = ph.isEmpty() ? List.of() : couponService.listByPhone(ph, !Boolean.TRUE.equals(all));
+        }
+        Map<Long, Boolean> allowCashierMap = new HashMap<>();
+        boolean hasTpl = rawList.stream().anyMatch(c -> c.getTemplateId() != null);
+        if (hasTpl) {
+            for (BarCouponTemplateDO t : couponTemplateService.list(false)) {
+                if (t.getId() != null) {
+                    allowCashierMap.put(t.getId(), t.getAllowCashier() == null || t.getAllowCashier());
+                }
+            }
+        }
+        return success(rawList.stream().map(c -> {
             MemberCouponVO vo = new MemberCouponVO();
             vo.setId(c.getId());
             vo.setTopupTxnId(c.getTopupTxnId());
@@ -322,6 +361,7 @@ public class BarMemberController {
             vo.setThresholdAmount(c.getThresholdAmount() == null ? 0 : c.getThresholdAmount());
             vo.setMaxPerTable(c.getMaxPerTable() == null ? 99 : c.getMaxPerTable());
             vo.setValidFrom(c.getValidFrom());
+            vo.setAllowCashier(c.getTemplateId() == null ? Boolean.TRUE : allowCashierMap.getOrDefault(c.getTemplateId(), Boolean.TRUE));
             vo.setUsedDiscountAmount(c.getUsedDiscountAmount() == null ? 0 : c.getUsedDiscountAmount());
             vo.setPhoneTail(c.getPhone() != null && c.getPhone().length() >= 4 ? c.getPhone().substring(c.getPhone().length() - 4) : "");
             vo.setCode(c.getCode());
@@ -524,7 +564,10 @@ public class BarMemberController {
                         x.getDiscountRate() == null ? 100 : x.getDiscountRate(),
                         x.getEnabled() == null || x.getEnabled()))
                 .toList();
-        levelService.save(list);
+        cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> {
+            levelService.save(list);
+            return true;
+        });
         return success(true);
     }
 
@@ -533,7 +576,10 @@ public class BarMemberController {
     @PreAuthorize(BarRoles.OWNER)
     public CommonResult<Boolean> levelDelete(@Valid @RequestBody LevelDeleteVO r) {
         moduleService.require(BarModules.MEMBER);
-        levelService.deleteLevel(r.getLevelCode());
+        cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> {
+            levelService.deleteLevel(r.getLevelCode());
+            return true;
+        });
         return success(true);
     }
 
@@ -769,6 +815,7 @@ public class BarMemberController {
         private Integer thresholdAmount;
         private Integer maxPerTable;
         private LocalDateTime validFrom;
+        private Boolean allowCashier;
         private Integer usedDiscountAmount;
         private String phoneTail;
         private String code;
@@ -851,7 +898,7 @@ public class BarMemberController {
 
     @Data
     public static class SmsSendReqVO {
-        @NotNull(message = "请填手机号")
+        private Long cardId;
         private String phone;
         private String scene;
     }
