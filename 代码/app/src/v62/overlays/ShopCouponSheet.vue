@@ -21,6 +21,10 @@ const productQuery = ref('')
 const validMode = ref<number>(existing.value ? Number(existing.value.validMode || 2) : 2)
 const validStart = ref<string>(existing.value && existing.value.validStart ? String(existing.value.validStart) : '')
 const validEnd = ref<string>(existing.value && existing.value.validEnd ? String(existing.value.validEnd) : '')
+function todayYmd() {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
 const delayValue = ref<string>(existing.value ? String(existing.value.delayValue || 0) : '0')
 const delayUnit = ref<number>(existing.value ? Number(existing.value.delayUnit || 1) : 1)
 const validDays = ref<string>(existing.value ? String(existing.value.validDays || 30) : '30')
@@ -166,8 +170,18 @@ async function toggleEnabled() {
               <view class="as-btn py-2 rounded-xl text-[10.5px] text-center" :class="validMode === 3 ? 'btn-silver' : 'btn-dark text-[#9DA4B8]'" @click="validMode = 3">相对+固定截止</view>
             </view>
             <view v-if="validMode === 1" class="grid grid-cols-2 gap-2">
-              <input :value="validStart" placeholder="开始 YYYY-MM-DD" placeholder-style="color:#6A6E80" class="px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" @input="validStart = val($event)" />
-              <input :value="validEnd" placeholder="结束 YYYY-MM-DD" placeholder-style="color:#6A6E80" class="px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" @input="validEnd = val($event)" />
+              <picker mode="date" :value="validStart || todayYmd()" @change="validStart = val($event)">
+                <view class="px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs flex items-center justify-between" :class="validStart ? 'text-[#F3F4F8]' : 'text-[#6A6E80]'" data-qa="coupon-valid-start-picker">
+                  <text>{{ validStart || '选择开始日期' }}</text>
+                  <text class="text-[10px] text-[#8E95A8]">▾</text>
+                </view>
+              </picker>
+              <picker mode="date" :value="validEnd || validStart || todayYmd()" @change="validEnd = val($event)">
+                <view class="px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs flex items-center justify-between" :class="validEnd ? 'text-[#F3F4F8]' : 'text-[#6A6E80]'" data-qa="coupon-valid-end-picker">
+                  <text>{{ validEnd || '选择结束日期' }}</text>
+                  <text class="text-[10px] text-[#8E95A8]">▾</text>
+                </view>
+              </picker>
             </view>
             <view v-else class="grid grid-cols-3 gap-2">
               <view class="space-y-1">
@@ -184,7 +198,12 @@ async function toggleEnabled() {
               </view>
               <view v-else class="space-y-1">
                 <view class="text-[10px] text-[#7D8498]">截止日期</view>
-                <input :value="validEnd" placeholder="YYYY-MM-DD" placeholder-style="color:#6A6E80" class="w-full px-2.5 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" @input="validEnd = val($event)" />
+                <picker mode="date" :value="validEnd || todayYmd()" @change="validEnd = val($event)">
+                  <view class="w-full px-2.5 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs flex items-center justify-between" :class="validEnd ? 'text-[#F3F4F8]' : 'text-[#6A6E80]'" data-qa="coupon-rel-end-picker">
+                    <text>{{ validEnd || '选日期' }}</text>
+                    <text class="text-[10px] text-[#8E95A8]">▾</text>
+                  </view>
+                </picker>
               </view>
             </view>
           </view>

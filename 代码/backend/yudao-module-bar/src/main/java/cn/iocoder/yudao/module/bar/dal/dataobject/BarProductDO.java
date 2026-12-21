@@ -55,6 +55,8 @@ public class BarProductDO extends BaseDO {
     private String name;
     /** 1.0.5 商品单位（默认同默认规格名） */
     private String unitName;
+    /** 1.0.10 起点数（NULL 或 <=1 表示不限制起点数；仅正常点单校验，赠酒/券/套餐子项跳过） */
+    private Integer minQty;
     /** 英文名，可不填 */
     private String enName;
     /** 图片地址，可不填（首图） */

@@ -161,14 +161,23 @@ function initDefaultRecipes() {
 initDefaultRecipes()
 initComboPicks()
 
-const qtyText = ref<string>(String(Math.max(1, Number(tmp.specQty) || 1)))
+const minOrderQty = computed<number>(() => {
+  const modeNow = state.orderingMode || 'order'
+  if (modeNow !== 'order' || !m.value || m.value.isCombo) return 1
+  const mq = Number(m.value.minQty || 1)
+  return mq > 1 ? mq : 1
+})
+const qtyText = ref<string>(String(Math.max(minOrderQty.value, Number(tmp.specQty) || minOrderQty.value)))
 watch(() => props.menuId, () => {
   heroIdx.value = 0
-  qtyText.value = String(Math.max(1, Number(tmp.specQty) || 1))
+  const floor = minOrderQty.value
+  const initV = Math.max(floor, Number(tmp.specQty) || floor)
+  tmp.specQty = initV
+  qtyText.value = String(initV)
   initDefaultRecipes()
   initComboPicks()
 })
-const qty = computed<number>(() => Math.max(1, Math.min(99, parseInt(qtyText.value, 10) || Number(tmp.specQty) || 1)))
+const qty = computed<number>(() => Math.max(minOrderQty.value, Math.min(99, parseInt(qtyText.value, 10) || Number(tmp.specQty) || minOrderQty.value)))
 
 function isRecipePicked(optId: number) {
   return pickedRecipeIds.value.includes(Number(optId))
@@ -213,7 +222,7 @@ const unitPrice = computed<number>(() => {
 })
 
 function stepQty(d: number) {
-  const next = Math.max(1, Math.min(99, qty.value + d))
+  const next = Math.max(minOrderQty.value, Math.min(99, qty.value + d))
   tmp.specQty = next
   qtyText.value = String(next)
 }
@@ -222,12 +231,12 @@ function onSpecQtyInput(e: any) {
   const raw = String((e && e.detail && e.detail.value) || '').replace(/\D/g, '')
   qtyText.value = raw
   if (raw) {
-    tmp.specQty = Math.max(1, Math.min(99, parseInt(raw, 10) || 1))
+    tmp.specQty = Math.max(minOrderQty.value, Math.min(99, parseInt(raw, 10) || minOrderQty.value))
   }
 }
 
 function onSpecQtyBlur() {
-  const v = Math.max(1, Math.min(99, parseInt(qtyText.value, 10) || 1))
+  const v = Math.max(minOrderQty.value, Math.min(99, parseInt(qtyText.value, 10) || minOrderQty.value))
   tmp.specQty = v
   qtyText.value = String(v)
 }

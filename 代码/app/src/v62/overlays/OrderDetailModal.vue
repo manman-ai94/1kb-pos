@@ -133,7 +133,7 @@ async function confirmRefundAllFinal() {
 <template>
   <view v-if="o" class="absolute inset-0 pointer-events-auto flex flex-col justify-end" data-qa="order-detail-modal">
     <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @touchmove.stop.prevent @click="closeOverlay()"></view>
-    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3.5 flex flex-col overflow-hidden" style="max-height:86vh;">
+    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3.5 k63-td-tall flex flex-col overflow-hidden">
       <!-- 顶部：放大桌台号 + 营销/支付方式/下单人清晰展示 -->
       <view class="flex items-start justify-between gap-2 shrink-0">
         <view class="min-w-0 flex-1 space-y-1.5">
@@ -173,7 +173,7 @@ async function confirmRefundAllFinal() {
         </view>
       </view>
 
-      <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 no-scrollbar" style="min-height:0;max-height:54vh;">
+      <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 no-scrollbar" style="height:0;min-height:0;">
         <view class="space-y-3.5 pb-2">
           <!-- 充值：本单（或这一桌当次）的会员充值，撤销了的灰杠 -->
           <view v-if="tab === 1" class="p-3.5 rounded-2xl card-metal space-y-2 text-xs" data-qa="od-topup-list">

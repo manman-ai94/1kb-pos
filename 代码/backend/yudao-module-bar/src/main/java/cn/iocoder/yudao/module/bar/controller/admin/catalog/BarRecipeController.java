@@ -55,6 +55,14 @@ public class BarRecipeController {
         return success(true);
     }
 
+    @PostMapping("/delete")
+    @Operation(summary = "删除做法组 POST 兼容入口（防小程序/代理层拦截 DELETE）")
+    @PreAuthorize(BarRoles.ADMIN)
+    public CommonResult<Boolean> deleteByPost(@RequestParam("id") Long id) {
+        recipeService.deleteGroup(id);
+        return success(true);
+    }
+
     @PostMapping("/bind-products")
     @Operation(summary = "按做法组批量关联商品")
     @PreAuthorize(BarRoles.ADMIN)
@@ -67,8 +75,9 @@ public class BarRecipeController {
     public CommonResult<List<BarRecipeService.RecipeSalesStatVO>> salesStats(
             @RequestParam(value = "from", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(value = "to", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
-            @RequestParam(value = "paidOnly", required = false) Boolean paidOnly) {
-        return success(recipeService.salesStats(from, to, paidOnly));
+            @RequestParam(value = "paidOnly", required = false) Boolean paidOnly,
+            @RequestParam(value = "days", required = false) Integer days) {
+        return success(recipeService.salesStats(from, to, paidOnly, days));
     }
 
     @Data

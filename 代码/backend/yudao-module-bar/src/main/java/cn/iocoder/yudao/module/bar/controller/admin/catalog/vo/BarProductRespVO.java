@@ -15,6 +15,8 @@ public class BarProductRespVO {
     private String name;
     /** 1.0.5 商品单位 */
     private String unitName;
+    /** 1.0.10 起点数（NULL 或 <=1 表示不限制） */
+    private Integer minQty;
     private String enName;
     private String picUrl;
     /** 1.0.5 多图数组 */

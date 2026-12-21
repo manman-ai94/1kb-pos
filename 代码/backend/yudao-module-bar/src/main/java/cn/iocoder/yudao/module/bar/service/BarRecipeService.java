@@ -53,6 +53,8 @@ public class BarRecipeService {
     @Resource
     private BarBizDayService bizDayService;
     @Resource
+    private BarShiftMapper shiftMapper;
+    @Resource
     private BarPermService permService;
 
     // ==================== 1. 查询（0 N+1） ====================
@@ -459,17 +461,29 @@ public class BarRecipeService {
     // ==================== 4. 做法加价销量统计（1A：按快照聚合，绝不污染商品库） ====================
 
     public List<RecipeSalesStatVO> salesStats(LocalDate from, LocalDate to, Boolean paidOnly) {
+        return salesStats(from, to, paidOnly, null);
+    }
+
+    public List<RecipeSalesStatVO> salesStats(LocalDate from, LocalDate to, Boolean paidOnly, Integer days) {
         permService.requireSeeSales();
-        LocalDate today = bizDayService.today();
-        LocalDate start = from == null ? today : from;
-        LocalDate end = to == null ? start : to;
+        LocalDate anchor = resolveActiveBizDate();
+        LocalDate start;
+        LocalDate end;
+        if (from == null && to == null && days != null && days >= 1) {
+            int span = Math.min(days, MAX_STATS_DAYS);
+            end = anchor;
+            start = anchor.minusDays(span - 1L);
+        } else {
+            start = from == null ? anchor : from;
+            end = to == null ? start : to;
+        }
         if (end.isBefore(start) || ChronoUnit.DAYS.between(start, end) > MAX_STATS_DAYS) {
             throw invalidParamException("统计日期范围最多 " + MAX_STATS_DAYS + " 天");
         }
+        // 同时兼容「已出票（made=true）」与「已收款结清但尚未清台/补单」批次，排除未付待撤与已撤批次
         List<BarOrderBatchDO> batches = batchMapper.selectList(new LambdaQueryWrapperX<BarOrderBatchDO>()
                 .ge(BarOrderBatchDO::getBizDate, start)
                 .le(BarOrderBatchDO::getBizDate, end)
-                .eq(BarOrderBatchDO::getMade, true)
                 .eq(BarOrderBatchDO::getPrepayPending, false)
                 .eq(BarOrderBatchDO::getPrepayCanceled, false));
         if (batches.isEmpty()) {
@@ -534,6 +548,18 @@ public class BarRecipeService {
                 .sorted(Comparator.comparingLong(RecipeSalesStatVO::getSalesAmount).reversed()
                         .thenComparing(Comparator.comparingLong(RecipeSalesStatVO::getSalesQty).reversed()))
                 .toList();
+    }
+
+    /** 对齐收银台/看板营业日：当前有进行中班次时以其 bizDate 为基准，避免跨自然日未交班查不到本班销量 */
+    private LocalDate resolveActiveBizDate() {
+        BarShiftDO open = shiftMapper.selectOne(new LambdaQueryWrapperX<BarShiftDO>()
+                .eq(BarShiftDO::getStatus, BarShiftDO.STATUS_OPEN)
+                .orderByDesc(BarShiftDO::getId)
+                .last("LIMIT 1"));
+        if (open != null && open.getBizDate() != null) {
+            return open.getBizDate();
+        }
+        return bizDayService.today();
     }
 
     // ==================== 内部校验与工具 ====================

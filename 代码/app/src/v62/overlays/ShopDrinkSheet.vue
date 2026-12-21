@@ -116,12 +116,17 @@ function initPhotos(): PhotoItem[] {
 const name = ref<string>(m.value ? m.value.name : '')
 const catId = ref<number>(m.value ? m.value.catId : cats.value.length ? cats.value[0].id : 0)
 const skus = ref<SkuRow[]>(initSkus())
+const minQty = ref<string>(m.value && m.value.minQty != null && Number(m.value.minQty) > 1 ? String(m.value.minQty) : '')
 const photos = ref<PhotoItem[]>(initPhotos())
 const uploadingPhoto = ref(false)
 const stationId = ref<number>(m.value ? (m.value.stationId || 1) : 1)
-// Boss 拍板 2A：新建商品默认「不可存（0）」，天数默认空（跟随门店默认 90 天）
-const storagePolicy = ref<number>(m.value ? Number(m.value.storagePolicy || 0) : 0)
-const storageDays = ref<string>(m.value && m.value.storageDays != null ? String(m.value.storageDays) : '')
+// 1.0.10 今日-4：新增单品默认「全部可存（2）」，存放期默认 30 天（不改动已存老商品）
+const storagePolicy = ref<number>(m.value ? Number(m.value.storagePolicy || 0) : (isCombo.value ? 0 : 2))
+const storageDays = ref<string>(
+  m.value
+    ? (m.value.storageDays != null ? String(m.value.storageDays) : '')
+    : (isCombo.value ? '' : '30'),
+)
 
 // 1.0.5 Batch 4B：商品套餐明细（固定商品组 + 换品组）
 function initComboGroups(): ComboGroupDraft[] {
@@ -147,13 +152,22 @@ function initComboGroups(): ComboGroupDraft[] {
 const comboGroups = ref<ComboGroupDraft[]>(initComboGroups())
 const pickerGroupIdx = ref<number | null>(null)
 const pickerSearch = ref<string>('')
+const pickerCatId = ref<number>(0)
+const pickerCats = computed<any[]>(() => {
+  const used = new Set<number>(singleProducts.value.map((p: any) => Number(p.catId || 0)))
+  return cats.value.filter((c: any) => used.has(Number(c.id)))
+})
 const filteredSingles = computed<any[]>(() => {
   const kw = pickerSearch.value.trim().toLowerCase()
-  if (!kw) return singleProducts.value
-  return singleProducts.value.filter((p: any) =>
-    String(p.name || '').toLowerCase().includes(kw) || String(p.cat || '').toLowerCase().includes(kw),
-  )
+  return singleProducts.value.filter((p: any) => {
+    if (pickerCatId.value > 0 && Number(p.catId || 0) !== pickerCatId.value) return false
+    if (!kw) return true
+    return String(p.name || '').toLowerCase().includes(kw) || String(p.cat || '').toLowerCase().includes(kw)
+  })
 })
+const currentPickerGroup = computed<ComboGroupDraft | null>(() =>
+  pickerGroupIdx.value != null && comboGroups.value[pickerGroupIdx.value] ? comboGroups.value[pickerGroupIdx.value] : null,
+)
 
 function addFixedItemAction() {
   let idx = comboGroups.value.findIndex((g) => g.groupType === 1)
@@ -168,6 +182,7 @@ function addFixedItemAction() {
     idx = 0
   }
   pickerSearch.value = ''
+  pickerCatId.value = 0
   pickerGroupIdx.value = idx
 }
 
@@ -198,9 +213,13 @@ async function confirmQuickCreateCat() {
   }
 }
 
+const SWAP_DEFAULT_NAMES = ['饮料', '小吃', '啤酒']
+
 function addSwapGroupAction() {
+  const existingNames = new Set(comboGroups.value.filter((g) => g.groupType === 2).map((g) => g.name.trim()))
   const swapCnt = comboGroups.value.filter((g) => g.groupType === 2).length + 1
-  swapNameDraft.value = `换品组 ${swapCnt}`
+  const preset = SWAP_DEFAULT_NAMES.find((n) => !existingNames.has(n))
+  swapNameDraft.value = preset || `换品组 ${swapCnt}`
   swapNameOpen.value = true
 }
 
@@ -217,7 +236,52 @@ function confirmNewSwapGroup() {
   })
   swapNameOpen.value = false
   pickerSearch.value = ''
+  pickerCatId.value = 0
   pickerGroupIdx.value = comboGroups.value.length - 1
+}
+
+function toggleSwapPickerItem(p: any, sku?: any) {
+  const gIdx = pickerGroupIdx.value
+  if (gIdx == null || !comboGroups.value[gIdx]) return
+  const g = comboGroups.value[gIdx]
+  const targetSku = sku || (Array.isArray(p.skus) && (p.skus.find((s: any) => s.isDefault) || p.skus[0])) || null
+  const skuId = targetSku && targetSku.id ? Number(targetSku.id) : undefined
+  const skuName = targetSku && targetSku.name ? String(targetSku.name) : String(p.unitName || '份')
+  const existIdx = g.items.findIndex((it) => it.productId === Number(p.id) && Number(it.skuId || 0) === Number(skuId || 0))
+  if (existIdx >= 0) {
+    g.items.splice(existIdx, 1)
+    if (g.items.length > 0 && g.items.every((it) => it.qty <= 0)) {
+      g.items[0].qty = 1
+      g.pickQty = 1
+    }
+    return
+  }
+  const isFirst = g.items.length === 0
+  g.items.push({
+    uid: 'ci-new-' + Date.now() + '-' + g.items.length,
+    productId: Number(p.id),
+    skuId,
+    productName: String(p.name || ''),
+    skuName,
+    memberPayPolicy: Number(p.memberPayPolicy || 0),
+    qty: isFirst ? 1 : 0,
+  })
+  if (isFirst) {
+    g.pickQty = 1
+  }
+}
+
+function closeComboPicker() {
+  const g = currentPickerGroup.value
+  if (g && g.groupType === 2 && g.items.length > 0) {
+    // 1.0.10 今日-3a + Helium P1-1：仅当全为 0 时兜底首个为 1 份，绝不静默改写已有默认配比与 pickQty
+    const sum = g.items.reduce((s, it) => s + (Number(it.qty) || 0), 0)
+    if (sum <= 0) {
+      g.items[0].qty = 1
+      g.pickQty = 1
+    }
+  }
+  pickerGroupIdx.value = null
 }
 
 function pickerItemQty(p: any, sku?: any): number {
@@ -273,6 +337,7 @@ function stepPickerItem(p: any, sku: any, d: number) {
 
 function openPickerForGroup(idx: number) {
   pickerSearch.value = ''
+  pickerCatId.value = 0
   pickerGroupIdx.value = idx
 }
 
@@ -624,6 +689,7 @@ async function save() {
     productType: isCombo.value ? 1 : 0,
     name: name.value,
     catId: catId.value,
+    minQty: isCombo.value ? '' : minQty.value,
     picUrls: keptUrls,
     photoIds: newPhotoIds,
     skus: isCombo.value
@@ -689,7 +755,7 @@ async function save() {
 
       <scroll-view scroll-y enhanced :show-scrollbar="false" class="sds-scroll no-scrollbar">
         <view class="sds-body">
-          <!-- 1. 名称（必填） + 1.0.9 #4 上架状态放最上方商品名称右上角 -->
+          <!-- 1. 名称（必填）+ 商品图片放右侧紧凑排列 + 上架状态在右上角 -->
           <view class="sds-block">
             <view class="flex items-center justify-between gap-2">
               <view class="sds-lbl">{{ isCombo ? '套餐名称' : '商品名称' }} <text class="sds-req">*</text></view>
@@ -699,19 +765,43 @@ async function save() {
                 <view class="as-btn sds-mini-tag" :class="statusVal === 2 ? 'sds-mini-tag-red' : ''" @click="statusVal = 2; statusTouched = true">下架</view>
               </view>
             </view>
-            <input
-              type="text"
-              :value="name"
-              :maxlength="64"
-              :placeholder="isCombo ? '如 麦卡伦12年洋酒套餐 / 微醺双人套' : '如 伯爵茶酸酒 / 麦卡伦12年'"
-              placeholder-style="color:#6A6E80"
-              class="sds-inp"
-              data-qa="shop-drink-name"
-              @input="name = val($event)"
-            />
+            <view class="flex items-center gap-2">
+              <input
+                type="text"
+                :value="name"
+                :maxlength="64"
+                :placeholder="isCombo ? '如 麦卡伦12年洋酒套餐 / 微醺双人套' : '如 伯爵茶酸酒 / 麦卡伦12年'"
+                placeholder-style="color:#6A6E80"
+                class="sds-inp flex-1"
+                data-qa="shop-drink-name"
+                @input="name = val($event)"
+              />
+              <view v-if="photos.length" class="sds-photo-item shrink-0" style="width:42px;height:42px;" data-qa="shop-drink-photo-add" @click="onPickPhoto()">
+                <image :src="photos[0].preview" mode="aspectFill" class="sds-photo-img" />
+                <view class="sds-photo-del" @click.stop="removePhoto(0)">✕</view>
+              </view>
+              <view v-else class="sds-photo-add shrink-0" style="width:42px;height:42px;" data-qa="shop-drink-photo-add" @click="onPickPhoto()">
+                <text class="text-xs text-[#8E95A8]">{{ uploadingPhoto ? '…' : '+' }}</text>
+                <text class="text-[9px] text-[#6A6E80]">图片</text>
+              </view>
+            </view>
+            <view v-if="photos.length > 1" class="flex items-center gap-1.5 flex-wrap pt-1">
+              <view v-for="(ph, idx) in photos" :key="ph.key" class="sds-photo-item" style="width:48px;height:48px;">
+                <image :src="ph.preview" mode="aspectFill" class="sds-photo-img" />
+                <view class="sds-photo-del" @click="removePhoto(idx)">✕</view>
+                <view v-if="idx === 0" class="sds-photo-cover">首图</view>
+              </view>
+              <view v-if="photos.length < 6" class="sds-photo-add" style="width:48px;height:48px;" @click="onPickPhoto()">
+                <text class="text-sm text-[#8E95A8]">{{ uploadingPhoto ? '…' : '+' }}</text>
+                <text class="text-[9px] text-[#6A6E80]">{{ photos.length }}/6</text>
+              </view>
+            </view>
+            <view v-else-if="photos.length === 1" class="flex items-center justify-end pt-1">
+              <text class="text-[10px] text-[#8E95A8]" @click="onPickPhoto()">+ 继续传图（1/6）</text>
+            </view>
           </view>
 
-          <!-- 2. 分类（必填）：1.0.9 #2 改为可筛选下拉框 + 随手新增分类 -->
+          <!-- 2. 分类（必填）：1.0.10 今日-2 下拉直接点选，无需输入关键字 + 随手新增分类 -->
           <view class="sds-block">
             <view class="flex items-center justify-between gap-2">
               <view class="sds-lbl">{{ isCombo ? '套餐分类' : '商品分类' }} <text class="sds-req">*</text></view>
@@ -734,28 +824,20 @@ async function save() {
             </view>
             <view class="sds-inp flex items-center justify-between" data-qa="shop-drink-cat-trigger" @click="catDropOpen = !catDropOpen">
               <text class="text-xs truncate" :class="catId ? 'text-[#F4F6FA]' : 'text-[#6A6E80]'">{{ selectedCatName }}</text>
-              <text class="text-[11px] text-[#8E95A8] shrink-0">{{ catDropOpen ? '收起 ▴' : '筛选 ▾' }}</text>
+              <text class="text-[11px] text-[#8E95A8] shrink-0">{{ catDropOpen ? '收起 ▴' : '选择 ▾' }}</text>
             </view>
-            <view v-if="catDropOpen" class="sds-sku-card space-y-2" data-qa="shop-drink-cat-panel">
-              <input
-                type="text"
-                :value="catFilterKw"
-                placeholder="输入关键字筛选分类..."
-                placeholder-style="color:#6A6E80"
-                class="sds-inp-sm w-full"
-                @input="catFilterKw = val($event)"
-              />
-              <view class="no-scrollbar" style="max-height:132px;overflow-y:auto;">
+            <view v-if="catDropOpen" class="sds-sku-card" data-qa="shop-drink-cat-panel">
+              <view class="no-scrollbar" style="max-height:140px;overflow-y:auto;">
                 <view class="flex flex-wrap gap-1.5">
                   <view
-                    v-for="c in filteredCats"
+                    v-for="c in cats"
                     :key="c.id"
                     class="as-btn sds-chip"
                     :class="c.id === catId ? 'sds-chip-on' : ''"
                     :data-qa="'shop-drink-cat-' + c.id"
                     @click="catId = c.id; catDropOpen = false"
                   >{{ c.name }}</view>
-                  <view v-if="!filteredCats.length" class="text-[11px] text-[#6A6E80] py-1">未找到匹配分类，可点右上角「+ 添加分类」</view>
+                  <view v-if="!cats.length" class="text-[11px] text-[#6A6E80] py-1">暂无分类，请点右上角「+ 添加分类」</view>
                 </view>
               </view>
             </view>
@@ -968,24 +1050,33 @@ async function save() {
                 </view>
               </view>
             </view>
+            <!-- 1.0.10 今日-3b：起点数填数放商品规格与售价处（留空不限） -->
+            <view class="flex items-center gap-2 pt-1.5">
+              <text class="text-[11px] text-[#8E95A8] shrink-0">起点数</text>
+              <input
+                type="number"
+                :value="minQty"
+                :maxlength="3"
+                placeholder="不填则不限制起点数（如填 6 表示 6 份起售）"
+                placeholder-style="color:#6A6E80"
+                class="sds-inp-sm font-mono-num flex-1"
+                data-qa="shop-drink-min-qty"
+                @input="minQty = val($event).replace(/\D/g, '')"
+              />
+            </view>
           </view>
 
-          <!-- 4. 商品图片（建议 128x128，最多 6 张） -->
-          <view class="sds-block">
-            <view class="flex items-center justify-between">
-              <view class="sds-lbl">商品图片</view>
-              <text class="text-[10px] text-[#6A6E80]">建议 128×128 · 最多 6 张</text>
-            </view>
-            <view class="flex items-center gap-2 flex-wrap">
-              <view v-for="(ph, idx) in photos" :key="ph.key" class="sds-photo-item">
-                <image :src="ph.preview" mode="aspectFill" class="sds-photo-img" />
-                <view class="sds-photo-del" @click="removePhoto(idx)">✕</view>
-                <view v-if="idx === 0" class="sds-photo-cover">首图</view>
-              </view>
-              <view v-if="photos.length < 6" class="sds-photo-add" data-qa="shop-drink-photo-add" @click="onPickPhoto()">
-                <text class="text-base text-[#8E95A8]">{{ uploadingPhoto ? '…' : '+' }}</text>
-                <text class="text-[9.5px] text-[#6A6E80] mt-0.5">{{ uploadingPhoto ? '上传中' : '传图' }}</text>
-              </view>
+          <!-- 4. 关联做法组（1.0.10 今日-3b：直接放在售价和规格下面） -->
+          <view v-if="!isCombo && allRecipeGroups.length" class="sds-block" data-qa="shop-drink-recipes-block">
+            <view class="sds-lbl">关联做法组（点单可选冰度 / 甜度 / 加料）</view>
+            <view class="flex items-center gap-1.5 flex-wrap">
+              <view
+                v-for="rg in allRecipeGroups"
+                :key="rg.id"
+                class="as-btn sds-mini-tag"
+                :class="recipeGroupIds.includes(Number(rg.id)) ? 'sds-mini-tag-on' : ''"
+                @click="toggleRecipeGroup(Number(rg.id))"
+              >{{ rg.name }}{{ rg.required ? '·必选' : '' }}</view>
             </view>
           </view>
 
@@ -1004,9 +1095,9 @@ async function save() {
             </view>
           </view>
 
-          <!-- 6. 存酒类型（默认不可存，按 2A 拍板反转；套餐父行不存酒，由子单品决定） -->
+          <!-- 6. 存酒类型（1.0.10 今日-4：新增单品默认全部可存 + 30天；套餐父行不存酒） -->
           <view v-if="!isCombo" class="sds-block">
-            <view class="sds-lbl">存酒类型（默认不可存）</view>
+            <view class="sds-lbl">存酒类型（新增默认全部可存 · 30天）</view>
             <view class="grid grid-cols-3 gap-2">
               <view
                 v-for="sp in STORAGE_OPTS"
@@ -1055,18 +1146,6 @@ async function save() {
                   <view class="text-[10px] text-[#7D8498]">关闭后仅店员可点，客人桌码不可见</view>
                 </view>
                 <view class="as-btn sds-tog" :class="allowQrOrder ? 'sds-tog-on' : ''" data-qa="shop-drink-allow-qr" @click="allowQrOrder = !allowQrOrder">{{ allowQrOrder ? '开启' : '关闭' }}</view>
-              </view>
-              <view v-if="!isCombo && allRecipeGroups.length" class="space-y-1.5">
-                <view class="sds-lbl">关联做法组（点单可选冰度 / 甜度 / 加料）</view>
-                <view class="flex items-center gap-1.5 flex-wrap">
-                  <view
-                    v-for="rg in allRecipeGroups"
-                    :key="rg.id"
-                    class="as-btn sds-mini-tag"
-                    :class="recipeGroupIds.includes(Number(rg.id)) ? 'sds-mini-tag-on' : ''"
-                    @click="toggleRecipeGroup(Number(rg.id))"
-                  >{{ rg.name }}{{ rg.required ? '·必选' : '' }}</view>
-                </view>
               </view>
               <view class="space-y-1">
                 <view class="sds-lbl">商品简介（点单页展示 1 行）</view>
@@ -1226,66 +1305,102 @@ async function save() {
       </view>
     </view>
 
-    <!-- 套餐单品选择器子抽屉（仅展示 productType=0 单品，彻底防套餐嵌套；1.0.9 #1 统一 - 数量 + 步进勾选，定高 78vh） -->
+    <!-- 套餐单品选择器子抽屉（1.0.10 今日-2/3a：左边竖列分类；固定商品用 - 数量 +，换品组用「加入」按钮，定高 84vh） -->
     <view v-if="pickerGroupIdx != null" class="absolute inset-0 flex flex-col justify-end" style="z-index:80;">
-      <view class="absolute inset-0 bg-black/75" @touchmove.stop.prevent @click="pickerGroupIdx = null"></view>
-      <view class="relative sheet-up sds-sheet" style="height:78vh;" data-qa="shop-combo-picker">
+      <view class="absolute inset-0 bg-black/75" @touchmove.stop.prevent @click="closeComboPicker()"></view>
+      <view class="relative sheet-up sds-sheet" data-qa="shop-combo-picker">
         <view class="sds-head">
           <view class="min-w-0 flex-1">
             <view class="text-sm font-semibold text-[#F4F6FA] truncate">
-              选择单品 · {{ comboGroups[pickerGroupIdx] ? comboGroups[pickerGroupIdx].name : '' }}
+              选择单品 · {{ currentPickerGroup ? currentPickerGroup.name : '' }}
             </view>
-            <view class="text-[10px] text-[#7D8498] mt-0.5">使用 − 数量 + 勾选商品，选好点右上角完成</view>
+            <view class="text-[10px] text-[#7D8498] mt-0.5">
+              {{ currentPickerGroup && currentPickerGroup.groupType === 2 ? '点「加入」选换品，首个默认 1 份其余为 0，选好点完成' : '使用 − 数量 + 勾选固定商品，选好点右上角完成' }}
+            </view>
           </view>
-          <view class="as-btn sds-mini-tag sds-mini-tag-on shrink-0" @click="pickerGroupIdx = null">完成</view>
+          <view class="as-btn sds-mini-tag sds-mini-tag-on shrink-0" @click="closeComboPicker()">完成</view>
         </view>
-        <view class="px-[18px] pt-2.5 pb-1 shrink-0">
+        <view class="px-[18px] pt-2 pb-2 shrink-0">
           <input
             type="text"
             :value="pickerSearch"
-            placeholder="搜索单品名或分类..."
+            placeholder="搜索单品名..."
             placeholder-style="color:#6A6E80"
             class="sds-inp-sm w-full"
             @input="pickerSearch = val($event)"
           />
         </view>
-        <scroll-view scroll-y enhanced :show-scrollbar="false" class="sds-scroll no-scrollbar">
-          <view class="px-[18px] py-2 space-y-2 pb-6 k64-safe-b">
-            <view v-if="!filteredSingles.length" class="text-center text-xs text-[#7D8498] py-8">没有可选单品，请先上架普通单品</view>
-            <view v-for="p in filteredSingles" :key="p.id" class="sds-sku-card">
-              <view class="flex items-center justify-between gap-2">
-                <view class="min-w-0 flex-1">
-                  <view class="flex items-center gap-1.5 flex-wrap">
-                    <text class="text-xs font-medium text-[#F4F6FA] truncate">{{ p.name }}</text>
-                    <text v-if="p.off" class="sds-mini-tag">已下架</text>
-                    <text v-else-if="p.soldOut" class="sds-mini-tag sds-mini-tag-red">已沽清</text>
+        <view class="flex-1 flex overflow-hidden" style="height:0;min-height:0;">
+          <!-- 左列竖排分类 -->
+          <scroll-view scroll-y enhanced :show-scrollbar="false" class="no-scrollbar shrink-0" style="width:76px;height:100%;border-right:1px solid rgba(255,255,255,0.07);padding:4px 6px 16px 10px;">
+            <view class="space-y-1">
+              <view
+                class="px-1.5 py-2 rounded-lg text-[11px] truncate text-center"
+                :class="pickerCatId === 0 ? 'btn-silver font-semibold' : 'text-[#9DA4B8]'"
+                @click="pickerCatId = 0"
+              >全部</view>
+              <view
+                v-for="c in pickerCats"
+                :key="'pc-' + c.id"
+                class="px-1.5 py-2 rounded-lg text-[11px] truncate text-center"
+                :class="pickerCatId === c.id ? 'btn-silver font-semibold' : 'text-[#9DA4B8]'"
+                @click="pickerCatId = c.id"
+              >{{ c.name }}</view>
+            </view>
+          </scroll-view>
+          <!-- 右列单品列表 -->
+          <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 no-scrollbar" style="height:100%;min-width:0;">
+            <view class="px-3 py-1.5 space-y-2 pb-6 k64-safe-b">
+              <view v-if="!filteredSingles.length" class="text-center text-xs text-[#7D8498] py-8">没有可选单品，请先上架普通单品</view>
+              <view v-for="p in filteredSingles" :key="p.id" class="sds-sku-card">
+                <view class="flex items-center justify-between gap-2">
+                  <view class="min-w-0 flex-1">
+                    <view class="flex items-center gap-1.5 flex-wrap">
+                      <text class="text-xs font-medium text-[#F4F6FA] truncate">{{ p.name }}</text>
+                      <text v-if="p.off" class="sds-mini-tag">已下架</text>
+                      <text v-else-if="p.soldOut" class="sds-mini-tag sds-mini-tag-red">已沽清</text>
+                    </view>
+                    <view class="text-[10px] text-[#7D8498]">{{ p.cat }} · ¥{{ p.price }}</view>
                   </view>
-                  <view class="text-[10px] text-[#7D8498]">{{ p.cat }} · ¥{{ p.price }}</view>
+                  <template v-if="!p.skus || p.skus.length <= 1">
+                    <view
+                      v-if="currentPickerGroup && currentPickerGroup.groupType === 2"
+                      class="as-btn px-3 py-1 rounded-full text-[11px] shrink-0"
+                      :class="pickerItemInGroup(p, null) ? 'btn-silver font-semibold' : 'btn-dark text-[#CFD6E6]'"
+                      @click="toggleSwapPickerItem(p, null)"
+                    >{{ pickerItemInGroup(p, null) ? '已加入' : '加入' }}</view>
+                    <view v-else class="flex items-center gap-1.5 shrink-0">
+                      <view class="sds-step-btn" @click="stepPickerItem(p, null, -1)">−</view>
+                      <text class="font-mono-num text-xs w-5 text-center" :class="pickerItemInGroup(p, null) ? 'text-white font-semibold' : 'text-[#6A6E80]'">{{ pickerItemQty(p, null) }}</text>
+                      <view class="sds-step-btn" @click="stepPickerItem(p, null, 1)">+</view>
+                    </view>
+                  </template>
                 </view>
-                <view v-if="!p.skus || p.skus.length <= 1" class="flex items-center gap-1.5 shrink-0">
-                  <view class="sds-step-btn" @click="stepPickerItem(p, null, -1)">−</view>
-                  <text class="font-mono-num text-xs w-5 text-center" :class="pickerItemInGroup(p, null) ? 'text-white font-semibold' : 'text-[#6A6E80]'">{{ pickerItemQty(p, null) }}</text>
-                  <view class="sds-step-btn" @click="stepPickerItem(p, null, 1)">+</view>
-                </view>
-              </view>
-              <view v-if="p.skus && p.skus.length > 1" class="space-y-1.5 pt-2">
-                <view
-                  v-for="sk in p.skus"
-                  :key="sk.id || sk.name"
-                  class="flex items-center justify-between gap-2 px-2 py-1 rounded-lg"
-                  style="background:rgba(255,255,255,0.03);"
-                >
-                  <text class="text-[11px] text-[#CFD6E6] truncate">{{ sk.name }} · ¥{{ sk.price }}{{ sk.soldOut ? '·沽清' : '' }}</text>
-                  <view class="flex items-center gap-1.5 shrink-0">
-                    <view class="sds-step-btn" @click="stepPickerItem(p, sk, -1)">−</view>
-                    <text class="font-mono-num text-xs w-5 text-center" :class="pickerItemInGroup(p, sk) ? 'text-white font-semibold' : 'text-[#6A6E80]'">{{ pickerItemQty(p, sk) }}</text>
-                    <view class="sds-step-btn" @click="stepPickerItem(p, sk, 1)">+</view>
+                <view v-if="p.skus && p.skus.length > 1" class="space-y-1.5 pt-2">
+                  <view
+                    v-for="sk in p.skus"
+                    :key="sk.id || sk.name"
+                    class="flex items-center justify-between gap-2 px-2 py-1 rounded-lg"
+                    style="background:rgba(255,255,255,0.03);"
+                  >
+                    <text class="text-[11px] text-[#CFD6E6] truncate">{{ sk.name }} · ¥{{ sk.price }}{{ sk.soldOut ? '·沽清' : '' }}</text>
+                    <view
+                      v-if="currentPickerGroup && currentPickerGroup.groupType === 2"
+                      class="as-btn px-2.5 py-0.5 rounded-full text-[10.5px] shrink-0"
+                      :class="pickerItemInGroup(p, sk) ? 'btn-silver font-semibold' : 'btn-dark text-[#CFD6E6]'"
+                      @click="toggleSwapPickerItem(p, sk)"
+                    >{{ pickerItemInGroup(p, sk) ? '已加入' : '加入' }}</view>
+                    <view v-else class="flex items-center gap-1.5 shrink-0">
+                      <view class="sds-step-btn" @click="stepPickerItem(p, sk, -1)">−</view>
+                      <text class="font-mono-num text-xs w-5 text-center" :class="pickerItemInGroup(p, sk) ? 'text-white font-semibold' : 'text-[#6A6E80]'">{{ pickerItemQty(p, sk) }}</text>
+                      <view class="sds-step-btn" @click="stepPickerItem(p, sk, 1)">+</view>
+                    </view>
                   </view>
                 </view>
               </view>
             </view>
-          </view>
-        </scroll-view>
+          </scroll-view>
+        </view>
       </view>
     </view>
   </view>
@@ -1433,8 +1548,9 @@ async function save() {
   background: #08080C;
 }
 .sds-photo-img {
-  width: 58px;
-  height: 58px;
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 .sds-photo-del {
   position: absolute;

@@ -21,6 +21,12 @@ public class BarProductSaveReqVO {
     /** 1.0.5 商品单位（默认同默认规格名） */
     @Size(max = 32, message = "单位最多 32 个字")
     private String unitName;
+    /** 1.0.10 起点数（NULL 或 <=1 表示不限制；2~99 限制正常点单最低份数） */
+    @Min(value = 1, message = "起点数至少为 1")
+    @Max(value = 99, message = "起点数最多 99")
+    private Integer minQty;
+    /** 修改时显式清空起点数（恢复不限制） */
+    private Boolean clearMinQty;
     @Size(max = 64, message = "英文名最多 64 个字符")
     private String enName;
     @Size(max = 512, message = "图片地址太长")

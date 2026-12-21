@@ -1444,10 +1444,16 @@ public class BarOrderService {
         int amount = 0;
         int setAmount = 0;
         int count = 0;
+        Map<Long, Integer> batchQtyByProduct = new HashMap<>();
+        for (PlaceItem item : items) {
+            if (item.getProductId() != null && item.getGrouponId() == null) {
+                batchQtyByProduct.merge(item.getProductId(), Math.max(0, item.getQuantity() == null ? 0 : item.getQuantity()), Integer::sum);
+            }
+        }
         for (PlaceItem item : items) {
             Entry entry = item.getGrouponId() != null
                     ? setEntry(item, target, owner, products)
-                    : productOrComboEntry(item, target, owner, selfOrder, allowNonSellable);
+                    : productOrComboEntry(item, target, owner, selfOrder, allowNonSellable, backfill, batchQtyByProduct);
             // 6.2 挂起：先下单、晚点再叫吧台做（团购套餐不挂）；0.9.6 #4 先付后出票未结批次单点/店内套餐默认挂起待付清出票
             if ((Boolean.TRUE.equals(item.getHold()) || (prepay && !backfill)) && !entry.isSet()) {
                 entry.row().setHeld(true);
@@ -1674,11 +1680,30 @@ public class BarOrderService {
     }
 
     /** 1.0.5 Batch 4B：普通单品返回单行；店内商品套餐（productType=1）展开为 kind=0+isCombo=true 父行与 kind=2 子杯 */
-    private Entry productOrComboEntry(PlaceItem item, Long orderId, Long userId, boolean selfOrder, boolean allowNonSellable) {
+    private Entry productOrComboEntry(PlaceItem item, Long orderId, Long userId, boolean selfOrder, boolean allowNonSellable,
+                                      boolean backfill, Map<Long, Integer> batchQtyByProduct) {
         NormalPreview np = previewNormalItem(item, selfOrder, allowNonSellable);
         BarProductDO product = np.product();
         BarProductSkuDO pickedSku = np.sku();
         boolean isCombo = Objects.equals(product.getProductType(), BarProductDO.TYPE_COMBO);
+        // 1.0.10 今日-3b + Helium P1-3：单品起点数校验（仅正常点单生效，赠酒/商品券/补单/套餐子项跳过；整单已点未退份数+本轮达标即放行，保住「+1再来一杯」）
+        if (!isCombo && !allowNonSellable && !backfill && product.getMinQty() != null && product.getMinQty() > 1) {
+            int orderedQty = batchQtyByProduct != null ? batchQtyByProduct.getOrDefault(product.getId(), item.getQuantity()) : item.getQuantity();
+            if (orderedQty < product.getMinQty()) {
+                int existingQty = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                                .eq(BarOrderItemDO::getOrderId, orderId)
+                                .eq(BarOrderItemDO::getProductId, product.getId())
+                                .eq(BarOrderItemDO::getKind, BarOrderItemDO.KIND_NORMAL))
+                        .stream()
+                        .mapToInt(it -> Math.max(0, (it.getQuantity() == null ? 0 : it.getQuantity())
+                                - (it.getVoidQuantity() == null ? 0 : it.getVoidQuantity())))
+                        .sum();
+                if (orderedQty + existingQty < product.getMinQty()) {
+                    throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil
+                            .invalidParamException(product.getName() + " 最低 " + product.getMinQty() + " 份起售");
+                }
+            }
+        }
         BarComboService.ResolvedCombo resolved = isCombo
                 ? comboService.resolveOrderCombo(product, item.getQuantity(), item.getComboPicks(), selfOrder)
                 : null;

@@ -125,6 +125,7 @@ public class BarCatalogService {
         product.setMemberPayPolicy(reqVO.getMemberPayPolicy() != null ? reqVO.getMemberPayPolicy() : BarProductDO.MEMBER_PAY_ALL);
         product.setIntro(StrUtil.trimToNull(reqVO.getIntro()));
         product.setUnitName(StrUtil.trimToNull(reqVO.getUnitName()));
+        product.setMinQty(!isCombo && reqVO.getMinQty() != null && reqVO.getMinQty() > 1 ? reqVO.getMinQty() : null);
 
         List<String> keptUrls = sanitizeInputUrls(reqVO.getPicUrls(), reqVO.getPicUrl(), Set.of());
         int remainPhotoSlots = Math.max(0, MAX_PRODUCT_PHOTOS - keptUrls.size());
@@ -237,6 +238,13 @@ public class BarCatalogService {
         if (reqVO.getUnitName() != null) {
             product.setUnitName(StrUtil.trimToNull(reqVO.getUnitName()));
         }
+        boolean clearMinQty = isCombo || Boolean.TRUE.equals(reqVO.getClearMinQty())
+                || (reqVO.getMinQty() != null && reqVO.getMinQty() <= 1);
+        if (clearMinQty) {
+            product.setMinQty(null);
+        } else if (reqVO.getMinQty() != null) {
+            product.setMinQty(reqVO.getMinQty());
+        }
 
         // 图片安全校验 + 先校槽位再 attach，防任意外链注入、伪造 /bar/photo/ 与超限孤儿图
         Set<String> allowedExistingPhotos = collectExistingUrls(existing);
@@ -313,6 +321,11 @@ public class BarCatalogService {
             productMapper.update(null, new LambdaUpdateWrapper<BarProductDO>()
                     .eq(BarProductDO::getId, existing.getId())
                     .set(BarProductDO::getIntro, null));
+        }
+        if (clearMinQty) {
+            productMapper.update(null, new LambdaUpdateWrapper<BarProductDO>()
+                    .eq(BarProductDO::getId, existing.getId())
+                    .set(BarProductDO::getMinQty, null));
         }
         if (photoTouched && (product.getPicUrls() == null || product.getPicUrls().isEmpty())) {
             productMapper.update(null, new LambdaUpdateWrapper<BarProductDO>()

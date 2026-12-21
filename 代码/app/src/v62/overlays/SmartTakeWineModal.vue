@@ -582,7 +582,6 @@ onUnmounted(() => {
               <view class="k63-op-sub">支持预订/充值号默认查酒、验证码核验及酒卡取酒</view>
             </view>
           </view>
-          <view class="k63-td-top-btn" data-qa="tw-locker-wall" @click="goLockerWall()">存酒柜</view>
         </view>
       </view>
 

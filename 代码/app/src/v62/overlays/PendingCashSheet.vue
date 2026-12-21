@@ -63,7 +63,7 @@ function onCancelCall(row: any) {
 <template>
   <view class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
     <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @click="closeOverlay()"></view>
-    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-8 space-y-3.5" style="max-height:82%;display:flex;flex-direction:column;">
+    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-8 space-y-3.5 k63-td-tall flex flex-col overflow-hidden">
       <view class="k63-op-head shrink-0">
         <view class="k63-op-head-l">
           <view class="k63-op-back" data-qa="cash-sheet-close" @click="closeOverlay()">‹</view>
@@ -78,7 +78,7 @@ function onCancelCall(row: any) {
 
       <!-- 0.9.11 #9 点击「全部」以图形桌台卡网格直观展示 -->
       <template v-else-if="isAllMode">
-        <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="max-height:46vh;">
+        <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:0;min-height:0;">
           <view class="grid grid-cols-2 gap-2.5 pb-2" data-qa="cash-grid">
             <view
               v-for="t in list"

@@ -136,6 +136,9 @@ export interface ShopProductBody {
   productType?: number
   name: string
   unitName?: string
+  /** 1.0.10 起点数（null 或 <=1 不限） */
+  minQty?: number | null
+  clearMinQty?: boolean
   /** 售价，分 */
   price: number
   enName?: string
@@ -271,11 +274,12 @@ export interface RecipeSalesStatVO {
 }
 export const getRecipeGroups = () => request<RecipeGroupVO[]>('GET', '/bar/recipe/list')
 export const saveRecipeGroup = (body: SaveRecipeGroupBody) => request<number>('POST', '/bar/recipe/save', body)
-export const deleteRecipeGroup = (id: number) => request<boolean>('DELETE', '/bar/recipe/delete', { id })
+export const deleteRecipeGroup = (id: number) =>
+  request<boolean>('POST', '/bar/recipe/delete?id=' + encodeURIComponent(String(id)))
 export const bindRecipeGroupProducts = (groupId: number, productIds: number[]) =>
   request<number>('POST', '/bar/recipe/bind-products', { groupId, productIds })
-export const getRecipeSalesStats = (from?: string, to?: string, paidOnly?: boolean) =>
-  request<RecipeSalesStatVO[]>('GET', '/bar/recipe/sales-stats', { from, to, paidOnly })
+export const getRecipeSalesStats = (from?: string, to?: string, paidOnly?: boolean, days?: number) =>
+  request<RecipeSalesStatVO[]>('GET', '/bar/recipe/sales-stats', { from, to, paidOnly, days })
 
 // ---------- 桌台增改（要后台管理）----------
 /** 新增、修改一张桌台。minSpend 是默认低消（分），0 是没有；修改时区域、桌号、座位数、状态都要原样带上 */

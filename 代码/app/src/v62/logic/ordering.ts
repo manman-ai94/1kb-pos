@@ -4,7 +4,7 @@
 import * as L from '../live'
 import { live } from '../live'
 import { me } from '@/utils/session'
-import { state, tmp, uid, showToast, openOverlay, closeOverlay, activeSubBill } from '../core'
+import { state, ui, tmp, uid, showToast, openOverlay, closeOverlay, activeSubBill } from '../core'
 import { claimTableResponsibility, openTableDetail } from './tables'
 import { startCheckout } from './checkout'
 import { canCash, openStaffQrPaySheet } from './tables63'
@@ -61,6 +61,11 @@ export function dropCurrentOrderDraftCache() {
 // ==================== 2. Staff Ordering ====================
 // mode: 'order' 普通点单 | 'gift' 赠送点单（0.9.0 #5） | 'store' 存酒选品（0.9.0 #5）
 export function startOrdering(mode: 'order' | 'gift' | 'store' = 'order') {
+  state._orderingReturn = {
+    overlay: ui.overlay ? { name: ui.overlay.name, props: { ...(ui.overlay.props || {}) } } : null,
+    subScreen: state.subScreen || null,
+    tab: state.tab || 'tables',
+  };
   const t = state.tables.find(x => x.id === state.activeTableId);
   if (t && t.status === 'claim') claimTableResponsibility(t.id);
   closeOverlay();

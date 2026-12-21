@@ -64,7 +64,7 @@ test('模块默认没开；建、改、删只有店主能做；填错的存不�
   fail(await create(A, { ...nine, name: '名'.repeat(13) }), '名称最多 12 个字')
   fail(await create(A, { ...nine, type: 9 }), '没有这种方式')
   fail(await create(A, { ...nine, rate: 5 }), '最低 1 折')
-  fail(await create(A, { ...nine, rate: 100 }), '不打折不算优惠')
+  fail(await create(A, { ...nine, rate: 101 }), '最高 100%')
   fail(await create(A, { ...nine, rate: 85.5 }), '折扣不能带小数')
   fail(await create(A, { ...nine, categoryIds: [c.b] }), '不能用别家店的分类')
   fail(await create(A, { name: '满减', type: 2, threshold: 30000, reduce: 30001 }), '减的不能比满的多')

@@ -459,6 +459,7 @@ export async function refreshMenu() {
     const m = {
       id: 'p' + p.id, _id: p.id, productType: isCombo ? 1 : 0, isCombo, hasSellableSku, _cat: catName[p.categoryId] || '', cat: catName[p.categoryId] || '',
       name: p.name, en: p.enName || '', picUrl: p.picUrl || '',
+      minQty: (p as any).minQty != null && Number((p as any).minQty) > 1 ? Number((p as any).minQty) : null,
       picUrls: Array.isArray((p as any).picUrls) && (p as any).picUrls.length ? (p as any).picUrls : (p.picUrl ? [p.picUrl] : []),
       tone: p.tone || 0, price: yuan(p.price), minPrice,
       soldOut: p.status === 1 || (isCombo && !comboAvailable), featured: !!(p as any).featured,

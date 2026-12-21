@@ -234,7 +234,7 @@ async function confirmVerify() {
 <template>
   <view class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
     <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @click="onClose()"></view>
-    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3.5 flex flex-col overflow-hidden" style="max-height:84%" data-qa="groupon-scan-modal">
+    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3.5 k63-td-tall flex flex-col overflow-hidden" data-qa="groupon-scan-modal">
       <view class="k63-op-head shrink-0">
         <view class="k63-op-head-l">
           <view class="k63-op-back" @click="onClose()">‹</view>
@@ -245,7 +245,7 @@ async function confirmVerify() {
         </view>
       </view>
 
-      <scroll-view scroll-y class="flex-1" style="max-height:54vh;min-height:0">
+      <scroll-view scroll-y class="flex-1" style="height:0;min-height:0">
         <view class="space-y-3.5">
           <!-- 0.9.6 #16 锁定抵扣已点团购商品提示卡 -->
           <view v-if="lockedTarget" class="p-3 rounded-2xl card-crimson space-y-1" data-qa="groupon-offset-target">

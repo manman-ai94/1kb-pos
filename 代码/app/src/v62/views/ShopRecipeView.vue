@@ -243,10 +243,10 @@ async function loadStats(rangeIdx: number) {
   const seq = ++statsReqSeq
   const who = whoNow()
   try {
-    // 今日省略 from/to 交由后端 bizDayService.today() 权威判定营业日；近 7 天按业务日回溯 6 天
+    // 1.0.10 今日-6：今日与近 7 天统一由后端按当前开班营业日锚定（避免跨日未交班漏统计）
     const rows = rangeIdx === 0
-      ? await Api.getRecipeSalesStats(undefined, undefined, true)
-      : await Api.getRecipeSalesStats(dayOffsetStr(6), dayOffsetStr(0), true)
+      ? await Api.getRecipeSalesStats(undefined, undefined, true, 1)
+      : await Api.getRecipeSalesStats(undefined, undefined, true, 7)
     if (seq !== statsReqSeq || who !== whoNow()) return
     statsRows.value = rows || []
   } catch (e: any) {
@@ -420,82 +420,100 @@ function openStatsModal() {
       </view>
     </view>
 
-    <!-- 按分组关联商品抽屉（定高 82vh，商品列表上方方框勾选全选当前分类） -->
+    <!-- 按分组关联商品抽屉（1.0.10 今日-4：分类放左边竖列，整体上移展示更多商品，定高 84vh） -->
     <view v-if="bindOpen" class="rc-mask" style="z-index:55;">
       <view class="rc-backdrop" @touchmove.stop.prevent @click="bindOpen = false"></view>
-      <view class="rc-sheet rc-sheet-bind k64-safe-b">
+      <view class="rc-sheet rc-sheet-tall k64-safe-b">
         <view class="flex items-center justify-between mb-2 shrink-0">
-          <view class="text-sm font-semibold text-[#F4F6FA]">关联商品 · {{ bindGroupTitle }}</view>
-          <view class="as-btn-c w-7 h-7 rounded-full btn-dark text-xs text-center" @click="bindOpen = false">✕</view>
+          <view class="text-sm font-semibold text-[#F4F6FA] truncate">关联商品 · {{ bindGroupTitle }}</view>
+          <view class="as-btn-c w-7 h-7 rounded-full btn-dark text-xs text-center shrink-0" @click="bindOpen = false">✕</view>
         </view>
 
         <view class="mb-2 shrink-0">
-          <view class="rc-input-box">
+          <view class="rc-input-box" style="padding:6px 10px;">
             <input v-model="bindKw" class="w-full text-xs text-[#F4F6FA]" placeholder="搜索商品名" placeholder-style="color:#6E7488" />
           </view>
         </view>
 
-        <view class="k63-sm-chip-row no-scrollbar mb-2 shrink-0">
-          <view class="k63-sm-chip" :class="bindCatId === 0 ? 'k63-sm-chip-on' : ''" @click="bindCatId = 0">全部</view>
-          <view v-for="c in cats" :key="c.id" class="k63-sm-chip" :class="bindCatId === c.id ? 'k63-sm-chip-on' : ''" @click="bindCatId = c.id">{{ c.name }}</view>
-        </view>
-
-        <!-- 1.0.9 #8：在商品列表上方以方框勾选方式全选本类 -->
-        <view
-          v-if="bindVisibleProducts.length"
-          class="rc-prod-row mb-1.5 shrink-0"
-          style="background:rgba(207,214,230,0.06);border-color:rgba(207,214,230,0.16);"
-          data-qa="recipe-bind-select-all"
-          @click="pickAllBindCat()"
-        >
-          <view class="rc-chk" :class="bindAllVisibleSelected ? 'rc-chk-on' : ''">
-            {{ bindAllVisibleSelected ? '✓' : '' }}
-          </view>
-          <text class="text-xs font-medium text-[#F4F6FA] flex-1">全选当前分类</text>
-          <text class="text-[11px] rc-dim font-mono-num">{{ bindVisibleSelectedCount }} / {{ bindVisibleProducts.length }}</text>
-        </view>
-
-        <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 no-scrollbar" style="height:0;min-height:0;">
-          <view class="space-y-1.5" style="padding-bottom:10px;">
-            <view
-              v-for="p in bindVisibleProducts"
-              :key="p.id"
-              class="rc-prod-row"
-              @click="toggleBindProd(Number(p.id))"
-            >
-              <view class="rc-chk" :class="bindPickedIds.includes(Number(p.id)) ? 'rc-chk-on' : ''">
-                {{ bindPickedIds.includes(Number(p.id)) ? '✓' : '' }}
-              </view>
-              <text class="text-xs text-[#F4F6FA] flex-1 truncate">{{ p.name }}</text>
-              <text v-if="p.off" class="text-[10px] rc-dim shrink-0">已下架</text>
-              <text class="text-[11px] rc-dim font-mono-num">{{ fmt(p.price) }}</text>
+        <view class="flex-1 flex overflow-hidden gap-2" style="height:0;min-height:0;">
+          <!-- 左列竖排分类 -->
+          <scroll-view scroll-y enhanced :show-scrollbar="false" class="no-scrollbar shrink-0" style="width:76px;height:100%;border-right:1px solid rgba(255,255,255,0.07);padding-right:4px;">
+            <view class="space-y-1 pb-4">
+              <view
+                class="px-2 py-2 rounded-lg text-[11px] truncate text-center"
+                :class="bindCatId === 0 ? 'btn-silver font-semibold' : 'text-[#9DA4B8]'"
+                @click="bindCatId = 0"
+              >全部</view>
+              <view
+                v-for="c in cats"
+                :key="c.id"
+                class="px-2 py-2 rounded-lg text-[11px] truncate text-center"
+                :class="bindCatId === c.id ? 'btn-silver font-semibold' : 'text-[#9DA4B8]'"
+                @click="bindCatId = c.id"
+              >{{ c.name }}</view>
             </view>
-          </view>
-        </scroll-view>
+          </scroll-view>
 
-        <view class="flex items-center gap-2 pt-3 shrink-0" style="border-top:1px solid rgba(255,255,255,0.08);">
+          <!-- 右列：全选当前分类 + 商品清单 -->
+          <view class="flex-1 flex flex-col overflow-hidden" style="min-width:0;">
+            <view
+              v-if="bindVisibleProducts.length"
+              class="rc-prod-row mb-1.5 shrink-0"
+              style="padding:7px 10px;background:rgba(207,214,230,0.06);border-color:rgba(207,214,230,0.16);"
+              data-qa="recipe-bind-select-all"
+              @click="pickAllBindCat()"
+            >
+              <view class="rc-chk" :class="bindAllVisibleSelected ? 'rc-chk-on' : ''">
+                {{ bindAllVisibleSelected ? '✓' : '' }}
+              </view>
+              <text class="text-xs font-medium text-[#F4F6FA] flex-1">全选本类</text>
+              <text class="text-[11px] rc-dim font-mono-num">{{ bindVisibleSelectedCount }}/{{ bindVisibleProducts.length }}</text>
+            </view>
+
+            <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 no-scrollbar" style="height:0;min-height:0;">
+              <view class="space-y-1.5" style="padding-bottom:10px;">
+                <view
+                  v-for="p in bindVisibleProducts"
+                  :key="p.id"
+                  class="rc-prod-row"
+                  style="padding:8px 10px;"
+                  @click="toggleBindProd(Number(p.id))"
+                >
+                  <view class="rc-chk" :class="bindPickedIds.includes(Number(p.id)) ? 'rc-chk-on' : ''">
+                    {{ bindPickedIds.includes(Number(p.id)) ? '✓' : '' }}
+                  </view>
+                  <text class="text-xs text-[#F4F6FA] flex-1 truncate">{{ p.name }}</text>
+                  <text v-if="p.off" class="text-[10px] rc-dim shrink-0">已下架</text>
+                  <text class="text-[11px] rc-dim font-mono-num">{{ fmt(p.price) }}</text>
+                </view>
+              </view>
+            </scroll-view>
+          </view>
+        </view>
+
+        <view class="flex items-center gap-2 pt-2.5 shrink-0" style="border-top:1px solid rgba(255,255,255,0.08);">
           <view class="text-xs text-[#CFD6E6] flex-1">已选 <text class="font-mono-num font-semibold text-white">{{ bindPickedIds.length }}</text> 款</view>
           <view class="as-btn px-5 py-2 rounded-full btn-silver text-xs font-semibold" @click="confirmBindModal()">保存关联</view>
         </view>
       </view>
     </view>
 
-    <!-- 加价做法销量统计抽屉（1A：按快照聚合） -->
+    <!-- 加价做法销量统计抽屉（1.0.10 今日-6：统一固定高度 rc-sheet-tall 84vh） -->
     <view v-if="statsOpen" class="rc-mask">
       <view class="rc-backdrop" @touchmove.stop.prevent @click="statsOpen = false"></view>
-      <view class="rc-sheet k64-safe-b">
-        <view class="flex items-center justify-between mb-3">
+      <view class="rc-sheet rc-sheet-tall k64-safe-b">
+        <view class="flex items-center justify-between mb-3 shrink-0">
           <view class="text-sm font-semibold text-[#F4F6FA]">加价做法销量统计</view>
           <view class="as-btn-c w-7 h-7 rounded-full btn-dark text-xs text-center" @click="statsOpen = false">✕</view>
         </view>
-        <view class="flex items-center gap-2 mb-3">
+        <view class="flex items-center gap-2 mb-3 shrink-0">
           <view class="as-btn px-3 py-1.5 rounded-full text-xs" :class="statsRange === 0 ? 'btn-silver font-semibold' : 'btn-dark'" @click="loadStats(0)">今日</view>
           <view class="as-btn px-3 py-1.5 rounded-full text-xs" :class="statsRange === 1 ? 'btn-silver font-semibold' : 'btn-dark'" @click="loadStats(1)">近 7 天</view>
         </view>
-        <scroll-view scroll-y enhanced :show-scrollbar="false" style="max-height:46vh;" class="no-scrollbar">
+        <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 no-scrollbar" style="height:0;min-height:0;">
           <view v-if="statsLoading" class="py-8 text-center text-xs rc-dim">正在统计…</view>
           <view v-else-if="!statsRows.length" class="py-8 text-center text-xs rc-dim">所选时段暂无加价做法销量</view>
-          <view v-else class="space-y-2">
+          <view v-else class="space-y-2 pb-4">
             <view v-for="row in statsRows" :key="row.optionId" class="rc-prod-row">
               <view class="flex-1 min-w-0">
                 <view class="text-xs text-[#F4F6FA] truncate">{{ row.optionName }}</view>

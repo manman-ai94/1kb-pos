@@ -14,7 +14,7 @@ const products = computed<any[]>(() => (shop.value.products || []).filter((p: an
 const sheetOpen = ref(false)
 const editId = ref<number>(0)
 const name = ref('')
-const rate = ref('90')
+const rate = ref('100')
 const validStartDate = ref('')
 const validEndDate = ref('')
 const allowScan = ref(true)
@@ -25,7 +25,24 @@ const autoApplyScan = ref(false)
 const scopeMode = ref<number>(0)
 const categoryIds = ref<number[]>([])
 const productIds = ref<number[]>([])
+const catDropOpen = ref(false)
+const prodSearchKw = ref('')
 const delAsk = ref(false)
+
+function todayYmd() {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+const filteredProducts = computed<any[]>(() => {
+  const kw = prodSearchKw.value.trim().toLowerCase()
+  if (!kw) return products.value
+  return products.value.filter((p: any) => String(p.name || '').toLowerCase().includes(kw))
+})
+const pickedCatSummary = computed<string>(() => {
+  if (!categoryIds.value.length) return '请选择适用分类（可多选）'
+  const names = cats.value.filter((c: any) => categoryIds.value.includes(c.id)).map((c: any) => c.name)
+  return names.length ? names.join('、') : `已选 ${categoryIds.value.length} 个分类`
+})
 
 onMounted(() => {
   loadShopPromos()
@@ -36,7 +53,7 @@ const val = (e: any) => String((e && e.detail && e.detail.value) || '')
 function openCreate() {
   editId.value = 0
   name.value = ''
-  rate.value = '88'
+  rate.value = '100'
   validStartDate.value = ''
   validEndDate.value = ''
   allowScan.value = true
@@ -47,6 +64,8 @@ function openCreate() {
   scopeMode.value = 0
   categoryIds.value = []
   productIds.value = []
+  catDropOpen.value = false
+  prodSearchKw.value = ''
   delAsk.value = false
   sheetOpen.value = true
 }
@@ -55,7 +74,7 @@ function openEdit(p: any) {
   if (p.type !== 1) return showToast('满减/送酒类老规则请在后台调整', true)
   editId.value = p.id
   name.value = p.name || ''
-  rate.value = String(p.rate || 90)
+  rate.value = String(p.rate || 100)
   validStartDate.value = p.validStartDate || ''
   validEndDate.value = p.validEndDate || ''
   allowScan.value = p.allowScan !== false
@@ -68,6 +87,8 @@ function openEdit(p: any) {
   categoryIds.value = cIds
   productIds.value = pIds
   scopeMode.value = cIds.length ? 1 : pIds.length ? 2 : 0
+  catDropOpen.value = false
+  prodSearchKw.value = ''
   delAsk.value = false
   sheetOpen.value = true
 }
@@ -82,7 +103,7 @@ async function save() {
   if (live.busy) return
   const r = Math.round(Number(rate.value) || 0)
   if (!name.value.trim()) return showToast('请填写活动名称', true)
-  if (r < 10 || r > 99) return showToast('折扣率请填 10 到 99（如 88 表示 8.8 折）', true)
+  if (r < 10 || r > 100) return showToast('折扣率请填 10 到 100（100 表示不打折，88 表示 8.8 折）', true)
   if (scopeMode.value === 1 && !categoryIds.value.length) return showToast('请至少选择一个分类', true)
   if (scopeMode.value === 2 && !productIds.value.length) return showToast('请至少选择一款商品', true)
   const ok = await shopSavePromo({
@@ -167,18 +188,34 @@ async function doDelete() {
               </view>
               <view class="space-y-1">
                 <view class="text-[10.5px] text-[#8E95A8]">折扣率（%）</view>
-                <input type="number" :value="rate" placeholder="88" placeholder-style="color:#6A6E80" class="w-full px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" @input="rate = val($event)" />
+                <input type="number" :value="rate" placeholder="100" placeholder-style="color:#6A6E80" class="w-full px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" @input="rate = val($event)" />
               </view>
             </view>
 
             <view class="grid grid-cols-2 gap-2">
               <view class="space-y-1">
-                <view class="text-[10.5px] text-[#8E95A8]">开始日期（留空不限）</view>
-                <input :value="validStartDate" placeholder="YYYY-MM-DD" placeholder-style="color:#6A6E80" class="w-full px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" @input="validStartDate = val($event)" />
+                <view class="flex items-center justify-between">
+                  <text class="text-[10.5px] text-[#8E95A8]">开始日期</text>
+                  <text v-if="validStartDate" class="text-[10px] text-[#8E95A8]" @click="validStartDate = ''">清空</text>
+                </view>
+                <picker mode="date" :value="validStartDate || todayYmd()" @change="validStartDate = val($event)">
+                  <view class="w-full px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs flex items-center justify-between" :class="validStartDate ? 'text-[#F3F4F8]' : 'text-[#6A6E80]'" data-qa="promo-start-picker">
+                    <text>{{ validStartDate || '不限（点选）' }}</text>
+                    <text class="text-[10px] text-[#8E95A8]">▾</text>
+                  </view>
+                </picker>
               </view>
               <view class="space-y-1">
-                <view class="text-[10.5px] text-[#8E95A8]">结束日期（留空不限）</view>
-                <input :value="validEndDate" placeholder="YYYY-MM-DD" placeholder-style="color:#6A6E80" class="w-full px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" @input="validEndDate = val($event)" />
+                <view class="flex items-center justify-between">
+                  <text class="text-[10.5px] text-[#8E95A8]">结束日期</text>
+                  <text v-if="validEndDate" class="text-[10px] text-[#8E95A8]" @click="validEndDate = ''">清空</text>
+                </view>
+                <picker mode="date" :value="validEndDate || validStartDate || todayYmd()" @change="validEndDate = val($event)">
+                  <view class="w-full px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs flex items-center justify-between" :class="validEndDate ? 'text-[#F3F4F8]' : 'text-[#6A6E80]'" data-qa="promo-end-picker">
+                    <text>{{ validEndDate || '不限（点选）' }}</text>
+                    <text class="text-[10px] text-[#8E95A8]">▾</text>
+                  </view>
+                </picker>
               </view>
             </view>
 
@@ -207,11 +244,27 @@ async function doDelete() {
                 <view class="as-btn py-2 rounded-xl text-[11px] text-center" :class="scopeMode === 1 ? 'btn-silver' : 'btn-dark text-[#9DA4B8]'" @click="scopeMode = 1">指定分类</view>
                 <view class="as-btn py-2 rounded-xl text-[11px] text-center" :class="scopeMode === 2 ? 'btn-silver' : 'btn-dark text-[#9DA4B8]'" @click="scopeMode = 2">指定商品</view>
               </view>
-              <view v-if="scopeMode === 1" class="flex flex-wrap gap-1.5">
-                <view v-for="c in cats" :key="c.id" class="as-btn px-2.5 py-1 rounded-full text-[10.5px]" :class="categoryIds.includes(c.id) ? 'btn-silver' : 'btn-dark text-[#9DA4B8]'" @click="toggleId(categoryIds, c.id)">{{ c.name }}</view>
+              <view v-if="scopeMode === 1" class="space-y-2">
+                <view class="px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] flex items-center justify-between text-xs" data-qa="promo-cat-dropdown" @click="catDropOpen = !catDropOpen">
+                  <text class="truncate" :class="categoryIds.length ? 'text-[#F3F4F8]' : 'text-[#6A6E80]'">{{ pickedCatSummary }}</text>
+                  <text class="text-[10.5px] text-[#8E95A8] shrink-0 ml-2">{{ catDropOpen ? '收起 ▴' : '选择 ▾' }}</text>
+                </view>
+                <view v-if="catDropOpen" class="p-2.5 rounded-xl bg-[#08080C] border border-white/[0.08] space-y-1" style="max-height:150px;overflow-y:auto;">
+                  <view v-for="c in cats" :key="c.id" class="px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-xs" :class="categoryIds.includes(c.id) ? 'bg-white/[0.08] text-white' : 'text-[#9DA4B8]'" @click="toggleId(categoryIds, c.id)">
+                    <view class="k63-td-chk" :class="categoryIds.includes(c.id) ? 'k63-td-chk-on' : ''">{{ categoryIds.includes(c.id) ? '✓' : '' }}</view>
+                    <text class="truncate">{{ c.name }}</text>
+                  </view>
+                </view>
               </view>
-              <view v-if="scopeMode === 2" class="grid grid-cols-2 gap-1.5" style="max-height:150px;overflow-y:auto;">
-                <view v-for="p in products" :key="p.id" class="as-btn px-2.5 py-1.5 rounded-lg text-[10.5px] truncate" :class="productIds.includes(p.id) ? 'btn-silver' : 'btn-dark text-[#9DA4B8]'" @click="toggleId(productIds, p.id)">{{ p.name }}</view>
+              <view v-if="scopeMode === 2" class="space-y-2">
+                <input :value="prodSearchKw" placeholder="搜索商品名称..." placeholder-style="color:#6A6E80" class="w-full px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8]" data-qa="promo-prod-search" @input="prodSearchKw = val($event)" />
+                <view class="space-y-1 p-2 rounded-xl bg-[#08080C] border border-white/[0.08]" style="max-height:160px;overflow-y:auto;">
+                  <view v-if="!filteredProducts.length" class="py-3 text-center text-[11px] text-[#6A6E80]">未找到匹配商品</view>
+                  <view v-for="p in filteredProducts" :key="p.id" class="px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-xs" :class="productIds.includes(p.id) ? 'bg-white/[0.08] text-white' : 'text-[#9DA4B8]'" @click="toggleId(productIds, p.id)">
+                    <view class="k63-td-chk" :class="productIds.includes(p.id) ? 'k63-td-chk-on' : ''">{{ productIds.includes(p.id) ? '✓' : '' }}</view>
+                    <text class="truncate flex-1">{{ p.name }}</text>
+                  </view>
+                </view>
               </view>
             </view>
           </view>

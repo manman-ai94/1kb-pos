@@ -109,6 +109,7 @@ function setMenu(cats: any[], products: any[]) {
       isCombo: Number(p.productType || 0) === 1,
       name: p.name,
       unitName: p.unitName || skus[0].name || '份',
+      minQty: (p as any).minQty != null && Number((p as any).minQty) > 1 ? Number((p as any).minQty) : null,
       catId: p.categoryId,
       cat: catName[p.categoryId] || '',
       price: yuan(p.price),
@@ -481,6 +482,7 @@ export async function shopSaveDrink(f: {
   price?: any
   catId: number
   unitName?: string
+  minQty?: any
   picUrls?: string[]
   photoIds?: number[]
   skus?: { id?: number; name: string; price: any; memberPrice?: any; barcode?: string; isWholeBottle?: boolean; isDefault?: boolean; sellable?: boolean; unitRatio?: any; status?: number }[]
@@ -574,6 +576,18 @@ export async function shopSaveDrink(f: {
   }
 
   const sortNum = String(f.sort == null ? '' : f.sort).trim() === '' ? 0 : Math.floor(Number(f.sort) || 0)
+  const rawMinQty = String(f.minQty == null ? '' : f.minQty).trim()
+  let minQtyVal: number | undefined
+  let clearMinQty = false
+  if (isCombo || rawMinQty === '') {
+    clearMinQty = true
+  } else {
+    if (!/^\d+$/.test(rawMinQty)) { showToast('起点数请填正整数（留空不限）', true); return false }
+    const mqNum = parseInt(rawMinQty, 10)
+    if (!(mqNum >= 1 && mqNum <= 99)) { showToast('起点数范围 1–99（留空不限）', true); return false }
+    if (mqNum <= 1) clearMinQty = true
+    else minQtyVal = mqNum
+  }
   live.busy = true
   try {
     if (f.id) {
@@ -584,6 +598,8 @@ export async function shopSaveDrink(f: {
         categoryId: f.catId,
         name,
         unitName: (f.unitName || (skuBodies && (skuBodies.find((x) => x.isDefault) || skuBodies[0]).name) || old.unitName || '份').trim(),
+        minQty: minQtyVal,
+        clearMinQty,
         price: mainPriceFen,
         enName: old.enName || undefined,
         picUrl: f.picUrls != null ? (f.picUrls[0] || undefined) : (old.picUrl || undefined),
@@ -626,6 +642,8 @@ export async function shopSaveDrink(f: {
         productType: isCombo ? 1 : 0,
         name,
         unitName: (f.unitName || (skuBodies && (skuBodies.find((x) => x.isDefault) || skuBodies[0]).name) || '份').trim(),
+        minQty: minQtyVal,
+        clearMinQty,
         price: mainPriceFen,
         picUrls: f.picUrls && f.picUrls.length ? f.picUrls : undefined,
         photoIds: f.photoIds && f.photoIds.length ? f.photoIds : undefined,

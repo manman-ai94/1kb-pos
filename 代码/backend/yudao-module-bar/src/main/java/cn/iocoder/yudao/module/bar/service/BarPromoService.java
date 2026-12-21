@@ -293,8 +293,8 @@ public class BarPromoService implements BarTotalChangedHook {
         List<String> dropped = new ArrayList<>();
         switch (in.getType()) {
             case BarPromoDO.TYPE_DISCOUNT -> {
-                if (in.getRate() == null || in.getRate() < 10 || in.getRate() > 99) {
-                    throw exception(PROMO_INVALID, "折扣填 1 折到 9.9 折之间");
+                if (in.getRate() == null || in.getRate() < 10 || in.getRate() > 100) {
+                    throw exception(PROMO_INVALID, "折扣率填 10% 到 100% 之间");
                 }
                 row.setRate(in.getRate());
                 row.setScope(cleanScope(in, old, dropped));
@@ -458,6 +458,7 @@ public class BarPromoService implements BarTotalChangedHook {
     private static String ruleText(Integer type, Integer rate, Integer threshold, Integer reduce, String giftName) {
         if (Objects.equals(type, BarPromoDO.TYPE_DISCOUNT)) {
             int r = rate == null ? 100 : rate;
+            if (r >= 100) return "100%（原价）";
             return (r % 10 == 0 ? String.valueOf(r / 10) : r / 10 + "." + r % 10) + " 折";
         }
         if (Objects.equals(type, BarPromoDO.TYPE_FULL_REDUCE)) {

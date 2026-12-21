@@ -27,7 +27,7 @@ const RENEW_DAYS = [7, 15, 30, 60]
 <template>
   <view class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
     <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @click="closeOverlay()"></view>
-    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 flex flex-col justify-between" style="min-height:66%;">
+    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 flex flex-col justify-between k63-td-tall overflow-hidden">
       <view class="space-y-4">
         <view class="flex items-center justify-between">
           <view class="text-xs text-[#9298AA] flex items-center gap-1" data-qa="wake-detail-back" @click="openLockerExpiringModal(null)">‹ 返回列表</view>

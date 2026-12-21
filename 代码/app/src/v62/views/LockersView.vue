@@ -51,6 +51,19 @@ const selectedStaffLabel = computed<string>(() => {
   return hit ? hit.name : '全部营销'
 })
 
+const qStaffDropOpen = ref(false)
+const qStaffKw = ref('')
+const filteredManageStaffs = computed<{ id: number; name: string }[]>(() => {
+  const kw = qStaffKw.value.trim().toLowerCase()
+  if (!kw) return staffOpts.value
+  return staffOpts.value.filter((s) => String(s.name || '').toLowerCase().includes(kw))
+})
+function pickManageStaffOption(id: number | null) {
+  qStaffId.value = id
+  qStaffDropOpen.value = false
+  qStaffKw.value = ''
+}
+
 function onPickManageTable(e: any) {
   const idx = Number(val(e))
   qTableNo.value = idx > 0 && tableOpts.value[idx - 1] ? tableOpts.value[idx - 1] : ''
@@ -486,6 +499,8 @@ function resetManageFilters() {
   qPhone.value = ''
   qTableNo.value = ''
   qStaffId.value = null
+  qStaffDropOpen.value = false
+  qStaffKw.value = ''
   qCustomer.value = ''
   qProduct.value = ''
   qStoredFrom.value = ''
@@ -748,9 +763,21 @@ onMounted(() => {
             <picker mode="selector" :range="tablePickerLabels" :value="tablePickerIdx" @change="onPickManageTable">
               <view class="lk-date-pick font-mono-num" data-qa="wine-filter-table-picker">桌号：{{ qTableNo || '全部桌台' }} ▾</view>
             </picker>
-            <picker mode="selector" :range="staffPickerLabels" :value="staffPickerIdx" @change="onPickManageStaff">
-              <view class="lk-date-pick" data-qa="wine-filter-staff-picker">营销：{{ selectedStaffLabel }} ▾</view>
-            </picker>
+            <view class="lk-date-pick flex items-center justify-between gap-1" data-qa="wine-filter-staff-picker" @click="qStaffDropOpen = !qStaffDropOpen">
+              <text class="truncate">营销：{{ selectedStaffLabel }}</text>
+              <text class="shrink-0">{{ qStaffDropOpen ? '▴' : '▾' }}</text>
+            </view>
+          </view>
+          <view v-if="qStaffDropOpen" class="p-2 rounded-xl bg-[#09090D] border border-white/[0.1] space-y-1.5" data-qa="wine-filter-staff-drop">
+            <view class="flex items-center gap-1.5">
+              <input :value="qStaffKw" class="lk-finp flex-1" placeholder="输入营销姓名搜索..." placeholder-style="color:#6E7588;" @input="qStaffKw = val($event)" />
+              <view v-if="qStaffId != null || qStaffKw" class="lk-chip" @click="pickManageStaffOption(null)">清空</view>
+            </view>
+            <view class="flex flex-wrap gap-1.5" style="max-height:110px;overflow-y:auto;">
+              <view class="lk-chip" :class="qStaffId == null ? 'lk-chip-on' : ''" @click="pickManageStaffOption(null)">全部营销</view>
+              <view v-for="st in filteredManageStaffs" :key="'ms-' + st.id" class="lk-chip" :class="qStaffId === st.id ? 'lk-chip-on' : ''" @click="pickManageStaffOption(st.id)">{{ st.name }}</view>
+              <view v-if="!filteredManageStaffs.length" class="text-[10.5px] text-[#6A6E80] py-1">未找到匹配营销</view>
+            </view>
           </view>
           <view class="grid grid-cols-2 gap-2 text-[11px]">
             <picker mode="date" :value="qStoredFrom || todayYmd()" @change="qStoredFrom = val($event)">
@@ -1092,7 +1119,7 @@ onMounted(() => {
               <view class="text-[11px] text-[#8E95A8] px-1">存酒明细</view>
               <view v-for="b in cardDetailModal.bottles" :key="'cd-' + b.id" class="p-3 rounded-xl bg-white/[0.03] border border-white/[0.07] space-y-1">
                 <view class="flex items-center justify-between gap-2">
-                  <text class="text-xs font-medium text-[#F4F6FA] truncate">{{ b.productName }}{{ b.specText ? (' · ' + b.specText) : '' }}</text>
+                  <text class="text-xs font-medium text-[#F4F6FA] truncate">{{ b.productName }}</text>
                   <text class="lk-badge-remain font-mono-num">{{ remainLabel(b.remain) }}</text>
                 </view>
                 <view class="text-[10px] text-[#8E95A8] font-mono-num">

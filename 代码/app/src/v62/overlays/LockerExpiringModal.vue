@@ -29,7 +29,7 @@ const doneType = (g: any) => (state.lockerRemindedGuests || {})[g.tail]
 <template>
   <view class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
     <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @click="closeOverlay()"></view>
-    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-6 flex flex-col" style="height:78%;">
+    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-6 flex flex-col k63-td-tall overflow-hidden">
       <!-- Clean Header -->
       <view class="flex items-center justify-between mb-3 shrink-0">
         <view>

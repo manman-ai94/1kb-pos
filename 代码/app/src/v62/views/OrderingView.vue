@@ -8,7 +8,7 @@ defineOptions({ options: { virtualHost: true } })
 // - 右下角并排「落单出吧台票」+ 绯红「结账付款」（#17）
 import { live } from '../live'
 import { computed, getCurrentInstance, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { state as coreState, fmt, closeOverlay } from '../core'
+import { state as coreState, fmt, openOverlay, closeOverlay } from '../core'
 import { img } from '@/utils/format'
 import { quickAddDraft, decMenuDraft, changeDraftItemQty, setMenuDraftQty, setDraftItemQty, clearOrderDraft, saveCurrentOrderDraft, openOrderSpecModal, submitOrderDraft, submitAndCheckout, submitGiftDraft, submitStoreDraft } from '../logic/ordering'
 
@@ -110,9 +110,22 @@ const cats = computed<string[]>(() => catSections.value.map((s) => s.cat))
 
 function exitOrdering() {
   // 0.9.5 #12 未清台时保留同一服务员当前桌购物车；返回后再次进点单自动恢复
-  if (mode.value === 'order') saveCurrentOrderDraft()
-  // 0.9.1 #23 点单界面返回后回到桌台界面
+  const curMode = mode.value
+  if (curMode === 'order') saveCurrentOrderDraft()
+  const ret = state._orderingReturn || null
+  state._orderingReturn = null
   state.orderingMode = 'order'
+  // 1.0.10 昨日-21：返回按钮回到上一操作界面（例如桌台点存酒/赠酒/点单进入选酒后，返回回到桌台详情而非直接退回首页）
+  if (ret && (ret.overlay || ret.subScreen)) {
+    state.subScreen = ret.subScreen || null
+    if (ret.tab) state.tab = ret.tab
+    if (ret.overlay && ret.overlay.name) {
+      openOverlay(ret.overlay.name, ret.overlay.props || {})
+    } else {
+      closeOverlay()
+    }
+    return
+  }
   state.subScreen = null
   state.tab = 'tables'
   closeOverlay()
@@ -160,6 +173,7 @@ onMounted(() => {
 onUnmounted(() => {
   if (enteredMode === 'order' && mode.value === 'order') saveCurrentOrderDraft()
   if (state.orderingMode !== 'order') state.orderingMode = 'order'
+  state._orderingReturn = null
 })
 watch(() => [catSections.value.length, mode.value], () => {
   if (cats.value.length && !cats.value.includes(state.orderMenuCat)) state.orderMenuCat = cats.value[0]
@@ -223,6 +237,12 @@ function needsSpecModal(m: any): boolean {
   if (visibleSkusOf(m).length > 1) return true
   const rgs: any[] = Array.isArray(m._recipes) ? m._recipes : []
   return rgs.some((g: any) => g.required && !(g.options || []).some((o: any) => o.isDefault))
+}
+function quickAddItem(m: any) {
+  if (!m) return
+  const mq = mode.value === 'order' && m.minQty != null && Number(m.minQty) > 1 ? Number(m.minQty) : 1
+  const cur = qtyOf(m.id)
+  quickAddDraft(m.id, undefined, false, cur === 0 ? mq : 1)
 }
 function onTapCard(m: any) {
   if (isUnavailable(m)) return
@@ -371,7 +391,9 @@ function toggleCartDrawer() {
                   <text v-if="isUnavailable(m)" class="k63-ord-spec-tag">{{ (m.soldOutReason === 'WINDOW' || (m.comboUnavailableReason && m.comboUnavailableReason.indexOf('时段') >= 0)) ? '非时段' : '已售罄' }}</text>
                   <text v-else-if="m.isCombo && m.comboDefaultSoldOut" class="k63-ord-spec-tag">需换选</text>
                   <text v-else-if="hasSwapGroup(m)" class="k63-ord-spec-tag">可换品</text>
+                  <text v-else-if="m.remainQty != null && mode === 'order' && m.minQty && m.minQty > 1" class="k63-ord-spec-tag">剩{{ m.remainQty }}·{{ m.minQty }}起</text>
                   <text v-else-if="m.remainQty != null" class="k63-ord-spec-tag">剩{{ m.remainQty }}</text>
+                  <text v-else-if="mode === 'order' && m.minQty && m.minQty > 1" class="k63-ord-spec-tag">{{ m.minQty }}份起</text>
                   <text v-else-if="mode !== 'store' && (visibleSkusOf(m).length > 1 || (m._recipes && m._recipes.length) || (m.specs && m.specs.length > 1))" class="k63-ord-spec-tag">{{ visibleSkusOf(m).length > 1 ? '多规格' : (m._recipes && m._recipes.length ? '选做法' : '选规格') }}</text>
                 </view>
 
@@ -388,9 +410,9 @@ function toggleCartDrawer() {
                       <view v-if="qtyOf(m.id) > 0" class="k63-ord-step">
                         <view class="k63-ord-sbtn font-mono-num" :data-qa="'ord-minus-' + m.id" @click.stop="decMenuDraft(m.id)">−</view>
                         <text class="k63-ord-sqty font-mono-num" :data-qa="'ord-qty-' + m.id" @click.stop="openQtyEdit('menu', m.id, m.name, qtyOf(m.id))">{{ qtyOf(m.id) }}</text>
-                        <view class="k63-ord-sbtn k63-ord-sbtn-p font-mono-num" :data-qa="'ord-plus-' + m.id" @click.stop="needsSpecModal(m) ? openOrderSpecModal(m.id) : quickAddDraft(m.id)">+</view>
+                        <view class="k63-ord-sbtn k63-ord-sbtn-p font-mono-num" :data-qa="'ord-plus-' + m.id" @click.stop="needsSpecModal(m) ? openOrderSpecModal(m.id) : quickAddItem(m)">+</view>
                       </view>
-                      <view v-else class="k63-ord-plus font-mono-num" :data-qa="'ord-add-' + m.id" @click.stop="needsSpecModal(m) ? openOrderSpecModal(m.id) : quickAddDraft(m.id)">+</view>
+                      <view v-else class="k63-ord-plus font-mono-num" :data-qa="'ord-add-' + m.id" @click.stop="needsSpecModal(m) ? openOrderSpecModal(m.id) : quickAddItem(m)">+</view>
                     </view>
                   </view>
                 </view>
