@@ -10,10 +10,22 @@ import { ridKeeper } from '@/utils/rid'
 import { state as coreState, closeOverlay, openOverlay, showToast, uid } from '../core'
 import { live, refreshTables, refreshLockers } from '../live'
 
-const props = defineProps<{ tid: string }>()
+const props = defineProps<{ tid?: string; fromWorkbench?: boolean }>()
 const state = coreState as any
 
-const t = computed<any>(() => (state.tables || []).find((x: any) => x.id === props.tid) || null)
+// 1.0.10 昨日-18：顶部桌台选择下拉框（工作台进智能取酒默认不选桌台，切桌立清已选酒水防串桌）
+const pickedTid = ref<string>(props.tid || '')
+const openTables = computed<any[]>(() =>
+  (state.tables || []).filter((x: any) => x && x.status !== 'empty' && x.status !== 'reserved' && x.status !== 'sharing'),
+)
+const tablePickerLabels = computed<string[]>(() => ['不选桌台（核销取完）', ...openTables.value.map((x: any) => String(x.id))])
+const tablePickerIdx = computed<number>(() => {
+  if (!pickedTid.value) return 0
+  const idx = openTables.value.findIndex((x: any) => String(x.id) === pickedTid.value)
+  return idx >= 0 ? idx + 1 : 0
+})
+const activeTid = computed<string>(() => pickedTid.value)
+const t = computed<any>(() => (activeTid.value ? (state.tables || []).find((x: any) => x.id === activeTid.value) || null : null))
 
 interface QuickPhone {
   key: string
@@ -71,7 +83,8 @@ const takeCodeInput = ref('')
 const loading = ref(false)
 const submitting = ref(false)
 const queriedOnce = ref(false)
-const takeMode = ref<'table' | 'full'>('table')
+const takeMode = ref<'table' | 'full'>(props.tid ? 'table' : 'full')
+let tablePhoneSeq = 0
 
 interface WineRow {
   key: string
@@ -465,20 +478,26 @@ async function doSubmitTake(chosen: WineRow[]) {
       const cnt = await Api.smartTakeWine(body)
       takeRid.done()
       await Promise.all([refreshLockers().catch(() => {}), refreshTables().catch(() => {})])
-      state.activeTableId = props.tid
-      openOverlay('TableDetailSheet', {})
-      showToast(takeMode.value === 'full' ? ('已核验取完 ' + cnt + ' 瓶存酒') : ('已核验取出 ' + cnt + ' 瓶到 ' + props.tid))
+      if (props.fromWorkbench && !activeTid.value) {
+        closeOverlay()
+      } else if (activeTid.value) {
+        state.activeTableId = activeTid.value
+        openOverlay('TableDetailSheet', {})
+      } else {
+        closeOverlay()
+      }
+      showToast(takeMode.value === 'full' ? ('已核验取完 ' + cnt + ' 瓶存酒') : ('已核验取出 ' + cnt + ' 瓶到 ' + activeTid.value))
     } else {
       const tbl = t.value
       const sb = tbl && tbl.subBills && (tbl.subBills[state.activeSubBillIdx || 0] || tbl.subBills[0])
       chosen.forEach((row) => {
         const l = row.raw
         if (!l) return
-        if (takeMode.value === 'full') {
+        if (takeMode.value === 'full' || !activeTid.value) {
           l.occupied = false
           l.inUseTable = null
         } else {
-          l.inUseTable = props.tid
+          l.inUseTable = activeTid.value
           if (sb && !sb.items.some((x: any) => x._wine && x._slot === l.slot)) {
             sb.items.push({
               uid: uid(),
@@ -498,9 +517,15 @@ async function doSubmitTake(chosen: WineRow[]) {
           }
         }
       })
-      state.activeTableId = props.tid
-      openOverlay('TableDetailSheet', {})
-      showToast(takeMode.value === 'full' ? ('已核验取完 ' + chosen.length + ' 瓶存酒') : ('已核验取出 ' + chosen.length + ' 瓶到 ' + props.tid))
+      if (props.fromWorkbench && !activeTid.value) {
+        closeOverlay()
+      } else if (activeTid.value) {
+        state.activeTableId = activeTid.value
+        openOverlay('TableDetailSheet', {})
+      } else {
+        closeOverlay()
+      }
+      showToast(takeMode.value === 'full' || !activeTid.value ? ('已核验取完 ' + chosen.length + ' 瓶存酒') : ('已核验取出 ' + chosen.length + ' 瓶到 ' + activeTid.value))
     }
   } catch (e: any) {
     showToast((e && e.message) || '取酒核验失败', true)
@@ -509,15 +534,40 @@ async function doSubmitTake(chosen: WineRow[]) {
   }
 }
 
-function backToTable() {
-  state.activeTableId = props.tid
-  openOverlay('TableDetailSheet', {})
+function onPickTargetTable(e: any) {
+  const idx = Number((e && e.detail && e.detail.value) || 0)
+  const nextTid = idx > 0 && openTables.value[idx - 1] ? String(openTables.value[idx - 1].id) : ''
+  if (nextTid === pickedTid.value) return
+  pickedTid.value = nextTid
+  // Helium P0/P1 防串桌串客红线：切桌立清查酒结果、勾选、验证码、号源态
+  pickedKeys.value = []
+  foundWines.value = []
+  queriedOnce.value = false
+  smsCode.value = ''
+  smsMockCode.value = ''
+  takeRid.done()
+  takeMode.value = nextTid ? 'table' : 'full'
+  livePhoneOpts.value = []
+  activeSource.value = ''
+  const seq = ++tablePhoneSeq
+  if (live.on && nextTid) {
+    const oid = currentOrderId()
+    if (oid) {
+      Api.getTablePhones(oid).then((opts: Api.TablePhoneOption[]) => {
+        if (seq !== tablePhoneSeq || pickedTid.value !== nextTid) return
+        livePhoneOpts.value = opts || []
+      }).catch(() => {})
+    }
+  }
 }
 
-function goLockerWall() {
-  closeOverlay()
-  state.tab = 'workbench'
-  state.subScreen = 'lockers'
+function backToTable() {
+  if (props.fromWorkbench || !props.tid) {
+    closeOverlay()
+    return
+  }
+  state.activeTableId = props.tid
+  openOverlay('TableDetailSheet', {})
 }
 
 const isPhoneMode = computed(() => mode.value === 'phone')
@@ -578,10 +628,19 @@ onUnmounted(() => {
           <view class="k63-op-head-l">
             <view class="k63-op-back" data-qa="tw-back" @click="backToTable()">‹</view>
             <view class="min-w-0">
-              <text class="k63-op-tid font-display">{{ tid }} · 智能取酒</text>
+              <text class="k63-op-tid font-display">{{ activeTid ? (activeTid + ' · 智能取酒') : '智能取酒' }}</text>
               <view class="k63-op-sub">支持预订/充值号默认查酒、验证码核验及酒卡取酒</view>
             </view>
           </view>
+        </view>
+        <!-- 1.0.10 昨日-18：顶部桌台选择下拉框（切换桌台自动清空已选防串桌） -->
+        <view class="px-5 pb-2.5">
+          <picker mode="selector" :range="tablePickerLabels" :value="tablePickerIdx" @change="onPickTargetTable">
+            <view class="px-3.5 py-2 rounded-xl bg-[#09090D] border border-white/[0.1] flex items-center justify-between text-xs" data-qa="tw-table-picker">
+              <text class="text-[#8E95A8]">目标桌台</text>
+              <text class="font-mono-num text-[#F3F4F8]">{{ activeTid || '不选桌台（核销取完）' }} ▾</text>
+            </view>
+          </picker>
         </view>
       </view>
 
@@ -735,7 +794,7 @@ onUnmounted(() => {
           <view v-if="foundWines.length > 0" class="space-y-1.5">
             <view class="text-[11px] text-[#8E93A4]">取出方式</view>
             <view class="k63-tw-mode">
-              <view class="k63-tw-mbtn" :class="flagCls(isTableTake, 'k63-tw-mbtn-on')" data-qa="tw-mode-table" @click="takeMode = 'table'">取出到 {{ tid }} 饮用</view>
+              <view v-if="activeTid" class="k63-tw-mbtn" :class="flagCls(isTableTake, 'k63-tw-mbtn-on')" data-qa="tw-mode-table" @click="takeMode = 'table'">取出到 {{ activeTid }} 饮用</view>
               <view class="k63-tw-mbtn" :class="flagCls(isFullTake, 'k63-tw-mbtn-on')" data-qa="tw-mode-full" @click="takeMode = 'full'">整瓶取完核销</view>
             </view>
           </view>

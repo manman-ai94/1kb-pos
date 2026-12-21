@@ -5,9 +5,13 @@
 defineOptions({ options: { virtualHost: true } })
 import { computed, ref } from 'vue'
 import { state as coreState, fmt, showToast } from '../core'
-import { live, shopToggleSoldOut, shopCommNote, shopBatchUpdateDrinks, shopIsOwner, shopPerfOn } from '../live'
-import { openEditDrinkModal, openShopScreen } from '../logic/shop63'
+import { live, shopToggleOff, shopCommNote, shopBatchUpdateDrinks, shopIsOwner, shopPerfOn } from '../live'
+import { openEditDrinkModal } from '../logic/shop63'
 import { img } from '@/utils/format'
+
+function openAiImport() {
+  uni.navigateTo({ url: '/pages/onboarding/index' })
+}
 
 const state = coreState as any
 const shop = computed<any>(() => state.shop || {})
@@ -258,9 +262,9 @@ function submitBatch() {
           <view
             v-if="!batchMode"
             class="as-btn sm-batch-btn shrink-0"
-            data-qa="shop-menu-goto-soldout"
-            @click="openShopScreen('soldout', { from: 'shop_menu' })"
-          >估清</view>
+            data-qa="shop-menu-goto-ai-import"
+            @click="openAiImport()"
+          >AI导入</view>
           <view
             class="as-btn sm-batch-btn shrink-0"
             :class="batchMode ? 'sm-batch-btn-on' : ''"
@@ -271,85 +275,103 @@ function submitBatch() {
       </view>
     </view>
 
-    <view class="k63-sm-action-bar">
-      <view class="k63-sm-chip-row no-scrollbar">
-        <view class="k63-sm-chip" :class="cat === 0 ? 'k63-sm-chip-on' : ''" data-qa="shop-menu-cat-all" @click="cat = 0">全部</view>
-        <view v-for="c in cats" :key="c.id" class="k63-sm-chip" :class="cat === c.id ? 'k63-sm-chip-on' : ''" :data-qa="'shop-menu-cat-' + c.id" @click="cat = c.id">{{ c.name }}</view>
+    <!-- 1.0.10 今日-1：顶部类型与操作栏 + 主体左竖分类右商品列表 -->
+    <view class="px-4 pb-2 flex items-center justify-between gap-2 shrink-0" data-qa="shop-menu-type-bar">
+      <view class="flex items-center gap-1 min-w-0">
+        <view class="sm-type-pill shrink-0" :class="typeFilter === 0 ? 'sm-type-pill-on' : ''" data-qa="shop-menu-type-all" @click="typeFilter = 0">全部 {{ all.length }}</view>
+        <view class="sm-type-pill shrink-0" :class="typeFilter === 1 ? 'sm-type-pill-on' : ''" data-qa="shop-menu-type-single" @click="typeFilter = 1">单品 {{ singleCnt }}</view>
+        <view class="sm-type-pill shrink-0" :class="typeFilter === 2 ? 'sm-type-pill-on' : ''" data-qa="shop-menu-type-combo" @click="typeFilter = 2">套餐 {{ comboCnt }}</view>
       </view>
-      <view v-if="batchMode" class="k63-sm-add-btn" data-qa="shop-menu-pick-all" @click="pickAllVisible()">全选本类</view>
+      <view v-if="batchMode" class="k63-sm-add-btn shrink-0" data-qa="shop-menu-pick-all" @click="pickAllVisible()">全选本类</view>
       <view v-else class="flex items-center gap-1.5 shrink-0">
-        <view class="k63-sm-add-btn sm-add-combo" data-qa="shop-menu-add-combo" @click="openEditDrinkModal(0, 1)">+ 套餐</view>
-        <view class="k63-sm-add-btn" data-qa="shop-menu-add" @click="openEditDrinkModal(0, 0)">+ 单品</view>
+        <view class="k63-sm-add-btn sm-add-combo shrink-0" data-qa="shop-menu-add-combo" @click="openEditDrinkModal(0, 1)">+ 套餐</view>
+        <view class="k63-sm-add-btn shrink-0" data-qa="shop-menu-add" @click="openEditDrinkModal(0, 0)">+ 单品</view>
       </view>
     </view>
 
-    <view class="px-[18px] pb-2 flex items-center gap-1.5" data-qa="shop-menu-type-bar">
-      <view class="sm-type-pill" :class="typeFilter === 0 ? 'sm-type-pill-on' : ''" data-qa="shop-menu-type-all" @click="typeFilter = 0">全部 {{ all.length }}</view>
-      <view class="sm-type-pill" :class="typeFilter === 1 ? 'sm-type-pill-on' : ''" data-qa="shop-menu-type-single" @click="typeFilter = 1">单品 {{ singleCnt }}</view>
-      <view class="sm-type-pill" :class="typeFilter === 2 ? 'sm-type-pill-on' : ''" data-qa="shop-menu-type-combo" @click="typeFilter = 2">套餐 {{ comboCnt }}</view>
-    </view>
-
-    <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
-      <view class="px-[18px] space-y-2" style="padding-bottom:84px;">
-        <view
-          v-for="m in list"
-          :key="m.id"
-          class="k63-sm-card flex items-center justify-between gap-2.5"
-          :class="m.soldOut || m.off || !m.allowSale ? 'k63-sm-card-off' : ''"
-          :data-qa="'shop-menu-row-' + m.id"
-          @click="batchMode ? togglePick(m.id) : null"
-        >
-          <view class="flex items-center gap-2.5 min-w-0 flex-1" :data-qa="'shop-menu-edit-' + m.id" @click="!batchMode && openEditDrinkModal(m.id, m.isCombo ? 1 : 0)">
-            <view v-if="batchMode" class="sm-check" :class="isPicked(m.id) ? 'sm-check-on' : ''">{{ isPicked(m.id) ? '✓' : '' }}</view>
-            <view class="sm-thumb shrink-0">
-              <image v-if="m.picUrl" :src="img(m.picUrl)" mode="aspectFill" class="sm-thumb-img" />
-              <text v-else class="sm-thumb-ch">{{ m.name ? m.name.slice(0, 1) : '酒' }}</text>
-            </view>
-            <view class="min-w-0 flex-1">
-              <view class="flex items-center gap-1.5 flex-wrap">
-                <text v-if="m.isCombo" class="sm-tag-combo">套餐</text>
-                <text class="text-[13.5px] font-medium text-[#F4F6FA] truncate">{{ m.name }}</text>
-                <text v-if="!m.isCombo && m.skuCount > 1" class="sm-tag-silver">{{ m.skuCount }}规格</text>
-                <text v-if="!m.isCombo && storageLabel(m.storagePolicy)" class="k63-sm-perm k63-sm-perm-amber">{{ storageLabel(m.storagePolicy) }}</text>
-                <text v-if="m.soldOut" class="k63-sm-perm k63-sm-perm-red">已沽清</text>
-                <text v-else-if="m.isCombo && m.comboAvailable === false" class="k63-sm-perm k63-sm-perm-red">组件售罄</text>
-                <text v-else-if="m.isCombo && m.comboDefaultSoldOut" class="k63-sm-perm k63-sm-perm-amber">默认估清</text>
-                <text v-if="m.off" class="k63-sm-perm">已下架</text>
-                <text v-if="!m.allowSale" class="k63-sm-perm k63-sm-perm-red">禁售</text>
-                <text v-else-if="!m.allowQrOrder" class="k63-sm-perm">禁扫码</text>
-              </view>
-              <view class="text-[10.5px] text-[#7D8498] mt-0.5 flex items-center gap-1.5 flex-wrap">
-                <text>{{ m.cat }}</text>
-                <text>·</text>
-                <text v-if="m.isCombo">{{ comboSummary(m) }}</text>
-                <text v-else>{{ stationLabel(m.stationId) }}</text>
-                <text v-if="!m.countMinSpend">· 不计低消</text>
-                <text v-if="m.memberPayPolicy === 1">· 仅本金</text>
-                <text v-else-if="m.memberPayPolicy === 2">· 仅赠金</text>
-                <text v-else-if="m.memberPayPolicy === 3">· 禁会员卡</text>
-                <text v-if="m.note">· {{ m.note }}</text>
-              </view>
-              <view v-if="m.isCombo && m.comboWarnings && m.comboWarnings.length" class="text-[10px] text-[#E06478] mt-0.5 truncate">
-                ⚠ {{ m.comboWarnings[0] }}
-              </view>
-            </view>
-          </view>
-          <view class="flex items-center gap-2 shrink-0">
-            <view class="text-right" @click="!batchMode && openEditDrinkModal(m.id, m.isCombo ? 1 : 0)">
-              <text class="font-mono-num text-[15px] font-medium text-[#E5E8F0]">{{ fmt(m.skuCount > 1 ? m.minPrice : m.price) }}</text>
-              <text v-if="m.skuCount > 1" class="text-[9.5px] text-[#7D8498]">起</text>
-            </view>
-            <view
-              v-if="!batchMode && !m.off"
-              class="k63-sm-soldout-btn"
-              :class="m.soldOut ? 'k63-sm-soldout-on' : 'k63-sm-soldout-off'"
-              :data-qa="'shop-menu-soldout-' + m.id"
-              @click.stop="!live.busy && shopToggleSoldOut(m)"
-            >{{ m.soldOut ? '恢复上架' : '沽清' }}</view>
-          </view>
+    <view class="flex-1 flex overflow-hidden" style="min-height:0;">
+      <!-- 左列竖排分类 -->
+      <scroll-view scroll-y enhanced :show-scrollbar="false" class="no-scrollbar shrink-0" style="width:76px;height:100%;border-right:1px solid rgba(255,255,255,0.07);">
+        <view class="space-y-1" style="padding:4px 6px 84px 8px;">
+          <view
+            class="px-1.5 py-2.5 rounded-lg text-[11px] truncate text-center"
+            :class="cat === 0 ? 'btn-silver font-semibold' : 'text-[#9DA4B8]'"
+            data-qa="shop-menu-cat-all"
+            @click="cat = 0"
+          >全部</view>
+          <view
+            v-for="c in cats"
+            :key="c.id"
+            class="px-1.5 py-2.5 rounded-lg text-[11px] truncate text-center"
+            :class="cat === c.id ? 'btn-silver font-semibold' : 'text-[#9DA4B8]'"
+            :data-qa="'shop-menu-cat-' + c.id"
+            @click="cat = c.id"
+          >{{ c.name }}</view>
         </view>
-      </view>
-    </scroll-view>
+      </scroll-view>
+
+      <!-- 右列商品卡片 -->
+      <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:100%;min-width:0;">
+        <view class="px-3 space-y-2" style="padding-bottom:84px;">
+          <view
+            v-for="m in list"
+            :key="m.id"
+            class="k63-sm-card flex items-center justify-between gap-2"
+            :class="m.soldOut || m.off || !m.allowSale ? 'k63-sm-card-off' : ''"
+            :data-qa="'shop-menu-row-' + m.id"
+            @click="batchMode ? togglePick(m.id) : null"
+          >
+            <view class="flex items-center gap-2 min-w-0 flex-1" :data-qa="'shop-menu-edit-' + m.id" @click="!batchMode && openEditDrinkModal(m.id, m.isCombo ? 1 : 0)">
+              <view v-if="batchMode" class="sm-check" :class="isPicked(m.id) ? 'sm-check-on' : ''">{{ isPicked(m.id) ? '✓' : '' }}</view>
+              <view class="sm-thumb shrink-0">
+                <image v-if="m.picUrl" :src="img(m.picUrl)" mode="aspectFill" class="sm-thumb-img" />
+                <text v-else class="sm-thumb-ch">{{ m.name ? m.name.slice(0, 1) : '酒' }}</text>
+              </view>
+              <view class="min-w-0 flex-1">
+                <view class="flex items-center gap-1 flex-wrap">
+                  <text v-if="m.isCombo" class="sm-tag-combo">套餐</text>
+                  <text class="text-[13px] font-medium text-[#F4F6FA] truncate">{{ m.name }}</text>
+                  <text v-if="!m.isCombo && m.skuCount > 1" class="sm-tag-silver">{{ m.skuCount }}规格</text>
+                  <text v-if="!m.isCombo && storageLabel(m.storagePolicy)" class="k63-sm-perm k63-sm-perm-amber">{{ storageLabel(m.storagePolicy) }}</text>
+                  <text v-if="m.off" class="k63-sm-perm k63-sm-perm-red">已下架</text>
+                  <text v-else-if="m.soldOut" class="k63-sm-perm k63-sm-perm-red">已沽清</text>
+                  <text v-else-if="m.isCombo && m.comboAvailable === false" class="k63-sm-perm k63-sm-perm-red">组件售罄</text>
+                  <text v-else-if="m.isCombo && m.comboDefaultSoldOut" class="k63-sm-perm k63-sm-perm-amber">默认估清</text>
+                  <text v-if="!m.allowSale" class="k63-sm-perm k63-sm-perm-red">禁售</text>
+                  <text v-else-if="!m.allowQrOrder" class="k63-sm-perm">禁扫码</text>
+                </view>
+                <view class="text-[10.5px] text-[#7D8498] mt-0.5 flex items-center gap-1.5 flex-wrap">
+                  <text v-if="m.isCombo">{{ comboSummary(m) }}</text>
+                  <text v-else>{{ stationLabel(m.stationId) }}</text>
+                  <text v-if="!m.countMinSpend">· 不计低消</text>
+                  <text v-if="m.memberPayPolicy === 1">· 仅本金</text>
+                  <text v-else-if="m.memberPayPolicy === 2">· 仅赠金</text>
+                  <text v-else-if="m.memberPayPolicy === 3">· 禁会员卡</text>
+                  <text v-if="m.note">· {{ m.note }}</text>
+                </view>
+                <view v-if="m.isCombo && m.comboWarnings && m.comboWarnings.length" class="text-[10px] text-[#E06478] mt-0.5 truncate">
+                  ⚠ {{ m.comboWarnings[0] }}
+                </view>
+              </view>
+            </view>
+            <view class="flex items-center gap-1.5 shrink-0">
+              <view class="text-right" @click="!batchMode && openEditDrinkModal(m.id, m.isCombo ? 1 : 0)">
+                <text class="font-mono-num text-[14px] font-medium text-[#E5E8F0]">{{ fmt(m.skuCount > 1 ? m.minPrice : m.price) }}</text>
+                <text v-if="m.skuCount > 1" class="text-[9.5px] text-[#7D8498]">起</text>
+              </view>
+              <view
+                v-if="!batchMode"
+                class="k63-sm-soldout-btn"
+                :class="m.off ? 'k63-sm-soldout-on' : 'k63-sm-soldout-off'"
+                :data-qa="'shop-menu-off-' + m.id"
+                @click.stop="!live.busy && shopToggleOff(m)"
+              >{{ m.off ? '上架' : '下架' }}</view>
+            </view>
+          </view>
+          <view v-if="!list.length" class="py-10 text-center text-xs text-[#7D8498]">当前分类暂无商品</view>
+        </view>
+      </scroll-view>
+    </view>
 
     <!-- 批量调整底部浮动栏 -->
     <view v-if="batchMode" class="sm-batch-bar k64-safe-b" data-qa="shop-menu-batch-bar">

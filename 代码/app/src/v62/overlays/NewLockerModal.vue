@@ -18,23 +18,66 @@ const tmp = coreTmp as any
 const val = (e: any) => e.detail.value
 const autoPhoneHint = ref<string>('')
 
-onMounted(() => {
-  if (!props.fromTable) return
+// 1.0.10 昨日-20：顶部桌台下拉框（默认不选桌台即吧台直存；若从桌台进入默认带入该桌）
+const pickedTable = ref<string>(props.fromTable || '')
+const openTables = computed<any[]>(() =>
+  (state.tables || []).filter((x: any) => x && x.status !== 'empty' && x.status !== 'reserved' && x.status !== 'sharing'),
+)
+const tablePickerLabels = computed<string[]>(() => ['不选桌台（吧台直存）', ...openTables.value.map((x: any) => String(x.id))])
+const tablePickerIdx = computed<number>(() => {
+  if (!pickedTable.value) return 0
+  const idx = openTables.value.findIndex((x: any) => String(x.id) === pickedTable.value)
+  return idx >= 0 ? idx + 1 : 0
+})
+
+const autoFilledPhone = ref<string>('')
+
+function syncTableBind(tid: string, isUserSwitch = false) {
+  pickedTable.value = tid
+  autoPhoneHint.value = ''
+  // Helium P1-4 防串客/串单：切桌时清掉上一桌自动带入的手机号，并剥离原桌 fromOrder 标记
+  if (isUserSwitch) {
+    if (autoFilledPhone.value && tmp.nlPhone === autoFilledPhone.value) {
+      tmp.nlPhone = ''
+    }
+    autoFilledPhone.value = ''
+    if (Array.isArray(tmp.nlItems) && tmp.nlItems.some((x: any) => x && x.fromOrder)) {
+      tmp.nlItems = tmp.nlItems.map((x: any) => (x && x.fromOrder ? { ...x, fromOrder: false } : x))
+    }
+  }
+  if (!tid) {
+    tmp.nlOrderId = 0
+    return
+  }
+  const tbl = (state.tables || []).find((x: any) => x.id === tid)
+  const sbs = tbl && Array.isArray(tbl.subBills) ? tbl.subBills : []
+  const subIdx = tid === props.fromTable ? (state.activeSubBillIdx || 0) : 0
+  const sb = sbs[subIdx] || sbs[0]
+  tmp.nlOrderId = sb && sb._orderId ? Number(sb._orderId) : 0
   if (liveOn.on) {
-    const tc = tableCustomerPhone(props.fromTable, state.activeSubBillIdx || 0)
+    const tc = tableCustomerPhone(tid, subIdx)
     if (tc.phone && !tmp.nlPhone) {
       tmp.nlPhone = tc.phone
+      autoFilledPhone.value = tc.phone
       autoPhoneHint.value = '已自动带入本桌客户手机号'
     } else if (!tmp.nlPhone && tc.tail) {
       autoPhoneHint.value = `本桌登记尾号 ${tc.tail}（存酒需核对完整 11 位手机号）`
     }
-  } else {
-    const tbl = (state.tables || []).find((x: any) => x.id === props.fromTable)
-    if (tbl && /^1\d{10}$/.test(String(tbl.reservePhone || '')) && !tmp.nlPhone) {
-      tmp.nlPhone = String(tbl.reservePhone)
-      autoPhoneHint.value = '已自动带入本桌客户手机号'
-    }
+  } else if (tbl && /^1\d{10}$/.test(String(tbl.reservePhone || '')) && !tmp.nlPhone) {
+    tmp.nlPhone = String(tbl.reservePhone)
+    autoFilledPhone.value = String(tbl.reservePhone)
+    autoPhoneHint.value = '已自动带入本桌客户手机号'
   }
+}
+
+function onPickStoreTable(e: any) {
+  const idx = Number((e && e.detail && e.detail.value) || 0)
+  const nextTid = idx > 0 && openTables.value[idx - 1] ? String(openTables.value[idx - 1].id) : ''
+  syncTableBind(nextTid, true)
+}
+
+onMounted(() => {
+  syncTableBind(props.fromTable || '', false)
 })
 
 const pickerOpen = ref<boolean>(false)
@@ -143,7 +186,7 @@ function removeItem(idx: number) {
           <view class="k63-op-head-l">
             <view class="k63-op-back" @click="closeOverlay()">‹</view>
             <view class="min-w-0">
-              <view class="text-sm font-semibold text-[#F3F4F8]">{{ allFromTake ? '原瓶回存入柜' : slot + ' 登记存酒' }}{{ fromTable ? ' · ' + fromTable : '' }}</view>
+              <view class="text-sm font-semibold text-[#F3F4F8]">{{ allFromTake ? '原瓶回存入柜' : slot + ' 登记存酒' }}{{ pickedTable ? ' · ' + pickedTable : '' }}</view>
               <view class="text-[10px] text-[#8E93A4] mt-0.5">{{ allFromTake ? '沿用原客存酒卡与余量归柜，不新增重复存酒' : '从酒水单选择商品（支持多选）· 手机号必填' }}</view>
             </view>
           </view>
@@ -152,6 +195,16 @@ function removeItem(idx: number) {
 
       <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
         <view class="p-5 space-y-3">
+
+      <!-- 1.0.10 昨日-20：桌台下拉框（默认不选桌台，支持吧台无桌直存） -->
+      <view v-if="!allFromTake">
+        <picker mode="selector" :range="tablePickerLabels" :value="tablePickerIdx" @change="onPickStoreTable">
+          <view class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.12] flex items-center justify-between text-xs" data-qa="nl-table-picker">
+            <text class="text-[#8E95A8]">关联桌台（可选）</text>
+            <text class="font-mono-num text-[#F3F4F8]">{{ pickedTable || '不选桌台（吧台直存）' }} ▾</text>
+          </view>
+        </picker>
+      </view>
 
       <!-- #11 存酒商品选择区（不可手动输入，点击从酒水单多选） -->
       <view class="space-y-2">

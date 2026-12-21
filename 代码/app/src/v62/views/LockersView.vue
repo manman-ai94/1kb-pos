@@ -511,6 +511,115 @@ function resetManageFilters() {
   fetchManage()
 }
 
+// 1.0.10 今日-8（6A 老板拍板）：同订单/同客人下同酒合并展示，整瓶与余瓶（如 0.5 支）严格分离不混数
+interface MergedWineRow {
+  key: string
+  productName: string
+  remain: number
+  isWhole: boolean
+  count: number
+  ids: number[]
+  bottles: Api.Wine[]
+  cardNo: string
+  locker: string
+  inUseTableNo: string
+  storedDate: string
+  expireAt: string
+  daysLeft: number
+  expired: boolean
+}
+
+function mergeWineRows(bottles: Api.Wine[]): MergedWineRow[] {
+  const map: Record<string, MergedWineRow> = {}
+  const keys: string[] = []
+  bottles.forEach((b) => {
+    const rv = Number(b.remain || 0)
+    const isWhole = rv >= 100
+    const remainKey = isWhole ? 100 : rv
+    // Helium P1-5：合并键纳入 specText、精确余量与 expired 状态，严禁过期瓶连带阻塞未过期瓶取酒，且保留老数据精确余量
+    const k = `${b.productName || ''}::${b.specText || ''}::${remainKey}::${b.inUseTableNo || ''}::${b.expired ? 1 : 0}`
+    if (!map[k]) {
+      map[k] = {
+        key: k,
+        productName: b.productName || '存酒',
+        remain: remainKey,
+        isWhole,
+        count: 0,
+        ids: [],
+        bottles: [],
+        cardNo: b.cardNo || '',
+        locker: b.locker || '',
+        inUseTableNo: b.inUseTableNo || '',
+        storedDate: b.storedDate || fmtDateTime(b.storedAt),
+        expireAt: b.expireAt || '',
+        daysLeft: Number(b.daysLeft || 0),
+        expired: !!b.expired,
+      }
+      keys.push(k)
+    }
+    const row = map[k]
+    row.count += 1
+    row.ids.push(b.id)
+    row.bottles.push(b)
+    if (Number(b.daysLeft || 0) < row.daysLeft) row.daysLeft = Number(b.daysLeft || 0)
+    if (b.expireAt && (!row.expireAt || b.expireAt < row.expireAt)) row.expireAt = b.expireAt
+  })
+  return keys.map((k) => map[k])
+}
+
+function isMergedSelected(row: MergedWineRow): boolean {
+  return row.ids.length > 0 && row.ids.every((id) => !!selectedIds.value[id])
+}
+
+function toggleSelectMerged(row: MergedWineRow) {
+  const next = { ...selectedIds.value }
+  const allOn = isMergedSelected(row)
+  row.ids.forEach((id) => {
+    if (allOn) delete next[id]
+    else next[id] = true
+  })
+  selectedIds.value = next
+}
+
+// 1.0.10 今日-8 + Helium P2-9：库存下钻存酒数/取酒数明细按（卡号/客人/桌台/格口/经办/营业日/精确余量）合并精简展示
+const mergedDetailRows = computed(() => {
+  const m = detailModal.value
+  if (!m || !Array.isArray(m.rows)) return []
+  const map: Record<string, Api.WineStockDetailRow & { mergeCount: number }> = {}
+  const keys: string[] = []
+  m.rows.forEach((d) => {
+    const rv = d.remain == null ? 100 : Number(d.remain)
+    const remainKey = rv >= 100 ? 100 : rv
+    const k = `${d.cardNo || ''}::${d.customerName || ''}::${d.phoneTail || ''}::${d.tableNo || ''}::${d.locker || ''}::${d.operatedByName || ''}::${d.bizDate || ''}::${remainKey}`
+    if (!map[k]) {
+      map[k] = { ...d, remain: remainKey, mergeCount: 0 }
+      keys.push(k)
+    }
+    map[k].mergeCount += 1
+  })
+  return keys.map((k) => map[k])
+})
+
+// 1.0.10 今日-9 + Helium P2-6：库存左栏分类筛选（分类变化时自动回退「全部」防空高亮）
+const stockCat = ref<string>('全部')
+const stockCats = computed<string[]>(() => {
+  const items = (stockStats.value && stockStats.value.items) || []
+  const set: string[] = []
+  items.forEach((it) => {
+    const cn = String(it.categoryName || '其他')
+    if (!set.includes(cn)) set.push(cn)
+  })
+  return ['全部', ...set]
+})
+watch(stockCats, (cats) => {
+  if (!cats.includes(stockCat.value)) stockCat.value = '全部'
+})
+const filteredStockItems = computed<Api.WineStockRow[]>(() => {
+  const items = (stockStats.value && stockStats.value.items) || []
+  if (stockCat.value === '全部') return items
+  return items.filter((it) => String(it.categoryName || '其他') === stockCat.value)
+})
+
 function toggleSelectBottle(id: number) {
   const next = { ...selectedIds.value }
   if (next[id]) delete next[id]
@@ -622,7 +731,9 @@ function openCardDetail(title: string, bottles: Api.Wine[]) {
 }
 
 function onReprintReceipt() {
-  showToast('补打小票功能待对接云打印机')
+  const m = cardDetailModal.value
+  const cnt = m && Array.isArray(m.bottles) ? m.bottles.length : 0
+  showToast(cnt > 0 ? `【补打存酒单】当前实存 ${cnt} 支 · 待对接云打印机` : '补打存酒单功能待对接云打印机')
 }
 
 async function loadFilterOptions() {
@@ -878,21 +989,21 @@ onMounted(() => {
               </view>
               <view class="space-y-1.5">
                 <view
-                  v-for="b in og.bottles"
-                  :key="b.id"
+                  v-for="mr in mergeWineRows(og.bottles)"
+                  :key="mr.key"
                   class="lk-bottle-row"
-                  :class="selectedIds[b.id] ? 'lk-bottle-row-on' : ''"
-                  :data-qa="'wine-bottle-' + b.id"
-                  @click.stop="toggleSelectBottle(b.id)"
+                  :class="isMergedSelected(mr) ? 'lk-bottle-row-on' : ''"
+                  :data-qa="'wine-bottle-' + mr.ids[0]"
+                  @click.stop="toggleSelectMerged(mr)"
                 >
-                  <view class="lk-chk" :class="selectedIds[b.id] ? 'lk-chk-on' : ''">{{ selectedIds[b.id] ? '✓' : '' }}</view>
+                  <view class="lk-chk" :class="isMergedSelected(mr) ? 'lk-chk-on' : ''">{{ isMergedSelected(mr) ? '✓' : '' }}</view>
                   <view class="min-w-0 flex-1">
                     <view class="flex items-center gap-1.5">
-                      <text class="text-xs font-medium text-[#F4F6FA] truncate">{{ b.productName }}</text>
-                      <text class="lk-badge-remain font-mono-num">{{ remainLabel(b.remain) }}</text>
+                      <text class="text-xs font-medium text-[#F4F6FA] truncate">{{ mr.productName }}</text>
+                      <text class="lk-badge-remain font-mono-num">{{ remainLabel(mr.remain) }}{{ mr.count > 1 ? (' ×' + mr.count) : '' }}</text>
                     </view>
                     <view class="text-[10px] text-[#8E95A8] font-mono-num mt-0.5">
-                      {{ b.cardNo ? ('卡号 ' + b.cardNo + ' · ') : '' }}{{ b.locker ? ('格口 ' + b.locker + ' · ') : '' }}{{ b.inUseTableNo ? ('在 ' + b.inUseTableNo + ' 饮用') : (b.expired ? '已过期' : ('到期 ' + b.expireAt)) }}
+                      {{ mr.cardNo ? ('卡号 ' + mr.cardNo + ' · ') : '' }}{{ mr.locker ? ('格口 ' + mr.locker + ' · ') : '' }}{{ mr.inUseTableNo ? ('在 ' + mr.inUseTableNo + ' 饮用') : (mr.expired ? '已过期' : ('到期 ' + mr.expireAt)) }}
                     </view>
                   </view>
                 </view>
@@ -923,20 +1034,20 @@ onMounted(() => {
               </view>
               <view class="space-y-1.5">
                 <view
-                  v-for="b in pg.bottles"
-                  :key="b.id"
+                  v-for="mr in mergeWineRows(pg.bottles)"
+                  :key="mr.key"
                   class="lk-bottle-row"
-                  :class="selectedIds[b.id] ? 'lk-bottle-row-on' : ''"
-                  @click.stop="toggleSelectBottle(b.id)"
+                  :class="isMergedSelected(mr) ? 'lk-bottle-row-on' : ''"
+                  @click.stop="toggleSelectMerged(mr)"
                 >
-                  <view class="lk-chk" :class="selectedIds[b.id] ? 'lk-chk-on' : ''">{{ selectedIds[b.id] ? '✓' : '' }}</view>
+                  <view class="lk-chk" :class="isMergedSelected(mr) ? 'lk-chk-on' : ''">{{ isMergedSelected(mr) ? '✓' : '' }}</view>
                   <view class="min-w-0 flex-1">
                     <view class="flex items-center gap-1.5">
-                      <text class="text-xs font-medium text-[#F4F6FA] truncate">{{ b.productName }}</text>
-                      <text class="lk-badge-remain font-mono-num">{{ remainLabel(b.remain) }}</text>
+                      <text class="text-xs font-medium text-[#F4F6FA] truncate">{{ mr.productName }}</text>
+                      <text class="lk-badge-remain font-mono-num">{{ remainLabel(mr.remain) }}{{ mr.count > 1 ? (' ×' + mr.count) : '' }}</text>
                     </view>
                     <view class="text-[10px] text-[#8E95A8] font-mono-num mt-0.5">
-                      存入 {{ b.storedDate || fmtDateTime(b.storedAt) }}{{ b.locker ? (' · 格口 ' + b.locker) : '' }}{{ b.expired ? ' · 已过期' : (' · 剩' + b.daysLeft + '天') }}
+                      存入 {{ mr.storedDate }}{{ mr.locker ? (' · 格口 ' + mr.locker) : '' }}{{ mr.expired ? ' · 已过期' : (' · 剩' + mr.daysLeft + '天') }}
                     </view>
                   </view>
                 </view>
@@ -1002,34 +1113,49 @@ onMounted(() => {
           </template>
         </template>
 
-        <!-- 库存（#8a/b/c/d/e + 1.0.9 #16 去掉汇总两张大卡，保留单品存取明细下钻） -->
+        <!-- 库存（1.0.10 今日-9：左边竖列分类查询 + 右侧单品存酒状况下钻） -->
         <template v-else>
           <view v-if="stockLoading" class="py-10 text-center text-xs text-[#7D8498]">加载库存统计中...</view>
           <view v-else-if="stockErr" class="py-10 text-center text-xs text-[#E06478]">{{ stockErr }}</view>
           <template v-else-if="stockStats">
-            <!-- 单品存酒状况（#8c/e：点存酒数/取酒数下钻明细） -->
             <view v-if="!stockStats.items.length" class="py-8 text-center text-xs text-[#7D8498]">当前筛选条件下无酒水存酒统计</view>
-            <view v-for="row in stockStats.items" :key="row.productName" class="p-3.5 rounded-2xl card-metal space-y-2" :data-qa="'wine-stock-row-' + row.productName">
-              <view class="flex items-center justify-between gap-2">
-                <text class="text-[13px] font-semibold text-[#F4F6FA] truncate">{{ row.productName }}</text>
-                <text class="text-[11px] font-mono-num text-[#CFD6E6] shrink-0">在库 {{ row.inStockCount }}（整{{ row.wholeInStock }}/余{{ row.partialInStock }}）</text>
+            <view v-else class="flex gap-2.5 items-start">
+              <!-- 左列竖排分类 -->
+              <view class="shrink-0 space-y-1" style="width:68px;padding-right:8px;border-right:1px solid rgba(255,255,255,0.07);" data-qa="wine-stock-cat-col">
+                <view
+                  v-for="cn in stockCats"
+                  :key="'sc-' + cn"
+                  class="px-1.5 py-2 rounded-lg text-[11px] truncate text-center"
+                  :class="stockCat === cn ? 'btn-silver font-semibold' : 'text-[#9DA4B8]'"
+                  @click="stockCat = cn"
+                >{{ cn }}</view>
               </view>
-              <view class="grid grid-cols-4 gap-1.5 text-center font-mono-num">
-                <view class="lk-stat-btn" :data-qa="'wine-drill-store-' + row.productName" @click="openStockDetail('store', row.productName)">
-                  <view class="text-[9.5px] text-[#8E95A8]">存酒数 ›</view>
-                  <view class="text-xs font-semibold text-[#F4F6FA] mt-0.5">{{ row.storedCount }}</view>
-                </view>
-                <view class="lk-stat-btn" :data-qa="'wine-drill-take-' + row.productName" @click="openStockDetail('take', row.productName)">
-                  <view class="text-[9.5px] text-[#8E95A8]">{{ isOwnerUser ? '取酒数 ›' : '取酒数' }}</view>
-                  <view class="text-xs font-semibold text-[#CFD6E6] mt-0.5">{{ row.takenCount }}</view>
-                </view>
-                <view class="lk-stat-cell">
-                  <view class="text-[9.5px] text-[#8E95A8]">过期受理</view>
-                  <view class="text-xs font-semibold text-[#E06478] mt-0.5">{{ row.expiredCount }}</view>
-                </view>
-                <view class="lk-stat-cell">
-                  <view class="text-[9.5px] text-[#8E95A8]">可用净增</view>
-                  <view class="text-xs font-semibold mt-0.5" :style="row.netDelta >= 0 ? 'color:#CFD6E6;' : 'color:#E06478;'">{{ row.netDelta > 0 ? ('+' + row.netDelta) : row.netDelta }}</view>
+              <!-- 右列单品库存卡 -->
+              <view class="flex-1 min-w-0 space-y-2.5">
+                <view v-if="!filteredStockItems.length" class="py-8 text-center text-xs text-[#7D8498]">该分类暂无存酒记录</view>
+                <view v-for="row in filteredStockItems" :key="row.productName" class="p-3 rounded-2xl card-metal space-y-2" :data-qa="'wine-stock-row-' + row.productName">
+                  <view class="flex items-center justify-between gap-2">
+                    <text class="text-[13px] font-semibold text-[#F4F6FA] truncate">{{ row.productName }}</text>
+                    <text class="text-[10.5px] font-mono-num text-[#CFD6E6] shrink-0">在库 {{ row.inStockCount }}（整{{ row.wholeInStock }}/余{{ row.partialInStock }}）</text>
+                  </view>
+                  <view class="grid grid-cols-4 gap-1.5 text-center font-mono-num">
+                    <view class="lk-stat-btn" :data-qa="'wine-drill-store-' + row.productName" @click="openStockDetail('store', row.productName)">
+                      <view class="text-[9.5px] text-[#8E95A8]">存酒数 ›</view>
+                      <view class="text-xs font-semibold text-[#F4F6FA] mt-0.5">{{ row.storedCount }}</view>
+                    </view>
+                    <view class="lk-stat-btn" :data-qa="'wine-drill-take-' + row.productName" @click="openStockDetail('take', row.productName)">
+                      <view class="text-[9.5px] text-[#8E95A8]">{{ isOwnerUser ? '取酒数 ›' : '取酒数' }}</view>
+                      <view class="text-xs font-semibold text-[#CFD6E6] mt-0.5">{{ row.takenCount }}</view>
+                    </view>
+                    <view class="lk-stat-cell">
+                      <view class="text-[9.5px] text-[#8E95A8]">过期受理</view>
+                      <view class="text-xs font-semibold text-[#E06478] mt-0.5">{{ row.expiredCount }}</view>
+                    </view>
+                    <view class="lk-stat-cell">
+                      <view class="text-[9.5px] text-[#8E95A8]">可用净增</view>
+                      <view class="text-xs font-semibold mt-0.5" :style="row.netDelta >= 0 ? 'color:#CFD6E6;' : 'color:#E06478;'">{{ row.netDelta > 0 ? ('+' + row.netDelta) : row.netDelta }}</view>
+                    </view>
+                  </view>
                 </view>
               </view>
             </view>
@@ -1045,7 +1171,7 @@ onMounted(() => {
         <view class="px-5 pt-3 pb-3 flex items-center justify-between border-b border-white/[0.08] shrink-0">
           <view class="min-w-0">
             <view class="text-sm font-semibold text-[#F4F6FA] truncate">{{ detailModal.productName }} · {{ detailModal.kind === 'store' ? '存酒明细' : '取酒明细' }}</view>
-            <view class="text-[10.5px] text-[#8E95A8] font-mono-num mt-0.5">共 {{ detailModal.rows.length }} 条记录</view>
+            <view class="text-[10.5px] text-[#8E95A8] font-mono-num mt-0.5">共 {{ detailModal.rows.length }} 支{{ mergedDetailRows.length < detailModal.rows.length ? ('（合并显示 ' + mergedDetailRows.length + ' 行）') : '' }}</view>
           </view>
           <view class="as-btn-c w-7 h-7 rounded-full btn-dark text-xs text-center shrink-0" @click="detailModal = null">✕</view>
         </view>
@@ -1070,12 +1196,12 @@ onMounted(() => {
           <view class="p-4 space-y-2 pb-6 k64-safe-b">
             <view v-if="detailModal.loading" class="py-10 text-center text-xs text-[#7D8498]">加载明细中...</view>
             <view v-else-if="!detailModal.rows.length" class="py-10 text-center text-xs text-[#7D8498]">当前条件下暂无{{ detailModal.kind === 'store' ? '存酒' : '取酒' }}记录</view>
-            <view v-for="d in detailModal.rows" :key="d.logId" class="p-3 rounded-xl bg-white/[0.035] border border-white/[0.07] space-y-1">
+            <view v-for="d in mergedDetailRows" :key="d.logId" class="p-3 rounded-xl bg-white/[0.035] border border-white/[0.07] space-y-1">
               <view class="flex items-center justify-between gap-2">
                 <view class="flex items-center gap-1.5 min-w-0">
                   <text class="text-xs font-semibold text-[#F4F6FA] truncate">{{ d.customerName || '客人' }}</text>
                   <text class="text-[10.5px] text-[#9DA4B8] font-mono-num">{{ isOwnerUser && d.customerPhone ? d.customerPhone : ('尾号 ' + d.phoneTail) }}</text>
-                  <text class="lk-badge-remain font-mono-num">{{ remainLabel(d.remain) }}</text>
+                  <text class="lk-badge-remain font-mono-num">{{ remainLabel(d.remain) }}{{ d.mergeCount > 1 ? (' ×' + d.mergeCount) : '' }}</text>
                 </view>
                 <text class="text-[10px] text-[#8E95A8] font-mono-num shrink-0">{{ fmtDateTime(d.operatedAt) }}</text>
               </view>
@@ -1117,20 +1243,20 @@ onMounted(() => {
             </view>
             <view class="space-y-1.5">
               <view class="text-[11px] text-[#8E95A8] px-1">存酒明细</view>
-              <view v-for="b in cardDetailModal.bottles" :key="'cd-' + b.id" class="p-3 rounded-xl bg-white/[0.03] border border-white/[0.07] space-y-1">
+              <view v-for="mr in mergeWineRows(cardDetailModal.bottles)" :key="'cd-' + mr.key" class="p-3 rounded-xl bg-white/[0.03] border border-white/[0.07] space-y-1">
                 <view class="flex items-center justify-between gap-2">
-                  <text class="text-xs font-medium text-[#F4F6FA] truncate">{{ b.productName }}</text>
-                  <text class="lk-badge-remain font-mono-num">{{ remainLabel(b.remain) }}</text>
+                  <text class="text-xs font-medium text-[#F4F6FA] truncate">{{ mr.productName }}</text>
+                  <text class="lk-badge-remain font-mono-num">{{ remainLabel(mr.remain) }}{{ mr.count > 1 ? (' ×' + mr.count) : '' }}</text>
                 </view>
                 <view class="text-[10px] text-[#8E95A8] font-mono-num">
-                  {{ b.cardNo ? ('卡号 ' + b.cardNo + ' · ') : '' }}{{ b.locker ? ('格口 ' + b.locker + ' · ') : '' }}到期 {{ b.expireAt }}
+                  {{ mr.cardNo ? ('卡号 ' + mr.cardNo + ' · ') : '' }}{{ mr.locker ? ('格口 ' + mr.locker + ' · ') : '' }}到期 {{ mr.expireAt }}
                 </view>
               </view>
             </view>
           </view>
         </scroll-view>
         <view class="px-5 py-3 border-t border-white/[0.08] shrink-0 k64-safe-b">
-          <view class="as-btn w-full py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" data-qa="wine-reprint-btn" @click="onReprintReceipt()">补打小票</view>
+          <view class="as-btn w-full py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" data-qa="wine-reprint-btn" @click="onReprintReceipt()">补打存酒单</view>
         </view>
       </view>
     </view>

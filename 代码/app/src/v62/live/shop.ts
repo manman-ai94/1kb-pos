@@ -449,6 +449,19 @@ export async function shopToggleSoldOut(m: any) {
     refreshMenu().catch(() => {})
   } catch (e) { fail(e); loadShopMenu() } finally { live.busy = false }
 }
+/** 1.0.10 今日-1（1A 老板拍板）：真下架（status=2 持久化，跨日不复活）/ 重新上架（status=0） */
+export async function shopToggleOff(m: any) {
+  if (!shopCan()) { showToast('仅店主/店长可上下架商品', true); return }
+  if (live.busy || !m) return
+  const nextOff = !m.off
+  live.busy = true
+  try {
+    await Api.batchUpdateShopProducts({ productIds: [Number(m.id)], status: nextOff ? 2 : 0 })
+    showToast(nextOff ? `已下架《${m.name}》` : `已恢复上架《${m.name}》`, nextOff)
+    await loadShopMenu()
+    refreshMenu().catch(() => {})
+  } catch (e) { fail(e); loadShopMenu() } finally { live.busy = false }
+}
 /** 1.0.9 #2：商品/套餐弹窗内随手新增分类（带后台管理权限校验 + 去重，创建后立即刷新分类并返回新 ID，不丢已填表单） */
 export async function shopCreateCategory(rawName: string): Promise<number | null> {
   if (!shopCan()) { showToast('仅店主/店长可新增分类', true); return null }

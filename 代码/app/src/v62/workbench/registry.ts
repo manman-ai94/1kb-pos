@@ -1,5 +1,6 @@
 import { me } from '@/utils/session'
-import { state as coreState, tmp as coreTmp, showToast, switchTab } from '../core'
+import { state as coreState, tmp as coreTmp, showToast, switchTab, openOverlay } from '../core'
+import { openNewLockerModal } from '../logic/lockers'
 import { live, shopCan } from '../live'
 import { openShopScreen, openShopSignerSheet, openShopOpenGiftSheet } from '../logic/shop63'
 import { openMemberSheet } from '../logic/member63'
@@ -65,10 +66,10 @@ export const WB_FEATURES: WbFeatureDef[] = [
   { id: 'lottery', group: 'mkt', name: '抽奖', desc: '扫码付款抽礼券，带动现场复购', icon: 'lottery', live: false, staff: false },
   // 存酒 (5)
   { id: 'wine_mgr', group: 'wine', name: '存酒管理', desc: '帮客人拍照存酒并生成取酒凭证', icon: 'wine_mgr', live: true, staff: true },
-  { id: 'wine_take', group: 'wine', name: '取酒', desc: '核销客人存酒记录并出酒上桌', icon: 'wine_take', live: true, staff: true },
+  { id: 'wine_take', group: 'wine', name: '取酒', desc: '进入智能取酒核销客人存酒并出酒上桌', icon: 'wine_take', live: true, staff: true },
   { id: 'wine_audit', group: 'wine', name: '入库审核', desc: '审核店员提交的存酒入库申请', icon: 'wine_audit', live: true, staff: true, liveOnly: true },
   { id: 'wine_status', group: 'wine', name: '存酒状况', desc: '查看在存、临期与即将到期酒水', icon: 'wine_status', live: true, staff: true },
-  { id: 'wine_vault', group: 'wine', name: '存酒库', desc: '按酒柜格子管理全部在存瓶装酒', icon: 'wine_vault', live: true, staff: true },
+  { id: 'wine_vault', group: 'wine', name: '存酒', desc: '登记客人存酒并生成存酒黑卡（可选桌台）', icon: 'wine_vault', live: true, staff: true },
   // 库存 (5)
   { id: 'stock', group: 'stock', name: '库存', desc: '查看高值洋酒与酒水实时余量', icon: 'stock', live: false, staff: false },
   { id: 'stock_in', group: 'stock', name: '采购入库', desc: '进货拍单入库并自动同步支出', icon: 'stock_in', live: false, staff: false },
@@ -201,9 +202,15 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
       openShopScreen('promos')
       return 'handled'
     case 'wine_mgr':
-    case 'wine_take':
-    case 'wine_vault':
       s.subScreen = 'lockers'
+      return 'handled'
+    case 'wine_take':
+      // 1.0.10 昨日-18：点击工作台「取酒」直接进入智能取酒，顶部带桌台选择下拉框
+      openOverlay('SmartTakeWineModal', { tid: '', fromWorkbench: true })
+      return 'handled'
+    case 'wine_vault':
+      // 1.0.10 昨日-20：工作台「存酒」直接弹出存酒界面，顶部带桌台下拉框且默认不选
+      openNewLockerModal('新存', '', undefined)
       return 'handled'
     case 'wine_audit':
       ;(coreTmp as any).returnToWorkClearBoard = null

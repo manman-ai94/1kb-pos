@@ -167,6 +167,8 @@ export interface WineManageResp {
 export interface WineStockRow {
   productId?: number | null
   productName: string
+  categoryId?: number | null
+  categoryName?: string | null
   inStockCount: number
   wholeInStock: number
   partialInStock: number

@@ -4,6 +4,7 @@ import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.exception.ErrorCode;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarCategoryDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarPhotoDO;
@@ -12,6 +13,7 @@ import cn.iocoder.yudao.module.bar.dal.dataobject.BarProductDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarWineDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarWineLogDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarWineSettingDO;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarCategoryMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderItemMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarPositionMapper;
@@ -191,6 +193,8 @@ public class BarWineService implements BarVoidCheckHook {
     @Resource
     private BarProductMapper productMapper;
     @Resource
+    private BarCategoryMapper categoryMapper;
+    @Resource
     private BarOrderMapper orderMapper;
     @Resource
     private BarOrderItemMapper itemMapper;
@@ -297,11 +301,14 @@ public class BarWineService implements BarVoidCheckHook {
                 if (lockFirst) {
                     lockOrder(orderId);
                 }
+                // 1.0.10 今日-8（6A）：同一次存酒订单所有酒水共用同一个酒卡号与取酒号（保持一瓶一行，不物理合表，老单不变）
+                String batchCardNo = genCardNo();
+                String batchTakeCode = genTakeCode();
                 List<Long> allIds = new ArrayList<>();
                 for (StoreCmd cmd : cmds) {
                     String rid = StrUtil.blankToDefault(StrUtil.trim(cmd.requestId()), null);
                     String sig = rid == null ? null : sigOf(cmd);
-                    allIds.addAll(doStore(cmd, rid, sig, userId));
+                    allIds.addAll(doStore(cmd, rid, sig, userId, batchCardNo, batchTakeCode));
                 }
                 return allIds;
             });
@@ -357,6 +364,10 @@ public class BarWineService implements BarVoidCheckHook {
     }
 
     private List<Long> doStore(StoreCmd c, String rid, String sig, Long userId) {
+        return doStore(c, rid, sig, userId, null, null);
+    }
+
+    private List<Long> doStore(StoreCmd c, String rid, String sig, Long userId, String sharedCardNo, String sharedTakeCode) {
         // ① 在单上存：先锁这张单，是这次在数据库里的第一件事
         BarOrderDO order = null;
         if (c.orderId() != null) {
@@ -444,6 +455,9 @@ public class BarWineService implements BarVoidCheckHook {
         BarWineLogDO firstLog = null;
         // 1.0.4 #3 (2A) + Carbon P1-2：岗位级「存酒免审直入柜」为唯一真相源（老门店 audit_required=1 已在 SQL 106 迁移至岗位并清零）
         boolean needAudit = !permService.current().isCanStoreWineDirect();
+        // 1.0.10 今日-8：单笔存多瓶同样共用同一个酒卡号与取酒号
+        String orderCardNo = StrUtil.isNotBlank(sharedCardNo) ? sharedCardNo : genCardNo();
+        String orderTakeCode = StrUtil.isNotBlank(sharedTakeCode) ? sharedTakeCode : genTakeCode();
         for (int i = 0; i < c.count(); i++) {
             BarWineDO wine = new BarWineDO();
             wine.setCustomerName(customer[0]);
@@ -454,8 +468,8 @@ public class BarWineService implements BarVoidCheckHook {
             wine.setPicUrl(pic);
             wine.setRemain(c.remain());
             wine.setLocker(locker);
-            wine.setCardNo(genCardNo());
-            wine.setTakeCode(genTakeCode());
+            wine.setCardNo(orderCardNo);
+            wine.setTakeCode(orderTakeCode);
             wine.setStatus(needAudit ? BarWineDO.STATUS_PENDING_AUDIT : BarWineDO.STATUS_STORED);
             wine.setStoredBy(userId);
             wine.setStoredAt(now);
@@ -2525,6 +2539,8 @@ public class BarWineService implements BarVoidCheckHook {
     public record ProductStockRow(
             Long productId,
             String productName,
+            Long categoryId,
+            String categoryName,
             int inStockCount,
             int wholeInStock,
             int partialInStock,
@@ -2652,6 +2668,23 @@ public class BarWineService implements BarVoidCheckHook {
             }
         }
 
+        // 1.0.10 今日-9：批量解析单品所属分类（0 N+1），供库存左边竖列按分类筛选
+        Set<Long> pidSet = prodIdByName.values().stream().filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, Long> prodCatIdMap = new HashMap<>();
+        if (!pidSet.isEmpty()) {
+            for (BarProductDO prod : productMapper.selectBatchIds(pidSet)) {
+                if (prod != null && prod.getId() != null && prod.getCategoryId() != null) {
+                    prodCatIdMap.put(prod.getId(), prod.getCategoryId());
+                }
+            }
+        }
+        Map<Long, String> catNameMap = new HashMap<>();
+        for (BarCategoryDO cat : categoryMapper.selectList(new LambdaQueryWrapperX<BarCategoryDO>().orderByAsc(BarCategoryDO::getSort))) {
+            if (cat != null && cat.getId() != null) {
+                catNameMap.put(cat.getId(), StrUtil.blankToDefault(cat.getName(), "其他"));
+            }
+        }
+
         int sumStored = 0, sumTaken = 0, sumExpired = 0;
         List<ProductStockRow> rows = new ArrayList<>(acc.size());
         for (Map.Entry<String, int[]> e : acc.entrySet()) {
@@ -2660,7 +2693,10 @@ public class BarWineService implements BarVoidCheckHook {
             sumStored += v[3];
             sumTaken += v[4];
             sumExpired += v[5];
-            rows.add(new ProductStockRow(prodIdByName.get(e.getKey()), e.getKey(), v[0], v[1], v[2], v[3], v[4], v[5], net));
+            Long pid = prodIdByName.get(e.getKey());
+            Long cid = pid == null ? null : prodCatIdMap.get(pid);
+            String cname = cid == null ? "其他" : catNameMap.getOrDefault(cid, "其他");
+            rows.add(new ProductStockRow(pid, e.getKey(), cid, cname, v[0], v[1], v[2], v[3], v[4], v[5], net));
         }
         rows.sort(Comparator.comparingInt(ProductStockRow::inStockCount).reversed()
                 .thenComparing(Comparator.comparingInt(ProductStockRow::storedCount).reversed())
