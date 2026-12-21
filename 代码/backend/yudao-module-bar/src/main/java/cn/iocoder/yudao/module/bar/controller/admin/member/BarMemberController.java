@@ -423,16 +423,36 @@ public class BarMemberController {
     }
 
     @PostMapping("/coupon-template-save")
-    @Operation(summary = "1.0.6 #6 新增/修改礼品券模板（仅店主或管理员）")
+    @Operation(summary = "1.0.6 #6 / 1.0.10 今日-13 新增/修改礼品券模板（商品券支持多品打包全送）")
     @PreAuthorize(BarRoles.ADMIN)
     public CommonResult<Long> couponTemplateSave(@Valid @RequestBody CouponTemplateSaveVO r) {
         moduleService.require(BarModules.MEMBER);
+        List<BarCouponTemplateService.TemplateItem> itemList = r.getItems() == null ? null
+                : r.getItems().stream()
+                .filter(x -> x != null && x.getProductId() != null)
+                .map(x -> new BarCouponTemplateService.TemplateItem(x.getProductId(), x.getProductName(), x.getQuantity() == null ? 1 : x.getQuantity()))
+                .toList();
         return success(couponTemplateService.save(new BarCouponTemplateService.SaveCmd(
-                r.getId(), r.getName(), r.getCouponType(), r.getTotalStock(), r.getFaceValue(), r.getProductId(),
+                r.getId(), r.getName(), r.getCouponType(), r.getTotalStock(), r.getFaceValue(), r.getProductId(), itemList,
                 r.getItemLimitMode(), r.getItemLimitJson(), r.getValidMode(), r.getValidStart(), r.getValidEnd(),
                 r.getDelayValue(), r.getDelayUnit(), r.getValidDays(), r.getThresholdMode(), r.getThresholdAmount(),
                 r.getMaxPerTable(), r.getAreaMode(), r.getAreaIds(), r.getAllowScan(), r.getAllowWaiter(), r.getAllowCashier(),
                 r.getUsageNote(), r.getEnabled())));
+    }
+
+    @PostMapping("/coupon-issue")
+    @Operation(summary = "1.0.10 今日-11 管理员手工给会员发券（锁库存 + ridKeeper 幂等 + ISSUE_MANUAL 审计源）")
+    @PreAuthorize(BarRoles.ADMIN)
+    public CommonResult<Integer> couponIssue(@Valid @RequestBody CouponIssueVO r) {
+        moduleService.require(BarModules.MEMBER);
+        List<BarMemberPresetService.TemplateDef> defs = r.getItems() == null ? List.of()
+                : r.getItems().stream()
+                .filter(x -> x != null && x.getTemplateId() != null && x.getQuantity() != null && x.getQuantity() > 0)
+                .map(x -> new BarMemberPresetService.TemplateDef(x.getTemplateId(), "", 1, x.getQuantity()))
+                .toList();
+        List<BarMemberCouponDO> issued = cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
+                () -> couponService.issueManual(r.getCardId(), defs, r.getReason(), BarOrderController.requestId(r.getRequestId())));
+        return success(issued.size());
     }
 
     @PostMapping("/coupon-template-toggle")
@@ -508,6 +528,32 @@ public class BarMemberController {
         return success(true);
     }
 
+    @PostMapping("/level-delete")
+    @Operation(summary = "1.0.10 昨日-23 删除单个会员等级（禁删 V0 与已有会员占用等级，仅店主）")
+    @PreAuthorize(BarRoles.OWNER)
+    public CommonResult<Boolean> levelDelete(@Valid @RequestBody LevelDeleteVO r) {
+        moduleService.require(BarModules.MEMBER);
+        levelService.deleteLevel(r.getLevelCode());
+        return success(true);
+    }
+
+    @GetMapping("/txn-query")
+    @Operation(summary = "1.0.10 今日-10 会员交易记录多维筛选查询（限31天 + 非店主脱敏 + 返回orderId）")
+    public CommonResult<List<BarMemberService.MemberTxnQueryRow>> txnQuery(
+            @RequestParam(value = "startDate", required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate startDate,
+            @RequestParam(value = "endDate", required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate endDate,
+            @RequestParam(value = "customerName", required = false) String customerName,
+            @RequestParam(value = "phone", required = false) String phone,
+            @RequestParam(value = "tableNo", required = false) String tableNo,
+            @RequestParam(value = "staffId", required = false) Long staffId,
+            @RequestParam(value = "waiterName", required = false) String waiterName,
+            @RequestParam(value = "productName", required = false) String productName) {
+        moduleService.requireMemberReadOrSpend();
+        permService.requireCash("查会员交易记录");
+        boolean isOwner = permService.current().isOwner();
+        return success(memberService.queryTxns(startDate, endDate, customerName, phone, tableNo, staffId, waiterName, productName, isOwner));
+    }
+
     @PostMapping("/card-update")
     @Operation(summary = "1.0.6 #9b 修改会员等级 / 价格类型 / 折扣 / 停用启用（需管理员或店主）")
     @PreAuthorize(BarRoles.ADMIN)
@@ -530,13 +576,12 @@ public class BarMemberController {
     }
 
     @PostMapping("/create")
-    @Operation(summary = "1.0.9 #22 会员列表新增会员（0 余额开卡，需管理员/店主且可经手现金）")
-    @PreAuthorize(BarRoles.ADMIN)
+    @Operation(summary = "1.0.9 #22 / 1.0.10 昨日-24 仅办卡/新增会员（0 余额开卡；普通收银仅可办 V0，选非 V0 或定制折扣需管理员/店主）")
     public CommonResult<Long> create(@Valid @RequestBody CardCreateVO r) {
         moduleService.require(BarModules.MEMBER);
-        permService.requireCash("新增会员");
+        permService.requireCash("办理会员卡");
         return success(cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
-                () -> memberService.createCard(r.getPhone(), r.getName(), r.getLevelCode(), r.getPriceType(), r.getDiscountRate())));
+                () -> memberService.createCard(r.getPhone(), r.getName(), r.getLevelCode(), r.getPriceType(), r.getDiscountRate(), r.getCardNo())));
     }
 
     @PostMapping("/manual-consume")
@@ -566,6 +611,7 @@ public class BarMemberController {
             vo.setPhone(ph);
         }
         vo.setPhoneTail(c.getPhoneTail());
+        vo.setCardNo(c.getCardNo());
         vo.setName(c.getName());
         vo.setPrincipalBalance(c.getPrincipalBalance());
         vo.setGiftBalance(c.getGiftBalance());
@@ -590,6 +636,14 @@ public class BarMemberController {
         vo.setFaceValue(t.getFaceValue() == null ? 0 : t.getFaceValue());
         vo.setProductId(t.getProductId());
         vo.setProductName(t.getProductName());
+        vo.setItems(BarCouponTemplateService.parseItems(t.getItemsJson(), t.getProductId(), t.getProductName(), 1)
+                .stream().map(x -> {
+                    TemplateItemVO iv = new TemplateItemVO();
+                    iv.setProductId(x.productId());
+                    iv.setProductName(x.productName());
+                    iv.setQuantity(x.quantity());
+                    return iv;
+                }).toList());
         vo.setItemLimitMode(t.getItemLimitMode() == null ? 0 : t.getItemLimitMode());
         vo.setItemLimitJson(t.getItemLimitJson());
         vo.setValidMode(t.getValidMode() == null ? 2 : t.getValidMode());
@@ -616,6 +670,7 @@ public class BarMemberController {
         private Long id;
         private String phone;
         private String phoneTail;
+        private String cardNo;
         private String name;
         private Integer principalBalance;
         private Integer giftBalance;
@@ -678,6 +733,7 @@ public class BarMemberController {
         @jakarta.validation.constraints.NotBlank(message = "请填 11 位手机号")
         private String phone;
         private String name;
+        private String cardNo;
         private String levelCode;
         private Integer priceType;
         private Integer discountRate;
@@ -850,6 +906,29 @@ public class BarMemberController {
     }
 
     @Data
+    public static class TemplateItemVO {
+        private Long productId;
+        private String productName;
+        private Integer quantity;
+    }
+
+    @Data
+    public static class CouponIssueVO {
+        @NotNull(message = "请选择会员")
+        private Long cardId;
+        @NotNull(message = "请选择要发放的礼券")
+        private List<TemplateDefVO> items;
+        private String reason;
+        private String requestId;
+    }
+
+    @Data
+    public static class LevelDeleteVO {
+        @jakarta.validation.constraints.NotBlank(message = "请指定要删除的等级编码")
+        private String levelCode;
+    }
+
+    @Data
     public static class CouponTemplateVO {
         private Long id;
         private String name;
@@ -859,6 +938,7 @@ public class BarMemberController {
         private Integer faceValue;
         private Long productId;
         private String productName;
+        private List<TemplateItemVO> items;
         private Integer itemLimitMode;
         private String itemLimitJson;
         private Integer validMode;
@@ -888,6 +968,7 @@ public class BarMemberController {
         private Integer totalStock;
         private Integer faceValue;
         private Long productId;
+        private List<TemplateItemVO> items;
         private Integer itemLimitMode;
         private String itemLimitJson;
         private Integer validMode;

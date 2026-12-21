@@ -7,7 +7,8 @@ defineOptions({ options: { virtualHost: true } })
 // - #15 充值成功后即时同步当台充值订单并显示在桌台「充值」里
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { state as coreState, tmp, fmt, showToast, closeOverlay, openOverlay } from '../core'
-import { live, memberSearch, memberPreviewPayNow, memberApplyPriceNow, tableCustomerPhone, findTableMemberCard, memberTopupNow, memberSendSms, memberPayNow, memberTxns, memberCanUndo, memberUndoNow, memberPlans, refreshTables } from '../live'
+import { live, shopCan, memberSearch, memberPreviewPayNow, memberApplyPriceNow, tableCustomerPhone, findTableMemberCard, memberTopupNow, memberSendSms, memberPayNow, memberTxns, memberCanUndo, memberUndoNow, memberPlans, refreshTables } from '../live'
+import * as Api from '@/api/bar'
 import { payNormal, recordPartialTender } from '../logic/checkout'
 import { buildStaffChoices, filterStaffChoices, type StaffChoice } from '../logic/staffSearch'
 
@@ -70,6 +71,15 @@ const name = ref('')
 const amount = ref('')
 const gift = ref('')
 const method = ref('wx')
+// 1.0.10 昨日-24：后台仅办卡模式（不充值，默认 V0，支持填写实体卡号；仅管理员/店主可选高阶等级）
+const cardOnlyMode = ref(false)
+const openCardNo = ref('')
+const openLevelCode = ref('V0')
+const levelOpts = ref<{ levelCode: string; name: string }[]>([{ levelCode: 'V0', name: 'V0 会员' }])
+const canPickHighLevel = computed(() => !live.on || shopCan())
+const openLevelChoices = computed(() =>
+  canPickHighLevel.value ? levelOpts.value : [{ levelCode: 'V0', name: 'V0 会员' }],
+)
 
 // #14 短信验证码状态（体验期返回 6 位测试码）
 const smsCode = ref('')
@@ -142,6 +152,11 @@ onMounted(async () => {
     const allowed = allPlans.filter((p: any) => p.allowCashier !== false || p.allowWaiter !== false)
     presets.value = allowed.filter((p: any) => p.presetType !== 2 && p.principal > 0)
     ratioPlans.value = allowed.filter((p: any) => p.presetType === 2)
+    Api.getMemberLevels().then((lvs) => {
+      if (Array.isArray(lvs) && lvs.length) {
+        levelOpts.value = lvs.map((x: any) => ({ levelCode: x.levelCode || 'V0', name: x.name || x.levelCode || 'V0' }))
+      }
+    }).catch(() => {})
     // 0.9.5 #8 开台/预订留了完整 11 位手机号：店主自动带号、店员按单号查卡（号码不下发，严守 P0-4）；仅 4 位尾号只做提示不猜卡
     if (targetTid) {
       const tc = tableCustomerPhone(targetTid, state.activeSubBillIdx || 0)
@@ -293,6 +308,43 @@ function onPhoneInput(e: any) {
   payPreview.value = null
 }
 
+async function openCardOnly() {
+  const ph = q.value.replace(/\D/g, '').trim()
+  if (!/^1\d{10}$/.test(ph)) return showToast('请输入完整 11 位手机号', true)
+  const lv = canPickHighLevel.value ? (openLevelCode.value || 'V0') : 'V0'
+  if (live.on) {
+    if (live.busy) return
+    live.busy = true
+    try {
+      await Api.createMemberCard({
+        phone: ph,
+        name: name.value.trim() || undefined,
+        cardNo: openCardNo.value.trim() || undefined,
+        levelCode: lv,
+      })
+      showToast(`办卡成功（${lv}）`)
+      cardOnlyMode.value = false
+      openCardNo.value = ''
+      q.value = ph
+      await search()
+    } catch (e: any) {
+      showToast((e && e.message) || '办卡失败', true)
+    } finally {
+      live.busy = false
+    }
+    return
+  }
+  const list = ensureDemoCards()
+  if (list.some((x: any) => x.phone === ph)) return showToast('该手机号已开卡', true)
+  const card = { id: Date.now(), phone: ph, cardNo: openCardNo.value.trim(), levelCode: lv, name: name.value.trim() || ('尾号' + ph.slice(-4)), principal: 0, gift: 0, balance: 0, totalTopup: 0 }
+  list.unshift(card)
+  picked.value = card
+  cards.value = [card]
+  cardOnlyMode.value = false
+  openCardNo.value = ''
+  showToast(`演示模式：办卡成功（${lv}）`)
+}
+
 async function topup() {
   const phone = picked.value ? picked.value.phone : q.value.trim()
   if (!/^1\d{10}$/.test(phone)) return showToast('请先输入 11 位手机号', true)
@@ -348,7 +400,7 @@ async function topup() {
         gift: gif.value,
         payLabel,
         payDotCls,
-        staff: useStaff || state.currentStaff || '吧台',
+        staff: useStaff || state.currentStaff || '后台',
         phone,
       })
       tbl.topupAmount = (Number(tbl.topupAmount) || 0) + pri.value
@@ -438,12 +490,13 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
             <view class="k63-op-back" data-qa="member-close" @click="closeOverlay()">‹</view>
             <view class="min-w-0">
               <view class="flex items-center gap-1.5">
-                <text v-if="!paying" class="px-2 py-0.5 rounded-full text-[10px] font-mono-num bg-white/[0.08] text-[#CFD6E6] border border-white/[0.12] shrink-0" data-qa="member-table-badge">{{ tableSel ? tableSel + ' 桌' : '吧台' }}</text>
-                <text class="text-sm font-semibold text-[#F4F6FA] truncate">{{ paying ? '会员卡扣款 · ' + fmt(effDue) : '会员储值充值' }}</text>
+                <text v-if="!paying" class="px-2 py-0.5 rounded-full text-[10px] font-mono-num bg-white/[0.08] text-[#CFD6E6] border border-white/[0.12] shrink-0" data-qa="member-table-badge">{{ tableSel ? tableSel + ' 桌' : '后台' }}</text>
+                <text class="text-sm font-semibold text-[#F4F6FA] truncate">{{ paying ? '会员卡扣款 · ' + fmt(effDue) : (cardOnlyMode ? '会员办卡（不充值）' : '会员储值充值') }}</text>
               </view>
-              <view class="text-[10px] text-[#8E93A4] mt-0.5 truncate">{{ paying ? '输入手机号查余额 · 短信验证码核验扣款' : '直接关联本桌与营销业绩 · 无卡自动建卡' }}</view>
+              <view class="text-[10px] text-[#8E93A4] mt-0.5 truncate">{{ paying ? '输入手机号查余额 · 短信验证码核验扣款' : (cardOnlyMode ? '仅开户建卡不收钱 · 默认 V0 等级' : '直接关联本桌与营销业绩 · 无卡自动建卡') }}</view>
             </view>
           </view>
+          <view v-if="!paying" class="as-btn px-3 py-1 rounded-full text-[10.5px] shrink-0" :class="cardOnlyMode ? 'btn-silver font-semibold' : 'btn-dark text-[#CFD6E6]'" data-qa="member-card-only-btn" @click="cardOnlyMode = !cardOnlyMode">{{ cardOnlyMode ? '返回储值' : '仅办卡' }}</view>
         </view>
       </view>
       <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
@@ -497,7 +550,7 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
           <view v-for="t in txns" :key="t.id" class="py-2 border-b border-white/[0.05] flex items-center justify-between gap-2 text-[10.5px]" :data-qa="'member-tx-' + t.id">
             <view class="min-w-0">
               <view class="font-mono-num" :class="t.undo ? 'text-[#9DA4B8]' : t.undone ? 'text-[#6A6E80]' : 'text-[#F3F4F8]'">{{ t.undo ? '撤回 ' : '充值 ' }}{{ (t.principal >= 0 ? '+' : '') + fmt(t.principal) }}{{ t.gift ? (t.undo ? ' · 扣回赠送 ' : ' · 送 ') + fmt(Math.abs(t.gift)) : '' }}{{ t.undone ? '（已撤回）' : '' }}</view>
-              <view class="text-[#6A6E80] truncate mt-0.5">{{ [t.at, t.method, t.staff ? '归 ' + t.staff : '', t.table ? t.table + ' 桌' : '吧台'].filter(Boolean).join(' · ') }}</view>
+              <view class="text-[#6A6E80] truncate mt-0.5">{{ [t.at, t.method, t.staff ? '归 ' + t.staff : '', t.table ? t.table + ' 桌' : '后台'].filter(Boolean).join(' · ') }}</view>
             </view>
             <template v-if="canUndo && !t.undo && !t.undone">
               <view v-if="confirmId === t.id" class="flex items-center gap-1.5 shrink-0">
@@ -558,6 +611,35 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
         <view v-else-if="picked" class="flex items-center justify-between px-1">
           <text class="text-[10px] text-[#E06478]">{{ (payPreview && payPreview.rejectReason) || '当前卡余额不足，无法扣款' }}</text>
           <text class="text-[10px] text-[#CFD6E6] underline shrink-0 ml-2" data-qa="member-go-topup" @click="mode = 'manage'">先充值 ›</text>
+        </view>
+      </template>
+
+      <!-- 1.0.10 昨日-24 仅办卡模式（0 余额建卡，选等级默认 V0，填卡号） -->
+      <template v-else-if="cardOnlyMode">
+        <view class="space-y-3" data-qa="member-card-only-form">
+          <view class="space-y-1.5">
+            <view class="text-[10.5px] text-[#8E95A8]">会员姓名（选填）</view>
+            <input :value="name" :maxlength="16" placeholder="不填默认按手机尾号命名" placeholder-style="color:#6A6E80" class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8]" @input="name = val($event)" />
+          </view>
+          <view class="space-y-1.5">
+            <view class="text-[10.5px] text-[#8E95A8]">会员卡号（选填，留空自动忽略）</view>
+            <input :value="openCardNo" :maxlength="32" placeholder="输入实体会员卡号或自定义卡号" placeholder-style="color:#6A6E80" class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" data-qa="member-open-cardno" @input="openCardNo = val($event)" />
+          </view>
+          <view class="space-y-1.5">
+            <view class="flex items-center justify-between">
+              <text class="text-[10.5px] text-[#8E95A8]">会员等级（默认 V0）</text>
+              <text v-if="!canPickHighLevel" class="text-[10px] text-[#6A6E80]">收银员仅可办理 V0 基础卡</text>
+            </view>
+            <view class="flex flex-wrap gap-1.5">
+              <view
+                v-for="lv in openLevelChoices"
+                :key="'olv-' + lv.levelCode"
+                class="as-btn px-3 py-1.5 rounded-full text-xs font-mono-num"
+                :class="openLevelCode === lv.levelCode ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'"
+                @click="openLevelCode = lv.levelCode"
+              >{{ lv.levelCode }}</view>
+            </view>
+          </view>
         </view>
       </template>
 
@@ -635,6 +717,7 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
 
       <view class="px-5 pt-3 pb-6 border-t border-white/[0.06] shrink-0 k64-safe-b">
         <view v-if="paying" class="as-btn w-full py-3 rounded-full text-xs text-center font-medium" :class="picked && take > 0 && !payAmtOver && smsCode.trim().length === 6 ? 'btn-vapor' : 'btn-dark'" data-qa="member-pay" @click="confirmMemberPay()">{{ picked ? (maxTake > 0 ? (take > 0 ? '验证并扣除余额 ' + fmt(take) : '请输入扣款金额') : '卡里没有余额') : '请先输入手机号查卡' }}</view>
+        <view v-else-if="cardOnlyMode" class="as-btn w-full py-3 rounded-full text-xs text-center font-medium" :class="fullPhone ? 'btn-vapor' : 'btn-dark opacity-50'" data-qa="member-open-card-confirm" @click="fullPhone && !live.busy && openCardOnly()">{{ fullPhone ? ('确认仅办卡（' + (canPickHighLevel ? openLevelCode : 'V0') + '）') : '请先在上方输入 11 位手机号' }}</view>
         <view v-else class="as-btn w-full py-3 rounded-full text-xs text-center font-medium" :class="pri > 0 ? 'btn-vapor' : 'btn-dark'" data-qa="member-topup" @click="pri > 0 && !live.busy && topup()">{{ pri > 0 ? '确认充值 ' + fmt(pri) + (gif > 0 ? ' · 送 ' + fmt(gif) : '') : '请填写充值金额' }}</view>
       </view>
     </view>

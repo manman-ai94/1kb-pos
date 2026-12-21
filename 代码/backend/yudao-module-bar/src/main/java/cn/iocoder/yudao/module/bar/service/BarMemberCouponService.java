@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.bar.service;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarCouponTemplateDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberCardDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberCouponDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO;
@@ -80,6 +81,8 @@ public class BarMemberCouponService {
     private BarVoucherFit voucherFit;
     @Resource
     private BarPermService permService;
+    @Resource
+    private cn.iocoder.yudao.module.bar.dal.mysql.BarMemberCardMapper cardMapper;
 
     public record VoucherRedeemResult(Long couponId, String code, String name, int faceValue, int actualDiscount) {}
 
@@ -168,6 +171,7 @@ public class BarMemberCouponService {
                 BarMemberCouponDO c = new BarMemberCouponDO();
                 c.setCardId(cardId);
                 c.setTopupTxnId(topupTxnId);
+                c.setIssueSource(BarMemberCouponDO.ISSUE_TOPUP);
                 c.setTemplateId(tpl.getId());
                 c.setCouponType(cType);
                 c.setFaceValue(cType == BarCouponTemplateDO.TYPE_VOUCHER ? (tpl.getFaceValue() == null ? 0 : tpl.getFaceValue()) : 0);
@@ -178,12 +182,144 @@ public class BarMemberCouponService {
                 c.setCode(genUniqueCode());
                 c.setProductId(tpl.getProductId() != null ? tpl.getProductId() : 0L);
                 c.setProductName(cType == BarCouponTemplateDO.TYPE_VOUCHER ? tpl.getName() : (tpl.getProductName() != null ? tpl.getProductName() : tpl.getName()));
+                c.setItemsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getItemsJson() : null);
                 c.setQuantity(1);
                 c.setStatus(BarMemberCouponDO.STATUS_UNUSED);
                 c.setExpireDate(expire);
                 c.setValidFrom(validFrom);
                 c.setUsedDiscountAmount(0);
                 couponMapper.insert(c);
+                issued.add(c);
+            }
+        }
+        return issued;
+    }
+
+    /**
+     * 1.0.10 今日-11：管理员手工给会员发券（四把锁：ADMIN权限 + 锁卡/锁模板库存(id ASC) + ridKeeper幂等 + 审计源标记 ISSUE_MANUAL 不受撤充误伤）。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public List<BarMemberCouponDO> issueManual(Long cardId, List<BarMemberPresetService.TemplateDef> defs, String reason, String requestId) {
+        moduleService.require(BarModules.MEMBER);
+        if (cardId == null || defs == null || defs.isEmpty()) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("请选择会员与要发放的礼券");
+        }
+        java.util.TreeMap<Long, Integer> qtyByTpl = new java.util.TreeMap<>();
+        int totalCount = 0;
+        for (BarMemberPresetService.TemplateDef def : defs) {
+            if (def == null || def.templateId() == null || def.quantity() <= 0) continue;
+            if (def.quantity() > 50) {
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("单次手工发券最多 50 张");
+            }
+            int mergedQty = Math.addExact(qtyByTpl.getOrDefault(def.templateId(), 0), def.quantity());
+            totalCount = Math.addExact(totalCount, def.quantity());
+            if (mergedQty > 50 || totalCount > 50) {
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("单次手工发券最多 50 张");
+            }
+            qtyByTpl.put(def.templateId(), mergedQty);
+        }
+        if (qtyByTpl.isEmpty() || totalCount <= 0) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("请至少选择 1 张礼券");
+        }
+        // 锁序：先锁会员卡 -> 查幂等 -> 按 templateId ASC 锁模板扣库存
+        BarMemberCardDO card = cardMapper.selectOne(new LambdaQueryWrapperX<BarMemberCardDO>()
+                .eq(BarMemberCardDO::getId, cardId).last("FOR UPDATE"));
+        if (card == null) {
+            throw exception(MEMBER_CARD_NOT_EXISTS);
+        }
+        if (Integer.valueOf(BarMemberCardDO.STATUS_OFF).equals(card.getStatus())) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("该会员卡已停用，无法发券");
+        }
+        String normRid = requestId == null || requestId.isBlank() ? null : requestId.trim();
+        if (normRid != null && normRid.length() > 48) {
+            throw exception(REQUEST_ID_REUSED);
+        }
+        if (normRid != null) {
+            // 多查第 totalCount+1 号哨兵键，防上次发 2 张而本次误传同 rid 发 1 张漏检冲突
+            List<String> keys = new ArrayList<>(totalCount + 1);
+            for (int k = 1; k <= totalCount + 1; k++) keys.add(normRid + ":" + k);
+            List<BarMemberCouponDO> done = couponMapper.selectList(new LambdaQueryWrapperX<BarMemberCouponDO>()
+                    .in(BarMemberCouponDO::getIssueRequestId, keys).orderByAsc(BarMemberCouponDO::getId));
+            if (!done.isEmpty()) {
+                java.util.Map<Long, Integer> doneDist = new java.util.HashMap<>();
+                for (BarMemberCouponDO d : done) {
+                    if (d.getTemplateId() != null) doneDist.merge(d.getTemplateId(), 1, Integer::sum);
+                }
+                if (done.size() == totalCount
+                        && done.stream().allMatch(x -> cardId.equals(x.getCardId()))
+                        && doneDist.equals(qtyByTpl)) {
+                    return done;
+                }
+                throw exception(REQUEST_ID_REUSED);
+            }
+        }
+
+        LocalDate baseDay = bizDayService.today();
+        LocalDateTime now = LocalDateTime.now();
+        Long operatorId = SecurityFrameworkUtils.getLoginUserId();
+        String cleanReason = reason == null || reason.isBlank() ? "后台手工发券" : reason.trim();
+        if (cleanReason.length() > 120) cleanReason = cleanReason.substring(0, 120);
+
+        List<BarMemberCouponDO> issued = new ArrayList<>(totalCount);
+        int seq = 0;
+        for (java.util.Map.Entry<Long, Integer> entry : qtyByTpl.entrySet()) {
+            Long templateId = entry.getKey();
+            int quantity = entry.getValue();
+            BarCouponTemplateDO tpl = templateService.lockAndConsumeStock(templateId, quantity);
+            LocalDateTime validFrom = null;
+            LocalDate expire = null;
+            int vMode = tpl.getValidMode() == null ? BarCouponTemplateDO.VALID_REL_DAYS : tpl.getValidMode();
+            if (vMode == BarCouponTemplateDO.VALID_FIXED) {
+                validFrom = tpl.getValidStart() == null ? null : tpl.getValidStart().atStartOfDay();
+                expire = tpl.getValidEnd();
+            } else {
+                int delayVal = tpl.getDelayValue() == null ? 0 : Math.max(0, tpl.getDelayValue());
+                if (delayVal > 0) {
+                    validFrom = Integer.valueOf(BarCouponTemplateDO.DELAY_HOURS).equals(tpl.getDelayUnit())
+                            ? now.plusHours(delayVal)
+                            : baseDay.plusDays(delayVal).atStartOfDay();
+                }
+                if (vMode == BarCouponTemplateDO.VALID_REL_UNTIL) {
+                    expire = tpl.getValidEnd();
+                } else {
+                    int days = tpl.getValidDays() == null ? 30 : Math.max(1, tpl.getValidDays());
+                    LocalDate effDay = validFrom == null ? baseDay : validFrom.toLocalDate();
+                    expire = effDay.plusDays(days);
+                }
+            }
+            if (expire != null && expire.isBefore(baseDay)) {
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("礼券模板「" + tpl.getName() + "」已过期，无法发放");
+            }
+            int cType = tpl.getCouponType() == null ? BarCouponTemplateDO.TYPE_PRODUCT : tpl.getCouponType();
+            for (int i = 0; i < quantity; i++) {
+                BarMemberCouponDO c = new BarMemberCouponDO();
+                c.setCardId(card.getId());
+                c.setTopupTxnId(null);
+                c.setIssueSource(BarMemberCouponDO.ISSUE_MANUAL);
+                c.setOperatorId(operatorId);
+                c.setIssueReason(cleanReason);
+                c.setIssueRequestId(normRid == null ? null : (normRid + ":" + (++seq)));
+                c.setTemplateId(tpl.getId());
+                c.setCouponType(cType);
+                c.setFaceValue(cType == BarCouponTemplateDO.TYPE_VOUCHER ? (tpl.getFaceValue() == null ? 0 : tpl.getFaceValue()) : 0);
+                c.setThresholdMode(tpl.getThresholdMode() == null ? 0 : tpl.getThresholdMode());
+                c.setThresholdAmount(tpl.getThresholdAmount() == null ? 0 : tpl.getThresholdAmount());
+                c.setMaxPerTable(tpl.getMaxPerTable() == null ? 99 : tpl.getMaxPerTable());
+                c.setPhone(card.getPhone());
+                c.setCode(genUniqueCode());
+                c.setProductId(tpl.getProductId() != null ? tpl.getProductId() : 0L);
+                c.setProductName(cType == BarCouponTemplateDO.TYPE_VOUCHER ? tpl.getName() : (tpl.getProductName() != null ? tpl.getProductName() : tpl.getName()));
+                c.setItemsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getItemsJson() : null);
+                c.setQuantity(1);
+                c.setStatus(BarMemberCouponDO.STATUS_UNUSED);
+                c.setExpireDate(expire);
+                c.setValidFrom(validFrom);
+                c.setUsedDiscountAmount(0);
+                try {
+                    couponMapper.insert(c);
+                } catch (org.springframework.dao.DuplicateKeyException e) {
+                    throw exception(REQUEST_ID_REUSED);
+                }
                 issued.add(c);
             }
         }
@@ -289,19 +425,47 @@ public class BarMemberCouponService {
                 .set(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_UNUSED));
     }
 
-    /** 0.9.2 #4 PM 1b：已核销商品券在桌台被退品后，恢复券为可用状态，从而解除原充值的撤销锁定 */
+    /** 0.9.2 #4 PM 1b + 1.0.10 2B：已核销商品券（含多品打包券）在桌台全部退品后，恢复券为可用状态 */
     public void releaseByVoidedItem(Long itemId) {
         if (itemId == null) {
             return;
         }
-        couponMapper.update(null, new LambdaUpdateWrapper<BarMemberCouponDO>()
+        int direct = couponMapper.update(null, new LambdaUpdateWrapper<BarMemberCouponDO>()
                 .eq(BarMemberCouponDO::getUsedItemId, itemId)
+                .isNull(BarMemberCouponDO::getUsedItemIdsJson)
                 .eq(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_USED)
                 .set(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_UNUSED)
                 .set(BarMemberCouponDO::getUsedOrderId, null)
                 .set(BarMemberCouponDO::getUsedItemId, null)
+                .set(BarMemberCouponDO::getUsedItemIdsJson, null)
                 .set(BarMemberCouponDO::getUsedAt, null)
                 .set(BarMemberCouponDO::getUsedBy, null));
+        if (direct > 0) return;
+        BarOrderItemDO targetItem = itemMapper.selectById(itemId);
+        if (targetItem == null || targetItem.getOrderId() == null) return;
+        List<BarMemberCouponDO> orderCoupons = couponMapper.selectList(new LambdaQueryWrapperX<BarMemberCouponDO>()
+                .eq(BarMemberCouponDO::getUsedOrderId, targetItem.getOrderId())
+                .eq(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_USED)
+                .isNotNull(BarMemberCouponDO::getUsedItemIdsJson)
+                .last("FOR UPDATE"));
+        for (BarMemberCouponDO c : orderCoupons) {
+            List<Long> ids = cn.hutool.json.JSONUtil.toList(c.getUsedItemIdsJson(), Long.class);
+            if (ids == null || !ids.contains(itemId)) continue;
+            List<BarOrderItemDO> rows = itemMapper.selectBatchIds(ids);
+            boolean allVoided = rows.size() == ids.size() && rows.stream().allMatch(r ->
+                    (r.getVoidQuantity() == null ? 0 : r.getVoidQuantity()) >= (r.getQuantity() == null ? 0 : r.getQuantity()));
+            if (allVoided) {
+                couponMapper.update(null, new LambdaUpdateWrapper<BarMemberCouponDO>()
+                        .eq(BarMemberCouponDO::getId, c.getId())
+                        .eq(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_USED)
+                        .set(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_UNUSED)
+                        .set(BarMemberCouponDO::getUsedOrderId, null)
+                        .set(BarMemberCouponDO::getUsedItemId, null)
+                        .set(BarMemberCouponDO::getUsedItemIdsJson, null)
+                        .set(BarMemberCouponDO::getUsedAt, null)
+                        .set(BarMemberCouponDO::getUsedBy, null));
+            }
+        }
     }
 
     /** 检查一个核销码是否是本店的系统商品券（不抛异常，供统一验券入口识别路由） */
@@ -402,42 +566,60 @@ public class BarMemberCouponService {
         // Helium P1-8：商品券同样核对来源模板的核销渠道、适用区域与每桌上限
         validateTemplateRules(order, coupon, "cashier", BarCouponTemplateDO.TYPE_PRODUCT);
 
-        BarOrderService.PlaceItem pi = new BarOrderService.PlaceItem();
-        pi.setProductId(coupon.getProductId());
-        int qty = coupon.getQuantity() == null || coupon.getQuantity() <= 0 ? 1 : coupon.getQuantity();
-        pi.setQuantity(qty);
-        List<Long> couponRecipeIds = recipeService.defaultOrFallbackOptionIds(coupon.getProductId());
-        if (!couponRecipeIds.isEmpty()) {
-            pi.setRecipeOptionIds(couponRecipeIds);
+        // 1.0.10 今日-13（2B 老板拍板）：商品券支持多品打包全送，任一商品估清/下架则整事务原子回滚绝不吞券
+        List<BarCouponTemplateService.TemplateItem> bundleItems = BarCouponTemplateService.parseItems(
+                coupon.getItemsJson(), coupon.getProductId(), coupon.getProductName(), coupon.getQuantity());
+        if (bundleItems.isEmpty()) {
+            throw exception(PRODUCT_NOT_EXISTS);
+        }
+        List<BarOrderService.PlaceItem> placeItems = new ArrayList<>(bundleItems.size());
+        for (BarCouponTemplateService.TemplateItem bi : bundleItems) {
+            BarOrderService.PlaceItem pi = new BarOrderService.PlaceItem();
+            pi.setProductId(bi.productId());
+            pi.setQuantity(Math.max(1, bi.quantity()));
+            List<Long> couponRecipeIds = recipeService.defaultOrFallbackOptionIds(bi.productId());
+            if (!couponRecipeIds.isEmpty()) {
+                pi.setRecipeOptionIds(couponRecipeIds);
+            }
+            placeItems.add(pi);
         }
 
         String placeRid = (requestId == null || requestId.isBlank()) ? null
                 : (requestId.trim().length() > 30 ? requestId.trim().substring(0, 30) : requestId.trim()) + ":cp";
-        Long batchId = orderService.placeOrder(orderId, List.of(pi), "商品券核销 " + code, placeRid, false);
-        BarOrderItemDO placed = itemMapper.selectOne(new LambdaQueryWrapperX<BarOrderItemDO>()
+        Long batchId = orderService.placeOrder(orderId, placeItems, "商品券核销 " + code, placeRid, false, false, false, true);
+        List<BarOrderItemDO> placedList = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
                 .eq(BarOrderItemDO::getBatchId, batchId)
-                .eq(BarOrderItemDO::getKind, BarOrderItemDO.KIND_NORMAL)
-                .orderByDesc(BarOrderItemDO::getId)
-                .last("LIMIT 1"));
-        if (placed == null) {
+                .in(BarOrderItemDO::getKind, List.of(BarOrderItemDO.KIND_NORMAL, BarOrderItemDO.KIND_SET))
+                .orderByAsc(BarOrderItemDO::getId));
+        if (placedList.size() != placeItems.size()) {
             throw exception(ADJUST_ITEM_NOT_EXISTS);
         }
 
-        // 免额度直接转 ¥0 赠饮（不计员工赠送额度，不计入消费金额，可退品）
-        adjustService.giftItemByCoupon(placed.getId(), qty, "商品券核销：" + code);
+        // 免额度逐项转 ¥0 赠饮（不计员工赠送额度，不计入消费金额，可退品）
+        for (BarOrderItemDO pItem : placedList) {
+            adjustService.giftItemByCoupon(pItem.getId(), pItem.getQuantity(), "商品券核销：" + code);
+        }
+        BarOrderItemDO firstPlaced = placedList.get(0);
+        String usedItemIdsJson = placedList.size() > 1
+                ? cn.hutool.json.JSONUtil.toJsonStr(placedList.stream().map(BarOrderItemDO::getId).toList())
+                : null;
+        int totalQty = placedList.stream().mapToInt(x -> x.getQuantity() == null ? 1 : x.getQuantity()).sum();
+        String summaryName = placedList.size() == 1 ? firstPlaced.getProductName()
+                : placedList.stream().map(BarOrderItemDO::getProductName).collect(java.util.stream.Collectors.joining(" + "));
 
         int updated = couponMapper.update(null, new LambdaUpdateWrapper<BarMemberCouponDO>()
                 .eq(BarMemberCouponDO::getId, coupon.getId())
                 .eq(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_UNUSED)
                 .set(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_USED)
-                .set(BarMemberCouponDO::getUsedOrderId, placed.getOrderId())
-                .set(BarMemberCouponDO::getUsedItemId, placed.getId())
+                .set(BarMemberCouponDO::getUsedOrderId, firstPlaced.getOrderId())
+                .set(BarMemberCouponDO::getUsedItemId, firstPlaced.getId())
+                .set(BarMemberCouponDO::getUsedItemIdsJson, usedItemIdsJson)
                 .set(BarMemberCouponDO::getUsedAt, LocalDateTime.now())
                 .set(BarMemberCouponDO::getUsedBy, SecurityFrameworkUtils.getLoginUserId()));
         if (updated != 1) {
             throw exception(MEMBER_COUPON_USED);
         }
-        return new RedeemResult(coupon.getId(), placed.getId(), coupon.getProductId(), placed.getProductName(), qty, code);
+        return new RedeemResult(coupon.getId(), firstPlaced.getId(), firstPlaced.getProductId(), summaryName, totalQty, code);
     }
 
     /**

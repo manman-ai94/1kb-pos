@@ -97,6 +97,12 @@ public class BarMemberService implements BarMemberHook {
     private BarPayChannelService channelService;
     @Resource
     private BarPayChannelRouteService routeService;
+    @Resource
+    private cn.iocoder.yudao.module.bar.dal.mysql.BarOrderMapper orderMapper;
+    @Resource
+    private cn.iocoder.yudao.module.bar.dal.mysql.BarOrderItemMapper orderItemMapper;
+    @Resource
+    private BarStaffNameService staffNameService;
 
     public BarMemberCardDO find(String phone) {
         return phone == null ? null : cardMapper.selectOne(BarMemberCardDO::getPhone, phone.trim());
@@ -819,9 +825,13 @@ public class BarMemberService implements BarMemberHook {
         return next;
     }
 
-    /** 1.0.9 #22 新增会员卡（0 余额建卡，校验 11 位手机号唯一性、可选等级/价格类型/折扣） */
-    @Transactional(rollbackFor = Exception.class)
+    /** 1.0.9 #22 / 1.0.10 昨日-24：新增会员卡（0 余额开卡，可选等级/卡号；选非 V0 等级强制要求管理员/店主权限防 0 元薅高折） */
     public Long createCard(String phone, String name, String levelCode, Integer priceType, Integer discountRate) {
+        return createCard(phone, name, levelCode, priceType, discountRate, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Long createCard(String phone, String name, String levelCode, Integer priceType, Integer discountRate, String cardNo) {
         String ph = phone == null ? "" : phone.trim();
         if (!ph.matches("^1\\d{10}$")) {
             throw exception(MEMBER_PHONE_INVALID);
@@ -833,12 +843,23 @@ public class BarMemberService implements BarMemberHook {
         if (nm.isEmpty()) {
             nm = "尾号" + ph.substring(7);
         }
+        String cleanCardNo = cardNo == null || cardNo.isBlank() ? null : cardNo.trim();
+        if (cleanCardNo != null && cleanCardNo.length() > 32) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("会员卡号最多 32 个字符");
+        }
         if (cardMapper.selectOne(BarMemberCardDO::getPhone, ph) != null) {
             throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("该手机号已是会员，无需重复新增");
+        }
+        if (cleanCardNo != null && cardMapper.selectOne(BarMemberCardDO::getCardNo, cleanCardNo) != null) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("该会员卡号已被使用，请更换");
         }
         String lc = (levelCode == null || levelCode.isBlank()) ? "V0" : levelCode.trim().toUpperCase(java.util.Locale.ROOT);
         if (!lc.matches("^V[0-9]$")) {
             throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("等级编码只能为 V0 到 V9");
+        }
+        // 高危内控防 0 元开顶级折扣卡：非 V0 等级或自定义价/折扣仅管理员/店主可办
+        if ((!"V0".equals(lc) || priceType != null || discountRate != null) && !permService.current().isCanAdmin()) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("仅管理员/店主可直接办理高阶等级或定制折扣卡，普通收银仅可办 V0 卡");
         }
         BarMemberLevelService.LevelItem lv = levelService.findByCode(lc);
         int pt = priceType != null ? (priceType == 1 ? 1 : 0) : (lv != null ? lv.priceType() : 0);
@@ -849,6 +870,7 @@ public class BarMemberService implements BarMemberHook {
         BarMemberCardDO fresh = new BarMemberCardDO();
         fresh.setPhone(ph);
         fresh.setPhoneTail(ph.substring(7));
+        fresh.setCardNo(cleanCardNo);
         fresh.setName(nm);
         fresh.setPrincipalBalance(0);
         fresh.setGiftBalance(0);
@@ -862,9 +884,190 @@ public class BarMemberService implements BarMemberHook {
         try {
             cardMapper.insert(fresh);
         } catch (DuplicateKeyException e) {
+            String msg = (e.getMessage() != null ? e.getMessage() : "")
+                    + (e.getCause() != null && e.getCause().getMessage() != null ? e.getCause().getMessage() : "");
+            if (cleanCardNo != null && (msg.contains("card_no")
+                    || cardMapper.selectOne(new LambdaQueryWrapperX<BarMemberCardDO>().eq(BarMemberCardDO::getCardNo, cleanCardNo).last("FOR UPDATE")) != null)) {
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("该会员卡号已被使用，请更换");
+            }
             throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("该手机号已是会员，无需重复新增");
         }
         return fresh.getId();
+    }
+
+    /** 1.0.10 今日-10：会员交易记录全维查询（限 31 天时间窗防拖库 + 0 N+1 + 非店主手机号脱敏 + 返回 orderId 供看历史订单快照防翻台串单） */
+    public record MemberTxnQueryRow(
+            Long id,
+            Long cardId,
+            String customerName,
+            String phoneDisplay,
+            String cardNo,
+            Integer type,
+            Integer principalDelta,
+            Integer giftDelta,
+            Integer pointsDelta,
+            Integer payMethod,
+            Long orderId,
+            String tableNo,
+            Long marketingStaffId,
+            String marketingName,
+            String waiterName,
+            String itemsSummary,
+            Boolean undone,
+            LocalDateTime operatedAt,
+            String bizDate,
+            String note
+    ) {}
+
+    public List<MemberTxnQueryRow> queryTxns(LocalDate startDate, LocalDate endDate, String customerName, String phone,
+                                             String tableNo, Long staffId, String waiterName, String productName, boolean isOwner) {
+        LocalDate today = bizDayService.today();
+        LocalDate from = startDate != null ? startDate : today.minusDays(6);
+        LocalDate to = endDate != null ? endDate : today;
+        if (to.isBefore(from) || java.time.temporal.ChronoUnit.DAYS.between(from, to) > 31) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("交易记录查询时间跨度最多 31 天");
+        }
+        String cnKw = customerName == null ? "" : customerName.trim().toLowerCase(java.util.Locale.ROOT);
+        String phKw = phone == null ? "" : phone.replaceAll("\\D", "").trim();
+        String tbKw = tableNo == null ? "" : tableNo.trim();
+        String waiterKw = waiterName == null ? "" : waiterName.trim().toLowerCase(java.util.Locale.ROOT);
+        String prodKw = productName == null ? "" : productName.trim().toLowerCase(java.util.Locale.ROOT);
+
+        // Helium P1-7：将可索引的会员名/手机号与酒水商品名过滤下推至 DB 层，避免先 LIMIT 500 导致活跃店漏查历史记录
+        Set<Long> preCardIds = null;
+        if (!cnKw.isEmpty() || !phKw.isEmpty()) {
+            List<BarMemberCardDO> candCards = cardMapper.selectList(new LambdaQueryWrapperX<BarMemberCardDO>()
+                    .likeIfPresent(BarMemberCardDO::getName, cnKw.isEmpty() ? null : customerName.trim()));
+            preCardIds = new java.util.HashSet<>();
+            for (BarMemberCardDO c : candCards) {
+                if (!cnKw.isEmpty() && (c.getName() == null || !c.getName().toLowerCase(java.util.Locale.ROOT).contains(cnKw))) continue;
+                if (!phKw.isEmpty()) {
+                    boolean matchFull = isOwner && c.getPhone() != null && c.getPhone().contains(phKw);
+                    boolean matchTail = c.getPhoneTail() != null && c.getPhoneTail().contains(phKw);
+                    boolean matchExact = c.getPhone() != null && c.getPhone().equals(phKw);
+                    if (!matchFull && !matchTail && !matchExact) continue;
+                }
+                preCardIds.add(c.getId());
+            }
+            if (preCardIds.isEmpty()) {
+                return List.of();
+            }
+        }
+        Set<Long> preOrderIds = null;
+        if (!prodKw.isEmpty()) {
+            List<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO> hitItems = orderItemMapper.selectList(
+                    new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO>()
+                            .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO::getKind, cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO.KIND_NORMAL)
+                            .like(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO::getProductName, productName.trim())
+                            .select(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO::getOrderId)
+                            .last("LIMIT 2000"));
+            preOrderIds = hitItems.stream().map(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO::getOrderId)
+                    .filter(Objects::nonNull).collect(Collectors.toSet());
+            if (preOrderIds.isEmpty()) {
+                return List.of();
+            }
+        }
+        com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<BarMemberTxnDO> txnQ = new LambdaQueryWrapperX<BarMemberTxnDO>()
+                .ge(BarMemberTxnDO::getBizDate, from)
+                .le(BarMemberTxnDO::getBizDate, to);
+        if (preCardIds != null) {
+            txnQ.in(BarMemberTxnDO::getCardId, preCardIds);
+        }
+        if (preOrderIds != null) {
+            txnQ.in(BarMemberTxnDO::getOrderId, preOrderIds);
+        }
+        List<BarMemberTxnDO> txns = txnMapper.selectList(txnQ
+                .orderByDesc(BarMemberTxnDO::getOperatedAt)
+                .orderByDesc(BarMemberTxnDO::getId)
+                .last("LIMIT 2000"));
+        if (txns.isEmpty()) {
+            return List.of();
+        }
+
+        Set<Long> cardIds = new java.util.HashSet<>();
+        Set<Long> orderIds = new java.util.HashSet<>();
+        Set<Long> userIds = new java.util.HashSet<>();
+        for (BarMemberTxnDO tx : txns) {
+            if (tx.getCardId() != null) cardIds.add(tx.getCardId());
+            if (tx.getOrderId() != null) orderIds.add(tx.getOrderId());
+            if (tx.getStaffId() != null) userIds.add(tx.getStaffId());
+            if (tx.getOperatorId() != null) userIds.add(tx.getOperatorId());
+        }
+        Map<Long, BarMemberCardDO> cardMap = cardIds.isEmpty() ? Map.of()
+                : cardMapper.selectBatchIds(cardIds).stream().collect(java.util.stream.Collectors.toMap(BarMemberCardDO::getId, x -> x, (a, b) -> a));
+        Map<Long, cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO> orderMap = orderIds.isEmpty() ? Map.of()
+                : orderMapper.selectBatchIds(orderIds).stream().collect(java.util.stream.Collectors.toMap(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO::getId, x -> x, (a, b) -> a));
+        for (cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO o : orderMap.values()) {
+            if (o.getStaffId() != null) userIds.add(o.getStaffId());
+            if (o.getOpenedBy() != null) userIds.add(o.getOpenedBy());
+        }
+        Map<Long, List<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO>> itemsByOrder = new HashMap<>();
+        if (!orderIds.isEmpty()) {
+            List<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO> allItems = orderItemMapper.selectList(
+                    new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO>()
+                            .in(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO::getOrderId, orderIds)
+                            .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO::getKind, cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO.KIND_NORMAL));
+            for (cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO it : allItems) {
+                itemsByOrder.computeIfAbsent(it.getOrderId(), k -> new ArrayList<>()).add(it);
+            }
+        }
+        Map<Long, String> staffNames = new HashMap<>();
+        for (Long uid : userIds) {
+            String nm = staffNameService.getNickname(uid);
+            if (nm != null) staffNames.put(uid, nm);
+        }
+
+        List<MemberTxnQueryRow> out = new ArrayList<>();
+        for (BarMemberTxnDO tx : txns) {
+            BarMemberCardDO card = cardMap.get(tx.getCardId());
+            if (card == null) continue;
+            if (!cnKw.isEmpty() && (card.getName() == null || !card.getName().toLowerCase(java.util.Locale.ROOT).contains(cnKw))) {
+                continue;
+            }
+            if (!phKw.isEmpty()) {
+                boolean matchFull = isOwner && card.getPhone() != null && card.getPhone().contains(phKw);
+                boolean matchTail = card.getPhoneTail() != null && card.getPhoneTail().contains(phKw);
+                boolean matchExact = card.getPhone() != null && card.getPhone().equals(phKw);
+                if (!matchFull && !matchTail && !matchExact) continue;
+            }
+            cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO ord = tx.getOrderId() == null ? null : orderMap.get(tx.getOrderId());
+            String resolvedTable = tx.getTableNo() != null && !tx.getTableNo().isBlank()
+                    ? tx.getTableNo() : (ord != null ? ord.getTableNo() : null);
+            if (!tbKw.isEmpty() && (resolvedTable == null || !resolvedTable.equalsIgnoreCase(tbKw))) {
+                continue;
+            }
+            Long mktId = tx.getStaffId() != null ? tx.getStaffId() : (ord != null ? ord.getStaffId() : null);
+            if (staffId != null && !staffId.equals(mktId)) {
+                continue;
+            }
+            String mktName = mktId == null ? null : staffNames.get(mktId);
+            Long wId = tx.getOperatorId() != null ? tx.getOperatorId() : (ord != null ? ord.getOpenedBy() : null);
+            String wName = wId == null ? null : staffNames.get(wId);
+            if (!waiterKw.isEmpty() && (wName == null || !wName.toLowerCase(java.util.Locale.ROOT).contains(waiterKw))) {
+                continue;
+            }
+            List<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO> oItems = tx.getOrderId() == null ? List.of() : itemsByOrder.getOrDefault(tx.getOrderId(), List.of());
+            if (!prodKw.isEmpty()) {
+                boolean hitProd = oItems.stream().anyMatch(it -> it.getProductName() != null && it.getProductName().toLowerCase(java.util.Locale.ROOT).contains(prodKw));
+                if (!hitProd) continue;
+            }
+            String summary = oItems.isEmpty() ? null : oItems.stream()
+                    .filter(it -> (it.getQuantity() == null ? 0 : it.getQuantity()) > (it.getVoidQuantity() == null ? 0 : it.getVoidQuantity()))
+                    .limit(4)
+                    .map(it -> it.getProductName() + "×" + ((it.getQuantity() == null ? 0 : it.getQuantity()) - (it.getVoidQuantity() == null ? 0 : it.getVoidQuantity())))
+                    .collect(java.util.stream.Collectors.joining("、"));
+            String phoneDisp = isOwner ? card.getPhone()
+                    : ("****" + (card.getPhoneTail() == null ? "" : card.getPhoneTail()));
+            out.add(new MemberTxnQueryRow(
+                    tx.getId(), card.getId(), card.getName(), phoneDisp, card.getCardNo(),
+                    tx.getType(), tx.getPrincipalDelta(), tx.getGiftDelta(), tx.getPointsDelta(),
+                    tx.getPayMethod(), tx.getOrderId(), resolvedTable, mktId, mktName, wName,
+                    summary, Boolean.TRUE.equals(tx.getUndone()), tx.getOperatedAt(),
+                    tx.getBizDate() == null ? null : tx.getBizDate().toString(), tx.getNote()
+            ));
+            if (out.size() >= 100) break;
+        }
+        return out;
     }
 
     /**

@@ -54,11 +54,11 @@ export const WB_FEATURES: WbFeatureDef[] = [
   { id: 'soldout', group: 'goods', name: '商品估清', desc: '缺货酒水估清、限量防超卖与时段品', icon: 'soldout', live: true, staff: true },
   // 会员 (6)
   { id: 'member_list', group: 'member', name: '会员列表', desc: '查看全部会员资料、余额与消费', icon: 'member_list', live: true, staff: true, needMemberModule: true },
-  { id: 'member_add', group: 'member', name: '新增会员', desc: '现场帮客人建档开卡并绑手机号', icon: 'member_add', live: true, staff: true, needMemberModule: true },
+  { id: 'member_add', group: 'member', name: '会员储值', desc: '现场帮客人办卡开户或储值充值', icon: 'member_add', live: true, staff: true, needMemberModule: true },
   { id: 'member_card', group: 'member', name: '会员等级设置', desc: '设置 V0–V9 等级升级规则与专属价/折扣', icon: 'member_card', live: true, staff: false, needShopAdmin: true, needMemberModule: true },
   { id: 'topup', group: 'member', name: '充值活动', desc: '配置充多少送多少的储值档位', icon: 'topup', live: true, staff: true, needMemberModule: true },
-  { id: 'member_txn', group: 'member', name: '交易记录', desc: '查询会员储值、扣款与退款流水', icon: 'member_txn', live: true, staff: false, needMemberModule: true },
-  { id: 'member_coupon', group: 'member', name: '会员发券', desc: '给指定会员或熟客手动派发礼券', icon: 'member_coupon', live: false, staff: false },
+  { id: 'member_txn', group: 'member', name: '交易记录', desc: '按时间、桌台、营销与酒水多维查会员消费', icon: 'member_txn', live: true, staff: true, needMemberModule: true },
+  { id: 'member_coupon', group: 'member', name: '会员发券', desc: '给指定会员或熟客手动派发礼券', icon: 'member_coupon', live: true, staff: false, needShopAdmin: true, needMemberModule: true },
   // 营销 (4)
   { id: 'voucher', group: 'mkt', name: '礼券设置', desc: '新建商品券与代金券（纯优惠不计实收）', icon: 'voucher', live: true, staff: false, needShopAdmin: true, needMemberModule: true },
   { id: 'discount', group: 'mkt', name: '活动折扣', desc: '设置限时折扣、渠道与会员互斥开关', icon: 'discount', live: true, staff: false },
@@ -190,8 +190,13 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
       openShopScreen('members', { tab: 'levels' })
       return 'handled'
     case 'member_add':
-    case 'member_txn':
       openMemberSheet()
+      return 'handled'
+    case 'member_txn':
+      openOverlay('MemberTxnModal', {})
+      return 'handled'
+    case 'member_coupon':
+      openOverlay('MemberIssueCouponModal', {})
       return 'handled'
     case 'topup':
     case 'voucher':

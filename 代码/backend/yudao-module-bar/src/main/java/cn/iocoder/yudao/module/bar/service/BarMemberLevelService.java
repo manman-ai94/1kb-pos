@@ -103,7 +103,20 @@ public class BarMemberLevelService {
             clean.add(new LevelItem(null, code, nm, sort, uMode, threshold, pType, dRate, it.enabled()));
         }
         clean.sort(Comparator.comparingInt(LevelItem::sort));
+        if (!seen.contains("V0")) {
+            throw invalidParamException("基础等级 V0 不可删除");
+        }
         List<BarMemberLevelDO> old = levelMapper.selectList(new LambdaQueryWrapperX<BarMemberLevelDO>().last("FOR UPDATE"));
+        // 1.0.10 昨日-23 & Helium P2-12：删除等级前采用当前读（FOR UPDATE）强校验是否有在用会员，杜绝并发悬空等级
+        for (BarMemberLevelDO oldRow : old) {
+            if (oldRow.getLevelCode() != null && !seen.contains(oldRow.getLevelCode().toUpperCase(Locale.ROOT))) {
+                List<BarMemberCardDO> used = cardMapper.selectList(new LambdaQueryWrapperX<BarMemberCardDO>()
+                        .eq(BarMemberCardDO::getLevelCode, oldRow.getLevelCode()).last("LIMIT 1 FOR UPDATE"));
+                if (!used.isEmpty()) {
+                    throw invalidParamException("等级 " + oldRow.getLevelCode() + " 当前仍有会员正在使用，请先调整会员等级后再删除");
+                }
+            }
+        }
         if (!old.isEmpty()) {
             levelMapper.deleteByIds(old.stream().map(BarMemberLevelDO::getId).toList());
         }
@@ -118,6 +131,34 @@ public class BarMemberLevelService {
             row.setDiscountRate(it.discountRate());
             row.setEnabled(it.enabled());
             levelMapper.insert(row);
+        }
+    }
+
+    /** 1.0.10 昨日-23：删除单个会员等级（禁删 V0 与已有会员占用的等级） */
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteLevel(String levelCode) {
+        String code = StrUtil.trim(levelCode).toUpperCase(Locale.ROOT);
+        if (!code.matches("^V[0-9]$")) {
+            throw invalidParamException("等级编码无效");
+        }
+        if ("V0".equals(code)) {
+            throw invalidParamException("基础等级 V0 不可删除");
+        }
+        List<BarMemberLevelDO> existing = levelMapper.selectList(new LambdaQueryWrapperX<BarMemberLevelDO>().last("FOR UPDATE"));
+        List<BarMemberCardDO> used = cardMapper.selectList(new LambdaQueryWrapperX<BarMemberCardDO>()
+                .eq(BarMemberCardDO::getLevelCode, code).last("LIMIT 1 FOR UPDATE"));
+        if (!used.isEmpty()) {
+            throw invalidParamException("等级 " + code + " 当前仍有会员正在使用，请先调整会员等级后再删除");
+        }
+        if (existing.isEmpty()) {
+            // 尚未落库的默认内置等级先初始化再移除目标等级
+            List<LevelItem> kept = list().stream().filter(x -> !code.equalsIgnoreCase(x.levelCode())).toList();
+            save(kept);
+            return;
+        }
+        BarMemberLevelDO target = existing.stream().filter(x -> code.equalsIgnoreCase(x.getLevelCode())).findFirst().orElse(null);
+        if (target != null) {
+            levelMapper.deleteById(target.getId());
         }
     }
 

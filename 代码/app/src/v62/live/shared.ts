@@ -90,6 +90,7 @@ export function leaveLive() {
   ;(tmp as any).nlGuest = ''
   ;(tmp as any).nlItems = []
   ;(tmp as any).nlWine = ''
+  ;(tmp as any)._lastVerifyPhone = null
   ;(state as any).clearBoardClearable = null
   if (!live.on) return
   live.on = false

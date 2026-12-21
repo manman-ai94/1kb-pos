@@ -19,6 +19,8 @@ public class BarMemberCardDO extends BaseDO {
     private Long id;
     private String phone;
     private String phoneTail;
+    /** 1.0.10 可选自定义卡号（租户内唯一，空串落 NULL） */
+    private String cardNo;
     private String name;
     /** 本金余额，单位：分 */
     private Integer principalBalance;

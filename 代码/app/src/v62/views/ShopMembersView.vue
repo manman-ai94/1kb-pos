@@ -2,13 +2,14 @@
 defineOptions({ options: { virtualHost: true } })
 // 1.0.6 #9 会员列表（等级/余额/本金/赠金/积分/停启用/调积分/改等级价）+ 会员等级规则 V0-V9
 import { computed, onMounted, ref, watch } from 'vue'
-import { state as coreState, fmt, showToast } from '../core'
+import { state as coreState, fmt, showToast, openOverlay } from '../core'
 import {
   live,
   shopCan,
   shopIsOwner,
   loadShopMembers,
   shopSaveMemberLevels,
+  shopDeleteMemberLevel,
   shopUpdateMemberCard,
   shopAdjustMemberPoints,
   shopCreateMember,
@@ -29,10 +30,11 @@ const searchQ = ref('')
 const members = computed<any[]>(() => shop.value.members || [])
 const levels = computed<any[]>(() => shop.value.memberLevels || [])
 
-// 1.0.9 #22 新增会员弹层
+// 1.0.9 #22 & 1.0.10 昨日-24 新增会员弹层（支持选填卡号）
 const createOpen = ref(false)
 const createPhone = ref('')
 const createName = ref('')
+const createCardNo = ref('')
 const createLevel = ref('V0')
 const createPriceType = ref<number>(0)
 const createDiscount = ref<string>('100')
@@ -94,11 +96,18 @@ function openCreateModal() {
   if (!isAdmin.value) return
   createPhone.value = ''
   createName.value = ''
+  createCardNo.value = ''
   const firstLv = levelChoices.value[0]
   createLevel.value = (firstLv && firstLv.levelCode) || 'V0'
   createPriceType.value = (firstLv && firstLv.priceType === 1) ? 1 : 0
   createDiscount.value = String((firstLv && firstLv.discountRate != null) ? firstLv.discountRate : 100)
   createOpen.value = true
+}
+
+function openIssueCoupon(c: any) {
+  if (!isAdmin.value) return
+  if (c && c.status === 1) return showToast('该会员卡已停用，请先启用再发券', true)
+  openOverlay('MemberIssueCouponModal', { card: c })
 }
 
 function selectCreateLevel(lv: any) {
@@ -119,6 +128,7 @@ async function commitCreateMember() {
     {
       phone: ph,
       name: createName.value.trim() || undefined,
+      cardNo: createCardNo.value.trim() || undefined,
       levelCode: createLevel.value,
       priceType: createPriceType.value,
       discountRate: rawDisc,
@@ -327,20 +337,50 @@ async function commitManualConsume() {
   }
 }
 
+const nextLevelCode = computed<string>(() => {
+  const used = new Set(levelDrafts.value.map((x: any) => String(x.levelCode || '').toUpperCase()))
+  for (let i = 0; i <= 9; i++) {
+    if (!used.has('V' + i)) return 'V' + i
+  }
+  return 'V' + levelDrafts.value.length
+})
+
 function addNextLevel() {
   if (levelDrafts.value.length >= 10) return showToast('最多支持 V0 到 V9 共 10 个等级', true)
-  const idx = levelDrafts.value.length
+  const code = nextLevelCode.value
+  const nextIdx = Number(code.slice(1)) || levelDrafts.value.length
   levelDrafts.value.push({
-    levelCode: 'V' + idx,
-    name: 'V' + idx + ' 会员',
-    sort: idx,
+    levelCode: code,
+    name: code + ' 会员',
+    sort: nextIdx,
     upgradeMode: 1,
-    upgradeThreshold: idx * 1000,
-    thresholdStr: String(idx * 1000),
+    upgradeThreshold: nextIdx * 1000,
+    thresholdStr: String(nextIdx * 1000),
     priceType: 0,
     discountRate: 100,
     discountStr: '100',
     enabled: true,
+  })
+}
+
+function removeLevel(lv: any, idx: number) {
+  if (!isOwner.value || live.busy) return
+  if (String(lv.levelCode || '').toUpperCase() === 'V0') {
+    return showToast('V0 为默认基础等级不可删除', true)
+  }
+  if (!lv.id) {
+    levelDrafts.value.splice(idx, 1)
+    return
+  }
+  uni.showModal({
+    title: '删除会员等级',
+    content: `确认删除等级「${lv.levelCode} · ${lv.name || lv.levelCode}」？若仍有会员处于该等级系统将拦截删除。`,
+    confirmText: '确认删除',
+    success: async (res) => {
+      if (res.confirm) {
+        await shopDeleteMemberLevel(lv.levelCode)
+      }
+    },
   })
 }
 
@@ -402,9 +442,13 @@ function upgradeModeText(m: number) {
               </view>
               <view class="flex items-center gap-1.5 shrink-0">
                 <text v-if="c.status === 1" class="px-2 py-0.5 rounded-full text-[9.5px] bg-[#C4253D]/20 text-[#E5687D]">已停用</text>
-                <text v-else class="text-[10px] text-[#CFD6E6]">{{ c.priceType === 1 ? '会员价' : '零售价' }}{{ c.discountRate && c.discountRate < 100 ? ' · ' + (c.discountRate / 10) + '折' : '' }}</text>
+                <template v-else>
+                  <text class="text-[10px] text-[#CFD6E6]">{{ c.priceType === 1 ? '会员价' : '零售价' }}{{ c.discountRate && c.discountRate < 100 ? ' · ' + (c.discountRate / 10) + '折' : '' }}</text>
+                  <view v-if="isAdmin" class="as-btn px-2.5 py-1 rounded-full btn-vapor text-[10px] font-medium shrink-0" :data-qa="'member-issue-btn-' + c.id" @click.stop="openIssueCoupon(c)">发券</view>
+                </template>
               </view>
             </view>
+            <view v-if="c.cardNo" class="text-[10px] font-mono-num text-[#7D8498]">卡号 {{ c.cardNo }}</view>
             <view class="grid grid-cols-4 gap-1.5 pt-1.5 border-t border-white/[0.05]">
               <view>
                 <view class="text-[9.5px] text-[#7D8498]">总余额</view>
@@ -442,8 +486,11 @@ function upgradeModeText(m: number) {
                 <input v-if="isOwner" :value="lv.name" :maxlength="12" style="width:112px" class="px-2 py-1 rounded-lg bg-[#08080C] border border-white/[0.08] text-xs text-[#F3F4F8]" @input="lv.name = val($event)" />
                 <text v-else class="text-xs text-[#F4F6FA]">{{ lv.name }}</text>
               </view>
-              <view v-if="isOwner" class="as-btn px-2.5 py-1 rounded-full text-[10px]" :class="lv.priceType === 1 ? 'btn-silver' : 'btn-dark text-[#9DA4B8]'" @click="lv.priceType = lv.priceType === 1 ? 0 : 1">{{ lv.priceType === 1 ? '享会员价' : '享零售价' }}</view>
-              <text v-else class="text-[10.5px] text-[#9DA4B8]">{{ lv.priceType === 1 ? '享会员价' : '享零售价' }}</text>
+              <view class="flex items-center gap-1.5 shrink-0">
+                <view v-if="isOwner" class="as-btn px-2.5 py-1 rounded-full text-[10px]" :class="lv.priceType === 1 ? 'btn-silver' : 'btn-dark text-[#9DA4B8]'" @click="lv.priceType = lv.priceType === 1 ? 0 : 1">{{ lv.priceType === 1 ? '享会员价' : '享零售价' }}</view>
+                <text v-else class="text-[10.5px] text-[#9DA4B8]">{{ lv.priceType === 1 ? '享会员价' : '享零售价' }}</text>
+                <view v-if="isOwner && lv.levelCode !== 'V0'" class="as-btn px-2 py-1 rounded-full btn-dark text-[10px] text-[#E5687D]" :data-qa="'level-del-' + lv.levelCode" @click="removeLevel(lv, idx)">删除</view>
+              </view>
             </view>
             <view class="grid grid-cols-3 gap-2 pt-1 border-t border-white/[0.05]">
               <view class="space-y-1">
@@ -462,7 +509,7 @@ function upgradeModeText(m: number) {
           </view>
 
           <view v-if="isOwner" class="flex items-center gap-2 pt-1">
-            <view v-if="levelDrafts.length < 10" class="as-btn flex-1 py-3 rounded-full btn-dark text-xs text-center" @click="addNextLevel()">+ 新增 V{{ levelDrafts.length }}</view>
+            <view v-if="levelDrafts.length < 10" class="as-btn flex-1 py-3 rounded-full btn-dark text-xs text-center" @click="addNextLevel()">+ 新增 {{ nextLevelCode }}</view>
             <view class="as-btn flex-1 py-3 rounded-full btn-vapor text-xs text-center font-medium" @click="saveLevels()">保存等级规则</view>
           </view>
         </view>
@@ -602,6 +649,10 @@ function upgradeModeText(m: number) {
             <view class="space-y-1.5">
               <view class="text-[10.5px] text-[#8E95A8]">会员姓名（选填）</view>
               <input type="text" maxlength="32" :value="createName" placeholder="不填默认按手机尾号命名" placeholder-style="color:#6A6E80" class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8]" data-qa="member-create-name-inp" @input="createName = val($event)" />
+            </view>
+            <view class="space-y-1.5">
+              <view class="text-[10.5px] text-[#8E95A8]">实体卡号（选填，留空自动忽略）</view>
+              <input type="text" maxlength="32" :value="createCardNo" placeholder="可填实体卡号或自定义编号" placeholder-style="color:#6A6E80" class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" data-qa="member-create-cardno-inp" @input="createCardNo = val($event)" />
             </view>
             <view class="space-y-1.5">
               <view class="text-[10.5px] text-[#8E95A8]">初始等级</view>

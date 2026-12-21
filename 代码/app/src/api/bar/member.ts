@@ -7,6 +7,7 @@ export interface MemberCard {
   id: number
   phone: string
   phoneTail: string
+  cardNo?: string | null
   name: string
   principalBalance: number
   giftBalance: number
@@ -26,8 +27,8 @@ export const getMemberCards = (q?: string) => request<MemberCard[]>('GET', '/bar
 /** 充值（没有卡就建卡）。金额单位：分；payMethod 1 微信 2 支付宝 3 现金 */
 /** 0.6.4：staffId 是这笔充值的业绩算给谁（不传是操作的人）；tableNo 是在哪一桌充的（不传是无桌散充，排行里归到"吧台"） */
 export const memberTopup = (body: { cardId?: number; phone?: string; name?: string; principal: number; gift?: number; payMethod: number; staffId?: number; tableNo?: string; requestId?: string }) => request<number>('POST', '/bar/member/topup', body)
-/** 1.0.9 #22 会员列表新增会员（0 余额建卡） */
-export const createMemberCard = (body: { phone: string; name?: string; levelCode?: string; priceType?: number; discountRate?: number }) =>
+/** 1.0.9 #22 & 1.0.10 昨日-24 会员列表新增会员 / 后台仅办卡（0 余额建卡，可选实体卡号 cardNo） */
+export const createMemberCard = (body: { phone: string; name?: string; cardNo?: string; levelCode?: string; priceType?: number; discountRate?: number }) =>
   request<number>('POST', '/bar/member/create', body)
 /** 1.0.9 #22 会员列表手工消费扣减余额（金额单位：分，先本后赠） */
 export const manualConsumeMember = (body: { cardId: number; amount: number; reason?: string; requestId?: string }) =>
@@ -139,6 +140,11 @@ export interface MemberPlan {
 export const getMemberPlans = () => request<MemberPlan[]>('GET', '/bar/member/plans')
 export const saveMemberPlans = (plans: MemberPlan[]) => request<boolean>('POST', '/bar/member/plans-save', { plans })
 
+export interface CouponTemplateItem {
+  productId: number
+  productName?: string
+  quantity: number
+}
 export interface CouponTemplate {
   id?: number
   name: string
@@ -149,6 +155,7 @@ export interface CouponTemplate {
   faceValue?: number | null
   productId?: number | null
   productName?: string | null
+  items?: CouponTemplateItem[]
   itemLimitMode?: number
   itemLimitJson?: string | null
   /** 1 固定日期 2 领券后相对生效+有效天数 3 相对生效+固定截止 */
@@ -204,6 +211,41 @@ export interface MemberLevel {
 }
 export const getMemberLevels = () => request<MemberLevel[]>('GET', '/bar/member/levels')
 export const saveMemberLevels = (levels: MemberLevel[]) => request<boolean>('POST', '/bar/member/levels-save', { levels })
+export const deleteMemberLevel = (levelCode: string) => request<boolean>('POST', '/bar/member/level-delete', { levelCode })
+export const issueMemberCoupons = (body: { cardId: number; items: { templateId: number; quantity: number }[]; reason?: string; requestId?: string }) =>
+  request<number>('POST', '/bar/member/coupon-issue', body)
+export interface MemberTxnQueryRow {
+  id: number
+  cardId: number
+  customerName: string | null
+  phoneDisplay: string | null
+  cardNo: string | null
+  type: number
+  principalDelta: number | null
+  giftDelta: number | null
+  pointsDelta: number | null
+  payMethod: number | null
+  orderId: number | null
+  tableNo: string | null
+  marketingStaffId: number | null
+  marketingName: string | null
+  waiterName: string | null
+  itemsSummary: string | null
+  undone: boolean
+  operatedAt: number | string | null
+  bizDate: string | null
+  note: string | null
+}
+export const queryMemberTxns = (params: {
+  startDate?: string
+  endDate?: string
+  customerName?: string
+  phone?: string
+  tableNo?: string
+  staffId?: number
+  waiterName?: string
+  productName?: string
+}) => request<MemberTxnQueryRow[]>('GET', '/bar/member/txn-query', params)
 export const updateMemberCard = (body: { cardId: number; levelCode?: string; priceType?: number; discountRate?: number; status?: number }) =>
   request<boolean>('POST', '/bar/member/card-update', body)
 export const adjustMemberPoints = (body: { cardId: number; delta: number; reason?: string }) =>

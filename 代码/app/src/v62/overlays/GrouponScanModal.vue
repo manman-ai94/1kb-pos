@@ -6,9 +6,11 @@ defineOptions({ options: { virtualHost: true } })
 // - 结账页打钩团购点验券：锁定 targetItem 直接抵扣，不重复挂单
 // - 结账页未打钩点验券：扫码或确认时若本桌有已点待验券团购商品，弹窗询问是否抵扣该已点团购商品
 import { computed, onMounted, ref } from 'vue'
-import { state as coreState, fmt, showToast, closeOverlay, activeSubBill } from '../core'
+import { state as coreState, tmp, fmt, showToast, closeOverlay, activeSubBill } from '../core'
 import { renderTableDetailSheet, scanVerifyGrouponNow } from '../logic/tables'
-import { live, memberCouponsByPhone, loadPay } from '../live'
+import { live, whoNow, memberCouponsByPhone, loadPay, redeemVoucherNow, refreshTables } from '../live'
+import * as Api from '@/api/bar'
+import { yuan } from '../live/shared'
 
 const props = defineProps<{
   tid: string
@@ -43,6 +45,19 @@ const phone = ref<string>('')
 const coupons = ref<any[]>([])
 const loadingCoupons = ref(false)
 const queriedPhone = ref(false)
+
+// 1.0.10 昨日-25：区分商品券与代金券，并检测本桌是否有未结/后结待结消费
+const productCoupons = computed<any[]>(() => coupons.value.filter((c: any) => Number(c.couponType || 1) !== 2))
+const voucherCoupons = computed<any[]>(() => coupons.value.filter((c: any) => Number(c.couponType || 1) === 2))
+const currentTableObj = computed<any>(() => (state.tables || []).find((x: any) => x.id === props.tid) || null)
+const currentSubBill = computed<any>(() => activeSubBill(currentTableObj.value))
+const tableUnpaidYuan = computed<number>(() => {
+  const sb = currentSubBill.value
+  if (!sb) return 0
+  if (sb.unpaid != null) return Math.max(0, Number(sb.unpaid) || 0)
+  return (sb.items || []).reduce((s: number, it: any) => s + (it && !it.gifted && !it.voided && !it.paidOnline ? Number(it.price || 0) * Number(it.qty || 1) : 0), 0)
+})
+const currentOrderId = computed<number>(() => Number((currentSubBill.value && currentSubBill.value._orderId) || 0))
 
 const isMemberCouponCode = computed(() => /^1K/i.test(code.value.trim()))
 const canSubmit = computed(() => {
@@ -82,6 +97,8 @@ async function queryMemberCoupons() {
   if (!/^1\d{10}$/.test(clean)) return showToast('请输入 11 位会员手机号查询系统赠券', true)
   phone.value = clean
   queriedPhone.value = true
+  // 1.0.10 昨日-25 & Helium P0-1：同店同人同桌同单 5 分钟内内存记忆上次查券手机号（翻台/换桌/切店立即失效，防串单误核销）
+  ;(tmp as any)._lastVerifyPhone = { phone: clean, tid: props.tid, orderId: currentOrderId.value, who: whoNow(), ts: Date.now() }
   if (live.on) {
     loadingCoupons.value = true
     try {
@@ -98,7 +115,24 @@ async function queryMemberCoupons() {
 
 onMounted(() => {
   const tbl = (state.tables || []).find((x: any) => x.id === props.tid)
-  const candPhone = (tbl && tbl.reservePhone) || (tbl && tbl.topupOrders && tbl.topupOrders[0] && tbl.topupOrders[0].phone) || ''
+  const mem = (tmp as any)._lastVerifyPhone
+  const curWho = whoNow()
+  const curOid = currentOrderId.value
+  const memValid = !!(
+    mem
+    && mem.who === curWho
+    && mem.tid === props.tid
+    && (live.on ? (curOid > 0 && Number(mem.orderId) === curOid) : true)
+    && (Date.now() - Number(mem.ts || 0) < 300000)
+    && /^1\d{10}$/.test(String(mem.phone || ''))
+  )
+  if (mem && !memValid) {
+    ;(tmp as any)._lastVerifyPhone = null
+  }
+  const candPhone = (memValid ? String(mem.phone) : '')
+    || (tbl && tbl.reservePhone)
+    || (tbl && tbl.topupOrders && tbl.topupOrders[0] && tbl.topupOrders[0].phone)
+    || ''
   if (/^1\d{10}$/.test(String(candPhone))) {
     phone.value = String(candPhone)
     queryMemberCoupons()
@@ -203,6 +237,31 @@ function triggerScan() {
 
 async function redeemCouponDirectly(c: any) {
   if (!c || !c.code) return
+  if (Number(c.couponType || 1) === 2) {
+    if (tableUnpaidYuan.value <= 0) {
+      return showToast('本桌暂无未结/后结消费，需先点单后方可核销代金券', true)
+    }
+    if (!live.on) return showToast('演示模式暂不支持核销代金券')
+    if (props.fromCheckout) {
+      const res = await redeemVoucherNow(String(c.code))
+      if (res) await queryMemberCoupons()
+      return
+    }
+    if (!currentOrderId.value) return showToast('未找到本桌订单号', true)
+    if (live.busy) return
+    live.busy = true
+    try {
+      const res = await Api.redeemMemberVoucher(currentOrderId.value, String(c.code))
+      await refreshTables().catch(() => {})
+      showToast(`已核销代金券，抵扣 ${fmt(yuan((res && res.actualDiscount) || 0))}（不计入实收）`)
+      await queryMemberCoupons()
+    } catch (e: any) {
+      showToast((e && e.message) || '代金券核销失败', true)
+    } finally {
+      live.busy = false
+    }
+    return
+  }
   code.value = String(c.code)
   await finishVerify(String(c.code))
 }
@@ -293,21 +352,43 @@ async function confirmVerify() {
               />
               <view class="as-btn btn-dark px-3 py-2 rounded-xl text-[11px] shrink-0" data-qa="coupon-phone-search" @click="queryMemberCoupons()">{{ loadingCoupons ? '查询中' : '查赠券' }}</view>
             </view>
-            <view v-if="coupons.length" class="space-y-1.5">
-              <view
-                v-for="c in coupons"
-                :key="c.id || c.code"
-                class="px-3 py-2 rounded-xl bg-[#101016] border border-white/[0.08] flex items-center justify-between gap-2"
-                data-qa="member-coupon-row"
-              >
-                <view class="min-w-0">
-                  <view class="text-xs font-medium text-[#F3F4F8] truncate">{{ c.productName }}</view>
-                  <view class="text-[10px] text-[#8E93A4] font-mono-num">{{ c.code }} · {{ fmtExpire(c.expireDate || c.expireAt) }}</view>
+            <view v-if="coupons.length" class="space-y-2">
+              <view v-if="voucherCoupons.length" class="space-y-1.5">
+                <view class="px-2.5 py-1.5 rounded-xl text-[10.5px]" :class="tableUnpaidYuan > 0 ? 'bg-[#C4253D]/15 text-[#E5687D]' : 'bg-white/[0.04] text-[#9DA4B8]'" data-qa="voucher-consume-hint">
+                  {{ tableUnpaidYuan > 0 ? ('本桌有未结/后结待付消费 ' + fmt(tableUnpaidYuan) + '，可点击下方代金券直接抵扣') : '本桌暂无未结/后结消费，需先点单后方可核销代金券' }}
                 </view>
-                <view class="as-btn btn-vapor px-3 py-1.5 rounded-full text-[11px] shrink-0" data-qa="member-coupon-redeem" @click="redeemCouponDirectly(c)">核销</view>
+                <view
+                  v-for="c in voucherCoupons"
+                  :key="'vc-' + (c.id || c.code)"
+                  class="px-3 py-2 rounded-xl bg-[#101016] border border-white/[0.08] flex items-center justify-between gap-2"
+                  data-qa="member-voucher-row"
+                >
+                  <view class="min-w-0">
+                    <view class="flex items-center gap-1.5">
+                      <text class="px-1.5 py-0.5 rounded text-[9px] bg-[#C4253D]/25 text-[#E5687D] shrink-0">代金券</text>
+                      <text class="text-xs font-medium text-[#F3F4F8] truncate">{{ c.productName || '代金券' }} · 抵 {{ fmt(yuan(c.faceValue || 0)) }}</text>
+                    </view>
+                    <view class="text-[10px] text-[#8E93A4] font-mono-num">{{ c.code }} · {{ fmtExpire(c.expireDate || c.expireAt) }}</view>
+                  </view>
+                  <view class="as-btn px-3 py-1.5 rounded-full text-[11px] shrink-0" :class="tableUnpaidYuan > 0 ? 'btn-vapor' : 'btn-dark opacity-50'" data-qa="member-voucher-redeem" @click="redeemCouponDirectly(c)">{{ tableUnpaidYuan > 0 ? '抵扣' : '需点单' }}</view>
+                </view>
+              </view>
+              <view v-if="productCoupons.length" class="space-y-1.5">
+                <view
+                  v-for="c in productCoupons"
+                  :key="c.id || c.code"
+                  class="px-3 py-2 rounded-xl bg-[#101016] border border-white/[0.08] flex items-center justify-between gap-2"
+                  data-qa="member-coupon-row"
+                >
+                  <view class="min-w-0">
+                    <view class="text-xs font-medium text-[#F3F4F8] truncate">{{ c.productName }}</view>
+                    <view class="text-[10px] text-[#8E93A4] font-mono-num">{{ c.code }} · {{ fmtExpire(c.expireDate || c.expireAt) }}</view>
+                  </view>
+                  <view class="as-btn btn-vapor px-3 py-1.5 rounded-full text-[11px] shrink-0" data-qa="member-coupon-redeem" @click="redeemCouponDirectly(c)">核销</view>
+                </view>
               </view>
             </view>
-            <view v-else-if="queriedPhone && !loadingCoupons" class="text-[10px] text-[#6A6E80] py-1">该手机号暂无可用系统商品券</view>
+            <view v-else-if="queriedPhone && !loadingCoupons" class="text-[10px] text-[#6A6E80] py-1">该手机号暂无可用系统商品券或代金券</view>
           </view>
 
           <!-- 抖音 / 美团团购套餐选择（锁定抵扣或系统券码时自动隐藏） -->

@@ -70,6 +70,9 @@ import SwapItemModal from './overlays/SwapItemModal.vue'
 import ShiftPosterModal from './overlays/ShiftPosterModal.vue'
 // 1.0.2 #1/#7：工作台《待清台》图形总览与一键清台弹窗
 import WorkClearBoardModal from './overlays/WorkClearBoardModal.vue'
+// 1.0.10 今日-10/11：会员交易多维查询 & 会员发券弹窗
+import MemberIssueCouponModal from './overlays/MemberIssueCouponModal.vue'
+import MemberTxnModal from './overlays/MemberTxnModal.vue'
 const o = computed(() => (ui as any).overlay)
 </script>
 
@@ -129,4 +132,6 @@ const o = computed(() => (ui as any).overlay)
   <SmartTakeWineModal v-else-if="o && o.name === 'SmartTakeWineModal'" v-bind="o.props" />
   <ManualRefundModal v-else-if="o && o.name === 'ManualRefundModal'" v-bind="o.props" />
   <SwapItemModal v-else-if="o && o.name === 'SwapItemModal'" v-bind="o.props" />
+  <MemberIssueCouponModal v-else-if="o && o.name === 'MemberIssueCouponModal'" v-bind="o.props" />
+  <MemberTxnModal v-else-if="o && o.name === 'MemberTxnModal'" v-bind="o.props" />
 </template>

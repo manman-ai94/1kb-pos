@@ -15,6 +15,12 @@ const name = ref<string>(existing.value ? existing.value.name : '')
 const totalStock = ref<string>(existing.value ? String(existing.value.totalStock || 999999) : '999999')
 const faceValue = ref<string>(existing.value && existing.value.faceValue > 0 ? String(existing.value.faceValue) : '')
 const productId = ref<number>(existing.value && existing.value.productId ? Number(existing.value.productId) : 0)
+// 1.0.10 今日-13（2B）：商品券支持关联多款商品打包全送（最多 10 款，每款 1~20 份）
+const pickedItems = ref<{ productId: number; productName: string; quantity: number }[]>(
+  existing.value && Array.isArray(existing.value.items) && existing.value.items.length
+    ? existing.value.items.map((x: any) => ({ productId: Number(x.productId), productName: String(x.productName || ''), quantity: Math.max(1, Number(x.quantity || 1)) }))
+    : (existing.value && existing.value.productId ? [{ productId: Number(existing.value.productId), productName: String(existing.value.productName || ''), quantity: 1 }] : []),
+)
 const productPickOpen = ref(false)
 const productQuery = ref('')
 
@@ -47,9 +53,35 @@ const filteredProducts = computed<any[]>(() => {
   return allProducts.value.filter((p: any) => !kw || String(p.name || '').toLowerCase().includes(kw))
 })
 const pickedProductName = computed<string>(() => {
-  const hit = allProducts.value.find((p: any) => Number(p.id) === productId.value)
-  return hit ? hit.name : (existing.value && existing.value.productName) || ''
+  if (!pickedItems.value.length) return ''
+  return pickedItems.value.map((x) => `${x.productName || '商品'}×${x.quantity}`).join(' + ')
 })
+function isItemPicked(pid: number): boolean {
+  return pickedItems.value.some((x) => Number(x.productId) === Number(pid))
+}
+function togglePickItem(p: any) {
+  const pid = Number(p.id)
+  const idx = pickedItems.value.findIndex((x) => Number(x.productId) === pid)
+  if (idx >= 0) {
+    pickedItems.value.splice(idx, 1)
+  } else {
+    if (pickedItems.value.length >= 10) return showToast('一张商品券最多关联 10 款商品', true)
+    pickedItems.value.push({ productId: pid, productName: String(p.name || ''), quantity: 1 })
+  }
+  productId.value = pickedItems.value.length ? pickedItems.value[0].productId : 0
+}
+function stepPickedItemQty(idx: number, delta: number) {
+  const row = pickedItems.value[idx]
+  if (!row) return
+  const next = row.quantity + delta
+  if (next <= 0) {
+    pickedItems.value.splice(idx, 1)
+    productId.value = pickedItems.value.length ? pickedItems.value[0].productId : 0
+    return
+  }
+  if (next > 20) return showToast('单款商品最多 20 份', true)
+  row.quantity = next
+}
 const areas = computed<any[]>(() => shop.value.areas || [])
 
 function toggleArea(id: number) {
@@ -61,7 +93,7 @@ function toggleArea(id: number) {
 async function save() {
   if (live.busy) return
   if (!name.value.trim()) return showToast('请填写礼品券名称', true)
-  if (couponType.value === 1 && !productId.value) return showToast('商品券请先关联商品或套餐', true)
+  if (couponType.value === 1 && !pickedItems.value.length) return showToast('商品券请先关联至少 1 款商品或套餐', true)
   if (couponType.value === 2 && !(Number(faceValue.value) > 0)) return showToast('代金券请填写大于 0 的面值', true)
   if (validMode.value === 1 && (!validStart.value.trim() || !validEnd.value.trim())) return showToast('固定日期模式请填写开始与结束日期（YYYY-MM-DD）', true)
   if (validMode.value === 3 && !validEnd.value.trim()) return showToast('请填写固定截止日期（YYYY-MM-DD）', true)
@@ -71,7 +103,8 @@ async function save() {
     couponType: couponType.value,
     totalStock: Number(totalStock.value) || 999999,
     faceValue: couponType.value === 2 ? Number(faceValue.value) || 0 : 0,
-    productId: couponType.value === 1 ? productId.value : null,
+    productId: couponType.value === 1 && pickedItems.value.length ? pickedItems.value[0].productId : null,
+    items: couponType.value === 1 ? pickedItems.value.map((x) => ({ productId: x.productId, productName: x.productName, quantity: x.quantity })) : [],
     validMode: validMode.value,
     validStart: validStart.value.trim() || null,
     validEnd: validEnd.value.trim() || null,
@@ -146,19 +179,32 @@ async function toggleEnabled() {
             财务红线：门店自发代金券按纯优惠抵扣应收，严格不计入当天实收、业绩与员工提成。
           </view>
 
-          <view v-if="couponType === 1" class="space-y-1.5">
+          <view v-if="couponType === 1" class="space-y-2">
             <view class="flex items-center justify-between">
-              <text class="text-[10.5px] text-[#8E95A8]">关联商品 / 可选套餐（必选）</text>
-              <text class="text-[10.5px] k63-c-peach" @click="productPickOpen = !productPickOpen">{{ productPickOpen ? '收起' : (pickedProductName ? '更换' : '选择商品') }}</text>
+              <text class="text-[10.5px] text-[#8E95A8]">关联商品 / 套餐（可多选，打包全送）</text>
+              <text class="text-[10.5px] k63-c-peach" @click="productPickOpen = !productPickOpen">{{ productPickOpen ? '收起商品库' : (pickedItems.length ? '+ 继续添加' : '选择商品') }}</text>
             </view>
-            <view class="px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs" :class="pickedProductName ? 'text-[#F3F4F8]' : 'text-[#6A6E80]'" @click="productPickOpen = !productPickOpen">
-              {{ pickedProductName || '点击选择酒水或店内套餐' }}
+            <view v-if="pickedItems.length" class="space-y-1.5">
+              <view v-for="(it, idx) in pickedItems" :key="'ci-' + it.productId" class="px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] flex items-center justify-between gap-2">
+                <text class="text-xs text-[#F3F4F8] truncate">{{ it.productName }}</text>
+                <view class="flex items-center gap-1.5 shrink-0">
+                  <view class="as-btn-c w-7 h-7 rounded-full btn-dark text-xs text-center" @click="stepPickedItemQty(idx, -1)">−</view>
+                  <text class="font-mono-num text-xs text-[#F4F6FA]" style="min-width:20px;text-align:center;">{{ it.quantity }}</text>
+                  <view class="as-btn-c w-7 h-7 rounded-full btn-silver text-xs text-center" @click="stepPickedItemQty(idx, 1)">+</view>
+                </view>
+              </view>
+              <view class="text-[10px] text-[#7D8498]">核销此券时一次性免费赠送以上全部商品（任一商品下架/估清则整券回滚不吞券）</view>
+            </view>
+            <view v-else class="px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#6A6E80]" @click="productPickOpen = !productPickOpen">
+              点击选择 1~10 款酒水或店内套餐
             </view>
             <view v-if="productPickOpen" class="p-2.5 rounded-2xl bg-[#08080C] border border-white/[0.08] space-y-2">
               <input :value="productQuery" placeholder="搜商品或套餐名..." placeholder-style="color:#5E667A" class="w-full px-2.5 py-1.5 rounded-lg bg-white/[0.04] text-xs text-[#F3F4F8]" @input="productQuery = val($event)" />
-              <view class="grid grid-cols-2 gap-1.5" style="max-height:150px;overflow-y:auto;">
-                <view v-for="p in filteredProducts" :key="p.id" class="px-2.5 py-1.5 rounded-lg text-[11px] truncate" :class="productId === p.id ? 'btn-silver' : 'btn-dark text-[#CFD6E6]'" @click="productId = p.id; productPickOpen = false">{{ p.name }}</view>
-              </view>
+              <scroll-view scroll-y enhanced :show-scrollbar="false" style="max-height:160px;">
+                <view class="grid grid-cols-2 gap-1.5">
+                  <view v-for="p in filteredProducts" :key="p.id" class="px-2.5 py-1.5 rounded-lg text-[11px] truncate" :class="isItemPicked(p.id) ? 'btn-silver' : 'btn-dark text-[#CFD6E6]'" @click="togglePickItem(p)">{{ isItemPicked(p.id) ? '✓ ' : '+ ' }}{{ p.name }}</view>
+                </view>
+              </scroll-view>
             </view>
           </view>
 

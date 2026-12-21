@@ -26,10 +26,21 @@ public class BarMemberCouponDO extends BaseDO {
     /** 1.0.0 Batch 2（Helium R2 P1）：扫码储值原路退款在途临时冻结，禁核销；退款成功转 STATUS_VOIDED，通道拒退恢复 STATUS_UNUSED */
     public static final int STATUS_UNDO_FROZEN = 3;
 
+    public static final int ISSUE_TOPUP = 1;
+    public static final int ISSUE_MANUAL = 2;
+
     @TableId
     private Long id;
     private Long cardId;
     private Long topupTxnId;
+    /** 1.0.10 发券来源：1充值赠送 2手工发券 */
+    private Integer issueSource;
+    /** 1.0.10 手工发券操作人ID */
+    private Long operatorId;
+    /** 1.0.10 手工发券备注 */
+    private String issueReason;
+    /** 1.0.10 手工发券幂等键（rid:idx） */
+    private String issueRequestId;
     /** 1.0.6 #6 来源礼券模板 ID */
     private Long templateId;
     /** 1.0.6 #6 1=商品券 2=代金券 */
@@ -43,12 +54,16 @@ public class BarMemberCouponDO extends BaseDO {
     private String code;
     private Long productId;
     private String productName;
+    /** 1.0.10 发券时冻结的多品打包快照 JSON */
+    private String itemsJson;
     private Integer quantity;
     private Integer status;
     private LocalDate expireDate;
     private LocalDateTime validFrom;
     private Long usedOrderId;
     private Long usedItemId;
+    /** 1.0.10 多品券核销生成的明细 ID JSON 数组 */
+    private String usedItemIdsJson;
     /** 1.0.6 #6 代金券实际抵扣金额（分，纯优惠 0 实收） */
     private Integer usedDiscountAmount;
     private LocalDateTime usedAt;

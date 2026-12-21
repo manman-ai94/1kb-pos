@@ -13,6 +13,7 @@ export const cardOf = (c: any) => ({
   id: c.id,
   phone: c.phone || '',
   phoneTail: c.phoneTail || (c.phone && c.phone.length >= 4 ? c.phone.slice(-4) : ''),
+  cardNo: c.cardNo || '',
   name: c.name || '',
   principal: yuan(c.principalBalance),
   gift: yuan(c.giftBalance),

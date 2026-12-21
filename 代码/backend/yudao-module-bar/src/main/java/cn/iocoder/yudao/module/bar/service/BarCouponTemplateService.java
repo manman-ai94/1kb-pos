@@ -13,7 +13,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException;
@@ -45,6 +48,38 @@ public class BarCouponTemplateService {
         return id == null ? null : templateMapper.selectById(id);
     }
 
+    public record TemplateItem(Long productId, String productName, int quantity) {}
+
+    public static List<TemplateItem> parseItems(String itemsJson, Long fallbackProductId, String fallbackProductName, Integer fallbackQty) {
+        if (StrUtil.isNotBlank(itemsJson)) {
+            cn.hutool.json.JSONArray arr;
+            try {
+                arr = JSONUtil.parseArray(itemsJson);
+            } catch (Exception e) {
+                throw invalidParamException("商品券关联明细格式异常，请联系管理员重新保存模板");
+            }
+            List<TemplateItem> clean = new ArrayList<>();
+            for (int i = 0; i < arr.size(); i++) {
+                cn.hutool.json.JSONObject obj = arr.getJSONObject(i);
+                if (obj == null) continue;
+                Long pid = obj.getLong("productId");
+                if (pid == null || pid <= 0) continue;
+                String pName = StrUtil.blankToDefault(obj.getStr("productName"), "");
+                Integer qty = obj.getInt("quantity");
+                clean.add(new TemplateItem(pid, pName, qty == null || qty <= 0 ? 1 : qty));
+            }
+            if (clean.isEmpty()) {
+                throw invalidParamException("商品券关联明细为空，请联系管理员重新保存模板");
+            }
+            return clean;
+        }
+        if (fallbackProductId != null && fallbackProductId > 0) {
+            int q = fallbackQty == null || fallbackQty <= 0 ? 1 : fallbackQty;
+            return List.of(new TemplateItem(fallbackProductId, StrUtil.blankToDefault(fallbackProductName, ""), q));
+        }
+        return List.of();
+    }
+
     public record SaveCmd(
             Long id,
             String name,
@@ -52,6 +87,7 @@ public class BarCouponTemplateService {
             Integer totalStock,
             Integer faceValue,
             Long productId,
+            List<TemplateItem> items,
             Integer itemLimitMode,
             String itemLimitJson,
             Integer validMode,
@@ -87,17 +123,45 @@ public class BarCouponTemplateService {
 
         Long prodId = null;
         String prodName = null;
+        String itemsJson = null;
         int faceVal = 0;
         if (cType == BarCouponTemplateDO.TYPE_PRODUCT) {
-            if (cmd.productId() == null) {
-                throw invalidParamException("商品券必须选择关联商品或套餐");
+            List<TemplateItem> rawItems = (cmd.items() != null && !cmd.items().isEmpty())
+                    ? cmd.items()
+                    : (cmd.productId() != null ? List.of(new TemplateItem(cmd.productId(), "", 1)) : List.of());
+            if (rawItems.isEmpty()) {
+                throw invalidParamException("商品券必须至少选择一款关联商品或套餐");
             }
-            BarProductDO prod = productMapper.selectById(cmd.productId());
-            if (prod == null) {
-                throw invalidParamException("所选商品不存在");
+            if (rawItems.size() > 10) {
+                throw invalidParamException("单张商品券最多关联 10 款商品");
             }
-            prodId = prod.getId();
-            prodName = prod.getName();
+            Map<Long, Integer> mergedQty = new LinkedHashMap<>();
+            for (TemplateItem it : rawItems) {
+                if (it == null || it.productId() == null) {
+                    continue;
+                }
+                int q = Math.max(1, Math.min(20, it.quantity() <= 0 ? 1 : it.quantity()));
+                mergedQty.merge(it.productId(), q, (a, b) -> Math.min(20, a + b));
+            }
+            if (mergedQty.isEmpty()) {
+                throw invalidParamException("商品券必须至少选择一款关联商品或套餐");
+            }
+            List<TemplateItem> resolved = new ArrayList<>(mergedQty.size());
+            for (Map.Entry<Long, Integer> e : mergedQty.entrySet()) {
+                BarProductDO prod = productMapper.selectById(e.getKey());
+                if (prod == null) {
+                    throw invalidParamException("所选商品不存在");
+                }
+                resolved.add(new TemplateItem(prod.getId(), prod.getName(), e.getValue()));
+            }
+            prodId = resolved.get(0).productId();
+            prodName = resolved.size() == 1
+                    ? (resolved.get(0).quantity() > 1 ? resolved.get(0).productName() + " ×" + resolved.get(0).quantity() : resolved.get(0).productName())
+                    : resolved.stream().map(x -> x.productName() + (x.quantity() > 1 ? "×" + x.quantity() : "")).collect(java.util.stream.Collectors.joining(" + "));
+            if (prodName.length() > 64) {
+                prodName = prodName.substring(0, 61) + "...";
+            }
+            itemsJson = JSONUtil.toJsonStr(resolved);
         } else {
             faceVal = cmd.faceValue() == null ? 0 : cmd.faceValue();
             if (faceVal < 100 || faceVal > MAX_FACE_VALUE) {
@@ -164,6 +228,7 @@ public class BarCouponTemplateService {
             row.setFaceValue(faceVal);
             row.setProductId(prodId);
             row.setProductName(prodName);
+            row.setItemsJson(itemsJson);
             row.setItemLimitMode(itemLimMode);
             row.setItemLimitJson(itemLimMode == 0 ? null : StrUtil.emptyToNull(StrUtil.trim(cmd.itemLimitJson())));
             row.setValidMode(vMode);
@@ -193,6 +258,7 @@ public class BarCouponTemplateService {
                     .set(BarCouponTemplateDO::getFaceValue, faceVal)
                     .set(BarCouponTemplateDO::getProductId, prodId)
                     .set(BarCouponTemplateDO::getProductName, prodName)
+                    .set(BarCouponTemplateDO::getItemsJson, itemsJson)
                     .set(BarCouponTemplateDO::getItemLimitMode, itemLimMode)
                     .set(BarCouponTemplateDO::getItemLimitJson, itemLimMode == 0 ? null : StrUtil.emptyToNull(StrUtil.trim(cmd.itemLimitJson())))
                     .set(BarCouponTemplateDO::getValidMode, vMode)
@@ -255,8 +321,11 @@ public class BarCouponTemplateService {
         }
     }
 
-    /** 事务内原子锁行扣减券库存，防超发 */
+    /** 事务内原子锁行扣减券库存，防超发与负数溢出 */
     public BarCouponTemplateDO lockAndConsumeStock(Long templateId, int count) {
+        if (count <= 0) {
+            throw invalidParamException("发券数量须大于 0");
+        }
         BarCouponTemplateDO tpl = templateId == null ? null : templateMapper.selectOne(
                 new LambdaQueryWrapperX<BarCouponTemplateDO>()
                         .eq(BarCouponTemplateDO::getId, templateId)
@@ -266,13 +335,14 @@ public class BarCouponTemplateService {
         }
         int issued = tpl.getIssuedCount() == null ? 0 : tpl.getIssuedCount();
         int total = tpl.getTotalStock() == null ? 0 : tpl.getTotalStock();
-        if (issued + count > total) {
+        if ((long) issued + (long) count > (long) total) {
             throw invalidParamException("礼品券「" + tpl.getName() + "」库存不足");
         }
+        int nextIssued = Math.addExact(issued, count);
         templateMapper.update(null, new LambdaUpdateWrapper<BarCouponTemplateDO>()
                 .eq(BarCouponTemplateDO::getId, tpl.getId())
-                .set(BarCouponTemplateDO::getIssuedCount, issued + count));
-        tpl.setIssuedCount(issued + count);
+                .set(BarCouponTemplateDO::getIssuedCount, nextIssued));
+        tpl.setIssuedCount(nextIssued);
         return tpl;
     }
 }

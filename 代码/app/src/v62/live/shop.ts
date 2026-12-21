@@ -1034,6 +1034,7 @@ const couponTplOf = (t: any) => ({
   faceValue: t.faceValue != null ? yuan(t.faceValue) : 0,
   productId: t.productId || null,
   productName: t.productName || '',
+  items: Array.isArray(t.items) ? t.items.map((x: any) => ({ productId: Number(x.productId), productName: String(x.productName || ''), quantity: Math.max(1, Number(x.quantity || 1)) })) : [],
   itemLimitMode: Number(t.itemLimitMode || 0),
   itemLimitJson: t.itemLimitJson || '',
   validMode: Number(t.validMode || 2),
@@ -1111,6 +1112,9 @@ export async function shopSaveCouponTemplate(f: any) {
       totalStock: Math.max(1, Math.round(Number(f.totalStock) || 999999)),
       faceValue: f.couponType === 2 ? fen(Math.max(0, Number(f.faceValue) || 0)) : 0,
       productId: f.couponType === 1 && f.productId ? Number(f.productId) : null,
+      items: f.couponType === 1 && Array.isArray(f.items) && f.items.length
+        ? f.items.map((x: any) => ({ productId: Number(x.productId), productName: String(x.productName || ''), quantity: Math.max(1, Number(x.quantity || 1)) }))
+        : undefined,
       itemLimitMode: Number(f.itemLimitMode || 0),
       itemLimitJson: f.itemLimitJson || undefined,
       validMode: Number(f.validMode || 2),
@@ -1162,6 +1166,7 @@ export async function loadShopMembers(q?: string) {
       id: c.id,
       phone: c.phone || '',
       phoneTail: c.phoneTail || '',
+      cardNo: c.cardNo || '',
       name: c.name || '',
       principal: yuan(c.principalBalance),
       gift: yuan(c.giftBalance),
@@ -1210,6 +1215,50 @@ export async function shopSaveMemberLevels(levels: any[]) {
   } catch (e) { fail(e); return false } finally { live.busy = false }
 }
 
+export async function shopDeleteMemberLevel(levelCode: string) {
+  if (live.busy || !shopIsOwner()) return false
+  const code = String(levelCode || '').trim().toUpperCase()
+  if (!code || code === 'V0') { showToast('V0 为基础默认等级不可删除', true); return false }
+  live.busy = true
+  try {
+    await Api.deleteMemberLevel(code)
+    showToast(`已删除等级 ${code}`)
+    await loadShopMembers()
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
+}
+
+const shopCouponIssueRid = ridKeeper()
+let lastCouponIssueKey = ''
+
+export async function shopIssueMemberCoupons(body: { cardId: number; items: { templateId: number; quantity: number }[]; reason?: string }) {
+  if (live.busy || !shopCan()) return false
+  const cleanItems = (body.items || []).filter((x) => x && x.templateId > 0 && x.quantity > 0)
+  if (!body.cardId || !cleanItems.length) { showToast('请先选择会员与礼券', true); return false }
+  const rsn = body.reason && body.reason.trim() ? body.reason.trim() : ''
+  const key = `${body.cardId}:${cleanItems.map((x) => `${x.templateId}x${x.quantity}`).sort().join(',')}:${rsn}`
+  if (key !== lastCouponIssueKey) { shopCouponIssueRid.done(); lastCouponIssueKey = key }
+  live.busy = true
+  try {
+    const cnt = await Api.issueMemberCoupons({
+      cardId: body.cardId,
+      items: cleanItems,
+      reason: rsn || undefined,
+      requestId: shopCouponIssueRid.get(),
+    })
+    shopCouponIssueRid.done()
+    lastCouponIssueKey = ''
+    showToast(`已成功发券 ${cnt} 张`)
+    const latestTpls = await Api.getCouponTemplates().catch(() => null)
+    if (latestTpls) box().couponTemplates = latestTpls.map(couponTplOf)
+    return true
+  } catch (e: any) {
+    if (e && e.code === Api.REQUEST_ID_REUSED) { shopCouponIssueRid.done(); lastCouponIssueKey = '' }
+    fail(e)
+    return false
+  } finally { live.busy = false }
+}
+
 export async function shopUpdateMemberCard(body: { cardId: number; levelCode?: string; priceType?: number; discountRate?: number; status?: number }, q?: string) {
   if (live.busy || !shopCan()) return false
   live.busy = true
@@ -1238,13 +1287,14 @@ let lastShopTopupKey = ''
 const shopMemberConsumeRid = ridKeeper()
 let lastShopConsumeKey = ''
 
-export async function shopCreateMember(body: { phone: string; name?: string; levelCode?: string; priceType?: number; discountRate?: number }, q?: string) {
+export async function shopCreateMember(body: { phone: string; name?: string; cardNo?: string; levelCode?: string; priceType?: number; discountRate?: number }, q?: string) {
   if (live.busy || !shopCan()) return false
   const ph = String(body.phone || '').trim()
   if (!/^1\d{10}$/.test(ph)) { showToast('请填完整的 11 位手机号', true); return false }
   live.busy = true
   try {
-    await Api.createMemberCard({ ...body, phone: ph })
+    const cn = body.cardNo && body.cardNo.trim() ? body.cardNo.trim() : undefined
+    await Api.createMemberCard({ ...body, phone: ph, cardNo: cn })
     showToast('已新增会员')
     await loadShopMembers(q)
     return true
