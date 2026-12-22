@@ -330,7 +330,7 @@ TUNING = '''
 .v62 .k63-td-meta{font-size: 10.5px; color: #7C8499;}
 .v62 .k63-td-vip-inline{font-size: 10.5px; color: #CFD6E6; flex-shrink: 0; max-width: 120px;}
 .v62 .k63-td-remark{font-size: 10px; color: #7F879B; margin-top: 3px;}
-.v62 .k63-td-scroll-tall{flex: 1 1 auto; min-height: 0; overflow-y: auto;}
+.v62 .k63-td-scroll-tall{flex: 1 1 auto; height: 0; min-height: 0; overflow-y: auto;}
 .v62 .k63-td-batches{padding: 10px 16px 12px; display: flex; flex-direction: column; gap: 8px;}
 .v62 .k63-td-bcard{position: relative; border-radius: 14px; background: rgba(255, 255, 255, 0.028); border: 0.5px solid rgba(255, 255, 255, 0.085); overflow: hidden;}
 .v62 .k63-td-bar{position: absolute; left: 0; top: 9px; bottom: 9px; width: 3px; border-radius: 0 3px 3px 0;}

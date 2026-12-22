@@ -2132,9 +2132,10 @@ public class BarWineService implements BarVoidCheckHook {
             throw exception(WINE_CARD_CODE_INVALID);
         }
         boolean owner = permService.current().isOwner();
-        // 先找所有在存且酒卡号或柜号匹配的候选瓶
+        // 先在 SQL 层按 card_no / locker 下推定位在存候选瓶，避免全店在存酒拉进内存
         List<BarWineDO> stored = wineMapper.selectList(new LambdaQueryWrapperX<BarWineDO>()
                 .eq(BarWineDO::getStatus, BarWineDO.STATUS_STORED)
+                .and(w -> w.eq(BarWineDO::getCardNo, card).or().eq(BarWineDO::getLocker, card))
                 .orderByAsc(BarWineDO::getExpireAt).orderByAsc(BarWineDO::getId));
         List<BarWineDO> byCard = stored.stream().filter(w ->
                 (w.getCardNo() != null && w.getCardNo().equalsIgnoreCase(card))
@@ -2171,8 +2172,26 @@ public class BarWineService implements BarVoidCheckHook {
             return 0;
         }
         Integer max = transactionTemplate.execute(tx -> {
+            // 1.0.11-rc2 P1-3：同单多瓶共享同一 cardNo/takeCode，错码计数按 cardNo 联动全卡所有在存瓶，堵死 5×N 爆破放大；统一按 id ASC 锁行防死锁
+            java.util.TreeSet<Long> targetIds = new java.util.TreeSet<>(wineIds);
+            List<BarWineDO> seeds = wineMapper.selectList(new LambdaQueryWrapperX<BarWineDO>()
+                    .in(BarWineDO::getId, targetIds));
+            java.util.Set<String> cardNos = new java.util.LinkedHashSet<>();
+            for (BarWineDO s : seeds) {
+                if (StrUtil.isNotBlank(s.getCardNo())) {
+                    cardNos.add(s.getCardNo().trim());
+                }
+            }
+            if (!cardNos.isEmpty()) {
+                List<BarWineDO> siblings = wineMapper.selectList(new LambdaQueryWrapperX<BarWineDO>()
+                        .eq(BarWineDO::getStatus, BarWineDO.STATUS_STORED)
+                        .in(BarWineDO::getCardNo, cardNos));
+                for (BarWineDO sib : siblings) {
+                    if (sib.getId() != null) targetIds.add(sib.getId());
+                }
+            }
             int highest = 0;
-            for (Long id : wineIds) {
+            for (Long id : targetIds) {
                 BarWineDO w = wineMapper.selectOne(new LambdaQueryWrapperX<BarWineDO>()
                         .eq(BarWineDO::getId, id).last("FOR UPDATE"));
                 if (w == null) {
@@ -2267,6 +2286,16 @@ public class BarWineService implements BarVoidCheckHook {
             if (orderId != null && tableNo == null) {
                 throw exception(ORDER_NOT_OPEN);
             }
+            if (byCard && !owner) {
+                // 1.0.11-rc2 P1-3：同酒卡任一在存瓶错码已达上限（5 次）即统一锁卡，禁止换同卡其余瓶继续穷举
+                long lockedSiblings = wineMapper.selectCount(new LambdaQueryWrapperX<BarWineDO>()
+                        .eq(BarWineDO::getStatus, BarWineDO.STATUS_STORED)
+                        .and(w -> w.eq(BarWineDO::getCardNo, card).or().eq(BarWineDO::getLocker, card))
+                        .ge(BarWineDO::getCardMiss, PHONE_MISS_MAX));
+                if (lockedSiblings > 0) {
+                    throw exception(WINE_CARD_LOCKED);
+                }
+            }
             LocalDate today = bizDayService.today();
             List<BarWineDO> locked = new ArrayList<>(preLocked.size());
             for (BarWineDO wine : preLocked) {
@@ -2326,6 +2355,13 @@ public class BarWineService implements BarVoidCheckHook {
                             .set(BarWineDO::getPhoneMiss, 0)
                             .set(BarWineDO::getCardMiss, 0));
                 }
+                if (byCard && StrUtil.isNotBlank(card)) {
+                    wineMapper.update(null, new LambdaUpdateWrapper<BarWineDO>()
+                            .eq(BarWineDO::getStatus, BarWineDO.STATUS_STORED)
+                            .eq(BarWineDO::getCardNo, card)
+                            .gt(BarWineDO::getCardMiss, 0)
+                            .set(BarWineDO::getCardMiss, 0));
+                }
                 return locked.size();
             }
             int targetRemain = remainAfter;
@@ -2350,6 +2386,13 @@ public class BarWineService implements BarVoidCheckHook {
                     uw.set(BarWineDO::getInUseOrderId, orderId);
                 }
                 wineMapper.update(null, uw);
+            }
+            if (byCard && StrUtil.isNotBlank(card)) {
+                wineMapper.update(null, new LambdaUpdateWrapper<BarWineDO>()
+                        .eq(BarWineDO::getStatus, BarWineDO.STATUS_STORED)
+                        .eq(BarWineDO::getCardNo, card)
+                        .gt(BarWineDO::getCardMiss, 0)
+                        .set(BarWineDO::getCardMiss, 0));
             }
             return locked.size();
         });

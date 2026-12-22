@@ -55,6 +55,21 @@ test('#18（3A）：修改代金券模板每桌限用张数 maxPerTable 后，�
   ok(await post(A, '/bar/member/coupon-redeem-voucher', { orderId: oid, code: coupons[0].code }), '核销第1张')
   // 第 2 张老券必须被最新模板 maxPerTable=1 立即拦截！
   fail(await post(A, '/bar/member/coupon-redeem-voucher', { orderId: oid, code: coupons[1].code }), '改模板限1张后第2张老券必须被拦截')
+
+  // 1.0.11-rc2 P1-1：同桌换另一个代金券模板 B（maxPerTable=1），绝不可被模板 A 的已用计数误杀！
+  const tplB = ok(await post(A, '/bar/member/coupon-template-save', {
+    name: '另一张20代金券', couponType: 2, totalStock: 50, faceValue: 2000,
+    validMode: 2, delayValue: 0, delayUnit: 1, validDays: 30,
+    thresholdMode: 0, thresholdAmount: 0, maxPerTable: 1,
+    allowScan: true, allowWaiter: true, allowCashier: true, enabled: true,
+  }), '建代金券模板B(限1张)')
+  ok(await post(A, '/bar/member/coupon-issue', {
+    cardId, items: [{ templateId: tplB, quantity: 2 }], requestId: rid('b18-issB'),
+  }), '发2张模板B券')
+  const couponsB = ok(await get(A, '/bar/member/coupons', { phone }), '查券').filter(x => x.templateId === tplB && x.status === 0)
+  assert.equal(couponsB.length, 2)
+  ok(await post(A, '/bar/member/coupon-redeem-voucher', { orderId: oid, code: couponsB[0].code }), '同桌首次核销模板B不应被模板A误杀')
+  fail(await post(A, '/bar/member/coupon-redeem-voucher', { orderId: oid, code: couponsB[1].code }), '同桌第2张模板B必须被拦截')
 })
 
 test('#2：仅凭酒卡号查存酒订单预览不泄取酒码，取出仍强验取酒码', async () => {
@@ -87,4 +102,30 @@ test('#2：仅凭酒卡号查存酒订单预览不泄取酒码，取出仍强验
   ok(await post(staff, '/bar/wine/smart-take', {
     wineIds: [preview[0].id], verifyType: 'card', cardNo, takeCode: realCode, remainAfter: 0, requestId: rid('b2-ok'),
   }), '正确取酒码取出成功')
+})
+
+test('rc2 P1-3：同酒卡多瓶共享取酒码，瓶1连错5次立即联动锁死整卡（瓶2不可继续爆破）', async () => {
+  const phone = '13900138833'
+  const wineIds = ok(await post(A, '/bar/wine/store-batch', {
+    customerName: '两瓶李总', customerPhone: phone,
+    items: [{ productId: prodId, productName: '轩尼诗VSOP', count: 2, remain: 100, expireDays: 30 }],
+    requestId: rid('b2-multi'),
+  }), '同单存2瓶')
+  assert.equal(wineIds.length, 2)
+  const ownerList = ok(await get(A, '/bar/wine/smart-find', { phone }), '店主查2瓶')
+  const cardNo = ownerList[0].cardNo
+  const realCode = ownerList[0].takeCode
+  assert.equal(ownerList[0].cardNo, ownerList[1].cardNo)
+
+  // 非店主对瓶 1 连续输错 5 次取酒码
+  for (let i = 0; i < 5; i++) {
+    fail(await post(staff, '/bar/wine/smart-take', {
+      wineIds: [wineIds[0]], verifyType: 'card', cardNo, takeCode: '999999', remainAfter: 0, requestId: rid('b2-m' + i),
+    }), `第${i + 1}次错码`)
+  }
+  // 此时拿同卡的瓶 2 即使传正确取酒码也必须被锁卡拦截（彻底堵死 5×N 爆破）
+  const rLocked = await post(staff, '/bar/wine/smart-take', {
+    wineIds: [wineIds[1]], verifyType: 'card', cardNo, takeCode: realCode, remainAfter: 0, requestId: rid('b2-m-lock'),
+  })
+  assert.notEqual(rLocked.code, 0, '瓶1错满5次后瓶2必须联动锁卡')
 })

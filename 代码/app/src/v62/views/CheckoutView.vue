@@ -11,7 +11,7 @@ import { calcCheckoutMetrics, toggleSplitPick, openWhiteQrPaymentModal, openCred
 import { canCash } from '../logic/tables63'
 import { openTableDetail, openGrouponScanModal, canRefundDirect, scanVerifyGrouponNow } from '../logic/tables'
 import { openMemberPaySheet } from '../logic/member63'
-import { live, whoNow, pendingScanPayments, paidCheckoutPayments, undoCheckoutPayment, reopenPendingScan, cancelPendingScanById, refreshOrders, refreshTables, redeemVoucherNow, unredeemVoucherNow, memberCouponsByPhone, loadPay } from '../live'
+import { live, whoNow, checkoutOrderId, checkoutLost, pendingScanPayments, paidCheckoutPayments, undoCheckoutPayment, reopenPendingScan, cancelPendingScanById, refreshOrders, refreshTables, redeemVoucherNow, unredeemVoucherNow, memberCouponsByPhone, loadPay } from '../live'
 import { yuan } from '../live/shared'
 import { quickBottleCheckInFromTable } from '../logic/lockers'
 
@@ -260,13 +260,14 @@ const voucherCode = ref('')
 const voucherPhone = ref('')
 const voucherCouponsList = ref<any[]>([])
 const voucherLoading = ref(false)
+const voucherRedeeming = ref(false)
 const voucherQueried = ref(false)
-// 1.0.11 #8：同类券合并显示 ×N，代金券排在商品券前面
+// 1.0.11 #8 & rc2 P1-2：同类同门槛券合并显示 ×N，代金券排在商品券前面
 function mergeCouponRows(list: any[]): { key: string; first: any; count: number }[] {
   const map: Record<string, { key: string; first: any; count: number }> = {}
   const keys: string[] = []
   ;(list || []).forEach((x: any) => {
-    const k = `${Number(x.couponType || 1)}|${Number(x.templateId || 0)}|${String(x.productName || '')}|${Number(x.faceValue || 0)}`
+    const k = `${Number(x.couponType || 1)}|${Number(x.templateId || 0)}|${String(x.productName || '')}|${Number(x.faceValue || 0)}|${Number(x.thresholdMode || 0)}|${Number(x.thresholdAmount || 0)}`
     if (!map[k]) {
       map[k] = { key: k, first: x, count: 0 }
       keys.push(k)
@@ -308,7 +309,16 @@ async function queryVoucherByPhone() {
   voucherLoading.value = true
   try {
     const list = await memberCouponsByPhone(clean)
-    voucherCouponsList.value = (list || []).filter((x: any) => Number(x.status) === 0)
+    const nowMs = Date.now()
+    voucherCouponsList.value = (list || []).filter((x: any) => {
+      if (Number(x.status) !== 0) return false
+      if (x.allowCashier === false) return false
+      if (x.validFrom) {
+        const vf = typeof x.validFrom === 'number' ? x.validFrom : Date.parse(String(x.validFrom).replace(' ', 'T'))
+        if (Number.isFinite(vf) && vf > nowMs) return false
+      }
+      return true
+    })
   } finally {
     voucherLoading.value = false
   }
@@ -327,14 +337,25 @@ function openVoucherModal() {
   if (/^1\d{10}$/.test(voucherPhone.value)) queryVoucherByPhone()
 }
 async function redeemVoucherFromList(cp: any) {
-  if (!cp || !cp.code || live.busy) return
+  if (!cp || !cp.code || live.busy || voucherRedeeming.value) return
+  const snapOid = live.on ? checkoutOrderId() : 0
   if (Number(cp.couponType || 1) === 2) {
-    // 1.0.11 #8（2A 老板拍板）：抵扣金额小于代金券面值时弹窗二次确认（不找零、不留余）
+    // 1.0.11 #8（2A）& rc2 P1-2：按整单真实待付 orderNormalDue 判断面值超出并快照 orderId 防异步弹窗串单，全程互斥锁防连点
     const faceYuan = yuan(cp.faceValue || 0)
-    const curDue = Number(dueNum.value || 0)
+    const curDue = m.value && m.value.orderNormalDue != null ? Number(m.value.orderNormalDue) : Number(dueNum.value || 0)
     const doApply = async () => {
-      const res = await redeemVoucherNow(String(cp.code))
-      if (res && /^1\d{10}$/.test(voucherPhone.value)) await queryVoucherByPhone()
+      if (live.busy || voucherRedeeming.value) return
+      if (live.on && (checkoutLost() || checkoutOrderId() !== snapOid)) {
+        showToast('当前结账单已变更，请重新确认后再核销', true)
+        return
+      }
+      voucherRedeeming.value = true
+      try {
+        const res = await redeemVoucherNow(String(cp.code))
+        if (res && /^1\d{10}$/.test(voucherPhone.value)) await queryVoucherByPhone()
+      } finally {
+        voucherRedeeming.value = false
+      }
     }
     if (curDue > 0 && faceYuan > curDue + 0.001) {
       const waste = Math.round((faceYuan - curDue) * 100) / 100
@@ -352,10 +373,15 @@ async function redeemVoucherFromList(cp: any) {
   }
   const curTid = m.value && m.value.t ? m.value.t.id : ''
   if (!curTid) return
-  const ok = await scanVerifyGrouponNow(curTid, String(cp.code), undefined, undefined, true, true)
-  if (ok) {
-    if (live.on) await loadPay().catch(() => {})
-    if (/^1\d{10}$/.test(voucherPhone.value)) await queryVoucherByPhone()
+  voucherRedeeming.value = true
+  try {
+    const ok = await scanVerifyGrouponNow(curTid, String(cp.code), undefined, undefined, true, true)
+    if (ok) {
+      if (live.on) await loadPay().catch(() => {})
+      if (/^1\d{10}$/.test(voucherPhone.value)) await queryVoucherByPhone()
+    }
+  } finally {
+    voucherRedeeming.value = false
   }
 }
 async function confirmRedeemVoucher() {
@@ -386,7 +412,7 @@ async function undoRedeemedVoucher(couponId: number) {
       <view class="as-btn px-2.5 py-1 rounded-full text-[10px] text-center shrink-0 whitespace-nowrap" :class="c.splitMode ? 'btn-silver' : 'btn-dark'" @click="state.checkout.splitMode = !state.checkout.splitMode; state.checkout.splitSelected = []">按品分账</view>
     </view>
 
-    <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
+    <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:0;min-height:0;">
       <view class="px-5 py-3 space-y-3 pb-6">
         <!-- 0.8.0 P0-1 挂起待付扫码兜底卡：异常退出/切后台回来可直接继续扫码或取消释放锁定 -->
         <view v-for="ps in pendingScans" :key="ps.id" class="p-3.5 rounded-2xl card-crimson flex items-center justify-between gap-2 text-xs" data-qa="checkout-pending-scan">

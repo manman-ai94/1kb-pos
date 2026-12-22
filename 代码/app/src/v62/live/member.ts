@@ -518,6 +518,25 @@ export async function paySplit(label: string, ch: string) {
   const tid = state.activeTableId
   const t: any = state.tables.find((x: any) => x.id === tid)
   const sb = activeSubBill(t)
+  // 1.0.11-rc2 P1-2：按单分账模式核销代金券把整单待付抵至 ¥0 时，退出分账直接调用整单结清，避免 Api.payItems 报 SPLIT_NOTHING_DUE 卡死
+  if (P.info && Number(P.info.remaining || 0) <= 0 && Number(P.info.normalDue || 0) <= 0 && Number(P.info.setDue || 0) <= 0) {
+    live.busy = true
+    try {
+      await Api.settle(P.orderId, !!(state as any).autoClearAfterPay)
+      state.checkout.splitMode = false; state.checkout.splitSelected = []
+      await refreshTables()
+      closeOverlay()
+      state.subScreen = null
+      state.tab = 'tables'
+      showToast(`${tid} 结清成功`)
+    } catch (e) {
+      fail(e)
+      await syncCheckoutAfterFail()
+    } finally {
+      live.busy = false
+    }
+    return
+  }
   const picked = sb ? sb.items.filter((i: any) => (state.checkout.splitSelected as any[]).includes(i.uid) && !i.gifted && !i.paidOnline && !i.isGroupPkg) : []
   if (!picked.length) return showToast('请先勾选要分账结算的酒水', true)
   live.busy = true

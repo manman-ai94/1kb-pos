@@ -715,7 +715,7 @@ onUnmounted(() => {
 
 <template>
   <view class="mine-page fade-in" data-qa="mine-view">
-    <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
+    <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:0;min-height:0;">
       <view class="mine-body">
         <!-- 轻顶栏：紧凑身份名片（第一行严格避让右上微信胶囊，快捷操作胶囊置下一行防 360/375px 窄屏挤压姓名） -->
         <view class="mine-header" data-qa="mine-header">

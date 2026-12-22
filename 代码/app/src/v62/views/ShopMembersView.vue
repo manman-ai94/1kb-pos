@@ -443,7 +443,7 @@ function upgradeModeText(m: number) {
         <view class="as-btn px-3.5 py-2 rounded-xl btn-silver text-xs shrink-0 text-center" @click="doSearch()">查询</view>
       </view>
 
-      <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
+      <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:0;min-height:0;">
         <view class="px-[18px] pb-8 space-y-2.5">
           <view v-if="!members.length" class="k63-sm-card py-10 text-center text-xs text-[#7D8498]">暂无匹配会员记录</view>
           <view v-for="c in members" :key="c.id" class="k63-sm-card space-y-2" @click="openCardEdit(c)">
@@ -487,7 +487,7 @@ function upgradeModeText(m: number) {
 
     <!-- Tab 2: 等级规则 V0-V9 -->
     <template v-else>
-      <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
+      <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:0;min-height:0;">
         <view class="px-[18px] pb-8 space-y-2.5">
           <view class="px-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-[10.5px] text-[#9DA4B8]">
             会员达到升级门槛自动晋级（默认零售价，高级别可设会员价与专属折扣；与限时折扣默认互斥取更优防亏本）。

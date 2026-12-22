@@ -19,19 +19,33 @@ import { me } from '@/utils/session'
 const state = coreState as any
 const tmp = coreTmp as any
 let suppressNextTap = false
+let suppressResetTimer: ReturnType<typeof setTimeout> | null = null
 const openTableDirect = (tid: string) => {
   if (suppressNextTap) return
   tmp.returnToPendingCash = null
   tmp.returnToWorkClearBoard = null
   openTableDetail(tid)
 }
+function onCardTouchEnd() {
+  if (!suppressNextTap) return
+  if (suppressResetTimer) clearTimeout(suppressResetTimer)
+  suppressResetTimer = setTimeout(() => {
+    suppressNextTap = false
+    suppressResetTimer = null
+  }, 80)
+}
 
-// 1.0.11 新增#1：长按已开台桌台按本机设置直达点单/赠送/结账；仅有赠送权限时自动进赠送界面
+// 1.0.11 新增#1 & rc2 P1-4：长按已开台桌台按本机设置直达点单/赠送/结账；拦截待清台红卡防误入已结单；touchend 延迟 80ms 复位防长按 ≥800ms 松手穿透叠窗
 function onLongPressTable(t: any) {
   if (!t || !devicePrefs.longPressTableEnabled) return
+  if (t.status === 'empty' || t.status === 'reserved') return
+  if (suppressResetTimer) { clearTimeout(suppressResetTimer); suppressResetTimer = null }
   suppressNextTap = true
-  setTimeout(() => { suppressNextTap = false }, 450)
   tapHaptic()
+  if (t.status === 'pending_clear') {
+    openPendingClearSheet(t.id)
+    return
+  }
   tmp.returnToPendingCash = null
   tmp.returnToWorkClearBoard = null
   state.activeTableId = t.id
@@ -224,7 +238,7 @@ const topEv = computed(() => (state.liveEvents || []).find((e: any) => e.kind !=
     </view>
 
     <!-- 3-Column 5-State Luxury Dark-Glass Sculpted Floor Grid -->
-    <scroll-view scroll-y enhanced class="flex-1 overflow-y-auto no-scrollbar" :show-scrollbar="false">
+    <scroll-view scroll-y enhanced class="flex-1 overflow-y-auto no-scrollbar" :show-scrollbar="false" style="height:0;min-height:0;">
       <view class="k63-tbl-grid no-scrollbar">
         <view v-if="filtered.length === 0" class="col-span-3 py-12 text-center text-xs text-[#63697B]">该状态下暂无桌台</view>
         <template v-for="c in cards" :key="c.t.id">
@@ -284,6 +298,8 @@ const topEv = computed(() => (state.liveEvents || []).find((e: any) => e.kind !=
             :data-qa="'table-card-' + c.t.id"
             @click="openTableDirect(c.t.id)"
             @longpress="onLongPressTable(c.t)"
+            @touchend="onCardTouchEnd()"
+            @touchcancel="onCardTouchEnd()"
           >
             <view class="k63-d3-top">
               <view class="k63-d3-sub">

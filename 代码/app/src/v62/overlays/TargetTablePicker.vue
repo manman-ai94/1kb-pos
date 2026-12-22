@@ -58,7 +58,7 @@ function onPick(targetId: string) {
 <template>
   <view v-if="curr" class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
     <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @click="onCancel()"></view>
-    <view class="relative z-10 w-full sheet-up k63-td-sheet k63-td-tall p-5 pb-7 space-y-3 flex flex-col overflow-hidden">
+    <view class="relative z-10 w-full sheet-up k63-td-sheet k63-td-tall p-5 pb-7 space-y-3 flex flex-col overflow-hidden k64-safe-b">
       <view class="k63-op-head shrink-0">
         <view class="k63-op-head-l">
           <view class="k63-op-back" data-qa="target-table-back" @click="onCancel()">‹</view>

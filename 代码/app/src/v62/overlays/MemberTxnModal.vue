@@ -206,7 +206,7 @@ onMounted(() => {
 <template>
   <view v-if="live.on" class="absolute inset-0 pointer-events-auto flex flex-col justify-end" data-qa="member-txn-modal">
     <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @click="closeOverlay()"></view>
-    <view class="relative z-10 w-full sheet-up k63-td-sheet k63-td-tall flex flex-col overflow-hidden">
+    <view class="relative z-10 w-full sheet-up k63-td-sheet k63-td-tall flex flex-col overflow-hidden k64-safe-b">
       <view class="k63-op-grabber"></view>
       <view class="px-5 pb-3 border-b border-white/[0.06] shrink-0">
         <view class="k63-op-head">

@@ -7,7 +7,7 @@ defineOptions({ options: { virtualHost: true } })
 // - #15 充值成功后即时同步当台充值订单并显示在桌台「充值」里
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { state as coreState, tmp, fmt, showToast, closeOverlay, openOverlay } from '../core'
-import { live, shopCan, memberSearch, memberPreviewPayNow, memberApplyPriceNow, tableCustomerPhone, findTableMemberCard, memberTopupNow, memberSendSms, memberPayNow, memberTxns, memberCanUndo, memberUndoNow, memberPlans, refreshTables, memberCouponsByPhone, redeemVoucherNow, loadPay } from '../live'
+import { live, checkoutOrderId, checkoutLost, shopCan, memberSearch, memberPreviewPayNow, memberApplyPriceNow, tableCustomerPhone, findTableMemberCard, memberTopupNow, memberSendSms, memberPayNow, memberTxns, memberCanUndo, memberUndoNow, memberPlans, refreshTables, memberCouponsByPhone, redeemVoucherNow, loadPay } from '../live'
 import * as Api from '@/api/bar'
 import { yuan } from '../live/shared'
 import { payNormal, recordPartialTender } from '../logic/checkout'
@@ -92,7 +92,7 @@ function mergePayCoupons(list: any[]): { key: string; first: any; count: number 
   const map: Record<string, { key: string; first: any; count: number }> = {}
   const keys: string[] = []
   ;(list || []).forEach((x: any) => {
-    const k = `${Number(x.couponType || 1)}|${Number(x.templateId || 0)}|${String(x.productName || '')}|${Number(x.faceValue || 0)}`
+    const k = `${Number(x.couponType || 1)}|${Number(x.templateId || 0)}|${String(x.productName || '')}|${Number(x.faceValue || 0)}|${Number(x.thresholdMode || 0)}|${Number(x.thresholdAmount || 0)}`
     if (!map[k]) {
       map[k] = { key: k, first: x, count: 0 }
       keys.push(k)
@@ -133,12 +133,17 @@ async function loadPayCoupons(overridePhone?: string) {
 }
 async function redeemPayCoupon(cp: any) {
   if (!cp || !cp.code || live.busy || redeemingBusy.value) return
+  const snapOid = live.on ? checkoutOrderId() : 0
   if (Number(cp.couponType || 1) === 2) {
-    // 1.0.11 #8（2A 老板拍板）：抵扣额小于代金券面值时弹窗确认（不找零、不留余）
+    // 1.0.11 #8（2A）& rc2 P1-2：抵扣额小于代金券面值时弹窗确认（不找零），并快照 orderId 防弹窗停留期间串单
     const faceYuan = yuan(cp.faceValue || 0)
     const curDue = Number(effDue.value || 0)
     const doApply = async () => {
       if (live.busy || redeemingBusy.value) return
+      if (live.on && (checkoutLost() || checkoutOrderId() !== snapOid)) {
+        showToast('当前结账单已变更，请重新确认后再核销', true)
+        return
+      }
       redeemingBusy.value = true
       try {
         const res = await redeemVoucherNow(String(cp.code))
@@ -760,7 +765,7 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
           <text class="text-[#8E93A4]">历史充值流水</text>
           <text class="text-[#CFD6E6]">{{ showTx ? '收起' : '查看 ›' }}</text>
         </view>
-        <view v-if="showTx" class="rounded-xl bg-[#08080C] border border-white/[0.08] px-3 py-1" style="max-height:140px;overflow-y:auto;">
+        <view v-if="showTx" class="rounded-xl bg-[#08080C] border border-white/[0.08] px-3 py-1">
           <view v-if="!txns.length" class="py-3 text-center text-[10px] text-[#6A6E80]">还没有充值记录</view>
           <view v-for="t in txns" :key="t.id" class="py-2 border-b border-white/[0.05] flex items-center justify-between gap-2 text-[10.5px]" :data-qa="'member-tx-' + t.id">
             <view class="min-w-0">
@@ -940,7 +945,7 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
             </view>
           </view>
           <view v-if="showStaffDrop" class="k63-op-dd">
-            <view class="k63-op-dd-scroll no-scrollbar">
+            <view class="k63-op-dd-scroll no-scrollbar" style="max-height:none;overflow-y:visible;">
               <view v-if="filteredStaff.length === 0" class="k63-op-dd-empty">未匹配到营销人员</view>
               <view v-for="c in filteredStaff" :key="c.code + '-' + c.name" class="k63-op-dd-item" :class="staff === c.name ? 'k63-op-dd-sel' : ''" @click="pickStaffChoice(c)">
                 <view class="k63-op-dd-left">

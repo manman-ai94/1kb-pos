@@ -153,7 +153,7 @@ async function doDelete() {
       <view class="as-btn px-3.5 py-1.5 rounded-full btn-silver text-[11px] font-medium shrink-0" @click="openCreate()">+ 新建限时折扣</view>
     </view>
 
-    <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
+    <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:0;min-height:0;">
       <view class="px-[18px] py-3 pb-8 space-y-2.5">
         <view v-if="!promos.length" class="k63-sm-card py-10 text-center text-xs text-[#7D8498]">暂无折扣活动，点右上角新建</view>
         <view v-for="p in promos" :key="p.id" class="k63-sm-card space-y-2" @click="openEdit(p)">

@@ -206,7 +206,7 @@ public class BarMemberCouponService {
         }
         couponMapper.update(null, new LambdaUpdateWrapper<BarMemberCouponDO>()
                 .eq(BarMemberCouponDO::getCardId, cardId)
-                .eq(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_UNUSED)
+                .in(BarMemberCouponDO::getStatus, List.of(BarMemberCouponDO.STATUS_UNUSED, BarMemberCouponDO.STATUS_UNDO_FROZEN))
                 .set(BarMemberCouponDO::getPhone, newPhone.trim()));
     }
 
@@ -1177,6 +1177,12 @@ public class BarMemberCouponService {
                 .eq(BarMemberCouponDO::getUsedOrderId, order.getId())
                 .eq(BarMemberCouponDO::getCouponType, couponType)
                 .eq(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_USED);
+        if (coupon.getTemplateId() != null) {
+            perTableQ.eq(BarMemberCouponDO::getTemplateId, coupon.getTemplateId());
+        } else {
+            perTableQ.isNull(BarMemberCouponDO::getTemplateId)
+                    .eq(BarMemberCouponDO::getFaceValue, coupon.getFaceValue() == null ? 0 : coupon.getFaceValue());
+        }
         long usedOnOrder = couponMapper.selectCount(perTableQ);
         // 1.0.11 #18（3A 老板拍板）：每桌限用张数实时优先读取最新模板配置，使修改模板后已发未用老券也立刻生效
         int maxPer = (tpl != null && tpl.getMaxPerTable() != null)
