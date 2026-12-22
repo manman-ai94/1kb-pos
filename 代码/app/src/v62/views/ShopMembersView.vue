@@ -47,6 +47,8 @@ const topupMethod = ref<number>(3) // 默认 3 现金；1 微信；2 支付宝
 const consumeAmount = ref<string>('')
 const consumeReason = ref<string>('')
 const consumeAsk = ref(false)
+const editName = ref('')
+const editPhone = ref('')
 const editLevel = ref('V0')
 const editPriceType = ref<number>(0)
 const editDiscount = ref<string>('100')
@@ -147,6 +149,8 @@ function openCardEdit(c: any) {
   consumeAmount.value = ''
   consumeReason.value = ''
   consumeAsk.value = false
+  editName.value = c.name || ''
+  editPhone.value = (c.phone && /^1\d{10}$/.test(c.phone)) ? c.phone : ''
   editLevel.value = c.levelCode || 'V0'
   editPriceType.value = c.priceType === 1 ? 1 : 0
   editDiscount.value = String(c.discountRate != null ? c.discountRate : 100)
@@ -235,13 +239,22 @@ function phoneText(c: any) {
 
 async function saveCardMeta() {
   if (!activeCard.value || live.busy) return
+  const nm = editName.value.trim()
+  if (!nm) return showToast('会员姓名不能为空', true)
+  const ph = editPhone.value.trim()
+  const origPh = (activeCard.value.phone && /^1\d{10}$/.test(activeCard.value.phone)) ? activeCard.value.phone : ''
+  if (ph && !/^1\d{10}$/.test(ph)) {
+    return showToast('修改手机号须填写完整 11 位手机号', true)
+  }
   const rawDisc = Number(editDiscount.value)
   if (!Number.isFinite(rawDisc) || !Number.isInteger(rawDisc) || rawDisc < 10 || rawDisc > 100) {
-    return showToast('折扣须填 10~100 整数（如 8.5 折请填 85）', true)
+    return showToast('折扣率须填 10~100 整数（100 表示无折扣）', true)
   }
   const ok = await shopUpdateMemberCard(
     {
       cardId: activeCard.value.id,
+      name: nm,
+      phone: ph && ph !== origPh ? ph : undefined,
       levelCode: editLevel.value,
       priceType: editPriceType.value,
       discountRate: rawDisc,
@@ -502,7 +515,7 @@ function upgradeModeText(m: number) {
                 <input :disabled="!isOwner || lv.upgradeMode === 0" type="digit" :value="lv.thresholdStr" class="w-full px-2 py-1.5 rounded-lg bg-[#08080C] border border-white/[0.08] font-mono-num text-xs text-[#F3F4F8]" @input="lv.thresholdStr = val($event)" />
               </view>
               <view class="space-y-1">
-                <view class="text-[9.5px] text-[#7D8498]">折扣（100无折）</view>
+                <view class="text-[9.5px] text-[#7D8498]">折扣率%（100无折）</view>
                 <input :disabled="!isOwner" type="number" :value="lv.discountStr" class="w-full px-2 py-1.5 rounded-lg bg-[#08080C] border border-white/[0.08] font-mono-num text-xs text-[#F3F4F8]" @input="lv.discountStr = val($event)" />
               </view>
             </view>
@@ -516,115 +529,116 @@ function upgradeModeText(m: number) {
       </scroll-view>
     </template>
 
-    <!-- 会员操作底栏弹窗 -->
+    <!-- 会员操作底栏弹窗（1.0.11 #7：顶部按钮切换交易流水、可改姓名手机号、紧凑单屏排布、调积分紧跟消费后） -->
     <view v-if="activeCard" class="absolute inset-0 z-30 flex flex-col justify-end">
       <view class="absolute inset-0 bg-black/80" @click="activeCard = null"></view>
-      <view class="relative z-10 w-full sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 k63-td-tall flex flex-col overflow-hidden">
-        <view class="flex items-center justify-between shrink-0 pb-3">
-          <view>
-            <view class="text-sm font-semibold text-[#F4F6FA]">{{ activeCard.name || '会员' }} · {{ phoneText(activeCard) }}</view>
-            <view class="text-[10.5px] text-[#8E95A8] mt-0.5">余额 {{ fmt(activeCard.balance) }}（本 {{ fmt(activeCard.principal) }} / 赠 {{ fmt(activeCard.gift) }}）· 积分 {{ activeCard.points || 0 }}</view>
+      <view class="relative z-10 w-full sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-4 k63-td-tall flex flex-col overflow-hidden">
+        <view class="flex items-center justify-between gap-2 shrink-0 pb-2.5">
+          <view class="min-w-0 flex-1">
+            <view class="text-sm font-semibold text-[#F4F6FA] truncate">{{ activeCard.name || '会员' }} · {{ phoneText(activeCard) }}</view>
+            <view class="text-[10px] text-[#8E95A8] mt-0.5 truncate">余额 {{ fmt(activeCard.balance) }}（本 {{ fmt(activeCard.principal) }} / 赠 {{ fmt(activeCard.gift) }}）· 积分 {{ activeCard.points || 0 }}</view>
           </view>
-          <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center" @click="activeCard = null">✕</view>
+          <view class="flex items-center gap-1.5 shrink-0">
+            <view class="as-btn px-2.5 py-1 rounded-full text-[11px]" :class="txnsOpen ? 'btn-silver font-semibold' : 'btn-dark text-[#CFD6E6]'" data-qa="member-txns-toggle" @click="toggleCardTxns()">{{ txnsOpen ? '返回操作' : '交易流水' }}</view>
+            <view class="as-btn-c w-7 h-7 rounded-full btn-dark text-xs text-center" @click="activeCard = null">✕</view>
+          </view>
         </view>
 
-        <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar k63-op-body-scroll">
-          <view class="space-y-3.5 pb-4">
-            <!-- 1.0.9 #22 会员卡片内直接充值 -->
-            <view class="p-3 rounded-2xl bg-white/[0.03] border border-white/[0.08] space-y-2" data-qa="member-card-topup-section">
-              <view class="text-[11px] font-medium text-[#E5E8F0]">会员充值</view>
-              <view class="grid grid-cols-2 gap-2">
-                <input type="digit" :value="topupPrincipal" placeholder="充值本金（元）" placeholder-style="color:#6A6E80" class="px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" data-qa="member-topup-principal-inp" @input="topupPrincipal = val($event)" />
-                <input type="digit" :value="topupGift" placeholder="赠送金额（元，选填）" placeholder-style="color:#6A6E80" class="px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" data-qa="member-topup-gift-inp" @input="topupGift = val($event)" />
-              </view>
-              <view class="grid grid-cols-3 gap-1.5">
-                <view class="as-btn py-1.5 rounded-xl text-xs text-center" :class="topupMethod === 3 ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" @click="topupMethod = 3">现金</view>
-                <view class="as-btn py-1.5 rounded-xl text-xs text-center" :class="topupMethod === 1 ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" @click="topupMethod = 1">微信</view>
-                <view class="as-btn py-1.5 rounded-xl text-xs text-center" :class="topupMethod === 2 ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" @click="topupMethod = 2">支付宝</view>
-              </view>
-              <view class="as-btn w-full py-2.5 rounded-full btn-vapor text-xs text-center font-medium" data-qa="member-card-topup-btn" @click="commitTopup()">确认充值</view>
-            </view>
-
-            <!-- 1.0.9 #22 会员卡片内直接消费扣减余额 -->
-            <view class="p-3 rounded-2xl bg-white/[0.03] border border-white/[0.08] space-y-2" data-qa="member-card-consume-section">
-              <view class="flex items-center justify-between gap-2">
-                <text class="text-[11px] font-medium text-[#E5E8F0]">消费扣减余额</text>
-                <text class="text-[10px] text-[#8E95A8]">先扣本金，再扣赠金</text>
-              </view>
-              <view class="grid grid-cols-2 gap-2">
-                <input type="digit" :value="consumeAmount" placeholder="扣减金额（元）" placeholder-style="color:#6A6E80" class="px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" data-qa="member-consume-amount-inp" @input="consumeAmount = val($event); consumeAsk = false" />
-                <input type="text" :value="consumeReason" placeholder="扣减备注（选填）" placeholder-style="color:#6A6E80" class="px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8]" data-qa="member-consume-reason-inp" @input="consumeReason = val($event)" />
-              </view>
-              <view class="as-btn w-full py-2.5 rounded-full text-xs text-center font-medium" :class="consumeAsk ? 'btn-vapor' : 'btn-dark text-[#E5687D]'" data-qa="member-card-consume-btn" @click="commitManualConsume()">
-                {{ consumeAsk ? ('再点确认扣减 ¥' + consumeAmount) : '确认消费扣减余额' }}
-              </view>
-            </view>
-
-            <view class="pt-2 border-t border-white/[0.08] space-y-1.5">
-              <view class="text-[10.5px] text-[#8E95A8]">会员等级</view>
-              <view class="flex flex-wrap gap-1.5">
-                <view v-for="lv in levelChoices" :key="lv.levelCode" class="as-btn px-3 py-1.5 rounded-full text-xs font-mono-num" :class="editLevel === lv.levelCode ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" @click="selectCardLevel(lv)">{{ lv.levelCode }}</view>
-              </view>
-            </view>
-
-            <view class="grid grid-cols-2 gap-2">
-              <view class="space-y-1.5">
-                <view class="text-[10.5px] text-[#8E95A8]">价格类型</view>
-                <view class="grid grid-cols-2 gap-1.5">
-                  <view class="as-btn py-2 rounded-xl text-xs text-center" :class="editPriceType === 0 ? 'btn-silver' : 'btn-dark text-[#9DA4B8]'" @click="editPriceType = 0">零售价</view>
-                  <view class="as-btn py-2 rounded-xl text-xs text-center" :class="editPriceType === 1 ? 'btn-silver' : 'btn-dark text-[#9DA4B8]'" @click="editPriceType = 1">会员价</view>
-                </view>
-              </view>
-              <view class="space-y-1.5">
-                <view class="text-[10.5px] text-[#8E95A8]">专属折扣（100 无折）</view>
-                <input type="number" :value="editDiscount" class="w-full px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" @input="editDiscount = val($event)" />
-              </view>
-            </view>
-
-            <view class="as-btn w-full py-2.5 rounded-full btn-silver text-xs text-center font-medium" @click="saveCardMeta()">保存等级与价格设置</view>
-
-            <view class="pt-3 border-t border-white/[0.08] space-y-2">
-              <view class="text-[10.5px] text-[#8E95A8]">手工积分调整（仅留痕记录，不可抵现）</view>
-              <view class="grid grid-cols-2 gap-2">
-                <input type="number" :value="pointsDelta" placeholder="变动积分（正整数）" placeholder-style="color:#6A6E80" class="px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" @input="pointsDelta = val($event)" />
-                <input type="text" :value="pointsReason" placeholder="调整原因（可选）" placeholder-style="color:#6A6E80" class="px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8]" @input="pointsReason = val($event)" />
-              </view>
-              <view class="grid grid-cols-2 gap-2">
-                <view class="as-btn py-2.5 rounded-xl btn-dark text-xs text-center text-[#CFD6E6]" @click="commitPoints(1)">+ 增加积分</view>
-                <view class="as-btn py-2.5 rounded-xl btn-dark text-xs text-center text-[#E5687D]" @click="commitPoints(-1)">− 扣减积分</view>
-              </view>
-            </view>
-
-            <!-- 1.0.7 #9b 完整交易流水（充值 / 消费 / 退款 / 积分） -->
-            <view class="pt-3 border-t border-white/[0.08] space-y-2" data-qa="member-txns-section">
-              <view class="flex items-center justify-between gap-2">
-                <text class="text-[10.5px] text-[#8E95A8]">交易记录（充值 / 消费 / 退款 / 积分）</text>
-                <view class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10.5px] text-[#CFD6E6]" data-qa="member-txns-toggle" @click="toggleCardTxns()">{{ txnsOpen ? '收起 ▴' : '查看流水 ▾' }}</view>
-              </view>
-              <view v-if="txnsOpen" class="space-y-1.5">
-                <view v-if="txnsLoading" class="py-3 text-center text-[11px] text-[#7D8498]">加载交易流水中...</view>
-                <view v-else-if="txnsErr" class="py-2 text-center text-[11px] text-[#E5687D]">{{ txnsErr }}</view>
-                <view v-else-if="!cardTxns.length" class="py-3 text-center text-[11px] text-[#7D8498]">暂无充值、消费或积分记录</view>
-                <view v-else class="space-y-1.5">
-                  <view v-for="tx in cardTxns" :key="tx.id" class="px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.08] space-y-1">
-                    <view class="flex items-center justify-between gap-2">
-                      <view class="flex items-center gap-1.5 min-w-0">
-                        <text class="px-2 py-0.5 rounded-full text-[9.5px] bg-white/[0.1] text-[#E5E8F0] shrink-0">{{ txnTypeText(tx.type) }}</text>
-                        <text class="text-[10px] font-mono-num text-[#7D8498] truncate">{{ fmtTxnTime(tx.operatedAt) }}</text>
-                      </view>
-                      <text class="font-mono-num text-xs font-semibold shrink-0" :class="(tx.type === 2 || tx.type === 4 || (tx.type === 5 && (tx.pointsDelta || 0) < 0)) ? 'text-[#E5687D]' : 'text-[#F4F6FA]'">{{ txnDeltaText(tx) }}</text>
-                    </view>
-                    <view v-if="txnSubText(tx)" class="text-[10px] text-[#8E95A8] truncate">{{ txnSubText(tx) }}</view>
+        <!-- 顶部切「交易流水」后，下方整块切换为流水展示 -->
+        <scroll-view v-if="txnsOpen" scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar k63-op-body-scroll" style="height:0;min-height:0;" data-qa="member-txns-section">
+          <view class="space-y-1.5 pb-4">
+            <view v-if="txnsLoading" class="py-6 text-center text-[11px] text-[#7D8498]">加载交易流水中...</view>
+            <view v-else-if="txnsErr" class="py-4 text-center text-[11px] text-[#E5687D]">{{ txnsErr }}</view>
+            <view v-else-if="!cardTxns.length" class="py-6 text-center text-[11px] text-[#7D8498]">暂无充值、消费或积分记录</view>
+            <view v-else class="space-y-1.5">
+              <view v-for="tx in cardTxns" :key="tx.id" class="px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.08] space-y-1">
+                <view class="flex items-center justify-between gap-2">
+                  <view class="flex items-center gap-1.5 min-w-0">
+                    <text class="px-2 py-0.5 rounded-full text-[9.5px] bg-white/[0.1] text-[#E5E8F0] shrink-0">{{ txnTypeText(tx.type) }}</text>
+                    <text class="text-[10px] font-mono-num text-[#7D8498] truncate">{{ fmtTxnTime(tx.operatedAt) }}</text>
                   </view>
+                  <text class="font-mono-num text-xs font-semibold shrink-0" :class="(tx.type === 2 || tx.type === 4 || (tx.type === 5 && (tx.pointsDelta || 0) < 0)) ? 'text-[#E5687D]' : 'text-[#F4F6FA]'">{{ txnDeltaText(tx) }}</text>
                 </view>
+                <view v-if="txnSubText(tx)" class="text-[10px] text-[#8E95A8] truncate">{{ txnSubText(tx) }}</view>
               </view>
             </view>
           </view>
         </scroll-view>
 
-        <view class="grid grid-cols-2 gap-2 pt-2.5 border-t border-white/[0.06] shrink-0 k64-safe-b">
-          <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" @click="activeCard = null">关闭</view>
-          <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center" :class="activeCard.status === 1 ? 'text-[#CFD6E6]' : 'text-[#E5687D]'" @click="toggleCardStatus()">{{ activeCard.status === 1 ? '恢复启用' : (disableAsk ? '再点确认停用' : '停用此卡') }}</view>
+        <!-- 默认单屏紧凑操作面板：充值 -> 消费扣减 -> 调整积分 -> 资料与等级（不用滑动即可看完） -->
+        <scroll-view v-else scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar k63-op-body-scroll" style="height:0;min-height:0;">
+          <view class="space-y-2 pb-2">
+            <!-- 1. 会员充值 -->
+            <view class="p-2.5 rounded-2xl bg-white/[0.03] border border-white/[0.08] space-y-1.5" data-qa="member-card-topup-section">
+              <view class="flex items-center justify-between gap-2">
+                <text class="text-[11px] font-medium text-[#E5E8F0]">会员充值</text>
+                <view class="flex items-center gap-1">
+                  <view class="as-btn px-2 py-0.5 rounded-lg text-[10px]" :class="topupMethod === 3 ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" @click="topupMethod = 3">现金</view>
+                  <view class="as-btn px-2 py-0.5 rounded-lg text-[10px]" :class="topupMethod === 1 ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" @click="topupMethod = 1">微信</view>
+                  <view class="as-btn px-2 py-0.5 rounded-lg text-[10px]" :class="topupMethod === 2 ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" @click="topupMethod = 2">支付宝</view>
+                </view>
+              </view>
+              <view class="flex items-center gap-1.5">
+                <input type="digit" :value="topupPrincipal" placeholder="本金(元)" placeholder-style="color:#6A6E80" class="flex-1 px-2.5 py-1.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" data-qa="member-topup-principal-inp" @input="topupPrincipal = val($event)" />
+                <input type="digit" :value="topupGift" placeholder="赠送(元)" placeholder-style="color:#6A6E80" class="flex-1 px-2.5 py-1.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" data-qa="member-topup-gift-inp" @input="topupGift = val($event)" />
+                <view class="as-btn px-3 py-1.5 rounded-full btn-vapor text-[11px] font-medium shrink-0" data-qa="member-card-topup-btn" @click="commitTopup()">充值</view>
+              </view>
+            </view>
+
+            <!-- 2. 消费扣减余额 -->
+            <view class="p-2.5 rounded-2xl bg-white/[0.03] border border-white/[0.08] space-y-1.5" data-qa="member-card-consume-section">
+              <view class="flex items-center justify-between gap-2">
+                <text class="text-[11px] font-medium text-[#E5E8F0]">消费扣减余额</text>
+                <text class="text-[9.5px] text-[#8E95A8]">先扣本金再扣赠金</text>
+              </view>
+              <view class="flex items-center gap-1.5">
+                <input type="digit" :value="consumeAmount" placeholder="扣减金额(元)" placeholder-style="color:#6A6E80" class="flex-1 px-2.5 py-1.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" data-qa="member-consume-amount-inp" @input="consumeAmount = val($event); consumeAsk = false" />
+                <input type="text" :value="consumeReason" placeholder="备注(选填)" placeholder-style="color:#6A6E80" class="flex-1 px-2.5 py-1.5 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8]" data-qa="member-consume-reason-inp" @input="consumeReason = val($event)" />
+                <view class="as-btn px-3 py-1.5 rounded-full text-[11px] font-medium shrink-0" :class="consumeAsk ? 'btn-vapor' : 'btn-dark text-[#E5687D]'" data-qa="member-card-consume-btn" @click="commitManualConsume()">
+                  {{ consumeAsk ? '确认扣' : '扣减' }}
+                </view>
+              </view>
+            </view>
+
+            <!-- 3. 调整积分（紧跟消费后） -->
+            <view class="p-2.5 rounded-2xl bg-white/[0.03] border border-white/[0.08] space-y-1.5">
+              <view class="text-[11px] font-medium text-[#E5E8F0]">调整积分（仅留痕，不可抵现）</view>
+              <view class="flex items-center gap-1.5">
+                <input type="number" :value="pointsDelta" placeholder="积分数值" placeholder-style="color:#6A6E80" class="flex-1 px-2.5 py-1.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" @input="pointsDelta = val($event)" />
+                <input type="text" :value="pointsReason" placeholder="原因(选填)" placeholder-style="color:#6A6E80" class="flex-1 px-2.5 py-1.5 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8]" @input="pointsReason = val($event)" />
+                <view class="as-btn px-2.5 py-1.5 rounded-xl btn-dark text-[11px] text-[#CFD6E6] shrink-0" @click="commitPoints(1)">+加</view>
+                <view class="as-btn px-2.5 py-1.5 rounded-xl btn-dark text-[11px] text-[#E5687D] shrink-0" @click="commitPoints(-1)">−扣</view>
+              </view>
+            </view>
+
+            <!-- 4. 修改会员姓名、手机号、等级与折扣 -->
+            <view class="p-2.5 rounded-2xl bg-white/[0.03] border border-white/[0.08] space-y-2">
+              <view class="grid grid-cols-2 gap-1.5">
+                <view class="space-y-1">
+                  <view class="text-[9.5px] text-[#8E95A8]">会员姓名</view>
+                  <input type="text" maxlength="32" :value="editName" placeholder="会员姓名" placeholder-style="color:#6A6E80" class="w-full px-2.5 py-1.5 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8]" data-qa="member-edit-name-inp" @input="editName = val($event)" />
+                </view>
+                <view class="space-y-1">
+                  <view class="text-[9.5px] text-[#8E95A8]">手机号（仅管理员改）</view>
+                  <input type="number" maxlength="11" :value="editPhone" :placeholder="phoneText(activeCard)" placeholder-style="color:#6A6E80" class="w-full px-2.5 py-1.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" data-qa="member-edit-phone-inp" @input="editPhone = val($event)" />
+                </view>
+              </view>
+              <view class="flex flex-wrap items-center gap-1">
+                <view v-for="lv in levelChoices" :key="lv.levelCode" class="as-btn px-2.5 py-1 rounded-full text-[10.5px] font-mono-num" :class="editLevel === lv.levelCode ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" @click="selectCardLevel(lv)">{{ lv.levelCode }}</view>
+              </view>
+              <view class="flex items-center gap-1.5">
+                <view class="as-btn px-2.5 py-1.5 rounded-xl text-[11px] shrink-0" :class="editPriceType === 0 ? 'btn-silver' : 'btn-dark text-[#9DA4B8]'" @click="editPriceType = 0">零售价</view>
+                <view class="as-btn px-2.5 py-1.5 rounded-xl text-[11px] shrink-0" :class="editPriceType === 1 ? 'btn-silver' : 'btn-dark text-[#9DA4B8]'" @click="editPriceType = 1">会员价</view>
+                <input type="number" :value="editDiscount" placeholder="折扣率%(100无折)" placeholder-style="color:#6A6E80" class="flex-1 px-2.5 py-1.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" @input="editDiscount = val($event)" />
+                <view class="as-btn px-3 py-1.5 rounded-full btn-silver text-[11px] font-medium shrink-0" data-qa="member-edit-save-btn" @click="saveCardMeta()">保存</view>
+              </view>
+            </view>
+          </view>
+        </scroll-view>
+
+        <view class="grid grid-cols-2 gap-2 pt-2 border-t border-white/[0.06] shrink-0 k64-safe-b">
+          <view class="as-btn py-2 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" @click="activeCard = null">关闭</view>
+          <view class="as-btn py-2 rounded-full btn-dark text-xs text-center" :class="activeCard.status === 1 ? 'text-[#CFD6E6]' : 'text-[#E5687D]'" @click="toggleCardStatus()">{{ activeCard.status === 1 ? '恢复启用' : (disableAsk ? '再点确认停用' : '停用此卡') }}</view>
         </view>
       </view>
     </view>

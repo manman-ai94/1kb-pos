@@ -88,8 +88,21 @@ const payCouponPhone = ref<string>('')
 const payCouponsLoading = ref(false)
 const redeemingBusy = ref(false)
 let couponSeq = 0
-const payProductCoupons = computed<any[]>(() => payCoupons.value.filter((x: any) => Number(x.couponType || 1) !== 2))
-const payVoucherCoupons = computed<any[]>(() => payCoupons.value.filter((x: any) => Number(x.couponType || 1) === 2))
+function mergePayCoupons(list: any[]): { key: string; first: any; count: number }[] {
+  const map: Record<string, { key: string; first: any; count: number }> = {}
+  const keys: string[] = []
+  ;(list || []).forEach((x: any) => {
+    const k = `${Number(x.couponType || 1)}|${Number(x.templateId || 0)}|${String(x.productName || '')}|${Number(x.faceValue || 0)}`
+    if (!map[k]) {
+      map[k] = { key: k, first: x, count: 0 }
+      keys.push(k)
+    }
+    map[k].count += 1
+  })
+  return keys.map((k) => map[k])
+}
+const payProductCoupons = computed(() => mergePayCoupons(payCoupons.value.filter((x: any) => Number(x.couponType || 1) !== 2)))
+const payVoucherCoupons = computed(() => mergePayCoupons(payCoupons.value.filter((x: any) => Number(x.couponType || 1) === 2)))
 async function loadPayCoupons(overridePhone?: string) {
   if (!live.on || !paying.value) { couponSeq++; payCoupons.value = []; payCouponPhone.value = ''; payCouponsLoading.value = false; return }
   const targetCardId = picked.value && picked.value.id ? Number(picked.value.id) : 0
@@ -120,16 +133,39 @@ async function loadPayCoupons(overridePhone?: string) {
 }
 async function redeemPayCoupon(cp: any) {
   if (!cp || !cp.code || live.busy || redeemingBusy.value) return
-  redeemingBusy.value = true
-  try {
-    if (Number(cp.couponType || 1) === 2) {
-      const res = await redeemVoucherNow(String(cp.code))
-      if (res) {
-        await refreshPayPreview()
-        await loadPayCoupons()
+  if (Number(cp.couponType || 1) === 2) {
+    // 1.0.11 #8（2A 老板拍板）：抵扣额小于代金券面值时弹窗确认（不找零、不留余）
+    const faceYuan = yuan(cp.faceValue || 0)
+    const curDue = Number(effDue.value || 0)
+    const doApply = async () => {
+      if (live.busy || redeemingBusy.value) return
+      redeemingBusy.value = true
+      try {
+        const res = await redeemVoucherNow(String(cp.code))
+        if (res) {
+          await refreshPayPreview()
+          await loadPayCoupons()
+        }
+      } finally {
+        redeemingBusy.value = false
       }
+    }
+    if (curDue > 0 && faceYuan > curDue + 0.001) {
+      const waste = Math.round((faceYuan - curDue) * 100) / 100
+      uni.showModal({
+        title: '代金券面值大于本单应付',
+        content: `本单仅可抵扣 ${fmt(curDue)}，超出面值部分 ${fmt(waste)} 不找零、不退回，是否确认抵扣？`,
+        confirmText: '确认抵扣',
+        confirmColor: '#C4253D',
+        success: (r) => { if (r.confirm) doApply() },
+      })
       return
     }
+    await doApply()
+    return
+  }
+  redeemingBusy.value = true
+  try {
     const tid = String(state.activeTableId || initTable || '')
     if (!tid) return
     const ok = await scanVerifyGrouponNow(tid, String(cp.code), undefined, undefined, true, true)
@@ -756,31 +792,33 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
           <view v-else class="as-btn px-3 py-1.5 rounded-full btn-silver text-[11px] shrink-0" data-qa="member-price-apply" @click="toggleMemberPrice(true)">启用会员价</view>
         </view>
 
-        <!-- 1.0.10 昨日-29（5AA）：会员卡扣款内可选用会员代金券与商品券（商品券先转¥0，代金券纯优惠不计实收，重算后刷新余额上限） -->
-        <view v-if="live.on && picked && (payProductCoupons.length || payVoucherCoupons.length || payCouponsLoading)" class="p-3 rounded-2xl bg-white/[0.03] border border-white/[0.09] space-y-2" data-qa="member-pay-coupons-box">
+        <!-- 1.0.10 昨日-29 + 1.0.11 #8：会员卡扣款内可选用礼券（代金券放前面，同券合并展示 ×N） -->
+        <view v-if="live.on && picked && (payVoucherCoupons.length || payProductCoupons.length || payCouponsLoading)" class="p-3 rounded-2xl bg-white/[0.03] border border-white/[0.09] space-y-2" data-qa="member-pay-coupons-box">
           <view class="flex items-center justify-between text-[11px]">
-            <text class="text-[#CFD6E6] font-medium">可用礼券（先核商品券，再抵代金券）</text>
-            <text class="text-[10px] font-mono-num text-[#8E93A4]">{{ payCouponsLoading ? '查询中' : ((payProductCoupons.length + payVoucherCoupons.length) + ' 张') }}</text>
+            <text class="text-[#CFD6E6] font-medium">可用礼券（代金券优先展示 · 同券自动合并）</text>
+            <text class="text-[10px] font-mono-num text-[#8E93A4]">{{ payCouponsLoading ? '查询中' : (payCoupons.length + ' 张') }}</text>
           </view>
-          <view v-for="cp in payProductCoupons" :key="'mp-p-' + cp.id" class="px-2.5 py-1.5 rounded-xl bg-[#08080C] border border-white/[0.08] flex items-center justify-between gap-2">
-            <view class="min-w-0">
-              <view class="flex items-center gap-1.5">
-                <text class="px-1.5 py-0.5 rounded text-[9px] bg-white/[0.1] text-[#E5E8F0] shrink-0">商品券</text>
-                <text class="text-xs text-[#F3F4F8] truncate">{{ cp.productName }}</text>
-              </view>
-              <view class="text-[9.5px] text-[#8E93A4] font-mono-num">{{ cp.code }}</view>
-            </view>
-            <view class="as-btn px-2.5 py-1 rounded-full btn-silver text-[10.5px] shrink-0" :class="redeemingBusy ? 'opacity-50' : ''" @click="redeemPayCoupon(cp)">{{ redeemingBusy ? '核销中' : '核销' }}</view>
-          </view>
-          <view v-for="vc in payVoucherCoupons" :key="'mp-v-' + vc.id" class="px-2.5 py-1.5 rounded-xl bg-[#08080C] border border-white/[0.08] flex items-center justify-between gap-2">
+          <view v-for="vg in payVoucherCoupons" :key="'mp-v-' + vg.key" class="px-2.5 py-1.5 rounded-xl bg-[#08080C] border border-white/[0.08] flex items-center justify-between gap-2">
             <view class="min-w-0">
               <view class="flex items-center gap-1.5">
                 <text class="px-1.5 py-0.5 rounded text-[9px] bg-[#C4253D]/25 text-[#E5687D] shrink-0">代金券</text>
-                <text class="text-xs text-[#F3F4F8] truncate">{{ vc.productName || '代金券' }} · 抵 {{ fmt(yuan(vc.faceValue || 0)) }}</text>
+                <text class="text-xs text-[#F3F4F8] truncate">{{ vg.first.productName || '代金券' }} · 抵 {{ fmt(yuan(vg.first.faceValue || 0)) }}</text>
+                <text v-if="vg.count > 1" class="px-1.5 py-0.5 rounded-full text-[9px] font-mono-num bg-white/[0.1] text-[#E5E8F0] shrink-0">×{{ vg.count }}</text>
               </view>
-              <view class="text-[9.5px] text-[#8E93A4] font-mono-num">{{ vc.code }}</view>
+              <view class="text-[9.5px] text-[#8E93A4] font-mono-num">{{ vg.first.code }}{{ vg.count > 1 ? (' 等 ' + vg.count + ' 张') : '' }}</view>
             </view>
-            <view class="as-btn px-2.5 py-1 rounded-full btn-vapor text-[10.5px] shrink-0" :class="redeemingBusy ? 'opacity-50' : ''" @click="redeemPayCoupon(vc)">{{ redeemingBusy ? '处理中' : '抵扣' }}</view>
+            <view class="as-btn px-2.5 py-1 rounded-full btn-vapor text-[10.5px] shrink-0" :class="redeemingBusy ? 'opacity-50' : ''" @click="redeemPayCoupon(vg.first)">{{ redeemingBusy ? '处理中' : '抵扣' }}</view>
+          </view>
+          <view v-for="pg in payProductCoupons" :key="'mp-p-' + pg.key" class="px-2.5 py-1.5 rounded-xl bg-[#08080C] border border-white/[0.08] flex items-center justify-between gap-2">
+            <view class="min-w-0">
+              <view class="flex items-center gap-1.5">
+                <text class="px-1.5 py-0.5 rounded text-[9px] bg-white/[0.1] text-[#E5E8F0] shrink-0">商品券</text>
+                <text class="text-xs text-[#F3F4F8] truncate">{{ pg.first.productName }}</text>
+                <text v-if="pg.count > 1" class="px-1.5 py-0.5 rounded-full text-[9px] font-mono-num bg-white/[0.1] text-[#E5E8F0] shrink-0">×{{ pg.count }}</text>
+              </view>
+              <view class="text-[9.5px] text-[#8E93A4] font-mono-num">{{ pg.first.code }}{{ pg.count > 1 ? (' 等 ' + pg.count + ' 张') : '' }}</view>
+            </view>
+            <view class="as-btn px-2.5 py-1 rounded-full btn-silver text-[10.5px] shrink-0" :class="redeemingBusy ? 'opacity-50' : ''" @click="redeemPayCoupon(pg.first)">{{ redeemingBusy ? '核销中' : '核销' }}</view>
           </view>
         </view>
 

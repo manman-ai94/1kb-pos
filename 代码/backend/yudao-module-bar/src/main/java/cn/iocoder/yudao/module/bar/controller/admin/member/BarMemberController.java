@@ -481,7 +481,7 @@ public class BarMemberController {
     }
 
     @PostMapping("/coupon-issue")
-    @Operation(summary = "1.0.10 今日-11 管理员手工给会员发券（锁库存 + ridKeeper 幂等 + ISSUE_MANUAL 审计源）")
+    @Operation(summary = "1.0.10 今日-11 / 1.0.11 #15 管理员手工给单人或批量会员发券（锁库存 + ridKeeper 幂等 + ISSUE_MANUAL 审计源）")
     @PreAuthorize(BarRoles.ADMIN)
     public CommonResult<Integer> couponIssue(@Valid @RequestBody CouponIssueVO r) {
         moduleService.require(BarModules.MEMBER);
@@ -490,8 +490,14 @@ public class BarMemberController {
                 .filter(x -> x != null && x.getTemplateId() != null && x.getQuantity() != null && x.getQuantity() > 0)
                 .map(x -> new BarMemberPresetService.TemplateDef(x.getTemplateId(), "", 1, x.getQuantity()))
                 .toList();
+        String rid = BarOrderController.requestId(r.getRequestId());
+        if (r.getCardIds() != null && !r.getCardIds().isEmpty()) {
+            int cnt = cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
+                    () -> couponService.issueManualBatch(r.getCardIds(), defs, r.getReason(), rid));
+            return success(cnt);
+        }
         List<BarMemberCouponDO> issued = cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
-                () -> couponService.issueManual(r.getCardId(), defs, r.getReason(), BarOrderController.requestId(r.getRequestId())));
+                () -> couponService.issueManual(r.getCardId(), defs, r.getReason(), rid));
         return success(issued.size());
     }
 
@@ -601,12 +607,12 @@ public class BarMemberController {
     }
 
     @PostMapping("/card-update")
-    @Operation(summary = "1.0.6 #9b 修改会员等级 / 价格类型 / 折扣 / 停用启用（需管理员或店主）")
+    @Operation(summary = "1.0.6 #9b / 1.0.11 #7 修改会员姓名 / 手机号（1A 仅管理员且同事务迁券）/ 等级 / 价格类型 / 折扣 / 停用启用")
     @PreAuthorize(BarRoles.ADMIN)
     public CommonResult<Boolean> cardUpdate(@Valid @RequestBody CardUpdateVO r) {
         moduleService.require(BarModules.MEMBER);
         cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> {
-            memberService.updateCardProfile(r.getCardId(), r.getLevelCode(), r.getPriceType(), r.getDiscountRate(), r.getStatus());
+            memberService.updateCardProfile(r.getCardId(), r.getName(), r.getPhone(), r.getLevelCode(), r.getPriceType(), r.getDiscountRate(), r.getStatus());
             return true;
         });
         return success(true);
@@ -961,8 +967,8 @@ public class BarMemberController {
 
     @Data
     public static class CouponIssueVO {
-        @NotNull(message = "请选择会员")
         private Long cardId;
+        private List<Long> cardIds;
         @NotNull(message = "请选择要发放的礼券")
         private List<TemplateDefVO> items;
         private String reason;
@@ -1087,6 +1093,8 @@ public class BarMemberController {
     public static class CardUpdateVO {
         @NotNull(message = "请选会员卡")
         private Long cardId;
+        private String name;
+        private String phone;
         private String levelCode;
         private Integer priceType;
         @Min(value = 10, message = "折扣须填 10~100（如 8.5 折请填 85）")

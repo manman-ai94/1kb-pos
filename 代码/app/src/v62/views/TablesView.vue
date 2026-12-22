@@ -11,10 +11,50 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { state as coreState, tmp as coreTmp, fmt, showToast, tableUnpaidSpend, tableTotalSpend } from '../core'
 import { handleLiveEvent, openEmptyTableSheet, openReservedTableSheet, openPendingClearSheet, openTableDetail } from '../logic/tables'
 import { selectTableStatus, selectTableArea, getTableVisualState, tableGrouponMeta, formatOpenDuration, tableCustomerLabel, tableGiftAmount, tableTopupAmount, tableWineFlags, cashCallRows, canCash, openPendingCashSheet, tapCashCallCard } from '../logic/tables63'
+import { startOrdering } from '../logic/ordering'
+import { startCheckout } from '../logic/checkout'
+import { devicePrefs, tapHaptic } from '@/utils/devicePrefs'
+import { me } from '@/utils/session'
 
 const state = coreState as any
 const tmp = coreTmp as any
-const openTableDirect = (tid: string) => { tmp.returnToPendingCash = null; tmp.returnToWorkClearBoard = null; openTableDetail(tid) }
+let suppressNextTap = false
+const openTableDirect = (tid: string) => {
+  if (suppressNextTap) return
+  tmp.returnToPendingCash = null
+  tmp.returnToWorkClearBoard = null
+  openTableDetail(tid)
+}
+
+// 1.0.11 新增#1：长按已开台桌台按本机设置直达点单/赠送/结账；仅有赠送权限时自动进赠送界面
+function onLongPressTable(t: any) {
+  if (!t || !devicePrefs.longPressTableEnabled) return
+  suppressNextTap = true
+  setTimeout(() => { suppressNextTap = false }, 450)
+  tapHaptic()
+  tmp.returnToPendingCash = null
+  tmp.returnToWorkClearBoard = null
+  state.activeTableId = t.id
+  state.activeSubBillIdx = 0
+  const p = me.perms
+  const hasGift = !live.on || me.owner || !!(p && p.canGift)
+  const isGiftOnly = live.on && !me.owner && !!(p && p.canGift && !p.canCash && !p.canVoid && !p.canRefund && !p.canAdmin && !p.canShift && !p.canSeeSales)
+  const target = isGiftOnly ? 'gift' : devicePrefs.longPressTableAction
+  if (target === 'gift') {
+    if (!hasGift) {
+      showToast('当前账号无赠送权限，已改进入点单界面')
+      startOrdering('order')
+      return
+    }
+    startOrdering('gift')
+    return
+  }
+  if (target === 'checkout') {
+    startCheckout()
+    return
+  }
+  startOrdering('order')
+}
 const nowMs = ref(Date.now())
 let durTimer: ReturnType<typeof setInterval> | null = null
 onMounted(() => { durTimer = setInterval(() => { nowMs.value = Date.now() }, 30000) })
@@ -243,6 +283,7 @@ const topEv = computed(() => (state.liveEvents || []).find((e: any) => e.kind !=
             :class="c.isOpened ? 'k63-tbl-opened' : c.isGroup ? 'k63-tbl-group' : c.isPaid ? 'k63-tbl-paid' : 'k63-tbl-postpay'"
             :data-qa="'table-card-' + c.t.id"
             @click="openTableDirect(c.t.id)"
+            @longpress="onLongPressTable(c.t)"
           >
             <view class="k63-d3-top">
               <view class="k63-d3-sub">

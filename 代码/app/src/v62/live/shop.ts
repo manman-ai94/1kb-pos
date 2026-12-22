@@ -1231,24 +1231,28 @@ export async function shopDeleteMemberLevel(levelCode: string) {
 const shopCouponIssueRid = ridKeeper()
 let lastCouponIssueKey = ''
 
-export async function shopIssueMemberCoupons(body: { cardId: number; items: { templateId: number; quantity: number }[]; reason?: string }) {
+export async function shopIssueMemberCoupons(body: { cardId?: number; cardIds?: number[]; items: { templateId: number; quantity: number }[]; reason?: string }) {
   if (live.busy || !shopCan()) return false
   const cleanItems = (body.items || []).filter((x) => x && x.templateId > 0 && x.quantity > 0)
-  if (!body.cardId || !cleanItems.length) { showToast('请先选择会员与礼券', true); return false }
+  const targetIds = Array.isArray(body.cardIds) && body.cardIds.length
+    ? Array.from(new Set(body.cardIds.map((x) => Number(x)).filter((n) => n > 0))).sort((a, b) => a - b)
+    : (body.cardId ? [Number(body.cardId)] : [])
+  if (!targetIds.length || !cleanItems.length) { showToast('请先选择会员与礼券', true); return false }
   const rsn = body.reason && body.reason.trim() ? body.reason.trim() : ''
-  const key = `${body.cardId}:${cleanItems.map((x) => `${x.templateId}x${x.quantity}`).sort().join(',')}:${rsn}`
+  const key = `${targetIds.join(',')}:${cleanItems.map((x) => `${x.templateId}x${x.quantity}`).sort().join(',')}:${rsn}`
   if (key !== lastCouponIssueKey) { shopCouponIssueRid.done(); lastCouponIssueKey = key }
   live.busy = true
   try {
     const cnt = await Api.issueMemberCoupons({
-      cardId: body.cardId,
+      cardId: targetIds.length === 1 ? targetIds[0] : undefined,
+      cardIds: targetIds.length > 1 ? targetIds : undefined,
       items: cleanItems,
       reason: rsn || undefined,
       requestId: shopCouponIssueRid.get(),
     })
     shopCouponIssueRid.done()
     lastCouponIssueKey = ''
-    showToast(`已成功发券 ${cnt} 张`)
+    showToast(targetIds.length > 1 ? `已批量向 ${targetIds.length} 位会员发券共 ${cnt} 张` : `已成功发券 ${cnt} 张`)
     const latestTpls = await Api.getCouponTemplates().catch(() => null)
     if (latestTpls) box().couponTemplates = latestTpls.map(couponTplOf)
     return true
@@ -1259,7 +1263,7 @@ export async function shopIssueMemberCoupons(body: { cardId: number; items: { te
   } finally { live.busy = false }
 }
 
-export async function shopUpdateMemberCard(body: { cardId: number; levelCode?: string; priceType?: number; discountRate?: number; status?: number }, q?: string) {
+export async function shopUpdateMemberCard(body: { cardId: number; name?: string; phone?: string; levelCode?: string; priceType?: number; discountRate?: number; status?: number }, q?: string) {
   if (live.busy || !shopCan()) return false
   live.busy = true
   try {

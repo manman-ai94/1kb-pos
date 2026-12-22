@@ -216,7 +216,7 @@ export interface MemberLevel {
 export const getMemberLevels = () => request<MemberLevel[]>('GET', '/bar/member/levels')
 export const saveMemberLevels = (levels: MemberLevel[]) => request<boolean>('POST', '/bar/member/levels-save', { levels })
 export const deleteMemberLevel = (levelCode: string) => request<boolean>('POST', '/bar/member/level-delete', { levelCode })
-export const issueMemberCoupons = (body: { cardId: number; items: { templateId: number; quantity: number }[]; reason?: string; requestId?: string }) =>
+export const issueMemberCoupons = (body: { cardId?: number; cardIds?: number[]; items: { templateId: number; quantity: number }[]; reason?: string; requestId?: string }) =>
   request<number>('POST', '/bar/member/coupon-issue', body)
 export interface MemberTxnQueryRow {
   id: number
@@ -250,7 +250,7 @@ export const queryMemberTxns = (params: {
   waiterName?: string
   productName?: string
 }) => request<MemberTxnQueryRow[]>('GET', '/bar/member/txn-query', params)
-export const updateMemberCard = (body: { cardId: number; levelCode?: string; priceType?: number; discountRate?: number; status?: number }) =>
+export const updateMemberCard = (body: { cardId: number; name?: string; phone?: string; levelCode?: string; priceType?: number; discountRate?: number; status?: number }) =>
   request<boolean>('POST', '/bar/member/card-update', body)
 export const adjustMemberPoints = (body: { cardId: number; delta: number; reason?: string }) =>
   request<number>('POST', '/bar/member/points-adjust', body)

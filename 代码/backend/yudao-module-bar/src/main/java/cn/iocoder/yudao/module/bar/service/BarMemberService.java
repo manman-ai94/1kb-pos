@@ -762,6 +762,11 @@ public class BarMemberService implements BarMemberHook {
 
     @Transactional(rollbackFor = Exception.class)
     public void updateCardProfile(Long cardId, String levelCode, Integer priceType, Integer discountRate, Integer status) {
+        updateCardProfile(cardId, null, null, levelCode, priceType, discountRate, status);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void updateCardProfile(Long cardId, String name, String phone, String levelCode, Integer priceType, Integer discountRate, Integer status) {
         String normLc = null;
         BarMemberLevelService.LevelItem lockedLv = null;
         if (levelCode != null && !levelCode.isBlank()) {
@@ -778,6 +783,40 @@ public class BarMemberService implements BarMemberHook {
         BarMemberCardDO card = lockById(cardId);
         LambdaUpdateWrapper<BarMemberCardDO> uw = new LambdaUpdateWrapper<BarMemberCardDO>().eq(BarMemberCardDO::getId, card.getId());
         boolean dirty = false;
+        if (name != null) {
+            String nm = name.trim();
+            if (nm.isEmpty()) {
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("会员姓名不能为空");
+            }
+            if (nm.length() > 32) {
+                throw exception(MEMBER_NAME_TOO_LONG);
+            }
+            uw.set(BarMemberCardDO::getName, nm);
+            dirty = true;
+        }
+        String newPhoneMigrated = null;
+        String oldPhone = card.getPhone();
+        if (phone != null && !phone.isBlank()) {
+            // 1.0.11 #7（1A 老板拍板）：仅店主/管理员可改手机号，全店唯一，同事务迁移未核销礼券 phone
+            if (!permService.current().isCanAdmin()) {
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("仅店主或管理员可修改会员手机号");
+            }
+            String ph = phone.trim();
+            if (!ph.matches("^1\\d{10}$")) {
+                throw exception(MEMBER_PHONE_INVALID);
+            }
+            if (!ph.equals(oldPhone)) {
+                BarMemberCardDO dup = cardMapper.selectOne(new LambdaQueryWrapperX<BarMemberCardDO>()
+                        .eq(BarMemberCardDO::getPhone, ph).last("FOR UPDATE"));
+                if (dup != null && !dup.getId().equals(card.getId())) {
+                    throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("该手机号已被其他会员使用，无法修改");
+                }
+                uw.set(BarMemberCardDO::getPhone, ph);
+                uw.set(BarMemberCardDO::getPhoneTail, ph.substring(7));
+                newPhoneMigrated = ph;
+                dirty = true;
+            }
+        }
         if (normLc != null) {
             uw.set(BarMemberCardDO::getLevelCode, normLc);
             dirty = true;
@@ -806,7 +845,14 @@ public class BarMemberService implements BarMemberHook {
             dirty = true;
         }
         if (dirty) {
-            cardMapper.update(null, uw);
+            try {
+                cardMapper.update(null, uw);
+            } catch (DuplicateKeyException e) {
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("该手机号已被其他会员使用，无法修改");
+            }
+            if (newPhoneMigrated != null) {
+                couponService.migrateUnusedPhoneInTx(card.getId(), oldPhone, newPhoneMigrated);
+            }
         }
     }
 

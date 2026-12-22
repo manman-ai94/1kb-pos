@@ -362,7 +362,29 @@ function stepComboItemQty(g: ComboGroupDraft, itemIdx: number, d: number) {
   if (!it) return
   const minVal = g.groupType === 2 ? 0 : 1
   it.qty = Math.max(minVal, Math.min(99, it.qty + d))
+  if (g.groupType === 2) {
+    const sum = g.items.reduce((s, x) => s + Math.max(0, Number(x.qty) || 0), 0)
+    g.pickQty = Math.max(1, sum)
+  }
 }
+
+// 1.0.11 #10：换品组直接点击数量框修改数量，任选份数自动跟随合计
+function setComboItemQty(g: ComboGroupDraft, itemIdx: number, raw: string) {
+  const it = g.items[itemIdx]
+  if (!it) return
+  const cleaned = String(raw || '').replace(/\D/g, '')
+  const minVal = g.groupType === 2 ? 0 : 1
+  const n = cleaned === '' ? minVal : Math.max(minVal, Math.min(99, parseInt(cleaned, 10) || 0))
+  it.qty = n
+  if (g.groupType === 2) {
+    const sum = g.items.reduce((s, x) => s + Math.max(0, Number(x.qty) || 0), 0)
+    g.pickQty = Math.max(1, sum)
+  }
+}
+
+// 1.0.11 #11：顶部切换「基础设置 / 业绩与低消」模块
+const activeSection = ref<'base' | 'perf'>('base')
+const isBaseSec = computed(() => activeSection.value === 'base')
 
 function removeComboItem(g: ComboGroupDraft, itemIdx: number) {
   g.items.splice(itemIdx, 1)
@@ -635,11 +657,11 @@ async function save() {
       if (!gName) return showToast(`第 ${i + 1} 组名称不能为空`, true)
       if (!g.items.length) return showToast(`「${gName}」至少添加 1 款单品`, true)
       if (g.groupType === 2) {
-        const pick = Math.max(1, Math.floor(Number(g.pickQty) || 0))
         const sum = swapDefaultSum(g)
-        if (sum !== pick) {
-          return showToast(`换品组「${gName}」默认数量之和（${sum}）须等于必选份数（${pick}）`, true)
+        if (sum <= 0) {
+          return showToast(`换品组「${gName}」请至少设置 1 份默认商品数量`, true)
         }
+        g.pickQty = sum
       }
       sendComboGroups.push({
         name: gName,
@@ -753,63 +775,70 @@ async function save() {
         <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center shrink-0" data-qa="shop-drink-close" @click="closeOverlay()">✕</view>
       </view>
 
+      <!-- 1.0.11 #11：上方切换按钮「基础设置 / 业绩与低消」 -->
+      <view class="px-5 pb-2.5 flex items-center justify-between gap-2 shrink-0" style="border-bottom:0.5px solid rgba(255,255,255,0.07);">
+        <view class="flex items-center gap-1.5">
+          <view class="as-btn px-3 py-1 rounded-full text-[11px]" :class="isBaseSec ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" data-qa="shop-drink-tab-base" @click="activeSection = 'base'">基础设置</view>
+          <view class="as-btn px-3 py-1 rounded-full text-[11px]" :class="!isBaseSec ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" data-qa="shop-drink-tab-perf" @click="activeSection = 'perf'">业绩与低消</view>
+        </view>
+        <view class="flex items-center gap-1" data-qa="shop-drink-top-status">
+          <view class="as-btn sds-mini-tag" :class="statusVal === 0 ? 'sds-mini-tag-on' : ''" @click="statusVal = 0; statusTouched = true">在售</view>
+          <view class="as-btn sds-mini-tag" :class="statusVal === 2 ? 'sds-mini-tag-red' : ''" @click="statusVal = 2; statusTouched = true">下架</view>
+        </view>
+      </view>
+
       <scroll-view scroll-y enhanced :show-scrollbar="false" class="sds-scroll no-scrollbar">
-        <view class="sds-body">
-          <!-- 1. 名称（必填）+ 商品图片放右侧紧凑排列 + 上架状态在右上角 -->
+        <view v-if="activeSection === 'base'" class="sds-body">
+          <!-- 1.0.11 #11：左侧紧凑名称+分类，右侧放大商品主图框 -->
           <view class="sds-block">
-            <view class="flex items-center justify-between gap-2">
-              <view class="sds-lbl">{{ isCombo ? '套餐名称' : '商品名称' }} <text class="sds-req">*</text></view>
-              <view class="flex items-center gap-1.5" data-qa="shop-drink-top-status">
-                <text class="text-[10px] text-[#7D8498]">上架状态</text>
-                <view class="as-btn sds-mini-tag" :class="statusVal === 0 ? 'sds-mini-tag-on' : ''" @click="statusVal = 0; statusTouched = true">在售</view>
-                <view class="as-btn sds-mini-tag" :class="statusVal === 2 ? 'sds-mini-tag-red' : ''" @click="statusVal = 2; statusTouched = true">下架</view>
+            <view class="flex items-start gap-3">
+              <view class="flex-1 min-w-0 space-y-2.5">
+                <view class="space-y-1">
+                  <view class="sds-lbl">{{ isCombo ? '套餐名称' : '商品名称' }} <text class="sds-req">*</text></view>
+                  <input
+                    type="text"
+                    :value="name"
+                    :maxlength="64"
+                    :placeholder="isCombo ? '套餐名' : '商品名'"
+                    placeholder-style="color:#6A6E80"
+                    class="sds-inp-sm w-full"
+                    data-qa="shop-drink-name"
+                    @input="name = val($event)"
+                  />
+                </view>
+                <view class="space-y-1">
+                  <view class="flex items-center justify-between gap-1">
+                    <view class="sds-lbl">{{ isCombo ? '套餐分类' : '商品分类' }} <text class="sds-req">*</text></view>
+                    <view class="as-btn sds-mini-tag sds-mini-tag-on" data-qa="shop-drink-add-cat" @click="newCatOpen = !newCatOpen">{{ newCatOpen ? '收起' : '+ 分类' }}</view>
+                  </view>
+                  <view class="sds-inp-sm flex items-center justify-between" data-qa="shop-drink-cat-trigger" @click="catDropOpen = !catDropOpen">
+                    <text class="text-xs truncate" :class="catId ? 'text-[#F4F6FA]' : 'text-[#6A6E80]'">{{ selectedCatName }}</text>
+                    <text class="text-[10.5px] text-[#8E95A8] shrink-0">{{ catDropOpen ? '▴' : '▾' }}</text>
+                  </view>
+                </view>
+              </view>
+              <view class="shrink-0 space-y-1" style="width:94px;">
+                <view v-if="photos.length" class="sds-photo-item" style="width:94px;height:94px;" data-qa="shop-drink-photo-add" @click="onPickPhoto()">
+                  <image :src="photos[0].preview" mode="aspectFill" class="sds-photo-img" />
+                  <view class="sds-photo-del" @click.stop="removePhoto(0)">✕</view>
+                  <view class="sds-photo-cover">{{ photos.length }}/6 图</view>
+                </view>
+                <view v-else class="sds-photo-add" style="width:94px;height:94px;" data-qa="shop-drink-photo-add" @click="onPickPhoto()">
+                  <text class="text-lg text-[#8E95A8]">{{ uploadingPhoto ? '…' : '+' }}</text>
+                  <text class="text-[10px] text-[#6A6E80]">上传图片</text>
+                </view>
               </view>
             </view>
-            <view class="flex items-center gap-2">
-              <input
-                type="text"
-                :value="name"
-                :maxlength="64"
-                :placeholder="isCombo ? '如 麦卡伦12年洋酒套餐 / 微醺双人套' : '如 伯爵茶酸酒 / 麦卡伦12年'"
-                placeholder-style="color:#6A6E80"
-                class="sds-inp flex-1"
-                data-qa="shop-drink-name"
-                @input="name = val($event)"
-              />
-              <view v-if="photos.length" class="sds-photo-item shrink-0" style="width:42px;height:42px;" data-qa="shop-drink-photo-add" @click="onPickPhoto()">
-                <image :src="photos[0].preview" mode="aspectFill" class="sds-photo-img" />
-                <view class="sds-photo-del" @click.stop="removePhoto(0)">✕</view>
-              </view>
-              <view v-else class="sds-photo-add shrink-0" style="width:42px;height:42px;" data-qa="shop-drink-photo-add" @click="onPickPhoto()">
-                <text class="text-xs text-[#8E95A8]">{{ uploadingPhoto ? '…' : '+' }}</text>
-                <text class="text-[9px] text-[#6A6E80]">图片</text>
-              </view>
-            </view>
-            <view v-if="photos.length > 1" class="flex items-center gap-1.5 flex-wrap pt-1">
-              <view v-for="(ph, idx) in photos" :key="ph.key" class="sds-photo-item" style="width:48px;height:48px;">
+            <view v-if="photos.length > 1" class="flex items-center gap-1.5 flex-wrap pt-1.5">
+              <view v-for="(ph, idx) in photos" :key="ph.key" class="sds-photo-item" style="width:46px;height:46px;">
                 <image :src="ph.preview" mode="aspectFill" class="sds-photo-img" />
                 <view class="sds-photo-del" @click="removePhoto(idx)">✕</view>
-                <view v-if="idx === 0" class="sds-photo-cover">首图</view>
               </view>
-              <view v-if="photos.length < 6" class="sds-photo-add" style="width:48px;height:48px;" @click="onPickPhoto()">
-                <text class="text-sm text-[#8E95A8]">{{ uploadingPhoto ? '…' : '+' }}</text>
-                <text class="text-[9px] text-[#6A6E80]">{{ photos.length }}/6</text>
+              <view v-if="photos.length < 6" class="sds-photo-add" style="width:46px;height:46px;" @click="onPickPhoto()">
+                <text class="text-sm text-[#8E95A8]">+</text>
               </view>
             </view>
-            <view v-else-if="photos.length === 1" class="flex items-center justify-end pt-1">
-              <text class="text-[10px] text-[#8E95A8]" @click="onPickPhoto()">+ 继续传图（1/6）</text>
-            </view>
-          </view>
-
-          <!-- 2. 分类（必填）：1.0.10 今日-2 下拉直接点选，无需输入关键字 + 随手新增分类 -->
-          <view class="sds-block">
-            <view class="flex items-center justify-between gap-2">
-              <view class="sds-lbl">{{ isCombo ? '套餐分类' : '商品分类' }} <text class="sds-req">*</text></view>
-              <view class="as-btn sds-mini-tag sds-mini-tag-on" data-qa="shop-drink-add-cat" @click="newCatOpen = !newCatOpen">
-                {{ newCatOpen ? '收起新建' : '+ 添加分类' }}
-              </view>
-            </view>
-            <view v-if="newCatOpen" class="flex items-center gap-2">
+            <view v-if="newCatOpen" class="flex items-center gap-2 pt-1.5">
               <input
                 type="text"
                 :value="newCatName"
@@ -822,23 +851,17 @@ async function save() {
               />
               <view class="as-btn sds-add-sku shrink-0" style="padding:7px 14px;" data-qa="shop-drink-new-cat-save" @click="confirmQuickCreateCat()">确定</view>
             </view>
-            <view class="sds-inp flex items-center justify-between" data-qa="shop-drink-cat-trigger" @click="catDropOpen = !catDropOpen">
-              <text class="text-xs truncate" :class="catId ? 'text-[#F4F6FA]' : 'text-[#6A6E80]'">{{ selectedCatName }}</text>
-              <text class="text-[11px] text-[#8E95A8] shrink-0">{{ catDropOpen ? '收起 ▴' : '选择 ▾' }}</text>
-            </view>
-            <view v-if="catDropOpen" class="sds-sku-card" data-qa="shop-drink-cat-panel">
-              <view class="no-scrollbar" style="max-height:140px;overflow-y:auto;">
-                <view class="flex flex-wrap gap-1.5">
-                  <view
-                    v-for="c in cats"
-                    :key="c.id"
-                    class="as-btn sds-chip"
-                    :class="c.id === catId ? 'sds-chip-on' : ''"
-                    :data-qa="'shop-drink-cat-' + c.id"
-                    @click="catId = c.id; catDropOpen = false"
-                  >{{ c.name }}</view>
-                  <view v-if="!cats.length" class="text-[11px] text-[#6A6E80] py-1">暂无分类，请点右上角「+ 添加分类」</view>
-                </view>
+            <view v-if="catDropOpen" class="sds-sku-card mt-1.5" data-qa="shop-drink-cat-panel">
+              <view class="flex flex-wrap gap-1.5">
+                <view
+                  v-for="c in cats"
+                  :key="c.id"
+                  class="as-btn sds-chip"
+                  :class="c.id === catId ? 'sds-chip-on' : ''"
+                  :data-qa="'shop-drink-cat-' + c.id"
+                  @click="catId = c.id; catDropOpen = false"
+                >{{ c.name }}</view>
+                <view v-if="!cats.length" class="text-[11px] text-[#6A6E80] py-1">暂无分类，请点「+ 分类」</view>
               </view>
             </view>
           </view>
@@ -901,20 +924,10 @@ async function save() {
                   </view>
                 </view>
 
-                <!-- 换品组必选份数与默认合计校验 -->
+                <!-- 1.0.11 #10：换品组任选份数自动跟随下方商品数量合计 -->
                 <view v-if="g.groupType === 2" class="flex items-center justify-between gap-2 px-1">
-                  <view class="flex items-center gap-2">
-                    <text class="text-[11px] text-[#8E95A8]">任选份数</text>
-                    <view class="flex items-center gap-1">
-                      <view class="sds-step-btn" @click="stepSwapPickQty(g, -1)">−</view>
-                      <text class="font-mono-num text-xs text-white px-1.5">{{ g.pickQty }}</text>
-                      <view class="sds-step-btn" @click="stepSwapPickQty(g, 1)">+</view>
-                    </view>
-                  </view>
-                  <text
-                    class="text-[10.5px] font-mono-num"
-                    :class="swapDefaultSum(g) === g.pickQty ? 'text-[#CFD6E6]' : 'text-[#E06478]'"
-                  >默认已配 {{ swapDefaultSum(g) }} / {{ g.pickQty }}</text>
+                  <text class="text-[11px] text-[#8E95A8]">任选份数（随下方合计自动）</text>
+                  <text class="text-[11px] font-mono-num text-[#CFD6E6]">共 {{ swapDefaultSum(g) }} 份</text>
                 </view>
 
                 <view v-if="!g.items.length" class="text-[11px] text-[#6A6E80] px-1">暂未添加商品，点右上角「+ 选品」</view>
@@ -928,7 +941,13 @@ async function save() {
                     </view>
                     <view class="flex items-center gap-1.5 shrink-0">
                       <view class="sds-step-btn" @click="stepComboItemQty(g, ii, -1)">−</view>
-                      <text class="font-mono-num text-xs text-white w-5 text-center">{{ it.qty }}</text>
+                      <input
+                        type="number"
+                        :value="String(it.qty)"
+                        class="font-mono-num text-xs text-white text-center rounded-lg bg-white/[0.06]"
+                        style="width:32px;height:24px;"
+                        @input="setComboItemQty(g, ii, val($event))"
+                      />
                       <view class="sds-step-btn" @click="stepComboItemQty(g, ii, 1)">+</view>
                       <view class="sds-del-txt" @click="removeComboItem(g, ii)">✕</view>
                     </view>
@@ -1123,16 +1142,10 @@ async function save() {
             </view>
           </view>
 
-          <!-- 折叠抽屉 1：进阶售卖、简介与排序 -->
+          <!-- 1.0.11 #11：进阶售卖、简介与排序全部展开显示 -->
           <view class="sds-drawer">
-            <view class="sds-drawer-head" data-qa="shop-drink-drawer-sale" @click="drawerSaleOpen = !drawerSaleOpen">
-              <view class="min-w-0 flex-1">
-                <view class="text-xs font-medium text-[#F4F6FA]">进阶售卖、简介与排序</view>
-                <view class="text-[10px] text-[#7D8498] mt-0.5 truncate">{{ saleSummary }}</view>
-              </view>
-              <text class="text-xs text-[#8E95A8] shrink-0">{{ drawerSaleOpen ? '收起 ▴' : '展开 ▾' }}</text>
-            </view>
-            <view v-if="drawerSaleOpen" class="sds-drawer-body">
+            <view class="sds-drawer-body" style="padding-top:12px;">
+              <view class="sds-lbl">进阶售卖、简介与排序</view>
               <view class="sds-switch-row">
                 <view class="min-w-0">
                   <view class="text-xs text-[#F4F6FA]">允许销售</view>
@@ -1175,17 +1188,12 @@ async function save() {
               </view>
             </view>
           </view>
+        </view>
 
-          <!-- 折叠抽屉 2：业绩、低消与会员卡限制 -->
+        <!-- 1.0.11 #11：点击上方「业绩与低消」后直接展示完整业绩模块内容 -->
+        <view v-else class="sds-body" data-qa="shop-drink-perf-panel">
           <view class="sds-drawer">
-            <view class="sds-drawer-head" data-qa="shop-drink-drawer-fin" @click="drawerFinOpen = !drawerFinOpen">
-              <view class="min-w-0 flex-1">
-                <view class="text-xs font-medium text-[#F4F6FA]">业绩、低消与会员卡限制</view>
-                <view class="text-[10px] text-[#7D8498] mt-0.5 truncate">{{ finSummary }}</view>
-              </view>
-              <text class="text-xs text-[#8E95A8] shrink-0">{{ drawerFinOpen ? '收起 ▴' : '展开 ▾' }}</text>
-            </view>
-            <view v-if="drawerFinOpen" class="sds-drawer-body">
+            <view class="sds-drawer-body" style="padding-top:12px;">
               <view class="sds-switch-row">
                 <view class="min-w-0">
                   <view class="text-xs text-[#F4F6FA]">计入点单业绩</view>

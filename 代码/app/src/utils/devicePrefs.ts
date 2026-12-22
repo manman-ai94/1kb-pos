@@ -6,6 +6,7 @@ import { device, setOwnDevice } from './device'
 import { fmt } from '@/v62/fmt'
 
 export type DefaultTabPref = 'auto' | 'tables' | 'dashboard' | 'workbench'
+export type LongPressTableAction = 'order' | 'gift' | 'checkout'
 
 const PREFS_KEY = 'bar_device_prefs_v1'
 const LAST_PHONE_KEY = 'bar_last_login_phone'
@@ -18,6 +19,8 @@ interface StoredPrefs {
   newOrderSound: boolean
   autoLockOnColdStart: boolean
   hideMoney: boolean
+  longPressTableEnabled: boolean
+  longPressTableAction: LongPressTableAction
 }
 
 function readStoredPrefs(): StoredPrefs {
@@ -28,6 +31,8 @@ function readStoredPrefs(): StoredPrefs {
     newOrderSound: false,
     autoLockOnColdStart: true,
     hideMoney: false,
+    longPressTableEnabled: false,
+    longPressTableAction: 'order',
   }
   try {
     const raw = uni.getStorageSync(PREFS_KEY)
@@ -39,6 +44,8 @@ function readStoredPrefs(): StoredPrefs {
         newOrderSound: !!raw.newOrderSound,
         autoLockOnColdStart: raw.autoLockOnColdStart !== false,
         hideMoney: !!raw.hideMoney,
+        longPressTableEnabled: !!raw.longPressTableEnabled,
+        longPressTableAction: ['order', 'gift', 'checkout'].includes(raw.longPressTableAction) ? raw.longPressTableAction : 'order',
       }
     }
   } catch (_) {}
@@ -56,8 +63,18 @@ function savePrefs() {
       newOrderSound: devicePrefs.newOrderSound,
       autoLockOnColdStart: devicePrefs.autoLockOnColdStart,
       hideMoney: devicePrefs.hideMoney,
+      longPressTableEnabled: devicePrefs.longPressTableEnabled,
+      longPressTableAction: devicePrefs.longPressTableAction,
     })
   } catch (_) {}
+}
+
+export function setLongPressTablePref(enabled: boolean, action?: LongPressTableAction) {
+  devicePrefs.longPressTableEnabled = !!enabled
+  if (action && ['order', 'gift', 'checkout'].includes(action)) {
+    devicePrefs.longPressTableAction = action
+  }
+  savePrefs()
 }
 
 export function setDefaultTabPref(tab: DefaultTabPref) {

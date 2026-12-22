@@ -27,6 +27,7 @@ const categoryIds = ref<number[]>([])
 const productIds = ref<number[]>([])
 const catDropOpen = ref(false)
 const prodSearchKw = ref('')
+const promoProdCatId = ref<number>(0)
 const delAsk = ref(false)
 
 function todayYmd() {
@@ -35,8 +36,11 @@ function todayYmd() {
 }
 const filteredProducts = computed<any[]>(() => {
   const kw = prodSearchKw.value.trim().toLowerCase()
-  if (!kw) return products.value
-  return products.value.filter((p: any) => String(p.name || '').toLowerCase().includes(kw))
+  return products.value.filter((p: any) => {
+    if (promoProdCatId.value > 0 && Number(p.catId || 0) !== promoProdCatId.value) return false
+    if (!kw) return true
+    return String(p.name || '').toLowerCase().includes(kw)
+  })
 })
 const pickedCatSummary = computed<string>(() => {
   if (!categoryIds.value.length) return '请选择适用分类（可多选）'
@@ -219,6 +223,44 @@ async function doDelete() {
               </view>
             </view>
 
+            <!-- 1.0.11 #16：适用商品范围移至日期下方，指定分类平铺展示更多，指定商品采用左分类右商品布局 -->
+            <view class="space-y-2">
+              <view class="flex items-center justify-between">
+                <text class="text-[10.5px] text-[#8E95A8]">适用商品范围</text>
+                <text v-if="scopeMode === 1 && categoryIds.length" class="text-[10px] font-mono-num text-[#CFD6E6]">已选 {{ categoryIds.length }} 类</text>
+                <text v-else-if="scopeMode === 2 && productIds.length" class="text-[10px] font-mono-num text-[#CFD6E6]">已选 {{ productIds.length }} 款</text>
+              </view>
+              <view class="grid grid-cols-3 gap-1.5">
+                <view class="as-btn py-2 rounded-xl text-[11px] text-center" :class="scopeMode === 0 ? 'btn-silver' : 'btn-dark text-[#9DA4B8]'" @click="scopeMode = 0">全店整单</view>
+                <view class="as-btn py-2 rounded-xl text-[11px] text-center" :class="scopeMode === 1 ? 'btn-silver' : 'btn-dark text-[#9DA4B8]'" @click="scopeMode = 1">指定分类</view>
+                <view class="as-btn py-2 rounded-xl text-[11px] text-center" :class="scopeMode === 2 ? 'btn-silver' : 'btn-dark text-[#9DA4B8]'" @click="scopeMode = 2">指定商品</view>
+              </view>
+              <view v-if="scopeMode === 1" class="p-2.5 rounded-xl bg-[#08080C] border border-white/[0.08]">
+                <view class="grid grid-cols-3 gap-1.5">
+                  <view v-for="c in cats" :key="c.id" class="px-2 py-2 rounded-lg flex items-center gap-1.5 text-xs" :class="categoryIds.includes(c.id) ? 'btn-silver font-medium' : 'btn-dark text-[#9DA4B8]'" @click="toggleId(categoryIds, c.id)">
+                    <text class="text-[10px] shrink-0">{{ categoryIds.includes(c.id) ? '✓' : '' }}</text>
+                    <text class="truncate">{{ c.name }}</text>
+                  </view>
+                </view>
+              </view>
+              <view v-if="scopeMode === 2" class="p-2.5 rounded-xl bg-[#08080C] border border-white/[0.08] space-y-2">
+                <input :value="prodSearchKw" placeholder="搜索商品名称..." placeholder-style="color:#6A6E80" class="w-full px-3 py-1.5 rounded-lg bg-[#101016] border border-white/[0.1] text-xs text-[#F3F4F8]" data-qa="promo-prod-search" @input="prodSearchKw = val($event)" />
+                <view class="flex gap-2 items-start">
+                  <view class="shrink-0 space-y-1" style="width:70px;padding-right:6px;border-right:1px solid rgba(255,255,255,0.08);">
+                    <view class="px-1.5 py-1.5 rounded-lg text-[10.5px] text-center truncate" :class="promoProdCatId === 0 ? 'btn-silver font-semibold' : 'text-[#9DA4B8]'" @click="promoProdCatId = 0">全部</view>
+                    <view v-for="c in cats" :key="'pc-' + c.id" class="px-1.5 py-1.5 rounded-lg text-[10.5px] text-center truncate" :class="promoProdCatId === c.id ? 'btn-silver font-semibold' : 'text-[#9DA4B8]'" @click="promoProdCatId = c.id">{{ c.name }}</view>
+                  </view>
+                  <view class="flex-1 min-w-0 space-y-1">
+                    <view v-if="!filteredProducts.length" class="py-4 text-center text-[11px] text-[#6A6E80]">未找到匹配商品</view>
+                    <view v-for="p in filteredProducts" :key="p.id" class="px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-xs" :class="productIds.includes(p.id) ? 'bg-white/[0.1] text-white' : 'text-[#9DA4B8]'" @click="toggleId(productIds, p.id)">
+                      <view class="k63-td-chk" :class="productIds.includes(p.id) ? 'k63-td-chk-on' : ''">{{ productIds.includes(p.id) ? '✓' : '' }}</view>
+                      <text class="truncate flex-1">{{ p.name }}</text>
+                    </view>
+                  </view>
+                </view>
+              </view>
+            </view>
+
             <view class="space-y-1.5">
               <view class="text-[10.5px] text-[#8E95A8]">参与渠道与自动折扣</view>
               <view class="grid grid-cols-2 gap-1.5">
@@ -235,37 +277,6 @@ async function doDelete() {
                 <view class="text-[10px] text-[#8E95A8] mt-0.5">关闭时防折上折：会员价/等级折与本活动自动取更优</view>
               </view>
               <view class="as-btn px-3 py-1.5 rounded-full text-[11px] shrink-0" :class="stackWithMember ? 'btn-vapor' : 'btn-dark text-[#CFD6E6]'" @click="stackWithMember = !stackWithMember">{{ stackWithMember ? '同享' : '互斥' }}</view>
-            </view>
-
-            <view class="space-y-2">
-              <view class="text-[10.5px] text-[#8E95A8]">适用商品范围</view>
-              <view class="grid grid-cols-3 gap-1.5">
-                <view class="as-btn py-2 rounded-xl text-[11px] text-center" :class="scopeMode === 0 ? 'btn-silver' : 'btn-dark text-[#9DA4B8]'" @click="scopeMode = 0">全店整单</view>
-                <view class="as-btn py-2 rounded-xl text-[11px] text-center" :class="scopeMode === 1 ? 'btn-silver' : 'btn-dark text-[#9DA4B8]'" @click="scopeMode = 1">指定分类</view>
-                <view class="as-btn py-2 rounded-xl text-[11px] text-center" :class="scopeMode === 2 ? 'btn-silver' : 'btn-dark text-[#9DA4B8]'" @click="scopeMode = 2">指定商品</view>
-              </view>
-              <view v-if="scopeMode === 1" class="space-y-2">
-                <view class="px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] flex items-center justify-between text-xs" data-qa="promo-cat-dropdown" @click="catDropOpen = !catDropOpen">
-                  <text class="truncate" :class="categoryIds.length ? 'text-[#F3F4F8]' : 'text-[#6A6E80]'">{{ pickedCatSummary }}</text>
-                  <text class="text-[10.5px] text-[#8E95A8] shrink-0 ml-2">{{ catDropOpen ? '收起 ▴' : '选择 ▾' }}</text>
-                </view>
-                <view v-if="catDropOpen" class="p-2.5 rounded-xl bg-[#08080C] border border-white/[0.08] space-y-1" style="max-height:150px;overflow-y:auto;">
-                  <view v-for="c in cats" :key="c.id" class="px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-xs" :class="categoryIds.includes(c.id) ? 'bg-white/[0.08] text-white' : 'text-[#9DA4B8]'" @click="toggleId(categoryIds, c.id)">
-                    <view class="k63-td-chk" :class="categoryIds.includes(c.id) ? 'k63-td-chk-on' : ''">{{ categoryIds.includes(c.id) ? '✓' : '' }}</view>
-                    <text class="truncate">{{ c.name }}</text>
-                  </view>
-                </view>
-              </view>
-              <view v-if="scopeMode === 2" class="space-y-2">
-                <input :value="prodSearchKw" placeholder="搜索商品名称..." placeholder-style="color:#6A6E80" class="w-full px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8]" data-qa="promo-prod-search" @input="prodSearchKw = val($event)" />
-                <view class="space-y-1 p-2 rounded-xl bg-[#08080C] border border-white/[0.08]" style="max-height:160px;overflow-y:auto;">
-                  <view v-if="!filteredProducts.length" class="py-3 text-center text-[11px] text-[#6A6E80]">未找到匹配商品</view>
-                  <view v-for="p in filteredProducts" :key="p.id" class="px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-xs" :class="productIds.includes(p.id) ? 'bg-white/[0.08] text-white' : 'text-[#9DA4B8]'" @click="toggleId(productIds, p.id)">
-                    <view class="k63-td-chk" :class="productIds.includes(p.id) ? 'k63-td-chk-on' : ''">{{ productIds.includes(p.id) ? '✓' : '' }}</view>
-                    <text class="truncate flex-1">{{ p.name }}</text>
-                  </view>
-                </view>
-              </view>
             </view>
           </view>
         </scroll-view>

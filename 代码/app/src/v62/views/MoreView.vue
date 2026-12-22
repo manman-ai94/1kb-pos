@@ -19,10 +19,12 @@ import {
   setDefaultTabPref,
   setHapticPref,
   setKeepScreenOnPref,
+  setLongPressTablePref,
   setNewOrderSoundPref,
   tapHaptic,
   toggleMoneyMask,
   type DefaultTabPref,
+  type LongPressTableAction,
 } from '@/utils/devicePrefs'
 import { state as coreState, fmt, openOverlay, showToast } from '../core'
 import { live, leaveLive, purgeBossSensitiveCache, refreshMenu, refreshMore, refreshTables } from '../live'
@@ -286,6 +288,7 @@ const subSummaryLine = computed(() => {
 const subDrawerOpen = ref(false)
 const permsOpen = ref(false)
 const defaultTabOpen = ref(false)
+const longPressOpen = ref(false)
 const diagOpen = ref(false)
 const logoutOpen = ref(false)
 const logoutMode = ref<'logout' | 'switch'>('logout')
@@ -413,6 +416,32 @@ function onToggleSound() {
   const next = !devicePrefs.newOrderSound
   setNewOrderSoundPref(next)
   showToast(next ? '已开启前台新单轻提醒音（遵循静音键）' : '已关闭前台新单提醒音')
+}
+
+// 1.0.11 新增#1：长按已开台桌台快捷直达（点单 / 赠送 / 结账），仅本机生效
+const longPressTargetLabel = computed(() => {
+  if (!devicePrefs.longPressTableEnabled) return '已关闭'
+  const a = devicePrefs.longPressTableAction
+  if (a === 'gift') return '已开 · 赠送界面'
+  if (a === 'checkout') return '已开 · 结账界面'
+  return '已开 · 点单界面'
+})
+const longPressOptions = computed<Array<{ id: LongPressTableAction; label: string; desc: string; on: boolean }>>(() => [
+  { id: 'order', label: '点单界面', desc: '长按已开台桌台直接进入点单加酒', on: devicePrefs.longPressTableAction === 'order' },
+  { id: 'gift', label: '赠送界面', desc: '长按已开台桌台直接进入赠送点单', on: devicePrefs.longPressTableAction === 'gift' },
+  { id: 'checkout', label: '结账界面', desc: '长按已开台桌台直接进入结账收款', on: devicePrefs.longPressTableAction === 'checkout' },
+])
+function onToggleLongPressEnabled() {
+  tapHaptic()
+  const next = !devicePrefs.longPressTableEnabled
+  setLongPressTablePref(next)
+  showToast(next ? '已开启长按桌台直达' : '已关闭长按桌台直达')
+}
+function pickLongPressAction(act: LongPressTableAction) {
+  tapHaptic()
+  setLongPressTablePref(true, act)
+  longPressOpen.value = false
+  showToast(`长按已开台桌台将直达「${act === 'gift' ? '赠送' : act === 'checkout' ? '结账' : '点单'}界面」`)
 }
 
 function onToggleColdLock() {
@@ -929,6 +958,20 @@ onUnmounted(() => {
                 <view :class="devicePrefs.newOrderSound ? 'k63-wb-tog-knob-on' : 'k63-wb-tog-knob'"></view>
               </view>
             </view>
+
+            <view
+              class="mine-row mine-row-sep"
+              hover-class="k63-press"
+              :hover-stay-time="70"
+              data-qa="mine-longpress-table"
+              @click="longPressOpen = true"
+            >
+              <view class="mine-row-stack">
+                <text class="mine-row-lbl">长按桌台快捷直达</text>
+                <text class="mine-row-hint">按住已开台桌台直接进点单 / 赠送 / 结账</text>
+              </view>
+              <text class="mine-row-val" :class="devicePrefs.longPressTableEnabled ? 'mine-txt-plat' : ''">{{ longPressTargetLabel }} ›</text>
+            </view>
           </view>
         </view>
 
@@ -1078,6 +1121,43 @@ onUnmounted(() => {
               <text class="mine-row-hint">{{ opt.desc }}</text>
             </view>
             <text class="mine-row-val" :class="opt.on ? 'mine-txt-plat' : ''">{{ opt.on ? '当前' : '' }}</text>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 抽屉 3B：1.0.11 新增#1 长按桌台快捷直达设置 -->
+    <view v-if="longPressOpen" class="k63-staff-mask" data-qa="mine-longpress-modal">
+      <view class="absolute inset-0 bg-black/80" @click="longPressOpen = false"></view>
+      <view class="relative z-10 w-full sheet-up k63-staff-sheet k64-safe-b">
+        <view class="flex items-center justify-between">
+          <view class="text-sm font-semibold text-[#F4F6FA]">长按桌台快捷直达</view>
+          <view class="w-7 h-7 rounded-full btn-dark text-xs flex items-center justify-center" @click="longPressOpen = false">✕</view>
+        </view>
+        <view class="mine-perm-list">
+          <view class="mine-row" hover-class="k63-press" :hover-stay-time="70" data-qa="mine-longpress-toggle" @click="onToggleLongPressEnabled()">
+            <view class="mine-row-stack">
+              <text class="mine-row-lbl">开启长按已开台桌台直达</text>
+              <text class="mine-row-hint">仅本机生效；仅有赠送权限时将自动进入赠送界面</text>
+            </view>
+            <view class="k63-wb-tog" :class="devicePrefs.longPressTableEnabled ? 'k63-wb-tog-on' : ''">
+              <view :class="devicePrefs.longPressTableEnabled ? 'k63-wb-tog-knob-on' : 'k63-wb-tog-knob'"></view>
+            </view>
+          </view>
+          <view
+            v-for="opt in longPressOptions"
+            :key="opt.id"
+            class="mine-row mine-row-sep"
+            hover-class="k63-press"
+            :hover-stay-time="70"
+            :data-qa="'mine-longpress-opt-' + opt.id"
+            @click="pickLongPressAction(opt.id)"
+          >
+            <view class="mine-row-stack">
+              <text class="mine-row-lbl">{{ opt.label }}</text>
+              <text class="mine-row-hint">{{ opt.desc }}</text>
+            </view>
+            <text class="mine-row-val" :class="devicePrefs.longPressTableEnabled && opt.on ? 'mine-txt-plat' : ''">{{ devicePrefs.longPressTableEnabled && opt.on ? '当前' : '' }}</text>
           </view>
         </view>
       </view>

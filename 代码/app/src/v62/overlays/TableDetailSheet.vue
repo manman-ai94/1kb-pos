@@ -1088,6 +1088,91 @@ function onTapMinSpend() {
   })
 }
 
+// 1.0.11 #5（4A）：在低消左边加入「打印票据」按钮，支持勾选指定批次订单或选择打印总单（热敏小票预览 + 复制 + 云打印占位）
+const printModalOpen = ref(false)
+const printAllMode = ref(true)
+const printPickedBatchIds = ref<string[]>([])
+
+const printableBatches = computed<BatchCard[]>(() => {
+  return [...consumeBatches.value, ...giftBatches.value].filter((b) =>
+    Array.isArray(b.items) && b.items.some((i: any) => !i.voided),
+  )
+})
+
+function openPrintReceiptModal() {
+  if (!t.value || !sb.value) return
+  printAllMode.value = true
+  printPickedBatchIds.value = printableBatches.value.map((b) => b.id)
+  printModalOpen.value = true
+}
+
+function togglePrintBatch(bid: string) {
+  printAllMode.value = false
+  const idx = printPickedBatchIds.value.indexOf(bid)
+  if (idx >= 0) printPickedBatchIds.value.splice(idx, 1)
+  else printPickedBatchIds.value.push(bid)
+}
+
+const receiptPreviewText = computed<string>(() => {
+  if (!t.value || !sb.value) return ''
+  const batches = printAllMode.value
+    ? printableBatches.value
+    : printableBatches.value.filter((b) => printPickedBatchIds.value.includes(b.id))
+  const now = new Date()
+  const p = (n: number) => String(n).padStart(2, '0')
+  const timeStr = `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())} ${p(now.getHours())}:${p(now.getMinutes())}`
+  const shopTitle = (liveOn.on && me.shopName) ? me.shopName : '1Kb 酒吧收银'
+  const lines: string[] = [
+    `====== ${shopTitle} ======`,
+    printAllMode.value ? '【桌台消费总单】' : `【分单票据 · 共 ${batches.length} 单】`,
+    `桌台：${t.value.id}${t.value.subBills && t.value.subBills.length > 1 ? ' (' + sb.value.label + ')' : ''}`,
+    `服务员/营销：${t.value.staff || '自来客'}`,
+    `打印时间：${timeStr}`,
+    '------------------------------',
+  ]
+  let totalYuan = 0
+  let itemCnt = 0
+  batches.forEach((b) => {
+    lines.push(`#订单 ${b.orderNo5} (${b.time || '本场'})`)
+    b.items.forEach((it: any) => {
+      if (it.voided) return
+      const qty = Math.max(1, Number(it.qty) || 1)
+      const amt = it.gifted ? 0 : (Number(it.price) || 0) * qty
+      totalYuan += amt
+      itemCnt += qty
+      const tag = it.gifted ? '[赠]' : (it.isGroupPkg ? '[团]' : '')
+      lines.push(`  ${tag}${it.name} x${qty}  ${fmt(amt)}`)
+    })
+  })
+  if (itemCnt === 0) {
+    lines.push('  （所选范围暂无有效商品明细）')
+  }
+  lines.push('------------------------------')
+  lines.push(`商品件数：${itemCnt} 件`)
+  lines.push(`小票合计：${fmt(totalYuan)}`)
+  if (printAllMode.value) {
+    lines.push(`本桌待付：${fmt(unpaid.value)}`)
+    if (Number(t.value.minSpend) > 0) {
+      lines.push(`低消要求：${sb.value._minWaived ? '已免低消' : fmt(t.value.minSpend)}`)
+    }
+  }
+  lines.push('==============================')
+  return lines.join('\n')
+})
+
+function copyReceiptPreview() {
+  const txt = receiptPreviewText.value
+  if (!txt) return
+  uni.setClipboardData({
+    data: txt,
+    success: () => showToast('小票内容已复制'),
+  })
+}
+
+function triggerCloudPrint() {
+  showToast('云打印机直连待绑定设备，当前已支持复制小票内容', true)
+}
+
 const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffList || [])])
 </script>
 
@@ -1182,10 +1267,16 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
               <text>{{ activeExtraTurnIdx >= 0 ? '翻台#' + (turnedBills.length - 4 - activeExtraTurnIdx) : '更多(' + extraTurnedBills.length + ')' }} {{ turnMoreOpen ? '▴' : '▾' }}</text>
             </view>
           </view>
-          <text class="k63-td-meta font-mono-num truncate" data-qa="td-min-waive" @click="onTapMinSpend()">{{ t.vipHint ? t.vipHint.split(' · ')[0] + ' · ' : '' }}{{ t.minSpend > 0 ? (sb._minWaived ? '已免低消' : (minGap > 0 ? '低消差' + fmt(minGap) + ' · 免' : '取消低消')) : '无低消' }}</text>
+          <view class="flex items-center gap-1.5 shrink-0">
+            <text class="px-2 py-0.5 rounded-full btn-dark text-[10px] text-[#CFD6E6] shrink-0" data-qa="td-print-receipt" @click="openPrintReceiptModal()">打印票据</text>
+            <text class="k63-td-meta font-mono-num truncate" data-qa="td-min-waive" @click="onTapMinSpend()">{{ t.vipHint ? t.vipHint.split(' · ')[0] + ' · ' : '' }}{{ t.minSpend > 0 ? (sb._minWaived ? '已免低消' : (minGap > 0 ? '低消差' + fmt(minGap) + ' · 免' : '取消低消')) : '无低消' }}</text>
+          </view>
         </view>
         <view v-else-if="!activeTurnBill" class="k63-td-sub-row">
-          <text class="k63-td-meta font-mono-num truncate" data-qa="td-min-waive" @click="onTapMinSpend()">{{ t.staff || '未认领' }} · {{ t.minSpend > 0 ? (sb._minWaived ? '已免低消' : (minGap > 0 ? '低消差 ' + fmt(minGap) + ' · 免' : '取消低消')) : '无低消' }}{{ t.openedAt ? ' · ' + t.openedAt + '开' : '' }}</text>
+          <view class="flex items-center gap-1.5 min-w-0 flex-1">
+            <text class="px-2 py-0.5 rounded-full btn-dark text-[10px] text-[#CFD6E6] shrink-0" data-qa="td-print-receipt" @click="openPrintReceiptModal()">打印票据</text>
+            <text class="k63-td-meta font-mono-num truncate" data-qa="td-min-waive" @click="onTapMinSpend()">{{ t.staff || '未认领' }} · {{ t.minSpend > 0 ? (sb._minWaived ? '已免低消' : (minGap > 0 ? '低消差 ' + fmt(minGap) + ' · 免' : '取消低消')) : '无低消' }}{{ t.openedAt ? ' · ' + t.openedAt + '开' : '' }}</text>
+          </view>
           <text v-if="t.vipHint" class="k63-td-vip-inline truncate" @click="liveOn.on && openCustomerNote(t.id)">{{ t.vipHint.split(' · ')[0] }}</text>
         </view>
         <!-- 0.9.11 #7 多于 4 条翻台历史时点开展开选择列表（置于 v-if/v-else-if 链外防打断配对） -->
@@ -1699,6 +1790,59 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
           <view class="k63-pay-grid2">
             <view class="as-btn k63-pay-sub" @click="undoTopupConfirm = false">取消</view>
             <view class="as-btn k63-pay-wx" data-qa="td-undo-topup-confirm" @click="confirmUndoTopups()">确认撤销</view>
+          </view>
+        </view>
+      </view>
+
+      <!-- 1.0.11 #5（4A）打印票据预览抽屉：可勾选指定批次订单或打印总单 -->
+      <view v-if="printModalOpen" class="k63-staff-mask" data-qa="td-print-modal">
+        <view class="absolute inset-0 bg-black/80" @click="printModalOpen = false"></view>
+        <view class="relative z-10 w-full sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 k63-td-tall flex flex-col overflow-hidden">
+          <view class="flex items-center justify-between pb-3 shrink-0">
+            <view>
+              <view class="text-sm font-semibold text-[#F4F6FA]">打印票据 · {{ t.id }}</view>
+              <view class="text-[10.5px] text-[#8E95A8] mt-0.5">可选择打印整桌总单，或勾选指定批次订单</view>
+            </view>
+            <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center" @click="printModalOpen = false">✕</view>
+          </view>
+
+          <view class="grid grid-cols-2 gap-2 pb-2.5 shrink-0">
+            <view class="as-btn py-2 rounded-xl text-xs text-center" :class="printAllMode ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" data-qa="td-print-mode-all" @click="printAllMode = true">打印总单</view>
+            <view class="as-btn py-2 rounded-xl text-xs text-center" :class="!printAllMode ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" data-qa="td-print-mode-pick" @click="printAllMode = false">勾选订单 ({{ printPickedBatchIds.length }})</view>
+          </view>
+
+          <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:0;min-height:0;">
+            <view class="space-y-2.5 pb-4">
+              <view v-if="!printAllMode" class="space-y-1.5">
+                <view v-if="!printableBatches.length" class="py-3 text-center text-[11px] text-[#7D8498]">暂无可打印订单</view>
+                <view
+                  v-for="b in printableBatches"
+                  :key="'pb-' + b.id"
+                  class="px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.08] flex items-center justify-between gap-2"
+                  :style="printPickedBatchIds.includes(b.id) ? 'border-color:rgba(207,214,230,0.45);' : ''"
+                  @click="togglePrintBatch(b.id)"
+                >
+                  <view class="flex items-center gap-2 min-w-0">
+                    <text class="text-xs font-mono-num" :class="printPickedBatchIds.includes(b.id) ? 'text-[#F4F6FA]' : 'text-[#6A6E80]'">{{ printPickedBatchIds.includes(b.id) ? '☑' : '☐' }}</text>
+                    <view class="min-w-0">
+                      <view class="text-xs text-[#F4F6FA] font-mono-num truncate">订单 #{{ b.orderNo5 }} · {{ b.payLabel }}</view>
+                      <view class="text-[10px] text-[#8E95A8] font-mono-num">{{ b.time }} · {{ b.items.length }} 项</view>
+                    </view>
+                  </view>
+                  <text class="font-mono-num text-xs text-[#CFD6E6] shrink-0">{{ fmt(b.total) }}</text>
+                </view>
+              </view>
+
+              <view class="p-3 rounded-2xl bg-[#08080C] border border-white/[0.08]">
+                <view class="text-[10px] text-[#8E95A8] mb-1.5">热敏小票预览</view>
+                <text class="font-mono-num text-[11px] text-[#E5E8F0]" style="white-space:pre-wrap;line-height:1.55;">{{ receiptPreviewText }}</text>
+              </view>
+            </view>
+          </scroll-view>
+
+          <view class="grid grid-cols-2 gap-2 pt-2.5 border-t border-white/[0.06] shrink-0 k64-safe-b">
+            <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" data-qa="td-print-copy" @click="copyReceiptPreview()">复制小票内容</view>
+            <view class="as-btn py-2.5 rounded-full btn-vapor text-xs text-center font-medium" data-qa="td-print-cloud" @click="triggerCloudPrint()">云打印票据</view>
           </view>
         </view>
       </view>

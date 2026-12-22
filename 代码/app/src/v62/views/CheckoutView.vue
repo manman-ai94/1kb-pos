@@ -261,8 +261,22 @@ const voucherPhone = ref('')
 const voucherCouponsList = ref<any[]>([])
 const voucherLoading = ref(false)
 const voucherQueried = ref(false)
-const voucherProdList = computed<any[]>(() => voucherCouponsList.value.filter((x: any) => Number(x.couponType || 1) !== 2))
-const voucherCashList = computed<any[]>(() => voucherCouponsList.value.filter((x: any) => Number(x.couponType || 1) === 2))
+// 1.0.11 #8：同类券合并显示 ×N，代金券排在商品券前面
+function mergeCouponRows(list: any[]): { key: string; first: any; count: number }[] {
+  const map: Record<string, { key: string; first: any; count: number }> = {}
+  const keys: string[] = []
+  ;(list || []).forEach((x: any) => {
+    const k = `${Number(x.couponType || 1)}|${Number(x.templateId || 0)}|${String(x.productName || '')}|${Number(x.faceValue || 0)}`
+    if (!map[k]) {
+      map[k] = { key: k, first: x, count: 0 }
+      keys.push(k)
+    }
+    map[k].count += 1
+  })
+  return keys.map((k) => map[k])
+}
+const voucherProdList = computed(() => mergeCouponRows(voucherCouponsList.value.filter((x: any) => Number(x.couponType || 1) !== 2)))
+const voucherCashList = computed(() => mergeCouponRows(voucherCouponsList.value.filter((x: any) => Number(x.couponType || 1) === 2)))
 const redeemedVouchers = computed<{ couponId: number; code: string; name?: string; discount: number }[]>(() =>
   (m.value && Array.isArray(m.value.redeemedVouchers) ? m.value.redeemedVouchers : []),
 )
@@ -315,8 +329,25 @@ function openVoucherModal() {
 async function redeemVoucherFromList(cp: any) {
   if (!cp || !cp.code || live.busy) return
   if (Number(cp.couponType || 1) === 2) {
-    const res = await redeemVoucherNow(String(cp.code))
-    if (res && /^1\d{10}$/.test(voucherPhone.value)) await queryVoucherByPhone()
+    // 1.0.11 #8（2A 老板拍板）：抵扣金额小于代金券面值时弹窗二次确认（不找零、不留余）
+    const faceYuan = yuan(cp.faceValue || 0)
+    const curDue = Number(dueNum.value || 0)
+    const doApply = async () => {
+      const res = await redeemVoucherNow(String(cp.code))
+      if (res && /^1\d{10}$/.test(voucherPhone.value)) await queryVoucherByPhone()
+    }
+    if (curDue > 0 && faceYuan > curDue + 0.001) {
+      const waste = Math.round((faceYuan - curDue) * 100) / 100
+      uni.showModal({
+        title: '代金券面值大于本单应付',
+        content: `本单仅可抵扣 ${fmt(curDue)}，超出面值部分 ${fmt(waste)} 不找零、不退回，是否确认抵扣？`,
+        confirmText: '确认抵扣',
+        confirmColor: '#C4253D',
+        success: (r) => { if (r.confirm) doApply() },
+      })
+      return
+    }
+    await doApply()
     return
   }
   const curTid = m.value && m.value.t ? m.value.t.id : ''
@@ -479,9 +510,13 @@ async function undoRedeemedVoucher(couponId: number) {
               <view class="as-btn px-3 py-1 rounded-full text-[10.5px] text-center" :class="wipeCur > 0 ? 'btn-silver' : 'btn-dark'" data-qa="checkout-wipe-btn" @click="openWipeModal()">{{ wipeCur > 0 ? '改抹零' : '抹零' }}</view>
             </view>
           </view>
-          <view v-else class="flex items-center justify-between text-[11px] text-[#7D8498]">
-            <text>按单分账模式</text>
-            <text>如需整单抹零请从桌台总「待支付」进入</text>
+          <!-- 1.0.11 #9：按订单分账结算模式同步支持验券与核销会员券 -->
+          <view v-else class="flex items-center justify-between gap-2 text-[11px] text-[#7D8498]">
+            <text class="truncate">按单分账模式</text>
+            <view class="flex items-center gap-1.5 shrink-0">
+              <view class="as-btn px-2.5 py-1 rounded-full btn-silver text-[10px] text-center" data-qa="checkout-split-verify-btn" @click="openCheckoutGrouponVerify()">验券</view>
+              <view v-if="live.on && state.memberOn && state.canCash !== false" class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-[#CFD6E6] text-center" data-qa="checkout-split-voucher-btn" @click="openVoucherModal()">核销代金券</view>
+            </view>
           </view>
           <view v-if="m.voucherOff > 0" class="flex items-center justify-between text-[#CFD6E6]" data-qa="checkout-voucher-off">
             <text>门店代金券抵扣（不计实收）</text>
@@ -625,27 +660,30 @@ async function undoRedeemedVoucher(couponId: number) {
             <input type="number" :maxlength="11" :value="voucherPhone" placeholder="输入 11 位会员手机号查券" placeholder-style="color:#5E667A" class="flex-1 px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.12] font-mono-num text-xs text-[#F3F4F8]" data-qa="checkout-voucher-phone" @input="onVoucherPhoneInput" />
             <view class="as-btn px-3.5 py-2 rounded-xl btn-silver text-xs shrink-0" data-qa="checkout-voucher-search" @click="queryVoucherByPhone()">{{ voucherLoading ? '查询中' : '查券' }}</view>
           </view>
-          <scroll-view v-if="voucherProdList.length || voucherCashList.length" scroll-y enhanced :show-scrollbar="false" style="max-height:220px;">
+          <!-- 1.0.11 #8：代金券放前面，同券合并显示 ×N -->
+          <scroll-view v-if="voucherCashList.length || voucherProdList.length" scroll-y enhanced :show-scrollbar="false" style="max-height:220px;">
             <view class="space-y-1.5">
-              <view v-for="cp in voucherProdList" :key="'vp-' + (cp.id || cp.code)" class="px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.08] flex items-center justify-between gap-2">
-                <view class="min-w-0">
-                  <view class="flex items-center gap-1.5">
-                    <text class="px-1.5 py-0.5 rounded text-[9px] bg-white/[0.1] text-[#E5E8F0] shrink-0">商品券</text>
-                    <text class="text-xs font-medium text-[#F3F4F8] truncate">{{ cp.productName }}</text>
-                  </view>
-                  <view class="text-[10px] text-[#8E93A4] font-mono-num">{{ cp.code }}</view>
-                </view>
-                <view class="as-btn px-3 py-1 rounded-full btn-silver text-[10.5px] shrink-0" @click="redeemVoucherFromList(cp)">核销</view>
-              </view>
-              <view v-for="vc in voucherCashList" :key="'vc-' + (vc.id || vc.code)" class="px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.08] flex items-center justify-between gap-2">
+              <view v-for="vg in voucherCashList" :key="'vc-' + vg.key" class="px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.08] flex items-center justify-between gap-2">
                 <view class="min-w-0">
                   <view class="flex items-center gap-1.5">
                     <text class="px-1.5 py-0.5 rounded text-[9px] bg-[#C4253D]/25 text-[#E5687D] shrink-0">代金券</text>
-                    <text class="text-xs font-medium text-[#F3F4F8] truncate">{{ vc.productName || '代金券' }} · 抵 {{ fmt(yuan(vc.faceValue || 0)) }}</text>
+                    <text class="text-xs font-medium text-[#F3F4F8] truncate">{{ vg.first.productName || '代金券' }} · 抵 {{ fmt(yuan(vg.first.faceValue || 0)) }}</text>
+                    <text v-if="vg.count > 1" class="px-1.5 py-0.5 rounded-full text-[9.5px] font-mono-num bg-white/[0.1] text-[#E5E8F0] shrink-0">×{{ vg.count }}</text>
                   </view>
-                  <view class="text-[10px] text-[#8E93A4] font-mono-num">{{ vc.code }}</view>
+                  <view class="text-[10px] text-[#8E93A4] font-mono-num">{{ vg.first.code }}{{ vg.count > 1 ? (' 等 ' + vg.count + ' 张') : '' }}</view>
                 </view>
-                <view class="as-btn px-3 py-1 rounded-full btn-vapor text-[10.5px] shrink-0" @click="redeemVoucherFromList(vc)">抵扣</view>
+                <view class="as-btn px-3 py-1 rounded-full btn-vapor text-[10.5px] shrink-0" @click="redeemVoucherFromList(vg.first)">抵扣</view>
+              </view>
+              <view v-for="pg in voucherProdList" :key="'vp-' + pg.key" class="px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.08] flex items-center justify-between gap-2">
+                <view class="min-w-0">
+                  <view class="flex items-center gap-1.5">
+                    <text class="px-1.5 py-0.5 rounded text-[9px] bg-white/[0.1] text-[#E5E8F0] shrink-0">商品券</text>
+                    <text class="text-xs font-medium text-[#F3F4F8] truncate">{{ pg.first.productName }}</text>
+                    <text v-if="pg.count > 1" class="px-1.5 py-0.5 rounded-full text-[9.5px] font-mono-num bg-white/[0.1] text-[#E5E8F0] shrink-0">×{{ pg.count }}</text>
+                  </view>
+                  <view class="text-[10px] text-[#8E93A4] font-mono-num">{{ pg.first.code }}{{ pg.count > 1 ? (' 等 ' + pg.count + ' 张') : '' }}</view>
+                </view>
+                <view class="as-btn px-3 py-1 rounded-full btn-silver text-[10.5px] shrink-0" @click="redeemVoucherFromList(pg.first)">核销</view>
               </view>
             </view>
           </scroll-view>

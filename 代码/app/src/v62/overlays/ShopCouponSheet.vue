@@ -23,6 +23,8 @@ const pickedItems = ref<{ productId: number; productName: string; quantity: numb
 )
 const productPickOpen = ref(false)
 const productQuery = ref('')
+const productCatId = ref<number>(0)
+const shopCats = computed<any[]>(() => shop.value.cats || [])
 
 const validMode = ref<number>(existing.value ? Number(existing.value.validMode || 2) : 2)
 const validStart = ref<string>(existing.value && existing.value.validStart ? String(existing.value.validStart) : '')
@@ -50,7 +52,10 @@ const val = (e: any) => String((e && e.detail && e.detail.value) || '')
 const allProducts = computed<any[]>(() => (shop.value.products || []).filter((p: any) => !p.off))
 const filteredProducts = computed<any[]>(() => {
   const kw = productQuery.value.trim().toLowerCase()
-  return allProducts.value.filter((p: any) => !kw || String(p.name || '').toLowerCase().includes(kw))
+  return allProducts.value.filter((p: any) => {
+    if (productCatId.value > 0 && Number(p.catId || 0) !== productCatId.value) return false
+    return !kw || String(p.name || '').toLowerCase().includes(kw)
+  })
 })
 const pickedProductName = computed<string>(() => {
   if (!pickedItems.value.length) return ''
@@ -198,10 +203,18 @@ async function toggleEnabled() {
             <view v-else class="px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#6A6E80]" @click="productPickOpen = !productPickOpen">
               点击选择 1~10 款酒水或店内套餐
             </view>
+            <!-- 1.0.11 #17：新建礼品券商品选择改为左边分类、右边商品 -->
             <view v-if="productPickOpen" class="p-2.5 rounded-2xl bg-[#08080C] border border-white/[0.08] space-y-2">
               <input :value="productQuery" placeholder="搜商品或套餐名..." placeholder-style="color:#5E667A" class="w-full px-2.5 py-1.5 rounded-lg bg-white/[0.04] text-xs text-[#F3F4F8]" @input="productQuery = val($event)" />
-              <view class="grid grid-cols-2 gap-1.5">
-                <view v-for="p in filteredProducts" :key="p.id" class="px-2.5 py-1.5 rounded-lg text-[11px] truncate" :class="isItemPicked(p.id) ? 'btn-silver' : 'btn-dark text-[#CFD6E6]'" @click="togglePickItem(p)">{{ isItemPicked(p.id) ? '✓ ' : '+ ' }}{{ p.name }}</view>
+              <view class="flex gap-2 items-start">
+                <view class="shrink-0 space-y-1" style="width:68px;padding-right:6px;border-right:1px solid rgba(255,255,255,0.08);">
+                  <view class="px-1.5 py-1.5 rounded-lg text-[10.5px] text-center truncate" :class="productCatId === 0 ? 'btn-silver font-semibold' : 'text-[#9DA4B8]'" @click="productCatId = 0">全部</view>
+                  <view v-for="c in shopCats" :key="'cc-' + c.id" class="px-1.5 py-1.5 rounded-lg text-[10.5px] text-center truncate" :class="productCatId === c.id ? 'btn-silver font-semibold' : 'text-[#9DA4B8]'" @click="productCatId = c.id">{{ c.name }}</view>
+                </view>
+                <view class="flex-1 min-w-0 grid grid-cols-2 gap-1.5">
+                  <view v-if="!filteredProducts.length" class="col-span-2 py-4 text-center text-[11px] text-[#6A6E80]">该分类暂无可选商品</view>
+                  <view v-for="p in filteredProducts" :key="p.id" class="px-2.5 py-1.5 rounded-lg text-[11px] truncate" :class="isItemPicked(p.id) ? 'btn-silver' : 'btn-dark text-[#CFD6E6]'" @click="togglePickItem(p)">{{ isItemPicked(p.id) ? '✓ ' : '+ ' }}{{ p.name }}</view>
+                </view>
               </view>
             </view>
           </view>
