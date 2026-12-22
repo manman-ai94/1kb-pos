@@ -68,7 +68,7 @@ export const WB_FEATURES: WbFeatureDef[] = [
   { id: 'wine_mgr', group: 'wine', name: '存酒管理', desc: '帮客人拍照存酒并生成取酒凭证', icon: 'wine_mgr', live: true, staff: true },
   { id: 'wine_take', group: 'wine', name: '取酒', desc: '进入智能取酒核销客人存酒并出酒上桌', icon: 'wine_take', live: true, staff: true },
   { id: 'wine_audit', group: 'wine', name: '入库审核', desc: '审核店员提交的存酒入库申请', icon: 'wine_audit', live: true, staff: true, liveOnly: true },
-  { id: 'wine_status', group: 'wine', name: '存酒状况', desc: '查看在存、临期与即将到期酒水', icon: 'wine_status', live: true, staff: true },
+  { id: 'wine_status', group: 'wine', name: '存酒唤醒', desc: '查看在存、临期与即将到期酒水', icon: 'wine_status', live: true, staff: true },
   { id: 'wine_vault', group: 'wine', name: '存酒', desc: '登记客人存酒并生成存酒黑卡（可选桌台）', icon: 'wine_vault', live: true, staff: true },
   // 库存 (5)
   { id: 'stock', group: 'stock', name: '库存', desc: '查看高值洋酒与酒水实时余量', icon: 'stock', live: false, staff: false },

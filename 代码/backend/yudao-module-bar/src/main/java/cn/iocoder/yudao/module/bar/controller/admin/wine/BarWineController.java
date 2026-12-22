@@ -342,8 +342,9 @@ public class BarWineController {
         boolean owner = permService.current().isOwner();
         Map<Long, String> names = new HashMap<>();
         Map<Long, LocalDate> storedDates = wineService.storedDates(wines);
-        // 安全红线：按手机号未验码前绝不返回 takeCode，防止绕过短信验证码；按酒卡号+取酒号已核验或店主可见
-        boolean exposeTakeCode = owner || byCard;
+        // 安全红线：仅当已校验取酒码（takeCode 非空）或店主时才返回 takeCode，仅凭酒卡号查预览绝不泄码
+        boolean verifiedCardCode = byCard && takeCode != null && !takeCode.isBlank();
+        boolean exposeTakeCode = owner || verifiedCardCode;
         return success(wines.stream().map(w -> {
             WineVO vo = toVO(w, today, owner, names, null, storedDates.get(w.getId()));
             if (!exposeTakeCode) {

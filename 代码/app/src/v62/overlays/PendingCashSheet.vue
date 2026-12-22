@@ -6,8 +6,11 @@ defineOptions({ options: { virtualHost: true } })
 // - 点击「全部」（props.only == null）：以 2 列图形桌台卡网格直观展示所有待收现金桌台，点击选中后在底部确认入箱；
 // - 点击「看账单」进入桌台账单后，按返回键回到本待收现金界面并保持原选中项。
 import { computed, ref, watch } from 'vue'
-import { fmt, closeOverlay } from '../core'
+import { state as coreState, fmt, closeOverlay } from '../core'
 import { cashCallRows, canCash, confirmCashDrawerIn, cancelCashCall, openCashBill } from '../logic/tables63'
+import { startCheckout } from '../logic/checkout'
+
+const state = coreState as any
 
 const props = defineProps<{ only?: number | string; initKey?: number | string }>()
 const list = computed<any[]>(() => {
@@ -43,6 +46,19 @@ function onOpenBill(row: any) {
   openCashBill(row, { only: props.only != null ? props.only : null })
 }
 
+function onGoCheckout(row: any) {
+  if (!row) return
+  let targetTid = row.tid
+  if (row.sub > 0) {
+    const subCardId = `${row.tid}-拼${row.sub}`
+    if ((state.tables || []).some((x: any) => x && x.id === subCardId)) targetTid = subCardId
+  }
+  state.activeTableId = targetTid
+  state.activeSubBillIdx = 0
+  closeOverlay()
+  startCheckout()
+}
+
 function onCancelCall(row: any) {
   if (!row || !isCashier.value) return
   uni.showModal({
@@ -68,13 +84,13 @@ function onCancelCall(row: any) {
         <view class="k63-op-head-l">
           <view class="k63-op-back" data-qa="cash-sheet-close" @click="closeOverlay()">‹</view>
           <view class="min-w-0">
-            <view class="text-sm font-semibold text-[#F4F6FA]">吧台待收现金 · {{ list.length }} 桌</view>
-            <view class="text-[11px] text-[#9298AA] mt-0.5">{{ isCashier ? (isAllMode ? '点选桌台卡片核对后确认入箱，盲盘严密对账' : '收到钞票后由吧台确认入箱，盲盘交班严密对账') : '外场服务员无现金入箱权限，请交由吧台收银确认' }}</view>
+            <view class="text-sm font-semibold text-[#F4F6FA]">待收款 · {{ list.length }} 单</view>
+            <view class="text-[11px] text-[#9298AA] mt-0.5">{{ isCashier ? (isAllMode ? '点选桌台卡片核对后去收款或确认现金入箱' : '核对金额后去收款或确认现金入箱，盲盘严密对账') : '外场无收现权限，现金请交吧台收银确认' }}</view>
           </view>
         </view>
       </view>
 
-      <view v-if="list.length === 0" class="py-8 text-center text-xs text-[#6B7184]">当前无待收现金桌台</view>
+      <view v-if="list.length === 0" class="py-8 text-center text-xs text-[#6B7184]">当前无待收款订单</view>
 
       <!-- 0.9.11 #9 点击「全部」以图形桌台卡网格直观展示 -->
       <template v-else-if="isAllMode">
@@ -103,13 +119,17 @@ function onCancelCall(row: any) {
 
         <view v-if="picked" class="pt-2.5 border-t border-white/[0.08] space-y-2.5 shrink-0" data-qa="cash-grid-action">
           <view class="flex items-center justify-between gap-2 text-xs">
-            <text class="text-[#CFD6E6] truncate flex-1">已选 <text class="text-[#F4F6FA] font-semibold">{{ picked.name }}</text> · {{ picked.staff || '值班' }}呼叫</text>
+            <text class="text-[#CFD6E6] truncate flex-1">已选 <text class="text-[#F4F6FA] font-semibold">{{ picked.name }}</text> · {{ picked.isPrepay ? '先结待收款' : ((picked.staff || '值班') + '呼叫') }}</text>
             <view class="flex items-center gap-2.5 shrink-0">
               <text class="font-mono-num text-sm font-semibold text-[#FF8DA3]">{{ fmt(picked.amount) }}</text>
-              <text v-if="isCashier" class="text-[11px] text-[#8E93A4]" :data-qa="'cash-cancel-' + picked.key" @click="onCancelCall(picked)">撤回</text>
+              <text v-if="isCashier && !picked.isPrepay" class="text-[11px] text-[#8E93A4]" :data-qa="'cash-cancel-' + picked.key" @click="onCancelCall(picked)">撤回</text>
             </view>
           </view>
-          <view v-if="isCashier" class="grid grid-cols-3 gap-2">
+          <view v-if="picked.isPrepay" class="grid grid-cols-3 gap-2">
+            <view class="as-btn py-2.5 rounded-full btn-dark text-[11px] text-center" :data-qa="'cash-bill-' + picked.key" @click="onOpenBill(picked)">看账单</view>
+            <view class="as-btn col-span-2 py-2.5 rounded-full btn-vapor text-[11px] text-center" :data-qa="'cash-pay-' + picked.key" @click="onGoCheckout(picked)">去收款</view>
+          </view>
+          <view v-else-if="isCashier" class="grid grid-cols-3 gap-2">
             <view class="as-btn py-2.5 rounded-full btn-dark text-[11px] text-center" :data-qa="'cash-bill-' + picked.key" @click="onOpenBill(picked)">看账单</view>
             <view class="as-btn col-span-2 py-2.5 rounded-full btn-vapor text-[11px] text-center" :data-qa="'cash-confirm-' + picked.key" @click="confirmCashDrawerIn(picked.key)">收到钞票 · 确认现金入箱</view>
           </view>
@@ -125,15 +145,19 @@ function onCancelCall(row: any) {
         <view v-for="t in list" :key="t.key" class="p-3.5 rounded-2xl card-crimson space-y-3" :data-qa="'cash-row-' + t.key">
           <view class="flex items-center justify-between gap-2">
             <view class="min-w-0 flex-1">
-              <view class="text-sm font-semibold text-[#F4F6FA] truncate">{{ t.name }} · {{ t.staff || '值班' }}呼叫现金买单</view>
+              <view class="text-sm font-semibold text-[#F4F6FA] truncate">{{ t.name }} · {{ t.isPrepay ? '先结待收款订单' : ((t.staff || '值班') + '呼叫现金买单') }}</view>
               <view class="text-[10.5px] text-[#9DA4B8] mt-0.5 font-mono-num">{{ t.guests }}人 · 开台 {{ t.openedAt }}</view>
             </view>
             <view class="flex flex-col shrink-0" style="align-items:flex-end;gap:2px;">
               <view class="font-mono-num text-lg font-medium text-[#FF8DA3]">{{ fmt(t.amount) }}</view>
-              <text v-if="isCashier" class="text-[10.5px] text-[#8E93A4]" :data-qa="'cash-cancel-' + t.key" @click="onCancelCall(t)">撤回呼叫</text>
+              <text v-if="isCashier && !t.isPrepay" class="text-[10.5px] text-[#8E93A4]" :data-qa="'cash-cancel-' + t.key" @click="onCancelCall(t)">撤回呼叫</text>
             </view>
           </view>
-          <view v-if="isCashier" class="grid grid-cols-3 gap-2">
+          <view v-if="t.isPrepay" class="grid grid-cols-3 gap-2">
+            <view class="as-btn py-2.5 rounded-full btn-dark text-[11px] text-center" :data-qa="'cash-bill-' + t.key" @click="onOpenBill(t)">看账单</view>
+            <view class="as-btn col-span-2 py-2.5 rounded-full btn-vapor text-[11px] text-center" :data-qa="'cash-pay-' + t.key" @click="onGoCheckout(t)">去收款</view>
+          </view>
+          <view v-else-if="isCashier" class="grid grid-cols-3 gap-2">
             <view class="as-btn py-2.5 rounded-full btn-dark text-[11px] text-center" :data-qa="'cash-bill-' + t.key" @click="onOpenBill(t)">看账单</view>
             <view class="as-btn col-span-2 py-2.5 rounded-full btn-vapor text-[11px] text-center" :data-qa="'cash-confirm-' + t.key" @click="confirmCashDrawerIn(t.key)">收到钞票 · 确认现金入箱</view>
           </view>

@@ -981,7 +981,10 @@ public class BarMemberCouponService {
                 .eq(BarMemberCouponDO::getCouponType, couponType)
                 .eq(BarMemberCouponDO::getStatus, BarMemberCouponDO.STATUS_USED);
         long usedOnOrder = couponMapper.selectCount(perTableQ);
-        int maxPer = coupon.getMaxPerTable() == null ? 99 : coupon.getMaxPerTable();
+        // 1.0.11 #18（3A 老板拍板）：每桌限用张数实时优先读取最新模板配置，使修改模板后已发未用老券也立刻生效
+        int maxPer = (tpl != null && tpl.getMaxPerTable() != null)
+                ? tpl.getMaxPerTable()
+                : (coupon.getMaxPerTable() == null ? 99 : coupon.getMaxPerTable());
         if (usedOnOrder >= maxPer) {
             throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("本桌该类礼券已达上限（最多 " + maxPer + " 张）");
         }

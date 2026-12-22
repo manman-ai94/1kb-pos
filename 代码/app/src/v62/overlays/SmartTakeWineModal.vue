@@ -326,13 +326,12 @@ async function queryByPhone(target?: string) {
 async function queryByCard() {
   const card = cardNoInput.value.trim()
   const code = takeCodeInput.value.trim()
-  if (!card) return showToast('请输入酒卡号或柜号', true)
-  if (!code) return showToast('请输入取酒号', true)
+  if (!card) return showToast('请输入存酒订单号 / 酒卡号或柜号', true)
   loading.value = true
   queriedOnce.value = true
   try {
     if (live.on) {
-      const list = await Api.smartFindWines({ cardNo: card, takeCode: code })
+      const list = await Api.smartFindWines({ cardNo: card, takeCode: code || undefined })
       const rows = (list || []).map(mapLiveWine)
       foundWines.value = rows
       selectAutoFirst(rows)
@@ -342,18 +341,18 @@ async function queryByCard() {
         .filter((l: any) => {
           if (!l || !l.occupied) return false
           const cMatch = String(l.cardNo || '').toUpperCase() === cardUp || String(l.slot || '').toUpperCase() === cardUp
-          const tMatch = String(l.takeCode || '') === code
+          const tMatch = !code || String(l.takeCode || '') === code
           return cMatch && tMatch
         })
         .map(mapDemoLocker)
       foundWines.value = rows
       selectAutoFirst(rows)
-      if (!rows.length) showToast('酒卡号或取酒号不正确，请核对后重试', true)
+      if (!rows.length) showToast('未查到该酒卡号的在存酒水，请核对后重试', true)
     }
   } catch (e: any) {
     foundWines.value = []
     pickedKeys.value = []
-    showToast((e && e.message) || '酒卡号或取酒号不正确', true)
+    showToast((e && e.message) || '未查到对应存酒订单，请核对酒卡号或取酒码', true)
   } finally {
     loading.value = false
   }
@@ -633,12 +632,12 @@ onUnmounted(() => {
             </view>
           </view>
         </view>
-        <!-- 1.0.10 昨日-18：顶部桌台选择下拉框（切换桌台自动清空已选防串桌） -->
-        <view class="px-5 pb-2.5">
+        <!-- 1.0.10 昨日-18 + 1.0.11 #2：顶部目标桌台选择框加高放大醒目展示 -->
+        <view class="px-5 pb-3">
           <picker mode="selector" :range="tablePickerLabels" :value="tablePickerIdx" @change="onPickTargetTable">
-            <view class="px-3.5 py-2 rounded-xl bg-[#09090D] border border-white/[0.1] flex items-center justify-between text-xs" data-qa="tw-table-picker">
-              <text class="text-[#8E95A8]">目标桌台</text>
-              <text class="font-mono-num text-[#F3F4F8]">{{ activeTid || '不选桌台（核销取完）' }} ▾</text>
+            <view class="px-4 py-3 rounded-2xl bg-[#09090D] border border-white/[0.16] flex items-center justify-between" data-qa="tw-table-picker">
+              <text class="text-[13px] font-medium text-[#9DA4B8]">目标桌台</text>
+              <text class="font-mono-num text-[14px] font-semibold text-[#F4F6FA]">{{ activeTid || '不选桌台（核销取完）' }} ▾</text>
             </view>
           </picker>
         </view>
@@ -646,10 +645,10 @@ onUnmounted(() => {
 
       <scroll-view scroll-y enhanced :show-scrollbar="false" class="k63-op-body-scroll no-scrollbar">
         <view class="k63-op-body-in space-y-3">
-          <!-- 顶部方式切换：手机号+验证码 / 酒卡号+取酒号 -->
+          <!-- 顶部方式切换：手机号+验证码 / 酒卡号+取酒码 -->
           <view class="k63-tw-tabs">
             <view class="k63-tw-tab" :class="flagCls(isPhoneMode, 'k63-tw-tab-on')" data-qa="tw-tab-phone" @click="switchMode('phone')">手机号 + 验证码</view>
-            <view class="k63-tw-tab" :class="flagCls(isCardMode, 'k63-tw-tab-on')" data-qa="tw-tab-card" @click="switchMode('card')">酒卡号 + 取酒号</view>
+            <view class="k63-tw-tab" :class="flagCls(isCardMode, 'k63-tw-tab-on')" data-qa="tw-tab-card" @click="switchMode('card')">酒卡号 + 取酒码</view>
           </view>
 
           <!-- 方式一：手机号 + 6位短信验证码 -->
@@ -717,10 +716,10 @@ onUnmounted(() => {
             </view>
           </template>
 
-          <!-- 方式二：酒卡号 + 取酒号 -->
+          <!-- 方式二：酒卡号查订单 + 取酒码核验取出（1.0.11 #2） -->
           <template v-else>
             <view class="space-y-1.5">
-              <view class="text-[11px] text-[#8E93A4]">酒卡号（支持酒卡号 JKxxxxxx 或酒柜号）</view>
+              <view class="text-[11px] text-[#8E93A4]">存酒订单号 / 酒卡号（输入后点击右边查询）</view>
               <view class="k63-sms-row">
                 <input
                   :value="cardNoInput"
@@ -730,26 +729,27 @@ onUnmounted(() => {
                   class="k63-tw-in font-mono-num"
                   data-qa="tw-card-input"
                   @input="onCardInput"
+                  @confirm="queryByCard()"
                 />
+                <view class="k63-tw-qbtn" data-qa="tw-card-search" @click="queryByCard()">{{ loading ? '查询中' : '查询' }}</view>
               </view>
             </view>
             <view class="space-y-1.5">
-              <view class="text-[11px] text-[#8E93A4]">取酒号（6 位核验码）</view>
+              <view class="text-[11px] text-[#8E93A4]">取酒码（6 位核验码，输入后点下方取出）</view>
               <view class="k63-sms-row">
                 <input
                   type="number"
                   :value="takeCodeInput"
-                  placeholder="输入 6 位取酒号"
+                  placeholder="输入 6 位取酒码"
                   placeholder-style="color:#5E667A"
                   :maxlength="8"
                   class="k63-tw-in font-mono-num"
                   data-qa="tw-takecode-input"
                   @input="onTakeCodeInput"
                 />
-                <view class="k63-tw-qbtn" data-qa="tw-card-search" @click="queryByCard()">{{ loading ? '核验中' : '核验查酒' }}</view>
               </view>
             </view>
-            <view v-if="!live.on" class="text-[10px] text-[#8E93A4] font-mono-num">演示酒卡：JK884201 / 取酒号 668842（或 JK591002 / 559910）</view>
+            <view v-if="!live.on" class="text-[10px] text-[#8E93A4] font-mono-num">演示酒卡：JK884201 / 取酒码 668842（或 JK591002 / 559910）</view>
           </template>
 
           <!-- 查出的存酒列表（#11 同一酒水合并展示，直接加减选择取出数量） -->
@@ -786,7 +786,7 @@ onUnmounted(() => {
               </view>
             </view>
             <view v-else class="k63-tw-empty">
-              {{ queriedOnce ? '暂未查到匹配的在存酒水，请切换手机号或核对酒卡号' : (mode === 'phone' ? '请选择本桌手机号或输入手机号查询存酒' : '请输入酒卡号与取酒号后点击核验查酒') }}
+              {{ queriedOnce ? '暂未查到匹配的在存酒水，请切换手机号或核对酒卡号' : (mode === 'phone' ? '请选择本桌手机号或输入手机号查询存酒' : '请输入酒卡号点右侧「查询」查存酒，输入取酒码后点下方取出') }}
             </view>
           </view>
 

@@ -33,15 +33,12 @@ const title = computed(() => {
 })
 
 function onCancel() {
-  if (props.mode === 'batch_transfer') {
-    renderTableDetailSheet()
-    return
-  }
   if (props.mode === 'reserve_move' && curr.value) {
     openReservedTableSheet(curr.value.id)
     return
   }
-  openTableActionsMenu()
+  // 1.0.11 #3：转台/并台/联台/转单点击左上角返回键后直接回桌台详情，不再弹出台面调度
+  renderTableDetailSheet()
 }
 
 function onPick(targetId: string) {
@@ -62,9 +59,11 @@ function onPick(targetId: string) {
   <view v-if="curr" class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
     <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @click="onCancel()"></view>
     <view class="relative z-10 w-full sheet-up k63-td-sheet k63-td-tall p-5 pb-7 space-y-3 flex flex-col overflow-hidden">
-      <view class="flex items-center justify-between shrink-0">
-        <text class="text-sm font-semibold">{{ curr.id }} · {{ title }}</text>
-        <view class="w-8 h-8 rounded-full btn-dark text-xs flex items-center justify-center" @click="onCancel()">✕</view>
+      <view class="k63-op-head shrink-0">
+        <view class="k63-op-head-l">
+          <view class="k63-op-back" data-qa="target-table-back" @click="onCancel()">‹</view>
+          <text class="text-sm font-semibold truncate">{{ curr.id }} · {{ title }}</text>
+        </view>
       </view>
       <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:0;min-height:0;">
         <view class="grid grid-cols-3 gap-2">

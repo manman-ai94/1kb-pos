@@ -20,8 +20,8 @@ import { quickBottleCheckInFromTable, openLockerCardModal } from '../logic/locke
 import { openMemberSheet } from '../logic/member63'
 import { startOrdering } from '../logic/ordering'
 import { startCheckout } from '../logic/checkout'
-import { live as liveOn, live, openCustomerNote, loadQrDue, cancelSwapDiffItem, reviewApprovalCenter, loadOrderDetailExtra } from '../live'
-import { checkPrepayCancel } from '@/api/bar'
+import { live as liveOn, live, openCustomerNote, loadQrDue, cancelSwapDiffItem, reviewApprovalCenter, loadOrderDetailExtra, refreshTables } from '../live'
+import { checkPrepayCancel, waiveMinSpend } from '@/api/bar'
 import { me } from '@/utils/session'
 import { openStaffQrPaySheet, openPendingCashSheet, canCash } from '../logic/tables63'
 
@@ -1051,6 +1051,43 @@ function doTakeWine() {
   openOverlay('SmartTakeWineModal', { tid: t.value.id })
 }
 
+// 1.0.11 #4：点击桌台详情右上角低消状态可一键取消/恢复低消（真数据走 waiveMinSpend，权限由后端兜底）
+function onTapMinSpend() {
+  if (!t.value || !sb.value) return
+  if (!(Number(t.value.minSpend) > 0)) {
+    return showToast('本桌当前无低消限制')
+  }
+  const alreadyWaived = !!sb.value._minWaived
+  if (!liveOn.on) {
+    sb.value._minWaived = !alreadyWaived
+    showToast(alreadyWaived ? '演示模式：已恢复本桌低消' : '演示模式：已取消本桌低消')
+    return
+  }
+  const oid = Number(sb.value._orderId || 0)
+  if (!oid) return
+  uni.showModal({
+    title: alreadyWaived ? '恢复本桌低消' : '取消本桌低消',
+    content: alreadyWaived
+      ? `确认恢复 ${t.value.id} 的低消要求（${fmt(t.value.minSpend)}）？`
+      : `确认取消 ${t.value.id} 的低消要求（${fmt(t.value.minSpend)}），不再收取低消补差？`,
+    confirmText: alreadyWaived ? '确认恢复' : '取消低消',
+    confirmColor: '#C4253D',
+    success: async (res) => {
+      if (!res.confirm || live.busy) return
+      live.busy = true
+      try {
+        await waiveMinSpend(oid, !alreadyWaived)
+        await refreshTables().catch(() => {})
+        showToast(alreadyWaived ? '已恢复本桌低消' : '已取消本桌低消')
+      } catch (e: any) {
+        showToast((e && (e.msg || e.message)) || '操作低消失败', true)
+      } finally {
+        live.busy = false
+      }
+    },
+  })
+}
+
 const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffList || [])])
 </script>
 
@@ -1145,10 +1182,10 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
               <text>{{ activeExtraTurnIdx >= 0 ? '翻台#' + (turnedBills.length - 4 - activeExtraTurnIdx) : '更多(' + extraTurnedBills.length + ')' }} {{ turnMoreOpen ? '▴' : '▾' }}</text>
             </view>
           </view>
-          <text class="k63-td-meta font-mono-num truncate" @click="liveOn.on && openCustomerNote(t.id)">{{ t.vipHint ? t.vipHint.split(' · ')[0] + ' · ' : '' }}{{ t.minSpend > 0 ? (minGap > 0 ? '低消差' + fmt(minGap) : '低消已达') : '无低消' }}</text>
+          <text class="k63-td-meta font-mono-num truncate" data-qa="td-min-waive" @click="onTapMinSpend()">{{ t.vipHint ? t.vipHint.split(' · ')[0] + ' · ' : '' }}{{ t.minSpend > 0 ? (sb._minWaived ? '已免低消' : (minGap > 0 ? '低消差' + fmt(minGap) + ' · 免' : '取消低消')) : '无低消' }}</text>
         </view>
         <view v-else-if="!activeTurnBill" class="k63-td-sub-row">
-          <text class="k63-td-meta font-mono-num truncate">{{ t.staff || '未认领' }} · {{ t.minSpend > 0 ? (minGap > 0 ? '低消差 ' + fmt(minGap) : '低消已达') : '无低消' }}{{ t.openedAt ? ' · ' + t.openedAt + '开' : '' }}</text>
+          <text class="k63-td-meta font-mono-num truncate" data-qa="td-min-waive" @click="onTapMinSpend()">{{ t.staff || '未认领' }} · {{ t.minSpend > 0 ? (sb._minWaived ? '已免低消' : (minGap > 0 ? '低消差 ' + fmt(minGap) + ' · 免' : '取消低消')) : '无低消' }}{{ t.openedAt ? ' · ' + t.openedAt + '开' : '' }}</text>
           <text v-if="t.vipHint" class="k63-td-vip-inline truncate" @click="liveOn.on && openCustomerNote(t.id)">{{ t.vipHint.split(' · ')[0] }}</text>
         </view>
         <!-- 0.9.11 #7 多于 4 条翻台历史时点开展开选择列表（置于 v-if/v-else-if 链外防打断配对） -->

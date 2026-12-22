@@ -84,10 +84,18 @@ function send(method: Method, path: string, data: any, withAuth: boolean, gen?: 
       inflight++
       try {
         const header: Record<string, string> = { 'Content-Type': 'application/json', ...(withAuth ? authHeader() : {}) }
+        let cleanData = data
+        // 1.0.11 #14：微信小程序 GET 请求会直接把值为 undefined/null 的字段拼成 ?staffId=undefined 导致后端参数解析 400，统一过滤
+        if (method === 'GET' && data && typeof data === 'object' && !Array.isArray(data)) {
+          cleanData = {}
+          Object.keys(data).forEach((k) => {
+            if (data[k] !== undefined && data[k] !== null) cleanData[k] = data[k]
+          })
+        }
         uni.request({
           url: API_BASE + path,
           method,
-          data,
+          data: cleanData,
           header,
           timeout: 15000,
           success: (res) => resolve(res.data),

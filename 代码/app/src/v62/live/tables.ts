@@ -357,6 +357,7 @@ export async function refreshTables(): Promise<void> {
         _tail: o.customerTail || '',
         _minSpend: yuan(o.minSpend),
         _minDiff: Math.max(0, yuan(o.minDiff || 0)),
+        _minWaived: !!(o as any).minWaived,
         _paidNet: Math.max(0, yuan(o.paid || 0)),
         _remark: orderRemark,
         partialPaid: Math.max(0, yuan(o.paid - markedPaid(h.d) - (o.depositAmount || 0))),

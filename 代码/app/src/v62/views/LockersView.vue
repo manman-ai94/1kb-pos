@@ -233,7 +233,12 @@ function detailSummary(bottles: Api.Wine[]) {
   const cardNo = uniqText(bottles.map((b) => b.cardNo), '—')
   const waiterName = uniqText(bottles.map((b) => b.storedByName), '—')
   const storedAt = first ? fmtFullDateTime(first.storedAt) : '—'
-  const expireAt = uniqText(bottles.map((b) => b.expireAt), '—')
+  // 1.0.11 #1：到期时间以该订单最长到期酒水为准
+  const expireAt = bottles
+    .map((b) => String(b.expireAt || '').trim())
+    .filter(Boolean)
+    .sort()
+    .slice(-1)[0] || '—'
   const reviewerName = uniqText(bottles.map((b) => b.reviewerName), '免审直入')
   return { tableNo, marketingName, customerName, phoneDisplay, cardNo, waiterName, storedAt, expireAt, reviewerName }
 }
@@ -285,24 +290,28 @@ const displayedWines = computed<Api.Wine[]>(() => {
   })
 })
 
-// 按存酒单分组（#7b：从最近到过去）
+// 按存酒单分组（#7b + 1.0.11 #1：一个存酒订单一个存酒订单号，到期时间取该订单最长到期酒水）
 const orderGroups = computed(() => {
-  const map: Record<string, { key: string; customerName: string; phoneTail: string; tableNo: string; storedDate: string; storedAt: number; bottles: Api.Wine[] }> = {}
+  const map: Record<string, { key: string; cardNo: string; customerName: string; phoneTail: string; tableNo: string; storedDate: string; storedAt: number; maxExpireAt: string; bottles: Api.Wine[] }> = {}
   const order: string[] = []
   displayedWines.value.forEach((w) => {
     const k = String(w.orderKey || ('W' + w.id))
     if (!map[k]) {
       map[k] = {
         key: k,
+        cardNo: w.cardNo || '',
         customerName: w.customerName || '客人',
         phoneTail: w.phoneTail || '',
         tableNo: w.tableNo || '',
         storedDate: w.storedDate || fmtDateTime(w.storedAt),
         storedAt: Number(w.storedAt || 0),
+        maxExpireAt: w.expireAt || '',
         bottles: [],
       }
       order.push(k)
     }
+    if (!map[k].cardNo && w.cardNo) map[k].cardNo = w.cardNo
+    if (w.expireAt && (!map[k].maxExpireAt || w.expireAt > map[k].maxExpireAt)) map[k].maxExpireAt = w.expireAt
     map[k].bottles.push(w)
   })
   return order.map((k) => map[k]).sort((a, b) => b.storedAt - a.storedAt)
@@ -562,9 +571,65 @@ function mergeWineRows(bottles: Api.Wine[]): MergedWineRow[] {
     row.ids.push(b.id)
     row.bottles.push(b)
     if (Number(b.daysLeft || 0) < row.daysLeft) row.daysLeft = Number(b.daysLeft || 0)
-    if (b.expireAt && (!row.expireAt || b.expireAt < row.expireAt)) row.expireAt = b.expireAt
+    if (b.expireAt && (!row.expireAt || b.expireAt > row.expireAt)) row.expireAt = b.expireAt
   })
   return keys.map((k) => map[k])
+}
+
+// 1.0.11 #12：存酒管理「酒水」里按人员合并展示（整/余分离、到期时间显示最长那个）
+interface MergedWineGuestRow {
+  key: string
+  customerName: string
+  phoneTail: string
+  remain: number
+  count: number
+  ids: number[]
+  bottles: Api.Wine[]
+  storedDate: string
+  expireAt: string
+  expired: boolean
+}
+function mergeWineByGuest(bottles: Api.Wine[]): MergedWineGuestRow[] {
+  const map: Record<string, MergedWineGuestRow> = {}
+  const keys: string[] = []
+  bottles.forEach((b) => {
+    const rv = Number(b.remain || 0)
+    const remainKey = rv >= 100 ? 100 : rv
+    const k = `${b.customerPhone || b.phoneTail || ''}::${b.customerName || ''}::${remainKey}::${b.expired ? 1 : 0}`
+    if (!map[k]) {
+      map[k] = {
+        key: k,
+        customerName: b.customerName || '客人',
+        phoneTail: b.phoneTail || '',
+        remain: remainKey,
+        count: 0,
+        ids: [],
+        bottles: [],
+        storedDate: b.storedDate || fmtDateTime(b.storedAt),
+        expireAt: b.expireAt || '',
+        expired: !!b.expired,
+      }
+      keys.push(k)
+    }
+    const row = map[k]
+    row.count += 1
+    row.ids.push(b.id)
+    row.bottles.push(b)
+    if (b.expireAt && (!row.expireAt || b.expireAt > row.expireAt)) row.expireAt = b.expireAt
+  })
+  return keys.map((k) => map[k])
+}
+function isMergedGuestSelected(row: MergedWineGuestRow): boolean {
+  return row.ids.length > 0 && row.ids.every((id) => !!selectedIds.value[id])
+}
+function toggleSelectMergedGuest(row: MergedWineGuestRow) {
+  const next = { ...selectedIds.value }
+  const allOn = isMergedGuestSelected(row)
+  row.ids.forEach((id) => {
+    if (allOn) delete next[id]
+    else next[id] = true
+  })
+  selectedIds.value = next
 }
 
 function isMergedSelected(row: MergedWineRow): boolean {
@@ -600,8 +665,9 @@ const mergedDetailRows = computed(() => {
   return keys.map((k) => map[k])
 })
 
-// 1.0.10 今日-9 + Helium P2-6：库存左栏分类筛选（分类变化时自动回退「全部」防空高亮）
+// 1.0.10 今日-9 + 1.0.11 #13：库存左栏分类筛选 + 右侧商品输入搜索
 const stockCat = ref<string>('全部')
+const stockQuery = ref<string>('')
 const stockCats = computed<string[]>(() => {
   const items = (stockStats.value && stockStats.value.items) || []
   const set: string[] = []
@@ -616,8 +682,12 @@ watch(stockCats, (cats) => {
 })
 const filteredStockItems = computed<Api.WineStockRow[]>(() => {
   const items = (stockStats.value && stockStats.value.items) || []
-  if (stockCat.value === '全部') return items
-  return items.filter((it) => String(it.categoryName || '其他') === stockCat.value)
+  const kw = stockQuery.value.trim().toLowerCase()
+  return items.filter((it) => {
+    if (stockCat.value !== '全部' && String(it.categoryName || '其他') !== stockCat.value) return false
+    if (kw && !String(it.productName || '').toLowerCase().includes(kw)) return false
+    return true
+  })
 })
 
 function toggleSelectBottle(id: number) {
@@ -983,7 +1053,9 @@ onMounted(() => {
                     <text class="text-[11px] text-[#9DA4B8] font-mono-num">尾号 {{ og.phoneTail }}</text>
                     <text v-if="og.tableNo" class="lk-badge-silver font-mono-num">{{ og.tableNo }}</text>
                   </view>
-                  <view class="text-[10px] text-[#7D8498] font-mono-num mt-0.5">存入 {{ og.storedDate }} · 共 {{ og.bottles.length }} 支</view>
+                  <view class="text-[10px] text-[#7D8498] font-mono-num mt-0.5">
+                    {{ og.cardNo ? ('订单号 ' + og.cardNo + ' · ') : '' }}存入 {{ og.storedDate }} · 共 {{ og.bottles.length }} 支{{ og.maxExpireAt ? (' · 到期 ' + og.maxExpireAt) : '' }}
+                  </view>
                 </view>
                 <text class="text-[10.5px] text-[#8E95A8] shrink-0">详情 ›</text>
               </view>
@@ -1003,7 +1075,7 @@ onMounted(() => {
                       <text class="lk-badge-remain font-mono-num">{{ remainLabel(mr.remain) }}{{ mr.count > 1 ? (' ×' + mr.count) : '' }}</text>
                     </view>
                     <view class="text-[10px] text-[#8E95A8] font-mono-num mt-0.5">
-                      {{ mr.cardNo ? ('卡号 ' + mr.cardNo + ' · ') : '' }}{{ mr.locker ? ('格口 ' + mr.locker + ' · ') : '' }}{{ mr.inUseTableNo ? ('在 ' + mr.inUseTableNo + ' 饮用') : (mr.expired ? '已过期' : ('到期 ' + mr.expireAt)) }}
+                      {{ mr.locker ? ('格口 ' + mr.locker + ' · ') : '' }}{{ mr.inUseTableNo ? ('在 ' + mr.inUseTableNo + ' 饮用') : (mr.expired ? '已过期' : ('到期 ' + mr.expireAt)) }}
                     </view>
                   </view>
                 </view>
@@ -1081,21 +1153,21 @@ onMounted(() => {
               <view v-if="expandedWine === wg.productName" class="px-3.5 pb-3 pt-2 border-t border-white/[0.06] space-y-2">
                 <view class="space-y-1.5">
                   <view
-                    v-for="b in wg.bottles"
-                    :key="b.id"
+                    v-for="gr in mergeWineByGuest(wg.bottles)"
+                    :key="gr.key"
                     class="lk-bottle-row"
-                    :class="selectedIds[b.id] ? 'lk-bottle-row-on' : ''"
-                    @click.stop="toggleSelectBottle(b.id)"
+                    :class="isMergedGuestSelected(gr) ? 'lk-bottle-row-on' : ''"
+                    @click.stop="toggleSelectMergedGuest(gr)"
                   >
-                    <view class="lk-chk" :class="selectedIds[b.id] ? 'lk-chk-on' : ''">{{ selectedIds[b.id] ? '✓' : '' }}</view>
+                    <view class="lk-chk" :class="isMergedGuestSelected(gr) ? 'lk-chk-on' : ''">{{ isMergedGuestSelected(gr) ? '✓' : '' }}</view>
                     <view class="min-w-0 flex-1">
                       <view class="flex items-center gap-1.5">
-                        <text class="text-xs font-medium text-[#F4F6FA] truncate">{{ b.customerName }}</text>
-                        <text class="text-[10.5px] text-[#9DA4B8] font-mono-num">尾号 {{ b.phoneTail }}</text>
-                        <text class="lk-badge-remain font-mono-num">{{ remainLabel(b.remain) }}</text>
+                        <text class="text-xs font-medium text-[#F4F6FA] truncate">{{ gr.customerName }}</text>
+                        <text class="text-[10.5px] text-[#9DA4B8] font-mono-num">尾号 {{ gr.phoneTail }}</text>
+                        <text class="lk-badge-remain font-mono-num">{{ remainLabel(gr.remain) }}{{ gr.count > 1 ? (' ×' + gr.count) : '' }}</text>
                       </view>
                       <view class="text-[10px] text-[#8E95A8] font-mono-num mt-0.5">
-                        {{ b.cardNo ? ('卡号 ' + b.cardNo + ' · ') : '' }}存入 {{ b.storedDate || fmtDateTime(b.storedAt) }} · 到期 {{ b.expireAt }}
+                        存入 {{ gr.storedDate }} · {{ gr.expired ? '已过期' : ('最长到期 ' + gr.expireAt) }}
                       </view>
                     </view>
                   </view>
@@ -1130,9 +1202,13 @@ onMounted(() => {
                   @click="stockCat = cn"
                 >{{ cn }}</view>
               </view>
-              <!-- 右列单品库存卡 -->
+              <!-- 右列单品库存卡（1.0.11 #13 支持输入查找商品） -->
               <view class="flex-1 min-w-0 space-y-2.5">
-                <view v-if="!filteredStockItems.length" class="py-8 text-center text-xs text-[#7D8498]">该分类暂无存酒记录</view>
+                <view class="flex items-center gap-1.5">
+                  <input :value="stockQuery" class="lk-finp flex-1" placeholder="输入酒水名称查找..." placeholder-style="color:#6E7588;" data-qa="wine-stock-search" @input="stockQuery = val($event)" />
+                  <view v-if="stockQuery" class="lk-chip shrink-0" @click="stockQuery = ''">清空</view>
+                </view>
+                <view v-if="!filteredStockItems.length" class="py-8 text-center text-xs text-[#7D8498]">暂无匹配的存酒商品</view>
                 <view v-for="row in filteredStockItems" :key="row.productName" class="p-3 rounded-2xl card-metal space-y-2" :data-qa="'wine-stock-row-' + row.productName">
                   <view class="flex items-center justify-between gap-2">
                     <text class="text-[13px] font-semibold text-[#F4F6FA] truncate">{{ row.productName }}</text>
@@ -1235,7 +1311,7 @@ onMounted(() => {
               <view class="lk-kv-row"><text class="lk-kv-k">营销姓名</text><text class="lk-kv-v">{{ detailSummary(cardDetailModal.bottles).marketingName }}</text></view>
               <view class="lk-kv-row"><text class="lk-kv-k">客人姓名</text><text class="lk-kv-v">{{ detailSummary(cardDetailModal.bottles).customerName }}</text></view>
               <view class="lk-kv-row"><text class="lk-kv-k">客人手机号</text><text class="lk-kv-v font-mono-num">{{ detailSummary(cardDetailModal.bottles).phoneDisplay }}</text></view>
-              <view class="lk-kv-row"><text class="lk-kv-k">酒卡号</text><text class="lk-kv-v font-mono-num">{{ detailSummary(cardDetailModal.bottles).cardNo }}</text></view>
+              <view class="lk-kv-row"><text class="lk-kv-k">存酒订单号</text><text class="lk-kv-v font-mono-num">{{ detailSummary(cardDetailModal.bottles).cardNo }}</text></view>
               <view class="lk-kv-row"><text class="lk-kv-k">服务员</text><text class="lk-kv-v">{{ detailSummary(cardDetailModal.bottles).waiterName }}</text></view>
               <view class="lk-kv-row"><text class="lk-kv-k">具体存入时间</text><text class="lk-kv-v font-mono-num">{{ detailSummary(cardDetailModal.bottles).storedAt }}</text></view>
               <view class="lk-kv-row"><text class="lk-kv-k">到期时间</text><text class="lk-kv-v font-mono-num">{{ detailSummary(cardDetailModal.bottles).expireAt }}</text></view>
@@ -1249,7 +1325,7 @@ onMounted(() => {
                   <text class="lk-badge-remain font-mono-num">{{ remainLabel(mr.remain) }}{{ mr.count > 1 ? (' ×' + mr.count) : '' }}</text>
                 </view>
                 <view class="text-[10px] text-[#8E95A8] font-mono-num">
-                  {{ mr.cardNo ? ('卡号 ' + mr.cardNo + ' · ') : '' }}{{ mr.locker ? ('格口 ' + mr.locker + ' · ') : '' }}到期 {{ mr.expireAt }}
+                  {{ mr.locker ? ('格口 ' + mr.locker + ' · ') : '' }}到期 {{ mr.expireAt }}
                 </view>
               </view>
             </view>

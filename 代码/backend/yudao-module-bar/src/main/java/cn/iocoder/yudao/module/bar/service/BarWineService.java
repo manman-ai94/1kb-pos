@@ -2123,19 +2123,18 @@ public class BarWineService implements BarVoidCheckHook {
     }
 
     /**
-     * 按「酒卡号 + 取酒号」精准查询在存酒（P0-5：拒空 take_code；P1-14：连续错 5 次锁定防穷举）。
+     * 按「酒卡号 + 取酒码」精准查询在存酒（1.0.11 #2：支持仅输酒卡号查询存酒订单预览，绝不泄露取酒码与明文号，实际取出时 smartTake 仍强验取酒码与 5 次错码锁）。
      */
     public List<BarWineDO> smartFindByCard(String cardNo, String takeCode) {
         String card = StrUtil.trim(cardNo);
         String code = StrUtil.trim(takeCode);
-        if (StrUtil.isBlank(card) || StrUtil.isBlank(code)) {
+        if (StrUtil.isBlank(card)) {
             throw exception(WINE_CARD_CODE_INVALID);
         }
         boolean owner = permService.current().isOwner();
         // 先找所有在存且酒卡号或柜号匹配的候选瓶
         List<BarWineDO> stored = wineMapper.selectList(new LambdaQueryWrapperX<BarWineDO>()
                 .eq(BarWineDO::getStatus, BarWineDO.STATUS_STORED)
-                .isNotNull(BarWineDO::getTakeCode)
                 .orderByAsc(BarWineDO::getExpireAt).orderByAsc(BarWineDO::getId));
         List<BarWineDO> byCard = stored.stream().filter(w ->
                 (w.getCardNo() != null && w.getCardNo().equalsIgnoreCase(card))
@@ -2143,6 +2142,9 @@ public class BarWineService implements BarVoidCheckHook {
         ).toList();
         if (byCard.isEmpty()) {
             throw exception(WINE_CARD_CODE_INVALID);
+        }
+        if (StrUtil.isBlank(code)) {
+            return byCard;
         }
         if (!owner && byCard.stream().allMatch(w -> nz(w.getCardMiss()) >= PHONE_MISS_MAX)) {
             throw exception(WINE_CARD_LOCKED);

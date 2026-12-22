@@ -32,7 +32,6 @@ export function selectTableStatus(st) {
 
 export function selectTableArea(area) {
   state.areaFilter = area;
-  state.statusFilter = 'all';
 }
 
 // 开台时长短写：真数据按后端开台时间戳实时算，离线演示版按 23:18 基准算（Outfit 等宽数字极紧凑，零碰撞）
@@ -240,11 +239,52 @@ export function cashCallTables() {
   return state.tables.filter(t => t.cashCall && ['precheck', 'occupied'].includes(t.status) && tableUnpaidSpend(t) > 0);
 }
 
-// 待收现金面板和桌台页那一条红条上的每一行。演示数据下照母本按桌算（一桌一行、金额是这桌没付的）；
-// 真数据下一行是一张单（搭了台的各算各的），金额是后端算的该收多少（含低消补差），确认入箱也按这一行来
+// 待收款面板和桌台页顶部横滑条上的每一行：
+// 1.0.11 #19 合并「呼叫吧台待收现金（KIND_CASH）」与「有权限直接下单的先结待收款（prepayPending）订单」
 export function cashCallRows() {
-  if (live.on) return (state.cashCalls || []).map(c => ({ key: c.key, orderId: c.orderId, tid: c.tid, sub: c.sub || 0, name: c.tid + ' 桌' + (c.sub ? ' · 搭台 #' + c.sub : ''), staff: c.by, guests: c.guests, openedAt: c.openedAt, calledAt: c.calledAt || '', amount: c.amount }));
-  return cashCallTables().map(t => ({ key: t.id, tid: t.id, sub: 0, name: t.id + ' 桌', staff: t.staff, guests: t.guests, openedAt: t.openedAt, calledAt: '', amount: tableUnpaidSpend(t) }));
+  if (live.on) {
+    const rows: any[] = (state.cashCalls || []).map((c: any) => ({
+      key: c.key,
+      isPrepay: false,
+      orderId: c.orderId,
+      tid: c.tid,
+      sub: c.sub || 0,
+      name: c.tid + ' 桌' + (c.sub ? ' · 搭台 #' + c.sub : ''),
+      staff: c.by,
+      guests: c.guests,
+      openedAt: c.openedAt,
+      calledAt: c.calledAt || '',
+      amount: c.amount,
+    }));
+    const seenOrders = new Set(rows.map((r) => Number(r.orderId || 0)).filter((n) => n > 0));
+    ;(state.tables || []).forEach((t: any) => {
+      if (!t || !Array.isArray(t.subBills) || ['empty', 'reserved', 'pending_clear', 'sharing'].includes(t.status)) return;
+      t.subBills.forEach((sb: any, sbIdx: number) => {
+        const oid = Number((sb && sb._orderId) || 0);
+        if (!oid || seenOrders.has(oid)) return;
+        const prepItems = (sb.items || []).filter((i: any) => i && i._prepayPending && !i.voided && !i.paidOnline && !i.gifted);
+        if (!prepItems.length) return;
+        const amt = Math.round(prepItems.reduce((s: number, i: any) => s + (Number(i.price) || 0) * Math.max(1, Number(i.qty) || 1), 0) * 100) / 100;
+        if (amt <= 0) return;
+        seenOrders.add(oid);
+        rows.push({
+          key: 'pp_' + oid,
+          isPrepay: true,
+          orderId: oid,
+          tid: t.id,
+          sub: sbIdx > 0 ? sbIdx : 0,
+          name: t.id + ' 桌' + (sbIdx > 0 ? ' · 搭台 #' + sbIdx : ''),
+          staff: t.staff || '值班',
+          guests: t.guests || 2,
+          openedAt: t.openedAt || '',
+          calledAt: '待收款',
+          amount: amt,
+        });
+      });
+    });
+    return rows;
+  }
+  return cashCallTables().map(t => ({ key: t.id, isPrepay: false, tid: t.id, sub: 0, name: t.id + ' 桌', staff: t.staff, guests: t.guests, openedAt: t.openedAt, calledAt: '', amount: tableUnpaidSpend(t) }));
 }
 
 // 现在这个人能不能经手现金。母本里是 state.role === 'boss'（老板 / 吧台收银）；
@@ -325,10 +365,10 @@ export function cancelCashCall(key) {
   showToast('已撤回该条待收现金呼叫');
 }
 
-// 0.9.3 #9 桌台页上方待收现金横滑卡点一下：能经手现金的直接弹出这一条去确认收现；不能的只提示
+// 0.9.3 #9 & 1.0.11 #19 桌台页上方待收款横滑卡点一下：待收款单与现金呼叫统一弹出「待收款」抽屉处理
 export function tapCashCallCard(row) {
   if (!row) return;
-  if (!canCash()) { showToast(`${row.tid} 待吧台收现金 ${fmt(row.amount)}（你没有收现金权限）`, true); return; }
+  if (!row.isPrepay && !canCash()) { showToast(`${row.tid} 待吧台收款 ${fmt(row.amount)}（你没有收现金权限）`, true); return; }
   openPendingCashSheet(row.key);
 }
 

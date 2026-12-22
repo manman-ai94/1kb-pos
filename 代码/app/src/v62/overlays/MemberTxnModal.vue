@@ -139,16 +139,16 @@ async function doQuery() {
   const seq = ++querySeq
   loading.value = true
   try {
-    const list = await Api.queryMemberTxns({
-      startDate: startDate.value || undefined,
-      endDate: endDate.value || undefined,
-      customerName: customerName.value.trim() || undefined,
-      phone: phone.value.trim() || undefined,
-      tableNo: tableNo.value || undefined,
-      staffId: staffId.value > 0 ? staffId.value : undefined,
-      waiterName: waiterName.value.trim() || undefined,
-      productName: productName.value.trim() || undefined,
-    })
+    const params: Record<string, any> = {}
+    if (startDate.value) params.startDate = startDate.value
+    if (endDate.value) params.endDate = endDate.value
+    if (customerName.value.trim()) params.customerName = customerName.value.trim()
+    if (phone.value.trim()) params.phone = phone.value.trim()
+    if (tableNo.value) params.tableNo = tableNo.value
+    if (staffId.value > 0) params.staffId = staffId.value
+    if (waiterName.value.trim()) params.waiterName = waiterName.value.trim()
+    if (productName.value.trim()) params.productName = productName.value.trim()
+    const list = await Api.queryMemberTxns(params)
     if (seq !== querySeq) return
     rows.value = Array.isArray(list) ? list : []
   } catch (e: any) {

@@ -162,9 +162,9 @@ const topEv = computed(() => (state.liveEvents || []).find((e: any) => e.kind !=
       <view class="flex items-center justify-between text-[11px] mb-1.5">
         <view class="flex items-center gap-1.5 min-w-0">
           <view class="w-1.5 h-1.5 rounded-full shrink-0 bg-[#C4253D]"></view>
-          <text class="text-[#F3F4F8] truncate">待收现金 · {{ cashCallList.length }} 单</text>
+          <text class="text-[#F3F4F8] truncate">待收款 · {{ cashCallList.length }} 单</text>
         </view>
-        <text class="text-[#8E93A4] shrink-0" data-qa="tables-cash-all" @click="openPendingCashSheet()">{{ canCash() ? '全部 ›' : '待吧台收 ›' }}</text>
+        <text class="text-[#8E93A4] shrink-0" data-qa="tables-cash-all" @click="openPendingCashSheet()">{{ canCash() ? '全部 ›' : '待收款 ›' }}</text>
       </view>
       <scroll-view scroll-x enhanced :show-scrollbar="false" class="k63-cash-scroll no-scrollbar">
         <view class="k63-cash-track">
