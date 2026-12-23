@@ -36,7 +36,7 @@ export interface WbFeatureDef {
 export const WB_ICON_PATH = (name: string): string => `/static/wb-icons/${name}.png`
 
 export const WB_GROUPS: WbGroupDef[] = [
-  { id: 'goods', name: '商品', icon: 'goods', summary: '商品 · 套餐 · 做法 · 估清' },
+  { id: 'goods', name: '商品', icon: 'goods', summary: '商品 · 套餐 · 做法 · 估清 · 时段品' },
   { id: 'member', name: '会员', icon: 'member_card', summary: '列表 · 办卡 · 充值 · 发券' },
   { id: 'mkt', name: '营销', icon: 'voucher', summary: '礼券 · 折扣 · 拼桌 · 抽奖' },
   { id: 'wine', name: '存酒', icon: 'wine_mgr', summary: '存酒 · 取酒 · 审核 · 存酒库' },
@@ -47,11 +47,12 @@ export const WB_GROUPS: WbGroupDef[] = [
 ]
 
 export const WB_FEATURES: WbFeatureDef[] = [
-  // 商品 (4)
+  // 商品 (5)
   { id: 'goods', group: 'goods', name: '商品', desc: '酒水上下架、标价与分类管理', icon: 'goods', live: true, staff: false, needShopAdmin: true },
   { id: 'combo', group: 'goods', name: '商品套餐', desc: '店内酒水组合套餐与打包定价', icon: 'combo', live: false, staff: false },
   { id: 'recipe', group: 'goods', name: '做法管理', desc: '加冰、甜度、加料加价与关联商品', icon: 'recipe', live: true, staff: false, needShopAdmin: true },
   { id: 'soldout', group: 'goods', name: '商品估清', desc: '缺货酒水估清、限量防超卖与时段品', icon: 'soldout', live: true, staff: true },
+  { id: 'time_window', group: 'goods', name: '时段品', desc: '按可售时段批量配置商品与分类自动售卖', icon: 'soldout', live: true, staff: false, needShopAdmin: true },
   // 会员 (6)
   { id: 'member_list', group: 'member', name: '会员列表', desc: '查看全部会员资料、余额与消费', icon: 'member_list', live: true, staff: true, needMemberModule: true },
   { id: 'member_add', group: 'member', name: '会员储值', desc: '现场帮客人办卡开户或储值充值', icon: 'member_add', live: true, staff: true, needMemberModule: true },
@@ -181,6 +182,9 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
       return 'handled'
     case 'soldout':
       openShopScreen('soldout')
+      return 'handled'
+    case 'time_window':
+      openShopScreen('time_window')
       return 'handled'
     case 'member_list':
       if (live.on) openShopScreen('members', { tab: 'list' })

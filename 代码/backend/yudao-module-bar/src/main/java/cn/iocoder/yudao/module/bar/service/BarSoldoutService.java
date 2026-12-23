@@ -4,17 +4,21 @@ import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONUtil;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarCategoryDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderItemDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarProductDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarProductSkuDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarSkuSoldoutDO;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarSkuSoldoutDO.TimeWindow;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarSoldoutLogDO;
+import cn.iocoder.yudao.module.bar.dal.dataobject.BarTimeWindowRuleDO;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarCategoryMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarOrderItemMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarProductMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarProductSkuMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarSkuSoldoutMapper;
 import cn.iocoder.yudao.module.bar.dal.mysql.BarSoldoutLogMapper;
+import cn.iocoder.yudao.module.bar.dal.mysql.BarTimeWindowRuleMapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import jakarta.annotation.Resource;
 import lombok.AllArgsConstructor;
@@ -62,6 +66,10 @@ public class BarSoldoutService {
     private BarSkuSoldoutMapper soldoutMapper;
     @Resource
     private BarSoldoutLogMapper soldoutLogMapper;
+    @Resource
+    private BarTimeWindowRuleMapper timeWindowRuleMapper;
+    @Resource
+    private BarCategoryMapper categoryMapper;
     @Resource
     private BarProductMapper productMapper;
     @Resource
@@ -153,17 +161,34 @@ public class BarSoldoutService {
 
     /** 纯计算单个 SKU 当前有效估清态（兼容无记录的老商品与跨日自动失效） */
     public static EffectiveState effectiveState(BarSkuSoldoutDO row, boolean legacySoldOut, LocalDate today, LocalTime nowTime) {
+        return effectiveState(row, legacySoldOut, today, nowTime, List.of());
+    }
+
+    /** 纯计算单个 SKU 当前有效估清态（合并 SKU 专属时段与 1.0.12 时段品规则：SKU 自配优先，否则继承匹配的分类/商品时段规则） */
+    public static EffectiveState effectiveState(BarSkuSoldoutDO row, boolean legacySoldOut, LocalDate today, LocalTime nowTime,
+                                                List<TimeWindow> ruleWindows) {
+        int skuWm = (row == null || row.getWindowMode() == null) ? BarSkuSoldoutDO.WINDOW_OFF : row.getWindowMode();
+        List<TimeWindow> skuWins = skuWm == BarSkuSoldoutDO.WINDOW_ALLOW_ONLY && row != null ? row.parseWindows() : List.of();
+        List<TimeWindow> wins = !skuWins.isEmpty() ? skuWins : (ruleWindows != null ? ruleWindows : List.of());
+        int wm = !wins.isEmpty() ? BarSkuSoldoutDO.WINDOW_ALLOW_ONLY : BarSkuSoldoutDO.WINDOW_OFF;
+        String winText = wins.isEmpty() ? null : formatWindowsText(wins);
+        boolean inWindow = wins.isEmpty() || isInWindows(wins, nowTime);
+
         if (row == null) {
             if (legacySoldOut) {
                 return new EffectiveState(BarSkuSoldoutDO.MODE_MANUAL, null, null,
-                        BarSkuSoldoutDO.WINDOW_OFF, List.of(), null, true, REASON_MANUAL);
+                        wm, wins, winText, true, REASON_MANUAL);
+            }
+            if (wm == BarSkuSoldoutDO.WINDOW_ALLOW_ONLY && !inWindow) {
+                return new EffectiveState(BarSkuSoldoutDO.MODE_NORMAL, null, null,
+                        wm, wins, winText, true, REASON_WINDOW);
+            }
+            if (wm == BarSkuSoldoutDO.WINDOW_ALLOW_ONLY) {
+                return new EffectiveState(BarSkuSoldoutDO.MODE_NORMAL, null, null,
+                        wm, wins, winText, false, null);
             }
             return EffectiveState.NORMAL;
         }
-        int wm = row.getWindowMode() == null ? BarSkuSoldoutDO.WINDOW_OFF : row.getWindowMode();
-        List<TimeWindow> wins = wm == BarSkuSoldoutDO.WINDOW_ALLOW_ONLY ? row.parseWindows() : List.of();
-        String winText = wins.isEmpty() ? null : formatWindowsText(wins);
-        boolean inWindow = wins.isEmpty() || isInWindows(wins, nowTime);
 
         boolean sameDay = row.getBizDay() != null && row.getBizDay().equals(today);
         int rawMode = row.getMode() == null ? BarSkuSoldoutDO.MODE_NORMAL : row.getMode();
@@ -194,6 +219,43 @@ public class BarSoldoutService {
         return new EffectiveState(effMode, effRemain, effInit, wm, wins, winText, false, null);
     }
 
+    /** 读取本店已启用的全部时段品规则（单次轻查询，支持按分类自动覆盖未来新增商品） */
+    private List<BarTimeWindowRuleDO> listEnabledWindowRules() {
+        return timeWindowRuleMapper.selectList(new LambdaQueryWrapperX<BarTimeWindowRuleDO>()
+                .eq(BarTimeWindowRuleDO::getEnabled, true)
+                .orderByAsc(BarTimeWindowRuleDO::getSort)
+                .orderByAsc(BarTimeWindowRuleDO::getId));
+    }
+
+    /** 归并某个商品命中的全部时段品规则窗口（命中任一绑定分类或绑定商品即生效，去重保序） */
+    private static List<TimeWindow> resolveRuleWindowsFor(BarProductDO product, List<BarTimeWindowRuleDO> enabledRules) {
+        if (product == null || CollUtil.isEmpty(enabledRules)) {
+            return List.of();
+        }
+        Long pid = product.getId();
+        Long cid = product.getCategoryId();
+        List<TimeWindow> merged = null;
+        Set<String> seen = null;
+        for (BarTimeWindowRuleDO rule : enabledRules) {
+            if (rule == null) continue;
+            boolean hit = (cid != null && rule.parseCategoryIds().contains(cid))
+                    || (pid != null && rule.parseProductIds().contains(pid));
+            if (!hit) continue;
+            for (TimeWindow w : rule.parseWindows()) {
+                if (w == null || StrUtil.isBlank(w.getStart()) || StrUtil.isBlank(w.getEnd())) continue;
+                String k = w.getStart().trim() + "|" + w.getEnd().trim();
+                if (seen == null) {
+                    seen = new LinkedHashSet<>();
+                    merged = new ArrayList<>();
+                }
+                if (seen.add(k)) {
+                    merged.add(w);
+                }
+            }
+        }
+        return merged == null ? List.of() : merged;
+    }
+
     /** 批量读取多个 SKU 的原始估清配置（单次 IN 查询，0 N+1） */
     public Map<Long, BarSkuSoldoutDO> mapBySkuIds(Collection<Long> skuIds) {
         if (CollUtil.isEmpty(skuIds)) {
@@ -217,29 +279,53 @@ public class BarSoldoutService {
         LocalDate today = currentBizDay(now);
         LocalTime nowTime = now.toLocalTime();
         Map<Long, BarSkuSoldoutDO> raw = mapBySkuIds(skus.stream().map(BarProductSkuDO::getId).toList());
+        List<BarTimeWindowRuleDO> enabledRules = listEnabledWindowRules();
+        Map<Long, BarProductDO> prodLookup = productMap == null ? new HashMap<>() : new HashMap<>(productMap);
+        if (!enabledRules.isEmpty()) {
+            Set<Long> missingPids = skus.stream()
+                    .filter(s -> s != null && s.getProductId() != null && !prodLookup.containsKey(s.getProductId()))
+                    .map(BarProductSkuDO::getProductId)
+                    .collect(Collectors.toSet());
+            if (!missingPids.isEmpty()) {
+                for (BarProductDO p : productMapper.selectBatchIds(missingPids)) {
+                    if (p != null && p.getId() != null) prodLookup.put(p.getId(), p);
+                }
+            }
+        }
+        Map<Long, List<TimeWindow>> ruleWinByProd = new HashMap<>();
         Map<Long, EffectiveState> out = new HashMap<>(skus.size());
         for (BarProductSkuDO sku : skus) {
             if (sku == null || sku.getId() == null) continue;
-            BarProductDO p = productMap == null ? null : productMap.get(sku.getProductId());
+            BarProductDO p = sku.getProductId() == null ? null : prodLookup.get(sku.getProductId());
             boolean legacySold = Objects.equals(sku.getStatus(), BarProductSkuDO.STATUS_SOLD_OUT)
                     || (p != null && Objects.equals(p.getStatus(), BarProductDO.STATUS_SOLD_OUT));
-            out.put(sku.getId(), effectiveState(raw.get(sku.getId()), legacySold, today, nowTime));
+            List<TimeWindow> rWins = (p == null || enabledRules.isEmpty())
+                    ? List.of()
+                    : ruleWinByProd.computeIfAbsent(p.getId(), k -> resolveRuleWindowsFor(p, enabledRules));
+            out.put(sku.getId(), effectiveState(raw.get(sku.getId()), legacySold, today, nowTime, rWins));
         }
         return out;
     }
 
     /** 判断单个 SKU 当前是否可下单（无锁快速预检，仅用于界面/前置校验；真实落单必须走 deductForItemsInTx） */
     public EffectiveState effectiveOfSku(BarProductSkuDO sku, BarProductDO product) {
-        if (sku == null || sku.getId() == null) {
-            boolean leg = product != null && Objects.equals(product.getStatus(), BarProductDO.STATUS_SOLD_OUT);
-            return leg ? new EffectiveState(BarSkuSoldoutDO.MODE_MANUAL, null, null, 0, List.of(), null, true, REASON_MANUAL)
-                    : EffectiveState.NORMAL;
-        }
         LocalDateTime now = LocalDateTime.now();
+        LocalDate today = currentBizDay(now);
+        LocalTime nowTime = now.toLocalTime();
+        List<BarTimeWindowRuleDO> enabledRules = listEnabledWindowRules();
+        BarProductDO resolvedProd = product;
+        if (resolvedProd == null && sku != null && sku.getProductId() != null && !enabledRules.isEmpty()) {
+            resolvedProd = productMapper.selectById(sku.getProductId());
+        }
+        List<TimeWindow> rWins = resolveRuleWindowsFor(resolvedProd, enabledRules);
+        if (sku == null || sku.getId() == null) {
+            boolean leg = resolvedProd != null && Objects.equals(resolvedProd.getStatus(), BarProductDO.STATUS_SOLD_OUT);
+            return effectiveState(null, leg, today, nowTime, rWins);
+        }
         BarSkuSoldoutDO row = soldoutMapper.selectById(sku.getId());
         boolean legacySold = Objects.equals(sku.getStatus(), BarProductSkuDO.STATUS_SOLD_OUT)
-                || (product != null && Objects.equals(product.getStatus(), BarProductDO.STATUS_SOLD_OUT));
-        return effectiveState(row, legacySold, currentBizDay(now), now.toLocalTime());
+                || (resolvedProd != null && Objects.equals(resolvedProd.getStatus(), BarProductDO.STATUS_SOLD_OUT));
+        return effectiveState(row, legacySold, today, nowTime, rWins);
     }
 
     /** 计算单品整体实时状态：2 下架 > 全部启用 SKU 均估清返回 1 > 否则 0（兼容老接口读 status） */
@@ -283,16 +369,21 @@ public class BarSoldoutService {
         // 严格按 sku_id 升序归并需求量，彻底杜绝 AB-BA 死锁
         TreeMap<Long, Integer> needBySku = new TreeMap<>();
         Map<Long, String> labelBySku = new HashMap<>();
+        Map<Long, Long> prodIdBySku = new HashMap<>();
         for (BarOrderItemDO it : targets) {
             needBySku.merge(it.getSkuId(), it.getQuantity(), Integer::sum);
             labelBySku.putIfAbsent(it.getSkuId(), formatItemLabel(it));
+            if (it.getProductId() != null) {
+                prodIdBySku.putIfAbsent(it.getSkuId(), it.getProductId());
+            }
         }
         List<Long> sortedSkuIds = new ArrayList<>(needBySku.keySet());
         List<BarSkuSoldoutDO> lockedRows = soldoutMapper.selectList(new LambdaQueryWrapperX<BarSkuSoldoutDO>()
                 .in(BarSkuSoldoutDO::getSkuId, sortedSkuIds)
                 .orderByAsc(BarSkuSoldoutDO::getSkuId)
                 .last("FOR UPDATE"));
-        if (lockedRows.isEmpty()) {
+        List<BarTimeWindowRuleDO> enabledRules = listEnabledWindowRules();
+        if (lockedRows.isEmpty() && enabledRules.isEmpty()) {
             return;
         }
         LocalDateTime now = LocalDateTime.now();
@@ -302,26 +393,36 @@ public class BarSoldoutService {
         for (BarSkuSoldoutDO row : lockedRows) {
             lockedMap.put(row.getSkuId(), row);
         }
+        Map<Long, BarProductDO> prodMap = Map.of();
+        if (!enabledRules.isEmpty() && !prodIdBySku.isEmpty()) {
+            prodMap = productMapper.selectBatchIds(new HashSet<>(prodIdBySku.values())).stream()
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.toMap(BarProductDO::getId, p -> p, (a, b) -> a));
+        }
 
-        // 先全量校验，再执行扣减与写流水
-        for (Map.Entry<Long, BarSkuSoldoutDO> entry : lockedMap.entrySet()) {
-            Long skuId = entry.getKey();
-            BarSkuSoldoutDO row = entry.getValue();
-            int need = needBySku.getOrDefault(skuId, 0);
+        // 先对所有目标 SKU 校验 1.0.12 时段品规则（含无 bar_sku_soldout 行但命中分类/商品规则的 SKU）
+        for (Long skuId : sortedSkuIds) {
+            BarSkuSoldoutDO row = lockedMap.get(skuId);
+            Long pid = prodIdBySku.get(skuId);
+            List<TimeWindow> rWins = pid == null ? List.of() : resolveRuleWindowsFor(prodMap.get(pid), enabledRules);
             String label = labelBySku.getOrDefault(skuId, "该商品");
-            EffectiveState st = effectiveState(row, false, today, nowTime);
+            EffectiveState st = effectiveState(row, false, today, nowTime, rWins);
             if (st.isSoldOut()) {
                 if (REASON_WINDOW.equals(st.getReason())) {
                     throw exception(PRODUCT_SOLDOUT_WINDOW, label, st.getWindowText());
                 }
                 throw exception(PRODUCT_NOT_ON_SALE, label);
             }
-            if (st.getMode() == BarSkuSoldoutDO.MODE_QTY) {
+            if (row != null && st.getMode() == BarSkuSoldoutDO.MODE_QTY) {
+                int need = needBySku.getOrDefault(skuId, 0);
                 int rem = nz(st.getRemainQty());
                 if (rem < need) {
                     throw exception(PRODUCT_SOLDOUT_INSUFFICIENT, label, rem);
                 }
             }
+        }
+        if (lockedMap.isEmpty()) {
+            return;
         }
 
         // 真正扣减数量估清 + 落明细快照 + 幂等流水
@@ -746,6 +847,122 @@ public class BarSoldoutService {
         if (CollUtil.isEmpty(skuIds)) return;
         soldoutMapper.physicalDeleteBySkuIds(skuIds);
     }
+
+    // ==================== 4. 1.0.12 Part A（新增#3）：独立「时段品」规则 CRUD ====================
+
+    public List<TimeWindowRuleVO> listTimeWindowRules() {
+        List<BarTimeWindowRuleDO> rows = timeWindowRuleMapper.selectList(new LambdaQueryWrapperX<BarTimeWindowRuleDO>()
+                .orderByAsc(BarTimeWindowRuleDO::getSort)
+                .orderByAsc(BarTimeWindowRuleDO::getId));
+        return rows.stream().map(r -> {
+            List<TimeWindow> wins = r.parseWindows();
+            return new TimeWindowRuleVO(
+                    r.getId(), r.getName(), wins, formatWindowsText(wins),
+                    r.parseCategoryIds(), r.parseProductIds(),
+                    !Boolean.FALSE.equals(r.getEnabled()), nz(r.getSort()));
+        }).toList();
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Long saveTimeWindowRule(Long id, String name, List<TimeWindow> windows,
+                                   List<Long> categoryIds, List<Long> productIds, Boolean enabled, Integer sort) {
+        if (!permService.current().isCanAdmin()) {
+            throw invalidParamException("时段品规则仅店长/老板可配置");
+        }
+        String nm = StrUtil.trim(name);
+        if (StrUtil.isBlank(nm) || nm.length() > 64) {
+            throw invalidParamException("时段名称请填写 1–64 字");
+        }
+        List<TimeWindow> cleanWins = validateAndNormalizeWindows(windows);
+        if (cleanWins.isEmpty()) {
+            throw exception(SOLDOUT_WINDOW_INVALID, "请至少配置 1 个可售时段");
+        }
+        List<Long> cleanCats = categoryIds == null ? List.of()
+                : categoryIds.stream().filter(x -> x != null && x > 0).distinct().toList();
+        List<Long> cleanProds = productIds == null ? List.of()
+                : productIds.stream().filter(x -> x != null && x > 0).distinct().toList();
+        if (cleanCats.isEmpty() && cleanProds.isEmpty()) {
+            throw invalidParamException("请至少选择 1 个商品分类或具体商品");
+        }
+        if (cleanCats.size() > 100 || cleanProds.size() > 500) {
+            throw invalidParamException("单条时段规则最多绑定 100 个分类和 500 款商品");
+        }
+        // 多租户归属校验：仅允许绑定本店真实存在的分类与商品
+        if (!cleanCats.isEmpty()) {
+            List<BarCategoryDO> foundCats = categoryMapper.selectBatchIds(cleanCats);
+            Set<Long> validCatIds = foundCats.stream().filter(Objects::nonNull).map(BarCategoryDO::getId).collect(Collectors.toSet());
+            cleanCats = cleanCats.stream().filter(validCatIds::contains).toList();
+        }
+        if (!cleanProds.isEmpty()) {
+            List<BarProductDO> foundProds = productMapper.selectBatchIds(cleanProds);
+            Set<Long> validProdIds = foundProds.stream().filter(Objects::nonNull).map(BarProductDO::getId).collect(Collectors.toSet());
+            cleanProds = cleanProds.stream().filter(validProdIds::contains).toList();
+        }
+        if (cleanCats.isEmpty() && cleanProds.isEmpty()) {
+            throw invalidParamException("所选分类或商品不存在，请刷新后重试");
+        }
+        boolean en = enabled == null || enabled;
+        int st = sort == null ? 0 : Math.max(0, Math.min(9999, sort));
+        if (id != null && id > 0) {
+            BarTimeWindowRuleDO exist = timeWindowRuleMapper.selectById(id);
+            if (exist == null) {
+                throw invalidParamException("该时段规则不存在或已被删除");
+            }
+            timeWindowRuleMapper.update(null, new LambdaUpdateWrapper<BarTimeWindowRuleDO>()
+                    .eq(BarTimeWindowRuleDO::getId, id)
+                    .set(BarTimeWindowRuleDO::getName, nm)
+                    .set(BarTimeWindowRuleDO::getWindows, JSONUtil.toJsonStr(cleanWins))
+                    .set(BarTimeWindowRuleDO::getCategoryIds, JSONUtil.toJsonStr(cleanCats))
+                    .set(BarTimeWindowRuleDO::getProductIds, JSONUtil.toJsonStr(cleanProds))
+                    .set(BarTimeWindowRuleDO::getEnabled, en)
+                    .set(BarTimeWindowRuleDO::getSort, st));
+            return id;
+        }
+        BarTimeWindowRuleDO row = new BarTimeWindowRuleDO();
+        row.setName(nm);
+        row.setWindows(JSONUtil.toJsonStr(cleanWins));
+        row.setCategoryIds(JSONUtil.toJsonStr(cleanCats));
+        row.setProductIds(JSONUtil.toJsonStr(cleanProds));
+        row.setEnabled(en);
+        row.setSort(st);
+        timeWindowRuleMapper.insert(row);
+        return row.getId();
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void toggleTimeWindowRule(Long id, boolean enabled) {
+        if (!permService.current().isCanAdmin()) {
+            throw invalidParamException("时段品规则仅店长/老板可配置");
+        }
+        if (id == null || timeWindowRuleMapper.selectById(id) == null) {
+            throw invalidParamException("该时段规则不存在");
+        }
+        timeWindowRuleMapper.update(null, new LambdaUpdateWrapper<BarTimeWindowRuleDO>()
+                .eq(BarTimeWindowRuleDO::getId, id)
+                .set(BarTimeWindowRuleDO::getEnabled, enabled));
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteTimeWindowRule(Long id) {
+        if (!permService.current().isCanAdmin()) {
+            throw invalidParamException("时段品规则仅店长/老板可配置");
+        }
+        if (id == null || timeWindowRuleMapper.selectById(id) == null) {
+            throw invalidParamException("该时段规则不存在");
+        }
+        timeWindowRuleMapper.deleteById(id);
+    }
+
+    public record TimeWindowRuleVO(
+            Long id,
+            String name,
+            List<TimeWindow> windows,
+            String windowText,
+            List<Long> categoryIds,
+            List<Long> productIds,
+            boolean enabled,
+            int sort
+    ) {}
 
     // ==================== 内部工具 ====================
 

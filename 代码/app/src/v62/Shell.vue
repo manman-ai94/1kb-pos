@@ -28,6 +28,7 @@ import ShopStaffView from './views/ShopStaffView.vue'
 import ShopMenuView from './views/ShopMenuView.vue'
 import ShopRecipeView from './views/ShopRecipeView.vue'
 import ShopSoldoutView from './views/ShopSoldoutView.vue'
+import ShopTimeWindowView from './views/ShopTimeWindowView.vue'
 import ShopTablesView from './views/ShopTablesView.vue'
 import ShopRulesView from './views/ShopRulesView.vue'
 import ShopMembersView from './views/ShopMembersView.vue'
@@ -174,6 +175,7 @@ const hasNav = computed(() => ['dashboard', 'tables', 'workbench', 'more'].inclu
       <ShopMenuView v-else-if="screen === 'shop_menu'" />
       <ShopRecipeView v-else-if="screen === 'shop_recipe'" />
       <ShopSoldoutView v-else-if="screen === 'shop_soldout'" />
+      <ShopTimeWindowView v-else-if="screen === 'shop_time_window'" />
       <ShopTablesView v-else-if="screen === 'shop_tables'" />
       <ShopRulesView v-else-if="screen === 'shop_rules'" />
       <ShopMembersView v-else-if="screen === 'shop_members'" />

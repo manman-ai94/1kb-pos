@@ -55,6 +55,37 @@ public class BarSoldoutController {
         return success(soldoutService.clearAllSoldout());
     }
 
+    @GetMapping("/window-rules")
+    @Operation(summary = "1.0.12 Part A：查询本店时段品规则列表")
+    public CommonResult<List<BarSoldoutService.TimeWindowRuleVO>> listWindowRules() {
+        return success(soldoutService.listTimeWindowRules());
+    }
+
+    @PostMapping("/window-rules/save")
+    @Operation(summary = "1.0.12 Part A：新增或修改时段品规则（支持绑定分类覆盖未来新品 + 批量绑定商品）")
+    @PreAuthorize(BarRoles.ADMIN)
+    public CommonResult<Long> saveWindowRule(@Valid @RequestBody SaveTimeWindowRuleReqVO reqVO) {
+        return success(soldoutService.saveTimeWindowRule(
+                reqVO.getId(), reqVO.getName(), reqVO.getWindows(),
+                reqVO.getCategoryIds(), reqVO.getProductIds(), reqVO.getEnabled(), reqVO.getSort()));
+    }
+
+    @PostMapping("/window-rules/toggle")
+    @Operation(summary = "1.0.12 Part A：启用或停用时段品规则")
+    @PreAuthorize(BarRoles.ADMIN)
+    public CommonResult<Boolean> toggleWindowRule(@Valid @RequestBody ToggleTimeWindowRuleReqVO reqVO) {
+        soldoutService.toggleTimeWindowRule(reqVO.getId(), Boolean.TRUE.equals(reqVO.getEnabled()));
+        return success(true);
+    }
+
+    @PostMapping("/window-rules/delete")
+    @Operation(summary = "1.0.12 Part A：删除时段品规则")
+    @PreAuthorize(BarRoles.ADMIN)
+    public CommonResult<Boolean> deleteWindowRule(@Valid @RequestBody IdReqVO reqVO) {
+        soldoutService.deleteTimeWindowRule(reqVO.getId());
+        return success(true);
+    }
+
     @Data
     public static class SetSoldoutReqVO {
         @NotNull(message = "请选择商品规格")
@@ -76,6 +107,33 @@ public class BarSoldoutController {
         @NotNull(message = "请选择估清方式")
         private Integer mode;
         private Integer qty;
+    }
+
+    @Data
+    public static class SaveTimeWindowRuleReqVO {
+        private Long id;
+        @NotNull(message = "请填写时段名称")
+        private String name;
+        @NotEmpty(message = "请至少添加 1 个可售时段")
+        private List<TimeWindow> windows;
+        private List<Long> categoryIds;
+        private List<Long> productIds;
+        private Boolean enabled;
+        private Integer sort;
+    }
+
+    @Data
+    public static class ToggleTimeWindowRuleReqVO {
+        @NotNull(message = "缺少规则 ID")
+        private Long id;
+        @NotNull(message = "缺少启用状态")
+        private Boolean enabled;
+    }
+
+    @Data
+    public static class IdReqVO {
+        @NotNull(message = "缺少规则 ID")
+        private Long id;
     }
 
 }

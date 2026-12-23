@@ -40,6 +40,7 @@ export function openShopScreen(which, opts: any = null) {
   if (which === 'staff') L.loadShopStaff()
   else if (which === 'menu') L.loadShopMenu()
   else if (which === 'recipe') L.loadShopRecipes()
+  else if (which === 'time_window') L.loadShopTimeWindows()
   else if (which === 'tables') L.loadShopTables()
   else L.loadShopRules()
 }

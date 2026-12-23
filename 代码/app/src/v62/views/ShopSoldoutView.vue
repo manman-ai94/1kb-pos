@@ -153,6 +153,14 @@ function applyWinPreset(s1: string, e1: string) {
   winStart2.value = ''
   winEnd2.value = ''
 }
+function pickWinTime(which: 's1' | 'e1' | 's2' | 'e2', e: any) {
+  const v = String((e && e.detail && e.detail.value) || '').trim()
+  if (!v) return
+  if (which === 's1') winStart.value = v
+  else if (which === 'e1') winEnd.value = v
+  else if (which === 's2') winStart2.value = v
+  else winEnd2.value = v
+}
 const winPreviewText = computed(() => {
   if (!winEnabled.value) return '未启用时段品（全天按正常/估清规则售卖）'
   const segs = [`${winStart.value || '--:--'}–${winEnd.value || '--:--'}`]
@@ -320,7 +328,7 @@ function goBackSoldout() {
     </view>
 
     <!-- SKU 列表 -->
-    <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
+    <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:0;min-height:0;">
       <view class="px-[18px] space-y-2" style="padding-bottom:96px;">
         <view
           v-for="r in rows"
@@ -400,100 +408,128 @@ function goBackSoldout() {
       </view>
     </view>
 
-    <!-- 数量估清弹层（独立遮罩兄弟节点，杜绝微信小程序不支持 @click.self 导致误关） -->
+    <!-- 数量估清弹层（1.0.12 统一高卡片 k63-td-tall） -->
     <view v-if="qtyModalOpen" class="so-mask">
       <view class="so-backdrop" @touchmove.stop.prevent @click="qtyModalOpen = false"></view>
-      <view class="so-sheet k64-safe-b">
-        <view class="flex items-center justify-between mb-3">
+      <view class="so-sheet k63-td-tall flex flex-col overflow-hidden k64-safe-b">
+        <view class="flex items-center justify-between mb-3 shrink-0">
           <view class="text-sm font-semibold text-[#F4F6FA]">
             {{ qtyIsBatch ? `批量数量估清（${pickedSkuIds.length} 项）` : `数量估清 · ${qtyTargetRow ? qtyTargetRow.productName : ''}` }}
           </view>
           <view class="as-btn-c w-7 h-7 rounded-full btn-dark text-xs text-center" @click="qtyModalOpen = false">✕</view>
         </view>
-        <view class="text-[11px] text-[#8E95A8] mb-2">设置今日可售份数，点单并发原子扣减、售完自动估清，次日 06:00 自动恢复</view>
-        <view class="flex items-center gap-2 mb-3">
-          <view
-            v-for="p in [3, 5, 10, 20, 50]"
-            :key="p"
-            class="as-btn flex-1 text-center py-2 rounded-xl text-xs font-mono-num"
-            :class="qtyInput === String(p) ? 'btn-silver font-semibold' : 'btn-dark'"
-            @click="qtyInput = String(p)"
-          >{{ p }}</view>
-        </view>
-        <view class="so-input-box" style="margin-bottom:16px;">
-          <input
-            v-model="qtyInput"
-            type="number"
-            class="w-full text-sm font-mono-num text-[#F4F6FA]"
-            placeholder="输入今日可售份数（1–99999）"
-            placeholder-style="color:#6E7488"
-          />
-        </view>
-        <view class="flex items-center gap-2">
+        <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:0;min-height:0;">
+          <view class="space-y-3 pb-4">
+            <view class="text-[11px] text-[#8E95A8]">设置今日可售份数，点单并发原子扣减、售完自动估清，次日 06:00 自动恢复</view>
+            <view class="flex items-center gap-2">
+              <view
+                v-for="p in [3, 5, 10, 20, 50]"
+                :key="p"
+                class="as-btn flex-1 text-center py-2 rounded-xl text-xs font-mono-num"
+                :class="qtyInput === String(p) ? 'btn-silver font-semibold' : 'btn-dark'"
+                @click="qtyInput = String(p)"
+              >{{ p }}</view>
+            </view>
+            <view class="so-input-box">
+              <input
+                v-model="qtyInput"
+                type="number"
+                class="w-full text-sm font-mono-num text-[#F4F6FA]"
+                placeholder="输入今日可售份数（1–99999）"
+                placeholder-style="color:#6E7488"
+              />
+            </view>
+          </view>
+        </scroll-view>
+        <view class="flex items-center gap-2 pt-3 border-t border-white/[0.06] shrink-0">
           <view class="as-btn flex-1 text-center py-2.5 rounded-full btn-dark text-xs" @click="qtyModalOpen = false">取消</view>
           <view class="as-btn flex-1 text-center py-2.5 rounded-full btn-vapor text-xs font-semibold" @click="confirmQtyModal()">确认限量</view>
         </view>
       </view>
     </view>
 
-    <!-- 时段品可售时段配置弹层（独立遮罩兄弟节点，兼容微信小程序） -->
-    <view v-if="winModalOpen" class="so-mask">
+    <!-- 1.0.12 新增#4：时段品可售时段配置弹层（时间改为选择器，卡片统一做高 k63-td-tall） -->
+    <view v-if="winModalOpen" class="so-mask" data-qa="soldout-win-modal">
       <view class="so-backdrop" @touchmove.stop.prevent @click="winModalOpen = false"></view>
-      <view class="so-sheet k64-safe-b">
-        <view class="flex items-center justify-between mb-3">
+      <view class="so-sheet k63-td-tall flex flex-col overflow-hidden k64-safe-b">
+        <view class="flex items-center justify-between mb-3 shrink-0">
           <view class="text-sm font-semibold text-[#F4F6FA]">
             时段品 · {{ winTargetRow ? winTargetRow.productName : '' }}
           </view>
           <view class="as-btn-c w-7 h-7 rounded-full btn-dark text-xs text-center" @click="winModalOpen = false">✕</view>
         </view>
 
-        <view class="flex items-center justify-between py-2.5 px-3 rounded-xl mb-3" style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);">
-          <view>
-            <view class="text-xs font-medium text-[#F4F6FA]">按可售时段自动估清</view>
-            <view class="text-[10px] text-[#7D8498] mt-0.5">仅所设时段可点单，其余时间自动估清</view>
-          </view>
-          <view
-            class="as-btn px-3 py-1 rounded-full text-[11px] font-semibold"
-            :class="winEnabled ? 'btn-silver' : 'btn-dark'"
-            @click="winEnabled = !winEnabled"
-          >{{ winEnabled ? '已开启' : '未开启' }}</view>
-        </view>
-
-        <view v-if="winEnabled" class="space-y-3 mb-3">
-          <view class="flex items-center gap-1.5 flex-wrap">
-            <view class="as-btn so-preset-pill" @click="applyWinPreset('18:00', '22:00')">早场 18:00–22:00</view>
-            <view class="as-btn so-preset-pill" @click="applyWinPreset('20:00', '02:00')">晚市 20:00–02:00</view>
-            <view class="as-btn so-preset-pill" @click="applyWinPreset('22:00', '04:00')">午夜 22:00–04:00</view>
-          </view>
-
-          <view class="flex items-center gap-2">
-            <view class="flex-1 so-input-box">
-              <input v-model="winStart" class="w-full text-xs font-mono-num text-[#F4F6FA] text-center" placeholder="20:00" placeholder-style="color:#6E7488" />
+        <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:0;min-height:0;">
+          <view class="space-y-3 pb-4">
+            <view class="flex items-center justify-between py-2.5 px-3 rounded-xl" style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);">
+              <view>
+                <view class="text-xs font-medium text-[#F4F6FA]">按可售时段自动估清</view>
+                <view class="text-[10px] text-[#7D8498] mt-0.5">仅所设时段可点单，其余时间自动估清</view>
+              </view>
+              <view
+                class="as-btn px-3 py-1 rounded-full text-[11px] font-semibold"
+                :class="winEnabled ? 'btn-silver' : 'btn-dark'"
+                @click="winEnabled = !winEnabled"
+              >{{ winEnabled ? '已开启' : '未开启' }}</view>
             </view>
-            <text class="text-xs text-[#7D8498]">至</text>
-            <view class="flex-1 so-input-box">
-              <input v-model="winEnd" class="w-full text-xs font-mono-num text-[#F4F6FA] text-center" placeholder="02:00" placeholder-style="color:#6E7488" />
+
+            <view v-if="winEnabled" class="space-y-3">
+              <view class="flex items-center gap-1.5 flex-wrap">
+                <view class="as-btn so-preset-pill" @click="applyWinPreset('18:00', '22:00')">早场 18:00–22:00</view>
+                <view class="as-btn so-preset-pill" @click="applyWinPreset('20:00', '02:00')">晚市 20:00–02:00</view>
+                <view class="as-btn so-preset-pill" @click="applyWinPreset('22:00', '04:00')">午夜 22:00–04:00</view>
+              </view>
+
+              <view class="space-y-1">
+                <view class="text-[10.5px] text-[#8E95A8]">可售时段 1（点击选择时间，支持跨午夜）</view>
+                <view class="flex items-center gap-2">
+                  <picker mode="time" :value="winStart || '20:00'" class="flex-1" @change="pickWinTime('s1', $event)">
+                    <view class="so-input-box flex items-center justify-between">
+                      <text class="text-xs font-mono-num text-[#F4F6FA]">{{ winStart || '20:00' }}</text>
+                      <text class="text-[10px] text-[#8E95A8]">▾</text>
+                    </view>
+                  </picker>
+                  <text class="text-xs text-[#7D8498]">至</text>
+                  <picker mode="time" :value="winEnd || '02:00'" class="flex-1" @change="pickWinTime('e1', $event)">
+                    <view class="so-input-box flex items-center justify-between">
+                      <text class="text-xs font-mono-num text-[#F4F6FA]">{{ winEnd || '02:00' }}</text>
+                      <text class="text-[10px] text-[#8E95A8]">▾</text>
+                    </view>
+                  </picker>
+                </view>
+              </view>
+
+              <view v-if="winHasSecond" class="space-y-1">
+                <view class="flex items-center justify-between">
+                  <text class="text-[10.5px] text-[#8E95A8]">可售时段 2</text>
+                  <view class="as-btn text-[11px] so-red-text px-1" @click="winHasSecond = false">删除时段 2</view>
+                </view>
+                <view class="flex items-center gap-2">
+                  <picker mode="time" :value="winStart2 || '14:00'" class="flex-1" @change="pickWinTime('s2', $event)">
+                    <view class="so-input-box flex items-center justify-between">
+                      <text class="text-xs font-mono-num text-[#F4F6FA]">{{ winStart2 || '14:00' }}</text>
+                      <text class="text-[10px] text-[#8E95A8]">▾</text>
+                    </view>
+                  </picker>
+                  <text class="text-xs text-[#7D8498]">至</text>
+                  <picker mode="time" :value="winEnd2 || '17:00'" class="flex-1" @change="pickWinTime('e2', $event)">
+                    <view class="so-input-box flex items-center justify-between">
+                      <text class="text-xs font-mono-num text-[#F4F6FA]">{{ winEnd2 || '17:00' }}</text>
+                      <text class="text-[10px] text-[#8E95A8]">▾</text>
+                    </view>
+                  </picker>
+                </view>
+              </view>
+              <view v-else class="text-[11px] so-link-text" @click="winHasSecond = true; winStart2 = '14:00'; winEnd2 = '17:00'">+ 加第二段可售时段</view>
+            </view>
+
+            <view class="text-[11px] text-[#CFD6E6] px-3 py-2.5 rounded-xl" style="background:rgba(207,214,230,0.06);border:1px solid rgba(207,214,230,0.12);">
+              {{ winPreviewText }}
             </view>
           </view>
+        </scroll-view>
 
-          <view v-if="winHasSecond" class="flex items-center gap-2">
-            <view class="flex-1 so-input-box">
-              <input v-model="winStart2" class="w-full text-xs font-mono-num text-[#F4F6FA] text-center" placeholder="14:00" placeholder-style="color:#6E7488" />
-            </view>
-            <text class="text-xs text-[#7D8498]">至</text>
-            <view class="flex-1 so-input-box">
-              <input v-model="winEnd2" class="w-full text-xs font-mono-num text-[#F4F6FA] text-center" placeholder="17:00" placeholder-style="color:#6E7488" />
-            </view>
-            <view class="as-btn text-[11px] so-red-text px-1" @click="winHasSecond = false">删</view>
-          </view>
-          <view v-else class="text-[11px] so-link-text" @click="winHasSecond = true; winStart2 = '14:00'; winEnd2 = '17:00'">+ 加第二段可售时段</view>
-        </view>
-
-        <view class="text-[11px] text-[#CFD6E6] px-3 py-2 rounded-xl" style="margin-bottom:16px;background:rgba(207,214,230,0.06);border:1px solid rgba(207,214,230,0.12);">
-          {{ winPreviewText }}
-        </view>
-
-        <view class="flex items-center gap-2">
+        <view class="flex items-center gap-2 pt-3 border-t border-white/[0.06] shrink-0">
           <view class="as-btn flex-1 text-center py-2.5 rounded-full btn-dark text-xs" @click="winModalOpen = false">取消</view>
           <view class="as-btn flex-1 text-center py-2.5 rounded-full btn-silver text-xs font-semibold" @click="confirmWindowModal()">保存时段</view>
         </view>

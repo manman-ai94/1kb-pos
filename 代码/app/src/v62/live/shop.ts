@@ -326,6 +326,48 @@ export async function shopClearAllSoldout() {
     return true
   } catch (e) { fail(e); return false } finally { live.busy = false }
 }
+/** 1.0.12 Part A（新增#3）：独立「时段品」规则管理 */
+export async function loadShopTimeWindows() {
+  if (!live.on) return
+  const who = whoNow()
+  const b = box()
+  try {
+    const [cats, products, rules] = await Promise.all([Api.getCategories(), Api.getProducts(), Api.getTimeWindowRules()])
+    if (who !== whoNow() || !live.on) return
+    setMenu(cats, products)
+    b.timeWindows = Array.isArray(rules) ? rules : []
+  } catch (e) { fail(e) }
+}
+export async function shopSaveTimeWindow(body: Api.SaveTimeWindowRuleBody) {
+  if (!shopCan() || live.busy) return false
+  live.busy = true
+  try {
+    await Api.saveTimeWindowRule(body)
+    showToast(body.id ? '时段品规则已更新' : '已新增时段品规则')
+    await Promise.all([loadShopTimeWindows(), refreshMenu().catch(() => {})])
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
+}
+export async function shopToggleTimeWindow(id: number, enabled: boolean) {
+  if (!shopCan() || live.busy) return false
+  live.busy = true
+  try {
+    await Api.toggleTimeWindowRule(id, enabled)
+    showToast(enabled ? '已启用该时段规则' : '已停用该时段规则')
+    await Promise.all([loadShopTimeWindows(), refreshMenu().catch(() => {})])
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
+}
+export async function shopDeleteTimeWindow(id: number) {
+  if (!shopCan() || live.busy) return false
+  live.busy = true
+  try {
+    await Api.deleteTimeWindowRule(id)
+    showToast('已删除时段品规则')
+    await Promise.all([loadShopTimeWindows(), refreshMenu().catch(() => {})])
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
+}
 export async function loadShopTables() {
   if (!shopCan()) return
   try {

@@ -236,6 +236,31 @@ export const batchSetSoldout = (body: { skuIds: number[]; mode: number; qty?: nu
   request<number>('POST', '/bar/soldout/batch-set', body)
 export const clearAllSoldout = () => request<number>('POST', '/bar/soldout/clear-all', {})
 
+// ---------- 1.0.12 Part A：独立「时段品」规则 ----------
+export interface TimeWindowRuleVO {
+  id: number
+  name: string
+  windows: SoldoutTimeWindow[]
+  windowText: string | null
+  categoryIds: number[]
+  productIds: number[]
+  enabled: boolean
+  sort: number
+}
+export interface SaveTimeWindowRuleBody {
+  id?: number
+  name: string
+  windows: SoldoutTimeWindow[]
+  categoryIds?: number[]
+  productIds?: number[]
+  enabled?: boolean
+  sort?: number
+}
+export const getTimeWindowRules = () => request<TimeWindowRuleVO[]>('GET', '/bar/soldout/window-rules')
+export const saveTimeWindowRule = (body: SaveTimeWindowRuleBody) => request<number>('POST', '/bar/soldout/window-rules/save', body)
+export const toggleTimeWindowRule = (id: number, enabled: boolean) => request<boolean>('POST', '/bar/soldout/window-rules/toggle', { id, enabled })
+export const deleteTimeWindowRule = (id: number) => request<boolean>('POST', '/bar/soldout/window-rules/delete', { id })
+
 // ---------- 1.0.5 Batch 3：做法管理 ----------
 export interface RecipeOptionVO {
   id: number
