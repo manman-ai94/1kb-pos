@@ -106,15 +106,67 @@ public class BarFloorService {
     @Transactional(rollbackFor = Exception.class)
     public List<Long> createTableBatch(BarTableBatchReqVO reqVO) {
         validateAreaExists(reqVO.getAreaId());
-        List<Long> ids = new ArrayList<>();
-        for (int i = 0; i < reqVO.getCount(); i++) {
-            int number = reqVO.getStart() + i;
-            String no = reqVO.getPrefix().trim() + number;
+        String prefix = reqVO.getPrefix() == null ? "" : reqVO.getPrefix().trim();
+        String suffix = reqVO.getSuffix() == null ? "" : reqVO.getSuffix().trim();
+        int start = reqVO.getStart();
+        int minSpend = reqVO.getMinSpend() == null ? 0 : Math.max(0, reqVO.getMinSpend());
+        List<String> excludes = new ArrayList<>();
+        if (reqVO.getExcludeDigits() != null && !reqVO.getExcludeDigits().isBlank()) {
+            for (String part : reqVO.getExcludeDigits().split("[,，\\s]+")) {
+                String clean = part.trim();
+                if (!clean.isEmpty()) {
+                    if (!clean.matches("^\\d+$")) {
+                        throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("不包含的数字仅支持填写数字并用逗号隔开（如 4,7）");
+                    }
+                    excludes.add(clean);
+                }
+            }
+        }
+        List<Integer> numbers = new ArrayList<>();
+        if (reqVO.getEnd() != null) {
+            int end = reqVO.getEnd();
+            if (end < start) {
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("终止号不能小于起始号");
+            }
+            if (end - start > 500) {
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("起止序号跨度一次最多 500");
+            }
+            for (int num = start; num <= end; num++) {
+                String s = String.valueOf(num);
+                boolean skip = false;
+                for (String ex : excludes) {
+                    if (s.contains(ex)) { skip = true; break; }
+                }
+                if (skip) continue;
+                numbers.add(num);
+                if (numbers.size() > 100) {
+                    throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("单次批量新增最多创建 100 张桌台");
+                }
+            }
+            if (numbers.isEmpty()) {
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("所选序号区间已全部被排除，请调整起止号或排除数字");
+            }
+        } else {
+            if (reqVO.getCount() == null || reqVO.getCount() < 1 || reqVO.getCount() > 100) {
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("请填写终止号或 1–100 之间的数量");
+            }
+            for (int i = 0; i < reqVO.getCount(); i++) {
+                numbers.add(start + i);
+            }
+        }
+
+        List<Long> ids = new ArrayList<>(numbers.size());
+        for (int number : numbers) {
+            String no = prefix + number + suffix;
+            if (no.length() > 16) {
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("生成桌号「" + no + "」超过 16 个字符");
+            }
             validateTableNoUnique(null, no);
             BarTableDO table = new BarTableDO();
             table.setAreaId(reqVO.getAreaId());
             table.setNo(no);
             table.setSeats(reqVO.getSeats());
+            table.setMinSpend(minSpend);
             table.setStatus(BarTableDO.STATUS_ENABLED);
             table.setQrToken(IdUtil.fastSimpleUUID());
             table.setSort(number);

@@ -316,7 +316,19 @@ export interface ShopTableBody {
   status?: number
   minSpend?: number
 }
+export interface ShopTableBatchBody {
+  areaId: number
+  prefix?: string
+  suffix?: string
+  start: number
+  end?: number
+  count?: number
+  excludeDigits?: string
+  seats: number
+  minSpend?: number
+}
 export const createShopTable = (body: ShopTableBody) => request<number>('POST', '/bar/table/create', body)
+export const batchCreateShopTables = (body: ShopTableBatchBody) => request<number[]>('POST', '/bar/table/batch-create', body)
 /** 取一款酒、一张桌现在的样子（整条回写之前先取最新的，免得把别人刚点的沽清、停用盖回去） */
 export const getShopProduct = (id: number) => request<any>('GET', '/bar/product/get', { id })
 export const getShopTable = (id: number) => request<any>('GET', '/bar/table/get', { id })

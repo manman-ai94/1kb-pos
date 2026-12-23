@@ -774,34 +774,86 @@ export async function shopUploadDrinkPhoto(filePath: string) {
 
 // ---------- 3) 桌台与包厢低消 ----------
 /** 改一张桌的默认低消（元，0 是不设）。成了回真；桌台页跟着重取 */
-export async function shopSaveTableMin(tableId: number, minYuan: any) {
+export async function shopSaveTableMin(tableId: number, minYuan: any, seatsVal?: any) {
   if (live.busy) return false
   const t = box().tables.find((x: any) => x.id === tableId)
   if (!t) return false
   const v = Math.max(0, Number(minYuan) || 0)
+  const nextSeats = seatsVal != null && String(seatsVal).trim() !== '' ? Math.round(Number(seatsVal)) : null
+  if (nextSeats != null && !(nextSeats >= 1 && nextSeats <= 99)) {
+    showToast('桌台人数须填 1 到 99', true)
+    return false
+  }
   live.busy = true
   try {
     // 先取这张桌现在的样子再整条回写（道理同改酒）
     const r = (await Api.getShopTable(tableId).catch(() => null)) || t._raw
-    await Api.updateShopTable({ id: r.id, areaId: r.areaId, no: r.no, seats: r.seats, status: r.status, minSpend: fen(v) })
-    showToast(`${t.no} 低消已更新为 ${v > 0 ? fmt(v) : '无低消'}`)
+    await Api.updateShopTable({
+      id: r.id,
+      areaId: r.areaId,
+      no: r.no,
+      seats: nextSeats != null ? nextSeats : r.seats,
+      status: r.status,
+      minSpend: fen(v),
+    })
+    showToast(`${t.no} 已更新（${nextSeats != null ? nextSeats : r.seats}人 · ${v > 0 ? '低消 ' + fmt(v) : '无低消'}）`)
     await loadShopTables()
     refreshTables().catch(() => {})
     return true
   } catch (e) { fail(e); return false } finally { live.busy = false }
 }
-/** 新增桌台：选区域、填桌号、座位数、低消（元）。桌码后端自己生成。成了回真 */
+/** 新增桌台：选区域、填桌号、座位数（默认 2 人）、低消（元）。桌码后端自己生成。成了回真 */
 export async function shopAddTable(f: { areaId: number; no: string; seats: any; min: any }) {
   if (live.busy) return false
-  const no = (f.no || '').trim().toUpperCase(), seats = Math.round(Number(f.seats) || 0), v = Math.max(0, Number(f.min) || 0)
+  const no = (f.no || '').trim().toUpperCase(), seats = Math.round(Number(f.seats || 2) || 2), v = Math.max(0, Number(f.min) || 0)
   if (!f.areaId) { showToast('请选区域', true); return false }
   if (!no) { showToast('请填桌号', true); return false }
-  if (!(seats >= 1 && seats <= 99)) { showToast('座位数填 1 到 99', true); return false }
+  if (!(seats >= 1 && seats <= 99)) { showToast('桌台人数填 1 到 99', true); return false }
   live.busy = true
   try {
     await Api.createShopTable({ areaId: f.areaId, no, seats, minSpend: fen(v) })
     const a = box().areas.find((x: any) => x.id === f.areaId)
-    showToast(`已新增 ${a ? a.name + ' ' : ''}${no}（低消 ${fmt(v)}）· 桌码已就绪`)
+    showToast(`已新增 ${a ? a.name + ' ' : ''}${no}（${seats}人 · 低消 ${fmt(v)}）· 桌码已就绪`)
+    await loadShopTables()
+    refreshTables().catch(() => {})
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
+}
+/** 1.0.12 新增#5c：批量新增桌台（支持区域/人数/低消/前缀/起止号/排除数字/后缀） */
+export async function shopBatchAddTables(f: {
+  areaId: number
+  prefix: string
+  suffix: string
+  start: any
+  end: any
+  excludeDigits: string
+  seats: any
+  min: any
+}) {
+  if (!shopCan() || live.busy) return false
+  if (!f.areaId) { showToast('请选择区域', true); return false }
+  const start = parseInt(String(f.start || '').trim(), 10)
+  const end = parseInt(String(f.end || '').trim(), 10)
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start) {
+    showToast('请输入有效的起止数字序号（终止号不小于起始号）', true)
+    return false
+  }
+  const seats = Math.round(Number(f.seats || 2) || 2)
+  if (!(seats >= 1 && seats <= 99)) { showToast('桌台人数填 1 到 99', true); return false }
+  const v = Math.max(0, Number(f.min) || 0)
+  live.busy = true
+  try {
+    const ids = await Api.batchCreateShopTables({
+      areaId: f.areaId,
+      prefix: (f.prefix || '').trim().toUpperCase(),
+      suffix: (f.suffix || '').trim().toUpperCase(),
+      start,
+      end,
+      excludeDigits: (f.excludeDigits || '').trim(),
+      seats,
+      minSpend: fen(v),
+    })
+    showToast(`已批量新增 ${(ids && ids.length) || 0} 张桌台并生成桌码`)
     await loadShopTables()
     refreshTables().catch(() => {})
     return true

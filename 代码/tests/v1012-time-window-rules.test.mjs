@@ -95,3 +95,23 @@ test('时段品绑定分类自动覆盖现有与未来新增商品 + 下单强�
   ok(await post(A, '/bar/soldout/window-rules/delete', { id: ruleId }), '删除规则A')
   assert.equal(ok(await get(A, '/bar/soldout/window-rules', {}), '删后列表为空').length, 0)
 })
+
+test('1.0.12 Part B1（新增#5c）：批量新增桌台支持起止号、前后缀、排除数字(4,7)、人数与低消，撞号原子回滚', async () => {
+  const ids = ok(await post(A, '/bar/table/batch-create', {
+    areaId, prefix: 'K', suffix: '座', start: 1, end: 10, excludeDigits: '4,7', seats: 2, minSpend: 80000,
+  }), '批量建台排除4与7')
+  assert.equal(ids.length, 8, '1..10 跳过 4 和 7 应正好生成 8 张')
+  const list = ok(await get(A, '/bar/table/list', { areaId }), '查区域桌台')
+  const nos = list.filter((t) => ids.includes(t.id)).map((t) => t.no)
+  assert.deepEqual(nos, ['K1座', 'K2座', 'K3座', 'K5座', 'K6座', 'K8座', 'K9座', 'K10座'])
+  const k1 = list.find((t) => t.no === 'K1座')
+  assert.equal(k1.seats, 2)
+  assert.equal(k1.minSpend, 80000)
+
+  // 含已存在桌号 K10座 的批量请求必须整批回滚（不创建 K11座）
+  fail(await post(A, '/bar/table/batch-create', {
+    areaId, prefix: 'K', suffix: '座', start: 10, end: 12, excludeDigits: '', seats: 2, minSpend: 0,
+  }), '撞号整批回滚')
+  const listAfter = ok(await get(A, '/bar/table/list', { areaId }), '回滚后查桌台')
+  assert.equal(listAfter.some((t) => t.no === 'K11座'), false, '撞号回滚不得残留新桌')
+})
