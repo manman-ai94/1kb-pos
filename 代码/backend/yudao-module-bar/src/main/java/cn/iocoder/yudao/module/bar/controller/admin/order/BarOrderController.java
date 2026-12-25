@@ -427,6 +427,9 @@ public class BarOrderController {
         vo.setLeft(quota.getLeft());
         vo.setBizDate(quota.getBizDate() == null ? null : quota.getBizDate().toString());
         vo.setOverdue(quota.isOverdue());
+        vo.setMonthlyCap(quota.getMonthlyCap());
+        vo.setMonthlyUsed(quota.getMonthlyUsed());
+        vo.setMonthlyLeft(quota.getMonthlyLeft());
         return success(vo);
     }
 
@@ -469,6 +472,11 @@ public class BarOrderController {
         // 0.6.0 哪几张单挂着"待吧台收现金"（外场呼了吧台、吧台还没确认入箱）：人人看得到这个标，清单和确认只给能经手现金的人
         Set<Long> cashCalled = new HashSet<>(cashCallService.calledOrderIds());
         Map<Long, Integer> pendingVoids = voidApprovalService.pendingCounts(orders.stream().map(BarOrderDO::getId).toList());
+        BarPermService.Perms curP = permService.current();
+        BarPermService.ExtPerms extP = curP.getExtPerms();
+        boolean maskCardAmt = !curP.isOwner() && extP != null && Boolean.TRUE.equals(extP.getHideTableCardAmount());
+        boolean maskTopupAmt = !curP.isOwner() && extP != null && Boolean.TRUE.equals(extP.getHideTopupAmount());
+        boolean maskGiftAmt = !curP.isOwner() && extP != null && Boolean.TRUE.equals(extP.getHideGiftAmount());
         return success(orders.stream().map(order -> {
             List<BarOrderBatchDO> own = batches.getOrDefault(order.getId(), List.of());
             OrderRespVO vo = toOrderVO(order, names, reopenable);
@@ -482,6 +490,29 @@ public class BarOrderController {
             vo.setLinkedTableNo(partner == null ? null : partner.getTableNo());
             if (order.getCustomerTail() != null) {
                 vo.setVisitNo(visits.getOrDefault(order.getCustomerTail(), 0) + 1);
+            }
+            if (maskCardAmt) {
+                vo.setAmountMasked(true);
+                vo.setAmount(0);
+                vo.setPayable(0);
+                vo.setUnpaid(0);
+                vo.setPaid(0);
+                if (vo.getPayAmount() != null) {
+                    vo.setPayAmount(0);
+                }
+                vo.setOverpaid(0);
+                vo.setCreditAmount(0);
+                vo.setDepositAmount(0);
+                vo.setMinDiff(0);
+                if (vo.getSitSpend() != null) {
+                    vo.setSitSpend(0);
+                }
+            }
+            if (maskTopupAmt) {
+                vo.setTopupMasked(true);
+            }
+            if (maskGiftAmt) {
+                vo.setGiftMasked(true);
             }
             return vo;
         }).toList());
@@ -552,6 +583,9 @@ public class BarOrderController {
             }
         }
         Map<Long, String> names = new HashMap<>();
+        BarPermService.Perms cpClosed = permService.current();
+        boolean maskClosedAmt = !cpClosed.isOwner() && cpClosed.getExtPerms() != null
+                && Boolean.TRUE.equals(cpClosed.getExtPerms().getHideOrderAmount());
         return success(records.stream().map(r -> {
             boolean settle = BarSettleService.isSettle(r);
             ClosedOrderRespVO vo = new ClosedOrderRespVO();
@@ -655,6 +689,18 @@ public class BarOrderController {
                         return l;
                     })
                     .toList());
+            if (maskClosedAmt) {
+                vo.setAmountMasked(true);
+                vo.setPayAmount(0);
+                vo.setAmount(0);
+                vo.setRefundAmount(0);
+                vo.setCredit(0);
+                vo.setVoidedCredit(0);
+                vo.setMethodBreakdown(List.of());
+                if (vo.getLines() != null) {
+                    vo.getLines().forEach(ln -> ln.setAmount(0));
+                }
+            }
             return vo;
         }).toList());
     }
@@ -732,6 +778,7 @@ public class BarOrderController {
         vo.setRecent(orderService.isRecent(order));
         // 0.9.3 #13 订单详情"消费 / 充值 / 赠送"三栏：这一桌这张单开着的那段时间里的会员充值（含撤回的，带 undone）、本单送出去的
         fillTopupsAndGifts(vo, order, names);
+        applyDetailMask(vo, permService.current());
         return success(vo);
     }
 
@@ -825,6 +872,7 @@ public class BarOrderController {
                 .stream().collect(Collectors.groupingBy(BatchRespVO::getOrderId));
         Map<Long, Integer> pending = orderService.pendingCounts(orders);
         Set<Long> recent = orderService.recentIds(orders);
+        BarPermService.Perms curP = permService.current();
         return success(orders.stream().map(order -> {
             OrderDetailRespVO vo = BeanUtils.toBean(toOrderVO(order, names, reopenable), OrderDetailRespVO.class);
             vo.setBatches(batches.getOrDefault(order.getId(), List.of()));
@@ -833,6 +881,7 @@ public class BarOrderController {
             vo.setRecent(recent.contains(order.getId()));
             // 0.9.3 #13：跟 /get 回的一模一样（三栏的充值、赠送）
             fillTopupsAndGifts(vo, order, names);
+            applyDetailMask(vo, curP);
             return vo;
         }).toList());
     }
@@ -879,6 +928,10 @@ public class BarOrderController {
         vo.setUnpaid(quote.getRemaining());
         vo.setOverpaid(Math.max(0, -quote.getNormalDue()));
         vo.setPaid(order.getPaidAmount() - order.getRefundAmount());
+        // Helium P1-7：在遮罩清零前固化业务状态位，避免遮罩角色因 unpaid/overpaid/minDiff 归零误伤待收款列表与退品提醒条
+        vo.setHasUnpaid(quote.getRemaining() > 0);
+        vo.setHasOverpaid(Math.max(0, -quote.getNormalDue()) > 0);
+        vo.setHasMinDiff(quote.getMinDiff() > 0);
         vo.setOpenedByName(userName(order.getOpenedBy(), names));
         vo.setStaffName(order.getStaffId() == null ? null : userName(order.getStaffId(), names));
         vo.setPrecheck(Boolean.TRUE.equals(order.getPrecheck()));
@@ -1368,6 +1421,13 @@ public class BarOrderController {
         private Integer subNo;
         /** 6.2 预订定金带进来多少（已经在已收里），单位：分；1 预订到店开的单 */
         private Integer depositAmount;
+        /** 1.1.0 Batch 2：金额隐私遮罩标记与独立业务状态位（防遮罩置 0 误伤前端待收款/待退款/低消差判定） */
+        private Boolean amountMasked;
+        private Boolean topupMasked;
+        private Boolean giftMasked;
+        private Boolean hasUnpaid;
+        private Boolean hasOverpaid;
+        private Boolean hasMinDiff;
         private Integer reserveKind;
         /** 6.2 客人扫码自己开的桌（没有负责员工时桌台上显示待认领） */
         private Boolean selfOpened;
@@ -1460,6 +1520,64 @@ public class BarOrderController {
         /** 0.9.3 #13 三栏标题上的汇总（分）：充值本金合计（撤回的不算）、赠送原价合计（送了又退的 voided 行不算） */
         private Integer topupAmount;
         private Integer giftAmount;
+        /** 1.1.0 Batch 2 Helium P0-3/P1-7：详情遮罩标志与独立业务状态位 */
+        private Boolean amountMasked;
+        private Boolean topupMasked;
+        private Boolean giftMasked;
+        private Boolean hasUnpaid;
+        private Boolean hasOverpaid;
+        private Boolean hasMinDiff;
+    }
+
+    /** 1.1.0 Batch 2 Helium P0-3：统一对 /get 与 /open-details 执行金额隐私脱敏 */
+    private static void applyDetailMask(OrderDetailRespVO vo, BarPermService.Perms cp) {
+        if (vo == null || cp == null || cp.isOwner() || cp.getExtPerms() == null) {
+            return;
+        }
+        BarPermService.ExtPerms ext = cp.getExtPerms();
+        boolean maskOrd = Boolean.TRUE.equals(ext.getHideOrderAmount());
+        boolean maskTp = Boolean.TRUE.equals(ext.getHideTopupAmount());
+        boolean maskGf = Boolean.TRUE.equals(ext.getHideGiftAmount());
+        if (maskOrd) {
+            vo.setAmountMasked(true);
+            vo.setAmount(0);
+            vo.setPayable(0);
+            vo.setUnpaid(0);
+            vo.setOverpaid(0);
+            if (vo.getBatches() != null) {
+                for (BatchRespVO b : vo.getBatches()) {
+                    b.setAmount(0);
+                    b.setPaidAmount(0);
+                    b.setUnpaidAmount(0);
+                    if (b.getItems() != null) {
+                        for (ItemRespVO it : b.getItems()) {
+                            it.setUnitPrice(0);
+                            it.setAmount(0);
+                        }
+                    }
+                }
+            }
+        }
+        if (maskTp) {
+            vo.setTopupMasked(true);
+            vo.setTopupAmount(0);
+            if (vo.getTopups() != null) {
+                for (TopupLine tp : vo.getTopups()) {
+                    tp.setPrincipal(0);
+                    tp.setGift(0);
+                }
+            }
+        }
+        if (maskGf) {
+            vo.setGiftMasked(true);
+            vo.setGiftAmount(0);
+            if (vo.getGifts() != null) {
+                for (GiftLine g : vo.getGifts()) {
+                    g.setUnitPrice(0);
+                    g.setAmount(0);
+                }
+            }
+        }
     }
 
     /** 0.9.3 #13 订单详情"充值"栏的一笔。金额单位是分 */
@@ -1542,6 +1660,8 @@ public class BarOrderController {
         private Boolean creditRepaid;
         /** 6.2：1 预订到店开的单 2 爽约没收定金记成的单（只有钱、没有酒）。普通的是 0 */
         private Integer reserveKind;
+        /** 1.1.0 Batch 2：消费订单金额遮罩标记 */
+        private Boolean amountMasked;
         /** 6.2：结清那一刻单上收钱的几行（酒名、几份、多少钱），订单详情直接用 */
         private List<ClosedLine> lines;
         /** 1.0.2 #6 物理桌台编号（用于今日订单详情直接复台） */
@@ -1664,6 +1784,10 @@ public class BarOrderController {
         private String bizDate;
         /** 那一班过了第二天早上 6 点还没交（额度是这几晚合用的） */
         private Boolean overdue;
+        /** 1.1.0 Batch 2：月度赠额上限/已用/剩余（分） */
+        private Integer monthlyCap;
+        private Integer monthlyUsed;
+        private Integer monthlyLeft;
     }
 
     @Data

@@ -189,6 +189,12 @@ public class BarOrderService {
     @Resource
     private BarShopSettingService shopSettingService;
     @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarDeptService deptService;
+    @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarStaffOpLogService opLogService;
+    @Resource
     private BarCouponQuery couponQuery;
     @Resource
     private BarLiveEventMapper liveEventMapper;
@@ -324,6 +330,8 @@ public class BarOrderService {
             if (!mandItems.isEmpty()) {
                 placeMandatoryOnOpen(order, mandItems);
             }
+            opLogService.record(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_OPEN,
+                    order.getId(), "开台 " + table.getNo() + "（" + order.getGuests() + " 位）");
         }
         return order.getId();
     }
@@ -596,14 +604,19 @@ public class BarOrderService {
 
     // ========== 6.2 桌上的事：负责员工、熟客、待买单、挂起叫起、催单 ==========
 
-    /** 这家店里能当负责员工的人：员工表里的人，加上现在登录的这个人（店主不一定在员工表里）。编号 → 名字 */
+    /** 这家店里能当负责员工的人：员工表里的人，加上现在登录的这个人（店主不一定在员工表里）。1.1.0 Batch 2：自动排除所属部门已关闭提成开关（commissionEnabled=false）的员工 */
     public Map<Long, String> staffOptions() {
+        Set<Long> disabled = deptService.commissionDisabledUserIds();
         Map<Long, String> out = new LinkedHashMap<>();
         Long me = SecurityFrameworkUtils.getLoginUserId();
-        if (me != null) {
+        if (me != null && !disabled.contains(me)) {
             out.put(me, staffNameService.getNickname(me));
         }
-        staffMapper.selectList().forEach(st -> out.putIfAbsent(st.getUserId(), staffNameService.getNickname(st.getUserId())));
+        staffMapper.selectList().forEach(st -> {
+            if (st.getUserId() != null && !disabled.contains(st.getUserId())) {
+                out.putIfAbsent(st.getUserId(), staffNameService.getNickname(st.getUserId()));
+            }
+        });
         return out;
     }
 

@@ -159,6 +159,9 @@ public class BarAdjustService {
     @Resource
     private BarPermService permService;
     @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarStaffOpLogService opLogService;
+    @Resource
     private TransactionTemplate transactionTemplate;
     @Resource
     private BarShiftLock shiftLock;
@@ -428,11 +431,18 @@ public class BarAdjustService {
         if (me.isOwner()) {
             return quota;
         }
-        BarStaffDO row = open == null ? null : staffMapper.selectOne(BarStaffDO::getUserId, SecurityFrameworkUtils.getLoginUserId());
-        int used = row != null && Objects.equals(row.getGiftShiftId(), open.getId()) ? nz(row.getGiftUsed()) : 0;
+        BarStaffDO row = staffMapper.selectOne(BarStaffDO::getUserId, SecurityFrameworkUtils.getLoginUserId());
+        int used = row != null && open != null && Objects.equals(row.getGiftShiftId(), open.getId()) ? nz(row.getGiftUsed()) : 0;
         quota.setUsed(used);
         quota.setCap(me.getGiftCap());
         quota.setLeft(me.getGiftCap() == null ? null : Math.max(0, me.getGiftCap() - used));
+        // 1.1.0 Batch 2：同步返回员工月度赠额与余量
+        String curMonth = (open != null ? BarBizDayService.bizDateOf(open) : BarBizDayService.naturalDate(LocalDateTime.now()))
+                .toString().substring(0, 7);
+        int mUsed = row != null && curMonth.equals(row.getMonthlyGiftMonth()) ? nz(row.getMonthlyGiftUsed()) : 0;
+        quota.setMonthlyCap(me.getMonthlyGiftCap());
+        quota.setMonthlyUsed(mUsed);
+        quota.setMonthlyLeft(me.getMonthlyGiftCap() == null ? null : Math.max(0, me.getMonthlyGiftCap() - mUsed));
         return quota;
     }
 
@@ -587,11 +597,11 @@ public class BarAdjustService {
         List<GiftPart> parts = fromGift > 0 ? reverseGifts(item, fromGift) : List.of();
         // 7. 做成了：按住班次（没班自动开一班）；1.0.10-rc2 P1-2 未结未出票取消改用 holdIfOpen 不强开班
         BarShiftLock.Held held = (preview || isUnpaidPrepayVoid) ? shiftLock.holdIfOpen() : shiftLock.hold(isVoid ? "退单" : "赠送");
-        // 8. 班次之后锁员工行：手动赠送占自己的额度（超额审批通过的豁免额度拦截）；退掉这一班送出去的，送的人额度回来
+        // 8. 班次之后锁员工行：手动赠送占自己的每班与月度额度（超额审批通过的豁免额度拦截）；退掉送出去的，送的人额度回来
         if (!isVoid && req.promoId() == null && !req.bypassGiftCap()) {
             BarPermService.Perms perms = permService.current();
             if (!perms.isOwner()) {
-                takeGiftQuota(me, perms.getGiftCap(), held, Math.multiplyExact(item.getUnitPrice(), quantity));
+                takeGiftQuota(me, perms.getGiftCap(), perms.getMonthlyGiftCap(), held, Math.multiplyExact(item.getUnitPrice(), quantity));
             }
         }
         releaseGiftQuota(parts, held);
@@ -755,6 +765,10 @@ public class BarAdjustService {
             }
         }
         if (!preview) {
+            opLogService.record(
+                    isVoid ? cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_VOID : cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_GIFT,
+                    orderId,
+                    (isVoid ? "退品 " : "赠送 ") + item.getProductName() + " ×" + quantity + "（" + order.getTableNo() + " 桌）");
             return new Outcome(payableBefore, 0, afterMade, List.of());
         }
         // 14. 预览：改完的应收和几句说明
@@ -954,54 +968,90 @@ public class BarAdjustService {
     }
 
     /**
-     * 手动赠送占额度：锁住送的人自己那一行（按店铺 + 账号的唯一索引等值锁，只锁这一行），读到的是最新提交的数；
-     * 这一班已经送的 + 这次的超过上限就报错（整个事务回滚，什么都不留）；没超就当场加上。cap 空着是不限，照样记。
-     * 调用前订单、班次都已经按住。held 是空（预览、没有进行中的班）：真送的时候会开一班、从 0 算，这里只判断、不记
+     * 手动赠送占额度（1.1.0 Batch 2：同锁原子校验每班限额 + 月度限额）：
+     * 锁住送的人自己那一行（SELECT ... FOR UPDATE，按 订单 -> 班次 -> 员工行 锁序防死锁），
+     * 营业月跨月自动清零 monthly_gift_used；任一超限立刻回滚事务不留脏账。
      */
-    private void takeGiftQuota(Long userId, Integer cap, BarShiftLock.Held held, int amount) {
+    private void takeGiftQuota(Long userId, Integer shiftCap, Integer fallbackMonthlyCap, BarShiftLock.Held held, int amount) {
         BarStaffDO row = lockStaff(userId);
         int used = row != null && held != null && Objects.equals(row.getGiftShiftId(), held.id()) ? nz(row.getGiftUsed()) : 0;
-        if (cap != null && (long) used + amount > cap) {
-            throw exception(GIFT_CAP_EXCEEDED, BarPermService.yuanText(Math.max(0, cap - used)));
+        if (shiftCap != null && (long) used + amount > shiftCap) {
+            throw exception(GIFT_CAP_EXCEEDED, BarPermService.yuanText(Math.max(0, shiftCap - used)));
+        }
+        String bizMonth = (held != null ? held.bizDate() : BarBizDayService.naturalDate(LocalDateTime.now()))
+                .toString().substring(0, 7);
+        int mUsed = row != null && bizMonth.equals(row.getMonthlyGiftMonth()) ? nz(row.getMonthlyGiftUsed()) : 0;
+        Integer monthlyCap = (row != null && Integer.valueOf(1).equals(row.getCustomGiftCap()))
+                ? row.getMonthlyGiftCap()
+                : fallbackMonthlyCap;
+        if (monthlyCap != null && (long) mUsed + amount > monthlyCap) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException(
+                    "超出本月赠送额度，本月剩余 " + BarPermService.yuanText(Math.max(0, monthlyCap - mUsed)) + " 元");
         }
         if (row == null || held == null) {
-            // 没有员工那一行的（没分岗位）本来就不能赠送，这里记不下，也不用记
             return;
         }
         staffMapper.update(null, new LambdaUpdateWrapper<BarStaffDO>()
                 .eq(BarStaffDO::getId, row.getId())
                 .set(BarStaffDO::getGiftShiftId, held.id())
-                .set(BarStaffDO::getGiftUsed, Math.addExact(used, amount)));
+                .set(BarStaffDO::getGiftUsed, Math.addExact(used, amount))
+                .set(BarStaffDO::getMonthlyGiftMonth, bizMonth)
+                .set(BarStaffDO::getMonthlyGiftUsed, Math.addExact(mUsed, amount)));
     }
 
     /**
-     * 退掉了送出去的那几份：送在按住的这一班、手动送的（不是按预设优惠送的）、送的人不是店主，就把送的人的额度冲回来。
-     * 冲回的是原来送的那个人的，不是动手退的人的。几个人的按账号编号从小到大锁；送的人那一行记的已经不是这一班了，就不动。
-     * held 是空（预览、没有进行中的班）：送的那一班已经交了，不冲
+     * 退掉了送出去的那几份：
+     * - 本班送出的，退回本班 giftUsed；
+     * - 同营业月内送出的，退回当月 monthlyGiftUsed（跨班次仍在同一月也精准退回）；
+     * 按账号编号从小到大锁防死锁。
      */
     private void releaseGiftQuota(List<GiftPart> parts, BarShiftLock.Held held) {
-        if (held == null) {
+        if (parts == null || parts.isEmpty()) {
             return;
         }
-        TreeMap<Long, Integer> back = new TreeMap<>();
+        TreeMap<Long, Integer> shiftBack = new TreeMap<>();
+        TreeMap<Long, Map<String, Integer>> monthBack = new TreeMap<>();
+        Set<Long> allUsers = new TreeSet<>();
         for (GiftPart part : parts) {
             BarOrderAdjustDO gift = part.gift();
             if (gift == null || gift.getPromoId() != null || COUPON_PROMO_NAME.equals(gift.getPromoName())
-                    || OVER_GIFT_PROMO_NAME.equals(gift.getPromoName())
-                    || !Objects.equals(gift.getShiftId(), held.id())) {
+                    || OVER_GIFT_PROMO_NAME.equals(gift.getPromoName()) || gift.getOperatedBy() == null) {
                 continue;
             }
-            back.merge(gift.getOperatedBy(), part.amount(), Math::addExact);
+            Long uid = gift.getOperatedBy();
+            if (permService.isOwner(uid)) continue;
+            if (held != null && Objects.equals(gift.getShiftId(), held.id())) {
+                shiftBack.merge(uid, part.amount(), Math::addExact);
+                allUsers.add(uid);
+            }
+            if (gift.getBizDate() != null) {
+                String gm = gift.getBizDate().toString().substring(0, 7);
+                monthBack.computeIfAbsent(uid, k -> new HashMap<>()).merge(gm, part.amount(), Math::addExact);
+                allUsers.add(uid);
+            }
         }
-        back.keySet().removeIf(permService::isOwner);
-        for (Map.Entry<Long, Integer> e : back.entrySet()) {
-            BarStaffDO row = lockStaff(e.getKey());
-            if (row == null || !Objects.equals(row.getGiftShiftId(), held.id())) {
-                continue;
+        for (Long uid : allUsers) {
+            BarStaffDO row = lockStaff(uid);
+            if (row == null) continue;
+            LambdaUpdateWrapper<BarStaffDO> uw = new LambdaUpdateWrapper<BarStaffDO>()
+                    .eq(BarStaffDO::getId, row.getId());
+            boolean dirty = false;
+            Integer sb = shiftBack.get(uid);
+            if (sb != null && sb > 0 && held != null && Objects.equals(row.getGiftShiftId(), held.id())) {
+                uw.set(BarStaffDO::getGiftUsed, Math.max(0, nz(row.getGiftUsed()) - sb));
+                dirty = true;
             }
-            staffMapper.update(null, new LambdaUpdateWrapper<BarStaffDO>()
-                    .eq(BarStaffDO::getId, row.getId())
-                    .set(BarStaffDO::getGiftUsed, Math.max(0, nz(row.getGiftUsed()) - e.getValue())));
+            Map<String, Integer> mbMap = monthBack.get(uid);
+            if (mbMap != null && row.getMonthlyGiftMonth() != null) {
+                Integer mb = mbMap.get(row.getMonthlyGiftMonth());
+                if (mb != null && mb > 0) {
+                    uw.set(BarStaffDO::getMonthlyGiftUsed, Math.max(0, nz(row.getMonthlyGiftUsed()) - mb));
+                    dirty = true;
+                }
+            }
+            if (dirty) {
+                staffMapper.update(null, uw);
+            }
         }
     }
 
@@ -1111,6 +1161,10 @@ public class BarAdjustService {
         private LocalDate bizDate;
         /** 那一班过了第二天早上 6 点还没交（额度是这几晚合用的） */
         private boolean overdue;
+        /** 1.1.0 Batch 2：月度赠额上限/当月已用/当月剩余（分） */
+        private Integer monthlyCap;
+        private int monthlyUsed;
+        private Integer monthlyLeft;
     }
 
     /** 退单、赠送的预览结果。金额单位都是分 */

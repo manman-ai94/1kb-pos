@@ -64,6 +64,9 @@ public class BarReservationService {
     @Resource
     private BarPermService permService;
     @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarDeptService deptService;
+    @Resource
     private TransactionTemplate transactionTemplate;
 
     /** 一张桌同一天只有一个还没处理的预订：桌台编号 × 一亿 + 年月日 */
@@ -91,6 +94,11 @@ public class BarReservationService {
     /** 接预订。reserveDate 不带就是今晚；今晚的要这张桌现在空着（当场锁上），以后的不看桌上有没有人。返回预订的编号 */
     public Long create(Long tableId, String name, Integer guests, String arriveTime, Integer deposit, Integer method,
                        Long staffId, Integer minSpend, LocalDate reserveDate, String requestId, String remark, String phone) {
+        // 1.1.0 Batch 2：校验 6 区桌台预订权及所属部门是否开启订台权限（店主与未设部门默认放行）
+        permService.requireTableExt(BarPermService.ExtPerms::getTableReserve, "订台预订");
+        if (!deptService.canUserBook(SecurityFrameworkUtils.getLoginUserId())) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("您所属部门未开启订台功能");
+        }
         // 0.9.5 #5 称呼、手机号都可以不填：称呼不填存空串（库里这一列不许空）；手机号填 11 位或 4 位尾号，不填存空
         String who = name == null ? "" : name.trim();
         String ph = phone == null || phone.isBlank() ? null : phone.trim();

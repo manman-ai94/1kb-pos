@@ -268,6 +268,9 @@ public class BarPayService {
     @Resource
     private BarSmsDispatchService smsDispatchService;
     @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarStaffOpLogService opLogService;
+    @Resource
     private Environment environment;
     /** 退款之前问增值模块（BarVoidCheckHook）：用到的时候才去找，启动时不接好，免得核心和模块绕成一个圈 */
     @Resource
@@ -511,6 +514,7 @@ public class BarPayService {
      */
     @Transactional(rollbackFor = Exception.class)
     public void setWipe(Long orderId, Boolean wipeZero) {
+        permService.requireTableExt(BarPermService.ExtPerms::getTableWipe, "结账抹零");
         BarOrderDO order = lockOpenOrder(orderId);
         requireDiscountOpen(order);
         boolean oldWipe = Boolean.TRUE.equals(order.getWipeZero());
@@ -542,6 +546,7 @@ public class BarPayService {
      */
     @Transactional(rollbackFor = Exception.class)
     public void setWipeAmount(Long orderId, Integer amountFen) {
+        permService.requireTableExt(BarPermService.ExtPerms::getTableWipe, "结账抹零");
         BarOrderDO order = lockOpenOrder(orderId);
         if (hasPending(order.getId())) {
             throw exception(PAY_DISCOUNT_LOCKED);
@@ -1673,6 +1678,8 @@ public class BarPayService {
                     }
                     voucherFit.fit(order);
                 }
+                opLogService.record(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_REFUND,
+                        refund.getId(), "退款 ¥" + yuan(amount) + "（" + order.getTableNo() + " 桌 · " + reason.trim() + "）");
                 return refund.getId();
             }));
         } catch (RuntimeException e) {
@@ -3898,6 +3905,7 @@ public class BarPayService {
     /** clearTable：签完单顺手清台（同上） */
     @Transactional(rollbackFor = Exception.class)
     public Long signCredit(Long orderId, String signer, String note, String requestId, boolean clearTable) {
+        permService.requireTableExt(BarPermService.ExtPerms::getTableCreditSign, "签单挂账");
         BarOrderDO order = lockOrder(orderId);
         if (requestId != null) {
             BarCreditTabDO done = creditMapper.selectOne(BarCreditTabDO::getRequestId, requestId);

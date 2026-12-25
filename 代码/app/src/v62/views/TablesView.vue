@@ -131,8 +131,16 @@ const fmtMinShort = (v: number) => {
   return fmtPlain(n)
 }
 
-// 1.1.0 Batch 1：门店级桌台金额总开关 + 6 态自定义高对比暗场宝石色
-const showTableAmt = computed<boolean>(() => !live.on || (me as any).showTableAmount !== false)
+// 1.1.0 Batch 1 + Batch 2：门店级桌台金额总开关 + 职位 4 项金额隐私遮罩 + 6 态自定义高对比暗场宝石色
+const extPerms = computed<any>(() => (live.on && !me.owner && me.perms && me.perms.extPerms) || null)
+const showTableAmt = computed<boolean>(() => {
+  if (!live.on) return true
+  if ((me as any).showTableAmount === false) return false
+  if (extPerms.value && extPerms.value.hideTableCardAmount) return false
+  return true
+})
+const showTopupAmt = computed<boolean>(() => showTableAmt.value && !(extPerms.value && extPerms.value.hideTopupAmount))
+const showGiftAmt = computed<boolean>(() => showTableAmt.value && !(extPerms.value && extPerms.value.hideGiftAmount))
 const customColors = computed<Record<string, string>>(() => (live.on && (me as any).tableColors) || {})
 function cardBgStyle(key: string): string {
   const hex = customColors.value && customColors.value[key]
@@ -151,8 +159,8 @@ const cards = computed(() =>
     const customer = tableCustomerLabel(t)
     const topupAmt = tableTopupAmount(t)
     const giftAmt = tableGiftAmount(t)
-    const topupNum = topupAmt > 0 ? (showTableAmt.value ? fmtPlain(topupAmt) : '--') : ''
-    const giftNum = giftAmt > 0 ? (showTableAmt.value ? fmtPlain(giftAmt) : '--') : ''
+    const topupNum = topupAmt > 0 ? (showTopupAmt.value ? fmtPlain(topupAmt) : '--') : ''
+    const giftNum = giftAmt > 0 ? (showGiftAmt.value ? fmtPlain(giftAmt) : '--') : ''
     const postpayNum = unpaid > 0 && vs !== 'groupon' ? (showTableAmt.value ? fmtPlain(unpaid) : '--') : ''
     const wine = tableWineFlags(t, state.lockers, state.liveEvents)
     const staffText = t.staff || '未认领'

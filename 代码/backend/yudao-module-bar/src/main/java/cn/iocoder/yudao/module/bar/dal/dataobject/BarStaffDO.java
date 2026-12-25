@@ -36,5 +36,23 @@ public class BarStaffDO extends BaseDO {
      * 算每班赠送上限时锁住这一行读、当场判断、当场加（见 BarAdjustService），不拿普通查询去加总赠送记录
      */
     private Integer giftUsed;
+    /** 1.1.0 Batch 2：归属部门ID（NULL 兜底总经办） */
+    private Long deptId;
+    /** 1.1.0 Batch 2：店内工号（01 起自动补零可改） */
+    private String staffNo;
+    /** 1.1.0 Batch 2：同店未删工号唯一约束投影 */
+    private String staffNoActive;
+    /** 1.1.0 Batch 2：JSON 数组，可查看数据的部门ID列表 */
+    private String viewDeptIds;
+    /** 1.1.0 Batch 2：JSON 数组，员工级可赠商品白名单（非 NULL 优先于职位） */
+    private String giftProductIdsOverride;
+    /** 1.1.0 Batch 2：员工月度赠送额度（分，NULL=不限） */
+    private Integer monthlyGiftCap;
+    /** 1.1.0 Batch 2：0=跟随职位月赠额变化 1=员工页手动独立设过不被职位覆盖 */
+    private Integer customGiftCap;
+    /** 1.1.0 Batch 2：当前月度赠额已用所属营业月 YYYY-MM */
+    private String monthlyGiftMonth;
+    /** 1.1.0 Batch 2：当月已用手动赠送金额（分） */
+    private Integer monthlyGiftUsed;
 
 }

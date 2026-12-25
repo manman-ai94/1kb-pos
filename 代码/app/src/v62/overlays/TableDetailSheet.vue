@@ -29,6 +29,9 @@ import { parseDateMs } from '../logic/couponCombo'
 
 const state = coreState as any
 const tmp = coreTmp as any
+const hideOrderAmt = computed(() => !!(liveOn.on && !me.perms.owner && me.perms.extPerms && me.perms.extPerms.hideOrderAmount))
+const hideTopupAmt = computed(() => !!(liveOn.on && !me.perms.owner && me.perms.extPerms && me.perms.extPerms.hideTopupAmount))
+const hideGiftAmt = computed(() => !!(liveOn.on && !me.perms.owner && me.perms.extPerms && me.perms.extPerms.hideGiftAmount))
 
 // 1.0.1 PM-Bug#2 + 1.0.4 #1：优先按待收现金返回栈回跳，其次若从「待清台总览」跳转进来则返回待清台总览并自动刷新
 function closeTableDetail() {
@@ -60,19 +63,22 @@ const spend = computed(() => (t.value ? tableTotalSpend(t.value) : 0))
 const unpaid = computed(() => (sb.value ? subBillUnpaid(sb.value) : 0))
 // 0.8.0 #5 退品审核后产生的待退金额（>0 时禁止清台，必须先手动按原支付方式退清）
 const overpaidAmt = computed(() => Math.max(0, Number((sb.value && sb.value._overpaid) || 0)))
+const hasOverpaidFlag = computed(() => overpaidAmt.value > 0 || !!(sb.value && sb.value._hasOverpaid))
 // P1-1：真数据下低消差额严格以服务端 BarMinSpendService（整桌搭台口径）为准
 const minGap = computed(() => {
   if (!t.value) return 0
   if (liveOn.on && sb.value && sb.value._minDiff != null) return Math.max(0, Number(sb.value._minDiff) || 0)
   return Math.max(0, t.value.minSpend - spend.value)
 })
+const hasMinDiffFlag = computed(() => minGap.value > 0 || !!(sb.value && sb.value._hasMinDiff))
+const hasUnpaidFlag = computed(() => unpaid.value > 0 || !!(sb.value && sb.value._hasUnpaid))
 const hasPaidMoney = computed(() => !!(sb.value && ((Number(sb.value._paidNet) || 0) > 0 || (sb.value.partialPaid || 0) > 0)) || !!(t.value && t.value.deposit > 0))
 
 const hasOpenGift = computed(() => !!sb.value && sb.value.items.some((i: any) => i.openGift && !i.voided))
 // P1-6：排除已退品（voided）与取存酒（_wine）行，空台仅取存酒或整桌全部退光时应走撤台而非 ¥0 结清计入客单价
 const hasAnyItems = computed(() => !!sb.value && (hasOpenGift.value ? sb.value.items.some((i: any) => !i.openGift && !i._wine && !i.voided) : sb.value.items.some((i: any) => !i._wine && !i.voided)))
-const giftOnly = computed(() => hasOpenGift.value && !hasAnyItems.value && unpaid.value === 0 && !(t.value && t.value.deposit > 0) && !(sb.value && sb.value.partialPaid > 0))
-const canQuickFinish = computed(() => !!(sb.value && sb.value._settled) || (hasAnyItems.value && unpaid.value === 0 && minGap.value === 0 && !(t.value && t.value.linkedTo)))
+const giftOnly = computed(() => hasOpenGift.value && !hasAnyItems.value && !hasUnpaidFlag.value && !(t.value && t.value.deposit > 0) && !(sb.value && sb.value.partialPaid > 0))
+const canQuickFinish = computed(() => !!(sb.value && sb.value._settled) || (hasAnyItems.value && !hasUnpaidFlag.value && !hasMinDiffFlag.value && !hasOverpaidFlag.value && !(t.value && t.value.linkedTo)))
 
 const qrOnly = computed(() => !canCash())
 const setLeft = computed(() => (sb.value
@@ -1203,7 +1209,7 @@ const receiptPreviewText = computed<string>(() => {
       totalYuan += amt
       itemCnt += qty
       const tag = it.gifted ? '[赠]' : (it.isGroupPkg ? '[团]' : '')
-      lines.push(`  ${tag}${it.name} x${qty}  ${fmt(amt)}`)
+      lines.push(`  ${tag}${it.name} x${qty}  ${hideOrderAmt.value ? '--' : fmt(amt)}`)
       const cd = comboDetailText(it)
       if (cd) lines.push(`    含：${cd}`)
     })
@@ -1213,9 +1219,9 @@ const receiptPreviewText = computed<string>(() => {
   }
   lines.push('------------------------------')
   lines.push(`商品件数：${itemCnt} 件`)
-  lines.push(`小票合计：${fmt(totalYuan)}`)
+  lines.push(`小票合计：${hideOrderAmt.value ? '--' : fmt(totalYuan)}`)
   if (printAllMode.value) {
-    lines.push(`本桌待付：${fmt(unpaid.value)}`)
+    lines.push(`本桌待付：${hideOrderAmt.value ? '--' : fmt(unpaid.value)}`)
     if (Number(t.value.minSpend) > 0) {
       lines.push(`低消要求：${sb.value._minWaived ? '已免低消' : fmt(t.value.minSpend)}`)
     }
@@ -1371,7 +1377,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
               <view class="k63-td-sdot k63-td-sdot-r"></view>
               <text>消费</text>
             </view>
-            <text class="k63-td-seg-v font-mono-num">{{ fmtTabYuan(activeTurnBill ? activeTurnBill.total : consumeTotal) }}</text>
+            <text class="k63-td-seg-v font-mono-num">{{ hideOrderAmt ? '--' : fmtTabYuan(activeTurnBill ? activeTurnBill.total : consumeTotal) }}</text>
           </view>
           <view class="k63-td-seg-i" :class="tabCls(1)" data-qa="td-tab-topup" @click="activeTab = 1">
             <view class="k63-td-wire k63-td-wire-gold"></view>
@@ -1379,7 +1385,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
               <view class="k63-td-sdot k63-td-sdot-g"></view>
               <text>充值</text>
             </view>
-            <text class="k63-td-seg-v font-mono-num">{{ activeTurnBill ? (turnExtra.loading ? '…' : fmtTabYuan(turnTopupTotal)) : fmtTabYuan(topupTotal) }}</text>
+            <text class="k63-td-seg-v font-mono-num">{{ hideTopupAmt ? '--' : (activeTurnBill ? (turnExtra.loading ? '…' : fmtTabYuan(turnTopupTotal)) : fmtTabYuan(topupTotal)) }}</text>
           </view>
           <view class="k63-td-seg-i" :class="tabCls(2)" data-qa="td-tab-gift" @click="activeTab = 2">
             <view class="k63-td-wire k63-td-wire-glow"></view>
@@ -1387,7 +1393,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
               <view class="k63-td-sdot k63-td-sdot-p"></view>
               <text>赠送</text>
             </view>
-            <text class="k63-td-seg-v font-mono-num">{{ activeTurnBill ? (turnExtra.loading ? '…' : fmtTabYuan(turnGiftTotal)) : fmtTabYuan(giftTotal) }}</text>
+            <text class="k63-td-seg-v font-mono-num">{{ hideGiftAmt ? '--' : (activeTurnBill ? (turnExtra.loading ? '…' : fmtTabYuan(turnGiftTotal)) : fmtTabYuan(giftTotal)) }}</text>
           </view>
         </view>
 
@@ -1409,7 +1415,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
               @click="switchToSubBill(idx)"
             >
               <text>{{ t.subBills.length > 1 ? s.label : '本轮' }}</text>
-              <text class="k63-td-bill-amt">{{ fmtTabYuan(t.subBills.length > 1 ? subBillTotalAmt(s) : spend) }}</text>
+              <text class="k63-td-bill-amt">{{ hideOrderAmt ? '--' : fmtTabYuan(t.subBills.length > 1 ? subBillTotalAmt(s) : spend) }}</text>
             </view>
             <view
               v-for="(tb, tidx) in visibleTurnedBills"
@@ -1420,7 +1426,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
               @click="switchToTurnBill(tb.id); turnMoreOpen = false"
             >
               <text>翻台#{{ turnedBills.length - tidx }}</text>
-              <text class="k63-td-bill-amt">{{ fmtTabYuan(tb.total) }}</text>
+              <text class="k63-td-bill-amt">{{ hideOrderAmt ? '--' : fmtTabYuan(tb.total) }}</text>
             </view>
             <view
               v-if="extraTurnedBills.length > 0"
@@ -1460,14 +1466,14 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
               @click="switchToTurnBill(tb.id); turnMoreOpen = false"
             >
               <text>翻台#{{ turnedBills.length - 4 - eidx }}</text>
-              <text class="k63-td-bill-amt">{{ fmtTabYuan(tb.total) }}</text>
+              <text class="k63-td-bill-amt">{{ hideOrderAmt ? '--' : fmtTabYuan(tb.total) }}</text>
             </view>
           </view>
         </view>
         <view v-if="!activeTurnBill && t.remark" class="k63-td-remark truncate">备注：{{ t.remark }}</view>
 
-        <view v-if="!activeTurnBill && overpaidAmt > 0" class="mt-2 p-2.5 rounded-xl card-crimson flex items-center justify-between text-xs" data-qa="td-overpaid-bar">
-          <text class="text-[#F3F4F8] font-mono-num">退品待退款 {{ fmt(overpaidAmt) }} · 请手动原路退回</text>
+        <view v-if="!activeTurnBill && hasOverpaidFlag" class="mt-2 p-2.5 rounded-xl card-crimson flex items-center justify-between text-xs" data-qa="td-overpaid-bar">
+          <text class="text-[#F3F4F8] font-mono-num">退品待退款 {{ hideOrderAmt ? '--' : fmt(overpaidAmt) }} · 请手动原路退回</text>
           <view class="as-btn px-3 py-1 rounded-full btn-vapor text-[11px] text-center shrink-0" data-qa="td-goto-refund" @click="openManualRefundModal(t.id)">去退款</view>
         </view>
 
@@ -1490,7 +1496,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
             <view class="k63-td-turn-tip">本轮已翻台结清（仅查看记录，改收款/全退请前往「订单」页原位处理）</view>
             <view class="px-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-between gap-2 text-[11px] font-mono-num" data-qa="td-turn-staff">
               <text class="text-[#9DA4B8] truncate">开台营销 <text class="text-[#F4F6FA] font-medium">{{ turnStaff || '自来客' }}</text></text>
-              <text class="text-[#CFD6E6] shrink-0">{{ activeTurnBill.pay }} {{ fmtMoney2(activeTurnBill.total) }}</text>
+              <text class="text-[#CFD6E6] shrink-0">{{ activeTurnBill.pay }} {{ hideOrderAmt ? '--' : fmtMoney2(activeTurnBill.total) }}</text>
             </view>
             <template v-if="activeTab === 0">
               <template v-if="turnBatches.length">
@@ -1509,7 +1515,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                           <text v-else-if="ln.gifted" class="k63-td-mini-tag" :style="ln.memberCoupon ? 'color:#D7C2FF;border-color:rgba(215,194,255,0.36);background:rgba(215,194,255,0.12);' : ''">{{ ln.openGift ? '例送' : ln.memberCoupon ? '券' : '赠' }}</text>
                         </view>
                         <text class="k63-td-bunit font-mono-num" :class="ln.voided ? 'k63-bname-void' : ''">×{{ ln.qty || 1 }}</text>
-                        <text class="k63-td-bprice font-mono-num" :class="ln.gifted || ln.voided ? 'k63-td-bprice-zero' : ''">{{ ln.gifted ? '¥0.00' : fmtMoney2(ln.amount != null ? ln.amount : (Number(ln.price) || 0) * (Number(ln.qty) || 1)) }}</text>
+                        <text class="k63-td-bprice font-mono-num" :class="ln.gifted || ln.voided ? 'k63-td-bprice-zero' : ''">{{ hideOrderAmt ? '--' : (ln.gifted ? '¥0.00' : fmtMoney2(ln.amount != null ? ln.amount : (Number(ln.price) || 0) * (Number(ln.qty) || 1))) }}</text>
                       </view>
                       <view v-if="comboDetailText(ln)" class="text-[10px] text-[#9DA4B8] mt-0.5" style="padding-left:4px;white-space:normal;word-break:break-all;line-height:1.4;" data-qa="td-turn-item-combo">
                         含：{{ comboDetailText(ln) }}
@@ -1540,7 +1546,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                         <text class="k63-td-bname">{{ ln.name }}</text>
                       </view>
                       <text class="k63-td-bunit font-mono-num">×{{ ln.qty || 1 }}</text>
-                      <text class="k63-td-bprice font-mono-num">{{ fmtMoney2((Number(ln.price) || 0) * (Number(ln.qty) || 1)) }}</text>
+                      <text class="k63-td-bprice font-mono-num">{{ hideOrderAmt ? '--' : fmtMoney2((Number(ln.price) || 0) * (Number(ln.qty) || 1)) }}</text>
                     </view>
                   </view>
                 </view>
@@ -1549,7 +1555,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                   <view class="k63-td-bsum font-mono-num">
                     <view class="k63-td-chdot k63-td-ch-wx"></view>
                     <text class="k63-td-chtag">{{ activeTurnBill.pay }}</text>
-                    <text class="k63-td-chamt">{{ fmtMoney2(activeTurnBill.total) }}</text>
+                    <text class="k63-td-chamt">{{ hideOrderAmt ? '--' : fmtMoney2(activeTurnBill.total) }}</text>
                   </view>
                 </view>
               </view>
@@ -1570,8 +1576,8 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                         <view class="k63-td-bname-wrap">
                           <text class="k63-td-bname" :class="tp.undone ? 'k63-bname-void' : ''">{{ tp.who || '会员充值' }}</text>
                         </view>
-                        <text class="k63-td-bunit font-mono-num" :class="tp.undone ? 'k63-bname-void' : ''">{{ tp.gift ? '送 ' + fmt(tp.gift) : '1笔' }}</text>
-                        <text class="k63-td-bprice font-mono-num" :class="tp.undone ? 'k63-bname-void' : ''">{{ fmtMoney2(tp.amount) }}</text>
+                        <text class="k63-td-bunit font-mono-num" :class="tp.undone ? 'k63-bname-void' : ''">{{ tp.gift ? (hideTopupAmt ? '含赠' : ('送 ' + fmt(tp.gift))) : '1笔' }}</text>
+                        <text class="k63-td-bprice font-mono-num" :class="tp.undone ? 'k63-bname-void' : ''">{{ hideTopupAmt ? '--' : fmtMoney2(tp.amount) }}</text>
                       </view>
                     </view>
                   </view>
@@ -1667,7 +1673,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                         <text v-if="it.isCrossGift" class="k63-td-mini-tag k63-td-mini-red">邻桌赠</text>
                       </view>
                       <text class="k63-td-bunit font-mono-num">{{ unitQtyText(it) }}</text>
-                      <text class="k63-td-bprice font-mono-num" :class="it.gifted || it.voided ? 'k63-td-bprice-zero' : ''">{{ it.gifted || it.voided ? '¥0.00' : fmtMoney2(it.price * it.qty) }}</text>
+                      <text class="k63-td-bprice font-mono-num" :class="it.gifted || it.voided ? 'k63-td-bprice-zero' : ''">{{ hideOrderAmt ? '--' : (it.gifted || it.voided ? '¥0.00' : fmtMoney2(it.price * it.qty)) }}</text>
                     </view>
                     <!-- 1.0.9 #11：点单做法完整换行展示在商品下方，绝不裁切 -->
                     <view v-if="it.recipeText" class="text-[10.5px] text-[#9DA4B8] mt-0.5" style="padding-left:24px;white-space:normal;word-break:break-all;line-height:1.4;" data-qa="td-item-recipe-text">
@@ -1682,7 +1688,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                       已核销{{ it._couponCount ? ' ' + it._couponCount + '/' + (it.qty || 1) : '' }} · 券码 {{ it._couponCodes.join(' / ') }}
                     </view>
                     <view v-if="it.pendingVoid" class="k63-audit-bar" @click.stop>
-                      <text v-if="it.pendingReqType === 2" class="truncate">待审换品：换 {{ it.pendingSwapProductName }}{{ String(it.pendingSwapProductName || '').includes('×') ? '' : (' ×' + it.pendingSwapQty) }}{{ it.pendingSwapDiffAmount > 0 ? '（补差 ' + fmt(it.pendingSwapDiffAmount) + '）' : '（平价）' }}</text>
+                      <text v-if="it.pendingReqType === 2" class="truncate">待审换品：换 {{ it.pendingSwapProductName }}{{ String(it.pendingSwapProductName || '').includes('×') ? '' : (' ×' + it.pendingSwapQty) }}{{ it.pendingSwapDiffAmount > 0 ? (hideOrderAmt ? '（补差 --）' : ('（补差 ' + fmt(it.pendingSwapDiffAmount) + '）')) : '（平价）' }}</text>
                       <text v-else-if="it.pendingReqType === 3" class="truncate">待审超额赠：{{ it.pendingVoidReason || '超额赠送申请' }}</text>
                       <text v-else class="truncate">待审退品：{{ it.pendingVoidReason || '申请退品' }}</text>
                       <view v-if="canApproveItemReq(it)" class="k63-audit-acts">
@@ -1692,7 +1698,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                       <text v-else class="shrink-0">待管理员审批</text>
                     </view>
                     <view v-if="isPrimarySwapDiffItem(c, it)" class="k63-audit-bar" data-qa="td-swap-diff-bar" @click.stop>
-                      <text class="truncate">换品待补差 {{ fmt(c.swapDiffTotal != null ? c.swapDiffTotal : c.total) }} · 付清后出吧台票</text>
+                      <text class="truncate">换品待补差 {{ hideOrderAmt ? '--' : fmt(c.swapDiffTotal != null ? c.swapDiffTotal : c.total) }} · 付清后出吧台票</text>
                       <view class="k63-audit-acts">
                         <view v-if="canApproveVoid" class="k63-audit-no" data-qa="td-swap-cancel-btn" @click="cancelSwapDiffItem(it._id)">取消换品</view>
                         <view class="k63-audit-ok" data-qa="td-swap-pay-btn" @click="onPaySwapDiff(it)">去补差</view>
@@ -1707,7 +1713,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                 <!-- 0.9.11 Bug#5 后结单/未结单内若已有部分商品结账，明确列出已结支付方式与已结金额 -->
                 <view v-if="c.isPostpay && (c.paidAmt || 0) > 0" class="px-3.5 py-1.5 border-t border-white/[0.05] flex items-center justify-between text-[10.5px] font-mono-num" data-qa="td-batch-partial-paid">
                   <text class="text-[#9DA4B8] truncate">已结（{{ c.paidMethodSummary || '已付' }}）</text>
-                  <text class="text-[#CFD6E6] shrink-0">{{ fmtMoney2(c.paidAmt || 0) }}</text>
+                  <text class="text-[#CFD6E6] shrink-0">{{ hideOrderAmt ? '--' : fmtMoney2(c.paidAmt || 0) }}</text>
                 </view>
                 <view class="k63-td-bfoot">
                   <view class="k63-td-staff-tap" :data-qa="'td-staff-pick-' + c.id" @click="openStaffFilter(c.id)">
@@ -1724,12 +1730,12 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                     @click="onPayBatch(c)"
                   >
                     <view class="k63-td-chdot" :class="c.payDotCls" :style="c.isOrangeUnpaid ? 'background:#F5A855;' : ''"></view>
-                    <text :class="c.payTxtCls" :style="c.isOrangeUnpaid ? 'color:#F5A855;' : ''">{{ c.payLabel }}{{ (c.paidAmt || 0) > 0 ? ' · 未结 ' : ' ' }}{{ fmtMoney2(c.swapDiffTotal != null ? c.swapDiffTotal : (c.unpaidAmt != null ? c.unpaidAmt : c.total)) }} ›</text>
+                    <text :class="c.payTxtCls" :style="c.isOrangeUnpaid ? 'color:#F5A855;' : ''">{{ c.payLabel }}{{ hideOrderAmt ? ' --' : (((c.paidAmt || 0) > 0 ? ' · 未结 ' : ' ') + fmtMoney2(c.swapDiffTotal != null ? c.swapDiffTotal : (c.unpaidAmt != null ? c.unpaidAmt : c.total))) }} ›</text>
                   </view>
                   <view v-else class="k63-td-bsum font-mono-num">
                     <view class="k63-td-chdot" :class="c.payDotCls"></view>
                     <text class="k63-td-chtag" data-qa="td-batch-paid-label">{{ c.payLabel }}</text>
-                    <text class="k63-td-chamt">{{ fmtMoney2(c.total) }}</text>
+                    <text class="k63-td-chamt">{{ hideOrderAmt ? '--' : fmtMoney2(c.total) }}</text>
                   </view>
                 </view>
               </view>
@@ -1805,7 +1811,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                         <text class="k63-td-bname" :class="tp.undone ? 'k63-bname-void' : ''">{{ tp.title }}</text>
                       </view>
                       <text class="k63-td-bunit font-mono-num" :class="tp.undone ? 'k63-bname-void' : ''">1笔</text>
-                      <text class="k63-td-bprice font-mono-num" :class="tp.undone ? 'k63-bname-void' : ''">{{ fmtMoney2(tp.amount) }}</text>
+                      <text class="k63-td-bprice font-mono-num" :class="tp.undone ? 'k63-bname-void' : ''">{{ hideTopupAmt ? '--' : fmtMoney2(tp.amount) }}</text>
                     </view>
                   </view>
                 </view>
@@ -1813,12 +1819,12 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                   <text class="k63-td-staff-tap">服务员 <text class="k63-td-comm-who">{{ tp.staff }}</text></text>
                   <view class="k63-td-bsum font-mono-num">
                     <template v-if="tp.undone">
-                      <text class="text-[11px] k63-bname-void">已撤销 {{ fmtMoney2(tp.amount) }}</text>
+                      <text class="text-[11px] k63-bname-void">已撤销 {{ hideTopupAmt ? '--' : fmtMoney2(tp.amount) }}</text>
                     </template>
                     <template v-else>
                       <view class="k63-td-chdot" :class="tp.payDotCls || 'k63-td-ch-wx'"></view>
                       <text class="k63-td-chtag">{{ tp.payLabel || '微信已付' }}</text>
-                      <text class="k63-td-chamt">{{ fmtMoney2(tp.amount) }}</text>
+                      <text class="k63-td-chamt">{{ hideTopupAmt ? '--' : fmtMoney2(tp.amount) }}</text>
                     </template>
                   </view>
                 </view>
@@ -1885,7 +1891,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                 <view class="k63-td-bfoot">
                   <text class="k63-td-staff-tap">服务员 <text class="k63-td-comm-who">{{ c.commStaff }}</text></text>
                   <view class="k63-td-bsum font-mono-num">
-                    <text class="k63-td-chtag">原价 {{ fmtMoney2(c.total) }}</text>
+                    <text class="k63-td-chtag">原价 {{ hideGiftAmt ? '--' : fmtMoney2(c.total) }}</text>
                   </view>
                 </view>
               </view>
@@ -1904,11 +1910,11 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
         <view class="k63-td-prim">
           <view class="as-btn k63-td-btn-add" data-qa="table-detail-add" @click="startOrdering()">点单</view>
           <view
-            v-if="overpaidAmt > 0"
+            v-if="hasOverpaidFlag"
             class="as-btn k63-td-btn-pay font-mono-num"
             data-qa="table-detail-refund"
             @click="onClearTableBtn()"
-          >去退款 {{ fmt(overpaidAmt) }}</view>
+          >去退款 {{ hideOrderAmt ? '--' : fmt(overpaidAmt) }}</view>
           <view
             v-else-if="isEmptyOpened"
             class="as-btn k63-td-btn-finish"
@@ -1932,7 +1938,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
             class="as-btn k63-td-btn-pay font-mono-num"
             data-qa="table-detail-pay"
             @click="onClearTableBtn()"
-          >待支付 {{ fmt(payBtnAmt) }}</view>
+          >待支付 {{ hideOrderAmt ? '--' : fmt(payBtnAmt) }}</view>
         </view>
         <view v-if="qrOnly && !allOrdersPaid && qrSetDue > 0" class="k63-td-qr-note" data-qa="table-detail-qr-note">不含团购 {{ fmt(qrSetDue) }}（交吧台核券）</view>
 
@@ -1960,7 +1966,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
           <view class="text-sm font-semibold text-[#F3F4F8]">再次确认同意退品</view>
           <view class="p-3 rounded-xl bg-white/[0.04] border border-white/[0.08] space-y-1 text-xs">
             <view class="text-[#F4F6FA] font-medium">{{ inlineRefundConfirm.name }} ×{{ inlineRefundConfirm.qty || 1 }}</view>
-            <view class="text-[#E06478] font-mono-num">涉及已付金额 {{ fmt((Number(inlineRefundConfirm.price) || 0) * (Number(inlineRefundConfirm.qty) || 1)) }}（按原价估，实际按折后退）</view>
+            <view class="text-[#E06478] font-mono-num">涉及已付金额 {{ hideOrderAmt ? '--' : fmt((Number(inlineRefundConfirm.price) || 0) * (Number(inlineRefundConfirm.qty) || 1)) }}（按原价估，实际按折后退）</view>
             <view class="text-[10.5px] text-[#8E95A8]">原因：{{ inlineRefundConfirm.pendingVoidReason || '申请退品' }}</view>
           </view>
           <view class="text-[11px] text-[#9DA4B8]">确认同意后该已付商品将正式退品生效，请核对金额后再操作。</view>
@@ -2019,7 +2025,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                       <view class="text-[10px] text-[#8E95A8] font-mono-num truncate">{{ b.time }} · 下单 {{ b.orderedBy || '—' }} · 营销 {{ b.commStaff || '自来客' }}</view>
                     </view>
                   </view>
-                  <text class="font-mono-num text-xs text-[#CFD6E6] shrink-0">{{ fmt(b.total) }}</text>
+                  <text class="font-mono-num text-xs text-[#CFD6E6] shrink-0">{{ hideOrderAmt ? '--' : fmt(b.total) }}</text>
                 </view>
               </view>
 
@@ -2065,8 +2071,8 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
             <view class="py-3 space-y-3">
               <view class="p-3 rounded-2xl bg-[#08080C] border border-white/[0.08] space-y-1.5 text-xs">
                 <view class="flex justify-between"><text class="text-[#8E95A8]">收款方式</text><text class="text-[#F4F6FA] font-medium">{{ batchPayMethodText(paidBatchDetail) }}</text></view>
-                <view v-if="paidBatchDetail.isGiftBatch" class="flex justify-between"><text class="text-[#8E95A8]">本批实付</text><text class="font-mono-num text-[#F4F6FA] font-semibold">¥0.00（原价 {{ fmtMoney2(paidBatchDetail.total) }}）</text></view>
-                <view v-else class="flex justify-between"><text class="text-[#8E95A8]">本批实付</text><text class="font-mono-num text-[#F4F6FA] font-semibold">{{ fmtMoney2(paidBatchDetail.paidAmt != null ? paidBatchDetail.paidAmt : paidBatchDetail.total) }}</text></view>
+                <view v-if="paidBatchDetail.isGiftBatch" class="flex justify-between"><text class="text-[#8E95A8]">本批实付</text><text class="font-mono-num text-[#F4F6FA] font-semibold">¥0.00（原价 {{ hideGiftAmt ? '--' : fmtMoney2(paidBatchDetail.total) }}）</text></view>
+                <view v-else class="flex justify-between"><text class="text-[#8E95A8]">本批实付</text><text class="font-mono-num text-[#F4F6FA] font-semibold">{{ hideOrderAmt ? '--' : fmtMoney2(paidBatchDetail.paidAmt != null ? paidBatchDetail.paidAmt : paidBatchDetail.total) }}</text></view>
                 <view class="flex justify-between"><text class="text-[#8E95A8]">下单时间</text><text class="font-mono-num text-[#CFD6E6]">{{ paidBatchDetail.time }}</text></view>
                 <view class="flex justify-between"><text class="text-[#8E95A8]">下单服务员</text><text class="text-[#CFD6E6]">{{ paidBatchDetail.orderedBy || '—' }}</text></view>
                 <view class="flex justify-between"><text class="text-[#8E95A8]">归属营销</text><text class="text-[#CFD6E6]">{{ paidBatchDetail.commStaff || '自来客' }}</text></view>
@@ -2077,7 +2083,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                 <view v-for="it in paidBatchDetail.items" :key="'pbd-' + it.uid" class="py-1 border-b border-white/[0.05] last:border-0" :class="it.voided ? 'opacity-50' : ''">
                   <view class="flex items-center justify-between gap-2">
                     <text class="text-[#F4F6FA] truncate" :class="it.voided ? 'line-through' : ''">{{ it.name }} ×{{ it.qty || 1 }}</text>
-                    <text class="font-mono-num text-[#CFD6E6] shrink-0">{{ it.gifted || it.voided ? '¥0.00' : fmtMoney2((Number(it.price) || 0) * (Number(it.qty) || 1)) }}</text>
+                    <text class="font-mono-num text-[#CFD6E6] shrink-0">{{ hideOrderAmt ? '--' : (it.gifted || it.voided ? '¥0.00' : fmtMoney2((Number(it.price) || 0) * (Number(it.qty) || 1))) }}</text>
                   </view>
                   <view v-if="it.recipeText" class="text-[10px] text-[#8E95A8] mt-0.5">做法：{{ it.recipeText }}</view>
                   <view v-if="comboDetailText(it)" class="text-[10px] text-[#9DA4B8] mt-0.5">含：{{ comboDetailText(it) }}</view>
@@ -2102,7 +2108,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
           </view>
           <view class="p-3 rounded-xl bg-white/[0.04] border border-white/[0.08] space-y-1.5 text-xs">
             <view class="flex justify-between"><text class="text-[#8E95A8]">充值内容</text><text class="text-[#F4F6FA]">{{ topupDetailCard.title }}</text></view>
-            <view class="flex justify-between"><text class="text-[#8E95A8]">实付金额</text><text class="font-mono-num text-[#F4F6FA]">{{ fmtMoney2(topupDetailCard.amount) }}</text></view>
+            <view class="flex justify-between"><text class="text-[#8E95A8]">实付金额</text><text class="font-mono-num text-[#F4F6FA]">{{ hideTopupAmt ? '--' : fmtMoney2(topupDetailCard.amount) }}</text></view>
             <view class="flex justify-between"><text class="text-[#8E95A8]">收款方式</text><text class="text-[#CFD6E6]">{{ topupDetailCard.undone ? '已撤销' : (topupDetailCard.payLabel || '已付') }}</text></view>
             <view class="flex justify-between"><text class="text-[#8E95A8]">经手人</text><text class="text-[#CFD6E6]">{{ topupDetailCard.staff || '—' }}</text></view>
             <view class="flex justify-between"><text class="text-[#8E95A8]">充值时间</text><text class="font-mono-num text-[#CFD6E6]">{{ topupDetailCard.time }}</text></view>

@@ -67,5 +67,10 @@ public class BarPositionDO extends BaseDO {
     private Boolean canAuditWine;
     /** 1.0.6 #7d 查看全部存酒订单：1=可浏览全店存酒，0=仅可按手机号/后4位精确查找 */
     private Boolean canViewAllWine;
+    /** 1.1.0 Batch 2：职位 6 大区精细权限矩阵 JSON */
+    private String extPermsJson;
+    /** 1.1.0 Batch 2：职位默认月度赠送额度（分，NULL=不限） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Integer monthlyGiftCap;
 
 }

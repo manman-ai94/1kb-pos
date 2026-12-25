@@ -21,6 +21,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
 
@@ -62,6 +63,8 @@ public class BarWorkController {
     @Resource
     private cn.iocoder.yudao.module.bar.service.BarTeamRankService teamRankService;
     @Resource
+    private cn.iocoder.yudao.module.bar.service.BarDeptService deptService;
+    @Resource
     private cn.iocoder.yudao.module.bar.service.BarOrderService orderService;
     @Resource
     private cn.iocoder.yudao.module.bar.service.BarDashboardCardsService dashboardCardsService;
@@ -90,7 +93,7 @@ public class BarWorkController {
     public CommonResult<BarStatsService.Pulse> pulse(@RequestParam(value = "range", required = false) String range,
                                                      @RequestParam(value = "date", required = false) String date,
                                                      @RequestParam(value = "back", required = false) Integer back) {
-        permService.requireSeeSales();
+        permService.requireBoardData();
         BarStatsService.Pulse pulse = statsService.pulse(range, parseDay(date), back == null ? 0 : back);
         // 0.6.0 会员储值：这一段充了多少（不算实收）、扣卡消费了多少（实收里方式 5 那一路）
         if (moduleService.isOn(BarModules.MEMBER)) {
@@ -99,10 +102,12 @@ public class BarWorkController {
         }
         // 0.9.3 #17 #18 会员消费拆本金、赠送，收款总额、营业额（不管会员储值开没开：关了以后老数据照样要对得上）
         fillReceived(pulse);
-        // 这一段里每个人的业绩（开通了业绩和提成才有）：高的在前，客人自助不列
+        // 这一段里每个人的业绩（开通了业绩和提成才有）：高的在前，客人自助不列；非店主且有部门范围限制时同步收窄
         if (moduleService.isOn(BarModules.PERF)) {
+            Set<Long> allowedPulseStaff = deptService.allowedDeptUserIds(permService.current());
             pulse.setStaff(statsService.performance(new BarBizDayService.DateRange(pulse.getFrom(), pulse.getTo())).entrySet().stream()
                     .filter(e -> !Objects.equals(e.getKey(), BarShareService.SELF_ORDER) && e.getValue().getAmount() > 0)
+                    .filter(e -> allowedPulseStaff == null || allowedPulseStaff.contains(e.getKey()))
                     // 0.9.4 #4：按有效业绩（业绩 − 充值本金）排，同额按业绩、再按人，跟销售业绩排行的前三一致
                     .sorted(Comparator.<Map.Entry<Long, BarStatsService.Perf>>comparingInt(e -> e.getValue().getAmount() - e.getValue().getTopupAmount()).reversed()
                             .thenComparing(Comparator.<Map.Entry<Long, BarStatsService.Perf>>comparingInt(e -> e.getValue().getAmount()).reversed())
@@ -156,8 +161,22 @@ public class BarWorkController {
             @RequestParam(value = "range", required = false) String range,
             @RequestParam(value = "date", required = false) String date,
             @RequestParam(value = "back", required = false) Integer back) {
-        permService.requireSeeSales();
-        return success(teamRankService.rank(statsService.pulseSpan(range, parseDay(date), back == null ? 0 : back).whole()));
+        permService.requireBoardData();
+        cn.iocoder.yudao.module.bar.service.BarTeamRankService.Rank rank =
+                teamRankService.rank(statsService.pulseSpan(range, parseDay(date), back == null ? 0 : back).whole());
+        // 1.1.0 Batch 2：非店主且配置了 view_dept_ids 部门范围时，仅保留授权部门子树的业绩排行并重算汇总
+        Set<Long> allowed = deptService.allowedDeptUserIds(permService.current());
+        if (allowed != null && rank.getStaff() != null) {
+            List<cn.iocoder.yudao.module.bar.service.BarTeamRankService.Staff> filtered = rank.getStaff().stream()
+                    .filter(s -> s.getUserId() != null && allowed.contains(s.getUserId()))
+                    .toList();
+            rank.setStaff(filtered);
+            rank.setTotalAmount(filtered.stream().mapToInt(cn.iocoder.yudao.module.bar.service.BarTeamRankService.Staff::getAmount).sum());
+            rank.setTotalSales(filtered.stream().mapToInt(cn.iocoder.yudao.module.bar.service.BarTeamRankService.Staff::getSalesAmount).sum());
+            rank.setTotalEffective(filtered.stream().mapToInt(cn.iocoder.yudao.module.bar.service.BarTeamRankService.Staff::getEffectiveAmount).sum());
+            rank.setTotalOrderSales(filtered.stream().mapToInt(cn.iocoder.yudao.module.bar.service.BarTeamRankService.Staff::getOrderSalesAmount).sum());
+        }
+        return success(rank);
     }
 
     @GetMapping("/dashboard-cards")
@@ -166,7 +185,7 @@ public class BarWorkController {
             @RequestParam(value = "range", required = false) String range,
             @RequestParam(value = "date", required = false) String date,
             @RequestParam(value = "back", required = false) Integer back) {
-        permService.requireSeeSales();
+        permService.requireBoardData();
         return success(dashboardCardsService.load(statsService.pulseSpan(range, parseDay(date), back == null ? 0 : back).whole()));
     }
 
@@ -336,7 +355,7 @@ public class BarWorkController {
     @GetMapping("/boss")
     @Operation(summary = "老板的工作台：今天、本周、本月的实收，收款方式，每个人的业绩（要开通业绩和提成），今天送了退了多少、出品后退、预设优惠用了多少。要看营业数")
     public CommonResult<BossRespVO> boss() {
-        permService.requireSeeSales();
+        permService.requireBoardData();
         BarStatsService.BossBoard board = statsService.bossBoard();
         BossRespVO vo = new BossRespVO();
         vo.setBizDate(board.getBizDate().toString());
@@ -354,8 +373,11 @@ public class BarWorkController {
             m.setAmount(e.getValue());
             return m;
         }).toList());
-        // 每个人的业绩收进了"业绩和提成"模块：没开通的店是空列表。业绩高的在前，客人自助排最后
-        vo.setStaff(!moduleService.isOn(BarModules.PERF) ? List.of() : board.getStaff().entrySet().stream().map(e -> {
+        // 每个人的业绩收进了"业绩和提成"模块：没开通的店是空列表。业绩高的在前，客人自助排最后；尊重部门范围限制
+        Set<Long> allowedBossStaff = deptService.allowedDeptUserIds(permService.current());
+        vo.setStaff(!moduleService.isOn(BarModules.PERF) ? List.of() : board.getStaff().entrySet().stream()
+                .filter(e -> allowedBossStaff == null || allowedBossStaff.contains(e.getKey()))
+                .map(e -> {
             StaffVO s = new StaffVO();
             s.setUserId(e.getKey());
             s.setName(staffNameService.getNickname(e.getKey()));

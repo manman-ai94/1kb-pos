@@ -1,0 +1,168 @@
+// 1.1.0 Batch 2：多级部门 + 职位 6 区精细权限 + 员工工号/月赠额/操作日志 API（独立分包，0 占主包）
+import { request } from '@/utils/request'
+
+export interface DeptNode {
+  id: number
+  name: string
+  parentId: number
+  sort: number
+  canBook: boolean
+  commissionEnabled: boolean
+  isDefault?: boolean
+  depth?: number
+  staffCount?: number
+  children?: DeptNode[]
+}
+
+export interface ExtPermsDTO {
+  boardVisible?: boolean
+  boardShowBizData?: boolean
+  tableReserve?: boolean
+  tableOpen?: boolean
+  tableEdit?: boolean
+  tableOrder?: boolean
+  tablePostpay?: boolean
+  tableVerifyCoupon?: boolean
+  tableTopup?: boolean
+  tableWineStore?: boolean
+  tableWineTake?: boolean
+  tableCheckout?: boolean
+  tableOps?: boolean
+  tableChangeWaiter?: boolean
+  tableTransferOrder?: boolean
+  tableViewTurnover?: boolean
+  tableCreditSign?: boolean
+  tableWipe?: boolean
+  tableDiscount?: boolean
+  hideTableCardAmount?: boolean
+  hideOrderAmount?: boolean
+  hideTopupAmount?: boolean
+  hideGiftAmount?: boolean
+  workbenchModules?: string[] | null
+  approveVoid?: boolean
+  approveSwap?: boolean
+  approveOverGift?: boolean
+  approveWine?: boolean
+  approveViewLogs?: boolean
+  approveStock?: boolean
+  approveRecycle?: boolean
+}
+
+export interface PositionRow {
+  id: number
+  name: string
+  canVoid: boolean
+  canGift: boolean
+  giftLimited: boolean
+  giftCap: number | null
+  giftProductIds?: number[] | null
+  discountFloor: number
+  canRefund: boolean
+  canShift: boolean
+  canCash: boolean
+  canStoreWineDirect: boolean
+  canAuditWine: boolean
+  canViewAllWine: boolean
+  canSeeSales: boolean
+  canSeeBooks: boolean
+  canPromo: boolean
+  canAdmin: boolean
+  staffCount?: number
+  editable?: boolean
+  assignable?: boolean
+  monthlyGiftCap?: number | null
+  monthlyCapProvided?: boolean
+  extPerms?: ExtPermsDTO | null
+}
+
+export interface StaffRow {
+  userId: number
+  username: string
+  nickname: string
+  mobile: string | null
+  status: number
+  owner: boolean
+  positionId: number | null
+  positionName: string
+  deptId?: number | null
+  deptName?: string
+  staffNo?: string | null
+  viewDeptIds?: number[] | null
+  giftProductIdsOverride?: number[] | null
+  customGiftCap?: boolean
+  monthlyGiftCap?: number | null
+  monthlyGiftUsed?: number
+  monthlyGiftLeft?: number | null
+  monthAmount?: number | null
+  editable: boolean
+}
+
+export interface StaffOpLogRow {
+  id: number
+  operatorId: number
+  operatorName: string
+  actionType: string
+  targetId?: number | null
+  summary: string
+  operatedAt?: any
+}
+
+export const getDeptTree = () => request<DeptNode[]>('GET', '/bar/dept/tree')
+export const getDeptList = () => request<DeptNode[]>('GET', '/bar/dept/list')
+export const createDept = (body: { name: string; parentId?: number; sort?: number; canBook?: boolean; commissionEnabled?: boolean }) =>
+  request<number>('POST', '/bar/dept/create', body)
+export const updateDept = (body: { id: number; name: string; parentId?: number; sort?: number; canBook?: boolean; commissionEnabled?: boolean }) =>
+  request<boolean>('POST', '/bar/dept/update', body)
+export const deleteDept = (id: number) => request<boolean>('POST', '/bar/dept/delete', { id })
+
+export const getStaffList = () => request<StaffRow[]>('GET', '/bar/staff/list')
+export const getPositionList = () => request<PositionRow[]>('GET', '/bar/staff/position-list')
+export const createPosition = (body: Partial<PositionRow>) => request<number>('POST', '/bar/staff/position-create', body)
+export const updatePosition = (body: Partial<PositionRow>) => request<boolean>('POST', '/bar/staff/position-update', body)
+export const deletePosition = (id: number) => request<boolean>('POST', '/bar/staff/position-delete', { id })
+export const savePositionGiftProducts = (id: number, productIds: number[] | null) =>
+  request<boolean>('POST', '/bar/staff/position-gift-products', { id, productIds })
+
+export const createStaffV2 = (body: {
+  nickname: string
+  username?: string
+  password?: string
+  mobile: string
+  positionId: number
+  deptId?: number | null
+  staffNo?: string
+  viewDeptIds?: number[] | null
+  giftProductIdsOverride?: number[] | null
+  monthlyGiftCap?: number | null
+  customGiftCap?: boolean
+}) => request<{ userId: number; username: string; staffNo: string; initPassword?: string | null }>('POST', '/bar/staff/create-v2', body)
+
+export const updateStaffV2 = (body: {
+  userId: number
+  nickname: string
+  mobile?: string
+  positionId?: number | null
+  password?: string
+  deptId?: number | null
+  staffNo?: string
+  viewDeptIdsProvided?: boolean
+  viewDeptIds?: number[] | null
+  giftOverrideProvided?: boolean
+  giftProductIdsOverride?: number[] | null
+  monthlyCapProvided?: boolean
+  monthlyGiftCap?: number | null
+  customGiftCap?: boolean
+}) => request<boolean>('POST', '/bar/staff/update-v2', body)
+
+export const setStaffStatus = (userId: number, status: number) => request<boolean>('POST', '/bar/staff/status', { userId, status })
+export const resetStaffPwd = (userId: number) => request<string>('POST', '/bar/staff/reset-password', { userId })
+export const batchSetStaffGiftCap = (body: { userIds: number[]; monthlyGiftCap?: number | null; followPosition?: boolean }) =>
+  request<number>('POST', '/bar/staff/batch-gift-cap', body)
+export const getStaffOpLog = (params: { operatorId?: number; actionType?: string; pageNo?: number; pageSize?: number }) =>
+  request<{ list: StaffOpLogRow[]; total: number }>('GET', '/bar/staff/op-log', {
+    operatorId: params.operatorId || undefined,
+    actionType: params.actionType || undefined,
+    pageNo: params.pageNo || 1,
+    pageSize: params.pageSize || 20,
+  })
+export const getSimpleProducts = () => request<{ id: number; categoryId: number; name: string; status: number }[]>('GET', '/bar/product/list')

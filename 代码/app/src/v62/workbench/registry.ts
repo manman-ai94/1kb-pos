@@ -91,9 +91,9 @@ export const WB_FEATURES: WbFeatureDef[] = [
   { id: 'rpt_gift', group: 'report', name: '员工赠送', desc: '明细核查每笔赠酒原因与金额', icon: 'rpt_gift', live: true, staff: false },
   { id: 'ai_copilot', group: 'report', name: 'AI副驾驶', desc: '智能叫回熟客、查账异动与建议', icon: 'ai_copilot', live: false, staff: false, accent: true },
   // 员工 (3)
-  { id: 'staff_mgr', group: 'staff', name: '员工管理', desc: '添加在职员工、启停账号与交接', icon: 'staff_mgr', live: true, staff: false, needShopAdmin: true },
-  { id: 'dept_mgr', group: 'staff', name: '部门管理', desc: '按吧台、厅面、厨房划分团队组', icon: 'dept_mgr', live: false, staff: false },
-  { id: 'role_mgr', group: 'staff', name: '职位管理', desc: '配置各岗位退款、免低消等权限', icon: 'role_mgr', live: true, staff: false, needShopAdmin: true },
+  { id: 'staff_mgr', group: 'staff', name: '员工管理', desc: '工号、部门归属、月度赠额与操作日志', icon: 'staff_mgr', live: true, staff: false, needShopAdmin: true },
+  { id: 'dept_mgr', group: 'staff', name: '部门管理', desc: '多级树形部门、订台与提成开关配置', icon: 'dept_mgr', live: true, staff: false, needShopAdmin: true, liveOnly: true },
+  { id: 'role_mgr', group: 'staff', name: '职位管理', desc: '6 大区精细权限矩阵与金额隐私遮罩', icon: 'role_mgr', live: true, staff: false, needShopAdmin: true },
   // 门店 (12)
   { id: 'shift_close', group: 'shop', name: '交班盲盘', desc: '实点当班现金并提交盲盘交班单', icon: 'stock_check', live: true, staff: true, needShift: true },
   { id: 'my_approvals', group: 'shop', name: '审批记录', desc: '查看退品、换品与超额赠酒审批进度', icon: 'wine_audit', live: true, staff: true, liveOnly: true },
@@ -121,6 +121,11 @@ export const DEFAULT_STAFF_PINS = ['wine_mgr', 'wine_take', 'member_add', 'topup
 export function isWbFeatureVisible(f: WbFeatureDef): boolean {
   const s = coreState as any
   if (f.liveOnly && !live.on) return false
+  // 1.1.0 Batch 2：职位自定义工作台模块白名单（非店主且显式配置了数组时生效）
+  const wbAllow = live.on && !me.owner && me.perms && me.perms.extPerms && Array.isArray(me.perms.extPerms.workbenchModules)
+    ? me.perms.extPerms.workbenchModules
+    : null
+  if (wbAllow && !wbAllow.includes(f.id)) return false
   if (f.id === 'wine_audit' && live.on && !me.modules.includes('wine') && !me.modulesOff.includes('wine')) return false
   if (f.id === 'discount' && live.on && !me.owner && !me.perms.canPromo) return false
   if (f.needShopAdmin && live.on && !shopCan()) return false
@@ -258,9 +263,20 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
       switchTab('dashboard')
       showToast(`请在看板查看「${f.name}」`)
       return 'handled'
+    case 'dept_mgr':
+      if (!live.on) {
+        showToast('部门管理需登录真门店账号使用', true)
+        return 'handled'
+      }
+      uni.navigateTo({ url: '/sub-manage/dept/index' })
+      return 'handled'
     case 'staff_mgr':
+      if (live.on) uni.navigateTo({ url: '/sub-manage/staff/index?tab=staff' })
+      else openShopScreen('staff')
+      return 'handled'
     case 'role_mgr':
-      openShopScreen('staff')
+      if (live.on) uni.navigateTo({ url: '/sub-manage/staff/index?tab=roles' })
+      else openShopScreen('staff')
       return 'handled'
     case 'shift_close':
       openShiftCloseModal()

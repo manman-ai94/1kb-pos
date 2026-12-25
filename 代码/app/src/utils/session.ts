@@ -54,6 +54,27 @@ export interface Perms {
   canAdmin: boolean
   /** 平台进店：只能看 */
   readOnly: boolean
+  /** 1.1.0 Batch 2：月度赠送上限、部门、可看部门范围与 6 大区精细权限（含 4 项金额隐私遮罩） */
+  monthlyGiftCap?: number | null
+  deptId?: number | null
+  viewDeptIds?: number[] | null
+  extPerms?: {
+    boardVisible?: boolean
+    boardShowBizData?: boolean
+    hideTableCardAmount?: boolean
+    hideOrderAmount?: boolean
+    hideTopupAmount?: boolean
+    hideGiftAmount?: boolean
+    workbenchModules?: string[] | null
+    approveVoid?: boolean
+    approveSwap?: boolean
+    approveOverGift?: boolean
+    approveWine?: boolean
+    approveViewLogs?: boolean
+    approveStock?: boolean
+    approveRecycle?: boolean
+    [k: string]: any
+  } | null
 }
 /** 什么都不能做：还没取到"我是谁"，或者没分岗位 */
 export const noPerms = (): Perms => ({

@@ -29,6 +29,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
 
@@ -72,6 +73,8 @@ public class BarWineController {
     @Resource
     private BarPermService permService;
     @Resource
+    private cn.iocoder.yudao.module.bar.service.BarDeptService deptService;
+    @Resource
     private BarPhotoService photoService;
     @Resource
     private BarStaffNameService staffNameService;
@@ -114,13 +117,21 @@ public class BarWineController {
         LocalDate today = bizDayService.today();
         Map<Long, String> names = new HashMap<>();
         List<BarWineDO> found = wineService.getStoredList(keyword, owner);
+        Set<Long> allowedWineUsers = deptService.allowedDeptUserIds(permService.current());
+        Map<Long, Long> marketingMap = wineService.marketingStaffByOrderIds(found.stream().map(BarWineDO::getOrderId).toList());
+        if (allowedWineUsers != null) {
+            found = found.stream().filter(w -> {
+                Long mkt = w.getOrderId() == null ? null : marketingMap.get(w.getOrderId());
+                return (w.getStoredBy() != null && allowedWineUsers.contains(w.getStoredBy()))
+                        || (mkt != null && allowedWineUsers.contains(mkt));
+            }).toList();
+        }
         // 能不能撤销上次取酒只有店主看得到，店员不用去查
         Map<Long, BarWineLogDO> latest = owner ? wineService.latestLogs(found.stream().map(BarWineDO::getId).toList()) : Map.of();
         Map<Long, LocalDate> storedDates = wineService.storedDates(found);
-        Map<Long, Long> marketingMap = wineService.marketingStaffByOrderIds(found.stream().map(BarWineDO::getOrderId).toList());
         vo.setList(found.stream().map(w -> toVO(w, today, owner, names, latest.get(w.getId()), storedDates.get(w.getId()), marketingMap)).toList());
-        // 上面那几个数说的是全店，不跟着搜索变（无查看全店权限时仅返回匹配数）
-        List<BarWineDO> whole = !canViewAll ? found : (keyword == null || keyword.isBlank() ? found : wineService.getStoredList(null, owner));
+        // 上面那几个数说的是全店，不跟着搜索变（无查看全店权限或限部门范围时仅返回匹配数）
+        List<BarWineDO> whole = (!canViewAll || allowedWineUsers != null) ? found : (keyword == null || keyword.isBlank() ? found : wineService.getStoredList(null, owner));
         vo.setStoredCount(whole.size());
         vo.setSoonCount((int) whole.stream().map(w -> daysLeft(today, w)).filter(d -> d >= 0 && d <= BarWineService.SOON_DAYS).count());
         vo.setExpiredCount((int) whole.stream().filter(w -> daysLeft(today, w) < 0).count());
@@ -156,11 +167,13 @@ public class BarWineController {
         vo.setNeedPhoneSearch(false);
         LocalDate today = bizDayService.today();
         Map<Long, String> names = new HashMap<>();
+        // 1.1.0 Batch 2 Helium P1-6：将 view_dept_ids 授权员工范围直接下推至 SQL 条件，避免先 LIMIT 500 再过滤漏数据
+        Set<Long> allowed = deptService.allowedDeptUserIds(permService.current());
         List<BarWineDO> found = wineService.manageList(new BarWineService.ManageQuery(
-                storedFrom, storedTo, expireFrom, expireTo, phone, cardNo, tableNo, customerName, productName, bottleType, status, staffId), owner);
-        Map<Long, BarWineLogDO> latest = owner ? wineService.latestLogs(found.stream().map(BarWineDO::getId).toList()) : Map.of();
+                storedFrom, storedTo, expireFrom, expireTo, phone, cardNo, tableNo, customerName, productName, bottleType, status, staffId), owner, allowed);
         Map<Long, LocalDate> storedDates = wineService.storedDates(found);
         Map<Long, Long> marketingMap = wineService.marketingStaffByOrderIds(found.stream().map(BarWineDO::getOrderId).toList());
+        Map<Long, BarWineLogDO> latest = owner ? wineService.latestLogs(found.stream().map(BarWineDO::getId).toList()) : Map.of();
         vo.setList(found.stream().map(w -> toVO(w, today, owner, names, latest.get(w.getId()), storedDates.get(w.getId()), marketingMap)).toList());
         return success(vo);
     }
@@ -201,9 +214,19 @@ public class BarWineController {
         moduleService.requireEverOn(BarModules.WINE);
         boolean owner = permService.current().isOwner();
         BarWineDO wine = wineService.get(id, owner);
+        Map<Long, Long> marketingMap = wine.getOrderId() == null ? Map.of() : wineService.marketingStaffByOrderIds(List.of(wine.getOrderId()));
+        Set<Long> allowedGetUsers = deptService.allowedDeptUserIds(permService.current());
+        if (allowedGetUsers != null) {
+            Long mkt = wine.getOrderId() == null ? null : marketingMap.get(wine.getOrderId());
+            boolean inScope = (wine.getStoredBy() != null && allowedGetUsers.contains(wine.getStoredBy()))
+                    || (mkt != null && allowedGetUsers.contains(mkt));
+            if (!inScope) {
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception(
+                        cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.PERM_DENIED, "查看该部门存酒");
+            }
+        }
         List<BarWineLogDO> logs = wineService.getLogList(wine.getId());
         Map<Long, String> names = new HashMap<>();
-        Map<Long, Long> marketingMap = wine.getOrderId() == null ? Map.of() : wineService.marketingStaffByOrderIds(List.of(wine.getOrderId()));
         WineVO vo = toVO(wine, bizDayService.today(), owner, names, logs.isEmpty() ? null : logs.get(0),
                 wineService.storedDates(List.of(wine)).get(wine.getId()), marketingMap);
         vo.setLogs(logs.stream().map(l -> toLogVO(l, names)).toList());

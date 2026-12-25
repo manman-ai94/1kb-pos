@@ -7,6 +7,7 @@ import cn.iocoder.yudao.module.bar.dal.dataobject.BarPositionDO;
 import cn.iocoder.yudao.module.bar.enums.BarModules;
 import cn.iocoder.yudao.module.bar.enums.BarRoles;
 import cn.iocoder.yudao.module.bar.service.BarBizDayService;
+import cn.iocoder.yudao.module.bar.service.BarDeptService;
 import cn.iocoder.yudao.module.bar.service.BarModuleService;
 import cn.iocoder.yudao.module.bar.service.BarPermService;
 import cn.iocoder.yudao.module.bar.service.BarStaffService;
@@ -44,6 +45,8 @@ public class BarStaffController {
     @Resource
     private BarStaffService staffService;
     @Resource
+    private BarDeptService deptService;
+    @Resource
     private BarPermService permService;
     @Resource
     private BarStatsService statsService;
@@ -66,6 +69,8 @@ public class BarStaffController {
             vo.setCanAuditWine(p.getCanAuditWine() != null ? p.getCanAuditWine() : Boolean.TRUE.equals(p.getCanAdmin()));
             vo.setCanViewAllWine(p.getCanViewAllWine() == null || p.getCanViewAllWine());
             vo.setGiftLimited(p.getGiftCap() != null);
+            vo.setMonthlyGiftCap(p.getMonthlyGiftCap());
+            vo.setExtPerms(BarPermService.parseExtPerms(p.getExtPermsJson(), p));
             vo.setStaffCount(counts.getOrDefault(p.getId(), 0L).intValue());
             BarStaffService.PositionFlags flags = staffService.positionFlags(me, p);
             vo.setEditable(flags.editable());
@@ -83,7 +88,9 @@ public class BarStaffController {
     @PostMapping("/position-update")
     @Operation(summary = "改一个岗位的名字和权限。整条覆盖：所有字段都要带，少一个报错、什么都不改")
     public CommonResult<Boolean> positionUpdate(@Valid @RequestBody PositionVO reqVO) {
-        staffService.updatePosition(toPosition(reqVO), reqVO.getGiftLimited());
+        boolean monthlyProvided = Boolean.TRUE.equals(reqVO.getMonthlyCapProvided()) || reqVO.getMonthlyGiftCap() != null;
+        boolean extProvided = reqVO.getExtPerms() != null;
+        staffService.updatePosition(toPosition(reqVO), reqVO.getGiftLimited(), monthlyProvided, extProvided);
         return success(true);
     }
 
@@ -121,6 +128,10 @@ public class BarStaffController {
         p.setCanSeeBooks(reqVO.getCanSeeBooks());
         p.setCanPromo(reqVO.getCanPromo());
         p.setCanAdmin(reqVO.getCanAdmin());
+        p.setMonthlyGiftCap(reqVO.getMonthlyGiftCap());
+        if (reqVO.getExtPerms() != null) {
+            p.setExtPermsJson(cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(reqVO.getExtPerms()));
+        }
         return p;
     }
 
@@ -134,12 +145,23 @@ public class BarStaffController {
         // 本月业绩（营业日的 1 号到今天）："每人卖了多少"收在业绩和提成模块里，要开通了、而且看的人能看营业数才算
         Map<Long, BarStatsService.Perf> perf = moduleService.isOn(BarModules.PERF) && me.isCanSeeSales()
                 ? statsService.performance(bizDayService.monthRange()) : null;
+        java.util.Set<Long> allowedPerfUsers = deptService.allowedDeptUserIds(me);
         Map<Long, Long> positionIds = staffService.getPositionIdMap();
+        Map<Long, cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffDO> metaMap = staffService.getStaffMetaMap();
+        List<cn.iocoder.yudao.module.bar.dal.dataobject.BarDeptDO> depts = deptService.listAll();
+        Map<Long, String> deptNameMap = depts.stream().collect(Collectors.toMap(
+                cn.iocoder.yudao.module.bar.dal.dataobject.BarDeptDO::getId,
+                cn.iocoder.yudao.module.bar.dal.dataobject.BarDeptDO::getName, (a, b) -> a));
+        Long defDeptId = depts.stream().filter(d -> Boolean.TRUE.equals(d.getIsDefault()))
+                .map(cn.iocoder.yudao.module.bar.dal.dataobject.BarDeptDO::getId)
+                .findFirst().orElse(depts.isEmpty() ? null : depts.get(0).getId());
+        String curMonth = staffService.currentBizMonth();
         Map<Long, BarPositionDO> positions = staffService.getPositionList().stream()
                 .collect(Collectors.toMap(BarPositionDO::getId, Function.identity()));
         return success(staffService.getUserList().stream().map(u -> {
             boolean owner = permService.isOwner(u.getId());
             BarPositionDO position = positions.get(positionIds.get(u.getId()));
+            cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffDO meta = metaMap.get(u.getId());
             StaffVO vo = new StaffVO();
             vo.setUserId(u.getId());
             vo.setUsername(u.getUsername());
@@ -150,12 +172,63 @@ public class BarStaffController {
             vo.setOwner(owner);
             vo.setPositionId(positionIds.get(u.getId()));
             vo.setPositionName(owner ? "店主" : position == null ? "" : position.getName());
-            if (perf != null) {
+            Long did = meta != null && meta.getDeptId() != null ? meta.getDeptId() : defDeptId;
+            vo.setDeptId(did);
+            vo.setDeptName(did == null ? BarDeptService.DEFAULT_DEPT_NAME : deptNameMap.getOrDefault(did, BarDeptService.DEFAULT_DEPT_NAME));
+            vo.setStaffNo(meta != null ? meta.getStaffNo() : null);
+            vo.setViewDeptIds(meta == null ? null : BarPermService.parseLongList(meta.getViewDeptIds()));
+            vo.setGiftProductIdsOverride(meta == null ? null : BarPermService.parseLongList(meta.getGiftProductIdsOverride()));
+            boolean customCap = meta != null && Integer.valueOf(1).equals(meta.getCustomGiftCap());
+            vo.setCustomGiftCap(customCap);
+            Integer effMonthlyCap = owner ? null : (customCap ? meta.getMonthlyGiftCap() : (position == null ? null : position.getMonthlyGiftCap()));
+            int mUsed = meta != null && curMonth.equals(meta.getMonthlyGiftMonth()) && meta.getMonthlyGiftUsed() != null ? meta.getMonthlyGiftUsed() : 0;
+            vo.setMonthlyGiftCap(effMonthlyCap);
+            vo.setMonthlyGiftUsed(mUsed);
+            vo.setMonthlyGiftLeft(effMonthlyCap == null ? null : Math.max(0, effMonthlyCap - mUsed));
+            if (perf != null && (allowedPerfUsers == null || allowedPerfUsers.contains(u.getId()))) {
                 vo.setMonthAmount(perf.containsKey(u.getId()) ? perf.get(u.getId()).getAmount() : 0);
             }
             vo.setEditable(staffService.staffEditable(me, myId, u.getId(), owner, position));
             return vo;
         }).toList());
+    }
+
+    @PostMapping("/create-v2")
+    @Operation(summary = "1.1.0 Batch 2：新建员工（手机号必填、密码留空生成安全初始密码、工号/部门/可看范围/独立月赠额）")
+    public CommonResult<BarStaffService.CreateStaffV2Result> createV2(@Valid @RequestBody CreateV2VO reqVO) {
+        return success(staffService.createStaffV2(new BarStaffService.CreateStaffV2Cmd(
+                reqVO.getNickname(), reqVO.getUsername(), reqVO.getPassword(), reqVO.getMobile(),
+                reqVO.getPositionId(), reqVO.getDeptId(), reqVO.getStaffNo(), reqVO.getViewDeptIds(),
+                reqVO.getGiftProductIdsOverride(), reqVO.getMonthlyGiftCap(), reqVO.getCustomGiftCap())));
+    }
+
+    @PostMapping("/update-v2")
+    @Operation(summary = "1.1.0 Batch 2：编辑员工扩展档案（部门/工号/可看部门范围/个人赠品白名单/独立月赠额）")
+    public CommonResult<Boolean> updateV2(@Valid @RequestBody UpdateV2VO reqVO) {
+        staffService.updateStaffV2(new BarStaffService.UpdateStaffV2Cmd(
+                reqVO.getUserId(), reqVO.getNickname(), reqVO.getMobile(), reqVO.getPositionId(), reqVO.getPassword(),
+                reqVO.getDeptId(), reqVO.getStaffNo(),
+                Boolean.TRUE.equals(reqVO.getViewDeptIdsProvided()), reqVO.getViewDeptIds(),
+                Boolean.TRUE.equals(reqVO.getGiftOverrideProvided()), reqVO.getGiftProductIdsOverride(),
+                Boolean.TRUE.equals(reqVO.getMonthlyCapProvided()), reqVO.getMonthlyGiftCap(), reqVO.getCustomGiftCap()));
+        return success(true);
+    }
+
+    @PostMapping("/batch-gift-cap")
+    @Operation(summary = "1.1.0 Batch 2：批量设置员工月度赠送额度")
+    public CommonResult<Integer> batchGiftCap(@Valid @RequestBody BatchGiftCapVO reqVO) {
+        return success(staffService.batchSetMonthlyGiftCap(
+                reqVO.getUserIds(), reqVO.getMonthlyGiftCap(), Boolean.TRUE.equals(reqVO.getFollowPosition())));
+    }
+
+    @GetMapping("/op-log")
+    @Operation(summary = "1.1.0 Batch 2：按员工分页检索敏感操作日志")
+    public CommonResult<cn.iocoder.yudao.framework.common.pojo.PageResult<cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO>> opLog(
+            @RequestParam(value = "operatorId", required = false) Long operatorId,
+            @RequestParam(value = "actionType", required = false) String actionType,
+            @RequestParam(value = "pageNo", defaultValue = "1") Integer pageNo,
+            @RequestParam(value = "pageSize", defaultValue = "20") Integer pageSize) {
+        return success(staffService.getStaffOpLogs(operatorId, actionType, pageNo, pageSize));
     }
 
     @PostMapping("/create")
@@ -258,6 +331,12 @@ public class BarStaffController {
         private Boolean editable;
         /** 看的人能不能把人分进这个岗位（添加员工、换岗位）。只在返回时有 */
         private Boolean assignable;
+        /** 1.1.0 Batch 2：职位默认月度赠送额度（分，null=不限） */
+        private Integer monthlyGiftCap;
+        /** 1.1.0 Batch 2：更新职位时是否显式传了 monthlyGiftCap（用于区分清空为不限 vs 旧前端未传） */
+        private Boolean monthlyCapProvided;
+        /** 1.1.0 Batch 2：职位 6 大区精细权限矩阵 */
+        private BarPermService.ExtPerms extPerms;
     }
 
     @Data
@@ -272,10 +351,73 @@ public class BarStaffController {
         private Boolean owner;
         private Long positionId;
         private String positionName;
+        /** 1.1.0 Batch 2：部门、工号、可看部门范围、个人赠品白名单、月度赠额与当月余量 */
+        private Long deptId;
+        private String deptName;
+        private String staffNo;
+        private List<Long> viewDeptIds;
+        private List<Long> giftProductIdsOverride;
+        private Boolean customGiftCap;
+        private Integer monthlyGiftCap;
+        private Integer monthlyGiftUsed;
+        private Integer monthlyGiftLeft;
         /** 本月业绩（营业日的 1 号到今天），单位：分。没开通业绩和提成、或者看的人不能看营业数时是空 */
         private Integer monthAmount;
         /** 看的人能不能改他（名字、手机号、岗位、重设密码、停用启用）。平台进店时是假 */
         private Boolean editable;
+    }
+
+    @Data
+    public static class CreateV2VO {
+        @NotBlank(message = "请填姓名")
+        @Size(max = 20, message = "姓名最多 20 个字")
+        private String nickname;
+        @Pattern(regexp = "^$|^[a-zA-Z0-9]{4,30}$", message = "账号用 4 到 30 位的字母或数字")
+        private String username;
+        @Pattern(regexp = "^$|^.{6,16}$", message = "密码 6 到 16 位")
+        private String password;
+        @NotBlank(message = "请填 11 位手机号")
+        @Pattern(regexp = "^1\\d{10}$", message = "请填 11 位有效手机号")
+        private String mobile;
+        @NotNull(message = "请选岗位")
+        private Long positionId;
+        private Long deptId;
+        private String staffNo;
+        private List<Long> viewDeptIds;
+        private List<Long> giftProductIdsOverride;
+        private Integer monthlyGiftCap;
+        private Boolean customGiftCap;
+    }
+
+    @Data
+    public static class UpdateV2VO {
+        @NotNull(message = "请选员工")
+        private Long userId;
+        @NotBlank(message = "请填姓名")
+        @Size(max = 20, message = "姓名最多 20 个字")
+        private String nickname;
+        @Pattern(regexp = "^$|^1\\d{10}$", message = "手机号填 11 位，也可以不填")
+        private String mobile;
+        private Long positionId;
+        @Pattern(regexp = "^$|^.{6,16}$", message = "密码 6 到 16 位")
+        private String password;
+        private Long deptId;
+        private String staffNo;
+        private Boolean viewDeptIdsProvided;
+        private List<Long> viewDeptIds;
+        private Boolean giftOverrideProvided;
+        private List<Long> giftProductIdsOverride;
+        private Boolean monthlyCapProvided;
+        private Integer monthlyGiftCap;
+        private Boolean customGiftCap;
+    }
+
+    @Data
+    public static class BatchGiftCapVO {
+        @NotEmpty(message = "请选择员工")
+        private List<Long> userIds;
+        private Integer monthlyGiftCap;
+        private Boolean followPosition;
     }
 
     @Data

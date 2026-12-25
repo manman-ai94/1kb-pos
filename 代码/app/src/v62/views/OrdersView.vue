@@ -10,6 +10,9 @@ import { openOrderDetailModal } from '../logic/orders'
 import { startCheckout } from '../logic/checkout'
 import { buildStaffChoices, filterStaffChoices, pinyinInitials, type StaffChoice } from '../logic/staffSearch'
 import { live as liveMode, refreshOrders, refreshTables, refreshStaff, startQuickCheckout } from '../live'
+import { me } from '@/utils/session'
+
+const hideOrderAmount = computed(() => !!(liveMode.on && !me.perms.owner && me.perms.extPerms && me.perms.extPerms.hideOrderAmount))
 
 const state = coreState as any
 const tmp = coreTmp as any
@@ -62,7 +65,7 @@ const unpaidOrders = computed<any[]>(() => {
       const sb = subs[0]
       if (!sb || sb._settled) return
       const unpaidYuan = Math.max(0, Number(t._unpaid != null ? t._unpaid : 0))
-      if (!(unpaidYuan > 0)) return
+      if (!(unpaidYuan > 0) && !t._hasUnpaid) return
       const payableYuan = Math.max(unpaidYuan, Number(t._payable != null ? t._payable : t._total || 0))
       const paidYuan = Math.max(0, Number(t._paid || 0))
       const itemCnt = Number(t._itemCount || 0) || (Array.isArray(sb.items) ? sb.items.filter((i: any) => !i.voided && !i._wine).length : 0)
@@ -382,7 +385,7 @@ onMounted(() => {
         <view v-if="state.subScreen === 'orders'" class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs shrink-0 text-center" hover-class="k63-press" :hover-stay-time="70" data-qa="orders-back" @click="onBackOrders()">‹</view>
         <view class="min-w-0">
           <view class="flex items-baseline flex-wrap gap-2">
-            <text class="font-mono-num text-[24px] font-medium silver-text">{{ fmt(sum) }}</text>
+            <text class="font-mono-num text-[24px] font-medium silver-text">{{ hideOrderAmount ? '--' : fmt(sum) }}</text>
             <text class="text-[11px] text-[#8E93A4] font-mono-num">{{ activeFilterCount > 0 ? '筛选 ' + filteredOrders.length + ' / ' + allOrders.length + ' 笔' : '本班 ' + validOrders.length + ' 笔实收' }}</text>
             <text v-if="unpaidOrders.length > 0" class="ord-top-unpaid font-mono-num" data-qa="orders-unpaid-pill" @click="fPay = fPay === 'unpaid' ? '' : 'unpaid'">待收款 {{ unpaidOrders.length }}</text>
           </view>
@@ -563,12 +566,12 @@ onMounted(() => {
           </view>
           <view class="text-right shrink-0">
             <template v-if="o.isUnpaid">
-              <view class="font-mono-num text-[17px] font-medium" style="color:#FFB76B;">{{ fmt(o.unpaidAmount) }}</view>
-              <view class="text-[10px] font-mono-num" style="color:#D89854;">{{ o.paidAmount > 0 ? ('已付 ' + fmt(o.paidAmount)) : '待收款' }}</view>
+              <view class="font-mono-num text-[17px] font-medium" style="color:#FFB76B;">{{ hideOrderAmount ? '--' : fmt(o.unpaidAmount) }}</view>
+              <view class="text-[10px] font-mono-num" style="color:#D89854;">{{ hideOrderAmount ? '待收款' : (o.paidAmount > 0 ? ('已付 ' + fmt(o.paidAmount)) : '待收款') }}</view>
             </template>
             <template v-else>
-              <view class="font-mono-num text-[17px] font-medium" :class="o.reversed ? 'line-through text-[#6A6E80]' : 'text-[#F3F4F8]'">{{ fmt(o.total) }}</view>
-              <view v-if="!o.reversed && o._refunded > 0" class="text-[10px] font-mono-num text-[#E06478]">已退 {{ fmt(o._refunded) }}</view>
+              <view class="font-mono-num text-[17px] font-medium" :class="o.reversed ? 'line-through text-[#6A6E80]' : 'text-[#F3F4F8]'">{{ hideOrderAmount ? '--' : fmt(o.total) }}</view>
+              <view v-if="!hideOrderAmount && !o.reversed && o._refunded > 0" class="text-[10px] font-mono-num text-[#E06478]">已退 {{ fmt(o._refunded) }}</view>
             </template>
           </view>
         </view>

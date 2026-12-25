@@ -206,6 +206,9 @@ public class BarWineService implements BarVoidCheckHook {
     @org.springframework.context.annotation.Lazy
     private BarSmsDispatchService smsDispatchService;
     @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarStaffOpLogService opLogService;
+    @Resource
     private BarShopSettingService shopSettingService;
     @Resource
     private BarPhotoService photoService;
@@ -509,6 +512,8 @@ public class BarWineService implements BarVoidCheckHook {
                     : ("您已成功办理存酒 " + c.count() + " 瓶，有效期 " + days + " 天。");
             smsDispatchService.dispatch(BarSmsDispatchService.TYPE_WINE_STORE, customer[1], msg, ids.isEmpty() ? null : ids.get(0));
         }
+        opLogService.record(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_WINE,
+                ids.isEmpty() ? null : ids.get(0), "存酒「" + StrUtil.nullToEmpty(name) + "」×" + c.count());
         return ids;
     }
 
@@ -964,6 +969,8 @@ public class BarWineService implements BarVoidCheckHook {
                     : "您已成功办理取酒 1 瓶，祝您今晚愉快。";
             smsDispatchService.dispatch(BarSmsDispatchService.TYPE_WINE_TAKE, wine.getCustomerPhone(), msg, wine.getId());
         }
+        opLogService.record(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_WINE,
+                wine.getId(), "取酒「" + StrUtil.nullToEmpty(wine.getProductName()) + "」");
         return null;
     }
 
@@ -2526,6 +2533,11 @@ public class BarWineService implements BarVoidCheckHook {
     }
 
     public List<BarWineDO> manageList(ManageQuery q, boolean owner) {
+        return manageList(q, owner, null);
+    }
+
+    /** 1.1.0 Batch 2 Helium P1-6：支持把 view_dept_ids 授权员工集合直接下推到 SQL 条件后再 LIMIT，杜绝先截断后漏单 */
+    public List<BarWineDO> manageList(ManageQuery q, boolean owner, Set<Long> allowedStaffIds) {
         LambdaQueryWrapperX<BarWineDO> w = new LambdaQueryWrapperX<>();
         String st = StrUtil.blankToDefault(StrUtil.trim(q.status()), "stored");
         if (owner && "taken".equalsIgnoreCase(st)) {
@@ -2581,6 +2593,21 @@ public class BarWineService implements BarVoidCheckHook {
         }
         if (q.staffId() != null) {
             w.isNotNull(BarWineDO::getOrderId);
+        }
+        if (allowedStaffIds != null) {
+            if (allowedStaffIds.isEmpty()) {
+                return List.of();
+            }
+            List<Long> allowedOrderIds = orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+                            .in(BarOrderDO::getStaffId, allowedStaffIds)
+                            .select(BarOrderDO::getId))
+                    .stream().map(BarOrderDO::getId).filter(Objects::nonNull).toList();
+            if (allowedOrderIds.isEmpty()) {
+                w.in(BarWineDO::getStoredBy, allowedStaffIds);
+            } else {
+                w.and(sub -> sub.in(BarWineDO::getStoredBy, allowedStaffIds)
+                        .or().in(BarWineDO::getOrderId, allowedOrderIds));
+            }
         }
         boolean hasMemFilter = q.staffId() != null || q.storedFrom() != null || q.storedTo() != null;
         int sqlLimit = hasMemFilter ? 2000 : 500;

@@ -102,6 +102,14 @@ public class BarStaffService {
     private BarPermService permService;
     @Resource
     private BarShopSettingService shopSettingService;
+    @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarDeptService deptService;
+    @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarStaffOpLogService opLogService;
+    @Resource
+    private BarBizDayService bizDayService;
 
     // ========== 岗位 ==========
 
@@ -189,20 +197,30 @@ public class BarStaffService {
         position.setId(null);
         position.setSort(selectPositions().stream().mapToInt(BarPositionDO::getSort).max().orElse(0) + 1);
         positionMapper.insert(position);
+        opLogService.record(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_STAFF_PERM,
+                position.getId(), "新增职位「" + position.getName() + "」");
         return position.getId();
     }
 
     /**
      * 改一个岗位的名字和权限。整条覆盖：每一栏都要带（接口上保证），没带的不是"不变"。
-     * 管后台的人：不能改自己所在的岗位、不能改比自己大的岗位，改完也不能超过自己
+     * 管后台的人：不能改自己所在的岗位、不能改比自己大的岗位，改完也不能超过自己。
+     * 1.1.0 Batch 2：同步将职位月度赠额下发给该职位下 custom_gift_cap=0 的员工（手动独立设过的员工 custom_gift_cap=1 绝不覆盖）。
      */
-    public void updatePosition(BarPositionDO position, boolean giftLimited) {
+    @Transactional(rollbackFor = Exception.class)
+    public void updatePosition(BarPositionDO position, boolean giftLimited, boolean monthlyCapProvided, boolean extPermsProvided) {
         BarPositionDO old = position.getId() == null ? null : positionMapper.selectById(position.getId());
         if (old == null) {
             throw exception(POSITION_NOT_EXISTS);
         }
         Perms me = permService.current();
         requireManageable(me, old);
+        if (!monthlyCapProvided) {
+            position.setMonthlyGiftCap(old.getMonthlyGiftCap());
+        }
+        if (!extPermsProvided) {
+            position.setExtPermsJson(old.getExtPermsJson());
+        }
         validatePosition(old.getId(), position, giftLimited);
         // R2-P1-5：先回填未在旧接口修改的 giftProductIds 与 1.0.4 存酒权限字段再校验 requireWithin，避免老客户端漏传误覆写
         if (position.getGiftProductIds() == null) {
@@ -219,8 +237,21 @@ public class BarStaffService {
         }
         permService.requireWithin(me, position);
         position.setSort(null);
-        // 每班赠送是"总是写"的：改成不限时写回空
+        // 每班赠送与月度赠送是"总是写"的：改成不限时写回空
         positionMapper.updateById(position);
+        if (monthlyCapProvided && !Objects.equals(old.getMonthlyGiftCap(), position.getMonthlyGiftCap())) {
+            // 仅同步跟随职位的员工（custom_gift_cap = 0），绝不覆盖在员工页单独设过额度的员工（custom_gift_cap = 1）
+            staffMapper.update(null, new LambdaUpdateWrapper<BarStaffDO>()
+                    .eq(BarStaffDO::getPositionId, old.getId())
+                    .eq(BarStaffDO::getCustomGiftCap, 0)
+                    .set(BarStaffDO::getMonthlyGiftCap, position.getMonthlyGiftCap()));
+        }
+        opLogService.record(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_STAFF_PERM,
+                old.getId(), "修改职位「" + position.getName() + "」权限");
+    }
+
+    public void updatePosition(BarPositionDO position, boolean giftLimited) {
+        updatePosition(position, giftLimited, false, false);
     }
 
     /** 0.9.0 #5 按职位保存可赠送商品白名单（null=全店商品可赠，列表=仅允许指定商品ID） */
@@ -236,11 +267,10 @@ public class BarStaffService {
         BarPositionDO check = cn.iocoder.yudao.framework.common.util.object.BeanUtils.toBean(old, BarPositionDO.class);
         check.setGiftProductIds(clean);
         permService.requireWithin(me, check);
-        BarPositionDO upd = new BarPositionDO();
-        upd.setId(old.getId());
-        upd.setGiftCap(old.getGiftCap());
-        upd.setGiftProductIds(clean);
-        positionMapper.updateById(upd);
+        // Helium P0-1：仅精准更新 giftProductIds，严禁 updateById 误把 FieldStrategy.ALWAYS 的 monthlyGiftCap 覆写为 NULL
+        positionMapper.update(null, new LambdaUpdateWrapper<BarPositionDO>()
+                .eq(BarPositionDO::getId, old.getId())
+                .set(BarPositionDO::getGiftProductIds, clean == null ? null : cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(clean)));
     }
 
     /** 删一个岗位。上面还有人的删不掉；管后台的人删不了自己所在的、比自己大的 */
@@ -285,6 +315,9 @@ public class BarStaffService {
         } else if (position.getGiftCap() == null || position.getGiftCap() < 1 || position.getGiftCap() > GIFT_CAP_MAX) {
             throw exception(GIFT_CAP_INVALID);
         }
+        if (position.getMonthlyGiftCap() != null && (position.getMonthlyGiftCap() < 1 || position.getMonthlyGiftCap() > GIFT_CAP_MAX * 10)) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("月度赠送额度须在 0.01 元到 100 万元之间");
+        }
     }
 
     /**
@@ -328,6 +361,21 @@ public class BarStaffService {
         return map;
     }
 
+    /** 1.1.0 Batch 2：每个员工完整扩展档案（部门、工号、可看部门范围、个人赠品白名单、月度赠额与已用） */
+    public Map<Long, BarStaffDO> getStaffMetaMap() {
+        Map<Long, BarStaffDO> map = new HashMap<>();
+        for (BarStaffDO staff : staffMapper.selectList()) {
+            if (staff.getUserId() != null) {
+                map.put(staff.getUserId(), staff);
+            }
+        }
+        return map;
+    }
+
+    public String currentBizMonth() {
+        return bizDayService.today().toString().substring(0, 7);
+    }
+
     /**
      * 看的人能不能改这个员工（名字、手机号、岗位、重设密码、停用启用），给界面变灰用（后端照样拦）。
      * 店主都能（店主自己的账号不能停用，由停用那一步拦）；管后台的人不能改店主、不能改自己、不能改岗位比自己大的；平台进店一律不能。
@@ -364,8 +412,344 @@ public class BarStaffService {
         // 绕开数据范围：不然店长建账号时，底座查手机号重复、数名额都只看得到他自己
         Long userId = DataPermissionUtils.executeIgnore(() -> userService.createUser(reqVO));
         setPosition(userId, positionId, true);
+        assignDefaultMetaIfEmpty(userId, position);
+        opLogService.record(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_STAFF_PERM,
+                userId, "新增员工「" + nickname.trim() + "」");
         return userId;
     }
+
+    /**
+     * 1.1.0 Batch 2：升级版添加员工（手机号必填、密码留空自动生成安全初始密码并回传一次、自动补零工号 01 起可改唯一、部门/可看范围/个人赠品白名单/个人月赠额）。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public CreateStaffV2Result createStaffV2(CreateStaffV2Cmd cmd) {
+        if (cmd == null) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("参数不能为空");
+        }
+        String mobile = StrUtil.trim(cmd.mobile());
+        if (!mobile.matches("1\\d{10}")) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("新建员工必须填写 11 位手机号");
+        }
+        BarPositionDO position = requirePosition(cmd.positionId());
+        Perms me = permService.current();
+        if (!me.isOwner() && !permService.within(me, position)) {
+            throw exception(POSITION_ABOVE_ME);
+        }
+        validateStaffOverridesWithin(me, cmd.giftProductIdsOverride(), cmd.monthlyGiftCap(), cmd.customGiftCap(),
+                true, cmd.viewDeptIds());
+        requireQuota();
+        String rawPwd = StrUtil.trim(cmd.password());
+        boolean autoPwd = StrUtil.isBlank(rawPwd);
+        String finalPwd = autoPwd ? generateTempPassword() : rawPwd;
+        if (finalPwd.length() < 6 || finalPwd.length() > 16) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("密码长度须为 6 到 16 位");
+        }
+        String uname = StrUtil.trim(cmd.username());
+        if (StrUtil.isBlank(uname)) {
+            uname = "m" + mobile;
+        }
+        Long resolvedDeptId = resolveDeptId(cmd.deptId());
+        String resolvedStaffNo = resolveUniqueStaffNo(cmd.staffNo(), null);
+
+        UserSaveReqVO reqVO = new UserSaveReqVO();
+        reqVO.setUsername(uname);
+        reqVO.setPassword(finalPwd);
+        reqVO.setNickname(cmd.nickname().trim());
+        reqVO.setMobile(mobile);
+        reqVO.setPostIds(Collections.emptySet());
+        Long userId = DataPermissionUtils.executeIgnore(() -> userService.createUser(reqVO));
+        setPosition(userId, cmd.positionId(), true);
+
+        boolean customCap = Boolean.TRUE.equals(cmd.customGiftCap());
+        Integer effMonthlyCap = customCap ? cmd.monthlyGiftCap() : position.getMonthlyGiftCap();
+        String viewDeptJson = normalizeIdListJson(cmd.viewDeptIds(), false);
+        String giftOverrideJson = cmd.giftProductIdsOverride() == null ? null : normalizeIdListJson(cmd.giftProductIdsOverride(), true);
+
+        try {
+            staffMapper.update(null, new LambdaUpdateWrapper<BarStaffDO>()
+                    .eq(BarStaffDO::getUserId, userId)
+                    .set(BarStaffDO::getDeptId, resolvedDeptId)
+                    .set(BarStaffDO::getStaffNo, resolvedStaffNo)
+                    .set(BarStaffDO::getStaffNoActive, resolvedStaffNo)
+                    .set(BarStaffDO::getViewDeptIds, viewDeptJson)
+                    .set(BarStaffDO::getGiftProductIdsOverride, giftOverrideJson)
+                    .set(BarStaffDO::getCustomGiftCap, customCap ? 1 : 0)
+                    .set(BarStaffDO::getMonthlyGiftCap, effMonthlyCap));
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("工号「" + resolvedStaffNo + "」已被其他员工使用");
+        }
+        opLogService.record(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_STAFF_PERM,
+                userId, "新建员工「" + cmd.nickname().trim() + "」(工号 " + resolvedStaffNo + ")");
+        return new CreateStaffV2Result(userId, uname, resolvedStaffNo, autoPwd ? finalPwd : null);
+    }
+
+    /** 1.1.0 Batch 2：升级版编辑员工（含部门、工号唯一、可看部门范围、员工级赠品白名单、个人月度赠额与 custom_gift_cap 独立锁） */
+    @Transactional(rollbackFor = Exception.class)
+    public void updateStaffV2(UpdateStaffV2Cmd cmd) {
+        updateStaff(cmd.userId(), cmd.nickname(), cmd.mobile(), cmd.positionId(), cmd.password());
+        boolean owner = permService.isOwner(cmd.userId());
+        Perms me = permService.current();
+        if (!owner) {
+            validateStaffOverridesWithin(me, cmd.giftProductIdsOverride(), cmd.monthlyGiftCap(), cmd.customGiftCap(),
+                    cmd.viewDeptIdsProvided(), cmd.viewDeptIds());
+        }
+        BarStaffDO row = staffMapper.selectOne(BarStaffDO::getUserId, cmd.userId());
+        if (row == null) {
+            // 店主或历史无 bar_staff 行时补建档案行以保存工号与部门
+            row = new BarStaffDO();
+            row.setUserId(cmd.userId());
+            row.setPositionId(owner ? null : cmd.positionId());
+            row.setMustChangePwd(false);
+            staffMapper.insert(row);
+        }
+        LambdaUpdateWrapper<BarStaffDO> uw = new LambdaUpdateWrapper<BarStaffDO>()
+                .eq(BarStaffDO::getId, row.getId());
+        if (cmd.deptId() != null) {
+            uw.set(BarStaffDO::getDeptId, resolveDeptId(cmd.deptId()));
+        }
+        if (cmd.staffNo() != null) {
+            String sn = resolveUniqueStaffNo(cmd.staffNo(), row.getId());
+            uw.set(BarStaffDO::getStaffNo, sn);
+            uw.set(BarStaffDO::getStaffNoActive, sn);
+        }
+        if (cmd.viewDeptIdsProvided()) {
+            uw.set(BarStaffDO::getViewDeptIds, normalizeIdListJson(cmd.viewDeptIds(), false));
+        }
+        if (cmd.giftOverrideProvided()) {
+            uw.set(BarStaffDO::getGiftProductIdsOverride,
+                    cmd.giftProductIdsOverride() == null ? null : normalizeIdListJson(cmd.giftProductIdsOverride(), true));
+        }
+        if (!owner && cmd.monthlyCapProvided()) {
+            boolean custom = Boolean.TRUE.equals(cmd.customGiftCap());
+            BarPositionDO pos = cmd.positionId() == null ? null : positionMapper.selectById(cmd.positionId());
+            Integer capToStore = custom ? cmd.monthlyGiftCap() : (pos == null ? null : pos.getMonthlyGiftCap());
+            uw.set(BarStaffDO::getCustomGiftCap, custom ? 1 : 0);
+            uw.set(BarStaffDO::getMonthlyGiftCap, capToStore);
+        }
+        if (StrUtil.isNotBlank(uw.getSqlSet())) {
+            try {
+                staffMapper.update(null, uw);
+            } catch (org.springframework.dao.DuplicateKeyException e) {
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("该工号已被其他员工使用");
+            }
+        }
+        opLogService.record(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_STAFF_PERM,
+                cmd.userId(), "修改员工「" + cmd.nickname().trim() + "」档案与赠额配置");
+    }
+
+    /** 1.1.0 Batch 2：批量设置员工月度赠送额度（支持独立覆盖 custom_gift_cap=1 或恢复跟随职位 custom_gift_cap=0） */
+    @Transactional(rollbackFor = Exception.class)
+    public int batchSetMonthlyGiftCap(List<Long> userIds, Integer monthlyGiftCap, boolean followPosition) {
+        if (userIds == null || userIds.isEmpty()) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("请至少选择 1 名员工");
+        }
+        if (!followPosition && monthlyGiftCap != null && (monthlyGiftCap < 1 || monthlyGiftCap > GIFT_CAP_MAX * 10)) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("月度赠送额度须在 0.01 元到 100 万元之间");
+        }
+        Perms me = permService.current();
+        Long myId = SecurityFrameworkUtils.getLoginUserId();
+        if (!followPosition) {
+            validateStaffOverridesWithin(me, null, monthlyGiftCap, true, false, null);
+        }
+        List<Long> uniqIds = userIds.stream().filter(Objects::nonNull).distinct().sorted().toList();
+        int updated = 0;
+        for (Long uid : uniqIds) {
+            requireStaff(uid);
+            if (permService.isOwner(uid)) {
+                throw exception(STAFF_IS_OWNER);
+            }
+            if (!me.isOwner() && Objects.equals(uid, myId)) {
+                throw exception(STAFF_SELF_EDIT);
+            }
+            BarPositionDO pos = positionOf(uid);
+            if (!me.isOwner() && !permService.staffWithin(me, uid, pos)) {
+                throw exception(STAFF_ABOVE_ME);
+            }
+            BarStaffDO row = staffMapper.selectOne(new LambdaQueryWrapperX<BarStaffDO>()
+                    .eq(BarStaffDO::getUserId, uid).last("FOR UPDATE"));
+            if (row == null) continue;
+            Integer cap = followPosition ? (pos == null ? null : pos.getMonthlyGiftCap()) : monthlyGiftCap;
+            staffMapper.update(null, new LambdaUpdateWrapper<BarStaffDO>()
+                    .eq(BarStaffDO::getId, row.getId())
+                    .set(BarStaffDO::getCustomGiftCap, followPosition ? 0 : 1)
+                    .set(BarStaffDO::getMonthlyGiftCap, cap));
+            updated++;
+        }
+        opLogService.record(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_STAFF_PERM,
+                null, "批量调整 " + updated + " 名员工月度赠额" + (followPosition ? "（恢复跟随职位）" : (monthlyGiftCap == null ? "（不限）" : ("（¥" + BarPermService.yuanText(monthlyGiftCap) + "）"))));
+        return updated;
+    }
+
+    public cn.iocoder.yudao.framework.common.pojo.PageResult<cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO> getStaffOpLogs(
+            Long operatorId, String actionType, int pageNo, int pageSize) {
+        Perms me = permService.current();
+        Long myId = SecurityFrameworkUtils.getLoginUserId();
+        Set<Long> allowedDeptUsers = deptService.allowedDeptUserIds(me);
+        cn.iocoder.yudao.framework.common.pojo.PageResult<cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO> res;
+        if (operatorId != null) {
+            requireStaff(operatorId);
+            if (!me.isOwner() && !Objects.equals(operatorId, myId)) {
+                if (!permService.staffWithin(me, operatorId, positionOf(operatorId))) {
+                    throw exception(STAFF_ABOVE_ME);
+                }
+                if (allowedDeptUsers != null && !allowedDeptUsers.contains(operatorId)) {
+                    throw exception(STAFF_ABOVE_ME);
+                }
+            }
+            res = opLogService.pageByOperator(operatorId, actionType, pageNo, pageSize);
+        } else if (me.isOwner()) {
+            res = opLogService.pageByOperator(null, actionType, pageNo, pageSize);
+        } else {
+            // Helium P1-4：非店主省略 operatorId 时仅允许检索本人及权限不超过自己且在授权部门范围内的员工日志
+            Set<Long> allowedOps = new LinkedHashSet<>();
+            if (myId != null) allowedOps.add(myId);
+            Map<Long, Long> posIdMap = getPositionIdMap();
+            Map<Long, BarPositionDO> posMap = getPositionList().stream()
+                    .collect(java.util.stream.Collectors.toMap(BarPositionDO::getId, p -> p, (a, b) -> a));
+            for (AdminUserDO u : getUserList()) {
+                Long uid = u.getId();
+                if (uid == null || Objects.equals(uid, myId) || permService.isOwner(uid)) continue;
+                if (allowedDeptUsers != null && !allowedDeptUsers.contains(uid)) continue;
+                BarPositionDO up = posMap.get(posIdMap.get(uid));
+                if (permService.staffWithin(me, uid, up)) {
+                    allowedOps.add(uid);
+                }
+            }
+            res = opLogService.pageByOperators(allowedOps, actionType, pageNo, pageSize);
+        }
+        // 金额遮罩角色同步脱敏日志摘要中的金额数字
+        if (!me.isOwner() && me.getExtPerms() != null && Boolean.TRUE.equals(me.getExtPerms().getHideOrderAmount()) && res.getList() != null) {
+            for (var lg : res.getList()) {
+                if (lg.getSummary() != null) {
+                    lg.setSummary(lg.getSummary().replaceAll("¥\\s*[0-9]+(?:\\.[0-9]+)?", "¥--"));
+                }
+            }
+        }
+        return res;
+    }
+
+    private void validateStaffOverridesWithin(Perms me, List<Long> giftOverride, Integer monthlyCap, Boolean customCap,
+                                              boolean viewDeptIdsProvided, List<Long> viewDeptIds) {
+        // Helium P2-12：统一校验个人独立月度赠额上下界（1 分 ~ 100 万元）
+        if (Boolean.TRUE.equals(customCap) && monthlyCap != null && (monthlyCap < 1 || monthlyCap > GIFT_CAP_MAX * 10)) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("月度赠送额度须在 0.01 元到 100 万元之间");
+        }
+        if (me.isOwner()) return;
+        if (Boolean.TRUE.equals(customCap) && me.getMonthlyGiftCap() != null
+                && (monthlyCap == null || monthlyCap > me.getMonthlyGiftCap())) {
+            throw exception(PERM_GRANT_GIFT_CAP, "月度赠额 ¥" + BarPermService.yuanText(me.getMonthlyGiftCap()));
+        }
+        if (giftOverride != null && me.getGiftProductIds() != null) {
+            Set<Long> myAllowed = new HashSet<>(me.getGiftProductIds());
+            for (Long pid : giftOverride) {
+                if (pid != null && !myAllowed.contains(pid)) {
+                    throw exception(PERM_GRANT_SWITCH, "超出本人权限的可赠商品");
+                }
+            }
+        }
+        // Helium P0-2：非店主且自身被限制了 viewDeptIds 时，严禁授出全店视角或超出自己部门子树的范围
+        if (viewDeptIdsProvided && me.getViewDeptIds() != null && !me.getViewDeptIds().isEmpty()) {
+            List<Long> targetClean = viewDeptIds == null ? List.of() : viewDeptIds.stream().filter(x -> x != null && x > 0).distinct().toList();
+            if (targetClean.isEmpty()) {
+                throw exception(PERM_GRANT_SWITCH, "全店部门数据范围（超过本人可见部门）");
+            }
+            Set<Long> myTree = deptService.expandSubtreeIds(me.getViewDeptIds());
+            Set<Long> targetTree = deptService.expandSubtreeIds(targetClean);
+            if (!myTree.containsAll(targetTree)) {
+                throw exception(PERM_GRANT_SWITCH, "超出本人可见范围的部门数据权限");
+            }
+        }
+    }
+
+    private Long resolveDeptId(Long deptId) {
+        // Helium P2-13：与 BarDeptService.delete() 共用 shopSetting 排他锁，防止并发删部门导致员工 dept_id 悬空
+        shopSettingService.lockShopSettingForUpdate();
+        if (deptId == null || deptId <= 0) {
+            return deptService.ensureDefaultDept();
+        }
+        boolean exists = deptService.listAllReadOnly().stream().anyMatch(d -> deptId.equals(d.getId()));
+        if (!exists) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("所选部门不存在");
+        }
+        return deptId;
+    }
+
+    private String resolveUniqueStaffNo(String rawNo, Long excludeStaffRowId) {
+        String clean = StrUtil.trim(rawNo);
+        if (StrUtil.isBlank(clean)) {
+            return nextAutoStaffNo();
+        }
+        if (clean.length() > 16 || !clean.matches("^[A-Za-z0-9_-]{1,16}$")) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("工号仅支持 1~16 位字母、数字、横线或下划线");
+        }
+        BarStaffDO dup = staffMapper.selectOne(BarStaffDO::getStaffNoActive, clean);
+        if (dup != null && !Objects.equals(dup.getId(), excludeStaffRowId)) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("工号「" + clean + "」已存在，请换一个");
+        }
+        return clean;
+    }
+
+    private String nextAutoStaffNo() {
+        List<BarStaffDO> rows = staffMapper.selectList();
+        Set<String> used = new HashSet<>();
+        int maxNum = 0;
+        for (BarStaffDO r : rows) {
+            String sn = StrUtil.trim(r.getStaffNo());
+            if (StrUtil.isNotBlank(sn)) {
+                used.add(sn);
+                if (sn.matches("^\\d{1,6}$")) {
+                    maxNum = Math.max(maxNum, Integer.parseInt(sn));
+                }
+            }
+        }
+        int next = maxNum + 1;
+        String cand = String.format("%02d", next);
+        while (used.contains(cand)) {
+            next++;
+            cand = String.format("%02d", next);
+        }
+        return cand;
+    }
+
+    private void assignDefaultMetaIfEmpty(Long userId, BarPositionDO position) {
+        BarStaffDO row = staffMapper.selectOne(BarStaffDO::getUserId, userId);
+        if (row == null) return;
+        String sn = StrUtil.isNotBlank(row.getStaffNo()) ? row.getStaffNo() : nextAutoStaffNo();
+        Long did = row.getDeptId() != null ? row.getDeptId() : deptService.ensureDefaultDept();
+        staffMapper.update(null, new LambdaUpdateWrapper<BarStaffDO>()
+                .eq(BarStaffDO::getId, row.getId())
+                .set(BarStaffDO::getDeptId, did)
+                .set(BarStaffDO::getStaffNo, sn)
+                .set(BarStaffDO::getStaffNoActive, sn)
+                .set(BarStaffDO::getCustomGiftCap, 0)
+                .set(BarStaffDO::getMonthlyGiftCap, position == null ? null : position.getMonthlyGiftCap()));
+    }
+
+    private static String normalizeIdListJson(List<Long> ids, boolean keepEmptyArray) {
+        if (ids == null) return null;
+        List<Long> clean = ids.stream().filter(x -> x != null && x > 0).distinct().toList();
+        if (clean.isEmpty() && !keepEmptyArray) return null;
+        return cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(clean);
+    }
+
+    private static String generateTempPassword() {
+        StringBuilder sb = new StringBuilder(TEMP_PASSWORD_LENGTH);
+        for (int i = 0; i < TEMP_PASSWORD_LENGTH; i++) {
+            sb.append(TEMP_PASSWORD_CHARS.charAt(RANDOM.nextInt(TEMP_PASSWORD_CHARS.length())));
+        }
+        return sb.toString();
+    }
+
+    public record CreateStaffV2Cmd(String nickname, String username, String password, String mobile, Long positionId,
+                                   Long deptId, String staffNo, List<Long> viewDeptIds, List<Long> giftProductIdsOverride,
+                                   Integer monthlyGiftCap, Boolean customGiftCap) {}
+
+    public record CreateStaffV2Result(Long userId, String username, String staffNo, String initPassword) {}
+
+    public record UpdateStaffV2Cmd(Long userId, String nickname, String mobile, Long positionId, String password,
+                                   Long deptId, String staffNo, boolean viewDeptIdsProvided, List<Long> viewDeptIds,
+                                   boolean giftOverrideProvided, List<Long> giftProductIdsOverride,
+                                   boolean monthlyCapProvided, Integer monthlyGiftCap, Boolean customGiftCap) {}
 
     /**
      * 改名字、手机号、岗位；newPassword 不空的时候顺便重设密码（给别人重设的，他下次登录要先改密码），

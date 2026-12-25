@@ -91,7 +91,24 @@ public class BarPermService {
         }
         BarStaffDO staff = staffMapper.selectOne(BarStaffDO::getUserId, userId);
         BarPositionDO position = staff == null || staff.getPositionId() == null ? null : positionMapper.selectById(staff.getPositionId());
-        return position == null ? Perms.none() : Perms.of(position);
+        if (position == null) {
+            return Perms.none();
+        }
+        Perms p = Perms.of(position);
+        // 1.1.0 Batch 2：合并员工级覆盖配置（部门、可看部门范围、个人赠品白名单、个人独立月度赠额）
+        if (staff != null) {
+            p.setDeptId(staff.getDeptId());
+            p.setViewDeptIds(parseLongList(staff.getViewDeptIds()));
+            if (staff.getGiftProductIdsOverride() != null) {
+                p.setGiftProductIds(parseLongList(staff.getGiftProductIdsOverride()));
+            }
+            if (Integer.valueOf(1).equals(staff.getCustomGiftCap())) {
+                p.setMonthlyGiftCap(staff.getMonthlyGiftCap());
+            } else {
+                p.setMonthlyGiftCap(position.getMonthlyGiftCap());
+            }
+        }
+        return p;
     }
 
     /**
@@ -221,6 +238,26 @@ public class BarPermService {
         }
     }
 
+    /** 1.1.0 Batch 2 Helium P1-9：看板经营数据权限（协同 canSeeSales 与 6 区 boardVisible / boardShowBizData） */
+    public void requireBoardData() {
+        requireSeeSales();
+        Perms p = current();
+        if (!p.isOwner() && p.getExtPerms() != null) {
+            if (Boolean.FALSE.equals(p.getExtPerms().getBoardVisible())
+                    || Boolean.FALSE.equals(p.getExtPerms().getBoardShowBizData())) {
+                throw exception(PERM_DENIED, "查看看板经营数据");
+            }
+        }
+    }
+
+    /** 1.1.0 Batch 2 Helium P1-9：6 区桌台细权校验（默认未配置或 true 均放行，向下兼容既有测试） */
+    public void requireTableExt(java.util.function.Function<ExtPerms, Boolean> getter, String label) {
+        Perms p = current();
+        if (!p.isOwner() && p.getExtPerms() != null && Boolean.FALSE.equals(getter.apply(p.getExtPerms()))) {
+            throw exception(PERM_DENIED, label);
+        }
+    }
+
     /**
      * 能不能反结账一张单。shiftStillOpen：这张单最近那次结清所在的那一班还开着，而且被这次操作按住了
      * （所以必须在按住班次之后判断：先查后按的话，查完到按住之间那一班可能被交掉）。
@@ -253,6 +290,7 @@ public class BarPermService {
         if (rate == 100 && reduce == 0) {
             return;
         }
+        requireTableExt(ExtPerms::getTableDiscount, "结账折扣与减免");
         int floor = current().getDiscountFloor();
         // "不限"就是真的不限：整单全免也可以
         if (floor <= BarPositionDO.FLOOR_ANY) {
@@ -335,7 +373,85 @@ public class BarPermService {
                 }
             }
         }
+        // 1.1.0 Batch 2：严守 within 铁律 —— 月度赠额、4项金额隐私遮罩、6大区精细开关与工作台模块均不得超己授权
+        if (on(p.getCanGift()) && me.getMonthlyGiftCap() != null
+                && (p.getMonthlyGiftCap() == null || p.getMonthlyGiftCap() > me.getMonthlyGiftCap())) {
+            return exception(PERM_GRANT_GIFT_CAP, "月度赠额 ¥" + yuanText(me.getMonthlyGiftCap()));
+        }
+        ExtPerms myExt = me.getExtPerms() != null ? me.getExtPerms() : ExtPerms.defaultsFor(me);
+        ExtPerms targetExt = parseExtPerms(p.getExtPermsJson(), p);
+        String extErr = extBeyond(myExt, targetExt);
+        if (extErr != null) {
+            return exception(PERM_GRANT_SWITCH, extErr);
+        }
         return null;
+    }
+
+    private static String extBeyond(ExtPerms me, ExtPerms t) {
+        if (me == null || t == null) return null;
+        // 金额遮罩：自己被遮罩隐藏的项目，绝不可给别人取消隐藏（提权偷窥金额）
+        if (Boolean.TRUE.equals(me.getHideTableCardAmount()) && !Boolean.TRUE.equals(t.getHideTableCardAmount())) return "查看桌台卡片金额";
+        if (Boolean.TRUE.equals(me.getHideOrderAmount()) && !Boolean.TRUE.equals(t.getHideOrderAmount())) return "查看消费订单金额";
+        if (Boolean.TRUE.equals(me.getHideTopupAmount()) && !Boolean.TRUE.equals(t.getHideTopupAmount())) return "查看充值金额";
+        if (Boolean.TRUE.equals(me.getHideGiftAmount()) && !Boolean.TRUE.equals(t.getHideGiftAmount())) return "查看赠送金额";
+        // 功能开关：自己为 false 的不可开成 true
+        if (on(t.getBoardVisible()) && !on(me.getBoardVisible())) return "看板可见";
+        if (on(t.getBoardShowBizData()) && !on(me.getBoardShowBizData())) return "看板经营数据";
+        if (on(t.getTableReserve()) && !on(me.getTableReserve())) return "桌台预订";
+        if (on(t.getTableOpen()) && !on(me.getTableOpen())) return "桌台开台";
+        if (on(t.getTableEdit()) && !on(me.getTableEdit())) return "编辑桌台";
+        if (on(t.getTableOrder()) && !on(me.getTableOrder())) return "桌台点单";
+        if (on(t.getTablePostpay()) && !on(me.getTablePostpay())) return "桌台后结账";
+        if (on(t.getTableVerifyCoupon()) && !on(me.getTableVerifyCoupon())) return "验券";
+        if (on(t.getTableTopup()) && !on(me.getTableTopup())) return "会员充值";
+        if (on(t.getTableWineStore()) && !on(me.getTableWineStore())) return "存酒";
+        if (on(t.getTableWineTake()) && !on(me.getTableWineTake())) return "取酒";
+        if (on(t.getTableCheckout()) && !on(me.getTableCheckout())) return "进入结账";
+        if (on(t.getTableOps()) && !on(me.getTableOps())) return "台操作";
+        if (on(t.getTableChangeWaiter()) && !on(me.getTableChangeWaiter())) return "更改服务员";
+        if (on(t.getTableTransferOrder()) && !on(me.getTableTransferOrder())) return "转单";
+        if (on(t.getTableViewTurnover()) && !on(me.getTableViewTurnover())) return "查看翻台订单";
+        if (on(t.getTableCreditSign()) && !on(me.getTableCreditSign())) return "签单挂账";
+        if (on(t.getTableWipe()) && !on(me.getTableWipe())) return "结账抹零";
+        if (on(t.getTableDiscount()) && !on(me.getTableDiscount())) return "结账折扣";
+        if (on(t.getApproveVoid()) && !on(me.getApproveVoid())) return "退品审批";
+        if (on(t.getApproveSwap()) && !on(me.getApproveSwap())) return "换品审批";
+        if (on(t.getApproveOverGift()) && !on(me.getApproveOverGift())) return "超额赠送审批";
+        if (on(t.getApproveWine()) && !on(me.getApproveWine())) return "存酒入库审批";
+        if (on(t.getApproveViewLogs()) && !on(me.getApproveViewLogs())) return "查看审核记录";
+        if (on(t.getApproveStock()) && !on(me.getApproveStock())) return "出入库审核";
+        if (on(t.getApproveRecycle()) && !on(me.getApproveRecycle())) return "回收酒水审核";
+        // 工作台模块白名单：自己受限于列表时，不可授出全量或超出自己列表的模块
+        if (me.getWorkbenchModules() != null) {
+            if (t.getWorkbenchModules() == null) return "全量工作台模块";
+            java.util.Set<String> mySet = new java.util.HashSet<>(me.getWorkbenchModules());
+            for (String m : t.getWorkbenchModules()) {
+                if (m != null && !mySet.contains(m)) return "超出本人权限的工作台模块(" + m + ")";
+            }
+        }
+        return null;
+    }
+
+    public static java.util.List<Long> parseLongList(String json) {
+        if (json == null || json.isBlank()) return null;
+        try {
+            java.util.List<Long> arr = cn.iocoder.yudao.framework.common.util.json.JsonUtils.parseArray(json, Long.class);
+            return arr == null ? null : arr.stream().filter(Objects::nonNull).distinct().toList();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public static ExtPerms parseExtPerms(String json, BarPositionDO pos) {
+        ExtPerms def = ExtPerms.defaultsForPosition(pos);
+        if (json == null || json.isBlank()) return def;
+        try {
+            ExtPerms parsed = cn.iocoder.yudao.framework.common.util.json.JsonUtils.parseObject(json, ExtPerms.class);
+            if (parsed == null) return def;
+            return ExtPerms.merge(def, parsed);
+        } catch (Exception e) {
+            return def;
+        }
     }
 
     /** 岗位开着、我没开的第一个开关，给人看的名字；都没超是空 */
@@ -505,6 +621,14 @@ public class BarPermService {
         private boolean canAdmin;
         /** 只能看：平台带 visit-tenant-id 进店时是 true */
         private boolean readOnly;
+        /** 1.1.0 Batch 2：月度赠送上限（分，null=不限） */
+        private Integer monthlyGiftCap;
+        /** 1.1.0 Batch 2：归属部门ID */
+        private Long deptId;
+        /** 1.1.0 Batch 2：可查看数据的部门ID范围（null/空=按原有角色口径） */
+        private java.util.List<Long> viewDeptIds;
+        /** 1.1.0 Batch 2：6 大区精细权限矩阵（含 4 项金额隐私遮罩） */
+        private ExtPerms extPerms;
 
         /** 店主：什么都能做，不限 */
         public static Perms all() {
@@ -515,6 +639,7 @@ public class BarPermService {
             p.canSeeSales = p.canSeeBooks = p.canPromo = p.canAdmin = true;
             p.canStoreWineDirect = p.canAuditWine = p.canViewAllWine = true;
             p.discountFloor = BarPositionDO.FLOOR_ANY;
+            p.extPerms = ExtPerms.ownerAll();
             return p;
         }
 
@@ -527,6 +652,7 @@ public class BarPermService {
             p.canStoreWineDirect = false;
             p.canAuditWine = false;
             p.canViewAllWine = false;
+            p.extPerms = ExtPerms.noneAll();
             return p;
         }
 
@@ -537,6 +663,7 @@ public class BarPermService {
             p.canVoid = on(position.getCanVoid());
             p.canGift = on(position.getCanGift());
             p.giftCap = position.getGiftCap();
+            p.monthlyGiftCap = position.getMonthlyGiftCap();
             p.giftProductIds = position.getGiftProductIds();
             p.discountFloor = position.getDiscountFloor() == null ? BarPositionDO.FLOOR_NONE : position.getDiscountFloor();
             p.canRefund = on(position.getCanRefund());
@@ -549,6 +676,7 @@ public class BarPermService {
             p.canSeeBooks = on(position.getCanSeeBooks());
             p.canPromo = on(position.getCanPromo());
             p.canAdmin = on(position.getCanAdmin());
+            p.extPerms = parseExtPerms(position.getExtPermsJson(), position);
             return p;
         }
 
@@ -558,6 +686,148 @@ public class BarPermService {
             p.positionName = "平台";
             p.readOnly = true;
             return p;
+        }
+    }
+
+    /** 1.1.0 Batch 2：职位 6 大区精细权限矩阵（全部默认值严格向下兼容存量测试与既有岗位） */
+    @Data
+    public static class ExtPerms {
+        // 区1：看板
+        private Boolean boardVisible;
+        private Boolean boardShowBizData;
+        // 区2：桌台操作
+        private Boolean tableReserve;
+        private Boolean tableOpen;
+        private Boolean tableEdit;
+        private Boolean tableOrder;
+        private Boolean tablePostpay;
+        private Boolean tableVerifyCoupon;
+        private Boolean tableTopup;
+        private Boolean tableWineStore;
+        private Boolean tableWineTake;
+        private Boolean tableCheckout;
+        private Boolean tableOps;
+        private Boolean tableChangeWaiter;
+        private Boolean tableTransferOrder;
+        private Boolean tableViewTurnover;
+        private Boolean tableCreditSign;
+        private Boolean tableWipe;
+        private Boolean tableDiscount;
+        // 区2：4 项金额隐私遮罩开关（true=不显示金额，默认 false，店主永远 false）
+        private Boolean hideTableCardAmount;
+        private Boolean hideOrderAmount;
+        private Boolean hideTopupAmount;
+        private Boolean hideGiftAmount;
+        // 区3：工作台模块白名单（null=按默认角色逻辑；非 null=严格按勾选 moduleId 控制）
+        private java.util.List<String> workbenchModules;
+        // 区4：管理审批（含 Batch 3 库存审核/回收审核预埋位）
+        private Boolean approveVoid;
+        private Boolean approveSwap;
+        private Boolean approveOverGift;
+        private Boolean approveWine;
+        private Boolean approveViewLogs;
+        private Boolean approveStock;
+        private Boolean approveRecycle;
+
+        public static ExtPerms ownerAll() {
+            ExtPerms e = new ExtPerms();
+            e.boardVisible = e.boardShowBizData = true;
+            e.tableReserve = e.tableOpen = e.tableEdit = e.tableOrder = e.tablePostpay = true;
+            e.tableVerifyCoupon = e.tableTopup = e.tableWineStore = e.tableWineTake = true;
+            e.tableCheckout = e.tableOps = e.tableChangeWaiter = e.tableTransferOrder = true;
+            e.tableViewTurnover = e.tableCreditSign = e.tableWipe = e.tableDiscount = true;
+            e.hideTableCardAmount = e.hideOrderAmount = e.hideTopupAmount = e.hideGiftAmount = false;
+            e.workbenchModules = null;
+            e.approveVoid = e.approveSwap = e.approveOverGift = e.approveWine = true;
+            e.approveViewLogs = e.approveStock = e.approveRecycle = true;
+            return e;
+        }
+
+        public static ExtPerms noneAll() {
+            ExtPerms e = new ExtPerms();
+            e.boardVisible = e.boardShowBizData = false;
+            e.tableReserve = e.tableOpen = e.tableEdit = e.tableOrder = e.tablePostpay = false;
+            e.tableVerifyCoupon = e.tableTopup = e.tableWineStore = e.tableWineTake = false;
+            e.tableCheckout = e.tableOps = e.tableChangeWaiter = e.tableTransferOrder = false;
+            e.tableViewTurnover = e.tableCreditSign = e.tableWipe = e.tableDiscount = false;
+            e.hideTableCardAmount = e.hideOrderAmount = e.hideTopupAmount = e.hideGiftAmount = false;
+            e.workbenchModules = java.util.List.of();
+            e.approveVoid = e.approveSwap = e.approveOverGift = e.approveWine = false;
+            e.approveViewLogs = e.approveStock = e.approveRecycle = false;
+            return e;
+        }
+
+        public static ExtPerms defaultsForPosition(BarPositionDO pos) {
+            ExtPerms e = ownerAll();
+            if (pos == null) return noneAll();
+            boolean sales = on(pos.getCanSeeSales());
+            boolean admin = on(pos.getCanAdmin());
+            boolean canVoid = on(pos.getCanVoid());
+            boolean auditWine = pos.getCanAuditWine() != null ? on(pos.getCanAuditWine()) : admin;
+            e.boardVisible = sales;
+            e.boardShowBizData = sales;
+            e.approveVoid = canVoid;
+            e.approveSwap = canVoid;
+            e.approveOverGift = admin;
+            e.approveWine = auditWine;
+            e.approveViewLogs = true;
+            e.approveStock = admin;
+            e.approveRecycle = admin;
+            return e;
+        }
+
+        public static ExtPerms defaultsFor(Perms me) {
+            if (me == null) return noneAll();
+            if (me.isOwner()) return ownerAll();
+            ExtPerms e = ownerAll();
+            e.boardVisible = me.isCanSeeSales();
+            e.boardShowBizData = me.isCanSeeSales();
+            e.approveVoid = me.isCanVoid();
+            e.approveSwap = me.isCanVoid();
+            e.approveOverGift = me.isCanAdmin();
+            e.approveWine = me.isCanAuditWine();
+            e.approveViewLogs = true;
+            e.approveStock = me.isCanAdmin();
+            e.approveRecycle = me.isCanAdmin();
+            return e;
+        }
+
+        public static ExtPerms merge(ExtPerms base, ExtPerms in) {
+            ExtPerms e = new ExtPerms();
+            e.boardVisible = in.boardVisible != null ? in.boardVisible : base.boardVisible;
+            e.boardShowBizData = in.boardShowBizData != null ? in.boardShowBizData : base.boardShowBizData;
+            e.tableReserve = in.tableReserve != null ? in.tableReserve : base.tableReserve;
+            e.tableOpen = in.tableOpen != null ? in.tableOpen : base.tableOpen;
+            e.tableEdit = in.tableEdit != null ? in.tableEdit : base.tableEdit;
+            e.tableOrder = in.tableOrder != null ? in.tableOrder : base.tableOrder;
+            e.tablePostpay = in.tablePostpay != null ? in.tablePostpay : base.tablePostpay;
+            e.tableVerifyCoupon = in.tableVerifyCoupon != null ? in.tableVerifyCoupon : base.tableVerifyCoupon;
+            e.tableTopup = in.tableTopup != null ? in.tableTopup : base.tableTopup;
+            e.tableWineStore = in.tableWineStore != null ? in.tableWineStore : base.tableWineStore;
+            e.tableWineTake = in.tableWineTake != null ? in.tableWineTake : base.tableWineTake;
+            e.tableCheckout = in.tableCheckout != null ? in.tableCheckout : base.tableCheckout;
+            e.tableOps = in.tableOps != null ? in.tableOps : base.tableOps;
+            e.tableChangeWaiter = in.tableChangeWaiter != null ? in.tableChangeWaiter : base.tableChangeWaiter;
+            e.tableTransferOrder = in.tableTransferOrder != null ? in.tableTransferOrder : base.tableTransferOrder;
+            e.tableViewTurnover = in.tableViewTurnover != null ? in.tableViewTurnover : base.tableViewTurnover;
+            e.tableCreditSign = in.tableCreditSign != null ? in.tableCreditSign : base.tableCreditSign;
+            e.tableWipe = in.tableWipe != null ? in.tableWipe : base.tableWipe;
+            e.tableDiscount = in.tableDiscount != null ? in.tableDiscount : base.tableDiscount;
+            e.hideTableCardAmount = in.hideTableCardAmount != null ? in.hideTableCardAmount : base.hideTableCardAmount;
+            e.hideOrderAmount = in.hideOrderAmount != null ? in.hideOrderAmount : base.hideOrderAmount;
+            e.hideTopupAmount = in.hideTopupAmount != null ? in.hideTopupAmount : base.hideTopupAmount;
+            e.hideGiftAmount = in.hideGiftAmount != null ? in.hideGiftAmount : base.hideGiftAmount;
+            e.workbenchModules = in.workbenchModules != null
+                    ? in.workbenchModules.stream().filter(Objects::nonNull).map(String::trim).filter(s -> !s.isEmpty()).distinct().toList()
+                    : base.workbenchModules;
+            e.approveVoid = in.approveVoid != null ? in.approveVoid : base.approveVoid;
+            e.approveSwap = in.approveSwap != null ? in.approveSwap : base.approveSwap;
+            e.approveOverGift = in.approveOverGift != null ? in.approveOverGift : base.approveOverGift;
+            e.approveWine = in.approveWine != null ? in.approveWine : base.approveWine;
+            e.approveViewLogs = in.approveViewLogs != null ? in.approveViewLogs : base.approveViewLogs;
+            e.approveStock = in.approveStock != null ? in.approveStock : base.approveStock;
+            e.approveRecycle = in.approveRecycle != null ? in.approveRecycle : base.approveRecycle;
+            return e;
         }
     }
 

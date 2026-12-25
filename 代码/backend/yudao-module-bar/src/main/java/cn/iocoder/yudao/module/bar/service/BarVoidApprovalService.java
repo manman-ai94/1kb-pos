@@ -110,6 +110,9 @@ public class BarVoidApprovalService {
     @Resource
     private BarShopSettingService shopSettingService;
     @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarStaffOpLogService opLogService;
+    @Resource
     private BarPermService permService;
     @Resource
     private BarAdjustService adjustService;
@@ -897,9 +900,10 @@ public class BarVoidApprovalService {
         BarPermService.Perms perms = permService.current();
         Long reviewer = SecurityFrameworkUtils.getLoginUserId();
 
-        // P0-3：无论同意还是驳回，均按审批类型严格校验权限，并严禁非店主自审自批超额赠送！
+        // P0-3 & 1.1.0 Batch 2 Helium P1-9：无论同意还是驳回，均按审批类型严格校验基础权与 6 区 extPerms 细权，严禁非店主自审超额赠！
+        BarPermService.ExtPerms ext = perms.getExtPerms();
         if (reqType == BarVoidRequestDO.TYPE_OVER_GIFT) {
-            if (!perms.isOwner() && !perms.isCanAdmin()) {
+            if (!perms.isOwner() && (!perms.isCanAdmin() || (ext != null && Boolean.FALSE.equals(ext.getApproveOverGift())))) {
                 throw exception(PERM_DENIED);
             }
             if (!perms.isOwner() && Objects.equals(peek.getApplicantId(), reviewer)) {
@@ -908,15 +912,21 @@ public class BarVoidApprovalService {
         } else {
             BarOrderDO peekOrd = peek.getOrderId() == null ? null : orderMapper.selectById(peek.getOrderId());
             boolean onTablePaid = peekOrd != null && peekOrd.getStatus() == BarOrderDO.STATUS_PAID;
+            boolean extApproveOk = ext == null || (reqType == BarVoidRequestDO.TYPE_SWAP
+                    ? !Boolean.FALSE.equals(ext.getApproveSwap())
+                    : !Boolean.FALSE.equals(ext.getApproveVoid()));
             if (onTablePaid) {
-                if (!perms.isOwner() && !perms.isCanRefund()) {
+                if (!perms.isOwner() && (!perms.isCanRefund() || !extApproveOk)) {
                     throw exception(PERM_DENIED);
                 }
                 if (!perms.isOwner() && Objects.equals(peek.getApplicantId(), reviewer)) {
                     throw exception(APPROVAL_SELF_DENIED);
                 }
-            } else if (!perms.isOwner() && !perms.isCanVoid()) {
+            } else if (!perms.isOwner() && (!perms.isCanVoid() || !extApproveOk)) {
                 permService.requireVoid();
+                if (!extApproveOk) {
+                    throw exception(PERM_DENIED);
+                }
             }
         }
 
@@ -971,6 +981,8 @@ public class BarVoidApprovalService {
                 approveVoidInTx(peek, restoreSoldout);
             } else if (reqType == BarVoidRequestDO.TYPE_SWAP) {
                 approveSwapInTx(order, peek, reviewer);
+                opLogService.record(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_SWAP,
+                        order.getId(), "审核通过换品（" + order.getTableNo() + " 桌）");
             } else if (reqType == BarVoidRequestDO.TYPE_OVER_GIFT) {
                 approveOverGiftInTx(order, peek);
             }

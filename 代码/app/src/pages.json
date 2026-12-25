@@ -47,7 +47,9 @@
 			"root": "sub-manage",
 			"pages": [
 				{ "path": "shop-setting/index", "style": { "navigationStyle": "custom" } },
-				{ "path": "sms-log/index", "style": { "navigationStyle": "custom" } }
+				{ "path": "sms-log/index", "style": { "navigationStyle": "custom" } },
+				{ "path": "dept/index", "style": { "navigationStyle": "custom" } },
+				{ "path": "staff/index", "style": { "navigationStyle": "custom" } }
 			]
 		}
 	],

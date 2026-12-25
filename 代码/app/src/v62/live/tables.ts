@@ -383,6 +383,10 @@ export async function refreshTables(): Promise<void> {
         _live: true,
         _unpaid: o.settled ? 0 : Math.max(0, yuan(o.unpaid - (o.minDiff || 0) + (o.depositAmount || 0))),
         _overpaid: Math.max(0, yuan((o as any).overpaid || 0)),
+        _hasUnpaid: !!(o as any).hasUnpaid,
+        _hasOverpaid: !!(o as any).hasOverpaid,
+        _hasMinDiff: !!(o as any).hasMinDiff,
+        _amountMasked: !!(o as any).amountMasked,
       }
       builtTables.push({
         ...base,
@@ -414,6 +418,10 @@ export async function refreshTables(): Promise<void> {
         _payable: yuan(o.payable || 0),
         _paid: Math.max(0, yuan(o.paid || 0)),
         _unpaid: o.settled ? 0 : Math.max(0, yuan(o.unpaid || 0)),
+        _hasUnpaid: !o.settled && !!(o as any).hasUnpaid,
+        _hasOverpaid: !!(o as any).hasOverpaid,
+        _hasMinDiff: !!(o as any).hasMinDiff,
+        _amountMasked: !!(o as any).amountMasked,
         _itemCount: Number(o.itemCount || 0),
         subBills: [sbObj],
       })
