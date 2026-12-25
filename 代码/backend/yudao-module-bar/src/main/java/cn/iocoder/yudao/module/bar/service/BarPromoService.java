@@ -900,6 +900,8 @@ public class BarPromoService implements BarTotalChangedHook {
         }
         if (order.getPromoId() != null && !bestPromo.getId().equals(order.getPromoId())) {
             payService.clearPromo(order, null);
+            // 1.0.13-rc3 L3 P1：clearPromo 已将 DB 明细 promo_off 清零，必须同步清零内存 ctx.items，防 writeItems 跳过同额行导致账实失步
+            ctx.items.forEach(it -> it.setPromoOff(0));
         }
         writeApplied(ctx, bestPromo, bestRule, bestDeal, null);
     }

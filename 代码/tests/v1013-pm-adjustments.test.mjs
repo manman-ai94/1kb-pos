@@ -434,8 +434,21 @@ test('1.0.13-rc2 P1-2 & P2-1：扫码批次换品继承 selfOrder 严防跨渠�
   assert.equal(payBest.promoId, pCashier80, 'P2-1：加单触发 onTotalChanged 应自动重选更优的75折活动')
   assert.equal(payBest.promoOff, 2200)
 
+  // 1.0.13-rc3 L3 P1 回归：两条同 75 折活动切换时，校验 DB 明细 promoOff 之和必须严格等于 order.promoOff（严防 clearPromo 清 DB 未清内存致 writeItems 跳过）
+  const pCashier75b = ok(await post(A, '/bar/promo/create', {
+    name: '同档75折切换校验', type: 1, rate: 75,
+    allowCashier: true, allowScan: true, autoApplyCashier: true, autoApplyScan: false, enabled: true,
+  }), '建同档75折备用活动')
+  ok(await post(A, '/bar/promo/enable', { id: pCashier80, enabled: false }), '停用原75折触发同额切换')
+  payBest = ok(await get(A, '/bar/pay/info', { orderId: oBest }), '同额切换后查账单')
+  assert.equal(payBest.promoId, pCashier75b, '应切换至备用75折活动')
+  assert.equal(payBest.promoOff, 2200)
+  const dBest = ok(await get(A, '/bar/order/get', { id: oBest }), '查同额切换后订单明细')
+  const itemPromoSum = (dBest.batches || []).flatMap((b) => b.items || []).reduce((s, it) => s + (it.promoOff || 0), 0)
+  assert.equal(itemPromoSum, payBest.promoOff, 'rc3 P1：切换同额自动活动后 SUM(bar_order_item.promo_off) 必须严格等于 order.promo_off')
+
   // 清理活动与订单
-  ok(await post(A, '/bar/promo/enable', { id: pCashier80, enabled: false }), '停用活动1')
+  ok(await post(A, '/bar/promo/enable', { id: pCashier75b, enabled: false }), '停用备用75折')
   ok(await post(A, '/bar/promo/enable', { id: pCashier90, enabled: false }), '停用活动2')
   ok(await post(A, '/bar/pay/pay', { orderId: oBest, method: 3, amount: 8800, clearTable: true, requestId: rid('clr-best') }), '结清比优单')
 })
