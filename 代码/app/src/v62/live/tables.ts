@@ -161,6 +161,7 @@ export function itemsOf(detail: any) {
         _batch: b.batchNo,
         _batchTime: bTime,
         _batchSrc: bSrc,
+        _batchOrderedBy: b.orderedByName || (b.selfOrder ? '客人扫码' : ''),
         _selfOrder: !!b.selfOrder,
       }
       if (it.crossFrom) {
@@ -720,13 +721,30 @@ export async function reviewVoidItem(requestId: number, approve: boolean, isGrou
 }
 
 export const scanGrouponRid = ridKeeper()
-export async function scanVerifyGrouponNow(tid: string, code: string, grouponId?: number, targetItemId?: number, fromCheckout = false, keepOverlay = false) {
+export async function scanVerifyGrouponNow(
+  tid: string,
+  code: string,
+  grouponId?: number,
+  targetItemId?: number,
+  fromCheckout = false,
+  keepOverlay = false,
+  opts?: { codes?: string[]; itemPicks?: any[]; picks?: any[] },
+) {
   if (live.busy) return false
   const o = ord(tid)
   if (!o) return false
   live.busy = true
   try {
-    const res = await Api.scanVerifyGroupon({ orderId: o.id, code, grouponId, targetItemId, requestId: scanGrouponRid.get() })
+    const res = await Api.scanVerifyGroupon({
+      orderId: o.id,
+      code,
+      codes: opts && opts.codes && opts.codes.length ? opts.codes : undefined,
+      grouponId,
+      targetItemId,
+      itemPicks: opts && opts.itemPicks && opts.itemPicks.length ? opts.itemPicks : undefined,
+      picks: opts && opts.picks && opts.picks.length ? opts.picks : undefined,
+      requestId: scanGrouponRid.get(),
+    })
     scanGrouponRid.done()
     await refreshTables()
     if (!keepOverlay) {

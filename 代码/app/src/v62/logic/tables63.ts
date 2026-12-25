@@ -264,7 +264,23 @@ export function cashCallRows() {
         if (!oid || seenOrders.has(oid)) return;
         const prepItems = (sb.items || []).filter((i: any) => i && i._prepayPending && !i.voided && !i.paidOnline && !i.gifted);
         if (!prepItems.length) return;
-        const amt = Math.round(prepItems.reduce((s: number, i: any) => s + (Number(i.price) || 0) * Math.max(1, Number(i.qty) || 1), 0) * 100) / 100;
+        // 1.0.13 #1 & Helium F9：按批混合聚合——有后端 _batchUnpaidAmt 的批次按 batchId 去重累加，缺失该字段的批次按行折后兜底一并计入
+        const batchUnpaidByBid: Record<string, number> = {};
+        let fallbackLinesSum = 0;
+        prepItems.forEach((i: any) => {
+          const bk = String(i._batchId || i._batch || i.uid);
+          if (i._batchUnpaidAmt != null) {
+            if (!(bk in batchUnpaidByBid)) {
+              batchUnpaidByBid[bk] = Math.max(0, Number(i._batchUnpaidAmt) || 0);
+            }
+          } else if (!(bk in batchUnpaidByBid)) {
+            fallbackLinesSum += Math.max(0, (Number(i.price) || 0) * Math.max(1, Number(i.qty) || 1) - (Number(i._promoOff) || 0) / 100 - (Number(i._memberPriceOff) || 0) / 100);
+          }
+        });
+        let amt = Math.round((Object.values(batchUnpaidByBid).reduce((s, v) => s + v, 0) + fallbackLinesSum) * 100) / 100;
+        if (t._unpaid != null && Number(t._unpaid) >= 0 && Number(t._unpaid) < amt) {
+          amt = Math.round(Number(t._unpaid) * 100) / 100;
+        }
         if (amt <= 0) return;
         seenOrders.add(oid);
         rows.push({

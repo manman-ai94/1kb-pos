@@ -105,6 +105,49 @@ const verifiedCouponCodes = computed<string[]>(() => {
   return out
 })
 
+function comboChildSummary(list: any): string {
+  if (!Array.isArray(list) || !list.length) return ''
+  return list
+    .filter((c: any) => c && c.name)
+    .map((c: any) => {
+      const sk = c.specText && c.specText !== '份' ? `(${c.specText})` : ''
+      return `${c.name}${sk}×${c.qty || 1}`
+    })
+    .join(' · ')
+}
+const orderNo5Text = computed<string>(() => {
+  if (!o.value) return ''
+  return String(o.value.orderNo5 || o.value.orderNo || o.value._orderId || o.value.id || '').replace(/\D/g, '').slice(-5).padStart(5, '0')
+})
+const consumeChildLists = computed<Record<string, string[]>>(() => {
+  const map: Record<string, string[]> = {}
+  ;((extra.value && extra.value.batches) || []).forEach((b: any) => {
+    ;(b.items || []).forEach((it: any) => {
+      if (it && !it.gifted && !it.voided && Array.isArray(it.setChildren) && it.setChildren.length) {
+        const txt = comboChildSummary(it.setChildren)
+        if (txt) {
+          if (!map[it.name]) map[it.name] = []
+          map[it.name].push(txt)
+        }
+      }
+    })
+  })
+  return map
+})
+function consumeLineComboText(l: any, lineIdx: number): string {
+  if (!l) return ''
+  if (Array.isArray(l.setChildren) && l.setChildren.length) return comboChildSummary(l.setChildren)
+  const arr = consumeChildLists.value[l.name]
+  if (!arr || !arr.length) return ''
+  // 按同类同名行出现顺序精准配对，防两份同名不同换品的可选套餐串显
+  let occ = 0
+  const lines = (o.value && Array.isArray(o.value.lines)) ? o.value.lines : []
+  for (let i = 0; i < lineIdx && i < lines.length; i++) {
+    if (lines[i] && lines[i].name === l.name) occ++
+  }
+  return arr[occ] || arr[0] || ''
+}
+
 const segCls = (k: number) => (k === 0 ? (tab.value === 0 ? 'k63-td-seg-red-on' : 'k63-td-seg-red') : k === 1 ? (tab.value === 1 ? 'k63-td-seg-gold-on' : 'k63-td-seg-gold') : (tab.value === 2 ? 'k63-td-seg-glow-on' : 'k63-td-seg-glow'))
 
 async function confirmReopenNow() {
@@ -133,13 +176,14 @@ async function confirmRefundAllFinal() {
 <template>
   <view v-if="o" class="absolute inset-0 pointer-events-auto flex flex-col justify-end" data-qa="order-detail-modal">
     <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @touchmove.stop.prevent @click="closeOverlay()"></view>
-    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3.5 k63-td-tall flex flex-col overflow-hidden">
+    <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3.5 k63-td-tall k64-safe-b flex flex-col overflow-hidden">
       <!-- 顶部：放大桌台号 + 营销/支付方式/下单人清晰展示 -->
       <view class="flex items-start justify-between gap-2 shrink-0">
         <view class="min-w-0 flex-1 space-y-1.5">
           <view class="flex items-baseline gap-2.5">
             <text class="font-display text-[24px] font-bold text-[#F4F6FA] leading-none">{{ o.table }}</text>
             <text class="text-xs font-medium text-[#CFD6E6]">订单详情</text>
+            <text v-if="orderNo5Text" class="text-[10.5px] font-mono-num text-[#9DA4B8]">单号 {{ orderNo5Text }}</text>
             <text v-if="o.reversed" class="od-pill-red">已冲回</text>
             <text v-else-if="o.tag" class="od-pill-silver">{{ o.tag }}</text>
           </view>
@@ -201,6 +245,7 @@ async function confirmRefundAllFinal() {
                 <text class="font-mono-num shrink-0 text-[#8E93A4]" :class="g.voided ? 'line-through' : ''">{{ g.amount == null ? '' : '原价 ' + fmt(g.amount) }}</text>
               </view>
               <view v-if="g.recipeText" class="text-[10.5px] text-[#8E95A8]" style="white-space:normal;word-break:break-all;">做法：{{ g.recipeText }}</view>
+              <view v-if="comboChildSummary(g.setChildren)" class="text-[10.5px] text-[#9DA4B8] mt-0.5" style="white-space:normal;word-break:break-all;">含：{{ comboChildSummary(g.setChildren) }}</view>
             </view>
           </view>
 
@@ -210,6 +255,7 @@ async function confirmRefundAllFinal() {
               <view v-for="(l, i) in o.lines" :key="i">
                 <view class="flex justify-between"><text>{{ l.name }} ×{{ l.qty }}</text><text class="font-mono-num">{{ fmt(l.price * l.qty) }}</text></view>
                 <view v-if="l.recipeText" class="text-[10.5px] text-[#8E95A8]" style="white-space:normal;word-break:break-all;">做法：{{ l.recipeText }}</view>
+                <view v-if="consumeLineComboText(l, i)" class="text-[10.5px] text-[#9DA4B8] mt-0.5" style="white-space:normal;word-break:break-all;">含：{{ consumeLineComboText(l, i) }}</view>
               </view>
               <view v-if="verifiedCouponCodes.length" class="flex justify-between gap-2 text-[#CFD6E6]" data-qa="od-groupon-codes">
                 <text class="shrink-0">团购已核券码</text>

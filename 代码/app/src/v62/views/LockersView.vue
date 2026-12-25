@@ -6,7 +6,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import * as Api from '@/api/bar'
 import { me, bizToday } from '@/utils/session'
 import { ridKeeper } from '@/utils/rid'
-import { state as coreState, showToast } from '../core'
+import { state as coreState, openOverlay, showToast } from '../core'
 import { live, refreshLockers } from '../live'
 import { openNewLockerModal } from '../logic/lockers'
 import { groupExpiringLockerGuests, openLockerExpiringModal, wakeExpired } from '../logic/board63'
@@ -80,12 +80,10 @@ const manageReadonly = ref(false)
 const manageRows = ref<Api.Wine[]>([])
 const expandedWine = ref<string>('')
 
-// 1.0.9 #13 勾选商品批量取酒 / 延期状态
+// 1.0.9 #13 & 1.0.13 #3：勾选商品批量取酒复用 SmartTakeWineModal（需验证码 + 数量增减）；延期独立弹层
 const selectedIds = ref<Record<number, boolean>>({})
-const takeModal = ref<{ title: string; bottles: Api.Wine[]; phone: string; busy: boolean } | null>(null)
 const extendModal = ref<{ title: string; bottles: Api.Wine[]; days: number; busy: boolean } | null>(null)
 const EXTEND_DAYS_OPTS = [7, 15, 30, 60]
-const takeBatchRid = ridKeeper()
 const extendBatchRid = ridKeeper()
 let lastExtendBatchKey = ''
 
@@ -701,50 +699,29 @@ function groupSelected(bottles: Api.Wine[]): Api.Wine[] {
   return bottles.filter((b) => !!selectedIds.value[b.id])
 }
 
+// 1.0.13 #3：存酒管理点击「取酒」直接唤起智能取酒样式（需短信验证码或6位取酒码，下方同类酒合并可增减数量）
 function openGroupTake(title: string, bottles: Api.Wine[]) {
   const picked = groupSelected(bottles)
   const targets = picked.length ? picked : bottles
   if (!targets.length) return showToast('没有可取的酒水', true)
-  const expiredBottle = targets.find((b) => b.expired)
-  if (expiredBottle) return showToast(`「${expiredBottle.productName}」已过期，请先由店主延期后再取`, true)
+  const availTargets = targets.filter((b) => !b.expired)
+  if (!availTargets.length) return showToast('所选存酒均已过期，请先由店主延期后再取', true)
   // 校验是否全部属于同一位客人（尤其在「酒水」视图下可能包含多位客人）
-  const guestKeys = new Set(targets.map((b) => b.customerPhone || (b.phoneTail + '::' + b.customerName)))
+  const guestKeys = new Set(availTargets.map((b) => b.customerPhone || (b.phoneTail + '::' + b.customerName)))
   if (guestKeys.size > 1) {
     return showToast('所选酒水归属多位客人，请勾选同一位客人的酒水一起取', true)
   }
-  takeBatchRid.done()
-  takeModal.value = { title, bottles: targets, phone: '', busy: false }
-}
-
-async function confirmGroupTake() {
-  const m = takeModal.value
-  if (!m || m.busy) return
-  const ph = m.phone.trim()
-  if (!/^1\d{10}$/.test(ph)) return showToast('请输入客人完整的 11 位手机号', true)
-  if (!live.on) {
-    showToast(`演示模式已取出 ${m.bottles.length} 支存酒`)
-    takeModal.value = null
-    selectedIds.value = {}
-    return
-  }
-  m.busy = true
-  try {
-    const ids = m.bottles.map((b) => b.id)
-    await Api.takeWineBatch(ids, ph, takeBatchRid.get())
-    takeBatchRid.done()
-    takeModal.value = null
-    const nextSel = { ...selectedIds.value }
-    ids.forEach((id) => { delete nextSel[id] })
-    selectedIds.value = nextSel
-    state._wineDirtySeq = (state._wineDirtySeq || 0) + 1
-    showToast(`已核验取出 ${ids.length} 支存酒`)
-    await Promise.all([fetchManage(), refreshLockers().catch(() => {})])
-  } catch (e: any) {
-    if (e && e.code === Api.REQUEST_ID_REUSED) takeBatchRid.done()
-    showToast((e && (e.msg || e.message)) || '取酒失败', true)
-  } finally {
-    if (takeModal.value) takeModal.value.busy = false
-  }
+  const sameGuestBottles = bottles.filter((b) => {
+    const gk = b.customerPhone || (b.phoneTail + '::' + b.customerName)
+    return guestKeys.has(gk)
+  })
+  openOverlay('SmartTakeWineModal', {
+    fromWorkbench: true,
+    fromLockers: true,
+    presetTitle: title,
+    presetBottles: sameGuestBottles,
+    presetPickedIds: picked.length ? picked.map((b) => b.id) : availTargets.map((b) => b.id),
+  })
 }
 
 function openGroupExtend(title: string, bottles: Api.Wine[]) {
@@ -766,15 +743,16 @@ async function confirmGroupExtend() {
     selectedIds.value = {}
     return
   }
+  const days = m.days
   const ids = m.bottles.map((b) => b.id)
-  const extKey = ids.slice().sort((a, b) => a - b).join(',') + ':' + m.days
+  const extKey = ids.slice().sort((a, b) => a - b).join(',') + ':' + days
   if (extKey !== lastExtendBatchKey) {
     extendBatchRid.done()
     lastExtendBatchKey = extKey
   }
   m.busy = true
   try {
-    await Api.extendWineBatch(ids, m.days, extendBatchRid.get())
+    await Api.extendWineBatch(ids, days, extendBatchRid.get())
     extendBatchRid.done()
     lastExtendBatchKey = ''
     extendModal.value = null
@@ -782,7 +760,7 @@ async function confirmGroupExtend() {
     ids.forEach((id) => { delete nextSel[id] })
     selectedIds.value = nextSel
     state._wineDirtySeq = (state._wineDirtySeq || 0) + 1
-    showToast(`已为 ${ids.length} 支存酒延期 ${m.days} 天`)
+    showToast(`已为 ${ids.length} 支存酒延期 ${days} 天`)
     await Promise.all([fetchManage(), refreshLockers().catch(() => {})])
   } catch (e: any) {
     if (e && e.code === Api.REQUEST_ID_REUSED) {
@@ -1032,7 +1010,7 @@ onMounted(() => {
     </view>
 
     <!-- 主内容区 -->
-    <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
+    <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:0;min-height:0;">
       <view class="px-4 py-3 pb-8 k64-safe-b space-y-2.5">
         <!-- 存取酒管理列表（按单 / 按人 / 按酒） -->
         <template v-if="mode !== 'stock'">
@@ -1054,7 +1032,7 @@ onMounted(() => {
                     <text v-if="og.tableNo" class="lk-badge-silver font-mono-num">{{ og.tableNo }}</text>
                   </view>
                   <view class="text-[10px] text-[#7D8498] font-mono-num mt-0.5">
-                    {{ og.cardNo ? ('订单号 ' + og.cardNo + ' · ') : '' }}存入 {{ og.storedDate }} · 共 {{ og.bottles.length }} 支{{ og.maxExpireAt ? (' · 到期 ' + og.maxExpireAt) : '' }}
+                    {{ og.cardNo ? ('酒卡号 ' + og.cardNo + ' · ') : '' }}存入 {{ og.storedDate }} · 共 {{ og.bottles.length }} 支
                   </view>
                 </view>
                 <text class="text-[10.5px] text-[#8E95A8] shrink-0">详情 ›</text>
@@ -1311,7 +1289,7 @@ onMounted(() => {
               <view class="lk-kv-row"><text class="lk-kv-k">营销姓名</text><text class="lk-kv-v">{{ detailSummary(cardDetailModal.bottles).marketingName }}</text></view>
               <view class="lk-kv-row"><text class="lk-kv-k">客人姓名</text><text class="lk-kv-v">{{ detailSummary(cardDetailModal.bottles).customerName }}</text></view>
               <view class="lk-kv-row"><text class="lk-kv-k">客人手机号</text><text class="lk-kv-v font-mono-num">{{ detailSummary(cardDetailModal.bottles).phoneDisplay }}</text></view>
-              <view class="lk-kv-row"><text class="lk-kv-k">存酒订单号</text><text class="lk-kv-v font-mono-num">{{ detailSummary(cardDetailModal.bottles).cardNo }}</text></view>
+              <view class="lk-kv-row"><text class="lk-kv-k">酒卡号</text><text class="lk-kv-v font-mono-num">{{ detailSummary(cardDetailModal.bottles).cardNo }}</text></view>
               <view class="lk-kv-row"><text class="lk-kv-k">服务员</text><text class="lk-kv-v">{{ detailSummary(cardDetailModal.bottles).waiterName }}</text></view>
               <view class="lk-kv-row"><text class="lk-kv-k">具体存入时间</text><text class="lk-kv-v font-mono-num">{{ detailSummary(cardDetailModal.bottles).storedAt }}</text></view>
               <view class="lk-kv-row"><text class="lk-kv-k">到期时间</text><text class="lk-kv-v font-mono-num">{{ detailSummary(cardDetailModal.bottles).expireAt }}</text></view>
@@ -1337,57 +1315,6 @@ onMounted(() => {
       </view>
     </view>
 
-    <!-- 1.0.9 #13 统一批量/整单取酒抽屉（固定高度 k63-td-tall） -->
-    <view v-if="takeModal" class="lk-modal-mask" data-qa="wine-take-batch-modal">
-      <view class="lk-modal-bg" @touchmove.stop.prevent @click="!takeModal.busy && (takeModal = null)"></view>
-      <view class="relative z-10 w-full sheet-up k63-td-sheet k63-td-tall flex flex-col overflow-hidden">
-        <view class="px-5 pt-3 pb-3 flex items-center justify-between border-b border-white/[0.08] shrink-0">
-          <view class="min-w-0">
-            <view class="text-sm font-semibold text-[#F4F6FA] truncate">{{ takeModal.title }}</view>
-            <view class="text-[10.5px] text-[#8E95A8] font-mono-num mt-0.5">
-              {{ (takeModal.bottles[0] && takeModal.bottles[0].customerName) || '客人' }} · 尾号 {{ (takeModal.bottles[0] && takeModal.bottles[0].phoneTail) || '' }} · 共 {{ takeModal.bottles.length }} 支
-            </view>
-          </view>
-          <view class="as-btn-c w-7 h-7 rounded-full btn-dark text-xs text-center shrink-0" @click="!takeModal.busy && (takeModal = null)">✕</view>
-        </view>
-        <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:0;min-height:0;">
-          <view class="p-4 space-y-3 pb-6">
-            <view class="space-y-1.5">
-              <view class="text-[11px] text-[#8E95A8]">核验完整 11 位手机号（防冒领 · 整支取出）</view>
-              <view v-if="isOwnerUser && takeModal.bottles[0] && takeModal.bottles[0].customerPhone" class="text-[10.5px] text-[#9DA4B8] font-mono-num">
-                店主参考号：{{ takeModal.bottles[0].customerPhone }}
-              </view>
-              <input
-                :value="takeModal.phone"
-                type="number"
-                maxlength="11"
-                placeholder="请输入客人完整 11 位手机号"
-                placeholder-style="color:#6E7588;"
-                class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.12] font-mono-num text-xs text-[#F3F4F8]"
-                data-qa="wine-take-phone-input"
-                @input="takeModal.phone = val($event)"
-              />
-            </view>
-            <view class="space-y-1.5">
-              <view class="text-[11px] text-[#8E95A8]">本次取出酒水（共 {{ takeModal.bottles.length }} 支）</view>
-              <view v-for="b in takeModal.bottles" :key="'tb-' + b.id" class="p-3 rounded-xl bg-white/[0.03] border border-white/[0.07] flex items-center justify-between gap-2">
-                <view class="min-w-0 flex-1">
-                  <view class="text-xs font-medium text-[#F4F6FA] truncate">{{ b.productName }}</view>
-                  <view class="text-[10px] text-[#8E95A8] font-mono-num mt-0.5">{{ b.cardNo ? ('卡号 ' + b.cardNo + ' · ') : '' }}到期 {{ b.expireAt }}</view>
-                </view>
-                <text class="lk-badge-remain font-mono-num">{{ remainLabel(b.remain) }}</text>
-              </view>
-            </view>
-          </view>
-        </scroll-view>
-        <view class="px-5 py-3 border-t border-white/[0.08] shrink-0 k64-safe-b">
-          <view class="as-btn w-full py-2.5 rounded-full btn-vapor text-xs font-semibold text-center" data-qa="wine-take-confirm-btn" @click="confirmGroupTake()">
-            {{ takeModal.busy ? '取酒处理中...' : ('确认取出 ' + takeModal.bottles.length + ' 支') }}
-          </view>
-        </view>
-      </view>
-    </view>
-
     <!-- 1.0.9 #13 统一批量/整单延期抽屉（固定高度 k63-td-tall） -->
     <view v-if="extendModal" class="lk-modal-mask" data-qa="wine-extend-batch-modal">
       <view class="lk-modal-bg" @touchmove.stop.prevent @click="!extendModal.busy && (extendModal = null)"></view>
@@ -1409,7 +1336,7 @@ onMounted(() => {
                   :key="'ext-' + d"
                   class="as-btn py-2.5 rounded-xl text-xs font-mono-num text-center"
                   :class="extendModal.days === d ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'"
-                  @click="extendModal.days = d"
+                  @click="!extendModal.busy && (extendModal.days = d)"
                 >+{{ d }}天</view>
               </view>
             </view>

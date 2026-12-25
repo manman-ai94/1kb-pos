@@ -2065,6 +2065,22 @@ public class BarWineService implements BarVoidCheckHook {
      */
     public String resolvePhone(String phone, Long orderId, String phoneSource) {
         String src = StrUtil.trimToNull(phoneSource);
+        // 1.0.13 #3（Helium 闭门会定稿）：支持从存酒管理点「取酒」传 phoneSource="wine:<wineId>" 盲发短信与核验，
+        // 严禁向非店主下发 11 位完整手机号，由后端在当前租户下校验存酒归属并解析真实号
+        if (src != null && src.startsWith("wine:")) {
+            try {
+                Long wid = Long.valueOf(src.substring("wine:".length()));
+                BarWineDO wine = wineMapper.selectById(wid);
+                if (wine != null && Objects.equals(wine.getStatus(), BarWineDO.STATUS_STORED)) {
+                    String wp = StrUtil.trim(wine.getCustomerPhone());
+                    if (wp != null && PHONE.matcher(wp).matches()) {
+                        return wp;
+                    }
+                }
+            } catch (NumberFormatException ignored) {
+            }
+            throw exception(SMS_PHONE_INVALID);
+        }
         if (src != null && orderId != null) {
             BarOrderDO order = orderMapper.selectById(orderId);
             if (order == null) {
@@ -2231,9 +2247,8 @@ public class BarWineService implements BarVoidCheckHook {
         String tc = StrUtil.trimToNull(takeCode);
         String sc = StrUtil.trimToNull(smsCode);
         boolean byCard = card != null && tc != null;
-        String ph = byCard ? null : ((StrUtil.isNotBlank(phone) || StrUtil.isNotBlank(phoneSource))
-                ? resolvePhone(phone, orderId, phoneSource) : null);
-        boolean bySms = !byCard && ph != null && sc != null;
+        boolean hasPhoneInput = StrUtil.isNotBlank(phone) || StrUtil.isNotBlank(phoneSource);
+        boolean bySms = !byCard && hasPhoneInput && sc != null;
         if (!byCard && !bySms) {
             throw exception(WINE_SMART_TAKE_VERIFY_REQUIRED);
         }
@@ -2281,6 +2296,11 @@ public class BarWineService implements BarVoidCheckHook {
                     }
                     return ids.size();
                 }
+            }
+            // Helium B3：phoneSource="wine:<id>" 解析放在 requestId 幂等重放判定之后，防整瓶取完后弱网重试被 STATUS_STORED 拦死
+            final String ph = bySms ? resolvePhone(phone, orderId, phoneSource) : null;
+            if (bySms && ph == null) {
+                throw exception(WINE_SMART_TAKE_VERIFY_REQUIRED);
             }
             String tableNo = orderId == null ? null : inUseTableNo(orderId);
             if (orderId != null && tableNo == null) {

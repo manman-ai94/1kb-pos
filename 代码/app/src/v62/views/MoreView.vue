@@ -629,13 +629,13 @@ function copySupportWechat() {
 function openOnboarding() {
   if (!live.on) return
   tapHaptic()
-  uni.navigateTo({ url: '/pages/onboarding/index' })
+  uni.navigateTo({ url: '/sub-extra/onboarding/index' })
 }
 
 function openAgentCenter() {
   if (!isOwner.value) return
   tapHaptic()
-  uni.navigateTo({ url: '/pages/agent/index' })
+  uni.navigateTo({ url: '/sub-extra/agent/index' })
 }
 
 function goPassword() {

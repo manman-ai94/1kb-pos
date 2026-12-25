@@ -68,8 +68,8 @@ const safeNav = (url: string) => {
     complete: () => { setTimeout(() => { navBusy = false }, 500) },
   })
 }
-const goOnboarding = () => safeNav('/pages/onboarding/index')
-const goAgentPortal = () => safeNav('/pages/agent/index')
+const goOnboarding = () => safeNav('/sub-extra/onboarding/index')
+const goAgentPortal = () => safeNav('/sub-extra/agent/index')
 
 const submit = async () => {
   if (loading.value) return

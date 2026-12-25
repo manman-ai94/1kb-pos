@@ -211,10 +211,11 @@ public class BarOrderController {
     }
 
     @PostMapping("/groupon-scan-verify")
-    @Operation(summary = "0.7.2 #6 / 0.9.6 #16 团购扫码/输码核销：支持传 targetItemId 直接抵扣本单已点待验券团购套餐，或不传自动挂入本桌")
+    @Operation(summary = "0.7.2 #6 / 0.9.6 #16 / 1.0.13 #6/#10 团购与系统商品券统一验券：支持抵扣已点团购、批量核销系统商品券与可选套餐换品选择")
     public CommonResult<GrouponScanRespVO> grouponScanVerify(@Valid @RequestBody GrouponScanReqVO reqVO) {
         BarGrouponScanService.ScanResult r = grouponScanService.scanVerify(
-                reqVO.getOrderId(), reqVO.getCode(), reqVO.getGrouponId(), reqVO.getTargetItemId(), requestId(reqVO.getRequestId()));
+                reqVO.getOrderId(), reqVO.getCode(), reqVO.getGrouponId(), reqVO.getTargetItemId(),
+                requestId(reqVO.getRequestId()), reqVO.getCodes(), reqVO.getItemPicks(), reqVO.getPicks());
         GrouponScanRespVO vo = new GrouponScanRespVO();
         vo.setItemId(r.itemId());
         vo.setGrouponId(r.grouponId());
@@ -1816,6 +1817,12 @@ public class BarOrderController {
         private Long grouponId;
         /** 0.9.6 #16 可选：指定抵扣本单已点待核销的团购套餐明细编号（不重复下单） */
         private Long targetItemId;
+        /** 1.0.13 #10 可选：多张系统商品券批量单事务核销 */
+        private List<String> codes;
+        /** 1.0.13 #6 可选：系统商品券含可选店内套餐时的换品选择 */
+        private List<cn.iocoder.yudao.module.bar.service.BarMemberCouponService.ItemComboPickReq> itemPicks;
+        /** 1.0.13 #6 可选：美团/抖音团购套餐含任选组时的换品选择 */
+        private List<BarOrderService.Pick> picks;
         private String requestId;
     }
 

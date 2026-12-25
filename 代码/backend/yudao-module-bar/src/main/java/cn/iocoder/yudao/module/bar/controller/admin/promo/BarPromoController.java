@@ -273,7 +273,9 @@ public class BarPromoController {
         private List<Integer> days;
         private String startTime;
         private String endTime;
+        @com.fasterxml.jackson.annotation.JsonFormat(pattern = "yyyy-MM-dd")
         private java.time.LocalDate validStartDate;
+        @com.fasterxml.jackson.annotation.JsonFormat(pattern = "yyyy-MM-dd")
         private java.time.LocalDate validEndDate;
         private Boolean allowScan;
         private Boolean allowCashier;
@@ -328,7 +330,9 @@ public class BarPromoController {
         private List<Integer> days;
         private String startTime;
         private String endTime;
+        @com.fasterxml.jackson.annotation.JsonFormat(pattern = "yyyy-MM-dd")
         private java.time.LocalDate validStartDate;
+        @com.fasterxml.jackson.annotation.JsonFormat(pattern = "yyyy-MM-dd")
         private java.time.LocalDate validEndDate;
         private Boolean allowScan;
         private Boolean allowCashier;

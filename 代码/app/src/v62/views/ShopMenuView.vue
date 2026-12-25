@@ -10,7 +10,7 @@ import { openEditDrinkModal } from '../logic/shop63'
 import { img } from '@/utils/format'
 
 function openAiImport() {
-  uni.navigateTo({ url: '/pages/onboarding/index' })
+  uni.navigateTo({ url: '/sub-extra/onboarding/index' })
 }
 
 const state = coreState as any

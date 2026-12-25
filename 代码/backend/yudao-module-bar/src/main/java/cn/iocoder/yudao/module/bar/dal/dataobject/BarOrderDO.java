@@ -201,7 +201,11 @@ public class BarOrderDO extends BaseDO {
         private java.time.LocalDate validEndDate;
         private Boolean allowScan;
         private Boolean allowCashier;
+        private Boolean autoApplyScan;
+        private Boolean autoApplyCashier;
         private Boolean stackWithMember;
+        /** 1.0.13 #1：是否为系统「自动参与折扣」挂载（true 时活动停用/变更将自动撤回未收款在桌单；false 为人工点选不受停用影响） */
+        private Boolean auto;
         /** 哪些岗位能用（用的那一刻的名单）。空着或空列表是只有店主能用 */
         private List<Long> positionIds;
     }

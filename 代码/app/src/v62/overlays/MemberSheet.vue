@@ -7,12 +7,19 @@ defineOptions({ options: { virtualHost: true } })
 // - #15 充值成功后即时同步当台充值订单并显示在桌台「充值」里
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { state as coreState, tmp, fmt, showToast, closeOverlay, openOverlay } from '../core'
-import { live, checkoutOrderId, checkoutLost, shopCan, memberSearch, memberPreviewPayNow, memberApplyPriceNow, tableCustomerPhone, findTableMemberCard, memberTopupNow, memberSendSms, memberPayNow, memberTxns, memberCanUndo, memberUndoNow, memberPlans, refreshTables, memberCouponsByPhone, redeemVoucherNow, loadPay } from '../live'
+import { live, checkoutOrderId, checkoutLost, shopCan, memberSearch, memberPreviewPayNow, memberApplyPriceNow, tableCustomerPhone, findTableMemberCard, memberTopupNow, memberSendSms, memberPayNow, memberTxns, memberCanUndo, memberUndoNow, memberPlans, refreshTables, memberCouponsByPhone, redeemVoucherNow, redeemVoucherBatchNow, loadPay } from '../live'
 import * as Api from '@/api/bar'
 import { yuan } from '../live/shared'
 import { payNormal, recordPartialTender } from '../logic/checkout'
 import { scanVerifyGrouponNow } from '../logic/tables'
 import { buildStaffChoices, filterStaffChoices, type StaffChoice } from '../logic/staffSearch'
+import {
+  type MergedCouponGroup,
+  filterCashierCoupons,
+  mergeCoupons,
+  voucherOverflowAmount,
+} from '../logic/couponCombo'
+import CouponRedeemConfirmModal from './CouponRedeemConfirmModal.vue'
 
 const props = defineProps<{ mode: string; due: number; table?: string; staff?: string }>()
 const mode = ref(props.mode)
@@ -82,27 +89,23 @@ const canPickHighLevel = computed(() => !live.on || shopCan())
 const openLevelChoices = computed(() =>
   canPickHighLevel.value ? levelOpts.value : [{ levelCode: 'V0', name: 'V0 会员' }],
 )
-// 1.0.10 昨日-29（5AA）+ rc2 P0-4：会员卡扣款模式内置礼券选择（带 couponSeq 防弱网切卡串号 + redeemingBusy 独占锁防连点）
+// 1.0.10 昨日-29（5AA）+ rc2 P0-4 + 1.0.13 #5 #6 #9 #10：会员卡扣款模式内置礼券（合并 ×N、多张数量确认、可选套餐换品、防切卡串号与连点）
 const payCoupons = ref<any[]>([])
 const payCouponPhone = ref<string>('')
 const payCouponsLoading = ref(false)
 const redeemingBusy = ref(false)
+const payCouponConfirmOpen = ref(false)
+const payCouponConfirmGroup = ref<MergedCouponGroup | null>(null)
+const payCouponConfirmSnapOid = ref<number>(0)
+const payCouponConfirmCardId = ref<number>(0)
 let couponSeq = 0
-function mergePayCoupons(list: any[]): { key: string; first: any; count: number }[] {
-  const map: Record<string, { key: string; first: any; count: number }> = {}
-  const keys: string[] = []
-  ;(list || []).forEach((x: any) => {
-    const k = `${Number(x.couponType || 1)}|${Number(x.templateId || 0)}|${String(x.productName || '')}|${Number(x.faceValue || 0)}|${Number(x.thresholdMode || 0)}|${Number(x.thresholdAmount || 0)}`
-    if (!map[k]) {
-      map[k] = { key: k, first: x, count: 0 }
-      keys.push(k)
-    }
-    map[k].count += 1
-  })
-  return keys.map((k) => map[k])
-}
-const payProductCoupons = computed(() => mergePayCoupons(payCoupons.value.filter((x: any) => Number(x.couponType || 1) !== 2)))
-const payVoucherCoupons = computed(() => mergePayCoupons(payCoupons.value.filter((x: any) => Number(x.couponType || 1) === 2)))
+let userInteractedSearch = false
+const payProductCoupons = computed<MergedCouponGroup[]>(() =>
+  mergeCoupons(payCoupons.value.filter((x: any) => Number(x.couponType || 1) !== 2), state.menu || []),
+)
+const payVoucherCoupons = computed<MergedCouponGroup[]>(() =>
+  mergeCoupons(payCoupons.value.filter((x: any) => Number(x.couponType || 1) === 2), state.menu || []),
+)
 async function loadPayCoupons(overridePhone?: string) {
   if (!live.on || !paying.value) { couponSeq++; payCoupons.value = []; payCouponPhone.value = ''; payCouponsLoading.value = false; return }
   const targetCardId = picked.value && picked.value.id ? Number(picked.value.id) : 0
@@ -117,70 +120,100 @@ async function loadPayCoupons(overridePhone?: string) {
     const list = await memberCouponsByPhone(hasFull ? raw : '', targetCardId || undefined)
     if (seq !== couponSeq) return
     if (targetCardId > 0 && (!picked.value || Number(picked.value.id) !== targetCardId)) return
-    const nowMs = Date.now()
-    payCoupons.value = (list || []).filter((x: any) => {
-      if (Number(x.status) !== 0) return false
-      if (x.allowCashier === false) return false
-      if (x.validFrom) {
-        const vf = typeof x.validFrom === 'number' ? x.validFrom : Date.parse(String(x.validFrom).replace(' ', 'T'))
-        if (Number.isFinite(vf) && vf > nowMs) return false
-      }
-      return true
-    })
+    payCoupons.value = filterCashierCoupons(list || [])
   } finally {
     if (seq === couponSeq) payCouponsLoading.value = false
   }
 }
-async function redeemPayCoupon(cp: any) {
-  if (!cp || !cp.code || live.busy || redeemingBusy.value) return
-  const snapOid = live.on ? checkoutOrderId() : 0
-  if (Number(cp.couponType || 1) === 2) {
-    // 1.0.11 #8（2A）& rc2 P1-2：抵扣额小于代金券面值时弹窗确认（不找零），并快照 orderId 防弹窗停留期间串单
-    const faceYuan = yuan(cp.faceValue || 0)
-    const curDue = Number(effDue.value || 0)
-    const doApply = async () => {
-      if (live.busy || redeemingBusy.value) return
-      if (live.on && (checkoutLost() || checkoutOrderId() !== snapOid)) {
-        showToast('当前结账单已变更，请重新确认后再核销', true)
-        return
-      }
-      redeemingBusy.value = true
-      try {
-        const res = await redeemVoucherNow(String(cp.code))
-        if (res) {
-          await refreshPayPreview()
-          await loadPayCoupons()
-        }
-      } finally {
-        redeemingBusy.value = false
-      }
+async function applyPayVoucherCodes(codes: string[], confirmOverflow: boolean, snapOid: number, snapCardId: number) {
+  if (!codes.length || live.busy || redeemingBusy.value) return
+  if (live.on && (checkoutLost() || checkoutOrderId() !== snapOid)) {
+    showToast('当前结账单已变更，请重新确认后再核销', true)
+    return
+  }
+  if (snapCardId > 0 && (!picked.value || Number(picked.value.id) !== snapCardId)) {
+    showToast('当前会员卡已切换，请重新核对后再抵扣', true)
+    return
+  }
+  redeemingBusy.value = true
+  try {
+    const res = codes.length > 1 || confirmOverflow
+      ? await redeemVoucherBatchNow(codes, confirmOverflow)
+      : await redeemVoucherNow(codes[0])
+    if (res) {
+      payCouponConfirmOpen.value = false
+      payCouponConfirmGroup.value = null
+      await refreshPayPreview()
+      await loadPayCoupons()
     }
-    if (curDue > 0 && faceYuan > curDue + 0.001) {
-      const waste = Math.round((faceYuan - curDue) * 100) / 100
-      uni.showModal({
-        title: '代金券面值大于本单应付',
-        content: `本单仅可抵扣 ${fmt(curDue)}，超出面值部分 ${fmt(waste)} 不找零、不退回，是否确认抵扣？`,
-        confirmText: '确认抵扣',
-        confirmColor: '#C4253D',
-        success: (r) => { if (r.confirm) doApply() },
-      })
-      return
-    }
-    await doApply()
+  } finally {
+    redeemingBusy.value = false
+  }
+}
+async function applyPayProductCodes(codes: string[], itemPicks: any[] | undefined, snapOid: number, snapCardId: number) {
+  if (!codes.length || live.busy || redeemingBusy.value) return
+  if (live.on && (checkoutLost() || checkoutOrderId() !== snapOid)) {
+    showToast('当前结账单已变更，请重新确认后再核销', true)
+    return
+  }
+  if (snapCardId > 0 && (!picked.value || Number(picked.value.id) !== snapCardId)) {
+    showToast('当前会员卡已切换，请重新核对后再核销', true)
     return
   }
   redeemingBusy.value = true
   try {
     const tid = String(state.activeTableId || initTable || '')
     if (!tid) return
-    const ok = await scanVerifyGrouponNow(tid, String(cp.code), undefined, undefined, true, true)
+    const ok = await scanVerifyGrouponNow(tid, String(codes[0]), undefined, undefined, true, true, {
+      codes: codes.length > 1 ? codes : undefined,
+      itemPicks: itemPicks && itemPicks.length ? itemPicks : undefined,
+    })
     if (ok) {
+      payCouponConfirmOpen.value = false
+      payCouponConfirmGroup.value = null
       await loadPay().catch(() => {})
       await refreshPayPreview()
       await loadPayCoupons()
     }
   } finally {
     redeemingBusy.value = false
+  }
+}
+async function redeemPayCouponGroup(g: MergedCouponGroup) {
+  if (!g || !g.first || !g.codes.length || live.busy || redeemingBusy.value) return
+  const snapOid = live.on ? checkoutOrderId() : 0
+  const snapCardId = picked.value && picked.value.id ? Number(picked.value.id) : 0
+  if (g.couponType === 2) {
+    if (Number(effDue.value || 0) <= 0) {
+      return showToast('本单待付金额为 ¥0，无需再抵扣代金券', true)
+    }
+    const over = voucherOverflowAmount(Number(g.first.faceValue || 0), 1, Number(effDue.value || 0))
+    if (g.count > 1 || over > 0) {
+      payCouponConfirmSnapOid.value = snapOid
+      payCouponConfirmCardId.value = snapCardId
+      payCouponConfirmGroup.value = g
+      payCouponConfirmOpen.value = true
+      return
+    }
+    await applyPayVoucherCodes([g.codes[0]], false, snapOid, snapCardId)
+    return
+  }
+  if (g.count > 1 || g.hasOptionalCombo) {
+    payCouponConfirmSnapOid.value = snapOid
+    payCouponConfirmCardId.value = snapCardId
+    payCouponConfirmGroup.value = g
+    payCouponConfirmOpen.value = true
+    return
+  }
+  await applyPayProductCodes([g.codes[0]], undefined, snapOid, snapCardId)
+}
+async function onPayCouponConfirmSubmit(payload: { qty: number; codes: string[]; confirmOverflow: boolean; itemPicks?: any[] }) {
+  const g = payCouponConfirmGroup.value
+  if (!g) return
+  if (g.couponType === 2) {
+    await applyPayVoucherCodes(payload.codes, payload.confirmOverflow, payCouponConfirmSnapOid.value, payCouponConfirmCardId.value)
+  } else {
+    await applyPayProductCodes(payload.codes, payload.itemPicks, payCouponConfirmSnapOid.value, payCouponConfirmCardId.value)
   }
 }
 
@@ -333,6 +366,8 @@ onMounted(async () => {
       if (tc.phone) q.value = tc.phone
       if (tc.hasPhone) {
         const card = await findTableMemberCard(targetTid, state.activeSubBillIdx || 0)
+        // Helium F17：若异步查卡期间用户已手动输入/查卡/选卡，禁止旧初始化回包覆盖用户输入
+        if (userInteractedSearch) return
         if (card) {
           picked.value = card
           cards.value = [card]
@@ -437,6 +472,9 @@ function syncPayAmtDefault() {
 }
 
 async function search() {
+  userInteractedSearch = true
+  payCouponConfirmOpen.value = false
+  payCouponConfirmGroup.value = null
   const k = q.value.trim()
   if (k.length < 4) return showToast('请输入完整手机号或后 4 位', true)
   if (live.on) {
@@ -469,6 +507,9 @@ async function search() {
 }
 
 function pick(c: any) {
+  userInteractedSearch = true
+  payCouponConfirmOpen.value = false
+  payCouponConfirmGroup.value = null
   couponSeq++
   payCoupons.value = []
   payCouponPhone.value = ''
@@ -484,6 +525,9 @@ function pick(c: any) {
 }
 
 function onPhoneInput(e: any) {
+  userInteractedSearch = true
+  payCouponConfirmOpen.value = false
+  payCouponConfirmGroup.value = null
   previewSeq++
   couponSeq++
   q.value = val(e)
@@ -553,16 +597,9 @@ async function topup() {
       const txnId = Number((c as any)._topupTxnId || 0)
       if (txnId > 0 && props.mode !== 'pay') {
         const allCs = await Api.getMemberCoupons({ topupTxnId: txnId }).catch(() => [])
-        const nowMs = Date.now()
-        const giftedProd = (allCs || []).filter((x: any) => {
-          if (Number(x.topupTxnId) !== txnId || Number(x.status) !== 0 || Number(x.couponType || 1) !== 1) return false
-          if (x.allowCashier === false) return false
-          if (x.validFrom) {
-            const vf = typeof x.validFrom === 'number' ? x.validFrom : Date.parse(String(x.validFrom).replace(' ', 'T'))
-            if (Number.isFinite(vf) && vf > nowMs) return false
-          }
-          return true
-        })
+        const giftedProd = filterCashierCoupons(allCs || []).filter((x: any) =>
+          Number(x.topupTxnId) === txnId && Number(x.couponType || 1) === 1,
+        )
         if (giftedProd.length > 0) {
           topupRedeemTxnId.value = txnId
           topupRedeemCoupons.value = giftedProd
@@ -812,18 +849,20 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
               </view>
               <view class="text-[9.5px] text-[#8E93A4] font-mono-num">{{ vg.first.code }}{{ vg.count > 1 ? (' 等 ' + vg.count + ' 张') : '' }}</view>
             </view>
-            <view class="as-btn px-2.5 py-1 rounded-full btn-vapor text-[10.5px] shrink-0" :class="redeemingBusy ? 'opacity-50' : ''" @click="redeemPayCoupon(vg.first)">{{ redeemingBusy ? '处理中' : '抵扣' }}</view>
+            <view class="as-btn px-2.5 py-1 rounded-full btn-vapor text-[10.5px] shrink-0" :class="redeemingBusy ? 'opacity-50' : ''" @click="redeemPayCouponGroup(vg)">{{ redeemingBusy ? '处理中' : '抵扣' }}</view>
           </view>
           <view v-for="pg in payProductCoupons" :key="'mp-p-' + pg.key" class="px-2.5 py-1.5 rounded-xl bg-[#08080C] border border-white/[0.08] flex items-center justify-between gap-2">
-            <view class="min-w-0">
+            <view class="min-w-0 flex-1">
               <view class="flex items-center gap-1.5">
                 <text class="px-1.5 py-0.5 rounded text-[9px] bg-white/[0.1] text-[#E5E8F0] shrink-0">商品券</text>
                 <text class="text-xs text-[#F3F4F8] truncate">{{ pg.first.productName }}</text>
                 <text v-if="pg.count > 1" class="px-1.5 py-0.5 rounded-full text-[9px] font-mono-num bg-white/[0.1] text-[#E5E8F0] shrink-0">×{{ pg.count }}</text>
+                <text v-if="pg.hasOptionalCombo" class="px-1.5 py-0.5 rounded text-[9px] bg-white/[0.08] text-[#CFD6E6] shrink-0">可选换品</text>
               </view>
+              <view v-if="pg.comboSummary" class="text-[9.5px] text-[#9DA4B8] mt-0.5" style="white-space:normal;word-break:break-all;line-height:1.35;">含：{{ pg.comboSummary }}</view>
               <view class="text-[9.5px] text-[#8E93A4] font-mono-num">{{ pg.first.code }}{{ pg.count > 1 ? (' 等 ' + pg.count + ' 张') : '' }}</view>
             </view>
-            <view class="as-btn px-2.5 py-1 rounded-full btn-silver text-[10.5px] shrink-0" :class="redeemingBusy ? 'opacity-50' : ''" @click="redeemPayCoupon(pg.first)">{{ redeemingBusy ? '核销中' : '核销' }}</view>
+            <view class="as-btn px-2.5 py-1 rounded-full btn-silver text-[10.5px] shrink-0" :class="redeemingBusy ? 'opacity-50' : ''" @click="redeemPayCouponGroup(pg)">{{ redeemingBusy ? '核销中' : '核销' }}</view>
           </view>
         </view>
 
@@ -1001,6 +1040,14 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
           </view>
         </view>
       </view>
+      <CouponRedeemConfirmModal
+        :open="payCouponConfirmOpen"
+        :group="payCouponConfirmGroup"
+        :table-unpaid="effDue"
+        :busy="redeemingBusy || live.busy"
+        @close="payCouponConfirmOpen = false; payCouponConfirmGroup = null"
+        @confirm="onPayCouponConfirmSubmit"
+      />
     </view>
   </view>
 </template>

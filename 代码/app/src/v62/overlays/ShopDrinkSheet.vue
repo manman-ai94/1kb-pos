@@ -817,6 +817,7 @@ async function save() {
                   </view>
                 </view>
               </view>
+              <!-- 1.0.13 #12：多张图片缩略图紧凑排在右侧主图正下方，绝不单独占一整行 -->
               <view class="shrink-0 space-y-1" style="width:94px;">
                 <view v-if="photos.length" class="sds-photo-item" style="width:94px;height:94px;" data-qa="shop-drink-photo-add" @click="onPickPhoto()">
                   <image :src="photos[0].preview" mode="aspectFill" class="sds-photo-img" />
@@ -827,15 +828,15 @@ async function save() {
                   <text class="text-lg text-[#8E95A8]">{{ uploadingPhoto ? '…' : '+' }}</text>
                   <text class="text-[10px] text-[#6A6E80]">上传图片</text>
                 </view>
-              </view>
-            </view>
-            <view v-if="photos.length > 1" class="flex items-center gap-1.5 flex-wrap pt-1.5">
-              <view v-for="(ph, idx) in photos" :key="ph.key" class="sds-photo-item" style="width:46px;height:46px;">
-                <image :src="ph.preview" mode="aspectFill" class="sds-photo-img" />
-                <view class="sds-photo-del" @click="removePhoto(idx)">✕</view>
-              </view>
-              <view v-if="photos.length < 6" class="sds-photo-add" style="width:46px;height:46px;" @click="onPickPhoto()">
-                <text class="text-sm text-[#8E95A8]">+</text>
+                <view v-if="photos.length > 1" class="grid grid-cols-3 gap-1" style="width:94px;" data-qa="shop-drink-photo-thumbs">
+                  <view v-for="(ph, idx) in photos.slice(1)" :key="ph.key" class="sds-photo-item" style="width:28px;height:28px;border-radius:6px;">
+                    <image :src="ph.preview" mode="aspectFill" class="sds-photo-img" />
+                    <view class="sds-photo-del" style="width:13px;height:13px;font-size:8px;top:1px;right:1px;" @click.stop="removePhoto(idx + 1)">✕</view>
+                  </view>
+                  <view v-if="photos.length < 6" class="sds-photo-add" style="width:28px;height:28px;border-radius:6px;" @click="onPickPhoto()">
+                    <text class="text-xs text-[#8E95A8]">+</text>
+                  </view>
+                </view>
               </view>
             </view>
             <view v-if="newCatOpen" class="flex items-center gap-2 pt-1.5">

@@ -11,9 +11,17 @@ import { calcCheckoutMetrics, toggleSplitPick, openWhiteQrPaymentModal, openCred
 import { canCash } from '../logic/tables63'
 import { openTableDetail, openGrouponScanModal, canRefundDirect, scanVerifyGrouponNow } from '../logic/tables'
 import { openMemberPaySheet } from '../logic/member63'
-import { live, whoNow, checkoutOrderId, checkoutLost, pendingScanPayments, paidCheckoutPayments, undoCheckoutPayment, reopenPendingScan, cancelPendingScanById, refreshOrders, refreshTables, redeemVoucherNow, unredeemVoucherNow, memberCouponsByPhone, loadPay } from '../live'
+import { live, whoNow, checkoutOrderId, checkoutLost, pendingScanPayments, paidCheckoutPayments, undoCheckoutPayment, reopenPendingScan, cancelPendingScanById, refreshOrders, refreshTables, redeemVoucherNow, redeemVoucherBatchNow, unredeemVoucherNow, memberCouponsByPhone, loadPay } from '../live'
 import { yuan } from '../live/shared'
 import { quickBottleCheckInFromTable } from '../logic/lockers'
+import {
+  type MergedCouponGroup,
+  filterCashierCoupons,
+  mergeCoupons,
+  comboDetailOfOrderItem,
+  voucherOverflowAmount,
+} from '../logic/couponCombo'
+import CouponRedeemConfirmModal from '../overlays/CouponRedeemConfirmModal.vue'
 
 const state = coreState as any
 const tmp = coreTmp as any
@@ -262,71 +270,77 @@ const voucherCouponsList = ref<any[]>([])
 const voucherLoading = ref(false)
 const voucherRedeeming = ref(false)
 const voucherQueried = ref(false)
-// 1.0.11 #8 & rc2 P1-2：同类同门槛券合并显示 ×N，代金券排在商品券前面
-function mergeCouponRows(list: any[]): { key: string; first: any; count: number }[] {
-  const map: Record<string, { key: string; first: any; count: number }> = {}
-  const keys: string[] = []
-  ;(list || []).forEach((x: any) => {
-    const k = `${Number(x.couponType || 1)}|${Number(x.templateId || 0)}|${String(x.productName || '')}|${Number(x.faceValue || 0)}|${Number(x.thresholdMode || 0)}|${Number(x.thresholdAmount || 0)}`
-    if (!map[k]) {
-      map[k] = { key: k, first: x, count: 0 }
-      keys.push(k)
-    }
-    map[k].count += 1
-  })
-  return keys.map((k) => map[k])
-}
-const voucherProdList = computed(() => mergeCouponRows(voucherCouponsList.value.filter((x: any) => Number(x.couponType || 1) !== 2)))
-const voucherCashList = computed(() => mergeCouponRows(voucherCouponsList.value.filter((x: any) => Number(x.couponType || 1) === 2)))
+const voucherConfirmOpen = ref(false)
+const voucherConfirmGroup = ref<MergedCouponGroup | null>(null)
+const voucherConfirmSnapOid = ref<number>(0)
+const lastVoucherQueriedPhone = ref<string>('')
+let voucherQuerySeq = 0
+// 1.0.11 #8 & 1.0.13 #5 #6 #9 #10：同类同门槛券合并 ×N，代金券在前，带套餐明细与多张数量确认/换品选择
+const voucherProdList = computed<MergedCouponGroup[]>(() =>
+  mergeCoupons(voucherCouponsList.value.filter((x: any) => Number(x.couponType || 1) !== 2), state.menu || []),
+)
+const voucherCashList = computed<MergedCouponGroup[]>(() =>
+  mergeCoupons(voucherCouponsList.value.filter((x: any) => Number(x.couponType || 1) === 2), state.menu || []),
+)
+const orderWholeDueYuan = computed<number>(() =>
+  (m.value && m.value.orderNormalDue != null ? Number(m.value.orderNormalDue) : Number(dueNum.value || 0)),
+)
 const redeemedVouchers = computed<{ couponId: number; code: string; name?: string; discount: number }[]>(() =>
   (m.value && Array.isArray(m.value.redeemedVouchers) ? m.value.redeemedVouchers : []),
 )
 watch(
   () => [state.activeTableId, state.activeSubBillIdx],
   () => {
+    voucherQuerySeq++
+    voucherLoading.value = false
     voucherModal.value = false
+    voucherConfirmOpen.value = false
+    voucherConfirmGroup.value = null
     voucherCode.value = ''
     voucherPhone.value = ''
+    lastVoucherQueriedPhone.value = ''
     voucherCouponsList.value = []
     voucherQueried.value = false
   },
 )
+watch(voucherModal, (open) => {
+  if (!open) {
+    voucherQuerySeq++
+    voucherLoading.value = false
+  }
+})
 function onVoucherInput(e: any) {
   voucherCode.value = String((e && e.detail && e.detail.value) || '')
 }
 function onVoucherPhoneInput(e: any) {
   voucherPhone.value = String((e && e.detail && e.detail.value) || '')
 }
-async function queryVoucherByPhone() {
-  const clean = voucherPhone.value.replace(/\D/g, '').trim()
+async function queryVoucherByPhone(overridePhone?: string) {
+  const clean = String(overridePhone != null ? overridePhone : voucherPhone.value).replace(/\D/g, '').trim()
   if (!/^1\d{10}$/.test(clean)) return showToast('请输入 11 位会员手机号查询券包', true)
   voucherPhone.value = clean
+  lastVoucherQueriedPhone.value = clean
   voucherQueried.value = true
   const curTid = m.value && m.value.t ? m.value.t.id : ''
   const curOid = Number((m.value && m.value.sb && m.value.sb._orderId) || 0)
   tmp._lastVerifyPhone = { phone: clean, tid: curTid, orderId: curOid, who: whoNow(), ts: Date.now() }
   if (!live.on) { voucherCouponsList.value = []; return }
+  const seq = ++voucherQuerySeq
   voucherLoading.value = true
   try {
     const list = await memberCouponsByPhone(clean)
-    const nowMs = Date.now()
-    voucherCouponsList.value = (list || []).filter((x: any) => {
-      if (Number(x.status) !== 0) return false
-      if (x.allowCashier === false) return false
-      if (x.validFrom) {
-        const vf = typeof x.validFrom === 'number' ? x.validFrom : Date.parse(String(x.validFrom).replace(' ', 'T'))
-        if (Number.isFinite(vf) && vf > nowMs) return false
-      }
-      return true
-    })
+    if (seq !== voucherQuerySeq || !voucherModal.value) return
+    voucherCouponsList.value = filterCashierCoupons(list || [])
   } finally {
-    voucherLoading.value = false
+    if (seq === voucherQuerySeq) voucherLoading.value = false
   }
 }
 function openVoucherModal() {
   voucherCode.value = ''
   voucherCouponsList.value = []
   voucherQueried.value = false
+  voucherConfirmOpen.value = false
+  voucherConfirmGroup.value = null
   const curTid = m.value && m.value.t ? m.value.t.id : ''
   const curOid = Number((m.value && m.value.sb && m.value.sb._orderId) || 0)
   const mem = tmp._lastVerifyPhone
@@ -336,66 +350,121 @@ function openVoucherModal() {
   voucherModal.value = true
   if (/^1\d{10}$/.test(voucherPhone.value)) queryVoucherByPhone()
 }
-async function redeemVoucherFromList(cp: any) {
-  if (!cp || !cp.code || live.busy || voucherRedeeming.value) return
-  const snapOid = live.on ? checkoutOrderId() : 0
-  if (Number(cp.couponType || 1) === 2) {
-    // 1.0.11 #8（2A）& rc2 P1-2：按整单真实待付 orderNormalDue 判断面值超出并快照 orderId 防异步弹窗串单，全程互斥锁防连点
-    const faceYuan = yuan(cp.faceValue || 0)
-    const curDue = m.value && m.value.orderNormalDue != null ? Number(m.value.orderNormalDue) : Number(dueNum.value || 0)
-    const doApply = async () => {
-      if (live.busy || voucherRedeeming.value) return
-      if (live.on && (checkoutLost() || checkoutOrderId() !== snapOid)) {
-        showToast('当前结账单已变更，请重新确认后再核销', true)
-        return
-      }
-      voucherRedeeming.value = true
-      try {
-        const res = await redeemVoucherNow(String(cp.code))
-        if (res && /^1\d{10}$/.test(voucherPhone.value)) await queryVoucherByPhone()
-      } finally {
-        voucherRedeeming.value = false
-      }
+async function applyCheckoutVoucherCodes(codes: string[], confirmOverflow: boolean, snapOid: number) {
+  if (!codes.length || live.busy || voucherRedeeming.value) return
+  if (live.on && (checkoutLost() || checkoutOrderId() !== snapOid)) {
+    showToast('当前结账单已变更，请重新确认后再核销', true)
+    return
+  }
+  voucherRedeeming.value = true
+  try {
+    const res = codes.length > 1 || confirmOverflow
+      ? await redeemVoucherBatchNow(codes, confirmOverflow)
+      : await redeemVoucherNow(codes[0])
+    if (res) {
+      voucherConfirmOpen.value = false
+      voucherConfirmGroup.value = null
+      if (/^1\d{10}$/.test(lastVoucherQueriedPhone.value)) await queryVoucherByPhone(lastVoucherQueriedPhone.value)
     }
-    if (curDue > 0 && faceYuan > curDue + 0.001) {
-      const waste = Math.round((faceYuan - curDue) * 100) / 100
-      uni.showModal({
-        title: '代金券面值大于本单应付',
-        content: `本单仅可抵扣 ${fmt(curDue)}，超出面值部分 ${fmt(waste)} 不找零、不退回，是否确认抵扣？`,
-        confirmText: '确认抵扣',
-        confirmColor: '#C4253D',
-        success: (r) => { if (r.confirm) doApply() },
-      })
-      return
-    }
-    await doApply()
+  } finally {
+    voucherRedeeming.value = false
+  }
+}
+async function applyCheckoutProductCodes(codes: string[], itemPicks: any[] | undefined, snapOid: number) {
+  if (!codes.length || live.busy || voucherRedeeming.value) return
+  if (live.on && (checkoutLost() || checkoutOrderId() !== snapOid)) {
+    showToast('当前结账单已变更，请重新确认后再核销', true)
     return
   }
   const curTid = m.value && m.value.t ? m.value.t.id : ''
   if (!curTid) return
   voucherRedeeming.value = true
   try {
-    const ok = await scanVerifyGrouponNow(curTid, String(cp.code), undefined, undefined, true, true)
+    const ok = await scanVerifyGrouponNow(curTid, String(codes[0]), undefined, undefined, true, true, {
+      codes: codes.length > 1 ? codes : undefined,
+      itemPicks: itemPicks && itemPicks.length ? itemPicks : undefined,
+    })
     if (ok) {
+      voucherConfirmOpen.value = false
+      voucherConfirmGroup.value = null
       if (live.on) await loadPay().catch(() => {})
-      if (/^1\d{10}$/.test(voucherPhone.value)) await queryVoucherByPhone()
+      if (/^1\d{10}$/.test(lastVoucherQueriedPhone.value)) await queryVoucherByPhone(lastVoucherQueriedPhone.value)
     }
   } finally {
     voucherRedeeming.value = false
   }
 }
+async function redeemVoucherGroup(g: MergedCouponGroup) {
+  if (!g || !g.first || !g.codes.length || live.busy || voucherRedeeming.value) return
+  const snapOid = live.on ? checkoutOrderId() : 0
+  if (g.couponType === 2) {
+    if (orderWholeDueYuan.value <= 0) {
+      return showToast('本单非团购待付金额为 ¥0，无需再抵扣代金券', true)
+    }
+    const over = voucherOverflowAmount(Number(g.first.faceValue || 0), 1, orderWholeDueYuan.value)
+    if (g.count > 1 || over > 0) {
+      voucherConfirmSnapOid.value = snapOid
+      voucherConfirmGroup.value = g
+      voucherConfirmOpen.value = true
+      return
+    }
+    await applyCheckoutVoucherCodes([g.codes[0]], false, snapOid)
+    return
+  }
+  if (g.count > 1 || g.hasOptionalCombo) {
+    voucherConfirmSnapOid.value = snapOid
+    voucherConfirmGroup.value = g
+    voucherConfirmOpen.value = true
+    return
+  }
+  await applyCheckoutProductCodes([g.codes[0]], undefined, snapOid)
+}
+async function onVoucherConfirmSubmit(payload: { qty: number; codes: string[]; confirmOverflow: boolean; itemPicks?: any[] }) {
+  const g = voucherConfirmGroup.value
+  if (!g) return
+  const snapOid = voucherConfirmSnapOid.value
+  if (g.couponType === 2) {
+    await applyCheckoutVoucherCodes(payload.codes, payload.confirmOverflow, snapOid)
+  } else {
+    await applyCheckoutProductCodes(payload.codes, payload.itemPicks, snapOid)
+  }
+}
 async function confirmRedeemVoucher() {
+  if (live.busy || voucherRedeeming.value) return
   const code = voucherCode.value.trim().toUpperCase()
   if (!code) return showToast('请输入代金券券码', true)
-  const res = await redeemVoucherNow(code)
-  if (res) {
-    voucherCode.value = ''
-    voucherModal.value = false
+  if (orderWholeDueYuan.value <= 0) return showToast('本单非团购待付金额为 ¥0，无需再抵扣代金券', true)
+  // 若该码已在当前查出的券包中且面值超额，复用统一次级确认层提醒不找零
+  const hitCash = voucherCashList.value.find((g) => g.codes.some((cd) => cd.toUpperCase() === code))
+  if (hitCash) {
+    const over = voucherOverflowAmount(Number(hitCash.first.faceValue || 0), 1, orderWholeDueYuan.value)
+    if (over > 0) {
+      voucherConfirmSnapOid.value = live.on ? checkoutOrderId() : 0
+      voucherConfirmGroup.value = { ...hitCash, codes: [code], count: 1 }
+      voucherConfirmOpen.value = true
+      return
+    }
+  }
+  voucherRedeeming.value = true
+  try {
+    const res = await redeemVoucherNow(code)
+    if (res) {
+      voucherCode.value = ''
+      voucherModal.value = false
+    }
+  } finally {
+    voucherRedeeming.value = false
   }
 }
 async function undoRedeemedVoucher(couponId: number) {
+  if (live.busy || voucherRedeeming.value) return
   if (!hasRefundPerm.value) return showToast('需退款权限才可撤销已核销代金券', true)
-  await unredeemVoucherNow(couponId)
+  voucherRedeeming.value = true
+  try {
+    await unredeemVoucherNow(couponId)
+  } finally {
+    voucherRedeeming.value = false
+  }
 }
 </script>
 
@@ -457,6 +526,7 @@ async function undoRedeemedVoucher(couponId: number) {
                 <text class="font-mono-num shrink-0">{{ fmt(it.price * (it.isGroupPkg ? Math.max(0, (Number(it.qty) || 1) - (Number(it._couponCount) || 0)) : it.qty)) }}</text>
               </view>
               <view v-if="it.recipeText" class="text-[10px] text-[#8E95A8] mt-0.5" style="white-space:normal;word-break:break-all;">做法：{{ it.recipeText }}</view>
+              <view v-if="comboDetailOfOrderItem(it)" class="text-[10px] text-[#9DA4B8] mt-0.5" style="white-space:normal;word-break:break-all;" data-qa="checkout-item-combo">含：{{ comboDetailOfOrderItem(it) }}</view>
             </view>
             <!-- 0.9.11 Bug#1：验券完成的团购商品保留展示，清晰标示已核销份数与券码 -->
             <view
@@ -473,6 +543,7 @@ async function undoRedeemedVoucher(couponId: number) {
                 </view>
                 <text class="font-mono-num shrink-0 text-[#8E93A4]">{{ fmt(vg.price * (vg._couponCount || vg.qty)) }}</text>
               </view>
+              <view v-if="comboDetailOfOrderItem(vg)" class="text-[10px] text-[#9DA4B8] mt-0.5" style="white-space:normal;word-break:break-all;">含：{{ comboDetailOfOrderItem(vg) }}</view>
               <view v-if="vg._couponCodes && vg._couponCodes.length" class="text-[10px] text-[#7D8498] font-mono-num mt-0.5 truncate">券码：{{ vg._couponCodes.join(' · ') }}</view>
             </view>
             <!-- 0.9.6 #16 & 0.9.11 Bug#1 团购商品下方直接提供抖音/美团扫码验券操作条（两个验券按钮行为完全一致） -->
@@ -698,18 +769,20 @@ async function undoRedeemedVoucher(couponId: number) {
                   </view>
                   <view class="text-[10px] text-[#8E93A4] font-mono-num">{{ vg.first.code }}{{ vg.count > 1 ? (' 等 ' + vg.count + ' 张') : '' }}</view>
                 </view>
-                <view class="as-btn px-3 py-1 rounded-full btn-vapor text-[10.5px] shrink-0" @click="redeemVoucherFromList(vg.first)">抵扣</view>
+                <view class="as-btn px-3 py-1 rounded-full btn-vapor text-[10.5px] shrink-0" @click="redeemVoucherGroup(vg)">抵扣</view>
               </view>
               <view v-for="pg in voucherProdList" :key="'vp-' + pg.key" class="px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.08] flex items-center justify-between gap-2">
-                <view class="min-w-0">
+                <view class="min-w-0 flex-1">
                   <view class="flex items-center gap-1.5">
                     <text class="px-1.5 py-0.5 rounded text-[9px] bg-white/[0.1] text-[#E5E8F0] shrink-0">商品券</text>
                     <text class="text-xs font-medium text-[#F3F4F8] truncate">{{ pg.first.productName }}</text>
                     <text v-if="pg.count > 1" class="px-1.5 py-0.5 rounded-full text-[9.5px] font-mono-num bg-white/[0.1] text-[#E5E8F0] shrink-0">×{{ pg.count }}</text>
+                    <text v-if="pg.hasOptionalCombo" class="px-1.5 py-0.5 rounded text-[9px] bg-white/[0.08] text-[#CFD6E6] shrink-0">可选换品</text>
                   </view>
+                  <view v-if="pg.comboSummary" class="text-[10px] text-[#9DA4B8] mt-0.5" style="white-space:normal;word-break:break-all;line-height:1.35;">含：{{ pg.comboSummary }}</view>
                   <view class="text-[10px] text-[#8E93A4] font-mono-num">{{ pg.first.code }}{{ pg.count > 1 ? (' 等 ' + pg.count + ' 张') : '' }}</view>
                 </view>
-                <view class="as-btn px-3 py-1 rounded-full btn-silver text-[10.5px] shrink-0" @click="redeemVoucherFromList(pg.first)">核销</view>
+                <view class="as-btn px-3 py-1 rounded-full btn-silver text-[10.5px] shrink-0" @click="redeemVoucherGroup(pg)">核销</view>
               </view>
             </view>
           </scroll-view>
@@ -718,5 +791,14 @@ async function undoRedeemedVoucher(couponId: number) {
         <view class="as-btn w-full py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" @click="voucherModal = false">关闭</view>
       </view>
     </view>
+
+    <CouponRedeemConfirmModal
+      :open="voucherConfirmOpen"
+      :group="voucherConfirmGroup"
+      :table-unpaid="orderWholeDueYuan"
+      :busy="voucherRedeeming || live.busy"
+      @close="voucherConfirmOpen = false; voucherConfirmGroup = null"
+      @confirm="onVoucherConfirmSubmit"
+    />
   </view>
 </template>

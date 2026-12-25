@@ -180,14 +180,14 @@ async function confirmWindowModal() {
   const s1 = winStart.value.trim()
   const e1 = winEnd.value.trim()
   if (!hhmm.test(s1) || !hhmm.test(e1) || s1 === e1) {
-    return showToast('时段 1 请按 HH:mm 填写（如 20:00 到 02:00，且起止不能相同）', true)
+    return showToast('请选择有效的时段 1 起止时间（且起止不能相同）', true)
   }
   const wins: { start: string; end: string }[] = [{ start: s1, end: e1 }]
   if (winHasSecond.value) {
     const s2 = winStart2.value.trim()
     const e2 = winEnd2.value.trim()
     if (!hhmm.test(s2) || !hhmm.test(e2) || s2 === e2) {
-      return showToast('时段 2 格式不对，请按 HH:mm 填写', true)
+      return showToast('请选择有效的时段 2 起止时间（且起止不能相同）', true)
     }
     wins.push({ start: s2, end: e2 })
   }
@@ -448,10 +448,10 @@ function goBackSoldout() {
       </view>
     </view>
 
-    <!-- 1.0.12 新增#4：时段品可售时段配置弹层（时间改为选择器，卡片统一做高 k63-td-tall） -->
+    <!-- 1.0.12 新增#4 & 1.0.13 #15：时段品可售时段配置弹层（硬锁 82vh 统一高卡片，时间纯筛选框零手输） -->
     <view v-if="winModalOpen" class="so-mask" data-qa="soldout-win-modal">
       <view class="so-backdrop" @touchmove.stop.prevent @click="winModalOpen = false"></view>
-      <view class="so-sheet k63-td-tall flex flex-col overflow-hidden k64-safe-b">
+      <view class="so-sheet so-sheet-tall k63-td-tall flex flex-col overflow-hidden k64-safe-b">
         <view class="flex items-center justify-between mb-3 shrink-0">
           <view class="text-sm font-semibold text-[#F4F6FA]">
             时段品 · {{ winTargetRow ? winTargetRow.productName : '' }}
@@ -669,6 +669,11 @@ function goBackSoldout() {
   border-top-right-radius: 22px;
   border-top: 1px solid rgba(255, 255, 255, 0.12);
   padding: 18px 18px 20px;
+}
+.so-sheet-tall {
+  height: 82vh;
+  max-height: calc(100vh - 96px);
+  box-sizing: border-box;
 }
 .so-input-box {
   padding: 9px 12px;

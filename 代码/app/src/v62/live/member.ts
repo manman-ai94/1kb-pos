@@ -98,6 +98,28 @@ export async function redeemVoucherNow(code: string): Promise<{ couponId: number
   }
 }
 
+/** 1.0.13 #10：单事务批量核销多张门店代金券（防弱网半截断与 0 元烧券，严禁计入实收） */
+export async function redeemVoucherBatchNow(codes: string[], confirmOverflow = false): Promise<{ count: number; discount: number } | null> {
+  if (!P.orderId || live.busy) return null
+  const clean = (codes || []).map((x) => String(x || '').trim().toUpperCase()).filter(Boolean)
+  if (!clean.length) { showToast('请选择要抵扣的代金券', true); return null }
+  live.busy = true
+  try {
+    const res = await Api.redeemMemberVoucherBatch(P.orderId, clean, confirmOverflow)
+    await loadPay()
+    await refreshTables().catch(() => {})
+    const offYuan = yuan((res && res.totalActualDiscount) || 0)
+    const cnt = Number((res && res.count) || clean.length)
+    showToast(`已核销 ${cnt} 张代金券，优惠抵扣 ${fmt(offYuan)}（不计入实收）`)
+    return { count: cnt, discount: offYuan }
+  } catch (e) {
+    fail(e)
+    return null
+  } finally {
+    live.busy = false
+  }
+}
+
 /** 1.0.6 结账页撤销已核销的门店代金券 */
 export async function unredeemVoucherNow(couponId: number): Promise<boolean> {
   if (!P.orderId || !couponId || live.busy) return false

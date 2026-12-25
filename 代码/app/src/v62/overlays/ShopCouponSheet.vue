@@ -26,9 +26,22 @@ const productQuery = ref('')
 const productCatId = ref<number>(0)
 const shopCats = computed<any[]>(() => shop.value.cats || [])
 
+function normYmd(raw: any): string {
+  if (!raw) return ''
+  const p2 = (n: number) => String(n).padStart(2, '0')
+  if (Array.isArray(raw) && raw.length >= 3) return `${raw[0]}-${p2(Number(raw[1]))}-${p2(Number(raw[2]))}`
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const d = new Date(raw)
+    if (!Number.isNaN(d.getTime())) return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`
+  }
+  const s = String(raw).trim()
+  const m = s.match(/^(\d{4})[-/,](\d{1,2})[-/,](\d{1,2})/)
+  if (m) return `${m[1]}-${p2(Number(m[2]))}-${p2(Number(m[3]))}`
+  return s.slice(0, 10)
+}
 const validMode = ref<number>(existing.value ? Number(existing.value.validMode || 2) : 2)
-const validStart = ref<string>(existing.value && existing.value.validStart ? String(existing.value.validStart) : '')
-const validEnd = ref<string>(existing.value && existing.value.validEnd ? String(existing.value.validEnd) : '')
+const validStart = ref<string>(existing.value ? normYmd(existing.value.validStart) : '')
+const validEnd = ref<string>(existing.value ? normYmd(existing.value.validEnd) : '')
 function todayYmd() {
   const d = new Date()
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`

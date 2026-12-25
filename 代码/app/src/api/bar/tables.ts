@@ -178,7 +178,16 @@ export const submitVoidRequest = (b: {
   request<{ mode: 'voided' | 'voided_refunded' | 'pending'; requestId: number | null; refundedAmount?: number }>('POST', '/bar/order/void-submit', b)
 export const approveVoidRequest = (requestId: number, approve: boolean, note?: string) =>
   request<boolean>('POST', '/bar/order/void-approve', { requestId, approve, note: note || undefined })
-export const scanVerifyGroupon = (b: { orderId: number; code: string; grouponId?: number; targetItemId?: number; requestId?: string }) =>
+export const scanVerifyGroupon = (b: {
+  orderId: number
+  code: string
+  codes?: string[]
+  grouponId?: number
+  targetItemId?: number
+  itemPicks?: { itemIndex?: number; productId: number; comboPicks: { groupId: number; picks: { itemId: number; qty: number }[] }[] }[]
+  picks?: { line: number; productId: number; quantity: number }[]
+  requestId?: string
+}) =>
   request<{ itemId: number; grouponId: number; grouponName: string; price: number; platform: number; kind?: 'groupon' | 'groupon_offset' | 'member_coupon' }>('POST', '/bar/order/groupon-scan-verify', b)
 export interface ReopenCandidate {
   orderId: number

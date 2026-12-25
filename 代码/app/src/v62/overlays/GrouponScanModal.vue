@@ -8,9 +8,17 @@ defineOptions({ options: { virtualHost: true } })
 import { computed, onMounted, ref } from 'vue'
 import { state as coreState, tmp, fmt, showToast, closeOverlay, activeSubBill } from '../core'
 import { renderTableDetailSheet, scanVerifyGrouponNow } from '../logic/tables'
-import { live, whoNow, memberCouponsByPhone, loadPay, redeemVoucherNow, refreshTables } from '../live'
+import { live, whoNow, memberCouponsByPhone, loadPay, redeemVoucherNow, redeemVoucherBatchNow, refreshTables } from '../live'
 import * as Api from '@/api/bar'
 import { yuan } from '../live/shared'
+import {
+  type MergedCouponGroup,
+  filterCashierCoupons,
+  mergeCoupons,
+  describeGrouponSet,
+  voucherOverflowAmount,
+} from '../logic/couponCombo'
+import CouponRedeemConfirmModal from './CouponRedeemConfirmModal.vue'
 
 const props = defineProps<{
   tid: string
@@ -46,18 +54,39 @@ const coupons = ref<any[]>([])
 const loadingCoupons = ref(false)
 const queriedPhone = ref(false)
 
-// 1.0.10 昨日-25：区分商品券与代金券，并检测本桌是否有未结/后结待结消费
-const productCoupons = computed<any[]>(() => coupons.value.filter((c: any) => Number(c.couponType || 1) !== 2))
-const voucherCoupons = computed<any[]>(() => coupons.value.filter((c: any) => Number(c.couponType || 1) === 2))
+// 1.0.10 昨日-25 & 1.0.13 #5 #6 #9 #10：按券类合并显示 ×N（代金券在前），支持多张确认数量与可选套餐换品选择
+const mergedVoucherGroups = computed<MergedCouponGroup[]>(() =>
+  mergeCoupons(coupons.value.filter((c: any) => Number(c.couponType || 1) === 2), state.menu || []),
+)
+const mergedProductGroups = computed<MergedCouponGroup[]>(() =>
+  mergeCoupons(coupons.value.filter((c: any) => Number(c.couponType || 1) !== 2), state.menu || []),
+)
+const redeemingBusy = ref(false)
+const confirmOpen = ref(false)
+const confirmGroup = ref<MergedCouponGroup | null>(null)
+const confirmSnapOid = ref<number>(0)
+const confirmGrouponSet = ref<any | null>(null)
+const pendingGrouponClean = ref<string>('')
+const pendingGrouponGid = ref<any>(undefined)
+const lastQueriedPhone = ref<string>('')
+let couponSeq = 0
 const currentTableObj = computed<any>(() => (state.tables || []).find((x: any) => x.id === props.tid) || null)
 const currentSubBill = computed<any>(() => activeSubBill(currentTableObj.value))
 const tableUnpaidYuan = computed<number>(() => {
   const sb = currentSubBill.value
   if (!sb) return 0
   if (sb.unpaid != null) return Math.max(0, Number(sb.unpaid) || 0)
-  return (sb.items || []).reduce((s: number, it: any) => s + (it && !it.gifted && !it.voided && !it.paidOnline ? Number(it.price || 0) * Number(it.qty || 1) : 0), 0)
+  // Helium F10：兜底求和剔除团购套餐（团购不可用门店代金券抵扣）并扣除单品折扣
+  return (sb.items || []).reduce((s: number, it: any) => {
+    if (!it || it.gifted || it.voided || it.paidOnline || it.isGroupPkg) return s
+    return s + Math.max(0, Number(it.price || 0) * Number(it.qty || 1) - Number(it._promoOff || 0) / 100 - Number(it._memberPriceOff || 0) / 100)
+  }, 0)
 })
 const currentOrderId = computed<number>(() => Number((currentSubBill.value && currentSubBill.value._orderId) || 0))
+
+function grouponSummaryOf(m: any): string {
+  return describeGrouponSet(m, state.menu || []).summary
+}
 
 const isMemberCouponCode = computed(() => /^1K/i.test(code.value.trim()))
 const canSubmit = computed(() => {
@@ -92,20 +121,23 @@ function fmtExpire(raw: any) {
   return `有效期至 ${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`
 }
 
-async function queryMemberCoupons() {
-  const clean = phone.value.replace(/\D/g, '').trim()
+async function queryMemberCoupons(overridePhone?: string) {
+  const clean = String(overridePhone != null ? overridePhone : phone.value).replace(/\D/g, '').trim()
   if (!/^1\d{10}$/.test(clean)) return showToast('请输入 11 位会员手机号查询系统赠券', true)
   phone.value = clean
+  lastQueriedPhone.value = clean
   queriedPhone.value = true
   // 1.0.10 昨日-25 & Helium P0-1：同店同人同桌同单 5 分钟内内存记忆上次查券手机号（翻台/换桌/切店立即失效，防串单误核销）
   ;(tmp as any)._lastVerifyPhone = { phone: clean, tid: props.tid, orderId: currentOrderId.value, who: whoNow(), ts: Date.now() }
   if (live.on) {
+    const seq = ++couponSeq
     loadingCoupons.value = true
     try {
       const list = await memberCouponsByPhone(clean)
-      coupons.value = (list || []).filter((c: any) => Number(c.status) === 0)
+      if (seq !== couponSeq) return
+      coupons.value = filterCashierCoupons(list || [])
     } finally {
-      loadingCoupons.value = false
+      if (seq === couponSeq) loadingCoupons.value = false
     }
     return
   }
@@ -139,8 +171,13 @@ onMounted(() => {
   }
 })
 
-async function finishVerify(clean: string, gid?: any, targetItemId?: any) {
-  const ok = await scanVerifyGrouponNow(props.tid, clean, gid, targetItemId, !!props.fromCheckout)
+async function finishVerify(
+  clean: string,
+  gid?: any,
+  targetItemId?: any,
+  opts?: { codes?: string[]; itemPicks?: any[]; picks?: { line: number; productId: number; quantity: number }[] },
+) {
+  const ok = await scanVerifyGrouponNow(props.tid, clean, gid, targetItemId, !!props.fromCheckout, false, opts)
   if (ok && props.fromCheckout && live.on) {
     await loadPay().catch(() => {})
     // 0.9.6 P1-4：若从「未结·待核券」按单分账入口进入且抵扣完已无待付单品，自动退出 splitMode 以便直接 ¥0 结清退回
@@ -155,6 +192,21 @@ async function finishVerify(clean: string, gid?: any, targetItemId?: any) {
       }
     }
   }
+  return ok
+}
+
+function openGrouponPickIfNeeded(clean: string, gid?: any): boolean {
+  if (!gid || /^1K/i.test(clean)) return false
+  const hit = grouponSets.value.find((m: any) => String(m._gid || m.id) === String(gid))
+  if (!hit) return false
+  const info = describeGrouponSet(hit, state.menu || [])
+  if (!info.hasOptionalLine) return false
+  pendingGrouponClean.value = clean
+  pendingGrouponGid.value = gid
+  confirmGroup.value = null
+  confirmGrouponSet.value = hit
+  confirmOpen.value = true
+  return true
 }
 
 function promptOffsetIfNeeded(clean: string) {
@@ -175,9 +227,15 @@ function promptOffsetIfNeeded(clean: string) {
     confirmText: '抵扣此项',
     cancelText: '另挂新项',
     success: async (res) => {
+      if (redeemingBusy.value || live.busy) return
       if (res.confirm) {
         const tidVal = live.on ? Number(cand._id) : (cand._id || cand.uid)
-        await finishVerify(clean, cand._gid || undefined, tidVal)
+        redeemingBusy.value = true
+        try {
+          await finishVerify(clean, cand._gid || undefined, tidVal)
+        } finally {
+          redeemingBusy.value = false
+        }
       } else if (res.cancel) {
         const rawId = selectedId.value || String(cand._gid || cand.menuId || '')
         if (grouponSets.value.length > 1 && !rawId) {
@@ -185,7 +243,13 @@ function promptOffsetIfNeeded(clean: string) {
           return
         }
         const gid = live.on && /^\d+$/.test(rawId) ? Number(rawId) : (rawId || undefined)
-        await finishVerify(clean, gid, undefined)
+        if (openGrouponPickIfNeeded(clean, gid)) return
+        redeemingBusy.value = true
+        try {
+          await finishVerify(clean, gid, undefined)
+        } finally {
+          redeemingBusy.value = false
+        }
       }
     },
   })
@@ -235,45 +299,144 @@ function triggerScan() {
   }
 }
 
-async function redeemCouponDirectly(c: any) {
-  if (!c || !c.code) return
-  if (Number(c.couponType || 1) === 2) {
-    if (tableUnpaidYuan.value <= 0) {
-      return showToast('本桌暂无未结/后结消费，需先点单后方可核销代金券', true)
-    }
-    if (!live.on) return showToast('演示模式暂不支持核销代金券')
+async function executeVoucherCodes(codes: string[], confirmOverflow: boolean, snapOid: number) {
+  if (!codes.length || live.busy || redeemingBusy.value) return
+  if (live.on && snapOid > 0 && currentOrderId.value !== snapOid) {
+    showToast('当前桌台订单已变更，请重新核对后再抵扣', true)
+    return
+  }
+  if (!live.on) return showToast('演示模式暂不支持核销代金券')
+  redeemingBusy.value = true
+  try {
     if (props.fromCheckout) {
-      const res = await redeemVoucherNow(String(c.code))
-      if (res) await queryMemberCoupons()
+      const res = codes.length > 1 || confirmOverflow
+        ? await redeemVoucherBatchNow(codes, confirmOverflow)
+        : await redeemVoucherNow(codes[0])
+      if (res) {
+        confirmOpen.value = false
+        confirmGroup.value = null
+        if (/^1\d{10}$/.test(lastQueriedPhone.value)) await queryMemberCoupons(lastQueriedPhone.value)
+      }
       return
     }
     if (!currentOrderId.value) return showToast('未找到本桌订单号', true)
-    if (live.busy) return
     live.busy = true
     try {
-      const res = await Api.redeemMemberVoucher(currentOrderId.value, String(c.code))
+      const res = await Api.redeemMemberVoucherBatch(currentOrderId.value, codes, confirmOverflow)
       await refreshTables().catch(() => {})
-      showToast(`已核销代金券，抵扣 ${fmt(yuan((res && res.actualDiscount) || 0))}（不计入实收）`)
-      await queryMemberCoupons()
+      const cnt = Number((res && res.count) || codes.length)
+      showToast(`已核销 ${cnt} 张代金券，抵扣 ${fmt(yuan((res && res.totalActualDiscount) || 0))}（不计入实收）`)
+      confirmOpen.value = false
+      confirmGroup.value = null
+      if (/^1\d{10}$/.test(lastQueriedPhone.value)) await queryMemberCoupons(lastQueriedPhone.value)
     } catch (e: any) {
       showToast((e && e.message) || '代金券核销失败', true)
     } finally {
       live.busy = false
     }
+  } finally {
+    redeemingBusy.value = false
+  }
+}
+
+async function executeProductCodes(codes: string[], itemPicks: any[] | undefined, snapOid: number) {
+  if (!codes.length || live.busy || redeemingBusy.value) return
+  if (live.on && snapOid > 0 && currentOrderId.value !== snapOid) {
+    showToast('当前桌台订单已变更，请重新核对后再核销', true)
     return
   }
-  code.value = String(c.code)
-  await finishVerify(String(c.code))
+  redeemingBusy.value = true
+  try {
+    code.value = String(codes[0])
+    const ok = await finishVerify(String(codes[0]), undefined, undefined, {
+      codes: codes.length > 1 ? codes : undefined,
+      itemPicks: itemPicks && itemPicks.length ? itemPicks : undefined,
+    })
+    if (ok) {
+      confirmOpen.value = false
+      confirmGroup.value = null
+      if (/^1\d{10}$/.test(lastQueriedPhone.value)) await queryMemberCoupons(lastQueriedPhone.value)
+    }
+  } finally {
+    redeemingBusy.value = false
+  }
+}
+
+async function onTapCouponGroup(g: MergedCouponGroup) {
+  if (!g || !g.first || !g.codes.length || live.busy || redeemingBusy.value) return
+  const snapOid = currentOrderId.value
+  if (g.couponType === 2) {
+    if (tableUnpaidYuan.value <= 0) {
+      return showToast('本桌暂无未结/后结消费，需先点单后方可核销代金券', true)
+    }
+    const over = voucherOverflowAmount(Number(g.first.faceValue || 0), 1, tableUnpaidYuan.value)
+    if (g.count > 1 || over > 0) {
+      confirmSnapOid.value = snapOid
+      confirmGrouponSet.value = null
+      confirmGroup.value = g
+      confirmOpen.value = true
+      return
+    }
+    await executeVoucherCodes([g.codes[0]], false, snapOid)
+    return
+  }
+  if (g.count > 1 || g.hasOptionalCombo) {
+    confirmSnapOid.value = snapOid
+    confirmGrouponSet.value = null
+    confirmGroup.value = g
+    confirmOpen.value = true
+    return
+  }
+  await executeProductCodes([g.codes[0]], undefined, snapOid)
+}
+
+async function onConfirmModalSubmit(payload: {
+  qty: number
+  codes: string[]
+  confirmOverflow: boolean
+  itemPicks?: any[]
+  grouponPicks?: { line: number; productId: number; quantity: number }[]
+}) {
+  if (redeemingBusy.value || live.busy) return
+  if (confirmGrouponSet.value) {
+    const clean = pendingGrouponClean.value
+    const gid = pendingGrouponGid.value
+    redeemingBusy.value = true
+    try {
+      const ok = await finishVerify(clean, gid, undefined, { picks: payload.grouponPicks })
+      if (ok) {
+        confirmOpen.value = false
+        confirmGrouponSet.value = null
+      }
+    } finally {
+      redeemingBusy.value = false
+    }
+    return
+  }
+  const g = confirmGroup.value
+  if (!g) return
+  const snapOid = confirmSnapOid.value
+  if (g.couponType === 2) {
+    await executeVoucherCodes(payload.codes, payload.confirmOverflow, snapOid)
+  } else {
+    await executeProductCodes(payload.codes, payload.itemPicks, snapOid)
+  }
 }
 
 async function confirmVerify() {
+  if (redeemingBusy.value || live.busy) return
   const clean = code.value.trim()
   if (clean.length < 4) return showToast('请输入或扫描 4 位以上券码', true)
   // 分支 1：结账页已勾选团购商品 → 直接抵扣该已点团购商品
   if (lockedTarget.value) {
     if (isMemberCouponCode.value) return showToast('系统赠送商品券不可抵扣第三方团购套餐', true)
     const tidVal = live.on ? Number(lockedTarget.value._id) : (lockedTarget.value._id || lockedTarget.value.uid)
-    await finishVerify(clean, lockedTarget.value._gid || undefined, tidVal)
+    redeemingBusy.value = true
+    try {
+      await finishVerify(clean, lockedTarget.value._gid || undefined, tidVal)
+    } finally {
+      redeemingBusy.value = false
+    }
     return
   }
   // 分支 2：结账页未勾选团购商品，但本桌已有待验券团购商品 → 弹窗询问是否抵扣
@@ -284,9 +447,25 @@ async function confirmVerify() {
   if (!isMemberCouponCode.value && grouponSets.value.length > 1 && !selectedId.value) {
     return showToast('验抖音/美团券请先点选对应团购套餐', true)
   }
+  if (isMemberCouponCode.value) {
+    const hitGroup = mergedProductGroups.value.find((g) => g.codes.some((cd) => cd.toUpperCase() === clean.toUpperCase()))
+    if (hitGroup && hitGroup.hasOptionalCombo) {
+      confirmSnapOid.value = currentOrderId.value
+      confirmGrouponSet.value = null
+      confirmGroup.value = { ...hitGroup, codes: [clean], count: 1 }
+      confirmOpen.value = true
+      return
+    }
+  }
   const rawId = isMemberCouponCode.value ? '' : selectedId.value
   const gid = live.on && /^\d+$/.test(rawId) ? Number(rawId) : (rawId || undefined)
-  await finishVerify(clean, gid, undefined)
+  if (!isMemberCouponCode.value && openGrouponPickIfNeeded(clean, gid)) return
+  redeemingBusy.value = true
+  try {
+    await finishVerify(clean, gid, undefined)
+  } finally {
+    redeemingBusy.value = false
+  }
 }
 </script>
 
@@ -353,38 +532,44 @@ async function confirmVerify() {
               <view class="as-btn btn-dark px-3 py-2 rounded-xl text-[11px] shrink-0" data-qa="coupon-phone-search" @click="queryMemberCoupons()">{{ loadingCoupons ? '查询中' : '查赠券' }}</view>
             </view>
             <view v-if="coupons.length" class="space-y-2">
-              <view v-if="voucherCoupons.length" class="space-y-1.5">
+              <view v-if="mergedVoucherGroups.length" class="space-y-1.5">
                 <view class="px-2.5 py-1.5 rounded-xl text-[10.5px]" :class="tableUnpaidYuan > 0 ? 'bg-[#C4253D]/15 text-[#E5687D]' : 'bg-white/[0.04] text-[#9DA4B8]'" data-qa="voucher-consume-hint">
                   {{ tableUnpaidYuan > 0 ? ('本桌有未结/后结待付消费 ' + fmt(tableUnpaidYuan) + '，可点击下方代金券直接抵扣') : '本桌暂无未结/后结消费，需先点单后方可核销代金券' }}
                 </view>
                 <view
-                  v-for="c in voucherCoupons"
-                  :key="'vc-' + (c.id || c.code)"
+                  v-for="vg in mergedVoucherGroups"
+                  :key="'vc-' + vg.key"
                   class="px-3 py-2 rounded-xl bg-[#101016] border border-white/[0.08] flex items-center justify-between gap-2"
                   data-qa="member-voucher-row"
                 >
                   <view class="min-w-0">
                     <view class="flex items-center gap-1.5">
                       <text class="px-1.5 py-0.5 rounded text-[9px] bg-[#C4253D]/25 text-[#E5687D] shrink-0">代金券</text>
-                      <text class="text-xs font-medium text-[#F3F4F8] truncate">{{ c.productName || '代金券' }} · 抵 {{ fmt(yuan(c.faceValue || 0)) }}</text>
+                      <text class="text-xs font-medium text-[#F3F4F8] truncate">{{ vg.first.productName || '代金券' }} · 抵 {{ fmt(yuan(vg.first.faceValue || 0)) }}</text>
+                      <text v-if="vg.count > 1" class="px-1.5 py-0.5 rounded-full text-[9.5px] font-mono-num bg-white/[0.1] text-[#E5E8F0] shrink-0">×{{ vg.count }}</text>
                     </view>
-                    <view class="text-[10px] text-[#8E93A4] font-mono-num">{{ c.code }} · {{ fmtExpire(c.expireDate || c.expireAt) }}</view>
+                    <view class="text-[10px] text-[#8E93A4] font-mono-num">{{ vg.first.code }}{{ vg.count > 1 ? (' 等 ' + vg.count + ' 张') : '' }} · {{ fmtExpire(vg.first.expireDate || vg.first.expireAt) }}</view>
                   </view>
-                  <view class="as-btn px-3 py-1.5 rounded-full text-[11px] shrink-0" :class="tableUnpaidYuan > 0 ? 'btn-vapor' : 'btn-dark opacity-50'" data-qa="member-voucher-redeem" @click="redeemCouponDirectly(c)">{{ tableUnpaidYuan > 0 ? '抵扣' : '需点单' }}</view>
+                  <view class="as-btn px-3 py-1.5 rounded-full text-[11px] shrink-0" :class="tableUnpaidYuan > 0 ? 'btn-vapor' : 'btn-dark opacity-50'" data-qa="member-voucher-redeem" @click="onTapCouponGroup(vg)">{{ tableUnpaidYuan > 0 ? '抵扣' : '需点单' }}</view>
                 </view>
               </view>
-              <view v-if="productCoupons.length" class="space-y-1.5">
+              <view v-if="mergedProductGroups.length" class="space-y-1.5">
                 <view
-                  v-for="c in productCoupons"
-                  :key="c.id || c.code"
+                  v-for="pg in mergedProductGroups"
+                  :key="'pc-' + pg.key"
                   class="px-3 py-2 rounded-xl bg-[#101016] border border-white/[0.08] flex items-center justify-between gap-2"
                   data-qa="member-coupon-row"
                 >
-                  <view class="min-w-0">
-                    <view class="text-xs font-medium text-[#F3F4F8] truncate">{{ c.productName }}</view>
-                    <view class="text-[10px] text-[#8E93A4] font-mono-num">{{ c.code }} · {{ fmtExpire(c.expireDate || c.expireAt) }}</view>
+                  <view class="min-w-0 flex-1">
+                    <view class="flex items-center gap-1.5">
+                      <text class="text-xs font-medium text-[#F3F4F8] truncate">{{ pg.first.productName }}</text>
+                      <text v-if="pg.count > 1" class="px-1.5 py-0.5 rounded-full text-[9.5px] font-mono-num bg-white/[0.1] text-[#E5E8F0] shrink-0">×{{ pg.count }}</text>
+                      <text v-if="pg.hasOptionalCombo" class="px-1.5 py-0.5 rounded text-[9px] bg-white/[0.08] text-[#CFD6E6] shrink-0">可选换品</text>
+                    </view>
+                    <view v-if="pg.comboSummary" class="text-[10px] text-[#9DA4B8] mt-0.5" style="white-space:normal;word-break:break-all;line-height:1.35;">含：{{ pg.comboSummary }}</view>
+                    <view class="text-[10px] text-[#8E93A4] font-mono-num">{{ pg.first.code }}{{ pg.count > 1 ? (' 等 ' + pg.count + ' 张') : '' }} · {{ fmtExpire(pg.first.expireDate || pg.first.expireAt) }}</view>
                   </view>
-                  <view class="as-btn btn-vapor px-3 py-1.5 rounded-full text-[11px] shrink-0" data-qa="member-coupon-redeem" @click="redeemCouponDirectly(c)">核销</view>
+                  <view class="as-btn btn-vapor px-3 py-1.5 rounded-full text-[11px] shrink-0" data-qa="member-coupon-redeem" @click="onTapCouponGroup(pg)">核销</view>
                 </view>
               </view>
             </view>
@@ -409,7 +594,7 @@ async function confirmVerify() {
                   </view>
                   <text class="font-mono-num text-[#F3F4F8] shrink-0">{{ fmt(m.price) }}</text>
                 </view>
-                <view v-if="m.desc" class="text-[10px] text-[#8E93A4] truncate">{{ m.desc }}</view>
+                <view v-if="grouponSummaryOf(m) || m.desc" class="text-[10px] text-[#8E93A4] mt-0.5" style="white-space:normal;word-break:break-all;line-height:1.35;">含：{{ grouponSummaryOf(m) || m.desc }}</view>
               </view>
             </view>
           </view>
@@ -422,6 +607,16 @@ async function confirmVerify() {
         data-qa="groupon-confirm-btn"
         @click="confirmVerify()"
       >{{ lockedTarget ? '确认验券抵扣该团购商品' : isMemberCouponCode ? '确认核销系统商品券' : '确认验券并挂入本桌' }}</view>
+
+      <CouponRedeemConfirmModal
+        :open="confirmOpen"
+        :group="confirmGroup"
+        :groupon-set="confirmGrouponSet"
+        :table-unpaid="tableUnpaidYuan"
+        :busy="redeemingBusy || live.busy"
+        @close="confirmOpen = false; confirmGroup = null; confirmGrouponSet = null"
+        @confirm="onConfirmModalSubmit"
+      />
     </view>
   </view>
 </template>

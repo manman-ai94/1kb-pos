@@ -489,7 +489,7 @@ onMounted(() => {
       </view>
     </view>
 
-    <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
+    <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:0;min-height:0;">
       <view class="px-4 py-3 space-y-2.5 pb-6">
         <view v-if="liveMode.on && liveMode.ready && !allOrders.length" class="text-xs text-[#6A6E80] text-center py-6">这一班还没有订单记录</view>
         <view v-else-if="!filteredOrders.length" class="text-xs text-[#6A6E80] text-center py-6">当前筛选条件下没有匹配订单</view>
@@ -510,6 +510,7 @@ onMounted(() => {
               <view class="flex items-center flex-wrap gap-1.5">
                 <text v-if="o.isUnpaid" class="ord-tag-unpaid">待收款</text>
                 <text v-else class="text-[11.5px] font-medium" style="color:#DCE1EC;">{{ o.pay }}</text>
+                <text v-if="!o.isUnpaid" class="text-[10.5px] font-mono-num text-[#CFD6E6] underline" data-qa="order-row-no5">单号 {{ o.orderNo5 || String(o._orderId || o.id || '').replace(/\D/g, '').slice(-5).padStart(5, '0') }} ›</text>
                 <text v-if="o.isUnpaid" class="ord-go-pay">去收款 ›</text>
                 <text v-if="o.reversed" class="ord-tag-red">已冲回</text>
                 <text v-else-if="o._refunded > 0" class="ord-tag-red">部分退</text>

@@ -317,6 +317,7 @@ page canvas,
   color: var(--txt2);
 }
 
+/* #ifndef MP-WEIXIN */
 /* 加减号 */
 .stepper {
   display: flex;
@@ -1342,6 +1343,7 @@ page canvas,
   font-weight: 600;
   color: #fff;
 }
+/* #endif */
 
 /* ============ 6.2：照 Gemini 原型的尺寸（小字号、紧凑），盖掉上面老的那一套 ============ */
 .serif {

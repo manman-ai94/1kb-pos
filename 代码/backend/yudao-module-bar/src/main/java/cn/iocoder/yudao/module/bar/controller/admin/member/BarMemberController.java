@@ -108,7 +108,15 @@ public class BarMemberController {
         moduleService.requireMemberReadOrSpend();
         permService.requireCash("看会员卡");
         Map<Long, String> names = new HashMap<>();
-        return success(memberService.txns(cardId).stream().map(t -> {
+        List<BarMemberTxnDO> list = memberService.txns(cardId);
+        // 1.0.13 #4：对缺少 tableNo 的历史消费/退款流水按 orderId 批量反查桌台号，确保交易流水消费记录完整显示桌台号
+        List<Long> missingOids = list.stream()
+                .filter(t -> t.getOrderId() != null && (t.getTableNo() == null || t.getTableNo().isBlank()))
+                .map(BarMemberTxnDO::getOrderId)
+                .distinct()
+                .toList();
+        Map<Long, String> orderTableMap = memberService.tableNosByOrderIds(missingOids);
+        return success(list.stream().map(t -> {
             TxnVO vo = new TxnVO();
             vo.setId(t.getId());
             vo.setType(t.getType());
@@ -124,7 +132,10 @@ public class BarMemberController {
             vo.setWho(t.getOperatorId() == null ? null : names.computeIfAbsent(t.getOperatorId(), staffNameService::getNickname));
             vo.setStaffId(t.getStaffId());
             vo.setStaffName(t.getStaffId() == null ? null : names.computeIfAbsent(t.getStaffId(), staffNameService::getNickname));
-            vo.setTableNo(t.getTableNo());
+            String tbl = (t.getTableNo() != null && !t.getTableNo().isBlank())
+                    ? t.getTableNo()
+                    : (t.getOrderId() != null ? orderTableMap.get(t.getOrderId()) : null);
+            vo.setTableNo(tbl);
             return vo;
         }).toList());
     }
@@ -368,6 +379,15 @@ public class BarMemberController {
             vo.setProductId(c.getProductId());
             vo.setProductName(c.getProductName());
             vo.setQuantity(c.getQuantity());
+            List<BarCouponTemplateService.TemplateItem> parsedItems = BarCouponTemplateService.parseItems(
+                    c.getItemsJson(), c.getProductId(), c.getProductName(), c.getQuantity());
+            vo.setItems(parsedItems.stream().map(bi -> {
+                TemplateItemVO tiv = new TemplateItemVO();
+                tiv.setProductId(bi.productId());
+                tiv.setProductName(bi.productName());
+                tiv.setQuantity(bi.quantity());
+                return tiv;
+            }).toList());
             vo.setStatus(c.getStatus());
             vo.setExpireDate(c.getExpireDate());
             return vo;
@@ -518,6 +538,16 @@ public class BarMemberController {
         // Helium P1-8：渠道由服务端端点权威判定，禁止采信客户端伪造 channel
         return success(cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
                 () -> couponService.redeemVoucherToOrder(r.getOrderId(), r.getCode(), "cashier")));
+    }
+
+    @PostMapping("/coupon-redeem-voucher-batch")
+    @Operation(summary = "1.0.13 #10 单事务原子批量核销多张门店代金券（防弱网半截断与 0 元烧券，严禁计入实收！）")
+    public CommonResult<BarMemberCouponService.VoucherBatchRedeemResult> redeemVoucherBatch(@Valid @RequestBody VoucherRedeemBatchVO r) {
+        moduleService.require(BarModules.MEMBER);
+        permService.requireCash("核销代金券");
+        return success(cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
+                () -> couponService.redeemVoucherBatchToOrder(
+                        r.getOrderId(), r.getCodes(), "cashier", Boolean.TRUE.equals(r.getConfirmOverflow()))));
     }
 
     @PostMapping("/coupon-unredeem-voucher")
@@ -828,7 +858,10 @@ public class BarMemberController {
         private Long productId;
         private String productName;
         private Integer quantity;
+        /** 1.0.13 #5/#6：多品商品券完整商品列表（供前端展示套餐明细与可选套餐换品选择） */
+        private List<TemplateItemVO> items;
         private Integer status;
+        @com.fasterxml.jackson.annotation.JsonFormat(pattern = "yyyy-MM-dd")
         private java.time.LocalDate expireDate;
     }
 
@@ -995,7 +1028,9 @@ public class BarMemberController {
         private Integer itemLimitMode;
         private String itemLimitJson;
         private Integer validMode;
+        @com.fasterxml.jackson.annotation.JsonFormat(pattern = "yyyy-MM-dd")
         private java.time.LocalDate validStart;
+        @com.fasterxml.jackson.annotation.JsonFormat(pattern = "yyyy-MM-dd")
         private java.time.LocalDate validEnd;
         private Integer delayValue;
         private Integer delayUnit;
@@ -1025,7 +1060,9 @@ public class BarMemberController {
         private Integer itemLimitMode;
         private String itemLimitJson;
         private Integer validMode;
+        @com.fasterxml.jackson.annotation.JsonFormat(pattern = "yyyy-MM-dd")
         private java.time.LocalDate validStart;
+        @com.fasterxml.jackson.annotation.JsonFormat(pattern = "yyyy-MM-dd")
         private java.time.LocalDate validEnd;
         private Integer delayValue;
         private Integer delayUnit;
@@ -1057,6 +1094,15 @@ public class BarMemberController {
         @NotNull(message = "请输入券码")
         private String code;
         private String channel;
+    }
+
+    @Data
+    public static class VoucherRedeemBatchVO {
+        @NotNull(message = "请选订单")
+        private Long orderId;
+        @jakarta.validation.constraints.NotEmpty(message = "请至少选择 1 张代金券")
+        private List<String> codes;
+        private Boolean confirmOverflow;
     }
 
     @Data

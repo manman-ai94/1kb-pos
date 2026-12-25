@@ -4,7 +4,9 @@
 // 原型里"改完数据再整页重画"（renderApp）在这里不需要：state 是响应式的，页面自己跟着变。
 import { reactive } from 'vue'
 export { fmt } from './fmt'
+// #ifndef MP-WEIXIN
 import { board63Demo } from './board63.demo'
+// #endif
 
 export const uid = () => 'id_' + Math.random().toString(36).slice(2, 8)
 
@@ -216,7 +218,12 @@ state.copilot = [
 ]
 
 // 6.3 老板看板的演示数据（四档的数、两条对比基线、营销业绩、存酒到期唤醒的名单）：照 6.3 母本原样，放在 board63.demo.ts
+// #ifndef MP-WEIXIN
 Object.assign(state, board63Demo())
+// #endif
+// #ifdef MP-WEIXIN
+Object.assign(state, { v63Range: 'today', v63Baseline: 'prev', v63: { today: {}, week: {}, month: {}, custom: {} }, v63Team: [], lockerRemindedGuests: {} })
+// #endif
 
 // 原型里挂在 window 上的那些临时值（window._specChosen 这类），统一放这里：window._xxx → tmp.xxx
 export const tmp = reactive({})

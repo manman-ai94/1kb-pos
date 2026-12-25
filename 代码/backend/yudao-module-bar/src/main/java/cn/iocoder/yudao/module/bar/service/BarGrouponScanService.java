@@ -52,9 +52,36 @@ public class BarGrouponScanService {
      */
     @Transactional(rollbackFor = Exception.class)
     public ScanResult scanVerify(Long orderId, String rawCode, Long grouponId, Long targetItemId, String requestId) {
+        return scanVerify(orderId, rawCode, grouponId, targetItemId, requestId, null, null, null);
+    }
+
+    /**
+     * 1.0.13 #5/#6/#10：支持多张同款系统商品券单事务批量核销（codes）、系统商品券内含可选套餐换品选择（itemPicks），
+     * 以及第三方团购套餐任选组换品选择（picks）。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public ScanResult scanVerify(Long orderId, String rawCode, Long grouponId, Long targetItemId, String requestId,
+                                 List<String> extraCodes,
+                                 List<BarMemberCouponService.ItemComboPickReq> itemPicks,
+                                 List<BarOrderService.Pick> clientPicks) {
         String code = rawCode == null ? "" : rawCode.trim();
+        List<String> batchCodes = new ArrayList<>();
+        if (extraCodes != null) {
+            for (String ec : extraCodes) {
+                String c = ec == null ? "" : ec.trim();
+                if (c.length() >= 4 && !batchCodes.contains(c)) {
+                    batchCodes.add(c);
+                }
+            }
+        }
+        if (code.isEmpty() && !batchCodes.isEmpty()) {
+            code = batchCodes.get(0);
+        }
         if (code.length() < 4 || code.length() > 32) {
             throw exception(GROUPON_SCAN_CODE_INVALID);
+        }
+        if (!batchCodes.contains(code)) {
+            batchCodes.add(0, code);
         }
         // 0.9.6 #16 指定抵扣本单已点待核销团购商品行
         if (targetItemId != null) {
@@ -75,10 +102,12 @@ public class BarGrouponScanService {
             return new ScanResult(targetItem.getId(), targetItem.getGrouponId(),
                     targetItem.getProductName(), targetItem.getUnitPrice(), targetItem.getGrouponPlatform(), "groupon_offset");
         }
-        // 0.9.2 #4 统一验券入口：1K 开头系统商品券码或命中本店系统商品券时严格走系统赠券通道（严禁输错 1K 券码回落记成虚假团购营收）
+        // 0.9.2 #4 & 1.0.13 #6/#10 统一验券入口：1K 开头系统商品券码或命中本店系统商品券时严格走系统赠券通道（支持批量 + 可选套餐换品）
         if (code.toUpperCase().startsWith("1K") || memberCouponService.existsByCode(code)) {
-            BarMemberCouponService.RedeemResult rr = memberCouponService.redeemToOrder(orderId, code, requestId);
-            return new ScanResult(rr.itemId(), rr.couponId(), rr.productName(), 0, 3, "member_coupon");
+            BarMemberCouponService.BatchRedeemResult br = memberCouponService.redeemBatchToOrder(orderId, batchCodes, requestId, itemPicks);
+            BarMemberCouponService.RedeemResult first = br.items().get(0);
+            String label = br.count() > 1 ? (first.productName() + " ×" + br.count() + "张") : first.productName();
+            return new ScanResult(first.itemId(), first.couponId(), label, 0, 3, "member_coupon");
         }
         List<BarGrouponDO> sets = grouponService.getList().stream()
                 .filter(g -> Integer.valueOf(BarGrouponDO.TYPE_SET).equals(g.getType()) && Boolean.TRUE.equals(g.getEnabled()))
@@ -96,20 +125,24 @@ public class BarGrouponScanService {
             throw exception(GROUPON_SCAN_NO_SET);
         }
 
-        // 构造套餐下单项（任选组默认挑该组第一款）
+        // 构造套餐下单项：优先采用前端传入的任选换品 picks，未传时兜底挑该组第一款
         BarOrderService.PlaceItem pi = new BarOrderService.PlaceItem();
         pi.setGrouponId(target.getId());
         pi.setQuantity(1);
         List<BarOrderService.Pick> picks = new ArrayList<>();
-        List<BarGrouponDO.Line> lines = target.getContents() == null ? List.of() : target.getContents();
-        for (int i = 0; i < lines.size(); i++) {
-            BarGrouponDO.Line line = lines.get(i);
-            if (line.getProductIds() != null && line.getProductIds().size() > 1) {
-                BarOrderService.Pick pk = new BarOrderService.Pick();
-                pk.setLine(i);
-                pk.setProductId(line.getProductIds().get(0));
-                pk.setQuantity(line.getQty() == null || line.getQty() <= 0 ? 1 : line.getQty());
-                picks.add(pk);
+        if (clientPicks != null && !clientPicks.isEmpty()) {
+            picks.addAll(clientPicks);
+        } else {
+            List<BarGrouponDO.Line> lines = target.getContents() == null ? List.of() : target.getContents();
+            for (int i = 0; i < lines.size(); i++) {
+                BarGrouponDO.Line line = lines.get(i);
+                if (line.getProductIds() != null && line.getProductIds().size() > 1) {
+                    BarOrderService.Pick pk = new BarOrderService.Pick();
+                    pk.setLine(i);
+                    pk.setProductId(line.getProductIds().get(0));
+                    pk.setQuantity(line.getQty() == null || line.getQty() <= 0 ? 1 : line.getQty());
+                    picks.add(pk);
+                }
             }
         }
         if (!picks.isEmpty()) {

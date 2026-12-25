@@ -194,8 +194,16 @@ export interface RedeemedVoucher {
   faceValue: number
   actualDiscount: number
 }
+export interface RedeemedVoucherBatch {
+  count: number
+  totalFaceValue: number
+  totalActualDiscount: number
+  items: RedeemedVoucher[]
+}
 export const redeemMemberVoucher = (orderId: number, code: string) =>
   request<RedeemedVoucher>('POST', '/bar/member/coupon-redeem-voucher', { orderId, code })
+export const redeemMemberVoucherBatch = (orderId: number, codes: string[], confirmOverflow = false) =>
+  request<RedeemedVoucherBatch>('POST', '/bar/member/coupon-redeem-voucher-batch', { orderId, codes, confirmOverflow })
 export const unredeemMemberVoucher = (orderId: number, couponId: number) =>
   request<boolean>('POST', '/bar/member/coupon-unredeem-voucher', { orderId, couponId })
 

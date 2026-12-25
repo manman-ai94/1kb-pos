@@ -13,8 +13,8 @@
     { "path": "pages/live62/index", "style": { "navigationStyle": "custom" } },
     // #endif
 		{ "path": "pages/password/index", "style": { "navigationStyle": "custom" } },
-		{ "path": "pages/mine/index", "style": { "navigationStyle": "custom" } },
     // #ifndef MP-WEIXIN
+		{ "path": "pages/mine/index", "style": { "navigationStyle": "custom" } },
 		{ "path": "pages/order/index", "style": { "navigationStyle": "custom" } },
 		{ "path": "pages/pay/index", "style": { "navigationStyle": "custom" } },
 		{ "path": "pages/orders/index", "style": { "navigationStyle": "custom" } },
@@ -33,9 +33,16 @@
     // #ifndef MP-WEIXIN
     { "path": "pages/live62/index", "style": { "navigationStyle": "custom" } },
     // #endif
-    { "path": "pages/guest/index", "style": { "navigationStyle": "custom" } },
-    { "path": "pages/agent/index", "style": { "navigationStyle": "custom" } },
-    { "path": "pages/onboarding/index", "style": { "navigationStyle": "custom" } }
+    { "path": "pages/guest/index", "style": { "navigationStyle": "custom" } }
+	],
+	"subPackages": [
+		{
+			"root": "sub-extra",
+			"pages": [
+				{ "path": "agent/index", "style": { "navigationStyle": "custom" } },
+				{ "path": "onboarding/index", "style": { "navigationStyle": "custom" } }
+			]
+		}
 	],
 	"globalStyle": {
 		"navigationStyle": "custom",

@@ -555,6 +555,7 @@ function upgradeModeText(m: number) {
                 <view class="flex items-center justify-between gap-2">
                   <view class="flex items-center gap-1.5 min-w-0">
                     <text class="px-2 py-0.5 rounded-full text-[9.5px] bg-white/[0.1] text-[#E5E8F0] shrink-0">{{ txnTypeText(tx.type) }}</text>
+                    <text v-if="tx.tableNo" class="px-1.5 py-0.5 rounded text-[9.5px] font-mono-num bg-[#C4253D]/20 text-[#E5687D] shrink-0" data-qa="member-txn-table">{{ tx.tableNo }}桌</text>
                     <text class="text-[10px] font-mono-num text-[#7D8498] truncate">{{ fmtTxnTime(tx.operatedAt) }}</text>
                   </view>
                   <text class="font-mono-num text-xs font-semibold shrink-0" :class="(tx.type === 2 || tx.type === 4 || (tx.type === 5 && (tx.pointsDelta || 0) < 0)) ? 'text-[#E5687D]' : 'text-[#F4F6FA]'">{{ txnDeltaText(tx) }}</text>
@@ -568,15 +569,16 @@ function upgradeModeText(m: number) {
         <!-- 默认单屏紧凑操作面板：充值 -> 消费扣减 -> 调整积分 -> 资料与等级（不用滑动即可看完） -->
         <scroll-view v-else scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar k63-op-body-scroll" style="height:0;min-height:0;">
           <view class="space-y-2 pb-2">
-            <!-- 1. 会员充值 -->
-            <view class="p-2.5 rounded-2xl bg-white/[0.03] border border-white/[0.08] space-y-1.5" data-qa="member-card-topup-section">
+            <!-- 1. 会员充值（1.0.13 #4：现金/微信/支付宝独立一行放大加醒目） -->
+            <view class="p-2.5 rounded-2xl bg-white/[0.03] border border-white/[0.08] space-y-2" data-qa="member-card-topup-section">
               <view class="flex items-center justify-between gap-2">
                 <text class="text-[11px] font-medium text-[#E5E8F0]">会员充值</text>
-                <view class="flex items-center gap-1">
-                  <view class="as-btn px-2 py-0.5 rounded-lg text-[10px]" :class="topupMethod === 3 ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" @click="topupMethod = 3">现金</view>
-                  <view class="as-btn px-2 py-0.5 rounded-lg text-[10px]" :class="topupMethod === 1 ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" @click="topupMethod = 1">微信</view>
-                  <view class="as-btn px-2 py-0.5 rounded-lg text-[10px]" :class="topupMethod === 2 ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" @click="topupMethod = 2">支付宝</view>
-                </view>
+                <text class="text-[10px] text-[#8E95A8]">选择收款方式后充值</text>
+              </view>
+              <view class="grid grid-cols-3 gap-2" data-qa="member-topup-methods">
+                <view class="as-btn py-2 rounded-xl text-xs text-center font-semibold" :class="topupMethod === 3 ? 'btn-silver' : 'btn-dark text-[#CFD6E6]'" data-qa="member-topup-m-cash" @click="topupMethod = 3">现金</view>
+                <view class="as-btn py-2 rounded-xl text-xs text-center font-semibold" :class="topupMethod === 1 ? 'btn-silver' : 'btn-dark text-[#CFD6E6]'" data-qa="member-topup-m-wx" @click="topupMethod = 1">微信</view>
+                <view class="as-btn py-2 rounded-xl text-xs text-center font-semibold" :class="topupMethod === 2 ? 'btn-silver' : 'btn-dark text-[#CFD6E6]'" data-qa="member-topup-m-ali" @click="topupMethod = 2">支付宝</view>
               </view>
               <view class="flex items-center gap-1.5">
                 <input type="digit" :value="topupPrincipal" placeholder="本金(元)" placeholder-style="color:#6A6E80" class="flex-1 px-2.5 py-1.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" data-qa="member-topup-principal-inp" @input="topupPrincipal = val($event)" />

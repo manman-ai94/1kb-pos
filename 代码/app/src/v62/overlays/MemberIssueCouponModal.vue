@@ -84,6 +84,26 @@ function stepQty(tpl: any, delta: number) {
   qtyMap.value = copy
 }
 
+// 1.0.13 #13：发券与批量发券支持直接点击数字输入框修改张数
+function setQtyDirect(tpl: any, raw: string) {
+  const id = Number(tpl.id)
+  const digits = String(raw || '').replace(/\D/g, '')
+  const want = digits ? parseInt(digits, 10) : 0
+  const cur = Number(qtyMap.value[id] || 0)
+  const otherSum = totalSelectedCount.value - cur
+  const rem = remainStock(tpl)
+  const cap = Math.max(0, Math.min(rem, 50 - otherSum))
+  let next = Math.max(0, want)
+  if (next > cap) {
+    showToast(rem < 50 - otherSum ? `该券仅剩库存 ${rem} 张` : '单次发券最多 50 张', true)
+    next = cap
+  }
+  const copy = { ...qtyMap.value }
+  if (next === 0) delete copy[id]
+  else copy[id] = next
+  qtyMap.value = copy
+}
+
 async function loadMembers(q?: string) {
   if (!live.on) return
   try {
@@ -259,7 +279,15 @@ async function confirmIssue() {
 
                 <view class="flex items-center justify-between pt-2 border-t border-white/[0.07]">
                   <view class="as-btn-c w-7 h-7 rounded-full btn-dark text-sm text-center" @click="stepQty(t, -1)">−</view>
-                  <text class="font-mono-num text-sm font-semibold" :class="(qtyMap[t.id] || 0) > 0 ? 'text-[#F4F6FA]' : 'text-[#6A6E80]'">{{ qtyMap[t.id] || 0 }}</text>
+                  <input
+                    type="number"
+                    :value="String(qtyMap[t.id] || 0)"
+                    class="font-mono-num text-sm font-semibold text-center rounded-lg bg-white/[0.06] border border-white/[0.1]"
+                    :class="(qtyMap[t.id] || 0) > 0 ? 'text-[#F4F6FA]' : 'text-[#8E95A8]'"
+                    style="width:46px;height:28px;"
+                    :data-qa="'issue-qty-inp-' + t.id"
+                    @input="setQtyDirect(t, val($event))"
+                  />
                   <view class="as-btn-c w-7 h-7 rounded-full text-sm text-center" :class="(qtyMap[t.id] || 0) > 0 ? 'btn-vapor' : 'btn-silver'" @click="stepQty(t, 1)">+</view>
                 </view>
               </view>

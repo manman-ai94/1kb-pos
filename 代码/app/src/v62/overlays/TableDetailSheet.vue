@@ -18,9 +18,10 @@ import {
 import { buildStaffChoices, filterStaffChoices, type StaffChoice } from '../logic/staffSearch'
 import { quickBottleCheckInFromTable, openLockerCardModal } from '../logic/lockers'
 import { openMemberSheet } from '../logic/member63'
+import { openOrderDetailModal } from '../logic/orders'
 import { startOrdering } from '../logic/ordering'
 import { startCheckout } from '../logic/checkout'
-import { live as liveOn, live, openCustomerNote, loadQrDue, cancelSwapDiffItem, reviewApprovalCenter, loadOrderDetailExtra, refreshTables } from '../live'
+import { live as liveOn, live, openCustomerNote, loadQrDue, cancelSwapDiffItem, reviewApprovalCenter, loadOrderDetailExtra, refreshTables, refreshOrders } from '../live'
 import { checkPrepayCancel, waiveMinSpend } from '@/api/bar'
 import { me } from '@/utils/session'
 import { openStaffQrPaySheet, openPendingCashSheet, canCash } from '../logic/tables63'
@@ -191,6 +192,9 @@ watch(() => [t.value && t.value.id, state.activeSubBillIdx], () => {
   checkedTopupIds.value = []
   undoTopupConfirm.value = false
   inlineRefundConfirm.value = null
+  printModalOpen.value = false
+  paidBatchDetail.value = null
+  topupDetailCard.value = null
   batchCommOverride.value = {}
   editingCommBatch.value = ''
 })
@@ -249,10 +253,45 @@ interface BatchCard {
   unpaidAmt?: number
   paidMethodSummary?: string
   isOrangeUnpaid?: boolean
+  isGiftBatch?: boolean
   total: number
   commStaff: string
+  orderedBy: string
   mergedFrom: string
   items: any[]
+}
+
+// 1.0.13 #5：套餐/团购内含子项明细摘要（兼容 _setChildren / setChildren / _comboSnapshot）
+function comboDetailText(it: any): string {
+  if (!it) return ''
+  const children = Array.isArray(it._setChildren) ? it._setChildren : (Array.isArray(it.setChildren) ? it.setChildren : [])
+  if (children.length) {
+    return children
+      .filter((c: any) => c && c.name)
+      .map((c: any) => {
+        const sk = c.specText && c.specText !== '份' ? `(${c.specText})` : ''
+        return `${c.name}${sk}×${c.qty || 1}`
+      })
+      .join(' · ')
+  }
+  const snap = String(it._comboSnapshot || '').trim()
+  if (snap && snap.startsWith('[')) {
+    try {
+      const arr = JSON.parse(snap)
+      if (Array.isArray(arr) && arr.length) {
+        return arr
+          .map((x: any) => {
+            const nm = String(x.productName || x.name || '').trim()
+            if (!nm) return ''
+            const sk = x.skuName && x.skuName !== '份' ? `(${x.skuName})` : ''
+            return `${nm}${sk}×${x.qty || x.quantity || 1}`
+          })
+          .filter(Boolean)
+          .join(' · ')
+      }
+    } catch (e) {}
+  }
+  return ''
 }
 
 function itemPaidBadge(it: any): string {
@@ -390,6 +429,7 @@ const consumeBatches = computed<BatchCard[]>(() => {
         payLabel: '后结',
         total: 0,
         commStaff: batchCommOverride.value[commKey(bKey)] || staffDef,
+        orderedBy: String(it._batchOrderedBy || '').trim() || staffDef,
         mergedFrom: String(it._mergedFrom || ''),
         items: [],
       }
@@ -541,8 +581,10 @@ const giftBatches = computed<BatchCard[]>(() => {
         payTxtCls: '',
         payDotCls: 'k63-td-ch-cash',
         payLabel: it.openGift ? '开台例送' : '赠送免单',
+        isGiftBatch: true,
         total: 0,
         commStaff: batchCommOverride.value[commKey(bKey)] || staffDef,
+        orderedBy: String(it._batchOrderedBy || '').trim() || staffDef,
         mergedFrom: String(it._mergedFrom || ''),
         items: [],
       }
@@ -1088,9 +1130,10 @@ function onTapMinSpend() {
   })
 }
 
-// 1.0.11 #5（4A）：在低消左边加入「打印票据」按钮，支持勾选指定批次订单或选择打印总单（热敏小票预览 + 复制 + 云打印占位）
+// 1.0.11 #5（4A）& 1.0.13 #8：在低消左边加入「打印票据」按钮，支持总单 / 勾选订单、打印出品单、收款方式与下单服务员/营销分开展示
 const printModalOpen = ref(false)
 const printAllMode = ref(true)
+const printTicketMode = ref<0 | 1>(0) // 0=消费小票 1=出品单
 const printPickedBatchIds = ref<string[]>([])
 
 const printableBatches = computed<BatchCard[]>(() => {
@@ -1099,11 +1142,24 @@ const printableBatches = computed<BatchCard[]>(() => {
   )
 })
 
-function openPrintReceiptModal() {
+function openPrintReceiptModal(onlyBatchId?: string) {
   if (!t.value || !sb.value) return
-  printAllMode.value = true
-  printPickedBatchIds.value = printableBatches.value.map((b) => b.id)
+  printTicketMode.value = 0
+  if (onlyBatchId) {
+    printAllMode.value = false
+    printPickedBatchIds.value = [onlyBatchId]
+  } else {
+    printAllMode.value = true
+    printPickedBatchIds.value = printableBatches.value.map((b) => b.id)
+  }
   printModalOpen.value = true
+}
+
+function printPaidBatchNow() {
+  if (!paidBatchDetail.value) return
+  const bid = paidBatchDetail.value.id
+  paidBatchDetail.value = null
+  openPrintReceiptModal(bid)
 }
 
 function togglePrintBatch(bid: string) {
@@ -1113,20 +1169,31 @@ function togglePrintBatch(bid: string) {
   else printPickedBatchIds.value.push(bid)
 }
 
-const receiptPreviewText = computed<string>(() => {
-  if (!t.value || !sb.value) return ''
-  const batches = printAllMode.value
+function batchPayMethodText(b: BatchCard): string {
+  if (b.payState === 'paid') return b.payLabel || b.paidMethodSummary || '已付'
+  if ((b.paidAmt || 0) > 0 && b.paidMethodSummary) return `部分已付(${b.paidMethodSummary}) / 未结`
+  return b.payLabel || '未结'
+}
+
+const selectedPrintBatches = computed<BatchCard[]>(() => {
+  return printAllMode.value
     ? printableBatches.value
     : printableBatches.value.filter((b) => printPickedBatchIds.value.includes(b.id))
+})
+
+const receiptPreviewText = computed<string>(() => {
+  if (!t.value || !sb.value) return ''
+  const batches = selectedPrintBatches.value
   const now = new Date()
   const p = (n: number) => String(n).padStart(2, '0')
   const timeStr = `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())} ${p(now.getHours())}:${p(now.getMinutes())}`
   const shopTitle = (liveOn.on && me.shopName) ? me.shopName : '1Kb 酒吧收银'
+  const mktName = String(t.value._marketingName || t.value.staff || '自来客')
   const lines: string[] = [
     `====== ${shopTitle} ======`,
     printAllMode.value ? '【桌台消费总单】' : `【分单票据 · 共 ${batches.length} 单】`,
     `桌台：${t.value.id}${t.value.subBills && t.value.subBills.length > 1 ? ' (' + sb.value.label + ')' : ''}`,
-    `服务员/营销：${t.value.staff || '自来客'}`,
+    `营销：${mktName}`,
     `打印时间：${timeStr}`,
     '------------------------------',
   ]
@@ -1134,6 +1201,8 @@ const receiptPreviewText = computed<string>(() => {
   let itemCnt = 0
   batches.forEach((b) => {
     lines.push(`#订单 ${b.orderNo5} (${b.time || '本场'})`)
+    lines.push(`  收款方式：${batchPayMethodText(b)}`)
+    lines.push(`  下单服务员：${b.orderedBy || '—'}  |  营销：${b.commStaff || mktName}`)
     b.items.forEach((it: any) => {
       if (it.voided) return
       const qty = Math.max(1, Number(it.qty) || 1)
@@ -1142,6 +1211,8 @@ const receiptPreviewText = computed<string>(() => {
       itemCnt += qty
       const tag = it.gifted ? '[赠]' : (it.isGroupPkg ? '[团]' : '')
       lines.push(`  ${tag}${it.name} x${qty}  ${fmt(amt)}`)
+      const cd = comboDetailText(it)
+      if (cd) lines.push(`    含：${cd}`)
     })
   })
   if (itemCnt === 0) {
@@ -1160,17 +1231,118 @@ const receiptPreviewText = computed<string>(() => {
   return lines.join('\n')
 })
 
+const kitchenPreviewText = computed<string>(() => {
+  if (!t.value || !sb.value) return ''
+  const batches = selectedPrintBatches.value
+  const now = new Date()
+  const p = (n: number) => String(n).padStart(2, '0')
+  const timeStr = `${p(now.getMonth() + 1)}-${p(now.getDate())} ${p(now.getHours())}:${p(now.getMinutes())}`
+  const mktName = String(t.value._marketingName || t.value.staff || '自来客')
+  const lines: string[] = [
+    '====== 【吧台/厨房出品单】 ======',
+    `桌台：${t.value.id}${t.value.subBills && t.value.subBills.length > 1 ? ' (' + sb.value.label + ')' : ''}`,
+    `营销：${mktName}`,
+    `出品时间：${timeStr}`,
+    '------------------------------',
+  ]
+  let itemCnt = 0
+  batches.forEach((b) => {
+    lines.push(`#订单 ${b.orderNo5} (${b.time || '本场'}) · 下单：${b.orderedBy || '—'}`)
+    b.items.forEach((it: any) => {
+      if (it.voided) return
+      const qty = Math.max(1, Number(it.qty) || 1)
+      itemCnt += qty
+      const tag = it.gifted ? '[赠]' : (it.isGroupPkg ? '[团]' : '')
+      const spec = it._specText ? ` (${it._specText})` : ''
+      lines.push(`  ${tag}${it.name}${spec}  ×${qty}`)
+      if (it.recipeText) lines.push(`    做法：${it.recipeText}`)
+      const cd = comboDetailText(it)
+      if (cd) lines.push(`    套餐明细：${cd}`)
+    })
+  })
+  if (itemCnt === 0) {
+    lines.push('  （请先勾选需要打印出品单的订单）')
+  }
+  lines.push('------------------------------')
+  lines.push(`合计出品：${itemCnt} 件`)
+  lines.push('==============================')
+  return lines.join('\n')
+})
+
+const activePrintPreview = computed<string>(() =>
+  printTicketMode.value === 1 ? kitchenPreviewText.value : receiptPreviewText.value,
+)
+
 function copyReceiptPreview() {
-  const txt = receiptPreviewText.value
+  const txt = activePrintPreview.value
   if (!txt) return
   uni.setClipboardData({
     data: txt,
-    success: () => showToast('小票内容已复制'),
+    success: () => showToast(printTicketMode.value === 1 ? '出品单内容已复制' : '小票内容已复制'),
   })
 }
 
-function triggerCloudPrint() {
-  showToast('云打印机直连待绑定设备，当前已支持复制小票内容', true)
+function triggerCloudPrint(ticketMode?: 0 | 1) {
+  if (ticketMode != null) printTicketMode.value = ticketMode
+  if (!selectedPrintBatches.value.length) {
+    showToast('请先勾选需要打印的订单', true)
+    return
+  }
+  const label = printTicketMode.value === 1 ? '出品单' : '小票'
+  showToast(`已切换${label}预览 · 云打印机直连待绑定设备，可直接复制内容`, true)
+}
+
+// 1.0.13 #11（3A）：点击已结清订单号进结账详情；在座已付批次弹只读本批结账详情（绝不放再付/反结账/整单退款）
+const paidBatchDetail = ref<BatchCard | null>(null)
+const topupDetailCard = ref<any>(null)
+const openingOrderDetail = ref(false)
+
+async function openSettledOrderDetailById(rawOrderId?: any) {
+  if (openingOrderDetail.value) return true
+  const rawStr = String(rawOrderId || '').trim()
+  const targetOidNum = Number(String(rawStr).replace(/\D/g, '')) || 0
+  let hit = (state.orders || []).find((x: any) =>
+    (rawStr && x.id === rawStr) || (targetOidNum > 0 && Number(x._orderId) === targetOidNum),
+  )
+  if (!hit && liveOn.on && targetOidNum > 0) {
+    openingOrderDetail.value = true
+    try {
+      await refreshOrders().catch(() => {})
+    } finally {
+      openingOrderDetail.value = false
+    }
+    if (!t.value || !sb.value) return true
+    hit = (state.orders || []).find((x: any) => Number(x._orderId) === targetOidNum)
+  }
+  if (hit) {
+    openOrderDetailModal(hit.id)
+    return true
+  }
+  return false
+}
+
+async function onTapTurnOrderNo() {
+  if (!activeTurnBill.value) return
+  const ok = await openSettledOrderDetailById(activeTurnBill.value.rawOrderId)
+  if (!ok) showToast('历史订单详情请前往「今日订单」页查看', true)
+}
+
+async function onTapBatchOrderNo(c: BatchCard) {
+  if (!c) return
+  const allVoided = c.items.length > 0 && c.items.every((i: any) => i.voided)
+  if (allVoided) return
+  if (sb.value && sb.value._settled && sb.value._orderId) {
+    const ok = await openSettledOrderDetailById(sb.value._orderId)
+    if (ok) return
+  }
+  if (c.payState === 'paid') {
+    paidBatchDetail.value = c
+  }
+}
+
+function onTapTopupOrderNo(tp: any) {
+  if (!tp) return
+  topupDetailCard.value = tp
 }
 
 const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffList || [])])
@@ -1267,7 +1439,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
               <text>{{ activeExtraTurnIdx >= 0 ? '翻台#' + (turnedBills.length - 4 - activeExtraTurnIdx) : '更多(' + extraTurnedBills.length + ')' }} {{ turnMoreOpen ? '▴' : '▾' }}</text>
             </view>
           </view>
-          <view class="flex items-center gap-1.5 shrink-0">
+          <view v-if="!activeTurnBill" class="flex items-center gap-1.5 shrink-0">
             <text class="px-2 py-0.5 rounded-full btn-dark text-[10px] text-[#CFD6E6] shrink-0" data-qa="td-print-receipt" @click="openPrintReceiptModal()">打印票据</text>
             <text class="k63-td-meta font-mono-num truncate" data-qa="td-min-waive" @click="onTapMinSpend()">{{ t.vipHint ? t.vipHint.split(' · ')[0] + ' · ' : '' }}{{ t.minSpend > 0 ? (sb._minWaived ? '已免低消' : (minGap > 0 ? '低消差' + fmt(minGap) + ' · 免' : '取消低消')) : '无低消' }}</text>
           </view>
@@ -1333,7 +1505,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                   <view class="k63-td-bar k63-td-bar-silver"></view>
                   <view class="k63-td-bhead">
                     <text class="k63-td-btime font-mono-num">{{ tb.time || activeTurnBill.time }}{{ tb.batchNo ? ' · 第' + tb.batchNo + '轮' : '' }}</text>
-                    <text class="k63-td-bono font-mono-num">单号 {{ tb.orderNo5 || activeTurnBill.orderNo5 }}</text>
+                    <text class="k63-td-bono font-mono-num underline text-[#CFD6E6]" data-qa="td-turn-ono-tap" @click.stop="onTapTurnOrderNo()">单号 {{ tb.orderNo5 || activeTurnBill.orderNo5 }} ›</text>
                   </view>
                   <view class="k63-td-bbody">
                     <view v-for="(ln, li) in tb.items" :key="li" class="k63-td-bitem" :class="ln.voided ? 'opacity-50' : ''">
@@ -1345,6 +1517,9 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                         </view>
                         <text class="k63-td-bunit font-mono-num" :class="ln.voided ? 'k63-bname-void' : ''">×{{ ln.qty || 1 }}</text>
                         <text class="k63-td-bprice font-mono-num" :class="ln.gifted || ln.voided ? 'k63-td-bprice-zero' : ''">{{ ln.gifted ? '¥0.00' : fmtMoney2(ln.amount != null ? ln.amount : (Number(ln.price) || 0) * (Number(ln.qty) || 1)) }}</text>
+                      </view>
+                      <view v-if="comboDetailText(ln)" class="text-[10px] text-[#9DA4B8] mt-0.5" style="padding-left:4px;white-space:normal;word-break:break-all;line-height:1.4;" data-qa="td-turn-item-combo">
+                        含：{{ comboDetailText(ln) }}
                       </view>
                       <view v-if="ln.isGroupPkg && ln.couponCodes && ln.couponCodes.length" class="text-[10px] text-[#9DA4B8] font-mono-num mt-0.5" style="padding-left:4px;" data-qa="td-turn-item-coupons">
                         已核销{{ ln.couponCount ? ' ' + ln.couponCount + '/' + (ln.qty || 1) : '' }} · 券码 {{ ln.couponCodes.join(' / ') }}
@@ -1363,7 +1538,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                 <view class="k63-td-bar k63-td-bar-silver"></view>
                 <view class="k63-td-bhead">
                   <text class="k63-td-btime font-mono-num">{{ activeTurnBill.time }}</text>
-                  <text class="k63-td-bono font-mono-num">单号 {{ activeTurnBill.orderNo5 }}</text>
+                  <text class="k63-td-bono font-mono-num underline text-[#CFD6E6]" data-qa="td-turn-ono-tap2" @click.stop="onTapTurnOrderNo()">单号 {{ activeTurnBill.orderNo5 }} ›</text>
                 </view>
                 <view class="k63-td-bbody">
                   <view v-for="(ln, li) in activeTurnBill.lines" :key="li" class="k63-td-bitem">
@@ -1439,6 +1614,9 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                         <text class="k63-td-bunit font-mono-num" :class="gf.voided ? 'k63-bname-void' : ''">×{{ gf.qty || 1 }}</text>
                         <text class="k63-td-bprice k63-td-bprice-zero font-mono-num" :class="gf.voided ? 'k63-bname-void' : ''">{{ gf.amount != null ? '原价 ' + fmt(gf.amount) : '¥0.00' }}</text>
                       </view>
+                      <view v-if="comboDetailText(gf)" class="text-[10px] text-[#9DA4B8] mt-0.5" style="padding-left:4px;white-space:normal;word-break:break-all;line-height:1.4;">
+                        含：{{ comboDetailText(gf) }}
+                      </view>
                     </view>
                   </view>
                   <view class="k63-td-bfoot">
@@ -1467,7 +1645,13 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                     <text v-if="c.isPrepayPending" class="px-2 py-0.5 rounded-full text-[10px] font-medium" style="background:rgba(245,168,85,0.14);color:#F5A855;border:0.5px solid rgba(245,168,85,0.4);" data-qa="td-batch-cancel" @click.stop="onCancelPrepayBatch(c)">取消订单</text>
                     <text v-if="c.canTransfer" class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/[0.08] text-[#E5E8F0] border border-white/[0.14]" data-qa="td-batch-transfer" @click.stop="onTransferBatch(c)">转单</text>
                     <text v-if="c.mergedFrom" class="k63-d1-stamp" data-qa="td-merged-badge">并</text>
-                    <text class="k63-td-bono font-mono-num">单号 {{ c.orderNo5 }}</text>
+                    <text
+                      v-if="c.payState === 'paid' && c.payLabel !== '已退品'"
+                      class="k63-td-bono font-mono-num underline text-[#CFD6E6]"
+                      data-qa="td-paid-ono-tap"
+                      @click.stop="onTapBatchOrderNo(c)"
+                    >单号 {{ c.orderNo5 }} ›</text>
+                    <text v-else class="k63-td-bono font-mono-num">单号 {{ c.orderNo5 }}</text>
                   </view>
                 </view>
                 <view class="k63-td-bbody">
@@ -1495,6 +1679,10 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                     <!-- 1.0.9 #11：点单做法完整换行展示在商品下方，绝不裁切 -->
                     <view v-if="it.recipeText" class="text-[10.5px] text-[#9DA4B8] mt-0.5" style="padding-left:24px;white-space:normal;word-break:break-all;line-height:1.4;" data-qa="td-item-recipe-text">
                       做法：{{ it.recipeText }}
+                    </view>
+                    <!-- 1.0.13 #5：套餐 / 团购内含子项明细完整展示 -->
+                    <view v-if="comboDetailText(it)" class="text-[10.5px] text-[#9DA4B8] mt-0.5" style="padding-left:24px;white-space:normal;word-break:break-all;line-height:1.4;" data-qa="td-item-combo-detail">
+                      含：{{ comboDetailText(it) }}
                     </view>
                     <!-- 0.9.11 Bug#6 团购已核销与券码直接展示在对应商品下方 -->
                     <view v-if="it.isGroupPkg && it._couponCodes && it._couponCodes.length" class="text-[10px] text-[#9DA4B8] font-mono-num mt-0.5" style="padding-left:24px;" data-qa="td-item-coupon-codes">
@@ -1613,7 +1801,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                   <text class="k63-td-btime font-mono-num">{{ tp.time }}</text>
                   <view class="flex items-center gap-1.5">
                     <text v-if="tp.undone" class="k63-tag-void" data-qa="td-topup-undone-tag">已撤销</text>
-                    <text class="k63-td-bono font-mono-num">单号 {{ tp.orderNo5 }}</text>
+                    <text class="k63-td-bono font-mono-num underline text-[#CFD6E6]" data-qa="td-topup-ono-tap" @click.stop="onTapTopupOrderNo(tp)">单号 {{ tp.orderNo5 }} ›</text>
                   </view>
                 </view>
                 <view class="k63-td-bbody">
@@ -1662,7 +1850,13 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                   <view class="flex items-center gap-1.5 shrink-0">
                     <text v-if="c.canTransfer" class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/[0.08] text-[#E5E8F0] border border-white/[0.14]" data-qa="td-batch-transfer" @click.stop="onTransferBatch(c)">转单</text>
                     <text v-if="c.mergedFrom" class="k63-d1-stamp" data-qa="td-merged-badge">并</text>
-                    <text class="k63-td-bono font-mono-num">单号 {{ c.orderNo5 }}</text>
+                    <text
+                      v-if="c.payState === 'paid' && c.payLabel !== '已退品'"
+                      class="k63-td-bono font-mono-num underline text-[#CFD6E6]"
+                      data-qa="td-paid-ono-tap"
+                      @click.stop="onTapBatchOrderNo(c)"
+                    >单号 {{ c.orderNo5 }} ›</text>
+                    <text v-else class="k63-td-bono font-mono-num">单号 {{ c.orderNo5 }}</text>
                   </view>
                 </view>
                 <view class="k63-td-bbody">
@@ -1680,6 +1874,9 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                     </view>
                     <view v-if="it.recipeText" class="text-[10.5px] text-[#9DA4B8] mt-0.5" style="padding-left:24px;white-space:normal;word-break:break-all;line-height:1.4;">
                       做法：{{ it.recipeText }}
+                    </view>
+                    <view v-if="comboDetailText(it)" class="text-[10.5px] text-[#9DA4B8] mt-0.5" style="padding-left:24px;white-space:normal;word-break:break-all;line-height:1.4;" data-qa="td-gift-combo-detail">
+                      含：{{ comboDetailText(it) }}
                     </view>
                     <!-- 赠品退品审批操作条 -->
                     <view v-if="it.pendingVoid" class="k63-audit-bar" @click.stop>
@@ -1807,7 +2004,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
           </view>
 
           <view class="grid grid-cols-2 gap-2 pb-2.5 shrink-0">
-            <view class="as-btn py-2 rounded-xl text-xs text-center" :class="printAllMode ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" data-qa="td-print-mode-all" @click="printAllMode = true">打印总单</view>
+            <view class="as-btn py-2 rounded-xl text-xs text-center" :class="printAllMode ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" data-qa="td-print-mode-all" @click="printAllMode = true; printTicketMode = 0">打印总单</view>
             <view class="as-btn py-2 rounded-xl text-xs text-center" :class="!printAllMode ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" data-qa="td-print-mode-pick" @click="printAllMode = false">勾选订单 ({{ printPickedBatchIds.length }})</view>
           </view>
 
@@ -1825,8 +2022,8 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                   <view class="flex items-center gap-2 min-w-0">
                     <text class="text-xs font-mono-num" :class="printPickedBatchIds.includes(b.id) ? 'text-[#F4F6FA]' : 'text-[#6A6E80]'">{{ printPickedBatchIds.includes(b.id) ? '☑' : '☐' }}</text>
                     <view class="min-w-0">
-                      <view class="text-xs text-[#F4F6FA] font-mono-num truncate">订单 #{{ b.orderNo5 }} · {{ b.payLabel }}</view>
-                      <view class="text-[10px] text-[#8E95A8] font-mono-num">{{ b.time }} · {{ b.items.length }} 项</view>
+                      <view class="text-xs text-[#F4F6FA] font-mono-num truncate">订单 #{{ b.orderNo5 }} · {{ batchPayMethodText(b) }}</view>
+                      <view class="text-[10px] text-[#8E95A8] font-mono-num truncate">{{ b.time }} · 下单 {{ b.orderedBy || '—' }} · 营销 {{ b.commStaff || '自来客' }}</view>
                     </view>
                   </view>
                   <text class="font-mono-num text-xs text-[#CFD6E6] shrink-0">{{ fmt(b.total) }}</text>
@@ -1834,16 +2031,90 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
               </view>
 
               <view class="p-3 rounded-2xl bg-[#08080C] border border-white/[0.08]">
-                <view class="text-[10px] text-[#8E95A8] mb-1.5">热敏小票预览</view>
-                <text class="font-mono-num text-[11px] text-[#E5E8F0]" style="white-space:pre-wrap;line-height:1.55;">{{ receiptPreviewText }}</text>
+                <view class="flex items-center justify-between mb-1.5">
+                  <text class="text-[10px] text-[#8E95A8]">{{ printTicketMode === 1 ? '吧台/厨房出品单预览' : '热敏消费小票预览' }}</text>
+                  <view class="flex items-center gap-1.5">
+                    <view class="px-2 py-0.5 rounded-full text-[10px]" :class="printTicketMode === 0 ? 'btn-silver' : 'btn-dark text-[#8E95A8]'" data-qa="td-print-tab-receipt" @click="printTicketMode = 0">消费单</view>
+                    <view class="px-2 py-0.5 rounded-full text-[10px]" :class="printTicketMode === 1 ? 'btn-silver' : 'btn-dark text-[#8E95A8]'" data-qa="td-print-tab-kitchen" @click="printTicketMode = 1">出品单</view>
+                  </view>
+                </view>
+                <text class="font-mono-num text-[11px] text-[#E5E8F0]" style="white-space:pre-wrap;line-height:1.55;">{{ activePrintPreview }}</text>
               </view>
             </view>
           </scroll-view>
 
-          <view class="grid grid-cols-2 gap-2 pt-2.5 border-t border-white/[0.06] shrink-0 k64-safe-b">
-            <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" data-qa="td-print-copy" @click="copyReceiptPreview()">复制小票内容</view>
-            <view class="as-btn py-2.5 rounded-full btn-vapor text-xs text-center font-medium" data-qa="td-print-cloud" @click="triggerCloudPrint()">云打印票据</view>
+          <view class="grid grid-cols-3 gap-2 pt-2.5 border-t border-white/[0.06] shrink-0 k64-safe-b">
+            <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" data-qa="td-print-copy" @click="copyReceiptPreview()">复制内容</view>
+            <view class="as-btn py-2.5 rounded-full btn-silver text-xs text-center font-medium" data-qa="td-print-kitchen" @click="triggerCloudPrint(1)">打印出品单</view>
+            <view class="as-btn py-2.5 rounded-full btn-vapor text-xs text-center font-medium" data-qa="td-print-cloud" @click="triggerCloudPrint(0)">打印消费单</view>
           </view>
+        </view>
+      </view>
+
+      <!-- 1.0.13 #11（3A）在座已付批次只读结账详情弹窗（严格不含再付/反结账/整单退款） -->
+      <view v-if="paidBatchDetail" class="k63-staff-mask" data-qa="td-paid-batch-detail">
+        <view class="absolute inset-0 bg-black/80" @click="paidBatchDetail = null"></view>
+        <view class="relative z-10 w-full sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 k63-td-tall flex flex-col overflow-hidden">
+          <view class="flex items-start justify-between pb-3 border-b border-white/[0.07] shrink-0">
+            <view class="min-w-0">
+              <view class="flex items-center gap-2">
+                <text class="font-display text-lg font-bold text-[#F4F6FA]">{{ t.id }}</text>
+                <text class="text-xs font-mono-num text-[#CFD6E6]">单号 {{ paidBatchDetail.orderNo5 }}</text>
+                <text class="px-1.5 py-0.5 rounded text-[9.5px] bg-white/[0.1] text-[#CFD6E6]">{{ paidBatchDetail.isGiftBatch ? '赠送免单' : '本批已付' }}</text>
+              </view>
+              <view class="text-[10.5px] text-[#8E95A8] mt-1 font-mono-num">
+                {{ paidBatchDetail.isGiftBatch ? '仅展示本批次赠送明细（0 元免单）' : '整单未结清 · 仅展示本批次付款明细（如需全单结账或退款请在主单操作）' }}
+              </view>
+            </view>
+            <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center shrink-0" @click="paidBatchDetail = null">✕</view>
+          </view>
+          <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:0;min-height:0;">
+            <view class="py-3 space-y-3">
+              <view class="p-3 rounded-2xl bg-[#08080C] border border-white/[0.08] space-y-1.5 text-xs">
+                <view class="flex justify-between"><text class="text-[#8E95A8]">收款方式</text><text class="text-[#F4F6FA] font-medium">{{ batchPayMethodText(paidBatchDetail) }}</text></view>
+                <view v-if="paidBatchDetail.isGiftBatch" class="flex justify-between"><text class="text-[#8E95A8]">本批实付</text><text class="font-mono-num text-[#F4F6FA] font-semibold">¥0.00（原价 {{ fmtMoney2(paidBatchDetail.total) }}）</text></view>
+                <view v-else class="flex justify-between"><text class="text-[#8E95A8]">本批实付</text><text class="font-mono-num text-[#F4F6FA] font-semibold">{{ fmtMoney2(paidBatchDetail.paidAmt != null ? paidBatchDetail.paidAmt : paidBatchDetail.total) }}</text></view>
+                <view class="flex justify-between"><text class="text-[#8E95A8]">下单时间</text><text class="font-mono-num text-[#CFD6E6]">{{ paidBatchDetail.time }}</text></view>
+                <view class="flex justify-between"><text class="text-[#8E95A8]">下单服务员</text><text class="text-[#CFD6E6]">{{ paidBatchDetail.orderedBy || '—' }}</text></view>
+                <view class="flex justify-between"><text class="text-[#8E95A8]">归属营销</text><text class="text-[#CFD6E6]">{{ paidBatchDetail.commStaff || '自来客' }}</text></view>
+                <view v-if="paidBatchDetail.couponCodes && paidBatchDetail.couponCodes.length" class="flex justify-between gap-2"><text class="text-[#8E95A8] shrink-0">已核券码</text><text class="font-mono-num text-[#CFD6E6] truncate">{{ paidBatchDetail.couponCodes.join(' / ') }}</text></view>
+              </view>
+              <view class="p-3 rounded-2xl bg-[#08080C] border border-white/[0.08] space-y-2 text-xs">
+                <view class="text-[11px] text-[#8E95A8]">本批商品明细</view>
+                <view v-for="it in paidBatchDetail.items" :key="'pbd-' + it.uid" class="py-1 border-b border-white/[0.05] last:border-0" :class="it.voided ? 'opacity-50' : ''">
+                  <view class="flex items-center justify-between gap-2">
+                    <text class="text-[#F4F6FA] truncate" :class="it.voided ? 'line-through' : ''">{{ it.name }} ×{{ it.qty || 1 }}</text>
+                    <text class="font-mono-num text-[#CFD6E6] shrink-0">{{ it.gifted || it.voided ? '¥0.00' : fmtMoney2((Number(it.price) || 0) * (Number(it.qty) || 1)) }}</text>
+                  </view>
+                  <view v-if="it.recipeText" class="text-[10px] text-[#8E95A8] mt-0.5">做法：{{ it.recipeText }}</view>
+                  <view v-if="comboDetailText(it)" class="text-[10px] text-[#9DA4B8] mt-0.5">含：{{ comboDetailText(it) }}</view>
+                </view>
+              </view>
+            </view>
+          </scroll-view>
+          <view class="grid grid-cols-2 gap-2 pt-2.5 border-t border-white/[0.06] shrink-0 k64-safe-b">
+            <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" @click="paidBatchDetail = null">关闭</view>
+            <view class="as-btn py-2.5 rounded-full btn-silver text-xs text-center font-medium" @click="printPaidBatchNow()">打印本批票据</view>
+          </view>
+        </view>
+      </view>
+
+      <!-- 1.0.13 #11 充值订单只读详情 -->
+      <view v-if="topupDetailCard" class="k63-cfm-mask" data-qa="td-topup-detail-modal">
+        <view class="absolute inset-0 bg-black/80" @click="topupDetailCard = null"></view>
+        <view class="k63-cfm-card">
+          <view class="flex items-center justify-between">
+            <text class="text-sm font-semibold text-[#F4F6FA]">充值单详情 · #{{ topupDetailCard.orderNo5 }}</text>
+            <view class="as-btn-c w-7 h-7 rounded-full btn-dark text-xs text-center" @click="topupDetailCard = null">✕</view>
+          </view>
+          <view class="p-3 rounded-xl bg-white/[0.04] border border-white/[0.08] space-y-1.5 text-xs">
+            <view class="flex justify-between"><text class="text-[#8E95A8]">充值内容</text><text class="text-[#F4F6FA]">{{ topupDetailCard.title }}</text></view>
+            <view class="flex justify-between"><text class="text-[#8E95A8]">实付金额</text><text class="font-mono-num text-[#F4F6FA]">{{ fmtMoney2(topupDetailCard.amount) }}</text></view>
+            <view class="flex justify-between"><text class="text-[#8E95A8]">收款方式</text><text class="text-[#CFD6E6]">{{ topupDetailCard.undone ? '已撤销' : (topupDetailCard.payLabel || '已付') }}</text></view>
+            <view class="flex justify-between"><text class="text-[#8E95A8]">经手人</text><text class="text-[#CFD6E6]">{{ topupDetailCard.staff || '—' }}</text></view>
+            <view class="flex justify-between"><text class="text-[#8E95A8]">充值时间</text><text class="font-mono-num text-[#CFD6E6]">{{ topupDetailCard.time }}</text></view>
+          </view>
+          <view class="as-btn w-full py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" @click="topupDetailCard = null">关闭</view>
         </view>
       </view>
 

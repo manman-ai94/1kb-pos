@@ -342,7 +342,7 @@ public class BarOrderService {
         nestedTx.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_NESTED);
         try {
             nestedTx.executeWithoutResult(st ->
-                    placeOrderCore(order.getId(), mandItems, "开台必点", null, false, false, false, false, true));
+                    placeOrderCore(order.getId(), mandItems, "开台必点", null, false, false, false, false, true, false));
         } catch (org.springframework.dao.DataAccessException e) {
             throw e;
         } catch (cn.iocoder.yudao.framework.common.exception.ServiceException ex) {
@@ -351,7 +351,7 @@ public class BarOrderService {
                 for (PlaceItem one : mandItems) {
                     try {
                         nestedTx.executeWithoutResult(st ->
-                                placeOrderCore(order.getId(), List.of(one), "开台必点", null, false, false, false, false, true));
+                                placeOrderCore(order.getId(), List.of(one), "开台必点", null, false, false, false, false, true, false));
                     } catch (org.springframework.dao.DataAccessException dbEx) {
                         throw dbEx;
                     } catch (cn.iocoder.yudao.framework.common.exception.ServiceException ignoredOne) {
@@ -1447,17 +1447,23 @@ public class BarOrderService {
     /** 1.0.9 #3（1A）：allowNonSellable=true 供赠送/超额赠审批放行默认非售卖单位 SKU；普通点单/客人扫码严格拦截 */
     @Transactional(rollbackFor = Exception.class)
     public Long placeOrder(Long orderId, List<PlaceItem> items, String remark, String requestId, boolean backfill, boolean selfOrder, boolean prepay, boolean allowNonSellable) {
-        return placeOrderCore(orderId, items, remark, requestId, backfill, selfOrder, prepay, allowNonSellable, false);
+        return placeOrderCore(orderId, items, remark, requestId, backfill, selfOrder, prepay, allowNonSellable, false, false);
+    }
+
+    /** 1.0.13 #5/#6（Helium 防暗雷）：商品券核销专用落单，skipAutoPromo=true 防止先原价落单误挂 0 元自动折扣占坑卡死后续优惠 */
+    @Transactional(rollbackFor = Exception.class)
+    public Long placeOrderForCoupon(Long orderId, List<PlaceItem> items, String remark, String requestId) {
+        return placeOrderCore(orderId, items, remark, requestId, false, false, false, true, false, true);
     }
 
     /** 1.0.12 Part B2：跨桌赠酒落受赠桌专用（跳过受赠桌自身可见/限点规则，防止已付款邻桌赠酒因受赠桌规则变成孤儿单） */
     @Transactional(rollbackFor = Exception.class)
     public Long placeOrderForCrossGift(Long orderId, List<PlaceItem> items, String requestId) {
-        return placeOrderCore(orderId, items, null, requestId, false, true, false, false, true);
+        return placeOrderCore(orderId, items, null, requestId, false, true, false, false, true, false);
     }
 
     private Long placeOrderCore(Long orderId, List<PlaceItem> items, String remark, String requestId, boolean backfill,
-                                boolean selfOrder, boolean prepay, boolean allowNonSellable, boolean mandatoryOpen) {
+                                boolean selfOrder, boolean prepay, boolean allowNonSellable, boolean mandatoryOpen, boolean skipAutoPromo) {
         if (CollUtil.isEmpty(items)) {
             throw exception(ORDER_ITEMS_EMPTY);
         }
@@ -1629,7 +1635,9 @@ public class BarOrderService {
         if (setAmount > 0) {
             order.setGrouponAmount(update.getGrouponAmount());
         }
-        totalNotifier.changed(order);
+        if (!skipAutoPromo) {
+            totalNotifier.changed(order);
+        }
         // 单子收过钱：单点部分变多了，抵不满的代金券抵回去
         if (paidNet(order) > 0) {
             voucherFit.fit(order);

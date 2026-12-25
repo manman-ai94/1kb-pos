@@ -753,9 +753,34 @@ public class BarMemberService implements BarMemberHook {
         if (rows != 1) {
             throw exception(MEMBER_BALANCE_LOW, yuan(have));
         }
+        String spendTableNo = null;
+        if (payment != null && payment.getOrderId() != null) {
+            cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO ord = orderMapper.selectById(payment.getOrderId());
+            if (ord != null && ord.getTableNo() != null && !ord.getTableNo().isBlank()) {
+                spendTableNo = ord.getTableNo().trim();
+            }
+        }
         insert(cardId, BarMemberTxnDO.TYPE_SPEND, -fromPrincipal, -fromGift, null, payment.getOrderId(), payment.getId(), null, shiftId, bizDate, null, null,
-                null, null);
+                null, spendTableNo);
         levelService.evaluateAutoUpgrade(cardId, card.getTotalTopup(), card.getTotalSpend() + amount, card.getLevelCode());
+    }
+
+    /** 1.0.13 #4：按订单 ID 批量反查桌台号，补齐历史会员消费/退款流水中的消费桌台号 */
+    public Map<Long, String> tableNosByOrderIds(java.util.Collection<Long> orderIds) {
+        if (orderIds == null || orderIds.isEmpty()) {
+            return Map.of();
+        }
+        java.util.Set<Long> clean = orderIds.stream().filter(Objects::nonNull).collect(java.util.stream.Collectors.toSet());
+        if (clean.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, String> map = new java.util.HashMap<>(clean.size() * 2);
+        for (cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderDO o : orderMapper.selectBatchIds(clean)) {
+            if (o != null && o.getId() != null && o.getTableNo() != null && !o.getTableNo().isBlank()) {
+                map.put(o.getId(), o.getTableNo().trim());
+            }
+        }
+        return map;
     }
 
     // ========== 1.0.6 #9 会员等级/价格类型/停启用/手工积分调整 ==========

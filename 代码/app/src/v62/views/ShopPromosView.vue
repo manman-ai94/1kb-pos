@@ -34,6 +34,22 @@ function todayYmd() {
   const d = new Date()
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
+// 1.0.13 #14：兼容后端 LocalDate 数组 [y,m,d]、时间戳与 yyyy-MM-dd 字符串，彻底杜绝列表展示成 2026,12,25 或编辑报错
+function normYmd(raw: any): string {
+  if (!raw) return ''
+  const p2 = (n: number) => String(n).padStart(2, '0')
+  if (Array.isArray(raw) && raw.length >= 3) {
+    return `${raw[0]}-${p2(Number(raw[1]))}-${p2(Number(raw[2]))}`
+  }
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const d = new Date(raw)
+    if (!Number.isNaN(d.getTime())) return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`
+  }
+  const s = String(raw).trim()
+  const m = s.match(/^(\d{4})[-/,](\d{1,2})[-/,](\d{1,2})/)
+  if (m) return `${m[1]}-${p2(Number(m[2]))}-${p2(Number(m[3]))}`
+  return s.slice(0, 10)
+}
 const filteredProducts = computed<any[]>(() => {
   const kw = prodSearchKw.value.trim().toLowerCase()
   return products.value.filter((p: any) => {
@@ -79,8 +95,8 @@ function openEdit(p: any) {
   editId.value = p.id
   name.value = p.name || ''
   rate.value = String(p.rate || 100)
-  validStartDate.value = p.validStartDate || ''
-  validEndDate.value = p.validEndDate || ''
+  validStartDate.value = normYmd(p.validStartDate)
+  validEndDate.value = normYmd(p.validEndDate)
   allowScan.value = p.allowScan !== false
   allowCashier.value = p.allowCashier !== false
   stackWithMember.value = !!p.stackWithMember
@@ -165,7 +181,7 @@ async function doDelete() {
             <view class="as-btn px-2.5 py-1 rounded-full text-[10px] shrink-0" :class="p.enabled ? 'btn-silver' : 'btn-dark text-[#7D8498]'" @click.stop="shopEnablePromo(p.id, !p.enabled, p.name)">{{ p.enabled ? '启用中' : '已停用' }}</view>
           </view>
           <view class="flex flex-wrap items-center gap-1.5 text-[10px] text-[#8E95A8]">
-            <text v-if="p.validStartDate || p.validEndDate" class="px-2 py-0.5 rounded bg-white/[0.04] font-mono-num">{{ p.validStartDate || '不限' }} ~ {{ p.validEndDate || '不限' }}</text>
+            <text v-if="p.validStartDate || p.validEndDate" class="px-2 py-0.5 rounded bg-white/[0.04] font-mono-num" data-qa="promo-date-badge">{{ normYmd(p.validStartDate) || '不限' }} ~ {{ normYmd(p.validEndDate) || '不限' }}</text>
             <text class="px-2 py-0.5 rounded bg-white/[0.04]">{{ p.scopeText || '整单适用' }}</text>
             <text class="px-2 py-0.5 rounded" :class="p.stackWithMember ? 'bg-[#C4253D]/20 text-[#E5687D]' : 'bg-white/[0.04] text-[#CFD6E6]'">{{ p.stackWithMember ? '与会员优惠同享' : '与会员互斥（取更优）' }}</text>
             <text v-if="p.autoApplyCashier || p.autoApplyScan" class="px-2 py-0.5 rounded bg-white/[0.04] text-[#CFD6E6]">自动参与</text>

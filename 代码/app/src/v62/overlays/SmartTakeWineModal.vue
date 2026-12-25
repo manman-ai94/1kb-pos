@@ -10,7 +10,14 @@ import { ridKeeper } from '@/utils/rid'
 import { state as coreState, closeOverlay, openOverlay, showToast, uid } from '../core'
 import { live, refreshTables, refreshLockers } from '../live'
 
-const props = defineProps<{ tid?: string; fromWorkbench?: boolean }>()
+const props = defineProps<{
+  tid?: string
+  fromWorkbench?: boolean
+  fromLockers?: boolean
+  presetTitle?: string
+  presetBottles?: any[]
+  presetPickedIds?: number[]
+}>()
 const state = coreState as any
 
 // 1.0.10 昨日-18：顶部桌台选择下拉框（工作台进智能取酒默认不选桌台，切桌立清已选酒水防串桌）
@@ -43,7 +50,38 @@ function maskPhone(p: string): string {
 
 const livePhoneOpts = ref<Api.TablePhoneOption[]>([])
 
+const presetAllRows = computed<WineRow[]>(() => {
+  if (!Array.isArray(props.presetBottles) || !props.presetBottles.length) return []
+  return props.presetBottles.map((w: any) => mapLiveWine(w))
+})
+const hasPreset = computed(() => presetAllRows.value.length > 0)
+const presetCardChoices = computed<{ cardNo: string; count: number }[]>(() => {
+  if (!hasPreset.value) return []
+  const map: Record<string, number> = {}
+  const order: string[] = []
+  presetAllRows.value.forEach((r) => {
+    const c = String(r.cardNo || '').trim()
+    if (!c) return
+    if (!(c in map)) { map[c] = 0; order.push(c) }
+    map[c] += 1
+  })
+  return order.map((cardNo) => ({ cardNo, count: map[cardNo] }))
+})
+
 const quickPhones = computed<QuickPhone[]>(() => {
+  if (hasPreset.value) {
+    const first = presetAllRows.value[0]
+    if (first && first.id != null) {
+      const tail = first.tail || ''
+      return [{
+        key: 'wine:' + first.id,
+        source: 'wine:' + first.id,
+        label: first.guest || '存酒客人',
+        phone: '',
+        masked: tail ? ('尾号 ' + tail) : '已绑手机',
+      }]
+    }
+  }
   if (live.on) {
     return (livePhoneOpts.value || []).map((o) => ({
       key: o.source,
@@ -85,6 +123,10 @@ const submitting = ref(false)
 const queriedOnce = ref(false)
 const takeMode = ref<'table' | 'full'>(props.tid ? 'table' : 'full')
 let tablePhoneSeq = 0
+let wineQuerySeq = 0
+const smsSending = ref(false)
+// Helium F5：独立维护目标桌台子单下标，防跨桌/存酒管理残留全局 state.activeSubBillIdx 错挂拼台子单
+const targetSubIdx = ref<number>(props.tid && !props.fromWorkbench && !props.fromLockers ? Number(state.activeSubBillIdx || 0) : 0)
 
 interface WineRow {
   key: string
@@ -189,8 +231,7 @@ function togglePickAllWines() {
 function currentOrderId(): number | undefined {
   if (!t.value) return undefined
   const sbs = Array.isArray(t.value.subBills) ? t.value.subBills : []
-  const idx = Number(state.activeSubBillIdx || 0)
-  const sb = sbs[idx] || sbs[0]
+  const sb = sbs[targetSubIdx.value] || sbs[0]
   return sb && sb._orderId ? Number(sb._orderId) : undefined
 }
 
@@ -236,8 +277,10 @@ function mapDemoLocker(l: any, idx: number): WineRow {
 
 function selectAutoFirst(rows: WineRow[]) {
   const avail = rows.filter((x) => !x.expired)
-  pickedKeys.value = avail.length ? [avail[0].key] : []
-  takeRid.done()
+  const next = avail.length ? [avail[0].key] : []
+  const changed = next.length !== pickedKeys.value.length || next.some((k, i) => pickedKeys.value[i] !== k)
+  pickedKeys.value = next
+  if (changed) takeRid.done()
 }
 
 function onPhoneInput(e: any) {
@@ -273,21 +316,30 @@ function pickQuickPhone(qp: QuickPhone) {
 }
 
 async function queryBySource(source: string) {
+  if (hasPreset.value && source.startsWith('wine:')) {
+    wineQuerySeq++
+    foundWines.value = presetAllRows.value.slice()
+    queriedOnce.value = true
+    return
+  }
   const oid = currentOrderId()
-  if (!oid) return
+  if (!oid && !source.startsWith('wine:')) return
+  const seq = ++wineQuerySeq
   loading.value = true
   queriedOnce.value = true
   try {
     const list = await Api.smartFindWines({ orderId: oid, phoneSource: source })
+    if (seq !== wineQuerySeq) return
     const rows = (list || []).map(mapLiveWine)
     foundWines.value = rows
     selectAutoFirst(rows)
   } catch (e: any) {
+    if (seq !== wineQuerySeq) return
     foundWines.value = []
     pickedKeys.value = []
     showToast((e && e.message) || '查询存酒失败', true)
   } finally {
-    loading.value = false
+    if (seq === wineQuerySeq) loading.value = false
   }
 }
 
@@ -299,11 +351,13 @@ async function queryByPhone(target?: string) {
   if (!/^1\d{10}$/.test(ph)) {
     return showToast('请输入正确的 11 位手机号', true)
   }
+  const seq = ++wineQuerySeq
   loading.value = true
   queriedOnce.value = true
   try {
     if (live.on) {
       const list = await Api.smartFindWines({ phone: ph })
+      if (seq !== wineQuerySeq) return
       const rows = (list || []).map(mapLiveWine)
       foundWines.value = rows
       selectAutoFirst(rows)
@@ -311,27 +365,31 @@ async function queryByPhone(target?: string) {
       const rows = (state.lockers || [])
         .filter((l: any) => l && l.occupied && String(l.phone || '').replace(/\D/g, '') === ph)
         .map(mapDemoLocker)
+      if (seq !== wineQuerySeq) return
       foundWines.value = rows
       selectAutoFirst(rows)
     }
   } catch (e: any) {
+    if (seq !== wineQuerySeq) return
     foundWines.value = []
     pickedKeys.value = []
     showToast((e && e.message) || '查询存酒失败', true)
   } finally {
-    loading.value = false
+    if (seq === wineQuerySeq) loading.value = false
   }
 }
 
 async function queryByCard() {
   const card = cardNoInput.value.trim()
   const code = takeCodeInput.value.trim()
-  if (!card) return showToast('请输入存酒订单号 / 酒卡号或柜号', true)
+  if (!card) return showToast('请输入酒卡号或柜号', true)
+  const seq = ++wineQuerySeq
   loading.value = true
   queriedOnce.value = true
   try {
     if (live.on) {
       const list = await Api.smartFindWines({ cardNo: card, takeCode: code || undefined })
+      if (seq !== wineQuerySeq) return
       const rows = (list || []).map(mapLiveWine)
       foundWines.value = rows
       selectAutoFirst(rows)
@@ -345,16 +403,18 @@ async function queryByCard() {
           return cMatch && tMatch
         })
         .map(mapDemoLocker)
+      if (seq !== wineQuerySeq) return
       foundWines.value = rows
       selectAutoFirst(rows)
       if (!rows.length) showToast('未查到该酒卡号的在存酒水，请核对后重试', true)
     }
   } catch (e: any) {
+    if (seq !== wineQuerySeq) return
     foundWines.value = []
     pickedKeys.value = []
     showToast((e && e.message) || '未查到对应存酒订单，请核对酒卡号或取酒码', true)
   } finally {
-    loading.value = false
+    if (seq === wineQuerySeq) loading.value = false
   }
 }
 
@@ -371,10 +431,11 @@ function startCooldown() {
 }
 
 async function sendVerifySms() {
-  if (smsCooldown.value > 0) return
+  if (smsCooldown.value > 0 || smsSending.value) return
   const ph = phoneInput.value.replace(/\D/g, '')
   const usingSource = live.on && !!activeSource.value && !ph
   if (!usingSource && !/^1\d{10}$/.test(ph)) return showToast('请先选择本桌手机号或输入 11 位手机号', true)
+  smsSending.value = true
   try {
     if (live.on) {
       const oid = currentOrderId()
@@ -390,6 +451,8 @@ async function sendVerifySms() {
     }
   } catch (e: any) {
     showToast((e && e.message) || '发送验证码失败', true)
+  } finally {
+    smsSending.value = false
   }
 }
 
@@ -397,13 +460,42 @@ function fillMockCode() {
   if (smsMockCode.value) smsCode.value = smsMockCode.value
 }
 
+function selectPresetCard(cno: string) {
+  cardNoInput.value = cno
+  const sub = presetAllRows.value.filter((r) => String(r.cardNo || '').trim().toUpperCase() === cno.toUpperCase())
+  foundWines.value = sub
+  const avail = sub.filter((r) => !r.expired)
+  const presetSet = new Set((props.presetPickedIds || []).map((x) => Number(x)))
+  const hit = avail.filter((r) => r.id != null && presetSet.has(r.id)).map((r) => r.key)
+  pickedKeys.value = hit.length ? hit : avail.map((r) => r.key)
+  queriedOnce.value = true
+  takeRid.done()
+}
+
 function switchMode(m: 'phone' | 'card') {
   if (mode.value === m) return
   mode.value = m
+  wineQuerySeq++
+  loading.value = false
+  takeRid.done()
+  if (hasPreset.value) {
+    if (m === 'phone') {
+      const first = presetAllRows.value[0]
+      if (first && first.id != null) activeSource.value = 'wine:' + first.id
+      foundWines.value = presetAllRows.value.slice()
+      const avail = foundWines.value.filter((r) => !r.expired)
+      const presetSet = new Set((props.presetPickedIds || []).map((x) => Number(x)))
+      const hit = avail.filter((r) => r.id != null && presetSet.has(r.id)).map((r) => r.key)
+      pickedKeys.value = hit.length ? hit : avail.map((r) => r.key)
+      queriedOnce.value = true
+    } else if (presetCardChoices.value.length > 0) {
+      selectPresetCard(presetCardChoices.value[0].cardNo)
+    }
+    return
+  }
   foundWines.value = []
   pickedKeys.value = []
   queriedOnce.value = false
-  takeRid.done()
   if (m === 'phone') {
     if (live.on && activeSource.value) queryBySource(activeSource.value)
     else if (/^1\d{10}$/.test(phoneInput.value)) queryByPhone(phoneInput.value)
@@ -425,19 +517,26 @@ function togglePick(row: WineRow) {
   takeRid.done()
 }
 
+// Helium F1(P0)：入口立刻置 submitting 独占锁（覆盖自动 queryByCard 阶段），彻底阻断酒卡模式连点破幂等并发双取酒
 async function confirmTake() {
   if (submitting.value) return
-  const chosen = foundWines.value.filter((w) => isPicked(w.key))
-  if (!chosen.length) {
-    if (mode.value === 'card' && cardNoInput.value.trim() && takeCodeInput.value.trim()) {
-      await queryByCard()
-      const after = foundWines.value.filter((w) => isPicked(w.key))
-      if (!after.length) return
-      return doSubmitTake(after)
+  submitting.value = true
+  try {
+    let chosen = foundWines.value.filter((w) => isPicked(w.key))
+    if (!chosen.length) {
+      if (mode.value === 'card' && cardNoInput.value.trim() && takeCodeInput.value.trim()) {
+        await queryByCard()
+        chosen = foundWines.value.filter((w) => isPicked(w.key))
+        if (!chosen.length) return
+      } else {
+        showToast('请先查询并勾选要取出的存酒', true)
+        return
+      }
     }
-    return showToast('请先查询并勾选要取出的存酒', true)
+    await doSubmitTake(chosen)
+  } finally {
+    submitting.value = false
   }
-  await doSubmitTake(chosen)
 }
 
 async function doSubmitTake(chosen: WineRow[]) {
@@ -451,11 +550,10 @@ async function doSubmitTake(chosen: WineRow[]) {
     }
   } else {
     if (!cardNoInput.value.trim() || !takeCodeInput.value.trim()) {
-      return showToast('请输入酒卡号和取酒号', true)
+      return showToast('请输入酒卡号和取酒码', true)
     }
   }
 
-  submitting.value = true
   try {
     if (live.on) {
       const oid = currentOrderId()
@@ -476,11 +574,15 @@ async function doSubmitTake(chosen: WineRow[]) {
       }
       const cnt = await Api.smartTakeWine(body)
       takeRid.done()
+      state._wineDirtySeq = (state._wineDirtySeq || 0) + 1
       await Promise.all([refreshLockers().catch(() => {}), refreshTables().catch(() => {})])
-      if (props.fromWorkbench && !activeTid.value) {
+      if (props.fromLockers && !activeTid.value) {
+        closeOverlay()
+      } else if (props.fromWorkbench && !activeTid.value) {
         closeOverlay()
       } else if (activeTid.value) {
         state.activeTableId = activeTid.value
+        state.activeSubBillIdx = targetSubIdx.value
         openOverlay('TableDetailSheet', {})
       } else {
         closeOverlay()
@@ -488,7 +590,7 @@ async function doSubmitTake(chosen: WineRow[]) {
       showToast(takeMode.value === 'full' ? ('已核验取完 ' + cnt + ' 瓶存酒') : ('已核验取出 ' + cnt + ' 瓶到 ' + activeTid.value))
     } else {
       const tbl = t.value
-      const sb = tbl && tbl.subBills && (tbl.subBills[state.activeSubBillIdx || 0] || tbl.subBills[0])
+      const sb = tbl && tbl.subBills && (tbl.subBills[targetSubIdx.value] || tbl.subBills[0])
       chosen.forEach((row) => {
         const l = row.raw
         if (!l) return
@@ -520,6 +622,7 @@ async function doSubmitTake(chosen: WineRow[]) {
         closeOverlay()
       } else if (activeTid.value) {
         state.activeTableId = activeTid.value
+        state.activeSubBillIdx = targetSubIdx.value
         openOverlay('TableDetailSheet', {})
       } else {
         closeOverlay()
@@ -528,8 +631,6 @@ async function doSubmitTake(chosen: WineRow[]) {
     }
   } catch (e: any) {
     showToast((e && e.message) || '取酒核验失败', true)
-  } finally {
-    submitting.value = false
   }
 }
 
@@ -538,14 +639,19 @@ function onPickTargetTable(e: any) {
   const nextTid = idx > 0 && openTables.value[idx - 1] ? String(openTables.value[idx - 1].id) : ''
   if (nextTid === pickedTid.value) return
   pickedTid.value = nextTid
-  // Helium P0/P1 防串桌串客红线：切桌立清查酒结果、勾选、验证码、号源态
+  targetSubIdx.value = 0
+  takeRid.done()
+  takeMode.value = nextTid ? 'table' : 'full'
+  // 1.0.13 #3：从存酒管理点「取酒」进入时，保留预设酒水与客人号源，仅切换目标桌台/核销取完去向
+  if (hasPreset.value) return
+  // Helium P0/P1 防串桌串客红线：切桌立清查酒结果、勾选、验证码、号源态并作废在飞查酒请求
+  wineQuerySeq++
+  loading.value = false
   pickedKeys.value = []
   foundWines.value = []
   queriedOnce.value = false
   smsCode.value = ''
   smsMockCode.value = ''
-  takeRid.done()
-  takeMode.value = nextTid ? 'table' : 'full'
   livePhoneOpts.value = []
   activeSource.value = ''
   const seq = ++tablePhoneSeq
@@ -593,10 +699,29 @@ function chkCls(key: string): string {
 }
 
 onMounted(async () => {
+  if (hasPreset.value) {
+    foundWines.value = presetAllRows.value.slice()
+    const avail = foundWines.value.filter((r) => !r.expired)
+    const presetSet = new Set((props.presetPickedIds || []).map((x) => Number(x)))
+    const hit = avail.filter((r) => r.id != null && presetSet.has(r.id)).map((r) => r.key)
+    pickedKeys.value = hit.length ? hit : avail.map((r) => r.key)
+    queriedOnce.value = true
+    const first = foundWines.value[0]
+    if (first && first.id != null) {
+      activeSource.value = 'wine:' + first.id
+    }
+    if (presetCardChoices.value.length > 0) {
+      cardNoInput.value = presetCardChoices.value[0].cardNo
+    }
+    return
+  }
   if (live.on) {
     const oid = currentOrderId()
+    const initTid = pickedTid.value
+    const seq = ++tablePhoneSeq
     if (oid) {
       const opts = await Api.getTablePhones(oid).catch(() => [] as Api.TablePhoneOption[])
+      if (seq !== tablePhoneSeq || pickedTid.value !== initTid) return
       livePhoneOpts.value = opts || []
       if (opts && opts.length > 0) {
         activeSource.value = opts[0].source
@@ -655,7 +780,7 @@ onUnmounted(() => {
           <template v-if="mode === 'phone'">
             <!-- 自动检测到的本桌预订号 / 充值号快捷切换（脱敏展示，点选即查） -->
             <view v-if="quickPhones.length > 0" class="space-y-1.5">
-              <view class="text-[11px] text-[#8E93A4]">本桌关联手机号（点击直接查该号存酒）</view>
+              <view class="text-[11px] text-[#8E93A4]">{{ hasPreset ? '关联存酒客人（点击下方获取短信验证码）' : '本桌关联手机号（点击直接查该号存酒）' }}</view>
               <view class="k63-tw-qbox">
                 <view
                   v-for="qp in quickPhones"
@@ -716,10 +841,25 @@ onUnmounted(() => {
             </view>
           </template>
 
-          <!-- 方式二：酒卡号查订单 + 取酒码核验取出（1.0.11 #2） -->
+          <!-- 方式二：酒卡号查订单 + 取酒码核验取出（1.0.11 #2 & 1.0.13 #3/#7：去掉存酒订单号字样；多张酒卡支持顶部单手切卡防混选） -->
           <template v-else>
+            <view v-if="presetCardChoices.length > 1" class="space-y-1.5" data-qa="tw-preset-cards">
+              <view class="text-[11px] text-[#8E93A4]">该客人名下多张酒卡（按酒卡分别输入取酒码核验）</view>
+              <view class="k63-tw-qbox">
+                <view
+                  v-for="pc in presetCardChoices"
+                  :key="pc.cardNo"
+                  class="k63-tw-qpill font-mono-num"
+                  :class="cardNoInput === pc.cardNo ? 'k63-tw-qpill-on' : ''"
+                  @click="selectPresetCard(pc.cardNo)"
+                >
+                  <text class="k63-tw-qtag">酒卡</text>
+                  <text>{{ pc.cardNo }} ({{ pc.count }}支)</text>
+                </view>
+              </view>
+            </view>
             <view class="space-y-1.5">
-              <view class="text-[11px] text-[#8E93A4]">存酒订单号 / 酒卡号（输入后点击右边查询）</view>
+              <view class="text-[11px] text-[#8E93A4]">酒卡号（输入后点击右边查询）</view>
               <view class="k63-sms-row">
                 <input
                   :value="cardNoInput"
