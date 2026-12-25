@@ -204,6 +204,9 @@ public class BarWineService implements BarVoidCheckHook {
     private BarBizDayService bizDayService;
     @Resource
     @org.springframework.context.annotation.Lazy
+    private BarStockService stockService;
+    @Resource
+    @org.springframework.context.annotation.Lazy
     private BarSmsDispatchService smsDispatchService;
     @Resource
     @org.springframework.context.annotation.Lazy
@@ -961,6 +964,12 @@ public class BarWineService implements BarVoidCheckHook {
             uw.set(BarWineDO::getPhotoUrl, attachPhoto(photoId, log));
         }
         wineMapper.update(null, uw);
+        // 1.1.0 Batch 3 + Helium P1-9：整支取出管库存酒水时自动生成已生效 QJ 出库单（超长 rid 截断哈希防 VARCHAR(64) 溢出）
+        if (remainAfter == 0 && wine.getRemain() != null && wine.getRemain() >= 100 && wine.getProductId() != null) {
+            String safeQjRid = rid == null ? null : ("QJ:" + (rid.length() <= 30 ? rid : cn.hutool.crypto.digest.DigestUtil.sha256Hex(rid).substring(0, 24)));
+            stockService.recordWineTakeOutInTx(Map.of(wine.getProductId(), 1L),
+                    "存酒整支取出自动出库", safeQjRid);
+        }
         // Helium P2-6：单瓶取酒同步发取酒通知短信
         if (StrUtil.isNotBlank(wine.getCustomerPhone())) {
             boolean showDet = Boolean.TRUE.equals(shopSettingService.smsConfig().getWineTakeShowDetail());
@@ -1056,6 +1065,7 @@ public class BarWineService implements BarVoidCheckHook {
                 BarShiftLock.Held held = shiftLock.holdIfOpen();
                 LocalDateTime now = LocalDateTime.now();
                 int idx = 0;
+                Map<Long, Long> qjQty = new TreeMap<>();
                 for (BarWineDO w : locked) {
                     // 1.0.9 P1-1：无论单瓶或多瓶，批量取酒 requestId 一律派生为 normRid + ":" + (++idx)，确保同 rid 并发必在 :1 撞唯一键
                     String bottleRid = normRid == null ? null : (normRid + ":" + (++idx));
@@ -1069,6 +1079,12 @@ public class BarWineService implements BarVoidCheckHook {
                             .set(BarWineDO::getStatus, BarWineDO.STATUS_TAKEN)
                             .set(BarWineDO::getInUseOrderId, null)
                             .set(BarWineDO::getPhoneMiss, 0));
+                    if (w.getRemain() != null && w.getRemain() >= 100 && w.getProductId() != null) {
+                        qjQty.merge(w.getProductId(), 1L, Long::sum);
+                    }
+                }
+                if (!qjQty.isEmpty()) {
+                    stockService.recordWineTakeOutInTx(qjQty, "批量取酒整支自动出库", normRid == null ? null : ("QJ:" + normRid));
                 }
                 if (StrUtil.isNotBlank(expectedPhone) && !locked.isEmpty()) {
                     boolean showDet = Boolean.TRUE.equals(shopSettingService.smsConfig().getWineTakeShowDetail());
@@ -1451,6 +1467,11 @@ public class BarWineService implements BarVoidCheckHook {
         String who = staffNameService.getNickname(take.getOperatedBy());
         log(wine.getId(), BarWineLogDO.TYPE_UNDO_TAKE, before, null,
                 "撤销 " + take.getOperatedAt().format(TAKE_AT) + " " + who + "的取酒", held, now);
+        // 1.1.0 Batch 3 Helium P1-8：若撤销的是整支取出（remainBefore>=100 && remainAfter=0），同步冲回 QJ 自动出库库存防再次取出双扣
+        if (before >= 100 && Objects.equals(take.getRemainAfter(), 0) && wine.getProductId() != null) {
+            stockService.recordWineUndoTakeInTx(wine.getProductId(), take.getId(),
+                    "撤销整支取酒库存冲回（日志#" + take.getId() + "）");
+        }
     }
 
     /** 能不能撤销：这一瓶最新的一条记录（latest）是取酒、而且没撤销过。只有店主能撤，由调用的人管 */
@@ -2462,6 +2483,7 @@ public class BarWineService implements BarVoidCheckHook {
             }
             int targetRemain = remainAfter;
             int idx = 0;
+            Map<Long, Long> smartQjQty = new TreeMap<>();
             for (BarWineDO wine : locked) {
                 // 1.0.9 P1-1：统一派生 rid + ":" + (++idx)
                 String bottleRid = rid == null ? null : (rid + ":" + (++idx));
@@ -2478,10 +2500,16 @@ public class BarWineService implements BarVoidCheckHook {
                 if (targetRemain == 0) {
                     uw.set(BarWineDO::getStatus, BarWineDO.STATUS_TAKEN)
                       .set(BarWineDO::getInUseOrderId, null);
+                    if (wine.getRemain() != null && wine.getRemain() >= 100 && wine.getProductId() != null) {
+                        smartQjQty.merge(wine.getProductId(), 1L, Long::sum);
+                    }
                 } else if (orderId != null) {
                     uw.set(BarWineDO::getInUseOrderId, orderId);
                 }
                 wineMapper.update(null, uw);
+            }
+            if (!smartQjQty.isEmpty()) {
+                stockService.recordWineTakeOutInTx(smartQjQty, "智能取酒整支自动出库", rid == null ? null : ("QJ:" + rid));
             }
             if (byCard && StrUtil.isNotBlank(card)) {
                 wineMapper.update(null, new LambdaUpdateWrapper<BarWineDO>()

@@ -74,18 +74,19 @@ public class BarSettleService {
 
     // ========== 写 ==========
 
-    /** 结清时写一条 S，时间是现在。见 {@link #record(BarOrderDO, BarShiftLock.Held, LocalDateTime)} */
+    /** 结清时写一条 S，时间是现在。见 {@link #record(BarOrderDO, BarShiftLock.Held, LocalDateTime, boolean)} */
     public BarOrderSettleDO record(BarOrderDO order, BarShiftLock.Held held) {
-        return record(order, held, LocalDateTime.now());
+        return record(order, held, LocalDateTime.now(), true);
+    }
+
+    public BarOrderSettleDO record(BarOrderDO order, BarShiftLock.Held held, LocalDateTime at) {
+        return record(order, held, at, true);
     }
 
     /**
-     * 结清时写一条 S。调用前这张单已经锁住，order 里的合计、套餐部分、折扣、减免、预设优惠、抹零、团购优惠是结清那一刻的；
-     * 应收用 order 里的 payAmount（调用的人设好了就用它），没设就照 BarPayService 的算法现算，跟写进订单的是同一个数。
-     * held 是这次结清按住的那一班（没班时是空，营业日按 at 往前推 6 小时）。at 是结清的时刻，最好跟写进订单的结清时间用同一个。
-     * 提成规则按这张单第一次结清的时刻（反结账后重新结清，照旧用第一次的）。返回写下的这一条。
+     * 结清时写一条 S（snapshotStock=false 用于签单回款补记结算行，不重复扣库存）。
      */
-    public BarOrderSettleDO record(BarOrderDO order, BarShiftLock.Held held, LocalDateTime at) {
+    public BarOrderSettleDO record(BarOrderDO order, BarShiftLock.Held held, LocalDateTime at, boolean snapshotStock) {
         int total = nz(order.getTotalAmount());
         int setPart = nz(order.getGrouponAmount());
         int grouponOff = nz(order.getGrouponOff());
@@ -146,6 +147,7 @@ public class BarSettleService {
         s.setPromoId(order.getPromoId());
         s.setPromoName(order.getPromoName());
         s.setItems(snapshot(order.getId(), offs.promoOff()));
+        s.setStockSnapshotJson(snapshotStock ? snapshotStockJson(order.getId()) : "{}");
         s.setRuleAt(first != null ? first : at);
         s.setShiftId(held == null ? null : held.id());
         s.setBizDate(held == null ? BarBizDayService.naturalDate(at) : held.bizDate());
@@ -221,6 +223,30 @@ public class BarSettleService {
      * orderPromoOff 是单上的预设优惠合计：明细上的加起来对不上（老单补数据时只补了单上的合计、还没重算过），
      * 就把它按金额摊到每样收钱的单点上（分毫不差，BarShareService.allocate）
      */
+    /** 1.1.0 Batch 3 Helium P0-1/P1-12：固化本单管库存酒水净消费基准数量快照（仅单品与套餐子杯 KIND_IN_SET，跳过套餐父行） */
+    private String snapshotStockJson(Long orderId) {
+        List<BarOrderItemDO> rows = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                .eq(BarOrderItemDO::getOrderId, orderId));
+        if (rows.isEmpty()) return "{}";
+        Set<Long> pids = rows.stream().map(BarOrderItemDO::getProductId)
+                .filter(id -> id != null && id > 0).collect(Collectors.toSet());
+        if (pids.isEmpty()) return "{}";
+        Map<Long, cn.iocoder.yudao.module.bar.dal.dataobject.BarProductDO> managed = productMapper.selectBatchIds(pids).stream()
+                .filter(p -> Boolean.TRUE.equals(p.getManageStock()))
+                .collect(Collectors.toMap(cn.iocoder.yudao.module.bar.dal.dataobject.BarProductDO::getId, p -> p, (a, b) -> a));
+        if (managed.isEmpty()) return "{}";
+        Map<String, Long> snap = new TreeMap<>();
+        for (BarOrderItemDO oi : rows) {
+            if (oi.getProductId() == null || !managed.containsKey(oi.getProductId())) continue;
+            if (BarOrderItemDO.kindOf(oi.getKind()) == BarOrderItemDO.KIND_SET || Boolean.TRUE.equals(oi.getIsCombo())) continue;
+            int netQty = Math.max(0, nz(oi.getQuantity()) - nz(oi.getVoidQuantity()));
+            if (netQty <= 0) continue;
+            int ratio = oi.getUnitRatio() != null && oi.getUnitRatio() >= 1 ? oi.getUnitRatio() : 1;
+            snap.merge(String.valueOf(oi.getProductId()), (long) netQty * ratio, Long::sum);
+        }
+        return snap.isEmpty() ? "{}" : cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(snap);
+    }
+
     private List<BarOrderSettleDO.Item> snapshot(Long orderId, int orderPromoOff) {
         List<BarOrderSettleDO.Item> items = new ArrayList<>();
         List<BarOrderItemDO> rows = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()

@@ -109,6 +109,9 @@ public class BarShiftService {
     @Resource
     private BarPayService payService;
     @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarStockService stockService;
+    @Resource
     private BarStatsService statsService;
     @Resource
     private BarSettleService settleService;
@@ -434,6 +437,8 @@ public class BarShiftService {
             if (!isOpen(shift)) {
                 throw exception(SHIFT_CHANGED);
             }
+            // 1.1.0 Batch 3：存在待审核盘点单（PD status=0）时硬拦截日结交班，无待审盘点单时 100% 兼容放行
+            stockService.requireNoPendingCheckDoc();
             Report report = compute(shift);
             shiftMapper.update(null, new LambdaUpdateWrapper<BarShiftDO>()
                     .eq(BarShiftDO::getId, shift.getId())
@@ -449,6 +454,8 @@ public class BarShiftService {
             update.setId(shift.getId());
             update.setReport(report);
             shiftMapper.updateById(update);
+            // 1.1.0 Batch 3：日结事务内原子生成 XS 销售出库 / CJ 存酒入库（需开开关）/ HS 剩余回收统一入库
+            stockService.onShiftClosedInTx(shift);
             return shift.getId();
         });
     }

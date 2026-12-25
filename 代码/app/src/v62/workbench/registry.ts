@@ -71,12 +71,12 @@ export const WB_FEATURES: WbFeatureDef[] = [
   { id: 'wine_audit', group: 'wine', name: '入库审核', desc: '审核店员提交的存酒入库申请', icon: 'wine_audit', live: true, staff: true, liveOnly: true },
   { id: 'wine_status', group: 'wine', name: '存酒唤醒', desc: '查看在存、临期与即将到期酒水', icon: 'wine_status', live: true, staff: true },
   { id: 'wine_vault', group: 'wine', name: '存酒', desc: '登记客人存酒并生成存酒黑卡（可选桌台）', icon: 'wine_vault', live: true, staff: true },
-  // 库存 (5)
-  { id: 'stock', group: 'stock', name: '库存', desc: '查看高值洋酒与酒水实时余量', icon: 'stock', live: false, staff: false },
-  { id: 'stock_in', group: 'stock', name: '采购入库', desc: '进货拍单入库并自动同步支出', icon: 'stock_in', live: false, staff: false },
-  { id: 'stock_out', group: 'stock', name: '商品出库', desc: '记录损毁、自用与调拨出库明细', icon: 'stock_out', live: false, staff: false },
-  { id: 'stock_check', group: 'stock', name: '盘点', desc: '交班抽盘核对洋酒实际余量', icon: 'stock_check', live: false, staff: false },
-  { id: 'wine_recycle', group: 'stock', name: '回收酒水', desc: '客人未喝完整瓶登记回库，防私卖', icon: 'wine_recycle', live: false, staff: false },
+  // 库存 (5) — 1.1.0 Batch 3 全量点亮（Helium P2-17：补 needShopAdmin:true 并在可见性中放行 approveStock / 白名单授权仓管）
+  { id: 'stock', group: 'stock', name: '库存', desc: '实时余量、负库存/预警一键看与流水穿透', icon: 'stock', live: true, staff: false, needShopAdmin: true, liveOnly: true },
+  { id: 'stock_in', group: 'stock', name: '采购入库', desc: 'CG/TL/BY 入库多规格折算与双审核', icon: 'stock_in', live: true, staff: false, needShopAdmin: true, liveOnly: true },
+  { id: 'stock_out', group: 'stock', name: '商品出库', desc: 'TH/BS/LY 退货报损领用出库与双审核', icon: 'stock_out', live: true, staff: false, needShopAdmin: true, liveOnly: true },
+  { id: 'stock_check', group: 'stock', name: '盘点', desc: '按分类实盘校准与盘亏盘盈自动分析', icon: 'stock_check', live: true, staff: false, needShopAdmin: true, liveOnly: true },
+  { id: 'wine_recycle', group: 'stock', name: '回收酒水', desc: '整瓶回收提成、审核与 HS 统一入库', icon: 'wine_recycle', live: true, staff: true, liveOnly: true },
   // 报表 (12)
   { id: 'rpt_biz', group: 'report', name: '营业报表', desc: '按日或按月汇总实收与各渠道账', icon: 'rpt_biz', live: true, staff: false },
   { id: 'cash_expense', group: 'report', name: '记现金支出', desc: '登记冰块、水果、采购等当班零散现金支出', icon: 'pay_way', live: true, staff: true, needCash: true },
@@ -128,7 +128,14 @@ export function isWbFeatureVisible(f: WbFeatureDef): boolean {
   if (wbAllow && !wbAllow.includes(f.id)) return false
   if (f.id === 'wine_audit' && live.on && !me.modules.includes('wine') && !me.modulesOff.includes('wine')) return false
   if (f.id === 'discount' && live.on && !me.owner && !me.perms.canPromo) return false
-  if (f.needShopAdmin && live.on && !shopCan()) return false
+  const isStockTile = f.id === 'stock' || f.id === 'stock_in' || f.id === 'stock_out' || f.id === 'stock_check'
+  const canStockTile = isStockTile && live.on && (
+    shopCan()
+    || !!(me.perms && me.perms.canSeeBooks)
+    || !!(me.perms && me.perms.extPerms && me.perms.extPerms.approveStock)
+    || !!(wbAllow && wbAllow.includes(f.id))
+  )
+  if (f.needShopAdmin && live.on && !shopCan() && !canStockTile) return false
   if (f.needCash && live.on && !me.owner && (s.canCash === false || !me.perms.canCash)) return false
   if (f.needShift && live.on && !me.owner && !me.perms.canShift) return false
   if (f.needMemberModule && live.on && (s.canCash === false || !s.memberOn)) {
@@ -136,6 +143,7 @@ export function isWbFeatureVisible(f: WbFeatureDef): boolean {
   }
   const isBoss = s.role === 'boss'
   if (!isBoss && !f.staff) {
+    if (canStockTile) return true
     return f.needShopAdmin ? live.on && shopCan() : false
   }
   return true
@@ -234,6 +242,26 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
     case 'wine_status':
       if (s.role === 'boss' && !s.wakeHidden) openLockerExpiringModal(null)
       else s.subScreen = 'lockers'
+      return 'handled'
+    case 'stock':
+      if (!live.on) { showToast('库存管理需登录真门店账号使用', true); return 'handled' }
+      uni.navigateTo({ url: '/sub-manage/stock/index' })
+      return 'handled'
+    case 'stock_in':
+      if (!live.on) { showToast('采购入库需登录真门店账号使用', true); return 'handled' }
+      uni.navigateTo({ url: '/sub-manage/stock-doc/index?dir=in' })
+      return 'handled'
+    case 'stock_out':
+      if (!live.on) { showToast('商品出库需登录真门店账号使用', true); return 'handled' }
+      uni.navigateTo({ url: '/sub-manage/stock-doc/index?dir=out' })
+      return 'handled'
+    case 'stock_check':
+      if (!live.on) { showToast('库存盘点需登录真门店账号使用', true); return 'handled' }
+      uni.navigateTo({ url: '/sub-manage/stock-check/index' })
+      return 'handled'
+    case 'wine_recycle':
+      if (!live.on) { showToast('回收酒水需登录真门店账号使用', true); return 'handled' }
+      uni.navigateTo({ url: '/sub-manage/wine-recycle/index' })
       return 'handled'
     case 'rpt_biz':
       openV63ReconModal()

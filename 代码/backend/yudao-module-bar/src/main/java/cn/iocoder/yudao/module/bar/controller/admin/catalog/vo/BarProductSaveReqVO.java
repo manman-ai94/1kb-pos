@@ -86,6 +86,18 @@ public class BarProductSaveReqVO {
     private Boolean countMinSpend;
     /** 1.0.5 管理库存可见（预留字段，默认 true） */
     private Boolean trackInventory;
+    /** 1.1.0 Batch 3：是否管库存（null=新建按分类自动判定，修改不改动） */
+    private Boolean manageStock;
+    /** 1.1.0 Batch 3：库存预警阈值（基准单位，可空） */
+    @Min(value = 0, message = "预警阈值不能为负")
+    @Max(value = 1000000, message = "预警阈值过大")
+    private Integer stockWarnQty;
+    /** 修改时显式清空预警阈值 */
+    private Boolean clearStockWarnQty;
+    /** 1.1.0 Batch 3：单瓶回收提成（分） */
+    @Min(value = 0, message = "回收提成不能为负")
+    @Max(value = 1000000, message = "回收提成过高")
+    private Integer recycleCommFen;
     /** 1.0.5 会员卡结账限制：0 所有卡 1 仅本金 2 仅赠金 3 禁止使用 */
     @Min(0) @Max(3)
     private Integer memberPayPolicy;

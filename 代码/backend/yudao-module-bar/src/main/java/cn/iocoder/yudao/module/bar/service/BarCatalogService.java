@@ -86,6 +86,12 @@ public class BarCatalogService {
         return productMapper.selectCount(BarProductDO::getCategoryId, categoryId);
     }
 
+    private static boolean isNonStockCategoryName(String name) {
+        if (StrUtil.isBlank(name)) return false;
+        String n = name.trim();
+        return n.matches(".*(小吃|小食|果盘|拼盘|零食|炸物|烧烤|主食|甜品|套餐|团购|其他|其它|杂项|服务|香烟).*");
+    }
+
     private BarCategoryDO validateCategoryExists(Long id) {
         BarCategoryDO category = id == null ? null : categoryMapper.selectById(id);
         if (category == null) {
@@ -105,12 +111,19 @@ public class BarCatalogService {
 
     @Transactional(rollbackFor = Exception.class)
     public Long createProduct(BarProductSaveReqVO reqVO) {
-        validateCategoryExists(reqVO.getCategoryId());
+        BarCategoryDO cat = validateCategoryExists(reqVO.getCategoryId());
         BarProductDO product = BeanUtils.toBean(reqVO, BarProductDO.class);
         product.setId(null);
         boolean isCombo = Objects.equals(reqVO.getProductType(), BarProductDO.TYPE_COMBO);
         product.setProductType(isCombo ? BarProductDO.TYPE_COMBO : BarProductDO.TYPE_SINGLE);
         product.setStationId(reqVO.getStationId() != null ? reqVO.getStationId() : BarProductDO.STATION_BAR);
+        // 1.1.0 Batch 3：商品管库存智能默认（店内套餐恒为 false；小吃/果盘/团购/其他类默认 false；酒水类默认 true）
+        boolean defManageStock = !isCombo && !isNonStockCategoryName(cat.getName());
+        boolean manageStock = isCombo ? false : (reqVO.getManageStock() != null ? reqVO.getManageStock() : defManageStock);
+        product.setManageStock(manageStock);
+        product.setTrackInventory(manageStock);
+        product.setStockWarnQty(manageStock ? reqVO.getStockWarnQty() : null);
+        product.setRecycleCommFen(manageStock && reqVO.getRecycleCommFen() != null && reqVO.getRecycleCommFen() > 0 ? reqVO.getRecycleCommFen() : 0);
         int storagePolicy = isCombo ? BarProductDO.STORAGE_NONE : resolveStoragePolicyOnCreate(reqVO);
         product.setStoragePolicy(storagePolicy);
         product.setCanStore(storagePolicy > BarProductDO.STORAGE_NONE);
@@ -121,7 +134,6 @@ public class BarCatalogService {
         product.setCountMktPerf(mktPerf);
         product.setCountOrderPerf(!Boolean.FALSE.equals(reqVO.getCountOrderPerf()));
         product.setCountMinSpend(!Boolean.FALSE.equals(reqVO.getCountMinSpend()));
-        product.setTrackInventory(!Boolean.FALSE.equals(reqVO.getTrackInventory()));
         product.setAllowSale(!Boolean.FALSE.equals(reqVO.getAllowSale()));
         product.setAllowQrOrder(!Boolean.FALSE.equals(reqVO.getAllowQrOrder()));
         product.setMemberPayPolicy(reqVO.getMemberPayPolicy() != null ? reqVO.getMemberPayPolicy() : BarProductDO.MEMBER_PAY_ALL);
@@ -247,6 +259,21 @@ public class BarCatalogService {
         } else if (reqVO.getMinQty() != null) {
             product.setMinQty(reqVO.getMinQty());
         }
+        // 1.1.0 Batch 3：库存开关、预警阈值与单瓶回收提成（店内套餐强制不管理库存）
+        if (isCombo) {
+            product.setManageStock(false);
+            product.setTrackInventory(false);
+            product.setStockWarnQty(null);
+            product.setRecycleCommFen(0);
+        } else {
+            if (reqVO.getManageStock() != null) {
+                product.setManageStock(reqVO.getManageStock());
+                product.setTrackInventory(reqVO.getManageStock());
+            }
+            if (reqVO.getRecycleCommFen() != null) {
+                product.setRecycleCommFen(Math.max(0, reqVO.getRecycleCommFen()));
+            }
+        }
 
         // 图片安全校验 + 先校槽位再 attach，防任意外链注入、伪造 /bar/photo/ 与超限孤儿图
         Set<String> allowedExistingPhotos = collectExistingUrls(existing);
@@ -328,6 +355,11 @@ public class BarCatalogService {
             productMapper.update(null, new LambdaUpdateWrapper<BarProductDO>()
                     .eq(BarProductDO::getId, existing.getId())
                     .set(BarProductDO::getMinQty, null));
+        }
+        if (isCombo || Boolean.TRUE.equals(reqVO.getClearStockWarnQty()) || Boolean.FALSE.equals(reqVO.getManageStock())) {
+            productMapper.update(null, new LambdaUpdateWrapper<BarProductDO>()
+                    .eq(BarProductDO::getId, existing.getId())
+                    .set(BarProductDO::getStockWarnQty, null));
         }
         if (photoTouched && (product.getPicUrls() == null || product.getPicUrls().isEmpty())) {
             productMapper.update(null, new LambdaUpdateWrapper<BarProductDO>()

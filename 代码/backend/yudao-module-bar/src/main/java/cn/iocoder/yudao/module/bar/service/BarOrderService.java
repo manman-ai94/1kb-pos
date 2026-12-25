@@ -2021,6 +2021,9 @@ public class BarOrderService {
         if (pickedSku != null) {
             row.setSkuId(pickedSku.getId());
             row.setSkuName(pickedSku.getName());
+            row.setUnitRatio(pickedSku.getUnitRatio() != null && pickedSku.getUnitRatio() >= 1 ? pickedSku.getUnitRatio() : 1);
+        } else {
+            row.setUnitRatio(1);
         }
         row.setProductName(product.getName());
         row.setPicUrl(product.getPicUrl());
@@ -2059,6 +2062,7 @@ public class BarOrderService {
             cup.setProductId(rc.getProductId());
             cup.setSkuId(rc.getSkuId());
             cup.setSkuName(rc.getSkuName());
+            cup.setUnitRatio(1);
             cup.setProductName(rc.getProductName());
             cup.setPicUrl(rc.getPicUrl());
             cup.setSpecText(rc.getSkuName() != null && !"份".equals(rc.getSkuName()) ? rc.getSkuName() : "");
@@ -2286,6 +2290,9 @@ public class BarOrderService {
                         .findFirst().orElse(pSkus.get(0));
                 c.setSkuId(avail.getId());
                 c.setSkuName(avail.getName());
+                c.setUnitRatio(avail.getUnitRatio() != null && avail.getUnitRatio() >= 1 ? avail.getUnitRatio() : 1);
+            } else {
+                c.setUnitRatio(1);
             }
             c.setProductName(product.getName());
             c.setPicUrl(product.getPicUrl());

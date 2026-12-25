@@ -3,7 +3,7 @@
 // 「10 秒极速建品（首屏 6 项）+ 2 个折叠抽屉（进阶售卖 / 业绩低消限卡）」
 // 严守 90/8/2 黑曜石极简，暗场单手友好，不把新手老板吓跑。
 defineOptions({ options: { virtualHost: true } })
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { state as coreState, showToast, closeOverlay } from '../core'
 import { live, shopSaveDrink, shopUploadDrinkPhoto, shopCreateCategory, shopIsOwner, shopPerfOn } from '../live'
 import { choosePhotos } from '@/utils/upload'
@@ -591,6 +591,26 @@ const drawerFinOpen = ref(false)
 const countOrderPerf = ref<boolean>(m.value ? m.value.countOrderPerf !== false : true)
 const countMktPerf = ref<boolean>(m.value ? m.value.countMktPerf !== false : true)
 const countMinSpend = ref<boolean>(m.value ? m.value.countMinSpend !== false : true)
+// 1.1.0 Batch 3：库存开关、预警阈值与单瓶回收提成（元）
+const NON_STOCK_CAT_RE = /(小吃|小食|果盘|拼盘|零食|炸物|烧烤|主食|甜品|套餐|团购|其他|其它|杂项|服务|香烟)/
+function defaultManageStockForCat(cid: number): boolean {
+  if (isCombo.value) return false
+  const hit = cats.value.find((c: any) => Number(c.id) === Number(cid))
+  return !(hit && NON_STOCK_CAT_RE.test(String(hit.name || '').trim()))
+}
+const manageStockTouched = ref<boolean>(false)
+const manageStock = ref<boolean>(m.value ? m.value.manageStock !== false : defaultManageStockForCat(catId.value))
+watch(catId, (cid) => {
+  if (!m.value && !manageStockTouched.value && !isCombo.value) {
+    manageStock.value = defaultManageStockForCat(cid)
+  }
+})
+function toggleManageStock() {
+  manageStock.value = !manageStock.value
+  manageStockTouched.value = true
+}
+const stockWarnQty = ref<string>(m.value && m.value.stockWarnQty != null ? String(m.value.stockWarnQty) : '')
+const recycleCommYuan = ref<string>(m.value && m.value.recycleCommFen > 0 ? String(Math.round(Number(m.value.recycleCommFen)) / 100) : '')
 const memberPayPolicy = ref<number>(m.value ? Number(m.value.memberPayPolicy || 0) : 0)
 // 1.0.5 Batch 4A（5A）：商品级服务员提成（写入版本化 BarCommissionRuleDO；仅店主且开通提成模块可见）
 const canEditComm = computed(() => shopIsOwner() && shopPerfOn())
@@ -821,6 +841,20 @@ async function save() {
       sendCommMode = 0
     }
   }
+  let sendRecycleCommFen = 0
+  if (!isCombo.value && manageStock.value) {
+    const rawRc = recycleCommYuan.value.trim()
+    if (rawRc !== '') {
+      if (!/^\d+(\.\d{1,2})?$/.test(rawRc)) {
+        return showToast('单瓶回收提成请填正确金额（最多 2 位小数）', true)
+      }
+      const rcFen = Math.round(Number(rawRc) * 100)
+      if (rcFen < 0 || rcFen > 1000000) {
+        return showToast('单瓶回收提成范围 0–10000 元', true)
+      }
+      sendRecycleCommFen = rcFen
+    }
+  }
   const keptUrls = photos.value.filter((p) => !!p.url).map((p) => p.url as string)
   const newPhotoIds = photos.value.filter((p) => !!p.photoId).map((p) => p.photoId as number)
   const resolvedComboUnit = (comboUnit.value || '').trim() || '套'
@@ -869,6 +903,9 @@ async function save() {
     countOrderPerf: countOrderPerf.value,
     countMktPerf: countMktPerf.value,
     countMinSpend: countMinSpend.value,
+    manageStock: isCombo.value ? false : (!m.value && !manageStockTouched.value ? undefined : manageStock.value),
+    stockWarnQty: isCombo.value || !manageStock.value ? '' : stockWarnQty.value.trim(),
+    recycleCommFen: sendRecycleCommFen,
     memberPayPolicy: memberPayPolicy.value,
     commissionMode: sendCommMode,
     commissionAmount: sendCommAmt,
@@ -1363,6 +1400,39 @@ async function save() {
                 </view>
                 <view class="as-btn sds-tog" :class="countMinSpend ? 'sds-tog-on' : ''" data-qa="shop-drink-min-spend" @click="countMinSpend = !countMinSpend">{{ countMinSpend ? '计入' : '不计' }}</view>
               </view>
+              <template v-if="!isCombo">
+                <view class="sds-switch-row">
+                  <view class="min-w-0">
+                    <view class="text-xs text-[#F4F6FA]">开启库存管理</view>
+                    <view class="text-[10px] text-[#7D8498]">关闭后不出现在库存总览、出入库与盘点中</view>
+                  </view>
+                  <view class="as-btn sds-tog" :class="manageStock ? 'sds-tog-on' : ''" data-qa="shop-drink-manage-stock" @click="toggleManageStock()">{{ manageStock ? '管理' : '不管理' }}</view>
+                </view>
+                <view v-if="manageStock" class="grid grid-cols-2 gap-2">
+                  <view class="space-y-1">
+                    <view class="text-[10px] text-[#8E95A8]">库存预警阈值（基准单位）</view>
+                    <input
+                      type="number"
+                      :value="stockWarnQty"
+                      placeholder="留空不预警"
+                      placeholder-style="color:#6A6E80"
+                      class="sds-inp-sm font-mono-num"
+                      @input="stockWarnQty = val($event).replace(/\D/g, '')"
+                    />
+                  </view>
+                  <view class="space-y-1">
+                    <view class="text-[10px] text-[#8E95A8]">单瓶回收提成（元）</view>
+                    <input
+                      type="digit"
+                      :value="recycleCommYuan"
+                      placeholder="0"
+                      placeholder-style="color:#6A6E80"
+                      class="sds-inp-sm font-mono-num"
+                      @input="recycleCommYuan = val($event)"
+                    />
+                  </view>
+                </view>
+              </template>
               <view class="space-y-1.5 pt-1">
                 <view class="sds-lbl">会员卡结账限制</view>
                 <view class="grid grid-cols-3 gap-2">

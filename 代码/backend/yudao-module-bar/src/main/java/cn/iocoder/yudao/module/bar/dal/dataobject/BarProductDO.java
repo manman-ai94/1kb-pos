@@ -103,6 +103,12 @@ public class BarProductDO extends BaseDO {
     private Boolean countMinSpend;
     /** 1.0.5 管理库存可见（预留字段，默认 true，P0 UI 隐藏） */
     private Boolean trackInventory;
+    /** 1.1.0 Batch 3：是否管库存（1=是 0=否；0时库存/出入库/盘点不可见） */
+    private Boolean manageStock;
+    /** 1.1.0 Batch 3：库存预警阈值（基准单位，空=不预警） */
+    private Integer stockWarnQty;
+    /** 1.1.0 Batch 3：单瓶回收酒水默认提成（分） */
+    private Integer recycleCommFen;
     /** 1.0.5 会员卡结账限制：0 所有卡 1 仅本金 2 仅赠金 3 禁止使用 */
     private Integer memberPayPolicy;
     /** 状态：0 在售 1 沽清 2 下架 */

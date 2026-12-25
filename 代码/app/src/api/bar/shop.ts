@@ -174,6 +174,11 @@ export interface ShopProductBody {
   countMktPerf?: boolean
   countMinSpend?: boolean
   trackInventory?: boolean
+  /** 1.1.0 Batch 3：是否管库存 / 库存预警阈值 / 清空预警 / 单瓶回收提成(分) */
+  manageStock?: boolean
+  stockWarnQty?: number | null
+  clearStockWarnQty?: boolean
+  recycleCommFen?: number
   /** 1.0.5 Batch 1 会员卡结账：0 全卡 1 仅本金 2 仅赠金 3 禁止使用 */
   memberPayPolicy?: number
   allowSale?: boolean

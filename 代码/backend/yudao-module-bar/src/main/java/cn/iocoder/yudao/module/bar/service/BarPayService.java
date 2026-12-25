@@ -4029,7 +4029,8 @@ public class BarPayService {
         // 6.2（2026-12-10，Gemini 验收第 3 项）：签的钱都回来了，这张单从今天起才算数：
         // 另记一条结清记录（营业日、班次是回款这一刻的），单数、业绩、提成都算在今天。签单那天记的那一条带着"没回款"的标记，一直不算
         if (order.getCreditAmount() == 0 && Integer.valueOf(BarOrderDO.STATUS_PAID).equals(order.getStatus())) {
-            settleService.record(order, held, now);
+            // 1.1.0 Batch 3：签单回款补记结算行不重复快照/扣减库存（签单消费当日已扣）
+            settleService.record(order, held, now, false);
         }
         BarCreditTabDO upd = new BarCreditTabDO();
         upd.setId(tabId);

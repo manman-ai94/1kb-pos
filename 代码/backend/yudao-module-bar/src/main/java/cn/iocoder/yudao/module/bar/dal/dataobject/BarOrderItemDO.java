@@ -57,6 +57,8 @@ public class BarOrderItemDO extends BaseDO {
     private Long skuId;
     /** 1.0.5 Batch 1：下单所选 SKU 名称快照 */
     private String skuName;
+    /** 1.1.0 Batch 3 Helium P1-12：下单所选 SKU 与基准单位换算倍率快照（默认 1） */
+    private Integer unitRatio;
     /** 下单时的名称 */
     private String productName;
     /** 下单时的图片 */

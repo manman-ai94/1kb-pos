@@ -136,6 +136,9 @@ function setMenu(cats: any[], products: any[]) {
       countOrderPerf: p.countOrderPerf !== false,
       countMktPerf: p.countMktPerf != null ? !!p.countMktPerf : p.commissionable !== false,
       countMinSpend: p.countMinSpend !== false,
+      manageStock: (p as any).manageStock != null ? !!(p as any).manageStock : undefined,
+      stockWarnQty: (p as any).stockWarnQty != null ? Number((p as any).stockWarnQty) : null,
+      recycleCommFen: (p as any).recycleCommFen != null ? Number((p as any).recycleCommFen) : 0,
       memberPayPolicy: p.memberPayPolicy != null ? Number(p.memberPayPolicy) : 0,
       commissionMode: p.commissionMode != null ? Number(p.commissionMode) : 0,
       commissionAmount: p.commissionAmount != null ? Number(p.commissionAmount) : null,
@@ -583,6 +586,9 @@ export async function shopSaveDrink(f: {
   countOrderPerf?: boolean
   countMktPerf?: boolean
   countMinSpend?: boolean
+  manageStock?: boolean
+  stockWarnQty?: any
+  recycleCommFen?: any
   memberPayPolicy?: number
   commissionMode?: number
   commissionAmount?: number | null
@@ -715,6 +721,10 @@ export async function shopSaveDrink(f: {
         countOrderPerf: f.countOrderPerf == null ? old.countOrderPerf !== false : !!f.countOrderPerf,
         countMktPerf: f.countMktPerf != null ? !!f.countMktPerf : (f.commissionable == null ? old.commissionable !== false : !!f.commissionable),
         countMinSpend: f.countMinSpend == null ? old.countMinSpend !== false : !!f.countMinSpend,
+        manageStock: isCombo ? false : (f.manageStock != null ? !!f.manageStock : undefined),
+        stockWarnQty: !isCombo && f.stockWarnQty !== '' && f.stockWarnQty != null ? Math.max(0, Math.floor(Number(f.stockWarnQty))) : undefined,
+        clearStockWarnQty: !isCombo && f.stockWarnQty === '',
+        recycleCommFen: !isCombo && f.recycleCommFen != null ? Math.max(0, Math.round(Number(f.recycleCommFen))) : undefined,
         memberPayPolicy: f.memberPayPolicy != null ? f.memberPayPolicy : (old.memberPayPolicy || 0),
         commissionMode: f.commissionMode != null ? f.commissionMode : undefined,
         commissionAmount: f.commissionMode === 1 && f.commissionAmount != null ? f.commissionAmount : undefined,
@@ -748,6 +758,9 @@ export async function shopSaveDrink(f: {
         countOrderPerf: f.countOrderPerf !== false,
         countMktPerf: f.countMktPerf != null ? !!f.countMktPerf : (f.commissionable !== false),
         countMinSpend: f.countMinSpend !== false,
+        manageStock: isCombo ? false : (f.manageStock != null ? !!f.manageStock : undefined),
+        stockWarnQty: !isCombo && f.stockWarnQty !== '' && f.stockWarnQty != null ? Math.max(0, Math.floor(Number(f.stockWarnQty))) : undefined,
+        recycleCommFen: !isCombo && f.recycleCommFen != null ? Math.max(0, Math.round(Number(f.recycleCommFen))) : undefined,
         memberPayPolicy: f.memberPayPolicy != null ? f.memberPayPolicy : 0,
         commissionMode: f.commissionMode != null ? f.commissionMode : undefined,
         commissionAmount: f.commissionMode === 1 && f.commissionAmount != null ? f.commissionAmount : undefined,

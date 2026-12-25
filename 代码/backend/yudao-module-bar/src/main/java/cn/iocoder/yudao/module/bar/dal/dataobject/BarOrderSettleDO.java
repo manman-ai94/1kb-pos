@@ -113,6 +113,8 @@ public class BarOrderSettleDO extends BaseDO {
     private Long operatedBy;
     /** 什么时候 */
     private LocalDateTime operatedAt;
+    /** 1.1.0 Batch 3 Helium P0-1：结清/反结账时管库存酒水净基准数量快照 JSON（{"productId": baseQty}） */
+    private String stockSnapshotJson;
 
     /**
      * 结清那一刻的一样酒。金额单位是分。

@@ -23,6 +23,7 @@ public class BarStaffOpLogDO extends BaseDO {
     public static final String ACT_WINE = "WINE";
     public static final String ACT_REFUND = "REFUND";
     public static final String ACT_STAFF_PERM = "STAFF_PERM";
+    public static final String ACT_STOCK = "STOCK";
 
     @TableId
     private Long id;
