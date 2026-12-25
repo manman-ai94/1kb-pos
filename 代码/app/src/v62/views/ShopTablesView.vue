@@ -5,7 +5,7 @@
 // - 批量新增桌台：选区域、人数(默认2)、低消、名称前缀(选填)、起止数字、排除数字(如 4,7)、后缀(选填) + 实时预览
 // - 下载桌台码（5A）：默认全选，支持按区域/单桌勾选；小程序串行绘制 1080×1620 桌贴存相册带进度与停止，H5 支持拼图总览大图下载
 defineOptions({ options: { virtualHost: true } })
-import { computed, getCurrentInstance, ref } from 'vue'
+import { computed, getCurrentInstance, onUnmounted, ref } from 'vue'
 import { state as coreState, fmt, showToast } from '../core'
 import { live, shopBatchAddTables, shopBatchSaveTableRules } from '../live'
 import { openEditTableMinModal, openAddTableModal } from '../logic/shop63'
@@ -172,6 +172,17 @@ function toggleQrPickAllArea() {
   }
 }
 
+function drawFitText(ctx: any, text: string, cx: number, y: number, maxW: number, initSize: number, minSize: number, weight: string, color: string, fontFamily: string) {
+  let size = initSize
+  ctx.fillStyle = color
+  ctx.font = `${weight} ${size}px ${fontFamily}`
+  while (size > minSize && ctx.measureText(text).width > maxW) {
+    size = Math.max(minSize, Math.floor(size - Math.max(2, size * 0.08)))
+    ctx.font = `${weight} ${size}px ${fontFamily}`
+  }
+  ctx.fillText(text, cx, y)
+}
+
 function drawMiniPoster(ctx: any, x: number, y: number, w: number, h: number, shopTitle: string, tbl: any, qrImgObj: any) {
   const FONT = 'Outfit, -apple-system, "PingFang SC", sans-serif'
   ctx.save()
@@ -186,13 +197,9 @@ function drawMiniPoster(ctx: any, x: number, y: number, w: number, h: number, sh
 
   ctx.textAlign = 'center'
   ctx.textBaseline = 'alphabetic'
-  ctx.fillStyle = '#CFD6E6'
-  ctx.font = `500 ${Math.round(w * 0.045)}px ${FONT}`
-  ctx.fillText(shopTitle || '1Kb', w / 2, h * 0.12)
-
-  ctx.fillStyle = '#FFFFFF'
-  ctx.font = `500 ${Math.round(w * 0.22)}px ${FONT}`
-  ctx.fillText(String(tbl.no || ''), w / 2, h * 0.32)
+  // 1.0.12-rc2 P2-3：店名与长桌号（最长 16 字）按画布 84% 宽度自动缩字，严防穿出外框
+  drawFitText(ctx, shopTitle || '1Kb', w / 2, h * 0.12, w * 0.84, Math.round(w * 0.045), Math.max(18, Math.round(w * 0.024)), '500', '#CFD6E6', FONT)
+  drawFitText(ctx, String(tbl.no || ''), w / 2, h * 0.32, w * 0.84, Math.round(w * 0.22), Math.max(24, Math.round(w * 0.05)), '500', '#FFFFFF', FONT)
 
   ctx.fillStyle = '#E06478'
   ctx.fillRect(w / 2 - w * 0.06, h * 0.355, w * 0.12, Math.max(3, h * 0.004))
@@ -248,6 +255,64 @@ async function askTableQrBase64(tableId: number): Promise<string> {
   }
 }
 
+let batchQrTmpFile = ''
+function dropBatchQrFile() {
+  // #ifdef MP-WEIXIN
+  if (batchQrTmpFile) {
+    try { uni.getFileSystemManager().unlink({ filePath: batchQrTmpFile, fail: () => {} } as any) } catch (_) {}
+  }
+  // #endif
+  batchQrTmpFile = ''
+}
+
+function loadCanvasImageWithTimeout(cvs: any, src: string, isH5: boolean): Promise<any> {
+  return new Promise((resolve) => {
+    let settled = false
+    const done = (v: any) => { if (!settled) { settled = true; resolve(v) } }
+    try {
+      const im = isH5 ? new Image() : cvs.createImage()
+      im.onload = () => done(im)
+      im.onerror = () => done(null)
+      setTimeout(() => done(null), 3000)
+      im.src = src
+    } catch (_) {
+      done(null)
+    }
+  })
+}
+
+async function loadMpQrImage(cvs: any, b64: string, tableId: number): Promise<any> {
+  const pure = b64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '').replace(/\s+/g, '')
+  if (!pure) return null
+  const mime = pure.slice(0, 4) === '/9j/' ? 'image/jpeg' : 'image/png'
+  const direct = await loadCanvasImageWithTimeout(cvs, `data:${mime};base64,${pure}`, false)
+  if (direct) return direct
+  // #ifdef MP-WEIXIN
+  const ext = mime === 'image/jpeg' ? 'jpg' : 'png'
+  const tmpPath: string = await new Promise((resolve) => {
+    try {
+      const path = `${wx.env.USER_DATA_PATH}/batch-qr-${tableId}-${Date.now()}.${ext}`
+      uni.getFileSystemManager().writeFile({
+        filePath: path, data: pure, encoding: 'base64',
+        success: () => { batchQrTmpFile = path; resolve(path) },
+        fail: () => resolve(''),
+      } as any)
+    } catch (_) {
+      resolve('')
+    }
+  })
+  if (tmpPath) {
+    return await loadCanvasImageWithTimeout(cvs, tmpPath, false)
+  }
+  // #endif
+  return null
+}
+
+onUnmounted(() => {
+  qrCancelFlag.value = true
+  dropBatchQrFile()
+})
+
 async function startBatchQrExport() {
   if (qrExporting.value) return
   const targets = tables.value.filter((t: any) => qrPickedIds.value.includes(Number(t.id)))
@@ -261,45 +326,52 @@ async function startBatchQrExport() {
 
   // #ifdef H5
   try {
-    // 5A H5 端：拼成清晰多桌总览大图（每行 3 张，可直接打印裁切）
-    const cols = Math.min(3, targets.length)
-    const rows = Math.ceil(targets.length / cols)
-    const cw = 540, ch = 810, gap = 24
-    const canvas = document.createElement('canvas')
-    canvas.width = cols * cw + (cols + 1) * gap
-    canvas.height = rows * ch + (rows + 1) * gap
-    const ctx = canvas.getContext('2d')
-    if (ctx) {
+    // 1.0.12-rc2 P2-3：H5 按每张最多 24 桌（3×8，1716×6696 ≈ 11.5MP < WebKit 16.77MP 上限）分卷导出防 OOM 静默失败
+    const PAGE_SIZE = 24
+    const totalPages = Math.ceil(targets.length / PAGE_SIZE)
+    let exportedPages = 0
+    for (let page = 0; page < totalPages; page++) {
+      if (qrCancelFlag.value) break
+      const slice = targets.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)
+      const cols = Math.min(3, slice.length)
+      const rows = Math.ceil(slice.length / cols)
+      const cw = 540, ch = 810, gap = 24
+      const canvas = document.createElement('canvas')
+      canvas.width = cols * cw + (cols + 1) * gap
+      canvas.height = rows * ch + (rows + 1) * gap
+      const ctx = canvas.getContext('2d')
+      if (!ctx) {
+        showToast('画布内存不足，请按区域分批导出', true)
+        break
+      }
       ctx.fillStyle = '#060609'
       ctx.fillRect(0, 0, canvas.width, canvas.height)
-      for (let i = 0; i < targets.length; i++) {
+      for (let i = 0; i < slice.length; i++) {
         if (qrCancelFlag.value) break
-        const tbl = targets[i]
+        const tbl = slice[i]
         qrCurNo.value = String(tbl.no)
         const b64 = await askTableQrBase64(Number(tbl.id))
         let imgObj: any = null
         if (b64) {
           const pure = b64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '').replace(/\s+/g, '')
           const mime = pure.slice(0, 4) === '/9j/' ? 'image/jpeg' : 'image/png'
-          imgObj = await new Promise((resolve) => {
-            const im = new Image()
-            im.onload = () => resolve(im)
-            im.onerror = () => resolve(null)
-            im.src = `data:${mime};base64,${pure}`
-          })
+          imgObj = await loadCanvasImageWithTimeout(null, `data:${mime};base64,${pure}`, true)
         }
         const col = i % cols
         const row = Math.floor(i / cols)
         drawMiniPoster(ctx, gap + col * (cw + gap), gap + row * (ch + gap), cw, ch, shopTitle, tbl, imgObj)
-        qrDoneCnt.value = i + 1
+        qrDoneCnt.value = page * PAGE_SIZE + i + 1
       }
-      if (!qrCancelFlag.value) {
-        const a = document.createElement('a')
-        a.href = canvas.toDataURL('image/png')
-        a.download = `${shopTitle}-桌台二维码合集(${targets.length}桌).png`
-        a.click()
-        showToast(`已导出 ${targets.length} 张桌台二维码合集图`)
-      }
+      if (qrCancelFlag.value) break
+      const a = document.createElement('a')
+      a.href = canvas.toDataURL('image/png')
+      const suffix = totalPages > 1 ? `-第${page + 1}卷(共${totalPages}卷)` : ''
+      a.download = `${shopTitle}-桌台二维码合集(${slice.length}桌)${suffix}.png`
+      a.click()
+      exportedPages++
+    }
+    if (!qrCancelFlag.value && exportedPages > 0) {
+      showToast(totalPages > 1 ? `已分 ${exportedPages} 张图导出全部 ${targets.length} 桌二维码` : `已导出 ${targets.length} 张桌台二维码合集图`)
     }
   } catch (_) {
     showToast('批量导出失败，请重试', true)
@@ -330,23 +402,21 @@ async function startBatchQrExport() {
       qrCurNo.value = String(tbl.no)
       const b64 = await askTableQrBase64(Number(tbl.id))
       let imgObj: any = null
-      if (b64) {
-        const pure = b64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '').replace(/\s+/g, '')
-        const mime = pure.slice(0, 4) === '/9j/' ? 'image/jpeg' : 'image/png'
-        imgObj = await new Promise((resolve) => {
-          try {
-            const im = cvs.createImage()
-            im.onload = () => resolve(im)
-            im.onerror = () => resolve(null)
-            im.src = `data:${mime};base64,${pure}`
-          } catch (_) { resolve(null) }
-        })
+      try {
+        if (b64) {
+          imgObj = await loadMpQrImage(cvs, b64, Number(tbl.id))
+        }
+        if (qrCancelFlag.value) break
+        drawMiniPoster(ctx, 0, 0, W, H, shopTitle, tbl, imgObj)
+      } finally {
+        dropBatchQrFile()
       }
-      drawMiniPoster(ctx, 0, 0, W, H, shopTitle, tbl, imgObj)
+      if (qrCancelFlag.value) break
       const okOne = await new Promise<'ok' | 'auth' | 'err'>((resolve) => {
         ;(uni as any).canvasToTempFilePath({
           canvas: cvs, destWidth: W, destHeight: H, fileType: 'png',
           success: (r: any) => {
+            if (qrCancelFlag.value) { resolve('err'); return }
             uni.saveImageToPhotosAlbum({
               filePath: r.tempFilePath,
               success: () => resolve('ok'),
@@ -368,6 +438,7 @@ async function startBatchQrExport() {
       showToast(qrCancelFlag.value ? `已停止，成功保存 ${savedOk} 张桌贴码` : `已保存 ${savedOk}/${targets.length} 张桌贴码到相册`)
     }
   } finally {
+    dropBatchQrFile()
     qrExporting.value = false
   }
   // #endif
@@ -629,7 +700,7 @@ async function onRulePrimaryClick() {
   <view v-if="live.on" class="flex-1 flex flex-col overflow-hidden fade-in" data-qa="shop-tables-view">
     <view class="k63-sub-head" style="padding-right:var(--cap-right, 112px);">
       <view class="flex items-center gap-2 min-w-0">
-        <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs shrink-0 text-center" data-qa="shop-back" @click="state.subScreen = null">‹</view>
+        <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs shrink-0 text-center" data-qa="shop-back" @click="qrCancelFlag = true; state.subScreen = null">‹</view>
         <view class="min-w-0">
           <view class="text-sm font-semibold text-[#F4F6FA] truncate">桌台管理</view>
           <view class="text-[10px] text-[#8E95A8]">共 {{ tables.length }} 桌 · 点桌台改人数/低消/桌贴码</view>

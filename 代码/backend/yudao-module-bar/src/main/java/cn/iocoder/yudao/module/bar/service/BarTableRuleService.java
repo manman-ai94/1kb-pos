@@ -303,11 +303,16 @@ public class BarTableRuleService {
     }
 
     /**
-     * 在 BarOrderService.placeOrder 锁单（bar_order FOR UPDATE）内原子校验：
+     * 在 BarOrderService.placeOrder / BarVoidApprovalService 锁单（bar_order FOR UPDATE）内原子校验：
      * 1) 桌台可见限制（白名单/黑名单）；
-     * 2) 桌台限点数量（已点有效未退份数 + 本轮份数 <= maxQty）。
+     * 2) 桌台限点数量（已点自费有效未退份数 + 本轮份数 <= maxQty；排除开台例送、跨桌受赠与赠饮/商品券核销份数）。
      */
     public void validateOrderItemsInTx(BarOrderDO order, Map<Long, Integer> batchQtyByProduct, Map<Long, BarProductDO> prodCache) {
+        validateOrderItemsInTx(order, batchQtyByProduct, prodCache, null);
+    }
+
+    public void validateOrderItemsInTx(BarOrderDO order, Map<Long, Integer> batchQtyByProduct,
+                                       Map<Long, BarProductDO> prodCache, Map<Long, Integer> releasedQtyByProduct) {
         if (order == null || order.getTableId() == null || CollUtil.isEmpty(batchQtyByProduct)) {
             return;
         }
@@ -326,7 +331,7 @@ public class BarTableRuleService {
                 }
             }
         }
-        // 2. 桌台限点校验（在 bar_order FOR UPDATE 锁内统计当前单有效份数，天然并发安全）
+        // 2. 桌台限点校验（在 bar_order FOR UPDATE 锁内统计当前单自费有效份数，天然并发安全）
         Map<Long, Integer> limitMap = maxQtyMap(rule);
         if (limitMap.isEmpty()) {
             return;
@@ -341,15 +346,21 @@ public class BarTableRuleService {
                 .in(BarOrderItemDO::getProductId, hitPids)
                 .eq(BarOrderItemDO::getKind, BarOrderItemDO.KIND_NORMAL));
         for (BarOrderItemDO it : existingItems) {
+            // 1.0.12-rc2 P2-1：排除开台例送、邻桌跨桌赠酒与店员赠饮/商品券核销份数，不让赠品挤占客人正常购买限额
+            if (Boolean.TRUE.equals(it.getOpenGift()) || cn.hutool.core.util.StrUtil.isNotBlank(it.getCrossFrom())) {
+                continue;
+            }
             int live = Math.max(0, (it.getQuantity() == null ? 0 : it.getQuantity())
-                    - (it.getVoidQuantity() == null ? 0 : it.getVoidQuantity()));
+                    - (it.getVoidQuantity() == null ? 0 : it.getVoidQuantity())
+                    - (it.getGiftQuantity() == null ? 0 : it.getGiftQuantity()));
             if (live > 0) {
                 alreadyByProd.merge(it.getProductId(), live, Integer::sum);
             }
         }
         for (Long pid : hitPids) {
             int maxQty = limitMap.get(pid);
-            int already = alreadyByProd.getOrDefault(pid, 0);
+            int released = releasedQtyByProduct == null ? 0 : Math.max(0, releasedQtyByProduct.getOrDefault(pid, 0));
+            int already = Math.max(0, alreadyByProd.getOrDefault(pid, 0) - released);
             int adding = batchQtyByProduct.getOrDefault(pid, 0);
             if (already + adding > maxQty) {
                 int canMore = Math.max(0, maxQty - already);
@@ -453,6 +464,54 @@ public class BarTableRuleService {
                 }
             }
             out.add(pi);
+        }
+        // 1.0.12-rc2 P1-2：按主 skuId ASC（nullsLast）排序，确保整批与逐项降级循环均严格对齐全局 bar_sku_soldout(sku_id ASC) 锁序
+        out.sort(Comparator.comparing(BarOrderService.PlaceItem::getSkuId, Comparator.nullsLast(Long::compareTo))
+                .thenComparing(BarOrderService.PlaceItem::getProductId, Comparator.nullsLast(Long::compareTo)));
+        return out;
+    }
+
+    /**
+     * 1.0.12-rc2 P1-2：汇总开台必点清单涉及的全部 SKU ID（含单品 skuId 与店内套餐父/默认子杯 skuId），
+     * 供 BarOrderService.open 在调用例送与必点前按全局 sku_id ASC 一次性预锁 bar_sku_soldout。
+     */
+    public Set<Long> collectMandatorySkuIds(List<BarOrderService.PlaceItem> mandItems) {
+        if (CollUtil.isEmpty(mandItems)) return Set.of();
+        TreeSet<Long> out = new TreeSet<>();
+        Set<Long> pids = new LinkedHashSet<>();
+        for (BarOrderService.PlaceItem pi : mandItems) {
+            if (pi == null) continue;
+            if (pi.getSkuId() != null && pi.getSkuId() > 0) {
+                out.add(pi.getSkuId());
+            }
+            if (pi.getProductId() != null && pi.getProductId() > 0) {
+                pids.add(pi.getProductId());
+            }
+        }
+        if (pids.isEmpty()) return out;
+        List<BarProductDO> prods = productMapper.selectList(new LambdaQueryWrapperX<BarProductDO>()
+                .in(BarProductDO::getId, pids));
+        List<BarProductDO> combos = prods.stream()
+                .filter(p -> Objects.equals(p.getProductType(), BarProductDO.TYPE_COMBO))
+                .toList();
+        if (!combos.isEmpty()) {
+            Map<Long, List<BarProductSkuDO>> comboSkus = catalogService.listSkusByProductIds(
+                    combos.stream().map(BarProductDO::getId).collect(Collectors.toSet()));
+            comboSkus.values().stream().flatMap(List::stream)
+                    .filter(s -> s != null && s.getId() != null && s.getId() > 0)
+                    .forEach(s -> out.add(s.getId()));
+            Map<Long, BarComboService.ComboMeta> metaMap = comboService.hydrateCombos(combos);
+            for (BarComboService.ComboMeta cm : metaMap.values()) {
+                if (cm == null || cm.getGroups() == null) continue;
+                for (BarComboService.ComboGroupResp g : cm.getGroups()) {
+                    if (g == null || g.getItems() == null) continue;
+                    for (BarComboService.ComboItemResp ci : g.getItems()) {
+                        if (ci != null && ci.getSkuId() != null && ci.getSkuId() > 0) {
+                            out.add(ci.getSkuId());
+                        }
+                    }
+                }
+            }
         }
         return out;
     }

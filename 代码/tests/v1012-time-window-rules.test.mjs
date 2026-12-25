@@ -115,3 +115,26 @@ test('1.0.12 Part B1（新增#5c）：批量新增桌台支持起止号、前后
   const listAfter = ok(await get(A, '/bar/table/list', { areaId }), '回滚后查桌台')
   assert.equal(listAfter.some((t) => t.no === 'K11座'), false, '撞号回滚不得残留新桌')
 })
+
+test('1.0.12-rc2 回归：P2-2 setSkuSoldout 回包合并规则时段 + P2-3 批量建台 count 分支应用 excludeDigits', async () => {
+  const outStart = hhmmShift(120)
+  const outEnd = hhmmShift(180)
+  const ridRule = ok(await post(A, '/bar/soldout/window-rules/save', {
+    name: 'rc2回包合并验证', windows: [{ start: outStart, end: outEnd }], categoryIds: [catB], productIds: [],
+  }), '建分类B非可售时段规则')
+  const prods = ok(await get(A, '/bar/product/page', { pageNo: 1, pageSize: 100 }), '查B1 SKU').list
+  const skuB1 = prods.find((x) => x.id === prodB1).skus[0].id
+  const setResp = ok(await post(A, '/bar/soldout/set', { skuId: skuB1, mode: 0 }), '调setSkuSoldout恢复正常估清')
+  assert.equal(setResp.soldOut, true, 'P2-2：命中分类非可售时段规则时，setSkuSoldout回包必须仍为soldOut=true')
+  assert.equal(setResp.reason, 'WINDOW', 'P2-2：回包原因必须为WINDOW')
+  ok(await post(A, '/bar/soldout/window-rules/delete', { id: ridRule }), '清理规则')
+
+  // P2-3：旧 count 分支传 excludeDigits:"4,7" 也应跳过 4 与 7
+  const cIds = ok(await post(A, '/bar/table/batch-create', {
+    areaId, prefix: 'C', start: 1, count: 6, excludeDigits: '4,7', seats: 2,
+  }), 'count分支带excludeDigits建6桌')
+  assert.equal(cIds.length, 6)
+  const tList = ok(await get(A, '/bar/table/list', { areaId }), '查桌台')
+  const nos = cIds.map((id) => tList.find((t) => t.id === id).no)
+  assert.deepEqual(nos, ['C1', 'C2', 'C3', 'C5', 'C6', 'C8'], 'count分支必须同步跳过含4和7的序号')
+})

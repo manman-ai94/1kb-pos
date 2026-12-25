@@ -462,7 +462,26 @@ public class BarSoldoutService {
     }
 
     /**
-     * 开台例送安全尝试扣减（Carbon P1-4）：若该例送商品今日已估清/不在时段/余量不足，返回 false 优雅跳过而不阻断开台；
+     * 1.0.12-rc2 P1-2：按全局 sku_id ASC 一次性预锁一批 bar_sku_soldout 行，
+     * 供 BarOrderService.open 同时执行开台例送与开台必点前对齐锁序，杜绝跨钩子/降级循环 AB-BA 死锁。
+     */
+    public void prelockSkusAscInTx(Collection<Long> skuIds) {
+        if (CollUtil.isEmpty(skuIds)) return;
+        List<Long> sorted = skuIds.stream()
+                .filter(id -> id != null && id > 0)
+                .distinct()
+                .sorted()
+                .toList();
+        if (sorted.isEmpty()) return;
+        soldoutMapper.selectList(new LambdaQueryWrapperX<BarSkuSoldoutDO>()
+                .in(BarSkuSoldoutDO::getSkuId, sorted)
+                .orderByAsc(BarSkuSoldoutDO::getSkuId)
+                .last("FOR UPDATE"));
+    }
+
+    /**
+     * 开台例送安全尝试扣减（Carbon P1-4 & 1.0.12-rc2 P2-2）：
+     * 若该例送商品今日已估清 / 命中 SKU 专属或分类/商品 bar_time_window_rule 非可售时段 / 余量不足，返回 false 优雅跳过而不阻断开台；
      * 扣减成功后同步往例送明细写回 soldoutBizDay/soldoutEpoch/soldoutDeductedQty，供误开台撤台时精准回补。
      */
     public boolean tryDeductOpenGiftInTx(Long orderId, Long skuId, Long productId, int qty, Supplier<BarOrderItemDO> insertAndReturnItem) {
@@ -473,15 +492,18 @@ public class BarSoldoutService {
         BarSkuSoldoutDO row = soldoutMapper.selectOne(new LambdaQueryWrapperX<BarSkuSoldoutDO>()
                 .eq(BarSkuSoldoutDO::getSkuId, skuId)
                 .last("FOR UPDATE"));
+        LocalDateTime now = LocalDateTime.now();
+        LocalDate today = currentBizDay(now);
+        List<BarTimeWindowRuleDO> enabledRules = listEnabledWindowRules();
+        BarProductDO prod = (!enabledRules.isEmpty() && productId != null) ? productMapper.selectById(productId) : null;
+        List<TimeWindow> ruleWins = resolveRuleWindowsFor(prod, enabledRules);
+        EffectiveState st = effectiveState(row, false, today, now.toLocalTime(), ruleWins);
+        if (st.isSoldOut()) {
+            return false;
+        }
         if (row == null) {
             insertAndReturnItem.get();
             return true;
-        }
-        LocalDateTime now = LocalDateTime.now();
-        LocalDate today = currentBizDay(now);
-        EffectiveState st = effectiveState(row, false, today, now.toLocalTime());
-        if (st.isSoldOut()) {
-            return false;
         }
         if (st.getMode() == BarSkuSoldoutDO.MODE_QTY && nz(st.getRemainQty()) < qty) {
             return false;
@@ -685,8 +707,8 @@ public class BarSoldoutService {
                     .eq(BarProductDO::getId, product.getId())
                     .set(BarProductDO::getStatus, BarProductDO.STATUS_ON_SALE));
         }
-        BarSkuSoldoutDO latest = soldoutMapper.selectById(sku.getId());
-        return effectiveState(latest, false, today, now.toLocalTime());
+        // 1.0.12-rc2 P2-2：同步合并分类/商品 bar_time_window_rule 规则时段，确保单点改估清回包与菜单/下单口径 100% 一致
+        return effectiveOfSku(sku, product);
     }
 
     /**

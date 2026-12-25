@@ -306,19 +306,35 @@ public class BarOrderService {
         }
         BarShiftLock.Held held = shiftLock.hold("开台");
         if (openGift) {
+            // 1.0.12-rc2 P1-2：先收集「开台例送 + 开台必点（含套餐子杯）」涉及的全部 skuId，
+            // 严格按全局 bar_sku_soldout(sku_id ASC) 一次性预锁齐，消除跨钩子与逐项降级循环的 AB-BA 死锁
+            List<PlaceItem> mandItems = tableRuleService.buildMandatoryPlaceItems(table, order.getGuests());
+            Set<Long> prelockSkus = new TreeSet<>();
+            Long giftSkuId = openGiftService.previewOpenGiftSkuId(table);
+            if (giftSkuId != null) {
+                prelockSkus.add(giftSkuId);
+            }
+            if (!mandItems.isEmpty()) {
+                prelockSkus.addAll(tableRuleService.collectMandatorySkuIds(mandItems));
+            }
+            if (!prelockSkus.isEmpty()) {
+                soldoutService.prelockSkusAscInTx(prelockSkus);
+            }
             openGiftService.onOpen(order, table, held);
-            placeMandatoryOnOpen(order, table);
+            if (!mandItems.isEmpty()) {
+                placeMandatoryOnOpen(order, mandItems);
+            }
         }
         return order.getId();
     }
 
     /**
-     * 1.0.12 Part B2（新增#5b）：店员正式开台自动落「开台必点」实计消费单品。
-     * 通过 JDBC Savepoint（PROPAGATION_NESTED）隔离单品并发估清等业务异常，不因单个必点品异常阻断开台；
-     * 若遇数据库锁冲突/死锁异常则原样抛出，交给外层 @BarDeadlockRetry 整单重试。
+     * 1.0.12 Part B2（新增#5b）& rc2 P1-2：店员正式开台自动落「开台必点」实计消费单品。
+     * - mandItems 已按 skuId ASC 排序且全部 bar_sku_soldout 已在进入前按 sku_id ASC 预锁齐；
+     * - 通过 JDBC Savepoint（PROPAGATION_NESTED）仅隔离 ServiceException（单品下架/估清/时段）；
+     * - 凡 org.springframework.dao.DataAccessException（死锁/等锁超时/连接或 SQL 异常）一律原样抛出，绝不吞掉污染外层事务。
      */
-    private void placeMandatoryOnOpen(BarOrderDO order, BarTableDO table) {
-        List<PlaceItem> mandItems = tableRuleService.buildMandatoryPlaceItems(table, order.getGuests());
+    private void placeMandatoryOnOpen(BarOrderDO order, List<PlaceItem> mandItems) {
         if (CollUtil.isEmpty(mandItems)) {
             return;
         }
@@ -327,18 +343,18 @@ public class BarOrderService {
         try {
             nestedTx.executeWithoutResult(st ->
                     placeOrderCore(order.getId(), mandItems, "开台必点", null, false, false, false, false, true));
-        } catch (org.springframework.dao.PessimisticLockingFailureException e) {
+        } catch (org.springframework.dao.DataAccessException e) {
             throw e;
-        } catch (RuntimeException ex) {
-            // 若整批必点因个别单品并发售罄回滚了 savepoint，且有多个必点品，逐个尝试落单确保其余有效必点仍能落入
+        } catch (cn.iocoder.yudao.framework.common.exception.ServiceException ex) {
+            // 若整批必点因个别单品并发售罄回滚了 savepoint，且有多个必点品，按 skuId ASC 逐个尝试落单确保其余有效必点仍能落入
             if (mandItems.size() > 1) {
                 for (PlaceItem one : mandItems) {
                     try {
                         nestedTx.executeWithoutResult(st ->
                                 placeOrderCore(order.getId(), List.of(one), "开台必点", null, false, false, false, false, true));
-                    } catch (org.springframework.dao.PessimisticLockingFailureException lockEx) {
-                        throw lockEx;
-                    } catch (RuntimeException ignoredOne) {
+                    } catch (org.springframework.dao.DataAccessException dbEx) {
+                        throw dbEx;
+                    } catch (cn.iocoder.yudao.framework.common.exception.ServiceException ignoredOne) {
                         // 单个失效必点品不阻断正常开台
                     }
                 }

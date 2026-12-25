@@ -104,6 +104,8 @@ public class BarVoidApprovalService {
     @Resource
     private BarComboService comboService;
     @Resource
+    private BarTableRuleService tableRuleService;
+    @Resource
     private BarPermService permService;
     @Resource
     private BarAdjustService adjustService;
@@ -576,6 +578,7 @@ public class BarVoidApprovalService {
             requireNoPendingPay(order.getId());
 
             List<SwapOldEntry> oldEntries = new ArrayList<>();
+            Map<Long, Integer> oldReleasedByProd = new HashMap<>();
             int oldTotal = 0;
             int totalOldQty = 0;
             boolean anyPaid = false;
@@ -629,6 +632,9 @@ public class BarVoidApprovalService {
                 oe.setQuantity(avail);
                 oe.setAmount(amt);
                 oldEntries.add(oe);
+                if (item.getProductId() != null) {
+                    oldReleasedByProd.merge(item.getProductId(), avail, Integer::sum);
+                }
             }
             if (anyPaid && anyUnpaid) {
                 throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("已付款与未付款商品不能混选换品，请分开操作");
@@ -640,6 +646,7 @@ public class BarVoidApprovalService {
             boolean prepaySwap = unpaidSwap && anyPrepayPending;
 
             List<SwapNewEntry> newEntries = new ArrayList<>();
+            Map<Long, BarProductDO> newProdCache = new HashMap<>();
             int newTotal = 0;
             int totalNewQty = 0;
             List<String> newLabels = new ArrayList<>();
@@ -649,6 +656,7 @@ public class BarVoidApprovalService {
                         || Boolean.FALSE.equals(prod.getAllowSale())) {
                     throw exception(SWAP_PRODUCT_INVALID);
                 }
+                newProdCache.put(prod.getId(), prod);
                 int q = e.getValue();
                 boolean isTargetCombo = Objects.equals(prod.getProductType(), BarProductDO.TYPE_COMBO);
                 if (isTargetCombo) {
@@ -674,6 +682,9 @@ public class BarVoidApprovalService {
                 newEntries.add(ne);
                 newLabels.add(prod.getName() + "×" + q);
             }
+
+            // 1.0.12-rc2 P1-1：提审前置校验桌台可见限制与净增桌台限点（防未结免审直换与无效挂审单绕过）
+            tableRuleService.validateOrderItemsInTx(order, targetQtyMap, newProdCache, oldReleasedByProd);
 
             // 已付换品严格限制新总额 >= 原总额防变相退款；未结单尚未收款允许任意价格直接更换
             if (!unpaidSwap && newTotal < oldTotal) {
@@ -1275,6 +1286,15 @@ public class BarVoidApprovalService {
                         .set(BarOrderBatchDO::getPrepayExpireAt, null));
             }
         }
+
+        // 1.0.12-rc2 P1-1：审批落库原子强拦（原品 voidQuantity 已落库，同品换规格不误杀，且挂审期间新配桌台规则实时生效）
+        Map<Long, Integer> approveNewQtyByProd = new LinkedHashMap<>();
+        for (SwapNewEntry ne : payload.getNewItems()) {
+            if (ne != null && ne.getProductId() != null && ne.getQuantity() > 0) {
+                approveNewQtyByProd.merge(ne.getProductId(), ne.getQuantity(), Integer::sum);
+            }
+        }
+        tableRuleService.validateOrderItemsInTx(order, approveNewQtyByProd, null);
 
         // 2) 更新订单总额 + 先插入新换品批次和明细（支持店内套餐父行 + KIND_IN_SET 子杯行），再调 quote 重算
         int nextTotal = Math.max(0, nz(order.getTotalAmount()) - oldTotal + newTotal);

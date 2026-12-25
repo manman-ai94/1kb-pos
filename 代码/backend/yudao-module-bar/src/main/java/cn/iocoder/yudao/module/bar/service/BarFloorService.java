@@ -150,8 +150,22 @@ public class BarFloorService {
             if (reqVO.getCount() == null || reqVO.getCount() < 1 || reqVO.getCount() > 100) {
                 throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("请填写终止号或 1–100 之间的数量");
             }
-            for (int i = 0; i < reqVO.getCount(); i++) {
-                numbers.add(start + i);
+            // 1.0.12-rc2 P2-3：旧 count 分支同步应用 excludes 排除数字过滤，避免传入 excludeDigits 时静默失效
+            int cursor = start;
+            int guard = start + 2000;
+            while (numbers.size() < reqVO.getCount() && cursor <= guard) {
+                String s = String.valueOf(cursor);
+                boolean skip = false;
+                for (String ex : excludes) {
+                    if (s.contains(ex)) { skip = true; break; }
+                }
+                if (!skip) {
+                    numbers.add(cursor);
+                }
+                cursor++;
+            }
+            if (numbers.size() < reqVO.getCount()) {
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("排除数字过多，无法在合理序号内生成所需桌台数量");
             }
         }
 

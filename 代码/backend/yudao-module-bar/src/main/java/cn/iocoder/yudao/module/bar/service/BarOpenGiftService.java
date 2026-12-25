@@ -171,15 +171,47 @@ public class BarOpenGiftService {
      * 这里出任何错都不让开台失败：落明细那几步放在一个"保存点"里，出错只退回到保存点（不会留下半截的一轮），开台照常提交。
      * 数据库判死锁、等锁超时照旧抛出去（整个事务已经保不住了）。事务里只写数据库
      */
+    /**
+     * 1.0.12-rc2 P1-2：只读预查本次开台可能命中的开台例送默认 SKU ID，供 BarOrderService.open
+     * 与开台必点 SKU 合并后按全局 sku_id ASC 一次性预锁 bar_sku_soldout，彻底消除 AB-BA 死锁。
+     */
+    public Long previewOpenGiftSkuId(BarTableDO table) {
+        if (table == null) return null;
+        BarOpenGiftRuleDO rule = ruleMapper.selectOne(new LambdaQueryWrapperX<BarOpenGiftRuleDO>().last("LIMIT 1"));
+        if (rule == null || !Boolean.TRUE.equals(rule.getEnabled()) || rule.getProductId() == null) {
+            return null;
+        }
+        List<Long> areas = rule.getAreaIds() == null ? List.of() : rule.getAreaIds();
+        if (!areas.isEmpty() && !areas.contains(table.getAreaId())) {
+            return null;
+        }
+        BarProductDO product = productMapper.selectById(rule.getProductId());
+        if (product == null || Objects.equals(product.getStatus(), BarProductDO.STATUS_OFF)
+                || Boolean.FALSE.equals(product.getAllowSale())
+                || Objects.equals(product.getProductType(), BarProductDO.TYPE_COMBO)) {
+            return null;
+        }
+        List<BarProductSkuDO> skus = productSkuMapper.selectList(new LambdaQueryWrapperX<BarProductSkuDO>()
+                .eq(BarProductSkuDO::getProductId, product.getId())
+                .orderByDesc(BarProductSkuDO::getIsDefault)
+                .orderByAsc(BarProductSkuDO::getSort)
+                .orderByAsc(BarProductSkuDO::getId));
+        BarProductSkuDO defSku = skus.stream()
+                .filter(s -> !Objects.equals(s.getStatus(), BarProductSkuDO.STATUS_OFF))
+                .findFirst().orElse(null);
+        return defSku == null ? null : defSku.getId();
+    }
+
     public Long onOpen(BarOrderDO order, BarTableDO table, BarShiftLock.Held held) {
         try {
             TransactionTemplate nested = new TransactionTemplate(transactionManager);
             nested.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
             return nested.execute(tx -> give(order, table, held));
-        } catch (PessimisticLockingFailureException e) {
+        } catch (org.springframework.dao.DataAccessException e) {
+            // 1.0.12-rc2 P1-2：凡数据库/锁/超时级 DataAccessException 一律原样抛出，绝不吞掉已污染事务的异常
             throw e;
-        } catch (RuntimeException e) {
-            log.warn("[开台例送] 单 {}（{}）没送成，开台照常：{}", order.getId(), order.getTableNo(), e.toString());
+        } catch (cn.iocoder.yudao.framework.common.exception.ServiceException e) {
+            log.warn("[开台例送] 单 {}（{}）没送成，开台照常：{}", order.getId(), order.getTableNo(), e.getMessage());
             return null;
         }
     }

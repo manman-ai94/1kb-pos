@@ -205,3 +205,81 @@ test('3. 桌台限点（批量多桌局部保存不清空原规则 + 退单释�
   const okCount = parallel.filter((r) => r.code === 0).length
   assert.equal(okCount, 1, `并发抢限点1份商品应严格只有1路成功，实际=${okCount}`)
 })
+
+test('4. 1.0.12-rc2 红队回归：P1-1换品禁绕过可见/限点 + P1-2例送必点同开零死锁 + P2-1赠饮/跨桌受赠不占限点额度', async () => {
+  // 清空 T3 规则，重新配置：黑名单隐藏 prodOff（先上架），限点 prodB=1 份
+  ok(await put(A, '/bar/product/update-status', { id: prodOff, status: 0 }), '恢复prodOff在售')
+  ok(await post(A, '/bar/table/rules/batch-save', {
+    tableIds: [t3],
+    patchVisible: true,
+    visibleMode: 2,
+    visibleProductIds: [prodOff],
+    patchMandatory: true,
+    mandatoryItems: [{ productId: prodA, byTable: true, tableQty: 1, byGuest: false, guestQty: 0 }],
+    patchLimits: true,
+    qtyLimits: [{ productId: prodB, maxQty: 1 }],
+  }), 'T3配黑名单prodOff+必点prodA+限点prodB=1')
+
+  // P1-2：开启开台例送（prodB，skuId 高于 prodA），给 prodA 和 prodB 都设当日限量，验证同事务例送+必点不死锁且正常落单
+  const prodList = ok(await get(A, '/bar/product/page', { pageNo: 1, pageSize: 50 }), '查商品SKU').list
+  const skuA = prodList.find((x) => x.id === prodA).skus[0].id
+  const skuB = prodList.find((x) => x.id === prodB).skus[0].id
+  ok(await post(A, '/bar/soldout/set', { skuId: skuA, mode: 2, qty: 20 }), 'prodA设限量20')
+  ok(await post(A, '/bar/soldout/set', { skuId: skuB, mode: 2, qty: 20 }), 'prodB设限量20')
+  ok(await post(A, '/bar/open-gift/save', { enabled: true, productId: prodB, quantity: 1, areaIds: [] }), '开例送prodB')
+
+  // 先清掉上一个用例的 T3 订单
+  const openList0 = ok(await get(A, '/bar/order/open-list', {}), '查在座单')
+  const prevO3 = openList0.find((x) => x.tableId === t3)
+  if (prevO3) {
+    const pi = ok(await get(A, '/bar/pay/info', { orderId: prevO3.id }), '查旧T3账单')
+    if (pi.remaining > 0) {
+      ok(await post(A, '/bar/pay/pay', { orderId: prevO3.id, method: 3, amount: pi.remaining, requestId: rid('clr-prev-t3') }), '结旧T3')
+    }
+    await post(A, '/bar/pay/settle', { orderId: prevO3.id, clearTable: true })
+    ok(await post(A, '/bar/order/clear', { orderId: prevO3.id }), '清旧T3')
+  }
+
+  // 正式开桌 T3：同时命中开台例送 prodB(1份) + 开台必点 prodA(1份)
+  const o3 = ok(await post(A, '/bar/order/open', { tableId: t3, guests: 2 }), '例送+必点同开T3')
+  const d3 = ok(await get(A, '/bar/order/get', { id: o3 }), '查T3明细')
+  const openGiftRow = d3.batches.flatMap((b) => b.items).find((it) => it.productId === prodB && it.openGift)
+  const mandRow = d3.batches.flatMap((b) => b.items).find((it) => it.productId === prodA)
+  assert.ok(openGiftRow, '应成功落开台例送prodB')
+  assert.ok(mandRow, '应成功落开台必点prodA')
+
+  // P2-1：尽管开台例送已落 1 份 prodB，且再下 1 份店员赠饮也不占额度，客人自己付费点 1 份 prodB 仍须成功！
+  ok(await post(A, '/bar/order/place', {
+    orderId: o3, items: [{ productId: prodB, quantity: 1 }], requestId: rid('p21-buy1'),
+  }), '例送不挤占限点额度，付费点第1份prodB应成功')
+  fail(await post(A, '/bar/order/place', {
+    orderId: o3, items: [{ productId: prodB, quantity: 1 }], requestId: rid('p21-buy2'),
+  }), '再付费点第2份prodB应超限拦截')
+
+  // P1-1：无退单权服务员下 1 份 prodA（prepay=true 未出票），试图免审换品为黑名单 prodOff 或超限 prodB 必被拦截！
+  ok(await post(staff, '/bar/order/place', {
+    orderId: o3, items: [{ productId: prodA, quantity: 1 }], prepay: true, requestId: rid('p11-prepay'),
+  }), '服务员下未结未出票prodA')
+  const d3b = ok(await get(A, '/bar/order/get', { id: o3 }), '查未出票明细')
+  const prepayBatch = d3b.batches.find((b) => b.prepayPending)
+  const prepayItem = prepayBatch.items[0]
+
+  fail(await post(staff, '/bar/approval/submit-swap', {
+    orderId: o3,
+    itemIds: [prepayItem.id],
+    targets: [{ productId: prodOff, quantity: 1 }],
+    reason: '绕过黑名单测试',
+    requestId: rid('p11-swap-hid'),
+  }), 'P1-1：未出票免审换品换入黑名单商品必拦')
+
+  fail(await post(staff, '/bar/approval/submit-swap', {
+    orderId: o3,
+    itemIds: [prepayItem.id],
+    targets: [{ productId: prodB, quantity: 1 }],
+    reason: '绕过桌台限点测试',
+    requestId: rid('p11-swap-lim'),
+  }), 'P1-1：未出票免审换品超桌台限点必拦')
+
+  // 关例送还原状态
+  ok(await post(A, '/bar/open-gift/save', { enabled: false, productId: null, quantity: 1, areaIds: [] }), '关例送')
+})
