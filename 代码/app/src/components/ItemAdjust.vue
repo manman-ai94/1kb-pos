@@ -276,7 +276,7 @@ const go = () => {
             </view>
           </view>
           <view v-if="showQuota" class="ia-quota">
-            <text :class="{ 'ia-quota-over': overQuota }">本班可赠 {{ money(giftLeft ?? 0) }}</text>
+            <text :class="{ 'ia-quota-over': overQuota }">本班可赠 {{ money(giftLeft || 0) }}</text>
             <text v-if="giftNote" class="ia-quota-note">{{ ' · ' + giftNote }}</text>
           </view>
 

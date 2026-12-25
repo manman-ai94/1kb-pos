@@ -1450,7 +1450,7 @@ const back = () => uni.navigateBack({ fail: () => uni.reLaunch({ url: '/pages/ho
       <!-- 小程序右上角有微信的胶囊按钮：这一行右边让出它的宽度（utils/device.ts 的 capRight；网页版、App 是 0），放不下的小字自己折到下一行 -->
       <view class="pp-head" :style="wide ? '' : `padding-top: ${top}px; padding-right: ${Math.max(0, device.capRight - 16)}px`">
         <view class="pp-back tap" @click="back"><image class="pp-back-icon" src="/static/icons/back.svg" /></view>
-        <text class="pp-title serif">{{ order?.tableNo }} 结账</text>
+        <text class="pp-title serif">{{ order ? order.tableNo : '' }} 结账</text>
         <text v-if="reopened" class="tg tg-red">反结账</text>
         <!-- 手机上不写"2 人 · 2 分钟"（减法） -->
         <text v-if="order && wide" class="pp-sub">{{ headSub }}</text>
@@ -1893,7 +1893,7 @@ const back = () => uni.navigateBack({ fail: () => uni.reLaunch({ url: '/pages/ho
                 <text class="lab">按杯退</text>
                 <view class="chip tap pp-ratio" :class="{ 'is-on': prorate }" @click="toggleProrate">按比例</view>
               </view>
-              <scroll-view scroll-y class="pp-cups-list">
+              <view class="pp-cups-list">
                 <view v-for="s in cupItems" :key="s.itemId" class="pp-cup">
                   <view class="pp-cup-info">
                     <text class="pp-cup-name">{{ s.productName }}<text v-if="s.specText" class="pp-cup-spec">{{ ' ' + s.specText }}</text></text>
@@ -1905,7 +1905,7 @@ const back = () => uni.navigateBack({ fail: () => uni.reLaunch({ url: '/pages/ho
                     <view class="st-btn st-plus tap" :class="{ 'btn-off': (cups[s.itemId] || 0) >= s.refundableQty }" @click="stepCup(s, 1)"><image class="st-icon" src="/static/icons/plus-dark.svg" /></view>
                   </view>
                 </view>
-              </scroll-view>
+              </view>
               <!-- 这一笔不够退勾的这几杯（客人各付各的）：剩下的在别的收款里接着按杯退 -->
               <text v-if="cupShort > 0" class="pp-cups-note">还差 {{ money(cupShort) }} · 其他收款接着退</text>
             </view>

@@ -177,6 +177,14 @@ test('#3（1A）：非店主通过 wine:<id> 盲发短信验证码并 smartTake 
     wineIds: [w1], remainAfter: 0, requestId: takeRid1,
   }), '整瓶取完后同 requestId 弱网重试必须幂等返回 1')
   assert.equal(takenReplay, 1)
+
+  // 1.0.13-rc2 P2-4：整瓶取完（remainAfter=0）后同 requestId 改为取到某桌（remainAfter=null）必须抛 REQUEST_ID_REUSED
+  const oTake = ok(await post(A, '/bar/order/open', { tableId: t1.id, guests: 2 }), '开桌验证取酒重放变更')
+  fail(await post(waiter, '/bar/wine/smart-take', {
+    phoneSource: `wine:${w1}`, smsCode: smsRes.mockCode,
+    wineIds: [w1], orderId: oTake, remainAfter: null, requestId: takeRid1,
+  }), '同 requestId 从取完切换为取到桌必须拦截')
+  ok(await post(A, '/bar/order/cancel', { id: oTake }), '撤掉临时桌')
 })
 
 test('#4：会员卡扣款消费后，/bar/member/txns 返回对应 tableNo', async () => {
@@ -258,6 +266,32 @@ test('#5/#6/#10：商品券含可选套餐换品批量核销（防估清半批�
   }), '批量商品券核销弱网同 requestId 幂等重放')
   assert.equal(batchReplay.kind, 'member_coupon')
 
+  // 1.0.13-rc2 P1-1：同 requestId 换核销另一张未用券（prodCps[2]）必须抛 REQUEST_ID_REUSED，严禁双核销
+  fail(await post(A, '/bar/order/groupon-scan-verify', {
+    orderId: o4,
+    code: prodCps[2].code,
+    codes: [prodCps[2].code],
+    requestId: batchProdRid,
+  }), '同 requestId 换券必须拦截防双核销')
+
+  // 1.0.13-rc2 P1-1：同 requestId 改选 itemPicks（把雪碧 skuC 改回可乐 skuB）必须抛 REQUEST_ID_REUSED，严禁静默吞参
+  fail(await post(A, '/bar/order/groupon-scan-verify', {
+    orderId: o4,
+    code: prodCps[0].code,
+    codes: [prodCps[0].code, prodCps[1].code],
+    itemPicks: [{
+      itemIndex: 0,
+      productId: comboProd,
+      comboPicks: [{ groupId: comboSwapGroupId, items: [{ skuId: skuB, qty: 1 }] }],
+    }],
+    requestId: batchProdRid,
+  }), '同 requestId 改选换品子杯必须拦截防静默吞参')
+
+  // 核查 prodCps[2] 依然未被误核销
+  const leftProdCps = ok(await get(A, '/bar/member/coupons', { phone }), '复查剩余商品券')
+    .filter((c) => c.id === prodCps[2].id && c.status === 0)
+  assert.equal(leftProdCps.length, 1, '换券拦截后 prodCps[2] 必须保持未使用')
+
   // 核查订单详情：生成 2 条独立套餐父行 + 子杯均为雪碧(prodC)而非默认可乐(prodB)，且未挂载 0 元自动活动
   const detail4 = ok(await get(A, '/bar/order/get', { id: o4 }), '查桌4详情')
   const flatItems = (detail4.batches || []).flatMap((b) => b.items || [])
@@ -332,4 +366,76 @@ test('#5/#6/#10：商品券含可选套餐换品批量核销（防估清半批�
 
   // 结清桌 4
   ok(await post(A, '/bar/pay/settle', { orderId: o4, clearTable: true }), '0元结清桌4')
+})
+
+test('1.0.13-rc2 P1-2 & P2-1：扫码批次换品继承 selfOrder 严防跨渠道自动折扣泄漏/误撤 + 活动改差/加单自动比优', async () => {
+  // 1) P1-2：建「仅收银台自动参与 8 折」活动
+  const pCashier80 = ok(await post(A, '/bar/promo/create', {
+    name: '仅收银自动8折', type: 1, rate: 80,
+    allowCashier: true, allowScan: true, autoApplyCashier: true, autoApplyScan: false, enabled: true,
+  }), '建仅收银自动8折')
+
+  // 客人扫 t2 桌贴自助点单 1 份可乐(20元) -> 扫码批次(selfOrder=true)，严禁触发仅收银台 8 折
+  ok(await call('POST', '/bar/guest/order', {
+    body: { t: t2.qrToken, items: [{ productId: prodB, skuId: skuB, quantity: 1 }], requestId: rid('g-ord') },
+  }), '客人扫码点单')
+  const openList = ok(await get(A, '/bar/order/open-list', {}), '查在座订单')
+  const oScan = openList.find((x) => x.tableId === t2.id).id
+  let payScan = ok(await get(A, '/bar/pay/info', { orderId: oScan }), '查扫码单账单')
+  assert.equal(payScan.promoId, null, '扫码单不应触发仅收银台自动8折')
+
+  // 对扫码批次商品发起换品（换雪碧 prodC）-> 新批次必须继承 selfOrder=true，且依然不泄漏收银台 8 折
+  const dScan = ok(await get(A, '/bar/order/get', { id: oScan }), '查扫码单明细')
+  const scanItem = (dScan.batches || []).flatMap((b) => b.items || []).find((it) => it.productId === prodB && it.kind !== 2)
+  ok(await post(A, '/bar/approval/swap-submit', {
+    itemIds: [scanItem.id],
+    newItems: [{ productId: prodC, quantity: 1 }],
+    reason: '换雪碧',
+    requestId: rid('sw-scan'),
+  }), '扫码单换品')
+  const dScanAfter = ok(await get(A, '/bar/order/get', { id: oScan }), '查换品后扫码单明细')
+  const swapBatch = (dScanAfter.batches || []).find((b) => (b.items || []).some((it) => it.productId === prodC && it.kind !== 2))
+  assert.ok(swapBatch && swapBatch.selfOrder === true, 'P1-2：扫码批次换品生成的新批次必须继承 selfOrder=true')
+  payScan = ok(await get(A, '/bar/pay/info', { orderId: oScan }), '换品后查扫码单账单')
+  assert.equal(payScan.promoId, null, 'P1-2：扫码批次换品后绝不泄漏仅收银台自动8折')
+  ok(await post(A, '/bar/pay/settle', { orderId: oScan, clearTable: true }), '结清扫码测试单')
+
+  // 2) P2-1：未收款开放单在活动改差/加单时，必须与其他生效自动活动重新全局比优
+  const pCashier90 = ok(await post(A, '/bar/promo/create', {
+    name: '收银自动9折备用', type: 1, rate: 90,
+    allowCashier: true, allowScan: true, autoApplyCashier: true, autoApplyScan: false, enabled: true,
+  }), '建收银自动9折备用')
+  const oBest = ok(await post(A, '/bar/order/open', { tableId: t1.id, guests: 2 }), '开桌1测比优')
+  ok(await post(A, '/bar/order/place', {
+    orderId: oBest, items: [{ productId: prodA, skuId: skuA, quantity: 1 }], requestId: rid('p-best1'),
+  }), '桌1收银下单68元')
+  let payBest = ok(await get(A, '/bar/pay/info', { orderId: oBest }), '查比优账单')
+  assert.equal(payBest.promoId, pCashier80, '应优先命中优惠更高的8折(1360分)')
+  assert.equal(payBest.promoOff, 1360)
+
+  // 把 8 折活动改差为 95 折（340分 < 9折 680分）-> P2-1 应自动重选更优的 9 折活动
+  ok(await post(A, '/bar/promo/update', {
+    id: pCashier80, name: '仅收银自动8折', type: 1, rate: 95,
+    allowCashier: true, allowScan: true, autoApplyCashier: true, autoApplyScan: false,
+  }), '将原8折活动改差为95折')
+  payBest = ok(await get(A, '/bar/pay/info', { orderId: oBest }), '活动改差后自动切优复查')
+  assert.equal(payBest.promoId, pCashier90, 'P2-1：活动改差后应自动切向更优的收银自动9折(680分)')
+  assert.equal(payBest.promoOff, 680)
+
+  // 再把原活动改回 75 折（1700分 > 680分），在桌1加单 1 份可乐(20元)触发 onTotalChanged -> 应自动比优切回 75 折（8800*25%=2200分）
+  ok(await post(A, '/bar/promo/update', {
+    id: pCashier80, name: '仅收银自动8折', type: 1, rate: 75,
+    allowCashier: true, allowScan: true, autoApplyCashier: true, autoApplyScan: false,
+  }), '将原活动改回75折')
+  ok(await post(A, '/bar/order/place', {
+    orderId: oBest, items: [{ productId: prodB, skuId: skuB, quantity: 1 }], requestId: rid('p-best2'),
+  }), '桌1加单可乐触发全局比优')
+  payBest = ok(await get(A, '/bar/pay/info', { orderId: oBest }), '加单后全局比优复查')
+  assert.equal(payBest.promoId, pCashier80, 'P2-1：加单触发 onTotalChanged 应自动重选更优的75折活动')
+  assert.equal(payBest.promoOff, 2200)
+
+  // 清理活动与订单
+  ok(await post(A, '/bar/promo/enable', { id: pCashier80, enabled: false }), '停用活动1')
+  ok(await post(A, '/bar/promo/enable', { id: pCashier90, enabled: false }), '停用活动2')
+  ok(await post(A, '/bar/pay/pay', { orderId: oBest, method: 3, amount: 8800, clearTable: true, requestId: rid('clr-best') }), '结清比优单')
 })

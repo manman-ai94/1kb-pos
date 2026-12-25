@@ -8,6 +8,7 @@ import { live, loadApprovalList, refreshApprovalSummary, reviewApprovalCenter } 
 import { me } from '@/utils/session'
 import { img } from '@/utils/format'
 import { REQ_TYPE_VOID, REQ_TYPE_SWAP, REQ_TYPE_OVER_GIFT, REQ_TYPE_WINE_IN } from '@/api/bar'
+import { parseDateMs } from '../logic/couponCombo'
 
 const state = coreState as any
 const tmp = coreTmp as any
@@ -167,8 +168,9 @@ function typeLabel(rt: number): string {
 
 function fmtTime(val: any): string {
   if (!val) return ''
-  const d = typeof val === 'number' ? new Date(val) : new Date(String(val).replace(' ', 'T'))
-  if (Number.isNaN(d.getTime())) return String(val)
+  const ms = parseDateMs(val)
+  if (!Number.isFinite(ms)) return String(val)
+  const d = new Date(ms)
   const p = (n: number) => String(n).padStart(2, '0')
   return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }

@@ -286,6 +286,8 @@ function selectAutoFirst(rows: WineRow[]) {
 function onPhoneInput(e: any) {
   phoneInput.value = String((e && e.detail && e.detail.value) || '').replace(/\D/g, '').slice(0, 11)
   activeSource.value = ''
+  smsCode.value = ''
+  smsMockCode.value = ''
 }
 
 function onSmsInput(e: any) {
@@ -462,6 +464,8 @@ function fillMockCode() {
 
 function selectPresetCard(cno: string) {
   cardNoInput.value = cno
+  smsCode.value = ''
+  smsMockCode.value = ''
   const sub = presetAllRows.value.filter((r) => String(r.cardNo || '').trim().toUpperCase() === cno.toUpperCase())
   foundWines.value = sub
   const avail = sub.filter((r) => !r.expired)
@@ -477,6 +481,8 @@ function switchMode(m: 'phone' | 'card') {
   mode.value = m
   wineQuerySeq++
   loading.value = false
+  smsCode.value = ''
+  smsMockCode.value = ''
   takeRid.done()
   if (hasPreset.value) {
     if (m === 'phone') {
@@ -558,11 +564,18 @@ async function doSubmitTake(chosen: WineRow[]) {
     if (live.on) {
       const oid = currentOrderId()
       const ids = chosen.map((w) => w.id).filter((id): id is number => id != null)
+      const takeSig = JSON.stringify([
+        ids,
+        oid || 0,
+        takeMode.value,
+        mode.value,
+        mode.value === 'phone' ? (usingSource ? activeSource.value : ph) : cardNoInput.value.trim(),
+      ])
       const body: any = {
         wineIds: ids,
         orderId: oid,
         remainAfter: takeMode.value === 'full' ? 0 : null,
-        requestId: takeRid.get(),
+        requestId: takeRid.get(takeSig),
       }
       if (mode.value === 'phone') {
         if (usingSource) body.phoneSource = activeSource.value
@@ -630,6 +643,7 @@ async function doSubmitTake(chosen: WineRow[]) {
       showToast(takeMode.value === 'full' || !activeTid.value ? ('已核验取完 ' + chosen.length + ' 瓶存酒') : ('已核验取出 ' + chosen.length + ' 瓶到 ' + activeTid.value))
     }
   } catch (e: any) {
+    if (e && e.code === Api.REQUEST_ID_REUSED) takeRid.done()
     showToast((e && e.message) || '取酒核验失败', true)
   }
 }

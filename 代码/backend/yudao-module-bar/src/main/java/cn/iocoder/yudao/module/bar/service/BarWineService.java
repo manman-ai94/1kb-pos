@@ -2120,8 +2120,16 @@ public class BarWineService implements BarVoidCheckHook {
 
     /** 按手机号或服务端来源发送取酒短信验证码 */
     public BarSmsCodeService.SendResult sendTakeSms(String phone, Long orderId, String phoneSource) {
+        return sendTakeSms(phone, orderId, phoneSource, null);
+    }
+
+    /** 1.0.13-rc2 P2-3：透传 clientIp（缺省回退操作员 uid）触发 IP_DAILY_CAP 日配额防遍历 wine:<id> 刷短信 */
+    public BarSmsCodeService.SendResult sendTakeSms(String phone, Long orderId, String phoneSource, String clientIp) {
         String resolved = resolvePhone(phone, orderId, phoneSource);
-        return smsCodeService.send("wine_take", resolved);
+        String rateKey = StrUtil.isNotBlank(clientIp)
+                ? clientIp.trim()
+                : ("uid:" + String.valueOf(SecurityFrameworkUtils.getLoginUserId()));
+        return smsCodeService.send("wine_take", resolved, rateKey);
     }
 
     /**
@@ -2283,15 +2291,30 @@ public class BarWineService implements BarVoidCheckHook {
                     for (BarWineLogDO l : matched) {
                         byRid.put(l.getRequestId(), l);
                     }
+                    String replayTableNo = orderId == null ? null : inUseTableNo(orderId);
                     for (int i = 0; i < ids.size(); i++) {
                         BarWineLogDO l = byRid.get(rid + ":" + (i + 1));
                         if (l == null
                                 || !Objects.equals(l.getType(), BarWineLogDO.TYPE_TAKE)
                                 || !Objects.equals(l.getWineId(), ids.get(i))
                                 || !Objects.equals(l.getOperatedBy(), userId)
-                                || l.getUndoneAt() != null
-                                || (remainAfter != null && !Objects.equals(l.getRemainAfter(), remainAfter))) {
+                                || l.getUndoneAt() != null) {
                             throw exception(REQUEST_ID_REUSED);
+                        }
+                        if (remainAfter != null) {
+                            if (!Objects.equals(l.getRemainAfter(), remainAfter)
+                                    || (l.getNote() != null && l.getNote().contains("饮用"))) {
+                                throw exception(REQUEST_ID_REUSED);
+                            }
+                        } else {
+                            // 取到桌饮用：必须 remainAfter == remainBefore > 0 且目标桌一致，防整瓶取完(remainAfter=0)切到取上桌同 rid 误放行
+                            if (l.getRemainAfter() == null || l.getRemainAfter() <= 0
+                                    || !Objects.equals(l.getRemainAfter(), l.getRemainBefore())
+                                    || replayTableNo == null
+                                    || l.getNote() == null
+                                    || !l.getNote().contains("取出到 " + replayTableNo + " 饮用")) {
+                                throw exception(REQUEST_ID_REUSED);
+                            }
                         }
                     }
                     return ids.size();

@@ -9,6 +9,7 @@ import type { BlockedTableItem, ClearTableItem } from '@/api/bar'
 import { state as coreState, tmp as coreTmp, fmt, closeOverlay, openOverlay } from '../core'
 import { loadClearBoard, clearTablesBatchNow } from '../live'
 import { yuan } from '../live/shared'
+import { parseDateMs } from '../logic/couponCombo'
 
 const state = coreState as any
 const tmp = coreTmp as any
@@ -24,8 +25,9 @@ const blockedCount = computed(() => blocked.value.length)
 
 function fmtTime(val: any): string {
   if (!val) return ''
-  const d = typeof val === 'number' ? new Date(val) : new Date(String(val).replace(' ', 'T'))
-  if (Number.isNaN(d.getTime())) return ''
+  const ms = parseDateMs(val)
+  if (!Number.isFinite(ms)) return ''
+  const d = new Date(ms)
   const p = (n: number) => String(n).padStart(2, '0')
   return `${p(d.getHours())}:${p(d.getMinutes())}`
 }

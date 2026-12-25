@@ -247,6 +247,8 @@ export function validateAndBuildItemPicks(
 ): { error: string; itemPicks: { itemIndex: number; productId: number; comboPicks: { groupId: number; items: { skuId: number; qty: number }[] }[] }[] } {
   const mult = Math.max(1, Math.floor(Number(couponQty) || 1))
   const itemPicks: { itemIndex: number; productId: number; comboPicks: { groupId: number; items: { skuId: number; qty: number }[] }[] }[] = []
+  // 1.0.13-rc2 P2-4：跨组共享同一限量子杯时累计总需量，防单组放行但跨组超卖
+  const usedBySku: Record<number, number> = {}
   for (const entry of entries) {
     const comboPicks: { groupId: number; items: { skuId: number; qty: number }[] }[] = []
     const entryMult = mult * Math.max(1, Number(entry.quantity) || 1)
@@ -266,9 +268,11 @@ export function validateAndBuildItemPicks(
           if (it && it.soldOut) {
             return { error: `「${it.productName || '该商品'}」已估清，请换选其他项`, itemPicks: [] }
           }
-          if (it && it.remainQty != null && q * entryMult > Number(it.remainQty)) {
-            return { error: `「${it.productName || '该商品'}」今日仅剩 ${it.remainQty} 份，本次 ${mult} 张券共需 ${q * entryMult} 份`, itemPicks: [] }
+          const needTotal = (usedBySku[sid] || 0) + q * entryMult
+          if (it && it.remainQty != null && needTotal > Number(it.remainQty)) {
+            return { error: `「${it.productName || '该商品'}」今日仅剩 ${it.remainQty} 份，本次共需 ${needTotal} 份`, itemPicks: [] }
           }
+          usedBySku[sid] = needTotal
           chosen.push({ skuId: sid, qty: q })
           sum += q
         }

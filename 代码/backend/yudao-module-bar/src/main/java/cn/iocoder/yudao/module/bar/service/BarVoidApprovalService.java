@@ -72,6 +72,8 @@ public class BarVoidApprovalService {
         private Boolean unpaidSwap;
         /** 1.0.10 昨日-26：未结未出票换品（新批次跟随 prepayPending=true, made=false） */
         private Boolean prepayPendingSwap;
+        /** 1.0.13-rc2 P1-2：继承原批次下单渠道（true=客人扫码批次，false=收银台批次），防换品击穿跨渠道自动折扣隔离 */
+        private Boolean selfOrderSwap;
     }
 
     @Data
@@ -585,6 +587,8 @@ public class BarVoidApprovalService {
             boolean anyUnpaid = false;
             boolean anyPrepayPending = false;
             boolean anyNonPrepayPending = false;
+            boolean anySelfOrder = false;
+            boolean anyCashierOrder = false;
             for (Long oid : cleanOldIds) {
                 BarOrderItemDO item = itemMapper.selectById(oid);
                 if (item == null || !order.getId().equals(item.getOrderId())) {
@@ -603,6 +607,11 @@ public class BarVoidApprovalService {
                 BarOrderBatchDO itemBatch = item.getBatchId() == null ? null : batchMapper.selectById(item.getBatchId());
                 if (itemBatch != null && Boolean.TRUE.equals(itemBatch.getPrepayCanceled())) {
                     throw exception(PREPAY_BATCH_LOCKED);
+                }
+                if (itemBatch != null && Boolean.TRUE.equals(itemBatch.getSelfOrder())) {
+                    anySelfOrder = true;
+                } else {
+                    anyCashierOrder = true;
                 }
                 int avail = nz(item.getQuantity()) - nz(item.getVoidQuantity());
                 if (avail <= 0) {
@@ -642,8 +651,12 @@ public class BarVoidApprovalService {
             if (anyPrepayPending && anyNonPrepayPending) {
                 throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("未结未出票与已出票后结商品不能混选换品，请分开操作");
             }
+            if (anySelfOrder && anyCashierOrder) {
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("客人扫码点单与收银台点单商品不能混选换品，请分开操作");
+            }
             boolean unpaidSwap = anyUnpaid;
             boolean prepaySwap = unpaidSwap && anyPrepayPending;
+            boolean selfOrderSwap = anySelfOrder;
 
             List<SwapNewEntry> newEntries = new ArrayList<>();
             Map<Long, BarProductDO> newProdCache = new HashMap<>();
@@ -699,6 +712,7 @@ public class BarVoidApprovalService {
             payload.setNewTotal(newTotal);
             payload.setUnpaidSwap(unpaidSwap);
             payload.setPrepayPendingSwap(prepaySwap);
+            payload.setSelfOrderSwap(selfOrderSwap);
 
             String summaryName = newEntries.size() == 1
                     ? newEntries.get(0).getProductName()
@@ -1183,6 +1197,7 @@ public class BarVoidApprovalService {
         List<BarSoldoutService.RestoreTarget> oldRestoreTargets = new ArrayList<>();
         Set<Long> touchedPrepayBatches = new LinkedHashSet<>();
         LocalDateTime inheritedPrepayExpireAt = null;
+        boolean inheritedSelfOrder = Boolean.TRUE.equals(payload.getSelfOrderSwap());
         for (int i = 0; i < oldDbItems.size(); i++) {
             BarOrderItemDO oldItem = oldDbItems.get(i);
             SwapOldEntry oe = payload.getOldItems().get(i);
@@ -1236,6 +1251,9 @@ public class BarVoidApprovalService {
                 batchLessCount = childVoidSum;
             }
             if (oldBatch != null) {
+                if (payload.getSelfOrderSwap() == null && Boolean.TRUE.equals(oldBatch.getSelfOrder())) {
+                    inheritedSelfOrder = true;
+                }
                 BarOrderBatchDO bUpd = new BarOrderBatchDO();
                 bUpd.setId(oldBatch.getId());
                 bUpd.setItemCount(Math.max(0, nz(oldBatch.getItemCount()) - batchLessCount));
@@ -1314,7 +1332,7 @@ public class BarVoidApprovalService {
         newBatch.setAmount(newTotal);
         newBatch.setMade(false);
         newBatch.setBackfill(false);
-        newBatch.setSelfOrder(false);
+        newBatch.setSelfOrder(inheritedSelfOrder);
         newBatch.setPrepayPending(isPrepaySwap);
         newBatch.setPrepayExpireAt(isPrepaySwap ? inheritedPrepayExpireAt : null);
         newBatch.setPrepayCanceled(false);

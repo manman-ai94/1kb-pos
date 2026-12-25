@@ -25,6 +25,7 @@ import { live as liveOn, live, openCustomerNote, loadQrDue, cancelSwapDiffItem, 
 import { checkPrepayCancel, waiveMinSpend } from '@/api/bar'
 import { me } from '@/utils/session'
 import { openStaffQrPaySheet, openPendingCashSheet, canCash } from '../logic/tables63'
+import { parseDateMs } from '../logic/couponCombo'
 
 const state = coreState as any
 const tmp = coreTmp as any
@@ -485,15 +486,7 @@ const consumeBatches = computed<BatchCard[]>(() => {
       const expHit = c.items.find((i: any) => i._prepayExpireAt)
       const expRaw = expHit ? expHit._prepayExpireAt : null
       if (expRaw) {
-        let expMs = NaN
-        if (typeof expRaw === 'number') {
-          expMs = expRaw
-        } else {
-          const s = String(expRaw).trim()
-          expMs = /(Z|[+-]\d{2}:?\d{2})$/i.test(s)
-            ? new Date(s).getTime()
-            : new Date(s.replace(/-/g, '/').replace('T', ' ').replace(/\.\d+$/, '')).getTime()
-        }
+        const expMs = parseDateMs(expRaw)
         if (!Number.isNaN(expMs)) {
           const leftMin = Math.max(1, Math.ceil((expMs - Date.now()) / 60000))
           c.prepayRemainText = `${leftMin}分后自动取消`

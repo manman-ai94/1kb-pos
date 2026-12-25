@@ -2124,6 +2124,11 @@ public class BarOrderService {
      * 上一次用这个编号下的那一轮，跟这一次是不是同一件事：同一张单（或者上一次在这张已结清的桌上接的新单）、同样的酒和套餐、同样的份数。
      * 套餐比的是哪个团购项目、几份（套餐里的杯不比）
      */
+    /** 1.0.13-rc2 P1-1：供 BarMemberCouponService 幂等重放时复用同一份商品/做法/可选套餐换品指纹比对 */
+    boolean matchesCouponPlaceBatch(BarOrderBatchDO done, BarOrderDO order, List<PlaceItem> items) {
+        return samePlace(done, order, items, false);
+    }
+
     private boolean samePlace(BarOrderBatchDO done, BarOrderDO order, List<PlaceItem> items, boolean backfill) {
         if (Boolean.TRUE.equals(done.getBackfill()) != backfill) {
             return false;

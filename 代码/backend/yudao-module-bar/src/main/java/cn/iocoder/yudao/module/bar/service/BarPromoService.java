@@ -750,35 +750,10 @@ public class BarPromoService implements BarTotalChangedHook {
             return;
         }
         PromoRule rule = order.getPromoRule();
-        // 1.0.13 #1（Helium 闭门会定稿）：系统自动挂载的折扣（rule.auto==true 或兼容老单 promoBy==null）在未收款/非扫码中/非反结账态下，
-        // 若活动已被停用、删除或取消自动参与，立即撤回并顺位尝试其他生效自动活动，彻底杜绝停用后继续打折。
+        // 1.0.13 #1 + rc2 P2-1：系统自动挂载的折扣（rule.auto==true 或兼容老单 promoBy==null）在未收款/非扫码中/非反结账态下，
+        // 统一复跑全部生效自动活动比优（停用即撤、加单/改差自动切换更优生效自动活动，无命中则清空）。
         if (isAutoApplied(order) && !BarSettleService.inReopen(order) && normalPaid(order) <= 0 && !hasPending(order.getId())) {
-            // Helium B6：FOR SHARE 当前读防 REPEATABLE READ 快照漏看并发停用/改规则
-            BarPromoDO livePromo = promoMapper.selectOne(new LambdaQueryWrapperX<BarPromoDO>()
-                    .eq(BarPromoDO::getId, order.getPromoId()).last("FOR SHARE"));
-            if (livePromo == null || !Boolean.TRUE.equals(livePromo.getEnabled())
-                    || !Objects.equals(livePromo.getType(), BarPromoDO.TYPE_DISCOUNT)
-                    || (!Boolean.TRUE.equals(livePromo.getAutoApplyCashier()) && !Boolean.TRUE.equals(livePromo.getAutoApplyScan()))) {
-                payService.clearPromo(order, null);
-                tryAutoApply(order);
-                return;
-            }
-            // 同步最新启用自动活动规则快照（防止活动已改折扣率/范围/日期后旧快照漂移）
-            rule = snapshot(livePromo);
-            rule.setAuto(true);
-            OrderCtx liveCtx = load(order);
-            if (!matchesAutoChannel(livePromo, liveCtx)) {
-                payService.clearPromo(order, null);
-                tryAutoApply(order);
-                return;
-            }
-            Deal liveDeal = compute(liveCtx, rule, true);
-            if (liveDeal.reason != null || liveDeal.off <= 0) {
-                payService.clearPromo(order, null);
-                tryAutoApply(order);
-                return;
-            }
-            writeApplied(liveCtx, livePromo, rule, liveDeal, null);
+            reconcileBestAutoPromoInTx(order);
             return;
         }
         if (rule == null) {
@@ -856,33 +831,7 @@ public class BarPromoService implements BarTotalChangedHook {
                         if (BarSettleService.inReopen(locked) || normalPaid(locked) > 0 || hasPending(locked.getId())) {
                             return;
                         }
-                        BarPromoDO latest = promoMapper.selectOne(new LambdaQueryWrapperX<BarPromoDO>()
-                                .eq(BarPromoDO::getId, promoId).last("FOR SHARE"));
-                        boolean stillAuto = latest != null && Boolean.TRUE.equals(latest.getEnabled())
-                                && Objects.equals(latest.getType(), BarPromoDO.TYPE_DISCOUNT)
-                                && (Boolean.TRUE.equals(latest.getAutoApplyCashier()) || Boolean.TRUE.equals(latest.getAutoApplyScan()));
-                        if (!stillAuto) {
-                            payService.clearPromo(locked, null);
-                            tryAutoApply(locked);
-                            payService.afterTotalChanged(locked);
-                            return;
-                        }
-                        OrderCtx ctx = load(locked);
-                        if (!matchesAutoChannel(latest, ctx)) {
-                            payService.clearPromo(locked, null);
-                            tryAutoApply(locked);
-                            payService.afterTotalChanged(locked);
-                            return;
-                        }
-                        PromoRule nextRule = snapshot(latest);
-                        nextRule.setAuto(true);
-                        Deal nextDeal = compute(ctx, nextRule, true);
-                        if (nextDeal.reason != null || nextDeal.off <= 0) {
-                            payService.clearPromo(locked, null);
-                            tryAutoApply(locked);
-                        } else {
-                            writeApplied(ctx, latest, nextRule, nextDeal, null);
-                        }
+                        reconcileBestAutoPromoInTx(locked);
                         payService.afterTotalChanged(locked);
                     });
                     break;
@@ -898,6 +847,61 @@ public class BarPromoService implements BarTotalChangedHook {
                 }
             }
         }
+    }
+
+    /** 1.0.13-rc2 P2-1：对已自动挂载折扣的未锁定开放单统一复跑全部生效自动活动比优（FOR SHARE 防 RR 快照漏看停用/改规则） */
+    private void reconcileBestAutoPromoInTx(BarOrderDO order) {
+        if (order == null || !Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(order.getStatus())) {
+            return;
+        }
+        if (hasManual(order) || normalPaid(order) > 0 || BarSettleService.inReopen(order) || hasPending(order.getId())) {
+            return;
+        }
+        if (!moduleService.isOn(cn.iocoder.yudao.module.bar.enums.BarModules.PROMO)) {
+            if (order.getPromoId() != null) {
+                payService.clearPromo(order, null);
+            }
+            return;
+        }
+        List<BarPromoDO> autos = promoMapper.selectList(new LambdaQueryWrapperX<BarPromoDO>()
+                .eq(BarPromoDO::getEnabled, true)
+                .eq(BarPromoDO::getType, BarPromoDO.TYPE_DISCOUNT)
+                .and(w -> w.eq(BarPromoDO::getAutoApplyCashier, true).or().eq(BarPromoDO::getAutoApplyScan, true))
+                .orderByAsc(BarPromoDO::getId)
+                .last("FOR SHARE"));
+        OrderCtx ctx = load(order);
+        if (!ctx.promoGifts().isEmpty() || autos.isEmpty()) {
+            if (order.getPromoId() != null) {
+                payService.clearPromo(order, null);
+            }
+            return;
+        }
+        BarPromoDO bestPromo = null;
+        PromoRule bestRule = null;
+        Deal bestDeal = null;
+        for (BarPromoDO p : autos) {
+            if (!matchesAutoChannel(p, ctx)) {
+                continue;
+            }
+            PromoRule r = snapshot(p);
+            r.setAuto(true);
+            Deal d = compute(ctx, r, true);
+            if (d.reason == null && d.off > 0 && (bestDeal == null || d.off > bestDeal.off)) {
+                bestPromo = p;
+                bestRule = r;
+                bestDeal = d;
+            }
+        }
+        if (bestPromo == null || bestRule == null || bestDeal == null) {
+            if (order.getPromoId() != null) {
+                payService.clearPromo(order, null);
+            }
+            return;
+        }
+        if (order.getPromoId() != null && !bestPromo.getId().equals(order.getPromoId())) {
+            payService.clearPromo(order, null);
+        }
+        writeApplied(ctx, bestPromo, bestRule, bestDeal, null);
     }
 
     /** Carbon P1-3 + 1.0.13 #1：按批次渠道（扫码点单 / 收银台）自动挂载最优「自动参与」限时折扣活动（写前 FOR SHARE 复检防停用并发幽灵挂载） */

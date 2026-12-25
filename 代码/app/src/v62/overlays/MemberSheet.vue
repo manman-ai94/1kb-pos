@@ -405,6 +405,12 @@ onMounted(async () => {
 })
 
 const anyTag = computed(() => presets.value.some((x: any) => !!x.tag))
+const presetGridCls = computed(() => {
+  const wide = anyTag.value
+    || presets.value.length > 4
+    || presets.value.some((x: any) => x.gift > 0 || (x.giftCoupons && x.giftCoupons.length))
+  return wide ? 'grid-cols-2' : 'grid-cols-4'
+})
 function pickPreset(p: any, idx: number) {
   pickedPresetIdx.value = idx
   showCustomAmt.value = false
@@ -942,7 +948,7 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
             <text class="text-[11px] text-[#8E93A4]">充值方案</text>
             <text v-if="!showCustomAmt && pri > 0" class="text-[11px] font-mono-num text-[#CFD6E6]">已选 {{ fmt(pri) }}{{ gif > 0 ? ' · 送 ' + fmt(gif) : '' }}</text>
           </view>
-          <view class="grid gap-2" :class="anyTag ? 'grid-cols-2' : presets.length > 4 || presets.some((x) => x.gift > 0 || (x.giftCoupons && x.giftCoupons.length)) ? 'grid-cols-2' : 'grid-cols-4'">
+          <view class="grid gap-2" :class="presetGridCls">
             <view v-for="(p, idx) in presets" :key="p.principal + '_' + idx" class="as-btn py-2 px-2 rounded-full font-mono-num text-[11px] text-center truncate" :class="!showCustomAmt && pickedPresetIdx === idx ? 'btn-silver' : 'btn-dark'" :data-qa="'member-amt-' + p.principal" @click="pickPreset(p, idx)">{{ (p.tag ? p.tag + ' · ' : '') + (p.gift > 0 ? '¥' + p.principal + ' 送 ' + p.gift : '¥' + p.principal) + (p.giftCoupons && p.giftCoupons.length ? ' +券' : '') }}</view>
           </view>
           <!-- 0.9.2 #3 & 1.0.6 选择送券/赠积分的充值方案后，清晰展示附赠明细 -->

@@ -735,6 +735,15 @@ export async function scanVerifyGrouponNow(
   if (!o) return false
   live.busy = true
   try {
+    const sig = JSON.stringify([
+      o.id,
+      code,
+      (opts && opts.codes) || [],
+      grouponId || 0,
+      targetItemId || 0,
+      (opts && opts.itemPicks) || [],
+      (opts && opts.picks) || [],
+    ])
     const res = await Api.scanVerifyGroupon({
       orderId: o.id,
       code,
@@ -743,7 +752,7 @@ export async function scanVerifyGrouponNow(
       targetItemId,
       itemPicks: opts && opts.itemPicks && opts.itemPicks.length ? opts.itemPicks : undefined,
       picks: opts && opts.picks && opts.picks.length ? opts.picks : undefined,
-      requestId: scanGrouponRid.get(),
+      requestId: scanGrouponRid.get(sig),
     })
     scanGrouponRid.done()
     await refreshTables()

@@ -201,6 +201,7 @@ function openGrouponPickIfNeeded(clean: string, gid?: any): boolean {
   if (!hit) return false
   const info = describeGrouponSet(hit, state.menu || [])
   if (!info.hasOptionalLine) return false
+  confirmSnapOid.value = currentOrderId.value
   pendingGrouponClean.value = clean
   pendingGrouponGid.value = gid
   confirmGroup.value = null
@@ -221,6 +222,7 @@ function promptOffsetIfNeeded(clean: string) {
   const samePre = byPre && selectedId.value && String(byPre._gid || byPre.menuId) === selectedId.value ? byPre : null
   const cand = selectedId.value ? (samePre || bySel) : (byPre || pendingList.value[0])
   if (!cand) return false
+  const snapOid = currentOrderId.value
   uni.showModal({
     title: '是否抵扣已点团购？',
     content: `本桌已有已点待验券的团购商品「${cand.name}」（${fmt(cand.price)}），是否用券码 ${clean} 直接抵扣此单内存在的团购商品？`,
@@ -228,6 +230,10 @@ function promptOffsetIfNeeded(clean: string) {
     cancelText: '另挂新项',
     success: async (res) => {
       if (redeemingBusy.value || live.busy) return
+      if (live.on && snapOid > 0 && currentOrderId.value !== snapOid) {
+        showToast('当前桌台订单已变更，请重新核对后再验券', true)
+        return
+      }
       if (res.confirm) {
         const tidVal = live.on ? Number(cand._id) : (cand._id || cand.uid)
         redeemingBusy.value = true
@@ -399,6 +405,10 @@ async function onConfirmModalSubmit(payload: {
 }) {
   if (redeemingBusy.value || live.busy) return
   if (confirmGrouponSet.value) {
+    if (live.on && confirmSnapOid.value > 0 && currentOrderId.value !== confirmSnapOid.value) {
+      showToast('当前桌台订单已变更，请重新核对后再核销', true)
+      return
+    }
     const clean = pendingGrouponClean.value
     const gid = pendingGrouponGid.value
     redeemingBusy.value = true

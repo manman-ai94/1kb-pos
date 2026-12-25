@@ -101,6 +101,13 @@ public class BarMemberCouponService {
     private BarMinSpendService minSpendService;
     @Resource
     private cn.iocoder.yudao.module.bar.dal.mysql.BarOrderBatchMapper batchMapper;
+    @Resource
+    @Lazy
+    private BarSoldoutService soldoutService;
+    @Resource
+    private BarComboService comboService;
+    @Resource
+    private cn.iocoder.yudao.module.bar.dal.mysql.BarProductSkuMapper skuMapper;
 
     public record VoucherRedeemResult(Long couponId, String code, String name, int faceValue, int actualDiscount) {}
 
@@ -867,30 +874,84 @@ public class BarMemberCouponService {
                 .thenComparing(BarMemberCouponDO::getValidFrom, java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder()))
                 .thenComparing(BarMemberCouponDO::getId));
 
-        String ridPrefix = (requestId == null || requestId.isBlank()) ? null
-                : (requestId.trim().length() > 24 ? cn.hutool.crypto.digest.DigestUtil.sha256Hex(requestId.trim()).substring(0, 24) : requestId.trim());
-        // Helium B4：锁齐券后先基于 requestId 做精确幂等重放判定，且派生 placeRid 绑定 couponId 杜绝换券撞旧批次
-        if (ridPrefix != null) {
-            List<String> expectedRids = lockedCoupons.stream()
-                    .map(c -> deriveCouponPlaceRid(ridPrefix, c.getId()))
-                    .toList();
+        // 建立 itemIndex + productId 换品选择索引，提前为每张券解析计划落单的 PlaceItems（同时用于幂等指纹核对与全局 sku_id ASC 预锁）
+        java.util.Map<String, List<BarComboService.ComboPickGroupReq>> pickByIdxProd = new java.util.HashMap<>();
+        java.util.Map<Long, List<BarComboService.ComboPickGroupReq>> pickByProdFallback = new java.util.HashMap<>();
+        if (itemPicks != null) {
+            for (ItemComboPickReq pr : itemPicks) {
+                if (pr == null || pr.getProductId() == null || pr.getComboPicks() == null || pr.getComboPicks().isEmpty()) {
+                    continue;
+                }
+                if (pr.getItemIndex() != null) {
+                    pickByIdxProd.put(pr.getItemIndex() + ":" + pr.getProductId(), pr.getComboPicks());
+                }
+                pickByProdFallback.putIfAbsent(pr.getProductId(), pr.getComboPicks());
+            }
+        }
+        List<List<BarOrderService.PlaceItem>> plannedList = new ArrayList<>(lockedCoupons.size());
+        for (BarMemberCouponDO coupon : lockedCoupons) {
+            List<BarCouponTemplateService.TemplateItem> bundleItems = BarCouponTemplateService.parseItems(
+                    coupon.getItemsJson(), coupon.getProductId(), coupon.getProductName(), coupon.getQuantity());
+            if (bundleItems.isEmpty()) {
+                throw exception(PRODUCT_NOT_EXISTS);
+            }
+            List<BarOrderService.PlaceItem> placeItems = new ArrayList<>(bundleItems.size());
+            for (int biIdx = 0; biIdx < bundleItems.size(); biIdx++) {
+                BarCouponTemplateService.TemplateItem bi = bundleItems.get(biIdx);
+                BarOrderService.PlaceItem pi = new BarOrderService.PlaceItem();
+                pi.setProductId(bi.productId());
+                pi.setQuantity(Math.max(1, bi.quantity()));
+                List<Long> couponRecipeIds = recipeService.defaultOrFallbackOptionIds(bi.productId());
+                if (!couponRecipeIds.isEmpty()) {
+                    pi.setRecipeOptionIds(couponRecipeIds);
+                }
+                List<BarComboService.ComboPickGroupReq> chosenCombo = pickByIdxProd.get(biIdx + ":" + bi.productId());
+                if (chosenCombo == null) {
+                    chosenCombo = pickByProdFallback.get(bi.productId());
+                }
+                if (chosenCombo != null && !chosenCombo.isEmpty()) {
+                    pi.setComboPicks(chosenCombo);
+                }
+                placeItems.add(pi);
+            }
+            plannedList.add(placeItems);
+        }
+
+        // 1.0.13-rc2 P1-1：按批次序号（ridBase:1..N）做严格幂等重放判定，彻底阻断换券双核销与改 itemPicks 静默吞参
+        String ridBase = (requestId == null || requestId.isBlank()) ? null
+                : cn.hutool.crypto.digest.DigestUtil.sha256Hex(requestId.trim()).substring(0, 20);
+        if (ridBase != null) {
+            List<String> probeRids = new ArrayList<>(lockedCoupons.size() + 1);
+            for (int seq = 1; seq <= lockedCoupons.size() + 1; seq++) {
+                probeRids.add(ridBase + ":" + seq);
+            }
             List<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO> existedBatches = batchMapper.selectList(
                     new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO>()
-                            .in(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO::getRequestId, expectedRids));
+                            .in(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO::getRequestId, probeRids));
             if (!existedBatches.isEmpty()) {
                 if (existedBatches.size() != lockedCoupons.size()) {
                     throw exception(REQUEST_ID_REUSED);
                 }
+                java.util.Map<String, cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO> byRid = new java.util.HashMap<>(existedBatches.size() * 2);
                 for (cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO eb : existedBatches) {
-                    if (!orderId.equals(eb.getOrderId())) {
-                        throw exception(REQUEST_ID_REUSED);
-                    }
+                    byRid.put(eb.getRequestId(), eb);
                 }
                 List<RedeemResult> replayed = new ArrayList<>(lockedCoupons.size());
-                for (BarMemberCouponDO c : lockedCoupons) {
-                    if (!Integer.valueOf(BarMemberCouponDO.STATUS_USED).equals(c.getStatus())
+                for (int i = 0; i < lockedCoupons.size(); i++) {
+                    BarMemberCouponDO c = lockedCoupons.get(i);
+                    cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO eb = byRid.get(ridBase + ":" + (i + 1));
+                    if (eb == null
+                            || !orderId.equals(eb.getOrderId())
+                            || !Integer.valueOf(BarMemberCouponDO.STATUS_USED).equals(c.getStatus())
                             || !orderId.equals(c.getUsedOrderId())
                             || c.getUsedItemId() == null) {
+                        throw exception(REQUEST_ID_REUSED);
+                    }
+                    BarOrderItemDO usedItem = itemMapper.selectById(c.getUsedItemId());
+                    if (usedItem == null || !eb.getId().equals(usedItem.getBatchId())) {
+                        throw exception(REQUEST_ID_REUSED);
+                    }
+                    if (!orderService.matchesCouponPlaceBatch(eb, order, plannedList.get(i))) {
                         throw exception(REQUEST_ID_REUSED);
                     }
                     replayed.add(new RedeemResult(c.getId(), c.getUsedItemId(), c.getProductId(),
@@ -925,48 +986,14 @@ public class BarMemberCouponService {
             validateTemplateRules(order, coupon, "cashier", BarCouponTemplateDO.TYPE_PRODUCT, nextBatchCnt);
         }
 
-        // 建立 itemIndex + productId 换品选择索引
-        java.util.Map<String, List<BarComboService.ComboPickGroupReq>> pickByIdxProd = new java.util.HashMap<>();
-        java.util.Map<Long, List<BarComboService.ComboPickGroupReq>> pickByProdFallback = new java.util.HashMap<>();
-        if (itemPicks != null) {
-            for (ItemComboPickReq pr : itemPicks) {
-                if (pr == null || pr.getProductId() == null || pr.getComboPicks() == null || pr.getComboPicks().isEmpty()) {
-                    continue;
-                }
-                if (pr.getItemIndex() != null) {
-                    pickByIdxProd.put(pr.getItemIndex() + ":" + pr.getProductId(), pr.getComboPicks());
-                }
-                pickByProdFallback.putIfAbsent(pr.getProductId(), pr.getComboPicks());
-            }
-        }
+        // 1.0.13-rc2 P2-2：多张跨 SKU 商品券进入落单循环前，按全局 sku_id ASC 一次性预锁全部 bar_sku_soldout 行防 AB-BA 死锁
+        prelockCouponSoldoutSkusAsc(plannedList);
 
         List<RedeemResult> results = new ArrayList<>(lockedCoupons.size());
-        for (BarMemberCouponDO coupon : lockedCoupons) {
-            List<BarCouponTemplateService.TemplateItem> bundleItems = BarCouponTemplateService.parseItems(
-                    coupon.getItemsJson(), coupon.getProductId(), coupon.getProductName(), coupon.getQuantity());
-            if (bundleItems.isEmpty()) {
-                throw exception(PRODUCT_NOT_EXISTS);
-            }
-            List<BarOrderService.PlaceItem> placeItems = new ArrayList<>(bundleItems.size());
-            for (int biIdx = 0; biIdx < bundleItems.size(); biIdx++) {
-                BarCouponTemplateService.TemplateItem bi = bundleItems.get(biIdx);
-                BarOrderService.PlaceItem pi = new BarOrderService.PlaceItem();
-                pi.setProductId(bi.productId());
-                pi.setQuantity(Math.max(1, bi.quantity()));
-                List<Long> couponRecipeIds = recipeService.defaultOrFallbackOptionIds(bi.productId());
-                if (!couponRecipeIds.isEmpty()) {
-                    pi.setRecipeOptionIds(couponRecipeIds);
-                }
-                List<BarComboService.ComboPickGroupReq> chosenCombo = pickByIdxProd.get(biIdx + ":" + bi.productId());
-                if (chosenCombo == null) {
-                    chosenCombo = pickByProdFallback.get(bi.productId());
-                }
-                if (chosenCombo != null && !chosenCombo.isEmpty()) {
-                    pi.setComboPicks(chosenCombo);
-                }
-                placeItems.add(pi);
-            }
-            String placeRid = ridPrefix == null ? null : deriveCouponPlaceRid(ridPrefix, coupon.getId());
+        for (int i = 0; i < lockedCoupons.size(); i++) {
+            BarMemberCouponDO coupon = lockedCoupons.get(i);
+            List<BarOrderService.PlaceItem> placeItems = plannedList.get(i);
+            String placeRid = ridBase == null ? null : (ridBase + ":" + (i + 1));
             Long batchId = orderService.placeOrderForCoupon(orderId, placeItems, "商品券核销 " + coupon.getCode(), placeRid);
             List<BarOrderItemDO> placedList = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
                     .eq(BarOrderItemDO::getBatchId, batchId)
@@ -1403,8 +1430,57 @@ public class BarMemberCouponService {
         return "1K" + Long.toString(System.nanoTime(), 36).toUpperCase();
     }
 
-    private static String deriveCouponPlaceRid(String ridPrefix, Long couponId) {
-        return cn.hutool.crypto.digest.DigestUtil.sha256Hex(ridPrefix + ":cp:" + couponId).substring(0, 28);
+    /** 1.0.13-rc2 P2-2：收集整批商品券涉及的全部单品与套餐子杯 SKU，按全局 sku_id ASC 一次性预锁 bar_sku_soldout 防死锁 */
+    private void prelockCouponSoldoutSkusAsc(List<List<BarOrderService.PlaceItem>> plannedList) {
+        if (plannedList == null || plannedList.isEmpty()) {
+            return;
+        }
+        java.util.Set<Long> productIds = new java.util.HashSet<>();
+        for (List<BarOrderService.PlaceItem> list : plannedList) {
+            for (BarOrderService.PlaceItem pi : list) {
+                if (pi.getProductId() != null) {
+                    productIds.add(pi.getProductId());
+                }
+            }
+        }
+        if (productIds.isEmpty()) {
+            return;
+        }
+        java.util.Map<Long, BarProductDO> prodMap = new java.util.HashMap<>();
+        productMapper.selectBatchIds(productIds).forEach(p -> prodMap.put(p.getId(), p));
+        java.util.TreeSet<Long> allSkuIds = new java.util.TreeSet<>();
+        java.util.List<cn.iocoder.yudao.module.bar.dal.dataobject.BarProductSkuDO> allSkus = skuMapper.selectList(
+                new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarProductSkuDO>()
+                        .in(cn.iocoder.yudao.module.bar.dal.dataobject.BarProductSkuDO::getProductId, productIds)
+                        .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarProductSkuDO::getStatus, 0));
+        for (cn.iocoder.yudao.module.bar.dal.dataobject.BarProductSkuDO sku : allSkus) {
+            if (sku.getId() != null) {
+                allSkuIds.add(sku.getId());
+            }
+        }
+        for (List<BarOrderService.PlaceItem> list : plannedList) {
+            for (BarOrderService.PlaceItem pi : list) {
+                BarProductDO p = pi.getProductId() == null ? null : prodMap.get(pi.getProductId());
+                if (p != null && Integer.valueOf(BarProductDO.TYPE_COMBO).equals(p.getProductType())) {
+                    try {
+                        BarComboService.ResolvedCombo rc = comboService.resolveOrderCombo(
+                                p, Math.max(1, pi.getQuantity()), pi.getComboPicks(), false);
+                        if (rc != null && rc.getChildren() != null) {
+                            for (BarComboService.ResolvedChild ch : rc.getChildren()) {
+                                if (ch.getSkuId() != null) {
+                                    allSkuIds.add(ch.getSkuId());
+                                }
+                            }
+                        }
+                    } catch (RuntimeException ignored) {
+                        // 套餐配置异常留给后续正式 placeOrderForCoupon 抛精准业务错误
+                    }
+                }
+            }
+        }
+        if (!allSkuIds.isEmpty()) {
+            soldoutService.prelockSkusAscInTx(allSkuIds);
+        }
     }
 
     private static String cleanCode(String raw) {
