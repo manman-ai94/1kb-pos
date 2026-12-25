@@ -76,6 +76,8 @@ public class BarGuestService {
     @Resource
     private BarComboService comboService;
     @Resource
+    private BarTableRuleService tableRuleService;
+    @Resource
     private BarPaymentMapper paymentMapper;
     @Resource
     private BarOrderBatchMapper batchMapper;
@@ -137,8 +139,12 @@ public class BarGuestService {
             List<BarProductDO> rawProducts = productMapper.selectList(new LambdaQueryWrapperX<BarProductDO>()
                     .ne(BarProductDO::getStatus, BarProductDO.STATUS_OFF)
                     .orderByAsc(BarProductDO::getSort).orderByAsc(BarProductDO::getId));
+            // 1.0.12 Part B2（新增#5b）：按桌台可见规则（白名单/黑名单）过滤客人端可见酒单，并透传桌台限点数量
+            cn.iocoder.yudao.module.bar.dal.dataobject.BarTableRuleDO tableRule = tableRuleService.getRule(table.getId());
+            Map<Long, Integer> tableLimitMap = tableRuleService.maxQtyMap(tableRule);
             List<BarProductDO> visibleProducts = rawProducts.stream()
                     .filter(p -> !Boolean.FALSE.equals(p.getAllowSale()) && !Boolean.FALSE.equals(p.getAllowQrOrder()))
+                    .filter(p -> tableRuleService.isProductVisible(tableRule, p.getId()))
                     .toList();
             Map<Long, BarProductDO> prodMap = visibleProducts.stream()
                     .collect(java.util.stream.Collectors.toMap(BarProductDO::getId, p -> p, (a, b) -> a));
@@ -204,6 +210,7 @@ public class BarGuestService {
                     d.setWindowText(rep.getWindowText());
                 }
                 d.setFeatured(Boolean.TRUE.equals(p.getFeatured()));
+                d.setTableMaxQty(tableLimitMap.get(p.getId()));
                 if (Objects.equals(p.getProductType(), BarProductDO.TYPE_COMBO)) {
                     BarComboService.ComboMeta cm = comboMap.get(p.getId());
                     if (cm != null) {
@@ -567,6 +574,11 @@ public class BarGuestService {
                 priceFen = nz(giftProd.getPrice());
             }
             final Long finalPickedGiftSkuId = pickedGiftSkuId;
+            // 1.0.12 Part B2：跨桌赠酒在拉起支付前校验送酒方本桌可见性（受赠桌回调落单走 placeOrderForCrossGift 防孤儿单）
+            cn.iocoder.yudao.module.bar.dal.dataobject.BarTableRuleDO fromRule = tableRuleService.getRule(from.getId());
+            if (!tableRuleService.isProductVisible(fromRule, giftProd.getId())) {
+                throw exception(TABLE_PRODUCT_HIDDEN, giftProd.getName());
+            }
             // Helium P0-#3：真通道跨桌赠酒走独立支付意图（bar_pay_channel_txn），付款前绝不往受赠桌 B2 落批次/明细/待付单，彻底杜绝恶意锁死邻桌结账
             if (useChannel) {
                 BarProductDO prod = giftProd;
@@ -623,7 +635,7 @@ public class BarGuestService {
                 }
                 one.setQuantity(1);
                 Long batchId = cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
-                        () -> orderService.placeOrder(target.getId(), List.of(one), null, requestId, false, true, false));
+                        () -> orderService.placeOrderForCrossGift(target.getId(), List.of(one), requestId));
                 BarOrderItemDO row = itemMapper.selectOne(new LambdaQueryWrapperX<BarOrderItemDO>()
                         .eq(BarOrderItemDO::getBatchId, batchId).orderByAsc(BarOrderItemDO::getId).last("LIMIT 1"));
                 GiftResult r = new GiftResult();
@@ -1165,6 +1177,8 @@ public class BarGuestService {
         private String windowText;
         /** 置顶（主理人推荐） */
         private boolean featured;
+        /** 1.0.12 Part B2（新增#5b）：本桌该商品限点份数（null=不限） */
+        private Integer tableMaxQty;
         /** 1.0.5 Batch 4B：店内商品套餐分组与可用态 */
         private List<BarComboService.ComboGroupResp> comboGroups;
         private Boolean comboAvailable;

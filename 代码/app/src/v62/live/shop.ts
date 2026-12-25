@@ -370,10 +370,42 @@ export async function shopDeleteTimeWindow(id: number) {
 }
 export async function loadShopTables() {
   if (!shopCan()) return
+  const who = whoNow()
+  const s = box()
   try {
-    const [areas, tables] = await Promise.all([Api.getAreas(), Api.getTables()])
-    setTables(areas, tables)
+    const reqs: any[] = [Api.getAreas(), Api.getTables(), Api.getTableRules().catch(() => [] as Api.TableRuleVO[])]
+    const needMenu = !s.menuReady
+    if (needMenu) {
+      reqs.push(Api.getCategories().catch(() => []), Api.getProducts().catch(() => []))
+    }
+    const res = await Promise.all(reqs)
+    if (who !== whoNow() || !live.on) return
+    setTables(res[0], res[1])
+    const rMap: Record<number, Api.TableRuleVO> = {}
+    ;(res[2] || []).forEach((r: Api.TableRuleVO) => {
+      if (r && r.tableId) rMap[Number(r.tableId)] = r
+    })
+    s.tableRulesById = rMap
+    ;(state as any).tableRulesById = rMap
+    if (needMenu && Array.isArray(res[3]) && Array.isArray(res[4])) {
+      setMenu(res[3], res[4])
+    }
   } catch (e) { fail(e) }
+}
+/** 1.0.12 Part B2（新增#5b）：单桌或批量保存桌台商品规则（支持仅覆写单段规则，保留其余已有规则） */
+export async function shopBatchSaveTableRules(body: Api.BatchSaveTableRulesBody): Promise<boolean> {
+  if (!shopCan() || live.busy) return false
+  if (!body.tableIds || !body.tableIds.length) {
+    showToast('请先选择至少一张桌台', true)
+    return false
+  }
+  live.busy = true
+  try {
+    const n = await Api.batchSaveTableRules(body)
+    showToast(`已保存至 ${n || body.tableIds.length} 张桌台`)
+    await loadShopTables()
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
 }
 export async function loadShopRules() {
   if (!shopCan()) return

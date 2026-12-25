@@ -8,6 +8,7 @@ import cn.iocoder.yudao.module.bar.controller.admin.floor.vo.BarTableRespVO;
 import cn.iocoder.yudao.module.bar.controller.admin.floor.vo.BarTableSaveReqVO;
 import cn.iocoder.yudao.module.bar.enums.BarRoles;
 import cn.iocoder.yudao.module.bar.service.BarFloorService;
+import cn.iocoder.yudao.module.bar.service.BarTableRuleService;
 import cn.iocoder.yudao.module.bar.service.BarWxCodeService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -35,6 +36,8 @@ public class BarTableController {
     private BarFloorService floorService;
     @Resource
     private BarWxCodeService wxCodeService;
+    @Resource
+    private BarTableRuleService tableRuleService;
 
     @PostMapping("/create")
     @Operation(summary = "新增桌台")
@@ -91,6 +94,19 @@ public class BarTableController {
     @Operation(summary = "桌台列表，可按区域筛")
     public CommonResult<List<BarTableRespVO>> list(@RequestParam(value = "areaId", required = false) Long areaId) {
         return success(BeanUtils.toBean(floorService.getTableList(areaId), BarTableRespVO.class));
+    }
+
+    @GetMapping("/rules")
+    @Operation(summary = "1.0.12 Part B2（新增#5b）：查询本店全部桌台商品规则（可见限制/开台必点/桌台限点）")
+    public CommonResult<List<BarTableRuleService.TableRuleVO>> rules() {
+        return success(tableRuleService.listAllRules());
+    }
+
+    @PostMapping("/rules/batch-save")
+    @Operation(summary = "1.0.12 Part B2（新增#5b）：单桌/批量保存桌台商品规则（支持局部覆写，要后台管理）")
+    @PreAuthorize(BarRoles.ADMIN)
+    public CommonResult<Integer> batchSaveRules(@RequestBody BarTableRuleService.BatchSaveReq req) {
+        return success(tableRuleService.batchSaveRules(req));
     }
 
 }

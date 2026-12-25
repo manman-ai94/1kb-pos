@@ -341,6 +341,39 @@ export const updateShopTable = (body: ShopTableBody) => request<boolean>('PUT', 
 export interface TableQrImage { mode: 'wxacode' | 'none'; base64: string | null; reason: string | null }
 export const getTableQrImage = (id: number) => request<TableQrImage>('GET', '/bar/table/qr-image', { id })
 
+// ---------- 1.0.12 Part B2（新增#5b）：桌台级商品规则（可见限制 / 开台必点 / 桌台限点）----------
+export interface TableMandatoryItem {
+  productId: number
+  byTable: boolean
+  tableQty: number
+  byGuest: boolean
+  guestQty: number
+}
+export interface TableQtyLimitItem {
+  productId: number
+  maxQty: number
+}
+export interface TableRuleVO {
+  tableId: number
+  /** 0 不限 / 1 仅所选可见(白名单) / 2 隐藏所选(黑名单) */
+  visibleMode: number
+  visibleProductIds: number[]
+  mandatoryItems: TableMandatoryItem[]
+  qtyLimits: TableQtyLimitItem[]
+}
+export interface BatchSaveTableRulesBody {
+  tableIds: number[]
+  patchVisible?: boolean
+  patchMandatory?: boolean
+  patchLimits?: boolean
+  visibleMode?: number
+  visibleProductIds?: number[]
+  mandatoryItems?: TableMandatoryItem[]
+  qtyLimits?: TableQtyLimitItem[]
+}
+export const getTableRules = () => request<TableRuleVO[]>('GET', '/bar/table/rules')
+export const batchSaveTableRules = (body: BatchSaveTableRulesBody) => request<number>('POST', '/bar/table/rules/batch-save', body)
+
 // ---------- 提成规则保存（只有店主）----------
 /**
  * 保存提成规则。比例是万分之几（500 = 5%），0 到 5000、50 的倍数。

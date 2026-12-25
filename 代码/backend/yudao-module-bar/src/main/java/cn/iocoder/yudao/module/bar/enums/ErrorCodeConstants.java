@@ -611,4 +611,9 @@ public interface ErrorCodeConstants {
     ErrorCode COMBO_COMPONENT_UNAVAILABLE = new ErrorCode(1_100_055_006, "套餐内商品「{}」已下架、停售或估清，请重新确认");
     ErrorCode COMBO_CROSS_GIFT_NOT_ALLOWED = new ErrorCode(1_100_055_007, "店内套餐暂不支持跨桌赠酒，请选择单品");
 
+    // ========== 1.0.12 Part B2 桌台级商品规则（可见限制/开台必点/桌台限点） 1_100_056_xxx ==========
+    ErrorCode TABLE_RULE_INVALID = new ErrorCode(1_100_056_001, "{}");
+    ErrorCode TABLE_PRODUCT_HIDDEN = new ErrorCode(1_100_056_002, "「{}」暂不在本桌可点范围内");
+    ErrorCode TABLE_PRODUCT_LIMIT_EXCEEDED = new ErrorCode(1_100_056_003, "「{}」本桌限点 {} 份，已点 {} 份，最多还可点 {} 份");
+
 }

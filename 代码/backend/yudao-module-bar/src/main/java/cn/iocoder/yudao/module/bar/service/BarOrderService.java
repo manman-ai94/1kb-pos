@@ -168,6 +168,8 @@ public class BarOrderService {
     @Resource
     private BarOpenGiftService openGiftService;
     @Resource
+    private BarTableRuleService tableRuleService;
+    @Resource
     @org.springframework.context.annotation.Lazy
     private BarMemberCouponService memberCouponService;
     @Resource
@@ -305,8 +307,43 @@ public class BarOrderService {
         BarShiftLock.Held held = shiftLock.hold("开台");
         if (openGift) {
             openGiftService.onOpen(order, table, held);
+            placeMandatoryOnOpen(order, table);
         }
         return order.getId();
+    }
+
+    /**
+     * 1.0.12 Part B2（新增#5b）：店员正式开台自动落「开台必点」实计消费单品。
+     * 通过 JDBC Savepoint（PROPAGATION_NESTED）隔离单品并发估清等业务异常，不因单个必点品异常阻断开台；
+     * 若遇数据库锁冲突/死锁异常则原样抛出，交给外层 @BarDeadlockRetry 整单重试。
+     */
+    private void placeMandatoryOnOpen(BarOrderDO order, BarTableDO table) {
+        List<PlaceItem> mandItems = tableRuleService.buildMandatoryPlaceItems(table, order.getGuests());
+        if (CollUtil.isEmpty(mandItems)) {
+            return;
+        }
+        TransactionTemplate nestedTx = new TransactionTemplate(transactionTemplate.getTransactionManager());
+        nestedTx.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_NESTED);
+        try {
+            nestedTx.executeWithoutResult(st ->
+                    placeOrderCore(order.getId(), mandItems, "开台必点", null, false, false, false, false, true));
+        } catch (org.springframework.dao.PessimisticLockingFailureException e) {
+            throw e;
+        } catch (RuntimeException ex) {
+            // 若整批必点因个别单品并发售罄回滚了 savepoint，且有多个必点品，逐个尝试落单确保其余有效必点仍能落入
+            if (mandItems.size() > 1) {
+                for (PlaceItem one : mandItems) {
+                    try {
+                        nestedTx.executeWithoutResult(st ->
+                                placeOrderCore(order.getId(), List.of(one), "开台必点", null, false, false, false, false, true));
+                    } catch (org.springframework.dao.PessimisticLockingFailureException lockEx) {
+                        throw lockEx;
+                    } catch (RuntimeException ignoredOne) {
+                        // 单个失效必点品不阻断正常开台
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -1394,6 +1431,17 @@ public class BarOrderService {
     /** 1.0.9 #3（1A）：allowNonSellable=true 供赠送/超额赠审批放行默认非售卖单位 SKU；普通点单/客人扫码严格拦截 */
     @Transactional(rollbackFor = Exception.class)
     public Long placeOrder(Long orderId, List<PlaceItem> items, String remark, String requestId, boolean backfill, boolean selfOrder, boolean prepay, boolean allowNonSellable) {
+        return placeOrderCore(orderId, items, remark, requestId, backfill, selfOrder, prepay, allowNonSellable, false);
+    }
+
+    /** 1.0.12 Part B2：跨桌赠酒落受赠桌专用（跳过受赠桌自身可见/限点规则，防止已付款邻桌赠酒因受赠桌规则变成孤儿单） */
+    @Transactional(rollbackFor = Exception.class)
+    public Long placeOrderForCrossGift(Long orderId, List<PlaceItem> items, String requestId) {
+        return placeOrderCore(orderId, items, null, requestId, false, true, false, false, true);
+    }
+
+    private Long placeOrderCore(Long orderId, List<PlaceItem> items, String remark, String requestId, boolean backfill,
+                                boolean selfOrder, boolean prepay, boolean allowNonSellable, boolean mandatoryOpen) {
         if (CollUtil.isEmpty(items)) {
             throw exception(ORDER_ITEMS_EMPTY);
         }
@@ -1450,10 +1498,14 @@ public class BarOrderService {
                 batchQtyByProduct.merge(item.getProductId(), Math.max(0, item.getQuantity() == null ? 0 : item.getQuantity()), Integer::sum);
             }
         }
+        // 1.0.12 Part B2（新增#5b）：锁单内原子校验桌台商品可见限制与桌台限点（补单/赠送/开台必点自动落单跳过）
+        if (!backfill && !allowNonSellable && !mandatoryOpen && !batchQtyByProduct.isEmpty()) {
+            tableRuleService.validateOrderItemsInTx(order, batchQtyByProduct, products);
+        }
         for (PlaceItem item : items) {
             Entry entry = item.getGrouponId() != null
                     ? setEntry(item, target, owner, products)
-                    : productOrComboEntry(item, target, owner, selfOrder, allowNonSellable, backfill, batchQtyByProduct);
+                    : productOrComboEntry(item, target, owner, selfOrder, allowNonSellable, backfill || mandatoryOpen, batchQtyByProduct);
             // 6.2 挂起：先下单、晚点再叫吧台做（团购套餐不挂）；0.9.6 #4 先付后出票未结批次单点/店内套餐默认挂起待付清出票
             if ((Boolean.TRUE.equals(item.getHold()) || (prepay && !backfill)) && !entry.isSet()) {
                 entry.row().setHeld(true);

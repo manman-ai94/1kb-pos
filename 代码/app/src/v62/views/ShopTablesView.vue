@@ -7,7 +7,7 @@
 defineOptions({ options: { virtualHost: true } })
 import { computed, getCurrentInstance, ref } from 'vue'
 import { state as coreState, fmt, showToast } from '../core'
-import { live, shopBatchAddTables } from '../live'
+import { live, shopBatchAddTables, shopBatchSaveTableRules } from '../live'
 import { openEditTableMinModal, openAddTableModal } from '../logic/shop63'
 import { me } from '@/utils/session'
 import { qrMatrix } from '@/utils/qr'
@@ -19,7 +19,28 @@ const state = coreState as any
 const shop = computed<any>(() => state.shop || {})
 const areas = computed<any[]>(() => shop.value.areas || [])
 const tables = computed<any[]>(() => (shop.value.tables || []).filter((t: any) => !t.off))
+const shopCats = computed<any[]>(() => shop.value.cats || [])
+const shopProducts = computed<any[]>(() => (shop.value.products || []).filter((p: any) => !p.off))
+const tableRulesById = computed<Record<number, any>>(() => shop.value.tableRulesById || state.tableRulesById || {})
 const activeAreaId = ref<number>(0)
+
+function ruleOf(tableId: number): any {
+  return tableRulesById.value[Number(tableId)] || null
+}
+function ruleVisLabel(tableId: number): string {
+  const r = ruleOf(tableId)
+  if (!r || !r.visibleMode) return ''
+  const cnt = Array.isArray(r.visibleProductIds) ? r.visibleProductIds.length : 0
+  return r.visibleMode === 1 ? `仅见${cnt}` : `隐藏${cnt}`
+}
+function ruleMandCount(tableId: number): number {
+  const r = ruleOf(tableId)
+  return r && Array.isArray(r.mandatoryItems) ? r.mandatoryItems.length : 0
+}
+function ruleLimitCount(tableId: number): number {
+  const r = ruleOf(tableId)
+  return r && Array.isArray(r.qtyLimits) ? r.qtyLimits.length : 0
+}
 
 const visibleTables = computed<any[]>(() => {
   if (!activeAreaId.value) return tables.value
@@ -352,6 +373,256 @@ async function startBatchQrExport() {
   // #endif
 }
 function openAlbumSet() { (uni as any).openSetting({}) }
+
+// ==================== 新增#5b：桌台商品规则（可见限制 / 开台必点 / 桌台限点） ====================
+const ruleOpen = ref(false)
+// 0=选桌台 1=可见限制 2=开台必点 3=桌台限点
+const ruleTab = ref<number>(0)
+const isRuleTabTables = computed(() => ruleTab.value === 0)
+const isRuleTabVisible = computed(() => ruleTab.value === 1)
+const isRuleTabMand = computed(() => ruleTab.value === 2)
+const isRuleTabLimit = computed(() => ruleTab.value === 3)
+
+const ruleAreaId = ref<number>(0)
+const ruleTableIds = ref<number[]>([])
+const ruleCatId = ref<number>(0)
+
+// 1) 可见限制
+const rVisMode = ref<number>(0)
+const isVisModeAll = computed(() => rVisMode.value === 0)
+const isVisModeOnly = computed(() => rVisMode.value === 1)
+const isVisModeHide = computed(() => rVisMode.value === 2)
+const rVisPids = ref<number[]>([])
+
+// 2) 开台必点：productId -> { byTable, tableQty, byGuest, guestQty }
+interface MandDraft {
+  byTable: boolean
+  tableQty: number
+  byGuest: boolean
+  guestQty: number
+}
+const rMandMap = ref<Record<number, MandDraft>>({})
+const rMandCount = computed(() => Object.keys(rMandMap.value).length)
+
+// 3) 桌台限点：productId -> maxQty
+const rLimitMap = ref<Record<number, number>>({})
+const rLimitCount = computed(() => Object.keys(rLimitMap.value).length)
+
+const ruleAreaTables = computed<any[]>(() => {
+  if (!ruleAreaId.value) return tables.value
+  return tables.value.filter((t: any) => Number(t.areaId) === ruleAreaId.value)
+})
+const ruleAllAreaPicked = computed(() => {
+  const list = ruleAreaTables.value
+  return list.length > 0 && list.every((t: any) => ruleTableIds.value.includes(Number(t.id)))
+})
+const ruleCatProducts = computed<any[]>(() => {
+  if (!ruleCatId.value) return shopProducts.value
+  return shopProducts.value.filter((p: any) => Number(p.catId) === ruleCatId.value)
+})
+const ruleAllCatVisPicked = computed(() => {
+  const list = ruleCatProducts.value
+  return list.length > 0 && list.every((p: any) => rVisPids.value.includes(Number(p.id)))
+})
+const ruleSaveLabel = computed(() => {
+  const n = ruleTableIds.value.length
+  if (ruleTab.value === 1) return `保存「可见限制」到 ${n} 桌`
+  if (ruleTab.value === 2) return `保存「开台必点」到 ${n} 桌`
+  if (ruleTab.value === 3) return `保存「桌台限点」到 ${n} 桌`
+  return `下一步：设规则 (已选 ${n} 桌) ›`
+})
+
+function loadRuleDraftFromTable(tableId: number) {
+  const r = ruleOf(tableId)
+  rVisMode.value = r && r.visibleMode != null ? Number(r.visibleMode) : 0
+  rVisPids.value = r && Array.isArray(r.visibleProductIds) ? r.visibleProductIds.map((x: any) => Number(x)) : []
+  const mm: Record<number, MandDraft> = {}
+  if (r && Array.isArray(r.mandatoryItems)) {
+    r.mandatoryItems.forEach((it: any) => {
+      if (it && it.productId) {
+        mm[Number(it.productId)] = {
+          byTable: !!it.byTable,
+          tableQty: Math.max(1, Number(it.tableQty) || 1),
+          byGuest: !!it.byGuest,
+          guestQty: Math.max(1, Number(it.guestQty) || 1),
+        }
+      }
+    })
+  }
+  rMandMap.value = mm
+  const lm: Record<number, number> = {}
+  if (r && Array.isArray(r.qtyLimits)) {
+    r.qtyLimits.forEach((it: any) => {
+      if (it && it.productId && Number(it.maxQty) > 0) {
+        lm[Number(it.productId)] = Number(it.maxQty)
+      }
+    })
+  }
+  rLimitMap.value = lm
+}
+
+function openRuleModal(presetTableId?: number) {
+  ruleAreaId.value = activeAreaId.value || 0
+  ruleCatId.value = 0
+  if (presetTableId) {
+    ruleTableIds.value = [Number(presetTableId)]
+    loadRuleDraftFromTable(Number(presetTableId))
+    ruleTab.value = 1
+  } else {
+    const first = visibleTables.value.length ? Number(visibleTables.value[0].id) : (tables.value.length ? Number(tables.value[0].id) : 0)
+    ruleTableIds.value = first ? [first] : []
+    if (first) loadRuleDraftFromTable(first)
+    else {
+      rVisMode.value = 0
+      rVisPids.value = []
+      rMandMap.value = {}
+      rLimitMap.value = {}
+    }
+    ruleTab.value = 0
+  }
+  ruleOpen.value = true
+}
+
+function toggleRuleTable(id: number) {
+  const idx = ruleTableIds.value.indexOf(id)
+  if (idx >= 0) ruleTableIds.value.splice(idx, 1)
+  else ruleTableIds.value.push(id)
+  if (ruleTableIds.value.length === 1) {
+    loadRuleDraftFromTable(ruleTableIds.value[0])
+  }
+}
+
+function toggleRulePickAllArea() {
+  const ids = ruleAreaTables.value.map((t: any) => Number(t.id))
+  if (!ids.length) return
+  if (ruleAllAreaPicked.value) {
+    const drop = new Set(ids)
+    ruleTableIds.value = ruleTableIds.value.filter((x) => !drop.has(x))
+  } else {
+    ruleTableIds.value = Array.from(new Set([...ruleTableIds.value, ...ids]))
+  }
+}
+
+function toggleRuleVisProduct(pid: number) {
+  const idx = rVisPids.value.indexOf(pid)
+  if (idx >= 0) rVisPids.value.splice(idx, 1)
+  else rVisPids.value.push(pid)
+}
+
+function toggleRuleVisAllCat() {
+  const ids = ruleCatProducts.value.map((p: any) => Number(p.id))
+  if (!ids.length) return
+  if (ruleAllCatVisPicked.value) {
+    const drop = new Set(ids)
+    rVisPids.value = rVisPids.value.filter((x) => !drop.has(x))
+  } else {
+    rVisPids.value = Array.from(new Set([...rVisPids.value, ...ids]))
+  }
+}
+
+function hasMand(pid: number): boolean {
+  return !!rMandMap.value[pid]
+}
+function mandOf(pid: number): MandDraft {
+  return rMandMap.value[pid] || { byTable: true, tableQty: 1, byGuest: false, guestQty: 1 }
+}
+function toggleMandProduct(pid: number) {
+  const next = { ...rMandMap.value }
+  if (next[pid]) {
+    delete next[pid]
+  } else {
+    next[pid] = { byTable: true, tableQty: 1, byGuest: false, guestQty: 1 }
+  }
+  rMandMap.value = next
+}
+function toggleMandByTable(pid: number) {
+  const cur = rMandMap.value[pid]
+  if (!cur) return
+  if (cur.byTable && !cur.byGuest) return showToast('至少保留「按桌台」或「按人数」一项', true)
+  rMandMap.value = { ...rMandMap.value, [pid]: { ...cur, byTable: !cur.byTable, tableQty: Math.max(1, cur.tableQty || 1) } }
+}
+function toggleMandByGuest(pid: number) {
+  const cur = rMandMap.value[pid]
+  if (!cur) return
+  if (cur.byGuest && !cur.byTable) return showToast('至少保留「按桌台」或「按人数」一项', true)
+  rMandMap.value = { ...rMandMap.value, [pid]: { ...cur, byGuest: !cur.byGuest, guestQty: Math.max(1, cur.guestQty || 1) } }
+}
+function stepMandQty(pid: number, kind: number, delta: number) {
+  const cur = rMandMap.value[pid]
+  if (!cur) return
+  if (kind === 1) {
+    const n = Math.max(1, Math.min(99, (cur.tableQty || 1) + delta))
+    rMandMap.value = { ...rMandMap.value, [pid]: { ...cur, tableQty: n } }
+  } else {
+    const n = Math.max(1, Math.min(99, (cur.guestQty || 1) + delta))
+    rMandMap.value = { ...rMandMap.value, [pid]: { ...cur, guestQty: n } }
+  }
+}
+
+function limitOf(pid: number): number {
+  return rLimitMap.value[pid] || 0
+}
+function toggleLimitProduct(pid: number) {
+  const next = { ...rLimitMap.value }
+  if (next[pid]) delete next[pid]
+  else next[pid] = 1
+  rLimitMap.value = next
+}
+function stepLimitQty(pid: number, delta: number) {
+  const cur = rLimitMap.value[pid] || 0
+  const n = Math.max(0, Math.min(999, cur + delta))
+  const next = { ...rLimitMap.value }
+  if (n <= 0) delete next[pid]
+  else next[pid] = n
+  rLimitMap.value = next
+}
+
+async function onRulePrimaryClick() {
+  if (!ruleTableIds.value.length) return showToast('请先选择至少一张桌台', true)
+  if (ruleTab.value === 0) {
+    ruleTab.value = 1
+    return
+  }
+  if (ruleTab.value === 1) {
+    await shopBatchSaveTableRules({
+      tableIds: ruleTableIds.value.slice(),
+      patchVisible: true,
+      visibleMode: rVisMode.value,
+      visibleProductIds: rVisMode.value === 0 ? [] : rVisPids.value.slice(),
+    })
+    return
+  }
+  if (ruleTab.value === 2) {
+    const items = Object.keys(rMandMap.value).map((k) => {
+      const pid = Number(k)
+      const d = rMandMap.value[pid]
+      return {
+        productId: pid,
+        byTable: !!d.byTable,
+        tableQty: d.byTable ? Math.max(1, Math.min(99, Number(d.tableQty) || 1)) : 0,
+        byGuest: !!d.byGuest,
+        guestQty: d.byGuest ? Math.max(1, Math.min(99, Number(d.guestQty) || 1)) : 0,
+      }
+    })
+    await shopBatchSaveTableRules({
+      tableIds: ruleTableIds.value.slice(),
+      patchMandatory: true,
+      mandatoryItems: items,
+    })
+    return
+  }
+  if (ruleTab.value === 3) {
+    const limits = Object.keys(rLimitMap.value).map((k) => ({
+      productId: Number(k),
+      maxQty: Math.max(1, Math.min(999, Number(rLimitMap.value[Number(k)]) || 1)),
+    }))
+    await shopBatchSaveTableRules({
+      tableIds: ruleTableIds.value.slice(),
+      patchLimits: true,
+      qtyLimits: limits,
+    })
+  }
+}
 </script>
 
 <template>
@@ -366,11 +637,12 @@ function openAlbumSet() { (uni as any).openSetting({}) }
       </view>
     </view>
 
-    <!-- 顶部 3 按钮：新增桌台 / 批量加台 / 下载桌台码 -->
-    <view class="px-[18px] pb-2.5 flex items-center gap-1.5 shrink-0">
-      <view class="as-btn flex-1 py-2 rounded-full btn-dark text-[11px] text-center text-[#CFD6E6]" data-qa="shop-table-add" @click="openAddTableModal()">+ 新增桌台</view>
-      <view class="as-btn flex-1 py-2 rounded-full btn-silver text-[11px] text-center font-medium" data-qa="shop-table-batch-add" @click="openBatchModal()">批量加台</view>
-      <view class="as-btn flex-1 py-2 rounded-full btn-vapor text-[11px] text-center font-medium" data-qa="shop-table-qr-batch" @click="openBatchQrModal()">下载桌台码</view>
+    <!-- 顶部 4 按钮：新增桌台 / 批量加台 / 桌台规则 / 下载桌码 -->
+    <view class="px-[18px] pb-2.5 grid grid-cols-4 gap-1.5 shrink-0">
+      <view class="as-btn py-2 rounded-full btn-dark text-[10.5px] text-center text-[#CFD6E6]" data-qa="shop-table-add" @click="openAddTableModal()">+ 加台</view>
+      <view class="as-btn py-2 rounded-full btn-silver text-[10.5px] text-center font-medium" data-qa="shop-table-batch-add" @click="openBatchModal()">批量加台</view>
+      <view class="as-btn py-2 rounded-full btn-dark text-[10.5px] text-center text-[#F4F6FA] border border-white/[0.11]" data-qa="shop-table-rules-btn" @click="openRuleModal()">桌台规则</view>
+      <view class="as-btn py-2 rounded-full btn-vapor text-[10.5px] text-center font-medium" data-qa="shop-table-qr-batch" @click="openBatchQrModal()">下载桌码</view>
     </view>
 
     <!-- 1.0.12 新增#5：左区域竖列 + 右桌台卡片网格（零嵌套滚动） -->
@@ -403,18 +675,25 @@ function openAlbumSet() { (uni as any).openSetting({}) }
             <view
               v-for="t in visibleTables"
               :key="t.id"
-              class="k63-sm-card text-left flex items-center justify-between gap-1.5"
+              class="k63-sm-card text-left flex flex-col justify-between gap-1.5"
               :data-qa="'shop-table-' + t.no"
               @click="openEditTableMinModal(t.id)"
             >
-              <view class="min-w-0">
-                <view class="flex items-center gap-1.5">
-                  <text class="font-mono-num text-[15px] font-semibold text-[#F4F6FA] truncate">{{ t.no }}</text>
-                  <text class="text-[9.5px] font-mono-num px-1.5 py-0.5 rounded bg-white/[0.06] text-[#9DA4B8] shrink-0">{{ t.seats || 2 }}人</text>
+              <view class="flex items-start justify-between gap-1">
+                <view class="min-w-0">
+                  <view class="flex items-center gap-1.5">
+                    <text class="font-mono-num text-[15px] font-semibold text-[#F4F6FA] truncate">{{ t.no }}</text>
+                    <text class="text-[9.5px] font-mono-num px-1.5 py-0.5 rounded bg-white/[0.06] text-[#9DA4B8] shrink-0">{{ t.seats || 2 }}人</text>
+                  </view>
+                  <view class="text-[10.5px] mt-0.5 font-mono-num truncate" :class="t.minSpend > 0 ? 'k63-c-amber' : 'k63-c-muted'">{{ t.minSpend > 0 ? '低消 ' + fmt(t.minSpend) : '无低消' }}</view>
                 </view>
-                <view class="text-[10.5px] mt-0.5 font-mono-num truncate" :class="t.minSpend > 0 ? 'k63-c-amber' : 'k63-c-muted'">{{ t.minSpend > 0 ? '低消 ' + fmt(t.minSpend) : '无低消' }}</view>
+                <view class="as-btn px-2 py-0.5 rounded-full btn-dark text-[9.5px] text-[#CFD6E6] shrink-0" :data-qa="'shop-table-rule-' + t.no" @click.stop="openRuleModal(Number(t.id))">规则</view>
               </view>
-              <text class="text-[10px] text-[#8E95A8] shrink-0">改 ›</text>
+              <view v-if="ruleVisLabel(Number(t.id)) || ruleMandCount(Number(t.id)) > 0 || ruleLimitCount(Number(t.id)) > 0" class="flex flex-wrap gap-1">
+                <text v-if="ruleVisLabel(Number(t.id))" class="px-1.5 py-0.5 rounded bg-white/[0.06] text-[9px] text-[#CFD6E6]">{{ ruleVisLabel(Number(t.id)) }}</text>
+                <text v-if="ruleMandCount(Number(t.id)) > 0" class="px-1.5 py-0.5 rounded bg-white/[0.06] text-[9px] text-[#E5687D]">必点{{ ruleMandCount(Number(t.id)) }}</text>
+                <text v-if="ruleLimitCount(Number(t.id)) > 0" class="px-1.5 py-0.5 rounded bg-white/[0.06] text-[9px] text-[#9DA4B8]">限点{{ ruleLimitCount(Number(t.id)) }}</text>
+              </view>
             </view>
           </view>
         </view>
@@ -552,6 +831,214 @@ function openAlbumSet() { (uni as any).openSetting({}) }
         <!-- 小程序离屏 2D 画布（串行绘制 1080×1620 桌贴码防 OOM） -->
         <canvas type="2d" id="batchQrCanvas" style="position:fixed;left:-9999px;top:-9999px;width:200px;height:300px;"></canvas>
         <!-- #endif -->
+      </view>
+    </view>
+
+    <!-- 1.0.12 Part B2（新增#5b）：桌台规则设置抽屉（可见限制 / 开台必点 / 桌台限点，支持多桌批量与局部保存） -->
+    <view v-if="ruleOpen" class="absolute inset-0 z-30 flex flex-col justify-end" data-qa="shop-table-rule-modal">
+      <view class="absolute inset-0 bg-black/80" @click="ruleOpen = false"></view>
+      <view class="relative z-10 w-full sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-4 k63-td-tall flex flex-col overflow-hidden k64-safe-b">
+        <view class="flex items-center justify-between pb-2 shrink-0">
+          <view class="min-w-0">
+            <view class="text-sm font-semibold text-[#F4F6FA]">桌台规则设置</view>
+            <view class="text-[10px] text-[#8E95A8] mt-0.5">已选 {{ ruleTableIds.length }} 桌 · 各页签独立保存不互相覆盖</view>
+          </view>
+          <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center shrink-0" @click="ruleOpen = false">✕</view>
+        </view>
+
+        <!-- 4 顶栏页签 -->
+        <view class="grid grid-cols-4 gap-1 pb-2.5 shrink-0">
+          <view class="as-btn py-1.5 rounded-full text-[10.5px] text-center" :class="isRuleTabTables ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" data-qa="rule-tab-tables" @click="ruleTab = 0">选桌({{ ruleTableIds.length }})</view>
+          <view class="as-btn py-1.5 rounded-full text-[10.5px] text-center" :class="isRuleTabVisible ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" data-qa="rule-tab-visible" @click="ruleTab = 1">可见限制</view>
+          <view class="as-btn py-1.5 rounded-full text-[10.5px] text-center" :class="isRuleTabMand ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" data-qa="rule-tab-mand" @click="ruleTab = 2">必点({{ rMandCount }})</view>
+          <view class="as-btn py-1.5 rounded-full text-[10.5px] text-center" :class="isRuleTabLimit ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" data-qa="rule-tab-limit" @click="ruleTab = 3">限点({{ rLimitCount }})</view>
+        </view>
+
+        <!-- Tab 0：选择目标桌台（左区域 + 右桌台多选） -->
+        <view v-if="isRuleTabTables" class="flex-1 flex flex-col overflow-hidden" style="min-height:0;">
+          <view class="flex items-center justify-between pb-2 shrink-0">
+            <text class="text-[10.5px] text-[#8E95A8]">可多选桌台批量套用同一规则</text>
+            <view class="flex items-center gap-1.5">
+              <view class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-[#CFD6E6]" @click="toggleRulePickAllArea()">{{ ruleAllAreaPicked ? '取消本区' : '全选本区' }}</view>
+              <view class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-[#8E95A8]" @click="ruleTableIds = []">清空</view>
+            </view>
+          </view>
+          <view class="flex-1 flex overflow-hidden rounded-2xl border border-white/[0.08] bg-[#08080C]" style="min-height:0;">
+            <scroll-view scroll-y enhanced :show-scrollbar="false" class="shrink-0 no-scrollbar border-r border-white/[0.06]" style="width:82px;height:100%;">
+              <view class="p-1.5 space-y-1">
+                <view class="px-2 py-2 rounded-lg text-[10.5px] truncate" :class="ruleAreaId === 0 ? 'btn-silver font-semibold' : 'text-[#9DA4B8]'" @click="ruleAreaId = 0">全部</view>
+                <view v-for="a in areas" :key="'ra-' + a.id" class="px-2 py-2 rounded-lg text-[10.5px] truncate" :class="ruleAreaId === Number(a.id) ? 'btn-silver font-semibold' : 'text-[#9DA4B8]'" @click="ruleAreaId = Number(a.id)">{{ a.name }}</view>
+              </view>
+            </scroll-view>
+            <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 no-scrollbar" style="height:100%;">
+              <view class="p-2 grid grid-cols-2 gap-1.5 pb-4">
+                <view
+                  v-for="t in ruleAreaTables"
+                  :key="'rt-' + t.id"
+                  class="px-2.5 py-2 rounded-xl bg-[#101016] border border-white/[0.08] flex items-center justify-between gap-1"
+                  :style="ruleTableIds.includes(Number(t.id)) ? 'background:rgba(207,214,230,0.12);border-color:rgba(207,214,230,0.4);' : ''"
+                  @click="toggleRuleTable(Number(t.id))"
+                >
+                  <view class="min-w-0">
+                    <view class="font-mono-num text-xs text-[#F4F6FA] truncate">{{ t.no }}</view>
+                    <view v-if="ruleVisLabel(Number(t.id)) || ruleMandCount(Number(t.id)) > 0 || ruleLimitCount(Number(t.id)) > 0" class="text-[9px] text-[#8E95A8] truncate">
+                      {{ [ruleVisLabel(Number(t.id)), ruleMandCount(Number(t.id)) > 0 ? ('必' + ruleMandCount(Number(t.id))) : '', ruleLimitCount(Number(t.id)) > 0 ? ('限' + ruleLimitCount(Number(t.id))) : ''].filter(Boolean).join('·') }}
+                    </view>
+                  </view>
+                  <text class="font-mono-num text-xs shrink-0" :class="ruleTableIds.includes(Number(t.id)) ? 'text-[#F4F6FA]' : 'text-[#6A6E80]'">{{ ruleTableIds.includes(Number(t.id)) ? '☑' : '☐' }}</text>
+                </view>
+              </view>
+            </scroll-view>
+          </view>
+        </view>
+
+        <!-- Tab 1：桌台限制（限制商品可见） -->
+        <view v-if="isRuleTabVisible" class="flex-1 flex flex-col overflow-hidden" style="min-height:0;">
+          <view class="grid grid-cols-3 gap-1.5 pb-2 shrink-0">
+            <view class="as-btn py-1.5 rounded-xl text-[10.5px] text-center" :class="isVisModeAll ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" @click="rVisMode = 0">不限（全可见）</view>
+            <view class="as-btn py-1.5 rounded-xl text-[10.5px] text-center" :class="isVisModeOnly ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" @click="rVisMode = 1">仅所选可见</view>
+            <view class="as-btn py-1.5 rounded-xl text-[10.5px] text-center" :class="isVisModeHide ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" @click="rVisMode = 2">隐藏所选</view>
+          </view>
+          <view v-if="isVisModeAll" class="flex-1 flex items-center justify-center rounded-2xl border border-white/[0.08] bg-[#08080C] p-6 text-center">
+            <view class="space-y-1.5">
+              <view class="text-xs font-medium text-[#CFD6E6]">当前设为「不限制」</view>
+              <view class="text-[10.5px] text-[#7D8498]">所选桌台可点全店在售商品；如需按包厢/散台隔离酒单，请切换「仅所选可见」或「隐藏所选」</view>
+            </view>
+          </view>
+          <template v-else>
+            <view class="flex items-center justify-between pb-1.5 shrink-0">
+              <text class="text-[10.5px] text-[#8E95A8]">{{ isVisModeOnly ? '勾选允许点单的商品' : '勾选本桌隐藏的商品' }}（已选 {{ rVisPids.length }} 款）</text>
+              <view class="as-btn px-2.5 py-0.5 rounded-full btn-dark text-[10px] text-[#CFD6E6]" @click="toggleRuleVisAllCat()">{{ ruleAllCatVisPicked ? '取消本类' : '全选本类' }}</view>
+            </view>
+            <view class="flex-1 flex overflow-hidden rounded-2xl border border-white/[0.08] bg-[#08080C]" style="min-height:0;">
+              <scroll-view scroll-y enhanced :show-scrollbar="false" class="shrink-0 no-scrollbar border-r border-white/[0.06]" style="width:82px;height:100%;">
+                <view class="p-1.5 space-y-1">
+                  <view class="px-2 py-2 rounded-lg text-[10.5px] truncate" :class="ruleCatId === 0 ? 'btn-silver font-semibold' : 'text-[#9DA4B8]'" @click="ruleCatId = 0">全部</view>
+                  <view v-for="c in shopCats" :key="'vc-' + c.id" class="px-2 py-2 rounded-lg text-[10.5px] truncate" :class="ruleCatId === Number(c.id) ? 'btn-silver font-semibold' : 'text-[#9DA4B8]'" @click="ruleCatId = Number(c.id)">{{ c.name }}</view>
+                </view>
+              </scroll-view>
+              <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 no-scrollbar" style="height:100%;">
+                <view class="p-2 space-y-1.5 pb-4">
+                  <view
+                    v-for="p in ruleCatProducts"
+                    :key="'vp-' + p.id"
+                    class="px-2.5 py-2 rounded-xl bg-[#101016] border border-white/[0.08] flex items-center justify-between gap-2"
+                    :style="rVisPids.includes(Number(p.id)) ? 'background:rgba(207,214,230,0.12);border-color:rgba(207,214,230,0.4);' : ''"
+                    @click="toggleRuleVisProduct(Number(p.id))"
+                  >
+                    <view class="min-w-0">
+                      <view class="text-xs text-[#F4F6FA] truncate">{{ p.name }}</view>
+                      <view class="text-[10px] text-[#7D8498] font-mono-num">{{ fmt(p.price) }}</view>
+                    </view>
+                    <text class="font-mono-num text-xs shrink-0" :class="rVisPids.includes(Number(p.id)) ? 'text-[#F4F6FA]' : 'text-[#6A6E80]'">{{ rVisPids.includes(Number(p.id)) ? '☑' : '☐' }}</text>
+                  </view>
+                </view>
+              </scroll-view>
+            </view>
+          </template>
+        </view>
+
+        <!-- Tab 2：开台必点（支持按桌台 / 按人数 / 同时生效） -->
+        <view v-if="isRuleTabMand" class="flex-1 flex flex-col overflow-hidden" style="min-height:0;">
+          <view class="flex items-center justify-between pb-1.5 shrink-0">
+            <text class="text-[10.5px] text-[#8E95A8]">店员正式开台自动落账 · 可同时勾选按桌+按人数</text>
+            <view v-if="rMandCount > 0" class="as-btn px-2 py-0.5 rounded-full btn-dark text-[10px] text-[#E5687D]" @click="rMandMap = {}">清空</view>
+          </view>
+          <view class="flex-1 flex overflow-hidden rounded-2xl border border-white/[0.08] bg-[#08080C]" style="min-height:0;">
+            <scroll-view scroll-y enhanced :show-scrollbar="false" class="shrink-0 no-scrollbar border-r border-white/[0.06]" style="width:82px;height:100%;">
+              <view class="p-1.5 space-y-1">
+                <view class="px-2 py-2 rounded-lg text-[10.5px] truncate" :class="ruleCatId === 0 ? 'btn-silver font-semibold' : 'text-[#9DA4B8]'" @click="ruleCatId = 0">全部</view>
+                <view v-for="c in shopCats" :key="'mc-' + c.id" class="px-2 py-2 rounded-lg text-[10.5px] truncate" :class="ruleCatId === Number(c.id) ? 'btn-silver font-semibold' : 'text-[#9DA4B8]'" @click="ruleCatId = Number(c.id)">{{ c.name }}</view>
+              </view>
+            </scroll-view>
+            <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 no-scrollbar" style="height:100%;">
+              <view class="p-2 space-y-1.5 pb-4">
+                <view
+                  v-for="p in ruleCatProducts"
+                  :key="'mp-' + p.id"
+                  class="px-2.5 py-2 rounded-xl bg-[#101016] border border-white/[0.08] space-y-1.5"
+                  :style="hasMand(Number(p.id)) ? 'background:rgba(207,214,230,0.1);border-color:rgba(207,214,230,0.4);' : ''"
+                >
+                  <view class="flex items-center justify-between gap-2" @click="toggleMandProduct(Number(p.id))">
+                    <view class="min-w-0">
+                      <view class="text-xs text-[#F4F6FA] truncate">{{ p.name }}</view>
+                      <view class="text-[10px] text-[#7D8498] font-mono-num">{{ fmt(p.price) }}</view>
+                    </view>
+                    <text class="font-mono-num text-xs shrink-0" :class="hasMand(Number(p.id)) ? 'text-[#F4F6FA]' : 'text-[#6A6E80]'">{{ hasMand(Number(p.id)) ? '☑' : '☐' }}</text>
+                  </view>
+                  <view v-if="hasMand(Number(p.id))" class="pt-1.5 border-t border-white/[0.06] space-y-1.5">
+                    <view class="flex items-center justify-between gap-1">
+                      <view class="flex items-center gap-1" @click="toggleMandByTable(Number(p.id))">
+                        <text class="font-mono-num text-[11px]" :class="mandOf(Number(p.id)).byTable ? 'text-[#F4F6FA]' : 'text-[#6A6E80]'">{{ mandOf(Number(p.id)).byTable ? '☑' : '☐' }}</text>
+                        <text class="text-[10.5px] text-[#CFD6E6]">按桌台</text>
+                      </view>
+                      <view v-if="mandOf(Number(p.id)).byTable" class="flex items-center gap-1.5">
+                        <view class="as-btn-c w-7 h-7 rounded-full btn-dark text-xs text-center" @click="stepMandQty(Number(p.id), 1, -1)">−</view>
+                        <text class="font-mono-num text-xs text-[#F4F6FA] w-6 text-center">{{ mandOf(Number(p.id)).tableQty }}</text>
+                        <view class="as-btn-c w-7 h-7 rounded-full btn-silver text-xs text-center" @click="stepMandQty(Number(p.id), 1, 1)">+</view>
+                      </view>
+                    </view>
+                    <view class="flex items-center justify-between gap-1">
+                      <view class="flex items-center gap-1" @click="toggleMandByGuest(Number(p.id))">
+                        <text class="font-mono-num text-[11px]" :class="mandOf(Number(p.id)).byGuest ? 'text-[#F4F6FA]' : 'text-[#6A6E80]'">{{ mandOf(Number(p.id)).byGuest ? '☑' : '☐' }}</text>
+                        <text class="text-[10.5px] text-[#CFD6E6]">按人数</text>
+                      </view>
+                      <view v-if="mandOf(Number(p.id)).byGuest" class="flex items-center gap-1.5">
+                        <view class="as-btn-c w-7 h-7 rounded-full btn-dark text-xs text-center" @click="stepMandQty(Number(p.id), 2, -1)">−</view>
+                        <text class="font-mono-num text-xs text-[#F4F6FA] w-6 text-center">{{ mandOf(Number(p.id)).guestQty }}</text>
+                        <view class="as-btn-c w-7 h-7 rounded-full btn-silver text-xs text-center" @click="stepMandQty(Number(p.id), 2, 1)">+</view>
+                      </view>
+                    </view>
+                  </view>
+                </view>
+              </view>
+            </scroll-view>
+          </view>
+        </view>
+
+        <!-- Tab 3：桌台限点（支持批量多桌多商品设限点份数） -->
+        <view v-if="isRuleTabLimit" class="flex-1 flex flex-col overflow-hidden" style="min-height:0;">
+          <view class="flex items-center justify-between pb-1.5 shrink-0">
+            <text class="text-[10.5px] text-[#8E95A8]">限制本桌单次在座最多可点份数 · 退单自动释放</text>
+            <view v-if="rLimitCount > 0" class="as-btn px-2 py-0.5 rounded-full btn-dark text-[10px] text-[#E5687D]" @click="rLimitMap = {}">清空</view>
+          </view>
+          <view class="flex-1 flex overflow-hidden rounded-2xl border border-white/[0.08] bg-[#08080C]" style="min-height:0;">
+            <scroll-view scroll-y enhanced :show-scrollbar="false" class="shrink-0 no-scrollbar border-r border-white/[0.06]" style="width:82px;height:100%;">
+              <view class="p-1.5 space-y-1">
+                <view class="px-2 py-2 rounded-lg text-[10.5px] truncate" :class="ruleCatId === 0 ? 'btn-silver font-semibold' : 'text-[#9DA4B8]'" @click="ruleCatId = 0">全部</view>
+                <view v-for="c in shopCats" :key="'lc-' + c.id" class="px-2 py-2 rounded-lg text-[10.5px] truncate" :class="ruleCatId === Number(c.id) ? 'btn-silver font-semibold' : 'text-[#9DA4B8]'" @click="ruleCatId = Number(c.id)">{{ c.name }}</view>
+              </view>
+            </scroll-view>
+            <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 no-scrollbar" style="height:100%;">
+              <view class="p-2 space-y-1.5 pb-4">
+                <view
+                  v-for="p in ruleCatProducts"
+                  :key="'lp-' + p.id"
+                  class="px-2.5 py-2 rounded-xl bg-[#101016] border border-white/[0.08] flex items-center justify-between gap-2"
+                  :style="limitOf(Number(p.id)) > 0 ? 'background:rgba(207,214,230,0.1);border-color:rgba(207,214,230,0.4);' : ''"
+                >
+                  <view class="min-w-0 flex-1" @click="toggleLimitProduct(Number(p.id))">
+                    <view class="text-xs text-[#F4F6FA] truncate">{{ p.name }}</view>
+                    <view class="text-[10px] font-mono-num" :class="limitOf(Number(p.id)) > 0 ? 'k63-c-amber' : 'text-[#7D8498]'">
+                      {{ limitOf(Number(p.id)) > 0 ? ('本桌限点 ' + limitOf(Number(p.id)) + ' 份') : fmt(p.price) }}
+                    </view>
+                  </view>
+                  <view v-if="limitOf(Number(p.id)) > 0" class="flex items-center gap-1 shrink-0">
+                    <view class="as-btn-c w-7 h-7 rounded-full btn-dark text-xs text-center" @click="stepLimitQty(Number(p.id), -1)">−</view>
+                    <text class="font-mono-num text-xs text-[#F4F6FA] w-6 text-center">{{ limitOf(Number(p.id)) }}</text>
+                    <view class="as-btn-c w-7 h-7 rounded-full btn-silver text-xs text-center" @click="stepLimitQty(Number(p.id), 1)">+</view>
+                  </view>
+                  <view v-else class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-[#CFD6E6] shrink-0" @click="toggleLimitProduct(Number(p.id))">设限</view>
+                </view>
+              </view>
+            </scroll-view>
+          </view>
+        </view>
+
+        <view class="grid grid-cols-3 gap-2 pt-3 border-t border-white/[0.06] shrink-0">
+          <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" @click="ruleOpen = false">关闭</view>
+          <view class="col-span-2 as-btn py-2.5 rounded-full btn-vapor text-xs text-center font-medium" data-qa="rule-save-btn" @click="onRulePrimaryClick()">{{ ruleSaveLabel }}</view>
+        </view>
       </view>
     </view>
   </view>

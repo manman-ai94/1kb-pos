@@ -8,7 +8,7 @@ defineOptions({ options: { virtualHost: true } })
 // - 右下角并排「落单出吧台票」+ 绯红「结账付款」（#17）
 import { live } from '../live'
 import { computed, getCurrentInstance, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { state as coreState, fmt, openOverlay, closeOverlay } from '../core'
+import { state as coreState, fmt, showToast, openOverlay, closeOverlay } from '../core'
 import { img } from '@/utils/format'
 import { quickAddDraft, decMenuDraft, changeDraftItemQty, setMenuDraftQty, setDraftItemQty, clearOrderDraft, saveCurrentOrderDraft, openOrderSpecModal, submitOrderDraft, submitAndCheckout, submitGiftDraft, submitStoreDraft } from '../logic/ordering'
 
@@ -56,6 +56,32 @@ const storeFallback = computed<boolean>(() => {
   return all.length > 0 && !all.some((m: any) => !!m.canStore)
 })
 
+const activeTableRule = computed<any>(() => {
+  if (!live.on || !t.value) return null
+  const tid = Number(t.value._id || 0)
+  if (!tid) return null
+  const map = state.tableRulesById
+  return (map && map[tid]) || null
+})
+
+const activeTableLimitMap = computed<Record<number, number>>(() => {
+  const out: Record<number, number> = {}
+  const r = activeTableRule.value
+  if (r && Array.isArray(r.qtyLimits)) {
+    r.qtyLimits.forEach((it: any) => {
+      if (it && it.productId && Number(it.maxQty) > 0) {
+        out[Number(it.productId)] = Number(it.maxQty)
+      }
+    })
+  }
+  return out
+})
+
+function tableLimitOf(m: any): number {
+  if (mode.value !== 'order' || !m || !m._id) return 0
+  return activeTableLimitMap.value[Number(m._id)] || 0
+}
+
 const filteredMenu = computed<any[]>(() => {
   const all = state.menu || []
   if (mode.value === 'gift') {
@@ -73,7 +99,18 @@ const filteredMenu = computed<any[]>(() => {
     return marked.length ? marked : nonGrp
   }
   // 1.0.9 #3：普通点单隐藏所有规格均不勾选“为售卖”的商品；赠送与存酒照常展示
-  return all.filter((m: any) => m.hasSellableSku !== false)
+  let base = all.filter((m: any) => m.hasSellableSku !== false)
+  // 1.0.12 Part B2（新增#5b）：应用桌台可见限制（白名单=1 仅展示所选；黑名单=2 隐藏所选）
+  const rule = activeTableRule.value
+  if (rule && (rule.visibleMode === 1 || rule.visibleMode === 2)) {
+    const visSet = new Set<number>(Array.isArray(rule.visibleProductIds) ? rule.visibleProductIds.map((x: any) => Number(x)) : [])
+    base = base.filter((m: any) => {
+      if (m.isGroupPkg) return true
+      const pid = Number(m._id)
+      return rule.visibleMode === 1 ? visSet.has(pid) : !visSet.has(pid)
+    })
+  }
+  return base
 })
 
 const giftQuotaInfo = computed(() => {
@@ -242,7 +279,13 @@ function quickAddItem(m: any) {
   if (!m) return
   const mq = mode.value === 'order' && m.minQty != null && Number(m.minQty) > 1 ? Number(m.minQty) : 1
   const cur = qtyOf(m.id)
-  quickAddDraft(m.id, undefined, false, cur === 0 ? mq : 1)
+  const addStep = cur === 0 ? mq : 1
+  const lim = tableLimitOf(m)
+  if (lim > 0 && cur + addStep > lim) {
+    showToast(`本桌限点 ${lim} 份`, true)
+    return
+  }
+  quickAddDraft(m.id, undefined, false, addStep)
 }
 function onTapCard(m: any) {
   if (isUnavailable(m)) return
@@ -391,6 +434,7 @@ function toggleCartDrawer() {
                   <text v-if="isUnavailable(m)" class="k63-ord-spec-tag">{{ (m.soldOutReason === 'WINDOW' || (m.comboUnavailableReason && m.comboUnavailableReason.indexOf('时段') >= 0)) ? '非时段' : '已售罄' }}</text>
                   <text v-else-if="m.isCombo && m.comboDefaultSoldOut" class="k63-ord-spec-tag">需换选</text>
                   <text v-else-if="hasSwapGroup(m)" class="k63-ord-spec-tag">可换品</text>
+                  <text v-else-if="tableLimitOf(m) > 0" class="k63-ord-spec-tag">限{{ tableLimitOf(m) }}份</text>
                   <text v-else-if="m.remainQty != null && mode === 'order' && m.minQty && m.minQty > 1" class="k63-ord-spec-tag">剩{{ m.remainQty }}·{{ m.minQty }}起</text>
                   <text v-else-if="m.remainQty != null" class="k63-ord-spec-tag">剩{{ m.remainQty }}</text>
                   <text v-else-if="mode === 'order' && m.minQty && m.minQty > 1" class="k63-ord-spec-tag">{{ m.minQty }}份起</text>

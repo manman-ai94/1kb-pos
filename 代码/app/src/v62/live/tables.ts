@@ -290,7 +290,7 @@ export async function refreshTables(): Promise<void> {
   tables.filter((t) => t.status === 0).forEach((t) => {
     K.tableByNo[t.no] = t
     const hits = byNo[t.no] || []
-    const base = { id: t.no, area: areaName[t.areaId] || '', seats: t.seats, minSpend: 0, deposit: 0, linkedTo: null, vipHint: '', _live: true }
+    const base = { id: t.no, _id: t.id, area: areaName[t.areaId] || '', seats: t.seats, minSpend: 0, deposit: 0, linkedTo: null, vipHint: '', _live: true }
     const who = (o: any) => o.staffName || o.openedByName
     const vip = (o: any) => {
       const note = o.customerTail ? K.prefByTail[o.customerTail] : null
@@ -421,13 +421,19 @@ export async function refreshTables(): Promise<void> {
 export async function refreshMenu() {
   const gen = sessionGen()
   // 4 个无依赖接口改为 1 轮并行（原 3 轮串行瀑布会多拖慢 2 个 RTT）
-  const [cats, products, rawGroupons, rule] = await Promise.all([
+  const [cats, products, rawGroupons, rule, tableRules] = await Promise.all([
     Api.getCategories(),
     Api.getProducts(),
     Api.getGroupons().catch(() => [] as any[]),
     me.modules.includes('perf') ? Api.getPerfRule().catch(() => null) : Promise.resolve(null),
+    Api.getTableRules().catch(() => [] as Api.TableRuleVO[]),
   ])
   if (gen !== sessionGen() || !live.on) return
+  const trMap: Record<number, Api.TableRuleVO> = {}
+  ;(tableRules || []).forEach((r: Api.TableRuleVO) => {
+    if (r && r.tableId) trMap[Number(r.tableId)] = r
+  })
+  ;(state as any).tableRulesById = trMap
   const catName: Record<number, string> = {}
   cats.forEach((c) => { catName[c.id] = c.name })
   K.productById = {}

@@ -1036,7 +1036,7 @@ public class BarPayChannelService implements BarPayChannelHook {
                 }
                 one.setQuantity(1);
                 String batchRid = "gi-" + txn.getTxnNo();
-                Long batchId = orderService.placeOrder(targetOrderId, List.of(one), null, batchRid, false, true, false);
+                Long batchId = orderService.placeOrderForCrossGift(targetOrderId, List.of(one), batchRid);
                 BarOrderItemDO row = itemMapper.selectOne(new LambdaQueryWrapperX<BarOrderItemDO>()
                         .eq(BarOrderItemDO::getBatchId, batchId).orderByAsc(BarOrderItemDO::getId).last("LIMIT 1"));
                 if (row == null) {
