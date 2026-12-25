@@ -696,6 +696,7 @@ export function calcCheckoutMetrics() {
     autoPromoRevoked: !!info.autoPromoRevoked,
     canTouchPromo: info.canTouchPromo !== false,
     promoLockedReason: String(info.promoLockedReason || ''),
+    autoWipeOff: yuan(info.autoWipeOff || 0),
   }
   const activeItems = sb.items.filter((i: any) => !i.gifted && !i.paidOnline && !i.voided)
   const groupItems = activeItems.filter((i: any) => i.isGroupPkg)
@@ -720,6 +721,7 @@ export function calcCheckoutMetrics() {
       persistedPaid: (sb.partialPaid || 0) + linkedT.subBills.reduce((s: number, x: any) => s + (x.partialPaid || 0), 0),
       depositRefund: yuan(overDeposit(info) + overDeposit(P.link)),
       wipeAmount: yuan((info.reduceAmount || 0) + (P.link.reduceAmount || 0)),
+      autoWipeOff: yuan((info.autoWipeOff || 0) + (P.link.autoWipeOff || 0)),
       voucherOff: yuan((info.voucherOff || 0) + (P.link.voucherOff || 0)),
       redeemedVouchers: (info.redeemedVouchers || []).map((v: any) => ({
         couponId: v.couponId, code: v.code || '', name: v.name || '', discount: yuan(v.actualDiscount || 0),

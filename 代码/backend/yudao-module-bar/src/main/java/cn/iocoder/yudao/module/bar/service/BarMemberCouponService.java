@@ -84,6 +84,9 @@ public class BarMemberCouponService {
     @Resource
     private BarCouponTemplateService templateService;
     @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarSmsDispatchService smsDispatchService;
+    @Resource
     private BarTableMapper tableMapper;
     @Resource
     @Lazy
@@ -376,6 +379,15 @@ public class BarMemberCouponService {
                         }
                     }
                 }
+                int totalPerCard = qtyByTpl.values().stream().mapToInt(Integer::intValue).sum();
+                List<java.util.Map.Entry<String, Long>> smsTargets = new ArrayList<>();
+                for (BarMemberCardDO card : lockedCards) {
+                    if (card.getPhone() != null && card.getPhone().matches("1\\d{10}")) {
+                        smsTargets.add(java.util.Map.entry(card.getPhone(), card.getId()));
+                    }
+                }
+                smsDispatchService.dispatchBatch(BarSmsDispatchService.TYPE_MEMBER_MANUAL_COUPON, smsTargets,
+                        "门店为您发放了 " + totalPerCard + " 张专属礼券，到店报手机号即可核销。");
                 return issuedCnt;
             });
             return cnt == null ? 0 : cnt;
@@ -1027,6 +1039,13 @@ public class BarMemberCouponService {
             }
             results.add(new RedeemResult(coupon.getId(), firstPlaced.getId(), firstPlaced.getProductId(), summaryName, totalQty, coupon.getCode()));
         }
+        if (!lockedCoupons.isEmpty()) {
+            String ph = lockedCoupons.get(0).getPhone();
+            if (ph != null && ph.matches("1\\d{10}")) {
+                smsDispatchService.dispatch(BarSmsDispatchService.TYPE_VOUCHER_REDEEM, ph,
+                        "您已核销 " + results.size() + " 张商品礼券，已为您安排出品。", orderId);
+            }
+        }
         return new BatchRedeemResult(results.size(), results);
     }
 
@@ -1099,9 +1118,11 @@ public class BarMemberCouponService {
         LocalDate today = bizDayService.today();
         LocalDateTime now = LocalDateTime.now();
         BarPayService.Quote q = payService.quote(order);
-        int normalBeforeVoucher = Math.max(0, q.getPayable() - q.getMinDiff() - q.getGrouponAmount() + q.getVoucherOff());
-        int remainNormalDue = Math.max(0, q.getNormalDue() - q.getMinDiff());
-        int remainRawNormal = Math.max(0, q.getPayable() - q.getMinDiff() - q.getGrouponAmount());
+        // Helium P0-2：代金券门槛与可抵上限按自动抹零前单点应付校验，核销后再由 syncAutoWipeInTx 重算剩余抹零
+        int preAutoWipe = Math.max(0, q.getAutoWipeOff());
+        int normalBeforeVoucher = Math.max(0, q.getPayable() + preAutoWipe - q.getMinDiff() - q.getGrouponAmount() + q.getVoucherOff());
+        int remainNormalDue = Math.max(0, q.getNormalDue() + preAutoWipe - q.getMinDiff());
+        int remainRawNormal = Math.max(0, q.getPayable() + preAutoWipe - q.getMinDiff() - q.getGrouponAmount());
         if (Math.min(remainNormalDue, remainRawNormal) <= 0) {
             throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("当前非团购待付金额为 ¥0，无需核销代金券");
         }
@@ -1204,7 +1225,15 @@ public class BarMemberCouponService {
                 .set(BarOrderDO::getVoucherDiscountAmount, nextVoucherOff));
         order.setVoucherDiscountAmount(nextVoucherOff);
         voucherFit.fit(order);
+        payService.syncAutoWipeInTx(order);
         payService.requireBucketInvariants(order);
+        if (!lockedCoupons.isEmpty()) {
+            String ph = lockedCoupons.get(0).getPhone();
+            if (ph != null && ph.matches("1\\d{10}")) {
+                smsDispatchService.dispatch(BarSmsDispatchService.TYPE_VOUCHER_REDEEM, ph,
+                        "您已核销 " + results.size() + " 张代金券，实抵 ¥" + yuanStr(totalActual) + "。", orderId);
+            }
+        }
         return new VoucherBatchRedeemResult(results.size(), totalFace, totalActual, results);
     }
 
@@ -1250,6 +1279,7 @@ public class BarMemberCouponService {
                 .set(BarOrderDO::getVoucherDiscountAmount, next));
         order.setVoucherDiscountAmount(next);
         voucherFit.fit(order);
+        payService.syncAutoWipeInTx(order);
     }
 
     /** Carbon P0-1：撤台 / 取消先付自动撤台 / 原位全退冲回时，原子释放本单已核销的门店代金券并清零 voucherDiscountAmount，防吞券锁撤充 */
@@ -1301,7 +1331,8 @@ public class BarMemberCouponService {
             return;
         }
         BarPayService.Quote q = payService.quote(order);
-        int normalBeforeVoucher = Math.max(0, q.getPayable() - q.getMinDiff() - q.getGrouponAmount() + q.getVoucherOff());
+        // Helium P0-2：代金券门槛按自动抹零前单点应付校验，避免旧 autoWipeOff 误撤有效满减代金券
+        int normalBeforeVoucher = Math.max(0, q.getPayable() + Math.max(0, q.getAutoWipeOff()) - q.getMinDiff() - q.getGrouponAmount() + q.getVoucherOff());
         int remainNormal = normalBeforeVoucher;
         java.util.Map<Long, Integer> keptByTpl = new java.util.HashMap<>();
         int totalKeptOff = 0;

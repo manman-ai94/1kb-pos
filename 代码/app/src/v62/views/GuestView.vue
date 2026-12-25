@@ -3,8 +3,9 @@
 defineOptions({ options: { virtualHost: true } })
 // 6.2 客人端小程序的酒单页：照 Gemini 原型 renderGuestView() 原样搬的（结构、类名、文字都不改）。
 import { live } from '../live'
-import { computed, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { state as _state, fmt } from '../core'
+import { img } from '@/utils/format'
 import {
   guestCartTotals,
   guestMenuQty as _guestMenuQty,
@@ -46,14 +47,64 @@ const lastDrink = computed(() => state.menu.find((m: any) => m.id === state.last
 const cart = computed(() => guestCartTotals() as { entries: any[]; cnt: number; sum: number })
 const cartCnt = computed(() => cart.value.cnt)
 const cartSum = computed(() => cart.value.sum)
+const shopInfoModal = ref(false)
+const shopInfo = computed<any>(() => (state as any).guestShopInfo || null)
+const guestClosed = computed<boolean>(() => live.on && (state as any).guestOpenNow === false)
+const shopGallery = computed<string[]>(() => {
+  const m = shopInfo.value && shopInfo.value.media
+  if (!m) return []
+  const arr: string[] = []
+  if (Array.isArray(m.bannerUrls)) m.bannerUrls.forEach((u: string) => { if (u) arr.push(u) })
+  if (m.doorUrl) arr.push(m.doorUrl)
+  if (m.logoUrl) arr.push(m.logoUrl)
+  return arr
+})
+const shopLicenses = computed<{ label: string; url: string }[]>(() => {
+  const m = shopInfo.value && shopInfo.value.media
+  if (!m) return []
+  const out: { label: string; url: string }[] = []
+  if (m.bizLicenseUrl) out.push({ label: '营业执照', url: m.bizLicenseUrl })
+  if (m.foodLicenseUrl) out.push({ label: '食品经营许可证', url: m.foodLicenseUrl })
+  return out
+})
+function callShopPhone(ph?: string | null) {
+  if (!ph) return
+  uni.makePhoneCall({ phoneNumber: String(ph), fail: () => {} })
+}
+function openShopNav() {
+  const info = shopInfo.value
+  if (!info) return
+  const lat = Number(info.latitude)
+  const lng = Number(info.longitude)
+  if (!isNaN(lat) && !isNaN(lng) && (lat !== 0 || lng !== 0)) {
+    uni.openLocation({
+      latitude: lat,
+      longitude: lng,
+      name: info.shopName || state.shopName || '门店',
+      address: info.address || '',
+      fail: () => {},
+    })
+  } else if (info.address) {
+    uni.setClipboardData({ data: String(info.address), success: () => uni.showToast({ title: '已复制地址', icon: 'none' }) })
+  }
+}
+function previewShopImg(url: string) {
+  if (!url) return
+  const full = img(url)
+  uni.previewImage({ urls: [full], current: full })
+}
 </script>
 
 <template>
   <view class="flex-1 flex flex-col overflow-hidden fade-in">
     <view class="px-5 pt-1 pb-2.5 pr-28" style="padding-right:var(--cap-right, 112px)">
-      <view class="flex items-center gap-2" :class="live.on ? 'min-w-0' : ''">
+      <view class="flex items-center gap-2" :class="live.on ? 'min-w-0' : ''" @click="live.on && shopInfo ? (shopInfoModal = true) : null">
         <text class="font-serif-bar text-xl text-[#F3F4F8]" :class="live.on ? 'truncate min-w-0' : ''">{{ state.shopName }}</text>
         <text class="px-2 py-0.5 rounded-full bg-white/[0.08] font-mono-num text-[10px] text-[#CFD6E6]" :class="live.on ? 'shrink-0 whitespace-nowrap' : ''">{{ state.guestTableId }} 座</text>
+        <text v-if="live.on && shopInfo" class="text-[10px] text-[#8E93A4] shrink-0">门店详情 ›</text>
+      </view>
+      <view v-if="guestClosed" class="mt-2 px-3 py-1.5 rounded-xl bg-[#C4253D]/20 border border-[#C4253D]/40 text-[11px] text-[#FF8DA3]">
+        当前非营业时段（{{ (shopInfo && shopInfo.openHoursText) || '已打烊' }}），暂仅支持浏览酒单
       </view>
       <view class="flex items-center gap-2 mt-1.5">
         <view @click="openGuestTableBillModal()" class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-center">本桌已点</view>
@@ -135,7 +186,57 @@ const cartSum = computed(() => cart.value.sum)
       <view>
         <text class="font-mono-num text-base font-medium silver-text">{{ fmt(cartSum) }}</text> <text class="text-[10px] text-[#8E93A4] ml-1.5">{{ cartCnt }}杯 · 付款即出酒</text>
       </view>
-      <view @click="guestPayCart()" class="as-btn px-5 py-2.5 rounded-full btn-vapor text-xs text-center">微信支付</view>
+      <view @click="guestPayCart()" class="as-btn px-5 py-2.5 rounded-full btn-vapor text-xs text-center">{{ guestClosed ? '已打烊' : '微信支付' }}</view>
+    </view>
+
+    <!-- 1.1.0 Batch 1：客人端门店信息与证照公示弹层 -->
+    <view v-if="shopInfoModal && shopInfo" class="fixed inset-0 z-50 bg-black/75 flex justify-center" style="align-items:flex-end;" @click="shopInfoModal = false">
+      <view class="w-full border-t border-white/[0.1] flex flex-col overflow-hidden k64-safe-b" style="height:80vh;background:#0F0F14;border-radius:20px 20px 0 0;" @click.stop>
+        <view class="px-5 py-3 border-b border-white/[0.08] flex items-center justify-between">
+          <view class="min-w-0">
+            <view class="font-serif-bar text-base text-[#F3F4F8] truncate">{{ shopInfo.shopName || state.shopName }}</view>
+            <view class="text-[10.5px] text-[#8E93A4] mt-0.5">{{ shopInfo.openNow === false ? '当前打烊 · ' : '营业中 · ' }}{{ shopInfo.openHoursText || '全天营业' }}</view>
+          </view>
+          <view class="as-btn px-3 py-1 rounded-full btn-dark text-xs text-[#CFD6E6]" @click="shopInfoModal = false">关闭</view>
+        </view>
+        <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:0;min-height:0;">
+          <view class="px-5 py-4 space-y-3 text-xs">
+            <view v-if="shopInfo.notice" class="p-3 rounded-xl border border-white/[0.07] text-[#CFD6E6] leading-relaxed" style="background:#08080D;">{{ shopInfo.notice }}</view>
+            <view v-if="shopInfo.address" class="p-3 rounded-xl border border-white/[0.07] flex items-center justify-between gap-2" style="background:#08080D;">
+              <view class="min-w-0 flex-1">
+                <view class="text-[10px] text-[#8E93A4]">门店地址</view>
+                <view class="text-[#F3F4F8] mt-0.5">{{ shopInfo.address }}</view>
+              </view>
+              <view class="as-btn px-3 py-1.5 rounded-full btn-silver text-[11px] shrink-0" @click="openShopNav">导航</view>
+            </view>
+            <view v-if="shopInfo.contactPhone || shopInfo.complaintPhone" class="p-3 rounded-xl border border-white/[0.07] space-y-2" style="background:#08080D;">
+              <view v-if="shopInfo.contactPhone" class="flex items-center justify-between gap-2">
+                <text class="text-[#9DA4B8]">联系电话：<text class="font-mono-num text-[#F3F4F8]">{{ shopInfo.contactPhone }}</text></text>
+                <view class="as-btn px-3 py-1 rounded-full btn-dark text-[10.5px] text-[#CFD6E6]" @click="callShopPhone(shopInfo.contactPhone)">拨打</view>
+              </view>
+              <view v-if="shopInfo.complaintPhone" class="flex items-center justify-between gap-2">
+                <text class="text-[#9DA4B8]">投诉监督：<text class="font-mono-num text-[#F3F4F8]">{{ shopInfo.complaintPhone }}</text></text>
+                <view class="as-btn px-3 py-1 rounded-full btn-dark text-[10.5px] text-[#CFD6E6]" @click="callShopPhone(shopInfo.complaintPhone)">拨打</view>
+              </view>
+            </view>
+            <view v-if="shopGallery.length" class="space-y-1.5">
+              <view class="text-[10.5px] text-[#8E93A4]">门店实景</view>
+              <view class="flex flex-wrap gap-2">
+                <image v-for="(u, i) in shopGallery" :key="u + i" :src="img(u)" mode="aspectFill" class="w-20 h-20 rounded-xl border border-white/[0.1]" @click="previewShopImg(u)" />
+              </view>
+            </view>
+            <view v-if="shopLicenses.length" class="space-y-1.5">
+              <view class="text-[10.5px] text-[#8E93A4]">资质证照公示（点击大图核验）</view>
+              <view class="grid grid-cols-2 gap-2">
+                <view v-for="lic in shopLicenses" :key="lic.label" class="p-2 rounded-xl border border-white/[0.08] space-y-1.5" style="background:#08080D;" @click="previewShopImg(lic.url)">
+                  <image :src="img(lic.url)" mode="aspectFill" class="w-full rounded-lg" style="height:96px;" />
+                  <view class="text-center text-[10.5px] text-[#CFD6E6]">{{ lic.label }}</view>
+                </view>
+              </view>
+            </view>
+          </view>
+        </scroll-view>
+      </view>
     </view>
   </view>
 </template>

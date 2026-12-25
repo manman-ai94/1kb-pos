@@ -230,11 +230,12 @@ function openWipeModal() {
   if (!m.value) return
   if (c.value && c.value.splitMode) return showToast('按单分账暂不支持抹零，请从桌台总「待支付」整单抹零', true)
   if (m.value.linkedT) return showToast('联台合并结账请取消合并后逐桌抹零', true)
-  const baseDue = Math.max(0, Math.round((dueNum.value + wipeCur.value) * 100) / 100)
+  const autoWipe = Number(m.value.autoWipeOff || 0)
+  const baseDue = Math.max(0, Math.round((dueNum.value + wipeCur.value + autoWipe) * 100) / 100)
   if (wipeCur.value > 0) {
     wipeInput.value = String(wipeCur.value)
   } else {
-    // 默认取当前待付金额的个位数（含角分零头，例如 268 -> 8，268.5 -> 8.5）
+    // 默认取当前待付金额（含已自动抹零部分）的个位数（含角分零头，例如 268 -> 8，268.5 -> 8.5）
     const def = Math.round((baseDue % 10) * 100) / 100
     wipeInput.value = def > 0 ? String(def) : ''
   }
@@ -251,7 +252,8 @@ function confirmWipe() {
   if (wipeInput.value.trim() === '' || !Number.isFinite(raw) || raw < 0) {
     return showToast('请输入有效的抹零金额', true)
   }
-  const maxAllowed = Math.max(0, Math.round((dueNum.value + wipeCur.value) * 100) / 100)
+  const autoWipe = Number((m.value && m.value.autoWipeOff) || 0)
+  const maxAllowed = Math.max(0, Math.round((dueNum.value + wipeCur.value + autoWipe) * 100) / 100)
   if (raw > maxAllowed) {
     return showToast(`抹零金额不能超过待付金额 ${fmt(maxAllowed)}`, true)
   }
@@ -704,7 +706,7 @@ async function undoRedeemedVoucher(couponId: number) {
             <text class="text-[#8E93A4]">{{ wipeCur > 0 ? '已抹零 −' + fmt(wipeCur) : '抹零减免' }}</text>
             <view class="flex items-center gap-1.5">
               <view v-if="live.on && state.memberOn && state.canCash !== false" class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-[#CFD6E6] text-center" data-qa="checkout-voucher-btn" @click="openVoucherModal()">核销代金券</view>
-              <view v-if="wipeCur > 0" class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-center" data-qa="checkout-wipe-clear" @click="clearWipe()">取消抹零</view>
+              <view v-if="wipeCur > 0 || m.autoWipeOff > 0" class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-center" data-qa="checkout-wipe-clear" @click="clearWipe()">取消抹零</view>
               <view class="as-btn px-3 py-1 rounded-full text-[10.5px] text-center" :class="wipeCur > 0 ? 'btn-silver' : 'btn-dark'" data-qa="checkout-wipe-btn" @click="openWipeModal()">{{ wipeCur > 0 ? '改抹零' : '抹零' }}</view>
             </view>
           </view>
@@ -715,6 +717,10 @@ async function undoRedeemedVoucher(couponId: number) {
               <view class="as-btn px-2.5 py-1 rounded-full btn-silver text-[10px] text-center" data-qa="checkout-split-verify-btn" @click="openCheckoutGrouponVerify()">验券</view>
               <view v-if="live.on && state.memberOn && state.canCash !== false" class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-[#CFD6E6] text-center" data-qa="checkout-split-voucher-btn" @click="openVoucherModal()">核销代金券</view>
             </view>
+          </view>
+          <view v-if="m.autoWipeOff > 0 && !c.splitMode" class="flex items-center justify-between text-[#CFD6E6]" data-qa="checkout-auto-wipe">
+            <text>系统自动抹零</text>
+            <text class="font-mono-num">−{{ fmt(m.autoWipeOff) }}</text>
           </view>
           <view v-if="m.voucherOff > 0" class="flex items-center justify-between text-[#CFD6E6]" data-qa="checkout-voucher-off">
             <text>门店代金券抵扣（不计实收）</text>

@@ -108,6 +108,8 @@ public class BarVoidApprovalService {
     @Resource
     private BarTableRuleService tableRuleService;
     @Resource
+    private BarShopSettingService shopSettingService;
+    @Resource
     private BarPermService permService;
     @Resource
     private BarAdjustService adjustService;
@@ -319,6 +321,9 @@ public class BarVoidApprovalService {
             req.setApplicantId(me);
             req.setAppliedAt(now);
             if (!canExecuteDirect) {
+                if (!shopSettingService.voidApprovalEnabled()) {
+                    throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("门店参数已关闭退品审批，请联系有退品权限人员直接处理");
+                }
                 req.setStatus(BarVoidRequestDO.STATUS_PENDING);
                 voidRequestMapper.insert(req);
                 return new SubmitTxResult(new SubmitResult("pending", req.getId(), 0),
@@ -745,6 +750,9 @@ public class BarVoidApprovalService {
             req.setSwapDiffAmount(diff);
             req.setExtraJson(JSONUtil.toJsonStr(payload));
             if (!canExecuteDirect) {
+                if (!shopSettingService.swapApprovalEnabled()) {
+                    throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("门店参数已关闭换品审批，请联系有退品权限人员直接处理");
+                }
                 req.setStatus(BarVoidRequestDO.STATUS_PENDING);
                 voidRequestMapper.insert(req);
                 return new SubmitResult("pending", req.getId(), 0);

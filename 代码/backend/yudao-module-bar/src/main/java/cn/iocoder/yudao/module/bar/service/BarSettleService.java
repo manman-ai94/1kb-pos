@@ -100,10 +100,12 @@ public class BarSettleService {
         int minDiff = minSpendService.live(order);
         int rawPay = BarPayService.payable(total, setPart, rate, reduce, promoOff, memberPriceOff, wipe, grouponOff);
         int effVoucherOff = Math.min(Math.max(0, rawPay - setPart), voucherOff);
+        int autoWipeOff = Boolean.TRUE.equals(order.getManualWipeTouched()) ? 0
+                : Math.min(Math.max(0, rawPay - setPart - effVoucherOff), Math.max(0, nz(order.getAutoWipeOff())));
         int pay = order.getPayAmount() != null ? order.getPayAmount()
-                : Math.max(setPart, rawPay - effVoucherOff) + minDiff;
-        // 1.0.8 必改 18：拆出独立 voucherOff 参数，严格按 normal -> rate -> reduce -> promoOff -> wipeZero -> voucherOff 顺序归因，绝不扭曲 promoOff/wipeOff
-        Offs offs = offs(total, setPart, rate, reduce, promoOff, memberPriceOff, effVoucherOff, wipe, grouponOff, pay - minDiff);
+                : Math.max(setPart, rawPay - effVoucherOff - autoWipeOff) + minDiff;
+        // 1.0.8 必改 18 + 1.1.0 自动抹零归因：自动抹零并入 wipeOff，保证各项优惠之和 + (pay - minDiff) == total 100% 恒等
+        Offs offs = offs(total, setPart, rate, reduce, promoOff, memberPriceOff, effVoucherOff, wipe, grouponOff, pay - minDiff + autoWipeOff);
         LocalDateTime first = firstRuleAt(order.getId());
 
         BarOrderSettleDO s = new BarOrderSettleDO();
@@ -124,7 +126,7 @@ public class BarSettleService {
         s.setPromoOff(offs.promoOff());
         s.setMemberPriceCardId(order.getMemberPriceCardId());
         s.setMemberPriceOff(memberPriceOff);
-        s.setWipeOff(offs.wipeOff());
+        s.setWipeOff(Math.addExact(offs.wipeOff(), autoWipeOff));
         s.setGrouponAmount(setPart);
         s.setGrouponOff(offs.grouponOff());
         s.setPayAmount(pay);

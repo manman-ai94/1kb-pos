@@ -37,7 +37,7 @@ function onCardTouchEnd() {
 
 // 1.0.11 新增#1 & rc2 P1-4：长按已开台桌台按本机设置直达点单/赠送/结账；拦截待清台红卡防误入已结单；touchend 延迟 80ms 复位防长按 ≥800ms 松手穿透叠窗
 function onLongPressTable(t: any) {
-  if (!t || !devicePrefs.longPressTableEnabled) return
+  if (!t || (!devicePrefs.longPressTableEnabled && !(live.on && !!(me as any).longPressEnterTable))) return
   if (t.status === 'empty' || t.status === 'reserved') return
   if (suppressResetTimer) { clearTimeout(suppressResetTimer); suppressResetTimer = null }
   suppressNextTap = true
@@ -131,6 +131,15 @@ const fmtMinShort = (v: number) => {
   return fmtPlain(n)
 }
 
+// 1.1.0 Batch 1：门店级桌台金额总开关 + 6 态自定义高对比暗场宝石色
+const showTableAmt = computed<boolean>(() => !live.on || (me as any).showTableAmount !== false)
+const customColors = computed<Record<string, string>>(() => (live.on && (me as any).tableColors) || {})
+function cardBgStyle(key: string): string {
+  const hex = customColors.value && customColors.value[key]
+  if (!hex || typeof hex !== 'string') return ''
+  return `background:${hex};background-image:none;border-color:rgba(255,255,255,0.14);`
+}
+
 // renderTableCard(t) 里先算好的那几个数
 const cards = computed(() =>
   filtered.value.map((t: any) => {
@@ -142,18 +151,20 @@ const cards = computed(() =>
     const customer = tableCustomerLabel(t)
     const topupAmt = tableTopupAmount(t)
     const giftAmt = tableGiftAmount(t)
-    const topupNum = topupAmt > 0 ? fmtPlain(topupAmt) : ''
-    const giftNum = giftAmt > 0 ? fmtPlain(giftAmt) : ''
-    const postpayNum = unpaid > 0 && vs !== 'groupon' ? fmtPlain(unpaid) : ''
+    const topupNum = topupAmt > 0 ? (showTableAmt.value ? fmtPlain(topupAmt) : '--') : ''
+    const giftNum = giftAmt > 0 ? (showTableAmt.value ? fmtPlain(giftAmt) : '--') : ''
+    const postpayNum = unpaid > 0 && vs !== 'groupon' ? (showTableAmt.value ? fmtPlain(unpaid) : '--') : ''
     const wine = tableWineFlags(t, state.lockers, state.liveEvents)
     const staffText = t.staff || '未认领'
     const heroAmt = vs === 'opened' ? 0 : (spend > 0 ? spend : unpaid)
-    const heroAmtNum = fmtPlain(heroAmt)
+    const heroAmtNum = showTableAmt.value ? fmtPlain(heroAmt) : '--'
+    const colorKey = vs === 'empty' ? 'empty' : vs === 'reserved' ? 'reserved' : (vs === 'opened' || vs === 'sharing') ? 'opened' : vs === 'groupon' ? 'groupon' : vs === 'paid' ? 'paid' : 'postpay'
+    const bgStyle = cardBgStyle(colorKey)
     const hasMin = (Number(t.minSpend) || 0) > 0
     const minMet = hasMin && spend >= t.minSpend
     const minBadge = hasMin ? ('低' + fmtMinShort(t.minSpend) + (minMet ? '✓' : '')) : '无低消'
     const pct = hasMin ? Math.min(100, Math.round((spend / t.minSpend) * 100)) : 0
-    return { t, vs, unpaid, spend, heroAmt, heroAmtNum, dur, customer, topupNum, giftNum, postpayNum, hasTake: wine.hasTake, hasStore: wine.hasStore, staffText, isWalkIn: t.staff === '自来客', hasMin, minMet, minBadge, pct, isEmpty: vs === 'empty', isSharing: vs === 'sharing', isRes: vs === 'reserved', isOpened: vs === 'opened', isGroup: vs === 'groupon', isPaid: vs === 'paid', hasGroup: g.hasGroup, subs: (t.subBills || []).length }
+    return { t, vs, bgStyle, unpaid, spend, heroAmt, heroAmtNum, dur, customer, topupNum, giftNum, postpayNum, hasTake: wine.hasTake, hasStore: wine.hasStore, staffText, isWalkIn: t.staff === '自来客', hasMin, minMet, minBadge, pct, isEmpty: vs === 'empty', isSharing: vs === 'sharing', isRes: vs === 'reserved', isOpened: vs === 'opened', isGroup: vs === 'groupon', isPaid: vs === 'paid', hasGroup: g.hasGroup, subs: (t.subBills || []).length }
   })
 )
 
@@ -230,7 +241,7 @@ const topEv = computed(() => (state.liveEvents || []).find((e: any) => e.kind !=
             @click="tapCashCallCard(c)"
           >
             <view class="text-xs font-semibold text-[#F4F6FA] font-mono-num truncate">{{ c.tid }}{{ c.sub ? ' · 搭#' + c.sub : '' }}</view>
-            <view class="font-mono-num text-lg font-medium text-[#FF8DA3] truncate">{{ fmt(c.amount) }}</view>
+            <view class="font-mono-num text-lg font-medium text-[#FF8DA3] truncate">{{ showTableAmt ? fmt(c.amount) : '--' }}</view>
             <view class="text-[10px] text-[#9DA4B8] font-mono-num truncate">{{ c.staff || '值班' }}{{ c.calledAt ? ' · ' + c.calledAt : c.openedAt ? ' · ' + c.openedAt : '' }}</view>
           </view>
         </view>
@@ -243,7 +254,7 @@ const topEv = computed(() => (state.liveEvents || []).find((e: any) => e.kind !=
         <view v-if="filtered.length === 0" class="col-span-3 py-12 text-center text-xs text-[#63697B]">该状态下暂无桌台</view>
         <template v-for="c in cards" :key="c.t.id">
           <!-- 空台（方向 ① 精奢账本 · 哑光黑曜石底） -->
-          <view v-if="c.isEmpty" class="k63-tbl-card k63-tbl-empty" :data-qa="'table-card-' + c.t.id" @click="tapEmpty(c.t)">
+          <view v-if="c.isEmpty" class="k63-tbl-card k63-tbl-empty" :style="c.bgStyle" :data-qa="'table-card-' + c.t.id" @click="tapEmpty(c.t)">
             <view class="k63-d3-head">
               <text class="k63-d3-id k63-d3-id-dim font-display">{{ c.t.id }}</text>
               <text class="k63-d3-dur font-mono-num">{{ c.t.seats }}座</text>
@@ -256,7 +267,7 @@ const topEv = computed(() => (state.liveEvents || []).find((e: any) => e.kind !=
             </view>
           </view>
           <!-- 拼台中占位卡（0.9.1 #4 主桌清台/撤台后仍有拼台子单在座，原桌保持占用不可新开） -->
-          <view v-else-if="c.isSharing" class="k63-tbl-card k63-tbl-opened" :data-qa="'table-card-' + c.t.id" @click="tapSharing(c.t)">
+          <view v-else-if="c.isSharing" class="k63-tbl-card k63-tbl-opened" :style="c.bgStyle" :data-qa="'table-card-' + c.t.id" @click="tapSharing(c.t)">
             <view class="k63-d3-head">
               <text class="k63-d3-id font-display">{{ c.t.id }}</text>
               <text class="k63-d1-stamp">拼</text>
@@ -273,7 +284,7 @@ const topEv = computed(() => (state.liveEvents || []).find((e: any) => e.kind !=
             </view>
           </view>
           <!-- 预订（方向 ① 精奢账本 · 纯净星云紫玻璃卡，零斜纹，不显示定金） -->
-          <view v-else-if="c.isRes" class="k63-tbl-card k63-tbl-res" :data-qa="'table-card-' + c.t.id" @click="openReservedTableSheet(c.t.id)">
+          <view v-else-if="c.isRes" class="k63-tbl-card k63-tbl-res" :style="c.bgStyle" :data-qa="'table-card-' + c.t.id" @click="openReservedTableSheet(c.t.id)">
             <view class="k63-d3-head">
               <text class="k63-d3-id font-display">{{ c.t.id }}</text>
               <text class="k63-d3-dur k63-d3-dur-res font-mono-num">{{ c.t.reserveTime }}</text>
@@ -295,6 +306,7 @@ const topEv = computed(() => (state.liveEvents || []).find((e: any) => e.kind !=
             v-else
             class="k63-tbl-card"
             :class="c.isOpened ? 'k63-tbl-opened' : c.isGroup ? 'k63-tbl-group' : c.isPaid ? 'k63-tbl-paid' : 'k63-tbl-postpay'"
+            :style="c.bgStyle"
             :data-qa="'table-card-' + c.t.id"
             @click="openTableDirect(c.t.id)"
             @longpress="onLongPressTable(c.t)"
@@ -321,7 +333,7 @@ const topEv = computed(() => (state.liveEvents || []).find((e: any) => e.kind !=
             </view>
             <view class="k63-d3-body">
               <view class="k63-d1-amt font-mono-num">
-                <text class="k63-d1-cur">¥</text>
+                <text v-if="showTableAmt" class="k63-d1-cur">¥</text>
                 <text class="k63-d1-val truncate">{{ c.heroAmtNum }}</text>
               </view>
               <view v-if="c.topupNum || c.giftNum || c.postpayNum" class="k63-d1-ledger">

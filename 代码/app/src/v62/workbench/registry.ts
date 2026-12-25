@@ -99,10 +99,10 @@ export const WB_FEATURES: WbFeatureDef[] = [
   { id: 'my_approvals', group: 'shop', name: '审批记录', desc: '查看退品、换品与超额赠酒审批进度', icon: 'wine_audit', live: true, staff: true, liveOnly: true },
   { id: 'signer_mgr', group: 'shop', name: '常用签单人', desc: '维护股东、常客与协议挂账白名单', icon: 'member_list', live: true, staff: false, needShopAdmin: true, liveOnly: true },
   { id: 'open_gift', group: 'shop', name: '开台例送', desc: '设置新开台自动赠送的果盘或小食', icon: 'rpt_gift', live: true, staff: false, needShopAdmin: true, liveOnly: true },
-  { id: 'shop_set', group: 'shop', name: '门店设置', desc: '编辑店名、营业日切点与基础资料', icon: 'shop_set', live: false, staff: false },
-  { id: 'param_set', group: 'shop', name: '参数设置', desc: '配置自动清台、超时取消与审核开关', icon: 'param_set', live: true, staff: false, needShopAdmin: true },
+  { id: 'shop_set', group: 'shop', name: '门店设置', desc: '门店资料、定位营业时段、宣传图与证照公示', icon: 'shop_set', live: true, staff: false, needShopAdmin: true, liveOnly: true },
+  { id: 'param_set', group: 'shop', name: '参数设置', desc: '自动抹零、审批开关、桌台配色与定时清台日结', icon: 'param_set', live: true, staff: false, needShopAdmin: true },
   { id: 'pay_way', group: 'shop', name: '支付方式', desc: '管理微信、支付宝、现金等收款项', icon: 'pay_way', live: true, staff: false, needShopAdmin: true },
-  { id: 'sms_log', group: 'shop', name: '短信记录', desc: '查看存酒到期与验证码发送明细', icon: 'sms_log', live: false, staff: false },
+  { id: 'sms_log', group: 'shop', name: '短信记录', desc: '查看全量业务短信发送记录与 22 项开关', icon: 'sms_log', live: true, staff: false, needShopAdmin: true, liveOnly: true },
   { id: 'qr_order', group: 'shop', name: '扫码点单', desc: '生成桌贴码与客人端扫码点单开关', icon: 'qr_order', live: true, staff: false, needShopAdmin: true },
   { id: 'table_mgr', group: 'shop', name: '桌台管理', desc: '增改桌号、区域分组与最低消费', icon: 'table_mgr', live: true, staff: false, needShopAdmin: true },
   { id: 'out_dept', group: 'shop', name: '出品部门', desc: '拆分吧台与厨房出品分单归属', icon: 'out_dept', live: false, staff: false },
@@ -275,9 +275,27 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
     case 'open_gift':
       openShopOpenGiftSheet()
       return 'handled'
+    case 'shop_set':
+      if (!live.on) {
+        showToast('门店设置需登录真门店账号使用', true)
+        return 'handled'
+      }
+      uni.navigateTo({ url: '/sub-manage/shop-setting/index?tab=profile' })
+      return 'handled'
+    case 'sms_log':
+      if (!live.on) {
+        showToast('短信记录需登录真门店账号使用', true)
+        return 'handled'
+      }
+      uni.navigateTo({ url: '/sub-manage/sms-log/index' })
+      return 'handled'
     case 'param_set':
       if (live.on && !shopCan()) {
         showToast('参数设置仅店主/店长可用', true)
+        return 'handled'
+      }
+      if (live.on) {
+        uni.navigateTo({ url: '/sub-manage/shop-setting/index?tab=params' })
         return 'handled'
       }
       return 'open_params'

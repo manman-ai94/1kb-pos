@@ -44,6 +44,8 @@ public class BarCatalogService {
     @Resource
     private BarSoldoutService soldoutService;
     @Resource
+    private BarShopSettingService shopSettingService;
+    @Resource
     private BarRecipeService recipeService;
     @Resource
     private BarComboService comboService;
@@ -537,6 +539,9 @@ public class BarCatalogService {
 
     @Transactional(rollbackFor = Exception.class)
     public void deleteProduct(Long id) {
+        if (!shopSettingService.allowDeleteProduct()) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("门店参数已关闭「允许删除商品档案」");
+        }
         // Helium P2-8：先锁 bar_product 再操作 bar_product_sku / bar_sku_soldout，严守全局锁序防 AB-BA 死锁
         BarProductDO product = id == null ? null : productMapper.selectOne(
                 new LambdaQueryWrapperX<BarProductDO>().eq(BarProductDO::getId, id).last("FOR UPDATE"));

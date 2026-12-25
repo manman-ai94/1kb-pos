@@ -57,6 +57,11 @@ public class BarReservationService {
     @Resource
     private BarPayService payService;
     @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarSmsDispatchService smsDispatchService;
+    @Resource
+    private cn.iocoder.yudao.module.system.api.user.AdminUserApi adminUserApi;
+    @Resource
     private BarPermService permService;
     @Resource
     private TransactionTemplate transactionTemplate;
@@ -165,6 +170,12 @@ public class BarReservationService {
             } catch (DuplicateKeyException e) {
                 throw exception(day.equals(now) ? RESERVE_TABLE_BUSY : RESERVE_DAY_TAKEN, table.getNo());
             }
+            if (ph != null && ph.matches("1\\d{10}")) {
+                smsDispatchService.dispatch(BarSmsDispatchService.TYPE_RESERVE_OK_GUEST, ph,
+                        "您已成功预订 " + day + " " + table.getNo() + " 桌（预计到店 " + (time.isEmpty() ? "待定" : time) + "），恭候光临。", r.getId());
+            }
+            dispatchReserveStaffSms(BarSmsDispatchService.TYPE_RESERVE_OK_STAFF, staffId,
+                    "新预订通知：" + day + " " + table.getNo() + " 桌（" + who + "，预计 " + (time.isEmpty() ? "待定" : time) + "）已落单。", r.getId());
             return r.getId();
         });
     }
@@ -193,6 +204,12 @@ public class BarReservationService {
             Long orderId = orderService.openOrder(r.getTableId(), r.getGuests(), r.getStaffId(), tailOnly ? ph : null, r.getName(), r.getMinSpend(), r.getRemark(), tailOnly ? null : r.getPhone());
             Long paymentId = r.getDeposit() > 0 ? payService.recordDeposit(orderId, r.getDepositMethod(), r.getDeposit(), 1) : null;
             link(id, orderId, paymentId);
+            if (!tailOnly && ph.matches("1\\d{10}")) {
+                smsDispatchService.dispatch(BarSmsDispatchService.TYPE_RESERVE_ARRIVE_GUEST, ph,
+                        "您预订的 " + r.getTableNo() + " 桌已为您开台，祝您今晚愉快。", orderId);
+            }
+            dispatchReserveStaffSms(BarSmsDispatchService.TYPE_RESERVE_ARRIVE_STAFF, r.getStaffId(),
+                    "预订开台通知：" + r.getTableNo() + " 桌（" + r.getName() + "）已到店开台。", orderId);
             return orderId;
         });
     }
@@ -441,6 +458,18 @@ public class BarReservationService {
                 .eq(BarReservationDO::getId, id)
                 .set(BarReservationDO::getOrderId, orderId)
                 .set(BarReservationDO::getPaymentId, paymentId));
+    }
+
+    private void dispatchReserveStaffSms(String bizType, Long staffId, String content, Long bizId) {
+        if (staffId == null) return;
+        try {
+            cn.iocoder.yudao.module.system.api.user.dto.AdminUserRespDTO u = adminUserApi.getUser(staffId);
+            if (u != null && u.getMobile() != null && u.getMobile().trim().matches("1\\d{10}")) {
+                smsDispatchService.dispatch(bizType, u.getMobile().trim(), content, bizId);
+            }
+        } catch (Exception ignored) {
+            // 查员工手机号失败绝不阻塞预订主流程
+        }
     }
 
 }

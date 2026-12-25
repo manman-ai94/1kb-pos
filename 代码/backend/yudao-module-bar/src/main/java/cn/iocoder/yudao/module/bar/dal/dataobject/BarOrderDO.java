@@ -178,6 +178,10 @@ public class BarOrderDO extends BaseDO {
     private Long sitId;
     /** 6.2 客人扫码自己开的桌（还没人认领时桌台上显示待认领） */
     private Boolean selfOpened;
+    /** 1.1.0 Batch 1 系统自动抹零减免（分），收银员手动改抹零时清零并标 manualWipeTouched=true */
+    private Integer autoWipeOff;
+    /** 1.1.0 Batch 1 收银员是否手动改过抹零（true=不再自动覆写抹零） */
+    private Boolean manualWipeTouched;
     /** 1.0.5 Carbon P0-1：仅内存模拟单（sim）使用——本轮仿真已从 totalAmount 扣掉的「不计低消」明细额，防 BarMinSpendService 查库二次扣减 */
     @TableField(exist = false)
     private Integer simRemovedNonMinSpend;

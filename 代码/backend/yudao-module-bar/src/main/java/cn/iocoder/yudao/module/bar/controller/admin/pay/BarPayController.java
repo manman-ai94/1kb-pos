@@ -120,6 +120,7 @@ public class BarPayController {
         vo.setMemberPriceCardId(order.getMemberPriceCardId());
         vo.setMemberPriceOff(order.getMemberPriceOff() == null ? 0 : order.getMemberPriceOff());
         vo.setVoucherOff(quote.getVoucherOff());
+        vo.setAutoWipeOff(quote.getAutoWipeOff());
         vo.setRedeemedVouchers(memberCouponService.listUsedVouchers(orderId));
         vo.setPotentialMemberPriceOff(order.getMemberPriceCardId() != null
                 ? (order.getMemberPriceOff() == null ? 0 : order.getMemberPriceOff())
@@ -736,6 +737,8 @@ public class BarPayController {
         private Long memberPriceCardId;
         private Integer memberPriceOff;
         private Integer voucherOff;
+        /** 1.1.0 Batch 1 系统自动抹零减免（分） */
+        private Integer autoWipeOff;
         /** 1.0.6 已核销门店代金券明细，供结账页重进后持久展示与撤销 */
         private List<BarMemberCouponService.VoucherRedeemResult> redeemedVouchers;
         private Integer potentialMemberPriceOff;

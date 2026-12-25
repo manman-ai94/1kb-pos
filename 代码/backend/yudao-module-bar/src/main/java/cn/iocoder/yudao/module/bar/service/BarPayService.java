@@ -264,6 +264,10 @@ public class BarPayService {
     @Resource
     private BarStaffNameService staffNameService;
     @Resource
+    private BarShopSettingService shopSettingService;
+    @Resource
+    private BarSmsDispatchService smsDispatchService;
+    @Resource
     private Environment environment;
     /** 退款之前问增值模块（BarVoidCheckHook）：用到的时候才去找，启动时不接好，免得核心和模块绕成一个圈 */
     @Resource
@@ -328,11 +332,15 @@ public class BarPayService {
         // 1.0.6 #6 财务红线：会员代金券纯优惠抵扣（仅扣单点应付，不抵团购，绝不计入实收！）
         int voucherOff = Math.min(Math.max(0, rawPayable - setPart), nz(order.getVoucherDiscountAmount()));
         q.setVoucherOff(voucherOff);
+        // 1.1.0 Batch 1：系统自动抹零（仅扣单点应付，收银员手动改过抹零时恒为 0）
+        int autoWipe = Boolean.TRUE.equals(order.getManualWipeTouched()) ? 0
+                : Math.min(Math.max(0, rawPayable - setPart - voucherOff), Math.max(0, nz(order.getAutoWipeOff())));
+        q.setAutoWipeOff(autoWipe);
         if (settled && order.getPayAmount() != null) {
             // 已经结清的单，应收以结清那一刻记下的为准（团购优惠跟它一起定死）
             q.setPayable(order.getPayAmount());
         } else {
-            q.setPayable(Math.max(setPart, rawPayable - voucherOff) + minDiff);
+            q.setPayable(Math.max(setPart, rawPayable - voucherOff - autoWipe) + minDiff);
         }
         // 优惠是打折、减免、预设优惠、抹零四样；团购优惠单独一样（低消补差不是优惠，先拿掉再算）
         q.setDiscount(total - (q.getPayable() - minDiff) - grouponOff);
@@ -507,16 +515,21 @@ public class BarPayService {
         requireDiscountOpen(order);
         boolean oldWipe = Boolean.TRUE.equals(order.getWipeZero());
         boolean wipe = Boolean.TRUE.equals(wipeZero);
-        if (wipe == oldWipe) {
+        // Helium P2-7：若存在系统自动抹零，即使 wipeZero 原本就是 false，取消抹零也必须清零 autoWipeOff 并置 manualWipeTouched=true
+        if (wipe == oldWipe && nz(order.getAutoWipeOff()) == 0 && Boolean.TRUE.equals(order.getManualWipeTouched())) {
             return;
         }
         Long meId = SecurityFrameworkUtils.getLoginUserId();
         orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
                 .eq(BarOrderDO::getId, orderId)
                 .set(BarOrderDO::getWipeZero, wipe)
-                .set(BarOrderDO::getWipeBy, wipe ? meId : null));
+                .set(BarOrderDO::getWipeBy, wipe ? meId : null)
+                .set(BarOrderDO::getManualWipeTouched, true)
+                .set(BarOrderDO::getAutoWipeOff, 0));
         order.setWipeZero(wipe);
         order.setWipeBy(wipe ? meId : null);
+        order.setManualWipeTouched(true);
+        order.setAutoWipeOff(0);
         discountLogService.log(orderId, BarOrderDiscountLogDO.ACTION_WIPE,
                 BarDiscountLogService.wipeText(oldWipe), BarDiscountLogService.wipeText(wipe), meId);
         afterTotalChanged(order);
@@ -570,7 +583,9 @@ public class BarPayService {
                     .set(BarOrderDO::getWipeZero, false)
                     .set(BarOrderDO::getWipeBy, null)
                     .set(BarOrderDO::getReduceAmount, 0)
-                    .set(BarOrderDO::getReduceBy, null);
+                    .set(BarOrderDO::getReduceBy, null)
+                    .set(BarOrderDO::getManualWipeTouched, true)
+                    .set(BarOrderDO::getAutoWipeOff, 0);
             if (noneManual) {
                 clearUw.set(BarOrderDO::getManualFloor, null);
             }
@@ -579,6 +594,8 @@ public class BarPayService {
             order.setWipeBy(null);
             order.setReduceAmount(0);
             order.setReduceBy(null);
+            order.setManualWipeTouched(true);
+            order.setAutoWipeOff(0);
             if (noneManual) {
                 order.setManualFloor(null);
             }
@@ -623,12 +640,16 @@ public class BarPayService {
                 .set(BarOrderDO::getWipeBy, null)
                 .set(BarOrderDO::getReduceAmount, amt)
                 .set(BarOrderDO::getReduceBy, meId)
+                .set(BarOrderDO::getManualWipeTouched, true)
+                .set(BarOrderDO::getAutoWipeOff, 0)
                 .set(BarOrderDO::getManualFloor, manualFloor);
         orderMapper.update(null, uw);
         order.setWipeZero(false);
         order.setWipeBy(null);
         order.setReduceAmount(amt);
         order.setReduceBy(meId);
+        order.setManualWipeTouched(true);
+        order.setAutoWipeOff(0);
         order.setManualFloor(manualFloor);
         if (hadPromo) {
             discountLogService.log(orderId, BarOrderDiscountLogDO.ACTION_REPLACE, promoBefore, "抹零 ¥" + yuan(amt), meId);
@@ -1530,7 +1551,8 @@ public class BarPayService {
                     throw exception(REFUND_ORDER_INVALID);
                 }
                 // 操作编号、单子和收款的状态、能退多少、按杯退值多少、存着的酒：全在这里面（锁住以后的第二道）
-                RefundCheck c = checkRefundable(order, paymentId, amount, requestId, lines, viaChannel);
+                // Helium P1-3：channelTicket != null 表示外部微信/支付宝真钱已退，本地落账绝不可再因 allowChannelRefund 开关回滚丢账
+                RefundCheck c = checkRefundable(order, paymentId, amount, requestId, lines, viaChannel, channelTicket != null);
                 if (c.doneId() != null) {
                     return c.doneId();
                 }
@@ -1671,6 +1693,11 @@ public class BarPayService {
      */
     private RefundCheck checkRefundable(BarOrderDO order, Long paymentId, Integer amount, String requestId,
                                         List<BarShareService.Line> lines, boolean viaChannel) {
+        return checkRefundable(order, paymentId, amount, requestId, lines, viaChannel, false);
+    }
+
+    private RefundCheck checkRefundable(BarOrderDO order, Long paymentId, Integer amount, String requestId,
+                                        List<BarShareService.Line> lines, boolean viaChannel, boolean channelAlreadyRefunded) {
         Long orderId = order.getId();
         boolean byItem = lines != null && !lines.isEmpty();
         // 操作编号放在锁单之后的第一次普通读去查
@@ -1697,6 +1724,10 @@ public class BarPayService {
         BarPaymentDO payment = requirePayment(paymentId);
         if (payment.getStatus() != BarPaymentDO.STATUS_RECEIVED) {
             throw exception(REFUND_PAYMENT_NOT_RECEIVED);
+        }
+        // 1.1.0 Batch 1 + Helium P1-3：仅在通道出款前校验门店原路退款开关；外部真钱已退（channelAlreadyRefunded=true）严禁回滚本地入账
+        if (!channelAlreadyRefunded && isScan(payment.getMethod()) && !shopSettingService.allowChannelRefund()) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("门店参数已关闭微信/支付宝原路退款");
         }
         // 扫码收的钱：通道收的由通道那一步去退；不是通道收的，只有开着模拟到账的环境能退（钱只是本地记一笔）
         if (isScan(payment.getMethod()) && !fakePay && !viaChannel) {
@@ -1990,6 +2021,61 @@ public class BarPayService {
     }
 
     /**
+     * 1.1.0 Batch 1 + Helium P0-2 / P1-5：在持有 bar_order FOR UPDATE 锁的事务内按门店自动抹零参数确定性计算并同步 auto_wipe_off。
+     * - 收银员手动改过抹零（manualWipeTouched=true）时确保清零；
+     * - 已部分收款（normalPaid>0）或反结账中时绝不扩大 auto_wipe_off，但必须向下钳制防 0 元免单与 paid > payable 超收死锁；
+     * - 渠道判定优先按订单最新非作废批次是否扫码自点（selfOrder），兼顾店员开台后客人扫码加单与认领后清 selfOpened 场景。
+     */
+    public void syncAutoWipeInTx(BarOrderDO order) {
+        if (order == null || !Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(order.getStatus())) {
+            return;
+        }
+        int curAutoWipe = nz(order.getAutoWipeOff());
+        if (Boolean.TRUE.equals(order.getManualWipeTouched())) {
+            if (curAutoWipe != 0) {
+                orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                        .eq(BarOrderDO::getId, order.getId())
+                        .set(BarOrderDO::getAutoWipeOff, 0));
+                order.setAutoWipeOff(0);
+            }
+            return;
+        }
+        int setPart = nz(order.getGrouponAmount());
+        int rawPayable = payable(nz(order.getTotalAmount()), setPart, rateOf(order), nz(order.getReduceAmount()),
+                nz(order.getPromoOff()), nz(order.getMemberPriceOff()), Boolean.TRUE.equals(order.getWipeZero()), nz(order.getGrouponOff()));
+        int effVoucher = Math.min(Math.max(0, rawPayable - setPart), nz(order.getVoucherDiscountAmount()));
+        int baseNormal = Math.max(0, rawPayable - setPart - effVoucher);
+        cn.iocoder.yudao.module.bar.dal.dataobject.BarShopSettingDO st = shopSettingService.get();
+        boolean scanOn = !Boolean.FALSE.equals(st.getWipeScanEnabled());
+        boolean posOn = !Boolean.FALSE.equals(st.getWipePosEnabled());
+        boolean isScan = Boolean.TRUE.equals(order.getSelfOpened());
+        if (scanOn != posOn && order.getId() != null) {
+            BarOrderBatchDO latest = batchMapper.selectOne(new LambdaQueryWrapperX<BarOrderBatchDO>()
+                    .eq(BarOrderBatchDO::getOrderId, order.getId())
+                    .orderByDesc(BarOrderBatchDO::getId)
+                    .last("LIMIT 1"));
+            if (latest != null) {
+                isScan = Boolean.TRUE.equals(latest.getSelfOrder());
+            }
+        }
+        int candidate = shopSettingService.calcAutoWipeFen(baseNormal, isScan);
+        int nextAutoWipe;
+        int paidNet = normalPaid(order);
+        if (BarSettleService.inReopen(order) || paidNet > 0) {
+            int maxSafe = Math.max(0, baseNormal - paidNet);
+            nextAutoWipe = Math.min(curAutoWipe, Math.min(candidate, maxSafe));
+        } else {
+            nextAutoWipe = candidate;
+        }
+        if (nextAutoWipe != curAutoWipe) {
+            orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                    .eq(BarOrderDO::getId, order.getId())
+                    .set(BarOrderDO::getAutoWipeOff, nextAutoWipe));
+            order.setAutoWipeOff(nextAutoWipe);
+        }
+    }
+
+    /**
      * 一张单的合计或优惠变了之后（退单、赠送，改优惠、抹零、用和取消预设优惠）要做的四件事：
      * 0. 退单后减免自动降（整改 D，见类开头）：手动减免超出给的人的权限了，降到正好够，记一条。要在代金券重算之前做完。
      * 1. 单上的代金券跟着单子重算抵多少（BarVoucherFit；反结账中也算）。
@@ -2021,6 +2107,9 @@ public class BarPayService {
         // Carbon P1-1：退品/改优惠后重验本单已核销门店代金券门槛与上限，失格自动退券防凑单套利
         memberCouponService.recheckVouchersAfterChange(order);
         voucherFit.fit(order);
+        if (!preview) {
+            syncAutoWipeInTx(order);
+        }
         if (BarSettleService.inReopen(order)) {
             return;
         }
@@ -2120,6 +2209,7 @@ public class BarPayService {
             throw exception(MEMBER_PRICE_LOCKED, "已设减免大于会员价后金额，请先调整减免");
         }
         voucherFit.fit(order);
+        syncAutoWipeInTx(order);
         Quote q = quote(order);
         if (!BarSettleService.inReopen(order) && q.getNormalDue() < 0) {
             throw exception(MEMBER_PRICE_LOCKED, "已收金额超过改价后应付金额，请先退款");
@@ -3859,6 +3949,10 @@ public class BarPayService {
         order.setCreditAmount(credit);
         releasePendingSwapItems(order);
         close(order, clearTable);
+        if (order.getReservePhone() != null && order.getReservePhone().matches("1\\d{10}")) {
+            smsDispatchService.dispatch(BarSmsDispatchService.TYPE_CREDIT_SIGN, order.getReservePhone(),
+                    "您在本店" + order.getTableNo() + "桌已办理签单挂账 ¥" + yuan(amount) + "（签单人：" + signer.trim() + "）。", tab.getId());
+        }
         return tab.getId();
     }
 
@@ -3937,6 +4031,10 @@ public class BarPayService {
         upd.setRepaidBy(SecurityFrameworkUtils.getLoginUserId());
         upd.setRepaidAt(now);
         creditMapper.updateById(upd);
+        if (order.getReservePhone() != null && order.getReservePhone().trim().matches("1\\d{10}")) {
+            smsDispatchService.dispatch(BarSmsDispatchService.TYPE_CREDIT_REPAY, order.getReservePhone().trim(),
+                    "您 " + order.getTableNo() + " 桌签单已回款结清 ¥" + String.format("%.2f", tab.getAmount() / 100.0) + "，感谢惠顾。", tabId);
+        }
     }
 
     /** 签单账本：没回款的在前、新的在前；最多 200 条 */
@@ -4190,6 +4288,8 @@ public class BarPayService {
         private int memberPriceOff;
         /** 1.0.6 #6 会员代金券纯优惠抵扣（分，绝不计入实收） */
         private int voucherOff;
+        /** 1.1.0 Batch 1 系统自动抹零减免（分） */
+        private int autoWipeOff;
         /** 抹零。只抹单点部分 */
         private boolean wipeZero;
         /** 优惠 = 打折 + 减免 + 预设优惠 + 抹零（= 单点部分 − 单点应收），团购优惠不算在里面 */

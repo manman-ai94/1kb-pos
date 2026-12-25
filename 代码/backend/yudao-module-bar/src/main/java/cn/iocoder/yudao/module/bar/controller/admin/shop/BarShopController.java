@@ -107,6 +107,10 @@ public class BarShopController {
         vo.setBizDate(bizDayService.today().toString());
         vo.setAutoClearAfterPay(shopSettingService.autoClearAfterPay());
         vo.setUnpaidCancelMinutes(shopSettingService.unpaidCancelMinutes());
+        vo.setShowTableAmount(shopSettingService.showTableAmount());
+        vo.setTableColors(shopSettingService.tableColors());
+        vo.setWipeMode(shopSettingService.wipeMode());
+        vo.setLongPressEnterTable(shopSettingService.longPressEnterTable());
         vo.setOrphanCount((perms.isOwner() || perms.isCanRefund() || perms.isCanAdmin())
                 ? payChannelService.pendingOrphanCountForCurrentShop() : 0L);
         return success(vo);
@@ -240,6 +244,11 @@ public class BarShopController {
         private Long orphanCount;
         /** 1.0.0 Batch 2（3A）：订阅到期但本店尚有正余额会员卡，仅放行查/扣卡消费/退卡（禁新开卡与新充值） */
         private Boolean memberBalanceGrace;
+        /** 1.1.0 Batch 1：桌台金额展示总开关、6态自定义色、自动抹零模式、长按进桌开关 */
+        private Boolean showTableAmount;
+        private java.util.Map<String, String> tableColors;
+        private Integer wipeMode;
+        private Boolean longPressEnterTable;
     }
 
     /** 门店设置。金额单位是分 */

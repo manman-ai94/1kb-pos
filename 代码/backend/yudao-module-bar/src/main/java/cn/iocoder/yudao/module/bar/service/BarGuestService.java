@@ -78,6 +78,8 @@ public class BarGuestService {
     @Resource
     private BarTableRuleService tableRuleService;
     @Resource
+    private BarShopSettingService shopSettingService;
+    @Resource
     private BarPaymentMapper paymentMapper;
     @Resource
     private BarOrderBatchMapper batchMapper;
@@ -126,7 +128,10 @@ public class BarGuestService {
         return atTable(token, table -> {
             Menu m = new Menu();
             TenantDO shop = tenantService.getTenant(cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder.getRequiredTenantId());
-            m.setShopName(shop == null ? "" : shop.getName());
+            BarShopSettingService.ShopProfileDTO profile = shopSettingService.getFull(shop == null ? "" : shop.getName()).getProfile();
+            m.setShopName(profile.getShopName());
+            m.setShopInfo(profile);
+            m.setOpenNow(Boolean.TRUE.equals(profile.getOpenNow()));
             m.setTableNo(table.getNo());
             List<Cat> cats = new ArrayList<>();
             catalogService.getCategoryList().forEach(c -> {
@@ -337,6 +342,10 @@ public class BarGuestService {
             it.setPicks(null);
         }
         return atTable(token, table -> {
+            if (!shopSettingService.isOpenNow()) {
+                String hrs = BarShopSettingService.openHoursSummary(shopSettingService.get());
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("门店当前已打烊（营业时间：" + hrs + "），暂不支持扫码点单");
+            }
             Long tenantId = TenantContextHolder.getRequiredTenantId();
             boolean useChannel = !payService.isFakePayEnabled()
                     || "channel".equalsIgnoreCase(payMode)
@@ -365,7 +374,7 @@ public class BarGuestService {
                             () -> orderService.placeOrder(orderId, items, null, requestId, false, true, useChannel));
                 } catch (RuntimeException e) {
                     if (wasEmpty) {
-                        try { orderService.cancelOrder(orderId); } catch (RuntimeException ignored) {}
+                        try { orderService.cancelOrder(orderId, true); } catch (RuntimeException ignored) {}
                     }
                     throw e;
                 }
@@ -390,6 +399,11 @@ public class BarGuestService {
                 try {
                     payId = cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
                             () -> payService.payItems(realOrderId, BarPaymentDO.METHOD_WECHAT, rows.stream().map(BarOrderItemDO::getId).toList(), finalPayRid));
+                    // Helium P1-5：回传金额与实时任务标题统一对齐 payItems 实际创建的收款金额（含自动抹零/优惠）
+                    BarPaymentDO actualPay = payId == null ? null : paymentMapper.selectById(payId);
+                    if (actualPay != null && actualPay.getAmount() != null) {
+                        r.setAmount(actualPay.getAmount());
+                    }
                 } catch (RuntimeException e) {
                     // Helium P0-1：仅在非“操作编号重复/已有在途支付”时尝试安全清理（cancelPrepayBatchAfterChannelClosed 内部严守无待付/无已付）
                     boolean skipCleanup = e instanceof cn.iocoder.yudao.framework.common.exception.ServiceException se
@@ -398,7 +412,7 @@ public class BarGuestService {
                         if (useChannel) {
                             try { orderService.cancelPrepayBatchAfterChannelClosed(batchId); } catch (RuntimeException ignored) {}
                         } else if (wasEmpty) {
-                            try { orderService.cancelOrder(orderId); } catch (RuntimeException ignored) {}
+                            try { orderService.cancelOrder(orderId, true); } catch (RuntimeException ignored) {}
                         }
                     }
                     throw e;
@@ -512,6 +526,10 @@ public class BarGuestService {
     public GiftResult gift(String token, String toTableNo, Long productId, boolean anonymous, String message, String requestId,
                            String wxCode, String payMode, HttpServletRequest request) {
         return atTable(token, from -> {
+            if (!shopSettingService.isOpenNow()) {
+                String hrs = BarShopSettingService.openHoursSummary(shopSettingService.get());
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("门店当前已打烊（营业时间：" + hrs + "），暂不支持扫码赠酒");
+            }
             Long tenantId = TenantContextHolder.getRequiredTenantId();
             boolean useChannel = !payService.isFakePayEnabled()
                     || "channel".equalsIgnoreCase(payMode)
@@ -1134,6 +1152,9 @@ public class BarGuestService {
     @Data
     public static class Menu {
         private String shopName;
+        /** 1.1.0 Batch 1：客人端门店公开资料（地址/坐标/电话/营业时段/公告/证照图/是否营业中） */
+        private BarShopSettingService.ShopProfileDTO shopInfo;
+        private boolean openNow;
         private String tableNo;
         /** 这张桌的负责员工。没开台、没指定是空 */
         private String staffName;

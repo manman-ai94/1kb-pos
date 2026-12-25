@@ -121,6 +121,8 @@ export interface PayInfo {
   reduceAmount: number
   /** 抹零：抹掉单点部分的角和分。谁都能点（setWipe），不看折扣权限，也不碰手动折扣、预设优惠 */
   wipeZero: boolean
+  /** 1.1.0 Batch 1 系统自动抹零减免（分） */
+  autoWipeOff?: number
   /** 用着哪条预设优惠（打折、满减）。没有是空。名字是点"用"那一刻存下的，老板之后改了、删了也不变 */
   promoId?: number | null
   promoName?: string | null

@@ -85,6 +85,9 @@ public class BarMemberService implements BarMemberHook {
     @Resource
     private BarMemberLevelService levelService;
     @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarSmsDispatchService smsDispatchService;
+    @Resource
     private BarMemberCouponService couponService;
     @Resource
     private BarCouponTemplateService couponTemplateService;
@@ -261,6 +264,14 @@ public class BarMemberService implements BarMemberHook {
             }
         }
         levelService.evaluateAutoUpgrade(card.getId(), card.getTotalTopup() + principal, card.getTotalSpend(), card.getLevelCode());
+        smsDispatchService.dispatch(BarSmsDispatchService.TYPE_MEMBER_TOPUP, ph,
+                "您已成功储值 ¥" + yuan(principal) + (g > 0 ? "（赠 ¥" + yuan(g) + "）" : "") + "，当前总余额 ¥" + yuan(card.getPrincipalBalance() + principal + card.getGiftBalance() + g) + "。",
+                txnId);
+        if (matched != null && ((matched.giftCoupons() != null && !matched.giftCoupons().isEmpty())
+                || (matched.giftTemplates() != null && !matched.giftTemplates().isEmpty()))) {
+            smsDispatchService.dispatch(BarSmsDispatchService.TYPE_MEMBER_TOPUP_COUPON, ph,
+                    "您的储值附赠礼券已到账，到店凭手机号即可核销。", txnId);
+        }
         return txnId;
     }
 
@@ -763,6 +774,9 @@ public class BarMemberService implements BarMemberHook {
         insert(cardId, BarMemberTxnDO.TYPE_SPEND, -fromPrincipal, -fromGift, null, payment.getOrderId(), payment.getId(), null, shiftId, bizDate, null, null,
                 null, spendTableNo);
         levelService.evaluateAutoUpgrade(cardId, card.getTotalTopup(), card.getTotalSpend() + amount, card.getLevelCode());
+        smsDispatchService.dispatch(BarSmsDispatchService.TYPE_MEMBER_SPEND, card.getPhone(),
+                "您的会员卡消费 ¥" + yuan(amount) + "，剩余总余额 ¥" + yuan(Math.max(0, card.getPrincipalBalance() + card.getGiftBalance() - amount)) + "。",
+                payment.getId());
     }
 
     /** 1.0.13 #4：按订单 ID 批量反查桌台号，补齐历史会员消费/退款流水中的消费桌台号 */
@@ -1199,6 +1213,8 @@ public class BarMemberService implements BarMemberHook {
                 Long txnId = insert(card.getId(), BarMemberTxnDO.TYPE_SPEND, -fromPrincipal, -fromGift, null, null, null, null,
                         held == null ? null : held.id(), bd, note, rid, me, null, null, me, 0);
                 levelService.evaluateAutoUpgrade(card.getId(), card.getTotalTopup(), card.getTotalSpend() + amount, card.getLevelCode());
+                smsDispatchService.dispatch(BarSmsDispatchService.TYPE_MEMBER_ADMIN_ADJUST, card.getPhone(),
+                        "您的会员卡后台消费扣减 ¥" + yuan(amount) + "，当前总余额 ¥" + yuan(Math.max(0, have - amount)) + "。", txnId);
                 return txnId;
             }));
         } catch (DuplicateKeyException e) {

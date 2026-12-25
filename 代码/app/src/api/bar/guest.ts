@@ -21,6 +21,28 @@ export const getLiveList = () => request<LiveEvent[]>('GET', '/bar/live/list')
 /** 认领（我来送、我来取）或者看过（查看）。回做没做成：同事先点了是假 */
 export const handleLive = (id: number) => request<boolean>('POST', '/bar/live/handle', { id })
 
+export interface GuestShopInfo {
+  shopName?: string
+  shortName?: string | null
+  contactPhone?: string | null
+  complaintPhone?: string | null
+  address?: string | null
+  latitude?: number | null
+  longitude?: number | null
+  openWeekdays?: number[]
+  openTimeSlots?: { start: string; end: string }[]
+  notice?: string | null
+  media?: {
+    bannerUrls?: string[]
+    doorUrl?: string | null
+    logoUrl?: string | null
+    bizLicenseUrl?: string | null
+    foodLicenseUrl?: string | null
+  } | null
+  openNow?: boolean
+  openHoursText?: string
+}
+
 export interface GuestMenu {
   shopName: string
   tableNo: string
@@ -30,6 +52,9 @@ export interface GuestMenu {
   lastProductId?: number | null
   /** 客人能不能自己下单付款（接上支付通道以前是假） */
   canOrder: boolean
+  /** 1.1.0 Batch 1：门店公示信息与营业时段实时状态 */
+  shopInfo?: GuestShopInfo | null
+  openNow?: boolean
 }
 export interface GuestBill {
   tableNo: string

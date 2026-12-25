@@ -69,6 +69,9 @@ public class BarSmsCodeService {
 
     @Resource
     private StringRedisTemplate redis;
+    @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarSmsDispatchService smsDispatchService;
 
     private final Map<String, Entry> store = new ConcurrentHashMap<>();
     private final Map<String, Long> lastSendAt = new ConcurrentHashMap<>();
@@ -110,6 +113,14 @@ public class BarSmsCodeService {
         }
         String code = String.format("%06d", RNG.nextInt(1_000_000));
         saveCode(key, code, now);
+        // Helium P0-1：严禁将 6 位明文 OTP 写入 bar_sms_log，落库摘要一律强制脱敏为 ******
+        if (SCENE_MEMBER_PAY.equals(sc)) {
+            smsDispatchService.dispatch(BarSmsDispatchService.TYPE_MEMBER_PAY_CODE, ph,
+                    "您的会员消费验证码为 ******，5 分钟内有效，请勿泄露给他人。", null, true);
+        } else if (SCENE_WINE_TAKE.equals(sc)) {
+            smsDispatchService.dispatch(BarSmsDispatchService.TYPE_WINE_TAKE_CODE, ph,
+                    "您的取酒验证码为 ******，5 分钟内有效，请凭码向服务员取酒。", null, true);
+        }
         return new SendResult((int) TTL_SEC, mockEnabled ? code : null);
     }
 

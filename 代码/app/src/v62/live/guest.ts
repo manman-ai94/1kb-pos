@@ -23,7 +23,7 @@ export async function enterGuest(token: string) {
   G.t = token
   Object.assign(state, {
     role: 'guest', tab: 'tables', subScreen: null, tables: [], menu: [], menuCats: [], orders: [], lockers: [], liveEvents: [], commissions: [],
-    expenses: [], creditTabs: [], auditLogs: [], guestCategory: '全部', guestCart: {}, guestPickupRequested: false, lastGuestDrinkId: null, shopName: '', guestTableId: '',
+    expenses: [], creditTabs: [], auditLogs: [], guestCategory: '全部', guestCart: {}, guestPickupRequested: false, lastGuestDrinkId: null, shopName: '', guestTableId: '', guestShopInfo: null, guestOpenNow: true,
   })
   closeOverlay()
   try { await refreshGuest() } catch (e) { fail(e) }
@@ -35,6 +35,8 @@ export async function refreshGuest() {
   m.categories.forEach((c) => { catName[c.id] = c.name })
   G.canOrder = !!m.canOrder
   ;(state as any).shopName = m.shopName
+  ;(state as any).guestShopInfo = m.shopInfo || null
+  ;(state as any).guestOpenNow = m.openNow !== false
   state.guestTableId = m.tableNo
   state.menu = m.products.map((p) => {
     const specs: string[] = []
@@ -130,6 +132,7 @@ function shouldResetPayRid(e: any): boolean {
 export const guestRid = ridKeeper()
 let guestCartSig = ''
 export async function guestPayCart() {
+  if ((state as any).guestOpenNow === false) return notYet('门店当前非营业时段，暂不接受扫码点单')
   if (!G.canOrder) return notYet('扫码付款要等支付通道开通，先请店员点单')
   if (live.busy) return
   const items: any[] = []

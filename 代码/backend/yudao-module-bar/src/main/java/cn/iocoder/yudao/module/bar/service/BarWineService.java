@@ -203,6 +203,11 @@ public class BarWineService implements BarVoidCheckHook {
     @Resource
     private BarBizDayService bizDayService;
     @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarSmsDispatchService smsDispatchService;
+    @Resource
+    private BarShopSettingService shopSettingService;
+    @Resource
     private BarPhotoService photoService;
     @Resource
     private BarPermService permService;
@@ -495,6 +500,14 @@ public class BarWineService implements BarVoidCheckHook {
             update.setId(ids.get(0));
             update.setPhotoUrl(url);
             wineMapper.updateById(update);
+        }
+        // Helium P2-6：仅免审直入柜（!needAudit）当场发存酒成功短信；需审核的改在 reviewStoreAudit 审核通过后再发
+        if (!needAudit && StrUtil.isNotBlank(customer[1])) {
+            boolean showDet = Boolean.TRUE.equals(shopSettingService.smsConfig().getWineStoreShowDetail());
+            String msg = showDet
+                    ? ("您已成功存酒「" + StrUtil.nullToEmpty(name) + "」×" + c.count() + "，有效期 " + days + " 天。")
+                    : ("您已成功办理存酒 " + c.count() + " 瓶，有效期 " + days + " 天。");
+            smsDispatchService.dispatch(BarSmsDispatchService.TYPE_WINE_STORE, customer[1], msg, ids.isEmpty() ? null : ids.get(0));
         }
         return ids;
     }
@@ -943,6 +956,14 @@ public class BarWineService implements BarVoidCheckHook {
             uw.set(BarWineDO::getPhotoUrl, attachPhoto(photoId, log));
         }
         wineMapper.update(null, uw);
+        // Helium P2-6：单瓶取酒同步发取酒通知短信
+        if (StrUtil.isNotBlank(wine.getCustomerPhone())) {
+            boolean showDet = Boolean.TRUE.equals(shopSettingService.smsConfig().getWineTakeShowDetail());
+            String msg = showDet
+                    ? ("您已成功取出存酒「" + StrUtil.nullToEmpty(wine.getProductName()) + "」，祝您今晚愉快。")
+                    : "您已成功办理取酒 1 瓶，祝您今晚愉快。";
+            smsDispatchService.dispatch(BarSmsDispatchService.TYPE_WINE_TAKE, wine.getCustomerPhone(), msg, wine.getId());
+        }
         return null;
     }
 
@@ -1041,6 +1062,14 @@ public class BarWineService implements BarVoidCheckHook {
                             .set(BarWineDO::getStatus, BarWineDO.STATUS_TAKEN)
                             .set(BarWineDO::getInUseOrderId, null)
                             .set(BarWineDO::getPhoneMiss, 0));
+                }
+                if (StrUtil.isNotBlank(expectedPhone) && !locked.isEmpty()) {
+                    boolean showDet = Boolean.TRUE.equals(shopSettingService.smsConfig().getWineTakeShowDetail());
+                    String detail = locked.stream().limit(3).map(w -> StrUtil.nullToEmpty(w.getProductName())).collect(Collectors.joining("、"));
+                    String msg = showDet
+                            ? ("您已成功取酒「" + detail + (locked.size() > 3 ? "」等 " + locked.size() + " 瓶。" : "」共 " + locked.size() + " 瓶。"))
+                            : ("您已成功取酒 " + locked.size() + " 瓶，祝您愉快。");
+                    smsDispatchService.dispatch(BarSmsDispatchService.TYPE_WINE_TAKE, expectedPhone, msg, locked.get(0).getId());
                 }
                 return locked.size();
             });
@@ -1155,6 +1184,11 @@ public class BarWineService implements BarVoidCheckHook {
         update.setExpireAt(expireAt);
         wineMapper.updateById(update);
         log(id, BarWineLogDO.TYPE_EXTEND, wine.getRemain(), null, "延到 " + expireAt, held, now, StrUtil.trimToNull(requestId));
+        // Helium P2-6：单瓶续期同步发延期通知短信
+        if (StrUtil.isNotBlank(wine.getCustomerPhone())) {
+            smsDispatchService.dispatch(BarSmsDispatchService.TYPE_WINE_EXTEND, wine.getCustomerPhone(),
+                    "您的存酒「" + StrUtil.nullToEmpty(wine.getProductName()) + "」已为您延期 " + days + " 天（新到期日 " + expireAt + "）。", wine.getId());
+        }
     }
 
     /**
@@ -1193,6 +1227,10 @@ public class BarWineService implements BarVoidCheckHook {
                             .set(BarWineDO::getExpireAt, expireAt));
                     String bottleRid = normRid == null ? null : (normRid + ":" + (++idx));
                     log(w.getId(), BarWineLogDO.TYPE_EXTEND, w.getRemain(), null, "延到 " + expireAt, held, now, bottleRid);
+                }
+                if (!locked.isEmpty() && StrUtil.isNotBlank(locked.get(0).getCustomerPhone())) {
+                    smsDispatchService.dispatch(BarSmsDispatchService.TYPE_WINE_EXTEND, locked.get(0).getCustomerPhone(),
+                            "您寄存的 " + locked.size() + " 瓶酒水已成功延期 " + days + " 天。", locked.get(0).getId());
                 }
                 return locked.size();
             });
@@ -1692,6 +1730,14 @@ public class BarWineService implements BarVoidCheckHook {
             String logNote = (approve ? "入库审核通过" : "入库审核驳回") + (auditNote != null ? "：" + auditNote : "");
             log(wine.getId(), approve ? BarWineLogDO.TYPE_EDIT : BarWineLogDO.TYPE_VOID,
                     approve ? wine.getRemain() : 0, null, logNote, held, now);
+            // Helium P2-6：待审存酒仅在审核通过后向客人发出「已成功存酒」短信
+            if (approve && StrUtil.isNotBlank(wine.getCustomerPhone())) {
+                boolean showDet = Boolean.TRUE.equals(shopSettingService.smsConfig().getWineStoreShowDetail());
+                String msg = showDet
+                        ? ("您寄存的「" + StrUtil.nullToEmpty(wine.getProductName()) + "」已通过入库审核，有效期至 " + wine.getExpireAt() + "。")
+                        : ("您的存酒已通过入库审核，有效期至 " + wine.getExpireAt() + "。");
+                smsDispatchService.dispatch(BarSmsDispatchService.TYPE_WINE_STORE, wine.getCustomerPhone(), msg, wine.getId());
+            }
         });
     }
 

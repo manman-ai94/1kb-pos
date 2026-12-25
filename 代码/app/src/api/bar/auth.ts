@@ -42,6 +42,11 @@ export interface MeInfo {
   orphanCount?: number
   /** 1.0.0 Batch 2（3A）：订阅到期但仍有正余额老会员卡的只读/消费/退卡保护期 */
   memberBalanceGrace?: boolean
+  /** 1.1.0 Batch 1：点单桌台显示金额总开关、桌台 6 态色卡、自动抹零档位、门店长按默认 */
+  showTableAmount?: boolean
+  tableColors?: Record<string, string>
+  wipeMode?: number
+  longPressEnterTable?: boolean
 }
 
 /**

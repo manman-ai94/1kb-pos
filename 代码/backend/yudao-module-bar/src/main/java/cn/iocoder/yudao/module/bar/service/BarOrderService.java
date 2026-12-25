@@ -1092,6 +1092,13 @@ public class BarOrderService {
      * 先锁旧单、再锁这张单（跟并台、一键清台同一个顺序，免得互相卡死）。一个事务做完、只写数据库（控制器带死锁自动重做）
      */
     public void cancelOrder(Long id) {
+        cancelOrder(id, false);
+    }
+
+    public void cancelOrder(Long id, boolean internalBypass) {
+        if (!internalBypass && !shopSettingService.postpayAllowCancel()) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("门店参数已关闭「后结允许取消订单」");
+        }
         BarOrderDO prev = id == null ? null : orderMapper.selectFirstOne(BarOrderDO::getNextOrderId, id);
         Long prevId = prev != null && prev.getId() < id ? prev.getId() : null;
         transactionTemplate.executeWithoutResult(tx -> {
@@ -1847,6 +1854,7 @@ public class BarOrderService {
         if (!skipAutoPromo) {
             totalNotifier.changed(order);
         }
+        payService.syncAutoWipeInTx(order);
         // 单子收过钱：单点部分变多了，抵不满的代金券抵回去
         if (paidNet(order) > 0) {
             voucherFit.fit(order);
@@ -3331,9 +3339,12 @@ public class BarOrderService {
                 throw exception(MEMBER_PRICE_LOCKED, "目标桌减免大于并台会员价后金额，请先调整减免或取消会员价");
             }
         }
-        // to 收过钱：单点部分变多了，抵不满的代金券抵回去；同时强校不因继承会员价产生超收或击穿 4 桶限卡红线
+        // to 收过钱：单点部分变多了，抵不满的代金券抵回去；同步重算自动抹零并强校不因继承会员价产生超收或击穿 4 桶限卡红线
         if (paidNet(to) > 0) {
             voucherFit.fit(to);
+        }
+        payService.syncAutoWipeInTx(to);
+        if (paidNet(to) > 0) {
             BarPayService.Quote toQ = payService.quote(to);
             if (!BarSettleService.inReopen(to) && toQ.getNormalDue() < 0) {
                 throw exception(MEMBER_PRICE_LOCKED, "并台继承会员价后目标桌已收金额超额，请先取消会员价或退款");
@@ -3779,30 +3790,17 @@ public class BarOrderService {
             if (paidNet(to) > 0) {
                 voucherFit.fit(to);
             }
-
+            // Helium P0-2：转单后对迁出单与目标单均同步重算自动抹零，并用权威 quote 校对超收防 0 元免单与超收死锁
             BarOrderDO freshFrom = orderMapper.selectById(from.getId());
-            int rawFromPayable = BarPayService.payable(
-                    nz(freshFrom.getTotalAmount()), nz(freshFrom.getGrouponAmount()),
-                    rateOf(freshFrom), nz(freshFrom.getReduceAmount()),
-                    nz(freshFrom.getPromoOff()), nz(freshFrom.getMemberPriceOff()),
-                    Boolean.TRUE.equals(freshFrom.getWipeZero()),
-                    nz(freshFrom.getGrouponOff()));
-            int fromVoucherOff = Math.min(Math.max(0, rawFromPayable - nz(freshFrom.getGrouponAmount())), nz(freshFrom.getVoucherDiscountAmount()));
-            int afterFromPayable = Math.max(nz(freshFrom.getGrouponAmount()), rawFromPayable - fromVoucherOff);
-            if (paidNet(freshFrom) > afterFromPayable) {
+            payService.syncAutoWipeInTx(freshFrom);
+            BarPayService.Quote fromQ = payService.quote(freshFrom);
+            if (fromQ.getNormalDue() < 0 || paidNet(freshFrom) > Math.max(nz(freshFrom.getGrouponAmount()), fromQ.getPayable() - fromQ.getMinDiff())) {
                 throw exception(BATCH_TRANSFER_OVERPAID);
             }
-            // P1-6 & Carbon P0-1：同时核验目标单不因折扣/满减/门店代金券而产生超收
             BarOrderDO freshTo = orderMapper.selectById(to.getId());
-            int rawToPayable = BarPayService.payable(
-                    nz(freshTo.getTotalAmount()), nz(freshTo.getGrouponAmount()),
-                    rateOf(freshTo), nz(freshTo.getReduceAmount()),
-                    nz(freshTo.getPromoOff()), nz(freshTo.getMemberPriceOff()),
-                    Boolean.TRUE.equals(freshTo.getWipeZero()),
-                    nz(freshTo.getGrouponOff()));
-            int toVoucherOff = Math.min(Math.max(0, rawToPayable - nz(freshTo.getGrouponAmount())), nz(freshTo.getVoucherDiscountAmount()));
-            int afterToPayable = Math.max(nz(freshTo.getGrouponAmount()), rawToPayable - toVoucherOff);
-            if (paidNet(freshTo) > afterToPayable) {
+            payService.syncAutoWipeInTx(freshTo);
+            BarPayService.Quote toQ = payService.quote(freshTo);
+            if (toQ.getNormalDue() < 0 || paidNet(freshTo) > Math.max(nz(freshTo.getGrouponAmount()), toQ.getPayable() - toQ.getMinDiff())) {
                 throw exception(BATCH_TRANSFER_OVERPAID);
             }
             // Carbon P0-1 #5 + Helium P1-4：转单后对迁出桌与目标桌均强校 4 桶不变量（防把 B0 移走留下赠金去买 B3 禁卡品）
