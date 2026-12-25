@@ -373,11 +373,14 @@ public class BarOrderService {
             throw exception(ORDER_ITEMS_EMPTY);
         }
         String normRid = (requestId == null || requestId.isBlank()) ? null : requestId.trim();
+        String normRemark = cn.hutool.core.util.StrUtil.trimToEmpty(remark);
         if (normRid != null) {
             BarOrderBatchDO done = batchMapper.selectOne(BarOrderBatchDO::getRequestId, normRid);
             if (done != null) {
                 BarOrderDO doneOrder = orderMapper.selectById(done.getOrderId());
-                if (doneOrder != null && doneOrder.isQuickOrder() && samePlace(done, doneOrder, items, false)) {
+                if (doneOrder != null && doneOrder.isQuickOrder()
+                        && Objects.equals(cn.hutool.core.util.StrUtil.trimToEmpty(done.getRemark()), normRemark)
+                        && samePlace(done, doneOrder, items, false)) {
                     return new QuickPlaceResult(doneOrder.getId(), done.getId(), doneOrder.getTableNo());
                 }
                 throw exception(REQUEST_ID_REUSED);
@@ -389,7 +392,9 @@ public class BarOrderService {
                     BarOrderBatchDO done = batchMapper.selectOne(BarOrderBatchDO::getRequestId, normRid);
                     if (done != null) {
                         BarOrderDO doneOrder = orderMapper.selectById(done.getOrderId());
-                        if (doneOrder != null && doneOrder.isQuickOrder() && samePlace(done, doneOrder, items, false)) {
+                        if (doneOrder != null && doneOrder.isQuickOrder()
+                                && Objects.equals(cn.hutool.core.util.StrUtil.trimToEmpty(done.getRemark()), normRemark)
+                                && samePlace(done, doneOrder, items, false)) {
                             return new QuickPlaceResult(doneOrder.getId(), done.getId(), doneOrder.getTableNo());
                         }
                         throw exception(REQUEST_ID_REUSED);
@@ -416,7 +421,7 @@ public class BarOrderService {
                 order.setStaffId(me);
                 order.setOpenedAt(LocalDateTime.now());
                 orderMapper.insert(order);
-                String quickNo = "直点#" + String.format("%03d", order.getId() % 1000L);
+                String quickNo = "直点#" + String.format("%05d", order.getId() % 100000L);
                 orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
                         .eq(BarOrderDO::getId, order.getId())
                         .set(BarOrderDO::getTableNo, quickNo));
@@ -432,7 +437,9 @@ public class BarOrderService {
                 BarOrderBatchDO done = batchMapper.selectOne(BarOrderBatchDO::getRequestId, normRid);
                 if (done != null) {
                     BarOrderDO doneOrder = orderMapper.selectById(done.getOrderId());
-                    if (doneOrder != null && doneOrder.isQuickOrder() && samePlace(done, doneOrder, items, false)) {
+                    if (doneOrder != null && doneOrder.isQuickOrder()
+                            && Objects.equals(cn.hutool.core.util.StrUtil.trimToEmpty(done.getRemark()), normRemark)
+                            && samePlace(done, doneOrder, items, false)) {
                         return new QuickPlaceResult(doneOrder.getId(), done.getId(), doneOrder.getTableNo());
                     }
                 }
@@ -499,6 +506,11 @@ public class BarOrderService {
                 }
                 prepayItems.add(it);
             }
+            // 1.0.14-rc2 L3 P1-2：严格遵循全局锁序 bar_order -> bar_shift -> bar_member_coupon -> bar_sku_soldout(sku_id ASC)
+            // 先持班锁并释放全部已核代金券且置零 voucherDiscountAmount，使后续 afterTotalChanged 零锁短路，彻底消除 AB-BA 死锁环
+            shiftLock.holdIfOpen();
+            memberCouponService.releaseVouchersOfOrder(orderId);
+            order.setVoucherDiscountAmount(0);
             if (!prepayItems.isEmpty()) {
                 List<BarSoldoutService.RestoreTarget> restoreTargets = prepayItems.stream()
                         .filter(it -> nz(it.getSoldoutDeductedQty()) > nz(it.getSoldoutRestoredQty()))
@@ -559,7 +571,6 @@ public class BarOrderService {
             if (remainLive > 0) {
                 throw exception(ORDER_HAS_ITEMS);
             }
-            memberCouponService.releaseVouchersOfOrder(orderId);
             closeOrder(orderId, BarOrderDO.STATUS_CANCELED, null, null);
         });
     }

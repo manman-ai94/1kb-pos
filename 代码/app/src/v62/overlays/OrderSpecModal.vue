@@ -44,6 +44,16 @@ const recipes = computed<any[]>(() => (m.value && Array.isArray(m.value._recipes
 const isCombo = computed<boolean>(() => !!(m.value && m.value.isCombo))
 const comboGroups = computed<any[]>(() => (m.value && Array.isArray(m.value._comboGroups) ? m.value._comboGroups : []))
 const fixedGroups = computed<any[]>(() => comboGroups.value.filter((g: any) => Number(g.groupType) === 1))
+const fixedUsedBySku = computed<Record<number, number>>(() => {
+  const map: Record<number, number> = {}
+  fixedGroups.value.forEach((g: any) => {
+    ;(g.items || []).forEach((it: any) => {
+      const sid = Number(it.skuId || 0)
+      if (sid > 0) map[sid] = (map[sid] || 0) + Math.max(1, Number(it.qty || 1))
+    })
+  })
+  return map
+})
 const swapGroups = computed<any[]>(() => comboGroups.value.filter((g: any) => Number(g.groupType) === 2 || Number(g.groupType) === 3))
 const fixedSummary = computed<string>(() => {
   const parts: string[] = []
@@ -118,6 +128,16 @@ function togglePickKindItem(g: any, it: any) {
   const sid = Number(it.skuId)
   const itemQty = Math.max(1, Number(it.qty || 1))
   const pickKinds = Math.max(1, Number(g.pickQty) || 1)
+  const curGm = swapPicked.value[gid] || {}
+  const turningOn = pickKinds === 1 ? !(Number(curGm[sid] || 0) > 0) : !(Number(curGm[sid] || 0) > 0)
+  if (turningOn && it.remainQty != null) {
+    const mult = Math.max(1, Number(qty.value) || 1)
+    const needVsEff = itemQty * mult + Math.max(0, mult - 1) * (fixedUsedBySku.value[sid] || 0)
+    if (needVsEff > Number(it.remainQty)) {
+      showToast(`「${it.productName || '该商品'}」库存余量不足（可选余量 ${it.remainQty} 份）`, true)
+      return
+    }
+  }
   if (pickKinds === 1) {
     swapPicked.value = { ...swapPicked.value, [gid]: { [sid]: itemQty } }
     return
@@ -307,8 +327,9 @@ function confirmAdd() {
         const n = Number(gm[sid] || 0)
         if (n > 0) {
           const need = (usedBySku[sid] || 0) + n * qty.value
-          if (it.remainQty != null && need > Number(it.remainQty)) {
-            showToast(`「${it.productName || '该商品'}」今日仅剩 ${it.remainQty} 份，当前共需 ${need} 份`, true)
+          const extraFixed = Math.max(0, qty.value - 1) * (fixedUsedBySku.value[sid] || 0)
+          if (it.remainQty != null && (need + extraFixed) > Number(it.remainQty)) {
+            showToast(`「${it.productName || '该商品'}」今日余量不足（可选余量 ${it.remainQty} 份，当前共需 ${need + extraFixed} 份）`, true)
             return
           }
           usedBySku[sid] = need

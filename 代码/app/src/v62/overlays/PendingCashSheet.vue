@@ -9,6 +9,7 @@ import { computed, ref, watch } from 'vue'
 import { state as coreState, fmt, closeOverlay } from '../core'
 import { cashCallRows, canCash, confirmCashDrawerIn, cancelCashCall, openCashBill } from '../logic/tables63'
 import { startCheckout } from '../logic/checkout'
+import { live, startQuickCheckout } from '../live'
 
 const state = coreState as any
 
@@ -52,6 +53,11 @@ function onGoCheckout(row: any) {
   if (row.sub > 0) {
     const subCardId = `${row.tid}-拼${row.sub}`
     if ((state.tables || []).some((x: any) => x && x.id === subCardId)) targetTid = subCardId
+  }
+  if (live.on && row.orderId && !(state.tables || []).some((x: any) => x && x.id === targetTid)) {
+    closeOverlay()
+    startQuickCheckout(Number(row.orderId), false)
+    return
   }
   state.activeTableId = targetTid
   state.activeSubBillIdx = 0

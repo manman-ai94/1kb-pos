@@ -4,7 +4,7 @@ import * as Api from '@/api/bar'
 import { me, sessionGen } from '@/utils/session'
 import { ridKeeper } from '@/utils/rid'
 import { state, tmp, fmt, showToast, closeOverlay, openOverlay } from '../core'
-import { K, LABEL, METHOD, fail, fen, hhmm, live, onLeaveLive, ord, yuan } from './shared'
+import { K, LABEL, METHOD, fail, fen, hhmm, live, onLeaveLive, ord, quickCheckoutHooks, yuan } from './shared'
 import { refreshMenu, refreshTables, itemsOf, markedPaid } from './tables'
 import { refreshBoard, refreshCredit } from './board'
 import { submitOverGiftOrder } from './approval'
@@ -343,6 +343,8 @@ export function resetPayState() {
   P.quickOrder = null
 }
 onLeaveLive(resetPayState)
+quickCheckoutHooks.getOrderId = () => (P.isQuick && P.orderId > 0 ? P.orderId : 0)
+quickCheckoutHooks.reset = resetPayState
 
 export const isQuickCheckout = () => !!P.isQuick
 

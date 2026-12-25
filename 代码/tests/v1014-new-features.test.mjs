@@ -391,4 +391,61 @@ test('Helium审计回归：直点单禁作废非先付批次、closed-list禁复
   const dupMeta = (pageDup.list || []).find((p) => p.id === dupComboId)
   assert.equal(dupMeta.comboAvailable, false, '两组均唯一依赖SKU_A×2且总余量2<4，必须标comboAvailable=false')
   ok(await post(A, '/bar/soldout/clear-all', {}), '解除测试估清')
+
+  // 4) L3 终审回归（v1.0.14-rc2）：
+  // 4a) quickPlace 5 位编号 + 改备注同 requestId 重放必拦
+  const qRemRid = rid('qrem')
+  const qRem = ok(await post(A, '/bar/order/quick-place', {
+    items: [{ productId: prodA, skuId: skuA, quantity: 1 }],
+    remark: '少冰',
+    requestId: qRemRid,
+  }), '建带备注直点单')
+  assert.match(qRem.tableNo, /^直点#\d{5}$/, '直点单号应为5位编号')
+  ok(await post(A, '/bar/order/quick-place', {
+    items: [{ productId: prodA, skuId: skuA, quantity: 1 }],
+    remark: '少冰',
+    requestId: qRemRid,
+  }), '同备注同rid重放通过')
+  fail(await post(A, '/bar/order/quick-place', {
+    items: [{ productId: prodA, skuId: skuA, quantity: 1 }],
+    remark: '多冰',
+    requestId: qRemRid,
+  }), '改备注同rid重放必报REQUEST_ID_REUSED')
+
+  // 4b) 限区域代金券(areaMode=1)可在直点单核销，且随后 cancelQuickOrder 按锁序正常释券回补估清并撤单
+  const vCardId = ok(await post(A, '/bar/member/create', { phone: '13900001415', name: '限区券会员' }), '建限区券会员')
+  const vTplId = ok(await post(A, '/bar/member/coupon-template-save', {
+    name: '限区50代金券', couponType: 2, faceValue: 5000, totalStock: 100,
+    areaMode: 1, areaIds: [t1.areaId],
+    validMode: 2, validDays: 30, allowCashier: true, allowWaiter: true, allowScan: true, enabled: true,
+  }), '建限区代金券模板')
+  ok(await post(A, '/bar/member/coupon-issue', {
+    cardId: vCardId, items: [{ templateId: vTplId, quantity: 1 }], requestId: rid('iss_area'),
+  }), '发限区代金券')
+  const vList = ok(await get(A, '/bar/member/coupons', { phone: '13900001415' }), '查限区券')
+  assert.ok(vList.length >= 1)
+  ok(await post(A, '/bar/member/coupon-redeem-voucher', { orderId: qRem.orderId, code: vList[0].code }), '限区代金券应在直点单可核销')
+  ok(await post(A, '/bar/order/quick-cancel', { id: qRem.orderId }), '已核券直点单quick-cancel按锁序安全释券撤单')
+  const vAfter = ok(await get(A, '/bar/member/coupons', { phone: '13900001415' }), '查撤单后券状态')
+  assert.equal(vAfter[0].status, 0, '撤单后代金券必须恢复未使用')
+
+  // 4c) 单选组 qty <= 0 必拦截
+  const oidPick0 = ok(await post(A, '/bar/order/open', { tableId: t3, guests: 2 }), '开台测单选组qty=0')
+  fail(await post(A, '/bar/order/place', {
+    orderId: oidPick0,
+    items: [{ productId: comboProd, quantity: 1, comboPicks: [{ groupId: pickGroupId, items: [{ skuId: skuA, qty: 1 }, { skuId: skuB, qty: 0 }] }] }],
+    requestId: rid('pick0'),
+  }), '单选组传入qty=0必拦截')
+  ok(await post(A, '/bar/order/cancel', { id: oidPick0 }), '撤空台')
+
+  // 4d) 纯 API 改套餐 unitName 不传 skus 时同步更新默认 SKU 名称，空 skus 新增套餐默认单位为「套」
+  const apiComboId = ok(await post(A, '/bar/product/create', {
+    categoryId: catId, productType: 1, name: '纯API无SKU套餐', price: 9900,
+    comboGroups: [{ name: '固定', groupType: 1, pickQty: 0, items: [{ productId: prodFixed, skuId: skuFixed, qty: 1 }] }],
+  }), '空skus新增套餐')
+  const pInit = (ok(await get(A, '/bar/product/page', { pageNo: 1, pageSize: 100 }), '查新建套餐').list || []).find((p) => p.id === apiComboId)
+  assert.equal(pInit.skus[0].name, '套', '空skus新增套餐默认SKU单位应为套')
+  ok(await call('PUT', '/bar/product/update', { ...A, body: { id: apiComboId, categoryId: catId, name: '纯API无SKU套餐', price: 9900, unitName: '组' } }), '纯API仅改套餐unitName')
+  const pUpd = (ok(await get(A, '/bar/product/page', { pageNo: 1, pageSize: 100 }), '查改单位后套餐').list || []).find((p) => p.id === apiComboId)
+  assert.equal(pUpd.skus[0].name, '组', '纯API改unitName应同步默认SKU名称')
 })

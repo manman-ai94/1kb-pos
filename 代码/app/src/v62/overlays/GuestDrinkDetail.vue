@@ -91,6 +91,11 @@ function togglePickKind(g: any, it: any) {
   const sid = Number(it.skuId)
   const itemQty = Math.max(1, Number(it.qty || 1))
   const pickKinds = Math.max(1, Number(g.pickQty) || 1)
+  const curGm = swapPicked[gid] || {}
+  if (!(Number(curGm[sid] || 0) > 0) && it.remainQty != null && itemQty > Number(it.remainQty)) {
+    showToast(`「${it.productName || '该商品'}」仅剩 ${it.remainQty} 份，暂不可选`, true)
+    return
+  }
   if (pickKinds === 1) {
     swapPicked[gid] = { [sid]: itemQty }
     return

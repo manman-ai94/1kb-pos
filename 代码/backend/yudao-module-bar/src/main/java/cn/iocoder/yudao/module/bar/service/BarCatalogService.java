@@ -339,7 +339,7 @@ public class BarCatalogService {
         } else {
             syncLegacyDefaultSku(existing.getId(), existingSkus, product.getPrice(), product.getStatus(),
                     (reqVO.getStoragePolicy() != null || reqVO.getCanStore() != null) ? finalSp : null,
-                    restoreOffSkus, offAllSkus);
+                    restoreOffSkus, offAllSkus, reqVO.getUnitName(), isCombo);
         }
         if (isCombo && reqVO.getComboGroups() != null) {
             int effPol = product.getMemberPayPolicy() != null ? product.getMemberPayPolicy()
@@ -843,7 +843,8 @@ public class BarCatalogService {
         List<BarProductSaveReqVO.SkuSaveVO> raw = reqVO.getSkus();
         if (raw == null || raw.isEmpty()) {
             BarProductSaveReqVO.SkuSaveVO def = new BarProductSaveReqVO.SkuSaveVO();
-            String uName = StrUtil.isNotBlank(reqVO.getUnitName()) ? reqVO.getUnitName().trim() : "份";
+            String fallbackUnit = Integer.valueOf(BarProductDO.TYPE_COMBO).equals(reqVO.getProductType()) ? "套" : "份";
+            String uName = StrUtil.isNotBlank(reqVO.getUnitName()) ? reqVO.getUnitName().trim() : fallbackUnit;
             def.setName(uName);
             def.setUnitName(uName);
             def.setPrice(reqVO.getPrice() == null ? 0 : reqVO.getPrice());
@@ -1048,12 +1049,15 @@ public class BarCatalogService {
     }
 
     private void syncLegacyDefaultSku(Long productId, List<BarProductSkuDO> existingSkus, Integer price, Integer status,
-                                      Integer storagePolicy, boolean restoreOffSkus, boolean offAllSkus) {
+                                      Integer storagePolicy, boolean restoreOffSkus, boolean offAllSkus,
+                                      String unitName, boolean isCombo) {
+        String normUnit = StrUtil.isNotBlank(unitName) ? unitName.trim() : null;
         if (existingSkus == null || existingSkus.isEmpty()) {
             BarProductSkuDO row = new BarProductSkuDO();
+            String uName = normUnit != null ? normUnit : (isCombo ? "套" : "份");
             row.setProductId(productId);
-            row.setName("份");
-            row.setUnitName("份");
+            row.setName(uName);
+            row.setUnitName(uName);
             row.setPrice(price == null ? 0 : price);
             row.setIsWholeBottle(Integer.valueOf(BarProductDO.STORAGE_WHOLE_ONLY).equals(storagePolicy));
             row.setIsDefault(true);
@@ -1091,6 +1095,11 @@ public class BarCatalogService {
         }
         if (existingSkus.size() == 1 && storagePolicy != null) {
             uw.set(BarProductSkuDO::getIsWholeBottle, storagePolicy == BarProductDO.STORAGE_WHOLE_ONLY);
+            dirty = true;
+        }
+        if (existingSkus.size() == 1 && normUnit != null) {
+            uw.set(BarProductSkuDO::getName, normUnit);
+            uw.set(BarProductSkuDO::getUnitName, normUnit);
             dirty = true;
         }
         if (dirty) {

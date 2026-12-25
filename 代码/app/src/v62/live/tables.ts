@@ -4,7 +4,7 @@ import { me, sessionGen } from '@/utils/session'
 import { playNewOrderChime } from '@/utils/devicePrefs'
 import { ridKeeper } from '@/utils/rid'
 import { state, ui, tmp, fmt, showToast, closeOverlay, openOverlay, activeSubBill } from '../core'
-import { K, METHOD, fail, fen, hhmm, live, md, notYet, ord, yuan } from './shared'
+import { K, METHOD, fail, fen, hhmm, live, md, notYet, ord, quickCheckoutHooks, yuan } from './shared'
 import { refreshBoard } from './board'
 import { refreshLockers } from './wake'
 
@@ -747,7 +747,10 @@ export async function scanVerifyGrouponNow(
   opts?: { codes?: string[]; itemPicks?: any[]; picks?: any[]; orderId?: number },
 ) {
   if (live.busy) return false
-  const o = (opts && opts.orderId) ? { id: Number(opts.orderId) } : ord(tid)
+  const quickOid = quickCheckoutHooks.getOrderId ? quickCheckoutHooks.getOrderId() : 0
+  const o = (opts && opts.orderId)
+    ? { id: Number(opts.orderId) }
+    : (ord(tid) || (quickOid > 0 ? { id: quickOid } : null))
   if (!o || !o.id) return false
   live.busy = true
   try {
@@ -899,6 +902,9 @@ export async function requestCashierForCash(tid: string, cashYuan?: number, orde
     ;(tmp as any).returnToOrders = null
     ;(tmp as any).returnToWorkClearBoard = null
     if ((state as any).subScreen === 'checkout') {
+      ;(tmp as any).lastQuickDraft = null
+      ;(tmp as any).fromQuickOrdering = false
+      if (quickCheckoutHooks.reset) quickCheckoutHooks.reset()
       if (retOrd) {
         ;(state as any).subScreen = 'orders'
       } else {

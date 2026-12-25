@@ -355,6 +355,7 @@ public class BarComboService {
                     BarComboItemDO dbItem = dbBySku.get(pi.getSkuId());
                     if (dbItem == null || !seenSkus.add(pi.getSkuId())) return null;
                     if (isPick) {
+                        if (pi.getQty() != null && pi.getQty() <= 0) return null;
                         int q = Math.max(1, nz(dbItem.getQty()));
                         chosen.put(pi.getSkuId(), q);
                     } else {
@@ -772,6 +773,9 @@ public class BarComboService {
                     for (ComboPickItemReq pi : reqG.getItems()) {
                         if (pi == null || pi.getSkuId() == null) {
                             throw exception(COMBO_PICK_INVALID, "单选组选品规格不能为空");
+                        }
+                        if (pi.getQty() != null && pi.getQty() <= 0) {
+                            throw exception(COMBO_PICK_INVALID, "单选组选品数量须大于 0");
                         }
                         if (!dupSku.add(pi.getSkuId())) {
                             throw exception(COMBO_PICK_INVALID, "单选组「" + g.getName() + "」不能重复选择同一商品");

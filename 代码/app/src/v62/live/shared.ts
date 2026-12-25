@@ -72,6 +72,8 @@ const leaveHooks: Array<() => void> = []
 export function onLeaveLive(fn: () => void) {
   if (!leaveHooks.includes(fn)) leaveHooks.push(fn)
 }
+export const quickCheckoutHooks: { getOrderId?: () => number; reset?: () => void } = {}
+
 export function leaveLive() {
   resetColdStartLock()
   leaveHooks.forEach((fn) => { try { fn() } catch (_) {} })

@@ -132,6 +132,16 @@ function togglePickKindItem(entryIdx: number, g: any, it: any) {
   const gk = swapKey(entryIdx, gid)
   const itemQty = Math.max(1, Number(it.qty || 1))
   const pickKinds = Math.max(1, Number(g.pickQty) || 1)
+  const curGm = swapPicked.value[gk] || {}
+  if (!(Number(curGm[sid] || 0) > 0) && it.remainQty != null) {
+    const entry = couponComboInfo.value.comboEntries.find((e) => e.itemIndex === entryIdx)
+    const entryMult = Math.max(1, Number(qty.value) || 1) * Math.max(1, Number((entry && entry.quantity) || 1))
+    const extraFixed = Math.max(0, entryMult - 1) * Number((entry && entry.fixedUsedBySku && entry.fixedUsedBySku[sid]) || 0)
+    if (itemQty * entryMult + extraFixed > Number(it.remainQty)) {
+      showToast(`「${it.productName || '该商品'}」余量不足（可选余量 ${it.remainQty} 份）`, true)
+      return
+    }
+  }
   if (pickKinds === 1) {
     swapPicked.value = { ...swapPicked.value, [gk]: { [sid]: itemQty } }
     return

@@ -352,6 +352,12 @@ export function openCashBill(row, backCtx?) {
     const subCardId = `${row.tid}-拼${row.sub}`;
     if ((state.tables || []).some((x: any) => x && x.id === subCardId)) targetTid = subCardId;
   }
+  // 1.0.14-rc2 L3 P1-1：吧台直点单不在 state.tables 物理桌内，点击「看账单」直达直点单结账页
+  if (live.on && row && row.orderId && !(state.tables || []).some((x: any) => x && x.id === targetTid)) {
+    closeOverlay();
+    L.startQuickCheckout(Number(row.orderId), false);
+    return;
+  }
   openTableDetail(targetTid);
   tmp.returnToPendingCash = {
     tid: targetTid,

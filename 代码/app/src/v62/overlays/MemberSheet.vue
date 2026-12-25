@@ -167,6 +167,7 @@ async function applyPayProductCodes(codes: string[], itemPicks: any[] | undefine
     const ok = await scanVerifyGrouponNow(tid, String(codes[0]), undefined, undefined, true, true, {
       codes: codes.length > 1 ? codes : undefined,
       itemPicks: itemPicks && itemPicks.length ? itemPicks : undefined,
+      orderId: live.on && snapOid > 0 ? snapOid : undefined,
     })
     if (ok) {
       payCouponConfirmOpen.value = false

@@ -1382,7 +1382,7 @@ public class BarMemberCouponService {
             if ("cashier".equals(ch) && Boolean.FALSE.equals(tpl.getAllowCashier())) {
                 throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("该礼券不允许收银台核销");
             }
-            if (Integer.valueOf(1).equals(tpl.getAreaMode()) && tpl.getAreaIdsJson() != null) {
+            if (!order.isQuickOrder() && Integer.valueOf(1).equals(tpl.getAreaMode()) && tpl.getAreaIdsJson() != null) {
                 BarTableDO tbl = order.getTableId() == null ? null : tableMapper.selectById(order.getTableId());
                 List<Long> allowed = cn.hutool.json.JSONUtil.toList(tpl.getAreaIdsJson(), Long.class);
                 if (tbl == null || tbl.getAreaId() == null || !allowed.contains(tbl.getAreaId())) {

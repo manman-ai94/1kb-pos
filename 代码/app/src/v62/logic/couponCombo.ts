@@ -19,6 +19,7 @@ export interface CouponComboEntry {
   productName: string
   quantity: number
   fixedSummary: string
+  fixedUsedBySku: Record<number, number>
   swapGroups: any[]
 }
 
@@ -96,15 +97,18 @@ export function comboDetailOfOrderItem(it: any): string {
   return ''
 }
 
-export function describeComboMenu(m: any): { fixedSummary: string; fullSummary: string; swapGroups: any[] } {
+export function describeComboMenu(m: any): { fixedSummary: string; fullSummary: string; fixedUsedBySku: Record<number, number>; swapGroups: any[] } {
   const groups: any[] = m && Array.isArray(m._comboGroups) ? m._comboGroups : []
   const fixedParts: string[] = []
   const allParts: string[] = []
+  const fixedUsedBySku: Record<number, number> = {}
   const swapGroups: any[] = []
   groups.forEach((g: any) => {
     const gType = Number(g.groupType)
     if (gType === 1) {
       ;(g.items || []).forEach((it: any) => {
+        const sid = Number(it.skuId || 0)
+        if (sid > 0) fixedUsedBySku[sid] = (fixedUsedBySku[sid] || 0) + Math.max(1, Number(it.qty || 1))
         const nm = String(it.productName || '').trim()
         if (!nm) return
         const sk = it.skuName && it.skuName !== '份' ? `(${it.skuName})` : ''
@@ -131,6 +135,7 @@ export function describeComboMenu(m: any): { fixedSummary: string; fullSummary: 
   return {
     fixedSummary: fixedParts.join(' · '),
     fullSummary: allParts.join(' · '),
+    fixedUsedBySku,
     swapGroups,
   }
 }
@@ -170,6 +175,7 @@ export function describeCouponCombo(cp: any, menu: any[]): {
           productName: name || '可选套餐',
           quantity: qty,
           fixedSummary: info.fixedSummary,
+          fixedUsedBySku: info.fixedUsedBySku,
           swapGroups: info.swapGroups,
         })
       }
@@ -289,8 +295,10 @@ export function validateAndBuildItemPicks(
           }
           const q = isPick ? Math.max(1, Number((it && it.qty) || rawQ)) : rawQ
           const needTotal = (usedBySku[sid] || 0) + q * entryMult
-          if (it && it.remainQty != null && needTotal > Number(it.remainQty)) {
-            return { error: `「${it.productName || '该商品'}」今日仅剩 ${it.remainQty} 份，本次共需 ${needTotal} 份`, itemPicks: [] }
+          // 1.0.14-rc2 L3 P2-2：it.remainQty 仅预扣了 1 套固定组占用，多套/多券时补计 (entryMult - 1) 套固定项增量
+          const extraFixed = Math.max(0, entryMult - 1) * Number((entry.fixedUsedBySku && entry.fixedUsedBySku[sid]) || 0)
+          if (it && it.remainQty != null && (needTotal + extraFixed) > Number(it.remainQty)) {
+            return { error: `「${it.productName || '该商品'}」今日余量不足（可选余量 ${it.remainQty} 份，本次多套共需 ${needTotal + extraFixed} 份）`, itemPicks: [] }
           }
           usedBySku[sid] = needTotal
           chosen.push({ skuId: sid, qty: q })

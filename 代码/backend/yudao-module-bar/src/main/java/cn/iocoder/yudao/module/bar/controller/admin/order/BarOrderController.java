@@ -743,22 +743,24 @@ public class BarOrderController {
     private void fillTopupsAndGifts(OrderDetailRespVO vo, BarOrderDO order, Map<Long, String> names) {
         List<TopupLine> topups = new ArrayList<>();
         LocalDateTime to = order.getClearedAt() != null ? order.getClearedAt() : order.getClosedAt();
-        for (cn.iocoder.yudao.module.bar.service.BarMemberHook h
-                : applicationContext.getBeansOfType(cn.iocoder.yudao.module.bar.service.BarMemberHook.class).values()) {
-            for (cn.iocoder.yudao.module.bar.service.BarMemberHook.TableTopup t : h.tableTopups(order.getTableNo(), order.getOpenedAt(), to)) {
-                TopupLine l = new TopupLine();
-                l.setId(t.txnId());
-                l.setTxnId(t.txnId());
-                l.setPrincipal(t.principal());
-                l.setGift(t.gift());
-                l.setPayMethod(t.payMethod());
-                l.setStaffId(t.staffId());
-                l.setStaffName(t.staffId() == null ? "" : userName(t.staffId(), names));
-                l.setCardName(t.cardName() == null ? "" : t.cardName());
-                l.setPhoneTail(t.phoneTail() == null ? "" : t.phoneTail());
-                l.setAt(t.at());
-                l.setUndone(t.undone());
-                topups.add(l);
+        if (!order.isQuickOrder()) {
+            for (cn.iocoder.yudao.module.bar.service.BarMemberHook h
+                    : applicationContext.getBeansOfType(cn.iocoder.yudao.module.bar.service.BarMemberHook.class).values()) {
+                for (cn.iocoder.yudao.module.bar.service.BarMemberHook.TableTopup t : h.tableTopups(order.getTableNo(), order.getOpenedAt(), to)) {
+                    TopupLine l = new TopupLine();
+                    l.setId(t.txnId());
+                    l.setTxnId(t.txnId());
+                    l.setPrincipal(t.principal());
+                    l.setGift(t.gift());
+                    l.setPayMethod(t.payMethod());
+                    l.setStaffId(t.staffId());
+                    l.setStaffName(t.staffId() == null ? "" : userName(t.staffId(), names));
+                    l.setCardName(t.cardName() == null ? "" : t.cardName());
+                    l.setPhoneTail(t.phoneTail() == null ? "" : t.phoneTail());
+                    l.setAt(t.at());
+                    l.setUndone(t.undone());
+                    topups.add(l);
+                }
             }
         }
         vo.setTopups(topups);
