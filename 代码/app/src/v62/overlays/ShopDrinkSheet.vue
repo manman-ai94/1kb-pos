@@ -38,12 +38,13 @@ interface ComboItemDraft {
   skuName: string
   memberPayPolicy: number
   qty: number
+  isDefault?: boolean
 }
 
 interface ComboGroupDraft {
   uid: string
   name: string
-  groupType: 1 | 2
+  groupType: 1 | 2 | 3
   pickQty: number
   items: ComboItemDraft[]
 }
@@ -127,27 +128,37 @@ const storageDays = ref<string>(
     ? (m.value.storageDays != null ? String(m.value.storageDays) : '')
     : (isCombo.value ? '' : '30'),
 )
+// 1.0.14 #3：新增套餐默认单位「套」（编辑保留原有单位）
+const comboUnit = ref<string>(
+  m.value
+    ? String((m.value.skus && m.value.skus[0] && m.value.skus[0].name) || m.value.unitName || '套')
+    : '套',
+)
 
-// 1.0.5 Batch 4B：商品套餐明细（固定商品组 + 换品组）
+// 1.0.5 Batch 4B & 1.0.14 #5：商品套餐明细（1 固定商品组 / 2 换品组 / 3 单选组 N选K种）
 function initComboGroups(): ComboGroupDraft[] {
   const raw = m.value && Array.isArray(m.value.comboGroups) ? m.value.comboGroups : []
-  return raw.map((g: any, gi: number) => ({
-    uid: 'cg-' + (g.id || gi) + '-' + gi,
-    name: String(g.name || (Number(g.groupType) === 2 ? `任选组${gi + 1}` : '固定商品')),
-    groupType: Number(g.groupType) === 2 ? 2 : 1,
-    pickQty: Number(g.groupType) === 2 ? Math.max(1, Number(g.pickQty) || 1) : 0,
-    items: Array.isArray(g.items)
-      ? g.items.map((it: any, ii: number) => ({
-          uid: 'ci-' + (it.id || ii) + '-' + gi + '-' + ii,
-          productId: Number(it.productId),
-          skuId: it.skuId ? Number(it.skuId) : undefined,
-          productName: String(it.productName || `商品#${it.productId}`),
-          skuName: String(it.skuName || '份'),
-          memberPayPolicy: Number(it.memberPayPolicy || 0),
-          qty: Number(g.groupType) === 2 ? Math.max(0, Number(it.qty) || 0) : Math.max(1, Number(it.qty) || 1),
-        }))
-      : [],
-  }))
+  return raw.map((g: any, gi: number) => {
+    const gt: 1 | 2 | 3 = Number(g.groupType) === 3 ? 3 : (Number(g.groupType) === 2 ? 2 : 1)
+    return {
+      uid: 'cg-' + (g.id || gi) + '-' + gi,
+      name: String(g.name || (gt === 3 ? `单选组${gi + 1}` : gt === 2 ? `任选组${gi + 1}` : '固定商品')),
+      groupType: gt,
+      pickQty: gt === 1 ? 0 : Math.max(1, Number(g.pickQty) || 1),
+      items: Array.isArray(g.items)
+        ? g.items.map((it: any, ii: number) => ({
+            uid: 'ci-' + (it.id || ii) + '-' + gi + '-' + ii,
+            productId: Number(it.productId),
+            skuId: it.skuId ? Number(it.skuId) : undefined,
+            productName: String(it.productName || `商品#${it.productId}`),
+            skuName: String(it.skuName || '份'),
+            memberPayPolicy: Number(it.memberPayPolicy || 0),
+            qty: gt === 2 ? Math.max(0, Number(it.qty) || 0) : Math.max(1, Number(it.qty) || 1),
+            isDefault: gt === 3 ? !!it.isDefault : false,
+          }))
+        : [],
+    }
+  })
 }
 const comboGroups = ref<ComboGroupDraft[]>(initComboGroups())
 const pickerGroupIdx = ref<number | null>(null)
@@ -186,9 +197,10 @@ function addFixedItemAction() {
   pickerGroupIdx.value = idx
 }
 
-// 1.0.9 #1：新建换品组弹窗先输入组名称；单品选择器统一用 - 数量 + 步进勾选
+// 1.0.9 #1 & 1.0.14 #5：新建换品组 / 单选组弹窗先输入组名称
 const swapNameOpen = ref<boolean>(false)
 const swapNameDraft = ref<string>('')
+const newGroupType = ref<2 | 3>(2)
 // 1.0.9 #2：分类可筛选下拉框 + 随手新增分类
 const catDropOpen = ref<boolean>(false)
 const catFilterKw = ref<string>('')
@@ -214,8 +226,10 @@ async function confirmQuickCreateCat() {
 }
 
 const SWAP_DEFAULT_NAMES = ['饮料', '小吃', '啤酒']
+const PICK_DEFAULT_NAMES = ['洋酒单选', '精酿单选', '小吃单选']
 
 function addSwapGroupAction() {
+  newGroupType.value = 2
   const existingNames = new Set(comboGroups.value.filter((g) => g.groupType === 2).map((g) => g.name.trim()))
   const swapCnt = comboGroups.value.filter((g) => g.groupType === 2).length + 1
   const preset = SWAP_DEFAULT_NAMES.find((n) => !existingNames.has(n))
@@ -223,14 +237,24 @@ function addSwapGroupAction() {
   swapNameOpen.value = true
 }
 
+function addPickGroupAction() {
+  newGroupType.value = 3
+  const existingNames = new Set(comboGroups.value.filter((g) => g.groupType === 3).map((g) => g.name.trim()))
+  const pickCnt = comboGroups.value.filter((g) => g.groupType === 3).length + 1
+  const preset = PICK_DEFAULT_NAMES.find((n) => !existingNames.has(n))
+  swapNameDraft.value = preset || `单选组 ${pickCnt}`
+  swapNameOpen.value = true
+}
+
 function confirmNewSwapGroup() {
   const nm = swapNameDraft.value.trim()
-  if (!nm) return showToast('请输入换品组名称', true)
-  const swapCnt = comboGroups.value.filter((g) => g.groupType === 2).length + 1
+  const gt = newGroupType.value
+  if (!nm) return showToast(gt === 3 ? '请输入单选组名称' : '请输入换品组名称', true)
+  const cnt = comboGroups.value.filter((g) => g.groupType === gt).length + 1
   comboGroups.value.push({
-    uid: 'cg-swap-' + Date.now() + '-' + swapCnt,
+    uid: (gt === 3 ? 'cg-pick-' : 'cg-swap-') + Date.now() + '-' + cnt,
     name: nm,
-    groupType: 2,
+    groupType: gt,
     pickQty: 1,
     items: [],
   })
@@ -238,6 +262,68 @@ function confirmNewSwapGroup() {
   pickerSearch.value = ''
   pickerCatId.value = 0
   pickerGroupIdx.value = comboGroups.value.length - 1
+}
+
+function syncPickDefaults(g: ComboGroupDraft) {
+  if (g.groupType !== 3) return
+  if (!g.items.length) {
+    g.pickQty = 1
+    return
+  }
+  g.pickQty = Math.max(1, Math.min(g.items.length, Math.floor(Number(g.pickQty) || 1)))
+  const defs = g.items.filter((it) => !!it.isDefault)
+  if (defs.length > g.pickQty) {
+    let keep = g.pickQty
+    g.items.forEach((it) => {
+      if (it.isDefault) {
+        if (keep > 0) keep--
+        else it.isDefault = false
+      }
+    })
+  } else if (defs.length < g.pickQty) {
+    let need = g.pickQty - defs.length
+    for (const it of g.items) {
+      if (need <= 0) break
+      if (!it.isDefault) {
+        it.isDefault = true
+        need--
+      }
+    }
+  }
+}
+
+function stepPickKinds(g: ComboGroupDraft, d: number) {
+  if (g.groupType !== 3) return
+  const maxK = Math.max(1, g.items.length)
+  const next = Math.max(1, Math.min(maxK, (Number(g.pickQty) || 1) + d))
+  if (next === g.pickQty) return
+  g.pickQty = next
+  syncPickDefaults(g)
+}
+
+function togglePickItemDefault(g: ComboGroupDraft, itemIdx: number) {
+  if (g.groupType !== 3) return
+  const it = g.items[itemIdx]
+  if (!it) return
+  const k = Math.max(1, Math.min(g.items.length, Number(g.pickQty) || 1))
+  if (k === 1) {
+    g.items.forEach((x, idx) => { x.isDefault = idx === itemIdx })
+    return
+  }
+  if (it.isDefault) {
+    it.isDefault = false
+  } else {
+    const curCnt = g.items.filter((x) => !!x.isDefault).length
+    if (curCnt >= k) {
+      showToast(`已勾满 ${k} 种默认商品，请先取消一项再选`, true)
+      return
+    }
+    it.isDefault = true
+  }
+}
+
+function pickDefaultCount(g: ComboGroupDraft): number {
+  return g.items.filter((x) => !!x.isDefault).length
 }
 
 function toggleSwapPickerItem(p: any, sku?: any) {
@@ -250,13 +336,29 @@ function toggleSwapPickerItem(p: any, sku?: any) {
   const existIdx = g.items.findIndex((it) => it.productId === Number(p.id) && Number(it.skuId || 0) === Number(skuId || 0))
   if (existIdx >= 0) {
     g.items.splice(existIdx, 1)
-    if (g.items.length > 0 && g.items.every((it) => it.qty <= 0)) {
+    if (g.groupType === 3) {
+      syncPickDefaults(g)
+    } else if (g.items.length > 0 && g.items.every((it) => it.qty <= 0)) {
       g.items[0].qty = 1
       g.pickQty = 1
     }
     return
   }
   const isFirst = g.items.length === 0
+  if (g.groupType === 3) {
+    const curDefs = g.items.filter((it) => !!it.isDefault).length
+    g.items.push({
+      uid: 'ci-new-' + Date.now() + '-' + g.items.length,
+      productId: Number(p.id),
+      skuId,
+      productName: String(p.name || ''),
+      skuName,
+      memberPayPolicy: Number(p.memberPayPolicy || 0),
+      qty: 1,
+      isDefault: curDefs < Math.max(1, Number(g.pickQty) || 1),
+    })
+    return
+  }
   g.items.push({
     uid: 'ci-new-' + Date.now() + '-' + g.items.length,
     productId: Number(p.id),
@@ -265,6 +367,7 @@ function toggleSwapPickerItem(p: any, sku?: any) {
     skuName,
     memberPayPolicy: Number(p.memberPayPolicy || 0),
     qty: isFirst ? 1 : 0,
+    isDefault: false,
   })
   if (isFirst) {
     g.pickQty = 1
@@ -280,6 +383,8 @@ function closeComboPicker() {
       g.items[0].qty = 1
       g.pickQty = 1
     }
+  } else if (g && g.groupType === 3 && g.items.length > 0) {
+    syncPickDefaults(g)
   }
   pickerGroupIdx.value = null
 }
@@ -390,6 +495,8 @@ function removeComboItem(g: ComboGroupDraft, itemIdx: number) {
   g.items.splice(itemIdx, 1)
   if (g.groupType === 2 && g.items.length > 0 && g.items.every((x) => x.qty === 0)) {
     g.items[0].qty = g.pickQty
+  } else if (g.groupType === 3) {
+    syncPickDefaults(g)
   }
 }
 
@@ -649,7 +756,7 @@ async function save() {
   if (live.busy || uploadingPhoto.value) return
   let sendComboGroups: any[] | undefined = undefined
   if (isCombo.value) {
-    if (!comboGroups.value.length) return showToast('请先添加至少 1 个固定商品或换品组', true)
+    if (!comboGroups.value.length) return showToast('请先添加至少 1 个固定商品、换品组或单选组', true)
     sendComboGroups = []
     for (let i = 0; i < comboGroups.value.length; i++) {
       const g = comboGroups.value[i]
@@ -662,16 +769,26 @@ async function save() {
           return showToast(`换品组「${gName}」请至少设置 1 份默认商品数量`, true)
         }
         g.pickQty = sum
+      } else if (g.groupType === 3) {
+        const k = Math.floor(Number(g.pickQty) || 0)
+        if (k < 1 || k > g.items.length) {
+          return showToast(`单选组「${gName}」任选种数须在 1 到 ${g.items.length} 之间`, true)
+        }
+        const defCnt = pickDefaultCount(g)
+        if (defCnt !== k) {
+          return showToast(`单选组「${gName}」需勾选恰好 ${k} 种默认商品（当前已勾 ${defCnt} 种）`, true)
+        }
       }
       sendComboGroups.push({
         name: gName,
         groupType: g.groupType,
-        pickQty: g.groupType === 2 ? g.pickQty : 0,
+        pickQty: g.groupType === 1 ? 0 : g.pickQty,
         sort: i,
         items: g.items.map((it, ii) => ({
           productId: it.productId,
           skuId: it.skuId,
           qty: g.groupType === 2 ? Math.max(0, Math.floor(Number(it.qty) || 0)) : Math.max(1, Math.floor(Number(it.qty) || 1)),
+          isDefault: g.groupType === 3 ? !!it.isDefault : false,
           sort: ii,
         })),
       })
@@ -706,18 +823,20 @@ async function save() {
   }
   const keptUrls = photos.value.filter((p) => !!p.url).map((p) => p.url as string)
   const newPhotoIds = photos.value.filter((p) => !!p.photoId).map((p) => p.photoId as number)
+  const resolvedComboUnit = (comboUnit.value || '').trim() || '套'
   const ok = await shopSaveDrink({
     id: props.drinkId || undefined,
     productType: isCombo.value ? 1 : 0,
     name: name.value,
     catId: catId.value,
+    unitName: isCombo.value ? resolvedComboUnit : undefined,
     minQty: isCombo.value ? '' : minQty.value,
     picUrls: keptUrls,
     photoIds: newPhotoIds,
     skus: isCombo.value
       ? [{
           id: skus.value[0] ? skus.value[0].id : undefined,
-          name: '份',
+          name: resolvedComboUnit,
           price: skus.value[0] ? skus.value[0].price : '',
           memberPrice: skus.value[0] ? skus.value[0].memberPrice : '',
           barcode: skus.value[0] ? skus.value[0].barcode : '',
@@ -867,14 +986,14 @@ async function save() {
             </view>
           </view>
 
-          <!-- 3A. 套餐售价（商品套餐模式） -->
+          <!-- 3A. 套餐售价与单位（1.0.14 #3：单位与售价、会员价同一行，默认「套」） -->
           <view v-if="isCombo && skus.length" class="sds-block">
-            <view class="sds-lbl">套餐售价与会员价 <text class="sds-req">*</text></view>
+            <view class="sds-lbl">套餐售价 · 会员价 · 单位 <text class="sds-req">*</text></view>
             <view class="flex items-center gap-2">
               <input
                 type="digit"
                 :value="skus[0].price"
-                placeholder="套餐售价(元)"
+                placeholder="售价(元)"
                 placeholder-style="color:#6A6E80"
                 class="sds-inp font-mono-num flex-1"
                 data-qa="shop-drink-price"
@@ -883,32 +1002,44 @@ async function save() {
               <input
                 type="digit"
                 :value="skus[0].memberPrice"
-                placeholder="会员价(不填同售价)"
+                placeholder="会员价(选填)"
                 placeholder-style="color:#6A6E80"
                 class="sds-inp font-mono-num flex-1"
                 data-qa="shop-drink-sku-mprice-0"
                 @input="skus[0].memberPrice = val($event)"
               />
+              <input
+                type="text"
+                :value="comboUnit"
+                :maxlength="8"
+                placeholder="套"
+                placeholder-style="color:#6A6E80"
+                class="sds-inp text-center shrink-0"
+                style="width:62px;"
+                data-qa="shop-combo-unit"
+                @input="comboUnit = val($event)"
+              />
             </view>
           </view>
 
-          <!-- 3B. 套餐明细构造器（固定商品 + 换品组） -->
+          <!-- 3B. 套餐明细构造器（固定商品 + 换品组 + 单选组） -->
           <view v-if="isCombo" class="sds-block" data-qa="shop-combo-builder">
             <view class="flex items-center justify-between gap-2">
               <view class="sds-lbl">套餐明细 <text class="sds-req">*</text></view>
-              <view class="flex items-center gap-1.5">
+              <view class="flex items-center gap-1.5 flex-wrap">
                 <view class="sds-mini-tag sds-mini-tag-on" data-qa="shop-combo-add-fixed" @click="addFixedItemAction()">+ 固定商品</view>
                 <view class="sds-add-sku" data-qa="shop-combo-add-swap" @click="addSwapGroupAction()">+ 换品组</view>
+                <view class="sds-add-sku" data-qa="shop-combo-add-pick" @click="addPickGroupAction()">+ 单选组</view>
               </view>
             </view>
             <view v-if="!comboGroups.length" class="sds-combo-empty">
-              点上方「+ 固定商品」或「+ 换品组」配置套餐内的单品（不支持套餐嵌套）
+              点上方「+ 固定商品」「+ 换品组」或「+ 单选组」配置套餐内单品（不支持套餐嵌套）
             </view>
             <view v-else class="space-y-2.5">
               <view v-for="(g, gi) in comboGroups" :key="g.uid" class="sds-sku-card space-y-2" :data-qa="'shop-combo-group-' + gi">
                 <view class="flex items-center justify-between gap-2">
                   <view class="flex items-center gap-1.5 flex-1 min-w-0">
-                    <text class="sds-mini-tag" :class="g.groupType === 2 ? 'sds-mini-tag-red' : 'sds-mini-tag-on'">{{ g.groupType === 2 ? '换品组' : '固定' }}</text>
+                    <text class="sds-mini-tag" :class="g.groupType === 1 ? 'sds-mini-tag-on' : 'sds-mini-tag-red'">{{ g.groupType === 3 ? '单选组' : g.groupType === 2 ? '换品组' : '固定' }}</text>
                     <input
                       type="text"
                       :value="g.name"
@@ -930,15 +1061,31 @@ async function save() {
                   <text class="text-[11px] text-[#8E95A8]">任选份数（随下方合计自动）</text>
                   <text class="text-[11px] font-mono-num text-[#CFD6E6]">共 {{ swapDefaultSum(g) }} 份</text>
                 </view>
+                <!-- 1.0.14 #5：单选组（N选K种），每种商品自行设定出品数量 -->
+                <view v-else-if="g.groupType === 3" class="flex items-center justify-between gap-2 px-1">
+                  <text class="text-[11px] text-[#8E95A8]">任选种数（已设默认 {{ pickDefaultCount(g) }}/{{ g.pickQty }} 种）</text>
+                  <view class="flex items-center gap-1.5 shrink-0">
+                    <view class="sds-step-btn" @click="stepPickKinds(g, -1)">−</view>
+                    <text class="font-mono-num text-xs text-white text-center" style="min-width:28px;">{{ g.pickQty }} 种</text>
+                    <view class="sds-step-btn" @click="stepPickKinds(g, 1)">+</view>
+                  </view>
+                </view>
 
                 <view v-if="!g.items.length" class="text-[11px] text-[#6A6E80] px-1">暂未添加商品，点右上角「+ 选品」</view>
                 <view v-else class="space-y-1.5">
                   <view v-for="(it, ii) in g.items" :key="it.uid" class="sds-combo-item">
+                    <view
+                      v-if="g.groupType === 3"
+                      class="as-btn px-2 py-0.5 rounded-full text-[10px] shrink-0"
+                      :class="it.isDefault ? 'btn-silver font-semibold' : 'btn-dark text-[#8E95A8]'"
+                      @click="togglePickItemDefault(g, ii)"
+                    >{{ it.isDefault ? '默认' : '备选' }}</view>
                     <view class="min-w-0 flex-1">
                       <view class="text-xs text-[#F4F6FA] truncate">
                         {{ it.productName }}<text v-if="it.skuName && it.skuName !== '份'" class="text-[#8E95A8]"> · {{ it.skuName }}</text>
                       </view>
                       <view v-if="g.groupType === 2" class="text-[9.5px] text-[#7D8498]">{{ it.qty > 0 ? '默认选 ' + it.qty + ' 份' : '备选（默认 0）' }}</view>
+                      <view v-else-if="g.groupType === 3" class="text-[9.5px] text-[#7D8498]">选中后出品 {{ it.qty }} 份</view>
                     </view>
                     <view class="flex items-center gap-1.5 shrink-0">
                       <view class="sds-step-btn" @click="stepComboItemQty(g, ii, -1)">−</view>
@@ -1292,16 +1439,16 @@ async function save() {
       </view>
     </view>
 
-    <!-- 1.0.9 #1：新建换品组时先输入组名称弹窗 -->
+    <!-- 1.0.9 #1 & 1.0.14 #5：新建换品组 / 单选组时先输入组名称弹窗 -->
     <view v-if="swapNameOpen" class="absolute inset-0 flex items-center justify-center px-5" style="z-index:85;">
       <view class="absolute inset-0 bg-black/75" @touchmove.stop.prevent @click="swapNameOpen = false"></view>
       <view class="relative w-full rounded-2xl bg-[#101016] border border-white/[0.12] p-4 space-y-3" data-qa="shop-swap-name-modal">
-        <view class="text-sm font-semibold text-[#F4F6FA]">新建换品组</view>
+        <view class="text-sm font-semibold text-[#F4F6FA]">{{ newGroupType === 3 ? '新建单选组（按种选品）' : '新建换品组（按份混搭）' }}</view>
         <input
           type="text"
           :value="swapNameDraft"
           :maxlength="24"
-          placeholder="输入换品组名称（如：洋酒任选 / 软饮任选）"
+          :placeholder="newGroupType === 3 ? '输入单选组名称（如：洋酒单选 / 精酿单选）' : '输入换品组名称（如：洋酒任选 / 软饮任选）'"
           placeholder-style="color:#6A6E80"
           class="sds-inp w-full"
           data-qa="shop-swap-name-input"
@@ -1324,7 +1471,7 @@ async function save() {
               选择单品 · {{ currentPickerGroup ? currentPickerGroup.name : '' }}
             </view>
             <view class="text-[10px] text-[#7D8498] mt-0.5">
-              {{ currentPickerGroup && currentPickerGroup.groupType === 2 ? '点「加入」选换品，首个默认 1 份其余为 0，选好点完成' : '使用 − 数量 + 勾选固定商品，选好点右上角完成' }}
+              {{ currentPickerGroup && currentPickerGroup.groupType === 3 ? '点「加入」选入单选组，回退后可单独设置各商品出品数量与任选种数' : currentPickerGroup && currentPickerGroup.groupType === 2 ? '点「加入」选换品，首个默认 1 份其余为 0，选好点完成' : '使用 − 数量 + 勾选固定商品，选好点右上角完成' }}
             </view>
           </view>
           <view class="as-btn sds-mini-tag sds-mini-tag-on shrink-0" @click="closeComboPicker()">完成</view>
@@ -1373,7 +1520,7 @@ async function save() {
                   </view>
                   <template v-if="!p.skus || p.skus.length <= 1">
                     <view
-                      v-if="currentPickerGroup && currentPickerGroup.groupType === 2"
+                      v-if="currentPickerGroup && (currentPickerGroup.groupType === 2 || currentPickerGroup.groupType === 3)"
                       class="as-btn px-3 py-1 rounded-full text-[11px] shrink-0"
                       :class="pickerItemInGroup(p, null) ? 'btn-silver font-semibold' : 'btn-dark text-[#CFD6E6]'"
                       @click="toggleSwapPickerItem(p, null)"
@@ -1394,7 +1541,7 @@ async function save() {
                   >
                     <text class="text-[11px] text-[#CFD6E6] truncate">{{ sk.name }} · ¥{{ sk.price }}{{ sk.soldOut ? '·沽清' : '' }}</text>
                     <view
-                      v-if="currentPickerGroup && currentPickerGroup.groupType === 2"
+                      v-if="currentPickerGroup && (currentPickerGroup.groupType === 2 || currentPickerGroup.groupType === 3)"
                       class="as-btn px-2.5 py-0.5 rounded-full text-[10.5px] shrink-0"
                       :class="pickerItemInGroup(p, sk) ? 'btn-silver font-semibold' : 'btn-dark text-[#CFD6E6]'"
                       @click="toggleSwapPickerItem(p, sk)"

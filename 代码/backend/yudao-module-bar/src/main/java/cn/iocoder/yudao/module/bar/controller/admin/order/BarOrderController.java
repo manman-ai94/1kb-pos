@@ -325,6 +325,25 @@ public class BarOrderController {
                 Boolean.TRUE.equals(reqVO.getPrepay())));
     }
 
+    @PostMapping("/quick-place")
+    @Operation(summary = "1.0.14 仅点单模式（吧台直点）：原子建不占物理桌的直点单并落先付批次，直接返回单号进结账")
+    public CommonResult<QuickPlaceRespVO> quickPlace(@Valid @RequestBody QuickPlaceReqVO reqVO) {
+        List<BarOrderService.PlaceItem> items = BeanUtils.toBean(reqVO.getItems(), BarOrderService.PlaceItem.class);
+        BarOrderService.QuickPlaceResult r = orderService.quickPlace(items, reqVO.getRemark(), requestId(reqVO.getRequestId()));
+        QuickPlaceRespVO vo = new QuickPlaceRespVO();
+        vo.setOrderId(r.orderId());
+        vo.setBatchId(r.batchId());
+        vo.setTableNo(r.tableNo());
+        return success(vo);
+    }
+
+    @PostMapping("/quick-cancel")
+    @Operation(summary = "1.0.14 仅点单模式「返回改单」：撤销未收款直点单并释放估清库存")
+    public CommonResult<Boolean> quickCancel(@Valid @RequestBody IdReqVO reqVO) {
+        orderService.cancelQuickOrder(reqVO.getId());
+        return success(true);
+    }
+
     @PostMapping("/cancel-prepay-batch")
     @Operation(summary = "0.9.6 #4 手动取消先付后出票「未结订单」批次（已有收款/在途待付/待审自动拦截；纯未付自动同步撤回现金呼叫）")
     public CommonResult<Boolean> cancelPrepayBatch(@Valid @RequestBody CancelPrepayBatchReqVO reqVO) {
@@ -610,6 +629,8 @@ public class BarOrderController {
                 blockWhy = "没收定金单不可复台";
             } else if (ord == null || ord.getTableId() == null) {
                 blockWhy = "订单未关联桌台";
+            } else if (ord.isQuickOrder()) {
+                blockWhy = "吧台直点单不可复台";
             } else if (ord.getOpenKey() != null) {
                 blockWhy = "仍在桌上未清台";
             } else if (after > 0) {
@@ -1156,6 +1177,25 @@ public class BarOrderController {
         private Boolean backfill;
         /** 0.9.6 #4 先付后出票未结批次（点单页点「结账付款」时传 true） */
         private Boolean prepay;
+    }
+
+    @Data
+    public static class QuickPlaceReqVO {
+        @NotEmpty(message = "至少点一样")
+        @Size(max = 50, message = "一次最多点 50 样")
+        @Valid
+        private List<PlaceItemVO> items;
+        @Size(max = 200, message = "备注最多 200 个字")
+        private String remark;
+        @Size(max = 36, message = "操作编号最多 36 位")
+        private String requestId;
+    }
+
+    @Data
+    public static class QuickPlaceRespVO {
+        private Long orderId;
+        private Long batchId;
+        private String tableNo;
     }
 
     @Data

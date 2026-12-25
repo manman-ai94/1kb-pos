@@ -273,6 +273,22 @@ export async function refreshTables(): Promise<void> {
   const areaName: Record<number, string> = {}
   areas.forEach((a) => { areaName[a.id] = a.name })
   const onTable = orders.filter((o) => o.onTable)
+  // 1.0.14 仅点单模式（吧台直点）：收集不占物理桌的进行中直点单，供「今日订单 → 待收款」展示并点进结账
+  ;(state as any).quickOpenOrders = orders
+    .filter((o) => !o.onTable && Number(o.status) === 0 && Number((o as any).tableId || 0) === 0)
+    .map((o: any) => ({
+      id: o.id,
+      tableNo: o.tableNo || ('直点#' + String(o.id % 1000).padStart(3, '0')),
+      openedAtMs: o.openedAt || 0,
+      openedTime: o.openedAt ? hhmm(o.openedAt) : '',
+      staff: o.openedByName || '',
+      marketing: o.staffName || '',
+      total: yuan(o.amount || 0),
+      payable: yuan(o.payable != null ? o.payable : (o.amount || 0)),
+      paid: yuan(Math.max(0, o.paid || 0)),
+      unpaid: yuan(Math.max(0, o.unpaid != null ? o.unpaid : ((o.payable != null ? o.payable : (o.amount || 0)) - Math.max(0, o.paid || 0)))),
+      itemCount: Number(o.itemCount || 0),
+    }))
   let details: any[]
   if (allDetails) {
     const byId: Record<number, any> = {}
@@ -728,11 +744,11 @@ export async function scanVerifyGrouponNow(
   targetItemId?: number,
   fromCheckout = false,
   keepOverlay = false,
-  opts?: { codes?: string[]; itemPicks?: any[]; picks?: any[] },
+  opts?: { codes?: string[]; itemPicks?: any[]; picks?: any[]; orderId?: number },
 ) {
   if (live.busy) return false
-  const o = ord(tid)
-  if (!o) return false
+  const o = (opts && opts.orderId) ? { id: Number(opts.orderId) } : ord(tid)
+  if (!o || !o.id) return false
   live.busy = true
   try {
     const sig = JSON.stringify([
@@ -1037,7 +1053,7 @@ export async function reorderOneMore(itemUid: string) {
       if (Array.isArray(snap)) {
         const parsed: { groupId: number; items: { skuId: number; qty: number }[] }[] = []
         snap.forEach((g: any) => {
-          if (g && Number(g.groupType) === 2 && Number(g.groupId) > 0 && Array.isArray(g.items)) {
+          if (g && (Number(g.groupType) === 2 || Number(g.groupType) === 3) && Number(g.groupId) > 0 && Array.isArray(g.items)) {
             const gIts = g.items
               .filter((x: any) => Number(x.skuId) > 0 && Number(x.qty) > 0)
               .map((x: any) => ({ skuId: Number(x.skuId), qty: Number(x.qty) }))

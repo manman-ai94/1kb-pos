@@ -101,6 +101,22 @@ public class BarPayController {
         vo.setCanReopen(orderService.getReopenableIds(List.of(order)).contains(orderId));
         vo.setPromoId(order.getPromoId());
         vo.setPromoName(order.getPromoName());
+        BarOrderDO.PromoRule pRule = order.getPromoRule();
+        vo.setPromoType(pRule == null ? null : pRule.getType());
+        vo.setPromoRate(pRule == null ? null : pRule.getRate());
+        vo.setPromoRuleText(cn.iocoder.yudao.module.bar.service.BarPromoService.ruleTextOf(pRule));
+        vo.setPromoAuto(cn.iocoder.yudao.module.bar.service.BarPromoService.isAutoApplied(order));
+        vo.setAutoPromoRevoked(Boolean.TRUE.equals(order.getAutoPromoRevoked()));
+        boolean hasPendingScan = payService.getPaymentList(orderId).stream()
+                .anyMatch(p -> Integer.valueOf(cn.iocoder.yudao.module.bar.dal.dataobject.BarPaymentDO.STATUS_PENDING).equals(p.getStatus()));
+        boolean openStatus = Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(order.getStatus());
+        int normPaidFen = Math.max(0, quote.getPaid() - quote.getGrouponPaid());
+        boolean discountUnlocked = openStatus && !hasPendingScan && (BarSettleService.inReopen(order) || normPaidFen <= 0);
+        vo.setCanTouchPromo(discountUnlocked && (order.getPromoId() == null || payService.canTouchPromo(order)));
+        vo.setPromoLockedReason(!openStatus ? "订单已结清"
+                : hasPendingScan ? "有挂起待付扫码，请先确认或取消"
+                : (!BarSettleService.inReopen(order) && normPaidFen > 0) ? "已收部分款项，暂不可改活动折扣"
+                : (order.getPromoId() != null && !payService.canTouchPromo(order)) ? "暂无权限撤销当前活动" : null);
         vo.setMemberPriceCardId(order.getMemberPriceCardId());
         vo.setMemberPriceOff(order.getMemberPriceOff() == null ? 0 : order.getMemberPriceOff());
         vo.setVoucherOff(quote.getVoucherOff());
@@ -708,6 +724,14 @@ public class BarPayController {
         private String promoName;
         /** 预设优惠（打折、满减）让掉多少（整改 D）。用着手动折扣时是 0 */
         private Integer promoOff;
+        /** 1.0.14 结账页活动折扣展示与操作态 */
+        private Integer promoType;
+        private Integer promoRate;
+        private String promoRuleText;
+        private Boolean promoAuto;
+        private Boolean autoPromoRevoked;
+        private Boolean canTouchPromo;
+        private String promoLockedReason;
         /** 1.0.5 Batch 4A（3A）：结账启用会员价绑定的会员卡 ID、已省会员价（分）、未启用时若绑卡可省金额（分） */
         private Long memberPriceCardId;
         private Integer memberPriceOff;

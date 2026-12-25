@@ -667,6 +667,10 @@ public class BarPayService {
         if (order.getPromoBy() != null && order.getPromoBy().equals(meId)) {
             return true;
         }
+        // 1.0.14：系统自动参与挂载的折扣，允许有收银权员工直接撤销/更换（恢复原价无跑冒滴漏风险；切到新活动仍由 apply 校验目标活动岗位权限）
+        if (BarPromoService.isAutoApplied(order) && me.isCanCash() && !me.isReadOnly()) {
+            return true;
+        }
         BarOrderDO.PromoRule rule = order.getPromoRule();
         // 没存样子的老单（045、047 补过以后不会再有）照 B 的"名单空着只有店主能用"：只有店主和点"用"的那个人能动，
         // 不再当成"全部岗位"（那样反结账的老单谁都能取消、换掉）
@@ -2427,6 +2431,10 @@ public class BarPayService {
         if (leave) {
             update.set(BarOrderDO::getOpenKey, null)
                     .set(BarOrderDO::getClearedAt, now)
+                    .set(BarOrderDO::getClearedBy, SecurityFrameworkUtils.getLoginUserId());
+        } else if (order.isQuickOrder()) {
+            // 1.0.14 仅点单（吧台直点）：不占物理桌，结清即标记 clearedAt/clearedBy，不进入待清台
+            update.set(BarOrderDO::getClearedAt, now)
                     .set(BarOrderDO::getClearedBy, SecurityFrameworkUtils.getLoginUserId());
         }
         orderMapper.update(null, update);

@@ -6,6 +6,7 @@ defineOptions({ options: { virtualHost: true } })
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { state, ui, switchTab } from './core'
 import { live } from './live'
+import { devicePrefs } from '@/utils/devicePrefs'
 import BottomNav from './BottomNav.vue'
 import OverlayHost from './OverlayHost.vue'
 import TablesView from './views/TablesView.vue'
@@ -42,18 +43,20 @@ const s = state as any
 // #ifdef H5
 const origFrame = typeof window !== 'undefined' && window.name === 'boss-orig'
 // #endif
-const tabs = computed(() =>
-  s.role === 'boss'
-    ? [{ id: 'dashboard', label: '看板' }, { id: 'tables', label: '桌台' }, { id: 'workbench', label: '工作台' }, { id: 'more', label: '我的' }]
-    : [{ id: 'tables', label: '桌台' }, { id: 'workbench', label: '工作台' }, { id: 'more', label: '我的' }]
-)
+const isQuickOrderMode = computed(() => devicePrefs.tableOrderMode === 'order_only')
+const tabs = computed(() => {
+  const tblLabel = isQuickOrderMode.value ? '点单' : '桌台'
+  return s.role === 'boss'
+    ? [{ id: 'dashboard', label: '看板' }, { id: 'tables', label: tblLabel }, { id: 'workbench', label: '工作台' }, { id: 'more', label: '我的' }]
+    : [{ id: 'tables', label: tblLabel }, { id: 'workbench', label: '工作台' }, { id: 'more', label: '我的' }]
+})
 // 照 renderApp()：客人端、点单、结账、存酒柜、提成、二级订单页这几屏不出底部导航
 const screen = computed(() => {
   if (s.role === 'guest') return 'guest'
-  if (['ordering', 'checkout', 'orders', 'lockers', 'commissions', 'reservations', 'approvals', 'shop_staff', 'shop_menu', 'shop_recipe', 'shop_soldout', 'shop_tables', 'shop_rules', 'shop_members', 'shop_promos'].includes(s.subScreen)) return s.subScreen
+  if (['ordering', 'checkout', 'orders', 'lockers', 'commissions', 'reservations', 'approvals', 'shop_staff', 'shop_menu', 'shop_recipe', 'shop_soldout', 'shop_time_window', 'shop_tables', 'shop_rules', 'shop_members', 'shop_promos'].includes(s.subScreen)) return s.subScreen
   if (s.tab === 'dashboard' && s.role === 'boss') return 'dashboard'
-  if (s.tab === 'dashboard') return 'tables'
-  if (s.tab === 'tables') return 'tables'
+  if (s.tab === 'dashboard') return isQuickOrderMode.value ? 'quick_ordering' : 'tables'
+  if (s.tab === 'tables') return isQuickOrderMode.value ? 'quick_ordering' : 'tables'
   if (s.tab === 'workbench') return 'workbench'
   if (s.tab === 'orders') return 'orders'
   return 'more'
@@ -131,7 +134,7 @@ const shellStyle = computed(() =>
   frameVars +
   `position: relative; height: ${shellH.value}; overflow: hidden; background: linear-gradient(180deg, #0d090c 0%, #07070a 22%, #060609 100%)`
 )
-const hasNav = computed(() => ['dashboard', 'tables', 'workbench', 'more'].includes(screen.value))
+const hasNav = computed(() => ['dashboard', 'tables', 'quick_ordering', 'workbench', 'more'].includes(screen.value))
 </script>
 
 <template>
@@ -166,7 +169,7 @@ const hasNav = computed(() => ['dashboard', 'tables', 'workbench', 'more'].inclu
 
     <view class="relative z-10 flex-1 flex flex-col overflow-hidden">
       <GuestView v-if="screen === 'guest'" />
-      <OrderingView v-else-if="screen === 'ordering'" />
+      <OrderingView v-else-if="screen === 'ordering' || screen === 'quick_ordering'" :quick-mode="screen === 'quick_ordering'" />
       <CheckoutView v-else-if="screen === 'checkout'" />
       <LockersView v-else-if="screen === 'lockers'" />
       <CommissionsView v-else-if="screen === 'commissions'" />

@@ -142,6 +142,12 @@ export const soldOut = (id: number, on: boolean) => request<boolean>('POST', '/b
  */
 export const placeOrder = (orderId: number, items: PlaceItem[], remark?: string, requestId?: string, backfill?: boolean, prepay?: boolean) =>
   request<number>('POST', '/bar/order/place', { orderId, items, remark, requestId: requestId || undefined, backfill: backfill || undefined, prepay: prepay || undefined })
+/** 1.0.14 仅点单模式（吧台直点）：原子建不占物理桌的直点单并落先付批次 */
+export const quickPlaceOrder = (items: PlaceItem[], remark?: string, requestId?: string) =>
+  request<{ orderId: number; batchId: number; tableNo: string }>('POST', '/bar/order/quick-place', { items, remark, requestId: requestId || undefined })
+/** 1.0.14 仅点单模式「返回改单」：撤销未收款直点单 */
+export const cancelQuickOrder = (id: number) =>
+  request<boolean>('POST', '/bar/order/quick-cancel', { id })
 /** 0.9.6 #4 手动取消先付后出票「未结订单」批次 */
 export const cancelPrepayBatch = (batchId: number) =>
   request<boolean>('POST', '/bar/order/cancel-prepay-batch', { batchId })

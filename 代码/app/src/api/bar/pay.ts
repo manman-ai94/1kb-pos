@@ -126,6 +126,14 @@ export interface PayInfo {
   promoName?: string | null
   /** 预设优惠（打折、满减）让了多少。没用，或者用着但这张单上没有能让的酒，是 0 */
   promoOff: number
+  /** 1.0.14 活动折扣类型/折扣率/规则文案/自动挂载标记/已撤销标记/操作权与锁原因 */
+  promoType?: number | null
+  promoRate?: number | null
+  promoRuleText?: string | null
+  promoAuto?: boolean | null
+  autoPromoRevoked?: boolean | null
+  canTouchPromo?: boolean | null
+  promoLockedReason?: string | null
   /**
    * 谁给的：预设优惠是谁点的"用"、手动打折是谁打的、减免是谁减的、抹零是谁抹的。没有是空；是自己也给，页面决定写不写。
    * 别人给的手动折扣，只有他本人、店主、"最多优惠到几折"不高于他的人能改、撤、替换（不然报"店长给的折扣"）；

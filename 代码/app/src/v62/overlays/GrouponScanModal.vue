@@ -8,7 +8,7 @@ defineOptions({ options: { virtualHost: true } })
 import { computed, onMounted, ref } from 'vue'
 import { state as coreState, tmp, fmt, showToast, closeOverlay, activeSubBill } from '../core'
 import { renderTableDetailSheet, scanVerifyGrouponNow } from '../logic/tables'
-import { live, whoNow, memberCouponsByPhone, loadPay, redeemVoucherNow, redeemVoucherBatchNow, refreshTables } from '../live'
+import { live, whoNow, memberCouponsByPhone, loadPay, redeemVoucherNow, redeemVoucherBatchNow, refreshTables, isQuickCheckout, checkoutOrderId, quickCheckoutSubBill, quickCheckoutUnpaidYuan, quickCheckoutSettled, finishQuickCheckout } from '../live'
 import * as Api from '@/api/bar'
 import { yuan } from '../live/shared'
 import {
@@ -26,6 +26,7 @@ const props = defineProps<{
   targetItem?: any
   preselectedItem?: any
   pendingGrouponItems?: any[]
+  orderId?: number
 }>()
 const state = coreState as any
 
@@ -71,8 +72,9 @@ const pendingGrouponGid = ref<any>(undefined)
 const lastQueriedPhone = ref<string>('')
 let couponSeq = 0
 const currentTableObj = computed<any>(() => (state.tables || []).find((x: any) => x.id === props.tid) || null)
-const currentSubBill = computed<any>(() => activeSubBill(currentTableObj.value))
+const currentSubBill = computed<any>(() => (props.fromCheckout && isQuickCheckout() ? quickCheckoutSubBill() : activeSubBill(currentTableObj.value)))
 const tableUnpaidYuan = computed<number>(() => {
+  if (props.fromCheckout && isQuickCheckout()) return quickCheckoutUnpaidYuan()
   const sb = currentSubBill.value
   if (!sb) return 0
   if (sb.unpaid != null) return Math.max(0, Number(sb.unpaid) || 0)
@@ -82,7 +84,11 @@ const tableUnpaidYuan = computed<number>(() => {
     return s + Math.max(0, Number(it.price || 0) * Number(it.qty || 1) - Number(it._promoOff || 0) / 100 - Number(it._memberPriceOff || 0) / 100)
   }, 0)
 })
-const currentOrderId = computed<number>(() => Number((currentSubBill.value && currentSubBill.value._orderId) || 0))
+const currentOrderId = computed<number>(() => {
+  if (props.orderId && Number(props.orderId) > 0) return Number(props.orderId)
+  if (props.fromCheckout && isQuickCheckout()) return checkoutOrderId()
+  return Number((currentSubBill.value && currentSubBill.value._orderId) || 0)
+})
 
 function grouponSummaryOf(m: any): string {
   return describeGrouponSet(m, state.menu || []).summary
@@ -177,13 +183,17 @@ async function finishVerify(
   targetItemId?: any,
   opts?: { codes?: string[]; itemPicks?: any[]; picks?: { line: number; productId: number; quantity: number }[] },
 ) {
-  const ok = await scanVerifyGrouponNow(props.tid, clean, gid, targetItemId, !!props.fromCheckout, false, opts)
+  const mergedOpts = { ...(opts || {}), orderId: currentOrderId.value || undefined }
+  const ok = await scanVerifyGrouponNow(props.tid, clean, gid, targetItemId, !!props.fromCheckout, false, mergedOpts)
   if (ok && props.fromCheckout && live.on) {
     await loadPay().catch(() => {})
+    if (quickCheckoutSettled()) {
+      finishQuickCheckout(`${props.tid || '直点单'} 验券并结清成功`)
+      return ok
+    }
     // 0.9.6 P1-4：若从「未结·待核券」按单分账入口进入且抵扣完已无待付单品，自动退出 splitMode 以便直接 ¥0 结清退回
     if (state.checkout.splitMode) {
-      const t = state.tables.find((x: any) => x.id === props.tid)
-      const sb = activeSubBill(t)
+      const sb = isQuickCheckout() ? quickCheckoutSubBill() : activeSubBill(state.tables.find((x: any) => x.id === props.tid))
       const sel = state.checkout.splitSelected || []
       const hasNormalLeft = !!(sb && sb.items.some((i: any) => sel.includes(i.uid) && !i.isGroupPkg && !i.gifted && !i.paidOnline && !i.voided))
       if (!hasNormalLeft) {

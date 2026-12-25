@@ -103,6 +103,7 @@ public class BarPromoController {
             vo.setHint(o.getHint());
             vo.setOff(o.getOff());
             vo.setCanTouch(o.getCanTouch());
+            vo.setAuto(o.getAuto());
             return vo;
         }).toList());
     }
@@ -309,6 +310,8 @@ public class BarPromoController {
         private Integer off;
         /** on 的那条：我能不能取消、换掉。别的是空 */
         private Boolean canTouch;
+        /** 1.0.14 on 的那条：是否为系统自动参与挂载 */
+        private Boolean auto;
     }
 
     @Data

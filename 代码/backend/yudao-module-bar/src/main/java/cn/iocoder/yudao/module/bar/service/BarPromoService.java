@@ -139,6 +139,8 @@ public class BarPromoService implements BarTotalChangedHook {
     @Resource
     private BarPayService payService;
     @Resource
+    private BarMinSpendService minSpendService;
+    @Resource
     private BarMemberPricingService memberPricingService;
     @Resource
     private BarAdjustService adjustService;
@@ -462,6 +464,12 @@ public class BarPromoService implements BarTotalChangedHook {
         return ruleText(promo.getType(), promo.getRate(), promo.getThreshold(), promo.getReduce(), promo.getGiftProductName());
     }
 
+    /** 1.0.14 从订单已落库的 PromoRule 快照生成展示文案（模块关了/活动删了仍准确显示） */
+    public static String ruleTextOf(PromoRule rule) {
+        if (rule == null) return null;
+        return ruleText(rule.getType(), rule.getRate(), rule.getThreshold(), rule.getReduce(), null);
+    }
+
     private static String ruleText(Integer type, Integer rate, Integer threshold, Integer reduce, String giftName) {
         if (Objects.equals(type, BarPromoDO.TYPE_DISCOUNT)) {
             int r = rate == null ? 100 : rate;
@@ -733,6 +741,11 @@ public class BarPromoService implements BarTotalChangedHook {
                 return;
             }
             requireDiscountOpen(order);
+            // 1.0.14：人工撤销优惠（含自动参与折扣或手动活动）必须在 clearPromo + afterTotalChanged 之前同时写入库和内存，防钩子当场重挂
+            orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                    .eq(BarOrderDO::getId, order.getId())
+                    .set(BarOrderDO::getAutoPromoRevoked, true));
+            order.setAutoPromoRevoked(true);
             payService.clearPromo(order, SecurityFrameworkUtils.getLoginUserId());
             payService.afterTotalChanged(order);
         });
@@ -775,7 +788,7 @@ public class BarPromoService implements BarTotalChangedHook {
         }
     }
 
-    private static boolean isAutoApplied(BarOrderDO order) {
+    public static boolean isAutoApplied(BarOrderDO order) {
         if (order == null || order.getPromoId() == null) {
             return false;
         }
@@ -857,6 +870,12 @@ public class BarPromoService implements BarTotalChangedHook {
         if (hasManual(order) || normalPaid(order) > 0 || BarSettleService.inReopen(order) || hasPending(order.getId())) {
             return;
         }
+        if (Boolean.TRUE.equals(order.getAutoPromoRevoked())) {
+            if (order.getPromoId() != null && isAutoApplied(order)) {
+                payService.clearPromo(order, null);
+            }
+            return;
+        }
         if (!moduleService.isOn(cn.iocoder.yudao.module.bar.enums.BarModules.PROMO)) {
             if (order.getPromoId() != null) {
                 payService.clearPromo(order, null);
@@ -911,7 +930,8 @@ public class BarPromoService implements BarTotalChangedHook {
         if (order == null || !Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(order.getStatus())) {
             return;
         }
-        if (hasManual(order) || normalPaid(order) > 0 || BarSettleService.inReopen(order) || hasPending(order.getId())
+        if (Boolean.TRUE.equals(order.getAutoPromoRevoked())
+                || hasManual(order) || normalPaid(order) > 0 || BarSettleService.inReopen(order) || hasPending(order.getId())
                 || !moduleService.isOn(cn.iocoder.yudao.module.bar.enums.BarModules.PROMO)) {
             return;
         }
@@ -1011,9 +1031,12 @@ public class BarPromoService implements BarTotalChangedHook {
     private int payableAfter(BarOrderDO order, Deal deal, boolean stackWithMember) {
         int projMemberOff = memberPricingService.previewMemberPriceOffWithPromo(
                 order.getId(), order.getMemberPriceCardId() != null, deal == null ? Map.of() : deal.perItem, stackWithMember);
-        return BarPayService.payable(nz(order.getTotalAmount()), nz(order.getGrouponAmount()), 100, 0,
+        int base = BarPayService.payable(nz(order.getTotalAmount()), nz(order.getGrouponAmount()), 100, 0,
                 deal == null ? 0 : deal.off, projMemberOff,
                 Boolean.TRUE.equals(order.getWipeZero()), nz(order.getGrouponOff()));
+        int setPart = nz(order.getGrouponAmount());
+        int voucherOff = Math.min(Math.max(0, base - setPart), Math.max(0, nz(order.getVoucherDiscountAmount())));
+        return Math.max(setPart, base - voucherOff) + minSpendService.of(order);
     }
 
     /** 把这一条写到单上（库里和 order 对象里都写），每样酒让多少写到明细上（只更新变了的那几行） */
@@ -1279,8 +1302,9 @@ public class BarPromoService implements BarTotalChangedHook {
                 o.setOff(nz(order.getPromoOff()));
                 PromoRule rule = order.getPromoRule() != null ? order.getPromoRule() : snapshot(p);
                 o.setHint(compute(ctx, rule, false).reason);
-                // 跟真取消、换掉时查的是同一关（BarPayService.requirePromoHolder）
+                // 跟真取消、换掉时查的是同一关（BarPayService.requirePromoHolder；锁定态由 PayInfo.canTouchPromo / promoLockedReason 表达，保持 usableFor 既有契约）
                 o.setCanTouch(payService.canTouchPromo(order));
+                o.setAuto(isAutoApplied(order));
             } else if (giftsByPromo.containsKey(p.getId())) {
                 o.setState(STATE_GIFTED);
                 o.setOff(netGift(giftsByPromo.get(p.getId())));
@@ -1563,6 +1587,8 @@ public class BarPromoService implements BarTotalChangedHook {
         private Integer off;
         /** on 的那条：我能不能取消、换掉 */
         private Boolean canTouch;
+        /** 1.0.14 on 的那条：是否为系统自动参与挂载 */
+        private Boolean auto;
 
         void no(String reason) {
             this.state = STATE_NO;

@@ -362,11 +362,209 @@ public class BarOrderService {
         }
     }
 
+    public record QuickPlaceResult(Long orderId, Long batchId, String tableNo) {}
+
     /**
-     * 6.2 开一张不占桌的单（只有爽约没收定金用）：单上记着是哪张桌、谁的预订，但不上桌（open_key 是空），
-     * 所以那张桌今晚正坐着人、或者锁着别的预订，都不碍事。调的人接着往上记定金、当场结清。
-     * 以前没收也走 openOrder 去占桌：没收的是过期的、以后日子的预订，而那张桌今晚正坐着人，就报"已经开台"（Gemini 复验查出来的）
+     * 1.0.14 仅点单模式（吧台直点）：原子创建不占物理桌的直点单（table_id=0, open_key=NULL）并落一轮先付后出票（prepay=true）批次。
+     * 幂等防重靠 bar_order_batch(tenant_id, request_id) 唯一索引原子抢占，撞键后在事务外重查核对明细一致即幂等返回。
      */
+    public QuickPlaceResult quickPlace(List<PlaceItem> items, String remark, String requestId) {
+        if (CollUtil.isEmpty(items)) {
+            throw exception(ORDER_ITEMS_EMPTY);
+        }
+        String normRid = (requestId == null || requestId.isBlank()) ? null : requestId.trim();
+        if (normRid != null) {
+            BarOrderBatchDO done = batchMapper.selectOne(BarOrderBatchDO::getRequestId, normRid);
+            if (done != null) {
+                BarOrderDO doneOrder = orderMapper.selectById(done.getOrderId());
+                if (doneOrder != null && doneOrder.isQuickOrder() && samePlace(done, doneOrder, items, false)) {
+                    return new QuickPlaceResult(doneOrder.getId(), done.getId(), doneOrder.getTableNo());
+                }
+                throw exception(REQUEST_ID_REUSED);
+            }
+        }
+        try {
+            return transactionTemplate.execute(tx -> {
+                if (normRid != null) {
+                    BarOrderBatchDO done = batchMapper.selectOne(BarOrderBatchDO::getRequestId, normRid);
+                    if (done != null) {
+                        BarOrderDO doneOrder = orderMapper.selectById(done.getOrderId());
+                        if (doneOrder != null && doneOrder.isQuickOrder() && samePlace(done, doneOrder, items, false)) {
+                            return new QuickPlaceResult(doneOrder.getId(), done.getId(), doneOrder.getTableNo());
+                        }
+                        throw exception(REQUEST_ID_REUSED);
+                    }
+                }
+                Long me = SecurityFrameworkUtils.getLoginUserId();
+                BarOrderDO order = new BarOrderDO();
+                order.setTableId(BarOrderDO.QUICK_TABLE_ID);
+                order.setTableNo("直点");
+                order.setGuests(1);
+                order.setTotalAmount(0);
+                order.setGrouponAmount(0);
+                order.setGrouponPaid(0);
+                order.setGrouponOff(0);
+                order.setDiscountRate(100);
+                order.setReduceAmount(0);
+                order.setWipeZero(false);
+                order.setPaidAmount(0);
+                order.setRefundAmount(0);
+                order.setMinSpend(0);
+                order.setStatus(BarOrderDO.STATUS_OPEN);
+                order.setOpenKey(null);
+                order.setOpenedBy(me);
+                order.setStaffId(me);
+                order.setOpenedAt(LocalDateTime.now());
+                orderMapper.insert(order);
+                String quickNo = "直点#" + String.format("%03d", order.getId() % 1000L);
+                orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                        .eq(BarOrderDO::getId, order.getId())
+                        .set(BarOrderDO::getTableNo, quickNo));
+                order.setTableNo(quickNo);
+                Long batchId = placeOrderCore(order.getId(), items, remark, normRid, false, false, true, false, false, false);
+                return new QuickPlaceResult(order.getId(), batchId, quickNo);
+            });
+        } catch (DuplicateKeyException | cn.iocoder.yudao.framework.common.exception.ServiceException ex) {
+            boolean isDup = ex instanceof DuplicateKeyException
+                    || (ex instanceof cn.iocoder.yudao.framework.common.exception.ServiceException se
+                    && REQUEST_ID_REUSED.getCode().equals(se.getCode()));
+            if (isDup && normRid != null) {
+                BarOrderBatchDO done = batchMapper.selectOne(BarOrderBatchDO::getRequestId, normRid);
+                if (done != null) {
+                    BarOrderDO doneOrder = orderMapper.selectById(done.getOrderId());
+                    if (doneOrder != null && doneOrder.isQuickOrder() && samePlace(done, doneOrder, items, false)) {
+                        return new QuickPlaceResult(doneOrder.getId(), done.getId(), doneOrder.getTableNo());
+                    }
+                }
+                throw exception(REQUEST_ID_REUSED);
+            }
+            throw ex;
+        }
+    }
+
+    /** 1.0.14 仅点单模式「返回改单」：单事务原子撤销未收款且无非先付活跃批次的吧台直点单，释放估清与代金券 */
+    public void cancelQuickOrder(Long orderId) {
+        if (orderId == null) {
+            return;
+        }
+        transactionTemplate.executeWithoutResult(tx -> {
+            BarOrderDO order = lockOrder(orderId);
+            if (!order.isQuickOrder()) {
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("仅吧台直点单支持快速返回改单");
+            }
+            if (Integer.valueOf(BarOrderDO.STATUS_CANCELED).equals(order.getStatus())) {
+                return;
+            }
+            if (!Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(order.getStatus())) {
+                throw exception(ORDER_NOT_OPEN);
+            }
+            if (paidNet(order) > 0 || paymentMapper.selectCount(new LambdaQueryWrapperX<BarPaymentDO>()
+                    .eq(BarPaymentDO::getOrderId, orderId)
+                    .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_PENDING)) > 0) {
+                throw exception(PREPAY_CANCEL_HAS_PAY);
+            }
+            if (!voidApprovalService.pendingOfOrder(orderId).isEmpty()) {
+                throw exception(VOID_APPROVAL_BLOCKS_PAY);
+            }
+            List<BarOrderBatchDO> allBatches = batchMapper.selectList(new LambdaQueryWrapperX<BarOrderBatchDO>()
+                    .eq(BarOrderBatchDO::getOrderId, orderId)
+                    .orderByAsc(BarOrderBatchDO::getId));
+            Set<Long> prepayBatchIds = new HashSet<>();
+            for (BarOrderBatchDO b : allBatches) {
+                if (Boolean.TRUE.equals(b.getPrepayCanceled())) {
+                    continue;
+                }
+                if (Boolean.TRUE.equals(b.getPrepayPending())) {
+                    prepayBatchIds.add(b.getId());
+                } else if (nz(b.getItemCount()) > 0) {
+                    throw exception(ORDER_HAS_ITEMS);
+                }
+            }
+            List<BarOrderItemDO> allItems = itemMapper.selectList(BarOrderItemDO::getOrderId, orderId);
+            List<BarOrderItemDO> prepayItems = new ArrayList<>();
+            for (BarOrderItemDO it : allItems) {
+                int liveQty = Math.max(0, nz(it.getQuantity()) - nz(it.getVoidQuantity()));
+                if (liveQty <= 0) {
+                    continue;
+                }
+                if (!prepayBatchIds.contains(it.getBatchId())) {
+                    throw exception(ORDER_HAS_ITEMS);
+                }
+                if (Boolean.TRUE.equals(it.getPaidMark())) {
+                    throw exception(PREPAY_CANCEL_HAS_PAY);
+                }
+                if (BarOrderItemDO.kindOf(it.getKind()) == BarOrderItemDO.KIND_SET
+                        && couponQuery.recordedOf(orderId, it.getId()) > 0) {
+                    throw exception(PREPAY_CANCEL_HAS_PAY);
+                }
+                prepayItems.add(it);
+            }
+            if (!prepayItems.isEmpty()) {
+                List<BarSoldoutService.RestoreTarget> restoreTargets = prepayItems.stream()
+                        .filter(it -> nz(it.getSoldoutDeductedQty()) > nz(it.getSoldoutRestoredQty()))
+                        .map(it -> new BarSoldoutService.RestoreTarget(it, nz(it.getSoldoutDeductedQty()) - nz(it.getSoldoutRestoredQty())))
+                        .toList();
+                if (!restoreTargets.isEmpty()) {
+                    soldoutService.restoreItemsInTx(restoreTargets, BarSoldoutLogDO.ACTION_RESTORE_PREPAY, "cancel-quick");
+                }
+                for (BarOrderItemDO it : prepayItems) {
+                    BarOrderItemDO iUpd = new BarOrderItemDO();
+                    iUpd.setId(it.getId());
+                    iUpd.setVoidQuantity(nz(it.getQuantity()));
+                    iUpd.setVoidMadeQuantity(0);
+                    iUpd.setGiftQuantity(0);
+                    iUpd.setAmount(0);
+                    iUpd.setHeld(false);
+                    itemMapper.updateById(iUpd);
+                }
+            }
+            for (Long bid : prepayBatchIds) {
+                batchMapper.update(null, new LambdaUpdateWrapper<BarOrderBatchDO>()
+                        .eq(BarOrderBatchDO::getId, bid)
+                        .set(BarOrderBatchDO::getPrepayPending, false)
+                        .set(BarOrderBatchDO::getPrepayCanceled, true)
+                        .set(BarOrderBatchDO::getPrepayExpireAt, null)
+                        .set(BarOrderBatchDO::getItemCount, 0)
+                        .set(BarOrderBatchDO::getAmount, 0)
+                        .set(BarOrderBatchDO::getMade, false));
+            }
+            if (!prepayBatchIds.isEmpty()) {
+                BarOrderDO oUpd = new BarOrderDO();
+                oUpd.setId(orderId);
+                oUpd.setTotalAmount(0);
+                oUpd.setGrouponAmount(0);
+                orderMapper.updateById(oUpd);
+                order.setTotalAmount(0);
+                order.setGrouponAmount(0);
+                totalNotifier.changed(order);
+                payService.afterTotalChanged(order, false, true);
+            }
+            List<BarLiveEventDO> openCash = liveEventMapper.selectList(new LambdaQueryWrapperX<BarLiveEventDO>()
+                    .eq(BarLiveEventDO::getKind, BarCashCallService.KIND_CASH)
+                    .eq(BarLiveEventDO::getOrderId, orderId)
+                    .eq(BarLiveEventDO::getStatus, BarLiveEventDO.STATUS_OPEN)
+                    .last("FOR UPDATE"));
+            LocalDateTime now = LocalDateTime.now();
+            for (BarLiveEventDO ev : openCash) {
+                liveEventMapper.update(null, new LambdaUpdateWrapper<BarLiveEventDO>()
+                        .eq(BarLiveEventDO::getId, ev.getId())
+                        .eq(BarLiveEventDO::getStatus, BarLiveEventDO.STATUS_OPEN)
+                        .set(BarLiveEventDO::getStatus, BarLiveEventDO.STATUS_DONE)
+                        .set(BarLiveEventDO::getHandledBy, SecurityFrameworkUtils.getLoginUserId())
+                        .set(BarLiveEventDO::getHandledAt, now));
+            }
+            long remainLive = itemMapper.selectList(BarOrderItemDO::getOrderId, orderId).stream()
+                    .filter(it -> nz(it.getQuantity()) > nz(it.getVoidQuantity()))
+                    .count();
+            if (remainLive > 0) {
+                throw exception(ORDER_HAS_ITEMS);
+            }
+            memberCouponService.releaseVouchersOfOrder(orderId);
+            closeOrder(orderId, BarOrderDO.STATUS_CANCELED, null, null);
+        });
+    }
+
+    /** 6.2 开一张不占桌的单（只有爽约没收定金用） */
     Long openOffTable(Long tableId, Integer guests, Long staffId, String customerName, Integer minSpend) {
         BarTableDO table = tableId == null ? null : tableMapper.selectById(tableId);
         if (table == null) {
@@ -2274,8 +2472,17 @@ public class BarOrderService {
      * 回的 tables 是每一轮该写哪张桌：键是这一轮所在的单，值是现在占着桌的那张单（接过新单的旧单写新单的桌号）
      */
     public PendingBatches getPendingBatches() {
-        Map<Long, BarOrderDO> owners = pendingOwners(orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+        List<BarOrderDO> heads = new ArrayList<>(orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
                 .isNotNull(BarOrderDO::getOpenKey)));
+        // 1.0.14：已付或进行中的近期吧台直点单（table_id=0, open_key=NULL）也纳入吧台待办，防止未出品直点单隐身
+        List<BarOrderDO> quicks = orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
+                .eq(BarOrderDO::getTableId, BarOrderDO.QUICK_TABLE_ID)
+                .in(BarOrderDO::getStatus, BarOrderDO.STATUS_OPEN, BarOrderDO.STATUS_PAID)
+                .ge(BarOrderDO::getOpenedAt, LocalDateTime.now().minusDays(2)));
+        Map<Long, BarOrderDO> owners = pendingOwners(heads);
+        for (BarOrderDO qo : quicks) {
+            owners.putIfAbsent(qo.getId(), qo);
+        }
         return new PendingBatches(pendingBatchesOf(owners.keySet()), owners);
     }
 
@@ -2800,20 +3007,21 @@ public class BarOrderService {
                 }
             }
         }
-        // 1.0.0 Batch 1（客人真支付弃单防幽灵空台 + Helium P1-#14 严禁误撤店员开的未指定营销桌）：
-        // 仅当本单为客人自助开台（selfOpened=true）且为无人认领主单、取消后整单无任何有效酒水/收款/其他批次/拼台时才原子撤台
-        if (Boolean.TRUE.equals(batch.getSelfOrder()) && Boolean.TRUE.equals(order.getSelfOpened())
+        // 1.0.0 Batch 1（客人真支付弃单防幽灵空台 + Helium P1-#14 严禁误撤店员开的未指定营销桌）
+        // + 1.0.14 吧台直点单（table_id=0）超时或主动取消最后一批次时自动作废释放，绝不留僵尸待收单
+        boolean guestSelfEmpty = Boolean.TRUE.equals(batch.getSelfOrder()) && Boolean.TRUE.equals(order.getSelfOpened())
                 && order.getStaffId() == null && order.getOpenKey() != null
-                && (order.getSubNo() == null || order.getSubNo() == 0)) {
+                && (order.getSubNo() == null || order.getSubNo() == 0);
+        if (guestSelfEmpty || order.isQuickOrder()) {
             List<BarOrderBatchDO> allBatches = batchMapper.selectList(BarOrderBatchDO::getOrderId, order.getId());
             int liveCount = allBatches.stream().mapToInt(b -> nz(b.getItemCount())).sum();
             boolean hasOtherActiveBatch = allBatches.stream().anyMatch(b -> !b.getId().equals(batchId)
                     && !Boolean.TRUE.equals(b.getPrepayCanceled()) && nz(b.getItemCount()) > 0);
-            long otherSubs = orderMapper.selectCount(new LambdaQueryWrapperX<BarOrderDO>()
+            long otherSubs = order.isQuickOrder() ? 0L : orderMapper.selectCount(new LambdaQueryWrapperX<BarOrderDO>()
                     .eq(BarOrderDO::getTableId, order.getTableId())
                     .ne(BarOrderDO::getId, order.getId())
                     .isNotNull(BarOrderDO::getOpenKey));
-            long prevLinked = orderMapper.selectCount(BarOrderDO::getNextOrderId, order.getId());
+            long prevLinked = order.isQuickOrder() ? 0L : orderMapper.selectCount(BarOrderDO::getNextOrderId, order.getId());
             if (liveCount == 0 && !hasOtherActiveBatch && paidNet(order) == 0 && otherSubs == 0 && prevLinked == 0
                     && voidApprovalService.pendingOfOrder(order.getId()).isEmpty()) {
                 memberCouponService.releaseVouchersOfOrder(order.getId());
@@ -2828,6 +3036,9 @@ public class BarOrderService {
     @Transactional(rollbackFor = Exception.class)
     public void moveOrder(Long orderId, Long tableId) {
         BarOrderDO order = lockOpenOrder(orderId);
+        if (order.isQuickOrder()) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("吧台直点单不支持换桌操作");
+        }
         if (BarSettleService.inReopen(order)) {
             throw exception(ORDER_IN_REOPEN, "换桌");
         }
@@ -2974,6 +3185,9 @@ public class BarOrderService {
     private void doMergeOrderLocked(BarOrderDO from, BarOrderDO to, boolean sameTable) {
         Long fromId = from.getId();
         Long toId = to.getId();
+        if (from.isQuickOrder() || to.isQuickOrder()) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("吧台直点单不支持并台操作");
+        }
         if (BarSettleService.inReopen(from) || BarSettleService.inReopen(to)) {
             throw exception(ORDER_IN_REOPEN, "并台");
         }
@@ -3047,6 +3261,10 @@ public class BarOrderService {
         update.setTotalAmount(Math.addExact(to.getTotalAmount(), from.getTotalAmount()));
         update.setGrouponAmount(Math.addExact(nz(to.getGrouponAmount()), nz(from.getGrouponAmount())));
         update.setGuests(Math.min(99, to.getGuests() + from.getGuests()));
+        if (Boolean.TRUE.equals(from.getAutoPromoRevoked()) && to.getPromoId() == null) {
+            update.setAutoPromoRevoked(true);
+            to.setAutoPromoRevoked(true);
+        }
         // 0.6.10 防把高消包厢并进无低消散台逃低消：跨桌并台取两单有效低消较大值
         int fromEffMin = Boolean.TRUE.equals(from.getMinWaived()) ? 0 : nz(from.getMinSpend());
         int toEffMin = Boolean.TRUE.equals(to.getMinWaived()) ? 0 : nz(to.getMinSpend());
@@ -3252,6 +3470,9 @@ public class BarOrderService {
                 shiftLock.hold("转单");
                 to = created;
                 openedNewTarget = true;
+            }
+            if (from.isQuickOrder() || to.isQuickOrder()) {
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("吧台直点单不支持转单操作");
             }
             if (BarSettleService.inReopen(from) || BarSettleService.inReopen(to)) {
                 throw exception(ORDER_IN_REOPEN, "转单");
@@ -3789,7 +4010,10 @@ public class BarOrderService {
     @Transactional(rollbackFor = Exception.class)
     public ReopenTableResult reopenToTable(Long orderId, Long tableId) {
         BarOrderDO beforeOrder = orderId == null ? null : orderMapper.selectById(orderId);
-        // 1.0.2 P2-#6：没收定金记成的离桌单（reserveKind == 2）严禁接口级复台
+        // 1.0.2 P2-#6：没收定金记成的离桌单（reserveKind == 2）严禁接口级复台；1.0.14 吧台直点单不可复台到物理桌
+        if (beforeOrder != null && beforeOrder.isQuickOrder()) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("吧台直点单不支持复台操作");
+        }
         if (beforeOrder != null && Integer.valueOf(2).equals(reserveKinds(List.of(orderId)).get(orderId))) {
             throw exception(REOPEN_FORFEIT_FORBIDDEN);
         }

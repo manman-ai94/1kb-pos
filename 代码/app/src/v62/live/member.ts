@@ -5,7 +5,7 @@ import { ridKeeper } from '@/utils/rid'
 import { state, tmp, fmt, showToast, closeOverlay, openOverlay, activeSubBill } from '../core'
 import { K, LABEL, METHOD, fail, fen, hhmmOn, live, yuan } from './shared'
 import { refreshTables } from './tables'
-import { P, afterMoney, checkoutLost, collect, collectFor, isFakePayEnabled, leaveLostCheckout, linkRid, loadPay, overDeposit, payRid, syncCheckoutAfterFail } from './orders'
+import { P, afterMoney, checkoutLost, collect, collectFor, finishQuickCheckout, isFakePayEnabled, leaveLostCheckout, linkRid, loadPay, overDeposit, payRid, syncCheckoutAfterFail } from './orders'
 import { loadTeamRank, refreshBoard } from './board'
 
 // ---------- 0.6.1 会员储值（界面在 overlays/MemberSheet.vue、logic/member63.ts）----------
@@ -388,14 +388,23 @@ export async function confirmPendingMixedScan() {
     ;(tmp as any).pendingMixedScan = null
     state.checkout.splitMode = false
     state.checkout.splitSelected = []
+    const wasQuick = !!P.isQuick
     await loadPay()
     await refreshTables()
     closeOverlay()
-    state.subScreen = null
     if (P.info && P.info.status === 1) {
+      if (wasQuick) {
+        finishQuickCheckout(`${pm.tid || '直点单'} 结清成功 · 现金 ${fmt(pm.cashYuan)} + ${pm.chLabel} ${fmt(pm.scanYuan)}`)
+        return
+      }
+      state.subScreen = null
       state.tab = 'tables'
       showToast(`${pm.tid} 结清成功 · 现金 ${fmt(pm.cashYuan)} + ${pm.chLabel} ${fmt(pm.scanYuan)}`)
+    } else if (wasQuick) {
+      ;(state as any).subScreen = 'checkout'
+      showToast(`按单组合收款成功 · 现金 ${fmt(pm.cashYuan)} + ${pm.chLabel} ${fmt(pm.scanYuan)}`)
     } else {
+      state.subScreen = null
       ;(state as any).activeTableId = pm.tid
       state.selectedItemUid = null
       openOverlay('TableDetailSheet', {})
@@ -538,7 +547,7 @@ export async function paySplit(label: string, ch: string) {
   // 0.6.9 正在结的单已经不在桌上了（别处结清、清台）：不往下读它的明细，收起结账页
   if (checkoutLost()) return leaveLostCheckout()
   const tid = state.activeTableId
-  const t: any = state.tables.find((x: any) => x.id === tid)
+  const t: any = P.isQuick ? P.quickOrder : state.tables.find((x: any) => x.id === tid)
   const sb = activeSubBill(t)
   // 1.0.11-rc2 P1-2：按单分账模式核销代金券把整单待付抵至 ¥0 时，退出分账直接调用整单结清，避免 Api.payItems 报 SPLIT_NOTHING_DUE 卡死
   if (P.info && Number(P.info.remaining || 0) <= 0 && Number(P.info.normalDue || 0) <= 0 && Number(P.info.setDue || 0) <= 0) {
@@ -819,11 +828,17 @@ export async function refreshQrStatus() {
         if (left > 0) await Api.callCashier(pc.orderId, fen(left))
         pushedCash = true
       }
+      const wasQuick = !!P.isQuick
       ;(tmp as any).pendingMixedScan = null
       ;(tmp as any).pendingCashCall = null
       ;(tmp as any).pendingSplitQr = null
+      if (wasQuick && (pushedCash || (P.info && P.info.status === 1))) {
+        finishQuickCheckout(pushedCash ? '扫码已到账 · 余款已推送吧台收现' : '已确认到账')
+        return
+      }
       closeOverlay()
       if (pushedCash || (P.info && P.info.status === 1)) {
+        ;(tmp as any).returnToOrders = null
         ;(state as any).subScreen = null
         state.tab = 'tables'
       }

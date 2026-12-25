@@ -114,6 +114,7 @@ export interface ComboItemSaveReq {
   productId: number
   skuId?: number
   qty: number
+  isDefault?: boolean
   sort?: number
 }
 

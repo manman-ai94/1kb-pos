@@ -44,7 +44,7 @@ const recipes = computed<any[]>(() => (m.value && Array.isArray(m.value._recipes
 const isCombo = computed<boolean>(() => !!(m.value && m.value.isCombo))
 const comboGroups = computed<any[]>(() => (m.value && Array.isArray(m.value._comboGroups) ? m.value._comboGroups : []))
 const fixedGroups = computed<any[]>(() => comboGroups.value.filter((g: any) => Number(g.groupType) === 1))
-const swapGroups = computed<any[]>(() => comboGroups.value.filter((g: any) => Number(g.groupType) === 2))
+const swapGroups = computed<any[]>(() => comboGroups.value.filter((g: any) => Number(g.groupType) === 2 || Number(g.groupType) === 3))
 const fixedSummary = computed<string>(() => {
   const parts: string[] = []
   fixedGroups.value.forEach((g: any) => {
@@ -64,6 +64,17 @@ function initComboPicks() {
     const pickQty = Math.max(1, Number(g.pickQty) || 1)
     const items: any[] = Array.isArray(g.items) ? g.items : []
     const gMap: Record<number, number> = {}
+    if (Number(g.groupType) === 3) {
+      // 1.0.14 单选组：仅预选在售默认项，默认项估清时不静默替选，留空让服务员一键选替代品
+      items.forEach((it: any) => {
+        const q = Math.max(1, Number(it.qty || 1))
+        if (it.isDefault && !it.soldOut && (it.remainQty == null || Number(it.remainQty) >= q)) {
+          gMap[Number(it.skuId)] = q
+        }
+      })
+      next[gid] = gMap
+      return
+    }
     const defItems = items.filter((it: any) => Number(it.qty) > 0)
     const defOk = defItems.length > 0
       && defItems.every((it: any) => !it.soldOut && (it.remainQty == null || Number(it.remainQty) >= Number(it.qty)))
@@ -95,6 +106,33 @@ function swapGroupSum(gid: number): number {
   const gm = swapPicked.value[gid]
   if (!gm) return 0
   return Object.values(gm).reduce((s, n) => s + (Number(n) || 0), 0)
+}
+function pickGroupCount(gid: number): number {
+  const gm = swapPicked.value[gid]
+  if (!gm) return 0
+  return Object.values(gm).filter((n) => Number(n) > 0).length
+}
+function togglePickKindItem(g: any, it: any) {
+  if (it.soldOut) return
+  const gid = Number(g.id)
+  const sid = Number(it.skuId)
+  const itemQty = Math.max(1, Number(it.qty || 1))
+  const pickKinds = Math.max(1, Number(g.pickQty) || 1)
+  if (pickKinds === 1) {
+    swapPicked.value = { ...swapPicked.value, [gid]: { [sid]: itemQty } }
+    return
+  }
+  const gm = { ...(swapPicked.value[gid] || {}) }
+  if (Number(gm[sid] || 0) > 0) {
+    delete gm[sid]
+  } else {
+    if (pickGroupCount(gid) >= pickKinds) {
+      showToast(`「${g.name}」最多选 ${pickKinds} 种，请先取消一项`, true)
+      return
+    }
+    gm[sid] = itemQty
+  }
+  swapPicked.value = { ...swapPicked.value, [gid]: gm }
 }
 function pickSwapSingle(g: any, it: any) {
   if (it.soldOut) return
@@ -131,9 +169,15 @@ const comboMissingText = computed<string>(() => {
   if (m.value && m.value.comboAvailable === false) return m.value.comboUnavailableReason || '套餐含售罄固定项'
   for (const g of swapGroups.value) {
     const pickQty = Math.max(1, Number(g.pickQty) || 1)
-    const cur = swapGroupSum(Number(g.id))
-    if (cur < pickQty) return `还差 ${pickQty - cur} 份：${g.name}`
-    if (cur > pickQty) return `${g.name} 多选了 ${cur - pickQty} 份`
+    if (Number(g.groupType) === 3) {
+      const cur = pickGroupCount(Number(g.id))
+      if (cur < pickQty) return `还差 ${pickQty - cur} 种：${g.name}`
+      if (cur > pickQty) return `${g.name} 多选了 ${cur - pickQty} 种`
+    } else {
+      const cur = swapGroupSum(Number(g.id))
+      if (cur < pickQty) return `还差 ${pickQty - cur} 份：${g.name}`
+      if (cur > pickQty) return `${g.name} 多选了 ${cur - pickQty} 份`
+    }
   }
   return ''
 })
@@ -253,6 +297,24 @@ function confirmAdd() {
       return
     }
     onSpecQtyBlur()
+    // 跨组同 SKU 限量合并校验（防换品组 + 单选组共享同一限量子杯超卖）
+    const usedBySku: Record<number, number> = {}
+    for (const g of swapGroups.value) {
+      const gid = Number(g.id)
+      const gm = swapPicked.value[gid] || {}
+      for (const it of (g.items || [])) {
+        const sid = Number(it.skuId)
+        const n = Number(gm[sid] || 0)
+        if (n > 0) {
+          const need = (usedBySku[sid] || 0) + n * qty.value
+          if (it.remainQty != null && need > Number(it.remainQty)) {
+            showToast(`「${it.productName || '该商品'}」今日仅剩 ${it.remainQty} 份，当前共需 ${need} 份`, true)
+            return
+          }
+          usedBySku[sid] = need
+        }
+      }
+    }
     const picks: { groupId: number; items: { skuId: number; qty: number }[] }[] = []
     const labelParts: string[] = []
     swapGroups.value.forEach((g: any) => {
@@ -348,13 +410,34 @@ function confirmAdd() {
             </view>
             <view v-for="g in swapGroups" :key="g.id" class="space-y-2" :data-qa="'spec-combo-group-' + g.id">
               <view class="flex items-center justify-between text-[11px]">
-                <text class="text-[#CFD6E6] font-medium">{{ g.name }}</text>
-                <text class="font-mono-num" :class="swapGroupSum(Number(g.id)) === Number(g.pickQty) ? 'text-[#8E93A4]' : 'text-[#E06478]'">
+                <text class="text-[#CFD6E6] font-medium">{{ g.name }}{{ Number(g.groupType) === 3 ? '（任选 ' + g.pickQty + ' 种）' : '' }}</text>
+                <text
+                  v-if="Number(g.groupType) === 3"
+                  class="font-mono-num"
+                  :class="pickGroupCount(Number(g.id)) === Number(g.pickQty) ? 'text-[#8E93A4]' : 'text-[#E06478]'"
+                >
+                  已选 {{ pickGroupCount(Number(g.id)) }} / {{ g.pickQty }} 种
+                </text>
+                <text
+                  v-else
+                  class="font-mono-num"
+                  :class="swapGroupSum(Number(g.id)) === Number(g.pickQty) ? 'text-[#8E93A4]' : 'text-[#E06478]'"
+                >
                   已选 {{ swapGroupSum(Number(g.id)) }} / {{ g.pickQty }} 份
                 </text>
               </view>
+              <!-- 1.0.14 单选组（N选K种）：按单品种类选，每种按设定数量出 -->
+              <view v-if="Number(g.groupType) === 3" class="flex gap-2 flex-wrap">
+                <view
+                  v-for="it in (g.items || [])"
+                  :key="it.skuId"
+                  class="as-btn px-3.5 py-2 rounded-full text-xs text-center"
+                  :class="it.soldOut ? 'btn-dark opacity-45' : (swapItemQty(Number(g.id), Number(it.skuId)) > 0 ? 'btn-silver' : 'btn-dark')"
+                  @click="togglePickKindItem(g, it)"
+                >{{ it.productName }}{{ it.skuName && it.skuName !== '份' ? '·' + it.skuName : '' }} ×{{ it.qty || 1 }}{{ it.soldOut ? ' · 沽清' : '' }}</view>
+              </view>
               <!-- 任选 1 份：点击即切，零多余步进 -->
-              <view v-if="Number(g.pickQty) === 1" class="flex gap-2 flex-wrap">
+              <view v-else-if="Number(g.pickQty) === 1" class="flex gap-2 flex-wrap">
                 <view
                   v-for="it in (g.items || [])"
                   :key="it.skuId"

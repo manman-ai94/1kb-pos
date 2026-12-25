@@ -50,6 +50,8 @@ export interface Promo {
   off?: number | null
   /** on 的那条：我能不能取消、换掉（别人用的，要店主、他本人或者岗位能用这一条的人）。别的是空 */
   canTouch?: boolean | null
+  /** 1.0.14 on 的那条：是否为系统自动参与挂载 */
+  auto?: boolean | null
 }
 export interface PromoSaveBody {
   id?: number

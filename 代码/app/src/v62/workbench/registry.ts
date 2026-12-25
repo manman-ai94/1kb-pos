@@ -115,7 +115,7 @@ export const WB_FEATURE_MAP: Record<string, WbFeatureDef> = WB_FEATURES.reduce((
 }, {} as Record<string, WbFeatureDef>)
 
 export const MAX_WB_PINS = 20
-export const DEFAULT_BOSS_PINS = ['wine_mgr', 'wine_take', 'goods', 'member_add', 'topup', 'table_mgr', 'rpt_biz', 'closing_poster']
+export const DEFAULT_BOSS_PINS = ['wine_mgr', 'wine_take', 'goods', 'time_window', 'member_add', 'topup', 'table_mgr', 'rpt_biz', 'closing_poster']
 export const DEFAULT_STAFF_PINS = ['wine_mgr', 'wine_take', 'member_add', 'topup', 'wine_status', 'wine_vault']
 
 export function isWbFeatureVisible(f: WbFeatureDef): boolean {

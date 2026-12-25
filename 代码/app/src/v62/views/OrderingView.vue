@@ -6,11 +6,14 @@ defineOptions({ options: { virtualHost: true } })
 // - 去掉「沽清」按钮；有加购数量时「+」展开为「− N +」内联步进器
 // - 左下角为已加购物车按钮（点击展开购物车抽屉可改数/清空）
 // - 右下角并排「落单出吧台票」+ 绯红「结账付款」（#17）
-import { live } from '../live'
+import { live, submitQuickOrderAndCheckout } from '../live'
 import { computed, getCurrentInstance, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { state as coreState, fmt, showToast, openOverlay, closeOverlay } from '../core'
 import { img } from '@/utils/format'
 import { quickAddDraft, decMenuDraft, changeDraftItemQty, setMenuDraftQty, setDraftItemQty, clearOrderDraft, saveCurrentOrderDraft, openOrderSpecModal, submitOrderDraft, submitAndCheckout, submitGiftDraft, submitStoreDraft } from '../logic/ordering'
+
+const props = defineProps<{ quickMode?: boolean }>()
+const isQuickMode = computed<boolean>(() => !!props.quickMode)
 
 const state = coreState as any
 const cartOpen = ref<boolean>(false)
@@ -40,11 +43,12 @@ function confirmQtyEdit() {
   qtyModal.value = null
 }
 
-const t = computed<any>(() => state.tables.find((x: any) => x.id === state.activeTableId))
-// 0.9.0 #5 三模式：order 正常点单 | gift 赠送点单 | store 存酒选品
-const mode = computed<'order' | 'gift' | 'store'>(() => (state.orderingMode === 'gift' || state.orderingMode === 'store' ? state.orderingMode : 'order'))
-const modeTitle = computed(() => (mode.value === 'gift' ? '赠送点单' : mode.value === 'store' ? '选择存酒商品' : '点单'))
+const t = computed<any>(() => (isQuickMode.value ? null : state.tables.find((x: any) => x.id === state.activeTableId)))
+// 0.9.0 #5 三模式：order 正常点单 | gift 赠送点单 | store 存酒选品（仅点单模式恒定为 order，不污染物理桌规则与草稿）
+const mode = computed<'order' | 'gift' | 'store'>(() => (isQuickMode.value ? 'order' : (state.orderingMode === 'gift' || state.orderingMode === 'store' ? state.orderingMode : 'order')))
+const modeTitle = computed(() => (isQuickMode.value ? '点单' : mode.value === 'gift' ? '赠送点单' : mode.value === 'store' ? '选择存酒商品' : '点单'))
 const modeSub = computed(() => {
+  if (isQuickMode.value) return '仅点单模式 · 选完商品直接点击右下角「结账付款」'
   if (mode.value === 'gift') return '仅展示当前职位可赠送商品 · 选完点击右下角「赠送」'
   if (mode.value === 'store') return '仅展示可存酒商品 · 选完点击右下角「存酒」录入客人信息'
   return ((t.value && t.value.subBills[state.activeSubBillIdx] && t.value.subBills[state.activeSubBillIdx].label) || '主单') + ' · 点图选规格与数量'
@@ -57,7 +61,7 @@ const storeFallback = computed<boolean>(() => {
 })
 
 const activeTableRule = computed<any>(() => {
-  if (!live.on || !t.value) return null
+  if (isQuickMode.value || !live.on || !t.value) return null
   const tid = Number(t.value._id || 0)
   if (!tid) return null
   const map = state.tableRulesById
@@ -148,7 +152,7 @@ const cats = computed<string[]>(() => catSections.value.map((s) => s.cat))
 function exitOrdering() {
   // 0.9.5 #12 未清台时保留同一服务员当前桌购物车；返回后再次进点单自动恢复
   const curMode = mode.value
-  if (curMode === 'order') saveCurrentOrderDraft()
+  if (!isQuickMode.value && curMode === 'order') saveCurrentOrderDraft()
   const ret = state._orderingReturn || null
   state._orderingReturn = null
   state.orderingMode = 'order'
@@ -208,7 +212,7 @@ onMounted(() => {
   nextTick(() => setTimeout(measureSectionTops, 120))
 })
 onUnmounted(() => {
-  if (enteredMode === 'order' && mode.value === 'order') saveCurrentOrderDraft()
+  if (!isQuickMode.value && enteredMode === 'order' && mode.value === 'order') saveCurrentOrderDraft()
   if (state.orderingMode !== 'order') state.orderingMode = 'order'
   state._orderingReturn = null
 })
@@ -309,7 +313,22 @@ function isUnavailable(m: any): boolean {
   return !!m.soldOut || (!!m.isCombo && m.comboAvailable === false)
 }
 function hasSwapGroup(m: any): boolean {
-  return !!(m && m.isCombo && Array.isArray(m._comboGroups) && m._comboGroups.some((g: any) => Number(g.groupType) === 2))
+  return !!(m && m.isCombo && Array.isArray(m._comboGroups) && m._comboGroups.some((g: any) => Number(g.groupType) === 2 || Number(g.groupType) === 3))
+}
+function onQuickCheckoutTap() {
+  cartOpen.value = false
+  if (!state.orderDraft.length) {
+    showToast('请先选择商品', true)
+    return
+  }
+  if (live.on) {
+    submitQuickOrderAndCheckout()
+  } else {
+    showToast('仅点单直结请在真账号登录后使用', true)
+  }
+}
+function openQuickOrdersList() {
+  state.subScreen = 'orders'
 }
 
 function picOf(m: any): string {
@@ -345,14 +364,15 @@ function toggleCartDrawer() {
 </script>
 
 <template>
-  <view v-if="t" class="flex-1 flex flex-col overflow-hidden fade-in relative bg-[#09090D]">
-    <!-- 顶栏：避让微信胶囊，左上返回桌台详情 -->
+  <view v-if="t || isQuickMode" class="flex-1 flex flex-col overflow-hidden fade-in relative bg-[#09090D]">
+    <!-- 顶栏：避让微信胶囊；普通模式左上返回桌台详情，仅点单模式右侧带今日订单/待收款入口 -->
     <view class="k63-ord-head" style="padding-top:calc(var(--cap-top, 6px) + 2px);padding-right:var(--cap-right, 112px)">
-      <view class="k63-ord-back" data-qa="ord-back" @click="exitOrdering()">‹</view>
-      <view class="min-w-0">
-        <view class="k63-ord-title truncate">{{ t.id }} {{ modeTitle }}</view>
+      <view v-if="!isQuickMode" class="k63-ord-back" data-qa="ord-back" @click="exitOrdering()">‹</view>
+      <view class="min-w-0 flex-1">
+        <view class="k63-ord-title truncate">{{ isQuickMode ? '点单' : ((t ? t.id + ' ' : '') + modeTitle) }}</view>
         <view class="k63-ord-sub truncate">{{ modeSub }}</view>
       </view>
+      <view v-if="isQuickMode" class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10.5px] text-[#CFD6E6] shrink-0" data-qa="ord-quick-orders-btn" @click="openQuickOrdersList()">待收/订单</view>
     </view>
 
     <!-- 0.9.0 #5 赠送额度提示条 / 存酒筛选提示条 -->
@@ -520,14 +540,23 @@ function toggleCartDrawer() {
       </view>
     </view>
 
-    <!-- 底部固定控制坞：正常模式=购物车+落单+结账；赠送模式=购物车+赠送；存酒模式=购物车+存酒 -->
-    <view class="k63-ord-dock k64-safe-b">
+    <!-- 底部固定控制坞：仅点单模式只有购物车+结账；正常模式=购物车+落单+结账；赠送模式=购物车+赠送；存酒模式=购物车+存酒 -->
+    <view class="k63-ord-dock" :class="isQuickMode ? '' : 'k64-safe-b'">
       <view class="k63-ord-cart-btn" data-qa="ord-cart-btn" @click="toggleCartDrawer()">
         <text class="k63-ord-cart-ico">🛒</text>
         <view v-if="draftCount > 0" class="k63-ord-badge font-mono-num">{{ draftCount }}</view>
         <text class="k63-ord-cart-amt font-mono-num">{{ mode === 'store' ? `${draftCount} 支` : fmt(draftTotal) }}</text>
       </view>
-      <view v-if="mode === 'gift'" class="flex-1 flex items-center justify-end">
+      <view v-if="isQuickMode" class="flex-1 flex items-center justify-end">
+        <view
+          class="as-btn k63-ord-btn-pay"
+          :class="draftCount > 0 ? '' : 'k63-ord-btn-dim'"
+          style="min-width:144px;padding:0 24px;"
+          data-qa="ord-quick-pay-btn"
+          @click="onQuickCheckoutTap()"
+        >结账付款</view>
+      </view>
+      <view v-else-if="mode === 'gift'" class="flex-1 flex items-center justify-end">
         <view
           class="as-btn k63-ord-btn-pay"
           :class="draftCount > 0 ? '' : 'k63-ord-btn-dim'"

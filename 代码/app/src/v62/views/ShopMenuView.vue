@@ -40,9 +40,11 @@ function comboSummary(m: any): string {
   if (!gs.length) return '未配明细'
   const fixedCnt = gs.filter((g: any) => Number(g.groupType) === 1).reduce((s: number, g: any) => s + (Array.isArray(g.items) ? g.items.length : 0), 0)
   const swapCnt = gs.filter((g: any) => Number(g.groupType) === 2).length
+  const pickCnt = gs.filter((g: any) => Number(g.groupType) === 3).length
   const parts: string[] = []
   if (fixedCnt > 0) parts.push(`${fixedCnt} 项固定`)
   if (swapCnt > 0) parts.push(`${swapCnt} 组换品`)
+  if (pickCnt > 0) parts.push(`${pickCnt} 组单选`)
   return parts.join(' + ') || `${gs.length} 组`
 }
 

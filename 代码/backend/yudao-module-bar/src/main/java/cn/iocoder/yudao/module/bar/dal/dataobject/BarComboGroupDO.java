@@ -18,6 +18,8 @@ public class BarComboGroupDO extends BaseDO {
     public static final int TYPE_FIXED = 1;
     /** 换品组：下单时任选，总杯数必须等于 pickQty */
     public static final int TYPE_SWAP = 2;
+    /** 1.0.14 单选组（N 选 K 种）：每项有独立出品数量 qty>=1，下单按种类任选 pickQty 种 */
+    public static final int TYPE_PICK = 3;
 
     @TableId
     private Long id;

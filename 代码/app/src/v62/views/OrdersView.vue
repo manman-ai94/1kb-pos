@@ -9,7 +9,7 @@ import { state as coreState, tmp as coreTmp, fmt, showToast } from '../core'
 import { openOrderDetailModal } from '../logic/orders'
 import { startCheckout } from '../logic/checkout'
 import { buildStaffChoices, filterStaffChoices, pinyinInitials, type StaffChoice } from '../logic/staffSearch'
-import { live as liveMode, refreshOrders, refreshTables, refreshStaff } from '../live'
+import { live as liveMode, refreshOrders, refreshTables, refreshStaff, startQuickCheckout } from '../live'
 
 const state = coreState as any
 const tmp = coreTmp as any
@@ -130,6 +130,36 @@ const unpaidOrders = computed<any[]>(() => {
       })
     })
   })
+  // 1.0.14：合入「仅点单」模式下未付款的吧台直点单（不占物理桌，点击直进结账）
+  if (liveMode.on && Array.isArray(state.quickOpenOrders)) {
+    state.quickOpenOrders.forEach((q: any) => {
+      if (!q || !q.id) return
+      out.push({
+        id: 'quick_' + q.id,
+        isUnpaid: true,
+        _isQuick: true,
+        _orderId: Number(q.id),
+        table: q.tableNo || '吧台直点',
+        parentTable: q.tableNo || '吧台直点',
+        time: '',
+        openedAt: Number(q.openedAtMs || 0),
+        openedTime: q.openedTime || '',
+        staff: String(q.staff || '').trim(),
+        marketing: String(q.marketing || '').trim(),
+        tag: '吧台直点',
+        reversed: false,
+        _got: 0,
+        total: Number(q.payable != null ? q.payable : (q.total || 0)),
+        unpaidAmount: Number(q.unpaid != null ? q.unpaid : (q.payable || 0)),
+        paidAmount: Number(q.paid || 0),
+        itemCount: Number(q.itemCount || 0),
+        pay: '待收款',
+        channel: 'unpaid',
+        methods: [],
+        lines: [],
+      })
+    })
+  }
   return out
 })
 
@@ -309,6 +339,13 @@ function onTapOrderRow(o: any) {
   if (liveMode.on && liveMode.busy) return
   if (!o.isUnpaid) {
     openOrderDetailModal(o.id)
+    return
+  }
+  if (o._isQuick && o._orderId) {
+    tmp.returnToPendingCash = null
+    tmp.returnToWorkClearBoard = null
+    tmp.returnToOrders = true
+    startQuickCheckout(Number(o._orderId), false)
     return
   }
   const t = (state.tables || []).find((x: any) => x.id === o._tableCardId)

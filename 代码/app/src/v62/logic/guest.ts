@@ -44,10 +44,14 @@ export function guestAddCart(menuId, chosenSpec?, chosenRecipeIds?, chosenRecipe
     }
     const cPicks = Array.isArray(chosenComboPicks) && chosenComboPicks.length ? chosenComboPicks : undefined;
     const defSwapKey = (m._comboGroups || [])
-      .filter(g => Number(g.groupType) === 2)
+      .filter(g => Number(g.groupType) === 2 || Number(g.groupType) === 3)
       .slice()
       .sort((a, b) => Number(a.id) - Number(b.id))
-      .map(g => Number(g.id) + '=' + (g.items || []).filter(x => Number(x.qty || 0) > 0).sort((a, b) => Number(a.skuId) - Number(b.skuId)).map(x => `${Number(x.skuId)}:${Number(x.qty)}`).join(','))
+      .map(g => {
+        const isPick = Number(g.groupType) === 3;
+        const defIts = (g.items || []).filter(x => isPick ? (x.isDefault && Number(x.qty || 0) > 0) : Number(x.qty || 0) > 0);
+        return Number(g.id) + '=' + defIts.sort((a, b) => Number(a.skuId) - Number(b.skuId)).map(x => `${Number(x.skuId)}:${Number(x.qty)}`).join(',');
+      })
       .join(';');
     const pickedKey = cPicks
       ? [...cPicks]
@@ -61,8 +65,9 @@ export function guestAddCart(menuId, chosenSpec?, chosenRecipeIds?, chosenRecipe
     if (!displaySpec) {
       const parts = [];
       (m._comboGroups || []).forEach(g => {
+        const isPick = Number(g.groupType) === 3;
         (g.items || []).forEach(it => {
-          if (Number(it.qty || 0) > 0) {
+          if (isPick ? (it.isDefault && Number(it.qty || 0) > 0) : Number(it.qty || 0) > 0) {
             const sk = it.skuName && it.skuName !== '份' ? `(${it.skuName})` : '';
             parts.push(`${it.productName}${sk}×${it.qty}`);
           }

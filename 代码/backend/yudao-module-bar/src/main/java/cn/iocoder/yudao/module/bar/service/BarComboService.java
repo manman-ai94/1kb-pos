@@ -102,8 +102,10 @@ public class BarComboService {
             if (g.getItems().size() > 100) {
                 throw invalidParamException("单个套餐分组最多添加 100 款商品");
             }
-            if (g.getGroupType() == null || (g.getGroupType() != BarComboGroupDO.TYPE_FIXED && g.getGroupType() != BarComboGroupDO.TYPE_SWAP)) {
-                throw invalidParamException("套餐分组类型只能是固定商品组(1)或换品组(2)");
+            if (g.getGroupType() == null || (g.getGroupType() != BarComboGroupDO.TYPE_FIXED
+                    && g.getGroupType() != BarComboGroupDO.TYPE_SWAP
+                    && g.getGroupType() != BarComboGroupDO.TYPE_PICK)) {
+                throw invalidParamException("套餐分组类型只能是固定商品组(1)、换品组(2)或单选组(3)");
             }
             for (ComboItemSaveReq it : g.getItems()) {
                 if (it == null || it.getProductId() == null) {
@@ -154,8 +156,12 @@ public class BarComboService {
 
         for (int gi = 0; gi < groups.size(); gi++) {
             ComboGroupSaveReq gReq = groups.get(gi);
-            boolean isSwap = gReq.getGroupType() == BarComboGroupDO.TYPE_SWAP;
-            String gName = StrUtil.isBlank(gReq.getName()) ? (isSwap ? "换品组" + (gi + 1) : "固定商品") : gReq.getName().trim();
+            int gType = gReq.getGroupType();
+            boolean isSwap = gType == BarComboGroupDO.TYPE_SWAP;
+            boolean isPick = gType == BarComboGroupDO.TYPE_PICK;
+            String gName = StrUtil.isBlank(gReq.getName())
+                    ? (isSwap ? "换品组" + (gi + 1) : isPick ? "单选组" + (gi + 1) : "固定商品")
+                    : gReq.getName().trim();
             if (gName.length() > 64) {
                 gName = gName.substring(0, 64);
             }
@@ -165,18 +171,25 @@ public class BarComboService {
                     throw exception(COMBO_PICK_INVALID, "换品组「" + gName + "」必选数量须在 1 到 99 之间");
                 }
                 pickQty = gReq.getPickQty();
+            } else if (isPick) {
+                int maxKinds = Math.min(99, gReq.getItems().size());
+                if (gReq.getPickQty() == null || gReq.getPickQty() < 1 || gReq.getPickQty() > maxKinds) {
+                    throw exception(COMBO_PICK_INVALID, "单选组「" + gName + "」任选种数须在 1 到 " + maxKinds + " 之间");
+                }
+                pickQty = gReq.getPickQty();
             }
 
             BarComboGroupDO gDo = new BarComboGroupDO();
             gDo.setProductId(comboProductId);
             gDo.setName(gName);
-            gDo.setGroupType(gReq.getGroupType());
+            gDo.setGroupType(gType);
             gDo.setPickQty(pickQty);
             gDo.setSort(gReq.getSort() != null ? gReq.getSort() : gi);
 
             List<BarComboItemDO> pItems = new ArrayList<>();
             Set<Long> seenSkus = new HashSet<>();
             int swapDefaultSum = 0;
+            int pickDefaultCount = 0;
             for (int ii = 0; ii < gReq.getItems().size(); ii++) {
                 ComboItemSaveReq iReq = gReq.getItems().get(ii);
                 BarProductDO compProd = prodMap.get(iReq.getProductId());
@@ -207,15 +220,24 @@ public class BarComboService {
                 }
 
                 int qty = iReq.getQty() == null ? 0 : iReq.getQty();
-                if (!isSwap) {
+                boolean itemDefault = false;
+                if (gType == BarComboGroupDO.TYPE_FIXED) {
                     if (qty < 1 || qty > 99) {
                         throw invalidParamException("固定商品「" + compProd.getName() + "」数量须在 1 到 99 之间");
                     }
-                } else {
+                } else if (isSwap) {
                     if (qty < 0 || qty > pickQty) {
                         throw exception(COMBO_PICK_INVALID, "换品组「" + gName + "」默认数量须在 0 到 " + pickQty + " 之间");
                     }
                     swapDefaultSum = Math.addExact(swapDefaultSum, qty);
+                } else {
+                    if (qty < 1 || qty > 99) {
+                        throw exception(COMBO_PICK_INVALID, "单选组「" + gName + "」内「" + compProd.getName() + "」出品数量须在 1 到 99 之间");
+                    }
+                    itemDefault = Boolean.TRUE.equals(iReq.getIsDefault());
+                    if (itemDefault) {
+                        pickDefaultCount++;
+                    }
                 }
 
                 BarComboItemDO iDo = new BarComboItemDO();
@@ -223,6 +245,7 @@ public class BarComboService {
                 iDo.setProductId(compProd.getId());
                 iDo.setSkuId(compSku.getId());
                 iDo.setQty(qty);
+                iDo.setIsDefault(itemDefault);
                 iDo.setSort(iReq.getSort() != null ? iReq.getSort() : ii);
                 pItems.add(iDo);
 
@@ -235,6 +258,10 @@ public class BarComboService {
             if (isSwap && swapDefaultSum != pickQty) {
                 throw exception(COMBO_PICK_INVALID,
                         "换品组「" + gName + "」默认选中数量合计(" + swapDefaultSum + ")必须等于可选总数(" + pickQty + ")");
+            }
+            if (isPick && pickDefaultCount != pickQty) {
+                throw exception(COMBO_PICK_INVALID,
+                        "单选组「" + gName + "」默认勾选种数(" + pickDefaultCount + ")必须等于任选种数(" + pickQty + ")");
             }
             prepared.add(new PreparedGroup(gDo, pItems));
         }
@@ -279,17 +306,17 @@ public class BarComboService {
         return productMapper.selectList(new LambdaQueryWrapperX<BarProductDO>().in(BarProductDO::getId, comboIds));
     }
 
-    /** 归一化换品组选品指纹（供 placeOrder 幂等判重 samePlace 使用，防复用 requestId 改换品组吞单） */
+    /** 归一化可选组（换品组 + 单选组）选品指纹（供 placeOrder 幂等判重 samePlace 使用，防复用 requestId 改选吞单） */
     public String canonicalPicksSigForCompare(Long comboProductId, List<ComboPickGroupReq> clientPicks) {
         if (comboProductId == null) return "";
-        List<BarComboGroupDO> swapGroups = groupMapper.selectList(new LambdaQueryWrapperX<BarComboGroupDO>()
+        List<BarComboGroupDO> optGroups = groupMapper.selectList(new LambdaQueryWrapperX<BarComboGroupDO>()
                 .eq(BarComboGroupDO::getProductId, comboProductId)
-                .eq(BarComboGroupDO::getGroupType, BarComboGroupDO.TYPE_SWAP)
+                .in(BarComboGroupDO::getGroupType, BarComboGroupDO.TYPE_SWAP, BarComboGroupDO.TYPE_PICK)
                 .orderByAsc(BarComboGroupDO::getId));
-        if (swapGroups.isEmpty()) {
+        if (optGroups.isEmpty()) {
             return CollUtil.isNotEmpty(clientPicks) ? null : "";
         }
-        Set<Long> swapIds = swapGroups.stream().map(BarComboGroupDO::getId).collect(Collectors.toSet());
+        Set<Long> optIds = optGroups.stream().map(BarComboGroupDO::getId).collect(Collectors.toSet());
         List<BarComboItemDO> items = itemMapper.selectList(new LambdaQueryWrapperX<BarComboItemDO>()
                 .eq(BarComboItemDO::getComboProductId, comboProductId)
                 .orderByAsc(BarComboItemDO::getSkuId));
@@ -298,27 +325,42 @@ public class BarComboService {
         Map<Long, ComboPickGroupReq> clientByG = new HashMap<>();
         if (CollUtil.isNotEmpty(clientPicks)) {
             for (ComboPickGroupReq pg : clientPicks) {
-                if (pg == null || pg.getGroupId() == null || !swapIds.contains(pg.getGroupId())) return null;
+                if (pg == null || pg.getGroupId() == null || !optIds.contains(pg.getGroupId())) return null;
                 if (clientByG.put(pg.getGroupId(), pg) != null) return null;
             }
         }
         List<String> parts = new ArrayList<>();
-        for (BarComboGroupDO g : swapGroups) {
+        for (BarComboGroupDO g : optGroups) {
+            boolean isPick = Objects.equals(g.getGroupType(), BarComboGroupDO.TYPE_PICK);
+            List<BarComboItemDO> gList = byG.getOrDefault(g.getId(), List.of());
+            Map<Long, BarComboItemDO> dbBySku = gList.stream()
+                    .collect(Collectors.toMap(BarComboItemDO::getSkuId, x -> x, (a, b) -> a));
             TreeMap<Long, Integer> chosen = new TreeMap<>();
             ComboPickGroupReq cg = clientByG.get(g.getId());
             if (cg == null) {
-                for (BarComboItemDO ci : byG.getOrDefault(g.getId(), List.of())) {
-                    if (nz(ci.getQty()) > 0) chosen.put(ci.getSkuId(), ci.getQty());
+                for (BarComboItemDO ci : gList) {
+                    if (isPick) {
+                        if (Boolean.TRUE.equals(ci.getIsDefault()) && nz(ci.getQty()) > 0) {
+                            chosen.put(ci.getSkuId(), ci.getQty());
+                        }
+                    } else if (nz(ci.getQty()) > 0) {
+                        chosen.put(ci.getSkuId(), ci.getQty());
+                    }
                 }
             } else {
                 if (CollUtil.isEmpty(cg.getItems())) return null;
-                Set<Long> allowedSkus = byG.getOrDefault(g.getId(), List.of()).stream()
-                        .map(BarComboItemDO::getSkuId).collect(Collectors.toSet());
                 Set<Long> seenSkus = new HashSet<>();
                 for (ComboPickItemReq pi : cg.getItems()) {
-                    if (pi == null || pi.getSkuId() == null || nz(pi.getQty()) < 0) return null;
-                    if (!allowedSkus.contains(pi.getSkuId()) || !seenSkus.add(pi.getSkuId())) return null;
-                    if (nz(pi.getQty()) > 0) chosen.put(pi.getSkuId(), pi.getQty());
+                    if (pi == null || pi.getSkuId() == null) return null;
+                    BarComboItemDO dbItem = dbBySku.get(pi.getSkuId());
+                    if (dbItem == null || !seenSkus.add(pi.getSkuId())) return null;
+                    if (isPick) {
+                        int q = Math.max(1, nz(dbItem.getQty()));
+                        chosen.put(pi.getSkuId(), q);
+                    } else {
+                        if (nz(pi.getQty()) < 0) return null;
+                        if (nz(pi.getQty()) > 0) chosen.put(pi.getSkuId(), pi.getQty());
+                    }
                 }
             }
             String s = chosen.entrySet().stream().map(e -> e.getKey() + ":" + e.getValue()).collect(Collectors.joining(","));
@@ -327,7 +369,7 @@ public class BarComboService {
         return String.join(";", parts);
     }
 
-    /** 从订单明细已落库的 comboSnapshot 提取换品组选品指纹（与 canonicalPicksSigForCompare 同格式） */
+    /** 从订单明细已落库的 comboSnapshot 提取可选组（换品组 + 单选组）选品指纹（与 canonicalPicksSigForCompare 同格式） */
     public static String snapshotSwapSig(String comboSnapshot) {
         if (StrUtil.isBlank(comboSnapshot)) return "";
         try {
@@ -335,7 +377,8 @@ public class BarComboService {
             TreeMap<Long, String> byG = new TreeMap<>();
             for (int i = 0; i < arr.size(); i++) {
                 cn.hutool.json.JSONObject g = arr.getJSONObject(i);
-                if (g == null || !Integer.valueOf(BarComboGroupDO.TYPE_SWAP).equals(g.getInt("groupType"))) continue;
+                Integer gt = g == null ? null : g.getInt("groupType");
+                if (gt == null || (gt != BarComboGroupDO.TYPE_SWAP && gt != BarComboGroupDO.TYPE_PICK)) continue;
                 Long gid = g.getLong("groupId");
                 cn.hutool.json.JSONArray its = g.getJSONArray("items");
                 TreeMap<Long, Integer> chosen = new TreeMap<>();
@@ -432,16 +475,29 @@ public class BarComboService {
             boolean defaultSoldOut = false;
             String unavailReason = gs.isEmpty() ? "套餐尚未配置商品明细" : null;
 
-            // 先汇总全部固定组对各 SKU 的必占份数，避免同一 SKU 同时出现在固定组与换品组时高估可售态
+            // 先汇总全部固定组对各 SKU 的必占份数 + 全套餐默认组合对各 SKU 的合计占数（防跨组同 SKU 穿透）
             Map<Long, Integer> fixedUsedBySku = new HashMap<>();
+            Map<Long, Integer> defaultUsedBySku = new HashMap<>();
             for (BarComboGroupDO g : gs) {
-                if (g.getGroupType() == BarComboGroupDO.TYPE_FIXED) {
-                    for (BarComboItemDO ci : itemsByGroup.getOrDefault(g.getId(), List.of())) {
-                        fixedUsedBySku.merge(ci.getSkuId(), Math.max(1, nz(ci.getQty())), Integer::sum);
+                int gt = nz(g.getGroupType());
+                for (BarComboItemDO ci : itemsByGroup.getOrDefault(g.getId(), List.of())) {
+                    if (gt == BarComboGroupDO.TYPE_FIXED) {
+                        int q = Math.max(1, nz(ci.getQty()));
+                        fixedUsedBySku.merge(ci.getSkuId(), q, Integer::sum);
+                        defaultUsedBySku.merge(ci.getSkuId(), q, Integer::sum);
+                    } else if (gt == BarComboGroupDO.TYPE_SWAP) {
+                        if (nz(ci.getQty()) > 0) {
+                            defaultUsedBySku.merge(ci.getSkuId(), ci.getQty(), Integer::sum);
+                        }
+                    } else if (gt == BarComboGroupDO.TYPE_PICK) {
+                        if (Boolean.TRUE.equals(ci.getIsDefault()) && nz(ci.getQty()) > 0) {
+                            defaultUsedBySku.merge(ci.getSkuId(), ci.getQty(), Integer::sum);
+                        }
                     }
                 }
             }
 
+            Map<Long, Integer> minRequiredBySku = new HashMap<>(fixedUsedBySku);
             for (BarComboGroupDO g : gs) {
                 ComboGroupResp gr = new ComboGroupResp();
                 gr.setId(g.getId());
@@ -452,9 +508,14 @@ public class BarComboService {
 
                 List<BarComboItemDO> gItems = itemsByGroup.getOrDefault(g.getId(), List.of());
                 List<ComboItemResp> iResps = new ArrayList<>(gItems.size());
-                boolean isSwap = g.getGroupType() == BarComboGroupDO.TYPE_SWAP;
+                int gt = nz(g.getGroupType());
+                boolean isSwap = gt == BarComboGroupDO.TYPE_SWAP;
+                boolean isPick = gt == BarComboGroupDO.TYPE_PICK;
                 boolean swapHasInfinite = false;
                 long swapTotalAvailQty = 0;
+                int pickAvailCount = 0;
+                int swapAvailOptionCount = 0;
+                Long onlySwapAvailSkuId = null;
 
                 for (BarComboItemDO ci : gItems) {
                     BarProductDO cp = compProdMap.get(ci.getProductId());
@@ -480,6 +541,7 @@ public class BarComboService {
                     ir.setStationId(cp != null && cp.getStationId() != null ? cp.getStationId() : BarProductDO.STATION_BAR);
                     ir.setMemberPayPolicy(cp != null ? BarMemberPricingService.clampPolicy(cp.getMemberPayPolicy()) : 0);
                     ir.setQty(ci.getQty());
+                    ir.setIsDefault(isPick && Boolean.TRUE.equals(ci.getIsDefault()));
                     ir.setSort(ci.getSort());
                     ir.setAvailable(itemOk);
                     ir.setSoldOut(soldOut || !prodActive || !skuActive);
@@ -493,7 +555,7 @@ public class BarComboService {
                                 + "，比套餐(" + policyLabel(combo.getMemberPayPolicy()) + ")更严格");
                     }
 
-                    if (!isSwap) {
+                    if (gt == BarComboGroupDO.TYPE_FIXED) {
                         int needTotal = fixedUsedBySku.getOrDefault(ci.getSkuId(), Math.max(1, nz(ci.getQty())));
                         if (!itemOk || (rem != null && rem < needTotal)) {
                             available = false;
@@ -501,7 +563,7 @@ public class BarComboService {
                                 unavailReason = "固定品「" + ir.getProductName() + "」暂不可售或余量不足";
                             }
                         }
-                    } else {
+                    } else if (isSwap) {
                         Integer effRem = rem == null ? null : Math.max(0, rem - fixedUsedBySku.getOrDefault(ci.getSkuId(), 0));
                         boolean swapItemOk = itemOk && (effRem == null || effRem > 0);
                         ir.setRemainQty(effRem);
@@ -510,6 +572,8 @@ public class BarComboService {
                             ir.setSoldOut(true);
                         }
                         if (swapItemOk) {
+                            swapAvailOptionCount++;
+                            onlySwapAvailSkuId = ci.getSkuId();
                             if (effRem == null) {
                                 swapHasInfinite = true;
                             } else {
@@ -519,6 +583,20 @@ public class BarComboService {
                         if (nz(ci.getQty()) > 0 && (!swapItemOk || (effRem != null && effRem < ci.getQty()))) {
                             defaultSoldOut = true;
                         }
+                    } else if (isPick) {
+                        Integer effRem = rem == null ? null : Math.max(0, rem - fixedUsedBySku.getOrDefault(ci.getSkuId(), 0));
+                        int needPerPick = Math.max(1, nz(ci.getQty()));
+                        boolean pickItemOk = itemOk && (effRem == null || effRem >= needPerPick);
+                        ir.setRemainQty(effRem);
+                        ir.setAvailable(pickItemOk);
+                        if (!pickItemOk) {
+                            ir.setSoldOut(true);
+                        } else {
+                            pickAvailCount++;
+                        }
+                        if (Boolean.TRUE.equals(ci.getIsDefault()) && !pickItemOk) {
+                            defaultSoldOut = true;
+                        }
                     }
                 }
                 if (isSwap && !swapHasInfinite && swapTotalAvailQty < Math.max(1, nz(g.getPickQty()))) {
@@ -526,9 +604,46 @@ public class BarComboService {
                     if (unavailReason == null) {
                         unavailReason = "换品组「" + g.getName() + "」可选库存不足 " + g.getPickQty() + " 份";
                     }
+                } else if (isSwap && swapAvailOptionCount == 1 && onlySwapAvailSkuId != null) {
+                    minRequiredBySku.merge(onlySwapAvailSkuId, Math.max(1, nz(g.getPickQty())), Integer::sum);
+                }
+                if (isPick && pickAvailCount < Math.max(1, nz(g.getPickQty()))) {
+                    available = false;
+                    if (unavailReason == null) {
+                        unavailReason = "单选组「" + g.getName() + "」可选商品不足 " + g.getPickQty() + " 种";
+                    }
+                } else if (isPick && pickAvailCount == Math.max(1, nz(g.getPickQty()))) {
+                    for (ComboItemResp ir : iResps) {
+                        if (ir.isAvailable() && ir.getSkuId() != null) {
+                            minRequiredBySku.merge(ir.getSkuId(), Math.max(1, nz(ir.getQty())), Integer::sum);
+                        }
+                    }
                 }
                 gr.setItems(iResps);
                 gResps.add(gr);
+            }
+            if (available) {
+                for (Map.Entry<Long, Integer> me : minRequiredBySku.entrySet()) {
+                    BarSoldoutService.EffectiveState est = effBySku.get(me.getKey());
+                    if (est != null && est.getMode() == BarSkuSoldoutDO.MODE_QTY
+                            && est.getRemainQty() != null && me.getValue() > est.getRemainQty()) {
+                        available = false;
+                        if (unavailReason == null) {
+                            unavailReason = "组合内限量商品余量不足，暂不可售";
+                        }
+                        break;
+                    }
+                }
+            }
+            if (available && !defaultSoldOut) {
+                for (Map.Entry<Long, Integer> de : defaultUsedBySku.entrySet()) {
+                    BarSoldoutService.EffectiveState est = effBySku.get(de.getKey());
+                    if (est != null && est.getMode() == BarSkuSoldoutDO.MODE_QTY
+                            && est.getRemainQty() != null && de.getValue() > est.getRemainQty()) {
+                        defaultSoldOut = true;
+                        break;
+                    }
+                }
             }
 
             meta.setGroups(gResps);
@@ -589,13 +704,13 @@ public class BarComboService {
                 }
             }
         }
-        Set<Long> swapGroupIds = groups.stream()
-                .filter(g -> g.getGroupType() == BarComboGroupDO.TYPE_SWAP)
+        Set<Long> selectableGroupIds = groups.stream()
+                .filter(g -> g.getGroupType() == BarComboGroupDO.TYPE_SWAP || g.getGroupType() == BarComboGroupDO.TYPE_PICK)
                 .map(BarComboGroupDO::getId)
                 .collect(Collectors.toSet());
         for (Long gid : clientByGroup.keySet()) {
-            if (!swapGroupIds.contains(gid)) {
-                throw exception(COMBO_PICK_INVALID, "包含不属于本套餐换品组的编号");
+            if (!selectableGroupIds.contains(gid)) {
+                throw exception(COMBO_PICK_INVALID, "套餐分组已更新，请刷新酒单后重新选品");
             }
         }
 
@@ -630,10 +745,52 @@ public class BarComboService {
                         chosenSkuQty.put(ci.getSkuId(), ci.getQty());
                     }
                 }
+            } else if (g.getGroupType() == BarComboGroupDO.TYPE_PICK) {
+                int pickKinds = nz(g.getPickQty());
+                if (pickKinds < 1) {
+                    throw exception(COMBO_PICK_INVALID, "单选组「" + g.getName() + "」配置异常，请联系店长修改");
+                }
+                ComboPickGroupReq reqG = clientByGroup.get(g.getId());
+                if (reqG == null) {
+                    for (BarComboItemDO ci : gItems) {
+                        if (Boolean.TRUE.equals(ci.getIsDefault())) {
+                            int q = nz(ci.getQty());
+                            if (q < 1) {
+                                throw exception(COMBO_PICK_INVALID, "单选组「" + g.getName() + "」默认商品数量异常");
+                            }
+                            chosenSkuQty.put(ci.getSkuId(), q);
+                        }
+                    }
+                    if (chosenSkuQty.size() != pickKinds) {
+                        throw exception(COMBO_PICK_INVALID, "单选组「" + g.getName() + "」须选满 " + pickKinds + " 种商品");
+                    }
+                } else {
+                    if (CollUtil.isEmpty(reqG.getItems())) {
+                        throw exception(COMBO_PICK_INVALID, "单选组「" + g.getName() + "」尚未选品");
+                    }
+                    Set<Long> dupSku = new HashSet<>();
+                    for (ComboPickItemReq pi : reqG.getItems()) {
+                        if (pi == null || pi.getSkuId() == null) {
+                            throw exception(COMBO_PICK_INVALID, "单选组选品规格不能为空");
+                        }
+                        if (!dupSku.add(pi.getSkuId())) {
+                            throw exception(COMBO_PICK_INVALID, "单选组「" + g.getName() + "」不能重复选择同一商品");
+                        }
+                        BarComboItemDO dbItem = bySkuInGroup.get(pi.getSkuId());
+                        if (dbItem == null) {
+                            throw exception(COMBO_PICK_INVALID, "所选商品不属于单选组「" + g.getName() + "」");
+                        }
+                        int q = Math.max(1, nz(dbItem.getQty()));
+                        chosenSkuQty.put(pi.getSkuId(), q);
+                    }
+                    if (chosenSkuQty.size() != pickKinds) {
+                        throw exception(COMBO_PICK_INVALID,
+                                "单选组「" + g.getName() + "」须选满 " + pickKinds + " 种商品，当前已选 " + chosenSkuQty.size() + " 种");
+                    }
+                }
             } else {
                 ComboPickGroupReq reqG = clientByGroup.get(g.getId());
                 if (reqG == null) {
-                    // 未传该组自定义选品 -> 采用默认选数（支持一指默认直下）
                     for (BarComboItemDO ci : gItems) {
                         if (nz(ci.getQty()) > 0) {
                             chosenSkuQty.put(ci.getSkuId(), ci.getQty());
@@ -747,9 +904,9 @@ public class BarComboService {
     @Data
     public static class ComboGroupSaveReq {
         private String name;
-        /** 1 固定商品组 2 换品组 */
+        /** 1 固定商品组 2 换品组 3 单选组（N选K种） */
         private Integer groupType;
-        /** 换品组必选总杯数(>=1)；固定组传 0 或 null */
+        /** 换品组=必选总杯数(>=1)；单选组=任选种数(1..items.size())；固定组传 0 或 null */
         private Integer pickQty;
         private Integer sort;
         private List<ComboItemSaveReq> items;
@@ -759,8 +916,10 @@ public class BarComboService {
     public static class ComboItemSaveReq {
         private Long productId;
         private Long skuId;
-        /** 固定组=固定份数(>=1)；换品组=默认选数(>=0) */
+        /** 固定组=固定份数(>=1)；换品组=默认选数(>=0)；单选组=该品出品数(>=1) */
         private Integer qty;
+        /** 单选组(groupType=3)是否默认选中 */
+        private Boolean isDefault;
         private Integer sort;
     }
 
@@ -806,6 +965,7 @@ public class BarComboService {
         private Integer stationId;
         private Integer memberPayPolicy;
         private Integer qty;
+        private Boolean isDefault;
         private Integer sort;
         private boolean available;
         private boolean soldOut;

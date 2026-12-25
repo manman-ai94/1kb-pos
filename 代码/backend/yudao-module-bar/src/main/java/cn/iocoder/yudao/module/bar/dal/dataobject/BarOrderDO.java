@@ -39,6 +39,12 @@ public class BarOrderDO extends BaseDO {
     public static final int STATUS_CANCELED = 2;
     /** 已并台：并到了另一张单上 */
     public static final int STATUS_MERGED = 3;
+    /** 1.0.14 仅点单（吧台直点）虚拟桌台编号：不占物理桌（open_key=NULL），可多人并发直点 */
+    public static final long QUICK_TABLE_ID = 0L;
+
+    public boolean isQuickOrder() {
+        return Long.valueOf(QUICK_TABLE_ID).equals(this.tableId);
+    }
 
     @TableId
     private Long id;
@@ -87,6 +93,8 @@ public class BarOrderDO extends BaseDO {
     private String promoName;
     /** 预设优惠（打折、满减）让掉多少，单位：分。等于这张单每样酒的 promoOff 之和；用着手动折扣时是 0 */
     private Integer promoOff;
+    /** 1.0.14 人工撤销过活动折扣（1=不再自动重挂，除非人工手动重选） */
+    private Boolean autoPromoRevoked;
     /** 1.0.5 Batch 4A（3A）：结账启用动态会员价绑定的会员卡 ID（null = 未启用会员价） */
     private Long memberPriceCardId;
     /** 1.0.5 Batch 4A（3A）：整单会员价优惠总额（分；每行仅替换 SKU 底价，不打折做法加价，与预设优惠同行取更低不叠加） */

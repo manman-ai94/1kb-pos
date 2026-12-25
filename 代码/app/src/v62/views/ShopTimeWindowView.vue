@@ -191,7 +191,7 @@ function confirmDelete(r: any) {
         <view class="flex items-center gap-2 min-w-0 flex-1">
           <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs shrink-0 text-center" data-qa="tw-back" @click="state.subScreen = null">‹</view>
           <view class="min-w-0">
-            <view class="text-sm font-semibold text-[#F4F6FA] truncate">时段品管理</view>
+            <view class="text-sm font-semibold text-[#F4F6FA] truncate">时段品</view>
             <view class="text-[10px] text-[#8E95A8]">共 {{ rules.length }} 条时段规则 · 选分类自动覆盖未来新品</view>
           </view>
         </view>

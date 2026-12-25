@@ -21,10 +21,12 @@ import {
   setKeepScreenOnPref,
   setLongPressTablePref,
   setNewOrderSoundPref,
+  setTableOrderModePref,
   tapHaptic,
   toggleMoneyMask,
   type DefaultTabPref,
   type LongPressTableAction,
+  type TableOrderModePref,
 } from '@/utils/devicePrefs'
 import { state as coreState, fmt, openOverlay, showToast } from '../core'
 import { live, leaveLive, purgeBossSensitiveCache, refreshMenu, refreshMore, refreshTables } from '../live'
@@ -289,6 +291,7 @@ const subDrawerOpen = ref(false)
 const permsOpen = ref(false)
 const defaultTabOpen = ref(false)
 const longPressOpen = ref(false)
+const tableOrderModeOpen = ref(false)
 const diagOpen = ref(false)
 const logoutOpen = ref(false)
 const logoutMode = ref<'logout' | 'switch'>('logout')
@@ -419,6 +422,23 @@ function onToggleSound() {
 }
 
 // 1.0.11 新增#1：长按已开台桌台快捷直达（点单 / 赠送 / 结账），仅本机生效
+const isOrderOnlyMode = computed(() => devicePrefs.tableOrderMode === 'order_only')
+const tableOrderModeLabel = computed(() => (isOrderOnlyMode.value ? '仅点单' : '仅桌台点单'))
+const tableOrderModeOptions = computed<Array<{ id: TableOrderModePref; label: string; desc: string; on: boolean }>>(() => [
+  { id: 'table_only', label: '仅桌台点单', desc: '底部显示「桌台」，按桌开台点单、支持先落单或直接结账', on: devicePrefs.tableOrderMode !== 'order_only' },
+  { id: 'order_only', label: '仅点单', desc: '底部「桌台」变为「点单」，进点单页直走结账付款（无先落单）', on: devicePrefs.tableOrderMode === 'order_only' },
+])
+function pickTableOrderMode(mode: TableOrderModePref) {
+  const prev = devicePrefs.tableOrderMode
+  setTableOrderModePref(mode)
+  if (prev !== mode) {
+    state.orderDraft = []
+    if (mode === 'order_only') state.orderingMode = 'order'
+  }
+  tableOrderModeOpen.value = false
+  showToast(mode === 'order_only' ? '已切为「仅点单」（仅当前手机生效）' : '已切为「仅桌台点单」')
+}
+
 const longPressTargetLabel = computed(() => {
   if (!devicePrefs.longPressTableEnabled) return '已关闭'
   const a = devicePrefs.longPressTableAction
@@ -963,6 +983,20 @@ onUnmounted(() => {
               class="mine-row mine-row-sep"
               hover-class="k63-press"
               :hover-stay-time="70"
+              data-qa="mine-table-order-mode"
+              @click="tableOrderModeOpen = true"
+            >
+              <view class="mine-row-stack">
+                <text class="mine-row-lbl">桌台点单</text>
+                <text class="mine-row-hint">仅当前手机生效 · 仅桌台点单 / 仅点单直结</text>
+              </view>
+              <text class="mine-row-val" :class="isOrderOnlyMode ? 'mine-txt-plat' : ''">{{ tableOrderModeLabel }} ›</text>
+            </view>
+
+            <view
+              class="mine-row mine-row-sep"
+              hover-class="k63-press"
+              :hover-stay-time="70"
               data-qa="mine-longpress-table"
               @click="longPressOpen = true"
             >
@@ -1123,6 +1157,36 @@ onUnmounted(() => {
             <text class="mine-row-val" :class="opt.on ? 'mine-txt-plat' : ''">{{ opt.on ? '当前' : '' }}</text>
           </view>
         </view>
+      </view>
+    </view>
+
+    <!-- 抽屉 3A：1.0.14 新增#1 桌台点单模式（仅当前手机生效） -->
+    <view v-if="tableOrderModeOpen" class="k63-staff-mask" data-qa="mine-table-order-mode-modal">
+      <view class="absolute inset-0 bg-black/80" @click="tableOrderModeOpen = false"></view>
+      <view class="relative z-10 w-full sheet-up k63-staff-sheet k64-safe-b">
+        <view class="flex items-center justify-between">
+          <view class="text-sm font-semibold text-[#F4F6FA]">桌台点单参数设置</view>
+          <view class="w-7 h-7 rounded-full btn-dark text-xs flex items-center justify-center" @click="tableOrderModeOpen = false">✕</view>
+        </view>
+        <view class="mine-perm-list">
+          <view
+            v-for="(opt, oi) in tableOrderModeOptions"
+            :key="opt.id"
+            class="mine-row"
+            :class="oi > 0 ? 'mine-row-sep' : ''"
+            hover-class="k63-press"
+            :hover-stay-time="70"
+            :data-qa="'mine-order-mode-opt-' + opt.id"
+            @click="pickTableOrderMode(opt.id)"
+          >
+            <view class="mine-row-stack">
+              <text class="mine-row-lbl">{{ opt.label }}</text>
+              <text class="mine-row-hint">{{ opt.desc }}</text>
+            </view>
+            <text class="mine-row-val" :class="opt.on ? 'mine-txt-plat' : ''">{{ opt.on ? '当前' : '' }}</text>
+          </view>
+        </view>
+        <view class="text-[10px] text-[#6A6E80]">仅当前手机生效，不影响店内其他设备。切为「仅点单」后，已下单未付款记录可在「今日订单 → 待收款」继续收款。</view>
       </view>
     </view>
 

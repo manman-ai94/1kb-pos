@@ -313,7 +313,7 @@ public class BarTableRuleService {
 
     public void validateOrderItemsInTx(BarOrderDO order, Map<Long, Integer> batchQtyByProduct,
                                        Map<Long, BarProductDO> prodCache, Map<Long, Integer> releasedQtyByProduct) {
-        if (order == null || order.getTableId() == null || CollUtil.isEmpty(batchQtyByProduct)) {
+        if (order == null || order.getTableId() == null || order.getTableId() <= 0L || CollUtil.isEmpty(batchQtyByProduct)) {
             return;
         }
         BarTableRuleDO rule = getRule(order.getTableId());

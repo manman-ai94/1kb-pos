@@ -24,8 +24,10 @@ public class BarComboItemDO extends BaseDO {
     private Long productId;
     /** 组件 SKU bar_product_sku.id（必须归属 productId） */
     private Long skuId;
-    /** 固定组=固定份数(>=1)；换品组=默认选数(>=0，组内合计等于 pickQty) */
+    /** 固定组=固定份数(>=1)；换品组=默认选数(>=0，组内合计等于 pickQty)；单选组=该品出品数量(>=1) */
     private Integer qty;
+    /** 1.0.14 单选组(group_type=3)是否默认选中；固定组与换品组固定为 false */
+    private Boolean isDefault;
     /** 组内排序，小的在前 */
     private Integer sort;
 }

@@ -119,6 +119,13 @@ export function describeComboMenu(m: any): { fixedSummary: string; fullSummary: 
       const opts = (g.items || []).map((it: any) => String(it.productName || '').trim()).filter(Boolean)
       const optPreview = opts.length > 3 ? opts.slice(0, 3).join('/') + '等' : opts.join('/')
       allParts.push(`${gName}任选${pickQty}份${optPreview ? '(' + optPreview + ')' : ''}`)
+    } else if (gType === 3) {
+      swapGroups.push(g)
+      const pickQty = Math.max(1, Number(g.pickQty) || 1)
+      const gName = String(g.name || '单选').trim()
+      const opts = (g.items || []).map((it: any) => `${String(it.productName || '').trim()}×${it.qty || 1}`).filter(Boolean)
+      const optPreview = opts.length > 3 ? opts.slice(0, 3).join('/') + '等' : opts.join('/')
+      allParts.push(`${gName}任选${pickQty}种${optPreview ? '(' + optPreview + ')' : ''}`)
     }
   })
   return {
@@ -216,6 +223,17 @@ export function initSwapPickState(entries: CouponComboEntry[]): Record<string, R
       const pickQty = Math.max(1, Number(g.pickQty) || 1)
       const items: any[] = Array.isArray(g.items) ? g.items : []
       const gMap: Record<number, number> = {}
+      if (Number(g.groupType) === 3) {
+        // 1.0.14 单选组：默认项若售罄严禁静默替客人换品，仅预选在售默认项，让操作人显式点选替代品
+        items.forEach((it: any) => {
+          const q = Math.max(1, Number(it.qty || 1))
+          if (it.isDefault && !it.soldOut && (it.remainQty == null || Number(it.remainQty) >= q)) {
+            gMap[Number(it.skuId)] = q
+          }
+        })
+        out[gk] = gMap
+        return
+      }
       const defItems = items.filter((it: any) => Number(it.qty) > 0)
       const defOk = defItems.length > 0
         && defItems.every((it: any) => !it.soldOut && (it.remainQty == null || Number(it.remainQty) >= Number(it.qty)))
@@ -247,7 +265,7 @@ export function validateAndBuildItemPicks(
 ): { error: string; itemPicks: { itemIndex: number; productId: number; comboPicks: { groupId: number; items: { skuId: number; qty: number }[] }[] }[] } {
   const mult = Math.max(1, Math.floor(Number(couponQty) || 1))
   const itemPicks: { itemIndex: number; productId: number; comboPicks: { groupId: number; items: { skuId: number; qty: number }[] }[] }[] = []
-  // 1.0.13-rc2 P2-4：跨组共享同一限量子杯时累计总需量，防单组放行但跨组超卖
+  // 1.0.13-rc2 P2-4 + 1.0.14：跨组共享同一限量子杯时累计总需量，防单组放行但跨组超卖
   const usedBySku: Record<number, number> = {}
   for (const entry of entries) {
     const comboPicks: { groupId: number; items: { skuId: number; qty: number }[] }[] = []
@@ -255,6 +273,7 @@ export function validateAndBuildItemPicks(
     for (const g of entry.swapGroups) {
       const gk = `${entry.itemIndex}_${Number(g.id)}`
       const pickQty = Math.max(1, Number(g.pickQty) || 1)
+      const isPick = Number(g.groupType) === 3
       const gm = pickedMap[gk] || {}
       const bySku: Record<number, any> = {}
       ;(g.items || []).forEach((it: any) => { if (it && it.skuId) bySku[Number(it.skuId)] = it })
@@ -262,12 +281,13 @@ export function validateAndBuildItemPicks(
       let sum = 0
       for (const sidStr of Object.keys(gm)) {
         const sid = Number(sidStr)
-        const q = Math.max(0, Math.floor(Number(gm[sid] || 0)))
-        if (q > 0) {
+        const rawQ = Math.max(0, Math.floor(Number(gm[sid] || 0)))
+        if (rawQ > 0) {
           const it = bySku[sid]
           if (it && it.soldOut) {
             return { error: `「${it.productName || '该商品'}」已估清，请换选其他项`, itemPicks: [] }
           }
+          const q = isPick ? Math.max(1, Number((it && it.qty) || rawQ)) : rawQ
           const needTotal = (usedBySku[sid] || 0) + q * entryMult
           if (it && it.remainQty != null && needTotal > Number(it.remainQty)) {
             return { error: `「${it.productName || '该商品'}」今日仅剩 ${it.remainQty} 份，本次共需 ${needTotal} 份`, itemPicks: [] }
@@ -277,11 +297,20 @@ export function validateAndBuildItemPicks(
           sum += q
         }
       }
-      if (sum < pickQty) {
-        return { error: `「${entry.productName}」的「${g.name || '换品组'}」还差 ${pickQty - sum} 份`, itemPicks: [] }
-      }
-      if (sum > pickQty) {
-        return { error: `「${entry.productName}」的「${g.name || '换品组'}」多选了 ${sum - pickQty} 份`, itemPicks: [] }
+      if (isPick) {
+        if (chosen.length < pickQty) {
+          return { error: `「${entry.productName}」的「${g.name || '单选组'}」还差 ${pickQty - chosen.length} 种`, itemPicks: [] }
+        }
+        if (chosen.length > pickQty) {
+          return { error: `「${entry.productName}」的「${g.name || '单选组'}」多选了 ${chosen.length - pickQty} 种`, itemPicks: [] }
+        }
+      } else {
+        if (sum < pickQty) {
+          return { error: `「${entry.productName}」的「${g.name || '换品组'}」还差 ${pickQty - sum} 份`, itemPicks: [] }
+        }
+        if (sum > pickQty) {
+          return { error: `「${entry.productName}」的「${g.name || '换品组'}」多选了 ${sum - pickQty} 份`, itemPicks: [] }
+        }
       }
       comboPicks.push({ groupId: Number(g.id), items: chosen })
     }

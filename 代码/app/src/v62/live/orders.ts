@@ -5,7 +5,7 @@ import { me, sessionGen } from '@/utils/session'
 import { ridKeeper } from '@/utils/rid'
 import { state, tmp, fmt, showToast, closeOverlay, openOverlay } from '../core'
 import { K, LABEL, METHOD, fail, fen, hhmm, live, onLeaveLive, ord, yuan } from './shared'
-import { refreshMenu, refreshTables } from './tables'
+import { refreshMenu, refreshTables, itemsOf, markedPaid } from './tables'
 import { refreshBoard, refreshCredit } from './board'
 import { submitOverGiftOrder } from './approval'
 
@@ -60,10 +60,14 @@ export function quickAddDraft(
     const basePrice = defSku && defSku.price != null ? defSku.price : m.price
     const st = hold ? 'held' : 'served'
     const defSwapKey = (m._comboGroups || [])
-      .filter((g: any) => Number(g.groupType) === 2)
+      .filter((g: any) => Number(g.groupType) === 2 || Number(g.groupType) === 3)
       .slice()
       .sort((a: any, b: any) => Number(a.id) - Number(b.id))
-      .map((g: any) => Number(g.id) + '=' + (g.items || []).filter((x: any) => Number(x.qty || 0) > 0).sort((a: any, b: any) => Number(a.skuId) - Number(b.skuId)).map((x: any) => `${Number(x.skuId)}:${Number(x.qty)}`).join(','))
+      .map((g: any) => {
+        const isPick = Number(g.groupType) === 3
+        const defIts = (g.items || []).filter((x: any) => (isPick ? (x.isDefault && Number(x.qty || 0) > 0) : Number(x.qty || 0) > 0))
+        return Number(g.id) + '=' + defIts.sort((a: any, b: any) => Number(a.skuId) - Number(b.skuId)).map((x: any) => `${Number(x.skuId)}:${Number(x.qty)}`).join(',')
+      })
       .join(';')
     const pickedKey = comboPicks && comboPicks.length
       ? comboPicks
@@ -77,8 +81,9 @@ export function quickAddDraft(
     if (!labelText) {
       const parts: string[] = []
       ;(m._comboGroups || []).forEach((g: any) => {
+        const isPick = Number(g.groupType) === 3
         ;(g.items || []).forEach((it: any) => {
-          if (Number(it.qty || 0) > 0) {
+          if (isPick ? (it.isDefault && Number(it.qty || 0) > 0) : Number(it.qty || 0) > 0) {
             const sk = it.skuName && it.skuName !== '份' ? `(${it.skuName})` : ''
             parts.push(`${it.productName}${sk}×${it.qty}`)
           }
@@ -325,7 +330,7 @@ export async function toggleSoldOut(menuId: string) {
 // 页面上"无 / 9折 / 85折 / 抹零"是直接改 state.checkout 的：这里盯着它（watch），一变就告诉后端、再取一遍账；
 // 后端不答应（没权限、超了"最多优惠到"）就改回去。
 // link：联着的那张单的账（联台、而且选了"已合并"一起结时用）；linkId 是它的单号
-export const P = reactive({ info: null as any, orderId: 0, syncing: false, link: null as any, linkId: 0 })
+export const P = reactive({ info: null as any, orderId: 0, syncing: false, link: null as any, linkId: 0, isQuick: false, quickOrder: null as any })
 let paySeq = 0
 export function resetPayState() {
   paySeq++
@@ -334,15 +339,177 @@ export function resetPayState() {
   P.syncing = false
   P.link = null
   P.linkId = 0
+  P.isQuick = false
+  P.quickOrder = null
 }
 onLeaveLive(resetPayState)
 
+export const isQuickCheckout = () => !!P.isQuick
+
+function buildQuickOrderObj(detail: any, info: any, orderId: number) {
+  const items = detail ? itemsOf(detail) : []
+  const tno = (detail && detail.tableNo) || (info && info.tableNo) || ('直点#' + String(orderId % 1000).padStart(3, '0'))
+  const pPaid = info ? yuan(Math.max(0, (info.paid || 0) - markedPaid(detail) - (info.deposit || 0))) : 0
+  return {
+    id: tno,
+    _orderId: orderId,
+    linkedTo: null,
+    subBills: [{ label: '直点单', items, partialPaid: pPaid, _orderId: orderId }],
+  }
+}
+
+export const quickPlaceRid = ridKeeper()
+/** 1.0.14 仅点单模式（吧台直点）：选完酒水直接原子建直点单并进结账页 */
+export async function submitQuickOrderAndCheckout(): Promise<boolean> {
+  if (live.busy) return false
+  if (!state.orderDraft.length) {
+    showToast('请先选择商品', true)
+    return false
+  }
+  const merged: Record<string, any> = {}
+  state.orderDraft.forEach((d: any) => {
+    if (d._gid) { const k = 'g' + d._gid; if (merged[k]) merged[k].quantity += d.qty; else merged[k] = { grouponId: d._gid, quantity: d.qty, picks: d._picks && d._picks.length ? d._picks : undefined }; return }
+    const hold = d.state === 'held'
+    const key = d._pid + '|' + (d._skuId || '') + '|' + (d._rKey || '') + '|' + (d._cKey || '') + '|' + (d._specs || []).map((s: any) => s.option).join('|') + (hold ? '|hold' : '')
+    if (merged[key]) merged[key].quantity += d.qty
+    else merged[key] = { productId: d._pid, skuId: d._skuId || undefined, quantity: d.qty, specs: d._specs, recipeOptionIds: d._recipeIds, comboPicks: d._comboPicks, hold: hold || undefined }
+  })
+  const rows = Object.values(merged)
+  const sig = JSON.stringify(rows)
+  const draftBackup = state.orderDraft.map((d: any) => ({ ...d }))
+  live.busy = true
+  try {
+    const res = await Api.quickPlaceOrder(rows, undefined, quickPlaceRid.get(sig))
+    quickPlaceRid.done()
+    ;(tmp as any).lastQuickDraft = draftBackup
+    state.orderDraft = []
+    live.busy = false
+    const entered = await startQuickCheckout(res.orderId, true)
+    refreshTables().catch(() => {})
+    if (!entered) {
+      showToast('直点单已生成，请点右上角「待收/订单」继续收款', true)
+    }
+    return true
+  } catch (e: any) {
+    if (e && e.code === Api.REQUEST_ID_REUSED) quickPlaceRid.done()
+    fail(e)
+    refreshMenu().catch(() => {})
+    return false
+  } finally { live.busy = false }
+}
+
+/** 1.0.14 进入吧台直点单的结账页（支持从仅点单页直进或从「今日订单 → 待收款」续结） */
+export async function startQuickCheckout(orderId: number, fromQuickOrdering = false): Promise<boolean> {
+  if (!orderId || live.busy) return false
+  live.busy = true
+  try {
+    const [detail, info] = await Promise.all([Api.getOrder(orderId), Api.getPayInfo(orderId)])
+    if (!info || info.status !== 0) {
+      ;(tmp as any).returnToOrders = null
+      showToast('该直点单已结清或已取消', true)
+      refreshTables().catch(() => {})
+      refreshOrders().catch(() => {})
+      return false
+    }
+    P.orderId = orderId
+    P.info = info
+    P.isQuick = true
+    P.quickOrder = buildQuickOrderObj(detail, info, orderId)
+    P.link = null
+    P.linkId = 0
+    ;(state as any).activeTableId = P.quickOrder.id
+    state.activeSubBillIdx = 0
+    ;(tmp as any).fromQuickOrdering = fromQuickOrdering
+    state.checkout = { discountRate: 1, roundZero: false, wipeAmount: 0, splitMode: false, splitSelected: [], includeLinked: false, waiveMinSpend: false } as any
+    P.syncing = true
+    state.checkout.discountRate = (info.discountRate || 100) / 100
+    state.checkout.roundZero = !!info.wipeZero
+    ;(state.checkout as any).wipeAmount = yuan(info.reduceAmount || 0)
+    state.checkout.waiveMinSpend = !!info.minWaived
+    await nextTick()
+    P.syncing = false
+    closeOverlay()
+    ;(state as any).subScreen = 'checkout'
+    return true
+  } catch (e) {
+    ;(tmp as any).returnToOrders = null
+    fail(e)
+    return false
+  } finally { live.busy = false }
+}
+
+export function quickCheckoutSubBill() {
+  return P.isQuick && P.quickOrder && P.quickOrder.subBills ? P.quickOrder.subBills[0] : null
+}
+
+export function quickCheckoutUnpaidYuan(): number {
+  if (!P.isQuick || !P.info) return 0
+  return Math.max(0, yuan(P.info.normalDue || 0))
+}
+
+export function quickCheckoutSettled(): boolean {
+  return !!(P.isQuick && P.info && P.info.status === 1)
+}
+
+/** 1.0.14 吧台直点单结清/挂账后的统一收尾（清理直点草稿、returnToOrders 与结账态，防跨路径残留） */
+export function finishQuickCheckout(msg: string) {
+  const retOrd = !!(tmp as any).returnToOrders
+  ;(tmp as any).lastQuickDraft = null
+  ;(tmp as any).fromQuickOrdering = false
+  ;(tmp as any).returnToWorkClearBoard = null
+  ;(tmp as any).returnToOrders = null
+  resetPayState()
+  closeOverlay()
+  refreshOrders().catch(() => {})
+  if (retOrd) {
+    ;(state as any).subScreen = 'orders'
+  } else {
+    ;(state as any).subScreen = null
+    state.tab = 'tables'
+  }
+  showToast(msg)
+}
+
+/** 1.0.14 仅点单模式「返回改单」：撤掉未收款直点单并带回原购物车 */
+export async function cancelQuickCheckoutAndReturn() {
+  if (live.busy) return
+  const oid = P.orderId
+  if (!P.isQuick || !oid) {
+    ;(state as any).subScreen = null
+    return
+  }
+  live.busy = true
+  try {
+    await Api.cancelQuickOrder(oid)
+    const backup = (tmp as any).lastQuickDraft
+    if (Array.isArray(backup) && backup.length && !state.orderDraft.length) {
+      ;(state as any).orderDraft = backup
+    }
+    ;(tmp as any).lastQuickDraft = null
+    ;(tmp as any).fromQuickOrdering = false
+    resetPayState()
+    closeOverlay()
+    ;(state as any).subScreen = null
+    state.tab = 'tables'
+    refreshTables().catch(() => {})
+    showToast('已退回点单，可继续修改')
+  } catch (e) {
+    fail(e)
+    syncCheckoutAfterFail()
+  } finally { live.busy = false }
+}
+
 export async function loadPay() {
   const seq = ++paySeq, oid = P.orderId
-  const info = await Api.getPayInfo(oid)
+  const [info, quickDetail] = P.isQuick
+    ? await Promise.all([Api.getPayInfo(oid), Api.getOrder(oid).catch(() => null)])
+    : [await Api.getPayInfo(oid), null]
   if (seq !== paySeq || oid !== P.orderId) return
+  if (P.isQuick && quickDetail) {
+    P.quickOrder = buildQuickOrderObj(quickDetail, info, oid)
+  }
   // 联着的那一桌：它的账也取来（它可能刚被结掉、清掉，取不到就当没联）
-  const t = state.tables.find((x: any) => x.id === state.activeTableId)
+  const t = P.isQuick ? null : state.tables.find((x: any) => x.id === state.activeTableId)
   const lo = t && t.linkedTo && t.subBills.length === 1 ? ord(t.linkedTo) : null
   let linkId = lo && !lo.settled ? lo.id : 0
   let link = linkId ? await Api.getPayInfo(linkId).catch(() => null) : null
@@ -358,6 +525,78 @@ export async function loadPay() {
   state.checkout.waiveMinSpend = !!P.info.minWaived
   await nextTick()
   P.syncing = false
+}
+
+/** 1.0.14 结账页拉取当前订单可用活动折扣列表 */
+export async function loadCheckoutPromos(): Promise<Api.Promo[]> {
+  if (!live.on || !P.orderId) return []
+  try {
+    return (await Api.getUsablePromos(P.orderId)) || []
+  } catch (e: any) {
+    if (e && e.code === Api.MODULE_OFF) return []
+    fail(e)
+    return []
+  }
+}
+
+/** 1.0.14 结账页手动应用活动折扣（命中手动折扣替换时弹确认并重调 confirmReplace=true） */
+export async function applyCheckoutPromo(promoId: number, confirmReplace = false): Promise<boolean> {
+  if (live.busy || !P.orderId || !promoId) return false
+  if (checkoutLost()) { leaveLostCheckout(); return false }
+  live.busy = true
+  try {
+    await Api.applyPromo(P.orderId, promoId, confirmReplace || undefined)
+    await loadPay()
+    await refreshTables()
+    if (P.info && P.info.status === 1) {
+      live.busy = false
+      await afterMoney(String((P.quickOrder && P.quickOrder.id) || state.activeTableId || ''), '活动优惠', 0)
+      return true
+    }
+    showToast('已应用活动折扣')
+    return true
+  } catch (e: any) {
+    if (e && e.code === Api.PROMO_REPLACES_MANUAL && !confirmReplace) {
+      live.busy = false
+      return await new Promise<boolean>((resolve) => {
+        uni.showModal({
+          title: '替换当前手动折扣',
+          content: String((e && (e.msg || e.message)) || '应用该活动将替换当前手动折扣，确认替换吗？'),
+          confirmText: '确认替换',
+          cancelText: '取消',
+          success: async (res) => {
+            if (res.confirm) {
+              resolve(await applyCheckoutPromo(promoId, true))
+            } else {
+              resolve(false)
+            }
+          },
+          fail: () => resolve(false),
+        })
+      })
+    }
+    fail(e)
+    syncCheckoutAfterFail()
+    return false
+  } finally { live.busy = false }
+}
+
+/** 1.0.14 结账页一键撤销当前活动折扣（自动折扣撤销后后端打标不再自动重挂） */
+export async function removeCheckoutPromo(): Promise<boolean> {
+  if (live.busy || !P.orderId) return false
+  if (checkoutLost()) { leaveLostCheckout(); return false }
+  live.busy = true
+  try {
+    await Api.removePromo(P.orderId)
+    await loadPay()
+    await refreshTables()
+    showToast('已撤销活动折扣，可在活动折扣重选')
+    return true
+  } catch (e) {
+    fail(e)
+    syncCheckoutAfterFail()
+    return false
+  } finally { live.busy = false }
 }
 
 export async function applyWipeAmount(amountYuan: number) {
@@ -381,6 +620,8 @@ export async function startCheckout(splitUids?: string[]) {
   }
   live.busy = true
   try {
+    P.isQuick = false
+    P.quickOrder = null
     P.orderId = o.id
     const pick = Array.isArray(splitUids) && splitUids.length ? [...splitUids] : []
     state.checkout = { discountRate: 1, roundZero: false, wipeAmount: 0, splitMode: pick.length > 0, splitSelected: pick as any, includeLinked: pick.length === 0, waiveMinSpend: false } as any
@@ -396,6 +637,10 @@ export async function startCheckout(splitUids?: string[]) {
 // 0.6.9 结账页上正在结的那张单，还在不在这张桌的这个位置上。
 // 不在了回 true：别处结清清台了、撤台了、转台并台走了、搭台的子单换了位置——桌台一重取，桌上这个位置就不是它了
 export const checkoutLost = () => {
+  if (P.isQuick) {
+    if (!P.orderId || !P.quickOrder) return true
+    return !!(P.info && P.info.orderId === P.orderId && P.info.status !== 0)
+  }
   const t: any = state.tables.find((x: any) => x.id === state.activeTableId)
   const o = t && (K.ordersByNo[t.id] || [])[state.activeSubBillIdx]
   if (!t || !t.subBills[state.activeSubBillIdx] || !o || o.id !== P.orderId) return true
@@ -408,9 +653,12 @@ export const syncCheckoutAfterFail = () => { Promise.all([loadPay(), refreshTabl
 // 正在结的单不在了：收起结账页和它上面的面板，回桌台页（跟结清以后退出是同一套动作），提示一句。
 // 话里不说死"已结清"：也可能是转台、并台走了，钱还没收，让人回桌台看一眼
 export function leaveLostCheckout() {
+  const wasQuick = !!P.isQuick
   const retOrd = !!(tmp as any).returnToOrders
   ;(tmp as any).returnToWorkClearBoard = null
   ;(tmp as any).returnToOrders = null
+  ;(tmp as any).fromQuickOrdering = false
+  if (wasQuick) resetPayState()
   closeOverlay()
   if (retOrd) {
     ;(state as any).subScreen = 'orders'
@@ -421,7 +669,7 @@ export function leaveLostCheckout() {
   }
   state.subScreen = null
   state.tab = 'tables'
-  showToast('这张单已在别处结清或变动，请到桌台核对', true)
+  showToast(wasQuick ? '该直点单已结清或已取消' : '这张单已在别处结清或变动，请到桌台核对', true)
 }
 // 结账页开着的时候桌台被重取了一遍（切回小程序、打开会员面板、改折扣都会重取），正在结的单已经不在了：
 // 自己收起来，不留一个什么都点不了的空白页。自己正在收钱的那一会儿（live.busy）不管——
@@ -429,15 +677,28 @@ export function leaveLostCheckout() {
 watch(() => live.on && !live.busy && state.subScreen === 'checkout' && checkoutLost(), (lost) => { if (lost) leaveLostCheckout() })
 
 export function calcCheckoutMetrics() {
-  const t: any = state.tables.find((x: any) => x.id === state.activeTableId)
-  const sb = t && t.subBills[state.activeSubBillIdx]
+  const t: any = P.isQuick ? P.quickOrder : state.tables.find((x: any) => x.id === state.activeTableId)
+  const sb = t && t.subBills[P.isQuick ? 0 : state.activeSubBillIdx]
   // 0.6.9 这张桌、或者正在结的那张子单刚被刷没了：回一份空账（数都是 0），不让界面读到 undefined。结账页随后会被上面那个 watch 收起来
-  if (!sb) return { t: t || { id: state.activeTableId || '', subBills: [], linkedTo: null }, sb: { label: '', partialPaid: 0, items: [] }, isSingleSubBill: true, linkedT: null, activeItems: [], groupItems: [], groupDue: 0, normalRaw: 0, normalDue: 0, minDiff: 0, depositDeduct: 0, persistedPaid: 0, depositRefund: 0, wipeAmount: 0 }
+  if (!sb) return { t: t || { id: state.activeTableId || '', subBills: [], linkedTo: null }, sb: { label: '', partialPaid: 0, items: [] }, isSingleSubBill: true, isQuick: !!P.isQuick, linkedT: null, activeItems: [], groupItems: [], groupDue: 0, normalRaw: 0, normalDue: 0, minDiff: 0, depositDeduct: 0, persistedPaid: 0, depositRefund: 0, wipeAmount: 0, promoId: 0, promoName: '', promoOff: 0, promoType: 0, promoRate: null, promoRuleText: '', promoAuto: false, autoPromoRevoked: false, canTouchPromo: false, promoLockedReason: '' }
   const info = P.info || {}
+  const promoMeta = {
+    isQuick: !!P.isQuick,
+    promoId: Number(info.promoId || 0),
+    promoName: String(info.promoName || ''),
+    promoOff: yuan(info.promoOff || 0),
+    promoType: Number(info.promoType || 0),
+    promoRate: info.promoRate != null ? Number(info.promoRate) : null,
+    promoRuleText: String(info.promoRuleText || ''),
+    promoAuto: !!info.promoAuto,
+    autoPromoRevoked: !!info.autoPromoRevoked,
+    canTouchPromo: info.canTouchPromo !== false,
+    promoLockedReason: String(info.promoLockedReason || ''),
+  }
   const activeItems = sb.items.filter((i: any) => !i.gifted && !i.paidOnline && !i.voided)
   const groupItems = activeItems.filter((i: any) => i.isGroupPkg)
   // 联台一起结：两桌的酒放在一起看，应收是两张单各自还差的加起来（钱还是各记各的单）；副桌若全部子单已在别处结清则剔除避免残留旧应收
-  const withLink = !!P.link && state.checkout.includeLinked && !state.checkout.splitMode && t.subBills.length === 1
+  const withLink = !P.isQuick && !!P.link && state.checkout.includeLinked && !state.checkout.splitMode && t.subBills.length === 1
   const rawLinkedT: any = withLink ? state.tables.find((x: any) => x.id === t.linkedTo) : null
   const allSubSettled = Array.isArray(rawLinkedT && rawLinkedT.subBills)
     && rawLinkedT.subBills.length > 0
@@ -448,6 +709,7 @@ export function calcCheckoutMetrics() {
       .filter((i: any) => !i.gifted && !i.paidOnline && !i.voided)
       .map((i: any) => ({ ...i, _ownerTableId: linkedT.id }))
     return {
+      ...promoMeta,
       t, sb, isSingleSubBill: true, linkedT, activeItems: [...activeItems, ...more], groupItems: [...groupItems, ...more.filter((i: any) => i.isGroupPkg)],
       groupDue: yuan(info.setDue + P.link.setDue), normalRaw: yuan((info.total || 0) - (info.grouponAmount || 0) + (P.link.total || 0) - (P.link.grouponAmount || 0)),
       normalDue: Math.max(0, yuan(info.normalDue)) + Math.max(0, yuan(P.link.normalDue)), minDiff: yuan((info.minDiff || 0) + (P.link.minDiff || 0)),
@@ -483,9 +745,10 @@ export function calcCheckoutMetrics() {
       : 0
     const batchPaid = yuan(batchPaidFen)
     const batchRem = Math.max(0, Math.round((raw - batchPaid) * 100) / 100)
-    return { t, sb, isSingleSubBill: t.subBills.length === 1, linkedT: null, activeItems, groupItems: pickedGroups, groupDue: splitGroupDue, normalRaw: raw, normalDue: Math.max(0, Math.min(batchRem, yuan(info.normalDue))), orderNormalDue: Math.max(0, yuan(info.normalDue)), minDiff: 0, depositDeduct: 0, persistedPaid: batchPaid, depositRefund: 0, wipeAmount: yuan(info.reduceAmount || 0), voucherOff: yuan(info.voucherOff || 0), redeemedVouchers: (info.redeemedVouchers || []).map((v: any) => ({ couponId: v.couponId, code: v.code || '', name: v.name || '', discount: yuan(v.actualDiscount || 0) })) }
+    return { ...promoMeta, t, sb, isSingleSubBill: t.subBills.length === 1, linkedT: null, activeItems, groupItems: pickedGroups, groupDue: splitGroupDue, normalRaw: raw, normalDue: Math.max(0, Math.min(batchRem, yuan(info.normalDue))), orderNormalDue: Math.max(0, yuan(info.normalDue)), minDiff: 0, depositDeduct: 0, persistedPaid: batchPaid, depositRefund: 0, wipeAmount: yuan(info.reduceAmount || 0), voucherOff: yuan(info.voucherOff || 0), redeemedVouchers: (info.redeemedVouchers || []).map((v: any) => ({ couponId: v.couponId, code: v.code || '', name: v.name || '', discount: yuan(v.actualDiscount || 0) })) }
   }
   return {
+    ...promoMeta,
     t, sb, isSingleSubBill: t.subBills.length === 1, linkedT: null, activeItems, groupItems,
     groupDue: yuan(info.setDue), normalRaw: yuan((info.total || 0) - (info.grouponAmount || 0)), normalDue: Math.max(0, yuan(info.normalDue)), orderNormalDue: Math.max(0, yuan(info.normalDue)),
     // 预订定金：到店时已经记成这张单的一笔收款，这里单列成"定金抵消"；比消费多的那一截结清时退回去
@@ -641,12 +904,17 @@ export async function collectFor(orderId: number, ch: string, amountYuan: number
 }
 export async function afterMoney(tid: string, label: string, amount: number) {
   const autoClear = !!(state as any).autoClearAfterPay
+  const wasQuick = !!P.isQuick
   await loadPay()
-  if (P.info.status !== 1 && P.info.remaining === 0 && (autoClear || amount <= 0)) { await Api.settle(P.orderId, autoClear); await loadPay() }
+  if (P.info.status !== 1 && P.info.remaining === 0 && (autoClear || wasQuick || amount <= 0)) { await Api.settle(P.orderId, autoClear); await loadPay() }
   await refreshTables()
-  const still = state.tables.find((x: any) => x.id === tid)
+  const still = wasQuick ? null : state.tables.find((x: any) => x.id === tid)
   const wcb = (tmp as any).returnToWorkClearBoard
   const retOrd = !!(tmp as any).returnToOrders
+  if (P.info.status === 1 && wasQuick) {
+    finishQuickCheckout(`${tid || '直点单'} 结清成功 · ${label} ${fmt(amount)}`)
+    return
+  }
   if (P.info.status === 1 && retOrd) {
     ;(tmp as any).returnToOrders = null
     ;(tmp as any).returnToWorkClearBoard = null
@@ -932,11 +1200,16 @@ export async function commitCreditTab(signer: string) {
   if (live.busy) return
   if (checkoutLost()) return leaveLostCheckout()
   const tid = state.activeTableId
+  const wasQuick = !!P.isQuick
   live.busy = true
   try {
     await Api.signCredit(P.orderId, signer, '台面签单挂账', creditRid.get(), true)
     creditRid.done()
     await refreshTables()
+    if (wasQuick) {
+      finishQuickCheckout(`${tid || '直点单'} 已挂账至 ${signer} · 不计入今日实收`)
+      return
+    }
     const retOrd = !!(tmp as any).returnToOrders
     ;(tmp as any).returnToWorkClearBoard = null
     ;(tmp as any).returnToOrders = null
@@ -976,6 +1249,7 @@ export async function verifyGroupVouchersNow() {
   const todo = (P.info.sets || []).filter((x: any) => x.couponCount < x.liveQty)
   if (!todo.length) return
   const tid = state.activeTableId
+  const wasQuick = !!P.isQuick
   const sum = yuan(P.info.setDue)
   live.busy = true
   try {
@@ -986,6 +1260,10 @@ export async function verifyGroupVouchersNow() {
     }
     await loadPay()
     await refreshTables()
+    if (P.info.status === 1 && wasQuick) {
+      finishQuickCheckout(`${tid || '直点单'} 结清成功 · 团购券 ${fmt(sum)}`)
+      return
+    }
     const wcb = (tmp as any).returnToWorkClearBoard
     const retOrd = !!(tmp as any).returnToOrders
     if (P.info.status === 1 && retOrd) {

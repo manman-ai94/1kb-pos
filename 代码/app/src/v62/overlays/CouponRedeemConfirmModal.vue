@@ -119,6 +119,36 @@ function swapGroupSum(entryIdx: number, gid: number): number {
   return Object.values(gm).reduce((s, n) => s + (Number(n) || 0), 0)
 }
 
+function pickGroupCount(entryIdx: number, gid: number): number {
+  const gm = swapPicked.value[swapKey(entryIdx, gid)]
+  if (!gm) return 0
+  return Object.values(gm).filter((n) => Number(n) > 0).length
+}
+
+function togglePickKindItem(entryIdx: number, g: any, it: any) {
+  if (it.soldOut) return
+  const gid = Number(g.id)
+  const sid = Number(it.skuId)
+  const gk = swapKey(entryIdx, gid)
+  const itemQty = Math.max(1, Number(it.qty || 1))
+  const pickKinds = Math.max(1, Number(g.pickQty) || 1)
+  if (pickKinds === 1) {
+    swapPicked.value = { ...swapPicked.value, [gk]: { [sid]: itemQty } }
+    return
+  }
+  const gm = { ...(swapPicked.value[gk] || {}) }
+  if (Number(gm[sid] || 0) > 0) {
+    delete gm[sid]
+  } else {
+    if (pickGroupCount(entryIdx, gid) >= pickKinds) {
+      showToast(`「${g.name || '单选组'}」最多选 ${pickKinds} 种`, true)
+      return
+    }
+    gm[sid] = itemQty
+  }
+  swapPicked.value = { ...swapPicked.value, [gk]: gm }
+}
+
 function pickSwapSingle(entryIdx: number, g: any, it: any) {
   if (it.soldOut) return
   const gk = swapKey(entryIdx, Number(g.id))
@@ -268,8 +298,19 @@ function onConfirm() {
 
                 <view v-for="g in entry.swapGroups" :key="'sg-' + entry.itemIndex + '-' + g.id" class="space-y-1.5 pt-2 border-t border-white/[0.06]">
                   <view class="flex items-center justify-between text-[11px]">
-                    <text class="text-[#CFD6E6]">{{ g.name || '可选组' }}（任选 {{ g.pickQty || 1 }} 份）</text>
-                    <text class="font-mono-num" :class="swapGroupSum(entry.itemIndex, Number(g.id)) === Number(g.pickQty || 1) ? 'text-[#CFD6E6]' : 'text-[#E5687D]'">
+                    <text class="text-[#CFD6E6]">{{ g.name || '可选组' }}（任选 {{ g.pickQty || 1 }} {{ Number(g.groupType) === 3 ? '种' : '份' }}）</text>
+                    <text
+                      v-if="Number(g.groupType) === 3"
+                      class="font-mono-num"
+                      :class="pickGroupCount(entry.itemIndex, Number(g.id)) === Number(g.pickQty || 1) ? 'text-[#CFD6E6]' : 'text-[#E5687D]'"
+                    >
+                      已选 {{ pickGroupCount(entry.itemIndex, Number(g.id)) }} / {{ g.pickQty || 1 }} 种
+                    </text>
+                    <text
+                      v-else
+                      class="font-mono-num"
+                      :class="swapGroupSum(entry.itemIndex, Number(g.id)) === Number(g.pickQty || 1) ? 'text-[#CFD6E6]' : 'text-[#E5687D]'"
+                    >
                       已选 {{ swapGroupSum(entry.itemIndex, Number(g.id)) }} / {{ g.pickQty || 1 }}
                     </text>
                   </view>
@@ -279,14 +320,14 @@ function onConfirm() {
                       :key="'si-' + it.skuId"
                       class="px-3 py-2 rounded-xl bg-[#101016] border flex items-center justify-between gap-2"
                       :class="it.soldOut ? 'border-white/[0.05] opacity-50' : swapItemQty(entry.itemIndex, Number(g.id), Number(it.skuId)) > 0 ? 'border-white/30' : 'border-white/[0.08]'"
-                      @click="Number(g.pickQty || 1) === 1 ? pickSwapSingle(entry.itemIndex, g, it) : undefined"
+                      @click="Number(g.groupType) === 3 ? togglePickKindItem(entry.itemIndex, g, it) : (Number(g.pickQty || 1) === 1 ? pickSwapSingle(entry.itemIndex, g, it) : undefined)"
                     >
                       <view class="min-w-0">
-                        <view class="text-xs text-[#F4F6FA] truncate">{{ it.productName }}{{ it.skuName && it.skuName !== '份' ? ' (' + it.skuName + ')' : '' }}</view>
+                        <view class="text-xs text-[#F4F6FA] truncate">{{ it.productName }}{{ it.skuName && it.skuName !== '份' ? ' (' + it.skuName + ')' : '' }}{{ Number(g.groupType) === 3 ? (' ×' + (it.qty || 1)) : '' }}</view>
                         <view v-if="it.soldOut" class="text-[10px] text-[#E5687D]">已估清</view>
                         <view v-else-if="it.remainQty != null" class="text-[10px] text-[#8E95A8] font-mono-num">余 {{ it.remainQty }} 份</view>
                       </view>
-                      <view v-if="Number(g.pickQty || 1) === 1" class="text-xs shrink-0" :class="swapItemQty(entry.itemIndex, Number(g.id), Number(it.skuId)) > 0 ? 'text-[#F4F6FA] font-semibold' : 'text-[#6A6E80]'">
+                      <view v-if="Number(g.groupType) === 3 || Number(g.pickQty || 1) === 1" class="text-xs shrink-0" :class="swapItemQty(entry.itemIndex, Number(g.id), Number(it.skuId)) > 0 ? 'text-[#F4F6FA] font-semibold' : 'text-[#6A6E80]'">
                         {{ swapItemQty(entry.itemIndex, Number(g.id), Number(it.skuId)) > 0 ? '已选 ✓' : '选择' }}
                       </view>
                       <view v-else class="flex items-center gap-2 shrink-0" @click.stop>

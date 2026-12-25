@@ -7,6 +7,7 @@ import { fmt } from '@/v62/fmt'
 
 export type DefaultTabPref = 'auto' | 'tables' | 'dashboard' | 'workbench'
 export type LongPressTableAction = 'order' | 'gift' | 'checkout'
+export type TableOrderModePref = 'table_only' | 'order_only'
 
 const PREFS_KEY = 'bar_device_prefs_v1'
 const LAST_PHONE_KEY = 'bar_last_login_phone'
@@ -21,6 +22,7 @@ interface StoredPrefs {
   hideMoney: boolean
   longPressTableEnabled: boolean
   longPressTableAction: LongPressTableAction
+  tableOrderMode: TableOrderModePref
 }
 
 function readStoredPrefs(): StoredPrefs {
@@ -33,6 +35,7 @@ function readStoredPrefs(): StoredPrefs {
     hideMoney: false,
     longPressTableEnabled: false,
     longPressTableAction: 'order',
+    tableOrderMode: 'table_only',
   }
   try {
     const raw = uni.getStorageSync(PREFS_KEY)
@@ -46,6 +49,7 @@ function readStoredPrefs(): StoredPrefs {
         hideMoney: !!raw.hideMoney,
         longPressTableEnabled: !!raw.longPressTableEnabled,
         longPressTableAction: ['order', 'gift', 'checkout'].includes(raw.longPressTableAction) ? raw.longPressTableAction : 'order',
+        tableOrderMode: raw.tableOrderMode === 'order_only' ? 'order_only' : 'table_only',
       }
     }
   } catch (_) {}
@@ -65,8 +69,14 @@ function savePrefs() {
       hideMoney: devicePrefs.hideMoney,
       longPressTableEnabled: devicePrefs.longPressTableEnabled,
       longPressTableAction: devicePrefs.longPressTableAction,
+      tableOrderMode: devicePrefs.tableOrderMode,
     })
   } catch (_) {}
+}
+
+export function setTableOrderModePref(mode: TableOrderModePref) {
+  devicePrefs.tableOrderMode = mode === 'order_only' ? 'order_only' : 'table_only'
+  savePrefs()
 }
 
 export function setLongPressTablePref(enabled: boolean, action?: LongPressTableAction) {

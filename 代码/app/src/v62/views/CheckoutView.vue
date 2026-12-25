@@ -11,7 +11,7 @@ import { calcCheckoutMetrics, toggleSplitPick, openWhiteQrPaymentModal, openCred
 import { canCash } from '../logic/tables63'
 import { openTableDetail, openGrouponScanModal, canRefundDirect, scanVerifyGrouponNow } from '../logic/tables'
 import { openMemberPaySheet } from '../logic/member63'
-import { live, whoNow, checkoutOrderId, checkoutLost, pendingScanPayments, paidCheckoutPayments, undoCheckoutPayment, reopenPendingScan, cancelPendingScanById, refreshOrders, refreshTables, redeemVoucherNow, redeemVoucherBatchNow, unredeemVoucherNow, memberCouponsByPhone, loadPay } from '../live'
+import { live, whoNow, checkoutOrderId, checkoutLost, isQuickCheckout, cancelQuickCheckoutAndReturn, loadCheckoutPromos, applyCheckoutPromo, removeCheckoutPromo, pendingScanPayments, paidCheckoutPayments, undoCheckoutPayment, reopenPendingScan, cancelPendingScanById, refreshOrders, refreshTables, redeemVoucherNow, redeemVoucherBatchNow, unredeemVoucherNow, memberCouponsByPhone, loadPay } from '../live'
 import { yuan } from '../live/shared'
 import { quickBottleCheckInFromTable } from '../logic/lockers'
 import {
@@ -36,6 +36,19 @@ function onCheckoutBack() {
     }
     return
   }
+  if (live.on && isQuickCheckout()) {
+    const hasNonPrepayItem = !!(m.value && m.value.sb && (m.value.sb.items || []).some((i: any) => !i.voided && !i._prepayPending))
+    const canCancel = !hasNonPrepayItem && !(m.value && m.value.persistedPaid > 0) && !pendingScans.value.length && !paidRecords.value.length
+    if (canCancel && tmp.fromQuickOrdering) {
+      cancelQuickCheckoutAndReturn()
+      return
+    }
+    state.subScreen = null
+    state.tab = 'tables'
+    refreshTables().catch(() => {})
+    showToast('未结直点单已保留在「待收/订单」中')
+    return
+  }
   state.subScreen = null
   if (m.value && m.value.t) {
     openTableDetail(m.value.t.id, { keepCashReturn: true, keepClearBoardReturn: true })
@@ -46,16 +59,77 @@ const memberBtn = computed(() => (!live.on || (state.memberOn && state.canCash !
 const cashier = computed(() => canCash())
 
 const m = computed<any>(() => {
+  if (live.on && isQuickCheckout()) return calcCheckoutMetrics()
   const t = state.tables.find((x: any) => x.id === state.activeTableId)
   if (!t || !t.subBills[state.activeSubBillIdx]) return null
   return calcCheckoutMetrics()
 })
 const c = computed<any>(() => state.checkout)
-const hasBottle = computed<boolean>(() => !!m.value && (m.value.activeItems.some((i: any) => i.isBottle) || m.value.t.subBills.some((sb: any) => sb.items.some((i: any) => i.isBottle))))
+const hasBottle = computed<boolean>(() => !!m.value && !m.value.isQuick && (m.value.activeItems.some((i: any) => i.isBottle) || m.value.t.subBills.some((sb: any) => sb.items.some((i: any) => i.isBottle))))
 
 // 0.8.0 #7 抹零自定义金额弹窗（默认自动填入当前付款金额个位数）
 const wipeModal = ref<boolean>(false)
 const wipeInput = ref<string>('')
+
+// 1.0.14 #2 结账页活动折扣手动选择 / 撤销
+const promoModal = ref<boolean>(false)
+const promoLoading = ref<boolean>(false)
+const promoList = ref<any[]>([])
+const promoBusy = ref<boolean>(false)
+let promoSeq = 0
+
+async function openPromoPicker() {
+  if (!live.on || !m.value) return
+  if (c.value && c.value.splitMode) return showToast('按单分账暂不支持切换活动折扣，请切回整单结账', true)
+  if (m.value.linkedT) return showToast('联台合并结账请取消合并后逐桌选活动', true)
+  promoModal.value = true
+  promoLoading.value = true
+  const seq = ++promoSeq
+  try {
+    const list = await loadCheckoutPromos()
+    if (seq !== promoSeq) return
+    promoList.value = Array.isArray(list) ? list : []
+  } finally {
+    if (seq === promoSeq) promoLoading.value = false
+  }
+}
+
+async function onPickPromo(p: any) {
+  if (!p || promoBusy.value || live.busy) return
+  if (p.state !== 'ok') {
+    if (p.hint) showToast(p.hint, true)
+    return
+  }
+  promoBusy.value = true
+  try {
+    const ok = await applyCheckoutPromo(Number(p.id))
+    if (ok) promoModal.value = false
+  } finally {
+    promoBusy.value = false
+  }
+}
+
+async function onRevokePromo() {
+  if (promoBusy.value || live.busy) return
+  promoBusy.value = true
+  try {
+    const ok = await removeCheckoutPromo()
+    if (ok && promoModal.value) {
+      const seq = ++promoSeq
+      const list = await loadCheckoutPromos()
+      if (seq === promoSeq) promoList.value = Array.isArray(list) ? list : []
+    }
+  } finally {
+    promoBusy.value = false
+  }
+}
+
+function promoRowCls(p: any): string {
+  if (!p) return 'card-metal opacity-50'
+  if (p.state === 'on') return 'card-crimson'
+  if (p.state === 'ok') return 'card-metal'
+  return 'card-metal opacity-50'
+}
 
 // 现金输入框与联动余款
 const cashInput = ref<string>('')
@@ -122,6 +196,7 @@ function openCheckoutGrouponVerify() {
     targetItem: null,
     preselectedItem: checkedGroupon.value || null,
     pendingGrouponItems: pendingForTid,
+    orderId: live.on && isQuickCheckout() ? checkoutOrderId() : undefined,
   })
 }
 function onTapUndoPaid(p: any) {
@@ -383,6 +458,7 @@ async function applyCheckoutProductCodes(codes: string[], itemPicks: any[] | und
     const ok = await scanVerifyGrouponNow(curTid, String(codes[0]), undefined, undefined, true, true, {
       codes: codes.length > 1 ? codes : undefined,
       itemPicks: itemPicks && itemPicks.length ? itemPicks : undefined,
+      orderId: live.on && snapOid > 0 ? snapOid : undefined,
     })
     if (ok) {
       voucherConfirmOpen.value = false
@@ -473,12 +549,12 @@ async function undoRedeemedVoucher(couponId: number) {
     <view class="px-5 pt-1 pb-2.5 flex items-center justify-between gap-2 border-b border-white/[0.07]" style="padding-right:var(--cap-right, 112px)">
       <view class="flex items-center gap-2 min-w-0 flex-1">
         <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center shrink-0" @click="onCheckoutBack()">‹</view>
-        <view class="min-w-0">
-          <view class="text-sm font-semibold truncate">{{ m.t.id }} 结账 {{ !m.isSingleSubBill ? '· ' + m.sb.label : '' }}</view>
-          <view class="text-[10px] text-[#8E93A4] truncate">{{ m.linkedT ? `含联台 ${m.linkedT.id}` : !m.isSingleSubBill ? '独立结算本搭台，其余搭台保留在座' : c.splitMode ? '按勾选订单金额结账' : '单桌结算' }}</view>
+          <view class="min-w-0">
+            <view class="text-sm font-semibold truncate">{{ m.t.id }} 结账 {{ !m.isSingleSubBill ? '· ' + m.sb.label : '' }}</view>
+            <view class="text-[10px] text-[#8E93A4] truncate">{{ m.isQuick ? '吧台直点 · 收完款自动结清' : m.linkedT ? `含联台 ${m.linkedT.id}` : !m.isSingleSubBill ? '独立结算本搭台，其余搭台保留在座' : c.splitMode ? '按勾选订单金额结账' : '单桌结算' }}</view>
+          </view>
         </view>
-      </view>
-      <view class="as-btn px-2.5 py-1 rounded-full text-[10px] text-center shrink-0 whitespace-nowrap" :class="c.splitMode ? 'btn-silver' : 'btn-dark'" @click="state.checkout.splitMode = !state.checkout.splitMode; state.checkout.splitSelected = []">按品分账</view>
+        <view v-if="!m.isQuick" class="as-btn px-2.5 py-1 rounded-full text-[10px] text-center shrink-0 whitespace-nowrap" :class="c.splitMode ? 'btn-silver' : 'btn-dark'" @click="state.checkout.splitMode = !state.checkout.splitMode; state.checkout.splitSelected = []">按品分账</view>
     </view>
 
     <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:0;min-height:0;">
@@ -597,8 +673,33 @@ async function undoRedeemedVoucher(couponId: number) {
           </view>
         </view>
 
-        <!-- 0.8.0 #7 去掉折扣选择，保留「抹零」按钮（点击弹窗自定义抹零金额，默认个位数）与低消/定金明细 -->
+        <!-- 0.8.0 #7 & 1.0.14 #2 活动折扣（手动选活动 + 自动参与折扣展示与一键撤销） + 抹零/代金券/低消/定金明细 -->
         <view class="p-3.5 rounded-2xl card-metal space-y-2.5 text-xs">
+          <view v-if="live.on && !c.splitMode && !m.linkedT" class="flex items-center justify-between gap-2 pb-2 border-b border-white/[0.06]" data-qa="checkout-promo-row">
+            <view class="min-w-0 flex-1">
+              <view v-if="m.promoId" class="flex items-center gap-1.5 min-w-0">
+                <text class="text-[10px] px-1.5 py-0.5 rounded shrink-0" :class="m.promoAuto ? 'bg-[#C4253D]/20 text-[#E06478]' : 'bg-white/[0.08] text-[#CFD6E6]'">{{ m.promoAuto ? '自动参与折扣' : '活动折扣' }}</text>
+                <text class="text-[#F3F4F8] font-medium truncate">{{ m.promoName }}</text>
+                <text v-if="m.promoRuleText" class="text-[10.5px] font-mono-num text-[#CFD6E6] shrink-0">{{ m.promoRuleText }}</text>
+              </view>
+              <view v-else class="text-[#8E93A4]">{{ m.autoPromoRevoked ? '已撤销自动折扣' : '活动折扣' }}</view>
+              <view v-if="m.promoId && m.promoOff > 0" class="text-[10.5px] font-mono-num text-[#CFD6E6] mt-0.5">已优惠 −{{ fmt(m.promoOff) }}</view>
+            </view>
+            <view class="flex items-center gap-1.5 shrink-0">
+              <view
+                v-if="m.promoId && m.canTouchPromo"
+                class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-[#E06478] text-center"
+                data-qa="checkout-promo-revoke"
+                @click="onRevokePromo()"
+              >撤销</view>
+              <view
+                class="as-btn px-2.5 py-1 rounded-full text-[10.5px] text-center"
+                :class="m.promoId ? 'btn-dark text-[#CFD6E6]' : 'btn-silver'"
+                data-qa="checkout-promo-pick"
+                @click="openPromoPicker()"
+              >{{ m.promoId ? '更换' : '选择活动 ›' }}</view>
+            </view>
+          </view>
           <view v-if="!c.splitMode" class="flex items-center justify-between">
             <text class="text-[#8E93A4]">{{ wipeCur > 0 ? '已抹零 −' + fmt(wipeCur) : '抹零减免' }}</text>
             <view class="flex items-center gap-1.5">
@@ -679,6 +780,57 @@ async function undoRedeemedVoucher(couponId: number) {
       <view v-if="memberBtn || cashier" class="k63-pay-grid2">
         <view v-if="memberBtn" class="as-btn k63-pay-sub k63-pay-mem" data-qa="checkout-member" @click="onTapMemberPay()">会员卡扣款</view>
         <view v-if="cashier" class="as-btn k63-pay-sub" @click="onTapCredit()">签单挂账</view>
+      </view>
+    </view>
+
+    <!-- 1.0.14 #2 结账页手动选择活动折扣抽屉 -->
+    <view v-if="promoModal" class="absolute inset-0 z-30 flex flex-col justify-end" data-qa="checkout-promo-modal">
+      <view class="absolute inset-0 bg-black/80" @click="promoModal = false"></view>
+      <view class="relative z-10 w-full sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-4 k63-td-tall flex flex-col overflow-hidden k64-safe-b">
+        <view class="flex items-center justify-between pb-2.5 shrink-0">
+          <view>
+            <view class="text-sm font-semibold text-[#F4F6FA]">选择活动折扣</view>
+            <view class="text-[10px] text-[#8E95A8] mt-0.5">团购套餐不参与折扣 · 切换活动后自动重算应收</view>
+          </view>
+          <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center" @click="promoModal = false">✕</view>
+        </view>
+        <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:0;min-height:0;">
+          <view class="space-y-2 pb-4">
+            <view v-if="promoLoading" class="py-10 text-center text-xs text-[#8E95A8]">正在加载可用活动...</view>
+            <view v-else-if="!promoList.length" class="py-10 text-center text-xs text-[#7D8498]">暂无启用中的活动折扣，可先在「工作台 → 营销 → 活动折扣」创建</view>
+            <view
+              v-for="p in promoList"
+              :key="p.id"
+              class="p-3 rounded-2xl flex items-center justify-between gap-2.5"
+              :class="promoRowCls(p)"
+              :data-qa="'checkout-promo-item-' + p.id"
+              @click="onPickPromo(p)"
+            >
+              <view class="min-w-0 flex-1 space-y-1">
+                <view class="flex items-center gap-1.5 flex-wrap">
+                  <text class="text-xs font-semibold text-[#F4F6FA] truncate">{{ p.name }}</text>
+                  <text v-if="p.ruleText" class="px-1.5 py-0.5 rounded bg-white/[0.08] text-[10px] font-mono-num text-[#CFD6E6]">{{ p.ruleText }}</text>
+                  <text v-if="p.state === 'on' && p.auto" class="px-1.5 py-0.5 rounded bg-[#C4253D]/20 text-[9.5px] text-[#E06478]">自动参与</text>
+                  <text v-else-if="p.autoApplyCashier || p.autoApplyScan" class="px-1.5 py-0.5 rounded bg-white/[0.06] text-[9.5px] text-[#9DA4B8]">自动</text>
+                </view>
+                <view class="text-[10px] text-[#8E95A8] truncate">{{ [p.scopeText, p.timeText].filter(Boolean).join(' · ') || '全单适用' }}</view>
+                <view v-if="p.hint" class="text-[10px] text-[#E06478]">{{ p.hint }}</view>
+              </view>
+              <view class="shrink-0 flex items-center gap-1.5">
+                <template v-if="p.state === 'on'">
+                  <text class="font-mono-num text-xs text-[#E06478]">−{{ fmt(yuan(p.off || 0)) }}</text>
+                  <view v-if="p.canTouch && m.canTouchPromo && !m.promoLockedReason" class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-[#E06478]" @click.stop="onRevokePromo()">撤销</view>
+                </template>
+                <template v-else-if="p.state === 'ok'">
+                  <text class="font-mono-num text-xs text-[#CFD6E6]">−{{ fmt(yuan(p.off || 0)) }}</text>
+                  <view class="as-btn px-2.5 py-1 rounded-full btn-silver text-[10px]">使用</view>
+                </template>
+                <text v-else-if="p.state === 'gifted'" class="text-[10.5px] text-[#CFD6E6]">已送</text>
+                <text v-else class="text-[10.5px] text-[#6A6E80]">不可用</text>
+              </view>
+            </view>
+          </view>
+        </scroll-view>
       </view>
     </view>
 
