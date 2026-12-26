@@ -98,22 +98,6 @@ async function submitEdit() {
   }
 }
 
-async function toggleSwitch(c: any, field: 'allowSale' | 'allowQrOrder' | 'manageStockVisible') {
-  const nextVal = field === 'allowSale'
-    ? c.allowSale === false
-    : field === 'allowQrOrder'
-      ? c.allowQrOrder === false
-      : c.manageStockVisible === false
-  await shopSaveCategory({
-    id: Number(c.id),
-    name: String(c.name || ''),
-    sort: c.sort != null ? Number(c.sort) : 0,
-    allowSale: field === 'allowSale' ? nextVal : c.allowSale !== false,
-    allowQrOrder: field === 'allowQrOrder' ? nextVal : c.allowQrOrder !== false,
-    manageStockVisible: field === 'manageStockVisible' ? nextVal : c.manageStockVisible !== false,
-  })
-}
-
 function touchClientY(e: any): number | null {
   const t = (e && e.touches && e.touches[0]) || (e && e.changedTouches && e.changedTouches[0]) || e
   if (!t) return null
@@ -264,31 +248,28 @@ async function doConfirmDelete() {
             </view>
           </view>
 
-          <!-- 1.1.3 #4：更小更紧凑的三端总开关 -->
-          <view class="flex items-center gap-1.5" style="margin-top:8px;padding-top:7px;border-top:0.5px solid rgba(255,255,255,0.06);" @click.stop>
+          <!-- 1.1.4 #2：卡片仅展示收银/扫码/库存开关状态，去掉列表页直接开关防误触，点击卡片进编辑修改 -->
+          <view class="flex items-center gap-1.5" style="margin-top:8px;padding-top:7px;border-top:0.5px solid rgba(255,255,255,0.06);">
             <view
-              class="as-btn sc-sw-mini"
+              class="sc-sw-mini"
               :class="c.allowSale !== false ? 'sc-sw-on' : 'sc-sw-off'"
               :data-qa="'shop-cat-sw-sale-' + c.id"
-              @click.stop="toggleSwitch(c, 'allowSale')"
             >
               <view class="sc-sw-dot" :class="c.allowSale !== false ? 'sc-sw-dot-on' : ''"></view>
               <text>收银 {{ c.allowSale !== false ? '开' : '关' }}</text>
             </view>
             <view
-              class="as-btn sc-sw-mini"
+              class="sc-sw-mini"
               :class="c.allowQrOrder !== false ? 'sc-sw-on' : 'sc-sw-off'"
               :data-qa="'shop-cat-sw-qr-' + c.id"
-              @click.stop="toggleSwitch(c, 'allowQrOrder')"
             >
               <view class="sc-sw-dot" :class="c.allowQrOrder !== false ? 'sc-sw-dot-on' : ''"></view>
               <text>扫码 {{ c.allowQrOrder !== false ? '开' : '关' }}</text>
             </view>
             <view
-              class="as-btn sc-sw-mini"
+              class="sc-sw-mini"
               :class="c.manageStockVisible !== false ? 'sc-sw-on' : 'sc-sw-off'"
               :data-qa="'shop-cat-sw-stock-' + c.id"
-              @click.stop="toggleSwitch(c, 'manageStockVisible')"
             >
               <view class="sc-sw-dot" :class="c.manageStockVisible !== false ? 'sc-sw-dot-on' : ''"></view>
               <text>库存 {{ c.manageStockVisible !== false ? '开' : '关' }}</text>

@@ -180,7 +180,7 @@ public interface ErrorCodeConstants {
     ErrorCode WINE_NOT_STORED = new ErrorCode(1_100_011_001, "这瓶酒已经取完或作废了");
     ErrorCode WINE_REMAIN_INVALID = new ErrorCode(1_100_011_002, "剩多少填得不对");
     ErrorCode WINE_TAKE_INVALID = new ErrorCode(1_100_011_003, "取完之后剩的要比现在少");
-    ErrorCode WINE_COUNT_INVALID = new ErrorCode(1_100_011_004, "开过的酒一次存一瓶；没开封的一次最多存 20 瓶");
+    ErrorCode WINE_COUNT_INVALID = new ErrorCode(1_100_011_004, "开过的酒一次存一瓶；没开封的一次最多存 99 瓶");
     // 整改 E：在存酒原有的号段里往后排（005 起）。编辑碰上取完、作废的沿用 WINE_NOT_STORED，余量填错沿用 WINE_REMAIN_INVALID
     /** 过期的谁都取不了（包括店主），要店主先延期。{} 是过期几天 */
     ErrorCode WINE_EXPIRED = new ErrorCode(1_100_011_005, "已过期 {} 天，请店主先延期");

@@ -436,7 +436,7 @@ export const batchSaveTableRules = (body: BatchSaveTableRulesBody) => request<nu
  * 保存提成规则。比例是万分之几（500 = 5%），0 到 5000、50 的倍数。
  * 指定酒款、团购套餐是整表替换：页面上没改它们也要把原来的原样带回来，不然就冲掉了
  */
-export const saveShopPerfRule = (body: { rateBp: number; topupRateBp?: number; products: { productId: number; amount: number }[]; groupons: { grouponId: number; amount: number }[] }) =>
+export const saveShopPerfRule = (body: { rateBp: number; topupRateBp?: number; products: { productId: number; amount: number; mode?: number; rateBp?: number }[]; groupons: { grouponId: number; amount: number }[]; fromMonthStart?: boolean }) =>
   request<{ dropped: string[] }>('POST', '/bar/perf/rule-save', body)
 
 // ---------- 0.6.6 & 0.9.2 #3 会员充卡快捷档位（含附赠系统商品券） ----------

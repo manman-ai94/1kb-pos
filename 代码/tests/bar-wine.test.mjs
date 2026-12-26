@@ -60,7 +60,8 @@ test('存酒：开过的记大概剩几成，一次一瓶；没开封的可以�
   assert.deepEqual(wine.logs.map((l) => [l.type, l.remainAfter, l.operatedByName]), [[1, 50, '小周']])
   fail(await store(staff, { productName: '野格', remain: 55 }), '剩多少只有那几档')
   fail(await store(staff, { productName: '野格', remain: 50, count: 2 }), '开过的一次只能存一瓶')
-  fail(await store(staff, { productName: '野格', count: 21 }), '一次最多 20 瓶')
+  // 1.1.4 #1：多打啤酒单次存酒上限放宽至 99 瓶，100 瓶仍必须拦下
+  fail(await store(staff, { productName: '野格', count: 100 }), '一次最多 99 瓶')
   fail(await store(staff, { productName: '野格', count: 1.5 }), '不能存半瓶')
   fail(await store(staff, { productName: '野格', customerPhone: '1380000' }), '手机号要 11 位')
   fail(await store(staff, { productName: '野格', customerName: ' ' }), '要有称呼')

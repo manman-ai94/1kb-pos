@@ -97,9 +97,9 @@ async function add() {
   <view v-if="live.on" class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
     <view class="absolute inset-0 bg-black/82 backdrop-blur-sm" @click="closeOverlay()"></view>
     <view v-if="adding" class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3 k64-safe-b" data-qa="shop-table-add-sheet">
-      <view class="flex items-center justify-between">
+      <view class="flex items-center gap-2.5">
+        <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-sm flex items-center justify-center shrink-0" data-qa="shop-table-close" @click="closeOverlay()">‹</view>
         <view class="text-sm font-semibold text-[#F4F6FA]">新增桌台</view>
-        <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center" data-qa="shop-table-close" @click="closeOverlay()">✕</view>
       </view>
       <view class="grid grid-cols-3 gap-2">
         <input type="text" :value="no" :maxlength="16" placeholder="桌号（如 V3）" placeholder-style="color:#6A6E80" class="px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-sm text-[#F3F4F8]" data-qa="shop-table-no" @input="no = val($event)" />
@@ -114,12 +114,12 @@ async function add() {
 
     <!-- 1.1.2 #2b：桌台长卡片编辑抽屉 -->
     <view v-else-if="t" class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-6 k63-td-tall k64-safe-b flex flex-col overflow-hidden" data-qa="shop-table-min-sheet">
-      <view class="flex items-center justify-between pb-3 shrink-0">
-        <view class="min-w-0">
+      <view class="flex items-center gap-2.5 pb-3 shrink-0">
+        <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-sm flex items-center justify-center shrink-0" data-qa="shop-table-close" @click="closeOverlay()">‹</view>
+        <view class="min-w-0 flex-1">
           <view class="text-sm font-semibold text-[#F4F6FA] truncate">{{ t.no }} · 桌台详情与设置</view>
           <view class="text-[10px] text-[#8E95A8] mt-0.5">空台可改桌号/换区域/删除 · 搭台低消按整桌合计</view>
         </view>
-        <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center shrink-0" data-qa="shop-table-close" @click="closeOverlay()">✕</view>
       </view>
 
       <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 no-scrollbar" style="height:0;min-height:0;">

@@ -267,19 +267,19 @@ test('3) 回收酒水闭环（提成/审核/反审硬防虚增）+ 手动 HS 与
     remain: 100, count: 2, days: 30,
   }), '存2支整支山崎')
   const wineId1 = Array.isArray(storeRes) ? storeRes[0] : storeRes
-  // 整支取出 1 支 -> 立刻触发 QJ 出库 -1（20 -> 19）
+  // 整支取出 1 支 -> 立刻触发 QJ 出库 -1（1.1.4 #1 结账已实时扣 XS -3，20 - 3 - 1 = 16）
   ok(await post(A, '/bar/wine/take', { id: wineId1, customerPhone: '13800138888', remainAfter: 0, requestId: rid() }), '整支取出1支触发QJ')
-  assert.equal(ok(await get(A, '/bar/stock/overview'), '取酒QJ后查库存').items.find((x) => x.productId === prodWhiskyId).qty, 19)
+  assert.equal(ok(await get(A, '/bar/stock/overview'), '取酒QJ后查库存').items.find((x) => x.productId === prodWhiskyId).qty, 16)
 
   // C) 收银员日结交班 -> 自动生成：
-  //   - XS（山崎 -3）
+  //   - XS（已于结账时实时扣减 -3，日结自动幂等跳过绝不双扣！）
   //   - CJ（本班存入 2 支整支山崎 +2）
   //   - HS（剩余未入库的精酿回收 3 瓶 +3；绝不再把已手动入库的山崎 2 瓶重入！）
-  //   最终预期：山崎 = 19 - 3 + 2 = 18；精酿 = -10 + 3 = -7
-  ok(await post(A, '/bar/shift/close', { shiftId, cashCounted: 10000 + payInfo.remaining }), '交班日结触发XS/CJ/HS')
+  //   最终预期：山崎 = 16 + 2 = 18；精酿 = -10 + 3 = -7
+  ok(await post(A, '/bar/shift/close', { shiftId, cashCounted: 10000 + payInfo.remaining }), '交班日结触发CJ/HS（XS已实时过账不双扣）')
 
   const ovFinal = ok(await get(A, '/bar/stock/overview'), '日结后查最终库存')
-  assert.equal(ovFinal.items.find((x) => x.productId === prodWhiskyId).qty, 18, '山崎应为 19 - 3(XS) + 2(CJ) = 18（绝无 HS 双入！）')
+  assert.equal(ovFinal.items.find((x) => x.productId === prodWhiskyId).qty, 18, '山崎应为 20 - 3(实时XS) - 1(QJ) + 2(CJ) = 18（绝无 HS/XS 双扣双入！）')
   assert.equal(ovFinal.items.find((x) => x.productId === prodBeerId).qty, -7, '精酿应为 -10 + 3(日结HS) = -7')
 
   // 确认 XS / CJ / QJ / HS 四种联动单据全部可查且前缀严格独立

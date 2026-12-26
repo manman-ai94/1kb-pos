@@ -1044,12 +1044,12 @@ async function onRulePrimaryClick() {
     <view v-if="batchOpen" class="absolute inset-0 z-30 flex flex-col justify-end" data-qa="shop-table-batch-modal">
       <view class="absolute inset-0 bg-black/80" @click="batchOpen = false"></view>
       <view class="relative z-10 w-full sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-4 k63-td-tall flex flex-col overflow-hidden k64-safe-b">
-        <view class="flex items-center justify-between pb-2.5 shrink-0">
-          <view>
+        <view class="flex items-center gap-2.5 pb-2.5 shrink-0">
+          <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-sm flex items-center justify-center shrink-0" data-qa="shop-table-batch-back" @click="batchOpen = false">‹</view>
+          <view class="min-w-0 flex-1">
             <view class="text-sm font-semibold text-[#F4F6FA]">批量新增桌台</view>
             <view class="text-[10px] text-[#8E95A8] mt-0.5">按序号自动跳过忌讳数字并批量生成专属桌码</view>
           </view>
-          <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center" @click="batchOpen = false">✕</view>
         </view>
 
         <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:0;min-height:0;">
@@ -1122,12 +1122,12 @@ async function onRulePrimaryClick() {
     <view v-if="qrModalOpen" class="absolute inset-0 z-30 flex flex-col justify-end" data-qa="shop-table-qr-modal">
       <view class="absolute inset-0 bg-black/80" @click="!qrExporting && (qrModalOpen = false)"></view>
       <view class="relative z-10 w-full sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-4 k63-td-tall flex flex-col overflow-hidden k64-safe-b">
-        <view class="flex items-center justify-between pb-2.5 shrink-0">
-          <view>
+        <view class="flex items-center gap-2.5 pb-2.5 shrink-0">
+          <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-sm flex items-center justify-center shrink-0" data-qa="shop-table-qr-back" @click="!qrExporting && (qrModalOpen = false)">‹</view>
+          <view class="min-w-0 flex-1">
             <view class="text-sm font-semibold text-[#F4F6FA]">批量下载桌台二维码</view>
             <view class="text-[10px] text-[#8E95A8] mt-0.5">默认全选 · 已选 {{ qrPickedIds.length }}/{{ tables.length }} 桌</view>
           </view>
-          <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center" @click="!qrExporting && (qrModalOpen = false)">✕</view>
         </view>
 
         <!-- 1.1.2 #2c：下载方式二选一（生成图片存相册 / 直接打包 ZIP 转发微信） -->
@@ -1194,12 +1194,12 @@ async function onRulePrimaryClick() {
     <view v-if="ruleOpen" class="absolute inset-0 z-30 flex flex-col justify-end" data-qa="shop-table-rule-modal">
       <view class="absolute inset-0 bg-black/80" @click="ruleOpen = false"></view>
       <view class="relative z-10 w-full sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-4 k63-td-tall flex flex-col overflow-hidden k64-safe-b">
-        <view class="flex items-center justify-between pb-2 shrink-0">
-          <view class="min-w-0">
+        <view class="flex items-center gap-2.5 pb-2 shrink-0">
+          <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-sm flex items-center justify-center shrink-0" data-qa="shop-table-rule-back" @click="ruleOpen = false">‹</view>
+          <view class="min-w-0 flex-1">
             <view class="text-sm font-semibold text-[#F4F6FA]">桌台规则设置</view>
             <view class="text-[10px] text-[#8E95A8] mt-0.5">已选 {{ ruleTableIds.length }} 桌 · 各页签独立保存不互相覆盖</view>
           </view>
-          <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center shrink-0" @click="ruleOpen = false">✕</view>
         </view>
 
         <!-- 4 顶栏页签 -->

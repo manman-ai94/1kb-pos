@@ -1182,6 +1182,7 @@ public class BarOrderController {
                                 Map<Long, String> unitByProduct, Map<Long, String> unitBySku) {
         ItemRespVO vo = BeanUtils.toBean(item, ItemRespVO.class);
         vo.setUnitName(resolveOrderItemUnit(item, unitByProduct, unitBySku, false));
+        vo.setUnitRatio(item.getUnitRatio() != null && item.getUnitRatio() >= 1 ? item.getUnitRatio() : 1);
         int kind = BarOrderItemDO.kindOf(item.getKind());
         vo.setKind(kind);
         vo.setCouponCount(kind == BarOrderItemDO.KIND_SET ? coupons.getOrDefault(item.getId(), 0) : null);
@@ -2010,6 +2011,8 @@ public class BarOrderController {
         private String skuName;
         /** 1.1.2 #4：商品档案自定义单位（如 瓶/扎/份/套） */
         private String unitName;
+        /** 1.1.4 #1：与基准单位（支/瓶）的换算倍率（如 1 打 = 12，默认 1） */
+        private Integer unitRatio;
         /** 酒名；团购套餐那一行是套餐的名字 */
         private String productName;
         private String picUrl;

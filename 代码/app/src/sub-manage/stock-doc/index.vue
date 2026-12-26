@@ -684,8 +684,8 @@ onShow(() => { if (mounted) loadAll() })
     <view v-if="createOpen" class="sd-mask" @click="createOpen = false">
       <view class="sd-sheet" style="height:90vh;" @click.stop>
         <view class="sd-sh-head">
+          <view class="sd-sh-close" data-qa="stock-doc-sheet-close" @click="createOpen = false; editingDocId = 0; editingDocNo = ''">‹ 关闭</view>
           <text class="sd-sh-title">{{ editingDocId ? ('编辑待审单 · ' + editingDocNo) : ('新建' + (dir === 'in' ? '入库单' : '出库单')) }}</text>
-          <view class="sd-sh-close" @click="createOpen = false; editingDocId = 0; editingDocNo = ''">关闭</view>
         </view>
         <scroll-view scroll-y enhanced :show-scrollbar="false" class="sd-scroll" style="height:0;min-height:0;">
           <view class="sd-sh-body">
@@ -823,11 +823,11 @@ onShow(() => { if (mounted) loadAll() })
     <view v-if="batchCostOpen" class="sd-mask" @click="batchCostOpen = false">
       <view class="sd-sheet" style="height:86vh;" @click.stop>
         <view class="sd-sh-head">
-          <view style="display:flex;flex-direction:column;">
+          <view class="sd-sh-close" data-qa="stock-doc-batch-cost-close" @click="batchCostOpen = false">‹ 关闭</view>
+          <view style="display:flex;flex-direction:column;min-width:0;flex:1;">
             <text class="sd-sh-title">批量设进价</text>
             <text class="sd-sub">修改后新开采购单自动带出最新进价</text>
           </view>
-          <view class="sd-sh-close" @click="batchCostOpen = false">关闭</view>
         </view>
         <view class="sd-bc-bar">
           <input class="sd-inp" style="flex:1;min-width:0;height:34px;" :value="batchKeyword" placeholder="搜商品名…" placeholder-style="color:#5B6172" @input="batchKeyword = val($event)" />
@@ -937,9 +937,9 @@ onShow(() => { if (mounted) loadAll() })
 .sd-btn-red { padding: 5px 12px; border-radius: 999px; background: linear-gradient(135deg, #C4253D, #8C1327); color: #fff; font-size: 11px; font-weight: 600; }
 .sd-mask { position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,0.78); display: flex; flex-direction: column; justify-content: flex-end; }
 .sd-sheet { background: #101016; border-top: 1px solid rgba(255,255,255,0.12); border-radius: 24px 24px 0 0; display: flex; flex-direction: column; overflow: hidden; }
-.sd-sh-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid rgba(255,255,255,0.07); flex-shrink: 0; }
+.sd-sh-head { display: flex; align-items: center; justify-content: flex-start; gap: 10px; padding: 14px 16px; border-bottom: 1px solid rgba(255,255,255,0.07); flex-shrink: 0; }
 .sd-sh-title { font-size: 14.5px; font-weight: 600; color: #F3F4F8; }
-.sd-sh-close { font-size: 12px; color: #8E93A4; padding: 4px 8px; }
+.sd-sh-close { font-size: 12px; color: #CFD6E6; padding: 5px 10px; border-radius: 999px; background: #181A24; border: 1px solid rgba(255,255,255,0.12); flex-shrink: 0; }
 .sd-sh-body { padding: 12px 14px 24px; display: flex; flex-direction: column; gap: 12px; }
 .sd-two-col { display: flex; gap: 8px; }
 .sd-col-half { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }

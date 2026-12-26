@@ -321,12 +321,12 @@ async function toggleEnabled() {
   <view v-if="live.on" class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
     <view class="absolute inset-0 bg-black/82 backdrop-blur-sm" @click="closeOverlay()"></view>
     <view class="relative z-10 w-full sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 k63-td-tall flex flex-col overflow-hidden" data-qa="shop-coupon-sheet">
-      <view class="flex items-center justify-between shrink-0 pb-3">
-        <view>
+      <view class="flex items-center gap-2.5 shrink-0 pb-3">
+        <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-sm flex items-center justify-center shrink-0" data-qa="shop-coupon-back" @click="closeOverlay()">‹</view>
+        <view class="min-w-0 flex-1">
           <view class="text-sm font-semibold text-[#F4F6FA]">{{ existing ? '编辑礼品券' : '新建礼品券' }}</view>
           <view class="text-[10px] text-[#8E95A8] mt-0.5">支持商品券（含可选套餐）与代金券（纯优惠抵扣）</view>
         </view>
-        <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center" @click="closeOverlay()">✕</view>
       </view>
 
       <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar k63-op-body-scroll">
@@ -578,12 +578,12 @@ async function toggleEnabled() {
       <view v-if="activeGroupDraft" class="absolute inset-0 z-20 flex flex-col justify-end" data-qa="coupon-group-picker-drawer">
         <view class="absolute inset-0 bg-black/80" @click="groupPickerIdx = -1"></view>
         <view class="relative z-10 w-full sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.14] p-5 flex flex-col overflow-hidden" style="height:82vh;">
-          <view class="flex items-center justify-between pb-3 border-b border-white/[0.07] shrink-0">
-            <view class="min-w-0">
+          <view class="flex items-center gap-2.5 pb-3 border-b border-white/[0.07] shrink-0">
+            <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-sm flex items-center justify-center shrink-0" data-qa="coupon-group-picker-back" @click="groupPickerIdx = -1">‹</view>
+            <view class="min-w-0 flex-1">
               <view class="text-sm font-semibold text-[#F4F6FA] truncate">选择单品 · {{ activeGroupDraft.name || '单品组' }}</view>
               <view class="text-[10px] text-[#8E95A8] mt-0.5">仅展示单品（不含套餐），已选 {{ activeGroupDraft.items.length }} 款 / 最多 50 款</view>
             </view>
-            <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center shrink-0" @click="groupPickerIdx = -1">✕</view>
           </view>
           <view class="pt-2.5 pb-2 space-y-2 shrink-0">
             <input :value="groupProdQuery" placeholder="搜单品名称..." placeholder-style="color:#5E667A" class="w-full px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] text-xs text-[#F3F4F8]" @input="groupProdQuery = val($event)" />

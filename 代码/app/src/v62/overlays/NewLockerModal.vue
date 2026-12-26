@@ -172,7 +172,7 @@ function setItemRemain(idx: number, v: number) {
 function stepItemQty(idx: number, delta: number) {
   const list = [...selectedItems.value]
   if (!list[idx]) return
-  const cap = list[idx].maxQty != null ? Math.max(1, Number(list[idx].maxQty) || 1) : 20
+  const cap = list[idx].maxQty != null ? Math.max(1, Number(list[idx].maxQty) || 1) : 99
   const next = (Number(list[idx].qty) || 1) + delta
   if (next <= 0) list.splice(idx, 1)
   else list[idx] = { ...list[idx], qty: Math.min(cap, next) }

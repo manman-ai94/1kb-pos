@@ -474,13 +474,18 @@ public class BarShopSettingService {
         });
     }
 
-    public void lockShopSettingForUpdate() {
+    /** 1.1.4 P1-4：在外部事务开 REQUIRES_NEW 之前先确保设置行存在，避免嵌套两层 REQUIRES_NEW 单线程占用 3 条 JDBC 连接 */
+    public void ensureRowSeeded() {
         if (find() == null) {
             org.springframework.transaction.support.TransactionTemplate fresh =
                     new org.springframework.transaction.support.TransactionTemplate(transactionTemplate.getTransactionManager());
             fresh.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
             fresh.executeWithoutResult(st -> ensureRow());
         }
+    }
+
+    public void lockShopSettingForUpdate() {
+        ensureRowSeeded();
         settingMapper.selectOne(new LambdaQueryWrapperX<BarShopSettingDO>().last("FOR UPDATE"));
     }
 

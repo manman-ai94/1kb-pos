@@ -188,8 +188,8 @@ export function quickAddDraft(
   ;(state.orderDraft as any[]).push({
     uid: 'd' + Date.now() + Math.random().toString(36).slice(2, 6), menuId: m.id, name: m.name, spec: text, skuSpecText, recipeText: recipeJoin, qty: addQty,
     price: Math.round((basePrice + yuan(picks.reduce((s: number, x: any) => s + x._delta, 0)) + recipeExtraYuan) * 100) / 100,
-    state: st, gifted: false, paidOnline: false, isBottle: !!(pickedSku ? pickedSku.isWholeBottle : m.isBottle), isGroupPkg: false, rushed: false,
-    _pid: m._id, _skuId: resolvedSkuId, _specs: picks.map((x: any) => ({ group: x.group, option: x.option })),
+    state: st, gifted: false, paidOnline: false, isBottle: Number(m.storagePolicy) !== 0 && !!(pickedSku ? (pickedSku.isWholeBottle || Number(pickedSku.unitRatio) > 1) : m.isBottle), isGroupPkg: false, rushed: false,
+    _pid: m._id, _skuId: resolvedSkuId, _unitRatio: pickedSku && Number(pickedSku.unitRatio) > 1 ? Number(pickedSku.unitRatio) : 1, _specs: picks.map((x: any) => ({ group: x.group, option: x.option })),
     _recipeIds: resolvedRecipeIds, _rKey: rKey,
     _promoterId: promoIdNum, _promoterName: promoIdNum ? (promoterName || '') : '',
   })

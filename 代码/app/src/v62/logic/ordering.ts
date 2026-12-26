@@ -285,7 +285,7 @@ export function submitStoreDraft() {
   const presetWines = state.orderDraft.map(d => ({
     productId: d._pid || undefined,
     name: d.name,
-    qty: Math.max(1, Number(d.qty) || 1),
+    qty: Math.min(99, Math.max(1, Number(d.qty) || 1) * Math.max(1, Number(d._unitRatio) || 1)),
     fromOrder: false,
   }));
   state.orderDraft = [];

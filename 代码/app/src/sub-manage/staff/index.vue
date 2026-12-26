@@ -305,6 +305,7 @@ const WB_MOD_GROUPS: { id: string; title: string; items: { id: string; label: st
       { id: 'staff_mgr', label: '员工管理' },
       { id: 'dept_mgr', label: '部门管理' },
       { id: 'role_mgr', label: '职位管理' },
+      { id: 'comm_rule', label: '提成规则' },
     ],
   },
   {
@@ -1199,12 +1200,12 @@ onShow(() => {
         <view v-if="!batchMode" class="st-mini-red" @click="openCreateStaff">+ 新增</view>
       </view>
 
-      <!-- #14a：全部放在上方，按部门 / 按职位左右排列点击选择 -->
+      <!-- 1.1.4 #10：「按职位」「按部门」按钮排在最左边，紧跟「全部员工」 -->
       <view class="st-filter-wrap">
-        <view class="st-filter-all" :class="railMode === 'all' ? 'st-f-on' : ''" data-qa="staff-filter-all" @click="selectRailMode('all')">全部员工（{{ staffs.length }}）</view>
-        <view class="st-filter-pair">
-          <view class="st-filter-btn" :class="railMode === 'dept' ? 'st-f-on' : ''" data-qa="staff-filter-dept" @click="selectRailMode('dept')">按部门</view>
+        <view class="st-filter-row">
           <view class="st-filter-btn" :class="railMode === 'pos' ? 'st-f-on' : ''" data-qa="staff-filter-pos" @click="selectRailMode('pos')">按职位</view>
+          <view class="st-filter-btn" :class="railMode === 'dept' ? 'st-f-on' : ''" data-qa="staff-filter-dept" @click="selectRailMode('dept')">按部门</view>
+          <view class="st-filter-btn" :class="railMode === 'all' ? 'st-f-on' : ''" data-qa="staff-filter-all" @click="selectRailMode('all')">全部员工（{{ staffs.length }}）</view>
         </view>
         <scroll-view v-if="railMode === 'dept'" scroll-x enhanced :show-scrollbar="false" class="st-filter-strip">
           <view class="st-strip-row">
@@ -1767,9 +1768,8 @@ onShow(() => {
 .st-flex1 { flex: 1; }
 
 .st-filter-wrap { padding: 0 16px 8px; display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; border-bottom: 1px solid rgba(255,255,255,0.06); }
-.st-filter-all { text-align: center; padding: 7px 0; border-radius: 10px; font-size: 12px; color: #9DA4B8; background: #0F0F14; border: 1px solid rgba(255,255,255,0.07); }
-.st-filter-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.st-filter-btn { text-align: center; padding: 6px 0; border-radius: 9px; font-size: 11.5px; color: #8E93A4; background: #0F0F14; border: 1px solid rgba(255,255,255,0.07); }
+.st-filter-row { display: flex; align-items: center; justify-content: flex-start; gap: 6px; flex-wrap: wrap; }
+.st-filter-btn { text-align: center; padding: 6px 12px; border-radius: 9px; font-size: 11.5px; color: #8E93A4; background: #0F0F14; border: 1px solid rgba(255,255,255,0.07); flex-shrink: 0; }
 .st-f-on { color: #F3F4F8; font-weight: 600; border-color: #C4253D; background: rgba(196,37,61,0.16); }
 .st-filter-strip { width: 100%; white-space: nowrap; }
 .st-strip-row { display: inline-flex; align-items: center; gap: 6px; padding-top: 2px; }

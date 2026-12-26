@@ -171,7 +171,7 @@ public class BarWineService implements BarVoidCheckHook {
     /** 同一瓶连着报错几次，店员就取不了 */
     public static final int PHONE_MISS_MAX = 5;
     /** 一次最多存几瓶 */
-    private static final int COUNT_MAX = 20;
+    private static final int COUNT_MAX = 99;
     /** 错误次数记到这个数就不再往上加（库里是 tinyint） */
     private static final int PHONE_MISS_CAP = 99;
     /** 完整手机号：1 开头、11 位 */
@@ -282,6 +282,7 @@ public class BarWineService implements BarVoidCheckHook {
                 : (phoneTrim != null && phoneTrim.length() >= 4 ? "尾号" + phoneTrim.substring(phoneTrim.length() - 4) : "客人");
         List<StoreCmd> cmds = new ArrayList<>();
         int idx = 0;
+        int totalBottleCount = 0;
         boolean needOrderLock = false;
         for (StoreBatchItem it : items) {
             if (it == null || it.count() <= 0) {
@@ -289,6 +290,10 @@ public class BarWineService implements BarVoidCheckHook {
             }
             if (it.productId() == null) {
                 throw exception(PRODUCT_NOT_EXISTS);
+            }
+            totalBottleCount = Math.addExact(totalBottleCount, it.count());
+            if (totalBottleCount > COUNT_MAX) {
+                throw exception(WINE_COUNT_INVALID);
             }
             String subRid = ridPrefix == null ? null : ridPrefix + ":" + (idx++);
             Long bindOrderId = (orderId != null && it.fromOrder()) ? orderId : null;
@@ -660,7 +665,7 @@ public class BarWineService implements BarVoidCheckHook {
             DrinkKey key = new DrinkKey(item.getProductId(), specOf(item.getSpecText()));
             int[] q = quantity.computeIfAbsent(key, k -> new int[2]);
             q[0] += fullyRefunded ? 0 : roomOf(item, taken);
-            q[1] += Math.max(0, netQuantity(item));
+            q[1] += Math.multiplyExact(Math.max(0, netQuantity(item)), unitRatioOf(item));
             BarOrderItemDO seen = firstItem.get(key);
             if (seen == null || (StrUtil.isBlank(seen.getPicUrl()) && StrUtil.isNotBlank(item.getPicUrl()))) {
                 firstItem.put(key, item);
@@ -736,22 +741,32 @@ public class BarWineService implements BarVoidCheckHook {
                 && item.getProductId() != null && item.getProductId() > 0;
     }
 
+    /** 1.1.4 #1：订单明细与基准存酒单位（支）的换算倍率（如 1 打 = 12 支，默认 1） */
+    private static int unitRatioOf(BarOrderItemDO item) {
+        return item != null && item.getUnitRatio() != null && item.getUnitRatio() >= 1 ? item.getUnitRatio() : 1;
+    }
+
     /** 单上的份数：点的 − 退的（送的也算客人的） */
     private static int netQuantity(BarOrderItemDO item) {
         return nz(item.getQuantity()) - nz(item.getVoidQuantity());
     }
 
     /**
-     * 单上这一行还算客人的几份（存酒的口径，在单上存、可存几瓶、退单和退款之前的核对都用它）：
-     * 点的 − 退的 − 结清后退款拿掉的（taken：按杯退满了钱的杯、退了券的套餐杯，核心数的，见 BarPayService.refundTakenCups）。送的也算客人的
+     * 单上这一行还算客人的几支（存酒的口径，在单上存、可存几瓶、退单和退款之前的核对都用它）：
+     * (点的 − 退的 − 结清后退款拿掉的) × 换算倍率 unitRatio（如点 1 打对应 12 支，每支独立入柜与库存 CJ/QJ 严格对称）。送的也算客人的
      */
     private static int roomOf(BarOrderItemDO item, Map<Long, Integer> taken) {
-        return Math.max(0, netQuantity(item) - taken.getOrDefault(item.getId(), 0));
+        int remUnits = Math.max(0, netQuantity(item) - taken.getOrDefault(item.getId(), 0));
+        return Math.multiplyExact(remUnits, unitRatioOf(item));
     }
 
-    /** 这几行加起来还算客人的几份（同 {@link #roomOf(BarOrderItemDO, Map)}） */
+    /** 这几行加起来还算客人的几支（同 {@link #roomOf(BarOrderItemDO, Map)}，使用 addExact 防溢出） */
     private static int roomOf(List<BarOrderItemDO> items, Map<Long, Integer> taken) {
-        return items.stream().mapToInt(item -> roomOf(item, taken)).sum();
+        int sum = 0;
+        for (BarOrderItemDO item : items) {
+            sum = Math.addExact(sum, roomOf(item, taken));
+        }
+        return sum;
     }
 
     // ========== 从单上拿掉酒之前（核心的退单、退款问过来，见 BarVoidCheckHook） ==========
@@ -807,7 +822,7 @@ public class BarWineService implements BarVoidCheckHook {
                 continue;
             }
             DrinkKey key = new DrinkKey(item.getProductId(), specOf(item.getSpecText()));
-            less.merge(key, cut.quantity(), Integer::sum);
+            less.merge(key, Math.multiplyExact(cut.quantity(), unitRatioOf(item)), Integer::sum);
             String drink = key.spec() == null ? item.getProductName() : item.getProductName() + " · " + key.spec();
             names.putIfAbsent(key, setName == null ? drink : setName + "里的" + drink);
         }

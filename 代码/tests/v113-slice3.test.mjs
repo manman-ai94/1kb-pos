@@ -221,6 +221,11 @@ test('#12（3A）商品券单品组配置、发券、验券选品与防篡改校
 })
 
 test('#9 采购入库与商品出库待审单支持回到编辑界面修改商品与数量', async () => {
+  // 1.1.4 #1 结账实时扣减 XS，记录测试前基准余额再验证 CG(+25/+8) 与 TH(-5) 精确增量
+  const ov0 = ok(await get(A, '/bar/stock/overview'), '查测试前基准库存')
+  const base1 = ov0.items.find((x) => x.productId === pBeer1)?.qty ?? 0
+  const base2 = ov0.items.find((x) => x.productId === pBeer2)?.qty ?? 0
+
   // 1) 新建待审采购入库单（pBeer1 × 10）
   const createdIn = ok(await post(A, '/bar/stock/doc/create', {
     docType: 'CG',
@@ -245,11 +250,11 @@ test('#9 采购入库与商品出库待审单支持回到编辑界面修改商�
   assert.equal(updatedIn.id, createdIn.id)
   assert.equal(updatedIn.status, 0)
 
-  // 审核生效并检查库存准确增加为 25 & 8
+  // 审核生效并检查库存准确增加 +25 & +8
   ok(await post(A, '/bar/stock/doc/approve', { id: createdIn.id }), '审核修改后的采购单')
   const ov1 = ok(await get(A, '/bar/stock/overview'), '查库存总览')
-  assert.equal(ov1.items.find((x) => x.productId === pBeer1)?.qty, 25)
-  assert.equal(ov1.items.find((x) => x.productId === pBeer2)?.qty, 8)
+  assert.equal(ov1.items.find((x) => x.productId === pBeer1)?.qty, base1 + 25)
+  assert.equal(ov1.items.find((x) => x.productId === pBeer2)?.qty, base2 + 8)
 
   // 已审核单据禁止再编辑
   const editApproved = await post(A, '/bar/stock/doc/update', {
@@ -274,7 +279,7 @@ test('#9 采购入库与商品出库待审单支持回到编辑界面修改商�
   assert.equal(updatedOut.status, 1)
 
   const ov2 = ok(await get(A, '/bar/stock/overview'), '查出库后库存')
-  assert.equal(ov2.items.find((x) => x.productId === pBeer1)?.qty, 20, '25 - 5 = 20')
+  assert.equal(ov2.items.find((x) => x.productId === pBeer1)?.qty, base1 + 20, '+25 - 5 = +20')
 
   // 跨租户 B 不能编辑 A 的待审单
   const pendingA = ok(await post(A, '/bar/stock/doc/create', {

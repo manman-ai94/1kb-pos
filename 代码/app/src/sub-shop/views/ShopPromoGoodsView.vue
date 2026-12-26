@@ -7,6 +7,7 @@ defineOptions({ options: { virtualHost: true } })
 import { computed, ref } from 'vue'
 import { state as coreState, fmt, showToast } from '../../v62/core'
 import { closeShopScreen } from '../../v62/shopBridge'
+import { openShopScreen } from '../../v62/logic/shop63'
 import { live, shopBatchPromoDrinks, shopBatchUpdateDrinks, shopIsOwner, shopPerfOn } from '../shopLive'
 
 const state = coreState as any
@@ -452,6 +453,14 @@ async function submitWaiterCommBatch() {
           <view class="text-xs text-[#8E95A8] px-2 py-1" @click="sheetKind = ''">✕</view>
         </view>
         <view class="text-[10.5px] text-[#8E95A8] mt-1.5">自动生成新版提成规则，不影响历史已结账单，且与促销员提成双轨独立。</view>
+        <view
+          v-if="shop.rule && !shop.rule.effectiveFrom"
+          class="mt-2.5 px-3 py-2 rounded-xl bg-[#C4253D]/15 border border-[#C4253D]/35 flex items-center justify-between gap-2"
+          data-qa="shop-promo-rule-uninit"
+        >
+          <text class="text-[10.5px] text-[#E06478]">全店提成规则尚未初始化</text>
+          <view class="as-btn px-2.5 py-1 rounded-full btn-vapor text-[10.5px] font-medium shrink-0" @click="sheetKind = ''; openShopScreen('rules', { mode: 'comm' })">去初始化 ›</view>
+        </view>
         <view class="space-y-2.5" style="margin-top:12px;">
           <view class="grid grid-cols-3 gap-2">
             <view class="as-btn sp-seg" :class="wCommMode === 0 ? 'sp-seg-on' : ''" @click="wCommMode = 0">跟随全店</view>

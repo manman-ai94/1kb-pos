@@ -2449,11 +2449,13 @@ public class BarOrderService {
                     .orderByDesc(BarProductSkuDO::getIsDefault)
                     .orderByAsc(BarProductSkuDO::getSort)
                     .orderByAsc(BarProductSkuDO::getId));
+            BarProductSkuDO pickedSetSku = null;
             if (!pSkus.isEmpty()) {
                 Map<Long, BarSoldoutService.EffectiveState> stMap = soldoutService.effectiveMap(pSkus, Map.of(product.getId(), product));
                 BarProductSkuDO avail = pSkus.stream()
                         .filter(s -> !stMap.getOrDefault(s.getId(), BarSoldoutService.EffectiveState.NORMAL).isSoldOut())
                         .findFirst().orElse(pSkus.get(0));
+                pickedSetSku = avail;
                 c.setSkuId(avail.getId());
                 c.setSkuName(avail.getName());
                 c.setUnitRatio(avail.getUnitRatio() != null && avail.getUnitRatio() >= 1 ? avail.getUnitRatio() : 1);
@@ -2463,7 +2465,14 @@ public class BarOrderService {
             c.setProductName(product.getName());
             c.setPicUrl(product.getPicUrl());
             c.setSpecs(specs);
-            c.setSpecText(specs.stream().map(ChosenSpec::getOption).collect(Collectors.joining(" · ")));
+            String joinedSpecs = specs.stream().map(ChosenSpec::getOption).collect(Collectors.joining(" · "));
+            // 1.1.4 P2-3：团购子杯若回退到多倍换算 SKU（如打/件），specText 补入规格名防与无规格单品混用 DrinkKey
+            if (pickedSetSku != null && pickedSetSku.getUnitRatio() != null && pickedSetSku.getUnitRatio() > 1
+                    && pickedSetSku.getName() != null && !pickedSetSku.getName().isBlank() && !"份".equals(pickedSetSku.getName())) {
+                c.setSpecText(joinedSpecs.isEmpty() ? pickedSetSku.getName() : pickedSetSku.getName() + " · " + joinedSpecs);
+            } else {
+                c.setSpecText(joinedSpecs);
+            }
             c.setUnitPrice(0);
             c.setVoidQuantity(0);
             c.setGiftQuantity(0);
@@ -3567,10 +3576,10 @@ public class BarOrderService {
         return order;
     }
 
-    /** 0.9.2 #5 审计加固（P0-5）：转单涉及在座已结清单时，严格走同级反结账权限（店主或开班有退款权）并留存反结账审计字段 */
-    private void reopenOnTableForTransfer(BarOrderDO order) {
+    /** 0.9.2 #5 审计加固（P0-5）+ 1.1.4 P1-1：转单涉及在座已结清单时，严格走同级反结账权限并返回待合并冲回库存对（防双单乱序锁 balance AB-BA 死锁） */
+    private BarStockService.ReopenPair reopenOnTableForTransfer(BarOrderDO order) {
         if (order.getStatus() != BarOrderDO.STATUS_PAID) {
-            return;
+            return null;
         }
         if (hasRefundAfterSettle(order.getId())) {
             throw exception(REOPEN_HAS_REFUND);
@@ -3586,7 +3595,7 @@ public class BarOrderService {
         boolean sameShift = settle.getShiftId() != null && settle.getShiftId().equals(held.id());
         // P0-5：严格复用 requireReopen 权限（本班需有退款权或店主；跨班仅店主）
         permService.requireReopen(sameShift);
-        settleService.reverse(settle, held);
+        BarOrderSettleDO v = settleService.reverse(settle, held, false);
         int reopenCount = nz(order.getReopenCount()) + 1;
         LocalDateTime now = LocalDateTime.now();
         Long me = SecurityFrameworkUtils.getLoginUserId();
@@ -3606,6 +3615,7 @@ public class BarOrderService {
         order.setReopenCount(reopenCount);
         order.setReopenedAt(now);
         order.setReopenedBy(me);
+        return new BarStockService.ReopenPair(v, settle);
     }
 
     private static boolean markItemsSubsetOf(String csv, Set<Long> ids) {
@@ -3770,11 +3780,17 @@ public class BarOrderService {
             if (batchHasPaidItem) {
                 permService.requireReopen(true);
             }
+            List<BarStockService.ReopenPair> reopenPairs = new ArrayList<>();
             if (fromWasSettled) {
-                reopenOnTableForTransfer(from);
+                BarStockService.ReopenPair p1 = reopenOnTableForTransfer(from);
+                if (p1 != null) reopenPairs.add(p1);
             }
             if (toWasSettled) {
-                reopenOnTableForTransfer(to);
+                BarStockService.ReopenPair p2 = reopenOnTableForTransfer(to);
+                if (p2 != null) reopenPairs.add(p2);
+            }
+            if (!reopenPairs.isEmpty()) {
+                settleService.postReopenStockBatch(reopenPairs);
             }
 
             int batchTotal = 0;

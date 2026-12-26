@@ -5,6 +5,7 @@
 defineOptions({ options: { virtualHost: true } })
 import { computed, ref, watch } from 'vue'
 import { state as coreState, showToast, closeOverlay } from '../../v62/core'
+import { openShopScreen } from '../../v62/logic/shop63'
 import { live, loadShopStaff, shopSaveDrink, shopUploadDrinkPhoto, shopCreateCategory, shopIsOwner, shopPerfOn, shopCanEditCost } from '../shopLive'
 import { getShopSuppliers, type ShopSupplierOption } from '@/api/bar'
 import { choosePhotos } from '@/utils/upload'
@@ -76,7 +77,7 @@ const MEMBER_PAY_OPTS = [
   { id: 3, label: '禁会员卡' },
 ]
 const QUICK_SKU_NAMES = ['份', '支', '打', '件']
-const DEFAULT_UNIT_RATIO: Record<string, string> = { 份: '1', 支: '1', 打: '12', 件: '24' }
+const DEFAULT_UNIT_RATIO: Record<string, string> = { 份: '1', 支: '1', 半打: '6', 打: '12', 件: '24' }
 
 function initSkus(): SkuRow[] {
   const existing = m.value && Array.isArray(m.value.skus) && m.value.skus.length ? m.value.skus : null
@@ -808,7 +809,8 @@ const defaultSkuName = computed<string>(() => {
 
 function pickQuickSkuName(sk: SkuRow, qn: string) {
   sk.name = qn
-  if (qn === '支') sk.isWholeBottle = true
+  if (qn === '支' || qn === '瓶' || qn === '打' || qn === '半打' || qn === '件' || qn === '箱') sk.isWholeBottle = true
+  else if (qn === '份' || qn === '杯') sk.isWholeBottle = false
   if (!sk.isDefault) {
     sk.unitRatio = DEFAULT_UNIT_RATIO[qn] || '1'
   }
@@ -827,7 +829,7 @@ function addSku(presetName?: string) {
     price: '',
     memberPrice: '',
     barcode: '',
-    isWholeBottle: pick === '支' || pick === '瓶',
+    isWholeBottle: pick === '支' || pick === '瓶' || pick === '打' || pick === '半打' || pick === '件' || pick === '箱',
     isDefault: false,
     sellable: true,
     unitRatio: DEFAULT_UNIT_RATIO[pick] || '1',
@@ -1122,6 +1124,7 @@ async function save() {
     <view class="absolute inset-0 bg-black/82 backdrop-blur-sm" @touchmove.stop.prevent @click="closeOverlay()"></view>
     <view class="relative sheet-up sds-sheet" data-qa="shop-drink-sheet">
       <view class="sds-head">
+        <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-sm flex items-center justify-center shrink-0" data-qa="shop-drink-close" @click="closeOverlay()">‹</view>
         <view class="min-w-0 flex-1">
           <view class="text-sm font-semibold text-[#F4F6FA] truncate">
             {{ isCombo ? (m ? '编辑套餐 · ' + m.name : '新建商品套餐') : (m ? '编辑商品 · ' + m.name : '极速上新商品') }}
@@ -1130,7 +1133,6 @@ async function save() {
             {{ isCombo ? '配固定商品与换品组，暗场可 1 秒按默认入单或一键换选' : '填名称、分类与售价即可上架，进阶项按需展开' }}
           </view>
         </view>
-        <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center shrink-0" data-qa="shop-drink-close" @click="closeOverlay()">✕</view>
       </view>
 
       <!-- 1.0.11 #11：上方切换按钮「基础设置 / 业绩与低消」 -->
@@ -1749,6 +1751,14 @@ async function save() {
               </view>
               <view v-if="canEditComm" class="space-y-2 pt-1.5" style="border-top:0.5px solid rgba(255,255,255,0.06);">
                 <view class="sds-lbl">服务员单品提成（自动写入新版规则，不漂移老账）</view>
+                <view
+                  v-if="state.shop && state.shop.rule && !state.shop.rule.effectiveFrom"
+                  class="px-3 py-2 rounded-xl bg-[#C4253D]/15 border border-[#C4253D]/35 flex items-center justify-between gap-2"
+                  data-qa="shop-drink-rule-uninit"
+                >
+                  <text class="text-[10.5px] text-[#E06478]">全店提成规则尚未初始化，设单品提成前请先初始化</text>
+                  <view class="as-btn px-2.5 py-1 rounded-full btn-vapor text-[10.5px] font-medium shrink-0" data-qa="shop-drink-go-init-rule" @click="closeOverlay(); openShopScreen('rules', { mode: 'comm' })">去初始化 ›</view>
+                </view>
                 <view class="grid grid-cols-3 gap-2">
                   <view
                     v-for="cm in COMM_MODES"
@@ -1796,7 +1806,7 @@ async function save() {
                 </view>
               </view>
               <view v-else class="text-[10px] text-[#6A6E80] pt-1">
-                单品提成规则由店主在「工作台 → 提成设置」统一版本化管理，不漂移历史账。
+                单品提成规则由店主在「工作台 → 提成规则」统一版本化管理，不漂移历史账。
               </view>
             </view>
           </view>
@@ -1850,6 +1860,7 @@ async function save() {
       <view class="absolute inset-0 bg-black/75" @touchmove.stop.prevent @click="closeComboPicker()"></view>
       <view class="relative sheet-up sds-sheet" data-qa="shop-combo-picker">
         <view class="sds-head">
+          <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-sm flex items-center justify-center shrink-0" data-qa="shop-combo-picker-back" @click="closeComboPicker()">‹</view>
           <view class="min-w-0 flex-1">
             <view class="text-sm font-semibold text-[#F4F6FA] truncate">
               选择单品 · {{ currentPickerGroup ? currentPickerGroup.name : '' }}
@@ -1858,7 +1869,6 @@ async function save() {
               {{ currentPickerGroup && currentPickerGroup.groupType === 3 ? '点「加入」或按分类一键全选，选好点下方完成' : currentPickerGroup && currentPickerGroup.groupType === 2 ? '点「加入」或按分类一键全选换品，选好点下方完成' : '使用 − 数量 + 或按分类一键全选固定商品，选好点下方完成' }}
             </view>
           </view>
-          <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center shrink-0" @click="closeComboPicker()">✕</view>
         </view>
         <view class="px-[18px] pt-2 pb-2 shrink-0 space-y-2">
           <input

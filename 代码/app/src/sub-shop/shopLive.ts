@@ -41,8 +41,8 @@ export async function loadShopMenu() {
       s.recipes = recipes
       s.recipesReady = true
     }
-    // 每款酒下面那行小字"全店 8%"／"单瓶定提 ¥80"：开通了业绩提成才有，照现在的规则写
-    if (shopPerfOn() && !s.rule) s.rule = await Api.getPerfRule().catch(() => null)
+    // 每款酒下面那行小字"全店 8%"／"单瓶定提 ¥80"：开通了业绩提成才有，每次打开商品管理同步最新规则状态
+    if (shopPerfOn()) s.rule = (await Api.getPerfRule().catch(() => null)) || s.rule
   } catch (e) { fail(e) }
 }
 /** 1.1.2 #8：商品分类独立模块数据加载 */
@@ -109,7 +109,7 @@ export async function loadShopPromoGoods() {
     setMenu(cats, products)
     if (staffs && positions) setStaffs(staffs, positions)
     const s = box()
-    if (shopPerfOn() && !s.rule) s.rule = await Api.getPerfRule().catch(() => null)
+    if (shopPerfOn()) s.rule = (await Api.getPerfRule().catch(() => null)) || s.rule
   } catch (e) { fail(e) }
 }
 export async function shopBatchPromoDrinks(body: Api.ShopProductPromoBatchBody): Promise<boolean> {
@@ -895,42 +895,73 @@ export async function shopBatchAddTables(f: {
 }
 
 // ---------- 4) 提成与会员充卡档位 ----------
-/** 保存两个比例（万分之几）。指定酒款、团购套餐每份提多少这一页不改，原样带回去（后端是整表替换）。只有店主 */
-export async function shopSaveRates(rateBp: number, topupRateBp: number) {
+/** 保存两个比例（万分之几）。指定酒款、团购套餐每份提多少这一页不改，原样带回去（后端是整表替换）。只有店主；支持新店首次初始化全店规则 */
+export async function shopSaveRates(rateBp: number, topupRateBp: number, fromMonthStart = false) {
   if (live.busy) return false
+  // 1.1.4 P0-3 硬守卫：必须先拿到后端返回规则（未初始化新店也会返回 effectiveFrom=null 的完整对象），严禁加载失败时用空数组覆盖清空历史规则！
   const r = box().rule
-  if (!r) return false
+  if (!r) { showToast('提成规则尚未加载完成，请稍后重试', true); return false }
+  const isFirstInit = !r.effectiveFrom
   live.busy = true
   try {
     await Api.saveShopPerfRule({
       rateBp, topupRateBp,
-      products: (r.products || []).map((p: any) => ({ productId: p.productId, amount: p.amount })),
+      products: (r.products || []).map((p: any) => ({
+        productId: p.productId,
+        amount: p.amount || 0,
+        mode: p.mode,
+        rateBp: p.rateBp,
+      })),
       groupons: (r.groupons || []).map((g: any) => ({ grouponId: g.grouponId, amount: g.amount })),
+      fromMonthStart: isFirstInit && fromMonthStart ? true : undefined,
     })
-    showToast(`已保存：酒水 ${bpPct(rateBp)}% · 充卡 ${bpPct(topupRateBp)}%`)
+    showToast(isFirstInit
+      ? `已初始化全店提成规则：酒水 ${bpPct(rateBp)}% · 充卡 ${bpPct(topupRateBp)}%`
+      : `已保存：酒水 ${bpPct(rateBp)}% · 充卡 ${bpPct(topupRateBp)}%`)
     await loadShopRules()
     refreshMenu().catch(() => {}) // 点单页酒名下面"提成 8%"那行跟着变
     return true
   } catch (e) { fail(e); return false } finally { live.busy = false }
 }
 /**
- * 0.6.7 改一款酒的固定提成（只有店主）：amountYuan 是每瓶提多少元，传 null 是去掉这款的固定提成。
- * 后端是整表替换、每存一次是一版新规则：先取最新的规则，只动这一款，两个比例、别的酒款、团购套餐原样带回。成了回真
+ * 0.6.7 / 1.1.4 P0-3 + P1-3 改一款酒的单品提成（只有店主）：支持固定金额（mode=1）与按实收比例（mode=2）；传 amountYuan=null 为去掉。
+ * 后端是整表替换、每存一次是一版新规则：先取最新的规则，严禁未加载或未初始化全店规则时误覆写全表。
  */
-export async function shopSetSpecial(productId: number, amountYuan: any, okMsg: string) {
+export async function shopSetSpecial(productId: number, amountYuan: any, okMsg: string, mode: 1 | 2 = 1, ratePct?: any) {
   if (live.busy) return false
-  const del = amountYuan == null
+  const del = amountYuan == null && mode !== 2
   const v = Number(amountYuan)
+  const rPct = Number(ratePct)
   if (!productId) { showToast('请选一款酒', true); return false }
-  if (!del && (String(amountYuan).trim() === '' || !(v >= 0))) { showToast('请填每瓶提多少元', true); return false }
+  if (!del && mode === 1 && (String(amountYuan).trim() === '' || !(v >= 0))) { showToast('请填每瓶提多少元', true); return false }
+  if (!del && mode === 2) {
+    const bp = Math.round(rPct * 100)
+    if (String(ratePct == null ? '' : ratePct).trim() === '' || !Number.isFinite(rPct) || bp < 0 || bp > 5000 || bp % 50 !== 0) {
+      showToast('提成比例填 0%–50%，步长 0.5%', true); return false
+    }
+  }
   live.busy = true
   try {
     const r = (await Api.getPerfRule().catch(() => null)) || box().rule
     if (!r) { showToast('提成规则没取到，再试一次', true); return false }
-    const products = (r.products || []).filter((p: any) => p.productId !== productId).map((p: any) => ({ productId: p.productId, amount: p.amount }))
-    if (!del) products.push({ productId, amount: fen(v) })
+    if (!r.effectiveFrom) { showToast('请先在上方初始化全店提成规则', true); return false }
+    const products = (r.products || []).filter((p: any) => p.productId !== productId).map((p: any) => ({
+      productId: p.productId,
+      amount: p.amount || 0,
+      mode: p.mode,
+      rateBp: p.rateBp,
+    }))
+    if (!del) {
+      if (mode === 2) {
+        products.push({ productId, amount: 0, mode: 2, rateBp: Math.round(rPct * 100) })
+      } else {
+        products.push({ productId, amount: fen(v), mode: 1, rateBp: 0 })
+      }
+    }
     await Api.saveShopPerfRule({
-      rateBp: r.rateBp || 0, topupRateBp: r.topupRateBp || 0, products,
+      rateBp: r.rateBp || 0,
+      topupRateBp: r.topupRateBp != null ? r.topupRateBp : 500,
+      products,
       groupons: (r.groupons || []).map((g: any) => ({ grouponId: g.grouponId, amount: g.amount })),
     })
     showToast(okMsg)

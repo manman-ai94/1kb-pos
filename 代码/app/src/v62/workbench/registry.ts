@@ -43,7 +43,7 @@ export const WB_GROUPS: WbGroupDef[] = [
   { id: 'wine', name: '存酒', icon: 'wine_mgr', summary: '存酒 · 取酒 · 审核 · 存酒库' },
   { id: 'stock', name: '库存', icon: 'stock', summary: '库存 · 采购 · 出库 · 盘点 · 回收' },
   { id: 'report', name: '报表', icon: 'rpt_biz', summary: '营业 · 支出 · 签单 · 风控 · 战报' },
-  { id: 'staff', name: '员工', icon: 'staff_mgr', summary: '员工 · 部门 · 职位' },
+  { id: 'staff', name: '员工', icon: 'staff_mgr', summary: '员工 · 部门 · 职位 · 提成规则' },
   { id: 'shop', name: '门店', icon: 'shop_set', summary: '交班 · 参数 · 签单人 · 例送 · 桌台' },
 ]
 
@@ -93,10 +93,11 @@ export const WB_FEATURES: WbFeatureDef[] = [
   { id: 'rpt_order', group: 'report', name: '订单报表', desc: '按营业日回溯全部结清与退款单', icon: 'rpt_order', live: true, staff: false },
   { id: 'rpt_gift', group: 'report', name: '员工赠送', desc: '明细核查每笔赠酒原因与金额', icon: 'rpt_gift', live: true, staff: false },
   { id: 'ai_copilot', group: 'report', name: 'AI副驾驶', desc: '智能叫回熟客、查账异动与建议', icon: 'ai_copilot', live: false, staff: false, accent: true },
-  // 员工 (3)
+  // 员工 (4)
   { id: 'staff_mgr', group: 'staff', name: '员工管理', desc: '工号、部门归属、月度赠额与操作日志', icon: 'staff_mgr', live: true, staff: false, needShopAdmin: true },
   { id: 'dept_mgr', group: 'staff', name: '部门管理', desc: '多级树形部门、订台与提成开关配置', icon: 'dept_mgr', live: true, staff: false, needShopAdmin: true, liveOnly: true },
   { id: 'role_mgr', group: 'staff', name: '职位管理', desc: '6 大区精细权限矩阵与金额隐私遮罩', icon: 'role_mgr', live: true, staff: false, needShopAdmin: true },
+  { id: 'comm_rule', group: 'staff', name: '提成规则', desc: '初始化全店提成比例、支付计提与单品固定提成', icon: 'rpt_staff', live: true, staff: false, needShopAdmin: true, liveOnly: true },
   // 门店 (12)
   { id: 'shift_close', group: 'shop', name: '交班盲盘', desc: '实点当班现金并提交盲盘交班单', icon: 'stock_check', live: true, staff: true, needShift: true },
   { id: 'my_approvals', group: 'shop', name: '审批记录', desc: '查看退品、换品与超额赠酒审批进度', icon: 'wine_audit', live: true, staff: true, liveOnly: true },
@@ -321,6 +322,9 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
     case 'role_mgr':
       if (live.on) uni.navigateTo({ url: '/sub-manage/staff/index?tab=roles' })
       else openShopScreen('staff')
+      return 'handled'
+    case 'comm_rule':
+      openShopScreen('rules', { mode: 'comm' })
       return 'handled'
     case 'shift_close':
       openShiftCloseModal()

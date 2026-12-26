@@ -826,7 +826,7 @@ public class BarWineController {
         private Boolean fromOrder;
         @NotNull(message = "请填数量")
         @Min(value = 1, message = "至少 1 瓶")
-        @Max(value = 20, message = "单款最多 20 瓶")
+        @Max(value = 99, message = "单款最多 99 瓶")
         private Integer count;
         /** 1.0.7 入柜余量（10-100 整十，如 50=余瓶0.5支；不传默认 100 整瓶1支） */
         @Min(value = 10, message = "余量至少 0.1 支")

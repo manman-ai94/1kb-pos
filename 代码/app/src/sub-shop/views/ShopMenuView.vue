@@ -7,7 +7,7 @@ import { computed, ref } from 'vue'
 import { state as coreState, fmt, showToast } from '../../v62/core'
 import { closeShopScreen } from '../../v62/shopBridge'
 import { live, shopToggleOff, shopCommNote, shopBatchUpdateDrinks, shopIsOwner, shopPerfOn, shopCreateCategory } from '../shopLive'
-import { openEditDrinkModal } from '../../v62/logic/shop63'
+import { openEditDrinkModal, openShopScreen } from '../../v62/logic/shop63'
 import { img } from '@/utils/format'
 
 function openAiImport() {
@@ -396,6 +396,7 @@ function submitBatch() {
                   <text class="text-[13px] font-medium text-[#F4F6FA] truncate">{{ m.name }}</text>
                   <text v-if="!m.isCombo && m.skuCount > 1" class="sm-tag-silver">{{ m.skuCount }}规格</text>
                   <text v-if="!m.isCombo && storageLabel(m.storagePolicy)" class="k63-sm-perm k63-sm-perm-amber">{{ storageLabel(m.storagePolicy) }}</text>
+                  <text v-if="!m.isCombo && m.storagePolicy > 0" class="k63-sm-perm" data-qa="shop-menu-storage-days-tag">{{ m.storageDays > 0 ? m.storageDays + '天' : '默认天数' }}</text>
                   <text v-if="m.off" class="k63-sm-perm k63-sm-perm-red">已下架</text>
                   <text v-else-if="m.soldOut" class="k63-sm-perm k63-sm-perm-red">已沽清</text>
                   <text v-else-if="m.isCombo && m.comboAvailable === false" class="k63-sm-perm k63-sm-perm-red">组件售罄</text>
@@ -481,31 +482,31 @@ function submitBatch() {
               </view>
             </view>
 
-            <view v-if="!pickedOnlyCombos" class="space-y-1.5">
-              <view class="text-[11px] text-[#8E95A8]">存酒类型{{ pickedHasCombos ? '（套餐始终不可存）' : '' }}</view>
-              <view class="flex gap-2">
+            <!-- 1.1.4 #6：存酒类型与商品存酒天数并排紧邻展示 -->
+            <view v-if="!pickedOnlyCombos" class="space-y-1.5" data-qa="shop-menu-batch-storage-days">
+              <view class="flex items-center justify-between gap-2">
+                <text class="text-[11px] text-[#8E95A8]">存酒类型 · 商品存酒天数{{ pickedHasCombos ? '（套餐始终不可存）' : '' }}</text>
+              </view>
+              <view class="flex items-center gap-1.5 flex-wrap">
                 <view v-for="sp in STORAGE_OPTS" :key="sp.id" class="sm-bchip" :class="bStoragePolicy === sp.id ? 'sm-bchip-on' : ''" @click="bStoragePolicy = bStoragePolicy === sp.id ? null : sp.id">{{ sp.label }}</view>
-              </view>
-            </view>
-
-            <!-- 1.1.3 #10：批量调整存酒天数 -->
-            <view v-if="!pickedOnlyCombos && bStoragePolicy !== 0" class="space-y-1.5" data-qa="shop-menu-batch-storage-days">
-              <view class="text-[11px] text-[#8E95A8]">存酒天数{{ pickedHasCombos ? '（仅对可存单品生效）' : '' }}</view>
-              <view class="flex gap-2 flex-wrap">
-                <view class="sm-bchip" :class="bStorageDaysMode === 1 ? 'sm-bchip-on' : ''" @click="bStorageDaysMode = bStorageDaysMode === 1 ? 0 : 1">自定义天数</view>
-                <view class="sm-bchip" :class="bStorageDaysMode === 2 ? 'sm-bchip-on' : ''" @click="bStorageDaysMode = bStorageDaysMode === 2 ? 0 : 2">跟随门店默认</view>
-              </view>
-              <view v-if="bStorageDaysMode === 1" class="flex items-center gap-2 pt-1">
-                <input
-                  type="number"
-                  :value="bStorageDays"
-                  placeholder="输入存酒天数（如 30 / 90）"
-                  placeholder-style="color:#6A6E80"
-                  class="sm-binp font-mono-num flex-1"
-                  data-qa="shop-menu-batch-storage-days-input"
-                  @input="bStorageDays = val($event)"
-                />
-                <text class="text-[11px] text-[#8E95A8]">天</text>
+                <template v-if="bStoragePolicy !== 0">
+                  <view class="sm-days-pill" :class="bStorageDaysMode === 1 ? 'sm-days-pill-on' : ''">
+                    <text class="text-[10.5px] text-[#8E95A8] shrink-0">存酒</text>
+                    <input
+                      type="number"
+                      :value="bStorageDays"
+                      :maxlength="4"
+                      placeholder="天数"
+                      placeholder-style="color:#6A6E80"
+                      class="font-mono-num text-[11.5px] text-[#F4F6FA] text-center"
+                      style="width:44px;height:22px;"
+                      data-qa="shop-menu-batch-storage-days-input"
+                      @input="bStorageDays = val($event).replace(/\D/g, ''); bStorageDaysMode = bStorageDays ? 1 : 0"
+                    />
+                    <text class="text-[10.5px] text-[#8E95A8] shrink-0">天</text>
+                  </view>
+                  <view class="sm-bchip" :class="bStorageDaysMode === 2 ? 'sm-bchip-on' : ''" @click="bStorageDaysMode = bStorageDaysMode === 2 ? 0 : 2; if (bStorageDaysMode === 2) bStorageDays = ''">跟随默认</view>
+                </template>
               </view>
             </view>
 
@@ -518,6 +519,14 @@ function submitBatch() {
 
             <view v-if="canEditComm" class="space-y-1.5">
               <view class="text-[11px] text-[#8E95A8]">服务员提成（自动写入新版规则）</view>
+              <view
+                v-if="shop.rule && !shop.rule.effectiveFrom"
+                class="px-3 py-2 rounded-xl bg-[#C4253D]/15 border border-[#C4253D]/35 flex items-center justify-between gap-2"
+                data-qa="shop-menu-batch-rule-uninit"
+              >
+                <text class="text-[10.5px] text-[#E06478]">全店提成规则尚未初始化</text>
+                <view class="as-btn px-2.5 py-1 rounded-full btn-vapor text-[10.5px] font-medium shrink-0" @click="batchSheetOpen = false; openShopScreen('rules', { mode: 'comm' })">去初始化 ›</view>
+              </view>
               <view class="flex gap-2 flex-wrap">
                 <view class="sm-bchip" :class="bCommMode === 0 ? 'sm-bchip-on' : ''" @click="bCommMode = bCommMode === 0 ? null : 0">跟随全店</view>
                 <view class="sm-bchip" :class="bCommMode === 1 ? 'sm-bchip-on' : ''" @click="bCommMode = bCommMode === 1 ? null : 1">固定金额(元)</view>
@@ -762,6 +771,19 @@ function submitBatch() {
   border-color: rgba(224, 100, 120, 0.55);
   color: #FFF5F7;
   font-weight: 600;
+}
+.sm-days-pill {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 0.5px solid rgba(255, 255, 255, 0.14);
+}
+.sm-days-pill-on {
+  background: rgba(207, 214, 230, 0.16);
+  border-color: rgba(229, 232, 240, 0.55);
 }
 .sm-tri-row {
   padding: 8px 10px;

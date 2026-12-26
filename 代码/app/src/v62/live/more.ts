@@ -157,9 +157,9 @@ export function openNewLockerModal(slot: string, fromTable?: string, presetWines
         : initItems.find((x) => !x.lockerId && ((w.productId && x.productId === w.productId && (x.specText || '') === (w.specText || '') && !!x.fromOrder === !!w.fromOrder) || (x.name === w.name && !!x.fromOrder === !!w.fromOrder)))
       if (exist) {
         if (!lockerId) {
-          if (exist.maxQty != null && addMax != null) exist.maxQty = Math.min(20, exist.maxQty + addMax)
+          if (exist.maxQty != null && addMax != null) exist.maxQty = Math.min(99, exist.maxQty + addMax)
           else if (addMax == null) exist.maxQty = undefined
-          exist.qty = Math.min(exist.maxQty || 20, exist.qty + addQty)
+          exist.qty = Math.min(exist.maxQty || 99, exist.qty + addQty)
         }
       } else {
         const rawPct = w._remain != null ? Number(w._remain)
@@ -168,7 +168,7 @@ export function openNewLockerModal(slot: string, fromTable?: string, presetWines
         initItems.push({
           productId: w.productId || undefined,
           name: String(w.name),
-          qty: lockerId > 0 ? 1 : (addMax != null ? Math.min(addMax, addQty) : addQty),
+          qty: lockerId > 0 ? 1 : Math.min(99, addMax != null ? Math.min(addMax, addQty) : addQty),
           maxQty: lockerId > 0 ? 1 : addMax,
           specText: w.specText || undefined,
           fromOrder: lockerId > 0 ? false : !!w.fromOrder,
@@ -189,7 +189,7 @@ export function openNewLockerModal(slot: string, fromTable?: string, presetWines
     if (sb && sb._orderId) (tmp as any).nlOrderId = Number(sb._orderId) || 0
     if (!initItems.length && t) {
       const bottle = (t.subBills || []).flatMap((s: any) => s.items).find((i: any) => i.isBottle && !i._wine && !i.voided)
-      if (bottle) initItems.push({ productId: bottle._pid || undefined, name: bottle.name, qty: Math.min(20, Math.max(1, Number(bottle.qty) || 1)), specText: bottle._specText || undefined, fromOrder: true })
+      if (bottle) initItems.push({ productId: bottle._pid || undefined, name: bottle.name, qty: Math.min(99, Math.max(1, Number(bottle.qty) || 1) * Math.max(1, Number(bottle._unitRatio) || 1)), specText: bottle._specText || undefined, fromOrder: true })
     }
     if (t && t._cname) (tmp as any).nlGuest = t._cname
     if (t && t.reservePhone && /^1\d{10}$/.test(String(t.reservePhone))) (tmp as any).nlPhone = String(t.reservePhone)
@@ -236,7 +236,7 @@ export async function commitNewLocker(slot: string) {
       productName: x.name,
       specText: x.specText || undefined,
       fromOrder: !!x.fromOrder,
-      count: Math.min(20, Math.max(1, Number(x.qty) || 1)),
+      count: Math.min(99, Math.max(1, Number(x.qty) || 1)),
       remain: rv,
     })
   }

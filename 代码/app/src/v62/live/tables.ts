@@ -69,7 +69,7 @@ export function itemsOf(detail: any) {
     const bTime = b.orderedAt ? mdhms(b.orderedAt) : ''
     const bSrc = b.selfOrder ? '扫码 · 点单' : (b.orderedByName ? b.orderedByName + ' / APP · 点单' : 'APP · 点单')
     // #11 预先收集每个团购套餐（KIND_SET）与店内商品套餐（isCombo）内含的酒水子项（KIND_IN_SET），供勾选套餐存酒时拆出具体酒水
-    const setChildMap: Record<number, { productId: number; skuId?: number; name: string; specText: string; qty: number }[]> = {}
+    const setChildMap: Record<number, { productId: number; skuId?: number; name: string; specText: string; qty: number; unitRatio: number }[]> = {}
     for (const rawIt of b.items || []) {
       if (rawIt.kind !== Api.KIND_IN_SET) continue
       const pid = Number((rawIt as any).parentId || (rawIt as any).parentItemId || 0)
@@ -82,6 +82,7 @@ export function itemsOf(detail: any) {
         name: rawIt.productName || '',
         specText: rawIt.specText || '',
         qty: q,
+        unitRatio: Math.max(1, Number((rawIt as any).unitRatio) || 1),
       })
     }
     for (const it of b.items || []) {
@@ -159,6 +160,7 @@ export function itemsOf(detail: any) {
         _skuId: (it as any).skuId || undefined,
         _skuName: (it as any).skuName || '',
         _unitName: (it as any).unitName || '',
+        _unitRatio: Math.max(1, Number((it as any).unitRatio) || 1),
         isCombo: !!(it as any).isCombo,
         _comboSnapshot: (it as any).comboSnapshot || '',
         _memberPayPolicy: Number((it as any).memberPayPolicy || 0),
@@ -225,7 +227,7 @@ export const isBottleProduct = (pid: number, skuId?: number) => {
   if (p.storagePolicy === 1) {
     if (skuId && Array.isArray(p._skus) && p._skus.length) {
       const sk = p._skus.find((x: any) => Number(x.id) === Number(skuId))
-      if (sk) return !!sk.isWholeBottle
+      if (sk) return !!sk.isWholeBottle || Number(sk.unitRatio) > 1
     }
     return true
   }

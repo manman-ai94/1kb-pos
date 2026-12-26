@@ -24,8 +24,8 @@ export function openNewLockerModal(slot, fromTable?, presetWines?) {
     presetWines.forEach(w => {
       if (!w || !w.name) return;
       const ex = list.find(x => x.name === w.name);
-      if (ex) ex.qty = Math.min(20, ex.qty + Math.max(1, Number(w.qty) || 1));
-      else list.push({ productId: w.productId || undefined, name: String(w.name), qty: Math.min(20, Math.max(1, Number(w.qty) || 1)) });
+      if (ex) ex.qty = Math.min(99, ex.qty + Math.max(1, Number(w.qty) || 1));
+      else list.push({ productId: w.productId || undefined, name: String(w.name), qty: Math.min(99, Math.max(1, Number(w.qty) || 1)) });
     });
   } else if (typeof presetWines === 'string' && presetWines.trim()) {
     list.push({ name: presetWines.trim(), qty: 1 });

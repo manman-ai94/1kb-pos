@@ -12,7 +12,7 @@ defineOptions({ options: { virtualHost: true } })
 import { computed, ref, watch } from 'vue'
 import { state as coreState, fmt } from '../../v62/core'
 import { closeShopScreen } from '../../v62/shopBridge'
-import { live, shopIsOwner, shopPerfOn, shopMemberOn, shopPresetReadable, shopSaveRates, shopSetSpecial, bpPct, shopSavePayCommission, PAY_COMM_DEFAULT, PAY_COMM_KEYS } from '../shopLive'
+import { live, loadShopRules, shopIsOwner, shopPerfOn, shopMemberOn, shopPresetReadable, shopSaveRates, shopSetSpecial, bpPct, shopSavePayCommission, PAY_COMM_DEFAULT, PAY_COMM_KEYS } from '../shopLive'
 import { yuan } from '../../v62/live/shared'
 import { openEditTopupTierModal, openShopSpecialSheet, openCouponTemplateModal } from '../../v62/logic/shop63'
 
@@ -38,18 +38,31 @@ const memberOn = computed(() => shopMemberOn())
 const presetOn = computed(() => shopPresetReadable())
 // 页面上正在调的两个比例（万分之几）。后端的数一回来就对齐
 const drink = ref(0)
-const topup = ref(0)
+const topup = ref(500)
+const fromMonthStart = ref(false)
+// 1.1.4 P0-3：严格仅当后端明确返回 rule 且 effectiveFrom 为空时才视为「未初始化」，加载中/加载失败绝不误判
+const isRuleUninitialized = computed(() => perfOn.value && !!rule.value && !rule.value.effectiveFrom)
 // 只在后端的比例真变了才对齐：改固定提成会重取规则，那时页面上还没存的加减不能被冲掉
-watch(() => (rule.value ? (rule.value.rateBp || 0) + '/' + (rule.value.topupRateBp || 0) : ''), () => { const r = rule.value; drink.value = (r && r.rateBp) || 0; topup.value = (r && r.topupRateBp) || 0 }, { immediate: true })
-const dirty = computed(() => !!rule.value && (drink.value !== (rule.value.rateBp || 0) || topup.value !== (rule.value.topupRateBp || 0)))
+watch(() => (rule.value ? (rule.value.rateBp || 0) + '/' + (rule.value.topupRateBp != null ? rule.value.topupRateBp : 500) + '/' + (rule.value.effectiveFrom || '') : ''), () => {
+  const r = rule.value
+  drink.value = (r && r.rateBp) || 0
+  topup.value = r && r.topupRateBp != null ? r.topupRateBp : 500
+}, { immediate: true })
+const dirty = computed(() => !!rule.value && (drink.value !== (rule.value.rateBp || 0) || topup.value !== (rule.value.topupRateBp != null ? rule.value.topupRateBp : 500)))
 // 一次加减 1%；后端认 0 到 50%
 const clamp = (v: number) => Math.max(0, Math.min(5000, v))
 function adjust(kind: string, delta: number) {
   if (kind === 'drink') drink.value = clamp(drink.value + delta * 100)
   else topup.value = clamp(topup.value + delta * 100)
 }
-// 高毛利单品固定提成：酒单上删掉了的不列
-const specials = computed<any[]>(() => ((rule.value && rule.value.products) || []).filter((p: any) => !p.removed).map((p: any) => ({ id: p.productId, name: p.name, fixed: yuan(p.amount) })))
+// 1.1.4 P1-3：单品提成兼容固定金额(mode=1)与按实收比例(mode=2)，酒单上删掉了的不列
+const specials = computed<any[]>(() => ((rule.value && rule.value.products) || []).filter((p: any) => !p.removed).map((p: any) => ({
+  id: p.productId,
+  name: p.name,
+  mode: Number(p.mode || 1),
+  fixed: yuan(p.amount),
+  rateBp: Number(p.rateBp || 0),
+})))
 // 行内删除：第一下记住是哪一款，再点一下才真删
 const delId = ref(0)
 async function delSpecial(sp: any) {
@@ -102,33 +115,64 @@ function togglePayComm(k: string) {
         <view v-if="showComm" class="space-y-2" data-qa="shop-rules-rates">
           <view class="text-[10.5px] text-[#8E95A8] px-1">全店默认提成比例</view>
           <view v-if="!perfOn" class="k63-sm-card text-xs text-[#8E95A8]" data-qa="shop-rules-perf-off">未开通</view>
-          <view v-else-if="rule" class="k63-sm-card space-y-3">
-            <view class="flex items-center justify-between">
-              <view>
-                <view class="text-[13px] font-medium text-[#F4F6FA]">全店酒水实收提成</view>
-                <view class="text-[10px] text-[#7D8498] mt-0.5">客人扫码单 100% 归属桌台负责员工</view>
-              </view>
-              <view v-if="owner" class="k63-sm-stepper">
-                <view class="k63-sm-step-btn" data-qa="shop-rules-drink-minus" @click="adjust('drink', -1)">−</view>
-                <text class="font-mono-num text-[14px] font-semibold text-[#F4F6FA] min-w-[34px] text-center" data-qa="shop-rules-drink">{{ bpPct(drink) }}%</text>
-                <view class="k63-sm-step-btn" data-qa="shop-rules-drink-plus" @click="adjust('drink', 1)">+</view>
-              </view>
-              <text v-else class="font-mono-num text-[14px] font-semibold text-[#F4F6FA] min-w-[34px] text-center" data-qa="shop-rules-drink">{{ bpPct(drink) }}%</text>
-            </view>
-            <view class="pt-3 border-t border-white/[0.06] flex items-center justify-between">
-              <view>
-                <view class="text-[13px] font-medium k63-c-peach">会员充卡本金提成</view>
-                <view class="text-[10px] text-[#7D8498] mt-0.5">只按实收本金算（不含赠金 · 撤回自动冲回）</view>
-              </view>
-              <view v-if="owner" class="k63-sm-stepper">
-                <view class="k63-sm-step-btn" data-qa="shop-rules-topup-minus" @click="adjust('topup', -1)">−</view>
-                <text class="font-mono-num text-[14px] font-semibold k63-c-peach min-w-[34px] text-center" data-qa="shop-rules-topup">{{ bpPct(topup) }}%</text>
-                <view class="k63-sm-step-btn" data-qa="shop-rules-topup-plus" @click="adjust('topup', 1)">+</view>
-              </view>
-              <text v-else class="font-mono-num text-[14px] font-semibold k63-c-peach min-w-[34px] text-center" data-qa="shop-rules-topup">{{ bpPct(topup) }}%</text>
-            </view>
+          <view v-else-if="!rule" class="k63-sm-card text-xs text-[#8E95A8] flex items-center justify-between gap-2" data-qa="shop-rules-loading">
+            <text>{{ shop.rulesReady ? '提成规则加载失败，请重试' : '正在加载提成规则…' }}</text>
+            <view v-if="shop.rulesReady" class="as-btn px-3 py-1 rounded-full btn-dark text-[11px] text-[#CFD6E6]" @click="loadShopRules()">重试</view>
           </view>
-          <view v-if="perfOn && owner && dirty" class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center" data-qa="shop-rules-save" @click="!live.busy && shopSaveRates(drink, topup)">保存提成比例</view>
+          <template v-else>
+            <view
+              v-if="isRuleUninitialized"
+              class="px-3.5 py-2.5 rounded-2xl bg-[#C4253D]/15 border border-[#C4253D]/35 space-y-1"
+              data-qa="shop-rules-uninit-banner"
+            >
+              <view class="text-xs font-semibold text-[#E06478]">尚未初始化全店提成规则</view>
+              <view class="text-[10.5px] text-[#CFD6E6]">{{ owner ? '请先确认全店默认比例（可保持 0% 仅按单品固定提成），点下方按钮完成初始化后即可在商品页设置单品提成。' : '尚未初始化全店提成规则，请联系店主先完成初始化。' }}</view>
+            </view>
+            <view class="k63-sm-card space-y-3">
+              <view class="flex items-center justify-between">
+                <view>
+                  <view class="text-[13px] font-medium text-[#F4F6FA]">全店酒水实收提成</view>
+                  <view class="text-[10px] text-[#7D8498] mt-0.5">客人扫码单 100% 归属桌台负责员工</view>
+                </view>
+                <view v-if="owner" class="k63-sm-stepper">
+                  <view class="k63-sm-step-btn" data-qa="shop-rules-drink-minus" @click="adjust('drink', -1)">−</view>
+                  <text class="font-mono-num text-[14px] font-semibold text-[#F4F6FA] min-w-[34px] text-center" data-qa="shop-rules-drink">{{ bpPct(drink) }}%</text>
+                  <view class="k63-sm-step-btn" data-qa="shop-rules-drink-plus" @click="adjust('drink', 1)">+</view>
+                </view>
+                <text v-else class="font-mono-num text-[14px] font-semibold text-[#F4F6FA] min-w-[34px] text-center" data-qa="shop-rules-drink">{{ bpPct(drink) }}%</text>
+              </view>
+              <view class="pt-3 border-t border-white/[0.06] flex items-center justify-between">
+                <view>
+                  <view class="text-[13px] font-medium k63-c-peach">会员充卡本金提成</view>
+                  <view class="text-[10px] text-[#7D8498] mt-0.5">只按实收本金算（不含赠金 · 撤回自动冲回）</view>
+                </view>
+                <view v-if="owner" class="k63-sm-stepper">
+                  <view class="k63-sm-step-btn" data-qa="shop-rules-topup-minus" @click="adjust('topup', -1)">−</view>
+                  <text class="font-mono-num text-[14px] font-semibold k63-c-peach min-w-[34px] text-center" data-qa="shop-rules-topup">{{ bpPct(topup) }}%</text>
+                  <view class="k63-sm-step-btn" data-qa="shop-rules-topup-plus" @click="adjust('topup', 1)">+</view>
+                </view>
+                <text v-else class="font-mono-num text-[14px] font-semibold k63-c-peach min-w-[34px] text-center" data-qa="shop-rules-topup">{{ bpPct(topup) }}%</text>
+              </view>
+              <view
+                v-if="owner && isRuleUninitialized && rule && rule.canBackdate"
+                class="pt-3 border-t border-white/[0.06] flex items-center justify-between gap-2"
+                data-qa="shop-rules-backdate-row"
+                @click="fromMonthStart = !fromMonthStart"
+              >
+                <view class="min-w-0">
+                  <view class="text-xs text-[#F4F6FA]">本月已结清订单也按此规则计算</view>
+                  <view class="text-[10px] text-[#7D8498]">仅首次初始化可选，保存后不可更改</view>
+                </view>
+                <view class="as-btn px-3 py-1 rounded-full text-[10.5px] shrink-0" :class="fromMonthStart ? 'btn-silver font-semibold' : 'btn-dark text-[#8E95A8]'">{{ fromMonthStart ? '✓ 包含本月' : '仅新单' }}</view>
+              </view>
+            </view>
+            <view
+              v-if="owner && (isRuleUninitialized || dirty)"
+              class="as-btn w-full py-3 rounded-full btn-vapor text-xs font-semibold text-center"
+              data-qa="shop-rules-save"
+              @click="!live.busy && shopSaveRates(drink, topup, fromMonthStart)"
+            >{{ isRuleUninitialized ? '初始化全店提成规则' : '保存提成比例' }}</view>
+          </template>
         </view>
 
         <view v-if="showComm && perfOn" class="space-y-2" data-qa="shop-rules-pay-comm">
@@ -147,9 +191,9 @@ function togglePayComm(k: string) {
           <view v-if="owner && payCommDirty" class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center" data-qa="pay-comm-save" @click="!live.busy && shopSavePayCommission(payCommDraft)">保存支付方式计提</view>
         </view>
 
-        <view v-if="showComm && perfOn && rule && (specials.length || owner)" class="space-y-2" data-qa="shop-rules-specials">
+        <view v-if="showComm && perfOn && rule && !isRuleUninitialized && (specials.length || owner)" class="space-y-2" data-qa="shop-rules-specials">
           <view class="flex items-center justify-between px-1">
-            <text class="text-[10.5px] text-[#8E95A8]">高毛利整瓶固定提成（优先于全店比例）</text>
+            <text class="text-[10.5px] text-[#8E95A8]">高毛利单品专项提成（优先于全店比例）</text>
             <text v-if="owner" class="text-[10.5px] k63-c-peach" data-qa="shop-special-add" @click="editSpecial(null)">+ 新增</text>
             <text v-else class="text-[10px] text-[#CFD6E6]">{{ specials.length }} 款</text>
           </view>
@@ -157,7 +201,7 @@ function togglePayComm(k: string) {
             <view v-for="sp in specials" :key="sp.id" class="k63-sm-div-row gap-2">
               <view class="min-w-0 flex-1 flex items-center justify-between gap-2" :data-qa="'shop-special-' + sp.id" @click="editSpecial(sp)">
                 <text class="text-[#EEF1F7] truncate">{{ sp.name }}</text>
-                <text class="font-mono-num k63-c-rose shrink-0">每瓶提 +{{ fmt(sp.fixed) }}{{ owner ? ' ›' : '' }}</text>
+                <text class="font-mono-num k63-c-rose shrink-0">{{ sp.mode === 2 ? ('按实收提 ' + bpPct(sp.rateBp) + '%') : ('每瓶提 +' + fmt(sp.fixed)) }}{{ owner ? ' ›' : '' }}</text>
               </view>
               <text v-if="owner" class="text-[10px] shrink-0" :class="delId === sp.id ? 'text-[#E5687D]' : 'text-[#8E95A8]'" :data-qa="'shop-special-del-' + sp.id" @click="delSpecial(sp)">{{ delId === sp.id ? '再点一下确认' : '删除' }}</text>
             </view>

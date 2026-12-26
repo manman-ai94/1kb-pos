@@ -1184,10 +1184,11 @@ function doStoreWine() {
           }
           const finalChildren = storable.length ? storable : children
           finalChildren.forEach((c: any) => {
+            const cRatio = Math.max(1, Number(c.unitRatio) || 1)
             pickedList.push({
               productId: c.productId || undefined,
               name: c.name,
-              qty: Math.max(1, Number(c.qty) || 1),
+              qty: Math.min(99, Math.max(1, Number(c.qty) || 1) * cRatio),
               specText: c.specText || undefined,
               fromOrder: true,
             })
@@ -1197,10 +1198,11 @@ function doStoreWine() {
         showToast('「' + i.name + '」未配置套餐内酒水明细，请在存酒单中手动选酒', true)
         return
       }
+      const itemRatio = Math.max(1, Number(i._unitRatio) || 1)
       pickedList.push({
         productId: i._pid || undefined,
         name: i.name,
-        qty: Math.max(1, Number(i.qty) || 1),
+        qty: Math.min(99, Math.max(1, Number(i.qty) || 1) * itemRatio),
         specText: i._specText || undefined,
         fromOrder: true,
       })
@@ -2184,8 +2186,9 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
       <view v-if="paidBatchDetail" class="k63-staff-mask" data-qa="td-paid-batch-detail">
         <view class="absolute inset-0 bg-black/80" @click="paidBatchDetail = null"></view>
         <view class="relative z-10 w-full sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 k63-td-tall flex flex-col overflow-hidden">
-          <view class="flex items-start justify-between pb-3 border-b border-white/[0.07] shrink-0">
-            <view class="min-w-0">
+          <view class="flex items-start gap-2.5 pb-3 border-b border-white/[0.07] shrink-0">
+            <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-sm flex items-center justify-center shrink-0 mt-0.5" data-qa="td-paid-batch-back" @click="paidBatchDetail = null">‹</view>
+            <view class="min-w-0 flex-1">
               <view class="flex items-center gap-2">
                 <text class="font-display text-lg font-bold text-[#F4F6FA]">{{ t.id }}</text>
                 <text class="text-xs font-mono-num text-[#CFD6E6]">单号 {{ paidBatchDetail.orderNo5 }}</text>
@@ -2195,7 +2198,6 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                 {{ paidBatchDetail.isGiftBatch ? '仅展示本批次赠送明细（0 元免单）' : '整单未结清 · 仅展示本批次付款明细（如需全单结账或退款请在主单操作）' }}
               </view>
             </view>
-            <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center shrink-0" @click="paidBatchDetail = null">✕</view>
           </view>
           <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:0;min-height:0;">
             <view class="py-3 space-y-3">
@@ -2232,9 +2234,9 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
       <view v-if="topupDetailCard" class="k63-cfm-mask" data-qa="td-topup-detail-modal">
         <view class="absolute inset-0 bg-black/80" @click="topupDetailCard = null"></view>
         <view class="k63-cfm-card">
-          <view class="flex items-center justify-between">
-            <text class="text-sm font-semibold text-[#F4F6FA]">充值单详情 · #{{ topupDetailCard.orderNo5 }}</text>
-            <view class="as-btn-c w-7 h-7 rounded-full btn-dark text-xs text-center" @click="topupDetailCard = null">✕</view>
+          <view class="flex items-center gap-2">
+            <view class="as-btn-c w-7 h-7 rounded-full btn-dark text-sm flex items-center justify-center shrink-0" data-qa="td-topup-detail-back" @click="topupDetailCard = null">‹</view>
+            <text class="text-sm font-semibold text-[#F4F6FA] truncate">充值单详情 · #{{ topupDetailCard.orderNo5 }}</text>
           </view>
           <view class="p-3 rounded-xl bg-white/[0.04] border border-white/[0.08] space-y-1.5 text-xs">
             <view class="flex justify-between"><text class="text-[#8E95A8]">充值内容</text><text class="text-[#F4F6FA]">{{ topupDetailCard.title }}</text></view>

@@ -174,6 +174,8 @@ public class BarStockService {
         if (permService.visiting()) {
             return null;
         }
+        // 1.1.4 P1-4：先在进入本层 REQUIRES_NEW 前补齐 bar_shop_setting，避免嵌套双层 REQUIRES_NEW 占 3 条连接
+        shopSettingService.ensureRowSeeded();
         TransactionTemplate reqNew = new TransactionTemplate(transactionTemplate.getTransactionManager());
         reqNew.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         return reqNew.execute(tx -> {
@@ -455,6 +457,9 @@ public class BarStockService {
         }
         String normRid = StrUtil.blankToDefault(StrUtil.trim(cmd.requestId()), null);
         if (normRid != null) {
+            if (isReservedAutoRequestId(normRid)) {
+                throw invalidParamException("请求号不可使用系统保留前缀");
+            }
             // Helium 二轮 P1-2：插入前用普通快照读，禁止未插入行时加 LIMIT 1 FOR SHARE 触发 InnoDB supremum 间隙锁互锁；撞键后再用 FOR SHARE 当前读
             BarStockDocDO existed = docMapper.selectOne(new LambdaQueryWrapperX<BarStockDocDO>()
                     .eq(BarStockDocDO::getRequestId, normRid).last("LIMIT 1"));
@@ -730,7 +735,9 @@ public class BarStockService {
             return true;
         }
         if (BarStockDocDO.TYPE_TL.equals(t)) {
-            return d.getShiftId() != null || StrUtil.startWith(d.getRequestId(), "UQJ:");
+            return d.getShiftId() != null
+                    || StrUtil.startWith(d.getRequestId(), "UQJ:")
+                    || StrUtil.startWith(d.getRequestId(), "RXS:");
         }
         return false;
     }
@@ -974,6 +981,135 @@ public class BarStockService {
                 filtered, managed, StrUtil.blankToDefault(remark, "存酒整支取出自动出库"), reqKey);
     }
 
+    /** 1.1.4 #1：结账瞬间按库存快照（含 unitRatio 换算，如 1 打 = 12 支）实时幂等扣减 XS 销售出库（叶锁 bar_stock_balance ASC，零死锁） */
+    public void recordSaleSettleInTx(BarOrderSettleDO settle) {
+        if (settle == null || settle.getId() == null) return;
+        Map<Long, Long> snap = parseStockSnapshot(settle.getStockSnapshotJson());
+        if (snap.isEmpty()) return;
+        Map<Long, BarProductDO> managed = productMapper.selectBatchIds(snap.keySet()).stream()
+                .filter(p -> Boolean.TRUE.equals(p.getManageStock()))
+                .collect(Collectors.toMap(BarProductDO::getId, p -> p, (a, b) -> a));
+        if (managed.isEmpty()) return;
+        Map<Long, Long> xsOut = new TreeMap<>();
+        for (Map.Entry<Long, Long> e : snap.entrySet()) {
+            if (managed.containsKey(e.getKey()) && e.getValue() != null && e.getValue() > 0) {
+                xsOut.put(e.getKey(), e.getValue());
+            }
+        }
+        if (xsOut.isEmpty()) return;
+        String label = StrUtil.isNotBlank(settle.getTableNo()) ? (settle.getTableNo() + "桌") : ("订单#" + settle.getOrderId());
+        createAndApproveAutoDocInTx(BarStockDocDO.TYPE_XS, BarStockDocDO.DIR_OUT, null, null,
+                xsOut, managed, "结账销售出库（" + label + " · 结清#" + settle.getId() + "）", "XS:" + settle.getId());
+    }
+
+    public record ReopenPair(BarOrderSettleDO reopenSettle, BarOrderSettleDO origSettle) {}
+
+    private record PreparedReopenReturn(BarOrderSettleDO reopenSettle, String requestId, Map<Long, Long> tlIn,
+                                        Map<Long, BarProductDO> prodMap) {}
+
+    private static boolean isReservedAutoRequestId(String rid) {
+        if (rid == null) return false;
+        return rid.startsWith("XS:") || rid.startsWith("RXS:") || rid.startsWith("UQJ:")
+                || rid.startsWith("CJW:") || rid.startsWith("HS:");
+    }
+
+    /** 1.1.4 P0-2 & P1-2：解析反结账待冲回快照与精确幂等键（兼容签单挂账回款后再反结账，以及历史班次 XS 按明细商品核验防虚增） */
+    private PreparedReopenReturn prepareSaleReopenReturn(BarOrderSettleDO reopenSettle, BarOrderSettleDO origSettle) {
+        if (reopenSettle == null || reopenSettle.getId() == null || origSettle == null || origSettle.getId() == null) {
+            return null;
+        }
+        BarOrderSettleDO stockSource = origSettle;
+        String reqKey = "RXS:" + reopenSettle.getId();
+        Map<Long, Long> snap = parseStockSnapshot(
+                reopenSettle.getStockSnapshotJson() != null ? reopenSettle.getStockSnapshotJson() : origSettle.getStockSnapshotJson());
+        // 1.1.4 P0-2：签单回款补记结算行(origSettle)快照为"{}"，须回溯同一结清周期内最早的签单结清行(creditPending=true)
+        if (snap.isEmpty() && origSettle.getOrderId() != null) {
+            BarOrderSettleDO creditOrigin = settleMapper.selectOne(new LambdaQueryWrapperX<BarOrderSettleDO>()
+                    .eq(BarOrderSettleDO::getOrderId, origSettle.getOrderId())
+                    .eq(BarOrderSettleDO::getType, BarOrderSettleDO.TYPE_SETTLE)
+                    .eq(BarOrderSettleDO::getCreditPending, true)
+                    .lt(BarOrderSettleDO::getId, origSettle.getId())
+                    .orderByDesc(BarOrderSettleDO::getId)
+                    .last("LIMIT 1"));
+            if (creditOrigin != null) {
+                long reopenedBetween = settleMapper.selectCount(new LambdaQueryWrapperX<BarOrderSettleDO>()
+                        .eq(BarOrderSettleDO::getOrderId, origSettle.getOrderId())
+                        .eq(BarOrderSettleDO::getType, BarOrderSettleDO.TYPE_REOPEN)
+                        .gt(BarOrderSettleDO::getId, creditOrigin.getId())
+                        .lt(BarOrderSettleDO::getId, origSettle.getId()));
+                if (reopenedBetween == 0) {
+                    Map<Long, Long> creditSnap = parseStockSnapshot(creditOrigin.getStockSnapshotJson());
+                    if (!creditSnap.isEmpty()) {
+                        stockSource = creditOrigin;
+                        snap = creditSnap;
+                        reqKey = "RXS:C:" + creditOrigin.getId();
+                    }
+                }
+            }
+        }
+        if (snap.isEmpty()) return null;
+
+        boolean hasRealtimeXs = findDocByRequestId("XS:" + stockSource.getId()) != null;
+        Set<Long> allowedPids = null;
+        if (!hasRealtimeXs) {
+            if (stockSource.getShiftId() == null) return null;
+            BarStockDocDO shiftXs = docMapper.selectOne(new LambdaQueryWrapperX<BarStockDocDO>()
+                    .eq(BarStockDocDO::getShiftId, stockSource.getShiftId())
+                    .eq(BarStockDocDO::getDocType, BarStockDocDO.TYPE_XS)
+                    .last("LIMIT 1"));
+            if (shiftXs == null) return null;
+            // 1.1.4 P1-2：历史班次 XS 仅冲回原 XS 单据明细里实际扣过的商品，杜绝切换 manageStock 导致虚增库存
+            allowedPids = docItemMapper.selectList(new LambdaQueryWrapperX<BarStockDocItemDO>()
+                            .eq(BarStockDocItemDO::getDocId, shiftXs.getId())
+                            .select(BarStockDocItemDO::getProductId))
+                    .stream().map(BarStockDocItemDO::getProductId).filter(Objects::nonNull).collect(Collectors.toSet());
+            if (allowedPids.isEmpty()) return null;
+        }
+        Map<Long, Long> tlIn = new TreeMap<>();
+        for (Map.Entry<Long, Long> e : snap.entrySet()) {
+            if (e.getValue() != null && e.getValue() > 0 && (allowedPids == null || allowedPids.contains(e.getKey()))) {
+                tlIn.put(e.getKey(), e.getValue());
+            }
+        }
+        if (tlIn.isEmpty()) return null;
+        Map<Long, BarProductDO> prodMap = productMapper.selectBatchIds(tlIn.keySet()).stream()
+                .collect(Collectors.toMap(BarProductDO::getId, p -> p, (a, b) -> a));
+        return new PreparedReopenReturn(reopenSettle, reqKey, tlIn, prodMap);
+    }
+
+    /** 1.1.4 #1：反结账瞬间实时幂等生成 TL 冲回单 */
+    public void recordSaleReopenInTx(BarOrderSettleDO reopenSettle, BarOrderSettleDO origSettle) {
+        recordSaleReopensBatchInTx(List.of(new ReopenPair(reopenSettle, origSettle)));
+    }
+
+    /** 1.1.4 P1-1：转单涉及双已结清单同时反结账时，合并所有涉及商品按 product_id ASC 一次性预锁 bar_stock_balance，彻底杜绝 AB-BA 死锁 */
+    public void recordSaleReopensBatchInTx(List<ReopenPair> pairs) {
+        if (pairs == null || pairs.isEmpty()) return;
+        List<PreparedReopenReturn> ready = new ArrayList<>();
+        Set<Long> allPids = new TreeSet<>();
+        for (ReopenPair pair : pairs) {
+            if (pair == null) continue;
+            PreparedReopenReturn prep = prepareSaleReopenReturn(pair.reopenSettle(), pair.origSettle());
+            if (prep != null) {
+                ready.add(prep);
+                allPids.addAll(prep.tlIn().keySet());
+            }
+        }
+        if (ready.isEmpty()) return;
+        if (ready.size() > 1 && !allPids.isEmpty()) {
+            Long whId = resolveWarehouseId(null);
+            if (whId != null) {
+                lockBalancesAscInTx(whId, allPids);
+            }
+        }
+        for (PreparedReopenReturn prep : ready) {
+            BarOrderSettleDO rs = prep.reopenSettle();
+            String label = StrUtil.isNotBlank(rs.getTableNo()) ? (rs.getTableNo() + "桌") : ("订单#" + rs.getOrderId());
+            createAndApproveAutoDocInTx(BarStockDocDO.TYPE_TL, BarStockDocDO.DIR_IN, null, null,
+                    prep.tlIn(), prep.prodMap(), "反结账销售冲回（" + label + " · 反结#" + rs.getId() + "）", prep.requestId());
+        }
+    }
+
     /** 1.1.0 Batch 3 Helium P1-8：撤销整支取酒（undoTake）时按原取酒日志 ID 幂等加回库存，严防再次取出双扣 */
     public void recordWineUndoTakeInTx(Long productId, Long takeLogId, String remark) {
         if (productId == null || takeLogId == null) return;
@@ -996,16 +1132,29 @@ public class BarStockService {
         // 1) 必须最先执行 HS（确保 bar_wine_recycle -> bar_wine_recycle_item 在 bar_stock_balance 之前加锁，彻底消除 P0-4 AB-BA 死锁！）
         wineRecycleService.stockInRemainingForShiftInTx(shiftId);
 
-        // 2) XS 销售出库（Helium P0-1：按结清/反结账不可变库存快照汇总本班净销售量，支持跨班反结账冲回与重结，绝不双扣！）
+        // 2) XS 销售出库（1.1.4 #1：结账与反结账已实时过账的按 XS:<id>/RXS:<id> 批量跳过，仅对历史未实时扣减单兜底汇总，绝不双扣！）
         List<BarOrderSettleDO> settles = settleMapper.selectList(new LambdaQueryWrapperX<BarOrderSettleDO>()
                 .eq(BarOrderSettleDO::getShiftId, shiftId));
         if (!settles.isEmpty()) {
+            Set<String> rtKeys = new HashSet<>();
+            for (BarOrderSettleDO st : settles) {
+                if (st.getId() == null) continue;
+                if (BarSettleService.isSettle(st)) rtKeys.add("XS:" + st.getId());
+                else if (BarSettleService.isReopen(st)) rtKeys.add("RXS:" + st.getId());
+            }
+            Set<String> postedRtKeys = rtKeys.isEmpty() ? Set.of()
+                    : docMapper.selectList(new LambdaQueryWrapperX<BarStockDocDO>()
+                            .select(BarStockDocDO::getRequestId)
+                            .in(BarStockDocDO::getRequestId, rtKeys))
+                    .stream().map(BarStockDocDO::getRequestId).filter(Objects::nonNull).collect(Collectors.toSet());
             Map<Long, Long> netOutByProd = new TreeMap<>();
             List<BarOrderSettleDO> legacyFallback = new ArrayList<>();
             for (BarOrderSettleDO st : settles) {
                 boolean isSettle = BarSettleService.isSettle(st);
                 boolean isReopen = BarSettleService.isReopen(st);
                 if (!isSettle && !isReopen) continue;
+                if (isSettle && st.getId() != null && postedRtKeys.contains("XS:" + st.getId())) continue;
+                if (isReopen && st.getId() != null && postedRtKeys.contains("RXS:" + st.getId())) continue;
                 int sign = isSettle ? 1 : -1;
                 if (st.getStockSnapshotJson() != null) {
                     Map<Long, Long> snap = parseStockSnapshot(st.getStockSnapshotJson());
@@ -1413,25 +1562,42 @@ public class BarStockService {
         String prefix = docType + datePart;
         Long opId = SecurityFrameworkUtils.getLoginUserId();
 
-        BarStockDocDO last = docMapper.selectOne(new LambdaQueryWrapperX<BarStockDocDO>()
-                .eq(BarStockDocDO::getDocType, docType)
-                .likeRight(BarStockDocDO::getDocNo, prefix)
-                .orderByDesc(BarStockDocDO::getDocNo)
-                .last("LIMIT 1"));
+        // 1.1.4 P0-1：实时系统联动单据（XS:/RXS:/UQJ:/CJW:）使用含业务主键的确定性唯一单号，彻底避免高并发结账抢号与间隙锁死锁
+        String deterministicDocNo = null;
+        if (shiftId == null && requestId != null && isReservedAutoRequestId(requestId)) {
+            String safeSuffix = requestId.replaceAll("[^A-Za-z0-9]", "");
+            if (safeSuffix.length() > 18) {
+                safeSuffix = cn.hutool.crypto.digest.DigestUtil.md5Hex(requestId).substring(0, 14).toUpperCase(Locale.ROOT);
+            }
+            deterministicDocNo = prefix + safeSuffix;
+        }
         int baseSeq = 1;
-        if (last != null && last.getDocNo() != null && last.getDocNo().length() >= prefix.length() + 4) {
-            try {
-                baseSeq = Integer.parseInt(last.getDocNo().substring(prefix.length(), prefix.length() + 4)) + 1;
-            } catch (NumberFormatException ignored) {
-                baseSeq = 1;
+        if (deterministicDocNo == null) {
+            BarStockDocDO last = docMapper.selectOne(new LambdaQueryWrapperX<BarStockDocDO>()
+                    .eq(BarStockDocDO::getDocType, docType)
+                    .likeRight(BarStockDocDO::getDocNo, prefix)
+                    .orderByDesc(BarStockDocDO::getDocNo)
+                    .last("LIMIT 1"));
+            if (last != null && last.getDocNo() != null && last.getDocNo().length() >= prefix.length() + 4) {
+                try {
+                    baseSeq = Integer.parseInt(last.getDocNo().substring(prefix.length(), prefix.length() + 4)) + 1;
+                } catch (NumberFormatException ignored) {
+                    baseSeq = 1;
+                }
             }
         }
         for (int attempt = 0; attempt < 8; attempt++) {
-            String seqStr = attempt < 4
-                    ? String.format("%04d", baseSeq + attempt)
-                    : String.format("%04d%02d", baseSeq + attempt, ThreadLocalRandom.current().nextInt(10, 99));
+            String candNo;
+            if (deterministicDocNo != null && attempt == 0) {
+                candNo = deterministicDocNo;
+            } else {
+                String seqStr = attempt < 4
+                        ? String.format("%04d", baseSeq + attempt)
+                        : String.format("%04d%02d", baseSeq + attempt, ThreadLocalRandom.current().nextInt(10, 99));
+                candNo = prefix + seqStr;
+            }
             BarStockDocDO doc = new BarStockDocDO();
-            doc.setDocNo(prefix + seqStr);
+            doc.setDocNo(candNo);
             doc.setDocType(docType);
             doc.setDirection(direction);
             doc.setWarehouseId(whId);
@@ -1449,16 +1615,22 @@ public class BarStockService {
                 docMapper.insert(doc);
                 return new InsertDocRes(doc, false);
             } catch (DuplicateKeyException e) {
-                // Helium P1-10：FOR SHARE 当前读穿透 RR ReadView，区分幂等撞键 vs 单号碰撞
-                if (requestId != null) {
-                    BarStockDocDO existedReq = docMapper.selectOne(new LambdaQueryWrapperX<BarStockDocDO>()
-                            .eq(BarStockDocDO::getRequestId, requestId).last("LIMIT 1 FOR SHARE"));
-                    if (existedReq != null) return new InsertDocRes(existedReq, true);
-                }
-                if (shiftId != null) {
-                    BarStockDocDO existedShift = docMapper.selectOne(new LambdaQueryWrapperX<BarStockDocDO>()
-                            .eq(BarStockDocDO::getShiftId, shiftId).eq(BarStockDocDO::getDocType, docType).last("LIMIT 1 FOR SHARE"));
-                    if (existedShift != null) return new InsertDocRes(existedShift, true);
+                // 1.1.4 P0-1：仅在命中 uk_bsd_req / uk_bsd_shift_type 时执行 FOR SHARE 当前读；
+                // 若明确撞的是 uk_bsd_no（并发单号冲突），严禁对不存在的 request_id 加 FOR SHARE 触发 InnoDB supremum 间隙锁死锁！
+                Throwable root = e.getMostSpecificCause();
+                String causeMsg = root != null && root.getMessage() != null ? root.getMessage() : e.getMessage();
+                boolean hitDocNoKey = causeMsg != null && causeMsg.contains("uk_bsd_no");
+                if (!hitDocNoKey) {
+                    if (requestId != null) {
+                        BarStockDocDO existedReq = docMapper.selectOne(new LambdaQueryWrapperX<BarStockDocDO>()
+                                .eq(BarStockDocDO::getRequestId, requestId).last("LIMIT 1 FOR SHARE"));
+                        if (existedReq != null) return new InsertDocRes(existedReq, true);
+                    }
+                    if (shiftId != null) {
+                        BarStockDocDO existedShift = docMapper.selectOne(new LambdaQueryWrapperX<BarStockDocDO>()
+                                .eq(BarStockDocDO::getShiftId, shiftId).eq(BarStockDocDO::getDocType, docType).last("LIMIT 1 FOR SHARE"));
+                        if (existedShift != null) return new InsertDocRes(existedShift, true);
+                    }
                 }
                 if (attempt == 7) throw e;
             }

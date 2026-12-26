@@ -70,6 +70,8 @@ public class BarSettleService {
     @Resource
     private BarProductMapper productMapper;
     @Resource
+    private BarStockService stockService;
+    @Resource
     private org.springframework.context.ApplicationContext applicationContext;
 
     // ========== 写 ==========
@@ -194,6 +196,9 @@ public class BarSettleService {
         s.setOperatedBy(SecurityFrameworkUtils.getLoginUserId());
         s.setOperatedAt(at);
         settleMapper.insert(s);
+        if (snapshotStock) {
+            stockService.recordSaleSettleInTx(s);
+        }
         return s;
     }
 
@@ -204,6 +209,11 @@ public class BarSettleService {
      * 调用前这张单已经锁住。同一条 S 冲第二次会撞唯一索引（整个事务回滚）。返回写下的这一条。
      */
     public BarOrderSettleDO reverse(BarOrderSettleDO settle, BarShiftLock.Held held) {
+        return reverse(settle, held, true);
+    }
+
+    /** 1.1.4 P1-1：支持转单双已结单延后合并按 product_id ASC 一次性加锁冲回，杜绝 AB-BA 死锁 */
+    public BarOrderSettleDO reverse(BarOrderSettleDO settle, BarShiftLock.Held held, boolean postStockNow) {
         if (settle == null || !Integer.valueOf(BarOrderSettleDO.TYPE_SETTLE).equals(settle.getType())) {
             throw new IllegalArgumentException("只能冲掉结清记录");
         }
@@ -227,7 +237,14 @@ public class BarSettleService {
         v.setOperatedBy(SecurityFrameworkUtils.getLoginUserId());
         v.setOperatedAt(now);
         settleMapper.insert(v);
+        if (postStockNow) {
+            stockService.recordSaleReopenInTx(v, settle);
+        }
         return v;
+    }
+
+    public void postReopenStockBatch(List<BarStockService.ReopenPair> pairs) {
+        stockService.recordSaleReopensBatchInTx(pairs);
     }
 
     /**
