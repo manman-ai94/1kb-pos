@@ -33,6 +33,8 @@ export interface MeResp {
   bizDate?: string
   orphanCount?: number
   memberBalanceGrace?: boolean
+  frozen?: boolean
+  frozenReason?: string | null
 }
 
 export interface LoginResp {

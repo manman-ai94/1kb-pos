@@ -21,6 +21,8 @@ public class BarMemberTxnDO extends BaseDO {
     public static final int TYPE_UNDO = 4;
     /** 1.0.6 #9b 手工积分调整 */
     public static final int TYPE_POINTS_ADJUST = 5;
+    /** 1.2.0 老店期初储值迁入（独立标记 MIGRATION_INIT，严禁计入当日交班/营业实收/业绩提成/6万通道免单） */
+    public static final int TYPE_MIGRATION_INIT = 6;
 
     @TableId
     private Long id;

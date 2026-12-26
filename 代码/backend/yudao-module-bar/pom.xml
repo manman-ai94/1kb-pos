@@ -21,5 +21,10 @@
             <artifactId>yudao-module-system</artifactId>
             <version>${revision}</version>
         </dependency>
+        <!-- 1.2.0 Apache-2.0 纯免费流式 Excel 读写引擎（严禁任何商业收费表格 SDK） -->
+        <dependency>
+            <groupId>org.apache.fesod</groupId>
+            <artifactId>fesod-sheet</artifactId>
+        </dependency>
     </dependencies>
 </project>
