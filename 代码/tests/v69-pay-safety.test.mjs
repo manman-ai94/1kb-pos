@@ -102,7 +102,7 @@ before(async () => {
   ids.forEach((id) => tables.push(list.find((x) => x.id === id)))
   const cat = ok(await post(A, '/bar/category/create', { name: '威士忌与特调' }), '建分类')
   p.gt = ok(await post(A, '/bar/product/create', { categoryId: cat, name: '金汤力', price: 6800 }), '建单杯')
-  p.mac = ok(await post(A, '/bar/product/create', { categoryId: cat, name: '麦卡伦12年', price: 128000, canStore: true }), '建整瓶')
+  p.mac = ok(await post(A, '/bar/product/create', { categoryId: cat, name: '麦卡伦12年', price: 128000, storagePolicy: 2 }), '建整瓶')
   p.set = ok(await post(A, '/bar/groupon/create', {
     platform: 1, name: '双人微醺套餐', type: 1, price: 9900,
     contents: [{ qty: 1, productIds: [p.mac] }]

@@ -23,6 +23,21 @@ export interface CouponComboEntry {
   swapGroups: any[]
 }
 
+export interface CouponSingleGroupOption {
+  productId: number
+  productName: string
+  quantity: number
+  soldOut: boolean
+  remainQty: number | null
+}
+
+export interface CouponSingleGroup {
+  groupIndex: number
+  name: string
+  pickQty: number
+  items: CouponSingleGroupOption[]
+}
+
 export interface GrouponOptionalLine {
   lineIndex: number
   qty: number
@@ -144,9 +159,10 @@ export function describeCouponCombo(cp: any, menu: any[]): {
   summary: string
   hasOptionalCombo: boolean
   comboEntries: CouponComboEntry[]
+  couponGroups: CouponSingleGroup[]
 } {
   if (!cp || Number(cp.couponType || 1) === 2) {
-    return { summary: '', hasOptionalCombo: false, comboEntries: [] }
+    return { summary: '', hasOptionalCombo: false, comboEntries: [], couponGroups: [] }
   }
   const menuList = Array.isArray(menu) ? menu : []
   const byPid: Record<number, any> = {}
@@ -156,8 +172,10 @@ export function describeCouponCombo(cp: any, menu: any[]): {
   const rawItems: any[] = Array.isArray(cp.items) && cp.items.length
     ? cp.items
     : (cp.productId ? [{ productId: cp.productId, productName: cp.productName, quantity: 1 }] : [])
+  const rawGroups: any[] = Array.isArray(cp.groups) ? cp.groups : []
   const parts: string[] = []
   const comboEntries: CouponComboEntry[] = []
+  const couponGroups: CouponSingleGroup[] = []
   rawItems.forEach((it: any, idx: number) => {
     const pid = Number(it.productId || 0)
     const qty = Math.max(1, Number(it.quantity || it.qty || 1))
@@ -166,7 +184,7 @@ export function describeCouponCombo(cp: any, menu: any[]): {
     if (m && m.isCombo && Array.isArray(m._comboGroups) && m._comboGroups.length) {
       const info = describeComboMenu(m)
       if (info.fullSummary) {
-        parts.push(rawItems.length > 1 ? `${name}×${qty}（${info.fullSummary}）` : info.fullSummary)
+        parts.push(rawItems.length > 1 || rawGroups.length > 0 ? `${name}×${qty}（${info.fullSummary}）` : info.fullSummary)
       }
       if (info.swapGroups.length > 0) {
         comboEntries.push({
@@ -179,14 +197,38 @@ export function describeCouponCombo(cp: any, menu: any[]): {
           swapGroups: info.swapGroups,
         })
       }
-    } else if (rawItems.length > 1 && name) {
+    } else if ((rawItems.length > 1 || rawGroups.length > 0) && name) {
       parts.push(`${name}×${qty}`)
     }
   })
+  rawGroups.forEach((g: any, gIdx: number) => {
+    const gName = String((g && g.name) || `单品组${gIdx + 1}`).trim()
+    const pickQty = Math.max(1, Number((g && g.pickQty) || 1))
+    const gItems: CouponSingleGroupOption[] = (Array.isArray(g && g.items) ? g.items : [])
+      .filter((x: any) => x && Number(x.productId) > 0)
+      .map((x: any) => {
+        const pid = Number(x.productId)
+        const m = byPid[pid]
+        return {
+          productId: pid,
+          productName: String((m && m.name) || x.productName || ('商品#' + pid)).trim(),
+          quantity: Math.max(1, Number(x.quantity || x.qty || 1)),
+          soldOut: !!(m && m.soldOut),
+          remainQty: m && m.remainQty != null ? Number(m.remainQty) : null,
+        }
+      })
+    if (!gItems.length) return
+    couponGroups.push({ groupIndex: gIdx, name: gName, pickQty, items: gItems })
+    const preview = gItems.length > 3
+      ? gItems.slice(0, 3).map((x) => `${x.productName}×${x.quantity}`).join('/') + '等'
+      : gItems.map((x) => `${x.productName}×${x.quantity}`).join('/')
+    parts.push(`${gName}任选${pickQty}种(${preview})`)
+  })
   return {
     summary: parts.join('；'),
-    hasOptionalCombo: comboEntries.length > 0,
+    hasOptionalCombo: comboEntries.length > 0 || couponGroups.length > 0,
     comboEntries,
+    couponGroups,
   }
 }
 
@@ -198,7 +240,10 @@ export function mergeCoupons(list: any[], menu: any[]): MergedCouponGroup[] {
     const itemsKey = Array.isArray(x.items) && x.items.length
       ? x.items.map((it: any) => `${Number(it.productId || 0)}:${Number(it.quantity || 1)}`).join(',')
       : String(x.productId || '')
-    const k = `${Number(x.couponType || 1)}|${Number(x.templateId || 0)}|${String(x.productName || '')}|${Number(x.faceValue || 0)}|${Number(x.thresholdMode || 0)}|${Number(x.thresholdAmount || 0)}|${itemsKey}`
+    const groupsKey = Array.isArray(x.groups) && x.groups.length
+      ? x.groups.map((g: any) => `${String(g.name || '')}:${Number(g.pickQty || 1)}[${(g.items || []).map((it: any) => `${Number(it.productId || 0)}:${Number(it.quantity || 1)}`).join(',')}]`).join(';')
+      : ''
+    const k = `${Number(x.couponType || 1)}|${Number(x.templateId || 0)}|${String(x.productName || '')}|${Number(x.faceValue || 0)}|${Number(x.thresholdMode || 0)}|${Number(x.thresholdAmount || 0)}|${itemsKey}|${groupsKey}`
     if (!map[k]) {
       const info = describeCouponCombo(x, menu)
       map[k] = {
@@ -325,6 +370,55 @@ export function validateAndBuildItemPicks(
     itemPicks.push({ itemIndex: entry.itemIndex, productId: entry.productId, comboPicks })
   }
   return { error: '', itemPicks }
+}
+
+export function initGroupPickState(groups: CouponSingleGroup[]): Record<number, number[]> {
+  const out: Record<number, number[]> = {}
+  ;(groups || []).forEach((g) => {
+    const picked: number[] = []
+    for (const it of (g.items || [])) {
+      if (picked.length >= g.pickQty) break
+      if (it.soldOut) continue
+      if (it.remainQty != null && it.remainQty < it.quantity) continue
+      picked.push(it.productId)
+    }
+    out[g.groupIndex] = picked
+  })
+  return out
+}
+
+export function validateAndBuildGroupPicks(
+  groups: CouponSingleGroup[],
+  pickedMap: Record<number, number[]>,
+  couponQty = 1,
+): { error: string; groupPicks: { groupIndex: number; productIds: number[] }[] } {
+  const mult = Math.max(1, Math.floor(Number(couponQty) || 1))
+  const groupPicks: { groupIndex: number; productIds: number[] }[] = []
+  const usedByPid: Record<number, number> = {}
+  for (const g of (groups || [])) {
+    const rawIds = Array.isArray(pickedMap[g.groupIndex]) ? pickedMap[g.groupIndex] : []
+    const uniqIds = Array.from(new Set(rawIds.map((x) => Number(x)).filter((n) => n > 0)))
+    if (uniqIds.length < g.pickQty) {
+      return { error: `「${g.name}」还需再选 ${g.pickQty - uniqIds.length} 种商品`, groupPicks: [] }
+    }
+    if (uniqIds.length > g.pickQty) {
+      return { error: `「${g.name}」最多选 ${g.pickQty} 种商品`, groupPicks: [] }
+    }
+    const byPid: Record<number, CouponSingleGroupOption> = {}
+    g.items.forEach((it) => { byPid[it.productId] = it })
+    for (const pid of uniqIds) {
+      const it = byPid[pid]
+      if (!it) return { error: `「${g.name}」包含无效选项，请重选`, groupPicks: [] }
+      if (it.soldOut) return { error: `「${it.productName}」已估清，请换选其他商品`, groupPicks: [] }
+      const needTotal = (usedByPid[pid] || 0) + it.quantity * mult
+      if (it.remainQty != null && needTotal > it.remainQty) {
+        return { error: `「${it.productName}」今日余量不足（余 ${it.remainQty} 份，共需 ${needTotal} 份）`, groupPicks: [] }
+      }
+      usedByPid[pid] = needTotal
+    }
+    groupPicks.push({ groupIndex: g.groupIndex, productIds: uniqIds })
+  }
+  return { error: '', groupPicks }
 }
 
 export function describeGrouponSet(m: any, menu: any[]): {

@@ -182,8 +182,9 @@ onMounted(() => {
                     <text v-if="item.areaName" class="wcb-area">{{ item.areaName }}</text>
                   </view>
                   <view class="wcb-card-mid">
-                    <text class="font-mono-num wcb-amt">{{ fmt(yuan(item.totalAmount || 0)) }}</text>
-                    <text v-if="item.splitCount > 0" class="wcb-tag-split">{{ item.orderCount }}单已结</text>
+                    <text v-if="(item.totalAmount || 0) > 0" class="font-mono-num wcb-amt">{{ fmt(yuan(item.totalAmount || 0)) }}</text>
+                    <text v-else class="text-xs font-medium text-[#CFD6E6]">未点单空台</text>
+                    <text v-if="item.splitCount > 0" class="wcb-tag-split">{{ item.orderCount }}单</text>
                   </view>
                   <view class="wcb-card-meta">
                     <text class="truncate">{{ item.guestLabel || '已结清' }}{{ item.paidAt ? ' · ' + fmtTime(item.paidAt) : '' }}</text>

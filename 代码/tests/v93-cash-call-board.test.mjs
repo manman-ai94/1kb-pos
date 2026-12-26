@@ -152,10 +152,9 @@ test('#13 #15 #17 #18：会员本金、赠送拆开，收款总额两式恒等�
   // 送一杯：应收 300
   const beer = (await itemsOf(id)).find((i) => i.productId === p.beer).id
   ok(await post(bar, '/bar/order/gift-item', { itemId: beer, quantity: 1, reason: '熟客' }), '送一杯')
-  // 桌上充卡：本金 100 送 20（店主充）；另一张卡充 50 又撤回
+  // 桌上充卡：本金 100 送 20（店主充）；v1.1.3 2A 禁止撤回充值
   const topTxn = ok(await post(A, '/bar/member/topup', { phone: '13800009393', name: '桌上卡', principal: 10000, gift: 2000, payMethod: WX, tableNo: t.no, requestId: rid() }), '桌上充卡')
-  const undoTxn = ok(await post(A, '/bar/member/topup', { phone: '13800009394', name: '撤回卡', principal: 5000, gift: 0, payMethod: CASH, tableNo: t.no, requestId: rid() }), '再充一笔')
-  ok(await post(A, '/bar/member/topup-undo', { txnId: undoTxn, reason: '充错了', requestId: rid() }), '撤回')
+  assert.notEqual((await post(A, '/bar/member/topup-undo', { txnId: topTxn, reason: '充错了', requestId: rid() })).code, 0, '2A：历史充值流水禁止撤回')
   const c = ok(await get(bar, '/bar/member/find', { phone: '13800009393' }), '找卡')
   // 300 = 扣卡 120（本金 100 + 赠送 20）+ 微信 80 + 现金 100
   const cardPay = ok(await post(bar, '/bar/member/pay', { orderId: id, cardId: c.id, amount: 12000, requestId: rid() }), '扣卡 120')
@@ -193,14 +192,14 @@ test('#13 #15 #17 #18：会员本金、赠送拆开，收款总额两式恒等�
   const expWkLabel = md(wk.from) === md(wk.to) ? `${md(wk.from)} 06:00–次日06:00` : `${md(wk.from)}–${md(wk.to)}`
   assert.equal(wk.bizPeriodLabel, expWkLabel)
   identities(wk)
-  // #13 订单详情：充值（含撤回的灰杠）、赠送
+  // #13 订单详情：充值、赠送
   const od = ok(await get(bar, '/bar/order/get', { id }), '订单详情')
   assert.deepEqual(od.topups.map((x) => [x.txnId, x.principal, x.gift, x.payMethod, x.undone, x.cardName]),
-    [[topTxn, 10000, 2000, WX, false, '桌上卡'], [undoTxn, 5000, 0, CASH, true, '撤回卡']])
-  assert.equal(od.topupAmount, 10000, '撤回的不算进合计')
+    [[topTxn, 10000, 2000, WX, false, '桌上卡']])
+  assert.equal(od.topupAmount, 10000)
   assert.deepEqual(od.gifts.map((g) => [g.itemId, g.name, g.quantity, g.amount, g.voided, g.openGift]), [[beer, '精酿', 1, 10000, false, false]])
   assert.equal(od.giftAmount, 10000)
-  assert.deepEqual(od.topups.map((x) => x.id), [topTxn, undoTxn], 'id 同 txnId')
+  assert.deepEqual(od.topups.map((x) => x.id), [topTxn], 'id 同 txnId')
   // B 店看不到
   assert.notEqual((await get(B, '/bar/order/get', { id })).code, 0)
 })

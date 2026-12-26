@@ -8,7 +8,7 @@ defineOptions({ options: { virtualHost: true } })
 import { computed, getCurrentInstance, onUnmounted, ref, watch } from 'vue'
 import { state as coreState, fmt, showToast } from '../../v62/core'
 import { closeShopScreen } from '../../v62/shopBridge'
-import { live, shopBatchAddTables, shopBatchSaveTableRules, shopCreateArea } from '../shopLive'
+import { live, shopBatchAddTables, shopBatchSaveTableRules, shopCreateArea, shopDeleteArea } from '../shopLive'
 import { openEditTableMinModal, openAddTableModal } from '../../v62/logic/shop63'
 import { me } from '@/utils/session'
 import { qrMatrix } from '@/utils/qr'
@@ -26,15 +26,35 @@ const shopCats = computed<any[]>(() => shop.value.cats || [])
 const shopProducts = computed<any[]>(() => (shop.value.products || []).filter((p: any) => !p.off))
 const tableRulesById = computed<Record<number, any>>(() => shop.value.tableRulesById || state.tableRulesById || {})
 const activeAreaId = ref<number>(0)
-// 1.1.2 #2a：左区域上方快速添加区域
+const activeArea = computed<any>(() => areas.value.find((a: any) => Number(a.id) === activeAreaId.value) || null)
+// 1.1.2 #2a & 1.1.3 #3：左区域上方快速添加区域 + 删除空区域二次确认
 const areaAddOpen = ref(false)
 const areaAddName = ref('')
+const areaDelTarget = ref<any>(null)
 async function submitAddArea() {
   const newId = await shopCreateArea(areaAddName.value)
   if (newId) {
     areaAddOpen.value = false
     areaAddName.value = ''
     activeAreaId.value = newId
+  }
+}
+function askDeleteArea(a: any) {
+  if (!a) return
+  const cnt = areaCount(Number(a.id))
+  if (cnt > 0) {
+    showToast(`「${a.name}」下还有 ${cnt} 张桌台，请先移走或删除桌台后再删区域`, true)
+    return
+  }
+  areaDelTarget.value = a
+}
+async function confirmDeleteArea() {
+  const target = areaDelTarget.value
+  if (!target) return
+  const r = await shopDeleteArea(Number(target.id), String(target.name || ''))
+  areaDelTarget.value = null
+  if (r.ok && activeAreaId.value === Number(target.id)) {
+    activeAreaId.value = 0
   }
 }
 // 1.1.2 #2b：支持从桌台长卡片直接跳入单桌规则配置
@@ -966,6 +986,17 @@ async function onRulePrimaryClick() {
       <!-- 右：当前区域桌台列表 -->
       <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 no-scrollbar" style="height:100%;">
         <view class="p-3 pb-8">
+          <view v-if="activeArea" class="px-3 py-2 rounded-xl bg-white/[0.03] border border-white/[0.06] flex items-center justify-between gap-2" style="margin-bottom:10px;" data-qa="shop-tables-area-bar">
+            <view class="min-w-0">
+              <text class="text-xs font-medium text-[#E5E8F0] truncate">{{ activeArea.name }}</text>
+              <text class="text-[10px] text-[#8E95A8] ml-1.5 font-mono-num">{{ areaCount(Number(activeArea.id)) }} 桌</text>
+            </view>
+            <view
+              class="as-btn px-2.5 py-1 rounded-full bg-[#C4253D]/15 border border-[#C4253D]/35 text-[10.5px] text-[#E06478] shrink-0"
+              data-qa="shop-tables-del-area"
+              @click="askDeleteArea(activeArea)"
+            >删除区域</view>
+          </view>
           <view v-if="!visibleTables.length" class="py-12 text-center text-xs text-[#7D8498]">该区域暂无桌台，点上方「批量加台」快速建立</view>
           <view v-else class="grid grid-cols-2 gap-2">
             <view
@@ -994,6 +1025,19 @@ async function onRulePrimaryClick() {
           </view>
         </view>
       </scroll-view>
+    </view>
+
+    <!-- 1.1.3 #3：删除区域二次确认弹层 -->
+    <view v-if="areaDelTarget" class="absolute inset-0 z-40 flex items-center justify-center p-5" data-qa="shop-area-del-confirm">
+      <view class="absolute inset-0 bg-black/80" @click="areaDelTarget = null"></view>
+      <view class="relative z-10 w-full max-w-[310px] rounded-2xl bg-[#101016] border border-[#C4253D]/35 p-5 space-y-3">
+        <view class="text-sm font-semibold text-[#F4F6FA]">确认删除区域「{{ areaDelTarget.name }}」？</view>
+        <view class="text-xs text-[#9DA4B8] leading-relaxed">仅空区域可删除，删除后不可恢复。</view>
+        <view class="grid grid-cols-2 gap-2 pt-1">
+          <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" @click="areaDelTarget = null">取消</view>
+          <view class="as-btn py-2.5 rounded-full btn-vapor text-xs font-semibold text-center" data-qa="shop-area-del-ok" @click="confirmDeleteArea()">确认删除</view>
+        </view>
+      </view>
     </view>
 
     <!-- 1.0.12 新增#5c：批量新增桌台抽屉（k63-td-tall + k64-safe-b） -->

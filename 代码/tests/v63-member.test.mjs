@@ -128,22 +128,11 @@ test('现金充值算进这一班的应有现金；撤回从应有现金里减�
   assert.equal(shift.report.cashTopup, 30000)
   assert.equal(shift.report.cashExpected, base + shift.report.cashIn + 30000)
   assert.equal(shift.report.member > 0, true, '交班单上会员卡扣卡单列')
-  // 撤回
-  const c = await card('13688993301')
-  assert.equal((await post(shou, '/bar/member/topup-undo', { txnId: tx, reason: '充错了', requestId: rid() })).code, DENIED, '没有退款权限的收银撤不了')
-  const undoRid = rid()
-  const undoId = ok(await post(jie, '/bar/member/topup-undo', { txnId: tx, reason: '充错了', requestId: undoRid }), '撤回')
-  assert.equal(ok(await post(jie, '/bar/member/topup-undo', { txnId: tx, reason: '充错了', requestId: undoRid }), '同一个编号再点一次'), undoId, '回的是同一条')
-  const audit = ok(await get(A, '/bar/work/audit'), '风控日志').filter((a) => a.kind === 'topupUndo')
-  assert.deepEqual(audit.map((a) => [a.amount, a.fromMethod, a.signer, a.who]), [[30000, CASH, '陆先生', '阿杰']], '撤回充值进了风控日志')
-  assert.equal((await post(jie, '/bar/member/topup-undo', { txnId: tx, requestId: rid() })).code, 1100041008, '撤过了')
-  assert.deepEqual([(await card('13688993301')).balance], [0])
-  assert.equal(ok(await get(A, '/bar/shift/current'), '店主看本班').report.cashTopup, 0, '撤回的从应有现金里减')
-  // 花掉一部分的撤不了
-  const tx2 = ok(await topup(jie, { phone: '13688993301', principal: 10000, payMethod: CASH }), '再充 100')
-  const o = await seat(1)
-  ok(await post(jie, '/bar/member/pay', { orderId: o.id, cardId: c.id, amount: 6800, requestId: rid() }), '花 68')
-  assert.equal((await post(jie, '/bar/member/topup-undo', { txnId: tx2, requestId: rid() })).code, 1100041009)
+  // v1.1.3 #11（2A）：所有充完值的历史流水全面禁止撤回
+  assert.notEqual((await post(shou, '/bar/member/topup-undo', { txnId: tx, reason: '充错了', requestId: rid() })).code, 0, '2A：禁止撤回充值')
+  assert.notEqual((await post(jie, '/bar/member/topup-undo', { txnId: tx, reason: '充错了', requestId: rid() })).code, 0, '2A：有退款权限也禁止撤回充值')
+  assert.equal((await card('13688993301')).balance, 33000, '余额保持不变')
+  assert.equal(ok(await get(A, '/bar/shift/current'), '店主看本班').report.cashTopup, 30000, '现金充值保持计入应有现金')
 })
 
 test('要"经手现金和挂账"；没开通用不了；别家店碰不到', async () => {

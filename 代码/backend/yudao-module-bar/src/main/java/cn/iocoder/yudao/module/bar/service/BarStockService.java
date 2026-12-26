@@ -590,6 +590,131 @@ public class BarStockService {
         return new DocActionResult(doc.getId(), doc.getDocNo(), BarStockDocDO.STATUS_PENDING);
     }
 
+    /** 1.1.3 #9：编辑待审核的采购入库 / 商品出库单据（锁单强验 STATUS_PENDING 且非系统自动单、不跨方向，原地替换明细与总金额） */
+    @Transactional(rollbackFor = Exception.class)
+    public DocActionResult updateDoc(UpdateDocCmd cmd) {
+        if (cmd == null || cmd.docId() == null) throw invalidParamException("请指定要编辑的单据");
+        requireStockAccess();
+        BarStockDocDO doc = docMapper.selectOne(new LambdaQueryWrapperX<BarStockDocDO>()
+                .eq(BarStockDocDO::getId, cmd.docId()).last("FOR UPDATE"));
+        if (doc == null) throw invalidParamException("库存单据不存在");
+        if (!Objects.equals(doc.getStatus(), BarStockDocDO.STATUS_PENDING)) {
+            throw invalidParamException("仅待审核的单据支持编辑修改");
+        }
+        if (isSystemAutoDoc(doc) || BarStockDocDO.TYPE_PD.equals(doc.getDocType())) {
+            throw invalidParamException("该类型单据不支持编辑");
+        }
+        String type = StrUtil.isBlank(cmd.docType()) ? doc.getDocType() : StrUtil.trim(cmd.docType()).toUpperCase(Locale.ROOT);
+        boolean origIn = Objects.equals(doc.getDirection(), BarStockDocDO.DIR_IN);
+        if (origIn && !MANUAL_IN_TYPES.contains(type)) {
+            throw invalidParamException("入库单仅支持切换为采购/退领/报溢入库类型");
+        }
+        if (!origIn && !MANUAL_OUT_TYPES.contains(type)) {
+            throw invalidParamException("出库单仅支持切换为退货/报损/领用出库类型");
+        }
+        if (cmd.items() == null || cmd.items().isEmpty()) {
+            throw invalidParamException("请至少保留 1 款商品明细");
+        }
+        Long supplierId;
+        String supplierName;
+        if (cmd.supplierId() != null && cmd.supplierId() > 0) {
+            BarStockSupplierDO sup = supplierMapper.selectById(cmd.supplierId());
+            if (sup == null) throw invalidParamException("所选供应商不存在");
+            supplierId = sup.getId();
+            supplierName = sup.getName();
+        } else if (Boolean.TRUE.equals(cmd.clearSupplier()) || (!BarStockDocDO.TYPE_CG.equals(type) && !BarStockDocDO.TYPE_TH.equals(type))) {
+            supplierId = null;
+            supplierName = null;
+        } else {
+            supplierId = doc.getSupplierId();
+            supplierName = doc.getSupplierName();
+        }
+        Set<Long> pids = cmd.items().stream().map(DocItemCmd::productId).filter(Objects::nonNull).collect(Collectors.toSet());
+        if (pids.isEmpty()) throw invalidParamException("商品明细不能为空");
+        Map<Long, BarProductDO> prodMap = productMapper.selectBatchIds(pids).stream()
+                .collect(Collectors.toMap(BarProductDO::getId, p -> p, (a, b) -> a));
+        Set<Long> hiddenStockCats = categoryMapper.selectList().stream()
+                .filter(c -> Boolean.FALSE.equals(c.getManageStockVisible()))
+                .map(BarCategoryDO::getId)
+                .collect(Collectors.toSet());
+        Map<Long, BarProductSkuDO> skuById = new HashMap<>();
+        for (BarProductSkuDO sk : skuMapper.selectList(new LambdaQueryWrapperX<BarProductSkuDO>().in(BarProductSkuDO::getProductId, pids))) {
+            skuById.put(sk.getId(), sk);
+        }
+        List<BarStockDocItemDO> builtItems = new ArrayList<>();
+        long docTotalFen = 0;
+        for (DocItemCmd it : cmd.items()) {
+            BarProductDO p = it.productId() == null ? null : prodMap.get(it.productId());
+            if (p == null) throw invalidParamException("存在不存在的商品");
+            if (!Boolean.TRUE.equals(p.getManageStock()) || (p.getCategoryId() != null && hiddenStockCats.contains(p.getCategoryId()))) {
+                throw invalidParamException("商品「" + p.getName() + "」未开启库存管理，无法计入库存单据");
+            }
+            if (it.qty() == null || it.qty() <= 0 || it.qty() > MAX_DOC_ITEM_QTY) {
+                throw invalidParamException("商品「" + p.getName() + "」数量需在 1 到 " + MAX_DOC_ITEM_QTY + " 之间");
+            }
+            int ratio = 1;
+            String unitName = StrUtil.blankToDefault(p.getUnitName(), "支");
+            Long skuId = null;
+            if (it.skuId() != null && it.skuId() > 0) {
+                BarProductSkuDO sk = skuById.get(it.skuId());
+                if (sk == null || !p.getId().equals(sk.getProductId())) {
+                    throw invalidParamException("所选规格不属于商品「" + p.getName() + "」");
+                }
+                skuId = sk.getId();
+                ratio = sk.getUnitRatio() != null && sk.getUnitRatio() >= 1 ? sk.getUnitRatio() : 1;
+                unitName = StrUtil.blankToDefault(sk.getUnitName(), sk.getName());
+            }
+            long baseQty = Math.multiplyExact(it.qty(), (long) ratio);
+            int unitPriceFen;
+            long totalPriceFen;
+            if (it.totalPriceFen() != null && it.totalPriceFen() >= 0 && (it.unitPriceFen() == null || it.unitPriceFen() <= 0)) {
+                totalPriceFen = it.totalPriceFen();
+                if (totalPriceFen > MAX_DOC_AMOUNT_FEN) throw invalidParamException("单行金额过大");
+                unitPriceFen = (int) Math.min(Integer.MAX_VALUE, Math.round((double) totalPriceFen / it.qty()));
+            } else {
+                unitPriceFen = it.unitPriceFen() != null && it.unitPriceFen() > 0 ? it.unitPriceFen() : 0;
+                if (unitPriceFen > 100_000_000) throw invalidParamException("单价超出允许上限");
+                totalPriceFen = Math.multiplyExact((long) unitPriceFen, it.qty());
+                if (totalPriceFen > MAX_DOC_AMOUNT_FEN) throw invalidParamException("单行金额过大");
+            }
+            docTotalFen = Math.addExact(docTotalFen, totalPriceFen);
+            if (docTotalFen > MAX_DOC_AMOUNT_FEN) throw invalidParamException("单据总金额超出允许上限");
+
+            BarStockDocItemDO row = new BarStockDocItemDO();
+            row.setDocId(doc.getId());
+            row.setProductId(p.getId());
+            row.setProductName(p.getName());
+            row.setSkuId(skuId);
+            row.setUnitName(unitName);
+            row.setUnitRatio(ratio);
+            row.setQty(it.qty());
+            row.setBaseQty(baseQty);
+            row.setUnitPriceFen(unitPriceFen);
+            row.setTotalPriceFen(totalPriceFen);
+            builtItems.add(row);
+        }
+        docItemMapper.delete(new LambdaQueryWrapperX<BarStockDocItemDO>().eq(BarStockDocItemDO::getDocId, doc.getId()));
+        for (BarStockDocItemDO row : builtItems) {
+            docItemMapper.insert(row);
+        }
+        LambdaUpdateWrapper<BarStockDocDO> uw = new LambdaUpdateWrapper<BarStockDocDO>()
+                .eq(BarStockDocDO::getId, doc.getId())
+                .set(BarStockDocDO::getDocType, type)
+                .set(BarStockDocDO::getSupplierId, supplierId)
+                .set(BarStockDocDO::getSupplierName, supplierName)
+                .set(BarStockDocDO::getTotalAmountFen, docTotalFen)
+                .set(BarStockDocDO::getRemark, StrUtil.trimToNull(cmd.remark()));
+        if (cmd.docTime() != null) {
+            uw.set(BarStockDocDO::getDocTime, cmd.docTime());
+        }
+        docMapper.update(null, uw);
+        if (Boolean.TRUE.equals(cmd.approveImmediately()) && canApproveStock()) {
+            approveDocInTx(doc.getId());
+            return new DocActionResult(doc.getId(), doc.getDocNo(), BarStockDocDO.STATUS_APPROVED);
+        }
+        return new DocActionResult(doc.getId(), doc.getDocNo(), BarStockDocDO.STATUS_PENDING);
+    }
+
     /** 审核单据（FOR UPDATE 锁单据行 + product_id ASC 锁余额行，并发双审绝不加双倍库存；Helium P0-2 禁止直审系统联动单） */
     @Transactional(rollbackFor = Exception.class)
     public void approveDoc(Long docId) {
@@ -1412,6 +1537,9 @@ public class BarStockService {
 
     public record CreateDocCmd(String docType, Long warehouseId, Long supplierId, String remark,
                                String requestId, Boolean approveImmediately, LocalDateTime docTime, List<DocItemCmd> items) {}
+
+    public record UpdateDocCmd(Long docId, String docType, Long supplierId, Boolean clearSupplier, String remark,
+                               Boolean approveImmediately, LocalDateTime docTime, List<DocItemCmd> items) {}
 
     public record DocActionResult(Long id, String docNo, Integer status) {}
 

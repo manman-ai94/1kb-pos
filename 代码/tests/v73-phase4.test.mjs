@@ -85,7 +85,7 @@ test('#9-2 手机号 + 6位短信验证码取酒（错码拦住，对码一次�
   })
   assert.equal(badSms.code, 1100048002, '错短信验证码必须拦截')
 
-  // 2) 发真实体验验证码（scene = wine_take），先取第 1 瓶到本桌饮用（remainAfter = null）
+  // 2) 发真实体验验证码（scene = wine_take），取第 1 瓶到本桌饮用（v1.1.3 #1 1B：取酒即立即核销为已取出，再查存酒不再出现）
   const sent1 = ok(await post(staff, '/bar/member/sms-send', { phone: reservePhone, scene: 'wine_take' }), '发取酒验证码1')
   assert.match(sent1.mockCode, /^\d{6}$/)
   const takenToTable = ok(await post(staff, '/bar/wine/smart-take', {
@@ -94,8 +94,8 @@ test('#9-2 手机号 + 6位短信验证码取酒（错码拦住，对码一次�
   assert.equal(takenToTable, 1)
 
   const afterTable = ok(await get(A, '/bar/wine/get', { id: w1.id }), '查取到本桌后的状态')
-  assert.equal(afterTable.inUseOrderId, ord.id)
-  assert.equal(afterTable.inUseTableNo, t1.no)
+  assert.equal(afterTable.status, 1, 'v1.1.3 1B：取到本桌应立即核销为已取完')
+  assert.equal(afterTable.inUseOrderId, null)
 
   // 3) 同一验证码不能二次复用
   const replay = await post(staff, '/bar/wine/smart-take', {
@@ -103,14 +103,15 @@ test('#9-2 手机号 + 6位短信验证码取酒（错码拦住，对码一次�
   })
   assert.equal(replay.code, 1100048002, '验证码用完即失效')
 
-  // 4) 重新发码，整瓶取完第 1 瓶（remainAfter = 0）
+  // 4) 已取出的酒再次查存酒不再存在，且不能再次操作取出
+  const afterFind = ok(await get(staff, '/bar/wine/smart-find', { phone: reservePhone }), '取酒后再查存酒')
+  assert.equal(afterFind.length, 1, '已取出的酒不得再出现在存酒列表')
+  assert.equal(afterFind[0].id, w2.id)
   const sent2 = ok(await post(staff, '/bar/member/sms-send', { phone: reservePhone, scene: 'wine_take' }), '发取酒验证码2')
-  const takenFull = ok(await post(staff, '/bar/wine/smart-take', {
+  const retake = await post(staff, '/bar/wine/smart-take', {
     wineIds: [w1.id], remainAfter: 0, phone: reservePhone, smsCode: sent2.mockCode, requestId: rid()
-  }), '验证码全取走')
-  assert.equal(takenFull, 1)
-  const afterFull = ok(await get(A, '/bar/wine/get', { id: w1.id }), '查全取走后状态')
-  assert.equal(afterFull.status, 1, '全取走后应为已取完')
+  })
+  assert.notEqual(retake.code, 0, '已取出的酒不得再次取出')
 })
 
 test('#9-3 酒卡号 + 取酒号核验查酒与取酒（错取酒号拦截，支持酒卡号或柜号+取酒号核验）', async () => {

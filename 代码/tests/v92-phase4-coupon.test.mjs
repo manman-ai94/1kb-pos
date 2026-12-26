@@ -96,13 +96,13 @@ test('#3+#4 全闭环：配赠券充值档位 -> 充值自动发券 -> 桌台验
   const dupScan = await post(cashier, '/bar/order/groupon-scan-verify', { orderId: o1, code: code1, requestId: rid() })
   assert.equal(dupScan.code, 1100049031, '已核销的系统商品券严禁重复核销')
 
-  // 4. 尝试撤销该笔充值 -> 必须被拦截（已有券被核销）
+  // 4. 尝试撤销该笔充值 -> v1.1.3 2A 全面禁止撤销充值
   const undoBlocked = await post(cashier, '/bar/member/topup-undo', {
     txnId,
-    reason: '测试有核销券拦截撤充',
+    reason: '测试拦截撤充',
     requestId: rid(),
   })
-  assert.equal(undoBlocked.code, 1100049034, '已有核销商品券时必须禁止撤销该笔充值')
+  assert.notEqual(undoBlocked.code, 0, '2A：会员充值流水禁止撤回')
 
   // 5. 在 C1 桌退掉刚核销挂上去的赠品 -> 系统商品券自动恢复可用！
   ok(await post(cashier, '/bar/order/void-submit', {
@@ -117,22 +117,14 @@ test('#3+#4 全闭环：配赠券充值档位 -> 充值自动发券 -> 桌台验
   assert.equal(coupons2.length, 2, '核销商品被退品后，对应系统商品券必须自动恢复可用')
   assert.ok(coupons2.some((c) => c.code === code1), '被退品释放的原券码重新可用')
 
-  // 6. 此时再次撤销该笔充值 -> 必须成功，余额清零，且 2 张系统券全部作废不可再用
-  ok(await post(cashier, '/bar/member/topup-undo', {
+  // 6. 退品释放券后，v1.1.3 2A 同样禁止撤销该笔充值，余额与券保持不变
+  const undoBlocked2 = await post(cashier, '/bar/member/topup-undo', {
     txnId,
-    reason: '券已退回，撤销误充',
+    reason: '券已退回，尝试撤充',
     requestId: rid(),
-  }), '退品释放券后撤销充值成功')
-
-  const coupons3 = ok(await get(cashier, '/bar/member/coupons', { phone }), '撤充后查可用券')
-  assert.equal(coupons3.length, 0, '撤充后所有未核销赠券必须立即作废')
-
-  // 作废后的券严禁再核销
-  const scanVoided = await post(cashier, '/bar/order/groupon-scan-verify', { orderId: o1, code: code1, requestId: rid() })
-  assert.equal(scanVoided.code, 1100049033, '已随撤充作废的系统商品券严禁再核销')
-
-  // 验证会员卡余额已归 0
+  })
+  assert.notEqual(undoBlocked2.code, 0, '2A：退品释券后同样禁止撤销充值流水')
   const cards = ok(await get(cashier, '/bar/member/list', { q: phone }), '查会员卡余额')
-  assert.equal(cards[0].principalBalance, 0)
-  assert.equal(cards[0].giftBalance, 0)
+  assert.equal(cards[0].principalBalance, 100000)
+  assert.equal(cards[0].giftBalance, 15000)
 })

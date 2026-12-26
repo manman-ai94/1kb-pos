@@ -773,7 +773,7 @@ export async function scanVerifyGrouponNow(
   targetItemId?: number,
   fromCheckout = false,
   keepOverlay = false,
-  opts?: { codes?: string[]; itemPicks?: any[]; picks?: any[]; orderId?: number },
+  opts?: { codes?: string[]; itemPicks?: any[]; groupPicks?: { groupIndex: number; productIds: number[] }[]; picks?: any[]; orderId?: number },
 ) {
   if (live.busy) return false
   const quickOid = quickCheckoutHooks.getOrderId ? quickCheckoutHooks.getOrderId() : 0
@@ -790,6 +790,7 @@ export async function scanVerifyGrouponNow(
       grouponId || 0,
       targetItemId || 0,
       (opts && opts.itemPicks) || [],
+      (opts && opts.groupPicks) || [],
       (opts && opts.picks) || [],
     ])
     const res = await Api.scanVerifyGroupon({
@@ -799,6 +800,7 @@ export async function scanVerifyGrouponNow(
       grouponId,
       targetItemId,
       itemPicks: opts && opts.itemPicks && opts.itemPicks.length ? opts.itemPicks : undefined,
+      groupPicks: opts && opts.groupPicks && opts.groupPicks.length ? opts.groupPicks : undefined,
       picks: opts && opts.picks && opts.picks.length ? opts.picks : undefined,
       requestId: scanGrouponRid.get(sig),
     })

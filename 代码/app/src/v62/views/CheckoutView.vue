@@ -13,7 +13,6 @@ import { openTableDetail, openGrouponScanModal, canRefundDirect, scanVerifyGroup
 import { openMemberPaySheet } from '../logic/member63'
 import { live, whoNow, checkoutOrderId, checkoutLost, isQuickCheckout, cancelQuickCheckoutAndReturn, loadCheckoutPromos, applyCheckoutPromo, removeCheckoutPromo, pendingScanPayments, paidCheckoutPayments, undoCheckoutPayment, reopenPendingScan, cancelPendingScanById, refreshOrders, refreshTables, redeemVoucherNow, redeemVoucherBatchNow, unredeemVoucherNow, memberCouponsByPhone, loadPay } from '../live'
 import { yuan } from '../live/shared'
-import { quickBottleCheckInFromTable } from '../logic/lockers'
 import {
   type MergedCouponGroup,
   filterCashierCoupons,
@@ -65,7 +64,6 @@ const m = computed<any>(() => {
   return calcCheckoutMetrics()
 })
 const c = computed<any>(() => state.checkout)
-const hasBottle = computed<boolean>(() => !!m.value && !m.value.isQuick && (m.value.activeItems.some((i: any) => i.isBottle) || m.value.t.subBills.some((sb: any) => sb.items.some((i: any) => i.isBottle))))
 
 // 0.8.0 #7 抹零自定义金额弹窗（默认自动填入当前付款金额个位数）
 const wipeModal = ref<boolean>(false)
@@ -530,7 +528,12 @@ async function applyCheckoutVoucherCodes(codes: string[], confirmOverflow: boole
     voucherRedeeming.value = false
   }
 }
-async function applyCheckoutProductCodes(codes: string[], itemPicks: any[] | undefined, snapOid: number) {
+async function applyCheckoutProductCodes(
+  codes: string[],
+  itemPicks: any[] | undefined,
+  groupPicks: { groupIndex: number; productIds: number[] }[] | undefined,
+  snapOid: number,
+) {
   if (!codes.length || live.busy || voucherRedeeming.value) return
   if (live.on && (checkoutLost() || checkoutOrderId() !== snapOid)) {
     showToast('当前结账单已变更，请重新确认后再核销', true)
@@ -543,6 +546,7 @@ async function applyCheckoutProductCodes(codes: string[], itemPicks: any[] | und
     const ok = await scanVerifyGrouponNow(curTid, String(codes[0]), undefined, undefined, true, true, {
       codes: codes.length > 1 ? codes : undefined,
       itemPicks: itemPicks && itemPicks.length ? itemPicks : undefined,
+      groupPicks: groupPicks && groupPicks.length ? groupPicks : undefined,
       orderId: live.on && snapOid > 0 ? snapOid : undefined,
     })
     if (ok) {
@@ -578,16 +582,16 @@ async function redeemVoucherGroup(g: MergedCouponGroup) {
     voucherConfirmOpen.value = true
     return
   }
-  await applyCheckoutProductCodes([g.codes[0]], undefined, snapOid)
+  await applyCheckoutProductCodes([g.codes[0]], undefined, undefined, snapOid)
 }
-async function onVoucherConfirmSubmit(payload: { qty: number; codes: string[]; confirmOverflow: boolean; itemPicks?: any[] }) {
+async function onVoucherConfirmSubmit(payload: { qty: number; codes: string[]; confirmOverflow: boolean; itemPicks?: any[]; groupPicks?: { groupIndex: number; productIds: number[] }[] }) {
   const g = voucherConfirmGroup.value
   if (!g) return
   const snapOid = voucherConfirmSnapOid.value
   if (g.couponType === 2) {
     await applyCheckoutVoucherCodes(payload.codes, payload.confirmOverflow, snapOid)
   } else {
-    await applyCheckoutProductCodes(payload.codes, payload.itemPicks, snapOid)
+    await applyCheckoutProductCodes(payload.codes, payload.itemPicks, payload.groupPicks, snapOid)
   }
 }
 async function confirmRedeemVoucher() {
@@ -860,10 +864,6 @@ async function undoRedeemedVoucher(couponId: number) {
           <view v-if="m.depositDeduct > 0" class="flex justify-between text-[#CFD6E6]"><text>预订预收定金抵消</text><text class="font-mono-num">−{{ fmt(m.depositDeduct) }}</text></view>
           <view v-if="m.depositRefund > 0" class="flex justify-between text-[#E06478]"><text>定金超出消费 · 需退还客人</text><text class="font-mono-num">{{ fmt(m.depositRefund) }}</text></view>
           <view v-if="m.persistedPaid > 0" class="flex justify-between text-[#CFD6E6]"><text>本单已实收（已入账）</text><text class="font-mono-num">−{{ fmt(m.persistedPaid) }}</text></view>
-        </view>
-
-        <view v-if="hasBottle" class="w-full p-3 rounded-2xl btn-dark flex items-center justify-between text-xs" @click="quickBottleCheckInFromTable(m.t.id)">
-          <text>本桌含整瓶洋酒 · 顺手登记余酒存柜</text><text class="text-[#CFD6E6]">存酒 ›</text>
         </view>
       </view>
     </scroll-view>

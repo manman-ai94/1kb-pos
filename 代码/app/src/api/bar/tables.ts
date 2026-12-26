@@ -193,6 +193,7 @@ export const scanVerifyGroupon = (b: {
   grouponId?: number
   targetItemId?: number
   itemPicks?: { itemIndex?: number; productId: number; comboPicks: { groupId: number; picks: { itemId: number; qty: number }[] }[] }[]
+  groupPicks?: { groupIndex: number; productIds: number[] }[]
   picks?: { line: number; productId: number; quantity: number }[]
   requestId?: string
 }) =>

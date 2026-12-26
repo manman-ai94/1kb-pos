@@ -294,7 +294,7 @@ public class BarOrderController {
     public CommonResult<GrouponScanRespVO> grouponScanVerify(@Valid @RequestBody GrouponScanReqVO reqVO) {
         BarGrouponScanService.ScanResult r = grouponScanService.scanVerify(
                 reqVO.getOrderId(), reqVO.getCode(), reqVO.getGrouponId(), reqVO.getTargetItemId(),
-                requestId(reqVO.getRequestId()), reqVO.getCodes(), reqVO.getItemPicks(), reqVO.getPicks());
+                requestId(reqVO.getRequestId()), reqVO.getCodes(), reqVO.getItemPicks(), reqVO.getPicks(), reqVO.getGroupPicks());
         GrouponScanRespVO vo = new GrouponScanRespVO();
         vo.setItemId(r.itemId());
         vo.setGrouponId(r.grouponId());
@@ -2143,6 +2143,8 @@ public class BarOrderController {
         private List<String> codes;
         /** 1.0.13 #6 可选：系统商品券含可选店内套餐时的换品选择 */
         private List<cn.iocoder.yudao.module.bar.service.BarMemberCouponService.ItemComboPickReq> itemPicks;
+        /** 1.1.3 #12 可选：系统商品券含单品自选组时的选品选择 */
+        private List<cn.iocoder.yudao.module.bar.service.BarMemberCouponService.GroupPickReq> groupPicks;
         /** 1.0.13 #6 可选：美团/抖音团购套餐含任选组时的换品选择 */
         private List<BarOrderService.Pick> picks;
         private String requestId;

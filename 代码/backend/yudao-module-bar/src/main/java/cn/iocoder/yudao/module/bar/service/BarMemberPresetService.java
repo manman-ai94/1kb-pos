@@ -152,9 +152,33 @@ public class BarMemberPresetService {
     }
 
     public MatchResult matchForTopup(int principal, Integer rawGift, String channel) {
+        return matchForTopup(principal, rawGift, channel, null);
+    }
+
+    /** 1.1.3 #7：允许多个充值方案配置相同充值金额，传入 presetId 时优先按方案 ID 精确匹配（防同金额多方案错发礼券） */
+    public MatchResult matchForTopup(int principal, Integer rawGift, String channel, Long presetId) {
         int g = rawGift == null ? 0 : rawGift;
         boolean giftOmitted = rawGift == null || rawGift == 0;
         List<Plan> plans = listPlans();
+        if (presetId != null && presetId > 0) {
+            for (Plan p : plans) {
+                if (!presetId.equals(p.id())) continue;
+                if (!channelAllowed(p, channel)) return null;
+                if (p.presetType() == 1 && p.principal() == principal && (giftOmitted || p.gift() == g)) {
+                    return new MatchResult(p.gift(), Math.max(0, p.giftPoints()), p.giftCoupons(), p.giftTemplates());
+                }
+                if (p.presetType() == 2 && principal >= p.minAmount() && (p.maxAmount() == null || principal <= p.maxAmount())) {
+                    int expectedGift = (int) ((long) principal * p.giftRateBp() / 10000L);
+                    if (giftOmitted || g == expectedGift) {
+                        int expectedPoints = p.pointsRateBp() > 0 ? (int) ((long) principal * p.pointsRateBp() / 1_000_000L) : 0;
+                        return new MatchResult(expectedGift, Math.max(0, expectedPoints), p.giftCoupons(), p.giftTemplates());
+                    }
+                }
+                return null;
+            }
+            // Helium Red-Team P1-1：显式传了 presetId 但未命中时绝不静默回退到其他同本金方案，防发错礼券或绕过渠道开关
+            return null;
+        }
         for (Plan p : plans) {
             if (!channelAllowed(p, channel)) continue;
             if (p.presetType() == 1 && p.principal() == principal && p.gift() == g) {
@@ -207,9 +231,7 @@ public class BarMemberPresetService {
                 if (pri < MIN_PRINCIPAL || pri > MAX_AMOUNT || gif < 0 || gif > MAX_AMOUNT) {
                     throw exception(MEMBER_PRESET_AMOUNT_INVALID);
                 }
-                if (!seenFixed.add(pri)) {
-                    throw exception(MEMBER_PRESET_DUPLICATE);
-                }
+                // 1.1.3 #7：允许保存多个本金相同的固定充值方案（通过方案名称与 presetId 精确区分）
                 giftPts = Math.max(0, Math.min(1_000_000, p.giftPoints()));
             } else {
                 minAmt = Math.max(0, p.minAmount());
@@ -245,32 +267,60 @@ public class BarMemberPresetService {
                     cleanTpls.add(new TemplateDef(tpl.getId(), tpl.getName(), tpl.getCouponType() == null ? 1 : tpl.getCouponType(), Math.min(50, Math.max(1, td.quantity()))));
                 }
             }
-            normalized.add(new Plan(null, nm, pType, pri, gif, minAmt, maxAmt, giftRateBp, giftPts, ptsRateBp,
+            normalized.add(new Plan(p.id(), nm, pType, pri, gif, minAmt, maxAmt, giftRateBp, giftPts, ptsRateBp,
                     p.allowCashier(), p.allowWaiter(), p.allowMember(), tag, cleanCoupons, cleanTpls));
         }
+        // Helium Red-Team P1-1：按既有主键原地 UPSERT 保留未删除方案 ID，杜绝保存方案导致在途订单/前端 presetId 漂移失效
         List<BarMemberPresetDO> old = presetMapper.selectList(new LambdaQueryWrapperX<BarMemberPresetDO>().last("FOR UPDATE"));
-        if (!old.isEmpty()) {
-            presetMapper.deleteByIds(old.stream().map(BarMemberPresetDO::getId).toList());
+        java.util.Map<Long, BarMemberPresetDO> oldById = new java.util.HashMap<>();
+        for (BarMemberPresetDO r : old) {
+            if (r.getId() != null) oldById.put(r.getId(), r);
         }
+        Set<Long> keptIds = new HashSet<>();
         normalized.sort(Comparator.comparingInt(Plan::presetType).thenComparingInt(Plan::principal).thenComparingInt(Plan::minAmount));
         for (Plan p : normalized) {
-            BarMemberPresetDO row = new BarMemberPresetDO();
-            row.setName(p.name().isEmpty() ? null : p.name());
-            row.setPresetType(p.presetType());
-            row.setPrincipal(p.principal());
-            row.setGift(p.gift());
-            row.setMinAmount(p.minAmount());
-            row.setMaxAmount(p.maxAmount());
-            row.setGiftRateBp(p.giftRateBp());
-            row.setGiftPoints(p.giftPoints());
-            row.setPointsRateBp(p.pointsRateBp());
-            row.setAllowCashier(p.allowCashier());
-            row.setAllowWaiter(p.allowWaiter());
-            row.setAllowMember(p.allowMember());
-            row.setTag(p.tag().isEmpty() ? null : p.tag());
-            row.setGiftCoupons(p.giftCoupons().isEmpty() ? null : JSONUtil.toJsonStr(p.giftCoupons()));
-            row.setGiftTemplates(p.giftTemplates().isEmpty() ? null : JSONUtil.toJsonStr(p.giftTemplates()));
-            presetMapper.insert(row);
+            boolean reuse = p.id() != null && oldById.containsKey(p.id()) && keptIds.add(p.id());
+            if (reuse) {
+                presetMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BarMemberPresetDO>()
+                        .eq(BarMemberPresetDO::getId, p.id())
+                        .set(BarMemberPresetDO::getName, p.name().isEmpty() ? null : p.name())
+                        .set(BarMemberPresetDO::getPresetType, p.presetType())
+                        .set(BarMemberPresetDO::getPrincipal, p.principal())
+                        .set(BarMemberPresetDO::getGift, p.gift())
+                        .set(BarMemberPresetDO::getMinAmount, p.minAmount())
+                        .set(BarMemberPresetDO::getMaxAmount, p.maxAmount())
+                        .set(BarMemberPresetDO::getGiftRateBp, p.giftRateBp())
+                        .set(BarMemberPresetDO::getGiftPoints, p.giftPoints())
+                        .set(BarMemberPresetDO::getPointsRateBp, p.pointsRateBp())
+                        .set(BarMemberPresetDO::getAllowCashier, p.allowCashier())
+                        .set(BarMemberPresetDO::getAllowWaiter, p.allowWaiter())
+                        .set(BarMemberPresetDO::getAllowMember, p.allowMember())
+                        .set(BarMemberPresetDO::getTag, p.tag().isEmpty() ? null : p.tag())
+                        .set(BarMemberPresetDO::getGiftCoupons, p.giftCoupons().isEmpty() ? null : JSONUtil.toJsonStr(p.giftCoupons()))
+                        .set(BarMemberPresetDO::getGiftTemplates, p.giftTemplates().isEmpty() ? null : JSONUtil.toJsonStr(p.giftTemplates())));
+            } else {
+                BarMemberPresetDO row = new BarMemberPresetDO();
+                row.setName(p.name().isEmpty() ? null : p.name());
+                row.setPresetType(p.presetType());
+                row.setPrincipal(p.principal());
+                row.setGift(p.gift());
+                row.setMinAmount(p.minAmount());
+                row.setMaxAmount(p.maxAmount());
+                row.setGiftRateBp(p.giftRateBp());
+                row.setGiftPoints(p.giftPoints());
+                row.setPointsRateBp(p.pointsRateBp());
+                row.setAllowCashier(p.allowCashier());
+                row.setAllowWaiter(p.allowWaiter());
+                row.setAllowMember(p.allowMember());
+                row.setTag(p.tag().isEmpty() ? null : p.tag());
+                row.setGiftCoupons(p.giftCoupons().isEmpty() ? null : JSONUtil.toJsonStr(p.giftCoupons()));
+                row.setGiftTemplates(p.giftTemplates().isEmpty() ? null : JSONUtil.toJsonStr(p.giftTemplates()));
+                presetMapper.insert(row);
+            }
+        }
+        List<Long> toDelete = old.stream().map(BarMemberPresetDO::getId).filter(id -> id != null && !keptIds.contains(id)).toList();
+        if (!toDelete.isEmpty()) {
+            presetMapper.deleteByIds(toDelete);
         }
     }
 

@@ -15,6 +15,7 @@ import { scanVerifyGrouponNow } from '../logic/tables'
 import { buildStaffChoices, filterStaffChoices, type StaffChoice } from '../logic/staffSearch'
 import {
   type MergedCouponGroup,
+  describeCouponCombo,
   filterCashierCoupons,
   mergeCoupons,
   voucherOverflowAmount,
@@ -150,7 +151,13 @@ async function applyPayVoucherCodes(codes: string[], confirmOverflow: boolean, s
     redeemingBusy.value = false
   }
 }
-async function applyPayProductCodes(codes: string[], itemPicks: any[] | undefined, snapOid: number, snapCardId: number) {
+async function applyPayProductCodes(
+  codes: string[],
+  itemPicks: any[] | undefined,
+  groupPicks: { groupIndex: number; productIds: number[] }[] | undefined,
+  snapOid: number,
+  snapCardId: number,
+) {
   if (!codes.length || live.busy || redeemingBusy.value) return
   if (live.on && (checkoutLost() || checkoutOrderId() !== snapOid)) {
     showToast('当前结账单已变更，请重新确认后再核销', true)
@@ -167,6 +174,7 @@ async function applyPayProductCodes(codes: string[], itemPicks: any[] | undefine
     const ok = await scanVerifyGrouponNow(tid, String(codes[0]), undefined, undefined, true, true, {
       codes: codes.length > 1 ? codes : undefined,
       itemPicks: itemPicks && itemPicks.length ? itemPicks : undefined,
+      groupPicks: groupPicks && groupPicks.length ? groupPicks : undefined,
       orderId: live.on && snapOid > 0 ? snapOid : undefined,
     })
     if (ok) {
@@ -206,15 +214,15 @@ async function redeemPayCouponGroup(g: MergedCouponGroup) {
     payCouponConfirmOpen.value = true
     return
   }
-  await applyPayProductCodes([g.codes[0]], undefined, snapOid, snapCardId)
+  await applyPayProductCodes([g.codes[0]], undefined, undefined, snapOid, snapCardId)
 }
-async function onPayCouponConfirmSubmit(payload: { qty: number; codes: string[]; confirmOverflow: boolean; itemPicks?: any[] }) {
+async function onPayCouponConfirmSubmit(payload: { qty: number; codes: string[]; confirmOverflow: boolean; itemPicks?: any[]; groupPicks?: { groupIndex: number; productIds: number[] }[] }) {
   const g = payCouponConfirmGroup.value
   if (!g) return
   if (g.couponType === 2) {
     await applyPayVoucherCodes(payload.codes, payload.confirmOverflow, payCouponConfirmSnapOid.value, payCouponConfirmCardId.value)
   } else {
-    await applyPayProductCodes(payload.codes, payload.itemPicks, payCouponConfirmSnapOid.value, payCouponConfirmCardId.value)
+    await applyPayProductCodes(payload.codes, payload.itemPicks, payload.groupPicks, payCouponConfirmSnapOid.value, payCouponConfirmCardId.value)
   }
 }
 
@@ -405,13 +413,7 @@ onMounted(async () => {
   }
 })
 
-const anyTag = computed(() => presets.value.some((x: any) => !!x.tag))
-const presetGridCls = computed(() => {
-  const wide = anyTag.value
-    || presets.value.length > 4
-    || presets.value.some((x: any) => x.gift > 0 || (x.giftCoupons && x.giftCoupons.length))
-  return wide ? 'grid-cols-2' : 'grid-cols-4'
-})
+const presetGridCls = computed(() => 'grid-cols-2')
 function pickPreset(p: any, idx: number) {
   pickedPresetIdx.value = idx
   showCustomAmt.value = false
@@ -594,28 +596,37 @@ async function topup() {
   if (!(pri.value >= 1)) return showToast('请填写充值金额（至少 1 元）', true)
   const useStaff = staff.value === '自来客' ? '' : staff.value
   if (live.on) {
+    const pickedPreset = !showCustomAmt.value && pickedPresetIdx.value >= 0 ? presets.value[pickedPresetIdx.value] : null
+    const pickedPresetId = pickedPreset && pickedPreset.id ? Number(pickedPreset.id) : undefined
     const expectedCoupons = (selectedPresetCoupons.value || []).reduce((s: number, gc: any) => s + Math.max(1, Number(gc.quantity) || 1), 0)
-    const c = await memberTopupNow({ cardId: pickedId || undefined, phone: phone || undefined, name: name.value.trim(), principal: pri.value, gift: gif.value, method: method.value, staff: useStaff, table: tableSel.value })
+    const c = await memberTopupNow({ cardId: pickedId || undefined, phone: phone || undefined, name: name.value.trim(), principal: pri.value, gift: gif.value, method: method.value, staff: useStaff, table: tableSel.value, presetId: pickedPresetId })
     if (c) {
       if ((c as any).balance != null) { picked.value = c; cards.value = [c] }
       amount.value = ''; gift.value = ''; pickedPresetIdx.value = -1
       if (showTx.value) await loadTx()
-      // 1.0.10 今日-14（4A 双幂等解耦）+ rc2 P1-8：按 topupTxnId 精确查本次获赠商品券，并过滤未生效延迟券及禁收银核销券
+      // 1.0.10 今日-14（4A 双幂等解耦）+ rc2 P1-8 + 1.1.3 #12：按 topupTxnId 精确查本次获赠商品券；含单品自选组的券需到验券页选品核销，不盲目直核
       const txnId = Number((c as any)._topupTxnId || 0)
       if (txnId > 0 && props.mode !== 'pay') {
         const allCs = await Api.getMemberCoupons({ topupTxnId: txnId }).catch(() => [])
-        const giftedProd = filterCashierCoupons(allCs || []).filter((x: any) =>
+        const giftedAll = filterCashierCoupons(allCs || []).filter((x: any) =>
           Number(x.topupTxnId) === txnId && Number(x.couponType || 1) === 1,
         )
-        if (giftedProd.length > 0) {
+        const giftedDirect = giftedAll.filter((x: any) => !describeCouponCombo(x, state.menu || []).hasOptionalCombo)
+        if (giftedDirect.length > 0) {
+          if (giftedAll.length > giftedDirect.length) {
+            showToast(`另发放 ${giftedAll.length - giftedDirect.length} 张自选单品组礼券，请到「验券」页选品核销`)
+          }
           topupRedeemTxnId.value = txnId
-          topupRedeemCoupons.value = giftedProd
+          topupRedeemCoupons.value = giftedDirect
           const matchedSeated = tableSel.value && seatedTables.value.some((s) => s.tid === tableSel.value)
             ? tableSel.value
             : (seatedTables.value[0] ? seatedTables.value[0].tid : '')
           topupRedeemTable.value = matchedSeated
           topupRedeemOpen.value = true
           return
+        }
+        if (giftedAll.length > 0) {
+          showToast(`充值成功 · 已发放 ${giftedAll.length} 张自选单品组礼券，请到「验券」页选品核销`)
         }
       }
       if (expectedCoupons > 0) showToast(`充值成功 · 已自动发放 ${expectedCoupons} 张系统商品券`)
@@ -816,13 +827,6 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
               <view class="font-mono-num" :class="t.undo ? 'text-[#9DA4B8]' : t.undone ? 'text-[#6A6E80]' : 'text-[#F3F4F8]'">{{ t.undo ? '撤回 ' : '充值 ' }}{{ (t.principal >= 0 ? '+' : '') + fmt(t.principal) }}{{ t.gift ? (t.undo ? ' · 扣回赠送 ' : ' · 送 ') + fmt(Math.abs(t.gift)) : '' }}{{ t.undone ? '（已撤回）' : '' }}</view>
               <view class="text-[#6A6E80] truncate mt-0.5">{{ [t.at, t.method, t.staff ? '归 ' + t.staff : '', t.table ? t.table + ' 桌' : '后台'].filter(Boolean).join(' · ') }}</view>
             </view>
-            <template v-if="canUndo && !t.undo && !t.undone">
-              <view v-if="confirmId === t.id" class="flex items-center gap-1.5 shrink-0">
-                <view class="as-btn px-2.5 py-1 rounded-full btn-vapor text-[10px] text-center" data-qa="member-undo-yes" @click="undo(t)">确认撤回</view>
-                <view class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-center" data-qa="member-undo-no" @click="confirmId = 0">不撤</view>
-              </view>
-              <view v-else class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-[#E06478] text-center shrink-0" data-qa="member-undo" @click="confirmId = t.id">撤回</view>
-            </template>
           </view>
         </view>
       </view>
@@ -950,7 +954,22 @@ function pickStaffChoice(c: StaffChoice) { staff.value = c.name; staffQuery.valu
             <text v-if="!showCustomAmt && pri > 0" class="text-[11px] font-mono-num text-[#CFD6E6]">已选 {{ fmt(pri) }}{{ gif > 0 ? ' · 送 ' + fmt(gif) : '' }}</text>
           </view>
           <view class="grid gap-2" :class="presetGridCls">
-            <view v-for="(p, idx) in presets" :key="p.principal + '_' + idx" class="as-btn py-2 px-2 rounded-full font-mono-num text-[11px] text-center truncate" :class="!showCustomAmt && pickedPresetIdx === idx ? 'btn-silver' : 'btn-dark'" :data-qa="'member-amt-' + p.principal" @click="pickPreset(p, idx)">{{ (p.tag ? p.tag + ' · ' : '') + (p.gift > 0 ? '¥' + p.principal + ' 送 ' + p.gift : '¥' + p.principal) + (p.giftCoupons && p.giftCoupons.length ? ' +券' : '') }}</view>
+            <view
+              v-for="(p, idx) in presets"
+              :key="(p.id || idx) + '_' + p.principal"
+              class="as-btn py-2 px-3 rounded-2xl text-left"
+              :class="!showCustomAmt && pickedPresetIdx === idx ? 'btn-silver' : 'btn-dark'"
+              :data-qa="'member-amt-' + (p.id || idx)"
+              @click="pickPreset(p, idx)"
+            >
+              <view class="flex items-center justify-between gap-1">
+                <text class="text-[11px] font-semibold truncate">{{ p.name || ('充¥' + p.principal + '方案') }}</text>
+                <text v-if="p.tag" class="text-[9.5px] shrink-0" :style="!showCustomAmt && pickedPresetIdx === idx ? 'opacity:0.75;' : 'color:#E5687D;'">{{ p.tag }}</text>
+              </view>
+              <view class="font-mono-num text-[10.5px] truncate mt-0.5" :style="!showCustomAmt && pickedPresetIdx === idx ? 'opacity:0.85;' : 'color:#9DA4B8;'">
+                {{ (p.gift > 0 ? '¥' + p.principal + ' 送 ¥' + p.gift : '¥' + p.principal) + ((p.giftTemplates && p.giftTemplates.length) || (p.giftCoupons && p.giftCoupons.length) ? ' +券' : '') + (p.giftPoints > 0 ? ' +' + p.giftPoints + '分' : '') }}
+              </view>
+            </view>
           </view>
           <!-- 0.9.2 #3 & 1.0.6 选择送券/赠积分的充值方案后，清晰展示附赠明细 -->
           <view v-if="selectedPresetCoupons.length || selectedPresetTemplates.length || selectedPresetPoints > 0" class="p-3 rounded-2xl bg-white/[0.04] border border-white/[0.09] space-y-1.5" data-qa="member-preset-coupons">

@@ -7,7 +7,7 @@ defineOptions({ options: { virtualHost: true } })
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import * as Api from '@/api/bar'
 import { ridKeeper } from '@/utils/rid'
-import { state as coreState, closeOverlay, openOverlay, showToast, uid } from '../core'
+import { state as coreState, closeOverlay, openOverlay, showToast } from '../core'
 import { live, refreshTables, refreshLockers } from '../live'
 
 const props = defineProps<{
@@ -121,7 +121,7 @@ const takeCodeInput = ref('')
 const loading = ref(false)
 const submitting = ref(false)
 const queriedOnce = ref(false)
-const takeMode = ref<'table' | 'full'>(props.tid ? 'table' : 'full')
+const takeMode = ref<'table' | 'full'>('full')
 let tablePhoneSeq = 0
 let wineQuerySeq = 0
 const smsSending = ref(false)
@@ -574,7 +574,8 @@ async function doSubmitTake(chosen: WineRow[]) {
       const body: any = {
         wineIds: ids,
         orderId: oid,
-        remainAfter: takeMode.value === 'full' ? 0 : null,
+        // 1.1.3 #1（1B）：取酒即核销出库（remainAfter=0），不再保留在存酒库；喝剩可重新登记存酒
+        remainAfter: 0,
         requestId: takeRid.get(takeSig),
       }
       if (mode.value === 'phone') {
@@ -587,6 +588,10 @@ async function doSubmitTake(chosen: WineRow[]) {
       }
       const cnt = await Api.smartTakeWine(body)
       takeRid.done()
+      // 立即从本地列表移除已取出的酒水，避免任何残影
+      const takenSet = new Set(ids)
+      foundWines.value = foundWines.value.filter((w) => w.id == null || !takenSet.has(w.id))
+      pickedKeys.value = []
       state._wineDirtySeq = (state._wineDirtySeq || 0) + 1
       await Promise.all([refreshLockers().catch(() => {}), refreshTables().catch(() => {})])
       if (props.fromLockers && !activeTid.value) {
@@ -600,37 +605,16 @@ async function doSubmitTake(chosen: WineRow[]) {
       } else {
         closeOverlay()
       }
-      showToast(takeMode.value === 'full' ? ('已核验取完 ' + cnt + ' 瓶存酒') : ('已核验取出 ' + cnt + ' 瓶到 ' + activeTid.value))
+      showToast(activeTid.value ? ('已核验取出 ' + cnt + ' 瓶到 ' + activeTid.value + '（已核销）') : ('已核验取完 ' + cnt + ' 瓶存酒'))
     } else {
-      const tbl = t.value
-      const sb = tbl && tbl.subBills && (tbl.subBills[targetSubIdx.value] || tbl.subBills[0])
       chosen.forEach((row) => {
         const l = row.raw
         if (!l) return
-        if (takeMode.value === 'full' || !activeTid.value) {
-          l.occupied = false
-          l.inUseTable = null
-        } else {
-          l.inUseTable = activeTid.value
-          if (sb && !sb.items.some((x: any) => x._wine && x._slot === l.slot)) {
-            sb.items.push({
-              uid: uid(),
-              name: '取存酒 · ' + l.wine,
-              spec: l.slot + ' 柜已核验出库 · ' + (Number(l.remain) >= 10 ? '整瓶 1 支' : ('余瓶 0.' + Math.max(1, Math.min(9, Math.round(Number(l.remain) || 1))) + ' 支')),
-              qty: 1,
-              price: 0,
-              state: 'served',
-              gifted: true,
-              paidOnline: false,
-              isBottle: true,
-              isGroupPkg: false,
-              rushed: false,
-              _wine: true,
-              _slot: l.slot,
-            })
-          }
-        }
+        l.occupied = false
+        l.inUseTable = null
       })
+      foundWines.value = foundWines.value.filter((w) => !chosen.some((c) => c.key === w.key))
+      pickedKeys.value = []
       if (props.fromWorkbench && !activeTid.value) {
         closeOverlay()
       } else if (activeTid.value) {
@@ -640,7 +624,7 @@ async function doSubmitTake(chosen: WineRow[]) {
       } else {
         closeOverlay()
       }
-      showToast(takeMode.value === 'full' || !activeTid.value ? ('已核验取完 ' + chosen.length + ' 瓶存酒') : ('已核验取出 ' + chosen.length + ' 瓶到 ' + activeTid.value))
+      showToast(activeTid.value ? ('已核验取出 ' + chosen.length + ' 瓶到 ' + activeTid.value + '（已核销）') : ('已核验取完 ' + chosen.length + ' 瓶存酒'))
     }
   } catch (e: any) {
     if (e && e.code === Api.REQUEST_ID_REUSED) takeRid.done()
@@ -655,7 +639,7 @@ function onPickTargetTable(e: any) {
   pickedTid.value = nextTid
   targetSubIdx.value = 0
   takeRid.done()
-  takeMode.value = nextTid ? 'table' : 'full'
+  takeMode.value = 'full'
   // 1.0.13 #3：从存酒管理点「取酒」进入时，保留预设酒水与客人号源，仅切换目标桌台/核销取完去向
   if (hasPreset.value) return
   // Helium P0/P1 防串桌串客红线：切桌立清查酒结果、勾选、验证码、号源态并作废在飞查酒请求
@@ -944,13 +928,9 @@ onUnmounted(() => {
             </view>
           </view>
 
-          <!-- 取出方式 -->
-          <view v-if="foundWines.length > 0" class="space-y-1.5">
-            <view class="text-[11px] text-[#8E93A4]">取出方式</view>
-            <view class="k63-tw-mode">
-              <view v-if="activeTid" class="k63-tw-mbtn" :class="flagCls(isTableTake, 'k63-tw-mbtn-on')" data-qa="tw-mode-table" @click="takeMode = 'table'">取出到 {{ activeTid }} 饮用</view>
-              <view class="k63-tw-mbtn" :class="flagCls(isFullTake, 'k63-tw-mbtn-on')" data-qa="tw-mode-full" @click="takeMode = 'full'">整瓶取完核销</view>
-            </view>
+          <!-- 1.1.3 #1（1B）：取酒即核销出库，不再保留暂挂态；喝剩重新登记存酒 -->
+          <view v-if="foundWines.length > 0" class="px-3 py-2 rounded-xl bg-white/[0.03] border border-white/[0.06] text-[10.5px] text-[#8E93A4]">
+            核验取出后将立即核销出库（不可重复取酒）；若客人未饮完请重新办理存酒。
           </view>
         </view>
       </scroll-view>

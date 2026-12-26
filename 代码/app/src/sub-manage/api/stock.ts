@@ -225,6 +225,18 @@ export const createStockDoc = (body: {
   items: { productId: number; skuId?: number | null; qty: number; unitPriceFen?: number; totalPriceFen?: number }[]
 }) => request<{ id: number; docNo: string; status: number }>('POST', '/bar/stock/doc/create', body)
 
+/** 1.1.3 #9：修改待审核手工出入库单据明细、数量、单价、供应商、单据时间、备注 */
+export const updateStockDoc = (body: {
+  id: number
+  docType?: string
+  supplierId?: number | null
+  clearSupplier?: boolean
+  docTime?: string
+  remark?: string
+  approveImmediately?: boolean
+  items: { productId: number; skuId?: number | null; qty: number; unitPriceFen?: number; totalPriceFen?: number }[]
+}) => request<{ id: number; docNo: string; status: number }>('POST', '/bar/stock/doc/update', body)
+
 export const approveStockDoc = (id: number) => request<boolean>('POST', '/bar/stock/doc/approve', { id })
 export const unapproveStockDoc = (id: number) => request<boolean>('POST', '/bar/stock/doc/unapprove', { id })
 export const cancelStockDoc = (id: number) => request<boolean>('POST', '/bar/stock/doc/cancel', { id })

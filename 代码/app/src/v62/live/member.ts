@@ -138,7 +138,7 @@ export async function unredeemVoucherNow(couponId: number): Promise<boolean> {
   }
 }
 export const topupRid = ridKeeper()
-export async function memberTopupNow(f: { cardId?: number; phone?: string; name: string; principal: number; gift: number; method: string; staff?: string; table?: string }) {
+export async function memberTopupNow(f: { cardId?: number; phone?: string; name: string; principal: number; gift: number; method: string; staff?: string; table?: string; presetId?: number }) {
   if (live.busy) return null
   const validPhone = f.phone && /^1\d{10}$/.test(f.phone) ? f.phone : ''
   if (!validPhone && !f.cardId) { showToast('请填完整的 11 位手机号', true); return null }
@@ -155,6 +155,7 @@ export async function memberTopupNow(f: { cardId?: number; phone?: string; name:
       // 0.6.4：充值算业绩。算给谁（选的那位员工，没选是操作的人）、在哪一桌充的（没有就是无桌散充）
       staffId: (f.staff && K.staffByName[f.staff]) || undefined,
       tableNo: f.table || undefined,
+      presetId: f.presetId && f.presetId > 0 ? Number(f.presetId) : undefined,
       requestId: topupRid.get(),
     })
     topupRid.done()
@@ -180,8 +181,8 @@ export async function memberTxns(cardId: number) {
     }))
   } catch (e) { fail(e); return [] }
 }
-// 能不能撤回充值：跟后端一个口径——能经手现金，并且有退款权限
-export const memberCanUndo = () => (me.perms as any).canCash !== false && !!me.perms.canRefund
+// 1.1.3 #11（2A）：会员储值历史流水全面禁止撤回，防收款后私自撤单跑单
+export const memberCanUndo = () => false
 export const undoRid = ridKeeper()
 // 撤回一笔充值。成了回这张卡最新的样子（余额变了）；看板上的今日充值、业绩排行跟着重取
 export async function memberUndoNow(txnId: number, phone: string) {

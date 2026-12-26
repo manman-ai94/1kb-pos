@@ -81,6 +81,7 @@ async function save() {
     if (!(Number(giftRatePct.value) > 0)) return showToast('按比例赠送请填写大于 0 的赠金比例（%）', true)
   }
   const one: any = {
+    id: tr.value && tr.value.id ? tr.value.id : undefined,
     name: name.value.trim() || (presetType.value === 2 ? '比例充值方案' : `充${Number(pri.value) || 0}方案`),
     presetType: presetType.value,
     principal: presetType.value === 1 ? Number(pri.value) || 0 : 0,

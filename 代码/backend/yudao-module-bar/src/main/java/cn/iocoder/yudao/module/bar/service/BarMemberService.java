@@ -166,6 +166,12 @@ public class BarMemberService implements BarMemberHook {
     @Transactional(rollbackFor = Exception.class)
     public Long topupByCardOrPhone(Long cardId, String phone, String name, Integer principal, Integer gift, Integer payMethod,
                                    Long staffId, String tableNo, String requestId) {
+        return topupByCardOrPhone(cardId, phone, name, principal, gift, payMethod, staffId, tableNo, requestId, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Long topupByCardOrPhone(Long cardId, String phone, String name, Integer principal, Integer gift, Integer payMethod,
+                                   Long staffId, String tableNo, String requestId, Long presetId) {
         String ph = phone == null ? "" : phone.trim();
         if (ph.isEmpty() && cardId != null) {
             BarMemberCardDO card = cardMapper.selectById(cardId);
@@ -174,18 +180,22 @@ public class BarMemberService implements BarMemberHook {
             }
             ph = card.getPhone();
         }
-        return topup(ph, name, principal, gift, payMethod, staffId, tableNo, requestId);
+        return topup(ph, name, principal, gift, payMethod, staffId, tableNo, requestId, presetId);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Long topup(String phone, String name, Integer principal, Integer gift, Integer payMethod, Long staffId, String tableNo,
+                      String requestId) {
+        return topup(phone, name, principal, gift, payMethod, staffId, tableNo, requestId, null);
     }
 
     /**
      * 充值（没有卡就建卡）。principal 本金、gift 赠送（分），payMethod 1 微信 2 支付宝 3 现金。回这一笔流水的编号。
-     * requestId：同一个编号只充一次。
-     * 0.6.4 staffId：业绩归属员工，不传就是现在登录的这个人；要是这家店的员工（跟开台选负责员工一个规矩）。
-     * tableNo：在哪一桌充的（桌台内充卡），不传就是无桌散充
+     * requestId：同一个编号只充一次；1.1.3 #7 presetId 可选精确匹配同金额多充值方案。
      */
     @Transactional(rollbackFor = Exception.class)
     public Long topup(String phone, String name, Integer principal, Integer gift, Integer payMethod, Long staffId, String tableNo,
-                      String requestId) {
+                      String requestId, Long presetId) {
         String ph = phone == null ? "" : phone.trim();
         if (!ph.matches("1\\d{10}")) {
             throw exception(MEMBER_PHONE_INVALID);
@@ -213,7 +223,7 @@ public class BarMemberService implements BarMemberHook {
         String rid = requestId == null || requestId.isBlank() ? null : requestId.trim();
         // Helium R2 P2-1：先按只读方案算出权威赠金 g，再用 (reqGift || g) 查重放，避免比例方案省略 gift 重试误报冲突或改方案后误拦重放
         int reqGift = gift == null ? 0 : gift;
-        BarMemberPresetService.MatchResult matched = presetService.matchForTopup(principal, gift, "cashier");
+        BarMemberPresetService.MatchResult matched = presetService.matchForTopup(principal, gift, "cashier", presetId);
         int g = (reqGift == 0 && matched != null && matched.expectedGift() > 0) ? matched.expectedGift() : reqGift;
         Long replay = replayOfTopup(rid, ph, principal, reqGift, g, staff, table);
         if (replay != null) {
@@ -286,6 +296,11 @@ public class BarMemberService implements BarMemberHook {
 
     public BarPayChannelService.OrderResult topupChannelCreate(Long cardId, String phone, String name, Integer principal, Integer gift,
                                                                Integer payMethod, Long staffId, String tableNo, String requestId) {
+        return topupChannelCreate(cardId, phone, name, principal, gift, payMethod, staffId, tableNo, requestId, null);
+    }
+
+    public BarPayChannelService.OrderResult topupChannelCreate(Long cardId, String phone, String name, Integer principal, Integer gift,
+                                                               Integer payMethod, Long staffId, String tableNo, String requestId, Long presetId) {
         String ph = phone == null ? "" : phone.trim();
         if (ph.isEmpty() && cardId != null) {
             BarMemberCardDO card = cardMapper.selectById(cardId);
@@ -306,7 +321,7 @@ public class BarMemberService implements BarMemberHook {
             throw exception(MEMBER_AMOUNT_INVALID);
         }
         // Helium R2 P1：扫码通道储值下单时同步匹配权威比例赠金并锁定进 meta，回调入账口径 100% 一致
-        BarMemberPresetService.MatchResult chMatched = presetService.matchForTopup(principal, gift, "cashier");
+        BarMemberPresetService.MatchResult chMatched = presetService.matchForTopup(principal, gift, "cashier", presetId);
         int g = (reqGift == 0 && chMatched != null && chMatched.expectedGift() > 0) ? chMatched.expectedGift() : reqGift;
         if (g > 0 && !permService.current().isOwner()) {
             if (chMatched == null && g * 100L > principal * 30L) {
@@ -358,6 +373,7 @@ public class BarMemberService implements BarMemberHook {
         meta.put("staffId", staff);
         meta.put("operatorId", me);
         meta.put("tableNo", table);
+        if (presetId != null && presetId > 0) meta.put("presetId", presetId);
         return channelService.createMemberTopupOrder(principal, payMethod, null,
                 cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(meta), requestId);
     }
@@ -365,6 +381,11 @@ public class BarMemberService implements BarMemberHook {
     /** 1.0.0 Batch 2（4C）：真实通道扫码储值到账后原子入卡（由 BarPayChannelService.settlePaid 在单事务内调用） */
     public Long confirmChannelTopup(String phone, String name, int principal, int gift, int payMethod,
                                     Long staffId, Long operatorId, String tableNo, String channelTxnNo, Runnable afterInTx) {
+        return confirmChannelTopup(phone, name, principal, gift, payMethod, staffId, operatorId, tableNo, channelTxnNo, afterInTx, null);
+    }
+
+    public Long confirmChannelTopup(String phone, String name, int principal, int gift, int payMethod,
+                                    Long staffId, Long operatorId, String tableNo, String channelTxnNo, Runnable afterInTx, Long presetId) {
         if (channelTxnNo == null || channelTxnNo.isBlank()) {
             throw exception(PAY_CHANNEL_TXN_NOT_EXISTS);
         }
@@ -392,7 +413,7 @@ public class BarMemberService implements BarMemberHook {
         if (card.getStatus() != BarMemberCardDO.STATUS_ON) {
             throw exception(MEMBER_CARD_OFF);
         }
-        BarMemberPresetService.MatchResult matched = presetService.matchForTopup(principal, gift, "cashier");
+        BarMemberPresetService.MatchResult matched = presetService.matchForTopup(principal, gift, "cashier", presetId);
         int actualGift = (gift == 0 && matched != null && matched.expectedGift() > 0) ? matched.expectedGift() : gift;
         int awardPoints = matched == null ? 0 : Math.max(0, matched.expectedPoints());
         int curPoints = card.getPoints() == null ? 0 : card.getPoints();
@@ -445,6 +466,10 @@ public class BarMemberService implements BarMemberHook {
      *    通道未知（UNKNOWN）→保持 undo_status=1 冻结态，再次重试沿用同一幂等号续退，绝不双花亦绝不双退！
      */
     public Long undoTopup(Long txnId, String reason, String requestId) {
+        // 1.1.3 #11（2A）+ Helium Red-Team P2-6：服务层兜底拦截，全面禁止撤回会员储值流水
+        if (true) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("会员储值历史流水不支持撤回");
+        }
         String rid = requestId == null || requestId.isBlank() ? null : requestId.trim();
         if (rid != null && rid.length() > 64) {
             throw exception(REQUEST_ID_REUSED);

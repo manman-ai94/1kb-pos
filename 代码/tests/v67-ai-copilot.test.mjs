@@ -152,11 +152,9 @@ test('造数：昨天两张（一张在此时之前、一张之后）、上周�
   const c3 = await open(jie); await place(c3, p.gt, 1)
   const tab3 = ok(await post(jie, '/bar/pay/credit-sign', { orderId: c3, signer: '王总', requestId: rid() }), '签单')
   ok(await post(A, '/bar/pay/credit-repay', { id: tab3, method: WX, requestId: rid() }), '回款')
-  // 会员充值：微信 1000 送 100、现金 500；微信 300 充了又撤
+  // 会员充值：微信 1000 送 100、现金 500（v1.1.3 2A：充值流水不可撤回）
   ok(await post(jie, '/bar/member/topup', { phone: '13800006711', name: '陈总', principal: 100000, gift: 10000, payMethod: WX, requestId: rid() }), '充值')
   ok(await post(jie, '/bar/member/topup', { phone: '13800006712', name: '周女士', principal: 50000, gift: 0, payMethod: CASH, requestId: rid() }), '充值')
-  const undo = ok(await post(jie, '/bar/member/topup', { phone: '13800006713', name: '陆先生', principal: 30000, gift: 0, payMethod: WX, requestId: rid() }), '充值')
-  ok(await post(jie, '/bar/member/topup-undo', { txnId: undo, reason: '充错了', requestId: rid() }), '撤回')
   // 赠送：阿杰送 1 杯金汤力（68）、店长送 1 杯尼格罗尼（78）。两桌各剩 1 杯没结
   const g1 = await open(jie); await place(g1, p.gt, 2)
   ok(await post(jie, '/bar/order/gift-item', { itemId: (await itemsOf(g1))[0].id, quantity: 1, reason: '熟客', requestId: rid() }), '阿杰送')

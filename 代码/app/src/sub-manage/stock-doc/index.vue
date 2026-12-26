@@ -8,6 +8,7 @@ import {
   saveSupplier,
   pageStockDocs,
   createStockDoc,
+  updateStockDoc,
   approveStockDoc,
   unapproveStockDoc,
   cancelStockDoc,
@@ -61,6 +62,8 @@ interface DraftLine {
 }
 
 const createOpen = ref(false)
+const editingDocId = ref(0)
+const editingDocNo = ref('')
 const prodSearch = ref('')
 const pickerCatId = ref(0)
 const draft = reactive({
@@ -213,12 +216,77 @@ function setStatusFilter(st: number | null) {
 
 function openCreate() {
   const now = nowDateHm()
+  editingDocId.value = 0
+  editingDocNo.value = ''
   draft.docType = dir.value === 'in' ? 'CG' : 'TH'
   draft.supplierId = 0
   draft.docDate = now.date
   draft.docHm = now.hm
   draft.remark = ''
   draft.lines = []
+  prodSearch.value = ''
+  pickerCatId.value = 0
+  createOpen.value = true
+}
+
+function parseDocDateHm(raw?: string | number | null): { date: string; hm: string } {
+  if (raw == null || raw === '') return nowDateHm()
+  if (typeof raw === 'number' || /^\d{10,13}$/.test(String(raw).trim())) {
+    const ms = Number(raw)
+    if (Number.isFinite(ms) && ms > 0) {
+      const d = new Date(ms < 1e12 ? ms * 1000 : ms)
+      const pad = (n: number) => (n < 10 ? '0' + n : String(n))
+      return {
+        date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`,
+        hm: `${pad(d.getHours())}:${pad(d.getMinutes())}`,
+      }
+    }
+  }
+  const str = String(raw).replace('T', ' ').trim()
+  const m = str.match(/^(\d{4}-\d{2}-\d{2})(?:\s+(\d{2}:\d{2}))?/)
+  if (m) return { date: m[1], hm: m[2] || '00:00' }
+  return nowDateHm()
+}
+
+function canEditDoc(d: StockDocRow): boolean {
+  return d.status === 0 && !d.systemAuto && d.docType !== 'XS' && d.docType !== 'CJ' && d.docType !== 'QJ'
+}
+
+/** 1.1.3 #9：待审核手工出入库单回到商品数量/单价编辑界面 */
+function openEditDoc(d: StockDocRow) {
+  if (!canEditDoc(d)) return
+  const dt = parseDocDateHm(d.docTime || d.createTime)
+  editingDocId.value = d.id
+  editingDocNo.value = d.docNo
+  draft.docType = d.docType
+  draft.supplierId = d.supplierId ? Number(d.supplierId) : 0
+  draft.docDate = dt.date
+  draft.docHm = dt.hm
+  draft.remark = d.remark || ''
+  const byPid: Record<number, StockItemRow> = {}
+  stockItems.value.forEach((x) => { byPid[x.productId] = x })
+  draft.lines = (d.items || []).map((it) => {
+    const meta = byPid[it.productId]
+    const units = meta && meta.units && meta.units.length
+      ? meta.units
+      : [{ skuId: it.skuId || undefined, name: it.unitName || '份', unitRatio: Math.max(1, Number(it.unitRatio) || 1) }]
+    const upStr = it.unitPriceFen > 0 ? yuan(it.unitPriceFen) : ''
+    const totStr = it.totalPriceFen > 0 ? yuan(it.totalPriceFen) : ''
+    const qNum = Math.max(1, Number(it.qty) || 1)
+    const isTotalMode = it.totalPriceFen > 0 && it.unitPriceFen * qNum !== it.totalPriceFen
+    return {
+      productId: it.productId,
+      productName: it.productName,
+      skuId: it.skuId || undefined,
+      unitName: it.unitName || '份',
+      unitRatio: Math.max(1, Number(it.unitRatio) || 1),
+      units,
+      qtyStr: String(qNum),
+      unitPriceYuan: upStr,
+      totalPriceYuan: totStr,
+      priceMode: isTotalMode ? 'total' : 'unit',
+    }
+  })
   prodSearch.value = ''
   pickerCatId.value = 0
   createOpen.value = true
@@ -342,17 +410,37 @@ async function doSubmitDoc(approveNow: boolean) {
   const sendDocTime = draft.docDate ? `${draft.docDate} ${draft.docHm || '00:00'}:00` : undefined
   saving.value = true
   try {
-    const res = await createStockDoc({
-      docType: draft.docType,
-      supplierId: needSupplier.value && draft.supplierId > 0 ? draft.supplierId : undefined,
-      docTime: sendDocTime,
-      remark: draft.remark.trim() || undefined,
-      requestId: 'doc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
-      approveImmediately: approveNow,
-      items: reqItems,
-    })
+    const isEdit = editingDocId.value > 0
+    const res = isEdit
+      ? await updateStockDoc({
+          id: editingDocId.value,
+          docType: draft.docType,
+          supplierId: needSupplier.value && draft.supplierId > 0 ? draft.supplierId : undefined,
+          clearSupplier: !needSupplier.value || draft.supplierId <= 0,
+          docTime: sendDocTime,
+          remark: draft.remark.trim(),
+          approveImmediately: approveNow,
+          items: reqItems,
+        })
+      : await createStockDoc({
+          docType: draft.docType,
+          supplierId: needSupplier.value && draft.supplierId > 0 ? draft.supplierId : undefined,
+          docTime: sendDocTime,
+          remark: draft.remark.trim() || undefined,
+          requestId: 'doc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+          approveImmediately: approveNow,
+          items: reqItems,
+        })
     createOpen.value = false
-    toast(res && res.status === 1 ? `已审核入账 ${res.docNo}` : `已存待审单 ${res && res.docNo ? res.docNo : ''}`)
+    editingDocId.value = 0
+    editingDocNo.value = ''
+    toast(
+      res && res.status === 1
+        ? `已审核入账 ${res.docNo}`
+        : isEdit
+          ? `已保存待审单修改 ${res && res.docNo ? res.docNo : ''}`
+          : `已存待审单 ${res && res.docNo ? res.docNo : ''}`,
+    )
     await loadAll()
   } catch (e: any) {
     toast((e && e.message) || '提交失败')
@@ -573,7 +661,7 @@ onShow(() => { if (mounted) loadAll() })
           <text class="sd-meta">{{ d.docTypeLabel }}{{ d.supplierName ? (' · ' + d.supplierName) : '' }} · 制单 {{ d.createdByName }}</text>
           <!-- #13b 展示单据时间与操作时间 -->
           <text class="sd-meta sd-mono">单据时间 {{ fmtTime(d.docTime || d.createTime) }} · 操作时间 {{ fmtTime(d.createTime) }}{{ d.auditedAt ? (' · 审核 ' + fmtTime(d.auditedAt)) : '' }}</text>
-          <view class="sd-items">
+          <view class="sd-items" @click="canEditDoc(d) && openEditDoc(d)">
             <view v-for="it in d.items" :key="it.id" class="sd-item-row">
               <text class="sd-item-n">{{ it.productName }}</text>
               <text class="sd-item-q sd-mono">{{ it.qty }}{{ it.unitName }}{{ it.unitRatio > 1 ? (' (=' + it.baseQty + '基准)') : '' }}{{ it.totalPriceFen > 0 ? (' · ¥' + yuan(it.totalPriceFen)) : '' }}</text>
@@ -582,6 +670,7 @@ onShow(() => { if (mounted) loadAll() })
           <view class="sd-card-foot">
             <text class="sd-amt sd-mono">{{ d.totalAmountFen > 0 ? ('合计 ¥' + yuan(d.totalAmountFen)) : (d.remark || '无金额单据') }}</text>
             <view class="sd-acts">
+              <view v-if="canEditDoc(d)" class="sd-btn-ghost" data-qa="stock-doc-edit-btn" @click="openEditDoc(d)">编辑</view>
               <view v-if="d.status === 0" class="sd-btn-ghost" @click="onCancel(d)">作废</view>
               <view v-if="d.status === 0 && canApproveStock" class="sd-btn-red" @click="onApprove(d)">审核</view>
               <view v-if="canUnapproveDoc(d)" class="sd-btn-ghost" @click="onUnapprove(d)">反审</view>
@@ -595,8 +684,8 @@ onShow(() => { if (mounted) loadAll() })
     <view v-if="createOpen" class="sd-mask" @click="createOpen = false">
       <view class="sd-sheet" style="height:90vh;" @click.stop>
         <view class="sd-sh-head">
-          <text class="sd-sh-title">新建{{ dir === 'in' ? '入库单' : '出库单' }}</text>
-          <view class="sd-sh-close" @click="createOpen = false">关闭</view>
+          <text class="sd-sh-title">{{ editingDocId ? ('编辑待审单 · ' + editingDocNo) : ('新建' + (dir === 'in' ? '入库单' : '出库单')) }}</text>
+          <view class="sd-sh-close" @click="createOpen = false; editingDocId = 0; editingDocNo = ''">关闭</view>
         </view>
         <scroll-view scroll-y enhanced :show-scrollbar="false" class="sd-scroll" style="height:0;min-height:0;">
           <view class="sd-sh-body">
@@ -722,10 +811,10 @@ onShow(() => { if (mounted) loadAll() })
         </scroll-view>
         <view class="sd-foot">
           <view v-if="canApproveStock" class="sd-foot-row">
-            <view class="sd-sec-btn" @click="doSubmitDoc(false)">{{ saving ? '提交中…' : '存待审' }}</view>
-            <view class="sd-primary-btn sd-foot-main" @click="doSubmitDoc(true)">{{ saving ? '提交中…' : '立即审核' }}</view>
+            <view class="sd-sec-btn" @click="doSubmitDoc(false)">{{ saving ? '提交中…' : (editingDocId ? '保存修改' : '存待审') }}</view>
+            <view class="sd-primary-btn sd-foot-main" @click="doSubmitDoc(true)">{{ saving ? '提交中…' : (editingDocId ? '保存并审核' : '立即审核') }}</view>
           </view>
-          <view v-else class="sd-primary-btn" @click="doSubmitDoc(false)">{{ saving ? '提交中…' : '提交待审' }}</view>
+          <view v-else class="sd-primary-btn" @click="doSubmitDoc(false)">{{ saving ? '提交中…' : (editingDocId ? '保存修改' : '提交待审') }}</view>
         </view>
       </view>
     </view>

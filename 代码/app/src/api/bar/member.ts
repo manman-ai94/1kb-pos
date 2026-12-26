@@ -26,7 +26,7 @@ export const findMemberCardByOrder = (orderId: number) => request<MemberCard | n
 export const getMemberCards = (q?: string) => request<MemberCard[]>('GET', '/bar/member/list', q ? { q } : {})
 /** 充值（没有卡就建卡）。金额单位：分；payMethod 1 微信 2 支付宝 3 现金 */
 /** 0.6.4：staffId 是这笔充值的业绩算给谁（不传是操作的人）；tableNo 是在哪一桌充的（不传是无桌散充，排行里归到"吧台"） */
-export const memberTopup = (body: { cardId?: number; phone?: string; name?: string; principal: number; gift?: number; payMethod: number; staffId?: number; tableNo?: string; requestId?: string }) => request<number>('POST', '/bar/member/topup', body)
+export const memberTopup = (body: { cardId?: number; phone?: string; name?: string; principal: number; gift?: number; payMethod: number; staffId?: number; tableNo?: string; presetId?: number; requestId?: string }) => request<number>('POST', '/bar/member/topup', body)
 /** 1.0.9 #22 & 1.0.10 昨日-24 会员列表新增会员 / 后台仅办卡（0 余额建卡，可选实体卡号 cardNo） */
 export const createMemberCard = (body: { phone: string; name?: string; cardNo?: string; levelCode?: string; priceType?: number; discountRate?: number }) =>
   request<number>('POST', '/bar/member/create', body)
@@ -149,6 +149,11 @@ export interface CouponTemplateItem {
   productName?: string
   quantity: number
 }
+export interface CouponTemplateGroup {
+  name: string
+  pickQty: number
+  items: CouponTemplateItem[]
+}
 export interface CouponTemplate {
   id?: number
   name: string
@@ -160,6 +165,8 @@ export interface CouponTemplate {
   productId?: number | null
   productName?: string | null
   items?: CouponTemplateItem[]
+  /** 1.1.3 #12（3A）：商品券单品自选组（每组任选 pickQty 种，可与 items 并存或独立存在） */
+  groups?: CouponTemplateGroup[]
   itemLimitMode?: number
   itemLimitJson?: string | null
   /** 1 固定日期 2 领券后相对生效+有效天数 3 相对生效+固定截止 */

@@ -181,7 +181,7 @@ async function finishVerify(
   clean: string,
   gid?: any,
   targetItemId?: any,
-  opts?: { codes?: string[]; itemPicks?: any[]; picks?: { line: number; productId: number; quantity: number }[] },
+  opts?: { codes?: string[]; itemPicks?: any[]; groupPicks?: { groupIndex: number; productIds: number[] }[]; picks?: { line: number; productId: number; quantity: number }[] },
 ) {
   const mergedOpts = { ...(opts || {}), orderId: currentOrderId.value || undefined }
   const ok = await scanVerifyGrouponNow(props.tid, clean, gid, targetItemId, !!props.fromCheckout, false, mergedOpts)
@@ -355,7 +355,12 @@ async function executeVoucherCodes(codes: string[], confirmOverflow: boolean, sn
   }
 }
 
-async function executeProductCodes(codes: string[], itemPicks: any[] | undefined, snapOid: number) {
+async function executeProductCodes(
+  codes: string[],
+  itemPicks: any[] | undefined,
+  groupPicks: { groupIndex: number; productIds: number[] }[] | undefined,
+  snapOid: number,
+) {
   if (!codes.length || live.busy || redeemingBusy.value) return
   if (live.on && snapOid > 0 && currentOrderId.value !== snapOid) {
     showToast('当前桌台订单已变更，请重新核对后再核销', true)
@@ -367,6 +372,7 @@ async function executeProductCodes(codes: string[], itemPicks: any[] | undefined
     const ok = await finishVerify(String(codes[0]), undefined, undefined, {
       codes: codes.length > 1 ? codes : undefined,
       itemPicks: itemPicks && itemPicks.length ? itemPicks : undefined,
+      groupPicks: groupPicks && groupPicks.length ? groupPicks : undefined,
     })
     if (ok) {
       confirmOpen.value = false
@@ -403,7 +409,7 @@ async function onTapCouponGroup(g: MergedCouponGroup) {
     confirmOpen.value = true
     return
   }
-  await executeProductCodes([g.codes[0]], undefined, snapOid)
+  await executeProductCodes([g.codes[0]], undefined, undefined, snapOid)
 }
 
 async function onConfirmModalSubmit(payload: {
@@ -411,6 +417,7 @@ async function onConfirmModalSubmit(payload: {
   codes: string[]
   confirmOverflow: boolean
   itemPicks?: any[]
+  groupPicks?: { groupIndex: number; productIds: number[] }[]
   grouponPicks?: { line: number; productId: number; quantity: number }[]
 }) {
   if (redeemingBusy.value || live.busy) return
@@ -439,7 +446,7 @@ async function onConfirmModalSubmit(payload: {
   if (g.couponType === 2) {
     await executeVoucherCodes(payload.codes, payload.confirmOverflow, snapOid)
   } else {
-    await executeProductCodes(payload.codes, payload.itemPicks, snapOid)
+    await executeProductCodes(payload.codes, payload.itemPicks, payload.groupPicks, snapOid)
   }
 }
 
@@ -468,7 +475,16 @@ async function confirmVerify() {
     return showToast('验抖音/美团券请先点选对应团购套餐', true)
   }
   if (isMemberCouponCode.value) {
-    const hitGroup = mergedProductGroups.value.find((g) => g.codes.some((cd) => cd.toUpperCase() === clean.toUpperCase()))
+    let hitGroup = mergedProductGroups.value.find((g) => g.codes.some((cd) => cd.toUpperCase() === clean.toUpperCase()))
+    // Helium Red-Team P1-5：直接扫码或手输 1K 券码未先查手机号时，实时按码拉取券元数据，含单品组/可选套餐自动弹选品确认窗
+    if (!hitGroup && live.on) {
+      const fetched = await Api.getMemberCoupons({ code: clean }).catch(() => [])
+      const okOne = (fetched || []).find((x: any) => x && Number(x.status) === 0 && Number(x.couponType || 1) === 1)
+      if (okOne) {
+        const merged = mergeCoupons([okOne], state.menu || [])
+        if (merged.length) hitGroup = merged[0]
+      }
+    }
     if (hitGroup && hitGroup.hasOptionalCombo) {
       confirmSnapOid.value = currentOrderId.value
       confirmGrouponSet.value = null

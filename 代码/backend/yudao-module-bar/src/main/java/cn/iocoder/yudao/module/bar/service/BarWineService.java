@@ -402,6 +402,11 @@ public class BarWineService implements BarVoidCheckHook {
         if (order != null && !orderService.isRecent(order)) {
             throw exception(WINE_ORDER_TOO_OLD, BarOrderService.DAY_LOG_MAX_DAYS);
         }
+        // 1.1.3 #14：校验商品存酒策略（仅整支可存严禁非整支入柜；兼容历史未显式设置策略的老商品）
+        BarProductDO prodForPolicy = c.productId() != null ? productMapper.selectById(c.productId()) : null;
+        if (prodForPolicy != null && Objects.equals(prodForPolicy.getStoragePolicy(), BarProductDO.STORAGE_WHOLE_ONLY) && c.remain() != 100) {
+            throw invalidParamException("「" + prodForPolicy.getName() + "」仅支持整支存酒，不能存余瓶");
+        }
         // ③ 酒：从单上存的照单上那一样抄（按酒款 + 规格），不能超过单上这个规格的份数；从酒单选的照酒单抄；都没有就是手填的
         Set<Long> family = order == null ? Set.of() : orderFamily(order.getId());
         String spec = order == null ? null : specOf(c.specText());
@@ -432,7 +437,7 @@ public class BarWineService implements BarVoidCheckHook {
             name = first.getProductName();
             pic = items.stream().map(BarOrderItemDO::getPicUrl).filter(StrUtil::isNotBlank).findFirst().orElse(null);
         } else if (c.productId() != null) {
-            BarProductDO product = productMapper.selectById(c.productId());
+            BarProductDO product = prodForPolicy;
             if (product == null) {
                 throw exception(PRODUCT_NOT_EXISTS);
             }
@@ -954,6 +959,13 @@ public class BarWineService implements BarVoidCheckHook {
         if (remainAfter >= wine.getRemain()) {
             throw exception(WINE_TAKE_INVALID);
         }
+        // 1.1.3 #14：仅整支可存商品禁止取酒留余瓶
+        if (remainAfter > 0 && wine.getProductId() != null) {
+            BarProductDO prod = productMapper.selectById(wine.getProductId());
+            if (prod != null && Objects.equals(prod.getStoragePolicy(), BarProductDO.STORAGE_WHOLE_ONLY)) {
+                throw invalidParamException("「" + prod.getName() + "」仅支持整支存酒，不能留余瓶");
+            }
+        }
         BarShiftLock.Held held = shiftLock.holdIfOpen();
         String inUseTakeTable = wine.getInUseOrderId() == null ? null : inUseTableNo(wine.getInUseOrderId());
         String takeNote = inUseTakeTable != null ? ("取出到 " + inUseTakeTable + " 饮用") : null;
@@ -1394,6 +1406,14 @@ public class BarWineService implements BarVoidCheckHook {
             update.set(BarWineDO::getRemain, c.remain());
             changes.add("余量 " + remainShort(remain) + "→" + remainShort(c.remain()));
             remain = c.remain();
+        }
+        // Helium Red-Team P1-2：防通过编辑余量或换酒款绕过 #14「仅整支可存」规则
+        Long finalPid = c.productId() != null ? c.productId() : (StrUtil.isNotBlank(c.productName()) ? null : wine.getProductId());
+        if (finalPid != null && remain != 100) {
+            BarProductDO finalProd = productMapper.selectById(finalPid);
+            if (finalProd != null && Objects.equals(finalProd.getStoragePolicy(), BarProductDO.STORAGE_WHOLE_ONLY)) {
+                throw invalidParamException("「" + finalProd.getName() + "」仅支持整支存酒，不能存余瓶");
+            }
         }
         if (c.locker() != null) {
             String locker = StrUtil.trimToNull(c.locker());
@@ -2071,6 +2091,13 @@ public class BarWineService implements BarVoidCheckHook {
         if (nextRemain > curRemain) {
             throw invalidParamException("回存余量不能超过取酒时的余量");
         }
+        // 1.1.3 #14：仅整支可存商品回存不允许非整支余量
+        if (nextRemain != 100 && wine.getProductId() != null) {
+            BarProductDO prod = productMapper.selectById(wine.getProductId());
+            if (prod != null && Objects.equals(prod.getStoragePolicy(), BarProductDO.STORAGE_WHOLE_ONLY)) {
+                throw invalidParamException("「" + prod.getName() + "」仅支持整支存酒，不能存余瓶");
+            }
+        }
         String nextLocker = StrUtil.trimToNull(locker);
         if ("新存".equals(nextLocker) || "未编号".equals(nextLocker)) {
             nextLocker = null;
@@ -2235,8 +2262,10 @@ public class BarWineService implements BarVoidCheckHook {
         if (p == null || !PHONE.matcher(p).matches()) {
             throw exception(SMS_PHONE_INVALID);
         }
+        // 1.1.3 #1（1B）：过滤掉任何历史遗留在桌饮用中的记录，只返回仍在柜可取的酒
         return wineMapper.selectList(new LambdaQueryWrapperX<BarWineDO>()
                 .eq(BarWineDO::getStatus, BarWineDO.STATUS_STORED)
+                .isNull(BarWineDO::getInUseOrderId)
                 .eq(BarWineDO::getCustomerPhone, p)
                 .orderByAsc(BarWineDO::getExpireAt).orderByAsc(BarWineDO::getId));
     }
@@ -2251,9 +2280,10 @@ public class BarWineService implements BarVoidCheckHook {
             throw exception(WINE_CARD_CODE_INVALID);
         }
         boolean owner = permService.current().isOwner();
-        // 先在 SQL 层按 card_no / locker 下推定位在存候选瓶，避免全店在存酒拉进内存
+        // 先在 SQL 层按 card_no / locker 下推定位在存候选瓶，避免全店在存酒拉进内存；1.1.3 #1 过滤遗留在饮记录
         List<BarWineDO> stored = wineMapper.selectList(new LambdaQueryWrapperX<BarWineDO>()
                 .eq(BarWineDO::getStatus, BarWineDO.STATUS_STORED)
+                .isNull(BarWineDO::getInUseOrderId)
                 .and(w -> w.eq(BarWineDO::getCardNo, card).or().eq(BarWineDO::getLocker, card))
                 .orderByAsc(BarWineDO::getExpireAt).orderByAsc(BarWineDO::getId));
         List<BarWineDO> byCard = stored.stream().filter(w ->
@@ -2397,14 +2427,18 @@ public class BarWineService implements BarVoidCheckHook {
                             throw exception(REQUEST_ID_REUSED);
                         }
                         if (remainAfter != null) {
-                            if (!Objects.equals(l.getRemainAfter(), remainAfter)
-                                    || (l.getNote() != null && l.getNote().contains("饮用"))) {
+                            if (!Objects.equals(l.getRemainAfter(), remainAfter)) {
+                                throw exception(REQUEST_ID_REUSED);
+                            }
+                            if (orderId == null && l.getNote() != null && l.getNote().contains("饮用")) {
+                                throw exception(REQUEST_ID_REUSED);
+                            }
+                            if (orderId != null && (replayTableNo == null || l.getNote() == null || !l.getNote().contains("取出到 " + replayTableNo + " 饮用"))) {
                                 throw exception(REQUEST_ID_REUSED);
                             }
                         } else {
-                            // 取到桌饮用：必须 remainAfter == remainBefore > 0 且目标桌一致，防整瓶取完(remainAfter=0)切到取上桌同 rid 误放行
-                            if (l.getRemainAfter() == null || l.getRemainAfter() <= 0
-                                    || !Objects.equals(l.getRemainAfter(), l.getRemainBefore())
+                            // 1.1.3 #1（1B）：取到桌饮用已统一立即核销（remainAfter=0），重放须校验目标桌一致且 remainAfter==0
+                            if (!Objects.equals(l.getRemainAfter(), 0)
                                     || replayTableNo == null
                                     || l.getNote() == null
                                     || !l.getNote().contains("取出到 " + replayTableNo + " 饮用")) {
@@ -2461,15 +2495,15 @@ public class BarWineService implements BarVoidCheckHook {
                         throw exception0(WINE_PHONE_WRONG.getCode(), "所选存酒不属于该手机号");
                     }
                 }
-                if (remainAfter == null && orderId != null) {
-                    if (wine.getInUseOrderId() != null && !orderId.equals(wine.getInUseOrderId())) {
-                        String otherTable = inUseTableNo(wine.getInUseOrderId());
-                        if (otherTable != null) {
-                            throw invalidParamException("这瓶酒正在 " + otherTable + " 饮用中，无法重复取到本桌");
-                        }
-                    }
-                } else if (remainAfter != null && remainAfter >= wine.getRemain()) {
+                if (remainAfter != null && remainAfter >= wine.getRemain()) {
                     throw exception(WINE_TAKE_INVALID);
+                }
+                // 1.1.3 #14：仅整支可存商品禁止留余瓶
+                if (remainAfter != null && remainAfter > 0 && wine.getProductId() != null) {
+                    BarProductDO prod = productMapper.selectById(wine.getProductId());
+                    if (prod != null && Objects.equals(prod.getStoragePolicy(), BarProductDO.STORAGE_WHOLE_ONLY)) {
+                        throw invalidParamException("「" + prod.getName() + "」仅支持整支存酒，不能留余瓶");
+                    }
                 }
                 locked.add(wine);
             }
@@ -2479,53 +2513,27 @@ public class BarWineService implements BarVoidCheckHook {
             String modeNote = byCard ? "酒卡号+取酒号核验取酒" : "手机号+验证码核验取酒";
             BarShiftLock.Held held = shiftLock.holdIfOpen();
             LocalDateTime now = LocalDateTime.now();
-            if (remainAfter == null && orderId != null) {
-                int idx = 0;
-                for (BarWineDO wine : locked) {
-                    // 1.0.9 P1-1：统一派生 rid + ":" + (++idx)
-                    String bottleRid = rid == null ? null : (rid + ":" + (++idx));
-                    // P1-14：取到本桌饮用同样留存审计取酒流水（余量不变，注明核验方式与桌号）
-                    log(wine.getId(), BarWineLogDO.TYPE_TAKE, wine.getRemain(), wine.getRemain(),
-                            modeNote + " · 取出到 " + tableNo + " 饮用", held, now, bottleRid);
-                    wineMapper.update(null, new LambdaUpdateWrapper<BarWineDO>()
-                            .eq(BarWineDO::getId, wine.getId())
-                            .set(BarWineDO::getInUseOrderId, orderId)
-                            .set(BarWineDO::getPhoneMiss, 0)
-                            .set(BarWineDO::getCardMiss, 0));
-                }
-                if (byCard && StrUtil.isNotBlank(card)) {
-                    wineMapper.update(null, new LambdaUpdateWrapper<BarWineDO>()
-                            .eq(BarWineDO::getStatus, BarWineDO.STATUS_STORED)
-                            .eq(BarWineDO::getCardNo, card)
-                            .gt(BarWineDO::getCardMiss, 0)
-                            .set(BarWineDO::getCardMiss, 0));
-                }
-                return locked.size();
-            }
-            int targetRemain = remainAfter;
+            // 1.1.3 #1（1B 拍板）：取酒核验通过一律立即核销（remainAfter 缺省即 0 -> STATUS_TAKEN），杜绝再次点取酒重复可见/可操作及清台复活；喝剩重新登记存酒
+            int targetRemain = remainAfter == null ? 0 : remainAfter;
             int idx = 0;
             Map<Long, Long> smartQjQty = new TreeMap<>();
             for (BarWineDO wine : locked) {
                 // 1.0.9 P1-1：统一派生 rid + ":" + (++idx)
                 String bottleRid = rid == null ? null : (rid + ":" + (++idx));
-                // Helium P1-3：整支取出时同步记录取酒桌台（优先入参 orderId 对应桌台，其次原在饮桌台），供库存取酒明细准确展示
-                String resolvedTakeTable = tableNo != null ? tableNo
-                        : (wine.getInUseOrderId() != null ? inUseTableNo(wine.getInUseOrderId()) : null);
-                String takeNote = resolvedTakeTable != null ? (modeNote + " · 取出到 " + resolvedTakeTable + " 饮用") : modeNote;
+                // Helium Red-Team P1-4：备注严格与入参 tableNo 对齐，避免 orderId==null 对历史在饮瓶重试时触发 REQUEST_ID_REUSED
+                String takeNote = tableNo != null ? (modeNote + " · 取出到 " + tableNo + " 饮用") : modeNote;
                 log(wine.getId(), BarWineLogDO.TYPE_TAKE, targetRemain, wine.getRemain(), takeNote, held, now, bottleRid);
                 LambdaUpdateWrapper<BarWineDO> uw = new LambdaUpdateWrapper<BarWineDO>()
                         .eq(BarWineDO::getId, wine.getId())
                         .set(BarWineDO::getRemain, targetRemain)
+                        .set(BarWineDO::getInUseOrderId, null)
                         .set(BarWineDO::getPhoneMiss, 0)
                         .set(BarWineDO::getCardMiss, 0);
                 if (targetRemain == 0) {
-                    uw.set(BarWineDO::getStatus, BarWineDO.STATUS_TAKEN)
-                      .set(BarWineDO::getInUseOrderId, null);
+                    uw.set(BarWineDO::getStatus, BarWineDO.STATUS_TAKEN);
                     if (Boolean.TRUE.equals(wine.getAutoStockIn()) && wine.getRemain() != null && wine.getRemain() >= 100 && wine.getProductId() != null) {
                         smartQjQty.merge(wine.getProductId(), 1L, Long::sum);
                     }
-                } else if (orderId != null) {
-                    uw.set(BarWineDO::getInUseOrderId, orderId);
                 }
                 wineMapper.update(null, uw);
             }

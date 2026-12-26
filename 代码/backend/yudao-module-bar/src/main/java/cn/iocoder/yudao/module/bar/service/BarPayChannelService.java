@@ -945,6 +945,7 @@ public class BarPayChannelService implements BarPayChannelHook {
         Long staffId = meta.has("staffId") && !meta.get("staffId").isNull() ? meta.get("staffId").asLong() : null;
         Long operatorId = meta.has("operatorId") && !meta.get("operatorId").isNull() ? meta.get("operatorId").asLong() : staffId;
         String tableNo = textOf(meta, "tableNo");
+        Long presetId = meta.has("presetId") && !meta.get("presetId").isNull() ? meta.get("presetId").asLong() : null;
         Runnable work = () -> cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(() -> {
             txTemplate.executeWithoutResult(tx -> {
                 BarPayChannelTxnDO cur = txnMapper.selectById(txnId);
@@ -967,7 +968,7 @@ public class BarPayChannelService implements BarPayChannelHook {
                         throw new IllegalStateException("会员扫码储值流水 " + txnId + " 状态变化");
                     }
                 };
-                memberService.confirmChannelTopup(phone, name, principal, gift, payMethod, staffId, operatorId, tableNo, cur.getTxnNo(), markPaid);
+                memberService.confirmChannelTopup(phone, name, principal, gift, payMethod, staffId, operatorId, tableNo, cur.getTxnNo(), markPaid, presetId);
             });
             return null;
         });

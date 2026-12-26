@@ -111,9 +111,16 @@ function toggleMenuPick(m: any) {
   const list = [...selectedItems.value]
   const idx = list.findIndex((x: any) => !x.lockerId && ((m._id && x.productId === m._id) || x.name === m.name))
   if (idx >= 0) list.splice(idx, 1)
-  else list.push({ productId: m._id || undefined, name: m.name, qty: 1, remain: 100 })
+  else list.push({ productId: m._id || undefined, name: m.name, qty: 1, remain: 100, storagePolicy: m.storagePolicy != null ? Number(m.storagePolicy) : 2 })
   tmp.nlItems = list
   tmp.nlWine = list.map((x: any) => x.name).join('、')
+}
+
+function isWholeOnlyItem(item: any): boolean {
+  if (!item) return false
+  if (item.storagePolicy != null) return Number(item.storagePolicy) === 1
+  const hit = (state.menu || []).find((m: any) => m && ((item.productId && Number(m._id) === Number(item.productId)) || m.name === item.name))
+  return !!(hit && Number(hit.storagePolicy) === 1)
 }
 
 function itemRemainLabel(r: any): string {
@@ -130,6 +137,10 @@ function remainCapOf(item: any): number {
 }
 
 function remainChipsFor(item: any): { val: number; label: string }[] {
+  // 1.1.3 #14：仅整支可存商品（storagePolicy === 1）只允许选整瓶 1支，禁止选 0.8/0.5/0.3 支
+  if (isWholeOnlyItem(item)) {
+    return [{ val: 100, label: '整瓶 1支（仅整支可存）' }]
+  }
   const base = [
     { val: 100, label: '整瓶 1支' },
     { val: 80, label: '0.8支' },
@@ -152,6 +163,7 @@ function setItemRemain(idx: number, v: number) {
   const list = [...selectedItems.value]
   const cur = list[idx]
   if (!cur) return
+  if (isWholeOnlyItem(cur) && v !== 100) return
   if (cur.fromTake && cur.lockerId && v > remainCapOf(cur)) return
   list[idx] = { ...cur, remain: v }
   tmp.nlItems = list

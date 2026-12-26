@@ -36,8 +36,8 @@ test('#1 待清台兼容 payItems 已付清留桌红卡并一键结清清台；�
   const it1 = ok(await get(A, '/bar/order/get', { id: o1 }), '查M1').batches[0].items[0]
   ok(await post(A, '/bar/pay/pay-items', { orderId: o1, method: CASH, itemIds: [it1.id], requestId: rid() }), 'M1按品付清留桌')
 
-  // M2：刚开台未点酒（空桌绝不能误判为可清台）
-  ok(await post(A, '/bar/order/open', { tableId: T.M2, guests: 2 }), '开空桌M2')
+  // M2：刚开台未点酒（v1.1.3 #13 4A：空开台归入可清台，一键清台按撤台清空且不计营收与订单数）
+  const o2 = ok(await post(A, '/bar/order/open', { tableId: T.M2, guests: 2 }), '开空桌M2')
 
   // M3：设低消 300 元的拼台，主单和拼1各自按品付清 68 元（合计 136 < 300），必须被拦截不可清台
   const o3Main = ok(await post(A, '/bar/order/open', { tableId: T.M3, guests: 2, minSpend: 30000 }), '开低消300拼台M3')
@@ -51,17 +51,20 @@ test('#1 待清台兼容 payItems 已付清留桌红卡并一键结清清台；�
 
   const board = ok(await get(A, '/bar/order/clear-board'), '查待清台总览')
   assert.ok(board.clearable.some((x) => x.tableId === T.M1 && x.totalAmount === 13600), 'payItems付清留桌M1必须显示在可立即清台')
-  assert.ok(board.blocked.some((x) => x.tableId === T.M2), '未点酒空桌M2留在阻塞区')
+  assert.ok(board.clearable.some((x) => x.tableId === T.M2 && x.totalAmount === 0), 'v1.1.3 #13：未点酒空桌M2应归入可立即清台')
   assert.ok(board.blocked.some((x) => x.tableId === T.M3 && x.blockReason.includes('低消')), '未达低消拼台M3必须拦在阻塞区')
 
-  // 一键清台（不传 tableIds 自动扫全店）：M1 自动结清并清台，M2/M3 跳过零误清
+  // 一键清台（不传 tableIds 自动扫全店）：M1 自动结清并清台，M2 按撤台清空不计营收，M3 跳过零误清
   const res = ok(await post(A, '/bar/order/clear-batch', {}), '一键清台')
-  assert.equal(res.clearedTables, 1, '仅清掉 M1 1 桌')
-  assert.deepEqual(res.clearedTableNos, ['M1'])
+  assert.equal(res.clearedTables, 2, '清掉 M1 与空台 M2 共 2 桌')
+  assert.deepEqual(res.clearedTableNos, ['M1', 'M2'])
   const o1After = ok(await get(A, '/bar/order/get', { id: o1 }), '核对M1已结清离桌')
   assert.equal(o1After.status, 1, 'M1 已自动转为 STATUS_PAID')
+  const o2After = ok(await get(A, '/bar/order/get', { id: o2 }), '核对空台M2已撤台')
+  assert.equal(o2After.status, 2, 'M2 空台必须按撤台(STATUS_CANCELED)清空而非结清')
   const closed = ok(await get(A, '/bar/order/closed-list'), '核对M1记入今日订单')
   assert.ok(closed.some((x) => x.id === o1 && x.amount === 13600), 'M1 一键清台自动结清后完整入账今日订单')
+  assert.ok(!closed.some((x) => x.id === o2), '空台M2撤台不得进入已结清今日订单')
 })
 
 test('#2 (1B) 禁止直接修改微信/支付宝/团购收款方式，仅纯现金单可改', async () => {
@@ -158,8 +161,9 @@ test('#5 (3B) 复台按顺序生成 -复1、-复2，previewTableNo 精准递增�
   ok(await post(A, '/bar/order/place', { orderId: o2, items: [{ productId: p.beer, quantity: 1 }], requestId: rid() }), '点单2')
   ok(await post(A, '/bar/pay/pay', { orderId: o2, method: CASH, amount: 6800, clearTable: true, requestId: rid() }), '结清清台2')
 
-  // 原桌 M5 现在有新客在座
-  ok(await post(A, '/bar/order/open', { tableId: T.M5, guests: 3 }), 'M5新客占桌')
+  // 原桌 M5 现在有新客在座且已点单消费（避免被 v1.1.3 #13 空台一键清台清走）
+  const oM5New = ok(await post(A, '/bar/order/open', { tableId: T.M5, guests: 3 }), 'M5新客占桌')
+  ok(await post(A, '/bar/order/place', { orderId: oM5New, items: [{ productId: p.beer, quantity: 1 }], requestId: rid() }), 'M5新客点1杯白啤')
 
   // 第一次复台：预告 M5-复1，实落 M5-复1
   let cands = ok(await get(A, '/bar/order/reopen-candidates', { tableId: T.M5 }), '查候选1')

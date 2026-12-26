@@ -56,6 +56,8 @@ public class BarMemberCouponDO extends BaseDO {
     private String productName;
     /** 1.0.10 发券时冻结的多品打包快照 JSON */
     private String itemsJson;
+    /** 1.1.3 #12 发券时冻结的商品券单品自选组快照 JSON */
+    private String groupsJson;
     private Integer quantity;
     private Integer status;
     private LocalDate expireDate;

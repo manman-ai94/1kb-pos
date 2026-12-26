@@ -786,6 +786,28 @@ export async function shopUpdateTable(f: {
   } finally { live.busy = false }
 }
 
+/** 1.1.3 #3：删除桌台区域（仅空区域允许，区域下还有桌台由后端拦截并提示） */
+export async function shopDeleteArea(id: number, name: string): Promise<{ ok: boolean; msg?: string }> {
+  if (!shopCan()) {
+    const msg = '仅店主/店长可删除区域'
+    showToast(msg, true)
+    return { ok: false, msg }
+  }
+  if (live.busy || !id) return { ok: false }
+  live.busy = true
+  try {
+    await Api.deleteShopArea(id)
+    showToast(`已删除区域「${name || ''}」`)
+    await loadShopTables()
+    refreshTables().catch(() => {})
+    return { ok: true }
+  } catch (e: any) {
+    const msg = (e && e.message) ? String(e.message) : '删除区域失败，请重试'
+    showToast(msg, true)
+    return { ok: false, msg }
+  } finally { live.busy = false }
+}
+
 /** 1.1.2 #2b：删除桌台（仅空台允许，非空后端拦截并返回原因） */
 export async function shopDeleteTable(id: number, no: string): Promise<{ ok: boolean; msg?: string }> {
   if (!shopCan()) {
@@ -1047,6 +1069,15 @@ const couponTplOf = (t: any) => ({
   productId: t.productId || null,
   productName: t.productName || '',
   items: Array.isArray(t.items) ? t.items.map((x: any) => ({ productId: Number(x.productId), productName: String(x.productName || ''), quantity: Math.max(1, Number(x.quantity || 1)) })) : [],
+  groups: Array.isArray(t.groups)
+    ? t.groups.map((g: any) => ({
+        name: String(g.name || '单品组'),
+        pickQty: Math.max(1, Number(g.pickQty || 1)),
+        items: Array.isArray(g.items)
+          ? g.items.map((x: any) => ({ productId: Number(x.productId), productName: String(x.productName || ''), quantity: Math.max(1, Number(x.quantity || 1)) }))
+          : [],
+      }))
+    : [],
   itemLimitMode: Number(t.itemLimitMode || 0),
   itemLimitJson: t.itemLimitJson || '',
   validMode: Number(t.validMode || 2),
@@ -1054,7 +1085,7 @@ const couponTplOf = (t: any) => ({
   validEnd: t.validEnd || '',
   delayValue: Number(t.delayValue || 0),
   delayUnit: Number(t.delayUnit || 1),
-  validDays: Number(t.validDays != null ? t.validDays : 30),
+  validDays: Number(t.validDays != null ? t.validDays : 90),
   thresholdMode: Number(t.thresholdMode || 0),
   thresholdAmount: t.thresholdAmount != null ? yuan(t.thresholdAmount) : 0,
   maxPerTable: t.maxPerTable != null ? Number(t.maxPerTable) : 99,
@@ -1074,6 +1105,7 @@ export async function shopSavePlans(list: any[], okMsg: string) {
   live.busy = true
   try {
     const payload: Api.MemberPlan[] = list.map((p: any) => ({
+      id: p.id ? Number(p.id) : undefined,
       name: String(p.name || '').trim(),
       presetType: p.presetType === 2 ? 2 : 1,
       principal: p.presetType === 2 ? 0 : fen(Number(p.principal) || 0),
@@ -1118,6 +1150,15 @@ export async function shopSaveCouponTemplate(f: any) {
       items: f.couponType === 1 && Array.isArray(f.items) && f.items.length
         ? f.items.map((x: any) => ({ productId: Number(x.productId), productName: String(x.productName || ''), quantity: Math.max(1, Number(x.quantity || 1)) }))
         : undefined,
+      groups: f.couponType === 1 && Array.isArray(f.groups) && f.groups.length
+        ? f.groups.map((g: any) => ({
+            name: String(g.name || '单品组').trim() || '单品组',
+            pickQty: Math.max(1, Number(g.pickQty || 1)),
+            items: Array.isArray(g.items)
+              ? g.items.map((x: any) => ({ productId: Number(x.productId), productName: String(x.productName || ''), quantity: Math.max(1, Number(x.quantity || 1)) }))
+              : [],
+          }))
+        : undefined,
       itemLimitMode: Number(f.itemLimitMode || 0),
       itemLimitJson: f.itemLimitJson || undefined,
       validMode: Number(f.validMode || 2),
@@ -1125,7 +1166,7 @@ export async function shopSaveCouponTemplate(f: any) {
       validEnd: f.validEnd || null,
       delayValue: Math.max(0, Math.round(Number(f.delayValue) || 0)),
       delayUnit: Number(f.delayUnit || 1),
-      validDays: Math.max(1, Math.round(Number(f.validDays) || 30)),
+      validDays: Math.max(1, Math.round(Number(f.validDays) || 90)),
       thresholdMode: Number(f.thresholdMode || 0),
       thresholdAmount: f.thresholdMode ? fen(Math.max(0, Number(f.thresholdAmount) || 0)) : 0,
       maxPerTable: Math.max(1, Math.round(Number(f.maxPerTable) || 99)),

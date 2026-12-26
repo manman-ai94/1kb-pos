@@ -92,8 +92,14 @@ public class BarCatalogService {
         validateCategoryNameUnique(null, reqVO.getName());
         BarCategoryDO category = BeanUtils.toBean(reqVO, BarCategoryDO.class);
         category.setId(null);
+        // 1.1.3 #4：新增分类未指定序号时自动按现有最大序号 +10 递增，保证按添加先后顺序从小到大展示
         if (category.getSort() == null) {
-            category.setSort(0);
+            BarCategoryDO maxRow = categoryMapper.selectOne(new LambdaQueryWrapperX<BarCategoryDO>()
+                    .orderByDesc(BarCategoryDO::getSort)
+                    .orderByDesc(BarCategoryDO::getId)
+                    .last("LIMIT 1"));
+            int nextSort = (maxRow != null && maxRow.getSort() != null ? Math.max(0, maxRow.getSort()) : 0) + 10;
+            category.setSort(nextSort);
         }
         category.setAllowSale(!Boolean.FALSE.equals(reqVO.getAllowSale()));
         category.setAllowQrOrder(!Boolean.FALSE.equals(reqVO.getAllowQrOrder()));

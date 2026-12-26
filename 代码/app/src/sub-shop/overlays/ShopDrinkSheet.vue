@@ -97,11 +97,11 @@ function initSkus(): SkuRow[] {
   }
   return [{
     uid: 'sk-def',
-    name: (m.value && m.value.unitName) || '份',
+    name: (m.value && m.value.unitName) || '支',
     price: m.value ? String(m.value.price) : '',
     memberPrice: '',
     barcode: '',
-    isWholeBottle: !!(m.value && m.value.storagePolicy === 1),
+    isWholeBottle: m.value ? !!(m.value.storagePolicy === 1) : true,
     isDefault: true,
     sellable: true,
     unitRatio: '1',
@@ -162,6 +162,8 @@ function initComboGroups(): ComboGroupDraft[] {
   })
 }
 const comboGroups = ref<ComboGroupDraft[]>(initComboGroups())
+// 1.1.3 #5：新增单品默认勾选「快速添加」（保存后清空品名与金额继续录入，不关闭弹层）
+const quickAdd = ref<boolean>(true)
 const pickerGroupIdx = ref<number | null>(null)
 const pickerSearch = ref<string>('')
 const pickerCatId = ref<number>(0)
@@ -407,6 +409,82 @@ function pickerItemInGroup(p: any, sku?: any): boolean {
   const targetSku = sku || (Array.isArray(p.skus) && (p.skus.find((s: any) => s.isDefault) || p.skus[0])) || null
   const skuId = targetSku && targetSku.id ? Number(targetSku.id) : 0
   return g.items.some((it) => it.productId === Number(p.id) && Number(it.skuId || 0) === skuId)
+}
+
+// 1.1.3 #6：套餐固定/换品/单选组按当前分类一键全选 / 取消全选
+const pickerCatLabel = computed<string>(() => {
+  if (!pickerCatId.value) return '全部分类'
+  const c = pickerCats.value.find((x: any) => Number(x.id) === pickerCatId.value)
+  return c ? String(c.name) : '当前分类'
+})
+
+function pickerCatEntries(): { p: any; sk: any }[] {
+  const out: { p: any; sk: any }[] = []
+  filteredSingles.value.forEach((p: any) => {
+    if (Array.isArray(p.skus) && p.skus.length > 1) {
+      p.skus.forEach((sk: any) => out.push({ p, sk }))
+    } else {
+      out.push({ p, sk: null })
+    }
+  })
+  return out
+}
+
+const pickerAllCatSelected = computed<boolean>(() => {
+  const list = pickerCatEntries()
+  return list.length > 0 && list.every(({ p, sk }) => pickerItemInGroup(p, sk))
+})
+
+function togglePickAllInPickerCat() {
+  const gIdx = pickerGroupIdx.value
+  if (gIdx == null || !comboGroups.value[gIdx]) return
+  const g = comboGroups.value[gIdx]
+  const entries = pickerCatEntries()
+  if (!entries.length) return
+  if (pickerAllCatSelected.value) {
+    const dropKeys = new Set(entries.map(({ p, sk }) => {
+      const targetSku = sk || (Array.isArray(p.skus) && (p.skus.find((s: any) => s.isDefault) || p.skus[0])) || null
+      const skuId = targetSku && targetSku.id ? Number(targetSku.id) : 0
+      return `${Number(p.id)}:${skuId}`
+    }))
+    g.items = g.items.filter((it) => !dropKeys.has(`${it.productId}:${Number(it.skuId || 0)}`))
+    if (g.groupType === 3) {
+      if (g.items.length === 0) g.pickQty = 1
+      else if (g.pickQty > g.items.length) g.pickQty = g.items.length
+    }
+    return
+  }
+  entries.forEach(({ p, sk }) => {
+    const targetSku = sk || (Array.isArray(p.skus) && (p.skus.find((s: any) => s.isDefault) || p.skus[0])) || null
+    const skuId = targetSku && targetSku.id ? Number(targetSku.id) : undefined
+    const skuName = targetSku && targetSku.name ? String(targetSku.name) : String(p.unitName || '支')
+    if (g.items.some((it) => it.productId === Number(p.id) && Number(it.skuId || 0) === Number(skuId || 0))) return
+    const initQty = g.groupType === 2 ? (g.items.length === 0 ? Math.max(1, g.pickQty || 1) : 0) : 1
+    g.items.push({
+      uid: `ci-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      productId: Number(p.id),
+      productName: String(p.name || ''),
+      skuId,
+      skuName,
+      memberPayPolicy: Number(p.memberPayPolicy || 0),
+      qty: initQty,
+      isDefault: false,
+    })
+  })
+  if (g.groupType === 3) {
+    const k = Math.max(1, Math.min(g.items.length, Math.floor(Number(g.pickQty) || 1)))
+    g.pickQty = k
+    const curDef = g.items.filter((x) => x.isDefault).length
+    if (curDef < k) {
+      let need = k - curDef
+      for (const it of g.items) {
+        if (!it.isDefault && need > 0) {
+          it.isDefault = true
+          need--
+        }
+      }
+    }
+  }
 }
 
 function stepPickerItem(p: any, sku: any, d: number) {
@@ -1024,7 +1102,18 @@ async function save() {
     promoCommAmount: sendPromoCommAmt,
     promoCommRateBp: sendPromoCommRateBp,
   })
-  if (ok) closeOverlay()
+  if (ok) {
+    // 1.1.3 #5：新增单品开启「快速添加」时保存后清空商品名称和金额留在原页继续录入
+    if (!m.value && !isCombo.value && quickAdd.value) {
+      name.value = ''
+      photos.value = []
+      intro.value = ''
+      skus.value = skus.value.map((s) => ({ ...s, price: '', memberPrice: '', barcode: '' }))
+      showToast('已上架，可继续快速录入下一款')
+    } else {
+      closeOverlay()
+    }
+  }
 }
 </script>
 
@@ -1714,9 +1803,22 @@ async function save() {
         </view>
       </scroll-view>
 
-      <view class="sds-foot k64-safe-b">
+      <view class="sds-foot k64-safe-b space-y-2">
+        <!-- 1.1.3 #5：新增单品「快速添加」开关（默认勾选） -->
+        <view
+          v-if="!m && !isCombo"
+          class="flex items-center justify-between px-3 py-2 rounded-xl bg-white/[0.03] border border-white/[0.07]"
+          data-qa="shop-drink-quick-add"
+          @click="quickAdd = !quickAdd"
+        >
+          <view class="min-w-0">
+            <view class="text-[11.5px] font-medium text-[#E5E8F0]">快速添加</view>
+            <view class="text-[10px] text-[#7D8498]">保存后清空名称和金额，不关闭弹窗方便连续录入</view>
+          </view>
+          <view class="as-btn sds-tog shrink-0" :class="quickAdd ? 'sds-tog-on' : ''">{{ quickAdd ? '✓ 已勾' : '关闭' }}</view>
+        </view>
         <view class="as-btn w-full py-3 rounded-full btn-vapor text-xs font-semibold text-center" data-qa="shop-menu-save" @click="save()">
-          {{ isCombo ? (m ? '保存套餐（同步点单页）' : '立即上架套餐') : (m ? '保存修改（同步点单页）' : '立即上架商品') }}
+          {{ isCombo ? (m ? '保存套餐（同步点单页）' : '立即上架套餐') : (m ? '保存修改（同步点单页）' : (quickAdd ? '保存并继续添加' : '立即上架商品')) }}
         </view>
       </view>
     </view>
@@ -1753,12 +1855,12 @@ async function save() {
               选择单品 · {{ currentPickerGroup ? currentPickerGroup.name : '' }}
             </view>
             <view class="text-[10px] text-[#7D8498] mt-0.5">
-              {{ currentPickerGroup && currentPickerGroup.groupType === 3 ? '点「加入」选入单选组，回退后可单独设置各商品出品数量与任选种数' : currentPickerGroup && currentPickerGroup.groupType === 2 ? '点「加入」选换品，首个默认 1 份其余为 0，选好点完成' : '使用 − 数量 + 勾选固定商品，选好点右上角完成' }}
+              {{ currentPickerGroup && currentPickerGroup.groupType === 3 ? '点「加入」或按分类一键全选，选好点下方完成' : currentPickerGroup && currentPickerGroup.groupType === 2 ? '点「加入」或按分类一键全选换品，选好点下方完成' : '使用 − 数量 + 或按分类一键全选固定商品，选好点下方完成' }}
             </view>
           </view>
-          <view class="as-btn sds-mini-tag sds-mini-tag-on shrink-0" @click="closeComboPicker()">完成</view>
+          <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center shrink-0" @click="closeComboPicker()">✕</view>
         </view>
-        <view class="px-[18px] pt-2 pb-2 shrink-0">
+        <view class="px-[18px] pt-2 pb-2 shrink-0 space-y-2">
           <input
             type="text"
             :value="pickerSearch"
@@ -1767,6 +1869,16 @@ async function save() {
             class="sds-inp-sm w-full"
             @input="pickerSearch = val($event)"
           />
+          <!-- 1.1.3 #6：按分类一键全选条（固定/换品/单选组三类通用） -->
+          <view class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white/[0.03] border border-white/[0.07]">
+            <text class="text-[11px] text-[#9DA4B8] truncate">{{ pickerCatLabel }}（{{ filteredSingles.length }} 款）</text>
+            <view
+              class="as-btn px-3 py-1 rounded-full text-[11px] font-medium shrink-0"
+              :class="pickerAllCatSelected ? 'btn-silver font-semibold' : 'btn-dark text-[#E5E8F0]'"
+              data-qa="shop-combo-picker-all-cat"
+              @click="togglePickAllInPickerCat()"
+            >{{ pickerAllCatSelected ? '取消本类全选' : '本分类一键全选' }}</view>
+          </view>
         </view>
         <view class="flex-1 flex overflow-hidden" style="height:0;min-height:0;">
           <!-- 左列竖排分类 -->
@@ -1838,6 +1950,14 @@ async function save() {
               </view>
             </view>
           </scroll-view>
+        </view>
+        <!-- 1.1.3 #6：更大更醒目的底部「完成选品」主按钮 -->
+        <view class="sds-foot k64-safe-b">
+          <view
+            class="as-btn w-full py-3.5 rounded-full btn-vapor text-sm font-semibold text-center"
+            data-qa="shop-combo-picker-done"
+            @click="closeComboPicker()"
+          >完成选品{{ currentPickerGroup ? '（已选 ' + currentPickerGroup.items.length + ' 项）' : '' }}</view>
         </view>
       </view>
     </view>

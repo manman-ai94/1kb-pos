@@ -64,6 +64,16 @@ public class BarGrouponScanService {
                                  List<String> extraCodes,
                                  List<BarMemberCouponService.ItemComboPickReq> itemPicks,
                                  List<BarOrderService.Pick> clientPicks) {
+        return scanVerify(orderId, rawCode, grouponId, targetItemId, requestId, extraCodes, itemPicks, clientPicks, null);
+    }
+
+    /** 1.1.3 #12：支持透传商品券单品自选组选择（groupPicks） */
+    @Transactional(rollbackFor = Exception.class)
+    public ScanResult scanVerify(Long orderId, String rawCode, Long grouponId, Long targetItemId, String requestId,
+                                 List<String> extraCodes,
+                                 List<BarMemberCouponService.ItemComboPickReq> itemPicks,
+                                 List<BarOrderService.Pick> clientPicks,
+                                 List<BarMemberCouponService.GroupPickReq> groupPicks) {
         String code = rawCode == null ? "" : rawCode.trim();
         List<String> batchCodes = new ArrayList<>();
         if (extraCodes != null) {
@@ -104,7 +114,7 @@ public class BarGrouponScanService {
         }
         // 0.9.2 #4 & 1.0.13 #6/#10 统一验券入口：1K 开头系统商品券码或命中本店系统商品券时严格走系统赠券通道（支持批量 + 可选套餐换品）
         if (code.toUpperCase().startsWith("1K") || memberCouponService.existsByCode(code)) {
-            BarMemberCouponService.BatchRedeemResult br = memberCouponService.redeemBatchToOrder(orderId, batchCodes, requestId, itemPicks);
+            BarMemberCouponService.BatchRedeemResult br = memberCouponService.redeemBatchToOrder(orderId, batchCodes, requestId, itemPicks, groupPicks);
             BarMemberCouponService.RedeemResult first = br.items().get(0);
             String label = br.count() > 1 ? (first.productName() + " ×" + br.count() + "张") : first.productName();
             return new ScanResult(first.itemId(), first.couponId(), label, 0, 3, "member_coupon");

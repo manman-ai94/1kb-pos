@@ -82,26 +82,22 @@ test('#5 全退并手动全额退款后，撤台清台畅通不卡死', async ()
   ok(await post(A, '/bar/order/cancel', { id: orderId }), '全退全退钱后顺利撤台')
 })
 
-test('#4 充值余额足够可撤销，已消费余额不足拦截撤销', async () => {
+test('#4 v1.1.3（2A）会员储值流水全面禁止撤回，扣卡消费正常扣除余额', async () => {
   const t = nextTable()
   const phone = '13900139001'
   const txn1 = ok(await post(cashier, '/bar/member/topup', {
     phone, name: '测试会员', principal: 50000, gift: 5000, payMethod: 3, tableNo: t.no, requestId: rid(),
   }), '充值500送50')
-  ok(await post(cashier, '/bar/member/topup-undo', { txnId: txn1, reason: '充错了', requestId: rid() }), '未消费允许撤销')
-  const afterUndo = ok(await get(cashier, '/bar/member/find', { phone }), '查卡')
-  assert.equal(afterUndo.balance, 0)
+  assert.notEqual((await post(cashier, '/bar/member/topup-undo', { txnId: txn1, reason: '充错了', requestId: rid() })).code, 0, '2A：未消费也禁止撤回充值')
+  const card = ok(await get(cashier, '/bar/member/find', { phone }), '查卡')
+  assert.equal(card.balance, 55000)
 
-  // 再充 200 并消费 100，余额只剩 100 < 200，必须拦截撤销
-  const txn2 = ok(await post(cashier, '/bar/member/topup', {
-    phone, principal: 20000, gift: 0, payMethod: 1, tableNo: t.no, requestId: rid(),
-  }), '再充200')
   const orderId = ok(await post(cashier, '/bar/order/open', { tableId: t.id, guests: 2 }), '开台')
   ok(await post(cashier, '/bar/order/place', { orderId, items: [{ productId: p1, quantity: 1 }], requestId: rid() }), '消费100')
   const sms = ok(await post(cashier, '/bar/member/sms-send', { scene: 'member_pay', phone }), '发码')
-  ok(await post(cashier, '/bar/member/pay', { orderId, cardId: afterUndo.id, amount: 10000, smsCode: sms.mockCode, clearTable: true, requestId: rid() }), '扣卡100')
-  const failUndo = await post(cashier, '/bar/member/topup-undo', { txnId: txn2, reason: '想撤', requestId: rid() })
-  assert.notEqual(failUndo.code, 0, '余额不足时禁止撤销充值')
+  ok(await post(cashier, '/bar/member/pay', { orderId, cardId: card.id, amount: 10000, smsCode: sms.mockCode, clearTable: true, requestId: rid() }), '扣卡100')
+  const failUndo = await post(cashier, '/bar/member/topup-undo', { txnId: txn1, reason: '想撤', requestId: rid() })
+  assert.notEqual(failUndo.code, 0, '2A：历史充值流水禁止撤销')
 })
 
 test('#11 批量存酒：从酒水单多选商品单事务入柜（默认整支）', async () => {

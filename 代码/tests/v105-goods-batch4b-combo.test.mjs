@@ -300,7 +300,7 @@ test('3) 3A 动态会员价 + 4A 会员卡结账 + 5A 提成不重算 + 低消 +
   const wOpt = wineItems.products.find((p) => p.productId === pWhiskey)
   ok(await post(A, '/bar/wine/store', {
     orderId: o3, productId: pWhiskey, specText: wOpt.specText || undefined,
-    customerName: '张总', customerPhone: phone, remain: 80, count: 1, locker: 'A01', requestId: rid(),
+    customerName: '张总', customerPhone: phone, remain: 100, count: 1, locker: 'A01', requestId: rid(),
   }), '存套餐内麦卡伦子杯')
 
   const detO3 = ok(await get(A, '/bar/order/get', { id: o3 }), '查C3明细')

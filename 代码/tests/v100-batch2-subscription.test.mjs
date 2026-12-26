@@ -273,18 +273,9 @@ test('5A & 4C 闭环：独立 H5 自助续期（平台主商户 config_key=platf
   const chTxnNo = String(sql(`SELECT channel_txn_no FROM bar_member_txn WHERE id = ${topupRow.id}`)).trim()
   assert.equal(chTxnNo, memCo.payNo, '扫码储值必须记录 channel_txn_no')
 
-  // 撤销这笔扫码储值 → 必须在事务外原路退回通道资金（kind=2, biz_scene=2, status=12），持久化 undo_rid 且幂等重放安全
-  const undoRid = rid()
-  const undoId1 = ok(await post(A, '/bar/member/topup-undo', { txnId: topupRow.id, reason: '客人充错原路退回', requestId: undoRid }), '撤销扫码储值')
-  const undoId2 = ok(await post(A, '/bar/member/topup-undo', { txnId: topupRow.id, reason: '客人充错原路退回', requestId: undoRid }), '同rid幂等重放撤销')
-  assert.equal(undoId2, undoId1, '同 rid 幂等重放必须返回同一撤销流水号')
-  const refCnt = Number(sql(`SELECT COUNT(*) FROM bar_pay_channel_txn WHERE pay_txn_no = '${memCo.payNo}' AND kind = 2 AND biz_scene = 2 AND status = 12 AND amount = 30000`))
-  assert.equal(refCnt, 1, '撤销扫码储值必须记一笔 biz_scene=2 原路退款流水自动冲减达标净流水')
-  const savedUndoRid = String(sql(`SELECT undo_rid FROM bar_member_txn WHERE id = ${topupRow.id}`)).trim()
-  assert.equal(savedUndoRid, undoRid, '撤回流水必须持久化首笔锁定幂等号 undo_rid')
-  const txnsAfterUndo = ok(await get(A, '/bar/member/txns', { cardId: card.id }), '撤后查流水')
-  assert.equal(txnsAfterUndo.find((x) => x.id === topupRow.id)?.undoStatus, 2, 'TxnVO 必须透出 undoStatus=2')
-  assert.equal(ok(await get(A, '/bar/member/find', { phone: '13900139999' }), '撤后余额').balance, 0)
+  // v1.1.3 #11（2A）：扫码储值成功后同样严禁撤回历史充值流水
+  assert.notEqual((await post(A, '/bar/member/topup-undo', { txnId: topupRow.id, reason: '客人充错原路退回', requestId: rid() })).code, 0, '2A：历史充值流水禁止撤回')
+  assert.equal(ok(await get(A, '/bar/member/find', { phone: '13900139999' }), '余额不变').balance, 33000)
 
   // 3. 平台人工补录年费买断方案（ANNUAL_BUYOUT）与最低年费 ¥2,000 校验
   const badBaseRenew = await post(platform, '/bar/sub/platform/manual-renew', {

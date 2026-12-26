@@ -126,6 +126,22 @@ public class BarStockController {
                 req.getRequestId(), req.getApproveImmediately(), parsedDocTime, items)));
     }
 
+    @PostMapping("/stock/doc/update")
+    @Operation(summary = "1.1.3 #9 编辑待审核的采购入库/商品出库单据（修改明细商品与数量，可选直接审核）")
+    public CommonResult<BarStockService.DocActionResult> updateDoc(@Valid @RequestBody DocUpdateVO req) {
+        Long targetId = req.getId() != null ? req.getId() : req.getDocId();
+        if (targetId == null) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("请指定要编辑的单据 ID");
+        }
+        List<BarStockService.DocItemCmd> items = req.getItems().stream()
+                .map(i -> new BarStockService.DocItemCmd(i.getProductId(), i.getSkuId(), i.getQty(), i.getUnitPriceFen(), i.getTotalPriceFen()))
+                .toList();
+        java.time.LocalDateTime parsedDocTime = parseDocTime(req.getDocTime());
+        return success(stockService.updateDoc(new BarStockService.UpdateDocCmd(
+                targetId, req.getDocType(), req.getSupplierId(), req.getClearSupplier(), req.getRemark(),
+                req.getApproveImmediately(), parsedDocTime, items)));
+    }
+
     private static java.time.LocalDateTime parseDocTime(String raw) {
         if (raw == null || raw.isBlank()) return null;
         String s = raw.trim().replace('T', ' ');
@@ -278,6 +294,21 @@ public class BarStockController {
         private String docTime;
         @Valid
         @NotEmpty(message = "请至少添加 1 款商品")
+        private List<DocItemVO> items;
+    }
+
+    @Data
+    public static class DocUpdateVO {
+        private Long id;
+        private Long docId;
+        private String docType;
+        private Long supplierId;
+        private Boolean clearSupplier;
+        private String remark;
+        private Boolean approveImmediately;
+        private String docTime;
+        @Valid
+        @NotEmpty(message = "请至少保留 1 款商品")
         private List<DocItemVO> items;
     }
 

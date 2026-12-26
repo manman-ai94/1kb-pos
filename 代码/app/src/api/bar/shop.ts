@@ -382,6 +382,7 @@ export interface ShopTableBatchBody {
   minSpend?: number
 }
 export const createShopArea = (body: { name: string; sort?: number }) => request<number>('POST', '/bar/area/create', body)
+export const deleteShopArea = (id: number) => request<boolean>('DELETE', '/bar/area/delete', { id })
 export const createShopTable = (body: ShopTableBody) => request<number>('POST', '/bar/table/create', body)
 export const batchCreateShopTables = (body: ShopTableBatchBody) => request<number[]>('POST', '/bar/table/batch-create', body)
 /** 取一款酒、一张桌现在的样子（整条回写之前先取最新的，免得把别人刚点的沽清、停用盖回去） */
@@ -469,6 +470,8 @@ export interface MemberCouponItem {
   faceValue?: number
   validFrom?: string | number | null
   allowCashier?: boolean
+  items?: { productId: number; productName?: string; quantity: number }[]
+  groups?: { name: string; pickQty: number; items: { productId: number; productName?: string; quantity: number }[] }[]
 }
 /** 充值面板上的快捷档位。能经手现金的人可读；店里没存过时后端回默认四档 */
 export const getMemberPresets = () => request<MemberPreset[]>('GET', '/bar/member/presets')
@@ -476,7 +479,7 @@ export const getMemberPresets = () => request<MemberPreset[]>('GET', '/bar/membe
 export const saveMemberPresets = (presets: MemberPreset[]) => request<boolean>('POST', '/bar/member/presets-save', { presets })
 /** 0.9.2 #4 / 1.0.10-rc2 按手机号、cardId 或 topupTxnId 查询会员名下可用系统商品券/代金券 */
 export const getMemberCoupons = (
-  phoneOrOpts: string | { phone?: string; cardId?: number; topupTxnId?: number; all?: boolean },
+  phoneOrOpts: string | { phone?: string; cardId?: number; topupTxnId?: number; code?: string; all?: boolean },
   all = false,
 ) => {
   if (typeof phoneOrOpts === 'object' && phoneOrOpts !== null) {
@@ -484,6 +487,7 @@ export const getMemberCoupons = (
     if (phoneOrOpts.phone) q.phone = phoneOrOpts.phone
     if (phoneOrOpts.cardId) q.cardId = phoneOrOpts.cardId
     if (phoneOrOpts.topupTxnId) q.topupTxnId = phoneOrOpts.topupTxnId
+    if (phoneOrOpts.code) q.code = phoneOrOpts.code
     if (phoneOrOpts.all) q.all = true
     return request<MemberCouponItem[]>('GET', '/bar/member/coupons', q)
   }

@@ -148,7 +148,7 @@ public class BarMemberController {
         permService.requireCash("会员充值");
         return success(cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
                 () -> memberService.topupByCardOrPhone(reqVO.getCardId(), reqVO.getPhone(), reqVO.getName(), reqVO.getPrincipal(), reqVO.getGift(), reqVO.getPayMethod(),
-                        reqVO.getStaffId(), reqVO.getTableNo(), BarOrderController.requestId(reqVO.getRequestId()))));
+                        reqVO.getStaffId(), reqVO.getTableNo(), BarOrderController.requestId(reqVO.getRequestId()), reqVO.getPresetId())));
     }
 
     @PostMapping("/topup-channel-create")
@@ -157,17 +157,13 @@ public class BarMemberController {
         moduleService.require(BarModules.MEMBER);
         permService.requireCash("会员充值");
         return success(memberService.topupChannelCreate(reqVO.getCardId(), reqVO.getPhone(), reqVO.getName(), reqVO.getPrincipal(), reqVO.getGift(),
-                reqVO.getPayMethod(), reqVO.getStaffId(), reqVO.getTableNo(), BarOrderController.requestId(reqVO.getRequestId())));
+                reqVO.getPayMethod(), reqVO.getStaffId(), reqVO.getTableNo(), BarOrderController.requestId(reqVO.getRequestId()), reqVO.getPresetId()));
     }
 
     @PostMapping("/topup-undo")
-    @Operation(summary = "撤回一笔充值：卡里的本金、赠送都还够这一笔的数才撤得了。要有退款权限；记进风控日志（3A：老会员余额保护期允许退卡）")
+    @Operation(summary = "1.1.3 #11（2A）：会员储值历史流水全面禁止撤回，防收款后私自撤单跑单")
     public CommonResult<Long> topupUndo(@Valid @RequestBody UndoVO reqVO) {
-        moduleService.requireMemberReadOrSpend();
-        permService.requireCash("撤回充值");
-        // 撤回充值是把收进来的钱退出去：跟退款一个权限（岗位上没开"退款"的收银员撤不了），撤了的记进风控日志
-        permService.requireRefund();
-        return success(memberService.undoTopup(reqVO.getTxnId(), reqVO.getReason(), BarOrderController.requestId(reqVO.getRequestId())));
+        throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("会员储值历史流水不支持撤回");
     }
 
     @GetMapping("/today-topups")
@@ -333,16 +329,19 @@ public class BarMemberController {
     }
 
     @GetMapping("/coupons")
-    @Operation(summary = "0.9.2 #4 查询会员名下可用系统商品券/代金券（支持按 phone / cardId / topupTxnId 查询，含 allowCashier 字段）")
+    @Operation(summary = "0.9.2 #4 查询会员名下可用系统商品券/代金券（支持按 phone / cardId / topupTxnId / code 查询，含 allowCashier 字段）")
     public CommonResult<List<MemberCouponVO>> coupons(
             @RequestParam(value = "phone", required = false) String phone,
             @RequestParam(value = "cardId", required = false) Long cardId,
             @RequestParam(value = "topupTxnId", required = false) Long topupTxnId,
+            @RequestParam(value = "code", required = false) String code,
             @RequestParam(value = "all", required = false) Boolean all) {
         moduleService.requireMemberReadOrSpend();
         permService.requireCash("查会员商品券");
         List<cn.iocoder.yudao.module.bar.dal.dataobject.BarMemberCouponDO> rawList;
-        if (topupTxnId != null) {
+        if (code != null && !code.isBlank()) {
+            rawList = couponService.listByCode(code);
+        } else if (topupTxnId != null) {
             rawList = couponService.listByTopupTxnId(topupTxnId);
         } else {
             String ph = phone == null ? "" : phone.trim();
@@ -379,8 +378,9 @@ public class BarMemberController {
             vo.setProductId(c.getProductId());
             vo.setProductName(c.getProductName());
             vo.setQuantity(c.getQuantity());
+            List<BarCouponTemplateService.TemplateGroup> parsedGroups = BarCouponTemplateService.parseGroups(c.getGroupsJson());
             List<BarCouponTemplateService.TemplateItem> parsedItems = BarCouponTemplateService.parseItems(
-                    c.getItemsJson(), c.getProductId(), c.getProductName(), c.getQuantity());
+                    c.getItemsJson(), parsedGroups.isEmpty() ? c.getProductId() : null, c.getProductName(), c.getQuantity());
             vo.setItems(parsedItems.stream().map(bi -> {
                 TemplateItemVO tiv = new TemplateItemVO();
                 tiv.setProductId(bi.productId());
@@ -388,6 +388,7 @@ public class BarMemberController {
                 tiv.setQuantity(bi.quantity());
                 return tiv;
             }).toList());
+            vo.setGroups(toTemplateGroupVOs(parsedGroups));
             vo.setStatus(c.getStatus());
             vo.setExpireDate(c.getExpireDate());
             return vo;
@@ -492,8 +493,19 @@ public class BarMemberController {
                 .filter(x -> x != null && x.getProductId() != null)
                 .map(x -> new BarCouponTemplateService.TemplateItem(x.getProductId(), x.getProductName(), x.getQuantity() == null ? 1 : x.getQuantity()))
                 .toList();
+        List<BarCouponTemplateService.TemplateGroup> groupList = r.getGroups() == null ? null
+                : r.getGroups().stream()
+                .filter(g -> g != null && g.getItems() != null && !g.getItems().isEmpty())
+                .map(g -> new BarCouponTemplateService.TemplateGroup(
+                        g.getName(),
+                        g.getPickQty() == null ? 1 : g.getPickQty(),
+                        g.getItems().stream()
+                                .filter(x -> x != null && x.getProductId() != null)
+                                .map(x -> new BarCouponTemplateService.TemplateItem(x.getProductId(), x.getProductName(), x.getQuantity() == null ? 1 : x.getQuantity()))
+                                .toList()))
+                .toList();
         return success(couponTemplateService.save(new BarCouponTemplateService.SaveCmd(
-                r.getId(), r.getName(), r.getCouponType(), r.getTotalStock(), r.getFaceValue(), r.getProductId(), itemList,
+                r.getId(), r.getName(), r.getCouponType(), r.getTotalStock(), r.getFaceValue(), r.getProductId(), itemList, groupList,
                 r.getItemLimitMode(), r.getItemLimitJson(), r.getValidMode(), r.getValidStart(), r.getValidEnd(),
                 r.getDelayValue(), r.getDelayUnit(), r.getValidDays(), r.getThresholdMode(), r.getThresholdAmount(),
                 r.getMaxPerTable(), r.getAreaMode(), r.getAreaIds(), r.getAllowScan(), r.getAllowWaiter(), r.getAllowCashier(),
@@ -718,7 +730,8 @@ public class BarMemberController {
         vo.setFaceValue(t.getFaceValue() == null ? 0 : t.getFaceValue());
         vo.setProductId(t.getProductId());
         vo.setProductName(t.getProductName());
-        vo.setItems(BarCouponTemplateService.parseItems(t.getItemsJson(), t.getProductId(), t.getProductName(), 1)
+        List<BarCouponTemplateService.TemplateGroup> parsedGroups = BarCouponTemplateService.parseGroups(t.getGroupsJson());
+        vo.setItems(BarCouponTemplateService.parseItems(t.getItemsJson(), parsedGroups.isEmpty() ? t.getProductId() : null, t.getProductName(), 1)
                 .stream().map(x -> {
                     TemplateItemVO iv = new TemplateItemVO();
                     iv.setProductId(x.productId());
@@ -726,6 +739,7 @@ public class BarMemberController {
                     iv.setQuantity(x.quantity());
                     return iv;
                 }).toList());
+        vo.setGroups(toTemplateGroupVOs(parsedGroups));
         vo.setItemLimitMode(t.getItemLimitMode() == null ? 0 : t.getItemLimitMode());
         vo.setItemLimitJson(t.getItemLimitJson());
         vo.setValidMode(t.getValidMode() == null ? 2 : t.getValidMode());
@@ -733,7 +747,7 @@ public class BarMemberController {
         vo.setValidEnd(t.getValidEnd());
         vo.setDelayValue(t.getDelayValue() == null ? 0 : t.getDelayValue());
         vo.setDelayUnit(t.getDelayUnit() == null ? 1 : t.getDelayUnit());
-        vo.setValidDays(t.getValidDays() == null ? 30 : t.getValidDays());
+        vo.setValidDays(t.getValidDays() == null ? 90 : t.getValidDays());
         vo.setThresholdMode(t.getThresholdMode() == null ? 0 : t.getThresholdMode());
         vo.setThresholdAmount(t.getThresholdAmount() == null ? 0 : t.getThresholdAmount());
         vo.setMaxPerTable(t.getMaxPerTable() == null ? 99 : t.getMaxPerTable());
@@ -807,6 +821,8 @@ public class BarMemberController {
         private Long staffId;
         /** 0.6.4 在哪一桌充的（桌台内充卡带桌号）。不传就是无桌散充 */
         private String tableNo;
+        /** 1.1.3 #7 可选：指定所选充值方案 ID，用于同金额多方案精确匹配赠送权益 */
+        private Long presetId;
         private String requestId;
     }
 
@@ -860,6 +876,8 @@ public class BarMemberController {
         private Integer quantity;
         /** 1.0.13 #5/#6：多品商品券完整商品列表（供前端展示套餐明细与可选套餐换品选择） */
         private List<TemplateItemVO> items;
+        /** 1.1.3 #12：商品券单品自选组快照 */
+        private List<TemplateGroupVO> groups;
         private Integer status;
         @com.fasterxml.jackson.annotation.JsonFormat(pattern = "yyyy-MM-dd")
         private java.time.LocalDate expireDate;
@@ -999,6 +1017,30 @@ public class BarMemberController {
     }
 
     @Data
+    public static class TemplateGroupVO {
+        private String name;
+        private Integer pickQty;
+        private List<TemplateItemVO> items;
+    }
+
+    private static List<TemplateGroupVO> toTemplateGroupVOs(List<BarCouponTemplateService.TemplateGroup> groups) {
+        if (groups == null || groups.isEmpty()) return List.of();
+        return groups.stream().map(g -> {
+            TemplateGroupVO gv = new TemplateGroupVO();
+            gv.setName(g.name());
+            gv.setPickQty(g.pickQty());
+            gv.setItems(g.items().stream().map(x -> {
+                TemplateItemVO iv = new TemplateItemVO();
+                iv.setProductId(x.productId());
+                iv.setProductName(x.productName());
+                iv.setQuantity(x.quantity());
+                return iv;
+            }).toList());
+            return gv;
+        }).toList();
+    }
+
+    @Data
     public static class CouponIssueVO {
         private Long cardId;
         private List<Long> cardIds;
@@ -1025,6 +1067,7 @@ public class BarMemberController {
         private Long productId;
         private String productName;
         private List<TemplateItemVO> items;
+        private List<TemplateGroupVO> groups;
         private Integer itemLimitMode;
         private String itemLimitJson;
         private Integer validMode;
@@ -1057,6 +1100,7 @@ public class BarMemberController {
         private Integer faceValue;
         private Long productId;
         private List<TemplateItemVO> items;
+        private List<TemplateGroupVO> groups;
         private Integer itemLimitMode;
         private String itemLimitJson;
         private Integer validMode;

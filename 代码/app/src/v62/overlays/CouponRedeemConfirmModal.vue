@@ -7,11 +7,15 @@ import { yuan } from '../live/shared'
 import {
   type MergedCouponGroup,
   type CouponComboEntry,
+  type CouponSingleGroup,
+  type CouponSingleGroupOption,
   type GrouponOptionalLine,
   describeCouponCombo,
   describeGrouponSet,
   initSwapPickState,
+  initGroupPickState,
   validateAndBuildItemPicks,
+  validateAndBuildGroupPicks,
   voucherOverflowAmount,
 } from '../logic/couponCombo'
 
@@ -30,6 +34,7 @@ const emit = defineEmits<{
     codes: string[]
     confirmOverflow: boolean
     itemPicks?: any[]
+    groupPicks?: { groupIndex: number; productIds: number[] }[]
     grouponPicks?: { line: number; productId: number; quantity: number }[]
   }): void
 }>()
@@ -38,6 +43,7 @@ const state = coreState as any
 
 const qty = ref<number>(1)
 const swapPicked = ref<Record<string, Record<number, number>>>({})
+const groupPicked = ref<Record<number, number[]>>({})
 const grouponLinePicked = ref<Record<number, number>>({})
 
 const isVoucher = computed<boolean>(() => !!(props.group && props.group.couponType === 2))
@@ -49,8 +55,8 @@ const maxQty = computed<number>(() => {
   return Math.max(1, cap)
 })
 
-const couponComboInfo = computed<{ summary: string; hasOptionalCombo: boolean; comboEntries: CouponComboEntry[] }>(() => {
-  if (!props.group || isVoucher.value) return { summary: '', hasOptionalCombo: false, comboEntries: [] }
+const couponComboInfo = computed<{ summary: string; hasOptionalCombo: boolean; comboEntries: CouponComboEntry[]; couponGroups: CouponSingleGroup[] }>(() => {
+  if (!props.group || isVoucher.value) return { summary: '', hasOptionalCombo: false, comboEntries: [], couponGroups: [] }
   return describeCouponCombo(props.group.first, state.menu || [])
 })
 
@@ -74,8 +80,10 @@ watch(
     if (props.group && !isVoucher.value) {
       const info = describeCouponCombo(props.group.first, state.menu || [])
       swapPicked.value = initSwapPickState(info.comboEntries)
+      groupPicked.value = initGroupPickState(info.couponGroups)
     } else {
       swapPicked.value = {}
+      groupPicked.value = {}
     }
     if (props.grouponSet) {
       const gi = describeGrouponSet(props.grouponSet, state.menu || [])
@@ -95,13 +103,56 @@ watch(
 function stepQty(d: number) {
   const nv = Math.max(1, Math.min(maxQty.value, qty.value + d))
   if (nv > qty.value && !isVoucher.value && couponComboInfo.value.hasOptionalCombo) {
-    const chk = validateAndBuildItemPicks(couponComboInfo.value.comboEntries, swapPicked.value, nv)
-    if (chk.error) {
-      showToast(chk.error, true)
-      return
+    if (couponComboInfo.value.comboEntries.length) {
+      const chk = validateAndBuildItemPicks(couponComboInfo.value.comboEntries, swapPicked.value, nv)
+      if (chk.error) {
+        showToast(chk.error, true)
+        return
+      }
+    }
+    if (couponComboInfo.value.couponGroups.length) {
+      const gChk = validateAndBuildGroupPicks(couponComboInfo.value.couponGroups, groupPicked.value, nv)
+      if (gChk.error) {
+        showToast(gChk.error, true)
+        return
+      }
     }
   }
   qty.value = nv
+}
+
+function isGroupItemPicked(gIdx: number, pid: number): boolean {
+  const arr = groupPicked.value[gIdx]
+  return Array.isArray(arr) && arr.includes(pid)
+}
+
+function groupPickedCount(gIdx: number): number {
+  const arr = groupPicked.value[gIdx]
+  return Array.isArray(arr) ? arr.length : 0
+}
+
+function toggleGroupItem(g: CouponSingleGroup, it: CouponSingleGroupOption) {
+  if (it.soldOut) return
+  const cur = Array.isArray(groupPicked.value[g.groupIndex]) ? groupPicked.value[g.groupIndex].slice() : []
+  const idx = cur.indexOf(it.productId)
+  if (idx < 0 && it.remainQty != null && it.quantity * Math.max(1, qty.value) > it.remainQty) {
+    showToast(`「${it.productName}」余量不足（余 ${it.remainQty} 份）`, true)
+    return
+  }
+  if (g.pickQty === 1) {
+    groupPicked.value = { ...groupPicked.value, [g.groupIndex]: [it.productId] }
+    return
+  }
+  if (idx >= 0) {
+    cur.splice(idx, 1)
+  } else {
+    if (cur.length >= g.pickQty) {
+      showToast(`「${g.name}」最多选 ${g.pickQty} 种`, true)
+      return
+    }
+    cur.push(it.productId)
+  }
+  groupPicked.value = { ...groupPicked.value, [g.groupIndex]: cur }
 }
 
 function swapKey(entryIdx: number, gid: number): string {
@@ -219,19 +270,31 @@ function onConfirm() {
   const codes = props.group.codes.slice(0, n)
   if (!codes.length) return
   let itemPicks: any[] | undefined = undefined
+  let groupPicks: { groupIndex: number; productIds: number[] }[] | undefined = undefined
   if (!isVoucher.value && couponComboInfo.value.hasOptionalCombo) {
-    const chk = validateAndBuildItemPicks(couponComboInfo.value.comboEntries, swapPicked.value, n)
-    if (chk.error) {
-      showToast(chk.error, true)
-      return
+    if (couponComboInfo.value.comboEntries.length) {
+      const chk = validateAndBuildItemPicks(couponComboInfo.value.comboEntries, swapPicked.value, n)
+      if (chk.error) {
+        showToast(chk.error, true)
+        return
+      }
+      itemPicks = chk.itemPicks
     }
-    itemPicks = chk.itemPicks
+    if (couponComboInfo.value.couponGroups.length) {
+      const gChk = validateAndBuildGroupPicks(couponComboInfo.value.couponGroups, groupPicked.value, n)
+      if (gChk.error) {
+        showToast(gChk.error, true)
+        return
+      }
+      groupPicks = gChk.groupPicks
+    }
   }
   emit('confirm', {
     qty: n,
     codes,
     confirmOverflow: overflowYuan.value > 0,
     itemPicks,
+    groupPicks,
   })
 }
 </script>
@@ -293,8 +356,48 @@ function onConfirm() {
               </view>
             </view>
 
+            <!-- #12（3A）商品券单品自选组 -->
+            <view v-if="!isVoucher && couponComboInfo.couponGroups.length" class="space-y-2.5" data-qa="coupon-group-picker">
+              <view class="text-[11px] text-[#CFD6E6] font-medium">
+                请选择单品组内商品{{ qty > 1 ? ('（将统一应用于本次 ' + qty + ' 张券）') : '' }}
+              </view>
+              <view
+                v-for="cg in couponComboInfo.couponGroups"
+                :key="'cg-' + cg.groupIndex"
+                class="p-3 rounded-2xl bg-[#08080C] border border-white/[0.08] space-y-2"
+              >
+                <view class="flex items-center justify-between text-[11px]">
+                  <text class="text-[#F4F6FA] font-medium">{{ cg.name }}（任选 {{ cg.pickQty }} 种）</text>
+                  <text
+                    class="font-mono-num"
+                    :class="groupPickedCount(cg.groupIndex) === cg.pickQty ? 'text-[#CFD6E6]' : 'text-[#E5687D]'"
+                  >
+                    已选 {{ groupPickedCount(cg.groupIndex) }} / {{ cg.pickQty }} 种
+                  </text>
+                </view>
+                <view class="space-y-1.5">
+                  <view
+                    v-for="it in cg.items"
+                    :key="'cgi-' + cg.groupIndex + '-' + it.productId"
+                    class="px-3 py-2 rounded-xl bg-[#101016] border flex items-center justify-between gap-2"
+                    :class="it.soldOut ? 'border-white/[0.05] opacity-50' : isGroupItemPicked(cg.groupIndex, it.productId) ? 'border-white/30' : 'border-white/[0.08]'"
+                    @click="toggleGroupItem(cg, it)"
+                  >
+                    <view class="min-w-0">
+                      <view class="text-xs text-[#F4F6FA] truncate">{{ it.productName }} ×{{ it.quantity }}</view>
+                      <view v-if="it.soldOut" class="text-[10px] text-[#E5687D]">已估清</view>
+                      <view v-else-if="it.remainQty != null" class="text-[10px] text-[#8E95A8] font-mono-num">余 {{ it.remainQty }} 份</view>
+                    </view>
+                    <view class="text-xs shrink-0" :class="isGroupItemPicked(cg.groupIndex, it.productId) ? 'text-[#F4F6FA] font-semibold' : 'text-[#6A6E80]'">
+                      {{ isGroupItemPicked(cg.groupIndex, it.productId) ? '已选 ✓' : '选择' }}
+                    </view>
+                  </view>
+                </view>
+              </view>
+            </view>
+
             <!-- #6 可选套餐换品组选择 -->
-            <view v-if="!isVoucher && couponComboInfo.hasOptionalCombo" class="space-y-2.5" data-qa="coupon-combo-picker">
+            <view v-if="!isVoucher && couponComboInfo.comboEntries.length" class="space-y-2.5" data-qa="coupon-combo-picker">
               <view class="text-[11px] text-[#CFD6E6] font-medium">
                 请选择套餐内可选商品{{ qty > 1 ? ('（将统一应用于本次 ' + qty + ' 张券）') : '' }}
               </view>

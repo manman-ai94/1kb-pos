@@ -129,23 +129,18 @@ test('充值本金算归属员工的业绩（指定的、默认经手人两种�
   assert.deepEqual(mine.map((l) => [l.kind, l.name, l.amount, l.commission]), [['topup', '会员充卡（陈总 8842）', 120000, 6000]])
 })
 
-test('撤回充值：业绩、笔数、提成都冲回原归属员工头上，明细里不留', async () => {
+test('v1.1.3 #11（2A）：桌台内充值计入原归属员工，且历史充值流水禁止撤回', async () => {
   const before = of(await rank(), '林夕')
   const tx = ok(await topup(jie, { phone: '13688993301', name: '陆先生', principal: 30000, gift: 3000, staffId: xi.userId, tableNo: 'V9' }), '充 300 算林夕的')
   let x = of(await rank(), '林夕')
   assert.deepEqual([x.amount, x.orderCount, x.topupAmount], [before.amount + 30000, before.orderCount + 1, before.topupAmount + 30000])
   assert.equal(x.bills.find((b) => b.tableNo === 'V9').kind, 'topup', '桌台内充卡、这一桌没有他的消费单：自己一条，带桌号')
   assert.equal((await board('林夕')).commission, 6000 + 1500)
-  ok(await post(jie, '/bar/member/topup-undo', { txnId: tx, reason: '充错了', requestId: rid() }), '撤回')
+  const undoRes = await post(jie, '/bar/member/topup-undo', { txnId: tx, reason: '充错了', requestId: rid() })
+  assert.notEqual(undoRes.code, 0, 'v1.1.3 2A：充值流水严禁撤回')
   const r = await sameEverywhere()
-  x = of(r, '林夕')
-  assert.deepEqual([x.amount, x.salesAmount, x.orderCount, x.topupAmount], [before.amount, before.salesAmount, before.orderCount, before.topupAmount], '冲回去了')
-  assert.equal(x.bills.find((b) => b.tableNo === 'V9'), undefined, '充了又撤的不列')
-  assert.equal((await board('林夕')).commission, 6000, '提成也冲回去了')
-  assert.equal(of(r, '阿杰').amount, 80000, '冲的是原归属员工，不是动手撤的人')
-  const c = await card('13688993301')
-  const undo = ok(await get(jie, '/bar/member/txns', { cardId: c.id }), '流水').find((t) => t.type === 4)
-  assert.deepEqual([undo.staffId, undo.tableNo], [xi.userId, 'V9'], '撤回那一条带着原来的归属员工和桌号')
+  assert.equal(of(r, '林夕').topupAmount, before.topupAmount + 30000, '业绩保持不变')
+  assert.equal((await board('林夕')).commission, 6000 + 1500, '提成保持不变')
 })
 
 test('扣卡消费不算业绩、不算提成、不算笔数：明细里单出一条 member_spend', async () => {
@@ -338,7 +333,7 @@ test('P0 两个人点的混付单：先按杯把卡退回去、再按比例退�
   }
 })
 
-test('P1-3 跨天撤回的充值：自己单出一条负数，不并进今天同一桌的消费单', async () => {
+test('P1-3 跨天充值算昨天，且 v1.1.3 2A 跨天也禁止撤回充值', async () => {
   const t = table()
   const tx = ok(await topup(jie, { phone: '13577778888', name: '郑总', principal: 100000, tableNo: t.no }), '在这一桌充 1000')
   // 把这一笔充值挪到昨天（只改测试自己建的店）
@@ -348,16 +343,11 @@ test('P1-3 跨天撤回的充值：自己单出一条负数，不并进今天同
   const id = ok(await post(jie, '/bar/order/open', { tableId: t.id, guests: 2 }), '开台')
   ok(await post(jie, '/bar/order/place', { orderId: id, items: [{ productId: p.gt, quantity: 1 }], requestId: rid() }), '点单')
   ok(await cash(id, 6800), '现金收 68')
-  ok(await post(jie, '/bar/member/topup-undo', { txnId: tx, reason: '昨天充错了', requestId: rid() }), '今天撤回昨天的充值')
+  assert.notEqual((await post(jie, '/bar/member/topup-undo', { txnId: tx, reason: '昨天充错了', requestId: rid() })).code, 0, 'v1.1.3 2A：跨天充值同样禁止撤回')
   const r = await sameEverywhere()
   const j = of(r, '阿杰')
-  assert.deepEqual([j.amount - j0.amount, j.topupAmount - j0.topupAmount, j.orderCount - j0.orderCount], [6800 - 100000, -100000, 0], '撤回的冲减算在今天：结清一单、撤回减一笔')
-  assert.equal((await board('阿杰')).commission - b0.commission, 680 - 5000)
-  const mine = j.bills.filter((b) => b.tableNo === t.no)
-  assert.deepEqual(mine.map((b) => [b.kind, b.orderId, b.amount, b.salesAmount, b.topupAmount, b.commission, b.note]).sort(),
-    [['order', id, 6800, 6800, 0, 680, ''], ['topup', null, -100000, -100000, -100000, -5000, '']].sort(), '消费单上没有被塞进撤回的充卡')
-  const undo = mine.find((b) => b.kind === 'topup')
-  assert.deepEqual(undo.items.map((i) => [i.name, i.quantity, i.amount, i.commission, i.topup]), [['撤回充卡（郑总 8888）', 1, -100000, -5000, true]])
+  assert.deepEqual([j.amount - j0.amount, j.topupAmount - j0.topupAmount, j.orderCount - j0.orderCount], [6800, 0, 1])
+  assert.equal((await board('阿杰')).commission - b0.commission, 680)
   const y = ok(await get(A, '/bar/work/team-rank', { range: 'yesterday' }), '昨日')
   assert.deepEqual(y.staff.map((s) => [s.name, s.amount, s.topupAmount]), [['阿杰', 100000, 100000]], '昨天那一笔充值还算在昨天')
 })

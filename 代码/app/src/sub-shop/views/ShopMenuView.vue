@@ -78,6 +78,9 @@ const bCatId = ref<number | null>(null)
 const bStatus = ref<number | null>(null)
 const bStationId = ref<number | null>(null)
 const bStoragePolicy = ref<number | null>(null)
+// 1.1.3 #10：批量调整存酒天数（0=不改 1=自定义天数 2=恢复跟随门店默认）
+const bStorageDaysMode = ref<number>(0)
+const bStorageDays = ref<string>('')
 const bAllowSale = ref<boolean | null>(null)
 const bAllowQr = ref<boolean | null>(null)
 const bOrderPerf = ref<boolean | null>(null)
@@ -162,6 +165,8 @@ function resetBatchFields() {
   bStatus.value = null
   bStationId.value = null
   bStoragePolicy.value = null
+  bStorageDaysMode.value = 0
+  bStorageDays.value = ''
   bAllowSale.value = null
   bAllowQr.value = null
   bOrderPerf.value = null
@@ -205,6 +210,21 @@ function submitBatch() {
   if (bStoragePolicy.value != null) {
     payload.storagePolicy = bStoragePolicy.value
     summary.push(`存酒→${bStoragePolicy.value === 0 ? '不可存' : bStoragePolicy.value === 1 ? '仅整支' : '全部可存'}`)
+  }
+  if (!pickedOnlyCombos.value && bStoragePolicy.value !== 0) {
+    if (bStorageDaysMode.value === 1) {
+      const rawDays = bStorageDays.value.trim()
+      const dNum = Math.floor(Number(rawDays))
+      if (!/^\d+$/.test(rawDays) || !Number.isFinite(dNum) || dNum < 1 || dNum > 3650) {
+        showToast('存酒天数请填写 1–3650 之间的整数', true)
+        return
+      }
+      payload.storageDays = dNum
+      summary.push(`存酒天数→${dNum}天`)
+    } else if (bStorageDaysMode.value === 2) {
+      payload.clearStorageDays = true
+      summary.push('存酒天数→跟随门店默认')
+    }
   }
   if (bAllowSale.value != null) { payload.allowSale = bAllowSale.value; summary.push(bAllowSale.value ? '允许销售' : '禁止销售') }
   if (bAllowQr.value != null) { payload.allowQrOrder = bAllowQr.value; summary.push(bAllowQr.value ? '允许扫码' : '禁止扫码') }
@@ -465,6 +485,27 @@ function submitBatch() {
               <view class="text-[11px] text-[#8E95A8]">存酒类型{{ pickedHasCombos ? '（套餐始终不可存）' : '' }}</view>
               <view class="flex gap-2">
                 <view v-for="sp in STORAGE_OPTS" :key="sp.id" class="sm-bchip" :class="bStoragePolicy === sp.id ? 'sm-bchip-on' : ''" @click="bStoragePolicy = bStoragePolicy === sp.id ? null : sp.id">{{ sp.label }}</view>
+              </view>
+            </view>
+
+            <!-- 1.1.3 #10：批量调整存酒天数 -->
+            <view v-if="!pickedOnlyCombos && bStoragePolicy !== 0" class="space-y-1.5" data-qa="shop-menu-batch-storage-days">
+              <view class="text-[11px] text-[#8E95A8]">存酒天数{{ pickedHasCombos ? '（仅对可存单品生效）' : '' }}</view>
+              <view class="flex gap-2 flex-wrap">
+                <view class="sm-bchip" :class="bStorageDaysMode === 1 ? 'sm-bchip-on' : ''" @click="bStorageDaysMode = bStorageDaysMode === 1 ? 0 : 1">自定义天数</view>
+                <view class="sm-bchip" :class="bStorageDaysMode === 2 ? 'sm-bchip-on' : ''" @click="bStorageDaysMode = bStorageDaysMode === 2 ? 0 : 2">跟随门店默认</view>
+              </view>
+              <view v-if="bStorageDaysMode === 1" class="flex items-center gap-2 pt-1">
+                <input
+                  type="number"
+                  :value="bStorageDays"
+                  placeholder="输入存酒天数（如 30 / 90）"
+                  placeholder-style="color:#6A6E80"
+                  class="sm-binp font-mono-num flex-1"
+                  data-qa="shop-menu-batch-storage-days-input"
+                  @input="bStorageDays = val($event)"
+                />
+                <text class="text-[11px] text-[#8E95A8]">天</text>
               </view>
             </view>
 

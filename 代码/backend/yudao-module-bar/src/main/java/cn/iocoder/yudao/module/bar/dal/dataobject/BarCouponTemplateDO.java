@@ -47,6 +47,8 @@ public class BarCouponTemplateDO extends BaseDO {
     private String productName;
     /** 1.0.10 商品券多品打包清单 JSON [{productId,productName,quantity}] */
     private String itemsJson;
+    /** 1.1.3 #12 商品券单品自选组 JSON [{name,pickQty,items:[{productId,productName,quantity}]}] */
+    private String groupsJson;
     /** 0 不限 1 仅可用范围 2 不可用范围 */
     private Integer itemLimitMode;
     private String itemLimitJson;

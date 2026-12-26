@@ -1915,10 +1915,10 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
             </view>
           </template>
 
-          <!-- 分类 1：充值（0.8.0 #4 勾选撤销；0.9.0 #1 已撤销单灰化划杠留痕） -->
+          <!-- 分类 1：充值（1.1.3 #11 2A：历史充值流水仅查看留痕，严禁撤回） -->
           <template v-else-if="activeTab === 1">
             <template v-if="topupOrders.length">
-              <view v-for="tp in topupOrders" :key="tp.id" class="k63-td-bcard" :class="tp.undone ? 'opacity-50' : ''" @click="toggleTopupCheck(tp)">
+              <view v-for="tp in topupOrders" :key="tp.id" class="k63-td-bcard" :class="tp.undone ? 'opacity-50' : ''">
                 <view class="k63-td-bar" :class="tp.undone ? 'k63-td-bar-silver' : 'k63-td-bar-gold'"></view>
                 <view class="k63-td-bhead">
                   <text class="k63-td-btime font-mono-num">{{ tp.time }}</text>
@@ -1929,8 +1929,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                 </view>
                 <view class="k63-td-bbody">
                   <view class="k63-td-bitem">
-                    <view class="k63-td-bitem-row" :class="tp.undone ? 'k63-td-bitem-nochk' : ''">
-                      <view v-if="!tp.undone" class="k63-td-chk" :class="isTopupChecked(tp) ? 'k63-td-chk-on' : ''" :data-qa="'td-topup-chk-' + (tp._id || tp.id)">{{ isTopupChecked(tp) ? '✓' : '' }}</view>
+                    <view class="k63-td-bitem-row k63-td-bitem-nochk">
                       <view class="k63-td-bname-wrap">
                         <text class="k63-td-bname" :class="tp.undone ? 'k63-bname-void' : ''">{{ tp.title }}</text>
                       </view>
@@ -1953,12 +1952,6 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
                   </view>
                 </view>
               </view>
-              <view
-                v-if="checkedTopupIds.length > 0"
-                class="as-btn w-full py-2.5 rounded-full btn-vapor text-xs text-center font-medium"
-                data-qa="td-undo-topup-btn"
-                @click="undoTopupConfirm = true"
-              >撤销选中充值（{{ checkedTopupIds.length }} 笔）</view>
             </template>
             <view v-else class="py-12 text-center text-xs text-[#525668]">本桌暂无充值记录</view>
           </template>
@@ -2125,18 +2118,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
         </view>
       </view>
 
-      <!-- 0.8.0 #4 撤销充值确认弹窗 -->
-      <view v-if="undoTopupConfirm" class="k63-cfm-mask">
-        <view class="absolute inset-0 bg-black/80" @click="undoTopupConfirm = false"></view>
-        <view class="k63-cfm-card" data-qa="td-undo-topup-modal">
-          <view class="text-sm font-semibold text-[#F3F4F8]">确认撤销充值订单？</view>
-          <view class="text-xs text-[#8E93A4]">将撤销选中的 {{ checkedTopupIds.length }} 笔充值并冲回卡内余额与对应提成（若会员余额不足或充值赠品已取出，将无法撤销）。</view>
-          <view class="k63-pay-grid2">
-            <view class="as-btn k63-pay-sub" @click="undoTopupConfirm = false">取消</view>
-            <view class="as-btn k63-pay-wx" data-qa="td-undo-topup-confirm" @click="confirmUndoTopups()">确认撤销</view>
-          </view>
-        </view>
-      </view>
+      <!-- 1.1.3 #11（2A）：已移除撤销充值确认弹窗 -->
 
       <!-- 1.0.11 #5（4A）打印票据预览抽屉：可勾选指定批次订单或打印总单 -->
       <view v-if="printModalOpen" class="k63-staff-mask" data-qa="td-print-modal">

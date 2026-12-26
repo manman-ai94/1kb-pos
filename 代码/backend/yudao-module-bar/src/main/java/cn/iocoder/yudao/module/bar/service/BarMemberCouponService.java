@@ -112,6 +112,13 @@ public class BarMemberCouponService {
     @Resource
     private cn.iocoder.yudao.module.bar.dal.mysql.BarProductSkuMapper skuMapper;
 
+    /** 1.1.3 #12（3A）：商品券单品自选组验券选择 */
+    @lombok.Data
+    public static class GroupPickReq {
+        private Integer groupIndex;
+        private List<Long> productIds;
+    }
+
     public record VoucherRedeemResult(Long couponId, String code, String name, int faceValue, int actualDiscount) {}
 
     /** 按充值方案附赠配置签发商品券（调用前已在 topup 事务内） */
@@ -189,7 +196,7 @@ public class BarMemberCouponService {
                 if (vMode == BarCouponTemplateDO.VALID_REL_UNTIL) {
                     expire = tpl.getValidEnd();
                 } else {
-                    int days = tpl.getValidDays() == null ? 30 : Math.max(1, tpl.getValidDays());
+                    int days = tpl.getValidDays() == null ? 90 : Math.max(1, tpl.getValidDays());
                     LocalDate effDay = validFrom == null ? baseDay : validFrom.toLocalDate();
                     expire = effDay.plusDays(days);
                 }
@@ -211,6 +218,7 @@ public class BarMemberCouponService {
                 c.setProductId(tpl.getProductId() != null ? tpl.getProductId() : 0L);
                 c.setProductName(cType == BarCouponTemplateDO.TYPE_VOUCHER ? tpl.getName() : (tpl.getProductName() != null ? tpl.getProductName() : tpl.getName()));
                 c.setItemsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getItemsJson() : null);
+c.setGroupsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getGroupsJson() : null);
                 c.setQuantity(1);
                 c.setStatus(BarMemberCouponDO.STATUS_UNUSED);
                 c.setExpireDate(expire);
@@ -340,7 +348,7 @@ public class BarMemberCouponService {
                         if (vMode == BarCouponTemplateDO.VALID_REL_UNTIL) {
                             expire = tpl.getValidEnd();
                         } else {
-                            int days = tpl.getValidDays() == null ? 30 : Math.max(1, tpl.getValidDays());
+                            int days = tpl.getValidDays() == null ? 90 : Math.max(1, tpl.getValidDays());
                             LocalDate effDay = validFrom == null ? baseDay : validFrom.toLocalDate();
                             expire = effDay.plusDays(days);
                         }
@@ -369,6 +377,7 @@ public class BarMemberCouponService {
                             c.setProductId(tpl.getProductId() != null ? tpl.getProductId() : 0L);
                             c.setProductName(cType == BarCouponTemplateDO.TYPE_VOUCHER ? tpl.getName() : (tpl.getProductName() != null ? tpl.getProductName() : tpl.getName()));
                             c.setItemsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getItemsJson() : null);
+c.setGroupsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getGroupsJson() : null);
                             c.setQuantity(1);
                             c.setStatus(BarMemberCouponDO.STATUS_UNUSED);
                             c.setExpireDate(expire);
@@ -510,7 +519,7 @@ public class BarMemberCouponService {
                         if (vMode == BarCouponTemplateDO.VALID_REL_UNTIL) {
                             expire = tpl.getValidEnd();
                         } else {
-                            int days = tpl.getValidDays() == null ? 30 : Math.max(1, tpl.getValidDays());
+                            int days = tpl.getValidDays() == null ? 90 : Math.max(1, tpl.getValidDays());
                             LocalDate effDay = validFrom == null ? baseDay : validFrom.toLocalDate();
                             expire = effDay.plusDays(days);
                         }
@@ -538,6 +547,7 @@ public class BarMemberCouponService {
                         c.setProductId(tpl.getProductId() != null ? tpl.getProductId() : 0L);
                         c.setProductName(cType == BarCouponTemplateDO.TYPE_VOUCHER ? tpl.getName() : (tpl.getProductName() != null ? tpl.getProductName() : tpl.getName()));
                         c.setItemsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getItemsJson() : null);
+c.setGroupsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getGroupsJson() : null);
                         c.setQuantity(1);
                         c.setStatus(BarMemberCouponDO.STATUS_UNUSED);
                         c.setExpireDate(expire);
@@ -780,6 +790,13 @@ public class BarMemberCouponService {
     }
 
     /** 1.0.10-rc2 P1-8：按充值流水号精确查询本次充值获赠的可用券（非店主无全号时也能走 4A 弹窗） */
+    /** 1.1.3 P1-5：按券码精确查询单张会员礼券（扫码/直输 1K 券码核销前拉取单品组/套餐信息用） */
+    public List<BarMemberCouponDO> listByCode(String code) {
+        if (code == null || code.isBlank()) return List.of();
+        BarMemberCouponDO row = couponMapper.selectOne(BarMemberCouponDO::getCode, code.trim().toUpperCase());
+        return row == null ? List.of() : List.of(row);
+    }
+
     public List<BarMemberCouponDO> listByTopupTxnId(Long topupTxnId) {
         if (topupTxnId == null) {
             return List.of();
@@ -842,6 +859,12 @@ public class BarMemberCouponService {
      */
     @Transactional(rollbackFor = Exception.class)
     public BatchRedeemResult redeemBatchToOrder(Long orderId, List<String> rawCodes, String requestId, List<ItemComboPickReq> itemPicks) {
+        return redeemBatchToOrder(orderId, rawCodes, requestId, itemPicks, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public BatchRedeemResult redeemBatchToOrder(Long orderId, List<String> rawCodes, String requestId,
+                                                List<ItemComboPickReq> itemPicks, List<GroupPickReq> groupPicks) {
         moduleService.require(BarModules.MEMBER);
         List<String> codes = rawCodes == null ? List.of() : rawCodes.stream()
                 .map(BarMemberCouponService::cleanCode)
@@ -900,14 +923,38 @@ public class BarMemberCouponService {
                 pickByProdFallback.putIfAbsent(pr.getProductId(), pr.getComboPicks());
             }
         }
+        // 1.1.3 #12：建立单品自选组选择索引（groupIndex -> productIds）
+        java.util.Map<Integer, List<Long>> groupPickByIdx = new java.util.HashMap<>();
+        if (groupPicks != null) {
+            for (GroupPickReq gp : groupPicks) {
+                if (gp == null || gp.getGroupIndex() == null || gp.getProductIds() == null) continue;
+                groupPickByIdx.put(gp.getGroupIndex(), gp.getProductIds().stream().filter(java.util.Objects::nonNull).distinct().toList());
+            }
+        }
+        // Helium Red-Team P1-6：多张券批量核销若含单品组，必须属于同一模板且单品组一致，防 groupIndex 跨模板串位
+        if (lockedCoupons.size() > 1) {
+            boolean anyHasGroups = lockedCoupons.stream().anyMatch(c -> !BarCouponTemplateService.parseGroups(c.getGroupsJson()).isEmpty());
+            if (anyHasGroups) {
+                Long firstTpl = lockedCoupons.get(0).getTemplateId();
+                String firstGroupsJson = lockedCoupons.get(0).getGroupsJson() == null ? "" : lockedCoupons.get(0).getGroupsJson();
+                for (BarMemberCouponDO c : lockedCoupons) {
+                    String gj = c.getGroupsJson() == null ? "" : c.getGroupsJson();
+                    if (!java.util.Objects.equals(firstTpl, c.getTemplateId()) || !firstGroupsJson.equals(gj)) {
+                        throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil
+                                .invalidParamException("不同单品组规则的商品券请分开核销");
+                    }
+                }
+            }
+        }
         List<List<BarOrderService.PlaceItem>> plannedList = new ArrayList<>(lockedCoupons.size());
         for (BarMemberCouponDO coupon : lockedCoupons) {
+            List<BarCouponTemplateService.TemplateGroup> itemGroups = BarCouponTemplateService.parseGroups(coupon.getGroupsJson());
             List<BarCouponTemplateService.TemplateItem> bundleItems = BarCouponTemplateService.parseItems(
-                    coupon.getItemsJson(), coupon.getProductId(), coupon.getProductName(), coupon.getQuantity());
-            if (bundleItems.isEmpty()) {
-                throw exception(PRODUCT_NOT_EXISTS);
-            }
-            List<BarOrderService.PlaceItem> placeItems = new ArrayList<>(bundleItems.size());
+                    coupon.getItemsJson(),
+                    itemGroups.isEmpty() ? coupon.getProductId() : null,
+                    coupon.getProductName(),
+                    coupon.getQuantity());
+            List<BarOrderService.PlaceItem> placeItems = new ArrayList<>(bundleItems.size() + itemGroups.size());
             for (int biIdx = 0; biIdx < bundleItems.size(); biIdx++) {
                 BarCouponTemplateService.TemplateItem bi = bundleItems.get(biIdx);
                 BarOrderService.PlaceItem pi = new BarOrderService.PlaceItem();
@@ -925,6 +972,37 @@ public class BarMemberCouponService {
                     pi.setComboPicks(chosenCombo);
                 }
                 placeItems.add(pi);
+            }
+            // 1.1.3 #12（3A）：严格校验每个单品自选组已选满 pickQty 种且均在候选池内
+            for (int gIdx = 0; gIdx < itemGroups.size(); gIdx++) {
+                BarCouponTemplateService.TemplateGroup grp = itemGroups.get(gIdx);
+                List<Long> pickedPids = groupPickByIdx.get(gIdx);
+                if (pickedPids == null || pickedPids.size() != grp.pickQty()) {
+                    throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil
+                            .invalidParamException("请为单品组「" + grp.name() + "」选择 " + grp.pickQty() + " 种商品");
+                }
+                java.util.Map<Long, BarCouponTemplateService.TemplateItem> allowedByPid = new java.util.HashMap<>();
+                for (BarCouponTemplateService.TemplateItem opt : grp.items()) {
+                    allowedByPid.put(opt.productId(), opt);
+                }
+                for (Long pid : pickedPids) {
+                    BarCouponTemplateService.TemplateItem opt = allowedByPid.get(pid);
+                    if (opt == null) {
+                        throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil
+                                .invalidParamException("所选商品不在单品组「" + grp.name() + "」可选范围内");
+                    }
+                    BarOrderService.PlaceItem pi = new BarOrderService.PlaceItem();
+                    pi.setProductId(opt.productId());
+                    pi.setQuantity(Math.max(1, opt.quantity()));
+                    List<Long> couponRecipeIds = recipeService.defaultOrFallbackOptionIds(opt.productId());
+                    if (!couponRecipeIds.isEmpty()) {
+                        pi.setRecipeOptionIds(couponRecipeIds);
+                    }
+                    placeItems.add(pi);
+                }
+            }
+            if (placeItems.isEmpty()) {
+                throw exception(PRODUCT_NOT_EXISTS);
             }
             plannedList.add(placeItems);
         }
