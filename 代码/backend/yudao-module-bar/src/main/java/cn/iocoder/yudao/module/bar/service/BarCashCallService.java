@@ -61,6 +61,9 @@ public class BarCashCallService {
     private BarPayService payService;
     @Resource
     @org.springframework.context.annotation.Lazy
+    private BarPromoService promoService;
+    @Resource
+    @org.springframework.context.annotation.Lazy
     private BarOrderService orderService;
     @Resource
     private BarMinSpendService minSpendService;
@@ -231,14 +234,8 @@ public class BarCashCallService {
         int afterNormalTotal = Math.max(0, afterTotal - afterSet);
         int afterPromoOff = nz(order.getPromoOff());
         if (afterPromoOff > 0) {
-            BarOrderDO.PromoRule rule = order.getPromoRule();
-            if (rule != null && Integer.valueOf(2).equals(rule.getType()) && rule.getThreshold() != null) {
-                // 单次固定满减（BarPromoDO.TYPE_FULL_REDUCE）：剔除未呼先付后若仍达门槛，保留原满减额（不扣未呼批次分摊额）；未达门槛则归 0
-                int fullReduce = rule.getReduce() != null ? Math.min(afterNormalTotal, rule.getReduce()) : afterPromoOff;
-                afterPromoOff = afterNormalTotal < rule.getThreshold() ? 0 : fullReduce;
-            } else {
-                afterPromoOff = Math.max(0, afterPromoOff - removePromoOff);
-            }
+            List<Long> excludeItemIds = rows.stream().map(BarOrderItemDO::getId).filter(java.util.Objects::nonNull).toList();
+            afterPromoOff = promoService.computePromoOffOnItems(order, excludeItemIds);
         }
         BarOrderDO sim = cn.iocoder.yudao.framework.common.util.object.BeanUtils.toBean(order, BarOrderDO.class);
         sim.setTotalAmount(afterTotal);

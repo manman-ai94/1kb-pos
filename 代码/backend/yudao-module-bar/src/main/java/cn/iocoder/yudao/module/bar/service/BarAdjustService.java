@@ -780,13 +780,15 @@ public class BarAdjustService {
         if (reduceAfter < reduceBefore) {
             notes.add("减免降到 ¥" + BarDiscountLogService.yuan(reduceAfter));
         }
-        BarOrderDO.PromoRule rule = order.getPromoRule();
-        if (order.getPromoId() != null && rule != null && Integer.valueOf(BarPromoDO.TYPE_FULL_REDUCE).equals(rule.getType())) {
-            int off = nz(order.getPromoOff());
-            if (off > 0 && off < nz(rule.getReduce())) {
-                notes.add("满减封顶");
-            } else if (off == 0 && promoOffBefore > 0) {
-                notes.add("满减不满 ¥" + BarDiscountLogService.yuan(nz(rule.getThreshold())));
+        for (BarOrderDO.AppliedPromo ap : BarPromoService.effectiveAppliedPromos(order)) {
+            BarOrderDO.PromoRule rule = ap.getRule();
+            if (rule != null && Integer.valueOf(BarPromoDO.TYPE_FULL_REDUCE).equals(rule.getType())) {
+                int off = nz(ap.getOff());
+                if (off > 0 && off < nz(rule.getReduce())) {
+                    notes.add((ap.getName() != null ? ap.getName() + " " : "") + "满减封顶");
+                } else if (off == 0 && promoOffBefore > 0) {
+                    notes.add((ap.getName() != null ? ap.getName() + " " : "") + "满减不满 ¥" + BarDiscountLogService.yuan(nz(rule.getThreshold())));
+                }
             }
         }
         return new Outcome(payableBefore, payService.quote(order).getPayable(), afterMade, notes);

@@ -71,26 +71,69 @@ const hasBottle = computed<boolean>(() => !!m.value && !m.value.isQuick && (m.va
 const wipeModal = ref<boolean>(false)
 const wipeInput = ref<string>('')
 
-// 1.0.14 #2 结账页活动折扣手动选择 / 撤销
+// 1.0.14 #2 & v1.1.2 #3 结账页多活动叠加选择 / 单条撤销（全结账模式：整单 / 按单分账 / 联台主副桌）
 const promoModal = ref<boolean>(false)
 const promoLoading = ref<boolean>(false)
 const promoList = ref<any[]>([])
 const promoBusy = ref<boolean>(false)
+const promoTarget = ref<'main' | 'link'>('main')
 let promoSeq = 0
 
-async function openPromoPicker() {
+function targetPromoOrderId(): number {
+  if (!m.value) return 0
+  if (promoTarget.value === 'link') {
+    if (!m.value.linkedT || !m.value.linkedOrderId) return 0
+    return Number(m.value.linkedOrderId)
+  }
+  return Number(m.value.orderId || checkoutOrderId() || 0)
+}
+
+watch(() => m.value && m.value.linkedOrderId, (lid) => {
+  if (promoTarget.value === 'link' && !lid) {
+    promoTarget.value = 'main'
+    if (promoModal.value) {
+      promoModal.value = false
+      showToast('联桌已变动，请核对', true)
+    }
+  }
+})
+
+async function refreshPromoPickerList() {
+  const oid = targetPromoOrderId()
+  if (!oid) {
+    promoModal.value = false
+    showToast('联桌已变动，请核对', true)
+    return
+  }
+  const seq = ++promoSeq
+  const list = await loadCheckoutPromos(oid)
+  if (seq !== promoSeq) return
+  promoList.value = Array.isArray(list) ? list : []
+}
+
+async function openPromoPicker(target: 'main' | 'link' = 'main') {
   if (!live.on || !m.value) return
-  if (c.value && c.value.splitMode) return showToast('按单分账暂不支持切换活动折扣，请切回整单结账', true)
-  if (m.value.linkedT) return showToast('联台合并结账请取消合并后逐桌选活动', true)
+  promoTarget.value = target === 'link' && m.value.linkedT && m.value.linkedOrderId ? 'link' : 'main'
   promoModal.value = true
   promoLoading.value = true
   const seq = ++promoSeq
   try {
-    const list = await loadCheckoutPromos()
+    const list = await loadCheckoutPromos(targetPromoOrderId())
     if (seq !== promoSeq) return
     promoList.value = Array.isArray(list) ? list : []
   } finally {
     if (seq === promoSeq) promoLoading.value = false
+  }
+}
+
+async function switchPromoTarget(target: 'main' | 'link') {
+  if (promoTarget.value === target) return
+  promoTarget.value = target
+  promoLoading.value = true
+  try {
+    await refreshPromoPickerList()
+  } finally {
+    promoLoading.value = false
   }
 }
 
@@ -100,28 +143,68 @@ async function onPickPromo(p: any) {
     if (p.hint) showToast(p.hint, true)
     return
   }
+  const oid = targetPromoOrderId()
+  if (!oid) {
+    promoModal.value = false
+    showToast('联桌已变动，请核对', true)
+    return
+  }
   promoBusy.value = true
   try {
-    const ok = await applyCheckoutPromo(Number(p.id))
-    if (ok) promoModal.value = false
+    const ok = await applyCheckoutPromo(Number(p.id), false, oid)
+    if (ok) {
+      if (p.stackAction === 'stack' && promoModal.value) {
+        if (targetPromoOrderId()) {
+          await refreshPromoPickerList()
+        } else {
+          promoModal.value = false
+        }
+      } else {
+        promoModal.value = false
+      }
+    }
   } finally {
     promoBusy.value = false
   }
 }
 
-async function onRevokePromo() {
+async function onRevokePromo(promoId?: number, target: 'main' | 'link' = promoTarget.value) {
   if (promoBusy.value || live.busy) return
+  let oid = 0
+  if (target === 'link') {
+    if (!m.value || !m.value.linkedT || !m.value.linkedOrderId) {
+      showToast('联桌已变动，请核对', true)
+      if (promoModal.value) promoModal.value = false
+      return
+    }
+    oid = Number(m.value.linkedOrderId)
+  } else {
+    oid = Number((m.value && m.value.orderId) || checkoutOrderId() || 0)
+  }
+  if (!oid) return
   promoBusy.value = true
   try {
-    const ok = await removeCheckoutPromo()
+    const ok = await removeCheckoutPromo(promoId, oid)
     if (ok && promoModal.value) {
-      const seq = ++promoSeq
-      const list = await loadCheckoutPromos()
-      if (seq === promoSeq) promoList.value = Array.isArray(list) ? list : []
+      if (targetPromoOrderId()) {
+        await refreshPromoPickerList()
+      } else {
+        promoModal.value = false
+      }
     }
   } finally {
     promoBusy.value = false
   }
+}
+
+const promoTabMainCls = computed(() => promoTarget.value === 'main' ? 'btn-silver font-medium' : 'btn-dark text-[#9DA4B8]')
+const promoTabLinkCls = computed(() => promoTarget.value === 'link' ? 'btn-silver font-medium' : 'btn-dark text-[#9DA4B8]')
+
+function promoActionLabel(p: any): string {
+  if (!p) return '使用'
+  if (p.stackAction === 'stack') return '叠加'
+  if (p.stackAction === 'replace') return '更换'
+  return '使用'
 }
 
 function promoRowCls(p: any): string {
@@ -675,31 +758,68 @@ async function undoRedeemedVoucher(couponId: number) {
           </view>
         </view>
 
-        <!-- 0.8.0 #7 & 1.0.14 #2 活动折扣（手动选活动 + 自动参与折扣展示与一键撤销） + 抹零/代金券/低消/定金明细 -->
+        <!-- 0.8.0 #7 & 1.0.14 #2 & v1.1.2 #3 所有结账模式支持多活动叠加（整单 / 按单分账 / 联台合并；团购恒不参与） -->
         <view class="p-3.5 rounded-2xl card-metal space-y-2.5 text-xs">
-          <view v-if="live.on && !c.splitMode && !m.linkedT" class="flex items-center justify-between gap-2 pb-2 border-b border-white/[0.06]" data-qa="checkout-promo-row">
-            <view class="min-w-0 flex-1">
-              <view v-if="m.promoId" class="flex items-center gap-1.5 min-w-0">
-                <text class="text-[10px] px-1.5 py-0.5 rounded shrink-0" :class="m.promoAuto ? 'bg-[#C4253D]/20 text-[#E06478]' : 'bg-white/[0.08] text-[#CFD6E6]'">{{ m.promoAuto ? '自动参与折扣' : '活动折扣' }}</text>
-                <text class="text-[#F3F4F8] font-medium truncate">{{ m.promoName }}</text>
-                <text v-if="m.promoRuleText" class="text-[10.5px] font-mono-num text-[#CFD6E6] shrink-0">{{ m.promoRuleText }}</text>
+          <view v-if="live.on" class="space-y-2 pb-2 border-b border-white/[0.06]" data-qa="checkout-promo-row">
+            <view class="flex items-center justify-between gap-2">
+              <view class="min-w-0 flex-1">
+                <view class="flex items-center gap-1.5 min-w-0">
+                  <text class="text-[#F3F4F8] font-medium truncate">活动折扣{{ c.splitMode ? '（按单分摊）' : m.linkedT ? '（联台）' : '' }}</text>
+                  <text v-if="(m.promoOff + (m.linkedT ? m.linkedPromoOff : 0)) > 0" class="text-[10.5px] font-mono-num text-[#CFD6E6] shrink-0">共 −{{ fmt(m.promoOff + (m.linkedT ? m.linkedPromoOff : 0)) }}</text>
+                </view>
+                <view v-if="!m.appliedPromos.length && !(m.linkedT && m.linkedAppliedPromos.length) && m.autoPromoRevoked" class="text-[10px] text-[#8E93A4] mt-0.5">已撤销自动折扣 · 可手动重选</view>
               </view>
-              <view v-else class="text-[#8E93A4]">{{ m.autoPromoRevoked ? '已撤销自动折扣' : '活动折扣' }}</view>
-              <view v-if="m.promoId && m.promoOff > 0" class="text-[10.5px] font-mono-num text-[#CFD6E6] mt-0.5">已优惠 −{{ fmt(m.promoOff) }}</view>
+              <view class="flex items-center gap-1.5 shrink-0">
+                <view
+                  v-if="m.linkedT && m.linkedOrderId"
+                  class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-[#CFD6E6] text-center"
+                  data-qa="checkout-promo-pick-link"
+                  @click="openPromoPicker('link')"
+                >联桌</view>
+                <view
+                  class="as-btn px-2.5 py-1 rounded-full text-[10.5px] text-center"
+                  :class="m.appliedPromos.length ? 'btn-dark text-[#CFD6E6]' : 'btn-silver'"
+                  data-qa="checkout-promo-pick"
+                  @click="openPromoPicker('main')"
+                >{{ m.appliedPromos.length ? (m.linkedT ? '主桌 +' : '叠加/换 ›') : '选择活动 ›' }}</view>
+              </view>
             </view>
-            <view class="flex items-center gap-1.5 shrink-0">
-              <view
-                v-if="m.promoId && m.canTouchPromo"
-                class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-[#E06478] text-center"
-                data-qa="checkout-promo-revoke"
-                @click="onRevokePromo()"
-              >撤销</view>
-              <view
-                class="as-btn px-2.5 py-1 rounded-full text-[10.5px] text-center"
-                :class="m.promoId ? 'btn-dark text-[#CFD6E6]' : 'btn-silver'"
-                data-qa="checkout-promo-pick"
-                @click="openPromoPicker()"
-              >{{ m.promoId ? '更换' : '选择活动 ›' }}</view>
+
+            <!-- 主桌已叠加活动列表（支持单条撤销） -->
+            <view v-if="m.appliedPromos && m.appliedPromos.length" class="space-y-1.5">
+              <view v-for="ap in m.appliedPromos" :key="'mp-' + ap.promoId" class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white/[0.04]" :data-qa="'checkout-applied-promo-' + ap.promoId">
+                <view class="flex items-center gap-1.5 min-w-0 flex-1">
+                  <text v-if="m.linkedT" class="text-[9.5px] px-1 py-0.5 rounded bg-white/[0.08] text-[#9DA4B8] shrink-0">{{ m.t.id }}</text>
+                  <text class="text-[9.5px] px-1.5 py-0.5 rounded shrink-0" :class="ap.auto ? 'bg-[#C4253D]/20 text-[#E06478]' : 'bg-white/[0.08] text-[#CFD6E6]'">{{ ap.auto ? '自动' : '活动' }}</text>
+                  <text class="text-[#F3F4F8] truncate text-[11px]">{{ ap.name }}</text>
+                  <text v-if="ap.ruleText" class="text-[10px] font-mono-num text-[#8E93A4] shrink-0">{{ ap.ruleText }}</text>
+                </view>
+                <view class="flex items-center gap-1.5 shrink-0">
+                  <text class="text-[10.5px] font-mono-num text-[#CFD6E6]">−{{ fmt(ap.off) }}</text>
+                  <view v-if="ap.canTouch" class="as-btn px-2 py-0.5 rounded-full btn-dark text-[9.5px] text-[#E06478]" :data-qa="'checkout-promo-revoke-' + ap.promoId" @click="onRevokePromo(ap.promoId, 'main')">撤</view>
+                </view>
+              </view>
+            </view>
+
+            <!-- 联桌已叠加活动列表 -->
+            <view v-if="m.linkedT && m.linkedAppliedPromos && m.linkedAppliedPromos.length" class="space-y-1.5">
+              <view v-for="ap in m.linkedAppliedPromos" :key="'lp-' + ap.promoId" class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white/[0.04]">
+                <view class="flex items-center gap-1.5 min-w-0 flex-1">
+                  <text class="text-[9.5px] px-1 py-0.5 rounded bg-white/[0.08] text-[#9DA4B8] shrink-0">{{ m.linkedT.id }}</text>
+                  <text class="text-[9.5px] px-1.5 py-0.5 rounded shrink-0" :class="ap.auto ? 'bg-[#C4253D]/20 text-[#E06478]' : 'bg-white/[0.08] text-[#CFD6E6]'">{{ ap.auto ? '自动' : '活动' }}</text>
+                  <text class="text-[#F3F4F8] truncate text-[11px]">{{ ap.name }}</text>
+                  <text v-if="ap.ruleText" class="text-[10px] font-mono-num text-[#8E93A4] shrink-0">{{ ap.ruleText }}</text>
+                </view>
+                <view class="flex items-center gap-1.5 shrink-0">
+                  <text class="text-[10.5px] font-mono-num text-[#CFD6E6]">−{{ fmt(ap.off) }}</text>
+                  <view v-if="ap.canTouch" class="as-btn px-2 py-0.5 rounded-full btn-dark text-[9.5px] text-[#E06478]" @click="onRevokePromo(ap.promoId, 'link')">撤</view>
+                </view>
+              </view>
+            </view>
+
+            <view v-if="(m.appliedPromos.length > 1 && m.canTouchPromo && !m.promoLockedReason) || (m.linkedT && m.linkedAppliedPromos.length > 1 && m.linkedCanTouchPromo && !m.linkedPromoLockedReason)" class="flex justify-end gap-3">
+              <text v-if="m.appliedPromos.length > 1 && m.canTouchPromo && !m.promoLockedReason" class="text-[10px] text-[#E06478]" data-qa="checkout-promo-revoke-all" @click="onRevokePromo(undefined, 'main')">清空主单活动</text>
+              <text v-if="m.linkedT && m.linkedAppliedPromos.length > 1 && m.linkedCanTouchPromo && !m.linkedPromoLockedReason" class="text-[10px] text-[#E06478]" data-qa="checkout-promo-revoke-link-all" @click="onRevokePromo(undefined, 'link')">清空联桌活动</text>
             </view>
           </view>
           <view v-if="!c.splitMode" class="flex items-center justify-between">
@@ -789,16 +909,20 @@ async function undoRedeemedVoucher(couponId: number) {
       </view>
     </view>
 
-    <!-- 1.0.14 #2 结账页手动选择活动折扣抽屉 -->
+    <!-- 1.0.14 #2 & v1.1.2 #3 结账页多活动叠加选择抽屉（支持主/联桌切换 + 团购恒不参加） -->
     <view v-if="promoModal" class="absolute inset-0 z-30 flex flex-col justify-end" data-qa="checkout-promo-modal">
       <view class="absolute inset-0 bg-black/80" @click="promoModal = false"></view>
       <view class="relative z-10 w-full sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-4 k63-td-tall flex flex-col overflow-hidden k64-safe-b">
         <view class="flex items-center justify-between pb-2.5 shrink-0">
           <view>
-            <view class="text-sm font-semibold text-[#F4F6FA]">选择活动折扣</view>
-            <view class="text-[10px] text-[#8E95A8] mt-0.5">团购套餐不参与折扣 · 切换活动后自动重算应收</view>
+            <view class="text-sm font-semibold text-[#F4F6FA]">选择/叠加活动折扣</view>
+            <view class="text-[10px] text-[#8E95A8] mt-0.5">团购套餐不参与折扣 · 允许互叠的活动按顺序折上折</view>
           </view>
           <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center" @click="promoModal = false">✕</view>
+        </view>
+        <view v-if="m.linkedT && m.linkedOrderId" class="grid grid-cols-2 gap-1.5 pb-2.5 shrink-0">
+          <view class="as-btn py-1.5 rounded-xl text-[11px] text-center" :class="promoTabMainCls" @click="switchPromoTarget('main')">主桌 {{ m.t.id }}</view>
+          <view class="as-btn py-1.5 rounded-xl text-[11px] text-center" :class="promoTabLinkCls" @click="switchPromoTarget('link')">联桌 {{ m.linkedT.id }}</view>
         </view>
         <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:0;min-height:0;">
           <view class="space-y-2 pb-4">
@@ -816,6 +940,7 @@ async function undoRedeemedVoucher(couponId: number) {
                 <view class="flex items-center gap-1.5 flex-wrap">
                   <text class="text-xs font-semibold text-[#F4F6FA] truncate">{{ p.name }}</text>
                   <text v-if="p.ruleText" class="px-1.5 py-0.5 rounded bg-white/[0.08] text-[10px] font-mono-num text-[#CFD6E6]">{{ p.ruleText }}</text>
+                  <text v-if="p.stackWithPromo" class="px-1.5 py-0.5 rounded bg-white/[0.06] text-[9.5px] text-[#CFD6E6]">可叠加</text>
                   <text v-if="p.state === 'on' && p.auto" class="px-1.5 py-0.5 rounded bg-[#C4253D]/20 text-[9.5px] text-[#E06478]">自动参与</text>
                   <text v-else-if="p.autoApplyCashier || p.autoApplyScan" class="px-1.5 py-0.5 rounded bg-white/[0.06] text-[9.5px] text-[#9DA4B8]">自动</text>
                 </view>
@@ -825,11 +950,11 @@ async function undoRedeemedVoucher(couponId: number) {
               <view class="shrink-0 flex items-center gap-1.5">
                 <template v-if="p.state === 'on'">
                   <text class="font-mono-num text-xs text-[#E06478]">−{{ fmt(yuan(p.off || 0)) }}</text>
-                  <view v-if="p.canTouch && m.canTouchPromo && !m.promoLockedReason" class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-[#E06478]" @click.stop="onRevokePromo()">撤销</view>
+                  <view v-if="p.canTouch && !(promoTarget === 'link' ? m.linkedPromoOrderLocked : m.promoOrderLocked)" class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10px] text-[#E06478]" @click.stop="onRevokePromo(Number(p.id), promoTarget)">撤销</view>
                 </template>
                 <template v-else-if="p.state === 'ok'">
                   <text class="font-mono-num text-xs text-[#CFD6E6]">−{{ fmt(yuan(p.off || 0)) }}</text>
-                  <view class="as-btn px-2.5 py-1 rounded-full btn-silver text-[10px]">使用</view>
+                  <view class="as-btn px-2.5 py-1 rounded-full text-[10px]" :class="p.stackAction === 'stack' ? 'btn-vapor' : 'btn-silver'">{{ promoActionLabel(p) }}</view>
                 </template>
                 <text v-else-if="p.state === 'gifted'" class="text-[10.5px] text-[#CFD6E6]">已送</text>
                 <text v-else class="text-[10.5px] text-[#6A6E80]">不可用</text>

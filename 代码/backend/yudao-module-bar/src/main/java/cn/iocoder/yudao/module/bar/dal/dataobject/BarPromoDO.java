@@ -68,6 +68,8 @@ public class BarPromoDO extends BaseDO {
     private Boolean allowCashier;
     /** 1.0.6 #10 (Boss 2A) 是否与会员优惠同享（默认 false 互斥防亏本） */
     private Boolean stackWithMember;
+    /** v1.1.2 #3 是否允许与其他活动叠加（默认 false 互斥防误折亏本，互叠双方须均勾选 true） */
+    private Boolean stackWithPromo;
     /** 1.0.6 #10 收银台 / 扫码点单自动参与折扣 */
     private Boolean autoApplyCashier;
     private Boolean autoApplyScan;

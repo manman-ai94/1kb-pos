@@ -214,6 +214,7 @@ public class BarPromoService implements BarTotalChangedHook {
                 .set(BarPromoDO::getValidStartDate, row.getValidStartDate()).set(BarPromoDO::getValidEndDate, row.getValidEndDate())
                 .set(BarPromoDO::getAllowScan, row.getAllowScan()).set(BarPromoDO::getAllowCashier, row.getAllowCashier())
                 .set(BarPromoDO::getStackWithMember, row.getStackWithMember())
+                .set(BarPromoDO::getStackWithPromo, row.getStackWithPromo())
                 .set(BarPromoDO::getAutoApplyCashier, row.getAutoApplyCashier()).set(BarPromoDO::getAutoApplyScan, row.getAutoApplyScan());
         if (row.getPositionIds() != null) {
             update.set(BarPromoDO::getPositionIds, toJson(row.getPositionIds()));
@@ -373,6 +374,8 @@ public class BarPromoService implements BarTotalChangedHook {
         row.setAllowCashier(in.getAllowCashier() == null || in.getAllowCashier());
         // 1.0.6 #10 (Boss 2A)：默认不与会员优惠叠加防亏本，仅显式传 true 才同享
         row.setStackWithMember(Boolean.TRUE.equals(in.getStackWithMember()));
+        // v1.1.2 #3：默认不与其他活动叠加防误折亏本，仅双方均勾选 true 才互叠
+        row.setStackWithPromo(Boolean.TRUE.equals(in.getStackWithPromo()));
         row.setAutoApplyCashier(Boolean.TRUE.equals(in.getAutoApplyCashier()));
         row.setAutoApplyScan(Boolean.TRUE.equals(in.getAutoApplyScan()));
         // 勾哪些岗位：没传就留空（新建时由 create 填成当时所有的岗位，改的时候不动）；传了要都是本店现有的，去重
@@ -633,6 +636,7 @@ public class BarPromoService implements BarTotalChangedHook {
         rule.setAutoApplyScan(Boolean.TRUE.equals(promo.getAutoApplyScan()));
         rule.setAutoApplyCashier(Boolean.TRUE.equals(promo.getAutoApplyCashier()));
         rule.setStackWithMember(Boolean.TRUE.equals(promo.getStackWithMember()));
+        rule.setStackWithPromo(Boolean.TRUE.equals(promo.getStackWithPromo()));
         rule.setPositionIds(promo.getPositionIds() == null ? List.of() : new ArrayList<>(promo.getPositionIds()));
         return rule;
     }
@@ -650,13 +654,163 @@ public class BarPromoService implements BarTotalChangedHook {
         return Math.max(0, Math.min(reduce, e - (threshold - reduce)));
     }
 
+    // ========== v1.1.2 #3 多活动叠加单一真理源 ==========
+
+    public static List<BarOrderDO.AppliedPromo> effectiveAppliedPromos(BarOrderDO order) {
+        if (order == null) {
+            return List.of();
+        }
+        List<BarOrderDO.AppliedPromo> list = order.getAppliedPromos();
+        if (list != null && !list.isEmpty()) {
+            List<BarOrderDO.AppliedPromo> copy = new ArrayList<>();
+            for (BarOrderDO.AppliedPromo ap : list) {
+                if (ap != null && ap.getPromoId() != null) {
+                    copy.add(ap);
+                }
+            }
+            if (!copy.isEmpty()) {
+                copy.sort(Comparator.comparingInt((BarOrderDO.AppliedPromo a) -> a.getSeq() == null ? 0 : a.getSeq())
+                        .thenComparingLong(a -> a.getPromoId() == null ? 0L : a.getPromoId()));
+                // 兼容老单兜底：若主槽 promo_rule 被置空，对应主活动绝不从副 JSON 放宽岗位权限
+                if (order.getPromoId() != null && order.getPromoRule() == null) {
+                    List<BarOrderDO.AppliedPromo> sanitized = new ArrayList<>(copy.size());
+                    for (BarOrderDO.AppliedPromo ap : copy) {
+                        if (order.getPromoId().equals(ap.getPromoId())) {
+                            BarOrderDO.AppliedPromo s = new BarOrderDO.AppliedPromo();
+                            s.setPromoId(ap.getPromoId());
+                            s.setName(ap.getName());
+                            s.setRule(null);
+                            s.setOff(ap.getOff());
+                            s.setBy(ap.getBy());
+                            s.setAuto(ap.getAuto());
+                            s.setSeq(ap.getSeq());
+                            s.setItemIds(ap.getItemIds());
+                            sanitized.add(s);
+                        } else {
+                            sanitized.add(ap);
+                        }
+                    }
+                    return sanitized;
+                }
+                return copy;
+            }
+        }
+        if (order.getPromoId() != null) {
+            BarOrderDO.AppliedPromo single = new BarOrderDO.AppliedPromo();
+            single.setPromoId(order.getPromoId());
+            single.setName(order.getPromoName());
+            single.setRule(order.getPromoRule());
+            single.setOff(nz(order.getPromoOff()));
+            single.setBy(order.getPromoBy());
+            PromoRule r = order.getPromoRule();
+            boolean auto = (r != null && r.getAuto() != null) ? Boolean.TRUE.equals(r.getAuto()) : (order.getPromoBy() == null);
+            single.setAuto(auto);
+            single.setSeq(1);
+            return List.of(single);
+        }
+        return List.of();
+    }
+
+    public static boolean allPromosStackWithMember(BarOrderDO order) {
+        List<BarOrderDO.AppliedPromo> list = effectiveAppliedPromos(order);
+        if (list.isEmpty()) {
+            return false;
+        }
+        return list.stream().allMatch(ap -> ap.getRule() != null && Boolean.TRUE.equals(ap.getRule().getStackWithMember()));
+    }
+
+    public static String joinedPromoNames(BarOrderDO order) {
+        List<BarOrderDO.AppliedPromo> list = effectiveAppliedPromos(order);
+        if (list.isEmpty()) {
+            return "";
+        }
+        String joined = list.stream().map(BarOrderDO.AppliedPromo::getName)
+                .filter(n -> n != null && !n.isBlank())
+                .collect(Collectors.joining("+"));
+        return joined.length() > 36 ? joined.substring(0, 35) + "…" : joined;
+    }
+
+    private static boolean canStackWithExisting(List<BarOrderDO.AppliedPromo> existing, BarPromoDO candidate) {
+        if (existing == null || existing.isEmpty()) {
+            return true;
+        }
+        if (!Boolean.TRUE.equals(candidate.getStackWithPromo())) {
+            return false;
+        }
+        return existing.stream().allMatch(e -> e.getRule() != null && Boolean.TRUE.equals(e.getRule().getStackWithPromo()));
+    }
+
+    private Map<Long, BarPromoDO> lockGiftPromosForShare(List<BarOrderAdjustDO> gifts) {
+        List<Long> ids = gifts.stream().map(BarOrderAdjustDO::getPromoId)
+                .filter(Objects::nonNull).distinct().sorted().toList();
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        return promoMapper.selectList(new LambdaQueryWrapperX<BarPromoDO>()
+                .in(BarPromoDO::getId, ids)
+                .orderByAsc(BarPromoDO::getId)
+                .last("FOR SHARE")).stream()
+                .collect(Collectors.toMap(BarPromoDO::getId, p -> p, (a, b) -> a));
+    }
+
+    private boolean allGiftsAllowStack(List<BarOrderAdjustDO> gifts, Map<Long, BarPromoDO> promoById) {
+        for (BarOrderAdjustDO g : gifts) {
+            BarPromoDO gp = g.getPromoId() == null ? null : promoById.get(g.getPromoId());
+            if (gp == null || !Boolean.TRUE.equals(gp.getStackWithPromo())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isRevokedPromo(BarOrderDO order, Long promoId) {
+        if (order == null || promoId == null) {
+            return false;
+        }
+        if (Boolean.TRUE.equals(order.getAutoPromoRevoked())) {
+            return true;
+        }
+        return order.getRevokedPromoIds() != null && order.getRevokedPromoIds().contains(promoId);
+    }
+
+    private static List<BarOrderDO.AppliedPromo> sortForCompute(List<BarOrderDO.AppliedPromo> list) {
+        List<BarOrderDO.AppliedPromo> sorted = new ArrayList<>(list);
+        sorted.sort(Comparator.comparingInt(BarPromoService::computeOrderRank)
+                .thenComparingInt(a -> a.getSeq() == null ? 0 : a.getSeq())
+                .thenComparingLong(a -> a.getPromoId() == null ? 0L : a.getPromoId()));
+        return sorted;
+    }
+
+    private static int computeOrderRank(BarOrderDO.AppliedPromo ap) {
+        PromoRule r = ap.getRule();
+        if (r == null) {
+            return 3;
+        }
+        boolean isDiscount = Objects.equals(r.getType(), BarPromoDO.TYPE_DISCOUNT);
+        boolean scoped = r.getScope() != null && !r.getScope().isEmpty();
+        if (isDiscount) {
+            return scoped ? 0 : 1;
+        }
+        return scoped ? 2 : 3;
+    }
+
+    private static String clipLog(String text) {
+        if (text == null || text.isBlank()) {
+            return BarDiscountLogService.NONE;
+        }
+        return text.length() > 36 ? text.substring(0, 35) + "…" : text;
+    }
+
+    private static String joinedEntryNames(List<BarOrderDO.AppliedPromo> list) {
+        if (list == null || list.isEmpty()) {
+            return BarDiscountLogService.NONE;
+        }
+        return clipLog(list.stream().map(BarOrderDO.AppliedPromo::getName)
+                .filter(n -> n != null && !n.isBlank()).collect(Collectors.joining("+")));
+    }
+
     // ========== 用、换、取消 ==========
 
-    /**
-     * 在一张单上用一条优惠（规矩见类开头第三部分）。confirmReplace：单上有手动折扣时要带 true 才换（不带先报 PROMO_REPLACES_MANUAL；
-     * 别人给的、我动不了的手动折扣，带不带都先报 PAY_DISCOUNT_NOT_YOURS）。
-     * 这条优惠没勾这个人的岗位报 PROMO_POSITION_DENIED（店主都能用）。已经用着这一条的，什么都不做
-     */
     public void apply(Long orderId, Long promoId, boolean confirmReplace) {
         transactionTemplate.executeWithoutResult(tx -> {
             // 锁单是这次操作在数据库里做的第一件事
@@ -674,14 +828,20 @@ public class BarPromoService implements BarTotalChangedHook {
             }
             Long myId = SecurityFrameworkUtils.getLoginUserId();
             OrderCtx ctx = load(order);
-            // 一张单一条：按明细查有没有按优惠送过的酒（并台带过来的也算；送了又退照样算用过）
+            List<BarOrderDO.AppliedPromo> existing = effectiveAppliedPromos(order);
             List<BarOrderAdjustDO> gifts = ctx.promoGifts();
-            if (!gifts.isEmpty()) {
-                throw exception(PROMO_ONE_PER_ORDER, giftName(gifts.get(0)));
-            }
+            Map<Long, BarPromoDO> promoMap = gifts.isEmpty() ? Map.of() : lockGiftPromosForShare(gifts);
+
             if (promo.getType() == BarPromoDO.TYPE_GIFT) {
-                if (order.getPromoId() != null) {
-                    throw exception(PROMO_ONE_PER_ORDER, order.getPromoName());
+                boolean sameGiftUsed = gifts.stream().anyMatch(g -> promo.getId().equals(g.getPromoId()));
+                if (sameGiftUsed) {
+                    throw exception(PROMO_ONE_PER_ORDER, promo.getName());
+                }
+                if (!gifts.isEmpty() && (!Boolean.TRUE.equals(promo.getStackWithPromo()) || !allGiftsAllowStack(gifts, promoMap))) {
+                    throw exception(PROMO_ONE_PER_ORDER, giftName(gifts.get(0)));
+                }
+                if (!existing.isEmpty() && !canStackWithExisting(existing, promo)) {
+                    throw exception(PROMO_ONE_PER_ORDER, joinedEntryNames(existing));
                 }
                 GiftPick pick = pickGift(ctx, promo);
                 if (pick.gone()) {
@@ -690,113 +850,217 @@ public class BarPromoService implements BarTotalChangedHook {
                 if (pick.item() == null) {
                     throw exception(PROMO_NOT_QUALIFIED, pick.reason());
                 }
-                // 赠送那边锁单、按住班次、记一条赠送（写上优惠名），再喊"合计变了"、照结账的规矩看一遍
                 adjustService.giftItemByPromo(pick.item().getId(), promo.getId(), promo.getName());
                 return;
             }
-            // 打折、满减：单点部分收过钱或者正在等客人扫码的单不能再动，跟手动打折一样（反结账中的单收过钱也能动）
+            // 打折、满减：仅当送酒活动与本活动不都允许叠加时保持原互斥红线（兼容老测试）
+            if (!gifts.isEmpty() && (!Boolean.TRUE.equals(promo.getStackWithPromo()) || !allGiftsAllowStack(gifts, promoMap))) {
+                throw exception(PROMO_ONE_PER_ORDER, giftName(gifts.get(0)));
+            }
             requireDiscountOpen(order);
-            if (promo.getId().equals(order.getPromoId())) {
+            if (existing.stream().anyMatch(e -> promo.getId().equals(e.getPromoId()))) {
                 return;
             }
-            // 打折、满减之间直接换；换掉的那条是别人用的，要店主、他本人或者岗位能用那一条的人
-            if (order.getPromoId() != null) {
+            boolean stackMode = !existing.isEmpty() && canStackWithExisting(existing, promo);
+            if (!stackMode && !existing.isEmpty()) {
                 payService.requirePromoHolder(order);
             }
             PromoRule rule = snapshot(promo);
             rule.setAuto(false);
-            Deal deal = compute(ctx, rule, true);
-            if (deal.reason != null) {
-                throw exception(PROMO_NOT_QUALIFIED, deal.reason);
+            BarOrderDO.AppliedPromo newEntry = new BarOrderDO.AppliedPromo();
+            newEntry.setPromoId(promo.getId());
+            newEntry.setName(promo.getName());
+            newEntry.setRule(rule);
+            newEntry.setOff(0);
+            newEntry.setBy(myId);
+            newEntry.setAuto(false);
+            int nextSeq = existing.stream().mapToInt(e -> e.getSeq() == null ? 0 : e.getSeq()).max().orElse(0) + 1;
+            newEntry.setSeq(nextSeq);
+
+            List<BarOrderDO.AppliedPromo> nextList = new ArrayList<>();
+            if (stackMode) {
+                nextList.addAll(existing);
             }
-            // 单上有手动折扣：先由核心查"别人给的折扣能不能动"（PAY_DISCOUNT_NOT_YOURS；动不了的不问要不要换），
-            // 再确认替换（跟手动折扣换预设优惠那个方向一样）；确认了清掉手动的那一份、记一条"互相换掉"（"8 折 → 熟客 9 折"），这时不再另记"用"
+            nextList.add(newEntry);
+
+            StackedDeal stacked = computeStacked(ctx, nextList, promo.getId());
+            if (stacked.strictError != null) {
+                throw exception(PROMO_NOT_QUALIFIED, stacked.strictError);
+            }
             boolean manual = hasManual(order);
             if (manual) {
                 payService.requireManualHolder(order);
                 if (!confirmReplace) {
                     String text = BarDiscountLogService.manualText(order.getDiscountRate(), order.getReduceAmount());
-                    throw exception(PROMO_REPLACES_MANUAL, manualGivers(order), spaced(text), yuan(payableAfter(order, deal, Boolean.TRUE.equals(rule.getStackWithMember()))));
+                    throw exception(PROMO_REPLACES_MANUAL, manualGivers(order), spaced(text),
+                            yuan(payableAfter(order, stacked.totalPerItem, stacked.totalOff, stacked.memberExclItemIds)));
                 }
-                payService.clearManual(order, myId, promo.getName());
+                payService.clearManual(order, myId, joinedEntryNames(nextList));
             }
-            String before = order.getPromoId() == null ? BarDiscountLogService.NONE : order.getPromoName();
-            writeApplied(ctx, promo, rule, deal, myId);
+            // 人工重新应用本活动：移出单条撤销黑名单
+            List<Long> revoked = order.getRevokedPromoIds() == null ? null : new ArrayList<>(order.getRevokedPromoIds());
+            if (revoked != null && revoked.remove(promo.getId())) {
+                orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                        .eq(BarOrderDO::getId, order.getId())
+                        .set(BarOrderDO::getRevokedPromoIds, revoked.isEmpty() ? null : toJson(revoked)));
+                order.setRevokedPromoIds(revoked.isEmpty() ? null : revoked);
+            }
+            String before = joinedEntryNames(existing);
+            writeAppliedList(ctx, nextList, stacked);
             if (!manual) {
-                discountLogService.log(order.getId(), ACTION_PROMO_APPLY, before, promo.getName(), myId);
+                discountLogService.log(order.getId(), ACTION_PROMO_APPLY, before, joinedEntryNames(nextList), myId);
             }
-            // 应收变了：照结账的规矩看一遍（只收了套餐券的单可能正好收齐；代金券抵多少跟着重算）
             payService.afterTotalChanged(order);
         });
     }
 
-    /**
-     * 把一张单上用的打折、满减取消掉。别人用的，要店主、他本人或者岗位能用这一条的人（PROMO_REMOVE_DENIED）。没用着就什么都不做。
-     * 清掉（含每样酒让的）、记一条"取消"都在核心里做（BarPayService.clearPromo）
-     */
+    /** 兼容旧调用：撤销整单全部活动 */
     public void remove(Long orderId) {
+        remove(orderId, null);
+    }
+
+    /**
+     * v1.1.2 #3 撤销活动折扣：promoId == null 全撤（并置 auto_promo_revoked=1）；
+     * promoId != null 仅单条撤销该活动（若为自动活动则写入 revoked_promo_ids 防钩子重挂），其余叠加活动按顺序重新计算。
+     */
+    public void remove(Long orderId, Long promoId) {
         transactionTemplate.executeWithoutResult(tx -> {
             BarOrderDO order = payService.lockOpenOrder(orderId);
-            if (order.getPromoId() == null) {
+            List<BarOrderDO.AppliedPromo> existing = effectiveAppliedPromos(order);
+            if (existing.isEmpty()) {
                 return;
             }
             requireDiscountOpen(order);
-            // 1.0.14：人工撤销优惠（含自动参与折扣或手动活动）必须在 clearPromo + afterTotalChanged 之前同时写入库和内存，防钩子当场重挂
-            orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
-                    .eq(BarOrderDO::getId, order.getId())
-                    .set(BarOrderDO::getAutoPromoRevoked, true));
-            order.setAutoPromoRevoked(true);
-            payService.clearPromo(order, SecurityFrameworkUtils.getLoginUserId());
+            Long myId = SecurityFrameworkUtils.getLoginUserId();
+            if (promoId == null) {
+                LinkedHashSet<Long> revoked = new LinkedHashSet<>(order.getRevokedPromoIds() == null ? List.of() : order.getRevokedPromoIds());
+                for (BarOrderDO.AppliedPromo ap : existing) {
+                    if (Boolean.TRUE.equals(ap.getAuto())) {
+                        revoked.add(ap.getPromoId());
+                    }
+                }
+                List<Long> revList = new ArrayList<>(revoked);
+                orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                        .eq(BarOrderDO::getId, order.getId())
+                        .set(BarOrderDO::getAutoPromoRevoked, true)
+                        .set(BarOrderDO::getRevokedPromoIds, revList.isEmpty() ? null : toJson(revList)));
+                order.setAutoPromoRevoked(true);
+                order.setRevokedPromoIds(revList.isEmpty() ? null : revList);
+                payService.clearPromo(order, myId);
+                payService.afterTotalChanged(order);
+                return;
+            }
+            BarOrderDO.AppliedPromo target = existing.stream()
+                    .filter(ap -> promoId.equals(ap.getPromoId()))
+                    .findFirst().orElse(null);
+            if (target == null) {
+                return;
+            }
+            if (!payService.canTouchPromoEntry(target)) {
+                throw exception(PROMO_REMOVE_DENIED, staffNameService.getNickname(target.getBy()));
+            }
+            List<BarOrderDO.AppliedPromo> remain = new ArrayList<>();
+            for (BarOrderDO.AppliedPromo ap : existing) {
+                if (!promoId.equals(ap.getPromoId())) {
+                    remain.add(ap);
+                }
+            }
+            if (Boolean.TRUE.equals(target.getAuto())) {
+                LinkedHashSet<Long> revoked = new LinkedHashSet<>(order.getRevokedPromoIds() == null ? List.of() : order.getRevokedPromoIds());
+                revoked.add(promoId);
+                List<Long> revList = new ArrayList<>(revoked);
+                orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                        .eq(BarOrderDO::getId, order.getId())
+                        .set(BarOrderDO::getRevokedPromoIds, toJson(revList)));
+                order.setRevokedPromoIds(revList);
+            }
+            String before = joinedEntryNames(existing);
+            if (remain.isEmpty()) {
+                clearAppliedFieldsOnly(order);
+            } else {
+                OrderCtx ctx = load(order);
+                // 必须先清零内存明细再写，防同额跳过失步
+                StackedDeal stacked = computeStacked(ctx, remain, null);
+                writeAppliedList(ctx, remain, stacked);
+            }
+            discountLogService.log(order.getId(), ACTION_PROMO_REMOVE, before, joinedEntryNames(remain), myId);
             payService.afterTotalChanged(order);
         });
     }
 
+    private void clearAppliedFieldsOnly(BarOrderDO order) {
+        orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
+                .eq(BarOrderDO::getId, order.getId())
+                .set(BarOrderDO::getPromoId, null)
+                .set(BarOrderDO::getPromoName, null)
+                .set(BarOrderDO::getPromoRule, null)
+                .set(BarOrderDO::getAppliedPromos, null)
+                .set(BarOrderDO::getPromoBy, null)
+                .set(BarOrderDO::getPromoOff, 0));
+        itemMapper.update(null, new LambdaUpdateWrapper<BarOrderItemDO>()
+                .eq(BarOrderItemDO::getOrderId, order.getId())
+                .ne(BarOrderItemDO::getPromoOff, 0)
+                .set(BarOrderItemDO::getPromoOff, 0));
+        order.setPromoId(null);
+        order.setPromoName(null);
+        order.setPromoRule(null);
+        order.setAppliedPromos(null);
+        order.setPromoBy(null);
+        order.setPromoOff(0);
+    }
+
     /**
-     * 单上的合计变了（加单、退单、赠送、并台、补单）：用着的打折、满减按存下的样子重算，只写变了的；算出来是 0 也照样挂着。
-     * 没存样子的老单按现在这条优惠算，这条已经删了才去掉（记一条"已删除"）。调用时这张单已经锁住
+     * 单上的合计变了（加单、退单、赠送、并台、补单）：逐条按存下的样子重算叠加，只写变了的；
+     * 含自动挂载活动且未锁定收款/扫码/反结账时复跑自动活动比优（严格保留手工添加的叠加活动！）。
      */
     @Override
     public void onTotalChanged(BarOrderDO order) {
-        if (order.getPromoId() == null) {
-            // Carbon P1-3：无已用优惠、无手动折扣且单点未收款时，自动检查是否命中启用中的「自动参与折扣」活动（收银台 / 扫码点单分渠道匹配最优）
+        List<BarOrderDO.AppliedPromo> existing = effectiveAppliedPromos(order);
+        if (existing.isEmpty()) {
             tryAutoApply(order);
             return;
         }
-        PromoRule rule = order.getPromoRule();
-        // 1.0.13 #1 + rc2 P2-1：系统自动挂载的折扣（rule.auto==true 或兼容老单 promoBy==null）在未收款/非扫码中/非反结账态下，
-        // 统一复跑全部生效自动活动比优（停用即撤、加单/改差自动切换更优生效自动活动，无命中则清空）。
-        if (isAutoApplied(order) && !BarSettleService.inReopen(order) && normalPaid(order) <= 0 && !hasPending(order.getId())) {
+        boolean hasAuto = existing.stream().anyMatch(ap -> Boolean.TRUE.equals(ap.getAuto()));
+        boolean allExistingStackable = !Boolean.TRUE.equals(order.getAutoPromoRevoked())
+                && existing.stream().allMatch(e -> e.getRule() != null && Boolean.TRUE.equals(e.getRule().getStackWithPromo()));
+        if ((hasAuto || allExistingStackable) && !hasManual(order)
+                && !BarSettleService.inReopen(order) && normalPaid(order) <= 0 && !hasPending(order.getId())) {
             reconcileBestAutoPromoInTx(order);
             return;
         }
-        if (rule == null) {
-            BarPromoDO promo = promoMapper.selectById(order.getPromoId());
-            if (promo == null || promo.getType() == BarPromoDO.TYPE_GIFT) {
-                // 系统做的：清掉、记一条"删掉的优惠自动取消"
-                payService.clearPromo(order, null);
-                return;
-            }
-            rule = snapshot(promo);
-        }
         OrderCtx ctx = load(order);
-        Deal deal = compute(ctx, rule, false);
-        writeItems(ctx, deal.perItem);
-        if (nz(order.getPromoOff()) != deal.off) {
-            orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>().eq(BarOrderDO::getId, order.getId())
-                    .set(BarOrderDO::getPromoOff, deal.off));
-            order.setPromoOff(deal.off);
+        List<BarOrderDO.AppliedPromo> resolved = new ArrayList<>();
+        Map<Long, PromoRule> fallbackRules = new HashMap<>();
+        boolean deletedAny = false;
+        for (BarOrderDO.AppliedPromo ap : existing) {
+            if (ap.getRule() == null) {
+                BarPromoDO promo = promoMapper.selectById(ap.getPromoId());
+                if (promo == null || promo.getType() == BarPromoDO.TYPE_GIFT) {
+                    deletedAny = true;
+                    continue;
+                }
+                // 严禁把实时活动 positionIds 覆写进老单 promo_rule，仅在本次局部计算临时使用计价规则
+                fallbackRules.put(ap.getPromoId(), snapshot(promo));
+            }
+            resolved.add(ap);
+        }
+        if (deletedAny && resolved.isEmpty()) {
+            payService.clearPromo(order, null);
+            return;
+        }
+        StackedDeal stacked = computeStacked(ctx, resolved, null, fallbackRules);
+        writeAppliedList(ctx, resolved, stacked);
+        if (deletedAny) {
+            discountLogService.log(order.getId(), ACTION_PROMO_GONE, joinedEntryNames(existing), joinedEntryNames(resolved), null);
         }
     }
 
     public static boolean isAutoApplied(BarOrderDO order) {
-        if (order == null || order.getPromoId() == null) {
+        List<BarOrderDO.AppliedPromo> list = effectiveAppliedPromos(order);
+        if (list.isEmpty()) {
             return false;
         }
-        PromoRule r = order.getPromoRule();
-        if (r != null && r.getAuto() != null) {
-            return Boolean.TRUE.equals(r.getAuto());
-        }
-        return order.getPromoBy() == null;
+        return list.stream().allMatch(ap -> Boolean.TRUE.equals(ap.getAuto()));
     }
 
     private boolean matchesAutoChannel(BarPromoDO p, OrderCtx ctx) {
@@ -822,12 +1086,18 @@ public class BarPromoService implements BarTotalChangedHook {
         if (promoId == null) {
             return;
         }
+        // 查询全部进行中且带优惠的在桌单，在内存中匹配 applied_promos 里的任意自动活动（防止副槽自动活动停用后漏撤）
         List<BarOrderDO> candidates = orderMapper.selectList(new LambdaQueryWrapperX<BarOrderDO>()
                 .eq(BarOrderDO::getStatus, BarOrderDO.STATUS_OPEN)
-                .eq(BarOrderDO::getPromoId, promoId)
+                .isNotNull(BarOrderDO::getPromoId)
                 .orderByAsc(BarOrderDO::getId));
         for (BarOrderDO cand : candidates) {
             if (cand == null || cand.getId() == null) {
+                continue;
+            }
+            boolean hitAuto = effectiveAppliedPromos(cand).stream()
+                    .anyMatch(ap -> promoId.equals(ap.getPromoId()) && Boolean.TRUE.equals(ap.getAuto()));
+            if (!hitAuto) {
                 continue;
             }
             for (int attempt = 1; attempt <= 3; attempt++) {
@@ -838,7 +1108,9 @@ public class BarPromoService implements BarTotalChangedHook {
                         if (locked == null || !Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(locked.getStatus())) {
                             return;
                         }
-                        if (!promoId.equals(locked.getPromoId()) || !isAutoApplied(locked)) {
+                        boolean stillAuto = effectiveAppliedPromos(locked).stream()
+                                .anyMatch(ap -> promoId.equals(ap.getPromoId()) && Boolean.TRUE.equals(ap.getAuto()));
+                        if (!stillAuto) {
                             return;
                         }
                         if (BarSettleService.inReopen(locked) || normalPaid(locked) > 0 || hasPending(locked.getId())) {
@@ -862,7 +1134,7 @@ public class BarPromoService implements BarTotalChangedHook {
         }
     }
 
-    /** 1.0.13-rc2 P2-1：对已自动挂载折扣的未锁定开放单统一复跑全部生效自动活动比优（FOR SHARE 防 RR 快照漏看停用/改规则） */
+    /** 1.0.13-rc2 P2-1 + v1.1.2 #3：复跑全部生效自动活动比优（保留手工叠加活动，尊重单条 revokedPromoIds 黑名单） */
     private void reconcileBestAutoPromoInTx(BarOrderDO order) {
         if (order == null || !Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(order.getStatus())) {
             return;
@@ -870,15 +1142,17 @@ public class BarPromoService implements BarTotalChangedHook {
         if (hasManual(order) || normalPaid(order) > 0 || BarSettleService.inReopen(order) || hasPending(order.getId())) {
             return;
         }
-        if (Boolean.TRUE.equals(order.getAutoPromoRevoked())) {
-            if (order.getPromoId() != null && isAutoApplied(order)) {
-                payService.clearPromo(order, null);
-            }
-            return;
-        }
-        if (!moduleService.isOn(cn.iocoder.yudao.module.bar.enums.BarModules.PROMO)) {
-            if (order.getPromoId() != null) {
-                payService.clearPromo(order, null);
+        List<BarOrderDO.AppliedPromo> manualEntries = effectiveAppliedPromos(order).stream()
+                .filter(ap -> !Boolean.TRUE.equals(ap.getAuto()))
+                .toList();
+        if (Boolean.TRUE.equals(order.getAutoPromoRevoked()) || !moduleService.isOn(cn.iocoder.yudao.module.bar.enums.BarModules.PROMO)) {
+            if (manualEntries.isEmpty()) {
+                if (!effectiveAppliedPromos(order).isEmpty()) {
+                    payService.clearPromo(order, null);
+                }
+            } else {
+                OrderCtx ctx = load(order);
+                writeAppliedList(ctx, manualEntries, computeStacked(ctx, manualEntries, null));
             }
             return;
         }
@@ -889,43 +1163,84 @@ public class BarPromoService implements BarTotalChangedHook {
                 .orderByAsc(BarPromoDO::getId)
                 .last("FOR SHARE"));
         OrderCtx ctx = load(order);
-        if (!ctx.promoGifts().isEmpty() || autos.isEmpty()) {
-            if (order.getPromoId() != null) {
-                payService.clearPromo(order, null);
+        Map<Long, BarPromoDO> promoMap = ctx.promoGifts().isEmpty() ? Map.of() : lockGiftPromosForShare(ctx.promoGifts());
+        boolean giftsOk = ctx.promoGifts().isEmpty() || allGiftsAllowStack(ctx.promoGifts(), promoMap);
+        if (!giftsOk || autos.isEmpty()) {
+            if (manualEntries.isEmpty()) {
+                if (!effectiveAppliedPromos(order).isEmpty()) {
+                    payService.clearPromo(order, null);
+                }
+            } else {
+                writeAppliedList(ctx, manualEntries, computeStacked(ctx, manualEntries, null));
             }
             return;
         }
+        Set<Long> manualIds = manualEntries.stream().map(BarOrderDO.AppliedPromo::getPromoId).collect(Collectors.toSet());
+        int baseOff = manualEntries.isEmpty() ? 0 : computeStacked(ctx, manualEntries, null).totalOff;
         BarPromoDO bestPromo = null;
         PromoRule bestRule = null;
-        Deal bestDeal = null;
+        StackedDeal bestStacked = null;
+        int bestGain = 0;
         for (BarPromoDO p : autos) {
+            if (manualIds.contains(p.getId()) || isRevokedPromo(order, p.getId())) {
+                continue;
+            }
+            if (!ctx.promoGifts().isEmpty() && !Boolean.TRUE.equals(p.getStackWithPromo())) {
+                continue;
+            }
+            if (!manualEntries.isEmpty() && !canStackWithExisting(manualEntries, p)) {
+                continue;
+            }
             if (!matchesAutoChannel(p, ctx)) {
                 continue;
             }
             PromoRule r = snapshot(p);
             r.setAuto(true);
-            Deal d = compute(ctx, r, true);
-            if (d.reason == null && d.off > 0 && (bestDeal == null || d.off > bestDeal.off)) {
+            BarOrderDO.AppliedPromo cand = new BarOrderDO.AppliedPromo();
+            cand.setPromoId(p.getId());
+            cand.setName(p.getName());
+            cand.setRule(r);
+            cand.setAuto(true);
+            cand.setSeq(manualEntries.stream().mapToInt(e -> e.getSeq() == null ? 0 : e.getSeq()).max().orElse(0) + 1);
+            List<BarOrderDO.AppliedPromo> tryList = new ArrayList<>(manualEntries);
+            tryList.add(cand);
+            StackedDeal st = computeStacked(ctx, tryList, null);
+            int gain = st.totalOff - baseOff;
+            if (st.perPromoReason.get(p.getId()) == null && gain > 0 && gain > bestGain) {
                 bestPromo = p;
                 bestRule = r;
-                bestDeal = d;
+                bestStacked = st;
+                bestGain = gain;
             }
         }
-        if (bestPromo == null || bestRule == null || bestDeal == null) {
-            if (order.getPromoId() != null) {
+        List<BarOrderDO.AppliedPromo> finalList = new ArrayList<>(manualEntries);
+        if (bestPromo != null && bestRule != null && bestStacked != null) {
+            BarOrderDO.AppliedPromo chosen = new BarOrderDO.AppliedPromo();
+            chosen.setPromoId(bestPromo.getId());
+            chosen.setName(bestPromo.getName());
+            chosen.setRule(bestRule);
+            chosen.setBy(null);
+            chosen.setAuto(true);
+            chosen.setSeq(manualEntries.stream().mapToInt(e -> e.getSeq() == null ? 0 : e.getSeq()).max().orElse(0) + 1);
+            finalList.add(chosen);
+        }
+        if (finalList.isEmpty()) {
+            if (!effectiveAppliedPromos(order).isEmpty()) {
                 payService.clearPromo(order, null);
             }
             return;
         }
-        if (order.getPromoId() != null && !bestPromo.getId().equals(order.getPromoId())) {
-            payService.clearPromo(order, null);
-            // 1.0.13-rc3 L3 P1：clearPromo 已将 DB 明细 promo_off 清零，必须同步清零内存 ctx.items，防 writeItems 跳过同额行导致账实失步
-            ctx.items.forEach(it -> it.setPromoOff(0));
-        }
-        writeApplied(ctx, bestPromo, bestRule, bestDeal, null);
+        StackedDeal finalDeal = bestStacked != null ? bestStacked : computeStacked(ctx, finalList, null);
+        // 同步清空内存明细 promo_off 防同额跳过
+        ctx.items.forEach(it -> it.setPromoOff(0));
+        itemMapper.update(null, new LambdaUpdateWrapper<BarOrderItemDO>()
+                .eq(BarOrderItemDO::getOrderId, order.getId())
+                .ne(BarOrderItemDO::getPromoOff, 0)
+                .set(BarOrderItemDO::getPromoOff, 0));
+        writeAppliedList(ctx, finalList, finalDeal);
     }
 
-    /** Carbon P1-3 + 1.0.13 #1：按批次渠道（扫码点单 / 收银台）自动挂载最优「自动参与」限时折扣活动（写前 FOR SHARE 复检防停用并发幽灵挂载） */
+    /** Carbon P1-3 + 1.0.13 #1 + v1.1.2 #3：自动挂载最优「自动参与」折扣（尊重 revokedPromoIds 黑名单） */
     private void tryAutoApply(BarOrderDO order) {
         if (order == null || !Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(order.getStatus())) {
             return;
@@ -945,9 +1260,11 @@ public class BarPromoService implements BarTotalChangedHook {
         }
         OrderCtx ctx = load(order);
         if (!ctx.promoGifts().isEmpty()) {
-            return;
+            Map<Long, BarPromoDO> promoMap = lockGiftPromosForShare(ctx.promoGifts());
+            if (!allGiftsAllowStack(ctx.promoGifts(), promoMap)) {
+                return;
+            }
         }
-        // Helium P2：仅按仍含未退有效金额明细的批次判定渠道，防已全退空批次误触发跨渠道自动折扣
         Set<Long> activeBatchIds = ctx.items.stream()
                 .filter(it -> BarOrderItemDO.kindOf(it.getKind()) == BarOrderItemDO.KIND_NORMAL && nz(it.getAmount()) > 0 && it.getBatchId() != null)
                 .map(BarOrderItemDO::getBatchId)
@@ -961,6 +1278,12 @@ public class BarPromoService implements BarTotalChangedHook {
         PromoRule bestRule = null;
         Deal bestDeal = null;
         for (BarPromoDO p : autos) {
+            if (isRevokedPromo(order, p.getId())) {
+                continue;
+            }
+            if (!ctx.promoGifts().isEmpty() && !Boolean.TRUE.equals(p.getStackWithPromo())) {
+                continue;
+            }
             boolean okScan = Boolean.TRUE.equals(p.getAutoApplyScan()) && !Boolean.FALSE.equals(p.getAllowScan()) && hasScanBatch;
             boolean okCashier = Boolean.TRUE.equals(p.getAutoApplyCashier()) && !Boolean.FALSE.equals(p.getAllowCashier()) && hasCashierBatch;
             if (!okScan && !okCashier) {
@@ -976,7 +1299,6 @@ public class BarPromoService implements BarTotalChangedHook {
             }
         }
         if (bestPromo != null && bestRule != null && bestDeal != null) {
-            // Helium 闭门会防 TOCTOU：锁序 bar_order -> bar_promo(FOR SHARE)，写前当前读确认活动未被并发停用/改规则
             BarPromoDO fresh = promoMapper.selectOne(new LambdaQueryWrapperX<BarPromoDO>()
                     .eq(BarPromoDO::getId, bestPromo.getId()).last("FOR SHARE"));
             if (fresh == null || !Boolean.TRUE.equals(fresh.getEnabled())
@@ -986,9 +1308,17 @@ public class BarPromoService implements BarTotalChangedHook {
             }
             PromoRule freshRule = snapshot(fresh);
             freshRule.setAuto(true);
-            Deal freshDeal = compute(ctx, freshRule, true);
-            if (freshDeal.reason == null && freshDeal.off > 0) {
-                writeApplied(ctx, fresh, freshRule, freshDeal, null);
+            BarOrderDO.AppliedPromo entry = new BarOrderDO.AppliedPromo();
+            entry.setPromoId(fresh.getId());
+            entry.setName(fresh.getName());
+            entry.setRule(freshRule);
+            entry.setBy(null);
+            entry.setAuto(true);
+            entry.setSeq(1);
+            List<BarOrderDO.AppliedPromo> list = List.of(entry);
+            StackedDeal st = computeStacked(ctx, list, null);
+            if (st.perPromoReason.get(fresh.getId()) == null && st.totalOff > 0) {
+                writeAppliedList(ctx, list, st);
             }
         }
     }
@@ -1027,32 +1357,51 @@ public class BarPromoService implements BarTotalChangedHook {
         return names.isEmpty() ? "手动" : names;
     }
 
-    /** 换完以后的应收：手动折扣清掉、预设优惠让 deal.off，并按 stackWithMember 精准投影 memberPriceOff */
-    private int payableAfter(BarOrderDO order, Deal deal, boolean stackWithMember) {
+    /** 换完以后的应收：手动折扣清掉、预设优惠让 totalOff，并按行级 memberExclItemIds 精准投影 memberPriceOff */
+    private int payableAfter(BarOrderDO order, Map<Long, Integer> perItem, int totalOff, Set<Long> memberExclItemIds) {
         int projMemberOff = memberPricingService.previewMemberPriceOffWithPromo(
-                order.getId(), order.getMemberPriceCardId() != null, deal == null ? Map.of() : deal.perItem, stackWithMember);
+                order.getId(), order.getMemberPriceCardId() != null, perItem == null ? Map.of() : perItem, memberExclItemIds);
         int base = BarPayService.payable(nz(order.getTotalAmount()), nz(order.getGrouponAmount()), 100, 0,
-                deal == null ? 0 : deal.off, projMemberOff,
+                totalOff, projMemberOff,
                 Boolean.TRUE.equals(order.getWipeZero()), nz(order.getGrouponOff()));
         int setPart = nz(order.getGrouponAmount());
         int voucherOff = Math.min(Math.max(0, base - setPart), Math.max(0, nz(order.getVoucherDiscountAmount())));
         return Math.max(setPart, base - voucherOff) + minSpendService.of(order);
     }
 
-    /** 把这一条写到单上（库里和 order 对象里都写），每样酒让多少写到明细上（只更新变了的那几行） */
-    private void writeApplied(OrderCtx ctx, BarPromoDO promo, PromoRule rule, Deal deal, Long by) {
+    /** 把叠加活动列表写回订单（主槽 promoId/promoName/promoRule/promoBy/promoOff 同步取最大让利项与合计），并精确更新每样酒 promo_off */
+    private void writeAppliedList(OrderCtx ctx, List<BarOrderDO.AppliedPromo> list, StackedDeal stacked) {
         BarOrderDO order = ctx.order;
+        List<BarOrderDO.AppliedPromo> persisted = new ArrayList<>();
+        for (BarOrderDO.AppliedPromo ap : list) {
+            ap.setOff(stacked.perPromoOff.getOrDefault(ap.getPromoId(), 0));
+            ap.setItemIds(stacked.perPromoItemIds.getOrDefault(ap.getPromoId(), List.of()));
+            persisted.add(ap);
+        }
+        // 主槽兼容字段：挑让利最大的一条（平手按 seq 最小），promoOff 始终等于所有叠加活动让利合计
+        BarOrderDO.AppliedPromo primary = persisted.stream()
+                .max(Comparator.comparingInt((BarOrderDO.AppliedPromo a) -> nz(a.getOff()))
+                        .thenComparingInt(a -> -(a.getSeq() == null ? 0 : a.getSeq())))
+                .orElse(null);
+        Long pId = primary == null ? null : primary.getPromoId();
+        String pName = primary == null ? null : primary.getName();
+        PromoRule pRule = primary == null ? null : primary.getRule();
+        Long pBy = primary == null ? null : primary.getBy();
+        int totalOff = stacked.totalOff;
         orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>().eq(BarOrderDO::getId, order.getId())
-                .set(BarOrderDO::getPromoId, promo.getId()).set(BarOrderDO::getPromoName, promo.getName())
-                // JSON 栏用 wrapper 写不走 typeHandler：先转成字符串（见 BarOrderDO 开头）
-                .set(BarOrderDO::getPromoRule, JsonUtils.toJsonString(rule))
-                .set(BarOrderDO::getPromoBy, by).set(BarOrderDO::getPromoOff, deal.off));
-        order.setPromoId(promo.getId());
-        order.setPromoName(promo.getName());
-        order.setPromoRule(rule);
-        order.setPromoBy(by);
-        order.setPromoOff(deal.off);
-        writeItems(ctx, deal.perItem);
+                .set(BarOrderDO::getPromoId, pId)
+                .set(BarOrderDO::getPromoName, pName)
+                .set(BarOrderDO::getPromoRule, pRule == null ? null : JsonUtils.toJsonString(pRule))
+                .set(BarOrderDO::getAppliedPromos, persisted.isEmpty() ? null : JsonUtils.toJsonString(persisted))
+                .set(BarOrderDO::getPromoBy, pBy)
+                .set(BarOrderDO::getPromoOff, totalOff));
+        order.setPromoId(pId);
+        order.setPromoName(pName);
+        order.setPromoRule(pRule);
+        order.setAppliedPromos(persisted.isEmpty() ? null : persisted);
+        order.setPromoBy(pBy);
+        order.setPromoOff(totalOff);
+        writeItems(ctx, stacked.totalPerItem);
     }
 
     /** 每样酒让多少写到明细上：不在 perItem 里的是 0。只更新变了的那几行 */
@@ -1074,7 +1423,83 @@ public class BarPromoService implements BarTotalChangedHook {
      * 一条打折、满减用在这张单上，每样酒让多少（类开头第二部分）。strict：点"用"的那一刻，满减要够门槛才算数（不够写差多少）；
      * 重算时不 strict，满减照封顶算。reason：用不了的原因，重算时是"让 0 元、满减不够门槛"的说明
      */
-    private Deal compute(OrderCtx ctx, PromoRule rule, boolean strict) {
+    /**
+     * v1.1.2 #3 多活动顺序递减折上折引擎（严格整数分、团购 kind!=0 永不参与折扣、防负应收）：
+     * 计算序：指定分类/酒款打折 → 整单打折 → 指定分类/酒款满减 → 整单满减；同档按 seq ASC, promoId ASC。
+     * 数学恒等式：totalOff == Σ perPromoOff == Σ totalPerItem，且 ∀ 单点明细 totalPerItem[i] <= item.amount。
+     */
+    /** 只读模拟：剔除 excludeItemIds 后（如未呼先付批次），按多活动叠加顺序重算总活动让利（不改库） */
+    public int computePromoOffOnItems(BarOrderDO order, Collection<Long> excludeItemIds) {
+        if (order == null) {
+            return 0;
+        }
+        List<BarOrderDO.AppliedPromo> existing = effectiveAppliedPromos(order);
+        if (existing.isEmpty()) {
+            return 0;
+        }
+        OrderCtx full = load(order);
+        Set<Long> excluded = excludeItemIds == null ? Set.of() : new HashSet<>(excludeItemIds);
+        List<BarOrderItemDO> keptItems = full.items.stream()
+                .filter(it -> !excluded.contains(it.getId()))
+                .toList();
+        OrderCtx simCtx = new OrderCtx(order, keptItems, full.batches);
+        Map<Long, PromoRule> fallback = new HashMap<>();
+        for (BarOrderDO.AppliedPromo ap : existing) {
+            if (ap.getRule() == null && ap.getPromoId() != null) {
+                BarPromoDO p = promoMapper.selectById(ap.getPromoId());
+                if (p != null && p.getType() != BarPromoDO.TYPE_GIFT) {
+                    fallback.put(ap.getPromoId(), snapshot(p));
+                }
+            }
+        }
+        return computeStacked(simCtx, existing, null, fallback).totalOff;
+    }
+
+    private StackedDeal computeStacked(OrderCtx ctx, List<BarOrderDO.AppliedPromo> entries, Long strictPromoId) {
+        return computeStacked(ctx, entries, strictPromoId, Map.of());
+    }
+
+    private StackedDeal computeStacked(OrderCtx ctx, List<BarOrderDO.AppliedPromo> entries, Long strictPromoId, Map<Long, PromoRule> fallbackRules) {
+        StackedDeal res = new StackedDeal();
+        Map<Long, Integer> remaining = new LinkedHashMap<>();
+        for (BarOrderItemDO item : ctx.items) {
+            if (BarOrderItemDO.kindOf(item.getKind()) == BarOrderItemDO.KIND_NORMAL && nz(item.getAmount()) > 0) {
+                remaining.put(item.getId(), nz(item.getAmount()));
+            }
+        }
+        for (BarOrderDO.AppliedPromo ap : sortForCompute(entries)) {
+            PromoRule rule = ap.getRule() != null ? ap.getRule() : fallbackRules.get(ap.getPromoId());
+            if (rule == null) {
+                res.perPromoOff.put(ap.getPromoId(), 0);
+                continue;
+            }
+            Deal d = computeOnRemaining(ctx, rule, remaining, Objects.equals(ap.getPromoId(), strictPromoId));
+            res.perPromoOff.put(ap.getPromoId(), d.off);
+            if (d.reason != null) {
+                res.perPromoReason.put(ap.getPromoId(), d.reason);
+                if (Objects.equals(ap.getPromoId(), strictPromoId)) {
+                    res.strictError = d.reason;
+                }
+            }
+            res.totalOff += d.off;
+            List<Long> hitItemIds = new ArrayList<>();
+            boolean stackMember = Boolean.TRUE.equals(rule.getStackWithMember());
+            d.perItem.forEach((itemId, share) -> {
+                if (share != null && share > 0) {
+                    hitItemIds.add(itemId);
+                    if (!stackMember) {
+                        res.memberExclItemIds.add(itemId);
+                    }
+                }
+                res.totalPerItem.merge(itemId, share, Integer::sum);
+                remaining.computeIfPresent(itemId, (k, v) -> Math.max(0, v - share));
+            });
+            res.perPromoItemIds.put(ap.getPromoId(), hitItemIds);
+        }
+        return res;
+    }
+
+    private Deal computeOnRemaining(OrderCtx ctx, PromoRule rule, Map<Long, Integer> remaining, boolean strict) {
         Deal deal = new Deal();
         Set<Long> categories = new HashSet<>();
         Set<Long> products = new HashSet<>();
@@ -1089,7 +1514,11 @@ public class BarPromoService implements BarTotalChangedHook {
         Map<Long, Integer> weights = new LinkedHashMap<>();
         long e = 0;
         for (BarOrderItemDO item : ctx.items) {
-            if (BarOrderItemDO.kindOf(item.getKind()) != BarOrderItemDO.KIND_NORMAL || nz(item.getAmount()) <= 0) {
+            if (BarOrderItemDO.kindOf(item.getKind()) != BarOrderItemDO.KIND_NORMAL) {
+                continue;
+            }
+            int avail = remaining.getOrDefault(item.getId(), 0);
+            if (avail <= 0) {
                 continue;
             }
             if (scoped && !products.contains(item.getProductId())
@@ -1097,7 +1526,6 @@ public class BarPromoService implements BarTotalChangedHook {
                 continue;
             }
             BarOrderBatchDO batch = ctx.batches.get(item.getBatchId());
-            // Carbon P1-3 + Helium B1：按批次下单渠道强过滤 allowScan / allowCashier；自动参与折扣时严按 autoApplyScan / autoApplyCashier 分渠道计折，防跨渠道泄漏
             boolean isScanBatch = batch != null && Boolean.TRUE.equals(batch.getSelfOrder());
             if (isScanBatch && Boolean.FALSE.equals(rule.getAllowScan())) {
                 continue;
@@ -1116,8 +1544,8 @@ public class BarPromoService implements BarTotalChangedHook {
             if (!inTime(rule, bizDateOf(batch), timeOf(batch))) {
                 continue;
             }
-            weights.put(item.getId(), item.getAmount());
-            e += item.getAmount();
+            weights.put(item.getId(), avail);
+            e += avail;
         }
         deal.eligible = Math.toIntExact(e);
         if (e == 0) {
@@ -1129,7 +1557,6 @@ public class BarPromoService implements BarTotalChangedHook {
         } else {
             int threshold = nz(rule.getThreshold());
             if (deal.eligible < threshold) {
-                // 单上有套餐、又不限范围时说"单点还差"：套餐不算在满多少里
                 boolean setOnly = ctx.order.getGrouponAmount() != null && ctx.order.getGrouponAmount() > 0 && !scoped;
                 deal.reason = (setOnly ? "单点还差 ¥" : "还差 ¥") + yuan(threshold - deal.eligible) + " 才满 " + yuan(threshold);
                 if (strict) {
@@ -1142,6 +1569,16 @@ public class BarPromoService implements BarTotalChangedHook {
             deal.perItem.putAll(BarShareService.allocate(deal.off, weights));
         }
         return deal;
+    }
+
+    private Deal compute(OrderCtx ctx, PromoRule rule, boolean strict) {
+        Map<Long, Integer> remaining = new LinkedHashMap<>();
+        for (BarOrderItemDO item : ctx.items) {
+            if (BarOrderItemDO.kindOf(item.getKind()) == BarOrderItemDO.KIND_NORMAL && nz(item.getAmount()) > 0) {
+                remaining.put(item.getId(), nz(item.getAmount()));
+            }
+        }
+        return computeOnRemaining(ctx, rule, remaining, strict);
     }
 
     /** 一样能用的酒都没有时的原因："没有 19:00–21:00 点的招牌""没有招牌""团购套餐不参加优惠" */
@@ -1269,18 +1706,19 @@ public class BarPromoService implements BarTotalChangedHook {
         Map<Long, List<BarOrderAdjustDO>> giftsByPromo = ctx.promoGifts().stream()
                 .collect(Collectors.groupingBy(BarOrderAdjustDO::getPromoId, LinkedHashMap::new, Collectors.toList()));
         BarOrderAdjustDO firstGift = ctx.promoGifts().isEmpty() ? null : ctx.promoGifts().get(0);
-        Long onId = order.getPromoId();
-
+        List<BarOrderDO.AppliedPromo> existing = effectiveAppliedPromos(order);
+        Map<Long, BarOrderDO.AppliedPromo> existingById = existing.stream()
+                .collect(Collectors.toMap(BarOrderDO.AppliedPromo::getPromoId, a -> a, (a, b) -> a, LinkedHashMap::new));
         TreeMap<Long, Offer> shown = new TreeMap<>();
         for (BarPromoDO p : all) {
             if (Boolean.TRUE.equals(p.getEnabled()) && permService.canUsePromo(me, p)) {
                 shown.put(p.getId(), new Offer(p));
             }
         }
-        if (onId != null) {
-            BarPromoDO view = appliedView(order, byId.get(onId));
+        for (BarOrderDO.AppliedPromo ap : existing) {
+            BarPromoDO view = appliedEntryView(ap, byId.get(ap.getPromoId()));
             if (view != null) {
-                shown.put(onId, new Offer(view));
+                shown.put(ap.getPromoId(), new Offer(view));
             }
         }
         for (Map.Entry<Long, List<BarOrderAdjustDO>> e : giftsByPromo.entrySet()) {
@@ -1290,28 +1728,34 @@ public class BarPromoService implements BarTotalChangedHook {
             }
         }
 
-        // 送酒不能用的原因、打折满减不能用的原因（跟 apply 里查的一样）
+        StackedDeal curStacked = existing.isEmpty() ? new StackedDeal() : computeStacked(ctx, existing, null);
+        boolean hasMemberCard = order.getMemberPriceCardId() != null;
+        int curMemberOff = hasMemberCard
+                ? memberPricingService.previewMemberPriceOffWithPromo(orderId, true, curStacked.totalPerItem, curStacked.memberExclItemIds)
+                : 0;
         boolean open = Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(order.getStatus());
         String giftLock = !open ? ORDER_NOT_OPEN.getMsg() : hasPending(orderId) ? PENDING_HINT : null;
         String discountLock = giftLock != null ? giftLock
                 : !BarSettleService.inReopen(order) && normalPaid(order) > 0 ? PAY_DISCOUNT_LOCKED.getMsg() : null;
+        boolean giftsAllowStack = ctx.promoGifts().isEmpty() || allGiftsAllowStack(ctx.promoGifts(), byId);
         for (Offer o : shown.values()) {
             BarPromoDO p = o.getPromo();
-            if (p.getId().equals(onId)) {
+            BarOrderDO.AppliedPromo active = existingById.get(p.getId());
+            if (active != null) {
                 o.setState(STATE_ON);
-                o.setOff(nz(order.getPromoOff()));
-                PromoRule rule = order.getPromoRule() != null ? order.getPromoRule() : snapshot(p);
-                o.setHint(compute(ctx, rule, false).reason);
-                // 跟真取消、换掉时查的是同一关（BarPayService.requirePromoHolder；锁定态由 PayInfo.canTouchPromo / promoLockedReason 表达，保持 usableFor 既有契约）
-                o.setCanTouch(payService.canTouchPromo(order));
-                o.setAuto(isAutoApplied(order));
+                o.setOff(active.getRule() == null ? nz(active.getOff()) : curStacked.perPromoOff.getOrDefault(p.getId(), nz(active.getOff())));
+                o.setHint(curStacked.perPromoReason.get(p.getId()));
+                o.setCanTouch(payService.canTouchPromoEntry(active));
+                o.setAuto(Boolean.TRUE.equals(active.getAuto()));
             } else if (giftsByPromo.containsKey(p.getId())) {
                 o.setState(STATE_GIFTED);
                 o.setOff(netGift(giftsByPromo.get(p.getId())));
             } else if (p.getType() == BarPromoDO.TYPE_GIFT) {
-                if (onId != null) {
-                    o.block(order.getPromoName());
-                } else if (firstGift != null) {
+                boolean canStackGiftWithExisting = existing.isEmpty() || canStackWithExisting(existing, p);
+                boolean canStackGiftWithGifts = firstGift == null || (Boolean.TRUE.equals(p.getStackWithPromo()) && giftsAllowStack);
+                if (!canStackGiftWithExisting) {
+                    o.block(joinedEntryNames(existing));
+                } else if (!canStackGiftWithGifts) {
                     o.block(giftName(firstGift));
                 } else if (giftLock != null) {
                     o.no(giftLock);
@@ -1322,14 +1766,42 @@ public class BarPromoService implements BarTotalChangedHook {
                     } else {
                         o.setState(STATE_OK);
                         o.setOff(nz(pick.item().getUnitPrice()));
+                        o.setStackAction(existing.isEmpty() && firstGift == null ? "apply" : "stack");
                     }
                 }
-            } else if (firstGift != null) {
+            } else if (firstGift != null && (!Boolean.TRUE.equals(p.getStackWithPromo()) || !giftsAllowStack)) {
                 o.block(giftName(firstGift));
             } else if (discountLock != null) {
                 o.no(discountLock);
             } else if (Boolean.FALSE.equals(p.getAllowCashier())) {
                 o.no("仅限扫码点单使用");
+            } else if (!existing.isEmpty() && canStackWithExisting(existing, p)) {
+                PromoRule candRule = snapshot(p);
+                candRule.setAuto(false);
+                BarOrderDO.AppliedPromo cand = new BarOrderDO.AppliedPromo();
+                cand.setPromoId(p.getId());
+                cand.setName(p.getName());
+                cand.setRule(candRule);
+                cand.setAuto(false);
+                cand.setSeq(existing.stream().mapToInt(e -> e.getSeq() == null ? 0 : e.getSeq()).max().orElse(0) + 1);
+                List<BarOrderDO.AppliedPromo> tryList = new ArrayList<>(existing);
+                tryList.add(cand);
+                StackedDeal tryStacked = computeStacked(ctx, tryList, p.getId());
+                if (tryStacked.strictError != null) {
+                    o.no(tryStacked.strictError);
+                } else {
+                    int tryMemberOff = hasMemberCard
+                            ? memberPricingService.previewMemberPriceOffWithPromo(orderId, true, tryStacked.totalPerItem, tryStacked.memberExclItemIds)
+                            : 0;
+                    int netGain = (tryStacked.totalOff + tryMemberOff) - (curStacked.totalOff + curMemberOff);
+                    if (hasMemberCard && netGain < 0) {
+                        o.no("与已用会员价互斥，叠加需多付 ¥" + yuan(-netGain));
+                    } else {
+                        o.setState(STATE_OK);
+                        o.setOff(Math.max(0, netGain));
+                        o.setStackAction("stack");
+                    }
+                }
             } else {
                 Deal deal = compute(ctx, snapshot(p), true);
                 if (deal.reason != null) {
@@ -1337,24 +1809,21 @@ public class BarPromoService implements BarTotalChangedHook {
                 } else {
                     o.setState(STATE_OK);
                     o.setOff(deal.off);
+                    o.setStackAction(existing.isEmpty() ? "apply" : "replace");
                 }
             }
         }
         return new ArrayList<>(shown.values());
     }
 
-    /**
-     * 单上正在用的那条按存下的样子写（名字是用的时候的，方式、范围、时段是存下的）。启用着没有看现在这条。
-     * 老单没存样子：照现在这条写，这条删了就不列（重算时会自动去掉）
-     */
-    private static BarPromoDO appliedView(BarOrderDO order, BarPromoDO current) {
-        PromoRule rule = order.getPromoRule();
+    private static BarPromoDO appliedEntryView(BarOrderDO.AppliedPromo ap, BarPromoDO current) {
+        PromoRule rule = ap.getRule();
         if (rule == null) {
             return current;
         }
         BarPromoDO view = new BarPromoDO();
-        view.setId(order.getPromoId());
-        view.setName(order.getPromoName());
+        view.setId(ap.getPromoId());
+        view.setName(ap.getName());
         view.setType(rule.getType());
         view.setRate(rule.getRate());
         view.setScope(rule.getScope());
@@ -1366,6 +1835,7 @@ public class BarPromoService implements BarTotalChangedHook {
         view.setValidStartDate(rule.getValidStartDate());
         view.setValidEndDate(rule.getValidEndDate());
         view.setStackWithMember(rule.getStackWithMember());
+        view.setStackWithPromo(rule.getStackWithPromo());
         view.setPositionIds(rule.getPositionIds());
         view.setEnabled(current != null && Boolean.TRUE.equals(current.getEnabled()));
         return view;
@@ -1523,6 +1993,16 @@ public class BarPromoService implements BarTotalChangedHook {
         String reason;
     }
 
+    private static final class StackedDeal {
+        final Map<Long, Integer> totalPerItem = new HashMap<>();
+        final Map<Long, Integer> perPromoOff = new HashMap<>();
+        final Map<Long, List<Long>> perPromoItemIds = new HashMap<>();
+        final Set<Long> memberExclItemIds = new HashSet<>();
+        final Map<Long, String> perPromoReason = new HashMap<>();
+        int totalOff;
+        String strictError;
+    }
+
     /** 送一杯挑中的那一样；挑不到写原因，gone 是要送的那款酒在酒单上删了 */
     private record GiftPick(BarOrderItemDO item, String reason, boolean gone) {
     }
@@ -1566,6 +2046,7 @@ public class BarPromoService implements BarTotalChangedHook {
         private Boolean allowScan;
         private Boolean allowCashier;
         private Boolean stackWithMember;
+        private Boolean stackWithPromo;
         private Boolean autoApplyCashier;
         private Boolean autoApplyScan;
         /** 哪些岗位能用。新建时空是当时所有的岗位；改的时候空是不变；[] 是仅店主 */
@@ -1589,6 +2070,8 @@ public class BarPromoService implements BarTotalChangedHook {
         private Boolean canTouch;
         /** 1.0.14 on 的那条：是否为系统自动参与挂载 */
         private Boolean auto;
+        /** v1.1.2 #3 ok 态动作提示：stack=叠加、replace=替换、apply=首次应用 */
+        private String stackAction;
 
         void no(String reason) {
             this.state = STATE_NO;

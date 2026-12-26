@@ -416,7 +416,7 @@ public class BarPayService {
             throw exception(PAY_DISCOUNT_INVALID, "折扣要在 1 折到不打折之间");
         }
         int setPart = nz(order.getGrouponAmount());
-        boolean hadPromo = order.getPromoId() != null;
+        boolean hadPromo = !BarPromoService.effectiveAppliedPromos(order).isEmpty();
         // Carbon P1-5：若本次手动折扣会清掉预设优惠，按清掉活动后生效的真实 memberPriceOff 算 normal 与预览应收
         int effMemberOff = hadPromo
                 ? memberPricingService.previewMemberPriceOffWithPromo(orderId, order.getMemberPriceCardId() != null, Map.of())
@@ -463,8 +463,10 @@ public class BarPayService {
         }
         // 都能做，才问要不要换掉预设优惠
         if (hadPromo && !Boolean.TRUE.equals(confirmReplace)) {
-            int after = payable(nz(order.getTotalAmount()), setPart, rate, reduceAmount, 0, effMemberOff, wipe, nz(order.getGrouponOff()));
-            throw exception(PAY_REPLACES_PROMO, BarDiscountLogService.promoText(order.getPromoName()), yuan(after));
+            int base = payable(nz(order.getTotalAmount()), setPart, rate, reduceAmount, 0, effMemberOff, wipe, nz(order.getGrouponOff()));
+            int voucherOff = Math.min(Math.max(0, base - setPart), Math.max(0, nz(order.getVoucherDiscountAmount())));
+            int after = Math.max(setPart, base - voucherOff) + minSpendService.of(order);
+            throw exception(PAY_REPLACES_PROMO, BarDiscountLogService.promoText(BarPromoService.joinedPromoNames(order)), yuan(after));
         }
         Long rateBy = rate == 100 ? null : (rateChanged ? meId : order.getRateBy());
         Long reduceBy = reduceAmount == 0 ? null : (reduceChanged ? meId : order.getReduceBy());
@@ -472,7 +474,7 @@ public class BarPayService {
         // 我动得了别人给的那一样（过了"撤别人的"那一关），这一下我顺手加的减免也不该再按原来那个更严的人去自动降（店主改过的就是 10，不再降）
         Integer manualFloor = none ? null : deeper ? Integer.valueOf(me.getDiscountFloor())
                 : order.getManualFloor() == null ? null : Integer.valueOf(Math.min(order.getManualFloor(), me.getDiscountFloor()));
-        String promoBefore = BarDiscountLogService.promoText(order.getPromoName());
+        String promoBefore = BarDiscountLogService.promoText(BarPromoService.joinedPromoNames(order));
         if (hadPromo) {
             clearPromoFields(order);
         }
@@ -557,7 +559,7 @@ public class BarPayService {
             throw exception(PAY_DISCOUNT_INVALID, "抹零金额不能为负数");
         }
         int setPart = nz(order.getGrouponAmount());
-        boolean hadPromo = order.getPromoId() != null;
+        boolean hadPromo = !BarPromoService.effectiveAppliedPromos(order).isEmpty();
         int effMemberOff = (amt > 0 && hadPromo)
                 ? memberPricingService.previewMemberPriceOffWithPromo(orderId, order.getMemberPriceCardId() != null, Map.of())
                 : nz(order.getMemberPriceOff());
@@ -629,7 +631,7 @@ public class BarPayService {
         if (newNormalPayable + minDiff < normalPaid(order)) {
             throw exception(PAY_DISCOUNT_INVALID, "抹零金额不能大于当前待付金额");
         }
-        String promoBefore = hadPromo ? BarDiscountLogService.promoText(order.getPromoName()) : null;
+        String promoBefore = hadPromo ? BarDiscountLogService.promoText(BarPromoService.joinedPromoNames(order)) : null;
         if (hadPromo) {
             clearPromoFields(order);
         }
@@ -685,31 +687,45 @@ public class BarPayService {
         return canTouchPromo(order, permService.current(), SecurityFrameworkUtils.getLoginUserId());
     }
 
-    /** 同 {@link #canTouchPromo(BarOrderDO)}，me、meId 由调用的人给 */
+    /** 同 {@link #canTouchPromo(BarOrderDO)}，me、meId 由调用的人给（v1.1.2 #3：检查全部叠加活动） */
     public static boolean canTouchPromo(BarOrderDO order, BarPermService.Perms me, Long meId) {
-        if (order.getPromoId() == null || me.isOwner()) {
+        List<BarOrderDO.AppliedPromo> list = BarPromoService.effectiveAppliedPromos(order);
+        if (list.isEmpty() || me.isOwner()) {
             return true;
         }
-        if (order.getPromoBy() != null && order.getPromoBy().equals(meId)) {
+        return list.stream().allMatch(ap -> canTouchPromoEntry(ap, me, meId));
+    }
+
+    /** v1.1.2 #3 校验单条叠加活动的取消/替换权限 */
+    public static boolean canTouchPromoEntry(BarOrderDO.AppliedPromo ap, BarPermService.Perms me, Long meId) {
+        if (ap == null || me.isOwner()) {
             return true;
         }
-        // 1.0.14：系统自动参与挂载的折扣，允许有收银权员工直接撤销/更换（恢复原价无跑冒滴漏风险；切到新活动仍由 apply 校验目标活动岗位权限）
-        if (BarPromoService.isAutoApplied(order) && me.isCanCash() && !me.isReadOnly()) {
+        if (ap.getBy() != null && ap.getBy().equals(meId)) {
             return true;
         }
-        BarOrderDO.PromoRule rule = order.getPromoRule();
-        // 没存样子的老单（045、047 补过以后不会再有）照 B 的"名单空着只有店主能用"：只有店主和点"用"的那个人能动，
-        // 不再当成"全部岗位"（那样反结账的老单谁都能取消、换掉）
+        if (Boolean.TRUE.equals(ap.getAuto()) && me.isCanCash() && !me.isReadOnly()) {
+            return true;
+        }
+        BarOrderDO.PromoRule rule = ap.getRule();
         return BarPermService.canUsePromoPositions(me, rule == null ? null : rule.getPositionIds());
     }
 
+    public boolean canTouchPromoEntry(BarOrderDO.AppliedPromo ap) {
+        return canTouchPromoEntry(ap, permService.current(), SecurityFrameworkUtils.getLoginUserId());
+    }
+
     /**
-     * 别人用的预设优惠那一关：取消（/bar/promo/remove）、点另一条打折满减把它换掉、用手动折扣把它换掉、并台并进用着它的单，都要过。
+     * 别人用的预设优惠那一关：取消（/bar/promo/remove）、换掉、用手动折扣换掉、并台并进用着它的单，都要过。
      * 不能动报"小周用的优惠 · 需相应权限"（PROMO_REMOVE_DENIED）。没用预设优惠的单直接过
      */
     public void requirePromoHolder(BarOrderDO order) {
-        if (!canTouchPromo(order)) {
-            throw exception(PROMO_REMOVE_DENIED, nameOf(order.getPromoBy()));
+        BarPermService.Perms me = permService.current();
+        Long meId = SecurityFrameworkUtils.getLoginUserId();
+        for (BarOrderDO.AppliedPromo ap : BarPromoService.effectiveAppliedPromos(order)) {
+            if (!canTouchPromoEntry(ap, me, meId)) {
+                throw exception(PROMO_REMOVE_DENIED, nameOf(ap.getBy()));
+            }
         }
     }
 
@@ -748,13 +764,14 @@ public class BarPayService {
      * 系统做的（老单碰上优惠被删了）传空、记"删掉的优惠自动取消"。没用预设优惠的单什么都不做。调用前这张单已经锁住
      */
     public void clearPromo(BarOrderDO order, Long byUserId) {
-        if (order.getPromoId() == null && nz(order.getPromoOff()) == 0) {
+        List<BarOrderDO.AppliedPromo> list = BarPromoService.effectiveAppliedPromos(order);
+        if (list.isEmpty() && nz(order.getPromoOff()) == 0) {
             return;
         }
         if (byUserId != null) {
             requirePromoHolder(order);
         }
-        String before = BarDiscountLogService.promoText(order.getPromoName());
+        String before = BarDiscountLogService.promoText(BarPromoService.joinedPromoNames(order));
         clearPromoFields(order);
         discountLogService.log(order.getId(), byUserId == null ? BarOrderDiscountLogDO.ACTION_PROMO_GONE
                 : BarOrderDiscountLogDO.ACTION_PROMO_REMOVE, before, BarDiscountLogService.NONE, byUserId);
@@ -796,13 +813,14 @@ public class BarPayService {
                 replacedBy == null || replacedBy.isBlank() ? "优惠" : replacedBy, byUserId);
     }
 
-    /** 清掉预设优惠的几栏和每样酒的 promoOff（库里和 order 对象里都清），不记 */
+    /** 清掉预设优惠的几栏（含 applied_promos）和每样酒的 promoOff（库里和 order 对象里都清），不记 */
     private void clearPromoFields(BarOrderDO order) {
         orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
                 .eq(BarOrderDO::getId, order.getId())
                 .set(BarOrderDO::getPromoId, null)
                 .set(BarOrderDO::getPromoName, null)
                 .set(BarOrderDO::getPromoRule, null)
+                .set(BarOrderDO::getAppliedPromos, null)
                 .set(BarOrderDO::getPromoBy, null)
                 .set(BarOrderDO::getPromoOff, 0));
         itemMapper.update(null, new LambdaUpdateWrapper<BarOrderItemDO>()
@@ -812,6 +830,7 @@ public class BarPayService {
         order.setPromoId(null);
         order.setPromoName(null);
         order.setPromoRule(null);
+        order.setAppliedPromos(null);
         order.setPromoBy(null);
         order.setPromoOff(0);
     }

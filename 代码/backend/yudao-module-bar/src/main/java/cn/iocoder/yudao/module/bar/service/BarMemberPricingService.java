@@ -107,9 +107,9 @@ public class BarMemberPricingService {
         // 1.0.6 #9/#10：支持卡价格类型（null/1=会员价, 0=零售价）与等级折扣（100=无折），按 Boss 2A 默认不与限时折扣叠加（仅 promo.stackWithMember=true 同享）
         boolean useMemberPrice = card == null || card.getPriceType() == null || card.getPriceType() == 1;
         int cardDiscountRate = card != null && card.getDiscountRate() != null ? Math.max(10, Math.min(100, card.getDiscountRate())) : 100;
-        boolean stackWithPromo = order.getPromoRule() != null && Boolean.TRUE.equals(order.getPromoRule().getStackWithMember());
         int totalOff = 0;
         for (BarOrderItemDO it : items) {
+            boolean stackWithPromo = itemStacksWithMember(order, it.getId());
             int wantOff = enabled ? calcItemMemberOffWithCard(it, Math.max(0, nz(it.getPromoOff())), useMemberPrice, cardDiscountRate, stackWithPromo) : 0;
             if (nz(it.getMemberPriceOff()) != wantOff) {
                 itemMapper.update(null, new LambdaUpdateWrapper<BarOrderItemDO>()
@@ -135,10 +135,54 @@ public class BarMemberPricingService {
         }
         List<BarOrderItemDO> items = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
                 .eq(BarOrderItemDO::getOrderId, order.getId()));
-        boolean stackWithPromo = order.getPromoRule() != null && Boolean.TRUE.equals(order.getPromoRule().getStackWithMember());
         int sum = 0;
         for (BarOrderItemDO it : items) {
+            boolean stackWithPromo = itemStacksWithMember(order, it.getId());
             sum = Math.addExact(sum, calcItemMemberOffWithCard(it, Math.max(0, nz(it.getPromoOff())), true, 100, stackWithPromo));
+        }
+        return sum;
+    }
+
+    /**
+     * v1.1.2 #3 按商品行精确判定是否与会员价同享：
+     * 仅当某条与会员互斥的活动确实命中了该行（或老数据未记 itemIds）时才按互斥算，
+     * 杜绝“另一分类叠互斥活动导致本行无关商品会员价被连坐清零”的倒挂 Bug。
+     */
+    public static boolean itemStacksWithMember(BarOrderDO order, Long itemId) {
+        List<BarOrderDO.AppliedPromo> list = BarPromoService.effectiveAppliedPromos(order);
+        if (list.isEmpty()) {
+            return false;
+        }
+        for (BarOrderDO.AppliedPromo ap : list) {
+            if (ap.getRule() != null && Boolean.TRUE.equals(ap.getRule().getStackWithMember())) {
+                continue;
+            }
+            if (ap.getItemIds() == null || (itemId != null && ap.getItemIds().contains(itemId))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public int previewMemberPriceOffWithPromo(Long orderId, boolean enabled, Map<Long, Integer> itemPromoMap, Set<Long> memberExclItemIds) {
+        if (!enabled || orderId == null) {
+            return 0;
+        }
+        BarOrderDO order = orderMapper.selectById(orderId);
+        BarMemberCardDO card = order != null && order.getMemberPriceCardId() != null
+                ? memberCardMapper.selectById(order.getMemberPriceCardId()) : null;
+        if (card != null && !Integer.valueOf(BarMemberCardDO.STATUS_ON).equals(card.getStatus())) {
+            return 0;
+        }
+        boolean useMemberPrice = card == null || card.getPriceType() == null || card.getPriceType() == 1;
+        int cardDiscountRate = card != null && card.getDiscountRate() != null ? Math.max(10, Math.min(100, card.getDiscountRate())) : 100;
+        List<BarOrderItemDO> items = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                .eq(BarOrderItemDO::getOrderId, orderId));
+        int sum = 0;
+        for (BarOrderItemDO it : items) {
+            int pOff = itemPromoMap == null ? 0 : Math.max(0, nz(itemPromoMap.get(it.getId())));
+            boolean stackWithPromo = pOff > 0 && (memberExclItemIds == null || !memberExclItemIds.contains(it.getId()));
+            sum = Math.addExact(sum, calcItemMemberOffWithCard(it, pOff, useMemberPrice, cardDiscountRate, stackWithPromo));
         }
         return sum;
     }

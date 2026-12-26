@@ -539,6 +539,10 @@ public class BarPermService {
         if (me.isOwner()) {
             return null;
         }
+        // v1.1.2 #3 红线：可叠加活动可组合击穿单条 discountFloor，仅店主可创建/修改/启用/删除
+        if (Boolean.TRUE.equals(promo.getStackWithPromo())) {
+            return exception(PROMO_ABOVE_ME);
+        }
         Integer type = promo.getType();
         if (Objects.equals(type, BarPromoDO.TYPE_GIFT)) {
             return me.isCanGift() && me.getGiftCap() == null ? null : exception(PROMO_GIFT_DENIED);

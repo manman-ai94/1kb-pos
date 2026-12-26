@@ -95,15 +95,23 @@ public class BarPromoController {
             + "每条带 state（on 用着 / gifted 已送 / ok 能用 / no 不能用 / blocked 已经用了别的）、hint、off、canTouch")
     public CommonResult<List<PromoVO>> usable(@RequestParam(value = "orderId", required = false) Long orderId) {
         moduleService.require(BarModules.PROMO);
-        List<BarPromoService.Offer> offers = promoService.usableFor(permService.current(), orderId);
+        cn.iocoder.yudao.module.bar.service.BarPermService.Perms curP = permService.current();
+        boolean maskAmount = orderId != null && !curP.isOwner()
+                && curP.getExtPerms() != null && Boolean.TRUE.equals(curP.getExtPerms().getHideOrderAmount());
+        List<BarPromoService.Offer> offers = promoService.usableFor(curP, orderId);
         BarPromoService.Live live = promoService.live(offers.stream().map(BarPromoService.Offer::getPromo).toList());
         return success(offers.stream().map(o -> {
             PromoVO vo = toVO(o.getPromo(), live);
             vo.setState(o.getState());
-            vo.setHint(o.getHint());
-            vo.setOff(o.getOff());
+            String hint = o.getHint();
+            if (maskAmount && hint != null) {
+                hint = hint.replaceAll("¥\\s*[\\d,]+(?:\\.\\d+)?", "¥--");
+            }
+            vo.setHint(hint);
+            vo.setOff(maskAmount ? Integer.valueOf(0) : o.getOff());
             vo.setCanTouch(o.getCanTouch());
             vo.setAuto(o.getAuto());
+            vo.setStackAction(o.getStackAction());
             return vo;
         }).toList());
     }
@@ -184,10 +192,10 @@ public class BarPromoController {
     }
 
     @PostMapping("/remove")
-    @Operation(summary = "把一张单上用的打折、满减取消掉。别人用的，要店主、他本人或者岗位能用这一条的人")
+    @Operation(summary = "把一张单上用的打折、满减取消掉（v1.1.2 支持传 promoId 单条撤销；不传全撤）。别人用的，要店主、他本人或者岗位能用这一条的人")
     public CommonResult<Boolean> remove(@Valid @RequestBody OrderVO reqVO) {
         moduleService.require(BarModules.PROMO);
-        promoService.remove(reqVO.getOrderId());
+        promoService.remove(reqVO.getOrderId(), reqVO.getPromoId());
         return success(true);
     }
 
@@ -214,6 +222,7 @@ public class BarPromoController {
         vo.setAllowScan(p.getAllowScan() == null || p.getAllowScan());
         vo.setAllowCashier(p.getAllowCashier() == null || p.getAllowCashier());
         vo.setStackWithMember(Boolean.TRUE.equals(p.getStackWithMember()));
+        vo.setStackWithPromo(Boolean.TRUE.equals(p.getStackWithPromo()));
         vo.setAutoApplyCashier(Boolean.TRUE.equals(p.getAutoApplyCashier()));
         vo.setAutoApplyScan(Boolean.TRUE.equals(p.getAutoApplyScan()));
         vo.setEnabled(Boolean.TRUE.equals(p.getEnabled()));
@@ -244,6 +253,7 @@ public class BarPromoController {
         in.setAllowScan(vo.getAllowScan());
         in.setAllowCashier(vo.getAllowCashier());
         in.setStackWithMember(vo.getStackWithMember());
+        in.setStackWithPromo(vo.getStackWithPromo());
         in.setAutoApplyCashier(vo.getAutoApplyCashier());
         in.setAutoApplyScan(vo.getAutoApplyScan());
         in.setPositionIds(vo.getPositionIds());
@@ -281,6 +291,7 @@ public class BarPromoController {
         private Boolean allowScan;
         private Boolean allowCashier;
         private Boolean stackWithMember;
+        private Boolean stackWithPromo;
         private Boolean autoApplyCashier;
         private Boolean autoApplyScan;
         private Boolean enabled;
@@ -312,6 +323,8 @@ public class BarPromoController {
         private Boolean canTouch;
         /** 1.0.14 on 的那条：是否为系统自动参与挂载 */
         private Boolean auto;
+        /** v1.1.2 #3 ok 态动作提示：stack=直接叠加、replace=替换当前互斥活动、apply=首次应用 */
+        private String stackAction;
     }
 
     @Data
@@ -340,6 +353,7 @@ public class BarPromoController {
         private Boolean allowScan;
         private Boolean allowCashier;
         private Boolean stackWithMember;
+        private Boolean stackWithPromo;
         private Boolean autoApplyCashier;
         private Boolean autoApplyScan;
         /** 哪些岗位能用（岗位编号）。新建时不传是当时所有的岗位；改的时候不传是不变；[] 是仅店主。最多 100 个（一家店用不到这么多岗位） */
@@ -411,6 +425,8 @@ public class BarPromoController {
     public static class OrderVO {
         @NotNull(message = "请选是哪张单")
         private Long orderId;
+        /** v1.1.2 #3 可选：传则仅撤销该条叠加活动；不传全撤 */
+        private Long promoId;
     }
 
 }

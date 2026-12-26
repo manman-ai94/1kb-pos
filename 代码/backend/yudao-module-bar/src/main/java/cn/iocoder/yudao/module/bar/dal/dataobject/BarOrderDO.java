@@ -95,6 +95,9 @@ public class BarOrderDO extends BaseDO {
     private Integer promoOff;
     /** 1.0.14 人工撤销过活动折扣（1=不再自动重挂，除非人工手动重选） */
     private Boolean autoPromoRevoked;
+    /** v1.1.2 #3 已人工撤销的自动活动 ID 黑名单（JSON，防钩子重挂单条被撤活动） */
+    @TableField(typeHandler = JacksonTypeHandler.class)
+    private List<Long> revokedPromoIds;
     /** 1.0.5 Batch 4A（3A）：结账启用动态会员价绑定的会员卡 ID（null = 未启用会员价） */
     private Long memberPriceCardId;
     /** 1.0.5 Batch 4A（3A）：整单会员价优惠总额（分；每行仅替换 SKU 底价，不打折做法加价，与预设优惠同行取更低不叠加） */
@@ -109,6 +112,9 @@ public class BarOrderDO extends BaseDO {
      */
     @TableField(typeHandler = JacksonTypeHandler.class)
     private PromoRule promoRule;
+    /** v1.1.2 #3 多活动叠加列表 JSON（主槽 promoId/promoName/promoRule/promoBy/promoOff 同步保留兼容旧接口与看板） */
+    @TableField(typeHandler = JacksonTypeHandler.class)
+    private List<AppliedPromo> appliedPromos;
     /** 收到过的钱，单位：分。等于所有"已收"的收款之和，退款不从这里减 */
     private Integer paidAmount;
     /** 退回去的钱，单位：分。等于这张单所有退款之和。真正落袋的 = 收到过的 − 退回去的 */
@@ -216,10 +222,30 @@ public class BarOrderDO extends BaseDO {
         private Boolean autoApplyScan;
         private Boolean autoApplyCashier;
         private Boolean stackWithMember;
+        /** v1.1.2 #3 是否允许与其他活动叠加（用的那一刻快照） */
+        private Boolean stackWithPromo;
         /** 1.0.13 #1：是否为系统「自动参与折扣」挂载（true 时活动停用/变更将自动撤回未收款在桌单；false 为人工点选不受停用影响） */
         private Boolean auto;
         /** 哪些岗位能用（用的那一刻的名单）。空着或空列表是只有店主能用 */
         private List<Long> positionIds;
+    }
+
+    /** v1.1.2 #3 单上叠加的一条预设优惠（打折/满减），存在 bar_order.applied_promos JSON 中 */
+    @Data
+    public static class AppliedPromo {
+        private Long promoId;
+        private String name;
+        private PromoRule rule;
+        /** 本条活动在本单当前分摊到的让利（分）；sum == order.promoOff == Σ item.promoOff */
+        private Integer off;
+        /** 谁点的（系统自动挂载为 null） */
+        private Long by;
+        /** 是否系统「自动参与」挂载 */
+        private Boolean auto;
+        /** 添加顺序（单调递增，用于同类别内稳定排序） */
+        private Integer seq;
+        /** v1.1.2 #3 命中的单点明细 ID（用于会员价按行精确判定同享/互斥；老行 null 按整单兜底） */
+        private List<Long> itemIds;
     }
 
 }

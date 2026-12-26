@@ -135,7 +135,22 @@ export interface PayInfo {
   promoAuto?: boolean | null
   autoPromoRevoked?: boolean | null
   canTouchPromo?: boolean | null
+  promoOrderLocked?: boolean | null
   promoLockedReason?: string | null
+  /** v1.1.2 #3 当前订单已叠加的活动列表（与 promoOff == Σ off 一致） */
+  appliedPromos?: Array<{
+    promoId: number
+    name: string
+    type?: number | null
+    rate?: number | null
+    ruleText?: string | null
+    off: number
+    auto?: boolean
+    stackWithPromo?: boolean
+    stackWithMember?: boolean
+    canTouch?: boolean
+    byName?: string | null
+  }> | null
   /**
    * 谁给的：预设优惠是谁点的"用"、手动打折是谁打的、减免是谁减的、抹零是谁抹的。没有是空；是自己也给，页面决定写不写。
    * 别人给的手动折扣，只有他本人、店主、"最多优惠到几折"不高于他的人能改、撤、替换（不然报"店长给的折扣"）；

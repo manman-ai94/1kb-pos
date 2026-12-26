@@ -3295,12 +3295,12 @@ public class BarOrderService {
         }
         // 1. 被并走的那张干不干净（用着打折满减类预设优惠或已核销门店代金券也算不干净：先取消/撤券，防并台吞券超收）
         if (rateOf(from) != 100 || nz(from.getReduceAmount()) != 0 || Boolean.TRUE.equals(from.getWipeZero())
-                || from.getPromoId() != null || nz(from.getVoucherDiscountAmount()) != 0
+                || !BarPromoService.effectiveAppliedPromos(from).isEmpty() || nz(from.getVoucherDiscountAmount()) != 0
                 || nz(from.getPaidAmount()) != 0 || paymentMapper.selectCount(BarPaymentDO::getOrderId, fromId) > 0) {
             throw exception(ORDER_MERGE_DIRTY);
         }
         // 2. 两张都用过预设优惠的不能并
-        if (hasPromoGift(fromId) && (to.getPromoId() != null || hasPromoGift(toId))) {
+        if (hasPromoGift(fromId) && (!BarPromoService.effectiveAppliedPromos(to).isEmpty() || hasPromoGift(toId))) {
             throw exception(ORDER_MERGE_PROMO, from.getTableNo(), to.getTableNo());
         }
         // 1.0.5 Batch 4A（3A + Carbon P0-4 + Helium P1-5）：两张单绑了不同会员卡禁并台；
@@ -3353,9 +3353,25 @@ public class BarOrderService {
         update.setTotalAmount(Math.addExact(to.getTotalAmount(), from.getTotalAmount()));
         update.setGrouponAmount(Math.addExact(nz(to.getGrouponAmount()), nz(from.getGrouponAmount())));
         update.setGuests(Math.min(99, to.getGuests() + from.getGuests()));
-        if (Boolean.TRUE.equals(from.getAutoPromoRevoked()) && to.getPromoId() == null) {
+        List<BarOrderDO.AppliedPromo> toActive = BarPromoService.effectiveAppliedPromos(to);
+        if (Boolean.TRUE.equals(from.getAutoPromoRevoked()) && toActive.isEmpty()) {
             update.setAutoPromoRevoked(true);
             to.setAutoPromoRevoked(true);
+        }
+        List<Long> fromRev = from.getRevokedPromoIds();
+        if (fromRev != null && !fromRev.isEmpty()) {
+            Set<Long> toActiveIds = toActive.stream().map(BarOrderDO.AppliedPromo::getPromoId).collect(Collectors.toSet());
+            LinkedHashSet<Long> mergedRev = new LinkedHashSet<>(to.getRevokedPromoIds() == null ? List.of() : to.getRevokedPromoIds());
+            for (Long id : fromRev) {
+                if (id != null && !toActiveIds.contains(id)) {
+                    mergedRev.add(id);
+                }
+            }
+            if (!mergedRev.isEmpty()) {
+                List<Long> mergedList = new ArrayList<>(mergedRev);
+                update.setRevokedPromoIds(mergedList);
+                to.setRevokedPromoIds(mergedList);
+            }
         }
         // 0.6.10 防把高消包厢并进无低消散台逃低消：跨桌并台取两单有效低消较大值
         int fromEffMin = Boolean.TRUE.equals(from.getMinWaived()) ? 0 : nz(from.getMinSpend());
@@ -3610,7 +3626,7 @@ public class BarOrderService {
                 }
             }
             if (rateOf(from) != 100 || nz(from.getReduceAmount()) != 0 || Boolean.TRUE.equals(from.getWipeZero())
-                    || from.getPromoId() != null || nz(from.getVoucherDiscountAmount()) != 0) {
+                    || !BarPromoService.effectiveAppliedPromos(from).isEmpty() || nz(from.getVoucherDiscountAmount()) != 0) {
                 throw exception(ORDER_MERGE_DIRTY);
             }
             if (!openedNewTarget) {
@@ -3619,7 +3635,7 @@ public class BarOrderService {
                         .eq(BarOrderAdjustDO::getBatchId, batchId)
                         .eq(BarOrderAdjustDO::getType, BarOrderAdjustDO.TYPE_GIFT)
                         .isNotNull(BarOrderAdjustDO::getPromoId)) > 0;
-                if (batchHasPromoGift && (to.getPromoId() != null || hasPromoGift(to.getId()))) {
+                if (batchHasPromoGift && (!BarPromoService.effectiveAppliedPromos(to).isEmpty() || hasPromoGift(to.getId()))) {
                     throw exception(ORDER_MERGE_PROMO, from.getTableNo(), to.getTableNo());
                 }
             }
@@ -3922,8 +3938,8 @@ public class BarOrderService {
                 }
             }
         }
-        if (to.getPromoId() != null && !payService.canTouchPromo(to)) {
-            throw exception(ORDER_MERGE_PROMO_DENIED, to.getTableNo(), BarDiscountLogService.promoText(to.getPromoName()));
+        if (!BarPromoService.effectiveAppliedPromos(to).isEmpty() && !payService.canTouchPromo(to)) {
+            throw exception(ORDER_MERGE_PROMO_DENIED, to.getTableNo(), BarDiscountLogService.promoText(BarPromoService.joinedPromoNames(to)));
         }
     }
 

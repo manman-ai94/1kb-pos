@@ -5,8 +5,10 @@ import { computed, onMounted, ref } from 'vue'
 import { state as coreState, showToast } from '../../v62/core'
 import { closeShopScreen } from '../../v62/shopBridge'
 import { live, loadShopPromos, shopSavePromo, shopEnablePromo, shopDeletePromo } from '../shopLive'
+import { shopIsOwner } from '../../v62/live/shopLite'
 
 const state = coreState as any
+const isOwner = computed(() => shopIsOwner())
 const shop = computed<any>(() => state.shop || {})
 const promos = computed<any[]>(() => shop.value.promos || [])
 const cats = computed<any[]>(() => shop.value.cats || [])
@@ -21,6 +23,7 @@ const validEndDate = ref('')
 const allowScan = ref(true)
 const allowCashier = ref(true)
 const stackWithMember = ref(false)
+const stackWithPromo = ref(false)
 const autoApplyCashier = ref(false)
 const autoApplyScan = ref(false)
 const scopeMode = ref<number>(0)
@@ -80,6 +83,7 @@ function openCreate() {
   allowScan.value = true
   allowCashier.value = true
   stackWithMember.value = false
+  stackWithPromo.value = false
   autoApplyCashier.value = false
   autoApplyScan.value = false
   scopeMode.value = 0
@@ -101,6 +105,7 @@ function openEdit(p: any) {
   allowScan.value = p.allowScan !== false
   allowCashier.value = p.allowCashier !== false
   stackWithMember.value = !!p.stackWithMember
+  stackWithPromo.value = !!p.stackWithPromo
   autoApplyCashier.value = !!p.autoApplyCashier
   autoApplyScan.value = !!p.autoApplyScan
   const cIds = Array.isArray(p.categoryIds) ? p.categoryIds.slice() : []
@@ -137,6 +142,7 @@ async function save() {
     allowScan: allowScan.value,
     allowCashier: allowCashier.value,
     stackWithMember: stackWithMember.value,
+    stackWithPromo: stackWithPromo.value,
     autoApplyCashier: autoApplyCashier.value,
     autoApplyScan: autoApplyScan.value,
     categoryIds: scopeMode.value === 1 ? categoryIds.value.slice() : [],
@@ -185,6 +191,7 @@ async function doDelete() {
             <text v-if="p.validStartDate || p.validEndDate" class="px-2 py-0.5 rounded bg-white/[0.04] font-mono-num" data-qa="promo-date-badge">{{ normYmd(p.validStartDate) || '不限' }} ~ {{ normYmd(p.validEndDate) || '不限' }}</text>
             <text class="px-2 py-0.5 rounded bg-white/[0.04]">{{ p.scopeText || '整单适用' }}</text>
             <text class="px-2 py-0.5 rounded" :class="p.stackWithMember ? 'bg-[#C4253D]/20 text-[#E5687D]' : 'bg-white/[0.04] text-[#CFD6E6]'">{{ p.stackWithMember ? '与会员优惠同享' : '与会员互斥（取更优）' }}</text>
+            <text class="px-2 py-0.5 rounded" :class="p.stackWithPromo ? 'bg-[#C4253D]/20 text-[#E5687D]' : 'bg-white/[0.04] text-[#9DA4B8]'">{{ p.stackWithPromo ? '可叠其他活动' : '活动互斥' }}</text>
             <text v-if="p.autoApplyCashier || p.autoApplyScan" class="px-2 py-0.5 rounded bg-white/[0.04] text-[#CFD6E6]">自动参与</text>
           </view>
         </view>
@@ -294,6 +301,14 @@ async function doDelete() {
                 <view class="text-[10px] text-[#8E95A8] mt-0.5">关闭时防折上折：会员价/等级折与本活动自动取更优</view>
               </view>
               <view class="as-btn px-3 py-1.5 rounded-full text-[11px] shrink-0" :class="stackWithMember ? 'btn-vapor' : 'btn-dark text-[#CFD6E6]'" @click="stackWithMember = !stackWithMember">{{ stackWithMember ? '同享' : '互斥' }}</view>
+            </view>
+
+            <view class="p-3 rounded-2xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-between gap-3" data-qa="promo-stack-toggle">
+              <view class="min-w-0 flex-1">
+                <view class="text-xs font-medium text-[#F4F6FA]">允许与其他活动叠加</view>
+                <view class="text-[10px] text-[#8E95A8] mt-0.5">{{ isOwner ? '默认关闭防误折亏本 · 仅双方均开启时顺序折上折（团购不参加）' : '仅店主可配置可叠加活动（防突破岗位折扣底线）' }}</view>
+              </view>
+              <view class="as-btn px-3 py-1.5 rounded-full text-[11px] shrink-0" :class="stackWithPromo ? 'btn-vapor' : (isOwner ? 'btn-dark text-[#CFD6E6]' : 'btn-dark text-[#6A6E80]')" @click="isOwner ? (stackWithPromo = !stackWithPromo) : showToast('仅店主可配置可叠加活动', true)">{{ stackWithPromo ? '可叠加' : '互斥' }}</view>
             </view>
           </view>
         </scroll-view>

@@ -112,11 +112,31 @@ public class BarPayController {
         boolean openStatus = Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(order.getStatus());
         int normPaidFen = Math.max(0, quote.getPaid() - quote.getGrouponPaid());
         boolean discountUnlocked = openStatus && !hasPendingScan && (BarSettleService.inReopen(order) || normPaidFen <= 0);
-        vo.setCanTouchPromo(discountUnlocked && (order.getPromoId() == null || payService.canTouchPromo(order)));
+        List<BarOrderDO.AppliedPromo> appliedPromos = cn.iocoder.yudao.module.bar.service.BarPromoService.effectiveAppliedPromos(order);
+        vo.setCanTouchPromo(discountUnlocked && (appliedPromos.isEmpty() || payService.canTouchPromo(order)));
+        vo.setPromoOrderLocked(!discountUnlocked);
         vo.setPromoLockedReason(!openStatus ? "订单已结清"
                 : hasPendingScan ? "有挂起待付扫码，请先确认或取消"
                 : (!BarSettleService.inReopen(order) && normPaidFen > 0) ? "已收部分款项，暂不可改活动折扣"
-                : (order.getPromoId() != null && !payService.canTouchPromo(order)) ? "暂无权限撤销当前活动" : null);
+                : (!appliedPromos.isEmpty() && !payService.canTouchPromo(order)) ? "暂无权限撤销当前活动" : null);
+        // v1.1.2 #3 结账页多活动叠加明细（主槽 promoId/promoName/promoOff 继续保留兼容旧视图）
+        List<AppliedPromoRespVO> apVos = new ArrayList<>();
+        for (BarOrderDO.AppliedPromo ap : appliedPromos) {
+            AppliedPromoRespVO av = new AppliedPromoRespVO();
+            av.setPromoId(ap.getPromoId());
+            av.setName(ap.getName());
+            av.setOff(ap.getOff() == null ? 0 : ap.getOff());
+            av.setType(ap.getRule() == null ? null : ap.getRule().getType());
+            av.setRate(ap.getRule() == null ? null : ap.getRule().getRate());
+            av.setRuleText(cn.iocoder.yudao.module.bar.service.BarPromoService.ruleTextOf(ap.getRule()));
+            av.setAuto(Boolean.TRUE.equals(ap.getAuto()));
+            av.setStackWithPromo(ap.getRule() != null && Boolean.TRUE.equals(ap.getRule().getStackWithPromo()));
+            av.setStackWithMember(ap.getRule() != null && Boolean.TRUE.equals(ap.getRule().getStackWithMember()));
+            av.setCanTouch(discountUnlocked && payService.canTouchPromoEntry(ap));
+            av.setByName(ap.getBy() == null ? null : staffNameService.getNickname(ap.getBy()));
+            apVos.add(av);
+        }
+        vo.setAppliedPromos(apVos);
         vo.setMemberPriceCardId(order.getMemberPriceCardId());
         vo.setMemberPriceOff(order.getMemberPriceOff() == null ? 0 : order.getMemberPriceOff());
         vo.setVoucherOff(quote.getVoucherOff());
@@ -194,6 +214,9 @@ public class BarPayController {
         vo.setTotal(0);
         vo.setReduceAmount(0);
         vo.setPromoOff(0);
+        if (vo.getAppliedPromos() != null) {
+            vo.getAppliedPromos().forEach(a -> a.setOff(0));
+        }
         vo.setMemberPriceOff(0);
         vo.setVoucherOff(0);
         vo.setAutoWipeOff(0);
@@ -814,7 +837,11 @@ public class BarPayController {
         private Boolean promoAuto;
         private Boolean autoPromoRevoked;
         private Boolean canTouchPromo;
+        /** v1.1.2 #3 仅订单级锁定（已结清 / 有挂起扫码 / 已收部分款）；权限控制单条看 appliedPromos[].canTouch */
+        private Boolean promoOrderLocked;
         private String promoLockedReason;
+        /** v1.1.2 #3 当前订单已叠加的活动列表（与 promoOff == Σ off 严格一致） */
+        private List<AppliedPromoRespVO> appliedPromos;
         /** 1.0.5 Batch 4A（3A）：结账启用会员价绑定的会员卡 ID、已省会员价（分）、未启用时若绑卡可省金额（分） */
         private Long memberPriceCardId;
         private Integer memberPriceOff;
@@ -889,6 +916,22 @@ public class BarPayController {
         private List<AdjustLine> adjusts;
         /** 这张单的反结账记录 */
         private List<ReopenLine> reopens;
+    }
+
+    /** v1.1.2 #3 结账页单条已叠加活动展示 */
+    @Data
+    public static class AppliedPromoRespVO {
+        private Long promoId;
+        private String name;
+        private Integer type;
+        private Integer rate;
+        private String ruleText;
+        private Integer off;
+        private Boolean auto;
+        private Boolean stackWithPromo;
+        private Boolean stackWithMember;
+        private Boolean canTouch;
+        private String byName;
     }
 
     /** 这张单用过的送酒的预设优惠（结账页"生日赠饮 · 送金汤力 1 杯"） */

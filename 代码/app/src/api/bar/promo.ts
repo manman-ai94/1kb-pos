@@ -27,6 +27,7 @@ export interface Promo {
   allowScan?: boolean
   allowCashier?: boolean
   stackWithMember?: boolean
+  stackWithPromo?: boolean
   autoApplyCashier?: boolean
   autoApplyScan?: boolean
   enabled?: boolean
@@ -52,6 +53,21 @@ export interface Promo {
   canTouch?: boolean | null
   /** 1.0.14 on 的那条：是否为系统自动参与挂载 */
   auto?: boolean | null
+  /** v1.1.2 #3 ok 态动作提示：stack=直接叠加、replace=替换互斥活动、apply=首次应用 */
+  stackAction?: 'stack' | 'replace' | 'apply' | null
+}
+export interface AppliedPromoItem {
+  promoId: number
+  name: string
+  type?: number | null
+  rate?: number | null
+  ruleText?: string | null
+  off: number
+  auto?: boolean
+  stackWithPromo?: boolean
+  stackWithMember?: boolean
+  canTouch?: boolean
+  byName?: string | null
 }
 export interface PromoSaveBody {
   id?: number
@@ -67,6 +83,7 @@ export interface PromoSaveBody {
   allowScan?: boolean
   allowCashier?: boolean
   stackWithMember?: boolean
+  stackWithPromo?: boolean
   autoApplyCashier?: boolean
   autoApplyScan?: boolean
   enabled?: boolean
@@ -90,8 +107,9 @@ export const getUsablePromos = (orderId?: number) => request<Promo[]>('GET', '/b
  */
 export const applyPromo = (orderId: number, promoId: number, confirmReplace?: boolean) =>
   request<boolean>('POST', '/bar/promo/apply', { orderId, promoId, confirmReplace: confirmReplace || undefined })
-/** 把一张单上用的打折、满减取消掉。别人用的，要店主、他本人或者岗位能用这一条的人（不然报"小周用的优惠 · 需相应权限"） */
-export const removePromo = (orderId: number) => request<boolean>('POST', '/bar/promo/remove', { orderId })
+/** 把一张单上用的打折、满减取消掉（v1.1.2 支持传 promoId 单条撤销；不传全撤） */
+export const removePromo = (orderId: number, promoId?: number) =>
+  request<boolean>('POST', '/bar/promo/remove', promoId ? { orderId, promoId } : { orderId })
 /** 一条优惠用了几次、让了多少（交班单的 promos、getPromoUsage 的 list）。金额单位：分 */
 export interface PromoUseLine {
   promoId: number

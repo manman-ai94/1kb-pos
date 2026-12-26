@@ -100,6 +100,9 @@ public class BarOrderSettleDO extends BaseDO {
     private Long promoId;
     /** 那条预设优惠当时的名字 */
     private String promoName;
+    /** v1.1.2 #3 结清时叠加的多活动明细 JSON（[{promoId,name,off}]；老记录为 NULL 自动回退单槽位） */
+    @TableField(typeHandler = JacksonTypeHandler.class)
+    private List<PromoSnap> promosJson;
     /** 当时每样酒的样子。不给初值：这张表只增不改，免得有人拿只填了编号的对象 updateById 把它冲成空的 */
     @TableField(typeHandler = JacksonTypeHandler.class)
     private List<Item> items;
@@ -160,6 +163,16 @@ public class BarOrderSettleDO extends BaseDO {
         private Integer promoCommMode;
         private Integer promoCommAmount;
         private Integer promoCommRateBp;
+    }
+
+    /** v1.1.2 #3 结清快照 — 叠加的多活动明细（单条反结账时 BeanUtils 整表照抄） */
+    @Data
+    public static class PromoSnap {
+        private Long promoId;
+        private String name;
+        private Integer off;
+        /** 经手员工 userId（系统自动挂载为 null），供交班单精准归责 */
+        private Long by;
     }
 
 }

@@ -570,11 +570,12 @@ export async function loadPay() {
   P.syncing = false
 }
 
-/** 1.0.14 结账页拉取当前订单可用活动折扣列表 */
-export async function loadCheckoutPromos(): Promise<Api.Promo[]> {
-  if (!live.on || !P.orderId) return []
+/** 1.0.14 / v1.1.2 #3 结账页拉取指定订单（默认主单；联台可传副单 orderId）可用活动折扣列表 */
+export async function loadCheckoutPromos(targetOrderId?: number): Promise<Api.Promo[]> {
+  const oid = targetOrderId && targetOrderId > 0 ? targetOrderId : P.orderId
+  if (!live.on || !oid) return []
   try {
-    return (await Api.getUsablePromos(P.orderId)) || []
+    return (await Api.getUsablePromos(oid)) || []
   } catch (e: any) {
     if (e && e.code === Api.MODULE_OFF) return []
     fail(e)
@@ -582,18 +583,30 @@ export async function loadCheckoutPromos(): Promise<Api.Promo[]> {
   }
 }
 
-/** 1.0.14 结账页手动应用活动折扣（命中手动折扣替换时弹确认并重调 confirmReplace=true） */
-export async function applyCheckoutPromo(promoId: number, confirmReplace = false): Promise<boolean> {
-  if (live.busy || !P.orderId || !promoId) return false
+/** 1.0.14 / v1.1.2 #3 结账页手动应用或叠加活动折扣（支持 splitMode 与 linkedT 主/副桌） */
+export async function applyCheckoutPromo(promoId: number, confirmReplace = false, targetOrderId?: number): Promise<boolean> {
+  const oid = targetOrderId && targetOrderId > 0 ? targetOrderId : P.orderId
+  if (live.busy || !oid || !promoId) return false
   if (checkoutLost()) { leaveLostCheckout(); return false }
+  const prevLinkId = Number(P.linkId || 0)
+  const isLinkTarget = prevLinkId > 0 && oid === prevLinkId
   live.busy = true
   try {
-    await Api.applyPromo(P.orderId, promoId, confirmReplace || undefined)
+    await Api.applyPromo(oid, promoId, confirmReplace || undefined)
     await loadPay()
     await refreshTables()
-    if (P.info && P.info.status === 1) {
+    if (P.info && P.info.status === 1 && !P.link) {
       live.busy = false
       await afterMoney(String((P.quickOrder && P.quickOrder.id) || state.activeTableId || ''), '活动优惠', 0)
+      return true
+    }
+    if (P.info && P.info.status === 1 && P.link) {
+      live.busy = false
+      await afterMoney(String(state.activeTableId || ''), '主桌活动结清', 0)
+      return true
+    }
+    if (isLinkTarget && !P.linkId) {
+      showToast('联桌已自动结清')
       return true
     }
     showToast('已应用活动折扣')
@@ -603,13 +616,13 @@ export async function applyCheckoutPromo(promoId: number, confirmReplace = false
       live.busy = false
       return await new Promise<boolean>((resolve) => {
         uni.showModal({
-          title: '替换当前手动折扣',
+          title: '替换手动折扣',
           content: String((e && (e.msg || e.message)) || '应用该活动将替换当前手动折扣，确认替换吗？'),
           confirmText: '确认替换',
           cancelText: '取消',
           success: async (res) => {
             if (res.confirm) {
-              resolve(await applyCheckoutPromo(promoId, true))
+              resolve(await applyCheckoutPromo(promoId, true, oid))
             } else {
               resolve(false)
             }
@@ -624,16 +637,17 @@ export async function applyCheckoutPromo(promoId: number, confirmReplace = false
   } finally { live.busy = false }
 }
 
-/** 1.0.14 结账页一键撤销当前活动折扣（自动折扣撤销后后端打标不再自动重挂） */
-export async function removeCheckoutPromo(): Promise<boolean> {
-  if (live.busy || !P.orderId) return false
+/** 1.0.14 / v1.1.2 #3 结账页撤销活动折扣（传 promoId 仅单条撤销；不传全撤；支持联台主/副桌） */
+export async function removeCheckoutPromo(promoId?: number, targetOrderId?: number): Promise<boolean> {
+  const oid = targetOrderId && targetOrderId > 0 ? targetOrderId : P.orderId
+  if (live.busy || !oid) return false
   if (checkoutLost()) { leaveLostCheckout(); return false }
   live.busy = true
   try {
-    await Api.removePromo(P.orderId)
+    await Api.removePromo(oid, promoId)
     await loadPay()
     await refreshTables()
-    showToast('已撤销活动折扣，可在活动折扣重选')
+    showToast(promoId ? '已撤销该活动折扣' : '已撤销活动折扣，可在活动折扣重选')
     return true
   } catch (e) {
     fail(e)
@@ -765,10 +779,24 @@ export function calcCheckoutMetrics() {
   const t: any = P.isQuick ? P.quickOrder : state.tables.find((x: any) => x.id === state.activeTableId)
   const sb = t && t.subBills[P.isQuick ? 0 : state.activeSubBillIdx]
   // 0.6.9 这张桌、或者正在结的那张子单刚被刷没了：回一份空账（数都是 0），不让界面读到 undefined。结账页随后会被上面那个 watch 收起来
-  if (!sb) return { t: t || { id: state.activeTableId || '', subBills: [], linkedTo: null }, sb: { label: '', partialPaid: 0, items: [] }, isSingleSubBill: true, isQuick: !!P.isQuick, linkedT: null, activeItems: [], groupItems: [], groupDue: 0, normalRaw: 0, normalDue: 0, minDiff: 0, depositDeduct: 0, persistedPaid: 0, depositRefund: 0, wipeAmount: 0, promoId: 0, promoName: '', promoOff: 0, promoType: 0, promoRate: null, promoRuleText: '', promoAuto: false, autoPromoRevoked: false, canTouchPromo: false, promoLockedReason: '' }
+  if (!sb) return { t: t || { id: state.activeTableId || '', subBills: [], linkedTo: null }, sb: { label: '', partialPaid: 0, items: [] }, isSingleSubBill: true, isQuick: !!P.isQuick, linkedT: null, activeItems: [], groupItems: [], groupDue: 0, normalRaw: 0, normalDue: 0, minDiff: 0, depositDeduct: 0, persistedPaid: 0, depositRefund: 0, wipeAmount: 0, orderId: 0, promoId: 0, promoName: '', promoOff: 0, promoType: 0, promoRate: null, promoRuleText: '', promoAuto: false, autoPromoRevoked: false, canTouchPromo: false, promoOrderLocked: false, promoLockedReason: '', appliedPromos: [], linkedOrderId: 0, linkedAppliedPromos: [], linkedPromoOff: 0, linkedCanTouchPromo: false, linkedPromoOrderLocked: false, linkedPromoLockedReason: '' }
   const info = P.info || {}
+  const mapApplied = (raw: any) => Array.isArray(raw) ? raw.map((ap: any) => ({
+    promoId: Number(ap.promoId || 0),
+    name: String(ap.name || ''),
+    type: ap.type != null ? Number(ap.type) : null,
+    rate: ap.rate != null ? Number(ap.rate) : null,
+    ruleText: String(ap.ruleText || ''),
+    off: yuan(ap.off || 0),
+    auto: !!ap.auto,
+    stackWithPromo: !!ap.stackWithPromo,
+    stackWithMember: !!ap.stackWithMember,
+    canTouch: ap.canTouch !== false,
+    byName: String(ap.byName || ''),
+  })) : []
   const promoMeta = {
     isQuick: !!P.isQuick,
+    orderId: Number(P.orderId || 0),
     promoId: Number(info.promoId || 0),
     promoName: String(info.promoName || ''),
     promoOff: yuan(info.promoOff || 0),
@@ -778,7 +806,15 @@ export function calcCheckoutMetrics() {
     promoAuto: !!info.promoAuto,
     autoPromoRevoked: !!info.autoPromoRevoked,
     canTouchPromo: info.canTouchPromo !== false,
+    promoOrderLocked: !!info.promoOrderLocked,
     promoLockedReason: String(info.promoLockedReason || ''),
+    appliedPromos: mapApplied(info.appliedPromos),
+    linkedOrderId: P.link ? Number(P.linkId || P.link.orderId || 0) : 0,
+    linkedAppliedPromos: P.link ? mapApplied(P.link.appliedPromos) : [],
+    linkedPromoOff: P.link ? yuan(P.link.promoOff || 0) : 0,
+    linkedCanTouchPromo: P.link ? P.link.canTouchPromo !== false : false,
+    linkedPromoOrderLocked: P.link ? !!P.link.promoOrderLocked : false,
+    linkedPromoLockedReason: P.link ? String(P.link.promoLockedReason || '') : '',
     autoWipeOff: yuan(info.autoWipeOff || 0),
   }
   const activeItems = sb.items.filter((i: any) => !i.gifted && !i.paidOnline && !i.voided)

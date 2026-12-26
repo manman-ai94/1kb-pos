@@ -722,11 +722,24 @@ public class BarShiftService {
             }
             int promoOff = nz(s.getPromoOff());
             if (promoOff > 0) {
-                Long by = giver(s.getPromoBy(), s);
-                if (by != null) {
-                    OperatorLine op = operator(operators, by, names);
-                    op.setPromoOff(op.getPromoOff() + sign * promoOff);
-                    op.setPromoAmount(op.getPromoAmount() + sign * promoOff);
+                List<BarOrderSettleDO.PromoSnap> snaps = s.getPromosJson();
+                if (snaps != null && !snaps.isEmpty()) {
+                    for (BarOrderSettleDO.PromoSnap snap : snaps) {
+                        int sOff = nz(snap.getOff());
+                        if (sOff <= 0 || snap.getBy() == null) {
+                            continue;
+                        }
+                        OperatorLine op = operator(operators, snap.getBy(), names);
+                        op.setPromoOff(op.getPromoOff() + sign * sOff);
+                        op.setPromoAmount(op.getPromoAmount() + sign * sOff);
+                    }
+                } else {
+                    Long by = giver(s.getPromoBy(), s);
+                    if (by != null) {
+                        OperatorLine op = operator(operators, by, names);
+                        op.setPromoOff(op.getPromoOff() + sign * promoOff);
+                        op.setPromoAmount(op.getPromoAmount() + sign * promoOff);
+                    }
                 }
             }
         }

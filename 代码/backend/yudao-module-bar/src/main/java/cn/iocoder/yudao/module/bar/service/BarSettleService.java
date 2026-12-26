@@ -146,6 +146,46 @@ public class BarSettleService {
         s.setPromoBy(order.getPromoBy());
         s.setPromoId(order.getPromoId());
         s.setPromoName(order.getPromoName());
+        List<BarOrderDO.AppliedPromo> applied = BarPromoService.effectiveAppliedPromos(order);
+        if (!applied.isEmpty() && offs.promoOff() > 0) {
+            List<BarOrderSettleDO.PromoSnap> snaps = new ArrayList<>();
+            int sumSnap = 0;
+            for (BarOrderDO.AppliedPromo ap : applied) {
+                int aOff = nz(ap.getOff());
+                if (ap.getPromoId() == null || aOff <= 0) {
+                    continue;
+                }
+                BarOrderSettleDO.PromoSnap snap = new BarOrderSettleDO.PromoSnap();
+                snap.setPromoId(ap.getPromoId());
+                snap.setName(ap.getName());
+                snap.setOff(aOff);
+                snap.setBy(ap.getBy());
+                snaps.add(snap);
+                sumSnap += aOff;
+            }
+            if (!snaps.isEmpty()) {
+                // 若因历史单或手动边界导致合计与 offs.promoOff 有微差，单条/多条统一守恒重摊保总额闭合
+                int targetOff = Math.max(0, offs.promoOff());
+                if (sumSnap != targetOff) {
+                    if (snaps.size() == 1) {
+                        snaps.get(0).setOff(targetOff);
+                    } else {
+                        Map<Long, Integer> weights = new LinkedHashMap<>();
+                        for (int i = 0; i < snaps.size(); i++) {
+                            weights.put((long) i, sumSnap > 0 ? nz(snaps.get(i).getOff()) : 1);
+                        }
+                        Map<Long, Integer> shares = BarShareService.allocate(targetOff, weights);
+                        for (int i = 0; i < snaps.size(); i++) {
+                            snaps.get(i).setOff(shares.getOrDefault((long) i, 0));
+                        }
+                        org.slf4j.LoggerFactory.getLogger(BarSettleService.class)
+                                .warn("[BarSettleService] orderId={} promos_json sum={} != settle promoOff={}, reallocated",
+                                        order.getId(), sumSnap, targetOff);
+                    }
+                }
+                s.setPromosJson(snaps);
+            }
+        }
         s.setItems(snapshot(order.getId(), offs.promoOff()));
         s.setStockSnapshotJson(snapshotStock ? snapshotStockJson(order.getId()) : "{}");
         s.setRuleAt(first != null ? first : at);
@@ -179,6 +219,7 @@ public class BarSettleService {
         v.setGrouponAmount(nz(settle.getGrouponAmount()));
         v.setGrouponOff(nz(settle.getGrouponOff()));
         v.setPromoOff(nz(settle.getPromoOff()));
+        v.setPromosJson(settle.getPromosJson() == null ? null : new ArrayList<>(settle.getPromosJson()));
         v.setMemberPriceOff(nz(settle.getMemberPriceOff()));
         v.setItems(settle.getItems() == null ? new ArrayList<>() : new ArrayList<>(settle.getItems()));
         v.setShiftId(held == null ? null : held.id());

@@ -410,7 +410,8 @@ public class BarStatsService {
     /** 一段营业日里（两头都含）每条预设优惠用了几次、让了多少（见类开头第四条）。键是优惠的编号，让得多的在前 */
     public Map<Long, Usage> promoUsage(DateRange range) {
         return promoUsageOf(settleMapper.selectList(new LambdaQueryWrapperX<BarOrderSettleDO>()
-                        .isNotNull(BarOrderSettleDO::getPromoId).eq(BarOrderSettleDO::getCreditPending, false)
+                        .and(w -> w.isNotNull(BarOrderSettleDO::getPromoId).or().isNotNull(BarOrderSettleDO::getPromosJson))
+                        .eq(BarOrderSettleDO::getCreditPending, false)
                         .ge(BarOrderSettleDO::getBizDate, range.from()).le(BarOrderSettleDO::getBizDate, range.to())),
                 adjustsByDates(range));
     }
@@ -421,7 +422,8 @@ public class BarStatsService {
             return new LinkedHashMap<>();
         }
         return promoUsageOf(settleMapper.selectList(new LambdaQueryWrapperX<BarOrderSettleDO>()
-                .isNotNull(BarOrderSettleDO::getPromoId).eq(BarOrderSettleDO::getCreditPending, false).eq(BarOrderSettleDO::getShiftId, shiftId)), adjustsOfShift(shiftId));
+                .and(w -> w.isNotNull(BarOrderSettleDO::getPromoId).or().isNotNull(BarOrderSettleDO::getPromosJson))
+                .eq(BarOrderSettleDO::getCreditPending, false).eq(BarOrderSettleDO::getShiftId, shiftId)), adjustsOfShift(shiftId));
     }
 
     /**
@@ -432,12 +434,24 @@ public class BarStatsService {
     public Map<Long, Usage> promoUsageOf(Collection<BarOrderSettleDO> settles, Collection<BarOrderAdjustDO> adjusts) {
         Map<Long, Usage> map = new HashMap<>();
         for (BarOrderSettleDO s : settles) {
+            int sign = BarSettleService.sign(s);
+            if (s.getPromosJson() != null && !s.getPromosJson().isEmpty()) {
+                for (BarOrderSettleDO.PromoSnap snap : s.getPromosJson()) {
+                    int off = snap == null ? 0 : nz(snap.getOff());
+                    if (snap == null || snap.getPromoId() == null || off <= 0) {
+                        continue;
+                    }
+                    Usage u = usage(map, snap.getPromoId(), snap.getName());
+                    u.count += sign;
+                    u.amount += sign * off;
+                }
+                continue;
+            }
             int off = nz(s.getPromoOff());
             // 挂着但让了 0 元的不算一次
             if (s.getPromoId() == null || off <= 0) {
                 continue;
             }
-            int sign = BarSettleService.sign(s);
             Usage u = usage(map, s.getPromoId(), s.getPromoName());
             u.count += sign;
             u.amount += sign * off;
