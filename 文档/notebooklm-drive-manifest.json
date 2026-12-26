@@ -1,8 +1,8 @@
 {
   "folderId": "1gv--3hQpXs5RQ4mh9JF97d7MhB5QWa1P",
   "folderName": "1Kb酒吧收银系统",
-  "version": "v1.0.3",
-  "updatedAt": "2026-12-19",
+  "version": "v1.1.1",
+  "updatedAt": "2026-12-25",
   "policy": "IN_PLACE_OVERWRITE_ONLY — 严禁新建重复文件；所有更新均按固定 id 原地 mutate update + mutate rename",
   "files": [
     {
@@ -21,6 +21,7 @@
         "GEMINI.md",
         "CLAUDE.md",
         ".agents/rules/1kb-ultra-rules.md",
+        ".agents/skills/*/SKILL.md",
         "文档/协作总线.md",
         "文档/交接单/v1.0.0-*.md",
         "文档/AI多模型协同开发工作流.md",
@@ -81,7 +82,13 @@
         "代码/app/src/v62/views/**/*.vue",
         "代码/app/src/v62/overlays/**/*.vue",
         "代码/app/src/v62/*.vue",
-        "代码/app/src/pages/**/*.vue",
+        "代码/app/src/pages/live62/**/*.vue",
+        "代码/app/src/pages/login/**/*.vue",
+        "代码/app/src/pages/guest/**/*.vue",
+        "代码/app/src/pages/password/**/*.vue",
+        "代码/app/src/pages/pay/**/*.vue",
+        "代码/app/src/sub-extra/**/*.vue",
+        "代码/app/src/sub-shop/**/*.vue",
         "代码/app/src/App.vue",
         "代码/app/src/manifest.json",
         "代码/app/src/pages.json"
@@ -95,14 +102,23 @@
       "type": "document",
       "globs": [
         "代码/app/src/v62/core.ts",
+        "代码/app/src/v62/useShellFrame.ts",
+        "代码/app/src/v62/shopBridge.ts",
         "代码/app/src/v62/workbench/**/*.ts",
         "代码/app/src/v62/live/**/*.ts",
         "代码/app/src/v62/logic/**/*.ts",
+        "代码/app/src/sub-shop/**/*.ts",
         "代码/app/src/api/bar/**/*.ts",
         "代码/app/src/api/bar.ts",
+        "代码/app/src/sub-manage/**/*.vue",
+        "代码/app/src/sub-manage/**/*.ts",
         "代码/app/src/utils/**/*.ts",
         "代码/scripts/helium-audit.py",
         "代码/scripts/sync-notebooklm-drive.py",
+        ".agents/scripts/v62_ui_guard.py",
+        ".agents/scripts/safety_guard.py",
+        ".agents/skills/1kb-feature-delivery/scripts/fast-check.sh",
+        ".github/workflows/1kb-ci.yml",
         "界面稿/6.3-全端升级方案/make_v63_css.py"
       ]
     },

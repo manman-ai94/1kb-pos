@@ -4,10 +4,11 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
 cd "$ROOT"
 
 echo "=== [1/4] 机密文件防泄露检查 ==="
-if git ls-files | grep -E '(^|/)(\.env\.local|\.env\.tiyan|[^/]*账号\.md|给何吉的留言\.txt)$'; then
+if git ls-files | grep -E '^(代码/\.env\.(local|tiyan)|代码/给何吉的留言\.txt)$|(^|/)(\.env\.tiyan\.local|[^/]*账号\.md|给何吉的留言\.txt)$|\.(pem|key|p12|jks)$'; then
   echo "❌ 拦截：发现机密账号文件已进入 Git 索引！"
   exit 1
 fi

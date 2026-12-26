@@ -2,8 +2,8 @@
 # 1Kb 静音极速校验器（0-Token 省流版）：成功只回 1 行摘要，失败只回关键报错，砍掉 95% 终端刷屏日志税。
 # 用法：
 #   bash .agents/skills/1kb-feature-delivery/scripts/fast-check.sh --build          # 重编重启后端
-#   bash .agents/skills/1kb-feature-delivery/scripts/fast-check.sh --fe             # 样式门禁 + vue-tsc
-#   bash .agents/skills/1kb-feature-delivery/scripts/fast-check.sh --mp             # 小程序打包 + 体积/语法检查
+#   bash .agents/skills/1kb-feature-delivery/scripts/fast-check.sh --fe             # 样式门禁(v62+sub-shop) + vue-tsc
+#   bash .agents/skills/1kb-feature-delivery/scripts/fast-check.sh --mp             # 小程序打包 + 微信分包2MB/语法/DOM检查
 #   bash .agents/skills/1kb-feature-delivery/scripts/fast-check.sh v63-member       # 跑指定单测（可传多个简称或路径，all 跑全量）
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
@@ -43,13 +43,58 @@ for arg in "$@"; do
       ;;
     --mp)
       if (cd "$CODE/app" && node node_modules/@dcloudio/vite-plugin-uni/bin/uni.js build -p mp-weixin) >"$LOG" 2>&1; then
-        KB=$(python3 -c "import os; print(sum(os.path.getsize(os.path.join(d,f)) for d,_,fs in os.walk('$CODE/app/dist/build/mp-weixin') for f in fs)//1024)")
-        if [ "$KB" -ge 1024 ]; then echo "FAIL [mp] 主包超 1MB (${KB} KB)"; exit 1; fi
-        if grep -rlE '\?\?|\?\.[a-zA-Z_(\[]' "$CODE/app/dist/build/mp-weixin" --include='*.js' >"$LOG.es" 2>/dev/null && [ -s "$LOG.es" ]; then
-          echo "FAIL [mp] 包内残留 ?? 或 ?.: $(head -n 3 "$LOG.es")"; rm -f "$LOG.es"; exit 1
+        if ! python3 - "$CODE/app/dist/build/mp-weixin" <<'PY'
+import json, os, re, sys
+out = sys.argv[1]
+app_json = os.path.join(out, 'app.json')
+sub_roots = []
+if os.path.exists(app_json):
+    aj = json.load(open(app_json, encoding='utf-8'))
+    sub_roots = [str(sp.get('root', '')).strip('/') for sp in aj.get('subPackages', aj.get('subpackages', [])) if sp.get('root')]
+total = main_bytes = 0
+sub_bytes = {r: 0 for r in sub_roots}
+new_syntax = []
+dom_hits = []
+for root, _, names in os.walk(out):
+    rel_dir = os.path.relpath(root, out)
+    hit_sub = next((sr for sr in sub_roots if rel_dir == sr or rel_dir.startswith(sr + '/')), None)
+    for name in names:
+        p = os.path.join(root, name)
+        b = os.path.getsize(p)
+        total += b
+        if hit_sub:
+            sub_bytes[hit_sub] += b
+        else:
+            main_bytes += b
+        if name.endswith('.js'):
+            t = open(p, encoding='utf-8', errors='ignore').read()
+            rel = os.path.relpath(p, out)
+            if len(re.findall(r'\?\?', t)) + len(re.findall(r'\?\.(?!\d)', t)):
+                new_syntax.append(rel)
+            if rel != 'common/vendor.js' and re.search(r'\bdocument\.|\bnew\s+Image\s*\(', t):
+                dom_hits.append(rel)
+problems = []
+if main_bytes > 2 * 1024 * 1024:
+    problems.append(f'主包超 2 MB ({main_bytes/1024/1024:.2f} MB)')
+for sr, sb in sub_bytes.items():
+    if sb > 2 * 1024 * 1024:
+        problems.append(f'分包 {sr} 超 2 MB ({sb/1024/1024:.2f} MB)')
+if total > 20 * 1024 * 1024:
+    problems.append(f'总包超 20 MB ({total/1024/1024:.2f} MB)')
+if new_syntax:
+    problems.append('残留 ?? 或 ?.: ' + ', '.join(new_syntax[:3]))
+if dom_hits:
+    problems.append('残留浏览器 DOM: ' + ', '.join(dom_hits[:3]))
+if problems:
+    print('FAIL [mp] ' + '；'.join(problems))
+    sys.exit(1)
+subs = ' + '.join(f'{sr} {sb/1024:.0f}KB' for sr, sb in sub_bytes.items())
+print(f'主包 {main_bytes/1024/1024:.2f}MB / 总 {total/1024/1024:.2f}MB' + (f' ({subs})' if subs else ''))
+PY
+        then
+          exit 1
         fi
-        rm -f "$LOG.es"
-        echo "OK [mp] 小程序主包 ${KB} KB · 0 禁用语法 ($(elapsed))"
+        echo "OK [mp] 分包 2MB/总 20MB · 0 禁用语法/DOM ($(elapsed))"
       else
         echo "FAIL [mp] 小程序编译失败 ($(elapsed))："
         tail -n 20 "$LOG"

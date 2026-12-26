@@ -2,44 +2,44 @@
 name: 1kb-feature-delivery
 description: >-
   Use in FULL_OWNERSHIP coding mode to implement 1Kb POS backend Java/SQL features,
-  frontend uni-app v62/v63 views, and run 0-token silent targeted verification via
-  fast-check.sh without wasting LLM quota.
+  frontend uni-app v62/sub-shop views, vertical-slice tickets, and run 0-token
+  silent verification via fast-check.sh and helium-audit.py auto-tiering.
 ---
 
-# 1Kb 极简省流全栈交付 SOP（0-Token 传感器驱动）
+# 1Kb 极简省流全栈交付 SOP（垂直切片 + 0-Token 驱动）
 
-## 一、极简全栈开发流（同源真网页实时调优、严禁多代理蜂群、严禁刷屏日志）
-0. **凡涉及 UI / 弹层 / 交互改动，必经同源实时网页工作台给老板确认后再发小程序**：
-   - 以小程序现行发布版源码（`代码/app/src/v62/`）为唯一主基线；改完立即运行 `bash 代码/scripts/start-web-studio.sh` 在 Chrome 实时网页工作台（`http://localhost:5190/studio.html`，四档机型 + 微信胶囊对齐线）供老板实测调优；
-   - 确认定稿后零人工二次复刻，跑 `fast-check.sh --fe --mp` 验证零禁用语法与样式完整，经老板确认后同步发版小程序。
-1. **先对 ≤5 行计划**：复杂改动先列「改哪几个文件 + 核心边界」，对准再动手，防跑偏返工。
+## 一、标准交付流
+0. **大收尾项先垂直切片 + 防破缓存**：
+   - 复杂/模糊需求先用 `/grill-me`（1 问 1 答榨干边界）→ 写 1 页 `SPEC` → 拆成**单个新会话能闭环的垂直切片票据**（`DB + Java + API + Vue + 测试` 一条龙）；
+   - **规划会话固定 `High`，执行会话固定 `Medium` 或 `Orchestrator (Neon)`，严禁同会话中途切换 `thinking_level`**。
+1. **UI 基线与预览**：以 `代码/app/src/v62/` + `代码/app/src/sub-shop/` 为唯一主基线；先推 `bash 代码/deploy/tiyan/sync-preview.sh`（或本机 `start-web-studio.sh`）确认后再上小程序。
 2. **精准读段 + 3 秒静音单测**：
-   - 按下方速查表**只读目标行段**（严禁通读两千行大文件，严禁满仓乱 `grep`）；
-   - 改库前必跑：`bash 代码/scripts/backup-db.sh && bash 代码/scripts/restore-check.sh`；
-   - 开发中一律用**静音校验器**（成功只吐 1 行，省掉 95% 日志 Token）：
+   - 按速查表只读目标行段；改库前必跑 `bash 代码/scripts/backup-db.sh && bash 代码/scripts/restore-check.sh`；
+   - 开发中跑静音校验器：
      ```bash
      bash .agents/skills/1kb-feature-delivery/scripts/fast-check.sh --build v63-member
      bash .agents/skills/1kb-feature-delivery/scripts/fast-check.sh --fe
      ```
-3. **封版提交 + 一版一清窗**：
-   - 整批改完最后跑 1 次：`bash .agents/skills/1kb-feature-delivery/scripts/fast-check.sh --fe --mp all`（改了前端交互再加跑 1 次模拟器走查）；
-   - 更新 `文档/协作总线.md` 并 `git commit` 后，**立即提醒老板 `/compact` 或新开窗口**（守住 30k 上下文甜点区）。
+3. **封版门禁 + Decision-2 自动定档审计 + 清窗**：
+   - 跑 1 次：`bash .agents/skills/1kb-feature-delivery/scripts/fast-check.sh --fe --mp all`（分包各 ≤ 2 MB / 总 ≤ 20 MB）；
+   - 跑 1 次：`python3 代码/scripts/helium-audit.py`（自动先跑 `gemini-decision-2` 零输出 Token 判 L1=`medium` / L2=`high` / L3=`xhigh`；L3 发版前另加背对背只读异构终审）；
+   - 更新 `文档/协作总线.md` 并 `git commit` 后，**立即 `/compact` 或开新窗口**。
 
-## 二、业务 → 源码 → 定向单测 1:1 直达地图（免搜索税）
-| 业务域 | 后端核心 (`.../module/bar/service/`) | 前端核心 (`代码/app/src/v62/`) | 3 秒定向单测简称 |
+## 二、业务 → 源码 → 定向单测直达地图
+| 业务域 | 后端核心 (`.../module/bar/service/`) | 前端核心 (`代码/app/src/`) | 3 秒定向单测 |
 | --- | --- | --- | --- |
-| 开台/点单/搭台/联台 | `BarOrderService`、`BarMinSpendService` | `live/tables.ts`、`views/TablesView.vue` | `bar-order` `v62-sub` `v62-link` `v62-minspend` |
-| 收款/退款/签单/原位 | `BarPayService`、`BarSettleService` | `live/orders.ts`、`views/CheckoutView.vue` | `bar-pay` `v62-credit` `v62-inplace` `v62-split` |
-| 支付通道/资金安全 | `BarPayChannelService`、`paychannel/*` | `overlays/WhiteQrPaymentModal.vue` | `v68-pay-channel` `v69-pay-safety` |
-| 呼吧台收现 | `BarCashCallService` | `live/tables.ts`、`overlays/PendingCashSheet.vue` | `v63-cash-call` |
-| 会员储值/扣卡/撤回 | `BarMemberService` | `live/member.ts`、`overlays/MemberSheet.vue` | `v63-member` |
-| 盲盘交班/备用金/支出 | `BarShiftService`、`BarLedgerService` | `live/more.ts`、`overlays/ShiftCloseModal.vue` | `bar-shift` `v62-shift` `bar-ledger` |
-| 存酒/到期唤醒/取酒 | `BarWineService`、`BarWakeService` | `live/wake.ts`、`overlays/LockerWakeSheet.vue` | `bar-wine` `v63-wine-wake` `v62-wine-use` |
-| 老板看板/业绩提成 | `BarStatsService`、`BarPerfService`、`BarShareService` | `live/board.ts`、`views/BossDashboard.vue` | `v62-pulse` `v62-board-range` `v64-team-rank` |
-| 员工岗位/权限/门店设置 | `BarPermService`、`BarStaffService` | `live/shop.ts`、`overlays/Shop*Sheet.vue` | `bar-staff` `v66-shop-manage` `v67-open-ready` |
-| 客人扫码/赠酒/任务 | `BarGuestService`、`BarLiveService` | `live/guest.ts`、`views/GuestView.vue` | `v62-guest` |
-| AI 简报/漏水雷达 | `BarAiCopilotService`、`BarDigestService` | `live/risk.ts` | `v67-ai-copilot` `bar-digest` |
+| 开台/点单/搭台/联台 | `BarOrderService`、`BarMinSpendService` | `v62/live/tables.ts`、`v62/views/TablesView.vue` | `bar-order` `v62-sub` `v62-link` `v62-minspend` |
+| 收款/退款/签单/原位 | `BarPayService`、`BarSettleService` | `v62/live/orders.ts`、`v62/views/CheckoutView.vue` | `bar-pay` `v62-credit` `v62-inplace` `v62-split` |
+| 支付通道/资金安全 | `BarPayChannelService`、`paychannel/*` | `v62/overlays/WhiteQrPaymentModal.vue` | `v68-pay-channel` `v69-pay-safety` |
+| 呼吧台收现 | `BarCashCallService` | `v62/live/tables.ts`、`v62/overlays/PendingCashSheet.vue` | `v63-cash-call` |
+| 会员储值/扣卡/撤回 | `BarMemberService` | `v62/live/member.ts`、`sub-shop/` | `v63-member` |
+| 盲盘交班/备用金/支出 | `BarShiftService`、`BarLedgerService` | `v62/live/more.ts`、`v62/overlays/ShiftCloseModal.vue` | `bar-shift` `v62-shift` `bar-ledger` |
+| 存酒/到期唤醒/取酒 | `BarWineService`、`BarWakeService` | `v62/live/wake.ts`、`v62/overlays/LockerWakeSheet.vue` | `bar-wine` `v63-wine-wake` `v62-wine-use` |
+| 老板看板/业绩提成 | `BarStatsService`、`BarPerfService` | `v62/live/board.ts`、`v62/views/BossDashboard.vue` | `v62-pulse` `v62-board-range` `v64-team-rank` |
+| 后台管店/员工/权限 | `BarPermService`、`BarStaffService` | **`sub-shop/`**、`v62/live/shopLite.ts` | `bar-staff` `v66-shop-manage` `v67-open-ready` |
+| 客人扫码/赠酒/任务 | `BarGuestService`、`BarLiveService` | `v62/live/guest.ts`、`v62/views/GuestView.vue` | `v62-guest` |
+| AI 简报/漏水雷达 | `BarAiCopilotService`、`BarDigestService` | `v62/live/risk.ts` | `v67-ai-copilot` `bar-digest` |
 
-## 三、绝不可破的代码硬红线（写时自检）
-- **后端**：金额全用整数「分」；事务第一句必先锁单/锁行再查 `requestId`；新表必带 `tenant_id` 与双店隔离单测；涉外部通道接口加 `@BarNoDeadlockRetry`。
-- **前端**：6.3 样式只由 `make_v63_css.py` 生成；组件必带 `virtualHost: true`；禁内嵌 `<svg>` / `<Transition>` / `uni.showModal`；真数据专属块包 `v-if="live.on"`；顶栏接 `--cap-right`、底栏抽屉接 `k64-safe-b` / `k64-sheet-pad`。
+## 三、写时必检硬红线
+- **后端**：金额全用整数「分」；事务首句先锁单/锁行再查 `requestId`；新表带 `tenant_id` 与双店隔离单测；涉外部通道接口加 `@BarNoDeadlockRetry`。
+- **前端**：样式只由 `make_v63_css.py` 生成；组件带 `virtualHost: true`；禁 SVG / `<Transition>` / `uni.showModal`（按钮 >4 字静默失效）；真数据包 `v-if="live.on"`；顶栏接 `--cap-right`、底栏接 `k64-safe-b` / `k64-sheet-pad`。

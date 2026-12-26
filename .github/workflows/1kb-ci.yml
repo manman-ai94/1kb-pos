@@ -2,7 +2,7 @@ name: 1Kb POS CI Gate
 
 on:
   push:
-    branches: [main, master, "v0.*"]
+    branches: [main, master, "v0.*", "v1.*"]
   pull_request:
     branches: [main, master]
 
@@ -23,7 +23,7 @@ jobs:
 
       - name: 检查机密账号文件未进仓库
         run: |
-          if git ls-files | grep -E '(^|/)(\.env\.local|\.env\.tiyan|.*账号\.md|给何吉的留言\.txt)$'; then
+          if git ls-files | grep -E '^(代码/\.env\.(local|tiyan)|代码/给何吉的留言\.txt)$|(^|/)(\.env\.tiyan\.local|[^/]*账号\.md|给何吉的留言\.txt)$|\.(pem|key|p12|jks)$'; then
             echo "❌ 发现机密账号文件被跟踪进 Git，门禁阻断！"
             exit 1
           fi
@@ -47,6 +47,8 @@ jobs:
               assert json.loads(out)['decision'] == expected
           print('✅ Safety hook self-test passed')
           PY
+          python3 -m py_compile .agents/scripts/safety_guard.py .agents/scripts/v62_ui_guard.py 代码/scripts/helium-audit.py 代码/scripts/sync-notebooklm-drive.py
+          python3 代码/scripts/helium-audit.py --selftest
 
   frontend-mp-gate:
     name: 前端 TypeScript + 小程序主包体积与语法门禁
@@ -68,18 +70,53 @@ jobs:
         working-directory: 代码/app
         run: npx vue-tsc --noEmit
 
-      - name: 编译微信小程序包并校验主包体积与 ES 语法
+      - name: 编译微信小程序包并按官方分包规则校验体积与语法
         working-directory: 代码/app
         run: |
           npx uni build -p mp-weixin
-          SIZE=$(python3 -c "import os; print(sum(os.path.getsize(os.path.join(d,f)) for d,_,fs in os.walk('dist/build/mp-weixin') for f in fs))")
-          echo "小程序主包体积: $((SIZE / 1024)) KB（红线 1024 KB）"
-          test "$SIZE" -lt 1048576
-          if grep -rlE '\?\?|\?\.[a-zA-Z_(\[]' dist/build/mp-weixin --include='*.js' >/dev/null 2>&1; then
-            echo "❌ 小程序包内检测到禁用语法 ?? 或 ?."
-            exit 1
-          fi
-          echo "✅ 小程序构建与主包门禁通过"
+          python3 - <<'PY'
+          import json, os, re, sys
+          out = 'dist/build/mp-weixin'
+          aj = json.load(open(os.path.join(out, 'app.json'), encoding='utf-8')) if os.path.exists(os.path.join(out, 'app.json')) else {}
+          sub_roots = [str(sp.get('root', '')).strip('/') for sp in aj.get('subPackages', aj.get('subpackages', [])) if sp.get('root')]
+          total = main_bytes = 0
+          sub_bytes = {r: 0 for r in sub_roots}
+          new_syntax, dom_hits = [], []
+          for root, _, names in os.walk(out):
+              rel_dir = os.path.relpath(root, out)
+              hit_sub = next((sr for sr in sub_roots if rel_dir == sr or rel_dir.startswith(sr + '/')), None)
+              for name in names:
+                  p = os.path.join(root, name)
+                  b = os.path.getsize(p)
+                  total += b
+                  if hit_sub:
+                      sub_bytes[hit_sub] += b
+                  else:
+                      main_bytes += b
+                  if name.endswith('.js'):
+                      t = open(p, encoding='utf-8', errors='ignore').read()
+                      rel = os.path.relpath(p, out)
+                      if len(re.findall(r'\?\?', t)) + len(re.findall(r'\?\.(?!\d)', t)):
+                          new_syntax.append(rel)
+                      if rel != 'common/vendor.js' and re.search(r'\bdocument\.|\bnew\s+Image\s*\(', t):
+                          dom_hits.append(rel)
+          print(f'主包: {main_bytes/1024/1024:.2f} MB | 总包: {total/1024/1024:.2f} MB | 分包: ' + ', '.join(f'{k}={v/1024:.1f}KB' for k, v in sub_bytes.items()))
+          problems = []
+          if main_bytes > 2 * 1024 * 1024:
+              problems.append(f'主包超 2 MB ({main_bytes/1024/1024:.2f} MB)')
+          for sr, sb in sub_bytes.items():
+              if sb > 2 * 1024 * 1024:
+                  problems.append(f'分包 {sr} 超 2 MB ({sb/1024/1024:.2f} MB)')
+          if total > 20 * 1024 * 1024:
+              problems.append(f'总包超 20 MB ({total/1024/1024:.2f} MB)')
+          if new_syntax:
+              problems.append('残留 ?? 或 ?.: ' + ', '.join(new_syntax[:5]))
+          if dom_hits:
+              problems.append('残留浏览器 DOM 写法: ' + ', '.join(dom_hits[:5]))
+          if problems:
+              sys.exit('❌ ' + '；'.join(problems))
+          print('✅ 小程序分包体积与语法门禁通过')
+          PY
 
   backend-compile-gate:
     name: 后端 Java 17 编译门禁

@@ -1,127 +1,117 @@
 # 1Kb 酒吧收银系统 · AI 多模型协同开发与红队审计工作流
 
-> **现行版本**：v1.0.3（最后更新：2026-12-19）  
-> **适用对象**：老板、产品经理、协作伙伴与 NotebookLM 知识库（本文件每次迭代均在 Google Drive 收藏目录 `1Kb酒吧收银系统` 内**原地覆盖更新**，保留原文件 ID 与共享链接，绝不产生重复副本）
+> **现行版本**：v1.1.0（最后更新：2026-12-25）  
+> **定位**：本项目 SOP 飞轮的唯一详规手册（[GEMINI.md](../GEMINI.md) 只保留 ≤ 60 行精简总纲，动态版本/SQL/测试条数一律只看 [协作总线.md](协作总线.md) 第 2 节）。本文件每次迭代均在 Google Drive 收藏目录 `1Kb酒吧收银系统` 内**原地覆盖更新**，保留原 File ID 与共享链接，绝不新建副本。
 
 ---
 
-## 一、核心设计思想：为什么单模型不够，必须用「三层协同闭环」？
+## 一、三层协同飞轮全景（v1.1.0 升级版）
 
-酒吧收银系统属于**强资金、高并发、暗场快节奏**的生产级业务（涉及分单位算账、团购验券红冲、会员储值、多桌拼台低消、多端微信小程序兼容）。单靠一个 AI 模型从头写到尾，哪怕模型再强，也必然存在两类致命盲区：
+酒吧收银系统是**强资金、高并发、暗场快节奏**的生产级业务。单靠一个模型从头写到尾，必有两类致命盲区：**同家族思维盲区**与**上下文疲劳漏改**。因此采用 **「瘦规则 + 缓存友好会话 + Decision-2 自动分流闸 + 0-Token 硬门禁 + 背对背异构终审」** 闭环：
 
-1. **同家族思维盲区**：写代码的模型自己审自己，容易对刚写完的假设产生确认偏误；
-2. **上下文疲劳与低级粗心**：跨前后端十几个文件改需求时，容易漏改入口、忘掉微信小程序平台硬限制（如 `wx.showModal` 按钮超过 4 字直接静默不弹窗）、或漏加并发锁。
-
-因此，老板于 2026-12-18 拍板确立了 **Antigravity `$100 Ultra` + Google AI Studio `$40/月赠金` 三层防粗心省额度闭环**：
-
-```
+```text
 需求输入（老板 / 产品经理）
    │
    ▼
-【前置闭门会】Gemini 4 Neon × Gemini Helium (xhigh)
-   └─ 查源码、拆边界、做减法、输出 1 页定稿 + 选择题请老板拍板（1 分钟拍完）
+【规划独立会话 · Gemini 4 Neon (High)】（大项先 /grill-me 榨干边界 → 1 页 SPEC → 垂直切片票据）
+   └─ 仅大改动加开 Neon × Helium (xhigh) 闭门架构会；收敛选择题交老板 1 分钟拍板
    │
    ▼
-【第一层 · 主程交付】Gemini 4 Neon（单兵全栈）
-   ├─ 后端 Java / SQL 迁移 / 前端 uni-app（小程序 + H5 同源）
-   ├─ 补齐自动化测试（正常路径 + 权限越权 + 并发防双冲 + 边界路径）
-   ├─ 执行「防粗心 4 道机械锁」
-   └─ 跑通「本机 0-Token 硬门禁」（798+ 条全量测试 + CSS 逐字节门禁 + vue-tsc + 小程序构建）
+【执行独立会话 · Gemini 4 Neon (Medium) 或 Orchestrator (Neon)】（严禁同会话中途切 thinking_level 防破缓存）
+   ├─ 垂直切片一票一窗：SQL/后端/API/UI/测试一条龙闭环做完即提交清窗
+   ├─ 执行「防粗心 4 道机械锁」+ 实时 PostToolUse 守卫（覆盖 v62/ 与 sub-shop/）
+   └─ 跑通「本机 0-Token 硬门禁」（fast-check.sh --fe --mp all：测试条数看协作总线）
    │
    ▼
-【第二层 · 常规全盘深审】Gemini Helium (xhigh 最高思考档，刷免费赠金，0 耗 Opus 额度)
-   ├─ 通过 `代码/scripts/helium-audit.py` 自动打包 git diff + 完整带行号源码（零盲区）
-   ├─ 深度猎杀：算账误差、并发旧快照、漏校验、小程序禁区、状态残留、防连点
-   └─ 清零全部 P0 / P1 / 高危 P2 后再跑复审确认
+【前置 0 输出分流闸 · gemini-decision-2】（`helium-audit.py` 内置，0 Output Token，~0.5–1s）
+   ├─ 8 项固定红线概率 Rubric + 确定性高危路径白名单 → 自动定 L1 / L2 / L3
+   └─ 映射 Helium 思考档位：L1 → medium ｜ L2 → high ｜ L3 → xhigh（告别无脑烧 xhigh）
    │
    ▼
-【第三层 · 钱袋子终极异构红队】首选 Claude Opus 5.5（额度耗尽自动切 Gemini Carbon High 零上下文复核）
-   ├─ 严格只读：仅审精准生产 diff（绝不扫全仓、不写 CRUD，省额度）
-   ├─ 专防思维盲区：查跨服务漏锁、权限绕过、跑冒滴漏、风控账本缺失
-   ├─ 自动兜底：Opus 第三方额度耗尽（429）时，严禁主程 Neon 自审，自动起独立零上下文 `Gemini Carbon (High)` 代替复核
-   └─ 发现 P0/P1 立即由 Neon 修复 + 补自动化回归测试 + 重跑全量门禁
+【第二层 · 常规全盘深审 · Gemini Helium】（刷 Google AI Studio 每月免费 $40 赠金，0 耗 Opus 额度）
+   ├─ 自动打包精准 git diff + 改动文件完整带行号源码（零盲区）
+   └─ 深度猎杀：算账误差、旧快照、漏改入口、小程序禁区、sub-shop 边界、防连点
+   │
+   ▼（仅 L3 核心大改动触发）
+【第三层 · 钱袋子背对背异构终审 · 首选 Opus 5.5（429 自动切零上下文 Carbon High）】
+   ├─ 严禁投喂 Helium 报告（背对背防“客气附和”）
+   ├─ 专攻：跨服务漏锁、死锁序、越权绕过、跑冒滴漏、风控账本缺失
+   └─ 单模型独报的高危条目优先保留；先写最小复现测试或 grep 证伪再修，不投票淘汰
    │
    ▼
 【一站式安全发布与全员透明同步】
-   ├─ ① 体验服后端自动备份库 + 换包上线 + 3 项自查（`deploy-tiyan.sh`）
-   ├─ ② 外网纯静态预览口同步（`sync-preview.sh` → `pos.1kb2027.com/preview`）
-   ├─ ③ 微信小程序体验版构建 + 同源比对 + 15 秒模拟器连体验服实测 + 上传（`upload-mp-tiyan.sh`）
-   └─ ④ 更新总账/进度记录 → 推送 GitHub + Tag → 原地覆盖 Google Drive 全部 7 份文档（NotebookLM 一键刷新）
+   ├─ ① 备份演练 + 体验服后端换包上线 + 3 项自查（deploy-tiyan.sh）
+   ├─ ② 外网纯静态预览口同步（sync-preview.sh → pos.1kb2027.com/preview）
+   ├─ ③ 微信体验版构建（主包/各分包 ≤ 2 MB、总包 ≤ 20 MB）+ 同源比对 + 上传（upload-mp-tiyan.sh）
+   └─ ④ 更新协作总线/进度记录 → 推送 GitHub + Tag → sync-notebooklm-drive.py 原地覆盖云盘
 ```
 
 ---
 
-## 二、各角色精确分工与模型选型
+## 二、角色分工、缓存铁律与成本策略
 
-| 层级 | 角色 / 工具 | 负责什么 | 明确不做什么 | 成本与额度策略 |
+| 层级 | 角色 / 工具 | 负责什么 | 明确不做什么 | 成本与缓存策略 |
 | --- | --- | --- | --- | --- |
-| **第一层** | **Gemini 4 Neon**（终端主程） | 商业产品把关、前后端全栈编码、写自动化测试、本机门禁、发版部署、总账维护 | 绝不靠记忆拍胸脯，绝不未经确认发体验服/推 GitHub | 主力常驻，单兵直推，按行号精准读文件，不拉多余蜂群 |
-| **第 1.5 层** | **本机 0-Token 硬门禁** | 798+ 条后端 `node --test` 并发/资金/隔离测试、`make_v63_css.py --check` 样式逐字节校验、`vue-tsc --noEmit`、`uni build -p mp-weixin` | 不依赖模型主观判断 | **0 Token**，1 分钟内把绝大多数低级错误消灭在本地 |
-| **第二层** | **Gemini Helium (`xhigh`)** | 复杂需求前置闭门研讨（`--meeting`）；所有 L1/L2/L3 改动的全量上下文深度找虫与复审 | 不直接改代码（只读挑刺，避免双头改乱代码） | 走 Google AI Studio API 刷 Ultra 每月免费 `$40` 赠金，**0 消耗 Opus 额度** |
-| **第三层** | **Claude Opus 5.5（兜底：零上下文 `Gemini Carbon (High)`）** | 仅在 L3 核心资金/并发/权限/状态机大版本发版前，做 **1 轮只读生产 diff 终极红队复核**；Opus 额度耗尽时严禁 Neon 自审，自动改由独立零历史上下文的 `Gemini Carbon (High)`（`gemini-4-carbon-high`）接棒异构复核 | 严禁拿来写常规 CRUD、严禁通读全仓、严禁多轮循环 | 精准投喂核心生产 diff；有 Opus 额度时用 Opus，无额度时用自家大架构 `Carbon (High)` 零第三方消耗无缝兜底 |
+| **规划会话** | `Gemini 4 Neon (High)` | `/grill-me` 榨干需求、写 1 页 `SPEC`、拆垂直切片票据、大架构闭门会 | 不直接把规划会话拉长到写完全套代码 | 独立会话锁定 `High`，不中途降档 |
+| **执行会话** | `Gemini 4 Neon (Medium)` / `Orchestrator (Neon)` | 单兵全栈交付、写先红后绿测试、机械自查、预览同步、发版总账 | 不拉多余蜂群读全仓；**严禁同会话中途切 `thinking_level`** | 吃满隐式前缀缓存（实测切换档位会 100% 破缓存） |
+| **第 1.5 层** | 本机 0-Token 硬门禁 | 全量 `node --test tests/`、`make_v63_css.py --check`（含 `v62/`+`sub-shop/` 与 `@ts-nocheck` 符号检查）、`vue-tsc`、分包 2 MB / `??` / `?.` / DOM 检查、`v62_ui_guard.py`、`safety_guard.py` | 不依赖模型主观判断 | **0 Token**；数秒到 1 分钟消灭低级错误 |
+| **分流闸** | `gemini-decision-2`（Decisions API） | 预判 `git diff` 风险等级（L1/L2/L3），自动指派 Helium 档位；后续扩展「发版截图棘轮」与「AI 获客老客排序」 | 不写长文本、不替代红队深度推演 | **0 Output Token（输出费 $0）**，~0.6s 出校准概率 |
+| **第二层** | `Gemini Helium` | 常规全量上下文深审（L1 `medium` / L2 `high` / L3 `xhigh`）；复杂 L3 前置 `--meeting` | 不直接改代码；不对纯文案小改无脑跑 `xhigh` | 刷每月 $40 赠金，0 消耗 Opus 额度 |
+| **第三层** | `Opus 5.5`（兜底：零上下文 `Carbon High`） | 仅 L3 发版前 1 轮背对背只读精准生产 `diff` 终审 | 不看 Helium 报告、不扫全仓、不写 CRUD、不投票吞孤点 | 仅在真碰钱/锁/权限/状态机/SQL 时启用 |
 
 ---
 
-## 三、L1 / L2 / L3 分级协同节奏（活边界，不教条）
+## 三、L1 / L2 / L3 自动分级与反附和审查协议
 
-- **L1 微改动（纯静态表现：文案 / 颜色 / 字号 / 间距 / 图标，0 逻辑/接口/SQL，≤ 2 文件）**
-  - Neon 改完 → 过样式/编译门禁 → Helium `xhigh` 快审错别字、安全区与小程序禁区 → 同步外网预览口。
-- **L2 常规改动（动前端状态/事件/表单/弹窗/权限判断/普通接口，或跨 ≥ 3 文件，未碰核心账务）**
-  - 逻辑复杂先跟 Helium `--meeting` 开 1 轮极简碰头 → Neon 写码 + 补测 + 过本机全量门禁 → Helium `xhigh` 打包 diff + 全文源码深审 → 清零 P0/P1/高危 P2 → 同步预览口。
-- **L3 核心大改动（凡涉及算钱/分账/退款/撤销/签单/低消/提成、并发锁/定时任务/幂等、权限/多租户、订单主状态机/SQL 改表、或整块新模块）**
-  - 动手前：Neon × Helium `xhigh` 开闭门架构会，收敛成 1 页定稿 + 选择题交老板拍板；
-  - 开发时：按「纯 UI → 展示状态 → L3 核心资金状态机」**三批分步提交**，每批独立过测与审计，随时可单批回滚；
-  - 发版前：本机 798+ 全量测试 + 两轮 Helium `xhigh` 审净 + **1 轮第三层只读 diff 异构红队终审（首选 Claude Opus 5.5；若第三方额度耗尽，严禁 Neon 自审，自动切独立零历史上下文的 `Gemini Carbon (High)` 代替复核）** → 全部清零后再上线。
+通过 `python3 代码/scripts/helium-audit.py`（或 `--decide-only` 单独预判）执行：
+
+- **L1 微改动**（纯文案/颜色/间距/文档，≤ 2 文件且 8 项红线全低概率）→ Helium **`medium`** 快审错别字、安全区与禁区 → 推预览。
+- **L2 常规改动**（状态/事件/表单/弹窗/普通接口/小程序禁区风险，或 ≥ 3 文件，未命中 L3）→ Helium **`high`** 带完整带行号源码深审 → 清零后推预览。
+- **L3 核心大改动**（命中高危路径白名单如 `sql/bar/`、`BarPay`、`BarOrder`、`BarPerm`、`BarShift`、`BarSettle`、`BarMinSpend`、`BarMember`、`BarVoid`、`BarWine`、`paychannel`，或 `decision-2` 判定碰钱/锁/权限/改表/大重构 ≥ 0.55）→ 动手前闭门会 + 分批提交 + Helium **`xhigh`** + **1 轮第三层背对背只读 diff 终审**（Opus 5.5，遇 `429` 自动切零上下文 `Carbon High`）。
+- **证伪纪律**：无论第二层还是第三层报出 P0/P1，主程一律**先写 1 条最小复现测试或 `grep` 源码核实**，确认是真 Bug 再修，防止模型臆测或互相附和把对的代码改坏。
 
 ---
 
-## 四、防粗心 4 道机械锁（主程提交前必查）
+## 四、2026-12-25 飞轮升级（来自前沿实战复盘与本仓实查）
 
-1. **替换数核对锁**：每次编辑文件返回替换次数时，必须核对是否与预期完全一致（杜绝同名代码块误改他处）。
-2. **同类入口全仓核对锁**：新增或改动写接口、弹窗、权限开关或 `showModal` 文案时，全仓 grep 核对所有同类入口（例如退品审批 3 处入口、两处验券按钮、`wx.showModal` 全部按钮 ≤ 4 字）。
-3. **资金/统计全链路核对锁**：改动任何金额或统计口径时，同步核对全部下游消费端（看板顶栏、脉搏、交班盲盘、订单详情、AI 简报、风控账本）。
-4. **1 分钟硬门禁锁**：提交前必须跑通后端全量自动化测试（0 失败）+ 样式逐字节校验（0 新增）+ `vue-tsc`（0 错）+ 微信小程序打包通过。
+在学习前沿 Antigravity 实战教程并与 ETH Zurich（`Evaluating AGENTS.md`）、Matt Pocock（`skills`）、Gemini 4 缓存机制及 2026 异构审查研究交叉印证后，完成以下升级并明确“不盲抄”边界：
 
----
+### 本次已落地的优化
+1. **修补 2 个失明/过期的 0-Token 门禁漏洞**：
+   - `.agents/scripts/v62_ui_guard.py` 补覆盖 **`sub-shop/`** 分包与 `.ts` 文件（`v1.1.1` 迁移 8 页 9 弹层后原本漏检）；
+   - `.github/workflows/1kb-ci.yml` 与 `.agents/skills/1kb-feature-delivery/scripts/fast-check.sh --mp` 从旧的「整包 `< 1 MB`」统一对齐官方分包规则（**主包 ≤ 2 MB、各分包 ≤ 2 MB、总包 ≤ 20 MB** + 安全正则 `??`/`?.(?!\d)` + 浏览器 DOM 检查），CI 同时补 `v1.*` 分支与脚本自测。
+2. **规则文件瘦身与真相源统一**（ETH Zurich 研究：臃肿常驻规则降低 ~3% 成功率并多耗 20%+ Token）：
+   - `GEMINI.md` 压至 **≤ 60 行**，仅留路由/目录/命令/硬红线；
+   - 统一清理 `CLAUDE.md`、`1kb-ultra-rules.md`、`1kb-release-tiyan`、`1kb-handoff-opus`、`1kb-qa-redteam` 里过期的 `751+`/`757+`/`798+`/`<1MB`/旧双主程冲突，动态数字唯一只认 `协作总线.md`。
+3. **接入 `gemini-decision-2` 自动分级闸**：`helium-audit.py` 默认先跑 0 输出 Token 预判，按 L1/L2/L3 自动选 `medium`/`high`/`xhigh`，并附 `--decide-only` 与 `--selftest`。
+4. **固化 `thinking_level` 防破缓存 + 背对背异构审查 + 最后 30% 垂直切片票据化**：大收尾项（真支付、企业迁移、AI 管家前端收口、真店隔离）统一 `/grill-me` → 1 页 `SPEC` → 单窗可闭环垂直切片。
 
-## 五、真实实战战果（为什么三层协同值回票价？）
-
-以刚上线的 **`v0.9.9` ～ `v0.9.11`** 实战为例：
-
-- **Helium `xhigh` 实战拦截（零 Opus 消耗）**：
-  - 在 `v0.9.11` 审核中，第一时间拦下 **微信小程序 P0 真机必死坑**：`uni.showModal` 的 `confirmText`/`cancelText` 写了 6–7 个字，而微信真机硬限制最多 4 个字，超长会静默打不开弹窗（`vue-tsc` 和小程序编译完全报不出来！）；
-  - 拦下 `reopenToTable` 在 MySQL `REPEATABLE READ` 下普通读读到旧快照导致并发复台撞唯一键或覆盖预订台的 P1；
-  - 拦下 `undoGrouponVerify` 与并发转单竞态漏校验 `BATCH_MOVED` 的 P1，以及多团购套餐切换误抵不同 SKU 的 P1；
-  - 在 `v0.9.10` 首屏卡顿重构中，两轮清零 6 个 P1 与 5 个 P2（换号串班、切 tab 误清缓存、Canvas DPR 缩放失真等）。
-- **Claude Opus 5.5 / 零上下文 `Gemini Carbon (High)` 第三层异构红队实战拦截（专破同源盲区）**：
-  - 在 `v0.9.9` 终审中，Opus 5.5 精准揪出 `BarAdjustService` / `BarVoidApprovalService` 6 处单行锁漏走 `lockOrderWithSit` 导致的「搭台最后两单并发退品逃低消」跨服务隐蔽竞态 P1；
-  - 在 `v0.9.11` 终审中，Opus 5.5 精准揪出「扫码新挂团购已出吧台票，撤销验券自动作废时仅校验了退款权而绕过退单权与出品后退风控账本」的跑冒滴漏口子 P1，促成立刻补齐双权限拦截 + `bar_order_adjust` 风控留痕 + 回归专测；
-  - 在 `v1.0.2 → v1.0.3` 实战中，Opus 5.5 本周第三方额度耗尽后**首次启用独立零历史上下文的 `Gemini Carbon (High)` 自动替补复核**，一轮即抓出主程 Neon 与两轮 Helium 均漏掉的 **3 条深层并发/状态机 P1**（① `clearTablesBatch` 无 `table_id` 索引 `FOR UPDATE` 引发全店间隙锁放大 + `bar_table → bar_order` 逆序死锁；② `BarWineMapper.countStored()` 漏算 `status=3` 致试用到期死锁订单 + `reviewStoreAudit` 同意前未复核原单是否已全额退款防白喝；③ `BarPayService.close()` 漏调 `releasePendingSwapItems` 致非收款路径结清换品单永久卡死待清台）与 4 条高价值 P2，经 Neon 一次性修复并补回归测试后由 Carbon 二轮 `0 P0 / 0 P1` 签收放行。
+### 明确「不盲抄」的 3 件事
+1. **不做扫街抓陌生商户冷线索**（如 Apify/Google Maps 爬虫）：本项目 `AI 获客方案` 已明确聚焦「老客回头 + 老客带新客」，下一阶段优先考虑接 `gemini-decision-2` 做老客召回打分排序。
+2. **不在收银核心盲开 `/swarm` 多路并发改代码**：强资金/强锁序系统极易冲突与烧额度，继续坚持主程单兵直推；`/swarm` 仅留给完全解耦的调研/物料任务。
+3. **不为赶时髦乱装浏览器/桌面壳**：小程序真机仍以 `mpv62.mjs` + 外网静态预览口为核心；仅在需要手机远程批 diff 或并行 `git worktree` 时按需尝试 `T3 Code`。
 
 ---
 
-## 六、工具栈全自动按需挂载（零手动开关）
+## 五、历史真实拦截战果（为什么这套体系值回票价？）
 
-所有插件与技能常驻待命，AI 根据当前任务类型 100% 自动隔离与调用，绝不让老板手动敲命令开关：
-
-- **写代码 / 修 Bug / 跑测试**：静默隔离设计/海报/视频技能，直奔源码 + 本机 0-Token 门禁 + `helium-audit.py`；
-- **做界面 / 交互打磨**：自动遵循 6.3 黑曜石/铂金银/绯烟红 90/8/2 纪律与 `demolab` 去 AI 味规范，先推外网静态预览口（`pos.1kb2027.com/preview`）真机打磨确认再上小程序；
-- **查国内竞品 / 近期爆款风向**：自动调用 `last30days-cn`（小红书/抖音/B站/知乎等），海外调用 `last30days`；
-- **做海报 / 宣传物料 / AI 视频**：按需调用 `canva-*` / `canvas-design` / `image-generator` / `gemini-omni-flash-api`；
-- **知识库与文档协同**：通过 `gdrive` CLI 自动同步谷歌云盘，支撑 NotebookLM 一键刷新。
+- **`v0.9.9` ～ `v0.9.11`**：Helium `xhigh` 拦下 `uni.showModal` 按钮 > 4 字微信真机静默失效 P0、`REPEATABLE READ` 旧快照复台 P1、撤销验券竞态 P1；Opus 5.5 拦下 `lockOrderWithSit` 跨服务漏锁逃低消 P1、撤销验券绕过退单双权与风控账本 P1。
+- **`v1.0.2` → `v1.0.3`**：Opus `429` 额度耗尽后首次启用零上下文 `Gemini Carbon (High)` 自动替补，一轮抓出主程与两轮 Helium 均漏掉的 3 条深层并发/状态机 P1（`clearTablesBatch` 间隙锁与逆序死锁、`countStored` 漏 `status=3`、`BarPayService.close()` 漏释放换品单）；同时将 `@ts-nocheck` 符号导入检查固化进 `make_v63_css.py --check`。
+- **`v1.1.1` → SOP v1.1.0**：主动自查规则与脚本漂移，抓出 `v62_ui_guard.py` 漏盯 `sub-shop/`、`1kb-ci.yml` 与 `fast-check.sh --mp` 卡死旧 1 MB 门禁，以及 4 份文档测试数与角色冲突，全部一次修复收口。
 
 ---
 
-## 七、活规程自我递进 + 谷歌云盘全量原地覆盖铁律
+## 六、Google Drive / NotebookLM 永久原地覆盖清单
 
-1. **活规程自我递进（绝不写死）**：每次重要配合、审计或发版结束后，复盘「哪一步抓出了真 Bug、哪一步拖慢或误报」，直接把新经验固化进 `GEMINI.md`、`.agents/rules/1kb-ultra-rules.md`、`代码/scripts/helium-audit.py` 与本机 0-Token 门禁脚本（例如 v0.9.11 后已把「`wx.showModal` 按钮 ≤ 4 字」写入 Helium 审计提示词；v1.0.3 因 `v62/logic/tables.ts` 带 `@ts-nocheck` 漏导 `tmp` 引发真机报错后，已将全仓 `@ts-nocheck` 核心符号导入检查永久固化进 `make_v63_css.py --check` 0-Token 硬门禁；同时固化了 Opus 额度耗尽严禁 Neon 自审、自动切独立零上下文 `Gemini Carbon (High)` 的第三层兜底机制）。
-2. **Google Drive / NotebookLM 永久原地覆盖同步铁律（2026-12-19 老板拍板）**：
-   - 收藏目录 `1Kb酒吧收银系统`（固定目录 ID：`1gv--3hQpXs5RQ4mh9JF97d7MhB5QWa1P`）内全部核心文档均绑定**永久固定 File ID**（登记在 `文档/notebooklm-drive-manifest.json`）：
-     - `00`：现有 UI 全界面实拍图册（PDF）
-     - `01`：项目总纲、架构定稿与数据库 SQL
-     - `02 (1of2)` & `02 (2of2)`：后端 Java 核心服务源码
-     - `03`：后端 Java 接口控制器与数据模型
-     - `04`：前端小程序页面与新工作台源码
-     - `05`：前端业务逻辑、API 清单与设计规范脚本
-     - `06`：**AI 多模型协同开发与红队审计工作流**（本文件）
-   - **以后只要有版本更新、代码推送或工作流升级**，统一运行 `python3 代码/scripts/sync-notebooklm-drive.py`，全部走 `gdrive mutate update <固定ID>` + `gdrive mutate rename` **原地覆盖**（绝不新建重复文件），确保老板、产品经理、合作方和 NotebookLM 随时一键看到最新全貌与工作成果。
+收藏目录 `1Kb酒吧收银系统`（固定目录 ID：`1gv--3hQpXs5RQ4mh9JF97d7MhB5QWa1P`）内全部核心文档绑定永久固定 File ID（登记在 [notebooklm-drive-manifest.json](notebooklm-drive-manifest.json)）：
+- `00`：现有 UI 全界面实拍图册（PDF）
+- `01`：项目总纲、架构定稿、核心 Skills 与数据库 SQL
+- `02 (1of2)` & `02 (2of2)`：后端 Java 核心服务源码
+- `03`：后端 Java 接口控制器与数据模型
+- `04`：前端小程序页面与新工作台源码（含 `sub-shop/`）
+- `05`：前端业务逻辑、API 清单、CI/守卫与设计规范脚本
+- `06`：**AI 多模型协同开发与红队审计工作流**（本文件）
+
+每次发版、代码推送或规程升级后统一运行：
+`python3 代码/scripts/sync-notebooklm-drive.py --version <版本号> --desc "<摘要>"`
+（按固定 File ID 原地 `update` + `rename`，绝不新建重复副本。）

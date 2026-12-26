@@ -1,22 +1,24 @@
 #!/usr/bin/env python3
 """
-1Kb · Gemini Helium (xhigh 最高档) 自动化审计与架构闭门会工具
+1Kb · Gemini Decision 2 自动分级闸 + Helium 自动化审计与闭门会工具
 
 用法：
-  # 1. 审当前工作区改动（自动打包 git diff + 所有改动文件的完整带行号源码，零上下文盲区）
+  # 1. 自动分级（先跑 gemini-decision-2 0输出Token 判 L1/L2/L3，再自动匹配 medium/high/xhigh）
   python3 代码/scripts/helium-audit.py
-
-  # 2. 审指定提交区间（如最近一次提交）
   python3 代码/scripts/helium-audit.py --diff HEAD~1..HEAD
 
-  # 3. 附带上下游关联文件一起深度审计
+  # 2. 仅跑 0输出Token 风险分流预判（不调用 Helium，~1s，零写废话）
+  python3 代码/scripts/helium-audit.py --decide-only --diff HEAD~1..HEAD
+
+  # 3. 附带上下游关联文件一起深度审计，或显式强制思考档位
   python3 代码/scripts/helium-audit.py --diff HEAD~1..HEAD --extra 代码/app/src/v62/live/enter.ts
+  python3 代码/scripts/helium-audit.py --level xhigh --diff HEAD~1..HEAD
 
-  # 4. 指定文件全量深审
-  python3 代码/scripts/helium-audit.py --files 代码/app/src/v62/Shell.vue
+  # 4. Neon × Helium 闭门架构研讨（默认 xhigh 最高档）
+  python3 代码/scripts/helium-audit.py --meeting "设计真支付回调与孤儿单对账方案" --files ...
 
-  # 5. Neon × Helium 闭门架构研讨（同样默认 xhigh 最高档）
-  python3 代码/scripts/helium-audit.py --meeting "设计存酒入库审核与商品套餐拆分方案" --files ...
+  # 5. 本机离线自测（0 API 调用）
+  python3 代码/scripts/helium-audit.py --selftest
 """
 import argparse
 import json
@@ -29,15 +31,76 @@ import time
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 GEMINI_BIN = os.path.expanduser("~/.local/bin/gemini-api")
 DEFAULT_MODEL = "gemini-4-helium"
-DEFAULT_LEVEL = "xhigh"
+DECIDE_MODEL = "gemini-decision-2"
+DECIDE_MAX_BYTES = 28_000
+
+# 命中即强升 L3（确定性规则兜底，绝不漏掉核心资金/锁/权限/改表）
+L3_PATH_KEYWORDS = (
+    "sql/bar/",
+    "BarPay",
+    "BarOrder",
+    "BarPerm",
+    "BarShift",
+    "BarSettle",
+    "BarMinSpend",
+    "BarMember",
+    "BarVoid",
+    "BarWine",
+    "BarRefund",
+    "BarCredit",
+    "BarGuestService",
+    "paychannel",
+)
+
+DECIDE_QUESTIONS = {
+    "touches_money": {
+        "type": "noul",
+        "instructions": "Does this diff touch money calculations (cents/amount), payment, refund, credit/sign-bill, minimum spend, discounts, deposits, revenue totals, or commissions?",
+    },
+    "touches_concurrency": {
+        "type": "noul",
+        "instructions": "Does this diff touch database row locks (FOR UPDATE), transaction boundaries, retry/deadlock logic, scheduled jobs, or idempotency keys (ridKeeper/requestId)?",
+    },
+    "touches_permissions": {
+        "type": "noul",
+        "instructions": "Does this diff touch authentication, role/permission checks (BarPermService/PreAuthorize), or multi-tenant isolation (tenant_id)?",
+    },
+    "touches_sql_or_state": {
+        "type": "noul",
+        "instructions": "Does this diff modify SQL schema/migrations or core table/order/wine/booking state transitions (open, settle, clear, cancel, reopen, swap)?",
+    },
+    "has_new_module_or_refactor": {
+        "type": "noul",
+        "instructions": "Does this diff introduce a major new module/feature or broad multi-file refactor rather than a small targeted fix?",
+    },
+    "touches_mp_ui_risk": {
+        "type": "noul",
+        "instructions": "Does this diff touch WeChat Mini Program / Uni-app risks such as showModal button text (>4 Chinese chars), SVG, Transition, optional chaining/nullish syntax, safe-area/capsule padding, @ts-nocheck files, or sub-shop/v62 boundaries?",
+    },
+    "touches_logic_or_events": {
+        "type": "noul",
+        "instructions": "Does this diff modify runtime logic, reactive state, event handlers, form submission, modals, or API calls (rather than pure static copy/CSS/docs)?",
+    },
+    "touches_multi_entry": {
+        "type": "noul",
+        "instructions": "Does this change likely have sibling entry points (e.g., multiple approval/void/verify/checkout entries) that could be missed if not synced?",
+    },
+}
+
+TIER_TO_LEVEL = {
+    "L1": "medium",
+    "L2": "high",
+    "L3": "xhigh",
+}
 
 AUDIT_SYSTEM = (
-    "你是 1Kb 酒吧收银系统（Java Spring Boot + MySQL + uni-app 微信小程序/H5）的严苛红队代码审计员。"
+    "你是 1Kb 酒吧收银系统（Java Spring Boot + MySQL + uni-app 微信小程序/H5，主目录 v62/ 与 sub-shop/）的严苛红队代码审计员。"
     "严禁瞎编、严禁凑数、严禁废话。你同时拿到了精准 git diff 与每个改动文件的完整带行号源码（无上下文盲区）。"
-    "请重点核查：1) 算钱分单位/并发锁/定时任务/幂等/权限与多租户隔离；"
-    "2) 微信小程序编译禁区（@click.self、SVG、??/?.、条件编译 #ifdef/#ifndef、安全区、状态残留、防连点、wx.showModal 按钮文案严禁超过 4 字）；"
-    "3) 本次改动是否引入任何新 Bug 或副作用。"
-    "严格按结构输出：【1) 结论（通过 / 需返工）】【2) 问题清单（按 P0/P1/P2，写明 文件:行号 + 复现路径 + 修复方案；无真问题直接写无）】。"
+    "请重点核查：1) 算钱分单位/并发锁序/定时任务/幂等 ridKeeper/权限与多租户隔离；"
+    "2) 微信小程序编译与分包禁区（@click.self、SVG、??/?.、条件编译、安全区、状态残留、防连点、wx.showModal 按钮严禁超过 4 字、v62↔sub-shop 边界与 @ts-nocheck 符号导入）；"
+    "3) 本次改动是否引入任何新 Bug、漏改同类入口或副作用。"
+    "反附和原则：每条 P0/P1 必须附可证伪的最小复现路径或验证命令（供主程先红后绿证伪）；无真问题直接写无。"
+    "严格按结构输出：【1) 结论（通过 / 需返工）】【2) 问题清单（按 P0/P1/P2，写明 文件:行号 + 复现路径 + 验证方法 + 修复方案；无真问题直接写无）】。"
 )
 
 MEETING_SYSTEM = (
@@ -73,23 +136,101 @@ def number_file(rel_path: str) -> str:
     return f"\n===== FULL FILE (WITH LINE NUMBERS): {rel} =====\n{body}\n"
 
 
+def classify_tier(changed_files: list[str], probs: dict[str, float]) -> tuple[str, list[str]]:
+    reasons = []
+    for f in changed_files:
+        for kw in L3_PATH_KEYWORDS:
+            if kw in f:
+                reasons.append(f"path:{kw}({f})")
+                break
+    for k in ("touches_money", "touches_concurrency", "touches_permissions", "touches_sql_or_state", "has_new_module_or_refactor"):
+        if probs.get(k, 0.0) >= 0.55:
+            reasons.append(f"{k}={probs[k]:.2f}")
+    if reasons:
+        return "L3", reasons
+
+    l2_reasons = []
+    for k in ("touches_mp_ui_risk", "touches_logic_or_events", "touches_multi_entry"):
+        if probs.get(k, 0.0) >= 0.50:
+            l2_reasons.append(f"{k}={probs[k]:.2f}")
+    if len(changed_files) >= 3:
+        l2_reasons.append(f"files={len(changed_files)}")
+    if l2_reasons:
+        return "L2", l2_reasons
+
+    return "L1", ["static_or_docs_small"]
+
+
+def run_decision_triage(diff_txt: str, changed_files: list[str]) -> tuple[str, str, list[str], dict[str, float], int]:
+    sample = f"Changed files ({len(changed_files)}):\n" + "\n".join(changed_files[:60]) + "\n\n" + diff_txt
+    encoded = sample.encode("utf-8")
+    if len(encoded) > DECIDE_MAX_BYTES:
+        sample = encoded[:DECIDE_MAX_BYTES].decode("utf-8", errors="ignore") + "\n...[truncated for triage]..."
+
+    body = json.dumps({"questions": DECIDE_QUESTIONS}, ensure_ascii=False)
+    cmd = [GEMINI_BIN, "decide", "-m", DECIDE_MODEL, "--stdin", "-o", "json", "--body", body]
+    t0 = time.time()
+    try:
+        p = subprocess.run(cmd, input=sample, capture_output=True, text=True, timeout=30)
+        elapsed = time.time() - t0
+        if p.returncode != 0:
+            raise RuntimeError((p.stderr or p.stdout).strip()[:300])
+        data = json.loads(p.stdout)
+        answers = data.get("answers") or {}
+        probs = {k: float(v.get("noul", 0.0)) for k, v in answers.items() if isinstance(v, dict)}
+        in_tok = int((data.get("usage") or {}).get("total_input_tokens") or 0)
+        tier, reasons = classify_tier(changed_files, probs)
+        sys.stderr.write(
+            f"[Decision-2 0输出预判] {elapsed:.2f}s | in={in_tok:,} out=0 | tier={tier} ({TIER_TO_LEVEL[tier]}) | reasons={', '.join(reasons)}\n"
+        )
+        return tier, TIER_TO_LEVEL[tier], reasons, probs, in_tok
+    except Exception as exc:
+        tier, reasons = classify_tier(changed_files, {})
+        fallback_tier = "L3" if tier == "L3" else "L2"
+        sys.stderr.write(f"[Decision-2 降级提示] 调用失败（{exc}），保守按 {fallback_tier} ({TIER_TO_LEVEL[fallback_tier]}) 继续。\n")
+        return fallback_tier, TIER_TO_LEVEL[fallback_tier], reasons + ["decide_fallback"], {}, 0
+
+
+def run_selftest() -> None:
+    assert not is_safe_path("代码/.env.tiyan")
+    assert not is_safe_path("代码/体验环境账号.md")
+    assert not is_safe_path("代码/给何吉的留言.txt")
+    assert is_safe_path("代码/app/src/sub-shop/ShopGoods.vue")
+    assert classify_tier(["代码/app/src/v62/views/Home.vue"], {"touches_logic_or_events": 0.1})[0] == "L1"
+    assert classify_tier(["a.vue", "b.vue", "c.vue"], {})[0] == "L2"
+    assert classify_tier(["a.vue"], {"touches_mp_ui_risk": 0.8})[0] == "L2"
+    assert classify_tier(["代码/backend/sql/bar/127.sql"], {})[0] == "L3"
+    assert classify_tier(["a.java"], {"touches_money": 0.9})[0] == "L3"
+    assert TIER_TO_LEVEL["L1"] == "medium" and TIER_TO_LEVEL["L2"] == "high" and TIER_TO_LEVEL["L3"] == "xhigh"
+    assert "sub-shop/" in AUDIT_SYSTEM and "反附和原则" in AUDIT_SYSTEM
+    print("✅ helium-audit.py selftest passed")
+
+
 def main():
-    ap = argparse.ArgumentParser(description="1Kb Gemini Helium (xhigh) 审计与闭门会脚本")
+    ap = argparse.ArgumentParser(description="1Kb Decision-2 自动分流 + Gemini Helium 审计与闭门会脚本")
     ap.add_argument("--diff", nargs="?", const="WORKTREE", default=None, help="审 diff（默认工作区，或传如 HEAD~1..HEAD）")
     ap.add_argument("--files", nargs="*", default=[], help="指定完整源码文件列表")
     ap.add_argument("--extra", nargs="*", default=[], help="附加的上下游关联完整源码文件")
     ap.add_argument("--meeting", type=str, default=None, help="闭门架构研讨议题")
-    ap.add_argument("--level", type=str, default=DEFAULT_LEVEL, choices=["minimal", "low", "medium", "high", "xhigh"])
+    ap.add_argument("--level", type=str, default="auto", choices=["auto", "minimal", "low", "medium", "high", "xhigh"])
     ap.add_argument("--model", type=str, default=DEFAULT_MODEL)
     ap.add_argument("--prompt", type=str, default="", help="自定义补充要求")
     ap.add_argument("--no-full", action="store_true", help="仅传 git diff（不附加完整源码，适合超大跨文件改动防超窗）")
+    ap.add_argument("--decide-only", action="store_true", help="仅运行 gemini-decision-2 0输出Token 风险分流并退出")
+    ap.add_argument("--selftest", action="store_true", help="运行本机离线自测（0 API 调用）")
     args = ap.parse_args()
+
+    if args.selftest:
+        run_selftest()
+        return
 
     if not os.path.exists(GEMINI_BIN):
         raise SystemExit(f"未找到 {GEMINI_BIN}，请先安装 gemini-api CLI")
 
     sections = []
     full_files = []
+    changed = []
+    diff_txt = ""
 
     if args.meeting:
         system = MEETING_SYSTEM
@@ -113,7 +254,7 @@ def main():
             if not args.no_full:
                 full_files.extend(changed)
         full_files.extend(args.files + args.extra)
-        prompt = args.prompt or "请结合附件中的精准 git diff 和每个改动文件的完整带行号源码，执行最高强度代码审计与闭环核验。"
+        prompt = args.prompt or "请结合附件中的精准 git diff 和每个改动文件的完整带行号源码，执行严格代码审计与闭环核验。"
 
     seen = set()
     code_exts = (".java", ".vue", ".ts", ".js", ".mjs", ".sql", ".py", ".sh", ".css", ".json", ".yaml", ".yml", ".pos")
@@ -132,9 +273,38 @@ def main():
     if not sections and not args.meeting:
         raise SystemExit("没有检测到待审改动或源码文件。")
 
+    tier = None
+    tier_reasons = []
+    probs = {}
+    if args.decide_only:
+        triage_txt = diff_txt or "\n".join(sections)
+        triage_files = changed or args.files
+        tier, level, tier_reasons, probs, in_tok = run_decision_triage(triage_txt, triage_files)
+        print(json.dumps({
+            "tier": tier,
+            "recommended_helium_level": level,
+            "need_l3_back_to_back_redteam": tier == "L3",
+            "reasons": tier_reasons,
+            "probabilities": probs,
+            "decide_input_tokens": in_tok,
+            "decide_output_tokens": 0,
+        }, ensure_ascii=False, indent=2))
+        return
+
+    if args.level == "auto":
+        if args.meeting:
+            used_level = "xhigh"
+            tier = "L3-MEETING"
+        else:
+            triage_txt = diff_txt or "\n".join(sections)
+            triage_files = changed or args.files
+            tier, used_level, tier_reasons, probs, _ = run_decision_triage(triage_txt, triage_files)
+    else:
+        used_level = args.level
+
     payload = "\n".join(sections)
     est_in = int(len(payload) / 3.0)
-    if args.level == "xhigh" and est_in > 50_000:
+    if used_level == "xhigh" and est_in > 50_000:
         sys.stderr.write(f"[Helium 提示] 预估输入 ~{est_in:,} tokens 较大，若触及 xhigh 65536 思考上限将自动降档 high 重试。\n")
 
     tmp_in = None
@@ -171,7 +341,6 @@ def main():
         return data, texts, elapsed
 
     try:
-        used_level = args.level
         data, texts, elapsed = run_once(used_level)
         usage = data.get("usage") or {}
         out_tok = usage.get("total_output_tokens") or 0
@@ -190,7 +359,10 @@ def main():
     thk_tok = usage.get("total_thought_tokens") or 0
     est_usd = (in_tok * 1.50 + (out_tok + thk_tok) * 7.50) / 1_000_000.0
 
-    print(f"[Helium {used_level}] elapsed={elapsed:.1f}s | in={in_tok:,} out={out_tok:,} thought={thk_tok:,} | est=${est_usd:.4f} (~¥{est_usd*7.2:.2f})")
+    tier_tag = f" | tier={tier}" if tier else ""
+    print(f"[Helium {used_level}{tier_tag}] elapsed={elapsed:.1f}s | in={in_tok:,} out={out_tok:,} thought={thk_tok:,} | est=${est_usd:.4f} (~¥{est_usd*7.2:.2f})")
+    if tier == "L3":
+        print("[第三层提示] 本次命中 L3 红线：清零 Helium 问题后，发版前请单独触发 1 轮背对背只读 diff 终审（Opus 5.5，额度耗尽自动切零上下文 Carbon High；严禁附带本报告给终审模型）。")
     print("=" * 60)
     for t in texts:
         print(t)

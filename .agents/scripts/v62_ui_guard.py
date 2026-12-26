@@ -2,9 +2,9 @@
 """
 1Kb 酒吧收银系统 · Antigravity PostToolUse 前端 v62 样式与小程序红线守卫（0-Token 毫秒级）
 
-触发条件：仅当 edit_file / write_file 成功修改了 代码/app/src/v62/ 下的 .vue 文件时运行；
+触发条件：仅当 edit_file / write_file 成功修改了 代码/app/src/v62/ 或 sub-shop/ 下的 .vue / .ts 文件时运行；
 检查项：
-1. 跑 make_v63_css.py --check（核验缺失 Tailwind 类名 / 禁写 <svg> / 禁写 <Transition> / 必带 virtualHost: true）
+1. 跑 make_v63_css.py --check（核验缺失类名 / 禁写 <svg> / 禁写 <Transition> / 必带 virtualHost: true / @ts-nocheck 漏导核心符号）
 2. 全部通过返回 {}（零干扰）；有新冒出违规时通过 overwriteResult 即时告警，不等到打包才翻车。
 """
 
@@ -36,7 +36,7 @@ def main() -> None:
     args = tool_call.get("args") or {}
     path = str(args.get("Path") or "")
     norm = path.replace("\\", "/")
-    if "/代码/app/src/v62/" not in norm or not norm.endswith(".vue"):
+    if not any(seg in norm for seg in ("/代码/app/src/v62/", "/代码/app/src/sub-shop/")) or not norm.endswith((".vue", ".ts")):
         emit({})
 
     # hooks.json 所在目录是 <repo>/.agents，上一级即为仓库根
