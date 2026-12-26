@@ -336,7 +336,11 @@ onMounted(loadAll)
               </template>
             </vxe-column>
             <vxe-column title="本班净实收" width="130" align="right">
-              <template #default="{ row }"><MoneyText :fen="row.receivedAmount ?? row.report?.received ?? 0" /></template>
+              <template #default="{ row }">
+                <span v-if="row.acceptPending && !auth.me?.owner" class="text-[var(--kb-muted)]">待验收</span>
+                <MoneyText v-else-if="row.receivedAmount != null || row.report?.received != null" :fen="row.receivedAmount ?? row.report?.received ?? 0" />
+                <span v-else class="text-[var(--kb-muted)]">—</span>
+              </template>
             </vxe-column>
             <vxe-column title="备用金" width="110" align="right">
               <template #default="{ row }"><MoneyText :fen="row.floatAmount ?? 0" /></template>

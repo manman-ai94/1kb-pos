@@ -21,15 +21,22 @@ const activeTab = ref('cards')
 
 const cards = ref<MemberCardRow[]>([])
 const levels = ref<MemberLevelItem[]>([])
+const loadNotice = ref('')
 
 async function loadAll() {
   loading.value = true
+  loadNotice.value = ''
   try {
     const [cRes, lRes] = await Promise.allSettled([
       listMembersApi(query.value.trim() || undefined),
       listMemberLevelsApi()
     ])
-    cards.value = cRes.status === 'fulfilled' ? cRes.value || [] : []
+    if (cRes.status === 'fulfilled') {
+      cards.value = cRes.value || []
+    } else {
+      cards.value = []
+      loadNotice.value = errorText(cRes.reason, '会员储值模块未开通或当前岗位无查看权限')
+    }
     levels.value = lRes.status === 'fulfilled' ? lRes.value || [] : []
   } finally {
     loading.value = false
@@ -78,6 +85,10 @@ onMounted(loadAll)
           查询
         </a-button>
       </div>
+    </div>
+
+    <div v-if="loadNotice" class="rounded-lg border border-[var(--kb-crimson-border)] bg-[var(--kb-crimson-soft)] px-4 py-2.5 text-[12px] text-[var(--kb-crimson)]">
+      {{ loadNotice }}
     </div>
 
     <div class="kb-card p-4">

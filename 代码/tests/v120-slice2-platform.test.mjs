@@ -1,7 +1,7 @@
 // 1.2.0 Slice 2：平台超管跨租户总览、门店软冻结写保护与放行只读、特约商户 KYC 跨店查询脱敏与短效鉴权看图测试
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { BASE, call, createShops, sql, visit } from './lib.mjs'
+import { BASE, call, createShops, setModules, sql, visit } from './lib.mjs'
 
 let ctx
 
@@ -104,6 +104,14 @@ test('3. 软冻结闭环：禁冻租户1；冻结门店A拦写放读、不波及
     body: { name: '巡检写入拦截', sort: 1 }
   })
   assert.notEqual(patrolWrite.code, 0, '平台巡检必须拦写')
+
+  // Carbon P1-3 回归：平台只读巡检下，严格只读的 AI 口语问数（POST /bar/ai/ask）应放行（不被 1100007026 误拦）
+  await setModules(ctx.root, A, ['ai'])
+  const patrolAiAsk = await call('POST', '/bar/ai/ask', {
+    ...visit(ctx.root, A),
+    body: { q: '今晚实收多少' }
+  })
+  assert.equal(patrolAiAsk.code, 0, '平台只读巡检调用只读 POST /bar/ai/ask 应放行，实际：' + JSON.stringify(patrolAiAsk))
 
   const writeBlocked = await call('POST', '/bar/category/create', {
     ...A,

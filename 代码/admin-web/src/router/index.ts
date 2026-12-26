@@ -3,7 +3,7 @@ import { BarApiError } from '@/api/http'
 import { allowShopMenu, SHOP_MENUS, useAuthStore } from '@/stores/auth'
 import { useTabsStore } from '@/stores/tabs'
 import { BRAND } from '@/utils/brand'
-import { getAccessToken } from '@/utils/storage'
+import { clearAuthStorage, getAccessToken } from '@/utils/storage'
 
 const routes: RouteRecordRaw[] = [
   {
@@ -137,11 +137,24 @@ router.beforeEach(async (to) => {
     try {
       await auth.loadMe(true)
     } catch (err) {
-      if (err instanceof BarApiError && err.code === 401) {
-        await auth.logout()
-        return { path: '/login', query: { expired: '1' }, replace: true }
+      // Carbon P1-4：若残留失效巡检头则先清巡检重试一次；仍失败必须清本地令牌，彻底杜绝 / ↔ /login 无限重定向死循环
+      if (auth.visitTenantId) {
+        try {
+          await auth.exitPatrol()
+        } catch {
+          clearAuthStorage()
+          auth.accessToken = ''
+          return { path: '/login', query: { expired: '1' }, replace: true }
+        }
+      } else {
+        if (err instanceof BarApiError && err.code === 401) {
+          await auth.logout()
+          return { path: '/login', query: { expired: '1' }, replace: true }
+        }
+        clearAuthStorage()
+        auth.accessToken = ''
+        return { path: '/login', replace: true }
       }
-      return { path: '/login', replace: true }
     }
   }
 

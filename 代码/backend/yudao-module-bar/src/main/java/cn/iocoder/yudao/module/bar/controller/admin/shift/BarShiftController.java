@@ -216,15 +216,18 @@ public class BarShiftController {
         vo.setOpenedByName(name(names, shift.getOpenedBy()));
         vo.setClosedAt(shift.getClosedAt());
         vo.setClosedByName(shift.getClosedBy() == null ? null : name(names, shift.getClosedBy()));
+        boolean blindPending = Boolean.TRUE.equals(shift.getAcceptPending());
+        boolean maskBlindSummary = blindPending && !perms.isOwner();
+        boolean maskBlindDetail = blindPending && !perms.isOwner() && !perms.isCanShift();
         vo.setFloatAmount(shift.getFloatAmount());
         vo.setBlind(Boolean.TRUE.equals(shift.getBlind()));
-        vo.setAcceptPending(Boolean.TRUE.equals(shift.getAcceptPending()));
-        vo.setReceivedAmount(shift.getReceivedAmount());
+        vo.setAcceptPending(blindPending);
+        vo.setReceivedAmount((withReport ? maskBlindDetail : maskBlindSummary) ? null : shift.getReceivedAmount());
         vo.setCashCounted(shift.getCashCounted());
-        vo.setCashDiff(shift.getCashDiff());
+        vo.setCashDiff((withReport ? maskBlindDetail : maskBlindSummary) ? null : shift.getCashDiff());
         vo.setCanEditFloat(open && perms.isOwner());
         vo.setCanAmend(!open && perms.isOwner());
-        if (withReport) {
+        if (withReport && !maskBlindDetail) {
             vo.setReport(shiftService.report(shift));
             vo.setChanges(shiftService.getChangeList(shift.getId()));
             vo.setExpenses(expenses(shiftService.getExpenseList(shift.getId()), open, perms, me, names));

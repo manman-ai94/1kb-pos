@@ -26,16 +26,23 @@ const perf = ref<PerfMonthResp | null>(null)
 const staffList = ref<StaffRow[]>([])
 const opLogs = ref<StaffOpLogRow[]>([])
 const opLogTotal = ref(0)
+const perfNotice = ref('')
 
 async function loadAll() {
   loading.value = true
+  perfNotice.value = ''
   try {
     const [pRes, sRes, lRes] = await Promise.allSettled([
       getPerfMonthApi(selectedMonth.value),
       listStaffApi(),
       pageStaffOpLogsApi({ pageNo: 1, pageSize: 100 })
     ])
-    perf.value = pRes.status === 'fulfilled' ? pRes.value : null
+    if (pRes.status === 'fulfilled') {
+      perf.value = pRes.value
+    } else {
+      perf.value = null
+      perfNotice.value = errorText(pRes.reason, '业绩与提成模块未开通或当前岗位无看账与提成权限')
+    }
     staffList.value = sRes.status === 'fulfilled' ? sRes.value || [] : []
     if (lRes.status === 'fulfilled' && lRes.value) {
       opLogs.value = lRes.value.list || []
@@ -89,6 +96,10 @@ onMounted(loadAll)
           刷新
         </a-button>
       </div>
+    </div>
+
+    <div v-if="perfNotice" class="rounded-lg border border-[var(--kb-crimson-border)] bg-[var(--kb-crimson-soft)] px-4 py-2.5 text-[12px] text-[var(--kb-crimson)]">
+      {{ perfNotice }}
     </div>
 
     <div v-if="perf?.total" class="grid grid-cols-2 gap-3 lg:grid-cols-4">

@@ -74,23 +74,24 @@ public final class BarExcelSecurity {
                 if (ename != null && (ename.contains("..") || ename.startsWith("/") || ename.contains("\\"))) {
                     throw exception(EXCEL_FILE_INVALID, "压缩包路径非法");
                 }
-                boolean isXml = ename != null && ename.toLowerCase(Locale.ROOT).endsWith(".xml");
-                if (ename != null && ename.toLowerCase(Locale.ROOT).endsWith("workbook.xml")) {
+                String lowerName = ename == null ? "" : ename.toLowerCase(Locale.ROOT);
+                boolean isXml = lowerName.endsWith(".xml") || lowerName.endsWith(".rels");
+                if (lowerName.endsWith("workbook.xml")) {
                     hasWorkbookXml = true;
                 }
-                StringBuilder xmlHead = isXml ? new StringBuilder() : null;
+                java.io.ByteArrayOutputStream xmlBuf = isXml ? new java.io.ByteArrayOutputStream() : null;
                 int n;
                 while ((n = zis.read(buf)) > 0) {
                     totalUncompressed += n;
                     if (totalUncompressed > MAX_UNCOMPRESSED_BYTES) {
                         throw exception(EXCEL_FILE_INVALID, "表格解压体积过大（上限 30 MB）");
                     }
-                    if (xmlHead != null && xmlHead.length() < 4096) {
-                        xmlHead.append(new String(buf, 0, Math.min(n, 4096 - xmlHead.length()), StandardCharsets.UTF_8));
+                    if (xmlBuf != null) {
+                        xmlBuf.write(buf, 0, n);
                     }
                 }
-                if (xmlHead != null) {
-                    String upper = xmlHead.toString().toUpperCase(Locale.ROOT);
+                if (xmlBuf != null) {
+                    String upper = xmlBuf.toString(StandardCharsets.UTF_8).toUpperCase(Locale.ROOT);
                     if (upper.contains("<!DOCTYPE") || upper.contains("<!ENTITY")) {
                         throw exception(EXCEL_FILE_INVALID, "表格包含禁用 XML 实体声明");
                     }

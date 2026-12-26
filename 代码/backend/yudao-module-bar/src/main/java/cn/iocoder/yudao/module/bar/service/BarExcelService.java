@@ -363,7 +363,11 @@ public class BarExcelService {
             data.put("storagePolicy", storagePolicy == null ? 0 : storagePolicy);
             data.put("storageDays", storageDays);
             data.put("productStatus", status == null ? 0 : status);
-            // 保留原始文本便于前端编辑修正
+            // 保留原始文本，防止 preview -> commit 往返把非法值静默覆写成默认值绕过服务端二次校验（Carbon P1-1）
+            data.put("unitRatioRaw", ratioRaw);
+            data.put("storagePolicyRaw", storageRaw);
+            data.put("storageDaysRaw", storageDaysRaw);
+            data.put("productStatusRaw", statusRaw);
             data.put("priceYuan", priceRaw);
             data.put("costPriceYuan", costRaw);
             data.put("memberPriceYuan", memberPriceRaw);
@@ -455,6 +459,7 @@ public class BarExcelService {
             data.put("principalFen", prinRes.fen());
             data.put("giftFen", giftFen);
             data.put("points", points);
+            data.put("pointsRaw", pointsRaw);
             data.put("cardNo", cardNo);
             data.put("remark", remark);
             data.put("principalYuan", principalRaw);
@@ -1602,16 +1607,16 @@ public class BarExcelService {
                 cells.add(str(m.get("categoryName")));
                 cells.add(str(m.get("productName")));
                 cells.add(str(m.get("skuName")));
-                cells.add(str(m.get("unitRatio")));
+                cells.add(preferRaw(m, "unitRatioRaw", "unitRatio"));
                 cells.add(m.get("priceYuan") != null && !str(m.get("priceYuan")).isEmpty()
                         ? str(m.get("priceYuan")) : fenOrEmpty(m.get("priceFen")));
                 cells.add(m.get("costPriceYuan") != null && !str(m.get("costPriceYuan")).isEmpty()
                         ? str(m.get("costPriceYuan")) : fenOrEmpty(m.get("costPriceFen")));
                 cells.add(m.get("memberPriceYuan") != null && !str(m.get("memberPriceYuan")).isEmpty()
                         ? str(m.get("memberPriceYuan")) : fenOrEmpty(m.get("memberPriceFen")));
-                cells.add(str(m.get("storagePolicy")));
-                cells.add(str(m.get("storageDays")));
-                cells.add(str(m.get("productStatus")));
+                cells.add(preferRaw(m, "storagePolicyRaw", "storagePolicy"));
+                cells.add(preferRaw(m, "storageDaysRaw", "storageDays"));
+                cells.add(preferRaw(m, "productStatusRaw", "productStatus"));
             }
             case BIZ_MEMBER -> {
                 cells.add(str(m.get("phone")));
@@ -1621,7 +1626,7 @@ public class BarExcelService {
                         ? str(m.get("principalYuan")) : fenOrEmpty(m.get("principalFen")));
                 cells.add(m.get("giftYuan") != null && !str(m.get("giftYuan")).isEmpty()
                         ? str(m.get("giftYuan")) : fenOrEmpty(m.get("giftFen")));
-                cells.add(str(m.get("points")));
+                cells.add(preferRaw(m, "pointsRaw", "points"));
                 cells.add(str(m.get("cardNo")));
                 cells.add(str(m.get("remark")));
             }
@@ -1720,6 +1725,13 @@ public class BarExcelService {
         List<List<String>> list = new ArrayList<>(cols.length);
         for (String c : cols) list.add(List.of(c));
         return list;
+    }
+
+    private static String preferRaw(Map<String, Object> m, String rawKey, String fallbackKey) {
+        if (m.containsKey(rawKey)) {
+            return str(m.get(rawKey));
+        }
+        return str(m.get(fallbackKey));
     }
 
     private static String str(Object o) {

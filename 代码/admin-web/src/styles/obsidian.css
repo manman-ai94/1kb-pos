@@ -84,7 +84,8 @@ body,
   letter-spacing: -0.01em;
 }
 
-.kb-panel {
+.kb-panel,
+.kb-card {
   background: var(--kb-surface);
   border: 1px solid var(--kb-border);
   border-radius: 10px;

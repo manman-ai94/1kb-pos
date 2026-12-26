@@ -93,12 +93,15 @@ public class BarVisitGuard implements HandlerInterceptor {
         if ("OPTIONS".equals(method)) {
             return true;
         }
-        if (!READ_METHODS.contains(method)) {
-            throw exception(PLATFORM_VIEW_ONLY);
-        }
         // 按真正要走到的路径比（去掉前面的应用路径、解码），防止换个写法绕过
         String path = UrlPathHelper.defaultInstance.getPathWithinApplication(request);
-        if (VISIT_FORBIDDEN.stream().anyMatch(pattern -> MATCHER.match(pattern, path))) {
+        boolean suspiciousPath = path == null || path.contains("..") || path.contains(";") || path.contains("\\");
+        // Carbon P1-3：AI 经营副驾口语问数（POST /bar/ai/ask）严格只读零写库，平台巡检放行
+        boolean readOnlyAiAsk = !suspiciousPath && "POST".equals(method) && "/admin-api/bar/ai/ask".equals(path);
+        if (!READ_METHODS.contains(method) && !readOnlyAiAsk) {
+            throw exception(PLATFORM_VIEW_ONLY);
+        }
+        if (suspiciousPath || VISIT_FORBIDDEN.stream().anyMatch(pattern -> MATCHER.match(pattern, path))) {
             throw exception(PLATFORM_VISIT_SHOP_ONLY);
         }
         if (VISIT_READABLE.stream().noneMatch(pattern -> MATCHER.match(pattern, path))) {

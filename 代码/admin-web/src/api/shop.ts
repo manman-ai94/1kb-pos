@@ -21,7 +21,9 @@ export interface PulseResp {
 }
 
 export interface BossBoardResp {
-  received: number
+  today?: number
+  week?: number
+  month?: number
   refundCount: number
   refundAmount: number
   voidCount: number
@@ -239,7 +241,7 @@ export interface GrouponRow {
 
 export const listCategoriesApi = () => request.get<CategoryRow[]>('/bar/category/list', undefined, { silent: true })
 
-export const pageProductsApi = (params?: { pageNo?: number; pageSize?: number; categoryId?: number; keyword?: string; status?: number }) =>
+export const pageProductsApi = (params?: { pageNo?: number; pageSize?: number; categoryId?: number; name?: string; status?: number }) =>
   request.get<{ list: ProductRow[]; total: number }>('/bar/product/page', params, { silent: true })
 
 export const listGrouponsApi = () => request.get<GrouponRow[]>('/bar/groupon/list', undefined, { silent: true })

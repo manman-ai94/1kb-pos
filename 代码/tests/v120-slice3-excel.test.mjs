@@ -487,7 +487,21 @@ test('4. 四大财务导出 + 三大台账导出 + 公式转义核验 + 跨店�
   const memberBXml = extractZipXmlText(memberB.buf)
   assert.ok(!memberBXml.includes('13811112222'), '跨店隔离：门店 B 严禁导出门店 A 会员')
 
-  // L3 P1-5 回归：① 非法 storagePolicy=99 / productStatus=99 必须被拒（不得静默篡改）；② 同 _rowNo 两条会员不撞唯一键 500
+  // L3 P1-5 & Carbon P1-1 回归：① preview -> commit 往返非法原始值（换算/存酒类型/状态/存酒天数/积分）必须原样拦停，不得静默改默认值
+  const badPreviewXlsx = buildXlsx([
+    ['分类名*', '商品名*', '规格名', '换算比例', '售价(元)*', '进价(元)', '会员价(元)', '存酒类型', '存酒天数', '状态'],
+    ['往返测试', '非法往返酒', '支', 'abc', '50.00', '', '', '随便填', 'xyz', '停售']
+  ])
+  const badPrev = await uploadPreview('menu', badPreviewXlsx, A)
+  assert.equal(badPrev.code, 0)
+  assert.equal(badPrev.data.errorCount, 1, '非法枚举与数值在 preview 须标 ERROR')
+  const roundtripCommit = await call('POST', '/bar/excel/menu/commit', {
+    ...A,
+    body: { requestId: rid(), allowWarnings: true, rows: badPrev.data.rows.map((r) => r.data) }
+  })
+  assert.equal(roundtripCommit.code, 1100057013, 'preview -> commit 往返不得静默覆写非法原始值绕过校验！')
+
+  // ② 非法直传 storagePolicy=99 / productStatus=99 同样必须被拒
   const badEnum = await call('POST', '/bar/excel/menu/commit', {
     ...A,
     body: {
@@ -519,6 +533,14 @@ test('4. 四大财务导出 + 三大台账导出 + 公式转义核验 + 跨店�
   assert.ok(!blindXml.includes('88.88'), '非店主导出待验收盲盘严禁泄露现金实收(88.88)供反算应有现金')
   assert.ok(!blindXml.includes('488.88'), '非店主导出待验收盲盘严禁泄露应有现金(488.88)')
   assert.ok(!blindXml.includes('123.45'), '非店主导出待验收盲盘严禁泄露本班净实收(123.45)')
+
+  // Carbon P1-2 回归：非店主调 GET /bar/shift/list 查看待验收盲盘时，API 也必须遮罩 cashDiff 与 receivedAmount
+  const shiftListRes = await call('GET', '/bar/shift/list', { ...adminStaff })
+  assert.equal(shiftListRes.code, 0)
+  const pendingRow = shiftListRes.data.find((x) => x.acceptPending === true)
+  assert.ok(pendingRow, '应查到待验收盲盘记录')
+  assert.equal(pendingRow.cashDiff, null, '非店主调 /bar/shift/list 严禁返回待验收盲盘现金差额')
+  assert.equal(pendingRow.receivedAmount, null, '非店主调 /bar/shift/list 严禁返回待验收盲盘净实收')
 
   // 权限拦截：普通服务员被拦，非店主 ADMIN 禁止导入会员期初余额且导出会员手机号脱敏
   const waiterRes = await call('POST', '/bar/excel/menu/commit', {
