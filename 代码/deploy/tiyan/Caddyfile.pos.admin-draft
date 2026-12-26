@@ -1,0 +1,49 @@
+# ==============================================================================
+# [草稿 - 仅作上线前预检参考，严禁直接覆盖服务器 /opt/creator-store/Caddyfile]
+# 上线变更前必做 4 步预检：
+#   1. 备份服务器原文件：cp /opt/creator-store/Caddyfile /opt/creator-store/Caddyfile.bak.$(date +%Y%m%d%H%M)
+#   2. 仅修改 pos.1kb2027.com 这一段，严禁改动同一 Caddyfile 中其他站点的块！
+#   3. 确保 Caddy 容器或 onekb-pos-admin 静态容器已只读挂载宿主机 /opt/1kb-pos/admin -> /srv/1kb-admin
+#      （若走 docker-compose 独立 nginx 静态容器 onekb-pos-admin:80，需配 try_files $uri $uri/ /index.html;）
+#   4. 校验并热重载：docker exec <caddy> caddy validate --config /etc/caddy/Caddyfile && docker exec <caddy> caddy reload --config /etc/caddy/Caddyfile
+# ==============================================================================
+pos.1kb2027.com {
+	encode zstd gzip
+	request_body {
+		max_size 6MB
+	}
+	@odd path_regexp [;\\]
+	handle @odd {
+		respond "Not Found" 404
+	}
+	# 放行酒吧业务接口 + 续期 + 登出（底座其余 200+ 原生接口一律 404 屏蔽）
+	@api path /admin-api/bar/* /admin-api/system/auth/refresh-token /admin-api/system/auth/logout
+	handle @api {
+		reverse_proxy onekb-pos-api:48080
+	}
+	# 手机/产品经理静态 UI 预览口
+	redir /preview /preview/ permanent
+	handle_path /preview/* {
+		@preview_html path / /index.html
+		header @preview_html Cache-Control "no-store"
+		reverse_proxy onekb-pos-preview:80
+	}
+	# v1.2.0 电脑管理总控与商家导表后台（单网址动态变脸：超管视角 + 商家视角）
+	# 方案 A（推荐）：Caddy 容器挂载 /opt/1kb-pos/admin:/srv/1kb-admin:ro，直接 SPA file_server
+	redir /admin /admin/ permanent
+	handle_path /admin/* {
+		root * /srv/1kb-admin
+		@admin_html path / /index.html
+		header @admin_html Cache-Control "no-store"
+		header {
+			X-Frame-Options "DENY"
+			X-Content-Type-Options "nosniff"
+			Referrer-Policy "strict-origin-when-cross-origin"
+		}
+		try_files {path} /index.html
+		file_server
+	}
+	handle {
+		respond "Not Found" 404
+	}
+}
