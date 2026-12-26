@@ -1,0 +1,241 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@font-face {
+  font-family: 'Outfit';
+  src: url('../assets/fonts/Outfit-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Outfit';
+  src: url('../assets/fonts/Outfit-Medium.woff2') format('woff2');
+  font-weight: 500 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --kb-bg: #060609;
+  --kb-surface: #0f0f14;
+  --kb-elevated: #17171f;
+  --kb-hover: #1d1d27;
+  --kb-border: rgba(207, 214, 230, 0.11);
+  --kb-border-strong: rgba(207, 214, 230, 0.22);
+  --kb-text: #e5e8f0;
+  --kb-text-2: #cfd6e6;
+  --kb-muted: #8890a4;
+  --kb-crimson: #c4253d;
+  --kb-crimson-hover: #d9344d;
+  --kb-crimson-soft: rgba(196, 37, 61, 0.15);
+  --kb-crimson-border: rgba(196, 37, 61, 0.42);
+  --kb-emerald: #2fa86e;
+  --kb-emerald-soft: rgba(47, 168, 110, 0.14);
+  --kb-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+html.light {
+  --kb-bg: #f4f5f8;
+  --kb-surface: #ffffff;
+  --kb-elevated: #f8f9fc;
+  --kb-hover: #eef0f6;
+  --kb-border: rgba(17, 19, 26, 0.1);
+  --kb-border-strong: rgba(17, 19, 26, 0.2);
+  --kb-text: #11131a;
+  --kb-text-2: #303545;
+  --kb-muted: #687086;
+  --kb-crimson: #c4253d;
+  --kb-crimson-hover: #ad1e34;
+  --kb-crimson-soft: rgba(196, 37, 61, 0.08);
+  --kb-crimson-border: rgba(196, 37, 61, 0.35);
+  --kb-emerald: #1f8a58;
+  --kb-emerald-soft: rgba(31, 138, 88, 0.1);
+  --kb-shadow: 0 6px 20px rgba(17, 19, 26, 0.08);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: var(--kb-bg);
+  color: var(--kb-text);
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Outfit 等宽数字规范：全站金额/占比/计数强制使用 */
+.kb-num {
+  font-family: 'Outfit', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+.kb-panel {
+  background: var(--kb-surface);
+  border: 1px solid var(--kb-border);
+  border-radius: 10px;
+}
+
+.kb-card-strip {
+  display: grid;
+  gap: 1px;
+  background: var(--kb-border);
+  border: 1px solid var(--kb-border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.kb-kpi-cell {
+  background: var(--kb-surface);
+  padding: 14px 18px;
+}
+
+.kb-kpi-label {
+  font-size: 12px;
+  color: var(--kb-muted);
+  margin-bottom: 6px;
+}
+
+.kb-kpi-val {
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--kb-text);
+  line-height: 1.2;
+}
+
+.kb-kpi-val.is-crimson {
+  color: var(--kb-crimson);
+}
+
+.kb-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 18px;
+  border: 1px solid var(--kb-border);
+  background: var(--kb-elevated);
+  color: var(--kb-text-2);
+  white-space: nowrap;
+}
+
+.kb-badge.is-crimson {
+  border-color: var(--kb-crimson-border);
+  background: var(--kb-crimson-soft);
+  color: var(--kb-crimson);
+}
+
+.kb-badge.is-ok {
+  border-color: rgba(47, 168, 110, 0.35);
+  background: var(--kb-emerald-soft);
+  color: var(--kb-emerald);
+}
+
+.kb-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--kb-muted);
+  flex: none;
+}
+
+.kb-dot.is-ok {
+  background: var(--kb-emerald);
+}
+
+.kb-dot.is-crimson {
+  background: var(--kb-crimson);
+}
+
+/* Ant Design Vue 黑曜石精细覆盖（零琥珀黄） */
+.ant-btn-primary {
+  box-shadow: none !important;
+}
+
+.ant-modal-content,
+.ant-drawer-content {
+  border: 1px solid var(--kb-border) !important;
+}
+
+/* VxeTable 黑曜石/浅色打印主题适配 */
+html.dark .vxe-table {
+  --vxe-ui-font-color: #cfd6e6;
+  --vxe-ui-layout-background-color: #0f0f14;
+  --vxe-ui-table-header-background-color: #14141c;
+  --vxe-ui-table-header-font-color: #8890a4;
+  --vxe-ui-table-body-background-color: #0f0f14;
+  --vxe-ui-table-row-striped-background-color: #121219;
+  --vxe-ui-table-row-hover-background-color: #191924;
+  --vxe-ui-table-row-current-background-color: rgba(196, 37, 61, 0.12);
+  --vxe-ui-table-border-color: rgba(207, 214, 230, 0.09);
+  --vxe-ui-input-background-color: #17171f;
+  --vxe-ui-input-border-color: rgba(207, 214, 230, 0.16);
+}
+
+html.light .vxe-table {
+  --vxe-ui-font-color: #11131a;
+  --vxe-ui-layout-background-color: #ffffff;
+  --vxe-ui-table-header-background-color: #f6f7fa;
+  --vxe-ui-table-header-font-color: #687086;
+  --vxe-ui-table-body-background-color: #ffffff;
+  --vxe-ui-table-row-striped-background-color: #fafbfd;
+  --vxe-ui-table-row-hover-background-color: #f1f3f8;
+  --vxe-ui-table-row-current-background-color: rgba(196, 37, 61, 0.07);
+  --vxe-ui-table-border-color: rgba(17, 19, 26, 0.09);
+}
+
+.vxe-table .kb-row-error {
+  background-color: rgba(196, 37, 61, 0.16) !important;
+}
+
+.vxe-table .kb-row-warn {
+  background-color: rgba(196, 37, 61, 0.08) !important;
+}
+
+.vxe-table .kb-row-skip {
+  opacity: 0.65;
+}
+
+/* 自定义暗色滚动条 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(207, 214, 230, 0.18);
+  border-radius: 3px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* 财务打印模式优化 */
+@media print {
+  .kb-no-print {
+    display: none !important;
+  }
+  html,
+  body,
+  #app {
+    background: #ffffff !important;
+    color: #000000 !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+}

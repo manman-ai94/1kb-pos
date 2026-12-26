@@ -1,61 +1,183 @@
-import type { App } from 'vue'
-import type { RouteRecordRaw } from 'vue-router'
-import { createRouter, createWebHistory } from 'vue-router'
-import remainingRouter from './modules/remaining'
-import { withBootstrapFailureGuard } from './bootstrapTarget'
-import { restoreSocialRoute } from '@/utils/social'
+import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+import { allowShopMenu, SHOP_MENUS, useAuthStore } from '@/stores/auth'
+import { useTabsStore } from '@/stores/tabs'
+import { BRAND } from '@/utils/brand'
+import { getAccessToken } from '@/utils/storage'
 
-// 使用 createWebHashHistory 时，需要先还原第三方登录回调的目标路由，详见 buildSocialRedirectUri() 说明
-restoreSocialRoute()
+const routes: RouteRecordRaw[] = [
+  {
+    path: '/login',
+    name: 'Login',
+    component: () => import('@/views/auth/LoginView.vue'),
+    meta: { public: true, title: '登录' }
+  },
+  {
+    path: '/change-password',
+    name: 'ChangePassword',
+    component: () => import('@/views/auth/ChangePasswordView.vue'),
+    meta: { title: '修改密码' }
+  },
+  {
+    path: '/403',
+    name: 'NoAccess',
+    component: () => import('@/views/common/NoAccessView.vue'),
+    meta: { title: '无后台访问权限' }
+  },
+  {
+    path: '/',
+    name: 'RootShell',
+    component: () => import('@/layouts/VbenShell.vue'),
+    children: [
+      {
+        path: '',
+        redirect: '/platform/shops'
+      },
+      // ====== 平台超管 6 大模块 ======
+      {
+        path: 'platform/shops',
+        name: 'PlatformShops',
+        component: () => import('@/views/platform/ShopsView.vue'),
+        meta: { title: '门店总控与冻结', group: 'platform' }
+      },
+      {
+        path: 'platform/kyc',
+        name: 'PlatformKyc',
+        component: () => import('@/views/platform/KycView.vue'),
+        meta: { title: '特约商户 KYC 审批', group: 'platform' }
+      },
+      {
+        path: 'platform/pay',
+        name: 'PlatformPay',
+        component: () => import('@/views/platform/PayRiskView.vue'),
+        meta: { title: '支付路由与孤儿单', group: 'platform' }
+      },
+      {
+        path: 'platform/subscription',
+        name: 'PlatformSub',
+        component: () => import('@/views/platform/SubscriptionView.vue'),
+        meta: { title: 'SaaS 订阅与免单', group: 'platform' }
+      },
+      {
+        path: 'platform/agents',
+        name: 'PlatformAgents',
+        component: () => import('@/views/platform/AgentsView.vue'),
+        meta: { title: '渠道代理与分润', group: 'platform' }
+      },
+      {
+        path: 'platform/security',
+        name: 'PlatformSecurity',
+        component: () => import('@/views/platform/SecurityView.vue'),
+        meta: { title: '安全体检与封禁', group: 'platform' }
+      },
+      // ====== 商家后台 6 大模块 ======
+      {
+        path: 'shop/finance',
+        name: 'ShopFinance',
+        component: () => import('@/views/shop/FinanceView.vue'),
+        meta: { title: '财务对账总览', group: 'shop' }
+      },
+      {
+        path: 'shop/migration',
+        name: 'ShopMigration',
+        component: () => import('@/views/shop/MigrationView.vue'),
+        meta: { title: 'Excel 迁店导表', group: 'shop' }
+      },
+      {
+        path: 'shop/catalog',
+        name: 'ShopCatalog',
+        component: () => import('@/views/shop/CatalogView.vue'),
+        meta: { title: '商品与套餐档案', group: 'shop' }
+      },
+      {
+        path: 'shop/inventory',
+        name: 'ShopInventory',
+        component: () => import('@/views/shop/InventoryView.vue'),
+        meta: { title: '进销存与盘点', group: 'shop' }
+      },
+      {
+        path: 'shop/members',
+        name: 'ShopMembers',
+        component: () => import('@/views/shop/MembersView.vue'),
+        meta: { title: '会员储值台账', group: 'shop' }
+      },
+      {
+        path: 'shop/staff-perf',
+        name: 'ShopStaffPerf',
+        component: () => import('@/views/shop/StaffPerfView.vue'),
+        meta: { title: '员工提成与审计', group: 'shop' }
+      }
+    ]
+  },
+  {
+    path: '/:pathMatch(.*)*',
+    redirect: '/'
+  }
+]
 
-// 创建路由实例
 const router = createRouter({
-  history: createWebHistory(import.meta.env.VITE_BASE_PATH), // createWebHashHistory URL带#，createWebHistory URL不带#
-  strict: true,
-  // 首次加载失败时跳转登录页的守卫，见 bootstrapTarget.ts
-  routes: withBootstrapFailureGuard(remainingRouter as RouteRecordRaw[]),
-  scrollBehavior: () => {
-    // 新开标签时、返回标签时，滚动条回到顶部，否则会保留上次标签的滚动位置。
-    const scrollbarWrap = document.querySelector('.v-layout-content-scrollbar .el-scrollbar__wrap')
-    if (scrollbarWrap) {
-      // scrollbarWrap.scrollTo({ left: 0, top: 0, behavior: 'auto' })
-      scrollbarWrap.scrollTop = 0
-    }
-    return { left: 0, top: 0 }
-  }
+  history: createWebHistory(import.meta.env.BASE_URL),
+  routes
 })
 
-// 处理动态导入失败（如重新构建后 chunk 哈希变化），自动跳转到目标页面
-router.onError((error, to) => {
-  // 守卫可能抛出字符串等非 Error 值，先确认 message 为字符串，避免本处理器抛错而中断后续 onError 处理器
-  const message = error?.message
-  if (typeof message !== 'string') return
-  if (
-    message.includes('Failed to fetch dynamically imported module') ||
-    message.includes('Importing a module script failed')
-  ) {
-    window.location.assign(to.fullPath)
+router.beforeEach(async (to) => {
+  const token = getAccessToken()
+  if (to.meta.public) {
+    if (token && to.path === '/login') {
+      return '/'
+    }
+    return true
   }
+  if (!token) {
+    return { path: '/login', replace: true }
+  }
+
+  const auth = useAuthStore()
+  if (!auth.me) {
+    try {
+      await auth.loadMe(true)
+    } catch {
+      await auth.logout()
+      return { path: '/login', query: { expired: '1' }, replace: true }
+    }
+  }
+
+  const me = auth.me!
+  if (me.mustChangePassword && to.path !== '/change-password') {
+    return { path: '/change-password', replace: true }
+  }
+  if (to.path === '/change-password' || to.path === '/403') {
+    return true
+  }
+
+  // 角色与视角隔离硬边界：非平台用户 100% 严禁访问任何 /platform/*
+  const targetGroup = to.meta.group as 'platform' | 'shop' | undefined
+  if (auth.activePerspective === 'platform') {
+    if (targetGroup !== 'platform') {
+      return { path: '/platform/shops', replace: true }
+    }
+  } else {
+    if (targetGroup !== 'shop') {
+      return { path: auth.defaultRoutePath, replace: true }
+    }
+    const menuDef = SHOP_MENUS.find((m) => m.path === to.path)
+    if (menuDef && !allowShopMenu(me, menuDef)) {
+      return { path: auth.defaultRoutePath, replace: true }
+    }
+  }
+
+  return true
 })
 
-// 创建路由实例时注册的全部静态路由（登录、SSO、第三方登录、分享页、业务详情页等）的路由名，重置时保留
-const staticRouteNames = new Set(router.getRoutes().map((route) => route.name))
-
-// 是否为初始静态路由名：动态路由不能与之同名，否则 addRoute 会覆盖、删除静态路由
-export const isStaticRouteName = (name: string | symbol): boolean => staticRouteNames.has(name)
-
-// 重置为初始静态路由表：只移除之后动态注册的路由
-export const resetRouter = (): void => {
-  router.getRoutes().forEach((route) => {
-    const { name } = route
-    if (name && !staticRouteNames.has(name)) {
-      router.hasRoute(name) && router.removeRoute(name)
-    }
-  })
-}
-
-export const setupRouter = (app: App<Element>) => {
-  app.use(router)
-}
+router.afterEach((to) => {
+  const title = to.meta.title ? `${String(to.meta.title)} · ${BRAND.name}` : `${BRAND.name} · ${BRAND.slogan}`
+  document.title = title
+  if ((to.meta.group === 'platform' || to.meta.group === 'shop') && to.name) {
+    useTabsStore().openTab({
+      path: to.path,
+      name: String(to.name),
+      title: String(to.meta.title || '')
+    })
+  }
+})
 
 export default router
