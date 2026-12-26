@@ -1,8 +1,8 @@
 {
   "folderId": "1gv--3hQpXs5RQ4mh9JF97d7MhB5QWa1P",
   "folderName": "1Kb酒吧收银系统",
-  "version": "v1.1.1",
-  "updatedAt": "2026-12-25",
+  "version": "v1.1.2",
+  "updatedAt": "2026-12-26",
   "policy": "IN_PLACE_OVERWRITE_ONLY — 严禁新建重复文件；所有更新均按固定 id 原地 mutate update + mutate rename",
   "files": [
     {
