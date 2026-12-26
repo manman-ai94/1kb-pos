@@ -1,6 +1,6 @@
 #!/bin/bash
 # 1Kb 本机一键快速 CI 体检脚本（不依赖微信开发者工具，适合每次提交前 30 秒速查）
-# 完整发版门禁（含 598+ 后端运行测试 + 114 模拟器走查）仍运行：bash 代码/scripts/qa-gate.sh --no-gemini "<摘要>"
+# 完整发版门禁运行：bash .agents/skills/1kb-feature-delivery/scripts/fast-check.sh --fe --mp all && python3 代码/scripts/helium-audit.py
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"

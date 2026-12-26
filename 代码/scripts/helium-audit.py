@@ -17,7 +17,10 @@
   # 4. Neon × Helium 闭门架构研讨（默认 xhigh 最高档）
   python3 代码/scripts/helium-audit.py --meeting "设计真支付回调与孤儿单对账方案" --files ...
 
-  # 5. 本机离线自测（0 API 调用）
+  # 5. 第三层背对背零上下文异构终审兜底（Opus 5.5 遇 429 时一键切换，绝不附带 Helium 报告）
+  python3 代码/scripts/helium-audit.py --l3-carbon --diff HEAD~1..HEAD
+
+  # 6. 本机离线自测（0 API 调用）
   python3 代码/scripts/helium-audit.py --selftest
 """
 import argparse
@@ -31,8 +34,10 @@ import time
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 GEMINI_BIN = os.path.expanduser("~/.local/bin/gemini-api")
 DEFAULT_MODEL = "gemini-4-helium"
+CARBON_FALLBACK_MODEL = "gemini-4-carbon"
 DECIDE_MODEL = "gemini-decision-2"
 DECIDE_MAX_BYTES = 28_000
+DOC_EXTS = (".md", ".txt", ".rst")
 
 # 命中即强升 L3（确定性规则兜底，绝不漏掉核心资金/锁/权限/改表）
 L3_PATH_KEYWORDS = (
@@ -103,6 +108,16 @@ AUDIT_SYSTEM = (
     "严格按结构输出：【1) 结论（通过 / 需返工）】【2) 问题清单（按 P0/P1/P2，写明 文件:行号 + 复现路径 + 验证方法 + 修复方案；无真问题直接写无）】。"
 )
 
+L3_CARBON_SYSTEM = (
+    "你是 1Kb 酒吧收银系统的独立 L3 钱袋子异构红队审计官（零历史上下文、背对背只读模式，未参考任何前序模型审计结论）。"
+    "严禁凑数、严禁抠像素/文案风格。你只专注猎杀致命与高危漏洞："
+    "1) 跨服务漏锁、FOR UPDATE 间隙锁放大、锁序反转死锁、REPEATABLE READ 旧快照；"
+    "2) 整数分算账失衡、折扣/抹零/低消/退款/签单/存酒/提成口径穿透、非收款路径漏释放状态；"
+    "3) 越权绕过、多租户 tenant_id 漏隔离、幂等 ridKeeper 置前、风控账本漏留痕。"
+    "反附和原则：每条 P0/P1 必须附 文件:行号 + 可证伪的并发/资金复现路径 + 最小修复方案；无真问题直接写【通过】。"
+    "输出格式：【1) 结论（通过 / 需返工）】【2) 问题清单（P0/P1/高危P2，无真问题直接写无）】。"
+)
+
 MEETING_SYSTEM = (
     "你是 1Kb 酒吧收银系统的红队架构参谋，正在与主程 Neon 开内部闭门会。"
     "项目红线：后端全用整数分算账、先锁行再查幂等 ridKeeper、签单不计实收、存酒关模块也须只读可取、面向 3-15 人暗场清吧单手快节奏操作。"
@@ -161,11 +176,57 @@ def classify_tier(changed_files: list[str], probs: dict[str, float]) -> tuple[st
     return "L1", ["static_or_docs_small"]
 
 
+def _risk_rank(path: str) -> int:
+    if any(kw in path for kw in L3_PATH_KEYWORDS):
+        return 0
+    if path.endswith(".java") or "/live/" in path or "/logic/" in path or "/api/" in path:
+        return 1
+    if path.endswith((".vue", ".ts", ".js", ".mjs", ".py", ".sh", ".yml", ".yaml")):
+        return 2
+    if path.endswith(DOC_EXTS):
+        return 4
+    return 3
+
+
+def filter_and_prioritize_diff(diff_txt: str, changed_files: list[str]) -> tuple[str, list[str], bool]:
+    """剔除纯文档噪声防止误报 L3，并将高危代码 diff 排在最前面再供 Decision-2 截断评估。"""
+    non_doc_files = [f for f in changed_files if not f.endswith(DOC_EXTS)]
+    if changed_files and not non_doc_files:
+        return "", [], True
+
+    if "diff --git " not in diff_txt:
+        return diff_txt, non_doc_files or changed_files, False
+
+    chunks = []
+    parts = diff_txt.split("diff --git ")
+    for p in parts[1:]:
+        header = p.splitlines()[0] if p else ""
+        # 解析 b/<path>
+        toks = header.split(" b/", 1)
+        rel = toks[1].strip() if len(toks) == 2 else header
+        if rel.endswith(DOC_EXTS):
+            continue
+        chunks.append((_risk_rank(rel), rel, "diff --git " + p))
+
+    if not chunks:
+        return "", non_doc_files, not non_doc_files
+
+    chunks.sort(key=lambda item: (item[0], item[1]))
+    ordered_diff = "".join(c[2] for c in chunks)
+    ordered_files = sorted(non_doc_files or [c[1] for c in chunks], key=lambda f: (_risk_rank(f), f))
+    return ordered_diff, ordered_files, False
+
+
 def run_decision_triage(diff_txt: str, changed_files: list[str]) -> tuple[str, str, list[str], dict[str, float], int]:
-    sample = f"Changed files ({len(changed_files)}):\n" + "\n".join(changed_files[:60]) + "\n\n" + diff_txt
+    filtered_diff, code_files, is_docs_only = filter_and_prioritize_diff(diff_txt, changed_files)
+    if is_docs_only:
+        sys.stderr.write("[Decision-2 0输出预判] 纯文档改动短路 => tier=L1 (medium) | in=0 out=0\n")
+        return "L1", TIER_TO_LEVEL["L1"], ["docs_only_shortcircuit"], {}, 0
+
+    sample = f"Changed non-doc files ({len(code_files)}):\n" + "\n".join(code_files[:60]) + "\n\n" + filtered_diff
     encoded = sample.encode("utf-8")
     if len(encoded) > DECIDE_MAX_BYTES:
-        sample = encoded[:DECIDE_MAX_BYTES].decode("utf-8", errors="ignore") + "\n...[truncated for triage]..."
+        sample = encoded[:DECIDE_MAX_BYTES].decode("utf-8", errors="ignore") + "\n...[truncated after risk-priority sort]..."
 
     body = json.dumps({"questions": DECIDE_QUESTIONS}, ensure_ascii=False)
     cmd = [GEMINI_BIN, "decide", "-m", DECIDE_MODEL, "--stdin", "-o", "json", "--body", body]
@@ -179,13 +240,13 @@ def run_decision_triage(diff_txt: str, changed_files: list[str]) -> tuple[str, s
         answers = data.get("answers") or {}
         probs = {k: float(v.get("noul", 0.0)) for k, v in answers.items() if isinstance(v, dict)}
         in_tok = int((data.get("usage") or {}).get("total_input_tokens") or 0)
-        tier, reasons = classify_tier(changed_files, probs)
+        tier, reasons = classify_tier(code_files, probs)
         sys.stderr.write(
             f"[Decision-2 0输出预判] {elapsed:.2f}s | in={in_tok:,} out=0 | tier={tier} ({TIER_TO_LEVEL[tier]}) | reasons={', '.join(reasons)}\n"
         )
         return tier, TIER_TO_LEVEL[tier], reasons, probs, in_tok
     except Exception as exc:
-        tier, reasons = classify_tier(changed_files, {})
+        tier, reasons = classify_tier(code_files, {})
         fallback_tier = "L3" if tier == "L3" else "L2"
         sys.stderr.write(f"[Decision-2 降级提示] 调用失败（{exc}），保守按 {fallback_tier} ({TIER_TO_LEVEL[fallback_tier]}) 继续。\n")
         return fallback_tier, TIER_TO_LEVEL[fallback_tier], reasons + ["decide_fallback"], {}, 0
@@ -203,6 +264,18 @@ def run_selftest() -> None:
     assert classify_tier(["a.java"], {"touches_money": 0.9})[0] == "L3"
     assert TIER_TO_LEVEL["L1"] == "medium" and TIER_TO_LEVEL["L2"] == "high" and TIER_TO_LEVEL["L3"] == "xhigh"
     assert "sub-shop/" in AUDIT_SYSTEM and "反附和原则" in AUDIT_SYSTEM
+    # 纯文档短路 & 高危优先排序验证
+    _, doc_files, is_docs = filter_and_prioritize_diff("diff --git a/GEMINI.md b/GEMINI.md\n+showModal", ["GEMINI.md"])
+    assert is_docs and doc_files == []
+    sample_diff = (
+        "diff --git a/a.md b/a.md\n+doc\n"
+        "diff --git a/代码/app/src/styles/k63.css b/代码/app/src/styles/k63.css\n+.x{}\n"
+        "diff --git a/代码/backend/sql/bar/127.sql b/代码/backend/sql/bar/127.sql\n+ALTER TABLE\n"
+    )
+    fdiff, ffiles, is_docs2 = filter_and_prioritize_diff(sample_diff, ["a.md", "代码/app/src/styles/k63.css", "代码/backend/sql/bar/127.sql"])
+    assert not is_docs2 and "a.md" not in fdiff and fdiff.startswith("diff --git a/代码/backend/sql/bar/127.sql")
+    assert ffiles[0] == "代码/backend/sql/bar/127.sql"
+    assert CARBON_FALLBACK_MODEL == "gemini-4-carbon" and "背对背" in L3_CARBON_SYSTEM
     print("✅ helium-audit.py selftest passed")
 
 
@@ -217,6 +290,7 @@ def main():
     ap.add_argument("--prompt", type=str, default="", help="自定义补充要求")
     ap.add_argument("--no-full", action="store_true", help="仅传 git diff（不附加完整源码，适合超大跨文件改动防超窗）")
     ap.add_argument("--decide-only", action="store_true", help="仅运行 gemini-decision-2 0输出Token 风险分流并退出")
+    ap.add_argument("--l3-carbon", action="store_true", help="运行第三层背对背零上下文 Gemini Carbon (High) 异构只读 diff 终审")
     ap.add_argument("--selftest", action="store_true", help="运行本机离线自测（0 API 调用）")
     args = ap.parse_args()
 
@@ -237,7 +311,11 @@ def main():
         prompt = f"【内部闭门会议题】\n{args.meeting}\n" + (f"\n补充说明：{args.prompt}" if args.prompt else "")
         full_files.extend(args.files + args.extra)
     else:
-        system = AUDIT_SYSTEM
+        system = L3_CARBON_SYSTEM if args.l3_carbon else AUDIT_SYSTEM
+        if args.l3_carbon:
+            args.model = CARBON_FALLBACK_MODEL
+            args.level = "high"
+            args.no_full = True
         diff_mode = args.diff if args.diff is not None else ("WORKTREE" if not args.files else None)
         if diff_mode == "WORKTREE":
             diff_txt = git_output(["diff", "HEAD"])
@@ -301,6 +379,8 @@ def main():
             tier, used_level, tier_reasons, probs, _ = run_decision_triage(triage_txt, triage_files)
     else:
         used_level = args.level
+        if args.l3_carbon:
+            tier = "L3-CARBON"
 
     payload = "\n".join(sections)
     est_in = int(len(payload) / 3.0)
@@ -361,8 +441,8 @@ def main():
 
     tier_tag = f" | tier={tier}" if tier else ""
     print(f"[Helium {used_level}{tier_tag}] elapsed={elapsed:.1f}s | in={in_tok:,} out={out_tok:,} thought={thk_tok:,} | est=${est_usd:.4f} (~¥{est_usd*7.2:.2f})")
-    if tier == "L3":
-        print("[第三层提示] 本次命中 L3 红线：清零 Helium 问题后，发版前请单独触发 1 轮背对背只读 diff 终审（Opus 5.5，额度耗尽自动切零上下文 Carbon High；严禁附带本报告给终审模型）。")
+    if tier == "L3" and not args.l3_carbon:
+        print("[第三层提示] 本次命中 L3 红线：清零 Helium 问题后，发版前请单独触发 1 轮背对背只读 diff 终审（Opus 5.5；若 429 直接运行：python3 代码/scripts/helium-audit.py --l3-carbon --diff <区间>）。")
     print("=" * 60)
     for t in texts:
         print(t)

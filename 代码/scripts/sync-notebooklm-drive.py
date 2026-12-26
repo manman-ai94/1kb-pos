@@ -123,6 +123,13 @@ def sync_doc_via_gdocs(fid: str, local_path: str, name: str, tmp_dir: str) -> No
     run_cli(["gdocs", "mutate", "rename", fid, name])
 
 
+def is_cli_logged_in(bin_name: str) -> bool:
+    if shutil.which(bin_name) is None:
+        return False
+    p = subprocess.run([bin_name, "auth", "status"], capture_output=True, text=True)
+    return p.returncode == 0 and "Logged in" in (p.stdout + p.stderr)
+
+
 def main():
     ap = argparse.ArgumentParser(description="1Kb Google Drive / NotebookLM 固定 ID 原地覆盖同步工具")
     ap.add_argument("--version", required=True, help="版本号，如 v0.9.11")
@@ -132,13 +139,14 @@ def main():
     ap.add_argument("--dry-run", action="store_true", help="仅打包校验，不上传 Drive")
     args = ap.parse_args()
 
-    has_gdrive = shutil.which("gdrive") is not None
-    has_gdocs = shutil.which("gdocs") is not None
-    if not args.dry_run and not has_gdrive and not has_gdocs:
-        raise SystemExit("未找到 gdrive 或 gdocs 命令，请先启用对应插件并完成登录授权。")
-    mode = "gdrive" if has_gdrive else "gdocs"
+    gdrive_ok = is_cli_logged_in("gdrive")
+    gdocs_ok = is_cli_logged_in("gdocs")
+    if not args.dry_run and not gdrive_ok and not gdocs_ok:
+        raise SystemExit("未检测到已登录的 gdrive 或 gdocs 命令，请先完成 gdocs auth login 或 gdrive auth login 授权。")
+    has_gdrive = gdrive_ok
+    mode = "gdrive" if gdrive_ok else "gdocs"
     if not args.dry_run:
-        print(f"[引擎] 使用 {mode} 模式执行固定 ID 原地覆盖同步", flush=True)
+        print(f"[引擎] 使用已登录的 {mode} 模式执行固定 ID 原地覆盖同步", flush=True)
 
     manifest = json.load(open(MANIFEST_PATH, encoding="utf-8"))
     today = datetime.date.today().isoformat()
