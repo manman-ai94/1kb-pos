@@ -773,6 +773,24 @@ public class BarStockService {
         }
     }
 
+    /** 1.1.0 L3 rc3 P2：无班次时存酒/存酒审核通过立即生成幂等 CJ 入库单（与 QJ 严格对称，零 AB-BA 死锁） */
+    public void recordWineStoreInTx(Map<Long, Long> productQtyMap, String remark, String reqKey) {
+        if (productQtyMap == null || productQtyMap.isEmpty()) return;
+        Map<Long, BarProductDO> managed = productMapper.selectBatchIds(productQtyMap.keySet()).stream()
+                .filter(p -> Boolean.TRUE.equals(p.getManageStock()))
+                .collect(Collectors.toMap(BarProductDO::getId, p -> p, (a, b) -> a));
+        if (managed.isEmpty()) return;
+        Map<Long, Long> filtered = new TreeMap<>();
+        for (Map.Entry<Long, Long> e : productQtyMap.entrySet()) {
+            if (managed.containsKey(e.getKey()) && e.getValue() != null && e.getValue() > 0) {
+                filtered.put(e.getKey(), e.getValue());
+            }
+        }
+        if (filtered.isEmpty()) return;
+        createAndApproveAutoDocInTx(BarStockDocDO.TYPE_CJ, BarStockDocDO.DIR_IN, null, null,
+                filtered, managed, StrUtil.blankToDefault(remark, "存酒自动入库"), reqKey);
+    }
+
     /** 1.1.0 Batch 3：BarWineService 整支取酒核销时自动生成已生效 QJ 出库单 */
     public void recordWineTakeOutInTx(Map<Long, Long> productQtyMap, String remark, String reqKey) {
         if (productQtyMap == null || productQtyMap.isEmpty()) return;
@@ -864,12 +882,16 @@ public class BarStockService {
             }
         }
 
-        // 3) CJ 存酒自动入库（Helium P1-7 + L3 P1-1：按每瓶存入时固化的 auto_stock_in 快照对称入库，且仅统计 STATUS_STORED / STATUS_TAKEN）
-        List<BarWineLogDO> storeLogs = wineLogMapper.selectList(new LambdaQueryWrapperX<BarWineLogDO>()
+        // 3) CJ 存酒自动入库（Helium P1-7 + L3 P1-1 + rc3 P2：覆盖「本班免审直存」与「跨班待审存酒在本班审核通过」，零 bar_wine 加锁防 AB-BA 死锁！）
+        List<BarWineLogDO> cjLogs = wineLogMapper.selectList(new LambdaQueryWrapperX<BarWineLogDO>()
                 .eq(BarWineLogDO::getShiftId, shiftId)
-                .eq(BarWineLogDO::getType, BarWineLogDO.TYPE_STORE)
-                .isNull(BarWineLogDO::getUndoneAt));
-        Set<Long> wineIds = storeLogs.stream().map(BarWineLogDO::getWineId).filter(Objects::nonNull).collect(Collectors.toSet());
+                .isNull(BarWineLogDO::getUndoneAt)
+                .and(w -> w
+                        .and(w1 -> w1.eq(BarWineLogDO::getType, BarWineLogDO.TYPE_STORE)
+                                .and(wn -> wn.isNull(BarWineLogDO::getNote).or().ne(BarWineLogDO::getNote, "待入库审核")))
+                        .or(w2 -> w2.eq(BarWineLogDO::getType, BarWineLogDO.TYPE_EDIT)
+                                .likeRight(BarWineLogDO::getNote, "入库审核通过"))));
+        Set<Long> wineIds = cjLogs.stream().map(BarWineLogDO::getWineId).filter(Objects::nonNull).collect(Collectors.toCollection(LinkedHashSet::new));
         if (!wineIds.isEmpty()) {
             List<BarWineDO> wines = wineMapper.selectBatchIds(wineIds);
             Set<Long> pids = wines.stream().map(BarWineDO::getProductId).filter(Objects::nonNull).collect(Collectors.toSet());
@@ -879,9 +901,8 @@ public class BarStockService {
                     .collect(Collectors.toMap(BarProductDO::getId, p -> p, (a, b) -> a));
             Map<Long, BarWineDO> wineMap = wines.stream().collect(Collectors.toMap(BarWineDO::getId, w -> w, (a, b) -> a));
             Map<Long, Long> cjQty = new TreeMap<>();
-            for (BarWineLogDO lg : storeLogs) {
-                if (lg.getRemainAfter() == null || lg.getRemainAfter() < 100) continue;
-                BarWineDO w = wineMap.get(lg.getWineId());
+            for (Long wid : wineIds) {
+                BarWineDO w = wineMap.get(wid);
                 if (w == null || w.getProductId() == null || !managed.containsKey(w.getProductId())) continue;
                 if (!Boolean.TRUE.equals(w.getAutoStockIn())) continue;
                 if (!Objects.equals(w.getStatus(), BarWineDO.STATUS_STORED)

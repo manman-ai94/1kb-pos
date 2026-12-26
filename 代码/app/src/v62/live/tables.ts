@@ -386,6 +386,7 @@ export async function refreshTables(): Promise<void> {
         _hasUnpaid: !!(o as any).hasUnpaid,
         _hasOverpaid: !!(o as any).hasOverpaid,
         _hasMinDiff: !!(o as any).hasMinDiff,
+        _hasPaid: !!(o as any).hasPaid,
         _amountMasked: !!(o as any).amountMasked,
       }
       builtTables.push({
@@ -885,12 +886,22 @@ export let qrSeq = 0
 export async function loadQrDue(tid: string) {
   const o = ord(tid)
   const seq = ++qrSeq
-  ;(state as any).qrDue = null; (state as any).qrSetDue = 0
+  ;(state as any).qrDue = null
+  ;(state as any).qrSetDue = 0
+  ;(state as any).qrMasked = false
+  ;(state as any).qrHasNormalDue = false
+  ;(state as any).qrHasSetDue = false
+  ;(state as any).qrHasOverDeposit = false
   if (!o) return
   try {
     const info: any = await Api.getPayInfo(o.id)
     if (seq !== qrSeq) return
-    ;(state as any).qrDue = yuan(info.normalDue); (state as any).qrSetDue = yuan(info.setDue || 0)
+    ;(state as any).qrDue = yuan(info.normalDue)
+    ;(state as any).qrSetDue = yuan(info.setDue || 0)
+    ;(state as any).qrMasked = !!info.amountMasked
+    ;(state as any).qrHasNormalDue = info.hasNormalDue != null ? !!info.hasNormalDue : (Number(info.normalDue) || 0) > 0
+    ;(state as any).qrHasSetDue = info.hasSetDue != null ? !!info.hasSetDue : (Number(info.setDue) || 0) > 0
+    ;(state as any).qrHasOverDeposit = info.hasOverDeposit != null ? !!info.hasOverDeposit : (Number(info.normalDue) || 0) < 0
   } catch (e) { fail(e) }
 }
 // 0.9.3 #8：结账页上没有"经手现金"权限的人点现金，也走这里（cashYuan 是这次要收的现金，orderId 是结账页正在结的那张单，
@@ -956,24 +967,38 @@ export async function simulateGuestQrSettle(tid: string) {
   if (live.busy) return
   const o = ord(tid)
   if (!o || o.settled) return showToast(`${tid} 现在没有要收的钱`, true)
-  if ((state as any).qrDue != null && (state as any).qrDue <= 0) return showToast((state as any).qrDue < 0 ? '定金多出，请交吧台结清退余款' : (state as any).qrSetDue > 0 ? '这张单只剩团购套餐没核销，请交吧台核券' : `${tid} 现在没有要扫码付的钱`, true)
+  const preHasNormal = !!(state as any).qrHasNormalDue || ((state as any).qrDue != null && Number((state as any).qrDue) > 0)
+  const preHasSet = !!(state as any).qrHasSetDue || Number((state as any).qrSetDue || 0) > 0
+  const preOverDep = !!(state as any).qrHasOverDeposit || ((state as any).qrDue != null && Number((state as any).qrDue) < 0)
+  if ((state as any).qrDue != null && !preHasNormal) {
+    return showToast(preOverDep ? '定金多出，请交吧台结清退余款' : preHasSet ? '这张单只剩团购套餐没核销，请交吧台核券' : `${tid} 现在没有要扫码付的钱`, true)
+  }
   live.busy = true
   try {
-    // 该收多少由后端说了算：取一遍账，收这张单现在该收的
+    // 该收多少由后端说了算：金额遮罩模式下用 hasNormalDue 判定并传 payFull=true 由后端在锁内按真实 normalDue 收款
     const info: any = await Api.getPayInfo(o.id)
+    const masked = !!info.amountMasked
     const got = info.normalDue || 0
-    if (got <= 0) { showToast(info.setDue > 0 ? '这张单只剩团购套餐没核销，请交吧台核券' : `${tid} 现在没有要扫码付的钱`, true); return }
-    const autoClear = !!(state as any).autoClearAfterPay
-    if (got > 0) {
-      const id = await Api.pay(o.id, METHOD.wx, got, autoClear, qrRid.get()); qrRid.done()
-      await Api.fakeConfirm(id, METHOD.wx)
+    const canPayNow = masked ? !!info.hasNormalDue : got > 0
+    if (!canPayNow) {
+      const hasSet = masked ? !!info.hasSetDue : (info.setDue || 0) > 0
+      showToast(hasSet ? '这张单只剩团购套餐没核销，请交吧台核券' : `${tid} 现在没有要扫码付的钱`, true)
+      return
     }
+    const autoClear = !!(state as any).autoClearAfterPay
+    const id = await Api.pay(o.id, METHOD.wx, masked ? 0 : got, autoClear, qrRid.get(), masked)
+    qrRid.done()
+    await Api.fakeConfirm(id, METHOD.wx)
     const after: any = await Api.getPayInfo(o.id)
-    if (after.status !== 1 && after.remaining === 0) await Api.settle(o.id, autoClear)
+    const afterDone = after.amountMasked
+      ? (!after.hasNormalDue && !after.hasSetDue && !after.hasOverDeposit)
+      : (after.remaining === 0)
+    if (after.status !== 1 && afterDone) await Api.settle(o.id, autoClear)
     await refreshTables()
     closeOverlay()
     const t = state.tables.find((x: any) => x.id === tid)
-    showToast(`${tid} 客人已扫码付清 ${fmt(yuan(got))}，业绩已归属${t && t.status === 'empty' ? '，桌台恢复空台' : ''}`)
+    const amtTxt = masked ? '' : ` ${fmt(yuan(got))}`
+    showToast(`${tid} 客人已扫码付清${amtTxt}，业绩已归属${t && t.status === 'empty' ? '，桌台恢复空台' : ''}`)
   } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) qrRid.done(); fail(e); refreshTables().catch(() => {}) } finally { live.busy = false }
 }
 

@@ -469,7 +469,8 @@ public class BarWineService implements BarVoidCheckHook {
         // 1.0.10 今日-8：单笔存多瓶同样共用同一个酒卡号与取酒号
         String orderCardNo = StrUtil.isNotBlank(sharedCardNo) ? sharedCardNo : genCardNo();
         String orderTakeCode = StrUtil.isNotBlank(sharedTakeCode) ? sharedTakeCode : genTakeCode();
-        boolean autoStockInSnap = shopSettingService.wineAutoStockIn();
+        // 1.1.0 L3 P1-1 & rc3 P2：仅整支(remain>=100)且存入时开启存酒自动入库的酒才记 autoStockIn=true，确保 CJ/QJ/UQJ 严格对称
+        boolean autoStockInSnap = shopSettingService.wineAutoStockIn() && c.remain() >= 100;
         for (int i = 0; i < c.count(); i++) {
             BarWineDO wine = new BarWineDO();
             wine.setCustomerName(customer[0]);
@@ -508,6 +509,11 @@ public class BarWineService implements BarVoidCheckHook {
             update.setId(ids.get(0));
             update.setPhotoUrl(url);
             wineMapper.updateById(update);
+        }
+        // 1.1.0 L3 rc3 P2：无进行中班次（held==null）且免审直存整支且开启自动入库时，立即补记幂等 CJ(+1) 避免脱班漏入库
+        if (held == null && !needAudit && autoStockInSnap && c.productId() != null && !ids.isEmpty()) {
+            stockService.recordWineStoreInTx(Map.of(c.productId(), (long) ids.size()),
+                    "无班次存酒自动入库", "CJW:" + ids.get(0));
         }
         // Helium P2-6：仅免审直入柜（!needAudit）当场发存酒成功短信；需审核的改在 reviewStoreAudit 审核通过后再发
         if (!needAudit && StrUtil.isNotBlank(customer[1])) {
@@ -1768,6 +1774,11 @@ public class BarWineService implements BarVoidCheckHook {
             String logNote = (approve ? "入库审核通过" : "入库审核驳回") + (auditNote != null ? "：" + auditNote : "");
             log(wine.getId(), approve ? BarWineLogDO.TYPE_EDIT : BarWineLogDO.TYPE_VOID,
                     approve ? wine.getRemain() : 0, null, logNote, held, now);
+            // 1.1.0 L3 rc3 P2：跨班审核通过时，若有进行中班次将由该班日结 CJ 通过「入库审核通过」日志统一补入；若无班次则立即幂等补入 CJ(+1)
+            if (approve && held == null && Boolean.TRUE.equals(wine.getAutoStockIn()) && wine.getProductId() != null) {
+                stockService.recordWineStoreInTx(Map.of(wine.getProductId(), 1L),
+                        "无班次存酒审核入库", "CJW:" + wine.getId());
+            }
             // Helium P2-6：待审存酒仅在审核通过后向客人发出「已成功存酒」短信
             if (approve && StrUtil.isNotBlank(wine.getCustomerPhone())) {
                 boolean showDet = Boolean.TRUE.equals(shopSettingService.smsConfig().getWineStoreShowDetail());

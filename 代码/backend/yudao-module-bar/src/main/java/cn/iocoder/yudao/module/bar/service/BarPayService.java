@@ -870,6 +870,34 @@ public class BarPayService {
         return pay(orderId, method, amount, remark, clearTable, requestId, null);
     }
 
+    /** 1.1.0 L3 rc3 P1-1：金额遮罩模式下微信/支付宝全额亮码收款，在订单锁内直接读取服务端 quote.normalDue，客户端零接触真实金额 */
+    @Transactional(rollbackFor = Exception.class)
+    public Long payFullOnline(Long orderId, Integer method, String remark, boolean clearTable, String requestId) {
+        if (!Integer.valueOf(BarPaymentDO.METHOD_WECHAT).equals(method) && !Integer.valueOf(BarPaymentDO.METHOD_ALIPAY).equals(method)) {
+            throw exception(PAY_METHOD_INVALID);
+        }
+        BarOrderDO order = lockOrder(orderId);
+        String rid = normRid(requestId);
+        if (rid != null) {
+            BarPaymentDO done = paymentMapper.selectOne(BarPaymentDO::getRequestId, rid);
+            if (done != null) {
+                if (done.getOrderId().equals(orderId) && Objects.equals(done.getMethod(), method)) {
+                    return done.getId();
+                }
+                throw exception(REQUEST_ID_REUSED);
+            }
+        }
+        requireOpen(order);
+        Quote q = quote(order);
+        if (q.getRemaining() <= 0) {
+            throw exception(PAY_NOTHING_TO_PAY);
+        }
+        if (q.getNormalDue() <= 0) {
+            throw normalTooMuch(order, q);
+        }
+        return pay(orderId, method, q.getNormalDue(), remark, clearTable, requestId, null);
+    }
+
     /**
      * 0.6.0 会员卡扣卡：跟收现金一样当场算收到，记成一笔方式 5 的收款，卡里的钱由 BarMemberHook（BarMemberService）在同一个事务里扣。
      * 只收单点部分、最多收到单点还差，规矩跟 pay 一样；余额不够由 BarMemberHook 报错，整笔不成。

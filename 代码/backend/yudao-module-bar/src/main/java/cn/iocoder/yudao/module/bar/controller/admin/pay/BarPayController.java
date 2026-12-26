@@ -177,6 +177,10 @@ public class BarPayController {
                 .map(a -> BarOrderController.toAdjustLine(a, order, name)).toList());
         vo.setReopens(reopenLines(order, name));
         vo.setSets(BeanUtils.toBean(payService.getSetLines(orderId), SetRespVO.class));
+        // 1.1.0 L3 rc3 P1-1：遮罩归零前固化待付状态布尔位，确保 hideOrderAmount 员工亮码/呼吧台不误判为 ¥0 无需支付
+        vo.setHasNormalDue(quote.getNormalDue() > 0);
+        vo.setHasSetDue(quote.getSetDue() > 0);
+        vo.setHasOverDeposit(quote.getNormalDue() < 0);
         // 1.1.0 L3 P1-4：对齐订单遮罩口径——非店主且开启 hideOrderAmount 时对结账账单汇总与全部收/退/反结账明细金额脱敏归零
         BarPermService.Perms curP = permService.current();
         if (!curP.isOwner() && curP.getExtPerms() != null && Boolean.TRUE.equals(curP.getExtPerms().getHideOrderAmount())) {
@@ -304,6 +308,10 @@ public class BarPayController {
     public CommonResult<Long> pay(@Valid @RequestBody PayReqVO reqVO) {
         if (Integer.valueOf(cn.iocoder.yudao.module.bar.dal.dataobject.BarPaymentDO.METHOD_CASH).equals(reqVO.getMethod())) {
             permService.requireCash("收现金");
+        }
+        if (Boolean.TRUE.equals(reqVO.getPayFull())) {
+            return success(payService.payFullOnline(reqVO.getOrderId(), reqVO.getMethod(), reqVO.getRemark(),
+                    Boolean.TRUE.equals(reqVO.getClearTable()), BarOrderController.requestId(reqVO.getRequestId())));
         }
         return success(payService.pay(reqVO.getOrderId(), reqVO.getMethod(), reqVO.getAmount(), reqVO.getRemark(),
                 Boolean.TRUE.equals(reqVO.getClearTable()), BarOrderController.requestId(reqVO.getRequestId())));
@@ -726,6 +734,8 @@ public class BarPayController {
         private String remark;
         /** 结清并清台：这一笔正好收齐时顺手清台。扫码的记在这一笔上，到账时照它办 */
         private Boolean clearTable;
+        /** 1.1.0 L3 rc3 P1-1：金额遮罩角色亮码收款传 true，由后端在锁内直接按单点实欠全额发起线上扫码收款 */
+        private Boolean payFull;
         /** 操作编号，同一个编号只收一次。可以不带 */
         @Size(max = 36, message = "操作编号最多 36 位")
         private String requestId;
@@ -866,8 +876,11 @@ public class BarPayController {
         private Integer normalDue;
         /** 能不能模拟"客人已付"。正式环境是 false */
         private Boolean fakePay;
-        /** 1.1.0 L3 P1-4：订单金额已遮罩标志 */
+        /** 1.1.0 L3 P1-4 & rc3 P1-1：订单金额已遮罩标志与遮罩前固化的待付布尔位 */
         private Boolean amountMasked;
+        private Boolean hasNormalDue;
+        private Boolean hasSetDue;
+        private Boolean hasOverDeposit;
         /** 单上的团购套餐（团购券面板用），全退掉了的不列 */
         private List<SetRespVO> sets;
         private List<PaymentRespVO> payments;

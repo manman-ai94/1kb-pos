@@ -468,8 +468,8 @@ export const setWipeAmount = (orderId: number, amount: number) => request<boolea
  * 团购券不走这里（传 4 会被拦，要从结账页的"团购券"面板记），走 payGroupon。
  * clearTable：这一笔正好收齐时顺手清台（结清并清台）。扫码的记在这一笔上，到账、正好收齐时才清
  */
-export const pay = (orderId: number, method: number, amount: number, clearTable?: boolean, requestId?: string) =>
-  request<number>('POST', '/bar/pay/pay', { orderId, method, amount, clearTable: clearTable || undefined, requestId: requestId || undefined })
+export const pay = (orderId: number, method: number, amount: number, clearTable?: boolean, requestId?: string, payFull?: boolean) =>
+  request<number>('POST', '/bar/pay/pay', { orderId, method, amount, clearTable: clearTable || undefined, requestId: requestId || undefined, payFull: payFull || undefined })
 /** 记团购券（结账页的"团购券"面板；系统只记下这张券，不去美团、抖音核销）要的东西。金额单位：分 */
 export interface PayGrouponBody {
   orderId: number

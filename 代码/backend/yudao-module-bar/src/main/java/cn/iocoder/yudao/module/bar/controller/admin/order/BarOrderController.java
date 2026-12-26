@@ -494,14 +494,13 @@ public class BarOrderController {
             if (order.getCustomerTail() != null) {
                 vo.setVisitNo(visits.getOrDefault(order.getCustomerTail(), 0) + 1);
             }
-            if (maskCardAmt) {
+            // 1.1.0 L3 rc3 P1-2：绝不半遮罩撕裂 unpaid/minDiff/depositAmount 算式；maskCardAmt 或 maskOrdAmt 命中任一时整组同步归零并打标 amountMasked=true
+            if (maskCardAmt || maskOrdAmt) {
                 vo.setAmountMasked(true);
                 vo.setAmount(0);
                 vo.setPayable(0);
                 vo.setUnpaid(0);
                 vo.setOverpaid(0);
-            }
-            if (maskCardAmt || maskOrdAmt) {
                 vo.setPaid(0);
                 if (vo.getPayAmount() != null) {
                     vo.setPayAmount(0);
@@ -933,10 +932,11 @@ public class BarOrderController {
         vo.setUnpaid(quote.getRemaining());
         vo.setOverpaid(Math.max(0, -quote.getNormalDue()));
         vo.setPaid(order.getPaidAmount() - order.getRefundAmount());
-        // Helium P1-7：在遮罩清零前固化业务状态位，避免遮罩角色因 unpaid/overpaid/minDiff 归零误伤待收款列表与退品提醒条
+        // Helium P1-7 & L3 rc3 P1-2：在遮罩清零前固化业务状态位，避免遮罩角色误把未结桌判清台或把纯定金桌判撤台
         vo.setHasUnpaid(quote.getRemaining() > 0);
         vo.setHasOverpaid(Math.max(0, -quote.getNormalDue()) > 0);
         vo.setHasMinDiff(quote.getMinDiff() > 0);
+        vo.setHasPaid(quote.getPaid() > 0 || (order.getDepositAmount() != null && order.getDepositAmount() > 0));
         vo.setOpenedByName(userName(order.getOpenedBy(), names));
         vo.setStaffName(order.getStaffId() == null ? null : userName(order.getStaffId(), names));
         vo.setPrecheck(Boolean.TRUE.equals(order.getPrecheck()));
@@ -1433,6 +1433,7 @@ public class BarOrderController {
         private Boolean hasUnpaid;
         private Boolean hasOverpaid;
         private Boolean hasMinDiff;
+        private Boolean hasPaid;
         private Integer reserveKind;
         /** 6.2 客人扫码自己开的桌（没有负责员工时桌台上显示待认领） */
         private Boolean selfOpened;
@@ -1532,6 +1533,7 @@ public class BarOrderController {
         private Boolean hasUnpaid;
         private Boolean hasOverpaid;
         private Boolean hasMinDiff;
+        private Boolean hasPaid;
     }
 
     /** 1.1.0 Batch 2 Helium P0-3：统一对 /get 与 /open-details 执行金额隐私脱敏 */

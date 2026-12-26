@@ -431,13 +431,27 @@ test('6) Helium 红队回归：P0-1 存白名单不抹零月赠额、P0-2 viewDe
   assert.equal(maskedGet2.batches[0].items[0].origUnitPrice, 0, 'L3 P2-1 ItemRespVO.origUnitPrice 必须归零')
   assert.equal(maskedGet2.hasUnpaid, true)
 
-  // L3 P1-4：GET /bar/pay/info 必须同步遵循 hideOrderAmount 遮罩，绝不向受限员工泄明文金额
+  // L3 P1-4 & rc3 P1-1：GET /bar/pay/info 遮罩时固化 hasNormalDue/hasSetDue/hasOverDeposit 布尔位，且支持 payFull=true 亮码收款不泄明文金额
   const maskedPay = ok(await get(staffWeakAdmin, '/bar/pay/info', { orderId: oid2 }), '遮罩角色查/pay/info')
   assert.equal(maskedPay.amountMasked, true, 'L3 P1-4 /pay/info 必须打标 amountMasked=true')
   assert.equal(maskedPay.total, 0)
   assert.equal(maskedPay.payable, 0)
   assert.equal(maskedPay.remaining, 0)
   assert.equal(maskedPay.normalDue, 0)
+  assert.equal(maskedPay.hasNormalDue, true, 'L3 rc3 P1-1 遮罩态 hasNormalDue 必须为 true，保证亮码可用')
+  assert.equal(maskedPay.hasSetDue, false)
+  assert.equal(maskedPay.hasOverDeposit, false)
+  assert.equal(a2Open.hasPaid, false, 'L3 rc3 P1-2 未付单 hasPaid 应为 false')
+  // 遮罩员工用 payFull=true 发起微信亮码收款（客户端传 amount=0，后端锁内按实欠建单，且同 rid 幂等）
+  const qrPayRid = rid()
+  const pid1 = ok(await post(staffWeakAdmin, '/bar/pay/pay', { orderId: oid2, method: 1, amount: 0, payFull: true, requestId: qrPayRid }), '遮罩员工 payFull 亮码')
+  const pid2 = ok(await post(staffWeakAdmin, '/bar/pay/pay', { orderId: oid2, method: 1, amount: 0, payFull: true, requestId: qrPayRid }), '遮罩员工 payFull 同rid幂等')
+  assert.equal(pid2, pid1)
+  ok(await post(staffWeakAdmin, '/bar/pay/fake-confirm', { id: pid1, method: 1 }), '模拟到账结清')
+  const maskedOpenAfter = ok(await get(staffWeakAdmin, '/bar/order/open-list'), '付清后遮罩角色查open-list')
+  const a2After = maskedOpenAfter.find((x) => x.id === oid2)
+  assert.equal(a2After.hasPaid, true, 'L3 rc3 P1-2 已付单遮罩态 hasPaid 必须为 true')
+  assert.equal(a2After.paid, 0, 'L3 rc3 P1-2 已付单遮罩态 paid 仍为 0 防泄金额')
 
   // L3 P1-6：staffWeakAdmin 自身 viewDeptIds=[deptKitchenId]，企图将新建员工划入 deptSalesId（子树之外）-> 必拦！
   fail(await post(staffWeakAdmin, '/bar/staff/create-v2', {

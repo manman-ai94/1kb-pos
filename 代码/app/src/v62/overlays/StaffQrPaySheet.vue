@@ -10,6 +10,7 @@ import { openTableDetail } from '../logic/tables'
 import { simulateGuestQrSettle, requestCashierForCash } from '../logic/tables63'
 import { startCheckout } from '../logic/checkout'
 import { live } from '../live'
+import { me } from '@/utils/session'
 
 const props = defineProps<{ tid: string }>()
 const state = coreState as any
@@ -18,8 +19,20 @@ const state = coreState as any
 const t = computed(() => state.tables.find((x: any) => x.id === props.tid))
 const sb = computed(() => (t.value ? (t.value.subBills || [])[state.activeSubBillIdx] || (t.value.subBills || [])[0] : null))
 const unpaid = computed(() => (sb.value ? subBillUnpaid(sb.value) : t.value ? tableUnpaidSpend(t.value) : 0))
-// 真数据：码上写后端算的该收多少（当前这张单，含低消补差），跟点下去实际收的是同一个数；还没算回来先空着
-const due = computed(() => (live.on ? (state.qrDue == null ? '' : fmt(state.qrDue)) : fmt(unpaid.value)))
+// 1.1.0 L3 rc3 P1-1：金额遮罩模式下用服务端布尔位判定可付状态并显示 '--'，杜绝误判 ¥0 无法亮码
+const qrMasked = computed(() => live.on && !!state.qrMasked)
+const hasNormalDue = computed(() => (!live.on ? unpaid.value > 0 : (state.qrDue != null && (!!state.qrHasNormalDue || Number(state.qrDue) > 0))))
+const hasSetDue = computed(() => live.on && (!!state.qrHasSetDue || Number(state.qrSetDue || 0) > 0))
+const hasOverDeposit = computed(() => live.on && (!!state.qrHasOverDeposit || (state.qrDue != null && Number(state.qrDue) < 0)))
+const canEnterMixCheckout = computed(() => {
+  if (!live.on) return true
+  if (qrMasked.value) return false
+  const ext = (me.perms as any) && (me.perms as any).extPerms
+  if (!me.perms.owner && ext && (ext.hideOrderAmount || ext.tableCheckout === false)) return false
+  return true
+})
+// 真数据：码上写后端算的该收多少（当前这张单，含低消补差），遮罩模式展示 '--'；还没算回来先空着
+const due = computed(() => (live.on ? (state.qrDue == null ? '' : (qrMasked.value ? '--' : fmt(state.qrDue))) : fmt(unpaid.value)))
 
 // 母本画的示意码：7×7，1 是黑、0 是白
 const QR = [1,1,1,0,1,1,1, 1,0,1,1,1,0,1, 1,1,1,0,1,1,1, 0,1,0,1,0,1,0, 1,1,1,1,0,1,1, 1,0,1,0,1,0,1, 1,1,1,0,1,1,0]
@@ -62,19 +75,19 @@ function onCallCashier() {
           <view v-for="(v, i) in QR" :key="i" :style="'background:' + (v ? '#060609' : '#FFFFFF') + ';border-radius:2px;'"></view>
         </view>
         <view class="text-[11px] font-medium" style="color:#3A3E4A;">微信 / 支付宝扫一扫 · 绑定 {{ t.id }} 桌自动核销</view>
-        <view v-if="live.on && state.qrSetDue > 0" class="text-[11px] font-medium" style="color:#3A3E4A;" data-qa="staff-qr-set-note">不含团购 {{ fmt(state.qrSetDue) }}（交吧台核券）</view>
+        <view v-if="live.on && hasSetDue" class="text-[11px] font-medium" style="color:#3A3E4A;" data-qa="staff-qr-set-note">不含团购 {{ qrMasked ? '--' : fmt(state.qrSetDue) }}（交吧台核券）</view>
       </view>
 
       <!-- 该收为 0：没有要扫码付的钱（只剩没核销的团购套餐，或者已经付清了），不出"模拟到账"，写明白 -->
-      <view v-if="live.on && state.qrDue != null && state.qrDue <= 0" class="w-full py-3 rounded-full btn-dark text-xs text-center text-[#9DA4B8]" data-qa="staff-qr-nothing">{{ state.qrDue < 0 ? '定金多出 · 请交吧台结清退余款' : state.qrSetDue > 0 ? '只剩团购套餐没核销 · 请交吧台核券' : '这张单现在没有要扫码付的钱' }}</view>
+      <view v-if="live.on && state.qrDue != null && !hasNormalDue" class="w-full py-3 rounded-full btn-dark text-xs text-center text-[#9DA4B8]" data-qa="staff-qr-nothing">{{ hasOverDeposit ? '定金多出 · 请交吧台结清退余款' : hasSetDue ? '只剩团购套餐没核销 · 请交吧台核券' : '这张单现在没有要扫码付的钱' }}</view>
       <view v-else class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center" data-qa="staff-qr-sim-paid" @click="simulateGuestQrSettle(t.id)">模拟客人已扫码付款（自动到账）</view>
 
       <view class="pt-1 border-t border-white/[0.06] flex items-center justify-between gap-2">
         <view class="text-[10.5px] text-[#8E93A4]">服务员无手工收现权限 · 现金交吧台</view>
         <view class="as-btn px-3.5 py-2 rounded-full btn-dark text-[11px] text-[#FF8DA3] text-center" data-qa="staff-qr-call-cashier" @click="onCallCashier()">客人付现金 · 呼吧台</view>
       </view>
-      <!-- 0.9.3 #8 现金 + 微信/支付宝组合付：进结账页填现金，先扫码收另一部分，到账后剩下的现金自动推给吧台 -->
-      <view class="as-btn w-full py-2.5 rounded-full btn-dark text-[11px] text-center" data-qa="staff-qr-mix" @click="startCheckout()">现金 + 扫码组合付 ›</view>
+      <!-- 0.9.3 #8 现金 + 微信/支付宝组合付：遮罩或禁结账角色隐藏入口，避免进 ¥0 结账页 -->
+      <view v-if="canEnterMixCheckout" class="as-btn w-full py-2.5 rounded-full btn-dark text-[11px] text-center" data-qa="staff-qr-mix" @click="startCheckout()">现金 + 扫码组合付 ›</view>
     </view>
   </view>
 </template>

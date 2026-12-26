@@ -72,15 +72,17 @@ const minGap = computed(() => {
 })
 const hasMinDiffFlag = computed(() => minGap.value > 0 || !!(sb.value && sb.value._hasMinDiff))
 const hasUnpaidFlag = computed(() => unpaid.value > 0 || !!(sb.value && sb.value._hasUnpaid))
-const hasPaidMoney = computed(() => !!(sb.value && ((Number(sb.value._paidNet) || 0) > 0 || (sb.value.partialPaid || 0) > 0)) || !!(t.value && t.value.deposit > 0))
+const hasPaidMoney = computed(() => !!(sb.value && (sb.value._hasPaid || (Number(sb.value._paidNet) || 0) > 0 || (sb.value.partialPaid || 0) > 0)) || !!(t.value && t.value.deposit > 0))
 
 const hasOpenGift = computed(() => !!sb.value && sb.value.items.some((i: any) => i.openGift && !i.voided))
 // P1-6：排除已退品（voided）与取存酒（_wine）行，空台仅取存酒或整桌全部退光时应走撤台而非 ¥0 结清计入客单价
 const hasAnyItems = computed(() => !!sb.value && (hasOpenGift.value ? sb.value.items.some((i: any) => !i.openGift && !i._wine && !i.voided) : sb.value.items.some((i: any) => !i._wine && !i.voided)))
-const giftOnly = computed(() => hasOpenGift.value && !hasAnyItems.value && !hasUnpaidFlag.value && !(t.value && t.value.deposit > 0) && !(sb.value && sb.value.partialPaid > 0))
+const giftOnly = computed(() => hasOpenGift.value && !hasAnyItems.value && !hasUnpaidFlag.value && !hasPaidMoney.value)
 const canQuickFinish = computed(() => !!(sb.value && sb.value._settled) || (hasAnyItems.value && !hasUnpaidFlag.value && !hasMinDiffFlag.value && !hasOverpaidFlag.value && !(t.value && t.value.linkedTo)))
 
 const qrOnly = computed(() => !canCash())
+// 1.1.0 L3 rc3 P1-1：金额遮罩或无结账权限员工禁入 ¥0 CheckoutView，统一走 StaffQrPaySheet 亮码/呼吧台收现
+const forceQrPay = computed(() => qrOnly.value || hideOrderAmt.value || !!(liveOn.on && !me.owner && me.perms && (me.perms as any).extPerms && (me.perms as any).extPerms.tableCheckout === false))
 const setLeft = computed(() => (sb.value
   ? sb.value.items
     .filter((i: any) => i.isGroupPkg && !i.paidOnline && !i.gifted && !i.voided)
@@ -767,11 +769,11 @@ const consumeTotal = computed(() => consumeBatches.value.reduce((s, c) => s + c.
 const topupTotal = computed(() => topupOrders.value.filter((x: any) => !x.undone).reduce((s, x) => s + (Number(x.amount) || 0), 0))
 const giftTotal = computed(() => giftBatches.value.reduce((s, c) => s + c.total, 0))
 const dueTotal = computed(() => Math.max(0, unpaid.value + minGap.value))
-const isEmptyOpened = computed(() => !(sb.value && sb.value._settled) && (!hasAnyItems.value || giftOnly.value) && !hasPaidMoney.value && overpaidAmt.value === 0)
-const minBlocksRefund = computed(() => !(sb.value && sb.value._settled) && !hasAnyItems.value && hasPaidMoney.value && overpaidAmt.value === 0 && minGap.value > 0)
-const allOrdersPaid = computed(() => !!(sb.value && sb.value._settled) || (!isEmptyOpened.value && !minBlocksRefund.value && dueTotal.value === 0 && !(t.value && t.value.linkedTo)))
+const isEmptyOpened = computed(() => !(sb.value && sb.value._settled) && (!hasAnyItems.value || giftOnly.value) && !hasPaidMoney.value && !hasOverpaidFlag.value)
+const minBlocksRefund = computed(() => !(sb.value && sb.value._settled) && !hasAnyItems.value && hasPaidMoney.value && !hasOverpaidFlag.value && hasMinDiffFlag.value)
+const allOrdersPaid = computed(() => !!(sb.value && sb.value._settled) || (!isEmptyOpened.value && !minBlocksRefund.value && dueTotal.value === 0 && !hasUnpaidFlag.value && !hasMinDiffFlag.value && !hasOverpaidFlag.value && !(t.value && t.value.linkedTo)))
 const payBtnAmt = computed(() => (qrOnly.value ? (qrAmt.value > 0 ? qrAmt.value : (qrSetDue.value > 0 ? 0 : dueTotal.value)) : dueTotal.value))
-const isLinkedZero = computed(() => !isEmptyOpened.value && !!(t.value && t.value.linkedTo) && payBtnAmt.value === 0 && !(qrOnly.value && qrSetDue.value > 0))
+const isLinkedZero = computed(() => !isEmptyOpened.value && !!(t.value && t.value.linkedTo) && payBtnAmt.value === 0 && !hasUnpaidFlag.value && !hasMinDiffFlag.value && !hasOverpaidFlag.value && !(qrOnly.value && qrSetDue.value > 0))
 const hasPendingAudit = computed(() => !!(t.value && (t.value.pendingVoidCount > 0 || (t.value.subBills || []).some((s: any) => (s.items || []).some((i: any) => i.pendingVoid)))))
 const canApproveVoid = computed(() => canVoidDirect())
 const canApproveOverGift = computed(() => !liveOn.on || !!me.owner || !!((me.perms as any) && (me.perms as any).canAdmin))
@@ -805,7 +807,7 @@ function confirmInlineVoidApprove() {
 }
 function onPaySwapDiff(it: any) {
   if (!t.value || !it) return
-  if (qrOnly.value) return openStaffQrPaySheet(t.value.id)
+  if (forceQrPay.value) return openStaffQrPaySheet(t.value.id)
   const reqId = it.swapRequestId
   const uids = reqId && sb.value
     ? sb.value.items.filter((x: any) => !x.voided && x.swapDiffPending && x.swapRequestId === reqId).map((x: any) => x.uid)
@@ -854,11 +856,11 @@ async function pickBatchComm(bid: string, name: string) {
   }
 }
 
-// 点击总待支付按钮：整桌结账（#5 挂审期间严格拦结账）
+// 点击总待支付按钮：整桌结账（#5 挂审期间严格拦结账；金额遮罩或禁结账角色统一走亮码/呼吧台）
 function onPayPostpay() {
   if (!t.value) return
   if (hasPendingAudit.value) return showToast('本桌有待审批退品（审），请先审核后再结账', true)
-  if (qrOnly.value) openStaffQrPaySheet(t.value.id)
+  if (forceQrPay.value) openStaffQrPaySheet(t.value.id)
   else startCheckout()
 }
 
@@ -866,7 +868,7 @@ function onPayPostpay() {
 function onPayBatch(batch: BatchCard) {
   if (!t.value) return
   if (hasPendingAudit.value) return showToast('本桌有待审批退品（审），请先审核后再结账', true)
-  if (qrOnly.value) return openStaffQrPaySheet(t.value.id)
+  if (forceQrPay.value) return openStaffQrPaySheet(t.value.id)
   const uids = (batch.items || [])
     .filter((i: any) => !i.paidOnline && !i.gifted && !i._wine && !i.voided && !i.isGroupPkg)
     .map((i: any) => i.uid)
@@ -912,8 +914,8 @@ async function confirmUndoTopups() {
 function onClearTableBtn() {
   if (!t.value) return
   if (hasPendingAudit.value) return showToast('本桌有待审批退品（审），请先审核后再结账', true)
-  if (overpaidAmt.value > 0) return openManualRefundModal(t.value.id)
-  if (minBlocksRefund.value) return startCheckout()
+  if (hasOverpaidFlag.value) return openManualRefundModal(t.value.id)
+  if (minBlocksRefund.value) return forceQrPay.value ? openStaffQrPaySheet(t.value.id) : startCheckout()
   if (canQuickFinish.value) return finishAlreadyPaidSubBill()
   if (isEmptyOpened.value) return cancelActiveTable()
   onPayPostpay()
@@ -1940,7 +1942,7 @@ const staffCandidates = computed<string[]>(() => ['自来客', ...(state.staffLi
             @click="onClearTableBtn()"
           >待支付 {{ hideOrderAmt ? '--' : fmt(payBtnAmt) }}</view>
         </view>
-        <view v-if="qrOnly && !allOrdersPaid && qrSetDue > 0" class="k63-td-qr-note" data-qa="table-detail-qr-note">不含团购 {{ fmt(qrSetDue) }}（交吧台核券）</view>
+        <view v-if="forceQrPay && !allOrdersPaid && (qrSetDue > 0 || (liveOn.on && state.qrHasSetDue))" class="k63-td-qr-note" data-qa="table-detail-qr-note">不含团购 {{ hideOrderAmt ? '--' : fmt(qrSetDue) }}（交吧台核券）</view>
 
         <!-- 第 2 排（3 等分）：赠送 | 退品 | 换品（0.9.2 #1 赠送前置；0.9.11 #5 勾选取酒行时灰化禁用防误触） -->
         <view class="k63-td-row3">
