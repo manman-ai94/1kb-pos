@@ -5,7 +5,7 @@
 defineOptions({ options: { virtualHost: true } })
 import { computed, ref, watch } from 'vue'
 import { state as coreState, showToast, closeOverlay } from '../../v62/core'
-import { live, loadShopStaff, shopSaveDrink, shopUploadDrinkPhoto, shopCreateCategory, shopIsOwner, shopPerfOn, shopCanSeeCost } from '../shopLive'
+import { live, loadShopStaff, shopSaveDrink, shopUploadDrinkPhoto, shopCreateCategory, shopIsOwner, shopPerfOn, shopCanEditCost } from '../shopLive'
 import { getShopSuppliers, type ShopSupplierOption } from '@/api/bar'
 import { choosePhotos } from '@/utils/upload'
 import { img } from '@/utils/format'
@@ -613,7 +613,7 @@ function toggleManageStock() {
 const stockWarnQty = ref<string>(m.value && m.value.stockWarnQty != null ? String(m.value.stockWarnQty) : '')
 const recycleCommYuan = ref<string>(m.value && m.value.recycleCommFen > 0 ? String(Math.round(Number(m.value.recycleCommFen)) / 100) : '')
 // 1.1.2 #11：管理库存开启后展开默认供应商与进价（进价仅具成本权可见可改）
-const canEditCost = computed(() => shopCanSeeCost())
+const canEditCost = computed(() => shopCanEditCost())
 const supplierId = ref<number>(m.value && m.value.supplierId ? Number(m.value.supplierId) : 0)
 const supplierDropOpen = ref<boolean>(false)
 const suppliers = ref<ShopSupplierOption[]>([])
@@ -634,7 +634,12 @@ const selectedSupplierName = computed<string>(() => {
 })
 if (live.on && !isCombo.value) {
   getShopSuppliers().then((res) => {
-    if (Array.isArray(res)) suppliers.value = res
+    if (Array.isArray(res)) {
+      suppliers.value = res
+      if (supplierId.value > 0 && !res.some((s) => Number(s.id) === Number(supplierId.value))) {
+        supplierId.value = 0
+      }
+    }
   }).catch(() => {})
 }
 // 1.1.2 #9：业绩与低消内促销品属性（促销品开关、勾选促销员、促销提成额与比例）

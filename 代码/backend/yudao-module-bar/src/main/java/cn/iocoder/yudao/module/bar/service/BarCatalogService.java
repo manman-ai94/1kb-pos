@@ -60,8 +60,11 @@ public class BarCatalogService {
     private BarStaffService staffService;
     @Resource
     private cn.iocoder.yudao.module.bar.dal.mysql.BarStockSupplierMapper supplierMapper;
+    @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarStaffOpLogService opLogService;
 
-    /** 1.1.0 L3 P1-5：与 BarStockService.canSeeStockCost() 保持完全一致的成本价可见口径 */
+    /** 1.1.0 L3 P1-5：与 BarStockService.canSeeStockCost() 保持完全一致的成本价可见口径（含只读看账 canSeeBooks） */
     private boolean canSeeCostPrice() {
         if (cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils.getLoginUserId() == null) {
             return false;
@@ -70,6 +73,17 @@ public class BarCatalogService {
         if (p == null) return false;
         boolean appStock = p.getExtPerms() != null && Boolean.TRUE.equals(p.getExtPerms().getApproveStock());
         return p.isOwner() || p.isCanAdmin() || p.isCanSeeBooks() || appStock;
+    }
+
+    /** 1.1.2 Helium P1-1：成本进价写权限与只读看账严格拆离（排除 canSeeBooks 与平台只读） */
+    private boolean canEditCostPrice() {
+        if (cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils.getLoginUserId() == null) {
+            return false;
+        }
+        BarPermService.Perms p = permService.current();
+        if (p == null || p.isReadOnly()) return false;
+        boolean appStock = p.getExtPerms() != null && Boolean.TRUE.equals(p.getExtPerms().getApproveStock());
+        return p.isOwner() || p.isCanAdmin() || appStock;
     }
 
     // ========== 分类 ==========
@@ -750,11 +764,10 @@ public class BarCatalogService {
         }
     }
 
-    /** 1.1.2 #12d/#13c：批量设置商品进价（严格校验成本权限，按 id ASC FOR UPDATE 锁行防并发死锁与跨店篡改） */
+    /** 1.1.2 #12d/#13c + Helium P1-1：批量设置商品进价（严格校验写权限 canEditCostPrice、按 id ASC FOR UPDATE 锁行并写操作审计日志） */
     @Transactional(rollbackFor = Exception.class)
     public int batchUpdateProductCosts(BarProductCostBatchReqVO reqVO) {
-        BarPermService.Perms me = permService.current();
-        if (me == null || !canSeeCostPrice() || me.isReadOnly()) {
+        if (!canEditCostPrice()) {
             throw exception(PERM_DENIED, "批量设置商品进价");
         }
         if (reqVO == null || reqVO.getItems() == null || reqVO.getItems().isEmpty()) {
@@ -778,6 +791,7 @@ public class BarCatalogService {
         if (locked.isEmpty()) {
             return 0;
         }
+        int changedCount = 0;
         for (BarProductDO p : locked) {
             Integer nextCost = costByPid.get(p.getId());
             if (nextCost != null && !Objects.equals(p.getCostPrice(), nextCost)) {
@@ -785,7 +799,12 @@ public class BarCatalogService {
                 upd.setId(p.getId());
                 upd.setCostPrice(nextCost);
                 productMapper.updateById(upd);
+                changedCount++;
             }
+        }
+        if (changedCount > 0) {
+            opLogService.record(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_STOCK,
+                    null, "批量设置商品进价 " + changedCount + " 款");
         }
         return locked.size();
     }

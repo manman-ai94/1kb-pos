@@ -22,6 +22,7 @@ const loading = ref(false)
 const saving = ref(false)
 const canApproveStock = ref(false)
 const canSeeCost = ref(false)
+const canEditCost = ref(false)
 const statusFilter = ref<number | null>(null)
 const docs = ref<StockDocRow[]>([])
 const stockItems = ref<StockItemRow[]>([])
@@ -152,14 +153,25 @@ function val(e: any) { return String((e && e.detail && e.detail.value) || '') }
 function yuan(fen: number) { return (Math.round(Number(fen || 0)) / 100).toFixed(2) }
 function fmtTime(s?: string | number | null): string {
   if (s == null || s === '') return ''
+  const curYear = new Date().getFullYear()
   if (typeof s === 'number' || /^\d{10,13}$/.test(String(s).trim())) {
     const ms = Number(s)
     if (!Number.isFinite(ms) || ms <= 0) return ''
     const d = new Date(ms < 1e12 ? ms * 1000 : ms)
     const pad = (n: number) => (n < 10 ? '0' + n : String(n))
-    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+    const yr = d.getFullYear()
+    const mdHm = `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+    return yr !== curYear ? `${yr}-${mdHm}` : mdHm
   }
-  return String(s).replace('T', ' ').slice(5, 16)
+  const str = String(s).replace('T', ' ')
+  const yr = Number(str.slice(0, 4))
+  return Number.isFinite(yr) && yr !== curYear ? str.slice(0, 16) : str.slice(5, 16)
+}
+function pickerCostTag(p: StockItemRow): string {
+  if (!canSeeCost.value) return ''
+  if (p.costPriceFen > 0) return ' · 进 ¥' + yuan(p.costPriceFen)
+  if (p.avgCostFen > 0) return ' · 均 ¥' + yuan(p.avgCostFen)
+  return ''
 }
 function nowDateHm(): { date: string; hm: string } {
   const d = new Date()
@@ -182,6 +194,7 @@ async function loadAll() {
     ])
     canApproveStock.value = !!(ov && ov.canApproveStock)
     canSeeCost.value = !!(ov && ov.canSeeCost)
+    canEditCost.value = !!(ov && ov.canEditCost)
     stockItems.value = (ov && ov.items) || []
     cats.value = cs || []
     docs.value = (pg && pg.list) || []
@@ -226,7 +239,7 @@ function addProductLine(p: StockItemRow) {
   const defU = (p.units && p.units[0]) || { name: p.unitName, unitRatio: 1 }
   const baseFen = canSeeCost.value ? (p.costPriceFen > 0 ? p.costPriceFen : p.avgCostFen) : 0
   const defCost = baseFen > 0 ? ((baseFen * defU.unitRatio) / 100).toFixed(2) : ''
-  if (needSupplier.value && !draft.supplierId && p.supplierId) {
+  if (needSupplier.value && !draft.supplierId && p.supplierId && suppliers.value.some((s) => Number(s.id) === Number(p.supplierId))) {
     draft.supplierId = Number(p.supplierId)
   }
   draft.lines.push({
@@ -350,7 +363,7 @@ async function doSubmitDoc(approveNow: boolean) {
 
 // #13c：批量设进价
 function openBatchCost() {
-  if (!canSeeCost.value) return toast('当前岗位无成本进价权限')
+  if (!canEditCost.value) return toast('当前岗位无修改进价权限')
   batchCatId.value = 0
   batchKeyword.value = ''
   batchUniformYuan.value = ''
@@ -398,8 +411,8 @@ async function saveBatchCost() {
   }
   if (!payload.length) return toast('请先修改至少 1 款商品的进价')
   batchCostSaving.value = true
+  let total = 0
   try {
-    let total = 0
     for (let i = 0; i < payload.length; i += 500) {
       total += await batchUpdateProductCosts(payload.slice(i, i + 500))
     }
@@ -407,7 +420,12 @@ async function saveBatchCost() {
     toast(`已更新 ${total} 款商品进价`)
     await loadAll()
   } catch (e: any) {
-    toast((e && e.message) || '保存进价失败')
+    if (total > 0) {
+      toast(`已保存前 ${total} 款，后续失败：${(e && e.message) || '请重试'}`)
+      await loadAll()
+    } else {
+      toast((e && e.message) || '保存进价失败')
+    }
   } finally {
     batchCostSaving.value = false
   }
@@ -535,7 +553,7 @@ onShow(() => { if (mounted) loadAll() })
         <view class="sd-chip" :class="statusFilter === 2 ? 'sd-chip-on' : ''" @click="setStatusFilter(2)">已作废</view>
       </view>
       <view class="sd-bar-acts">
-        <view v-if="dir === 'in' && canSeeCost" class="sd-cost-btn" data-qa="stock-doc-batch-cost-btn" @click="openBatchCost">批量设进价</view>
+        <view v-if="dir === 'in' && canEditCost" class="sd-cost-btn" data-qa="stock-doc-batch-cost-btn" @click="openBatchCost">批量设进价</view>
         <view class="sd-new-btn" @click="openCreate">+ 新建{{ dir === 'in' ? '入库' : '出库' }}</view>
       </view>
     </view>
@@ -655,7 +673,7 @@ onShow(() => { if (mounted) loadAll() })
                     <view v-for="p in pickerItems" :key="p.productId" class="sd-pick-row" @click="addProductLine(p)">
                       <view class="sd-pick-row-l">
                         <text class="sd-pick-name">{{ p.productName }}</text>
-                        <text class="sd-meta sd-mono">余 {{ p.qty }}{{ p.unitName }}{{ canSeeCost && (p.costPriceFen || p.avgCostFen) > 0 ? (' · 进 ¥' + yuan(p.costPriceFen || p.avgCostFen)) : '' }}</text>
+                        <text class="sd-meta sd-mono">余 {{ p.qty }}{{ p.unitName }}{{ pickerCostTag(p) }}</text>
                       </view>
                       <view class="sd-pick-add">
                         {{ draftCountByPid[p.productId] ? ('已+' + draftCountByPid[p.productId]) : '+ 加入' }}

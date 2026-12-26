@@ -24,6 +24,7 @@ const warnCount = ref(0)
 const totalValueFen = ref(0)
 const pendingCheckCount = ref(0)
 const canSeeCost = ref(false)
+const canEditCost = ref(false)
 const items = ref<StockItemRow[]>([])
 
 // #12b & #12c：商品流水穿透 + 单据类型 & 单据时间筛选
@@ -123,14 +124,26 @@ function yuanText(fen: number): string {
 }
 function fmtTime(s?: string | number | null): string {
   if (s == null || s === '') return ''
+  const curYear = new Date().getFullYear()
   if (typeof s === 'number' || /^\d{10,13}$/.test(String(s).trim())) {
     const ms = Number(s)
     if (!Number.isFinite(ms) || ms <= 0) return ''
     const d = new Date(ms < 1e12 ? ms * 1000 : ms)
     const pad = (n: number) => (n < 10 ? '0' + n : String(n))
-    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+    const yr = d.getFullYear()
+    const mdHm = `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+    return yr !== curYear ? `${yr}-${mdHm}` : mdHm
   }
-  return String(s).replace('T', ' ').slice(5, 16)
+  const str = String(s).replace('T', ' ')
+  const yr = Number(str.slice(0, 4))
+  return Number.isFinite(yr) && yr !== curYear ? str.slice(0, 16) : str.slice(5, 16)
+}
+
+function costBrief(r: StockItemRow): string {
+  if (!canSeeCost.value) return r.categoryName
+  if (r.costPriceFen > 0) return `进价 ¥${yuanText(r.costPriceFen)}/${r.unitName}`
+  if (r.avgCostFen > 0) return `均价 ¥${yuanText(r.avgCostFen)}/${r.unitName}`
+  return `未设进价/${r.unitName}`
 }
 
 async function loadData() {
@@ -144,6 +157,7 @@ async function loadData() {
     totalValueFen.value = (ov && ov.totalValueFen) || 0
     pendingCheckCount.value = (ov && ov.pendingCheckCount) || 0
     canSeeCost.value = !!(ov && ov.canSeeCost)
+    canEditCost.value = !!(ov && ov.canEditCost)
     items.value = (ov && ov.items) || []
   } catch (e: any) {
     toast((e && e.message) || '加载库存失败')
@@ -214,7 +228,7 @@ function resetLedgerFilters() {
 
 // #12d：批量设进价
 function openBatchCost() {
-  if (!canSeeCost.value) return toast('当前岗位无成本进价权限')
+  if (!canEditCost.value) return toast('当前岗位无修改进价权限')
   batchCatId.value = activeCatId.value
   batchKeyword.value = ''
   batchUniformYuan.value = ''
@@ -262,8 +276,8 @@ async function saveBatchCost() {
   }
   if (!payload.length) return toast('请先修改至少 1 款商品的进价')
   batchCostSaving.value = true
+  let total = 0
   try {
-    let total = 0
     for (let i = 0; i < payload.length; i += 500) {
       total += await batchUpdateProductCosts(payload.slice(i, i + 500))
     }
@@ -271,7 +285,12 @@ async function saveBatchCost() {
     toast(`已更新 ${total} 款商品进价`)
     await loadData()
   } catch (e: any) {
-    toast((e && e.message) || '保存进价失败')
+    if (total > 0) {
+      toast(`已保存前 ${total} 款，后续失败：${(e && e.message) || '请重试'}`)
+      await loadData()
+    } else {
+      toast((e && e.message) || '保存进价失败')
+    }
   } finally {
     batchCostSaving.value = false
   }
@@ -357,7 +376,7 @@ onShow(() => { if (mounted) loadData() })
     <!-- 搜索 + 快捷动作（含 #12d 批量设进价） -->
     <view class="sk-tool">
       <input class="sk-search" :value="keyword" placeholder="搜索酒水名称…" placeholder-style="color:#5B6172" @input="keyword = val($event)" />
-      <view v-if="canSeeCost" class="sk-mini-btn" data-qa="stock-batch-cost-btn" @click="openBatchCost">批量设进价</view>
+      <view v-if="canEditCost" class="sk-mini-btn" data-qa="stock-batch-cost-btn" @click="openBatchCost">批量设进价</view>
       <view class="sk-mini-red" @click="onRestockWarn">一键进货</view>
     </view>
 
@@ -394,7 +413,7 @@ onShow(() => { if (mounted) loadData() })
                 <text v-else-if="r.warning" class="sk-tag-warn">低库存</text>
               </view>
               <text class="sk-meta">
-                {{ canSeeCost ? ('进价 ¥' + yuanText(r.costPriceFen || r.avgCostFen) + '/' + r.unitName) : r.categoryName }}{{ r.supplierName ? (' · ' + r.supplierName) : '' }}{{ r.stockWarnQty != null ? (' · 预警≤' + r.stockWarnQty) : '' }}
+                {{ costBrief(r) }}{{ r.supplierName ? (' · ' + r.supplierName) : '' }}{{ r.stockWarnQty != null ? (' · 预警≤' + r.stockWarnQty) : '' }}
               </text>
             </view>
             <view class="sk-card-r">
@@ -638,6 +657,6 @@ onShow(() => { if (mounted) loadData() })
 .sk-bc-yen { font-size: 11px; color: #8E93A4; }
 .sk-bc-inp { width: 78px; height: 32px; border-radius: 8px; background: #0C0D12; border: 1px solid rgba(255,255,255,0.12); padding: 0 8px; font-size: 12.5px; color: #F3F4F8; text-align: right; }
 .sk-bc-inp-dirty { border-color: rgba(207,214,230,0.65); background: rgba(207,214,230,0.08); }
-.sk-bc-foot { display: flex; gap: 8px; padding: 10px 14px max(10px, env(safe-area-inset-bottom)); border-top: 1px solid rgba(255,255,255,0.07); flex-shrink: 0; }
+.sk-bc-foot { display: flex; gap: 8px; padding: 10px 14px 4px; border-top: 1px solid rgba(255,255,255,0.07); flex-shrink: 0; }
 .sk-mono { font-variant-numeric: tabular-nums; }
 </style>

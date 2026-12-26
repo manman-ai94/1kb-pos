@@ -124,6 +124,13 @@ public class BarStockService {
         return p.isOwner() || p.isCanAdmin() || p.isCanSeeBooks() || canApproveStock();
     }
 
+    /** 1.1.2 Helium P1-1 & P2-1：修改商品进价权限（严格排除 canSeeBooks 只读看账与平台只读） */
+    public boolean canEditStockCost() {
+        BarPermService.Perms p = permService.current();
+        if (p == null || p.isReadOnly()) return false;
+        return p.isOwner() || p.isCanAdmin() || canApproveStock();
+    }
+
     public void requireStockAccess() {
         if (!canAccessStock()) {
             throw exception(PERM_DENIED, "访问库存管理");
@@ -240,6 +247,10 @@ public class BarStockService {
         if (id == null || supplierMapper.selectById(id) == null) {
             throw invalidParamException("供应商不存在");
         }
+        // 1.1.2 Helium P1-2：软删供应商时同步清空关联商品默认供应商，防止后续编辑/建单被已删供应商 ID 永久拦死
+        productMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BarProductDO>()
+                .eq(BarProductDO::getSupplierId, id)
+                .set(BarProductDO::getSupplierId, null));
         supplierMapper.deleteById(id);
     }
 
@@ -355,6 +366,7 @@ public class BarStockService {
         vo.setPendingDocCount((int) pendingDocCnt);
         vo.setCanApproveStock(canApproveStock());
         vo.setCanSeeCost(seeCost);
+        vo.setCanEditCost(canEditStockCost());
         vo.setItems(rows);
         return vo;
     }
@@ -373,41 +385,9 @@ public class BarStockService {
         }
         LocalDateTime startAt = fromDate == null ? null : fromDate.atStartOfDay();
         LocalDateTime endExclusive = toDate == null ? null : toDate.plusDays(1).atStartOfDay();
-        LambdaQueryWrapperX<BarStockLedgerDO> lq = new LambdaQueryWrapperX<BarStockLedgerDO>()
-                .eq(BarStockLedgerDO::getWarehouseId, whId)
-                .eq(BarStockLedgerDO::getProductId, productId)
-                .eqIfPresent(BarStockLedgerDO::getDocType, cleanType);
-        if (startAt != null || endExclusive != null) {
-            LambdaQueryWrapperX<BarStockDocDO> dq = new LambdaQueryWrapperX<BarStockDocDO>()
-                    .eq(BarStockDocDO::getWarehouseId, whId)
-                    .eqIfPresent(BarStockDocDO::getDocType, cleanType);
-            dq.and(w -> w.and(a -> {
-                a.isNotNull(BarStockDocDO::getDocTime);
-                if (startAt != null) a.ge(BarStockDocDO::getDocTime, startAt);
-                if (endExclusive != null) a.lt(BarStockDocDO::getDocTime, endExclusive);
-            }).or(b -> {
-                b.isNull(BarStockDocDO::getDocTime);
-                if (startAt != null) b.ge(BarStockDocDO::getCreateTime, startAt);
-                if (endExclusive != null) b.lt(BarStockDocDO::getCreateTime, endExclusive);
-            }));
-            dq.select(BarStockDocDO::getId);
-            Set<Long> matchedDocIds = docMapper.selectList(dq).stream()
-                    .map(BarStockDocDO::getId).collect(Collectors.toSet());
-            if (matchedDocIds.isEmpty()) {
-                lq.isNull(BarStockLedgerDO::getDocId);
-                if (startAt != null) lq.ge(BarStockLedgerDO::getOperatedAt, startAt);
-                if (endExclusive != null) lq.lt(BarStockLedgerDO::getOperatedAt, endExclusive);
-            } else {
-                lq.and(w -> w.in(BarStockLedgerDO::getDocId, matchedDocIds).or(o -> {
-                    o.isNull(BarStockLedgerDO::getDocId);
-                    if (startAt != null) o.ge(BarStockLedgerDO::getOperatedAt, startAt);
-                    if (endExclusive != null) o.lt(BarStockLedgerDO::getOperatedAt, endExclusive);
-                }));
-            }
-        }
-        lq.orderByDesc(BarStockLedgerDO::getOperatedAt)
-                .orderByDesc(BarStockLedgerDO::getId);
-        Page<BarStockLedgerDO> page = ledgerMapper.selectPage(new Page<>(pNo, pSize), lq);
+        Long tenantId = cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder.getRequiredTenantId();
+        Page<BarStockLedgerDO> page = ledgerMapper.selectPageByDocFilter(
+                new Page<>(pNo, pSize), tenantId, whId, productId, cleanType, startAt, endExclusive);
         Set<Long> docIds = page.getRecords().stream().map(BarStockLedgerDO::getDocId)
                 .filter(id -> id != null && id > 0).collect(Collectors.toSet());
         Map<Long, LocalDateTime> docTimeMap = docIds.isEmpty() ? Map.of()
@@ -1474,6 +1454,7 @@ public class BarStockService {
         private Integer pendingDocCount;
         private Boolean canApproveStock;
         private Boolean canSeeCost;
+        private Boolean canEditCost;
         private List<StockItemRow> items;
     }
 

@@ -36,6 +36,7 @@ export interface StockOverviewVO {
   pendingDocCount: number
   canApproveStock: boolean
   canSeeCost?: boolean
+  canEditCost?: boolean
   items: StockItemRow[]
 }
 

@@ -10,8 +10,8 @@ description: "1Kb 酒吧收银系统 Antigravity 常驻省额度与防粗心硬�
 1. **主程与缓存纪律**：日常由 `Gemini 4 Neon` 单兵全栈直推（规划独立会话 `High`；编码独立会话 `Medium` 或 `Orchestrator (Neon)`）。**严禁同会话中途切换 `thinking_level`**（会击穿 Gemini 4 前缀缓存）。禁止无脑拉多代理蜂群读全仓；必须派发的简单子任务显式用 `flash` / `flash_lite`。**主动清窗提醒**：每完成一个干净版本/垂直切片提交、切换阶段（规划 → 执行）或对话变长时，AI 必须主动提醒老板「该 `/compact` 或开新窗口了」并附 1 句新窗口开场口令。
 2. **先本机 0-Token，再自动分档审计**：
    - 改代码后跑定向测试，提交前跑全量：`bash .agents/skills/1kb-feature-delivery/scripts/fast-check.sh --fe all`（动 UI/配置加 `--mp`，单包 ≤ 2 MB）；
-   - 常规审计统一走 `python3 代码/scripts/helium-audit.py`（默认调 **`gemini-decision-2`** 零输出 Token 预判 L1=`medium` / L2=`high` / L3=`xhigh`，禁止对纯文案小改无脑烧 `xhigh`）。
-3. **L3 背对背异构终审与证伪**：仅 L3 核心大改动（算钱/锁/权限/状态机/SQL/新模块）发版前跑 1 轮只读 diff 终审（首选 `Opus 5.5`；`429` 自动切零上下文 `Carbon High`，严禁 Neon 自审）。**终审不看 Helium 报告**；任一模型独报的高危条目先写测/`grep` 证伪再改。
+   - 常规与深度红队审计**首选 Antigravity 内置 `research` 只读子代理**（`Gemini Helium (Medium/High/XHigh)`，走 Antigravity 自带订阅额度、0 额外 AI Studio 费用；禁止对纯文案小改无脑烧 `XHigh`）。`helium-audit.py` 仅作 AI Studio Prepay 有余额时的命令行备选。
+3. **L3 背对背异构终审与证伪**：仅 L3 核心大改动（算钱/锁/权限/状态机/SQL/新模块）发版前跑 1 轮只读 diff 终审（首选 Antigravity 内置零上下文 `Gemini Carbon (High)` 只读子代理，严禁 Neon 自审，除老板点名外禁调 `Opus 5.5`）。**终审不看 Helium 报告**；任一模型独报的高危条目先写测/`grep` 证伪再改。
 4. **提交前 4 道机械锁**：① 核对 `edit_file` 替换次数；② 改写接口/弹窗/权限全仓 `grep` 同类入口；③ 改资金/统计核对全链路消费端；④ 跑通 `--fe all`（覆盖 `v62/` + `sub-shop/`）与 0 禁用语法检查。
 5. **同源 UI 与工具隔离**：以 `v62/` + `sub-shop/` 为唯一主基线，先推 `pos.1kb2027.com/preview` 真机打磨过审再上小程序。写代码时静默隔离设计/海报/视频技能；提 UI/海报/视频/竞品时自动挂载对应技能。
 6. **高危安全硬锁（`.agents/hooks.json` 兜底）**：严禁读写/提交 5 个机密账号文件；严禁对 `pos.1kb2027.com` 跑自动测试/压测；改库前必跑 `backup-db.sh && restore-check.sh`；部署、上传体验版、`git push` 前须获老板确认；发版或改规程后必跑 `sync-notebooklm-drive.py` 原地覆盖 Google Drive。

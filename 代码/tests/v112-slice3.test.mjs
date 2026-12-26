@@ -13,7 +13,7 @@ let ctx, A, B
 let catWhiskyId, catBeerId, catBId
 let supAId, supBId
 let prodWhiskyId, prodBeerId, prodBId
-let staffPlain, staffClerk, staffApprover
+let staffPlain, staffClerk, staffBooksOnly, staffApprover
 
 before(async () => {
   ctx = await createShops(['A', 'B'], 'v112S3库存进阶')
@@ -62,6 +62,16 @@ before(async () => {
     extPerms: { workbenchModules: ['stock', 'stock_in', 'stock_out'], approveStock: false },
   }), '建仓管文员岗')
   staffClerk = await addStaff(A, 's3ck_' + sfx, '仓管丙', posClerk)
+
+  const posBooks = ok(await post(A, '/bar/staff/position-create', {
+    name: '只读财务',
+    canVoid: false, canGift: false, giftLimited: false, giftCap: null, discountFloor: 100,
+    canRefund: false, canShift: false, canCash: false,
+    canStoreWineDirect: false, canAuditWine: false, canViewAllWine: true,
+    canSeeSales: true, canSeeBooks: true, canPromo: false, canAdmin: false,
+    extPerms: { approveStock: false },
+  }), '建只读财务岗')
+  staffBooksOnly = await addStaff(A, 's3bk_' + sfx, '财务丁', posBooks)
 
   const posApprover = ok(await post(A, '/bar/staff/position-create', {
     name: '库管主管',
@@ -139,6 +149,14 @@ test('1) #11 商品管理库存供应商/进价/跨租户隔离与关闭管库�
 })
 
 test('2) #12d/#13c 批量设进价权限门禁、并发落库与跨租户防篡改', async () => {
+  // 仅 canSeeBooks 只读财务：可见成本（canSeeCost=true），但不可批量改价（canEditCost=false 且写接口被拒）
+  const ovBooks = ok(await get(staffBooksOnly, '/bar/stock/overview'), '财务查库存总览')
+  assert.equal(ovBooks.canSeeCost, true, '只读财务应可看成本')
+  assert.equal(ovBooks.canEditCost, false, '只读财务严禁修改进价')
+  fail(await post(staffBooksOnly, '/bar/product/batch-cost', {
+    items: [{ productId: prodWhiskyId, costPriceFen: 100 }],
+  }), '仅 canSeeBooks 不可批量设进价')
+
   // 无成本权员工调用必须被拒
   fail(await post(staffPlain, '/bar/product/batch-cost', {
     items: [{ productId: prodWhiskyId, costPriceFen: 100 }],
@@ -209,10 +227,26 @@ test('3) #13b 单据时间与操作时间落库 + #12c 流水按单据类型和�
   const cgYmd = `${cgDt.getFullYear()}-${String(cgDt.getMonth() + 1).padStart(2, '0')}-${String(cgDt.getDate()).padStart(2, '0')}`
   assert.equal(cgYmd, '2026-12-10', `CG docTime 应为 2026-12-10，实得 ${cgDoc.docTime} (${cgYmd})`)
 
-  // 流水全部
+  // 流水全部：按单据时间 doc_time DESC 倒序（12-20 TH 在前，12-10 CG 在后）
   const lgAll = ok(await get(A, '/bar/stock/ledger', { productId: prodWhiskyId }), '查全部流水')
   assert.equal(lgAll.total, 2)
   assert.ok(lgAll.list.every((x) => x.docTime && x.operatedAt), '每条流水都应有 docTime 与 operatedAt')
+  assert.equal(lgAll.list[0].docType, 'TH', '流水应按 doc_time DESC 倒序排列（12-20 TH 排在 12-10 CG 前）')
+  assert.equal(lgAll.list[1].docType, 'CG')
+
+  // 软删临时供应商必须同步清空已绑定商品的 supplier_id，不能导致商品后续无法保存
+  const tmpSupId = ok(await post(A, '/bar/stock/supplier/save', { name: '待删临时商' }), '建临时供应商')
+  ok(await put(A, '/bar/product/update', {
+    id: prodBeerId, categoryId: catBeerId, name: '鹅岛IPA', price: 4500,
+    manageStock: true, supplierId: tmpSupId,
+  }), '鹅岛绑定临时供应商')
+  ok(await post(A, '/bar/stock/supplier/delete', { id: tmpSupId }), '删除临时供应商')
+  const beerAfterDel = ok(await get(A, '/bar/product/get', { id: prodBeerId }), '查删除供应商后的商品')
+  assert.equal(beerAfterDel.supplierId, null, '删除供应商后商品 supplierId 须自动清空')
+  ok(await put(A, '/bar/product/update', {
+    id: prodBeerId, categoryId: catBeerId, name: '鹅岛IPA', price: 4600,
+    manageStock: true,
+  }), '删除供应商后更新商品应顺利保存')
 
   // 按单据类型筛选
   const lgCg = ok(await get(A, '/bar/stock/ledger', { productId: prodWhiskyId, docType: 'CG' }), '按CG筛选')

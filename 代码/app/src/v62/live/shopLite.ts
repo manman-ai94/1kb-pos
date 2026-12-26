@@ -14,8 +14,10 @@ export const shopCanPromo = () => live.on && !me.readOnly && (!!me.owner || !!me
 export const shopIsOwner = () => live.on && !me.readOnly && !!me.owner
 /** 能不能看营业数据（用于控制做法加价统计等敏感汇总入口） */
 export const shopCanSeeSales = () => live.on && (!!me.owner || !!me.perms.canSeeSales)
-/** 1.1.2 #11/#12d：能不能查看与编辑商品成本进价（与后端 BarCatalogService.canSeeCostPrice 完全对齐） */
-export const shopCanSeeCost = () => live.on && !me.readOnly && (!!me.owner || !!me.perms.canAdmin || !!me.perms.canSeeBooks || !!(me.perms.extPerms && me.perms.extPerms.approveStock))
+/** 1.1.2 #11/#12d：能不能查看商品成本进价（含只读看账 canSeeBooks） */
+export const shopCanSeeCost = () => live.on && (!!me.owner || !!me.perms.canAdmin || !!me.perms.canSeeBooks || !!(me.perms.extPerms && me.perms.extPerms.approveStock))
+/** 1.1.2 Helium P1-1：能不能编辑商品成本进价（严格排除 canSeeBooks 只读看账与平台只读） */
+export const shopCanEditCost = () => live.on && !me.readOnly && (!!me.owner || !!me.perms.canAdmin || !!(me.perms.extPerms && me.perms.extPerms.approveStock))
 /** 这家店开没开通业绩提成、会员储值 */
 export const shopPerfOn = () => me.modules.includes('perf')
 export const shopMemberOn = () => me.modules.includes('member')

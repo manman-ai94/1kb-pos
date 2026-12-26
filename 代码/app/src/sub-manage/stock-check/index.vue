@@ -83,14 +83,19 @@ function val(e: any) { return String((e && e.detail && e.detail.value) || '') }
 function yuan(fen: number) { return (Math.round(Number(fen || 0)) / 100).toFixed(2) }
 function fmtTime(s?: string | number | null): string {
   if (s == null || s === '') return ''
+  const curYear = new Date().getFullYear()
   if (typeof s === 'number' || /^\d{10,13}$/.test(String(s).trim())) {
     const ms = Number(s)
     if (!Number.isFinite(ms) || ms <= 0) return ''
     const d = new Date(ms < 1e12 ? ms * 1000 : ms)
     const pad = (n: number) => (n < 10 ? '0' + n : String(n))
-    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+    const yr = d.getFullYear()
+    const mdHm = `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+    return yr !== curYear ? `${yr}-${mdHm}` : mdHm
   }
-  return String(s).replace('T', ' ').slice(5, 16)
+  const str = String(s).replace('T', ' ')
+  const yr = Number(str.slice(0, 4))
+  return Number.isFinite(yr) && yr !== curYear ? str.slice(0, 16) : str.slice(5, 16)
 }
 function resetCheckTimeNow() {
   const d = new Date()

@@ -7,8 +7,8 @@
 |---|---|---|
 | 需求对齐 / 大架构 | `Gemini 4 Neon (High)` | **独立规划会话**；大项先 `/grill-me` → 1 页 `SPEC` → 单窗垂直切片票据 |
 | 日常全栈编码 | `Gemini 4 Neon (Medium)` 或 `Orchestrator (Neon)` | **独立执行会话**；**严禁同会话中途切 `thinking_level`**（会 100% 击穿前缀缓存） |
-| 自动定档 + 常规深审 | `代码/scripts/helium-audit.py` | 默认先跑 `gemini-decision-2`（0 输出 Token）自动判 L1(`medium`)/L2(`high`)/L3(`xhigh`)，零耗 Opus 额度 |
-| L3 终极异构红队 | `Opus 5.5`（`429` 自动切零上下文 `Carbon High`） | 仅 L3 发版前 1 轮只读 `git diff`；**背对背不看 Helium 报告**；单模型独报高危项先写测/`grep` 证伪 |
+| 常规 / 深度红队审计 | Antigravity 内置 `research` 只读子代理（`Gemini Helium`） | **首选方案（0 额外 API 费）**：按改动风险选 `Medium`（L1）/ `High`（L2）/ `XHigh`（L3），零上下文只读审 `git diff` + 源码；`helium-audit.py` 仅作 AI Studio 命令行备选 |
+| L3 终极异构红队 | Antigravity 内置 `research` 只读子代理（`Gemini Carbon (High)`） | 仅 L3 发版前 1 轮只读 `git diff`；**背对背不看 Helium 报告**；单模型独报高危项先写测/`grep` 证伪（禁私自调高扣费第三方模型） |
 | 自我递进与同步 | 活规程 + Google Drive 原地覆盖 | 每次复盘固化进脚本/门禁；发版或改规程必跑 `sync-notebooklm-drive.py`（固定 File ID 不建副本） |
 
 ## 2. 目录与真相源地图
@@ -19,7 +19,7 @@
 
 ## 3. 必跑门禁与常用命令
 - **开发快检（0-Token 静音）**：`bash .agents/skills/1kb-feature-delivery/scripts/fast-check.sh --fe [--mp] <测试简称|all>`
-- **自动分级审计**：`python3 代码/scripts/helium-audit.py [--decide-only] [--diff HEAD~1..HEAD] [--extra <关联文件>]`
+- **独立红队审计（0 额外 API 费）**：先将 `git diff` 写入 scratch，派发 Antigravity 内置 `research` 只读子代理（`Model: "Gemini Helium (High/XHigh)"`；L3 背对背终审用 `"Gemini Carbon (High)"`）；若 AI Studio 另有余额亦可选跑 `python3 代码/scripts/helium-audit.py`
 - **改库前置**：`bash 代码/scripts/backup-db.sh && bash 代码/scripts/restore-check.sh`
 - **预览与发版（确认后）**：`bash 代码/deploy/tiyan/sync-preview.sh` → `deploy-tiyan.sh` → `upload-mp-tiyan.sh <版本> "<备注>"` → `python3 代码/scripts/sync-notebooklm-drive.py --version <版本>`
 - **提交前 4 道机械锁**：① 核对 `edit_file` 替换次数；② 改写接口/弹窗/权限全仓 `grep` 同类入口；③ 改资金/统计核对全链路消费端；④ 全量测试 + `--fe` + 小程序包 0 错（单包 ≤ 2 MB）。
