@@ -349,6 +349,7 @@ public class BarGuestService {
             it.setPromoterId(null);
         }
         return atTable(token, table -> {
+            shopSettingService.requireNotFrozen();
             if (!shopSettingService.isOpenNow()) {
                 String hrs = BarShopSettingService.openHoursSummary(shopSettingService.get());
                 throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("门店当前已打烊（营业时间：" + hrs + "），暂不支持扫码点单");
@@ -533,6 +534,7 @@ public class BarGuestService {
     public GiftResult gift(String token, String toTableNo, Long productId, boolean anonymous, String message, String requestId,
                            String wxCode, String payMode, HttpServletRequest request) {
         return atTable(token, from -> {
+            shopSettingService.requireNotFrozen();
             if (!shopSettingService.isOpenNow()) {
                 String hrs = BarShopSettingService.openHoursSummary(shopSettingService.get());
                 throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("门店当前已打烊（营业时间：" + hrs + "），暂不支持扫码赠酒");
@@ -1089,6 +1091,7 @@ public class BarGuestService {
         }
         String shortText = what.length() > 30 ? what.substring(0, 30) : what;
         atTable(token, table -> {
+            shopSettingService.requireNotFrozen();
             if (liveService.openCount(table.getNo(), BarLiveEventDO.KIND_CALL) >= BarLiveService.MAX_OPEN_PER_TABLE) {
                 throw exception(GUEST_CALL_TOO_MANY);
             }
@@ -1125,6 +1128,7 @@ public class BarGuestService {
     /** 申请取存酒：在店员的顶部任务里加一条"我来取"。同一瓶酒已经挂着申请的，不重复加 */
     public void requestPickup(String token, Long wineId) {
         atTable(token, table -> {
+            shopSettingService.requireNotFrozen();
             String tail = tailOf(table);
             BarWineDO wine = tail == null ? null : winesOf(tail).stream().filter(w -> w.getId().equals(wineId)).findFirst().orElse(null);
             if (wine == null) {

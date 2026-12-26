@@ -132,6 +132,29 @@ public class BarMerchantApplyController {
         return success(merchantApplyService.syncStatus(TenantContextHolder.getRequiredTenantId()));
     }
 
+    @GetMapping("/platform/list")
+    @TenantIgnore
+    @PreAuthorize("@ss.hasRole('super_admin')")
+    @ApiAccessLog(responseEnable = false)
+    @Operation(summary = "1.2.0 平台跨租户分页查询特约商户进件申请单（严格脱敏）")
+    public CommonResult<cn.iocoder.yudao.framework.common.pojo.PageResult<BarMerchantApplyService.PlatformApplySummaryVO>> platformList(
+            @RequestParam(value = "pageNo", defaultValue = "1") int pageNo,
+            @RequestParam(value = "pageSize", defaultValue = "20") int pageSize,
+            @RequestParam(value = "status", required = false) Integer status,
+            @RequestParam(value = "keyword", required = false) String keyword) {
+        return success(merchantApplyService.platformList(pageNo, pageSize, status, keyword));
+    }
+
+    @GetMapping("/platform/detail")
+    @TenantIgnore
+    @PreAuthorize("@ss.hasRole('super_admin')")
+    @ApiAccessLog(responseEnable = false)
+    @Operation(summary = "1.2.0 平台跨租户查看进件详情与 120 秒短效加密证照看图链接（严禁明文入日志）")
+    public CommonResult<BarMerchantApplyService.PlatformApplyDetailVO> platformDetail(
+            @RequestParam("applyId") Long applyId) {
+        return success(merchantApplyService.platformDetail(applyId));
+    }
+
     @PostMapping("/platform/approve")
     @TenantIgnore
     @PreAuthorize("@ss.hasRole('super_admin')")

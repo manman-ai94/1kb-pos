@@ -81,4 +81,11 @@ public class BarShopSettingDO extends BaseDO {
     /** 22 项短信开关与到期提醒参数 JSON */
     private String smsConfigJson;
 
+    // ========== 1.2.0 平台软冻结状态 ==========
+    /** 是否被平台软冻结（true 时拦截门店业务写操作，放行只读查账与导出） */
+    private Boolean frozen;
+    private String frozenReason;
+    private java.time.LocalDateTime frozenAt;
+    private Long frozenBy;
+
 }

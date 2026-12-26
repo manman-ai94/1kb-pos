@@ -127,6 +127,38 @@ public class BarShopSettingService {
         return Boolean.TRUE.equals(get().getWineAutoStockIn());
     }
 
+    public boolean isFrozen() {
+        return Boolean.TRUE.equals(get().getFrozen());
+    }
+
+    public String frozenReason() {
+        return get().getFrozenReason();
+    }
+
+    /** 1.2.0：业务写入口兜底校验软冻结状态（用于匿名客人桌码等无 LoginUser 路径） */
+    public void requireNotFrozen() {
+        BarShopSettingDO st = get();
+        if (Boolean.TRUE.equals(st.getFrozen())) {
+            String reason = st.getFrozenReason() == null || st.getFrozenReason().isBlank()
+                    ? "平台风控软冻结" : st.getFrozenReason().trim();
+            throw exception(cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.SHOP_FROZEN, reason);
+        }
+    }
+
+    /** 1.2.0：平台设置或解除门店软冻结（需在目标门店租户上下文中执行） */
+    public void setFrozen(boolean frozen, String reason, Long operatorId) {
+        BarShopSettingDO row = ensureRow();
+        String cleanReason = frozen
+                ? (reason == null || reason.isBlank() ? "平台风控软冻结" : trimOrNull(reason, 200))
+                : null;
+        settingMapper.update(null, new LambdaUpdateWrapper<BarShopSettingDO>()
+                .eq(BarShopSettingDO::getId, row.getId())
+                .set(BarShopSettingDO::getFrozen, frozen)
+                .set(BarShopSettingDO::getFrozenReason, cleanReason)
+                .set(BarShopSettingDO::getFrozenAt, frozen ? LocalDateTime.now() : null)
+                .set(BarShopSettingDO::getFrozenBy, frozen ? operatorId : null));
+    }
+
     public int wipeMode() {
         Integer m = get().getWipeMode();
         return (m == null || m < 0 || m > 3) ? 0 : m;

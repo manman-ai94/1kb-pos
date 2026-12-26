@@ -63,6 +63,8 @@ public class BarMerchantApplyService {
     private BarPayMerchantApplyMockProvider mockProvider;
     @Resource
     private PlatformTransactionManager transactionManager;
+    @Resource
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     private TransactionTemplate txTemplate() {
         return new TransactionTemplate(transactionManager);
@@ -77,6 +79,156 @@ public class BarMerchantApplyService {
     public ApplyDetailVO getLatestForShop(Long tenantId) {
         BarMerchantApplyDO row = applyMapper.selectLatestByTenant(tenantId);
         return row == null ? null : toMaskedVO(row);
+    }
+
+    /** 1.2.0：平台跨租户分页查询特约商户进件申请单（严格只返回脱敏字段，绝不解密、绝不明文落日志） */
+    public cn.iocoder.yudao.framework.common.pojo.PageResult<PlatformApplySummaryVO> platformList(
+            int pageNo, int pageSize, Integer status, String keyword) {
+        int safePage = Math.max(1, pageNo);
+        int safeSize = Math.max(1, Math.min(100, pageSize));
+        String kw = keyword == null ? "" : keyword.trim();
+
+        StringBuilder where = new StringBuilder(" WHERE a.deleted = 0 ");
+        List<Object> params = new ArrayList<>();
+        if (status != null) {
+            where.append(" AND a.status = ? ");
+            params.add(status);
+        }
+        if (!kw.isEmpty()) {
+            where.append(" AND (a.apply_no LIKE ? OR a.merchant_name LIKE ? OR t.name LIKE ? OR CAST(a.tenant_id AS CHAR) = ?) ");
+            String like = "%" + kw + "%";
+            params.add(like);
+            params.add(like);
+            params.add(like);
+            params.add(kw);
+        }
+        String fromSql = " FROM bar_merchant_apply a LEFT JOIN system_tenant t ON t.id = a.tenant_id AND t.deleted = 0 ";
+        Long total = jdbcTemplate.queryForObject("SELECT COUNT(*) " + fromSql + where, Long.class, params.toArray());
+        if (total == null || total == 0L) {
+            return new cn.iocoder.yudao.framework.common.pojo.PageResult<>(List.of(), 0L);
+        }
+        List<Object> pageParams = new ArrayList<>(params);
+        pageParams.add(safeSize);
+        pageParams.add((safePage - 1) * safeSize);
+
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                "SELECT a.id, a.tenant_id, t.name AS shop_name, a.apply_no, a.channel_code, a.config_key, "
+                        + " a.merchant_name, a.credit_code_mask, a.legal_name_mask, a.legal_id_mask, a.bank_no_mask, "
+                        + " a.bank_name, a.precheck_status, a.channel_apply_no, a.status, a.sign_url, "
+                        + " a.reject_reason, a.sub_mch_id, a.update_time "
+                        + fromSql + where
+                        + " ORDER BY a.id DESC LIMIT ? OFFSET ?",
+                pageParams.toArray());
+
+        List<PlatformApplySummaryVO> list = new ArrayList<>(rows.size());
+        for (Map<String, Object> r : rows) {
+            PlatformApplySummaryVO vo = new PlatformApplySummaryVO();
+            vo.setId(asLong(r.get("id")));
+            vo.setTenantId(asLong(r.get("tenant_id")));
+            vo.setShopName(asStr(r.get("shop_name")));
+            vo.setApplyNo(asStr(r.get("apply_no")));
+            vo.setChannelCode(asStr(r.get("channel_code")));
+            vo.setConfigKey(asStr(r.get("config_key")));
+            vo.setMerchantName(asStr(r.get("merchant_name")));
+            vo.setCreditCodeMask(asStr(r.get("credit_code_mask")));
+            vo.setLegalNameMask(asStr(r.get("legal_name_mask")));
+            vo.setLegalIdMask(asStr(r.get("legal_id_mask")));
+            vo.setBankNoMask(asStr(r.get("bank_no_mask")));
+            vo.setBankName(asStr(r.get("bank_name")));
+            vo.setPrecheckStatus(asInt(r.get("precheck_status")));
+            vo.setChannelApplyNo(asStr(r.get("channel_apply_no")));
+            vo.setStatus(asInt(r.get("status")));
+            vo.setSignUrl(asStr(r.get("sign_url")));
+            vo.setRejectReason(asStr(r.get("reject_reason")));
+            vo.setSubMchId(asStr(r.get("sub_mch_id")));
+            vo.setUpdateTime(asLdt(r.get("update_time")));
+            list.add(vo);
+        }
+        return new cn.iocoder.yudao.framework.common.pojo.PageResult<>(list, total);
+    }
+
+    /** 1.2.0：平台跨租户查看特约商户进件详情（返回脱敏资料 + 5 项加密证照 120s 短效鉴权看图链接） */
+    public PlatformApplyDetailVO platformDetail(Long applyId) {
+        if (applyId == null) {
+            throw exception(MERCHANT_APPLY_NOT_EXISTS);
+        }
+        BarMerchantApplyDO row = applyMapper.selectById(applyId);
+        if (row == null) {
+            throw exception(MERCHANT_APPLY_NOT_EXISTS);
+        }
+        String shopName = null;
+        try {
+            List<String> names = jdbcTemplate.queryForList(
+                    "SELECT name FROM system_tenant WHERE id = ? AND deleted = 0 LIMIT 1",
+                    String.class, row.getTenantId());
+            if (!names.isEmpty()) shopName = names.get(0);
+        } catch (Exception ignored) {
+        }
+        PlatformApplyDetailVO vo = new PlatformApplyDetailVO();
+        ApplyDetailVO base = toMaskedVO(row);
+        vo.setId(base.getId());
+        vo.setTenantId(base.getTenantId());
+        vo.setShopName(shopName);
+        vo.setApplyNo(base.getApplyNo());
+        vo.setChannelCode(base.getChannelCode());
+        vo.setConfigKey(base.getConfigKey());
+        vo.setLicenseFileId(base.getLicenseFileId());
+        vo.setIdFrontFileId(base.getIdFrontFileId());
+        vo.setIdBackFileId(base.getIdBackFileId());
+        vo.setBankCardFileId(base.getBankCardFileId());
+        vo.setStoreFrontFileId(base.getStoreFrontFileId());
+        vo.setLicenseViewUrl(safeSignedUrl(row.getLicenseFileId(), row.getTenantId(), "license"));
+        vo.setIdFrontViewUrl(safeSignedUrl(row.getIdFrontFileId(), row.getTenantId(), "id_front"));
+        vo.setIdBackViewUrl(safeSignedUrl(row.getIdBackFileId(), row.getTenantId(), "id_back"));
+        vo.setBankCardViewUrl(safeSignedUrl(row.getBankCardFileId(), row.getTenantId(), "bank_card"));
+        vo.setStoreFrontViewUrl(safeSignedUrl(row.getStoreFrontFileId(), row.getTenantId(), "store_front"));
+        vo.setMerchantName(base.getMerchantName());
+        vo.setCreditCodeMask(base.getCreditCodeMask());
+        vo.setLegalNameMask(base.getLegalNameMask());
+        vo.setLegalIdMask(base.getLegalIdMask());
+        vo.setBankNoMask(base.getBankNoMask());
+        vo.setBankName(base.getBankName());
+        vo.setPrecheckStatus(base.getPrecheckStatus());
+        vo.setPrecheckJson(base.getPrecheckJson());
+        vo.setChannelApplyNo(base.getChannelApplyNo());
+        vo.setStatus(base.getStatus());
+        vo.setSignUrl(base.getSignUrl());
+        vo.setRejectReason(base.getRejectReason());
+        vo.setSubMchId(base.getSubMchId());
+        vo.setChannelAppId(row.getChannelAppId());
+        vo.setUpdateTime(base.getUpdateTime());
+        return vo;
+    }
+
+    private String safeSignedUrl(Long fileId, Long tenantId, String bizType) {
+        if (fileId == null || tenantId == null) return null;
+        try {
+            sensitiveFileService.requireOwnedMeta(fileId, tenantId, bizType);
+            return sensitiveFileService.issueSignedViewUrl(fileId, tenantId);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static Long asLong(Object v) {
+        if (v == null) return null;
+        if (v instanceof Number n) return n.longValue();
+        try { return Long.valueOf(String.valueOf(v)); } catch (Exception e) { return null; }
+    }
+
+    private static Integer asInt(Object v) {
+        Long l = asLong(v);
+        return l == null ? null : l.intValue();
+    }
+
+    private static String asStr(Object v) {
+        return v == null ? null : String.valueOf(v);
+    }
+
+    private static LocalDateTime asLdt(Object v) {
+        if (v instanceof LocalDateTime ldt) return ldt;
+        if (v instanceof java.sql.Timestamp ts) return ts.toLocalDateTime();
+        return null;
     }
 
     /** 保存/更新门店进件草稿（一店一单 uk_tenant_id + 通道白名单 + 非空保留 + 清旧驳回原因） */
@@ -656,5 +808,40 @@ public class BarMerchantApplyService {
         private String rejectReason;
         private String subMchId;
         private LocalDateTime updateTime;
+    }
+
+    @Data
+    public static class PlatformApplySummaryVO {
+        private Long id;
+        private Long tenantId;
+        private String shopName;
+        private String applyNo;
+        private String channelCode;
+        private String configKey;
+        private String merchantName;
+        private String creditCodeMask;
+        private String legalNameMask;
+        private String legalIdMask;
+        private String bankNoMask;
+        private String bankName;
+        private Integer precheckStatus;
+        private String channelApplyNo;
+        private Integer status;
+        private String signUrl;
+        private String rejectReason;
+        private String subMchId;
+        private LocalDateTime updateTime;
+    }
+
+    @Data
+    @lombok.EqualsAndHashCode(callSuper = true)
+    public static class PlatformApplyDetailVO extends ApplyDetailVO {
+        private String shopName;
+        private String channelAppId;
+        private String licenseViewUrl;
+        private String idFrontViewUrl;
+        private String idBackViewUrl;
+        private String bankCardViewUrl;
+        private String storeFrontViewUrl;
     }
 }

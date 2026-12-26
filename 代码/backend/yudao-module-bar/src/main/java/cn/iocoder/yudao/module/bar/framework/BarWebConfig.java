@@ -41,6 +41,8 @@ public class BarWebConfig implements WebMvcConfigurer {
     private BarAgentTokenStore agentTokenStore;
     @Autowired
     private BarAgentMapper agentMapper;
+    @Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     /**
      * 0.6.9 支付通道到账通知入口门口的限流和请求体大小上限（BarPayNotifyGuard）：只挂在 /admin-api/bar/pay/notify/* 上，
@@ -79,8 +81,11 @@ public class BarWebConfig implements WebMvcConfigurer {
         registry.addInterceptor(new BarPlatformApiGuard())
                 .addPathPatterns("/admin-api/system/tenant/**", "/admin-api/system/tenant-package/**",
                         "/admin-api/system/menu/**", "/admin-api/infra/**",
+                        "/admin-api/bar/platform/**",
                         "/admin-api/bar/agent/platform/**",
-                        "/admin-api/bar/kyc/platform/**")
+                        "/admin-api/bar/kyc/platform/**",
+                        "/admin-api/bar/pay/platform/**",
+                        "/admin-api/bar/sub/platform/**")
                 .order(Ordered.HIGHEST_PRECEDENCE);
         // 1.0.0 Batch 3（6A）：代理商独立鉴权拦截器（物理隔离于 Admin OAuth2 Token 与多租户上下文）
         registry.addInterceptor(new BarAgentAuthInterceptor(agentTokenStore, agentMapper))
@@ -89,6 +94,10 @@ public class BarWebConfig implements WebMvcConfigurer {
                         "/admin-api/bar/agent/sms-send",
                         "/admin-api/bar/agent/platform/**")
                 .order(Ordered.HIGHEST_PRECEDENCE + 1);
+        // 1.2.0 门店软冻结写保护守卫（冻结态拦截业务写操作，放行只读查账与导出）
+        registry.addInterceptor(new BarShopFreezeGuard(jdbcTemplate))
+                .addPathPatterns("/admin-api/bar/**")
+                .order(Ordered.HIGHEST_PRECEDENCE + 2);
     }
 
 }

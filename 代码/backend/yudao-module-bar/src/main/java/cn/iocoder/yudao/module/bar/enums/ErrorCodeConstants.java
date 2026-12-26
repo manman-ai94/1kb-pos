@@ -616,4 +616,13 @@ public interface ErrorCodeConstants {
     ErrorCode TABLE_PRODUCT_HIDDEN = new ErrorCode(1_100_056_002, "「{}」暂不在本桌可点范围内");
     ErrorCode TABLE_PRODUCT_LIMIT_EXCEEDED = new ErrorCode(1_100_056_003, "「{}」本桌限点 {} 份，已点 {} 份，最多还可点 {} 份");
 
+    // ========== 1.2.0 平台总控软冻结 & Apache Fesod Excel 迁店导表 1_100_057_xxx ==========
+    ErrorCode SHOP_FROZEN = new ErrorCode(1_100_057_001, "门店已被平台冻结（{}），当前仅支持只读查账与数据导出");
+    ErrorCode PLATFORM_FREEZE_SELF_FORBIDDEN = new ErrorCode(1_100_057_002, "不可冻结平台管理租户");
+    ErrorCode EXCEL_FILE_INVALID = new ErrorCode(1_100_057_010, "请上传有效的 .xlsx 表格文件：{}");
+    ErrorCode EXCEL_FILE_TOO_BIG = new ErrorCode(1_100_057_011, "表格文件不能超过 5 MB");
+    ErrorCode EXCEL_ROWS_TOO_MANY = new ErrorCode(1_100_057_012, "单次导入最多支持 {} 行，请拆分后分批导入");
+    ErrorCode EXCEL_COMMIT_HAS_ERRORS = new ErrorCode(1_100_057_013, "存在 {} 条校验未通过记录，请先修正后再提交导入");
+    ErrorCode EXCEL_COMMIT_EMPTY = new ErrorCode(1_100_057_014, "没有可导入的有效数据行");
+
 }

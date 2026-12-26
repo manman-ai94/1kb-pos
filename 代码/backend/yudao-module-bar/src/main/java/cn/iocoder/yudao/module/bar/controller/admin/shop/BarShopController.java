@@ -111,6 +111,8 @@ public class BarShopController {
         vo.setTableColors(shopSettingService.tableColors());
         vo.setWipeMode(shopSettingService.wipeMode());
         vo.setLongPressEnterTable(shopSettingService.longPressEnterTable());
+        vo.setFrozen(shopSettingService.isFrozen());
+        vo.setFrozenReason(shopSettingService.frozenReason());
         vo.setOrphanCount((perms.isOwner() || perms.isCanRefund() || perms.isCanAdmin())
                 ? payChannelService.pendingOrphanCountForCurrentShop() : 0L);
         return success(vo);
@@ -249,6 +251,9 @@ public class BarShopController {
         private java.util.Map<String, String> tableColors;
         private Integer wipeMode;
         private Boolean longPressEnterTable;
+        /** 1.2.0：平台软冻结状态与原因（冻结态仅支持只读查账与导出） */
+        private Boolean frozen;
+        private String frozenReason;
     }
 
     /** 门店设置。金额单位是分 */
