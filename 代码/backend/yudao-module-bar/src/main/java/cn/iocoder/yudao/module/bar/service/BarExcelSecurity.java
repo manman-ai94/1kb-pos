@@ -71,17 +71,28 @@ public final class BarExcelSecurity {
                     throw exception(EXCEL_FILE_INVALID, "压缩包条目过多，疑似异常文件");
                 }
                 String ename = entry.getName();
-                if (ename != null && (ename.contains("..") || ename.startsWith("/"))) {
+                if (ename != null && (ename.contains("..") || ename.startsWith("/") || ename.contains("\\"))) {
                     throw exception(EXCEL_FILE_INVALID, "压缩包路径非法");
                 }
+                boolean isXml = ename != null && ename.toLowerCase(Locale.ROOT).endsWith(".xml");
                 if (ename != null && ename.toLowerCase(Locale.ROOT).endsWith("workbook.xml")) {
                     hasWorkbookXml = true;
                 }
+                StringBuilder xmlHead = isXml ? new StringBuilder() : null;
                 int n;
                 while ((n = zis.read(buf)) > 0) {
                     totalUncompressed += n;
                     if (totalUncompressed > MAX_UNCOMPRESSED_BYTES) {
                         throw exception(EXCEL_FILE_INVALID, "表格解压体积过大（上限 30 MB）");
+                    }
+                    if (xmlHead != null && xmlHead.length() < 4096) {
+                        xmlHead.append(new String(buf, 0, Math.min(n, 4096 - xmlHead.length()), StandardCharsets.UTF_8));
+                    }
+                }
+                if (xmlHead != null) {
+                    String upper = xmlHead.toString().toUpperCase(Locale.ROOT);
+                    if (upper.contains("<!DOCTYPE") || upper.contains("<!ENTITY")) {
+                        throw exception(EXCEL_FILE_INVALID, "表格包含禁用 XML 实体声明");
                     }
                 }
                 zis.closeEntry();

@@ -178,7 +178,7 @@ async function submitSaveSub() {
 const renewModal = reactive({
   open: false,
   saving: false,
-  kind: 2,
+  kind: 1,
   periods: 1,
   amountYuan: '99',
   remark: ''
@@ -207,10 +207,10 @@ async function submitManualRenew() {
 }
 
 const BILL_KIND: Record<number, string> = {
-  1: '基础年费',
-  2: 'AI 增值月费',
-  3: '月流水达标免单',
-  4: '年费买断'
+  1: 'AI 增值月费',
+  2: '基础年费',
+  3: '年费买断',
+  4: '月流水达标免单'
 }
 
 onMounted(async () => {
@@ -383,7 +383,7 @@ onMounted(async () => {
               style="width: 100%"
               :options="[
                 { value: 1, label: '启用' },
-                { value: 0, label: '停用' }
+                { value: 2, label: '停用' }
               ]"
             />
           </div>
@@ -420,9 +420,9 @@ onMounted(async () => {
               v-model:value="renewModal.kind"
               style="width: 100%"
               :options="[
-                { value: 2, label: 'AI 增值月费（按月）' },
-                { value: 1, label: '基础收银年费（按年，≥¥2000）' },
-                { value: 4, label: '年费买断（按年，≥¥2000）' }
+                { value: 1, label: 'AI 增值月费（按月）' },
+                { value: 2, label: '基础收银年费（按年，≥¥2000）' },
+                { value: 3, label: '年费买断（按年，≥¥2000）' }
               ]"
             />
           </div>

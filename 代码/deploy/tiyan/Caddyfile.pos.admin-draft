@@ -39,6 +39,7 @@ pos.1kb2027.com {
 			X-Frame-Options "DENY"
 			X-Content-Type-Options "nosniff"
 			Referrer-Policy "strict-origin-when-cross-origin"
+			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"
 		}
 		try_files {path} /index.html
 		file_server

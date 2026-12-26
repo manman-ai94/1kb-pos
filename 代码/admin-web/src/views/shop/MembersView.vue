@@ -116,7 +116,7 @@ onMounted(loadAll)
             <vxe-column field="points" title="积分" width="90" align="right" />
             <vxe-column title="状态" width="80">
               <template #default="{ row }">
-                <span class="kb-badge" :class="row.status !== 0 ? 'kb-badge-crimson' : ''">{{ row.status === 0 ? '正常' : '停用' }}</span>
+                <span class="kb-badge" :class="row.status !== 0 ? 'is-crimson' : ''">{{ row.status === 0 ? '正常' : '停用' }}</span>
               </template>
             </vxe-column>
           </vxe-table>

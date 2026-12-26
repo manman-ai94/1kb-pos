@@ -211,7 +211,7 @@ onMounted(loadAll)
             <vxe-column field="bizDate" title="营业日" width="110" />
             <vxe-column title="状态" width="90">
               <template #default="{ row }">
-                <span class="kb-badge" :class="row.status === 0 ? 'kb-badge-crimson' : ''">{{ docStatusLabel(row.status) }}</span>
+                <span class="kb-badge" :class="row.status === 0 ? 'is-crimson' : ''">{{ docStatusLabel(row.status) }}</span>
               </template>
             </vxe-column>
             <vxe-column v-if="overview?.canSeeCost" title="金额" width="120" align="right">

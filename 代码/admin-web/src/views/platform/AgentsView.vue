@@ -115,7 +115,7 @@ async function saveAgent() {
 }
 
 async function toggleAgentStatus(row: AgentSummaryVO) {
-  const next = row.status === 1 ? 0 : 1
+  const next = row.status === 1 ? 2 : 1
   await setPlatformAgentStatus(row.id, next)
   message.success(next === 1 ? '已启用该代理' : '已停用该代理并立即吊销全部代理令牌')
   await loadAgents()

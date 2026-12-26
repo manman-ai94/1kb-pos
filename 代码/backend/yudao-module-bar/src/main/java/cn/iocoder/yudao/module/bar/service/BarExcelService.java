@@ -7,6 +7,7 @@ import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import cn.iocoder.yudao.module.bar.dal.dataobject.*;
 import cn.iocoder.yudao.module.bar.dal.mysql.*;
+import cn.iocoder.yudao.module.bar.enums.BarModules;
 import cn.iocoder.yudao.module.bar.service.BarBizDayService.DateRange;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import jakarta.annotation.Resource;
@@ -24,13 +25,14 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
+import java.security.SecureRandom;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
-import java.util.concurrent.ThreadLocalRandom;
 import java.util.stream.Collectors;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
@@ -71,9 +73,13 @@ public class BarExcelService {
     private static final int MEMBER_MAX_FEN = 100_000_000;
     private static final DateTimeFormatter DT_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ISO_LOCAL_DATE;
+    private static final int MAX_EXPORT_SPAN_DAYS = 366;
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     @Resource
     private BarPermService permService;
+    @Resource
+    private BarModuleService moduleService;
     @Resource
     private BarBizDayService bizDayService;
     @Resource
@@ -590,7 +596,7 @@ public class BarExcelService {
             if (raceLog != null) {
                 return handleReplay(raceLog, biz, requestHash);
             }
-            throw dke;
+            throw invalidParamException("存在与历史数据冲突的唯一字段（手机号/自定义卡号/商品名），请刷新重试或排查重复项");
         }
     }
 
@@ -807,9 +813,11 @@ public class BarExcelService {
         String ridShort = BarExcelSecurity.sha256Hex(rid).substring(0, 20);
 
         int count = 0;
+        int seq = 0;
         long totalPrincipalFen = 0L;
         long totalGiftFen = 0L;
         for (PreviewRow r : rows) {
+            seq++;
             Map<String, Object> d = r.getData();
             String phone = String.valueOf(d.get("phone"));
             String name = String.valueOf(d.get("name"));
@@ -854,7 +862,7 @@ public class BarExcelService {
             txn.setOperatedAt(now);
             String rawNote = remark.isEmpty() ? "MIGRATION_INIT · 老店期初储值迁入" : "MIGRATION_INIT · " + remark;
             txn.setNote(rawNote.length() > 64 ? rawNote.substring(0, 64) : rawNote);
-            txn.setRequestId("EXM:" + ridShort + ":" + r.getRowNo());
+            txn.setRequestId("EXM:" + ridShort + ":" + seq);
             memberTxnMapper.insert(txn);
 
             count++;
@@ -920,7 +928,7 @@ public class BarExcelService {
                 wine.setRemain(remain);
                 wine.setLocker(locker);
                 wine.setCardNo(generateUniqueWineCardNo());
-                wine.setTakeCode(String.format("%06d", ThreadLocalRandom.current().nextInt(1_000_000)));
+                wine.setTakeCode(String.format("%06d", SECURE_RANDOM.nextInt(1_000_000)));
                 wine.setStatus(BarWineDO.STATUS_STORED);
                 wine.setStoredBy(opId);
                 wine.setStoredAt(now);
@@ -954,13 +962,19 @@ public class BarExcelService {
     }
 
     private String generateUniqueWineCardNo() {
-        for (int i = 0; i < 12; i++) {
-            String no = "JK" + String.format("%06d", ThreadLocalRandom.current().nextInt(100_000, 1_000_000));
+        for (int i = 0; i < 20; i++) {
+            String no = "JK" + String.format("%06d", 100_000 + SECURE_RANDOM.nextInt(900_000));
             if (wineMapper.selectCount(new LambdaQueryWrapperX<BarWineDO>().eq(BarWineDO::getCardNo, no)) == 0) {
                 return no;
             }
         }
-        return "JK" + (System.currentTimeMillis() % 1_000_000_00L);
+        for (int i = 0; i < 10; i++) {
+            String no = "JK" + String.format("%08d", 10_000_000 + SECURE_RANDOM.nextInt(90_000_000));
+            if (wineMapper.selectCount(new LambdaQueryWrapperX<BarWineDO>().eq(BarWineDO::getCardNo, no)) == 0) {
+                return no;
+            }
+        }
+        throw invalidParamException("生成唯一酒卡号繁忙，请稍后重试");
     }
 
     // =========================================================================
@@ -1197,6 +1211,9 @@ public class BarExcelService {
         LocalDate to;
         if (fromDate != null && toDate != null) {
             if (fromDate.isAfter(toDate)) throw invalidParamException("开始日期不能晚于结束日期");
+            if (ChronoUnit.DAYS.between(fromDate, toDate) > MAX_EXPORT_SPAN_DAYS) {
+                throw invalidParamException("单次导出时间跨度不能超过 366 天");
+            }
             from = fromDate;
             to = toDate;
         } else {
@@ -1219,10 +1236,20 @@ public class BarExcelService {
         for (BarShiftDO s : shifts) {
             BarShiftDO.Report rep = s.getReport();
             boolean hideBlind = Boolean.TRUE.equals(s.getAcceptPending()) && !isOwner;
+            Object cashInCell = hideBlind ? "盲盘待验收"
+                    : (rep == null ? "" : BarExcelSecurity.fenToYuan(rep.getCashIn()));
+            Object cashTopupCell = hideBlind ? "盲盘待验收"
+                    : (rep == null ? "" : BarExcelSecurity.fenToYuan(rep.getCashTopup()));
+            Object cashRefundCell = hideBlind ? "盲盘待验收"
+                    : (rep == null ? "" : BarExcelSecurity.fenToYuan(rep.getCashRefund()));
+            Object cashExpenseCell = hideBlind ? "盲盘待验收"
+                    : (rep == null ? "" : BarExcelSecurity.fenToYuan(rep.getCashExpense()));
             Object cashExpectedCell = hideBlind ? "盲盘待验收"
                     : (rep == null ? "" : BarExcelSecurity.fenToYuan(rep.getCashExpected()));
             Object cashDiffCell = hideBlind ? "盲盘待验收"
                     : (s.getCashDiff() == null ? "" : BarExcelSecurity.fenToYuan(s.getCashDiff()));
+            Object receivedCell = hideBlind ? "盲盘待验收"
+                    : (s.getReceivedAmount() == null ? "" : BarExcelSecurity.fenToYuan(s.getReceivedAmount()));
             String blindLabel = Boolean.TRUE.equals(s.getBlind())
                     ? (Boolean.TRUE.equals(s.getAcceptPending()) ? "盲盘·待老板验收" : "盲盘·已验收") : "明盘";
             r1.add(Arrays.asList(
@@ -1234,14 +1261,14 @@ public class BarExcelService {
                     s.getClosedAt() == null ? "" : s.getClosedAt().format(DT_FMT),
                     BarExcelSecurity.escapeFormula(staffName(names, s.getClosedBy() != null ? s.getClosedBy() : s.getOpenedBy())),
                     BarExcelSecurity.fenToYuan(s.getFloatAmount()),
-                    rep == null ? "" : BarExcelSecurity.fenToYuan(rep.getCashIn()),
-                    rep == null ? "" : BarExcelSecurity.fenToYuan(rep.getCashTopup()),
-                    rep == null ? "" : BarExcelSecurity.fenToYuan(rep.getCashRefund()),
-                    rep == null ? "" : BarExcelSecurity.fenToYuan(rep.getCashExpense()),
+                    cashInCell,
+                    cashTopupCell,
+                    cashRefundCell,
+                    cashExpenseCell,
                     cashExpectedCell,
                     s.getCashCounted() == null ? "" : BarExcelSecurity.fenToYuan(s.getCashCounted()),
                     cashDiffCell,
-                    s.getReceivedAmount() == null ? "" : BarExcelSecurity.fenToYuan(s.getReceivedAmount())
+                    receivedCell
             ));
         }
 
@@ -1277,6 +1304,9 @@ public class BarExcelService {
         LocalDate from = fromDate != null ? fromDate : today.withDayOfMonth(1);
         LocalDate to = toDate != null ? toDate : today;
         if (from.isAfter(to)) throw invalidParamException("开始日期不能晚于结束日期");
+        if (ChronoUnit.DAYS.between(from, to) > MAX_EXPORT_SPAN_DAYS) {
+            throw invalidParamException("单次导出时间跨度不能超过 366 天");
+        }
 
         BarStockService.StockOverviewVO overview = stockService.overview(null, null, null, false, false);
         List<BarStockDocDO> docs = stockDocMapper.selectList(new LambdaQueryWrapperX<BarStockDocDO>()
@@ -1379,6 +1409,7 @@ public class BarExcelService {
 
     /** ④ 员工月度有效业绩与提成核算表（2 页：业绩与提成表 / 退款扣回与反结账明细，全字段公式转义） */
     public byte[] exportMonthlyCommission(String monthStr) {
+        moduleService.require(BarModules.PERF);
         permService.requireSeeBooks();
         YearMonth ym = parseYearMonth(monthStr);
         LocalDate today = bizDayService.today();
@@ -1495,6 +1526,11 @@ public class BarExcelService {
     // =========================================================================
 
     private void requireImportReadPerm(String biz) {
+        if (BIZ_MEMBER.equals(biz)) {
+            moduleService.requireMemberReadOrSpend();
+        } else if (BIZ_WINE.equals(biz)) {
+            moduleService.require(BarModules.WINE);
+        }
         BarPermService.Perms p = permService.current();
         if (p.isOwner() || p.isCanAdmin() || p.isCanSeeBooks()) {
             return;
@@ -1504,9 +1540,13 @@ public class BarExcelService {
 
     private void requireImportWritePerm(String biz) {
         if (BIZ_MEMBER.equals(biz)) {
+            moduleService.require(BarModules.MEMBER);
             // 期初储值余额迁入直接赋予会员本金与赠金，仅限门店店主
             permService.requireOwner("老店会员储值迁入");
             return;
+        }
+        if (BIZ_WINE.equals(biz)) {
+            moduleService.require(BarModules.WINE);
         }
         if (!permService.canAdmin()) {
             throw exception(PERM_DENIED, "批量迁店导入(" + bizLabel(biz) + ")");
@@ -1569,9 +1609,9 @@ public class BarExcelService {
                         ? str(m.get("costPriceYuan")) : fenOrEmpty(m.get("costPriceFen")));
                 cells.add(m.get("memberPriceYuan") != null && !str(m.get("memberPriceYuan")).isEmpty()
                         ? str(m.get("memberPriceYuan")) : fenOrEmpty(m.get("memberPriceFen")));
-                cells.add(storagePolicyLabel(asIntOrNull(m.get("storagePolicy"))));
+                cells.add(str(m.get("storagePolicy")));
                 cells.add(str(m.get("storageDays")));
-                cells.add(productStatusLabel(asIntOrNull(m.get("productStatus"))));
+                cells.add(str(m.get("productStatus")));
             }
             case BIZ_MEMBER -> {
                 cells.add(str(m.get("phone")));

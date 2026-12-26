@@ -195,7 +195,7 @@ onMounted(() => {
       <span>
         当前门店已被平台软冻结（{{ auth.me.frozenReason || '风控或账期冻结' }}），业务写入受限，仅支持只读查账与 Excel 对账导出。
       </span>
-      <span class="kb-badge kb-badge-crimson">1_100_057_001 写保护</span>
+      <span class="kb-badge is-crimson">1_100_057_001 写保护</span>
     </div>
 
     <div class="flex min-h-0 flex-1 overflow-hidden">

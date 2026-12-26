@@ -109,6 +109,8 @@ public class BarExcelController {
     private static void writeXlsx(HttpServletResponse response, String filename, byte[] bytes) throws IOException {
         response.setHeader("Content-Disposition", "attachment;filename=" + HttpUtils.encodeUtf8(filename));
         response.setHeader("X-Content-Type-Options", "nosniff");
+        response.setHeader("Cache-Control", "no-store, private");
+        response.setHeader("Pragma", "no-cache");
         response.setContentType(XLSX_CONTENT_TYPE);
         response.setContentLength(bytes.length);
         response.getOutputStream().write(bytes);

@@ -36,6 +36,21 @@ test('1. 越权拦截：非平台 super_admin（门店店主）严禁调 /bar/pl
 
   const r4 = await call('GET', '/bar/kyc/platform/detail', { ...A, query: { applyId: 1 } })
   assert.notEqual(r4.code, 0, '门店店主应被拦截 /bar/kyc/platform/detail')
+
+  // L3 P0-1 回归：带 visit-tenant-id 巡检头访问任何平台跨租户接口，必须被 BarVisitGuard 硬拦（1100007031），严禁绕过 @PreAuthorize
+  const patrolCtx = visit(ctx.root, A)
+  for (const [p, q] of [
+    ['/bar/platform/shops', { pageNo: 1, pageSize: 10 }],
+    ['/bar/kyc/platform/list', { pageNo: 1, pageSize: 10 }],
+    ['/bar/kyc/platform/detail', { applyId: 1 }],
+    ['/bar/pay/platform/routes', undefined],
+    ['/bar/sub/platform/global-threshold', undefined],
+    ['/bar/agent/platform/list', undefined],
+    ['/bar/module/shop-list', { tenantId: A.tenantId }]
+  ]) {
+    const pv = await call('GET', p, { ...patrolCtx, query: q })
+    assert.equal(pv.code, 1100007031, `带巡检头访问平台接口 ${p} 必须被 1100007031 硬拦截，实际：${JSON.stringify(pv)}`)
+  }
 })
 
 test('2. 跨租户分页总览：GET /bar/platform/shops 准确汇总两家新店且排除平台租户 1', async () => {

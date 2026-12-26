@@ -11,13 +11,23 @@ export interface PulseResp {
   orders: number
   methods: Record<string, number>
   memberTopup?: number
+  memberSpend?: number
+  totalReceived?: number
+  turnover?: number
+  giftCount?: number
   giftAmount?: number
   discountAmount?: number
-  refundCount?: number
-  refundAmount?: number
-  voidCount?: number
-  voidAmount?: number
-  points?: Array<{ label: string; amount: number; orders: number }>
+  points?: Array<{ label: string; rev: number; orders: number }>
+}
+
+export interface BossBoardResp {
+  received: number
+  refundCount: number
+  refundAmount: number
+  voidCount: number
+  voidAmount: number
+  voidMadeCount?: number
+  voidMadeAmount?: number
 }
 
 export interface ShiftItem {
@@ -56,14 +66,22 @@ export interface ShopOrphanRow {
   id: number
   orderId?: number | null
   channel: string
-  channelName?: string
-  outTradeNo: string
-  channelTradeNo?: string | null
+  txnNo: string
+  channelTxnNo?: string | null
   amount: number
-  orphanReason?: string | null
-  orphanStatus: number
+  note?: string | null
+  orphanRefundStatus?: number
+  orphanRefundTxnNo?: string | null
   orphanRefundedAt?: string | null
+  createTime?: string | null
   paidAt?: string | null
+}
+
+export interface LedgerCategoryItem {
+  key: string
+  kind?: string
+  amount: number
+  count?: number
 }
 
 export interface LedgerSummaryResp {
@@ -71,26 +89,29 @@ export interface LedgerSummaryResp {
   income?: number
   expense?: number
   balance?: number
-  fixedExpense?: number
-  spendExpense?: number
-  feeExpense?: number
+  fixed?: number
+  feeRateBp?: number
+  categories?: LedgerCategoryItem[]
 }
 
 export interface LedgerEntryRow {
   id: number
   source: string
-  bizDate?: string
-  category?: number
-  categoryLabel?: string
+  key?: string
+  date?: string
   amount: number
   note?: string
-  operatorName?: string
+  spentByName?: string
   spentAt?: string
+  removed?: boolean
   removedAt?: string | null
 }
 
 export const getPulseApi = (params?: { range?: string; date?: string; back?: number }) =>
   request.get<PulseResp>('/bar/work/pulse', params, { silent: true })
+
+export const getBossBoardApi = () =>
+  request.get<BossBoardResp>('/bar/work/boss', undefined, { silent: true })
 
 export const getCurrentShiftApi = () =>
   request.get<ShiftItem | null>('/bar/shift/current', undefined, { silent: true })
@@ -108,7 +129,7 @@ export const listShopOrphansApi = (onlyPending = true) =>
   request.get<ShopOrphanRow[]>('/bar/pay/orphans', { onlyPending }, { silent: true })
 
 export const refundShopOrphanApi = (data: { payTxnId: number; reason: string; requestId: string }) =>
-  request.post<{ refunded: boolean; outRefundNo?: string }>('/bar/pay/orphan-refund', data)
+  request.post<{ payTxnId: number; refundTxnNo?: string; channelRefundNo?: string; amount?: number }>('/bar/pay/orphan-refund', data)
 
 // ================= 2. Apache Fesod Excel 迁店导表与四大财务导出 =================
 
@@ -420,14 +441,15 @@ export interface AiBriefResp {
 }
 
 export interface AiAskResp {
-  question?: string
+  intent?: string
+  ok?: boolean
   answer?: string
-  text?: string
-  value?: number | string | null
-  unit?: string
+  amount?: number | null
+  count?: number | null
+  unit?: 'fen' | 'qty' | string | null
   reason?: string | null
-  rows?: Array<Record<string, unknown>>
-  suggestions?: string[]
+  rows?: Array<{ label: string; value: number }> | null
+  range?: { from?: string; to?: string; label?: string } | null
 }
 
 export const getAiBriefApi = () => request.get<AiBriefResp>('/bar/ai/brief', undefined, { silent: true })

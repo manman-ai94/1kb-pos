@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+import { BarApiError } from '@/api/http'
 import { allowShopMenu, SHOP_MENUS, useAuthStore } from '@/stores/auth'
 import { useTabsStore } from '@/stores/tabs'
 import { BRAND } from '@/utils/brand'
@@ -135,9 +136,12 @@ router.beforeEach(async (to) => {
   if (!auth.me) {
     try {
       await auth.loadMe(true)
-    } catch {
-      await auth.logout()
-      return { path: '/login', query: { expired: '1' }, replace: true }
+    } catch (err) {
+      if (err instanceof BarApiError && err.code === 401) {
+        await auth.logout()
+        return { path: '/login', query: { expired: '1' }, replace: true }
+      }
+      return { path: '/login', replace: true }
     }
   }
 

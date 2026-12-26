@@ -48,8 +48,9 @@ public class BarPlatformService {
         StringBuilder where = new StringBuilder(" WHERE t.deleted = 0 AND t.id <> 1 ");
         List<Object> params = new ArrayList<>();
         if (!kw.isEmpty()) {
-            where.append(" AND (t.name LIKE ? OR CAST(t.id AS CHAR) = ? OR u.username LIKE ? OR t.contact_name LIKE ?) ");
-            String like = "%" + kw + "%";
+            where.append(" AND (t.name LIKE ? ESCAPE '\\\\' OR CAST(t.id AS CHAR) = ? OR u.username LIKE ? ESCAPE '\\\\' OR t.contact_name LIKE ? ESCAPE '\\\\') ");
+            String escaped = kw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+            String like = "%" + escaped + "%";
             params.add(like);
             params.add(kw);
             params.add(like);
@@ -153,7 +154,7 @@ public class BarPlatformService {
                 }
             }
         } catch (Exception e) {
-            log.warn("[平台门店总览] 统计近7日通道占比异常：{}", e.getMessage());
+            log.error("[平台门店总览] 统计近7日通道占比失败，跳码预警可能失明", e);
         }
 
         LocalDateTime now = LocalDateTime.now();
@@ -192,7 +193,8 @@ public class BarPlatformService {
                 vo.setSubInTrial(inTrial);
                 vo.setAiActive(aiActive);
                 vo.setSubExpireAt(inTrial ? trialEnd : (aiExp != null ? aiExp : baseExp));
-                vo.setSubLabel(inTrial ? "5天试用中" : (aiActive ? "正常生效" : (st == BarShopSubDO.STATUS_DISABLED ? "已停用" : "已到期")));
+                vo.setSubLabel(st == BarShopSubDO.STATUS_DISABLED ? "已停用"
+                        : (inTrial ? "5天试用中" : (aiActive ? "正常生效" : "已到期")));
             } else {
                 vo.setSubInitialized(false);
                 vo.setSubLabel("未初始化");

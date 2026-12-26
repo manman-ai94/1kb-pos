@@ -216,6 +216,9 @@ public class BarShiftController {
         vo.setOpenedByName(name(names, shift.getOpenedBy()));
         vo.setClosedAt(shift.getClosedAt());
         vo.setClosedByName(shift.getClosedBy() == null ? null : name(names, shift.getClosedBy()));
+        vo.setFloatAmount(shift.getFloatAmount());
+        vo.setBlind(Boolean.TRUE.equals(shift.getBlind()));
+        vo.setAcceptPending(Boolean.TRUE.equals(shift.getAcceptPending()));
         vo.setReceivedAmount(shift.getReceivedAmount());
         vo.setCashCounted(shift.getCashCounted());
         vo.setCashDiff(shift.getCashDiff());
@@ -346,6 +349,9 @@ public class BarShiftController {
         private String openedByName;
         private LocalDateTime closedAt;
         private String closedByName;
+        private Integer floatAmount;
+        private Boolean blind;
+        private Boolean acceptPending;
         private Integer receivedAmount;
         private Integer cashCounted;
         private Integer cashDiff;

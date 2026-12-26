@@ -204,7 +204,7 @@ async function onCommitImport() {
 }
 
 function statusBadgeClass(st: string) {
-  if (st === 'ERROR' || st === 'WARN') return 'kb-badge kb-badge-crimson'
+  if (st === 'ERROR' || st === 'WARN') return 'kb-badge is-crimson'
   return 'kb-badge'
 }
 
@@ -331,8 +331,8 @@ function statusLabel(st: string) {
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="flex flex-wrap items-center gap-2 text-[12px]">
           <span class="kb-badge">总计 {{ counts.total }} 行</span>
-          <span class="kb-badge kb-badge-crimson">错误 {{ counts.err }}</span>
-          <span class="kb-badge kb-badge-crimson">异常预警 {{ counts.warn }}</span>
+          <span class="kb-badge is-crimson">错误 {{ counts.err }}</span>
+          <span class="kb-badge is-crimson">异常预警 {{ counts.warn }}</span>
           <span class="kb-badge">同名跳过 {{ counts.skip }}</span>
           <span class="kb-badge">校验通过 {{ counts.valid }}</span>
         </div>
@@ -458,7 +458,7 @@ function statusLabel(st: string) {
         <span class="kb-badge">成功入库 {{ commitResult.importedCount }} 条</span>
         <span class="kb-badge">同名/同号跳过 {{ commitResult.skippedCount }} 条</span>
         <span class="kb-badge">审计日志 #{{ commitResult.logId }}</span>
-        <span v-if="commitResult.idempotentReplay" class="kb-badge kb-badge-crimson">幂等重放保护命中</span>
+        <span v-if="commitResult.idempotentReplay" class="kb-badge is-crimson">幂等重放保护命中</span>
       </div>
       <div class="mt-3 font-mono text-[11px] text-[var(--kb-muted)]">
         requestId: {{ commitResult.requestId }}

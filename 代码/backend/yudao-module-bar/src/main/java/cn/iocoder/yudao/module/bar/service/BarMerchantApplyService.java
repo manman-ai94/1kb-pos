@@ -95,8 +95,9 @@ public class BarMerchantApplyService {
             params.add(status);
         }
         if (!kw.isEmpty()) {
-            where.append(" AND (a.apply_no LIKE ? OR a.merchant_name LIKE ? OR t.name LIKE ? OR CAST(a.tenant_id AS CHAR) = ?) ");
-            String like = "%" + kw + "%";
+            where.append(" AND (a.apply_no LIKE ? ESCAPE '\\\\' OR a.merchant_name LIKE ? ESCAPE '\\\\' OR t.name LIKE ? ESCAPE '\\\\' OR CAST(a.tenant_id AS CHAR) = ?) ");
+            String escaped = kw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+            String like = "%" + escaped + "%";
             params.add(like);
             params.add(like);
             params.add(like);

@@ -56,7 +56,9 @@ public class BarShopFreezeGuard implements HandlerInterceptor {
             return true;
         }
         String path = UrlPathHelper.defaultInstance.getPathWithinApplication(request);
-        if (EXEMPT_PATHS.stream().anyMatch(p -> MATCHER.match(p, path))) {
+        // 纵深防御：拒绝含 .. / ; / \ 的异常路径绕过白名单匹配
+        boolean suspiciousPath = path == null || path.contains("..") || path.contains(";") || path.contains("\\");
+        if (!suspiciousPath && EXEMPT_PATHS.stream().anyMatch(p -> MATCHER.match(p, path))) {
             return true;
         }
         LoginUser user = SecurityFrameworkUtils.getLoginUser();

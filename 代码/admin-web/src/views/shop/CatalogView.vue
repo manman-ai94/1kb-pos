@@ -172,7 +172,7 @@ onMounted(loadAll)
             </vxe-column>
             <vxe-column title="状态" width="84">
               <template #default="{ row }">
-                <span class="kb-badge" :class="row.status !== 0 ? 'kb-badge-crimson' : ''">{{ statusText(row.status) }}</span>
+                <span class="kb-badge" :class="row.status !== 0 ? 'is-crimson' : ''">{{ statusText(row.status) }}</span>
               </template>
             </vxe-column>
           </vxe-table>
@@ -205,7 +205,7 @@ onMounted(loadAll)
             </vxe-column>
             <vxe-column title="状态" width="90">
               <template #default="{ row }">
-                <span class="kb-badge" :class="!row.enabled ? 'kb-badge-crimson' : ''">{{ row.enabled ? '启用' : '停用' }}</span>
+                <span class="kb-badge" :class="!row.enabled ? 'is-crimson' : ''">{{ row.enabled ? '启用' : '停用' }}</span>
               </template>
             </vxe-column>
           </vxe-table>

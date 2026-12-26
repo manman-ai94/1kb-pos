@@ -15,6 +15,7 @@ import {
   exportInventoryApi,
   exportMonthlyRevenueApi,
   exportShiftBlindApi,
+  getBossBoardApi,
   getCurrentShiftApi,
   getLedgerEntriesApi,
   getLedgerSummaryApi,
@@ -22,6 +23,7 @@ import {
   listShiftsApi,
   listShopOrphansApi,
   refundShopOrphanApi,
+  type BossBoardResp,
   type LedgerEntryRow,
   type LedgerSummaryResp,
   type PulseResp,
@@ -40,6 +42,7 @@ const loading = ref(false)
 const exportingKey = ref('')
 
 const pulse = ref<PulseResp | null>(null)
+const bossBoard = ref<BossBoardResp | null>(null)
 const currentShift = ref<ShiftItem | null>(null)
 const shifts = ref<ShiftItem[]>([])
 const ledgerSummary = ref<LedgerSummaryResp | null>(null)
@@ -48,6 +51,31 @@ const orphans = ref<ShopOrphanRow[]>([])
 const activeTab = ref('shifts')
 
 const writeBlocked = computed(() => auth.isReadOnly || !!auth.me?.frozen)
+
+const feeExpenseFen = computed(() => {
+  const cats = ledgerSummary.value?.categories || []
+  return cats.find((c) => c.key === 'fee')?.amount ?? 0
+})
+
+const LEDGER_KEY_LABEL: Record<string, string> = {
+  stock: '进货',
+  fresh: '冰块水果',
+  repair: '维修',
+  other: '其他',
+  rent: '房租',
+  salary: '工资',
+  utility: '水电',
+  fixedOther: '其他固定',
+  fee: '支付手续费'
+}
+
+const CHANNEL_LABEL: Record<string, string> = {
+  wechat: '微信支付',
+  alipay: '支付宝',
+  allinpay: '通联聚合',
+  lakala: '拉卡拉聚合',
+  mock: '本地模拟'
+}
 
 const channelRows = computed(() => {
   const m = pulse.value?.methods || {}
@@ -65,12 +93,13 @@ async function loadAll() {
   try {
     const monthDate = `${selectedMonth.value}-01`
     const isCurrentMonth = selectedMonth.value === dayjs().format('YYYY-MM')
-    const [pRes, curRes, shRes, lsRes, leRes, orpRes] = await Promise.allSettled([
+    const [pRes, bRes, curRes, shRes, lsRes, leRes, orpRes] = await Promise.allSettled([
       getPulseApi(
         rangeMode.value === 'month' && !isCurrentMonth
           ? { range: 'month', date: monthDate }
           : { range: rangeMode.value }
       ),
+      getBossBoardApi(),
       getCurrentShiftApi(),
       listShiftsApi(),
       getLedgerSummaryApi(selectedMonth.value),
@@ -78,6 +107,7 @@ async function loadAll() {
       listShopOrphansApi(true)
     ])
     pulse.value = pRes.status === 'fulfilled' ? pRes.value : null
+    bossBoard.value = bRes.status === 'fulfilled' ? bRes.value : null
     currentShift.value = curRes.status === 'fulfilled' ? curRes.value : null
     shifts.value = shRes.status === 'fulfilled' ? shRes.value || [] : []
     ledgerSummary.value = lsRes.status === 'fulfilled' ? lsRes.value : null
@@ -112,7 +142,7 @@ function confirmOrphanRefund(row: ShopOrphanRow) {
   if (writeBlocked.value) return
   Modal.confirm({
     title: '二次确认：原路退回通道孤儿单？',
-    content: `将把通道单 ${row.outTradeNo} 的 ${formatYuan(row.amount)} 原路退回给客人，退回后不可撤销。`,
+    content: `将把通道单 ${row.txnNo || `#${row.id}`} 的 ${formatYuan(row.amount)} 原路退回给客人，退回后不可撤销。`,
     okText: '确认原路退回',
     okType: 'danger',
     cancelText: '取消',
@@ -205,10 +235,10 @@ onMounted(loadAll)
           class="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--kb-crimson-border)] bg-[var(--kb-surface)] px-3 py-2 text-[12px]"
         >
           <div class="flex flex-wrap items-center gap-3">
-            <span class="kb-badge kb-badge-crimson">{{ o.channelName || o.channel }}</span>
+            <span class="kb-badge is-crimson">{{ CHANNEL_LABEL[o.channel] || o.channel }}</span>
             <span class="kb-num font-semibold text-[var(--kb-crimson)]">{{ formatYuan(o.amount) }}</span>
-            <span class="font-mono text-[11px] text-[var(--kb-text-2)]">{{ o.outTradeNo }}</span>
-            <span class="text-[var(--kb-muted)]">{{ o.orphanReason || '超时关单后到账' }}</span>
+            <span class="font-mono text-[11px] text-[var(--kb-text-2)]">{{ o.txnNo }}</span>
+            <span class="text-[var(--kb-muted)]">{{ o.note || '超时关单后到账' }}</span>
           </div>
           <a-button
             size="small"
@@ -243,12 +273,12 @@ onMounted(loadAll)
         <div class="mt-1 text-[11px] text-[var(--kb-muted)]">老店迁入 MIGRATION_INIT 不计入</div>
       </div>
       <div class="kb-card p-4">
-        <div class="text-[12px] text-[var(--kb-muted)]">期间退款总额</div>
+        <div class="text-[12px] text-[var(--kb-muted)]">今日退款 / 期间赠酒优惠</div>
         <div class="mt-1.5 text-[24px] font-semibold">
-          <MoneyText :fen="pulse?.refundAmount ?? 0" :danger="(pulse?.refundAmount || 0) > 0" />
+          <MoneyText :fen="bossBoard?.refundAmount ?? 0" :danger="(bossBoard?.refundAmount || 0) > 0" />
         </div>
         <div class="mt-1 text-[11px] text-[var(--kb-muted)]">
-          共 {{ pulse?.refundCount ?? 0 }} 笔 · 退单 {{ pulse?.voidCount ?? 0 }} 份
+          今日退款 {{ bossBoard?.refundCount ?? 0 }} 笔 · 退单 {{ bossBoard?.voidCount ?? 0 }} 份 · 赠酒 {{ formatYuan(pulse?.giftAmount ?? 0) }}
         </div>
       </div>
       <div class="kb-card p-4">
@@ -258,7 +288,7 @@ onMounted(loadAll)
           <span v-else class="text-[15px] text-[var(--kb-muted)]">未开通记账模块</span>
         </div>
         <div v-if="ledgerSummary" class="mt-1 text-[11px] text-[var(--kb-muted)]">
-          月支出 {{ formatYuan(ledgerSummary.expense ?? 0) }}（含手续费 {{ formatYuan(ledgerSummary.feeExpense ?? 0) }}）
+          月支出 {{ formatYuan(ledgerSummary.expense ?? 0) }}（含手续费 {{ formatYuan(feeExpenseFen) }}）
         </div>
       </div>
     </div>
@@ -301,7 +331,7 @@ onMounted(loadAll)
             <vxe-column field="bizDate" title="营业日" width="110" />
             <vxe-column title="盲盘状态" width="120">
               <template #default="{ row }">
-                <span v-if="row.acceptPending" class="kb-badge kb-badge-crimson">待老板验收</span>
+                <span v-if="row.acceptPending" class="kb-badge is-crimson">待老板验收</span>
                 <span v-else class="kb-badge">{{ row.blind ? '盲盘已验' : '明盘' }}</span>
               </template>
             </vxe-column>
@@ -338,25 +368,27 @@ onMounted(loadAll)
             :scroll-y="{ enabled: true, gt: 30 }"
             :loading="loading"
           >
-            <vxe-column field="bizDate" title="营业日" width="110" />
+            <vxe-column field="date" title="营业日" width="110" />
             <vxe-column title="来源" width="100">
               <template #default="{ row }">
                 <span class="kb-badge">{{ row.source === 'cash' ? '钱箱现金' : '零散记账' }}</span>
               </template>
             </vxe-column>
-            <vxe-column field="categoryLabel" title="类别" width="100" />
+            <vxe-column title="类别" width="100">
+              <template #default="{ row }">{{ LEDGER_KEY_LABEL[row.key || ''] || row.key || '其他' }}</template>
+            </vxe-column>
             <vxe-column title="支出金额" width="130" align="right">
               <template #default="{ row }">
-                <span :class="row.removedAt ? 'line-through opacity-50' : ''">
+                <span :class="row.removed || row.removedAt ? 'line-through opacity-50' : ''">
                   <MoneyText :fen="row.amount" />
                 </span>
               </template>
             </vxe-column>
             <vxe-column field="note" title="备注说明" min-width="180" />
-            <vxe-column field="operatorName" title="经手人" width="100" />
+            <vxe-column field="spentByName" title="经手人" width="100" />
             <vxe-column title="状态" width="90">
               <template #default="{ row }">
-                <span v-if="row.removedAt" class="text-[11px] text-[var(--kb-muted)]">已作废</span>
+                <span v-if="row.removed || row.removedAt" class="text-[11px] text-[var(--kb-muted)]">已作废</span>
                 <span v-else class="kb-badge">有效</span>
               </template>
             </vxe-column>

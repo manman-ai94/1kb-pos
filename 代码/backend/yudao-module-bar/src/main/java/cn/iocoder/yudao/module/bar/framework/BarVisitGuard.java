@@ -58,6 +58,21 @@ public class BarVisitGuard implements HandlerInterceptor {
             "/admin-api/system/notify-message/get-unread-count",
             "/admin-api/system/notify-message/get-unread-list");
 
+    /**
+     * 1.2.0 L3 P0-1 加固：平台跨租户接口严禁带 visit-tenant-id 访问。
+     * 底座 TenantVisitContextInterceptor 会在设置 visitTenantId 后让 @PreAuthorize 跳过角色校验，
+     * 必须在此前置硬拦截，杜绝仅含 system:tenant:visit 的非 super_admin 平台子账号借巡检头越权查全平台敏感接口与 KYC 证照解密看图链接。
+     */
+    private static final List<String> VISIT_FORBIDDEN = List.of(
+            "/admin-api/bar/platform/**",
+            "/admin-api/bar/kyc/platform/**",
+            "/admin-api/bar/pay/platform/**",
+            "/admin-api/bar/sub/platform/**",
+            "/admin-api/bar/agent/platform/**",
+            "/admin-api/bar/module/shop-list",
+            "/admin-api/bar/module/set",
+            "/admin-api/bar/ledger/fee-set");
+
     private static final AntPathMatcher MATCHER = new AntPathMatcher();
 
     @Override
@@ -83,6 +98,9 @@ public class BarVisitGuard implements HandlerInterceptor {
         }
         // 按真正要走到的路径比（去掉前面的应用路径、解码），防止换个写法绕过
         String path = UrlPathHelper.defaultInstance.getPathWithinApplication(request);
+        if (VISIT_FORBIDDEN.stream().anyMatch(pattern -> MATCHER.match(pattern, path))) {
+            throw exception(PLATFORM_VISIT_SHOP_ONLY);
+        }
         if (VISIT_READABLE.stream().noneMatch(pattern -> MATCHER.match(pattern, path))) {
             throw exception(PLATFORM_VISIT_SHOP_ONLY);
         }

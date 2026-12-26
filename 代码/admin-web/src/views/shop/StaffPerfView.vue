@@ -162,7 +162,7 @@ onMounted(loadAll)
             <vxe-column field="operatorName" title="操作人" width="110" />
             <vxe-column title="动作标识" width="175">
               <template #default="{ row }">
-                <span class="kb-badge" :class="String(row.actionType).includes('EXCEL') ? 'kb-badge-crimson' : ''">
+                <span class="kb-badge" :class="String(row.actionType).includes('EXCEL') ? 'is-crimson' : ''">
                   {{ row.actionType }}
                 </span>
               </template>
@@ -182,7 +182,7 @@ onMounted(loadAll)
             </vxe-column>
             <vxe-column title="状态" width="90">
               <template #default="{ row }">
-                <span class="kb-badge" :class="row.status !== 0 ? 'kb-badge-crimson' : ''">{{ row.status === 0 ? '在职' : '已停用' }}</span>
+                <span class="kb-badge" :class="row.status !== 0 ? 'is-crimson' : ''">{{ row.status === 0 ? '在职' : '已停用' }}</span>
               </template>
             </vxe-column>
             <vxe-column field="loginDate" title="最近登录" min-width="160" />

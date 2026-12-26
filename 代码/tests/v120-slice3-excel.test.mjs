@@ -468,13 +468,57 @@ test('4. 四大财务导出 + 三大台账导出 + 公式转义核验 + 跨店�
   assert.ok(menuXml.includes('科罗娜特酿'), '门店 A 酒单导出应含已迁入酒品')
   assert.ok(menuXml.includes("'=CMD"), '公式注入单元格导出须保留单引号安全转义')
 
-  // 跨店隔离：门店 B 导出绝不含门店 A 的任何数据
+  // 跨店隔离 + L3 P1-4 回归：未开通 member / wine / perf 的门店 B 必须被拒绝导表与导出提成
+  const bNoMemberCommit = await call('POST', '/bar/excel/member/commit', {
+    ...B,
+    body: { requestId: rid(), rows: [{ phone: '13200001111', name: '无模块测试', levelCode: 'V0', principalYuan: '10', giftYuan: '0' }] }
+  })
+  assert.notEqual(bNoMemberCommit.code, 0, '未开通 member 模块严禁会员迁入')
+  const bNoPerfExport = await fetchBinary(`/bar/excel/export/commission?month=${curYm}`, B)
+  assert.ok(bNoPerfExport.ct.includes('application/json') || bNoPerfExport.status !== 200, '未开通 perf 模块严禁导出提成表')
+
+  // 给门店 B 开通 member 后，验证跨店导出绝不含门店 A 的任何数据
+  await setModules(ctx.root, B, ['member'])
   const menuB = await fetchBinary('/bar/excel/menu/export', B)
   const menuBXml = extractZipXmlText(menuB.buf)
   assert.ok(!menuBXml.includes('科罗娜特酿'), '跨店隔离：门店 B 严禁导出门店 A 酒单')
   const memberB = await fetchBinary('/bar/excel/member/export', B)
+  assert.equal(memberB.status, 200)
   const memberBXml = extractZipXmlText(memberB.buf)
   assert.ok(!memberBXml.includes('13811112222'), '跨店隔离：门店 B 严禁导出门店 A 会员')
+
+  // L3 P1-5 回归：① 非法 storagePolicy=99 / productStatus=99 必须被拒（不得静默篡改）；② 同 _rowNo 两条会员不撞唯一键 500
+  const badEnum = await call('POST', '/bar/excel/menu/commit', {
+    ...A,
+    body: {
+      requestId: rid(),
+      rows: [{ categoryName: '枚举测试', productName: '非法枚举酒', skuName: '支', unitRatio: 1, priceYuan: '50', storagePolicy: 99, productStatus: 99 }]
+    }
+  })
+  assert.equal(badEnum.code, 1100057013, '非法 storagePolicy/productStatus=99 必须校验拦停，不得静默篡改')
+
+  const dupRowNoRes = await call('POST', '/bar/excel/member/commit', {
+    ...A,
+    body: {
+      requestId: rid(),
+      rows: [
+        { _rowNo: 2, phone: '13855550001', name: '同行号甲', levelCode: 'V0', principalYuan: '10', giftYuan: '0' },
+        { _rowNo: 2, phone: '13855550002', name: '同行号乙', levelCode: 'V0', principalYuan: '20', giftYuan: '0' }
+      ]
+    }
+  })
+  assert.equal(dupRowNoRes.code, 0, '重复 _rowNo 两条不同会员应由服务端自增序号安全落库，不得抛 500：' + dupRowNoRes.msg)
+  assert.equal(dupRowNoRes.data.importedCount, 2)
+
+  // L3 P1-3 回归：盲盘待验收班次，非店主导出 shift-blind 必须同步隐藏 cashIn/cashTopup/cashExpected/cashDiff，防反算
+  sql(`UPDATE bar_shift SET status=1, open_key=NULL, blind=1, accept_pending=1, cash_counted=45000, cash_diff=-3888, received_amount=12345, report='{"cashIn":8888,"cashTopup":0,"cashRefund":0,"cashExpense":0,"cashExpected":48888,"received":12345}' WHERE tenant_id=${A.tenantId}`)
+  const blindExport = await fetchBinary(`/bar/excel/export/shift-blind?month=${curYm}`, adminStaff)
+  assert.equal(blindExport.status, 200)
+  const blindXml = extractZipXmlText(blindExport.buf)
+  assert.ok(blindXml.includes('盲盘待验收'), '非店主导出待验收盲盘必须标明盲盘待验收')
+  assert.ok(!blindXml.includes('88.88'), '非店主导出待验收盲盘严禁泄露现金实收(88.88)供反算应有现金')
+  assert.ok(!blindXml.includes('488.88'), '非店主导出待验收盲盘严禁泄露应有现金(488.88)')
+  assert.ok(!blindXml.includes('123.45'), '非店主导出待验收盲盘严禁泄露本班净实收(123.45)')
 
   // 权限拦截：普通服务员被拦，非店主 ADMIN 禁止导入会员期初余额且导出会员手机号脱敏
   const waiterRes = await call('POST', '/bar/excel/menu/commit', {

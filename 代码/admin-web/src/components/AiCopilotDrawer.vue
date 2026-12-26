@@ -48,7 +48,8 @@ interface ChatMsg {
   role: 'user' | 'assistant'
   text: string
   meta?: string
-  rows?: Array<Record<string, unknown>>
+  unit?: string | null
+  rows?: Array<{ label: string; value: number }>
 }
 
 const messages = ref<ChatMsg[]>([])
@@ -96,9 +97,22 @@ async function loadBrief() {
 }
 
 watch(
-  () => [props.open, auth.me?.shopId],
-  ([isOpen]) => {
-    if (isOpen) {
+  () => auth.me?.shopId,
+  () => {
+    // P2-1：平台巡检切换门店时立刻清空上一家店的问答与简报，杜绝跨店串话
+    messages.value = []
+    brief.value = null
+    briefError.value = ''
+    if (props.open) {
+      loadBrief()
+    }
+  }
+)
+
+watch(
+  () => props.open,
+  (isOpen) => {
+    if (isOpen && !brief.value && !loadingBrief.value) {
       loadBrief()
     }
   },
@@ -118,19 +132,23 @@ async function sendQuestion(raw?: string) {
   asking.value = true
   try {
     const res: AiAskResp = await askAiLedgerApi(q)
-    const reply = res.answer || res.text || res.reason || '已查询账本，暂无匹配指标。'
+    const reply = res.answer || '已查询账本，暂无匹配指标。'
     const metaParts: string[] = []
-    if (res.value != null && res.value !== '') {
-      metaParts.push(`指标值：${res.value}${res.unit ? ' ' + res.unit : ''}`)
+    if (res.range?.label) {
+      metaParts.push(res.range.label)
     }
-    if (res.reason && res.reason !== reply) {
-      metaParts.push(res.reason)
+    if (res.amount != null) {
+      metaParts.push(`金额：${formatYuan(res.amount)}`)
+    }
+    if (res.count != null) {
+      metaParts.push(`笔/份数：${res.count}`)
     }
     messages.value.push({
       id: msgSeq++,
       role: 'assistant',
       text: reply,
       meta: metaParts.join(' · ') || undefined,
+      unit: res.unit,
       rows: Array.isArray(res.rows) ? res.rows.slice(0, 6) : undefined
     })
   } catch (err) {
@@ -267,8 +285,11 @@ async function sendQuestion(raw?: string) {
             <div>{{ m.text }}</div>
             <div v-if="m.meta" class="kb-num mt-1 text-[11px] text-[var(--kb-muted)]">{{ m.meta }}</div>
             <div v-if="m.rows?.length" class="mt-1.5 space-y-1 border-t border-[var(--kb-border)] pt-1.5 text-[11px]">
-              <div v-for="(row, rIdx) in m.rows" :key="rIdx" class="truncate text-[var(--kb-muted)]">
-                {{ Object.entries(row).map(([k, v]) => `${k}: ${v}`).join(' · ') }}
+              <div v-for="(row, rIdx) in m.rows" :key="rIdx" class="flex items-center justify-between gap-2 text-[var(--kb-muted)]">
+                <span class="truncate">{{ row.label }}</span>
+                <span class="kb-num flex-none text-[var(--kb-text-2)]">
+                  {{ m.unit === 'fen' ? formatYuan(row.value) : row.value }}
+                </span>
               </div>
             </div>
           </div>
