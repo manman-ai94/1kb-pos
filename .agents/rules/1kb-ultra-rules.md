@@ -7,7 +7,7 @@ description: "1Kb 酒吧收银系统 Antigravity 常驻省额度与防粗心硬�
 
 > 动态版本、SQL 编号与测试条数**一律只认 `文档/协作总线.md` 第 2 节**，完整规程见 `GEMINI.md` 与 `文档/AI多模型协同开发工作流.md`。
 
-1. **主程与缓存纪律**：日常由 `Gemini 4 Neon` 单兵全栈直推（规划独立会话 `High`；编码独立会话 `Medium` 或 `Orchestrator (Neon)`）。**严禁同会话中途切换 `thinking_level`**（会击穿 Gemini 4 前缀缓存）。禁止无脑拉多代理蜂群读全仓；必须派发的简单子任务显式用 `flash` / `flash_lite`。
+1. **主程与缓存纪律**：日常由 `Gemini 4 Neon` 单兵全栈直推（规划独立会话 `High`；编码独立会话 `Medium` 或 `Orchestrator (Neon)`）。**严禁同会话中途切换 `thinking_level`**（会击穿 Gemini 4 前缀缓存）。禁止无脑拉多代理蜂群读全仓；必须派发的简单子任务显式用 `flash` / `flash_lite`。**主动清窗提醒**：每完成一个干净版本/垂直切片提交、切换阶段（规划 → 执行）或对话变长时，AI 必须主动提醒老板「该 `/compact` 或开新窗口了」并附 1 句新窗口开场口令。
 2. **先本机 0-Token，再自动分档审计**：
    - 改代码后跑定向测试，提交前跑全量：`bash .agents/skills/1kb-feature-delivery/scripts/fast-check.sh --fe all`（动 UI/配置加 `--mp`，单包 ≤ 2 MB）；
    - 常规审计统一走 `python3 代码/scripts/helium-audit.py`（默认调 **`gemini-decision-2`** 零输出 Token 预判 L1=`medium` / L2=`high` / L3=`xhigh`，禁止对纯文案小改无脑烧 `xhigh`）。
