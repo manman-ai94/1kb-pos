@@ -449,6 +449,7 @@ public class BarStaffService {
             uname = "m" + mobile;
         }
         Long resolvedDeptId = resolveDeptId(cmd.deptId());
+        requireDeptWithinScope(me, resolvedDeptId);
         String resolvedStaffNo = resolveUniqueStaffNo(cmd.staffNo(), null);
 
         UserSaveReqVO reqVO = new UserSaveReqVO();
@@ -505,7 +506,9 @@ public class BarStaffService {
         LambdaUpdateWrapper<BarStaffDO> uw = new LambdaUpdateWrapper<BarStaffDO>()
                 .eq(BarStaffDO::getId, row.getId());
         if (cmd.deptId() != null) {
-            uw.set(BarStaffDO::getDeptId, resolveDeptId(cmd.deptId()));
+            Long resolvedDeptId = resolveDeptId(cmd.deptId());
+            requireDeptWithinScope(me, resolvedDeptId);
+            uw.set(BarStaffDO::getDeptId, resolvedDeptId);
         }
         if (cmd.staffNo() != null) {
             String sn = resolveUniqueStaffNo(cmd.staffNo(), row.getId());
@@ -535,6 +538,21 @@ public class BarStaffService {
         }
         opLogService.record(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_STAFF_PERM,
                 cmd.userId(), "修改员工「" + cmd.nickname().trim() + "」档案与赠额配置");
+    }
+
+    /** 1.1.0 L3 P1-6：受限主管（非店主且限定了 viewDeptIds）建/改员工部门时，目标部门必须落在自身可见部门子树内 */
+    private void requireDeptWithinScope(Perms me, Long targetDeptId) {
+        if (me == null || me.isOwner() || targetDeptId == null) {
+            return;
+        }
+        List<Long> myScope = me.getViewDeptIds();
+        if (myScope == null || myScope.isEmpty()) {
+            return;
+        }
+        Set<Long> allowed = deptService.expandSubtreeIds(myScope);
+        if (!allowed.contains(targetDeptId)) {
+            throw exception(PERM_DENIED, "将员工划入可见范围以外的部门");
+        }
     }
 
     /** 1.1.0 Batch 2：批量设置员工月度赠送额度（支持独立覆盖 custom_gift_cap=1 或恢复跟随职位 custom_gift_cap=0） */

@@ -9,9 +9,7 @@
 		{ "path": "pages/home/index", "style": { "navigationStyle": "custom" } },
     // #endif
 		{ "path": "pages/login/index", "style": { "navigationStyle": "custom" } },
-    // #ifdef MP-WEIXIN
-    { "path": "pages/live62/index", "style": { "navigationStyle": "custom" } },
-    // #endif
+		{ "path": "pages/live62/index", "style": { "navigationStyle": "custom" } },
 		{ "path": "pages/password/index", "style": { "navigationStyle": "custom" } },
     // #ifndef MP-WEIXIN
 		{ "path": "pages/mine/index", "style": { "navigationStyle": "custom" } },
@@ -29,9 +27,6 @@
     // 对照页（原型的演示数据，跟 Gemini 原型并排比用）只编进网页版，小程序、App 的包里没有
     // #ifdef H5
     { "path": "pages/demo62/index", "style": { "navigationStyle": "custom" } },
-    // #endif
-    // #ifndef MP-WEIXIN
-    { "path": "pages/live62/index", "style": { "navigationStyle": "custom" } },
     // #endif
     { "path": "pages/guest/index", "style": { "navigationStyle": "custom" } }
 	],

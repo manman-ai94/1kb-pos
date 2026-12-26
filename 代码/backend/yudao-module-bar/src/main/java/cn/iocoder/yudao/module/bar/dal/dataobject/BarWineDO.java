@@ -84,5 +84,7 @@ public class BarWineDO extends BaseDO {
      * 同一个操作编号又来了只跟它比（见 BarWineService.store）。加这一栏（054）之前存的是空
      */
     private String requestSig;
+    /** 1.1.0 L3 P1-1：存入时门店是否开启存酒自动入库快照（日结 CJ、整支取酒 QJ、撤取 UQJ 均以此为准保持严格对称） */
+    private Boolean autoStockIn;
 
 }

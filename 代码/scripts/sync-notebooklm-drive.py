@@ -17,6 +17,7 @@ import datetime
 import glob
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -98,19 +99,28 @@ def pack_doc(entry: dict, version: str, desc: str, out_dir: str) -> tuple[str, s
     return name, out_path
 
 
-def run_gdrive(cmd: list[str], retries: int = 6) -> None:
+def run_cli(cmd: list[str], retries: int = 6) -> None:
     waits = [15, 25, 40, 60, 65]
     for attempt in range(1, retries + 1):
         p = subprocess.run(cmd, capture_output=True, text=True)
         if p.returncode == 0:
             return
         err = (p.stdout + "\n" + p.stderr).strip()
-        if ("RATE_LIMIT_EXCEEDED" in err or "rateLimitExceeded" in err) and attempt < retries:
+        if ("RATE_LIMIT_EXCEEDED" in err or "rateLimitExceeded" in err or "429" in err) and attempt < retries:
             sec = waits[min(attempt - 1, len(waits) - 1)]
-            print(f"  [Drive 限流] 等待 {sec} 秒后自动重试（第 {attempt}/{retries} 次）...", flush=True)
+            print(f"  [API 限流] 等待 {sec} 秒后自动重试（第 {attempt}/{retries} 次）...", flush=True)
             time.sleep(sec)
             continue
-        raise SystemExit(f"gdrive 命令失败：{' '.join(cmd)}\n{err}")
+        raise SystemExit(f"同步命令失败：{' '.join(cmd)}\n{err}")
+
+
+def sync_doc_via_gdocs(fid: str, local_path: str, name: str, tmp_dir: str) -> None:
+    txt = open(local_path, encoding="utf-8", errors="ignore").read()
+    ops_path = os.path.join(tmp_dir, f"ops_{fid}.json")
+    with open(ops_path, "w", encoding="utf-8") as f:
+        json.dump([{"op": "append", "text": txt}], f, ensure_ascii=False)
+    run_cli(["gdocs", "mutate", "batch", fid, "-f", ops_path, "--replace-all", "--auto-fit-tables=false"])
+    run_cli(["gdocs", "mutate", "rename", fid, name])
 
 
 def main():
@@ -121,6 +131,14 @@ def main():
     ap.add_argument("--pdf", default="", help="可选：若提供最新本地 PDF 路径，则同时原地覆盖 00 图册内容并重命名")
     ap.add_argument("--dry-run", action="store_true", help="仅打包校验，不上传 Drive")
     args = ap.parse_args()
+
+    has_gdrive = shutil.which("gdrive") is not None
+    has_gdocs = shutil.which("gdocs") is not None
+    if not args.dry_run and not has_gdrive and not has_gdocs:
+        raise SystemExit("未找到 gdrive 或 gdocs 命令，请先启用对应插件并完成登录授权。")
+    mode = "gdrive" if has_gdrive else "gdocs"
+    if not args.dry_run:
+        print(f"[引擎] 使用 {mode} 模式执行固定 ID 原地覆盖同步", flush=True)
 
     manifest = json.load(open(MANIFEST_PATH, encoding="utf-8"))
     today = datetime.date.today().isoformat()
@@ -138,14 +156,18 @@ def main():
                     kb = os.path.getsize(args.pdf) / 1024
                     print(f"[{entry['key']}] PDF 就绪：{name} ({kb:.1f} KB)", flush=True)
                     if not args.dry_run:
-                        run_gdrive(["gdrive", "mutate", "update", fid, args.pdf])
-                        run_gdrive(["gdrive", "mutate", "rename", fid, name])
+                        if has_gdrive:
+                            run_cli(["gdrive", "mutate", "update", fid, args.pdf])
+                            run_cli(["gdrive", "mutate", "rename", fid, name])
+                        else:
+                            print(f"[{entry['key']}] gdocs 模式不支持上传二进制 PDF，仅刷新命名", flush=True)
+                            run_cli(["gdocs", "mutate", "rename", fid, name])
                         print(f"[{entry['key']}] 已原地覆盖并刷名 Google Drive ID={fid}", flush=True)
                         time.sleep(2)
                 else:
                     print(f"[{entry['key']}] 同步刷版本号命名：{name}", flush=True)
                     if not args.dry_run:
-                        run_gdrive(["gdrive", "mutate", "rename", fid, name])
+                        run_cli([mode, "mutate", "rename", fid, name])
                         print(f"[{entry['key']}] 已原地刷新命名 Google Drive ID={fid}", flush=True)
                         time.sleep(1)
                 continue
@@ -157,8 +179,11 @@ def main():
             if args.dry_run:
                 continue
             fid = entry["id"]
-            run_gdrive(["gdrive", "mutate", "update", fid, local_path])
-            run_gdrive(["gdrive", "mutate", "rename", fid, name])
+            if has_gdrive:
+                run_cli(["gdrive", "mutate", "update", fid, local_path])
+                run_cli(["gdrive", "mutate", "rename", fid, name])
+            else:
+                sync_doc_via_gdocs(fid, local_path, name, tmp)
             print(f"[{entry['key']}] 已原地覆盖 Google Drive ID={fid}", flush=True)
             time.sleep(2)
 

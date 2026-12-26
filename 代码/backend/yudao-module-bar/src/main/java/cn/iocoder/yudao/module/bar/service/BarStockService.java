@@ -448,6 +448,15 @@ public class BarStockService {
         for (BarProductSkuDO sk : skuMapper.selectList(new LambdaQueryWrapperX<BarProductSkuDO>().in(BarProductSkuDO::getProductId, pids))) {
             skuById.put(sk.getId(), sk);
         }
+        // 1.1.0 L3 P2-3：PD 盘点单在建单时刻固化各商品账面库存快照 book_qty，审核时按盈亏差量 delta 叠加，绝不吞掉盘点挂起期间合法出入库！
+        Map<Long, Long> pdBookSnap = new HashMap<>();
+        if (isCheck) {
+            for (BarStockBalanceDO b : balanceMapper.selectList(new LambdaQueryWrapperX<BarStockBalanceDO>()
+                    .eq(BarStockBalanceDO::getWarehouseId, whId)
+                    .in(BarStockBalanceDO::getProductId, pids))) {
+                pdBookSnap.put(b.getProductId(), b.getQty() == null ? 0L : b.getQty());
+            }
+        }
 
         List<BarStockDocItemDO> builtItems = new ArrayList<>();
         long docTotalFen = 0;
@@ -508,6 +517,11 @@ public class BarStockService {
             row.setUnitRatio(ratio);
             row.setQty(it.qty());
             row.setBaseQty(baseQty);
+            if (isCheck) {
+                long snapBook = pdBookSnap.getOrDefault(p.getId(), 0L);
+                row.setBookQty(snapBook);
+                row.setDiffQty(baseQty - snapBook);
+            }
             row.setUnitPriceFen(unitPriceFen);
             row.setTotalPriceFen(totalPriceFen);
             builtItems.add(row);
@@ -586,11 +600,13 @@ public class BarStockService {
             long delta;
             long after;
             if (isCheck) {
-                after = it.getBaseQty();
-                delta = after - before;
+                // L3 P2-3：优先按建单时刻固化的账面快照 bookQty 计算盈亏差量 delta 并叠加到当前余额，保留挂起期合法出入库变动
+                long refBook = it.getBookQty() != null ? it.getBookQty() : before;
+                delta = it.getBaseQty() - refBook;
+                after = before + delta;
                 docItemMapper.update(null, new LambdaUpdateWrapper<BarStockDocItemDO>()
                         .eq(BarStockDocItemDO::getId, it.getId())
-                        .set(BarStockDocItemDO::getBookQty, before)
+                        .set(BarStockDocItemDO::getBookQty, refBook)
                         .set(BarStockDocItemDO::getDiffQty, delta));
             } else {
                 delta = doc.getDirection() >= 0 ? it.getBaseQty() : -it.getBaseQty();
@@ -659,6 +675,35 @@ public class BarStockService {
         LocalDateTime now = LocalDateTime.now();
         boolean isCheck = BarStockDocDO.TYPE_PD.equals(doc.getDocType());
         boolean isCg = BarStockDocDO.TYPE_CG.equals(doc.getDocType());
+        // 1.1.0 L3 P1-3：反审采购单 CG 前严格校验 LIFO——同库房同商品若存在更晚审核的已审 CG 单，硬拦截要求先按逆序反审较晚采购单，严防回写旧均价抹掉后续采购成本！
+        if (isCg && !prodIds.isEmpty()) {
+            LambdaQueryWrapperX<BarStockDocDO> laterQ = new LambdaQueryWrapperX<>();
+            laterQ.eq(BarStockDocDO::getWarehouseId, doc.getWarehouseId())
+                    .eq(BarStockDocDO::getDocType, BarStockDocDO.TYPE_CG)
+                    .eq(BarStockDocDO::getStatus, BarStockDocDO.STATUS_APPROVED)
+                    .ne(BarStockDocDO::getId, doc.getId());
+            if (doc.getAuditedAt() != null) {
+                LocalDateTime curAud = doc.getAuditedAt();
+                Long curId = doc.getId();
+                laterQ.and(w -> w.gt(BarStockDocDO::getAuditedAt, curAud)
+                        .or(w2 -> w2.eq(BarStockDocDO::getAuditedAt, curAud).gt(BarStockDocDO::getId, curId)));
+            } else {
+                laterQ.gt(BarStockDocDO::getId, doc.getId());
+            }
+            List<BarStockDocDO> laterCgDocs = docMapper.selectList(laterQ);
+            if (!laterCgDocs.isEmpty()) {
+                Map<Long, String> laterNoMap = laterCgDocs.stream()
+                        .collect(Collectors.toMap(BarStockDocDO::getId, BarStockDocDO::getDocNo, (a, b) -> a));
+                BarStockDocItemDO conflict = docItemMapper.selectOne(new LambdaQueryWrapperX<BarStockDocItemDO>()
+                        .in(BarStockDocItemDO::getDocId, laterNoMap.keySet())
+                        .in(BarStockDocItemDO::getProductId, prodIds)
+                        .last("LIMIT 1"));
+                if (conflict != null) {
+                    throw invalidParamException("商品「" + conflict.getProductName() + "」存在更晚审核的采购入库单「"
+                            + laterNoMap.getOrDefault(conflict.getDocId(), "") + "」，请先按逆序撤销较晚采购单后再反审本单");
+                }
+            }
+        }
 
         for (BarStockDocItemDO it : items) {
             BarStockBalanceDO bal = balMap.get(it.getProductId());
@@ -678,12 +723,6 @@ public class BarStockService {
             balanceMapper.update(null, balUw);
             writeLedger(doc.getWarehouseId(), it.getProductId(), it.getProductName(), before, revDelta, after,
                     doc.getId(), doc.getDocNo(), doc.getDocType(), "反审冲回 " + doc.getDocNo(), opId, now);
-            if (isCheck) {
-                docItemMapper.update(null, new LambdaUpdateWrapper<BarStockDocItemDO>()
-                        .eq(BarStockDocItemDO::getId, it.getId())
-                        .set(BarStockDocItemDO::getBookQty, null)
-                        .set(BarStockDocItemDO::getDiffQty, null));
-            }
         }
         if (isHs) {
             // Helium P0-2：HS 反审直接作废（STATUS_CANCELED），不可再被手工审核导致回收酒水双入库
@@ -825,36 +864,35 @@ public class BarStockService {
             }
         }
 
-        // 3) CJ 存酒自动入库（Helium P1-7：白名单仅统计 STATUS_STORED / STATUS_TAKEN，严防待审/驳回存酒虚增库存）
-        if (shopSettingService.wineAutoStockIn()) {
-            List<BarWineLogDO> storeLogs = wineLogMapper.selectList(new LambdaQueryWrapperX<BarWineLogDO>()
-                    .eq(BarWineLogDO::getShiftId, shiftId)
-                    .eq(BarWineLogDO::getType, BarWineLogDO.TYPE_STORE)
-                    .isNull(BarWineLogDO::getUndoneAt));
-            Set<Long> wineIds = storeLogs.stream().map(BarWineLogDO::getWineId).filter(Objects::nonNull).collect(Collectors.toSet());
-            if (!wineIds.isEmpty()) {
-                List<BarWineDO> wines = wineMapper.selectBatchIds(wineIds);
-                Set<Long> pids = wines.stream().map(BarWineDO::getProductId).filter(Objects::nonNull).collect(Collectors.toSet());
-                Map<Long, BarProductDO> managed = pids.isEmpty() ? Map.of()
-                        : productMapper.selectBatchIds(pids).stream()
-                        .filter(p -> Boolean.TRUE.equals(p.getManageStock()))
-                        .collect(Collectors.toMap(BarProductDO::getId, p -> p, (a, b) -> a));
-                Map<Long, BarWineDO> wineMap = wines.stream().collect(Collectors.toMap(BarWineDO::getId, w -> w, (a, b) -> a));
-                Map<Long, Long> cjQty = new TreeMap<>();
-                for (BarWineLogDO lg : storeLogs) {
-                    if (lg.getRemainAfter() == null || lg.getRemainAfter() < 100) continue;
-                    BarWineDO w = wineMap.get(lg.getWineId());
-                    if (w == null || w.getProductId() == null || !managed.containsKey(w.getProductId())) continue;
-                    if (!Objects.equals(w.getStatus(), BarWineDO.STATUS_STORED)
-                            && !Objects.equals(w.getStatus(), BarWineDO.STATUS_TAKEN)) {
-                        continue;
-                    }
-                    cjQty.merge(w.getProductId(), 1L, Long::sum);
+        // 3) CJ 存酒自动入库（Helium P1-7 + L3 P1-1：按每瓶存入时固化的 auto_stock_in 快照对称入库，且仅统计 STATUS_STORED / STATUS_TAKEN）
+        List<BarWineLogDO> storeLogs = wineLogMapper.selectList(new LambdaQueryWrapperX<BarWineLogDO>()
+                .eq(BarWineLogDO::getShiftId, shiftId)
+                .eq(BarWineLogDO::getType, BarWineLogDO.TYPE_STORE)
+                .isNull(BarWineLogDO::getUndoneAt));
+        Set<Long> wineIds = storeLogs.stream().map(BarWineLogDO::getWineId).filter(Objects::nonNull).collect(Collectors.toSet());
+        if (!wineIds.isEmpty()) {
+            List<BarWineDO> wines = wineMapper.selectBatchIds(wineIds);
+            Set<Long> pids = wines.stream().map(BarWineDO::getProductId).filter(Objects::nonNull).collect(Collectors.toSet());
+            Map<Long, BarProductDO> managed = pids.isEmpty() ? Map.of()
+                    : productMapper.selectBatchIds(pids).stream()
+                    .filter(p -> Boolean.TRUE.equals(p.getManageStock()))
+                    .collect(Collectors.toMap(BarProductDO::getId, p -> p, (a, b) -> a));
+            Map<Long, BarWineDO> wineMap = wines.stream().collect(Collectors.toMap(BarWineDO::getId, w -> w, (a, b) -> a));
+            Map<Long, Long> cjQty = new TreeMap<>();
+            for (BarWineLogDO lg : storeLogs) {
+                if (lg.getRemainAfter() == null || lg.getRemainAfter() < 100) continue;
+                BarWineDO w = wineMap.get(lg.getWineId());
+                if (w == null || w.getProductId() == null || !managed.containsKey(w.getProductId())) continue;
+                if (!Boolean.TRUE.equals(w.getAutoStockIn())) continue;
+                if (!Objects.equals(w.getStatus(), BarWineDO.STATUS_STORED)
+                        && !Objects.equals(w.getStatus(), BarWineDO.STATUS_TAKEN)) {
+                    continue;
                 }
-                if (!cjQty.isEmpty()) {
-                    createAndApproveAutoDocInTx(BarStockDocDO.TYPE_CJ, BarStockDocDO.DIR_IN, null, shiftId,
-                            cjQty, managed, "日结存酒自动入库（班次#" + shiftId + "）", null);
-                }
+                cjQty.merge(w.getProductId(), 1L, Long::sum);
+            }
+            if (!cjQty.isEmpty()) {
+                createAndApproveAutoDocInTx(BarStockDocDO.TYPE_CJ, BarStockDocDO.DIR_IN, null, shiftId,
+                        cjQty, managed, "日结存酒自动入库（班次#" + shiftId + "）", null);
             }
         }
     }

@@ -952,18 +952,24 @@ public class BarVoidApprovalService {
 
         transactionTemplate.executeWithoutResult(tx -> {
             BarOrderDO order = minSpendService.lockOrderWithSit(peek.getOrderId());
-            // 锁单后按真实状态二次校验审批权限，彻底消除并发结清/反结账导致的 TOCTOU 越权与非店主自审
+            // 锁单后按真实状态二次校验审批权限（含 1.1.0 L3 P2-2 六区细权 approveSwap/approveVoid），彻底消除并发 TOCTOU 越权与非店主自审
             if (reqType != BarVoidRequestDO.TYPE_OVER_GIFT) {
                 boolean lockedOnTablePaid = order.getStatus() == BarOrderDO.STATUS_PAID;
+                boolean lockedExtOk = ext == null || (reqType == BarVoidRequestDO.TYPE_SWAP
+                        ? !Boolean.FALSE.equals(ext.getApproveSwap())
+                        : !Boolean.FALSE.equals(ext.getApproveVoid()));
                 if (lockedOnTablePaid) {
-                    if (!perms.isOwner() && !perms.isCanRefund()) {
+                    if (!perms.isOwner() && (!perms.isCanRefund() || !lockedExtOk)) {
                         throw exception(PERM_DENIED);
                     }
                     if (!perms.isOwner() && Objects.equals(peek.getApplicantId(), reviewer)) {
                         throw exception(APPROVAL_SELF_DENIED);
                     }
-                } else if (!perms.isOwner() && !perms.isCanVoid()) {
+                } else if (!perms.isOwner() && (!perms.isCanVoid() || !lockedExtOk)) {
                     permService.requireVoid();
+                    if (!lockedExtOk) {
+                        throw exception(PERM_DENIED);
+                    }
                 }
             }
             int claimed = voidRequestMapper.update(null, new LambdaUpdateWrapper<BarVoidRequestDO>()
@@ -1382,6 +1388,9 @@ public class BarVoidApprovalService {
             if (swapSku != null) {
                 newItem.setSkuId(swapSku.getId());
                 newItem.setSkuName(swapSku.getName());
+                newItem.setUnitRatio(swapSku.getUnitRatio() != null && swapSku.getUnitRatio() >= 1 ? swapSku.getUnitRatio() : 1);
+            } else {
+                newItem.setUnitRatio(1);
             }
             newItem.setProductName(ne.getProductName());
             newItem.setPicUrl(prod != null ? prod.getPicUrl() : null);
@@ -1427,6 +1436,7 @@ public class BarVoidApprovalService {
                     cup.setProductId(ch.getProductId());
                     cup.setSkuId(ch.getSkuId());
                     cup.setSkuName(ch.getSkuName());
+                    cup.setUnitRatio(ch.getUnitRatio() != null && ch.getUnitRatio() >= 1 ? ch.getUnitRatio() : 1);
                     cup.setProductName(ch.getProductName());
                     cup.setPicUrl(ch.getPicUrl());
                     cup.setSpecText(ch.getSkuName() != null && !"份".equals(ch.getSkuName()) ? ch.getSkuName() : "");

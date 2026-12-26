@@ -177,7 +177,79 @@ public class BarPayController {
                 .map(a -> BarOrderController.toAdjustLine(a, order, name)).toList());
         vo.setReopens(reopenLines(order, name));
         vo.setSets(BeanUtils.toBean(payService.getSetLines(orderId), SetRespVO.class));
+        // 1.1.0 L3 P1-4：对齐订单遮罩口径——非店主且开启 hideOrderAmount 时对结账账单汇总与全部收/退/反结账明细金额脱敏归零
+        BarPermService.Perms curP = permService.current();
+        if (!curP.isOwner() && curP.getExtPerms() != null && Boolean.TRUE.equals(curP.getExtPerms().getHideOrderAmount())) {
+            applyPayInfoMask(vo);
+        }
         return success(vo);
+    }
+
+    private static void applyPayInfoMask(PayInfoRespVO vo) {
+        vo.setAmountMasked(true);
+        vo.setTotal(0);
+        vo.setReduceAmount(0);
+        vo.setPromoOff(0);
+        vo.setMemberPriceOff(0);
+        vo.setVoucherOff(0);
+        vo.setAutoWipeOff(0);
+        vo.setPotentialMemberPriceOff(0);
+        vo.setDiscount(0);
+        vo.setGrouponAmount(0);
+        vo.setGrouponPaid(0);
+        vo.setGrouponOff(0);
+        vo.setPayable(0);
+        vo.setPaid(0);
+        vo.setCredit(0);
+        vo.setDeposit(0);
+        vo.setMinSpend(0);
+        vo.setMinDiff(0);
+        vo.setRefunded(0);
+        vo.setRemaining(0);
+        vo.setSetDue(0);
+        vo.setNormalDue(0);
+        if (vo.getRedeemedVouchers() != null) {
+            vo.setRedeemedVouchers(vo.getRedeemedVouchers().stream()
+                    .map(v -> new BarMemberCouponService.VoucherRedeemResult(v.couponId(), v.code(), v.name(), 0, 0))
+                    .toList());
+        }
+        if (vo.getLogs() != null) {
+            vo.getLogs().forEach(l -> {
+                if (l.getText() != null) {
+                    l.setText(l.getText().replaceAll("¥\\s*[\\d,]+(?:\\.\\d+)?", "¥--"));
+                }
+            });
+        }
+        if (vo.getSettleItems() != null) {
+            vo.getSettleItems().forEach(s -> {
+                s.setShare(0);
+                s.setRefundable(0);
+                s.setCupRefunded(0);
+            });
+        }
+        if (vo.getPayments() != null) {
+            vo.getPayments().forEach(p -> {
+                p.setAmount(0);
+                p.setRefundedAmount(0);
+                if (p.getCouponFace() != null) p.setCouponFace(0);
+                if (p.getCouponOffset() != null) p.setCouponOffset(0);
+            });
+        }
+        if (vo.getRefunds() != null) {
+            vo.getRefunds().forEach(r -> r.setAmount(0));
+        }
+        if (vo.getAdjusts() != null) {
+            vo.getAdjusts().forEach(a -> a.setAmount(0));
+        }
+        if (vo.getReopens() != null) {
+            vo.getReopens().forEach(r -> {
+                r.setBeforeAmount(0);
+                if (r.getAfterAmount() != null) r.setAfterAmount(0);
+            });
+        }
+        if (vo.getSets() != null) {
+            vo.getSets().forEach(s -> s.setUnitPrice(0));
+        }
     }
 
     /** 这张单的每一次反结账：谁、几点、改前应收；改后应收是它之后下一次结清的应收（还没结就是空） */
@@ -794,6 +866,8 @@ public class BarPayController {
         private Integer normalDue;
         /** 能不能模拟"客人已付"。正式环境是 false */
         private Boolean fakePay;
+        /** 1.1.0 L3 P1-4：订单金额已遮罩标志 */
+        private Boolean amountMasked;
         /** 单上的团购套餐（团购券面板用），全退掉了的不列 */
         private List<SetRespVO> sets;
         private List<PaymentRespVO> payments;

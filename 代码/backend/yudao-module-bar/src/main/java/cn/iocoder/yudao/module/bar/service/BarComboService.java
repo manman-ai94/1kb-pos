@@ -875,6 +875,7 @@ public class BarComboService {
                     rc.setSkuId(cs.getId());
                     rc.setProductName(cp.getName());
                     rc.setSkuName(cs.getName());
+                    rc.setUnitRatio(cs.getUnitRatio() != null && cs.getUnitRatio() >= 1 ? cs.getUnitRatio() : 1);
                     rc.setPicUrl(cp.getPicUrl());
                     rc.setStationId(cp.getStationId() != null ? cp.getStationId() : BarProductDO.STATION_BAR);
                     rc.setSetQty(perComboQty);
@@ -988,6 +989,7 @@ public class BarComboService {
     public static class ResolvedChild {
         private Long productId;
         private Long skuId;
+        private Integer unitRatio;
         private String productName;
         private String skuName;
         private String picUrl;

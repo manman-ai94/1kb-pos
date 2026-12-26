@@ -57,7 +57,10 @@ const load = async (month?: string) => {
   data.value = summary
   entries.value = list
 }
-onMounted(() => load().catch(() => {}))
+const reloadQuiet = () => {
+  load().catch(() => {})
+}
+onMounted(() => reloadQuiet())
 
 // ---------- 月份 ----------
 /** 形如 2026-11 的月份往后推 n 个月（n 是负数就往前推） */
@@ -306,7 +309,7 @@ const saveFixed = async () => {
       </view>
     </view>
 
-    <ExpenseSheet :show="adding" :wide="wide" :list-mine="false" @close="adding = false" @done="load().catch(() => {})" />
+    <ExpenseSheet :show="adding" :wide="wide" :list-mine="false" @close="adding = false" @done="reloadQuiet" />
 
     <!-- 填固定开销 -->
     <view class="mask" :class="{ 'is-open': fixing }" style="z-index: 40" @click="fixing = false"></view>

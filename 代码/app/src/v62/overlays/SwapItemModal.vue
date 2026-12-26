@@ -121,6 +121,10 @@ async function onSubmit() {
   const newItems = pickedList.value.map((x) => ({ productId: x.productId, quantity: x.qty }))
   await submitSwapItem({ itemIds, newItems, reason: finalReason })
 }
+
+function onSearchInput(e: any) {
+  searchQuery.value = String((e && e.detail && e.detail.value) || '')
+}
 </script>
 
 <template>
@@ -145,7 +149,7 @@ async function onSubmit() {
             placeholder-style="color:#5E667A"
             class="flex-1 text-xs text-[#F4F6FA]"
             data-qa="swap-search-input"
-            @input="(e: any) => searchQuery = String((e && e.detail && e.detail.value) || '')"
+            @input="onSearchInput"
           />
           <text v-if="searchQuery" class="text-[10px] text-[#8E95A8] px-1 shrink-0" @click="searchQuery = ''">✕</text>
         </view>

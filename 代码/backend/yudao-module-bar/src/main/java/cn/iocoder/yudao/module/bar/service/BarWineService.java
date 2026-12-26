@@ -469,6 +469,7 @@ public class BarWineService implements BarVoidCheckHook {
         // 1.0.10 今日-8：单笔存多瓶同样共用同一个酒卡号与取酒号
         String orderCardNo = StrUtil.isNotBlank(sharedCardNo) ? sharedCardNo : genCardNo();
         String orderTakeCode = StrUtil.isNotBlank(sharedTakeCode) ? sharedTakeCode : genTakeCode();
+        boolean autoStockInSnap = shopSettingService.wineAutoStockIn();
         for (int i = 0; i < c.count(); i++) {
             BarWineDO wine = new BarWineDO();
             wine.setCustomerName(customer[0]);
@@ -491,6 +492,7 @@ public class BarWineService implements BarVoidCheckHook {
             wine.setRequestId(rid);
             wine.setBottleNo(rid == null ? null : i + 1);
             wine.setRequestSig(sig);
+            wine.setAutoStockIn(autoStockInSnap);
             // 同一个编号同时来了两次：后插的在第一瓶这里撞唯一索引（DuplicateKeyException），整个回滚，见 store
             wineMapper.insert(wine);
             BarWineLogDO log = log(wine.getId(), BarWineLogDO.TYPE_STORE, c.remain(), null, needAudit ? "待入库审核" : null, held, now);
@@ -964,11 +966,11 @@ public class BarWineService implements BarVoidCheckHook {
             uw.set(BarWineDO::getPhotoUrl, attachPhoto(photoId, log));
         }
         wineMapper.update(null, uw);
-        // 1.1.0 Batch 3 + Helium P1-9：整支取出管库存酒水时自动生成已生效 QJ 出库单（超长 rid 截断哈希防 VARCHAR(64) 溢出）
-        if (remainAfter == 0 && wine.getRemain() != null && wine.getRemain() >= 100 && wine.getProductId() != null) {
-            String safeQjRid = rid == null ? null : ("QJ:" + (rid.length() <= 30 ? rid : cn.hutool.crypto.digest.DigestUtil.sha256Hex(rid).substring(0, 24)));
+        // 1.1.0 Batch 3 + L3 P1-1：仅存入时已快照开启 autoStockIn 的整支存酒才生成 QJ 出库单，与日结 CJ(+1) 严格对称绝不双扣
+        if (Boolean.TRUE.equals(wine.getAutoStockIn()) && remainAfter == 0
+                && wine.getRemain() != null && wine.getRemain() >= 100 && wine.getProductId() != null) {
             stockService.recordWineTakeOutInTx(Map.of(wine.getProductId(), 1L),
-                    "存酒整支取出自动出库", safeQjRid);
+                    "存酒整支取出自动出库", safeQjRid(rid));
         }
         // Helium P2-6：单瓶取酒同步发取酒通知短信
         if (StrUtil.isNotBlank(wine.getCustomerPhone())) {
@@ -981,6 +983,13 @@ public class BarWineService implements BarVoidCheckHook {
         opLogService.record(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_WINE,
                 wine.getId(), "取酒「" + StrUtil.nullToEmpty(wine.getProductName()) + "」");
         return null;
+    }
+
+    /** 1.1.0 L3 P2-3：统一对 QJ 出库单 requestId 做超长哈希截断，严防超出 bar_stock_doc.request_id VARCHAR(64) */
+    private static String safeQjRid(String rid) {
+        if (rid == null || rid.isBlank()) return null;
+        String clean = rid.trim();
+        return "QJ:" + (clean.length() <= 30 ? clean : cn.hutool.crypto.digest.DigestUtil.sha256Hex(clean).substring(0, 24));
     }
 
     /** 这个操作编号的那一条取酒记录，没有是空 */
@@ -1079,12 +1088,12 @@ public class BarWineService implements BarVoidCheckHook {
                             .set(BarWineDO::getStatus, BarWineDO.STATUS_TAKEN)
                             .set(BarWineDO::getInUseOrderId, null)
                             .set(BarWineDO::getPhoneMiss, 0));
-                    if (w.getRemain() != null && w.getRemain() >= 100 && w.getProductId() != null) {
+                    if (Boolean.TRUE.equals(w.getAutoStockIn()) && w.getRemain() != null && w.getRemain() >= 100 && w.getProductId() != null) {
                         qjQty.merge(w.getProductId(), 1L, Long::sum);
                     }
                 }
                 if (!qjQty.isEmpty()) {
-                    stockService.recordWineTakeOutInTx(qjQty, "批量取酒整支自动出库", normRid == null ? null : ("QJ:" + normRid));
+                    stockService.recordWineTakeOutInTx(qjQty, "批量取酒整支自动出库", safeQjRid(normRid));
                 }
                 if (StrUtil.isNotBlank(expectedPhone) && !locked.isEmpty()) {
                     boolean showDet = Boolean.TRUE.equals(shopSettingService.smsConfig().getWineTakeShowDetail());
@@ -1467,8 +1476,9 @@ public class BarWineService implements BarVoidCheckHook {
         String who = staffNameService.getNickname(take.getOperatedBy());
         log(wine.getId(), BarWineLogDO.TYPE_UNDO_TAKE, before, null,
                 "撤销 " + take.getOperatedAt().format(TAKE_AT) + " " + who + "的取酒", held, now);
-        // 1.1.0 Batch 3 Helium P1-8：若撤销的是整支取出（remainBefore>=100 && remainAfter=0），同步冲回 QJ 自动出库库存防再次取出双扣
-        if (before >= 100 && Objects.equals(take.getRemainAfter(), 0) && wine.getProductId() != null) {
+        // 1.1.0 Batch 3 + L3 P1-1：仅对存入时 autoStockIn=true 的整支存酒撤销取酒才冲回 QJ 库存
+        if (Boolean.TRUE.equals(wine.getAutoStockIn()) && before >= 100
+                && Objects.equals(take.getRemainAfter(), 0) && wine.getProductId() != null) {
             stockService.recordWineUndoTakeInTx(wine.getProductId(), take.getId(),
                     "撤销整支取酒库存冲回（日志#" + take.getId() + "）");
         }
@@ -2500,7 +2510,7 @@ public class BarWineService implements BarVoidCheckHook {
                 if (targetRemain == 0) {
                     uw.set(BarWineDO::getStatus, BarWineDO.STATUS_TAKEN)
                       .set(BarWineDO::getInUseOrderId, null);
-                    if (wine.getRemain() != null && wine.getRemain() >= 100 && wine.getProductId() != null) {
+                    if (Boolean.TRUE.equals(wine.getAutoStockIn()) && wine.getRemain() != null && wine.getRemain() >= 100 && wine.getProductId() != null) {
                         smartQjQty.merge(wine.getProductId(), 1L, Long::sum);
                     }
                 } else if (orderId != null) {
@@ -2509,7 +2519,7 @@ public class BarWineService implements BarVoidCheckHook {
                 wineMapper.update(null, uw);
             }
             if (!smartQjQty.isEmpty()) {
-                stockService.recordWineTakeOutInTx(smartQjQty, "智能取酒整支自动出库", rid == null ? null : ("QJ:" + rid));
+                stockService.recordWineTakeOutInTx(smartQjQty, "智能取酒整支自动出库", safeQjRid(rid));
             }
             if (byCard && StrUtil.isNotBlank(card)) {
                 wineMapper.update(null, new LambdaUpdateWrapper<BarWineDO>()

@@ -152,6 +152,8 @@ function togglePickMember(c: any) {
   }
 }
 
+const allPageMembersPicked = computed(() => members.value.length > 0 && members.value.every((m: any) => isMemberPicked(m.id)))
+
 function toggleSelectAllMembers() {
   if (!members.value.length) return
   const allOn = members.value.every((m: any) => isMemberPicked(m.id))
@@ -218,7 +220,7 @@ async function confirmIssue() {
             <view class="flex items-center justify-between gap-2">
               <text class="text-[11px] font-medium text-[#CFD6E6]">发放对象（已选 {{ pickedCards.length }} 人）</text>
               <view class="flex items-center gap-2">
-                <text v-if="pickingMember && members.length" class="text-[10.5px] text-[#CFD6E6]" @click="toggleSelectAllMembers()">{{ members.every((m: any) => isMemberPicked(m.id)) ? '取消本页全选' : '全选本页' }}</text>
+                <text v-if="pickingMember && members.length" class="text-[10.5px] text-[#CFD6E6]" @click="toggleSelectAllMembers()">{{ allPageMembersPicked ? '取消本页全选' : '全选本页' }}</text>
                 <text class="text-[10.5px] k63-c-peach" @click="openMemberPicker()">{{ pickingMember ? '收起列表' : '批量选人' }}</text>
               </view>
             </view>

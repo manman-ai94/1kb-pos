@@ -220,8 +220,11 @@ function openGrouponPickIfNeeded(clean: string, gid?: any): boolean {
   return true
 }
 
+// 1.1.0 L3 P1-8：自定义 3 按钮选择层（抵扣此项 / 另挂新项 / 取消），彻底消除 uni.showModal res.cancel 误触发核销写操作
+const offsetPrompt = ref<{ clean: string; cand: any; snapOid: number } | null>(null)
+
 function promptOffsetIfNeeded(clean: string) {
-  // 0.9.6 #16 & 0.9.11 Bug#1：结账页点击两个验券统一先找本桌已点关联团购商品，提示是否直接抵扣（是=抵扣已点 / 否=再生成此券商品）
+  // 0.9.6 #16 & 0.9.11 Bug#1：结账页点击两个验券统一先找本桌已点关联团购商品，提示是否直接抵扣（抵扣此项 / 另挂新项 / 取消）
   const bySel = selectedId.value
     ? pendingList.value.find((x: any) => String(x._gid || x.menuId) === selectedId.value)
     : null
@@ -232,44 +235,41 @@ function promptOffsetIfNeeded(clean: string) {
   const samePre = byPre && selectedId.value && String(byPre._gid || byPre.menuId) === selectedId.value ? byPre : null
   const cand = selectedId.value ? (samePre || bySel) : (byPre || pendingList.value[0])
   if (!cand) return false
-  const snapOid = currentOrderId.value
-  uni.showModal({
-    title: '是否抵扣已点团购？',
-    content: `本桌已有已点待验券的团购商品「${cand.name}」（${fmt(cand.price)}），是否用券码 ${clean} 直接抵扣此单内存在的团购商品？`,
-    confirmText: '抵扣此项',
-    cancelText: '另挂新项',
-    success: async (res) => {
-      if (redeemingBusy.value || live.busy) return
-      if (live.on && snapOid > 0 && currentOrderId.value !== snapOid) {
-        showToast('当前桌台订单已变更，请重新核对后再验券', true)
-        return
-      }
-      if (res.confirm) {
-        const tidVal = live.on ? Number(cand._id) : (cand._id || cand.uid)
-        redeemingBusy.value = true
-        try {
-          await finishVerify(clean, cand._gid || undefined, tidVal)
-        } finally {
-          redeemingBusy.value = false
-        }
-      } else if (res.cancel) {
-        const rawId = selectedId.value || String(cand._gid || cand.menuId || '')
-        if (grouponSets.value.length > 1 && !rawId) {
-          showToast('另生成新商品请先点选下方对应团购套餐', true)
-          return
-        }
-        const gid = live.on && /^\d+$/.test(rawId) ? Number(rawId) : (rawId || undefined)
-        if (openGrouponPickIfNeeded(clean, gid)) return
-        redeemingBusy.value = true
-        try {
-          await finishVerify(clean, gid, undefined)
-        } finally {
-          redeemingBusy.value = false
-        }
-      }
-    },
-  })
+  offsetPrompt.value = { clean, cand, snapOid: currentOrderId.value }
   return true
+}
+
+async function onOffsetPromptChoice(mode: 'offset' | 'new') {
+  const p = offsetPrompt.value
+  offsetPrompt.value = null
+  if (!p || redeemingBusy.value || live.busy) return
+  if (live.on && p.snapOid > 0 && currentOrderId.value !== p.snapOid) {
+    showToast('当前桌台订单已变更，请重新核对后再验券', true)
+    return
+  }
+  if (mode === 'offset') {
+    const tidVal = live.on ? Number(p.cand._id) : (p.cand._id || p.cand.uid)
+    redeemingBusy.value = true
+    try {
+      await finishVerify(p.clean, p.cand._gid || undefined, tidVal)
+    } finally {
+      redeemingBusy.value = false
+    }
+  } else {
+    const rawId = selectedId.value || String(p.cand._gid || p.cand.menuId || '')
+    if (grouponSets.value.length > 1 && !rawId) {
+      showToast('另生成新商品请先点选下方对应团购套餐', true)
+      return
+    }
+    const gid = live.on && /^\d+$/.test(rawId) ? Number(rawId) : (rawId || undefined)
+    if (openGrouponPickIfNeeded(p.clean, gid)) return
+    redeemingBusy.value = true
+    try {
+      await finishVerify(p.clean, gid, undefined)
+    } finally {
+      redeemingBusy.value = false
+    }
+  }
 }
 
 function triggerScan() {
@@ -637,6 +637,21 @@ async function confirmVerify() {
         @close="confirmOpen = false; confirmGroup = null; confirmGrouponSet = null"
         @confirm="onConfirmModalSubmit"
       />
+
+      <!-- 1.1.0 L3 P1-8：安全 3 按钮抵扣确认弹层（点蒙层或取消绝不触发核销写操作） -->
+      <view v-if="offsetPrompt" class="fixed inset-0 z-50 flex items-center justify-center px-6" style="background:rgba(0,0,0,0.78);" @click="offsetPrompt = null">
+        <view class="w-full rounded-2xl bg-[#101016] border border-white/[0.12] p-5 space-y-3" @click.stop>
+          <view class="text-sm font-semibold text-[#F4F6FA]">是否抵扣已点团购？</view>
+          <view class="text-xs text-[#9DA4B8] leading-relaxed">
+            本桌已有已点待验券的团购商品「{{ offsetPrompt.cand.name }}」（{{ fmt(offsetPrompt.cand.price) }}），请确认用券码 {{ offsetPrompt.clean }} 抵扣此项，或另挂为新项：
+          </view>
+          <view class="space-y-2 pt-1">
+            <view class="as-btn w-full py-2.5 rounded-full btn-vapor text-xs font-semibold text-center" @click="onOffsetPromptChoice('offset')">抵扣此项</view>
+            <view class="as-btn w-full py-2.5 rounded-full btn-silver text-xs font-medium text-center" @click="onOffsetPromptChoice('new')">另挂新项</view>
+            <view class="as-btn w-full py-2 rounded-full btn-dark text-xs text-[#9DA4B8] text-center" @click="offsetPrompt = null">取消</view>
+          </view>
+        </view>
+      </view>
     </view>
   </view>
 </template>

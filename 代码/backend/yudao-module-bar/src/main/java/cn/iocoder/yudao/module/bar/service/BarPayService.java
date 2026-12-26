@@ -2057,12 +2057,18 @@ public class BarPayService {
         boolean posOn = !Boolean.FALSE.equals(st.getWipePosEnabled());
         boolean isScan = Boolean.TRUE.equals(order.getSelfOpened());
         if (scanOn != posOn && order.getId() != null) {
-            BarOrderBatchDO latest = batchMapper.selectOne(new LambdaQueryWrapperX<BarOrderBatchDO>()
+            // 1.1.0 L3 P2-4：双抹零开关异构时按整单全部有效批次归属判断渠道，纯扫码走扫码、纯收银走收银、混单保持开台来源 selfOpened 稳定不因单轮加酒翻转整单
+            List<BarOrderBatchDO> activeBatches = batchMapper.selectList(new LambdaQueryWrapperX<BarOrderBatchDO>()
                     .eq(BarOrderBatchDO::getOrderId, order.getId())
-                    .orderByDesc(BarOrderBatchDO::getId)
-                    .last("LIMIT 1"));
-            if (latest != null) {
-                isScan = Boolean.TRUE.equals(latest.getSelfOrder());
+                    .ne(BarOrderBatchDO::getPrepayCanceled, true));
+            if (!activeBatches.isEmpty()) {
+                boolean hasScan = activeBatches.stream().anyMatch(b -> Boolean.TRUE.equals(b.getSelfOrder()));
+                boolean hasPos = activeBatches.stream().anyMatch(b -> !Boolean.TRUE.equals(b.getSelfOrder()));
+                if (hasScan && !hasPos) {
+                    isScan = true;
+                } else if (!hasScan && hasPos) {
+                    isScan = false;
+                }
             }
         }
         int candidate = shopSettingService.calcAutoWipeFen(baseNormal, isScan);

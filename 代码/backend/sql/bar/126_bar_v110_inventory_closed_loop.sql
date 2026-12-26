@@ -52,6 +52,15 @@ BEGIN
             ADD COLUMN stock_snapshot_json TEXT NULL COMMENT '1.1.0 结清/反结账时管库存酒水净基准数量快照JSON';
     END IF;
 
+    -- 1.1.0 Batch 3 L3 P1-1：存酒表固化存入时刻是否开启「存酒自动入库」快照，确保日结 CJ(+1)、取酒 QJ(-1)、撤销取酒 UQJ(+1) 严格对称不双扣
+    IF NOT EXISTS (
+        SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'bar_wine' AND COLUMN_NAME = 'auto_stock_in'
+    ) THEN
+        ALTER TABLE bar_wine
+            ADD COLUMN auto_stock_in TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1.1.0 存入时是否开启存酒自动入库快照（1=走CJ/QJ/UQJ对称闭环，0=不进出库存）';
+    END IF;
+
     -- 首次新增 manage_stock 列时，按商品类型与分类名称一次性智能回填（酒水默认1，小吃/果盘/店内套餐/团购/其他默认0）
     IF v_added_manage_stock = 1 THEN
         UPDATE bar_product p

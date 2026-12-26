@@ -2062,7 +2062,7 @@ public class BarOrderService {
             cup.setProductId(rc.getProductId());
             cup.setSkuId(rc.getSkuId());
             cup.setSkuName(rc.getSkuName());
-            cup.setUnitRatio(1);
+            cup.setUnitRatio(rc.getUnitRatio() != null && rc.getUnitRatio() >= 1 ? rc.getUnitRatio() : 1);
             cup.setProductName(rc.getProductName());
             cup.setPicUrl(rc.getPicUrl());
             cup.setSpecText(rc.getSkuName() != null && !"份".equals(rc.getSkuName()) ? rc.getSkuName() : "");

@@ -294,6 +294,9 @@ public class BarOpenGiftService {
                     if (defSku != null) {
                         row.setSkuId(defSku.getId());
                         row.setSkuName(defSku.getName());
+                        row.setUnitRatio(defSku.getUnitRatio() != null && defSku.getUnitRatio() >= 1 ? defSku.getUnitRatio() : 1);
+                    } else {
+                        row.setUnitRatio(1);
                     }
                     row.setProductName(product.getName());
                     row.setPicUrl(product.getPicUrl());

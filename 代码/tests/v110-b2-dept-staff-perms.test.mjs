@@ -428,7 +428,21 @@ test('6) Helium 红队回归：P0-1 存白名单不抹零月赠额、P0-2 viewDe
   assert.equal(maskedGet2.payable, 0)
   assert.equal(maskedGet2.batches[0].amount, 0)
   assert.equal(maskedGet2.batches[0].items[0].unitPrice, 0)
+  assert.equal(maskedGet2.batches[0].items[0].origUnitPrice, 0, 'L3 P2-1 ItemRespVO.origUnitPrice 必须归零')
   assert.equal(maskedGet2.hasUnpaid, true)
+
+  // L3 P1-4：GET /bar/pay/info 必须同步遵循 hideOrderAmount 遮罩，绝不向受限员工泄明文金额
+  const maskedPay = ok(await get(staffWeakAdmin, '/bar/pay/info', { orderId: oid2 }), '遮罩角色查/pay/info')
+  assert.equal(maskedPay.amountMasked, true, 'L3 P1-4 /pay/info 必须打标 amountMasked=true')
+  assert.equal(maskedPay.total, 0)
+  assert.equal(maskedPay.payable, 0)
+  assert.equal(maskedPay.remaining, 0)
+  assert.equal(maskedPay.normalDue, 0)
+
+  // L3 P1-6：staffWeakAdmin 自身 viewDeptIds=[deptKitchenId]，企图将新建员工划入 deptSalesId（子树之外）-> 必拦！
+  fail(await post(staffWeakAdmin, '/bar/staff/create-v2', {
+    nickname: '越权归属部号', mobile: '139' + sfx + '903', positionId: posWaiter, deptId: deptSalesId, viewDeptIds: [deptKitchenId],
+  }), 'L3 P1-6 受限主管不得将员工划入可见范围以外部门')
 
   // P1-4：非店主省略 operatorId 查 /op-log 绝不能看到店主操作日志
   const weakLogs = ok(await get(staffWeakAdmin, '/bar/staff/op-log', { pageNo: 1, pageSize: 50 }), '非店主省略operatorId查日志')

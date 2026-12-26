@@ -441,3 +441,71 @@ test('4) Helium 回归红线：权限与成本隔离 + HS反审禁重审 + 跨�
   const hs3b = ok(await post(staffApprover, '/bar/wine-recycle/stock-in', { recycleItemIds: [rc3ItemId], requestId: hs3Rid }), '同rid同明细幂等重放')
   assert.equal(hs3b.id, hs3a.id)
 })
+
+test('5) L3 红队终审回归：P1-1 存酒快照对称防双扣 + P1-3 CG反审LIFO + P1-5 costPrice 脱敏 + P2-3 PD挂起期出入库不丢失', async () => {
+  // 5.1 L3 P1-1：wineAutoStockIn=false 时存整支酒并取出，绝不触发 QJ(-1) 双扣库存（即便取酒前刚打开 wineAutoStockIn 开关也不失配！）
+  ok(await post(A, '/bar/shop-setting/params', { wineAutoStockIn: false }), '确保关闭存酒自动入库')
+  const wBeforeOff = ok(await get(A, '/bar/stock/overview'), '关开关前山崎').items.find((x) => x.productId === prodWhiskyId).qty
+  const stOffIds = ok(await post(A, '/bar/wine/store', {
+    productId: prodWhiskyId, customerName: '赵总', customerPhone: '13700137777', remain: 100, count: 1, days: 30,
+  }), '关开关时存1支山崎')
+  const wOffId = Array.isArray(stOffIds) ? stOffIds[0] : stOffIds
+  // 模拟切开开关再取酒 -> 该瓶快照 auto_stock_in=false，取酒绝不扣 QJ(-1)
+  ok(await post(A, '/bar/shop-setting/params', { wineAutoStockIn: true }), '取酒前切开开关')
+  ok(await post(A, '/bar/wine/take', { id: wOffId, customerPhone: '13700137777', remainAfter: 0, requestId: rid() }), '取出关开关期存的酒')
+  assert.equal(
+    ok(await get(A, '/bar/stock/overview'), '关开关期存酒取出后库存不变').items.find((x) => x.productId === prodWhiskyId).qty,
+    wBeforeOff,
+    'L3 P1-1 关开关期间存入的酒取出时严禁生成 QJ 双扣库存',
+  )
+  ok(await post(A, '/bar/shop-setting/params', { wineAutoStockIn: false }), '恢复关闭存酒自动入库')
+
+  // 5.2 L3 P1-3：CG1 -> CG2 连续采购同商品 -> 反审 CG1 必被 LIFO 硬拦，先反审 CG2 后再反审 CG1 才放行并精确还原均价
+  const oldAvg = ok(await get(A, '/bar/stock/overview'), 'LIFO前均价').items.find((x) => x.productId === prodWhiskyId).avgCostFen
+  const cg1 = ok(await post(staffApprover, '/bar/stock/doc/create', {
+    docType: 'CG', requestId: rid(), approveImmediately: true,
+    items: [{ productId: prodWhiskyId, qty: 2, unitPriceFen: 10000 }],
+  }), '采购CG1')
+  const cg2 = ok(await post(staffApprover, '/bar/stock/doc/create', {
+    docType: 'CG', requestId: rid(), approveImmediately: true,
+    items: [{ productId: prodWhiskyId, qty: 2, unitPriceFen: 20000 }],
+  }), '采购CG2')
+  fail(await post(staffApprover, '/bar/stock/doc/unapprove', { id: cg1.id }), 'L3 P1-3 存在更晚已审CG2时严禁反审CG1抹掉均价')
+  ok(await post(staffApprover, '/bar/stock/doc/unapprove', { id: cg2.id }), '先逆序反审CG2')
+  ok(await post(staffApprover, '/bar/stock/doc/unapprove', { id: cg1.id }), '再反审CG1放行')
+  assert.equal(ok(await get(A, '/bar/stock/overview'), '逆序反审后均价恢复').items.find((x) => x.productId === prodWhiskyId).avgCostFen, oldAvg)
+  ok(await post(staffApprover, '/bar/stock/doc/cancel', { id: cg2.id }), '作废CG2')
+  ok(await post(staffApprover, '/bar/stock/doc/cancel', { id: cg1.id }), '作废CG1')
+
+  // 5.3 L3 P1-5：/bar/product/get 与 /page 对无成本权员工脱敏 costPrice=null，店主可见真实 costPrice
+  const prodCostId = ok(await post(A, '/bar/product/create', {
+    categoryId: catWineId, name: '成本保密单麦', price: 68000, costPrice: 22000, status: 0, sort: 9,
+  }), '店主建带成本价商品')
+  assert.equal(ok(await get(A, '/bar/product/get', { id: prodCostId }), '店主查商品').costPrice, 22000)
+  assert.equal(ok(await get(staffPlain, '/bar/product/get', { id: prodCostId }), '普通员工查商品').costPrice, null, 'L3 P1-5 无成本权限不得读取 costPrice')
+  const plainPage = ok(await get(staffPlain, '/bar/product/page', { pageNo: 1, pageSize: 100, status: 0 }), '普通员工分页查商品')
+  const hitInPage = plainPage.list.find((x) => x.id === prodCostId)
+  assert.ok(hitInPage && hitInPage.costPrice == null, 'L3 P1-5 /product/page 必须脱敏 costPrice')
+
+  // 5.4 L3 P2-3：待审 PD 盘点单建单时固化账面快照 -> 盘点挂起期间审核合法 CG(+5) -> 再审核 PD(盘亏-1) -> 最终净变化 = +5 - 1 = +4，绝不吞掉挂起期采购！
+  const wBeforePd = ok(await get(A, '/bar/stock/overview'), 'PD前山崎').items.find((x) => x.productId === prodWhiskyId).qty
+  const pdSnap = ok(await post(staffApprover, '/bar/stock/doc/create', {
+    docType: 'PD', requestId: rid(), approveImmediately: false,
+    items: [{ productId: prodWhiskyId, qty: wBeforePd - 1 }],
+  }), '建待审PD快照盘亏-1')
+  const cgMid = ok(await post(staffApprover, '/bar/stock/doc/create', {
+    docType: 'CG', requestId: rid(), approveImmediately: true,
+    items: [{ productId: prodWhiskyId, qty: 5, unitPriceFen: oldAvg }],
+  }), 'PD挂起期合法采购+5')
+  ok(await post(staffApprover, '/bar/stock/doc/approve', { id: pdSnap.id }), '审核PD叠加盘亏-1')
+  assert.equal(
+    ok(await get(A, '/bar/stock/overview'), 'PD审核后应保留挂起期CG+5并叠加盘亏-1').items.find((x) => x.productId === prodWhiskyId).qty,
+    wBeforePd + 5 - 1,
+    'L3 P2-3 PD 审核严禁直接覆写吞掉盘点挂起期合法采购',
+  )
+  // 清理还原（反审并作废）
+  ok(await post(staffApprover, '/bar/stock/doc/unapprove', { id: pdSnap.id }), '反审pdSnap')
+  ok(await post(staffApprover, '/bar/stock/doc/cancel', { id: pdSnap.id }), '作废pdSnap')
+  ok(await post(staffApprover, '/bar/stock/doc/unapprove', { id: cgMid.id }), '反审cgMid')
+  ok(await post(staffApprover, '/bar/stock/doc/cancel', { id: cgMid.id }), '作废cgMid')
+})

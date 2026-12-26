@@ -279,7 +279,9 @@ async function ensureProducts() {
   try {
     const list = await getSimpleProducts()
     products.value = (list || []).filter((x) => x.status === 0)
-  } catch (_) {}
+  } catch (e: any) {
+    toast((e && e.message) || '加载可赠酒水列表失败')
+  }
 }
 
 function selectRail(mode: 'all' | 'dept' | 'pos', id: number) {
@@ -1252,7 +1254,7 @@ onShow(() => {
 .st-mini-red { padding: 0 12px; height: 34px; border-radius: 10px; background: linear-gradient(135deg, #C4253D, #8C1327); color: #fff; font-size: 11.5px; font-weight: 600; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .st-mini-del { padding: 8px 14px; border-radius: 10px; background: rgba(196,37,61,0.18); color: #FF8DA3; font-size: 12px; }
 
-.st-split { flex: 1; min-height: 0; display: flex; border-top: 1px solid rgba(255,255,255,0.06); }
+.st-split { flex: 1; height: 0; min-height: 0; display: flex; border-top: 1px solid rgba(255,255,255,0.06); }
 .st-rail { width: 92px; flex-shrink: 0; background: #0A0A0F; border-right: 1px solid rgba(255,255,255,0.06); }
 .st-rail-sec { font-size: 9.5px; color: #63697B; padding: 10px 8px 4px; }
 .st-rail-item { padding: 9px 8px; font-size: 11.5px; color: #8E93A4; border-left: 2px solid transparent; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

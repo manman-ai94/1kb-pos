@@ -181,6 +181,27 @@ function previewWinePhoto(url: string) {
   if (full) uni.previewImage({ urls: [full] })
 }
 
+function swapOldText(r: any): string {
+  if (r && r.swapOldItems && r.swapOldItems.length > 1) {
+    return r.swapOldItems.map((x: any) => x.productName + '×' + x.quantity).join('、')
+  }
+  return (r ? r.itemName : '') + ' ×' + (r ? r.quantity : 1)
+}
+
+function swapNewText(r: any): string {
+  if (r && r.swapNewItems && r.swapNewItems.length > 1) {
+    return r.swapNewItems.map((x: any) => x.productName + '×' + x.quantity).join('、')
+  }
+  return (r ? r.swapProductName : '') + ' ×' + (r ? r.swapQuantity : 1)
+}
+
+function swapNewYuan(r: any): number {
+  if (r && r.swapNewItems && r.swapNewItems.length) {
+    return r.swapNewItems.reduce((s: number, x: any) => s + (x.amountYuan || 0), 0)
+  }
+  return r ? r.swapUnitPriceYuan * (r.swapQuantity || 1) : 0
+}
+
 async function fetchTab() {
   const seq = ++fetchSeq
   if (!live.on) {
@@ -424,12 +445,12 @@ onMounted(async () => {
           <!-- 正文 B：换品 -->
           <view v-else-if="r.reqType === REQ_TYPE_SWAP" class="p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.06] space-y-1">
             <view class="flex items-center justify-between gap-2 text-xs">
-              <text class="text-[#9DA4B8] flex-1">原已付：{{ r.swapOldItems && r.swapOldItems.length > 1 ? r.swapOldItems.map((x: any) => x.productName + '×' + x.quantity).join('、') : (r.itemName + ' ×' + r.quantity) }}</text>
+              <text class="text-[#9DA4B8] flex-1">原已付：{{ swapOldText(r) }}</text>
               <text class="font-mono-num text-[#9DA4B8] shrink-0">{{ fmt(r.itemAmountYuan) }}</text>
             </view>
             <view class="flex items-center justify-between gap-2 text-xs font-semibold">
-              <text class="text-[#F4F6FA] flex-1">换购为：{{ r.swapNewItems && r.swapNewItems.length > 1 ? r.swapNewItems.map((x: any) => x.productName + '×' + x.quantity).join('、') : (r.swapProductName + ' ×' + r.swapQuantity) }}</text>
-              <text class="font-mono-num text-[#CFD6E6] shrink-0">{{ fmt(r.swapNewItems && r.swapNewItems.length ? r.swapNewItems.reduce((s: number, x: any) => s + (x.amountYuan || 0), 0) : r.swapUnitPriceYuan * (r.swapQuantity || 1)) }}</text>
+              <text class="text-[#F4F6FA] flex-1">换购为：{{ swapNewText(r) }}</text>
+              <text class="font-mono-num text-[#CFD6E6] shrink-0">{{ fmt(swapNewYuan(r)) }}</text>
             </view>
             <view class="text-[11px] font-mono-num mt-0.5" :style="r.swapDiffAmount > 0 ? 'color:#E06478;' : 'color:#8E95A8;'">
               {{ r.swapDiffAmount > 0 ? ('需补差 ' + fmt(r.swapDiffYuan) + '（同意后挂起，付清差价自动出吧台票）') : '平价换品（差价 ¥0，同意后直接出新品票）' }}

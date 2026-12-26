@@ -244,6 +244,8 @@ public class BarShopSettingService {
         p.setMedia(parseMedia(st.getMediaJson()));
         p.setOpenNow(isWithinOpenHours(st, LocalDateTime.now()));
         p.setOpenHoursText(openHoursSummary(st));
+        p.setWipeMode(st.getWipeMode() == null ? 0 : st.getWipeMode());
+        p.setWipeScanEnabled(!Boolean.FALSE.equals(st.getWipeScanEnabled()));
         out.setProfile(p);
 
         ShopParamsDTO pm = new ShopParamsDTO();
@@ -804,6 +806,8 @@ public class BarShopSettingService {
         private ShopMediaDTO media;
         private Boolean openNow;
         private String openHoursText;
+        private Integer wipeMode;
+        private Boolean wipeScanEnabled;
     }
 
     @Data

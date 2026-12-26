@@ -147,6 +147,8 @@ public class BarOrderController {
         List<BarOrderItemDO> allItems = allBatches.isEmpty() ? List.of() : orderService.getItemListByBatchIds(allBatches.stream().map(BarOrderBatchDO::getId).toList());
         Map<Long, List<BarOrderItemDO>> itemsByOrder = allItems.stream().collect(Collectors.groupingBy(BarOrderItemDO::getOrderId));
         Map<Long, BarOrderService.ReopenPreview> previews = orderService.previewReopenCandidates(tableId, list);
+        BarPermService.Perms cpRc = permService.current();
+        boolean maskRcOrd = !cpRc.isOwner() && cpRc.getExtPerms() != null && Boolean.TRUE.equals(cpRc.getExtPerms().getHideOrderAmount());
         return success(list.stream().map(o -> {
             ReopenCandidateVO vo = new ReopenCandidateVO();
             vo.setOrderId(o.getId());
@@ -163,8 +165,8 @@ public class BarOrderController {
             vo.setCustomerName(o.getCustomerName());
             vo.setCustomerTail(o.getCustomerTail());
             vo.setGuests(o.getGuests());
-            vo.setAmount(o.getTotalAmount());
-            vo.setPayAmount(o.getPayAmount() != null ? o.getPayAmount() : o.getTotalAmount());
+            vo.setAmount(maskRcOrd ? 0 : o.getTotalAmount());
+            vo.setPayAmount(maskRcOrd ? 0 : (o.getPayAmount() != null ? o.getPayAmount() : o.getTotalAmount()));
             vo.setRemark(o.getRemark());
             List<String> summary = itemsByOrder.getOrDefault(o.getId(), List.of()).stream()
                     .filter(i -> BarOrderItemDO.kindOf(i.getKind()) != BarOrderItemDO.KIND_IN_SET)
@@ -475,6 +477,7 @@ public class BarOrderController {
         BarPermService.Perms curP = permService.current();
         BarPermService.ExtPerms extP = curP.getExtPerms();
         boolean maskCardAmt = !curP.isOwner() && extP != null && Boolean.TRUE.equals(extP.getHideTableCardAmount());
+        boolean maskOrdAmt = !curP.isOwner() && extP != null && Boolean.TRUE.equals(extP.getHideOrderAmount());
         boolean maskTopupAmt = !curP.isOwner() && extP != null && Boolean.TRUE.equals(extP.getHideTopupAmount());
         boolean maskGiftAmt = !curP.isOwner() && extP != null && Boolean.TRUE.equals(extP.getHideGiftAmount());
         return success(orders.stream().map(order -> {
@@ -496,11 +499,13 @@ public class BarOrderController {
                 vo.setAmount(0);
                 vo.setPayable(0);
                 vo.setUnpaid(0);
+                vo.setOverpaid(0);
+            }
+            if (maskCardAmt || maskOrdAmt) {
                 vo.setPaid(0);
                 if (vo.getPayAmount() != null) {
                     vo.setPayAmount(0);
                 }
-                vo.setOverpaid(0);
                 vo.setCreditAmount(0);
                 vo.setDepositAmount(0);
                 vo.setMinDiff(0);
@@ -1552,7 +1557,14 @@ public class BarOrderController {
                     if (b.getItems() != null) {
                         for (ItemRespVO it : b.getItems()) {
                             it.setUnitPrice(0);
+                            it.setOrigUnitPrice(0);
+                            it.setMemberUnitPrice(null);
+                            it.setMemberPriceOff(0);
+                            it.setRecipeExtraUnit(0);
                             it.setAmount(0);
+                            it.setPromoOff(0);
+                            it.setPendingSwapDiffAmount(null);
+                            it.setSwapDiffAmount(null);
                         }
                     }
                 }

@@ -165,4 +165,23 @@ export const getStaffOpLog = (params: { operatorId?: number; actionType?: string
     pageNo: params.pageNo || 1,
     pageSize: params.pageSize || 20,
   })
-export const getSimpleProducts = () => request<{ id: number; categoryId: number; name: string; status: number }[]>('GET', '/bar/product/list')
+export const getSimpleProducts = async () => {
+  const PAGE = 100
+  const seen = new Set<number>()
+  const all: { id: number; categoryId: number; name: string; status: number }[] = []
+  for (let pageNo = 1; pageNo <= 20; pageNo++) {
+    const res = await request<{ list: { id: number; categoryId: number; name: string; status: number }[]; total: number }>(
+      'GET',
+      '/bar/product/page',
+      { pageNo, pageSize: PAGE, status: 0 },
+    )
+    const list = (res && res.list) || []
+    for (const p of list) {
+      if (seen.has(p.id)) continue
+      seen.add(p.id)
+      all.push(p)
+    }
+    if (list.length < PAGE || pageNo * PAGE >= ((res && res.total) || 0)) break
+  }
+  return all
+}

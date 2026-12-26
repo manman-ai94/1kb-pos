@@ -52,6 +52,20 @@ public class BarCatalogService {
     @Resource
     @org.springframework.context.annotation.Lazy
     private BarPerfService perfService;
+    @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarPermService permService;
+
+    /** 1.1.0 L3 P1-5：与 BarStockService.canSeeStockCost() 保持完全一致的成本价可见口径 */
+    private boolean canSeeCostPrice() {
+        if (cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils.getLoginUserId() == null) {
+            return false;
+        }
+        BarPermService.Perms p = permService.current();
+        if (p == null) return false;
+        boolean appStock = p.getExtPerms() != null && Boolean.TRUE.equals(p.getExtPerms().getApproveStock());
+        return p.isOwner() || p.isCanAdmin() || p.isCanSeeBooks() || appStock;
+    }
 
     // ========== 分类 ==========
 
@@ -114,6 +128,9 @@ public class BarCatalogService {
         BarCategoryDO cat = validateCategoryExists(reqVO.getCategoryId());
         BarProductDO product = BeanUtils.toBean(reqVO, BarProductDO.class);
         product.setId(null);
+        if (!canSeeCostPrice()) {
+            product.setCostPrice(null);
+        }
         boolean isCombo = Objects.equals(reqVO.getProductType(), BarProductDO.TYPE_COMBO);
         product.setProductType(isCombo ? BarProductDO.TYPE_COMBO : BarProductDO.TYPE_SINGLE);
         product.setStationId(reqVO.getStationId() != null ? reqVO.getStationId() : BarProductDO.STATION_BAR);
@@ -198,6 +215,10 @@ public class BarCatalogService {
         }
         validateCategoryExists(reqVO.getCategoryId());
         BarProductDO product = BeanUtils.toBean(reqVO, BarProductDO.class);
+        // 1.1.0 L3 P1-5：无成本价权限时强制保留库中原 costPrice，杜绝被编辑接口置空或篡改
+        if (!canSeeCostPrice()) {
+            product.setCostPrice(existing.getCostPrice());
+        }
         int existingType = existing.getProductType() != null ? existing.getProductType() : BarProductDO.TYPE_SINGLE;
         if (reqVO.getProductType() != null && !Objects.equals(reqVO.getProductType(), existingType)) {
             throw exception(COMBO_PRODUCT_TYPE_IMMUTABLE);
@@ -672,9 +693,13 @@ public class BarCatalogService {
         Map<Long, List<BarRecipeService.RecipeGroupVO>> recipeMap = recipeService.mapGroupsByProductIds(prodMap.keySet());
         Map<Long, BarComboService.ComboMeta> comboMap = comboService.hydrateCombos(list);
         Map<Long, BarCommissionRuleDO.Fixed> commMap = perfService.currentProductCommissions();
+        boolean seeCost = canSeeCostPrice();
         List<BarProductRespVO> out = new ArrayList<>(list.size());
         for (BarProductDO p : list) {
             BarProductRespVO vo = BeanUtils.toBean(p, BarProductRespVO.class);
+            if (!seeCost) {
+                vo.setCostPrice(null);
+            }
             if (vo.getProductType() == null) vo.setProductType(BarProductDO.TYPE_SINGLE);
             if (vo.getStationId() == null) vo.setStationId(BarProductDO.STATION_BAR);
             if (vo.getStoragePolicy() == null) vo.setStoragePolicy(Boolean.TRUE.equals(p.getCanStore()) ? BarProductDO.STORAGE_WHOLE_ONLY : BarProductDO.STORAGE_NONE);

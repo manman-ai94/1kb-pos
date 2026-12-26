@@ -50,6 +50,15 @@ const cartSum = computed(() => cart.value.sum)
 const shopInfoModal = ref(false)
 const shopInfo = computed<any>(() => (state as any).guestShopInfo || null)
 const guestClosed = computed<boolean>(() => live.on && (state as any).guestOpenNow === false)
+const guestAutoWipeHint = computed<string>(() => {
+  if (!live.on || !shopInfo.value) return ''
+  const wm = Number(shopInfo.value.wipeMode || 0)
+  if (wm <= 0 || shopInfo.value.wipeScanEnabled === false) return ''
+  if (wm === 1) return '结账自动抹分'
+  if (wm === 2) return '结账自动抹角分'
+  if (wm === 3) return '结账自动抹元'
+  return ''
+})
 const shopGallery = computed<string[]>(() => {
   const m = shopInfo.value && shopInfo.value.media
   if (!m) return []
@@ -184,7 +193,8 @@ function previewShopImg(url: string) {
 
     <view v-if="cartCnt > 0" class="absolute bottom-5 left-5 right-5 z-20 floating-nav rounded-full p-2 pl-4 flex items-center justify-between bump" style="bottom:max(20px, calc(var(--safe-b, 12px) + 8px))">
       <view>
-        <text class="font-mono-num text-base font-medium silver-text">{{ fmt(cartSum) }}</text> <text class="text-[10px] text-[#8E93A4] ml-1.5">{{ cartCnt }}杯 · 付款即出酒</text>
+        <text class="font-mono-num text-base font-medium silver-text">{{ fmt(cartSum) }}</text>
+        <text class="text-[10px] text-[#8E93A4] ml-1.5">{{ cartCnt }}杯 · 付款即出酒{{ guestAutoWipeHint ? (' · ' + guestAutoWipeHint) : '' }}</text>
       </view>
       <view @click="guestPayCart()" class="as-btn px-5 py-2.5 rounded-full btn-vapor text-xs text-center">{{ guestClosed ? '已打烊' : '微信支付' }}</view>
     </view>
