@@ -21,7 +21,7 @@
 - **开发快检（0-Token 静音）**：`bash .agents/skills/1kb-feature-delivery/scripts/fast-check.sh --fe [--mp] <测试简称|all>`
 - **独立红队审计（0 额外 API 费）**：先将 `git diff` 写入 scratch，派发 Antigravity 内置 `research` 只读子代理（`Model: "Gemini Helium (High/XHigh)"`；L3 背对背终审用 `"Gemini Carbon (High)"`）；若 AI Studio 另有余额亦可选跑 `python3 代码/scripts/helium-audit.py`
 - **改库前置**：`bash 代码/scripts/backup-db.sh && bash 代码/scripts/restore-check.sh`
-- **预览与发版（确认后）**：`bash 代码/deploy/tiyan/sync-preview.sh` → `deploy-tiyan.sh` → `upload-mp-tiyan.sh <版本> "<备注>"` → `python3 代码/scripts/sync-notebooklm-drive.py --version <版本>`
+- **预览与发版（点头发版即默认授权完整 5 步闭环）**：`sync-preview.sh` → `deploy-tiyan.sh` → `upload-mp-tiyan.sh <版本> "<备注>"` → 刷总账 + `sync-notebooklm-drive.py --version <v版本>` → `git push` + 打 tag（少一步不算发完，必跑 `1kb-release-tiyan` 末尾核对命令）
 - **提交前 4 道机械锁**：① 核对 `edit_file` 替换次数；② 改写接口/弹窗/权限全仓 `grep` 同类入口；③ 改资金/统计核对全链路消费端；④ 全量测试 + `--fe` + 小程序包 0 错（单包 ≤ 2 MB）。
 
 ## 4. 商业北极星与视觉红线
