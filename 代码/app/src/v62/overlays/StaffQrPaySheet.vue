@@ -9,7 +9,7 @@ import { state as coreState, fmt, closeOverlay, subBillUnpaid, tableUnpaidSpend 
 import { openTableDetail } from '../logic/tables'
 import { simulateGuestQrSettle, requestCashierForCash } from '../logic/tables63'
 import { startCheckout } from '../logic/checkout'
-import { live } from '../live'
+import { live, loadQrDue } from '../live'
 import { me } from '@/utils/session'
 
 const props = defineProps<{ tid: string }>()
@@ -26,9 +26,10 @@ const hasSetDue = computed(() => live.on && (!!state.qrHasSetDue || Number(state
 const hasOverDeposit = computed(() => live.on && (!!state.qrHasOverDeposit || (state.qrDue != null && Number(state.qrDue) < 0)))
 const canEnterMixCheckout = computed(() => {
   if (!live.on) return true
-  if (qrMasked.value) return false
-  const ext = (me.perms as any) && (me.perms as any).extPerms
-  if (!me.perms.owner && ext && (ext.hideOrderAmount || ext.tableCheckout === false)) return false
+  if (qrMasked.value || state.qrDue == null) return false
+  if (t.value && t.value._amountMasked) return false
+  const ext = me.perms && !me.perms.owner ? (me.perms as any).extPerms : null
+  if (ext && (ext.hideOrderAmount || ext.tableCheckout === false)) return false
   return true
 })
 // 真数据：码上写后端算的该收多少（当前这张单，含低消补差），遮罩模式展示 '--'；还没算回来先空着
@@ -41,9 +42,10 @@ const QR = [1,1,1,0,1,1,1, 1,0,1,1,1,0,1, 1,1,1,0,1,1,1, 0,1,0,1,0,1,0, 1,1,1,1,
 function onCallCashier() {
   if (!t.value) return
   const tid = t.value.id
+  const amtHint = due.value && !qrMasked.value ? '（' + due.value + '）' : ''
   uni.showModal({
     title: '呼叫吧台收现金',
-    content: `确认客人要使用现金支付 ${tid} 桌${due.value ? '（' + due.value + '）' : ''}？确认后将推送至吧台「待收现金」列表。`,
+    content: `确认客人要使用现金支付 ${tid} 桌${amtHint}？确认后将推送至吧台「待收现金」列表。`,
     confirmText: '确认呼叫',
     confirmColor: '#C4253D',
     cancelText: '取消',
@@ -78,8 +80,12 @@ function onCallCashier() {
         <view v-if="live.on && hasSetDue" class="text-[11px] font-medium" style="color:#3A3E4A;" data-qa="staff-qr-set-note">不含团购 {{ qrMasked ? '--' : fmt(state.qrSetDue) }}（交吧台核券）</view>
       </view>
 
+      <!-- Helium P2-3 & P2-5：无单态/拉取失败/拉取中均严禁暴露可点击付款按钮 -->
+      <view v-if="live.on && state.qrNoOrder" class="w-full py-3 rounded-full btn-dark text-xs text-center text-[#9DA4B8]" data-qa="staff-qr-no-order">当前桌台已无待结订单</view>
+      <view v-else-if="live.on && state.qrDue == null && state.qrLoadErr" class="as-btn w-full py-3 rounded-full btn-dark text-xs text-center text-[#FF8DA3]" data-qa="staff-qr-retry" @click="loadQrDue(t.id)">应付金额拉取失败 · 点此重试</view>
+      <view v-else-if="live.on && state.qrDue == null" class="w-full py-3 rounded-full btn-dark text-xs text-center text-[#9DA4B8]" data-qa="staff-qr-loading">正在计算应付金额…</view>
       <!-- 该收为 0：没有要扫码付的钱（只剩没核销的团购套餐，或者已经付清了），不出"模拟到账"，写明白 -->
-      <view v-if="live.on && state.qrDue != null && !hasNormalDue" class="w-full py-3 rounded-full btn-dark text-xs text-center text-[#9DA4B8]" data-qa="staff-qr-nothing">{{ hasOverDeposit ? '定金多出 · 请交吧台结清退余款' : hasSetDue ? '只剩团购套餐没核销 · 请交吧台核券' : '这张单现在没有要扫码付的钱' }}</view>
+      <view v-else-if="live.on && !hasNormalDue" class="w-full py-3 rounded-full btn-dark text-xs text-center text-[#9DA4B8]" data-qa="staff-qr-nothing">{{ hasOverDeposit ? '定金多出 · 请交吧台结清退余款' : hasSetDue ? '只剩团购套餐没核销 · 请交吧台核券' : '这张单现在没有要扫码付的钱' }}</view>
       <view v-else class="as-btn w-full py-3 rounded-full btn-vapor text-xs text-center" data-qa="staff-qr-sim-paid" @click="simulateGuestQrSettle(t.id)">模拟客人已扫码付款（自动到账）</view>
 
       <view class="pt-1 border-t border-white/[0.06] flex items-center justify-between gap-2">

@@ -12,7 +12,8 @@ import { buildStaffChoices, filterStaffChoices, pinyinInitials, type StaffChoice
 import { live as liveMode, refreshOrders, refreshTables, refreshStaff, startQuickCheckout } from '../live'
 import { me } from '@/utils/session'
 
-const hideOrderAmount = computed(() => !!(liveMode.on && !me.perms.owner && me.perms.extPerms && me.perms.extPerms.hideOrderAmount))
+const hideOrderAmount = computed(() => !!(liveMode.on && me.perms && !me.perms.owner && me.perms.extPerms && me.perms.extPerms.hideOrderAmount))
+const qrOnlyStaff = computed(() => !!(liveMode.on && me.perms && !me.perms.owner && me.perms.extPerms && (me.perms.extPerms.hideOrderAmount || me.perms.extPerms.tableCheckout === false)))
 
 const state = coreState as any
 const tmp = coreTmp as any
@@ -76,6 +77,7 @@ const unpaidOrders = computed<any[]>(() => {
         _tableCardId: t.id,
         _subBillIdx: 0,
         _orderId: Number(t._orderId || sb._orderId || 0),
+        _amountMasked: !!(t._amountMasked || sb._amountMasked),
         table: t.id,
         parentTable: parentTbl,
         time: '',
@@ -142,6 +144,7 @@ const unpaidOrders = computed<any[]>(() => {
         isUnpaid: true,
         _isQuick: true,
         _orderId: Number(q.id),
+        _amountMasked: !!q._amountMasked,
         table: q.tableNo || '吧台直点',
         parentTable: q.tableNo || '吧台直点',
         time: '',
@@ -345,6 +348,10 @@ function onTapOrderRow(o: any) {
     return
   }
   if (o._isQuick && o._orderId) {
+    if (qrOnlyStaff.value || o._amountMasked) {
+      showToast('当前账号仅支持亮码收款，请交吧台处理直点单', true)
+      return
+    }
     tmp.returnToPendingCash = null
     tmp.returnToWorkClearBoard = null
     tmp.returnToOrders = true
@@ -551,7 +558,7 @@ onMounted(() => {
                 <text v-if="o.isUnpaid" class="ord-tag-unpaid">待收款</text>
                 <text v-else class="text-[11.5px] font-medium" style="color:#DCE1EC;">{{ o.pay }}</text>
                 <text v-if="!o.isUnpaid" class="text-[10.5px] font-mono-num text-[#CFD6E6] underline" data-qa="order-row-no5">单号 {{ o.orderNo5 || String(o._orderId || o.id || '').replace(/\D/g, '').slice(-5).padStart(5, '0') }} ›</text>
-                <text v-if="o.isUnpaid" class="ord-go-pay">去收款 ›</text>
+                <text v-if="o.isUnpaid && !(o._isQuick && (qrOnlyStaff || o._amountMasked))" class="ord-go-pay">{{ (qrOnlyStaff || o._amountMasked) ? '去亮码 ›' : '去收款 ›' }}</text>
                 <text v-if="o.reversed" class="ord-tag-red">已冲回</text>
                 <text v-else-if="o._refunded > 0" class="ord-tag-red">部分退</text>
                 <text v-if="o.tag" class="ord-tag-silver">{{ o.tag }}</text>
@@ -566,8 +573,8 @@ onMounted(() => {
           </view>
           <view class="text-right shrink-0">
             <template v-if="o.isUnpaid">
-              <view class="font-mono-num text-[17px] font-medium" style="color:#FFB76B;">{{ hideOrderAmount ? '--' : fmt(o.unpaidAmount) }}</view>
-              <view class="text-[10px] font-mono-num" style="color:#D89854;">{{ hideOrderAmount ? '待收款' : (o.paidAmount > 0 ? ('已付 ' + fmt(o.paidAmount)) : '待收款') }}</view>
+              <view class="font-mono-num text-[17px] font-medium" style="color:#FFB76B;">{{ (hideOrderAmount || o._amountMasked) ? '--' : fmt(o.unpaidAmount) }}</view>
+              <view class="text-[10px] font-mono-num" style="color:#D89854;">{{ (hideOrderAmount || o._amountMasked) ? '待收款' : (o.paidAmount > 0 ? ('已付 ' + fmt(o.paidAmount)) : '待收款') }}</view>
             </template>
             <template v-else>
               <view class="font-mono-num text-[17px] font-medium" :class="o.reversed ? 'line-through text-[#6A6E80]' : 'text-[#F3F4F8]'">{{ hideOrderAmount ? '--' : fmt(o.total) }}</view>

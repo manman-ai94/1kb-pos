@@ -265,7 +265,7 @@ export async function refreshTables(): Promise<void> {
     }
     ;(topupsByTable[tno] = topupsByTable[tno] || []).push(item)
   })
-  ;(state as any).cashCalls = calls.map((c: any) => ({ key: c.id, orderId: c.orderId, tid: c.tableNo, sub: c.subNo || 0, amount: yuan(c.amount), amountFen: c.amount, by: c.calledBy || '', guests: c.guests || 0, openedAt: c.openedAt ? hhmm(c.openedAt) : '', calledAt: c.calledAt ? hhmm(c.calledAt) : '' }))
+  ;(state as any).cashCalls = calls.map((c: any) => ({ key: c.id, orderId: c.orderId, tid: c.tableNo, sub: c.subNo || 0, amount: yuan(c.amount), amountFen: c.amount, _amountMasked: !!(c as any).amountMasked, by: c.calledBy || '', guests: c.guests || 0, openedAt: c.openedAt ? hhmm(c.openedAt) : '', calledAt: c.calledAt ? hhmm(c.calledAt) : '' }))
   // 熟客小抄：按尾号记的称呼和口味，桌台详情顶上、存酒黑卡上带出来
   K.prefByTail = {}
   notes.forEach((n: any) => { K.prefByTail[n.tail] = { name: n.name, pref: n.pref } })
@@ -283,6 +283,7 @@ export async function refreshTables(): Promise<void> {
       openedTime: o.openedAt ? hhmm(o.openedAt) : '',
       staff: o.openedByName || '',
       marketing: o.staffName || '',
+      _amountMasked: !!(o as any).amountMasked,
       total: yuan(o.amount || 0),
       payable: yuan(o.payable != null ? o.payable : (o.amount || 0)),
       paid: yuan(Math.max(0, o.paid || 0)),
@@ -883,6 +884,18 @@ export async function commitReopenTable(orderId: number, tid: string) {
 // qrDue：扫码该收多少；qrSetDue：这张单上没核销的团购套餐值多少（要交吧台核券，扫码不收）。
 // 桌台详情底下的按钮和亮码面板用的是同一份，两处的数一定一样。带序号：切得快时，慢回来的旧结果不盖新的
 export let qrSeq = 0
+/** 1.1.0 Helium P2-4：直接用已拉取的 PayInfo 写入亮码状态并递增 qrSeq，避免二次请求与竞态覆盖 */
+export function applyQrPayInfo(info: any) {
+  ++qrSeq
+  ;(state as any).qrDue = yuan(info.normalDue)
+  ;(state as any).qrSetDue = yuan(info.setDue || 0)
+  ;(state as any).qrMasked = !!info.amountMasked
+  ;(state as any).qrHasNormalDue = info.hasNormalDue != null ? !!info.hasNormalDue : (Number(info.normalDue) || 0) > 0
+  ;(state as any).qrHasSetDue = info.hasSetDue != null ? !!info.hasSetDue : (Number(info.setDue) || 0) > 0
+  ;(state as any).qrHasOverDeposit = info.hasOverDeposit != null ? !!info.hasOverDeposit : (Number(info.normalDue) || 0) < 0
+  ;(state as any).qrLoadErr = false
+  ;(state as any).qrNoOrder = false
+}
 export async function loadQrDue(tid: string) {
   const o = ord(tid)
   const seq = ++qrSeq
@@ -892,7 +905,12 @@ export async function loadQrDue(tid: string) {
   ;(state as any).qrHasNormalDue = false
   ;(state as any).qrHasSetDue = false
   ;(state as any).qrHasOverDeposit = false
-  if (!o) return
+  ;(state as any).qrLoadErr = false
+  ;(state as any).qrNoOrder = false
+  if (!o) {
+    ;(state as any).qrNoOrder = true
+    return
+  }
   try {
     const info: any = await Api.getPayInfo(o.id)
     if (seq !== qrSeq) return
@@ -902,7 +920,11 @@ export async function loadQrDue(tid: string) {
     ;(state as any).qrHasNormalDue = info.hasNormalDue != null ? !!info.hasNormalDue : (Number(info.normalDue) || 0) > 0
     ;(state as any).qrHasSetDue = info.hasSetDue != null ? !!info.hasSetDue : (Number(info.setDue) || 0) > 0
     ;(state as any).qrHasOverDeposit = info.hasOverDeposit != null ? !!info.hasOverDeposit : (Number(info.normalDue) || 0) < 0
-  } catch (e) { fail(e) }
+  } catch (e) {
+    if (seq !== qrSeq) return
+    ;(state as any).qrLoadErr = true
+    fail(e)
+  }
 }
 // 0.9.3 #8：结账页上没有"经手现金"权限的人点现金，也走这里（cashYuan 是这次要收的现金，orderId 是结账页正在结的那张单，
 // 搭了台的不一定是主单）。推的只是一条"待收现金"，不算实收、不进钱箱；吧台确认入箱才算。重复呼是更新同一条（后端管）
@@ -939,10 +961,18 @@ export const cashRid = ridKeeper()
 export async function confirmCashDrawerIn(key: number) {
   if (live.busy) return
   const row = ((state as any).cashCalls || []).find((c: any) => c.key === key)
+  const ext: any = me.perms && !me.perms.owner ? (me.perms as any).extPerms : null
+  const rowCardId = row ? (row.sub ? `${row.tid}-拼${row.sub}` : String(row.tid || '')) : ''
+  const tblMasked = !!(row && (state.tables || []).some((t: any) => t && t._amountMasked && ((row.orderId && Number(t._orderId || 0) === Number(row.orderId)) || (rowCardId && String(t.id) === rowCardId))))
+  // 1.1.0 Helium P1：严禁在金额脱敏模式下盲确认现金入箱或把脱敏 0 分传给 cashConfirm
+  if ((row && row._amountMasked) || tblMasked || (ext && ext.hideOrderAmount)) {
+    showToast('当前账号处于金额脱敏模式，请交未遮罩吧台/老板确认现金入箱', true)
+    return
+  }
   const tid = row ? row.tid : ''
   live.busy = true
   try {
-    const got = await Api.cashConfirm(key, cashRid.get(), row ? row.amountFen : undefined); cashRid.done()
+    const got = await Api.cashConfirm(key, cashRid.get(), row && !row._amountMasked ? row.amountFen : undefined); cashRid.done()
     await refreshTables()
     refreshBoard().catch(() => {})
     closeOverlay()

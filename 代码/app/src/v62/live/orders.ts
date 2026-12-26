@@ -3,9 +3,9 @@ import { reactive, watch, nextTick } from 'vue'
 import * as Api from '@/api/bar'
 import { me, sessionGen } from '@/utils/session'
 import { ridKeeper } from '@/utils/rid'
-import { state, tmp, fmt, showToast, closeOverlay, openOverlay } from '../core'
+import { state, tmp, ui, fmt, showToast, closeOverlay, openOverlay } from '../core'
 import { K, LABEL, METHOD, fail, fen, hhmm, live, onLeaveLive, ord, quickCheckoutHooks, yuan } from './shared'
-import { refreshMenu, refreshTables, itemsOf, markedPaid } from './tables'
+import { refreshMenu, refreshTables, itemsOf, markedPaid, loadQrDue, applyQrPayInfo } from './tables'
 import { refreshBoard, refreshCredit } from './board'
 import { submitOverGiftOrder } from './approval'
 
@@ -360,10 +360,20 @@ function buildQuickOrderObj(detail: any, info: any, orderId: number) {
   }
 }
 
+/** 1.1.0 P3 + Helium P1：判断当前登录人是否处于「金额遮罩 / 禁桌台结账」仅亮码受限模式（严守 me.perms 前置判空） */
+function isQrOnlyStaff(): boolean {
+  const ext: any = live.on && me.perms && !me.perms.owner ? (me.perms as any).extPerms : null
+  return !!(ext && (ext.hideOrderAmount || ext.tableCheckout === false))
+}
+
 export const quickPlaceRid = ridKeeper()
 /** 1.0.14 仅点单模式（吧台直点）：选完酒水直接原子建直点单并进结账页 */
 export async function submitQuickOrderAndCheckout(): Promise<boolean> {
   if (live.busy) return false
+  if (isQrOnlyStaff()) {
+    showToast('当前账号仅支持亮码收款，请交吧台处理直点单', true)
+    return false
+  }
   if (!state.orderDraft.length) {
     showToast('请先选择商品', true)
     return false
@@ -386,10 +396,17 @@ export async function submitQuickOrderAndCheckout(): Promise<boolean> {
     ;(tmp as any).lastQuickDraft = draftBackup
     state.orderDraft = []
     live.busy = false
+    ;(tmp as any)._quickMaskedBlocked = false
     const entered = await startQuickCheckout(res.orderId, true)
     refreshTables().catch(() => {})
     if (!entered) {
-      showToast('直点单已生成，请点右上角「待收/订单」继续收款', true)
+      if ((tmp as any)._quickMaskedBlocked) {
+        ;(tmp as any)._quickMaskedBlocked = false
+        ;(tmp as any).lastQuickDraft = null
+        showToast('直点单已生成，当前账号仅支持亮码收款，请交吧台处理', true)
+      } else {
+        showToast('直点单已生成，请点右上角「待收/订单」继续收款', true)
+      }
     }
     return true
   } catch (e: any) {
@@ -403,6 +420,13 @@ export async function submitQuickOrderAndCheckout(): Promise<boolean> {
 /** 1.0.14 进入吧台直点单的结账页（支持从仅点单页直进或从「今日订单 → 待收款」续结） */
 export async function startQuickCheckout(orderId: number, fromQuickOrdering = false): Promise<boolean> {
   if (!orderId || live.busy) return false
+  if (isQrOnlyStaff()) {
+    ;(tmp as any).returnToOrders = null
+    ;(tmp as any).lastQuickDraft = null
+    ;(tmp as any)._quickMaskedBlocked = true
+    if (!fromQuickOrdering) showToast('当前账号仅支持亮码收款，请交吧台处理直点单', true)
+    return false
+  }
   live.busy = true
   try {
     const [detail, info] = await Promise.all([Api.getOrder(orderId), Api.getPayInfo(orderId)])
@@ -411,6 +435,13 @@ export async function startQuickCheckout(orderId: number, fromQuickOrdering = fa
       showToast('该直点单已结清或已取消', true)
       refreshTables().catch(() => {})
       refreshOrders().catch(() => {})
+      return false
+    }
+    if (live.on && (info as any).amountMasked) {
+      ;(tmp as any).returnToOrders = null
+      ;(tmp as any).lastQuickDraft = null
+      ;(tmp as any)._quickMaskedBlocked = true
+      if (!fromQuickOrdering) showToast('当前账号仅支持亮码收款，请交吧台处理直点单', true)
       return false
     }
     P.orderId = orderId
@@ -614,10 +645,44 @@ export async function applyWipeAmount(amountYuan: number) {
   } catch (e) { fail(e); syncCheckoutAfterFail() } finally { live.busy = false }
 }
 
+function redirectToQrPay(tid: string, isSplit: boolean, prefetchedInfo?: any) {
+  ;(tmp as any).returnToOrders = null
+  if (isSplit) {
+    showToast('当前账号不支持按品分账收款，请整单亮码或交吧台', true)
+    return
+  }
+  if (tid && state.tables.some((x: any) => x && x.id === tid)) {
+    if (prefetchedInfo) {
+      applyQrPayInfo(prefetchedInfo)
+    } else {
+      const ov: any = ui.overlay
+      const sameLoading = !!(ov && ov.name === 'StaffQrPaySheet'
+        && ov.props && ov.props.tid === tid
+        && (state as any).qrDue == null && !(state as any).qrLoadErr && !(state as any).qrNoOrder)
+      if (!sameLoading) loadQrDue(tid)
+    }
+    if ((state as any).subScreen === 'ordering' || (state as any).subScreen === 'orders' || (state as any).subScreen === 'checkout') {
+      ;(state as any).subScreen = null
+      ;(state as any).tab = 'tables'
+    }
+    openOverlay('StaffQrPaySheet', { tid })
+    return
+  }
+  showToast('当前账号仅支持亮码收款，请从桌台发起', true)
+}
+
 export async function startCheckout(splitUids?: string[]) {
   const o = ord(state.activeTableId as any)
   if (!o || live.busy) {
     ;(tmp as any).returnToOrders = null
+    return
+  }
+  const tid = String(state.activeTableId || '')
+  const curT: any = state.tables.find((x: any) => x && x.id === tid)
+  const isSplit = Array.isArray(splitUids) && splitUids.length > 0
+  // 1.1.0 P3 + Helium P2：金额遮罩（含实时 _amountMasked）或禁结账员从任意次级入口发起结账时拦分账并统一转亮码收款
+  if (isQrOnlyStaff() || !!(curT && curT._amountMasked)) {
+    redirectToQrPay(tid, isSplit)
     return
   }
   live.busy = true
@@ -625,9 +690,17 @@ export async function startCheckout(splitUids?: string[]) {
     P.isQuick = false
     P.quickOrder = null
     P.orderId = o.id
-    const pick = Array.isArray(splitUids) && splitUids.length ? [...splitUids] : []
+    const pick = isSplit ? [...splitUids!] : []
     state.checkout = { discountRate: 1, roundZero: false, wipeAmount: 0, splitMode: pick.length > 0, splitSelected: pick as any, includeLinked: pick.length === 0, waiveMinSpend: false } as any
     await loadPay()
+    // 班中实时开启遮罩时（本地 me.perms 尚未刷新），复用已拉取 P.info 无缝转亮码并退出 checkout 态防 checkoutLost 误关
+    if (live.on && P.info && (P.info as any).amountMasked) {
+      const maskedInfo = P.info
+      resetPayState()
+      live.busy = false
+      redirectToQrPay(tid, isSplit, maskedInfo)
+      return
+    }
     closeOverlay()
     ;(state as any).subScreen = 'checkout'
   } catch (e) {

@@ -10,6 +10,41 @@ import * as L from '../live'
 import { live } from '../live'
 import { openTableDetail } from './tables'
 import { state, tmp, uid, fmt, showToast, openOverlay, closeOverlay, adjustRevenue, tableTotalSpend, tableUnpaidSpend } from '../core'
+import { me } from '@/utils/session'
+
+/** 1.1.0 P3 + Helium P1：该待收款条目是否因后端脱敏或 hideOrderAmount 处于订单金额不可见态（禁止盲确认入箱） */
+export function isCashConfirmBlocked(row: any): boolean {
+  if (!live.on) return false
+  const ext = me.perms && !me.perms.owner ? (me.perms as any).extPerms : null
+  if (ext && ext.hideOrderAmount) return true
+  if (!row) return false
+  if (row._amountMasked) return true
+  const oid = Number(row.orderId || 0)
+  const cardId = row.sub ? `${row.tid}-拼${row.sub}` : String(row.tid || '')
+  const tables = Array.isArray(state.tables) ? state.tables : []
+  for (let i = 0; i < tables.length; i++) {
+    const t: any = tables[i]
+    if (!t) continue
+    if (oid > 0) {
+      if (Number(t._orderId || 0) === oid && t._amountMasked) return true
+      const subs = Array.isArray(t.subBills) ? t.subBills : []
+      for (let j = 0; j < subs.length; j++) {
+        if (subs[j] && Number(subs[j]._orderId || 0) === oid && (t._amountMasked || subs[j]._amountMasked)) return true
+      }
+    }
+    if (cardId && String(t.id) === cardId && t._amountMasked) return true
+  }
+  return false
+}
+
+/** 1.1.0 P3 + Helium P1：桌台大厅待收款横滑条是否处于金额隐私遮罩（额外叠加门店 showTableAmount 与职位 hideTableCardAmount） */
+export function isCashRowMasked(row: any): boolean {
+  if (!live.on) return false
+  if ((me as any).showTableAmount === false) return true
+  const ext = me.perms && !me.perms.owner ? (me.perms as any).extPerms : null
+  if (ext && ext.hideTableCardAmount) return true
+  return isCashConfirmBlocked(row)
+}
 
 // 真数据下调 live.ts 里的同名函数；live.ts 还没接上这一个时不报错、也不假做，只提示一句
 function viaLive(name, ...args) {
@@ -255,6 +290,7 @@ export function cashCallRows() {
       openedAt: c.openedAt,
       calledAt: c.calledAt || '',
       amount: c.amount,
+      _amountMasked: !!c._amountMasked,
     }));
     const seenOrders = new Set(rows.map((r) => Number(r.orderId || 0)).filter((n) => n > 0));
     ;(state.tables || []).forEach((t: any) => {
@@ -264,24 +300,31 @@ export function cashCallRows() {
         if (!oid || seenOrders.has(oid)) return;
         const prepItems = (sb.items || []).filter((i: any) => i && i._prepayPending && !i.voided && !i.paidOnline && !i.gifted);
         if (!prepItems.length) return;
-        // 1.0.13 #1 & Helium F9：按批混合聚合——有后端 _batchUnpaidAmt 的批次按 batchId 去重累加，缺失该字段的批次按行折后兜底一并计入
-        const batchUnpaidByBid: Record<string, number> = {};
-        let fallbackLinesSum = 0;
-        prepItems.forEach((i: any) => {
-          const bk = String(i._batchId || i._batch || i.uid);
-          if (i._batchUnpaidAmt != null) {
-            if (!(bk in batchUnpaidByBid)) {
-              batchUnpaidByBid[bk] = Math.max(0, Number(i._batchUnpaidAmt) || 0);
+        const isMasked = !!(t._amountMasked || (sb && sb._amountMasked));
+        let amt = 0;
+        if (isMasked) {
+          // 1.1.0 Helium P1-2：金额脱敏下 unpaid 为 0，改凭 _hasUnpaid 判断，防先结待收款卡被 amt<=0 误吞
+          if (t._hasUnpaid === false) return;
+        } else {
+          // 1.0.13 #1 & Helium F9：按批混合聚合——有后端 _batchUnpaidAmt 的批次按 batchId 去重累加，缺失该字段的批次按行折后兜底一并计入
+          const batchUnpaidByBid: Record<string, number> = {};
+          let fallbackLinesSum = 0;
+          prepItems.forEach((i: any) => {
+            const bk = String(i._batchId || i._batch || i.uid);
+            if (i._batchUnpaidAmt != null) {
+              if (!(bk in batchUnpaidByBid)) {
+                batchUnpaidByBid[bk] = Math.max(0, Number(i._batchUnpaidAmt) || 0);
+              }
+            } else if (!(bk in batchUnpaidByBid)) {
+              fallbackLinesSum += Math.max(0, (Number(i.price) || 0) * Math.max(1, Number(i.qty) || 1) - (Number(i._promoOff) || 0) / 100 - (Number(i._memberPriceOff) || 0) / 100);
             }
-          } else if (!(bk in batchUnpaidByBid)) {
-            fallbackLinesSum += Math.max(0, (Number(i.price) || 0) * Math.max(1, Number(i.qty) || 1) - (Number(i._promoOff) || 0) / 100 - (Number(i._memberPriceOff) || 0) / 100);
+          });
+          amt = Math.round((Object.values(batchUnpaidByBid).reduce((s, v) => s + v, 0) + fallbackLinesSum) * 100) / 100;
+          if (t._unpaid != null && Number(t._unpaid) >= 0 && Number(t._unpaid) < amt) {
+            amt = Math.round(Number(t._unpaid) * 100) / 100;
           }
-        });
-        let amt = Math.round((Object.values(batchUnpaidByBid).reduce((s, v) => s + v, 0) + fallbackLinesSum) * 100) / 100;
-        if (t._unpaid != null && Number(t._unpaid) >= 0 && Number(t._unpaid) < amt) {
-          amt = Math.round(Number(t._unpaid) * 100) / 100;
+          if (amt <= 0) return;
         }
-        if (amt <= 0) return;
         seenOrders.add(oid);
         rows.push({
           key: 'pp_' + oid,
@@ -295,6 +338,7 @@ export function cashCallRows() {
           openedAt: t.openedAt || '',
           calledAt: '待收款',
           amount: amt,
+          _amountMasked: isMasked,
         });
       });
     });
@@ -352,9 +396,8 @@ export function openCashBill(row, backCtx?) {
     const subCardId = `${row.tid}-拼${row.sub}`;
     if ((state.tables || []).some((x: any) => x && x.id === subCardId)) targetTid = subCardId;
   }
-  // 1.0.14-rc2 L3 P1-1：吧台直点单不在 state.tables 物理桌内，点击「看账单」直达直点单结账页
+  // 1.0.14-rc2 L3 P1-1 & 1.1.0 Helium P2：吧台直点单不在 state.tables 物理桌内，由 startQuickCheckout 校验通过后统一 closeOverlay()，防拦截误关抽屉
   if (live.on && row && row.orderId && !(state.tables || []).some((x: any) => x && x.id === targetTid)) {
-    closeOverlay();
     L.startQuickCheckout(Number(row.orderId), false);
     return;
   }
@@ -390,7 +433,11 @@ export function cancelCashCall(key) {
 // 0.9.3 #9 & 1.0.11 #19 桌台页上方待收款横滑卡点一下：待收款单与现金呼叫统一弹出「待收款」抽屉处理
 export function tapCashCallCard(row) {
   if (!row) return;
-  if (!row.isPrepay && !canCash()) { showToast(`${row.tid} 待吧台收款 ${fmt(row.amount)}（你没有收现金权限）`, true); return; }
+  if (!row.isPrepay && !canCash()) {
+    const amtPart = isCashRowMasked(row) ? '' : (' ' + fmt(row.amount));
+    showToast(`${row.tid} 待吧台收款${amtPart}（你没有收现金权限）`, true);
+    return;
+  }
   openPendingCashSheet(row.key);
 }
 

@@ -10,7 +10,7 @@ import { live } from '../live'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { state as coreState, tmp as coreTmp, fmt, showToast, tableUnpaidSpend, tableTotalSpend } from '../core'
 import { handleLiveEvent, openEmptyTableSheet, openReservedTableSheet, openPendingClearSheet, openTableDetail } from '../logic/tables'
-import { selectTableStatus, selectTableArea, getTableVisualState, tableGrouponMeta, formatOpenDuration, tableCustomerLabel, tableGiftAmount, tableTopupAmount, tableWineFlags, cashCallRows, canCash, openPendingCashSheet, tapCashCallCard } from '../logic/tables63'
+import { selectTableStatus, selectTableArea, getTableVisualState, tableGrouponMeta, formatOpenDuration, tableCustomerLabel, tableGiftAmount, tableTopupAmount, tableWineFlags, cashCallRows, canCash, openPendingCashSheet, tapCashCallCard, isCashRowMasked } from '../logic/tables63'
 import { startOrdering } from '../logic/ordering'
 import { startCheckout } from '../logic/checkout'
 import { devicePrefs, tapHaptic } from '@/utils/devicePrefs'
@@ -51,8 +51,9 @@ function onLongPressTable(t: any) {
   state.activeTableId = t.id
   state.activeSubBillIdx = 0
   const p = me.perms
-  const hasGift = !live.on || me.owner || !!(p && p.canGift)
-  const isGiftOnly = live.on && !me.owner && !!(p && p.canGift && !p.canCash && !p.canVoid && !p.canRefund && !p.canAdmin && !p.canShift && !p.canSeeSales)
+  const isOwner = !!(p && p.owner)
+  const hasGift = !live.on || isOwner || !!(p && p.canGift)
+  const isGiftOnly = live.on && !isOwner && !!(p && p.canGift && !p.canCash && !p.canVoid && !p.canRefund && !p.canAdmin && !p.canShift && !p.canSeeSales)
   const target = isGiftOnly ? 'gift' : devicePrefs.longPressTableAction
   if (target === 'gift') {
     if (!hasGift) {
@@ -131,12 +132,12 @@ const fmtMinShort = (v: number) => {
   return fmtPlain(n)
 }
 
-// 1.1.0 Batch 1 + Batch 2：门店级桌台金额总开关 + 职位 4 项金额隐私遮罩 + 6 态自定义高对比暗场宝石色
-const extPerms = computed<any>(() => (live.on && !me.owner && me.perms && me.perms.extPerms) || null)
+// 1.1.0 Batch 1 + Batch 2 + P3：门店级桌台金额总开关 + 职位 4 项金额隐私遮罩（兼看 hideOrderAmount 与单卡 _amountMasked）+ 6 态自定义高对比暗场宝石色
+const extPerms = computed<any>(() => (live.on && me.perms && !me.perms.owner && me.perms.extPerms) || null)
 const showTableAmt = computed<boolean>(() => {
   if (!live.on) return true
   if ((me as any).showTableAmount === false) return false
-  if (extPerms.value && extPerms.value.hideTableCardAmount) return false
+  if (extPerms.value && (extPerms.value.hideTableCardAmount || extPerms.value.hideOrderAmount)) return false
   return true
 })
 const showTopupAmt = computed<boolean>(() => showTableAmt.value && !(extPerms.value && extPerms.value.hideTopupAmount))
@@ -159,20 +160,21 @@ const cards = computed(() =>
     const customer = tableCustomerLabel(t)
     const topupAmt = tableTopupAmount(t)
     const giftAmt = tableGiftAmount(t)
-    const topupNum = topupAmt > 0 ? (showTopupAmt.value ? fmtPlain(topupAmt) : '--') : ''
-    const giftNum = giftAmt > 0 ? (showGiftAmt.value ? fmtPlain(giftAmt) : '--') : ''
-    const postpayNum = unpaid > 0 && vs !== 'groupon' ? (showTableAmt.value ? fmtPlain(unpaid) : '--') : ''
+    const cardAmtOn = showTableAmt.value && !t._amountMasked
+    const topupNum = topupAmt > 0 ? (showTopupAmt.value && !t._amountMasked ? fmtPlain(topupAmt) : '--') : ''
+    const giftNum = giftAmt > 0 ? (showGiftAmt.value && !t._amountMasked ? fmtPlain(giftAmt) : '--') : ''
+    const postpayNum = unpaid > 0 && vs !== 'groupon' ? (cardAmtOn ? fmtPlain(unpaid) : '--') : ''
     const wine = tableWineFlags(t, state.lockers, state.liveEvents)
     const staffText = t.staff || '未认领'
     const heroAmt = vs === 'opened' ? 0 : (spend > 0 ? spend : unpaid)
-    const heroAmtNum = showTableAmt.value ? fmtPlain(heroAmt) : '--'
+    const heroAmtNum = cardAmtOn ? fmtPlain(heroAmt) : '--'
     const colorKey = vs === 'empty' ? 'empty' : vs === 'reserved' ? 'reserved' : (vs === 'opened' || vs === 'sharing') ? 'opened' : vs === 'groupon' ? 'groupon' : vs === 'paid' ? 'paid' : 'postpay'
     const bgStyle = cardBgStyle(colorKey)
     const hasMin = (Number(t.minSpend) || 0) > 0
-    const minMet = hasMin && spend >= t.minSpend
+    const minMet = cardAmtOn && hasMin && spend >= t.minSpend
     const minBadge = hasMin ? ('低' + fmtMinShort(t.minSpend) + (minMet ? '✓' : '')) : '无低消'
-    const pct = hasMin ? Math.min(100, Math.round((spend / t.minSpend) * 100)) : 0
-    return { t, vs, bgStyle, unpaid, spend, heroAmt, heroAmtNum, dur, customer, topupNum, giftNum, postpayNum, hasTake: wine.hasTake, hasStore: wine.hasStore, staffText, isWalkIn: t.staff === '自来客', hasMin, minMet, minBadge, pct, isEmpty: vs === 'empty', isSharing: vs === 'sharing', isRes: vs === 'reserved', isOpened: vs === 'opened', isGroup: vs === 'groupon', isPaid: vs === 'paid', hasGroup: g.hasGroup, subs: (t.subBills || []).length }
+    const pct = cardAmtOn && hasMin ? Math.min(100, Math.round((spend / t.minSpend) * 100)) : 0
+    return { t, vs, bgStyle, unpaid, spend, heroAmt, heroAmtNum, cardAmtOn, dur, customer, topupNum, giftNum, postpayNum, hasTake: wine.hasTake, hasStore: wine.hasStore, staffText, isWalkIn: t.staff === '自来客', hasMin, minMet, minBadge, pct, isEmpty: vs === 'empty', isSharing: vs === 'sharing', isRes: vs === 'reserved', isOpened: vs === 'opened', isGroup: vs === 'groupon', isPaid: vs === 'paid', hasGroup: g.hasGroup, subs: (t.subBills || []).length }
   })
 )
 
@@ -249,7 +251,7 @@ const topEv = computed(() => (state.liveEvents || []).find((e: any) => e.kind !=
             @click="tapCashCallCard(c)"
           >
             <view class="text-xs font-semibold text-[#F4F6FA] font-mono-num truncate">{{ c.tid }}{{ c.sub ? ' · 搭#' + c.sub : '' }}</view>
-            <view class="font-mono-num text-lg font-medium text-[#FF8DA3] truncate">{{ showTableAmt ? fmt(c.amount) : '--' }}</view>
+            <view class="font-mono-num text-lg font-medium text-[#FF8DA3] truncate">{{ isCashRowMasked(c) ? '--' : fmt(c.amount) }}</view>
             <view class="text-[10px] text-[#9DA4B8] font-mono-num truncate">{{ c.staff || '值班' }}{{ c.calledAt ? ' · ' + c.calledAt : c.openedAt ? ' · ' + c.openedAt : '' }}</view>
           </view>
         </view>
@@ -341,7 +343,7 @@ const topEv = computed(() => (state.liveEvents || []).find((e: any) => e.kind !=
             </view>
             <view class="k63-d3-body">
               <view class="k63-d1-amt font-mono-num">
-                <text v-if="showTableAmt" class="k63-d1-cur">¥</text>
+                <text v-if="c.cardAmtOn" class="k63-d1-cur">¥</text>
                 <text class="k63-d1-val truncate">{{ c.heroAmtNum }}</text>
               </view>
               <view v-if="c.topupNum || c.giftNum || c.postpayNum" class="k63-d1-ledger">
@@ -366,7 +368,7 @@ const topEv = computed(() => (state.liveEvents || []).find((e: any) => e.kind !=
               </view>
               <text class="k63-d3-min font-mono-num" :class="c.minMet ? 'k63-d3-min-met' : c.hasMin ? 'k63-d3-min-has' : 'k63-d3-min-none'">{{ c.minBadge }}</text>
             </view>
-            <view v-if="c.t.minSpend > 0" class="k63-min-track k63-min-abs">
+            <view v-if="c.t.minSpend > 0 && c.cardAmtOn" class="k63-min-track k63-min-abs">
               <view class="k63-min-fill" :class="c.isGroup ? 'k63-min-rose' : c.isPaid ? 'k63-min-red' : 'k63-min-blue'" :style="`width:${c.pct}%`"></view>
             </view>
           </view>
