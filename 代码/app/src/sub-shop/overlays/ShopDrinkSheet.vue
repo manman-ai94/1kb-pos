@@ -5,7 +5,8 @@
 defineOptions({ options: { virtualHost: true } })
 import { computed, ref, watch } from 'vue'
 import { state as coreState, showToast, closeOverlay } from '../../v62/core'
-import { live, loadShopStaff, shopSaveDrink, shopUploadDrinkPhoto, shopCreateCategory, shopIsOwner, shopPerfOn } from '../shopLive'
+import { live, loadShopStaff, shopSaveDrink, shopUploadDrinkPhoto, shopCreateCategory, shopIsOwner, shopPerfOn, shopCanSeeCost } from '../shopLive'
+import { getShopSuppliers, type ShopSupplierOption } from '@/api/bar'
 import { choosePhotos } from '@/utils/upload'
 import { img } from '@/utils/format'
 
@@ -611,6 +612,31 @@ function toggleManageStock() {
 }
 const stockWarnQty = ref<string>(m.value && m.value.stockWarnQty != null ? String(m.value.stockWarnQty) : '')
 const recycleCommYuan = ref<string>(m.value && m.value.recycleCommFen > 0 ? String(Math.round(Number(m.value.recycleCommFen)) / 100) : '')
+// 1.1.2 #11：管理库存开启后展开默认供应商与进价（进价仅具成本权可见可改）
+const canEditCost = computed(() => shopCanSeeCost())
+const supplierId = ref<number>(m.value && m.value.supplierId ? Number(m.value.supplierId) : 0)
+const supplierDropOpen = ref<boolean>(false)
+const suppliers = ref<ShopSupplierOption[]>([])
+const costPriceYuan = ref<string>(
+  m.value && m.value.costPrice != null && Number(m.value.costPrice) > 0
+    ? String(Math.round(Number(m.value.costPrice)) / 100)
+    : '',
+)
+const costPriceTouched = ref<boolean>(false)
+const selectedSupplierName = computed<string>(() => {
+  if (!supplierId.value) return '不选供应商'
+  const hit = suppliers.value.find((s) => Number(s.id) === Number(supplierId.value))
+  if (hit) return hit.name
+  if (m.value && Number(m.value.supplierId) === Number(supplierId.value) && m.value.supplierName) {
+    return String(m.value.supplierName)
+  }
+  return '不选供应商'
+})
+if (live.on && !isCombo.value) {
+  getShopSuppliers().then((res) => {
+    if (Array.isArray(res)) suppliers.value = res
+  }).catch(() => {})
+}
 // 1.1.2 #9：业绩与低消内促销品属性（促销品开关、勾选促销员、促销提成额与比例）
 const isPromoItem = ref<boolean>(!!(m.value && m.value.isPromoItem))
 const promoStaffIds = ref<number[]>(
@@ -867,6 +893,7 @@ async function save() {
     }
   }
   let sendRecycleCommFen = 0
+  let sendCostPriceFen: number | undefined = undefined
   if (!isCombo.value && manageStock.value) {
     const rawRc = recycleCommYuan.value.trim()
     if (rawRc !== '') {
@@ -878,6 +905,21 @@ async function save() {
         return showToast('单瓶回收提成范围 0–10000 元', true)
       }
       sendRecycleCommFen = rcFen
+    }
+    if (canEditCost.value && (costPriceTouched.value || !m.value)) {
+      const rawCp = costPriceYuan.value.trim()
+      if (rawCp !== '') {
+        if (!/^\d+(\.\d{1,2})?$/.test(rawCp)) {
+          return showToast('进价请填正确金额（最多 2 位小数）', true)
+        }
+        const cpFen = Math.round(Number(rawCp) * 100)
+        if (cpFen < 0 || cpFen > 100000000) {
+          return showToast('进价范围 0–1000000 元', true)
+        }
+        sendCostPriceFen = cpFen
+      } else if (costPriceTouched.value) {
+        sendCostPriceFen = 0
+      }
     }
   }
   const keptUrls = photos.value.filter((p) => !!p.url).map((p) => p.url as string)
@@ -964,6 +1006,9 @@ async function save() {
     manageStock: isCombo.value ? false : (!m.value && !manageStockTouched.value ? undefined : manageStock.value),
     stockWarnQty: isCombo.value || !manageStock.value ? '' : stockWarnQty.value.trim(),
     recycleCommFen: sendRecycleCommFen,
+    costPrice: sendCostPriceFen,
+    supplierId: !isCombo.value && manageStock.value && supplierId.value > 0 ? supplierId.value : null,
+    clearSupplierId: !isCombo.value && (!manageStock.value || supplierId.value <= 0),
     memberPayPolicy: memberPayPolicy.value,
     commissionMode: sendCommMode,
     commissionAmount: sendCommAmt,
@@ -1417,28 +1462,72 @@ async function save() {
                   </view>
                   <view class="as-btn sds-tog" :class="manageStock ? 'sds-tog-on' : ''" data-qa="shop-drink-manage-stock" @click="toggleManageStock()">{{ manageStock ? '管理' : '不管理' }}</view>
                 </view>
-                <view v-if="manageStock" class="grid grid-cols-2 gap-2">
-                  <view class="space-y-1">
-                    <view class="text-[10px] text-[#8E95A8]">库存预警阈值（基准单位）</view>
-                    <input
-                      type="number"
-                      :value="stockWarnQty"
-                      placeholder="留空不预警"
-                      placeholder-style="color:#6A6E80"
-                      class="sds-inp-sm font-mono-num"
-                      @input="stockWarnQty = val($event).replace(/\D/g, '')"
-                    />
+                <view v-if="manageStock" class="space-y-2" data-qa="shop-drink-stock-fields">
+                  <view class="grid grid-cols-2 gap-2">
+                    <view class="space-y-1">
+                      <view class="text-[10px] text-[#8E95A8]">默认供应商</view>
+                      <view class="sds-inp-sm flex items-center justify-between" data-qa="shop-drink-supplier-trigger" @click="supplierDropOpen = !supplierDropOpen">
+                        <text class="text-xs truncate" :class="supplierId ? 'text-[#F4F6FA]' : 'text-[#6A6E80]'">{{ selectedSupplierName }}</text>
+                        <text class="text-[10px] text-[#8E95A8] shrink-0">{{ supplierDropOpen ? '▴' : '▾' }}</text>
+                      </view>
+                    </view>
+                    <view v-if="canEditCost" class="space-y-1">
+                      <view class="text-[10px] text-[#8E95A8]">商品进价（元）</view>
+                      <input
+                        type="digit"
+                        :value="costPriceYuan"
+                        placeholder="0.00"
+                        placeholder-style="color:#6A6E80"
+                        class="sds-inp-sm font-mono-num"
+                        data-qa="shop-drink-cost-price"
+                        @input="costPriceYuan = val($event); costPriceTouched = true"
+                      />
+                    </view>
+                    <view v-else class="space-y-1">
+                      <view class="text-[10px] text-[#8E95A8]">商品进价</view>
+                      <view class="sds-inp-sm flex items-center text-[10px] text-[#6A6E80]">无成本权限</view>
+                    </view>
                   </view>
-                  <view class="space-y-1">
-                    <view class="text-[10px] text-[#8E95A8]">单瓶回收提成（元）</view>
-                    <input
-                      type="digit"
-                      :value="recycleCommYuan"
-                      placeholder="0"
-                      placeholder-style="color:#6A6E80"
-                      class="sds-inp-sm font-mono-num"
-                      @input="recycleCommYuan = val($event)"
-                    />
+                  <view v-if="supplierDropOpen" class="sds-sku-card" data-qa="shop-drink-supplier-panel">
+                    <view class="flex flex-wrap gap-1.5">
+                      <view
+                        class="as-btn sds-chip"
+                        :class="supplierId === 0 ? 'sds-chip-on' : ''"
+                        @click="supplierId = 0; supplierDropOpen = false"
+                      >不选供应商</view>
+                      <view
+                        v-for="sp in suppliers"
+                        :key="'sup-' + sp.id"
+                        class="as-btn sds-chip"
+                        :class="supplierId === sp.id ? 'sds-chip-on' : ''"
+                        @click="supplierId = sp.id; supplierDropOpen = false"
+                      >{{ sp.name }}</view>
+                      <view v-if="!suppliers.length" class="text-[10px] text-[#6A6E80] py-1">暂无供应商，可在采购入库页新建</view>
+                    </view>
+                  </view>
+                  <view class="grid grid-cols-2 gap-2">
+                    <view class="space-y-1">
+                      <view class="text-[10px] text-[#8E95A8]">库存预警阈值（基准单位）</view>
+                      <input
+                        type="number"
+                        :value="stockWarnQty"
+                        placeholder="留空不预警"
+                        placeholder-style="color:#6A6E80"
+                        class="sds-inp-sm font-mono-num"
+                        @input="stockWarnQty = val($event).replace(/\D/g, '')"
+                      />
+                    </view>
+                    <view class="space-y-1">
+                      <view class="text-[10px] text-[#8E95A8]">单瓶回收提成（元）</view>
+                      <input
+                        type="digit"
+                        :value="recycleCommYuan"
+                        placeholder="0"
+                        placeholder-style="color:#6A6E80"
+                        class="sds-inp-sm font-mono-num"
+                        @input="recycleCommYuan = val($event)"
+                      />
+                    </view>
                   </view>
                 </view>
               </template>

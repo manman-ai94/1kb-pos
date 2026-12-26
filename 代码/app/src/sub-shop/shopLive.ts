@@ -432,6 +432,9 @@ export async function shopSaveDrink(f: {
   manageStock?: boolean
   stockWarnQty?: any
   recycleCommFen?: any
+  costPrice?: number
+  supplierId?: number | null
+  clearSupplierId?: boolean
   memberPayPolicy?: number
   commissionMode?: number
   commissionAmount?: number | null
@@ -546,7 +549,7 @@ export async function shopSaveDrink(f: {
         picUrl: f.picUrls != null ? (f.picUrls[0] || undefined) : (old.picUrl || undefined),
         picUrls: f.picUrls != null ? f.picUrls : undefined,
         photoIds: f.photoIds && f.photoIds.length ? f.photoIds : undefined,
-        costPrice: old.costPrice == null ? undefined : old.costPrice,
+        costPrice: f.costPrice != null ? Math.max(0, Math.round(Number(f.costPrice))) : (old.costPrice == null ? undefined : old.costPrice),
         skus: skuBodies,
         recipeGroupIds: isCombo ? undefined : (Array.isArray(f.recipeGroupIds) ? f.recipeGroupIds : undefined),
         comboGroups: isCombo && Array.isArray(f.comboGroups) ? f.comboGroups : undefined,
@@ -573,6 +576,8 @@ export async function shopSaveDrink(f: {
         stockWarnQty: !isCombo && f.stockWarnQty !== '' && f.stockWarnQty != null ? Math.max(0, Math.floor(Number(f.stockWarnQty))) : undefined,
         clearStockWarnQty: !isCombo && f.stockWarnQty === '',
         recycleCommFen: !isCombo && f.recycleCommFen != null ? Math.max(0, Math.round(Number(f.recycleCommFen))) : undefined,
+        supplierId: !isCombo && f.manageStock !== false && f.supplierId && Number(f.supplierId) > 0 ? Number(f.supplierId) : undefined,
+        clearSupplierId: !isCombo && (f.manageStock === false || !!f.clearSupplierId),
         memberPayPolicy: f.memberPayPolicy != null ? f.memberPayPolicy : (old.memberPayPolicy || 0),
         commissionMode: f.commissionMode != null ? f.commissionMode : undefined,
         commissionAmount: f.commissionMode === 1 && f.commissionAmount != null ? f.commissionAmount : undefined,
@@ -597,6 +602,7 @@ export async function shopSaveDrink(f: {
         price: mainPriceFen,
         picUrls: f.picUrls && f.picUrls.length ? f.picUrls : undefined,
         photoIds: f.photoIds && f.photoIds.length ? f.photoIds : undefined,
+        costPrice: !isCombo && f.costPrice != null ? Math.max(0, Math.round(Number(f.costPrice))) : undefined,
         skus: skuBodies,
         recipeGroupIds: isCombo ? undefined : (Array.isArray(f.recipeGroupIds) && f.recipeGroupIds.length ? f.recipeGroupIds : undefined),
         comboGroups: isCombo && Array.isArray(f.comboGroups) ? f.comboGroups : undefined,
@@ -614,6 +620,7 @@ export async function shopSaveDrink(f: {
         manageStock: isCombo ? false : (f.manageStock != null ? !!f.manageStock : undefined),
         stockWarnQty: !isCombo && f.stockWarnQty !== '' && f.stockWarnQty != null ? Math.max(0, Math.floor(Number(f.stockWarnQty))) : undefined,
         recycleCommFen: !isCombo && f.recycleCommFen != null ? Math.max(0, Math.round(Number(f.recycleCommFen))) : undefined,
+        supplierId: !isCombo && f.manageStock !== false && f.supplierId && Number(f.supplierId) > 0 ? Number(f.supplierId) : undefined,
         memberPayPolicy: f.memberPayPolicy != null ? f.memberPayPolicy : 0,
         commissionMode: f.commissionMode != null ? f.commissionMode : undefined,
         commissionAmount: f.commissionMode === 1 && f.commissionAmount != null ? f.commissionAmount : undefined,

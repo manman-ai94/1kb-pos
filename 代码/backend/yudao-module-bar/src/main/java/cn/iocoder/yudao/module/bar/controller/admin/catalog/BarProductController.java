@@ -69,6 +69,12 @@ public class BarProductController {
         return success(catalogService.batchUpdatePromoProducts(reqVO));
     }
 
+    @PostMapping("/batch-cost")
+    @Operation(summary = "1.1.2 #12d/#13c：批量设置商品进价（严格校验成本价查看/管理权）")
+    public CommonResult<Integer> batchCost(@Valid @RequestBody BarProductCostBatchReqVO reqVO) {
+        return success(catalogService.batchUpdateProductCosts(reqVO));
+    }
+
     @PostMapping("/photo-upload")
     @Operation(summary = "1.0.5 Batch 1：上传商品封面/配图（≤4MB，仅 JPG/PNG/WEBP，保存商品时由后端挂靠防图床滥用）")
     @PreAuthorize(BarRoles.ADMIN)

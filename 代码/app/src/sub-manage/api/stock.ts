@@ -16,6 +16,9 @@ export interface StockItemRow {
   qty: number
   stockWarnQty?: number | null
   avgCostFen: number
+  costPriceFen: number
+  supplierId?: number | null
+  supplierName?: string | null
   recycleCommFen: number
   negative: boolean
   warning: boolean
@@ -32,6 +35,7 @@ export interface StockOverviewVO {
   pendingCheckCount: number
   pendingDocCount: number
   canApproveStock: boolean
+  canSeeCost?: boolean
   items: StockItemRow[]
 }
 
@@ -48,7 +52,8 @@ export interface StockLedgerRow {
   docTypeLabel: string
   remark?: string
   operatorName: string
-  operatedAt: string
+  operatedAt: string | number
+  docTime?: string | number | null
 }
 
 export interface StockDocItemRow {
@@ -84,8 +89,9 @@ export interface StockDocRow {
   remark?: string | null
   createdByName: string
   auditedByName?: string | null
-  auditedAt?: string | null
-  createTime?: string | null
+  auditedAt?: string | number | null
+  docTime?: string | number | null
+  createTime?: string | number | null
   items: StockDocItemRow[]
 }
 
@@ -103,6 +109,8 @@ export interface CheckVarianceRow {
   bizDate: string
   productId: number
   productName: string
+  categoryId?: number | null
+  categoryName?: string | null
   unitName: string
   bookQty: number
   actualQty: number
@@ -173,8 +181,21 @@ export const getStockOverview = (params?: { categoryId?: number; keyword?: strin
     onlyWarn: params && params.onlyWarn ? true : undefined,
   })
 
-export const getStockLedger = (productId: number, pageNo = 1, pageSize = 30) =>
-  request<{ list: StockLedgerRow[]; total: number }>('GET', '/bar/stock/ledger', { productId, pageNo, pageSize })
+export const getStockLedger = (
+  productId: number,
+  opts?: { docType?: string; fromDate?: string; toDate?: string; pageNo?: number; pageSize?: number },
+) =>
+  request<{ list: StockLedgerRow[]; total: number }>('GET', '/bar/stock/ledger', {
+    productId,
+    docType: opts && opts.docType ? opts.docType : undefined,
+    fromDate: opts && opts.fromDate ? opts.fromDate : undefined,
+    toDate: opts && opts.toDate ? opts.toDate : undefined,
+    pageNo: (opts && opts.pageNo) || 1,
+    pageSize: (opts && opts.pageSize) || 40,
+  })
+
+export const batchUpdateProductCosts = (items: { productId: number; costPriceFen: number }[]) =>
+  request<number>('POST', '/bar/product/batch-cost', { items })
 
 export const restockFromWarn = (requestId?: string) =>
   request<{ id: number; docNo: string; status: number }>('POST', '/bar/stock/restock-from-warn', { requestId })
@@ -196,6 +217,7 @@ export const pageStockDocs = (params: { docType?: string; direction?: number; st
 export const createStockDoc = (body: {
   docType: string
   supplierId?: number | null
+  docTime?: string
   remark?: string
   requestId?: string
   approveImmediately?: boolean
@@ -206,8 +228,20 @@ export const approveStockDoc = (id: number) => request<boolean>('POST', '/bar/st
 export const unapproveStockDoc = (id: number) => request<boolean>('POST', '/bar/stock/doc/unapprove', { id })
 export const cancelStockDoc = (id: number) => request<boolean>('POST', '/bar/stock/doc/cancel', { id })
 
-export const getCheckVariance = (docId?: number) =>
-  request<CheckVarianceReport>('GET', '/bar/stock/check/variance', { docId: docId || undefined })
+export const getCheckVariance = (params?: {
+  docId?: number
+  fromDate?: string
+  toDate?: string
+  varianceType?: 'all' | 'loss' | 'gain'
+  categoryId?: number
+}) =>
+  request<CheckVarianceReport>('GET', '/bar/stock/check/variance', {
+    docId: params && params.docId ? params.docId : undefined,
+    fromDate: params && params.fromDate ? params.fromDate : undefined,
+    toDate: params && params.toDate ? params.toDate : undefined,
+    varianceType: params && params.varianceType && params.varianceType !== 'all' ? params.varianceType : undefined,
+    categoryId: params && params.categoryId ? params.categoryId : undefined,
+  })
 
 export interface RecycleProductOpt {
   productId: number

@@ -81,13 +81,16 @@ public class BarStockController {
     }
 
     @GetMapping("/stock/ledger")
-    @Operation(summary = "商品库存增减变动流水穿透查询")
+    @Operation(summary = "商品库存增减变动流水穿透查询（支持单据类型与单据时间筛选）")
     public CommonResult<PageResult<BarStockService.StockLedgerVO>> ledger(
             @RequestParam("productId") Long productId,
             @RequestParam(value = "warehouseId", required = false) Long warehouseId,
+            @RequestParam(value = "docType", required = false) String docType,
+            @RequestParam(value = "fromDate", required = false) LocalDate fromDate,
+            @RequestParam(value = "toDate", required = false) LocalDate toDate,
             @RequestParam(value = "pageNo", defaultValue = "1") int pageNo,
             @RequestParam(value = "pageSize", defaultValue = "30") int pageSize) {
-        return success(stockService.productLedger(productId, warehouseId, pageNo, pageSize));
+        return success(stockService.productLedger(productId, warehouseId, docType, fromDate, toDate, pageNo, pageSize));
     }
 
     @PostMapping("/stock/restock-from-warn")
@@ -117,9 +120,23 @@ public class BarStockController {
         List<BarStockService.DocItemCmd> items = req.getItems().stream()
                 .map(i -> new BarStockService.DocItemCmd(i.getProductId(), i.getSkuId(), i.getQty(), i.getUnitPriceFen(), i.getTotalPriceFen()))
                 .toList();
+        java.time.LocalDateTime parsedDocTime = parseDocTime(req.getDocTime());
         return success(stockService.createDoc(new BarStockService.CreateDocCmd(
                 req.getDocType(), req.getWarehouseId(), req.getSupplierId(), req.getRemark(),
-                req.getRequestId(), req.getApproveImmediately(), items)));
+                req.getRequestId(), req.getApproveImmediately(), parsedDocTime, items)));
+    }
+
+    private static java.time.LocalDateTime parseDocTime(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        String s = raw.trim().replace('T', ' ');
+        if (s.length() == 10) s = s + " 00:00:00";
+        else if (s.length() == 16) s = s + ":00";
+        try {
+            return java.time.LocalDateTime.parse(s, java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+        } catch (Exception e) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil
+                    .invalidParamException("单据时间格式不正确（示例：2026-12-26 20:00）");
+        }
     }
 
     @PostMapping("/stock/doc/approve")
@@ -144,12 +161,14 @@ public class BarStockController {
     }
 
     @GetMapping("/stock/check/variance")
-    @Operation(summary = "盘亏盘盈自动分析查询表")
+    @Operation(summary = "1.1.2 #13d 盘亏盘盈分析查询（支持 varianceType=all/loss/gain 与分类 categoryId 筛选）")
     public CommonResult<BarStockService.CheckVarianceReportVO> checkVariance(
             @RequestParam(value = "docId", required = false) Long docId,
             @RequestParam(value = "fromDate", required = false) LocalDate fromDate,
-            @RequestParam(value = "toDate", required = false) LocalDate toDate) {
-        return success(stockService.checkVarianceAnalysis(docId, fromDate, toDate));
+            @RequestParam(value = "toDate", required = false) LocalDate toDate,
+            @RequestParam(value = "varianceType", required = false) String varianceType,
+            @RequestParam(value = "categoryId", required = false) Long categoryId) {
+        return success(stockService.checkVarianceAnalysis(docId, fromDate, toDate, varianceType, categoryId));
     }
 
     // ========== 回收酒水闭环 ==========
@@ -255,6 +274,8 @@ public class BarStockController {
         private String remark;
         private String requestId;
         private Boolean approveImmediately;
+        /** 1.1.2 #13b：单据业务时间（yyyy-MM-dd HH:mm 或 yyyy-MM-dd HH:mm:ss，留空默认当前时刻） */
+        private String docTime;
         @Valid
         @NotEmpty(message = "请至少添加 1 款商品")
         private List<DocItemVO> items;

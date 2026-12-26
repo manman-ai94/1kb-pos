@@ -46,6 +46,8 @@ public class BarStockDocDO extends BaseDO {
     /** 仅日结自动单 XS/CJ/日结HS 填，配 uk_bsd_shift_type 幂等防重 */
     private Long shiftId;
     private LocalDate bizDate;
+    /** 1.1.2 #13b：单据业务时间（默认建单时刻） */
+    private LocalDateTime docTime;
     private Integer status;
     private Long totalAmountFen;
     private String remark;

@@ -58,6 +58,8 @@ public class BarCatalogService {
     @Resource
     @org.springframework.context.annotation.Lazy
     private BarStaffService staffService;
+    @Resource
+    private cn.iocoder.yudao.module.bar.dal.mysql.BarStockSupplierMapper supplierMapper;
 
     /** 1.1.0 L3 P1-5：与 BarStockService.canSeeStockCost() 保持完全一致的成本价可见口径 */
     private boolean canSeeCostPrice() {
@@ -209,6 +211,12 @@ public class BarCatalogService {
         product.setTrackInventory(manageStock);
         product.setStockWarnQty(manageStock ? reqVO.getStockWarnQty() : null);
         product.setRecycleCommFen(manageStock && reqVO.getRecycleCommFen() != null && reqVO.getRecycleCommFen() > 0 ? reqVO.getRecycleCommFen() : 0);
+        if (manageStock && reqVO.getSupplierId() != null && reqVO.getSupplierId() > 0) {
+            validateSupplierExists(reqVO.getSupplierId());
+            product.setSupplierId(reqVO.getSupplierId());
+        } else {
+            product.setSupplierId(null);
+        }
         int storagePolicy = isCombo ? BarProductDO.STORAGE_NONE : resolveStoragePolicyOnCreate(reqVO);
         product.setStoragePolicy(storagePolicy);
         product.setCanStore(storagePolicy > BarProductDO.STORAGE_NONE);
@@ -366,6 +374,7 @@ public class BarCatalogService {
             product.setTrackInventory(false);
             product.setStockWarnQty(null);
             product.setRecycleCommFen(0);
+            product.setSupplierId(null);
         } else {
             if (reqVO.getManageStock() != null) {
                 product.setManageStock(reqVO.getManageStock());
@@ -373,6 +382,21 @@ public class BarCatalogService {
             }
             if (reqVO.getRecycleCommFen() != null) {
                 product.setRecycleCommFen(Math.max(0, reqVO.getRecycleCommFen()));
+            }
+            boolean effManageStock = reqVO.getManageStock() != null
+                    ? Boolean.TRUE.equals(reqVO.getManageStock())
+                    : Boolean.TRUE.equals(existing.getManageStock());
+            if (Boolean.TRUE.equals(reqVO.getClearSupplierId()) || !effManageStock) {
+                product.setSupplierId(null);
+            } else if (reqVO.getSupplierId() != null) {
+                if (reqVO.getSupplierId() <= 0) {
+                    product.setSupplierId(null);
+                } else {
+                    validateSupplierExists(reqVO.getSupplierId());
+                    product.setSupplierId(reqVO.getSupplierId());
+                }
+            } else {
+                product.setSupplierId(existing.getSupplierId());
             }
         }
         // 1.1.2 #9/#10：促销品属性更新（仅当入参显式携带时覆盖，保护老端不误清促销设置）
@@ -498,6 +522,15 @@ public class BarCatalogService {
             productMapper.update(null, new LambdaUpdateWrapper<BarProductDO>()
                     .eq(BarProductDO::getId, existing.getId())
                     .set(BarProductDO::getStockWarnQty, null));
+        }
+        boolean effManageOnUpdate = !isCombo && (reqVO.getManageStock() != null
+                ? Boolean.TRUE.equals(reqVO.getManageStock())
+                : Boolean.TRUE.equals(existing.getManageStock()));
+        if (isCombo || !effManageOnUpdate || Boolean.TRUE.equals(reqVO.getClearSupplierId())
+                || (reqVO.getSupplierId() != null && reqVO.getSupplierId() <= 0)) {
+            productMapper.update(null, new LambdaUpdateWrapper<BarProductDO>()
+                    .eq(BarProductDO::getId, existing.getId())
+                    .set(BarProductDO::getSupplierId, null));
         }
         if (photoTouched && (product.getPicUrls() == null || product.getPicUrls().isEmpty())) {
             productMapper.update(null, new LambdaUpdateWrapper<BarProductDO>()
@@ -711,6 +744,52 @@ public class BarCatalogService {
         }
     }
 
+    private void validateSupplierExists(Long supplierId) {
+        if (supplierId == null || supplierId <= 0 || supplierMapper.selectById(supplierId) == null) {
+            throw invalidParamException("所选供应商不存在");
+        }
+    }
+
+    /** 1.1.2 #12d/#13c：批量设置商品进价（严格校验成本权限，按 id ASC FOR UPDATE 锁行防并发死锁与跨店篡改） */
+    @Transactional(rollbackFor = Exception.class)
+    public int batchUpdateProductCosts(BarProductCostBatchReqVO reqVO) {
+        BarPermService.Perms me = permService.current();
+        if (me == null || !canSeeCostPrice() || me.isReadOnly()) {
+            throw exception(PERM_DENIED, "批量设置商品进价");
+        }
+        if (reqVO == null || reqVO.getItems() == null || reqVO.getItems().isEmpty()) {
+            throw invalidParamException("请至少选择 1 款商品");
+        }
+        Map<Long, Integer> costByPid = new LinkedHashMap<>();
+        for (BarProductCostBatchReqVO.CostItemVO it : reqVO.getItems()) {
+            if (it == null || it.getProductId() == null || it.getCostPriceFen() == null) {
+                throw invalidParamException("商品进价参数不完整");
+            }
+            if (it.getCostPriceFen() < 0 || it.getCostPriceFen() > 100_000_000) {
+                throw invalidParamException("商品进价须在 0~1000000 元之间");
+            }
+            costByPid.put(it.getProductId(), it.getCostPriceFen());
+        }
+        List<Long> sortedIds = costByPid.keySet().stream().sorted().toList();
+        List<BarProductDO> locked = productMapper.selectList(new LambdaQueryWrapperX<BarProductDO>()
+                .in(BarProductDO::getId, sortedIds)
+                .orderByAsc(BarProductDO::getId)
+                .last("FOR UPDATE"));
+        if (locked.isEmpty()) {
+            return 0;
+        }
+        for (BarProductDO p : locked) {
+            Integer nextCost = costByPid.get(p.getId());
+            if (nextCost != null && !Objects.equals(p.getCostPrice(), nextCost)) {
+                BarProductDO upd = new BarProductDO();
+                upd.setId(p.getId());
+                upd.setCostPrice(nextCost);
+                productMapper.updateById(upd);
+            }
+        }
+        return locked.size();
+    }
+
     private PromoCommNormalized normalizePromoComm(Integer rawMode, Integer rawAmt, Integer rawRateBp) {
         int mode = rawMode == null ? 0 : rawMode;
         if (mode < 0 || mode > 3) {
@@ -919,6 +998,10 @@ public class BarCatalogService {
         Map<Long, List<BarRecipeService.RecipeGroupVO>> recipeMap = recipeService.mapGroupsByProductIds(prodMap.keySet());
         Map<Long, BarComboService.ComboMeta> comboMap = comboService.hydrateCombos(list);
         Map<Long, BarCommissionRuleDO.Fixed> commMap = perfService.currentProductCommissions();
+        Set<Long> supIds = list.stream().map(BarProductDO::getSupplierId).filter(id -> id != null && id > 0).collect(Collectors.toSet());
+        Map<Long, String> supNames = supIds.isEmpty() ? Map.of()
+                : supplierMapper.selectBatchIds(supIds).stream()
+                .collect(Collectors.toMap(BarStockSupplierDO::getId, BarStockSupplierDO::getName, (a, b) -> a));
         boolean seeCost = canSeeCostPrice();
         List<BarProductRespVO> out = new ArrayList<>(list.size());
         for (BarProductDO p : list) {
@@ -926,6 +1009,8 @@ public class BarCatalogService {
             if (!seeCost) {
                 vo.setCostPrice(null);
             }
+            vo.setSupplierId(p.getSupplierId());
+            vo.setSupplierName(p.getSupplierId() == null ? null : supNames.get(p.getSupplierId()));
             if (vo.getProductType() == null) vo.setProductType(BarProductDO.TYPE_SINGLE);
             if (vo.getStationId() == null) vo.setStationId(BarProductDO.STATION_BAR);
             if (vo.getStoragePolicy() == null) vo.setStoragePolicy(Boolean.TRUE.equals(p.getCanStore()) ? BarProductDO.STORAGE_WHOLE_ONLY : BarProductDO.STORAGE_NONE);

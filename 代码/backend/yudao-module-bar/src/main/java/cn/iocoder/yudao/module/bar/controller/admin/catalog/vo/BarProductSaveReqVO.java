@@ -98,6 +98,10 @@ public class BarProductSaveReqVO {
     @Min(value = 0, message = "回收提成不能为负")
     @Max(value = 1000000, message = "回收提成过高")
     private Integer recycleCommFen;
+    /** 1.1.2 #11：商品默认供应商 ID */
+    private Long supplierId;
+    /** 修改时显式清空默认供应商 */
+    private Boolean clearSupplierId;
     /** 1.0.5 会员卡结账限制：0 所有卡 1 仅本金 2 仅赠金 3 禁止使用 */
     @Min(0) @Max(3)
     private Integer memberPayPolicy;

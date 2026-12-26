@@ -193,6 +193,9 @@ export interface ShopProductBody {
   stockWarnQty?: number | null
   clearStockWarnQty?: boolean
   recycleCommFen?: number
+  /** 1.1.2 #11：管理库存下的默认供应商 */
+  supplierId?: number | null
+  clearSupplierId?: boolean
   /** 1.0.5 Batch 1 会员卡结账：0 全卡 1 仅本金 2 仅赠金 3 禁止使用 */
   memberPayPolicy?: number
   allowSale?: boolean
@@ -239,10 +242,24 @@ export interface ShopProductBatchBody {
   commissionRateBp?: number
 }
 
+export interface ShopProductCostItem {
+  productId: number
+  costPriceFen: number
+}
+
+export interface ShopSupplierOption {
+  id: number
+  name: string
+  contact?: string | null
+  phone?: string | null
+}
+
 export const createShopProduct = (body: ShopProductBody) => request<number>('POST', '/bar/product/create', body)
 export const updateShopProduct = (body: ShopProductBody) => request<boolean>('PUT', '/bar/product/update', body)
 export const batchUpdateShopProducts = (body: ShopProductBatchBody) => request<number>('POST', '/bar/product/batch-update', body)
 export const batchPromoShopProducts = (body: ShopProductPromoBatchBody) => request<number>('POST', '/bar/product/batch-promo', body)
+export const batchCostShopProducts = (items: ShopProductCostItem[]) => request<number>('POST', '/bar/product/batch-cost', { items })
+export const getShopSuppliers = () => request<ShopSupplierOption[]>('GET', '/bar/stock/suppliers')
 export const uploadProductPhoto = (filePath: string): Promise<PhotoSaved> => uploadPhoto('/bar/product/photo-upload', filePath)
 
 // ---------- 1.0.5 Batch 2：商品估清与时段品 ----------

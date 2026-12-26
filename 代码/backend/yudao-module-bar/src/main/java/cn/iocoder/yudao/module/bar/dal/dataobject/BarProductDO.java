@@ -109,6 +109,8 @@ public class BarProductDO extends BaseDO {
     private Integer stockWarnQty;
     /** 1.1.0 Batch 3：单瓶回收酒水默认提成（分） */
     private Integer recycleCommFen;
+    /** 1.1.2 #11：商品默认供应商 ID（可空，仅 manageStock=true 时有意义） */
+    private Long supplierId;
     /** 1.0.5 会员卡结账限制：0 所有卡 1 仅本金 2 仅赠金 3 禁止使用 */
     private Integer memberPayPolicy;
     /** 状态：0 在售 1 沽清 2 下架 */

@@ -19,13 +19,23 @@ const activeTab = ref<'entry' | 'docs' | 'variance'>('entry')
 const loading = ref(false)
 const saving = ref(false)
 const canApproveStock = ref(false)
+const canSeeCost = ref(false)
 const cats = ref<{ id: number; name: string }[]>([])
 const activeCatId = ref<number>(0)
+const entrySearch = ref('')
 const stockItems = ref<StockItemRow[]>([])
 const actualMap = reactive<Record<number, string>>({})
 const checkRemark = ref('')
+const checkDocDate = ref('')
+const checkDocHm = ref('')
 const docs = ref<StockDocRow[]>([])
+
+// #13d：盈亏分析（支持盘亏/盘盈切换 + 左侧商品分类筛选）
 const variance = ref<CheckVarianceReport | null>(null)
+const varianceType = ref<'all' | 'loss' | 'gain'>('all')
+const varianceCatId = ref<number>(0)
+const varianceLoading = ref(false)
+let varianceSeq = 0
 
 let headPad = 14
 let capRight = 0
@@ -38,9 +48,31 @@ try {
 } catch (_) { capRight = 104 }
 // #endif
 
-const visibleItems = computed(() =>
-  stockItems.value.filter((x) => activeCatId.value === 0 || x.categoryId === activeCatId.value),
-)
+const entryCats = computed(() => {
+  const counts: Record<number, number> = {}
+  const filledByCat: Record<number, number> = {}
+  stockItems.value.forEach((x) => {
+    const cid = Number(x.categoryId || 0)
+    counts[cid] = (counts[cid] || 0) + 1
+    const raw = actualMap[x.productId]
+    if (raw !== undefined && String(raw).trim() !== '') {
+      filledByCat[cid] = (filledByCat[cid] || 0) + 1
+    }
+  })
+  return cats.value
+    .map((c) => ({ ...c, count: counts[c.id] || 0, filled: filledByCat[c.id] || 0 }))
+    .filter((c) => c.count > 0 || c.id === activeCatId.value)
+})
+
+const visibleItems = computed(() => {
+  const q = entrySearch.value.trim().toLowerCase()
+  return stockItems.value.filter((x) => {
+    if (activeCatId.value > 0 && x.categoryId !== activeCatId.value) return false
+    if (q && !x.productName.toLowerCase().includes(q)) return false
+    return true
+  })
+})
+
 const filledCount = computed(() =>
   Object.keys(actualMap).filter((k) => actualMap[Number(k)] !== undefined && String(actualMap[Number(k)]).trim() !== '').length,
 )
@@ -49,7 +81,39 @@ function toast(title: string) { uni.showToast({ title, icon: 'none', duration: 2
 function goBack() { uni.navigateBack() }
 function val(e: any) { return String((e && e.detail && e.detail.value) || '') }
 function yuan(fen: number) { return (Math.round(Number(fen || 0)) / 100).toFixed(2) }
-function fmtTime(s?: string | null) { return s ? String(s).replace('T', ' ').slice(5, 16) : '' }
+function fmtTime(s?: string | number | null): string {
+  if (s == null || s === '') return ''
+  if (typeof s === 'number' || /^\d{10,13}$/.test(String(s).trim())) {
+    const ms = Number(s)
+    if (!Number.isFinite(ms) || ms <= 0) return ''
+    const d = new Date(ms < 1e12 ? ms * 1000 : ms)
+    const pad = (n: number) => (n < 10 ? '0' + n : String(n))
+    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  }
+  return String(s).replace('T', ' ').slice(5, 16)
+}
+function resetCheckTimeNow() {
+  const d = new Date()
+  const pad = (n: number) => (n < 10 ? '0' + n : String(n))
+  checkDocDate.value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+  checkDocHm.value = `${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+async function loadVariance() {
+  varianceLoading.value = true
+  const seq = ++varianceSeq
+  try {
+    const vr = await getCheckVariance({
+      varianceType: varianceType.value,
+      categoryId: varianceCatId.value > 0 ? varianceCatId.value : undefined,
+    })
+    if (seq === varianceSeq) variance.value = vr || null
+  } catch (e: any) {
+    if (seq === varianceSeq) toast((e && e.message) || '加载盈亏分析失败')
+  } finally {
+    if (seq === varianceSeq) varianceLoading.value = false
+  }
+}
 
 async function loadAll() {
   loading.value = true
@@ -58,9 +122,13 @@ async function loadAll() {
       getStockOverview(),
       getSimpleCategories(),
       pageStockDocs({ docType: 'PD', pageNo: 1, pageSize: 40 }),
-      getCheckVariance(),
+      getCheckVariance({
+        varianceType: varianceType.value,
+        categoryId: varianceCatId.value > 0 ? varianceCatId.value : undefined,
+      }),
     ])
     canApproveStock.value = !!(ov && ov.canApproveStock)
+    canSeeCost.value = !!(ov && ov.canSeeCost)
     stockItems.value = (ov && ov.items) || []
     cats.value = cs || []
     docs.value = (pg && pg.list) || []
@@ -70,6 +138,18 @@ async function loadAll() {
   } finally {
     loading.value = false
   }
+}
+
+function setVarianceType(t: 'all' | 'loss' | 'gain') {
+  if (varianceType.value === t) return
+  varianceType.value = t
+  loadVariance()
+}
+
+function setVarianceCat(cid: number) {
+  if (varianceCatId.value === cid) return
+  varianceCatId.value = cid
+  loadVariance()
 }
 
 function setActual(pid: number, raw: string) {
@@ -94,10 +174,12 @@ async function submitCheck(approveNow: boolean) {
     payloadItems.push({ productId: it.productId, qty: q })
   }
   if (!payloadItems.length) return toast('请至少录入 1 款商品实盘数')
+  const sendDocTime = checkDocDate.value ? `${checkDocDate.value} ${checkDocHm.value || '00:00'}:00` : undefined
   saving.value = true
   try {
     const res = await createStockDoc({
       docType: 'PD',
+      docTime: sendDocTime,
       remark: checkRemark.value.trim() || undefined,
       requestId: 'pd_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
       approveImmediately: approveNow,
@@ -105,6 +187,7 @@ async function submitCheck(approveNow: boolean) {
     })
     Object.keys(actualMap).forEach((k) => { delete actualMap[Number(k)] })
     checkRemark.value = ''
+    resetCheckTimeNow()
     toast(res && res.status === 1 ? `盘点已审核校准 ${res.docNo}` : `已存待审盘点单 ${res && res.docNo ? res.docNo : ''}`)
     activeTab.value = 'docs'
     await loadAll()
@@ -185,7 +268,11 @@ function onCancel(d: StockDocRow) {
 }
 
 let mounted = false
-onMounted(() => { mounted = true; loadAll() })
+onMounted(() => {
+  mounted = true
+  resetCheckTimeNow()
+  loadAll()
+})
 onShow(() => { if (mounted) loadAll() })
 </script>
 
@@ -207,43 +294,72 @@ onShow(() => { if (mounted) loadAll() })
       <view class="sc-tab" :class="activeTab === 'variance' ? 'sc-tab-on' : ''" @click="activeTab = 'variance'">盈亏分析</view>
     </view>
 
-    <!-- Tab 1：按分类录入实盘 -->
+    <!-- #13a Tab 1：左分类右商品录入实盘 + 单据时间 -->
     <template v-if="activeTab === 'entry'">
-      <view class="sc-tool">
-        <scroll-view scroll-x enhanced :show-scrollbar="false" class="sc-cat-bar">
-          <view class="sc-cat-row">
-            <view class="sc-cat" :class="activeCatId === 0 ? 'sc-cat-on' : ''" @click="activeCatId = 0">全部</view>
-            <view v-for="c in cats" :key="c.id" class="sc-cat" :class="activeCatId === c.id ? 'sc-cat-on' : ''" @click="activeCatId = c.id">{{ c.name }}</view>
+      <view class="sc-entry-top">
+        <view class="sc-tool-row">
+          <input class="sc-search" :value="entrySearch" placeholder="搜酒水名…" placeholder-style="color:#5B6172" @input="entrySearch = val($event)" />
+          <view class="sc-fill-btn" @click="fillBookQtyForCategory">抄账面</view>
+        </view>
+        <view class="sc-tool-row">
+          <text class="sc-meta" style="flex-shrink:0;">单据时间</text>
+          <picker mode="date" :value="checkDocDate" @change="checkDocDate = val($event)" style="flex:1.1;">
+            <view class="sc-dt-pill sc-mono">{{ checkDocDate || '日期' }} ▾</view>
+          </picker>
+          <picker mode="time" :value="checkDocHm" @change="checkDocHm = val($event)" style="flex:0.8;">
+            <view class="sc-dt-pill sc-mono">{{ checkDocHm || '00:00' }} ▾</view>
+          </picker>
+        </view>
+      </view>
+
+      <view class="sc-split">
+        <scroll-view scroll-y enhanced :show-scrollbar="false" class="sc-cat-col" style="height:100%;">
+          <view class="sc-cat-list">
+            <view class="sc-cat-item" :class="activeCatId === 0 ? 'sc-cat-item-on' : ''" @click="activeCatId = 0">
+              <text class="sc-cat-name">全部</text>
+              <text class="sc-cat-cnt sc-mono">{{ filledCount }}/{{ stockItems.length }}</text>
+            </view>
+            <view
+              v-for="c in entryCats"
+              :key="c.id"
+              class="sc-cat-item"
+              :class="activeCatId === c.id ? 'sc-cat-item-on' : ''"
+              @click="activeCatId = c.id"
+            >
+              <text class="sc-cat-name">{{ c.name }}</text>
+              <text class="sc-cat-cnt sc-mono">{{ c.filled }}/{{ c.count }}</text>
+            </view>
           </view>
         </scroll-view>
-        <view class="sc-fill-btn" @click="fillBookQtyForCategory">抄账面</view>
+
+        <scroll-view scroll-y enhanced :show-scrollbar="false" class="sc-prod-col" style="height:100%;">
+          <view class="sc-list">
+            <view v-if="loading && !stockItems.length" class="sc-empty">加载盘点酒单中…</view>
+            <view v-else-if="!visibleItems.length" class="sc-empty">当前分类下暂无管库存酒水</view>
+            <view v-for="it in visibleItems" :key="it.productId" class="sc-entry-card">
+              <view class="sc-entry-l">
+                <text class="sc-name">{{ it.productName }}</text>
+                <text class="sc-meta sc-mono">账面 {{ it.qty }} {{ it.unitName }}</text>
+              </view>
+              <view class="sc-entry-r">
+                <input
+                  class="sc-num-inp sc-mono"
+                  type="number"
+                  :value="actualMap[it.productId] || ''"
+                  placeholder="实盘"
+                  placeholder-style="color:#5B6172"
+                  @input="setActual(it.productId, val($event))"
+                />
+                <text class="sc-unit">{{ it.unitName }}</text>
+              </view>
+            </view>
+            <view class="sc-remark-wrap">
+              <input class="sc-remark-inp" :value="checkRemark" placeholder="盘点备注（选填，如：周五大班抽盘）" placeholder-style="color:#5B6172" @input="checkRemark = val($event)" />
+            </view>
+          </view>
+        </scroll-view>
       </view>
-      <scroll-view scroll-y enhanced :show-scrollbar="false" class="sc-scroll" style="height:0;min-height:0;">
-        <view class="sc-list">
-          <view v-if="loading && !stockItems.length" class="sc-empty">加载盘点酒单中…</view>
-          <view v-else-if="!visibleItems.length" class="sc-empty">当前分类下暂无管库存酒水</view>
-          <view v-for="it in visibleItems" :key="it.productId" class="sc-entry-card">
-            <view class="sc-entry-l">
-              <text class="sc-name">{{ it.productName }}</text>
-              <text class="sc-meta sc-mono">账面 {{ it.qty }} {{ it.unitName }} · {{ it.categoryName }}</text>
-            </view>
-            <view class="sc-entry-r">
-              <input
-                class="sc-num-inp sc-mono"
-                type="number"
-                :value="actualMap[it.productId] || ''"
-                placeholder="实盘数"
-                placeholder-style="color:#5B6172"
-                @input="setActual(it.productId, val($event))"
-              />
-              <text class="sc-unit">{{ it.unitName }}</text>
-            </view>
-          </view>
-          <view class="sc-remark-wrap">
-            <input class="sc-remark-inp" :value="checkRemark" placeholder="盘点备注（选填，如：周五大班抽盘）" placeholder-style="color:#5B6172" @input="checkRemark = val($event)" />
-          </view>
-        </view>
-      </scroll-view>
+
       <view class="sc-foot">
         <view v-if="canApproveStock" class="sc-foot-row">
           <view class="sc-sec-btn" @click="submitCheck(false)">{{ saving ? '提交中…' : '存待审' }}</view>
@@ -253,7 +369,7 @@ onShow(() => { if (mounted) loadAll() })
       </view>
     </template>
 
-    <!-- Tab 2：盘点单据列表 -->
+    <!-- #13b Tab 2：盘点单据列表（展示单据时间与操作时间） -->
     <scroll-view v-else-if="activeTab === 'docs'" scroll-y enhanced :show-scrollbar="false" class="sc-scroll" style="height:0;min-height:0;">
       <view class="sc-list">
         <view v-if="!docs.length" class="sc-empty">暂无盘点单记录</view>
@@ -262,7 +378,8 @@ onShow(() => { if (mounted) loadAll() })
             <text class="sc-name sc-mono">{{ d.docNo }}</text>
             <text class="sc-st" :class="d.status === 1 ? 'sc-st-ok' : d.status === 0 ? 'sc-st-wait' : 'sc-st-off'">{{ d.status === 1 ? '已审核' : d.status === 0 ? '待审核' : '已取消' }}</text>
           </view>
-          <text class="sc-meta">盘点人 {{ d.createdByName }} · {{ fmtTime(d.createTime) }}{{ d.remark ? (' · ' + d.remark) : '' }}</text>
+          <text class="sc-meta">盘点人 {{ d.createdByName }}{{ d.remark ? (' · ' + d.remark) : '' }}</text>
+          <text class="sc-meta sc-mono">单据时间 {{ fmtTime(d.docTime || d.createTime) }} · 操作时间 {{ fmtTime(d.createTime) }}{{ d.auditedAt ? (' · 审核 ' + fmtTime(d.auditedAt)) : '' }}</text>
           <view class="sc-items">
             <view v-for="it in d.items" :key="it.id" class="sc-row-bt">
               <text class="sc-item-n">{{ it.productName }}</text>
@@ -278,37 +395,65 @@ onShow(() => { if (mounted) loadAll() })
       </view>
     </scroll-view>
 
-    <!-- Tab 3：盘亏盘盈自动分析查询表 -->
-    <scroll-view v-else scroll-y enhanced :show-scrollbar="false" class="sc-scroll" style="height:0;min-height:0;">
-      <view class="sc-list">
-        <view v-if="variance" class="sc-kpi-row">
-          <view class="sc-kpi">
-            <text class="sc-kpi-n sc-mono" style="color:#8CE0B0;">+{{ variance.totalGainQty }}</text>
-            <text class="sc-kpi-l">累计盘盈数</text>
-          </view>
-          <view class="sc-kpi">
-            <text class="sc-kpi-n sc-mono" style="color:#FF7B93;">-{{ variance.totalLossQty }}</text>
-            <text class="sc-kpi-l">累计盘亏数</text>
-          </view>
-          <view class="sc-kpi">
-            <text class="sc-kpi-n sc-mono">{{ variance.netCostDiffFen >= 0 ? '+¥' + yuan(variance.netCostDiffFen) : '-¥' + yuan(Math.abs(variance.netCostDiffFen)) }}</text>
-            <text class="sc-kpi-l">成本盈亏差额</text>
-          </view>
-        </view>
-        <view v-if="!variance || !variance.rows.length" class="sc-empty">暂无已审核盘点盈亏数据</view>
-        <view v-for="(r, idx) in (variance ? variance.rows : [])" :key="idx" class="sc-var-card">
-          <view class="sc-row-bt">
-            <text class="sc-name">{{ r.productName }}</text>
-            <text class="sc-var-diff sc-mono" :style="r.diffQty > 0 ? 'color:#8CE0B0;' : r.diffQty < 0 ? 'color:#FF7B93;' : 'color:#8E93A4;'">{{ r.diffQty > 0 ? ('盘盈 +' + r.diffQty) : r.diffQty < 0 ? ('盘亏 ' + r.diffQty) : '账实相符' }}</text>
-          </view>
-          <view class="sc-row-bt">
-            <text class="sc-meta sc-mono">账面 {{ r.bookQty }} → 实盘 {{ r.actualQty }} {{ r.unitName }}</text>
-            <text class="sc-meta sc-mono">成本差 {{ r.costDiffFen >= 0 ? '+¥' + yuan(r.costDiffFen) : '-¥' + yuan(Math.abs(r.costDiffFen)) }}</text>
-          </view>
-          <text class="sc-meta sc-mono">{{ r.docNo }} · {{ r.bizDate }}</text>
-        </view>
+    <!-- #13d Tab 3：盈亏分析（支持盘亏/盘盈切换 + 左侧商品分类筛选） -->
+    <template v-else>
+      <view class="sc-var-bar">
+        <view class="sc-vchip" :class="varianceType === 'all' ? 'sc-vchip-on' : ''" data-qa="variance-type-all" @click="setVarianceType('all')">全部盈亏</view>
+        <view class="sc-vchip" :class="varianceType === 'loss' ? 'sc-vchip-loss' : ''" data-qa="variance-type-loss" @click="setVarianceType('loss')">只看盘亏</view>
+        <view class="sc-vchip" :class="varianceType === 'gain' ? 'sc-vchip-gain' : ''" data-qa="variance-type-gain" @click="setVarianceType('gain')">只看盘盈</view>
       </view>
-    </scroll-view>
+
+      <view class="sc-split">
+        <scroll-view scroll-y enhanced :show-scrollbar="false" class="sc-cat-col" style="height:100%;">
+          <view class="sc-cat-list">
+            <view class="sc-cat-item" :class="varianceCatId === 0 ? 'sc-cat-item-on' : ''" @click="setVarianceCat(0)">
+              <text class="sc-cat-name">全部分类</text>
+            </view>
+            <view
+              v-for="c in cats"
+              :key="'vc-' + c.id"
+              class="sc-cat-item"
+              :class="varianceCatId === c.id ? 'sc-cat-item-on' : ''"
+              @click="setVarianceCat(c.id)"
+            >
+              <text class="sc-cat-name">{{ c.name }}</text>
+            </view>
+          </view>
+        </scroll-view>
+
+        <scroll-view scroll-y enhanced :show-scrollbar="false" class="sc-prod-col" style="height:100%;">
+          <view class="sc-list">
+            <view v-if="variance" class="sc-kpi-row">
+              <view class="sc-kpi">
+                <text class="sc-kpi-n sc-mono" style="color:#8CE0B0;">+{{ variance.totalGainQty }}</text>
+                <text class="sc-kpi-l">盘盈数</text>
+              </view>
+              <view class="sc-kpi">
+                <text class="sc-kpi-n sc-mono" style="color:#FF7B93;">-{{ variance.totalLossQty }}</text>
+                <text class="sc-kpi-l">盘亏数</text>
+              </view>
+              <view v-if="canSeeCost" class="sc-kpi">
+                <text class="sc-kpi-n sc-mono">{{ variance.netCostDiffFen >= 0 ? '+¥' + yuan(variance.netCostDiffFen) : '-¥' + yuan(Math.abs(variance.netCostDiffFen)) }}</text>
+                <text class="sc-kpi-l">成本盈亏</text>
+              </view>
+            </view>
+            <view v-if="varianceLoading" class="sc-empty">筛选分析中…</view>
+            <view v-else-if="!variance || !variance.rows.length" class="sc-empty">当前筛选条件下暂无盘点盈亏记录</view>
+            <view v-for="(r, idx) in (variance ? variance.rows : [])" :key="idx" class="sc-var-card">
+              <view class="sc-row-bt">
+                <text class="sc-name">{{ r.productName }}</text>
+                <text class="sc-var-diff sc-mono" :style="r.diffQty > 0 ? 'color:#8CE0B0;' : r.diffQty < 0 ? 'color:#FF7B93;' : 'color:#8E93A4;'">{{ r.diffQty > 0 ? ('盘盈 +' + r.diffQty) : r.diffQty < 0 ? ('盘亏 ' + r.diffQty) : '账实相符' }}</text>
+              </view>
+              <view class="sc-row-bt">
+                <text class="sc-meta sc-mono">账面 {{ r.bookQty }} → 实盘 {{ r.actualQty }} {{ r.unitName }}</text>
+                <text v-if="canSeeCost" class="sc-meta sc-mono">成本差 {{ r.costDiffFen >= 0 ? '+¥' + yuan(r.costDiffFen) : '-¥' + yuan(Math.abs(r.costDiffFen)) }}</text>
+              </view>
+              <text class="sc-meta sc-mono">{{ r.categoryName ? (r.categoryName + ' · ') : '' }}{{ r.docNo }} · {{ r.bizDate }}</text>
+            </view>
+          </view>
+        </scroll-view>
+      </view>
+    </template>
   </view>
 </template>
 
@@ -323,30 +468,43 @@ onShow(() => { if (mounted) loadAll() })
 .sc-tabs { display: flex; gap: 8px; padding: 10px 14px 6px; flex-shrink: 0; }
 .sc-tab { flex: 1; text-align: center; padding: 8px 0; border-radius: 10px; background: #0F0F14; border: 1px solid rgba(255,255,255,0.07); font-size: 12px; color: #8E93A4; }
 .sc-tab-on { background: rgba(207,214,230,0.14); border-color: rgba(207,214,230,0.38); color: #F3F4F8; font-weight: 600; }
-.sc-tool { display: flex; align-items: center; gap: 8px; padding: 4px 14px 8px; flex-shrink: 0; }
-.sc-cat-bar { flex: 1; min-width: 0; white-space: nowrap; }
-.sc-cat-row { display: inline-flex; gap: 6px; }
-.sc-cat { padding: 5px 10px; border-radius: 999px; font-size: 11px; color: #8E93A4; background: #12131B; border: 1px solid rgba(255,255,255,0.07); }
-.sc-cat-on { color: #060609; background: #CFD6E6; font-weight: 600; }
-.sc-fill-btn { padding: 5px 10px; border-radius: 999px; font-size: 11px; color: #CFD6E6; background: #181A24; border: 1px solid rgba(255,255,255,0.12); flex-shrink: 0; }
+.sc-entry-top { padding: 4px 14px 8px; display: flex; flex-direction: column; gap: 6px; border-bottom: 1px solid rgba(255,255,255,0.06); flex-shrink: 0; }
+.sc-tool-row { display: flex; align-items: center; gap: 8px; }
+.sc-search { flex: 1; min-width: 0; height: 32px; border-radius: 9px; background: #14151D; border: 1px solid rgba(255,255,255,0.08); padding: 0 10px; font-size: 12px; color: #F3F4F8; }
+.sc-fill-btn { padding: 0 11px; height: 32px; border-radius: 9px; font-size: 11px; color: #CFD6E6; background: #181A24; border: 1px solid rgba(255,255,255,0.12); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.sc-dt-pill { height: 30px; border-radius: 8px; background: #14151D; border: 1px solid rgba(255,255,255,0.09); padding: 0 9px; font-size: 11px; color: #E5E8F0; display: flex; align-items: center; justify-content: center; }
+.sc-var-bar { display: flex; gap: 6px; padding: 4px 14px 8px; border-bottom: 1px solid rgba(255,255,255,0.06); flex-shrink: 0; }
+.sc-vchip { flex: 1; height: 32px; border-radius: 9px; background: #12131B; border: 1px solid rgba(255,255,255,0.08); font-size: 11.5px; color: #8E93A4; display: flex; align-items: center; justify-content: center; }
+.sc-vchip-on { background: rgba(207,214,230,0.16); border-color: rgba(207,214,230,0.4); color: #F3F4F8; font-weight: 600; }
+.sc-vchip-loss { background: rgba(196,37,61,0.18); border-color: rgba(196,37,61,0.55); color: #FF8DA3; font-weight: 600; }
+.sc-vchip-gain { background: rgba(140,224,176,0.14); border-color: rgba(140,224,176,0.45); color: #8CE0B0; font-weight: 600; }
+.sc-split { flex: 1; display: flex; height: 0; min-height: 0; overflow: hidden; }
+.sc-cat-col { width: 78px; flex-shrink: 0; background: #0B0B10; border-right: 1px solid rgba(255,255,255,0.07); }
+.sc-cat-list { padding: 8px 6px 24px; display: flex; flex-direction: column; gap: 4px; }
+.sc-cat-item { padding: 8px 5px; border-radius: 10px; display: flex; flex-direction: column; align-items: center; gap: 2px; color: #8E93A4; }
+.sc-cat-item-on { background: rgba(207,214,230,0.15); color: #F3F4F8; font-weight: 600; border: 1px solid rgba(207,214,230,0.28); }
+.sc-cat-name { font-size: 11px; text-align: center; word-break: break-all; line-height: 1.25; }
+.sc-cat-cnt { font-size: 9px; color: #6E7487; }
+.sc-cat-item-on .sc-cat-cnt { color: #CFD6E6; }
+.sc-prod-col { flex: 1; min-width: 0; }
 .sc-scroll { flex: 1; width: 100%; }
-.sc-list { padding: 4px 14px max(24px, calc(16px + env(safe-area-inset-bottom))); display: flex; flex-direction: column; gap: 8px; }
+.sc-list { padding: 8px 10px max(24px, calc(16px + env(safe-area-inset-bottom))); display: flex; flex-direction: column; gap: 8px; }
 .sc-empty { padding: 48px 0; text-align: center; font-size: 12px; color: #6E7487; }
-.sc-entry-card { background: #0F0F14; border: 1px solid rgba(255,255,255,0.08); border-radius: 13px; padding: 10px 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.sc-entry-card { background: #0F0F14; border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; padding: 9px 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .sc-entry-l { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.sc-entry-r { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
-.sc-num-inp { width: 76px; height: 34px; border-radius: 9px; background: #161822; border: 1px solid rgba(255,255,255,0.12); text-align: center; font-size: 13px; color: #F3F4F8; }
-.sc-unit { font-size: 11px; color: #8E93A4; }
-.sc-remark-wrap { padding-top: 6px; }
-.sc-remark-inp { height: 38px; border-radius: 10px; background: #0F0F14; border: 1px solid rgba(255,255,255,0.09); padding: 0 12px; font-size: 12px; color: #F3F4F8; }
+.sc-entry-r { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
+.sc-num-inp { width: 66px; height: 32px; border-radius: 8px; background: #161822; border: 1px solid rgba(255,255,255,0.12); text-align: center; font-size: 13px; color: #F3F4F8; }
+.sc-unit { font-size: 10.5px; color: #8E93A4; }
+.sc-remark-wrap { padding-top: 4px; }
+.sc-remark-inp { height: 36px; border-radius: 10px; background: #0F0F14; border: 1px solid rgba(255,255,255,0.09); padding: 0 10px; font-size: 12px; color: #F3F4F8; }
 .sc-foot { padding: 10px 14px max(16px, env(safe-area-inset-bottom)); background: #0B0B10; border-top: 1px solid rgba(255,255,255,0.07); flex-shrink: 0; }
 .sc-foot-row { display: flex; align-items: center; gap: 10px; }
 .sc-sec-btn { flex: 1; height: 42px; border-radius: 999px; background: #181A24; border: 1px solid rgba(255,255,255,0.14); color: #CFD6E6; font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: center; }
 .sc-foot-main { flex: 1.5; }
 .sc-primary-btn { height: 42px; border-radius: 999px; background: linear-gradient(135deg, #C4253D, #8C1327); color: #fff; font-size: 13.5px; font-weight: 600; display: flex; align-items: center; justify-content: center; }
-.sc-doc-card, .sc-var-card { background: #0F0F14; border: 1px solid rgba(255,255,255,0.08); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+.sc-doc-card, .sc-var-card { background: #0F0F14; border: 1px solid rgba(255,255,255,0.08); border-radius: 13px; padding: 11px; display: flex; flex-direction: column; gap: 5px; }
 .sc-row-bt { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.sc-name { font-size: 13.5px; font-weight: 600; color: #F3F4F8; }
+.sc-name { font-size: 13px; font-weight: 600; color: #F3F4F8; }
 .sc-item-n { font-size: 12px; color: #E5E8F0; }
 .sc-meta { font-size: 10.5px; color: #8E93A4; }
 .sc-st { font-size: 10.5px; padding: 2px 8px; border-radius: 999px; }
@@ -357,10 +515,10 @@ onShow(() => { if (mounted) loadAll() })
 .sc-acts { display: flex; justify-content: flex-end; gap: 8px; padding-top: 4px; }
 .sc-btn-ghost { padding: 5px 12px; border-radius: 999px; background: #181A24; border: 1px solid rgba(255,255,255,0.12); color: #CFD6E6; font-size: 11px; }
 .sc-btn-red { padding: 5px 12px; border-radius: 999px; background: linear-gradient(135deg, #C4253D, #8C1327); color: #fff; font-size: 11px; font-weight: 600; }
-.sc-kpi-row { display: flex; gap: 8px; margin-bottom: 4px; }
-.sc-kpi { flex: 1; background: #0F0F14; border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; padding: 10px 6px; display: flex; flex-direction: column; align-items: center; gap: 2px; }
-.sc-kpi-n { font-size: 14px; font-weight: 600; color: #F3F4F8; }
-.sc-kpi-l { font-size: 10px; color: #8E93A4; }
-.sc-var-diff { font-size: 12.5px; font-weight: 600; }
+.sc-kpi-row { display: flex; gap: 6px; margin-bottom: 2px; }
+.sc-kpi { flex: 1; background: #0F0F14; border: 1px solid rgba(255,255,255,0.08); border-radius: 11px; padding: 8px 4px; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.sc-kpi-n { font-size: 13.5px; font-weight: 600; color: #F3F4F8; }
+.sc-kpi-l { font-size: 9.5px; color: #8E93A4; }
+.sc-var-diff { font-size: 12px; font-weight: 600; flex-shrink: 0; }
 .sc-mono { font-variant-numeric: tabular-nums; }
 </style>

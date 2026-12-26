@@ -14,6 +14,8 @@ export const shopCanPromo = () => live.on && !me.readOnly && (!!me.owner || !!me
 export const shopIsOwner = () => live.on && !me.readOnly && !!me.owner
 /** 能不能看营业数据（用于控制做法加价统计等敏感汇总入口） */
 export const shopCanSeeSales = () => live.on && (!!me.owner || !!me.perms.canSeeSales)
+/** 1.1.2 #11/#12d：能不能查看与编辑商品成本进价（与后端 BarCatalogService.canSeeCostPrice 完全对齐） */
+export const shopCanSeeCost = () => live.on && !me.readOnly && (!!me.owner || !!me.perms.canAdmin || !!me.perms.canSeeBooks || !!(me.perms.extPerms && me.perms.extPerms.approveStock))
 /** 这家店开没开通业绩提成、会员储值 */
 export const shopPerfOn = () => me.modules.includes('perf')
 export const shopMemberOn = () => me.modules.includes('member')
@@ -141,6 +143,9 @@ export function setMenu(cats: any[], products: any[]) {
       manageStock: (p as any).manageStock != null ? !!(p as any).manageStock : undefined,
       stockWarnQty: (p as any).stockWarnQty != null ? Number((p as any).stockWarnQty) : null,
       recycleCommFen: (p as any).recycleCommFen != null ? Number((p as any).recycleCommFen) : 0,
+      costPrice: (p as any).costPrice != null ? Number((p as any).costPrice) : null,
+      supplierId: (p as any).supplierId != null ? Number((p as any).supplierId) : null,
+      supplierName: (p as any).supplierName || '',
       memberPayPolicy: p.memberPayPolicy != null ? Number(p.memberPayPolicy) : 0,
       commissionMode: p.commissionMode != null ? Number(p.commissionMode) : 0,
       commissionAmount: p.commissionAmount != null ? Number(p.commissionAmount) : null,

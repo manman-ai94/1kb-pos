@@ -257,6 +257,8 @@ public class BarStockService {
                 .orderByAsc(BarProductDO::getId));
         Map<Long, BarCategoryDO> catMap = categoryMapper.selectList().stream()
                 .collect(Collectors.toMap(BarCategoryDO::getId, c -> c, (a, b) -> a));
+        Map<Long, String> supNameMap = supplierMapper.selectList().stream()
+                .collect(Collectors.toMap(BarStockSupplierDO::getId, BarStockSupplierDO::getName, (a, b) -> a));
         // 1.1.2 #8：分类总闸门（manageStockVisible == false 的分类下商品不进库存总览）
         managed = managed.stream()
                 .filter(p -> {
@@ -311,6 +313,9 @@ public class BarStockService {
             r.setQty(qty);
             r.setStockWarnQty(p.getStockWarnQty());
             r.setAvgCostFen(avgCost);
+            r.setCostPriceFen(seeCost ? nz(p.getCostPrice()) : 0);
+            r.setSupplierId(p.getSupplierId());
+            r.setSupplierName(p.getSupplierId() == null ? null : supNameMap.get(p.getSupplierId()));
             r.setRecycleCommFen(nz(p.getRecycleCommFen()));
             r.setNegative(isNeg);
             r.setWarning(isWarn);
@@ -349,23 +354,66 @@ public class BarStockService {
         vo.setPendingCheckCount((int) pendingCheckCnt);
         vo.setPendingDocCount((int) pendingDocCnt);
         vo.setCanApproveStock(canApproveStock());
+        vo.setCanSeeCost(seeCost);
         vo.setItems(rows);
         return vo;
     }
 
-    public PageResult<StockLedgerVO> productLedger(Long productId, Long warehouseId, int pageNo, int pageSize) {
+    public PageResult<StockLedgerVO> productLedger(Long productId, Long warehouseId, String docType,
+                                                   LocalDate fromDate, LocalDate toDate, int pageNo, int pageSize) {
         requireStockAccess();
         if (productId == null) throw invalidParamException("请选择商品");
         Long whId = resolveWarehouseId(warehouseId);
         if (whId == null) return new PageResult<>(List.of(), 0L);
         int pNo = Math.max(1, pageNo);
         int pSize = Math.max(1, Math.min(100, pageSize));
-        Page<BarStockLedgerDO> page = ledgerMapper.selectPage(new Page<>(pNo, pSize),
-                new LambdaQueryWrapperX<BarStockLedgerDO>()
-                        .eq(BarStockLedgerDO::getWarehouseId, whId)
-                        .eq(BarStockLedgerDO::getProductId, productId)
-                        .orderByDesc(BarStockLedgerDO::getOperatedAt)
-                        .orderByDesc(BarStockLedgerDO::getId));
+        String cleanType = StrUtil.isBlank(docType) ? null : docType.trim().toUpperCase(Locale.ROOT);
+        if (fromDate != null && toDate != null && fromDate.isAfter(toDate)) {
+            return new PageResult<>(List.of(), 0L);
+        }
+        LocalDateTime startAt = fromDate == null ? null : fromDate.atStartOfDay();
+        LocalDateTime endExclusive = toDate == null ? null : toDate.plusDays(1).atStartOfDay();
+        LambdaQueryWrapperX<BarStockLedgerDO> lq = new LambdaQueryWrapperX<BarStockLedgerDO>()
+                .eq(BarStockLedgerDO::getWarehouseId, whId)
+                .eq(BarStockLedgerDO::getProductId, productId)
+                .eqIfPresent(BarStockLedgerDO::getDocType, cleanType);
+        if (startAt != null || endExclusive != null) {
+            LambdaQueryWrapperX<BarStockDocDO> dq = new LambdaQueryWrapperX<BarStockDocDO>()
+                    .eq(BarStockDocDO::getWarehouseId, whId)
+                    .eqIfPresent(BarStockDocDO::getDocType, cleanType);
+            dq.and(w -> w.and(a -> {
+                a.isNotNull(BarStockDocDO::getDocTime);
+                if (startAt != null) a.ge(BarStockDocDO::getDocTime, startAt);
+                if (endExclusive != null) a.lt(BarStockDocDO::getDocTime, endExclusive);
+            }).or(b -> {
+                b.isNull(BarStockDocDO::getDocTime);
+                if (startAt != null) b.ge(BarStockDocDO::getCreateTime, startAt);
+                if (endExclusive != null) b.lt(BarStockDocDO::getCreateTime, endExclusive);
+            }));
+            dq.select(BarStockDocDO::getId);
+            Set<Long> matchedDocIds = docMapper.selectList(dq).stream()
+                    .map(BarStockDocDO::getId).collect(Collectors.toSet());
+            if (matchedDocIds.isEmpty()) {
+                lq.isNull(BarStockLedgerDO::getDocId);
+                if (startAt != null) lq.ge(BarStockLedgerDO::getOperatedAt, startAt);
+                if (endExclusive != null) lq.lt(BarStockLedgerDO::getOperatedAt, endExclusive);
+            } else {
+                lq.and(w -> w.in(BarStockLedgerDO::getDocId, matchedDocIds).or(o -> {
+                    o.isNull(BarStockLedgerDO::getDocId);
+                    if (startAt != null) o.ge(BarStockLedgerDO::getOperatedAt, startAt);
+                    if (endExclusive != null) o.lt(BarStockLedgerDO::getOperatedAt, endExclusive);
+                }));
+            }
+        }
+        lq.orderByDesc(BarStockLedgerDO::getOperatedAt)
+                .orderByDesc(BarStockLedgerDO::getId);
+        Page<BarStockLedgerDO> page = ledgerMapper.selectPage(new Page<>(pNo, pSize), lq);
+        Set<Long> docIds = page.getRecords().stream().map(BarStockLedgerDO::getDocId)
+                .filter(id -> id != null && id > 0).collect(Collectors.toSet());
+        Map<Long, LocalDateTime> docTimeMap = docIds.isEmpty() ? Map.of()
+                : docMapper.selectBatchIds(docIds).stream()
+                .collect(Collectors.toMap(BarStockDocDO::getId,
+                        d -> d.getDocTime() != null ? d.getDocTime() : d.getCreateTime(), (a, b) -> a));
         Map<Long, String> names = new HashMap<>();
         List<StockLedgerVO> list = page.getRecords().stream().map(lg -> {
             StockLedgerVO vo = new StockLedgerVO();
@@ -382,6 +430,7 @@ public class BarStockService {
             vo.setRemark(lg.getRemark());
             vo.setOperatorName(lg.getOperatorId() == null ? "系统" : names.computeIfAbsent(lg.getOperatorId(), staffNameService::getNickname));
             vo.setOperatedAt(lg.getOperatedAt());
+            vo.setDocTime(lg.getDocId() != null && docTimeMap.containsKey(lg.getDocId()) ? docTimeMap.get(lg.getDocId()) : lg.getOperatedAt());
             return vo;
         }).toList();
         return new PageResult<>(list, page.getTotal());
@@ -402,7 +451,7 @@ public class BarStockService {
         if (cmds.isEmpty()) {
             throw invalidParamException("当前没有低于预警阈值的商品");
         }
-        return createDoc(new CreateDocCmd(BarStockDocDO.TYPE_CG, whId, null, "预警一键进货草稿", requestId, false, cmds));
+        return createDoc(new CreateDocCmd(BarStockDocDO.TYPE_CG, whId, null, "预警一键进货草稿", requestId, false, null, cmds));
     }
 
     // ========== 11 前缀单据创建 / 审核 / 反审 / 作废 ==========
@@ -540,7 +589,7 @@ public class BarStockService {
 
         int dir = isCheck ? BarStockDocDO.DIR_CHECK : (IN_TYPES.contains(type) ? BarStockDocDO.DIR_IN : BarStockDocDO.DIR_OUT);
         InsertDocRes ins = insertDocWithUniqueNo(type, dir, whId, cmd.supplierId(), supplierName, null,
-                docTotalFen, StrUtil.trimToNull(cmd.remark()), normRid, BarStockDocDO.STATUS_PENDING);
+                docTotalFen, StrUtil.trimToNull(cmd.remark()), normRid, BarStockDocDO.STATUS_PENDING, cmd.docTime());
         if (ins.existed()) {
             // Helium P1-10：并发同 requestId 撞唯一键，若单据类型一致直接幂等返回，绝不重复插明细！
             if (type.equals(ins.doc().getDocType())) {
@@ -1098,7 +1147,8 @@ public class BarStockService {
         return new PageResult<>(out, page.getTotal());
     }
 
-    public CheckVarianceReportVO checkVarianceAnalysis(Long docId, LocalDate fromDate, LocalDate toDate) {
+    public CheckVarianceReportVO checkVarianceAnalysis(Long docId, LocalDate fromDate, LocalDate toDate,
+                                                       String varianceType, Long categoryId) {
         requireStockAccess();
         boolean seeCost = canSeeStockCost();
         List<BarStockDocDO> docs;
@@ -1135,6 +1185,9 @@ public class BarStockService {
                 .stream().collect(Collectors.toMap(BarStockBalanceDO::getProductId, b -> b, (a, b) -> a));
         Map<Long, BarProductDO> prodMap = pids.isEmpty() ? Map.of()
                 : productMapper.selectBatchIds(pids).stream().collect(Collectors.toMap(BarProductDO::getId, p -> p, (a, b) -> a));
+        Map<Long, BarCategoryDO> catMap = categoryMapper.selectList().stream()
+                .collect(Collectors.toMap(BarCategoryDO::getId, c -> c, (a, b) -> a));
+        String vType = StrUtil.isBlank(varianceType) ? "all" : varianceType.trim().toLowerCase(Locale.ROOT);
 
         long gainQty = 0, lossQty = 0, netCostDiff = 0;
         for (BarStockDocItemDO it : items) {
@@ -1144,6 +1197,16 @@ public class BarStockService {
             long diff = it.getDiffQty() == null ? (actual - book) : it.getDiffQty();
             BarStockBalanceDO b = balMap.get(it.getProductId());
             BarProductDO p = prodMap.get(it.getProductId());
+            Long pCatId = p != null ? p.getCategoryId() : null;
+            if (categoryId != null && categoryId > 0 && !Objects.equals(pCatId, categoryId)) {
+                continue;
+            }
+            if ("loss".equals(vType) && diff >= 0) {
+                continue;
+            }
+            if ("gain".equals(vType) && diff <= 0) {
+                continue;
+            }
             int rawUnitCost = (b != null && b.getAvgCostFen() != null && b.getAvgCostFen() > 0)
                     ? b.getAvgCostFen() : (p != null ? nz(p.getCostPrice()) : 0);
             int unitCost = seeCost ? rawUnitCost : 0;
@@ -1158,6 +1221,9 @@ public class BarStockService {
             row.setBizDate(d != null && d.getBizDate() != null ? d.getBizDate().toString() : "");
             row.setProductId(it.getProductId());
             row.setProductName(it.getProductName());
+            row.setCategoryId(pCatId);
+            BarCategoryDO c = pCatId == null ? null : catMap.get(pCatId);
+            row.setCategoryName(c != null ? c.getName() : "未分类");
             row.setUnitName(it.getUnitName());
             row.setBookQty(book);
             row.setActualQty(actual);
@@ -1230,7 +1296,14 @@ public class BarStockService {
 
     private InsertDocRes insertDocWithUniqueNo(String docType, int direction, Long whId, Long supplierId, String supplierName,
                                                Long shiftId, long totalAmountFen, String remark, String requestId, int initStatus) {
+        return insertDocWithUniqueNo(docType, direction, whId, supplierId, supplierName, shiftId, totalAmountFen, remark, requestId, initStatus, null);
+    }
+
+    private InsertDocRes insertDocWithUniqueNo(String docType, int direction, Long whId, Long supplierId, String supplierName,
+                                               Long shiftId, long totalAmountFen, String remark, String requestId, int initStatus,
+                                               LocalDateTime docTime) {
         LocalDate bizDate = bizDayService.today();
+        LocalDateTime resolvedDocTime = docTime != null ? docTime : LocalDateTime.now();
         String datePart = bizDate.format(YMD);
         String prefix = docType + datePart;
         Long opId = SecurityFrameworkUtils.getLoginUserId();
@@ -1261,6 +1334,7 @@ public class BarStockService {
             doc.setSupplierName(supplierName);
             doc.setShiftId(shiftId);
             doc.setBizDate(bizDate);
+            doc.setDocTime(resolvedDocTime);
             doc.setStatus(initStatus);
             doc.setTotalAmountFen(totalAmountFen);
             doc.setRemark(remark);
@@ -1317,6 +1391,7 @@ public class BarStockService {
         vo.setSupplierName(d.getSupplierName());
         vo.setShiftId(d.getShiftId());
         vo.setBizDate(d.getBizDate() == null ? null : d.getBizDate().toString());
+        vo.setDocTime(d.getDocTime() != null ? d.getDocTime() : d.getCreateTime());
         vo.setStatus(d.getStatus());
         vo.setSystemAuto(isSystemAutoDoc(d));
         vo.setTotalAmountFen(d.getTotalAmountFen());
@@ -1356,7 +1431,7 @@ public class BarStockService {
     public record DocItemCmd(Long productId, Long skuId, Long qty, Integer unitPriceFen, Long totalPriceFen) {}
 
     public record CreateDocCmd(String docType, Long warehouseId, Long supplierId, String remark,
-                               String requestId, Boolean approveImmediately, List<DocItemCmd> items) {}
+                               String requestId, Boolean approveImmediately, LocalDateTime docTime, List<DocItemCmd> items) {}
 
     public record DocActionResult(Long id, String docNo, Integer status) {}
 
@@ -1378,6 +1453,9 @@ public class BarStockService {
         private Long qty;
         private Integer stockWarnQty;
         private Integer avgCostFen;
+        private Integer costPriceFen;
+        private Long supplierId;
+        private String supplierName;
         private Integer recycleCommFen;
         private Boolean negative;
         private Boolean warning;
@@ -1395,6 +1473,7 @@ public class BarStockService {
         private Integer pendingCheckCount;
         private Integer pendingDocCount;
         private Boolean canApproveStock;
+        private Boolean canSeeCost;
         private List<StockItemRow> items;
     }
 
@@ -1413,6 +1492,7 @@ public class BarStockService {
         private String remark;
         private String operatorName;
         private LocalDateTime operatedAt;
+        private LocalDateTime docTime;
     }
 
     @Data
@@ -1427,6 +1507,7 @@ public class BarStockService {
         private String supplierName;
         private Long shiftId;
         private String bizDate;
+        private LocalDateTime docTime;
         private Integer status;
         private Boolean systemAuto;
         private Long totalAmountFen;
@@ -1445,6 +1526,8 @@ public class BarStockService {
         private String bizDate;
         private Long productId;
         private String productName;
+        private Long categoryId;
+        private String categoryName;
         private String unitName;
         private Long bookQty;
         private Long actualQty;
