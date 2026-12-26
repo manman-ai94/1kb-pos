@@ -16,7 +16,7 @@ OUT=dist/tiyan/mp-weixin
 node node_modules/@dcloudio/vite-plugin-uni/bin/uni.js build -p mp-weixin --mode tiyan --outDir "$OUT" 2>&1 | grep -v "新版本" | tail -3
 
 python3 - "$OUT" .env.tiyan <<'PY'
-import io, os, re, sys
+import io, json, os, re, sys
 
 out, env_file = sys.argv[1], sys.argv[2]
 
@@ -41,17 +41,33 @@ if not re.search(r'"urlCheck"\s*:\s*true', s):
 appid = re.search(r'"appid"\s*:\s*"([^"]*)"', s).group(1)
 es6 = re.search(r'"es6"\s*:\s*(true|false)', s).group(1)
 
-# 包里的接口地址、有没有本机地址、有多大
-total = demo = files = 0
+# 包里的接口地址、有没有本机地址、有多大（按微信官方分包规则分别核算主包与各分包体积）
+app_json_path = os.path.join(out, 'app.json')
+sub_roots = []
+if os.path.exists(app_json_path):
+    aj = json.loads(io.open(app_json_path, encoding='utf-8').read())
+    for sp in aj.get('subPackages', aj.get('subpackages', [])):
+        r = str(sp.get('root', '')).strip('/')
+        if r:
+            sub_roots.append(r)
+
+total = main_bytes = demo = files = 0
+sub_bytes = {r: 0 for r in sub_roots}
 has_api = False
 local_hits = []
 new_syntax = []
 dom_hits = []
 for root, _, names in os.walk(out):
+    rel_dir = os.path.relpath(root, out)
+    hit_sub = next((sr for sr in sub_roots if rel_dir == sr or rel_dir.startswith(sr + '/')), None)
     for name in names:
         p = os.path.join(root, name)
         b = os.path.getsize(p)
         total += b
+        if hit_sub:
+            sub_bytes[hit_sub] += b
+        else:
+            main_bytes += b
         files += 1
         if '/static/demo' in root:
             demo += b
@@ -83,14 +99,23 @@ if new_syntax:
                     + '。看 app/vite.config.ts 的 build.target')
 if dom_hits:
     problems.append('小程序产物残留浏览器 DOM 写法（document. / new Image(）：' + '、'.join(dom_hits))
-if total > 2 * 1024 * 1024:
-    problems.append('包超过 2 MB 了（%.2f MB）' % (total / 1024 / 1024))
+if main_bytes > 2 * 1024 * 1024:
+    problems.append('主包超过 2 MB 了（%.2f MB）' % (main_bytes / 1024 / 1024))
+for sr, sb in sub_bytes.items():
+    if sb > 2 * 1024 * 1024:
+        problems.append('分包 %s 超过 2 MB 了（%.2f MB）' % (sr, sb / 1024 / 1024))
+if total > 20 * 1024 * 1024:
+    problems.append('总包超过 20 MB 了（%.2f MB）' % (total / 1024 / 1024))
 
 print('AppID      ', appid)
 print('接口地址   ', want)
 print('域名校验   ', '开着（模拟器跟真手机一样只放行后台登记过的域名）')
 print('新写法     ', '没有 ??、?.（开发者工具上传时会查）' if not new_syntax else '有，见下面')
-print('包的大小   ', '%.2f MB，%d 个文件，其中演示照片 %.2f MB（主包上限 2 MB）' % (total / 1024 / 1024, files, demo / 1024 / 1024))
+sub_desc = ' + '.join('%s %.2f MB' % (sr, sb / 1024 / 1024) for sr, sb in sub_bytes.items())
+if sub_desc:
+    print('包的大小   ', '总 %.2f MB（主包 %.2f MB + 分包 %s），%d 个文件，其中演示照片 %.2f MB（单包上限 2 MB）' % (total / 1024 / 1024, main_bytes / 1024 / 1024, sub_desc, files, demo / 1024 / 1024))
+else:
+    print('包的大小   ', '%.2f MB，%d 个文件，其中演示照片 %.2f MB（主包上限 2 MB）' % (total / 1024 / 1024, files, demo / 1024 / 1024))
 if problems:
     print('\n有问题：')
     for x in problems:
