@@ -15,6 +15,7 @@ import {
   resetStaffPwd,
   batchSetStaffGiftCap,
   getStaffOpLog,
+  getSimpleCategories,
   getSimpleProducts,
   type DeptNode,
   type PositionRow,
@@ -29,24 +30,31 @@ const saving = ref(false)
 const depts = ref<DeptNode[]>([])
 const staffs = ref<StaffRow[]>([])
 const positions = ref<PositionRow[]>([])
+const cats = ref<{ id: number; name: string }[]>([])
 const products = ref<{ id: number; categoryId: number; name: string; status: number }[]>([])
 
-// 左侧筛选（全部 / 按部门 / 按职位）+ 顶部搜索
+// #14a：全部放在上方，下方左右并排「按部门 | 按职位」
 const searchQ = ref('')
 const railMode = ref<'all' | 'dept' | 'pos'>('all')
 const railId = ref<number>(0)
 
-// 批量设月度赠额
-const batchOpen = ref(false)
+// #14b：直接在员工列表上进入多选打钩批量设月度赠额模式
+const batchMode = ref(false)
+const batchModalOpen = ref(false)
 const batchIds = ref<number[]>([])
-const batchFollowPos = ref(false)
 const batchCapYuan = ref('')
 
-// 新增/编辑员工弹层（含 3 个子 Tab：资料与赠额 / 继承权限 / 操作日志）
+// 新增/编辑员工弹层（#14d：第 2 个 Tab 改名为「赠送设置」，承载月度赠额与可赠商品）
 const staffModalOpen = ref(false)
 const staffModalMode = ref<'create' | 'edit'>('create')
-const staffModalTab = ref<'profile' | 'perms' | 'logs'>('profile')
+const staffModalTab = ref<'profile' | 'gift' | 'logs'>('profile')
 const editingStaff = ref<StaffRow | null>(null)
+const viewDeptOpen = ref(false) // #14c：可查看部门范围下拉开关
+const staffGiftCatId = ref(0) // #14e：员工可赠商品左侧分类
+const staffGiftKw = ref('')
+const giftCatalogLoading = ref(false)
+const giftCatalogError = ref('')
+let giftCatalogInflight: Promise<void> | null = null
 const staffForm = reactive({
   nickname: '',
   username: '',
@@ -66,10 +74,25 @@ const opLogs = ref<StaffOpLogRow[]>([])
 const opLogLoading = ref(false)
 let opLogSeq = 0
 
+// #18b：职位权限分区按钮切换
+type RoleSecKey = 'base' | 'board' | 'table' | 'wb' | 'approve' | 'front' | 'pc'
+const roleSection = ref<RoleSecKey>('base')
+const ROLE_SECTIONS: { key: RoleSecKey; label: string }[] = [
+  { key: 'base', label: '基础/赠额' },
+  { key: 'board', label: '看板' },
+  { key: 'table', label: '桌台' },
+  { key: 'wb', label: '工作台' },
+  { key: 'approve', label: '审批' },
+  { key: 'front', label: '前台' },
+  { key: 'pc', label: '后台' },
+]
+
 // 职位 6 大区权限矩阵弹层
 const roleModalOpen = ref(false)
 const roleEditingId = ref<number | null>(null)
 const roleEditable = ref(true)
+const roleGiftCatId = ref(0) // #14e：职位可赠商品左侧分类
+const roleGiftKw = ref('')
 const roleForm = reactive({
   name: '',
   canVoid: false,
@@ -138,56 +161,168 @@ const FLOOR_OPTS = [
   { v: 10, label: '不限折扣' },
 ]
 
-// Helium P2-14：完整收录工作台全部已上线模块（含 Batch 3 库存五件套），避免开启白名单误藏高频功能
-const WB_MOD_OPTS = [
-  { id: 'goods', label: '商品管理' },
-  { id: 'category', label: '商品分类' },
-  { id: 'promo_goods', label: '促销品' },
-  { id: 'recipe', label: '做法管理' },
-  { id: 'soldout', label: '商品估清' },
-  { id: 'time_window', label: '时段品' },
-  { id: 'member_list', label: '会员列表' },
-  { id: 'member_add', label: '会员储值' },
-  { id: 'member_card', label: '会员等级' },
-  { id: 'topup', label: '充值活动' },
-  { id: 'member_txn', label: '交易记录' },
-  { id: 'member_coupon', label: '会员发券' },
-  { id: 'voucher', label: '礼券设置' },
-  { id: 'discount', label: '活动折扣' },
-  { id: 'wine_mgr', label: '存酒管理' },
-  { id: 'wine_take', label: '智能取酒' },
-  { id: 'wine_audit', label: '入库审核' },
-  { id: 'wine_status', label: '存酒唤醒' },
-  { id: 'wine_vault', label: '快速存酒' },
-  { id: 'stock', label: '库存总览' },
-  { id: 'stock_in', label: '采购入库' },
-  { id: 'stock_out', label: '商品出库' },
-  { id: 'stock_check', label: '库存盘点' },
-  { id: 'wine_recycle', label: '回收酒水' },
-  { id: 'rpt_biz', label: '营业报表' },
-  { id: 'cash_expense', label: '记现金支出' },
-  { id: 'credit_tabs', label: '签单未回' },
-  { id: 'audit_log', label: '风控验收' },
-  { id: 'closing_poster', label: '打烊战报' },
-  { id: 'rpt_sales', label: '商品销售' },
-  { id: 'rpt_output', label: '商品出品' },
-  { id: 'rpt_mkt', label: '营销业绩' },
-  { id: 'rpt_staff', label: '服务员业绩' },
-  { id: 'rpt_order', label: '订单报表' },
-  { id: 'rpt_gift', label: '员工赠送' },
-  { id: 'staff_mgr', label: '员工管理' },
-  { id: 'dept_mgr', label: '部门管理' },
-  { id: 'role_mgr', label: '职位管理' },
-  { id: 'shift_close', label: '交班盲盘' },
-  { id: 'my_approvals', label: '审批记录' },
-  { id: 'signer_mgr', label: '常用签单人' },
-  { id: 'open_gift', label: '开台例送' },
-  { id: 'shop_set', label: '门店设置' },
-  { id: 'param_set', label: '参数设置' },
-  { id: 'pay_way', label: '支付方式' },
-  { id: 'sms_log', label: '短信记录' },
-  { id: 'qr_order', label: '扫码点单' },
-  { id: 'table_mgr', label: '桌台管理' },
+// #18c：桌台权限按 7 类整理（预订 / 开台 / 点单（后结账） / 赠送（含验券） / 结账 / 充值 / 存取酒）
+interface TablePermItem {
+  source: 'base' | 'ext'
+  key: string
+  label: string
+}
+const TABLE_PERM_GROUPS: { title: string; items: TablePermItem[] }[] = [
+  {
+    title: '预订',
+    items: [{ source: 'ext', key: 'tableReserve', label: '预订' }],
+  },
+  {
+    title: '开台',
+    items: [
+      { source: 'ext', key: 'tableOpen', label: '开台' },
+      { source: 'ext', key: 'tableEdit', label: '编辑桌台' },
+      { source: 'ext', key: 'tableOps', label: '转拼并复清' },
+      { source: 'ext', key: 'tableChangeWaiter', label: '改服务员' },
+      { source: 'ext', key: 'tableTransferOrder', label: '转单' },
+    ],
+  },
+  {
+    title: '点单（后结账）',
+    items: [
+      { source: 'ext', key: 'tableOrder', label: '点单' },
+      { source: 'ext', key: 'tablePostpay', label: '后结账' },
+      { source: 'base', key: 'canVoid', label: '直退品' },
+    ],
+  },
+  {
+    title: '赠送（含验券）',
+    items: [
+      { source: 'base', key: 'canGift', label: '赠酒' },
+      { source: 'ext', key: 'tableVerifyCoupon', label: '验券' },
+    ],
+  },
+  {
+    title: '结账',
+    items: [
+      { source: 'ext', key: 'tableCheckout', label: '结账' },
+      { source: 'base', key: 'canRefund', label: '原路退款' },
+      { source: 'base', key: 'canCash', label: '经手现金/挂账' },
+      { source: 'ext', key: 'tableCreditSign', label: '签单挂账' },
+      { source: 'ext', key: 'tableWipe', label: '结账抹零' },
+      { source: 'ext', key: 'tableDiscount', label: '结账折扣' },
+      { source: 'base', key: 'canShift', label: '交班盲盘' },
+      { source: 'ext', key: 'tableViewTurnover', label: '看翻台单' },
+    ],
+  },
+  {
+    title: '充值',
+    items: [{ source: 'ext', key: 'tableTopup', label: '充值' }],
+  },
+  {
+    title: '存取酒',
+    items: [
+      { source: 'ext', key: 'tableWineStore', label: '存酒' },
+      { source: 'ext', key: 'tableWineTake', label: '取酒' },
+      { source: 'base', key: 'canStoreWineDirect', label: '存酒免审' },
+      { source: 'base', key: 'canViewAllWine', label: '看全店存酒' },
+    ],
+  },
+]
+
+// #18d：严格对齐 v62/workbench/registry.ts 的 8 大模块分类
+const WB_MOD_GROUPS: { id: string; title: string; items: { id: string; label: string }[] }[] = [
+  {
+    id: 'goods',
+    title: '商品',
+    items: [
+      { id: 'goods', label: '商品管理' },
+      { id: 'category', label: '商品分类' },
+      { id: 'promo_goods', label: '促销品' },
+      { id: 'recipe', label: '做法管理' },
+      { id: 'soldout', label: '商品估清' },
+      { id: 'time_window', label: '时段品' },
+    ],
+  },
+  {
+    id: 'member',
+    title: '会员',
+    items: [
+      { id: 'member_list', label: '会员列表' },
+      { id: 'member_add', label: '会员储值' },
+      { id: 'member_card', label: '会员等级' },
+      { id: 'topup', label: '充值活动' },
+      { id: 'member_txn', label: '交易记录' },
+      { id: 'member_coupon', label: '会员发券' },
+    ],
+  },
+  {
+    id: 'mkt',
+    title: '营销',
+    items: [
+      { id: 'voucher', label: '礼券设置' },
+      { id: 'discount', label: '活动折扣' },
+    ],
+  },
+  {
+    id: 'wine',
+    title: '存酒',
+    items: [
+      { id: 'wine_mgr', label: '存酒管理' },
+      { id: 'wine_take', label: '智能取酒' },
+      { id: 'wine_audit', label: '入库审核' },
+      { id: 'wine_status', label: '存酒唤醒' },
+      { id: 'wine_vault', label: '快速存酒' },
+    ],
+  },
+  {
+    id: 'stock',
+    title: '库存',
+    items: [
+      { id: 'stock', label: '库存总览' },
+      { id: 'stock_in', label: '采购入库' },
+      { id: 'stock_out', label: '商品出库' },
+      { id: 'stock_check', label: '库存盘点' },
+      { id: 'wine_recycle', label: '回收酒水' },
+    ],
+  },
+  {
+    id: 'report',
+    title: '报表',
+    items: [
+      { id: 'rpt_biz', label: '营业报表' },
+      { id: 'cash_expense', label: '记现金支出' },
+      { id: 'credit_tabs', label: '签单未回' },
+      { id: 'audit_log', label: '风控验收' },
+      { id: 'closing_poster', label: '打烊战报' },
+      { id: 'rpt_sales', label: '商品销售' },
+      { id: 'rpt_output', label: '商品出品' },
+      { id: 'rpt_mkt', label: '营销业绩' },
+      { id: 'rpt_staff', label: '服务员业绩' },
+      { id: 'rpt_order', label: '订单报表' },
+      { id: 'rpt_gift', label: '员工赠送' },
+    ],
+  },
+  {
+    id: 'staff',
+    title: '员工',
+    items: [
+      { id: 'staff_mgr', label: '员工管理' },
+      { id: 'dept_mgr', label: '部门管理' },
+      { id: 'role_mgr', label: '职位管理' },
+    ],
+  },
+  {
+    id: 'shop',
+    title: '门店',
+    items: [
+      { id: 'shift_close', label: '交班盲盘' },
+      { id: 'my_approvals', label: '审批记录' },
+      { id: 'signer_mgr', label: '常用签单人' },
+      { id: 'open_gift', label: '开台例送' },
+      { id: 'shop_set', label: '门店设置' },
+      { id: 'param_set', label: '参数设置' },
+      { id: 'pay_way', label: '支付方式' },
+      { id: 'sms_log', label: '短信记录' },
+      { id: 'qr_order', label: '扫码点单' },
+      { id: 'table_mgr', label: '桌台管理' },
+    ],
+  },
 ]
 
 let headPad = 14
@@ -214,6 +349,7 @@ const filteredStaffs = computed<StaffRow[]>(() => {
   })
 })
 
+const batchEligibleStaffs = computed<StaffRow[]>(() => filteredStaffs.value.filter((x) => !x.owner && x.editable))
 const assignablePositions = computed(() => positions.value.filter((p) => p.assignable !== false))
 const posLabels = computed(() => assignablePositions.value.map((p) => p.name))
 const posPickerIdx = computed(() => {
@@ -225,10 +361,79 @@ const deptPickerIdx = computed(() => {
   const i = depts.value.findIndex((d) => d.id === staffForm.deptId)
   return i >= 0 ? i : 0
 })
-const editingStaffPos = computed<PositionRow | null>(() => {
-  if (!editingStaff.value || !editingStaff.value.positionId) return null
-  return positions.value.find((p) => p.id === editingStaff.value!.positionId) || null
+const currentStaffPos = computed<PositionRow | null>(() => {
+  const pid = staffForm.positionId || (editingStaff.value ? editingStaff.value.positionId : 0)
+  if (!pid) return null
+  return positions.value.find((p) => p.id === pid) || null
 })
+const viewDeptSummary = computed<string>(() => {
+  if (!staffForm.viewDeptIds.length) return '默认（按职位/角色）'
+  const names = depts.value.filter((d) => staffForm.viewDeptIds.includes(d.id)).map((d) => d.name)
+  if (!names.length) return `已选 ${staffForm.viewDeptIds.length} 个部门`
+  return names.length <= 2 ? names.join('、') : `${names.slice(0, 2).join('、')} 等 ${names.length} 项`
+})
+
+// #14e 左分类右商品列表计算（员工与职位共用同一套纯函数）
+function filterProds(catId: number, kw: string) {
+  const q = kw.trim().toLowerCase()
+  return products.value.filter((pr) => {
+    if (catId > 0 && Number(pr.categoryId) !== catId) return false
+    if (q && !(pr.name || '').toLowerCase().includes(q)) return false
+    return true
+  })
+}
+const staffGiftProds = computed(() => filterProds(staffGiftCatId.value, staffGiftKw.value))
+const roleGiftProds = computed(() => filterProds(roleGiftCatId.value, roleGiftKw.value))
+const catNameMap = computed<Record<number, string>>(() => {
+  const m: Record<number, string> = {}
+  for (const c of cats.value) m[Number(c.id)] = c.name
+  return m
+})
+
+const activeProdIdSet = computed<Set<number>>(() => new Set<number>(products.value.map((x) => x.id)))
+const staffStaleGiftCount = computed<number>(() => {
+  if (!products.value.length) return 0
+  return staffForm.giftProductIdsOverride.filter((id) => !activeProdIdSet.value.has(id)).length
+})
+const roleStaleGiftCount = computed<number>(() => {
+  if (!products.value.length) return 0
+  return roleForm.giftProductIds.filter((id) => !activeProdIdSet.value.has(id)).length
+})
+function pruneStaleGiftIds(target: 'staff' | 'role') {
+  if (target === 'role' && !roleEditable.value) return
+  if (target === 'staff') {
+    staffForm.giftProductIdsOverride = staffForm.giftProductIdsOverride.filter((id) => activeProdIdSet.value.has(id))
+  } else {
+    roleForm.giftProductIds = roleForm.giftProductIds.filter((id) => activeProdIdSet.value.has(id))
+  }
+  toast('已清理失效商品')
+}
+
+function countSelectedInCat(selected: number[], catId: number): number {
+  let n = 0
+  for (const pr of products.value) {
+    if ((catId === 0 || Number(pr.categoryId) === catId) && selected.includes(pr.id)) n++
+  }
+  return n
+}
+
+function selectAllCurrentGift(target: 'staff' | 'role') {
+  const list = target === 'staff' ? staffGiftProds.value : roleGiftProds.value
+  const cur = target === 'staff' ? staffForm.giftProductIdsOverride : roleForm.giftProductIds
+  if (target === 'role' && !roleEditable.value) return
+  const next = new Set<number>(cur)
+  for (const pr of list) next.add(pr.id)
+  if (target === 'staff') staffForm.giftProductIdsOverride = Array.from(next)
+  else roleForm.giftProductIds = Array.from(next)
+}
+
+function clearCurrentGift(target: 'staff' | 'role') {
+  const list = target === 'staff' ? staffGiftProds.value : roleGiftProds.value
+  if (target === 'role' && !roleEditable.value) return
+  const drop = new Set<number>(list.map((x) => x.id))
+  if (target === 'staff') staffForm.giftProductIdsOverride = staffForm.giftProductIdsOverride.filter((id) => !drop.has(id))
+  else roleForm.giftProductIds = roleForm.giftProductIds.filter((id) => !drop.has(id))
+}
 
 function toast(title: string) {
   uni.showToast({ title, icon: 'none', duration: 2200 })
@@ -275,6 +480,11 @@ async function loadAll() {
     depts.value = dList || []
     staffs.value = sList || []
     positions.value = pList || []
+    // 刷新后剔除已不可编辑或已删除的勾选 ID
+    if (batchIds.value.length) {
+      const eligible = new Set<number>(staffs.value.filter((x) => !x.owner && x.editable).map((x) => x.userId))
+      batchIds.value = batchIds.value.filter((id) => eligible.has(id))
+    }
   } catch (e: any) {
     toast((e && e.message) || '加载员工数据失败')
   } finally {
@@ -282,24 +492,144 @@ async function loadAll() {
   }
 }
 
-async function ensureProducts() {
-  if (products.value.length) return
-  try {
-    const list = await getSimpleProducts()
-    products.value = (list || []).filter((x) => x.status === 0)
-  } catch (e: any) {
-    toast((e && e.message) || '加载可赠酒水列表失败')
-  }
+async function ensureGiftCatalog(force = false) {
+  if (!force && products.value.length && cats.value.length) return
+  if (giftCatalogInflight) return giftCatalogInflight
+  giftCatalogLoading.value = true
+  giftCatalogError.value = ''
+  giftCatalogInflight = (async () => {
+    try {
+      const [cList, pList] = await Promise.all([
+        !force && cats.value.length ? Promise.resolve(cats.value) : getSimpleCategories(),
+        !force && products.value.length ? Promise.resolve(products.value) : getSimpleProducts(),
+      ])
+      cats.value = cList || []
+      products.value = (pList || []).filter((x) => x.status === 0)
+    } catch (e: any) {
+      giftCatalogError.value = (e && e.message) || '加载失败'
+      toast((e && e.message) || '加载分类与商品失败')
+    } finally {
+      giftCatalogLoading.value = false
+      giftCatalogInflight = null
+    }
+  })()
+  return giftCatalogInflight
 }
 
-function selectRail(mode: 'all' | 'dept' | 'pos', id: number) {
+function onSearchStaffInput(e: any) {
+  searchQ.value = val(e)
+  if (batchMode.value) batchIds.value = []
+}
+
+function selectRailMode(mode: 'all' | 'dept' | 'pos') {
   railMode.value = mode
-  railId.value = id
+  railId.value = 0
+  if (batchMode.value) batchIds.value = []
+}
+
+function toggleRailId(id: number) {
+  railId.value = railId.value === id ? 0 : id
+  if (batchMode.value) batchIds.value = []
+}
+
+function isBatchEligible(s: StaffRow): boolean {
+  return !s.owner && s.editable
+}
+
+function toggleBatchMode() {
+  batchMode.value = !batchMode.value
+  batchIds.value = []
+}
+
+function onTapStaffCard(s: StaffRow) {
+  if (batchMode.value) {
+    if (!isBatchEligible(s)) {
+      toast(s.owner ? '店主账号不参与批量赠额' : '当前无权修改该员工')
+      return
+    }
+    if (batchIds.value.includes(s.userId)) batchIds.value = batchIds.value.filter((x) => x !== s.userId)
+    else batchIds.value = [...batchIds.value, s.userId]
+    return
+  }
+  openEditStaff(s)
+}
+
+const allBatchSelected = computed<boolean>(() => {
+  const all = batchEligibleStaffs.value
+  return all.length > 0 && all.every((x) => batchIds.value.includes(x.userId))
+})
+
+function selectAllBatchEligible() {
+  const all = batchEligibleStaffs.value.map((x) => x.userId)
+  if (allBatchSelected.value) batchIds.value = []
+  else batchIds.value = all
+}
+
+function openBatchCapInput() {
+  if (!batchIds.value.length) return toast('请先勾选员工')
+  batchCapYuan.value = ''
+  batchModalOpen.value = true
+}
+
+function onBatchFollowPos() {
+  if (!batchIds.value.length || saving.value) return toast('请先勾选员工')
+  uni.showModal({
+    title: '恢复随岗额度',
+    content: `将已选 ${batchIds.value.length} 名员工恢复为跟随职位月度赠额？`,
+    confirmText: '确认恢复',
+    cancelText: '取消',
+    success: async (res) => {
+      if (!res.confirm || saving.value) return
+      saving.value = true
+      try {
+        const cnt = await batchSetStaffGiftCap({ userIds: batchIds.value, followPosition: true })
+        toast(`已恢复 ${cnt} 人随岗额度`)
+        batchMode.value = false
+        batchIds.value = []
+        await loadAll()
+      } catch (e: any) {
+        toast((e && e.message) || '操作失败')
+      } finally {
+        saving.value = false
+      }
+    },
+  })
+}
+
+async function onSubmitBatchGiftCap() {
+  if (saving.value) return
+  if (!batchIds.value.length) return toast('请至少勾选 1 名员工')
+  let capFen: number | null = null
+  if (batchCapYuan.value.trim() !== '') {
+    const n = Number(batchCapYuan.value)
+    capFen = Math.round(n * 100)
+    if (isNaN(n) || capFen < 1 || capFen > 100000000) return toast('月度赠额须在 0.01~1000000 元之间，或留空表示不限')
+  }
+  saving.value = true
+  try {
+    const cnt = await batchSetStaffGiftCap({
+      userIds: batchIds.value,
+      monthlyGiftCap: capFen,
+      followPosition: false,
+    })
+    batchModalOpen.value = false
+    batchMode.value = false
+    batchIds.value = []
+    toast(`已更新 ${cnt} 名员工月度赠额`)
+    await loadAll()
+  } catch (e: any) {
+    toast((e && e.message) || '批量设置失败')
+  } finally {
+    saving.value = false
+  }
 }
 
 function openCreateStaff() {
   staffModalMode.value = 'create'
   staffModalTab.value = 'profile'
+  viewDeptOpen.value = false
+  staffGiftCatId.value = 0
+  staffGiftKw.value = ''
   editingStaff.value = null
   const firstPos = assignablePositions.value[0]
   const firstDept = depts.value[0]
@@ -321,6 +651,9 @@ function openCreateStaff() {
 function openEditStaff(s: StaffRow) {
   staffModalMode.value = 'edit'
   staffModalTab.value = 'profile'
+  viewDeptOpen.value = false
+  staffGiftCatId.value = 0
+  staffGiftKw.value = ''
   editingStaff.value = s
   staffForm.nickname = s.nickname || ''
   staffForm.username = s.username || ''
@@ -335,15 +668,19 @@ function openEditStaff(s: StaffRow) {
   staffForm.customGiftCap = !!s.customGiftCap
   staffForm.monthlyCapYuan = s.monthlyGiftCap != null ? String(Math.round(s.monthlyGiftCap) / 100) : ''
   opLogs.value = []
-  if (staffForm.useCustomGiftProducts) ensureProducts()
+  if (staffForm.useCustomGiftProducts) ensureGiftCatalog()
   staffModalOpen.value = true
 }
 
-const batchEligibleStaffs = computed<StaffRow[]>(() => filteredStaffs.value.filter((x) => !x.owner && x.editable))
-
 function onToggleCustomGift() {
   staffForm.useCustomGiftProducts = !staffForm.useCustomGiftProducts
-  if (staffForm.useCustomGiftProducts) ensureProducts()
+  if (staffForm.useCustomGiftProducts) ensureGiftCatalog()
+}
+
+function onToggleRoleGiftAll() {
+  if (!roleEditable.value) return
+  roleForm.giftAllAllowed = !roleForm.giftAllAllowed
+  if (!roleForm.giftAllAllowed) ensureGiftCatalog()
 }
 
 function setRoleFloor(v: number) {
@@ -351,15 +688,9 @@ function setRoleFloor(v: number) {
   roleForm.discountFloor = v
 }
 
-function toggleRoleFlag(key: 'monthlyLimited' | 'giftLimited' | 'canSeeBooks' | 'canVoid' | 'canGift' | 'canRefund' | 'canCash' | 'canShift' | 'canStoreWineDirect' | 'canViewAllWine' | 'canAdmin' | 'canPromo') {
+function toggleRoleFlag(key: 'monthlyLimited' | 'giftLimited' | 'canSeeSales' | 'canSeeBooks' | 'canVoid' | 'canGift' | 'canRefund' | 'canCash' | 'canShift' | 'canStoreWineDirect' | 'canViewAllWine' | 'canAdmin' | 'canPromo') {
   if (!roleEditable.value) return
   roleForm[key] = !roleForm[key]
-}
-
-function toggleRoleSeeSales() {
-  if (!roleEditable.value) return
-  roleForm.canSeeSales = !roleForm.canSeeSales
-  roleForm.ext.boardVisible = roleForm.canSeeSales
 }
 
 function toggleRoleAuditWine() {
@@ -373,8 +704,38 @@ function toggleRoleExt(key: keyof typeof roleForm.ext) {
   ;(roleForm.ext as any)[key] = !(roleForm.ext as any)[key]
 }
 
-async function switchStaffTab(t: 'profile' | 'perms' | 'logs') {
+function isTablePermOn(item: TablePermItem): boolean {
+  return item.source === 'base' ? !!(roleForm as any)[item.key] : !!(roleForm.ext as any)[item.key]
+}
+
+function toggleTablePerm(item: TablePermItem) {
+  if (!roleEditable.value) return
+  if (item.source === 'base') (roleForm as any)[item.key] = !(roleForm as any)[item.key]
+  else (roleForm.ext as any)[item.key] = !(roleForm.ext as any)[item.key]
+}
+
+function countWbGroupOn(items: { id: string }[]): number {
+  return items.filter((it) => roleForm.ext.workbenchModules.includes(it.id)).length
+}
+
+function setWbGroupAll(items: { id: string }[], on: boolean) {
+  if (!roleEditable.value) return
+  const ids = items.map((x) => x.id)
+  if (on) {
+    const s = new Set<string>(roleForm.ext.workbenchModules)
+    for (const id of ids) s.add(id)
+    roleForm.ext.workbenchModules = Array.from(s)
+  } else {
+    const drop = new Set<string>(ids)
+    roleForm.ext.workbenchModules = roleForm.ext.workbenchModules.filter((id) => !drop.has(id))
+  }
+}
+
+async function switchStaffTab(t: 'profile' | 'gift' | 'logs') {
   staffModalTab.value = t
+  if (t === 'gift' && staffForm.useCustomGiftProducts) {
+    ensureGiftCatalog()
+  }
   if (t === 'logs' && editingStaff.value) {
     const seq = ++opLogSeq
     opLogLoading.value = true
@@ -401,6 +762,13 @@ function toggleStaffGiftProd(id: number) {
   else staffForm.giftProductIdsOverride = [...staffForm.giftProductIdsOverride, id]
 }
 
+function toggleRoleGiftProd(id: number) {
+  if (!roleEditable.value) return
+  const idx = roleForm.giftProductIds.indexOf(id)
+  if (idx >= 0) roleForm.giftProductIds = roleForm.giftProductIds.filter((x) => x !== id)
+  else roleForm.giftProductIds = [...roleForm.giftProductIds, id]
+}
+
 function onPosPick(e: any) {
   const p = assignablePositions.value[Number((e && e.detail && e.detail.value) || 0)]
   if (p) staffForm.positionId = p.id
@@ -409,6 +777,19 @@ function onPosPick(e: any) {
 function onDeptPick(e: any) {
   const d = depts.value[Number((e && e.detail && e.detail.value) || 0)]
   if (d) staffForm.deptId = d.id
+}
+
+function confirmEmptySave(content: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    uni.showModal({
+      title: '空名单确认',
+      content,
+      confirmText: '仍要保存',
+      cancelText: '取消',
+      success: (res) => resolve(!!res.confirm),
+      fail: () => resolve(false),
+    })
+  })
 }
 
 async function onSaveStaff() {
@@ -422,6 +803,10 @@ async function onSaveStaff() {
     const n = Number(staffForm.monthlyCapYuan)
     capFen = Math.round(n * 100)
     if (isNaN(n) || capFen < 1 || capFen > 100000000) return toast('个人月度赠额须在 0.01~1000000 元之间')
+  }
+  if (staffForm.useCustomGiftProducts && staffForm.giftProductIdsOverride.length === 0) {
+    const ok = await confirmEmptySave('已开启员工级可赠商品限制但未勾选任何商品，保存后将禁止该员工赠送任何酒水。确认仍要保存？')
+    if (!ok) return
   }
   saving.value = true
   try {
@@ -530,49 +915,13 @@ function onResetStaffPwd(s: StaffRow) {
   })
 }
 
-// 批量设月度赠额
-function openBatchGiftCap() {
-  batchIds.value = filteredStaffs.value.filter((s) => !s.owner && s.editable).map((s) => s.userId)
-  batchFollowPos.value = false
-  batchCapYuan.value = ''
-  batchOpen.value = true
-}
-
-function toggleBatchUid(uid: number) {
-  if (batchIds.value.includes(uid)) batchIds.value = batchIds.value.filter((x) => x !== uid)
-  else batchIds.value = [...batchIds.value, uid]
-}
-
-async function onSubmitBatchGiftCap() {
-  if (saving.value) return
-  if (!batchIds.value.length) return toast('请至少选择 1 名员工')
-  let capFen: number | null = null
-  if (!batchFollowPos.value && batchCapYuan.value.trim() !== '') {
-    const n = Number(batchCapYuan.value)
-    if (isNaN(n) || n <= 0) return toast('请输入大于 0 的金额，或留空表示不限')
-    capFen = Math.round(n * 100)
-  }
-  saving.value = true
-  try {
-    const cnt = await batchSetStaffGiftCap({
-      userIds: batchIds.value,
-      monthlyGiftCap: capFen,
-      followPosition: batchFollowPos.value,
-    })
-    batchOpen.value = false
-    toast(`已更新 ${cnt} 名员工月度赠额`)
-    await loadAll()
-  } catch (e: any) {
-    toast((e && e.message) || '批量设置失败')
-  } finally {
-    saving.value = false
-  }
-}
-
 // 职位 6 大区权限矩阵编辑
 function openCreateRole() {
   roleEditingId.value = null
   roleEditable.value = true
+  roleSection.value = 'base'
+  roleGiftCatId.value = 0
+  roleGiftKw.value = ''
   roleForm.name = ''
   roleForm.canVoid = false
   roleForm.canGift = false
@@ -610,6 +959,9 @@ function openCreateRole() {
 function openEditRole(p: PositionRow) {
   roleEditingId.value = p.id
   roleEditable.value = p.editable !== false
+  roleSection.value = 'base'
+  roleGiftCatId.value = 0
+  roleGiftKw.value = ''
   roleForm.name = p.name
   roleForm.canVoid = !!p.canVoid
   roleForm.canGift = !!p.canGift
@@ -665,6 +1017,7 @@ function openEditRole(p: PositionRow) {
     approveStock: !!ex.approveStock,
     approveRecycle: ex.approveRecycle != null ? !!ex.approveRecycle : !!p.canAdmin,
   })
+  if (!roleForm.giftAllAllowed) ensureGiftCatalog()
   roleModalOpen.value = true
 }
 
@@ -684,14 +1037,22 @@ async function onSaveRole() {
   let shiftCap: number | null = null
   if (roleForm.giftLimited) {
     const n = Number(roleForm.giftCapYuan)
-    if (isNaN(n) || n <= 0) return toast('请填写有效的每班赠送上限')
     shiftCap = Math.round(n * 100)
+    if (isNaN(n) || shiftCap < 1 || shiftCap > 100000000) return toast('每班赠送上限须在 0.01~1000000 元之间')
   }
   let monthCap: number | null = null
   if (roleForm.monthlyLimited) {
     const n = Number(roleForm.monthlyCapYuan)
-    if (isNaN(n) || n <= 0) return toast('请填写有效的月度赠送额度')
     monthCap = Math.round(n * 100)
+    if (isNaN(n) || monthCap < 1 || monthCap > 100000000) return toast('月度赠送额度须在 0.01~1000000 元之间')
+  }
+  if (!roleForm.giftAllAllowed && roleForm.giftProductIds.length === 0) {
+    const ok = await confirmEmptySave('已关闭「不限可赠送商品」但未勾选任何商品，保存后将禁止该职位赠送任何酒水。确认仍要保存？')
+    if (!ok) return
+  }
+  if (roleForm.ext.workbenchLimitOn && roleForm.ext.workbenchModules.length === 0) {
+    const ok = await confirmEmptySave('已开启工作台模块白名单但未勾选任何模块，保存后该职位工作台将为空白。确认仍要保存？')
+    if (!ok) return
   }
   const extPayload: ExtPermsDTO = {
     boardVisible: roleForm.ext.boardVisible,
@@ -755,6 +1116,7 @@ async function onSaveRole() {
       await updatePosition(body)
     } else {
       pid = await createPosition(body)
+      if (pid) roleEditingId.value = pid
     }
     if (pid && !roleForm.giftAllAllowed) {
       await savePositionGiftProducts(pid, roleForm.giftProductIds)
@@ -826,65 +1188,90 @@ onShow(() => {
     <!-- 员工 / 职位 切换 -->
     <view class="st-tabs">
       <view class="st-tab" :class="activeTab === 'staff' ? 'st-tab-on' : ''" @click="activeTab = 'staff'">员工管理</view>
-      <view class="st-tab" :class="activeTab === 'roles' ? 'st-tab-on' : ''" @click="activeTab = 'roles'">职位权限(6区)</view>
+      <view class="st-tab" :class="activeTab === 'roles' ? 'st-tab-on' : ''" @click="batchMode = false; activeTab = 'roles'">职位权限</view>
     </view>
 
-    <!-- Tab 1：员工管理（上搜索 + 左部门/职位快筛 + 右员工卡） -->
+    <!-- Tab 1：员工管理 -->
     <template v-if="activeTab === 'staff'">
       <view class="st-toolbar">
-        <input class="st-search" :value="searchQ" placeholder="搜姓名 / 工号 / 手机号…" placeholder-style="color:#5B6172" @input="searchQ = val($event)" />
-        <view class="st-mini-btn" @click="openBatchGiftCap">批量赠额</view>
-        <view class="st-mini-red" @click="openCreateStaff">+ 新增</view>
+        <input class="st-search" :value="searchQ" placeholder="搜姓名 / 工号 / 手机号…" placeholder-style="color:#5B6172" @input="onSearchStaffInput" />
+        <view class="st-mini-btn" :class="batchMode ? 'st-mini-on' : ''" data-qa="staff-batch-toggle" @click="toggleBatchMode">{{ batchMode ? '退出勾选' : '批量月额度' }}</view>
+        <view v-if="!batchMode" class="st-mini-red" @click="openCreateStaff">+ 新增</view>
       </view>
 
-      <view class="st-split">
-        <!-- 左侧部门/职位快速筛选栏 -->
-        <scroll-view scroll-y enhanced :show-scrollbar="false" class="st-rail" style="height:100%;">
-          <view class="st-rail-item" :class="railMode === 'all' ? 'st-rail-on' : ''" @click="selectRail('all', 0)">全部({{ staffs.length }})</view>
-          <view class="st-rail-sec">按部门</view>
-          <view
-            v-for="d in depts"
-            :key="'d-' + d.id"
-            class="st-rail-item"
-            :class="railMode === 'dept' && railId === d.id ? 'st-rail-on' : ''"
-            @click="selectRail('dept', d.id)"
-          >{{ d.name }}</view>
-          <view class="st-rail-sec">按职位</view>
-          <view
-            v-for="p in positions"
-            :key="'p-' + p.id"
-            class="st-rail-item"
-            :class="railMode === 'pos' && railId === p.id ? 'st-rail-on' : ''"
-            @click="selectRail('pos', p.id)"
-          >{{ p.name }}</view>
+      <!-- #14a：全部放在上方，按部门 / 按职位左右排列点击选择 -->
+      <view class="st-filter-wrap">
+        <view class="st-filter-all" :class="railMode === 'all' ? 'st-f-on' : ''" data-qa="staff-filter-all" @click="selectRailMode('all')">全部员工（{{ staffs.length }}）</view>
+        <view class="st-filter-pair">
+          <view class="st-filter-btn" :class="railMode === 'dept' ? 'st-f-on' : ''" data-qa="staff-filter-dept" @click="selectRailMode('dept')">按部门</view>
+          <view class="st-filter-btn" :class="railMode === 'pos' ? 'st-f-on' : ''" data-qa="staff-filter-pos" @click="selectRailMode('pos')">按职位</view>
+        </view>
+        <scroll-view v-if="railMode === 'dept'" scroll-x enhanced :show-scrollbar="false" class="st-filter-strip">
+          <view class="st-strip-row">
+            <view class="st-chip st-chip-nowrap" :class="railId === 0 ? 'st-chip-on' : ''" @click="railId = 0">全部部门</view>
+            <view v-for="d in depts" :key="'fd-' + d.id" class="st-chip st-chip-nowrap" :class="railId === d.id ? 'st-chip-on' : ''" @click="toggleRailId(d.id)">{{ d.name }}</view>
+          </view>
         </scroll-view>
+        <scroll-view v-else-if="railMode === 'pos'" scroll-x enhanced :show-scrollbar="false" class="st-filter-strip">
+          <view class="st-strip-row">
+            <view class="st-chip st-chip-nowrap" :class="railId === 0 ? 'st-chip-on' : ''" @click="railId = 0">全部职位</view>
+            <view v-for="p in positions" :key="'fp-' + p.id" class="st-chip st-chip-nowrap" :class="railId === p.id ? 'st-chip-on' : ''" @click="toggleRailId(p.id)">{{ p.name }}</view>
+          </view>
+        </scroll-view>
+      </view>
 
-        <!-- 右侧员工卡片列表 -->
-        <scroll-view scroll-y enhanced :show-scrollbar="false" class="st-main" style="height:100%;">
-          <view class="st-card-list">
-            <view v-if="loading" class="st-empty">加载中…</view>
-            <view v-else-if="!filteredStaffs.length" class="st-empty">该筛选下暂无员工</view>
-            <view v-for="s in filteredStaffs" :key="s.userId" class="st-card" :class="s.status !== 0 ? 'st-card-off' : ''" @click="openEditStaff(s)">
-              <view class="st-card-top">
-                <view class="st-name-row">
-                  <text v-if="s.staffNo" class="st-no st-mono">#{{ s.staffNo }}</text>
-                  <text class="st-name">{{ s.nickname }}</text>
-                  <text v-if="s.owner" class="st-owner-tag">店主</text>
-                  <text v-else-if="s.status !== 0" class="st-off-tag">已停用</text>
+      <!-- 员工卡片列表（批量模式下显示勾选框） -->
+      <scroll-view scroll-y enhanced :show-scrollbar="false" class="st-main" style="height:0;min-height:0;">
+        <view class="st-card-list">
+          <view v-if="loading" class="st-empty">加载中…</view>
+          <view v-else-if="!filteredStaffs.length" class="st-empty">该筛选下暂无员工</view>
+          <view
+            v-for="s in filteredStaffs"
+            :key="s.userId"
+            class="st-card"
+            :class="[s.status !== 0 ? 'st-card-off' : '', batchMode && batchIds.includes(s.userId) ? 'st-card-sel' : '']"
+            @click="onTapStaffCard(s)"
+          >
+            <view class="st-card-row">
+              <!-- #14b：批量多选勾选框 -->
+              <view v-if="batchMode" class="st-chk" :class="[!isBatchEligible(s) ? 'st-chk-dis' : '', batchIds.includes(s.userId) ? 'st-chk-on' : '']">
+                <text v-if="batchIds.includes(s.userId)" class="st-chk-mark">✓</text>
+              </view>
+              <view class="st-card-body">
+                <view class="st-card-top">
+                  <view class="st-name-row">
+                    <text v-if="s.staffNo" class="st-no st-mono">#{{ s.staffNo }}</text>
+                    <text class="st-name">{{ s.nickname }}</text>
+                    <text v-if="s.owner" class="st-owner-tag">店主</text>
+                    <text v-else-if="s.status !== 0" class="st-off-tag">已停用</text>
+                  </view>
+                  <text class="st-pos-tag">{{ s.positionName || '未分岗' }}</text>
                 </view>
-                <text class="st-pos-tag">{{ s.positionName || '未分岗' }}</text>
-              </view>
-              <view class="st-meta-row">
-                <text class="st-meta">{{ s.deptName || '总经办' }}</text>
-                <text v-if="s.mobile" class="st-meta st-mono">{{ s.mobile }}</text>
-              </view>
-              <view v-if="!s.owner" class="st-gift-row">
-                <text class="st-gift-k">月赠额{{ s.customGiftCap ? '(独立)' : '(随岗)' }}</text>
-                <text class="st-gift-v st-mono">{{ s.monthlyGiftCap == null ? '不限' : '余 ' + yuan(s.monthlyGiftLeft) + ' / ' + yuan(s.monthlyGiftCap) }}</text>
+                <view class="st-meta-row">
+                  <text class="st-meta">{{ s.deptName || '总经办' }}</text>
+                  <text v-if="s.mobile" class="st-meta st-mono">{{ s.mobile }}</text>
+                </view>
+                <view v-if="!s.owner" class="st-gift-row">
+                  <text class="st-gift-k">月赠额{{ s.customGiftCap ? '(独立)' : '(随岗)' }}</text>
+                  <text class="st-gift-v st-mono">{{ s.monthlyGiftCap == null ? '不限' : '余 ' + yuan(s.monthlyGiftLeft) + ' / ' + yuan(s.monthlyGiftCap) }}</text>
+                </view>
               </view>
             </view>
           </view>
-        </scroll-view>
+        </view>
+      </scroll-view>
+
+      <!-- #14b：批量模式底部确认条 -->
+      <view v-if="batchMode" class="st-batch-bar" data-qa="staff-batch-bar">
+        <view class="st-batch-top">
+          <text class="st-meta">已勾选 {{ batchIds.length }} 人</text>
+          <text class="st-link" @click="selectAllBatchEligible">{{ allBatchSelected ? '取消全选' : '全选可设员工' }}</text>
+        </view>
+        <view class="st-batch-acts">
+          <view class="st-mini-btn st-flex1" @click="toggleBatchMode">取消</view>
+          <view class="st-mini-btn st-flex1" data-qa="staff-batch-follow" @click="onBatchFollowPos">取消个人额度</view>
+          <view class="st-mini-red st-flex1" data-qa="staff-batch-set" @click="openBatchCapInput">设置额度</view>
+        </view>
       </view>
     </template>
 
@@ -899,7 +1286,7 @@ onShow(() => {
                 <text class="st-meta">{{ p.staffCount || 0 }} 人</text>
               </view>
               <view class="st-role-acts">
-                <text class="st-pos-tag">{{ p.editable !== false ? '配置 6 区 ›' : '仅查看 ›' }}</text>
+                <text class="st-pos-tag">{{ p.editable !== false ? '配置权限 ›' : '仅查看 ›' }}</text>
                 <text v-if="p.editable !== false && !p.staffCount" class="st-del-link" @click.stop="onDeleteRole(p)">删</text>
               </view>
             </view>
@@ -917,19 +1304,20 @@ onShow(() => {
 
     <!-- 新增/编辑员工弹层 -->
     <view v-if="staffModalOpen" class="st-mask" @click="staffModalOpen = false">
-      <view class="st-sheet" style="height:86vh;" @click.stop>
+      <view class="st-sheet" style="height:88vh;" @click.stop>
         <view class="st-sh-head">
           <text class="st-sh-title">{{ staffModalMode === 'create' ? '新增员工' : ('员工 · ' + (editingStaff ? editingStaff.nickname : '')) }}</text>
           <view class="st-sh-close" @click="staffModalOpen = false">关闭</view>
         </view>
-        <view v-if="staffModalMode === 'edit'" class="st-subtabs">
-          <view class="st-subtab" :class="staffModalTab === 'profile' ? 'st-subtab-on' : ''" @click="switchStaffTab('profile')">资料与赠额</view>
-          <view class="st-subtab" :class="staffModalTab === 'perms' ? 'st-subtab-on' : ''" @click="switchStaffTab('perms')">继承权限</view>
-          <view class="st-subtab" :class="staffModalTab === 'logs' ? 'st-subtab-on' : ''" @click="switchStaffTab('logs')">操作日志</view>
+        <!-- #14d：继承权限改名为「赠送设置」 -->
+        <view class="st-subtabs">
+          <view class="st-subtab" :class="staffModalTab === 'profile' ? 'st-subtab-on' : ''" @click="switchStaffTab('profile')">资料</view>
+          <view class="st-subtab" :class="staffModalTab === 'gift' ? 'st-subtab-on' : ''" data-qa="staff-tab-gift" @click="switchStaffTab('gift')">赠送设置</view>
+          <view v-if="staffModalMode === 'edit'" class="st-subtab" :class="staffModalTab === 'logs' ? 'st-subtab-on' : ''" @click="switchStaffTab('logs')">操作日志</view>
         </view>
 
         <scroll-view scroll-y enhanced :show-scrollbar="false" class="st-sh-scroll" style="height:0;min-height:0;">
-          <!-- 子 Tab 1：资料与赠额 -->
+          <!-- 子 Tab 1：资料 -->
           <view v-if="staffModalTab === 'profile'" class="st-sh-body">
             <view class="st-grid2">
               <view class="st-field">
@@ -974,49 +1362,22 @@ onShow(() => {
               </view>
             </view>
 
+            <!-- #14c：可查看部门数据下拉筛选框 -->
             <view v-if="!(editingStaff && editingStaff.owner)" class="st-box">
-              <view class="st-sw-row" @click="staffForm.customGiftCap = !staffForm.customGiftCap">
-                <view class="st-sw-info">
-                  <text class="st-sw-t">个人独立月度赠额（锁定不随职位变）</text>
-                  <text class="st-sw-d">{{ staffForm.customGiftCap ? '开启后改职位月赠额不再覆盖此员工' : '关闭则跟随职位默认月度赠额' }}</text>
+              <text class="st-label">可查看数据的部门范围</text>
+              <view class="st-drop-head" data-qa="staff-view-dept-drop" @click="viewDeptOpen = !viewDeptOpen">
+                <text class="st-drop-val">{{ viewDeptSummary }}</text>
+                <text class="st-drop-arr">{{ viewDeptOpen ? '▴' : '▾' }}</text>
+              </view>
+              <view v-if="viewDeptOpen" class="st-drop-list">
+                <view class="st-drop-opt" @click="staffForm.viewDeptIds = []">
+                  <text class="st-drop-opt-t">默认（不限部门过滤）</text>
+                  <text class="st-drop-opt-c">{{ staffForm.viewDeptIds.length === 0 ? '✓' : '' }}</text>
                 </view>
-                <view class="st-tog" :class="staffForm.customGiftCap ? 'st-tog-on' : ''"><view class="st-knob"></view></view>
-              </view>
-              <view v-if="staffForm.customGiftCap" class="st-field">
-                <text class="st-label">月度赠额（元，留空为不限）</text>
-                <input class="st-input st-mono" type="digit" :value="staffForm.monthlyCapYuan" placeholder="如 2000" placeholder-style="color:#5B6172" @input="staffForm.monthlyCapYuan = val($event)" />
-              </view>
-            </view>
-
-            <view v-if="!(editingStaff && editingStaff.owner)" class="st-box">
-              <text class="st-label">可查看数据的部门范围（不勾则按原有角色）</text>
-              <view class="st-chip-wrap">
-                <view
-                  v-for="d in depts"
-                  :key="'vd-' + d.id"
-                  class="st-chip"
-                  :class="staffForm.viewDeptIds.includes(d.id) ? 'st-chip-on' : ''"
-                  @click="toggleViewDept(d.id)"
-                >{{ d.name }}</view>
-              </view>
-            </view>
-
-            <view v-if="!(editingStaff && editingStaff.owner)" class="st-box">
-              <view class="st-sw-row" @click="onToggleCustomGift">
-                <view class="st-sw-info">
-                  <text class="st-sw-t">员工级可赠商品白名单（优先于职位）</text>
-                  <text class="st-sw-d">已选 {{ staffForm.giftProductIdsOverride.length }} 款</text>
+                <view v-for="d in depts" :key="'vd-' + d.id" class="st-drop-opt" @click="toggleViewDept(d.id)">
+                  <text class="st-drop-opt-t">{{ d.name }}</text>
+                  <text class="st-drop-opt-c">{{ staffForm.viewDeptIds.includes(d.id) ? '✓' : '' }}</text>
                 </view>
-                <view class="st-tog" :class="staffForm.useCustomGiftProducts ? 'st-tog-on' : ''"><view class="st-knob"></view></view>
-              </view>
-              <view v-if="staffForm.useCustomGiftProducts" class="st-chip-wrap">
-                <view
-                  v-for="pr in products"
-                  :key="'gp-' + pr.id"
-                  class="st-chip"
-                  :class="staffForm.giftProductIdsOverride.includes(pr.id) ? 'st-chip-on' : ''"
-                  @click="toggleStaffGiftProd(pr.id)"
-                >{{ pr.name }}</view>
               </view>
             </view>
 
@@ -1026,27 +1387,89 @@ onShow(() => {
             </view>
           </view>
 
-          <!-- 子 Tab 2：继承自职位的权限明细 -->
-          <view v-else-if="staffModalTab === 'perms'" class="st-sh-body">
+          <!-- #14d + #14e：子 Tab 2「赠送设置」（月度赠额 + 可赠商品左分类右商品 + 职位摘要） -->
+          <view v-else-if="staffModalTab === 'gift'" class="st-sh-body">
             <view v-if="editingStaff && editingStaff.owner" class="st-box">
               <text class="st-sw-t">店主账号拥有全店最高权限，不受任何金额遮罩与赠额上限限制。</text>
             </view>
-            <view v-else-if="editingStaffPos" class="st-box">
-              <text class="st-label">当前继承职位：{{ editingStaffPos.name }}</text>
-              <view class="st-chip-wrap">
-                <text v-if="editingStaffPos.canVoid" class="st-chip st-chip-on">直退品</text>
-                <text v-if="editingStaffPos.canGift" class="st-chip st-chip-on">可赠酒</text>
-                <text v-if="editingStaffPos.canRefund" class="st-chip st-chip-on">原路退款</text>
-                <text v-if="editingStaffPos.canShift" class="st-chip st-chip-on">交班盲盘</text>
-                <text v-if="editingStaffPos.canCash" class="st-chip st-chip-on">经手现金</text>
-                <text v-if="editingStaffPos.canSeeSales" class="st-chip st-chip-on">看营业</text>
-                <text v-if="editingStaffPos.canSeeBooks" class="st-chip st-chip-on">看账本</text>
-                <text v-if="editingStaffPos.canAdmin" class="st-chip st-chip-on">后台管理</text>
-                <text v-if="editingStaffPos.extPerms && editingStaffPos.extPerms.hideTableCardAmount" class="st-chip">遮罩桌台金额</text>
-                <text v-if="editingStaffPos.extPerms && editingStaffPos.extPerms.hideOrderAmount" class="st-chip">遮罩订单金额</text>
+            <template v-else>
+              <view v-if="currentStaffPos" class="st-box">
+                <text class="st-label">当前职位：{{ currentStaffPos.name }} · 每班上限 {{ yuan(currentStaffPos.giftCap) }} · 职位月度默认 {{ yuan(currentStaffPos.monthlyGiftCap) }}</text>
+                <view class="st-chip-wrap">
+                  <text v-if="currentStaffPos.canVoid" class="st-chip st-chip-on">直退品</text>
+                  <text v-if="currentStaffPos.canGift" class="st-chip st-chip-on">可赠酒</text>
+                  <text v-if="currentStaffPos.canRefund" class="st-chip st-chip-on">原路退款</text>
+                  <text v-if="currentStaffPos.canShift" class="st-chip st-chip-on">交班盲盘</text>
+                  <text v-if="currentStaffPos.canCash" class="st-chip st-chip-on">经手现金</text>
+                  <text v-if="currentStaffPos.canSeeSales" class="st-chip st-chip-on">看营业</text>
+                  <text v-if="currentStaffPos.canSeeBooks" class="st-chip st-chip-on">看账本</text>
+                  <text v-if="currentStaffPos.canAdmin" class="st-chip st-chip-on">后台管理</text>
+                </view>
               </view>
-            </view>
-            <view v-else class="st-empty">该员工尚未分配职位</view>
+
+              <view class="st-box">
+                <view class="st-sw-row" @click="staffForm.customGiftCap = !staffForm.customGiftCap">
+                  <view class="st-sw-info">
+                    <text class="st-sw-t">个人独立月度赠额（锁定不随职位变）</text>
+                    <text class="st-sw-d">{{ staffForm.customGiftCap ? '开启后改职位月赠额不再覆盖此员工' : '关闭则跟随职位默认月度赠额' }}</text>
+                  </view>
+                  <view class="st-tog" :class="staffForm.customGiftCap ? 'st-tog-on' : ''"><view class="st-knob"></view></view>
+                </view>
+                <view v-if="staffForm.customGiftCap" class="st-field">
+                  <text class="st-label">月度赠额（元，留空为不限）</text>
+                  <input class="st-input st-mono" type="digit" :value="staffForm.monthlyCapYuan" placeholder="如 2000" placeholder-style="color:#5B6172" @input="staffForm.monthlyCapYuan = val($event)" />
+                </view>
+              </view>
+
+              <!-- #14e：可赠送商品限制（左分类右商品筛选打钩） -->
+              <view class="st-box">
+                <view class="st-sw-row" @click="onToggleCustomGift">
+                  <view class="st-sw-info">
+                    <text class="st-sw-t">可赠送商品限制（员工级，优先于职位）</text>
+                    <text class="st-sw-d">{{ staffForm.useCustomGiftProducts ? ('已选 ' + staffForm.giftProductIdsOverride.length + ' 款') : '关闭则跟随职位可赠商品设置' }}</text>
+                  </view>
+                  <view class="st-tog" :class="staffForm.useCustomGiftProducts ? 'st-tog-on' : ''"><view class="st-knob"></view></view>
+                </view>
+                <template v-if="staffForm.useCustomGiftProducts">
+                  <view class="st-gp-bar">
+                    <input class="st-search" style="height:32px;" :value="staffGiftKw" placeholder="搜商品名…" placeholder-style="color:#5B6172" @input="staffGiftKw = val($event)" />
+                    <view class="st-mini-btn" style="height:32px;" @click="selectAllCurrentGift('staff')">全选</view>
+                    <view class="st-mini-btn" style="height:32px;" @click="clearCurrentGift('staff')">清空</view>
+                  </view>
+                  <view v-if="staffStaleGiftCount > 0" class="st-stale-tip" @click="pruneStaleGiftIds('staff')">含 {{ staffStaleGiftCount }} 款已停用/已删商品，点此清理</view>
+                  <view class="st-gp-split">
+                    <scroll-view scroll-y enhanced :show-scrollbar="false" class="st-gp-cats">
+                      <view class="st-gp-cat" :class="staffGiftCatId === 0 ? 'st-gp-cat-on' : ''" @click="staffGiftCatId = 0">
+                        <text class="st-gp-cn">全部</text>
+                        <text v-if="countSelectedInCat(staffForm.giftProductIdsOverride, 0) > 0" class="st-gp-cnt">{{ countSelectedInCat(staffForm.giftProductIdsOverride, 0) }}</text>
+                      </view>
+                      <view v-for="c in cats" :key="'sgc-' + c.id" class="st-gp-cat" :class="staffGiftCatId === c.id ? 'st-gp-cat-on' : ''" @click="staffGiftCatId = c.id">
+                        <text class="st-gp-cn">{{ c.name }}</text>
+                        <text v-if="countSelectedInCat(staffForm.giftProductIdsOverride, c.id) > 0" class="st-gp-cnt">{{ countSelectedInCat(staffForm.giftProductIdsOverride, c.id) }}</text>
+                      </view>
+                    </scroll-view>
+                    <scroll-view scroll-y enhanced :show-scrollbar="false" class="st-gp-prods">
+                      <view v-if="giftCatalogLoading" class="st-gp-empty">加载商品中…</view>
+                      <view v-else-if="giftCatalogError" class="st-gp-empty" @click="ensureGiftCatalog(true)">加载失败，点此重试</view>
+                      <view v-else-if="!staffGiftProds.length" class="st-gp-empty">暂无商品</view>
+                      <view
+                        v-for="pr in staffGiftProds"
+                        :key="'sgp-' + pr.id"
+                        class="st-gp-item"
+                        :class="staffForm.giftProductIdsOverride.includes(pr.id) ? 'st-gp-item-on' : ''"
+                        @click="toggleStaffGiftProd(pr.id)"
+                      >
+                        <view class="st-chk-sm" :class="staffForm.giftProductIdsOverride.includes(pr.id) ? 'st-chk-on' : ''">
+                          <text v-if="staffForm.giftProductIdsOverride.includes(pr.id)" class="st-chk-mark">✓</text>
+                        </view>
+                        <text class="st-gp-pn">{{ pr.name }}</text>
+                        <text class="st-gp-tag">{{ catNameMap[pr.categoryId] || '' }}</text>
+                      </view>
+                    </scroll-view>
+                  </view>
+                </template>
+              </view>
+            </template>
           </view>
 
           <!-- 子 Tab 3：该员工操作日志 -->
@@ -1063,7 +1486,7 @@ onShow(() => {
           </view>
         </scroll-view>
 
-        <view v-if="staffModalTab === 'profile' && (staffModalMode === 'create' || (editingStaff && editingStaff.editable))" class="st-foot">
+        <view v-if="(staffModalTab === 'profile' || staffModalTab === 'gift') && (staffModalMode === 'create' || (editingStaff && editingStaff.editable))" class="st-foot">
           <view class="st-primary-btn" @click="onSaveStaff">{{ saving ? '保存中…' : '保存员工' }}</view>
         </view>
       </view>
@@ -1083,58 +1506,46 @@ onShow(() => {
       </view>
     </view>
 
-    <!-- 批量设月度赠额弹层 -->
-    <view v-if="batchOpen" class="st-mask" @click="batchOpen = false">
-      <view class="st-sheet" style="height:76vh;" @click.stop>
-        <view class="st-sh-head">
-          <text class="st-sh-title">批量设置月度赠额（已选 {{ batchIds.length }} 人）</text>
-          <view class="st-sh-close" @click="batchOpen = false">关闭</view>
-        </view>
-        <scroll-view scroll-y enhanced :show-scrollbar="false" class="st-sh-scroll" style="height:0;min-height:0;">
-          <view class="st-sh-body">
-            <view class="st-sw-row" @click="batchFollowPos = !batchFollowPos">
-              <view class="st-sw-info">
-                <text class="st-sw-t">恢复跟随各自职位额度</text>
-                <text class="st-sw-d">关闭则统一写入下方独立月度赠额并锁定</text>
-              </view>
-              <view class="st-tog" :class="batchFollowPos ? 'st-tog-on' : ''"><view class="st-knob"></view></view>
-            </view>
-            <view v-if="!batchFollowPos" class="st-field">
-              <text class="st-label">统一月度赠额（元，留空=不限）</text>
-              <input class="st-input st-mono" type="digit" :value="batchCapYuan" placeholder="如 3000" placeholder-style="color:#5B6172" @input="batchCapYuan = val($event)" />
-            </view>
-            <view class="st-chip-wrap">
-              <view
-                v-for="s in batchEligibleStaffs"
-                :key="'b-' + s.userId"
-                class="st-chip"
-                :class="batchIds.includes(s.userId) ? 'st-chip-on' : ''"
-                @click="toggleBatchUid(s.userId)"
-              >{{ s.nickname }}({{ s.staffNo || '-' }})</view>
-            </view>
-          </view>
-        </scroll-view>
-        <view class="st-foot">
-          <view class="st-primary-btn" @click="onSubmitBatchGiftCap">{{ saving ? '提交中…' : '确认批量更新' }}</view>
+    <!-- #14b：设置统一月度赠额输入弹窗 -->
+    <view v-if="batchModalOpen" class="st-mask" style="align-items:center;justify-content:center;padding:24px;" @click="batchModalOpen = false">
+      <view class="st-pwd-box" @click.stop>
+        <text class="st-sh-title">设置月度赠额（已选 {{ batchIds.length }} 人）</text>
+        <text class="st-label">填入金额后将锁定为个人独立额度；留空表示不限额度</text>
+        <input class="st-input st-mono" type="digit" :value="batchCapYuan" placeholder="如 3000（留空不限）" placeholder-style="color:#5B6172" @input="batchCapYuan = val($event)" />
+        <view class="st-grid2">
+          <view class="st-mini-btn" style="height:38px;" @click="batchModalOpen = false">取消</view>
+          <view class="st-primary-btn" style="height:38px;" @click="onSubmitBatchGiftCap">{{ saving ? '提交中…' : '确认设置' }}</view>
         </view>
       </view>
     </view>
 
-    <!-- 职位 6 大区权限矩阵弹层 -->
+    <!-- #18b：职位权限弹层（顶部各区切换按钮，点击查看编辑） -->
     <view v-if="roleModalOpen" class="st-mask" @click="roleModalOpen = false">
       <view class="st-sheet" style="height:88vh;" @click.stop>
         <view class="st-sh-head">
-          <text class="st-sh-title">{{ roleEditingId ? '配置职位 · 6 大区权限' : '新增职位' }}</text>
+          <text class="st-sh-title">{{ roleEditingId ? '配置职位权限' : '新增职位' }}</text>
           <view class="st-sh-close" @click="roleModalOpen = false">关闭</view>
         </view>
+        <scroll-view scroll-x enhanced :show-scrollbar="false" class="st-sec-bar">
+          <view class="st-strip-row" style="padding:8px 16px;">
+            <view
+              v-for="rs in ROLE_SECTIONS"
+              :key="rs.key"
+              class="st-sec-pill"
+              :class="roleSection === rs.key ? 'st-sec-pill-on' : ''"
+              :data-qa="'role-sec-' + rs.key"
+              @click="roleSection = rs.key"
+            >{{ rs.label }}</view>
+          </view>
+        </scroll-view>
+
         <scroll-view scroll-y enhanced :show-scrollbar="false" class="st-sh-scroll" style="height:0;min-height:0;">
-          <view class="st-sh-body">
+          <!-- 基础 / 赠额 / 职位级可赠商品 -->
+          <view v-if="roleSection === 'base'" class="st-sh-body">
             <view class="st-field">
               <text class="st-label">职位名称</text>
               <input class="st-input" :disabled="!roleEditable" :maxlength="10" :value="roleForm.name" placeholder="如：值班经理 / 领班" placeholder-style="color:#5B6172" @input="roleForm.name = val($event)" />
             </view>
-
-            <!-- 赠额与折扣底线 -->
             <view class="st-box">
               <text class="st-sec">月度赠额与折扣底线</text>
               <view class="st-chip-wrap">
@@ -1152,62 +1563,148 @@ onShow(() => {
               <input v-if="roleForm.giftLimited" class="st-input st-mono" type="digit" :disabled="!roleEditable" :value="roleForm.giftCapYuan" placeholder="每班上限（元）" placeholder-style="color:#5B6172" @input="roleForm.giftCapYuan = val($event)" />
             </view>
 
-            <!-- 区 1：看板 -->
+            <!-- #14e：职位默认可赠商品左分类右商品 -->
+            <view class="st-box">
+              <view class="st-sw-row" @click="onToggleRoleGiftAll">
+                <view class="st-sw-info">
+                  <text class="st-sw-t">不限可赠送商品</text>
+                  <text class="st-sw-d">{{ roleForm.giftAllAllowed ? '全店可售商品均可赠送' : ('已指定 ' + roleForm.giftProductIds.length + ' 款可赠') }}</text>
+                </view>
+                <view class="st-tog" :class="roleForm.giftAllAllowed ? 'st-tog-on' : ''"><view class="st-knob"></view></view>
+              </view>
+              <template v-if="!roleForm.giftAllAllowed">
+                <view class="st-gp-bar">
+                  <input class="st-search" style="height:32px;" :disabled="!roleEditable" :value="roleGiftKw" placeholder="搜商品名…" placeholder-style="color:#5B6172" @input="roleGiftKw = val($event)" />
+                  <view class="st-mini-btn" style="height:32px;" @click="selectAllCurrentGift('role')">全选</view>
+                  <view class="st-mini-btn" style="height:32px;" @click="clearCurrentGift('role')">清空</view>
+                </view>
+                <view v-if="roleStaleGiftCount > 0" class="st-stale-tip" @click="pruneStaleGiftIds('role')">含 {{ roleStaleGiftCount }} 款已停用/已删商品，点此清理</view>
+                <view class="st-gp-split">
+                  <scroll-view scroll-y enhanced :show-scrollbar="false" class="st-gp-cats">
+                    <view class="st-gp-cat" :class="roleGiftCatId === 0 ? 'st-gp-cat-on' : ''" @click="roleGiftCatId = 0">
+                      <text class="st-gp-cn">全部</text>
+                      <text v-if="countSelectedInCat(roleForm.giftProductIds, 0) > 0" class="st-gp-cnt">{{ countSelectedInCat(roleForm.giftProductIds, 0) }}</text>
+                    </view>
+                    <view v-for="c in cats" :key="'rgc-' + c.id" class="st-gp-cat" :class="roleGiftCatId === c.id ? 'st-gp-cat-on' : ''" @click="roleGiftCatId = c.id">
+                      <text class="st-gp-cn">{{ c.name }}</text>
+                      <text v-if="countSelectedInCat(roleForm.giftProductIds, c.id) > 0" class="st-gp-cnt">{{ countSelectedInCat(roleForm.giftProductIds, c.id) }}</text>
+                    </view>
+                  </scroll-view>
+                  <scroll-view scroll-y enhanced :show-scrollbar="false" class="st-gp-prods">
+                    <view v-if="giftCatalogLoading" class="st-gp-empty">加载商品中…</view>
+                    <view v-else-if="giftCatalogError" class="st-gp-empty" @click="ensureGiftCatalog(true)">加载失败，点此重试</view>
+                    <view v-else-if="!roleGiftProds.length" class="st-gp-empty">暂无商品</view>
+                    <view
+                      v-for="pr in roleGiftProds"
+                      :key="'rgp-' + pr.id"
+                      class="st-gp-item"
+                      :class="roleForm.giftProductIds.includes(pr.id) ? 'st-gp-item-on' : ''"
+                      @click="toggleRoleGiftProd(pr.id)"
+                    >
+                      <view class="st-chk-sm" :class="roleForm.giftProductIds.includes(pr.id) ? 'st-chk-on' : ''">
+                        <text v-if="roleForm.giftProductIds.includes(pr.id)" class="st-chk-mark">✓</text>
+                      </view>
+                      <text class="st-gp-pn">{{ pr.name }}</text>
+                      <text class="st-gp-tag">{{ catNameMap[pr.categoryId] || '' }}</text>
+                    </view>
+                  </scroll-view>
+                </view>
+              </template>
+            </view>
+          </view>
+
+          <!-- #18a：区 1 看板（独立「看板按钮可见」开关） -->
+          <view v-else-if="roleSection === 'board'" class="st-sh-body">
             <view class="st-box">
               <text class="st-sec">区 1 · 看板权限</text>
-              <view class="st-sw-row" @click="toggleRoleSeeSales"><text class="st-sw-t">看板可见 / 查看营业数</text><view class="st-tog" :class="roleForm.canSeeSales ? 'st-tog-on' : ''"><view class="st-knob"></view></view></view>
-              <view class="st-sw-row" @click="toggleRoleExt('boardShowBizData')"><text class="st-sw-t">看板显示经营明细</text><view class="st-tog" :class="roleForm.ext.boardShowBizData ? 'st-tog-on' : ''"><view class="st-knob"></view></view></view>
-              <view class="st-sw-row" @click="toggleRoleFlag('canSeeBooks')"><text class="st-sw-t">查看经营账本与提成</text><view class="st-tog" :class="roleForm.canSeeBooks ? 'st-tog-on' : ''"><view class="st-knob"></view></view></view>
-            </view>
-
-            <!-- 区 2：桌台 + 4 项金额遮罩 -->
-            <view class="st-box">
-              <text class="st-sec">区 2 · 桌台操作与核心收银</text>
-              <view class="st-chip-wrap">
-                <view class="st-chip" :class="roleForm.canVoid ? 'st-chip-on' : ''" @click="toggleRoleFlag('canVoid')">直退品</view>
-                <view class="st-chip" :class="roleForm.canGift ? 'st-chip-on' : ''" @click="toggleRoleFlag('canGift')">赠酒</view>
-                <view class="st-chip" :class="roleForm.canRefund ? 'st-chip-on' : ''" @click="toggleRoleFlag('canRefund')">原路退款</view>
-                <view class="st-chip" :class="roleForm.canCash ? 'st-chip-on' : ''" @click="toggleRoleFlag('canCash')">经手现金/挂账</view>
-                <view class="st-chip" :class="roleForm.canShift ? 'st-chip-on' : ''" @click="toggleRoleFlag('canShift')">交班盲盘</view>
-                <view class="st-chip" :class="roleForm.canStoreWineDirect ? 'st-chip-on' : ''" @click="toggleRoleFlag('canStoreWineDirect')">存酒免审</view>
-                <view class="st-chip" :class="roleForm.canViewAllWine ? 'st-chip-on' : ''" @click="toggleRoleFlag('canViewAllWine')">看全店存酒</view>
-                <view class="st-chip" :class="roleForm.ext.tableReserve ? 'st-chip-on' : ''" @click="toggleRoleExt('tableReserve')">预订</view>
-                <view class="st-chip" :class="roleForm.ext.tableOpen ? 'st-chip-on' : ''" @click="toggleRoleExt('tableOpen')">开台</view>
-                <view class="st-chip" :class="roleForm.ext.tableEdit ? 'st-chip-on' : ''" @click="toggleRoleExt('tableEdit')">编辑桌台</view>
-                <view class="st-chip" :class="roleForm.ext.tableOrder ? 'st-chip-on' : ''" @click="toggleRoleExt('tableOrder')">点单</view>
-                <view class="st-chip" :class="roleForm.ext.tablePostpay ? 'st-chip-on' : ''" @click="toggleRoleExt('tablePostpay')">后结账</view>
-                <view class="st-chip" :class="roleForm.ext.tableVerifyCoupon ? 'st-chip-on' : ''" @click="toggleRoleExt('tableVerifyCoupon')">验券</view>
-                <view class="st-chip" :class="roleForm.ext.tableTopup ? 'st-chip-on' : ''" @click="toggleRoleExt('tableTopup')">充值</view>
-                <view class="st-chip" :class="roleForm.ext.tableWineStore ? 'st-chip-on' : ''" @click="toggleRoleExt('tableWineStore')">存酒</view>
-                <view class="st-chip" :class="roleForm.ext.tableWineTake ? 'st-chip-on' : ''" @click="toggleRoleExt('tableWineTake')">取酒</view>
-                <view class="st-chip" :class="roleForm.ext.tableCheckout ? 'st-chip-on' : ''" @click="toggleRoleExt('tableCheckout')">结账</view>
-                <view class="st-chip" :class="roleForm.ext.tableOps ? 'st-chip-on' : ''" @click="toggleRoleExt('tableOps')">转拼并复清</view>
-                <view class="st-chip" :class="roleForm.ext.tableChangeWaiter ? 'st-chip-on' : ''" @click="toggleRoleExt('tableChangeWaiter')">改服务员</view>
-                <view class="st-chip" :class="roleForm.ext.tableTransferOrder ? 'st-chip-on' : ''" @click="toggleRoleExt('tableTransferOrder')">转单</view>
-                <view class="st-chip" :class="roleForm.ext.tableViewTurnover ? 'st-chip-on' : ''" @click="toggleRoleExt('tableViewTurnover')">看翻台单</view>
-                <view class="st-chip" :class="roleForm.ext.tableCreditSign ? 'st-chip-on' : ''" @click="toggleRoleExt('tableCreditSign')">签单挂账</view>
-                <view class="st-chip" :class="roleForm.ext.tableWipe ? 'st-chip-on' : ''" @click="toggleRoleExt('tableWipe')">结账抹零</view>
-                <view class="st-chip" :class="roleForm.ext.tableDiscount ? 'st-chip-on' : ''" @click="toggleRoleExt('tableDiscount')">结账折扣</view>
+              <view class="st-sw-row" data-qa="role-board-visible" @click="toggleRoleExt('boardVisible')">
+                <view class="st-sw-info">
+                  <text class="st-sw-t">看板按钮可见</text>
+                  <text class="st-sw-d">控制底部导航是否显示「看板」入口（与数据权限独立）</text>
+                </view>
+                <view class="st-tog" :class="roleForm.ext.boardVisible ? 'st-tog-on' : ''"><view class="st-knob"></view></view>
               </view>
-              <text class="st-label" style="margin-top:6px;color:#FF8DA3;">金额隐私遮罩（勾选 = 对该职位隐藏金额为 --）</text>
+              <view class="st-sw-row" @click="toggleRoleFlag('canSeeSales')">
+                <view class="st-sw-info">
+                  <text class="st-sw-t">查看营业数</text>
+                  <text class="st-sw-d">允许读取营收汇总、排行与营业报表</text>
+                </view>
+                <view class="st-tog" :class="roleForm.canSeeSales ? 'st-tog-on' : ''"><view class="st-knob"></view></view>
+              </view>
+              <view class="st-sw-row" @click="toggleRoleExt('boardShowBizData')">
+                <view class="st-sw-info">
+                  <text class="st-sw-t">看板显示经营明细</text>
+                  <text class="st-sw-d">关闭时看板隐藏经营数据明细</text>
+                </view>
+                <view class="st-tog" :class="roleForm.ext.boardShowBizData ? 'st-tog-on' : ''"><view class="st-knob"></view></view>
+              </view>
+              <view class="st-sw-row" @click="toggleRoleFlag('canSeeBooks')">
+                <text class="st-sw-t">查看经营账本与提成</text>
+                <view class="st-tog" :class="roleForm.canSeeBooks ? 'st-tog-on' : ''"><view class="st-knob"></view></view>
+              </view>
+            </view>
+          </view>
+
+          <!-- #18c：区 2 桌台权限按 7 类整理 + 金额遮罩 -->
+          <view v-else-if="roleSection === 'table'" class="st-sh-body">
+            <view v-for="grp in TABLE_PERM_GROUPS" :key="grp.title" class="st-box">
+              <text class="st-sec">{{ grp.title }}</text>
+              <view class="st-chip-wrap">
+                <view
+                  v-for="item in grp.items"
+                  :key="item.key"
+                  class="st-chip"
+                  :class="isTablePermOn(item) ? 'st-chip-on' : ''"
+                  @click="toggleTablePerm(item)"
+                >{{ item.label }}</view>
+              </view>
+            </view>
+            <view class="st-box">
+              <text class="st-sec" style="color:#FF8DA3;">金额隐私遮罩（勾选 = 隐藏为 --）</text>
               <view class="st-sw-row" @click="toggleRoleExt('hideTableCardAmount')"><text class="st-sw-t">桌台卡片金额不显示</text><view class="st-tog" :class="roleForm.ext.hideTableCardAmount ? 'st-tog-on' : ''"><view class="st-knob"></view></view></view>
               <view class="st-sw-row" @click="toggleRoleExt('hideOrderAmount')"><text class="st-sw-t">消费订单金额不显示</text><view class="st-tog" :class="roleForm.ext.hideOrderAmount ? 'st-tog-on' : ''"><view class="st-knob"></view></view></view>
               <view class="st-sw-row" @click="toggleRoleExt('hideTopupAmount')"><text class="st-sw-t">充值金额不显示</text><view class="st-tog" :class="roleForm.ext.hideTopupAmount ? 'st-tog-on' : ''"><view class="st-knob"></view></view></view>
               <view class="st-sw-row" @click="toggleRoleExt('hideGiftAmount')"><text class="st-sw-t">赠送金额不显示</text><view class="st-tog" :class="roleForm.ext.hideGiftAmount ? 'st-tog-on' : ''"><view class="st-knob"></view></view></view>
             </view>
+          </view>
 
-            <!-- 区 3：工作台模块 -->
+          <!-- #18d：区 3 工作台模块按 8 大真实类型展示 -->
+          <view v-else-if="roleSection === 'wb'" class="st-sh-body">
             <view class="st-box">
-              <text class="st-sec">区 3 · 工作台与后台管理</text>
               <view class="st-sw-row" @click="toggleRoleFlag('canAdmin')"><text class="st-sw-t">门店后台管理权</text><view class="st-tog" :class="roleForm.canAdmin ? 'st-tog-on' : ''"><view class="st-knob"></view></view></view>
               <view class="st-sw-row" @click="toggleRoleFlag('canPromo')"><text class="st-sw-t">新建/调整活动优惠</text><view class="st-tog" :class="roleForm.canPromo ? 'st-tog-on' : ''"><view class="st-knob"></view></view></view>
-              <view class="st-sw-row" @click="toggleRoleExt('workbenchLimitOn')"><text class="st-sw-t">自定义工作台模块白名单</text><view class="st-tog" :class="roleForm.ext.workbenchLimitOn ? 'st-tog-on' : ''"><view class="st-knob"></view></view></view>
-              <view v-if="roleForm.ext.workbenchLimitOn" class="st-chip-wrap">
-                <view v-for="wm in WB_MOD_OPTS" :key="wm.id" class="st-chip" :class="roleForm.ext.workbenchModules.includes(wm.id) ? 'st-chip-on' : ''" @click="toggleWbMod(wm.id)">{{ wm.label }}</view>
+              <view class="st-sw-row" @click="toggleRoleExt('workbenchLimitOn')">
+                <view class="st-sw-info">
+                  <text class="st-sw-t">自定义工作台模块白名单</text>
+                  <text class="st-sw-d">{{ roleForm.ext.workbenchLimitOn ? ('已选 ' + roleForm.ext.workbenchModules.length + ' 项') : '关闭则按职位默认规则显示' }}</text>
+                </view>
+                <view class="st-tog" :class="roleForm.ext.workbenchLimitOn ? 'st-tog-on' : ''"><view class="st-knob"></view></view>
               </view>
             </view>
+            <template v-if="roleForm.ext.workbenchLimitOn">
+              <view v-for="wg in WB_MOD_GROUPS" :key="wg.id" class="st-box">
+                <view class="st-grp-head">
+                  <text class="st-sec">{{ wg.title }}（{{ countWbGroupOn(wg.items) }}/{{ wg.items.length }}）</text>
+                  <view v-if="roleEditable" class="st-grp-acts">
+                    <text class="st-link" @click="setWbGroupAll(wg.items, true)">全选</text>
+                    <text class="st-link-mut" @click="setWbGroupAll(wg.items, false)">清空</text>
+                  </view>
+                </view>
+                <view class="st-chip-wrap">
+                  <view
+                    v-for="wm in wg.items"
+                    :key="wm.id"
+                    class="st-chip"
+                    :class="roleForm.ext.workbenchModules.includes(wm.id) ? 'st-chip-on' : ''"
+                    @click="toggleWbMod(wm.id)"
+                  >{{ wm.label }}</view>
+                </view>
+              </view>
+            </template>
+          </view>
 
-            <!-- 区 4：管理审批 -->
+          <!-- 区 4：管理审批 -->
+          <view v-else-if="roleSection === 'approve'" class="st-sh-body">
             <view class="st-box">
               <text class="st-sec">区 4 · 管理审批</text>
               <view class="st-chip-wrap">
@@ -1220,20 +1717,25 @@ onShow(() => {
                 <view class="st-chip" :class="roleForm.ext.approveViewLogs ? 'st-chip-on' : ''" @click="toggleRoleExt('approveViewLogs')">查看审核记录</view>
               </view>
             </view>
+          </view>
 
-            <!-- 区 5 & 区 6：前台 / 后台（置灰待开发占位） -->
-            <view class="st-grid2">
-              <view class="st-box st-placeholder">
-                <text class="st-sec">区 5 · 前台收银机</text>
-                <text class="st-label">待开发 · 敬请期待</text>
-              </view>
-              <view class="st-box st-placeholder">
-                <text class="st-sec">区 6 · PC 后台</text>
-                <text class="st-label">待开发 · 敬请期待</text>
-              </view>
+          <!-- 区 5：前台 -->
+          <view v-else-if="roleSection === 'front'" class="st-sh-body">
+            <view class="st-box st-placeholder">
+              <text class="st-sec">区 5 · 前台收银机</text>
+              <text class="st-label">待开发 · 敬请期待</text>
+            </view>
+          </view>
+
+          <!-- 区 6：后台 -->
+          <view v-else class="st-sh-body">
+            <view class="st-box st-placeholder">
+              <text class="st-sec">区 6 · PC 后台</text>
+              <text class="st-label">待开发 · 敬请期待</text>
             </view>
           </view>
         </scroll-view>
+
         <view v-if="roleEditable" class="st-foot">
           <view class="st-primary-btn" @click="onSaveRole">{{ saving ? '保存中…' : '保存职位权限' }}</view>
         </view>
@@ -1259,22 +1761,42 @@ onShow(() => {
 .st-toolbar { display: flex; align-items: center; gap: 6px; padding: 0 16px 8px; flex-shrink: 0; }
 .st-search { flex: 1; height: 34px; padding: 0 10px; border-radius: 10px; background: #0F0F14; border: 1px solid rgba(255,255,255,0.09); font-size: 12px; color: #F3F4F8; }
 .st-mini-btn { padding: 0 10px; height: 34px; border-radius: 10px; background: rgba(255,255,255,0.08); color: #CFD6E6; font-size: 11.5px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.st-mini-on { background: #CFD6E6; color: #0A0B0F; font-weight: 600; }
 .st-mini-red { padding: 0 12px; height: 34px; border-radius: 10px; background: linear-gradient(135deg, #C4253D, #8C1327); color: #fff; font-size: 11.5px; font-weight: 600; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .st-mini-del { padding: 8px 14px; border-radius: 10px; background: rgba(196,37,61,0.18); color: #FF8DA3; font-size: 12px; }
+.st-flex1 { flex: 1; }
 
-.st-split { flex: 1; height: 0; min-height: 0; display: flex; border-top: 1px solid rgba(255,255,255,0.06); }
-.st-rail { width: 92px; flex-shrink: 0; background: #0A0A0F; border-right: 1px solid rgba(255,255,255,0.06); }
-.st-rail-sec { font-size: 9.5px; color: #63697B; padding: 10px 8px 4px; }
-.st-rail-item { padding: 9px 8px; font-size: 11.5px; color: #8E93A4; border-left: 2px solid transparent; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.st-rail-on { color: #F3F4F8; font-weight: 600; background: rgba(207,214,230,0.08); border-left-color: #C4253D; }
+.st-filter-wrap { padding: 0 16px 8px; display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; border-bottom: 1px solid rgba(255,255,255,0.06); }
+.st-filter-all { text-align: center; padding: 7px 0; border-radius: 10px; font-size: 12px; color: #9DA4B8; background: #0F0F14; border: 1px solid rgba(255,255,255,0.07); }
+.st-filter-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.st-filter-btn { text-align: center; padding: 6px 0; border-radius: 9px; font-size: 11.5px; color: #8E93A4; background: #0F0F14; border: 1px solid rgba(255,255,255,0.07); }
+.st-f-on { color: #F3F4F8; font-weight: 600; border-color: #C4253D; background: rgba(196,37,61,0.16); }
+.st-filter-strip { width: 100%; white-space: nowrap; }
+.st-strip-row { display: inline-flex; align-items: center; gap: 6px; padding-top: 2px; }
+.st-chip-nowrap { white-space: nowrap; flex-shrink: 0; }
 
-.st-main { flex: 1; min-width: 0; }
-.st-card-list { padding: 10px 12px max(24px, calc(16px + env(safe-area-inset-bottom))); display: flex; flex-direction: column; gap: 8px; }
+.st-main { flex: 1; width: 100%; min-width: 0; }
+.st-card-list { padding: 10px 16px max(24px, calc(16px + env(safe-area-inset-bottom))); display: flex; flex-direction: column; gap: 8px; }
 .st-role-scroll { flex: 1; width: 100%; }
 .st-role-list { padding: 8px 16px max(24px, calc(16px + env(safe-area-inset-bottom))); display: flex; flex-direction: column; gap: 10px; }
 .st-empty { padding: 48px 0; text-align: center; font-size: 12px; color: #6E7487; }
 .st-card { background: #0F0F14; border: 1px solid rgba(255,255,255,0.08); border-radius: 14px; padding: 11px 12px; display: flex; flex-direction: column; gap: 6px; }
 .st-card-off { opacity: 0.55; }
+.st-card-sel { border-color: #C4253D; background: rgba(196,37,61,0.08); }
+.st-card-row { display: flex; align-items: center; gap: 10px; }
+.st-card-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.st-chk { width: 20px; height: 20px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.22); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.st-chk-sm { width: 16px; height: 16px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.22); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.st-chk-on { background: #C4253D; border-color: #C4253D; }
+.st-chk-dis { opacity: 0.3; }
+.st-chk-mark { font-size: 11px; color: #fff; font-weight: 700; }
+
+.st-batch-bar { padding: 10px 16px; padding-bottom: max(14px, env(safe-area-inset-bottom)); background: #0B0B10; border-top: 1px solid rgba(255,255,255,0.1); display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
+.st-batch-top { display: flex; align-items: center; justify-content: space-between; }
+.st-batch-acts { display: flex; align-items: center; gap: 8px; }
+.st-link { font-size: 11px; color: #FF8DA3; }
+.st-link-mut { font-size: 11px; color: #8E93A4; }
+
 .st-card-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .st-name-row { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .st-no { font-size: 10.5px; color: #CFD6E6; padding: 1px 5px; border-radius: 5px; background: rgba(255,255,255,0.08); }
@@ -1302,6 +1824,9 @@ onShow(() => {
 .st-subtabs { display: flex; gap: 6px; padding: 8px 16px 0; flex-shrink: 0; }
 .st-subtab { flex: 1; text-align: center; padding: 6px 0; border-radius: 8px; font-size: 11.5px; color: #8E93A4; background: #08080D; }
 .st-subtab-on { color: #0A0B0F; background: #CFD6E6; font-weight: 600; }
+.st-sec-bar { width: 100%; white-space: nowrap; flex-shrink: 0; border-bottom: 1px solid rgba(255,255,255,0.06); }
+.st-sec-pill { padding: 6px 12px; border-radius: 999px; font-size: 11.5px; color: #8E93A4; background: #08080D; border: 1px solid rgba(255,255,255,0.08); white-space: nowrap; flex-shrink: 0; }
+.st-sec-pill-on { color: #0A0B0F; background: #CFD6E6; border-color: #CFD6E6; font-weight: 600; }
 .st-sh-scroll { flex: 1; width: 100%; }
 .st-sh-body { padding: 12px 16px 24px; display: flex; flex-direction: column; gap: 11px; }
 
@@ -1317,6 +1842,32 @@ onShow(() => {
 .st-chip-wrap { display: flex; flex-wrap: wrap; gap: 6px; }
 .st-chip { padding: 5px 9px; border-radius: 8px; font-size: 11px; color: #8E93A4; background: #0F0F14; border: 1px solid rgba(255,255,255,0.08); }
 .st-chip-on { color: #0A0B0F; background: #CFD6E6; border-color: #CFD6E6; font-weight: 600; }
+
+.st-drop-head { height: 36px; padding: 0 10px; border-radius: 10px; background: #0F0F14; border: 1px solid rgba(255,255,255,0.1); display: flex; align-items: center; justify-content: space-between; }
+.st-drop-val { font-size: 12px; color: #F3F4F8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-drop-arr { font-size: 11px; color: #8E93A4; }
+.st-drop-list { display: flex; flex-direction: column; border-radius: 10px; background: #0F0F14; border: 1px solid rgba(255,255,255,0.08); overflow: hidden; }
+.st-drop-opt { display: flex; align-items: center; justify-content: space-between; padding: 9px 12px; border-bottom: 1px solid rgba(255,255,255,0.05); }
+.st-drop-opt-t { font-size: 12px; color: #E5E8F0; }
+.st-drop-opt-c { font-size: 12px; color: #C4253D; font-weight: 700; }
+
+.st-gp-bar { display: flex; align-items: center; gap: 6px; }
+.st-stale-tip { font-size: 11px; color: #FF8DA3; padding: 5px 8px; border-radius: 8px; background: rgba(196,37,61,0.12); border: 1px solid rgba(196,37,61,0.28); }
+.st-gp-split { display: flex; height: 260px; border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; overflow: hidden; background: #0B0B10; }
+.st-gp-cats { width: 88px; flex-shrink: 0; background: #060609; border-right: 1px solid rgba(255,255,255,0.06); height: 100%; }
+.st-gp-cat { padding: 9px 8px; display: flex; align-items: center; justify-content: space-between; gap: 2px; border-left: 2px solid transparent; }
+.st-gp-cat-on { background: rgba(207,214,230,0.08); border-left-color: #C4253D; }
+.st-gp-cn { font-size: 11px; color: #CFD6E6; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-gp-cnt { font-size: 9.5px; padding: 0 4px; border-radius: 999px; background: #C4253D; color: #fff; flex-shrink: 0; }
+.st-gp-prods { flex: 1; min-width: 0; height: 100%; padding: 4px 6px; box-sizing: border-box; }
+.st-gp-empty { padding: 36px 0; text-align: center; font-size: 11px; color: #6E7487; }
+.st-gp-item { display: flex; align-items: center; gap: 7px; padding: 8px 6px; border-bottom: 1px solid rgba(255,255,255,0.04); border-radius: 6px; }
+.st-gp-item-on { background: rgba(196,37,61,0.08); }
+.st-gp-pn { flex: 1; min-width: 0; font-size: 12px; color: #F3F4F8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-gp-tag { font-size: 9.5px; color: #7C8296; flex-shrink: 0; }
+
+.st-grp-head { display: flex; align-items: center; justify-content: space-between; }
+.st-grp-acts { display: flex; align-items: center; gap: 10px; }
 
 .st-sw-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; }
 .st-sw-info { display: flex; flex-direction: column; gap: 2px; flex: 1; }

@@ -82,7 +82,10 @@ export async function enterLive() {
   clearTimeout(warmTimer1); clearTimeout(warmTimer2)
   live.ready = true
   const isBoss = state.role === 'boss'
-  if (state.tab === 'dashboard' && isBoss) {
+  if (!view.boardEntry && state.tab === 'dashboard') {
+    state.tab = 'tables'
+  }
+  if (state.tab === 'dashboard' && isBoss && view.boardData) {
     refreshBoard().catch(fail)
   } else if (state.tab === 'tables') {
     refreshTables().catch(fail)
@@ -91,7 +94,7 @@ export async function enterLive() {
   warmTimer1 = setTimeout(() => {
     if (!alive() || ui.overlay) return
     if (isBoss) {
-      if (state.tab !== 'dashboard') refreshBoard().catch(() => {})
+      if (view.boardData && state.tab !== 'dashboard') refreshBoard().catch(() => {})
       if (tablesSeqNow() === tSeq0) refreshTables().catch(() => {})
     } else {
       if (tablesSeqNow() === tSeq0) refreshTables().catch(() => {})
@@ -124,7 +127,9 @@ watch(() => state.tab, (tab) => {
     if (!state.menu.length) refreshMenu().catch(() => {})
     if (state.staffList.length <= 1) refreshStaff().catch(() => {})
   }
-  else if (tab === 'dashboard') refreshBoard().catch(fail)
+  else if (tab === 'dashboard') {
+    if (view.boardData) refreshBoard().catch(fail)
+  }
   else if (tab === 'more') {
     refreshMore().catch(fail)
   }

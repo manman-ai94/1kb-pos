@@ -6,7 +6,7 @@ import { ref } from 'vue'
 import { onHide, onShareAppMessage, onShow, onUnload } from '@dcloudio/uni-app'
 import Shell from '@/v62/Shell.vue'
 import * as Api from '@/api/bar'
-import { clearSession, getSession } from '@/utils/session'
+import { clearSession, getSession, view } from '@/utils/session'
 import { applyKeepScreenOn } from '@/utils/devicePrefs'
 import { live, enterLive, leaveLive, refreshTables, refreshBoard, refreshBossBooks, refreshMore, refreshLive, refreshShopHome, whoNow } from '@/v62/live'
 import { state, ui } from '@/v62/core'
@@ -39,14 +39,14 @@ async function boot() {
       // 0.9.10 切回前台仅刷当前停留的页签，避免停在看板时误刷整张桌台导致掉帧
       const tab = (state as any).tab
       if (tab === 'dashboard' && (state as any).role === 'boss') {
-        refreshBoard().catch(() => {})
+        if (view.boardData) refreshBoard().catch(() => {})
         refreshLive().catch(() => {})
       } else if (tab === 'tables') {
         refreshTables().catch(() => {})
       } else if (tab === 'workbench') {
         refreshMore().catch(() => {})
         refreshShopHome().catch(() => {})
-        if ((state as any).role === 'boss') refreshBossBooks().catch(() => {})
+        if ((state as any).role === 'boss' && view.boardData) refreshBossBooks().catch(() => {})
         refreshLive().catch(() => {})
       } else if (tab === 'more') {
         refreshMore().catch(() => {})

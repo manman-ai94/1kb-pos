@@ -1,4 +1,4 @@
-import { me } from '@/utils/session'
+import { me, view } from '@/utils/session'
 import { state as coreState, tmp as coreTmp, showToast, switchTab, openOverlay } from '../core'
 import { openNewLockerModal } from '../logic/lockers'
 import { live, shopCan, shopCanPromo } from '../live'
@@ -300,6 +300,10 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
     case 'rpt_output':
     case 'rpt_staff':
     case 'rpt_gift':
+      if (live.on && !view.boardEntry) {
+        showToast('当前职位未开启看板入口，请联系店主', true)
+        return 'handled'
+      }
       switchTab('dashboard')
       showToast(`请在看板查看「${f.name}」`)
       return 'handled'

@@ -12,7 +12,7 @@ import { computed, onMounted, ref } from 'vue'
 import PulseChart from '../PulseChart.vue'
 import OrphanAlertBanner from '../components/OrphanAlertBanner.vue'
 import { live, saveDashboardCardConfig, reloadCurrentDashboardCards } from '../live'
-import { me } from '@/utils/session'
+import { me, view } from '@/utils/session'
 import { fmtMacro, isMoneyMasked } from '@/utils/devicePrefs'
 import { state as coreState, tmp as coreTmp, fmt, showToast } from '../core'
 import { openMemberSheet } from '../logic/member63'
@@ -106,8 +106,10 @@ const tapTopup = () => {
 }
 const cardsLoading = computed(() => live.on && !!state.dashboardCardsLoading)
 const cardsError = computed(() => live.on && !!state.dashboardCardsError)
+const boardDataDenied = computed(() => live.on && !view.boardData)
+
 onMounted(() => {
-  if (live.on && !state.dashboardCards) {
+  if (live.on && view.boardData && !state.dashboardCards) {
     reloadCurrentDashboardCards().catch(() => {})
   }
 })
@@ -329,7 +331,15 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
     <!-- 首页改动 5：卡片间距 9 → 14（上面 style 里的 gap）。2026-12-17：根上的 k63-tidy 开字号 5 级、圆角统一（规则在 make_v63_css.py 的 TUNING） -->
     <!-- 2026-12-17：主看板包一层 min-height:100%，保证无论什么屏幕高度，首屏都由核心卡片完整铺满、丰满无挤压；
          「+ 自定义看板模块」排在首屏之外，老板轻轻往上滑一下才露出来 -->
-    <view :style="hasAnyCard ? 'flex:0 0 auto;min-height:100%;display:flex;flex-direction:column;gap:14px;' : 'display:flex;flex-direction:column;gap:14px;'">
+    <view v-if="boardDataDenied" class="px-5 py-12 flex flex-col items-center justify-center gap-3 text-center" style="min-height:60vh;" data-qa="boss-board-denied">
+      <view class="text-sm font-semibold text-[#F4F6FA]">看板数据暂未授权</view>
+      <view class="text-xs text-[#8E95A8]">当前职位已开启「看板按钮可见」，但未开启营业明细查看权限</view>
+      <view class="flex items-center gap-2 pt-2">
+        <view class="as-btn px-4 py-2 rounded-full btn-silver text-xs" @click="state.tab = 'tables'">去桌台</view>
+        <view class="as-btn px-4 py-2 rounded-full btn-dark text-xs text-[#CFD6E6]" @click="state.tab = 'workbench'">去工作台</view>
+      </view>
+    </view>
+    <view v-else :style="hasAnyCard ? 'flex:0 0 auto;min-height:100%;display:flex;flex-direction:column;gap:14px;' : 'display:flex;flex-direction:column;gap:14px;'">
     <!-- 顶行：四档时间段（严格避让微信右上角胶囊；自定义模块入口移至看板最底部） -->
     <view class="k63-top-row" style="margin-top:calc(var(--cap-top, 4px) - 4px)">
       <view class="k63-range-pills">
@@ -679,7 +689,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
     </view>
 
     <!-- 自定义看板模块入口：放在首屏下方（min-height:100% 之外），首屏零露出、轻滑即见 -->
-    <view v-if="canEditCards && hasAnyCard" class="flex items-center justify-center shrink-0" style="padding:2px 0 10px;">
+    <view v-if="!boardDataDenied && canEditCards && hasAnyCard" class="flex items-center justify-center shrink-0" style="padding:2px 0 10px;">
       <view
         class="flex items-center justify-center"
         style="gap:5px;padding:6px 14px;border-radius:999px;background:rgba(255,255,255,0.035);border:0.5px solid rgba(255,255,255,0.09);color:#8E95A8;font-size:11px;letter-spacing:0.02em;"
@@ -694,7 +704,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
     </view>
 
     <!-- 若所有模块均被隐藏时的兜底提示 -->
-    <view v-if="!hasAnyCard" class="py-12 text-center space-y-2">
+    <view v-if="!boardDataDenied && canEditCards && !hasAnyCard" class="py-12 text-center space-y-2">
       <view class="text-sm text-[#CFD6E6]">当前已隐藏全部看板模块</view>
       <view class="px-4 py-2 rounded-full btn-vapor text-xs mx-auto" data-qa="boss-cfg-btn" @click="openCardCfgModal()">重新勾选模块</view>
     </view>

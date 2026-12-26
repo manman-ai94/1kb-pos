@@ -1,7 +1,7 @@
 <script setup lang="ts">
 defineOptions({ options: { virtualHost: true } })
 import { computed, onMounted, ref, watch } from 'vue'
-import { me } from '@/utils/session'
+import { me, view } from '@/utils/session'
 import { fmtMacro } from '@/utils/devicePrefs'
 import { state as coreState, tmp as coreTmp, fmt, showToast, openOverlay, tableTotalSpend, tableUnpaidSpend } from '../core'
 import {
@@ -61,7 +61,7 @@ function refreshWbLiveData() {
   if (shopCan()) refreshShopHome()
   if (isBoss.value) {
     if (leakCanSee()) loadLeakBrief()
-    refreshBossBooks().catch(() => {})
+    if (view.boardData) refreshBossBooks().catch(() => {})
   }
 }
 

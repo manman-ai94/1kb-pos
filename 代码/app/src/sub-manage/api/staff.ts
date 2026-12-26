@@ -165,6 +165,7 @@ export const getStaffOpLog = (params: { operatorId?: number; actionType?: string
     pageNo: params.pageNo || 1,
     pageSize: params.pageSize || 20,
   })
+export const getSimpleCategories = () => request<{ id: number; name: string }[]>('GET', '/bar/category/list')
 export const getSimpleProducts = async () => {
   const PAGE = 100
   const seen = new Set<number>()

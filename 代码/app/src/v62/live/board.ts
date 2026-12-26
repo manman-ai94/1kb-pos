@@ -1,6 +1,6 @@
 // 【v62 真数据层 · 老板看板】看板取数（pulseOf、refreshBoard，连同支出、签单、风控）、翻到别的时间段、销售业绩排行。
 import * as Api from '@/api/bar'
-import { me, sessionGen } from '@/utils/session'
+import { me, view, sessionGen } from '@/utils/session'
 import { state, fmt, showToast, closeOverlay } from '../core'
 import { EXPENSE_NAME, K, LABEL, hhmm, hm, md, yuan } from './shared'
 import { loadWakeList } from './wake'
@@ -115,6 +115,7 @@ let lastCardsKey = ''
 let cardsInflight: { key: string; gen: number; p: Promise<void> } | null = null
 
 export async function loadDashboardCards(range: 'today' | 'week' | 'month' = 'today', opt: { date?: string; back?: number } = {}) {
+  if (!view.boardData) return
   const gen = sessionGen()
   const reqKey = `${range}|${opt.date || ''}|${opt.back || 0}`
   // 0.9.10 同键同账号在途去重：消灭 BossDashboard.onMounted 与 refreshBoard() 并发双发
@@ -407,11 +408,11 @@ export async function refreshBossBooks() {
   const bSeq0 = boardSeqAll
   const stale = () => seq !== booksSeq || gen !== sessionGen()
   const creditP = refreshCredit().catch(() => {})
-  const todayReq = Api.getPulse('today').then((tp) => {
+  const todayReq = view.boardData ? Api.getPulse('today').then((tp) => {
     if (stale()) return null
     if (tp && boardSeqAll === bSeq0) state.dashboardData = { ...state.dashboardData, today: pulseOf(tp) }
     return tp
-  }).catch(() => null)
+  }).catch(() => null) : Promise.resolve(null)
   const auditP = Promise.all([
     Api.getDayLog().catch(() => null),
     Api.getAudit().catch(() => [] as any[]),
@@ -445,6 +446,7 @@ export async function refreshBossBooks() {
 }
 
 export async function refreshBoard() {
+  if (!view.boardData) return
   // 0.9.10 首屏极简拉数：进看板只拉首屏真看得到的 5 个轻接口（今日脉搏+核心数、去重扩展卡、审批角标、存酒唤醒），
   // 本周/本月改切段按需拉取，账本/风控/签单挪进 refreshBossBooks()，彻底消除首屏 20+ 请求与连续 setData 风暴
   const seq = ++boardSeqAll

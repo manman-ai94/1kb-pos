@@ -140,11 +140,30 @@ const ownOrPhone = computed(() => !device.pad || me.ownDevice)
  * 手机上照权限给；平板（吧台公用）上一律先给店员版，"我的"里点开"这台是我自己的"才照权限给。店主也一样。
  * 只管界面上显示哪一版：后端照样按人给数，不认设备。退单、赠送、打折、退款、交班、反结账、看交班单这些看 perms，不看这里。
  */
+const boardEntry = computed(() => {
+  if (!ownOrPhone.value) return false
+  if (me.owner) return true
+  const ext = me.perms && me.perms.extPerms
+  if (ext && typeof ext.boardVisible === 'boolean') return ext.boardVisible
+  return me.perms.canSeeSales
+})
+const boardData = computed(() => {
+  if (!ownOrPhone.value) return false
+  if (me.owner) return true
+  if (!me.perms.canSeeSales) return false
+  const ext = me.perms && me.perms.extPerms
+  return !ext || (ext.boardVisible !== false && ext.boardShowBizData !== false)
+})
+
 export const view = reactive({
   /** 这台设备照这个人的权限给：手机，或者点开了"这台是我自己的"的平板 */
   ownOrPhone,
   /** 看营业数的那些：老板版工作台、业绩排行、出品、小结、今日订单顶上的合计 */
   sales: computed(() => ownOrPhone.value && me.perms.canSeeSales),
+  /** v1.1.2 #18a 看板入口可见（严守公用平板 ownOrPhone 锁屏红线） */
+  boardEntry,
+  /** v1.1.2 #18a 看板经营数据可读（严守 ownOrPhone + canSeeSales + boardVisible + boardShowBizData） */
+  boardData,
   /** 看账和提成的那些：记账、今日支出和结余、提成的数 */
   books: computed(() => ownOrPhone.value && me.perms.canSeeBooks),
   /** "我的"里有没有"这台是我自己的"那一行：平板上，而且这个人能看营业数或者看账和提成 */

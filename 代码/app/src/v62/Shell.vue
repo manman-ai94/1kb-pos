@@ -7,6 +7,7 @@ import { computed } from 'vue'
 import { state, ui, switchTab } from './core'
 import { useShellFrame } from './useShellFrame'
 import { live } from './live'
+import { view } from '@/utils/session'
 import { devicePrefs } from '@/utils/devicePrefs'
 import BottomNav from './BottomNav.vue'
 import OverlayHost from './OverlayHost.vue'
@@ -37,9 +38,10 @@ const s = state as any
 const origFrame = typeof window !== 'undefined' && window.name === 'boss-orig'
 // #endif
 const isQuickOrderMode = computed(() => devicePrefs.tableOrderMode === 'order_only')
+const canSeeBoardTab = computed(() => live.on ? view.boardEntry : s.role === 'boss')
 const tabs = computed(() => {
   const tblLabel = isQuickOrderMode.value ? '点单' : '桌台'
-  return s.role === 'boss'
+  return canSeeBoardTab.value
     ? [{ id: 'dashboard', label: '看板' }, { id: 'tables', label: tblLabel }, { id: 'workbench', label: '工作台' }, { id: 'more', label: '我的' }]
     : [{ id: 'tables', label: tblLabel }, { id: 'workbench', label: '工作台' }, { id: 'more', label: '我的' }]
 })
@@ -47,7 +49,7 @@ const tabs = computed(() => {
 const screen = computed(() => {
   if (s.role === 'guest') return 'guest'
   if (['ordering', 'checkout', 'orders', 'lockers', 'commissions', 'reservations', 'approvals', 'shop_soldout'].includes(s.subScreen)) return s.subScreen
-  if (s.tab === 'dashboard' && s.role === 'boss') return 'dashboard'
+  if (s.tab === 'dashboard' && canSeeBoardTab.value) return 'dashboard'
   if (s.tab === 'dashboard') return isQuickOrderMode.value ? 'quick_ordering' : 'tables'
   if (s.tab === 'tables') return isQuickOrderMode.value ? 'quick_ordering' : 'tables'
   if (s.tab === 'workbench') return 'workbench'
