@@ -99,11 +99,11 @@ public class BarStockService {
     @org.springframework.context.annotation.Lazy
     private BarStaffOpLogService opLogService;
 
-    // ========== 权限判定（Helium P1-5 全线收口） ==========
+    // ========== 权限判定（Helium P1-5 & 1.1.2 #16 安全漏洞修复：仅店主默认放行，非店主含 canAdmin 必须显式勾选 approveStock） ==========
 
     public boolean canApproveStock() {
         BarPermService.Perms p = permService.current();
-        if (p.isOwner() || p.isCanAdmin()) return true;
+        if (p.isOwner()) return true;
         return p.getExtPerms() != null && Boolean.TRUE.equals(p.getExtPerms().getApproveStock());
     }
 
@@ -257,6 +257,13 @@ public class BarStockService {
                 .orderByAsc(BarProductDO::getId));
         Map<Long, BarCategoryDO> catMap = categoryMapper.selectList().stream()
                 .collect(Collectors.toMap(BarCategoryDO::getId, c -> c, (a, b) -> a));
+        // 1.1.2 #8：分类总闸门（manageStockVisible == false 的分类下商品不进库存总览）
+        managed = managed.stream()
+                .filter(p -> {
+                    BarCategoryDO c = p.getCategoryId() == null ? null : catMap.get(p.getCategoryId());
+                    return c == null || !Boolean.FALSE.equals(c.getManageStockVisible());
+                })
+                .toList();
         Map<Long, BarStockBalanceDO> balMap = whId == null ? Map.of()
                 : balanceMapper.selectList(new LambdaQueryWrapperX<BarStockBalanceDO>()
                         .eq(BarStockBalanceDO::getWarehouseId, whId))
@@ -444,6 +451,10 @@ public class BarStockService {
         if (pids.isEmpty()) throw invalidParamException("商品明细不能为空");
         Map<Long, BarProductDO> prodMap = productMapper.selectBatchIds(pids).stream()
                 .collect(Collectors.toMap(BarProductDO::getId, p -> p, (a, b) -> a));
+        Set<Long> hiddenStockCats = categoryMapper.selectList().stream()
+                .filter(c -> Boolean.FALSE.equals(c.getManageStockVisible()))
+                .map(BarCategoryDO::getId)
+                .collect(Collectors.toSet());
         Map<Long, BarProductSkuDO> skuById = new HashMap<>();
         for (BarProductSkuDO sk : skuMapper.selectList(new LambdaQueryWrapperX<BarProductSkuDO>().in(BarProductSkuDO::getProductId, pids))) {
             skuById.put(sk.getId(), sk);
@@ -464,7 +475,7 @@ public class BarStockService {
         for (DocItemCmd it : cmd.items()) {
             BarProductDO p = it.productId() == null ? null : prodMap.get(it.productId());
             if (p == null) throw invalidParamException("存在不存在的商品");
-            if (!Boolean.TRUE.equals(p.getManageStock())) {
+            if (!Boolean.TRUE.equals(p.getManageStock()) || (p.getCategoryId() != null && hiddenStockCats.contains(p.getCategoryId()))) {
                 throw invalidParamException("商品「" + p.getName() + "」未开启库存管理，无法计入库存单据");
             }
             if (it.qty() == null || it.qty() > MAX_DOC_ITEM_QTY) {

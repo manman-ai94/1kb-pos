@@ -53,11 +53,24 @@ public class BarCategoryController {
         return success(true);
     }
 
+    @PostMapping("/reorder")
+    @Operation(summary = "1.1.2 #8：批量更新分类排序（拖拽/上下移动持久化）")
+    @PreAuthorize(BarRoles.ADMIN)
+    public CommonResult<Boolean> reorder(@RequestBody @jakarta.validation.constraints.Size(max = 200, message = "分类数量过多") List<Long> categoryIds) {
+        catalogService.reorderCategories(categoryIds);
+        return success(true);
+    }
+
     @GetMapping("/list")
     @Operation(summary = "分类列表，带每个分类的商品数")
     public CommonResult<List<BarCategoryRespVO>> list() {
         List<BarCategoryRespVO> list = BeanUtils.toBean(catalogService.getCategoryList(), BarCategoryRespVO.class);
-        list.forEach(c -> c.setProductCount(catalogService.countProductByCategory(c.getId())));
+        list.forEach(c -> {
+            if (c.getAllowSale() == null) c.setAllowSale(true);
+            if (c.getAllowQrOrder() == null) c.setAllowQrOrder(true);
+            if (c.getManageStockVisible() == null) c.setManageStockVisible(true);
+            c.setProductCount(catalogService.countProductByCategory(c.getId()));
+        });
         return success(list);
     }
 

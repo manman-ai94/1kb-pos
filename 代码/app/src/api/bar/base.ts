@@ -179,6 +179,9 @@ export interface OrderItem {
   setQty?: number | null
   /** 团购套餐那一行：收了几张还有效的套餐券（这几份要先退券才能退单）。别的是空 */
   couponCount?: number | null
+  /** 1.1.2 #10：促销员 userId 与姓名快照 */
+  promoterId?: number | null
+  promoterName?: string | null
 }
 /** 单上一行的种类（OrderItem.kind）：单点 */
 export const KIND_NORMAL = 0
@@ -213,6 +216,11 @@ export interface OrderDetail extends Omit<Order, 'payAmount' | 'paid' | 'closedA
 export interface Category {
   id: number
   name: string
+  sort?: number
+  productCount?: number
+  allowSale?: boolean
+  allowQrOrder?: boolean
+  manageStockVisible?: boolean
 }
 export interface SpecOption {
   name: string
@@ -238,6 +246,12 @@ export interface Product {
   tone?: number
   /** 0 在售 1 沽清 2 下架 */
   status: number
+  /** 1.1.2 #9/#10：促销品配置 */
+  isPromoItem?: boolean
+  promoStaffIds?: number[]
+  promoCommMode?: number
+  promoCommAmount?: number
+  promoCommRateBp?: number
 }
 /**
  * 下单时的一样。注意没有价格：价格由后端按酒单、团购项目自己算。
@@ -260,6 +274,8 @@ export interface PlaceItem {
   comboPicks?: { groupId: number; items: { skuId: number; qty: number }[] }[]
   /** 团购套餐里任选的组挑了哪几款。固定的组不用给；没有任选的组就不给 */
   picks?: SetPick[]
+  /** 1.1.2 #10：点促销品时选定的促销员 userId */
+  promoterId?: number
 }
 /**
  * 团购套餐里任选的一组挑了哪一款：line 是它在项目 contents 里是第几组（从 0 数起，跟 contents 的下标一样），

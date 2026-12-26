@@ -93,8 +93,8 @@ export function toggleSoldOut(menuId) {
   showToast(m.soldOut ? `${m.name} 已沽清 · 客人端同步售罄` : `${m.name} 已恢复在售`);
 }
 
-export function quickAddDraft(menuId, spec?, hold?, qty = 1, skuId?, recipeOptionIds?, comboPicks?, comboSpecText?) {
-  if (live.on) return L.quickAddDraft(menuId, spec, hold, qty, skuId, recipeOptionIds, comboPicks, comboSpecText);
+export function quickAddDraft(menuId, spec?, hold?, qty = 1, skuId?, recipeOptionIds?, comboPicks?, comboSpecText?, promoterId?, promoterName?) {
+  if (live.on) return L.quickAddDraft(menuId, spec, hold, qty, skuId, recipeOptionIds, comboPicks, comboSpecText, promoterId, promoterName);
   const m = state.menu.find(x => x.id === menuId);
   if (!m) return;
   const addQty = Math.max(1, Number(qty) || 1);

@@ -5,7 +5,7 @@
 defineOptions({ options: { virtualHost: true } })
 import { computed, ref, watch } from 'vue'
 import { state as coreState, showToast, closeOverlay } from '../../v62/core'
-import { live, shopSaveDrink, shopUploadDrinkPhoto, shopCreateCategory, shopIsOwner, shopPerfOn } from '../shopLive'
+import { live, loadShopStaff, shopSaveDrink, shopUploadDrinkPhoto, shopCreateCategory, shopIsOwner, shopPerfOn } from '../shopLive'
 import { choosePhotos } from '@/utils/upload'
 import { img } from '@/utils/format'
 
@@ -611,6 +611,31 @@ function toggleManageStock() {
 }
 const stockWarnQty = ref<string>(m.value && m.value.stockWarnQty != null ? String(m.value.stockWarnQty) : '')
 const recycleCommYuan = ref<string>(m.value && m.value.recycleCommFen > 0 ? String(Math.round(Number(m.value.recycleCommFen)) / 100) : '')
+// 1.1.2 #9：业绩与低消内促销品属性（促销品开关、勾选促销员、促销提成额与比例）
+const isPromoItem = ref<boolean>(!!(m.value && m.value.isPromoItem))
+const promoStaffIds = ref<number[]>(
+  m.value && Array.isArray(m.value.promoStaffIds) ? m.value.promoStaffIds.map((x: any) => Number(x)).filter((n: number) => n > 0) : [],
+)
+const promoCommMode = ref<number>(m.value && m.value.promoCommMode != null ? Number(m.value.promoCommMode) : 0)
+const promoCommAmtYuan = ref<string>(
+  m.value && m.value.promoCommAmount > 0 ? String(Math.round(Number(m.value.promoCommAmount)) / 100) : '',
+)
+const promoCommRatePct = ref<string>(
+  m.value && m.value.promoCommRateBp > 0 ? String(Math.round(Number(m.value.promoCommRateBp)) / 100) : '',
+)
+const shopStaffs = computed<any[]>(() => {
+  const raw: any[] = (state.shop && state.shop.staffs) || []
+  const chosenSet = new Set(promoStaffIds.value.map((x) => Number(x)))
+  return raw.filter((u: any) => u.active !== false || chosenSet.has(Number(u.id)))
+})
+if (live.on && !(state.shop && state.shop.staffReady)) {
+  loadShopStaff().catch(() => {})
+}
+function togglePromoStaff(uid: number) {
+  const n = Number(uid)
+  if (promoStaffIds.value.includes(n)) promoStaffIds.value = promoStaffIds.value.filter((x) => x !== n)
+  else promoStaffIds.value = [...promoStaffIds.value, n]
+}
 const memberPayPolicy = ref<number>(m.value ? Number(m.value.memberPayPolicy || 0) : 0)
 // 1.0.5 Batch 4A（5A）：商品级服务员提成（写入版本化 BarCommissionRuleDO；仅店主且开通提成模块可见）
 const canEditComm = computed(() => shopIsOwner() && shopPerfOn())
@@ -858,6 +883,39 @@ async function save() {
   const keptUrls = photos.value.filter((p) => !!p.url).map((p) => p.url as string)
   const newPhotoIds = photos.value.filter((p) => !!p.photoId).map((p) => p.photoId as number)
   const resolvedComboUnit = (comboUnit.value || '').trim() || '套'
+  // 1.1.2 Helium P1-1 / P2-6：严格校验促销提成格式与上下限；仅店主可改促销提成；关闭促销品开关保留历史配置不清空
+  let sendPromoCommMode: number | undefined
+  let sendPromoCommAmt: number | undefined
+  let sendPromoCommRateBp: number | undefined
+  if (isPromoItem.value && canEditComm.value) {
+    sendPromoCommMode = promoCommMode.value
+    if (promoCommMode.value === 1 || promoCommMode.value === 3) {
+      const raw = promoCommAmtYuan.value.trim()
+      if (!/^\d+(\.\d{1,2})?$/.test(raw)) {
+        showToast('促销固定提成请填正确金额（最多 2 位小数）', true)
+        return
+      }
+      const fenVal = Math.round(Number(raw) * 100)
+      if (fenVal < 0 || fenVal > 1000000) {
+        showToast('促销固定提成范围 0–10000 元', true)
+        return
+      }
+      sendPromoCommAmt = fenVal
+    } else {
+      sendPromoCommAmt = 0
+    }
+    if (promoCommMode.value === 2 || promoCommMode.value === 3) {
+      const raw = promoCommRatePct.value.trim()
+      const pct = Number(raw)
+      if (!/^\d+(\.\d{1,2})?$/.test(raw) || !Number.isFinite(pct) || pct < 0 || pct > 50) {
+        showToast('促销提成比例须在 0%–50% 之间', true)
+        return
+      }
+      sendPromoCommRateBp = Math.round(pct * 100)
+    } else {
+      sendPromoCommRateBp = 0
+    }
+  }
   const ok = await shopSaveDrink({
     id: props.drinkId || undefined,
     productType: isCombo.value ? 1 : 0,
@@ -910,6 +968,11 @@ async function save() {
     commissionMode: sendCommMode,
     commissionAmount: sendCommAmt,
     commissionRateBp: sendCommRateBp,
+    isPromoItem: isPromoItem.value,
+    promoStaffIds: isPromoItem.value ? [...promoStaffIds.value] : undefined,
+    promoCommMode: sendPromoCommMode,
+    promoCommAmount: sendPromoCommAmt,
+    promoCommRateBp: sendPromoCommRateBp,
   })
   if (ok) closeOverlay()
 }
@@ -1345,6 +1408,40 @@ async function save() {
                 </view>
                 <view class="as-btn sds-tog" :class="allowQrOrder ? 'sds-tog-on' : ''" data-qa="shop-drink-allow-qr" @click="allowQrOrder = !allowQrOrder">{{ allowQrOrder ? '开启' : '关闭' }}</view>
               </view>
+              <!-- 1.1.2 #9：商品属性内加入「管理库存」选项（与预警/回收提成同区管理） -->
+              <template v-if="!isCombo">
+                <view class="sds-switch-row">
+                  <view class="min-w-0">
+                    <view class="text-xs text-[#F4F6FA]">管理库存</view>
+                    <view class="text-[10px] text-[#7D8498]">关闭后不出现在库存总览、出入库与盘点中</view>
+                  </view>
+                  <view class="as-btn sds-tog" :class="manageStock ? 'sds-tog-on' : ''" data-qa="shop-drink-manage-stock" @click="toggleManageStock()">{{ manageStock ? '管理' : '不管理' }}</view>
+                </view>
+                <view v-if="manageStock" class="grid grid-cols-2 gap-2">
+                  <view class="space-y-1">
+                    <view class="text-[10px] text-[#8E95A8]">库存预警阈值（基准单位）</view>
+                    <input
+                      type="number"
+                      :value="stockWarnQty"
+                      placeholder="留空不预警"
+                      placeholder-style="color:#6A6E80"
+                      class="sds-inp-sm font-mono-num"
+                      @input="stockWarnQty = val($event).replace(/\D/g, '')"
+                    />
+                  </view>
+                  <view class="space-y-1">
+                    <view class="text-[10px] text-[#8E95A8]">单瓶回收提成（元）</view>
+                    <input
+                      type="digit"
+                      :value="recycleCommYuan"
+                      placeholder="0"
+                      placeholder-style="color:#6A6E80"
+                      class="sds-inp-sm font-mono-num"
+                      @input="recycleCommYuan = val($event)"
+                    />
+                  </view>
+                </view>
+              </template>
               <view class="space-y-1">
                 <view class="sds-lbl">商品简介（点单页展示 1 行）</view>
                 <input
@@ -1400,39 +1497,60 @@ async function save() {
                 </view>
                 <view class="as-btn sds-tog" :class="countMinSpend ? 'sds-tog-on' : ''" data-qa="shop-drink-min-spend" @click="countMinSpend = !countMinSpend">{{ countMinSpend ? '计入' : '不计' }}</view>
               </view>
-              <template v-if="!isCombo">
-                <view class="sds-switch-row">
-                  <view class="min-w-0">
-                    <view class="text-xs text-[#F4F6FA]">开启库存管理</view>
-                    <view class="text-[10px] text-[#7D8498]">关闭后不出现在库存总览、出入库与盘点中</view>
-                  </view>
-                  <view class="as-btn sds-tog" :class="manageStock ? 'sds-tog-on' : ''" data-qa="shop-drink-manage-stock" @click="toggleManageStock()">{{ manageStock ? '管理' : '不管理' }}</view>
+              <!-- 1.1.2 #9：业绩与低消内加入「促销品」开关，开启后勾选促销员并配置促销提成 -->
+              <view class="sds-switch-row">
+                <view class="min-w-0">
+                  <view class="text-xs text-[#F4F6FA]">促销品</view>
+                  <view class="text-[10px] text-[#7D8498]">开启后点单可选促销员，与服务员原有提成双轨独立</view>
                 </view>
-                <view v-if="manageStock" class="grid grid-cols-2 gap-2">
-                  <view class="space-y-1">
-                    <view class="text-[10px] text-[#8E95A8]">库存预警阈值（基准单位）</view>
-                    <input
-                      type="number"
-                      :value="stockWarnQty"
-                      placeholder="留空不预警"
-                      placeholder-style="color:#6A6E80"
-                      class="sds-inp-sm font-mono-num"
-                      @input="stockWarnQty = val($event).replace(/\D/g, '')"
-                    />
+                <view class="as-btn sds-tog" :class="isPromoItem ? 'sds-tog-on' : ''" data-qa="shop-drink-promo-toggle" @click="isPromoItem = !isPromoItem">{{ isPromoItem ? '开启' : '关闭' }}</view>
+              </view>
+              <view v-if="isPromoItem" class="space-y-2 p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.07]" data-qa="shop-drink-promo-box">
+                <view class="text-[10.5px] text-[#8E95A8]">勾选可选促销员（不勾选则点单时全店在职员工可选）</view>
+                <view class="flex flex-wrap gap-1.5">
+                  <view
+                    v-for="st in shopStaffs"
+                    :key="st.id"
+                    class="as-btn sds-chip"
+                    :class="promoStaffIds.includes(Number(st.id)) ? 'sds-chip-on' : ''"
+                    :data-qa="'shop-drink-promo-staff-' + st.id"
+                    @click="togglePromoStaff(Number(st.id))"
+                  >{{ st.name }}{{ st.active === false ? '(已停用)' : '' }}</view>
+                  <view v-if="!shopStaffs.length" class="text-[10px] text-[#6A6E80]">可在「工作台 → 促销品」中批量选择促销员</view>
+                </view>
+                <template v-if="canEditComm">
+                  <view class="text-[10.5px] text-[#8E95A8] pt-1">促销提成方式（仅店主可设）</view>
+                  <view class="grid grid-cols-4 gap-1.5">
+                    <view class="as-btn sds-seg" :class="promoCommMode === 0 ? 'sds-seg-on' : ''" @click="promoCommMode = 0">不计</view>
+                    <view class="as-btn sds-seg" :class="promoCommMode === 1 ? 'sds-seg-on' : ''" @click="promoCommMode = 1">固定额</view>
+                    <view class="as-btn sds-seg" :class="promoCommMode === 2 ? 'sds-seg-on' : ''" @click="promoCommMode = 2">比例%</view>
+                    <view class="as-btn sds-seg" :class="promoCommMode === 3 ? 'sds-seg-on' : ''" @click="promoCommMode = 3">额+比例</view>
                   </view>
-                  <view class="space-y-1">
-                    <view class="text-[10px] text-[#8E95A8]">单瓶回收提成（元）</view>
+                  <view v-if="promoCommMode === 1 || promoCommMode === 3" class="flex items-center gap-2">
                     <input
                       type="digit"
-                      :value="recycleCommYuan"
-                      placeholder="0"
+                      :value="promoCommAmtYuan"
+                      placeholder="每份固定促销提成（元）"
                       placeholder-style="color:#6A6E80"
-                      class="sds-inp-sm font-mono-num"
-                      @input="recycleCommYuan = val($event)"
+                      class="sds-inp-sm font-mono-num flex-1"
+                      @input="promoCommAmtYuan = val($event)"
                     />
+                    <text class="text-[11px] text-[#8E95A8] shrink-0">元 / 份</text>
                   </view>
-                </view>
-              </template>
+                  <view v-if="promoCommMode === 2 || promoCommMode === 3" class="flex items-center gap-2">
+                    <input
+                      type="digit"
+                      :value="promoCommRatePct"
+                      placeholder="按实收比例（0–50）"
+                      placeholder-style="color:#6A6E80"
+                      class="sds-inp-sm font-mono-num flex-1"
+                      @input="promoCommRatePct = val($event)"
+                    />
+                    <text class="text-[11px] text-[#8E95A8] shrink-0">%</text>
+                  </view>
+                </template>
+                <view v-else class="text-[10px] text-[#6A6E80] pt-1">促销提成额与比例仅店主可修改</view>
+              </view>
               <view class="space-y-1.5 pt-1">
                 <view class="sds-lbl">会员卡结账限制</view>
                 <view class="grid grid-cols-3 gap-2">

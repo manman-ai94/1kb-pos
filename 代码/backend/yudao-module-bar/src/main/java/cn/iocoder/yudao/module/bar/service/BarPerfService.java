@@ -608,6 +608,24 @@ public class BarPerfService {
                 l.setRateBp(fp != null && fp.isRateMode() ? (fp.getRateBp() == null ? 0 : fp.getRateBp()) : defRate);
                 out.add(l);
             }
+            // 1.1.2 #10：双轨促销员提成明细行（不挤占服务员原有 sale 行）
+            for (PromoRow pr : c.promoRows) {
+                if (!userId.equals(pr.promoterId())) {
+                    continue;
+                }
+                MyLine pl = new MyLine();
+                pl.setKind("promo_sale");
+                pl.setName(pr.productName());
+                pl.setQuantity(pr.chargeQty());
+                pl.setTableNo(s.getTableNo());
+                pl.setAt(s.getOperatedAt());
+                pl.setAmount(pr.rowPerf());
+                pl.setCommission(pr.commission());
+                pl.setFixed(pr.mode() == 1);
+                pl.setRateBp(pr.rateBp());
+                pl.setPromoMode(pr.mode());
+                out.add(pl);
+            }
         }
         for (BarMemberHook.TopupPerf t : topups) {
             if (!userId.equals(t.staffId())) {
@@ -659,6 +677,8 @@ public class BarPerfService {
         private boolean fixed;
         /** 按比例的那个比例，万分之几 */
         private int rateBp;
+        /** 1.1.2 #10：促销提成模式（1固定 / 2比例 / 3固定+比例；仅 kind=promo_sale 有值） */
+        private Integer promoMode;
     }
 
     /** 一笔充值（或者撤回）在明细里叫什么：会员充卡（陈总 8842）、撤回充卡（陈总 8842）。称呼没填就只写尾号 */
@@ -781,11 +801,14 @@ public class BarPerfService {
                     line.fixedQuantity += st.fixedQuantity;
                     line.setCommission += st.setCommission;
                     line.setQuantity += st.setQuantity;
+                    line.promoCommission += st.promoCommission;
+                    line.promoQuantity += st.promoQuantity;
                     return;
                 }
-                // 反结账：份数直接减，钱记进"反结账冲回"（套餐提成也在 commission() 里）
+                // 反结账：份数直接减，钱记进"反结账冲回"（套餐提成与促销提成也在 commission() 里）
                 line.fixedQuantity -= st.fixedQuantity;
                 line.setQuantity -= st.setQuantity;
+                line.promoQuantity -= st.promoQuantity;
                 line.reopenAmount += st.share;
                 line.reopenCommission += st.commission();
                 if (st.share != 0 || st.commission() != 0) {
@@ -831,6 +854,15 @@ public class BarPerfService {
                 int[] x = perUser.computeIfAbsent(userId, k -> new int[2]);
                 x[0] += back;
                 x[1] += clawback;
+                // 1.1.2 #10：双轨促销员提成同步按行实退比例扣回（不扣回促销员营业额，因其不占营业额分摊）
+                Long promoOwner = c.rowPromoOwner.get(key);
+                if (promoOwner != null) {
+                    int promoClaw = c.clawPromo(key, after.getOrDefault(key, 0)) - c.clawPromo(key, before.getOrDefault(key, 0));
+                    if (promoClaw > 0) {
+                        int[] px = perUser.computeIfAbsent(promoOwner, k -> new int[2]);
+                        px[1] += promoClaw;
+                    }
+                }
             });
             perUser.forEach((userId, x) -> {
                 if (x[0] == 0 && x[1] == 0) {
@@ -997,6 +1029,51 @@ public class BarPerfService {
                 }
             }
         });
+        // 1.1.2 #10：双轨促销员提成（完全独立于服务员原有提成，服务员照拿，促销员另算固定额和/或比例）
+        List<BarOrderSettleDO.Item> sItems = s.getItems();
+        if (sItems != null) {
+            for (int i = 0; i < sItems.size(); i++) {
+                BarOrderSettleDO.Item item = sItems.get(i);
+                if (item == null || item.getPromoterId() == null) {
+                    continue;
+                }
+                if (BarOrderItemDO.kindOf(item.getKind()) != BarOrderItemDO.KIND_NORMAL) {
+                    continue;
+                }
+                long key = BarShareService.key(item, i);
+                BarShareService.ItemShare x = split.byKey().get(key);
+                if (x == null) {
+                    continue;
+                }
+                int charged = x.chargeQty();
+                int rowShare = x.share();
+                int rowPerf = split.perfOf(key);
+                int pMode = item.getPromoCommMode() == null ? 0 : item.getPromoCommMode();
+                int pAmt = item.getPromoCommAmount() == null ? 0 : Math.max(0, item.getPromoCommAmount());
+                int pRate = item.getPromoCommRateBp() == null ? 0 : Math.max(0, item.getPromoCommRateBp());
+                if (charged <= 0 || rowShare <= 0 || pMode <= 0) {
+                    continue;
+                }
+                long promoterId = item.getPromoterId();
+                boolean paidPromoter = promoterId != SELF_ORDER && !owner.test(promoterId);
+                int pComm = 0;
+                if (paidPromoter) {
+                    int fixedPart = ((pMode == 1 || pMode == 3) && pAmt > 0)
+                            ? perfPart(Math.multiplyExact(pAmt, charged), rowPerf, rowShare) : 0;
+                    int ratePart = ((pMode == 2 || pMode == 3) && pRate > 0 && rowPerf > 0)
+                            ? (int) Math.min(Integer.MAX_VALUE, roundDiv((long) rowPerf * pRate, 10000L)) : 0;
+                    pComm = Math.addExact(fixedPart, ratePart);
+                }
+                StaffCalc pst = c.staff.computeIfAbsent(promoterId, k -> new StaffCalc());
+                pst.promoQuantity += charged;
+                pst.promoCommission += pComm;
+                if (pComm > 0) {
+                    c.rowPromoOwner.put(key, promoterId);
+                    c.rowPromoCommission.put(key, pComm);
+                }
+                c.promoRows.add(new PromoRow(key, promoterId, item.getProductName(), charged, rowPerf, pComm, pMode, pAmt, pRate));
+            }
+        }
         return c;
     }
 
@@ -1045,6 +1122,10 @@ public class BarPerfService {
         final Map<Long, ProductStat> groupons = new HashMap<>();
         /** 每一行的提成：按比例摊回来的 + 指定酒款、套餐按份给的。键是行（BarShareService.ItemShare.key）。退款按行扣回用 */
         final Map<Long, Integer> rowCommission = new HashMap<>();
+        /** 1.1.2 #10：每一行的双轨促销员归属与促销提成（退款按行扣回用） */
+        final Map<Long, Long> rowPromoOwner = new HashMap<>();
+        final Map<Long, Integer> rowPromoCommission = new HashMap<>();
+        final List<PromoRow> promoRows = new ArrayList<>();
 
         /**
          * 这一行累计被（算数的退款）扣了 deducted，一共该扣回多少提成：这一行的提成 × min(累计被扣的, 它算数的那一份) ÷ 它算数的那一份，
@@ -1058,7 +1139,19 @@ public class BarPerfService {
             }
             return (int) roundDiv((long) commission * Math.min(deducted, share), share);
         }
+
+        int clawPromo(long key, int deducted) {
+            int commission = rowPromoCommission.getOrDefault(key, 0);
+            int share = split.perfOf(key);
+            if (commission <= 0 || share <= 0 || deducted <= 0) {
+                return 0;
+            }
+            return (int) roundDiv((long) commission * Math.min(deducted, share), share);
+        }
     }
+
+    private record PromoRow(long key, long promoterId, String productName, int chargeQty, int rowPerf,
+                            int commission, int mode, int amount, int rateBp) {}
 
     private static class StaffCalc {
         /** 这次结清摊到这个人头上的业绩 */
@@ -1069,10 +1162,13 @@ public class BarPerfService {
         /** 单设了的团购套餐的提成、份数 */
         int setCommission;
         int setQuantity;
+        /** 1.1.2 #10：双轨促销员提成与份数 */
+        int promoCommission;
+        int promoQuantity;
 
-        /** 这次结清给这个人的提成：按比例的 + 指定酒款的 + 套餐的。反结账冲回按它算 */
+        /** 这次结清给这个人的提成：按比例的 + 指定酒款的 + 套餐的 + 促销品的。反结账冲回按它算 */
         int commission() {
-            return rateCommission + fixedCommission + setCommission;
+            return rateCommission + fixedCommission + setCommission + promoCommission;
         }
     }
 
@@ -1135,15 +1231,18 @@ public class BarPerfService {
         private int topupCount;
         /** 0.6.4 会员充值的提成（撤回的减掉）：算进提成 */
         private int topupCommission;
+        /** 1.1.2 #10：促销员促销品提成（结清的）与净份数（结清减反结账） */
+        private int promoCommission;
+        private int promoQuantity;
 
         /** 业绩 = 结清的 − 退款扣回的 − 反结账冲回的 + 会员充值的本金。跟工作台上的业绩是同一个数 */
         public int getAmount() {
             return grossAmount - refundAmount - reopenAmount + topupAmount;
         }
 
-        /** 提成 = 按比例的 + 指定酒款的 + 套餐的 − 退款扣回的 − 反结账冲回的 + 会员充值的 */
+        /** 提成 = 按比例的 + 指定酒款的 + 套餐的 + 促销品的 − 退款扣回的 − 反结账冲回的 + 会员充值的 */
         public int getCommission() {
-            return rateCommission + fixedCommission + setCommission - clawback - reopenCommission + topupCommission;
+            return rateCommission + fixedCommission + setCommission + promoCommission - clawback - reopenCommission + topupCommission;
         }
     }
 

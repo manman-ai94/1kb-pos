@@ -18,6 +18,8 @@ export const updateOpenInfo = (b: { orderId: number; updateStaff?: boolean; staf
   request<boolean>('POST', '/bar/order/update-open-info', b)
 /** 6.2 开台时能选的负责员工：这家店的人 */
 export const getStaffOptions = () => request<{ id: number; name: string }[]>('GET', '/bar/order/staff-options')
+/** 1.1.2 #10 点促销品可选促销员名单（本店全部在职员工） */
+export const getPromoterOptions = () => request<{ id: number; name: string }[]>('GET', '/bar/order/promoter-options')
 /** 6.2 新增搭台子单：在这张单的桌上再开一张单（各点各的、各结各的）。回子单的编号 */
 export const openSub = (id: number, body?: {
   guests?: number

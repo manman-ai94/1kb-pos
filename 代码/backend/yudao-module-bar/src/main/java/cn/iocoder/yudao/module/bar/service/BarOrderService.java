@@ -123,6 +123,9 @@ public class BarOrderService {
     @Resource
     private BarStaffNameService staffNameService;
     @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarStaffService staffService;
+    @Resource
     private BarOrderBatchMapper batchMapper;
     @Resource
     private BarOrderItemMapper itemMapper;
@@ -132,6 +135,8 @@ public class BarOrderService {
     private cn.iocoder.yudao.module.bar.dal.mysql.BarAreaMapper areaMapper;
     @Resource
     private BarProductMapper productMapper;
+    @Resource
+    private BarCategoryMapper categoryMapper;
     @Resource
     private BarPaymentMapper paymentMapper;
     @Resource
@@ -615,6 +620,18 @@ public class BarOrderService {
         staffMapper.selectList().forEach(st -> {
             if (st.getUserId() != null && !disabled.contains(st.getUserId())) {
                 out.putIfAbsent(st.getUserId(), staffNameService.getNickname(st.getUserId()));
+            }
+        });
+        return out;
+    }
+
+    /** 1.1.2 Helium R2 P1-2：点促销品可选促销员名单（本店所有在职启用账号，与下单校验口径 100% 一致，不受部门提成开关过滤） */
+    public Map<Long, String> promoterOptions() {
+        Map<Long, String> out = new LinkedHashMap<>();
+        staffService.getUserList().forEach(u -> {
+            if (u != null && u.getId() != null
+                    && cn.iocoder.yudao.framework.common.enums.CommonStatusEnum.ENABLE.getStatus().equals(u.getStatus())) {
+                out.put(u.getId(), staffNameService.getNickname(u.getId()));
             }
         });
         return out;
@@ -1905,7 +1922,12 @@ public class BarOrderService {
         if (Objects.equals(product.getStatus(), BarProductDO.STATUS_OFF) || Boolean.FALSE.equals(product.getAllowSale())) {
             throw exception(PRODUCT_NOT_ON_SALE, product.getName());
         }
-        if (selfOrder && Boolean.FALSE.equals(product.getAllowQrOrder())) {
+        // 1.1.2 #8：分类级总闸门（收银台销售 / 扫码点单），AND 叠加不破坏单品开关
+        BarCategoryDO cat = product.getCategoryId() == null ? null : categoryMapper.selectById(product.getCategoryId());
+        if (cat != null && Boolean.FALSE.equals(cat.getAllowSale())) {
+            throw exception(PRODUCT_NOT_ON_SALE, product.getName());
+        }
+        if (selfOrder && (Boolean.FALSE.equals(product.getAllowQrOrder()) || (cat != null && Boolean.FALSE.equals(cat.getAllowQrOrder())))) {
             throw exception(PRODUCT_NOT_FOR_QR, product.getName());
         }
         List<BarProductSkuDO> allSkus = productSkuMapper.selectList(new LambdaQueryWrapperX<BarProductSkuDO>()
@@ -2049,6 +2071,32 @@ public class BarOrderService {
         row.setCountOrderPerf(!Boolean.FALSE.equals(product.getCountOrderPerf()));
         row.setCountMktPerf(product.getCountMktPerf() != null ? product.getCountMktPerf() : !Boolean.FALSE.equals(product.getCommissionable()));
         row.setMemberPayPolicy(product.getMemberPayPolicy() != null ? product.getMemberPayPolicy() : BarOrderItemDO.MEMBER_PAY_ALL);
+        // 1.1.2 #10：促销员点单归属与提成规则不可变快照（仅非客人自助点单生效，严格校验同租户与白名单）
+        if (!selfOrder && item.getPromoterId() != null) {
+            if (!Boolean.TRUE.equals(product.getIsPromoItem())) {
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil
+                        .invalidParamException("商品「" + product.getName() + "」未开启促销品设置");
+            }
+            Long pid = item.getPromoterId();
+            boolean validStaff = staffService.getUserList().stream()
+                    .anyMatch(u -> pid.equals(u.getId()) && cn.iocoder.yudao.framework.common.enums.CommonStatusEnum.ENABLE.getStatus().equals(u.getStatus()));
+            if (!validStaff) {
+                throw exception(ORDER_STAFF_INVALID);
+            }
+            List<Long> allowedPromoters = product.getPromoStaffIds();
+            if (allowedPromoters != null && !allowedPromoters.isEmpty() && !allowedPromoters.contains(pid)) {
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil
+                        .invalidParamException("该员工不在商品「" + product.getName() + "」指定促销员名单内");
+            }
+            int pMode = product.getPromoCommMode() != null ? product.getPromoCommMode() : 0;
+            int pAmt = product.getPromoCommAmount() != null ? Math.max(0, product.getPromoCommAmount()) : 0;
+            int pRate = product.getPromoCommRateBp() != null ? Math.max(0, product.getPromoCommRateBp()) : 0;
+            row.setPromoterId(pid);
+            row.setPromoterName(staffNameService.getNickname(pid));
+            row.setPromoCommMode(pMode);
+            row.setPromoCommAmount((pMode == 1 || pMode == 3) ? pAmt : 0);
+            row.setPromoCommRateBp((pMode == 2 || pMode == 3) ? pRate : 0);
+        }
 
         if (!isCombo) {
             return new Entry(row, List.of());
@@ -2204,7 +2252,10 @@ public class BarOrderService {
         if (Objects.equals(product.getProductType(), BarProductDO.TYPE_COMBO)) {
             throw exception(COMBO_NESTING_FORBIDDEN);
         }
-        if (soldoutService.effectiveProductStatus(product) != BarProductDO.STATUS_ON_SALE || Boolean.FALSE.equals(product.getAllowSale())) {
+        BarCategoryDO setCat = product.getCategoryId() == null ? null : categoryMapper.selectById(product.getCategoryId());
+        if (soldoutService.effectiveProductStatus(product) != BarProductDO.STATUS_ON_SALE
+                || Boolean.FALSE.equals(product.getAllowSale())
+                || (setCat != null && Boolean.FALSE.equals(setCat.getAllowSale()))) {
             throw exception(PRODUCT_NOT_ON_SALE, product.getName());
         }
         return product;
@@ -2405,7 +2456,8 @@ public class BarOrderService {
             if (cSig == null) {
                 return false;
             }
-            want.add(base + "r[" + rSig + "]c[" + cSig + "]");
+            String prSig = i.getPromoterId() == null ? "0" : String.valueOf(i.getPromoterId());
+            want.add(base + "r[" + rSig + "]c[" + cSig + "]pr[" + prSig + "]");
         }
         Collections.sort(want);
         List<String> had = doneItems.stream()
@@ -2420,7 +2472,8 @@ public class BarOrderService {
                             .map(BarRecipeService.RecipeSnap::getOptionId).filter(Objects::nonNull)
                             .distinct().sorted().map(String::valueOf).collect(Collectors.joining(","));
                     String cSig = BarOrderItemDO.isCombo(i) ? BarComboService.snapshotSwapSig(i.getComboSnapshot()) : "";
-                    return base + "r[" + rSig + "]c[" + cSig + "]";
+                    String prSig = i.getPromoterId() == null ? "0" : String.valueOf(i.getPromoterId());
+                    return base + "r[" + rSig + "]c[" + cSig + "]pr[" + prSig + "]";
                 })
                 .sorted().toList();
         return want.equals(had);
@@ -4568,6 +4621,8 @@ public class BarOrderService {
         private List<BarComboService.ComboPickGroupReq> comboPicks;
         /** 团购套餐里任选的组挑了哪几杯。只给任选的组；固定的组不用传 */
         private List<Pick> picks;
+        /** 1.1.2 #10：点促销品时选定的促销员 userId（可空） */
+        private Long promoterId;
     }
 
     @Data

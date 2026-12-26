@@ -274,6 +274,7 @@ function displayPriceOf(m: any): number {
 /** 1.0.5 Batch 3/4B & 1.0.9 #10：暗场 1 秒加单判断；存酒选酒态（mode='store'）永不弹做法框 */
 function needsSpecModal(m: any): boolean {
   if (!m || mode.value === 'store') return false
+  if (mode.value === 'order' && m.isPromoItem) return true
   if (m.isCombo) return !!m.comboDefaultSoldOut
   if (visibleSkusOf(m).length > 1) return true
   const rgs: any[] = Array.isArray(m._recipes) ? m._recipes : []
@@ -451,6 +452,7 @@ function toggleCartDrawer() {
                   </template>
                   <text v-if="m.isGroupPkg" class="k63-ord-grp-tag">团购</text>
                   <text v-else-if="m.isCombo" class="k63-ord-grp-tag">套餐</text>
+                  <text v-else-if="m.isPromoItem" class="k63-ord-grp-tag">促销</text>
                   <text v-if="isUnavailable(m)" class="k63-ord-spec-tag">{{ (m.soldOutReason === 'WINDOW' || (m.comboUnavailableReason && m.comboUnavailableReason.indexOf('时段') >= 0)) ? '非时段' : '已售罄' }}</text>
                   <text v-else-if="m.isCombo && m.comboDefaultSoldOut" class="k63-ord-spec-tag">需换选</text>
                   <text v-else-if="hasSwapGroup(m)" class="k63-ord-spec-tag">可换品</text>
@@ -499,7 +501,7 @@ function toggleCartDrawer() {
           <view v-for="d in state.orderDraft" :key="d.uid" class="k63-cart-row">
             <view class="min-w-0 flex-1">
               <view class="text-xs font-medium text-[#F3F4F8] truncate">{{ d.name }}</view>
-              <view class="text-[10px] text-[#8E93A4] mt-0.5" style="white-space:normal;word-break:break-all;">{{ (d.skuSpecText ? d.skuSpecText + ' · ' : (!d.recipeText ? ((d.spec || '标准') + ' · ') : '')) + (d.recipeText ? '做法：' + d.recipeText + ' · ' : '') + fmt(d.price) }}</view>
+              <view class="text-[10px] text-[#8E93A4] mt-0.5" style="white-space:normal;word-break:break-all;">{{ ((d._promoterName && (d.skuSpecText || d.recipeText)) ? '促销·' + d._promoterName + ' · ' : '') + (d.skuSpecText ? d.skuSpecText + ' · ' : (!d.recipeText ? ((d.spec || '标准') + ' · ') : '')) + (d.recipeText ? '做法：' + d.recipeText + ' · ' : '') + fmt(d.price) }}</view>
             </view>
             <view class="k63-ord-step">
               <view class="k63-ord-sbtn font-mono-num" @click="changeDraftItemQty(d.uid, -1); if (!state.orderDraft.length) cartOpen = false">−</view>

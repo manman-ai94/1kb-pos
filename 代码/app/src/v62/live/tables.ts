@@ -38,7 +38,10 @@ function saveOrderRemark(orderId: number, text: string) {
 export const PLATFORM: Record<number, string> = { 1: '美团', 2: '抖音' }
 export async function refreshStaff() {
   const gen = sessionGen()
-  const list = await Api.getStaffOptions()
+  const [list, promoters] = await Promise.all([
+    Api.getStaffOptions(),
+    Api.getPromoterOptions().catch(() => null),
+  ])
   if (gen !== sessionGen() || !live.on) return
   K.staffByName = {}
   list.forEach((x) => { K.staffByName[x.name] = x.id })
@@ -48,6 +51,9 @@ export async function refreshStaff() {
     name: x.name,
     code: x.code ? String(x.code) : String(idx + 1).padStart(3, '0'),
   }))
+  ;(state as any).promoterOptions = Array.isArray(promoters)
+    ? promoters.map((x: any) => ({ id: Number(x.id), name: String(x.name || '') }))
+    : (state as any).staffOptions
 }
 function mdhms(ms?: number | null): string {
   if (!ms) return ''
@@ -119,6 +125,7 @@ export function itemsOf(detail: any) {
           ? (PLATFORM[it.grouponPlatform] || '团购') + '券核销' + (setPaid ? ' · 券已核' : '')
           : [
               it.specText || '',
+              (it as any).promoterName ? `促销·${(it as any).promoterName}` : '',
               b.selfOrder ? '客人扫码' : '',
               swapDiffPending ? (swapDiffAmount > 0 ? `待补差 ${fmt(swapDiffAmount)}` : '换品·待补差') : (prepayPending ? '未结·未出票' : (it.held ? '待喊出品' : '')),
             ].filter(Boolean).join(' · '),
@@ -148,6 +155,7 @@ export function itemsOf(detail: any) {
         rushed: !!it.rushedAt,
         _id: it.id,
         _pid: it.productId,
+        _promoterId: (it as any).promoterId ? Number((it as any).promoterId) : undefined,
         _skuId: (it as any).skuId || undefined,
         _skuName: (it as any).skuName || '',
         _unitName: (it as any).unitName || '',
@@ -464,9 +472,13 @@ export async function refreshMenu() {
   })
   ;(state as any).tableRulesById = trMap
   const catName: Record<number, string> = {}
-  cats.forEach((c) => { catName[c.id] = c.name })
+  const catAllowSale: Record<number, boolean> = {}
+  cats.forEach((c) => {
+    catName[c.id] = c.name
+    catAllowSale[c.id] = (c as any).allowSale !== false
+  })
   K.productById = {}
-  const list = products.filter((p) => p.status !== 2 && (p as any).allowSale !== false).map((p) => {
+  const list = products.filter((p) => p.status !== 2 && (p as any).allowSale !== false && catAllowSale[p.categoryId] !== false).map((p) => {
     const specs: string[] = []
     ;(p.specs || []).forEach((g) => g.options.forEach((op) => specs.push(op.name + (op.priceDelta ? ` +¥${yuan(op.priceDelta)}` : ''))))
     const rawSkus: any[] = Array.isArray((p as any).skus) ? (p as any).skus : []
@@ -517,6 +529,11 @@ export async function refreshMenu() {
       sales: K.soldByPid[p.id] || 0, abv: (p as any).strength || 0, sweet: (p as any).sweetness || 0, fresh: (p as any).freshness || 0,
       desc: (p as any).intro || p.flavor || '', comm: '', specs,
       isBottle: storagePolicy > 0 && (storagePolicy === 1 || /瓶/.test(catName[p.categoryId] || '')), isGroupPkg: false,
+      isPromoItem: !!(p as any).isPromoItem,
+      promoStaffIds: Array.isArray((p as any).promoStaffIds) ? (p as any).promoStaffIds.map((x: any) => Number(x)).filter((n: number) => n > 0) : [],
+      promoCommMode: (p as any).promoCommMode != null ? Number((p as any).promoCommMode) : 0,
+      promoCommAmount: (p as any).promoCommAmount != null ? Number((p as any).promoCommAmount) : 0,
+      promoCommRateBp: (p as any).promoCommRateBp != null ? Number((p as any).promoCommRateBp) : 0,
       _specs: p.specs || [], _skus: skus,
       _recipes: Array.isArray((p as any).recipeGroups)
         ? (p as any).recipeGroups.map((g: any) => ({
@@ -555,7 +572,7 @@ export async function refreshMenu() {
     })
   }
   state.menu = list as any
-  ;(state as any).menuCats = [...cats.map((c) => c.name).filter((n) => list.some((m) => m.cat === n)), ...(sets.length ? ['团购'] : [])]
+  ;(state as any).menuCats = [...cats.filter((c) => (c as any).allowSale !== false).map((c) => c.name).filter((n) => list.some((m) => m.cat === n)), ...(sets.length ? ['团购'] : [])]
   if (!(state as any).menuCats.includes(state.orderMenuCat)) state.orderMenuCat = (state as any).menuCats[0] || ''
 }
 
@@ -1168,9 +1185,10 @@ export async function reorderOneMore(itemUid: string) {
     }
     reqRecipeIds = []
   }
+  const reqPromoterId = it._promoterId && K.productById[it._pid] && K.productById[it._pid].isPromoItem ? Number(it._promoterId) : undefined
   live.busy = true
   try {
-    await Api.placeOrder(o.id, [{ productId: it._pid, skuId: reqSkuId, quantity: 1, specs, recipeOptionIds: reqRecipeIds, comboPicks: reqComboPicks }], undefined, againRid.get())
+    await Api.placeOrder(o.id, [{ productId: it._pid, skuId: reqSkuId, quantity: 1, specs, recipeOptionIds: reqRecipeIds, comboPicks: reqComboPicks, promoterId: reqPromoterId }], undefined, againRid.get())
     againRid.done()
     await refreshTables()
     reshow()

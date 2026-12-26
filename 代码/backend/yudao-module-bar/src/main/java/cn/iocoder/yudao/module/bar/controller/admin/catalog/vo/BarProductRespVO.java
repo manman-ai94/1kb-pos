@@ -79,6 +79,12 @@ public class BarProductRespVO {
     private Boolean allowQrOrder;
     /** 1.0.5 出品档口：1 吧台 2 厨房/小吃 3 前厅/水吧 */
     private Integer stationId;
+    /** 1.1.2 #9/#10：促销品与促销员提成配置 */
+    private Boolean isPromoItem;
+    private List<Long> promoStaffIds;
+    private Integer promoCommMode;
+    private Integer promoCommAmount;
+    private Integer promoCommRateBp;
     private Boolean isNew;
     private Integer status;
     /** 1.0.5 Batch 2：汇总估清模式（0 正常 1 手动估清 2 数量估清） */

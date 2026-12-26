@@ -124,6 +124,20 @@ public class BarProductSaveReqVO {
     /** 比例提成万分之几（0~5000 步长 50，commissionMode=2 时生效） */
     @Min(0) @Max(5000)
     private Integer commissionRateBp;
+    /** 1.1.2 #9/#10：是否促销品 */
+    private Boolean isPromoItem;
+    /** 1.1.2 #9/#10：可选促销员 userId 列表（null=修改时不改动，空数组=清空） */
+    @Size(max = 200, message = "促销员最多选择 200 人")
+    private List<Long> promoStaffIds;
+    /** 1.1.2 #10c：促销提成模式：0 不计 / 1 固定额 / 2 比例 / 3 固定额+比例 */
+    @Min(0) @Max(3)
+    private Integer promoCommMode;
+    /** 1.1.2 #10c：每份固定促销提成（分） */
+    @Min(0) @Max(1_000_000)
+    private Integer promoCommAmount;
+    /** 1.1.2 #10c：促销提成比例（万分之几，0..5000） */
+    @Min(0) @Max(5000)
+    private Integer promoCommRateBp;
 
     @Data
     public static class SkuSaveVO {

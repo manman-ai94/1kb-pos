@@ -294,6 +294,14 @@ public class BarSettleService {
             item.setGrouponId(kind == BarOrderItemDO.KIND_SET ? row.getGrouponId() : null);
             // 套餐那一行没有酒款，当计提；单点的抄酒单上这一刻的开关
             item.setCommissionable(kind == BarOrderItemDO.KIND_SET || row.getProductId() == null || !noComm.contains(row.getProductId()));
+            // 1.1.2 #10：促销员与促销提成快照（仅单点携带）
+            if (kind == BarOrderItemDO.KIND_NORMAL && row.getPromoterId() != null) {
+                item.setPromoterId(row.getPromoterId());
+                item.setPromoterName(row.getPromoterName());
+                item.setPromoCommMode(row.getPromoCommMode());
+                item.setPromoCommAmount(row.getPromoCommAmount());
+                item.setPromoCommRateBp(row.getPromoCommRateBp());
+            }
             items.add(item);
         }
         long sum = items.stream().mapToLong(i -> nz(i.getPromoOff())).sum();

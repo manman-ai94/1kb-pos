@@ -45,6 +45,88 @@ export async function loadShopMenu() {
     if (shopPerfOn() && !s.rule) s.rule = await Api.getPerfRule().catch(() => null)
   } catch (e) { fail(e) }
 }
+/** 1.1.2 #8：商品分类独立模块数据加载 */
+export async function loadShopCategories() {
+  if (!shopCan()) return
+  const who = whoNow()
+  try {
+    const [cats, products] = await Promise.all([Api.getCategories(), Api.getProducts()])
+    if (who !== whoNow() || !live.on) return
+    setMenu(cats, products)
+  } catch (e) { fail(e) }
+}
+export async function shopSaveCategory(body: Api.ShopCategoryBody): Promise<number | boolean> {
+  if (!shopCan() || live.busy) return false
+  const nm = String(body.name || '').trim()
+  if (!nm) { showToast('请输入分类名称', true); return false }
+  live.busy = true
+  try {
+    if (body.id) {
+      await Api.updateShopCategory({ ...body, name: nm })
+      showToast(`已更新分类「${nm}」`)
+    } else {
+      const id = await Api.createShopCategory({ ...body, name: nm })
+      showToast(`已新增分类「${nm}」`)
+      await Promise.all([loadShopCategories(), refreshMenu().catch(() => {})])
+      return id
+    }
+    await Promise.all([loadShopCategories(), refreshMenu().catch(() => {})])
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
+}
+export async function shopDeleteCategory(id: number, name: string): Promise<boolean> {
+  if (!shopCan() || live.busy) return false
+  live.busy = true
+  try {
+    await Api.deleteShopCategory(id)
+    showToast(`已删除分类「${name}」`)
+    await Promise.all([loadShopCategories(), refreshMenu().catch(() => {})])
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
+}
+export async function shopReorderCategories(ids: number[]): Promise<boolean> {
+  if (!shopCan() || live.busy || !ids.length) return false
+  live.busy = true
+  try {
+    await Api.reorderShopCategories(ids)
+    showToast('已更新分类排序')
+    await Promise.all([loadShopCategories(), refreshMenu().catch(() => {})])
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
+}
+/** 1.1.2 #10：促销品独立模块数据加载（商品 + 分类 + 员工名单 + 提成规则） */
+export async function loadShopPromoGoods() {
+  if (!shopCan()) return
+  const who = whoNow()
+  try {
+    const [cats, products, staffs, positions] = await Promise.all([
+      Api.getCategories(),
+      Api.getProducts(),
+      Api.getShopStaffs().catch(() => null),
+      Api.getShopPositions().catch(() => null),
+    ])
+    if (who !== whoNow() || !live.on) return
+    setMenu(cats, products)
+    if (staffs && positions) setStaffs(staffs, positions)
+    const s = box()
+    if (shopPerfOn() && !s.rule) s.rule = await Api.getPerfRule().catch(() => null)
+  } catch (e) { fail(e) }
+}
+export async function shopBatchPromoDrinks(body: Api.ShopProductPromoBatchBody): Promise<boolean> {
+  if (!shopCan() || live.busy) return false
+  if (!body.productIds || !body.productIds.length) { showToast('请先选择商品', true); return false }
+  live.busy = true
+  try {
+    let total = 0
+    for (let i = 0; i < body.productIds.length; i += 200) {
+      const chunk = body.productIds.slice(i, i + 200)
+      total += await Api.batchPromoShopProducts({ ...body, productIds: chunk })
+    }
+    showToast(`已更新 ${total} 款商品的促销配置`)
+    await Promise.all([loadShopPromoGoods(), refreshMenu().catch(() => {})])
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
+}
 /** 1.0.5 Batch 3：做法管理页（加载做法组 + 商品列表供按分组批量关联商品，严守 whoNow 防跨店污染） */
 export async function loadShopRecipes() {
   if (!shopCan()) return
@@ -311,7 +393,15 @@ export async function shopCreateCategory(rawName: string): Promise<number | null
       return null
     }
     const cats = await Api.getCategories()
-    s.cats = cats.map((c: any) => ({ id: c.id, name: c.name }))
+    s.cats = cats.map((c: any) => ({
+      id: c.id,
+      name: c.name,
+      sort: c.sort != null ? Number(c.sort) : 0,
+      productCount: c.productCount != null ? Number(c.productCount) : 0,
+      allowSale: c.allowSale !== false,
+      allowQrOrder: c.allowQrOrder !== false,
+      manageStockVisible: c.manageStockVisible !== false,
+    }))
     refreshMenu().catch(() => {})
     showToast(`已新增分类「${name}」`)
     return id
@@ -351,6 +441,11 @@ export async function shopSaveDrink(f: {
   intro?: string
   sort?: any
   status?: number
+  isPromoItem?: boolean
+  promoStaffIds?: number[]
+  promoCommMode?: number
+  promoCommAmount?: number
+  promoCommRateBp?: number
 }) {
   if (live.busy) return false
   const name = (f.name || '').trim()
@@ -484,6 +579,11 @@ export async function shopSaveDrink(f: {
         commissionRateBp: f.commissionMode === 2 && f.commissionRateBp != null ? f.commissionRateBp : undefined,
         allowSale: f.allowSale == null ? old.allowSale !== false : !!f.allowSale,
         allowQrOrder: f.allowQrOrder == null ? old.allowQrOrder !== false : !!f.allowQrOrder,
+        isPromoItem: f.isPromoItem != null ? !!f.isPromoItem : undefined,
+        promoStaffIds: Array.isArray(f.promoStaffIds) ? f.promoStaffIds : undefined,
+        promoCommMode: f.promoCommMode != null ? Number(f.promoCommMode) : undefined,
+        promoCommAmount: f.promoCommAmount != null ? Math.max(0, Math.round(Number(f.promoCommAmount))) : undefined,
+        promoCommRateBp: f.promoCommRateBp != null ? Math.max(0, Math.round(Number(f.promoCommRateBp))) : undefined,
       })
       showToast(`已更新《${name}》`)
     } else {
@@ -520,6 +620,11 @@ export async function shopSaveDrink(f: {
         commissionRateBp: f.commissionMode === 2 && f.commissionRateBp != null ? f.commissionRateBp : undefined,
         allowSale: f.allowSale !== false,
         allowQrOrder: f.allowQrOrder !== false,
+        isPromoItem: !!f.isPromoItem,
+        promoStaffIds: Array.isArray(f.promoStaffIds) ? f.promoStaffIds : [],
+        promoCommMode: f.promoCommMode != null ? Number(f.promoCommMode) : 0,
+        promoCommAmount: f.promoCommAmount != null ? Math.max(0, Math.round(Number(f.promoCommAmount))) : 0,
+        promoCommRateBp: f.promoCommRateBp != null ? Math.max(0, Math.round(Number(f.promoCommRateBp))) : 0,
       })
       showToast(`《${name}》已上架，点单页立即可点`)
       if (isCombo && newId) {

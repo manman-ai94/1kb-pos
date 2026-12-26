@@ -147,6 +147,16 @@ public class BarOrderItemDO extends BaseDO {
     private Integer soldoutDeductedQty;
     /** 1.0.5 Batch 2：已回补至数量估清的份数（防多次部分退单超额回补） */
     private Integer soldoutRestoredQty;
+    /** 1.1.2 #10：促销员 userId 快照（可空；与点单服务员 orderedBy 双轨独立） */
+    private Long promoterId;
+    /** 1.1.2 #10：促销员姓名快照 */
+    private String promoterName;
+    /** 1.1.2 #10：下单时促销提成模式快照（0 不计 / 1 固定额 / 2 比例 / 3 固定额+比例） */
+    private Integer promoCommMode;
+    /** 1.1.2 #10：下单时每份固定促销提成快照（分） */
+    private Integer promoCommAmount;
+    /** 1.1.2 #10：下单时促销提成比例快照（万分之几） */
+    private Integer promoCommRateBp;
 
     /** 明细是哪一种：空（刚 new 出来没设的、老记录）按单点算 */
     public static int kindOf(Integer kind) {

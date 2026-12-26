@@ -327,13 +327,14 @@ public class BarPerfController {
         // 结清的业绩 − 退款扣回的业绩 − 反结账冲回的业绩 + 充值业绩 = 业绩；
         // 按比例的提成 + 指定酒款的提成 + 套餐提成 − 退款扣回的提成 − 反结账冲回的提成 + 充值提成 = 提成
         List<List<String>> head = heads("员工", "单数", "结清的业绩", "退款扣回的业绩", "反结账冲回的业绩", "充值业绩", "业绩",
-                "按比例的提成", "指定酒款份数", "指定酒款的提成", "套餐份数", "套餐提成", "退款扣回的提成", "反结账冲回的提成", "充值提成",
+                "按比例的提成", "指定酒款份数", "指定酒款的提成", "套餐份数", "套餐提成", "促销份数", "促销提成", "退款扣回的提成", "反结账冲回的提成", "充值提成",
                 "提成", "备注");
         List<List<Object>> rows = new ArrayList<>();
         for (LineVO l : sheet.getList()) {
             rows.add(Arrays.asList(l.getName(), l.getOrderCount(), yuan(l.getGrossAmount()), yuan(l.getRefundAmount()),
                     yuan(l.getReopenAmount()), yuan(l.getTopupAmount()), yuan(l.getAmount()), yuan(l.getRateCommission()), l.getFixedQuantity(),
                     yuan(l.getFixedCommission()), l.getSetQuantity(), yuan(l.getSetCommission()),
+                    l.getPromoQuantity(), yuan(l.getPromoCommission()),
                     yuan(l.getClawback()), yuan(l.getReopenCommission()), yuan(l.getTopupCommission()), yuan(l.getCommission()),
                     Boolean.TRUE.equals(l.getOwner()) ? OWNER_REMARK : ""));
         }
@@ -341,6 +342,7 @@ public class BarPerfController {
         rows.add(Arrays.asList("合计", "", yuan(t.getGrossAmount()), yuan(t.getRefundAmount()), yuan(t.getReopenAmount()),
                 yuan(t.getTopupAmount()), yuan(t.getAmount()), yuan(t.getRateCommission()), t.getFixedQuantity(), yuan(t.getFixedCommission()),
                 t.getSetQuantity(), yuan(t.getSetCommission()),
+                t.getPromoQuantity(), yuan(t.getPromoCommission()),
                 yuan(t.getClawback()), yuan(t.getReopenCommission()), yuan(t.getTopupCommission()), yuan(t.getCommission()), ""));
 
         // 第二页：退款扣回、反结账冲回，一行一个人；反结账的原因写"反结账"
@@ -425,6 +427,8 @@ public class BarPerfController {
             total.setFixedQuantity(total.getFixedQuantity() + line.getFixedQuantity());
             total.setSetCommission(total.getSetCommission() + line.getSetCommission());
             total.setSetQuantity(total.getSetQuantity() + line.getSetQuantity());
+            total.setPromoCommission(total.getPromoCommission() + line.getPromoCommission());
+            total.setPromoQuantity(total.getPromoQuantity() + line.getPromoQuantity());
             total.setClawback(total.getClawback() + line.getClawback());
             total.setReopenCount(total.getReopenCount() + line.getReopenCount());
             total.setReopenAmount(total.getReopenAmount() + line.getReopenAmount());
@@ -465,6 +469,8 @@ public class BarPerfController {
         vo.setFixedQuantity(line.getFixedQuantity());
         vo.setSetCommission(line.getSetCommission());
         vo.setSetQuantity(line.getSetQuantity());
+        vo.setPromoCommission(line.getPromoCommission());
+        vo.setPromoQuantity(line.getPromoQuantity());
         vo.setClawback(line.getClawback());
         vo.setReopenCount(line.getReopenCount());
         vo.setReopenAmount(line.getReopenAmount());
@@ -488,6 +494,8 @@ public class BarPerfController {
         line.setFixedQuantity(null);
         line.setSetCommission(null);
         line.setSetQuantity(null);
+        line.setPromoCommission(null);
+        line.setPromoQuantity(null);
         line.setClawback(null);
         line.setReopenCommission(null);
         line.setTopupCommission(null);
@@ -646,6 +654,9 @@ public class BarPerfController {
         private Integer setCommission;
         /** 单设了每份金额的团购套餐卖了几份（每份填 0 的不算） */
         private Integer setQuantity;
+        /** 1.1.2 #10：促销员促销品提成（分）与份数 */
+        private Integer promoCommission;
+        private Integer promoQuantity;
         /** 退款扣回的提成 */
         private Integer clawback;
         /** 反结账冲掉了几次 */

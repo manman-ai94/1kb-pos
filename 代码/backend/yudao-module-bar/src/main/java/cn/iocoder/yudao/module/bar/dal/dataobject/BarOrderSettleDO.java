@@ -154,6 +154,12 @@ public class BarOrderSettleDO extends BaseDO {
         private Long grouponId;
         /** 0.9.3 结清那一刻这款商品"是否计提"（抄的酒单上的开关）。老记录、套餐那一行是空，当计提 */
         private Boolean commissionable;
+        /** 1.1.2 #10：结清快照 — 促销员与促销提成配置（双轨独立，反结账原样照抄） */
+        private Long promoterId;
+        private String promoterName;
+        private Integer promoCommMode;
+        private Integer promoCommAmount;
+        private Integer promoCommRateBp;
     }
 
 }

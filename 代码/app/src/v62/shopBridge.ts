@@ -6,6 +6,8 @@ import { onLeaveLive } from './live/shared'
 export const SUB_SHOP_SCREENS = [
   'shop_staff',
   'shop_menu',
+  'shop_category',
+  'shop_promo_goods',
   'shop_recipe',
   'shop_time_window',
   'shop_tables',

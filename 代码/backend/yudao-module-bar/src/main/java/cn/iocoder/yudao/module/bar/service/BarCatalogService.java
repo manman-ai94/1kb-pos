@@ -55,6 +55,9 @@ public class BarCatalogService {
     @Resource
     @org.springframework.context.annotation.Lazy
     private BarPermService permService;
+    @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarStaffService staffService;
 
     /** 1.1.0 L3 P1-5：与 BarStockService.canSeeStockCost() 保持完全一致的成本价可见口径 */
     private boolean canSeeCostPrice() {
@@ -73,14 +76,79 @@ public class BarCatalogService {
         validateCategoryNameUnique(null, reqVO.getName());
         BarCategoryDO category = BeanUtils.toBean(reqVO, BarCategoryDO.class);
         category.setId(null);
+        if (category.getSort() == null) {
+            category.setSort(0);
+        }
+        category.setAllowSale(!Boolean.FALSE.equals(reqVO.getAllowSale()));
+        category.setAllowQrOrder(!Boolean.FALSE.equals(reqVO.getAllowQrOrder()));
+        category.setManageStockVisible(!Boolean.FALSE.equals(reqVO.getManageStockVisible()));
         categoryMapper.insert(category);
         return category.getId();
     }
 
     public void updateCategory(BarCategorySaveReqVO reqVO) {
-        validateCategoryExists(reqVO.getId());
+        BarCategoryDO existing = validateCategoryExists(reqVO.getId());
         validateCategoryNameUnique(reqVO.getId(), reqVO.getName());
-        categoryMapper.updateById(BeanUtils.toBean(reqVO, BarCategoryDO.class));
+        BarCategoryDO update = BeanUtils.toBean(reqVO, BarCategoryDO.class);
+        if (reqVO.getSort() == null) {
+            update.setSort(existing.getSort() != null ? existing.getSort() : 0);
+        }
+        if (reqVO.getAllowSale() == null) {
+            update.setAllowSale(existing.getAllowSale() == null || Boolean.TRUE.equals(existing.getAllowSale()));
+        }
+        if (reqVO.getAllowQrOrder() == null) {
+            update.setAllowQrOrder(existing.getAllowQrOrder() == null || Boolean.TRUE.equals(existing.getAllowQrOrder()));
+        }
+        if (reqVO.getManageStockVisible() == null) {
+            update.setManageStockVisible(existing.getManageStockVisible() == null || Boolean.TRUE.equals(existing.getManageStockVisible()));
+        }
+        categoryMapper.updateById(update);
+    }
+
+    public BarCategoryDO getCategory(Long id) {
+        return id == null ? null : categoryMapper.selectById(id);
+    }
+
+    /** 1.1.2 #8：全店分类拖拽/上下移重排（按 ID 升序加行锁防并发死锁，严控归属当前租户） */
+    @Transactional(rollbackFor = Exception.class)
+    public void reorderCategories(List<Long> orderedIds) {
+        if (orderedIds == null || orderedIds.isEmpty()) {
+            return;
+        }
+        List<Long> dedup = orderedIds.stream().filter(Objects::nonNull).distinct().toList();
+        if (dedup.isEmpty()) {
+            return;
+        }
+        List<BarCategoryDO> all = categoryMapper.selectList(new LambdaQueryWrapperX<BarCategoryDO>()
+                .orderByAsc(BarCategoryDO::getId)
+                .last("FOR UPDATE"));
+        Map<Long, BarCategoryDO> byId = all.stream()
+                .collect(Collectors.toMap(BarCategoryDO::getId, c -> c, (a, b) -> a));
+        for (Long cid : dedup) {
+            if (!byId.containsKey(cid)) {
+                throw exception(CATEGORY_NOT_EXISTS);
+            }
+        }
+        List<Long> finalOrder = new ArrayList<>(all.size());
+        finalOrder.addAll(dedup);
+        Set<Long> seen = new HashSet<>(dedup);
+        all.stream()
+                .filter(c -> !seen.contains(c.getId()))
+                .sorted(Comparator.comparing((BarCategoryDO c) -> c.getSort() == null ? 0 : c.getSort())
+                        .thenComparing(BarCategoryDO::getId))
+                .map(BarCategoryDO::getId)
+                .forEach(finalOrder::add);
+        for (int i = 0; i < finalOrder.size(); i++) {
+            int nextSort = (i + 1) * 10;
+            Long cid = finalOrder.get(i);
+            BarCategoryDO cur = byId.get(cid);
+            if (!Objects.equals(cur.getSort(), nextSort)) {
+                BarCategoryDO upd = new BarCategoryDO();
+                upd.setId(cid);
+                upd.setSort(nextSort);
+                categoryMapper.updateById(upd);
+            }
+        }
     }
 
     public void deleteCategory(Long id) {
@@ -157,6 +225,18 @@ public class BarCatalogService {
         product.setIntro(StrUtil.trimToNull(reqVO.getIntro()));
         product.setUnitName(StrUtil.trimToNull(reqVO.getUnitName()));
         product.setMinQty(!isCombo && reqVO.getMinQty() != null && reqVO.getMinQty() > 1 ? reqVO.getMinQty() : null);
+        // 1.1.2 #9/#10：促销品属性（促销品标记、可选促销员列表、促销提成模式/额/比例；促销提成仅店主可设）
+        boolean isPromo = Boolean.TRUE.equals(reqVO.getIsPromoItem());
+        product.setIsPromoItem(isPromo);
+        List<Long> cleanPromoStaff = validatePromoStaffIds(reqVO.getPromoStaffIds());
+        product.setPromoStaffIds(cleanPromoStaff);
+        PromoCommNormalized pc = normalizePromoComm(reqVO.getPromoCommMode(), reqVO.getPromoCommAmount(), reqVO.getPromoCommRateBp());
+        if (pc.mode() != 0) {
+            requireOwnerForPromoComm();
+        }
+        product.setPromoCommMode(pc.mode());
+        product.setPromoCommAmount(pc.amount());
+        product.setPromoCommRateBp(pc.rateBp());
 
         List<String> keptUrls = sanitizeInputUrls(reqVO.getPicUrls(), reqVO.getPicUrl(), Set.of());
         int remainPhotoSlots = Math.max(0, MAX_PRODUCT_PHOTOS - keptUrls.size());
@@ -294,6 +374,43 @@ public class BarCatalogService {
             if (reqVO.getRecycleCommFen() != null) {
                 product.setRecycleCommFen(Math.max(0, reqVO.getRecycleCommFen()));
             }
+        }
+        // 1.1.2 #9/#10：促销品属性更新（仅当入参显式携带时覆盖，保护老端不误清促销设置）
+        if (reqVO.getIsPromoItem() != null) {
+            product.setIsPromoItem(Boolean.TRUE.equals(reqVO.getIsPromoItem()));
+        } else {
+            product.setIsPromoItem(Boolean.TRUE.equals(existing.getIsPromoItem()));
+        }
+        if (reqVO.getPromoStaffIds() != null) {
+            product.setPromoStaffIds(validatePromoStaffIds(reqVO.getPromoStaffIds()));
+        } else {
+            product.setPromoStaffIds(existing.getPromoStaffIds());
+        }
+        if (reqVO.getPromoCommMode() != null || reqVO.getPromoCommAmount() != null || reqVO.getPromoCommRateBp() != null) {
+            Integer effMode = reqVO.getPromoCommMode() != null ? reqVO.getPromoCommMode() : existing.getPromoCommMode();
+            int modeVal = effMode == null ? 0 : effMode;
+            if (reqVO.getPromoCommAmount() != null && reqVO.getPromoCommAmount() > 0 && modeVal != 1 && modeVal != 3) {
+                throw invalidParamException("请同时指定匹配的促销提成方式");
+            }
+            if (reqVO.getPromoCommRateBp() != null && reqVO.getPromoCommRateBp() > 0 && modeVal != 2 && modeVal != 3) {
+                throw invalidParamException("请同时指定匹配的促销提成方式");
+            }
+            Integer effAmt = reqVO.getPromoCommAmount() != null ? reqVO.getPromoCommAmount() : existing.getPromoCommAmount();
+            Integer effRate = reqVO.getPromoCommRateBp() != null ? reqVO.getPromoCommRateBp() : existing.getPromoCommRateBp();
+            PromoCommNormalized pc = normalizePromoComm(effMode, effAmt, effRate);
+            int oldMode = existing.getPromoCommMode() == null ? 0 : existing.getPromoCommMode();
+            int oldAmt = existing.getPromoCommAmount() == null ? 0 : existing.getPromoCommAmount();
+            int oldRate = existing.getPromoCommRateBp() == null ? 0 : existing.getPromoCommRateBp();
+            if (pc.mode() != oldMode || pc.amount() != oldAmt || pc.rateBp() != oldRate) {
+                requireOwnerForPromoComm();
+            }
+            product.setPromoCommMode(pc.mode());
+            product.setPromoCommAmount(pc.amount());
+            product.setPromoCommRateBp(pc.rateBp());
+        } else {
+            product.setPromoCommMode(existing.getPromoCommMode());
+            product.setPromoCommAmount(existing.getPromoCommAmount());
+            product.setPromoCommRateBp(existing.getPromoCommRateBp());
         }
 
         // 图片安全校验 + 先校槽位再 attach，防任意外链注入、伪造 /bar/photo/ 与超限孤儿图
@@ -530,6 +647,115 @@ public class BarCatalogService {
         return foundIds.size();
     }
 
+    /** 1.1.2 #10a-c：促销品批量设置（批量标记促销品、批量绑定促销员、批量设促销提成额与比例；逐行 updateById 保 JacksonTypeHandler 正确写 JSON） */
+    @Transactional(rollbackFor = Exception.class)
+    public int batchUpdatePromoProducts(BarProductPromoBatchReqVO reqVO) {
+        List<Long> ids = reqVO.getProductIds().stream().filter(Objects::nonNull).distinct().sorted().toList();
+        if (ids.isEmpty()) {
+            throw invalidParamException("请至少选择 1 款商品");
+        }
+        boolean hasPromoFlag = reqVO.getIsPromoItem() != null;
+        boolean hasStaff = reqVO.getPromoStaffIds() != null;
+        boolean hasComm = reqVO.getPromoCommMode() != null || reqVO.getPromoCommAmount() != null || reqVO.getPromoCommRateBp() != null;
+        if (!hasPromoFlag && !hasStaff && !hasComm) {
+            throw invalidParamException("请至少选择一项要批量设置的促销配置");
+        }
+        if (hasComm) {
+            requireOwnerForPromoComm();
+        }
+        List<Long> cleanStaff = hasStaff ? validatePromoStaffIds(reqVO.getPromoStaffIds()) : null;
+        List<BarProductDO> locked = productMapper.selectList(new LambdaQueryWrapperX<BarProductDO>()
+                .in(BarProductDO::getId, ids)
+                .orderByAsc(BarProductDO::getId)
+                .last("FOR UPDATE"));
+        if (locked.isEmpty()) {
+            return 0;
+        }
+        for (BarProductDO existing : locked) {
+            BarProductDO upd = new BarProductDO();
+            upd.setId(existing.getId());
+            if (hasPromoFlag) {
+                upd.setIsPromoItem(Boolean.TRUE.equals(reqVO.getIsPromoItem()));
+            }
+            if (hasStaff) {
+                upd.setPromoStaffIds(cleanStaff);
+            }
+            if (hasComm) {
+                Integer effMode = reqVO.getPromoCommMode() != null ? reqVO.getPromoCommMode() : existing.getPromoCommMode();
+                int modeVal = effMode == null ? 0 : effMode;
+                if (reqVO.getPromoCommAmount() != null && reqVO.getPromoCommAmount() > 0 && modeVal != 1 && modeVal != 3) {
+                    throw invalidParamException("请同时指定匹配的促销提成方式");
+                }
+                if (reqVO.getPromoCommRateBp() != null && reqVO.getPromoCommRateBp() > 0 && modeVal != 2 && modeVal != 3) {
+                    throw invalidParamException("请同时指定匹配的促销提成方式");
+                }
+                Integer effAmt = reqVO.getPromoCommAmount() != null ? reqVO.getPromoCommAmount() : existing.getPromoCommAmount();
+                Integer effRate = reqVO.getPromoCommRateBp() != null ? reqVO.getPromoCommRateBp() : existing.getPromoCommRateBp();
+                PromoCommNormalized pc = normalizePromoComm(effMode, effAmt, effRate);
+                upd.setPromoCommMode(pc.mode());
+                upd.setPromoCommAmount(pc.amount());
+                upd.setPromoCommRateBp(pc.rateBp());
+            }
+            productMapper.updateById(upd);
+        }
+        return locked.size();
+    }
+
+    private record PromoCommNormalized(int mode, int amount, int rateBp) {}
+
+    /** 1.1.2 Helium P1-1：促销提成额/比例属于薪资提成规则，严控仅店主可改（对齐 BarPerfService.upsertProductCommissions） */
+    private void requireOwnerForPromoComm() {
+        BarPermService.Perms me = permService.current();
+        if (me == null || !me.isOwner() || me.isReadOnly()) {
+            throw exception(COMMISSION_OWNER_ONLY);
+        }
+    }
+
+    private PromoCommNormalized normalizePromoComm(Integer rawMode, Integer rawAmt, Integer rawRateBp) {
+        int mode = rawMode == null ? 0 : rawMode;
+        if (mode < 0 || mode > 3) {
+            throw invalidParamException("促销提成方式无效");
+        }
+        int amt = rawAmt == null ? 0 : rawAmt;
+        int rate = rawRateBp == null ? 0 : rawRateBp;
+        if (amt < 0 || amt > 1_000_000) {
+            throw invalidParamException("促销固定提成须在 0~10000 元之间");
+        }
+        if (rate < 0 || rate > 5000) {
+            throw invalidParamException("促销提成比例须在 0%~50% 之间");
+        }
+        if (mode == 0) {
+            return new PromoCommNormalized(0, 0, 0);
+        }
+        if (mode == 1) {
+            return new PromoCommNormalized(1, amt, 0);
+        }
+        if (mode == 2) {
+            return new PromoCommNormalized(2, 0, rate);
+        }
+        return new PromoCommNormalized(3, amt, rate);
+    }
+
+    private List<Long> validatePromoStaffIds(List<Long> rawIds) {
+        if (rawIds == null || rawIds.isEmpty()) {
+            return List.of();
+        }
+        List<Long> clean = rawIds.stream().filter(Objects::nonNull).distinct().toList();
+        if (clean.isEmpty()) {
+            return List.of();
+        }
+        Set<Long> tenantUserIds = staffService.getUserList().stream()
+                .map(cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO::getId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        for (Long uid : clean) {
+            if (!tenantUserIds.contains(uid)) {
+                throw exception(ORDER_STAFF_INVALID);
+            }
+        }
+        return clean;
+    }
+
     /** 改状态：在售、沽清、下架都能改（Carbon P1-2 / Helium P1-4：估清态统一走 bar_sku_soldout 保证次日 06:00 自动复原） */
     @Transactional(rollbackFor = Exception.class)
     public void updateProductStatus(Long id, Integer status) {
@@ -709,6 +935,11 @@ public class BarCatalogService {
             if (vo.getTrackInventory() == null) vo.setTrackInventory(true);
             if (vo.getAllowSale() == null) vo.setAllowSale(true);
             vo.setAllowQrOrder(vo.getAllowQrOrder() != null ? vo.getAllowQrOrder() : true);
+            vo.setIsPromoItem(Boolean.TRUE.equals(p.getIsPromoItem()));
+            vo.setPromoStaffIds(p.getPromoStaffIds() != null ? p.getPromoStaffIds() : List.of());
+            vo.setPromoCommMode(p.getPromoCommMode() != null ? p.getPromoCommMode() : 0);
+            vo.setPromoCommAmount(p.getPromoCommAmount() != null ? p.getPromoCommAmount() : 0);
+            vo.setPromoCommRateBp(p.getPromoCommRateBp() != null ? p.getPromoCommRateBp() : 0);
             List<BarRecipeService.RecipeGroupVO> rGroups = recipeMap.getOrDefault(p.getId(), List.of());
             vo.setRecipeGroups(rGroups);
             vo.setRecipeGroupIds(rGroups.stream().map(BarRecipeService.RecipeGroupVO::getId).toList());

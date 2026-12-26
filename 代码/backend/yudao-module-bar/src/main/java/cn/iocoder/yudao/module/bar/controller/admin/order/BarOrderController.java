@@ -316,6 +316,17 @@ public class BarOrderController {
         }).toList());
     }
 
+    @GetMapping("/promoter-options")
+    @Operation(summary = "1.1.2 #10 点促销品可选促销员名单（本店全部在职员工，与下单校验口径一致）")
+    public CommonResult<List<StaffOptionVO>> promoterOptions() {
+        return success(orderService.promoterOptions().entrySet().stream().map(e -> {
+            StaffOptionVO vo = new StaffOptionVO();
+            vo.setId(e.getKey());
+            vo.setName(e.getValue());
+            return vo;
+        }).toList());
+    }
+
     @PostMapping("/sub-open")
     @Operation(summary = "6.2 / 0.8.0 #12 新增拼台子单：等同开台，支持重新确认营销、人数、称呼、手机号、低消、备注。回子单的编号")
     public CommonResult<Long> subOpen(@Valid @RequestBody SubOpenReqVO reqVO) {
@@ -1405,6 +1416,8 @@ public class BarOrderController {
         @Size(max = 200, message = "任选挑得太多了")
         @Valid
         private List<PickVO> picks;
+        /** 1.1.2 #10：点促销品时选定的促销员 userId（可空） */
+        private Long promoterId;
     }
 
     /** 套餐里任选的一组挑了一款 */
@@ -2032,6 +2045,9 @@ public class BarOrderController {
         private Integer promoOff;
         /** 谁点的。客人自己扫码点的是空 */
         private Long orderedBy;
+        /** 1.1.2 #10：促销员 userId 与姓名快照（可空） */
+        private Long promoterId;
+        private String promoterName;
         /** 0.6.7 开台例送的那一行（店里的规则送的）：单价 0、giftQuantity = quantity、金额 0 */
         private Boolean openGift;
         /** 0.6.7 送的来源：开台例送的那一行是"开台例送"，别的是空 */

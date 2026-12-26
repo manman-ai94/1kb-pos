@@ -121,6 +121,17 @@ public class BarProductDO extends BaseDO {
     private Integer sort;
     /** 1.0.5 出品部门/档口：1 吧台（默认） 2 厨房/小吃 3 前厅/水吧 */
     private Integer stationId;
+    /** 1.1.2 #9/#10：是否促销品（1=是 0=否） */
+    private Boolean isPromoItem;
+    /** 1.1.2 #9/#10：该促销品可选促销员 userId 数组 */
+    @TableField(typeHandler = JacksonTypeHandler.class)
+    private List<Long> promoStaffIds;
+    /** 1.1.2 #10c：促销提成模式：0 不计 / 1 固定额 / 2 比例 / 3 固定额+比例 */
+    private Integer promoCommMode;
+    /** 1.1.2 #10c：每份固定促销提成（分） */
+    private Integer promoCommAmount;
+    /** 1.1.2 #10c：促销提成比例（万分之几，0..5000） */
+    private Integer promoCommRateBp;
 
     /** 一组规格，比如"冰量" */
     @Data

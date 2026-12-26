@@ -128,8 +128,22 @@ export interface ComboGroupSaveReq {
   items: ComboItemSaveReq[]
 }
 
-export const createShopCategory = (body: { name: string; sort?: number }) =>
+export interface ShopCategoryBody {
+  id?: number
+  name: string
+  sort?: number
+  allowSale?: boolean
+  allowQrOrder?: boolean
+  manageStockVisible?: boolean
+}
+export const createShopCategory = (body: ShopCategoryBody) =>
   request<number>('POST', '/bar/category/create', body)
+export const updateShopCategory = (body: ShopCategoryBody) =>
+  request<boolean>('PUT', '/bar/category/update', body)
+export const deleteShopCategory = (id: number) =>
+  request<boolean>('DELETE', '/bar/category/delete', { id })
+export const reorderShopCategories = (ids: number[]) =>
+  request<boolean>('POST', '/bar/category/reorder', ids)
 
 export interface ShopProductBody {
   id?: number
@@ -189,6 +203,21 @@ export interface ShopProductBody {
   commissionMode?: number
   commissionAmount?: number
   commissionRateBp?: number
+  /** 1.1.2 #9/#10：促销品属性（双轨提成，服务员原提成照拿） */
+  isPromoItem?: boolean
+  promoStaffIds?: number[]
+  promoCommMode?: number
+  promoCommAmount?: number
+  promoCommRateBp?: number
+}
+
+export interface ShopProductPromoBatchBody {
+  productIds: number[]
+  isPromoItem?: boolean
+  promoStaffIds?: number[]
+  promoCommMode?: number
+  promoCommAmount?: number
+  promoCommRateBp?: number
 }
 
 export interface ShopProductBatchBody {
@@ -213,6 +242,7 @@ export interface ShopProductBatchBody {
 export const createShopProduct = (body: ShopProductBody) => request<number>('POST', '/bar/product/create', body)
 export const updateShopProduct = (body: ShopProductBody) => request<boolean>('PUT', '/bar/product/update', body)
 export const batchUpdateShopProducts = (body: ShopProductBatchBody) => request<number>('POST', '/bar/product/batch-update', body)
+export const batchPromoShopProducts = (body: ShopProductPromoBatchBody) => request<number>('POST', '/bar/product/batch-promo', body)
 export const uploadProductPhoto = (filePath: string): Promise<PhotoSaved> => uploadPhoto('/bar/product/photo-upload', filePath)
 
 // ---------- 1.0.5 Batch 2：商品估清与时段品 ----------

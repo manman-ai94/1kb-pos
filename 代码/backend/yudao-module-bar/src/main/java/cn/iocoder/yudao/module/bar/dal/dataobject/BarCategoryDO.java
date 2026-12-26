@@ -20,5 +20,11 @@ public class BarCategoryDO extends BaseDO {
     private String name;
     /** 排序，小的在前 */
     private Integer sort;
+    /** 1.1.2 #8：允许收银台销售（默认 true） */
+    private Boolean allowSale;
+    /** 1.1.2 #8：允许扫码点单销售（默认 true） */
+    private Boolean allowQrOrder;
+    /** 1.1.2 #8：管理库存可见（默认 true） */
+    private Boolean manageStockVisible;
 
 }

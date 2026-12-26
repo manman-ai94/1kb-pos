@@ -42,6 +42,33 @@ const skus = computed<any[]>(() => {
 const recipes = computed<any[]>(() => (m.value && Array.isArray(m.value._recipes) ? m.value._recipes : []))
 // 1.0.5 Batch 4B：店内商品套餐与换品组选择
 const isCombo = computed<boolean>(() => !!(m.value && m.value.isCombo))
+// 1.1.2 #10：促销品点单选择促销员（仅普通点单模式；1人名单自动预选，随时可切「不指定」）
+const isPromoOrder = computed<boolean>(() => !!(m.value && m.value.isPromoItem && (!state.orderingMode || state.orderingMode === 'order')))
+const promoterChoices = computed<{ id: number; name: string }[]>(() => {
+  if (!isPromoOrder.value) return []
+  const allOps: { id: number; name: string }[] = Array.isArray(state.promoterOptions) && state.promoterOptions.length
+    ? state.promoterOptions
+    : (Array.isArray(state.staffOptions) ? state.staffOptions : [])
+  const allowed: number[] = Array.isArray(m.value && m.value.promoStaffIds) ? m.value.promoStaffIds : []
+  if (allowed.length > 0) {
+    const allowSet = new Set(allowed.map((x) => Number(x)))
+    return allOps.filter((st) => allowSet.has(Number(st.id)))
+  }
+  return allOps
+})
+const pickedPromoterId = ref<number>(0)
+function initDefaultPromoter() {
+  if (isPromoOrder.value && promoterChoices.value.length === 1) {
+    pickedPromoterId.value = Number(promoterChoices.value[0].id)
+  } else {
+    pickedPromoterId.value = 0
+  }
+}
+const pickedPromoterName = computed<string>(() => {
+  if (!pickedPromoterId.value) return ''
+  const hit = promoterChoices.value.find((x) => Number(x.id) === Number(pickedPromoterId.value))
+  return hit ? hit.name : ''
+})
 const comboGroups = computed<any[]>(() => (m.value && Array.isArray(m.value._comboGroups) ? m.value._comboGroups : []))
 const fixedGroups = computed<any[]>(() => comboGroups.value.filter((g: any) => Number(g.groupType) === 1))
 const fixedUsedBySku = computed<Record<number, number>>(() => {
@@ -224,6 +251,7 @@ function initDefaultRecipes() {
 }
 initDefaultRecipes()
 initComboPicks()
+initDefaultPromoter()
 
 const minOrderQty = computed<number>(() => {
   const modeNow = state.orderingMode || 'order'
@@ -240,6 +268,7 @@ watch(() => props.menuId, () => {
   qtyText.value = String(initV)
   initDefaultRecipes()
   initComboPicks()
+  initDefaultPromoter()
 })
 const qty = computed<number>(() => Math.max(minOrderQty.value, Math.min(99, parseInt(qtyText.value, 10) || Number(tmp.specQty) || minOrderQty.value)))
 
@@ -354,7 +383,11 @@ function confirmAdd() {
       if (gItems.length) picks.push({ groupId: gid, items: gItems })
     })
     const specText = labelParts.length ? labelParts.join('、') : '标准套餐'
-    quickAddDraft(m.value.id, '', !!tmp.specHold, qty.value, undefined, undefined, picks, specText)
+    quickAddDraft(
+      m.value.id, '', !!tmp.specHold, qty.value, undefined, undefined, picks, specText,
+      isPromoOrder.value && pickedPromoterId.value > 0 ? pickedPromoterId.value : undefined,
+      isPromoOrder.value && pickedPromoterId.value > 0 ? pickedPromoterName.value : undefined,
+    )
     tmp.specHold = false
     closeOverlay()
     return
@@ -374,7 +407,11 @@ function confirmAdd() {
   onSpecQtyBlur()
   const skuId = pickedSku.value && pickedSku.value.id ? Number(pickedSku.value.id) : undefined
   const rIds = recipes.value.length ? [...pickedRecipeIds.value] : undefined
-  quickAddDraft(m.value.id, tmp.specChosen, false, qty.value, skuId, rIds)
+  quickAddDraft(
+    m.value.id, tmp.specChosen, false, qty.value, skuId, rIds, undefined, undefined,
+    isPromoOrder.value && pickedPromoterId.value > 0 ? pickedPromoterId.value : undefined,
+    isPromoOrder.value && pickedPromoterId.value > 0 ? pickedPromoterName.value : undefined,
+  )
   closeOverlay()
 }
 </script>
@@ -526,6 +563,30 @@ function confirmAdd() {
               </view>
             </view>
           </template>
+
+          <!-- 1.1.2 #10：促销品选择促销员（双轨独立，不影响服务员原有提成） -->
+          <view v-if="isPromoOrder" class="space-y-2" data-qa="spec-promoter-group">
+            <view class="flex items-center justify-between text-[11px]">
+              <text class="text-[#CFD6E6] font-medium">促销员（可选）</text>
+              <text class="text-[10px] text-[#8E93A4]">双轨计提 · 服务员原提成照拿</text>
+            </view>
+            <view class="flex gap-2 flex-wrap">
+              <view
+                class="as-btn px-3.5 py-2 rounded-full text-xs text-center"
+                :class="pickedPromoterId === 0 ? 'btn-silver' : 'btn-dark'"
+                data-qa="spec-promoter-none"
+                @click="pickedPromoterId = 0"
+              >不指定</view>
+              <view
+                v-for="st in promoterChoices"
+                :key="st.id"
+                class="as-btn px-3.5 py-2 rounded-full text-xs text-center"
+                :class="pickedPromoterId === Number(st.id) ? 'btn-silver' : 'btn-dark'"
+                :data-qa="'spec-promoter-' + st.id"
+                @click="pickedPromoterId = Number(st.id)"
+              >{{ st.name }}</view>
+            </view>
+          </view>
 
           <!-- 旧版规格/口味选择 -->
           <view v-if="!isCombo && m.specs && m.specs.length" class="space-y-2">

@@ -134,7 +134,12 @@ public class BarGuestService {
             m.setOpenNow(Boolean.TRUE.equals(profile.getOpenNow()));
             m.setTableNo(table.getNo());
             List<Cat> cats = new ArrayList<>();
+            java.util.Set<Long> qrAllowedCatIds = new java.util.HashSet<>();
             catalogService.getCategoryList().forEach(c -> {
+                if (Boolean.FALSE.equals(c.getAllowSale()) || Boolean.FALSE.equals(c.getAllowQrOrder())) {
+                    return;
+                }
+                qrAllowedCatIds.add(c.getId());
                 Cat x = new Cat();
                 x.setId(c.getId());
                 x.setName(c.getName());
@@ -144,10 +149,11 @@ public class BarGuestService {
             List<BarProductDO> rawProducts = productMapper.selectList(new LambdaQueryWrapperX<BarProductDO>()
                     .ne(BarProductDO::getStatus, BarProductDO.STATUS_OFF)
                     .orderByAsc(BarProductDO::getSort).orderByAsc(BarProductDO::getId));
-            // 1.0.12 Part B2（新增#5b）：按桌台可见规则（白名单/黑名单）过滤客人端可见酒单，并透传桌台限点数量
+            // 1.0.12 Part B2（新增#5b）& 1.1.2 #8：分类总闸门 + 单品开关 + 桌台可见规则过滤客人端可见酒单
             cn.iocoder.yudao.module.bar.dal.dataobject.BarTableRuleDO tableRule = tableRuleService.getRule(table.getId());
             Map<Long, Integer> tableLimitMap = tableRuleService.maxQtyMap(tableRule);
             List<BarProductDO> visibleProducts = rawProducts.stream()
+                    .filter(p -> p.getCategoryId() == null || qrAllowedCatIds.contains(p.getCategoryId()))
                     .filter(p -> !Boolean.FALSE.equals(p.getAllowSale()) && !Boolean.FALSE.equals(p.getAllowQrOrder()))
                     .filter(p -> tableRuleService.isProductVisible(tableRule, p.getId()))
                     .toList();
@@ -340,6 +346,7 @@ public class BarGuestService {
             }
             it.setHold(null);
             it.setPicks(null);
+            it.setPromoterId(null);
         }
         return atTable(token, table -> {
             if (!shopSettingService.isOpenNow()) {
@@ -563,11 +570,15 @@ public class BarGuestService {
             if (Objects.equals(giftProd.getProductType(), BarProductDO.TYPE_COMBO)) {
                 throw exception(COMBO_CROSS_GIFT_NOT_ALLOWED);
             }
-            // 1.0.9 P0-2 + P2-2：真通道与 fakePay 统一预选可售且未估清规格（过滤 sellable=false），杜绝错价收款及回调炸 PAY_ORPHAN
-            if (Objects.equals(giftProd.getStatus(), BarProductDO.STATUS_OFF) || Boolean.FALSE.equals(giftProd.getAllowSale())) {
+            // 1.0.9 P0-2 + P2-2 + 1.1.2 Helium P1-2：分类总闸门与单品开关同步前置校验，杜绝真通道扣款后回调炸 PAY_ORPHAN
+            BarCategoryDO giftCat = giftProd.getCategoryId() == null ? null : catalogService.getCategory(giftProd.getCategoryId());
+            if (Objects.equals(giftProd.getStatus(), BarProductDO.STATUS_OFF)
+                    || Boolean.FALSE.equals(giftProd.getAllowSale())
+                    || (giftCat != null && Boolean.FALSE.equals(giftCat.getAllowSale()))) {
                 throw exception(PRODUCT_NOT_ON_SALE, giftProd.getName());
             }
-            if (Boolean.FALSE.equals(giftProd.getAllowQrOrder())) {
+            if (Boolean.FALSE.equals(giftProd.getAllowQrOrder())
+                    || (giftCat != null && Boolean.FALSE.equals(giftCat.getAllowQrOrder()))) {
                 throw exception(PRODUCT_NOT_FOR_QR, giftProd.getName());
             }
             List<BarProductSkuDO> gSkus = catalogService.listSkusByProductIds(List.of(giftProd.getId())).getOrDefault(giftProd.getId(), List.of());

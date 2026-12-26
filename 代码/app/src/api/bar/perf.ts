@@ -25,7 +25,10 @@ export interface PerfLine {
   reopenCount?: number
   reopenAmount?: number
   reopenCommission?: number
-  /** 提成 = 按比例的 + 指定酒款的 + 团购套餐的 − 退款扣回的 − 反结账冲回的 */
+  /** 1.1.2 #10：促销员双轨促销提成与份数 */
+  promoCommission?: number
+  promoQuantity?: number
+  /** 提成 = 按比例的 + 指定酒款的 + 团购套餐的 + 促销提成 − 退款扣回的 − 反结账冲回的 */
   commission: number
 }
 export interface PerfMine {
@@ -43,10 +46,12 @@ export interface PerfMine {
 }
 export type PerfRange = 'today' | 'week' | 'month'
 /** 业绩排行里的一行（和合计）。看的人没有"看账和提成"时，提成那几样是空；界面上提成的数只在 view.books 时显示 */
-export interface PerfBoardLine extends Omit<PerfLine, 'clawback' | 'commission' | 'reopenCommission'> {
+export interface PerfBoardLine extends Omit<PerfLine, 'clawback' | 'commission' | 'reopenCommission' | 'promoCommission' | 'promoQuantity'> {
   clawback: number | null
   commission: number | null
   reopenCommission?: number | null
+  promoCommission?: number | null
+  promoQuantity?: number | null
 }
 export interface PerfBoard {
   range: PerfRange
@@ -63,7 +68,7 @@ export const getPerfMine = () => request<PerfMine>('GET', '/bar/perf/mine')
 /** 全店的业绩排行。要能看营业数；提成那几样要能看账和提成，不然是空 */
 /** 6.2 我的提成明细的一行：sale 卖出去的一样酒；refund 退款扣回；reopen 反结账冲回（金额是负的）。单位：分 */
 export interface PerfMyLine {
-  kind: 'sale' | 'refund' | 'reopen' | 'topup' | 'topup_undo'
+  kind: 'sale' | 'promo_sale' | 'refund' | 'reopen' | 'topup' | 'topup_undo'
   name: string
   quantity: number
   tableNo: string
@@ -72,6 +77,7 @@ export interface PerfMyLine {
   commission: number
   fixed: boolean
   rateBp: number
+  promoMode?: number
 }
 /** 6.2 我这一班的提成明细（没有进行中的班就是今天的），新的在前 */
 export const getPerfMineLines = () => request<PerfMyLine[]>('GET', '/bar/perf/mine-lines')

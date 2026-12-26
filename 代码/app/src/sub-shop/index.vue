@@ -14,6 +14,8 @@ import {
   shopPresetReadable,
   loadShopStaff,
   loadShopMenu,
+  loadShopCategories,
+  loadShopPromoGoods,
   loadShopRecipes,
   loadShopTimeWindows,
   loadShopTables,
@@ -24,6 +26,8 @@ import {
 import ShopOverlayHost from './ShopOverlayHost.vue'
 import ShopStaffView from './views/ShopStaffView.vue'
 import ShopMenuView from './views/ShopMenuView.vue'
+import ShopCategoryView from './views/ShopCategoryView.vue'
+import ShopPromoGoodsView from './views/ShopPromoGoodsView.vue'
 import ShopRecipeView from './views/ShopRecipeView.vue'
 import ShopTimeWindowView from './views/ShopTimeWindowView.vue'
 import ShopTablesView from './views/ShopTablesView.vue'
@@ -166,6 +170,8 @@ function checkPermForOverlay(ovName: string): boolean {
 function triggerLoadForScreen(sc: string) {
   if (sc === 'shop_staff') loadShopStaff()
   else if (sc === 'shop_menu') loadShopMenu()
+  else if (sc === 'shop_category') loadShopCategories()
+  else if (sc === 'shop_promo_goods') loadShopPromoGoods()
   else if (sc === 'shop_recipe') loadShopRecipes()
   else if (sc === 'shop_time_window') loadShopTimeWindows()
   else if (sc === 'shop_tables') loadShopTables()
@@ -346,6 +352,8 @@ watch(
       <view v-if="mounted" class="relative z-10 flex-1 flex flex-col overflow-hidden" :class="isExitingSelf ? 'pointer-events-none' : ''">
         <ShopStaffView v-if="myScreen === 'shop_staff'" />
         <ShopMenuView v-else-if="myScreen === 'shop_menu'" />
+        <ShopCategoryView v-else-if="myScreen === 'shop_category'" />
+        <ShopPromoGoodsView v-else-if="myScreen === 'shop_promo_goods'" />
         <ShopRecipeView v-else-if="myScreen === 'shop_recipe'" />
         <ShopTimeWindowView v-else-if="myScreen === 'shop_time_window'" />
         <ShopTablesView v-else-if="myScreen === 'shop_tables'" />

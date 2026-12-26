@@ -37,7 +37,7 @@ export interface WbFeatureDef {
 export const WB_ICON_PATH = (name: string): string => `/static/wb-icons/${name}.png`
 
 export const WB_GROUPS: WbGroupDef[] = [
-  { id: 'goods', name: '商品', icon: 'goods', summary: '商品 · 套餐 · 做法 · 估清 · 时段品' },
+  { id: 'goods', name: '商品', icon: 'goods', summary: '商品 · 分类 · 套餐 · 促销品 · 做法 · 估清' },
   { id: 'member', name: '会员', icon: 'member_card', summary: '列表 · 办卡 · 充值 · 发券' },
   { id: 'mkt', name: '营销', icon: 'voucher', summary: '礼券 · 折扣 · 拼桌 · 抽奖' },
   { id: 'wine', name: '存酒', icon: 'wine_mgr', summary: '存酒 · 取酒 · 审核 · 存酒库' },
@@ -48,9 +48,11 @@ export const WB_GROUPS: WbGroupDef[] = [
 ]
 
 export const WB_FEATURES: WbFeatureDef[] = [
-  // 商品 (5)
-  { id: 'goods', group: 'goods', name: '商品', desc: '酒水上下架、标价与分类管理', icon: 'goods', live: true, staff: false, needShopAdmin: true },
+  // 商品 (7)
+  { id: 'goods', group: 'goods', name: '商品', desc: '酒水上下架、标价与多规格管理', icon: 'goods', live: true, staff: false, needShopAdmin: true },
+  { id: 'category', group: 'goods', name: '商品分类', desc: '分类排序、收银台/扫码/库存三端总开关', icon: 'goods', live: true, staff: false, needShopAdmin: true },
   { id: 'combo', group: 'goods', name: '商品套餐', desc: '店内酒水组合套餐与打包定价', icon: 'combo', live: false, staff: false },
+  { id: 'promo_goods', group: 'goods', name: '促销品', desc: '批量设促销商品、促销员与双轨提成', icon: 'discount', live: true, staff: false, needShopAdmin: true },
   { id: 'recipe', group: 'goods', name: '做法管理', desc: '加冰、甜度、加料加价与关联商品', icon: 'recipe', live: true, staff: false, needShopAdmin: true },
   { id: 'soldout', group: 'goods', name: '商品估清', desc: '缺货酒水估清、限量防超卖与时段品', icon: 'soldout', live: true, staff: true },
   { id: 'time_window', group: 'goods', name: '时段品', desc: '按可售时段批量配置商品与分类自动售卖', icon: 'soldout', live: true, staff: false, needShopAdmin: true },
@@ -191,6 +193,12 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
   switch (f.id) {
     case 'goods':
       openShopScreen('menu')
+      return 'handled'
+    case 'category':
+      openShopScreen('category')
+      return 'handled'
+    case 'promo_goods':
+      openShopScreen('promo_goods')
       return 'handled'
     case 'recipe':
       openShopScreen('recipe')

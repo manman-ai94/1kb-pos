@@ -68,7 +68,15 @@ export function setMenu(cats: any[], products: any[]) {
   const s = box()
   const catName: Record<number, string> = {}
   cats.forEach((c) => { catName[c.id] = c.name })
-  s.cats = cats.map((c) => ({ id: c.id, name: c.name }))
+  s.cats = cats.map((c) => ({
+    id: c.id,
+    name: c.name,
+    sort: c.sort != null ? Number(c.sort) : 0,
+    productCount: c.productCount != null ? Number(c.productCount) : 0,
+    allowSale: c.allowSale !== false,
+    allowQrOrder: c.allowQrOrder !== false,
+    manageStockVisible: c.manageStockVisible !== false,
+  }))
   s.products = products.map((p) => {
     const skus = Array.isArray(p.skus) && p.skus.length
       ? p.skus.map((sk: any) => ({
@@ -137,6 +145,11 @@ export function setMenu(cats: any[], products: any[]) {
       commissionMode: p.commissionMode != null ? Number(p.commissionMode) : 0,
       commissionAmount: p.commissionAmount != null ? Number(p.commissionAmount) : null,
       commissionRateBp: p.commissionRateBp != null ? Number(p.commissionRateBp) : null,
+      isPromoItem: !!p.isPromoItem,
+      promoStaffIds: Array.isArray(p.promoStaffIds) ? p.promoStaffIds.map((x: any) => Number(x)).filter((n: number) => n > 0) : [],
+      promoCommMode: p.promoCommMode != null ? Number(p.promoCommMode) : 0,
+      promoCommAmount: p.promoCommAmount != null ? Number(p.promoCommAmount) : 0,
+      promoCommRateBp: p.promoCommRateBp != null ? Number(p.promoCommRateBp) : 0,
       recipeGroupIds: Array.isArray(p.recipeGroupIds) ? p.recipeGroupIds.map((x: any) => Number(x)) : [],
       recipeGroups: Array.isArray(p.recipeGroups) ? p.recipeGroups : [],
       comboGroups: Array.isArray(p.comboGroups) ? p.comboGroups : [],

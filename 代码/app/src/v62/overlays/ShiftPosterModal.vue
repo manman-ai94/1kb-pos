@@ -43,17 +43,18 @@ const shiftDateLabel = computed<string>(() => {
 
 // 「我今夜调的」纯真实脱敏口径：仅统计酒水销售行（剔除充值与扣回），不曝金额
 const mySaleLines = computed<any[]>(() =>
-  (state.commissions || []).filter((c: any) => c && (!c._kind || c._kind === 'sale') && Number(c.earn) >= 0),
+  (state.commissions || []).filter((c: any) => c && (!c._kind || c._kind === 'sale' || c._kind === 'promo_sale') && Number(c.earn) >= 0),
 )
 const myHeroCount = computed<number>(() => {
   if (props.mineOrders != null && props.mineOrders > 0) return Number(props.mineOrders)
-  return mySaleLines.value.length
+  const saleOnly = mySaleLines.value.filter((c: any) => !c._kind || c._kind === 'sale')
+  return saleOnly.length || mySaleLines.value.length
 })
 const myHeroUnit = computed<string>(() => (props.mineOrders != null && props.mineOrders > 0 ? '单' : '笔'))
 const myTopDrink = computed<string>(() => {
   const counts: Record<string, number> = {}
   mySaleLines.value.forEach((c: any) => {
-    const clean = String(c.item || '').replace(/\s*×\d+.*$/, '').replace(/\s*\(.*\)$/, '').trim()
+    const clean = String(c.item || '').replace(/^促销\s*·\s*/, '').replace(/\s*×\d+.*$/, '').replace(/\s*\(.*\)$/, '').trim()
     if (!clean || clean.includes('充值')) return
     counts[clean] = (counts[clean] || 0) + 1
   })

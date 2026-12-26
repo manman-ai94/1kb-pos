@@ -27,6 +27,8 @@ export function quickAddDraft(
   recipeOptionIds?: number[],
   comboPicks?: { groupId: number; items: { skuId: number; qty: number }[] }[],
   comboSpecText?: string,
+  promoterId?: number,
+  promoterName?: string,
 ) {
   const m: any = state.menu.find((x: any) => x.id === menuId)
   if (!m || m.soldOut) {
@@ -91,8 +93,11 @@ export function quickAddDraft(
       })
       labelText = parts.length > 4 ? parts.slice(0, 4).join(' + ') + ' 等' : (parts.join(' + ') || '店内套餐')
     }
+    const promoIdNum = promoterId && Number(promoterId) > 0 ? Number(promoterId) : undefined
+    const promoTag = promoIdNum && promoterName ? `促销·${promoterName}` : ''
+    const finalComboSpec = promoTag ? (labelText ? `${labelText} · ${promoTag}` : promoTag) : labelText
     const exist = (state.orderDraft as any[]).find((d: any) =>
-      d.menuId === m.id && d.state === st && String(d._cKey || '') === cKey && !d.isGroupPkg,
+      d.menuId === m.id && d.state === st && String(d._cKey || '') === cKey && Number(d._promoterId || 0) === Number(promoIdNum || 0) && !d.isGroupPkg,
     )
     if (exist) {
       exist.qty += addQty
@@ -100,9 +105,10 @@ export function quickAddDraft(
     }
     ;(state.orderDraft as any[]).push({
       uid: 'd' + Date.now() + Math.random().toString(36).slice(2, 6),
-      menuId: m.id, name: m.name, spec: labelText, qty: addQty, price: basePrice,
+      menuId: m.id, name: m.name, spec: finalComboSpec, qty: addQty, price: basePrice,
       state: st, gifted: false, paidOnline: false, isBottle: false, isGroupPkg: false, isCombo: true, rushed: false,
       _pid: m._id, _skuId: resolvedSkuId, _specs: [], _comboPicks: comboPicks && comboPicks.length ? comboPicks : undefined, _cKey: cKey,
+      _promoterId: promoIdNum, _promoterName: promoIdNum ? (promoterName || '') : '',
     })
     return
   }
@@ -160,6 +166,8 @@ export function quickAddDraft(
     return ex > 0 ? `${o.name} +¥${yuan(ex)}` : String(o.name || '')
   }).filter(Boolean).join(' · ')
   if (recipeJoin) textParts.push(recipeJoin)
+  const promoIdNum = promoterId && Number(promoterId) > 0 ? Number(promoterId) : undefined
+  if (promoIdNum && promoterName) textParts.push(`促销·${promoterName}`)
   const text = textParts.join(' · ')
   const basePrice = pickedSku && pickedSku.price != null ? pickedSku.price : m.price
   const recipeExtraYuan = yuan(chosenRecipes.reduce((s: number, o: any) => s + Number(o.extraFen || 0), 0))
@@ -170,6 +178,7 @@ export function quickAddDraft(
     d.menuId === m.id && d.spec === text && d.state === st
     && Number(d._skuId || 0) === Number(resolvedSkuId || 0)
     && String(d._rKey || '') === rKey
+    && Number(d._promoterId || 0) === Number(promoIdNum || 0)
     && !d.isGroupPkg,
   )
   if (exist) {
@@ -182,6 +191,7 @@ export function quickAddDraft(
     state: st, gifted: false, paidOnline: false, isBottle: !!(pickedSku ? pickedSku.isWholeBottle : m.isBottle), isGroupPkg: false, rushed: false,
     _pid: m._id, _skuId: resolvedSkuId, _specs: picks.map((x: any) => ({ group: x.group, option: x.option })),
     _recipeIds: resolvedRecipeIds, _rKey: rKey,
+    _promoterId: promoIdNum, _promoterName: promoIdNum ? (promoterName || '') : '',
   })
 }
 
@@ -201,9 +211,9 @@ export async function submitOrderDraft(goCheckout = false, prepay = false): Prom
   state.orderDraft.forEach((d: any) => {
     if (d._gid) { const k = 'g' + d._gid; if (merged[k]) merged[k].quantity += d.qty; else merged[k] = { grouponId: d._gid, quantity: d.qty, picks: d._picks && d._picks.length ? d._picks : undefined }; return }
     const hold = d.state === 'held'
-    const key = d._pid + '|' + (d._skuId || '') + '|' + (d._rKey || '') + '|' + (d._cKey || '') + '|' + (d._specs || []).map((s: any) => s.option).join('|') + (hold ? '|hold' : '')
+    const key = d._pid + '|' + (d._skuId || '') + '|' + (d._rKey || '') + '|' + (d._cKey || '') + '|' + (d._promoterId || '') + '|' + (d._specs || []).map((s: any) => s.option).join('|') + (hold ? '|hold' : '')
     if (merged[key]) merged[key].quantity += d.qty
-    else merged[key] = { productId: d._pid, skuId: d._skuId || undefined, quantity: d.qty, specs: d._specs, recipeOptionIds: d._recipeIds, comboPicks: d._comboPicks, hold: hold || undefined }
+    else merged[key] = { productId: d._pid, skuId: d._skuId || undefined, quantity: d.qty, specs: d._specs, recipeOptionIds: d._recipeIds, comboPicks: d._comboPicks, promoterId: d._promoterId || undefined, hold: hold || undefined }
   })
   const cnt = state.orderDraft.reduce((s: number, d: any) => s + (Number(d.qty) || 1), 0)
   live.busy = true
@@ -382,9 +392,9 @@ export async function submitQuickOrderAndCheckout(): Promise<boolean> {
   state.orderDraft.forEach((d: any) => {
     if (d._gid) { const k = 'g' + d._gid; if (merged[k]) merged[k].quantity += d.qty; else merged[k] = { grouponId: d._gid, quantity: d.qty, picks: d._picks && d._picks.length ? d._picks : undefined }; return }
     const hold = d.state === 'held'
-    const key = d._pid + '|' + (d._skuId || '') + '|' + (d._rKey || '') + '|' + (d._cKey || '') + '|' + (d._specs || []).map((s: any) => s.option).join('|') + (hold ? '|hold' : '')
+    const key = d._pid + '|' + (d._skuId || '') + '|' + (d._rKey || '') + '|' + (d._cKey || '') + '|' + (d._promoterId || '') + '|' + (d._specs || []).map((s: any) => s.option).join('|') + (hold ? '|hold' : '')
     if (merged[key]) merged[key].quantity += d.qty
-    else merged[key] = { productId: d._pid, skuId: d._skuId || undefined, quantity: d.qty, specs: d._specs, recipeOptionIds: d._recipeIds, comboPicks: d._comboPicks, hold: hold || undefined }
+    else merged[key] = { productId: d._pid, skuId: d._skuId || undefined, quantity: d.qty, specs: d._specs, recipeOptionIds: d._recipeIds, comboPicks: d._comboPicks, promoterId: d._promoterId || undefined, hold: hold || undefined }
   })
   const rows = Object.values(merged)
   const sig = JSON.stringify(rows)

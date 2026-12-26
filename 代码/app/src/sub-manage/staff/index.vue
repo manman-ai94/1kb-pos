@@ -141,6 +141,8 @@ const FLOOR_OPTS = [
 // Helium P2-14：完整收录工作台全部已上线模块（含 Batch 3 库存五件套），避免开启白名单误藏高频功能
 const WB_MOD_OPTS = [
   { id: 'goods', label: '商品管理' },
+  { id: 'category', label: '商品分类' },
+  { id: 'promo_goods', label: '促销品' },
   { id: 'recipe', label: '做法管理' },
   { id: 'soldout', label: '商品估清' },
   { id: 'time_window', label: '时段品' },
@@ -660,7 +662,7 @@ function openEditRole(p: PositionRow) {
     approveOverGift: ex.approveOverGift != null ? !!ex.approveOverGift : !!p.canAdmin,
     approveWine: ex.approveWine != null ? !!ex.approveWine : !!p.canAuditWine,
     approveViewLogs: ex.approveViewLogs !== false,
-    approveStock: ex.approveStock != null ? !!ex.approveStock : !!p.canAdmin,
+    approveStock: !!ex.approveStock,
     approveRecycle: ex.approveRecycle != null ? !!ex.approveRecycle : !!p.canAdmin,
   })
   roleModalOpen.value = true

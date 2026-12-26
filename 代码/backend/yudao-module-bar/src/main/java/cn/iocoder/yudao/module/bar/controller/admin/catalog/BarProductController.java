@@ -62,6 +62,13 @@ public class BarProductController {
         return success(catalogService.batchUpdateProducts(reqVO));
     }
 
+    @PostMapping("/batch-promo")
+    @Operation(summary = "1.1.2 #10a-c：批量设置促销品、促销员与促销提成（固定额/比例）")
+    @PreAuthorize(BarRoles.ADMIN)
+    public CommonResult<Integer> batchPromo(@Valid @RequestBody BarProductPromoBatchReqVO reqVO) {
+        return success(catalogService.batchUpdatePromoProducts(reqVO));
+    }
+
     @PostMapping("/photo-upload")
     @Operation(summary = "1.0.5 Batch 1：上传商品封面/配图（≤4MB，仅 JPG/PNG/WEBP，保存商品时由后端挂靠防图床滥用）")
     @PreAuthorize(BarRoles.ADMIN)
