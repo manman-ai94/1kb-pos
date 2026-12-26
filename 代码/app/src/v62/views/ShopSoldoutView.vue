@@ -297,7 +297,7 @@ function goBackSoldout() {
       </view>
     </view>
 
-    <!-- 搜索 + 状态筛选 + 分类 -->
+    <!-- 搜索 + 状态筛选（1.1.2 #5：分类移至下方左侧竖列，右列展示商品） -->
     <view class="px-[18px] pb-2 space-y-2 shrink-0">
       <view class="flex items-center gap-2">
         <view class="flex-1 so-search-box">
@@ -319,17 +319,32 @@ function goBackSoldout() {
         <view class="k63-sm-chip" :class="statusTab === 4 ? 'k63-sm-chip-on' : ''" @click="statusTab = 4">正常</view>
       </view>
 
-      <view class="k63-sm-chip-row no-scrollbar">
-        <view class="k63-sm-chip" :class="catId === 0 ? 'k63-sm-chip-on' : ''" @click="catId = 0">全部分类</view>
-        <view v-for="c in cats" :key="c.id" class="k63-sm-chip" :class="catId === c.id ? 'k63-sm-chip-on' : ''" @click="catId = c.id">{{ c.name }}</view>
-      </view>
-
       <view class="text-[10px] so-muted">当日估清与限量次日 06:00 自动复原 · 长期停卖请去商品管理下架</view>
     </view>
 
-    <!-- SKU 列表 -->
-    <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:0;min-height:0;">
-      <view class="px-[18px] space-y-2" style="padding-bottom:96px;">
+    <!-- 1.1.2 #5：左分类竖列 + 右商品/SKU 列表（零嵌套滚动） -->
+    <view class="flex-1 flex overflow-hidden border-t border-white/[0.06]" style="min-height:0;" data-qa="soldout-split-body">
+      <scroll-view scroll-y enhanced :show-scrollbar="false" class="no-scrollbar shrink-0" style="width:76px;height:100%;border-right:1px solid rgba(255,255,255,0.07);">
+        <view class="space-y-1" style="padding:6px 6px 96px 8px;">
+          <view
+            class="px-1.5 py-2.5 rounded-lg text-[11px] truncate text-center"
+            :class="catId === 0 ? 'btn-silver font-semibold' : 'text-[#9DA4B8]'"
+            data-qa="soldout-cat-all"
+            @click="catId = 0"
+          >全部</view>
+          <view
+            v-for="c in cats"
+            :key="c.id"
+            class="px-1.5 py-2.5 rounded-lg text-[11px] truncate text-center"
+            :class="catId === c.id ? 'btn-silver font-semibold' : 'text-[#9DA4B8]'"
+            :data-qa="'soldout-cat-' + c.id"
+            @click="catId = c.id"
+          >{{ c.name }}</view>
+        </view>
+      </scroll-view>
+
+      <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="height:100%;min-width:0;">
+        <view class="px-3 py-2 space-y-2" style="padding-bottom:96px;">
         <view
           v-for="r in rows"
           :key="r.skuId"
@@ -382,7 +397,7 @@ function goBackSoldout() {
               :class="r.mode === 2 ? 'so-act-silver' : ''"
               :data-qa="'soldout-qty-' + r.skuId"
               @click.stop="openQtyModal(r)"
-            >{{ r.mode === 2 && r.remainQty != null ? `数量估清(${r.remainQty})` : '数量估清' }}</view>
+            >{{ r.mode === 2 && r.remainQty != null ? `限量(${r.remainQty})` : '数量估清' }}</view>
             <view
               class="as-btn flex-1 text-center so-act-btn"
               :class="r.mode === 0 ? 'so-act-dim' : 'so-act-restore'"
@@ -396,7 +411,8 @@ function goBackSoldout() {
           {{ shop.menuReady ? '当前筛选下没有商品' : '正在加载酒单…' }}
         </view>
       </view>
-    </scroll-view>
+      </scroll-view>
+    </view>
 
     <!-- 批量底部浮动条 -->
     <view v-if="batchMode" class="so-batch-bar k64-safe-b" data-qa="soldout-batch-bar">

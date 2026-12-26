@@ -179,11 +179,17 @@ function val(e: any): string {
 }
 
 function goBack() {
-  uni.navigateBack({ fail: () => uni.reLaunch({ url: '/pages/live62/index' }) })
+  const pages = typeof getCurrentPages === 'function' ? getCurrentPages() : []
+  const idx = pages.findIndex((p: any) => p && String(p.route || '').includes('pages/live62/index'))
+  if (idx >= 0 && pages.length - 1 - idx > 0) {
+    uni.navigateBack({ delta: pages.length - 1 - idx, fail: () => uni.reLaunch({ url: '/pages/live62/index' }) })
+    return
+  }
+  uni.reLaunch({ url: '/pages/live62/index' })
 }
 
 function openSmsLogPage() {
-  uni.navigateTo({ url: '/sub-manage/sms-log/index' })
+  uni.redirectTo({ url: '/sub-manage/sms-log/index' })
 }
 
 function colorForStateKey(key: string): string {
@@ -1027,11 +1033,11 @@ onMounted(() => {
 .ss-thumb-x { position: absolute; top: 3px; right: 3px; width: 18px; height: 18px; border-radius: 999px; background: rgba(0,0,0,0.72); color: #fff; font-size: 12px; display: flex; align-items: center; justify-content: center; }
 .ss-up-btn { height: 64px; border-radius: 10px; border: 1px dashed rgba(207,214,230,0.28); background: #08080D; color: #8E93A4; font-size: 11px; display: flex; align-items: center; justify-content: center; }
 
-.ss-wipe-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.ss-wipe-item { padding: 10px; border-radius: 12px; background: #08080D; border: 1px solid rgba(255,255,255,0.08); display: flex; flex-direction: column; gap: 3px; }
-.ss-wipe-on { border-color: #CFD6E6; background: rgba(207,214,230,0.1); }
-.ss-wipe-name { font-size: 12px; font-weight: 600; color: #F3F4F8; }
-.ss-wipe-sub { font-size: 10px; color: #8E93A4; }
+.ss-wipe-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.ss-wipe-item { min-width: 0; padding: 7px 4px; border-radius: 10px; background: #08080D; border: 1px solid rgba(255,255,255,0.08); display: flex; flex-direction: column; align-items: center; text-align: center; gap: 2px; }
+.ss-wipe-on { border-color: #CFD6E6; background: rgba(207,214,230,0.12); }
+.ss-wipe-name { font-size: 11px; font-weight: 600; color: #F3F4F8; line-height: 1.25; }
+.ss-wipe-sub { font-size: 9px; color: #8E93A4; line-height: 1.2; }
 
 .ss-switch-list { display: flex; flex-direction: column; }
 .ss-sw-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,0.05); }

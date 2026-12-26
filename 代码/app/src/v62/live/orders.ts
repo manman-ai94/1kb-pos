@@ -1078,7 +1078,18 @@ export async function refreshOrders() {
             refundableYuan: yuan(b.refundableAmount || 0),
           }))
         : [],
-      lines: forfeit ? [{ name: '预订爽约 · 没收定金', qty: 1, price: yuan(r.payAmount), recipeText: '' }] : (r.lines || []).filter((l) => l.quantity > 0).map((l: any) => ({ name: l.name, qty: l.quantity, price: yuan(l.amount) / l.quantity, recipeText: l.recipeText || '' })),
+      lines: forfeit
+        ? [{ name: '预订爽约 · 没收定金', qty: 1, price: yuan(r.payAmount), recipeText: '', unitName: '笔', skuName: '', isCombo: false, isGroupPkg: false }]
+        : (r.lines || []).filter((l) => l.quantity > 0).map((l: any) => ({
+            name: l.name,
+            qty: l.quantity,
+            price: yuan(l.amount) / l.quantity,
+            recipeText: l.recipeText || '',
+            unitName: l.unitName || '',
+            skuName: l.skuName || '',
+            isCombo: !!l.isCombo,
+            isGroupPkg: !!l.isGroupPkg,
+          })),
       // 明细加起来跟实结金额差多少：多出来的是优惠和抹零，少的是低消补差（订单详情里各补一行，让明细之和等于实结）
       _gap: forfeit ? 0 : yuan((r.lines || []).filter((l) => l.quantity > 0).reduce((s, l) => s + l.amount, 0) - r.payAmount),
       _refunded: reversed ? 0 : yuan(r.refundAmount || 0),
@@ -1097,7 +1108,20 @@ const topupRowOf = (t: any) => ({
   gift: yuan(t.gift != null ? t.gift : t.giftDelta || 0),
   pay: LABEL[t.payMethod] || '', staff: t.staffName || '', time: t.at ? hhmm(t.at) : t.operatedAt ? hhmm(t.operatedAt) : '', undone: !!t.undone,
 })
-const giftRowOf = (g: any) => ({ name: g.name || '', recipeText: g.recipeText || '', qty: g.quantity || 1, amount: g.amount == null ? null : yuan(g.amount), voided: !!g.voided, openGift: !!g.openGift, memberCoupon: !!g.memberCoupon, memberCouponCode: g.memberCouponCode || '', reason: g.reason || '' })
+const giftRowOf = (g: any) => ({
+  name: g.name || '',
+  unitName: g.unitName || '',
+  skuName: g.skuName || '',
+  isCombo: !!g.isCombo,
+  recipeText: g.recipeText || '',
+  qty: g.quantity || 1,
+  amount: g.amount == null ? null : yuan(g.amount),
+  voided: !!g.voided,
+  openGift: !!g.openGift,
+  memberCoupon: !!g.memberCoupon,
+  memberCouponCode: g.memberCouponCode || '',
+  reason: g.reason || '',
+})
 // 单上的赠送（订单列表没带时，从这张单的明细里找：送了几份、退掉的赠品几份）
 function giftsOfDetail(d: any) {
   const out: any[] = []
@@ -1118,9 +1142,23 @@ function giftsOfDetail(d: any) {
       const voidGift = Math.min(it.voidQuantity || 0, Number(it.voidGiftQuantity) || 0)
       const rt = String(it.recipeText || '').trim()
       const sc = childMap[it.id] || []
-      // 每行的原价 = 单价 × 份数（只是这一行写多少，不加总成别的数）；开台例送照桌台详情写 ¥0
-      if (gift > 0) out.push({ name: it.productName || '', recipeText: rt, setChildren: sc, qty: gift, amount: it.openGift ? 0 : yuan(it.unitPrice * gift), voided: false, openGift: !!it.openGift, memberCoupon: !!it.memberCoupon, memberCouponCode: it.memberCouponCode || '', reason: it.crossFrom ? '来自 ' + it.crossFrom : '' })
-      if (voidGift > 0) out.push({ name: it.productName || '', recipeText: rt, setChildren: sc, qty: voidGift, amount: it.openGift ? 0 : yuan(it.unitPrice * voidGift), voided: true, openGift: !!it.openGift, memberCoupon: !!it.memberCoupon, memberCouponCode: it.memberCouponCode || '', reason: '' })
+      const baseMeta = {
+        batchId: b.id || 0,
+        name: it.productName || '',
+        unitName: it.unitName || '',
+        skuName: it.skuName || '',
+        isCombo: !!it.isCombo,
+        recipeText: rt,
+        setChildren: sc,
+        openGift: !!it.openGift,
+        memberCoupon: !!it.memberCoupon,
+        memberCouponCode: it.memberCouponCode || '',
+      }
+      // 每行的原价 = 单价 × 份数（只是这一行写多少，不加总成别的数）；开台例送照桌台详情写 ¥0；后端 giftMasked 时绝不回算明文原价
+      const masked = !!(d && d.giftMasked)
+      const unitP = Number(it.unitPrice) || 0
+      if (gift > 0) out.push({ ...baseMeta, qty: gift, amount: masked ? null : (it.openGift ? 0 : yuan(unitP * gift)), voided: false, reason: it.crossFrom ? '来自 ' + it.crossFrom : '' })
+      if (voidGift > 0) out.push({ ...baseMeta, qty: voidGift, amount: masked ? null : (it.openGift ? 0 : yuan(unitP * voidGift)), voided: true, reason: '' })
     })
   })
   return out
@@ -1153,7 +1191,19 @@ export function batchesOfDetail(d: any, orderNo5: string) {
         const voidQty = it.voidQuantity || 0
         const couponCodes = it.kind === Api.KIND_SET && Array.isArray(it.couponCodes) ? it.couponCodes : []
         const couponCount = it.kind === Api.KIND_SET ? (it.couponCount || 0) : 0
-        const row = { name: it.productName || '', price: yuan(it.unitPrice || 0), openGift: !!it.openGift, memberCoupon: !!it.memberCoupon, isGroupPkg: it.kind === Api.KIND_SET, couponCodes, couponCount, setChildren: childMap[it.id] || [] }
+        const row = {
+          name: it.productName || '',
+          unitName: it.unitName || '',
+          skuName: it.skuName || '',
+          isCombo: !!it.isCombo,
+          price: yuan(it.unitPrice || 0),
+          openGift: !!it.openGift,
+          memberCoupon: !!it.memberCoupon,
+          isGroupPkg: it.kind === Api.KIND_SET,
+          couponCodes,
+          couponCount,
+          setChildren: childMap[it.id] || [],
+        }
         if (charged > 0) items.push({ ...row, qty: charged, amount: yuan(it.amount != null ? it.amount : (it.unitPrice || 0) * charged), gifted: false, voided: false })
         if (gift > 0) items.push({ ...row, qty: gift, price: 0, amount: 0, gifted: true, voided: false })
         if (voidQty > 0) items.push({ ...row, qty: voidQty, amount: yuan((it.unitPrice || 0) * voidQty), gifted: false, voided: true })
@@ -1179,8 +1229,12 @@ export async function loadOrderDetailExtra(oid: string) {
     if (seq !== extraSeq) return
     ;(state as any).orderExtra = {
       oid, loading: false,
+      giftMasked: !!(d && d.giftMasked),
       topups: o._topups || (Array.isArray(d && d.topups) ? d.topups.map(topupRowOf) : []),
-      gifts: o._gifts || (Array.isArray(d && d.gifts) ? d.gifts.map(giftRowOf) : giftsOfDetail(d)),
+      // 1.1.2 P2-5：优先从 d.batches 构造完整 gifts（保留 batchId 与 setChildren，杜绝跨批/异选套餐券误合并；已遵守 giftMasked 脱敏）
+      gifts: (Array.isArray(d && d.batches) && d.batches.length)
+        ? giftsOfDetail(d)
+        : (o._gifts || (Array.isArray(d && d.gifts) ? d.gifts.map(giftRowOf) : [])),
       // 没指定营销的单写「自来客」（后端回空），界面不再拿开台人顶
       staff: (d && d.staffName) || '自来客',
       batches: batchesOfDetail(d, orderNo5),
@@ -1218,6 +1272,7 @@ export async function reopenClosedOrderFromDetail(oid: string): Promise<boolean>
   try {
     const res = await Api.reopenOrderToTable(o._orderId, o._tableId || undefined)
     await Promise.all([refreshOrders().catch(() => {}), refreshTables()])
+    ;(tmp as any)._tdReturnState = null
     closeOverlay()
     state.subScreen = null
     state.tab = 'tables'
@@ -1250,6 +1305,7 @@ export async function reverseOrderInPlace(oid: string) {
     const back = await Api.refundAll(o._orderId, '原位全退冲回', reverseRid.get())
     reverseRid.done()
     await refreshOrders()
+    ;(tmp as any)._tdReturnState = null
     closeOverlay()
     showToast(`已原位冲回 ${fmt(yuan(back))} · 渠道实收已扣减`, true)
   } catch (e: any) {

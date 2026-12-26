@@ -6,7 +6,7 @@ defineOptions({ options: { virtualHost: true } })
 import { computed, ref } from 'vue'
 import { state as coreState, fmt, showToast } from '../../v62/core'
 import { closeShopScreen } from '../../v62/shopBridge'
-import { live, shopToggleOff, shopCommNote, shopBatchUpdateDrinks, shopIsOwner, shopPerfOn } from '../shopLive'
+import { live, shopToggleOff, shopCommNote, shopBatchUpdateDrinks, shopIsOwner, shopPerfOn, shopCreateCategory } from '../shopLive'
 import { openEditDrinkModal } from '../../v62/logic/shop63'
 import { img } from '@/utils/format'
 
@@ -21,18 +21,37 @@ const cats = computed<any[]>(() => shop.value.cats || [])
 
 const cat = ref(0)
 const typeFilter = ref<number>(0) // 0 全部 1 单品 2 套餐
+const searchKw = ref('')
+const catAddOpen = ref(false)
+const catAddName = ref('')
+async function submitAddCat() {
+  const newId = await shopCreateCategory(catAddName.value)
+  if (newId) {
+    catAddOpen.value = false
+    catAddName.value = ''
+    cat.value = newId
+  }
+}
 const singleCnt = computed(() => all.value.filter((x: any) => !x.isCombo).length)
 const comboCnt = computed(() => all.value.filter((x: any) => !!x.isCombo).length)
-const list = computed<any[]>(() =>
-  all.value
+const list = computed<any[]>(() => {
+  const q = searchKw.value.trim().toLowerCase()
+  return all.value
     .filter((m: any) => {
       if (typeFilter.value === 1 && m.isCombo) return false
       if (typeFilter.value === 2 && !m.isCombo) return false
       if (cat.value !== 0 && m.catId !== cat.value) return false
+      if (q) {
+        const nm = String(m.name || '').toLowerCase()
+        const en = String(m.enName || '').toLowerCase()
+        const skus: any[] = Array.isArray(m.skus) ? m.skus : []
+        const hitSku = skus.some((sk: any) => String((sk && sk.name) || '').toLowerCase().includes(q))
+        if (!nm.includes(q) && !en.includes(q) && !hitSku) return false
+      }
       return true
     })
-    .map((m: any) => ({ ...m, note: shopCommNote(m.id) })),
-)
+    .map((m: any) => ({ ...m, note: shopCommNote(m.id) }))
+})
 const onCnt = computed(() => all.value.filter((x: any) => !x.soldOut && !x.off).length)
 const outCnt = computed(() => all.value.filter((x: any) => x.soldOut).length)
 
@@ -278,6 +297,22 @@ function submitBatch() {
       </view>
     </view>
 
+    <!-- 1.1.2 #1：顶部商品搜索框 -->
+    <view class="px-4 pb-2 shrink-0" data-qa="shop-menu-search-bar">
+      <view class="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#0B0B10] border border-white/[0.1]">
+        <input
+          type="text"
+          :value="searchKw"
+          placeholder="搜索商品名称 / 规格"
+          placeholder-style="color:#6E7488"
+          class="flex-1 text-xs text-[#F4F6FA]"
+          data-qa="shop-menu-search-input"
+          @input="searchKw = val($event)"
+        />
+        <view v-if="searchKw" class="text-xs text-[#8E95A8] px-1" data-qa="shop-menu-search-clear" @click="searchKw = ''">✕</view>
+      </view>
+    </view>
+
     <!-- 1.0.10 今日-1：顶部类型与操作栏 + 主体左竖分类右商品列表 -->
     <view class="px-4 pb-2 flex items-center justify-between gap-2 shrink-0" data-qa="shop-menu-type-bar">
       <view class="flex items-center gap-1 min-w-0">
@@ -296,6 +331,11 @@ function submitBatch() {
       <!-- 左列竖排分类 -->
       <scroll-view scroll-y enhanced :show-scrollbar="false" class="no-scrollbar shrink-0" style="width:76px;height:100%;border-right:1px solid rgba(255,255,255,0.07);">
         <view class="space-y-1" style="padding:4px 6px 84px 8px;">
+          <view
+            class="px-1 py-2 rounded-lg text-[10.5px] text-center font-medium text-[#E5E8F0] border border-white/[0.14] bg-white/[0.06]"
+            data-qa="shop-menu-add-cat"
+            @click="catAddName = ''; catAddOpen = true"
+          >+ 分类</view>
           <view
             class="px-1.5 py-2.5 rounded-lg text-[11px] truncate text-center"
             :class="cat === 0 ? 'btn-silver font-semibold' : 'text-[#9DA4B8]'"
@@ -511,6 +551,28 @@ function submitBatch() {
 
         <view class="pt-3 border-t border-white/[0.07] k64-safe-b">
           <view class="as-btn w-full py-3 rounded-full btn-vapor text-xs font-semibold text-center" data-qa="shop-menu-batch-submit" @click="submitBatch()">确认批量调整</view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 1.1.2 #1：左侧分类栏快速添加分类轻弹窗 -->
+    <view v-if="catAddOpen" class="absolute inset-0 z-40 flex items-center justify-center p-5" data-qa="shop-menu-add-cat-modal">
+      <view class="absolute inset-0 bg-black/80" @click="catAddOpen = false"></view>
+      <view class="relative z-10 w-full max-w-[310px] rounded-2xl bg-[#101016] border border-white/[0.14] p-5 space-y-3">
+        <view class="text-sm font-semibold text-[#F4F6FA]">添加商品分类</view>
+        <input
+          type="text"
+          :maxlength="24"
+          :value="catAddName"
+          placeholder="如：精酿啤酒 / 威士忌 / 小吃"
+          placeholder-style="color:#6A6E80"
+          class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] text-sm text-[#F3F4F8]"
+          data-qa="shop-menu-add-cat-input"
+          @input="catAddName = val($event)"
+        />
+        <view class="grid grid-cols-2 gap-2 pt-1">
+          <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" @click="catAddOpen = false">取消</view>
+          <view class="as-btn py-2.5 rounded-full btn-vapor text-xs font-semibold text-center" data-qa="shop-menu-add-cat-ok" @click="submitAddCat()">确认添加</view>
         </view>
       </view>
     </view>

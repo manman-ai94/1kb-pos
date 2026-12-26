@@ -329,16 +329,19 @@ export interface ShopTableBatchBody {
   start: number
   end?: number
   count?: number
+  padWidth?: number
   excludeDigits?: string
   seats: number
   minSpend?: number
 }
+export const createShopArea = (body: { name: string; sort?: number }) => request<number>('POST', '/bar/area/create', body)
 export const createShopTable = (body: ShopTableBody) => request<number>('POST', '/bar/table/create', body)
 export const batchCreateShopTables = (body: ShopTableBatchBody) => request<number[]>('POST', '/bar/table/batch-create', body)
 /** 取一款酒、一张桌现在的样子（整条回写之前先取最新的，免得把别人刚点的沽清、停用盖回去） */
 export const getShopProduct = (id: number) => request<any>('GET', '/bar/product/get', { id })
 export const getShopTable = (id: number) => request<any>('GET', '/bar/table/get', { id })
 export const updateShopTable = (body: ShopTableBody) => request<boolean>('PUT', '/bar/table/update', body)
+export const deleteShopTable = (id: number) => request<boolean>('DELETE', '/bar/table/delete', { id })
 /**
  * 0.6.8 一张桌的微信小程序码（桌贴码海报用，要后台管理）。
  * mode 是 wxacode 时 base64 里是一张 PNG（不带 data: 前缀也可能带，画的时候两种都认）；

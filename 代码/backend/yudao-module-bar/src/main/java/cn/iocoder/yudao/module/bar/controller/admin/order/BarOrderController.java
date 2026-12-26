@@ -95,6 +95,83 @@ public class BarOrderController {
     private BarStatsService statsService;
     @Resource
     private cn.iocoder.yudao.module.bar.service.BarMemberCouponService memberCouponService;
+    @Resource
+    private cn.iocoder.yudao.module.bar.dal.mysql.BarProductMapper productMapper;
+    @Resource
+    private cn.iocoder.yudao.module.bar.dal.mysql.BarProductSkuMapper productSkuMapper;
+
+    private static final java.util.Set<String> UNIT_WHITELIST = java.util.Set.of(
+            "杯", "瓶", "支", "扎", "桶", "听", "罐", "壶", "打", "套", "份",
+            "盘", "碟", "碗", "串", "根", "盒", "包", "个", "例", "位", "组", "箱", "提"
+    );
+
+    /** 1.1.2 #4：批量预取商品自定义单位名（零 N+1） */
+    private Map<Long, String> productUnitMap(java.util.Collection<Long> productIds) {
+        if (productIds == null || productIds.isEmpty()) {
+            return Map.of();
+        }
+        Set<Long> clean = productIds.stream().filter(id -> id != null && id > 0).collect(java.util.stream.Collectors.toSet());
+        if (clean.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, String> out = new HashMap<>(clean.size() * 2);
+        for (cn.iocoder.yudao.module.bar.dal.dataobject.BarProductDO p : productMapper.selectBatchIds(clean)) {
+            if (p != null && p.getId() != null && p.getUnitName() != null && !p.getUnitName().isBlank()) {
+                out.put(p.getId(), p.getUnitName().trim());
+            }
+        }
+        return out;
+    }
+
+    /** 1.1.2 #4 (P1-1)：批量预取 SKU 自身单位名（多规格下单如「杯」覆盖商品默认「瓶」，零 N+1） */
+    private Map<Long, String> skuUnitMap(java.util.Collection<Long> skuIds) {
+        if (skuIds == null || skuIds.isEmpty()) {
+            return Map.of();
+        }
+        Set<Long> clean = skuIds.stream().filter(id -> id != null && id > 0).collect(java.util.stream.Collectors.toSet());
+        if (clean.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, String> out = new HashMap<>(clean.size() * 2);
+        for (cn.iocoder.yudao.module.bar.dal.dataobject.BarProductSkuDO sk : productSkuMapper.selectBatchIds(clean)) {
+            if (sk != null && sk.getId() != null && sk.getUnitName() != null && !sk.getUnitName().isBlank()) {
+                out.put(sk.getId(), sk.getUnitName().trim());
+            }
+        }
+        return out;
+    }
+
+    /** 1.1.2 #4 (P1-1)：统一解析明细展示单位，避免多规格错显默认 SKU 单位及套餐消费/赠送前后不一致 */
+    private static String resolveOrderItemUnit(BarOrderItemDO item, Map<Long, String> prodUnits, Map<Long, String> skuUnits, boolean omitDefaultFen) {
+        if (item == null) return null;
+        boolean combo = Boolean.TRUE.equals(item.getIsCombo()) || BarOrderItemDO.kindOf(item.getKind()) == BarOrderItemDO.KIND_SET;
+        if (combo) {
+            String pu = item.getProductId() == null ? null : prodUnits.get(item.getProductId());
+            if (pu == null || pu.isBlank() || "份".equals(pu)) {
+                return null;
+            }
+            return pu;
+        }
+        String resolved = null;
+        if (item.getSkuId() != null) {
+            String su = skuUnits.get(item.getSkuId());
+            if (su != null && !su.isBlank()) {
+                resolved = su;
+            } else if (item.getSkuName() != null && UNIT_WHITELIST.contains(item.getSkuName().trim())) {
+                resolved = item.getSkuName().trim();
+            }
+        }
+        if (resolved == null && item.getProductId() != null) {
+            String pu = prodUnits.get(item.getProductId());
+            if (pu != null && !pu.isBlank()) {
+                resolved = pu;
+            }
+        }
+        if (omitDefaultFen && "份".equals(resolved)) {
+            return null;
+        }
+        return resolved;
+    }
 
     @PostMapping("/open")
     @Operation(summary = "开台。桌上挂着已结清的单报\"A3 已结清，先清台\"")
@@ -571,12 +648,22 @@ public class BarOrderController {
         Map<Long, Integer> voidedCredits = payService.voidedCreditOf(oids);
         Map<Long, Integer> reserveKinds = orderService.reserveKinds(oids);
         Set<Long> wineOrders = wineService.orderIdsWithActiveWine(oids);
-        // 1.0.9 #11：批量预取本页订单明细的做法快照，补齐 ClosedLine.recipeText（零 N+1）
+        // 1.0.9 #11 & 1.1.2 #4：批量预取本页订单明细的做法快照与商品/SKU单位（零 N+1）
         Map<Long, String> recipeTextByItemId = new HashMap<>();
+        Map<Long, BarOrderItemDO> orderItemById = new HashMap<>();
+        Set<Long> closedProdIds = new java.util.HashSet<>();
+        Set<Long> closedSkuIds = new java.util.HashSet<>();
         if (!oids.isEmpty()) {
             List<BarOrderBatchDO> allBatches = orderService.getBatchList(oids);
             if (!allBatches.isEmpty()) {
                 for (BarOrderItemDO oi : orderService.getItemListByBatchIds(allBatches.stream().map(BarOrderBatchDO::getId).toList())) {
+                    orderItemById.put(oi.getId(), oi);
+                    if (oi.getProductId() != null && oi.getProductId() > 0) {
+                        closedProdIds.add(oi.getProductId());
+                    }
+                    if (oi.getSkuId() != null && oi.getSkuId() > 0) {
+                        closedSkuIds.add(oi.getSkuId());
+                    }
                     if (oi.getRecipeSnapshot() != null && !oi.getRecipeSnapshot().isBlank()) {
                         String rt = recipeTextOf(cn.iocoder.yudao.module.bar.service.BarRecipeService.parseSnapshot(oi.getRecipeSnapshot()));
                         if (!rt.isEmpty()) {
@@ -586,6 +673,8 @@ public class BarOrderController {
                 }
             }
         }
+        Map<Long, String> closedUnitByProd = productUnitMap(closedProdIds);
+        Map<Long, String> closedUnitBySku = skuUnitMap(closedSkuIds);
         Map<Long, String> names = new HashMap<>();
         BarPermService.Perms cpClosed = permService.current();
         boolean maskClosedAmt = !cpClosed.isOwner() && cpClosed.getExtPerms() != null
@@ -690,6 +779,22 @@ public class BarOrderController {
                         l.setQuantity(i.getChargeQty());
                         l.setAmount(i.getAmount());
                         l.setRecipeText(i.getItemId() == null ? null : recipeTextByItemId.get(i.getItemId()));
+                        BarOrderItemDO rawOi = i.getItemId() == null ? null : orderItemById.get(i.getItemId());
+                        if (rawOi != null) {
+                            l.setUnitName(resolveOrderItemUnit(rawOi, closedUnitByProd, closedUnitBySku, true));
+                            String sn = rawOi.getSkuName() == null ? null : rawOi.getSkuName().trim();
+                            if (sn != null && !sn.isBlank() && !"份".equals(sn)) {
+                                l.setSkuName(sn);
+                            }
+                            if (Boolean.TRUE.equals(rawOi.getIsCombo())) {
+                                l.setIsCombo(true);
+                            }
+                            if (BarOrderItemDO.kindOf(rawOi.getKind()) == BarOrderItemDO.KIND_SET) {
+                                l.setIsGroupPkg(true);
+                            }
+                        } else if (Integer.valueOf(BarOrderItemDO.KIND_SET).equals(i.getKind())) {
+                            l.setIsGroupPkg(true);
+                        }
                         return l;
                     })
                     .toList());
@@ -845,6 +950,9 @@ public class BarOrderController {
         l.setItemId(it.getId());
         l.setName(it.getProductName());
         l.setProductName(it.getProductName());
+        l.setUnitName(it.getUnitName());
+        l.setSkuName(it.getSkuName());
+        l.setIsCombo(it.getIsCombo());
         l.setSpecText(it.getSpecText());
         l.setRecipeText(it.getRecipeText());
         l.setUnitPrice(it.getUnitPrice());
@@ -976,6 +1084,8 @@ public class BarOrderController {
                         || (i.getVoidGiftQuantity() != null && i.getVoidGiftQuantity() > 0))
                 .map(BarOrderItemDO::getId).filter(Objects::nonNull).toList();
         Map<Long, String> memberCoupons = giftItemIds.isEmpty() ? Map.of() : memberCouponService.codesByUsedItemIds(giftItemIds);
+        Map<Long, String> unitByProduct = productUnitMap(all.stream().map(BarOrderItemDO::getProductId).toList());
+        Map<Long, String> unitBySku = skuUnitMap(all.stream().map(BarOrderItemDO::getSkuId).toList());
         return batches.stream().map(batch -> {
             BatchRespVO vo = BeanUtils.toBean(batch, BatchRespVO.class);
             vo.setMade(Boolean.TRUE.equals(batch.getMade()));
@@ -1034,7 +1144,7 @@ public class BarOrderController {
             vo.setUnpaidAmount(unpaidSum);
             vo.setPaidMethodSummary(methodLabels.isEmpty() ? null : String.join("+", methodLabels));
             vo.setItems(bItems.stream()
-                    .map(i -> toItemVO(i, coupons, couponCodesMap, pendingByItem, paidMethods, memberCoupons, names)).toList());
+                    .map(i -> toItemVO(i, coupons, couponCodesMap, pendingByItem, paidMethods, memberCoupons, names, unitByProduct, unitBySku)).toList());
             return vo;
         }).toList();
     }
@@ -1057,8 +1167,10 @@ public class BarOrderController {
     /** 一样明细。kind 空的（老数据）当单点；套餐那一行多回已经收了几张还有效的套餐券与券码列表，别的是空 */
     private ItemRespVO toItemVO(BarOrderItemDO item, Map<Long, Integer> coupons, Map<Long, List<String>> couponCodesMap,
                                 Map<Long, BarVoidRequestDO> pendingByItem, Map<Long, String> paidMethods,
-                                Map<Long, String> memberCoupons, Map<Long, String> names) {
+                                Map<Long, String> memberCoupons, Map<Long, String> names,
+                                Map<Long, String> unitByProduct, Map<Long, String> unitBySku) {
         ItemRespVO vo = BeanUtils.toBean(item, ItemRespVO.class);
+        vo.setUnitName(resolveOrderItemUnit(item, unitByProduct, unitBySku, false));
         int kind = BarOrderItemDO.kindOf(item.getKind());
         vo.setKind(kind);
         vo.setCouponCount(kind == BarOrderItemDO.KIND_SET ? coupons.getOrDefault(item.getId(), 0) : null);
@@ -1623,6 +1735,9 @@ public class BarOrderController {
         /** 酒名（同 productName） */
         private String name;
         private String productName;
+        private String unitName;
+        private String skuName;
+        private Boolean isCombo;
         private String specText;
         /** 1.0.9 #11：下单所选做法文案（如 "少冰 · +Shot +¥20"） */
         private String recipeText;
@@ -1719,6 +1834,15 @@ public class BarOrderController {
         /** 1.0.9 #11：下单所选做法文案（无做法时不序列化，保持历史接口向后兼容） */
         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
         private String recipeText;
+        /** 1.1.2 #4：商品自定义单位与套餐标记（零破坏历史结构） */
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        private String unitName;
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        private String skuName;
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        private Boolean isCombo;
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        private Boolean isGroupPkg;
     }
 
     private static String recipeTextOf(List<cn.iocoder.yudao.module.bar.service.BarRecipeService.RecipeSnap> snaps) {
@@ -1871,6 +1995,8 @@ public class BarOrderController {
         /** 1.0.5 Batch 1：所选多规格 SKU ID 与名称 */
         private Long skuId;
         private String skuName;
+        /** 1.1.2 #4：商品档案自定义单位（如 瓶/扎/份/套） */
+        private String unitName;
         /** 酒名；团购套餐那一行是套餐的名字 */
         private String productName;
         private String picUrl;

@@ -71,11 +71,17 @@ function val(e: any): string {
 }
 
 function goBack() {
-  uni.navigateBack({ fail: () => uni.reLaunch({ url: '/pages/live62/index' }) })
+  const pages = typeof getCurrentPages === 'function' ? getCurrentPages() : []
+  const idx = pages.findIndex((p: any) => p && String(p.route || '').includes('pages/live62/index'))
+  if (idx >= 0 && pages.length - 1 - idx > 0) {
+    uni.navigateBack({ delta: pages.length - 1 - idx, fail: () => uni.reLaunch({ url: '/pages/live62/index' }) })
+    return
+  }
+  uni.reLaunch({ url: '/pages/live62/index' })
 }
 
 function openStaffPage() {
-  uni.navigateTo({ url: '/sub-manage/staff/index?tab=staff' })
+  uni.redirectTo({ url: '/sub-manage/staff/index?tab=staff' })
 }
 
 async function loadTree() {

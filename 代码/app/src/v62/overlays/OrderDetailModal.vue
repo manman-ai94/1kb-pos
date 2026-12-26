@@ -6,12 +6,22 @@ defineOptions({ options: { virtualHost: true } })
 // - 「原位全退冲回」增加两层差异化确认弹窗（第 1 层列明各支付方式精确可退金额与渠道属性 + 存酒提醒；第 2 层高危终极确认），按退款权限显隐
 import { computed, ref, watch } from 'vue'
 import { me } from '@/utils/session'
-import { state as coreState, fmt, closeOverlay } from '../core'
+import { state as coreState, fmt, openOverlay, closeOverlay } from '../core'
+import { itemUnitQty } from '../fmt'
 import { live, loadOrderDetailExtra, reopenClosedOrderFromDetail } from '../live'
 import { changeOrderChannel, reverseOrderInPlace } from '../logic/orders'
 
-const props = defineProps<{ oid: string }>()
+const props = defineProps<{ oid: string; prevOverlay?: { name: string; props?: any } | null }>()
 const state = coreState as any
+const hideGiftAmt = computed(() => !!(live.on && !me.perms.owner && me.perms.extPerms && me.perms.extPerms.hideGiftAmount))
+
+function goBackPrev() {
+  if (props.prevOverlay && props.prevOverlay.name) {
+    openOverlay(props.prevOverlay.name, props.prevOverlay.props || {})
+    return
+  }
+  closeOverlay()
+}
 
 const o = computed<any>(() => (state.orders || []).find((x: any) => x.id === props.oid))
 const canSwitchChannel = computed(() =>
@@ -44,7 +54,32 @@ const extra = computed<any>(() => {
   return e && e.oid === props.oid ? e : { loading: live.on, topups: [], gifts: [], staff: '' }
 })
 const topups = computed<any[]>(() => extra.value.topups || [])
-const gifts = computed<any[]>(() => extra.value.gifts || [])
+const gifts = computed<any[]>(() => {
+  const raw: any[] = extra.value.gifts || []
+  const out: any[] = []
+  const couponMap: Record<string, any> = {}
+  for (const g of raw) {
+    if (!g) continue
+    if (g.memberCoupon) {
+      const childSig = comboChildSummary(g.setChildren)
+      const key = `${g.batchId || 0}|${g.name || ''}|${g.unitName || ''}|${g.skuName || ''}|${g.recipeText || ''}|${childSig}|${g.voided ? 1 : 0}`
+      if (couponMap[key]) {
+        couponMap[key].qty = (Number(couponMap[key].qty) || 0) + (Number(g.qty) || 1)
+        couponMap[key]._couponCount = (Number(couponMap[key]._couponCount) || 1) + 1
+        if (couponMap[key].amount != null && g.amount != null) {
+          couponMap[key].amount = Math.round((Number(couponMap[key].amount) + Number(g.amount)) * 100) / 100
+        }
+        continue
+      }
+      const merged = { ...g, qty: Number(g.qty) || 1, _couponCount: 1 }
+      couponMap[key] = merged
+      out.push(merged)
+      continue
+    }
+    out.push(g)
+  }
+  return out
+})
 const marketingName = computed<string>(() => {
   if (o.value && o.value.marketing) return o.value.marketing
   if (extra.value && extra.value.staff) return extra.value.staff
@@ -175,12 +210,13 @@ async function confirmRefundAllFinal() {
 
 <template>
   <view v-if="o" class="absolute inset-0 pointer-events-auto flex flex-col justify-end" data-qa="order-detail-modal">
-    <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @touchmove.stop.prevent @click="closeOverlay()"></view>
+    <view class="absolute inset-0 bg-black/80 backdrop-blur-sm" @touchmove.stop.prevent @click="goBackPrev()"></view>
     <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3.5 k63-td-tall k64-safe-b flex flex-col overflow-hidden">
-      <!-- 顶部：放大桌台号 + 营销/支付方式/下单人清晰展示 -->
-      <view class="flex items-start justify-between gap-2 shrink-0">
+      <!-- 顶部：1.1.2 #6 返回按钮放左上角，返回前一状态页面 -->
+      <view class="flex items-start gap-2.5 shrink-0">
+        <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-sm flex items-center justify-center shrink-0 mt-0.5" data-qa="od-back-btn" @click="goBackPrev()">‹</view>
         <view class="min-w-0 flex-1 space-y-1.5">
-          <view class="flex items-baseline gap-2.5">
+          <view class="flex items-baseline gap-2.5 flex-wrap">
             <text class="font-display text-[24px] font-bold text-[#F4F6FA] leading-none">{{ o.table }}</text>
             <text class="text-xs font-medium text-[#CFD6E6]">订单详情</text>
             <text v-if="orderNo5Text" class="text-[10.5px] font-mono-num text-[#9DA4B8]">单号 {{ orderNo5Text }}</text>
@@ -196,7 +232,6 @@ async function confirmRefundAllFinal() {
             下单 {{ o.openedTime || o.time }} · 结清 {{ o.time }}
           </view>
         </view>
-        <view class="w-8 h-8 rounded-full btn-dark text-xs flex items-center justify-center shrink-0" @click="closeOverlay()">✕</view>
       </view>
 
       <view class="k63-td-seg shrink-0" style="margin-top:0;">
@@ -239,10 +274,10 @@ async function confirmRefundAllFinal() {
             <view v-for="(g, i) in gifts" :key="'gf' + i" :class="g.voided ? 'opacity-50' : ''">
               <view class="flex justify-between gap-2">
                 <view class="min-w-0 flex items-center gap-1.5">
-                  <text class="truncate" :class="g.voided ? 'line-through' : ''">{{ g.name }} ×{{ g.qty }}</text>
-                  <text class="k63-td-mini-tag shrink-0">{{ g.voided ? '退' : g.openGift ? '例送' : '赠' }}</text>
+                  <text class="truncate" :class="g.voided ? 'line-through' : ''">{{ g.name }} {{ itemUnitQty(g) }}</text>
+                  <text class="k63-td-mini-tag shrink-0" :style="g.memberCoupon && !g.voided ? 'color:#D7C2FF;border-color:rgba(215,194,255,0.36);background:rgba(215,194,255,0.12);' : ''">{{ g.voided ? (g._couponCount > 1 ? '退×' + g._couponCount : '退') : g.openGift ? '例送' : g.memberCoupon ? (g._couponCount > 1 ? '券×' + g._couponCount : '券') : '赠' }}</text>
                 </view>
-                <text class="font-mono-num shrink-0 text-[#8E93A4]" :class="g.voided ? 'line-through' : ''">{{ g.amount == null ? '' : '原价 ' + fmt(g.amount) }}</text>
+                <text class="font-mono-num shrink-0 text-[#8E93A4]" :class="g.voided ? 'line-through' : ''">{{ (hideGiftAmt || extra.giftMasked) ? '原价 --' : (g.amount == null ? '' : '原价 ' + fmt(g.amount)) }}</text>
               </view>
               <view v-if="g.recipeText" class="text-[10.5px] text-[#8E95A8]" style="white-space:normal;word-break:break-all;">做法：{{ g.recipeText }}</view>
               <view v-if="comboChildSummary(g.setChildren)" class="text-[10.5px] text-[#9DA4B8] mt-0.5" style="white-space:normal;word-break:break-all;">含：{{ comboChildSummary(g.setChildren) }}</view>
@@ -253,7 +288,7 @@ async function confirmRefundAllFinal() {
           <template v-if="tab === 0">
             <view class="p-3.5 rounded-2xl card-metal space-y-2 text-xs">
               <view v-for="(l, i) in o.lines" :key="i">
-                <view class="flex justify-between"><text>{{ l.name }} ×{{ l.qty }}</text><text class="font-mono-num">{{ fmt(l.price * l.qty) }}</text></view>
+                <view class="flex justify-between gap-2"><text class="truncate">{{ l.name }} {{ itemUnitQty(l) }}</text><text class="font-mono-num shrink-0">{{ fmt(l.price * l.qty) }}</text></view>
                 <view v-if="l.recipeText" class="text-[10.5px] text-[#8E95A8]" style="white-space:normal;word-break:break-all;">做法：{{ l.recipeText }}</view>
                 <view v-if="consumeLineComboText(l, i)" class="text-[10.5px] text-[#9DA4B8] mt-0.5" style="white-space:normal;word-break:break-all;">含：{{ consumeLineComboText(l, i) }}</view>
               </view>

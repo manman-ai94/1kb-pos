@@ -15,6 +15,9 @@ public class BarTableBatchReqVO {
     @NotNull(message = "起始号不能为空")
     @Min(value = 0, message = "起始号不能是负数") @Max(value = 9999, message = "起始号太大")
     private Integer start;
+    /** 1.1.2 #2a：起始序号前导 0 位数（如输入 01 则传 2，001 传 3；空或 <=1 不补零） */
+    @Min(value = 0, message = "补零位数不能是负数") @Max(value = 6, message = "补零位数最多 6 位")
+    private Integer padWidth;
     /** 1.0.12 新增#5c：终止号（与 count 二选一；传入 end 时按 start..end 区间生成并跳过 excludeDigits） */
     @Min(value = 0, message = "终止号不能是负数") @Max(value = 9999, message = "终止号太大")
     private Integer end;

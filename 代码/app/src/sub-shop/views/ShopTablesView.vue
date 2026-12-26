@@ -5,14 +5,16 @@
 // - 批量新增桌台：选区域、人数(默认2)、低消、名称前缀(选填)、起止数字、排除数字(如 4,7)、后缀(选填) + 实时预览
 // - 下载桌台码（5A）：默认全选，支持按区域/单桌勾选；小程序串行绘制 1080×1620 桌贴存相册带进度与停止，H5 支持拼图总览大图下载
 defineOptions({ options: { virtualHost: true } })
-import { computed, getCurrentInstance, onUnmounted, ref } from 'vue'
+import { computed, getCurrentInstance, onUnmounted, ref, watch } from 'vue'
 import { state as coreState, fmt, showToast } from '../../v62/core'
 import { closeShopScreen } from '../../v62/shopBridge'
-import { live, shopBatchAddTables, shopBatchSaveTableRules } from '../shopLive'
+import { live, shopBatchAddTables, shopBatchSaveTableRules, shopCreateArea } from '../shopLive'
 import { openEditTableMinModal, openAddTableModal } from '../../v62/logic/shop63'
 import { me } from '@/utils/session'
 import { qrMatrix } from '@/utils/qr'
 import { getTableQrImage } from '@/api/bar'
+import { API_BASE } from '@/utils/config'
+import { authHeader } from '@/utils/request'
 
 declare const wx: any
 
@@ -24,6 +26,25 @@ const shopCats = computed<any[]>(() => shop.value.cats || [])
 const shopProducts = computed<any[]>(() => (shop.value.products || []).filter((p: any) => !p.off))
 const tableRulesById = computed<Record<number, any>>(() => shop.value.tableRulesById || state.tableRulesById || {})
 const activeAreaId = ref<number>(0)
+// 1.1.2 #2a：左区域上方快速添加区域
+const areaAddOpen = ref(false)
+const areaAddName = ref('')
+async function submitAddArea() {
+  const newId = await shopCreateArea(areaAddName.value)
+  if (newId) {
+    areaAddOpen.value = false
+    areaAddName.value = ''
+    activeAreaId.value = newId
+  }
+}
+// 1.1.2 #2b：支持从桌台长卡片直接跳入单桌规则配置
+watch(() => state._openTableRuleId, (tid) => {
+  const n = Number(tid || 0)
+  if (n > 0) {
+    state._openTableRuleId = 0
+    openRuleModal(n)
+  }
+})
 
 function ruleOf(tableId: number): any {
   return tableRulesById.value[Number(tableId)] || null
@@ -78,31 +99,34 @@ function openBatchModal() {
   batchOpen.value = true
 }
 
-const batchPreview = computed<{ list: string[]; err: string }>(() => {
-  const s = parseInt(bStart.value.trim(), 10)
-  const e = parseInt(bEnd.value.trim(), 10)
-  if (!Number.isFinite(s) || !Number.isFinite(e) || s < 0 || e < s) {
-    return { list: [], err: '请输入有效的起止序号（终止号不小于起始号）' }
+const batchPreview = computed<{ list: string[]; padWidth: number; err: string }>(() => {
+  const rawStart = bStart.value.trim()
+  const rawEnd = bEnd.value.trim()
+  const s = parseInt(rawStart, 10)
+  const e = parseInt(rawEnd, 10)
+  if (!rawStart || !rawEnd || !Number.isFinite(s) || !Number.isFinite(e) || s < 0 || e < s) {
+    return { list: [], padWidth: 0, err: '请输入有效的起止序号（终止号不小于起始号）' }
   }
-  if (e - s > 500) return { list: [], err: '起止序号跨度最多 500' }
+  if (e - s > 500) return { list: [], padWidth: 0, err: '起止序号跨度最多 500' }
+  const padWidth = /^0\d+$/.test(rawStart) ? Math.min(6, rawStart.length) : 0
   const excludes = bExclude.value
     .split(/[,，\s]+/)
     .map((x) => x.trim())
     .filter(Boolean)
   if (excludes.some((x) => !/^\d+$/.test(x))) {
-    return { list: [], err: '不包含数字仅可填数字并用逗号隔开（如 4,7）' }
+    return { list: [], padWidth, err: '不包含数字仅可填数字并用逗号隔开（如 4,7）' }
   }
   const pref = bPrefix.value.trim().toUpperCase()
   const suff = bSuffix.value.trim().toUpperCase()
   const out: string[] = []
   for (let n = s; n <= e; n++) {
-    const str = String(n)
+    const str = padWidth > 1 ? String(n).padStart(padWidth, '0') : String(n)
     if (excludes.some((ex) => str.includes(ex))) continue
-    out.push(`${pref}${n}${suff}`)
-    if (out.length > 100) return { list: out.slice(0, 100), err: '单次批量新增最多 100 张桌台' }
+    out.push(`${pref}${str}${suff}`)
+    if (out.length > 100) return { list: out.slice(0, 100), padWidth, err: '单次批量新增最多 100 张桌台' }
   }
-  if (!out.length) return { list: [], err: '区间内序号已全部被排除' }
-  return { list: out, err: '' }
+  if (!out.length) return { list: [], padWidth, err: '区间内序号已全部被排除' }
+  return { list: out, padWidth, err: '' }
 })
 
 async function commitBatchCreate() {
@@ -113,6 +137,7 @@ async function commitBatchCreate() {
     suffix: bSuffix.value,
     start: bStart.value,
     end: bEnd.value,
+    padWidth: batchPreview.value.padWidth,
     excludeDigits: bExclude.value,
     seats: bSeats.value,
     min: bMin.value,
@@ -120,8 +145,11 @@ async function commitBatchCreate() {
   if (ok) batchOpen.value = false
 }
 
-// ==================== 新增#5d（5A）：批量下载桌台二维码 ====================
+// ==================== 新增#5d（5A）& 1.1.2 #2c：批量下载桌台二维码（图片 / ZIP 双模式） ====================
 const qrModalOpen = ref(false)
+const qrMode = ref<'image' | 'zip'>('image')
+const isQrImageMode = computed(() => qrMode.value === 'image')
+const isQrZipMode = computed(() => qrMode.value === 'zip')
 const qrAreaId = ref<number>(0)
 const qrPickedIds = ref<number[]>([])
 const qrExporting = ref(false)
@@ -309,21 +337,212 @@ async function loadMpQrImage(cvs: any, b64: string, tableId: number): Promise<an
   return null
 }
 
-onUnmounted(() => {
+let batchZipTmpFile = ''
+let activeZipTask: any = null
+let activeZipAbort: AbortController | null = null
+function unlinkMpFile(path: string) {
+  // #ifdef MP-WEIXIN
+  if (path) {
+    try { uni.getFileSystemManager().unlink({ filePath: path, fail: () => {} } as any) } catch (_) {}
+  }
+  // #endif
+}
+function dropBatchZipFile() {
+  unlinkMpFile(batchZipTmpFile)
+  batchZipTmpFile = ''
+}
+function stopQrExport() {
   qrCancelFlag.value = true
+  try { if (activeZipAbort) activeZipAbort.abort() } catch (_) {}
+  activeZipAbort = null
+  try { if (activeZipTask && typeof activeZipTask.abort === 'function') activeZipTask.abort() } catch (_) {}
+  activeZipTask = null
+}
+
+onUnmounted(() => {
+  stopQrExport()
   dropBatchQrFile()
+  dropBatchZipFile()
 })
+
+async function startBatchQrZipExport(targets: any[], shopTitle: string) {
+  if (targets.length > 100) {
+    showToast('单次 ZIP 打包最多 100 桌，请按区域分批勾选', true)
+    return
+  }
+  const ids = targets.map((t: any) => Number(t.id)).filter((n: number) => n > 0)
+  const url = `${API_BASE}/bar/table/qr-zip?ids=${ids.join(',')}`
+  const safeShop = String(shopTitle || '1Kb').replace(/[\\/:*?"<>|\s]+/g, '_')
+  const zipFileName = `${safeShop}-桌台码(${ids.length}桌).zip`
+  qrExporting.value = true
+  qrCancelFlag.value = false
+  qrDoneCnt.value = 0
+  qrTotalCnt.value = ids.length
+  qrCurNo.value = ''
+
+  // #ifdef H5
+  try {
+    activeZipAbort = typeof AbortController !== 'undefined' ? new AbortController() : null
+    const resp = await fetch(url, {
+      headers: authHeader(),
+      signal: activeZipAbort ? activeZipAbort.signal : undefined,
+    })
+    if (qrCancelFlag.value) return
+    if (!resp.ok) {
+      let msg = '打包 ZIP 失败，请重试'
+      try { const j = await resp.json(); if (j && j.msg) msg = String(j.msg) } catch (_) {}
+      showToast(msg, true)
+      return
+    }
+    const ct = (resp.headers.get('content-type') || '').toLowerCase()
+    if (!ct.includes('zip') && !ct.includes('octet-stream')) {
+      let msg = '打包 ZIP 失败，请重试'
+      try { const j = await resp.json(); if (j && j.msg) msg = String(j.msg) } catch (_) {}
+      showToast(msg, true)
+      return
+    }
+    const blob = await resp.blob()
+    if (qrCancelFlag.value) return
+    const objUrl = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = objUrl
+    a.download = zipFileName
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(objUrl), 5000)
+    qrDoneCnt.value = ids.length
+    showToast(`已下载 ${ids.length} 桌二维码 ZIP 打包文件`)
+  } catch (e: any) {
+    if (!qrCancelFlag.value && (!e || e.name !== 'AbortError')) {
+      showToast('网络异常，ZIP 打包下载失败', true)
+    }
+  } finally {
+    activeZipAbort = null
+    qrExporting.value = false
+  }
+  // #endif
+
+  // #ifdef MP-WEIXIN
+  try {
+    dropBatchZipFile()
+    const baseDir = (typeof wx !== 'undefined' && wx.env && wx.env.USER_DATA_PATH) ? wx.env.USER_DATA_PATH : ''
+    if (!baseDir) {
+      showToast('当前环境不支持打包下载 ZIP，请改选「生成图片」', true)
+      return
+    }
+    const targetPath = `${baseDir}/table-qr-${Date.now()}.zip`
+    const dl: { ok: boolean; filePath: string; msg?: string } = await new Promise((resolve) => {
+      activeZipTask = uni.downloadFile({
+        url,
+        header: authHeader(),
+        filePath: targetPath,
+        success: (res: any) => {
+          const savedPath = (res && (res.filePath || res.tempFilePath)) || targetPath
+          if (qrCancelFlag.value) {
+            unlinkMpFile(savedPath)
+            resolve({ ok: false, filePath: '' })
+            return
+          }
+          // 1.1.2 P1-2：大小写不敏感校验 Content-Type，杜绝 Yudao HTTP 200 JSON 报错被当作损坏 .zip 发出
+          const hdrs = (res && res.header) || {}
+          let ct = ''
+          for (const k of Object.keys(hdrs)) {
+            if (String(k).toLowerCase() === 'content-type') {
+              ct = String(hdrs[k] || '').toLowerCase()
+              break
+            }
+          }
+          const isZip = !!(res && res.statusCode === 200 && (ct.includes('zip') || ct.includes('octet-stream')))
+          if (isZip) {
+            resolve({ ok: true, filePath: savedPath })
+            return
+          }
+          // 读取错误响应体中的 JSON msg 并立刻清理落盘异常文件
+          try {
+            uni.getFileSystemManager().readFile({
+              filePath: savedPath,
+              encoding: 'utf8',
+              success: (rf: any) => {
+                unlinkMpFile(savedPath)
+                let msg = '服务端打包失败，请稍后重试'
+                try {
+                  const parsed = JSON.parse(String((rf && rf.data) || ''))
+                  if (parsed && parsed.msg) msg = String(parsed.msg)
+                } catch (_) {}
+                resolve({ ok: false, filePath: '', msg })
+              },
+              fail: () => {
+                unlinkMpFile(savedPath)
+                resolve({ ok: false, filePath: '', msg: '服务端打包失败，请稍后重试' })
+              },
+            } as any)
+          } catch (_) {
+            unlinkMpFile(savedPath)
+            resolve({ ok: false, filePath: '', msg: '服务端打包失败，请稍后重试' })
+          }
+        },
+        fail: () => {
+          unlinkMpFile(targetPath)
+          resolve({ ok: false, filePath: '', msg: qrCancelFlag.value ? '' : '下载 ZIP 失败，请检查网络' })
+        },
+      })
+    })
+    activeZipTask = null
+    if (qrCancelFlag.value) {
+      if (dl.filePath) unlinkMpFile(dl.filePath)
+      return
+    }
+    if (!dl.ok || !dl.filePath) {
+      if (dl.msg) showToast(dl.msg, true)
+      return
+    }
+    batchZipTmpFile = dl.filePath
+    qrDoneCnt.value = ids.length
+    if (typeof wx !== 'undefined' && typeof wx.shareFileMessage === 'function') {
+      await new Promise<void>((resolve) => {
+        wx.shareFileMessage({
+          filePath: dl.filePath,
+          fileName: zipFileName,
+          success: () => { showToast(`已发送 ${ids.length} 桌二维码 ZIP 包`); resolve() },
+          fail: (err: any) => {
+            const em = String((err && err.errMsg) || '')
+            if (!/cancel/i.test(em)) {
+              showToast('当前环境不支持直接转发文件，请改选「生成图片」存相册', true)
+            }
+            resolve()
+          },
+        })
+      })
+    } else {
+      showToast('已生成 ZIP，当前版本请改选「生成图片」存相册或用电脑浏览器下载', true)
+    }
+  } finally {
+    activeZipTask = null
+    qrExporting.value = false
+  }
+  // #endif
+
+  // #ifndef H5
+  // #ifndef MP-WEIXIN
+  qrExporting.value = false
+  showToast('当前平台暂不支持 ZIP 打包，请改选「生成图片」', true)
+  // #endif
+  // #endif
+}
 
 async function startBatchQrExport() {
   if (qrExporting.value) return
   const targets = tables.value.filter((t: any) => qrPickedIds.value.includes(Number(t.id)))
   if (!targets.length) return showToast('请先选择要下载桌台码的桌台', true)
+  const shopTitle = state.shopName || (me as any).shopName || '1Kb'
+  if (qrMode.value === 'zip') {
+    await startBatchQrZipExport(targets, shopTitle)
+    return
+  }
   qrExporting.value = true
   qrCancelFlag.value = false
   qrNeedAuth.value = false
   qrDoneCnt.value = 0
   qrTotalCnt.value = targets.length
-  const shopTitle = state.shopName || (me as any).shopName || '1Kb'
 
   // #ifdef H5
   try {
@@ -723,6 +942,11 @@ async function onRulePrimaryClick() {
       <scroll-view scroll-y enhanced :show-scrollbar="false" class="shrink-0 no-scrollbar border-r border-white/[0.06] bg-[#08080C]" style="width:90px;height:100%;">
         <view class="p-2 space-y-1.5 pb-8">
           <view
+            class="px-2 py-2 rounded-xl text-[10.5px] text-center font-medium text-[#E5E8F0] border border-white/[0.14] bg-white/[0.06]"
+            data-qa="shop-tables-add-area"
+            @click="areaAddName = ''; areaAddOpen = true"
+          >+ 区域</view>
+          <view
             class="px-2 py-2.5 rounded-xl text-[11px] truncate"
             :class="activeAreaId === 0 ? 'btn-silver font-semibold' : 'text-[#9DA4B8]'"
             data-qa="shop-tables-area-all"
@@ -817,12 +1041,12 @@ async function onRulePrimaryClick() {
 
             <view class="grid grid-cols-2 gap-2">
               <view class="space-y-1">
-                <view class="text-[10.5px] text-[#8E95A8]">起始序号（限数字）</view>
-                <input type="number" :maxlength="4" :value="bStart" placeholder="1" placeholder-style="color:#6A6E80" class="w-full px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" data-qa="batch-tbl-start" @input="bStart = val($event).replace(/\D/g, '')" />
+                <view class="text-[10.5px] text-[#8E95A8]">起始序号（支持前导 0，如 01）</view>
+                <input type="text" :maxlength="6" :value="bStart" placeholder="如 1 或 01" placeholder-style="color:#6A6E80" class="w-full px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" data-qa="batch-tbl-start" @input="bStart = val($event).replace(/\D/g, '')" />
               </view>
               <view class="space-y-1">
                 <view class="text-[10.5px] text-[#8E95A8]">终止序号（限数字）</view>
-                <input type="number" :maxlength="4" :value="bEnd" placeholder="10" placeholder-style="color:#6A6E80" class="w-full px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" data-qa="batch-tbl-end" @input="bEnd = val($event).replace(/\D/g, '')" />
+                <input type="text" :maxlength="6" :value="bEnd" placeholder="如 10" placeholder-style="color:#6A6E80" class="w-full px-3 py-2 rounded-xl bg-[#08080C] border border-white/[0.1] font-mono-num text-xs text-[#F3F4F8]" data-qa="batch-tbl-end" @input="bEnd = val($event).replace(/\D/g, '')" />
               </view>
             </view>
 
@@ -862,6 +1086,22 @@ async function onRulePrimaryClick() {
           <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center" @click="!qrExporting && (qrModalOpen = false)">✕</view>
         </view>
 
+        <!-- 1.1.2 #2c：下载方式二选一（生成图片存相册 / 直接打包 ZIP 转发微信） -->
+        <view class="grid grid-cols-2 gap-1.5 pb-2 shrink-0" data-qa="shop-table-qr-mode-bar">
+          <view
+            class="as-btn py-2 px-2 rounded-xl text-[11px] text-center"
+            :class="isQrImageMode ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'"
+            data-qa="shop-table-qr-mode-img"
+            @click="!qrExporting && (qrMode = 'image')"
+          >生成图片（存相册）</view>
+          <view
+            class="as-btn py-2 px-2 rounded-xl text-[11px] text-center"
+            :class="isQrZipMode ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'"
+            data-qa="shop-table-qr-mode-zip"
+            @click="!qrExporting && (qrMode = 'zip')"
+          >打包 ZIP（发微信/打印）</view>
+        </view>
+
         <view class="flex items-center justify-between gap-2 pb-2 shrink-0">
           <view class="flex items-center gap-1.5 flex-wrap flex-1 min-w-0">
             <view class="as-btn px-2.5 py-1 rounded-full text-[10.5px]" :class="qrAreaId === 0 ? 'btn-silver font-semibold' : 'btn-dark text-[#9DA4B8]'" @click="qrAreaId = 0">全部</view>
@@ -886,8 +1126,8 @@ async function onRulePrimaryClick() {
         </scroll-view>
 
         <view v-if="qrExporting" class="py-2 px-3 mb-2 rounded-xl bg-white/[0.05] flex items-center justify-between text-xs shrink-0">
-          <text class="text-[#CFD6E6] font-mono-num">正在导出 {{ qrDoneCnt }}/{{ qrTotalCnt }} · {{ qrCurNo }} 桌…</text>
-          <view class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10.5px] text-[#E5687D]" @click="qrCancelFlag = true">停止</view>
+          <text class="text-[#CFD6E6] font-mono-num">{{ isQrZipMode ? ('正在打包 ZIP（共 ' + qrTotalCnt + ' 桌）…') : ('正在导出 ' + qrDoneCnt + '/' + qrTotalCnt + ' · ' + qrCurNo + ' 桌…') }}</text>
+          <view class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10.5px] text-[#E5687D]" @click="stopQrExport()">停止</view>
         </view>
         <view v-if="qrNeedAuth" class="py-2 px-3 mb-2 rounded-xl bg-white/[0.05] flex items-center justify-between gap-2 text-[10.5px] shrink-0">
           <text class="text-[#E5687D]">需要相册写入权限才能批量存桌贴码</text>
@@ -896,7 +1136,7 @@ async function onRulePrimaryClick() {
 
         <view class="grid grid-cols-2 gap-2 pt-2.5 border-t border-white/[0.06] shrink-0">
           <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" @click="!qrExporting && (qrModalOpen = false)">关闭</view>
-          <view class="as-btn py-2.5 rounded-full btn-vapor text-xs text-center font-medium" data-qa="shop-table-qr-export-btn" @click="startBatchQrExport()">{{ qrExporting ? '导出中…' : ('下载已选 (' + qrPickedIds.length + ')') }}</view>
+          <view class="as-btn py-2.5 rounded-full btn-vapor text-xs text-center font-medium" data-qa="shop-table-qr-export-btn" @click="startBatchQrExport()">{{ qrExporting ? (qrMode === 'zip' ? '打包中…' : '导出中…') : (qrMode === 'zip' ? ('打包 ZIP (' + qrPickedIds.length + ')') : ('生成图片 (' + qrPickedIds.length + ')')) }}</view>
         </view>
 
         <!-- #ifndef H5 -->
@@ -1110,6 +1350,28 @@ async function onRulePrimaryClick() {
         <view class="grid grid-cols-3 gap-2 pt-3 border-t border-white/[0.06] shrink-0">
           <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" @click="ruleOpen = false">关闭</view>
           <view class="col-span-2 as-btn py-2.5 rounded-full btn-vapor text-xs text-center font-medium" data-qa="rule-save-btn" @click="onRulePrimaryClick()">{{ ruleSaveLabel }}</view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 1.1.2 #2a：快速添加区域轻弹窗 -->
+    <view v-if="areaAddOpen" class="absolute inset-0 z-40 flex items-center justify-center p-5" data-qa="shop-tables-add-area-modal">
+      <view class="absolute inset-0 bg-black/80" @click="areaAddOpen = false"></view>
+      <view class="relative z-10 w-full max-w-[310px] rounded-2xl bg-[#101016] border border-white/[0.14] p-5 space-y-3">
+        <view class="text-sm font-semibold text-[#F4F6FA]">添加桌台区域</view>
+        <input
+          type="text"
+          :maxlength="20"
+          :value="areaAddName"
+          placeholder="如：大厅 / 卡座区 / 包厢"
+          placeholder-style="color:#6A6E80"
+          class="w-full px-3.5 py-2.5 rounded-xl bg-[#08080C] border border-white/[0.1] text-sm text-[#F3F4F8]"
+          data-qa="shop-tables-add-area-input"
+          @input="areaAddName = val($event)"
+        />
+        <view class="grid grid-cols-2 gap-2 pt-1">
+          <view class="as-btn py-2.5 rounded-full btn-dark text-xs text-center text-[#CFD6E6]" @click="areaAddOpen = false">取消</view>
+          <view class="as-btn py-2.5 rounded-full btn-vapor text-xs font-semibold text-center" data-qa="shop-tables-add-area-ok" @click="submitAddArea()">确认添加</view>
         </view>
       </view>
     </view>

@@ -8,16 +8,22 @@ import cn.iocoder.yudao.module.bar.controller.admin.floor.vo.BarTableRespVO;
 import cn.iocoder.yudao.module.bar.controller.admin.floor.vo.BarTableSaveReqVO;
 import cn.iocoder.yudao.module.bar.enums.BarRoles;
 import cn.iocoder.yudao.module.bar.service.BarFloorService;
+import cn.iocoder.yudao.module.bar.service.BarTableQrZipService;
 import cn.iocoder.yudao.module.bar.service.BarTableRuleService;
 import cn.iocoder.yudao.module.bar.service.BarWxCodeService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.Resource;
 import jakarta.validation.Valid;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
@@ -36,6 +42,8 @@ public class BarTableController {
     private BarFloorService floorService;
     @Resource
     private BarWxCodeService wxCodeService;
+    @Resource
+    private BarTableQrZipService tableQrZipService;
     @Resource
     private BarTableRuleService tableRuleService;
 
@@ -82,6 +90,18 @@ public class BarTableController {
     @PreAuthorize(BarRoles.ADMIN)
     public CommonResult<BarWxCodeService.QrImage> qrImage(@RequestParam("id") Long id) {
         return success(wxCodeService.tableQr(id));
+    }
+
+    @GetMapping("/qr-zip")
+    @Operation(summary = "1.1.2 #2c 批量打包桌台码海报为 ZIP 文件（最多 100 桌，按当前门店隔离，要后台管理）")
+    @PreAuthorize(BarRoles.ADMIN)
+    public ResponseEntity<byte[]> qrZip(@RequestParam("ids") List<Long> ids) {
+        byte[] zipBytes = tableQrZipService.buildTablesQrZip(ids);
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.parseMediaType("application/zip"));
+        headers.setContentDisposition(ContentDisposition.attachment().filename("table-qr.zip", StandardCharsets.UTF_8).build());
+        headers.setCacheControl("no-store");
+        return ResponseEntity.ok().headers(headers).body(zipBytes);
     }
 
     @GetMapping("/get")

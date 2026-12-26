@@ -929,41 +929,38 @@ public class BarMemberCouponService {
             plannedList.add(placeItems);
         }
 
-        // 1.0.13-rc2 P1-1：按批次序号（ridBase:1..N）做严格幂等重放判定，彻底阻断换券双核销与改 itemPicks 静默吞参
+        // 1.1.2 #7：同一次验券操作将所有券的 PlaceItem 扁平合并入单个 BarOrderBatchDO（操作一次验券生成一次订单，同时保留每张券 1:1 usedItemId 绑定与单张退券能力）
+        List<BarOrderService.PlaceItem> allPlaceItems = new ArrayList<>();
+        int[] sliceOffsets = new int[lockedCoupons.size()];
+        int[] sliceCounts = new int[lockedCoupons.size()];
+        for (int i = 0; i < plannedList.size(); i++) {
+            sliceOffsets[i] = allPlaceItems.size();
+            List<BarOrderService.PlaceItem> one = plannedList.get(i);
+            sliceCounts[i] = one.size();
+            allPlaceItems.addAll(one);
+        }
+
+        // 1.0.13-rc2 P1-1 & 1.1.2 #7：单批次幂等重放判定（ridBase:b），阻断换券双核销与改 itemPicks 静默吞参
         String ridBase = (requestId == null || requestId.isBlank()) ? null
                 : cn.hutool.crypto.digest.DigestUtil.sha256Hex(requestId.trim()).substring(0, 20);
-        if (ridBase != null) {
-            List<String> probeRids = new ArrayList<>(lockedCoupons.size() + 1);
-            for (int seq = 1; seq <= lockedCoupons.size() + 1; seq++) {
-                probeRids.add(ridBase + ":" + seq);
-            }
-            List<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO> existedBatches = batchMapper.selectList(
-                    new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO>()
-                            .in(cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO::getRequestId, probeRids));
-            if (!existedBatches.isEmpty()) {
-                if (existedBatches.size() != lockedCoupons.size()) {
+        String singleBatchRid = ridBase == null ? null : (ridBase + ":b");
+        if (singleBatchRid != null) {
+            cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO existedBatch = batchMapper.selectOne(
+                    cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO::getRequestId, singleBatchRid);
+            if (existedBatch != null) {
+                if (!orderId.equals(existedBatch.getOrderId())
+                        || !orderService.matchesCouponPlaceBatch(existedBatch, order, allPlaceItems)) {
                     throw exception(REQUEST_ID_REUSED);
                 }
-                java.util.Map<String, cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO> byRid = new java.util.HashMap<>(existedBatches.size() * 2);
-                for (cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO eb : existedBatches) {
-                    byRid.put(eb.getRequestId(), eb);
-                }
                 List<RedeemResult> replayed = new ArrayList<>(lockedCoupons.size());
-                for (int i = 0; i < lockedCoupons.size(); i++) {
-                    BarMemberCouponDO c = lockedCoupons.get(i);
-                    cn.iocoder.yudao.module.bar.dal.dataobject.BarOrderBatchDO eb = byRid.get(ridBase + ":" + (i + 1));
-                    if (eb == null
-                            || !orderId.equals(eb.getOrderId())
-                            || !Integer.valueOf(BarMemberCouponDO.STATUS_USED).equals(c.getStatus())
+                for (BarMemberCouponDO c : lockedCoupons) {
+                    if (!Integer.valueOf(BarMemberCouponDO.STATUS_USED).equals(c.getStatus())
                             || !orderId.equals(c.getUsedOrderId())
                             || c.getUsedItemId() == null) {
                         throw exception(REQUEST_ID_REUSED);
                     }
                     BarOrderItemDO usedItem = itemMapper.selectById(c.getUsedItemId());
-                    if (usedItem == null || !eb.getId().equals(usedItem.getBatchId())) {
-                        throw exception(REQUEST_ID_REUSED);
-                    }
-                    if (!orderService.matchesCouponPlaceBatch(eb, order, plannedList.get(i))) {
+                    if (usedItem == null || !existedBatch.getId().equals(usedItem.getBatchId())) {
                         throw exception(REQUEST_ID_REUSED);
                     }
                     replayed.add(new RedeemResult(c.getId(), c.getUsedItemId(), c.getProductId(),
@@ -998,22 +995,25 @@ public class BarMemberCouponService {
             validateTemplateRules(order, coupon, "cashier", BarCouponTemplateDO.TYPE_PRODUCT, nextBatchCnt);
         }
 
-        // 1.0.13-rc2 P2-2：多张跨 SKU 商品券进入落单循环前，按全局 sku_id ASC 一次性预锁全部 bar_sku_soldout 行防 AB-BA 死锁
+        // 1.0.13-rc2 P2-2：多张跨 SKU 商品券进入落单前，按全局 sku_id ASC 一次性预锁全部 bar_sku_soldout 行防 AB-BA 死锁
         prelockCouponSoldoutSkusAsc(plannedList);
+
+        String batchRemark = lockedCoupons.size() == 1
+                ? ("商品券核销 " + lockedCoupons.get(0).getCode())
+                : ("商品券核销 ×" + lockedCoupons.size() + "张");
+        Long batchId = orderService.placeOrderForCoupon(orderId, allPlaceItems, batchRemark, singleBatchRid);
+        List<BarOrderItemDO> allPlaced = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                .eq(BarOrderItemDO::getBatchId, batchId)
+                .in(BarOrderItemDO::getKind, List.of(BarOrderItemDO.KIND_NORMAL, BarOrderItemDO.KIND_SET))
+                .orderByAsc(BarOrderItemDO::getId));
+        if (allPlaced.size() != allPlaceItems.size()) {
+            throw exception(ADJUST_ITEM_NOT_EXISTS);
+        }
 
         List<RedeemResult> results = new ArrayList<>(lockedCoupons.size());
         for (int i = 0; i < lockedCoupons.size(); i++) {
             BarMemberCouponDO coupon = lockedCoupons.get(i);
-            List<BarOrderService.PlaceItem> placeItems = plannedList.get(i);
-            String placeRid = ridBase == null ? null : (ridBase + ":" + (i + 1));
-            Long batchId = orderService.placeOrderForCoupon(orderId, placeItems, "商品券核销 " + coupon.getCode(), placeRid);
-            List<BarOrderItemDO> placedList = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
-                    .eq(BarOrderItemDO::getBatchId, batchId)
-                    .in(BarOrderItemDO::getKind, List.of(BarOrderItemDO.KIND_NORMAL, BarOrderItemDO.KIND_SET))
-                    .orderByAsc(BarOrderItemDO::getId));
-            if (placedList.size() != placeItems.size()) {
-                throw exception(ADJUST_ITEM_NOT_EXISTS);
-            }
+            List<BarOrderItemDO> placedList = allPlaced.subList(sliceOffsets[i], sliceOffsets[i] + sliceCounts[i]);
             for (BarOrderItemDO pItem : placedList) {
                 adjustService.giftItemByCoupon(pItem.getId(), pItem.getQuantity(), "商品券核销：" + coupon.getCode());
             }

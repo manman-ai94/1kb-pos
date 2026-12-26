@@ -600,6 +600,102 @@ export async function shopSaveTableMin(tableId: number, minYuan: any, seatsVal?:
     return true
   } catch (e) { fail(e); return false } finally { live.busy = false }
 }
+/** 1.1.2 #2a：桌台管理左栏随手新增区域 */
+export async function shopCreateArea(rawName: string): Promise<number | null> {
+  if (!shopCan()) { showToast('仅店主/店长可新增区域', true); return null }
+  if (live.busy) return null
+  const name = String(rawName || '').trim()
+  if (!name) { showToast('请输入区域名称', true); return null }
+  if (name.length > 20) { showToast('区域名称最多 20 个字', true); return null }
+  const s = box()
+  const dup = (s.areas || []).find((a: any) => String(a.name || '').trim() === name)
+  if (dup) { showToast(`区域「${name}」已存在`); return Number(dup.id) }
+  live.busy = true
+  try {
+    const newId = await Api.createShopArea({ name, sort: (s.areas || []).length + 1 })
+    const id = Number(newId)
+    showToast(`已新增区域「${name}」`)
+    await loadShopTables()
+    refreshTables().catch(() => {})
+    return Number.isFinite(id) && id > 0 ? id : null
+  } catch (e) { fail(e); return null } finally { live.busy = false }
+}
+
+/** 1.1.2 #2b：修改桌台（改号/改区域由后端强制校验空台，非空返回明确错误文案供弹窗展示） */
+export async function shopUpdateTable(f: {
+  id: number
+  areaId: number
+  no: string
+  seats: any
+  min: any
+}): Promise<{ ok: boolean; msg?: string }> {
+  if (!shopCan()) {
+    const msg = '仅店主/店长可修改桌台'
+    showToast(msg, true)
+    return { ok: false, msg }
+  }
+  if (live.busy) return { ok: false }
+  const rawNo = String(f.no || '').trim()
+  const rawSeats = String(f.seats == null ? '' : f.seats).trim()
+  const seats = rawSeats === '' ? 2 : Math.round(Number(rawSeats))
+  const rawMin = String(f.min == null ? '' : f.min).trim()
+  if (rawMin && (!/^\d+(\.\d{1,2})?$/.test(rawMin) || !Number.isFinite(Number(rawMin)))) {
+    const msg = '低消金额格式不正确（请输入最多 2 位小数的非负数字）'
+    showToast(msg, true)
+    return { ok: false, msg }
+  }
+  const v = rawMin ? Math.max(0, Number(rawMin)) : 0
+  if (!f.areaId) { const msg = '请选择所属区域'; showToast(msg, true); return { ok: false, msg } }
+  if (!rawNo) { const msg = '请填写桌台号'; showToast(msg, true); return { ok: false, msg } }
+  if (rawNo.length > 16) { const msg = '桌台号最多 16 个字符'; showToast(msg, true); return { ok: false, msg } }
+  if (!Number.isFinite(seats) || seats < 1 || seats > 99) { const msg = '桌台人数填 1 到 99'; showToast(msg, true); return { ok: false, msg } }
+  live.busy = true
+  try {
+    const latest = await Api.getShopTable(f.id)
+    const oldNo = latest && latest.no != null ? String(latest.no) : ''
+    // 1.1.2 P2-8：仅当用户实际改动桌号时才转大写，避免原小写桌号在座仅改人数/低消时误触发改号拦截
+    const finalNo = rawNo === oldNo ? oldNo : rawNo.toUpperCase()
+    await Api.updateShopTable({
+      id: f.id,
+      areaId: f.areaId,
+      no: finalNo,
+      seats,
+      status: latest && latest.status != null ? latest.status : 0,
+      minSpend: fen(v),
+    })
+    showToast(`已保存 ${finalNo} 设置`)
+    await loadShopTables()
+    refreshTables().catch(() => {})
+    return { ok: true }
+  } catch (e: any) {
+    const msg = (e && e.message) ? String(e.message) : '修改桌台失败，请重试'
+    showToast(msg, true)
+    return { ok: false, msg }
+  } finally { live.busy = false }
+}
+
+/** 1.1.2 #2b：删除桌台（仅空台允许，非空后端拦截并返回原因） */
+export async function shopDeleteTable(id: number, no: string): Promise<{ ok: boolean; msg?: string }> {
+  if (!shopCan()) {
+    const msg = '仅店主/店长可删除桌台'
+    showToast(msg, true)
+    return { ok: false, msg }
+  }
+  if (live.busy || !id) return { ok: false }
+  live.busy = true
+  try {
+    await Api.deleteShopTable(id)
+    showToast(`已删除桌台 ${no || ''}`)
+    await loadShopTables()
+    refreshTables().catch(() => {})
+    return { ok: true }
+  } catch (e: any) {
+    const msg = (e && e.message) ? String(e.message) : '删除桌台失败，请重试'
+    showToast(msg, true)
+    return { ok: false, msg }
+  } finally { live.busy = false }
+}
+
 /** 新增桌台：选区域、填桌号、座位数（默认 2 人）、低消（元）。桌码后端自己生成。成了回真 */
 export async function shopAddTable(f: { areaId: number; no: string; seats: any; min: any }) {
   if (live.busy) return false
@@ -624,18 +720,23 @@ export async function shopBatchAddTables(f: {
   suffix: string
   start: any
   end: any
+  padWidth?: number
   excludeDigits: string
   seats: any
   min: any
 }) {
   if (!shopCan() || live.busy) return false
   if (!f.areaId) { showToast('请选择区域', true); return false }
-  const start = parseInt(String(f.start || '').trim(), 10)
+  const startRaw = String(f.start || '').trim()
+  const start = parseInt(startRaw, 10)
   const end = parseInt(String(f.end || '').trim(), 10)
   if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start) {
     showToast('请输入有效的起止数字序号（终止号不小于起始号）', true)
     return false
   }
+  const padWidth = f.padWidth != null
+    ? f.padWidth
+    : (/^0\d+$/.test(startRaw) ? Math.min(6, startRaw.length) : 0)
   const seats = Math.round(Number(f.seats || 2) || 2)
   if (!(seats >= 1 && seats <= 99)) { showToast('桌台人数填 1 到 99', true); return false }
   const v = Math.max(0, Number(f.min) || 0)
@@ -647,6 +748,7 @@ export async function shopBatchAddTables(f: {
       suffix: (f.suffix || '').trim().toUpperCase(),
       start,
       end,
+      padWidth: padWidth > 1 ? padWidth : undefined,
       excludeDigits: (f.excludeDigits || '').trim(),
       seats,
       minSpend: fen(v),

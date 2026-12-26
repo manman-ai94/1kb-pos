@@ -3,13 +3,16 @@
 // 原型里拼 HTML 的那一段在 overlays/OrderDetailModal.vue。
 import * as L from '../live'
 import { live } from '../live'
-import { state, fmt, showToast, openOverlay, closeOverlay, adjustRevenue } from '../core'
+import { state, tmp, ui, fmt, showToast, openOverlay, closeOverlay, adjustRevenue } from '../core'
 
 export function openOrderDetailModal(oid) {
   const o = state.orders.find(x => x.id === oid);
   if (!o) return;
-  // canSwitchChannel 跟着单子变，放在弹层自己的 computed 里算
-  openOverlay('OrderDetailModal', { oid });
+  // 1.1.2 #6：记录来源弹层（例如桌台详情/翻台历史账单），左上角返回时恢复前一状态页面
+  const prevOverlay = ui.overlay && ui.overlay.name && ui.overlay.name !== 'OrderDetailModal'
+    ? { name: ui.overlay.name, props: { ...(ui.overlay.props || {}) } }
+    : null;
+  openOverlay('OrderDetailModal', { oid, prevOverlay });
 }
 
 export function changeOrderChannel(oid, newCh, newLabel) {
@@ -36,6 +39,7 @@ export function reverseOrderInPlace(oid) {
     if (o.channel === 'cash') state.shift.cashRefunds += o.total;
   }
   state.auditLogs.unshift({ type: 'void', title: `原位反结账冲回 · ${o.table} −${fmt(o.total)}`, sub: `原渠道 ${o.pay} 已同步扣减 · ${state.currentStaff} · 刚刚` });
+  tmp._tdReturnState = null;
   closeOverlay();
   showToast(`已原位冲回 ${fmt(o.total)} · 渠道实收已扣减`, true);
 }

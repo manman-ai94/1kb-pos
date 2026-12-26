@@ -149,6 +149,8 @@ export function itemsOf(detail: any) {
         _id: it.id,
         _pid: it.productId,
         _skuId: (it as any).skuId || undefined,
+        _skuName: (it as any).skuName || '',
+        _unitName: (it as any).unitName || '',
         isCombo: !!(it as any).isCombo,
         _comboSnapshot: (it as any).comboSnapshot || '',
         _memberPayPolicy: Number((it as any).memberPayPolicy || 0),
