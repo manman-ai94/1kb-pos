@@ -7,8 +7,8 @@ defineOptions({ options: { virtualHost: true } })
 // 临时密码只在这个弹层里显示这一次、可以一键复制：只放在这个组件自己的变量里，关掉就没了，不存本地、不打日志。
 // 跟母本不一样：岗位是这家店自己的岗位（母本写死四个）；岗位下面那行说明照岗位上的开关现拼（母本是写死的四句话）。
 import { computed, ref } from 'vue'
-import { state as coreState, closeOverlay, showToast } from '../core'
-import { live, shopCreateStaff, shopResetPassword } from '../live'
+import { state as coreState, closeOverlay, showToast } from '../../v62/core'
+import { live, shopCreateStaff, shopResetPassword } from '../shopLive'
 
 const props = defineProps<{ mode: string; staffId?: number; staffName?: string; account?: string }>()
 const state = coreState as any

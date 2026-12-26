@@ -6,9 +6,10 @@
 // - 下载桌台码（5A）：默认全选，支持按区域/单桌勾选；小程序串行绘制 1080×1620 桌贴存相册带进度与停止，H5 支持拼图总览大图下载
 defineOptions({ options: { virtualHost: true } })
 import { computed, getCurrentInstance, onUnmounted, ref } from 'vue'
-import { state as coreState, fmt, showToast } from '../core'
-import { live, shopBatchAddTables, shopBatchSaveTableRules } from '../live'
-import { openEditTableMinModal, openAddTableModal } from '../logic/shop63'
+import { state as coreState, fmt, showToast } from '../../v62/core'
+import { closeShopScreen } from '../../v62/shopBridge'
+import { live, shopBatchAddTables, shopBatchSaveTableRules } from '../shopLive'
+import { openEditTableMinModal, openAddTableModal } from '../../v62/logic/shop63'
 import { me } from '@/utils/session'
 import { qrMatrix } from '@/utils/qr'
 import { getTableQrImage } from '@/api/bar'
@@ -700,7 +701,7 @@ async function onRulePrimaryClick() {
   <view v-if="live.on" class="flex-1 flex flex-col overflow-hidden fade-in" data-qa="shop-tables-view">
     <view class="k63-sub-head" style="padding-right:var(--cap-right, 112px);">
       <view class="flex items-center gap-2 min-w-0">
-        <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs shrink-0 text-center" data-qa="shop-back" @click="qrCancelFlag = true; state.subScreen = null">‹</view>
+        <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs shrink-0 text-center" data-qa="shop-back" @click="qrCancelFlag = true; closeShopScreen()">‹</view>
         <view class="min-w-0">
           <view class="text-sm font-semibold text-[#F4F6FA] truncate">桌台管理</view>
           <view class="text-[10px] text-[#8E95A8]">共 {{ tables.length }} 桌 · 点桌台改人数/低消/桌贴码</view>

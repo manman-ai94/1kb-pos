@@ -4,9 +4,10 @@
 // - 右上角「批量调整」进入多选模式，支持高频项批量设置并在保存前强制二次确认防误触
 defineOptions({ options: { virtualHost: true } })
 import { computed, ref } from 'vue'
-import { state as coreState, fmt, showToast } from '../core'
-import { live, shopToggleOff, shopCommNote, shopBatchUpdateDrinks, shopIsOwner, shopPerfOn } from '../live'
-import { openEditDrinkModal } from '../logic/shop63'
+import { state as coreState, fmt, showToast } from '../../v62/core'
+import { closeShopScreen } from '../../v62/shopBridge'
+import { live, shopToggleOff, shopCommNote, shopBatchUpdateDrinks, shopIsOwner, shopPerfOn } from '../shopLive'
+import { openEditDrinkModal } from '../../v62/logic/shop63'
 import { img } from '@/utils/format'
 
 function openAiImport() {
@@ -254,7 +255,7 @@ function submitBatch() {
     <view class="k63-sub-head" style="padding-right:var(--cap-right, 112px);">
       <view class="flex items-center justify-between gap-2 w-full">
         <view class="flex items-center gap-2 min-w-0 flex-1">
-          <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs shrink-0 text-center" data-qa="shop-back" @click="state.subScreen = null">‹</view>
+          <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs shrink-0 text-center" data-qa="shop-back" @click="closeShopScreen()">‹</view>
           <view class="min-w-0">
             <view class="text-sm font-semibold text-[#F4F6FA] truncate">商品管理</view>
             <view class="text-[10px] text-[#8E95A8]">在售 {{ onCnt }} 款 · 已沽清 {{ outCnt }} 款</view>

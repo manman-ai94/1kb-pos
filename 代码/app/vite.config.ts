@@ -9,7 +9,7 @@ const tw62Classes = () => ({
   name: "tw62-classes",
   enforce: "pre" as const,
   transform(code: string, id: string) {
-    if (!/\/src\/v62\/.*\.vue$/.test(id.split("?")[0]) || id.includes("?")) return null;
+    if (!/\/src\/(v62|sub-shop)\/.*\.vue$/.test(id.split("?")[0]) || id.includes("?")) return null;
     const i = code.indexOf("<template>"), j = code.lastIndexOf("</template>");
     if (i < 0 || j < 0) return null;
     let tpl = code.slice(i, j);
@@ -24,8 +24,9 @@ const tw62Classes = () => ({
 // https://vitejs.dev/config/
 // 0.6.0-Prep 主包瘦身：演示酒图（static/demo，0.63 MB）和假收款码只有老页面在用，老页面不进小程序的包了，
 // 这两样也从小程序的包里拿掉（网页版、App 照旧带着）。uni 会把 src/static 整个拷进包，所以在打完包以后删
-import { rmSync, existsSync, readFileSync } from "node:fs";
+import { rmSync, existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
+const MP_KEEP_ICONS = new Set(["back.svg", "camera.svg", "chevron.svg", "lock.svg"]);
 const slimMp = () => ({
   name: "slim-mp-static",
   closeBundle() {
@@ -35,6 +36,15 @@ const slimMp = () => ({
     for (const p of ["static/demo", "static/fake-qr.svg"]) {
       const f = join(out, p);
       if (existsSync(f)) rmSync(f, { recursive: true, force: true });
+    }
+    // 裁掉仅旧平板页使用的 33 张历史 SVG 图标（保留 MP-WEIXIN 实际用到的 4 张）
+    const iconsDir = join(out, "static/icons");
+    if (existsSync(iconsDir)) {
+      for (const fn of readdirSync(iconsDir)) {
+        if (!MP_KEEP_ICONS.has(fn)) {
+          rmSync(join(iconsDir, fn), { force: true });
+        }
+      }
     }
   },
 });

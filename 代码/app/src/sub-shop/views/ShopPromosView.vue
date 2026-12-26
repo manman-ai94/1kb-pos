@@ -2,8 +2,9 @@
 defineOptions({ options: { virtualHost: true } })
 // 1.0.6 #10 限时折扣活动管理：活动时间区间、折扣率、扫码/收银台渠道、与会员优惠同享（默认关防亏本）、自动参与、适用范围
 import { computed, onMounted, ref } from 'vue'
-import { state as coreState, showToast } from '../core'
-import { live, loadShopPromos, shopSavePromo, shopEnablePromo, shopDeletePromo } from '../live'
+import { state as coreState, showToast } from '../../v62/core'
+import { closeShopScreen } from '../../v62/shopBridge'
+import { live, loadShopPromos, shopSavePromo, shopEnablePromo, shopDeletePromo } from '../shopLive'
 
 const state = coreState as any
 const shop = computed<any>(() => state.shop || {})
@@ -156,7 +157,7 @@ async function doDelete() {
   <view v-if="live.on" class="flex-1 flex flex-col overflow-hidden fade-in" data-qa="shop-promos-view">
     <view class="k63-sub-head">
       <view class="flex items-center gap-2 min-w-0">
-        <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs shrink-0 text-center" @click="state.subScreen = null">‹</view>
+        <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs shrink-0 text-center" @click="closeShopScreen()">‹</view>
         <view class="min-w-0">
           <view class="text-sm font-semibold text-[#F4F6FA] truncate">活动折扣管理</view>
           <view class="text-[10px] text-[#8E95A8]">默认与会员优惠互斥防亏本 · 可单独勾选同享</view>

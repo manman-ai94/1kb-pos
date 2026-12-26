@@ -8,7 +8,7 @@ import Shell from '@/v62/Shell.vue'
 import * as Api from '@/api/bar'
 import { clearSession, getSession } from '@/utils/session'
 import { applyKeepScreenOn } from '@/utils/devicePrefs'
-import { live, enterLive, leaveLive, refreshTables, refreshBoard, refreshBossBooks, refreshMore, refreshLive, whoNow } from '@/v62/live'
+import { live, enterLive, leaveLive, refreshTables, refreshBoard, refreshBossBooks, refreshMore, refreshLive, refreshShopHome, whoNow } from '@/v62/live'
 import { state, ui } from '@/v62/core'
 
 const top = (((uni as any).getWindowInfo ? (uni as any).getWindowInfo() : uni.getSystemInfoSync()).statusBarHeight) || 0
@@ -18,9 +18,12 @@ const booting = ref(false)
 // 界面上现在这份数据是不是眼下登着的这个人的。换了账号再进来时，上一个人的界面先不露出来，等这个人的取好了再画
 const mine = ref(false)
 let timer: any = null
+let pageAlive = false
 const stop = () => { if (timer) clearInterval(timer); timer = null }
+const onLeavePage = () => { pageAlive = false; stop() }
 
 async function boot() {
+  pageAlive = true
   applyKeepScreenOn()
   if (booting.value) return
   if (!getSession()) return uni.reLaunch({ url: '/pages/login/index' })
@@ -30,6 +33,7 @@ async function boot() {
   try {
     // 凭证真的失效（401、续期也换不了）时，请求那一层会清掉登录并转去登录页，这里接到的是"请重新登录"，不用再管
     await Api.loadMe()
+    if (!pageAlive) return
     if (!live.ready || live.who !== whoNow()) await enterLive() // 第一次进来，或者换了账号
     else {
       // 0.9.10 切回前台仅刷当前停留的页签，避免停在看板时误刷整张桌台导致掉帧
@@ -41,6 +45,7 @@ async function boot() {
         refreshTables().catch(() => {})
       } else if (tab === 'workbench') {
         refreshMore().catch(() => {})
+        refreshShopHome().catch(() => {})
         if ((state as any).role === 'boss') refreshBossBooks().catch(() => {})
         refreshLive().catch(() => {})
       } else if (tab === 'more') {
@@ -51,6 +56,7 @@ async function boot() {
         refreshLive().catch(() => {})
       }
     }
+    if (!pageAlive) return
     mine.value = true
   } catch (e: any) {
     if (e && e.code === 401) return
@@ -58,6 +64,7 @@ async function boot() {
     // 已经在自己的界面里的接着用，下面照常把定时刷新开起来（网好了它自己会取到）
     if (!mine.value) { err.value = (e && e.code === -1) || !e || !e.message ? '连不上服务器，可能是网络断了或者系统正在更新' : e.message; return }
   } finally { booting.value = false }
+  if (!pageAlive) return
   stop()
   // 顶部任务（客人扫码加单、呼叫、取酒、邻桌赠酒）每 5 秒取一次，停在哪一格都取（只是一个很轻的接口）；
   // 别人开的台、收的钱：停在桌台页、没开着面板时每 15 秒取一次整张桌台图（它里面也会顺带取任务）
@@ -72,8 +79,8 @@ async function boot() {
 }
 const relogin = () => { leaveLive(); clearSession(); uni.reLaunch({ url: '/pages/login/index' }) }
 onShow(boot)
-onHide(stop)
-onUnload(stop)
+onHide(onLeavePage)
+onUnload(onLeavePage)
 // 开启小程序右上角「转发给朋友」（仅分享登录入口，不带当前登录态）
 onShareAppMessage(() => ({
   title: '1Kb 酒吧收银',

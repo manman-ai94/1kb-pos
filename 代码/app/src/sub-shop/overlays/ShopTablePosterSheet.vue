@@ -11,8 +11,8 @@ defineOptions({ options: { virtualHost: true } })
 // 二维码的黑白格由 @/utils/qr 的 qrMatrix() 给；它出错（或这张桌没有桌码）时白底里写一行字，页面不崩。
 // 画布的拿法跟 PulseChart.vue 一样：小程序是 <canvas type="2d"> 取节点；网页版直接放一个浏览器原生的 canvas。
 import { computed, getCurrentInstance, onMounted, onUnmounted, ref } from 'vue'
-import { state as coreState, closeOverlay, showToast } from '../core'
-import { live } from '../live'
+import { state as coreState, closeOverlay, showToast } from '../../v62/core'
+import { live } from '../shopLive'
 import { me } from '@/utils/session'
 import { qrMatrix } from '@/utils/qr'
 import { getTableQrImage } from '@/api/bar'

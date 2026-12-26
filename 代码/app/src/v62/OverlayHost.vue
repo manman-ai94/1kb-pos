@@ -45,17 +45,9 @@ import V63TeamModal from './overlays/V63TeamModal.vue'
 import LockerExpiringModal from './overlays/LockerExpiringModal.vue'
 import LockerGuestDetailSheet from './overlays/LockerGuestDetailSheet.vue'
 import RenewLockerModal from './overlays/RenewLockerModal.vue'
-// 0.6.6 手机管店：招员工 / 重置密码、上新酒 / 改酒、改低消 / 新增桌台、充卡快捷档位
-import ShopStaffSheet from './overlays/ShopStaffSheet.vue'
-import ShopDrinkSheet from './overlays/ShopDrinkSheet.vue'
-import ShopTableSheet from './overlays/ShopTableSheet.vue'
-import ShopTierSheet from './overlays/ShopTierSheet.vue'
-import ShopCouponSheet from './overlays/ShopCouponSheet.vue'
-// 0.6.7：固定提成、常用签单人、开台例送、桌贴码海报
-import ShopSpecialSheet from './overlays/ShopSpecialSheet.vue'
+// 0.6.7 轻量工作台弹窗留主包；其余 9 个管店/会员弹层已迁入 sub-shop/ShopOverlayHost.vue
 import ShopSignerSheet from './overlays/ShopSignerSheet.vue'
 import ShopOpenGiftSheet from './overlays/ShopOpenGiftSheet.vue'
-import ShopTablePosterSheet from './overlays/ShopTablePosterSheet.vue'
 // 0.6.8：漏水体检（更多 → 老板经营账本）
 import LeakCheckSheet from './overlays/LeakCheckSheet.vue'
 // 0.7.2：团购扫码核销 + 复台选择弹窗；0.7.3：智能取酒弹窗
@@ -70,9 +62,6 @@ import SwapItemModal from './overlays/SwapItemModal.vue'
 import ShiftPosterModal from './overlays/ShiftPosterModal.vue'
 // 1.0.2 #1/#7：工作台《待清台》图形总览与一键清台弹窗
 import WorkClearBoardModal from './overlays/WorkClearBoardModal.vue'
-// 1.0.10 今日-10/11：会员交易多维查询 & 会员发券弹窗
-import MemberIssueCouponModal from './overlays/MemberIssueCouponModal.vue'
-import MemberTxnModal from './overlays/MemberTxnModal.vue'
 const o = computed(() => (ui as any).overlay)
 </script>
 
@@ -117,21 +106,12 @@ const o = computed(() => (ui as any).overlay)
   <LockerExpiringModal v-else-if="o && o.name === 'LockerExpiringModal'" v-bind="o.props" />
   <LockerGuestDetailSheet v-else-if="o && o.name === 'LockerGuestDetailSheet'" v-bind="o.props" />
   <RenewLockerModal v-else-if="o && o.name === 'RenewLockerModal'" v-bind="o.props" />
-  <ShopStaffSheet v-else-if="o && o.name === 'ShopStaffSheet'" v-bind="o.props" />
-  <ShopDrinkSheet v-else-if="o && o.name === 'ShopDrinkSheet'" :key="String((o.props && o.props.drinkId) || 0) + '-' + String((o.props && o.props.productType) || 0)" v-bind="o.props" />
-  <ShopTableSheet v-else-if="o && o.name === 'ShopTableSheet'" v-bind="o.props" />
-  <ShopTierSheet v-else-if="o && o.name === 'ShopTierSheet'" v-bind="o.props" />
-  <ShopCouponSheet v-else-if="o && o.name === 'ShopCouponSheet'" v-bind="o.props" />
-  <ShopSpecialSheet v-else-if="o && o.name === 'ShopSpecialSheet'" v-bind="o.props" />
   <ShopSignerSheet v-else-if="o && o.name === 'ShopSignerSheet'" v-bind="o.props" />
   <ShopOpenGiftSheet v-else-if="o && o.name === 'ShopOpenGiftSheet'" v-bind="o.props" />
-  <ShopTablePosterSheet v-else-if="o && o.name === 'ShopTablePosterSheet'" v-bind="o.props" />
   <LeakCheckSheet v-else-if="o && o.name === 'LeakCheckSheet'" v-bind="o.props" />
   <GrouponScanModal v-else-if="o && o.name === 'GrouponScanModal'" v-bind="o.props" />
   <ReopenTableModal v-else-if="o && o.name === 'ReopenTableModal'" v-bind="o.props" />
   <SmartTakeWineModal v-else-if="o && o.name === 'SmartTakeWineModal'" v-bind="o.props" />
   <ManualRefundModal v-else-if="o && o.name === 'ManualRefundModal'" v-bind="o.props" />
   <SwapItemModal v-else-if="o && o.name === 'SwapItemModal'" v-bind="o.props" />
-  <MemberIssueCouponModal v-else-if="o && o.name === 'MemberIssueCouponModal'" v-bind="o.props" />
-  <MemberTxnModal v-else-if="o && o.name === 'MemberTxnModal'" v-bind="o.props" />
 </template>

@@ -5,7 +5,8 @@
 defineOptions({ options: { virtualHost: true } })
 import { computed, ref } from 'vue'
 import * as Api from '@/api/bar'
-import { state, fmt, showToast } from '../core'
+import { state, fmt, showToast } from '../../v62/core'
+import { closeShopScreen } from '../../v62/shopBridge'
 import {
   live,
   whoNow,
@@ -13,7 +14,7 @@ import {
   shopSaveRecipeGroup,
   shopDeleteRecipeGroup,
   shopBindRecipeGroupProducts,
-} from '../live'
+} from '../shopLive'
 
 const s = state as any
 const shop = computed(() => (s.shop && s.shop.who === whoNow() ? s.shop : { cats: [], products: [], recipes: [], recipesReady: false }))
@@ -271,7 +272,7 @@ function openStatsModal() {
     <view class="k63-sub-head" style="padding-right:var(--cap-right, 112px);">
       <view class="flex items-center justify-between gap-2 w-full">
         <view class="flex items-center gap-2 min-w-0 flex-1">
-          <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs shrink-0 text-center" data-qa="recipe-back" @click="state.subScreen = null">‹</view>
+          <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs shrink-0 text-center" data-qa="recipe-back" @click="closeShopScreen()">‹</view>
           <view class="min-w-0">
             <view class="text-sm font-semibold text-[#F4F6FA] truncate">做法管理</view>
             <view class="text-[10px] text-[#8E95A8]">共 {{ groups.length }} 个做法组 · 加价按快照统计</view>

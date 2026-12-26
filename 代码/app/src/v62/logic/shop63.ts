@@ -4,13 +4,14 @@
 import * as L from '../live'
 import { live } from '../live'
 import { state, showToast, openOverlay } from '../core'
+import { openSubShopScreen } from '../shopBridge'
 
 const ok = () => {
   if (!live.on) { showToast('门店管理：登录真账号以后才能用', true); return false }
   if (!L.shopCan()) { showToast('门店管理仅店主/店长可用', true); return false }
   return true
 }
-/** 「更多」页四块砖点开的：which 是 staff / menu / soldout / tables / rules。先切页，数取回来页面自己跟着变 */
+/** 管店页统一路由：高频商品估清留主包瞬开，其余 8 块管店页走 sub-shop 分包（preloadRule 后台预下，0 延时） */
 export function openShopScreen(which, opts: any = null) {
   if (which === 'soldout') {
     if (!live.on) { showToast('商品估清：登录真账号以后才能用', true); return }
@@ -21,28 +22,37 @@ export function openShopScreen(which, opts: any = null) {
   }
   if (which === 'members') {
     if (!live.on) { showToast('会员列表：登录真账号以后才能用', true); return }
-    if (!L.shopMemberOn()) { showToast('这家店还没开通会员储值', true); return }
-    state._shopMembersTab = (opts && opts.tab) || 'list'
-    state.subScreen = 'shop_members'
-    L.loadShopMembers()
+    const tab = (opts && opts.tab) || 'list'
+    if (tab === 'levels') {
+      if (!L.shopMemberOn() || !L.shopCan()) { showToast('会员等级设置仅店主/店长可用', true); return }
+    } else if (!L.shopIsOwner() && !L.shopPresetReadable()) {
+      showToast('无权限查看会员列表或未开通会员储值', true)
+      return
+    }
+    openSubShopScreen('shop_members', () => {
+      const prev = state._shopMembersTab
+      state._shopMembersTab = tab
+      return () => { state._shopMembersTab = prev }
+    })
     return
   }
   if (which === 'promos') {
     if (!live.on) { showToast('活动折扣：登录真账号以后才能用', true); return }
     if (!L.shopCanPromo()) { showToast('活动折扣需要店主或建优惠权限', true); return }
-    state.subScreen = 'shop_promos'
-    L.loadShopPromos()
+    openSubShopScreen('shop_promos')
     return
   }
   if (!ok()) return
-  if (which === 'rules') state._shopRulesMode = (opts && opts.mode) || 'all'
-  state.subScreen = 'shop_' + which
-  if (which === 'staff') L.loadShopStaff()
-  else if (which === 'menu') L.loadShopMenu()
-  else if (which === 'recipe') L.loadShopRecipes()
-  else if (which === 'time_window') L.loadShopTimeWindows()
-  else if (which === 'tables') L.loadShopTables()
-  else L.loadShopRules()
+  if (which === 'rules') {
+    const mode = (opts && opts.mode) || 'all'
+    openSubShopScreen('shop_rules', () => {
+      const prev = state._shopRulesMode
+      state._shopRulesMode = mode
+      return () => { state._shopRulesMode = prev }
+    })
+    return
+  }
+  openSubShopScreen('shop_' + which)
 }
 
 // 1) 员工与岗位
@@ -83,10 +93,16 @@ export function openShopSignerSheet() {
   openOverlay('ShopSignerSheet', {})
   L.loadShopSigners()
 }
-// 0.6.7 开台例送：弹层里的选项要照取回来的配置摆，所以取齐了再开
+// 0.6.7 开台例送：弹层里的选项要照取回来的配置摆，所以取齐了再开（加在途锁防弱网双击重复并发 5 请求）
+let openingGift = false
 export async function openShopOpenGiftSheet() {
-  if (!ok()) return
-  if (await L.loadShopOpenGift()) openOverlay('ShopOpenGiftSheet', {})
+  if (!ok() || openingGift) return
+  openingGift = true
+  try {
+    if ((await L.loadShopOpenGift()) && live.on && L.shopCan()) openOverlay('ShopOpenGiftSheet', {})
+  } finally {
+    openingGift = false
+  }
 }
 // 0.6.7 一桌一码：这张桌的桌贴码海报
 export function openTablePosterSheet(tableId) { if (ok()) openOverlay('ShopTablePosterSheet', { tableId }) }

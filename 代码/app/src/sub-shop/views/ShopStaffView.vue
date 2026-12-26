@@ -5,10 +5,11 @@ defineOptions({ options: { virtualHost: true } })
 // 跟母本不一样的地方：顶上"生成员工微信扫码入职码 / 出码"那一条不画（后端没有微信绑定、扫码入职）；
 // 筛选的胶囊母本是写死的三组，这里是这家店自己的岗位；停用、重置密码都要点两下（停用是行内再点一下，重置是弹层里确认）。
 import { computed, ref } from 'vue'
-import { state as coreState, fmt } from '../core'
+import { state as coreState, fmt } from '../../v62/core'
+import { closeShopScreen } from '../../v62/shopBridge'
 import { me } from '@/utils/session'
-import { live, shopToggleStaff, loadShopMenu, shopSavePositionGiftProducts, saveShopPositionPerms } from '../live'
-import { openAddStaffModal, openResetStaffSheet } from '../logic/shop63'
+import { live, shopToggleStaff, loadShopMenu, shopSavePositionGiftProducts, saveShopPositionPerms } from '../shopLive'
+import { openAddStaffModal, openResetStaffSheet } from '../../v62/logic/shop63'
 
 const state = coreState as any
 const shop = computed<any>(() => state.shop || {})
@@ -147,7 +148,7 @@ async function commitPosPerms() {
   <view v-if="live.on" class="flex-1 flex flex-col overflow-hidden fade-in" data-qa="shop-staff-view">
     <view class="k63-sub-head">
       <view class="flex items-center gap-2 min-w-0">
-        <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs shrink-0 text-center" data-qa="shop-back" @click="state.subScreen = null">‹</view>
+        <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs shrink-0 text-center" data-qa="shop-back" @click="closeShopScreen()">‹</view>
         <view class="min-w-0">
           <view class="text-sm font-semibold text-[#F4F6FA] truncate">员工与岗位</view>
           <view class="text-[10px] text-[#8E95A8]">{{ activeCnt }} 人在职 · 停用不占名额</view>

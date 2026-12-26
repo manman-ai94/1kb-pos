@@ -1,8 +1,9 @@
 import { me } from '@/utils/session'
 import { state as coreState, tmp as coreTmp, showToast, switchTab, openOverlay } from '../core'
 import { openNewLockerModal } from '../logic/lockers'
-import { live, shopCan } from '../live'
+import { live, shopCan, shopCanPromo } from '../live'
 import { openShopScreen, openShopSignerSheet, openShopOpenGiftSheet } from '../logic/shop63'
+import { openSubShopOverlay } from '../shopBridge'
 import { openMemberSheet } from '../logic/member63'
 import { openV63ReconModal, openV63TeamModal, openLockerExpiringModal } from '../logic/board63'
 import { openShiftCloseModal, openAddExpenseModal } from '../logic/more'
@@ -127,7 +128,8 @@ export function isWbFeatureVisible(f: WbFeatureDef): boolean {
     : null
   if (wbAllow && !wbAllow.includes(f.id)) return false
   if (f.id === 'wine_audit' && live.on && !me.modules.includes('wine') && !me.modulesOff.includes('wine')) return false
-  if (f.id === 'discount' && live.on && !me.owner && !me.perms.canPromo) return false
+  if (f.id === 'discount' && live.on && !shopCanPromo()) return false
+  const canPromoTile = f.id === 'discount' && live.on && shopCanPromo()
   const isStockTile = f.id === 'stock' || f.id === 'stock_in' || f.id === 'stock_out' || f.id === 'stock_check'
   const canStockTile = isStockTile && live.on && (
     shopCan()
@@ -143,7 +145,7 @@ export function isWbFeatureVisible(f: WbFeatureDef): boolean {
   }
   const isBoss = s.role === 'boss'
   if (!isBoss && !f.staff) {
-    if (canStockTile) return true
+    if (canStockTile || canPromoTile) return true
     return f.needShopAdmin ? live.on && shopCan() : false
   }
   return true
@@ -210,10 +212,12 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
       openMemberSheet()
       return 'handled'
     case 'member_txn':
-      openOverlay('MemberTxnModal', {})
+      if (!live.on) { showToast('会员交易记录：登录真账号以后才能用', true); return 'handled' }
+      openSubShopOverlay('MemberTxnModal', {})
       return 'handled'
     case 'member_coupon':
-      openOverlay('MemberIssueCouponModal', {})
+      if (!live.on) { showToast('会员发券：登录真账号以后才能用', true); return 'handled' }
+      openSubShopOverlay('MemberIssueCouponModal', {})
       return 'handled'
     case 'topup':
     case 'voucher':

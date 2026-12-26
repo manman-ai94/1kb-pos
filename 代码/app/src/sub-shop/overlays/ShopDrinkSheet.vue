@@ -4,8 +4,8 @@
 // 严守 90/8/2 黑曜石极简，暗场单手友好，不把新手老板吓跑。
 defineOptions({ options: { virtualHost: true } })
 import { computed, ref, watch } from 'vue'
-import { state as coreState, showToast, closeOverlay } from '../core'
-import { live, shopSaveDrink, shopUploadDrinkPhoto, shopCreateCategory, shopIsOwner, shopPerfOn } from '../live'
+import { state as coreState, showToast, closeOverlay } from '../../v62/core'
+import { live, shopSaveDrink, shopUploadDrinkPhoto, shopCreateCategory, shopIsOwner, shopPerfOn } from '../shopLive'
 import { choosePhotos } from '@/utils/upload'
 import { img } from '@/utils/format'
 

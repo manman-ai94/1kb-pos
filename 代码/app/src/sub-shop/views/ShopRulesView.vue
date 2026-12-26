@@ -10,10 +10,11 @@ defineOptions({ options: { virtualHost: true } })
 //   · 充卡档位的短标（0.6.7）可以不填，没填的标上写"第几档"。
 //   · 没开通业绩提成、没开通会员储值的店，对应那一半写"未开通"。
 import { computed, ref, watch } from 'vue'
-import { state as coreState, fmt } from '../core'
-import { live, shopIsOwner, shopPerfOn, shopMemberOn, shopPresetReadable, shopSaveRates, shopSetSpecial, bpPct, shopSavePayCommission, PAY_COMM_DEFAULT, PAY_COMM_KEYS } from '../live'
-import { yuan } from '../live/shared'
-import { openEditTopupTierModal, openShopSpecialSheet, openCouponTemplateModal } from '../logic/shop63'
+import { state as coreState, fmt } from '../../v62/core'
+import { closeShopScreen } from '../../v62/shopBridge'
+import { live, shopIsOwner, shopPerfOn, shopMemberOn, shopPresetReadable, shopSaveRates, shopSetSpecial, bpPct, shopSavePayCommission, PAY_COMM_DEFAULT, PAY_COMM_KEYS } from '../shopLive'
+import { yuan } from '../../v62/live/shared'
+import { openEditTopupTierModal, openShopSpecialSheet, openCouponTemplateModal } from '../../v62/logic/shop63'
 
 const state = coreState as any
 const shop = computed<any>(() => state.shop || {})
@@ -88,7 +89,7 @@ function togglePayComm(k: string) {
   <view v-if="live.on" class="flex-1 flex flex-col overflow-hidden fade-in" data-qa="shop-rules-view">
     <view class="k63-sub-head">
       <view class="flex items-center gap-2 min-w-0">
-        <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs shrink-0 text-center" data-qa="shop-back" @click="state.subScreen = null">‹</view>
+        <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs shrink-0 text-center" data-qa="shop-back" @click="closeShopScreen()">‹</view>
         <view class="min-w-0">
           <view class="text-sm font-semibold text-[#F4F6FA] truncate">{{ pageTitle }}</view>
           <view class="text-[10px] text-[#8E95A8]">{{ pageSubtitle }}</view>

@@ -2,8 +2,8 @@
 defineOptions({ options: { virtualHost: true } })
 // 1.0.6 #5 会员充值方案弹层：高度同开台卡片（k63-td-tall），支持固定方案/按比例赠送、赠积分、适用端三勾、赠送礼券设置
 import { computed, ref } from 'vue'
-import { state as coreState, fmt, closeOverlay, showToast } from '../core'
-import { live, shopSavePlans } from '../live'
+import { state as coreState, fmt, closeOverlay, showToast } from '../../v62/core'
+import { live, shopSavePlans } from '../shopLive'
 
 const props = defineProps<{ idx: number }>()
 const state = coreState as any

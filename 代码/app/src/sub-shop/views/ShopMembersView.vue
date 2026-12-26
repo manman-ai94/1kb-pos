@@ -2,7 +2,8 @@
 defineOptions({ options: { virtualHost: true } })
 // 1.0.6 #9 会员列表（等级/余额/本金/赠金/积分/停启用/调积分/改等级价）+ 会员等级规则 V0-V9
 import { computed, onMounted, ref, watch } from 'vue'
-import { state as coreState, fmt, showToast, openOverlay } from '../core'
+import { state as coreState, fmt, showToast, openOverlay } from '../../v62/core'
+import { closeShopScreen } from '../../v62/shopBridge'
 import {
   live,
   shopCan,
@@ -15,9 +16,9 @@ import {
   shopCreateMember,
   shopTopupMemberCard,
   shopManualConsumeMember,
-} from '../live'
+} from '../shopLive'
 import * as Api from '@/api/bar'
-import { yuan } from '../live/shared'
+import { yuan } from '../../v62/live/shared'
 
 const state = coreState as any
 const shop = computed<any>(() => state.shop || {})
@@ -427,7 +428,7 @@ function upgradeModeText(m: number) {
   <view v-if="live.on" class="flex-1 flex flex-col overflow-hidden fade-in" data-qa="shop-members-view">
     <view class="k63-sub-head">
       <view class="flex items-center gap-2 min-w-0 flex-1">
-        <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs shrink-0 text-center" @click="state.subScreen = null">‹</view>
+        <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs shrink-0 text-center" @click="closeShopScreen()">‹</view>
         <view class="min-w-0">
           <view class="text-sm font-semibold text-[#F4F6FA] truncate">{{ isLevelsMode ? '会员等级设置' : '会员列表' }}</view>
           <view class="text-[10px] text-[#8E95A8] truncate">{{ isLevelsMode ? 'V0–V9 自动升级与价格规则' : ('共 ' + members.length + ' 位会员 · 点卡片可充值与扣减余额') }}</view>

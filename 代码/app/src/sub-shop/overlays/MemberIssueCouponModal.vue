@@ -2,10 +2,10 @@
 defineOptions({ options: { virtualHost: true } })
 // 1.0.10 今日-11：会员发券弹层（支持工作台选人发券 & 会员列表右栏直达发券，图形礼券卡 + 数量步进 + ridKeeper 幂等）
 import { computed, onMounted, ref } from 'vue'
-import { state as coreState, closeOverlay, fmt, showToast } from '../core'
-import { live, shopCan, shopIsOwner, shopIssueMemberCoupons } from '../live'
+import { state as coreState, closeOverlay, fmt, showToast } from '../../v62/core'
+import { live, shopCan, shopIsOwner, shopIssueMemberCoupons } from '../shopLive'
 import * as Api from '@/api/bar'
-import { yuan } from '../live/shared'
+import { yuan } from '../../v62/live/shared'
 
 const props = defineProps<{ card?: any }>()
 const state = coreState as any

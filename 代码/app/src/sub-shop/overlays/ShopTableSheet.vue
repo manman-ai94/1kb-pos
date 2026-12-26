@@ -6,9 +6,9 @@ defineOptions({ options: { virtualHost: true } })
 //   mode = 'add'：选区域、填桌号、座位数、低消。桌码后端自己生成。
 // 跟母本不一样：区域是这家店自己的区域；新增桌台多一格"座位数"（后端必填，母本没有）；低消那一格不预填数。金额填的是元，提交时换成分。
 import { computed, ref } from 'vue'
-import { state as coreState, closeOverlay } from '../core'
-import { live, shopSaveTableMin, shopAddTable } from '../live'
-import { openTablePosterSheet } from '../logic/shop63'
+import { state as coreState, closeOverlay } from '../../v62/core'
+import { live, shopSaveTableMin, shopAddTable } from '../shopLive'
+import { openTablePosterSheet } from '../../v62/logic/shop63'
 
 const props = defineProps<{ mode: string; tableId: number }>()
 const state = coreState as any

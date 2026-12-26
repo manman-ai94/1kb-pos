@@ -50,8 +50,20 @@
 				{ "path": "stock-check/index", "style": { "navigationStyle": "custom" } },
 				{ "path": "wine-recycle/index", "style": { "navigationStyle": "custom" } }
 			]
+		},
+		{
+			"root": "sub-shop",
+			"pages": [
+				{ "path": "index", "style": { "navigationStyle": "custom", "backgroundColor": "#060609" } }
+			]
 		}
 	],
+	"preloadRule": {
+		"pages/live62/index": {
+			"network": "all",
+			"packages": ["sub-shop", "sub-manage"]
+		}
+	},
 	"globalStyle": {
 		"navigationStyle": "custom",
 		"navigationBarTextStyle": "white",

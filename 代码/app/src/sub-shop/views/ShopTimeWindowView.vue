@@ -4,7 +4,8 @@
 // - 支持勾选商品分类（以后新增该分类的商品自动按此时段可售）与批量选商品（左分类竖列、右商品多选）
 defineOptions({ options: { virtualHost: true } })
 import { computed, onMounted, ref } from 'vue'
-import { state as coreState, fmt, showToast } from '../core'
+import { state as coreState, fmt, showToast } from '../../v62/core'
+import { closeShopScreen } from '../../v62/shopBridge'
 import {
   live,
   whoNow,
@@ -13,7 +14,7 @@ import {
   shopSaveTimeWindow,
   shopToggleTimeWindow,
   shopDeleteTimeWindow,
-} from '../live'
+} from '../shopLive'
 
 const state = coreState as any
 const shop = computed(() => (state.shop && state.shop.who === whoNow() ? state.shop : { cats: [], products: [], timeWindows: [] }))
@@ -189,7 +190,7 @@ function confirmDelete(r: any) {
     <view class="k63-sub-head" style="padding-right:var(--cap-right, 112px);">
       <view class="flex items-center justify-between gap-2 w-full">
         <view class="flex items-center gap-2 min-w-0 flex-1">
-          <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs shrink-0 text-center" data-qa="tw-back" @click="state.subScreen = null">‹</view>
+          <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs shrink-0 text-center" data-qa="tw-back" @click="closeShopScreen()">‹</view>
           <view class="min-w-0">
             <view class="text-sm font-semibold text-[#F4F6FA] truncate">时段品</view>
             <view class="text-[10px] text-[#8E95A8]">共 {{ rules.length }} 条时段规则 · 选分类自动覆盖未来新品</view>

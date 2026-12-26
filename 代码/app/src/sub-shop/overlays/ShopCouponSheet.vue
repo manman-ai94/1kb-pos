@@ -2,8 +2,8 @@
 defineOptions({ options: { virtualHost: true } })
 // 1.0.6 #6 礼品券模板编辑器：商品券（可绑一般商品或可选套餐）/ 代金券（纯优惠抵扣，严禁计入实收）
 import { computed, ref } from 'vue'
-import { state as coreState, closeOverlay, showToast } from '../core'
-import { live, shopSaveCouponTemplate, shopToggleCouponTemplate } from '../live'
+import { state as coreState, closeOverlay, showToast } from '../../v62/core'
+import { live, shopSaveCouponTemplate, shopToggleCouponTemplate } from '../shopLive'
 
 const props = defineProps<{ tplId?: number; defaultType?: number }>()
 const state = coreState as any

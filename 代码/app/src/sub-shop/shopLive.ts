@@ -4,198 +4,19 @@
 // 谁能用：店主，或者岗位开了"后台管理"的人（后端 BarRoles.ADMIN）；提成规则、充卡档位只有店主能改（BarRoles.OWNER）。后端照样拦，拦了就照它的话提示。
 import * as Api from '@/api/bar'
 import { me, markStale } from '@/utils/session'
-import { state, fmt, showToast } from '../core'
-import { fail, fen, live, whoNow, yuan } from './shared'
+import { state, fmt, showToast } from '../v62/core'
+import { fail, fen, live, whoNow, yuan } from '../v62/live/shared'
 import { ridKeeper } from '@/utils/rid'
-import { refreshMenu, refreshStaff, refreshTables } from './tables'
-
-// ---------- 谁能看、谁能改 ----------
-/** 能不能进门店管理：店主或有"后台管理"的人（平台进店只读的不给） */
-export const shopCan = () => live.on && !me.readOnly && (!!me.owner || !!me.perms.canAdmin)
-/** 能不能管限时折扣活动：与后端 BarPromoController.requirePromo 对齐（店主或有建优惠权限） */
-export const shopCanPromo = () => live.on && !me.readOnly && (!!me.owner || !!me.perms.canPromo)
-/** 是不是店主：提成规则、充卡档位只有店主能改 */
-export const shopIsOwner = () => live.on && !me.readOnly && !!me.owner
-/** 能不能看营业数据（用于控制做法加价统计等敏感汇总入口） */
-export const shopCanSeeSales = () => live.on && (!!me.owner || !!me.perms.canSeeSales)
-/** 这家店开没开通业绩提成、会员储值 */
-export const shopPerfOn = () => me.modules.includes('perf')
-export const shopMemberOn = () => me.modules.includes('member')
-/** 充卡档位能不能读：要开通会员，并且这个人能经手现金（后端的口径） */
-export const shopPresetReadable = () => shopMemberOn() && (me.perms as any).canCash !== false
-
-/** state.shop：门店管理这几页的数。换了账号整个重来 */
-function box() {
-  if (!(state as any).shop || (state as any).shop.who !== whoNow()) {
-    (state as any).shop = { who: whoNow(), staffs: [], positions: [], cats: [], products: [], recipes: [], areas: [], tables: [], rule: null, presets: [], plans: [], couponTemplates: [], members: [], memberLevels: [], promos: [], signers: [], openGift: null, staffReady: false, menuReady: false, recipesReady: false, tablesReady: false, rulesReady: false, membersReady: false, promosReady: false }
-  }
-  return (state as any).shop
-}
-/** 比例怎么写：800 → 8，850 → 8.5（万分之几换成百分之几） */
-export const bpPct = (bp: number) => { const v = (bp || 0) / 100; return (bp || 0) % 100 ? v.toFixed(1) : String(v) }
-/** 手机号打码：13812348801 → 138****8801 */
-const maskPhone = (m: string) => (m && m.length === 11 ? m.slice(0, 3) + '****' + m.slice(7) : '')
-
-// ---------- 取数、转成界面用的形状 ----------
-function setStaffs(list: any[], positions: any[]) {
-  const s = box()
-  const posById: Record<number, any> = {}
-  positions.forEach((p) => { posById[p.id] = p })
-  // 0.9.5 #9 岗位上的权限开关全带上（手机端改权限要整条回给后端，少一项就会被冲掉）；canBooks 是老名字，跟 canSeeBooks 一样
-  s.positions = positions.map((p) => ({
-    id: p.id, name: p.name, canCash: p.canCash !== false, canBooks: !!p.canSeeBooks,
-    canStoreWineDirect: p.canStoreWineDirect !== false,
-    canAuditWine: p.canAuditWine != null ? !!p.canAuditWine : !!p.canAdmin,
-    canViewAllWine: p.canViewAllWine !== false,
-    canVoid: !!p.canVoid, canRefund: !!p.canRefund, canGift: !!p.canGift,
-    giftLimited: p.giftLimited != null ? !!p.giftLimited : p.giftCap != null, giftCap: p.giftCap != null ? p.giftCap : null,
-    discountFloor: p.discountFloor != null ? p.discountFloor : 100,
-    canShift: !!p.canShift, canSeeSales: !!p.canSeeSales, canSeeBooks: !!p.canSeeBooks, canPromo: !!p.canPromo, canAdmin: !!p.canAdmin,
-    giftProductIds: Array.isArray(p.giftProductIds) ? p.giftProductIds.slice() : null,
-    staffCount: p.staffCount || 0,
-    assignable: p.assignable !== false, editable: p.editable !== false,
-  }))
-  s.staffs = list.map((u) => {
-    const p = u.positionId ? posById[u.positionId] : null
-    return {
-      id: u.userId, name: u.nickname || u.username, account: u.username, phone: maskPhone(u.mobile || ''),
-      role: u.owner ? '店主' : u.positionName || '', posId: u.owner ? 0 : u.positionId || 0, owner: !!u.owner, active: u.status === 0, editable: !!u.editable,
-      // 核心权限标按岗位上的开关算（店主全有；没分岗位的不出标）
-      hasPos: !!u.owner || !!p,
-      canCash: u.owner ? true : !!p && p.canCash !== false,
-      canBooks: u.owner ? true : !!p && !!p.canSeeBooks,
-      canRefund: u.owner ? true : !!p && !!p.canRefund,
-    }
-  })
-  s.staffReady = true
-}
-function setMenu(cats: any[], products: any[]) {
-  const s = box()
-  const catName: Record<number, string> = {}
-  cats.forEach((c) => { catName[c.id] = c.name })
-  s.cats = cats.map((c) => ({ id: c.id, name: c.name }))
-  // status：0 在售 1 沽清 2 下架。_raw 留着后端原样的一条：改酒是整条写回去的，没改的各栏要原样带上
-  s.products = products.map((p) => {
-    const skus = Array.isArray(p.skus) && p.skus.length
-      ? p.skus.map((sk: any) => ({
-          id: sk.id,
-          name: sk.name || '份',
-          unitName: sk.unitName || sk.name || '份',
-          price: yuan(sk.price),
-          memberPrice: sk.memberPrice == null ? null : yuan(sk.memberPrice),
-          barcode: sk.barcode || '',
-          isWholeBottle: !!sk.isWholeBottle,
-          isDefault: !!sk.isDefault,
-          sellable: sk.sellable !== false,
-          unitRatio: Math.max(1, Number(sk.unitRatio) || 1),
-          status: sk.status == null ? 0 : sk.status,
-          sort: sk.sort || 0,
-          soldOutMode: sk.soldOutMode != null ? Number(sk.soldOutMode) : 0,
-          remainQty: sk.remainQty != null ? Number(sk.remainQty) : null,
-          initQty: sk.initQty != null ? Number(sk.initQty) : null,
-          windowMode: sk.windowMode != null ? Number(sk.windowMode) : 0,
-          windows: Array.isArray(sk.windows) ? sk.windows : [],
-          windowText: sk.windowText || '',
-          effectiveSoldOut: sk.effectiveSoldOut != null ? !!sk.effectiveSoldOut : sk.status === 1,
-          soldOutReason: sk.soldOutReason || '',
-        }))
-      : [{ id: undefined, name: p.unitName || '份', unitName: p.unitName || '份', price: yuan(p.price), memberPrice: null, barcode: '', isWholeBottle: !!p.canStore, isDefault: true, status: p.status || 0, sort: 0, soldOutMode: p.status === 1 ? 1 : 0, remainQty: null, initQty: null, windowMode: 0, windows: [], windowText: '', effectiveSoldOut: p.status === 1, soldOutReason: p.status === 1 ? 'MANUAL' : '' }]
-    const prices = skus.map((x: any) => x.price)
-    const minPrice = prices.length ? Math.min(...prices) : yuan(p.price)
-    const storagePolicy = p.storagePolicy != null ? Number(p.storagePolicy) : (p.canStore ? 1 : 0)
-    return {
-      id: p.id,
-      productType: p.productType != null ? Number(p.productType) : 0,
-      isCombo: Number(p.productType || 0) === 1,
-      name: p.name,
-      unitName: p.unitName || skus[0].name || '份',
-      minQty: (p as any).minQty != null && Number((p as any).minQty) > 1 ? Number((p as any).minQty) : null,
-      catId: p.categoryId,
-      cat: catName[p.categoryId] || '',
-      price: yuan(p.price),
-      minPrice,
-      skuCount: skus.length,
-      skus,
-      picUrl: p.picUrl || '',
-      picUrls: Array.isArray(p.picUrls) && p.picUrls.length ? p.picUrls : (p.picUrl ? [p.picUrl] : []),
-      intro: p.intro || '',
-      sort: p.sort || 0,
-      stationId: p.stationId != null ? Number(p.stationId) : 1,
-      storagePolicy,
-      storageDays: p.storageDays != null ? Number(p.storageDays) : null,
-      soldOut: p.status === 1,
-      soldOutMode: p.soldOutMode != null ? Number(p.soldOutMode) : 0,
-      remainQty: p.remainQty != null ? Number(p.remainQty) : null,
-      soldOutReason: p.soldOutReason || '',
-      windowText: p.windowText || '',
-      off: p.status === 2,
-      allowSale: p.allowSale !== false,
-      allowQrOrder: p.allowQrOrder !== false,
-      canStore: storagePolicy > 0,
-      commissionable: p.commissionable !== false,
-      countOrderPerf: p.countOrderPerf !== false,
-      countMktPerf: p.countMktPerf != null ? !!p.countMktPerf : p.commissionable !== false,
-      countMinSpend: p.countMinSpend !== false,
-      manageStock: (p as any).manageStock != null ? !!(p as any).manageStock : undefined,
-      stockWarnQty: (p as any).stockWarnQty != null ? Number((p as any).stockWarnQty) : null,
-      recycleCommFen: (p as any).recycleCommFen != null ? Number((p as any).recycleCommFen) : 0,
-      memberPayPolicy: p.memberPayPolicy != null ? Number(p.memberPayPolicy) : 0,
-      commissionMode: p.commissionMode != null ? Number(p.commissionMode) : 0,
-      commissionAmount: p.commissionAmount != null ? Number(p.commissionAmount) : null,
-      commissionRateBp: p.commissionRateBp != null ? Number(p.commissionRateBp) : null,
-      recipeGroupIds: Array.isArray(p.recipeGroupIds) ? p.recipeGroupIds.map((x: any) => Number(x)) : [],
-      recipeGroups: Array.isArray(p.recipeGroups) ? p.recipeGroups : [],
-      comboGroups: Array.isArray(p.comboGroups) ? p.comboGroups : [],
-      comboWarnings: Array.isArray(p.comboWarnings) ? p.comboWarnings : [],
-      comboAvailable: p.comboAvailable !== false,
-      comboDefaultSoldOut: !!p.comboDefaultSoldOut,
-      comboUnavailableReason: p.comboUnavailableReason || '',
-      _raw: p,
-    }
-  })
-  s.menuReady = true
-}
-function setTables(areas: any[], tables: any[]) {
-  const s = box()
-  const areaName: Record<number, string> = {}
-  areas.forEach((a) => { areaName[a.id] = a.name })
-  s.areas = areas.map((a) => ({ id: a.id, name: a.name }))
-  s.tables = tables.map((t) => ({ id: t.id, no: t.no, areaId: t.areaId, area: areaName[t.areaId] || '', seats: t.seats, minSpend: yuan(t.minSpend), off: t.status === 1, qrToken: t.qrToken || '', _raw: t }))
-  s.tablesReady = true
-}
-const presetOf = (p: any) => ({
-  principal: yuan(p.principal),
-  gift: yuan(p.gift),
-  tag: p.tag ? String(p.tag) : '',
-  giftCoupons: Array.isArray(p.giftCoupons)
-    ? p.giftCoupons.map((c: any) => ({
-        productId: Number(c.productId),
-        productName: String(c.productName || ''),
-        quantity: Math.max(1, Number(c.quantity || 1)),
-        validDays: Math.max(0, Number(c.validDays || 0)),
-      }))
-    : [],
-})
-
-/** 进「更多」页时取一遍四块砖上的小字要的数（几人在职、几张低消桌、比例和档位）。取不到的那一块就空着，不弹提示 */
-export async function refreshShopHome() {
-  if (!shopCan()) return
-  const s = box()
-  const [staffs, positions, areas, tables, rule, presets, signers, gift] = await Promise.all([
-    Api.getShopStaffs().catch(() => null), Api.getShopPositions().catch(() => null),
-    Api.getAreas().catch(() => null), Api.getTables().catch(() => null),
-    shopPerfOn() ? Api.getPerfRule().catch(() => null) : Promise.resolve(null),
-    shopPresetReadable() ? Api.getMemberPresets().catch(() => null) : Promise.resolve(null),
-    Api.getSignerList().catch(() => null), Api.getOpenGift().catch(() => null),
-  ])
-  if (s !== (state as any).shop) return // 等数的时候换了账号
-  if (staffs && positions) setStaffs(staffs, positions)
-  if (areas && tables) setTables(areas, tables)
-  if (rule) s.rule = rule
-  if (presets) s.presets = presets.map(presetOf)
-  if (signers) s.signers = signers.map(signerOf)
-  if (gift) s.openGift = giftOf(gift)
-}
+import { refreshMenu, refreshStaff, refreshTables } from '../v62/live/tables'
+import {
+  shopCan, shopCanPromo, shopIsOwner, shopCanSeeSales, shopPerfOn, shopMemberOn, shopPresetReadable,
+  bpPct, box, setStaffs, setMenu, setTables, presetOf, planOf, signerOf, giftOf,
+  PRESET_FALLBACK, memberPresets, memberPlans, loadShopSigners, shopAddSigner, shopDelSigner,
+  creditSignerChips, loadShopOpenGift, shopSaveOpenGift, refreshShopHome,
+  loadShopSoldout, shopSetSkuSoldout, shopBatchSetSoldout, shopClearAllSoldout, shopToggleSoldOut,
+} from '../v62/live/shopLite'
+export { live, whoNow } from '../v62/live/shared'
+export * from '../v62/live/shopLite'
 
 export async function loadShopStaff() {
   if (!shopCan()) return
@@ -269,63 +90,6 @@ export async function shopBindRecipeGroupProducts(groupId: number, productIds: n
     const n = await Api.bindRecipeGroupProducts(groupId, productIds)
     showToast(`已关联 ${n} 款商品`)
     await Promise.all([loadShopRecipes(), refreshMenu().catch(() => {})])
-    return true
-  } catch (e) { fail(e); return false } finally { live.busy = false }
-}
-/** 1.0.5 Batch 2：商品估清管理页（店员与老板均可用；切店重置 box 并校验 whoNow 防慢网跨店污染） */
-export async function loadShopSoldout() {
-  if (!live.on) return
-  const who = whoNow()
-  box()
-  try {
-    const [cats, products] = await Promise.all([Api.getCategories(), Api.getProducts()])
-    if (who !== whoNow() || !live.on) return
-    setMenu(cats, products)
-  } catch (e) { fail(e) }
-}
-export async function shopSetSkuSoldout(body: Api.SetSoldoutBody) {
-  if (live.busy) return false
-  live.busy = true
-  try {
-    await Api.setSkuSoldout(body)
-    if (body.windowMode != null && body.mode == null) {
-      showToast(body.windowMode === 1 ? '已开启时段品可售窗口' : '已关闭时段品限制')
-    } else if (body.mode === 1) {
-      showToast('已标今日估清 · 次日 06:00 自动恢复')
-    } else if (body.mode === 2) {
-      showToast(`已设今日限量 ${body.qty} 份 · 售完自动估清`)
-    } else {
-      showToast('已恢复正常在售')
-    }
-    await Promise.all([loadShopSoldout(), refreshMenu().catch(() => {})])
-    return true
-  } catch (e) { fail(e); return false } finally { live.busy = false }
-}
-export async function shopBatchSetSoldout(body: { skuIds: number[]; mode: number; qty?: number }) {
-  if (!shopCan() || live.busy) return false
-  if (!body.skuIds || !body.skuIds.length) { showToast('请先选择商品规格', true); return false }
-  live.busy = true
-  try {
-    // Helium P2-6：每批最多 200 个 SKU 分片提交
-    let total = 0
-    for (let i = 0; i < body.skuIds.length; i += 200) {
-      const slice = body.skuIds.slice(i, i + 200)
-      total += Number(await Api.batchSetSoldout({ skuIds: slice, mode: body.mode, qty: body.qty }) || 0)
-    }
-    if (body.mode === 1) showToast(`已批量估清 ${total} 个规格`)
-    else if (body.mode === 2) showToast(`已批量设限量 ${body.qty} 份（${total} 个规格）`)
-    else showToast(`已批量恢复在售（${total} 个规格）`)
-    await Promise.all([loadShopSoldout(), refreshMenu().catch(() => {})])
-    return true
-  } catch (e) { fail(e); return false } finally { live.busy = false }
-}
-export async function shopClearAllSoldout() {
-  if (!shopCan() || live.busy) return false
-  live.busy = true
-  try {
-    const n = await Api.clearAllSoldout()
-    showToast(n > 0 ? `已一键取消 ${n} 项当日估清` : '当前没有当日估清商品')
-    await Promise.all([loadShopSoldout(), refreshMenu().catch(() => {})])
     return true
   } catch (e) { fail(e); return false } finally { live.busy = false }
 }
@@ -516,17 +280,6 @@ export async function shopResetPassword(userId: number) {
 
 // ---------- 2) 酒单与一键沽清 ----------
 /** 沽清或恢复上架。做完重取这一页，商家点单页的酒单也跟着重取 */
-export async function shopToggleSoldOut(m: any) {
-  if (live.busy || !m || m.off) return
-  live.busy = true
-  try {
-    await Api.soldOut(m.id, !m.soldOut)
-    showToast(m.soldOut ? `已恢复上架《${m.name}》` : `已一键沽清《${m.name}》（客人扫码端同步售罄）`, !m.soldOut)
-    await loadShopMenu()
-    refreshMenu().catch(() => {})
-  } catch (e) { fail(e); loadShopMenu() } finally { live.busy = false }
-}
-/** 1.0.10 今日-1（1A 老板拍板）：真下架（status=2 持久化，跨日不复活）/ 重新上架（status=0） */
 export async function shopToggleOff(m: any) {
   if (!shopCan()) { showToast('仅店主/店长可上下架商品', true); return }
   if (live.busy || !m) return
@@ -982,81 +735,6 @@ export async function shopSavePresets(list: { principal: number; gift: number; t
     return true
   } catch (e) { fail(e); return false } finally { live.busy = false }
 }
-/** 充值面板用的快捷档位（元）。取不到（老后端、没权限、断网）就退回原来写死的四档，不弹提示 */
-export const PRESET_FALLBACK = [{ principal: 200, gift: 0 }, { principal: 500, gift: 0 }, { principal: 1000, gift: 0 }, { principal: 2000, gift: 0 }]
-export async function memberPresets() {
-  try {
-    const l = (await Api.getMemberPresets()).map(presetOf).filter((p) => p.principal > 0)
-    return l.length ? l : PRESET_FALLBACK
-  } catch (e) { return PRESET_FALLBACK }
-}
-
-// ---------- 5) 0.6.7 常用签单人白名单 ----------
-const signerOf = (x: any) => ({ id: x.id, name: x.name || '' })
-export async function loadShopSigners() {
-  if (!shopCan()) return
-  try { box().signers = (await Api.getSignerList()).map(signerOf) } catch (e) { fail(e) }
-}
-/** 加一个常用签单人：1 到 16 个字、不重名、最多 50 个（后端也拦）。成了回真 */
-export async function shopAddSigner(name: string) {
-  if (live.busy) return false
-  const n = (name || '').trim()
-  if (!n) { showToast('请填签单人称呼', true); return false }
-  if (n.length > 16) { showToast('称呼最多 16 个字', true); return false }
-  live.busy = true
-  try {
-    await Api.createSigner(n)
-    showToast(`已添加常用签单人：${n}`)
-    await loadShopSigners()
-    return true
-  } catch (e) { fail(e); return false } finally { live.busy = false }
-}
-export async function shopDelSigner(s: any) {
-  if (live.busy || !s) return false
-  live.busy = true
-  try {
-    await Api.deleteSigner(s.id)
-    showToast(`已移除常用签单人：${s.name}`, true)
-    await loadShopSigners()
-    return true
-  } catch (e) { fail(e); return false } finally { live.busy = false }
-}
-/** 签单挂账弹层用的常用签单人（能收钱的人都能读）。取不到（老后端、没权限、断网）就是空的，不弹提示 */
-export async function creditSignerChips() {
-  try { return (await Api.getSignerList()).map(signerOf).filter((x: any) => x.name) } catch (e) { return [] }
-}
-
-// ---------- 6) 0.6.7 开台例送 ----------
-const giftOf = (g: any) => ({ enabled: !!g.enabled, productId: g.productId || 0, productName: g.productName || '', quantity: g.quantity || 1, areaIds: (g.areaIds || []).slice() })
-/** 开弹层之前取齐：例送的配置、酒单（挑送哪一款）、区域（挑生效范围）。取到了回真 */
-export async function loadShopOpenGift() {
-  if (!shopCan()) return false
-  const s = box()
-  try {
-    const [g, cats, products, areas, tables] = await Promise.all([Api.getOpenGift(), Api.getCategories(), Api.getProducts(), Api.getAreas(), Api.getTables()])
-    if (s !== (state as any).shop) return false
-    s.openGift = giftOf(g)
-    setMenu(cats, products)
-    setTables(areas, tables)
-    return true
-  } catch (e) { fail(e); return false }
-}
-/** 保存开台例送。开着的时候必须选了酒；数量 1 到 20；areaIds 空是全店。成了回真 */
-export async function shopSaveOpenGift(f: { enabled: boolean; productId: number; quantity: number; areaIds: number[] }) {
-  if (live.busy) return false
-  const q = Math.round(Number(f.quantity) || 0)
-  if (f.enabled && !f.productId) { showToast('请选例送的酒', true); return false }
-  if (!(q >= 1 && q <= 20)) { showToast('数量 1 到 20', true); return false }
-  live.busy = true
-  try {
-    await Api.saveOpenGift({ enabled: !!f.enabled, productId: f.productId || null, quantity: q, areaIds: f.areaIds || [] })
-    const p = box().products.find((x: any) => x.id === f.productId)
-    showToast(f.enabled ? `开台例送已开：${p ? p.name : ''} ×${q}` : '开台例送已关', !f.enabled)
-    box().openGift = giftOf(await Api.getOpenGift())
-    return true
-  } catch (e) { fail(e); return false } finally { live.busy = false }
-}
-
 // ---------- 7) 0.9.0 #5 按岗位设置可赠送商品范围 ----------
 export async function shopSavePositionGiftProducts(positionId: number, productIds: number[] | null) {
   if (live.busy || !positionId) return false
@@ -1145,25 +823,6 @@ export async function saveShopPositionPerms(posId: number, patch: Partial<Api.Sh
 export const shopPositionFlags = POS_FLAGS
 
 // ---------- 1.0.6 Batch 3 & 4：不限数量充值方案、礼品券模板、会员列表/等级、限时折扣活动 ----------
-const planOf = (p: any) => ({
-  id: p.id,
-  name: p.name || '',
-  presetType: p.presetType === 2 ? 2 : 1,
-  principal: yuan(p.principal || 0),
-  gift: yuan(p.gift || 0),
-  minAmount: p.minAmount != null ? yuan(p.minAmount) : 0,
-  maxAmount: p.maxAmount != null ? yuan(p.maxAmount) : null,
-  giftRateBp: Number(p.giftRateBp || 0),
-  giftPoints: Number(p.giftPoints || 0),
-  pointsRateBp: Number(p.pointsRateBp || 0),
-  allowCashier: p.allowCashier !== false,
-  allowWaiter: p.allowWaiter !== false,
-  allowMember: p.allowMember !== false,
-  tag: p.tag || '',
-  giftCoupons: Array.isArray(p.giftCoupons) ? p.giftCoupons : [],
-  giftTemplates: Array.isArray(p.giftTemplates) ? p.giftTemplates : [],
-})
-
 const couponTplOf = (t: any) => ({
   id: t.id,
   name: t.name || '',
@@ -1226,15 +885,6 @@ export async function shopSavePlans(list: any[], okMsg: string) {
     box().presets = (presets || []).map(presetOf)
     return true
   } catch (e) { fail(e); return false } finally { live.busy = false }
-}
-
-export async function memberPlans() {
-  try {
-    const l = (await Api.getMemberPlans()).map(planOf)
-    return l.length ? l : PRESET_FALLBACK.map((x, i) => ({ ...x, name: `第 ${i + 1} 档`, presetType: 1, minAmount: 0, maxAmount: null, giftRateBp: 0, giftPoints: 0, pointsRateBp: 0, allowCashier: true, allowWaiter: true, allowMember: true, tag: '', giftCoupons: [], giftTemplates: [] }))
-  } catch (e) {
-    return (await memberPresets()).map((x: any, i: number) => ({ ...x, name: x.tag || `第 ${i + 1} 档`, presetType: 1, minAmount: 0, maxAmount: null, giftRateBp: 0, giftPoints: 0, pointsRateBp: 0, allowCashier: true, allowWaiter: true, allowMember: true, giftTemplates: [] }))
-  }
 }
 
 export async function shopSaveCouponTemplate(f: any) {

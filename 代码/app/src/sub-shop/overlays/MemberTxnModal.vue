@@ -2,11 +2,11 @@
 defineOptions({ options: { virtualHost: true } })
 // 1.0.10 今日-10：会员交易记录多维筛选弹层（时间/姓名/手机号/桌台下拉/营销下拉/服务员/酒水名 + 点行看历史桌台订单详情）
 import { computed, onMounted, ref } from 'vue'
-import { state as coreState, closeOverlay, fmt, showToast } from '../core'
-import { live } from '../live'
+import { state as coreState, closeOverlay, fmt, showToast } from '../../v62/core'
+import { live } from '../shopLive'
 import * as Api from '@/api/bar'
-import { yuan } from '../live/shared'
-import { buildStaffChoices } from '../logic/staffSearch'
+import { yuan } from '../../v62/live/shared'
+import { buildStaffChoices } from '../../v62/logic/staffSearch'
 
 const state = coreState as any
 

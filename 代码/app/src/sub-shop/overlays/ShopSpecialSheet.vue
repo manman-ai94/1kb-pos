@@ -6,9 +6,9 @@ defineOptions({ options: { virtualHost: true } })
 //   productId > 0：改这一款每瓶提多少。
 // 点保存直接存（跟充卡档位一样；每存一次是一版新规则）。金额填的是元，提交时换成分；0 是这款不计提成。
 import { computed, ref } from 'vue'
-import { state as coreState, fmt, closeOverlay } from '../core'
-import { live, shopSetSpecial } from '../live'
-import { yuan } from '../live/shared'
+import { state as coreState, fmt, closeOverlay } from '../../v62/core'
+import { live, shopSetSpecial } from '../shopLive'
+import { yuan } from '../../v62/live/shared'
 
 const props = defineProps<{ productId: number }>()
 const state = coreState as any
