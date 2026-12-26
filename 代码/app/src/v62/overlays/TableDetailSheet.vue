@@ -155,15 +155,27 @@ const turnGifts = computed<any[]>(() => {
     if (!g) continue
     if (g.memberCoupon) {
       const key = `${g.batchId || 0}|${g.name || ''}|${g.unitName || ''}|${g.skuName || ''}|${g.recipeText || ''}|${comboDetailText(g)}|${g.voided ? 1 : 0}`
+      const code = String(g.memberCouponCode || '').trim()
       if (cMap[key]) {
         cMap[key].qty = (Number(cMap[key].qty) || 0) + (Number(g.qty) || 1)
-        cMap[key]._couponMergedCount = (Number(cMap[key]._couponMergedCount) || 1) + 1
+        if (code) {
+          if (!cMap[key]._couponCodes.includes(code)) cMap[key]._couponCodes.push(code)
+        } else {
+          cMap[key]._couponFallbackCount += 1
+        }
+        cMap[key]._couponMergedCount = cMap[key]._couponCodes.length + cMap[key]._couponFallbackCount
         if (cMap[key].amount != null && g.amount != null) {
           cMap[key].amount = Math.round((Number(cMap[key].amount) + Number(g.amount)) * 100) / 100
         }
         continue
       }
-      const m = { ...g, qty: Number(g.qty) || 1, _couponMergedCount: 1 }
+      const m = {
+        ...g,
+        qty: Number(g.qty) || 1,
+        _couponCodes: code ? [code] : [],
+        _couponFallbackCount: code ? 0 : 1,
+        _couponMergedCount: 1,
+      }
       cMap[key] = m
       out.push(m)
       continue

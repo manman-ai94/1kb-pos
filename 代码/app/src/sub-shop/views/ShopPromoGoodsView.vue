@@ -30,6 +30,7 @@ const sheetKind = ref<'' | 'promo' | 'waiter'>('')
 // 促销配置表单
 const pIsPromo = ref<boolean>(true)
 const pEditStaff = ref<boolean>(true)
+const pEditComm = ref<boolean>(true)
 const pStaffIds = ref<number[]>([])
 const pCommMode = ref<number>(1) // 0 不计 / 1 固定额 / 2 比例 / 3 固定+比例
 const pAmtYuan = ref<string>('')
@@ -121,12 +122,12 @@ function openPromoSheet() {
     return
   }
   pIsPromo.value = true
-  // Helium R2 P1-1：多选(≥2款)默认「保持原名单」，防顺手改提成时误清空已有促销员白名单
+  // Helium R2/R3 P1：多选(≥2款)默认「保持原名单 + 保持原提成」，防批量操作误清已有配置；单选默认开启设为促销品，免额外点一次
   pEditStaff.value = pickedIds.value.length <= 1
+  pEditComm.value = pickedIds.value.length <= 1
   if (pickedIds.value.length === 1) {
     const one = all.value.find((x: any) => Number(x.id) === pickedIds.value[0])
     if (one) {
-      pIsPromo.value = one.isPromoItem !== false
       pStaffIds.value = Array.isArray(one.promoStaffIds) ? [...one.promoStaffIds] : []
       pCommMode.value = one.promoCommMode != null ? Number(one.promoCommMode) : 1
       pAmtYuan.value = one.promoCommAmount != null ? String(Number(one.promoCommAmount) / 100) : ''
@@ -177,7 +178,7 @@ async function submitPromoBatch() {
   }
   let amtFen = 0
   let rateBp = 0
-  const editComm = canEditWaiterComm.value
+  const editComm = canEditWaiterComm.value && pEditComm.value
   if (editComm && (pCommMode.value === 1 || pCommMode.value === 3)) {
     const raw = pAmtYuan.value.trim()
     if (!/^\d+(\.\d{1,2})?$/.test(raw)) {
@@ -394,37 +395,42 @@ async function submitWaiterCommBatch() {
               </view>
 
               <view v-if="canEditWaiterComm" class="space-y-2">
-                <view class="text-[11px] text-[#8E95A8]">促销提成方式（仅店主可设，支持固定额、比例或叠加）</view>
-                <view class="grid grid-cols-4 gap-1.5">
-                  <view class="as-btn sp-seg" :class="pCommMode === 0 ? 'sp-seg-on' : ''" @click="pCommMode = 0">不计</view>
-                  <view class="as-btn sp-seg" :class="pCommMode === 1 ? 'sp-seg-on' : ''" @click="pCommMode = 1">固定额</view>
-                  <view class="as-btn sp-seg" :class="pCommMode === 2 ? 'sp-seg-on' : ''" @click="pCommMode = 2">比例%</view>
-                  <view class="as-btn sp-seg" :class="pCommMode === 3 ? 'sp-seg-on' : ''" @click="pCommMode = 3">额+比例</view>
+                <view class="flex items-center justify-between gap-2">
+                  <text class="text-[11px] text-[#8E95A8]">促销提成方式（仅店主可设）</text>
+                  <text class="text-[10.5px] text-[#CFD6E6] shrink-0" @click="pEditComm = !pEditComm">{{ pEditComm ? '本次覆盖提成' : '保持原提成' }}</text>
                 </view>
-                <view v-if="pCommMode === 1 || pCommMode === 3" class="flex items-center gap-2">
-                  <input
-                    type="digit"
-                    :value="pAmtYuan"
-                    placeholder="每份固定促销提成（元）"
-                    placeholder-style="color:#6A6E80"
-                    class="sp-inp font-mono-num flex-1"
-                    data-qa="shop-promo-amt-input"
-                    @input="pAmtYuan = val($event)"
-                  />
-                  <text class="text-[11px] text-[#8E95A8] shrink-0">元 / 份</text>
-                </view>
-                <view v-if="pCommMode === 2 || pCommMode === 3" class="flex items-center gap-2">
-                  <input
-                    type="digit"
-                    :value="pRatePct"
-                    placeholder="按实收比例（0–50）"
-                    placeholder-style="color:#6A6E80"
-                    class="sp-inp font-mono-num flex-1"
-                    data-qa="shop-promo-rate-input"
-                    @input="pRatePct = val($event)"
-                  />
-                  <text class="text-[11px] text-[#8E95A8] shrink-0">%</text>
-                </view>
+                <template v-if="pEditComm">
+                  <view class="grid grid-cols-4 gap-1.5">
+                    <view class="as-btn sp-seg" :class="pCommMode === 0 ? 'sp-seg-on' : ''" @click="pCommMode = 0">不计</view>
+                    <view class="as-btn sp-seg" :class="pCommMode === 1 ? 'sp-seg-on' : ''" @click="pCommMode = 1">固定额</view>
+                    <view class="as-btn sp-seg" :class="pCommMode === 2 ? 'sp-seg-on' : ''" @click="pCommMode = 2">比例%</view>
+                    <view class="as-btn sp-seg" :class="pCommMode === 3 ? 'sp-seg-on' : ''" @click="pCommMode = 3">额+比例</view>
+                  </view>
+                  <view v-if="pCommMode === 1 || pCommMode === 3" class="flex items-center gap-2">
+                    <input
+                      type="digit"
+                      :value="pAmtYuan"
+                      placeholder="每份固定促销提成（元）"
+                      placeholder-style="color:#6A6E80"
+                      class="sp-inp font-mono-num flex-1"
+                      data-qa="shop-promo-amt-input"
+                      @input="pAmtYuan = val($event)"
+                    />
+                    <text class="text-[11px] text-[#8E95A8] shrink-0">元 / 份</text>
+                  </view>
+                  <view v-if="pCommMode === 2 || pCommMode === 3" class="flex items-center gap-2">
+                    <input
+                      type="digit"
+                      :value="pRatePct"
+                      placeholder="按实收比例（0–50）"
+                      placeholder-style="color:#6A6E80"
+                      class="sp-inp font-mono-num flex-1"
+                      data-qa="shop-promo-rate-input"
+                      @input="pRatePct = val($event)"
+                    />
+                    <text class="text-[11px] text-[#8E95A8] shrink-0">%</text>
+                  </view>
+                </template>
               </view>
               <view v-else class="text-[10.5px] text-[#6A6E80]">促销提成额与比例仅店主可修改，本次保存仅更新促销品标记与促销员名单。</view>
             </template>

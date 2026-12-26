@@ -63,15 +63,27 @@ const gifts = computed<any[]>(() => {
     if (g.memberCoupon) {
       const childSig = comboChildSummary(g.setChildren)
       const key = `${g.batchId || 0}|${g.name || ''}|${g.unitName || ''}|${g.skuName || ''}|${g.recipeText || ''}|${childSig}|${g.voided ? 1 : 0}`
+      const code = String(g.memberCouponCode || '').trim()
       if (couponMap[key]) {
         couponMap[key].qty = (Number(couponMap[key].qty) || 0) + (Number(g.qty) || 1)
-        couponMap[key]._couponCount = (Number(couponMap[key]._couponCount) || 1) + 1
+        if (code) {
+          if (!couponMap[key]._couponCodes.includes(code)) couponMap[key]._couponCodes.push(code)
+        } else {
+          couponMap[key]._couponFallbackCount += 1
+        }
+        couponMap[key]._couponCount = couponMap[key]._couponCodes.length + couponMap[key]._couponFallbackCount
         if (couponMap[key].amount != null && g.amount != null) {
           couponMap[key].amount = Math.round((Number(couponMap[key].amount) + Number(g.amount)) * 100) / 100
         }
         continue
       }
-      const merged = { ...g, qty: Number(g.qty) || 1, _couponCount: 1 }
+      const merged = {
+        ...g,
+        qty: Number(g.qty) || 1,
+        _couponCodes: code ? [code] : [],
+        _couponFallbackCount: code ? 0 : 1,
+        _couponCount: 1,
+      }
       couponMap[key] = merged
       out.push(merged)
       continue
