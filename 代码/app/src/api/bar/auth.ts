@@ -1,9 +1,14 @@
 // 【接口 · 登录】登录、我是谁（loadMe）、改密码。
 import { request } from '@/utils/request'
-import { me, noPerms, noteBizDate, pendingPassword, sessionGen, setSession, setStaleLoader, setTokens } from '@/utils/session'
+import { canSkipOldPwd, me, noPerms, noteBizDate, pendingPassword, sessionGen, setSession, setStaleLoader, setTokens } from '@/utils/session'
 import type { Perms } from '@/utils/session'
 
 // ---------- 登录、我是谁、改密码 ----------
+export interface ShopChoice {
+  shopCode: string
+  shopName: string
+}
+
 export interface LoginResult {
   userId: number
   accessToken: string
@@ -14,6 +19,29 @@ export interface LoginResult {
   platform: boolean
   /** 要先改密码：店主或管后台的人建的账号、给他重设过密码的。为真时先进改密码页，改好才往下走 */
   mustChangePassword: boolean
+  /** 通过短信/微信手机号登录且需首设密码时为真，改密页可免填未知原密码 */
+  canSetPwdWithoutOld?: boolean
+  /** 多店选店时回传的一次性凭证（sms-login / wx-phone-login） */
+  pickToken?: string | null
+  /** 多店匹配时下发的脱敏门店列表 */
+  shops?: ShopChoice[] | null
+}
+
+export interface AuthSmsSendResult {
+  expiresIn: number
+  mockCode?: string | null
+}
+
+export interface ShopLookupOption {
+  id: number
+  name: string
+}
+
+export interface ShopLookupResult {
+  shopCode: string
+  shopName: string
+  depts: ShopLookupOption[]
+  positions: ShopLookupOption[]
 }
 /** 我是谁（/bar/shop/me） */
 export interface MeInfo {
@@ -49,17 +77,85 @@ export interface MeInfo {
   longPressEnterTable?: boolean
 }
 
-/**
- * 登录。要先改密码的（mustChangePassword），刚填的密码顺手放进 pendingPassword（只在内存里），
- * 改密码页拿它当"原密码"，不用再填一遍
- */
-export async function login(username: string, password: string, shopName?: string): Promise<LoginResult> {
-  const data = await request<LoginResult>('POST', '/bar/auth/login', { username, password, shopName: shopName || undefined }, { auth: false })
+function applyLoginSession(data: LoginResult, rawPassword = ''): LoginResult {
   setSession({ accessToken: data.accessToken, refreshToken: data.refreshToken, tenantId: data.tenantId })
   const mustChangePassword = !!data.mustChangePassword
   me.mustChangePassword = mustChangePassword
-  pendingPassword.value = mustChangePassword ? password : ''
+  pendingPassword.value = mustChangePassword && rawPassword ? rawPassword : ''
+  canSkipOldPwd.value = !!(mustChangePassword && data.canSetPwdWithoutOld)
   return { ...data, mustChangePassword }
+}
+
+/**
+ * 登录。要先改密码的（mustChangePassword），刚填的密码顺手放进 pendingPassword（只在内存里），
+ * 改密码页拿它当"原密码"，不用再填一遍。支持传 shopName 或 { shopCode, shopName }
+ */
+export async function login(
+  username: string,
+  password: string,
+  shop?: string | { shopCode?: string; shopName?: string },
+): Promise<LoginResult> {
+  const shopName = typeof shop === 'string' ? shop : shop?.shopName
+  const shopCode = typeof shop === 'string' ? undefined : shop?.shopCode
+  const data = await request<LoginResult>(
+    'POST',
+    '/bar/auth/login',
+    { username, password, shopCode: shopCode || undefined, shopName: shopName || undefined },
+    { auth: false },
+  )
+  return applyLoginSession(data, password)
+}
+
+/** 1.3.0 Slice 6B：发送登录短信验证码 */
+export async function sendSmsLoginCode(phone: string): Promise<AuthSmsSendResult> {
+  return request<AuthSmsSendResult>('POST', '/bar/auth/sms-login-send', { phone }, { auth: false })
+}
+
+/** 1.3.0 Slice 6B：手机验证码登录（含多店一次性 pickToken 选店闭环） */
+export async function smsLogin(body: {
+  phone?: string
+  code?: string
+  shopCode?: string
+  shopName?: string
+  pickToken?: string
+}): Promise<LoginResult> {
+  const data = await request<LoginResult>('POST', '/bar/auth/sms-login', body, { auth: false })
+  return applyLoginSession(data, '')
+}
+
+/** 1.3.0 Slice 6B：微信小程序一键手机号登录（未配置企业微信时返回明确提示码） */
+export async function wxPhoneLogin(body: {
+  code?: string
+  phoneCode?: string
+  shopCode?: string
+  shopName?: string
+  pickToken?: string
+}): Promise<LoginResult> {
+  const data = await request<LoginResult>('POST', '/bar/auth/wx-phone-login', body, { auth: false })
+  return applyLoginSession(data, '')
+}
+
+/** 1.3.0 Slice 6B：凭企业号查询脱敏门店名称、部门与职位选项 */
+export async function lookupShopByCode(shopCode: string): Promise<ShopLookupResult> {
+  return request<ShopLookupResult>('GET', '/bar/auth/shop-lookup', { shopCode }, { auth: false })
+}
+
+/** 1.3.0 Slice 6B：员工自主注册发送短信验证码 */
+export async function sendStaffRegisterSms(phone: string): Promise<AuthSmsSendResult> {
+  return request<AuthSmsSendResult>('POST', '/bar/auth/staff-register-sms', { phone }, { auth: false })
+}
+
+/** 1.3.0 Slice 6B：提交员工自主注册入职申请 */
+export async function submitStaffRegister(body: {
+  shopCode: string
+  nickname: string
+  mobile: string
+  smsCode: string
+  deptId?: number | null
+  positionId?: number | null
+  wxCode?: string
+}): Promise<number> {
+  return request<number>('POST', '/bar/auth/staff-register', body, { auth: false })
 }
 
 // 发出去的第几次、已经用上的是第几次："我是谁"先发后到的旧结果不盖掉新的
@@ -113,10 +209,11 @@ export interface PasswordResult {
  * 被要求先改密码的（别人给他建的账号、重设的密码，临时密码别人也知道）一直是这样；自己想改的 2026-12-01（小事 2）起也这样
  */
 export async function changePassword(oldPassword: string, newPassword: string) {
-  const r = await request<PasswordResult | null>('POST', '/bar/auth/password', { oldPassword, newPassword })
+  const r = await request<PasswordResult | null>('POST', '/bar/auth/password', { oldPassword: oldPassword || undefined, newPassword })
   if (r?.accessToken && r.refreshToken) setTokens(r.accessToken, r.refreshToken)
   me.mustChangePassword = false
   pendingPassword.value = ''
+  canSkipOldPwd.value = false
   return r
 }
 

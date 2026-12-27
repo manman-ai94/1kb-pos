@@ -35,7 +35,8 @@
 			"root": "sub-extra",
 			"pages": [
 				{ "path": "agent/index", "style": { "navigationStyle": "custom" } },
-				{ "path": "onboarding/index", "style": { "navigationStyle": "custom" } }
+				{ "path": "onboarding/index", "style": { "navigationStyle": "custom" } },
+				{ "path": "staff-register/index", "style": { "navigationStyle": "custom", "backgroundColor": "#060609" } }
 			]
 		},
 		{

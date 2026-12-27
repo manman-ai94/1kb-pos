@@ -17,7 +17,7 @@ import { onLoad, onShow, onUnload } from '@dcloudio/uni-app'
 import { changePassword, PASSWORD_OLD_WRONG } from '@/api/bar'
 import type { ApiError } from '@/utils/request'
 import { device, measure } from '@/utils/device'
-import { clearSession, getSession, pendingPassword } from '@/utils/session'
+import { canSkipOldPwd, clearSession, getSession, pendingPassword } from '@/utils/session'
 
 const first = ref(false)
 const form = reactive({ old: '', pwd: '', again: '' })
@@ -26,8 +26,8 @@ const on = ref('')
 const loading = ref(false)
 const done = ref(false) // 从"我的"进来的改好了，过一下就返回
 const error = ref('')
-// 首次登录刚填过的密码就当原密码；没有（关掉应用再打开过、从"我的"进来）就要填
-const needOld = computed(() => !pendingPassword.value)
+// 首次登录刚填过的密码就当原密码；或刚通过短信/微信手机号核验登录允许免填原密码首设
+const needOld = computed(() => !pendingPassword.value && !canSkipOldPwd.value)
 let timer: ReturnType<typeof setTimeout> | undefined
 
 onLoad((query) => {
@@ -47,8 +47,8 @@ const back = () => uni.navigateBack({ fail: home })
 const submit = async () => {
   if (loading.value || done.value) return
   error.value = ''
-  const old = needOld.value ? form.old : pendingPassword.value
-  if (!old) return (error.value = '请填原密码')
+  const old = needOld.value ? form.old : (pendingPassword.value || '')
+  if (needOld.value && !old) return (error.value = '请填原密码')
   if (form.pwd.length < 6 || form.pwd.length > 16) return (error.value = '密码 6 到 16 位')
   if (form.pwd !== form.again) return (error.value = '两次密码不一致')
   loading.value = true
@@ -59,8 +59,11 @@ const submit = async () => {
     timer = setTimeout(back, 600)
   } catch (e) {
     const err = e as ApiError
-    // 记着的原密码对不上了（比如刚又被重设过）：把原密码那一栏放出来，让他自己填
-    if (err.code === PASSWORD_OLD_WRONG && !needOld.value) pendingPassword.value = ''
+    // 记着的原密码对不上了或免旧密首设凭证已过期：把原密码那一栏放出来，让他自己填
+    if (err.code === PASSWORD_OLD_WRONG && !needOld.value) {
+      pendingPassword.value = ''
+      canSkipOldPwd.value = false
+    }
     error.value = err.message
   } finally {
     loading.value = false
@@ -79,7 +82,7 @@ const logout = () => {
         <view v-if="!first" class="pw-back tap" @click="back"><image class="pw-back-icon" src="/static/icons/back.svg" /></view>
         <text class="pw-title serif">{{ first ? '设置新密码' : '修改密码' }}</text>
       </view>
-      <text v-if="first" class="pw-sub">首次登录</text>
+      <text v-if="first" class="pw-sub">{{ needOld ? '首次登录 · 自主入职初始密码为手机号前 6 位（忘密可退出用手机验证码登录重设）' : '首次登录 · 请设置 6~16 位个人新密码' }}</text>
 
       <view class="pw-form">
         <view v-if="needOld" class="pw-cap" :class="{ 'is-on': on === 'o' }">

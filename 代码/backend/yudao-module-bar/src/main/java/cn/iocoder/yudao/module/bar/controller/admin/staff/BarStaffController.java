@@ -10,6 +10,7 @@ import cn.iocoder.yudao.module.bar.service.BarBizDayService;
 import cn.iocoder.yudao.module.bar.service.BarDeptService;
 import cn.iocoder.yudao.module.bar.service.BarModuleService;
 import cn.iocoder.yudao.module.bar.service.BarPermService;
+import cn.iocoder.yudao.module.bar.service.BarStaffApplyService;
 import cn.iocoder.yudao.module.bar.service.BarStaffService;
 import cn.iocoder.yudao.module.bar.service.BarStatsService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -44,6 +45,8 @@ public class BarStaffController {
 
     @Resource
     private BarStaffService staffService;
+    @Resource
+    private BarStaffApplyService staffApplyService;
     @Resource
     private BarDeptService deptService;
     @Resource
@@ -266,6 +269,71 @@ public class BarStaffController {
     @Operation(summary = "0.6.6 重置一个员工的密码：系统生成一个临时密码回给界面（只回这一次）。他下次登录要先改密码，已经登录的手机马上掉线。店主的不能重置")
     public CommonResult<String> resetPassword(@Valid @RequestBody ResetPasswordVO reqVO) {
         return success(staffService.resetPassword(reqVO.getUserId()));
+    }
+
+    // ========== 1.3.0 Slice 6B：员工入职审批 ==========
+
+    @GetMapping("/apply/list")
+    @Operation(summary = "1.3.0 Slice 6B：查询待审批(0)或已拒绝(2)的员工入职申请列表（含待审红点角标数）")
+    public CommonResult<BarStaffApplyService.ApplyListVO> applyList(
+            @RequestParam(value = "status", defaultValue = "0") Integer status) {
+        return success(staffApplyService.listApplies(status));
+    }
+
+    @PostMapping("/apply/update")
+    @Operation(summary = "1.3.0 Slice 6B：审批前修改申请人的姓名、手机号、部门、职位（防提权与手机号防重）")
+    public CommonResult<Boolean> applyUpdate(@Valid @RequestBody ApplyUpdateVO reqVO) {
+        staffApplyService.updateApply(new BarStaffApplyService.UpdateApplyCmd(
+                reqVO.getId(), reqVO.getNickname(), reqVO.getMobile(), reqVO.getDeptId(), reqVO.getPositionId()));
+        return success(true);
+    }
+
+    @PostMapping("/apply/approve")
+    @Operation(summary = "1.3.0 Slice 6B：审批通过员工入职（单事务悲观锁校验名额与防重，初始密码手机号前6位 + mustChangePwd=true）")
+    public CommonResult<BarStaffApplyService.ApproveResult> applyApprove(@Valid @RequestBody ApplyIdVO reqVO) {
+        return success(staffApplyService.approveApply(reqVO.getId()));
+    }
+
+    @PostMapping("/apply/reject")
+    @Operation(summary = "1.3.0 Slice 6B：拒绝员工入职申请")
+    public CommonResult<Boolean> applyReject(@Valid @RequestBody ApplyRejectVO reqVO) {
+        staffApplyService.rejectApply(reqVO.getId(), reqVO.getRejectReason());
+        return success(true);
+    }
+
+    @PostMapping("/apply/restore")
+    @Operation(summary = "1.3.0 Slice 6B：将已拒绝的入职申请恢复为待审批（二次校验同店手机号未注册）")
+    public CommonResult<Boolean> applyRestore(@Valid @RequestBody ApplyIdVO reqVO) {
+        staffApplyService.restoreApply(reqVO.getId());
+        return success(true);
+    }
+
+    @Data
+    public static class ApplyIdVO {
+        @NotNull(message = "请选择申请记录")
+        private Long id;
+    }
+
+    @Data
+    public static class ApplyRejectVO {
+        @NotNull(message = "请选择申请记录")
+        private Long id;
+        @Size(max = 200, message = "拒绝原因最多 200 个字")
+        private String rejectReason;
+    }
+
+    @Data
+    public static class ApplyUpdateVO {
+        @NotNull(message = "请选择申请记录")
+        private Long id;
+        @NotBlank(message = "请填姓名")
+        @Size(max = 20, message = "姓名最多 20 个字")
+        private String nickname;
+        @NotBlank(message = "请填 11 位手机号")
+        @Pattern(regexp = "^1\\d{10}$", message = "请填 11 位有效手机号")
+        private String mobile;
+        private Long deptId;
+        private Long positionId;
     }
 
     @Data

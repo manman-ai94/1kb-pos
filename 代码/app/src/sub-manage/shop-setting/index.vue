@@ -83,6 +83,7 @@ const GEM_SWATCHES = [
 const HOUR_OPTS = Array.from({ length: 24 }, (_, i) => (i < 10 ? '0' + i : String(i)) + ':00')
 
 const profile = reactive<ShopProfileDTO>({
+  shopCode: '',
   shopName: '',
   shortName: '',
   contactPhone: '',
@@ -347,12 +348,23 @@ function previewImg(u: string) {
   uni.previewImage({ urls: [full], current: full })
 }
 
+function copyShopCode() {
+  const code = String(profile.shopCode || '').trim()
+  if (!code) return toast('暂未生成企业号，请稍后刷新')
+  uni.setClipboardData({
+    data: code,
+    success: () => toast('企业号已复制：' + code),
+    fail: () => toast('复制失败，请手动抄写：' + code),
+  })
+}
+
 async function loadData() {
   loading.value = true
   try {
     const data = await getFullShopSetting()
     if (data && data.profile) {
       Object.assign(profile, {
+        shopCode: data.profile.shopCode || '',
         shopName: data.profile.shopName || '',
         shortName: data.profile.shortName || '',
         contactPhone: data.profile.contactPhone || '',
@@ -502,7 +514,10 @@ onLoad((opts: any) => {
   }
 })
 
-onMounted(() => {
+onMounted(async () => {
+  if (!me.loaded) {
+    await loadMe().catch(() => {})
+  }
   loadData()
 })
 </script>
@@ -533,6 +548,18 @@ onMounted(() => {
 
       <!-- Tab 1：门店信息 -->
       <view v-else-if="activeTab === 'profile'" class="ss-body">
+        <view class="ss-card ss-code-card" data-qa="shop-code-card">
+          <view class="ss-sec-row">
+            <view class="ss-code-head">
+              <text class="ss-sec-title">门店企业号</text>
+              <text class="ss-hint-inline">新员工自主注册时填写</text>
+            </view>
+            <view class="ss-copy-btn" data-qa="shop-code-copy" @click="copyShopCode">复制企业号</view>
+          </view>
+          <view class="ss-code-box ss-mono" data-qa="shop-code-val">{{ profile.shopCode || '生成中…' }}</view>
+          <text class="ss-code-tip">员工在登录页点「员工注册」输入此企业号即可提交入职申请，老板在「员工管理 → 员工审批」中审核通过。</text>
+        </view>
+
         <view class="ss-card">
           <view class="ss-sec-title">基础门面资料</view>
           <view class="ss-field">
@@ -1074,4 +1101,9 @@ onMounted(() => {
 .ss-foot { padding: 10px 16px; padding-bottom: max(14px, env(safe-area-inset-bottom)); background: #0B0B10; border-top: 1px solid rgba(255,255,255,0.08); flex-shrink: 0; }
 .ss-save-btn { height: 44px; border-radius: 999px; background: linear-gradient(135deg, #C4253D, #8C1327); color: #F8FAFC; font-size: 14px; font-weight: 600; display: flex; align-items: center; justify-content: center; }
 .ss-btn-busy { opacity: 0.6; }
+.ss-code-card { border-color: rgba(207,214,230,0.2); background: linear-gradient(160deg, rgba(207,214,230,0.06), #0F0F14 68%); }
+.ss-code-head { display: flex; flex-direction: column; gap: 2px; }
+.ss-copy-btn { font-size: 11.5px; color: #0A0B0F; background: #CFD6E6; padding: 6px 12px; border-radius: 999px; font-weight: 600; flex-shrink: 0; }
+.ss-code-box { padding: 11px 14px; border-radius: 12px; background: #060609; border: 1px solid rgba(255,255,255,0.08); font-size: 22px; font-weight: 600; letter-spacing: 5px; color: #F4F6FA; text-align: center; }
+.ss-code-tip { font-size: 11px; color: #8E93A4; line-height: 1.45; }
 </style>

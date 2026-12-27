@@ -18,14 +18,20 @@ import {
   getStaffOpLog,
   getSimpleCategories,
   getSimpleProducts,
+  getStaffApplyList,
+  updateStaffApply,
+  approveStaffApply,
+  rejectStaffApply,
+  restoreStaffApply,
   type DeptNode,
   type PositionRow,
   type StaffRow,
   type StaffOpLogRow,
+  type StaffApplyRow,
   type ExtPermsDTO,
 } from '../api/staff'
 
-const activeTab = ref<'staff' | 'roles'>('staff')
+const activeTab = ref<'staff' | 'roles' | 'apply'>('staff')
 const loading = ref(false)
 const saving = ref(false)
 const depts = ref<DeptNode[]>([])
@@ -33,6 +39,24 @@ const staffs = ref<StaffRow[]>([])
 const positions = ref<PositionRow[]>([])
 const cats = ref<{ id: number; name: string }[]>([])
 const products = ref<{ id: number; categoryId: number; name: string; status: number }[]>([])
+
+// 1.3.0 Slice 6B (#18)：员工入职审批队列（待审批 / 已拒绝 + 修改 4 项弹窗 + 拒绝弹层）
+const applyStatus = ref<0 | 2>(0)
+const applyList = ref<StaffApplyRow[]>([])
+const applyPendingCount = ref(0)
+const applyRejectedCount = ref(0)
+const applyLoading = ref(false)
+const applyEditOpen = ref(false)
+const applyEditForm = reactive({
+  id: 0,
+  nickname: '',
+  mobile: '',
+  deptId: 0,
+  positionId: 0,
+})
+const applyRejectOpen = ref(false)
+const applyRejectTarget = ref<StaffApplyRow | null>(null)
+const applyRejectReason = ref('')
 
 // v1.3.0 #1：左侧竖列导轨（上方「按职位 | 按部门」胶囊，下方「全部」+ 各职位/部门列表）
 const searchQ = ref('')
@@ -531,19 +555,182 @@ function fmtTime(d: any): string {
   return String(d).replace('T', ' ').slice(0, 16)
 }
 
+async function loadApplies(st: 0 | 2 = applyStatus.value) {
+  applyLoading.value = true
+  try {
+    const res = await getStaffApplyList(st)
+    applyList.value = (res && res.list) || []
+    applyPendingCount.value = Number((res && res.pendingCount) || 0)
+    applyRejectedCount.value = Number((res && res.rejectedCount) || 0)
+  } catch (e: any) {
+    toast((e && e.message) || '加载审批列表失败')
+  } finally {
+    applyLoading.value = false
+  }
+}
+
+function switchApplyStatus(st: 0 | 2) {
+  if (applyStatus.value === st) return
+  applyStatus.value = st
+  loadApplies(st)
+}
+
+const selectableApplyDepts = computed(() => {
+  if (!myDeptScope.value) return depts.value
+  const allow = new Set<number>(myDeptScope.value)
+  // 展开受限主管可见部门子树
+  let expanded = true
+  while (expanded) {
+    expanded = false
+    for (const d of depts.value) {
+      if (d.parentId && allow.has(d.parentId) && !allow.has(d.id)) {
+        allow.add(d.id)
+        expanded = true
+      }
+    }
+  }
+  const sub = depts.value.filter((d) => allow.has(d.id))
+  return sub.length ? sub : depts.value
+})
+const applyDeptLabels = computed(() => selectableApplyDepts.value.map((d) => d.name))
+const applyDeptPickerIdx = computed(() => {
+  const i = selectableApplyDepts.value.findIndex((d) => d.id === applyEditForm.deptId)
+  return i >= 0 ? i : 0
+})
+
+const applyPosPickerIdx = computed(() => {
+  const i = assignablePositions.value.findIndex((p) => p.id === applyEditForm.positionId)
+  return i >= 0 ? i : 0
+})
+
+function openApplyEdit(row: StaffApplyRow) {
+  if (row.status !== 0) return
+  if (row.editable === false) {
+    return toast('当前权限无法编辑该申请')
+  }
+  applyEditForm.id = row.id
+  applyEditForm.nickname = row.nickname || ''
+  applyEditForm.mobile = row.mobile || ''
+  const availDepts = selectableApplyDepts.value
+  const validDept = row.deptId && availDepts.some((d) => d.id === row.deptId) ? row.deptId : (availDepts[0] ? availDepts[0].id : 0)
+  const availPos = assignablePositions.value
+  const validPos = row.positionId && availPos.some((p) => p.id === row.positionId) ? row.positionId : (availPos[0] ? availPos[0].id : 0)
+  applyEditForm.deptId = validDept
+  applyEditForm.positionId = validPos
+  applyEditOpen.value = true
+}
+
+function onApplyDeptPick(e: any) {
+  const d = selectableApplyDepts.value[Number((e && e.detail && e.detail.value) || 0)]
+  if (d) applyEditForm.deptId = d.id
+}
+
+function onApplyPosPick(e: any) {
+  const p = assignablePositions.value[Number((e && e.detail && e.detail.value) || 0)]
+  if (p) applyEditForm.positionId = p.id
+}
+
+async function onSaveApplyEdit() {
+  if (saving.value) return
+  const name = applyEditForm.nickname.trim()
+  if (!name || name.length > 20) return toast('请填 1~20 字姓名')
+  const mob = applyEditForm.mobile.trim()
+  if (!/^1\d{10}$/.test(mob)) return toast('请填 11 位有效手机号')
+  saving.value = true
+  try {
+    await updateStaffApply({
+      id: applyEditForm.id,
+      nickname: name,
+      mobile: mob,
+      deptId: applyEditForm.deptId || null,
+      positionId: applyEditForm.positionId || null,
+    })
+    applyEditOpen.value = false
+    toast('申请信息已更新')
+    await loadApplies(0)
+  } catch (e: any) {
+    toast((e && e.message) || '保存失败')
+  } finally {
+    saving.value = false
+  }
+}
+
+async function onApproveApply(row: StaffApplyRow) {
+  if (saving.value) return
+  if (row.editable === false) return toast('当前权限无法审批该申请')
+  if (!row.positionId) {
+    toast('请先点卡片为该员工指定职位后再通过')
+    openApplyEdit(row)
+    return
+  }
+  saving.value = true
+  try {
+    const res = await approveStaffApply(row.id)
+    toast(`已通过「${row.nickname}」入职（工号 ${res.staffNo}，初始密码手机号前6位）`)
+    await loadAll()
+  } catch (e: any) {
+    toast((e && e.message) || '审批通过失败')
+  } finally {
+    saving.value = false
+  }
+}
+
+function openRejectApply(row: StaffApplyRow) {
+  if (row.editable === false) return toast('当前权限无法审批该申请')
+  applyRejectTarget.value = row
+  applyRejectReason.value = ''
+  applyRejectOpen.value = true
+}
+
+async function onConfirmRejectApply() {
+  if (saving.value || !applyRejectTarget.value) return
+  saving.value = true
+  try {
+    await rejectStaffApply(applyRejectTarget.value.id, applyRejectReason.value.trim())
+    applyRejectOpen.value = false
+    toast('已拒绝该入职申请')
+    await loadApplies(applyStatus.value)
+  } catch (e: any) {
+    toast((e && e.message) || '操作失败')
+  } finally {
+    saving.value = false
+  }
+}
+
+async function onRestoreApply(row: StaffApplyRow) {
+  if (saving.value) return
+  if (row.editable === false) return toast('当前权限无法恢复该申请')
+  saving.value = true
+  try {
+    await restoreStaffApply(row.id)
+    toast('已恢复至待审批列表')
+    await loadApplies(applyStatus.value)
+  } catch (e: any) {
+    toast((e && e.message) || '恢复失败')
+  } finally {
+    saving.value = false
+  }
+}
+
 async function loadAll() {
   loading.value = true
   try {
-    const [dList, sList, pList, cList] = await Promise.all([
+    const [dList, sList, pList, cList, aResp] = await Promise.all([
       getDeptList(),
       getStaffList(),
       getPositionList(),
       getSimpleCategories().catch(() => cats.value),
+      getStaffApplyList(applyStatus.value).catch(() => null),
     ])
     depts.value = dList || []
     staffs.value = sList || []
     positions.value = pList || []
     cats.value = cList || []
+    if (aResp) {
+      applyList.value = aResp.list || []
+      applyPendingCount.value = Number(aResp.pendingCount || 0)
+      applyRejectedCount.value = Number(aResp.rejectedCount || 0)
+    }
     // 刷新后若原选中的职位/部门已删除，自动回落到「全部」
     if (railId.value > 0) {
       const exists = railMode.value === 'pos'
@@ -1321,6 +1508,7 @@ function onDeleteRole(p: PositionRow) {
 let firstMounted = false
 onLoad((opts: any) => {
   if (opts && opts.tab === 'roles') activeTab.value = 'roles'
+  else if (opts && opts.tab === 'apply') activeTab.value = 'apply'
 })
 
 onMounted(() => {
@@ -1347,10 +1535,14 @@ onShow(() => {
       <view class="st-head-r" @click="openDeptPage">部门树 ›</view>
     </view>
 
-    <!-- 员工 / 职位 切换 -->
+    <!-- 员工 / 职位 / 审批 切换 -->
     <view class="st-tabs">
-      <view class="st-tab" :class="activeTab === 'staff' ? 'st-tab-on' : ''" @click="activeTab = 'staff'">员工管理</view>
-      <view class="st-tab" :class="activeTab === 'roles' ? 'st-tab-on' : ''" @click="batchMode = false; activeTab = 'roles'">职位权限</view>
+      <view class="st-tab" :class="activeTab === 'staff' ? 'st-tab-on' : ''" data-qa="staff-tab-list" @click="activeTab = 'staff'">员工管理</view>
+      <view class="st-tab" :class="activeTab === 'roles' ? 'st-tab-on' : ''" data-qa="staff-tab-roles" @click="batchMode = false; activeTab = 'roles'">职位权限</view>
+      <view class="st-tab st-tab-badge-wrap" :class="activeTab === 'apply' ? 'st-tab-on' : ''" data-qa="staff-tab-apply" @click="batchMode = false; activeTab = 'apply'; loadApplies(applyStatus)">
+        <text>员工审批</text>
+        <text v-if="applyPendingCount > 0" class="st-tab-badge st-mono" data-qa="staff-apply-badge">{{ applyPendingCount > 99 ? '99+' : applyPendingCount }}</text>
+      </view>
     </view>
 
     <!-- Tab 1：员工管理 -->
@@ -1483,7 +1675,7 @@ onShow(() => {
     </template>
 
     <!-- Tab 2：职位列表 -->
-    <template v-else>
+    <template v-else-if="activeTab === 'roles'">
       <scroll-view scroll-y enhanced :show-scrollbar="false" class="st-role-scroll" style="height:0;min-height:0;">
         <view class="st-role-list">
           <view v-for="p in positions" :key="p.id" class="st-card" @click="openEditRole(p)">
@@ -1508,6 +1700,131 @@ onShow(() => {
         <view class="st-primary-btn" @click="openCreateRole">+ 新增职位</view>
       </view>
     </template>
+
+    <!-- Tab 3：员工审批（1.3.0 Slice 6B #18） -->
+    <template v-else-if="activeTab === 'apply'">
+      <view class="st-apply-subbar">
+        <view
+          class="st-apply-pill"
+          :class="applyStatus === 0 ? 'st-apply-pill-on' : ''"
+          data-qa="apply-filter-pending"
+          @click="switchApplyStatus(0)"
+        >待审批 ({{ applyPendingCount }})</view>
+        <view
+          class="st-apply-pill"
+          :class="applyStatus === 2 ? 'st-apply-pill-on' : ''"
+          data-qa="apply-filter-rejected"
+          @click="switchApplyStatus(2)"
+        >已拒绝 ({{ applyRejectedCount }})</view>
+      </view>
+
+      <scroll-view scroll-y enhanced :show-scrollbar="false" class="st-scroll" style="height:0;min-height:0;">
+        <view class="st-list">
+          <view v-if="applyLoading" class="st-empty">加载入职申请中…</view>
+          <view v-else-if="!applyList.length" class="st-empty" data-qa="apply-empty">{{ applyStatus === 0 ? '暂无待审批的员工入职申请' : '暂无已拒绝的入职申请' }}</view>
+          <view
+            v-for="ap in applyList"
+            :key="ap.id"
+            class="st-card st-apply-card"
+            :data-qa="'apply-card-' + ap.id"
+            @click="ap.status === 0 && openApplyEdit(ap)"
+          >
+            <view class="st-card-top">
+              <view class="st-name-row">
+                <text class="st-name">{{ ap.nickname }}</text>
+                <text v-if="ap.hasWxBound" class="st-wx-tag">已绑微信</text>
+              </view>
+              <text class="st-pos-tag">{{ ap.positionName || '未选职位' }}</text>
+            </view>
+            <view class="st-meta-row">
+              <text class="st-meta">部门：{{ ap.deptName || '总经办' }}</text>
+              <text class="st-meta st-mono">{{ ap.mobile }}</text>
+            </view>
+            <view class="st-meta-row">
+              <text class="st-meta st-mono">提交时间：{{ fmtTime(ap.createTime) }}</text>
+              <text v-if="ap.status === 0 && ap.editable !== false" class="st-apply-hint">点击卡片可修改资料 ›</text>
+            </view>
+            <view v-if="ap.status === 2 && ap.rejectReason" class="st-apply-reason">拒绝原因：{{ ap.rejectReason }}</view>
+            <view class="st-apply-acts" @click.stop>
+              <template v-if="ap.status === 0">
+                <view
+                  class="st-apply-btn-no"
+                  :class="ap.editable === false ? 'st-btn-dim' : ''"
+                  :data-qa="'apply-reject-' + ap.id"
+                  @click="openRejectApply(ap)"
+                >拒绝</view>
+                <view
+                  class="st-apply-btn-ok"
+                  :class="ap.editable === false ? 'st-btn-dim' : ''"
+                  :data-qa="'apply-approve-' + ap.id"
+                  @click="onApproveApply(ap)"
+                >同意入职</view>
+              </template>
+              <template v-else>
+                <view
+                  class="st-apply-btn-restore"
+                  :class="ap.editable === false ? 'st-btn-dim' : ''"
+                  :data-qa="'apply-restore-' + ap.id"
+                  @click="onRestoreApply(ap)"
+                >恢复待审批</view>
+              </template>
+            </view>
+          </view>
+        </view>
+      </scroll-view>
+    </template>
+
+    <!-- 员工审批：修改 4 项暗黑弹层 -->
+    <view v-if="applyEditOpen" class="st-mask" data-qa="apply-edit-modal" @click="applyEditOpen = false">
+      <view class="st-sheet" @click.stop>
+        <view class="st-sh-head">
+          <text class="st-sh-title">修改入职申请资料</text>
+          <view class="st-sh-close" @click="applyEditOpen = false">关闭</view>
+        </view>
+        <view class="st-sh-body">
+          <view class="st-field">
+            <text class="st-label">姓名 *</text>
+            <input class="st-input" :maxlength="20" :value="applyEditForm.nickname" placeholder="员工姓名" placeholder-style="color:#5B6172" @input="applyEditForm.nickname = val($event)" />
+          </view>
+          <view class="st-field">
+            <text class="st-label">手机号 *</text>
+            <input class="st-input st-mono" type="number" :maxlength="11" :value="applyEditForm.mobile" placeholder="11 位手机号" placeholder-style="color:#5B6172" @input="applyEditForm.mobile = val($event)" />
+          </view>
+          <view class="st-grid2">
+            <view class="st-field">
+              <text class="st-label">所属部门</text>
+              <picker mode="selector" :range="applyDeptLabels" :value="applyDeptPickerIdx" @change="onApplyDeptPick">
+                <view class="st-picker">{{ applyDeptLabels[applyDeptPickerIdx] || '总经办' }} ▾</view>
+              </picker>
+            </view>
+            <view class="st-field">
+              <text class="st-label">申请职位</text>
+              <picker mode="selector" :range="posLabels" :value="applyPosPickerIdx" @change="onApplyPosPick">
+                <view class="st-picker">{{ posLabels[applyPosPickerIdx] || '请选择职位' }} ▾</view>
+              </picker>
+            </view>
+          </view>
+          <view class="st-primary-btn" data-qa="apply-edit-save" @click="onSaveApplyEdit">{{ saving ? '保存中…' : '保存修改' }}</view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 员工审批：拒绝原因暗黑弹层 -->
+    <view v-if="applyRejectOpen" class="st-mask" data-qa="apply-reject-modal" @click="applyRejectOpen = false">
+      <view class="st-sheet" @click.stop>
+        <view class="st-sh-head">
+          <text class="st-sh-title">拒绝「{{ applyRejectTarget ? applyRejectTarget.nickname : '' }}」入职申请</text>
+          <view class="st-sh-close" @click="applyRejectOpen = false">关闭</view>
+        </view>
+        <view class="st-sh-body">
+          <view class="st-field">
+            <text class="st-label">拒绝原因（选填，可在已拒绝列表中恢复）</text>
+            <input class="st-input" :maxlength="200" :value="applyRejectReason" placeholder="例如：暂未入职 / 信息填写有误" placeholder-style="color:#5B6172" @input="applyRejectReason = val($event)" />
+          </view>
+          <view class="st-primary-btn" data-qa="apply-reject-confirm" @click="onConfirmRejectApply">{{ saving ? '处理中…' : '确认拒绝' }}</view>
+        </view>
+      </view>
+    </view>
 
     <!-- 新增/编辑员工弹层 -->
     <view v-if="staffModalOpen" class="st-mask" @click="staffModalOpen = false">
@@ -2157,4 +2474,18 @@ onShow(() => {
 .st-credit-k { font-size: 10px; color: #7C8296; }
 .st-credit-v { font-size: 13px; font-weight: 600; color: #CFD6E6; }
 .st-credit-warn { color: #FF8DA3; }
+.st-tab-badge-wrap { display: flex; align-items: center; justify-content: center; gap: 5px; }
+.st-tab-badge { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: #C4253D; color: #FFFFFF; font-size: 10px; font-weight: 600; line-height: 16px; text-align: center; box-sizing: border-box; }
+.st-apply-subbar { display: flex; gap: 8px; padding: 4px 16px 8px; flex-shrink: 0; }
+.st-apply-pill { padding: 6px 12px; border-radius: 999px; font-size: 11.5px; color: #8E93A4; background: #0F0F14; border: 1px solid rgba(255,255,255,0.08); }
+.st-apply-pill-on { color: #0A0B0F; background: #CFD6E6; border-color: #CFD6E6; font-weight: 600; }
+.st-apply-card { display: flex; flex-direction: column; gap: 6px; }
+.st-wx-tag { font-size: 9.5px; color: #CFD6E6; padding: 1px 5px; border-radius: 5px; background: rgba(207,214,230,0.14); flex-shrink: 0; }
+.st-apply-hint { font-size: 10.5px; color: #CFD6E6; }
+.st-apply-reason { font-size: 11px; color: #FF8DA3; padding: 6px 8px; border-radius: 8px; background: rgba(196,37,61,0.12); border: 1px solid rgba(196,37,61,0.25); }
+.st-apply-acts { display: flex; justify-content: flex-end; gap: 8px; padding-top: 6px; border-top: 1px solid rgba(255,255,255,0.06); }
+.st-apply-btn-no { padding: 6px 14px; border-radius: 999px; font-size: 11.5px; color: #9DA4B8; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.1); }
+.st-apply-btn-ok { padding: 6px 16px; border-radius: 999px; font-size: 11.5px; font-weight: 600; color: #F8FAFC; background: linear-gradient(135deg, #C4253D, #8C1327); }
+.st-apply-btn-restore { padding: 6px 16px; border-radius: 999px; font-size: 11.5px; font-weight: 600; color: #0A0B0F; background: #CFD6E6; }
+.st-btn-dim { opacity: 0.4; }
 </style>

@@ -4,10 +4,12 @@ import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.bar.dal.dataobject.BarSmsLogDO;
+import cn.iocoder.yudao.module.bar.service.BarDeptService;
 import cn.iocoder.yudao.module.bar.service.BarPermService;
 import cn.iocoder.yudao.module.bar.service.BarPhotoService;
 import cn.iocoder.yudao.module.bar.service.BarShopSettingService;
 import cn.iocoder.yudao.module.bar.service.BarSmsDispatchService;
+import cn.iocoder.yudao.module.bar.service.BarStaffService;
 import cn.iocoder.yudao.module.system.dal.dataobject.tenant.TenantDO;
 import cn.iocoder.yudao.module.system.service.tenant.TenantService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -41,11 +43,22 @@ public class BarShopSettingController {
     @Resource
     private BarPermService permService;
     @Resource
+    private BarDeptService deptService;
+    @Resource
+    private BarStaffService staffService;
+    @Resource
     private TenantService tenantService;
 
     @GetMapping("/full")
     @Operation(summary = "读取完整门店设置（门面资料 + 经营参数 + 22项短信配置）")
     public CommonResult<BarShopSettingService.FullSettingDTO> getFull() {
+        if (!permService.visiting()) {
+            permService.requireAdmin();
+            shopSettingService.ensureShopCode();
+            // 平台新建门店首次点开门店设置复制企业号时，顺手幂等补齐默认部门与预设职位，避免员工注册查店空选项
+            deptService.ensureDefaultDept();
+            staffService.getPositionList();
+        }
         TenantDO tenant = tenantService.getTenant(TenantContextHolder.getRequiredTenantId());
         String fallbackName = tenant == null ? "" : tenant.getName();
         return success(shopSettingService.getFull(fallbackName));

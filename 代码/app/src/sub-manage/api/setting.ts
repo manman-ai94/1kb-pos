@@ -17,6 +17,7 @@ export interface ShopMediaDTO {
 }
 
 export interface ShopProfileDTO {
+  shopCode?: string | null
   shopName: string
   shortName?: string | null
   contactPhone?: string | null

@@ -13,6 +13,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.AUTH_LOGIN_LOCKED;
+import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.AUTH_SHOP_LOOKUP_LOCKED;
+import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.SMS_RATE_LIMITED;
 
 /**
  * 1.0.0 Batch 1（Helium P2-#15 原子 Lua + 有界内存兜底加固）：
@@ -25,7 +27,27 @@ public class BarLoginRateLimiter {
     private static final String KEY_PAIR = "bar:login:fail:pair:";
     private static final String KEY_IP = "bar:login:fail:ip:";
     private static final String KEY_OWN_UNLOCK = "bar:own-unlock:fail:";
+    private static final String KEY_SHOP_LOOKUP_BAD = "bar:auth:lookup:bad:";
+    private static final String KEY_SHOP_LOOKUP_ALL = "bar:auth:lookup:all:";
+    private static final String KEY_STAFF_REG_IP = "bar:auth:staff-reg:ip:";
+    private static final String KEY_WX_PHONE_IP = "bar:auth:wx-phone:ip:";
+    private static final String KEY_PICK_TOKEN = "bar:auth:pick:";
+    private static final String KEY_FIRST_PWD_TOKEN = "bar:auth:first-pwd:";
     private static final int FALLBACK_MAX = 4096;
+    private static final int SHOP_LOOKUP_MAX_BAD_PER_IP = 10;
+    private static final int SHOP_LOOKUP_MAX_ALL_PER_IP = 60;
+    private static final int STAFF_REG_MAX_PER_IP = 20;
+    private static final int WX_PHONE_MAX_PER_IP = 30;
+    private static final long PICK_TOKEN_TTL_SEC = 120L;
+    private static final long FIRST_PWD_TTL_SEC = 900L;
+    private static final java.security.SecureRandom TOKEN_RNG = new java.security.SecureRandom();
+
+    /** 原子读取并删除一次性多店选店 token，防并发重放 */
+    private static final DefaultRedisScript<String> CONSUME_PICK_LUA = new DefaultRedisScript<>(
+            "local v = redis.call('GET', KEYS[1]) "
+                    + "if v then redis.call('DEL', KEYS[1]) end "
+                    + "return v",
+            String.class);
 
     /** 原子 INCR + 补齐 EXPIRE，杜绝进程崩溃产生永不过期死锁键 */
     private static final DefaultRedisScript<Long> INCR_EXPIRE_SCRIPT = new DefaultRedisScript<>(
@@ -47,38 +69,113 @@ public class BarLoginRateLimiter {
     private StringRedisTemplate redis;
 
     private final Map<String, LocalCounter> fallback = new ConcurrentHashMap<>();
+    private final Map<String, LocalPickEntry> localPickStore = new ConcurrentHashMap<>();
 
     private static final class LocalCounter {
         int count;
         long expireAt;
     }
 
+    private static final class LocalPickEntry {
+        final String payload;
+        final long expireAt;
+
+        LocalPickEntry(String payload, long expireAt) {
+            this.payload = payload;
+            this.expireAt = expireAt;
+        }
+    }
+
     public void checkAllowed(String username, String ip) {
-        String pairKey = pairKey(username, ip);
+        checkAllowed(0L, username, ip);
+    }
+
+    public void checkAllowed(Long tenantId, String username, String ip) {
         String ipKey = ipKey(ip);
-        if (getCount(pairKey) >= maxFailPerPair || getCount(ipKey) >= maxFailPerIp) {
+        if (getCount(ipKey) >= maxFailPerIp) {
+            throw exception(AUTH_LOGIN_LOCKED, lockMinutes);
+        }
+        if (getCount(pairKey(tenantId, username, ip)) >= maxFailPerPair
+                || (tenantId != null && tenantId > 0 && getCount(pairKey(0L, username, ip)) >= maxFailPerPair)) {
             throw exception(AUTH_LOGIN_LOCKED, lockMinutes);
         }
     }
 
+    public void checkAllowedForTenants(java.util.Collection<Long> tenantIds, String username, String ip) {
+        if (getCount(ipKey(ip)) >= maxFailPerIp || getCount(pairKey(0L, username, ip)) >= maxFailPerPair) {
+            throw exception(AUTH_LOGIN_LOCKED, lockMinutes);
+        }
+        if (tenantIds != null) {
+            for (Long tid : tenantIds) {
+                if (tid != null && getCount(pairKey(tid, username, ip)) >= maxFailPerPair) {
+                    throw exception(AUTH_LOGIN_LOCKED, lockMinutes);
+                }
+            }
+        }
+    }
+
     public void recordFailure(String username, String ip) {
-        long pairCount = increment(pairKey(username, ip));
+        recordFailure(0L, username, ip);
+    }
+
+    public void recordFailure(Long tenantId, String username, String ip) {
+        long pairCount = increment(pairKey(tenantId, username, ip));
         long ipCount = increment(ipKey(ip));
         if (pairCount == maxFailPerPair) {
-            log.warn("[登录限流] 账号={} 来源IP={} 连续失败 {} 次，触发 {} 分钟保护锁", maskUser(username), ip, pairCount, lockMinutes);
+            log.warn("[登录限流] tenantId={} 账号={} 来源IP={} 连续失败 {} 次，触发 {} 分钟保护锁",
+                    tenantId, maskUser(username), ip, pairCount, lockMinutes);
         }
         if (ipCount == maxFailPerIp) {
             log.warn("[登录限流] 来源IP={} 累计失败 {} 次，触发 {} 分钟 IP 级防撞库锁", ip, ipCount, lockMinutes);
         }
     }
 
-    public void clearOnSuccess(String username, String ip) {
-        delete(pairKey(username, ip));
+    public void recordFailureForTenants(java.util.Collection<Long> tenantIds, String username, String ip) {
+        long ipCount = increment(ipKey(ip));
+        if (ipCount == maxFailPerIp) {
+            log.warn("[登录限流] 来源IP={} 累计失败 {} 次，触发 {} 分钟 IP 级防撞库锁", ip, ipCount, lockMinutes);
+        }
+        if (tenantIds == null || tenantIds.isEmpty()) {
+            increment(pairKey(0L, username, ip));
+            return;
+        }
+        for (Long tid : tenantIds) {
+            if (tid != null) {
+                long c = increment(pairKey(tid, username, ip));
+                if (c == maxFailPerPair) {
+                    log.warn("[登录限流] tenantId={} 账号={} 来源IP={} 连续失败 {} 次，触发 {} 分钟保护锁",
+                            tid, maskUser(username), ip, c, lockMinutes);
+                }
+            }
+        }
     }
 
+    public void clearOnSuccess(String username, String ip) {
+        clearOnSuccess(0L, username, ip);
+    }
+
+    public void clearOnSuccess(Long tenantId, String username, String ip) {
+        delete(pairKey(tenantId, username, ip));
+        if (tenantId != null && tenantId > 0) {
+            delete(pairKey(0L, username, ip));
+        }
+    }
+
+    /** 严禁删除全局 ipKey(ip)，防止攻击者用自己账号短信解锁无限清零全平台 IP 60 次防撞库锁 */
     public void unlock(String username, String ip) {
-        delete(pairKey(username, ip));
-        delete(ipKey(ip));
+        delete(pairKey(0L, username, ip));
+    }
+
+    /** 1.3.0 Slice 6B L3 加固：仅解目标租户下该账号的 username/mobile 锁桶，绝不解他店锁，也绝不清除全局 IP 撞库锁 */
+    public void unlockForTenant(Long tenantId, java.util.Collection<String> keys, String ip) {
+        if (keys == null) return;
+        for (String k : keys) {
+            if (k == null || k.isBlank()) continue;
+            if (tenantId != null && tenantId > 0) {
+                delete(pairKey(tenantId, k, ip));
+            }
+            delete(pairKey(0L, k, ip));
+        }
     }
 
     /** 1.0.1（1A + Helium P1-#6）：公用机切回管理视图二次验密独立限流桶（仅按 tenantId:userId 计错，与登录 IP 桶彻底隔离，换 IP 绕不过且绝不误伤正常登录） */
@@ -97,6 +194,146 @@ public class BarLoginRateLimiter {
 
     public void clearOwnUnlockOnSuccess(Long tenantId, Long userId) {
         delete(ownUnlockKey(tenantId, userId));
+    }
+
+    /** 1.3.0 Slice 6B：公开查企业号 IP 限流（高频错码 10 次或总频次 60 次锁 15 分钟，防枚举扫库） */
+    public void checkShopLookupAllowed(String ip) {
+        String addr = cleanIp(ip);
+        if (getCount(KEY_SHOP_LOOKUP_BAD + addr) >= SHOP_LOOKUP_MAX_BAD_PER_IP
+                || getCount(KEY_SHOP_LOOKUP_ALL + addr) >= SHOP_LOOKUP_MAX_ALL_PER_IP) {
+            throw exception(AUTH_SHOP_LOOKUP_LOCKED, lockMinutes);
+        }
+    }
+
+    public void recordShopLookup(String ip, boolean badCode) {
+        String addr = cleanIp(ip);
+        increment(KEY_SHOP_LOOKUP_ALL + addr);
+        if (badCode) {
+            long n = increment(KEY_SHOP_LOOKUP_BAD + addr);
+            if (n == SHOP_LOOKUP_MAX_BAD_PER_IP) {
+                log.warn("[企业号防枚举] 来源IP={} 错码累计 {} 次，触发 {} 分钟保护锁", addr, n, lockMinutes);
+            }
+        }
+    }
+
+    /** 1.3.0 Slice 6B：公开员工注册提交 IP 限流（15 分钟最多 20 次） */
+    public void checkAndRecordStaffRegister(String ip) {
+        String addr = cleanIp(ip);
+        if (increment(KEY_STAFF_REG_IP + addr) > STAFF_REG_MAX_PER_IP) {
+            throw exception(SMS_RATE_LIMITED);
+        }
+    }
+
+    /** 1.3.0 Slice 6B L3 加固：微信一键手机号登录前置 IP 限流（15 分钟最多 30 次，防消耗微信服务端配额） */
+    public void checkAndRecordWxPhoneLogin(String ip) {
+        String addr = cleanIp(ip);
+        if (increment(KEY_WX_PHONE_IP + addr) > WX_PHONE_MAX_PER_IP) {
+            throw exception(SMS_RATE_LIMITED);
+        }
+    }
+
+    /** 1.3.0 Slice 6B L3 加固：授予已验手机登录且 mustChangePwd=true 的会话一次性免旧密首次设密资格（15 分钟有效） */
+    public void grantFirstPwdWithoutOld(String accessToken, Long userId) {
+        if (accessToken == null || accessToken.isBlank() || userId == null) return;
+        String key = KEY_FIRST_PWD_TOKEN + sha256Hex(accessToken.trim());
+        String val = String.valueOf(userId);
+        try {
+            if (redis != null) {
+                redis.opsForValue().set(key, val, java.time.Duration.ofSeconds(FIRST_PWD_TTL_SEC));
+                return;
+            }
+        } catch (Exception ignored) {
+        }
+        pruneLocalPickStore();
+        localPickStore.put(key, new LocalPickEntry(val, System.currentTimeMillis() + FIRST_PWD_TTL_SEC * 1000L));
+    }
+
+    /** 原子校验并消费一次性免旧密首设资格 */
+    public boolean consumeFirstPwdWithoutOld(String accessToken, Long userId) {
+        if (accessToken == null || accessToken.isBlank() || userId == null) return false;
+        String key = KEY_FIRST_PWD_TOKEN + sha256Hex(accessToken.trim());
+        String expected = String.valueOf(userId);
+        try {
+            if (redis != null) {
+                String got = redis.execute(CONSUME_PICK_LUA, List.of(key));
+                return expected.equals(got);
+            }
+        } catch (Exception ignored) {
+        }
+        LocalPickEntry entry = localPickStore.remove(key);
+        return entry != null && entry.expireAt >= System.currentTimeMillis() && expected.equals(entry.payload);
+    }
+
+    /** 1.3.0 Slice 6B：多店验证码/微信登录一次性选店凭证（120 秒有效，消费即毁防重放） */
+    public String issuePickToken(String payload) {
+        byte[] bytes = new byte[24];
+        TOKEN_RNG.nextBytes(bytes);
+        String token = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        String key = KEY_PICK_TOKEN + token;
+        try {
+            if (redis != null) {
+                redis.opsForValue().set(key, payload, java.time.Duration.ofSeconds(PICK_TOKEN_TTL_SEC));
+                return token;
+            }
+        } catch (Exception ignored) {
+        }
+        pruneLocalPickStore();
+        localPickStore.put(key, new LocalPickEntry(payload, System.currentTimeMillis() + PICK_TOKEN_TTL_SEC * 1000L));
+        return token;
+    }
+
+    private void pruneLocalPickStore() {
+        long now = System.currentTimeMillis();
+        if (localPickStore.size() >= FALLBACK_MAX) {
+            localPickStore.entrySet().removeIf(e -> e.getValue().expireAt < now);
+            if (localPickStore.size() >= FALLBACK_MAX) {
+                // 仅淘汰最早过期的 1/4，绝不 clear() 误杀活跃用户凭证
+                int drop = FALLBACK_MAX / 4;
+                localPickStore.entrySet().stream()
+                        .sorted(java.util.Comparator.comparingLong(e -> e.getValue().expireAt))
+                        .limit(drop)
+                        .map(Map.Entry::getKey)
+                        .toList()
+                        .forEach(localPickStore::remove);
+            }
+        }
+    }
+
+    private static String sha256Hex(String raw) {
+        try {
+            byte[] dig = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(raw.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(dig.length * 2);
+            for (byte b : dig) {
+                sb.append(Character.forDigit((b >> 4) & 0xF, 16));
+                sb.append(Character.forDigit(b & 0xF, 16));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return String.valueOf(raw.hashCode());
+        }
+    }
+
+    public String consumePickToken(String token) {
+        if (token == null || token.isBlank() || token.length() > 80) {
+            return null;
+        }
+        String key = KEY_PICK_TOKEN + token.trim();
+        try {
+            if (redis != null) {
+                return redis.execute(CONSUME_PICK_LUA, List.of(key));
+            }
+        } catch (Exception ignored) {
+        }
+        LocalPickEntry entry = localPickStore.remove(key);
+        if (entry == null || entry.expireAt < System.currentTimeMillis()) {
+            return null;
+        }
+        return entry.payload;
+    }
+
+    private static String cleanIp(String ip) {
+        return ip == null || ip.isBlank() ? "unknown" : ip.trim();
     }
 
     private String ownUnlockKey(Long tenantId, Long userId) {
@@ -158,10 +395,11 @@ public class BarLoginRateLimiter {
         fallback.remove(key);
     }
 
-    private static String pairKey(String username, String ip) {
+    private static String pairKey(Long tenantId, String username, String ip) {
+        long tid = tenantId == null ? 0L : tenantId;
         String u = username == null ? "" : username.trim().toLowerCase();
         String addr = ip == null || ip.isBlank() ? "unknown" : ip.trim();
-        return KEY_PAIR + u + ":" + addr;
+        return KEY_PAIR + tid + ":" + u + ":" + addr;
     }
 
     private static String ipKey(String ip) {

@@ -6,7 +6,7 @@ import { ref } from 'vue'
 import { onHide, onShareAppMessage, onShow, onUnload } from '@dcloudio/uni-app'
 import Shell from '@/v62/Shell.vue'
 import * as Api from '@/api/bar'
-import { clearSession, getSession, view } from '@/utils/session'
+import { clearSession, getSession, me, view } from '@/utils/session'
 import { applyKeepScreenOn } from '@/utils/devicePrefs'
 import { live, enterLive, leaveLive, refreshTables, refreshBoard, refreshBossBooks, refreshMore, refreshLive, refreshShopHome, whoNow } from '@/v62/live'
 import { state, ui } from '@/v62/core'
@@ -34,6 +34,10 @@ async function boot() {
     // 凭证真的失效（401、续期也换不了）时，请求那一层会清掉登录并转去登录页，这里接到的是"请重新登录"，不用再管
     await Api.loadMe()
     if (!pageAlive) return
+    if (me.mustChangePassword) {
+      uni.reLaunch({ url: '/pages/password/index?first=1' })
+      return
+    }
     if (!live.ready || live.who !== whoNow()) await enterLive() // 第一次进来，或者换了账号
     else {
       // 0.9.10 切回前台仅刷当前停留的页签，避免停在看板时误刷整张桌台导致掉帧

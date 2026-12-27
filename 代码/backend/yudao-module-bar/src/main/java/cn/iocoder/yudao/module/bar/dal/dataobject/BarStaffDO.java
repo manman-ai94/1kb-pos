@@ -62,5 +62,7 @@ public class BarStaffDO extends BaseDO {
     private Integer creditSignCap;
     /** 1.3.0 Slice 2：当前未回款在途挂账原子计数（分） */
     private Integer creditInFlight;
+    /** 1.3.0 Slice 6B：微信一键登录绑定的 openid */
+    private String wxOpenid;
 
 }

@@ -27,6 +27,10 @@ public class BarShopSettingDO extends BaseDO {
 
     @TableId
     private Long id;
+    /** 租户编号（Yudao 租户插件自动维护，公开查店忽略租户时读取） */
+    private Long tenantId;
+    /** 1.3.0 Slice 6B：全平台唯一非顺序随机企业号（6-8位，用于员工自主注册查店与多店登录选店） */
+    private String shopCode;
     /** 固定备用金，单位：分。自动开班直接用它；手动开班时先填好它 */
     private Integer floatAmount;
     /** 新店自带的三个岗位补过没有。只补一次，店主删光了不再补回来 */

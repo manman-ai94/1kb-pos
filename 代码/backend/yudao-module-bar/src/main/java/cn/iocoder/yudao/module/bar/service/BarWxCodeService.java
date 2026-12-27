@@ -25,6 +25,8 @@ import java.util.Map;
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.GUEST_WX_CODE_INVALID;
 import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.TABLE_NOT_EXISTS;
+import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.WX_PHONE_CODE_INVALID;
+import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.WX_PHONE_LOGIN_NOT_CONFIGURED;
 
 /**
  * 微信小程序码（太阳码）：给一张桌生成客人用微信扫的那个圆码，扫了直接进小程序的客人点单页（0.6.8，骨架）。
@@ -95,8 +97,91 @@ public class BarWxCodeService {
         log.info("微信小程序码：{}", configured() ? "已配置（" + env() + " 版）" : "没配置（桌贴码用前端本地画的体验码）");
     }
 
+    public boolean isConfigured() {
+        return configured();
+    }
+
     private boolean configured() {
         return appId != null && !appId.isBlank() && appSecret != null && !appSecret.isBlank();
+    }
+
+    /**
+     * 1.3.0 Slice 6B：微信小程序一键手机号登录/注册换取纯 11 位大陆手机号（POST /wxa/business/getuserphonenumber）。
+     * - L3 安全硬锁：mock_phone: 仅允许 local 本机测试生效，公网体验服（tiyan）与生产环境一律禁止！
+     */
+    public String getPhoneNumber(String phoneCode) {
+        String clean = phoneCode == null ? "" : phoneCode.trim();
+        boolean localOnly = environment != null && environment.acceptsProfiles(org.springframework.core.env.Profiles.of("local"));
+        if (localOnly && !configured() && clean.startsWith("mock_phone:")) {
+            String mockPh = clean.substring("mock_phone:".length()).trim();
+            if (mockPh.matches("1\\d{10}")) {
+                return mockPh;
+            }
+            throw exception(WX_PHONE_CODE_INVALID);
+        }
+        if (!configured()) {
+            throw exception(WX_PHONE_LOGIN_NOT_CONFIGURED);
+        }
+        if (clean.isEmpty() || clean.length() > 256) {
+            throw exception(WX_PHONE_CODE_INVALID);
+        }
+        String base = base();
+        try {
+            String phone = fetchPhoneNumber(base, clean, accessToken(base, false), false);
+            if (phone != null) {
+                return phone;
+            }
+            phone = fetchPhoneNumber(base, clean, accessToken(base, true), true);
+            if (phone != null) {
+                return phone;
+            }
+            throw exception(WX_PHONE_CODE_INVALID);
+        } catch (cn.iocoder.yudao.framework.common.exception.ServiceException se) {
+            throw se;
+        } catch (WxFail wf) {
+            throw exception(WX_PHONE_CODE_INVALID);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw exception(WX_PHONE_CODE_INVALID);
+        } catch (Exception e) {
+            log.warn("微信 getuserphonenumber 请求异常：{}", e.getClass().getSimpleName());
+            throw exception(WX_PHONE_CODE_INVALID);
+        }
+    }
+
+    /** 返回合法 11 位手机号；返回 null 仅表示 access_token 过期需强制刷新重试 */
+    private String fetchPhoneNumber(String base, String phoneCode, String accessToken, boolean retried) throws Exception {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("code", phoneCode);
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(base + "/wxa/business/getuserphonenumber?access_token=" + URLEncoder.encode(accessToken, StandardCharsets.UTF_8)))
+                .timeout(Duration.ofSeconds(8))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(JsonUtils.toJsonString(body), StandardCharsets.UTF_8))
+                .build();
+        HttpResponse<String> resp = http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        JsonNode json = resp.body() == null ? null : JsonUtils.parseTreeQuietly(resp.body());
+        int err = json == null || json.get("errcode") == null ? -1 : json.get("errcode").asInt(-1);
+        if (!retried && (err == 40001 || err == 42001 || err == 40014)) {
+            return null;
+        }
+        if (err != 0) {
+            log.warn("微信 getuserphonenumber 失败：HTTP {}，errcode={}", resp.statusCode(), err);
+            throw exception(WX_PHONE_CODE_INVALID);
+        }
+        JsonNode info = json.get("phone_info");
+        String pure = info != null && info.get("purePhoneNumber") != null ? info.get("purePhoneNumber").asText("") : "";
+        if (pure.isBlank() && info != null && info.get("phoneNumber") != null) {
+            pure = info.get("phoneNumber").asText("");
+        }
+        pure = pure.trim();
+        if (pure.startsWith("+86")) {
+            pure = pure.substring(3).trim();
+        }
+        if (!pure.matches("1\\d{10}")) {
+            throw exception(WX_PHONE_CODE_INVALID);
+        }
+        return pure;
     }
 
     /** 1.0.0 Batch 1：客人小程序扫码真支付换取 openid（调微信 sns/jscode2session；绝不记录 session_key 与 AppSecret） */
@@ -105,9 +190,9 @@ public class BarWxCodeService {
             return null;
         }
         String clean = jsCode.trim();
-        // 本机/体验模拟测试凭证：仅 local/tiyan 且未配置真实 AppSecret 时透传 mock_openid:，生产环境绝对禁止
-        boolean devEnv = environment != null && environment.acceptsProfiles(org.springframework.core.env.Profiles.of("local", "tiyan"));
-        if (devEnv && !configured() && clean.startsWith("mock_openid:") && clean.length() > 12) {
+        // 本机模拟测试凭证：L3 安全硬锁，仅 local 本机且未配置真实 AppSecret 时透传 mock_openid:，体验服与生产环境一律禁止
+        boolean localOnly = environment != null && environment.acceptsProfiles(org.springframework.core.env.Profiles.of("local"));
+        if (localOnly && !configured() && clean.startsWith("mock_openid:") && clean.length() > 12) {
             return clean.substring("mock_openid:".length());
         }
         if (!configured()) {

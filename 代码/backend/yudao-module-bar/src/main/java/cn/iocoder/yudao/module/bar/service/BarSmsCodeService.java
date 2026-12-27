@@ -32,9 +32,12 @@ public class BarSmsCodeService {
     public static final String SCENE_SHOP_REGISTER = "shop_register";
     public static final String SCENE_LOGIN_UNLOCK = "login_unlock";
     public static final String SCENE_AGENT_LOGIN = "agent_login";
+    public static final String SCENE_SMS_LOGIN = "sms_login";
+    public static final String SCENE_STAFF_REGISTER = "staff_register";
 
     private static final Set<String> ALLOWED_SCENES = Set.of(
-            SCENE_MEMBER_PAY, SCENE_WINE_TAKE, SCENE_SHOP_REGISTER, SCENE_LOGIN_UNLOCK, SCENE_AGENT_LOGIN);
+            SCENE_MEMBER_PAY, SCENE_WINE_TAKE, SCENE_SHOP_REGISTER, SCENE_LOGIN_UNLOCK,
+            SCENE_AGENT_LOGIN, SCENE_SMS_LOGIN, SCENE_STAFF_REGISTER);
 
     private static final long TTL_MS = 5 * 60 * 1000L;
     private static final long TTL_SEC = 300L;
@@ -279,7 +282,9 @@ public class BarSmsCodeService {
     }
 
     private static String keyOf(String scene, String phone) {
-        if (SCENE_SHOP_REGISTER.equals(scene) || SCENE_LOGIN_UNLOCK.equals(scene) || SCENE_AGENT_LOGIN.equals(scene)) {
+        if (SCENE_SHOP_REGISTER.equals(scene) || SCENE_LOGIN_UNLOCK.equals(scene)
+                || SCENE_AGENT_LOGIN.equals(scene) || SCENE_SMS_LOGIN.equals(scene)
+                || SCENE_STAFF_REGISTER.equals(scene)) {
             return "0:" + scene + ":" + phone;
         }
         Long tid = TenantContextHolder.getTenantId();

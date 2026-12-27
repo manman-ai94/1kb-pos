@@ -83,6 +83,10 @@ public class BarOnboardingService {
     @Resource
     private BarStaffService staffService;
     @Resource
+    private BarShopSettingService shopSettingService;
+    @Resource
+    private BarDeptService deptService;
+    @Resource
     private BarSubscriptionService subscriptionService;
     @Resource
     private BarAgentService agentService;
@@ -215,6 +219,8 @@ public class BarOnboardingService {
                 agentBound = true;
             }
             OAuth2AccessTokenDO token = runWithZeroSystemCreator(() -> TenantUtils.execute(tid, () -> DataPermissionUtils.executeIgnore(() -> {
+                shopSettingService.ensureShopCode();
+                deptService.ensureDefaultDept();
                 staffService.getPositionList();
                 return oauth2TokenService.createAccessToken(
                         ownerUserId, UserTypeEnum.ADMIN.getValue(), OAuth2ClientConstants.CLIENT_ID_DEFAULT, null);

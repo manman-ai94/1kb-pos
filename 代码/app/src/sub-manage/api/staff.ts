@@ -112,6 +112,39 @@ export interface StaffOpLogRow {
   operatedAt?: any
 }
 
+export interface StaffApplyRow {
+  id: number
+  shopCode: string
+  nickname: string
+  mobile: string
+  hasWxBound?: boolean
+  deptId?: number | null
+  deptName?: string
+  positionId?: number | null
+  positionName?: string
+  status: number
+  reviewedBy?: number | null
+  reviewedByName?: string | null
+  reviewedAt?: any
+  rejectReason?: string | null
+  createdUserId?: number | null
+  createTime?: any
+  editable?: boolean
+}
+
+export interface StaffApplyListResp {
+  list: StaffApplyRow[]
+  pendingCount: number
+  rejectedCount: number
+}
+
+export interface StaffApplyApproveResp {
+  userId: number
+  username: string
+  mobile: string
+  staffNo: string
+}
+
 export const getDeptTree = () => request<DeptNode[]>('GET', '/bar/dept/tree')
 export const getDeptList = () => request<DeptNode[]>('GET', '/bar/dept/list')
 export const createDept = (body: { name: string; parentId?: number; sort?: number; canBook?: boolean; commissionEnabled?: boolean }) =>
@@ -178,6 +211,17 @@ export const getStaffOpLog = (params: { operatorId?: number; actionType?: string
     pageNo: params.pageNo || 1,
     pageSize: params.pageSize || 20,
   })
+
+export const getStaffApplyList = (status: 0 | 2 = 0) =>
+  request<StaffApplyListResp>('GET', '/bar/staff/apply/list', { status })
+export const updateStaffApply = (body: { id: number; nickname: string; mobile: string; deptId?: number | null; positionId?: number | null }) =>
+  request<boolean>('POST', '/bar/staff/apply/update', body)
+export const approveStaffApply = (id: number) =>
+  request<StaffApplyApproveResp>('POST', '/bar/staff/apply/approve', { id })
+export const rejectStaffApply = (id: number, rejectReason?: string) =>
+  request<boolean>('POST', '/bar/staff/apply/reject', { id, rejectReason: rejectReason || undefined })
+export const restoreStaffApply = (id: number) =>
+  request<boolean>('POST', '/bar/staff/apply/restore', { id })
 export const getSimpleCategories = () => request<{ id: number; name: string }[]>('GET', '/bar/category/list')
 export const getSimpleProducts = async () => {
   const PAGE = 100

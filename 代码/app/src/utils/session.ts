@@ -223,6 +223,8 @@ export function bizToday(): string {
 // ---------- 首次登录改密码 ----------
 /** 刚登录时填的密码：只放在内存里，首次登录改密码那一页当"原密码"用（不用再填一遍）。改好、退出、换人登录都清掉 */
 export const pendingPassword = ref('')
+/** 通过短信/微信手机号真实核验登录且 mustChangePassword=true 时允许免填未知原密码首设新密 */
+export const canSkipOldPwd = ref(false)
 
 // ---------- 登录凭证 ----------
 // 换一次人（新登录、退出、凭证失效被退回登录页）记一次数，凭证续期不算。
@@ -281,6 +283,7 @@ function resetMe() {
   // 换一家店，营业日也不能沿用
   Object.assign(bizDay, { date: '', noShift: false })
   pendingPassword.value = ''
+  canSkipOldPwd.value = false
 }
 
 // ---------- 碰壁以后重取"我是谁" ----------

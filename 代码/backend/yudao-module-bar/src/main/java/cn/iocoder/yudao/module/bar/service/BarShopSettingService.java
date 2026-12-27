@@ -41,6 +41,9 @@ public class BarShopSettingService {
     private static final Pattern HHMM = Pattern.compile("^([01]\\d|2[0-3]):[0-5]\\d$");
     private static final Pattern HEX_COLOR = Pattern.compile("^#[0-9A-Fa-f]{6}$");
     private static final Set<String> TABLE_COLOR_KEYS = Set.of("empty", "reserved", "opened", "paid", "postpay", "groupon");
+    private static final String SHOP_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+    private static final int SHOP_CODE_LEN = 6;
+    private static final java.security.SecureRandom SHOP_CODE_RNG = new java.security.SecureRandom();
 
     @Resource
     private BarShopSettingMapper settingMapper;
@@ -263,6 +266,7 @@ public class BarShopSettingService {
         BarShopSettingDO st = get();
         FullSettingDTO out = new FullSettingDTO();
         ShopProfileDTO p = new ShopProfileDTO();
+        p.setShopCode(StrUtil.nullToEmpty(st.getShopCode()));
         p.setShopName(StrUtil.isNotBlank(st.getShopName()) ? st.getShopName() : StrUtil.nullToEmpty(fallbackShopName));
         p.setShortName(StrUtil.nullToEmpty(st.getShortName()));
         p.setContactPhone(StrUtil.nullToEmpty(st.getContactPhone()));
@@ -521,6 +525,97 @@ public class BarShopSettingService {
         settingMapper.selectOne(new LambdaQueryWrapperX<BarShopSettingDO>().last("FOR UPDATE"));
     }
 
+    /**
+     * 1.3.0 Slice 6B：确保当前租户拥有不可枚举的 6 位随机企业号 shop_code（仅限门店设置读取、开店初始化、多店选店时调用，绝不在收银热事务内调用）。
+     */
+    public String ensureShopCode() {
+        Long tid = cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder.getTenantId();
+        if (tid == null || tid <= 1L) {
+            return "";
+        }
+        BarShopSettingDO row = find();
+        if (row != null && StrUtil.isNotBlank(row.getShopCode())) {
+            return row.getShopCode();
+        }
+        row = ensureRow();
+        if (StrUtil.isNotBlank(row.getShopCode())) {
+            return row.getShopCode();
+        }
+        for (int i = 0; i < 12; i++) {
+            String candidate = randomShopCode();
+            try {
+                int updated = settingMapper.update(null, new LambdaUpdateWrapper<BarShopSettingDO>()
+                        .eq(BarShopSettingDO::getId, row.getId())
+                        .and(w -> w.isNull(BarShopSettingDO::getShopCode).or().eq(BarShopSettingDO::getShopCode, ""))
+                        .set(BarShopSettingDO::getShopCode, candidate));
+                if (updated > 0) {
+                    return candidate;
+                }
+                BarShopSettingDO reloaded = find();
+                if (reloaded != null && StrUtil.isNotBlank(reloaded.getShopCode())) {
+                    return reloaded.getShopCode();
+                }
+            } catch (DuplicateKeyException ignored) {
+                // 小概率随机码冲突，重试下一个随机码
+            }
+        }
+        throw new IllegalStateException("生成门店企业号失败，请稍后重试");
+    }
+
+    /** 1.3.0 Slice 6B：跨租户为指定门店确保并获取企业号（仅在多店选店等管理/鉴权场景下调用） */
+    public String ensureShopCodeForTenant(Long tenantId) {
+        if (tenantId == null || tenantId <= 0) {
+            return null;
+        }
+        return cn.iocoder.yudao.framework.tenant.core.util.TenantUtils.execute(tenantId, this::ensureShopCode);
+    }
+
+    /** 1.3.0 Slice 6B：凭企业号全平台查找门店配置行（忽略租户） */
+    public BarShopSettingDO findByShopCodeIgnoreTenant(String shopCode) {
+        String clean = normalizeShopCode(shopCode);
+        if (clean == null) {
+            return null;
+        }
+        return cn.iocoder.yudao.framework.tenant.core.util.TenantUtils.executeIgnore(() ->
+                settingMapper.selectOne(new LambdaQueryWrapperX<BarShopSettingDO>()
+                        .eq(BarShopSettingDO::getShopCode, clean)));
+    }
+
+    /** 1.3.0 Slice 6B L3 加固：凭自定义展示店名精确查找唯一门店租户 ID（重名返回 null 强制走企业号选店） */
+    public Long findSingleTenantIdByShopNameIgnoreTenant(String shopName) {
+        String clean = StrUtil.trim(shopName);
+        if (StrUtil.isBlank(clean)) {
+            return null;
+        }
+        List<BarShopSettingDO> rows = cn.iocoder.yudao.framework.tenant.core.util.TenantUtils.executeIgnore(() ->
+                settingMapper.selectList(new LambdaQueryWrapperX<BarShopSettingDO>()
+                        .eq(BarShopSettingDO::getShopName, clean)
+                        .last("LIMIT 2")));
+        if (rows.size() == 1 && rows.get(0).getTenantId() != null && rows.get(0).getTenantId() > 1L) {
+            return rows.get(0).getTenantId();
+        }
+        return null;
+    }
+
+    public static String normalizeShopCode(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String t = raw.trim().toUpperCase(Locale.ROOT);
+        if (!t.matches("^[A-Z0-9]{6,16}$")) {
+            return null;
+        }
+        return t;
+    }
+
+    public static String randomShopCode() {
+        StringBuilder sb = new StringBuilder(SHOP_CODE_LEN);
+        for (int i = 0; i < SHOP_CODE_LEN; i++) {
+            sb.append(SHOP_CODE_ALPHABET.charAt(SHOP_CODE_RNG.nextInt(SHOP_CODE_ALPHABET.length())));
+        }
+        return sb.toString();
+    }
+
     private BarShopSettingDO find() {
         return settingMapper.selectOne(new LambdaQueryWrapperX<BarShopSettingDO>());
     }
@@ -530,30 +625,37 @@ public class BarShopSettingService {
         if (row != null) {
             return row;
         }
-        BarShopSettingDO created = new BarShopSettingDO();
-        created.setFloatAmount(0);
-        created.setPositionsSeeded(false);
-        created.setAutoClearAfterPay(false);
-        created.setUnpaidCancelMinutes(UNPAID_CANCEL_DEFAULT);
-        created.setWipeMode(BarShopSettingDO.WIPE_NONE);
-        created.setWipeScanEnabled(true);
-        created.setWipePosEnabled(true);
-        created.setAllowDeleteProduct(true);
-        created.setAllowChannelRefund(true);
-        created.setVoidApprovalEnabled(true);
-        created.setSwapApprovalEnabled(true);
-        created.setShowTableAmount(true);
-        created.setPostpayAllowCancel(true);
-        created.setLongPressEnterTable(false);
-        created.setAutoClearEnabled(false);
-        created.setAutoDailyCloseEnabled(false);
-        created.setWineAutoStockIn(false);
-        try {
-            settingMapper.insert(created);
-            return created;
-        } catch (DuplicateKeyException e) {
-            return settingMapper.selectOne(new LambdaQueryWrapperX<BarShopSettingDO>().last("FOR SHARE"));
+        for (int attempt = 0; attempt < 8; attempt++) {
+            BarShopSettingDO created = new BarShopSettingDO();
+            created.setShopCode(randomShopCode());
+            created.setFloatAmount(0);
+            created.setPositionsSeeded(false);
+            created.setAutoClearAfterPay(false);
+            created.setUnpaidCancelMinutes(UNPAID_CANCEL_DEFAULT);
+            created.setWipeMode(BarShopSettingDO.WIPE_NONE);
+            created.setWipeScanEnabled(true);
+            created.setWipePosEnabled(true);
+            created.setAllowDeleteProduct(true);
+            created.setAllowChannelRefund(true);
+            created.setVoidApprovalEnabled(true);
+            created.setSwapApprovalEnabled(true);
+            created.setShowTableAmount(true);
+            created.setPostpayAllowCancel(true);
+            created.setLongPressEnterTable(false);
+            created.setAutoClearEnabled(false);
+            created.setAutoDailyCloseEnabled(false);
+            created.setWineAutoStockIn(false);
+            try {
+                settingMapper.insert(created);
+                return created;
+            } catch (DuplicateKeyException e) {
+                BarShopSettingDO existing = settingMapper.selectOne(new LambdaQueryWrapperX<BarShopSettingDO>().last("FOR SHARE"));
+                if (existing != null) {
+                    return existing;
+                }
+            }
         }
+        return settingMapper.selectOne(new LambdaQueryWrapperX<BarShopSettingDO>().last("FOR SHARE"));
     }
 
     // ========== 校验与解析辅助 ==========
@@ -830,6 +932,7 @@ public class BarShopSettingService {
 
     @Data
     public static class ShopProfileDTO {
+        private String shopCode;
         private String shopName;
         private String shortName;
         private String contactPhone;

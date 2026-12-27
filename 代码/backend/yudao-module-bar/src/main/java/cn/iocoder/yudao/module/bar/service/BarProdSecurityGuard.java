@@ -120,6 +120,16 @@ public class BarProdSecurityGuard implements ApplicationRunner {
         if (adminDefaultPwd) {
             fails.add("平台管理员 admin 仍在使用芋道公开默认密码，请立即修改强密码");
         }
+        boolean adminDefaultMobile = Boolean.TRUE.equals(TenantUtils.executeIgnore(() -> DataPermissionUtils.executeIgnore(() -> {
+            AdminUserDO admin = userMapper.selectOne(new LambdaQueryWrapperX<AdminUserDO>()
+                    .eq(AdminUserDO::getUsername, "admin")
+                    .eq(AdminUserDO::getTenantId, 1L)
+                    .last("LIMIT 1"));
+            return admin != null && "18818260272".equals(admin.getMobile());
+        })));
+        if (adminDefaultMobile) {
+            fails.add("平台管理员 admin 仍绑定芋道开源默认手机号 18818260272，请立即清空或更换");
+        }
         // Fail-Closed（Helium P2-#18）：查询 infra_config 异常时，生产环境视为未通过
         boolean registerEnabled;
         try {

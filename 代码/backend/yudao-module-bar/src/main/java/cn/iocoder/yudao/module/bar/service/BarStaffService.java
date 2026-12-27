@@ -115,6 +115,14 @@ public class BarStaffService {
     private BarStaffOpLogService opLogService;
     @Resource
     private BarBizDayService bizDayService;
+    @Resource
+    private org.springframework.data.redis.core.StringRedisTemplate stringRedisTemplate;
+
+    private static final org.springframework.data.redis.core.script.DefaultRedisScript<Long> MOBILE_UNLOCK_LUA =
+            new org.springframework.data.redis.core.script.DefaultRedisScript<>(
+                    "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
+                    Long.class);
+    private final Set<String> localMobileLocks = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     // ========== 岗位 ==========
 
@@ -402,17 +410,22 @@ public class BarStaffService {
      */
     @Transactional(rollbackFor = Exception.class)
     public Long createStaff(String username, String password, String nickname, String mobile, Long positionId) {
+        shopSettingService.lockShopSettingForUpdate();
         BarPositionDO position = requirePosition(positionId);
         Perms me = permService.current();
         if (!me.isOwner() && !permService.within(me, position)) {
             throw exception(POSITION_ABOVE_ME);
         }
         requireQuota();
+        String cleanPhone = StrUtil.blankToDefault(StrUtil.trim(mobile), null);
+        if (cleanPhone != null) {
+            assertMobileUniqueInShop(cleanPhone, null);
+        }
         UserSaveReqVO reqVO = new UserSaveReqVO();
         reqVO.setUsername(username.trim());
         reqVO.setPassword(password);
         reqVO.setNickname(nickname.trim());
-        reqVO.setMobile(StrUtil.blankToDefault(StrUtil.trim(mobile), null));
+        reqVO.setMobile(cleanPhone);
         reqVO.setPostIds(Collections.emptySet());
         // 绕开数据范围：不然店长建账号时，底座查手机号重复、数名额都只看得到他自己
         Long userId = DataPermissionUtils.executeIgnore(() -> userService.createUser(reqVO));
@@ -435,66 +448,72 @@ public class BarStaffService {
         if (!mobile.matches("1\\d{10}")) {
             throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("新建员工必须填写 11 位手机号");
         }
-        BarPositionDO position = requirePosition(cmd.positionId());
-        Perms me = permService.current();
-        if (!me.isOwner() && !permService.within(me, position)) {
-            throw exception(POSITION_ABOVE_ME);
-        }
-        boolean creditOn = Boolean.TRUE.equals(cmd.creditSignEnabled());
-        validateStaffOverridesWithin(me, cmd.giftProductIdsOverride(), cmd.monthlyGiftCap(), cmd.customGiftCap(),
-                true, cmd.viewDeptIds(),
-                true, cmd.viewCategoryIds(),
-                creditOn || cmd.creditSignCap() != null, creditOn, cmd.creditSignCap());
-        String viewCategoryJson = normalizeAndValidateCategoryIdsJson(cmd.viewCategoryIds());
-        requireQuota();
-        String rawPwd = StrUtil.trim(cmd.password());
-        boolean autoPwd = StrUtil.isBlank(rawPwd);
-        String finalPwd = autoPwd ? generateTempPassword() : rawPwd;
-        if (finalPwd.length() < 6 || finalPwd.length() > 16) {
-            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("密码长度须为 6 到 16 位");
-        }
-        String uname = StrUtil.trim(cmd.username());
-        if (StrUtil.isBlank(uname)) {
-            uname = "m" + mobile;
-        }
-        Long resolvedDeptId = resolveDeptId(cmd.deptId());
-        requireDeptWithinScope(me, resolvedDeptId);
-        String resolvedStaffNo = resolveUniqueStaffNo(cmd.staffNo(), null);
+        return withGlobalMobileLock(mobile, () -> {
+            // 事务首行先持门店锁再读名额与手机号唯一性，杜绝 REPEATABLE READ MVCC 快照并发超额建号
+            shopSettingService.lockShopSettingForUpdate();
+            BarPositionDO position = requirePosition(cmd.positionId());
+            Perms me = permService.current();
+            if (!me.isOwner() && !permService.within(me, position)) {
+                throw exception(POSITION_ABOVE_ME);
+            }
+            boolean creditOn = Boolean.TRUE.equals(cmd.creditSignEnabled());
+            validateStaffOverridesWithin(me, cmd.giftProductIdsOverride(), cmd.monthlyGiftCap(), cmd.customGiftCap(),
+                    true, cmd.viewDeptIds(),
+                    true, cmd.viewCategoryIds(),
+                    creditOn || cmd.creditSignCap() != null, creditOn, cmd.creditSignCap());
+            String viewCategoryJson = normalizeAndValidateCategoryIdsJson(cmd.viewCategoryIds());
+            requireQuota();
+            assertMobileUniqueInShop(mobile, null);
+            String rawPwd = StrUtil.trim(cmd.password());
+            boolean autoPwd = StrUtil.isBlank(rawPwd);
+            String finalPwd = autoPwd ? generateTempPassword() : rawPwd;
+            if (finalPwd.length() < 6 || finalPwd.length() > 16) {
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("密码长度须为 6 到 16 位");
+            }
+            String uname = StrUtil.trim(cmd.username());
+            if (StrUtil.isBlank(uname)) {
+                String shopCode = shopSettingService.ensureShopCode();
+                uname = resolveGlobalUniqueUsername(mobile, shopCode);
+            }
+            Long resolvedDeptId = resolveDeptId(cmd.deptId());
+            requireDeptWithinScope(me, resolvedDeptId);
+            String resolvedStaffNo = resolveUniqueStaffNo(cmd.staffNo(), null);
 
-        UserSaveReqVO reqVO = new UserSaveReqVO();
-        reqVO.setUsername(uname);
-        reqVO.setPassword(finalPwd);
-        reqVO.setNickname(cmd.nickname().trim());
-        reqVO.setMobile(mobile);
-        reqVO.setPostIds(Collections.emptySet());
-        Long userId = DataPermissionUtils.executeIgnore(() -> userService.createUser(reqVO));
-        setPosition(userId, cmd.positionId(), true);
+            UserSaveReqVO reqVO = new UserSaveReqVO();
+            reqVO.setUsername(uname);
+            reqVO.setPassword(finalPwd);
+            reqVO.setNickname(cmd.nickname().trim());
+            reqVO.setMobile(mobile);
+            reqVO.setPostIds(Collections.emptySet());
+            Long userId = DataPermissionUtils.executeIgnore(() -> userService.createUser(reqVO));
+            setPosition(userId, cmd.positionId(), true);
 
-        boolean customCap = Boolean.TRUE.equals(cmd.customGiftCap());
-        Integer effMonthlyCap = customCap ? cmd.monthlyGiftCap() : position.getMonthlyGiftCap();
-        String viewDeptJson = normalizeIdListJson(cmd.viewDeptIds(), false);
-        String giftOverrideJson = cmd.giftProductIdsOverride() == null ? null : normalizeIdListJson(cmd.giftProductIdsOverride(), true);
+            boolean customCap = Boolean.TRUE.equals(cmd.customGiftCap());
+            Integer effMonthlyCap = customCap ? cmd.monthlyGiftCap() : position.getMonthlyGiftCap();
+            String viewDeptJson = normalizeIdListJson(cmd.viewDeptIds(), false);
+            String giftOverrideJson = cmd.giftProductIdsOverride() == null ? null : normalizeIdListJson(cmd.giftProductIdsOverride(), true);
 
-        try {
-            staffMapper.update(null, new LambdaUpdateWrapper<BarStaffDO>()
-                    .eq(BarStaffDO::getUserId, userId)
-                    .set(BarStaffDO::getDeptId, resolvedDeptId)
-                    .set(BarStaffDO::getStaffNo, resolvedStaffNo)
-                    .set(BarStaffDO::getStaffNoActive, resolvedStaffNo)
-                    .set(BarStaffDO::getViewDeptIds, viewDeptJson)
-                    .set(BarStaffDO::getViewCategoryIds, viewCategoryJson)
-                    .set(BarStaffDO::getGiftProductIdsOverride, giftOverrideJson)
-                    .set(BarStaffDO::getCustomGiftCap, customCap ? 1 : 0)
-                    .set(BarStaffDO::getMonthlyGiftCap, effMonthlyCap)
-                    .set(BarStaffDO::getCreditSignEnabled, creditOn)
-                    .set(BarStaffDO::getCreditSignCap, cmd.creditSignCap())
-                    .set(BarStaffDO::getCreditInFlight, 0));
-        } catch (org.springframework.dao.DuplicateKeyException e) {
-            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("工号「" + resolvedStaffNo + "」已被其他员工使用");
-        }
-        opLogService.record(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_STAFF_PERM,
-                userId, "新建员工「" + cmd.nickname().trim() + "」(工号 " + resolvedStaffNo + ")");
-        return new CreateStaffV2Result(userId, uname, resolvedStaffNo, autoPwd ? finalPwd : null);
+            try {
+                staffMapper.update(null, new LambdaUpdateWrapper<BarStaffDO>()
+                        .eq(BarStaffDO::getUserId, userId)
+                        .set(BarStaffDO::getDeptId, resolvedDeptId)
+                        .set(BarStaffDO::getStaffNo, resolvedStaffNo)
+                        .set(BarStaffDO::getStaffNoActive, resolvedStaffNo)
+                        .set(BarStaffDO::getViewDeptIds, viewDeptJson)
+                        .set(BarStaffDO::getViewCategoryIds, viewCategoryJson)
+                        .set(BarStaffDO::getGiftProductIdsOverride, giftOverrideJson)
+                        .set(BarStaffDO::getCustomGiftCap, customCap ? 1 : 0)
+                        .set(BarStaffDO::getMonthlyGiftCap, effMonthlyCap)
+                        .set(BarStaffDO::getCreditSignEnabled, creditOn)
+                        .set(BarStaffDO::getCreditSignCap, cmd.creditSignCap())
+                        .set(BarStaffDO::getCreditInFlight, 0));
+            } catch (org.springframework.dao.DuplicateKeyException e) {
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("工号「" + resolvedStaffNo + "」已被其他员工使用");
+            }
+            opLogService.record(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_STAFF_PERM,
+                    userId, "新建员工「" + cmd.nickname().trim() + "」(工号 " + resolvedStaffNo + ")");
+            return new CreateStaffV2Result(userId, uname, resolvedStaffNo, autoPwd ? finalPwd : null);
+        });
     }
 
     /** 1.1.0 Batch 2：升级版编辑员工（含部门、工号唯一、可看部门范围、员工级赠品白名单、个人月度赠额与 custom_gift_cap 独立锁） */
@@ -566,7 +585,7 @@ public class BarStaffService {
     }
 
     /** 1.1.0 L3 P1-6：受限主管（非店主且限定了 viewDeptIds）建/改员工部门时，目标部门必须落在自身可见部门子树内 */
-    private void requireDeptWithinScope(Perms me, Long targetDeptId) {
+    void requireDeptWithinScope(Perms me, Long targetDeptId) {
         if (me == null || me.isOwner() || targetDeptId == null) {
             return;
         }
@@ -791,7 +810,7 @@ public class BarStaffService {
         return clean;
     }
 
-    private String nextAutoStaffNo() {
+    String nextAutoStaffNo() {
         List<BarStaffDO> rows = staffMapper.selectList();
         Set<String> used = new HashSet<>();
         int maxNum = 0;
@@ -843,7 +862,7 @@ public class BarStaffService {
         staffMapper.update(null, uw);
     }
 
-    private static String normalizeIdListJson(List<Long> ids, boolean keepEmptyArray) {
+    static String normalizeIdListJson(List<Long> ids, boolean keepEmptyArray) {
         if (ids == null) return null;
         List<Long> clean = ids.stream().filter(x -> x != null && x > 0).distinct().toList();
         if (clean.isEmpty() && !keepEmptyArray) return null;
@@ -878,6 +897,7 @@ public class BarStaffService {
      */
     @Transactional(rollbackFor = Exception.class)
     public void updateStaff(Long userId, String nickname, String mobile, Long positionId, String newPassword) {
+        shopSettingService.lockShopSettingForUpdate();
         AdminUserDO user = requireStaff(userId);
         Long myId = SecurityFrameworkUtils.getLoginUserId();
         boolean owner = permService.isOwner(userId);
@@ -899,10 +919,7 @@ public class BarStaffService {
         }
         String phone = StrUtil.blankToDefault(StrUtil.trim(mobile), "");
         if (!phone.isEmpty()) {
-            AdminUserDO same = DataPermissionUtils.executeIgnore(() -> userMapper.selectByMobile(phone));
-            if (same != null && !same.getId().equals(userId)) {
-                throw exception(STAFF_MOBILE_TAKEN);
-            }
+            assertMobileUniqueInShop(phone, userId);
         }
         AdminUserDO update = new AdminUserDO();
         update.setId(user.getId());
@@ -928,6 +945,7 @@ public class BarStaffService {
      */
     @Transactional(rollbackFor = Exception.class)
     public void updateStaffStatus(Long userId, Integer status) {
+        shopSettingService.lockShopSettingForUpdate();
         requireStaff(userId);
         if (permService.isOwner(userId)) {
             throw exception(STAFF_IS_OWNER);
@@ -1018,6 +1036,29 @@ public class BarStaffService {
         return tokenService.createAccessToken(userId, UserTypeEnum.ADMIN.getValue(), OAuth2ClientConstants.CLIENT_ID_DEFAULT, null);
     }
 
+    /**
+     * 1.3.0 Slice 6B L3 加固：针对已通过手机验证码 / 微信手机号真实核验本人身份且处于 mustChangePwd=true 的账号，
+     * 允许免填未知随机初始原密码直接完成首次设密，改密后立即清除 mustChangePwd 并全端轮换 Token。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public OAuth2AccessTokenDO setFirstPasswordVerifiedByPhone(String newPassword) {
+        Long userId = SecurityFrameworkUtils.getLoginUserId();
+        if (userId == null || !mustChangePassword(userId)) {
+            throw exception(PASSWORD_OLD_WRONG);
+        }
+        AdminUserDO user = DataPermissionUtils.executeIgnore(() -> userMapper.selectById(userId));
+        if (user == null) {
+            throw exception(STAFF_NOT_EXISTS);
+        }
+        if (userService.isPasswordMatch(newPassword, user.getPassword())) {
+            throw exception(PASSWORD_SAME);
+        }
+        DataPermissionUtils.executeIgnore(() -> userService.updateUserPassword(userId, newPassword));
+        setMustChangePwd(userId, false);
+        tokenService.removeAdminUserTokens(List.of(userId));
+        return tokenService.createAccessToken(userId, UserTypeEnum.ADMIN.getValue(), OAuth2ClientConstants.CLIENT_ID_DEFAULT, null);
+    }
+
     /** 这个人下次登录要不要先改密码（店主或管后台的人给他建账号、重设密码以后，他自己还没改过） */
     public boolean mustChangePassword(Long userId) {
         BarStaffDO staff = staffMapper.selectOne(BarStaffDO::getUserId, userId);
@@ -1032,7 +1073,7 @@ public class BarStaffService {
     }
 
     /** 在职账号满了就不让加（停用的不算），报我们自己的话，不让人看到底座的原话 */
-    private void requireQuota() {
+    void requireQuota() {
         TenantDO tenant = tenantService.getTenant(TenantContextHolder.getRequiredTenantId());
         if (tenant != null && tenant.getAccountCount() != null && enabledCount() >= tenant.getAccountCount()) {
             throw exception(STAFF_QUOTA_FULL, tenant.getAccountCount());
@@ -1081,6 +1122,110 @@ public class BarStaffService {
             update.setPositionId(positionId);
             staffMapper.updateById(update);
         }
+    }
+
+    /** 1.3.0 Slice 6B L3 加固：同店手机号唯一（同时拦截与他人 mobile 或 username 撞车防串号） */
+    void assertMobileUniqueInShop(String phone, Long excludeUserId) {
+        String clean = StrUtil.trim(phone);
+        if (StrUtil.isBlank(clean)) {
+            return;
+        }
+        Long cnt = DataPermissionUtils.executeIgnore(() -> userMapper.selectCount(
+                new LambdaQueryWrapperX<AdminUserDO>()
+                        .neIfPresent(AdminUserDO::getId, excludeUserId)
+                        .and(w -> w.eq(AdminUserDO::getMobile, clean).or().eq(AdminUserDO::getUsername, clean))));
+        if (cnt != null && cnt > 0) {
+            throw exception(STAFF_MOBILE_TAKEN);
+        }
+    }
+
+    /**
+     * 1.3.0 Slice 6B L3 加固：方案 A 全局唯一纯字母数字 username 分配（严格符合底座 ^[a-zA-Z0-9]{4,30}$ 规则，无下划线）：
+     * 首店空闲直接用 mobile；跨店兼职用 lower(shopCode) + mobile（17 位，如 abc23413912345678）。
+     */
+    String resolveGlobalUniqueUsername(String mobile, String shopCode) {
+        if (isUsernameFreeGlobally(mobile)) {
+            return mobile;
+        }
+        String prefix = StrUtil.blankToDefault(shopCode, "s" + TenantContextHolder.getRequiredTenantId())
+                .trim().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
+        if (prefix.isEmpty()) {
+            prefix = "s" + TenantContextHolder.getRequiredTenantId();
+        }
+        if (prefix.length() > 14) {
+            prefix = prefix.substring(0, 14);
+        }
+        String base = prefix + mobile;
+        if (base.length() <= 30 && isUsernameFreeGlobally(base)) {
+            return base;
+        }
+        String shortPre = prefix.length() > 10 ? prefix.substring(0, 10) : prefix;
+        for (int i = 1; i <= 99; i++) {
+            String cand = shortPre + i + mobile;
+            if (cand.length() <= 30 && isUsernameFreeGlobally(cand)) {
+                return cand;
+            }
+        }
+        throw exception(STAFF_USERNAME_TAKEN);
+    }
+
+    private boolean isUsernameFreeGlobally(String username) {
+        Long cnt = cn.iocoder.yudao.framework.tenant.core.util.TenantUtils.executeIgnore(() ->
+                DataPermissionUtils.executeIgnore(() -> userMapper.selectCount(
+                        new LambdaQueryWrapperX<AdminUserDO>().eq(AdminUserDO::getUsername, username))));
+        return cnt == null || cnt == 0;
+    }
+
+    /** 跨店同手机号并发创建账号互斥锁（Redis SETNX + Lua 释放 + 本地兜底，防跨店同毫秒并发审批双插同 username） */
+    <T> T withGlobalMobileLock(String mobile, java.util.function.Supplier<T> action) {
+        String key = "bar:staff:mobile:lock:" + StrUtil.trim(mobile);
+        String token = UUID.randomUUID().toString();
+        boolean redisLocked = false;
+        boolean localLocked = false;
+        try {
+            if (stringRedisTemplate != null) {
+                Boolean ok = stringRedisTemplate.opsForValue().setIfAbsent(key, token, java.time.Duration.ofSeconds(15));
+                if (Boolean.TRUE.equals(ok)) {
+                    redisLocked = true;
+                } else if (Boolean.FALSE.equals(ok)) {
+                    throw exception(REQUEST_ID_REUSED);
+                }
+            }
+        } catch (ServiceException se) {
+            throw se;
+        } catch (Exception ignored) {
+        }
+        if (!redisLocked) {
+            if (!localMobileLocks.add(key)) {
+                throw exception(REQUEST_ID_REUSED);
+            }
+            localLocked = true;
+        }
+        try {
+            return action.get();
+        } finally {
+            if (redisLocked) {
+                try {
+                    stringRedisTemplate.execute(MOBILE_UNLOCK_LUA, List.of(key), token);
+                } catch (Exception ignored) {
+                }
+            }
+            if (localLocked) {
+                localMobileLocks.remove(key);
+            }
+        }
+    }
+
+    /** 1.3.0 Slice 6B：为员工记录绑定 wx_openid（仅在 bar_staff 存在且原为空或相同时安全更新，绝不静默覆写既有绑定） */
+    public void bindWxOpenid(Long userId, String wxOpenid) {
+        String clean = StrUtil.trim(wxOpenid);
+        if (userId == null || StrUtil.isBlank(clean) || clean.length() > 64) {
+            return;
+        }
+        staffMapper.update(null, new LambdaUpdateWrapper<BarStaffDO>()
+                .eq(BarStaffDO::getUserId, userId)
+                .and(w -> w.isNull(BarStaffDO::getWxOpenid).or().eq(BarStaffDO::getWxOpenid, "").or().eq(BarStaffDO::getWxOpenid, clean))
+                .set(BarStaffDO::getWxOpenid, clean));
     }
 
     /** 只改"下次登录先改密码"这一栏（不能用 updateById：会把岗位清空）。没有员工行的（店主）什么都不改 */

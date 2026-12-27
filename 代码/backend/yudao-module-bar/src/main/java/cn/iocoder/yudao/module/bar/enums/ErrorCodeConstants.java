@@ -661,4 +661,19 @@ public interface ErrorCodeConstants {
     ErrorCode PRINTER_JOB_NOT_RETRYABLE = new ErrorCode(1_100_059_047, "仅失败且未达重试上限的打印任务允许重试");
     ErrorCode PRINTER_RATE_LIMITED = new ErrorCode(1_100_059_048, "操作太频繁，请稍后再试");
 
+    // ========== 1.3.0 Slice 6B 登录改版 / 员工自主注册 / 员工审批 1_100_059_060+ ==========
+    ErrorCode SHOP_CODE_INVALID = new ErrorCode(1_100_059_060, "企业号不正确或门店暂不可注册，请向老板核对");
+    ErrorCode AUTH_SHOP_LOOKUP_LOCKED = new ErrorCode(1_100_059_061, "查询企业号过于频繁，请 {} 分钟后再试");
+    ErrorCode AUTH_MOBILE_NOT_FOUND = new ErrorCode(1_100_059_062, "该手机号尚未绑定任何门店账号，请先完成员工注册或核对手机号");
+    ErrorCode WX_PHONE_LOGIN_NOT_CONFIGURED = new ErrorCode(1_100_059_063, "暂未开通企业微信快捷登录，请使用手机验证码或账号密码登录");
+    ErrorCode WX_PHONE_CODE_INVALID = new ErrorCode(1_100_059_064, "微信手机号授权凭证无效或已过期，请重试");
+    ErrorCode AUTH_PICK_TOKEN_INVALID = new ErrorCode(1_100_059_065, "门店选择已过期，请重新验证登录");
+    ErrorCode STAFF_APPLY_NOT_EXISTS = new ErrorCode(1_100_059_066, "入职申请不存在");
+    ErrorCode STAFF_APPLY_STATUS_INVALID = new ErrorCode(1_100_059_067, "该入职申请当前状态不允许此操作");
+    ErrorCode STAFF_APPLY_MOBILE_EXISTS = new ErrorCode(1_100_059_068, "该手机号在本门店已有账号，请直接登录或联系老板");
+    ErrorCode STAFF_APPLY_ALREADY_PENDING = new ErrorCode(1_100_059_069, "该手机号已有待审批的入职申请，请耐心等待老板审核");
+    ErrorCode STAFF_APPLY_POSITION_REQUIRED = new ErrorCode(1_100_059_070, "请先为该员工选择职位后再通过审批");
+    ErrorCode STAFF_APPLY_DEPT_INVALID = new ErrorCode(1_100_059_071, "所选部门不属于该门店或已删除");
+    ErrorCode STAFF_APPLY_POSITION_INVALID = new ErrorCode(1_100_059_072, "所选职位不属于该门店或已删除");
+
 }

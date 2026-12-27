@@ -9,9 +9,11 @@ import { recordDiagError } from './devicePrefs'
 
 export class ApiError extends Error {
   code: number
-  constructor(code: number, message: string) {
+  data?: any
+  constructor(code: number, message: string, data?: any) {
     super(message)
     this.code = code
+    this.data = data
   }
 }
 
@@ -185,7 +187,7 @@ export function unwrap<T>(json: any, path: string, gen: number, withAuth = true)
   if (!json || json.code !== 0) {
     if (withAuth && typeof json?.code === 'number' && path.split('?')[0] !== ME_PATH) markStale()
     recordDiagError(json?.code ?? -1, path)
-    throw new ApiError(json?.code ?? -1, json?.msg || '出错了')
+    throw new ApiError(json?.code ?? -1, json?.msg || '出错了', json?.data)
   }
   return json.data as T
 }
