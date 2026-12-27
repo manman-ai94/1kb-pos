@@ -183,8 +183,8 @@ onMounted(async () => {
   <div class="kb-page">
     <div class="kb-page-head">
       <div>
-        <h1 class="kb-page-title">支付路由与风控</h1>
-        <p class="kb-page-sub">监测门店通道实收占比防跳码、维护一店一特约号路由，并处理异常孤儿单退款。</p>
+        <h1 class="kb-page-title hidden md:block">支付路由与风控</h1>
+        <p class="kb-page-sub !mt-0 md:!mt-1.5">监测门店通道实收占比防跳码、维护一店一特约号路由，并处理异常孤儿单退款。</p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <a-button :loading="sweeping" @click="runSweep(false)">
@@ -215,7 +215,7 @@ onMounted(async () => {
             <span>天</span>
           </div>
           <a-checkbox v-model:checked="ratioQuery.includeMock">含模拟通道</a-checkbox>
-          <a-button type="primary" :loading="ratioLoading" class="sm:ml-auto" @click="loadRatio">刷新监测</a-button>
+          <button type="button" class="kb-btn-quiet sm:ml-auto" :disabled="ratioLoading" @click="loadRatio">刷新监测</button>
         </div>
 
         <div class="kb-ledger hidden md:block">

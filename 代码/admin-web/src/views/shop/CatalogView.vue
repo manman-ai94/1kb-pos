@@ -97,8 +97,8 @@ onMounted(loadAll)
   <div class="kb-page">
     <div class="kb-page-head">
       <div>
-        <h1 class="kb-page-title">商品与团购档案</h1>
-        <p class="kb-page-sub">
+        <h1 class="kb-page-title hidden md:block">商品与团购档案</h1>
+        <p class="kb-page-sub !mt-0 md:!mt-1.5">
           <span class="kb-num">分类 {{ categories.length }} 个 · 商品 {{ products.length }} 款 · 团购 {{ groupons.length }} 项</span>（批量上新请使用迁店导表）
         </p>
       </div>

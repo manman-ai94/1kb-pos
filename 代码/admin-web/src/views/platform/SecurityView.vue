@@ -50,8 +50,8 @@ onMounted(load)
   <div class="kb-page">
     <div class="kb-page-head">
       <div>
-        <h1 class="kb-page-title">安全体检</h1>
-        <p class="kb-page-sub">
+        <h1 class="kb-page-title hidden md:block">安全体检</h1>
+        <p class="kb-page-sub !mt-0 md:!mt-1.5">
           当前环境：{{ report?.prodProfile ? '生产模式（未达标将阻止启动）' : '体验/联调环境（展示上线前待加固项）' }}
           <span v-if="report?.payChannel" class="kb-num"> · 支付通道 {{ report.payChannel }}</span>
         </p>
@@ -63,7 +63,7 @@ onMounted(load)
         </a-button>
         <a-button type="primary" danger :loading="banning" @click="confirmDisableDefaultAccounts">
           <template #icon><StopOutlined /></template>
-          一键封禁默认演示账号
+          停用默认演示账号
         </a-button>
       </div>
     </div>

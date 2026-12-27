@@ -76,8 +76,8 @@ onMounted(loadAll)
   <div class="kb-page">
     <div class="kb-page-head">
       <div>
-        <h1 class="kb-page-title">员工提成与审计日志</h1>
-        <p class="kb-page-sub">按结清业绩与退款冲回精准核算提成，敏感操作与导表写入全程留痕。</p>
+        <h1 class="kb-page-title hidden md:block">员工提成与审计日志</h1>
+        <p class="kb-page-sub !mt-0 md:!mt-1.5">按结清业绩与退款冲回精准核算提成，敏感操作与导表写入全程留痕。</p>
       </div>
       <div class="flex flex-wrap items-center gap-2.5">
         <input v-model="selectedMonth" type="month" class="kb-month-input" />

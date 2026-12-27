@@ -170,8 +170,8 @@ onMounted(loadAll)
     <!-- 无框大字阶页头 -->
     <div class="kb-page-head">
       <div>
-        <h1 class="kb-page-title">财务对账总览</h1>
-        <p class="kb-page-sub">按营业日精准核算实收、交班盲盘与开销，支持一键导出标准对账表及浅色打印。</p>
+        <h1 class="kb-page-title hidden md:block">财务对账总览</h1>
+        <p class="kb-page-sub !mt-0 md:!mt-1.5">按营业日精准核算实收、交班盲盘与开销，支持导出标准对账表及浅色打印。</p>
       </div>
       <div class="flex flex-wrap items-center gap-2.5">
         <div class="kb-seg-group">

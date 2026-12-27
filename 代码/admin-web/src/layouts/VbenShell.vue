@@ -6,6 +6,7 @@ import {
   BarChartOutlined,
   BgColorsOutlined,
   CloseOutlined,
+  CompassOutlined,
   CreditCardOutlined,
   CrownOutlined,
   DatabaseOutlined,
@@ -16,7 +17,6 @@ import {
   MenuFoldOutlined,
   MenuOutlined,
   MenuUnfoldOutlined,
-  RobotOutlined,
   RollbackOutlined,
   SafetyCertificateOutlined,
   ShopOutlined,
@@ -261,39 +261,45 @@ onMounted(() => {
           </button>
         </nav>
 
-        <!-- 底部账户区 -->
-        <div class="border-t border-[var(--kb-border)] px-3.5 py-3.5">
-          <div class="flex items-center gap-2.5" :class="themeStore.sidebarCollapsed ? 'justify-center' : ''">
-            <div
-              class="flex h-9 w-9 flex-none items-center justify-center rounded-full border border-[var(--kb-border-strong)] bg-[var(--kb-elevated)] text-[14px] font-semibold text-[var(--kb-text)]"
-            >
-              {{ (auth.me?.nickname || '管').slice(0, 1) }}
+        <!-- 底部账户区（纯文字瑞士排布，彻底去掉单字圆圈头像） -->
+        <div class="border-t border-[var(--kb-border)] px-4 py-4">
+          <div v-if="!themeStore.sidebarCollapsed">
+            <div class="truncate text-[14px] font-medium text-[var(--kb-text)]">
+              {{ auth.me?.nickname || '管理员' }}
             </div>
-            <div v-if="!themeStore.sidebarCollapsed" class="min-w-0 flex-1">
-              <div class="truncate text-[14px] font-medium text-[var(--kb-text)]">{{ auth.me?.nickname || '管理员' }}</div>
-              <div class="truncate text-[13px] text-[var(--kb-muted)]">{{ roleTag }}</div>
+            <div class="mt-0.5 truncate text-[13px] text-[var(--kb-muted)]">
+              {{ roleTag }}
+            </div>
+            <div class="mt-3 flex items-center justify-between border-t border-[var(--kb-border)] pt-3 text-[13px]">
+              <button
+                v-if="!auth.isReadOnly && !auth.isPlatformUser"
+                type="button"
+                class="inline-flex cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-[var(--kb-muted)] transition hover:text-[var(--kb-text)]"
+                @click="router.push('/change-password')"
+              >
+                <KeyOutlined />
+                <span>改密</span>
+              </button>
+              <span v-else-if="auth.isPatrolling" class="text-[13px] text-[var(--kb-crimson-text)]">只读巡检</span>
+              <span v-else class="kb-num text-[13px] text-[var(--kb-subtle)]">1Kb</span>
+              <button
+                type="button"
+                class="inline-flex cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-[var(--kb-muted)] transition hover:text-[var(--kb-crimson-text)]"
+                @click="onLogout"
+              >
+                <LogoutOutlined />
+                <span>退出</span>
+              </button>
             </div>
           </div>
-
-          <div v-if="!themeStore.sidebarCollapsed" class="mt-3 flex items-center justify-between pt-1 text-[13.5px]">
-            <button
-              v-if="!auth.isReadOnly && !auth.isPlatformUser"
-              type="button"
-              class="inline-flex cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-[var(--kb-muted)] transition hover:text-[var(--kb-text)]"
-              @click="router.push('/change-password')"
-            >
-              <KeyOutlined />
-              <span>改密</span>
-            </button>
-            <span v-else-if="auth.isPatrolling" class="text-[13px] text-[var(--kb-crimson-text)]">只读巡检</span>
-            <span v-else class="kb-num text-[13px] text-[var(--kb-subtle)]">1Kb</span>
+          <div v-else class="flex justify-center">
             <button
               type="button"
-              class="inline-flex cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-[var(--kb-muted)] transition hover:text-[var(--kb-crimson-text)]"
+              title="退出登录"
+              class="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-[15px] text-[var(--kb-muted)] transition hover:bg-[var(--kb-elevated)] hover:text-[var(--kb-crimson-text)]"
               @click="onLogout"
             >
               <LogoutOutlined />
-              <span>退出</span>
             </button>
           </div>
         </div>
@@ -327,9 +333,13 @@ onMounted(() => {
               <MenuFoldOutlined v-else />
             </button>
 
-            <!-- 手机端显示当前页名；桌面端显示柔和上下文 -->
-            <div class="truncate text-[16px] font-semibold text-[var(--kb-text)] md:text-[14px] md:font-medium md:text-[var(--kb-muted)]">
-              {{ (route.meta?.title as string) || workspaceTitle }}
+            <!-- 手机端显示当前页标题；桌面端显示克制面包屑（不与下方 H1 重复） -->
+            <div class="flex min-w-0 items-center gap-2">
+              <span class="hidden text-[13.5px] text-[var(--kb-subtle)] md:inline">{{ workspaceTitle }}</span>
+              <span class="hidden text-[13px] text-[var(--kb-subtle)] opacity-50 md:inline">/</span>
+              <span class="truncate text-[16px] font-semibold text-[var(--kb-text)] md:text-[13.5px] md:font-medium md:text-[var(--kb-text-2)]">
+                {{ (route.meta?.title as string) || workspaceTitle }}
+              </span>
             </div>
 
             <span
@@ -374,20 +384,20 @@ onMounted(() => {
               <span class="hidden lg:inline">{{ themeStore.mode === 'dark' ? '浅色打印' : '暗黑模式' }}</span>
             </button>
 
-            <!-- AI 经营副驾开关 -->
+            <!-- 经营助手开关 -->
             <button
               v-if="showAiToggle"
               type="button"
               class="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border px-3 text-[13.5px] font-medium transition"
               :class="
                 themeStore.aiDrawerOpen
-                  ? 'border-[var(--kb-crimson)] bg-[var(--kb-crimson)] text-white'
+                  ? 'border-[var(--kb-border-strong)] bg-[var(--kb-elevated)] text-[var(--kb-text)]'
                   : 'border-[var(--kb-border)] bg-[var(--kb-surface)] text-[var(--kb-text-2)] hover:border-[var(--kb-border-strong)] hover:text-[var(--kb-text)]'
               "
               @click="themeStore.toggleAiDrawer"
             >
-              <RobotOutlined class="text-[14px]" />
-              <span class="hidden sm:inline">AI 副驾</span>
+              <CompassOutlined class="text-[14px]" />
+              <span class="hidden sm:inline">经营助手</span>
             </button>
           </div>
         </header>
@@ -417,9 +427,9 @@ onMounted(() => {
           </div>
         </div>
 
-        <!-- 主内容区 + 右侧可折叠 AI 副驾抽屉 -->
+        <!-- 主内容区 + 右侧可折叠经营助手抽屉 -->
         <div class="flex min-h-0 flex-1 overflow-hidden">
-          <main class="min-w-0 flex-1 overflow-y-auto px-4 py-5 md:px-9 md:py-8">
+          <main class="kb-main-canvas min-w-0 flex-1 overflow-y-auto px-4 py-4 md:px-10 md:py-8">
             <router-view v-slot="{ Component }">
               <keep-alive :include="tabs.cachedNames">
                 <component :is="Component" :key="`${auth.activePerspective}-${auth.visitTenantId || 0}-${route.path}`" />
@@ -512,16 +522,9 @@ onMounted(() => {
         </nav>
 
         <div class="border-t border-[var(--kb-border)] px-5 py-4">
-          <div class="flex items-center gap-3">
-            <div
-              class="flex h-10 w-10 flex-none items-center justify-center rounded-full border border-[var(--kb-border-strong)] bg-[var(--kb-elevated)] text-[15px] font-semibold"
-            >
-              {{ (auth.me?.nickname || '管').slice(0, 1) }}
-            </div>
-            <div class="min-w-0 flex-1">
-              <div class="truncate text-[15px] font-medium">{{ auth.me?.nickname || '管理员' }}</div>
-              <div class="truncate text-[13px] text-[var(--kb-muted)]">{{ roleTag }}</div>
-            </div>
+          <div class="min-w-0">
+            <div class="truncate text-[15px] font-medium text-[var(--kb-text)]">{{ auth.me?.nickname || '管理员' }}</div>
+            <div class="mt-0.5 truncate text-[13px] text-[var(--kb-muted)]">{{ roleTag }}</div>
           </div>
           <div class="mt-4 grid grid-cols-2 gap-2.5">
             <a-button

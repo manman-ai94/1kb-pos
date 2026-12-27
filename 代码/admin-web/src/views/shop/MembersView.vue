@@ -62,8 +62,8 @@ onMounted(loadAll)
   <div class="kb-page">
     <div class="kb-page-head">
       <div>
-        <h1 class="kb-page-title">会员与储值台账</h1>
-        <p class="kb-page-sub">本金与赠金双桶分离核算；老店批量迁入请走「迁店导表」，自动隔离期初余额不污染营收。</p>
+        <h1 class="kb-page-title hidden md:block">会员与储值台账</h1>
+        <p class="kb-page-sub !mt-0 md:!mt-1.5">本金与赠金双桶分离核算；老店批量迁入请走「迁店导表」，自动隔离期初余额不污染营收。</p>
       </div>
       <div class="flex flex-wrap items-center gap-2.5">
         <a-button :loading="exporting" @click="onExportMembers">
@@ -86,7 +86,7 @@ onMounted(loadAll)
           placeholder="搜索手机号、尾号或会员姓名"
           @press-enter="loadAll"
         />
-        <a-button type="primary" :loading="loading" @click="loadAll">查询</a-button>
+        <button type="button" class="kb-btn-quiet" :disabled="loading" @click="loadAll">查询</button>
       </div>
     </div>
 

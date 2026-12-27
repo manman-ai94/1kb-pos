@@ -1,16 +1,11 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
-import { CloseOutlined, ReloadOutlined, RobotOutlined, SendOutlined } from '@ant-design/icons-vue'
+import { ref, useSlots, watch } from 'vue'
+import { CloseOutlined, CompassOutlined, ReloadOutlined, SendOutlined } from '@ant-design/icons-vue'
 import { askAiLedgerApi, getAiBriefApi, type AiAskResp, type AiBriefResp } from '@/api/shop'
 import { errorText } from '@/api/http'
 import { formatYuan } from '@/utils/money'
 import { useAuthStore } from '@/stores/auth'
-
-export interface McpPluginSlotItem {
-  id: string
-  title: string
-  summary: string
-}
+import { useMcpRegistry } from '@/mcp/registry'
 
 const props = defineProps<{
   open: boolean
@@ -20,7 +15,10 @@ const emit = defineEmits<{
   (e: 'close'): void
 }>()
 
+const slots = useSlots()
 const auth = useAuthStore()
+const mcp = useMcpRegistry()
+
 const loadingBrief = ref(false)
 const brief = ref<AiBriefResp | null>(null)
 const briefError = ref('')
@@ -49,11 +47,6 @@ const quickQuestions = [
   '签单没回款有多少'
 ]
 
-const reservedPlugins: McpPluginSlotItem[] = [
-  { id: 'mcp-tax-bridge', title: '财税票据回单比对', summary: '预留对接电子发票、银企直连回单与月度凭证核对' },
-  { id: 'mcp-supply-copilot', title: '酒商补货与比价建议', summary: '结合近 14 日酒水消耗自动拟定安全库存补采单' }
-]
-
 async function loadBrief() {
   if (!props.open) return
   loadingBrief.value = true
@@ -62,7 +55,7 @@ async function loadBrief() {
     brief.value = await getAiBriefApi()
   } catch (err) {
     brief.value = null
-    briefError.value = errorText(err, '当前门店未开通 AI 副驾模块或无看营业数权限')
+    briefError.value = errorText(err, '当前门店未开通经营助手模块或无看营业数权限')
   } finally {
     loadingBrief.value = false
   }
@@ -119,7 +112,7 @@ async function sendQuestion(preset?: string) {
     messages.value.push({
       id: msgSeq++,
       role: 'assistant',
-      text: errorText(err, '查询失败，请确认门店已开通 AI 经营副驾模块')
+      text: errorText(err, '查询失败，请确认门店已开通经营助手模块')
     })
   } finally {
     asking.value = false
@@ -135,9 +128,9 @@ async function sendQuestion(preset?: string) {
     <!-- 顶栏 -->
     <div class="flex h-14 flex-none items-center justify-between border-b border-[var(--kb-border)] px-5">
       <div class="flex items-center gap-2.5 text-[15px] font-semibold text-[var(--kb-text)]">
-        <RobotOutlined class="text-[var(--kb-crimson-text)]" />
-        <span>AI 经营副驾</span>
-        <span class="text-[13px] font-normal text-[var(--kb-muted)]">只读查账</span>
+        <CompassOutlined class="text-[var(--kb-text-2)]" />
+        <span>经营助手</span>
+        <span class="text-[13px] font-normal text-[var(--kb-muted)]">实时账本</span>
       </div>
       <div class="flex items-center gap-1">
         <button
@@ -150,7 +143,7 @@ async function sendQuestion(preset?: string) {
         </button>
         <button
           type="button"
-          aria-label="收起 AI 副驾"
+          aria-label="收起经营助手"
           class="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-[var(--kb-muted)] transition hover:bg-[var(--kb-elevated)] hover:text-[var(--kb-text)]"
           @click="emit('close')"
         >
@@ -161,11 +154,11 @@ async function sendQuestion(preset?: string) {
 
     <!-- 主内容滚动区 -->
     <div class="flex-1 space-y-6 overflow-y-auto px-5 py-5 text-[14px]">
-      <!-- 漏水体检简报 -->
+      <!-- 今日经营简报 -->
       <section>
         <div class="mb-3 flex items-center justify-between">
           <div class="text-[15px] font-semibold text-[var(--kb-text)]">
-            今日经营简报
+            今日简报
             <span v-if="brief?.bizDate" class="kb-num ml-1.5 text-[13px] font-normal text-[var(--kb-muted)]">{{ brief.bizDate }}</span>
           </div>
           <span v-if="brief" class="text-[13px]" :class="brief.shiftOpen ? 'text-[var(--kb-text-2)]' : 'text-[var(--kb-muted)]'">
@@ -233,9 +226,9 @@ async function sendQuestion(preset?: string) {
         </template>
       </section>
 
-      <!-- 口语问账本 -->
+      <!-- 快速查账 -->
       <section class="border-t border-[var(--kb-border)] pt-5">
-        <div class="mb-3 text-[15px] font-semibold text-[var(--kb-text)]">口语问账本</div>
+        <div class="mb-3 text-[15px] font-semibold text-[var(--kb-text)]">快速查账</div>
         <div class="mb-3.5 flex flex-wrap gap-2">
           <button
             v-for="q in quickQuestions"
@@ -255,7 +248,7 @@ async function sendQuestion(preset?: string) {
             class="rounded-lg px-3.5 py-2.5 text-[14px] leading-relaxed"
             :class="
               m.role === 'user'
-                ? 'ml-6 border border-[var(--kb-crimson-border)] bg-[var(--kb-crimson-soft)] text-[var(--kb-text)]'
+                ? 'ml-6 border border-[var(--kb-border-strong)] bg-[var(--kb-elevated)] text-[var(--kb-text)]'
                 : 'mr-2 border border-[var(--kb-border)] bg-[var(--kb-bg)] text-[var(--kb-text-2)]'
             "
           >
@@ -272,33 +265,35 @@ async function sendQuestion(preset?: string) {
           </div>
         </div>
         <div v-else class="mb-3.5 text-[13.5px] text-[var(--kb-muted)]">
-          直接点上方常用问题，或输入如「今天谁卖得最多」「本周实收多少」。
+          点击上方常用问项，或直接输入问题查询本店实时账目。
         </div>
 
         <div class="flex gap-2">
           <a-input
             v-model:value="question"
             :maxlength="100"
-            placeholder="例如：今晚微信收了多少？"
+            placeholder="输入想查的账目，例如：今晚微信实收"
             @press-enter="sendQuestion()"
           />
-          <a-button type="primary" :loading="asking" @click="sendQuestion()">
-            <template #icon><SendOutlined /></template>
-          </a-button>
+          <button type="button" class="kb-btn-quiet !px-3.5" :disabled="asking" @click="sendQuestion()">
+            <SendOutlined />
+          </button>
         </div>
       </section>
 
-      <!-- 二期插件扩展槽位（保留 slot 扩展架构，去 AI 模板文案） -->
-      <section class="border-t border-[var(--kb-border)] pt-5">
-        <div class="mb-3 flex items-center justify-between">
-          <span class="text-[14px] font-medium text-[var(--kb-text-2)]">后续扩展能力</span>
-          <span class="text-[13px] text-[var(--kb-muted)]">即将上线</span>
-        </div>
-        <slot name="mcp-plugins" :plugins="reservedPlugins">
+      <!-- 真实 MCP 插件扩展槽（仅在外部 Agent / MCP 插件已注册时浮现，空态零占位垃圾） -->
+      <section v-if="mcp.plugins.value.length > 0 || slots['mcp-plugins']" class="border-t border-[var(--kb-border)] pt-5">
+        <div class="mb-3 text-[14px] font-medium text-[var(--kb-text-2)]">已连接扩展</div>
+        <slot name="mcp-plugins" :plugins="mcp.plugins.value">
           <div class="divide-y divide-[var(--kb-border)]">
-            <div v-for="pl in reservedPlugins" :key="pl.id" class="py-2.5 first:pt-0 last:pb-0">
-              <div class="text-[14px] font-medium text-[var(--kb-text)]">{{ pl.title }}</div>
-              <div class="mt-0.5 text-[13px] text-[var(--kb-muted)]">{{ pl.summary }}</div>
+            <div v-for="pl in mcp.plugins.value" :key="pl.id" class="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
+              <div class="min-w-0">
+                <div class="text-[14px] font-medium text-[var(--kb-text)]">{{ pl.title }}</div>
+                <div class="mt-0.5 text-[13px] text-[var(--kb-muted)]">{{ pl.summary }}</div>
+              </div>
+              <button v-if="pl.onAction" type="button" class="kb-link-btn is-primary" @click="pl.onAction">
+                {{ pl.actionLabel || '执行' }}
+              </button>
             </div>
           </div>
         </slot>

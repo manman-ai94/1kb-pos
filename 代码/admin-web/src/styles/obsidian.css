@@ -35,20 +35,21 @@ html.dark {
   --kb-font-num: 'Inter Variable', -apple-system, BlinkMacSystemFont, sans-serif;
   --kb-font-display: 'Outfit Variable', 'Inter Variable', -apple-system, sans-serif;
 
-  /* 90% 黑曜石建筑底盘 */
-  --kb-bg: #060609;
-  --kb-rail: #08090d;
-  --kb-surface: #0b0c11;
-  --kb-elevated: #12141c;
-  --kb-hover: #101219;
+  /* 90% 黑曜石建筑底盘（侧栏与主画布微差层次，拒绝死平纯黑） */
+  --kb-bg: #07080b;
+  --kb-rail: #0a0b10;
+  --kb-surface: #0d0f15;
+  --kb-elevated: #151822;
+  --kb-hover: #11131b;
+  --kb-input-bg: #090b10;
 
   /* 8% 铂金银阶梯文字与月光细线（满足 WCAG AA 高可读） */
-  --kb-text: #edf0f7;
-  --kb-text-2: #c4ccdc;
+  --kb-text: #eef1f7;
+  --kb-text-2: #c5cddc;
   --kb-muted: #939eb4;
   --kb-subtle: #667085;
-  --kb-border: rgba(216, 224, 240, 0.085);
-  --kb-border-strong: rgba(216, 224, 240, 0.16);
+  --kb-border: rgba(218, 226, 242, 0.085);
+  --kb-border-strong: rgba(218, 226, 242, 0.16);
 
   /* 2% 绯烟红唯一主强调与高危色（全站零琥珀黄） */
   --kb-crimson: #c4253d;
@@ -57,6 +58,12 @@ html.dark {
   --kb-crimson-soft: rgba(196, 37, 61, 0.11);
   --kb-crimson-border: rgba(217, 48, 74, 0.36);
 
+  /* 静谧精钢单色主按钮（让常规操作克制沉静，把 2% 绯烟红彻底留给风险与关键动作） */
+  --kb-quiet-bg: #181c26;
+  --kb-quiet-hover: #212634;
+  --kb-quiet-border: rgba(220, 228, 244, 0.18);
+  --kb-quiet-text: #f0f3f9;
+
   /* 极克制通过语义色 */
   --kb-emerald: #38b87c;
   --kb-emerald-soft: rgba(56, 184, 124, 0.1);
@@ -64,11 +71,12 @@ html.dark {
 
 html.light {
   color-scheme: light;
-  --kb-bg: #f7f8fa;
-  --kb-rail: #f1f3f7;
+  --kb-bg: #f8f9fb;
+  --kb-rail: #f2f4f8;
   --kb-surface: #ffffff;
-  --kb-elevated: #eff2f6;
+  --kb-elevated: #eef1f6;
   --kb-hover: #f5f7fa;
+  --kb-input-bg: #ffffff;
 
   --kb-text: #10131a;
   --kb-text-2: #343d4e;
@@ -82,6 +90,11 @@ html.light {
   --kb-crimson-hover: #9c1a2d;
   --kb-crimson-soft: rgba(184, 32, 54, 0.075);
   --kb-crimson-border: rgba(184, 32, 54, 0.28);
+
+  --kb-quiet-bg: #141821;
+  --kb-quiet-hover: #222836;
+  --kb-quiet-border: #141821;
+  --kb-quiet-text: #ffffff;
 
   --kb-emerald: #1f8a58;
   --kb-emerald-soft: rgba(31, 138, 88, 0.08);
@@ -127,8 +140,46 @@ body,
   letter-spacing: -0.025em;
 }
 
+/* 主内容画布极克制顶光层次（暗场微质感，浅色保持纯净纸感） */
+.kb-main-canvas {
+  background: radial-gradient(64% 260px at 18% 0%, rgba(216, 224, 240, 0.032) 0%, rgba(7, 8, 11, 0) 100%);
+}
+
+html.light .kb-main-canvas {
+  background: transparent;
+}
+
+/* 静谧精钢按钮：用于查询、管理等常规高频操作，避免绯烟红滥用 */
+.kb-btn-quiet {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 16px;
+  border-radius: 6px;
+  border: 1px solid var(--kb-quiet-border);
+  background: var(--kb-quiet-bg);
+  color: var(--kb-quiet-text);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+  white-space: nowrap;
+}
+
+.kb-btn-quiet:hover {
+  background: var(--kb-quiet-hover);
+  border-color: var(--kb-border-strong);
+}
+
+.kb-btn-quiet:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 /* ============================================================================
- * 方向 A · 建筑感无框台账排版原语（砸掉 AI 味框套框三明治）
+ * 方向 A · 建筑感无框台账排版原语
  * ============================================================================ */
 
 .kb-page {
@@ -208,14 +259,14 @@ body,
 
 @media (max-width: 1023px) {
   .kb-metric-item {
-    padding: 16px 12px;
+    padding: 12px 10px;
   }
   .kb-metric-item:nth-child(odd) {
     padding-left: 0;
   }
   .kb-metric-item:nth-child(even) {
     border-left: 1px solid var(--kb-border);
-    padding-left: 16px;
+    padding-left: 14px;
   }
   .kb-metric-item:nth-child(n + 3) {
     border-top: 1px solid var(--kb-border);
@@ -223,14 +274,14 @@ body,
 }
 
 .kb-metric-label {
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 450;
   color: var(--kb-muted);
   line-height: 1.4;
 }
 
 .kb-metric-val {
-  margin-top: 8px;
+  margin-top: 6px;
   font-family: var(--kb-font-display);
   font-variant-numeric: tabular-nums;
   font-size: 30px;
@@ -242,7 +293,7 @@ body,
 
 @media (max-width: 767px) {
   .kb-metric-val {
-    font-size: 24px;
+    font-size: 25px;
   }
 }
 
@@ -259,6 +310,12 @@ body,
   font-size: 13px;
   color: var(--kb-muted);
   line-height: 1.45;
+}
+
+@media (max-width: 767px) {
+  .kb-metric-sub {
+    display: none;
+  }
 }
 
 /* 无框一体化工具栏 + 分段页签 */
@@ -557,8 +614,9 @@ html.light .vxe-table {
 .vxe-table--render-default .vxe-header--column {
   font-size: 13px !important;
   font-weight: 500 !important;
+  letter-spacing: 0.02em;
   color: var(--kb-muted) !important;
-  padding: 12px 0 !important;
+  padding: 11px 0 !important;
   border-bottom: 1px solid var(--kb-border-strong) !important;
   background-image: none !important;
 }
@@ -628,6 +686,22 @@ html.light .vxe-table {
 .ant-modal .ant-modal-title {
   font-size: 17px !important;
   font-weight: 600 !important;
+}
+
+/* 暗色输入框与聚焦态保持铂金银克制边界（避免普通搜索框聚焦闪红框） */
+html.dark .ant-input,
+html.dark .ant-input-affix-wrapper,
+html.dark .ant-input-number,
+html.dark .ant-select:not(.ant-select-customize-input) .ant-select-selector {
+  background-color: var(--kb-input-bg) !important;
+}
+
+html.dark .ant-input:focus,
+html.dark .ant-input-affix-wrapper-focused,
+html.dark .ant-input-number-focused,
+html.dark .ant-select-focused .ant-select-selector {
+  border-color: rgba(220, 228, 244, 0.42) !important;
+  box-shadow: 0 0 0 2px rgba(220, 228, 244, 0.07) !important;
 }
 
 .ant-btn {

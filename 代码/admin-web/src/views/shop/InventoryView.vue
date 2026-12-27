@@ -93,8 +93,8 @@ onMounted(loadAll)
   <div class="kb-page">
     <div class="kb-page-head">
       <div>
-        <h1 class="kb-page-title">进销存与盘点</h1>
-        <p class="kb-page-sub">统计开启管库存的商品台账、11 类单据与盘点盈亏差异，成本均价按岗位权限脱敏。</p>
+        <h1 class="kb-page-title hidden md:block">进销存与盘点</h1>
+        <p class="kb-page-sub !mt-0 md:!mt-1.5">统计开启管库存的商品台账、11 类单据与盘点盈亏差异，成本均价按岗位权限脱敏。</p>
       </div>
       <div class="flex flex-wrap items-center gap-2.5">
         <a-button :loading="exporting" @click="onExportInventory">

@@ -194,7 +194,7 @@ async function onCommitImport() {
     })
     commitResult.value = res
     step.value = 2
-    message.success(`原子入库完成：成功 ${res.importedCount} 条，跳过 ${res.skippedCount} 条`)
+    message.success(`导入完成：成功 ${res.importedCount} 条，跳过 ${res.skippedCount} 条`)
   } catch (err) {
     message.error(errorText(err, '导入落库失败'))
   } finally {
@@ -221,8 +221,8 @@ function statusLabel(st: string) {
     <!-- 无框大字阶页头 -->
     <div class="kb-page-head">
       <div>
-        <h1 class="kb-page-title">迁店导表中心</h1>
-        <p class="kb-page-sub">三步原子导入：上传 Excel 预览校验 → 异常行置顶核对 → 幂等入库并留存操作审计。</p>
+        <h1 class="kb-page-title hidden md:block">迁店导表中心</h1>
+        <p class="kb-page-sub !mt-0 md:!mt-1.5">三步安全导表：上传 Excel 预览校验 → 异常行置顶核对 → 确认导入并留存审计。</p>
       </div>
       <div class="kb-seg-group overflow-x-auto">
         <button type="button" class="kb-seg-btn" :class="{ 'is-active': activeBiz === 'menu' }" @click="switchBiz('menu')">
@@ -261,7 +261,7 @@ function statusLabel(st: string) {
       <a-steps :current="step">
         <a-step title="下载模板与上传" description="单次最高 2,000 行 / 5MB" />
         <a-step title="异常行置顶核对" description="错误与高价高额行排最前" />
-        <a-step title="幂等原子入库" description="同名跳过，全程审计" />
+        <a-step title="确认安全导入" description="同名跳过，全程留痕" />
       </a-steps>
     </div>
 
@@ -296,7 +296,7 @@ function statusLabel(st: string) {
       >
         <CloudUploadOutlined class="text-[40px] text-[var(--kb-crimson-text)]" />
         <div class="mt-3.5 text-[16px] font-medium text-[var(--kb-text)]">
-          {{ uploading ? '正在流式解析并校验表格…' : '点击选择 .xlsx 文件开始预检' }}
+          {{ uploading ? '正在解析并校验表格…' : '点击选择 .xlsx 文件开始预检' }}
         </div>
         <div class="mt-1.5 text-[14px] text-[var(--kb-muted)]">
           仅支持标准 .xlsx（单次上限 2,000 行 / 5 MB），预览核对阶段不会写入数据库
@@ -429,7 +429,7 @@ function statusLabel(st: string) {
           :disabled="writeDisabled || counts.err > 0 || (counts.warn > 0 && !allowWarnings)"
           @click="onCommitImport"
         >
-          确认原子入库（{{ counts.valid + counts.warn }} 条入库 / {{ counts.skip }} 条跳过）
+          确认导入（{{ counts.valid + counts.warn }} 条入库 / {{ counts.skip }} 条跳过）
         </a-button>
       </div>
     </div>
@@ -437,7 +437,7 @@ function statusLabel(st: string) {
     <!-- Step 2: 导入完成 -->
     <div v-if="step === 2 && commitResult" class="border-y border-[var(--kb-border)] py-12 text-center">
       <CheckCircleOutlined class="text-[44px] text-[var(--kb-emerald)]" />
-      <div class="mt-4 text-[20px] font-semibold text-[var(--kb-text)]">迁店数据原子入库已完成</div>
+      <div class="mt-4 text-[20px] font-semibold text-[var(--kb-text)]">迁店数据已安全导入</div>
       <div class="kb-num mt-3 flex flex-wrap justify-center gap-6 text-[15px] text-[var(--kb-text-2)]">
         <span>成功入库 <strong>{{ commitResult.importedCount }}</strong> 条</span>
         <span>同名/同号跳过 <strong>{{ commitResult.skippedCount }}</strong> 条</span>

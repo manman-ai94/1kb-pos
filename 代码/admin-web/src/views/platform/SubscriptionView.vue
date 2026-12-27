@@ -225,8 +225,8 @@ onMounted(async () => {
   <div class="kb-page">
     <div class="kb-page-head">
       <div>
-        <h1 class="kb-page-title">订阅与满额免单</h1>
-        <p class="kb-page-sub">管理全平台满额免月费门槛、执行月度真实通道考核，以及维护单店订阅与对公续期。</p>
+        <h1 class="kb-page-title hidden md:block">订阅与满额免单</h1>
+        <p class="kb-page-sub !mt-0 md:!mt-1.5">管理满额免月费门槛、执行月度真实通道考核，以及维护单店订阅与对公续期。</p>
       </div>
     </div>
 

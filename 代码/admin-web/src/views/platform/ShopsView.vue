@@ -192,7 +192,7 @@ const MODULE_DESC: Record<string, string> = {
   digest: '每日营业结束后自动生成经营小结',
   promo: '店内折扣、满减与预设优惠活动',
   member: '会员储值卡、本金赠金与等级权益',
-  ai: 'AI 经营简报与口语查账副驾'
+  ai: '每日经营简报与快捷查账助手'
 }
 
 onMounted(load)
@@ -200,11 +200,11 @@ onMounted(load)
 
 <template>
   <div class="kb-page">
-    <!-- 无框大字阶页头（手机端刷新按钮与标题同行，首张门店卡直接露在首屏） -->
+    <!-- 无框大字阶页头（手机端顶栏已展示页名，此处去重直接给首屏门店腾出 44px 黄金视野） -->
     <div class="flex items-start justify-between gap-3">
       <div class="min-w-0">
-        <h1 class="kb-page-title">门店总控</h1>
-        <p class="kb-page-sub">查看全平台门店运营概况，支持只读巡店、模块配置、费率维护与业务写入冻结。</p>
+        <h1 class="kb-page-title hidden md:block">门店总控</h1>
+        <p class="kb-page-sub !mt-0 md:!mt-1.5">管理门店运营状态、增值模块、手续费率与业务写入冻结。</p>
       </div>
       <a-button class="flex-none" :loading="loading" @click="load">
         <template #icon><ReloadOutlined /></template>
@@ -293,7 +293,7 @@ onMounted(load)
         >
           <template #prefix><SearchOutlined class="text-[var(--kb-subtle)]" /></template>
         </a-input>
-        <a-button type="primary" @click="onSearch">查询</a-button>
+        <button type="button" class="kb-btn-quiet" @click="onSearch">查询</button>
       </div>
     </div>
 
@@ -311,12 +311,12 @@ onMounted(load)
               <span class="truncate text-[15px] font-medium text-[var(--kb-text)]">{{ row.shopName }}</span>
               <span class="kb-num flex-none text-[13px] text-[var(--kb-subtle)]">#{{ row.tenantId }}</span>
             </div>
-            <div class="mt-0.5 truncate text-[13px] text-[var(--kb-muted)]">
-              店主 {{ row.ownerUsername || '未绑定' }}
-              <span v-if="row.contactMobileMask" class="kb-num">（{{ row.contactMobileMask }}）</span>
-              <span class="mx-1.5 opacity-40">/</span>
+            <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[13px] text-[var(--kb-muted)]">
+              <span>
+                店主 {{ row.ownerUsername || '未绑定' }}
+                <span v-if="row.contactMobileMask" class="kb-num">（{{ row.contactMobileMask }}）</span>
+              </span>
               <span class="kb-num">{{ row.enabledModuleCount }}/{{ BAR_MODULE_LIST.length }} 模块</span>
-              <span class="mx-1.5 opacity-40">/</span>
               <span class="kb-num">费率 {{ formatBp(row.feeRateBp) }}</span>
             </div>
           </template>
@@ -444,10 +444,10 @@ onMounted(load)
               <template #icon><EyeOutlined /></template>
               只读巡店
             </a-button>
-            <a-button block type="primary" class="!h-[42px]" @click="openControlDrawer(row)">
-              <template #icon><SettingOutlined /></template>
-              管理与冻结
-            </a-button>
+            <button type="button" class="kb-btn-quiet !h-[42px] w-full" @click="openControlDrawer(row)">
+              <SettingOutlined />
+              <span>管理与冻结</span>
+            </button>
           </div>
         </article>
       </div>

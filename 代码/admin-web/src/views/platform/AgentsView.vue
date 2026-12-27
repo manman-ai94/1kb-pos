@@ -254,8 +254,8 @@ onMounted(async () => {
   <div class="kb-page">
     <div class="kb-page-head">
       <div>
-        <h1 class="kb-page-title">渠道代理与分润</h1>
-        <p class="kb-page-sub">管理单级直推代理商、永久绑店归属、T+1 分润结算及对公打款回单。</p>
+        <h1 class="kb-page-title hidden md:block">渠道代理与分润</h1>
+        <p class="kb-page-sub !mt-0 md:!mt-1.5">管理单级直推代理商、永久绑店归属、T+1 分润结算及对公打款回单。</p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <a-button type="primary" @click="openCreateAgent">

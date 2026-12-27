@@ -163,14 +163,14 @@ onMounted(load)
 
 <template>
   <div class="kb-page">
-    <div class="kb-page-head">
-      <div>
-        <h1 class="kb-page-title">特约商户进件审批</h1>
-        <p class="kb-page-sub">核验门店商户资质与加密证照原件，回写特约商户号并激活收款路由。</p>
+    <div class="flex items-start justify-between gap-3">
+      <div class="min-w-0">
+        <h1 class="kb-page-title hidden md:block">特约商户进件审批</h1>
+        <p class="kb-page-sub !mt-0 md:!mt-1.5">核验门店商户资质与加密证照原件，回写特约商户号并激活收款路由。</p>
       </div>
-      <a-button :loading="loading" @click="load">
+      <a-button class="flex-none" :loading="loading" @click="load">
         <template #icon><ReloadOutlined /></template>
-        刷新
+        <span class="hidden sm:inline">刷新</span>
       </a-button>
     </div>
 
@@ -203,7 +203,7 @@ onMounted(load)
         >
           <template #prefix><SearchOutlined class="text-[var(--kb-subtle)]" /></template>
         </a-input>
-        <a-button type="primary" @click="onSearch">查询</a-button>
+        <button type="button" class="kb-btn-quiet" @click="onSearch">查询</button>
       </div>
     </div>
 
