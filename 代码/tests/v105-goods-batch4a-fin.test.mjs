@@ -39,7 +39,8 @@ before(async () => {
   const mu = `mg${Date.now().toString(36).slice(-4)}${Math.floor(Math.random() * 900 + 100)}`
   ok(await post(A, '/bar/staff/create', { nickname: '测试店长', username: mu, password: 'Test1234', positionId: mgrPos }), '建店长')
   const mLogin = ok(await call('POST', '/bar/auth/login', { body: { username: mu, password: 'Test1234' } }), '店长登录')
-  managerA = { token: mLogin.accessToken, tenantId: A.tenantId }
+  const mChanged = ok(await call('POST', '/bar/auth/password', { tenantId: A.tenantId, token: mLogin.accessToken, body: { oldPassword: 'Test1234', newPassword: 'Test1234New' } }), '店长首登改密')
+  managerA = { token: mChanged.accessToken, tenantId: A.tenantId }
 })
 
 after(async () => { if (ctx) await ctx.cleanup() })

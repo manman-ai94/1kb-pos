@@ -175,6 +175,9 @@ export function onSessionCleared(fn: () => void) {
   if (!sessionClearedHooks.includes(fn)) sessionClearedHooks.push(fn)
 }
 
+const PASSWORD_MUST_CHANGE = 1100007036
+let lastMustChangeRedirectAt = 0
+
 export function unwrap<T>(json: any, path: string, gen: number, withAuth = true): T {
   if (withAuth && json?.code === 401) {
     if (gen === sessionGen()) {
@@ -183,6 +186,18 @@ export function unwrap<T>(json: any, path: string, gen: number, withAuth = true)
       uni.reLaunch({ url: '/pages/login/index' })
     }
     throw new ApiError(401, '请重新登录')
+  }
+  if (withAuth && json?.code === PASSWORD_MUST_CHANGE) {
+    if (gen === sessionGen()) {
+      const now = Date.now()
+      const pages = typeof getCurrentPages === 'function' ? getCurrentPages() : []
+      const topRoute = pages.length ? String((pages[pages.length - 1] as any)?.route || '') : ''
+      if (!topRoute.includes('pages/password/index') && now - lastMustChangeRedirectAt > 1500) {
+        lastMustChangeRedirectAt = now
+        uni.reLaunch({ url: '/pages/password/index?first=1' })
+      }
+    }
+    throw new ApiError(PASSWORD_MUST_CHANGE, json?.msg || '首次登录请先修改密码')
   }
   if (!json || json.code !== 0) {
     if (withAuth && typeof json?.code === 'number' && path.split('?')[0] !== ME_PATH) markStale()

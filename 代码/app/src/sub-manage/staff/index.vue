@@ -666,8 +666,13 @@ async function onApproveApply(row: StaffApplyRow) {
   saving.value = true
   try {
     const res = await approveStaffApply(row.id)
-    toast(`已通过「${row.nickname}」入职（工号 ${res.staffNo}，初始密码手机号前6位）`)
-    await loadAll()
+    // L3 P1-3：先弹出一次性随机初始密码，再异步刷新列表，避免弱网刷新失败吞没不可复现的初密
+    if (res && res.initPassword) {
+      initPwdModal.value = { username: res.username || res.mobile || '', staffNo: res.staffNo, pwd: res.initPassword, nickname: row.nickname }
+    } else {
+      toast(`已通过「${row.nickname}」入职（工号 ${res.staffNo}）`)
+    }
+    loadAll().catch(() => {})
   } catch (e: any) {
     toast((e && e.message) || '审批通过失败')
   } finally {
@@ -1164,12 +1169,13 @@ async function onSaveStaff() {
         creditSignCap: creditCapFen,
       })
       staffModalOpen.value = false
-      await loadAll()
+      // L3 P2-4：先弹出一次性初始密码再刷列表，防弱网刷新失败吞没初密
       if (res && res.initPassword) {
         initPwdModal.value = { username: res.username || '', staffNo: res.staffNo, pwd: res.initPassword, nickname: name }
       } else {
         toast('员工已创建，工号 ' + (res && res.staffNo ? res.staffNo : ''))
       }
+      loadAll().catch(() => {})
     } else if (editingStaff.value) {
       await updateStaffV2({
         userId: editingStaff.value.userId,

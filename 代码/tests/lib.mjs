@@ -114,18 +114,32 @@ export async function addPosition(shop, name, perms = {}) {
   return r.data
 }
 
-// 给一家店加一个员工并分好岗位，返回他的登录凭证。perms 是这个岗位的权限；传 positionId 就用现成的岗位
-export async function addStaff(shop, nickname, perms = {}, positionId) {
+// 给一家店加一个员工并分好岗位，返回他的登录凭证。perms 是这个岗位的权限；传 positionId 就用现成的岗位。
+// 1.3.1 P1-1：后端强制改密守卫常驻生效，默认按真实流程先完成首次改密（传入 { keepMustChange: true } 时保留待改密态供首登改密用例测试）
+export async function addStaff(shop, nickname, perms = {}, positionId, opts = {}) {
   const tag = randomBytes(3).toString('hex')
   const pid = positionId || (await addPosition(shop, '岗位' + tag, perms))
   // 账号名全平台不能重复（整改 B 起），本机库里已经攒了几千个 staff 开头的测试账号：后面跟 10 位十六进制，
   // 免得偶尔撞上以前留下的、整个文件准备阶段就红。岗位名最多 10 个字，还是用上面那 6 位
   const username = 'staff' + randomBytes(5).toString('hex')
-  const password = randomBytes(9).toString('base64url')
-  const r = await call('POST', '/bar/staff/create', { ...shop, body: { nickname, username, password, mobile: '', positionId: pid } })
+  const initPassword = randomBytes(9).toString('base64url')
+  const r = await call('POST', '/bar/staff/create', { ...shop, body: { nickname, username, password: initPassword, mobile: '', positionId: pid } })
   if (r.code !== 0) throw new Error(`加员工失败（${nickname}）：${r.code} ${r.msg}`)
-  const session = await barLogin(username, password)
-  return { ...session, id: r.data, nickname, username, password, positionId: pid }
+  const session = await barLogin(username, initPassword)
+  if (opts.keepMustChange) {
+    return { ...session, id: r.data, nickname, username, password: initPassword, positionId: pid }
+  }
+  const password = randomBytes(9).toString('base64url')
+  const changed = await pwd(session, initPassword, password)
+  if (changed.code !== 0) throw new Error(`测试员工首登改密失败（${nickname}）：${changed.code} ${changed.msg}`)
+  return { tenantId: session.tenantId, token: changed.data.accessToken, userId: session.userId, id: r.data, nickname, username, password, positionId: pid }
+}
+
+// 1.3.1：供直接调 /bar/staff/create 或 /bar/staff/create-v2 的测试完成首次改密并换取正式会话
+export async function activateSession(session, oldPassword, newPassword = randomBytes(9).toString('base64url')) {
+  const r = await pwd(session, oldPassword, newPassword)
+  if (r.code !== 0) throw new Error(`首次登录改密失败：${r.code} ${r.msg}`)
+  return { ...session, token: r.data.accessToken, refreshToken: r.data.refreshToken, password: newPassword }
 }
 
 // 1.3.0 Slice 2 (#14b)：非店主员工默认关闭挂账签单；旧用例中需由店员签单时显式为其开通并设额度

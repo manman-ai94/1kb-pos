@@ -8,7 +8,7 @@
 //   6) 权限拦截（非后台管理岗）+ 双店租户硬隔离（跨店读/改/删/重试/跨店出品部门绑定全拦截）
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { call, createShops, barLogin, setModules, rid } from './lib.mjs'
+import { call, createShops, barLogin, activateSession, setModules, rid } from './lib.mjs'
 
 const PRINTER_NOT_EXISTS = 1100059040
 const PRINTER_NAME_DUPLICATE = 1100059041
@@ -86,7 +86,7 @@ before(async () => {
     mobile: '139' + String(Date.now()).slice(-8),
     positionId: posWaiter,
   }), '建普通员工')
-  const loginRes = await barLogin(stRes.username || stRes.mobile, stRes.initPassword, A.tenantId)
+  const loginRes = await activateSession(await barLogin(stRes.username || stRes.mobile, stRes.initPassword, A.tenantId), stRes.initPassword)
   noAdminStaff = { token: loginRes.token, tenantId: A.tenantId, userId: loginRes.userId }
 
   // 准备有 canAdmin 但 workbenchModules 白名单未授予 printer 的受限管理岗（回归 Carbon P0-2 / Helium P1-1）
@@ -103,7 +103,7 @@ before(async () => {
     mobile: '137' + String(Date.now()).slice(-8),
     positionId: posAdminNoPrinter,
   }), '建受限管理员工')
-  const loginRes2 = await barLogin(stRes2.username || stRes2.mobile, stRes2.initPassword, A.tenantId)
+  const loginRes2 = await activateSession(await barLogin(stRes2.username || stRes2.mobile, stRes2.initPassword, A.tenantId), stRes2.initPassword)
   adminNoPrinterStaff = { token: loginRes2.token, tenantId: A.tenantId, userId: loginRes2.userId }
 })
 

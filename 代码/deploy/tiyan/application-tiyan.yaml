@@ -218,3 +218,10 @@ justauth:
     type: REDIS
     prefix: 'social_auth_state:'
     timeout: 24h
+
+bar:
+  sms:
+    # 1.3.1 P0-3：体验服公网可访问，严禁对公开登录/解锁/注册/代理商接口回传明文模拟验证码或跳过限流（仅纯 local 允许开启）
+    mock-enabled: false
+    # 1.3.1 P0-1：体验服尚未接真实短信商，仅对已登录收银员的会员扣卡/取酒保留演示模拟码防死锁（同样受限流保护，生产环境由启动守卫硬禁止）
+    cashier-demo-mock: true

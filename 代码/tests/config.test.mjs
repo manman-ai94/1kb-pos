@@ -75,3 +75,42 @@ test('体验环境：不把每个请求的参数写进日志（底座只有配�
   const src = join(here, '..', 'backend', 'yudao-framework', 'yudao-spring-boot-starter-web', 'src', 'main', 'java', 'cn', 'iocoder', 'yudao', 'framework', 'apilog', 'core', 'interceptor', 'ApiAccessLogInterceptor.java')
   assert.ok(/SpringUtils\.isProd\(\)/.test(readFileSync(src, 'utf8')), '底座写请求日志的零件应该还在原来的位置、还是看 prod 才不写')
 })
+
+// 2026-12-27 Opus 5.5 P0-3 热修：bar.sms.mock-enabled 严禁回退继承 bar.fake-pay，且仅允许 local 配置开启（绝不允许 tiyan/prod 开启）
+test('P0-3 短信模拟码与模拟到账硬解耦：仅 local 允许开启 bar.sms.mock-enabled，tiyan/prod 强制关闭并由启动守卫拦截', () => {
+  const smsSvc = readFileSync(join(here, '..', 'backend', 'yudao-module-bar', 'src', 'main', 'java', 'cn', 'iocoder', 'yudao', 'module', 'bar', 'service', 'BarSmsCodeService.java'), 'utf8')
+  const prodGuard = readFileSync(join(here, '..', 'backend', 'yudao-module-bar', 'src', 'main', 'java', 'cn', 'iocoder', 'yudao', 'module', 'bar', 'service', 'BarProdSecurityGuard.java'), 'utf8')
+
+  // 1) 严禁再写 ${bar.sms.mock-enabled:${bar.fake-pay:false}} 级联继承
+  assert.ok(!/\$\{bar\.sms\.mock-enabled:\$\{bar\.fake-pay/i.test(smsSvc), 'BarSmsCodeService 严禁将 bar.sms.mock-enabled 级联回退到 bar.fake-pay')
+  assert.ok(/\$\{bar\.sms\.mock-enabled:false\}/.test(smsSvc), 'BarSmsCodeService 的 bar.sms.mock-enabled 必须默认 false')
+  assert.ok(!/\$\{bar\.sms\.mock-enabled:\$\{bar\.fake-pay/i.test(prodGuard), 'BarProdSecurityGuard 严禁将 bar.sms.mock-enabled 级联回退到 bar.fake-pay')
+  assert.ok(/\$\{bar\.sms\.mock-enabled:false\}/.test(prodGuard), 'BarProdSecurityGuard 的 bar.sms.mock-enabled 必须默认 false')
+
+  // 2) BarSmsCodeService 必须带严格 allMatch 启动守卫（防 local,prod / local,tiyan 组合绕过）
+  const pm = smsSvc.match(/SMS_MOCK_PROFILES\s*=\s*\{([^}]*)\}/)
+  assert.ok(pm, 'BarSmsCodeService 必须声明 SMS_MOCK_PROFILES 白名单')
+  const profiles = pm[1].split(',').map((s) => s.trim().replace(/^"|"$/g, '')).filter(Boolean).sort()
+  assert.deepEqual(profiles, ['local'], '仅允许纯 local 开启全局模拟短信码（严禁包含 tiyan 或 prod）')
+  const cm = smsSvc.match(/CASHIER_DEMO_MOCK_PROFILES\s*=\s*\{([^}]*)\}/)
+  assert.ok(cm, 'BarSmsCodeService 必须声明 CASHIER_DEMO_MOCK_PROFILES 白名单')
+  const cProfiles = cm[1].split(',').map((s) => s.trim().replace(/^"|"$/g, '')).filter(Boolean).sort()
+  assert.deepEqual(cProfiles, ['local', 'tiyan'], '收银员演示模拟码仅允许 local 或 tiyan（严禁包含 prod）')
+  assert.ok(/allMatch/.test(smsSvc) && !/acceptsProfiles\(Profiles\.of/.test(smsSvc),
+    'BarSmsCodeService 启动守卫必须使用 allMatch 严防 local,prod 组合绕过')
+  assert.ok(/isProdProfile\(\)/.test(prodGuard) && !/acceptsProfiles\(Profiles\.of\("local",\s*"tiyan"\)\)/.test(prodGuard),
+    'BarProdSecurityGuard 必须严格校验全部 activeProfiles，严防 local,prod 组合绕过生产自检')
+
+  // 3) 体验环境与总配置均不可开启 bar.sms.mock-enabled，且 application-tiyan.yaml 显式声明关闭
+  const dir = join(here, '..', 'deploy', 'tiyan')
+  const tiyanYaml = code(readFileSync(join(dir, 'application-tiyan.yaml'), 'utf8'))
+  const tiyanCompose = code(readFileSync(join(dir, 'docker-compose.yml'), 'utf8'))
+  const baseYaml = code(read('application.yaml'))
+  const localYaml = code(read('application-local.yaml'))
+  const SMS_MOCK_ON = /mock-enabled\s*:\s*["']?true/i
+  assert.ok(!SMS_MOCK_ON.test(baseYaml), 'application.yaml 严禁开启 bar.sms.mock-enabled')
+  assert.ok(!SMS_MOCK_ON.test(tiyanYaml), 'application-tiyan.yaml 严禁开启 bar.sms.mock-enabled')
+  assert.ok(!/bar\.sms\.mock-enabled\s*=\s*["']?true/i.test(tiyanCompose), 'docker-compose.yml 严禁开启 bar.sms.mock-enabled')
+  assert.ok(/mock-enabled\s*:\s*["']?false/i.test(tiyanYaml), 'application-tiyan.yaml 应显式写明 bar.sms.mock-enabled: false')
+  assert.ok(SMS_MOCK_ON.test(localYaml), 'application-local.yaml 应显式开启 bar.sms.mock-enabled: true 供本机 E2E 使用')
+})

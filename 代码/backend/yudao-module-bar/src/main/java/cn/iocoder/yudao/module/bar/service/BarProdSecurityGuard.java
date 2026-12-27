@@ -42,8 +42,11 @@ public class BarProdSecurityGuard implements ApplicationRunner {
     @Value("${bar.fake-pay:false}")
     private boolean fakePay;
 
-    @Value("${bar.sms.mock-enabled:${bar.fake-pay:false}}")
+    @Value("${bar.sms.mock-enabled:false}")
     private boolean smsMockEnabled;
+
+    @Value("${bar.sms.cashier-demo-mock:${bar.fake-pay:false}}")
+    private boolean smsCashierDemoMock;
 
     @Value("${BARPOS_PAY_CHANNEL:mock}")
     private String payChannel;
@@ -64,10 +67,25 @@ public class BarProdSecurityGuard implements ApplicationRunner {
     @Resource
     private JdbcTemplate jdbcTemplate;
 
+    /** 1.3.1 L3 加固：严格判定是否为生产环境（空 profile 或含任意非 local/tiyan 的组合 profile 如 local,prod 一律按生产严管） */
+    boolean isProdProfile() {
+        String[] active = environment.getActiveProfiles();
+        if (active.length == 0) {
+            return true;
+        }
+        for (String p : active) {
+            String trimmed = p == null ? "" : p.trim();
+            if (!"local".equals(trimmed) && !"tiyan".equals(trimmed)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     @Override
     public void run(ApplicationArguments args) {
         Report r = selfCheck();
-        boolean isProd = !environment.acceptsProfiles(Profiles.of("local", "tiyan"));
+        boolean isProd = isProdProfile();
         if (isProd) {
             if (!r.isPassed()) {
                 log.error("==================== [生产上线安全自检不通过，拒绝启动] ====================");
@@ -82,10 +100,10 @@ public class BarProdSecurityGuard implements ApplicationRunner {
 
     public Report selfCheck() {
         Report r = new Report();
-        boolean isProd = !environment.acceptsProfiles(Profiles.of("local", "tiyan"));
+        boolean isProd = isProdProfile();
         r.setProdProfile(isProd);
         r.setFakePay(fakePay);
-        r.setSmsMockEnabled(smsMockEnabled);
+        r.setSmsMockEnabled(smsMockEnabled || smsCashierDemoMock);
         r.setPayChannel(payChannel);
         List<String> fails = new ArrayList<>();
         if (fakePay) {
@@ -93,6 +111,9 @@ public class BarProdSecurityGuard implements ApplicationRunner {
         }
         if (smsMockEnabled) {
             fails.add("bar.sms.mock-enabled 处于开启状态，生产环境严禁下发模拟短信码");
+        }
+        if (smsCashierDemoMock) {
+            fails.add("bar.sms.cashier-demo-mock 处于开启状态，生产环境严禁开启收银演示模拟短信码");
         }
         String ch = payChannel == null ? "" : payChannel.trim().toLowerCase();
         if (BarPayChannelMock.CODE.equals(ch) || "mock_backup".equals(ch)) {

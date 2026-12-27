@@ -1,15 +1,20 @@
 package cn.iocoder.yudao.module.bar.service;
 
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
+import jakarta.annotation.PostConstruct;
 import jakarta.annotation.Resource;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -64,17 +69,48 @@ public class BarSmsCodeService {
                     + "return n",
             Long.class);
 
-    @Value("${bar.sms.mock-enabled:${bar.fake-pay:false}}")
+    /** 1.3.1 P0-3 硬守卫：全局模拟短信码（含公开登录/解锁/注册场景）严格仅允许纯 local 单配置开启，严禁 tiyan/prod 或组合配置开启 */
+    static final String[] SMS_MOCK_PROFILES = {"local"};
+    /** 1.3.1 P0-1 收银台演示模拟码：仅限已登录收银员的 member_pay / wine_take 场景，严格仅允许纯 local 或纯 tiyan 开启，严禁 prod 或组合配置开启 */
+    static final String[] CASHIER_DEMO_MOCK_PROFILES = {"local", "tiyan"};
+
+    @Value("${bar.sms.mock-enabled:false}")
     private boolean mockEnabled;
+
+    @Value("${bar.sms.cashier-demo-mock:${bar.fake-pay:false}}")
+    private boolean cashierDemoMock;
 
     @Value("${bar.sms.send-interval-sec:60}")
     private int sendIntervalSec;
 
     @Resource
+    private Environment environment;
+    @Resource
     private StringRedisTemplate redis;
     @Resource
     @org.springframework.context.annotation.Lazy
     private BarSmsDispatchService smsDispatchService;
+
+    @PostConstruct
+    void checkSmsMockProfile() {
+        String[] active = environment.getActiveProfiles();
+        if (mockEnabled) {
+            boolean onlyLocal = active.length > 0 && Arrays.stream(active)
+                    .allMatch(p -> p != null && Arrays.asList(SMS_MOCK_PROFILES).contains(p.trim()));
+            if (!onlyLocal) {
+                throw new IllegalStateException(
+                        "bar.sms.mock-enabled 仅允许在纯本机开发（local）开启，严禁在体验（tiyan）、生产或组合配置下回传公开明文模拟验证码");
+            }
+        }
+        if (cashierDemoMock) {
+            boolean onlyAllowed = active.length > 0 && Arrays.stream(active)
+                    .allMatch(p -> p != null && Arrays.asList(CASHIER_DEMO_MOCK_PROFILES).contains(p.trim()));
+            if (!onlyAllowed) {
+                throw new IllegalStateException(
+                        "bar.sms.cashier-demo-mock 仅允许在纯 local 或纯 tiyan 环境开启，严禁在生产或组合配置下开启");
+            }
+        }
+    }
 
     private final Map<String, Entry> store = new ConcurrentHashMap<>();
     private final Map<String, Long> lastSendAt = new ConcurrentHashMap<>();
@@ -102,6 +138,11 @@ public class BarSmsCodeService {
         return mockEnabled;
     }
 
+    /** 已登录收银员的会员扣卡 / 取酒演示模拟码开关（纯 local 或纯 tiyan 体验服有效，生产恒为 false） */
+    public boolean isCashierMockEnabled() {
+        return mockEnabled || cashierDemoMock;
+    }
+
     public SendResult send(String scene, String phone) {
         return send(scene, phone, null);
     }
@@ -124,7 +165,9 @@ public class BarSmsCodeService {
             smsDispatchService.dispatch(BarSmsDispatchService.TYPE_WINE_TAKE_CODE, ph,
                     "您的取酒验证码为 ******，5 分钟内有效，请凭码向服务员取酒。", null, true);
         }
-        return new SendResult((int) TTL_SEC, mockEnabled ? code : null);
+        boolean isCashierScene = SCENE_MEMBER_PAY.equals(sc) || SCENE_WINE_TAKE.equals(sc);
+        boolean returnMock = mockEnabled || (cashierDemoMock && isCashierScene);
+        return new SendResult((int) TTL_SEC, returnMock ? code : null);
     }
 
     public void verify(String scene, String phone, String code) {
@@ -167,7 +210,9 @@ public class BarSmsCodeService {
                 store.remove(key, entry);
                 throw exception(SMS_CODE_INVALID);
             }
-            if (!entry.code.equals(input)) {
+            if (!MessageDigest.isEqual(
+                    entry.code.getBytes(StandardCharsets.UTF_8),
+                    input.getBytes(StandardCharsets.UTF_8))) {
                 entry.attempts++;
                 if (entry.attempts >= MAX_ATTEMPTS) {
                     store.remove(key, entry);

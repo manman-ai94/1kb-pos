@@ -258,7 +258,7 @@ async function onSubmit() {
         <text class="sr-done-shop">{{ shopName }}（企业号 {{ verifiedCode }}）</text>
         <view class="sr-done-tips">
           <text class="sr-done-tip">1. 请通知店长或老板在「员工管理 → 员工审批」中审核通过。</text>
-          <text class="sr-done-tip">2. 审批通过后，使用手机号登录，初始密码为手机号前 6 位。</text>
+          <text class="sr-done-tip">2. 审批通过后，请联系老板/店长获取随机初始密码（或使用手机验证码登录）。</text>
           <text class="sr-done-tip">3. 首次登录系统将强制引导您修改为个人密码。</text>
         </view>
         <view class="sr-primary-btn" data-qa="reg-done-back" @click="goBack">返回登录页</view>
@@ -364,7 +364,7 @@ async function onSubmit() {
         <view class="sr-note">
           <text class="sr-note-t">入职说明</text>
           <text class="sr-note-d">· 同门店内一个手机号仅可注册一个账号，支持跨不同门店兼职。</text>
-          <text class="sr-note-d">· 老板审批通过后，默认初始密码为手机号前 6 位，首次登录须立即改密。</text>
+          <text class="sr-note-d">· 老板审批通过后将生成 8 位随机初始密码，首次登录须立即改密。</text>
         </view>
       </view>
     </scroll-view>

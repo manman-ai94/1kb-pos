@@ -3,7 +3,7 @@
 //      挂账双开关协同 / 店主免限 / 超额拦截 / 回款释放 / 原位全退释放 / 6 路并发挂账悲观锁防 MVCC 穿透 / 6 路并发回款防重复扣减
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { call, createShops, addPosition, addStaff, setModules, login, rid, sql } from './lib.mjs'
+import { call, createShops, addPosition, addStaff, setModules, login, activateSession, rid, sql } from './lib.mjs'
 
 const FORBIDDEN = 403
 const PERM_DENIED = 1100007000
@@ -44,12 +44,11 @@ const openAndOrder = async (who, prodId, qty = 1) => {
   return oid
 }
 
-const loginV2 = async (shop, res) => ({
-  tenantId: shop.tenantId,
-  userId: res.userId,
-  id: res.userId,
-  token: await login(shop.tenantId, res.username, res.initPassword),
-})
+const loginV2 = async (shop, res) => {
+  const token = await login(shop.tenantId, res.username, res.initPassword)
+  const act = await activateSession({ tenantId: shop.tenantId, userId: res.userId, id: res.userId, token }, res.initPassword)
+  return { tenantId: shop.tenantId, userId: res.userId, id: res.userId, token: act.token }
+}
 
 before(async () => {
   ctx = await createShops(['A', 'B'], 'v130Slice2测试')

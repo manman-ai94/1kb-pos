@@ -63,6 +63,20 @@ function flushQueue(err: unknown, newToken?: string) {
   }
 }
 
+const PASSWORD_MUST_CHANGE = 1100007036
+let redirectingChangePwd = false
+
+function redirectToChangePassword() {
+  if (redirectingChangePwd) return
+  const base = (import.meta.env.BASE_URL || '/').replace(/\/$/, '')
+  const target = `${base}/change-password`
+  const curPath = window.location.pathname.replace(/\/+$/, '')
+  if (!curPath.endsWith('/change-password')) {
+    redirectingChangePwd = true
+    window.location.href = target
+  }
+}
+
 function redirectToLoginExpired() {
   if (redirectingLogin) return
   redirectingLogin = true
@@ -129,6 +143,10 @@ http.interceptors.response.use(
       if (json.code === 401) {
         return handle401(ext)
       }
+      if (Number(json.code) === PASSWORD_MUST_CHANGE) {
+        redirectToChangePassword()
+        return Promise.reject(new BarApiError(PASSWORD_MUST_CHANGE, json.msg || '首次登录请先修改密码'))
+      }
       const err = new BarApiError(json.code ?? -1, json.msg || '导出失败')
       if (!ext.silent) message.error(err.message)
       return Promise.reject(err)
@@ -141,6 +159,10 @@ http.interceptors.response.use(
       }
       if (body.code === 401) {
         return handle401(ext)
+      }
+      if (Number(body.code) === PASSWORD_MUST_CHANGE) {
+        redirectToChangePassword()
+        return Promise.reject(new BarApiError(PASSWORD_MUST_CHANGE, body.msg || '首次登录请先修改密码'))
       }
       const err = new BarApiError(Number(body.code), body.msg || '操作失败')
       if (!ext.silent) {

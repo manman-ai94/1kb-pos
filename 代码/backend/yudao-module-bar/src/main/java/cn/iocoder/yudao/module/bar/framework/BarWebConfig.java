@@ -43,6 +43,8 @@ public class BarWebConfig implements WebMvcConfigurer {
     private BarAgentMapper agentMapper;
     @Autowired
     private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+    @Autowired
+    private cn.iocoder.yudao.module.system.service.permission.PermissionService permissionService;
 
     /**
      * 0.6.9 支付通道到账通知入口门口的限流和请求体大小上限（BarPayNotifyGuard）：只挂在 /admin-api/bar/pay/notify/* 上，
@@ -101,6 +103,10 @@ public class BarWebConfig implements WebMvcConfigurer {
         registry.addInterceptor(new BarShopFreezeGuard(jdbcTemplate))
                 .addPathPatterns("/admin-api/bar/**")
                 .order(Ordered.HIGHEST_PRECEDENCE + 2);
+        // 1.3.1 安全热修（Opus P1-1 + L3 双审加固）：排在 ApiAccessLogInterceptor(order=0) 后，保脱敏同时硬阻断未改密会话
+        registry.addInterceptor(new BarMustChangePwdGuard(jdbcTemplate, permissionService))
+                .addPathPatterns("/admin-api/**")
+                .order(1);
     }
 
 }

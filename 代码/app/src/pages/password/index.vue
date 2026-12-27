@@ -82,7 +82,7 @@ const logout = () => {
         <view v-if="!first" class="pw-back tap" @click="back"><image class="pw-back-icon" src="/static/icons/back.svg" /></view>
         <text class="pw-title serif">{{ first ? '设置新密码' : '修改密码' }}</text>
       </view>
-      <text v-if="first" class="pw-sub">{{ needOld ? '首次登录 · 自主入职初始密码为手机号前 6 位（忘密可退出用手机验证码登录重设）' : '首次登录 · 请设置 6~16 位个人新密码' }}</text>
+      <text v-if="first" class="pw-sub">{{ needOld ? '首次登录 · 请输入初始密码并设置 6~16 位个人新密码（忘密可退出用手机验证码登录重设）' : '首次登录 · 请设置 6~16 位个人新密码' }}</text>
 
       <view class="pw-form">
         <view v-if="needOld" class="pw-cap" :class="{ 'is-on': on === 'o' }">

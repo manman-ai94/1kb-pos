@@ -98,7 +98,7 @@ test('③ 名额：在职的满了不能加，停用的不占名额；启用时�
 })
 
 test('④ 首次登录要先改密码；原密码不对、新旧一样、太短都不行；改好以后能用新密码登；重设以后又要改；店主改自己的不用', async () => {
-  const s = await addStaff(A, '小雨', {}, waiter[A.tenantId])
+  const s = await addStaff(A, '小雨', {}, waiter[A.tenantId], { keepMustChange: true })
   const first = await barLogin(s.username, s.password)
   assert.equal(first.code, 0, first.msg)
   assert.equal(first.data.mustChangePassword, true, '员工页建的账号，登录回要先改密码')

@@ -142,7 +142,8 @@ public class BarAuthController {
                 LoginRespVO respVO = BeanUtils.toBean(token, LoginRespVO.class);
                 respVO.setTenantId(tenantId);
                 respVO.setPlatform(permissionService.hasAnyRoles(token.getUserId(), "super_admin"));
-                respVO.setMustChangePassword(!respVO.getPlatform() && staffService.mustChangePassword(token.getUserId()));
+                boolean isOwner = permissionService.hasAnyRoles(token.getUserId(), "tenant_admin");
+                respVO.setMustChangePassword(!respVO.getPlatform() && !isOwner && staffService.mustChangePassword(token.getUserId()));
                 return respVO;
             });
             loginRateLimiter.clearOnSuccess(tenantId, input, clientIp);
@@ -630,7 +631,8 @@ public class BarAuthController {
             }
             OAuth2AccessTokenDO token = oauth2TokenService.createAccessToken(
                     fresh.getId(), UserTypeEnum.ADMIN.getValue(), OAuth2ClientConstants.CLIENT_ID_DEFAULT, null);
-            boolean mustChange = staffService.mustChangePassword(fresh.getId());
+            boolean isOwner = permissionService.hasAnyRoles(fresh.getId(), "tenant_admin");
+            boolean mustChange = !isOwner && staffService.mustChangePassword(fresh.getId());
             if (mustChange) {
                 loginRateLimiter.grantFirstPwdWithoutOld(token.getAccessToken(), fresh.getId());
             }

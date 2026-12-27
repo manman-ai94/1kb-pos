@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.bar.controller.admin.staff;
 
+import cn.iocoder.yudao.framework.apilog.core.annotation.ApiAccessLog;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
@@ -205,6 +206,7 @@ public class BarStaffController {
     }
 
     @PostMapping("/create-v2")
+    @ApiAccessLog(responseEnable = false, sanitizeKeys = {"password", "initPassword"})
     @Operation(summary = "1.1.0 Batch 2 & 1.3.0 Slice 2：新建员工（工号/部门/可看部门与分类范围/独立月赠额/挂账签单额度）")
     public CommonResult<BarStaffService.CreateStaffV2Result> createV2(@Valid @RequestBody CreateV2VO reqVO) {
         return success(staffService.createStaffV2(new BarStaffService.CreateStaffV2Cmd(
@@ -215,6 +217,7 @@ public class BarStaffController {
     }
 
     @PostMapping("/update-v2")
+    @ApiAccessLog(responseEnable = false, sanitizeKeys = {"password"})
     @Operation(summary = "1.1.0 Batch 2 & 1.3.0 Slice 2：编辑员工扩展档案（部门/工号/可看部门与分类范围/赠品白名单/月赠额/挂账签单额度）")
     public CommonResult<Boolean> updateV2(@Valid @RequestBody UpdateV2VO reqVO) {
         staffService.updateStaffV2(new BarStaffService.UpdateStaffV2Cmd(
@@ -246,12 +249,14 @@ public class BarStaffController {
     }
 
     @PostMapping("/create")
+    @ApiAccessLog(responseEnable = false, sanitizeKeys = {"password"})
     @Operation(summary = "添加员工：建一个能登录的账号，并分好岗位。首次登录要先改密码")
     public CommonResult<Long> create(@Valid @RequestBody CreateVO reqVO) {
         return success(staffService.createStaff(reqVO.getUsername(), reqVO.getPassword(), reqVO.getNickname(), reqVO.getMobile(), reqVO.getPositionId()));
     }
 
     @PostMapping("/update")
+    @ApiAccessLog(responseEnable = false, sanitizeKeys = {"password"})
     @Operation(summary = "改员工的名字、手机号、岗位；填了新密码就顺便重设密码（他下次登录要先改密码）")
     public CommonResult<Boolean> update(@Valid @RequestBody UpdateVO reqVO) {
         staffService.updateStaff(reqVO.getUserId(), reqVO.getNickname(), reqVO.getMobile(), reqVO.getPositionId(), reqVO.getPassword());
@@ -266,6 +271,7 @@ public class BarStaffController {
     }
 
     @PostMapping("/reset-password")
+    @ApiAccessLog(responseEnable = false)
     @Operation(summary = "0.6.6 重置一个员工的密码：系统生成一个临时密码回给界面（只回这一次）。他下次登录要先改密码，已经登录的手机马上掉线。店主的不能重置")
     public CommonResult<String> resetPassword(@Valid @RequestBody ResetPasswordVO reqVO) {
         return success(staffService.resetPassword(reqVO.getUserId()));
@@ -289,7 +295,8 @@ public class BarStaffController {
     }
 
     @PostMapping("/apply/approve")
-    @Operation(summary = "1.3.0 Slice 6B：审批通过员工入职（单事务悲观锁校验名额与防重，初始密码手机号前6位 + mustChangePwd=true）")
+    @ApiAccessLog(responseEnable = false, sanitizeKeys = {"initPassword"})
+    @Operation(summary = "1.3.1 安全热修：审批通过员工入职（单事务悲观锁校验名额与防重，8位随机初始密码 + mustChangePwd=true）")
     public CommonResult<BarStaffApplyService.ApproveResult> applyApprove(@Valid @RequestBody ApplyIdVO reqVO) {
         return success(staffApplyService.approveApply(reqVO.getId()));
     }

@@ -298,7 +298,8 @@ test('5) 审计回归：P0-1多规格客人端价与余量一致 + P1-1已出品
   const vu = `vo${Date.now().toString(36).slice(-4)}${Math.floor(Math.random() * 900 + 100)}`
   ok(await post(A, '/bar/staff/create', { nickname: '仅退品员', username: vu, password: 'Test1234', positionId: voidPos }), '建仅退品员')
   const vLogin = ok(await call('POST', '/bar/auth/login', { body: { username: vu, password: 'Test1234' } }), '仅退品员登录')
-  const voider = { token: vLogin.accessToken, tenantId: A.tenantId }
+  const vChanged = ok(await call('POST', '/bar/auth/password', { tenantId: A.tenantId, token: vLogin.accessToken, body: { oldPassword: 'Test1234', newPassword: 'Test1234New' } }), '仅退品员首登改密')
+  const voider = { token: vChanged.accessToken, tenantId: A.tenantId }
 
   const areaReg = ok(await post(A, '/bar/area/create', { name: '回归区' }), '建回归区')
   const [tReg] = ok(await post(A, '/bar/table/batch-create', { areaId: areaReg, prefix: 'R', start: 1, count: 1, seats: 4 }), '建R1')

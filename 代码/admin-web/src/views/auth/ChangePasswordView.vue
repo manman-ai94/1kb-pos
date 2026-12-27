@@ -35,6 +35,10 @@ async function submit() {
     loading.value = false
   }
 }
+async function onLogout() {
+  await auth.logout()
+  await router.replace('/login')
+}
 </script>
 
 <template>
@@ -57,6 +61,7 @@ async function submit() {
         <div v-if="err" class="text-[13.5px] text-[var(--kb-crimson-text)]">{{ err }}</div>
         <div class="flex gap-2.5 pt-2">
           <a-button v-if="!auth.me?.mustChangePassword" class="!h-[42px]" @click="router.back()">返回</a-button>
+          <a-button v-else class="!h-[42px]" @click="onLogout">退出登录</a-button>
           <a-button type="primary" html-type="submit" :loading="loading" class="!h-[42px] flex-1">保存新密码</a-button>
         </div>
       </form>

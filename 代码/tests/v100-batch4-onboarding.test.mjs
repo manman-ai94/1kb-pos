@@ -205,7 +205,8 @@ test('8A + 7A 全链路：30秒自助开店（含代理锁绑+5天试用）→ A
     username: waiterUser, password: 'WaiterPass1', nickname: '小服务员', positionId: waiterPos.id,
   }), '建新店服务员')
   const wLogin = ok(await call('POST', '/bar/auth/login', { body: { username: waiterUser, password: 'WaiterPass1' } }), '服务员登录')
-  const waiter = { token: wLogin.accessToken, tenantId: reg.tenantId }
+  const wChg = ok(await call('POST', '/bar/auth/password', { tenantId: reg.tenantId, token: wLogin.accessToken, body: { oldPassword: 'WaiterPass1', newPassword: 'WaiterPass2' } }), '服务员首登改密')
+  const waiter = { token: wChg.accessToken, tenantId: reg.tenantId }
   const waiterUp = await uploadKyc(waiter, 'license', VALID_PNG)
   assert.equal(waiterUp.code, 1100054012, '普通服务员严禁上传敏感证照')
   const waiterView = await get(waiter, '/bar/kyc/apply-detail')

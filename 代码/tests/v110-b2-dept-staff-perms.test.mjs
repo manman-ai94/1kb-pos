@@ -1,17 +1,17 @@
 // 1.1.0 Batch 2（多级部门 + 职位 6 区精细权限 + 员工工号/月度赠额/金额遮罩/操作日志）全链路自动化测试
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { call, createShops, setModules, addStaff, login, rid } from './lib.mjs'
+import { call, createShops, setModules, addStaff, login, activateSession, rid } from './lib.mjs'
 
 const ok = (r, what) => { assert.equal(r.code, 0, `${what}失败：${r.code} ${r.msg}`); return r.data }
 const fail = (r, what) => { assert.notEqual(r.code, 0, `${what}应当失败但返回了成功`) }
 const post = (who, path, body) => call('POST', path, { ...who, body })
 const get = (who, path, query) => call('GET', path, { ...who, query })
-const loginAs = async (shop, res) => ({
-  tenantId: shop.tenantId,
-  userId: res.userId,
-  token: await login(shop.tenantId, res.username, res.initPassword),
-})
+const loginAs = async (shop, res) => {
+  const token = await login(shop.tenantId, res.username, res.initPassword)
+  const act = await activateSession({ tenantId: shop.tenantId, userId: res.userId, token }, res.initPassword)
+  return { tenantId: shop.tenantId, userId: res.userId, token: act.token }
+}
 
 let ctx, A, B
 let areaId, tableA1, tableA2, catId, prod1, prod2

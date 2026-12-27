@@ -143,6 +143,7 @@ export interface StaffApplyApproveResp {
   username: string
   mobile: string
   staffNo: string
+  initPassword?: string | null
 }
 
 export const getDeptTree = () => request<DeptNode[]>('GET', '/bar/dept/tree')

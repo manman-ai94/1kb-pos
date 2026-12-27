@@ -404,9 +404,10 @@ public class BarStaffApplyService {
         staffService.requireQuota();
 
         // 方案 A（纯字母数字无下划线）：保留 system_users.username 全平台唯一
+        // 1.3.1 P1-1：严禁使用可猜测的手机号前 6 位，统一改为 8 位 SecureRandom 强随机临时密码并一次性回传给审批人
         String shopCode = StrUtil.blankToDefault(StrUtil.trim(shopSettingService.ensureShopCode()), row.getShopCode());
         String username = staffService.resolveGlobalUniqueUsername(mobile, shopCode);
-        String initPassword = mobile.substring(0, 6);
+        String initPassword = BarStaffService.generateTempPassword();
 
         UserSaveReqVO reqVO = new UserSaveReqVO();
         reqVO.setUsername(username);
@@ -436,7 +437,7 @@ public class BarStaffApplyService {
 
         opLogService.record(BarStaffOpLogDO.ACT_STAFF_PERM, newUserId,
                 "审批通过员工「" + row.getNickname() + "」入职（工号 " + staffNo + "）");
-        return new ApproveResult(newUserId, username, mobile, staffNo);
+        return new ApproveResult(newUserId, username, mobile, staffNo, initPassword);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -682,7 +683,7 @@ public class BarStaffApplyService {
 
     public record UpdateApplyCmd(Long id, String nickname, String mobile, Long deptId, Long positionId) {}
 
-    public record ApproveResult(Long userId, String username, String mobile, String staffNo) {}
+    public record ApproveResult(Long userId, String username, String mobile, String staffNo, String initPassword) {}
 
     @Data
     public static class SimpleOptionVO {

@@ -269,7 +269,8 @@ test('5) 审计回归：P0-1 模拟单不计低消防双扣 + P0-2 超额赠按S
   const uName = `og${Date.now().toString(36).slice(-4)}${Math.floor(Math.random() * 900 + 100)}`
   ok(await post(A, '/bar/staff/create', { nickname: '限额员', username: uName, password: 'Test1234', positionId: giftPos }), '建限额员')
   const ogLogin = ok(await call('POST', '/bar/auth/login', { body: { username: uName, password: 'Test1234' } }), '限额员登录')
-  const ogStaff = { token: ogLogin.accessToken, tenantId: A.tenantId }
+  const ogChanged = ok(await call('POST', '/bar/auth/password', { tenantId: A.tenantId, token: ogLogin.accessToken, body: { oldPassword: 'Test1234', newPassword: 'Test1234New' } }), '限额员首登改密')
+  const ogStaff = { token: ogChanged.accessToken, tenantId: A.tenantId }
   const ogRes = ok(await post(ogStaff, '/bar/approval/over-gift-submit', {
     orderId: oP1, reason: '大客户',
     items: [{ productId: whisky, skuId: bottleId, quantity: 1 }],

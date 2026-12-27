@@ -9,7 +9,7 @@
 //   7) 坑(b) + Slice 2 挂账耦合回归：三路组合支付 + 并发幂等退款 + 挂账开关/额度拦截/自定义回款释放/全退作废释放/6路并发挂账&回款压测
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { call, createShops, addPosition, addStaff, setModules, login, rid, sql } from './lib.mjs'
+import { call, createShops, addPosition, addStaff, setModules, login, activateSession, rid, sql } from './lib.mjs'
 
 const FORBIDDEN = 403
 const PAY_METHOD_NOT_EXISTS = 1100059020
@@ -64,12 +64,11 @@ const openOrderC = async (prodId, qty = 1) => {
   return { oid, table: t }
 }
 
-const loginV2 = async (shop, res) => ({
-  tenantId: shop.tenantId,
-  userId: res.userId,
-  id: res.userId,
-  token: await login(shop.tenantId, res.username, res.initPassword),
-})
+const loginV2 = async (shop, res) => {
+  const token = await login(shop.tenantId, res.username, res.initPassword)
+  const act = await activateSession({ tenantId: shop.tenantId, userId: res.userId, id: res.userId, token }, res.initPassword)
+  return { tenantId: shop.tenantId, userId: res.userId, id: res.userId, token: act.token }
+}
 
 before(async () => {
   ctx = await createShops(['A', 'B', 'C'], 'v130Slice3测试')

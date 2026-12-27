@@ -2,7 +2,7 @@
 // 覆盖：
 //   1) 门店企业号随机生成 + 公开 shop-lookup 脱敏校验 + 高频错码 IP 防枚举限流
 //   2) 员工自主注册完整闭环：发码 → 提交 → 待审防重 → 修改 4 项 → 拒绝 → 已拒绝恢复 → 审批通过
-//      → 初始密码(手机号前6位)登录 mustChangePassword=true → 改密后清除强制改密 + 同店在职/停用手机号防重
+//      → 8位随机初始密码登录 mustChangePassword=true → 改密后清除强制改密 + 同店在职/停用手机号防重
 //   3) 跨店兼职方案 A（全局 username 唯一、B 店自动 shopCode_mobile）+ 多店登录三路闭环：
 //      - 账号密码：错误密码绝不泄露多店列表（防枚举），同密码命中多店返回脱敏 shops，带 shopCode 精准进店
 //      - 手机验证码 sms-login：多店返回一次性 pickToken，消费即毁防重放
@@ -11,7 +11,7 @@
 //   5) 店长防提权审批（职位越权 / 部门越权）+ 员工名额上限拦截回滚 + 双店租户硬隔离
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { call, createShops, barLogin } from './lib.mjs'
+import { call, createShops, barLogin, activateSession } from './lib.mjs'
 
 const ACCOUNT_IN_MULTIPLE_SHOPS = 1100010000
 const POSITION_ABOVE_ME = 1100007015
@@ -88,7 +88,7 @@ before(async () => {
     nickname: 'A店受限店长', mobile: PHONE_MGR_A, password: 'MgrPassword1',
     positionId: posMgrA, deptId: deptA2, viewDeptIds: [deptA2],
   }), '建A受限店长')
-  mgrA = await barLogin(mgrRes.username, 'MgrPassword1')
+  mgrA = await activateSession(await barLogin(mgrRes.username, 'MgrPassword1'), 'MgrPassword1', 'MgrPassword2')
 
   const deptsB = ok(await get(B, '/bar/dept/list'), 'B部门列表')
   deptB1 = deptsB[0].id
@@ -177,14 +177,16 @@ test('2) 员工自主注册 → 待审防重 → 修改 → 拒绝 → 恢复 �
   assert.equal(listBack.pendingCount, 1)
   assert.equal(listBack.list[0].nickname, '王一鸣')
 
-  // 老板审批通过
+  // 老板审批通过（1.3.1 P1-1：返回 8 位强随机初始密码，严禁手机号前 6 位）
   const approved = ok(await post(A, '/bar/staff/apply/approve', { id: applyId }), '审批通过')
   assert.equal(approved.username, PHONE_STAFF_1, '首店 username 应直接使用手机号')
   assert.equal(approved.mobile, PHONE_STAFF_1)
   assert.ok(approved.userId > 0 && approved.staffNo)
+  assert.match(approved.initPassword, /^[a-km-zA-HJ-NP-Z2-9]{8}$/, '审批应返回 8 位强随机初始密码')
+  assert.notEqual(approved.initPassword, PHONE_STAFF_1.slice(0, 6))
 
-  // 初始密码 = 手机号前 6 位，登录成功且强制 mustChangePassword=true
-  const initPwd = PHONE_STAFF_1.slice(0, 6)
+  // 用随机初始密码登录成功且强制 mustChangePassword=true
+  const initPwd = approved.initPassword
   const lg1 = ok(await pubPost('/bar/auth/login', { username: PHONE_STAFF_1, password: initPwd }, ip), '初始密码登录')
   assert.equal(lg1.tenantId, A.tenantId)
   assert.equal(lg1.mustChangePassword, true, '审批新员工首次登录必须强制改密')
@@ -233,8 +235,9 @@ test('3) 跨店兼职方案 A + 多店选店三路（密码防枚举 / sms-login
   assert.notEqual(badPwdRes.code, ACCOUNT_IN_MULTIPLE_SHOPS, '密码错误时严禁暴露多店列表')
   assert.equal(badPwdRes.data ?? null, null)
 
-  // 当两店密码不同：不带门店输入 B 店初始密码应返回 ACCOUNT_IN_MULTIPLE_SHOPS 且只列密码匹配的 B 店（不泄露 A 店）
-  const initPwd = PHONE_STAFF_1.slice(0, 6)
+  // 当两店密码不同：不带门店输入 B 店随机初始密码应返回 ACCOUNT_IN_MULTIPLE_SHOPS 且只列密码匹配的 B 店（不泄露 A 店）
+  assert.match(appB.initPassword, /^[a-km-zA-HJ-NP-Z2-9]{8}$/, 'B店审批应返回 8 位强随机初始密码')
+  const initPwd = appB.initPassword
   const diffMulti = await pubPost('/bar/auth/login', { username: PHONE_STAFF_1, password: initPwd }, ip)
   fail(diffMulti, ACCOUNT_IN_MULTIPLE_SHOPS, '多店同号不同密码不选店应提示选店')
   assert.deepEqual(diffMulti.data.shops.map((s) => s.shopCode), [shopCodeB], '仅展示密码匹配的门店，不泄露未匹配店')
@@ -437,7 +440,7 @@ test('6) L3 红队回归：旧号改绑防夺权 + 免旧密首设 + deptId=null
     nickname: '仓管员', mobile: '134' + randSuffix + '1', password: 'StockMgr123',
     positionId: posNoStaffMgr, deptId: deptA1,
   }), '建仓管员')
-  const noStaffAuth = await barLogin(noStaffRes.username, 'StockMgr123')
+  const noStaffAuth = await activateSession(await barLogin(noStaffRes.username, 'StockMgr123'), 'StockMgr123', 'StockMgr456')
   fail(await get(noStaffAuth, '/bar/staff/apply/list', { status: 0 }), PERM_DENIED, '无staff_mgr模块白名单不得查入职审批')
 
   // 6d) 跨店员工在 B 店被停用后，登录应自动剔除已停用 B 店直接进在职 A 店（不被旧店弹窗骚扰）

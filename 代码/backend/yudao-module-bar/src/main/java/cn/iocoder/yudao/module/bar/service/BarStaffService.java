@@ -64,9 +64,9 @@ import static cn.iocoder.yudao.module.system.enums.ErrorCodeConstants.USER_PASSW
  * 满了报"在职账号已满"，免得看到底座的原话；启用时的名额由切面查，这里不再查一遍。
  *
  * 四、首次登录改密码（bar_staff.must_change_pwd）
- * 店主或管后台的人建账号、给别人重设密码之后是 1；员工自己改过密码（{@link #changeOwnPassword}）之后是 0。
- * 店主在员工页改自己的密码不算重设，不置 1。只在我们自己的两个界面上管（登录、"我是谁"都回 mustChangePassword），
- * 后端别的接口不拦。已经有的账号不逼着改。
+ * 店主或管后台的人建账号、审批入职、给别人重设密码之后是 1；员工自己改过密码（{@link #changeOwnPassword}）之后是 0。
+ * 店主在员工页改自己的密码不算重设，不置 1。前端双端与后端全局守卫（BarMustChangePwdGuard）联合强拦：
+ * 未完成改密前仅放行改密、查本人身份、刷新与登出，业务读写接口一律返回 PASSWORD_MUST_CHANGE（1100007036）。已经有的账号不逼着改。
  * 自己改好密码时（不管是不是 1），这个账号以前的登录一律作废，改密码的这台换一份新凭证接着用：
  * 是 1 的是因为临时密码别人也知道；不是 1 的、自己想改的，2026-12-01 用户定也一样（多半是怕密码漏了）。
  *
@@ -869,7 +869,7 @@ public class BarStaffService {
         return cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(clean);
     }
 
-    private static String generateTempPassword() {
+    static String generateTempPassword() {
         StringBuilder sb = new StringBuilder(TEMP_PASSWORD_LENGTH);
         for (int i = 0; i < TEMP_PASSWORD_LENGTH; i++) {
             sb.append(TEMP_PASSWORD_CHARS.charAt(RANDOM.nextInt(TEMP_PASSWORD_CHARS.length())));

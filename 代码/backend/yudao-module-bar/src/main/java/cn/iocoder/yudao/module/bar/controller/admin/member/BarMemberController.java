@@ -208,12 +208,23 @@ public class BarMemberController {
     }
 
     @PostMapping("/sms-send")
-    @Operation(summary = "0.7.1 发送 6 位验证码（会员扣卡/取酒通用，体验期回测试码；1.0.10-rc2 支持按 cardId 服务端解析手机号防非店主脱敏断链）")
-    public CommonResult<SmsSendRespVO> smsSend(@Valid @RequestBody SmsSendReqVO reqVO) {
-        String ph = reqVO.getPhone() == null ? "" : reqVO.getPhone().trim();
-        if (!ph.matches("^1\\d{10}$") && reqVO.getCardId() != null) {
+    @Operation(summary = "0.7.1 发送 6 位验证码（仅限会员扣卡 member_pay / 取酒 wine_take；强制权限、场景白名单与 IP 限流）")
+    public CommonResult<SmsSendRespVO> smsSend(@Valid @RequestBody SmsSendReqVO reqVO,
+                                               jakarta.servlet.http.HttpServletRequest request) {
+        String sc = (reqVO.getScene() == null || reqVO.getScene().isBlank())
+                ? BarSmsCodeService.SCENE_MEMBER_PAY : reqVO.getScene().trim().toLowerCase();
+        if (!BarSmsCodeService.SCENE_MEMBER_PAY.equals(sc) && !BarSmsCodeService.SCENE_WINE_TAKE.equals(sc)) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception(
+                    cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.SMS_SCENE_INVALID);
+        }
+        if (BarSmsCodeService.SCENE_MEMBER_PAY.equals(sc)) {
             moduleService.requireMemberReadOrSpend();
             permService.requireCash("会员验证码");
+        } else {
+            moduleService.require(cn.iocoder.yudao.module.bar.enums.BarModules.WINE);
+        }
+        String ph = reqVO.getPhone() == null ? "" : reqVO.getPhone().trim();
+        if (!ph.matches("^1\\d{10}$") && reqVO.getCardId() != null && BarSmsCodeService.SCENE_MEMBER_PAY.equals(sc)) {
             BarMemberCardDO card = memberService.get(reqVO.getCardId());
             if (card == null || card.getPhone() == null || !card.getPhone().matches("^1\\d{10}$")) {
                 throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("未找到该会员卡或手机号无效");
@@ -223,7 +234,8 @@ public class BarMemberController {
         if (!ph.matches("^1\\d{10}$")) {
             throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("请填完整的 11 位手机号");
         }
-        BarSmsCodeService.SendResult r = smsCodeService.send(reqVO.getScene(), ph);
+        String clientIp = cn.iocoder.yudao.module.bar.controller.admin.auth.BarAuthController.clientIp(request);
+        BarSmsCodeService.SendResult r = smsCodeService.send(sc, ph, clientIp);
         SmsSendRespVO vo = new SmsSendRespVO();
         vo.setExpiresIn(r.expiresIn());
         vo.setMockCode(r.mockCode());
@@ -231,9 +243,21 @@ public class BarMemberController {
     }
 
     @PostMapping("/sms-verify")
-    @Operation(summary = "0.7.1 校验 6 位验证码")
+    @Operation(summary = "0.7.1 校验 6 位验证码（仅限 member_pay / wine_take 场景）")
     public CommonResult<Boolean> smsVerify(@Valid @RequestBody SmsVerifyReqVO reqVO) {
-        smsCodeService.verify(reqVO.getScene(), reqVO.getPhone(), reqVO.getCode());
+        String sc = (reqVO.getScene() == null || reqVO.getScene().isBlank())
+                ? BarSmsCodeService.SCENE_MEMBER_PAY : reqVO.getScene().trim().toLowerCase();
+        if (!BarSmsCodeService.SCENE_MEMBER_PAY.equals(sc) && !BarSmsCodeService.SCENE_WINE_TAKE.equals(sc)) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception(
+                    cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.SMS_SCENE_INVALID);
+        }
+        if (BarSmsCodeService.SCENE_MEMBER_PAY.equals(sc)) {
+            moduleService.requireMemberReadOrSpend();
+            permService.requireCash("会员验证码");
+        } else {
+            moduleService.require(cn.iocoder.yudao.module.bar.enums.BarModules.WINE);
+        }
+        smsCodeService.verify(sc, reqVO.getPhone(), reqVO.getCode());
         return success(true);
     }
 
@@ -242,8 +266,8 @@ public class BarMemberController {
     public CommonResult<Long> pay(@Valid @RequestBody PayVO reqVO) {
         moduleService.requireMemberReadOrSpend();
         permService.requireCash("会员卡扣款");
-        // P1-5：生产环境（!mockEnabled）或显式 requireSms=true 时强制校验 6 位短信验证码，且放到 payMember 幂等检查之后，避免弱网重试误报验证码失效
-        boolean needSms = !smsCodeService.isMockEnabled()
+        // P1-5：生产环境（!isCashierMockEnabled）或显式 requireSms=true 时强制校验 6 位短信验证码，且放到 payMember 幂等检查之后，避免弱网重试误报验证码失效
+        boolean needSms = !smsCodeService.isCashierMockEnabled()
                 || Boolean.TRUE.equals(reqVO.getRequireSms())
                 || (reqVO.getSmsCode() != null && !reqVO.getSmsCode().isBlank());
         Runnable verifyHook = !needSms ? null : () -> {

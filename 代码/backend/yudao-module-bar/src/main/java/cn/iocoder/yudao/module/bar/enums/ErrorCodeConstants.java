@@ -155,6 +155,8 @@ public interface ErrorCodeConstants {
     ErrorCode PLATFORM_API_ONLY = new ErrorCode(1_100_007_034, "只有平台能用");
     // 0.6.6 重置员工的临时密码
     ErrorCode STAFF_RESET_OWNER = new ErrorCode(1_100_007_035, "店主的密码不能在这里重置，请店主自己在「我的」里改");
+    // 1.3.1 安全热修（Opus P1-1）：后端硬拦截未完成首次改密的会话访问业务接口
+    ErrorCode PASSWORD_MUST_CHANGE = new ErrorCode(1_100_007_036, "首次登录请先修改密码");
 
     // ========== 交班 1-100-008-000 ==========
     ErrorCode SHIFT_ALREADY_OPEN = new ErrorCode(1_100_008_000, "已经开班了");

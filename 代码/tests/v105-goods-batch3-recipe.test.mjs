@@ -208,7 +208,8 @@ test('3) 改价/删组历史快照零漂移 + 做法加价销量统计(扣退单
   const gu = `gr${Date.now().toString(36).slice(-4)}${Math.floor(Math.random() * 900 + 100)}`
   ok(await post(A, '/bar/staff/create', { nickname: '赠酒员', username: gu, password: 'Test1234', positionId: giftPos }), '建赠酒员')
   const gLogin = ok(await call('POST', '/bar/auth/login', { body: { username: gu, password: 'Test1234' } }), '赠酒员登录')
-  const gStaff = { token: gLogin.accessToken, tenantId: A.tenantId }
+  const gChanged = ok(await call('POST', '/bar/auth/password', { tenantId: A.tenantId, token: gLogin.accessToken, body: { oldPassword: 'Test1234', newPassword: 'Test1234New' } }), '赠酒员首登改密')
+  const gStaff = { token: gChanged.accessToken, tenantId: A.tenantId }
   const gin = ok(await get(A, '/bar/product/page', { pageNo: 1, pageSize: 50 }), '查金汤力').list.find((p) => p.name === '金汤力')
   const ogRes = ok(await post(gStaff, '/bar/approval/over-gift-submit', {
     orderId: o1, reason: '大客户升级基酒',

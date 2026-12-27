@@ -115,7 +115,8 @@ test('#3 (2A) 存酒入库审核权限下沉至员工与岗位：canStoreWineDir
     const u = `u${Date.now().toString(36).slice(-4)}${Math.floor(Math.random() * 900 + 100)}`
     ok(await post(A, '/bar/staff/create', { nickname: name, username: u, password: 'Test1234', positionId: posId }), `建${name}`)
     const login = ok(await call('POST', '/bar/auth/login', { body: { username: u, password: 'Test1234' } }), `${name}登录`)
-    return { token: login.accessToken, tenantId: A.tenantId }
+    const chg = ok(await call('POST', '/bar/auth/password', { tenantId: A.tenantId, token: login.accessToken, body: { oldPassword: 'Test1234', newPassword: 'Test1234New' } }), `${name}首登改密`)
+    return { token: chg.accessToken, tenantId: A.tenantId }
   }
   const intern = await makeUser('实习生小赵', internPosId)
   const barLead = await makeUser('吧台老周', barLeadPosId)

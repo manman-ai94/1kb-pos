@@ -19,7 +19,7 @@
 //   5) 双店租户严格隔离（B 店不可见 A 店业绩/赠酒，跨店探测 A 店 staffId 详情被拦截）
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { call, createShops, barLogin, setModules, rid, bizToday, addDays } from './lib.mjs'
+import { call, createShops, barLogin, activateSession, setModules, rid, bizToday, addDays } from './lib.mjs'
 
 const PERM_DENIED = 1100007000
 const OUTPUT_DATE_INVALID = 1100013040
@@ -46,7 +46,8 @@ let memberPhone, memberCardId
 const loginStaff = async (shop, createRes) => {
   const uname = createRes.username || createRes.mobile
   const r = await barLogin(uname, createRes.initPassword, shop.tenantId)
-  return { token: r.token, tenantId: shop.tenantId, userId: r.userId, username: uname }
+  const act = await activateSession({ token: r.token, tenantId: shop.tenantId, userId: r.userId }, createRes.initPassword)
+  return { token: act.token, tenantId: shop.tenantId, userId: r.userId, username: uname }
 }
 
 const payRemaining = async (who, orderId, method, { clearTable = true, cardId = undefined } = {}) => {
