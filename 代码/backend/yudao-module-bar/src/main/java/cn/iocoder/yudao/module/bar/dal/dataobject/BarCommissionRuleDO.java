@@ -1,10 +1,12 @@
 package cn.iocoder.yudao.module.bar.dal.dataobject;
 
+import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 import cn.iocoder.yudao.framework.mybatis.core.dataobject.BaseDO;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
+import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
@@ -28,6 +30,11 @@ public class BarCommissionRuleDO extends BaseDO {
      * 记在业绩归属员工头上，撤回的原样冲掉。保存规则时不传就照上一版的
      */
     private Integer topupRateBp;
+    /**
+     * 1.3.0 Slice 4（K3）：服务员业绩阶梯提成 JSON（[{"minAmount":1000000,"maxAmount":2000000,"rateBp":300}]，单位分/万分比）。
+     * 空或空数组表示未设阶梯（默认 0%）。仅服务于「服务员点单业绩（batch.orderedBy）」与服务员业绩表，与营销提成严格双轨隔离。
+     */
+    private String waiterTiersJson;
     /** 指定酒款每卖一份提多少。在这里的酒款不再按比例算 */
     @TableField(typeHandler = JacksonTypeHandler.class)
     private List<Fixed> products;
@@ -78,6 +85,43 @@ public class BarCommissionRuleDO extends BaseDO {
         private Integer platform;
         /** 每卖一份提多少，单位：分。填 0 就是这个套餐不算提成 */
         private Integer amount;
+    }
+
+    /** 1.3.0 Slice 4：服务员业绩阶梯档位（全额累进，左闭右开 [minAmount, maxAmount)，末档 maxAmount=null 表示无上限） */
+    @Data
+    public static class WaiterTier {
+        /** 起算业绩（分），>= 0 */
+        private Long minAmount;
+        /** 截止业绩（分，不含），null 表示无上限（仅末档可为 null） */
+        private Long maxAmount;
+        /** 该档提成比例（万分之几，0~5000，如 300 = 3%） */
+        private Integer rateBp;
+
+        public WaiterTier() {
+        }
+
+        public WaiterTier(Long minAmount, Long maxAmount, Integer rateBp) {
+            this.minAmount = minAmount;
+            this.maxAmount = maxAmount;
+            this.rateBp = rateBp;
+        }
+
+        public static List<WaiterTier> parseList(String json) {
+            if (json == null || json.isBlank()) {
+                return List.of();
+            }
+            try {
+                List<WaiterTier> list = JsonUtils.parseObject(json, new TypeReference<List<WaiterTier>>() {
+                }.getType());
+                return list == null ? List.of() : list;
+            } catch (RuntimeException e) {
+                return List.of();
+            }
+        }
+
+        public static String toJson(List<WaiterTier> tiers) {
+            return JsonUtils.toJsonString(tiers == null ? List.of() : tiers);
+        }
     }
 
 }

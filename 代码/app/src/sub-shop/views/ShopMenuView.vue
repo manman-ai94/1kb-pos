@@ -317,9 +317,9 @@ function submitBatch() {
       </view>
     </view>
 
-    <!-- 1.1.2 #1：顶部商品搜索框 -->
-    <view class="px-4 pb-2 shrink-0" data-qa="shop-menu-search-bar">
-      <view class="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#0B0B10] border border-white/[0.1]">
+    <!-- 1.1.2 #1：顶部商品搜索框 + 1.3.0 Slice 4 服务员单品固定提成入口（避开胶囊窄屏挤压） -->
+    <view class="px-4 pb-2 shrink-0 flex items-center gap-2" data-qa="shop-menu-search-bar">
+      <view class="flex-1 min-w-0 flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#0B0B10] border border-white/[0.1]">
         <input
           type="text"
           :value="searchKw"
@@ -331,6 +331,12 @@ function submitBatch() {
         />
         <view v-if="searchKw" class="text-xs text-[#8E95A8] px-1" data-qa="shop-menu-search-clear" @click="searchKw = ''">✕</view>
       </view>
+      <view
+        v-if="!batchMode && shopPerfOn()"
+        class="as-btn sm-batch-btn shrink-0"
+        data-qa="shop-menu-goto-waiter-fixed"
+        @click="openShopScreen('waiter_fixed')"
+      >单品提成</view>
     </view>
 
     <!-- 1.0.10 今日-1：顶部类型与操作栏 + 主体左竖分类右商品列表 -->
@@ -530,7 +536,7 @@ function submitBatch() {
               <view class="flex gap-2 flex-wrap">
                 <view class="sm-bchip" :class="bCommMode === 0 ? 'sm-bchip-on' : ''" @click="bCommMode = bCommMode === 0 ? null : 0">跟随全店</view>
                 <view class="sm-bchip" :class="bCommMode === 1 ? 'sm-bchip-on' : ''" @click="bCommMode = bCommMode === 1 ? null : 1">固定金额(元)</view>
-                <view class="sm-bchip" :class="bCommMode === 2 ? 'sm-bchip-on' : ''" @click="bCommMode = bCommMode === 2 ? null : 2">按比例(%)</view>
+                <view class="sm-bchip" :class="bCommMode === 2 ? 'sm-bchip-on' : ''" @click="bCommMode = bCommMode === 2 ? null : 2">按比例(营销)</view>
               </view>
               <view v-if="bCommMode === 1" class="flex items-center gap-2 pt-1">
                 <input

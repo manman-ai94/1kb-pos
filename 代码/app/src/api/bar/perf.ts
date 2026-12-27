@@ -92,12 +92,22 @@ export interface PerfRuleProduct {
   price: number | null
   /** 酒单上删掉了（店主下次保存规则时自动去掉） */
   removed: boolean
-  /** 每卖一份提多少。0 是这款不计提成 */
-  amount: number
+  /** 1.0.5 Batch 4A：1 固定金额(分/份) 2 按实收比例(万分之几) */
+  mode?: number | null
+  /** 每卖一份提多少（分）。0 是这款不计提成；mode=2 时为空 */
+  amount: number | null
+  /** 按实收比例（万分之几，仅 mode=2 有值） */
+  rateBp?: number | null
   /** 本月卖了几份。没有"看营业数"的人是空 */
   monthQuantity: number | null
   /** 本月这款提了多少（不含店主的）。没有"看账和提成"的人是空 */
   monthCommission: number | null
+}
+/** 1.3.0 Slice 4：服务员业绩阶梯档位（分 / 万分比，左闭右开 [minAmount, maxAmount)，末档 maxAmount=null） */
+export interface WaiterTier {
+  minAmount: number
+  maxAmount: number | null
+  rateBp: number
 }
 /** 提成规则里的一个团购套餐（整改 C）：每卖一份提多少。没在这里的套餐，分到的业绩按全店比例算；套餐里的杯不算提成 */
 export interface PerfRuleGroupon {
@@ -118,6 +128,10 @@ export interface PerfRuleGroupon {
 export interface PerfRule {
   /** 全店统一比例，万分之几：500 就是 5%（按折后实收算） */
   rateBp: number
+  /** 0.6.4 会员充值本金提成比例，万分之几（默认 500 = 5%） */
+  topupRateBp?: number
+  /** 1.3.0 Slice 4：服务员业绩阶梯提成（空数组 = 0%） */
+  waiterTiers?: WaiterTier[]
   /** 这一版从什么时候起算，毫秒。从没设过是空 */
   effectiveFrom: number | null
   /** 这一版从哪个营业日起，形如 2026-11-30（"11月30日起"）：班没交、过了早上 6 点改的也算开班那天。从没设过是空 */
@@ -132,6 +146,36 @@ export interface PerfRule {
 }
 /** 现在的提成规则。开通了业绩和提成人人能看；本月售出要能看营业数、本月提成要能看账和提成，不然那两样是空 */
 export const getPerfRule = () => request<PerfRule>('GET', '/bar/perf/rule')
+
+/** 1.3.0 Slice 4：服务员阶梯提成动态周期汇总行（单位：分；无看账权时提成字段为 null） */
+export interface WaiterPerfRow {
+  staffId: number | null
+  staffName: string | null
+  owner?: boolean | null
+  orderCount: number
+  itemCount: number
+  amount: number
+  commissionableAmount: number
+  nonCommissionableAmount: number
+  matchedTierRateBp: number | null
+  tierCommission: number | null
+  fixedCommission: number | null
+  totalCommission: number | null
+}
+export interface WaiterPerfSummary {
+  fromDate: string
+  toDate: string
+  tiers: WaiterTier[]
+  total: WaiterPerfRow
+  list: WaiterPerfRow[]
+  zeroList: { staffId: number; staffName: string }[]
+}
+export const getWaiterPerfSummary = (fromDate?: string, toDate?: string) => {
+  const q: Record<string, string> = {}
+  if (fromDate) q.fromDate = fromDate
+  if (toDate) q.toDate = toDate
+  return request<WaiterPerfSummary>('GET', '/bar/perf/waiter-summary', q)
+}
 
 // ---------- 0.6.4 销售业绩排行（老板看板"完整排行"）----------
 /** amount 是折后算进业绩的钱，salesAmount 是折前原价，cardPaid 只有扣卡消费那一条有；commission 在没有"看账和提成"权限时是空 */

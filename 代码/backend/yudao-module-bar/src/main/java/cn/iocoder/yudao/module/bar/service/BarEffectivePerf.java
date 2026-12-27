@@ -372,6 +372,11 @@ public final class BarEffectivePerf {
             return Math.max(0, before - after);
         }
 
+        /** 1.3.0 Slice 4：返回当前历经退款冲回后的净不计提支付额 M不_left（分） */
+        int nocommLeft() {
+            return nocommLeft;
+        }
+
         private long remainingTotal(Map<Long, Integer> deducted) {
             long sum = 0;
             for (BarShareService.ItemShare x : split.items()) {

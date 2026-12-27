@@ -62,9 +62,24 @@ const unset = computed(() => !!rule.value && !rule.value.effectiveFrom)
 const lines = computed<Line[]>(() => {
   const r = rule.value
   if (!r || unset.value) return []
-  const list: Line[] = [{ key: 'rate', name: '酒水', val: r.rateBp > 0 ? `按折后实收 ${pct(r.rateBp)}` : '不计提成' }]
+  const list: Line[] = []
+  const tiers = Array.isArray(r.waiterTiers) ? r.waiterTiers : []
+  if (tiers.length) {
+    tiers.forEach((t, idx) => {
+      const rangeText = t.maxAmount != null ? `${money(t.minAmount)}~${money(t.maxAmount)}（不含上限）` : `${money(t.minAmount)}以上`
+      list.push({ key: 't' + idx, name: `服务员第 ${idx + 1} 档`, val: `${rangeText} · ${pct(t.rateBp)}` })
+    })
+  } else {
+    list.push({ key: 'tier0', name: '服务员业绩提成', val: '未设阶梯（默认 0%）' })
+  }
+  if (r.rateBp > 0) {
+    list.push({ key: 'mktRate', name: '营销酒水比例', val: `按折后实收 ${pct(r.rateBp)}` })
+  }
   for (const p of r.products || []) {
-    if (!p.removed) list.push({ key: 'p' + p.productId, name: p.name, val: perUnit(p.amount) })
+    if (!p.removed) {
+      const val = Number(p.mode || 1) === 2 ? `按实收 ${pct(p.rateBp || 0)}` : perUnit(p.amount || 0)
+      list.push({ key: 'p' + p.productId, name: p.name, val })
+    }
   }
   for (const g of r.groupons || []) {
     if (!g.removed) list.push({ key: 'g' + g.grouponId, name: g.name, tag: platformName(g.platform), val: perUnit(g.amount) })

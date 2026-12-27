@@ -254,7 +254,10 @@ public class BarCatalogService {
         boolean mktPerf = resolveMktPerfOnCreate(reqVO);
         product.setCommissionable(mktPerf);
         product.setCountMktPerf(mktPerf);
-        product.setCountOrderPerf(!Boolean.FALSE.equals(reqVO.getCountOrderPerf()));
+        // 1.3.0 Slice 4（Carbon P1-3）：双业绩开关独立；仅当老端未传 countOrderPerf/countMktPerf 且显式传 commissionable=false 时兼容联动
+        boolean orderPerf = (reqVO.getCountOrderPerf() == null && reqVO.getCountMktPerf() == null && Boolean.FALSE.equals(reqVO.getCommissionable()))
+                ? false : !Boolean.FALSE.equals(reqVO.getCountOrderPerf());
+        product.setCountOrderPerf(orderPerf);
         product.setCountMinSpend(!Boolean.FALSE.equals(reqVO.getCountMinSpend()));
         product.setAllowSale(!Boolean.FALSE.equals(reqVO.getAllowSale()));
         product.setAllowQrOrder(!Boolean.FALSE.equals(reqVO.getAllowQrOrder()));
@@ -377,8 +380,9 @@ public class BarCatalogService {
             product.setCanStore(finalSp > BarProductDO.STORAGE_NONE);
         }
 
-        // 双业绩开关双向兼容（兼容老端 `{...get(), commissionable: x}` 回传旧 countMktPerf 时以真实变更项为准）
+        // 双业绩开关双向兼容（兼容老端 `{...get(), commissionable: x}` 回传旧 countMktPerf 时以真实变更项为准；新端显式改 countMktPerf/countOrderPerf 时彻底独立）
         boolean oldMkt = existing.getCountMktPerf() != null ? existing.getCountMktPerf() : !Boolean.FALSE.equals(existing.getCommissionable());
+        boolean oldOrderPerf = !Boolean.FALSE.equals(existing.getCountOrderPerf());
         boolean mktChanged = reqVO.getCountMktPerf() != null && !Objects.equals(reqVO.getCountMktPerf(), oldMkt);
         boolean commChanged = reqVO.getCommissionable() != null && !Objects.equals(reqVO.getCommissionable(), oldMkt);
         if (mktChanged) {
@@ -387,6 +391,12 @@ public class BarCatalogService {
         } else if (commChanged) {
             product.setCommissionable(reqVO.getCommissionable());
             product.setCountMktPerf(reqVO.getCommissionable());
+            // 兼容老接口仅改 commissionable 字段：若请求未显式改变 countOrderPerf 且原先两者一致，同步联动 countOrderPerf
+            boolean orderNotExplicitlyChanged = reqVO.getCountOrderPerf() == null
+                    || (oldOrderPerf == oldMkt && Objects.equals(reqVO.getCountOrderPerf(), oldOrderPerf));
+            if (orderNotExplicitlyChanged) {
+                product.setCountOrderPerf(reqVO.getCommissionable());
+            }
         } else if (reqVO.getCountMktPerf() != null) {
             product.setCountMktPerf(reqVO.getCountMktPerf());
             product.setCommissionable(reqVO.getCountMktPerf());

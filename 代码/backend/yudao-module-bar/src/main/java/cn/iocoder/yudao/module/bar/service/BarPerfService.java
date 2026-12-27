@@ -82,7 +82,10 @@ public class BarPerfService {
     public static final int TOPUP_RATE_DEFAULT = 500;
     /** 每份最多提 10000 元，防手滑多打几个零 */
     private static final int FIXED_MAX = 1_000_000;
-    private static final int FIXED_LIMIT = 200;
+    private static final int FIXED_LIMIT = 1000;
+    /** 1.3.0 Slice 4：服务员阶梯提成最多档位数与单档金额上限（10 亿元 = 10^11 分，乘法永不溢出 long） */
+    private static final int TIER_LIMIT = 20;
+    private static final long TIER_AMOUNT_MAX = 100_000_000_000L;
     /** 规则里单设的团购套餐最多几个（一家店最多也就建 100 个团购项目） */
     private static final int SET_LIMIT = 100;
     /** 客人自己扫码点的酒，不算任何人的业绩，统一记在这个编号下（跟结清记录、BarShareService 是同一个） */
@@ -140,6 +143,92 @@ public class BarPerfService {
         return rule == null || rule.getTopupRateBp() == null ? TOPUP_RATE_DEFAULT : rule.getTopupRateBp();
     }
 
+    /** 1.3.0 Slice 4：读取规则中的服务员阶梯提成列表（空或未配置返回空列表 = 0%） */
+    public static List<BarCommissionRuleDO.WaiterTier> waiterTiersOf(BarCommissionRuleDO rule) {
+        if (rule == null || rule.getWaiterTiersJson() == null || rule.getWaiterTiersJson().isBlank()) {
+            return List.of();
+        }
+        return BarCommissionRuleDO.WaiterTier.parseList(rule.getWaiterTiersJson());
+    }
+
+    /**
+     * 1.3.0 Slice 4（K3）：严格校验并规范化服务员业绩阶梯档位。
+     * 硬规则：最多 20 档；minAmount >= 0；maxAmount == null || maxAmount > minAmount；
+     * 各档按 minAmount 严格升序且区间不重叠（允许左闭右开无缝衔接 min[i] == max[i-1]）；
+     * 仅末档可 maxAmount == null；rateBp ∈ [0, 5000]。
+     */
+    public static List<BarCommissionRuleDO.WaiterTier> normalizeAndValidateTiers(List<BarCommissionRuleDO.WaiterTier> tiers) {
+        if (tiers == null || tiers.isEmpty()) {
+            return List.of();
+        }
+        if (tiers.size() > TIER_LIMIT) {
+            throw exception(COMMISSION_TIER_INVALID, "最多设置 " + TIER_LIMIT + " 档阶梯");
+        }
+        List<BarCommissionRuleDO.WaiterTier> out = new ArrayList<>(tiers.size());
+        for (int i = 0; i < tiers.size(); i++) {
+            BarCommissionRuleDO.WaiterTier t = tiers.get(i);
+            if (t == null) {
+                throw exception(COMMISSION_TIER_INVALID, "第 " + (i + 1) + " 档不能为空");
+            }
+            Long min = t.getMinAmount();
+            Long max = t.getMaxAmount();
+            Integer bp = t.getRateBp();
+            if (min == null || min < 0 || min > TIER_AMOUNT_MAX) {
+                throw exception(COMMISSION_TIER_INVALID, "第 " + (i + 1) + " 档起算金额须在 0 到 10 亿元之间");
+            }
+            if (max != null && (max <= min || max > TIER_AMOUNT_MAX)) {
+                throw exception(COMMISSION_TIER_INVALID, "第 " + (i + 1) + " 档截止金额须大于起算金额");
+            }
+            if (bp == null || bp < 0 || bp > RATE_MAX) {
+                throw exception(COMMISSION_TIER_INVALID, "第 " + (i + 1) + " 档提成比例须在 0% 到 50% 之间");
+            }
+            if (i > 0) {
+                BarCommissionRuleDO.WaiterTier prev = out.get(i - 1);
+                if (prev.getMaxAmount() == null) {
+                    throw exception(COMMISSION_TIER_INVALID, "仅最后一档可不设上限");
+                }
+                if (min <= prev.getMinAmount()) {
+                    throw exception(COMMISSION_TIER_INVALID, "各档起算金额须严格递增");
+                }
+                if (min < prev.getMaxAmount()) {
+                    throw exception(COMMISSION_TIER_INVALID, "第 " + i + " 档与第 " + (i + 1) + " 档区间重叠");
+                }
+            }
+            out.add(new BarCommissionRuleDO.WaiterTier(min, max, bp));
+        }
+        return out;
+    }
+
+    /**
+     * 1.3.0 Slice 4（K3）：纯函数 — 根据服务员周期计提业绩（分）实时匹配阶梯档位比例（万分之几）。
+     * - 业绩 <= 0 或未配阶梯或未命中任何区间：返回 0；
+     * - 区间采用左闭右开 [minAmount, maxAmount)，末档 maxAmount == null 含上界。
+     */
+    public static int matchTierRateBp(long commissionableAmountFen, List<BarCommissionRuleDO.WaiterTier> tiers) {
+        if (commissionableAmountFen <= 0L || tiers == null || tiers.isEmpty()) {
+            return 0;
+        }
+        for (BarCommissionRuleDO.WaiterTier t : tiers) {
+            if (t == null || t.getMinAmount() == null) {
+                continue;
+            }
+            long min = t.getMinAmount();
+            Long max = t.getMaxAmount();
+            if (commissionableAmountFen >= min && (max == null || commissionableAmountFen < max)) {
+                return t.getRateBp() == null ? 0 : Math.min(RATE_MAX, Math.max(0, t.getRateBp()));
+            }
+        }
+        return 0;
+    }
+
+    /** 1.3.0 Slice 4（K3）：全额累进业绩提成（分）= roundDiv(计提业绩 * 命中档率, 10000) */
+    public static long calcTierCommission(long commissionableAmountFen, int matchedRateBp) {
+        if (commissionableAmountFen <= 0L || matchedRateBp <= 0) {
+            return 0L;
+        }
+        return roundDiv(Math.multiplyExact(commissionableAmountFen, (long) matchedRateBp), 10000L);
+    }
+
     /**
      * 现在登录的这个人能不能选"本月已结的单也算"（见类开头第 11 条）：是店主（平台进店只能看，不算），这家店从没存过规则，
      * 而且本月（营业日的本月）已经有结清的单
@@ -170,6 +259,79 @@ public class BarPerfService {
 
     /** 1.0.5 Batch 4A（5A）：商品侧单品提成配置入参（mode: 0=跟随全店无单设, 1=固定金额分/份, 2=按商品实收比例万分之几） */
     public record ProductCommSpec(int mode, Integer amount, Integer rateBp) {}
+
+    /** 1.3.0 Slice 4：批量设置/清除商品服务员单品固定提成入参（amount 为 null 或 0 表示清除；>0 写入 mode=1 固定金额） */
+    public record WaiterFixedChange(Long productId, Integer amount) {}
+
+    /**
+     * 1.3.0 Slice 4（#4c / Helium P0-4）：批量设置/清除商品服务员单品固定提成。
+     * - 仅店主可改；规则未初始化时拦 COMMISSION_RULE_NOT_INIT；
+     * - 统一写入 mode=1 固定金额（amount 为 null 或 0 时清除该商品单设）；
+     * - 100% 透传保留 rateBp / topupRateBp / waiterTiersJson / groupons 及未提交商品原有配置（兼容老规则 mode=2 历史只读不崩溃）；
+     * - 全程持有 bar_shop_setting 悲观锁串行化 R-M-W，防并发丢失更新。
+     */
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
+    public int batchSaveWaiterFixed(List<WaiterFixedChange> items) {
+        if (!moduleService.isOn(cn.iocoder.yudao.module.bar.enums.BarModules.PERF)) {
+            throw exception(COMMISSION_RULE_NOT_INIT);
+        }
+        BarPermService.Perms me = permService.current();
+        if (!me.isOwner() || me.isReadOnly()) {
+            throw exception(COMMISSION_OWNER_ONLY);
+        }
+        if (items == null || items.isEmpty()) {
+            return 0;
+        }
+        if (items.size() > FIXED_LIMIT) {
+            throw exception(COMMISSION_TOO_MANY);
+        }
+        Map<Long, ProductCommSpec> changes = new LinkedHashMap<>();
+        Set<Long> allIds = new LinkedHashSet<>();
+        for (WaiterFixedChange it : items) {
+            if (it == null || it.productId() == null) {
+                throw exception(COMMISSION_AMOUNT_INVALID);
+            }
+            if (!allIds.add(it.productId())) {
+                throw exception(COMMISSION_PRODUCT_DUPLICATE);
+            }
+            Integer amt = it.amount();
+            if (amt == null || amt == 0) {
+                changes.put(it.productId(), new ProductCommSpec(0, null, null));
+            } else if (amt < 0 || amt > FIXED_MAX) {
+                throw exception(COMMISSION_AMOUNT_INVALID);
+            } else {
+                changes.put(it.productId(), new ProductCommSpec(BarCommissionRuleDO.Fixed.MODE_FIXED, amt, null));
+            }
+        }
+        shopSettingService.lockShopSettingForUpdate();
+        BarCommissionRuleDO last = currentRuleForUpdate();
+        if (last == null) {
+            throw exception(COMMISSION_RULE_NOT_INIT);
+        }
+        // 校验全部提交的 productId 归属本店（清除项允许清除上一版里已存在但酒单已删的旧记录，禁止探测他店 ID）
+        Set<Long> existingInLast = new HashSet<>();
+        if (last.getProducts() != null) {
+            for (BarCommissionRuleDO.Fixed f : last.getProducts()) {
+                if (f != null && f.getProductId() != null) {
+                    existingInLast.add(f.getProductId());
+                }
+            }
+        }
+        Set<Long> tenantProductIds = new HashSet<>();
+        productMapper.selectList(new LambdaQueryWrapperX<BarProductDO>().in(BarProductDO::getId, allIds))
+                .forEach(p -> tenantProductIds.add(p.getId()));
+        for (Map.Entry<Long, ProductCommSpec> e : changes.entrySet()) {
+            boolean inTenant = tenantProductIds.contains(e.getKey());
+            if (e.getValue().mode() != 0 && !inTenant) {
+                throw exception(COMMISSION_PRODUCT_NOT_EXISTS);
+            }
+            if (e.getValue().mode() == 0 && !inTenant && !existingInLast.contains(e.getKey())) {
+                throw exception(COMMISSION_PRODUCT_NOT_EXISTS);
+            }
+        }
+        upsertProductCommissions(changes);
+        return changes.size();
+    }
 
     /** 读取当前生效规则下的全部单品提成配置（供商品列表/编辑页一次性回显，0 N+1） */
     public Map<Long, BarCommissionRuleDO.Fixed> currentProductCommissions() {
@@ -309,6 +471,8 @@ public class BarPerfService {
         BarCommissionRuleDO rule = new BarCommissionRuleDO();
         rule.setRateBp(last.getRateBp() == null ? 0 : last.getRateBp());
         rule.setTopupRateBp(topupRateOf(last));
+        // 1.3.0 Slice 4（Helium P0-4）：批量/单品改提成严禁清空服务员阶梯规则
+        rule.setWaiterTiersJson(last.getWaiterTiersJson());
         rule.setProducts(new ArrayList<>(merged.values()));
         rule.setGroupons(last.getGroupons() == null ? List.of() : new ArrayList<>(last.getGroupons()));
         rule.setEffectiveFrom(effectiveFrom(LocalDateTime.now()));
@@ -338,33 +502,49 @@ public class BarPerfService {
     @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public List<String> saveRule(Integer rateBp, Integer topupRateBp, List<BarCommissionRuleDO.Fixed> products,
                                  List<BarCommissionRuleDO.FixedSet> groupons, boolean fromMonthStart) {
+        return saveRule(rateBp, topupRateBp, null, products, groupons, fromMonthStart);
+    }
+
+    /**
+     * 1.3.0 Slice 4（Helium P0-4）：完整版保存规则，支持 waiterTiers 服务员阶梯提成。
+     * waiterTiers 为 null 时严格透传上一版的 waiterTiersJson，绝不静默清空；传空列表 [] 表示明确清空阶梯（0%）。
+     */
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
+    public List<String> saveRule(Integer rateBp, Integer topupRateBp, List<BarCommissionRuleDO.WaiterTier> waiterTiers,
+                                 List<BarCommissionRuleDO.Fixed> products, List<BarCommissionRuleDO.FixedSet> groupons,
+                                 boolean fromMonthStart) {
         if (rateBp == null || rateBp < 0 || rateBp > RATE_MAX || rateBp % RATE_STEP != 0) {
             throw exception(COMMISSION_RATE_INVALID);
         }
         if (topupRateBp != null && (topupRateBp < 0 || topupRateBp > RATE_MAX || topupRateBp % RATE_STEP != 0)) {
             throw exception(COMMISSION_RATE_INVALID);
         }
-        List<BarCommissionRuleDO.Fixed> list = products == null ? List.of() : products;
-        if (list.size() > FIXED_LIMIT) {
-            throw exception(COMMISSION_TOO_MANY);
-        }
-        Set<Long> ids = new LinkedHashSet<>();
-        for (BarCommissionRuleDO.Fixed f : list) {
-            if (f.getProductId() == null || !ids.add(f.getProductId())) {
-                throw exception(COMMISSION_PRODUCT_DUPLICATE);
+        List<BarCommissionRuleDO.WaiterTier> validTiers = waiterTiers != null ? normalizeAndValidateTiers(waiterTiers) : null;
+        if (products != null) {
+            if (products.size() > FIXED_LIMIT) {
+                throw exception(COMMISSION_TOO_MANY);
             }
-            if (f.getMode() != null
-                    && f.getMode() != BarCommissionRuleDO.Fixed.MODE_FIXED
-                    && f.getMode() != BarCommissionRuleDO.Fixed.MODE_RATE) {
-                throw exception(COMMISSION_AMOUNT_INVALID);
-            }
-            if (f.isRateMode()) {
-                if (f.getRateBp() == null || f.getRateBp() < 0 || f.getRateBp() > RATE_MAX || f.getRateBp() % RATE_STEP != 0) {
-                    throw exception(COMMISSION_RATE_INVALID);
-                }
-            } else {
-                if (f.getAmount() == null || f.getAmount() < 0 || f.getAmount() > FIXED_MAX) {
+            Set<Long> checkIds = new LinkedHashSet<>();
+            for (BarCommissionRuleDO.Fixed f : products) {
+                if (f == null) {
                     throw exception(COMMISSION_AMOUNT_INVALID);
+                }
+                if (f.getProductId() == null || !checkIds.add(f.getProductId())) {
+                    throw exception(COMMISSION_PRODUCT_DUPLICATE);
+                }
+                if (f.getMode() != null
+                        && f.getMode() != BarCommissionRuleDO.Fixed.MODE_FIXED
+                        && f.getMode() != BarCommissionRuleDO.Fixed.MODE_RATE) {
+                    throw exception(COMMISSION_AMOUNT_INVALID);
+                }
+                if (f.isRateMode()) {
+                    if (f.getRateBp() == null || f.getRateBp() < 0 || f.getRateBp() > RATE_MAX || f.getRateBp() % RATE_STEP != 0) {
+                        throw exception(COMMISSION_RATE_INVALID);
+                    }
+                } else {
+                    if (f.getAmount() == null || f.getAmount() < 0 || f.getAmount() > FIXED_MAX) {
+                        throw exception(COMMISSION_AMOUNT_INVALID);
+                    }
                 }
             }
         }
@@ -372,6 +552,16 @@ public class BarPerfService {
         BarCommissionRuleDO last = currentRuleForUpdate();
         if (fromMonthStart && last != null) {
             throw exception(COMMISSION_BACKDATE_DENIED);
+        }
+        // 1.3.0 Slice 4（Carbon P1-5）：products == null 时在悲观锁内原子沿用上一版单品配置，杜绝多端陈旧缓存覆写；显式传 [] 仍按清空处理
+        List<BarCommissionRuleDO.Fixed> list = products != null
+                ? products
+                : (last == null || last.getProducts() == null ? List.of() : last.getProducts());
+        Set<Long> ids = new LinkedHashSet<>();
+        for (BarCommissionRuleDO.Fixed f : list) {
+            if (f != null && f.getProductId() != null) {
+                ids.add(f.getProductId());
+            }
         }
         // 酒款必须是本店酒单上的：别家店的编号、酒单上删掉的，在这里都查不到
         Map<Long, String> names = new HashMap<>();
@@ -414,6 +604,9 @@ public class BarPerfService {
         BarCommissionRuleDO rule = new BarCommissionRuleDO();
         rule.setRateBp(rateBp);
         rule.setTopupRateBp(topupRateBp != null ? topupRateBp : topupRateOf(last));
+        rule.setWaiterTiersJson(validTiers != null
+                ? BarCommissionRuleDO.WaiterTier.toJson(validTiers)
+                : (last == null ? null : last.getWaiterTiersJson()));
         rule.setProducts(saved);
         rule.setGroupons(sets);
         LocalDateTime start = fromMonthStart ? monthStart() : null;
@@ -432,13 +625,16 @@ public class BarPerfService {
      */
     private List<BarCommissionRuleDO.FixedSet> savedSets(List<BarCommissionRuleDO.FixedSet> groupons, BarCommissionRuleDO last,
                                                          List<String> dropped) {
-        List<BarCommissionRuleDO.FixedSet> list = groupons == null ? List.of() : groupons;
+        // 1.3.0 Slice 4（Carbon P1-5）：groupons == null 时在锁内原子沿用上一版套餐配置；显式传 [] 仍按清空处理
+        List<BarCommissionRuleDO.FixedSet> list = groupons != null
+                ? groupons
+                : (last == null || last.getGroupons() == null ? List.of() : last.getGroupons());
         if (list.size() > SET_LIMIT) {
             throw exception(COMMISSION_GROUPON_INVALID, "团购套餐最多 " + SET_LIMIT + " 个");
         }
         Set<Long> ids = new LinkedHashSet<>();
         for (BarCommissionRuleDO.FixedSet f : list) {
-            if (f.getGrouponId() == null) {
+            if (f == null || f.getGrouponId() == null) {
                 throw exception(COMMISSION_GROUPON_INVALID, "请选套餐");
             }
             if (!ids.add(f.getGrouponId())) {
@@ -1089,12 +1285,12 @@ public class BarPerfService {
     }
 
     /** 这条记录按哪个时刻生效的规则算：这张单第一次结清的那一刻 */
-    private static LocalDateTime ruleTime(BarOrderSettleDO s) {
+    static LocalDateTime ruleTime(BarOrderSettleDO s) {
         return s.getRuleAt() != null ? s.getRuleAt() : s.getOperatedAt();
     }
 
     /** 某个时刻用哪一版规则：这个时刻之前（含）生效的最后一版 */
-    private static BarCommissionRuleDO ruleAt(List<BarCommissionRuleDO> rules, LocalDateTime at) {
+    static BarCommissionRuleDO ruleAt(List<BarCommissionRuleDO> rules, LocalDateTime at) {
         BarCommissionRuleDO hit = null;
         if (at != null) {
             for (BarCommissionRuleDO rule : rules) {
@@ -1106,9 +1302,14 @@ public class BarPerfService {
         return hit;
     }
 
-    /** 四舍五入的整数除法（a、b 都不是负数） */
-    private static long roundDiv(long a, long b) {
-        return (2 * a + b) / (2 * b);
+    /** 四舍五入的整数除法（a >= 0, b > 0，商余拆算杜绝 2*a 溢出 long） */
+    public static long roundDiv(long a, long b) {
+        if (a <= 0L || b <= 0L) {
+            return 0L;
+        }
+        long q = a / b;
+        long r = a % b;
+        return q + (r >= b - r ? 1L : 0L);
     }
 
     private static final class OrderCalc {

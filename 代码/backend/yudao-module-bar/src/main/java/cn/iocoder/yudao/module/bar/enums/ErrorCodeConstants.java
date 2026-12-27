@@ -252,12 +252,13 @@ public interface ErrorCodeConstants {
     ErrorCode COMMISSION_PRODUCT_NOT_EXISTS = new ErrorCode(1_100_012_001, "有的酒款已经不在酒单上了，刷新后再试");
     ErrorCode COMMISSION_PRODUCT_DUPLICATE = new ErrorCode(1_100_012_002, "同一款酒只能设一次");
     ErrorCode COMMISSION_AMOUNT_INVALID = new ErrorCode(1_100_012_003, "每份提成填 0 到 10000 元之间");
-    ErrorCode COMMISSION_TOO_MANY = new ErrorCode(1_100_012_004, "指定酒款最多 200 款");
+    ErrorCode COMMISSION_TOO_MANY = new ErrorCode(1_100_012_004, "指定酒款最多 1000 款");
     ErrorCode PERF_RANGE_INVALID = new ErrorCode(1_100_012_005, "时间范围不对");
     /** 存过规则以后，再选"本月已结的单也算"（整改 D） */
     ErrorCode COMMISSION_BACKDATE_DENIED = new ErrorCode(1_100_012_040, "已设过规则，不能从 1 号算起");
     ErrorCode COMMISSION_RULE_NOT_INIT = new ErrorCode(1_100_012_041, "请先在提成规则里初始化全店规则");
     ErrorCode COMMISSION_OWNER_ONLY = new ErrorCode(1_100_012_042, "只有店主才能修改商品提成");
+    ErrorCode COMMISSION_TIER_INVALID = new ErrorCode(1_100_012_043, "服务员阶梯提成规则不对：{}");
 
     // ========== 出品数量统计 1-100-013-000 ==========
     ErrorCode OUTPUT_RANGE_INVALID = new ErrorCode(1_100_013_000, "时间范围不对");

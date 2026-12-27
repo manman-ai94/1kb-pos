@@ -203,8 +203,21 @@ export interface DashboardCardsData {
     totalQty: number
     items: { tableNo: string; productName: string; quantity: number; amount: number; reason: string; operatedAt: any }[]
   }[]
-  /** 0.9.3 #11：commissionableAmount 计提商品金额、nonCommissionableAmount 不计提商品金额、fixedCommission 单品固定提成（都是分，老后端没有） */
-  waiterOrderRank: { staffId: number; staffName: string; amount: number; itemCount: number; orderCount: number; commissionableAmount?: number | null; nonCommissionableAmount?: number | null; fixedCommission?: number | null }[]
+  /** 0.9.3 #11 + 1.3.0 Slice 4：计提/不计提、命中阶梯比例、阶梯业绩提成、单品固定提成、总提成（单位分，无看账权为 null） */
+  waiterOrderRank: {
+    staffId: number
+    staffName: string
+    owner?: boolean | null
+    amount: number
+    itemCount: number
+    orderCount: number
+    commissionableAmount?: number | null
+    nonCommissionableAmount?: number | null
+    matchedTierRateBp?: number | null
+    tierCommission?: number | null
+    fixedCommission?: number | null
+    totalCommission?: number | null
+  }[]
   topupMethods?: { method: number; label: string; amount: number; count: number }[]
   topupLogs?: {
     txnId: number

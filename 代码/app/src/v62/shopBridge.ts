@@ -12,6 +12,7 @@ export const SUB_SHOP_SCREENS = [
   'shop_time_window',
   'shop_tables',
   'shop_rules',
+  'shop_waiter_fixed',
   'shop_members',
   'shop_promos',
 ] as const

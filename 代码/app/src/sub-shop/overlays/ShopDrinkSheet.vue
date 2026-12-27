@@ -1852,6 +1852,7 @@ async function save() {
                     />
                     <text class="text-[11px] text-[#8E95A8] shrink-0">%</text>
                   </view>
+                  <view class="text-[10px] text-[#7D8498]">注：按比例仅作用于营销月表；服务员按单品固定金额叠加。</view>
                 </view>
               </view>
               <view v-else class="text-[10px] text-[#6A6E80] pt-1">

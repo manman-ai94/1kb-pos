@@ -67,6 +67,10 @@ public class BarPerfController {
     @Resource
     private BarPerfService perfService;
     @Resource
+    private BarWaiterPerfService waiterPerfService;
+    @Resource
+    private BarDeptService deptService;
+    @Resource
     private BarModuleService moduleService;
     @Resource
     private BarPermService permService;
@@ -91,6 +95,13 @@ public class BarPerfController {
         RuleVO vo = new RuleVO();
         vo.setRateBp(rule == null ? 0 : rule.getRateBp());
         vo.setTopupRateBp(BarPerfService.topupRateOf(rule));
+        vo.setWaiterTiers(BarPerfService.waiterTiersOf(rule).stream().map(t -> {
+            WaiterTierVO tv = new WaiterTierVO();
+            tv.setMinAmount(t.getMinAmount());
+            tv.setMaxAmount(t.getMaxAmount());
+            tv.setRateBp(t.getRateBp());
+            return tv;
+        }).toList());
         vo.setEffectiveFrom(rule == null ? null : rule.getEffectiveFrom());
         LocalDate effectiveDate = perfService.effectiveDate(rule);
         vo.setEffectiveDate(effectiveDate == null ? null : effectiveDate.toString());
@@ -187,9 +198,14 @@ public class BarPerfController {
     @PreAuthorize(BarRoles.OWNER)
     public CommonResult<RuleSaveRespVO> saveRule(@Valid @RequestBody RuleSaveVO reqVO) {
         moduleService.require(BarModules.PERF);
-        List<BarCommissionRuleDO.Fixed> products = new ArrayList<>();
+        List<BarCommissionRuleDO.Fixed> products = null;
         if (reqVO.getProducts() != null) {
+            products = new ArrayList<>();
             for (RuleSaveProductVO p : reqVO.getProducts()) {
+                if (p == null) {
+                    products.add(null);
+                    continue;
+                }
                 BarCommissionRuleDO.Fixed f = new BarCommissionRuleDO.Fixed();
                 f.setProductId(p.getProductId());
                 f.setMode(p.getMode());
@@ -198,19 +214,112 @@ public class BarPerfController {
                 products.add(f);
             }
         }
-        List<BarCommissionRuleDO.FixedSet> groupons = new ArrayList<>();
+        List<BarCommissionRuleDO.FixedSet> groupons = null;
         if (reqVO.getGroupons() != null) {
+            groupons = new ArrayList<>();
             for (RuleSaveGrouponVO g : reqVO.getGroupons()) {
+                if (g == null) {
+                    groupons.add(null);
+                    continue;
+                }
                 BarCommissionRuleDO.FixedSet f = new BarCommissionRuleDO.FixedSet();
                 f.setGrouponId(g.getGrouponId());
                 f.setAmount(g.getAmount());
                 groupons.add(f);
             }
         }
+        List<BarCommissionRuleDO.WaiterTier> waiterTiers = null;
+        if (reqVO.getWaiterTiers() != null) {
+            waiterTiers = new ArrayList<>();
+            for (WaiterTierVO t : reqVO.getWaiterTiers()) {
+                waiterTiers.add(t == null ? null : new BarCommissionRuleDO.WaiterTier(t.getMinAmount(), t.getMaxAmount(), t.getRateBp()));
+            }
+        }
         RuleSaveRespVO vo = new RuleSaveRespVO();
-        vo.setDropped(perfService.saveRule(reqVO.getRateBp(), reqVO.getTopupRateBp(), products, groupons,
+        vo.setDropped(perfService.saveRule(reqVO.getRateBp(), reqVO.getTopupRateBp(), waiterTiers, products, groupons,
                 Boolean.TRUE.equals(reqVO.getFromMonthStart())));
         return success(vo);
+    }
+
+    @PostMapping("/waiter-fixed-batch")
+    @Operation(summary = "1.3.0 Slice 4（#4c）：批量设置/清除商品服务员单品固定提成（统一写 mode=1，透传保留阶梯与充卡比例）")
+    @PreAuthorize(BarRoles.OWNER)
+    public CommonResult<Integer> batchSaveWaiterFixed(@Valid @RequestBody WaiterFixedBatchSaveVO reqVO) {
+        moduleService.require(BarModules.PERF);
+        List<BarPerfService.WaiterFixedChange> changes = new ArrayList<>();
+        if (reqVO.getItems() != null) {
+            for (WaiterFixedItemVO it : reqVO.getItems()) {
+                changes.add(it == null ? null : new BarPerfService.WaiterFixedChange(it.getProductId(), it.getAmount()));
+            }
+        }
+        return success(perfService.batchSaveWaiterFixed(changes));
+    }
+
+    @GetMapping("/waiter-summary")
+    @Operation(summary = "1.3.0 Slice 4（K3）：按动态营业日区间实时核算服务员阶梯提成与单品固定提成")
+    public CommonResult<BarWaiterPerfService.Summary> waiterSummary(
+            @RequestParam(value = "fromDate", required = false) String fromDate,
+            @RequestParam(value = "toDate", required = false) String toDate) {
+        moduleService.require(BarModules.PERF);
+        permService.requireSeeSales();
+        LocalDate today = bizDayService.today();
+        LocalDate from = parseBizDate(fromDate, today);
+        LocalDate to = parseBizDate(toDate, from);
+        if (from.isAfter(to) || java.time.temporal.ChronoUnit.DAYS.between(from, to) > 365 || to.isAfter(today.plusDays(1))) {
+            throw exception(PERF_RANGE_INVALID);
+        }
+        BarWaiterPerfService.Summary summary = waiterPerfService.summarize(new DateRange(from, to));
+        BarPermService.Perms perms = permService.current();
+        Set<Long> allowed = deptService.allowedDeptUserIds(perms);
+        if (allowed != null) {
+            List<BarWaiterPerfService.Row> filtered = summary.getList().stream()
+                    .filter(r -> r.getStaffId() != null && allowed.contains(r.getStaffId()))
+                    .toList();
+            summary.setList(filtered);
+            summary.setZeroList(summary.getZeroList().stream()
+                    .filter(z -> z.getStaffId() != null && allowed.contains(z.getStaffId()))
+                    .toList());
+            BarWaiterPerfService.Row total = new BarWaiterPerfService.Row();
+            for (BarWaiterPerfService.Row r : filtered) {
+                total.setOrderCount(total.getOrderCount() + r.getOrderCount());
+                total.setItemCount(total.getItemCount() + r.getItemCount());
+                total.setAmount(total.getAmount() + r.getAmount());
+                total.setCommissionableAmount(total.getCommissionableAmount() + r.getCommissionableAmount());
+                total.setNonCommissionableAmount(total.getNonCommissionableAmount() + r.getNonCommissionableAmount());
+                total.setTierCommission(total.getTierCommission() + (r.getTierCommission() == null ? 0L : r.getTierCommission()));
+                total.setFixedCommission(total.getFixedCommission() + (r.getFixedCommission() == null ? 0L : r.getFixedCommission()));
+                total.setTotalCommission(total.getTotalCommission() + (r.getTotalCommission() == null ? 0L : r.getTotalCommission()));
+            }
+            summary.setTotal(total);
+        }
+        if (!perms.isCanSeeBooks()) {
+            for (BarWaiterPerfService.Row r : summary.getList()) {
+                hideWaiterCommission(r);
+            }
+            hideWaiterCommission(summary.getTotal());
+        }
+        return success(summary);
+    }
+
+    private static LocalDate parseBizDate(String raw, LocalDate fallback) {
+        if (raw == null || raw.isBlank()) {
+            return fallback;
+        }
+        try {
+            return LocalDate.parse(raw.trim());
+        } catch (DateTimeParseException e) {
+            throw exception(PERF_RANGE_INVALID);
+        }
+    }
+
+    private static void hideWaiterCommission(BarWaiterPerfService.Row r) {
+        if (r == null) {
+            return;
+        }
+        r.setMatchedTierRateBp(null);
+        r.setTierCommission(null);
+        r.setFixedCommission(null);
+        r.setTotalCommission(null);
     }
 
     // ========== 业绩和提成 ==========
@@ -521,6 +630,8 @@ public class BarPerfController {
         private Integer rateBp;
         /** 0.6.4 会员充值的提成比例，万分之几（只按本金算）。没改过是默认的 500 = 5%；从没设过规则的店还没有提成，这里回的是存规则以后会用的默认值 */
         private Integer topupRateBp;
+        /** 1.3.0 Slice 4：服务员业绩阶梯提成列表（空列表表示未设阶梯 = 0%） */
+        private List<WaiterTierVO> waiterTiers;
         /** 这一版规则从什么时候起生效。从没设过是空 */
         private LocalDateTime effectiveFrom;
         /**
@@ -587,6 +698,9 @@ public class BarPerfController {
         private Integer rateBp;
         /** 0.6.4 会员充值的提成比例，万分之几（0 到 5000，50 的倍数）。不传就照上一版的，从没存过是 500 */
         private Integer topupRateBp;
+        /** 1.3.0 Slice 4：服务员业绩阶梯提成列表；不传（null）则原样透传上一版不清空，传空数组 [] 清空 */
+        @Valid
+        private List<WaiterTierVO> waiterTiers;
         @Valid
         private List<RuleSaveProductVO> products;
         /** 单设了提成的团购套餐。不传就是没有（页面没加载到套餐时也要把原来的原样带回来，不然就冲掉了） */
@@ -622,6 +736,34 @@ public class BarPerfController {
     public static class RuleSaveRespVO {
         /** 酒单上已经删掉、这次自动去掉的酒款（和后台删掉的团购套餐）的名字。没有是空列表 */
         private List<String> dropped;
+    }
+
+    /** 1.3.0 Slice 4：服务员业绩阶梯档位 VO（金额分 / 比例万分之几） */
+    @Data
+    public static class WaiterTierVO {
+        /** 起算业绩（分），>= 0 */
+        private Long minAmount;
+        /** 截止业绩（分，不含），null 表示无上限（仅末档可空） */
+        private Long maxAmount;
+        /** 提成比例（万分之几，0~5000） */
+        private Integer rateBp;
+    }
+
+    /** 1.3.0 Slice 4：批量设置/清除商品服务员单品固定提成入参 */
+    @Data
+    public static class WaiterFixedBatchSaveVO {
+        @Valid
+        @jakarta.validation.constraints.NotEmpty(message = "请至少选择一款商品")
+        @jakarta.validation.constraints.Size(max = 1000, message = "单次最多批量设置 1000 款商品")
+        private List<WaiterFixedItemVO> items;
+    }
+
+    @Data
+    public static class WaiterFixedItemVO {
+        @NotNull(message = "请选商品")
+        private Long productId;
+        /** 每份固定提成（分）；null 或 0 表示清除该商品的单品固定提成 */
+        private Integer amount;
     }
 
     /**

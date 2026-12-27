@@ -433,11 +433,21 @@ export const batchSaveTableRules = (body: BatchSaveTableRulesBody) => request<nu
 
 // ---------- 提成规则保存（只有店主）----------
 /**
- * 保存提成规则。比例是万分之几（500 = 5%），0 到 5000、50 的倍数。
- * 指定酒款、团购套餐是整表替换：页面上没改它们也要把原来的原样带回来，不然就冲掉了
+ * 保存提成规则。比例是万分之几（500 = 5%），0 到 5000、50 的倍数；
+ * waiterTiers / products / groupons 不传（undefined）时后端在锁内自动沿用上一版，传 [] 表示明确清空。
  */
-export const saveShopPerfRule = (body: { rateBp: number; topupRateBp?: number; products: { productId: number; amount: number; mode?: number; rateBp?: number }[]; groupons: { grouponId: number; amount: number }[]; fromMonthStart?: boolean }) =>
-  request<{ dropped: string[] }>('POST', '/bar/perf/rule-save', body)
+export const saveShopPerfRule = (body: {
+  rateBp: number
+  topupRateBp?: number
+  waiterTiers?: { minAmount: number; maxAmount: number | null; rateBp: number }[]
+  products?: { productId: number; amount?: number | null; mode?: number; rateBp?: number | null }[]
+  groupons?: { grouponId: number; amount: number }[]
+  fromMonthStart?: boolean
+}) => request<{ dropped: string[] }>('POST', '/bar/perf/rule-save', body)
+
+/** 1.3.0 Slice 4（#4c）：批量设置/清除商品服务员单品固定提成（amount 为 null 或 0 表示清除，>0 写 mode=1 固定金额） */
+export const batchSaveWaiterFixed = (items: { productId: number; amount: number | null }[]) =>
+  request<number>('POST', '/bar/perf/waiter-fixed-batch', { items })
 
 // ---------- 0.6.6 & 0.9.2 #3 会员充卡快捷档位（含附赠系统商品券） ----------
 export interface MemberPresetCoupon {

@@ -157,8 +157,10 @@ public class BarOrderSettleDO extends BaseDO {
         private Integer kind;
         /** 团购套餐那一行：哪个团购项目（提成规则里单设的套餐按它找） */
         private Long grouponId;
-        /** 0.9.3 结清那一刻这款商品"是否计提"（抄的酒单上的开关）。老记录、套餐那一行是空，当计提 */
+        /** 0.9.3 结清那一刻这款商品"是否计提"（营销业绩开关，抄的酒单上的开关）。老记录、套餐那一行是空，当计提 */
         private Boolean commissionable;
+        /** 1.3.0 Slice 4（Carbon P1-3）：结清那一刻这款商品"是否计入服务员点单/阶梯业绩"快照。老记录是空，回退兼容旧口径 */
+        private Boolean countOrderPerf;
         /** 1.1.2 #10：结清快照 — 促销员与促销提成配置（双轨独立，反结账原样照抄） */
         private Long promoterId;
         private String promoterName;

@@ -45,9 +45,9 @@ public class BarDashboardCardsService {
     @Resource
     private ApplicationContext applicationContext;
     @Resource
-    private BarOrderSettleMapper settleMapper;
+    private BarWaiterPerfService waiterPerfService;
     @Resource
-    private BarPerfService perfService;
+    private BarDeptService deptService;
     @Resource
     private BarPermService permService;
     @Resource
@@ -110,21 +110,6 @@ public class BarDashboardCardsService {
 
         Map<Long, String> nameCache = new HashMap<>();
 
-        // 0.9.3 #11 点单业绩拆计提 / 不计提、单品固定提成要用的：
-        // 已结清的单按结清那一刻抄下的"是否计提"（改开关不动历史），没结清的按酒单上现在的开关
-        Map<Long, Boolean> frozenComm = frozenCommissionable(orderIds);
-        // 单品固定提成按现在生效的提成规则（没开通业绩和提成、没设过规则的店是 0），每份金额 × 收钱的份数（送的、退的不算，全退是 0）；店主不计提成
-        BarCommissionRuleDO rule = moduleService.isOn(BarModules.PERF) ? perfService.currentRule() : null;
-        Map<Long, Integer> fixedByProduct = new HashMap<>();
-        Map<Long, Integer> fixedBySet = new HashMap<>();
-        if (rule != null && rule.getProducts() != null) {
-            rule.getProducts().forEach(f -> fixedByProduct.put(f.getProductId(), f.getAmount() == null ? 0 : f.getAmount()));
-        }
-        if (rule != null && rule.getGroupons() != null) {
-            rule.getGroupons().forEach(f -> fixedBySet.put(f.getGrouponId(), f.getAmount() == null ? 0 : f.getAmount()));
-        }
-        Map<Long, Boolean> ownerCache = new HashMap<>();
-
         // 统计容器
         Map<String, TableAcc> tableAccMap = new LinkedHashMap<>();
         // 0.9.5 #14 每张桌这一段里落过的单（没取消的），和每张单在这一段里的明细行
@@ -132,7 +117,6 @@ public class BarDashboardCardsService {
         Map<Long, List<BarOrderItemDO>> itemsByOrder = new HashMap<>();
         Map<Long, ProductAcc> prodSalesMap = new LinkedHashMap<>();
         Map<Long, OutputAcc> outputMap = new LinkedHashMap<>();
-        Map<Long, WaiterAcc> waiterMap = new LinkedHashMap<>();
 
         for (BarOrderItemDO it : items) {
             BarOrderDO o = orders.get(it.getOrderId());
@@ -180,41 +164,6 @@ public class BarDashboardCardsService {
                 oa.soldQty += soldQty;
                 oa.giftQty += Math.min(giftQty, activeQty);
                 oa.outputQty += activeQty;
-            }
-
-            // (D) 服务员点单业绩排行（#11d）：独立于营销归属（it.orderedBy 记营销），严格按 batch.orderedBy 统计实际点单服务员实消金额
-            if ((kind == BarOrderItemDO.KIND_NORMAL || kind == BarOrderItemDO.KIND_SET) && amt > 0) {
-                BarOrderBatchDO b = batchById.get(it.getBatchId());
-                if (b != null && !Boolean.TRUE.equals(b.getSelfOrder())) {
-                    Long waiterId = b.getOrderedBy();
-                    if (waiterId != null && waiterId > 0) {
-                        WaiterAcc wa = waiterMap.computeIfAbsent(waiterId, k -> new WaiterAcc(k, userName(k, nameCache)));
-                        wa.amount += amt;
-                        wa.itemCount += Math.max(1, soldQty);
-                        wa.orderIds.add(o.getId());
-                        boolean comm;
-                        if (kind == BarOrderItemDO.KIND_SET) {
-                            comm = true;
-                        } else if (frozenComm.containsKey(it.getId())) {
-                            comm = frozenComm.get(it.getId());
-                        } else {
-                            BarProductDO p = it.getProductId() == null ? null : prodById.get(it.getProductId());
-                            comm = p == null || !Boolean.FALSE.equals(p.getCommissionable());
-                        }
-                        if (comm) {
-                            wa.commissionableAmount += amt;
-                        } else {
-                            wa.nonCommissionableAmount += amt;
-                        }
-                        Integer per = kind == BarOrderItemDO.KIND_SET
-                                ? (it.getGrouponId() == null ? null : fixedBySet.get(it.getGrouponId()))
-                                : (it.getProductId() == null ? null : fixedByProduct.get(it.getProductId()));
-                        if (per != null && per > 0 && soldQty > 0
-                                && !ownerCache.computeIfAbsent(waiterId, permService::isOwner)) {
-                            wa.fixedCommission += Math.multiplyExact(per, soldQty);
-                        }
-                    }
-                }
             }
         }
 
@@ -379,19 +328,32 @@ public class BarDashboardCardsService {
                     return r;
                 }).toList());
 
-        vo.setWaiterOrderRank(waiterMap.values().stream()
-                .sorted(Comparator.comparingInt((WaiterAcc a) -> a.amount).reversed())
+        // 1.3.0 Slice 4（K3）：统一委托 BarWaiterPerfService 实时核算服务员阶梯提成与单品固定提成，严格对齐折扣/退款与部门/看账/模块权限
+        BarWaiterPerfService.Summary waiterSummary = waiterPerfService.summarize(range);
+        BarPermService.Perms curPerms = permService.current();
+        Set<Long> allowedWaiters = deptService.allowedDeptUserIds(curPerms);
+        boolean showWaiterComm = curPerms.isCanSeeBooks() && moduleService.isOn(BarModules.PERF);
+        vo.setWaiterOrderRank(waiterSummary.getList().stream()
+                .filter(a -> allowedWaiters == null || (a.getStaffId() != null && allowedWaiters.contains(a.getStaffId())))
+                .sorted(Comparator.comparingLong(BarWaiterPerfService.Row::getAmount).reversed()
+                        .thenComparing(BarWaiterPerfService.Row::getStaffId))
                 .limit(30)
                 .map(a -> {
                     WaiterRankRow r = new WaiterRankRow();
-                    r.setStaffId(a.staffId);
-                    r.setStaffName(a.staffName);
-                    r.setAmount(a.amount);
-                    r.setItemCount(a.itemCount);
-                    r.setOrderCount(a.orderIds.size());
-                    r.setCommissionableAmount(a.commissionableAmount);
-                    r.setNonCommissionableAmount(a.nonCommissionableAmount);
-                    r.setFixedCommission(a.fixedCommission);
+                    r.setStaffId(a.getStaffId());
+                    r.setStaffName(a.getStaffName());
+                    r.setOwner(a.getOwner());
+                    r.setAmount(a.getAmount());
+                    r.setItemCount(a.getItemCount());
+                    r.setOrderCount(a.getOrderCount());
+                    r.setCommissionableAmount(a.getCommissionableAmount());
+                    r.setNonCommissionableAmount(a.getNonCommissionableAmount());
+                    if (showWaiterComm) {
+                        r.setMatchedTierRateBp(a.getMatchedTierRateBp());
+                        r.setTierCommission(a.getTierCommission());
+                        r.setFixedCommission(a.getFixedCommission() == null ? 0L : a.getFixedCommission());
+                        r.setTotalCommission(a.getTotalCommission());
+                    }
                     return r;
                 }).toList());
 
@@ -399,34 +361,6 @@ public class BarDashboardCardsService {
         fillTopupBreakdown(vo, range, nameCache);
 
         return vo;
-    }
-
-    /** 这几张单最后一次还算数的结清记录里，每一行抄下的"是否计提"（键是明细编号）。没结清、反结账中的单不在里面 */
-    private Map<Long, Boolean> frozenCommissionable(Set<Long> orderIds) {
-        Map<Long, Boolean> out = new HashMap<>();
-        if (orderIds.isEmpty()) {
-            return out;
-        }
-        List<BarOrderSettleDO> all = settleMapper.selectList(new LambdaQueryWrapperX<BarOrderSettleDO>()
-                .in(BarOrderSettleDO::getOrderId, orderIds).orderByAsc(BarOrderSettleDO::getId));
-        Set<Long> reversed = all.stream().filter(BarSettleService::isReopen).map(BarOrderSettleDO::getRefId)
-                .filter(Objects::nonNull).collect(Collectors.toSet());
-        Map<Long, BarOrderSettleDO> latest = new HashMap<>();
-        for (BarOrderSettleDO s : all) {
-            if (BarSettleService.isSettle(s) && !reversed.contains(s.getId())) {
-                latest.put(s.getOrderId(), s);
-            }
-        }
-        latest.values().forEach(s -> {
-            if (s.getItems() != null) {
-                s.getItems().forEach(i -> {
-                    if (i.getItemId() != null) {
-                        out.put(i.getItemId(), !Boolean.FALSE.equals(i.getCommissionable()));
-                    }
-                });
-            }
-        });
-        return out;
     }
 
     private void fillTopupBreakdown(DashboardCardsVO vo, BarBizDayService.DateRange range, Map<Long, String> nameCache) {
@@ -616,18 +550,6 @@ public class BarDashboardCardsService {
         StaffGiftAcc(Long staffId, String staffName) { this.staffId = staffId; this.staffName = staffName; }
     }
 
-    private static class WaiterAcc {
-        final Long staffId;
-        final String staffName;
-        int amount;
-        int itemCount;
-        int commissionableAmount;
-        int nonCommissionableAmount;
-        int fixedCommission;
-        final Set<Long> orderIds = new HashSet<>();
-        WaiterAcc(Long staffId, String staffName) { this.staffId = staffId; this.staffName = staffName; }
-    }
-
     @Data
     public static class DashboardCardsVO {
         private String from;
@@ -741,16 +663,23 @@ public class BarDashboardCardsService {
     public static class WaiterRankRow {
         private Long staffId;
         private String staffName;
+        private Boolean owner;
         /** 点单总额（分）= 计提金额 + 不计提金额 */
-        private Integer amount;
+        private Long amount;
         private Integer itemCount;
         private Integer orderCount;
         /** 0.9.3 #11 计提商品金额（分） */
-        private Integer commissionableAmount;
+        private Long commissionableAmount;
         /** 0.9.3 #11 不计提商品金额（分） */
-        private Integer nonCommissionableAmount;
-        /** 0.9.3 #11 单品固定提成（分）：提成规则里按份设的酒款、团购套餐，每份 × 收钱的份数；送的、退的不算，店主是 0 */
-        private Integer fixedCommission;
+        private Long nonCommissionableAmount;
+        /** 1.3.0 Slice 4 命中阶梯提成比例（万分之几；无看账权或未开通业绩模块为 null） */
+        private Integer matchedTierRateBp;
+        /** 1.3.0 Slice 4 阶梯业绩提成（分；无看账权或未开通业绩模块为 null） */
+        private Long tierCommission;
+        /** 0.9.3 #11 单品固定提成（分）：提成规则里按份设的酒款、团购套餐，每份 × 净售份数；送的、退的不算，店主是 0；无看账权或未开通业绩模块为 null */
+        private Long fixedCommission;
+        /** 1.3.0 Slice 4 总提成 = 阶梯业绩提成 + 单品固定提成（分；无看账权或未开通业绩模块为 null） */
+        private Long totalCommission;
     }
 
     @Data

@@ -302,13 +302,34 @@ export async function loadShopRules() {
   } catch (e) { fail(e) }
   if (who === whoNow() && live.on) s.rulesReady = true
 }
+/** 1.3.0 Slice 4：服务员单品固定提成批量设置页数据加载（商品 + 分类 + 提成规则） */
+export async function loadShopWaiterFixed() {
+  if (!shopCan()) return
+  const who = whoNow()
+  const s = box()
+  try {
+    const [cats, products, rule] = await Promise.all([
+      Api.getCategories(),
+      Api.getProducts(),
+      shopPerfOn() ? Api.getPerfRule().catch(() => null) : Promise.resolve(null),
+    ])
+    if (who !== whoNow() || !live.on) return
+    setMenu(cats, products)
+    if (rule) s.rule = rule
+    s.rulesReady = true
+  } catch (e) { fail(e) }
+}
 /** 一款酒下面那行提成的小字（照母本的写法）。没开通业绩提成、还没设规则的不写 */
 export function shopCommNote(productId: number) {
   const r = (state as any).shop && (state as any).shop.rule
   if (!r) return ''
   const f = (r.products || []).find((x: any) => x.productId === productId)
-  if (f) return `单瓶定提 ${fmt(yuan(f.amount))}`
-  return r.rateBp ? `全店 ${bpPct(r.rateBp)}%` : ''
+  if (f) {
+    if (Number(f.mode || 1) === 2) return `营销比例 ${bpPct(f.rateBp || 0)}%`
+    return f.amount > 0 ? `单瓶定提 ${fmt(yuan(f.amount))}` : ''
+  }
+  if (Array.isArray(r.waiterTiers) && r.waiterTiers.length) return `服务员阶梯 ${r.waiterTiers.length} 档`
+  return ''
 }
 
 // ---------- 1) 员工与岗位 ----------
@@ -901,7 +922,7 @@ export async function shopBatchAddTables(f: {
 }
 
 // ---------- 4) 提成与会员充卡档位 ----------
-/** 保存两个比例（万分之几）。指定酒款、团购套餐每份提多少这一页不改，原样带回去（后端是整表替换）。只有店主；支持新店首次初始化全店规则 */
+/** 保存两个比例（万分之几）。指定酒款、团购套餐、服务员阶梯原样带回去（Helium P0-4 防清空）。只有店主；支持新店首次初始化全店规则 */
 export async function shopSaveRates(rateBp: number, topupRateBp: number, fromMonthStart = false) {
   if (live.busy) return false
   // 1.1.4 P0-3 硬守卫：必须先拿到后端返回规则（未初始化新店也会返回 effectiveFrom=null 的完整对象），严禁加载失败时用空数组覆盖清空历史规则！
@@ -911,12 +932,18 @@ export async function shopSaveRates(rateBp: number, topupRateBp: number, fromMon
   live.busy = true
   try {
     await Api.saveShopPerfRule({
-      rateBp, topupRateBp,
+      rateBp,
+      topupRateBp,
+      waiterTiers: Array.isArray(r.waiterTiers) ? r.waiterTiers.map((t: any) => ({
+        minAmount: Number(t.minAmount || 0),
+        maxAmount: t.maxAmount == null ? null : Number(t.maxAmount),
+        rateBp: Number(t.rateBp || 0),
+      })) : [],
       products: (r.products || []).map((p: any) => ({
         productId: p.productId,
-        amount: p.amount || 0,
+        amount: p.mode === 2 ? null : (p.amount || 0),
         mode: p.mode,
-        rateBp: p.rateBp,
+        rateBp: p.mode === 2 ? (p.rateBp || 0) : null,
       })),
       groupons: (r.groupons || []).map((g: any) => ({ grouponId: g.grouponId, amount: g.amount })),
       fromMonthStart: isFirstInit && fromMonthStart ? true : undefined,
@@ -929,9 +956,57 @@ export async function shopSaveRates(rateBp: number, topupRateBp: number, fromMon
     return true
   } catch (e) { fail(e); return false } finally { live.busy = false }
 }
+
+/** 1.3.0 Slice 4（#4a / Helium P0-4 / Carbon P1-5）：保存服务员阶梯提成与会员充卡本金提成，不回传陈旧 products/groupons，由后端锁内原子沿用 */
+export async function shopSaveWaiterRule(
+  waiterTiers: { minAmount: number; maxAmount: number | null; rateBp: number }[],
+  topupRateBp: number,
+  fromMonthStart = false,
+) {
+  if (live.busy) return false
+  const r = box().rule
+  if (!r) { showToast('提成规则尚未加载完成，请稍后重试', true); return false }
+  const isFirstInit = !r.effectiveFrom
+  live.busy = true
+  try {
+    await Api.saveShopPerfRule({
+      rateBp: Number(r.rateBp || 0),
+      topupRateBp,
+      waiterTiers,
+      fromMonthStart: isFirstInit && fromMonthStart ? true : undefined,
+    })
+    const tierNote = waiterTiers.length ? `${waiterTiers.length} 档阶梯` : '未设阶梯(0%)'
+    showToast(isFirstInit
+      ? `已初始化提成规则：${tierNote} · 充卡 ${bpPct(topupRateBp)}%`
+      : `已保存服务员提成规则：${tierNote} · 充卡 ${bpPct(topupRateBp)}%`)
+    await loadShopRules()
+    refreshMenu().catch(() => {})
+    return true
+  } catch (e) { fail(e); return false } finally { live.busy = false }
+}
+
+/** 1.3.0 Slice 4（#4c / Helium P1-1 / Carbon P1-5）：批量设置/清除商品服务员单品固定提成（单次原子提交上限 1000 款，异常时自动回刷服务端状态防撕裂） */
+export async function shopBatchSaveWaiterFixed(items: { productId: number; amount: number | null }[]): Promise<boolean> {
+  if (live.busy) return false
+  if (!shopIsOwner()) { showToast('仅店主可修改服务员单品固定提成', true); return false }
+  if (!items || !items.length) { showToast('暂无需要保存的改动', true); return false }
+  if (items.length > 1000) { showToast('单次最多批量设置 1000 款商品，请分批操作', true); return false }
+  live.busy = true
+  try {
+    const committed = Number(await Api.batchSaveWaiterFixed(items) || items.length)
+    showToast(`已保存 ${committed} 款商品的服务员单品固定提成`)
+    await loadShopWaiterFixed()
+    refreshMenu().catch(() => {})
+    return true
+  } catch (e) {
+    fail(e)
+    await loadShopWaiterFixed().catch(() => {})
+    return false
+  } finally { live.busy = false }
+}
 /**
  * 0.6.7 / 1.1.4 P0-3 + P1-3 改一款酒的单品提成（只有店主）：支持固定金额（mode=1）与按实收比例（mode=2）；传 amountYuan=null 为去掉。
- * 后端是整表替换、每存一次是一版新规则：先取最新的规则，严禁未加载或未初始化全店规则时误覆写全表。
+ * 后端是整表替换、每存一次是一版新规则：先取最新的规则，严禁未加载或未初始化全店规则时误覆写全表，同时完整透传 waiterTiers。
  */
 export async function shopSetSpecial(productId: number, amountYuan: any, okMsg: string, mode: 1 | 2 = 1, ratePct?: any) {
   if (live.busy) return false
@@ -953,20 +1028,25 @@ export async function shopSetSpecial(productId: number, amountYuan: any, okMsg: 
     if (!r.effectiveFrom) { showToast('请先在上方初始化全店提成规则', true); return false }
     const products = (r.products || []).filter((p: any) => p.productId !== productId).map((p: any) => ({
       productId: p.productId,
-      amount: p.amount || 0,
+      amount: Number(p.mode || 1) === 2 ? null : (p.amount || 0),
       mode: p.mode,
-      rateBp: p.rateBp,
+      rateBp: Number(p.mode || 1) === 2 ? (p.rateBp || 0) : null,
     }))
     if (!del) {
       if (mode === 2) {
-        products.push({ productId, amount: 0, mode: 2, rateBp: Math.round(rPct * 100) })
+        products.push({ productId, amount: null, mode: 2, rateBp: Math.round(rPct * 100) })
       } else {
-        products.push({ productId, amount: fen(v), mode: 1, rateBp: 0 })
+        products.push({ productId, amount: fen(v), mode: 1, rateBp: null })
       }
     }
     await Api.saveShopPerfRule({
       rateBp: r.rateBp || 0,
       topupRateBp: r.topupRateBp != null ? r.topupRateBp : 500,
+      waiterTiers: Array.isArray(r.waiterTiers) ? r.waiterTiers.map((t: any) => ({
+        minAmount: Number(t.minAmount || 0),
+        maxAmount: t.maxAmount == null ? null : Number(t.maxAmount),
+        rateBp: Number(t.rateBp || 0),
+      })) : [],
       products,
       groupons: (r.groupons || []).map((g: any) => ({ grouponId: g.grouponId, amount: g.amount })),
     })

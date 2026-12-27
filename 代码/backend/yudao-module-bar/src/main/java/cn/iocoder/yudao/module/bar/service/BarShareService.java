@@ -386,7 +386,8 @@ public class BarShareService {
         return new Replay(split, Collections.unmodifiableMap(taken), Collections.unmodifiableMap(cumulative),
                 Collections.unmodifiableMap(deducted), Collections.unmodifiableMap(cupQty), Collections.unmodifiableMap(cupMoney),
                 Collections.unmodifiableMap(owners), Collections.unmodifiableMap(couponSets),
-                Collections.unmodifiableMap(perfTaken), Collections.unmodifiableMap(perfCumulative));
+                Collections.unmodifiableMap(perfTaken), Collections.unmodifiableMap(perfCumulative),
+                ledger == null ? 0 : ledger.nocommLeft());
     }
 
     /**
@@ -815,7 +816,14 @@ public class BarShareService {
     public record Replay(Split split, Map<Long, Map<Long, Integer>> taken, Map<Long, Map<Long, Integer>> cumulative,
                          Map<Long, Integer> deducted, Map<Long, Integer> cupQty, Map<Long, Integer> cupMoney,
                          Map<Long, Long> owners, Map<Long, Integer> couponSets, Map<Long, Map<Long, Integer>> perfTaken,
-                         Map<Long, Map<Long, Integer>> perfCumulative) {
+                         Map<Long, Map<Long, Integer>> perfCumulative, int nocommLeft) {
+
+        public Replay(Split split, Map<Long, Map<Long, Integer>> taken, Map<Long, Map<Long, Integer>> cumulative,
+                      Map<Long, Integer> deducted, Map<Long, Integer> cupQty, Map<Long, Integer> cupMoney,
+                      Map<Long, Long> owners, Map<Long, Integer> couponSets, Map<Long, Map<Long, Integer>> perfTaken,
+                      Map<Long, Map<Long, Integer>> perfCumulative) {
+            this(split, taken, cumulative, deducted, cupQty, cupMoney, owners, couponSets, perfTaken, perfCumulative, 0);
+        }
 
         /** 这一笔退款从每一行的业绩里扣了多少（业绩账）：退回会员卡里的不扣（空 map）；没扣过卡的单就是 {@link #take} */
         public Map<Long, Integer> perfTake(Long refundId) {

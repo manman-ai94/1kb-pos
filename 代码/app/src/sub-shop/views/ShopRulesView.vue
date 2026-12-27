@@ -1,20 +1,30 @@
 <script setup lang="ts">
 // 小程序里组件外面会多一层壳，弹性排法传不进去；virtualHost 让这一层不存在（跟网页版一样）
 defineOptions({ options: { virtualHost: true } })
-// 0.6.6 手机管店 · 提成与会员充卡档位：照 6.3 母本 renderShopRulesView() 搬的。只有真数据下才有。
-// 跟母本不一样的地方：
-//   · 母本点一下加减号就算存了；真后端每存一次就是一版新规则，所以这里先在页面上调，调完点"保存提成比例"才存（只有店主有加减号和保存）。
-//   · 高毛利单品固定提成（0.6.7）店主能改：点一行改金额、行内删（再点一下确认）、"+ 新增"从酒单里挑。跟充卡档位一样在弹层里直接存（每存一次是一版新规则），
-//     不跟上面两个比例的"保存提成比例"搅在一起；存的时候比例用后端现在的数，页面上还没存的加减不带进去也不会被冲掉。
-//   · 团购套餐的每份提成这一页不画，保存时原样带回后端。
-//   · 充卡档位的短标（0.6.7）可以不填，没填的标上写"第几档"。
-//   · 没开通业绩提成、没开通会员储值的店，对应那一半写"未开通"。
+// 1.3.0 Slice 4（#4a~c）：提成规则页升级为「服务员业绩提成比例（阶梯全额累进）」+「会员充卡本金提成」+「服务员单品固定提成批量设置入口」。
+// 严守 Helium P0-4：保存阶梯与充卡比例时完整透传 rateBp / products / groupons，绝不静默清空历史配置。
 import { computed, ref, watch } from 'vue'
-import { state as coreState, fmt } from '../../v62/core'
+import { state as coreState, fmt, showToast } from '../../v62/core'
 import { closeShopScreen } from '../../v62/shopBridge'
-import { live, loadShopRules, shopIsOwner, shopPerfOn, shopMemberOn, shopPresetReadable, shopSaveRates, shopSetSpecial, bpPct } from '../shopLive'
-import { yuan } from '../../v62/live/shared'
-import { openEditTopupTierModal, openShopSpecialSheet, openCouponTemplateModal } from '../../v62/logic/shop63'
+import {
+  live,
+  loadShopRules,
+  shopIsOwner,
+  shopPerfOn,
+  shopMemberOn,
+  shopPresetReadable,
+  shopSaveWaiterRule,
+  bpPct,
+} from '../shopLive'
+import { fen, yuan } from '../../v62/live/shared'
+import { openEditTopupTierModal, openCouponTemplateModal, openShopScreen } from '../../v62/logic/shop63'
+
+interface TierDraft {
+  _k: number
+  minYuan: string
+  maxYuan: string
+  ratePct: string
+}
 
 const state = coreState as any
 const shop = computed<any>(() => state.shop || {})
@@ -29,50 +39,222 @@ const pageTitle = computed<string>(() => {
 })
 const pageSubtitle = computed<string>(() => {
   if (rulesMode.value === 'topup') return '礼品券设置与会员充值快捷方案 · 支持按比例/赠积分'
-  if (rulesMode.value === 'comm') return '全店默认提成比例与单品专项提成（支付方式请至门店→支付方式配置）'
+  if (rulesMode.value === 'comm') return '服务员业绩阶梯比例、充卡提成与单品固定提成'
   return '充卡算本金业绩 · 扣卡消费不重复算提成'
 })
 const owner = computed(() => shopIsOwner())
 const perfOn = computed(() => shopPerfOn())
 const memberOn = computed(() => shopMemberOn())
 const presetOn = computed(() => shopPresetReadable())
-// 页面上正在调的两个比例（万分之几）。后端的数一回来就对齐
-const drink = ref(0)
+
 const topup = ref(500)
 const fromMonthStart = ref(false)
-// 1.1.4 P0-3：严格仅当后端明确返回 rule 且 effectiveFrom 为空时才视为「未初始化」，加载中/加载失败绝不误判
+const tierRows = ref<TierDraft[]>([])
+let tierKeySeq = 0
+
+// 严格仅当后端明确返回 rule 且 effectiveFrom 为空时才视为「未初始化」，加载中/加载失败绝不误判
 const isRuleUninitialized = computed(() => perfOn.value && !!rule.value && !rule.value.effectiveFrom)
-// 只在后端的比例真变了才对齐：改固定提成会重取规则，那时页面上还没存的加减不能被冲掉
-watch(() => (rule.value ? (rule.value.rateBp || 0) + '/' + (rule.value.topupRateBp != null ? rule.value.topupRateBp : 500) + '/' + (rule.value.effectiveFrom || '') : ''), () => {
-  const r = rule.value
-  drink.value = (r && r.rateBp) || 0
-  topup.value = r && r.topupRateBp != null ? r.topupRateBp : 500
-}, { immediate: true })
-const dirty = computed(() => !!rule.value && (drink.value !== (rule.value.rateBp || 0) || topup.value !== (rule.value.topupRateBp != null ? rule.value.topupRateBp : 500)))
-// 一次加减 1%；后端认 0 到 50%
+
+function fmtNumInput(v: number): string {
+  if (!Number.isFinite(v)) return ''
+  return String(v).replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '')
+}
+
+function ruleTiersSignature(r: any): string {
+  if (!r) return ''
+  const ts = Array.isArray(r.waiterTiers) ? r.waiterTiers : []
+  const tSig = ts.map((t: any) => `${t.minAmount}:${t.maxAmount == null ? '' : t.maxAmount}:${t.rateBp}`).join('|')
+  return `${tSig}#${r.topupRateBp != null ? r.topupRateBp : 500}#${r.effectiveFrom || ''}`
+}
+
+function hydrateFromRule(r: any) {
+  topup.value = r && r.topupRateBp != null ? Number(r.topupRateBp) : 500
+  const ts: any[] = r && Array.isArray(r.waiterTiers) ? r.waiterTiers : []
+  tierRows.value = ts.map((t: any) => ({
+    _k: ++tierKeySeq,
+    minYuan: fmtNumInput(yuan(Number(t.minAmount || 0))),
+    maxYuan: t.maxAmount == null ? '' : fmtNumInput(yuan(Number(t.maxAmount))),
+    ratePct: fmtNumInput(Number(t.rateBp || 0) / 100),
+  }))
+}
+
+watch(
+  () => ruleTiersSignature(rule.value),
+  () => {
+    if (rule.value) hydrateFromRule(rule.value)
+  },
+  { immediate: true },
+)
+
+function parseDraftToWire(): { ok: boolean; err?: string; tiers: { minAmount: number; maxAmount: number | null; rateBp: number }[] } {
+  const tiers: { minAmount: number; maxAmount: number | null; rateBp: number }[] = []
+  const numRe = /^\d+(\.\d{1,2})?$/
+  for (let i = 0; i < tierRows.value.length; i++) {
+    const row = tierRows.value[i]
+    const minStr = String(row.minYuan || '').trim()
+    const maxStr = String(row.maxYuan || '').trim()
+    const pctStr = String(row.ratePct || '').trim()
+    if (!minStr || !numRe.test(minStr)) {
+      return { ok: false, err: `第 ${i + 1} 档起算金额格式不对（最多 2 位小数）`, tiers: [] }
+    }
+    const minVal = Number(minStr)
+    if (!Number.isFinite(minVal) || minVal < 0 || minVal > 1000000000) {
+      return { ok: false, err: `第 ${i + 1} 档起算金额须在 0 到 10 亿元之间`, tiers: [] }
+    }
+    const minFen = fen(minVal)
+    let maxFen: number | null = null
+    if (maxStr !== '') {
+      if (!numRe.test(maxStr)) {
+        return { ok: false, err: `第 ${i + 1} 档截止金额格式不对（最多 2 位小数）`, tiers: [] }
+      }
+      const maxVal = Number(maxStr)
+      if (!Number.isFinite(maxVal) || maxVal > 1000000000) {
+        return { ok: false, err: `第 ${i + 1} 档截止金额超出上限`, tiers: [] }
+      }
+      maxFen = fen(maxVal)
+      if (maxFen <= minFen) {
+        return { ok: false, err: `第 ${i + 1} 档截止金额须大于起算金额`, tiers: [] }
+      }
+    } else if (i < tierRows.value.length - 1) {
+      return { ok: false, err: `仅最后一档可不填上限，请补全第 ${i + 1} 档截止金额`, tiers: [] }
+    }
+    if (!pctStr || !numRe.test(pctStr)) {
+      return { ok: false, err: `第 ${i + 1} 档提成比例格式不对（0–50%）`, tiers: [] }
+    }
+    const pctVal = Number(pctStr)
+    const rateBp = Math.round(pctVal * 100)
+    if (!Number.isFinite(pctVal) || rateBp < 0 || rateBp > 5000) {
+      return { ok: false, err: `第 ${i + 1} 档提成比例须在 0% 到 50% 之间`, tiers: [] }
+    }
+    if (i > 0) {
+      const prev = tiers[i - 1]
+      if (prev.maxAmount == null) {
+        return { ok: false, err: '仅最后一档可不设上限', tiers: [] }
+      }
+      if (minFen <= prev.minAmount) {
+        return { ok: false, err: `第 ${i + 1} 档起算金额须大于第 ${i} 档`, tiers: [] }
+      }
+      if (minFen < prev.maxAmount) {
+        return { ok: false, err: `第 ${i} 档与第 ${i + 1} 档区间重叠`, tiers: [] }
+      }
+    }
+    tiers.push({ minAmount: minFen, maxAmount: maxFen, rateBp })
+  }
+  return { ok: true, tiers }
+}
+
+const currentDraftSig = computed(() => {
+  const tSig = tierRows.value
+    .map((r) => {
+      const mi = String(r.minYuan || '').trim()
+      const ma = String(r.maxYuan || '').trim()
+      const rp = String(r.ratePct || '').trim()
+      const miF = mi !== '' && Number.isFinite(Number(mi)) ? fen(Number(mi)) : mi
+      const maF = ma !== '' && Number.isFinite(Number(ma)) ? fen(Number(ma)) : ''
+      const rpB = rp !== '' && Number.isFinite(Number(rp)) ? Math.round(Number(rp) * 100) : rp
+      return `${miF}:${maF}:${rpB}`
+    })
+    .join('|')
+  return `${tSig}#${topup.value}#${(rule.value && rule.value.effectiveFrom) || ''}`
+})
+
+const dirty = computed(() => !!rule.value && currentDraftSig.value !== ruleTiersSignature(rule.value))
+
 const clamp = (v: number) => Math.max(0, Math.min(5000, v))
-function adjust(kind: string, delta: number) {
-  if (kind === 'drink') drink.value = clamp(drink.value + delta * 100)
-  else topup.value = clamp(topup.value + delta * 100)
+function adjustTopup(delta: number) {
+  topup.value = clamp(topup.value + delta * 50)
 }
-// 1.1.4 P1-3：单品提成兼容固定金额(mode=1)与按实收比例(mode=2)，酒单上删掉了的不列
-const specials = computed<any[]>(() => ((rule.value && rule.value.products) || []).filter((p: any) => !p.removed).map((p: any) => ({
-  id: p.productId,
-  name: p.name,
-  mode: Number(p.mode || 1),
-  fixed: yuan(p.amount),
-  rateBp: Number(p.rateBp || 0),
-})))
-// 行内删除：第一下记住是哪一款，再点一下才真删
-const delId = ref(0)
-async function delSpecial(sp: any) {
+const leaveWarn = ref(false)
+watch(dirty, (v) => { if (!v) leaveWarn.value = false })
+function goWaiterFixed() {
+  if (dirty.value && owner.value) {
+    leaveWarn.value = true
+    return
+  }
+  openShopScreen('waiter_fixed')
+}
+function confirmLeaveToWaiterFixed() {
+  leaveWarn.value = false
+  openShopScreen('waiter_fixed')
+}
+
+function addTierRow() {
+  if (!owner.value) return
+  if (tierRows.value.length >= 20) {
+    showToast('最多设置 20 档阶梯', true)
+    return
+  }
+  const last = tierRows.value.length ? tierRows.value[tierRows.value.length - 1] : null
+  let nextMin = '0'
+  if (last) {
+    const lastMax = String(last.maxYuan || '').trim()
+    if (lastMax) {
+      nextMin = lastMax
+    } else {
+      const lm = Number(last.minYuan || 0)
+      const autoMax = Number.isFinite(lm) ? lm + 10000 : 10000
+      last.maxYuan = fmtNumInput(autoMax)
+      nextMin = last.maxYuan
+    }
+  }
+  tierRows.value.push({
+    _k: ++tierKeySeq,
+    minYuan: nextMin,
+    maxYuan: '',
+    ratePct: last ? fmtNumInput(Math.min(50, (Number(last.ratePct) || 0) + 1)) : '3',
+  })
+}
+
+function removeTierRow(idx: number) {
+  if (!owner.value) return
+  tierRows.value.splice(idx, 1)
+}
+
+function tierPreviewText(tr: TierDraft): string {
+  const minStr = String(tr.minYuan || '').trim()
+  const maxStr = String(tr.maxYuan || '').trim()
+  const pctStr = String(tr.ratePct || '').trim()
+  const minNum = Number(minStr)
+  const maxNum = Number(maxStr)
+  const minTxt = minStr !== '' && Number.isFinite(minNum) ? fmt(minNum) : '¥?'
+  const rangeTxt = maxStr === '' ? `${minTxt} 以上` : `${minTxt} ~ ${Number.isFinite(maxNum) ? fmt(maxNum) : '¥?'}(不含)`
+  const pctTxt = pctStr !== '' && Number.isFinite(Number(pctStr)) ? `${pctStr}%` : '?%'
+  return `${rangeTxt} · 提 ${pctTxt}`
+}
+
+const tierGapHint = computed<string>(() => {
+  const parsed = parseDraftToWire()
+  if (!parsed.ok || parsed.tiers.length < 2) return ''
+  for (let i = 1; i < parsed.tiers.length; i++) {
+    const prev = parsed.tiers[i - 1]
+    const cur = parsed.tiers[i]
+    if (prev.maxAmount != null && cur.minAmount > prev.maxAmount) {
+      return `提示：${fmt(yuan(prev.maxAmount))} ~ ${fmt(yuan(cur.minAmount))} 之间存在空白区间，落入该区间将按 0% 计算`
+    }
+  }
+  return ''
+})
+
+const val = (e: any) => String((e && e.detail && e.detail.value) || '')
+
+async function saveWaiterRuleNow() {
   if (live.busy) return
-  if (delId.value !== sp.id) { delId.value = sp.id; return }
-  await shopSetSpecial(sp.id, null, `已去掉《${sp.name}》的固定提成`)
-  delId.value = 0
+  const parsed = parseDraftToWire()
+  if (!parsed.ok) {
+    showToast(parsed.err || '阶梯填写有误', true)
+    return
+  }
+  await shopSaveWaiterRule(parsed.tiers, topup.value, fromMonthStart.value)
 }
-// 点一行改金额（sp 是空就是新增）。只有店主
-function editSpecial(sp: any) { if (!owner.value) return; delId.value = 0; openShopSpecialSheet(sp ? sp.id : 0) }
+
+// 统计当前规则里已设「单品固定提成 (mode=1, amount>0)」与老规则按比例 (mode=2) 的商品数
+const fixedProducts = computed<any[]>(() =>
+  ((rule.value && rule.value.products) || []).filter((p: any) => !p.removed && Number(p.mode || 1) !== 2 && Number(p.amount || 0) > 0),
+)
+const legacyRateCount = computed<number>(
+  () => ((rule.value && rule.value.products) || []).filter((p: any) => !p.removed && Number(p.mode || 1) === 2).length,
+)
+
 const tiers = computed<any[]>(() => (shop.value.plans && shop.value.plans.length ? shop.value.plans : shop.value.presets) || [])
 const couponTemplates = computed<any[]>(() => shop.value.couponTemplates || [])
 function planTitle(tr: any, i: number) {
@@ -102,7 +284,10 @@ function planChannels(tr: any) {
     <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar">
       <view class="px-[18px] py-3.5 pb-6 space-y-4">
         <view v-if="showComm" class="space-y-2" data-qa="shop-rules-rates">
-          <view class="text-[10.5px] text-[#8E95A8] px-1">全店默认提成比例</view>
+          <view class="flex items-center justify-between px-1">
+            <text class="text-[10.5px] text-[#8E95A8]">服务员业绩提成比例</text>
+            <text v-if="owner && perfOn && rule" class="text-[10.5px] text-[#CFD6E6]" data-qa="shop-rules-tier-add" @click="addTierRow()">+ 添加阶梯</text>
+          </view>
           <view v-if="!perfOn" class="k63-sm-card text-xs text-[#8E95A8]" data-qa="shop-rules-perf-off">未开通</view>
           <view v-else-if="!rule" class="k63-sm-card text-xs text-[#8E95A8] flex items-center justify-between gap-2" data-qa="shop-rules-loading">
             <text>{{ shop.rulesReady ? '提成规则加载失败，请重试' : '正在加载提成规则…' }}</text>
@@ -114,34 +299,103 @@ function planChannels(tr: any) {
               class="px-3.5 py-2.5 rounded-2xl bg-[#C4253D]/15 border border-[#C4253D]/35 space-y-1"
               data-qa="shop-rules-uninit-banner"
             >
-              <view class="text-xs font-semibold text-[#E06478]">尚未初始化全店提成规则</view>
-              <view class="text-[10.5px] text-[#CFD6E6]">{{ owner ? '请先确认全店默认比例（可保持 0% 仅按单品固定提成），点下方按钮完成初始化后即可在商品页设置单品提成。' : '尚未初始化全店提成规则，请联系店主先完成初始化。' }}</view>
+              <view class="text-xs font-semibold text-[#E06478]">尚未初始化门店提成规则</view>
+              <view class="text-[10.5px] text-[#CFD6E6]">{{ owner ? '可先添加服务员业绩阶梯（或不设阶梯保持 0%），点下方按钮完成初始化后即可批量设置单品固定提成。' : '尚未初始化提成规则，请联系店主先完成初始化。' }}</view>
             </view>
-            <view class="k63-sm-card space-y-3">
-              <view class="flex items-center justify-between">
-                <view>
-                  <view class="text-[13px] font-medium text-[#F4F6FA]">全店酒水实收提成</view>
-                  <view class="text-[10px] text-[#7D8498] mt-0.5">客人扫码单 100% 归属桌台负责员工</view>
-                </view>
-                <view v-if="owner" class="k63-sm-stepper">
-                  <view class="k63-sm-step-btn" data-qa="shop-rules-drink-minus" @click="adjust('drink', -1)">−</view>
-                  <text class="font-mono-num text-[14px] font-semibold text-[#F4F6FA] min-w-[34px] text-center" data-qa="shop-rules-drink">{{ bpPct(drink) }}%</text>
-                  <view class="k63-sm-step-btn" data-qa="shop-rules-drink-plus" @click="adjust('drink', 1)">+</view>
-                </view>
-                <text v-else class="font-mono-num text-[14px] font-semibold text-[#F4F6FA] min-w-[34px] text-center" data-qa="shop-rules-drink">{{ bpPct(drink) }}%</text>
+
+            <view class="k63-sm-card space-y-3" data-qa="shop-rules-tier-card">
+              <view>
+                <view class="text-[13px] font-medium text-[#F4F6FA]">全额累进阶梯（按动态查询周期实时匹配）</view>
+                <view class="text-[10px] text-[#7D8498] mt-0.5">左闭右开 [起算, 截止)，末档留空表示以上 · 仅可计提商品计入基数</view>
               </view>
+
+              <view v-if="!tierRows.length" class="sr-empty" data-qa="shop-rules-tier-empty">
+                <text class="text-xs text-[#8E95A8]">当前未设阶梯（服务员业绩提成默认 0%）</text>
+                <view v-if="owner" class="as-btn sr-add-pill" data-qa="shop-rules-tier-add-empty" @click="addTierRow()">+ 新增第 1 档阶梯</view>
+              </view>
+
+              <view v-else class="space-y-2">
+                <view
+                  v-for="(tr, idx) in tierRows"
+                  :key="tr._k"
+                  class="sr-tier-box"
+                  :data-qa="'shop-rules-tier-' + idx"
+                >
+                  <view class="flex items-center justify-between gap-2">
+                    <view class="flex items-center gap-1.5 min-w-0">
+                      <text class="sr-tier-idx">第 {{ idx + 1 }} 档</text>
+                      <text class="font-mono-num text-[10.5px] text-[#CFD6E6] truncate">{{ tierPreviewText(tr) }}</text>
+                    </view>
+                    <text
+                      v-if="owner"
+                      class="text-[10.5px] text-[#E06478] shrink-0"
+                      :data-qa="'shop-rules-tier-del-' + idx"
+                      @click="removeTierRow(idx)"
+                    >删除</text>
+                  </view>
+
+                  <view class="sr-tier-grid">
+                    <view class="sr-field">
+                      <text class="sr-field-lbl">起算 (元)</text>
+                      <input
+                        v-if="owner"
+                        type="digit"
+                        :value="tr.minYuan"
+                        placeholder="0"
+                        placeholder-style="color:#6A6E80"
+                        class="sr-inp font-mono-num"
+                        :data-qa="'shop-rules-tier-min-' + idx"
+                        @input="tr.minYuan = val($event)"
+                      />
+                      <view v-else class="sr-ro font-mono-num">{{ tr.minYuan || '0' }}</view>
+                    </view>
+                    <view class="sr-field">
+                      <text class="sr-field-lbl">{{ idx === tierRows.length - 1 ? '截止 (空=以上)' : '截止 (元)' }}</text>
+                      <input
+                        v-if="owner"
+                        type="digit"
+                        :value="tr.maxYuan"
+                        :placeholder="idx === tierRows.length - 1 ? '不限' : '填上限'"
+                        placeholder-style="color:#6A6E80"
+                        class="sr-inp font-mono-num"
+                        :data-qa="'shop-rules-tier-max-' + idx"
+                        @input="tr.maxYuan = val($event)"
+                      />
+                      <view v-else class="sr-ro font-mono-num">{{ tr.maxYuan || '不限' }}</view>
+                    </view>
+                    <view class="sr-field">
+                      <text class="sr-field-lbl">比例 (%)</text>
+                      <input
+                        v-if="owner"
+                        type="digit"
+                        :value="tr.ratePct"
+                        placeholder="0–50"
+                        placeholder-style="color:#6A6E80"
+                        class="sr-inp font-mono-num"
+                        :data-qa="'shop-rules-tier-rate-' + idx"
+                        @input="tr.ratePct = val($event)"
+                      />
+                      <view v-else class="sr-ro font-mono-num">{{ tr.ratePct || '0' }}%</view>
+                    </view>
+                  </view>
+                </view>
+              </view>
+
+              <view v-if="tierGapHint" class="text-[10px] text-[#E06478] px-1" data-qa="shop-rules-tier-gap">{{ tierGapHint }}</view>
+
               <view class="pt-3 border-t border-white/[0.06] flex items-center justify-between">
                 <view>
-                  <view class="text-[13px] font-medium k63-c-peach">会员充卡本金提成</view>
-                  <view class="text-[10px] text-[#7D8498] mt-0.5">只按实收本金算（不含赠金 · 撤回自动冲回）</view>
+                  <view class="text-[13px] font-medium text-[#F4F6FA]">会员充卡本金提成</view>
+                  <view class="text-[10px] text-[#7D8498] mt-0.5">只按实收本金算（不含赠金 · 步长 0.5% · 撤回自动冲回）</view>
                 </view>
                 <view v-if="owner" class="k63-sm-stepper">
-                  <view class="k63-sm-step-btn" data-qa="shop-rules-topup-minus" @click="adjust('topup', -1)">−</view>
-                  <text class="font-mono-num text-[14px] font-semibold k63-c-peach min-w-[34px] text-center" data-qa="shop-rules-topup">{{ bpPct(topup) }}%</text>
-                  <view class="k63-sm-step-btn" data-qa="shop-rules-topup-plus" @click="adjust('topup', 1)">+</view>
+                  <view class="k63-sm-step-btn" data-qa="shop-rules-topup-minus" @click="adjustTopup(-1)">−</view>
+                  <text class="font-mono-num text-[14px] font-semibold text-[#CFD6E6] min-w-[34px] text-center" data-qa="shop-rules-topup">{{ bpPct(topup) }}%</text>
+                  <view class="k63-sm-step-btn" data-qa="shop-rules-topup-plus" @click="adjustTopup(1)">+</view>
                 </view>
-                <text v-else class="font-mono-num text-[14px] font-semibold k63-c-peach min-w-[34px] text-center" data-qa="shop-rules-topup">{{ bpPct(topup) }}%</text>
+                <text v-else class="font-mono-num text-[14px] font-semibold text-[#CFD6E6] min-w-[34px] text-center" data-qa="shop-rules-topup">{{ bpPct(topup) }}%</text>
               </view>
+
               <view
                 v-if="owner && isRuleUninitialized && rule && rule.canBackdate"
                 class="pt-3 border-t border-white/[0.06] flex items-center justify-between gap-2"
@@ -155,31 +409,46 @@ function planChannels(tr: any) {
                 <view class="as-btn px-3 py-1 rounded-full text-[10.5px] shrink-0" :class="fromMonthStart ? 'btn-silver font-semibold' : 'btn-dark text-[#8E95A8]'">{{ fromMonthStart ? '✓ 包含本月' : '仅新单' }}</view>
               </view>
             </view>
+
             <view
               v-if="owner && (isRuleUninitialized || dirty)"
               class="as-btn w-full py-3 rounded-full btn-vapor text-xs font-semibold text-center"
               data-qa="shop-rules-save"
-              @click="!live.busy && shopSaveRates(drink, topup, fromMonthStart)"
-            >{{ isRuleUninitialized ? '初始化全店提成规则' : '保存提成比例' }}</view>
+              @click="!live.busy && saveWaiterRuleNow()"
+            >{{ isRuleUninitialized ? '初始化提成规则' : '保存阶梯与充卡比例' }}</view>
           </template>
         </view>
 
-        <view v-if="showComm && perfOn && rule && !isRuleUninitialized && (specials.length || owner)" class="space-y-2" data-qa="shop-rules-specials">
-          <view class="flex items-center justify-between px-1">
-            <text class="text-[10.5px] text-[#8E95A8]">高毛利单品专项提成（优先于全店比例）</text>
-            <text v-if="owner" class="text-[10.5px] k63-c-peach" data-qa="shop-special-add" @click="editSpecial(null)">+ 新增</text>
-            <text v-else class="text-[10px] text-[#CFD6E6]">{{ specials.length }} 款</text>
-          </view>
-          <view v-if="specials.length" class="k63-sm-card">
-            <view v-for="sp in specials" :key="sp.id" class="k63-sm-div-row gap-2">
-              <view class="min-w-0 flex-1 flex items-center justify-between gap-2" :data-qa="'shop-special-' + sp.id" @click="editSpecial(sp)">
-                <text class="text-[#EEF1F7] truncate">{{ sp.name }}</text>
-                <text class="font-mono-num k63-c-rose shrink-0">{{ sp.mode === 2 ? ('按实收提 ' + bpPct(sp.rateBp) + '%') : ('每瓶提 +' + fmt(sp.fixed)) }}{{ owner ? ' ›' : '' }}</text>
+        <!-- 1.3.0 Slice 4（#4b/#4c）：移除原高毛利单品内联列表，改为直达「服务员单品固定提成」批量设置页入口卡片 -->
+        <view v-if="showComm && perfOn && rule" class="space-y-2" data-qa="shop-rules-waiter-fixed-card">
+          <view class="text-[10.5px] text-[#8E95A8] px-1">服务员单品固定提成</view>
+          <view
+            class="k63-sm-card flex items-center justify-between gap-3"
+            data-qa="shop-rules-goto-waiter-fixed"
+            @click="goWaiterFixed()"
+          >
+            <view class="min-w-0 flex-1 space-y-1">
+              <view class="text-[13px] font-medium text-[#F4F6FA]">商品服务员单品固定提成</view>
+              <view class="text-[10.5px] text-[#8E95A8]">
+                已设 <text class="font-mono-num text-[#F4F6FA] font-semibold">{{ fixedProducts.length }}</text> 款 · 叠加计入总提成（支持按分类批量设置）
               </view>
-              <text v-if="owner" class="text-[10px] shrink-0" :class="delId === sp.id ? 'text-[#E5687D]' : 'text-[#8E95A8]'" :data-qa="'shop-special-del-' + sp.id" @click="delSpecial(sp)">{{ delId === sp.id ? '再点一下确认' : '删除' }}</text>
+              <view v-if="legacyRateCount > 0" class="text-[10px] text-[#7D8498]">
+                另有 {{ legacyRateCount }} 款历史按比例旧规则（兼容只读保留）
+              </view>
+            </view>
+            <view class="as-btn sr-entry-pill shrink-0">{{ owner ? '批量设置 ›' : '查看 ›' }}</view>
+          </view>
+          <view
+            v-if="leaveWarn"
+            class="px-3.5 py-2.5 rounded-2xl bg-[#C4253D]/15 border border-[#C4253D]/35 flex items-center justify-between gap-2"
+            data-qa="shop-rules-leave-warn"
+          >
+            <text class="text-[10.5px] text-[#E06478] flex-1">当前阶梯修改尚未保存，离开将放弃草稿</text>
+            <view class="flex items-center gap-1.5 shrink-0">
+              <view class="as-btn px-2.5 py-1 rounded-full btn-dark text-[10.5px] text-[#CFD6E6]" @click="leaveWarn = false">留在本页</view>
+              <view class="as-btn px-2.5 py-1 rounded-full btn-vapor text-[10.5px] font-semibold" @click="confirmLeaveToWaiterFixed()">仍要前往</view>
             </view>
           </view>
-          <view v-else class="k63-sm-card text-xs text-[#8E95A8]">还没有固定提成的酒</view>
         </view>
 
         <!-- 1.0.6 #5b & #6 礼品券设置卡片（商品券 / 代金券，图形券卡展示） -->
@@ -243,3 +512,87 @@ function planChannels(tr: any) {
     </scroll-view>
   </view>
 </template>
+
+<style scoped>
+.sr-empty {
+  padding: 14px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px dashed rgba(255, 255, 255, 0.12);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.sr-add-pill {
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(207, 214, 230, 0.14);
+  border: 1px solid rgba(229, 232, 240, 0.35);
+  color: #F4F6FA;
+  font-size: 11px;
+  font-weight: 600;
+}
+.sr-tier-box {
+  padding: 10px 11px;
+  border-radius: 14px;
+  background: rgba(8, 8, 12, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sr-tier-idx {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(207, 214, 230, 0.14);
+  color: #E5E8F0;
+  font-size: 10px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.sr-tier-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 0.85fr;
+  gap: 8px;
+}
+.sr-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.sr-field-lbl {
+  font-size: 9.5px;
+  color: #7D8498;
+}
+.sr-inp {
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 9px;
+  background: #0F0F15;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #F4F6FA;
+  font-size: 12px;
+  box-sizing: border-box;
+  width: 100%;
+}
+.sr-ro {
+  height: 32px;
+  line-height: 32px;
+  padding: 0 8px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.03);
+  color: #CFD6E6;
+  font-size: 12px;
+}
+.sr-entry-pill {
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(207, 214, 230, 0.14);
+  border: 1px solid rgba(229, 232, 240, 0.3);
+  color: #F4F6FA;
+  font-size: 11px;
+  font-weight: 600;
+}
+</style>

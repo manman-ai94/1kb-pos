@@ -431,10 +431,14 @@ public class BarSettleService {
             }
         });
         Set<Long> noComm = new HashSet<>();
+        Set<Long> noOrderPerf = new HashSet<>();
         if (!productIds.isEmpty()) {
             productMapper.selectBatchIds(productIds).forEach(p -> {
                 if (Boolean.FALSE.equals(p.getCommissionable())) {
                     noComm.add(p.getId());
+                }
+                if (Boolean.FALSE.equals(p.getCountOrderPerf())) {
+                    noOrderPerf.add(p.getId());
                 }
             });
         }
@@ -466,6 +470,10 @@ public class BarSettleService {
             item.setGrouponId(kind == BarOrderItemDO.KIND_SET ? row.getGrouponId() : null);
             // 套餐那一行没有酒款，当计提；单点的抄酒单上这一刻的开关
             item.setCommissionable(kind == BarOrderItemDO.KIND_SET || row.getProductId() == null || !noComm.contains(row.getProductId()));
+            // 1.3.0 Slice 4（Carbon P1-3）：结清冻结服务员点单业绩开关（与营销开关彻底独立）
+            item.setCountOrderPerf(kind == BarOrderItemDO.KIND_SET
+                    ? !Boolean.FALSE.equals(row.getCountOrderPerf())
+                    : (row.getProductId() == null || !noOrderPerf.contains(row.getProductId())));
             // 1.1.2 #10：促销员与促销提成快照（仅单点携带）
             if (kind == BarOrderItemDO.KIND_NORMAL && row.getPromoterId() != null) {
                 item.setPromoterId(row.getPromoterId());

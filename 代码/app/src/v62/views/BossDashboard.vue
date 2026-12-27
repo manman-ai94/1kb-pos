@@ -1054,7 +1054,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
           <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center shrink-0" @click="waiterRankModalOpen = false">‹</view>
           <view class="flex-1 min-w-0">
             <view class="text-sm font-semibold text-[#F4F6FA]">服务员点单业绩完整排行</view>
-            <view class="text-[10.5px] text-[#8E95A8]">按实际点单人折前消费降序 · 计提 / 不计提按商品设置</view>
+            <view class="text-[10.5px] text-[#8E95A8]">按实际点单人折后净消费降序 · 计提 / 不计提按商品设置</view>
           </view>
         </view>
         <scroll-view scroll-y enhanced :show-scrollbar="false" class="flex-1 overflow-y-auto no-scrollbar" style="min-height:0;">
@@ -1065,12 +1065,17 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
                 <text class="w-6 text-center text-xs font-mono-num" :class="idx === 0 ? 'text-[#F4F6FA] font-semibold' : 'text-[#8E95A8]'">{{ idx === 0 ? 'NO.1' : idx + 1 }}</text>
                 <view class="min-w-0 flex-1">
                   <view class="text-xs font-medium text-[#F4F6FA] truncate">{{ w.staffName }}</view>
-                  <view class="text-[10.5px] text-[#7D8498] font-mono-num">{{ w.orderCount }} 轮点单 · 共 {{ w.itemCount }} 份</view>
-                  <!-- 0.9.3 #11 计提 / 不计提 / 单品固定提成（后端算好的；老后端没给的那一项不出） -->
-                  <view v-if="w.commissionableAmount != null || w.nonCommissionableAmount != null || w.fixedCommission != null" class="text-[10.5px] text-[#8E95A8] font-mono-num truncate" :data-qa="'boss-waiter-comm-' + w.staffId">
+                  <view class="text-[10.5px] text-[#7D8498] font-mono-num">{{ w.orderCount }} 单 · 共 {{ w.itemCount }} 份</view>
+                  <!-- 0.9.3 #11 + 1.3.0 Slice 4：计提 / 不计提 / 阶梯业绩提成 / 单品固定提成 / 总提成 -->
+                  <view v-if="w.commissionableAmount != null || w.nonCommissionableAmount != null || w.fixedCommission != null" class="text-[10.5px] text-[#8E95A8] font-mono-num leading-relaxed" :data-qa="'boss-waiter-comm-' + w.staffId">
                     <text v-if="w.commissionableAmount != null">计提 {{ fmtMacro(w.commissionableAmount) }}</text>
                     <text v-if="w.nonCommissionableAmount != null"> · 不计提 {{ fmtMacro(w.nonCommissionableAmount) }}</text>
-                    <text v-if="w.fixedCommission != null" class="k63-c-peach"> · 固定提成 {{ fmtMacro(w.fixedCommission) }}</text>
+                    <text v-if="w.owner && w.totalCommission != null" class="text-[#7D8498]"> · 店主不计提成</text>
+                    <template v-else>
+                      <text v-if="w.tierCommission != null" class="text-[#CFD6E6]"> · 阶梯({{ w.matchedTierRateBp ? (Number(w.matchedTierRateBp) / 100) + '%' : '0%' }}) {{ fmtMacro(w.tierCommission) }}</text>
+                      <text v-if="w.fixedCommission != null" class="text-[#CFD6E6]"> · 固定 {{ fmtMacro(w.fixedCommission) }}</text>
+                      <text v-if="w.totalCommission != null" class="text-[#F4F6FA] font-semibold"> · 总提成 {{ fmtMacro(w.totalCommission) }}</text>
+                    </template>
                   </view>
                 </view>
               </view>

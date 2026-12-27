@@ -77,13 +77,17 @@ function mapDashboardCards(raw: any) {
     waiterOrderRank: (raw.waiterOrderRank || []).map((r: any) => ({
       staffId: r.staffId,
       staffName: r.staffName || '',
+      owner: !!r.owner,
       amount: yuan(r.amount || 0),
       itemCount: r.itemCount || 0,
       orderCount: r.orderCount || 0,
-      // 0.9.3 #11 计提 / 不计提 / 单品固定提成：后端没给（老版本）就是空，界面上那一项不出，不拿 0 冒充
+      // 0.9.3 #11 + 1.3.0 Slice 4：计提 / 不计提 / 命中阶梯比例 / 阶梯业绩提成 / 单品固定提成 / 总提成
       commissionableAmount: optYuan(r.commissionableAmount),
       nonCommissionableAmount: optYuan(r.nonCommissionableAmount),
+      matchedTierRateBp: r.matchedTierRateBp == null ? null : Number(r.matchedTierRateBp),
+      tierCommission: optYuan(r.tierCommission),
       fixedCommission: optYuan(r.fixedCommission),
+      totalCommission: optYuan(r.totalCommission),
     })),
     topupMethods: Array.isArray(raw.topupMethods)
       ? raw.topupMethods.map((m: any) => ({

@@ -20,6 +20,7 @@ import {
   loadShopTimeWindows,
   loadShopTables,
   loadShopRules,
+  loadShopWaiterFixed,
   loadShopMembers,
   loadShopPromos,
 } from './shopLive'
@@ -32,6 +33,7 @@ import ShopRecipeView from './views/ShopRecipeView.vue'
 import ShopTimeWindowView from './views/ShopTimeWindowView.vue'
 import ShopTablesView from './views/ShopTablesView.vue'
 import ShopRulesView from './views/ShopRulesView.vue'
+import ShopWaiterFixedView from './views/ShopWaiterFixedView.vue'
 import ShopMembersView from './views/ShopMembersView.vue'
 import ShopPromosView from './views/ShopPromosView.vue'
 
@@ -176,6 +178,7 @@ function triggerLoadForScreen(sc: string) {
   else if (sc === 'shop_time_window') loadShopTimeWindows()
   else if (sc === 'shop_tables') loadShopTables()
   else if (sc === 'shop_rules') loadShopRules()
+  else if (sc === 'shop_waiter_fixed') loadShopWaiterFixed()
   else if (sc === 'shop_members') loadShopMembers()
   else if (sc === 'shop_promos') loadShopPromos()
 }
@@ -358,6 +361,7 @@ watch(
         <ShopTimeWindowView v-else-if="myScreen === 'shop_time_window'" />
         <ShopTablesView v-else-if="myScreen === 'shop_tables'" />
         <ShopRulesView v-else-if="myScreen === 'shop_rules'" />
+        <ShopWaiterFixedView v-else-if="myScreen === 'shop_waiter_fixed'" />
         <ShopMembersView v-else-if="myScreen === 'shop_members'" />
         <ShopPromosView v-else-if="myScreen === 'shop_promos'" />
       </view>
