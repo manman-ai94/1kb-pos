@@ -90,169 +90,195 @@ onMounted(loadAll)
 </script>
 
 <template>
-  <div class="space-y-4">
-    <div class="kb-card flex flex-wrap items-center justify-between gap-3 p-4">
+  <div class="kb-page">
+    <div class="kb-page-head">
       <div>
-        <div class="text-[15px] font-semibold text-[var(--kb-text)]">酒水进销存、11 类单据与盘点差异</div>
-        <div class="mt-0.5 text-[12px] text-[var(--kb-muted)]">
-          仅统计开启管库存商品；成本均价按岗位权限自动脱敏控制
-        </div>
+        <h1 class="kb-page-title">进销存与盘点</h1>
+        <p class="kb-page-sub">统计开启管库存的商品台账、11 类单据与盘点盈亏差异，成本均价按岗位权限脱敏。</p>
       </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <a-input
-          v-model:value="keyword"
-          size="small"
-          style="width: 170px"
-          allow-clear
-          placeholder="搜索商品名"
-          @press-enter="loadAll"
-        />
-        <a-checkbox v-model:checked="onlyNegative" @change="loadAll">仅看负库存</a-checkbox>
-        <a-checkbox v-model:checked="onlyWarn" @change="loadAll">仅看预警</a-checkbox>
-        <a-button size="small" :loading="exporting" @click="onExportInventory">
+      <div class="flex flex-wrap items-center gap-2.5">
+        <a-button :loading="exporting" @click="onExportInventory">
           <template #icon><DownloadOutlined /></template>
           导出进销存 .xlsx
         </a-button>
-        <a-button size="small" :loading="loading" @click="loadAll">
+        <a-button :loading="loading" @click="loadAll">
           <template #icon><ReloadOutlined /></template>
           刷新
         </a-button>
       </div>
     </div>
 
-    <div v-if="overview" class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-      <div class="kb-card p-3.5">
-        <div class="text-[12px] text-[var(--kb-muted)]">管库存商品数</div>
-        <div class="kb-num mt-1 text-[22px] font-semibold">{{ overview.totalSkuCount }}</div>
+    <section v-if="overview" class="kb-metrics-ruler grid-cols-2 lg:grid-cols-4">
+      <div class="kb-metric-item">
+        <div class="kb-metric-label">管库存商品</div>
+        <div class="kb-metric-val">{{ overview.totalSkuCount }}</div>
+        <div class="kb-metric-sub">已纳入库存台账 SKU</div>
       </div>
-      <div class="kb-card p-3.5">
-        <div class="text-[12px] text-[var(--kb-muted)]">负库存 / 预警缺口</div>
-        <div class="kb-num mt-1 text-[22px] font-semibold">
-          <span :class="overview.negativeCount > 0 ? 'text-[var(--kb-crimson)]' : ''">{{ overview.negativeCount }}</span>
-          <span class="mx-1 text-[var(--kb-muted)]">/</span>
-          <span :class="overview.warningCount > 0 ? 'text-[var(--kb-crimson)]' : ''">{{ overview.warningCount }}</span>
+      <div class="kb-metric-item">
+        <div class="kb-metric-label">负库存 / 预警缺口</div>
+        <div class="kb-metric-val">
+          <span :class="overview.negativeCount > 0 ? 'text-[var(--kb-crimson-text)]' : ''">{{ overview.negativeCount }}</span>
+          <span class="mx-1.5 text-[20px] text-[var(--kb-subtle)]">/</span>
+          <span :class="overview.warningCount > 0 ? 'text-[var(--kb-crimson-text)]' : ''">{{ overview.warningCount }}</span>
         </div>
+        <div class="kb-metric-sub">建议优先补货与复盘</div>
       </div>
-      <div class="kb-card p-3.5">
-        <div class="text-[12px] text-[var(--kb-muted)]">库存总估值</div>
-        <div class="mt-1 text-[22px] font-semibold">
-          <MoneyText v-if="overview.canSeeCost" :fen="overview.totalValueFen" />
-          <span v-else class="text-[14px] text-[var(--kb-muted)]">无成本查看权限</span>
+      <div class="kb-metric-item">
+        <div class="kb-metric-label">库存总估值</div>
+        <div class="kb-metric-val">
+          <MoneyText v-if="overview.canSeeCost" :fen="overview.totalValueFen" display />
+          <span v-else class="text-[18px] text-[var(--kb-muted)]">无成本权限</span>
         </div>
+        <div class="kb-metric-sub">按移动加权均价核算</div>
       </div>
-      <div class="kb-card p-3.5">
-        <div class="text-[12px] text-[var(--kb-muted)]">待审单据 / 盘点成本净差</div>
-        <div class="kb-num mt-1 text-[20px] font-semibold">
-          {{ overview.pendingDocCount }} 单 ·
-          <MoneyText v-if="overview.canSeeCost && variance" :fen="variance.netCostDiffFen" />
+      <div class="kb-metric-item">
+        <div class="kb-metric-label">待审单据 / 盘点成本净差</div>
+        <div class="kb-metric-val !text-[24px]">
+          <span>{{ overview.pendingDocCount }} 单</span>
+          <span v-if="overview.canSeeCost && variance" class="ml-2 text-[20px]">
+            <MoneyText :fen="variance.netCostDiffFen" display />
+          </span>
         </div>
+        <div class="kb-metric-sub">本月盘点成本差异</div>
       </div>
+    </section>
+
+    <div class="kb-toolbar">
+      <div class="flex flex-wrap items-center gap-3">
+        <a-checkbox v-model:checked="onlyNegative" @change="loadAll">仅看负库存</a-checkbox>
+        <a-checkbox v-model:checked="onlyWarn" @change="loadAll">仅看预警缺口</a-checkbox>
+      </div>
+      <a-input
+        v-model:value="keyword"
+        class="w-full sm:w-[240px]"
+        allow-clear
+        placeholder="搜索商品名"
+        @press-enter="loadAll"
+      />
     </div>
 
-    <div class="kb-card p-4">
-      <a-tabs v-model:activeKey="activeTab" size="small">
-        <a-tab-pane key="overview" :tab="`当前库存台账 (${overview?.items?.length || 0})`">
+    <a-tabs v-model:activeKey="activeTab">
+      <a-tab-pane key="overview" :tab="`当前库存台账 (${overview?.items?.length || 0})`">
+        <div class="kb-ledger">
           <vxe-table
             :data="overview?.items || []"
-            border="inner"
-            size="small"
-            height="460"
+            border="none"
+            height="480"
             :scroll-y="{ enabled: true, gt: 40 }"
             :loading="loading"
           >
-            <vxe-column field="categoryName" title="分类" width="110" />
-            <vxe-column field="productName" title="商品名" min-width="170" />
-            <vxe-column field="unitName" title="基准单位" width="90" />
-            <vxe-column title="当前库存" width="110" align="right">
+            <vxe-column title="商品与分类" min-width="200">
               <template #default="{ row }">
-                <span class="kb-num font-semibold" :class="row.negative || row.warning ? 'text-[var(--kb-crimson)]' : ''">
+                <div class="text-[15px] font-medium text-[var(--kb-text)]">{{ row.productName }}</div>
+                <div class="mt-0.5 text-[13px] text-[var(--kb-muted)]">{{ row.categoryName || '未分类' }} · 单位 {{ row.unitName }}</div>
+              </template>
+            </vxe-column>
+            <vxe-column title="当前库存" width="130" align="right">
+              <template #default="{ row }">
+                <span class="kb-num text-[15px] font-medium" :class="row.negative || row.warning ? 'text-[var(--kb-crimson-text)]' : ''">
                   {{ row.qty }}
                 </span>
               </template>
             </vxe-column>
-            <vxe-column field="stockWarnQty" title="预警阈值" width="95" align="right" />
-            <vxe-column v-if="overview?.canSeeCost" title="加权均价" width="115" align="right">
+            <vxe-column title="预警阈值" width="110" align="right">
+              <template #default="{ row }"><span class="kb-num text-[var(--kb-muted)]">{{ row.stockWarnQty }}</span></template>
+            </vxe-column>
+            <vxe-column v-if="overview?.canSeeCost" title="加权均价" width="130" align="right">
               <template #default="{ row }">
                 <MoneyText v-if="row.avgCostFen != null" :fen="row.avgCostFen" />
                 <span v-else class="text-[var(--kb-muted)]">—</span>
               </template>
             </vxe-column>
-            <vxe-column field="supplierName" title="默认供应商" min-width="130" />
+            <vxe-column field="supplierName" title="默认供应商" min-width="150" />
           </vxe-table>
-        </a-tab-pane>
+        </div>
+      </a-tab-pane>
 
-        <a-tab-pane key="docs" :tab="`11 类进销存单据 (${docs.length})`">
-          <div class="mb-2.5 flex items-center gap-2">
-            <a-select
-              v-model:value="docType"
-              allow-clear
-              size="small"
-              style="width: 170px"
-              placeholder="全部 11 类单据"
-              @change="loadAll"
-            >
-              <a-select-option v-for="d in docTypes" :key="d.value" :value="d.value">{{ d.label }}</a-select-option>
-            </a-select>
-          </div>
+      <a-tab-pane key="docs" :tab="`11 类进销存单据 (${docs.length})`">
+        <div class="mb-4 flex items-center gap-2.5">
+          <a-select
+            v-model:value="docType"
+            allow-clear
+            class="w-full sm:w-[210px]"
+            placeholder="全部 11 类单据"
+            @change="loadAll"
+          >
+            <a-select-option v-for="d in docTypes" :key="d.value" :value="d.value">{{ d.label }}</a-select-option>
+          </a-select>
+        </div>
+        <div class="kb-ledger">
           <vxe-table
             :data="docs"
-            border="inner"
-            size="small"
-            height="430"
+            border="none"
+            height="450"
             :scroll-y="{ enabled: true, gt: 40 }"
             :loading="loading"
           >
-            <vxe-column field="docNo" title="单据号" width="160" />
-            <vxe-column title="单据类型" width="130">
+            <vxe-column title="单据号与营业日" width="185">
               <template #default="{ row }">
-                <span class="kb-badge">{{ row.docType }} · {{ row.docTypeLabel }}</span>
+                <div class="kb-num font-medium">{{ row.docNo }}</div>
+                <div class="kb-num mt-0.5 text-[13px] text-[var(--kb-muted)]">{{ row.bizDate }}</div>
               </template>
             </vxe-column>
-            <vxe-column field="bizDate" title="营业日" width="110" />
-            <vxe-column title="状态" width="90">
+            <vxe-column title="单据类型" width="150">
               <template #default="{ row }">
-                <span class="kb-badge" :class="row.status === 0 ? 'is-crimson' : ''">{{ docStatusLabel(row.status) }}</span>
+                <span>{{ row.docTypeLabel }}</span>
+                <span class="kb-num ml-1.5 text-[13px] text-[var(--kb-muted)]">{{ row.docType }}</span>
               </template>
             </vxe-column>
-            <vxe-column v-if="overview?.canSeeCost" title="金额" width="120" align="right">
+            <vxe-column title="状态" width="105">
+              <template #default="{ row }">
+                <span class="kb-status" :class="row.status === 0 ? 'is-crimson' : 'is-muted'">{{ docStatusLabel(row.status) }}</span>
+              </template>
+            </vxe-column>
+            <vxe-column v-if="overview?.canSeeCost" title="金额" width="135" align="right">
               <template #default="{ row }"><MoneyText :fen="row.totalAmountFen ?? 0" /></template>
             </vxe-column>
-            <vxe-column field="supplierName" title="供应商" width="130" />
-            <vxe-column field="createdByName" title="制单人" width="100" />
-            <vxe-column field="auditedByName" title="审核人" width="100" />
+            <vxe-column title="供应商 / 经手人" min-width="170">
+              <template #default="{ row }">
+                <div>{{ row.supplierName || '—' }}</div>
+                <div class="mt-0.5 text-[13px] text-[var(--kb-muted)]">制单 {{ row.createdByName || '—' }} / 审 {{ row.auditedByName || '—' }}</div>
+              </template>
+            </vxe-column>
             <vxe-column field="remark" title="备注" min-width="150" />
           </vxe-table>
-        </a-tab-pane>
+        </div>
+      </a-tab-pane>
 
-        <a-tab-pane key="variance" :tab="`本月盘点盈亏差异 (${variance?.rows?.length || 0})`">
+      <a-tab-pane key="variance" :tab="`本月盘点盈亏差异 (${variance?.rows?.length || 0})`">
+        <div class="kb-ledger">
           <vxe-table
             :data="variance?.rows || []"
-            border="inner"
-            size="small"
-            height="460"
+            border="none"
+            height="480"
             :scroll-y="{ enabled: true, gt: 40 }"
             :loading="loading"
           >
-            <vxe-column field="docNo" title="盘点单号" width="150" />
-            <vxe-column field="bizDate" title="营业日" width="110" />
-            <vxe-column field="productName" title="商品名称" min-width="160" />
-            <vxe-column field="bookQty" title="账面" width="90" align="right" />
-            <vxe-column field="actualQty" title="实盘" width="90" align="right" />
-            <vxe-column title="差异量" width="100" align="right">
+            <vxe-column title="盘点单与营业日" width="175">
               <template #default="{ row }">
-                <span class="kb-num font-semibold" :class="row.diffQty < 0 ? 'text-[var(--kb-crimson)]' : ''">
+                <div class="kb-num font-medium">{{ row.docNo }}</div>
+                <div class="kb-num mt-0.5 text-[13px] text-[var(--kb-muted)]">{{ row.bizDate }}</div>
+              </template>
+            </vxe-column>
+            <vxe-column field="productName" title="商品名称" min-width="175" />
+            <vxe-column title="账面 / 实盘" width="130" align="right">
+              <template #default="{ row }"><span class="kb-num">{{ row.bookQty }} / {{ row.actualQty }}</span></template>
+            </vxe-column>
+            <vxe-column title="差异量" width="110" align="right">
+              <template #default="{ row }">
+                <span class="kb-num font-medium" :class="row.diffQty < 0 ? 'text-[var(--kb-crimson-text)]' : ''">
                   {{ row.diffQty > 0 ? `+${row.diffQty}` : row.diffQty }}
                 </span>
               </template>
             </vxe-column>
-            <vxe-column v-if="overview?.canSeeCost" title="成本差异" width="120" align="right">
+            <vxe-column v-if="overview?.canSeeCost" title="成本差异" width="135" align="right">
               <template #default="{ row }">
                 <MoneyText v-if="row.costDiffFen != null" :fen="row.costDiffFen" :danger="row.costDiffFen < 0" />
               </template>
             </vxe-column>
           </vxe-table>
-        </a-tab-pane>
-      </a-tabs>
-    </div>
+        </div>
+      </a-tab-pane>
+    </a-tabs>
   </div>
 </template>

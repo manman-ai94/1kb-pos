@@ -2,231 +2,661 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ============================================================================
+ * 1Kb · 方向 A · 瑞士私行台账风（6.3 黑曜石 90 / 8 / 2 · 零琥珀黄）
+ * 双轨自托管可变字体：
+ *   1. Inter Variable（拉丁/数字/符号，开启 tnum + cv01 + cv05 + ss03）：表格与明细极致锐利
+ *   2. Outfit Variable（100–900 真可变字重）：仅用于 >= 24px 招牌主指标，延续 6.3 腕表质感
+ *   3. 中文正文：PingFang SC / HarmonyOS Sans SC / MiSans / Noto Sans SC 舒展字阶（>= 13px 底线）
+ * ============================================================================ */
+
 @font-face {
-  font-family: 'Outfit';
-  src: url('../assets/fonts/Outfit-Regular.woff2') format('woff2');
-  font-weight: 400;
+  font-family: 'Inter Variable';
   font-style: normal;
   font-display: swap;
+  font-weight: 100 900;
+  src: url('../assets/fonts/Inter-Latin-Variable.woff2') format('woff2-variations');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF;
 }
 
 @font-face {
-  font-family: 'Outfit';
-  src: url('../assets/fonts/Outfit-Medium.woff2') format('woff2');
-  font-weight: 500 700;
+  font-family: 'Outfit Variable';
   font-style: normal;
   font-display: swap;
+  font-weight: 100 900;
+  src: url('../assets/fonts/Outfit-Latin-Variable.woff2') format('woff2-variations');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BC, U+02C6, U+02DA, U+02DC, U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+2039-203A, U+2044, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215;
 }
 
-:root {
+:root,
+html.dark {
+  color-scheme: dark;
+  --kb-font-sans: 'Inter Variable', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
+  --kb-font-num: 'Inter Variable', -apple-system, BlinkMacSystemFont, sans-serif;
+  --kb-font-display: 'Outfit Variable', 'Inter Variable', -apple-system, sans-serif;
+
+  /* 90% 黑曜石建筑底盘 */
   --kb-bg: #060609;
-  --kb-surface: #0f0f14;
-  --kb-elevated: #17171f;
-  --kb-hover: #1d1d27;
-  --kb-border: rgba(207, 214, 230, 0.11);
-  --kb-border-strong: rgba(207, 214, 230, 0.22);
-  --kb-text: #e5e8f0;
-  --kb-text-2: #cfd6e6;
-  --kb-muted: #8890a4;
+  --kb-rail: #08090d;
+  --kb-surface: #0b0c11;
+  --kb-elevated: #12141c;
+  --kb-hover: #101219;
+
+  /* 8% 铂金银阶梯文字与月光细线（满足 WCAG AA 高可读） */
+  --kb-text: #edf0f7;
+  --kb-text-2: #c4ccdc;
+  --kb-muted: #939eb4;
+  --kb-subtle: #667085;
+  --kb-border: rgba(216, 224, 240, 0.085);
+  --kb-border-strong: rgba(216, 224, 240, 0.16);
+
+  /* 2% 绯烟红唯一主强调与高危色（全站零琥珀黄） */
   --kb-crimson: #c4253d;
-  --kb-crimson-hover: #d9344d;
-  --kb-crimson-soft: rgba(196, 37, 61, 0.15);
-  --kb-crimson-border: rgba(196, 37, 61, 0.42);
-  --kb-emerald: #2fa86e;
-  --kb-emerald-soft: rgba(47, 168, 110, 0.14);
-  --kb-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  --kb-crimson-text: #f2556b;
+  --kb-crimson-hover: #d9304a;
+  --kb-crimson-soft: rgba(196, 37, 61, 0.11);
+  --kb-crimson-border: rgba(217, 48, 74, 0.36);
+
+  /* 极克制通过语义色 */
+  --kb-emerald: #38b87c;
+  --kb-emerald-soft: rgba(56, 184, 124, 0.1);
 }
 
 html.light {
-  --kb-bg: #f4f5f8;
+  color-scheme: light;
+  --kb-bg: #f7f8fa;
+  --kb-rail: #f1f3f7;
   --kb-surface: #ffffff;
-  --kb-elevated: #f8f9fc;
-  --kb-hover: #eef0f6;
-  --kb-border: rgba(17, 19, 26, 0.1);
-  --kb-border-strong: rgba(17, 19, 26, 0.2);
-  --kb-text: #11131a;
-  --kb-text-2: #303545;
-  --kb-muted: #687086;
-  --kb-crimson: #c4253d;
-  --kb-crimson-hover: #ad1e34;
-  --kb-crimson-soft: rgba(196, 37, 61, 0.08);
-  --kb-crimson-border: rgba(196, 37, 61, 0.35);
-  --kb-emerald: #1f8a58;
-  --kb-emerald-soft: rgba(31, 138, 88, 0.1);
-  --kb-shadow: 0 6px 20px rgba(17, 19, 26, 0.08);
-}
+  --kb-elevated: #eff2f6;
+  --kb-hover: #f5f7fa;
 
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
+  --kb-text: #10131a;
+  --kb-text-2: #343d4e;
+  --kb-muted: #5c677d;
+  --kb-subtle: #8792a6;
+  --kb-border: #e5e8ef;
+  --kb-border-strong: #cdd4e0;
+
+  --kb-crimson: #b82036;
+  --kb-crimson-text: #b82036;
+  --kb-crimson-hover: #9c1a2d;
+  --kb-crimson-soft: rgba(184, 32, 54, 0.075);
+  --kb-crimson-border: rgba(184, 32, 54, 0.28);
+
+  --kb-emerald: #1f8a58;
+  --kb-emerald-soft: rgba(31, 138, 88, 0.08);
 }
 
 html,
 body,
 #app {
+  height: 100%;
   margin: 0;
   padding: 0;
-  width: 100%;
-  height: 100%;
-  background: var(--kb-bg);
+  background-color: var(--kb-bg);
   color: var(--kb-text);
-  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
-  font-size: 13px;
-  line-height: 1.45;
+  font-family: var(--kb-font-sans);
+  font-size: 14.5px;
+  line-height: 1.6;
+  font-feature-settings: 'cv01' 1, 'cv05' 1, 'ss03' 1;
+  text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
-/* Outfit 等宽数字规范：全站金额/占比/计数强制使用 */
+@media (max-width: 767px) {
+  html,
+  body,
+  #app {
+    font-size: 15px;
+  }
+}
+
+/* 等宽金融数字（表格 / 金额 / 日期 / 手机号） */
 .kb-num {
-  font-family: 'Outfit', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: var(--kb-font-num);
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.01em;
+  font-feature-settings: 'tnum' 1, 'cv01' 1, 'cv05' 1, 'ss03' 1;
 }
 
+/* 招牌大号主指标数字（>= 24px，延续 1Kb 6.3 现代腕表感） */
+.kb-display-num {
+  font-family: var(--kb-font-display);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+  letter-spacing: -0.025em;
+}
+
+/* ============================================================================
+ * 方向 A · 建筑感无框台账排版原语（砸掉 AI 味框套框三明治）
+ * ============================================================================ */
+
+.kb-page {
+  max-width: 1400px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+@media (max-width: 767px) {
+  .kb-page {
+    gap: 20px;
+  }
+}
+
+/* 无框大字阶页头 */
+.kb-page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.kb-page-title {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.28;
+  letter-spacing: -0.02em;
+  color: var(--kb-text);
+}
+
+@media (max-width: 767px) {
+  .kb-page-title {
+    font-size: 21px;
+  }
+}
+
+.kb-page-sub {
+  margin: 6px 0 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--kb-muted);
+}
+
+.kb-section-title {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+  color: var(--kb-text);
+}
+
+/* 瑞士私行无框横向数字标尺（替代 4 盒 KPI 卡片条） */
+.kb-metrics-ruler {
+  display: grid;
+  border-top: 1px solid var(--kb-border);
+  border-bottom: 1px solid var(--kb-border);
+}
+
+.kb-metric-item {
+  padding: 20px 24px;
+  position: relative;
+}
+
+.kb-metric-item:first-child {
+  padding-left: 0;
+}
+
+@media (min-width: 1024px) {
+  .kb-metrics-ruler > .kb-metric-item + .kb-metric-item {
+    border-left: 1px solid var(--kb-border);
+  }
+}
+
+@media (max-width: 1023px) {
+  .kb-metric-item {
+    padding: 16px 12px;
+  }
+  .kb-metric-item:nth-child(odd) {
+    padding-left: 0;
+  }
+  .kb-metric-item:nth-child(even) {
+    border-left: 1px solid var(--kb-border);
+    padding-left: 16px;
+  }
+  .kb-metric-item:nth-child(n + 3) {
+    border-top: 1px solid var(--kb-border);
+  }
+}
+
+.kb-metric-label {
+  font-size: 13.5px;
+  font-weight: 450;
+  color: var(--kb-muted);
+  line-height: 1.4;
+}
+
+.kb-metric-val {
+  margin-top: 8px;
+  font-family: var(--kb-font-display);
+  font-variant-numeric: tabular-nums;
+  font-size: 30px;
+  font-weight: 500;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+  color: var(--kb-text);
+}
+
+@media (max-width: 767px) {
+  .kb-metric-val {
+    font-size: 24px;
+  }
+}
+
+.kb-metric-val.is-crimson {
+  color: var(--kb-crimson-text);
+}
+
+.kb-metric-val.is-emerald {
+  color: var(--kb-emerald);
+}
+
+.kb-metric-sub {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--kb-muted);
+  line-height: 1.45;
+}
+
+/* 无框一体化工具栏 + 分段页签 */
+.kb-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.kb-seg-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--kb-surface);
+  border: 1px solid var(--kb-border);
+}
+
+.kb-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--kb-muted);
+  font-size: 14px;
+  font-weight: 450;
+  cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease;
+  white-space: nowrap;
+}
+
+.kb-seg-btn:hover {
+  color: var(--kb-text);
+}
+
+.kb-seg-btn.is-active {
+  background: var(--kb-elevated);
+  color: var(--kb-text);
+  font-weight: 550;
+}
+
+/* 无框台账容器（仅保留上下超细分割线） */
+.kb-ledger {
+  border-top: 1px solid var(--kb-border);
+}
+
+/* 静谧微层容器（仅用于表单区块、独立设置面板、移动卡片等真正需要边界的区域） */
 .kb-panel,
 .kb-card {
   background: var(--kb-surface);
   border: 1px solid var(--kb-border);
-  border-radius: 10px;
+  border-radius: 8px;
 }
 
-.kb-card-strip {
-  display: grid;
-  gap: 1px;
-  background: var(--kb-border);
+/* 手机原生台账卡片 */
+.kb-mobile-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.kb-mobile-card {
+  background: var(--kb-surface);
   border: 1px solid var(--kb-border);
   border-radius: 10px;
-  overflow: hidden;
+  padding: 18px 16px;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
-.kb-kpi-cell {
-  background: var(--kb-surface);
-  padding: 14px 18px;
+.kb-mobile-card.is-alert {
+  border-color: var(--kb-crimson-border);
+  background: linear-gradient(180deg, rgba(196, 37, 61, 0.06) 0%, var(--kb-surface) 42%);
 }
 
-.kb-kpi-label {
-  font-size: 12px;
+/* ============================================================================
+ * 90 / 8 / 2 克制状态语言（彻底清剿满屏小药丸和小圆点）
+ * ============================================================================ */
+
+/* 常规态：纯文字无边框 */
+.kb-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 450;
+  color: var(--kb-text-2);
+  line-height: 1.4;
+}
+
+.kb-status.is-muted {
   color: var(--kb-muted);
-  margin-bottom: 6px;
 }
 
-.kb-kpi-val {
-  font-size: 22px;
-  font-weight: 600;
+.kb-status.is-ok {
   color: var(--kb-text);
-  line-height: 1.2;
 }
 
-.kb-kpi-val.is-crimson {
-  color: var(--kb-crimson);
+/* 仅用于真正高危/待处理异常：一抹克制的绯烟红 */
+.kb-status.is-crimson {
+  color: var(--kb-crimson-text);
+  font-weight: 550;
 }
 
+.kb-status.is-crimson::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--kb-crimson);
+  flex: none;
+}
+
+/* 极简等宽编码标记（仅用于邀请码 / V等级 等短代码，绝不滥用） */
+.kb-code-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--kb-elevated);
+  border: 1px solid var(--kb-border);
+  color: var(--kb-text-2);
+  font-family: var(--kb-font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+
+/* 兼容旧类名（平滑过渡到无框克制风，不再出现小方框满屏飞） */
 .kb-badge {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  border-radius: 4px;
-  font-size: 12px;
-  line-height: 18px;
-  border: 1px solid var(--kb-border);
-  background: var(--kb-elevated);
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 450;
   color: var(--kb-text-2);
+  line-height: 1.4;
   white-space: nowrap;
 }
 
 .kb-badge.is-crimson {
-  border-color: var(--kb-crimson-border);
-  background: var(--kb-crimson-soft);
-  color: var(--kb-crimson);
+  color: var(--kb-crimson-text);
+  font-weight: 550;
+}
+
+.kb-badge.is-crimson::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--kb-crimson);
+  flex: none;
 }
 
 .kb-badge.is-ok {
-  border-color: rgba(47, 168, 110, 0.35);
-  background: var(--kb-emerald-soft);
   color: var(--kb-emerald);
 }
 
 .kb-dot {
   width: 6px;
   height: 6px;
-  border-radius: 50%;
-  background: var(--kb-muted);
+  border-radius: 9999px;
+  display: inline-block;
   flex: none;
-}
-
-.kb-dot.is-ok {
-  background: var(--kb-emerald);
+  background: var(--kb-subtle);
 }
 
 .kb-dot.is-crimson {
   background: var(--kb-crimson);
 }
 
-/* Ant Design Vue 黑曜石精细覆盖（零琥珀黄） */
-.ant-btn-primary {
-  box-shadow: none !important;
+.kb-dot.is-ok {
+  background: var(--kb-emerald);
 }
 
-.ant-modal-content,
-.ant-drawer-content {
-  border: 1px solid var(--kb-border) !important;
+/* 浅色打印模式下给白色 1Kb 标识配极简黑曜石底托，保留绯烟红圆点原色 */
+.kb-logo-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  border-radius: 7px;
+  transition: background-color 0.15s ease;
 }
 
-/* VxeTable 黑曜石/浅色打印主题适配 */
-html.dark .vxe-table {
-  --vxe-ui-font-color: #cfd6e6;
-  --vxe-ui-layout-background-color: #0f0f14;
-  --vxe-ui-table-header-background-color: #14141c;
-  --vxe-ui-table-header-font-color: #8890a4;
-  --vxe-ui-table-body-background-color: #0f0f14;
-  --vxe-ui-table-row-striped-background-color: #121219;
-  --vxe-ui-table-row-hover-background-color: #191924;
-  --vxe-ui-table-row-current-background-color: rgba(196, 37, 61, 0.12);
-  --vxe-ui-table-border-color: rgba(207, 214, 230, 0.09);
-  --vxe-ui-input-background-color: #17171f;
-  --vxe-ui-input-border-color: rgba(207, 214, 230, 0.16);
+html.light .kb-logo-chip {
+  background: #0b0c11;
+  padding: 3px;
+}
+.kb-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--kb-text-2);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease;
+  white-space: nowrap;
+}
+
+.kb-link-btn:hover {
+  color: var(--kb-text);
+  background: var(--kb-elevated);
+}
+
+.kb-link-btn.is-primary {
+  color: var(--kb-text);
+}
+
+.kb-link-btn.is-danger {
+  color: var(--kb-crimson-text);
+}
+
+.kb-link-btn.is-danger:hover {
+  background: var(--kb-crimson-soft);
+}
+
+/* 原生月份选择器对齐 AntD 高度与字号 */
+.kb-month-input {
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: 1px solid var(--kb-border-strong);
+  background: var(--kb-surface);
+  color: var(--kb-text);
+  font-family: var(--kb-font-num);
+  font-size: 14px;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.kb-month-input:focus {
+  border-color: var(--kb-crimson);
+}
+
+/* ============================================================================
+ * 登录页：黑曜石深邃质感（6.3 极简高定）
+ * ============================================================================ */
+.kb-login-page {
+  background:
+    radial-gradient(60% 42% at 50% 0%, rgba(196, 37, 61, 0.14) 0%, rgba(6, 6, 9, 0) 68%),
+    #060609;
+}
+
+.kb-login-grain {
+  pointer-events: none;
+  position: fixed;
+  inset: 0;
+  opacity: 0.03;
+  background-repeat: repeat;
+  mix-blend-mode: overlay;
+}
+
+/* ============================================================================
+ * VxeTable 瑞士私行台账主题覆写（宽行高 58px、14.5px 正文、零竖线、极净横细线）
+ * ============================================================================ */
+.vxe-table {
+  --vxe-ui-font-family: var(--kb-font-sans);
+  --vxe-ui-font-size-default: 14.5px;
+  --vxe-ui-font-size-medium: 14.5px;
+  --vxe-ui-font-size-small: 14px;
+  --vxe-ui-font-color: var(--kb-text);
+  --vxe-ui-layout-background-color: transparent;
+  --vxe-ui-table-header-background-color: transparent;
+  --vxe-ui-table-header-font-color: var(--kb-muted);
+  --vxe-ui-table-row-striped-background-color: transparent;
+  --vxe-ui-table-row-hover-background-color: var(--kb-hover);
+  --vxe-ui-table-row-hover-striped-background-color: var(--kb-hover);
+  --vxe-ui-table-border-color: var(--kb-border);
+  --vxe-ui-loading-background-color: rgba(6, 6, 9, 0.65);
+  --vxe-ui-table-row-height-default: 58px;
+  --vxe-ui-table-row-height-medium: 58px;
+  --vxe-ui-table-row-height-small: 52px;
 }
 
 html.light .vxe-table {
-  --vxe-ui-font-color: #11131a;
-  --vxe-ui-layout-background-color: #ffffff;
-  --vxe-ui-table-header-background-color: #f6f7fa;
-  --vxe-ui-table-header-font-color: #687086;
-  --vxe-ui-table-body-background-color: #ffffff;
-  --vxe-ui-table-row-striped-background-color: #fafbfd;
-  --vxe-ui-table-row-hover-background-color: #f1f3f8;
-  --vxe-ui-table-row-current-background-color: rgba(196, 37, 61, 0.07);
-  --vxe-ui-table-border-color: rgba(17, 19, 26, 0.09);
+  --vxe-ui-loading-background-color: rgba(255, 255, 255, 0.72);
 }
 
-.vxe-table .kb-row-error {
-  background-color: rgba(196, 37, 61, 0.16) !important;
+.vxe-table--render-default .vxe-table--border-line {
+  border-color: transparent !important;
 }
 
-.vxe-table .kb-row-warn {
-  background-color: rgba(196, 37, 61, 0.08) !important;
+.vxe-table--render-default .vxe-header--column {
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  color: var(--kb-muted) !important;
+  padding: 12px 0 !important;
+  border-bottom: 1px solid var(--kb-border-strong) !important;
+  background-image: none !important;
 }
 
-.vxe-table .kb-row-skip {
-  opacity: 0.65;
+.vxe-table--render-default .vxe-body--column {
+  padding: 13px 0 !important;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--kb-text);
+  background-image: none !important;
+  border-bottom: 1px solid var(--kb-border) !important;
 }
 
-/* 自定义暗色滚动条 */
+.vxe-table--render-default .vxe-cell {
+  padding-left: 14px !important;
+  padding-right: 14px !important;
+}
+
+.vxe-table--render-default .vxe-body--row.row--hover > .vxe-body--column {
+  background-color: var(--kb-hover) !important;
+}
+
+.vxe-table--render-default .vxe-body--row.kb-row-error > .vxe-body--column {
+  background-color: rgba(196, 37, 61, 0.075) !important;
+}
+
+.vxe-table--render-default .vxe-body--row.kb-row-warn > .vxe-body--column {
+  background-color: rgba(196, 37, 61, 0.045) !important;
+}
+
+/* Ant Design Vue 细粒度瑞士私行精致调校 */
+.ant-tabs > .ant-tabs-nav::before {
+  border-bottom-color: var(--kb-border) !important;
+}
+
+.ant-tabs .ant-tabs-tab {
+  font-size: 14.5px !important;
+  padding: 10px 0 !important;
+  color: var(--kb-muted) !important;
+}
+
+.ant-tabs .ant-tabs-tab-active .ant-tabs-tab-btn {
+  color: var(--kb-text) !important;
+  font-weight: 550 !important;
+}
+
+.ant-tabs .ant-tabs-ink-bar {
+  background: var(--kb-crimson) !important;
+  height: 2px !important;
+}
+
+.ant-drawer .ant-drawer-header {
+  padding: 20px 24px !important;
+  border-bottom: 1px solid var(--kb-border) !important;
+}
+
+.ant-drawer .ant-drawer-title {
+  font-size: 17px !important;
+  font-weight: 600 !important;
+  color: var(--kb-text) !important;
+}
+
+.ant-drawer .ant-drawer-body {
+  padding: 24px !important;
+}
+
+.ant-modal .ant-modal-title {
+  font-size: 17px !important;
+  font-weight: 600 !important;
+}
+
+.ant-btn {
+  font-weight: 500;
+}
+
+.ant-form-item-label > label,
+.kb-field-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 13.5px;
+  font-weight: 450;
+  color: var(--kb-muted);
+}
+
+/* 精致深色滚动条 */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(207, 214, 230, 0.18);
+  background: rgba(216, 224, 240, 0.15);
   border-radius: 3px;
 }
-::-webkit-scrollbar-track {
-  background: transparent;
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(216, 224, 240, 0.28);
 }
 
-/* 财务打印模式优化 */
+/* 打印模式：白天财务核账自动隐藏壳与按钮 */
 @media print {
   .kb-no-print {
     display: none !important;
@@ -237,6 +667,5 @@ html.light .vxe-table {
     background: #ffffff !important;
     color: #000000 !important;
     height: auto !important;
-    overflow: visible !important;
   }
 }

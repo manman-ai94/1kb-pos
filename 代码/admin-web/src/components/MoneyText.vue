@@ -9,12 +9,14 @@ const props = withDefaults(
     trimZero?: boolean
     danger?: boolean
     muted?: boolean
+    display?: boolean
   }>(),
   {
     symbol: true,
     trimZero: false,
     danger: false,
-    muted: false
+    muted: false,
+    display: false
   }
 )
 
@@ -23,11 +25,13 @@ const text = computed(() => formatYuan(props.fen, { symbol: props.symbol, trimZe
 
 <template>
   <span
-    class="kb-num"
-    :class="{
-      'text-[var(--kb-crimson)]': danger || (fen != null && fen < 0),
-      'text-[var(--kb-muted)]': muted
-    }"
+    :class="[
+      display ? 'kb-display-num' : 'kb-num',
+      {
+        'text-[var(--kb-crimson-text)]': danger || (fen != null && fen < 0),
+        'text-[var(--kb-muted)]': muted
+      }
+    ]"
   >
     {{ text }}
   </span>

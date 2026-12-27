@@ -73,133 +73,147 @@ onMounted(loadAll)
 </script>
 
 <template>
-  <div class="space-y-4">
-    <div class="kb-card flex flex-wrap items-center justify-between gap-3 p-4">
+  <div class="kb-page">
+    <div class="kb-page-head">
       <div>
-        <div class="text-[15px] font-semibold text-[var(--kb-text)]">员工月度提成核算与敏感操作审计日志</div>
-        <div class="mt-0.5 text-[12px] text-[var(--kb-muted)]">
-          提成按结清记录与退款扣回精确核定；Excel 迁店导表与所有敏感写操作均完整写入审计日志
-        </div>
+        <h1 class="kb-page-title">员工提成与审计日志</h1>
+        <p class="kb-page-sub">按结清业绩与退款冲回精准核算提成，敏感操作与导表写入全程留痕。</p>
       </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <input
-          v-model="selectedMonth"
-          type="month"
-          class="rounded border border-[var(--kb-border-strong)] bg-[var(--kb-bg)] px-2.5 py-1 text-[12px] text-[var(--kb-text)] outline-none"
-        />
-        <a-button size="small" :loading="exporting" @click="onExportCommission">
+      <div class="flex flex-wrap items-center gap-2.5">
+        <input v-model="selectedMonth" type="month" class="kb-month-input" />
+        <a-button :loading="exporting" @click="onExportCommission">
           <template #icon><DownloadOutlined /></template>
           导出月度提成 .xlsx
         </a-button>
-        <a-button size="small" :loading="loading" @click="loadAll">
+        <a-button :loading="loading" @click="loadAll">
           <template #icon><ReloadOutlined /></template>
           刷新
         </a-button>
       </div>
     </div>
 
-    <div v-if="perfNotice" class="rounded-lg border border-[var(--kb-crimson-border)] bg-[var(--kb-crimson-soft)] px-4 py-2.5 text-[12px] text-[var(--kb-crimson)]">
+    <div v-if="perfNotice" class="rounded-md border border-[var(--kb-crimson-border)] bg-[var(--kb-crimson-soft)] px-4 py-3 text-[14px] text-[var(--kb-crimson-text)]">
       {{ perfNotice }}
     </div>
 
-    <div v-if="perf?.total" class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-      <div class="kb-card p-3.5">
-        <div class="text-[12px] text-[var(--kb-muted)]">全店净有效业绩（{{ perf.month }}）</div>
-        <div class="mt-1 text-[22px] font-semibold"><MoneyText :fen="perf.total.amount" /></div>
+    <section v-if="perf?.total" class="kb-metrics-ruler grid-cols-2 lg:grid-cols-4">
+      <div class="kb-metric-item">
+        <div class="kb-metric-label">全店净有效业绩（{{ perf.month }}）</div>
+        <div class="kb-metric-val"><MoneyText :fen="perf.total.amount" display /></div>
+        <div class="kb-metric-sub">已扣减退款与反结冲回</div>
       </div>
-      <div class="kb-card p-3.5">
-        <div class="text-[12px] text-[var(--kb-muted)]">员工应付提成合计</div>
-        <div class="mt-1 text-[22px] font-semibold"><MoneyText :fen="perf.total.commission" /></div>
+      <div class="kb-metric-item">
+        <div class="kb-metric-label">员工应付提成合计</div>
+        <div class="kb-metric-val"><MoneyText :fen="perf.total.commission" display /></div>
+        <div class="kb-metric-sub">不含店主账号</div>
       </div>
-      <div class="kb-card p-3.5">
-        <div class="text-[12px] text-[var(--kb-muted)]">会员实充业绩（不含迁入）</div>
-        <div class="mt-1 text-[22px] font-semibold"><MoneyText :fen="perf.total.topupAmount" /></div>
+      <div class="kb-metric-item">
+        <div class="kb-metric-label">会员实充业绩</div>
+        <div class="kb-metric-val"><MoneyText :fen="perf.total.topupAmount" display /></div>
+        <div class="kb-metric-sub">不含老店迁入期初余额</div>
       </div>
-      <div class="kb-card p-3.5">
-        <div class="text-[12px] text-[var(--kb-muted)]">敏感操作审计记录</div>
-        <div class="kb-num mt-1 text-[22px] font-semibold">{{ opLogTotal }} 条</div>
+      <div class="kb-metric-item">
+        <div class="kb-metric-label">敏感操作审计记录</div>
+        <div class="kb-metric-val">{{ opLogTotal }}</div>
+        <div class="kb-metric-sub">本店累计审计留痕条数</div>
       </div>
-    </div>
+    </section>
 
-    <div class="kb-card p-4">
-      <a-tabs v-model:activeKey="activeTab" size="small">
-        <a-tab-pane key="perf" :tab="`月度提成核算表 (${perf?.list?.length || 0})`">
+    <a-tabs v-model:activeKey="activeTab">
+      <a-tab-pane key="perf" :tab="`月度提成核算 (${perf?.list?.length || 0})`">
+        <div class="kb-ledger">
           <vxe-table
             :data="perf?.list || []"
-            border="inner"
-            size="small"
-            height="460"
+            border="none"
+            height="480"
             :scroll-y="{ enabled: true, gt: 30 }"
             :loading="loading"
           >
-            <vxe-column field="name" title="员工" width="120" />
-            <vxe-column field="orderCount" title="单数" width="76" align="right" />
-            <vxe-column title="结清业绩" width="120" align="right">
+            <vxe-column title="员工 / 单数" width="155">
+              <template #default="{ row }">
+                <div class="text-[15px] font-medium">{{ row.name }}</div>
+                <div class="kb-num mt-0.5 text-[13px] text-[var(--kb-muted)]">{{ row.orderCount }} 单</div>
+              </template>
+            </vxe-column>
+            <vxe-column title="结清业绩" width="135" align="right">
               <template #default="{ row }"><MoneyText :fen="row.grossAmount" /></template>
             </vxe-column>
-            <vxe-column title="退款/反结冲回" width="130" align="right">
+            <vxe-column title="退款/反结冲回" width="145" align="right">
               <template #default="{ row }">
                 <MoneyText :fen="-(row.refundAmount + row.reopenAmount)" :danger="row.refundAmount + row.reopenAmount > 0" />
               </template>
             </vxe-column>
-            <vxe-column title="充值业绩" width="115" align="right">
+            <vxe-column title="充值业绩" width="130" align="right">
               <template #default="{ row }"><MoneyText :fen="row.topupAmount" /></template>
             </vxe-column>
-            <vxe-column title="净有效业绩" width="125" align="right">
-              <template #default="{ row }"><MoneyText :fen="row.amount" /></template>
+            <vxe-column title="净有效业绩" width="140" align="right">
+              <template #default="{ row }"><span class="font-medium"><MoneyText :fen="row.amount" /></span></template>
             </vxe-column>
-            <vxe-column title="退款扣回提成" width="120" align="right">
+            <vxe-column title="退款扣回提成" width="135" align="right">
               <template #default="{ row }"><MoneyText :fen="-row.clawback" :danger="row.clawback > 0" /></template>
             </vxe-column>
-            <vxe-column title="应付提成" width="120" align="right">
+            <vxe-column title="应付提成" width="135" align="right">
               <template #default="{ row }">
-                <span v-if="row.owner" class="text-[11px] text-[var(--kb-muted)]">店主不计</span>
-                <MoneyText v-else :fen="row.commission" />
+                <span v-if="row.owner" class="text-[13px] text-[var(--kb-muted)]">店主不计</span>
+                <span v-else class="font-medium"><MoneyText :fen="row.commission" /></span>
               </template>
             </vxe-column>
           </vxe-table>
-        </a-tab-pane>
+        </div>
+      </a-tab-pane>
 
-        <a-tab-pane key="oplogs" :tab="`操作审计日志 (${opLogs.length})`">
+      <a-tab-pane key="oplogs" :tab="`操作审计日志 (${opLogs.length})`">
+        <div class="kb-ledger">
           <vxe-table
             :data="opLogs"
-            border="inner"
-            size="small"
-            height="460"
+            border="none"
+            height="480"
             :scroll-y="{ enabled: true, gt: 40 }"
             :loading="loading"
           >
-            <vxe-column field="operatedAt" title="操作时间" width="165" />
-            <vxe-column field="operatorName" title="操作人" width="110" />
-            <vxe-column title="动作标识" width="175">
+            <vxe-column title="时间与操作人" width="205">
               <template #default="{ row }">
-                <span class="kb-badge" :class="String(row.actionType).includes('EXCEL') ? 'is-crimson' : ''">
+                <div class="kb-num text-[14px]">{{ row.operatedAt }}</div>
+                <div class="mt-0.5 text-[13px] text-[var(--kb-muted)]">{{ row.operatorName }}</div>
+              </template>
+            </vxe-column>
+            <vxe-column title="动作标识" width="195">
+              <template #default="{ row }">
+                <span class="kb-code-tag" :class="String(row.actionType).includes('EXCEL') ? '!text-[var(--kb-crimson-text)]' : ''">
                   {{ row.actionType }}
                 </span>
               </template>
             </vxe-column>
             <vxe-column field="summary" title="审计摘要" min-width="260" />
           </vxe-table>
-        </a-tab-pane>
+        </div>
+      </a-tab-pane>
 
-        <a-tab-pane key="staff" :tab="`门店在职人员 (${staffList.length})`">
-          <vxe-table :data="staffList" border="inner" size="small" height="460" :loading="loading">
-            <vxe-column field="nickname" title="姓名" width="120" />
-            <vxe-column field="username" title="登录账号" width="150" />
-            <vxe-column title="岗位" width="130">
+      <a-tab-pane key="staff" :tab="`在职人员 (${staffList.length})`">
+        <div class="kb-ledger">
+          <vxe-table :data="staffList" border="none" height="480" :loading="loading">
+            <vxe-column title="姓名与账号" width="195">
               <template #default="{ row }">
-                <span class="kb-badge">{{ row.owner ? '门店店主' : row.positionName || '未分配' }}</span>
+                <div class="text-[15px] font-medium">{{ row.nickname }}</div>
+                <div class="kb-num mt-0.5 text-[13px] text-[var(--kb-muted)]">{{ row.username }}</div>
               </template>
             </vxe-column>
-            <vxe-column title="状态" width="90">
+            <vxe-column title="岗位" width="145">
               <template #default="{ row }">
-                <span class="kb-badge" :class="row.status !== 0 ? 'is-crimson' : ''">{{ row.status === 0 ? '在职' : '已停用' }}</span>
+                <span>{{ row.owner ? '门店店主' : row.positionName || '未分配' }}</span>
               </template>
             </vxe-column>
-            <vxe-column field="loginDate" title="最近登录" min-width="160" />
+            <vxe-column title="状态" width="105">
+              <template #default="{ row }">
+                <span class="kb-status" :class="row.status !== 0 ? 'is-crimson' : 'is-muted'">{{ row.status === 0 ? '在职' : '已停用' }}</span>
+              </template>
+            </vxe-column>
+            <vxe-column title="最近登录" min-width="175">
+              <template #default="{ row }"><span class="kb-num text-[var(--kb-muted)]">{{ row.loginDate || '—' }}</span></template>
+            </vxe-column>
           </vxe-table>
-        </a-tab-pane>
-      </a-tabs>
-    </div>
+        </div>
+      </a-tab-pane>
+    </a-tabs>
   </div>
 </template>

@@ -105,7 +105,7 @@ async function saveAgent() {
         settleFreezeDays: agentModal.settleFreezeDays,
         remark: agentModal.remark.trim() || undefined
       })
-      message.success('代理商创建成功，已生成 8 位专属邀请码')
+      message.success('代理商已创建，并生成 8 位专属邀请码')
     }
     agentModal.open = false
     await loadAgents()
@@ -117,7 +117,7 @@ async function saveAgent() {
 async function toggleAgentStatus(row: AgentSummaryVO) {
   const next = row.status === 1 ? 2 : 1
   await setPlatformAgentStatus(row.id, next)
-  message.success(next === 1 ? '已启用该代理' : '已停用该代理并立即吊销全部代理令牌')
+  message.success(next === 1 ? '已启用该代理' : '已停用该代理并吊销在线令牌')
   await loadAgents()
 }
 
@@ -231,7 +231,7 @@ async function submitMarkPaid() {
       bankVoucher: paidModal.bankVoucher.trim(),
       remark: paidModal.remark.trim() || undefined
     })
-    message.success('已标记打款完成并登记银行回单号')
+    message.success('已登记银行打款回单号')
     paidModal.open = false
     await loadPayouts()
   } finally {
@@ -251,196 +251,277 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="kb-panel p-4">
+  <div class="kb-page">
+    <div class="kb-page-head">
+      <div>
+        <h1 class="kb-page-title">渠道代理与分润</h1>
+        <p class="kb-page-sub">管理单级直推代理商、永久绑店归属、T+1 分润结算及对公打款回单。</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <a-button type="primary" @click="openCreateAgent">
+          <template #icon><PlusOutlined /></template>
+          新增代理商
+        </a-button>
+        <a-button @click="openBind()">
+          <template #icon><LinkOutlined /></template>
+          绑定门店
+        </a-button>
+        <a-button @click="settleModal.open = true">T+1 结算</a-button>
+        <a-button @click="genModal.open = true">生成打款单</a-button>
+      </div>
+    </div>
+
     <a-tabs v-model:active-key="activeTab">
-      <a-tab-pane key="agents" tab="单级渠道代理管理">
-        <div class="mb-3 flex flex-wrap items-center gap-2">
-          <a-button type="primary" @click="openCreateAgent">
-            <template #icon><PlusOutlined /></template>
-            新增代理商
-          </a-button>
-          <a-button @click="openBind()">
-            <template #icon><LinkOutlined /></template>
-            永久绑定门店
-          </a-button>
-          <a-button @click="settleModal.open = true">触发 T+1 日账结算</a-button>
-          <a-button @click="genModal.open = true">生成打款结算单</a-button>
-          <a-button class="ml-auto" :loading="loading" @click="loadAgents">
+      <a-tab-pane key="agents" :tab="`渠道代理商 (${agents.length})`">
+        <div class="kb-ledger hidden md:block">
+          <vxe-table :data="agents" :loading="loading" border="none" show-overflow="tooltip">
+            <vxe-column title="代理商与账号" min-width="200">
+              <template #default="{ row }">
+                <div class="flex items-center gap-2">
+                  <span class="text-[15px] font-medium text-[var(--kb-text)]">{{ row.name }}</span>
+                  <span class="kb-num text-[13px] text-[var(--kb-subtle)]">#{{ row.id }}</span>
+                </div>
+                <div class="kb-num mt-0.5 text-[13px] text-[var(--kb-muted)]">{{ row.phone }}</div>
+              </template>
+            </vxe-column>
+            <vxe-column title="专属邀请码" width="140">
+              <template #default="{ row }">
+                <span class="kb-code-tag">{{ row.inviteCode }}</span>
+              </template>
+            </vxe-column>
+            <vxe-column title="分润比例与冻结期" width="165" align="right">
+              <template #default="{ row }">
+                <div class="kb-num text-[15px] font-medium">{{ formatBp(row.rateBp) }}</div>
+                <div class="kb-num mt-0.5 text-[13px] text-[var(--kb-muted)]">冻结 {{ row.settleFreezeDays }} 天</div>
+              </template>
+            </vxe-column>
+            <vxe-column title="名下门店 / 滚转负额" width="175" align="right">
+              <template #default="{ row }">
+                <div class="kb-num text-[14.5px]">{{ row.shopCount }} 家门店</div>
+                <div class="mt-0.5 text-[13px] text-[var(--kb-muted)]">
+                  滚转 <MoneyText :fen="row.carryBalanceFen" />
+                </div>
+              </template>
+            </vxe-column>
+            <vxe-column title="状态" width="110">
+              <template #default="{ row }">
+                <span class="kb-status" :class="row.status === 1 ? 'is-muted' : 'is-crimson'">
+                  {{ row.status === 1 ? '正常启用' : '已停用' }}
+                </span>
+              </template>
+            </vxe-column>
+            <vxe-column title="操作" width="210" align="right">
+              <template #default="{ row }">
+                <div class="inline-flex items-center justify-end gap-1">
+                  <button type="button" class="kb-link-btn" @click="openEditAgent(row)">编辑</button>
+                  <button type="button" class="kb-link-btn" @click="openBind(row)">绑店</button>
+                  <button
+                    type="button"
+                    class="kb-link-btn"
+                    :class="row.status === 1 ? 'is-danger' : 'is-primary'"
+                    @click="toggleAgentStatus(row)"
+                  >
+                    {{ row.status === 1 ? '停用' : '启用' }}
+                  </button>
+                </div>
+              </template>
+            </vxe-column>
+          </vxe-table>
+        </div>
+
+        <div class="kb-mobile-list md:hidden">
+          <article v-for="row in agents" :key="row.id" class="kb-mobile-card" :class="{ 'is-alert': row.status !== 1 }">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="text-[16px] font-semibold">{{ row.name }}</span>
+                  <span class="kb-code-tag">{{ row.inviteCode }}</span>
+                </div>
+                <div class="kb-num mt-1 text-[13.5px] text-[var(--kb-muted)]">{{ row.phone }}</div>
+              </div>
+              <span class="kb-status" :class="row.status === 1 ? 'is-muted' : 'is-crimson'">
+                {{ row.status === 1 ? '启用' : '停用' }}
+              </span>
+            </div>
+            <div class="my-3.5 grid grid-cols-3 gap-2 border-y border-[var(--kb-border)] py-3">
+              <div>
+                <div class="text-[13px] text-[var(--kb-muted)]">分润比例</div>
+                <div class="kb-num mt-0.5 text-[15px] font-medium">{{ formatBp(row.rateBp) }}</div>
+              </div>
+              <div>
+                <div class="text-[13px] text-[var(--kb-muted)]">冻结期</div>
+                <div class="kb-num mt-0.5 text-[15px] font-medium">{{ row.settleFreezeDays }} 天</div>
+              </div>
+              <div>
+                <div class="text-[13px] text-[var(--kb-muted)]">绑定门店</div>
+                <div class="kb-num mt-0.5 text-[15px] font-medium">{{ row.shopCount }} 家</div>
+              </div>
+            </div>
+            <div class="grid grid-cols-3 gap-2">
+              <a-button block @click="openEditAgent(row)">编辑</a-button>
+              <a-button block @click="openBind(row)">绑店</a-button>
+              <a-button block :danger="row.status === 1" @click="toggleAgentStatus(row)">
+                {{ row.status === 1 ? '停用' : '启用' }}
+              </a-button>
+            </div>
+          </article>
+        </div>
+      </a-tab-pane>
+
+      <a-tab-pane key="payouts" :tab="`分润打款单 (${payouts.length})`">
+        <div class="mb-5 flex flex-wrap items-center gap-3">
+          <a-select
+            v-model:value="payoutFilterAgentId"
+            allow-clear
+            class="w-full sm:w-[240px]"
+            placeholder="按代理商筛选"
+            :options="agents.map((a) => ({ value: a.id, label: `${a.name} (${a.inviteCode})` }))"
+            @change="loadPayouts"
+          />
+          <a-button class="sm:ml-auto" @click="loadPayouts">
             <template #icon><ReloadOutlined /></template>
             刷新
           </a-button>
         </div>
 
-        <vxe-table :data="agents" :loading="loading" border="inner" stripe size="small" max-height="520">
-          <vxe-column field="id" title="ID" width="66" align="right" />
-          <vxe-column field="name" title="代理姓名" min-width="120" />
-          <vxe-column field="phone" title="手机号" width="130">
-            <template #default="{ row }"><span class="kb-num">{{ row.phone }}</span></template>
-          </vxe-column>
-          <vxe-column field="inviteCode" title="专属邀请码" width="120">
-            <template #default="{ row }"><span class="kb-badge kb-num">{{ row.inviteCode }}</span></template>
-          </vxe-column>
-          <vxe-column title="分润比例" width="96" align="right">
-            <template #default="{ row }"><span class="kb-num">{{ formatBp(row.rateBp) }}</span></template>
-          </vxe-column>
-          <vxe-column title="冻结天数" width="84" align="right">
-            <template #default="{ row }"><span class="kb-num">{{ row.settleFreezeDays }} 天</span></template>
-          </vxe-column>
-          <vxe-column title="绑定门店数" width="96" align="right">
-            <template #default="{ row }"><span class="kb-num">{{ row.shopCount }}</span></template>
-          </vxe-column>
-          <vxe-column title="负额滚转余额" width="120" align="right">
-            <template #default="{ row }"><MoneyText :fen="row.carryBalanceFen" /></template>
-          </vxe-column>
-          <vxe-column title="状态" width="84">
-            <template #default="{ row }">
-              <span class="kb-badge" :class="row.status === 1 ? 'is-ok' : 'is-crimson'">
-                {{ row.status === 1 ? '启用' : '停用' }}
-              </span>
-            </template>
-          </vxe-column>
-          <vxe-column title="操作" width="210" fixed="right">
-            <template #default="{ row }">
-              <a-button size="small" type="link" @click="openEditAgent(row)">编辑</a-button>
-              <a-button size="small" type="link" @click="openBind(row)">绑店</a-button>
-              <a-button size="small" type="link" :danger="row.status === 1" @click="toggleAgentStatus(row)">
-                {{ row.status === 1 ? '停用' : '启用' }}
-              </a-button>
-            </template>
-          </vxe-column>
-        </vxe-table>
-      </a-tab-pane>
-
-      <a-tab-pane key="payouts" tab="分润打款结算台">
-        <div class="mb-3 flex flex-wrap items-center gap-2">
-          <a-select
-            v-model:value="payoutFilterAgentId"
-            allow-clear
-            style="width: 220px"
-            placeholder="按代理商筛选"
-            :options="agents.map((a) => ({ value: a.id, label: `${a.name} (${a.inviteCode})` }))"
-            @change="loadPayouts"
-          />
-          <a-button type="primary" @click="genModal.open = true">生成过冻结期打款单</a-button>
-          <a-button class="ml-auto" @click="loadPayouts">刷新</a-button>
+        <div class="kb-ledger hidden md:block">
+          <vxe-table :data="payouts" border="none" show-overflow="tooltip">
+            <vxe-column title="打款单与月份" min-width="210">
+              <template #default="{ row }">
+                <div class="kb-num text-[14.5px] font-medium">{{ row.payoutNo }}</div>
+                <div class="kb-num mt-0.5 text-[13px] text-[var(--kb-muted)]">
+                  代理 #{{ row.agentId }} · {{ row.settleMonth }} · 截止 {{ row.freezeCutoffDate }}
+                </div>
+              </template>
+            </vxe-column>
+            <vxe-column title="毛分润 / 期初滚转" width="175" align="right">
+              <template #default="{ row }">
+                <div><MoneyText :fen="row.grossCommissionFen" /></div>
+                <div class="mt-0.5 text-[13px] text-[var(--kb-muted)]">滚转 <MoneyText :fen="row.carryInFen" muted /></div>
+              </template>
+            </vxe-column>
+            <vxe-column title="应付打款额" width="145" align="right">
+              <template #default="{ row }"><span class="text-[15px] font-medium"><MoneyText :fen="row.payableFen" /></span></template>
+            </vxe-column>
+            <vxe-column title="状态与回单" min-width="190">
+              <template #default="{ row }">
+                <div class="kb-status" :class="row.status === 1 ? 'is-muted' : 'is-crimson'">
+                  {{ row.status === 1 ? '已打款' : '待打款' }}
+                </div>
+                <div v-if="row.bankVoucher" class="kb-num mt-0.5 truncate text-[13px] text-[var(--kb-muted)]">
+                  回单 {{ row.bankVoucher }} · {{ formatDateTime(row.paidAt) }}
+                </div>
+              </template>
+            </vxe-column>
+            <vxe-column title="操作" width="120" align="right">
+              <template #default="{ row }">
+                <a-button v-if="row.status === 0" type="primary" @click="openMarkPaid(row)">
+                  <template #icon><CheckOutlined /></template>
+                  标记打款
+                </a-button>
+                <span v-else class="text-[13.5px] text-[var(--kb-muted)]">已完成</span>
+              </template>
+            </vxe-column>
+          </vxe-table>
         </div>
 
-        <vxe-table :data="payouts" border="inner" stripe size="small" max-height="520">
-          <vxe-column field="payoutNo" title="打款单号" width="190">
-            <template #default="{ row }"><span class="kb-num text-xs">{{ row.payoutNo }}</span></template>
-          </vxe-column>
-          <vxe-column field="agentId" title="代理ID" width="80" align="right" />
-          <vxe-column field="settleMonth" title="结算月" width="90" />
-          <vxe-column field="freezeCutoffDate" title="冻结截止日" width="110" />
-          <vxe-column title="本期毛分润" width="118" align="right">
-            <template #default="{ row }"><MoneyText :fen="row.grossCommissionFen" /></template>
-          </vxe-column>
-          <vxe-column title="期初滚转" width="110" align="right">
-            <template #default="{ row }"><MoneyText :fen="row.carryInFen" /></template>
-          </vxe-column>
-          <vxe-column title="应付打款额" width="120" align="right">
-            <template #default="{ row }"><MoneyText :fen="row.payableFen" /></template>
-          </vxe-column>
-          <vxe-column title="状态" width="96">
-            <template #default="{ row }">
-              <span class="kb-badge" :class="row.status === 1 ? 'is-ok' : 'is-crimson'">
+        <div class="kb-mobile-list md:hidden">
+          <article v-for="row in payouts" :key="row.id" class="kb-mobile-card" :class="{ 'is-alert': row.status === 0 }">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="kb-num truncate text-[15px] font-semibold">{{ row.payoutNo }}</div>
+                <div class="kb-num mt-0.5 text-[13px] text-[var(--kb-muted)]">{{ row.settleMonth }} · 代理 #{{ row.agentId }}</div>
+              </div>
+              <div class="text-right text-[16px] font-semibold"><MoneyText :fen="row.payableFen" /></div>
+            </div>
+            <div class="my-3 flex items-center justify-between border-y border-[var(--kb-border)] py-2.5 text-[13.5px]">
+              <span class="text-[var(--kb-muted)]">打款状态</span>
+              <span class="kb-status" :class="row.status === 1 ? 'is-muted' : 'is-crimson'">
                 {{ row.status === 1 ? '已打款' : '待打款' }}
               </span>
-            </template>
-          </vxe-column>
-          <vxe-column field="bankVoucher" title="银行回单号" min-width="150" />
-          <vxe-column title="打款时间" width="150">
-            <template #default="{ row }"><span class="kb-num text-xs">{{ formatDateTime(row.paidAt) }}</span></template>
-          </vxe-column>
-          <vxe-column title="操作" width="110" fixed="right">
-            <template #default="{ row }">
-              <a-button v-if="row.status === 0" size="small" type="primary" @click="openMarkPaid(row)">
-                <template #icon><CheckOutlined /></template>
-                标记打款
-              </a-button>
-              <span v-else class="text-xs text-[var(--kb-muted)]">已完成</span>
-            </template>
-          </vxe-column>
-        </vxe-table>
+            </div>
+            <a-button v-if="row.status === 0" type="primary" block class="!h-[42px]" @click="openMarkPaid(row)">
+              标记已打款并填回单号
+            </a-button>
+            <div v-else class="kb-num text-[13px] text-[var(--kb-muted)]">回单号：{{ row.bankVoucher || '—' }}</div>
+          </article>
+        </div>
       </a-tab-pane>
     </a-tabs>
 
-    <!-- 新增/编辑代理弹窗 -->
+    <!-- 弹窗组 -->
     <a-modal
       v-model:open="agentModal.open"
       :title="agentModal.editingId ? '编辑代理商配置' : '新增单级渠道代理商'"
       :confirm-loading="agentModal.saving"
       @ok="saveAgent"
     >
-      <div class="space-y-3">
+      <div class="space-y-4 py-1">
         <div>
-          <div class="mb-1 text-xs text-[var(--kb-muted)]">姓名</div>
+          <label class="kb-field-label">姓名</label>
           <a-input v-model:value="agentModal.name" />
         </div>
         <div v-if="!agentModal.editingId">
-          <div class="mb-1 text-xs text-[var(--kb-muted)]">11 位手机号</div>
+          <label class="kb-field-label">11 位手机号</label>
           <a-input v-model:value="agentModal.phone" maxlength="11" />
         </div>
         <div>
-          <div class="mb-1 text-xs text-[var(--kb-muted)]">{{ agentModal.editingId ? '重置登录密码（留空不改，改后立即踢下线）' : '初始密码（6–16 位）' }}</div>
+          <label class="kb-field-label">{{ agentModal.editingId ? '重置登录密码（留空不改，改后立即踢下线）' : '初始密码（6–16 位）' }}</label>
           <a-input-password v-model:value="agentModal.password" />
         </div>
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <div class="mb-1 text-xs text-[var(--kb-muted)]">分润比例（bp，1–500，20=0.20%）</div>
+            <label class="kb-field-label">分润比例（bp，20=0.20%）</label>
             <a-input-number v-model:value="agentModal.rateBp" :min="1" :max="500" style="width: 100%" />
           </div>
           <div>
-            <div class="mb-1 text-xs text-[var(--kb-muted)]">分润冻结天数（默认 7 天）</div>
+            <label class="kb-field-label">分润冻结天数（默认 7 天）</label>
             <a-input-number v-model:value="agentModal.settleFreezeDays" :min="0" :max="60" style="width: 100%" />
           </div>
         </div>
         <div>
-          <div class="mb-1 text-xs text-[var(--kb-muted)]">备注</div>
+          <label class="kb-field-label">备注</label>
           <a-input v-model:value="agentModal.remark" />
         </div>
       </div>
     </a-modal>
 
-    <!-- 绑定门店弹窗 -->
     <a-modal v-model:open="bindModal.open" title="将门店永久绑定至直推代理" :confirm-loading="bindModal.saving" @ok="submitBind">
-      <div class="space-y-3">
+      <div class="space-y-4 py-1">
         <div>
-          <div class="mb-1 text-xs text-[var(--kb-muted)]">选择门店（一店一代理，绑定后不可改绑）</div>
+          <label class="kb-field-label">选择门店（一店一代理，绑定后不可改绑）</label>
           <a-select
             v-model:value="bindModal.tenantId"
             show-search
             style="width: 100%"
-            :options="shops.map((s) => ({ value: s.tenantId, label: `#${s.tenantId} ${s.shopName}` }))"
+            :options="shops.map((s) => ({ value: s.tenantId, label: `${s.shopName} (#${s.tenantId})` }))"
           />
         </div>
         <div>
-          <div class="mb-1 text-xs text-[var(--kb-muted)]">代理 8 位专属邀请码</div>
+          <label class="kb-field-label">代理 8 位专属邀请码</label>
           <a-input v-model:value="bindModal.inviteCode" />
         </div>
         <div>
-          <div class="mb-1 text-xs text-[var(--kb-muted)]">单店比例覆写（bp，可选）</div>
+          <label class="kb-field-label">单店比例覆写（bp，可选）</label>
           <a-input-number v-model:value="bindModal.rateBpOverride" :min="1" :max="500" style="width: 100%" />
         </div>
       </div>
     </a-modal>
 
-    <!-- T+1 日账结算弹窗 -->
-    <a-modal v-model:open="settleModal.open" title="触发历史营业日 T+1 代理日账结算" :confirm-loading="settleModal.saving" @ok="submitSettleDay">
-      <div class="space-y-3">
+    <a-modal v-model:open="settleModal.open" title="触发历史营业日 T+1 结算" :confirm-loading="settleModal.saving" @ok="submitSettleDay">
+      <div class="space-y-4 py-1">
         <div>
-          <div class="mb-1 text-xs text-[var(--kb-muted)]">历史营业日（YYYY-MM-DD，不可选今日或未来）</div>
+          <label class="kb-field-label">历史营业日（YYYY-MM-DD）</label>
           <a-input v-model:value="settleModal.bizDate" />
         </div>
         <a-checkbox v-model:checked="settleModal.includeMock">联调模式包含 mock 模拟通道</a-checkbox>
       </div>
     </a-modal>
 
-    <!-- 生成打款结算单弹窗 -->
     <a-modal v-model:open="genModal.open" title="生成过冻结期打款结算单" :confirm-loading="genModal.saving" @ok="submitGenPayout">
-      <div class="space-y-3">
+      <div class="space-y-4 py-1">
         <div>
-          <div class="mb-1 text-xs text-[var(--kb-muted)]">选择代理商</div>
+          <label class="kb-field-label">选择代理商</label>
           <a-select
             v-model:value="genModal.agentId"
             style="width: 100%"
@@ -449,31 +530,30 @@ onMounted(async () => {
         </div>
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <div class="mb-1 text-xs text-[var(--kb-muted)]">结算月份（YYYY-MM）</div>
+            <label class="kb-field-label">结算月份（YYYY-MM）</label>
             <a-input v-model:value="genModal.settleMonth" />
           </div>
           <div>
-            <div class="mb-1 text-xs text-[var(--kb-muted)]">冻结截止日（可选）</div>
-            <a-input v-model:value="genModal.cutoffDate" placeholder="留空自动按冻结天数" />
+            <label class="kb-field-label">冻结截止日（可选）</label>
+            <a-input v-model:value="genModal.cutoffDate" placeholder="留空按冻结天数" />
           </div>
         </div>
       </div>
     </a-modal>
 
-    <!-- 标记打款弹窗 -->
     <a-modal
       v-model:open="paidModal.open"
       :title="`标记已打款 · ${paidModal.payoutNo}`"
       :confirm-loading="paidModal.saving"
       @ok="submitMarkPaid"
     >
-      <div class="space-y-3">
+      <div class="space-y-4 py-1">
         <div>
-          <div class="mb-1 text-xs text-[var(--kb-muted)]">银行打款回单号（必填）</div>
+          <label class="kb-field-label">银行打款回单号（必填）</label>
           <a-input v-model:value="paidModal.bankVoucher" placeholder="输入对公网银电子回单号" />
         </div>
         <div>
-          <div class="mb-1 text-xs text-[var(--kb-muted)]">备注（可选）</div>
+          <label class="kb-field-label">备注（可选）</label>
           <a-input v-model:value="paidModal.remark" />
         </div>
       </div>

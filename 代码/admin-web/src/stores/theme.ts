@@ -1,17 +1,20 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { theme as antdTheme } from 'ant-design-vue'
+import type { ThemeConfig } from 'ant-design-vue/es/config-provider/context'
 import { getStoredAiDrawer, getStoredTheme, setStoredAiDrawer, setStoredTheme } from '@/utils/storage'
+
+const SIDEBAR_KEY = 'onekb_admin_sidebar_collapsed'
 
 export const useThemeStore = defineStore('theme', () => {
   const mode = ref<'dark' | 'light'>(getStoredTheme())
+  const sidebarCollapsed = ref<boolean>(localStorage.getItem(SIDEBAR_KEY) === '1')
   const aiDrawerOpen = ref<boolean>(getStoredAiDrawer())
-  const sidebarCollapsed = ref<boolean>(false)
 
-  function applyDomClass(next: 'dark' | 'light') {
-    const el = document.documentElement
-    el.classList.remove('dark', 'light')
-    el.classList.add(next)
+  function applyDomClass(m: 'dark' | 'light') {
+    const html = document.documentElement
+    html.classList.remove('dark', 'light')
+    html.classList.add(m)
   }
 
   applyDomClass(mode.value)
@@ -20,6 +23,17 @@ export const useThemeStore = defineStore('theme', () => {
     mode.value = mode.value === 'dark' ? 'light' : 'dark'
     setStoredTheme(mode.value)
     applyDomClass(mode.value)
+  }
+
+  function setMode(m: 'dark' | 'light') {
+    mode.value = m
+    setStoredTheme(m)
+    applyDomClass(m)
+  }
+
+  function toggleSidebar() {
+    sidebarCollapsed.value = !sidebarCollapsed.value
+    localStorage.setItem(SIDEBAR_KEY, sidebarCollapsed.value ? '1' : '0')
   }
 
   function setAiDrawer(open: boolean) {
@@ -31,45 +45,63 @@ export const useThemeStore = defineStore('theme', () => {
     setAiDrawer(!aiDrawerOpen.value)
   }
 
-  function toggleSidebar() {
-    sidebarCollapsed.value = !sidebarCollapsed.value
-  }
-
-  /** Ant Design Vue 全局主题：严格 6.3 90/8/2 黑曜石与绯烟红，全站禁用任何琥珀黄 */
-  const antdThemeConfig = computed(() => {
+  const antdThemeConfig = computed<ThemeConfig>(() => {
     const isDark = mode.value === 'dark'
     return {
       algorithm: isDark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
       token: {
-        colorPrimary: '#C4253D',
-        colorInfo: '#CFD6E6',
-        colorSuccess: isDark ? '#2FA86E' : '#1F8A58',
-        colorWarning: '#C4253D',
-        colorError: '#C4253D',
-        colorBgBase: isDark ? '#060609' : '#F4F5F8',
-        colorBgContainer: isDark ? '#0F0F14' : '#FFFFFF',
-        colorBgElevated: isDark ? '#17171F' : '#FFFFFF',
-        colorBorder: isDark ? 'rgba(207, 214, 230, 0.12)' : 'rgba(17, 19, 26, 0.12)',
-        colorBorderSecondary: isDark ? 'rgba(207, 214, 230, 0.08)' : 'rgba(17, 19, 26, 0.08)',
-        colorText: isDark ? '#E5E8F0' : '#11131A',
-        colorTextSecondary: isDark ? '#CFD6E6' : '#303545',
-        colorTextTertiary: isDark ? '#8890A4' : '#687086',
+        // 6.3 终定 90 / 8 / 2：绯烟红为唯一强调色，全站零琥珀黄
+        colorPrimary: isDark ? '#C4253D' : '#B82036',
+        colorInfo: isDark ? '#C4253D' : '#B82036',
+        colorError: isDark ? '#E5485E' : '#B82036',
+        colorWarning: isDark ? '#E5485E' : '#B82036',
+        colorSuccess: isDark ? '#38B87C' : '#1F8A58',
+        colorBgBase: isDark ? '#060609' : '#F7F8FA',
+        colorBgContainer: isDark ? '#0B0C11' : '#FFFFFF',
+        colorBgElevated: isDark ? '#12141C' : '#FFFFFF',
+        colorTextBase: isDark ? '#EDF0F7' : '#10131A',
+        colorTextSecondary: isDark ? '#939EB4' : '#5C677D',
+        colorBorder: isDark ? 'rgba(216, 224, 240, 0.14)' : '#D5DCE6',
+        colorBorderSecondary: isDark ? 'rgba(216, 224, 240, 0.085)' : '#E5E8EF',
         borderRadius: 6,
-        fontSize: 13,
-        fontFamily: "-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif"
+        fontSize: 14,
+        controlHeight: 38,
+        fontFamily:
+          "'Inter Variable', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Noto Sans SC', 'Microsoft YaHei', sans-serif"
+      },
+      components: {
+        Button: {
+          controlHeight: 38,
+          controlHeightSM: 34,
+          paddingInline: 16
+        },
+        Input: {
+          controlHeight: 38,
+          paddingInline: 12
+        },
+        Select: {
+          controlHeight: 38
+        },
+        Modal: {
+          contentBg: isDark ? '#0E1016' : '#FFFFFF',
+          headerBg: isDark ? '#0E1016' : '#FFFFFF'
+        },
+        Drawer: {
+          colorBgElevated: isDark ? '#0B0C11' : '#FFFFFF'
+        }
       }
     }
   })
 
   return {
     mode,
-    isDark: computed(() => mode.value === 'dark'),
-    aiDrawerOpen,
     sidebarCollapsed,
-    antdThemeConfig,
+    aiDrawerOpen,
     toggleTheme,
-    setAiDrawer,
+    setMode,
+    toggleSidebar,
     toggleAiDrawer,
-    toggleSidebar
+    setAiDrawer,
+    antdThemeConfig
   }
 })

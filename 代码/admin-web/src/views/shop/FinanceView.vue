@@ -166,86 +166,49 @@ onMounted(loadAll)
 </script>
 
 <template>
-  <div class="space-y-4">
-    <!-- 顶部标题与月份筛选 + 四大财务 .xlsx 一键导出 -->
-    <div class="kb-card flex flex-wrap items-center justify-between gap-3 p-4">
+  <div class="kb-page">
+    <!-- 无框大字阶页头 -->
+    <div class="kb-page-head">
       <div>
-        <div class="text-[15px] font-semibold text-[var(--kb-text)]">财务对账总览与四大报表导出</div>
-        <div class="mt-0.5 text-[12px] text-[var(--kb-muted)]">
-          所有金额取自后端整数分，按营业日精准核算；支持白天打印切浅色主题与四大标准 .xlsx 一键导出
-        </div>
+        <h1 class="kb-page-title">财务对账总览</h1>
+        <p class="kb-page-sub">按营业日精准核算实收、交班盲盘与开销，支持一键导出标准对账表及浅色打印。</p>
       </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <a-radio-group v-model:value="rangeMode" size="small" button-style="solid">
-          <a-radio-button value="today">今日</a-radio-button>
-          <a-radio-button value="week">本周</a-radio-button>
-          <a-radio-button value="month">按月</a-radio-button>
-        </a-radio-group>
-        <input
-          v-model="selectedMonth"
-          type="month"
-          class="rounded border border-[var(--kb-border-strong)] bg-[var(--kb-bg)] px-2.5 py-1 text-[12px] text-[var(--kb-text)] outline-none"
-        />
-        <a-button size="small" :loading="loading" @click="loadAll">
+      <div class="flex flex-wrap items-center gap-2.5">
+        <div class="kb-seg-group">
+          <button type="button" class="kb-seg-btn" :class="{ 'is-active': rangeMode === 'today' }" @click="rangeMode = 'today'">今日</button>
+          <button type="button" class="kb-seg-btn" :class="{ 'is-active': rangeMode === 'week' }" @click="rangeMode = 'week'">本周</button>
+          <button type="button" class="kb-seg-btn" :class="{ 'is-active': rangeMode === 'month' }" @click="rangeMode = 'month'">按月</button>
+        </div>
+        <input v-model="selectedMonth" type="month" class="kb-month-input" />
+        <a-button :loading="loading" @click="loadAll">
           <template #icon><ReloadOutlined /></template>
           刷新
         </a-button>
       </div>
     </div>
 
-    <!-- 四大财务对账 .xlsx 一键导出条 -->
-    <div class="kb-card p-4">
-      <div class="mb-2.5 flex items-center justify-between">
-        <span class="text-[13px] font-semibold text-[var(--kb-text)]">四大财务对账 .xlsx 一键导出（Apache Fesod 引擎 · 防公式注入）</span>
-        <span class="text-[11px] text-[var(--kb-muted)]">导出月份：{{ selectedMonth }}</span>
-      </div>
-      <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-        <a-button block :loading="exportingKey === 'rev'" @click="runExport('rev')">
-          <template #icon><DownloadOutlined /></template>
-          ① 月度实收与收款退款总表
-        </a-button>
-        <a-button block :loading="exportingKey === 'shift'" @click="runExport('shift')">
-          <template #icon><DownloadOutlined /></template>
-          ② 交班盲盘与现金收支明细
-        </a-button>
-        <a-button block :loading="exportingKey === 'inv'" @click="runExport('inv')">
-          <template #icon><DownloadOutlined /></template>
-          ③ 进销存11类单据与盘点差异
-        </a-button>
-        <a-button block :loading="exportingKey === 'comm'" @click="runExport('comm')">
-          <template #icon><DownloadOutlined /></template>
-          ④ 员工月度业绩与提成核算表
-        </a-button>
-      </div>
-    </div>
-
-    <!-- 门店待处理通道孤儿单绯烟红预警 -->
+    <!-- 待处理通道孤儿单绯烟红警示 -->
     <div v-if="orphans.length > 0" class="rounded-lg border border-[var(--kb-crimson-border)] bg-[var(--kb-crimson-soft)] p-4">
-      <div class="mb-2 flex items-center justify-between">
-        <div class="flex items-center gap-2 text-[13px] font-semibold text-[var(--kb-crimson)]">
+      <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2 text-[15px] font-semibold text-[var(--kb-crimson-text)]">
           <AlertOutlined />
-          <span>发现 {{ orphans.length }} 笔待处理支付通道孤儿单（客人已扣款但未落单）</span>
+          <span>发现 {{ orphans.length }} 笔待处理通道孤儿单（客人已扣款但未落单）</span>
         </div>
-        <span class="text-[11px] text-[var(--kb-muted)]">核实无误后可一键原路退回</span>
+        <span class="text-[13px] text-[var(--kb-muted)]">核实无误后可原路退回</span>
       </div>
-      <div class="space-y-1.5">
+      <div class="divide-y divide-[var(--kb-crimson-border)]">
         <div
           v-for="o in orphans"
           :key="o.id"
-          class="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--kb-crimson-border)] bg-[var(--kb-surface)] px-3 py-2 text-[12px]"
+          class="flex flex-wrap items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0 text-[14px]"
         >
           <div class="flex flex-wrap items-center gap-3">
-            <span class="kb-badge is-crimson">{{ CHANNEL_LABEL[o.channel] || o.channel }}</span>
-            <span class="kb-num font-semibold text-[var(--kb-crimson)]">{{ formatYuan(o.amount) }}</span>
-            <span class="font-mono text-[11px] text-[var(--kb-text-2)]">{{ o.txnNo }}</span>
-            <span class="text-[var(--kb-muted)]">{{ o.note || '超时关单后到账' }}</span>
+            <span class="kb-status is-crimson">{{ CHANNEL_LABEL[o.channel] || o.channel }}</span>
+            <span class="kb-num font-semibold text-[var(--kb-crimson-text)]">{{ formatYuan(o.amount) }}</span>
+            <span class="kb-num text-[13.5px] text-[var(--kb-text-2)]">{{ o.txnNo }}</span>
+            <span class="text-[13.5px] text-[var(--kb-muted)]">{{ o.note || '超时关单后到账' }}</span>
           </div>
-          <a-button
-            size="small"
-            danger
-            :disabled="writeBlocked"
-            @click="confirmOrphanRefund(o)"
-          >
+          <a-button danger :disabled="writeBlocked" @click="confirmOrphanRefund(o)">
             <template #icon><RollbackOutlined /></template>
             原路退回
           </a-button>
@@ -253,152 +216,180 @@ onMounted(loadAll)
       </div>
     </div>
 
-    <!-- 核心 KPI 四宫格 -->
-    <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-      <div class="kb-card p-4">
-        <div class="text-[12px] text-[var(--kb-muted)]">
+    <!-- 瑞士私行无框核心财务数字标尺 -->
+    <section class="kb-metrics-ruler grid-cols-2 lg:grid-cols-4">
+      <div class="kb-metric-item">
+        <div class="kb-metric-label">
           营业实收（不含卡扣）
-          <span v-if="pulse?.bizPeriodLabel" class="ml-1 text-[11px]">{{ pulse.bizPeriodLabel }}</span>
+          <span v-if="pulse?.bizPeriodLabel" class="ml-1 text-[13px]">{{ pulse.bizPeriodLabel }}</span>
         </div>
-        <div class="mt-1.5 text-[24px] font-semibold">
-          <MoneyText :fen="pulse?.rev ?? 0" />
-        </div>
-        <div class="mt-1 text-[11px] text-[var(--kb-muted)]">结清 {{ pulse?.orders ?? 0 }} 单</div>
+        <div class="kb-metric-val"><MoneyText :fen="pulse?.rev ?? 0" display /></div>
+        <div class="kb-num kb-metric-sub">结清 {{ pulse?.orders ?? 0 }} 单</div>
       </div>
-      <div class="kb-card p-4">
-        <div class="text-[12px] text-[var(--kb-muted)]">会员储值实充本金</div>
-        <div class="mt-1.5 text-[24px] font-semibold">
-          <MoneyText :fen="pulse?.memberTopup ?? 0" />
-        </div>
-        <div class="mt-1 text-[11px] text-[var(--kb-muted)]">老店迁入 MIGRATION_INIT 不计入</div>
+      <div class="kb-metric-item">
+        <div class="kb-metric-label">会员储值实充本金</div>
+        <div class="kb-metric-val"><MoneyText :fen="pulse?.memberTopup ?? 0" display /></div>
+        <div class="kb-metric-sub">不含老店迁入期初余额</div>
       </div>
-      <div class="kb-card p-4">
-        <div class="text-[12px] text-[var(--kb-muted)]">今日退款 / 期间赠酒优惠</div>
-        <div class="mt-1.5 text-[24px] font-semibold">
-          <MoneyText :fen="bossBoard?.refundAmount ?? 0" :danger="(bossBoard?.refundAmount || 0) > 0" />
+      <div class="kb-metric-item">
+        <div class="kb-metric-label">今日退款</div>
+        <div class="kb-metric-val" :class="{ 'is-crimson': (bossBoard?.refundAmount || 0) > 0 }">
+          <MoneyText :fen="bossBoard?.refundAmount ?? 0" display :danger="(bossBoard?.refundAmount || 0) > 0" />
         </div>
-        <div class="mt-1 text-[11px] text-[var(--kb-muted)]">
-          今日退款 {{ bossBoard?.refundCount ?? 0 }} 笔 · 退单 {{ bossBoard?.voidCount ?? 0 }} 份 · 赠酒 {{ formatYuan(pulse?.giftAmount ?? 0) }}
+        <div class="kb-num kb-metric-sub">
+          退款 {{ bossBoard?.refundCount ?? 0 }} 笔 / 退单 {{ bossBoard?.voidCount ?? 0 }} / 赠酒 {{ formatYuan(pulse?.giftAmount ?? 0) }}
         </div>
       </div>
-      <div class="kb-card p-4">
-        <div class="text-[12px] text-[var(--kb-muted)]">月度记账结余（{{ selectedMonth }}）</div>
-        <div class="mt-1.5 text-[24px] font-semibold">
-          <MoneyText v-if="ledgerSummary" :fen="ledgerSummary.balance ?? 0" />
-          <span v-else class="text-[15px] text-[var(--kb-muted)]">未开通记账模块</span>
+      <div class="kb-metric-item">
+        <div class="kb-metric-label">月度记账结余（{{ selectedMonth }}）</div>
+        <div class="kb-metric-val">
+          <MoneyText v-if="ledgerSummary" :fen="ledgerSummary.balance ?? 0" display />
+          <span v-else class="text-[18px] text-[var(--kb-muted)]">未开通记账</span>
         </div>
-        <div v-if="ledgerSummary" class="mt-1 text-[11px] text-[var(--kb-muted)]">
-          月支出 {{ formatYuan(ledgerSummary.expense ?? 0) }}（含手续费 {{ formatYuan(feeExpenseFen) }}）
+        <div v-if="ledgerSummary" class="kb-num kb-metric-sub">
+          支出 {{ formatYuan(ledgerSummary.expense ?? 0) }}（手续费 {{ formatYuan(feeExpenseFen) }}）
         </div>
       </div>
-    </div>
+    </section>
 
-    <!-- 收款渠道分项条 -->
-    <div class="kb-card p-4">
-      <div class="mb-2.5 flex items-center justify-between">
-        <span class="text-[13px] font-semibold text-[var(--kb-text)]">收款渠道净实收拆解</span>
-        <span v-if="currentShift" class="kb-badge">
-          当前班次 #{{ currentShift.id }}（{{ currentShift.bizDate }}）进行中 · 备用金 {{ formatYuan(currentShift.floatAmount) }}
-        </span>
-      </div>
-      <div class="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
-        <div
-          v-for="ch in channelRows"
-          :key="ch.key"
-          class="rounded border border-[var(--kb-border)] bg-[var(--kb-elevated)] px-3 py-2.5"
-        >
-          <div class="text-[11px] text-[var(--kb-muted)]">{{ ch.name }}</div>
-          <div class="mt-1 text-[16px] font-semibold">
-            <MoneyText :fen="ch.fen" />
+    <!-- 收款渠道拆解 + 四大报表导出 -->
+    <section class="grid grid-cols-1 gap-7 lg:grid-cols-12">
+      <div class="lg:col-span-7">
+        <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div class="kb-section-title">收款渠道净实收</div>
+          <span v-if="currentShift" class="kb-num text-[13px] text-[var(--kb-muted)]">
+            当前班次 #{{ currentShift.id }}（{{ currentShift.bizDate }}）· 备用金 {{ formatYuan(currentShift.floatAmount) }}
+          </span>
+        </div>
+        <div class="divide-y divide-[var(--kb-border)] border-y border-[var(--kb-border)]">
+          <div
+            v-for="ch in channelRows"
+            :key="ch.key"
+            class="flex items-center justify-between py-3 text-[14.5px]"
+          >
+            <span class="text-[var(--kb-text-2)]">{{ ch.name }}</span>
+            <span class="text-[15.5px] font-medium"><MoneyText :fen="ch.fen" /></span>
           </div>
         </div>
       </div>
-    </div>
 
-    <!-- 交班盲盘历史 & 记账支出明细 VxeTable -->
-    <div class="kb-card p-4">
-      <a-tabs v-model:activeKey="activeTab" size="small">
-        <a-tab-pane key="shifts" :tab="`历史交班盲盘台账 (${shifts.length})`">
-          <vxe-table
-            :data="shifts"
-            border="inner"
-            size="small"
-            height="360"
-            :scroll-y="{ enabled: true, gt: 30 }"
-            :loading="loading"
-          >
-            <vxe-column field="id" title="班次ID" width="84" />
-            <vxe-column field="bizDate" title="营业日" width="110" />
-            <vxe-column title="盲盘状态" width="120">
-              <template #default="{ row }">
-                <span v-if="row.acceptPending" class="kb-badge is-crimson">待老板验收</span>
-                <span v-else class="kb-badge">{{ row.blind ? '盲盘已验' : '明盘' }}</span>
-              </template>
-            </vxe-column>
-            <vxe-column title="本班净实收" width="130" align="right">
-              <template #default="{ row }">
-                <span v-if="row.acceptPending && !auth.me?.owner" class="text-[var(--kb-muted)]">待验收</span>
-                <MoneyText v-else-if="row.receivedAmount != null || row.report?.received != null" :fen="row.receivedAmount ?? row.report?.received ?? 0" />
-                <span v-else class="text-[var(--kb-muted)]">—</span>
-              </template>
-            </vxe-column>
-            <vxe-column title="备用金" width="110" align="right">
-              <template #default="{ row }"><MoneyText :fen="row.floatAmount ?? 0" /></template>
-            </vxe-column>
-            <vxe-column title="实点现金" width="120" align="right">
-              <template #default="{ row }">
-                <MoneyText v-if="row.cashCounted != null" :fen="row.cashCounted" />
-                <span v-else class="text-[var(--kb-muted)]">—</span>
-              </template>
-            </vxe-column>
-            <vxe-column title="现金差额" width="120" align="right">
-              <template #default="{ row }">
-                <span v-if="row.acceptPending && !auth.me?.owner" class="text-[var(--kb-muted)]">待验收</span>
-                <MoneyText v-else-if="row.cashDiff != null" :fen="row.cashDiff" :danger="row.cashDiff < 0" />
-                <span v-else class="text-[var(--kb-muted)]">—</span>
-              </template>
-            </vxe-column>
-            <vxe-column field="closedByName" title="交班人" width="110" />
-            <vxe-column field="closedAt" title="交班时间" min-width="150" />
-          </vxe-table>
+      <div class="lg:col-span-5">
+        <div class="mb-3 flex items-center justify-between">
+          <div class="kb-section-title">财务对账表导出（.xlsx）</div>
+          <span class="kb-num text-[13px] text-[var(--kb-muted)]">{{ selectedMonth }}</span>
+        </div>
+        <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-1">
+          <a-button block class="!h-[42px] !text-left" :loading="exportingKey === 'rev'" @click="runExport('rev')">
+            <template #icon><DownloadOutlined /></template>
+            月度营业实收与收款退款总表
+          </a-button>
+          <a-button block class="!h-[42px] !text-left" :loading="exportingKey === 'shift'" @click="runExport('shift')">
+            <template #icon><DownloadOutlined /></template>
+            交班盲盘与现金收支明细表
+          </a-button>
+          <a-button block class="!h-[42px] !text-left" :loading="exportingKey === 'inv'" @click="runExport('inv')">
+            <template #icon><DownloadOutlined /></template>
+            进销存单据与盘点盈亏差异表
+          </a-button>
+          <a-button block class="!h-[42px] !text-left" :loading="exportingKey === 'comm'" @click="runExport('comm')">
+            <template #icon><DownloadOutlined /></template>
+            员工月度业绩与提成核算表
+          </a-button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 历史交班盲盘 & 记账支出明细 -->
+    <section>
+      <a-tabs v-model:activeKey="activeTab">
+        <a-tab-pane key="shifts" :tab="`历史交班盲盘 (${shifts.length})`">
+          <div class="kb-ledger">
+            <vxe-table
+              :data="shifts"
+              border="none"
+              height="400"
+              :scroll-y="{ enabled: true, gt: 30 }"
+              :loading="loading"
+            >
+              <vxe-column title="班次与营业日" width="165">
+                <template #default="{ row }">
+                  <div class="kb-num font-medium">#{{ row.id }} · {{ row.bizDate }}</div>
+                  <div class="mt-0.5 text-[13px] text-[var(--kb-muted)]">{{ row.closedByName || '—' }}</div>
+                </template>
+              </vxe-column>
+              <vxe-column title="盲盘状态" width="130">
+                <template #default="{ row }">
+                  <span v-if="row.acceptPending" class="kb-status is-crimson">待老板验收</span>
+                  <span v-else class="kb-status is-muted">{{ row.blind ? '盲盘已验' : '明盘' }}</span>
+                </template>
+              </vxe-column>
+              <vxe-column title="本班净实收" width="145" align="right">
+                <template #default="{ row }">
+                  <span v-if="row.acceptPending && !auth.me?.owner" class="text-[var(--kb-muted)]">待验收</span>
+                  <MoneyText v-else-if="row.receivedAmount != null || row.report?.received != null" :fen="row.receivedAmount ?? row.report?.received ?? 0" />
+                  <span v-else class="text-[var(--kb-muted)]">—</span>
+                </template>
+              </vxe-column>
+              <vxe-column title="备用金" width="120" align="right">
+                <template #default="{ row }"><MoneyText :fen="row.floatAmount ?? 0" muted /></template>
+              </vxe-column>
+              <vxe-column title="实点现金" width="130" align="right">
+                <template #default="{ row }">
+                  <MoneyText v-if="row.cashCounted != null" :fen="row.cashCounted" />
+                  <span v-else class="text-[var(--kb-muted)]">—</span>
+                </template>
+              </vxe-column>
+              <vxe-column title="现金差额" width="130" align="right">
+                <template #default="{ row }">
+                  <span v-if="row.acceptPending && !auth.me?.owner" class="text-[var(--kb-muted)]">待验收</span>
+                  <MoneyText v-else-if="row.cashDiff != null" :fen="row.cashDiff" :danger="row.cashDiff < 0" />
+                  <span v-else class="text-[var(--kb-muted)]">—</span>
+                </template>
+              </vxe-column>
+              <vxe-column title="交班时间" min-width="165">
+                <template #default="{ row }"><span class="kb-num text-[var(--kb-muted)]">{{ row.closedAt || '—' }}</span></template>
+              </vxe-column>
+            </vxe-table>
+          </div>
         </a-tab-pane>
 
         <a-tab-pane key="ledger" :tab="`月度开销与现金支出 (${ledgerEntries.length})`">
-          <vxe-table
-            :data="ledgerEntries"
-            border="inner"
-            size="small"
-            height="360"
-            :scroll-y="{ enabled: true, gt: 30 }"
-            :loading="loading"
-          >
-            <vxe-column field="date" title="营业日" width="110" />
-            <vxe-column title="来源" width="100">
-              <template #default="{ row }">
-                <span class="kb-badge">{{ row.source === 'cash' ? '钱箱现金' : '零散记账' }}</span>
-              </template>
-            </vxe-column>
-            <vxe-column title="类别" width="100">
-              <template #default="{ row }">{{ LEDGER_KEY_LABEL[row.key || ''] || row.key || '其他' }}</template>
-            </vxe-column>
-            <vxe-column title="支出金额" width="130" align="right">
-              <template #default="{ row }">
-                <span :class="row.removed || row.removedAt ? 'line-through opacity-50' : ''">
-                  <MoneyText :fen="row.amount" />
-                </span>
-              </template>
-            </vxe-column>
-            <vxe-column field="note" title="备注说明" min-width="180" />
-            <vxe-column field="spentByName" title="经手人" width="100" />
-            <vxe-column title="状态" width="90">
-              <template #default="{ row }">
-                <span v-if="row.removed || row.removedAt" class="text-[11px] text-[var(--kb-muted)]">已作废</span>
-                <span v-else class="kb-badge">有效</span>
-              </template>
-            </vxe-column>
-          </vxe-table>
+          <div class="kb-ledger">
+            <vxe-table
+              :data="ledgerEntries"
+              border="none"
+              height="400"
+              :scroll-y="{ enabled: true, gt: 30 }"
+              :loading="loading"
+            >
+              <vxe-column title="营业日" width="125">
+                <template #default="{ row }"><span class="kb-num">{{ row.date }}</span></template>
+              </vxe-column>
+              <vxe-column title="来源与类别" width="180">
+                <template #default="{ row }">
+                  <div>{{ LEDGER_KEY_LABEL[row.key || ''] || row.key || '其他' }}</div>
+                  <div class="mt-0.5 text-[13px] text-[var(--kb-muted)]">{{ row.source === 'cash' ? '钱箱现金' : '零散记账' }}</div>
+                </template>
+              </vxe-column>
+              <vxe-column title="支出金额" width="145" align="right">
+                <template #default="{ row }">
+                  <span :class="row.removed || row.removedAt ? 'line-through opacity-50' : 'font-medium'">
+                    <MoneyText :fen="row.amount" />
+                  </span>
+                </template>
+              </vxe-column>
+              <vxe-column field="note" title="备注说明" min-width="200" />
+              <vxe-column field="spentByName" title="经手人" width="110" />
+              <vxe-column title="状态" width="100">
+                <template #default="{ row }">
+                  <span v-if="row.removed || row.removedAt" class="kb-status is-muted">已作废</span>
+                  <span v-else class="kb-status">有效</span>
+                </template>
+              </vxe-column>
+            </vxe-table>
+          </div>
         </a-tab-pane>
       </a-tabs>
-    </div>
+    </section>
   </div>
 </template>

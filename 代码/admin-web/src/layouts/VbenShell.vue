@@ -14,6 +14,7 @@ import {
   KeyOutlined,
   LogoutOutlined,
   MenuFoldOutlined,
+  MenuOutlined,
   MenuUnfoldOutlined,
   RobotOutlined,
   RollbackOutlined,
@@ -28,7 +29,6 @@ import logoSmall from '@/assets/brand/logo-small.svg'
 import { useAuthStore, type MenuItemDef } from '@/stores/auth'
 import { useTabsStore } from '@/stores/tabs'
 import { useThemeStore } from '@/stores/theme'
-import { BRAND } from '@/utils/brand'
 import request from '@/api/http'
 import AiCopilotDrawer from '@/components/AiCopilotDrawer.vue'
 
@@ -49,6 +49,7 @@ interface PatrolOption {
 const patrolOptions = ref<PatrolOption[]>([])
 const loadingPatrol = ref(false)
 const patrolPickerVal = ref<number | undefined>(undefined)
+const mobileNavOpen = ref(false)
 
 const ICON_MAP: Record<string, unknown> = {
   shop: ShopOutlined,
@@ -68,9 +69,21 @@ const ICON_MAP: Record<string, unknown> = {
 const currentMenus = computed<MenuItemDef[]>(() => auth.visibleMenus)
 const showAiToggle = computed(() => auth.activePerspective === 'shop')
 
+const workspaceTitle = computed(() => {
+  if (auth.activePerspective === 'platform') return '1Kb 平台总控'
+  return auth.me?.shopName || '1Kb 门店管理'
+})
+
+const workspaceSub = computed(() => {
+  if (auth.isPatrolling) return '只读巡检'
+  if (auth.isPlatformUser) return '公司管理后台'
+  if (auth.me?.owner) return '店主视角'
+  return auth.me?.perms?.positionName || '门店后台'
+})
+
 const roleTag = computed(() => {
-  if (auth.isPatrolling) return '平台 · 只读巡检'
-  if (auth.isPlatformUser) return '平台超级管理员'
+  if (auth.isPatrolling) return '只读巡检'
+  if (auth.isPlatformUser) return '平台超管'
   if (auth.me?.owner) return '门店店主'
   return auth.me?.perms?.positionName || '门店管理'
 })
@@ -90,7 +103,6 @@ async function loadPatrolShops() {
       frozen: s.frozen
     }))
   } catch {
-    // 平台门店列表尚未初始化时静默兜底
     patrolOptions.value = []
   } finally {
     loadingPatrol.value = false
@@ -116,12 +128,13 @@ async function onSelectPatrol(val: unknown) {
   try {
     await auth.enterPatrol(tid, name)
     tabs.resetTabs()
+    mobileNavOpen.value = false
     await router.replace('/shop/finance')
-    message.info(`已切入「${name}」只读巡检视角`)
+    message.info(`已进入「${name}」只读巡检`)
   } catch {
     await auth.exitPatrol()
     patrolPickerVal.value = undefined
-    message.error('切入门店失败，请刷新门店列表重试')
+    message.error('进入门店失败，请刷新门店列表重试')
   }
 }
 
@@ -131,10 +144,11 @@ async function onExitPatrol() {
     patrolPickerVal.value = undefined
     tabs.resetTabs()
     themeStore.setAiDrawer(false)
+    mobileNavOpen.value = false
     await router.replace('/platform/shops')
-    message.success('已退回平台超管总控台')
+    message.success('已返回平台总控')
   } catch {
-    message.error('退回平台总控失败')
+    message.error('返回平台总控失败')
   }
 }
 
@@ -142,9 +156,7 @@ function goMenu(path: string) {
   if (route.path !== path) {
     router.push(path)
   }
-  if (typeof window !== 'undefined' && window.innerWidth < 768 && !themeStore.sidebarCollapsed) {
-    themeStore.toggleSidebar()
-  }
+  mobileNavOpen.value = false
 }
 
 function onCloseTab(path: string) {
@@ -155,15 +167,13 @@ function onCloseTab(path: string) {
 }
 
 async function onLogout() {
+  mobileNavOpen.value = false
   tabs.resetTabs()
   await auth.logout()
   await router.replace('/login')
 }
 
 onMounted(() => {
-  if (typeof window !== 'undefined' && window.innerWidth < 768 && !themeStore.sidebarCollapsed) {
-    themeStore.toggleSidebar()
-  }
   if (auth.isPlatformUser && !auth.isPatrolling) {
     loadPatrolShops()
   }
@@ -172,113 +182,114 @@ onMounted(() => {
 
 <template>
   <div class="flex h-full w-full flex-col overflow-hidden bg-[var(--kb-bg)] text-[var(--kb-text)]">
-    <!-- 平台只读巡检常驻绯烟红横幅（受 1_100_007_031 / 1_100_007_026 写保护） -->
+    <!-- 平台只读巡检常驻横幅 -->
     <div
       v-if="auth.isPatrolling"
-      class="kb-no-print flex h-10 flex-none items-center justify-between border-b border-[var(--kb-crimson-border)] bg-[var(--kb-crimson)] px-4 text-[13px] font-medium text-white"
+      class="kb-no-print flex min-h-[44px] flex-none flex-wrap items-center justify-between gap-2 bg-[var(--kb-crimson)] px-4 py-2 text-[14px] font-medium text-white md:px-6"
     >
-      <div class="flex items-center gap-2">
-        <EyeOutlined />
+      <div class="flex items-center gap-2.5">
+        <EyeOutlined class="text-[15px]" />
         <span>
-          当前正以平台只读身份巡检门店「{{ auth.me?.shopName || auth.visitShopName }}」（租户 #{{ auth.visitTenantId }} · 受 1_100_007_031 写保护）
+          只读巡检中：正在查看「{{ auth.me?.shopName || auth.visitShopName || `门店 #${auth.visitTenantId}` }}」，仅允许查账与导出
         </span>
       </div>
       <button
         type="button"
-        class="inline-flex cursor-pointer items-center gap-1.5 rounded border border-white/40 bg-black/20 px-3 py-1 text-xs font-medium text-white transition hover:bg-black/35"
+        class="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-white/35 bg-black/20 px-3 py-1.5 text-[13.5px] font-medium text-white transition hover:bg-black/35"
         @click="onExitPatrol"
       >
         <RollbackOutlined />
-        <span>一键退回平台总控</span>
+        <span>返回平台总控</span>
       </button>
     </div>
 
-    <!-- 门店被平台软冻结提示横幅（拦截业务写操作，放行只读查账与导出） -->
+    <!-- 门店冻结只读提示 -->
     <div
-      v-if="!auth.isPatrolling && auth.me?.frozen"
-      class="kb-no-print flex h-9 flex-none items-center justify-between border-b border-[var(--kb-crimson-border)] bg-[var(--kb-crimson-soft)] px-4 text-[12px] text-[var(--kb-crimson)]"
+      v-else-if="!auth.isPatrolling && auth.me?.frozen"
+      class="kb-no-print flex min-h-[40px] flex-none items-center justify-between border-b border-[var(--kb-crimson-border)] bg-[var(--kb-crimson-soft)] px-4 py-1.5 text-[13.5px] text-[var(--kb-crimson-text)] md:px-6"
     >
-      <span>
-        当前门店已被平台软冻结（{{ auth.me.frozenReason || '风控或账期冻结' }}），业务写入受限，仅支持只读查账与 Excel 对账导出。
-      </span>
-      <span class="kb-badge is-crimson">1_100_057_001 写保护</span>
+      <span>当前门店已冻结业务写入（{{ auth.me.frozenReason || '风控或账期冻结' }}），仅支持历史账目核对与报表导出。</span>
     </div>
 
-    <div class="relative flex min-h-0 flex-1 overflow-hidden">
-      <!-- 手机端展开导航时的点击关闭遮罩 -->
-      <div
-        v-if="!themeStore.sidebarCollapsed"
-        class="fixed inset-0 z-30 bg-black/55 md:hidden"
-        @click="themeStore.toggleSidebar"
-      />
-      <!-- 左侧导航栏 -->
+    <div class="flex min-h-0 flex-1 overflow-hidden">
+      <!-- 桌面端极简建筑侧栏（手机端彻底隐藏，0px 占用） -->
       <aside
-        class="kb-no-print flex flex-none flex-col border-r border-[var(--kb-border)] bg-[var(--kb-surface)] transition-all duration-200"
-        :class="themeStore.sidebarCollapsed ? 'w-[56px] sm:w-[68px]' : 'fixed inset-y-0 left-0 z-40 w-[228px] shadow-2xl md:static md:shadow-none'"
+        class="kb-no-print hidden flex-none flex-col border-r border-[var(--kb-border)] bg-[var(--kb-rail)] transition-all duration-200 md:flex"
+        :class="themeStore.sidebarCollapsed ? 'w-[68px]' : 'w-[244px]'"
       >
         <!-- 品牌区 -->
-        <div class="flex h-14 items-center gap-2.5 border-b border-[var(--kb-border)] px-4">
-          <img :src="logoSmall" alt="1Kb" class="h-6 w-auto flex-none" />
+        <div class="flex h-16 items-center gap-3 px-4">
+          <span class="kb-logo-chip">
+            <img :src="logoSmall" alt="1Kb" class="h-7 w-7 flex-none" />
+          </span>
           <div v-if="!themeStore.sidebarCollapsed" class="min-w-0 flex-1">
-            <div class="truncate text-[13px] font-semibold text-[var(--kb-text)]">
-              {{ auth.activePerspective === 'platform' ? BRAND.platformTitle : auth.me?.shopName || BRAND.shopTitle }}
+            <div class="truncate text-[15px] font-semibold tracking-tight text-[var(--kb-text)]">
+              {{ workspaceTitle }}
             </div>
-            <div class="truncate text-[11px] text-[var(--kb-muted)]">
-              {{ auth.activePerspective === 'platform' ? 'Platform Control' : '商家经营与导表' }}
+            <div class="truncate text-[13px] text-[var(--kb-muted)]">
+              {{ workspaceSub }}
             </div>
           </div>
         </div>
 
-        <!-- 动态角色菜单 -->
-        <nav class="flex-1 space-y-1 overflow-y-auto px-2.5 py-3">
+        <!-- 菜单区（去框化、左细绯烟红指示条） -->
+        <nav class="flex-1 space-y-1 overflow-y-auto px-3 py-3">
           <button
             v-for="item in currentMenus"
             :key="item.path"
             type="button"
-            class="flex w-full cursor-pointer items-center gap-2.5 rounded-md border px-3 py-2.5 text-left text-[13px] transition"
-            :class="
+            class="group relative flex w-full cursor-pointer items-center gap-3 rounded-md border-0 px-3 py-2.5 text-left text-[14.5px] outline-none transition"
+            :class="[
               route.path === item.path
-                ? 'border-[var(--kb-crimson-border)] bg-[var(--kb-crimson-soft)] font-medium text-[var(--kb-text)]'
-                : 'border-transparent bg-transparent text-[var(--kb-text-2)] hover:bg-[var(--kb-hover)]'
-            "
+                ? 'bg-[var(--kb-elevated)] font-medium text-[var(--kb-text)]'
+                : 'bg-transparent text-[var(--kb-muted)] hover:bg-[var(--kb-hover)] hover:text-[var(--kb-text)]',
+              themeStore.sidebarCollapsed ? 'justify-center px-0' : ''
+            ]"
+            :title="item.title"
             @click="goMenu(item.path)"
           >
+            <span
+              v-if="route.path === item.path"
+              class="absolute left-0 top-2 bottom-2 w-[2.5px] rounded-r bg-[var(--kb-crimson)]"
+            />
             <component
-              :is="ICON_MAP[item.icon] || ShopOutlined"
-              class="text-[15px]"
-              :class="route.path === item.path ? 'text-[var(--kb-crimson)]' : 'text-[var(--kb-muted)]'"
+              :is="ICON_MAP[item.icon]"
+              class="flex-none text-[16px]"
+              :class="route.path === item.path ? 'text-[var(--kb-crimson-text)]' : 'text-[var(--kb-subtle)] group-hover:text-[var(--kb-text-2)]'"
             />
             <span v-if="!themeStore.sidebarCollapsed" class="truncate">{{ item.title }}</span>
           </button>
         </nav>
 
-        <!-- 左下角操作人名片 -->
-        <div class="border-t border-[var(--kb-border)] p-3">
-          <div class="flex items-center gap-2.5">
+        <!-- 底部账户区 -->
+        <div class="border-t border-[var(--kb-border)] px-3.5 py-3.5">
+          <div class="flex items-center gap-2.5" :class="themeStore.sidebarCollapsed ? 'justify-center' : ''">
             <div
-              class="flex h-8 w-8 flex-none items-center justify-center rounded-full border border-[var(--kb-border-strong)] bg-[var(--kb-elevated)] text-xs font-semibold text-[var(--kb-text)]"
+              class="flex h-9 w-9 flex-none items-center justify-center rounded-full border border-[var(--kb-border-strong)] bg-[var(--kb-elevated)] text-[14px] font-semibold text-[var(--kb-text)]"
             >
-              {{ (auth.me?.nickname || 'U').slice(0, 1) }}
+              {{ (auth.me?.nickname || '管').slice(0, 1) }}
             </div>
             <div v-if="!themeStore.sidebarCollapsed" class="min-w-0 flex-1">
-              <div class="truncate text-[13px] font-medium text-[var(--kb-text)]">{{ auth.me?.nickname || '管理员' }}</div>
-              <div class="truncate text-[11px] text-[var(--kb-muted)]">{{ roleTag }}</div>
+              <div class="truncate text-[14px] font-medium text-[var(--kb-text)]">{{ auth.me?.nickname || '管理员' }}</div>
+              <div class="truncate text-[13px] text-[var(--kb-muted)]">{{ roleTag }}</div>
             </div>
           </div>
-          <div v-if="!themeStore.sidebarCollapsed" class="mt-2.5 flex items-center justify-between gap-2 text-xs">
+
+          <div v-if="!themeStore.sidebarCollapsed" class="mt-3 flex items-center justify-between pt-1 text-[13.5px]">
             <button
               v-if="!auth.isReadOnly && !auth.isPlatformUser"
               type="button"
-              class="inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-[var(--kb-muted)] hover:text-[var(--kb-text)]"
+              class="inline-flex cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-[var(--kb-muted)] transition hover:text-[var(--kb-text)]"
               @click="router.push('/change-password')"
             >
               <KeyOutlined />
-              <span>改密码</span>
+              <span>改密</span>
             </button>
-            <span v-else class="text-[11px] text-[var(--kb-muted)]">{{ BRAND.slogan }}</span>
+            <span v-else-if="auth.isPatrolling" class="text-[13px] text-[var(--kb-crimson-text)]">只读巡检</span>
+            <span v-else class="kb-num text-[13px] text-[var(--kb-subtle)]">1Kb</span>
             <button
               type="button"
-              class="inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-[var(--kb-muted)] hover:text-[var(--kb-crimson)]"
+              class="inline-flex cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-[var(--kb-muted)] transition hover:text-[var(--kb-crimson-text)]"
               @click="onLogout"
             >
               <LogoutOutlined />
@@ -288,113 +299,134 @@ onMounted(() => {
         </div>
       </aside>
 
-      <!-- 右侧主工作区 + 可折叠 AI 副驾 -->
+      <!-- 主工作区 -->
       <div class="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <!-- 顶栏 -->
+        <!-- 顶栏：手机端原生导航条 / 桌面端克制工具栏 -->
         <header
-          class="kb-no-print flex h-14 flex-none items-center justify-between gap-3 border-b border-[var(--kb-border)] bg-[var(--kb-surface)] px-4"
+          class="kb-no-print flex h-14 flex-none items-center justify-between gap-3 border-b border-[var(--kb-border)] bg-[var(--kb-bg)] px-4 md:px-9"
         >
-          <div class="flex min-w-0 items-center gap-3">
-            <a-button type="text" size="small" @click="themeStore.toggleSidebar">
-              <template #icon>
-                <MenuUnfoldOutlined v-if="themeStore.sidebarCollapsed" />
-                <MenuFoldOutlined v-else />
-              </template>
-            </a-button>
-            <div class="truncate text-sm font-medium text-[var(--kb-text)]">
-              {{ route.meta.title || '工作台' }}
+          <div class="flex min-w-0 items-center gap-2.5">
+            <!-- 手机端汉堡菜单按钮 -->
+            <button
+              type="button"
+              aria-label="打开导航菜单"
+              class="inline-flex h-10 w-10 flex-none cursor-pointer items-center justify-center rounded-md border border-[var(--kb-border)] bg-[var(--kb-surface)] text-[17px] text-[var(--kb-text)] md:hidden"
+              @click="mobileNavOpen = true"
+            >
+              <MenuOutlined />
+            </button>
+
+            <!-- 桌面端折叠侧栏按钮 -->
+            <button
+              type="button"
+              aria-label="切换侧栏"
+              class="hidden h-9 w-9 flex-none cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-[16px] text-[var(--kb-muted)] transition hover:bg-[var(--kb-elevated)] hover:text-[var(--kb-text)] md:inline-flex"
+              @click="themeStore.toggleSidebar"
+            >
+              <MenuUnfoldOutlined v-if="themeStore.sidebarCollapsed" />
+              <MenuFoldOutlined v-else />
+            </button>
+
+            <!-- 手机端显示当前页名；桌面端显示柔和上下文 -->
+            <div class="truncate text-[16px] font-semibold text-[var(--kb-text)] md:text-[14px] md:font-medium md:text-[var(--kb-muted)]">
+              {{ (route.meta?.title as string) || workspaceTitle }}
             </div>
-            <span v-if="auth.me?.bizDate && auth.activePerspective === 'shop'" class="kb-badge kb-num text-[11px]">
-              营业日 {{ auth.me.bizDate }}
+
+            <span
+              v-if="auth.me?.bizDate && auth.activePerspective === 'shop'"
+              class="kb-num hidden text-[13px] text-[var(--kb-muted)] sm:inline"
+            >
+              · 营业日 {{ auth.me.bizDate }}
             </span>
           </div>
 
-          <div class="flex items-center gap-2.5">
-            <!-- 平台超管：门店只读巡检切换器 -->
-            <div v-if="auth.isPlatformUser && !auth.isPatrolling" class="flex items-center gap-2">
+          <div class="flex flex-none items-center gap-2.5">
+            <!-- 桌面端快速巡店选择器 -->
+            <div v-if="auth.isPlatformUser && !auth.isPatrolling" class="hidden items-center md:flex">
               <a-select
                 v-model:value="patrolPickerVal"
                 show-search
                 allow-clear
-                size="small"
-                class="w-[140px] sm:w-[220px]"
-                placeholder="切店只读巡检..."
                 :loading="loadingPatrol"
+                placeholder="切换门店只读巡检"
+                style="width: 224px"
                 :filter-option="
-                  (input: string, opt: any) =>
-                    String(opt?.label || '')
-                      .toLowerCase()
-                      .includes(input.toLowerCase())
+                  (input: string, opt: any) => String(opt?.label || '').toLowerCase().includes(input.toLowerCase())
                 "
                 :options="
                   patrolOptions.map((s) => ({
                     value: s.tenantId,
-                    label: `#${s.tenantId} ${s.shopName}${s.frozen ? ' [已冻结]' : ''}`
+                    label: `${s.shopName} (#${s.tenantId})${s.frozen ? ' · 已冻结' : ''}`
                   }))
                 "
                 @change="onSelectPatrol"
               />
             </div>
 
-            <!-- 深浅主题切换（浅色供财务白天打印核账） -->
-            <a-tooltip :title="themeStore.isDark ? '切换浅色打印模式（财务核账）' : '切回黑曜石暗黑模式'">
-              <a-button size="small" @click="themeStore.toggleTheme">
-                <template #icon><BgColorsOutlined /></template>
-                <span class="hidden sm:inline">{{ themeStore.isDark ? '浅色打印' : '暗黑模式' }}</span>
-              </a-button>
-            </a-tooltip>
+            <!-- 深浅主题切换 -->
+            <button
+              type="button"
+              :title="themeStore.mode === 'dark' ? '切浅色主题（方便白天打印对账）' : '切回黑曜石暗色'"
+              class="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border border-[var(--kb-border)] bg-[var(--kb-surface)] px-3 text-[13.5px] font-medium text-[var(--kb-text-2)] transition hover:border-[var(--kb-border-strong)] hover:text-[var(--kb-text)]"
+              @click="themeStore.toggleTheme"
+            >
+              <BgColorsOutlined class="text-[14px]" />
+              <span class="hidden lg:inline">{{ themeStore.mode === 'dark' ? '浅色打印' : '暗黑模式' }}</span>
+            </button>
 
-            <!-- 商家视角：右侧可折叠 AI 经营副驾开关 -->
-            <a-button
+            <!-- AI 经营副驾开关 -->
+            <button
               v-if="showAiToggle"
-              size="small"
-              :type="themeStore.aiDrawerOpen ? 'primary' : 'default'"
+              type="button"
+              class="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border px-3 text-[13.5px] font-medium transition"
+              :class="
+                themeStore.aiDrawerOpen
+                  ? 'border-[var(--kb-crimson)] bg-[var(--kb-crimson)] text-white'
+                  : 'border-[var(--kb-border)] bg-[var(--kb-surface)] text-[var(--kb-text-2)] hover:border-[var(--kb-border-strong)] hover:text-[var(--kb-text)]'
+              "
               @click="themeStore.toggleAiDrawer"
             >
-              <template #icon><RobotOutlined /></template>
+              <RobotOutlined class="text-[14px]" />
               <span class="hidden sm:inline">AI 副驾</span>
-            </a-button>
+            </button>
           </div>
         </header>
 
-        <!-- 多标签页栏（yudao-ui-admin-vben TabsView） -->
+        <!-- 桌面端多标签页栏（仅在同时打开 >= 2 个页面时自动出现，平时 0 空间浪费） -->
         <div
-          v-if="tabs.tabs.length"
-          class="kb-no-print flex h-9 flex-none items-center gap-1 overflow-x-auto border-b border-[var(--kb-border)] bg-[var(--kb-bg)] px-3"
+          v-if="tabs.tabs.length > 1"
+          class="kb-no-print hidden h-10 flex-none items-center gap-1.5 overflow-x-auto border-b border-[var(--kb-border)] bg-[var(--kb-bg)] px-9 md:flex"
         >
           <div
-            v-for="tab in tabs.tabs"
-            :key="tab.path"
-            class="group inline-flex h-7 flex-none cursor-pointer items-center gap-1.5 rounded border px-2.5 text-xs transition"
+            v-for="t in tabs.tabs"
+            :key="t.path"
+            class="group inline-flex h-7 flex-none cursor-pointer items-center gap-2 rounded-md px-2.5 text-[13px] transition"
             :class="
-              route.path === tab.path
-                ? 'border-[var(--kb-crimson-border)] bg-[var(--kb-surface)] font-medium text-[var(--kb-text)]'
-                : 'border-transparent bg-transparent text-[var(--kb-muted)] hover:bg-[var(--kb-elevated)] hover:text-[var(--kb-text-2)]'
+              route.path === t.path
+                ? 'bg-[var(--kb-elevated)] font-medium text-[var(--kb-text)]'
+                : 'text-[var(--kb-muted)] hover:bg-[var(--kb-hover)] hover:text-[var(--kb-text-2)]'
             "
-            @click="goMenu(tab.path)"
+            @click="goMenu(t.path)"
           >
-            <span
-              class="h-1.5 w-1.5 rounded-full"
-              :class="route.path === tab.path ? 'bg-[var(--kb-crimson)]' : 'bg-transparent'"
-            />
-            <span>{{ tab.title }}</span>
+            <span>{{ t.title }}</span>
             <CloseOutlined
               v-if="tabs.tabs.length > 1"
-              class="ml-0.5 text-[10px] opacity-60 hover:text-[var(--kb-crimson)] hover:opacity-100"
-              @click.stop="onCloseTab(tab.path)"
+              class="text-[11px] opacity-55 hover:text-[var(--kb-crimson-text)] hover:opacity-100"
+              @click.stop="onCloseTab(t.path)"
             />
           </div>
         </div>
 
-        <!-- 主画布 + 右侧 25% 可折叠 AI 抽屉 -->
+        <!-- 主内容区 + 右侧可折叠 AI 副驾抽屉 -->
         <div class="flex min-h-0 flex-1 overflow-hidden">
-          <main class="min-w-0 flex-1 overflow-auto p-4">
+          <main class="min-w-0 flex-1 overflow-y-auto px-4 py-5 md:px-9 md:py-8">
             <router-view v-slot="{ Component }">
               <keep-alive :include="tabs.cachedNames">
-                <component :is="Component" :key="`${auth.visitTenantId || 0}:${route.path}`" />
+                <component :is="Component" :key="`${auth.activePerspective}-${auth.visitTenantId || 0}-${route.path}`" />
               </keep-alive>
             </router-view>
           </main>
+
           <AiCopilotDrawer
             v-if="showAiToggle"
             :open="themeStore.aiDrawerOpen"
@@ -403,5 +435,113 @@ onMounted(() => {
         </div>
       </div>
     </div>
+
+    <!-- 手机端全高抽屉导航菜单 -->
+    <a-drawer
+      v-model:open="mobileNavOpen"
+      placement="left"
+      :width="290"
+      :closable="false"
+      :body-style="{ padding: 0, background: 'var(--kb-rail)' }"
+      class="md:hidden"
+    >
+      <div class="flex h-full flex-col bg-[var(--kb-rail)] text-[var(--kb-text)]">
+        <div class="flex items-center justify-between border-b border-[var(--kb-border)] px-5 py-4">
+          <div class="flex items-center gap-3">
+            <span class="kb-logo-chip">
+              <img :src="logoSmall" alt="1Kb" class="h-7 w-7 flex-none" />
+            </span>
+            <div>
+              <div class="text-[16px] font-semibold text-[var(--kb-text)]">{{ workspaceTitle }}</div>
+              <div class="text-[13px] text-[var(--kb-muted)]">{{ workspaceSub }}</div>
+            </div>
+          </div>
+          <button
+            type="button"
+            class="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-[16px] text-[var(--kb-muted)]"
+            @click="mobileNavOpen = false"
+          >
+            <CloseOutlined />
+          </button>
+        </div>
+
+        <!-- 手机端快速巡店选择 -->
+        <div v-if="auth.isPlatformUser && !auth.isPatrolling" class="border-b border-[var(--kb-border)] px-4 py-3.5">
+          <div class="mb-2 text-[13px] text-[var(--kb-muted)]">进入门店只读巡检</div>
+          <a-select
+            v-model:value="patrolPickerVal"
+            show-search
+            allow-clear
+            :loading="loadingPatrol"
+            placeholder="选择门店"
+            style="width: 100%"
+            :options="
+              patrolOptions.map((s) => ({
+                value: s.tenantId,
+                label: `${s.shopName} (#${s.tenantId})${s.frozen ? ' · 已冻结' : ''}`
+              }))
+            "
+            @change="onSelectPatrol"
+          />
+        </div>
+
+        <nav class="flex-1 space-y-1 overflow-y-auto px-3 py-3">
+          <button
+            v-for="item in currentMenus"
+            :key="item.path"
+            type="button"
+            class="relative flex w-full cursor-pointer items-center gap-3.5 rounded-lg border-0 px-4 py-3 text-left text-[15px] outline-none transition"
+            :class="
+              route.path === item.path
+                ? 'bg-[var(--kb-elevated)] font-medium text-[var(--kb-text)]'
+                : 'bg-transparent text-[var(--kb-muted)]'
+            "
+            @click="goMenu(item.path)"
+          >
+            <span
+              v-if="route.path === item.path"
+              class="absolute left-0 top-2.5 bottom-2.5 w-[3px] rounded-r bg-[var(--kb-crimson)]"
+            />
+            <component
+              :is="ICON_MAP[item.icon]"
+              class="text-[17px]"
+              :class="route.path === item.path ? 'text-[var(--kb-crimson-text)]' : 'text-[var(--kb-subtle)]'"
+            />
+            <span>{{ item.title }}</span>
+          </button>
+        </nav>
+
+        <div class="border-t border-[var(--kb-border)] px-5 py-4">
+          <div class="flex items-center gap-3">
+            <div
+              class="flex h-10 w-10 flex-none items-center justify-center rounded-full border border-[var(--kb-border-strong)] bg-[var(--kb-elevated)] text-[15px] font-semibold"
+            >
+              {{ (auth.me?.nickname || '管').slice(0, 1) }}
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="truncate text-[15px] font-medium">{{ auth.me?.nickname || '管理员' }}</div>
+              <div class="truncate text-[13px] text-[var(--kb-muted)]">{{ roleTag }}</div>
+            </div>
+          </div>
+          <div class="mt-4 grid grid-cols-2 gap-2.5">
+            <a-button
+              v-if="!auth.isReadOnly && !auth.isPlatformUser"
+              block
+              @click="
+                () => {
+                  mobileNavOpen = false
+                  router.push('/change-password')
+                }
+              "
+            >
+              修改密码
+            </a-button>
+            <a-button block danger :class="auth.isReadOnly || auth.isPlatformUser ? 'col-span-2' : ''" @click="onLogout">
+              退出登录
+            </a-button>
+          </div>
+        </div>
+      </div>
+    </a-drawer>
   </div>
 </template>

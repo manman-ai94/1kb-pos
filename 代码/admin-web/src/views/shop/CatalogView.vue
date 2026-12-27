@@ -94,123 +94,126 @@ onMounted(loadAll)
 </script>
 
 <template>
-  <div class="space-y-4">
-    <div class="kb-card flex flex-wrap items-center justify-between gap-3 p-4">
+  <div class="kb-page">
+    <div class="kb-page-head">
       <div>
-        <div class="text-[15px] font-semibold text-[var(--kb-text)]">商品与团购套餐档案</div>
-        <div class="mt-0.5 text-[12px] text-[var(--kb-muted)]">
-          分类 {{ categories.length }} 个 · 商品 {{ products.length }} 款 · 团购套餐 {{ groupons.length }} 项（批量上新请使用「Excel 迁店导表」）
-        </div>
+        <h1 class="kb-page-title">商品与团购档案</h1>
+        <p class="kb-page-sub">
+          <span class="kb-num">分类 {{ categories.length }} 个 · 商品 {{ products.length }} 款 · 团购 {{ groupons.length }} 项</span>（批量上新请使用迁店导表）
+        </p>
       </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <a-select
-          v-model:value="selectedCatId"
-          allow-clear
-          size="small"
-          style="width: 150px"
-          placeholder="全部分类"
-        >
-          <a-select-option v-for="c in categories" :key="c.id" :value="c.id">{{ c.name }}</a-select-option>
-        </a-select>
-        <a-input
-          v-model:value="keyword"
-          size="small"
-          style="width: 180px"
-          allow-clear
-          placeholder="搜索商品名"
-        />
-        <a-button size="small" :loading="exporting" @click="onExportMenu">
+      <div class="flex flex-wrap items-center gap-2.5">
+        <a-button :loading="exporting" @click="onExportMenu">
           <template #icon><DownloadOutlined /></template>
           导出酒单 .xlsx
         </a-button>
-        <a-button size="small" :loading="loading" @click="loadAll">
+        <a-button :loading="loading" @click="loadAll">
           <template #icon><ReloadOutlined /></template>
           刷新
         </a-button>
       </div>
     </div>
 
-    <div class="kb-card p-4">
-      <a-tabs v-model:activeKey="activeTab" size="small">
-        <a-tab-pane key="products" :tab="`酒单商品 (${filteredProducts.length})`">
+    <div class="kb-toolbar">
+      <div class="flex w-full flex-wrap items-center gap-2.5 sm:w-auto">
+        <a-select
+          v-model:value="selectedCatId"
+          allow-clear
+          class="w-full sm:w-[170px]"
+          placeholder="全部分类"
+        >
+          <a-select-option v-for="c in categories" :key="c.id" :value="c.id">{{ c.name }}</a-select-option>
+        </a-select>
+        <a-input
+          v-model:value="keyword"
+          class="w-full sm:w-[230px]"
+          allow-clear
+          placeholder="搜索商品名"
+        />
+      </div>
+    </div>
+
+    <a-tabs v-model:activeKey="activeTab">
+      <a-tab-pane key="products" :tab="`酒单商品 (${filteredProducts.length})`">
+        <div class="kb-ledger">
           <vxe-table
             :data="filteredProducts"
-            border="inner"
-            size="small"
-            height="520"
+            border="none"
+            height="540"
             :scroll-y="{ enabled: true, gt: 40 }"
             :loading="loading"
           >
-            <vxe-column title="分类" width="120">
-              <template #default="{ row }">{{ catMap.get(row.categoryId) || '未分类' }}</template>
-            </vxe-column>
-            <vxe-column field="name" title="商品名称" min-width="180" />
-            <vxe-column title="类型" width="90">
+            <vxe-column title="商品与分类" min-width="210">
               <template #default="{ row }">
-                <span class="kb-badge">{{ row.productType === 1 ? '店内套餐' : '单品' }}</span>
+                <div class="text-[15px] font-medium text-[var(--kb-text)]">{{ row.name }}</div>
+                <div class="mt-0.5 text-[13px] text-[var(--kb-muted)]">
+                  {{ catMap.get(row.categoryId) || '未分类' }} · {{ row.productType === 1 ? '店内套餐' : '单品' }}
+                </div>
               </template>
             </vxe-column>
-            <vxe-column title="规格 / 换算" min-width="180">
+            <vxe-column title="规格 / 换算" min-width="190">
               <template #default="{ row }">
-                <span v-if="row.skus?.length" class="text-[12px] text-[var(--kb-text-2)]">
+                <span v-if="row.skus?.length" class="kb-num text-[14px] text-[var(--kb-text-2)]">
                   {{ row.skus.map((s: any) => `${s.name}(×${s.unitRatio || 1})`).join(' / ') }}
                 </span>
                 <span v-else>{{ row.unitName || '份' }}</span>
               </template>
             </vxe-column>
-            <vxe-column title="售价" width="110" align="right">
-              <template #default="{ row }"><MoneyText :fen="row.price" /></template>
+            <vxe-column title="售价" width="120" align="right">
+              <template #default="{ row }"><span class="font-medium"><MoneyText :fen="row.price" /></span></template>
             </vxe-column>
-            <vxe-column title="进价" width="110" align="right">
+            <vxe-column title="进价" width="115" align="right">
               <template #default="{ row }">
                 <MoneyText v-if="row.costPrice != null" :fen="row.costPrice" muted />
                 <span v-else class="text-[var(--kb-muted)]">—</span>
               </template>
             </vxe-column>
-            <vxe-column title="存酒规则" width="130">
-              <template #default="{ row }">{{ storageText(row.storagePolicy, row.storageDays) }}</template>
+            <vxe-column title="存酒规则" width="145">
+              <template #default="{ row }"><span class="text-[var(--kb-text-2)]">{{ storageText(row.storagePolicy, row.storageDays) }}</span></template>
             </vxe-column>
-            <vxe-column title="状态" width="84">
+            <vxe-column title="状态" width="95">
               <template #default="{ row }">
-                <span class="kb-badge" :class="row.status !== 0 ? 'is-crimson' : ''">{{ statusText(row.status) }}</span>
+                <span class="kb-status" :class="row.status !== 0 ? 'is-crimson' : 'is-muted'">{{ statusText(row.status) }}</span>
               </template>
             </vxe-column>
           </vxe-table>
-        </a-tab-pane>
+        </div>
+      </a-tab-pane>
 
-        <a-tab-pane key="groupons" :tab="`美团/抖音团购 (${groupons.length})`">
+      <a-tab-pane key="groupons" :tab="`美团/抖音团购 (${groupons.length})`">
+        <div class="kb-ledger">
           <vxe-table
             :data="groupons"
-            border="inner"
-            size="small"
-            height="520"
+            border="none"
+            height="540"
             :scroll-y="{ enabled: true, gt: 40 }"
             :loading="loading"
           >
-            <vxe-column title="平台" width="90">
-              <template #default="{ row }"><span class="kb-badge">{{ row.platform === 1 ? '美团' : '抖音' }}</span></template>
-            </vxe-column>
-            <vxe-column title="类型" width="90">
-              <template #default="{ row }">{{ row.type === 1 ? '套餐券' : '代金券' }}</template>
-            </vxe-column>
-            <vxe-column field="name" title="团购名称" min-width="200" />
-            <vxe-column title="团购售价" width="120" align="right">
-              <template #default="{ row }"><MoneyText :fen="row.price" /></template>
-            </vxe-column>
-            <vxe-column title="券面价值" width="120" align="right">
+            <vxe-column title="团购名称" min-width="220">
               <template #default="{ row }">
-                <MoneyText v-if="row.face != null" :fen="row.face" />
+                <div class="text-[15px] font-medium">{{ row.name }}</div>
+                <div class="mt-0.5 text-[13px] text-[var(--kb-muted)]">
+                  {{ row.platform === 1 ? '美团' : '抖音' }} · {{ row.type === 1 ? '套餐券' : '代金券' }}
+                </div>
+              </template>
+            </vxe-column>
+            <vxe-column title="团购售价" width="130" align="right">
+              <template #default="{ row }"><span class="font-medium"><MoneyText :fen="row.price" /></span></template>
+            </vxe-column>
+            <vxe-column title="券面价值" width="130" align="right">
+              <template #default="{ row }">
+                <MoneyText v-if="row.face != null" :fen="row.face" muted />
                 <span v-else class="text-[var(--kb-muted)]">—</span>
               </template>
             </vxe-column>
-            <vxe-column title="状态" width="90">
+            <vxe-column title="状态" width="100">
               <template #default="{ row }">
-                <span class="kb-badge" :class="!row.enabled ? 'is-crimson' : ''">{{ row.enabled ? '启用' : '停用' }}</span>
+                <span class="kb-status" :class="!row.enabled ? 'is-crimson' : 'is-muted'">{{ row.enabled ? '启用' : '停用' }}</span>
               </template>
             </vxe-column>
           </vxe-table>
-        </a-tab-pane>
-      </a-tabs>
-    </div>
+        </div>
+      </a-tab-pane>
+    </a-tabs>
   </div>
 </template>

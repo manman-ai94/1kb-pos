@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { ReloadOutlined, SafetyCertificateOutlined, StopOutlined } from '@ant-design/icons-vue'
+import { ReloadOutlined, StopOutlined } from '@ant-design/icons-vue'
 import { message, Modal } from 'ant-design-vue'
 import {
   disablePlatformDefaultAccounts,
@@ -25,16 +25,16 @@ async function load() {
 
 function confirmDisableDefaultAccounts() {
   Modal.confirm({
-    title: '高危确认：一键封禁全部底座默认演示账号',
-    content: '将立即停用平台及内置演示租户下的所有默认演示账号（yudao / yuanma / test / admin1 等），同步吊销其全部 DB + Redis 登录凭证，并关闭自助注册参数。普通门店员工账号不受影响。',
-    okText: '确认立即封禁并踢下线',
+    title: '高危确认：一键封禁全部默认演示账号',
+    content: '将立即停用平台及内置演示租户下的所有默认演示账号（yudao / yuanma / test / admin1 等），同步吊销其全部在线令牌并关闭自助注册。普通门店员工账号不受影响。',
+    okText: '确认封禁并踢下线',
     okType: 'danger',
     cancelText: '取消',
     async onOk() {
       banning.value = true
       try {
         const res = await disablePlatformDefaultAccounts()
-        message.success(`已封禁 ${res.disabledUsernames.length} 个默认账号，踢出 ${res.evictedTokens} 条在线令牌`)
+        message.success(`已封禁 ${res.disabledUsernames.length} 个默认账号，踢出 ${res.evictedTokens} 条在线凭证`)
         await load()
       } finally {
         banning.value = false
@@ -47,24 +47,16 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="space-y-4">
-    <div class="kb-panel flex flex-wrap items-center justify-between gap-3 p-4">
-      <div class="flex items-center gap-3">
-        <SafetyCertificateOutlined
-          class="text-2xl"
-          :class="report?.passed ? 'text-[var(--kb-emerald)]' : 'text-[var(--kb-crimson)]'"
-        />
-        <div>
-          <div class="text-base font-semibold">
-            生产上线安全体检报告（只读 Fail-Fast 闸门）
-          </div>
-          <div class="text-xs text-[var(--kb-muted)]">
-            当前环境：{{ report?.prodProfile ? '生产配置（未通过将拒启动）' : '非生产联调环境（展示待上锁项）' }} ·
-            支付通道：{{ report?.payChannel || '—' }}
-          </div>
-        </div>
+  <div class="kb-page">
+    <div class="kb-page-head">
+      <div>
+        <h1 class="kb-page-title">安全体检</h1>
+        <p class="kb-page-sub">
+          当前环境：{{ report?.prodProfile ? '生产模式（未达标将阻止启动）' : '体验/联调环境（展示上线前待加固项）' }}
+          <span v-if="report?.payChannel" class="kb-num"> · 支付通道 {{ report.payChannel }}</span>
+        </p>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2.5">
         <a-button :loading="loading" @click="load">
           <template #icon><ReloadOutlined /></template>
           重新体检
@@ -77,50 +69,57 @@ onMounted(load)
     </div>
 
     <a-spin :spinning="loading">
-      <div v-if="report" class="space-y-4">
-        <div class="kb-card-strip grid-cols-2 lg:grid-cols-4">
-          <div class="kb-kpi-cell">
-            <div class="kb-kpi-label">总检状态</div>
-            <div class="kb-kpi-val" :class="report.passed ? 'text-[var(--kb-emerald)]' : 'is-crimson'">
-              {{ report.passed ? '全部通过' : `${report.failures.length} 项待上锁` }}
+      <div v-if="report" class="space-y-7">
+        <section class="kb-metrics-ruler grid-cols-2 lg:grid-cols-4">
+          <div class="kb-metric-item">
+            <div class="kb-metric-label">体检结论</div>
+            <div class="kb-metric-val" :class="report.passed ? 'is-emerald' : 'is-crimson'">
+              {{ report.passed ? '全部达标' : `${report.failures.length} 项待加固` }}
             </div>
+            <div class="kb-metric-sub">生产上线前强制红线</div>
           </div>
-          <div class="kb-kpi-cell">
-            <div class="kb-kpi-label">模拟到账开关（bar.fake-pay）</div>
-            <div class="kb-kpi-val" :class="report.fakePay ? 'is-crimson' : 'text-[var(--kb-emerald)]'">
-              {{ report.fakePay ? '开启（高危）' : '已关闭' }}
+          <div class="kb-metric-item">
+            <div class="kb-metric-label">模拟到账开关</div>
+            <div class="kb-metric-val" :class="report.fakePay ? 'is-crimson' : 'is-emerald'">
+              {{ report.fakePay ? '已开启' : '已关闭' }}
             </div>
+            <div class="kb-metric-sub">bar.fake-pay 生产必须关闭</div>
           </div>
-          <div class="kb-kpi-cell">
-            <div class="kb-kpi-label">活跃底座演示账号</div>
-            <div class="kb-kpi-val kb-num" :class="report.activeDefaultAccounts.length > 0 ? 'is-crimson' : ''">
+          <div class="kb-metric-item">
+            <div class="kb-metric-label">活跃演示账号</div>
+            <div class="kb-metric-val" :class="{ 'is-crimson': report.activeDefaultAccounts.length > 0 }">
               {{ report.activeDefaultAccounts.length }}
             </div>
+            <div class="kb-metric-sub">上线前须清零</div>
           </div>
-          <div class="kb-kpi-cell">
-            <div class="kb-kpi-label">平台 admin 弱口令检查</div>
-            <div class="kb-kpi-val" :class="report.adminUsingDefaultPassword ? 'is-crimson' : 'text-[var(--kb-emerald)]'">
-              {{ report.adminUsingDefaultPassword ? '仍为默认密码' : '已加固' }}
+          <div class="kb-metric-item">
+            <div class="kb-metric-label">超管初始口令</div>
+            <div class="kb-metric-val" :class="report.adminUsingDefaultPassword ? 'is-crimson' : 'is-emerald'">
+              {{ report.adminUsingDefaultPassword ? '未修改' : '已加固' }}
             </div>
+            <div class="kb-metric-sub">平台根账号安全检查</div>
           </div>
-        </div>
+        </section>
 
-        <div class="kb-panel p-4">
-          <div class="mb-3 text-sm font-medium">体检明细清单</div>
-          <div v-if="!report.failures.length" class="rounded border border-[rgba(47,168,110,0.35)] bg-[var(--kb-emerald-soft)] p-3 text-xs text-[var(--kb-emerald)]">
+        <section>
+          <div class="mb-3 kb-section-title">体检明细清单</div>
+          <div
+            v-if="!report.failures.length"
+            class="border-y border-[var(--kb-border)] py-5 text-[14.5px] text-[var(--kb-emerald)]"
+          >
             全部安全红线均已达标，满足真店生产上线条件。
           </div>
-          <div v-else class="space-y-2">
+          <div v-else class="divide-y divide-[var(--kb-border)] border-y border-[var(--kb-border)]">
             <div
               v-for="(item, idx) in report.failures"
               :key="idx"
-              class="flex items-start gap-2.5 rounded border border-[var(--kb-crimson-border)] bg-[var(--kb-crimson-soft)] px-3.5 py-2.5 text-xs text-[var(--kb-text)]"
+              class="flex items-start gap-3 py-4 text-[14.5px] text-[var(--kb-text)]"
             >
-              <span class="kb-dot is-crimson mt-1.5" />
+              <span class="kb-dot is-crimson mt-2" />
               <span>{{ item }}</span>
             </div>
           </div>
-        </div>
+        </section>
       </div>
     </a-spin>
   </div>

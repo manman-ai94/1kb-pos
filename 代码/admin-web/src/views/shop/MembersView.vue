@@ -59,101 +59,115 @@ onMounted(loadAll)
 </script>
 
 <template>
-  <div class="space-y-4">
-    <div class="kb-card flex flex-wrap items-center justify-between gap-3 p-4">
+  <div class="kb-page">
+    <div class="kb-page-head">
       <div>
-        <div class="text-[15px] font-semibold text-[var(--kb-text)]">会员储值卡台账（本金 / 赠金双桶分离）</div>
-        <div class="mt-0.5 text-[12px] text-[var(--kb-muted)]">
-          老店批量迁入请走「Excel 迁店导表 · 老店会员储值迁移」（自动标记 MIGRATION_INIT，0 污染营业与免单口径）
-        </div>
+        <h1 class="kb-page-title">会员与储值台账</h1>
+        <p class="kb-page-sub">本金与赠金双桶分离核算；老店批量迁入请走「迁店导表」，自动隔离期初余额不污染营收。</p>
       </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <a-input
-          v-model:value="query"
-          size="small"
-          style="width: 200px"
-          allow-clear
-          placeholder="搜索手机号 / 4位尾号 / 姓名"
-          @press-enter="loadAll"
-        />
-        <a-button size="small" :loading="exporting" @click="onExportMembers">
+      <div class="flex flex-wrap items-center gap-2.5">
+        <a-button :loading="exporting" @click="onExportMembers">
           <template #icon><DownloadOutlined /></template>
           导出会员 .xlsx
         </a-button>
-        <a-button size="small" :loading="loading" @click="loadAll">
+        <a-button :loading="loading" @click="loadAll">
           <template #icon><ReloadOutlined /></template>
-          查询
+          刷新
         </a-button>
       </div>
     </div>
 
-    <div v-if="loadNotice" class="rounded-lg border border-[var(--kb-crimson-border)] bg-[var(--kb-crimson-soft)] px-4 py-2.5 text-[12px] text-[var(--kb-crimson)]">
+    <div class="kb-toolbar">
+      <div class="flex w-full items-center gap-2 sm:w-auto">
+        <a-input
+          v-model:value="query"
+          class="w-full sm:w-[270px]"
+          allow-clear
+          placeholder="搜索手机号、尾号或会员姓名"
+          @press-enter="loadAll"
+        />
+        <a-button type="primary" :loading="loading" @click="loadAll">查询</a-button>
+      </div>
+    </div>
+
+    <div v-if="loadNotice" class="rounded-md border border-[var(--kb-crimson-border)] bg-[var(--kb-crimson-soft)] px-4 py-3 text-[14px] text-[var(--kb-crimson-text)]">
       {{ loadNotice }}
     </div>
 
-    <div class="kb-card p-4">
-      <a-tabs v-model:activeKey="activeTab" size="small">
-        <a-tab-pane key="cards" :tab="`会员储值卡 (${cards.length})`">
+    <a-tabs v-model:activeKey="activeTab">
+      <a-tab-pane key="cards" :tab="`会员储值卡 (${cards.length})`">
+        <div class="kb-ledger">
           <vxe-table
             :data="cards"
-            border="inner"
-            size="small"
-            height="520"
+            border="none"
+            height="540"
             :scroll-y="{ enabled: true, gt: 40 }"
             :loading="loading"
           >
-            <vxe-column title="手机号" width="130">
+            <vxe-column title="会员与手机号" min-width="200">
               <template #default="{ row }">
-                <span class="kb-num">{{ row.phone || (row.phoneTail ? `****${row.phoneTail}` : '—') }}</span>
+                <div class="flex items-center gap-2">
+                  <span class="text-[15px] font-medium text-[var(--kb-text)]">{{ row.name || '未填姓名' }}</span>
+                  <span class="kb-code-tag">{{ row.levelCode || 'V0' }}</span>
+                </div>
+                <div class="kb-num mt-0.5 text-[13px] text-[var(--kb-muted)]">
+                  {{ row.phone || (row.phoneTail ? `****${row.phoneTail}` : '—') }}
+                  <span v-if="row.cardNo"> · 卡号 {{ row.cardNo }}</span>
+                </div>
               </template>
             </vxe-column>
-            <vxe-column field="name" title="会员姓名" width="120" />
-            <vxe-column title="等级" width="80">
-              <template #default="{ row }"><span class="kb-badge">{{ row.levelCode || 'V0' }}</span></template>
+            <vxe-column title="实充本金余额" width="145" align="right">
+              <template #default="{ row }"><span class="font-medium"><MoneyText :fen="row.principalBalance" /></span></template>
             </vxe-column>
-            <vxe-column field="cardNo" title="自定义卡号" width="120" />
-            <vxe-column title="实充本金余额" width="135" align="right">
-              <template #default="{ row }"><MoneyText :fen="row.principalBalance" /></template>
-            </vxe-column>
-            <vxe-column title="赠送金余额" width="125" align="right">
+            <vxe-column title="赠送金余额" width="135" align="right">
               <template #default="{ row }"><MoneyText :fen="row.giftBalance" muted /></template>
             </vxe-column>
-            <vxe-column title="累计实充" width="125" align="right">
-              <template #default="{ row }"><MoneyText :fen="row.totalTopup ?? 0" /></template>
-            </vxe-column>
-            <vxe-column title="累计消费" width="125" align="right">
-              <template #default="{ row }"><MoneyText :fen="row.totalSpend ?? 0" /></template>
-            </vxe-column>
-            <vxe-column field="points" title="积分" width="90" align="right" />
-            <vxe-column title="状态" width="80">
+            <vxe-column title="累计实充 / 消费" width="190" align="right">
               <template #default="{ row }">
-                <span class="kb-badge" :class="row.status !== 0 ? 'is-crimson' : ''">{{ row.status === 0 ? '正常' : '停用' }}</span>
+                <div><MoneyText :fen="row.totalTopup ?? 0" /></div>
+                <div class="mt-0.5 text-[13px] text-[var(--kb-muted)]">消费 <MoneyText :fen="row.totalSpend ?? 0" muted /></div>
+              </template>
+            </vxe-column>
+            <vxe-column title="积分" width="95" align="right">
+              <template #default="{ row }"><span class="kb-num text-[var(--kb-text-2)]">{{ row.points }}</span></template>
+            </vxe-column>
+            <vxe-column title="状态" width="95">
+              <template #default="{ row }">
+                <span class="kb-status" :class="row.status !== 0 ? 'is-crimson' : 'is-muted'">{{ row.status === 0 ? '正常' : '停用' }}</span>
               </template>
             </vxe-column>
           </vxe-table>
-        </a-tab-pane>
+        </div>
+      </a-tab-pane>
 
-        <a-tab-pane key="levels" :tab="`V0–V9 等级权益 (${levels.length})`">
-          <vxe-table :data="levels" border="inner" size="small" height="420">
-            <vxe-column field="levelCode" title="等级编码" width="100" />
-            <vxe-column field="name" title="等级名称" width="140" />
-            <vxe-column title="升级门槛" width="140" align="right">
+      <a-tab-pane key="levels" :tab="`V0–V9 等级权益 (${levels.length})`">
+        <div class="kb-ledger">
+          <vxe-table :data="levels" border="none" height="460">
+            <vxe-column title="等级" width="170">
+              <template #default="{ row }">
+                <span class="kb-code-tag mr-2">{{ row.levelCode }}</span>
+                <span class="font-medium">{{ row.name }}</span>
+              </template>
+            </vxe-column>
+            <vxe-column title="升级门槛" width="150" align="right">
               <template #default="{ row }"><MoneyText :fen="row.upgradeThreshold" /></template>
             </vxe-column>
-            <vxe-column title="执行价格" width="110">
+            <vxe-column title="执行价格" width="120">
               <template #default="{ row }">{{ row.priceType === 1 ? '会员价' : '零售价' }}</template>
             </vxe-column>
-            <vxe-column title="等级折扣" width="100" align="right">
+            <vxe-column title="等级折扣" width="110" align="right">
               <template #default="{ row }">
-                <span class="kb-num">{{ row.discountRate >= 100 ? '无折' : `${(row.discountRate / 10).toFixed(1)}折` }}</span>
+                <span class="kb-num">{{ row.discountRate >= 100 ? '无折' : `${(row.discountRate / 10).toFixed(1)} 折` }}</span>
               </template>
             </vxe-column>
-            <vxe-column title="状态" width="90">
-              <template #default="{ row }"><span class="kb-badge">{{ row.enabled ? '启用' : '停用' }}</span></template>
+            <vxe-column title="状态" width="100">
+              <template #default="{ row }">
+                <span class="kb-status" :class="row.enabled ? 'is-muted' : 'is-crimson'">{{ row.enabled ? '启用' : '停用' }}</span>
+              </template>
             </vxe-column>
           </vxe-table>
-        </a-tab-pane>
-      </a-tabs>
-    </div>
+        </div>
+      </a-tab-pane>
+    </a-tabs>
   </div>
 </template>

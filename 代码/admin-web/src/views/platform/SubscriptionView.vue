@@ -65,14 +65,14 @@ async function triggerWaiver() {
       billingMonth: waiverMonth.value.trim(),
       includeMock: waiverIncludeMock.value
     })
-    message.success(`${waiverMonth.value} 月度真实通道免单考核已执行（幂等防重）`)
+    message.success(`${waiverMonth.value} 月度免单考核已执行`)
     if (selectedTenantId.value) await loadShopSub()
   } finally {
     runningWaiver.value = false
   }
 }
 
-// ---------- 单店订阅详情 & 配置 & 对公补录 ----------
+// ---------- 单店订阅详情 ----------
 const subLoading = ref(false)
 const sub = ref<ShopSubStatusVO | null>(null)
 const progressPct = computed(() => {
@@ -91,7 +91,6 @@ async function loadShopSub() {
   }
 }
 
-// 初始化 5 天试用
 const trialModal = reactive({
   open: false,
   saving: false,
@@ -110,7 +109,7 @@ async function submitInitTrial() {
       planType: trialModal.planType,
       baseAnnualFeeFen: baseFen
     })
-    message.success('已为门店初始化 5 天全功能免费试用')
+    message.success('已初始化 5 天全功能免费试用')
     trialModal.open = false
     await loadShopSub()
   } finally {
@@ -118,7 +117,6 @@ async function submitInitTrial() {
   }
 }
 
-// 编辑订阅配置 / 单店门槛覆写
 const saveModal = reactive({
   open: false,
   saving: false,
@@ -174,7 +172,6 @@ async function submitSaveSub() {
   }
 }
 
-// 对公人工补录续期
 const renewModal = reactive({
   open: false,
   saving: false,
@@ -225,126 +222,138 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="space-y-4">
-    <!-- 全局免单门槛与月度考核控制台 -->
-    <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
-      <div class="kb-panel space-y-3 p-4">
-        <div class="text-sm font-semibold">平台全局月流水免 ¥99 订阅费门槛</div>
-        <div class="text-xs text-[var(--kb-muted)]">
-          默认 ¥60,000/月（真实通道净实收含扫码储值，严禁计入模拟/现金/线下储值与迁店期初余额）。
+  <div class="kb-page">
+    <div class="kb-page-head">
+      <div>
+        <h1 class="kb-page-title">订阅与满额免单</h1>
+        <p class="kb-page-sub">管理全平台满额免月费门槛、执行月度真实通道考核，以及维护单店订阅与对公续期。</p>
+      </div>
+    </div>
+
+    <!-- 全局规则区（双栏极简横线分段） -->
+    <section class="grid grid-cols-1 gap-6 border-y border-[var(--kb-border)] py-6 lg:grid-cols-2 lg:divide-x lg:divide-[var(--kb-border)]">
+      <div class="space-y-3 lg:pr-6">
+        <div class="flex items-baseline justify-between">
+          <div class="kb-section-title">平台月流水免单门槛</div>
+          <span class="kb-num text-[14px] text-[var(--kb-muted)]">当前 {{ formatYuan(globalThresholdFen) }}</span>
         </div>
-        <div class="flex items-center gap-2">
-          <a-input v-model:value="globalThresholdInput" prefix="¥" style="width: 180px" />
+        <p class="m-0 text-[13.5px] text-[var(--kb-muted)]">
+          默认 ¥60,000/月，仅统计真实通道净实收（含扫码储值），不计模拟、现金及迁店期初余额。
+        </p>
+        <div class="flex flex-wrap items-center gap-2.5 pt-1">
+          <a-input v-model:value="globalThresholdInput" prefix="¥" class="w-[180px]" />
           <a-button type="primary" :loading="savingThreshold" @click="saveGlobalThreshold">
             <template #icon><SaveOutlined /></template>
             更新全局门槛
           </a-button>
-          <span class="kb-num ml-auto text-xs text-[var(--kb-muted)]">当前：{{ formatYuan(globalThresholdFen) }}</span>
         </div>
       </div>
 
-      <div class="kb-panel space-y-3 p-4">
-        <div class="text-sm font-semibold">手动触发月度真实通道免单考核</div>
-        <div class="flex flex-wrap items-center gap-2.5">
-          <a-input v-model:value="waiverMonth" placeholder="YYYY-MM" style="width: 120px" />
-          <a-checkbox v-model:checked="waiverOnlySelected">仅当前选中门店</a-checkbox>
-          <a-checkbox v-model:checked="waiverIncludeMock">联调含 mock</a-checkbox>
-          <a-button type="primary" :loading="runningWaiver" class="ml-auto" @click="triggerWaiver">
+      <div class="space-y-3 border-t border-[var(--kb-border)] pt-6 lg:border-t-0 lg:pt-0 lg:pl-6">
+        <div class="kb-section-title">手动执行月度免单考核</div>
+        <p class="m-0 text-[13.5px] text-[var(--kb-muted)]">
+          按指定月份汇总真实通道净流水，达标门店自动延期 1 个月 AI 增值服务（支持幂等重跑）。
+        </p>
+        <div class="flex flex-wrap items-center gap-3 pt-1">
+          <a-input v-model:value="waiverMonth" placeholder="YYYY-MM" class="w-[130px]" />
+          <a-checkbox v-model:checked="waiverOnlySelected">仅当前门店</a-checkbox>
+          <a-checkbox v-model:checked="waiverIncludeMock">联调含模拟</a-checkbox>
+          <a-button type="primary" :loading="runningWaiver" class="sm:ml-auto" @click="triggerWaiver">
             <template #icon><PlayCircleOutlined /></template>
             执行考核
           </a-button>
         </div>
       </div>
-    </div>
+    </section>
 
-    <!-- 单店订阅状态与运维台 -->
-    <div class="kb-panel space-y-4 p-4">
-      <div class="flex flex-wrap items-center gap-2.5">
-        <a-select
-          v-model:value="selectedTenantId"
-          show-search
-          style="width: 260px"
-          placeholder="选择门店查看订阅状态"
-          :options="shopList.map((s) => ({ value: s.tenantId, label: `#${s.tenantId} ${s.shopName}` }))"
-          @change="loadShopSub"
-        />
-        <a-button :loading="subLoading" @click="loadShopSub">
-          <template #icon><ReloadOutlined /></template>
-          刷新
-        </a-button>
-        <div class="ml-auto flex flex-wrap gap-2">
+    <!-- 单店订阅运维区 -->
+    <section class="space-y-6">
+      <div class="kb-toolbar">
+        <div class="flex flex-wrap items-center gap-2.5">
+          <a-select
+            v-model:value="selectedTenantId"
+            show-search
+            class="w-full sm:w-[270px]"
+            placeholder="选择门店查看订阅状态"
+            :options="shopList.map((s) => ({ value: s.tenantId, label: `${s.shopName} (#${s.tenantId})` }))"
+            @change="loadShopSub"
+          />
+          <a-button :loading="subLoading" @click="loadShopSub">
+            <template #icon><ReloadOutlined /></template>
+            刷新
+          </a-button>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
           <a-button @click="trialModal.open = true">初始化 5 天试用</a-button>
-          <a-button @click="openSaveSub">调整方案/单店门槛</a-button>
-          <a-button type="primary" @click="renewModal.open = true">对公人工补录续期</a-button>
+          <a-button @click="openSaveSub">调整方案与门槛</a-button>
+          <a-button type="primary" @click="renewModal.open = true">对公补录续期</a-button>
         </div>
       </div>
 
       <a-spin :spinning="subLoading">
-        <div v-if="sub" class="space-y-4">
-          <div class="kb-card-strip grid-cols-2 lg:grid-cols-4">
-            <div class="kb-kpi-cell">
-              <div class="kb-kpi-label">订阅模式与状态</div>
-              <div class="mt-1 flex items-center gap-2">
-                <span class="kb-badge" :class="sub.aiActive ? 'is-ok' : 'is-crimson'">
-                  {{ sub.inTrial ? '5天试用中' : sub.aiActive ? '增值生效中' : '未激活/已到期' }}
-                </span>
-                <span class="text-xs text-[var(--kb-muted)]">{{ sub.planType }}</span>
+        <div v-if="sub" class="space-y-6">
+          <div class="kb-metrics-ruler grid-cols-2 lg:grid-cols-4">
+            <div class="kb-metric-item">
+              <div class="kb-metric-label">订阅状态</div>
+              <div class="kb-metric-val !text-[24px]" :class="sub.aiActive ? '' : 'is-crimson'">
+                {{ sub.inTrial ? '5 天试用中' : sub.aiActive ? '增值生效中' : '未激活 / 到期' }}
+              </div>
+              <div class="kb-metric-sub">{{ sub.planType }}</div>
+            </div>
+            <div class="kb-metric-item">
+              <div class="kb-metric-label">本月有效通道净流水（{{ sub.currentMonth }}）</div>
+              <div class="kb-metric-val"><MoneyText :fen="sub.currentEffectiveNetFen" display /></div>
+              <div class="kb-num kb-metric-sub">
+                订单 {{ formatYuan(sub.currentOrderNetFen) }} + 储值 {{ formatYuan(sub.currentMemberTopupNetFen) }}
               </div>
             </div>
-            <div class="kb-kpi-cell">
-              <div class="kb-kpi-label">本月真实通道有效净流水（{{ sub.currentMonth }}）</div>
-              <div class="kb-kpi-val"><MoneyText :fen="sub.currentEffectiveNetFen" /></div>
-              <div class="kb-num mt-1 text-[11px] text-[var(--kb-muted)]">
-                订单 {{ formatYuan(sub.currentOrderNetFen) }} + 扫码储值 {{ formatYuan(sub.currentMemberTopupNetFen) }}
-              </div>
-            </div>
-            <div class="kb-kpi-cell">
-              <div class="kb-kpi-label">免单达标门槛进度</div>
-              <div class="kb-kpi-val kb-num" :class="{ 'text-[var(--kb-emerald)]': sub.waiverReached }">
+            <div class="kb-metric-item">
+              <div class="kb-metric-label">免单达标进度</div>
+              <div class="kb-metric-val" :class="{ 'is-emerald': sub.waiverReached }">
                 {{ progressPct }}%
               </div>
-              <div class="kb-num mt-1 text-[11px] text-[var(--kb-muted)]">
-                目标 {{ formatYuan(sub.effectiveThresholdFen) }}
-                <span v-if="sub.shopThresholdOverrideFen">（单店覆写）</span>
+              <div class="kb-num kb-metric-sub">
+                目标 {{ formatYuan(sub.effectiveThresholdFen) }}{{ sub.shopThresholdOverrideFen ? '（单店覆写）' : '' }}
               </div>
             </div>
-            <div class="kb-kpi-cell">
-              <div class="kb-kpi-label">到期时间（对齐 06:00 营业日）</div>
-              <div class="kb-num text-xs text-[var(--kb-text)]">试用至：{{ formatDateTime(sub.trialEndAt) }}</div>
-              <div class="kb-num mt-1 text-xs text-[var(--kb-text)]">AI 至：{{ formatDateTime(sub.aiExpireAt) }}</div>
+            <div class="kb-metric-item">
+              <div class="kb-metric-label">服务到期时间</div>
+              <div class="kb-num mt-2 text-[14.5px] text-[var(--kb-text)]">试用至 {{ formatDateTime(sub.trialEndAt) }}</div>
+              <div class="kb-num mt-1 text-[14.5px] text-[var(--kb-text)]">增值至 {{ formatDateTime(sub.aiExpireAt) }}</div>
             </div>
           </div>
 
-          <!-- 近期订阅账单 -->
           <div>
-            <div class="mb-2 text-xs font-medium text-[var(--kb-muted)]">近期订阅与免单账单</div>
-            <vxe-table :data="sub.recentBills || []" border="inner" stripe size="small" max-height="360">
-              <vxe-column field="billNo" title="账单号" width="190">
-                <template #default="{ row }"><span class="kb-num text-xs">{{ row.billNo }}</span></template>
-              </vxe-column>
-              <vxe-column title="类型" width="130">
-                <template #default="{ row }">{{ BILL_KIND[row.kind] || `类型 ${row.kind}` }}</template>
-              </vxe-column>
-              <vxe-column field="periods" title="期数" width="70" align="right" />
-              <vxe-column title="金额" width="120" align="right">
-                <template #default="{ row }"><MoneyText :fen="row.amountFen" /></template>
-              </vxe-column>
-              <vxe-column field="billingMonth" title="考核月" width="95" />
-              <vxe-column title="有效期至" width="155">
-                <template #default="{ row }"><span class="kb-num text-xs">{{ formatDateTime(row.periodEndAt) }}</span></template>
-              </vxe-column>
-              <vxe-column field="remark" title="备注" min-width="180" />
-            </vxe-table>
+            <div class="mb-3 kb-section-title">近期订阅与免单账单</div>
+            <div class="kb-ledger">
+              <vxe-table :data="sub.recentBills || []" border="none" show-overflow="tooltip">
+                <vxe-column title="账单号" width="210">
+                  <template #default="{ row }"><span class="kb-num">{{ row.billNo }}</span></template>
+                </vxe-column>
+                <vxe-column title="类型" width="145">
+                  <template #default="{ row }">{{ BILL_KIND[row.kind] || `类型 ${row.kind}` }}</template>
+                </vxe-column>
+                <vxe-column field="periods" title="期数" width="80" align="right" />
+                <vxe-column title="金额" width="135" align="right">
+                  <template #default="{ row }"><MoneyText :fen="row.amountFen" /></template>
+                </vxe-column>
+                <vxe-column field="billingMonth" title="考核月" width="105" />
+                <vxe-column title="有效期至" width="170">
+                  <template #default="{ row }"><span class="kb-num">{{ formatDateTime(row.periodEndAt) }}</span></template>
+                </vxe-column>
+                <vxe-column field="remark" title="备注" min-width="180" />
+              </vxe-table>
+            </div>
           </div>
         </div>
       </a-spin>
-    </div>
+    </section>
 
     <!-- 弹窗：初始化试用 -->
     <a-modal v-model:open="trialModal.open" title="初始化 5 天全功能试用" :confirm-loading="trialModal.saving" @ok="submitInitTrial">
-      <div class="space-y-3">
+      <div class="space-y-4 py-1">
         <div>
-          <div class="mb-1 text-xs text-[var(--kb-muted)]">销售方案</div>
+          <label class="kb-field-label">销售方案</label>
           <a-select
             v-model:value="trialModal.planType"
             style="width: 100%"
@@ -355,7 +364,7 @@ onMounted(async () => {
           />
         </div>
         <div>
-          <div class="mb-1 text-xs text-[var(--kb-muted)]">基础年费（元，买断轨不可低于 2000）</div>
+          <label class="kb-field-label">基础年费（元，买断轨不可低于 2000）</label>
           <a-input v-model:value="trialModal.baseAnnualYuan" prefix="¥" />
         </div>
       </div>
@@ -363,10 +372,10 @@ onMounted(async () => {
 
     <!-- 弹窗：调整方案 / 门槛覆写 -->
     <a-modal v-model:open="saveModal.open" title="调整门店订阅配置与免单门槛" :confirm-loading="saveModal.saving" @ok="submitSaveSub">
-      <div class="space-y-3">
+      <div class="space-y-4 py-1">
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <div class="mb-1 text-xs text-[var(--kb-muted)]">方案类型</div>
+            <label class="kb-field-label">方案类型</label>
             <a-select
               v-model:value="saveModal.planType"
               style="width: 100%"
@@ -377,7 +386,7 @@ onMounted(async () => {
             />
           </div>
           <div>
-            <div class="mb-1 text-xs text-[var(--kb-muted)]">状态</div>
+            <label class="kb-field-label">状态</label>
             <a-select
               v-model:value="saveModal.status"
               style="width: 100%"
@@ -390,21 +399,21 @@ onMounted(async () => {
         </div>
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <div class="mb-1 text-xs text-[var(--kb-muted)]">基础年费（元）</div>
+            <label class="kb-field-label">基础年费（元）</label>
             <a-input v-model:value="saveModal.baseAnnualYuan" prefix="¥" />
           </div>
           <div>
-            <div class="mb-1 text-xs text-[var(--kb-muted)]">AI 增值月费（元）</div>
+            <label class="kb-field-label">AI 增值月费（元）</label>
             <a-input v-model:value="saveModal.aiMonthlyYuan" prefix="¥" />
           </div>
         </div>
         <div>
-          <div class="mb-1 text-xs text-[var(--kb-muted)]">单店免单月门槛覆写（元，留空沿用全局）</div>
+          <label class="kb-field-label">单店免单月门槛覆写（元，留空沿用全局）</label>
           <a-input v-model:value="saveModal.overrideThresholdYuan" prefix="¥" :disabled="saveModal.clearOverride" placeholder="如 80000" />
-          <a-checkbox v-model:checked="saveModal.clearOverride" class="mt-1.5">清除单店覆写，恢复跟随全局门槛</a-checkbox>
+          <a-checkbox v-model:checked="saveModal.clearOverride" class="mt-2">清除单店覆写，恢复跟随全局门槛</a-checkbox>
         </div>
         <div>
-          <div class="mb-1 text-xs text-[var(--kb-muted)]">备注</div>
+          <label class="kb-field-label">备注</label>
           <a-input v-model:value="saveModal.remark" />
         </div>
       </div>
@@ -412,10 +421,10 @@ onMounted(async () => {
 
     <!-- 弹窗：对公人工补录续期 -->
     <a-modal v-model:open="renewModal.open" title="对公人工补录续期" :confirm-loading="renewModal.saving" @ok="submitManualRenew">
-      <div class="space-y-3">
+      <div class="space-y-4 py-1">
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <div class="mb-1 text-xs text-[var(--kb-muted)]">缴费类型</div>
+            <label class="kb-field-label">缴费类型</label>
             <a-select
               v-model:value="renewModal.kind"
               style="width: 100%"
@@ -427,16 +436,16 @@ onMounted(async () => {
             />
           </div>
           <div>
-            <div class="mb-1 text-xs text-[var(--kb-muted)]">期数（月/年）</div>
+            <label class="kb-field-label">期数（月/年）</label>
             <a-input-number v-model:value="renewModal.periods" :min="1" :max="12" style="width: 100%" />
           </div>
         </div>
         <div>
-          <div class="mb-1 text-xs text-[var(--kb-muted)]">实收对公金额（元）</div>
+          <label class="kb-field-label">实收对公金额（元）</label>
           <a-input v-model:value="renewModal.amountYuan" prefix="¥" />
         </div>
         <div>
-          <div class="mb-1 text-xs text-[var(--kb-muted)]">对公回单号/备注</div>
+          <label class="kb-field-label">对公回单号/备注</label>
           <a-input v-model:value="renewModal.remark" placeholder="银行回单编号" />
         </div>
       </div>

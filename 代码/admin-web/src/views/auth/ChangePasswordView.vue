@@ -39,25 +39,25 @@ async function submit() {
 
 <template>
   <div class="flex h-full w-full items-center justify-center bg-[var(--kb-bg)] p-6">
-    <div class="kb-panel w-full max-w-[400px] p-6">
-      <div class="mb-4 text-base font-semibold text-[var(--kb-text)]">修改登录密码</div>
+    <div class="kb-panel w-full max-w-[420px] p-7">
+      <h1 class="mb-5 text-[20px] font-semibold text-[var(--kb-text)]">修改登录密码</h1>
       <form class="space-y-4" @submit.prevent="submit">
         <div>
-          <label class="mb-1 block text-xs text-[var(--kb-muted)]">原密码</label>
+          <label class="kb-field-label">原密码</label>
           <a-input-password v-model:value="form.oldPwd" autocomplete="current-password" />
         </div>
         <div>
-          <label class="mb-1 block text-xs text-[var(--kb-muted)]">新密码（6–16 位）</label>
+          <label class="kb-field-label">新密码（6–16 位）</label>
           <a-input-password v-model:value="form.nextPwd" autocomplete="new-password" />
         </div>
         <div>
-          <label class="mb-1 block text-xs text-[var(--kb-muted)]">确认新密码</label>
+          <label class="kb-field-label">确认新密码</label>
           <a-input-password v-model:value="form.againPwd" autocomplete="new-password" />
         </div>
-        <div v-if="err" class="text-xs text-[var(--kb-crimson)]">{{ err }}</div>
-        <div class="flex gap-2 pt-2">
-          <a-button v-if="!auth.me?.mustChangePassword" @click="router.back()">返回</a-button>
-          <a-button type="primary" html-type="submit" :loading="loading" class="flex-1">保存新密码</a-button>
+        <div v-if="err" class="text-[13.5px] text-[var(--kb-crimson-text)]">{{ err }}</div>
+        <div class="flex gap-2.5 pt-2">
+          <a-button v-if="!auth.me?.mustChangePassword" class="!h-[42px]" @click="router.back()">返回</a-button>
+          <a-button type="primary" html-type="submit" :loading="loading" class="!h-[42px] flex-1">保存新密码</a-button>
         </div>
       </form>
     </div>
