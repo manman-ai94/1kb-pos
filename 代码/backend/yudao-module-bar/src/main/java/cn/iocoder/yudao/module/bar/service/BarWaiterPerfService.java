@@ -34,6 +34,9 @@ import java.util.stream.Collectors;
 @Service
 public class BarWaiterPerfService {
 
+    /** 批量 IN / selectBatchIds 分片大小，防止 366 天大区间超 MySQL 占位符上限 */
+    private static final int CHUNK_SIZE = 500;
+
     @Resource
     private BarOrderBatchMapper batchMapper;
     @Resource
@@ -66,9 +69,22 @@ public class BarWaiterPerfService {
      * 所有金额均以整数「分」计算（long 累计防大区间溢出）。
      */
     public Summary summarize(DateRange range) {
+        return compute(range, null).summary;
+    }
+
+    /**
+     * 1.3.0 Slice 5B（#7 下钻）：按与 summarize 完全一致的口径，返回指定服务员在区间 [from, to] 的汇总行、生效阶梯及逐行点单商品明细。
+     * 保证详情中所有明细的 netAmount / commissionableAmount / nonCommissionableAmount / fixedCommission 加总与列表 0 分误差。
+     */
+    public DetailResult detail(DateRange range, Long staffId) {
+        return compute(range, staffId);
+    }
+
+    private DetailResult compute(DateRange range, Long detailStaffId) {
         Summary out = new Summary();
         out.setFromDate(range.from().toString());
         out.setToDate(range.to().toString());
+        List<DetailItem> detailItems = detailStaffId != null ? new ArrayList<>() : null;
 
         boolean perfOn = moduleService.isOn(BarModules.PERF);
         List<BarCommissionRuleDO> allRules = perfOn
@@ -89,11 +105,14 @@ public class BarWaiterPerfService {
                 .eq(BarOrderSettleDO::getCreditPending, false)
                 .orderByAsc(BarOrderSettleDO::getId));
         Set<Long> rangeSettleIds = rangeSettles.stream().map(BarOrderSettleDO::getId).collect(Collectors.toSet());
-        Set<Long> reversedRangeSettleIds = rangeSettleIds.isEmpty() ? Set.of()
-                : settleMapper.selectList(new LambdaQueryWrapperX<BarOrderSettleDO>()
-                        .eq(BarOrderSettleDO::getType, BarOrderSettleDO.TYPE_REOPEN)
-                        .in(BarOrderSettleDO::getRefId, rangeSettleIds))
-                .stream().map(BarOrderSettleDO::getRefId).filter(Objects::nonNull).collect(Collectors.toSet());
+        Set<Long> reversedRangeSettleIds = new HashSet<>();
+        for (List<Long> chunk : chunks(rangeSettleIds)) {
+            settleMapper.selectList(new LambdaQueryWrapperX<BarOrderSettleDO>()
+                            .eq(BarOrderSettleDO::getType, BarOrderSettleDO.TYPE_REOPEN)
+                            .in(BarOrderSettleDO::getRefId, chunk))
+                    .stream().map(BarOrderSettleDO::getRefId).filter(Objects::nonNull)
+                    .forEach(reversedRangeSettleIds::add);
+        }
         Map<Long, BarOrderSettleDO> settledInRangeByOrder = new LinkedHashMap<>();
         for (BarOrderSettleDO s : rangeSettles) {
             if (!reversedRangeSettleIds.contains(s.getId())) {
@@ -118,14 +137,20 @@ public class BarWaiterPerfService {
 
         Map<Long, BarOrderDO> openOrders = new HashMap<>();
         if (!candidateOpenOrderIds.isEmpty()) {
-            Map<Long, BarOrderDO> candMap = orderMapper.selectBatchIds(candidateOpenOrderIds).stream()
-                    .filter(o -> !Integer.valueOf(BarOrderDO.STATUS_CANCELED).equals(o.getStatus()))
-                    .collect(Collectors.toMap(BarOrderDO::getId, o -> o, (a, b) -> a));
+            Map<Long, BarOrderDO> candMap = new HashMap<>();
+            for (List<Long> chunk : chunks(candidateOpenOrderIds)) {
+                orderMapper.selectBatchIds(chunk).stream()
+                        .filter(o -> o != null && !Integer.valueOf(BarOrderDO.STATUS_CANCELED).equals(o.getStatus()))
+                        .forEach(o -> candMap.putIfAbsent(o.getId(), o));
+            }
             if (!candMap.isEmpty()) {
                 // 检查候选订单是否存在未冲掉的结清记录（签单未回款或结清日在其他日期）
-                List<BarOrderSettleDO> otherSettles = settleMapper.selectList(new LambdaQueryWrapperX<BarOrderSettleDO>()
-                        .in(BarOrderSettleDO::getOrderId, candMap.keySet())
-                        .orderByAsc(BarOrderSettleDO::getId));
+                List<BarOrderSettleDO> otherSettles = new ArrayList<>();
+                for (List<Long> chunk : chunks(candMap.keySet())) {
+                    otherSettles.addAll(settleMapper.selectList(new LambdaQueryWrapperX<BarOrderSettleDO>()
+                            .in(BarOrderSettleDO::getOrderId, chunk)
+                            .orderByAsc(BarOrderSettleDO::getId)));
+                }
                 Set<Long> otherReversed = otherSettles.stream()
                         .filter(BarSettleService::isReopen)
                         .map(BarOrderSettleDO::getRefId)
@@ -161,22 +186,40 @@ public class BarWaiterPerfService {
         // 3) 核算已结清订单（整单折扣/抹零快照 + K1 支付方式扣减 + 结清后退款 replay + 版本化规则与固定提成）
         if (!settledInRangeByOrder.isEmpty()) {
             Set<Long> settledOrderIds = settledInRangeByOrder.keySet();
-            Map<Long, BarOrderDO> settledOrderMap = orderMapper.selectBatchIds(settledOrderIds).stream()
-                    .collect(Collectors.toMap(BarOrderDO::getId, o -> o, (a, b) -> a));
-            List<BarOrderItemDO> settledItems = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
-                    .in(BarOrderItemDO::getOrderId, settledOrderIds));
+            Map<Long, BarOrderDO> settledOrderMap = new HashMap<>();
+            for (List<Long> chunk : chunks(settledOrderIds)) {
+                orderMapper.selectBatchIds(chunk).forEach(o -> {
+                    if (o != null && o.getId() != null) {
+                        settledOrderMap.putIfAbsent(o.getId(), o);
+                    }
+                });
+            }
+            List<BarOrderItemDO> settledItems = new ArrayList<>();
+            for (List<Long> chunk : chunks(settledOrderIds)) {
+                settledItems.addAll(itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                        .in(BarOrderItemDO::getOrderId, chunk)));
+            }
             Map<Long, BarOrderItemDO> itemById = settledItems.stream()
                     .collect(Collectors.toMap(BarOrderItemDO::getId, it -> it, (a, b) -> a));
             Set<Long> settledBatchIds = settledItems.stream()
                     .map(BarOrderItemDO::getBatchId).filter(Objects::nonNull).collect(Collectors.toSet());
-            Map<Long, BarOrderBatchDO> batchById = settledBatchIds.isEmpty() ? Map.of()
-                    : batchMapper.selectBatchIds(settledBatchIds).stream()
-                    .collect(Collectors.toMap(BarOrderBatchDO::getId, b -> b, (a, b) -> a));
+            Map<Long, BarOrderBatchDO> batchById = new HashMap<>();
+            for (List<Long> chunk : chunks(settledBatchIds)) {
+                batchMapper.selectBatchIds(chunk).forEach(b -> {
+                    if (b != null && b.getId() != null) {
+                        batchById.putIfAbsent(b.getId(), b);
+                    }
+                });
+            }
 
-            List<BarRefundDO> allAfterRefunds = refundMapper.selectList(new LambdaQueryWrapperX<BarRefundDO>()
-                    .in(BarRefundDO::getOrderId, settledOrderIds)
-                    .eq(BarRefundDO::getAfterSettle, true)
-                    .orderByAsc(BarRefundDO::getId));
+            List<BarRefundDO> allAfterRefunds = new ArrayList<>();
+            for (List<Long> chunk : chunks(settledOrderIds)) {
+                allAfterRefunds.addAll(refundMapper.selectList(new LambdaQueryWrapperX<BarRefundDO>()
+                        .in(BarRefundDO::getOrderId, chunk)
+                        .eq(BarRefundDO::getAfterSettle, true)
+                        .orderByAsc(BarRefundDO::getId)));
+            }
+            allAfterRefunds.sort(Comparator.comparing(BarRefundDO::getId));
             Map<Long, List<BarRefundDO>> refundsByOrder = new HashMap<>();
             for (BarRefundDO r : allAfterRefunds) {
                 refundsByOrder.computeIfAbsent(r.getOrderId(), k -> new ArrayList<>()).add(r);
@@ -189,9 +232,9 @@ public class BarWaiterPerfService {
                     .filter(r -> r.getSettleId() == null)
                     .map(BarRefundDO::getOrderId).filter(Objects::nonNull).collect(Collectors.toSet());
             Map<Long, Long> lastSettleIdByOrphanOrder = new HashMap<>();
-            if (!orphanOrderIds.isEmpty()) {
+            for (List<Long> chunk : chunks(orphanOrderIds)) {
                 settleMapper.selectList(new LambdaQueryWrapperX<BarOrderSettleDO>()
-                                .in(BarOrderSettleDO::getOrderId, orphanOrderIds)
+                                .in(BarOrderSettleDO::getOrderId, chunk)
                                 .eq(BarOrderSettleDO::getType, BarOrderSettleDO.TYPE_SETTLE)
                                 .orderByAsc(BarOrderSettleDO::getId))
                         .forEach(s -> lastSettleIdByOrphanOrder.put(s.getOrderId(), s.getId()));
@@ -370,6 +413,35 @@ public class BarWaiterPerfService {
                     wa.fixedCommission += itemFixedComm;
                     wa.itemCount += Math.max(netSoldQty, netShare > 0 ? 1 : 0);
                     wa.orderIds.add(s.getOrderId());
+
+                    if (detailItems != null && waiterId.equals(detailStaffId)) {
+                        DetailItem di = new DetailItem();
+                        di.setOrderId(s.getOrderId());
+                        di.setOrderNo(String.format("%05d", s.getOrderId() % 100000));
+                        di.setTableNo(o != null && o.getTableNo() != null && !o.getTableNo().isBlank() ? o.getTableNo().trim() : "散客");
+                        di.setSubNo(o == null ? 0 : nz(o.getSubNo()));
+                        di.setSettled(true);
+                        di.setBizDate(s.getBizDate() != null ? s.getBizDate().toString() : "");
+                        di.setOrderedAt(b.getOrderedAt() != null ? b.getOrderedAt() : b.getCreateTime());
+                        di.setItemId(x.itemId());
+                        di.setProductId(x.isSet() ? x.grouponId() : x.productId());
+                        String pName = (oi != null && oi.getProductName() != null && !oi.getProductName().isBlank())
+                                ? oi.getProductName()
+                                : (x.productId() != null && prodById.get(x.productId()) != null
+                                        ? prodById.get(x.productId()).getName() : "商品");
+                        di.setProductName(pName);
+                        di.setCombo(x.isSet() || (oi != null && BarOrderItemDO.isBundleParent(oi)));
+                        di.setSoldQty(Math.max(netSoldQty, netShare > 0 ? 1 : 0));
+                        di.setNetAmount(netShare);
+                        di.setCommissionableAmount(effPerf);
+                        di.setNonCommissionableAmount(nonCommPart);
+                        di.setItemCommissionable(waiterComm);
+                        di.setPreRuleOrder(preRuleOrder);
+                        di.setK1Deducted(waiterComm && effPerf < netShare);
+                        di.setUnitFixedCommission((!preRuleOrder && waiterComm && !isOwner && perfOn) ? (long) perUnit : 0L);
+                        di.setFixedCommission(perfOn ? itemFixedComm : 0L);
+                        detailItems.add(di);
+                    }
                 }
             }
         }
@@ -378,17 +450,25 @@ public class BarWaiterPerfService {
         if (!openOrders.isEmpty()) {
             BarCommissionRuleDO openRule = perfOn ? BarPerfService.ruleAt(allRules, now) : null;
             FixedMaps currentFixed = FixedMaps.of(openRule);
-            List<BarOrderItemDO> allOpenItems = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
-                    .in(BarOrderItemDO::getOrderId, openOrders.keySet()));
+            List<BarOrderItemDO> allOpenItems = new ArrayList<>();
+            for (List<Long> chunk : chunks(openOrders.keySet())) {
+                allOpenItems.addAll(itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                        .in(BarOrderItemDO::getOrderId, chunk)));
+            }
             Map<Long, List<BarOrderItemDO>> openItemsByOrder = new HashMap<>();
             for (BarOrderItemDO it : allOpenItems) {
                 openItemsByOrder.computeIfAbsent(it.getOrderId(), k -> new ArrayList<>()).add(it);
             }
             Set<Long> allOpenBatchIds = allOpenItems.stream()
                     .map(BarOrderItemDO::getBatchId).filter(Objects::nonNull).collect(Collectors.toSet());
-            Map<Long, BarOrderBatchDO> allOpenBatches = allOpenBatchIds.isEmpty() ? Map.of()
-                    : batchMapper.selectBatchIds(allOpenBatchIds).stream()
-                    .collect(Collectors.toMap(BarOrderBatchDO::getId, b -> b, (a, b) -> a));
+            Map<Long, BarOrderBatchDO> allOpenBatches = new HashMap<>();
+            for (List<Long> chunk : chunks(allOpenBatchIds)) {
+                batchMapper.selectBatchIds(chunk).forEach(b -> {
+                    if (b != null && b.getId() != null) {
+                        allOpenBatches.putIfAbsent(b.getId(), b);
+                    }
+                });
+            }
 
             for (Map.Entry<Long, BarOrderDO> e : openOrders.entrySet()) {
                 BarOrderDO o = e.getValue();
@@ -450,6 +530,30 @@ public class BarWaiterPerfService {
                     wa.fixedCommission += itemFixedComm;
                     wa.itemCount += Math.max(1, soldQty);
                     wa.orderIds.add(o.getId());
+
+                    if (detailItems != null && waiterId.equals(detailStaffId)) {
+                        DetailItem di = new DetailItem();
+                        di.setOrderId(o.getId());
+                        di.setOrderNo(String.format("%05d", o.getId() % 100000));
+                        di.setTableNo(o.getTableNo() != null && !o.getTableNo().isBlank() ? o.getTableNo().trim() : "散客");
+                        di.setSubNo(nz(o.getSubNo()));
+                        di.setSettled(false);
+                        di.setBizDate(b.getBizDate() != null ? b.getBizDate().toString() : "");
+                        di.setOrderedAt(b.getOrderedAt() != null ? b.getOrderedAt() : b.getCreateTime());
+                        di.setItemId(it.getId());
+                        di.setProductId(kind == BarOrderItemDO.KIND_SET ? it.getGrouponId() : it.getProductId());
+                        di.setProductName(it.getProductName() != null ? it.getProductName() : "商品");
+                        di.setCombo(kind == BarOrderItemDO.KIND_SET || BarOrderItemDO.isBundleParent(it));
+                        di.setSoldQty(Math.max(1, soldQty));
+                        di.setNetAmount(netShare);
+                        di.setCommissionableAmount(waiterComm ? netShare : 0);
+                        di.setNonCommissionableAmount(waiterComm ? 0 : netShare);
+                        di.setItemCommissionable(waiterComm);
+                        di.setK1Deducted(false);
+                        di.setUnitFixedCommission((waiterComm && !isOwner && perfOn) ? (long) perUnit : 0L);
+                        di.setFixedCommission(perfOn ? itemFixedComm : 0L);
+                        detailItems.add(di);
+                    }
                 }
             }
         }
@@ -517,7 +621,7 @@ public class BarWaiterPerfService {
         List<ZeroStaff> zeroList = new ArrayList<>();
         for (AdminUserDO u : staffService.getUserList()) {
             if (!CommonStatusEnum.ENABLE.getStatus().equals(u.getStatus())
-                    || permService.isOwner(u.getId())
+                    || ownerCache.computeIfAbsent(u.getId(), permService::isOwner)
                     || activeWaiterIds.contains(u.getId())) {
                 continue;
             }
@@ -530,7 +634,23 @@ public class BarWaiterPerfService {
         out.setList(rows);
         out.setZeroList(zeroList);
         out.setTotal(total);
-        return out;
+
+        Row targetRow = null;
+        if (detailStaffId != null) {
+            for (Row r : rows) {
+                if (detailStaffId.equals(r.getStaffId())) {
+                    targetRow = r;
+                    break;
+                }
+            }
+            if (targetRow == null) {
+                targetRow = new Row();
+                targetRow.setStaffId(detailStaffId);
+                targetRow.setStaffName(userName(detailStaffId, nameCache));
+                targetRow.setOwner(ownerCache.computeIfAbsent(detailStaffId, permService::isOwner));
+            }
+        }
+        return new DetailResult(out, targetRow, detailItems == null ? List.of() : detailItems);
     }
 
     /**
@@ -646,6 +766,18 @@ public class BarWaiterPerfService {
         return v == null ? 0 : v;
     }
 
+    private static <T> List<List<T>> chunks(Collection<T> source) {
+        if (source == null || source.isEmpty()) {
+            return List.of();
+        }
+        List<T> all = source instanceof List<T> l ? l : new ArrayList<>(source);
+        List<List<T>> out = new ArrayList<>((all.size() + CHUNK_SIZE - 1) / CHUNK_SIZE);
+        for (int i = 0; i < all.size(); i += CHUNK_SIZE) {
+            out.add(all.subList(i, Math.min(all.size(), i + CHUNK_SIZE)));
+        }
+        return out;
+    }
+
     private record FixedMaps(Map<Long, Integer> products, Map<Long, Integer> sets) {
         static final FixedMaps EMPTY = new FixedMaps(Map.of(), Map.of());
 
@@ -728,6 +860,33 @@ public class BarWaiterPerfService {
     public static class ZeroStaff {
         private Long staffId;
         private String staffName;
+    }
+
+    @Data
+    public static class DetailItem {
+        private Long orderId;
+        private String orderNo;
+        private String tableNo;
+        private int subNo;
+        private boolean settled;
+        private String bizDate;
+        private LocalDateTime orderedAt;
+        private Long itemId;
+        private Long productId;
+        private String productName;
+        private boolean combo;
+        private int soldQty;
+        private long netAmount;
+        private long commissionableAmount;
+        private long nonCommissionableAmount;
+        private boolean itemCommissionable;
+        private boolean preRuleOrder;
+        private boolean k1Deducted;
+        private long unitFixedCommission;
+        private long fixedCommission;
+    }
+
+    public record DetailResult(Summary summary, Row staffRow, List<DetailItem> items) {
     }
 
 }

@@ -60,7 +60,19 @@ const visibleSet = computed<Set<string>>(() => {
   }
   return new Set(DEFAULT_CARD_KEYS)
 })
-const showCard = (key: string) => visibleSet.value.has(key)
+const CARD_WB_FEATURE: Record<string, string> = {
+  table_rank: 'rpt_table',
+  product_rank: 'rpt_goods',
+  output_status: 'rpt_goods',
+  waiter_rank: 'rpt_staff',
+  staff_gift: 'rpt_gift',
+}
+const showCard = (key: string) => {
+  if (!visibleSet.value.has(key)) return false
+  const wbId = CARD_WB_FEATURE[key]
+  if (wbId && live.on && (!view.boardData || !canAccessWbFeature(wbId))) return false
+  return true
+}
 const hasAnyCard = computed(() => ALL_CARD_DEFS.some((c) => showCard(c.key)))
 const prodOutPaired = computed(() => showCard('product_rank') && showCard('output_status'))
 // 0.9.3 #14 第 5 卡位：左 桌台排行 | 右 点单业绩排行（两个都勾了才双拼，只勾一个就占整行）
@@ -332,9 +344,13 @@ const activeGiftStaff = ref<any>(null)
 const waiterRankModalOpen = ref(false)
 const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || []).slice(0, 3))
 
-// 1.3.0 Slice 5A：看板下钻直达独立 sub-report 分包报表（受模块权限控制，无权或演示模式回退弹层）
+// 1.3.0 Slice 5A/5B：看板下钻直达独立 sub-report 分包报表（真店模式严格受 workbenchModules 白名单保护，无权绝不回退旧弹窗泄露数据）
 function openTableReportOrModal() {
-  if (live.on && view.boardData && canAccessWbFeature('rpt_table')) {
+  if (live.on) {
+    if (!view.boardData || !canAccessWbFeature('rpt_table')) {
+      showToast('当前职位未授权查看桌台状况报表', true)
+      return
+    }
     const matched = extCards.value && extCards.value.rangeKey === currentBoardRangeKey()
     const dt = matched && extCards.value.to ? String(extCards.value.to) : ''
     uni.navigateTo({ url: dt ? `/sub-report/tables/index?date=${encodeURIComponent(dt)}` : '/sub-report/tables/index' })
@@ -344,7 +360,11 @@ function openTableReportOrModal() {
 }
 
 function openGoodsReportOrModal(targetMode: 'sales' | 'output') {
-  if (live.on && view.boardData && canAccessWbFeature('rpt_goods')) {
+  if (live.on) {
+    if (!view.boardData || !canAccessWbFeature('rpt_goods')) {
+      showToast('当前职位未授权查看商品售卖报表', true)
+      return
+    }
     const matched = extCards.value && extCards.value.rangeKey === currentBoardRangeKey()
     const f = matched && extCards.value.from ? String(extCards.value.from) : ''
     const t = matched && extCards.value.to ? String(extCards.value.to) : ''
@@ -356,6 +376,43 @@ function openGoodsReportOrModal(targetMode: 'sales' | 'output') {
   }
   if (targetMode === 'output') outputRankModalOpen.value = true
   else salesRankModalOpen.value = true
+}
+
+function openWaiterReportOrModal() {
+  if (live.on) {
+    if (!view.boardData || !canAccessWbFeature('rpt_staff')) {
+      showToast('当前职位未授权查看服务员业绩报表', true)
+      return
+    }
+    const matched = extCards.value && extCards.value.rangeKey === currentBoardRangeKey()
+    const f = matched && extCards.value.from ? String(extCards.value.from) : ''
+    const t = matched && extCards.value.to ? String(extCards.value.to) : ''
+    const qs: string[] = []
+    if (f) qs.push(`fromDate=${encodeURIComponent(f)}`)
+    if (t) qs.push(`toDate=${encodeURIComponent(t)}`)
+    uni.navigateTo({ url: qs.length ? `/sub-report/waiter/index?${qs.join('&')}` : '/sub-report/waiter/index' })
+    return
+  }
+  waiterRankModalOpen.value = true
+}
+
+function openGiftReportOrModal(staff?: any) {
+  if (live.on) {
+    if (!view.boardData || !canAccessWbFeature('rpt_gift')) {
+      showToast('当前职位未授权查看赠送报表', true)
+      return
+    }
+    const matched = extCards.value && extCards.value.rangeKey === currentBoardRangeKey()
+    const f = matched && extCards.value.from ? String(extCards.value.from) : ''
+    const t = matched && extCards.value.to ? String(extCards.value.to) : ''
+    const qs: string[] = []
+    if (f) qs.push(`fromDate=${encodeURIComponent(f)}`)
+    if (t) qs.push(`toDate=${encodeURIComponent(t)}`)
+    if (staff && staff.staffId != null) qs.push(`staffId=${encodeURIComponent(String(staff.staffId))}`)
+    uni.navigateTo({ url: qs.length ? `/sub-report/gift/index?${qs.join('&')}` : '/sub-report/gift/index' })
+    return
+  }
+  if (staff) activeGiftStaff.value = staff
 }
 </script>
 
@@ -624,7 +681,7 @@ function openGoodsReportOrModal(targetMode: 'sales' | 'output') {
 
         <view v-if="tableWaiterPaired" class="k63-split-vsep"></view>
 
-        <view v-if="showCard('waiter_rank')" class="k63-split-right" data-qa="boss-waiter-rank" hover-class="k63-press" :hover-stay-time="70" @click="waiterRankModalOpen = true">
+        <view v-if="showCard('waiter_rank')" class="k63-split-right" data-qa="boss-waiter-rank" hover-class="k63-press" :hover-stay-time="70" @click="openWaiterReportOrModal()">
           <view class="k63-split-head">
             <text>点单业绩排行</text>
             <text class="text-[11px] text-[#7D8498] whitespace-nowrap" data-qa="boss-waiter-rank-more">全部 ›</text>
@@ -695,9 +752,9 @@ function openGoodsReportOrModal(targetMode: 'sales' | 'output') {
 
     <!-- 8. 营销赠送金额（点击查看赠送商品明细） -->
     <view v-if="showCard('staff_gift')" class="p-3.5 rounded-2xl card-metal space-y-2 shrink-0" data-qa="boss-staff-gift">
-      <view class="flex items-center justify-between">
+      <view class="flex items-center justify-between" @click="openGiftReportOrModal()">
         <text class="text-xs font-semibold text-[#F4F6FA]">营销赠送金额</text>
-        <text class="text-[10px] text-[#7D8498]">点人员查看赠送明细</text>
+        <text class="text-[10.5px] text-[#7D8498]" data-qa="boss-gift-more">{{ live.on && view.boardData && canAccessWbFeature('rpt_gift') ? '完整报表 ›' : '点人员查看赠送明细' }}</text>
       </view>
       <view v-if="cardsLoading" class="py-3 text-center text-[11px] text-[#7D8498]">正在同步赠送数据…</view>
       <view v-else-if="cardsError" class="py-3 text-center text-[11px] text-[#E06478]" @click.stop="reloadCurrentDashboardCards()">同步超时，点击重新加载</view>
@@ -708,7 +765,7 @@ function openGoodsReportOrModal(targetMode: 'sales' | 'output') {
           :key="sg.staffId"
           class="flex items-center justify-between gap-2 py-1.5 px-2 rounded-xl bg-white/[0.03] border border-white/[0.05]"
           :data-qa="'boss-gift-staff-' + sg.staffId"
-          @click="activeGiftStaff = sg"
+          @click="openGiftReportOrModal(sg)"
           hover-class="k63-press"
           :hover-stay-time="70"
         >

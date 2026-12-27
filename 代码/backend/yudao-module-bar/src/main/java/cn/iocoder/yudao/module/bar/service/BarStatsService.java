@@ -309,7 +309,7 @@ public class BarStatsService {
                     continue;
                 }
                 LossLine who = l.line(a.getOperatedBy());
-                if (a.getPromoId() == null) {
+                if (BarAdjustService.isManualGift(a)) {
                     l.giftCount += quantity;
                     l.giftAmount += amount;
                     who.giftCount += quantity;
@@ -340,7 +340,7 @@ public class BarStatsService {
                 continue;
             }
             LossLine giver = l.line(gift.getOperatedBy());
-            if (gift.getPromoId() == null) {
+            if (BarAdjustService.isManualGift(gift)) {
                 l.giftCount -= quantity;
                 l.giftAmount -= amount;
                 giver.giftCount -= quantity;

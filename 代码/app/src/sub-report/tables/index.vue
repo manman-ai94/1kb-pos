@@ -68,8 +68,14 @@ async function fetchReport(date?: string) {
   errMsg.value = ''
   const ready = await ensureReportReady(MODULE_IDS)
   if (seq !== reqSeq) return
-  if (ready === 'redirect' || ready === 'denied') {
+  if (ready === 'redirect') {
     loading.value = false
+    return
+  }
+  if (ready === 'denied') {
+    loading.value = false
+    data.value = null
+    activeTable.value = null
     return
   }
   if (ready === 'error') {
@@ -342,8 +348,8 @@ onShow(() => {
     </scroll-view>
 
     <!-- 桌台订单明细下钻弹层（全暗黑自绘） -->
-    <view v-if="activeTable" class="ts-mask">
-      <view class="ts-backdrop" @click="activeTable = null"></view>
+    <view v-if="!accessDenied && activeTable" class="ts-mask">
+      <view class="ts-backdrop" @click="activeTable = null" @touchmove.stop.prevent></view>
       <view class="ts-sheet" data-qa="tables-orders-modal">
         <view class="ts-sheet-head">
           <view class="ts-sheet-back" data-qa="tables-orders-close" @click="activeTable = null">‹</view>

@@ -237,7 +237,7 @@ public class BarDeptService {
                 id, "删除部门「" + cur.getName() + "」");
     }
 
-    /** 展开部门及其全部子部门 ID（供 view_dept_ids 数据范围过滤） */
+    /** 展开部门及其全部子部门 ID（供 view_dept_ids 数据范围过滤；严格跳过 null 与 <=0 防止脏数据 0 误展开全店顶级部门） */
     public Set<Long> expandSubtreeIds(Collection<Long> rootIds) {
         if (rootIds == null || rootIds.isEmpty()) return Set.of();
         List<BarDeptDO> all = selectAll();
@@ -247,12 +247,17 @@ public class BarDeptService {
             childrenMap.computeIfAbsent(pid, k -> new ArrayList<>()).add(d.getId());
         }
         Set<Long> out = new LinkedHashSet<>();
-        Deque<Long> q = new ArrayDeque<>(rootIds);
+        Deque<Long> q = new ArrayDeque<>();
+        for (Long rid : rootIds) {
+            if (rid != null && rid > 0) {
+                q.add(rid);
+            }
+        }
         while (!q.isEmpty()) {
             Long id = q.poll();
-            if (id == null || !out.add(id)) continue;
+            if (id == null || id <= 0 || !out.add(id)) continue;
             for (Long ch : childrenMap.getOrDefault(id, List.of())) {
-                if (!out.contains(ch)) q.add(ch);
+                if (ch != null && ch > 0 && !out.contains(ch)) q.add(ch);
             }
         }
         return out;
@@ -312,12 +317,16 @@ public class BarDeptService {
         return out;
     }
 
-    /** 1.1.0 Batch 2 Helium P1-6：统一部门数据范围解析（店主或未设 view_dept_ids 返回 null 表示全店；否则返回授权员工 userId 集合） */
+    /** 1.1.0 Batch 2 Helium P1-6 & 1.3.0 Slice 5B：统一部门数据范围解析（店主/平台只读/未设返回 null；损坏 JSON 或无正数部门 ID 严格 fail-closed 返 {-1L}） */
     public Set<Long> allowedDeptUserIds(BarPermService.Perms p) {
-        if (p == null || p.isOwner() || p.getViewDeptIds() == null || p.getViewDeptIds().isEmpty()) {
+        if (p == null || p.isOwner() || p.isReadOnly() || p.getViewDeptIds() == null || p.getViewDeptIds().isEmpty()) {
             return null;
         }
-        return userIdsInDepts(p.getViewDeptIds(),
+        List<Long> validDeptIds = p.getViewDeptIds().stream().filter(id -> id != null && id > 0).toList();
+        if (validDeptIds.isEmpty()) {
+            return Set.of(-1L);
+        }
+        return userIdsInDepts(validDeptIds,
                 cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils.getLoginUserId());
     }
 

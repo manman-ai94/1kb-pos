@@ -2,6 +2,7 @@
 import { request } from '@/utils/request'
 import { loadMe } from '@/api/bar/auth'
 import { getSession, me, view } from '@/utils/session'
+import { enforceColdStartPublicLock } from '@/utils/devicePrefs'
 
 export type ReportReadyState = 'ok' | 'denied' | 'redirect' | 'error'
 
@@ -34,6 +35,12 @@ export async function ensureReportReady(moduleIds: string[]): Promise<ReportRead
       return 'error'
     }
     if (!me.loaded) return 'error'
+    // 公用平板冷启自动回锁：防 H5 刷新/直链绕过回锁泄露账本，并同步执行首次登录强制改密锁
+    enforceColdStartPublicLock(me.shopId, me.userId)
+    if (me.mustChangePassword) {
+      uni.reLaunch({ url: '/pages/password/index?first=1' })
+      return 'redirect'
+    }
   }
   return hasReportPerm(moduleIds) ? 'ok' : 'denied'
 }
@@ -236,6 +243,177 @@ export interface TableStatusReportResp {
   tables: TableStatusRow[]
 }
 
+// ---------- #7 服务员业绩表 ----------
+
+export interface WaiterTierRule {
+  minAmount: number
+  maxAmount: number | null
+  rateBp: number
+}
+
+export interface WaiterPerfRow {
+  staffId: number
+  staffName: string
+  owner: boolean
+  staffNo: string
+  deptId: number
+  deptName: string
+  deptPath: string
+  orderCount: number
+  itemCount: number
+  amount: number
+  commissionableAmount: number
+  nonCommissionableAmount: number
+  matchedTierRateBp: number | null
+  tierCommission: number | null
+  fixedCommission: number | null
+  totalCommission: number | null
+}
+
+export interface WaiterZeroRow {
+  staffId: number
+  staffName: string
+  staffNo: string
+  deptId: number
+  deptName: string
+  deptPath: string
+}
+
+export interface WaiterTeamRow {
+  deptId: number
+  deptName: string
+  fullPath: string
+  parentId: number
+  depth: number
+  activeCount: number
+  zeroCount: number
+  memberCount: number
+  orderCount: number
+  itemCount: number
+  amount: number
+  commissionableAmount: number
+  nonCommissionableAmount: number
+  tierCommission: number | null
+  fixedCommission: number | null
+  totalCommission: number | null
+  members: WaiterPerfRow[]
+  zeroMembers: WaiterZeroRow[]
+}
+
+export interface WaiterPerfReportResp {
+  today: string
+  fromDate: string
+  toDate: string
+  bizPeriodLabel: string
+  deptRestricted: boolean
+  perfModuleOn: boolean
+  showCommission: boolean
+  tiers: WaiterTierRule[]
+  total: WaiterPerfRow
+  list: WaiterPerfRow[]
+  teams: WaiterTeamRow[]
+  zeroList: WaiterZeroRow[]
+}
+
+export interface WaiterDetailItemRow {
+  orderId: number
+  orderNo: string
+  subNo: number
+  settled: boolean
+  bizDate: string
+  orderedAt: number | string | null
+  itemId: number
+  productId: number | null
+  productName: string
+  combo: boolean
+  soldQty: number
+  netAmount: number
+  commissionableAmount: number
+  nonCommissionableAmount: number
+  commissionable: boolean
+  itemCommissionable: boolean
+  k1Deducted: boolean
+  commTag: string
+  unitFixedCommission: number | null
+  fixedCommission: number | null
+}
+
+export interface WaiterDetailTableRow {
+  tableNo: string
+  orderCount: number
+  itemCount: number
+  amount: number
+  commissionableAmount: number
+  nonCommissionableAmount: number
+  fixedCommission: number | null
+  items: WaiterDetailItemRow[]
+}
+
+export interface WaiterPerfDetailResp {
+  today: string
+  fromDate: string
+  toDate: string
+  bizPeriodLabel: string
+  perfModuleOn: boolean
+  showCommission: boolean
+  staff: WaiterPerfRow
+  tables: WaiterDetailTableRow[]
+}
+
+// ---------- #8 赠送报表 ----------
+
+export interface GiftDetailItemRow {
+  adjustId: number
+  orderId: number | null
+  orderNo: string
+  productName: string
+  quantity: number
+  amount: number
+  reason: string
+  overGiftApproved: boolean
+  operatedAt: number | string | null
+}
+
+export interface GiftTableCardRow {
+  tableNo: string
+  giftQty: number
+  giftAmount: number
+  orderCount: number
+  tableConsumeAmount: number
+  fullGift: boolean
+  giftRatioBp: number | null
+  giftRatioText: string
+  giftItems: GiftDetailItemRow[]
+  orders: TableStatusOrderRow[]
+}
+
+export interface GiftStaffRow {
+  staffId: number
+  staffName: string
+  owner: boolean
+  staffNo: string
+  deptId: number
+  deptName: string
+  monthlyGiftCap: number | null
+  totalGiftQty: number
+  totalGiftAmount: number
+  tableCount: number
+  tables: GiftTableCardRow[]
+}
+
+export interface GiftReportResp {
+  today: string
+  fromDate: string
+  toDate: string
+  bizPeriodLabel: string
+  deptRestricted: boolean
+  totalGiftAmount: number
+  totalGiftQty: number
+  staffCount: number
+  tableCount: number
+  list: GiftStaffRow[]
+}
+
 export const getBizReport = (params?: { fromDate?: string; toDate?: string }) => {
   const q: Record<string, string> = {}
   if (params && params.fromDate) q.fromDate = params.fromDate
@@ -262,6 +440,43 @@ export const getTableStatusReport = (params?: { date?: string; areaId?: number |
   if (params && params.date) q.date = params.date
   if (params && params.areaId !== undefined && params.areaId !== null) q.areaId = params.areaId
   return request<TableStatusReportResp>('GET', '/bar/report/table-status', q)
+}
+
+export const getWaiterPerfReport = (params?: { fromDate?: string; toDate?: string }) => {
+  const q: Record<string, string> = {}
+  if (params && params.fromDate) q.fromDate = params.fromDate
+  if (params && params.toDate) q.toDate = params.toDate
+  return request<WaiterPerfReportResp>('GET', '/bar/report/waiter-perf', q)
+}
+
+export const getWaiterPerfDetail = (params: { staffId: number; fromDate?: string; toDate?: string }) => {
+  const q: Record<string, string | number> = { staffId: params.staffId }
+  if (params.fromDate) q.fromDate = params.fromDate
+  if (params.toDate) q.toDate = params.toDate
+  return request<WaiterPerfDetailResp>('GET', '/bar/report/waiter-perf/detail', q)
+}
+
+export const getGiftReport = (params?: { fromDate?: string; toDate?: string }) => {
+  const q: Record<string, string> = {}
+  if (params && params.fromDate) q.fromDate = params.fromDate
+  if (params && params.toDate) q.toDate = params.toDate
+  return request<GiftReportResp>('GET', '/bar/report/gifts', q)
+}
+
+/** 万分比 -> 百分比文案（如 300 -> "3%"，350 -> "3.5%"） */
+export function fmtRateBp(bp: number | null | undefined): string {
+  const n = Number(bp || 0)
+  if (n <= 0) return '0%'
+  const pct = n / 100
+  return Number.isInteger(pct) ? `${pct}%` : `${pct.toFixed(2).replace(/0$/, '')}%`
+}
+
+/** 桌台标题格式化：避免「散客 桌」或「1号桌 桌」重复拼接 */
+export function fmtTableLabel(tableNo: string | null | undefined): string {
+  const s = String(tableNo || '').trim()
+  if (!s) return '散客'
+  if (s === '散客' || s.endsWith('桌')) return s
+  return `${s} 桌`
 }
 
 /** 分 -> 格式化金额字符串（正负皆稳，千分位 + 精确两位小数，整数省小数） */

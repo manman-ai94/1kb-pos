@@ -170,7 +170,7 @@ export function isWbFeatureVisible(f: WbFeatureDef): boolean {
   if (f.id === 'wine_audit' && live.on && !me.modules.includes('wine') && !me.modulesOff.includes('wine')) return false
   if (f.id === 'discount' && live.on && !shopCanPromo()) return false
   const canPromoTile = f.id === 'discount' && live.on && shopCanPromo()
-  const isBoardReportTile = f.id === 'rpt_biz' || f.id === 'rpt_table' || f.id === 'rpt_goods' || f.id === 'rpt_sales' || f.id === 'rpt_output'
+  const isBoardReportTile = f.id === 'rpt_biz' || f.id === 'rpt_table' || f.id === 'rpt_goods' || f.id === 'rpt_sales' || f.id === 'rpt_output' || f.id === 'rpt_staff' || f.id === 'rpt_gift'
   if (isBoardReportTile && live.on && !view.boardData) return false
   const canBoardReportTile = isBoardReportTile && live.on && view.boardData && wbMatched
   const isStockTile = f.id === 'stock' || f.id === 'stock_in' || f.id === 'stock_out' || f.id === 'stock_check'
@@ -414,13 +414,28 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
       showToast(`请在看板查看「${f.name}」`)
       return 'handled'
     case 'rpt_staff':
-    case 'rpt_gift':
-      if (live.on && !view.boardEntry) {
-        showToast('当前职位未开启看板入口，请联系店主', true)
+      if (live.on) {
+        if (!view.boardData) {
+          showToast('当前职位未开启经营报表查看权限，请联系店主', true)
+          return 'handled'
+        }
+        uni.navigateTo({ url: '/sub-report/waiter/index' })
         return 'handled'
       }
       switchTab('dashboard')
-      showToast(`请在看板查看「${f.name}」`)
+      showToast('演示模式：请登录真店账号查看「服务员业绩」')
+      return 'handled'
+    case 'rpt_gift':
+      if (live.on) {
+        if (!view.boardData) {
+          showToast('当前职位未开启经营报表查看权限，请联系店主', true)
+          return 'handled'
+        }
+        uni.navigateTo({ url: '/sub-report/gift/index' })
+        return 'handled'
+      }
+      switchTab('dashboard')
+      showToast('演示模式：请登录真店账号查看「员工赠送」')
       return 'handled'
     case 'dept_mgr':
       if (!live.on) {

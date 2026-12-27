@@ -13,8 +13,9 @@ import org.springframework.web.bind.annotation.RestController;
 import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
 
 /**
- * 1.3.0 Slice 5A · 独立财务报表接口（营业报表 #6、商品售卖状况 #5、桌台状况 #9）。
- * 统一走 BarPermService.requireBoardData() 权限校验；商品售卖状况额外自动套用员工分类范围 allowedCategoryIds。
+ * 1.3.0 Slice 5A & 5B · 独立财务报表接口（营业报表 #6、商品售卖状况 #5、桌台状况 #9、服务员业绩表 #7、赠送报表 #8）。
+ * 统一走 BarPermService.requireBoardData() + workbenchModules 白名单细权校验；
+ * #5 自动套用员工分类范围 allowedCategoryIds；#7/#8 自动套用部门范围 viewDeptIds；#7 额外套用 canSeeBooks 提成隐私脱敏。
  */
 @Tag(name = "酒吧 - 财务报表")
 @RestController
@@ -48,6 +49,31 @@ public class BarReportController {
             @RequestParam(value = "date", required = false) String date,
             @RequestParam(value = "areaId", required = false) Long areaId) {
         return success(reportService.tableStatusReport(date, areaId));
+    }
+
+    @GetMapping("/waiter-perf")
+    @Operation(summary = "#7 服务员业绩表：按营业日区间查询个人/团队(按部门)/无业绩服务员与实时阶梯+固定提成")
+    public CommonResult<BarReportService.WaiterPerfReportVO> waiterPerf(
+            @RequestParam(value = "fromDate", required = false) String fromDate,
+            @RequestParam(value = "toDate", required = false) String toDate) {
+        return success(reportService.waiterPerfReport(fromDate, toDate));
+    }
+
+    @GetMapping("/waiter-perf/detail")
+    @Operation(summary = "#7 服务员业绩下钻详情：按桌台分组展示该服务员点单商品、计提/不计提与单品固定提成明细")
+    public CommonResult<BarReportService.WaiterPerfDetailVO> waiterPerfDetail(
+            @RequestParam("staffId") Long staffId,
+            @RequestParam(value = "fromDate", required = false) String fromDate,
+            @RequestParam(value = "toDate", required = false) String toDate) {
+        return success(reportService.waiterPerfDetail(staffId, fromDate, toDate));
+    }
+
+    @GetMapping("/gifts")
+    @Operation(summary = "#8 赠送报表：按人员汇总手动赠酒（含月度赠送限额）、按桌台聚合卡片与赠送占比/查看消费")
+    public CommonResult<BarReportService.GiftReportVO> gifts(
+            @RequestParam(value = "fromDate", required = false) String fromDate,
+            @RequestParam(value = "toDate", required = false) String toDate) {
+        return success(reportService.giftReport(fromDate, toDate));
     }
 
 }

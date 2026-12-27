@@ -64,7 +64,9 @@
 			"pages": [
 				{ "path": "biz/index", "style": { "navigationStyle": "custom", "backgroundColor": "#060609" } },
 				{ "path": "goods/index", "style": { "navigationStyle": "custom", "backgroundColor": "#060609" } },
-				{ "path": "tables/index", "style": { "navigationStyle": "custom", "backgroundColor": "#060609" } }
+				{ "path": "tables/index", "style": { "navigationStyle": "custom", "backgroundColor": "#060609" } },
+				{ "path": "waiter/index", "style": { "navigationStyle": "custom", "backgroundColor": "#060609" } },
+				{ "path": "gift/index", "style": { "navigationStyle": "custom", "backgroundColor": "#060609" } }
 			]
 		}
 	],

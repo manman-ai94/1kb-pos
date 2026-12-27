@@ -59,6 +59,7 @@ public class BarDashboardCardsService {
 
     /** 0.9.5 #14 每张桌最多带几张单的明细（单店单日单桌远到不了这么多轮） */
     static final int TABLE_ORDERS_MAX = 30;
+    private static final int CHUNK_SIZE = 500;
 
     public DashboardCardsVO load(BarBizDayService.DateRange range) {
         DashboardCardsVO vo = new DashboardCardsVO();
@@ -67,6 +68,11 @@ public class BarDashboardCardsService {
         vo.setVisibleCards(shopSettingService.dashboardCards());
 
         BarPermService.Perms curPerms = permService.current();
+        boolean allowTable = allowModule(curPerms, "rpt_table");
+        boolean allowSales = allowModule(curPerms, "rpt_goods", "rpt_sales");
+        boolean allowOutput = allowModule(curPerms, "rpt_goods", "rpt_output");
+        boolean allowGift = allowModule(curPerms, "rpt_gift");
+        boolean allowStaff = allowModule(curPerms, "rpt_staff");
         Set<Long> allowedCatIds = BarPermService.allowedCategoryIds(curPerms);
 
         List<BarCategoryDO> cats = categoryMapper.selectList(new LambdaQueryWrapperX<BarCategoryDO>()
@@ -94,8 +100,14 @@ public class BarDashboardCardsService {
                 .between(BarOrderBatchDO::getBizDate, range.from(), range.to()));
 
         Set<Long> orderIds = batches.stream().map(BarOrderBatchDO::getOrderId).filter(Objects::nonNull).collect(Collectors.toSet());
-        Map<Long, BarOrderDO> orders = orderIds.isEmpty() ? Map.of()
-                : orderMapper.selectBatchIds(orderIds).stream().collect(Collectors.toMap(BarOrderDO::getId, o -> o, (a, b) -> a));
+        Map<Long, BarOrderDO> orders = new HashMap<>();
+        for (List<Long> chunk : chunks(orderIds)) {
+            orderMapper.selectBatchIds(chunk).forEach(o -> {
+                if (o != null && o.getId() != null) {
+                    orders.putIfAbsent(o.getId(), o);
+                }
+            });
+        }
         Map<Long, BarOrderBatchDO> batchById = batches.stream()
                 .collect(Collectors.toMap(BarOrderBatchDO::getId, b -> b, (a, b) -> a));
 
@@ -110,9 +122,11 @@ public class BarDashboardCardsService {
                 .map(BarOrderBatchDO::getId)
                 .toList();
 
-        List<BarOrderItemDO> items = validBatchIds.isEmpty() ? List.of()
-                : itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
-                .in(BarOrderItemDO::getBatchId, validBatchIds));
+        List<BarOrderItemDO> items = new ArrayList<>();
+        for (List<Long> chunk : chunks(validBatchIds)) {
+            items.addAll(itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                    .in(BarOrderItemDO::getBatchId, chunk)));
+        }
 
         Map<Long, String> nameCache = new HashMap<>();
 
@@ -177,51 +191,65 @@ public class BarDashboardCardsService {
             }
         }
 
-        // 2) 营销赠送金额情况（#11：按手动赠送记录扣减送了又退的 fromGift 退品，点击可看详情商品）
-        List<BarOrderAdjustDO> adjusts = adjustMapper.selectList(new LambdaQueryWrapperX<BarOrderAdjustDO>()
-                .between(BarOrderAdjustDO::getBizDate, range.from(), range.to())
-                .orderByDesc(BarOrderAdjustDO::getOperatedAt)
-                .orderByDesc(BarOrderAdjustDO::getId));
-
-        Map<Long, Integer> voidedGiftQtyByRef = new HashMap<>();
-        Map<Long, Integer> voidedGiftAmtByRef = new HashMap<>();
-        for (BarOrderAdjustDO a : adjusts) {
-            if (Integer.valueOf(BarOrderAdjustDO.TYPE_VOID).equals(a.getType())
-                    && Boolean.TRUE.equals(a.getFromGift()) && a.getRefId() != null) {
-                voidedGiftQtyByRef.merge(a.getRefId(), nz(a.getQuantity()), Integer::sum);
-                voidedGiftAmtByRef.merge(a.getRefId(), nz(a.getAmount()), Integer::sum);
-            }
-        }
-        Set<Long> adjOrderIds = adjusts.stream().map(BarOrderAdjustDO::getOrderId).filter(Objects::nonNull)
-                .filter(id -> !orders.containsKey(id)).collect(Collectors.toSet());
-        Map<Long, BarOrderDO> allAdjOrders = new HashMap<>(orders);
-        if (!adjOrderIds.isEmpty()) {
-            orderMapper.selectBatchIds(adjOrderIds).forEach(o -> allAdjOrders.put(o.getId(), o));
-        }
-
+        // 2) 营销赠送金额情况（#11 & 1.3.0 Slice 5B #8b：共用 BarAdjustService.isManualGift 严格排除系统商品券与预设优惠，并套用部门权限与 workbenchModules 白名单）
+        Set<Long> allowedWaiters = deptService.allowedDeptUserIds(curPerms);
         Map<Long, StaffGiftAcc> giftMap = new LinkedHashMap<>();
-        for (BarOrderAdjustDO a : adjusts) {
-            if (!Integer.valueOf(BarOrderAdjustDO.TYPE_GIFT).equals(a.getType()) || a.getPromoId() != null) {
-                continue;
+        if (allowGift) {
+            List<BarOrderAdjustDO> adjusts = adjustMapper.selectList(new LambdaQueryWrapperX<BarOrderAdjustDO>()
+                    .between(BarOrderAdjustDO::getBizDate, range.from(), range.to())
+                    .orderByDesc(BarOrderAdjustDO::getOperatedAt)
+                    .orderByDesc(BarOrderAdjustDO::getId));
+
+            List<BarOrderAdjustDO> manualGifts = adjusts.stream().filter(BarAdjustService::isManualGift).toList();
+            Set<Long> manualGiftIds = manualGifts.stream().map(BarOrderAdjustDO::getId).filter(Objects::nonNull).collect(Collectors.toSet());
+            Map<Long, Integer> voidedGiftQtyByRef = new HashMap<>();
+            Map<Long, Integer> voidedGiftAmtByRef = new HashMap<>();
+            for (List<Long> chunk : chunks(manualGiftIds)) {
+                List<BarOrderAdjustDO> giftVoids = adjustMapper.selectList(new LambdaQueryWrapperX<BarOrderAdjustDO>()
+                        .eq(BarOrderAdjustDO::getType, BarOrderAdjustDO.TYPE_VOID)
+                        .eq(BarOrderAdjustDO::getFromGift, true)
+                        .in(BarOrderAdjustDO::getRefId, chunk));
+                for (BarOrderAdjustDO a : giftVoids) {
+                    if (a.getRefId() != null) {
+                        voidedGiftQtyByRef.merge(a.getRefId(), nz(a.getQuantity()), Integer::sum);
+                        voidedGiftAmtByRef.merge(a.getRefId(), nz(a.getAmount()), Integer::sum);
+                    }
+                }
             }
-            int netQty = nz(a.getQuantity()) - voidedGiftQtyByRef.getOrDefault(a.getId(), 0);
-            int netAmt = nz(a.getAmount()) - voidedGiftAmtByRef.getOrDefault(a.getId(), 0);
-            if (netQty <= 0 || netAmt <= 0) {
-                continue;
+            Set<Long> adjOrderIds = manualGifts.stream().map(BarOrderAdjustDO::getOrderId).filter(Objects::nonNull)
+                    .filter(id -> !orders.containsKey(id)).collect(Collectors.toSet());
+            Map<Long, BarOrderDO> allAdjOrders = new HashMap<>(orders);
+            for (List<Long> chunk : chunks(adjOrderIds)) {
+                orderMapper.selectBatchIds(chunk).forEach(o -> {
+                    if (o != null && o.getId() != null) {
+                        allAdjOrders.putIfAbsent(o.getId(), o);
+                    }
+                });
             }
-            Long sid = a.getOperatedBy() != null ? a.getOperatedBy() : 0L;
-            StaffGiftAcc ga = giftMap.computeIfAbsent(sid, k -> new StaffGiftAcc(k, k == 0L ? "系统" : userName(k, nameCache)));
-            ga.totalAmount += netAmt;
-            ga.totalQty += netQty;
-            StaffGiftDetail det = new StaffGiftDetail();
-            BarOrderDO o = allAdjOrders.get(a.getOrderId());
-            det.setTableNo(o != null ? o.getTableNo() : "");
-            det.setProductName(a.getProductName());
-            det.setQuantity(netQty);
-            det.setAmount(netAmt);
-            det.setReason(a.getReason());
-            det.setOperatedAt(a.getOperatedAt());
-            ga.items.add(det);
+
+            for (BarOrderAdjustDO a : manualGifts) {
+                Long sid = a.getOperatedBy() != null ? a.getOperatedBy() : 0L;
+                if (allowedWaiters != null && !allowedWaiters.contains(sid)) {
+                    continue;
+                }
+                int netQty = nz(a.getQuantity()) - voidedGiftQtyByRef.getOrDefault(a.getId(), 0);
+                int netAmt = nz(a.getAmount()) - voidedGiftAmtByRef.getOrDefault(a.getId(), 0);
+                if (netQty <= 0 || netAmt <= 0) {
+                    continue;
+                }
+                StaffGiftAcc ga = giftMap.computeIfAbsent(sid, k -> new StaffGiftAcc(k, k == 0L ? "系统" : userName(k, nameCache)));
+                ga.totalAmount += netAmt;
+                ga.totalQty += netQty;
+                StaffGiftDetail det = new StaffGiftDetail();
+                BarOrderDO o = allAdjOrders.get(a.getOrderId());
+                det.setTableNo(o != null ? o.getTableNo() : "");
+                det.setProductName(a.getProductName());
+                det.setQuantity(netQty);
+                det.setAmount(netAmt);
+                det.setReason(a.getReason());
+                det.setOperatedAt(a.getOperatedAt());
+                ga.items.add(det);
+            }
         }
 
         // 3) 排序输出
@@ -264,20 +292,22 @@ public class BarDashboardCardsService {
             list.forEach(o -> shownOrderIds.add(o.getId()));
         }
         Map<Long, List<String>> methodNamesByOrder = new HashMap<>();
-        if (!shownOrderIds.isEmpty()) {
-            paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
-                            .in(BarPaymentDO::getOrderId, shownOrderIds)
-                            .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
-                            .orderByAsc(BarPaymentDO::getId))
-                    .forEach(p -> {
-                        List<String> ms = methodNamesByOrder.computeIfAbsent(p.getOrderId(), k -> new ArrayList<>());
-                        String lbl = BarPayMethodService.displayName(p.getPayMethodName(), p.getMethod(), p.getGrouponPlatform());
-                        if (!lbl.isEmpty() && !ms.contains(lbl)) {
-                            ms.add(lbl);
-                        }
-                    });
+        if (allowTable && !shownOrderIds.isEmpty()) {
+            for (List<Long> chunk : chunks(shownOrderIds)) {
+                paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                                .in(BarPaymentDO::getOrderId, chunk)
+                                .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
+                                .orderByAsc(BarPaymentDO::getId))
+                        .forEach(p -> {
+                            List<String> ms = methodNamesByOrder.computeIfAbsent(p.getOrderId(), k -> new ArrayList<>());
+                            String lbl = BarPayMethodService.displayName(p.getPayMethodName(), p.getMethod(), p.getGrouponPlatform());
+                            if (!lbl.isEmpty() && !ms.contains(lbl)) {
+                                ms.add(lbl);
+                            }
+                        });
+            }
         }
-        vo.setTableRank(ranked.stream()
+        vo.setTableRank(!allowTable ? List.of() : ranked.stream()
                 .map(a -> {
                     TableRankRow r = new TableRankRow();
                     r.setTableNo(a.tableNo);
@@ -294,7 +324,7 @@ public class BarDashboardCardsService {
                     return r;
                 }).toList());
 
-        vo.setProductSalesRank(prodSalesMap.values().stream()
+        vo.setProductSalesRank(!allowSales ? List.of() : prodSalesMap.values().stream()
                 .sorted(Comparator.comparingInt((ProductAcc a) -> a.soldAmount)
                         .thenComparingInt((ProductAcc a) -> a.soldQty)
                         .reversed())
@@ -310,7 +340,7 @@ public class BarDashboardCardsService {
                     return r;
                 }).toList());
 
-        vo.setOutputStatus(outputMap.values().stream()
+        vo.setOutputStatus(!allowOutput ? List.of() : outputMap.values().stream()
                 .sorted(Comparator.comparingInt((OutputAcc a) -> a.outputQty).reversed()
                         .thenComparing(a -> a.name == null ? "" : a.name))
                 .limit(100)
@@ -326,45 +356,48 @@ public class BarDashboardCardsService {
                     return r;
                 }).toList());
 
-        vo.setStaffGifts(giftMap.values().stream()
-                .sorted(Comparator.comparingInt((StaffGiftAcc a) -> a.totalAmount).reversed())
+        vo.setStaffGifts(!allowGift ? List.of() : giftMap.values().stream()
+                .sorted(Comparator.comparingLong((StaffGiftAcc a) -> a.totalAmount).reversed())
                 .map(a -> {
                     StaffGiftRow r = new StaffGiftRow();
                     r.setStaffId(a.staffId);
                     r.setStaffName(a.staffName);
-                    r.setTotalAmount(a.totalAmount);
+                    r.setTotalAmount((int) Math.min(Integer.MAX_VALUE, a.totalAmount));
                     r.setTotalQty(a.totalQty);
                     r.setItems(a.items);
                     return r;
                 }).toList());
 
-        // 1.3.0 Slice 4（K3）：统一委托 BarWaiterPerfService 实时核算服务员阶梯提成与单品固定提成，严格对齐折扣/退款与部门/看账/模块权限
-        BarWaiterPerfService.Summary waiterSummary = waiterPerfService.summarize(range);
-        Set<Long> allowedWaiters = deptService.allowedDeptUserIds(curPerms);
-        boolean showWaiterComm = curPerms.isCanSeeBooks() && moduleService.isOn(BarModules.PERF);
-        vo.setWaiterOrderRank(waiterSummary.getList().stream()
-                .filter(a -> allowedWaiters == null || (a.getStaffId() != null && allowedWaiters.contains(a.getStaffId())))
-                .sorted(Comparator.comparingLong(BarWaiterPerfService.Row::getAmount).reversed()
-                        .thenComparing(BarWaiterPerfService.Row::getStaffId))
-                .limit(30)
-                .map(a -> {
-                    WaiterRankRow r = new WaiterRankRow();
-                    r.setStaffId(a.getStaffId());
-                    r.setStaffName(a.getStaffName());
-                    r.setOwner(a.getOwner());
-                    r.setAmount(a.getAmount());
-                    r.setItemCount(a.getItemCount());
-                    r.setOrderCount(a.getOrderCount());
-                    r.setCommissionableAmount(a.getCommissionableAmount());
-                    r.setNonCommissionableAmount(a.getNonCommissionableAmount());
-                    if (showWaiterComm) {
-                        r.setMatchedTierRateBp(a.getMatchedTierRateBp());
-                        r.setTierCommission(a.getTierCommission());
-                        r.setFixedCommission(a.getFixedCommission() == null ? 0L : a.getFixedCommission());
-                        r.setTotalCommission(a.getTotalCommission());
-                    }
-                    return r;
-                }).toList());
+        // 1.3.0 Slice 4（K3）& Slice 5B：受 workbenchModules 白名单裁剪，未授权 rpt_staff 直接跳过核算防旁路泄露
+        if (allowStaff) {
+            BarWaiterPerfService.Summary waiterSummary = waiterPerfService.summarize(range);
+            boolean showWaiterComm = curPerms.isCanSeeBooks() && moduleService.isOn(BarModules.PERF);
+            vo.setWaiterOrderRank(waiterSummary.getList().stream()
+                    .filter(a -> allowedWaiters == null || (a.getStaffId() != null && allowedWaiters.contains(a.getStaffId())))
+                    .sorted(Comparator.comparingLong(BarWaiterPerfService.Row::getAmount).reversed()
+                            .thenComparing(BarWaiterPerfService.Row::getStaffId))
+                    .limit(30)
+                    .map(a -> {
+                        WaiterRankRow r = new WaiterRankRow();
+                        r.setStaffId(a.getStaffId());
+                        r.setStaffName(a.getStaffName());
+                        r.setOwner(a.getOwner());
+                        r.setAmount(a.getAmount());
+                        r.setItemCount(a.getItemCount());
+                        r.setOrderCount(a.getOrderCount());
+                        r.setCommissionableAmount(a.getCommissionableAmount());
+                        r.setNonCommissionableAmount(a.getNonCommissionableAmount());
+                        if (showWaiterComm) {
+                            r.setMatchedTierRateBp(a.getMatchedTierRateBp());
+                            r.setTierCommission(a.getTierCommission());
+                            r.setFixedCommission(a.getFixedCommission() == null ? 0L : a.getFixedCommission());
+                            r.setTotalCommission(a.getTotalCommission());
+                        }
+                        return r;
+                    }).toList());
+        } else {
+            vo.setWaiterOrderRank(List.of());
+        }
 
         // 6) 充值支付方式明细（复用 BarMemberHook.topupPerfOf，全部分单位计算）
         fillTopupBreakdown(vo, range, nameCache);
@@ -445,6 +478,35 @@ public class BarDashboardCardsService {
 
     private static int nz(Integer v) {
         return v == null ? 0 : v;
+    }
+
+    private static boolean allowModule(BarPermService.Perms p, String... ids) {
+        if (p == null || p.isOwner() || p.isReadOnly()) {
+            return true;
+        }
+        BarPermService.ExtPerms ext = p.getExtPerms();
+        if (ext == null || ext.getWorkbenchModules() == null) {
+            return true;
+        }
+        List<String> allowed = ext.getWorkbenchModules();
+        for (String id : ids) {
+            if (allowed.contains(id)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static <T> List<List<T>> chunks(Collection<T> source) {
+        if (source == null || source.isEmpty()) {
+            return List.of();
+        }
+        List<T> all = source instanceof List<T> l ? l : new ArrayList<>(source);
+        List<List<T>> out = new ArrayList<>((all.size() + CHUNK_SIZE - 1) / CHUNK_SIZE);
+        for (int i = 0; i < all.size(); i += CHUNK_SIZE) {
+            out.add(all.subList(i, Math.min(all.size(), i + CHUNK_SIZE)));
+        }
+        return out;
     }
 
     private static String tableNoOf(BarOrderDO o) {
@@ -553,7 +615,7 @@ public class BarDashboardCardsService {
     private static class StaffGiftAcc {
         final Long staffId;
         final String staffName;
-        int totalAmount;
+        long totalAmount;
         int totalQty;
         final List<StaffGiftDetail> items = new ArrayList<>();
         StaffGiftAcc(Long staffId, String staffName) { this.staffId = staffId; this.staffName = staffName; }
