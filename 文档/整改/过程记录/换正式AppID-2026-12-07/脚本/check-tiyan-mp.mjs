@@ -20,8 +20,10 @@ const r = await mp.evalApp(function () {
   })
 })
 console.log('直接发请求：', JSON.stringify(r))
-// 再从登录页点一次
+// 再从登录页点一次（1.3.0 默认首态为三按钮，先点「账号密码登录」切入输入态再填假账号验证）
 if ((await mp.page()).path !== 'pages/login/index') { await mp.wx('clearStorageSync'); await mp.go('/pages/login/index') }
+const ctaTxts = (await mp.texts('.k63-lg-cta')).join('')
+if (ctaTxts.includes('账号密码登录')) { await mp.tap('.k63-lg-cta'); await sleep(600) }
 await mp.input('.k63-lg-input', 'yuming-ceshi-1207', 0)
 await mp.input('.k63-lg-input', 'meiyou-zhege-zhanghao', 1)
 await mp.tap('.k63-lg-cta'); await sleep(3000)
