@@ -94,7 +94,7 @@ export const WB_FEATURES: WbFeatureDef[] = [
   { id: 'wine_recycle', group: 'stock', name: '回收酒水', desc: '整瓶回收提成、审核与 HS 统一入库', icon: 'wine_recycle', live: true, staff: true, liveOnly: true },
   // 报表 (12)
   { id: 'rpt_biz', group: 'report', name: '营业报表', desc: '按日或按月汇总实收与各渠道账', icon: 'rpt_biz', live: true, staff: false },
-  { id: 'rpt_table', group: 'report', name: '桌台状况', desc: '单日开台率、翻台率与各桌台消费排行', icon: 'table_mgr', live: false, staff: false, plannedHint: '桌台状况报表（开台率 / 翻台率 / 桌台消费排行）即将上线，敬请期待。' },
+  { id: 'rpt_table', group: 'report', name: '桌台状况', desc: '单日开台率、翻台率与各桌台消费排行', icon: 'table_mgr', live: true, staff: false },
   { id: 'cash_expense', group: 'report', name: '记现金支出', desc: '登记冰块、水果、采购等当班零散现金支出', icon: 'pay_way', live: true, staff: true, needCash: true },
   { id: 'credit_tabs', group: 'report', name: '签单未回', desc: '查看待回款签单台账并登记回款入账', icon: 'member_txn', live: true, staff: false, liveOnly: true },
   { id: 'audit_log', group: 'report', name: '风控与验收', desc: '验收交班盲盘单与核查退品赠酒风控日志', icon: 'wine_audit', live: true, staff: false, liveOnly: true },
@@ -170,6 +170,9 @@ export function isWbFeatureVisible(f: WbFeatureDef): boolean {
   if (f.id === 'wine_audit' && live.on && !me.modules.includes('wine') && !me.modulesOff.includes('wine')) return false
   if (f.id === 'discount' && live.on && !shopCanPromo()) return false
   const canPromoTile = f.id === 'discount' && live.on && shopCanPromo()
+  const isBoardReportTile = f.id === 'rpt_biz' || f.id === 'rpt_table' || f.id === 'rpt_goods' || f.id === 'rpt_sales' || f.id === 'rpt_output'
+  if (isBoardReportTile && live.on && !view.boardData) return false
+  const canBoardReportTile = isBoardReportTile && live.on && view.boardData && wbMatched
   const isStockTile = f.id === 'stock' || f.id === 'stock_in' || f.id === 'stock_out' || f.id === 'stock_check'
   const canStockTile = isStockTile && live.on && (
     shopCan()
@@ -185,10 +188,15 @@ export function isWbFeatureVisible(f: WbFeatureDef): boolean {
   }
   const isBoss = s.role === 'boss'
   if (!isBoss && !f.staff) {
-    if (canStockTile || canPromoTile) return true
+    if (canStockTile || canPromoTile || canBoardReportTile) return true
     return f.needShopAdmin ? live.on && shopCan() : false
   }
   return true
+}
+
+export function canAccessWbFeature(id: string): boolean {
+  const f = WB_FEATURE_MAP[id]
+  return !!f && isWbFeatureVisible(f)
 }
 
 function pinStorageKey(): string {
@@ -351,7 +359,27 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
       uni.navigateTo({ url: '/sub-manage/wine-recycle/index' })
       return 'handled'
     case 'rpt_biz':
+      if (live.on) {
+        if (!view.boardData) {
+          showToast('当前职位未开启经营报表查看权限，请联系店主', true)
+          return 'handled'
+        }
+        uni.navigateTo({ url: '/sub-report/biz/index' })
+        return 'handled'
+      }
       openV63ReconModal()
+      return 'handled'
+    case 'rpt_table':
+      if (live.on) {
+        if (!view.boardData) {
+          showToast('当前职位未开启经营报表查看权限，请联系店主', true)
+          return 'handled'
+        }
+        uni.navigateTo({ url: '/sub-report/tables/index' })
+        return 'handled'
+      }
+      switchTab('dashboard')
+      showToast('演示模式：请登录真店账号查看「桌台状况」')
       return 'handled'
     case 'cash_expense':
       openAddExpenseModal()
@@ -374,6 +402,17 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
     case 'rpt_goods':
     case 'rpt_sales':
     case 'rpt_output':
+      if (live.on) {
+        if (!view.boardData) {
+          showToast('当前职位未开启经营报表查看权限，请联系店主', true)
+          return 'handled'
+        }
+        uni.navigateTo({ url: f.id === 'rpt_output' ? '/sub-report/goods/index?mode=output' : '/sub-report/goods/index' })
+        return 'handled'
+      }
+      switchTab('dashboard')
+      showToast(`请在看板查看「${f.name}」`)
+      return 'handled'
     case 'rpt_staff':
     case 'rpt_gift':
       if (live.on && !view.boardEntry) {

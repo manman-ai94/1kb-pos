@@ -66,11 +66,17 @@ public class BarDashboardCardsService {
         vo.setTo(range.to().toString());
         vo.setVisibleCards(shopSettingService.dashboardCards());
 
+        BarPermService.Perms curPerms = permService.current();
+        Set<Long> allowedCatIds = BarPermService.allowedCategoryIds(curPerms);
+
         List<BarCategoryDO> cats = categoryMapper.selectList(new LambdaQueryWrapperX<BarCategoryDO>()
                 .orderByAsc(BarCategoryDO::getSort).orderByAsc(BarCategoryDO::getId));
         Map<Long, String> catNames = new HashMap<>();
         List<CategoryRow> catRows = new ArrayList<>();
         for (BarCategoryDO c : cats) {
+            if (allowedCatIds != null && !allowedCatIds.contains(c.getId())) {
+                continue;
+            }
             catNames.put(c.getId(), c.getName());
             CategoryRow cr = new CategoryRow();
             cr.setId(c.getId());
@@ -143,27 +149,31 @@ public class BarDashboardCardsService {
                 }
             }
 
-            // (B) 酒水销售排行：单点商品，按净售份数与销售额汇总，带分类供按类筛选
+            // (B) 酒水销售排行：单点商品，按净售份数与销售额汇总，带分类供按类筛选（套用员工分类范围权限）
             if (kind == BarOrderItemDO.KIND_NORMAL && (soldQty > 0 || amt > 0)) {
                 Long pid = it.getProductId() != null ? it.getProductId() : -Math.abs((long) Objects.hashCode(it.getProductName()));
                 BarProductDO p = it.getProductId() != null ? prodById.get(it.getProductId()) : null;
                 Long cid = p != null ? p.getCategoryId() : 0L;
-                String cname = cid != null && catNames.containsKey(cid) ? catNames.get(cid) : "其他";
-                ProductAcc pa = prodSalesMap.computeIfAbsent(pid, k -> new ProductAcc(pid, it.getProductName(), cid == null ? 0L : cid, cname));
-                pa.soldQty += soldQty;
-                pa.soldAmount += amt;
+                if (allowedCatIds == null || (cid != null && cid > 0 && allowedCatIds.contains(cid))) {
+                    String cname = cid != null && catNames.containsKey(cid) ? catNames.get(cid) : "其他";
+                    ProductAcc pa = prodSalesMap.computeIfAbsent(pid, k -> new ProductAcc(pid, it.getProductName(), cid == null ? 0L : cid, cname));
+                    pa.soldQty += soldQty;
+                    pa.soldAmount += amt;
+                }
             }
 
-            // (C) 出品状况（#11c）：单品名称 + 出品数量（销售数量 + 赠送数量，退品不计入；含普通单点与套餐子杯，不含团购/店内套餐父壳行）
+            // (C) 出品状况（#11c）：单品名称 + 出品数量（销售数量 + 赠送数量，退品不计入；含普通单点与套餐子杯，不含团购/店内套餐父壳行；套用员工分类范围权限）
             if (BarOrderItemDO.countsForOps(it) && activeQty > 0) {
                 Long pid = it.getProductId() != null ? it.getProductId() : -Math.abs((long) Objects.hashCode(it.getProductName()));
                 BarProductDO p = it.getProductId() != null ? prodById.get(it.getProductId()) : null;
                 Long cid = p != null ? p.getCategoryId() : 0L;
-                String cname = cid != null && catNames.containsKey(cid) ? catNames.get(cid) : "其他";
-                OutputAcc oa = outputMap.computeIfAbsent(pid, k -> new OutputAcc(pid, it.getProductName(), cid == null ? 0L : cid, cname));
-                oa.soldQty += soldQty;
-                oa.giftQty += Math.min(giftQty, activeQty);
-                oa.outputQty += activeQty;
+                if (allowedCatIds == null || (cid != null && cid > 0 && allowedCatIds.contains(cid))) {
+                    String cname = cid != null && catNames.containsKey(cid) ? catNames.get(cid) : "其他";
+                    OutputAcc oa = outputMap.computeIfAbsent(pid, k -> new OutputAcc(pid, it.getProductName(), cid == null ? 0L : cid, cname));
+                    oa.soldQty += soldQty;
+                    oa.giftQty += Math.min(giftQty, activeQty);
+                    oa.outputQty += activeQty;
+                }
             }
         }
 
@@ -330,7 +340,6 @@ public class BarDashboardCardsService {
 
         // 1.3.0 Slice 4（K3）：统一委托 BarWaiterPerfService 实时核算服务员阶梯提成与单品固定提成，严格对齐折扣/退款与部门/看账/模块权限
         BarWaiterPerfService.Summary waiterSummary = waiterPerfService.summarize(range);
-        BarPermService.Perms curPerms = permService.current();
         Set<Long> allowedWaiters = deptService.allowedDeptUserIds(curPerms);
         boolean showWaiterComm = curPerms.isCanSeeBooks() && moduleService.isOn(BarModules.PERF);
         vo.setWaiterOrderRank(waiterSummary.getList().stream()

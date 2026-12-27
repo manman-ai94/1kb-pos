@@ -58,6 +58,14 @@
 			"pages": [
 				{ "path": "index", "style": { "navigationStyle": "custom", "backgroundColor": "#060609" } }
 			]
+		},
+		{
+			"root": "sub-report",
+			"pages": [
+				{ "path": "biz/index", "style": { "navigationStyle": "custom", "backgroundColor": "#060609" } },
+				{ "path": "goods/index", "style": { "navigationStyle": "custom", "backgroundColor": "#060609" } },
+				{ "path": "tables/index", "style": { "navigationStyle": "custom", "backgroundColor": "#060609" } }
+			]
 		}
 	],
 	"preloadRule": {

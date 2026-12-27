@@ -1,0 +1,2161 @@
+package cn.iocoder.yudao.module.bar.service;
+
+import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
+import cn.iocoder.yudao.module.bar.dal.dataobject.*;
+import cn.iocoder.yudao.module.bar.dal.mysql.*;
+import cn.iocoder.yudao.module.bar.enums.BarModules;
+import cn.iocoder.yudao.module.bar.service.BarBizDayService.DateRange;
+import jakarta.annotation.Resource;
+import lombok.Data;
+import org.springframework.stereotype.Service;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
+import java.util.*;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException;
+import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.OUTPUT_DATE_INVALID;
+import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.PERM_DENIED;
+
+/**
+ * 1.3.0 Slice 5A · 独立财务报表核心服务（只读，全整数「分」与 long 累计防溢出）：
+ * 1. #6 营业报表（bizReport）：支持任意营业日单日或区间（默认今日），严格保持：
+ *    - 营业实收 = 微信 + 支付宝 + 现金 + 美团券 + 抖音券 + 其他团购(老单) + 其他自定义计入实收
+ *    - 营业额（折后）= 营业实收 + 会员本金扣卡 + 会员赠送扣卡
+ *    - 收款总额 = 营业实收 + 会员充值净本金 = 营业额 + 会员充值 − 会员扣卡消费
+ *    - 非实收（count_in_rev=0）单列、优惠让利与实时在桌未结/累计签单未回独立展示
+ * 2. #5 商品售卖状况（goodsSalesReport）：
+ *    - 自动套用当前员工 allowedCategoryIds(perm) 分类数据范围权限
+ *    - sales 态：区分单品与套餐（店内套餐 + 团购套餐），按折后销售金额降序；精算销售/赠送/验券/总数量与折前/折后/赠送金额
+ *    - output 态：纯单品出品数量排行（复用 BarOrderItemDO.countsForOps 拆包还原无套餐），按出品总数量降序
+ * 3. #9 桌台状况（tableStatusReport）：
+ *    - 单日营业日查询（默认今日），顶部 9 项指标（消费总金额/已付款/待付款/后结未付/总桌数/开台数/开台率/翻台数/翻台率）
+ *    - 严格按 K5 口径：总桌数排除 temp_reopen=1；开台/翻台仅计有真实消费物理桌，搭台子单(subNo>0)不计翻台，无消费撤台不计入，
+ *      已结留桌续点(takeOver 链)合并为同一轮主单不重复计翻台
+ */
+@Service
+public class BarReportService {
+
+    /** 报表区间查询最大跨度（天），防止极端大跨度拖垮查询 */
+    private static final long MAX_RANGE_DAYS = 366;
+    /** 批量 IN 查询分片大小 */
+    private static final int CHUNK_SIZE = 500;
+    /** 单桌详情最多返回订单数 */
+    private static final int TABLE_ORDERS_MAX = 40;
+    /** 虚拟分类 ID：团购套餐（仅无分类权限限制时出现；避开 BarPermService.FAIL_CLOSED_SENTINEL_ID = -1L） */
+    private static final long GROUPON_CATEGORY_ID = -2L;
+
+    @Resource
+    private BarBizDayService bizDayService;
+    @Resource
+    private BarPermService permService;
+    @Resource
+    private BarStatsService statsService;
+    @Resource
+    private BarSettleService settleService;
+    @Resource
+    private BarShareService shareService;
+    @Resource
+    private BarShiftService shiftService;
+    @Resource
+    private BarPayService payService;
+    @Resource
+    private BarCouponQuery couponQuery;
+    @Resource
+    private BarStaffNameService staffNameService;
+    @Resource
+    private BarModuleService moduleService;
+    @Resource
+    private BarOrderSettleMapper settleMapper;
+    @Resource
+    private BarPaymentMapper paymentMapper;
+    @Resource
+    private BarRefundMapper refundMapper;
+    @Resource
+    private BarCreditTabMapper creditTabMapper;
+    @Resource
+    private BarMemberTxnMapper memberTxnMapper;
+    @Resource
+    private BarOrderBatchMapper batchMapper;
+    @Resource
+    private BarOrderItemMapper itemMapper;
+    @Resource
+    private BarOrderMapper orderMapper;
+    @Resource
+    private BarOrderAdjustMapper adjustMapper;
+    @Resource
+    private BarCategoryMapper categoryMapper;
+    @Resource
+    private BarProductMapper productMapper;
+    @Resource
+    private BarAreaMapper areaMapper;
+    @Resource
+    private BarTableMapper tableMapper;
+
+    // =========================================================================
+    // 1. #6 营业报表（GET /bar/report/biz）
+    // =========================================================================
+
+    public BizReportVO bizReport(String fromDateStr, String toDateStr) {
+        requireReportAccess("营业报表", "rpt_biz");
+        LocalDate today = bizDayService.today();
+        DateRange range = resolveRange(fromDateStr, toDateStr, today);
+
+        BizReportVO vo = new BizReportVO();
+        vo.setToday(today.toString());
+        vo.setFromDate(range.from().toString());
+        vo.setToDate(range.to().toString());
+        vo.setBizPeriodLabel(BarStatsService.periodLabel(range));
+
+        List<BarPaymentDO> payments = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
+                .ge(BarPaymentDO::getBizDate, range.from())
+                .le(BarPaymentDO::getBizDate, range.to())
+                .orderByAsc(BarPaymentDO::getId));
+        List<BarRefundDO> refunds = refundMapper.selectList(new LambdaQueryWrapperX<BarRefundDO>()
+                .ge(BarRefundDO::getBizDate, range.from())
+                .le(BarRefundDO::getBizDate, range.to())
+                .orderByAsc(BarRefundDO::getId));
+
+        // 为老数据团购退款补齐原收款记录的 grouponPlatform / payMethodId / payMethodName
+        Set<Long> refPayIds = refunds.stream()
+                .filter(r -> r.getPaymentId() != null && (Integer.valueOf(BarPaymentDO.METHOD_GROUPON).equals(r.getMethod())
+                        || r.getPayMethodId() == null))
+                .map(BarRefundDO::getPaymentId)
+                .collect(Collectors.toSet());
+        Map<Long, BarPaymentDO> origPayById = new HashMap<>();
+        if (!refPayIds.isEmpty()) {
+            for (List<Long> chunk : chunks(refPayIds)) {
+                paymentMapper.selectBatchIds(chunk).forEach(p -> {
+                    if (p != null && p.getId() != null) {
+                        origPayById.put(p.getId(), p);
+                    }
+                });
+            }
+        }
+
+        long wxRev = 0L;
+        long aliRev = 0L;
+        long cashRev = 0L;
+        long meituanRev = 0L;
+        long douyinRev = 0L;
+        long grouponOtherRev = 0L;
+        long otherRev = 0L;
+        long nonRevAmount = 0L;
+        long memberSpend = 0L;
+
+        Map<String, MethodAcc> customRevMap = new LinkedHashMap<>();
+        Map<String, MethodAcc> nonRevMap = new LinkedHashMap<>();
+        Map<String, MethodAcc> allMethodMap = new LinkedHashMap<>();
+
+        for (BarPaymentDO p : payments) {
+            long amt = nz(p.getAmount());
+            int m = p.getMethod() == null ? BarPaymentDO.METHOD_CUSTOM : p.getMethod();
+            boolean isMem = m == BarPaymentDO.METHOD_MEMBER;
+            boolean inRev = p.countsInRevenue();
+            Integer gPlat = p.getGrouponPlatform();
+            String display = BarPayMethodService.displayName(p.getPayMethodName(), m, gPlat);
+
+            if (isMem) {
+                memberSpend += amt;
+            } else if (inRev) {
+                switch (m) {
+                    case BarPaymentDO.METHOD_WECHAT -> wxRev += amt;
+                    case BarPaymentDO.METHOD_ALIPAY -> aliRev += amt;
+                    case BarPaymentDO.METHOD_CASH -> cashRev += amt;
+                    case BarPaymentDO.METHOD_GROUPON -> {
+                        if (Integer.valueOf(BarGrouponDO.PLATFORM_MEITUAN).equals(gPlat)) {
+                            meituanRev += amt;
+                        } else if (Integer.valueOf(BarGrouponDO.PLATFORM_DOUYIN).equals(gPlat)) {
+                            douyinRev += amt;
+                        } else {
+                            grouponOtherRev += amt;
+                        }
+                    }
+                    default -> {
+                        otherRev += amt;
+                        addMethodAcc(customRevMap, p.getPayMethodId(), display, m, gPlat, true, amt, 1, 0L);
+                    }
+                }
+            } else {
+                nonRevAmount += amt;
+                addMethodAcc(nonRevMap, p.getPayMethodId(), display, m, gPlat, false, amt, 1, 0L);
+            }
+            addMethodAcc(allMethodMap, p.getPayMethodId(), display, m, gPlat, inRev, amt, 1, 0L);
+        }
+
+        for (BarRefundDO r : refunds) {
+            long amt = nz(r.getAmount());
+            int m = r.getMethod() == null ? BarPaymentDO.METHOD_CUSTOM : r.getMethod();
+            boolean isMem = m == BarPaymentDO.METHOD_MEMBER;
+            boolean inRev = r.countsInRevenue();
+            BarPaymentDO orig = r.getPaymentId() == null ? null : origPayById.get(r.getPaymentId());
+            Integer gPlat = orig != null ? orig.getGrouponPlatform() : null;
+            Long pmId = r.getPayMethodId() != null ? r.getPayMethodId() : (orig != null ? orig.getPayMethodId() : null);
+            String pmName = r.getPayMethodName() != null ? r.getPayMethodName() : (orig != null ? orig.getPayMethodName() : null);
+            String display = BarPayMethodService.displayName(pmName, m, gPlat);
+
+            if (isMem) {
+                memberSpend -= amt;
+            } else if (inRev) {
+                switch (m) {
+                    case BarPaymentDO.METHOD_WECHAT -> wxRev -= amt;
+                    case BarPaymentDO.METHOD_ALIPAY -> aliRev -= amt;
+                    case BarPaymentDO.METHOD_CASH -> cashRev -= amt;
+                    case BarPaymentDO.METHOD_GROUPON -> {
+                        if (Integer.valueOf(BarGrouponDO.PLATFORM_MEITUAN).equals(gPlat)) {
+                            meituanRev -= amt;
+                        } else if (Integer.valueOf(BarGrouponDO.PLATFORM_DOUYIN).equals(gPlat)) {
+                            douyinRev -= amt;
+                        } else {
+                            grouponOtherRev -= amt;
+                        }
+                    }
+                    default -> {
+                        otherRev -= amt;
+                        addMethodAcc(customRevMap, pmId, display, m, gPlat, true, -amt, 0, amt);
+                    }
+                }
+            } else {
+                nonRevAmount -= amt;
+                addMethodAcc(nonRevMap, pmId, display, m, gPlat, false, -amt, 0, amt);
+            }
+            addMethodAcc(allMethodMap, pmId, display, m, gPlat, inRev, -amt, 0, amt);
+        }
+
+        long groupRev = meituanRev + douyinRev + grouponOtherRev;
+        long actualRev = wxRev + aliRev + cashRev + groupRev + otherRev;
+
+        // 会员本金 / 赠送拆分（严格与 BarMemberService.giftSpendOf 同口径：仅统计绑定了真实订单收款 paymentId 的扣卡/退卡）
+        long memberGiftSpend = -memberTxnMapper.selectList(new LambdaQueryWrapperX<BarMemberTxnDO>()
+                        .ge(BarMemberTxnDO::getBizDate, range.from())
+                        .le(BarMemberTxnDO::getBizDate, range.to())
+                        .in(BarMemberTxnDO::getType, BarMemberTxnDO.TYPE_SPEND, BarMemberTxnDO.TYPE_BACK)
+                        .isNotNull(BarMemberTxnDO::getPaymentId))
+                .stream()
+                .mapToLong(t -> nz(t.getGiftDelta()))
+                .sum();
+        long memberPrincipalSpend = memberSpend - memberGiftSpend;
+
+        // 会员充值净本金与各方式明细（严格仅含 TYPE_TOPUP & TYPE_UNDO，彻底隔离 MIGRATION_INIT 与赠金）
+        List<BarMemberTxnDO> topupTxns = memberTxnMapper.selectList(new LambdaQueryWrapperX<BarMemberTxnDO>()
+                .ge(BarMemberTxnDO::getBizDate, range.from())
+                .le(BarMemberTxnDO::getBizDate, range.to())
+                .in(BarMemberTxnDO::getType, BarMemberTxnDO.TYPE_TOPUP, BarMemberTxnDO.TYPE_UNDO)
+                .orderByAsc(BarMemberTxnDO::getId));
+        long cardTopup = 0L;
+        Map<String, TopupChannelAcc> topupChannelMap = new LinkedHashMap<>();
+        for (BarMemberTxnDO t : topupTxns) {
+            long principal = nz(t.getPrincipalDelta());
+            cardTopup += principal;
+            int m = t.getPayMethod() == null ? 0 : t.getPayMethod();
+            String label = BarPayMethodService.displayName(t.getPayMethodName(), m, null);
+            String key = (m == BarPaymentDO.METHOD_WECHAT || m == BarPaymentDO.METHOD_ALIPAY || m == BarPaymentDO.METHOD_CASH)
+                    ? ("m:" + m)
+                    : (t.getPayMethodId() != null ? "id:" + t.getPayMethodId() : "name:" + label);
+            TopupChannelAcc acc = topupChannelMap.computeIfAbsent(key, k -> new TopupChannelAcc(m, t.getPayMethodId(), label));
+            acc.amount += principal;
+            acc.count += Integer.valueOf(BarMemberTxnDO.TYPE_UNDO).equals(t.getType()) ? -1 : 1;
+        }
+
+        // 核心三大恒等式（0 分尾差）
+        long turnover = actualRev + memberSpend;
+        long totalReceived = actualRev + cardTopup;
+
+        // 结清记录：订单数与优惠让利（已自动剔除 creditPending=true）
+        List<BarOrderSettleDO> settles = settleService.listByDates(range);
+        int orderCount = 0;
+        long rateOff = 0L;
+        long reduceOff = 0L;
+        long promoOff = 0L;
+        long wipeOff = 0L;
+        long memberPriceOff = 0L;
+        long grouponOff = 0L;
+        for (BarOrderSettleDO s : settles) {
+            int sign = BarSettleService.sign(s);
+            orderCount += sign;
+            rateOff += (long) sign * nz(s.getRateOff());
+            reduceOff += (long) sign * nz(s.getReduceOff());
+            promoOff += (long) sign * nz(s.getPromoOff());
+            wipeOff += (long) sign * nz(s.getWipeOff());
+            memberPriceOff += (long) sign * nz(s.getMemberPriceOff());
+            grouponOff += (long) sign * nz(s.getGrouponOff());
+        }
+        long discountAmount = rateOff + reduceOff + promoOff + wipeOff + memberPriceOff + grouponOff;
+
+        // 赠送、退单、退款汇总（复用 BarStatsService.losses 口径）
+        BarStatsService.Losses losses = statsService.losses(range);
+        long giftAmount = (long) losses.getGiftAmount() + losses.getPromoGiftAmount();
+        int giftCount = losses.getGiftCount() + losses.getPromoGiftCount();
+
+        // 实时在桌未结（全店当前口径，复用 BarShiftService.unpaidNow）
+        BarShiftService.Unpaid unpaidNow = shiftService.unpaidNow();
+        long activeUnpaidAmount = unpaidNow.lines().stream()
+                .mapToLong(l -> Math.max(0L, l.getRemaining()))
+                .sum();
+
+        // 累计签单未回（全量 STATUS_UNPAID，不截断 LIMIT 200）
+        List<BarCreditTabDO> unpaidCredits = creditTabMapper.selectList(new LambdaQueryWrapperX<BarCreditTabDO>()
+                .eq(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_UNPAID));
+        long unpaidCreditAmount = unpaidCredits.stream().mapToLong(c -> Math.max(0L, nz(c.getAmount()))).sum();
+
+        // 组装实收通道列表（加总恒等于 actualRev）
+        List<BizMethodRow> revChannels = new ArrayList<>();
+        revChannels.add(methodRow(null, "微信支付", BarPaymentDO.METHOD_WECHAT, null, true, wxRev));
+        revChannels.add(methodRow(null, "支付宝", BarPaymentDO.METHOD_ALIPAY, null, true, aliRev));
+        revChannels.add(methodRow(null, "现金", BarPaymentDO.METHOD_CASH, null, true, cashRev));
+        revChannels.add(methodRow(null, "美团券", BarPaymentDO.METHOD_GROUPON, BarGrouponDO.PLATFORM_MEITUAN, true, meituanRev));
+        revChannels.add(methodRow(null, "抖音券", BarPaymentDO.METHOD_GROUPON, BarGrouponDO.PLATFORM_DOUYIN, true, douyinRev));
+        if (grouponOtherRev != 0L) {
+            revChannels.add(methodRow(null, "其他团购券", BarPaymentDO.METHOD_GROUPON, null, true, grouponOtherRev));
+        }
+        List<BizMethodRow> customRevItems = customRevMap.values().stream()
+                .filter(a -> a.amount != 0L)
+                .map(MethodAcc::toRow)
+                .toList();
+        revChannels.addAll(customRevItems);
+
+        List<BizMethodRow> nonRevItems = nonRevMap.values().stream()
+                .filter(a -> a.amount != 0L)
+                .map(MethodAcc::toRow)
+                .toList();
+
+        List<BizMethodRow> methodItems = allMethodMap.values().stream()
+                .filter(a -> a.amount != 0L)
+                .map(MethodAcc::toRow)
+                .toList();
+
+        List<BizTopupChannelRow> topupMethods = topupChannelMap.values().stream()
+                .filter(a -> a.amount != 0L)
+                .map(a -> {
+                    BizTopupChannelRow r = new BizTopupChannelRow();
+                    r.setMethod(a.method);
+                    r.setPayMethodId(a.payMethodId);
+                    r.setLabel(a.label);
+                    r.setAmount(a.amount);
+                    r.setCount(Math.max(0, a.count));
+                    return r;
+                })
+                .toList();
+
+        vo.setTurnover(turnover);
+        vo.setActualRev(actualRev);
+        vo.setTotalReceived(totalReceived);
+        vo.setCardTopup(cardTopup);
+        vo.setMemberSpend(memberSpend);
+        vo.setMemberPrincipalSpend(memberPrincipalSpend);
+        vo.setMemberGiftSpend(memberGiftSpend);
+        vo.setWxRev(wxRev);
+        vo.setAliRev(aliRev);
+        vo.setCashRev(cashRev);
+        vo.setMeituanRev(meituanRev);
+        vo.setDouyinRev(douyinRev);
+        vo.setGrouponOtherRev(grouponOtherRev);
+        vo.setGroupRev(groupRev);
+        vo.setOtherRev(otherRev);
+        vo.setNonRevAmount(nonRevAmount);
+        vo.setOrderCount(orderCount);
+        vo.setAvgOrderAmount(orderCount > 0 ? Math.round((double) turnover / orderCount) : 0L);
+        vo.setDiscountAmount(discountAmount);
+        vo.setRateOff(rateOff);
+        vo.setReduceOff(reduceOff);
+        vo.setPromoOff(promoOff);
+        vo.setWipeOff(wipeOff);
+        vo.setMemberPriceOff(memberPriceOff);
+        vo.setGrouponOff(grouponOff);
+        vo.setGiftCount(giftCount);
+        vo.setGiftAmount(giftAmount);
+        vo.setVoidCount(losses.getVoidCount());
+        vo.setVoidAmount((long) losses.getVoidAmount());
+        vo.setRefundCount(losses.getRefundCount());
+        vo.setRefundAmount((long) losses.getRefundAmount());
+        vo.setActiveUnpaidCount(unpaidNow.count());
+        vo.setActiveUnpaidAmount(activeUnpaidAmount);
+        vo.setUnpaidCreditCount(unpaidCredits.size());
+        vo.setUnpaidCreditAmount(unpaidCreditAmount);
+        vo.setMemberModuleOn(moduleService.isOn(BarModules.MEMBER));
+        vo.setRevChannels(revChannels);
+        vo.setCustomRevItems(customRevItems);
+        vo.setNonRevItems(nonRevItems);
+        vo.setMethodItems(methodItems);
+        vo.setTopupMethods(topupMethods);
+        return vo;
+    }
+
+    // =========================================================================
+    // 2. #5 商品售卖状况（GET /bar/report/goods-sales）
+    // =========================================================================
+
+    public GoodsSalesReportVO goodsSalesReport(String fromDateStr, String toDateStr, String modeRaw, String itemTypeRaw) {
+        requireReportAccess("商品售卖状况", "rpt_goods", "rpt_sales", "rpt_output");
+        LocalDate today = bizDayService.today();
+        DateRange range = resolveRange(fromDateStr, toDateStr, today);
+
+        String mode = (modeRaw == null || modeRaw.isBlank()) ? "sales" : modeRaw.trim().toLowerCase(Locale.ROOT);
+        if (!"sales".equals(mode) && !"output".equals(mode)) {
+            throw invalidParamException("mode 仅支持 sales 或 output");
+        }
+        String itemType = (itemTypeRaw == null || itemTypeRaw.isBlank()) ? "all" : itemTypeRaw.trim().toLowerCase(Locale.ROOT);
+        if (!"all".equals(itemType) && !"single".equals(itemType) && !"combo".equals(itemType)) {
+            throw invalidParamException("itemType 仅支持 all、single 或 combo");
+        }
+        if ("output".equals(mode)) {
+            itemType = "single";
+        }
+
+        Set<Long> allowedCats = permService.allowedCategoryIds();
+
+        GoodsSalesReportVO vo = new GoodsSalesReportVO();
+        vo.setToday(today.toString());
+        vo.setFromDate(range.from().toString());
+        vo.setToDate(range.to().toString());
+        vo.setBizPeriodLabel(BarStatsService.periodLabel(range));
+        vo.setMode(mode);
+        vo.setItemType(itemType);
+        vo.setCategoryRestricted(allowedCats != null);
+
+        List<BarCategoryDO> allCats = categoryMapper.selectList(new LambdaQueryWrapperX<BarCategoryDO>()
+                .orderByAsc(BarCategoryDO::getSort)
+                .orderByAsc(BarCategoryDO::getId));
+        Map<Long, String> catNames = new LinkedHashMap<>();
+        for (BarCategoryDO c : allCats) {
+            if (allowedCats == null || allowedCats.contains(c.getId())) {
+                catNames.put(c.getId(), c.getName());
+            }
+        }
+
+        Map<Long, BarProductDO> prodById = productMapper.selectList().stream()
+                .collect(Collectors.toMap(BarProductDO::getId, p -> p, (a, b) -> a));
+
+        // 1) Set A：结清营业日落入区间、已实结（非签单未回款）且未被反结账冲销的有效结清订单
+        List<BarOrderSettleDO> rangeSettles = settleMapper.selectList(new LambdaQueryWrapperX<BarOrderSettleDO>()
+                .ge(BarOrderSettleDO::getBizDate, range.from())
+                .le(BarOrderSettleDO::getBizDate, range.to())
+                .eq(BarOrderSettleDO::getType, BarOrderSettleDO.TYPE_SETTLE)
+                .eq(BarOrderSettleDO::getCreditPending, false)
+                .orderByAsc(BarOrderSettleDO::getId));
+        Set<Long> rangeSettleIds = rangeSettles.stream().map(BarOrderSettleDO::getId).collect(Collectors.toSet());
+        Set<Long> reversedRangeSettleIds = new HashSet<>();
+        for (List<Long> chunk : chunks(rangeSettleIds)) {
+            settleMapper.selectList(new LambdaQueryWrapperX<BarOrderSettleDO>()
+                            .eq(BarOrderSettleDO::getType, BarOrderSettleDO.TYPE_REOPEN)
+                            .in(BarOrderSettleDO::getRefId, chunk))
+                    .forEach(r -> {
+                        if (r.getRefId() != null) {
+                            reversedRangeSettleIds.add(r.getRefId());
+                        }
+                    });
+        }
+        Map<Long, BarOrderSettleDO> settledInRangeByOrder = new LinkedHashMap<>();
+        for (BarOrderSettleDO s : rangeSettles) {
+            if (!reversedRangeSettleIds.contains(s.getId()) && s.getOrderId() != null) {
+                settledInRangeByOrder.put(s.getOrderId(), s);
+            }
+        }
+        if (!settledInRangeByOrder.isEmpty()) {
+            Set<Long> validSettledIds = new HashSet<>();
+            for (List<Long> chunk : chunks(settledInRangeByOrder.keySet())) {
+                orderMapper.selectBatchIds(chunk).forEach(o -> {
+                    if (o != null
+                            && !Integer.valueOf(BarOrderDO.STATUS_CANCELED).equals(o.getStatus())
+                            && !Integer.valueOf(BarOrderDO.STATUS_MERGED).equals(o.getStatus())) {
+                        validSettledIds.add(o.getId());
+                    }
+                });
+            }
+            settledInRangeByOrder.keySet().retainAll(validSettledIds);
+        }
+
+        // 2) Set B：区间内有效下单批次中当前仍未结清（无有效结清/签单挂账占位）的在桌进行中订单
+        List<BarOrderBatchDO> rangeBatches = batchMapper.selectList(new LambdaQueryWrapperX<BarOrderBatchDO>()
+                .ge(BarOrderBatchDO::getBizDate, range.from())
+                .le(BarOrderBatchDO::getBizDate, range.to()));
+        Set<Long> validRangeBatchIds = new HashSet<>();
+        Set<Long> candidateOpenOrderIds = new HashSet<>();
+        for (BarOrderBatchDO b : rangeBatches) {
+            if (Boolean.TRUE.equals(b.getPrepayPending()) || Boolean.TRUE.equals(b.getPrepayCanceled())) {
+                continue;
+            }
+            validRangeBatchIds.add(b.getId());
+            if (b.getOrderId() != null && !settledInRangeByOrder.containsKey(b.getOrderId())) {
+                candidateOpenOrderIds.add(b.getOrderId());
+            }
+        }
+
+        Map<Long, BarOrderDO> openOrders = new HashMap<>();
+        if (!candidateOpenOrderIds.isEmpty()) {
+            Map<Long, BarOrderDO> candMap = new HashMap<>();
+            for (List<Long> chunk : chunks(candidateOpenOrderIds)) {
+                orderMapper.selectBatchIds(chunk).forEach(o -> {
+                    if (o != null
+                            && !Integer.valueOf(BarOrderDO.STATUS_CANCELED).equals(o.getStatus())
+                            && !Integer.valueOf(BarOrderDO.STATUS_MERGED).equals(o.getStatus())) {
+                        candMap.put(o.getId(), o);
+                    }
+                });
+            }
+            if (!candMap.isEmpty()) {
+                List<BarOrderSettleDO> otherSettles = new ArrayList<>();
+                for (List<Long> chunk : chunks(candMap.keySet())) {
+                    otherSettles.addAll(settleMapper.selectList(new LambdaQueryWrapperX<BarOrderSettleDO>()
+                            .in(BarOrderSettleDO::getOrderId, chunk)
+                            .orderByAsc(BarOrderSettleDO::getId)));
+                }
+                Set<Long> otherReversed = otherSettles.stream()
+                        .filter(BarSettleService::isReopen)
+                        .map(BarOrderSettleDO::getRefId)
+                        .filter(Objects::nonNull)
+                        .collect(Collectors.toSet());
+                Set<Long> hasActiveSettle = new HashSet<>();
+                for (BarOrderSettleDO s : otherSettles) {
+                    if (BarSettleService.isSettle(s) && !otherReversed.contains(s.getId())) {
+                        // 签单未回占位不会被反结账冲销；若订单已回款后反结账回进行中（STATUS_OPEN 且 creditAmount<=0），允许回到 Set B
+                        if (Boolean.TRUE.equals(s.getCreditPending())) {
+                            BarOrderDO co = candMap.get(s.getOrderId());
+                            if (co != null && Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(co.getStatus())
+                                    && nz(co.getCreditAmount()) <= 0) {
+                                continue;
+                            }
+                        }
+                        hasActiveSettle.add(s.getOrderId());
+                    }
+                }
+                for (Map.Entry<Long, BarOrderDO> e : candMap.entrySet()) {
+                    if (!hasActiveSettle.contains(e.getKey())) {
+                        openOrders.put(e.getKey(), e.getValue());
+                    }
+                }
+            }
+        }
+
+        if (settledInRangeByOrder.isEmpty() && openOrders.isEmpty()) {
+            vo.setCategories(buildEmptyGoodsCategories(catNames));
+            return vo;
+        }
+
+        Map<Long, BarOrderItemDO> allItemById = new HashMap<>();
+        List<ItemWithReplay> targetItems = new ArrayList<>();
+        Set<Long> giftedNormalIds = new HashSet<>();
+
+        // 3) 处理 Set A：加载有效批次明细 + 结清后退款 BarShareService.replay（严格扣减全额/部分/按杯/退团购券退款）
+        if (!settledInRangeByOrder.isEmpty()) {
+            Set<Long> settledOrderIds = settledInRangeByOrder.keySet();
+            Set<Long> settledValidBatchIds = new HashSet<>();
+            for (List<Long> chunk : chunks(settledOrderIds)) {
+                batchMapper.selectList(new LambdaQueryWrapperX<BarOrderBatchDO>()
+                                .in(BarOrderBatchDO::getOrderId, chunk))
+                        .forEach(b -> {
+                            if (!Boolean.TRUE.equals(b.getPrepayPending()) && !Boolean.TRUE.equals(b.getPrepayCanceled())) {
+                                settledValidBatchIds.add(b.getId());
+                            }
+                        });
+            }
+
+            List<BarOrderItemDO> settledItems = new ArrayList<>();
+            for (List<Long> chunk : chunks(settledValidBatchIds)) {
+                settledItems.addAll(itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                        .in(BarOrderItemDO::getBatchId, chunk)
+                        .orderByAsc(BarOrderItemDO::getId)));
+            }
+
+            List<BarRefundDO> allAfterRefunds = new ArrayList<>();
+            for (List<Long> chunk : chunks(settledOrderIds)) {
+                allAfterRefunds.addAll(refundMapper.selectList(new LambdaQueryWrapperX<BarRefundDO>()
+                        .in(BarRefundDO::getOrderId, chunk)
+                        .eq(BarRefundDO::getAfterSettle, true)
+                        .orderByAsc(BarRefundDO::getId)));
+            }
+            Map<Long, List<BarRefundDO>> refundsByOrder = new HashMap<>();
+            for (BarRefundDO r : allAfterRefunds) {
+                if (r.getOrderId() != null) {
+                    refundsByOrder.computeIfAbsent(r.getOrderId(), k -> new ArrayList<>()).add(r);
+                }
+            }
+            Map<Long, List<BarRefundItemDO>> refundLines = allAfterRefunds.isEmpty() ? Map.of() : shareService.linesOf(allAfterRefunds);
+            Map<Long, BarPaymentDO> refundPayments = allAfterRefunds.isEmpty() ? Map.of() : shareService.paymentsOf(allAfterRefunds);
+            Map<Long, List<int[]>> memberBacks = allAfterRefunds.isEmpty() ? Map.of() : shareService.memberRefundBacksOf(allAfterRefunds);
+
+            Set<Long> orphanOrderIds = allAfterRefunds.stream()
+                    .filter(r -> r.getSettleId() == null)
+                    .map(BarRefundDO::getOrderId).filter(Objects::nonNull).collect(Collectors.toSet());
+            Map<Long, Long> lastSettleIdByOrphanOrder = new HashMap<>();
+            for (List<Long> chunk : chunks(orphanOrderIds)) {
+                settleMapper.selectList(new LambdaQueryWrapperX<BarOrderSettleDO>()
+                                .in(BarOrderSettleDO::getOrderId, chunk)
+                                .eq(BarOrderSettleDO::getType, BarOrderSettleDO.TYPE_SETTLE)
+                                .orderByAsc(BarOrderSettleDO::getId))
+                        .forEach(s -> lastSettleIdByOrphanOrder.put(s.getOrderId(), s.getId()));
+            }
+
+            Map<Long, BarShareService.Replay> replayByOrder = new HashMap<>(settledInRangeByOrder.size() * 2);
+            for (BarOrderSettleDO s : settledInRangeByOrder.values()) {
+                List<BarRefundDO> orderRefunds = refundsByOrder.getOrDefault(s.getOrderId(), List.of());
+                List<BarRefundDO> matchedRefunds;
+                if (orderRefunds.isEmpty()) {
+                    matchedRefunds = List.of();
+                } else {
+                    boolean isLast = Objects.equals(lastSettleIdByOrphanOrder.get(s.getOrderId()), s.getId());
+                    matchedRefunds = orderRefunds.stream()
+                            .filter(r -> Objects.equals(r.getSettleId(), s.getId()) || (r.getSettleId() == null && isLast))
+                            .toList();
+                }
+                replayByOrder.put(s.getOrderId(),
+                        BarShareService.replay(s, matchedRefunds, refundLines, refundPayments, memberBacks));
+            }
+
+            for (BarOrderItemDO it : settledItems) {
+                BarShareService.Replay replay = replayByOrder.get(it.getOrderId());
+                if (replay == null) {
+                    continue;
+                }
+                allItemById.put(it.getId(), it);
+                targetItems.add(new ItemWithReplay(it, replay));
+                if (BarOrderItemDO.kindOf(it.getKind()) == BarOrderItemDO.KIND_NORMAL && nz(it.getGiftQuantity()) > 0) {
+                    giftedNormalIds.add(it.getId());
+                }
+            }
+        }
+
+        // 4) 处理 Set B：加载在桌订单全部未取消批次（含 prepayPending）以等比摊开整单减免/代金券/抹零，再仅读取有效区间批次明细
+        Map<Long, Integer> openSharesByItemId = new HashMap<>();
+        Map<Long, Integer> openGrouponRecordedByItem = new HashMap<>();
+        if (!openOrders.isEmpty()) {
+            Set<Long> openNonCanceledBatchIds = new HashSet<>();
+            for (List<Long> chunk : chunks(openOrders.keySet())) {
+                batchMapper.selectList(new LambdaQueryWrapperX<BarOrderBatchDO>()
+                                .in(BarOrderBatchDO::getOrderId, chunk))
+                        .forEach(b -> {
+                            if (!Boolean.TRUE.equals(b.getPrepayCanceled())) {
+                                openNonCanceledBatchIds.add(b.getId());
+                            }
+                        });
+            }
+            Map<Long, List<BarOrderItemDO>> openItemsByOrder = new HashMap<>();
+            for (List<Long> chunk : chunks(openNonCanceledBatchIds)) {
+                itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                                .in(BarOrderItemDO::getBatchId, chunk)
+                                .orderByAsc(BarOrderItemDO::getId))
+                        .forEach(it -> {
+                            if (!openOrders.containsKey(it.getOrderId())) {
+                                return;
+                            }
+                            allItemById.put(it.getId(), it);
+                            openItemsByOrder.computeIfAbsent(it.getOrderId(), k -> new ArrayList<>()).add(it);
+                            if (validRangeBatchIds.contains(it.getBatchId())) {
+                                targetItems.add(new ItemWithReplay(it, null));
+                                if (BarOrderItemDO.kindOf(it.getKind()) == BarOrderItemDO.KIND_NORMAL && nz(it.getGiftQuantity()) > 0) {
+                                    giftedNormalIds.add(it.getId());
+                                }
+                            }
+                        });
+            }
+            for (Map.Entry<Long, List<BarOrderItemDO>> e : openItemsByOrder.entrySet()) {
+                BarOrderDO o = openOrders.get(e.getKey());
+                if (o != null) {
+                    // 传入全部未取消明细且 hasFilteredBatch=false，确保整单减免/代金券/抹零按全单等比摊开，不错压非 prepay 明细
+                    openSharesByItemId.putAll(BarWaiterPerfService.allocateOpenOrderShares(o, e.getValue(), false));
+                }
+            }
+            for (List<Long> chunk : chunks(openOrders.keySet())) {
+                openGrouponRecordedByItem.putAll(couponQuery.recordedByItem(chunk));
+            }
+        }
+
+        if (targetItems.isEmpty()) {
+            vo.setCategories(buildEmptyGoodsCategories(catNames));
+            return vo;
+        }
+
+        Map<Long, Integer> netSysCouponQtyByItem = resolveNetSystemCouponQtyByItem(giftedNormalIds);
+
+        // 5) 统计顶部全授权汇总（跨 all/single/combo/output 恒定）与当前筛选列表明细
+        boolean salesMode = "sales".equals(mode);
+        long summaryGross = 0L;
+        long summaryNet = 0L;
+        long summaryGift = 0L;
+        long filteredGross = 0L;
+        long filteredNet = 0L;
+        long filteredGift = 0L;
+        int summarySoldQty = 0;
+        int summaryGiftQty = 0;
+        int summaryCouponQty = 0;
+        int summaryTotalQty = 0;
+
+        Map<String, GoodsAcc> rowAccMap = new LinkedHashMap<>();
+        Map<Long, CatAcc> catAccMap = new LinkedHashMap<>();
+        for (Map.Entry<Long, String> ce : catNames.entrySet()) {
+            catAccMap.put(ce.getKey(), new CatAcc(ce.getKey(), ce.getValue()));
+        }
+
+        // 5a) 销售口径（用于顶部全授权折前/折后/赠送汇总 + sales 模式筛选列表）
+        for (ItemWithReplay ir : targetItems) {
+            BarOrderItemDO it = ir.item();
+            BarShareService.Replay replay = ir.replay();
+            if (!BarOrderItemDO.countsForMoney(it)) {
+                continue;
+            }
+            int activeQty = Math.max(0, nz(it.getQuantity()) - nz(it.getVoidQuantity()));
+            if (activeQty <= 0) {
+                continue;
+            }
+            int kind = BarOrderItemDO.kindOf(it.getKind());
+            boolean isGrouponSet = kind == BarOrderItemDO.KIND_SET;
+            boolean isCombo = BarOrderItemDO.isBundleParent(it);
+
+            Long catId;
+            String catName;
+            if (isGrouponSet) {
+                catId = GROUPON_CATEGORY_ID;
+                catName = "团购套餐";
+            } else {
+                BarProductDO p = it.getProductId() != null ? prodById.get(it.getProductId()) : null;
+                catId = (p != null && p.getCategoryId() != null) ? p.getCategoryId() : 0L;
+                catName = catNames.getOrDefault(catId, "其他");
+            }
+
+            if (allowedCats != null && (catId == null || catId <= 0 || !allowedCats.contains(catId))) {
+                continue;
+            }
+
+            int soldQty;
+            int giftQty;
+            int couponQty;
+            long grossAmt;
+            long netAmt;
+            long giftAmt;
+            if (isGrouponSet) {
+                if (replay != null) {
+                    BarShareService.ItemShare line = replay.split().line(it.getId());
+                    int refundedSets = Math.min(activeQty, Math.max(0, replay.couponSetsOf(it.getId())));
+                    if (line != null && line.share() > 0 && replay.left(it.getId()) <= 0) {
+                        refundedSets = activeQty;
+                    }
+                    int netSets = Math.max(0, activeQty - refundedSets);
+                    couponQty = netSets;
+                    soldQty = 0;
+                    giftQty = 0;
+                    grossAmt = nz(it.getUnitPrice()) > 0
+                            ? (long) nz(it.getUnitPrice()) * netSets
+                            : Math.round((double) Math.max(0L, nz(it.getAmount())) * netSets / activeQty);
+                    netAmt = (netSets > 0 && line != null)
+                            ? Math.min(grossAmt, Math.max(0L, replay.left(it.getId())))
+                            : 0L;
+                } else {
+                    couponQty = Math.min(activeQty, Math.max(0, openGrouponRecordedByItem.getOrDefault(it.getId(), 0)));
+                    soldQty = activeQty - couponQty;
+                    giftQty = 0;
+                    grossAmt = nz(it.getUnitPrice()) > 0
+                            ? (long) nz(it.getUnitPrice()) * activeQty
+                            : Math.max(0L, nz(it.getAmount()));
+                    netAmt = openSharesByItemId.containsKey(it.getId())
+                            ? Math.min(grossAmt, Math.max(0L, openSharesByItemId.get(it.getId())))
+                            : grossAmt;
+                }
+                giftAmt = 0L;
+            } else {
+                int rawGiftQty = Math.min(nz(it.getGiftQuantity()), activeQty);
+                int origCharged = activeQty - rawGiftQty;
+                couponQty = Math.min(rawGiftQty, Math.max(0, netSysCouponQtyByItem.getOrDefault(it.getId(), 0)));
+                giftQty = rawGiftQty - couponQty;
+                if (replay != null) {
+                    int taken = Math.min(origCharged, Math.max(0, replay.takenCups(it.getId())));
+                    soldQty = Math.max(0, origCharged - taken);
+                    grossAmt = nz(it.getUnitPrice()) > 0
+                            ? (long) nz(it.getUnitPrice()) * soldQty
+                            : (origCharged > 0 ? Math.round((double) Math.max(0L, nz(it.getAmount())) * soldQty / origCharged) : 0L);
+                    BarShareService.ItemShare line = replay.split().line(it.getId());
+                    netAmt = (soldQty > 0 && line != null)
+                            ? Math.min(grossAmt, Math.max(0L, replay.left(it.getId())))
+                            : 0L;
+                } else {
+                    soldQty = origCharged;
+                    grossAmt = nz(it.getUnitPrice()) > 0
+                            ? (long) nz(it.getUnitPrice()) * soldQty
+                            : Math.max(0L, nz(it.getAmount()));
+                    netAmt = soldQty > 0
+                            ? Math.min(grossAmt, Math.max(0L, openSharesByItemId.getOrDefault(it.getId(), 0)))
+                            : 0L;
+                }
+                giftAmt = giftQty > 0 ? (long) nz(it.getUnitPrice()) * giftQty : 0L;
+            }
+
+            int netTotalQty = soldQty + giftQty + couponQty;
+            if (netTotalQty <= 0) {
+                continue;
+            }
+
+            // 顶部汇总严格跨 itemType 保持全授权范围口径一致
+            summaryGross += grossAmt;
+            summaryNet += netAmt;
+            summaryGift += giftAmt;
+
+            if (salesMode) {
+                if ("single".equals(itemType) && isCombo) {
+                    continue;
+                }
+                if ("combo".equals(itemType) && !isCombo) {
+                    continue;
+                }
+                filteredGross += grossAmt;
+                filteredNet += netAmt;
+                filteredGift += giftAmt;
+                summarySoldQty += soldQty;
+                summaryGiftQty += giftQty;
+                summaryCouponQty += couponQty;
+                summaryTotalQty += netTotalQty;
+
+                String name = it.getProductName() == null || it.getProductName().isBlank() ? "未命名商品" : it.getProductName().trim();
+                Long rowProdId = isGrouponSet
+                        ? (it.getGrouponId() != null ? it.getGrouponId() : 0L)
+                        : (it.getProductId() != null ? it.getProductId() : 0L);
+                String key = isGrouponSet
+                        ? ("g:" + (it.getGrouponId() != null ? it.getGrouponId() : name))
+                        : ("p:" + (rowProdId > 0 ? rowProdId : name) + ":" + (isCombo ? "1" : "0"));
+                String comboSource = isGrouponSet ? "groupon" : (isCombo ? "shop" : null);
+
+                GoodsAcc acc = rowAccMap.computeIfAbsent(key,
+                        k -> new GoodsAcc(rowProdId, name, catId, catName, isCombo, comboSource));
+                acc.soldQty += soldQty;
+                acc.giftQty += giftQty;
+                acc.couponQty += couponQty;
+                acc.totalQty += netTotalQty;
+                acc.grossAmount += grossAmt;
+                acc.netAmount += netAmt;
+                acc.giftAmount += giftAmt;
+
+                CatAcc ca = catAccMap.computeIfAbsent(catId, k -> new CatAcc(catId, catName));
+                ca.totalQty += netTotalQty;
+                ca.grossAmount += grossAmt;
+                ca.netAmount += netAmt;
+                ca.giftAmount += giftAmt;
+                ca.itemKeys.add(key);
+            }
+        }
+
+        // 5b) 出品口径（output 态：复用 BarOrderItemDO.countsForOps，纯单品拆包还原无套餐，同步扣除结清后退杯/退套餐）
+        if (!salesMode) {
+            filteredGross = summaryGross;
+            filteredNet = summaryNet;
+            filteredGift = summaryGift;
+            for (ItemWithReplay ir : targetItems) {
+                BarOrderItemDO it = ir.item();
+                BarShareService.Replay replay = ir.replay();
+                if (!BarOrderItemDO.countsForOps(it)) {
+                    continue;
+                }
+                int activeQty = Math.max(0, nz(it.getQuantity()) - nz(it.getVoidQuantity()));
+                if (activeQty <= 0) {
+                    continue;
+                }
+                BarProductDO p = it.getProductId() != null ? prodById.get(it.getProductId()) : null;
+                Long catId = (p != null && p.getCategoryId() != null) ? p.getCategoryId() : 0L;
+                String catName = catNames.getOrDefault(catId, "其他");
+                if (allowedCats != null && (catId <= 0 || !allowedCats.contains(catId))) {
+                    continue;
+                }
+
+                int kind = BarOrderItemDO.kindOf(it.getKind());
+                int soldQty;
+                int giftQty;
+                int couponQty;
+                long grossAmt = 0L;
+                long netAmt = 0L;
+                long giftAmt = 0L;
+
+                if (kind == BarOrderItemDO.KIND_IN_SET) {
+                    BarOrderItemDO parent = it.getParentId() == null ? null : allItemById.get(it.getParentId());
+                    int setQty = Math.max(1, nz(it.getSetQty()));
+                    if (parent != null && BarOrderItemDO.kindOf(parent.getKind()) == BarOrderItemDO.KIND_SET) {
+                        int parentActive = Math.max(0, nz(parent.getQuantity()) - nz(parent.getVoidQuantity()));
+                        if (replay != null) {
+                            BarShareService.ItemShare pLine = replay.split().line(parent.getId());
+                            int refundedSets = Math.min(parentActive, Math.max(0, replay.couponSetsOf(parent.getId())));
+                            if (pLine != null && pLine.share() > 0 && replay.left(parent.getId()) <= 0) {
+                                refundedSets = parentActive;
+                            }
+                            int refundedCups = (int) Math.min((long) activeQty, (long) refundedSets * setQty);
+                            couponQty = Math.max(0, activeQty - refundedCups);
+                            giftQty = 0;
+                            soldQty = 0;
+                        } else {
+                            int parentCoupon = Math.min(parentActive, Math.max(0, openGrouponRecordedByItem.getOrDefault(parent.getId(), 0)));
+                            couponQty = (int) Math.min((long) activeQty, (long) parentCoupon * setQty);
+                            giftQty = 0;
+                            soldQty = activeQty - couponQty;
+                        }
+                    } else {
+                        int rawGiftQty = Math.min(nz(it.getGiftQuantity()), activeQty);
+                        int parentCoupon = parent == null ? 0 : Math.max(0, netSysCouponQtyByItem.getOrDefault(parent.getId(), 0));
+                        couponQty = (int) Math.min((long) rawGiftQty, (long) parentCoupon * setQty);
+                        giftQty = rawGiftQty - couponQty;
+                        int origSoldChild = activeQty - rawGiftQty;
+                        int refundedChild = 0;
+                        if (replay != null && parent != null) {
+                            int pActive = Math.max(0, nz(parent.getQuantity()) - nz(parent.getVoidQuantity()));
+                            int pOrigCharged = Math.max(0, pActive - Math.min(nz(parent.getGiftQuantity()), pActive));
+                            int pTaken = Math.min(pOrigCharged, Math.max(0, replay.takenCups(parent.getId())));
+                            refundedChild = (int) Math.min((long) origSoldChild, (long) pTaken * setQty);
+                        }
+                        soldQty = Math.max(0, origSoldChild - refundedChild);
+                    }
+                } else {
+                    int rawGiftQty = Math.min(nz(it.getGiftQuantity()), activeQty);
+                    int origCharged = activeQty - rawGiftQty;
+                    couponQty = Math.min(rawGiftQty, Math.max(0, netSysCouponQtyByItem.getOrDefault(it.getId(), 0)));
+                    giftQty = rawGiftQty - couponQty;
+                    if (replay != null) {
+                        int taken = Math.min(origCharged, Math.max(0, replay.takenCups(it.getId())));
+                        soldQty = Math.max(0, origCharged - taken);
+                        grossAmt = nz(it.getUnitPrice()) > 0
+                                ? (long) nz(it.getUnitPrice()) * soldQty
+                                : (origCharged > 0 ? Math.round((double) Math.max(0L, nz(it.getAmount())) * soldQty / origCharged) : 0L);
+                        BarShareService.ItemShare line = replay.split().line(it.getId());
+                        netAmt = (soldQty > 0 && line != null)
+                                ? Math.min(grossAmt, Math.max(0L, replay.left(it.getId())))
+                                : 0L;
+                    } else {
+                        soldQty = origCharged;
+                        grossAmt = nz(it.getUnitPrice()) > 0
+                                ? (long) nz(it.getUnitPrice()) * soldQty
+                                : Math.max(0L, nz(it.getAmount()));
+                        netAmt = soldQty > 0
+                                ? Math.min(grossAmt, Math.max(0L, openSharesByItemId.getOrDefault(it.getId(), 0)))
+                                : 0L;
+                    }
+                    giftAmt = giftQty > 0 ? (long) nz(it.getUnitPrice()) * giftQty : 0L;
+                }
+
+                int netTotalQty = soldQty + giftQty + couponQty;
+                if (netTotalQty <= 0) {
+                    continue;
+                }
+
+                summarySoldQty += soldQty;
+                summaryGiftQty += giftQty;
+                summaryCouponQty += couponQty;
+                summaryTotalQty += netTotalQty;
+
+                String name = it.getProductName() == null || it.getProductName().isBlank() ? "未命名商品" : it.getProductName().trim();
+                Long rowProdId = it.getProductId() != null ? it.getProductId() : 0L;
+                String key = "o:" + (rowProdId > 0 ? rowProdId : name);
+
+                GoodsAcc acc = rowAccMap.computeIfAbsent(key,
+                        k -> new GoodsAcc(rowProdId, name, catId, catName, false, null));
+                acc.soldQty += soldQty;
+                acc.giftQty += giftQty;
+                acc.couponQty += couponQty;
+                acc.totalQty += netTotalQty;
+                acc.grossAmount += grossAmt;
+                acc.netAmount += netAmt;
+                acc.giftAmount += giftAmt;
+
+                CatAcc ca = catAccMap.computeIfAbsent(catId, k -> new CatAcc(catId, catName));
+                ca.totalQty += netTotalQty;
+                ca.grossAmount += grossAmt;
+                ca.netAmount += netAmt;
+                ca.giftAmount += giftAmt;
+                ca.itemKeys.add(key);
+            }
+        }
+
+        // 6) 排序输出
+        Comparator<GoodsAcc> rowComp = salesMode
+                ? Comparator.comparingLong((GoodsAcc a) -> a.netAmount).reversed()
+                .thenComparing(Comparator.comparingInt((GoodsAcc a) -> a.totalQty).reversed())
+                .thenComparing(a -> a.name)
+                : Comparator.comparingInt((GoodsAcc a) -> a.totalQty).reversed()
+                .thenComparing(a -> a.name);
+
+        List<GoodsItemRow> rows = rowAccMap.values().stream()
+                .sorted(rowComp)
+                .map(GoodsAcc::toRow)
+                .toList();
+
+        List<GoodsCategoryRow> categories = catAccMap.values().stream()
+                .map(CatAcc::toRow)
+                .toList();
+
+        vo.setTotalGrossAmount(summaryGross);
+        vo.setTotalNetAmount(summaryNet);
+        vo.setTotalGiftAmount(summaryGift);
+        vo.setFilteredGrossAmount(filteredGross);
+        vo.setFilteredNetAmount(filteredNet);
+        vo.setFilteredGiftAmount(filteredGift);
+        vo.setTotalSoldQty(summarySoldQty);
+        vo.setTotalGiftQty(summaryGiftQty);
+        vo.setTotalCouponQty(summaryCouponQty);
+        vo.setTotalQty(summaryTotalQty);
+        vo.setCategories(categories);
+        vo.setItems(rows);
+        return vo;
+    }
+
+    private Map<Long, Integer> resolveNetSystemCouponQtyByItem(Set<Long> itemIds) {
+        if (itemIds == null || itemIds.isEmpty()) {
+            return Map.of();
+        }
+        List<BarOrderAdjustDO> adjusts = new ArrayList<>();
+        for (List<Long> chunk : chunks(itemIds)) {
+            adjusts.addAll(adjustMapper.selectList(new LambdaQueryWrapperX<BarOrderAdjustDO>()
+                    .in(BarOrderAdjustDO::getItemId, chunk)
+                    .orderByAsc(BarOrderAdjustDO::getId)));
+        }
+        Set<Long> couponGiftIds = new HashSet<>();
+        Map<Long, Integer> netByItem = new HashMap<>();
+        for (BarOrderAdjustDO a : adjusts) {
+            if (BarAdjustService.isCouponGift(a)) {
+                couponGiftIds.add(a.getId());
+                if (a.getItemId() != null) {
+                    netByItem.merge(a.getItemId(), nz(a.getQuantity()), Integer::sum);
+                }
+            }
+        }
+        if (couponGiftIds.isEmpty()) {
+            return Map.of();
+        }
+        for (BarOrderAdjustDO a : adjusts) {
+            if (BarStatsService.isGiftReversal(a) && couponGiftIds.contains(a.getRefId()) && a.getItemId() != null) {
+                netByItem.merge(a.getItemId(), -nz(a.getQuantity()), Integer::sum);
+            }
+        }
+        netByItem.replaceAll((k, v) -> Math.max(0, v));
+        return netByItem;
+    }
+
+    private static List<GoodsCategoryRow> buildEmptyGoodsCategories(Map<Long, String> catNames) {
+        List<GoodsCategoryRow> list = new ArrayList<>(catNames.size());
+        for (Map.Entry<Long, String> e : catNames.entrySet()) {
+            GoodsCategoryRow r = new GoodsCategoryRow();
+            r.setId(e.getKey());
+            r.setName(e.getValue());
+            list.add(r);
+        }
+        return list;
+    }
+
+    // =========================================================================
+    // 3. #9 桌台状况（GET /bar/report/table-status）
+    // =========================================================================
+
+    public TableStatusReportVO tableStatusReport(String dateStr, Long filterAreaId) {
+        requireReportAccess("桌台状况", "rpt_table");
+        LocalDate today = bizDayService.today();
+        LocalDate day = resolveSingleDay(dateStr, today);
+
+        TableStatusReportVO vo = new TableStatusReportVO();
+        vo.setToday(today.toString());
+        vo.setDate(day.toString());
+        vo.setBizPeriodLabel(BarStatsService.periodLabel(BarBizDayService.day(day)));
+
+        List<BarAreaDO> allAreas = areaMapper.selectList(new LambdaQueryWrapperX<BarAreaDO>()
+                .orderByAsc(BarAreaDO::getSort)
+                .orderByAsc(BarAreaDO::getId));
+        Map<Long, String> areaNames = new LinkedHashMap<>();
+        for (BarAreaDO a : allAreas) {
+            areaNames.put(a.getId(), a.getName());
+        }
+
+        List<BarTableDO> allTables = tableMapper.selectList(new LambdaQueryWrapperX<BarTableDO>()
+                .orderByAsc(BarTableDO::getSort)
+                .orderByAsc(BarTableDO::getId));
+        Map<Long, BarTableDO> tableById = new HashMap<>();
+        Map<String, BarTableDO> physByNo = new HashMap<>();
+        Map<Long, Integer> enabledTableCountByArea = new HashMap<>();
+        int storeTotalTables = 0;
+
+        for (BarTableDO t : allTables) {
+            tableById.put(t.getId(), t);
+            if (!Boolean.TRUE.equals(t.getTempReopen())) {
+                if (Integer.valueOf(BarTableDO.STATUS_ENABLED).equals(t.getStatus())) {
+                    storeTotalTables++;
+                    Long aid = (t.getAreaId() != null && areaNames.containsKey(t.getAreaId())) ? t.getAreaId() : 0L;
+                    enabledTableCountByArea.merge(aid, 1, Integer::sum);
+                    if (t.getNo() != null) {
+                        physByNo.put(t.getNo().trim(), t);
+                    }
+                } else if (t.getNo() != null) {
+                    physByNo.putIfAbsent(t.getNo().trim(), t);
+                }
+            }
+        }
+
+        // 1) 查找该营业日所有非取消的下单批次
+        List<BarOrderBatchDO> dayBatches = batchMapper.selectList(new LambdaQueryWrapperX<BarOrderBatchDO>()
+                .eq(BarOrderBatchDO::getBizDate, day));
+        Set<Long> candidateOrderIds = new HashSet<>();
+        for (BarOrderBatchDO b : dayBatches) {
+            if (!Boolean.TRUE.equals(b.getPrepayCanceled()) && b.getOrderId() != null) {
+                candidateOrderIds.add(b.getOrderId());
+            }
+        }
+
+        Map<Long, BarOrderDO> dayOrders = new LinkedHashMap<>();
+        if (!candidateOrderIds.isEmpty()) {
+            for (List<Long> chunk : chunks(candidateOrderIds)) {
+                orderMapper.selectBatchIds(chunk).forEach(o -> {
+                    if (o == null) {
+                        return;
+                    }
+                    if (Integer.valueOf(BarOrderDO.STATUS_CANCELED).equals(o.getStatus())
+                            || Integer.valueOf(BarOrderDO.STATUS_MERGED).equals(o.getStatus())) {
+                        return;
+                    }
+                    if (o.isQuickOrder() || o.getTableId() == null || o.getTableId() <= 0) {
+                        return;
+                    }
+                    if (Integer.valueOf(2).equals(o.getReserveKind())) {
+                        return;
+                    }
+                    dayOrders.put(o.getId(), o);
+                });
+            }
+        }
+
+        // 2) 拉取候选订单的全部未取消批次，按首个有效批次营业日单日归属（杜绝跨日订单在多日重复计入消费/开台/翻台）
+        Map<Long, List<BarOrderBatchDO>> batchesByOrder = new HashMap<>();
+        if (!dayOrders.isEmpty()) {
+            for (List<Long> chunk : chunks(dayOrders.keySet())) {
+                batchMapper.selectList(new LambdaQueryWrapperX<BarOrderBatchDO>()
+                                .in(BarOrderBatchDO::getOrderId, chunk)
+                                .orderByAsc(BarOrderBatchDO::getId))
+                        .forEach(b -> {
+                            if (Boolean.TRUE.equals(b.getPrepayCanceled())) {
+                                return;
+                            }
+                            batchesByOrder.computeIfAbsent(b.getOrderId(), k -> new ArrayList<>()).add(b);
+                        });
+            }
+        }
+
+        Set<Long> ownedOrderIds = new LinkedHashSet<>();
+        Set<Long> activeBatchIds = new HashSet<>();
+        Map<Long, Boolean> batchPrepayMap = new HashMap<>();
+        for (Long oid : dayOrders.keySet()) {
+            List<BarOrderBatchDO> list = batchesByOrder.getOrDefault(oid, List.of());
+            LocalDate minValidDay = null;
+            LocalDate minAnyDay = null;
+            for (BarOrderBatchDO b : list) {
+                LocalDate bd = b.getBizDate();
+                if (bd == null) {
+                    continue;
+                }
+                if (minAnyDay == null || bd.isBefore(minAnyDay)) {
+                    minAnyDay = bd;
+                }
+                if (!Boolean.TRUE.equals(b.getPrepayPending()) && (minValidDay == null || bd.isBefore(minValidDay))) {
+                    minValidDay = bd;
+                }
+            }
+            LocalDate ownerDay = minValidDay != null ? minValidDay : minAnyDay;
+            if (!day.equals(ownerDay)) {
+                continue;
+            }
+            ownedOrderIds.add(oid);
+            for (BarOrderBatchDO b : list) {
+                activeBatchIds.add(b.getId());
+                batchPrepayMap.put(b.getId(), Boolean.TRUE.equals(b.getPrepayPending()));
+            }
+        }
+        dayOrders.keySet().retainAll(ownedOrderIds);
+
+        Map<Long, List<BarOrderItemDO>> itemsByOrder = new HashMap<>();
+        if (!activeBatchIds.isEmpty()) {
+            for (List<Long> chunk : chunks(activeBatchIds)) {
+                itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                                .in(BarOrderItemDO::getBatchId, chunk)
+                                .orderByAsc(BarOrderItemDO::getId))
+                        .forEach(it -> itemsByOrder.computeIfAbsent(it.getOrderId(), k -> new ArrayList<>()).add(it));
+            }
+        }
+
+        // 3) 支付方式名称 + 已结清订单的结清后退款精确合计（区分结清前超收退款 vs 结清后退款，杜绝误把退单前退款当成全退）
+        Map<Long, List<String>> methodNamesByOrder = new HashMap<>();
+        Set<Long> settledDayOrderIds = new HashSet<>();
+        for (BarOrderDO o : dayOrders.values()) {
+            if (Integer.valueOf(BarOrderDO.STATUS_PAID).equals(o.getStatus())) {
+                settledDayOrderIds.add(o.getId());
+            }
+        }
+        if (!dayOrders.isEmpty()) {
+            for (List<Long> chunk : chunks(dayOrders.keySet())) {
+                paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
+                                .in(BarPaymentDO::getOrderId, chunk)
+                                .eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
+                                .orderByAsc(BarPaymentDO::getId))
+                        .forEach(p -> {
+                            List<String> ms = methodNamesByOrder.computeIfAbsent(p.getOrderId(), k -> new ArrayList<>());
+                            String lbl = BarPayMethodService.displayName(p.getPayMethodName(), p.getMethod(), p.getGrouponPlatform());
+                            if (!lbl.isEmpty() && !ms.contains(lbl)) {
+                                ms.add(lbl);
+                            }
+                        });
+            }
+        }
+        Map<Long, Long> afterSettleRefundByOrder = new HashMap<>();
+        if (!settledDayOrderIds.isEmpty()) {
+            for (List<Long> chunk : chunks(settledDayOrderIds)) {
+                refundMapper.selectList(new LambdaQueryWrapperX<BarRefundDO>()
+                                .in(BarRefundDO::getOrderId, chunk)
+                                .eq(BarRefundDO::getAfterSettle, true))
+                        .forEach(r -> {
+                            if (r.getOrderId() != null) {
+                                afterSettleRefundByOrder.merge(r.getOrderId(), (long) Math.max(0, nz(r.getAmount())), Long::sum);
+                            }
+                        });
+            }
+        }
+
+        // 4) 建立 takeOver 链索引（同一桌已结留桌续点合并为 1 轮主单，绝不虚增翻台数）
+        Map<Long, Long> prevOrderByNext = new HashMap<>();
+        for (BarOrderDO o : dayOrders.values()) {
+            if (o.getNextOrderId() != null) {
+                prevOrderByNext.put(o.getNextOrderId(), o.getId());
+            }
+        }
+
+        // 5) 聚合到物理桌台
+        Map<String, PhysTableAcc> physAccMap = new LinkedHashMap<>();
+        Map<Long, String> nameCache = new HashMap<>();
+
+        for (BarOrderDO o : dayOrders.values()) {
+            List<BarOrderItemDO> oItems = itemsByOrder.getOrDefault(o.getId(), List.of());
+            boolean isPaidOrder = Integer.valueOf(BarOrderDO.STATUS_PAID).equals(o.getStatus());
+            boolean hasPrepayBatch = false;
+            for (BarOrderItemDO it : oItems) {
+                if (Boolean.TRUE.equals(batchPrepayMap.get(it.getBatchId()))) {
+                    hasPrepayBatch = true;
+                    break;
+                }
+            }
+            Map<Long, Integer> openShares = (!isPaidOrder && hasPrepayBatch)
+                    ? BarWaiterPerfService.allocateOpenOrderShares(o, oItems, false)
+                    : Map.of();
+
+            long effectiveItemAmt = 0L;
+            long prepayPendingItemAmt = 0L;
+
+            for (BarOrderItemDO it : oItems) {
+                if (!BarOrderItemDO.countsForMoney(it)) {
+                    continue;
+                }
+                int activeQty = Math.max(0, nz(it.getQuantity()) - nz(it.getVoidQuantity()));
+                if (activeQty <= 0) {
+                    continue;
+                }
+                boolean isPrepay = Boolean.TRUE.equals(batchPrepayMap.get(it.getBatchId()));
+                if (isPrepay) {
+                    if (!openShares.isEmpty()) {
+                        prepayPendingItemAmt += Math.max(0L, openShares.getOrDefault(it.getId(), 0));
+                    } else {
+                        int lineAmt = Math.max(0, nz(it.getAmount()) - nz(it.getPromoOff()) - nz(it.getMemberPriceOff()));
+                        prepayPendingItemAmt += lineAmt;
+                    }
+                } else {
+                    int lineAmt = Math.max(0, nz(it.getAmount()) - nz(it.getPromoOff()) - nz(it.getMemberPriceOff()));
+                    effectiveItemAmt += lineAmt;
+                }
+            }
+
+            BarPayService.Quote quote = payService.quote(o);
+            long netPaid = Math.max(0L, (long) nz(o.getPaidAmount()) - nz(o.getRefundAmount()));
+            long creditAmt = Math.max(0L, (long) nz(o.getCreditAmount()));
+            long afterSettleRefund = isPaidOrder ? afterSettleRefundByOrder.getOrDefault(o.getId(), 0L) : 0L;
+            long orderConsume = isPaidOrder
+                    ? Math.max(0L, (long) quote.getPayable() - afterSettleRefund)
+                    : Math.max(0L, (long) quote.getPayable());
+            long orderPending = Integer.valueOf(BarOrderDO.STATUS_OPEN).equals(o.getStatus())
+                    ? Math.max(0L, quote.getRemaining()) : 0L;
+            long orderPrepayPending = Math.min(orderPending, prepayPendingItemAmt);
+            long orderPostpay = Math.max(0L, orderPending - orderPrepayPending);
+
+            // 结清后全额退款（refundAll）：净实收与签单均归 0，不计入有效消费/开台/翻台
+            boolean fullyRefunded = isPaidOrder && afterSettleRefund > 0L && netPaid == 0L && creditAmt == 0L;
+
+            // 真实有效消费判定：排除全退空单、全额退款已结单、纯开台例送 0 元空台、纯未付先结预占；保留带未付低消补差的单
+            boolean hasRealConsume = !fullyRefunded && (
+                    effectiveItemAmt > 0L
+                            || netPaid > 0L
+                            || creditAmt > 0L
+                            || (isPaidOrder && orderConsume > 0L)
+                            || (!isPaidOrder && quote.getMinDiff() > 0 && orderPending > 0L)
+            );
+            if (!hasRealConsume && prepayPendingItemAmt <= 0L) {
+                continue;
+            }
+
+            // 解析物理桌台（临时复台 A1-复1 归回主物理桌 A1）
+            BarTableDO rawTable = tableById.get(o.getTableId());
+            BarTableDO physTable = null;
+            String baseNo;
+            if (rawTable != null && !Boolean.TRUE.equals(rawTable.getTempReopen())) {
+                physTable = rawTable;
+                baseNo = rawTable.getNo() != null ? rawTable.getNo().trim() : safeTableNo(o.getTableNo());
+            } else {
+                String rawNo = rawTable != null && rawTable.getNo() != null ? rawTable.getNo().trim() : safeTableNo(o.getTableNo());
+                baseNo = rawNo.replaceFirst("-复\\d+$", "");
+                physTable = physByNo.get(baseNo);
+            }
+
+            String physKey = physTable != null ? ("t:" + physTable.getId()) : ("no:" + baseNo);
+            Long areaId = physTable != null && physTable.getAreaId() != null && areaNames.containsKey(physTable.getAreaId())
+                    ? physTable.getAreaId() : 0L;
+            String areaName = areaId > 0 ? areaNames.get(areaId) : "其他";
+            Long physTableId = physTable != null ? physTable.getId() : o.getTableId();
+
+            PhysTableAcc acc = physAccMap.computeIfAbsent(physKey,
+                    k -> new PhysTableAcc(physTableId, baseNo, areaId, areaName));
+            acc.totalConsumeAmount += orderConsume;
+            acc.paidAmount += netPaid;
+            acc.pendingPayAmount += orderPending;
+            acc.postpayAmount += orderPostpay;
+            acc.prepayPendingAmount += orderPrepayPending;
+            acc.creditAmount += creditAmt;
+            acc.refundedAmount += afterSettleRefund;
+            acc.orderCount++;
+            acc.guests += nz(o.getGuests());
+            acc.orders.add(new OrderWithMeta(o, orderConsume, netPaid, orderPending, orderPostpay, orderPrepayPending, creditAmt,
+                    afterSettleRefund, hasRealConsume, oItems, batchPrepayMap));
+
+            if (hasRealConsume) {
+                acc.openedWithConsume = true;
+                boolean isSubOrder = o.getSubNo() != null && o.getSubNo() > 0;
+                if (isSubOrder) {
+                    acc.subOrderCount++;
+                }
+                // 按同坐次组 sitId + takeOver 链统一归并轮次根：搭台子单与主单共享同一轮次不虚增翻台；主单撤台由子单续坐仍正确计 1 轮
+                Long sitBase = o.getSitId() != null ? o.getSitId() : o.getId();
+                Long waveRoot = resolveTakeOverRoot(sitBase, prevOrderByNext, dayOrders);
+                acc.mainSittingRoots.add(waveRoot);
+            }
+        }
+
+        // 6) 汇总全店及各区域（含未分配区域的「其他」areaId=0）的 9 项指标
+        StatusMetricsAcc storeMetrics = new StatusMetricsAcc(storeTotalTables);
+        Map<Long, StatusMetricsAcc> areaMetricsMap = new LinkedHashMap<>();
+        for (BarAreaDO a : allAreas) {
+            areaMetricsMap.put(a.getId(), new StatusMetricsAcc(enabledTableCountByArea.getOrDefault(a.getId(), 0)));
+        }
+        boolean hasUnassignedArea = enabledTableCountByArea.getOrDefault(0L, 0) > 0
+                || physAccMap.values().stream().anyMatch(acc -> Long.valueOf(0L).equals(acc.areaId));
+        if (hasUnassignedArea) {
+            areaMetricsMap.put(0L, new StatusMetricsAcc(enabledTableCountByArea.getOrDefault(0L, 0)));
+        }
+
+        for (PhysTableAcc acc : physAccMap.values()) {
+            int turns = Math.max(0, acc.mainSittingRoots.size() - 1);
+            acc.mainSittingCount = acc.mainSittingRoots.size();
+            acc.turnoverCount = turns;
+            storeMetrics.absorb(acc);
+            StatusMetricsAcc am = areaMetricsMap.get(acc.areaId);
+            if (am != null) {
+                am.absorb(acc);
+            }
+        }
+
+        // 7) 构造区域汇总与桌台排行列表
+        List<TableStatusAreaRow> areaRows = new ArrayList<>();
+        for (BarAreaDO a : allAreas) {
+            StatusMetricsAcc am = areaMetricsMap.get(a.getId());
+            TableStatusAreaRow ar = new TableStatusAreaRow();
+            ar.setId(a.getId());
+            ar.setName(a.getName());
+            ar.setSummary(am.toSummary());
+            areaRows.add(ar);
+        }
+        if (hasUnassignedArea) {
+            TableStatusAreaRow otherRow = new TableStatusAreaRow();
+            otherRow.setId(0L);
+            otherRow.setName("其他");
+            otherRow.setSummary(areaMetricsMap.get(0L).toSummary());
+            areaRows.add(otherRow);
+        }
+
+        boolean hasAreaFilter = filterAreaId != null;
+        TableStatusSummary topSummary;
+        if (!hasAreaFilter) {
+            topSummary = storeMetrics.toSummary();
+        } else if (areaMetricsMap.containsKey(filterAreaId)) {
+            topSummary = areaMetricsMap.get(filterAreaId).toSummary();
+        } else {
+            topSummary = new TableStatusSummary();
+        }
+
+        List<TableStatusRow> tableRows = (hasAreaFilter && !areaMetricsMap.containsKey(filterAreaId))
+                ? List.of()
+                : physAccMap.values().stream()
+                .filter(acc -> !hasAreaFilter || Objects.equals(acc.areaId, filterAreaId))
+                .sorted(Comparator.comparingLong((PhysTableAcc a) -> a.totalConsumeAmount).reversed()
+                        .thenComparing(Comparator.comparingInt((PhysTableAcc a) -> a.mainSittingCount).reversed())
+                        .thenComparing(a -> a.tableNo))
+                .map(acc -> toTableStatusRow(acc, methodNamesByOrder, nameCache))
+                .toList();
+
+        vo.setSummary(topSummary);
+        vo.setAreas(areaRows);
+        vo.setTables(tableRows);
+        return vo;
+    }
+
+    private static Long resolveTakeOverRoot(Long orderId, Map<Long, Long> prevOrderByNext, Map<Long, BarOrderDO> dayOrders) {
+        Long cur = orderId;
+        Set<Long> visited = new HashSet<>();
+        while (cur != null && visited.add(cur)) {
+            Long prev = prevOrderByNext.get(cur);
+            if (prev == null) {
+                break;
+            }
+            BarOrderDO prevOrder = dayOrders.get(prev);
+            if (prevOrder == null || (prevOrder.getSubNo() != null && prevOrder.getSubNo() > 0)) {
+                break;
+            }
+            cur = prev;
+        }
+        return cur;
+    }
+
+    private TableStatusRow toTableStatusRow(PhysTableAcc acc,
+                                            Map<Long, List<String>> methodNamesByOrder,
+                                            Map<Long, String> nameCache) {
+        TableStatusRow r = new TableStatusRow();
+        r.setTableId(acc.tableId);
+        r.setTableNo(acc.tableNo);
+        r.setAreaId(acc.areaId);
+        r.setAreaName(acc.areaName);
+        r.setTotalConsumeAmount(acc.totalConsumeAmount);
+        r.setPaidAmount(acc.paidAmount);
+        r.setPendingPayAmount(acc.pendingPayAmount);
+        r.setPostpayAmount(acc.postpayAmount);
+        r.setPrepayPendingAmount(acc.prepayPendingAmount);
+        r.setCreditAmount(acc.creditAmount);
+        r.setRefundedAmount(acc.refundedAmount);
+        r.setOrderCount(acc.orderCount);
+        r.setMainSittingCount(acc.mainSittingCount);
+        r.setTurnoverCount(acc.turnoverCount);
+        r.setSubOrderCount(acc.subOrderCount);
+        r.setGuests(acc.guests);
+
+        List<TableStatusOrderRow> orderRows = acc.orders.stream()
+                .sorted(Comparator.comparing((OrderWithMeta m) -> m.order.getOpenedAt() == null ? LocalDateTime.MIN : m.order.getOpenedAt())
+                        .thenComparing(m -> m.order.getId()).reversed())
+                .limit(TABLE_ORDERS_MAX)
+                .map(m -> toTableStatusOrderRow(m, methodNamesByOrder.get(m.order.getId()), nameCache))
+                .toList();
+        r.setOrders(orderRows);
+        return r;
+    }
+
+    private TableStatusOrderRow toTableStatusOrderRow(OrderWithMeta m, List<String> methodNames, Map<Long, String> nameCache) {
+        BarOrderDO o = m.order;
+        TableStatusOrderRow row = new TableStatusOrderRow();
+        row.setOrderId(o.getId());
+        row.setOrderNo(String.format("%05d", o.getId() % 100000));
+        row.setTableNo(safeTableNo(o.getTableNo()));
+        row.setSubNo(nz(o.getSubNo()));
+        row.setOpenedAt(o.getOpenedAt());
+        row.setClosedAt(o.getClosedAt());
+        boolean settled = Integer.valueOf(BarOrderDO.STATUS_PAID).equals(o.getStatus());
+        row.setStatus(settled ? 1 : 0);
+        row.setStaffName(o.getStaffId() == null ? "自来客" : userName(o.getStaffId(), nameCache));
+        row.setConsumeAmount(m.consumeAmount);
+        row.setPaidAmount(m.paidAmount);
+        row.setPendingPayAmount(m.pendingAmount);
+        row.setPostpayAmount(m.postpayAmount);
+        row.setPrepayPendingAmount(m.prepayPendingAmount);
+        row.setCreditAmount(m.creditAmount);
+        row.setRefundedAmount(m.refundedAmount);
+
+        String pay = methodNames == null ? "" : methodNames.stream()
+                .filter(x -> x != null && !x.isEmpty())
+                .collect(Collectors.joining("·"));
+        if (settled) {
+            row.setPayText(m.creditAmount > 0 ? (pay.isEmpty() ? "签单" : pay + "·签单") : (pay.isEmpty() ? "已结清" : pay));
+            row.setStatusText(m.creditAmount > 0 ? "签单未回" : "已结清");
+        } else if (m.postpayAmount > 0) {
+            row.setPayText(pay.isEmpty() ? "后结未付" : pay + "·后结未付");
+            row.setStatusText("后结未付");
+        } else if (m.prepayPendingAmount > 0) {
+            row.setPayText(pay.isEmpty() ? "待付款" : pay + "·待付款");
+            row.setStatusText("待付款");
+        } else {
+            row.setPayText(pay.isEmpty() ? "在座消费" : pay);
+            row.setStatusText("在座已付");
+        }
+
+        List<TableStatusOrderItemRow> itemRows = new ArrayList<>();
+        for (BarOrderItemDO it : m.items) {
+            if (BarOrderItemDO.kindOf(it.getKind()) == BarOrderItemDO.KIND_IN_SET) {
+                continue;
+            }
+            int voidQty = nz(it.getVoidQuantity());
+            int active = Math.max(0, nz(it.getQuantity()) - voidQty);
+            int gift = Math.min(nz(it.getGiftQuantity()), active);
+            int charged = active - gift;
+            boolean isPrepay = Boolean.TRUE.equals(m.batchPrepayMap.get(it.getBatchId()));
+            if (charged > 0) {
+                TableStatusOrderItemRow r = new TableStatusOrderItemRow();
+                r.setName(it.getProductName() == null ? "" : it.getProductName());
+                r.setQuantity(charged);
+                r.setAmount((long) Math.max(0, nz(it.getAmount()) - nz(it.getPromoOff()) - nz(it.getMemberPriceOff())));
+                r.setGifted(false);
+                r.setVoided(false);
+                r.setPrepayPending(isPrepay);
+                r.setCombo(BarOrderItemDO.isBundleParent(it));
+                itemRows.add(r);
+            }
+            if (gift > 0) {
+                TableStatusOrderItemRow r = new TableStatusOrderItemRow();
+                r.setName(it.getProductName() == null ? "" : it.getProductName());
+                r.setQuantity(gift);
+                r.setAmount(0L);
+                r.setGifted(true);
+                r.setVoided(false);
+                r.setPrepayPending(isPrepay);
+                r.setCombo(BarOrderItemDO.isBundleParent(it));
+                itemRows.add(r);
+            }
+            if (voidQty > 0) {
+                TableStatusOrderItemRow r = new TableStatusOrderItemRow();
+                r.setName(it.getProductName() == null ? "" : it.getProductName());
+                r.setQuantity(voidQty);
+                r.setAmount((long) nz(it.getUnitPrice()) * voidQty);
+                r.setGifted(false);
+                r.setVoided(true);
+                r.setPrepayPending(isPrepay);
+                r.setCombo(BarOrderItemDO.isBundleParent(it));
+                itemRows.add(r);
+            }
+        }
+        row.setItems(itemRows);
+        return row;
+    }
+
+    // =========================================================================
+    // 公共辅助方法
+    // =========================================================================
+
+    /**
+     * 1.3.0 Slice 5A：报表统一细权校验（先校验看板经营数据权限，再在岗位显式配置 workbenchModules 白名单时严格校验对应报表模块）
+     */
+    private void requireReportAccess(String label, String... moduleIds) {
+        permService.requireBoardData();
+        BarPermService.Perms p = permService.current();
+        if (p == null || p.isOwner() || p.isReadOnly()) {
+            return;
+        }
+        BarPermService.ExtPerms ext = p.getExtPerms();
+        if (ext == null || ext.getWorkbenchModules() == null) {
+            return;
+        }
+        List<String> allowed = ext.getWorkbenchModules();
+        for (String mid : moduleIds) {
+            if (allowed.contains(mid)) {
+                return;
+            }
+        }
+        throw exception(PERM_DENIED, label);
+    }
+
+    private DateRange resolveRange(String fromStr, String toStr, LocalDate today) {
+        LocalDate from = parseDay(fromStr);
+        LocalDate to = parseDay(toStr);
+        if (from == null && to == null) {
+            return BarBizDayService.day(today);
+        }
+        if (from == null) {
+            from = to;
+        } else if (to == null) {
+            to = from;
+        }
+        if (from.isAfter(to) || to.isAfter(today) || from.isBefore(today.minusYears(5))
+                || ChronoUnit.DAYS.between(from, to) > MAX_RANGE_DAYS) {
+            throw exception(OUTPUT_DATE_INVALID);
+        }
+        return new DateRange(from, to);
+    }
+
+    private LocalDate resolveSingleDay(String dateStr, LocalDate today) {
+        LocalDate day = parseDay(dateStr);
+        if (day == null) {
+            return today;
+        }
+        if (day.isAfter(today) || day.isBefore(today.minusYears(5))) {
+            throw exception(OUTPUT_DATE_INVALID);
+        }
+        return day;
+    }
+
+    private static LocalDate parseDay(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(raw.trim());
+        } catch (DateTimeParseException e) {
+            throw exception(OUTPUT_DATE_INVALID);
+        }
+    }
+
+    private String userName(Long uid, Map<Long, String> cache) {
+        if (uid == null) {
+            return "";
+        }
+        return cache.computeIfAbsent(uid, staffNameService::getNickname);
+    }
+
+    private static String safeTableNo(String raw) {
+        return raw == null || raw.isBlank() ? "散客" : raw.trim();
+    }
+
+    private static int nz(Integer v) {
+        return v == null ? 0 : v;
+    }
+
+    private static <T> List<List<T>> chunks(Collection<T> source) {
+        if (source == null || source.isEmpty()) {
+            return List.of();
+        }
+        List<T> all = source instanceof List<T> l ? l : new ArrayList<>(source);
+        List<List<T>> out = new ArrayList<>((all.size() + CHUNK_SIZE - 1) / CHUNK_SIZE);
+        for (int i = 0; i < all.size(); i += CHUNK_SIZE) {
+            out.add(all.subList(i, Math.min(all.size(), i + CHUNK_SIZE)));
+        }
+        return out;
+    }
+
+    private static void addMethodAcc(Map<String, MethodAcc> map, Long payMethodId, String name,
+                                     int legacyMethod, Integer grouponPlatform, boolean countInRev,
+                                     long delta, int payCountDelta, long refundDelta) {
+        String key = (payMethodId != null ? "id:" + payMethodId
+                : "m:" + legacyMethod + ":" + (grouponPlatform == null ? 0 : grouponPlatform))
+                + ":" + (countInRev ? "1" : "0");
+        MethodAcc acc = map.computeIfAbsent(key, k -> new MethodAcc(payMethodId, name, legacyMethod, grouponPlatform, countInRev));
+        acc.amount += delta;
+        acc.payCount += payCountDelta;
+        acc.refundAmount += refundDelta;
+    }
+
+    private static BizMethodRow methodRow(Long payMethodId, String name, int legacyMethod,
+                                          Integer grouponPlatform, boolean countInRev, long amount) {
+        BizMethodRow r = new BizMethodRow();
+        r.setPayMethodId(payMethodId);
+        r.setName(name);
+        r.setLegacyMethod(legacyMethod);
+        r.setGrouponPlatform(grouponPlatform);
+        r.setCountInRev(countInRev);
+        r.setAmount(amount);
+        return r;
+    }
+
+    private static int rateBp(int numerator, int denominator) {
+        if (denominator <= 0 || numerator <= 0) {
+            return 0;
+        }
+        return (int) Math.round(numerator * 10000.0 / denominator);
+    }
+
+    private static String formatRateText(int bp) {
+        if (bp <= 0) {
+            return "0%";
+        }
+        if (bp % 100 == 0) {
+            return (bp / 100) + "%";
+        }
+        return String.format(Locale.ROOT, "%.1f%%", bp / 100.0);
+    }
+
+    // =========================================================================
+    // 内部累加器
+    // =========================================================================
+
+    private static final class MethodAcc {
+        final Long payMethodId;
+        final String name;
+        final int legacyMethod;
+        final Integer grouponPlatform;
+        final boolean countInRev;
+        long amount;
+        int payCount;
+        long refundAmount;
+
+        MethodAcc(Long payMethodId, String name, int legacyMethod, Integer grouponPlatform, boolean countInRev) {
+            this.payMethodId = payMethodId;
+            this.name = name;
+            this.legacyMethod = legacyMethod;
+            this.grouponPlatform = grouponPlatform;
+            this.countInRev = countInRev;
+        }
+
+        BizMethodRow toRow() {
+            BizMethodRow r = new BizMethodRow();
+            r.setPayMethodId(payMethodId);
+            r.setName(name);
+            r.setLegacyMethod(legacyMethod);
+            r.setGrouponPlatform(grouponPlatform);
+            r.setCountInRev(countInRev);
+            r.setAmount(amount);
+            r.setPayCount(payCount);
+            r.setRefundAmount(refundAmount);
+            return r;
+        }
+    }
+
+    private static final class TopupChannelAcc {
+        final int method;
+        final Long payMethodId;
+        final String label;
+        long amount;
+        int count;
+
+        TopupChannelAcc(int method, Long payMethodId, String label) {
+            this.method = method;
+            this.payMethodId = payMethodId;
+            this.label = label;
+        }
+    }
+
+    private static final class GoodsAcc {
+        final Long productId;
+        final String name;
+        final Long categoryId;
+        final String categoryName;
+        final boolean combo;
+        final String comboSource;
+        int soldQty;
+        int giftQty;
+        int couponQty;
+        int totalQty;
+        long grossAmount;
+        long netAmount;
+        long giftAmount;
+
+        GoodsAcc(Long productId, String name, Long categoryId, String categoryName, boolean combo, String comboSource) {
+            this.productId = productId;
+            this.name = name;
+            this.categoryId = categoryId;
+            this.categoryName = categoryName;
+            this.combo = combo;
+            this.comboSource = comboSource;
+        }
+
+        GoodsItemRow toRow() {
+            GoodsItemRow r = new GoodsItemRow();
+            r.setProductId(productId);
+            r.setName(name);
+            r.setCategoryId(categoryId);
+            r.setCategoryName(categoryName);
+            r.setCombo(combo);
+            r.setComboSource(comboSource);
+            r.setSoldQty(soldQty);
+            r.setGiftQty(giftQty);
+            r.setCouponQty(couponQty);
+            r.setTotalQty(totalQty);
+            r.setGrossAmount(grossAmount);
+            r.setNetAmount(netAmount);
+            r.setGiftAmount(giftAmount);
+            return r;
+        }
+    }
+
+    private static final class CatAcc {
+        final Long id;
+        final String name;
+        int totalQty;
+        long grossAmount;
+        long netAmount;
+        long giftAmount;
+        final Set<String> itemKeys = new HashSet<>();
+
+        CatAcc(Long id, String name) {
+            this.id = id;
+            this.name = name;
+        }
+
+        GoodsCategoryRow toRow() {
+            GoodsCategoryRow r = new GoodsCategoryRow();
+            r.setId(id);
+            r.setName(name);
+            r.setItemCount(itemKeys.size());
+            r.setTotalQty(totalQty);
+            r.setGrossAmount(grossAmount);
+            r.setNetAmount(netAmount);
+            r.setGiftAmount(giftAmount);
+            return r;
+        }
+    }
+
+    private record ItemWithReplay(BarOrderItemDO item, BarShareService.Replay replay) {
+    }
+
+    private record OrderWithMeta(
+            BarOrderDO order,
+            long consumeAmount,
+            long paidAmount,
+            long pendingAmount,
+            long postpayAmount,
+            long prepayPendingAmount,
+            long creditAmount,
+            long refundedAmount,
+            boolean hasRealConsume,
+            List<BarOrderItemDO> items,
+            Map<Long, Boolean> batchPrepayMap) {
+    }
+
+    private static final class PhysTableAcc {
+        final Long tableId;
+        final String tableNo;
+        final Long areaId;
+        final String areaName;
+        long totalConsumeAmount;
+        long paidAmount;
+        long pendingPayAmount;
+        long postpayAmount;
+        long prepayPendingAmount;
+        long creditAmount;
+        long refundedAmount;
+        int orderCount;
+        int guests;
+        int subOrderCount;
+        int mainSittingCount;
+        int turnoverCount;
+        boolean openedWithConsume;
+        final Set<Long> mainSittingRoots = new LinkedHashSet<>();
+        final List<OrderWithMeta> orders = new ArrayList<>();
+
+        PhysTableAcc(Long tableId, String tableNo, Long areaId, String areaName) {
+            this.tableId = tableId;
+            this.tableNo = tableNo;
+            this.areaId = areaId;
+            this.areaName = areaName;
+        }
+    }
+
+    private static final class StatusMetricsAcc {
+        final int totalTables;
+        long totalConsumeAmount;
+        long paidAmount;
+        long pendingPayAmount;
+        long postpayAmount;
+        long prepayPendingAmount;
+        long creditAmount;
+        long refundedAmount;
+        int openedTables;
+        int turnoverCount;
+
+        StatusMetricsAcc(int totalTables) {
+            this.totalTables = totalTables;
+        }
+
+        void absorb(PhysTableAcc acc) {
+            this.totalConsumeAmount += acc.totalConsumeAmount;
+            this.paidAmount += acc.paidAmount;
+            this.pendingPayAmount += acc.pendingPayAmount;
+            this.postpayAmount += acc.postpayAmount;
+            this.prepayPendingAmount += acc.prepayPendingAmount;
+            this.creditAmount += acc.creditAmount;
+            this.refundedAmount += acc.refundedAmount;
+            if (acc.openedWithConsume) {
+                this.openedTables++;
+            }
+            this.turnoverCount += acc.turnoverCount;
+        }
+
+        TableStatusSummary toSummary() {
+            TableStatusSummary s = new TableStatusSummary();
+            s.setTotalConsumeAmount(totalConsumeAmount);
+            s.setPaidAmount(paidAmount);
+            s.setPendingPayAmount(pendingPayAmount);
+            s.setPostpayAmount(postpayAmount);
+            s.setPrepayPendingAmount(prepayPendingAmount);
+            s.setCreditAmount(creditAmount);
+            s.setRefundedAmount(refundedAmount);
+            s.setTotalTables(totalTables);
+            s.setOpenedTables(openedTables);
+            int openBp = Math.min(10000, rateBp(openedTables, totalTables));
+            int turnBp = rateBp(turnoverCount, totalTables);
+            s.setOpenRateBp(openBp);
+            s.setOpenRateText(formatRateText(openBp));
+            s.setTurnoverCount(turnoverCount);
+            s.setTurnoverRateBp(turnBp);
+            s.setTurnoverRateText(formatRateText(turnBp));
+            return s;
+        }
+    }
+
+    // =========================================================================
+    // 响应 VO 定义
+    // =========================================================================
+
+    @Data
+    public static class BizReportVO {
+        private String today;
+        private String fromDate;
+        private String toDate;
+        private String bizPeriodLabel;
+        /** 折后营业额（分）= 营业实收 actualRev + 会员扣卡消费 memberSpend */
+        private long turnover;
+        /** 营业实收（分）= wxRev + aliRev + cashRev + groupRev + otherRev */
+        private long actualRev;
+        /** 收款总额（分）= 营业实收 actualRev + 会员充值净本金 cardTopup */
+        private long totalReceived;
+        /** 会员充值净本金（分，已扣撤回，不含赠金与 MIGRATION_INIT） */
+        private long cardTopup;
+        /** 会员扣卡消费净额（分）= memberPrincipalSpend + memberGiftSpend */
+        private long memberSpend;
+        /** 会员本金扣卡（分） */
+        private long memberPrincipalSpend;
+        /** 会员赠送扣卡（分） */
+        private long memberGiftSpend;
+        private long wxRev;
+        private long aliRev;
+        private long cashRev;
+        private long meituanRev;
+        private long douyinRev;
+        private long grouponOtherRev;
+        /** 团购券实收合计（分）= meituanRev + douyinRev + grouponOtherRev */
+        private long groupRev;
+        /** 其他自定义计入实收合计（分） */
+        private long otherRev;
+        /** 非实收支付方式合计（分，count_in_rev=0 且非会员卡） */
+        private long nonRevAmount;
+        /** 结清订单数（反结账冲减，不含签单未回） */
+        private int orderCount;
+        /** 单均消费（分） */
+        private long avgOrderAmount;
+        /** 优惠让利合计（分） */
+        private long discountAmount;
+        private long rateOff;
+        private long reduceOff;
+        private long promoOff;
+        private long wipeOff;
+        private long memberPriceOff;
+        private long grouponOff;
+        /** 赠送份数与原价金额（手动+活动赠酒，扣掉送了又退） */
+        private int giftCount;
+        private long giftAmount;
+        private int voidCount;
+        private long voidAmount;
+        private int refundCount;
+        private long refundAmount;
+        /** 当前实时在桌未结单数与金额（分） */
+        private int activeUnpaidCount;
+        private long activeUnpaidAmount;
+        /** 累计签单未回笔数与金额（分，全店全量未回款签单） */
+        private int unpaidCreditCount;
+        private long unpaidCreditAmount;
+        private boolean memberModuleOn;
+        /** 全部计入实收通道明细（总和严格等于 actualRev） */
+        private List<BizMethodRow> revChannels = List.of();
+        /** 自定义计入实收明细（总和严格等于 otherRev） */
+        private List<BizMethodRow> customRevItems = List.of();
+        /** 非实收支付方式明细（总和严格等于 nonRevAmount） */
+        private List<BizMethodRow> nonRevItems = List.of();
+        /** 全部发生交易的支付方式明细 */
+        private List<BizMethodRow> methodItems = List.of();
+        /** 会员充值按支付方式明细 */
+        private List<BizTopupChannelRow> topupMethods = List.of();
+    }
+
+    @Data
+    public static class BizMethodRow {
+        private Long payMethodId;
+        private String name;
+        private int legacyMethod;
+        private Integer grouponPlatform;
+        private boolean countInRev;
+        /** 净额（分） */
+        private long amount;
+        private int payCount;
+        private long refundAmount;
+    }
+
+    @Data
+    public static class BizTopupChannelRow {
+        private int method;
+        private Long payMethodId;
+        private String label;
+        private long amount;
+        private int count;
+    }
+
+    @Data
+    public static class GoodsSalesReportVO {
+        private String today;
+        private String fromDate;
+        private String toDate;
+        private String bizPeriodLabel;
+        /** sales | output */
+        private String mode;
+        /** all | single | combo */
+        private String itemType;
+        /** 当前登录员工是否受 viewCategoryIds 分类权限过滤 */
+        private boolean categoryRestricted;
+        /** 顶部汇总：全授权范围折前金额（分，跨 all/single/combo/output 恒定） */
+        private long totalGrossAmount;
+        /** 顶部汇总：全授权范围折后金额（分，跨 all/single/combo/output 恒定） */
+        private long totalNetAmount;
+        /** 顶部汇总：全授权范围赠送金额（分，跨 all/single/combo/output 恒定） */
+        private long totalGiftAmount;
+        /** 当前 itemType 筛选范围内折前金额（分） */
+        private long filteredGrossAmount;
+        /** 当前 itemType 筛选范围内折后金额（分） */
+        private long filteredNetAmount;
+        /** 当前 itemType 筛选范围内赠送金额（分） */
+        private long filteredGiftAmount;
+        private int totalSoldQty;
+        private int totalGiftQty;
+        private int totalCouponQty;
+        private int totalQty;
+        private List<GoodsCategoryRow> categories = List.of();
+        private List<GoodsItemRow> items = List.of();
+    }
+
+    @Data
+    public static class GoodsCategoryRow {
+        private Long id;
+        private String name;
+        private int itemCount;
+        private int totalQty;
+        private long grossAmount;
+        private long netAmount;
+        private long giftAmount;
+    }
+
+    @Data
+    public static class GoodsItemRow {
+        private Long productId;
+        private String name;
+        private Long categoryId;
+        private String categoryName;
+        /** 是否套餐（sales 态有效：店内套餐或团购套餐均为 true；output 态恒 false） */
+        private boolean combo;
+        /** shop | groupon | null */
+        private String comboSource;
+        /** 销售数量（正价/折扣售卖份数） */
+        private int soldQty;
+        /** 赠送数量（手动/活动/例送，不含系统商品券核销） */
+        private int giftQty;
+        /** 验券数量（团购套餐已核销份数 / 系统商品券核销份数） */
+        private int couponQty;
+        /** 总数量 = soldQty + giftQty + couponQty */
+        private int totalQty;
+        /** 折前金额（分） */
+        private long grossAmount;
+        /** 折后金额（分） */
+        private long netAmount;
+        /** 赠送金额（分） */
+        private long giftAmount;
+    }
+
+    @Data
+    public static class TableStatusReportVO {
+        private String today;
+        private String date;
+        private String bizPeriodLabel;
+        private TableStatusSummary summary = new TableStatusSummary();
+        private List<TableStatusAreaRow> areas = List.of();
+        private List<TableStatusRow> tables = List.of();
+    }
+
+    @Data
+    public static class TableStatusSummary {
+        /** 1. 桌台消费总金额（分） */
+        private long totalConsumeAmount;
+        /** 2. 已付款金额（分） */
+        private long paidAmount;
+        /** 3. 待付款金额（分）= 先结待付 + 后结未付 */
+        private long pendingPayAmount;
+        /** 4. 后结（后结未付金额，分） */
+        private long postpayAmount;
+        /** 其中先结未出票待付款金额（分） */
+        private long prepayPendingAmount;
+        /** 其中签单挂账金额（分） */
+        private long creditAmount;
+        /** 结清后退款金额（分，已从消费总金额与已付金额中扣除） */
+        private long refundedAmount;
+        /** 5. 总桌数（启用物理桌数，排除 temp_reopen=1） */
+        private int totalTables;
+        /** 6. 开台数（当日有消费不同物理桌数） */
+        private int openedTables;
+        /** 7. 开台率（万分比，如 5000 = 50%） */
+        private int openRateBp;
+        private String openRateText = "0%";
+        /** 8. 翻台数（Σ max(0, 单物理桌有消费主单数 - 1)，排除搭台子单与无消费撤台） */
+        private int turnoverCount;
+        /** 9. 翻台率（万分比） */
+        private int turnoverRateBp;
+        private String turnoverRateText = "0%";
+    }
+
+    @Data
+    public static class TableStatusAreaRow {
+        private Long id;
+        private String name;
+        private TableStatusSummary summary = new TableStatusSummary();
+    }
+
+    @Data
+    public static class TableStatusRow {
+        private Long tableId;
+        private String tableNo;
+        private Long areaId;
+        private String areaName;
+        private long totalConsumeAmount;
+        private long paidAmount;
+        private long pendingPayAmount;
+        private long postpayAmount;
+        private long prepayPendingAmount;
+        private long creditAmount;
+        private long refundedAmount;
+        /** 当日全部有效订单数（含主单与搭台子单） */
+        private int orderCount;
+        /** 当日有消费主单轮数（合并同客续点 takeOver） */
+        private int mainSittingCount;
+        /** 当日翻台次数 = max(0, mainSittingCount - 1) */
+        private int turnoverCount;
+        /** 当日搭台子单数 */
+        private int subOrderCount;
+        private int guests;
+        private List<TableStatusOrderRow> orders = List.of();
+    }
+
+    @Data
+    public static class TableStatusOrderRow {
+        private Long orderId;
+        private String orderNo;
+        private String tableNo;
+        /** 0=主单，>0=搭台子单序号 */
+        private int subNo;
+        private LocalDateTime openedAt;
+        private LocalDateTime closedAt;
+        /** 0=在座未结，1=已结清 */
+        private int status;
+        private String statusText;
+        private String staffName;
+        private long consumeAmount;
+        private long paidAmount;
+        private long pendingPayAmount;
+        private long postpayAmount;
+        private long prepayPendingAmount;
+        private long creditAmount;
+        private long refundedAmount;
+        private String payText;
+        private List<TableStatusOrderItemRow> items = List.of();
+    }
+
+    @Data
+    public static class TableStatusOrderItemRow {
+        private String name;
+        private int quantity;
+        private long amount;
+        private boolean gifted;
+        private boolean voided;
+        private boolean prepayPending;
+        private boolean combo;
+    }
+
+}

@@ -234,7 +234,23 @@ public class BarAdjustService {
     }
 
     /** 0.9.2 #4 系统商品券核销标记：免额度转 ¥0 赠饮，退品时不回补员工赠送额度（堵死无限刷额度漏洞） */
-    private static final String COUPON_PROMO_NAME = "系统商品券";
+    public static final String COUPON_PROMO_NAME = "系统商品券";
+
+    /** 1.3.0 Slice 5A/5B：是否为系统商品券核销转赠（归类为验券，不计入手动/活动赠送损耗） */
+    public static boolean isCouponGift(BarOrderAdjustDO a) {
+        return a != null
+                && Integer.valueOf(BarOrderAdjustDO.TYPE_GIFT).equals(a.getType())
+                && a.getPromoId() == null
+                && COUPON_PROMO_NAME.equals(a.getPromoName());
+    }
+
+    /** 1.3.0 Slice 5A/5B：是否为手动赠送（含超额赠审批，不含预设活动赠与系统商品券核销） */
+    public static boolean isManualGift(BarOrderAdjustDO a) {
+        return a != null
+                && Integer.valueOf(BarOrderAdjustDO.TYPE_GIFT).equals(a.getType())
+                && a.getPromoId() == null
+                && !COUPON_PROMO_NAME.equals(a.getPromoName());
+    }
 
     /** 0.9.2 #4 系统商品券核销：把刚挂入的商品免员工赠额直接转为 ¥0 赠饮 */
     public void giftItemByCoupon(Long itemId, Integer quantity, String reason) {

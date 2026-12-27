@@ -304,6 +304,10 @@ public class BarStatsService {
             int quantity = nz(a.getQuantity());
             int amount = nz(a.getAmount());
             if (Integer.valueOf(BarOrderAdjustDO.TYPE_GIFT).equals(a.getType())) {
+                // 1.3.0 Slice 5A：系统商品券核销归属验券口径，不计入手工/活动赠酒损耗，与 #5 商品售卖报表保持严格一致
+                if (BarAdjustService.isCouponGift(a)) {
+                    continue;
+                }
                 LossLine who = l.line(a.getOperatedBy());
                 if (a.getPromoId() == null) {
                     l.giftCount += quantity;
@@ -332,7 +336,7 @@ public class BarStatsService {
             }
             // 退掉的是送出去的那几份：从原来那条赠送里冲掉，冲回原来送的人头上
             BarOrderAdjustDO gift = isGiftReversal(a) ? gifts.get(a.getRefId()) : null;
-            if (gift == null) {
+            if (gift == null || BarAdjustService.isCouponGift(gift)) {
                 continue;
             }
             LossLine giver = l.line(gift.getOperatedBy());

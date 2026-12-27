@@ -12,6 +12,8 @@ import { computed, onMounted, ref } from 'vue'
 import PulseChart from '../PulseChart.vue'
 import OrphanAlertBanner from '../components/OrphanAlertBanner.vue'
 import { live, saveDashboardCardConfig, reloadCurrentDashboardCards } from '../live'
+import { currentBoardRangeKey } from '../live/board'
+import { canAccessWbFeature } from '../workbench/registry'
 import { me, view } from '@/utils/session'
 import { fmtMacro, isMoneyMasked } from '@/utils/devicePrefs'
 import { state as coreState, tmp as coreTmp, fmt, showToast } from '../core'
@@ -329,6 +331,32 @@ const activeGiftStaff = ref<any>(null)
 // 5) 服务员点单业绩排行（卡片只显示前 3，点击看整体完整排行弹窗）
 const waiterRankModalOpen = ref(false)
 const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || []).slice(0, 3))
+
+// 1.3.0 Slice 5A：看板下钻直达独立 sub-report 分包报表（受模块权限控制，无权或演示模式回退弹层）
+function openTableReportOrModal() {
+  if (live.on && view.boardData && canAccessWbFeature('rpt_table')) {
+    const matched = extCards.value && extCards.value.rangeKey === currentBoardRangeKey()
+    const dt = matched && extCards.value.to ? String(extCards.value.to) : ''
+    uni.navigateTo({ url: dt ? `/sub-report/tables/index?date=${encodeURIComponent(dt)}` : '/sub-report/tables/index' })
+    return
+  }
+  tableRankModalOpen.value = true
+}
+
+function openGoodsReportOrModal(targetMode: 'sales' | 'output') {
+  if (live.on && view.boardData && canAccessWbFeature('rpt_goods')) {
+    const matched = extCards.value && extCards.value.rangeKey === currentBoardRangeKey()
+    const f = matched && extCards.value.from ? String(extCards.value.from) : ''
+    const t = matched && extCards.value.to ? String(extCards.value.to) : ''
+    const qs = [`mode=${targetMode}`]
+    if (f) qs.push(`fromDate=${encodeURIComponent(f)}`)
+    if (t) qs.push(`toDate=${encodeURIComponent(t)}`)
+    uni.navigateTo({ url: `/sub-report/goods/index?${qs.join('&')}` })
+    return
+  }
+  if (targetMode === 'output') outputRankModalOpen.value = true
+  else salesRankModalOpen.value = true
+}
 </script>
 
 <template>
@@ -575,7 +603,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
         class="k63-bottom-split"
         :class="tableWaiterPaired ? 'k63-bottom-split-50' : 'k63-bottom-split-1'"
       >
-        <view v-if="showCard('table_rank')" class="k63-split-right" data-qa="boss-table-rank" hover-class="k63-press" :hover-stay-time="70" @click="tableRankModalOpen = true">
+        <view v-if="showCard('table_rank')" class="k63-split-right" data-qa="boss-table-rank" hover-class="k63-press" :hover-stay-time="70" @click="openTableReportOrModal()">
           <view class="k63-split-head">
             <text>桌台排行</text>
             <text class="text-[11px] text-[#7D8498] whitespace-nowrap" data-qa="boss-table-rank-more">全部 ›</text>
@@ -623,7 +651,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
         class="k63-bottom-split"
         :class="prodOutPaired ? 'k63-bottom-split-50' : 'k63-bottom-split-1'"
       >
-        <view v-if="showCard('product_rank')" class="k63-split-right" data-qa="boss-product-rank" hover-class="k63-press" :hover-stay-time="70" @click="salesRankModalOpen = true">
+        <view v-if="showCard('product_rank')" class="k63-split-right" data-qa="boss-product-rank" hover-class="k63-press" :hover-stay-time="70" @click="openGoodsReportOrModal('sales')">
           <view class="k63-split-head">
             <text>酒水销售排行</text>
             <text class="text-[11px] text-[#7D8498] whitespace-nowrap" data-qa="boss-product-rank-more">全部 ›</text>
@@ -644,7 +672,7 @@ const waiterRankTop3 = computed<any[]>(() => (extCards.value.waiterOrderRank || 
 
         <view v-if="showCard('product_rank') && showCard('output_status')" class="k63-split-vsep"></view>
 
-        <view v-if="showCard('output_status')" class="k63-split-right" data-qa="boss-output-status" hover-class="k63-press" :hover-stay-time="70" @click="outputRankModalOpen = true">
+        <view v-if="showCard('output_status')" class="k63-split-right" data-qa="boss-output-status" hover-class="k63-press" :hover-stay-time="70" @click="openGoodsReportOrModal('output')">
           <view class="k63-split-head">
             <text>商品出品排行</text>
             <text class="text-[11px] text-[#7D8498] whitespace-nowrap" data-qa="boss-output-rank-more">全部 ›</text>

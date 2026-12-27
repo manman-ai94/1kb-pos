@@ -35,8 +35,8 @@ def main() -> None:
 
     args = tool_call.get("args") or {}
     path = str(args.get("Path") or "")
-    norm = path.replace("\\", "/")
-    if not any(seg in norm for seg in ("/代码/app/src/v62/", "/代码/app/src/sub-shop/")) or not norm.endswith((".vue", ".ts")):
+    norm = "/" + path.replace("\\", "/").lstrip("/")
+    if not any(seg in norm for seg in ("/代码/app/src/v62/", "/代码/app/src/sub-shop/", "/代码/app/src/sub-report/")) or not norm.endswith((".vue", ".ts")):
         emit({})
 
     # hooks.json 所在目录是 <repo>/.agents，上一级即为仓库根

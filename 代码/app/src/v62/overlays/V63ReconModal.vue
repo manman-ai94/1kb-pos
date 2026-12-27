@@ -5,8 +5,25 @@ defineOptions({ options: { virtualHost: true } })
 // 0.9.3 #17：去掉"− 赠酒"那一行；顶上的营业额跟看板大数字同一个口径（折后营业额 = 四渠道实收 + 会员本金 + 会员赠送），
 // 减会员本金、会员赠送 = 四渠道实收。优惠让利已经在折后营业额里扣掉了，挪到下面"另计"里只写一句，不再参与减法
 import { computed } from 'vue'
+import { view } from '@/utils/session'
 import { state as coreState, fmt, closeOverlay, totalActiveUnpaid } from '../core'
+import { live } from '../live'
+import { currentBoardRangeKey } from '../live/board'
+import { canAccessWbFeature } from '../workbench/registry'
 import { v63Data, v63Label, jumpToPostpayTables } from '../logic/board63'
+
+const canOpenFullBiz = computed(() => live.on && view.boardData && canAccessWbFeature('rpt_biz'))
+
+function openFullBizReport() {
+  if (!canOpenFullBiz.value) return
+  closeOverlay()
+  const cards = state.dashboardCards
+  const matched = cards && cards.rangeKey === currentBoardRangeKey()
+  const qs: string[] = []
+  if (matched && cards.from) qs.push(`fromDate=${encodeURIComponent(String(cards.from))}`)
+  if (matched && cards.to) qs.push(`toDate=${encodeURIComponent(String(cards.to))}`)
+  uni.navigateTo({ url: qs.length ? `/sub-report/biz/index?${qs.join('&')}` : '/sub-report/biz/index' })
+}
 
 const state = coreState as any
 const d = computed<any>(() => v63Data())
@@ -100,6 +117,20 @@ const nonRevItems = computed<any[]>(() =>
             <view v-if="(d.nonRevAmount || 0) !== 0" class="text-[#CFD6E6]" data-qa="recon-non-rev">
               非实收/自定义优惠 {{ fmt(d.nonRevAmount) }}{{ nonRevItems.length ? ('（' + nonRevItems.map((x: any) => x.name + ' ' + fmt(x.amount)).join(' · ') + '）') : '' }}
             </view>
+          </view>
+          <view
+            v-if="canOpenFullBiz"
+            class="p-3 rounded-xl bg-white/[0.04] border border-white/[0.1] flex items-center justify-between gap-2 text-xs"
+            data-qa="recon-full-biz-jump"
+            hover-class="k63-press"
+            :hover-stay-time="70"
+            @click="openFullBizReport()"
+          >
+            <view class="min-w-0">
+              <view class="text-[#F4F6FA] font-medium">查看完整营业报表</view>
+              <view class="text-[10px] text-[#8E95A8] mt-0.5">支持任意营业日 / 区间筛选与美团抖音渠道明细</view>
+            </view>
+            <text class="text-[#CFD6E6] shrink-0">›</text>
           </view>
         </view>
       </view>

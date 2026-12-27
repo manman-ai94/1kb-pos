@@ -901,7 +901,7 @@ def scan():
     problems = []
     linked = 'styles/k63.css' in io.open(APP + 'App.vue', encoding='utf-8').read()
     used_k63 = False
-    scan_roots = [APP + 'v62', APP + 'sub-shop']
+    scan_roots = [APP + 'v62', APP + 'sub-shop', APP + 'sub-report']
     for scan_root in scan_roots:
         if not os.path.isdir(scan_root): continue
         for dp, _, fs in os.walk(scan_root):
@@ -913,7 +913,10 @@ def scan():
                 tpl = s[i:j] if i >= 0 else ''
                 if re.search(r'<svg[\s>]', tpl): problems.append('%s｜内嵌了 svg（小程序不认）' % rel)
                 if re.search(r'<Transition[\s>]|<transition[\s>]', tpl): problems.append('%s｜用了 Transition（小程序不认）' % rel)
-                if rel != 'sub-shop/index.vue' and 'virtualHost: true' not in s: problems.append('%s｜没写 virtualHost: true' % rel)
+                if rel.startswith('sub-report/') and re.search(r'\buni\.showModal\s*\(', s):
+                    problems.append('%s｜新分包禁止调用系统白底 uni.showModal（须用全暗黑自绘弹层）' % rel)
+                is_sub_page = rel == 'sub-shop/index.vue' or (rel.startswith('sub-report/') and rel.endswith('/index.vue'))
+                if not is_sub_page and 'virtualHost: true' not in s: problems.append('%s｜没写 virtualHost: true' % rel)
                 words = set()
                 for v in re.findall(r'\sclass="([^"]*)"', tpl): words.update(v.split())
                 for v in re.findall(r'\s:class="([^"]*)"', tpl):
@@ -939,9 +942,9 @@ if __name__ == '__main__':
             new.append('k63.css｜残留 cursor: pointer（会导致小程序真机点击闪蓝框）')
         if '-webkit-tap-highlight-color' not in io.open(APP + 'App.vue', encoding='utf-8').read():
             new.append('App.vue｜缺少 -webkit-tap-highlight-color 清零规则')
-        # 1.0.3 永久防漏导门禁：扫描 v62 与 sub-shop 下全部带 @ts-nocheck 的 .ts 文件，严防使用 state/ui/tmp/live 等核心符号却漏写 import
+        # 1.0.3 永久防漏导门禁：扫描 v62、sub-shop 与 sub-report 下全部带 @ts-nocheck 的 .ts 文件，严防使用 state/ui/tmp/live 等核心符号却漏写 import
         core_syms = ('state', 'ui', 'tmp', 'live', 'uid', 'fmt', 'showToast', 'openOverlay', 'closeOverlay')
-        for ts_root in (APP + 'v62', APP + 'sub-shop'):
+        for ts_root in (APP + 'v62', APP + 'sub-shop', APP + 'sub-report'):
             if not os.path.isdir(ts_root): continue
             for dp, _, fs in os.walk(ts_root):
                 for fn in sorted(fs):

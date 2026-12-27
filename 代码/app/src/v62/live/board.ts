@@ -19,9 +19,10 @@ function whenOf(ms: any) {
   const t = hhmm(ms)
   return d.toDateString() === n.toDateString() ? t : `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${t}`
 }
-function mapDashboardCards(raw: any) {
+function mapDashboardCards(raw: any, rangeKey = '') {
   if (!raw) return null
   return {
+    rangeKey,
     from: raw.from || '',
     to: raw.to || '',
     categories: raw.categories || [],
@@ -149,7 +150,7 @@ export async function loadDashboardCards(range: 'today' | 'week' | 'month' = 'to
       ;(state as any).dashboardCardsError = true
       return
     }
-    ;(state as any).dashboardCards = mapDashboardCards(raw)
+    ;(state as any).dashboardCards = mapDashboardCards(raw, reqKey)
     // 只有期间没新保存过模块配置，才同步后端返回的 visibleCards，防止覆盖刚保存的勾选
     if (cfgAtStart === cardsCfgSeq && raw.visibleCards !== undefined) {
       ;(state as any).dashboardVisibleCards = Array.isArray(raw.visibleCards) ? raw.visibleCards.slice() : null
@@ -161,6 +162,20 @@ export async function loadDashboardCards(range: 'today' | 'week' | 'month' = 'to
   } finally {
     if (cardsInflight && cardsInflight.p === job) cardsInflight = null
   }
+}
+
+export function currentBoardRangeKey(): string {
+  const id = state.bossRange || 'today'
+  if (id === 'today') return 'today||0'
+  if (id === 'custom') {
+    const c = state.bossCustom || {}
+    if (!c.date) return 'today||0'
+    const r = c.mode === 'day' ? 'today' : c.mode
+    return `${r}|${c.date}|0`
+  }
+  const q = BOARD_Q[id]
+  if (q) return `${q.range}|${q.date || ''}|${q.back || 0}`
+  return 'today||0'
 }
 
 export function reloadCurrentDashboardCards() {
