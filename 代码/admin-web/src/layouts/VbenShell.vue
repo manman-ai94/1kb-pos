@@ -142,6 +142,9 @@ function goMenu(path: string) {
   if (route.path !== path) {
     router.push(path)
   }
+  if (typeof window !== 'undefined' && window.innerWidth < 768 && !themeStore.sidebarCollapsed) {
+    themeStore.toggleSidebar()
+  }
 }
 
 function onCloseTab(path: string) {
@@ -158,6 +161,9 @@ async function onLogout() {
 }
 
 onMounted(() => {
+  if (typeof window !== 'undefined' && window.innerWidth < 768 && !themeStore.sidebarCollapsed) {
+    themeStore.toggleSidebar()
+  }
   if (auth.isPlatformUser && !auth.isPatrolling) {
     loadPatrolShops()
   }
@@ -198,11 +204,17 @@ onMounted(() => {
       <span class="kb-badge is-crimson">1_100_057_001 写保护</span>
     </div>
 
-    <div class="flex min-h-0 flex-1 overflow-hidden">
+    <div class="relative flex min-h-0 flex-1 overflow-hidden">
+      <!-- 手机端展开导航时的点击关闭遮罩 -->
+      <div
+        v-if="!themeStore.sidebarCollapsed"
+        class="fixed inset-0 z-30 bg-black/55 md:hidden"
+        @click="themeStore.toggleSidebar"
+      />
       <!-- 左侧导航栏 -->
       <aside
         class="kb-no-print flex flex-none flex-col border-r border-[var(--kb-border)] bg-[var(--kb-surface)] transition-all duration-200"
-        :class="themeStore.sidebarCollapsed ? 'w-[68px]' : 'w-[228px]'"
+        :class="themeStore.sidebarCollapsed ? 'w-[56px] sm:w-[68px]' : 'fixed inset-y-0 left-0 z-40 w-[228px] shadow-2xl md:static md:shadow-none'"
       >
         <!-- 品牌区 -->
         <div class="flex h-14 items-center gap-2.5 border-b border-[var(--kb-border)] px-4">
@@ -305,8 +317,8 @@ onMounted(() => {
                 show-search
                 allow-clear
                 size="small"
-                style="width: 220px"
-                placeholder="切换门店只读巡检..."
+                class="w-[140px] sm:w-[220px]"
+                placeholder="切店只读巡检..."
                 :loading="loadingPatrol"
                 :filter-option="
                   (input: string, opt: any) =>
@@ -328,7 +340,7 @@ onMounted(() => {
             <a-tooltip :title="themeStore.isDark ? '切换浅色打印模式（财务核账）' : '切回黑曜石暗黑模式'">
               <a-button size="small" @click="themeStore.toggleTheme">
                 <template #icon><BgColorsOutlined /></template>
-                <span>{{ themeStore.isDark ? '浅色打印' : '暗黑模式' }}</span>
+                <span class="hidden sm:inline">{{ themeStore.isDark ? '浅色打印' : '暗黑模式' }}</span>
               </a-button>
             </a-tooltip>
 
@@ -340,7 +352,7 @@ onMounted(() => {
               @click="themeStore.toggleAiDrawer"
             >
               <template #icon><RobotOutlined /></template>
-              <span>AI 副驾</span>
+              <span class="hidden sm:inline">AI 副驾</span>
             </a-button>
           </div>
         </header>

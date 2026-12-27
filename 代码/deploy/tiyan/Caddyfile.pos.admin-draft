@@ -29,10 +29,9 @@ pos.1kb2027.com {
 		reverse_proxy onekb-pos-preview:80
 	}
 	# v1.2.0 电脑管理总控与商家导表后台（单网址动态变脸：超管视角 + 商家视角）
-	# 方案 A（推荐）：Caddy 容器挂载 /opt/1kb-pos/admin:/srv/1kb-admin:ro，直接 SPA file_server
+	# 由独立只读静态容器 onekb-pos-admin:80（caddy:2-alpine 挂载 /opt/1kb-pos/admin:/srv/admin:ro，配 try_files SPA 回退）提供服务
 	redir /admin /admin/ permanent
 	handle_path /admin/* {
-		root * /srv/1kb-admin
 		@admin_html path / /index.html
 		header @admin_html Cache-Control "no-store"
 		header {
@@ -41,8 +40,7 @@ pos.1kb2027.com {
 			Referrer-Policy "strict-origin-when-cross-origin"
 			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"
 		}
-		try_files {path} /index.html
-		file_server
+		reverse_proxy onekb-pos-admin:80
 	}
 	handle {
 		respond "Not Found" 404

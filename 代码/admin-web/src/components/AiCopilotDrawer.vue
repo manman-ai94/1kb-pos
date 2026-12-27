@@ -166,7 +166,7 @@ async function sendQuestion(raw?: string) {
 <template>
   <aside
     v-show="open"
-    class="kb-no-print flex h-full w-[380px] max-w-[26vw] min-w-[310px] flex-none flex-col border-l border-[var(--kb-border)] bg-[var(--kb-surface)]"
+    class="kb-no-print fixed inset-y-0 right-0 z-40 flex h-full w-[88vw] max-w-[380px] flex-none flex-col border-l border-[var(--kb-border)] bg-[var(--kb-surface)] shadow-2xl md:static md:w-[380px] md:max-w-[26vw] md:min-w-[310px] md:shadow-none"
   >
     <!-- 顶栏 -->
     <div class="flex h-12 flex-none items-center justify-between border-b border-[var(--kb-border)] px-4">
