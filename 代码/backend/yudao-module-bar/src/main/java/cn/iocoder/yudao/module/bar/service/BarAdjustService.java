@@ -162,6 +162,9 @@ public class BarAdjustService {
     @org.springframework.context.annotation.Lazy
     private BarStaffOpLogService opLogService;
     @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarPrinterService printerService;
+    @Resource
     private TransactionTemplate transactionTemplate;
     @Resource
     private BarShiftLock shiftLock;
@@ -692,6 +695,7 @@ public class BarAdjustService {
 
         // 12. 记录：退收钱的（或者送的）一条；1.0.10-rc2 P1-2 未结未出票取消不写 bar_order_adjust，避免污染老板看板退单损耗统计
         Long firstLogId = null;
+        BarOrderAdjustDO firstInsertedLog = null;
         if (!isUnpaidPrepayVoid) {
             LocalDateTime now = LocalDateTime.now();
             String reason = req.reason();
@@ -719,6 +723,7 @@ public class BarAdjustService {
                 throw exception(REQUEST_ID_REUSED);
             }
             firstLogId = first.getId();
+            firstInsertedLog = first;
             for (BarOrderAdjustDO log : logs.subList(1, logs.size())) {
                 log.setSplitOf(first.getId());
                 adjustMapper.insert(log);
@@ -785,6 +790,17 @@ public class BarAdjustService {
                     isVoid ? cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_VOID : cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_GIFT,
                     orderId,
                     (isVoid ? "退品 " : "赠送 ") + item.getProductName() + " ×" + quantity + "（" + order.getTableNo() + " 桌）");
+            // 1.3.0 Slice 6A：事务提交后异步打印退品出品单+传菜退单，或手动赠酒收银单（排除未付预付取消、系统商品券与预设优惠）
+            if (firstLogId != null) {
+                if (isVoid) {
+                    List<BarOrderItemDO> voidCupItems = voidedCupTargets.stream()
+                            .map(BarSoldoutService.RestoreTarget::item)
+                            .toList();
+                    printerService.dispatchVoidAfterCommit(order, item, quantity, firstLogId, req.reason(), voidCupItems);
+                } else if (firstInsertedLog != null && isManualGift(firstInsertedLog)) {
+                    printerService.dispatchGiftAfterCommit(order, item, quantity, firstLogId, req.reason());
+                }
+            }
             return new Outcome(payableBefore, 0, afterMade, List.of());
         }
         // 14. 预览：改完的应收和几句说明

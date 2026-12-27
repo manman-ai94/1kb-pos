@@ -254,6 +254,9 @@ public class BarPayService {
     @Resource
     private BarSettleService settleService;
     @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarPrinterService printerService;
+    @Resource
     private BarShareService shareService;
     @Resource
     private BarRefundItemMapper refundItemMapper;
@@ -1351,6 +1354,13 @@ public class BarPayService {
         stopPrepayCountdown(orderId);
         // 0.9.6 #4 团购券核销后：若所在先付后出票未结批次已全部付清/核清，立即释放出吧台票
         releasePrepayBatches(order);
+        // 1.3.0 Slice 6A：团购券核销触发收银台验券单（事务提交后异步执行）
+        if (firstId != null) {
+            String platLabel = Integer.valueOf(2).equals(plan.platform()) ? "抖音团购券" : "美团团购券";
+            String firstCode = clean.isEmpty() ? "" : BarPrinterService.maskCode(clean.get(0));
+            printerService.dispatchVerifyAfterCommit(order, firstId, "groupon:" + firstId,
+                    platLabel, plan.name(), count, sum, firstCode);
+        }
         // 10. 收齐了就结清（带了"结清并清台"、还占着桌的顺手清台）
         if (!Boolean.TRUE.equals(KEEP_OPEN.get())) {
             closeIfDone(order, clearTable);
@@ -2683,6 +2693,8 @@ public class BarPayService {
         order.setClosedAt(now);
         // 结清记录按结清那一刻的样子写：合计、优惠、套餐部分、团购优惠、应收、每样酒，班次、营业日、几点
         settleService.record(order, held, now);
+        // 1.3.0 Slice 6A：事务提交后异步打印收银台结账单
+        printerService.dispatchSettleAfterCommit(order, payable, now);
     }
 
     /** 单点部分收了多少（净）：已收 − 套餐券收的。代金券、现金、扫码、手填都在这里 */
@@ -3773,12 +3785,18 @@ public class BarPayService {
             voidApprovalService.onSwapDiffSettledInTx(orderId, releasedSwapReqIds);
         }
         LocalDateTime now = LocalDateTime.now();
+        BarOrderDO orderObj = orderId == null ? null : orderMapper.selectById(orderId);
         for (Long bid : releasedSwapBatches) {
             BarOrderBatchDO b = new BarOrderBatchDO();
             b.setId(bid);
             b.setMade(true);
             b.setMadeAt(now);
             batchMapper.updateById(b);
+            // 1.3.0 Slice 6A（Carbon P1-2）：按品付清换品补差释放后，异步触发出品单+传菜单
+            if (orderObj != null) {
+                List<BarOrderItemDO> swapItems = itemMapper.selectList(BarOrderItemDO::getBatchId, bid);
+                printerService.dispatchItemsFiredAfterCommit(orderObj, swapItems, bid, "swap:release:batch:" + bid, "换品补差付清");
+            }
         }
         // 0.9.6 #4 按品分账付清某未结批次全部商品后，原子释放该未结批次出吧台票
         if (orderId != null && !touchedBatches.isEmpty()) {
@@ -3786,7 +3804,7 @@ public class BarPayService {
                 BarOrderBatchDO batch = batchMapper.selectById(bid);
                 if (batch != null && Boolean.TRUE.equals(batch.getPrepayPending()) && !Boolean.TRUE.equals(batch.getPrepayCanceled())
                         && isPrepayBatchFullyPaid(orderId, bid)) {
-                    releaseSinglePrepayBatch(batch, now);
+                    releaseSinglePrepayBatch(orderObj, batch, now);
                 }
             }
         }
@@ -3937,6 +3955,9 @@ public class BarPayService {
                     adj.setAfterMade(batchMade);
                     adj.setVoidPart(BarOrderAdjustDO.VOID_PART_CHARGED);
                     adjustMapper.insert(adj);
+                    // 1.3.0 Slice 6A（Carbon P1-2）：撤销团购验券自动作废套餐及子杯，异步触发出品退单+传菜退单
+                    BarOrderDO voidOrderSnap = orderMapper.selectById(orderId);
+                    printerService.dispatchVoidAfterCommit(voidOrderSnap, setItem, availSetQty, adj.getId(), adjReason, setChildren);
                 }
                 BarOrderDO freshOrder = orderMapper.selectById(orderId);
                 int newTotal = Math.max(0, nz(freshOrder.getTotalAmount()) - removeAmt);
@@ -3982,7 +4003,7 @@ public class BarPayService {
         LocalDateTime now = LocalDateTime.now();
         for (BarOrderBatchDO batch : pending) {
             if (allPaid || isPrepayBatchFullyPaid(order.getId(), batch.getId())) {
-                releaseSinglePrepayBatch(batch, now);
+                releaseSinglePrepayBatch(order, batch, now);
             }
         }
     }
@@ -4015,7 +4036,7 @@ public class BarPayService {
         return true;
     }
 
-    private void releaseSinglePrepayBatch(BarOrderBatchDO batch, LocalDateTime now) {
+    private void releaseSinglePrepayBatch(BarOrderDO order, BarOrderBatchDO batch, LocalDateTime now) {
         Long me = SecurityFrameworkUtils.getLoginUserId();
         batchMapper.update(null, new LambdaUpdateWrapper<BarOrderBatchDO>()
                 .eq(BarOrderBatchDO::getId, batch.getId())
@@ -4031,7 +4052,12 @@ public class BarPayService {
                 upd.setId(it.getId());
                 upd.setHeld(false);
                 itemMapper.updateById(upd);
+                it.setHeld(false);
             }
+        }
+        // 1.3.0 Slice 6A：先付挂起批次付清释放出品后，事务提交异步触发出品单+传菜单（与下单共用 batchId 幂等键）
+        if (!items.isEmpty()) {
+            printerService.dispatchOrderPlacedAfterCommit(order, batch, items);
         }
     }
 
@@ -4070,6 +4096,9 @@ public class BarPayService {
             b.setMade(true);
             b.setMadeAt(now);
             batchMapper.updateById(b);
+            // 1.3.0 Slice 6A（Carbon P1-2）：整单补差付清释放待补差换品批次，异步触发出品单+传菜单
+            List<BarOrderItemDO> swapItems = itemMapper.selectList(BarOrderItemDO::getBatchId, bid);
+            printerService.dispatchItemsFiredAfterCommit(order, swapItems, bid, "swap:release:batch:" + bid, "换品补差付清");
         }
         // 1.0.10-rc3 P1-3：整单补差付清后回补原未出品/等叫商品估清并迁移原收款 markItems
         if (!releasedSwapReqIds.isEmpty()) {

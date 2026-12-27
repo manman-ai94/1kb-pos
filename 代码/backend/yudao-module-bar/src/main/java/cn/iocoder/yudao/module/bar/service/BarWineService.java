@@ -212,6 +212,9 @@ public class BarWineService implements BarVoidCheckHook {
     @org.springframework.context.annotation.Lazy
     private BarStaffOpLogService opLogService;
     @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarPrinterService printerService;
+    @Resource
     private BarShopSettingService shopSettingService;
     @Resource
     private BarPhotoService photoService;
@@ -532,6 +535,13 @@ public class BarWineService implements BarVoidCheckHook {
                     ? ("您已成功存酒「" + StrUtil.nullToEmpty(name) + "」×" + c.count() + "，有效期 " + days + " 天。")
                     : ("您已成功办理存酒 " + c.count() + " 瓶，有效期 " + days + " 天。");
             smsDispatchService.dispatch(BarSmsDispatchService.TYPE_WINE_STORE, customer[1], msg, ids.isEmpty() ? null : ids.get(0));
+        }
+        // 1.3.0 Slice 6A：免审直存成功在事务提交后触发存取酒打印机出票
+        if (!needAudit && !ids.isEmpty()) {
+            printerService.dispatchWineStoreAfterCommit(
+                    ids.get(0), "wine:store:" + ids.get(0),
+                    order == null ? "" : StrUtil.nullToEmpty(order.getTableNo()),
+                    customer[0], customer[1], name, c.count(), days);
         }
         opLogService.record(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_WINE,
                 ids.isEmpty() ? null : ids.get(0), "存酒「" + StrUtil.nullToEmpty(name) + "」×" + c.count());
@@ -1013,6 +1023,14 @@ public class BarWineService implements BarVoidCheckHook {
                     : "您已成功办理取酒 1 瓶，祝您今晚愉快。";
             smsDispatchService.dispatch(BarSmsDispatchService.TYPE_WINE_TAKE, wine.getCustomerPhone(), msg, wine.getId());
         }
+        // 1.3.0 Slice 6A：单瓶取酒成功触发存取酒单（以 wine_log.id 幂等防重）
+        String takeSpec = remainAfter == 0 ? "整瓶取完" : ("取后余 " + remainAfter + "%");
+        printerService.dispatchWineTakeAfterCommit(
+                wine.getId(), "wine:take:log:" + log.getId(),
+                StrUtil.blankToDefault(inUseTakeTable, StrUtil.nullToEmpty(wine.getTableNo())),
+                wine.getCustomerName(), wine.getCustomerPhone(),
+                List.of(new cn.iocoder.yudao.module.bar.service.printer.BarPrinterDriver.TicketLine(
+                        StrUtil.blankToDefault(wine.getProductName(), "存酒"), takeSpec, "x1", "")));
         opLogService.record(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_WINE,
                 wine.getId(), "取酒「" + StrUtil.nullToEmpty(wine.getProductName()) + "」");
         return null;
@@ -1107,6 +1125,7 @@ public class BarWineService implements BarVoidCheckHook {
                 BarShiftLock.Held held = shiftLock.holdIfOpen();
                 LocalDateTime now = LocalDateTime.now();
                 int idx = 0;
+                Long firstTakeLogId = null;
                 Map<Long, Long> qjQty = new TreeMap<>();
                 for (BarWineDO w : locked) {
                     // 1.0.9 P1-1：无论单瓶或多瓶，批量取酒 requestId 一律派生为 normRid + ":" + (++idx)，确保同 rid 并发必在 :1 撞唯一键
@@ -1114,7 +1133,10 @@ public class BarWineService implements BarVoidCheckHook {
                     // Helium P1-3：清空 inUseOrderId 前若存在在饮桌台，将取酒桌台写入日志备注供库存取酒明细精确展示
                     String curTakeTable = w.getInUseOrderId() == null ? null : inUseTableNo(w.getInUseOrderId());
                     String takeNote = curTakeTable != null ? ("取出到 " + curTakeTable + " 饮用") : null;
-                    log(w.getId(), BarWineLogDO.TYPE_TAKE, 0, w.getRemain(), takeNote, held, now, bottleRid);
+                    BarWineLogDO tLog = log(w.getId(), BarWineLogDO.TYPE_TAKE, 0, w.getRemain(), takeNote, held, now, bottleRid);
+                    if (firstTakeLogId == null && tLog != null) {
+                        firstTakeLogId = tLog.getId();
+                    }
                     wineMapper.update(null, new LambdaUpdateWrapper<BarWineDO>()
                             .eq(BarWineDO::getId, w.getId())
                             .set(BarWineDO::getRemain, 0)
@@ -1135,6 +1157,21 @@ public class BarWineService implements BarVoidCheckHook {
                             ? ("您已成功取酒「" + detail + (locked.size() > 3 ? "」等 " + locked.size() + " 瓶。" : "」共 " + locked.size() + " 瓶。"))
                             : ("您已成功取酒 " + locked.size() + " 瓶，祝您愉快。");
                     smsDispatchService.dispatch(BarSmsDispatchService.TYPE_WINE_TAKE, expectedPhone, msg, locked.get(0).getId());
+                }
+                // 1.3.0 Slice 6A：批量取酒成功触发存取酒单
+                if (!locked.isEmpty()) {
+                    BarWineDO first = locked.get(0);
+                    String bTable = first.getInUseOrderId() != null ? inUseTableNo(first.getInUseOrderId()) : StrUtil.nullToEmpty(first.getTableNo());
+                    List<cn.iocoder.yudao.module.bar.service.printer.BarPrinterDriver.TicketLine> lines = locked.stream()
+                            .map(w -> new cn.iocoder.yudao.module.bar.service.printer.BarPrinterDriver.TicketLine(
+                                    StrUtil.blankToDefault(w.getProductName(), "存酒"), "整瓶取出", "x1", ""))
+                            .toList();
+                    String bKey = normRid != null ? ("wine:takebatch:" + normRid)
+                            : (firstTakeLogId != null ? ("wine:take:log:" + firstTakeLogId)
+                            : ("wine:takebatch:" + first.getId() + ":" + System.nanoTime()));
+                    printerService.dispatchWineTakeAfterCommit(
+                            first.getId(), bKey, StrUtil.nullToEmpty(bTable),
+                            first.getCustomerName(), expectedPhone, lines);
                 }
                 return locked.size();
             });
@@ -1822,6 +1859,18 @@ public class BarWineService implements BarVoidCheckHook {
                         : ("您的存酒已通过入库审核，有效期至 " + wine.getExpireAt() + "。");
                 smsDispatchService.dispatch(BarSmsDispatchService.TYPE_WINE_STORE, wine.getCustomerPhone(), msg, wine.getId());
             }
+            // 1.3.0 Slice 6A：待审存酒审核通过后补打存酒凭条
+            if (approve) {
+                LocalDate todayBiz = bizDayService.today();
+                int expDays = (wine.getExpireAt() != null && todayBiz != null)
+                        ? Math.max(1, (int) java.time.temporal.ChronoUnit.DAYS.between(todayBiz, wine.getExpireAt()))
+                        : 30;
+                printerService.dispatchWineStoreAfterCommit(
+                        wine.getId(), "wine:store:" + wine.getId(),
+                        StrUtil.nullToEmpty(wine.getTableNo()),
+                        wine.getCustomerName(), wine.getCustomerPhone(),
+                        wine.getProductName(), 1, expDays);
+            }
         });
     }
 
@@ -2065,8 +2114,21 @@ public class BarWineService implements BarVoidCheckHook {
                 }
             }
         }
+        Long prevInUse = wine.getInUseOrderId();
+        String targetTableNo = orderId != null ? inUseTableNo(orderId) : null;
         wineMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BarWineDO>()
                 .eq(BarWineDO::getId, wineId).set(BarWineDO::getInUseOrderId, orderId));
+        // 1.3.0 Slice 6A（Carbon P1-2）：开台/搭台顺手取酒（从未在饮变为在饮到桌），事务提交后触发存取酒单
+        if (orderId != null && !orderId.equals(prevInUse)) {
+            String spec = wine.getRemain() != null && wine.getRemain() < 100
+                    ? ("顺手取用 · 余 " + wine.getRemain() + "%") : "开台顺手取酒";
+            printerService.dispatchWineTakeAfterCommit(
+                    wine.getId(), "wine:useat:" + wine.getId() + ":" + orderId + ":" + System.nanoTime(),
+                    StrUtil.nullToEmpty(targetTableNo),
+                    wine.getCustomerName(), wine.getCustomerPhone(),
+                    List.of(new cn.iocoder.yudao.module.bar.service.printer.BarPrinterDriver.TicketLine(
+                            StrUtil.blankToDefault(wine.getProductName(), "存酒"), spec, "x1", "")));
+        }
     }
 
     /**
@@ -2532,12 +2594,16 @@ public class BarWineService implements BarVoidCheckHook {
             int targetRemain = remainAfter == null ? 0 : remainAfter;
             int idx = 0;
             Map<Long, Long> smartQjQty = new TreeMap<>();
+            Long firstSmartLogId = null;
             for (BarWineDO wine : locked) {
                 // 1.0.9 P1-1：统一派生 rid + ":" + (++idx)
                 String bottleRid = rid == null ? null : (rid + ":" + (++idx));
                 // Helium Red-Team P1-4：备注严格与入参 tableNo 对齐，避免 orderId==null 对历史在饮瓶重试时触发 REQUEST_ID_REUSED
                 String takeNote = tableNo != null ? (modeNote + " · 取出到 " + tableNo + " 饮用") : modeNote;
-                log(wine.getId(), BarWineLogDO.TYPE_TAKE, targetRemain, wine.getRemain(), takeNote, held, now, bottleRid);
+                BarWineLogDO sLog = log(wine.getId(), BarWineLogDO.TYPE_TAKE, targetRemain, wine.getRemain(), takeNote, held, now, bottleRid);
+                if (firstSmartLogId == null && sLog != null) {
+                    firstSmartLogId = sLog.getId();
+                }
                 LambdaUpdateWrapper<BarWineDO> uw = new LambdaUpdateWrapper<BarWineDO>()
                         .eq(BarWineDO::getId, wine.getId())
                         .set(BarWineDO::getRemain, targetRemain)
@@ -2561,6 +2627,22 @@ public class BarWineService implements BarVoidCheckHook {
                         .eq(BarWineDO::getCardNo, card)
                         .gt(BarWineDO::getCardMiss, 0)
                         .set(BarWineDO::getCardMiss, 0));
+            }
+            // 1.3.0 Slice 6A：智能取酒成功触发存取酒单
+            if (!locked.isEmpty()) {
+                BarWineDO first = locked.get(0);
+                String sTable = StrUtil.blankToDefault(tableNo, StrUtil.nullToEmpty(first.getTableNo()));
+                String takeSpec = targetRemain == 0 ? "整瓶取出" : ("取后余 " + targetRemain + "%");
+                List<cn.iocoder.yudao.module.bar.service.printer.BarPrinterDriver.TicketLine> lines = locked.stream()
+                        .map(w -> new cn.iocoder.yudao.module.bar.service.printer.BarPrinterDriver.TicketLine(
+                                StrUtil.blankToDefault(w.getProductName(), "存酒"), takeSpec, "x1", ""))
+                        .toList();
+                String sKey = rid != null ? ("wine:smarttake:" + rid)
+                        : (firstSmartLogId != null ? ("wine:take:log:" + firstSmartLogId)
+                        : ("wine:smarttake:" + first.getId() + ":" + System.nanoTime()));
+                printerService.dispatchWineTakeAfterCommit(
+                        first.getId(), sKey, sTable,
+                        first.getCustomerName(), first.getCustomerPhone(), lines);
             }
             return locked.size();
         });

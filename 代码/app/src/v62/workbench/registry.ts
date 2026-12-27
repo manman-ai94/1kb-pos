@@ -121,7 +121,7 @@ export const WB_FEATURES: WbFeatureDef[] = [
   { id: 'qr_order', group: 'shop', name: '扫码点单', desc: '生成桌贴码与客人端扫码点单开关', icon: 'qr_order', live: true, staff: false, needShopAdmin: true },
   { id: 'table_mgr', group: 'shop', name: '桌台管理', desc: '增改桌号、区域分组、低消与开台例送', icon: 'table_mgr', live: true, staff: false, needShopAdmin: true },
   { id: 'out_dept', group: 'shop', name: '出品部门', desc: '拆分吧台与厨房出品分单归属', icon: 'out_dept', live: true, staff: false, needShopAdmin: true },
-  { id: 'printer', group: 'shop', name: '打印机设置', desc: '绑定云打印机与各出品口出票规则', icon: 'printer', live: false, staff: false, needShopAdmin: true, plannedHint: '云打印机设置（支持芯烨云 / 汉印 / 佳博云）即将上线，敬请期待。' },
+  { id: 'printer', group: 'shop', name: '打印机设置', desc: '绑定云打印机与各出品口出票规则', icon: 'printer', live: true, staff: false, needShopAdmin: true, liveOnly: true },
 ]
 
 export const WB_PRESET_CARDS: WbPresetCardDef[] = [
@@ -510,6 +510,13 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
         return 'handled'
       }
       uni.navigateTo({ url: '/sub-manage/output-dept/index' })
+      return 'handled'
+    case 'printer':
+      if (!live.on) {
+        showToast('云打印机设置需登录真门店账号使用', true)
+        return 'handled'
+      }
+      uni.navigateTo({ url: '/sub-manage/printer/index' })
       return 'handled'
     default:
       return 'planned'

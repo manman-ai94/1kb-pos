@@ -88,6 +88,9 @@ public class BarOpenGiftService {
     @Resource
     private BarOrderItemMapper itemMapper;
     @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarPrinterService printerService;
+    @Resource
     private PlatformTransactionManager transactionManager;
 
     // ========== 规则 ==========
@@ -312,6 +315,8 @@ public class BarOpenGiftService {
                     row.setStationId(product.getStationId() != null ? product.getStationId() : BarProductDO.STATION_BAR);
                     itemMapper.insert(row);
                     batchIdHolder[0] = batch.getId();
+                    // 1.3.0 Slice 6A（Carbon P1-2）：开台例送入库后，事务提交异步触发出品单+传菜单
+                    printerService.dispatchOrderPlacedAfterCommit(order, batch, List.of(row));
                     return row;
                 });
         return ok ? batchIdHolder[0] : null;

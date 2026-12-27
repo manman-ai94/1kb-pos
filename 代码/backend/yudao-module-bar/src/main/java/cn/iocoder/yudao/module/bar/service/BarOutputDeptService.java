@@ -40,6 +40,9 @@ public class BarOutputDeptService {
     @Resource
     @org.springframework.context.annotation.Lazy
     private BarStaffOpLogService opLogService;
+    @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarPrinterService printerService;
 
     /** 获取本店全部出品部门及各自关联商品 ID/数量（单次批量查商品，0 N+1） */
     public List<OutputDeptVO> listAll() {
@@ -141,6 +144,8 @@ public class BarOutputDeptService {
                     .set(BarProductDO::getOutputDeptId, null));
         }
         outputDeptMapper.deleteById(id);
+        // 1.3.0 Slice 6A：同步清理云打印机中残留的已删除出品部门引用，杜绝悬空 ID
+        printerService.removeOutputDeptRefInTx(id);
         opLogService.record(BarStaffOpLogDO.ACT_STAFF_PERM, id, "删除出品部门「" + cur.getName() + "」（已解绑 " + bound.size() + " 款商品）");
     }
 

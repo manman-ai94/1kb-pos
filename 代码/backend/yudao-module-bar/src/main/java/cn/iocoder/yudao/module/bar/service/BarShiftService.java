@@ -93,6 +93,9 @@ public class BarShiftService {
     @Resource
     private BarShiftMapper shiftMapper;
     @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarPrinterService printerService;
+    @Resource
     private BarCashExpenseMapper expenseMapper;
     @Resource
     private BarShiftChangeLogMapper changeLogMapper;
@@ -432,6 +435,10 @@ public class BarShiftService {
      * 认班次编号：按编号锁住那一班，已经交了的报"这一班已经交了"。
      */
     public Long close(Long shiftId, int cashCounted) {
+        return closeInternal(shiftId, cashCounted, false);
+    }
+
+    private Long closeInternal(Long shiftId, int cashCounted, boolean blind) {
         return transactionTemplate.execute(tx -> {
             // 先把这一班锁住：两个人同时交班只有一个成功；按住这一班的操作（收钱、退钱、记支出、存取酒……）
             // 要等它们做完才轮到这里，这一班的账才算得全
@@ -458,6 +465,8 @@ public class BarShiftService {
             shiftMapper.updateById(update);
             // 1.1.0 Batch 3：日结事务内原子生成 XS 销售出库 / CJ 存酒入库（需开开关）/ HS 剩余回收统一入库
             stockService.onShiftClosedInTx(shift);
+            // 1.3.0 Slice 6A：事务提交后异步打印收银台日结/交班单（盲盘模式严守红线隐藏应有现金与差额）
+            printerService.dispatchShiftCloseAfterCommit(shift, report, cashCounted, blind);
             if (mcpWebhookService != null) {
                 Long tid = cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder.getTenantId();
                 Map<String, Object> ev = new java.util.LinkedHashMap<>();
@@ -482,7 +491,7 @@ public class BarShiftService {
      */
     public int blindClose(Long shiftId, int cashCounted) {
         Integer diff = transactionTemplate.execute(tx -> {
-            close(shiftId, cashCounted);
+            closeInternal(shiftId, cashCounted, true);
             shiftMapper.update(null, new LambdaUpdateWrapper<BarShiftDO>()
                     .eq(BarShiftDO::getId, shiftId)
                     .set(BarShiftDO::getBlind, true)

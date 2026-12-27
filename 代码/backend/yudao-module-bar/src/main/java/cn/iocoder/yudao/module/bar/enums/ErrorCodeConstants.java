@@ -650,4 +650,15 @@ public interface ErrorCodeConstants {
     ErrorCode PAY_METHOD_RATIO_INVALID = new ErrorCode(1_100_059_026, "业绩占比须为 0 到 100 之间的整数");
     ErrorCode PAY_METHOD_TOO_MANY = new ErrorCode(1_100_059_027, "自定义支付方式最多创建 30 个");
 
+    // ========== 1.3.0 Slice 6A 云打印机中心 1_100_059_040+ ==========
+    ErrorCode PRINTER_NOT_EXISTS = new ErrorCode(1_100_059_040, "云打印机不存在");
+    ErrorCode PRINTER_NAME_DUPLICATE = new ErrorCode(1_100_059_041, "已经有同名的云打印机");
+    ErrorCode PRINTER_SN_DUPLICATE = new ErrorCode(1_100_059_042, "该厂商下已绑定相同编号（SN）的打印机");
+    ErrorCode PRINTER_VENDOR_INVALID = new ErrorCode(1_100_059_043, "不支持的云打印机厂商（仅支持芯烨云、汉印、佳博云）");
+    ErrorCode PRINTER_TOO_MANY = new ErrorCode(1_100_059_044, "门店最多绑定 30 台云打印机");
+    ErrorCode PRINTER_DISABLED = new ErrorCode(1_100_059_045, "打印机「{}」已停用，请先启用后再操作");
+    ErrorCode PRINTER_JOB_NOT_EXISTS = new ErrorCode(1_100_059_046, "打印任务不存在");
+    ErrorCode PRINTER_JOB_NOT_RETRYABLE = new ErrorCode(1_100_059_047, "仅失败且未达重试上限的打印任务允许重试");
+    ErrorCode PRINTER_RATE_LIMITED = new ErrorCode(1_100_059_048, "操作太频繁，请稍后再试");
+
 }

@@ -124,6 +124,9 @@ public class BarOrderService {
     private BarStaffNameService staffNameService;
     @Resource
     @org.springframework.context.annotation.Lazy
+    private BarPrinterService printerService;
+    @Resource
+    @org.springframework.context.annotation.Lazy
     private BarStaffService staffService;
     @Resource
     private BarOrderBatchMapper batchMapper;
@@ -1040,7 +1043,7 @@ public class BarOrderService {
             throw exception(ITEM_GONE);
         }
         transactionTemplate.executeWithoutResult(tx -> {
-            lockOpenOrder(seen.getOrderId());
+            BarOrderDO order = lockOpenOrder(seen.getOrderId());
             BarOrderItemDO item = itemMapper.selectById(itemId);
             if (item == null || nz(item.getQuantity()) - nz(item.getVoidQuantity()) <= 0) {
                 throw exception(ITEM_GONE);
@@ -1065,12 +1068,22 @@ public class BarOrderService {
             upd.setId(itemId);
             upd.setHeld(false);
             itemMapper.updateById(upd);
+            item.setHeld(false);
+            List<BarOrderItemDO> firedItems;
             if (BarOrderItemDO.isCombo(item)) {
                 itemMapper.update(null, new LambdaUpdateWrapper<BarOrderItemDO>()
                         .eq(BarOrderItemDO::getOrderId, item.getOrderId())
                         .eq(BarOrderItemDO::getParentId, itemId)
                         .set(BarOrderItemDO::getHeld, false));
+                firedItems = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
+                        .eq(BarOrderItemDO::getOrderId, item.getOrderId())
+                        .eq(BarOrderItemDO::getParentId, itemId));
+                firedItems.forEach(c -> c.setHeld(false));
+            } else {
+                firedItems = List.of(item);
             }
+            // 1.3.0 Slice 6A（Carbon P1-2）：等叫商品叫起解除 held 后，事务提交异步触发出品单+传菜单
+            printerService.dispatchItemsFiredAfterCommit(order, firedItems, itemId, "fire:item:" + itemId, "等叫已叫起");
         });
     }
 
@@ -1820,11 +1833,22 @@ public class BarOrderService {
     /** 1.0.12 Part B2：跨桌赠酒落受赠桌专用（跳过受赠桌自身可见/限点规则，防止已付款邻桌赠酒因受赠桌规则变成孤儿单） */
     @Transactional(rollbackFor = Exception.class)
     public Long placeOrderForCrossGift(Long orderId, List<PlaceItem> items, String requestId) {
-        return placeOrderCore(orderId, items, null, requestId, false, true, false, false, true, false);
+        return placeOrderForCrossGift(orderId, items, requestId, null, null);
+    }
+
+    /** 1.3.0 Slice 6A（Carbon P1-2）：支持在入库前写入 crossFrom / crossNote，确保跨桌赠酒出品小票准确印出来源 */
+    public Long placeOrderForCrossGift(Long orderId, List<PlaceItem> items, String requestId, String crossFrom, String crossNote) {
+        return placeOrderCore(orderId, items, null, requestId, false, true, false, false, true, false, crossFrom, crossNote);
     }
 
     private Long placeOrderCore(Long orderId, List<PlaceItem> items, String remark, String requestId, boolean backfill,
                                 boolean selfOrder, boolean prepay, boolean allowNonSellable, boolean mandatoryOpen, boolean skipAutoPromo) {
+        return placeOrderCore(orderId, items, remark, requestId, backfill, selfOrder, prepay, allowNonSellable, mandatoryOpen, skipAutoPromo, null, null);
+    }
+
+    private Long placeOrderCore(Long orderId, List<PlaceItem> items, String remark, String requestId, boolean backfill,
+                                boolean selfOrder, boolean prepay, boolean allowNonSellable, boolean mandatoryOpen, boolean skipAutoPromo,
+                                String crossFrom, String crossNote) {
         if (CollUtil.isEmpty(items)) {
             throw exception(ORDER_ITEMS_EMPTY);
         }
@@ -1956,15 +1980,22 @@ public class BarOrderService {
         // 碰到套餐，先插套餐那一行拿到编号，再插下面几杯（parent_id 指向它）
         List<BarOrderItemDO> pending = new ArrayList<>();
         List<BarOrderItemDO> insertedForSoldout = new ArrayList<>();
+        List<BarOrderItemDO> insertedAllForPrint = new ArrayList<>();
         for (Entry entry : entries) {
             entry.row().setBatchId(batch.getId());
+            if (crossFrom != null && !crossFrom.isBlank()) {
+                entry.row().setCrossFrom(crossFrom);
+                entry.row().setCrossNote(crossNote);
+            }
             if (!entry.hasCups()) {
                 pending.add(entry.row());
                 insertedForSoldout.add(entry.row());
+                insertedAllForPrint.add(entry.row());
                 continue;
             }
             insertRows(pending);
             itemMapper.insert(entry.row());
+            insertedAllForPrint.add(entry.row());
             // 店内商品套餐父行保留真实 skuId，自身估清同样纳入并发扣减（团购套餐 productId=0 无 skuId）
             if (!entry.isSet()) {
                 insertedForSoldout.add(entry.row());
@@ -1977,6 +2008,7 @@ public class BarOrderService {
             List<BarOrderItemDO> cupCopy = new ArrayList<>(entry.cups());
             insertRows(new ArrayList<>(cupCopy));
             insertedForSoldout.addAll(cupCopy);
+            insertedAllForPrint.addAll(cupCopy);
         }
         insertRows(pending);
         // 1.0.5 Batch 2：并发防超卖原子扣减（锁序 bar_order -> bar_sku_soldout ASC，补单 backfill 不扣今日实时估清）
@@ -2007,6 +2039,10 @@ public class BarOrderService {
         // 0.9.6 P1-3 + 1.0.0 Helium P0-#2：店员先付下单若已被定金覆盖则立释出票；客人自助扫码(selfOrder)严禁动用桌台定金免费自动出票
         if (isPrepay && !selfOrder) {
             payService.releasePrepayBatches(order);
+        }
+        // 1.3.0 Slice 6A：正常下单（非未付挂起且非反结账补记账）在事务提交后异步出出品单（按出品部门路由）+ 传菜单
+        if (!isPrepay && !backfill) {
+            printerService.dispatchOrderPlacedAfterCommit(order, batch, insertedAllForPrint);
         }
         return batch.getId();
     }

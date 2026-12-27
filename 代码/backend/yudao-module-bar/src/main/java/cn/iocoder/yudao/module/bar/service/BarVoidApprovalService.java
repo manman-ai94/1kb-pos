@@ -98,6 +98,9 @@ public class BarVoidApprovalService {
     @Resource
     private BarPaymentMapper paymentMapper;
     @Resource
+    @org.springframework.context.annotation.Lazy
+    private BarPrinterService printerService;
+    @Resource
     private BarProductMapper productMapper;
     @Resource
     private BarProductSkuMapper productSkuMapper;
@@ -1253,6 +1256,7 @@ public class BarVoidApprovalService {
                 oldRestoreTargets.add(new BarSoldoutService.RestoreTarget(oldItem, Math.min(swapOldQty, nz(oldItem.getSoldoutDeductedQty()) - nz(oldItem.getSoldoutRestoredQty()))));
             }
             int batchLessCount = swapOldQty;
+            List<BarOrderItemDO> voidedSwapCups = new ArrayList<>();
             if (BarOrderItemDO.isCombo(oldItem)) {
                 List<BarOrderItemDO> children = itemMapper.selectList(new LambdaQueryWrapperX<BarOrderItemDO>()
                         .eq(BarOrderItemDO::getOrderId, order.getId())
@@ -1269,6 +1273,7 @@ public class BarVoidApprovalService {
                         chUpd.setVoidQuantity(nextChVoid);
                         itemMapper.updateById(chUpd);
                         childVoidSum += actualAdd;
+                        voidedSwapCups.add(ch);
                         if (oldUnmade && nz(ch.getSoldoutDeductedQty()) > nz(ch.getSoldoutRestoredQty())) {
                             oldRestoreTargets.add(new BarSoldoutService.RestoreTarget(ch, Math.min(actualAdd, nz(ch.getSoldoutDeductedQty()) - nz(ch.getSoldoutRestoredQty()))));
                         }
@@ -1316,6 +1321,10 @@ public class BarVoidApprovalService {
                 if (aRid.length() > 36) aRid = aRid.substring(0, 36);
                 adjLog.setRequestId(aRid);
                 adjustMapper.insert(adjLog);
+                // 1.3.0 Slice 6A（Carbon P1-2 / P2-R2）：仅已出品原品才发退品单，且套餐原品透传被退子杯列表按子杯出品口分单
+                if (!oldUnmade) {
+                    printerService.dispatchVoidAfterCommit(order, oldItem, swapOldQty, adjLog.getId(), adjReason, voidedSwapCups);
+                }
             }
         }
         // 1.0.10-rc2 P1-3：先暂存 oldRestoreTargets，待判定 needDiffPay=false 后再回补估清，防待补差撤销恢复原品时超卖
@@ -1497,6 +1506,10 @@ public class BarVoidApprovalService {
                     .set(BarVoidRequestDO::getExtraJson, JSONUtil.toJsonStr(payload)));
             // Helium P1-1：未结换低价时绝不吞超付拦截（若已有部分收款/定金超新应收须先退再换）
             payService.afterTotalChanged(order, false, false);
+            // 1.3.0 Slice 6A（Carbon P1-2）：未结非预付换品直出新品，事务提交后异步触发出品单+传菜单
+            if (!isPrepaySwap) {
+                printerService.dispatchOrderPlacedAfterCommit(order, newBatch, soldoutDeductItems);
+            }
             return false;
         }
 
@@ -1543,6 +1556,8 @@ public class BarVoidApprovalService {
                 soldoutService.restoreItemsInTx(oldRestoreTargets, BarSoldoutLogDO.ACTION_RESTORE_SWAP, "swap-old:" + peek.getId());
             }
             replacePaymentMarkItems(order.getId(), oldItemIds, newItemIds);
+            // 1.3.0 Slice 6A（Carbon P1-2）：平价直出换品新品（含套餐子杯），事务提交后异步触发出品单+传菜单
+            printerService.dispatchOrderPlacedAfterCommit(order, newBatch, soldoutDeductItems);
         }
 
         voidRequestMapper.update(null, new LambdaUpdateWrapper<BarVoidRequestDO>()

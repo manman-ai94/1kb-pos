@@ -87,6 +87,9 @@ public class BarMemberCouponService {
     @org.springframework.context.annotation.Lazy
     private BarSmsDispatchService smsDispatchService;
     @Resource
+    @Lazy
+    private BarPrinterService printerService;
+    @Resource
     private BarTableMapper tableMapper;
     @Resource
     @Lazy
@@ -1123,6 +1126,20 @@ c.setGroupsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getGroupsJson() 
                 smsDispatchService.dispatch(BarSmsDispatchService.TYPE_VOUCHER_REDEEM, ph,
                         "您已核销 " + results.size() + " 张商品礼券，已为您安排出品。", orderId);
             }
+            // 1.3.0 Slice 6A（红队加固 Helium P1-4 + Carbon P2-2）：事件级防重键支持撤券恢复再核，并逐条打印每张商品券明细
+            Long firstCid = lockedCoupons.get(0).getId();
+            String eventSuffix = (requestId != null && !requestId.isBlank())
+                    ? cn.hutool.crypto.digest.DigestUtil.sha256Hex(requestId.trim()).substring(0, 12)
+                    : (orderId + "_" + System.currentTimeMillis());
+            List<cn.iocoder.yudao.module.bar.service.printer.BarPrinterDriver.TicketLine> vLines = results.stream()
+                    .map(r -> new cn.iocoder.yudao.module.bar.service.printer.BarPrinterDriver.TicketLine(
+                            cn.hutool.core.util.StrUtil.blankToDefault(r.productName(), "系统商品券"),
+                            "券码：" + BarPrinterService.maskCode(r.code()),
+                            "x" + Math.max(1, r.quantity()),
+                            ""))
+                    .toList();
+            printerService.dispatchVerifyLinesAfterCommit(order, firstCid, "mcoupon:" + firstCid + ":" + eventSuffix,
+                    "商品礼券核销", vLines, 0L);
         }
         return new BatchRedeemResult(results.size(), results);
     }
@@ -1311,6 +1328,18 @@ c.setGroupsJson(cType == BarCouponTemplateDO.TYPE_PRODUCT ? tpl.getGroupsJson() 
                 smsDispatchService.dispatch(BarSmsDispatchService.TYPE_VOUCHER_REDEEM, ph,
                         "您已核销 " + results.size() + " 张代金券，实抵 ¥" + yuanStr(totalActual) + "。", orderId);
             }
+            // 1.3.0 Slice 6A（红队加固 Helium P1-4 + Carbon P2-2）：事件级防重键支持撤券恢复再核，并逐条打印每张代金券明细
+            Long firstCid = lockedCoupons.get(0).getId();
+            String eventSuffix = orderId + "_" + System.currentTimeMillis();
+            List<cn.iocoder.yudao.module.bar.service.printer.BarPrinterDriver.TicketLine> vLines = results.stream()
+                    .map(r -> new cn.iocoder.yudao.module.bar.service.printer.BarPrinterDriver.TicketLine(
+                            cn.hutool.core.util.StrUtil.blankToDefault(r.name(), "门店代金券"),
+                            "券码：" + BarPrinterService.maskCode(r.code()),
+                            "x1",
+                            cn.iocoder.yudao.module.bar.service.printer.BarTicketFormatter.yuan(r.actualDiscount())))
+                    .toList();
+            printerService.dispatchVerifyLinesAfterCommit(order, firstCid, "mvoucher:" + firstCid + ":" + eventSuffix,
+                    "代金券核销", vLines, totalActual);
         }
         return new VoucherBatchRedeemResult(results.size(), totalFace, totalActual, results);
     }

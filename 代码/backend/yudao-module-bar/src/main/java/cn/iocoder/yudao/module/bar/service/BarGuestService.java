@@ -673,7 +673,7 @@ public class BarGuestService {
                 }
                 one.setQuantity(1);
                 Long batchId = cn.iocoder.yudao.module.bar.framework.BarDeadlockRetryAspect.runLocalTx(
-                        () -> orderService.placeOrderForCrossGift(target.getId(), List.of(one), requestId));
+                        () -> orderService.placeOrderForCrossGift(target.getId(), List.of(one), requestId, fromLabel, note));
                 BarOrderItemDO row = itemMapper.selectOne(new LambdaQueryWrapperX<BarOrderItemDO>()
                         .eq(BarOrderItemDO::getBatchId, batchId).orderByAsc(BarOrderItemDO::getId).last("LIMIT 1"));
                 GiftResult r = new GiftResult();
