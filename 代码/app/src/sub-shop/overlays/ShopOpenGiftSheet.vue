@@ -1,12 +1,12 @@
 <script setup lang="ts">
 // 小程序里组件外面会多一层壳，弹性排法传不进去；virtualHost 让这一层不存在（跟网页版一样）
 defineOptions({ options: { virtualHost: true } })
-// 0.6.7 手机管店 · 开台例送：母本没有这一块，照门店管理现成弹层的样子拼的。店主或有"后台管理"的人。
+// 0.6.7 手机管店 · 开台例送（v1.3.0 #15 随桌台管理入口迁入 sub-shop 分包宿主）
 // 开关、送哪一款（本店在售的酒）、送几份（1 到 20）、在哪生效（全店，或者勾几个区域）。点保存才存。
 // 这里只管配置；开台时送不送、标"赠 ¥0"、不计低消和业绩都是后端做的。
 import { computed, ref } from 'vue'
-import { state as coreState, closeOverlay } from '../core'
-import { live, shopSaveOpenGift } from '../live'
+import { state as coreState, closeOverlay } from '../../v62/core'
+import { live, shopSaveOpenGift } from '../shopLive'
 
 const state = coreState as any
 const g = computed<any>(() => (state.shop && state.shop.openGift) || { enabled: false, productId: 0, productName: '', quantity: 1, areaIds: [] })
@@ -31,8 +31,8 @@ async function save() {
 </script>
 
 <template>
-  <view v-if="live.on" class="absolute inset-0 pointer-events-auto flex flex-col justify-end">
-    <view class="absolute inset-0 bg-black/82 backdrop-blur-sm" @click="closeOverlay()"></view>
+  <view v-if="live.on" class="absolute inset-0 pointer-events-auto flex flex-col justify-end" style="z-index:72;">
+    <view class="absolute inset-0 bg-black/82 backdrop-blur-sm" @touchmove.stop.prevent @click="closeOverlay()"></view>
     <view class="relative sheet-up rounded-t-[28px] bg-[#101016] border-t border-white/[0.11] p-5 pb-7 space-y-3 k63-td-tall k64-safe-b" style="overflow-y:auto;" data-qa="shop-opengift-sheet">
       <view class="flex items-center justify-between">
         <view>
@@ -47,11 +47,11 @@ async function save() {
       </view>
       <view class="text-[10.5px] text-[#8E95A8]">送哪一款</view>
       <view v-if="!picks.length" class="p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.06] text-[10.5px] text-[#9DA4B8]">酒单上还没有在售的酒</view>
-      <view v-else style="max-height:150px;overflow-y:auto;">
+      <scroll-view v-else scroll-y enhanced :show-scrollbar="false" class="no-scrollbar" :style="picks.length > 6 ? 'height:150px;' : ''">
         <view class="grid grid-cols-2 gap-2">
           <view v-for="m in picks" :key="m.id" class="py-2 px-3 rounded-xl text-xs text-left truncate" :class="m.id === productId ? 'btn-silver' : 'btn-dark'" :data-qa="'shop-opengift-product-' + m.id" @click="productId = m.id">{{ m.name }}</view>
         </view>
-      </view>
+      </scroll-view>
       <view class="flex items-center justify-between">
         <text class="text-[10.5px] text-[#8E95A8]">每次开台送几份</text>
         <view class="k63-sm-stepper">

@@ -4,7 +4,7 @@
 // 严守 90/8/2 黑曜石极简，暗场单手友好，不把新手老板吓跑。
 defineOptions({ options: { virtualHost: true } })
 import { computed, ref, watch } from 'vue'
-import { state as coreState, showToast, closeOverlay } from '../../v62/core'
+import { state as coreState, ui, showToast, closeOverlay } from '../../v62/core'
 import { openShopScreen } from '../../v62/logic/shop63'
 import { live, loadShopStaff, shopSaveDrink, shopUploadDrinkPhoto, shopCreateCategory, shopIsOwner, shopPerfOn, shopCanEditCost } from '../shopLive'
 import { getShopSuppliers, type ShopSupplierOption } from '@/api/bar'
@@ -163,8 +163,14 @@ function initComboGroups(): ComboGroupDraft[] {
   })
 }
 const comboGroups = ref<ComboGroupDraft[]>(initComboGroups())
-// 1.1.3 #5：新增单品默认勾选「快速添加」（保存后清空品名与金额继续录入，不关闭弹层）
+// 1.1.3 #5 & v1.3.0 #12：新增单品/套餐均默认勾选「快速添加」（保存后清空名称与金额继续录入，不关闭弹层）
 const quickAdd = ref<boolean>(true)
+const comboQuickResetHint = ref<boolean>(false)
+function clearComboGroupsQuick() {
+  comboGroups.value = []
+  comboQuickResetHint.value = false
+  pickerGroupIdx.value = null
+}
 const pickerGroupIdx = ref<number | null>(null)
 const pickerSearch = ref<string>('')
 const pickerCatId = ref<number>(0)
@@ -529,6 +535,7 @@ function openPickerForGroup(idx: number) {
 function removeComboGroup(idx: number) {
   comboGroups.value.splice(idx, 1)
   if (pickerGroupIdx.value === idx) pickerGroupIdx.value = null
+  if (!comboGroups.value.length) comboQuickResetHint.value = false
 }
 
 function stepSwapPickQty(g: ComboGroupDraft, d: number) {
@@ -1043,6 +1050,8 @@ async function save() {
       sendPromoCommRateBp = 0
     }
   }
+  const myOverlay = (ui as any).overlay
+  const savedAsOff = statusVal.value === 2
   const ok = await shopSaveDrink({
     id: props.drinkId || undefined,
     productType: isCombo.value ? 1 : 0,
@@ -1105,14 +1114,50 @@ async function save() {
     promoCommRateBp: sendPromoCommRateBp,
   })
   if (ok) {
-    // 1.1.3 #5：新增单品开启「快速添加」时保存后清空商品名称和金额留在原页继续录入
-    if (!m.value && !isCombo.value && quickAdd.value) {
+    // 1.1.3 #5 & v1.3.0 #12：新增单品/套餐开启「快速添加」时保存后清空个体强属性留在弹窗继续录入
+    if (!m.value && quickAdd.value) {
       name.value = ''
       photos.value = []
       intro.value = ''
-      skus.value = skus.value.map((s) => ({ ...s, price: '', memberPrice: '', barcode: '' }))
-      showToast('已上架，可继续快速录入下一款')
-    } else {
+      statusVal.value = 0
+      statusTouched.value = false
+      catDropOpen.value = false
+      catFilterKw.value = ''
+      newCatOpen.value = false
+      newCatName.value = ''
+      supplierDropOpen.value = false
+      swapNameOpen.value = false
+      pickerGroupIdx.value = null
+      activeSection.value = 'base'
+      skus.value = skus.value.map((s) => ({ ...s, price: '', memberPrice: '', barcode: '', status: 0 }))
+      // 复位个体强属性，避免上一款/套的起售数、成本、提成或促销归属静默污染下一款
+      minQty.value = ''
+      costPriceYuan.value = ''
+      costPriceTouched.value = false
+      recycleCommYuan.value = ''
+      stockWarnQty.value = ''
+      isPromoItem.value = false
+      promoStaffIds.value = []
+      promoCommMode.value = 0
+      promoCommAmtYuan.value = ''
+      promoCommRatePct.value = ''
+      commMode.value = 0
+      commAmtYuan.value = ''
+      commRateBp.value = 500
+      commRatePctText.value = '5'
+      if (isCombo.value) {
+        const stamp = Date.now()
+        comboGroups.value = comboGroups.value.map((g, gi) => ({
+          ...g,
+          uid: `cg-q-${stamp}-${gi}`,
+          items: g.items.map((it, ii) => ({ ...it, uid: `ci-q-${stamp}-${gi}-${ii}` })),
+        }))
+        comboQuickResetHint.value = comboGroups.value.length > 0
+        showToast(savedAsOff ? '套餐已存为下架，名称与售价已清空（下一套默认在售）' : '套餐已上架，已清空名称与售价可继续录入')
+      } else {
+        showToast(savedAsOff ? '商品已存为下架，名称与金额已清空（下一款默认在售）' : '已上架，可继续快速录入下一款')
+      }
+    } else if ((ui as any).overlay === myOverlay) {
       closeOverlay()
     }
   }
@@ -1272,6 +1317,10 @@ async function save() {
                 <view class="sds-add-sku" data-qa="shop-combo-add-swap" @click="addSwapGroupAction()">+ 换品组</view>
                 <view class="sds-add-sku" data-qa="shop-combo-add-pick" @click="addPickGroupAction()">+ 单选组</view>
               </view>
+            </view>
+            <view v-if="comboQuickResetHint && comboGroups.length" class="sds-quick-hint" data-qa="shop-combo-quick-hint">
+              <text class="sds-quick-hint-txt">已沿用上一套分组明细，可直接微调或一键清空重配</text>
+              <view class="as-btn sds-quick-hint-btn" data-qa="shop-combo-quick-clear" @click="clearComboGroupsQuick()">清空分组</view>
             </view>
             <view v-if="!comboGroups.length" class="sds-combo-empty">
               点上方「+ 固定商品」「+ 换品组」或「+ 单选组」配置套餐内单品（不支持套餐嵌套）
@@ -1814,21 +1863,21 @@ async function save() {
       </scroll-view>
 
       <view class="sds-foot k64-safe-b space-y-2">
-        <!-- 1.1.3 #5：新增单品「快速添加」开关（默认勾选） -->
+        <!-- 1.1.3 #5 & v1.3.0 #12：新增单品/套餐共用「快速添加」开关（默认开启） -->
         <view
-          v-if="!m && !isCombo"
+          v-if="!m"
           class="flex items-center justify-between px-3 py-2 rounded-xl bg-white/[0.03] border border-white/[0.07]"
           data-qa="shop-drink-quick-add"
           @click="quickAdd = !quickAdd"
         >
           <view class="min-w-0">
             <view class="text-[11.5px] font-medium text-[#E5E8F0]">快速添加</view>
-            <view class="text-[10px] text-[#7D8498]">保存后清空名称和金额，不关闭弹窗方便连续录入</view>
+            <view class="text-[10px] text-[#7D8498]">{{ isCombo ? '保存后清空套餐名与售价并保留分组，方便连续录入下一套' : '保存后清空名称和金额，不关闭弹窗方便连续录入' }}</view>
           </view>
           <view class="as-btn sds-tog shrink-0" :class="quickAdd ? 'sds-tog-on' : ''">{{ quickAdd ? '✓ 已勾' : '关闭' }}</view>
         </view>
         <view class="as-btn w-full py-3 rounded-full btn-vapor text-xs font-semibold text-center" data-qa="shop-menu-save" @click="save()">
-          {{ isCombo ? (m ? '保存套餐（同步点单页）' : '立即上架套餐') : (m ? '保存修改（同步点单页）' : (quickAdd ? '保存并继续添加' : '立即上架商品')) }}
+          {{ isCombo ? (m ? '保存套餐（同步点单页）' : (quickAdd ? '保存并继续添加套餐' : '立即上架套餐')) : (m ? '保存修改（同步点单页）' : (quickAdd ? '保存并继续添加' : '立即上架商品')) }}
         </view>
       </view>
     </view>
@@ -2238,5 +2287,32 @@ async function save() {
   border-radius: 14px;
   background: rgba(196, 37, 61, 0.12);
   border: 0.5px solid rgba(224, 100, 120, 0.42);
+}
+.sds-quick-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 11px;
+  background: rgba(207, 214, 230, 0.08);
+  border: 0.5px solid rgba(229, 232, 240, 0.20);
+}
+.sds-quick-hint-txt {
+  font-size: 10.5px;
+  color: #CFD6E6;
+  flex: 1;
+  min-width: 0;
+}
+.sds-quick-hint-btn {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(196, 37, 61, 0.18);
+  border: 0.5px solid rgba(224, 100, 120, 0.45);
+  color: #FF9EB0;
+  font-size: 10px;
+  font-weight: 500;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 </style>

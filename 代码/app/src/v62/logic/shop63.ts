@@ -4,7 +4,7 @@
 import * as L from '../live'
 import { live } from '../live'
 import { state, showToast, openOverlay } from '../core'
-import { openSubShopScreen } from '../shopBridge'
+import { shopNav, openSubShopScreen, openSubShopOverlay } from '../shopBridge'
 
 const ok = () => {
   if (!live.on) { showToast('门店管理：登录真账号以后才能用', true); return false }
@@ -93,13 +93,27 @@ export function openShopSignerSheet() {
   openOverlay('ShopSignerSheet', {})
   L.loadShopSigners()
 }
-// 0.6.7 开台例送：弹层里的选项要照取回来的配置摆，所以取齐了再开（加在途锁防弱网双击重复并发 5 请求）
+// 0.6.7 开台例送（v1.3.0 #15 随桌台管理迁入 sub-shop 弹窗宿主）：取齐配置再开，并全维度守卫退页/内栈切屏/切号竞态
 let openingGift = false
+let openGiftSeq = 0
 export async function openShopOpenGiftSheet() {
   if (!ok() || openingGift) return
   openingGift = true
+  const wasInSubShop = !!(shopNav.pageMounted && shopNav.pageActive && !shopNav.exiting)
+  const startOid = shopNav.ownerId
+  const startScreen = shopNav.screen
+  const startWho = L.whoNow()
+  const startTab = state.tab
+  const startSubScreen = state.subScreen
   try {
-    if ((await L.loadShopOpenGift()) && live.on && L.shopCan()) openOverlay('ShopOpenGiftSheet', {})
+    if ((await L.loadShopOpenGift()) && live.on && L.shopCan() && L.whoNow() === startWho) {
+      if (wasInSubShop) {
+        if (!shopNav.pageActive || shopNav.exiting || shopNav.ownerId !== startOid || shopNav.screen !== startScreen) return
+      } else {
+        if (shopNav.pageActive || state.tab !== startTab || state.subScreen !== startSubScreen) return
+      }
+      openSubShopOverlay('ShopOpenGiftSheet', { _seq: ++openGiftSeq })
+    }
   } finally {
     openingGift = false
   }

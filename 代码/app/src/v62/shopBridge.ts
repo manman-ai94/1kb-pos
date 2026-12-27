@@ -24,6 +24,7 @@ export const SUB_SHOP_OVERLAYS = new Set<string>([
   'ShopCouponSheet',
   'ShopSpecialSheet',
   'ShopTablePosterSheet',
+  'ShopOpenGiftSheet',
   'MemberTxnModal',
   'MemberIssueCouponModal',
 ])

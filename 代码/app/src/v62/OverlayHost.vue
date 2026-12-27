@@ -45,9 +45,8 @@ import V63TeamModal from './overlays/V63TeamModal.vue'
 import LockerExpiringModal from './overlays/LockerExpiringModal.vue'
 import LockerGuestDetailSheet from './overlays/LockerGuestDetailSheet.vue'
 import RenewLockerModal from './overlays/RenewLockerModal.vue'
-// 0.6.7 轻量工作台弹窗留主包；其余 9 个管店/会员弹层已迁入 sub-shop/ShopOverlayHost.vue
+// 0.6.7 轻量工作台弹窗留主包；其余 10 个管店/会员弹层已迁入 sub-shop/ShopOverlayHost.vue
 import ShopSignerSheet from './overlays/ShopSignerSheet.vue'
-import ShopOpenGiftSheet from './overlays/ShopOpenGiftSheet.vue'
 // 0.6.8：漏水体检（更多 → 老板经营账本）
 import LeakCheckSheet from './overlays/LeakCheckSheet.vue'
 // 0.7.2：团购扫码核销 + 复台选择弹窗；0.7.3：智能取酒弹窗
@@ -107,7 +106,6 @@ const o = computed(() => (ui as any).overlay)
   <LockerGuestDetailSheet v-else-if="o && o.name === 'LockerGuestDetailSheet'" v-bind="o.props" />
   <RenewLockerModal v-else-if="o && o.name === 'RenewLockerModal'" v-bind="o.props" />
   <ShopSignerSheet v-else-if="o && o.name === 'ShopSignerSheet'" v-bind="o.props" />
-  <ShopOpenGiftSheet v-else-if="o && o.name === 'ShopOpenGiftSheet'" v-bind="o.props" />
   <LeakCheckSheet v-else-if="o && o.name === 'LeakCheckSheet'" v-bind="o.props" />
   <GrouponScanModal v-else-if="o && o.name === 'GrouponScanModal'" v-bind="o.props" />
   <ReopenTableModal v-else-if="o && o.name === 'ReopenTableModal'" v-bind="o.props" />

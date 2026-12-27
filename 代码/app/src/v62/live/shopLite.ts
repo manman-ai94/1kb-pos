@@ -1,4 +1,4 @@
-// 【v62 真数据层 · 管店轻量公共核心】仅保留主包（WorkbenchView / MemberSheet / CreditSignerModal / ShopSoldoutView / ShopSignerSheet / ShopOpenGiftSheet）所需的权限判定、共享 state.shop 容器与轻量读写；重型管店 CRUD 已全部迁入 sub-shop/shopLive.ts，彻底解除主包 40 KB 静态绑定。
+// 【v62 真数据层 · 管店轻量公共核心】仅保留主包（WorkbenchView / MemberSheet / CreditSignerModal / ShopSoldoutView / ShopSignerSheet）所需的权限判定、共享 state.shop 容器与轻量读写；重型管店 CRUD 已全部迁入 sub-shop/shopLive.ts，彻底解除主包 40 KB 静态绑定。
 import * as Api from '@/api/bar'
 import { me } from '@/utils/session'
 import { state, showToast } from '../core'

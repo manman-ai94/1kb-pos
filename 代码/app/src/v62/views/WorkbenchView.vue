@@ -30,13 +30,17 @@ import {
   WB_GROUPS,
   WB_FEATURES,
   WB_FEATURE_MAP,
+  WB_PRESET_CARDS,
   WB_ICON_PATH,
   isWbFeatureVisible,
   loadWbPins,
   saveWbPins,
+  loadWbCards,
+  saveWbCards,
   dispatchWbFeature,
   type WbFeatureDef,
   type WbGroupId,
+  type WbPresetCardId,
 } from '../workbench/registry'
 
 const state = coreState as any
@@ -44,6 +48,7 @@ const tmp = coreTmp as any
 
 const searchQuery = ref('')
 const pinIds = ref<string[]>(loadWbPins())
+const enabledCardIds = ref<WbPresetCardId[]>(loadWbCards())
 const activeGroupId = ref<WbGroupId | null>(null)
 const favOpen = ref(false)
 const paramsOpen = ref(false)
@@ -69,6 +74,7 @@ watch(
   () => [state.role, live.on, live.ready, state.memberOn, state.canCash, me.shopId, me.userId],
   ([role, liveOn, ready, _m, _c, shopId, userId], [prevRole, prevLiveOn, prevReady, _pm, _pc, prevShopId, prevUserId]) => {
     pinIds.value = loadWbPins()
+    enabledCardIds.value = loadWbCards()
     if (role !== prevRole || liveOn !== prevLiveOn || ready !== prevReady || shopId !== prevShopId || userId !== prevUserId) {
       if (role !== prevRole || liveOn !== prevLiveOn || shopId !== prevShopId || userId !== prevUserId) {
         activeGroupId.value = null
@@ -83,6 +89,7 @@ watch(
 
 onMounted(() => {
   pinIds.value = loadWbPins()
+  enabledCardIds.value = loadWbCards()
   refreshWbLiveData()
 })
 
@@ -212,6 +219,45 @@ const favItems = computed(() =>
     .filter((f): f is WbFeatureDef => !!f && isWbFeatureVisible(f))
     .slice(0, MAX_WB_PINS),
 )
+
+// v1.3.0 #10：工作台预设卡片（基础设置卡片 / 财务卡片），严格按 isWbFeatureVisible 过滤权限并本地持久化显隐
+const availablePresetCards = computed(() =>
+  WB_PRESET_CARDS.map((card) => {
+    const items = card.featureIds
+      .map((id) => WB_FEATURE_MAP[id])
+      .filter((f): f is WbFeatureDef => !!f && isWbFeatureVisible(f))
+      .map((f) => ({
+        feature: f,
+        label: (card.labelOverrides && card.labelOverrides[f.id]) || f.name,
+      }))
+    const previewText = items.map((x) => x.label).join(' · ')
+    return { ...card, items, previewText }
+  }).filter((c) => c.items.length > 0),
+)
+
+const activePresetCards = computed(() =>
+  availablePresetCards.value.filter((c) => enabledCardIds.value.includes(c.id)),
+)
+
+function isPresetCardOn(id: WbPresetCardId): boolean {
+  return enabledCardIds.value.includes(id)
+}
+
+function togglePresetCard(id: WbPresetCardId) {
+  const cur = enabledCardIds.value.slice()
+  const idx = cur.indexOf(id)
+  const def = WB_PRESET_CARDS.find((c) => c.id === id)
+  const label = def ? def.drawerName : '卡片'
+  if (idx >= 0) {
+    cur.splice(idx, 1)
+    showToast(`已从工作台隐藏「${label}」`)
+  } else {
+    cur.push(id)
+    showToast(`已添加「${label}」到工作台`)
+  }
+  enabledCardIds.value = cur
+  saveWbCards(cur)
+}
 
 const favGrouped = computed(() =>
   dirGroups.value.map((g) => ({
@@ -661,7 +707,41 @@ async function pickUnpaidCancel(mins: number) {
                   <image class="k63-wb-ico" :src="WB_ICON_PATH(f.icon)" mode="aspectFit" />
                   <view v-if="!f.live" class="k63-wb-tag-todo k63-wb-tag-pin">待开发</view>
                 </view>
-                <text class="k63-wb-tile-lbl">{{ f.name }}</text>
+                <text class="k63-wb-tile-lbl wb-tile-lbl-fit">{{ f.name }}</text>
+              </view>
+            </view>
+          </view>
+
+          <!-- 块 2.5 · v1.3.0 #10 预设卡片（基础设置卡片 / 财务卡片，严格按权限过滤且支持管理抽屉一键显隐） -->
+          <view
+            v-for="card in activePresetCards"
+            :key="card.id"
+            class="k63-wb-panel"
+            :data-qa="'wb-preset-panel-' + card.id"
+          >
+            <view class="k63-wb-panel-head">
+              <view class="k63-wb-title-wrap">
+                <view class="k63-wb-tick"></view>
+                <text class="k63-wb-title">{{ card.name }}</text>
+              </view>
+              <view class="k63-wb-edit" hover-class="k63-press" :hover-stay-time="70" @click="favOpen = true">管理</view>
+            </view>
+            <view class="k63-wb-grid">
+              <view
+                v-for="item in card.items"
+                :key="card.id + '-' + item.feature.id"
+                class="k63-wb-tile"
+                :class="item.feature.live ? '' : 'k63-wb-tile-dim'"
+                hover-class="k63-press"
+                :hover-stay-time="70"
+                :data-qa="'wb-card-' + card.id + '-' + item.feature.id"
+                @click="tapFeature(item.feature)"
+              >
+                <view class="k63-wb-ico-box" :class="item.feature.accent ? 'k63-wb-ico-ruby' : ''">
+                  <image class="k63-wb-ico" :src="WB_ICON_PATH(item.feature.icon)" mode="aspectFit" />
+                  <view v-if="!item.feature.live" class="k63-wb-tag-todo k63-wb-tag-pin">待开发</view>
+                </view>
+                <text class="k63-wb-tile-lbl wb-tile-lbl-fit">{{ item.label }}</text>
               </view>
             </view>
           </view>
@@ -749,19 +829,59 @@ async function pickUnpaidCancel(mins: number) {
       </view>
     </view>
 
-    <!-- 底部抽屉 2：管理常用（1.0.2 #3 上限 20 项，按分类分组展示，完成按钮吸底） -->
+    <!-- 底部抽屉 2：管理工作台（v1.3.0 #10 顶部预设卡片一键开关 + 下方常用快捷上限 20 项，完成按钮吸底） -->
     <view v-if="favOpen" class="k63-wb-mask" data-qa="wb-fav-drawer">
       <view class="k63-wb-backdrop" @touchmove.stop.prevent @click="favOpen = false"></view>
       <view class="k63-wb-sheet k63-wb-sheet-fixed">
         <view class="k63-wb-handle"></view>
         <view class="k63-wb-shead">
-          <text class="k63-wb-stitle">管理常用（{{ favItems.length }}/{{ MAX_WB_PINS }}）</text>
+          <text class="k63-wb-stitle">工作台管理（常用 {{ favItems.length }}/{{ MAX_WB_PINS }}）</text>
           <view class="k63-wb-sclose" hover-class="k63-press" :hover-stay-time="70" @click="favOpen = false">✕</view>
         </view>
         <scroll-view scroll-y enhanced :show-scrollbar="false" class="k63-wb-sscroll no-scrollbar">
           <view class="k63-wb-sbody">
+            <!-- v1.3.0 #10：顶部预设卡片一键开关/添加 -->
+            <view v-if="availablePresetCards.length" class="wb-preset-sec" data-qa="wb-preset-cards-sec">
+              <view class="k63-wb-fsec-head k63-wb-fsec-first">
+                <view class="k63-wb-fsec-l">
+                  <view class="k63-wb-tick"></view>
+                  <text class="k63-wb-fsec-name">预设卡片（一键展示到工作台）</text>
+                </view>
+                <text class="font-mono-num k63-wb-fsec-cnt">已开 {{ activePresetCards.length }}/{{ availablePresetCards.length }}</text>
+              </view>
+              <view class="k63-wb-slist">
+                <view
+                  v-for="(card, ci) in availablePresetCards"
+                  :key="card.id"
+                  class="wb-preset-row"
+                  :class="ci > 0 ? 'k63-wb-frow-sep' : ''"
+                  hover-class="k63-press"
+                  :hover-stay-time="70"
+                  :data-qa="'wb-card-toggle-' + card.id"
+                  @click="togglePresetCard(card.id)"
+                >
+                  <view class="k63-wb-dir-ico">
+                    <image class="k63-wb-dir-img" :src="WB_ICON_PATH(card.icon)" mode="aspectFit" />
+                  </view>
+                  <view class="k63-wb-fmain">
+                    <view class="k63-wb-fname-row">
+                      <text class="wb-preset-name">{{ card.drawerName }}</text>
+                      <text class="font-mono-num wb-preset-cnt">{{ card.items.length }} 项</text>
+                    </view>
+                    <view class="wb-preset-desc">{{ card.previewText }}</view>
+                  </view>
+                  <view class="k63-wb-tog" :class="isPresetCardOn(card.id) ? 'k63-wb-tog-on' : ''">
+                    <view :class="isPresetCardOn(card.id) ? 'k63-wb-tog-knob-on' : 'k63-wb-tog-knob'"></view>
+                  </view>
+                </view>
+              </view>
+              <view class="wb-preset-div">
+                <text class="wb-preset-div-txt">常用快捷（最多 {{ MAX_WB_PINS }} 项）</text>
+              </view>
+            </view>
+
             <view v-for="(g, gi) in favGrouped" :key="g.id">
-              <view class="k63-wb-fsec-head" :class="gi === 0 ? 'k63-wb-fsec-first' : ''">
+              <view class="k63-wb-fsec-head" :class="gi === 0 && !availablePresetCards.length ? 'k63-wb-fsec-first' : ''">
                 <view class="k63-wb-fsec-l">
                   <view class="k63-wb-dir-ico" style="width:22px;height:22px;border-radius:7px;">
                     <image class="k63-wb-dir-img" style="width:13px;height:13px;" :src="WB_ICON_PATH(g.icon)" mode="aspectFit" />
@@ -855,7 +975,7 @@ async function pickUnpaidCancel(mins: number) {
         </view>
         <view class="k63-wb-sbody k64-safe-b">
           <view class="k63-wb-fdesc">{{ plannedFeature.desc }}</view>
-          <view class="k63-wb-fdesc">该功能即将上线，开放后可直接在此使用。</view>
+          <view class="k63-wb-fdesc wb-planned-hint">{{ plannedFeature.plannedHint || '该功能即将上线，开放后可直接在此使用。' }}</view>
           <view class="k63-wb-btn-plat" hover-class="k63-press" :hover-stay-time="70" @click="plannedFeature = null">知道了</view>
         </view>
       </view>
@@ -998,5 +1118,60 @@ async function pickUnpaidCancel(mins: number) {
   font-weight: 500;
   color: #CFD6E6;
   white-space: nowrap;
+}
+.wb-tile-lbl-fit {
+  max-width: 100%;
+  padding: 0 2px;
+  box-sizing: border-box;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wb-preset-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.wb-preset-row {
+  padding: 11px 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.wb-preset-name {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: #F1F3F8;
+  line-height: 1.25;
+}
+.wb-preset-desc {
+  font-size: 11px;
+  color: #7E859A;
+  margin-top: 3px;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.wb-preset-cnt {
+  font-size: 10px;
+  color: #8E93A4;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  flex-shrink: 0;
+}
+.wb-preset-div {
+  padding-top: 6px;
+  border-top: 0.5px solid rgba(255, 255, 255, 0.07);
+}
+.wb-preset-div-txt {
+  font-size: 11px;
+  color: #7D8498;
+}
+.wb-planned-hint {
+  white-space: normal;
+  line-height: 1.5;
+  color: #B4BCCF;
 }
 </style>

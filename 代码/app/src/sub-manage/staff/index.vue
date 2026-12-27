@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
+import { me } from '@/utils/session'
 import {
   getDeptList,
   getStaffList,
@@ -33,9 +34,9 @@ const positions = ref<PositionRow[]>([])
 const cats = ref<{ id: number; name: string }[]>([])
 const products = ref<{ id: number; categoryId: number; name: string; status: number }[]>([])
 
-// #14a：全部放在上方，下方左右并排「按部门 | 按职位」
+// v1.3.0 #1：左侧竖列导轨（上方「按职位 | 按部门」胶囊，下方「全部」+ 各职位/部门列表）
 const searchQ = ref('')
-const railMode = ref<'all' | 'dept' | 'pos'>('all')
+const railMode = ref<'pos' | 'dept'>('pos')
 const railId = ref<number>(0)
 
 // #14b：直接在员工列表上进入多选打钩批量设月度赠额模式
@@ -286,12 +287,12 @@ const WB_MOD_GROUPS: { id: string; title: string; items: { id: string; label: st
     title: '报表',
     items: [
       { id: 'rpt_biz', label: '营业报表' },
+      { id: 'rpt_table', label: '桌台状况' },
       { id: 'cash_expense', label: '记现金支出' },
       { id: 'credit_tabs', label: '签单未回' },
       { id: 'audit_log', label: '风控验收' },
       { id: 'closing_poster', label: '打烊战报' },
-      { id: 'rpt_sales', label: '商品销售' },
-      { id: 'rpt_output', label: '商品出品' },
+      { id: 'rpt_goods', label: '商品售卖状况' },
       { id: 'rpt_mkt', label: '营销业绩' },
       { id: 'rpt_staff', label: '服务员业绩' },
       { id: 'rpt_order', label: '订单报表' },
@@ -315,13 +316,14 @@ const WB_MOD_GROUPS: { id: string; title: string; items: { id: string; label: st
       { id: 'shift_close', label: '交班盲盘' },
       { id: 'my_approvals', label: '审批记录' },
       { id: 'signer_mgr', label: '常用签单人' },
-      { id: 'open_gift', label: '开台例送' },
       { id: 'shop_set', label: '门店设置' },
       { id: 'param_set', label: '参数设置' },
       { id: 'pay_way', label: '支付方式' },
       { id: 'sms_log', label: '短信记录' },
       { id: 'qr_order', label: '扫码点单' },
       { id: 'table_mgr', label: '桌台管理' },
+      { id: 'out_dept', label: '出品部门' },
+      { id: 'printer', label: '打印机设置' },
     ],
   },
 ]
@@ -336,6 +338,24 @@ try {
   if (r && r.left > 0 && w && w.windowWidth > 0) capRight = Math.max(96, Math.round(w.windowWidth - r.left + 8))
 } catch (_) { capRight = 104 }
 // #endif
+
+const posCountMap = computed<Record<number, number>>(() => {
+  const m: Record<number, number> = {}
+  for (const s of staffs.value) {
+    const pid = Number(s.positionId || 0)
+    if (pid > 0) m[pid] = (m[pid] || 0) + 1
+  }
+  return m
+})
+
+const deptCountMap = computed<Record<number, number>>(() => {
+  const m: Record<number, number> = {}
+  for (const s of staffs.value) {
+    const did = Number(s.deptId || 0)
+    if (did > 0) m[did] = (m[did] || 0) + 1
+  }
+  return m
+})
 
 const filteredStaffs = computed<StaffRow[]>(() => {
   const q = searchQ.value.trim().toLowerCase()
@@ -481,6 +501,13 @@ async function loadAll() {
     depts.value = dList || []
     staffs.value = sList || []
     positions.value = pList || []
+    // 刷新后若原选中的职位/部门已删除，自动回落到「全部」
+    if (railId.value > 0) {
+      const exists = railMode.value === 'pos'
+        ? positions.value.some((p) => p.id === railId.value)
+        : depts.value.some((d) => d.id === railId.value)
+      if (!exists) railId.value = 0
+    }
     // 刷新后剔除已不可编辑或已删除的勾选 ID
     if (batchIds.value.length) {
       const eligible = new Set<number>(staffs.value.filter((x) => !x.owner && x.editable).map((x) => x.userId))
@@ -522,14 +549,16 @@ function onSearchStaffInput(e: any) {
   if (batchMode.value) batchIds.value = []
 }
 
-function selectRailMode(mode: 'all' | 'dept' | 'pos') {
+function selectRailMode(mode: 'pos' | 'dept') {
+  if (railMode.value === mode && railId.value === 0) return
   railMode.value = mode
   railId.value = 0
   if (batchMode.value) batchIds.value = []
 }
 
-function toggleRailId(id: number) {
-  railId.value = railId.value === id ? 0 : id
+function selectRailId(id: number) {
+  if (railId.value === id) return
+  railId.value = id
   if (batchMode.value) batchIds.value = []
 }
 
@@ -715,20 +744,66 @@ function toggleTablePerm(item: TablePermItem) {
   else (roleForm.ext as any)[item.key] = !(roleForm.ext as any)[item.key]
 }
 
+function myWbAllowList(): string[] | null {
+  return !me.owner && me.perms && me.perms.extPerms && Array.isArray(me.perms.extPerms.workbenchModules)
+    ? me.perms.extPerms.workbenchModules
+    : null
+}
+
+/** 根据当前操作者权限解析「商品售卖状况」写入 token，保证与后端 BarPermService.within() 老键精确比对零冲突 */
+function goodsModTokenForMe(): string {
+  const myWb = myWbAllowList()
+  if (!myWb || myWb.includes('rpt_goods')) return 'rpt_goods'
+  if (myWb.includes('rpt_sales')) return 'rpt_sales'
+  if (myWb.includes('rpt_output')) return 'rpt_output'
+  return 'rpt_goods'
+}
+
+/** 归一化工作台模块数组：剔除已迁出目录的 open_gift，并将老键 rpt_sales/rpt_output 与 rpt_goods 按操作者权限无损对齐去重 */
+function normalizeWbModsForMe(raw: string[]): string[] {
+  const goodsTok = goodsModTokenForMe()
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const rawId of raw) {
+    if (!rawId || rawId === 'open_gift') continue
+    const id = (rawId === 'rpt_sales' || rawId === 'rpt_output' || rawId === 'rpt_goods') ? goodsTok : rawId
+    if (seen.has(id)) continue
+    seen.add(id)
+    out.push(id)
+  }
+  return out
+}
+
+function isWbModOn(id: string): boolean {
+  const mods = roleForm.ext.workbenchModules
+  if (mods.includes(id)) return true
+  if (id === 'rpt_goods') return mods.includes('rpt_sales') || mods.includes('rpt_output')
+  return false
+}
+
+const selectedWbModCount = computed<number>(() =>
+  WB_MOD_GROUPS.reduce((sum, wg) => sum + countWbGroupOn(wg.items), 0),
+)
+
 function countWbGroupOn(items: { id: string }[]): number {
-  return items.filter((it) => roleForm.ext.workbenchModules.includes(it.id)).length
+  return items.filter((it) => isWbModOn(it.id)).length
 }
 
 function setWbGroupAll(items: { id: string }[], on: boolean) {
   if (!roleEditable.value) return
   const ids = items.map((x) => x.id)
   if (on) {
-    const s = new Set<string>(roleForm.ext.workbenchModules)
-    for (const id of ids) s.add(id)
-    roleForm.ext.workbenchModules = Array.from(s)
+    const goodsTok = goodsModTokenForMe()
+    const next = roleForm.ext.workbenchModules.slice()
+    for (const id of ids) next.push(id === 'rpt_goods' ? goodsTok : id)
+    roleForm.ext.workbenchModules = normalizeWbModsForMe(next)
   } else {
     const drop = new Set<string>(ids)
-    roleForm.ext.workbenchModules = roleForm.ext.workbenchModules.filter((id) => !drop.has(id))
+    if (drop.has('rpt_goods')) {
+      drop.add('rpt_sales')
+      drop.add('rpt_output')
+    }
+    roleForm.ext.workbenchModules = normalizeWbModsForMe(roleForm.ext.workbenchModules.filter((id) => !drop.has(id)))
   }
 }
 
@@ -1009,7 +1084,7 @@ function openEditRole(p: PositionRow) {
     hideTopupAmount: !!ex.hideTopupAmount,
     hideGiftAmount: !!ex.hideGiftAmount,
     workbenchLimitOn: Array.isArray(ex.workbenchModules),
-    workbenchModules: Array.isArray(ex.workbenchModules) ? [...ex.workbenchModules] : [],
+    workbenchModules: Array.isArray(ex.workbenchModules) ? normalizeWbModsForMe(ex.workbenchModules) : [],
     approveVoid: ex.approveVoid != null ? !!ex.approveVoid : !!p.canVoid,
     approveSwap: ex.approveSwap != null ? !!ex.approveSwap : !!p.canVoid,
     approveOverGift: ex.approveOverGift != null ? !!ex.approveOverGift : !!p.canAdmin,
@@ -1024,10 +1099,16 @@ function openEditRole(p: PositionRow) {
 
 function toggleWbMod(id: string) {
   if (!roleEditable.value) return
-  if (roleForm.ext.workbenchModules.includes(id)) {
-    roleForm.ext.workbenchModules = roleForm.ext.workbenchModules.filter((x) => x !== id)
+  if (isWbModOn(id)) {
+    const drop = new Set<string>([id])
+    if (id === 'rpt_goods') {
+      drop.add('rpt_sales')
+      drop.add('rpt_output')
+    }
+    roleForm.ext.workbenchModules = normalizeWbModsForMe(roleForm.ext.workbenchModules.filter((x) => !drop.has(x)))
   } else {
-    roleForm.ext.workbenchModules = [...roleForm.ext.workbenchModules, id]
+    const addId = id === 'rpt_goods' ? goodsModTokenForMe() : id
+    roleForm.ext.workbenchModules = normalizeWbModsForMe([...roleForm.ext.workbenchModules, addId])
   }
 }
 
@@ -1079,7 +1160,7 @@ async function onSaveRole() {
     hideOrderAmount: roleForm.ext.hideOrderAmount,
     hideTopupAmount: roleForm.ext.hideTopupAmount,
     hideGiftAmount: roleForm.ext.hideGiftAmount,
-    workbenchModules: roleForm.ext.workbenchLimitOn ? roleForm.ext.workbenchModules : null,
+    workbenchModules: roleForm.ext.workbenchLimitOn ? normalizeWbModsForMe(roleForm.ext.workbenchModules) : null,
     approveVoid: roleForm.ext.approveVoid,
     approveSwap: roleForm.ext.approveSwap,
     approveOverGift: roleForm.ext.approveOverGift,
@@ -1200,67 +1281,108 @@ onShow(() => {
         <view v-if="!batchMode" class="st-mini-red" @click="openCreateStaff">+ 新增</view>
       </view>
 
-      <!-- 1.1.4 #10：「按职位」「按部门」按钮排在最左边，紧跟「全部员工」 -->
-      <view class="st-filter-wrap">
-        <view class="st-filter-row">
-          <view class="st-filter-btn" :class="railMode === 'pos' ? 'st-f-on' : ''" data-qa="staff-filter-pos" @click="selectRailMode('pos')">按职位</view>
-          <view class="st-filter-btn" :class="railMode === 'dept' ? 'st-f-on' : ''" data-qa="staff-filter-dept" @click="selectRailMode('dept')">按部门</view>
-          <view class="st-filter-btn" :class="railMode === 'all' ? 'st-f-on' : ''" data-qa="staff-filter-all" @click="selectRailMode('all')">全部员工（{{ staffs.length }}）</view>
-        </view>
-        <scroll-view v-if="railMode === 'dept'" scroll-x enhanced :show-scrollbar="false" class="st-filter-strip">
-          <view class="st-strip-row">
-            <view class="st-chip st-chip-nowrap" :class="railId === 0 ? 'st-chip-on' : ''" @click="railId = 0">全部部门</view>
-            <view v-for="d in depts" :key="'fd-' + d.id" class="st-chip st-chip-nowrap" :class="railId === d.id ? 'st-chip-on' : ''" @click="toggleRailId(d.id)">{{ d.name }}</view>
+      <!-- v1.3.0 #1：左侧竖列导轨（按职位 | 按部门 + 全部 + 明细） + 右侧员工卡片区 -->
+      <view class="st-split" data-qa="staff-split">
+        <!-- 左侧导轨（92px，适配 375px 窄屏） -->
+        <view class="st-rail" data-qa="staff-rail">
+          <view class="st-rail-seg">
+            <view class="st-rail-seg-in">
+              <view
+                class="st-rail-seg-btn"
+                :class="railMode === 'pos' ? 'st-rail-seg-on' : ''"
+                data-qa="staff-filter-pos"
+                @click="selectRailMode('pos')"
+              >按职位</view>
+              <view
+                class="st-rail-seg-btn"
+                :class="railMode === 'dept' ? 'st-rail-seg-on' : ''"
+                data-qa="staff-filter-dept"
+                @click="selectRailMode('dept')"
+              >按部门</view>
+            </view>
           </view>
-        </scroll-view>
-        <scroll-view v-else-if="railMode === 'pos'" scroll-x enhanced :show-scrollbar="false" class="st-filter-strip">
-          <view class="st-strip-row">
-            <view class="st-chip st-chip-nowrap" :class="railId === 0 ? 'st-chip-on' : ''" @click="railId = 0">全部职位</view>
-            <view v-for="p in positions" :key="'fp-' + p.id" class="st-chip st-chip-nowrap" :class="railId === p.id ? 'st-chip-on' : ''" @click="toggleRailId(p.id)">{{ p.name }}</view>
-          </view>
-        </scroll-view>
-      </view>
-
-      <!-- 员工卡片列表（批量模式下显示勾选框） -->
-      <scroll-view scroll-y enhanced :show-scrollbar="false" class="st-main" style="height:0;min-height:0;">
-        <view class="st-card-list">
-          <view v-if="loading" class="st-empty">加载中…</view>
-          <view v-else-if="!filteredStaffs.length" class="st-empty">该筛选下暂无员工</view>
-          <view
-            v-for="s in filteredStaffs"
-            :key="s.userId"
-            class="st-card"
-            :class="[s.status !== 0 ? 'st-card-off' : '', batchMode && batchIds.includes(s.userId) ? 'st-card-sel' : '']"
-            @click="onTapStaffCard(s)"
-          >
-            <view class="st-card-row">
-              <!-- #14b：批量多选勾选框 -->
-              <view v-if="batchMode" class="st-chk" :class="[!isBatchEligible(s) ? 'st-chk-dis' : '', batchIds.includes(s.userId) ? 'st-chk-on' : '']">
-                <text v-if="batchIds.includes(s.userId)" class="st-chk-mark">✓</text>
+          <scroll-view scroll-y enhanced :show-scrollbar="false" class="st-rail-scroll" style="height:0;min-height:0;">
+            <view class="st-rail-list">
+              <view
+                class="st-rail-item"
+                :class="railId === 0 ? 'st-rail-item-on' : ''"
+                data-qa="staff-filter-all"
+                @click="selectRailId(0)"
+              >
+                <text class="st-rail-name">全部</text>
+                <text class="st-rail-cnt st-mono">{{ staffs.length }}</text>
               </view>
-              <view class="st-card-body">
-                <view class="st-card-top">
-                  <view class="st-name-row">
-                    <text v-if="s.staffNo" class="st-no st-mono">#{{ s.staffNo }}</text>
-                    <text class="st-name">{{ s.nickname }}</text>
-                    <text v-if="s.owner" class="st-owner-tag">店主</text>
-                    <text v-else-if="s.status !== 0" class="st-off-tag">已停用</text>
+              <template v-if="railMode === 'pos'">
+                <view
+                  v-for="p in positions"
+                  :key="'fp-' + p.id"
+                  class="st-rail-item"
+                  :class="railId === p.id ? 'st-rail-item-on' : ''"
+                  :data-qa="'staff-rail-pos-' + p.id"
+                  @click="selectRailId(p.id)"
+                >
+                  <text class="st-rail-name">{{ p.name }}</text>
+                  <text class="st-rail-cnt st-mono">{{ posCountMap[p.id] || 0 }}</text>
+                </view>
+              </template>
+              <template v-else>
+                <view
+                  v-for="d in depts"
+                  :key="'fd-' + d.id"
+                  class="st-rail-item"
+                  :class="railId === d.id ? 'st-rail-item-on' : ''"
+                  :data-qa="'staff-rail-dept-' + d.id"
+                  @click="selectRailId(d.id)"
+                >
+                  <text class="st-rail-name">{{ d.name }}</text>
+                  <text class="st-rail-cnt st-mono">{{ deptCountMap[d.id] || 0 }}</text>
+                </view>
+              </template>
+            </view>
+          </scroll-view>
+        </view>
+
+        <!-- 右侧员工卡片列表（完整兼容批量勾选月额度模式与搜索框） -->
+        <scroll-view scroll-y enhanced :show-scrollbar="false" class="st-main" style="height:100%;min-height:0;">
+          <view class="st-card-list">
+            <view v-if="loading" class="st-empty">加载中…</view>
+            <view v-else-if="!filteredStaffs.length" class="st-empty">该筛选下暂无员工</view>
+            <view
+              v-for="s in filteredStaffs"
+              :key="s.userId"
+              class="st-card"
+              :class="[s.status !== 0 ? 'st-card-off' : '', batchMode && batchIds.includes(s.userId) ? 'st-card-sel' : '']"
+              @click="onTapStaffCard(s)"
+            >
+              <view class="st-card-row">
+                <!-- #14b：批量多选勾选框 -->
+                <view v-if="batchMode" class="st-chk" :class="[!isBatchEligible(s) ? 'st-chk-dis' : '', batchIds.includes(s.userId) ? 'st-chk-on' : '']">
+                  <text v-if="batchIds.includes(s.userId)" class="st-chk-mark">✓</text>
+                </view>
+                <view class="st-card-body">
+                  <view class="st-card-top">
+                    <view class="st-name-row">
+                      <text v-if="s.staffNo" class="st-no st-mono">#{{ s.staffNo }}</text>
+                      <text class="st-name">{{ s.nickname }}</text>
+                      <text v-if="s.owner" class="st-owner-tag">店主</text>
+                      <text v-else-if="s.status !== 0" class="st-off-tag">已停用</text>
+                    </view>
+                    <text class="st-pos-tag">{{ s.positionName || '未分岗' }}</text>
                   </view>
-                  <text class="st-pos-tag">{{ s.positionName || '未分岗' }}</text>
-                </view>
-                <view class="st-meta-row">
-                  <text class="st-meta">{{ s.deptName || '总经办' }}</text>
-                  <text v-if="s.mobile" class="st-meta st-mono">{{ s.mobile }}</text>
-                </view>
-                <view v-if="!s.owner" class="st-gift-row">
-                  <text class="st-gift-k">月赠额{{ s.customGiftCap ? '(独立)' : '(随岗)' }}</text>
-                  <text class="st-gift-v st-mono">{{ s.monthlyGiftCap == null ? '不限' : '余 ' + yuan(s.monthlyGiftLeft) + ' / ' + yuan(s.monthlyGiftCap) }}</text>
+                  <view class="st-meta-row">
+                    <text class="st-meta st-meta-dept">{{ s.deptName || '总经办' }}</text>
+                    <text v-if="s.mobile" class="st-meta st-meta-mob st-mono">{{ s.mobile }}</text>
+                  </view>
+                  <view v-if="!s.owner" class="st-gift-row">
+                    <text class="st-gift-k">月赠额{{ s.customGiftCap ? '(独立)' : '(随岗)' }}</text>
+                    <text class="st-gift-v st-mono">{{ s.monthlyGiftCap == null ? '不限' : '余 ' + yuan(s.monthlyGiftLeft) + ' / ' + yuan(s.monthlyGiftCap) }}</text>
+                  </view>
                 </view>
               </view>
             </view>
           </view>
-        </view>
-      </scroll-view>
+        </scroll-view>
+      </view>
 
       <!-- #14b：批量模式底部确认条 -->
       <view v-if="batchMode" class="st-batch-bar" data-qa="staff-batch-bar">
@@ -1677,7 +1799,7 @@ onShow(() => {
               <view class="st-sw-row" @click="toggleRoleExt('workbenchLimitOn')">
                 <view class="st-sw-info">
                   <text class="st-sw-t">自定义工作台模块白名单</text>
-                  <text class="st-sw-d">{{ roleForm.ext.workbenchLimitOn ? ('已选 ' + roleForm.ext.workbenchModules.length + ' 项') : '关闭则按职位默认规则显示' }}</text>
+                  <text class="st-sw-d">{{ roleForm.ext.workbenchLimitOn ? ('已选 ' + selectedWbModCount + ' 项') : '关闭则按职位默认规则显示' }}</text>
                 </view>
                 <view class="st-tog" :class="roleForm.ext.workbenchLimitOn ? 'st-tog-on' : ''"><view class="st-knob"></view></view>
               </view>
@@ -1696,7 +1818,7 @@ onShow(() => {
                     v-for="wm in wg.items"
                     :key="wm.id"
                     class="st-chip"
-                    :class="roleForm.ext.workbenchModules.includes(wm.id) ? 'st-chip-on' : ''"
+                    :class="isWbModOn(wm.id) ? 'st-chip-on' : ''"
                     @click="toggleWbMod(wm.id)"
                   >{{ wm.label }}</view>
                 </view>
@@ -1767,24 +1889,32 @@ onShow(() => {
 .st-mini-del { padding: 8px 14px; border-radius: 10px; background: rgba(196,37,61,0.18); color: #FF8DA3; font-size: 12px; }
 .st-flex1 { flex: 1; }
 
-.st-filter-wrap { padding: 0 16px 8px; display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; border-bottom: 1px solid rgba(255,255,255,0.06); }
-.st-filter-row { display: flex; align-items: center; justify-content: flex-start; gap: 6px; flex-wrap: wrap; }
-.st-filter-btn { text-align: center; padding: 6px 12px; border-radius: 9px; font-size: 11.5px; color: #8E93A4; background: #0F0F14; border: 1px solid rgba(255,255,255,0.07); flex-shrink: 0; }
-.st-f-on { color: #F3F4F8; font-weight: 600; border-color: #C4253D; background: rgba(196,37,61,0.16); }
-.st-filter-strip { width: 100%; white-space: nowrap; }
 .st-strip-row { display: inline-flex; align-items: center; gap: 6px; padding-top: 2px; }
-.st-chip-nowrap { white-space: nowrap; flex-shrink: 0; }
 
-.st-main { flex: 1; width: 100%; min-width: 0; }
-.st-card-list { padding: 10px 16px max(24px, calc(16px + env(safe-area-inset-bottom))); display: flex; flex-direction: column; gap: 8px; }
+.st-split { flex: 1; height: 0; min-height: 0; display: flex; overflow: hidden; border-top: 1px solid rgba(255,255,255,0.06); }
+.st-rail { width: 92px; flex-shrink: 0; height: 100%; display: flex; flex-direction: column; background: #08080D; border-right: 1px solid rgba(255,255,255,0.06); box-sizing: border-box; }
+.st-rail-seg { padding: 6px 3px; border-bottom: 1px solid rgba(255,255,255,0.06); flex-shrink: 0; }
+.st-rail-seg-in { display: grid; grid-template-columns: 1fr 1fr; padding: 2px; border-radius: 8px; background: #0F0F15; border: 1px solid rgba(255,255,255,0.08); }
+.st-rail-seg-btn { text-align: center; padding: 5px 0; border-radius: 6px; font-size: 10px; line-height: 1.2; color: #8E93A4; white-space: nowrap; }
+.st-rail-seg-on { background: #CFD6E6; color: #0A0B0F; font-weight: 600; }
+.st-rail-scroll { flex: 1; width: 100%; }
+.st-rail-list { padding: 4px 0 max(20px, calc(12px + env(safe-area-inset-bottom))); display: flex; flex-direction: column; }
+.st-rail-item { padding: 10px 7px 10px 8px; display: flex; align-items: center; justify-content: space-between; gap: 3px; border-left: 2px solid transparent; color: #8E93A4; box-sizing: border-box; }
+.st-rail-item-on { background: rgba(207,214,230,0.09); border-left-color: #C4253D; color: #F3F4F8; font-weight: 600; }
+.st-rail-name { flex: 1; min-width: 0; font-size: 11px; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-rail-cnt { font-size: 9.5px; color: #6E7487; flex-shrink: 0; }
+.st-rail-item-on .st-rail-cnt { color: #CFD6E6; }
+
+.st-main { flex: 1; min-width: 0; }
+.st-card-list { padding: 10px 10px max(24px, calc(16px + env(safe-area-inset-bottom))); display: flex; flex-direction: column; gap: 8px; }
 .st-role-scroll { flex: 1; width: 100%; }
 .st-role-list { padding: 8px 16px max(24px, calc(16px + env(safe-area-inset-bottom))); display: flex; flex-direction: column; gap: 10px; }
 .st-empty { padding: 48px 0; text-align: center; font-size: 12px; color: #6E7487; }
-.st-card { background: #0F0F14; border: 1px solid rgba(255,255,255,0.08); border-radius: 14px; padding: 11px 12px; display: flex; flex-direction: column; gap: 6px; }
+.st-card { background: #0F0F14; border: 1px solid rgba(255,255,255,0.08); border-radius: 14px; padding: 10px 11px; display: flex; flex-direction: column; gap: 6px; }
 .st-card-off { opacity: 0.55; }
 .st-card-sel { border-color: #C4253D; background: rgba(196,37,61,0.08); }
-.st-card-row { display: flex; align-items: center; gap: 10px; }
-.st-card-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.st-card-row { display: flex; align-items: center; gap: 8px; }
+.st-card-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
 .st-chk { width: 20px; height: 20px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.22); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .st-chk-sm { width: 16px; height: 16px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.22); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .st-chk-on { background: #C4253D; border-color: #C4253D; }
@@ -1798,19 +1928,21 @@ onShow(() => {
 .st-link-mut { font-size: 11px; color: #8E93A4; }
 
 .st-card-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-.st-name-row { display: flex; align-items: center; gap: 5px; min-width: 0; }
-.st-no { font-size: 10.5px; color: #CFD6E6; padding: 1px 5px; border-radius: 5px; background: rgba(255,255,255,0.08); }
-.st-name { font-size: 13.5px; font-weight: 600; color: #F3F4F8; }
-.st-owner-tag { font-size: 9.5px; color: #FF8DA3; padding: 1px 5px; border-radius: 5px; background: rgba(196,37,61,0.2); }
-.st-off-tag { font-size: 9.5px; color: #8E93A4; padding: 1px 5px; border-radius: 5px; background: rgba(255,255,255,0.08); }
-.st-pos-tag { font-size: 10.5px; color: #CFD6E6; padding: 2px 7px; border-radius: 999px; background: rgba(255,255,255,0.07); flex-shrink: 0; }
+.st-name-row { display: flex; align-items: center; gap: 4px; min-width: 0; flex: 1; }
+.st-no { font-size: 10px; color: #CFD6E6; padding: 1px 4px; border-radius: 5px; background: rgba(255,255,255,0.08); flex-shrink: 0; }
+.st-name { font-size: 13px; font-weight: 600; color: #F3F4F8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-owner-tag { font-size: 9.5px; color: #FF8DA3; padding: 1px 5px; border-radius: 5px; background: rgba(196,37,61,0.2); flex-shrink: 0; }
+.st-off-tag { font-size: 9.5px; color: #8E93A4; padding: 1px 5px; border-radius: 5px; background: rgba(255,255,255,0.08); flex-shrink: 0; }
+.st-pos-tag { font-size: 10px; color: #CFD6E6; padding: 2px 6px; border-radius: 999px; background: rgba(255,255,255,0.07); flex-shrink: 0; max-width: 78px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .st-role-acts { display: flex; align-items: center; gap: 8px; }
 .st-del-link { font-size: 11px; color: #FF8DA3; padding: 2px 6px; }
-.st-meta-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.st-meta-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .st-meta { font-size: 11px; color: #8E93A4; }
-.st-gift-row { display: flex; align-items: center; justify-content: space-between; padding-top: 5px; border-top: 1px solid rgba(255,255,255,0.05); font-size: 10.5px; }
-.st-gift-k { color: #7C8296; }
-.st-gift-v { color: #CFD6E6; }
+.st-meta-dept { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-meta-mob { flex-shrink: 0; }
+.st-gift-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding-top: 5px; border-top: 1px solid rgba(255,255,255,0.05); font-size: 10.5px; }
+.st-gift-k { color: #7C8296; flex-shrink: 0; }
+.st-gift-v { color: #CFD6E6; text-align: right; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .st-mono { font-variant-numeric: tabular-nums; }
 
 .st-foot { padding: 10px 16px; padding-bottom: max(14px, env(safe-area-inset-bottom)); background: #0B0B10; border-top: 1px solid rgba(255,255,255,0.08); flex-shrink: 0; }

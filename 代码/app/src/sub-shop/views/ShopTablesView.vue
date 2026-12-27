@@ -9,7 +9,7 @@ import { computed, getCurrentInstance, onUnmounted, ref, watch } from 'vue'
 import { state as coreState, fmt, showToast } from '../../v62/core'
 import { closeShopScreen } from '../../v62/shopBridge'
 import { live, shopBatchAddTables, shopBatchSaveTableRules, shopCreateArea, shopDeleteArea } from '../shopLive'
-import { openEditTableMinModal, openAddTableModal } from '../../v62/logic/shop63'
+import { openEditTableMinModal, openAddTableModal, openShopOpenGiftSheet } from '../../v62/logic/shop63'
 import { me } from '@/utils/session'
 import { qrMatrix } from '@/utils/qr'
 import { getTableQrImage } from '@/api/bar'
@@ -25,6 +25,7 @@ const tables = computed<any[]>(() => (shop.value.tables || []).filter((t: any) =
 const shopCats = computed<any[]>(() => shop.value.cats || [])
 const shopProducts = computed<any[]>(() => (shop.value.products || []).filter((p: any) => !p.off))
 const tableRulesById = computed<Record<number, any>>(() => shop.value.tableRulesById || state.tableRulesById || {})
+const openGiftOn = computed<boolean>(() => !!(shop.value.openGift && shop.value.openGift.enabled))
 const activeAreaId = ref<number>(0)
 const activeArea = computed<any>(() => areas.value.find((a: any) => Number(a.id) === activeAreaId.value) || null)
 // 1.1.2 #2a & 1.1.3 #3：左区域上方快速添加区域 + 删除空区域二次确认
@@ -948,12 +949,21 @@ async function onRulePrimaryClick() {
       </view>
     </view>
 
-    <!-- 顶部 4 按钮：新增桌台 / 批量加台 / 桌台规则 / 下载桌码 -->
-    <view class="px-[18px] pb-2.5 grid grid-cols-4 gap-1.5 shrink-0">
-      <view class="as-btn py-2 rounded-full btn-dark text-[10.5px] text-center text-[#CFD6E6]" data-qa="shop-table-add" @click="openAddTableModal()">+ 加台</view>
-      <view class="as-btn py-2 rounded-full btn-silver text-[10.5px] text-center font-medium" data-qa="shop-table-batch-add" @click="openBatchModal()">批量加台</view>
-      <view class="as-btn py-2 rounded-full btn-dark text-[10.5px] text-center text-[#F4F6FA] border border-white/[0.11]" data-qa="shop-table-rules-btn" @click="openRuleModal()">桌台规则</view>
-      <view class="as-btn py-2 rounded-full btn-vapor text-[10.5px] text-center font-medium" data-qa="shop-table-qr-batch" @click="openBatchQrModal()">下载桌码</view>
+    <!-- 顶部 5 按钮：新增桌台 / 批量加台 / 桌台规则 / 开台例送 / 下载桌码 -->
+    <view class="px-3.5 pb-2.5 grid grid-cols-5 gap-1 shrink-0">
+      <view class="as-btn py-2 rounded-full btn-dark text-[10px] text-center text-[#CFD6E6] truncate" data-qa="shop-table-add" @click="openAddTableModal()">+ 加台</view>
+      <view class="as-btn py-2 rounded-full btn-silver text-[10px] text-center font-medium truncate" data-qa="shop-table-batch-add" @click="openBatchModal()">批量加台</view>
+      <view class="as-btn py-2 rounded-full btn-dark text-[10px] text-center text-[#F4F6FA] border border-white/[0.11] truncate" data-qa="shop-table-rules-btn" @click="openRuleModal()">桌台规则</view>
+      <view
+        class="as-btn py-2 rounded-full text-[10px] text-center flex items-center justify-center gap-1 truncate"
+        :class="openGiftOn ? 'btn-silver font-medium' : 'btn-dark text-[#F4F6FA] border border-white/[0.11]'"
+        data-qa="shop-table-open-gift"
+        @click="openShopOpenGiftSheet()"
+      >
+        <view v-if="openGiftOn" class="w-1.5 h-1.5 rounded-full bg-[#C4253D] shrink-0"></view>
+        <text class="min-w-0 truncate">开台例送</text>
+      </view>
+      <view class="as-btn py-2 rounded-full btn-vapor text-[10px] text-center font-medium truncate" data-qa="shop-table-qr-batch" @click="openBatchQrModal()">下载桌码</view>
     </view>
 
     <!-- 1.0.12 新增#5：左区域竖列 + 右桌台卡片网格（零嵌套滚动） -->

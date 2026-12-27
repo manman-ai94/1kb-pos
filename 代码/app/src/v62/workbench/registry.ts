@@ -32,6 +32,18 @@ export interface WbFeatureDef {
   needCash?: boolean
   needShift?: boolean
   liveOnly?: boolean
+  plannedHint?: string
+}
+
+export type WbPresetCardId = 'basic_setup' | 'finance'
+
+export interface WbPresetCardDef {
+  id: WbPresetCardId
+  name: string
+  drawerName: string
+  icon: string
+  featureIds: string[]
+  labelOverrides?: Record<string, string>
 }
 
 export const WB_ICON_PATH = (name: string): string => `/static/wb-icons/${name}.png`
@@ -42,9 +54,9 @@ export const WB_GROUPS: WbGroupDef[] = [
   { id: 'mkt', name: '营销', icon: 'voucher', summary: '礼券 · 折扣 · 拼桌 · 抽奖' },
   { id: 'wine', name: '存酒', icon: 'wine_mgr', summary: '存酒 · 取酒 · 审核 · 存酒库' },
   { id: 'stock', name: '库存', icon: 'stock', summary: '库存 · 采购 · 出库 · 盘点 · 回收' },
-  { id: 'report', name: '报表', icon: 'rpt_biz', summary: '营业 · 支出 · 签单 · 风控 · 战报' },
+  { id: 'report', name: '报表', icon: 'rpt_biz', summary: '营业 · 桌台 · 订单 · 商品售卖 · 业绩' },
   { id: 'staff', name: '员工', icon: 'staff_mgr', summary: '员工 · 部门 · 职位 · 提成规则' },
-  { id: 'shop', name: '门店', icon: 'shop_set', summary: '交班 · 参数 · 签单人 · 例送 · 桌台' },
+  { id: 'shop', name: '门店', icon: 'shop_set', summary: '交班 · 参数 · 签单人 · 桌台 · 打印' },
 ]
 
 export const WB_FEATURES: WbFeatureDef[] = [
@@ -61,7 +73,7 @@ export const WB_FEATURES: WbFeatureDef[] = [
   { id: 'member_add', group: 'member', name: '会员储值', desc: '现场帮客人办卡开户或储值充值', icon: 'member_add', live: true, staff: true, needMemberModule: true },
   { id: 'member_card', group: 'member', name: '会员等级设置', desc: '设置 V0–V9 等级升级规则与专属价/折扣', icon: 'member_card', live: true, staff: false, needShopAdmin: true, needMemberModule: true },
   { id: 'topup', group: 'member', name: '充值活动', desc: '配置充多少送多少的储值档位', icon: 'topup', live: true, staff: true, needMemberModule: true },
-  { id: 'member_txn', group: 'member', name: '交易记录', desc: '按时间、桌台、营销与酒水多维查会员消费', icon: 'member_txn', live: true, staff: true, needMemberModule: true },
+  { id: 'member_txn', group: 'member', name: '交易记录', desc: '会员交易记录，按时间、桌台、营销与酒水多维查消费', icon: 'member_txn', live: true, staff: true, needMemberModule: true },
   { id: 'member_coupon', group: 'member', name: '会员发券', desc: '给指定会员或熟客手动派发礼券', icon: 'member_coupon', live: true, staff: false, needShopAdmin: true, needMemberModule: true },
   // 营销 (4)
   { id: 'voucher', group: 'mkt', name: '礼券设置', desc: '新建商品券与代金券（纯优惠不计实收）', icon: 'voucher', live: true, staff: false, needShopAdmin: true, needMemberModule: true },
@@ -82,36 +94,58 @@ export const WB_FEATURES: WbFeatureDef[] = [
   { id: 'wine_recycle', group: 'stock', name: '回收酒水', desc: '整瓶回收提成、审核与 HS 统一入库', icon: 'wine_recycle', live: true, staff: true, liveOnly: true },
   // 报表 (12)
   { id: 'rpt_biz', group: 'report', name: '营业报表', desc: '按日或按月汇总实收与各渠道账', icon: 'rpt_biz', live: true, staff: false },
+  { id: 'rpt_table', group: 'report', name: '桌台状况', desc: '单日开台率、翻台率与各桌台消费排行', icon: 'table_mgr', live: false, staff: false, plannedHint: '桌台状况报表（开台率 / 翻台率 / 桌台消费排行）即将上线，敬请期待。' },
   { id: 'cash_expense', group: 'report', name: '记现金支出', desc: '登记冰块、水果、采购等当班零散现金支出', icon: 'pay_way', live: true, staff: true, needCash: true },
   { id: 'credit_tabs', group: 'report', name: '签单未回', desc: '查看待回款签单台账并登记回款入账', icon: 'member_txn', live: true, staff: false, liveOnly: true },
   { id: 'audit_log', group: 'report', name: '风控与验收', desc: '验收交班盲盘单与核查退品赠酒风控日志', icon: 'wine_audit', live: true, staff: false, liveOnly: true },
   { id: 'closing_poster', group: 'report', name: '打烊战报', desc: '生成脱敏版今晚营业战报海报，一键发圈', icon: 'rpt_biz', live: true, staff: false, liveOnly: true },
-  { id: 'rpt_sales', group: 'report', name: '商品销售', desc: '查看各酒水销量排行与毛利占比', icon: 'rpt_sales', live: true, staff: false },
-  { id: 'rpt_output', group: 'report', name: '商品出品', desc: '统计吧台与厨房出品杯数与退单', icon: 'rpt_output', live: true, staff: false },
-  { id: 'rpt_mkt', group: 'report', name: '营销业绩', desc: '追踪礼券、活动与拼桌带单转化', icon: 'rpt_mkt', live: true, staff: false },
-  { id: 'rpt_staff', group: 'report', name: '服务员业绩', desc: '核算员工点单与扫码归属提成', icon: 'rpt_staff', live: true, staff: false },
+  { id: 'rpt_goods', group: 'report', name: '商品售卖状况', desc: '查看商品销售金额、赠送、验券与单品出品排行', icon: 'rpt_sales', live: true, staff: false },
+  { id: 'rpt_mkt', group: 'report', name: '营销业绩', desc: '营销业绩报表，追踪礼券、活动与带单转化', icon: 'rpt_mkt', live: true, staff: false },
+  { id: 'rpt_staff', group: 'report', name: '服务员业绩', desc: '服务员业绩报表，核算点单计提与固定提成', icon: 'rpt_staff', live: true, staff: false },
   { id: 'rpt_order', group: 'report', name: '订单报表', desc: '按营业日回溯全部结清与退款单', icon: 'rpt_order', live: true, staff: false },
-  { id: 'rpt_gift', group: 'report', name: '员工赠送', desc: '明细核查每笔赠酒原因与金额', icon: 'rpt_gift', live: true, staff: false },
+  { id: 'rpt_gift', group: 'report', name: '员工赠送', desc: '明细核查每笔赠酒原因、月度限额与金额', icon: 'rpt_gift', live: true, staff: false },
   { id: 'ai_copilot', group: 'report', name: 'AI副驾驶', desc: '智能叫回熟客、查账异动与建议', icon: 'ai_copilot', live: false, staff: false, accent: true },
   // 员工 (4)
   { id: 'staff_mgr', group: 'staff', name: '员工管理', desc: '工号、部门归属、月度赠额与操作日志', icon: 'staff_mgr', live: true, staff: false, needShopAdmin: true },
   { id: 'dept_mgr', group: 'staff', name: '部门管理', desc: '多级树形部门、订台与提成开关配置', icon: 'dept_mgr', live: true, staff: false, needShopAdmin: true, liveOnly: true },
   { id: 'role_mgr', group: 'staff', name: '职位管理', desc: '6 大区精细权限矩阵与金额隐私遮罩', icon: 'role_mgr', live: true, staff: false, needShopAdmin: true },
   { id: 'comm_rule', group: 'staff', name: '提成规则', desc: '初始化全店提成比例、支付计提与单品固定提成', icon: 'rpt_staff', live: true, staff: false, needShopAdmin: true, liveOnly: true },
-  // 门店 (12)
+  // 门店 (11；v1.3.0 #15 开台例送已迁入桌台管理顶栏)
   { id: 'shift_close', group: 'shop', name: '交班盲盘', desc: '实点当班现金并提交盲盘交班单', icon: 'stock_check', live: true, staff: true, needShift: true },
   { id: 'my_approvals', group: 'shop', name: '审批记录', desc: '查看退品、换品与超额赠酒审批进度', icon: 'wine_audit', live: true, staff: true, liveOnly: true },
   { id: 'signer_mgr', group: 'shop', name: '常用签单人', desc: '维护股东、常客与协议挂账白名单', icon: 'member_list', live: true, staff: false, needShopAdmin: true, liveOnly: true },
-  { id: 'open_gift', group: 'shop', name: '开台例送', desc: '设置新开台自动赠送的果盘或小食', icon: 'rpt_gift', live: true, staff: false, needShopAdmin: true, liveOnly: true },
   { id: 'shop_set', group: 'shop', name: '门店设置', desc: '门店资料、定位营业时段、宣传图与证照公示', icon: 'shop_set', live: true, staff: false, needShopAdmin: true, liveOnly: true },
   { id: 'param_set', group: 'shop', name: '参数设置', desc: '自动抹零、审批开关、桌台配色与定时清台日结', icon: 'param_set', live: true, staff: false, needShopAdmin: true },
   { id: 'pay_way', group: 'shop', name: '支付方式', desc: '管理微信、支付宝、现金等收款项', icon: 'pay_way', live: true, staff: false, needShopAdmin: true },
   { id: 'sms_log', group: 'shop', name: '短信记录', desc: '查看全量业务短信发送记录与 22 项开关', icon: 'sms_log', live: true, staff: false, needShopAdmin: true, liveOnly: true },
   { id: 'qr_order', group: 'shop', name: '扫码点单', desc: '生成桌贴码与客人端扫码点单开关', icon: 'qr_order', live: true, staff: false, needShopAdmin: true },
-  { id: 'table_mgr', group: 'shop', name: '桌台管理', desc: '增改桌号、区域分组与最低消费', icon: 'table_mgr', live: true, staff: false, needShopAdmin: true },
-  { id: 'out_dept', group: 'shop', name: '出品部门', desc: '拆分吧台与厨房出品分单归属', icon: 'out_dept', live: false, staff: false },
-  { id: 'printer', group: 'shop', name: '打印机设置', desc: '绑定云打印机与各出品口出票规则', icon: 'printer', live: false, staff: false },
+  { id: 'table_mgr', group: 'shop', name: '桌台管理', desc: '增改桌号、区域分组、低消与开台例送', icon: 'table_mgr', live: true, staff: false, needShopAdmin: true },
+  { id: 'out_dept', group: 'shop', name: '出品部门', desc: '拆分吧台与厨房出品分单归属', icon: 'out_dept', live: false, staff: false, needShopAdmin: true, plannedHint: '出品部门管理即将上线，开放后可按商品归属自动拆分吧台与厨房出品单。' },
+  { id: 'printer', group: 'shop', name: '打印机设置', desc: '绑定云打印机与各出品口出票规则', icon: 'printer', live: false, staff: false, needShopAdmin: true, plannedHint: '云打印机设置（支持芯烨云 / 汉印 / 佳博云）即将上线，敬请期待。' },
 ]
+
+export const WB_PRESET_CARDS: WbPresetCardDef[] = [
+  {
+    id: 'basic_setup',
+    name: '基础设置',
+    drawerName: '基础设置卡片',
+    icon: 'shop_set',
+    featureIds: ['table_mgr', 'category', 'goods', 'topup', 'out_dept', 'printer', 'shop_set', 'stock_in'],
+  },
+  {
+    id: 'finance',
+    name: '财务报表',
+    drawerName: '财务卡片',
+    icon: 'rpt_biz',
+    featureIds: ['rpt_biz', 'rpt_table', 'rpt_order', 'rpt_goods', 'rpt_mkt', 'rpt_staff', 'rpt_gift', 'member_txn'],
+    labelOverrides: {
+      member_txn: '会员交易记录',
+    },
+  },
+]
+
+export const DEFAULT_BOSS_CARDS: WbPresetCardId[] = ['basic_setup', 'finance']
+export const DEFAULT_STAFF_CARDS: WbPresetCardId[] = []
 
 export const WB_FEATURE_MAP: Record<string, WbFeatureDef> = WB_FEATURES.reduce((acc, f) => {
   acc[f.id] = f
@@ -125,11 +159,14 @@ export const DEFAULT_STAFF_PINS = ['wine_mgr', 'wine_take', 'member_add', 'topup
 export function isWbFeatureVisible(f: WbFeatureDef): boolean {
   const s = coreState as any
   if (f.liveOnly && !live.on) return false
-  // 1.1.0 Batch 2：职位自定义工作台模块白名单（非店主且显式配置了数组时生效）
+  // 1.1.0 Batch 2：职位自定义工作台模块白名单（非店主且显式配置了数组时生效；向下兼容旧 rpt_sales/rpt_output 映射 rpt_goods）
   const wbAllow = live.on && !me.owner && me.perms && me.perms.extPerms && Array.isArray(me.perms.extPerms.workbenchModules)
     ? me.perms.extPerms.workbenchModules
     : null
-  if (wbAllow && !wbAllow.includes(f.id)) return false
+  const wbMatched = !wbAllow
+    || wbAllow.includes(f.id)
+    || (f.id === 'rpt_goods' && (wbAllow.includes('rpt_sales') || wbAllow.includes('rpt_output')))
+  if (!wbMatched) return false
   if (f.id === 'wine_audit' && live.on && !me.modules.includes('wine') && !me.modulesOff.includes('wine')) return false
   if (f.id === 'discount' && live.on && !shopCanPromo()) return false
   const canPromoTile = f.id === 'discount' && live.on && shopCanPromo()
@@ -168,7 +205,17 @@ export function loadWbPins(): string[] {
   try {
     const raw = uni.getStorageSync(pinStorageKey())
     if (Array.isArray(raw) && raw.length > 0) {
-      const valid = raw.filter((id) => typeof id === 'string' && !!WB_FEATURE_MAP[id] && isWbFeatureVisible(WB_FEATURE_MAP[id]))
+      const seen = new Set<string>()
+      const valid: string[] = []
+      for (const rawId of raw) {
+        if (typeof rawId !== 'string') continue
+        const id = (rawId === 'rpt_sales' || rawId === 'rpt_output') ? 'rpt_goods' : rawId
+        if (seen.has(id)) continue
+        if (WB_FEATURE_MAP[id] && isWbFeatureVisible(WB_FEATURE_MAP[id])) {
+          seen.add(id)
+          valid.push(id)
+        }
+      }
       if (valid.length > 0) return valid.slice(0, MAX_WB_PINS)
     }
   } catch (e) {}
@@ -178,6 +225,33 @@ export function loadWbPins(): string[] {
 export function saveWbPins(ids: string[]): void {
   try {
     uni.setStorageSync(pinStorageKey(), ids.slice(0, MAX_WB_PINS))
+  } catch (e) {}
+}
+
+function cardStorageKey(): string {
+  const s = coreState as any
+  const shopKey = live.on ? String(me.shopId || me.shopName || 'live') : 'demo'
+  const userKey = live.on ? String(me.userId || me.nickname || s.role) : String(s.role || 'boss')
+  return `bar_v62_wb_cards_v1_${shopKey}_${userKey}`
+}
+
+export function loadWbCards(): WbPresetCardId[] {
+  const s = coreState as any
+  const validSet = new Set<string>(WB_PRESET_CARDS.map((c) => c.id))
+  try {
+    const raw = uni.getStorageSync(cardStorageKey())
+    if (Array.isArray(raw)) {
+      return Array.from(new Set(raw.filter((id): id is WbPresetCardId => typeof id === 'string' && validSet.has(id))))
+    }
+  } catch (e) {}
+  return s.role === 'boss' ? DEFAULT_BOSS_CARDS.slice() : DEFAULT_STAFF_CARDS.slice()
+}
+
+export function saveWbCards(ids: WbPresetCardId[]): void {
+  try {
+    const validSet = new Set<string>(WB_PRESET_CARDS.map((c) => c.id))
+    const clean = Array.from(new Set(ids.filter((id): id is WbPresetCardId => validSet.has(id))))
+    uni.setStorageSync(cardStorageKey(), clean)
   } catch (e) {}
 }
 
@@ -297,6 +371,7 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
     case 'rpt_order':
       s.subScreen = 'orders'
       return 'handled'
+    case 'rpt_goods':
     case 'rpt_sales':
     case 'rpt_output':
     case 'rpt_staff':
@@ -336,6 +411,7 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
     case 'signer_mgr':
       openShopSignerSheet()
       return 'handled'
+    // v1.3.0 #15：开台例送已从门店目录移除并挪入桌台管理顶栏，此处仅保留内部调度兜底兼容
     case 'open_gift':
       openShopOpenGiftSheet()
       return 'handled'

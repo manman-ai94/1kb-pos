@@ -222,7 +222,12 @@ export async function loadShopTables() {
   const who = whoNow()
   const s = box()
   try {
-    const reqs: any[] = [Api.getAreas(), Api.getTables(), Api.getTableRules().catch(() => [] as Api.TableRuleVO[])]
+    const reqs: any[] = [
+      Api.getAreas(),
+      Api.getTables(),
+      Api.getTableRules().catch(() => [] as Api.TableRuleVO[]),
+      Api.getOpenGift().catch(() => null),
+    ]
     const needMenu = !s.menuReady
     if (needMenu) {
       reqs.push(Api.getCategories().catch(() => []), Api.getProducts().catch(() => []))
@@ -236,8 +241,9 @@ export async function loadShopTables() {
     })
     s.tableRulesById = rMap
     ;(state as any).tableRulesById = rMap
-    if (needMenu && Array.isArray(res[3]) && Array.isArray(res[4])) {
-      setMenu(res[3], res[4])
+    if (res[3]) s.openGift = giftOf(res[3])
+    if (needMenu && Array.isArray(res[4]) && Array.isArray(res[5])) {
+      setMenu(res[4], res[5])
     }
   } catch (e) { fail(e) }
 }
