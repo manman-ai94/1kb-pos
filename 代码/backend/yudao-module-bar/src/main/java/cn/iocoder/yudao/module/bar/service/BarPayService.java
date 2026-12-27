@@ -225,6 +225,8 @@ public class BarPayService {
     @Resource
     private BarCreditTabMapper creditMapper;
     @Resource
+    private cn.iocoder.yudao.module.bar.dal.mysql.BarStaffMapper staffMapper;
+    @Resource
     private BarOrderItemMapper itemMapper;
     @Resource
     private BarOrderBatchMapper batchMapper;
@@ -2953,6 +2955,14 @@ public class BarPayService {
             if (order.getStatus() != BarOrderDO.STATUS_PAID) {
                 throw exception(INPLACE_NOT_SETTLED);
             }
+            // 1.3.0 Slice 2：在调用 refund() 拿 bar_shift 之前先锁定未回款签单，严守 bar_order -> bar_credit_tab -> bar_shift -> bar_staff 锁序防死锁
+            List<BarCreditTabDO> lockedUnpaidCredits = nz(order.getCreditAmount()) > 0
+                    ? creditMapper.selectList(new LambdaQueryWrapperX<BarCreditTabDO>()
+                            .eq(BarCreditTabDO::getOrderId, orderId)
+                            .eq(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_UNPAID)
+                            .orderByAsc(BarCreditTabDO::getId)
+                            .last("FOR UPDATE"))
+                    : List.of();
             List<BarPaymentDO> list = paymentMapper.selectList(new LambdaQueryWrapperX<BarPaymentDO>()
                     .eq(BarPaymentDO::getOrderId, orderId).eq(BarPaymentDO::getStatus, BarPaymentDO.STATUS_RECEIVED)
                     .orderByAsc(BarPaymentDO::getId));
@@ -2991,13 +3001,21 @@ public class BarPayService {
             if (nz(order.getVoucherDiscountAmount()) > 0) {
                 memberCouponService.releaseVouchersOfOrder(orderId);
             }
-            // 这张单上签了还没回款的，一起作废（单子都冲回了，不用再回款）
+            // 这张单上签了还没回款的，一起作废（单子都冲回了，不用再回款），并原子释放经手员工在途挂账额度
             if (nz(order.getCreditAmount()) > 0) {
-                creditMapper.update(null, new LambdaUpdateWrapper<BarCreditTabDO>()
-                        .eq(BarCreditTabDO::getOrderId, orderId).eq(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_UNPAID)
-                        .set(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_VOID));
+                TreeMap<Long, Integer> releaseByUser = new TreeMap<>();
+                for (BarCreditTabDO tab : lockedUnpaidCredits) {
+                    int affected = creditMapper.update(null, new LambdaUpdateWrapper<BarCreditTabDO>()
+                            .eq(BarCreditTabDO::getId, tab.getId())
+                            .eq(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_UNPAID)
+                            .set(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_VOID));
+                    if (affected == 1 && tab.getSignedBy() != null && nz(tab.getAmount()) > 0) {
+                        releaseByUser.merge(tab.getSignedBy(), nz(tab.getAmount()), Math::addExact);
+                    }
+                }
                 orderMapper.update(null, new LambdaUpdateWrapper<BarOrderDO>()
                         .eq(BarOrderDO::getId, orderId).set(BarOrderDO::getCreditAmount, 0));
+                releaseCreditInFlight(releaseByUser);
             }
             return sum;
         }));
@@ -3987,6 +4005,27 @@ public class BarPayService {
             throw exception(CREDIT_NOTHING);
         }
         BarShiftLock.Held held = shiftLock.hold("签单");
+        // 1.3.0 Slice 2 (#14b)：在 bar_order -> bar_shift 之后按 user_id 锁 bar_staff，原子校验并累加 credit_in_flight（店主免限）
+        Long signerUserId = SecurityFrameworkUtils.getLoginUserId();
+        if (!permService.current().isOwner()) {
+            cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffDO staffRow = staffMapper.selectOne(
+                    new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffDO>()
+                            .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffDO::getUserId, signerUserId)
+                            .last("FOR UPDATE"));
+            if (staffRow == null || !Boolean.TRUE.equals(staffRow.getCreditSignEnabled())) {
+                throw exception(CREDIT_SIGN_DISABLED);
+            }
+            Integer cap = staffRow.getCreditSignCap();
+            int inFlight = Math.max(0, nz(staffRow.getCreditInFlight()));
+            if (cap == null || cap <= 0 || (long) inFlight + amount > cap) {
+                int left = cap == null ? 0 : Math.max(0, cap - inFlight);
+                throw exception(CREDIT_SIGN_CAP_EXCEEDED, BarPermService.yuanText(left));
+            }
+            int nextInFlight = Math.addExact(inFlight, amount);
+            staffMapper.update(null, new LambdaUpdateWrapper<cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffDO>()
+                    .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffDO::getId, staffRow.getId())
+                    .set(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffDO::getCreditInFlight, nextInFlight));
+        }
         BarCreditTabDO tab = new BarCreditTabDO();
         tab.setOrderId(orderId);
         tab.setTableNo(order.getTableNo());
@@ -4085,17 +4124,58 @@ public class BarPayService {
             // 1.1.0 Batch 3：签单回款补记结算行不重复快照/扣减库存（签单消费当日已扣）
             settleService.record(order, held, now, false);
         }
-        BarCreditTabDO upd = new BarCreditTabDO();
-        upd.setId(tabId);
-        upd.setStatus(BarCreditTabDO.STATUS_REPAID);
-        upd.setRepaidPaymentId(payment.getId());
-        upd.setRepaidMethod(method);
-        upd.setRepaidBy(SecurityFrameworkUtils.getLoginUserId());
-        upd.setRepaidAt(now);
-        creditMapper.updateById(upd);
+        // 1.3.0 Slice 2：以 WHERE id=? AND status=0 原子更新签单状态（影响行数=1 才释放额度，杜绝重复扣减）
+        int affected = creditMapper.update(null, new LambdaUpdateWrapper<BarCreditTabDO>()
+                .eq(BarCreditTabDO::getId, tabId)
+                .eq(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_UNPAID)
+                .set(BarCreditTabDO::getStatus, BarCreditTabDO.STATUS_REPAID)
+                .set(BarCreditTabDO::getRepaidPaymentId, payment.getId())
+                .set(BarCreditTabDO::getRepaidMethod, method)
+                .set(BarCreditTabDO::getRepaidBy, SecurityFrameworkUtils.getLoginUserId())
+                .set(BarCreditTabDO::getRepaidAt, now));
+        if (affected != 1) {
+            throw exception(CREDIT_NOT_UNPAID);
+        }
+        if (tab.getSignedBy() != null && nz(tab.getAmount()) > 0) {
+            releaseCreditInFlight(Map.of(tab.getSignedBy(), nz(tab.getAmount())));
+        }
         if (order.getReservePhone() != null && order.getReservePhone().trim().matches("1\\d{10}")) {
             smsDispatchService.dispatch(BarSmsDispatchService.TYPE_CREDIT_REPAY, order.getReservePhone().trim(),
                     "您 " + order.getTableNo() + " 桌签单已回款结清 ¥" + String.format("%.2f", tab.getAmount() / 100.0) + "，感谢惠顾。", tabId);
+        }
+    }
+
+    /**
+     * 1.3.0 Slice 2 (#14b)：按 signed_by ASC 顺序加锁 bar_staff 原子扣减在途挂账计数（防 AB-BA 死锁与负数下溢）。
+     * 调用方须已原子完成 bar_credit_tab status=0 -> 1/2 迁移（affected == 1）并持有 bar_order 锁。
+     */
+    private void releaseCreditInFlight(Map<Long, Integer> byUser) {
+        if (byUser == null || byUser.isEmpty()) {
+            return;
+        }
+        TreeMap<Long, Integer> ordered = new TreeMap<>();
+        for (Map.Entry<Long, Integer> e : byUser.entrySet()) {
+            if (e.getKey() != null && e.getValue() != null && e.getValue() > 0) {
+                ordered.merge(e.getKey(), e.getValue(), Math::addExact);
+            }
+        }
+        for (Map.Entry<Long, Integer> e : ordered.entrySet()) {
+            Long uid = e.getKey();
+            int amt = e.getValue();
+            if (permService.isOwner(uid)) {
+                continue;
+            }
+            cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffDO row = staffMapper.selectOne(
+                    new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffDO>()
+                            .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffDO::getUserId, uid)
+                            .last("FOR UPDATE"));
+            if (row == null) {
+                continue;
+            }
+            int next = Math.max(0, nz(row.getCreditInFlight()) - amt);
+            staffMapper.update(null, new LambdaUpdateWrapper<cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffDO>()
+                    .eq(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffDO::getId, row.getId())
+                    .set(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffDO::getCreditInFlight, next));
         }
     }
 

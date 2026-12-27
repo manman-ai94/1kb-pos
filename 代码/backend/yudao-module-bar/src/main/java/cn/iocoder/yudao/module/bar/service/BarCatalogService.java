@@ -61,6 +61,8 @@ public class BarCatalogService {
     @Resource
     private cn.iocoder.yudao.module.bar.dal.mysql.BarStockSupplierMapper supplierMapper;
     @Resource
+    private cn.iocoder.yudao.module.bar.dal.mysql.BarOutputDeptMapper outputDeptMapper;
+    @Resource
     @org.springframework.context.annotation.Lazy
     private BarStaffOpLogService opLogService;
 
@@ -216,8 +218,15 @@ public class BarCatalogService {
     @Transactional(rollbackFor = Exception.class)
     public Long createProduct(BarProductSaveReqVO reqVO) {
         BarCategoryDO cat = validateCategoryExists(reqVO.getCategoryId());
+        if (reqVO.getOutputDeptId() != null && reqVO.getOutputDeptId() > 0) {
+            shopSettingService.lockShopSettingForUpdate();
+            if (outputDeptMapper.selectById(reqVO.getOutputDeptId()) == null) {
+                throw exception(OUTPUT_DEPT_NOT_EXISTS);
+            }
+        }
         BarProductDO product = BeanUtils.toBean(reqVO, BarProductDO.class);
         product.setId(null);
+        product.setOutputDeptId(reqVO.getOutputDeptId() != null && reqVO.getOutputDeptId() > 0 ? reqVO.getOutputDeptId() : null);
         if (!canSeeCostPrice()) {
             product.setCostPrice(null);
         }
@@ -315,6 +324,18 @@ public class BarCatalogService {
 
     @Transactional(rollbackFor = Exception.class)
     public void updateProduct(BarProductSaveReqVO reqVO) {
+        // 1.3.0 Slice 2 & Helium P1-1：凡涉及出品部门写或商品提成写（upsertProductCommissions 内锁 bar_shop_setting），
+        // 统一先锁 bar_shop_setting 再锁 bar_product，严守 bar_shop_setting -> bar_product -> bar_product_sku 全局锁序防 AB-BA 死锁
+        boolean needShopLock = (reqVO.getOutputDeptId() != null && reqVO.getOutputDeptId() > 0)
+                || Boolean.TRUE.equals(reqVO.getClearOutputDeptId())
+                || reqVO.getCommissionMode() != null;
+        if (needShopLock) {
+            shopSettingService.lockShopSettingForUpdate();
+            if (reqVO.getOutputDeptId() != null && reqVO.getOutputDeptId() > 0
+                    && outputDeptMapper.selectById(reqVO.getOutputDeptId()) == null) {
+                throw exception(OUTPUT_DEPT_NOT_EXISTS);
+            }
+        }
         // 先锁主表行，严格遵守 bar_product → bar_product_sku 全局锁序
         BarProductDO existing = reqVO.getId() == null ? null : productMapper.selectOne(
                 new LambdaQueryWrapperX<BarProductDO>().eq(BarProductDO::getId, reqVO.getId()).last("FOR UPDATE"));
@@ -552,6 +573,12 @@ public class BarCatalogService {
                     .eq(BarProductDO::getId, existing.getId())
                     .set(BarProductDO::getSupplierId, null));
         }
+        if (Boolean.TRUE.equals(reqVO.getClearOutputDeptId())
+                || (reqVO.getOutputDeptId() != null && reqVO.getOutputDeptId() <= 0)) {
+            productMapper.update(null, new LambdaUpdateWrapper<BarProductDO>()
+                    .eq(BarProductDO::getId, existing.getId())
+                    .set(BarProductDO::getOutputDeptId, null));
+        }
         if (photoTouched && (product.getPicUrls() == null || product.getPicUrls().isEmpty())) {
             productMapper.update(null, new LambdaUpdateWrapper<BarProductDO>()
                     .eq(BarProductDO::getId, existing.getId())
@@ -600,6 +627,10 @@ public class BarCatalogService {
         }
         if (reqVO.getStatus() != null && reqVO.getStatus() != BarProductDO.STATUS_ON_SALE && reqVO.getStatus() != BarProductDO.STATUS_OFF) {
             throw invalidParamException("批量状态仅支持改为在售或下架");
+        }
+        // Helium P1-1：批量改商品提成时先锁 bar_shop_setting 再锁 bar_product，严守全局锁序防 AB-BA 死锁
+        if (reqVO.getCommissionMode() != null) {
+            shopSettingService.lockShopSettingForUpdate();
         }
         List<BarProductDO> locked = productMapper.selectList(new LambdaQueryWrapperX<BarProductDO>()
                 .in(BarProductDO::getId, ids)
@@ -1027,6 +1058,10 @@ public class BarCatalogService {
         Map<Long, String> supNames = supIds.isEmpty() ? Map.of()
                 : supplierMapper.selectBatchIds(supIds).stream()
                 .collect(Collectors.toMap(BarStockSupplierDO::getId, BarStockSupplierDO::getName, (a, b) -> a));
+        Set<Long> outDeptIds = list.stream().map(BarProductDO::getOutputDeptId).filter(id -> id != null && id > 0).collect(Collectors.toSet());
+        Map<Long, String> outDeptNames = outDeptIds.isEmpty() ? Map.of()
+                : outputDeptMapper.selectBatchIds(outDeptIds).stream()
+                .collect(Collectors.toMap(BarOutputDeptDO::getId, BarOutputDeptDO::getName, (a, b) -> a));
         boolean seeCost = canSeeCostPrice();
         List<BarProductRespVO> out = new ArrayList<>(list.size());
         for (BarProductDO p : list) {
@@ -1036,6 +1071,8 @@ public class BarCatalogService {
             }
             vo.setSupplierId(p.getSupplierId());
             vo.setSupplierName(p.getSupplierId() == null ? null : supNames.get(p.getSupplierId()));
+            vo.setOutputDeptId(p.getOutputDeptId());
+            vo.setOutputDeptName(p.getOutputDeptId() == null ? null : outDeptNames.get(p.getOutputDeptId()));
             if (vo.getProductType() == null) vo.setProductType(BarProductDO.TYPE_SINGLE);
             if (vo.getStationId() == null) vo.setStationId(BarProductDO.STATION_BAR);
             if (vo.getStoragePolicy() == null) vo.setStoragePolicy(Boolean.TRUE.equals(p.getCanStore()) ? BarProductDO.STORAGE_WHOLE_ONLY : BarProductDO.STORAGE_NONE);

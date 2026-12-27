@@ -1,7 +1,7 @@
 // 【v62 真数据层 · 点单和收钱】点单、结账（收款、分开收、按品分账、定金）、团购券、订单页、签单挂账。
 import { reactive, watch, nextTick } from 'vue'
 import * as Api from '@/api/bar'
-import { me, sessionGen } from '@/utils/session'
+import { me, sessionGen, markStale } from '@/utils/session'
 import { ridKeeper } from '@/utils/rid'
 import { state, tmp, ui, fmt, showToast, closeOverlay, openOverlay } from '../core'
 import { K, LABEL, METHOD, fail, fen, hhmm, live, onLeaveLive, ord, quickCheckoutHooks, yuan } from './shared'
@@ -1350,6 +1350,7 @@ export async function reverseOrderInPlace(oid: string) {
   try {
     const back = await Api.refundAll(o._orderId, '原位全退冲回', reverseRid.get())
     reverseRid.done()
+    markStale()
     await refreshOrders()
     ;(tmp as any)._tdReturnState = null
     closeOverlay()
@@ -1384,6 +1385,7 @@ export async function commitCreditTab(signer: string) {
   try {
     await Api.signCredit(P.orderId, signer, '台面签单挂账', creditRid.get(), true)
     creditRid.done()
+    markStale()
     await refreshTables()
     if (wasQuick) {
       finishQuickCheckout(`${tid || '直点单'} 已挂账至 ${signer} · 不计入今日实收`)
@@ -1413,6 +1415,7 @@ export async function settleCreditTab(cid: string) {
     const how = ['wx', 'ali', 'cash'].includes((state as any).creditRepayCh) ? (state as any).creditRepayCh : 'wx'
     await Api.repayCredit(c._id, (METHOD as any)[how], repayRid.get())
     repayRid.done()
+    markStale()
     await Promise.all([refreshCredit(), refreshBoard()])
     showToast(`${c.signer} 签单 ${fmt(c.amt)} 已回款（${how === 'cash' ? '现金' : how === 'ali' ? '支付宝' : '微信'}）· 并入今日实收和业绩`)
   } catch (e: any) { if (e && e.code === Api.REQUEST_ID_REUSED) repayRid.done(); fail(e) } finally { live.busy = false }

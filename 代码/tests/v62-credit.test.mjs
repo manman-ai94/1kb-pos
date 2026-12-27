@@ -8,7 +8,7 @@
 // 跑法：后端启动后，在 代码/ 里运行  node --test tests/
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { call, createShops, addStaff, addGroupon, setModules, rid } from './lib.mjs'
+import { call, createShops, addStaff, enableCreditSign, addGroupon, setModules, rid } from './lib.mjs'
 
 const WX = 1, CASH = 3
 let ctx, A, B, jie
@@ -40,6 +40,7 @@ before(async () => {
   const cat = ok(await post(A, '/bar/category/create', { name: '招牌' }), '建分类')
   p.gt = ok(await post(A, '/bar/product/create', { categoryId: cat, name: '金汤力', price: 6800 }), '建商品')
   jie = await addStaff(A, '阿杰', {})
+  await enableCreditSign(A, jie)
 })
 after(async () => { await ctx.cleanup() })
 

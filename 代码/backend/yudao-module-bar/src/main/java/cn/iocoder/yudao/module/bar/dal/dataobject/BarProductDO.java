@@ -123,6 +123,8 @@ public class BarProductDO extends BaseDO {
     private Integer sort;
     /** 1.0.5 出品部门/档口：1 吧台（默认） 2 厨房/小吃 3 前厅/水吧 */
     private Integer stationId;
+    /** 1.3.0 Slice 2：出品部门 ID（单商品仅归属 1 个出品部门，可空） */
+    private Long outputDeptId;
     /** 1.1.2 #9/#10：是否促销品（1=是 0=否） */
     private Boolean isPromoItem;
     /** 1.1.2 #9/#10：该促销品可选促销员 userId 数组 */

@@ -51,6 +51,7 @@ const staffModalMode = ref<'create' | 'edit'>('create')
 const staffModalTab = ref<'profile' | 'gift' | 'logs'>('profile')
 const editingStaff = ref<StaffRow | null>(null)
 const viewDeptOpen = ref(false) // #14c：可查看部门范围下拉开关
+const viewCatOpen = ref(false) // v1.3.0 #14a：可查看商品分类范围下拉开关
 const staffGiftCatId = ref(0) // #14e：员工可赠商品左侧分类
 const staffGiftKw = ref('')
 const giftCatalogLoading = ref(false)
@@ -65,10 +66,14 @@ const staffForm = reactive({
   deptId: 0,
   staffNo: '',
   viewDeptIds: [] as number[],
+  viewCategoryIds: [] as number[],
   useCustomGiftProducts: false,
   giftProductIdsOverride: [] as number[],
   customGiftCap: false,
   monthlyCapYuan: '',
+  creditSignEnabled: false,
+  creditSignCapYuan: '',
+  creditInFlight: 0,
 })
 const initPwdModal = ref<{ username: string; staffNo: string; pwd: string; nickname: string } | null>(null)
 const opLogs = ref<StaffOpLogRow[]>([])
@@ -387,11 +392,43 @@ const currentStaffPos = computed<PositionRow | null>(() => {
   if (!pid) return null
   return positions.value.find((p) => p.id === pid) || null
 })
+const myDeptScope = computed<number[] | null>(() => {
+  if (me.owner) return null
+  const ids = me.perms && me.perms.viewDeptIds
+  return Array.isArray(ids) && ids.length > 0 ? ids.filter((x) => x > 0) : null
+})
+const myCatScope = computed<number[] | null>(() => {
+  if (me.owner) return null
+  const ids = me.perms && me.perms.viewCategoryIds
+  return Array.isArray(ids) && ids.length > 0 ? ids.filter((x) => x > 0) : null
+})
+const selectableCats = computed(() => {
+  if (!myCatScope.value) return cats.value
+  const allow = new Set<number>(myCatScope.value)
+  return cats.value.filter((c) => allow.has(c.id))
+})
 const viewDeptSummary = computed<string>(() => {
-  if (!staffForm.viewDeptIds.length) return '默认（按职位/角色）'
+  if (!staffForm.viewDeptIds.length) return myDeptScope.value ? '请选择可见部门（受限范围）' : '默认（按职位/角色）'
   const names = depts.value.filter((d) => staffForm.viewDeptIds.includes(d.id)).map((d) => d.name)
   if (!names.length) return `已选 ${staffForm.viewDeptIds.length} 个部门`
   return names.length <= 2 ? names.join('、') : `${names.slice(0, 2).join('、')} 等 ${names.length} 项`
+})
+const viewCatSummary = computed<string>(() => {
+  if (!staffForm.viewCategoryIds.length) return myCatScope.value ? '请至少选择 1 个可见分类' : '全部商品分类（默认）'
+  const names = cats.value.filter((c) => staffForm.viewCategoryIds.includes(c.id)).map((c) => c.name)
+  if (!names.length) return `已选 ${staffForm.viewCategoryIds.length} 个分类`
+  return names.length <= 2 ? names.join('、') : `${names.slice(0, 2).join('、')} 等 ${names.length} 项`
+})
+const staffCreditCapFen = computed<number | null>(() => {
+  const raw = staffForm.creditSignCapYuan.trim()
+  if (!raw) return null
+  const n = Number(raw)
+  if (isNaN(n) || n <= 0) return null
+  return Math.round(n * 100)
+})
+const staffCreditLeftFen = computed<number | null>(() => {
+  if (!staffForm.creditSignEnabled || staffCreditCapFen.value == null) return null
+  return Math.max(0, staffCreditCapFen.value - (staffForm.creditInFlight || 0))
 })
 
 // #14e 左分类右商品列表计算（员工与职位共用同一套纯函数）
@@ -497,10 +534,16 @@ function fmtTime(d: any): string {
 async function loadAll() {
   loading.value = true
   try {
-    const [dList, sList, pList] = await Promise.all([getDeptList(), getStaffList(), getPositionList()])
+    const [dList, sList, pList, cList] = await Promise.all([
+      getDeptList(),
+      getStaffList(),
+      getPositionList(),
+      getSimpleCategories().catch(() => cats.value),
+    ])
     depts.value = dList || []
     staffs.value = sList || []
     positions.value = pList || []
+    cats.value = cList || []
     // 刷新后若原选中的职位/部门已删除，自动回落到「全部」
     if (railId.value > 0) {
       const exists = railMode.value === 'pos'
@@ -658,6 +701,7 @@ function openCreateStaff() {
   staffModalMode.value = 'create'
   staffModalTab.value = 'profile'
   viewDeptOpen.value = false
+  viewCatOpen.value = false
   staffGiftCatId.value = 0
   staffGiftKw.value = ''
   editingStaff.value = null
@@ -670,11 +714,16 @@ function openCreateStaff() {
   staffForm.positionId = firstPos ? firstPos.id : 0
   staffForm.deptId = firstDept ? firstDept.id : 0
   staffForm.staffNo = ''
-  staffForm.viewDeptIds = []
+  // Helium P1-2：受限店长新建员工默认继承本人可见部门/分类范围，避免默认 [] 撞后端防越权拦截
+  staffForm.viewDeptIds = myDeptScope.value ? [...myDeptScope.value] : []
+  staffForm.viewCategoryIds = myCatScope.value ? [...myCatScope.value] : []
   staffForm.useCustomGiftProducts = false
   staffForm.giftProductIdsOverride = []
   staffForm.customGiftCap = false
   staffForm.monthlyCapYuan = ''
+  staffForm.creditSignEnabled = false
+  staffForm.creditSignCapYuan = ''
+  staffForm.creditInFlight = 0
   staffModalOpen.value = true
 }
 
@@ -682,6 +731,7 @@ function openEditStaff(s: StaffRow) {
   staffModalMode.value = 'edit'
   staffModalTab.value = 'profile'
   viewDeptOpen.value = false
+  viewCatOpen.value = false
   staffGiftCatId.value = 0
   staffGiftKw.value = ''
   editingStaff.value = s
@@ -693,10 +743,14 @@ function openEditStaff(s: StaffRow) {
   staffForm.deptId = s.deptId || (depts.value[0] ? depts.value[0].id : 0)
   staffForm.staffNo = s.staffNo || ''
   staffForm.viewDeptIds = Array.isArray(s.viewDeptIds) ? [...s.viewDeptIds] : []
+  staffForm.viewCategoryIds = Array.isArray(s.viewCategoryIds) ? [...s.viewCategoryIds] : []
   staffForm.useCustomGiftProducts = Array.isArray(s.giftProductIdsOverride)
   staffForm.giftProductIdsOverride = Array.isArray(s.giftProductIdsOverride) ? [...s.giftProductIdsOverride] : []
   staffForm.customGiftCap = !!s.customGiftCap
   staffForm.monthlyCapYuan = s.monthlyGiftCap != null ? String(Math.round(s.monthlyGiftCap) / 100) : ''
+  staffForm.creditSignEnabled = !!s.creditSignEnabled
+  staffForm.creditSignCapYuan = s.creditSignCap != null ? String(Math.round(s.creditSignCap) / 100) : ''
+  staffForm.creditInFlight = Number(s.creditInFlight || 0)
   opLogs.value = []
   if (staffForm.useCustomGiftProducts) ensureGiftCatalog()
   staffModalOpen.value = true
@@ -832,6 +886,12 @@ function toggleViewDept(id: number) {
   else staffForm.viewDeptIds = [...staffForm.viewDeptIds, id]
 }
 
+function toggleViewCat(id: number) {
+  const idx = staffForm.viewCategoryIds.indexOf(id)
+  if (idx >= 0) staffForm.viewCategoryIds = staffForm.viewCategoryIds.filter((x) => x !== id)
+  else staffForm.viewCategoryIds = [...staffForm.viewCategoryIds, id]
+}
+
 function toggleStaffGiftProd(id: number) {
   const idx = staffForm.giftProductIdsOverride.indexOf(id)
   if (idx >= 0) staffForm.giftProductIdsOverride = staffForm.giftProductIdsOverride.filter((x) => x !== id)
@@ -880,6 +940,18 @@ async function onSaveStaff() {
     capFen = Math.round(n * 100)
     if (isNaN(n) || capFen < 1 || capFen > 100000000) return toast('个人月度赠额须在 0.01~1000000 元之间')
   }
+  const isOwnerEdit = !!(staffModalMode.value === 'edit' && editingStaff.value && editingStaff.value.owner)
+  if (!isOwnerEdit && myCatScope.value && staffForm.viewCategoryIds.length === 0) {
+    return toast('请至少选择 1 个可查看的商品分类')
+  }
+  let creditCapFen: number | null = null
+  if (!isOwnerEdit && staffForm.creditSignEnabled) {
+    const rawCredit = staffForm.creditSignCapYuan.trim()
+    if (!rawCredit) return toast('开启挂账签单须填写挂账额度（0.01~1000000 元）')
+    const n = Number(rawCredit)
+    creditCapFen = Math.round(n * 100)
+    if (isNaN(n) || creditCapFen < 1 || creditCapFen > 100000000) return toast('挂账额度须在 0.01~1000000 元之间')
+  }
   if (staffForm.useCustomGiftProducts && staffForm.giftProductIdsOverride.length === 0) {
     const ok = await confirmEmptySave('已开启员工级可赠商品限制但未勾选任何商品，保存后将禁止该员工赠送任何酒水。确认仍要保存？')
     if (!ok) return
@@ -897,9 +969,12 @@ async function onSaveStaff() {
         deptId: staffForm.deptId || undefined,
         staffNo: staffForm.staffNo.trim() || undefined,
         viewDeptIds: staffForm.viewDeptIds,
+        viewCategoryIds: staffForm.viewCategoryIds,
         giftProductIdsOverride: staffForm.useCustomGiftProducts ? staffForm.giftProductIdsOverride : null,
         monthlyGiftCap: staffForm.customGiftCap ? capFen : null,
         customGiftCap: staffForm.customGiftCap,
+        creditSignEnabled: staffForm.creditSignEnabled,
+        creditSignCap: creditCapFen,
       })
       staffModalOpen.value = false
       await loadAll()
@@ -919,11 +994,16 @@ async function onSaveStaff() {
         staffNo: staffForm.staffNo.trim() || undefined,
         viewDeptIdsProvided: true,
         viewDeptIds: staffForm.viewDeptIds,
+        viewCategoryIdsProvided: !editingStaff.value.owner,
+        viewCategoryIds: staffForm.viewCategoryIds,
         giftOverrideProvided: true,
         giftProductIdsOverride: staffForm.useCustomGiftProducts ? staffForm.giftProductIdsOverride : null,
         monthlyCapProvided: !editingStaff.value.owner,
         monthlyGiftCap: staffForm.customGiftCap ? capFen : null,
         customGiftCap: staffForm.customGiftCap,
+        creditSignProvided: !editingStaff.value.owner,
+        creditSignEnabled: staffForm.creditSignEnabled,
+        creditSignCap: creditCapFen,
       })
       staffModalOpen.value = false
       toast('员工档案已更新')
@@ -1377,6 +1457,10 @@ onShow(() => {
                     <text class="st-gift-k">月赠额{{ s.customGiftCap ? '(独立)' : '(随岗)' }}</text>
                     <text class="st-gift-v st-mono">{{ s.monthlyGiftCap == null ? '不限' : '余 ' + yuan(s.monthlyGiftLeft) + ' / ' + yuan(s.monthlyGiftCap) }}</text>
                   </view>
+                  <view v-if="!s.owner && (s.creditSignEnabled || (s.creditInFlight || 0) > 0)" class="st-gift-row">
+                    <text class="st-gift-k">挂账签单{{ s.creditSignEnabled ? '' : '(已关)' }}</text>
+                    <text class="st-gift-v st-mono">在途 {{ yuan(s.creditInFlight || 0) }}{{ s.creditSignCap != null ? (' / ' + yuan(s.creditSignCap)) : '' }}</text>
+                  </view>
                 </view>
               </view>
             </view>
@@ -1485,9 +1569,10 @@ onShow(() => {
               </view>
             </view>
 
-            <!-- #14c：可查看部门数据下拉筛选框 -->
+            <!-- #14c + v1.3.0 #14a：可查看数据范围（部门范围 + 商品分类多选下拉） -->
             <view v-if="!(editingStaff && editingStaff.owner)" class="st-box">
-              <text class="st-label">可查看数据的部门范围</text>
+              <text class="st-sec">可查看数据范围</text>
+              <text class="st-label">部门范围</text>
               <view class="st-drop-head" data-qa="staff-view-dept-drop" @click="viewDeptOpen = !viewDeptOpen">
                 <text class="st-drop-val">{{ viewDeptSummary }}</text>
                 <text class="st-drop-arr">{{ viewDeptOpen ? '▴' : '▾' }}</text>
@@ -1500,6 +1585,22 @@ onShow(() => {
                 <view v-for="d in depts" :key="'vd-' + d.id" class="st-drop-opt" @click="toggleViewDept(d.id)">
                   <text class="st-drop-opt-t">{{ d.name }}</text>
                   <text class="st-drop-opt-c">{{ staffForm.viewDeptIds.includes(d.id) ? '✓' : '' }}</text>
+                </view>
+              </view>
+
+              <text class="st-label" style="margin-top:4px;">商品分类（{{ myCatScope ? '仅限本人可见分类范围' : '默认全部，限制报表与商品统计可见分类' }}）</text>
+              <view class="st-drop-head" data-qa="staff-view-cat-drop" @click="viewCatOpen = !viewCatOpen">
+                <text class="st-drop-val">{{ viewCatSummary }}</text>
+                <text class="st-drop-arr">{{ viewCatOpen ? '▴' : '▾' }}</text>
+              </view>
+              <view v-if="viewCatOpen" class="st-drop-list">
+                <view v-if="!myCatScope" class="st-drop-opt" @click="staffForm.viewCategoryIds = []">
+                  <text class="st-drop-opt-t">全部商品分类（不限）</text>
+                  <text class="st-drop-opt-c">{{ staffForm.viewCategoryIds.length === 0 ? '✓' : '' }}</text>
+                </view>
+                <view v-for="c in selectableCats" :key="'vc-' + c.id" class="st-drop-opt" @click="toggleViewCat(c.id)">
+                  <text class="st-drop-opt-t">{{ c.name }}</text>
+                  <text class="st-drop-opt-c">{{ staffForm.viewCategoryIds.includes(c.id) ? '✓' : '' }}</text>
                 </view>
               </view>
             </view>
@@ -1541,6 +1642,39 @@ onShow(() => {
                 <view v-if="staffForm.customGiftCap" class="st-field">
                   <text class="st-label">月度赠额（元，留空为不限）</text>
                   <input class="st-input st-mono" type="digit" :value="staffForm.monthlyCapYuan" placeholder="如 2000" placeholder-style="color:#5B6172" @input="staffForm.monthlyCapYuan = val($event)" />
+                </view>
+              </view>
+
+              <!-- v1.3.0 #14b：挂账签单开关 + 在途未回款额度 + 当前在途已用 -->
+              <view class="st-box">
+                <view class="st-sw-row" data-qa="staff-credit-toggle" @click="staffForm.creditSignEnabled = !staffForm.creditSignEnabled">
+                  <view class="st-sw-info">
+                    <text class="st-sw-t">挂账签单（员工级授权）</text>
+                    <text class="st-sw-d">{{ staffForm.creditSignEnabled ? '已开通：超在途上限自动拦截，回款/全退自动释放额度' : '关闭后不可签单（须与职位「签单挂账」权限同时开通）' }}</text>
+                  </view>
+                  <view class="st-tog" :class="staffForm.creditSignEnabled ? 'st-tog-on' : ''"><view class="st-knob"></view></view>
+                </view>
+                <view v-if="staffForm.creditSignEnabled" class="st-field">
+                  <text class="st-label">挂账额度（元，在途未回款上限）*</text>
+                  <input
+                    class="st-input st-mono"
+                    type="digit"
+                    :value="staffForm.creditSignCapYuan"
+                    placeholder="如 5000"
+                    placeholder-style="color:#5B6172"
+                    data-qa="staff-credit-cap-input"
+                    @input="staffForm.creditSignCapYuan = val($event)"
+                  />
+                </view>
+                <view v-if="staffModalMode === 'edit' || staffForm.creditSignEnabled" class="st-credit-stat" data-qa="staff-credit-inflight">
+                  <view class="st-credit-col">
+                    <text class="st-credit-k">当前在途已用</text>
+                    <text class="st-credit-v st-mono">{{ yuan(staffForm.creditInFlight) }}</text>
+                  </view>
+                  <view class="st-credit-col">
+                    <text class="st-credit-k">当前可用剩余</text>
+                    <text class="st-credit-v st-mono" :class="staffCreditLeftFen === 0 ? 'st-credit-warn' : ''">{{ staffCreditLeftFen != null ? yuan(staffCreditLeftFen) : (staffForm.creditSignEnabled ? '待设额度' : '未开通') }}</text>
+                  </view>
                 </view>
               </view>
 
@@ -2018,4 +2152,9 @@ onShow(() => {
 
 .st-pwd-box { width: 100%; background: #14151D; border: 1px solid rgba(255,255,255,0.12); border-radius: 18px; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
 .st-pwd-code { padding: 12px; border-radius: 12px; background: #060609; text-align: center; font-size: 22px; font-weight: 600; letter-spacing: 3px; color: #E5E8F0; }
+.st-credit-stat { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 8px 10px; border-radius: 10px; background: #0F0F14; border: 1px solid rgba(255,255,255,0.06); }
+.st-credit-col { display: flex; flex-direction: column; gap: 2px; }
+.st-credit-k { font-size: 10px; color: #7C8296; }
+.st-credit-v { font-size: 13px; font-weight: 600; color: #CFD6E6; }
+.st-credit-warn { color: #FF8DA3; }
 </style>

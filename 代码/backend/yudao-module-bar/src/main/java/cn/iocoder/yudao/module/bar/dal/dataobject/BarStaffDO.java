@@ -54,5 +54,13 @@ public class BarStaffDO extends BaseDO {
     private String monthlyGiftMonth;
     /** 1.1.0 Batch 2：当月已用手动赠送金额（分） */
     private Integer monthlyGiftUsed;
+    /** 1.3.0 Slice 2：JSON 数组，可查看数据的商品分类 ID 范围（NULL/空=全部） */
+    private String viewCategoryIds;
+    /** 1.3.0 Slice 2：是否开启员工挂账签单（false=关 true=开，店主免限） */
+    private Boolean creditSignEnabled;
+    /** 1.3.0 Slice 2：员工挂账签单在途未回款上限（分） */
+    private Integer creditSignCap;
+    /** 1.3.0 Slice 2：当前未回款在途挂账原子计数（分） */
+    private Integer creditInFlight;
 
 }

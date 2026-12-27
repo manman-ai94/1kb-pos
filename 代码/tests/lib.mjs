@@ -125,7 +125,23 @@ export async function addStaff(shop, nickname, perms = {}, positionId) {
   const r = await call('POST', '/bar/staff/create', { ...shop, body: { nickname, username, password, mobile: '', positionId: pid } })
   if (r.code !== 0) throw new Error(`加员工失败（${nickname}）：${r.code} ${r.msg}`)
   const session = await barLogin(username, password)
-  return { ...session, id: r.data, username, password, positionId: pid }
+  return { ...session, id: r.data, nickname, username, password, positionId: pid }
+}
+
+// 1.3.0 Slice 2 (#14b)：非店主员工默认关闭挂账签单；旧用例中需由店员签单时显式为其开通并设额度
+export async function enableCreditSign(shop, staff, creditSignCap = 1000000) {
+  const r = await call('POST', '/bar/staff/update-v2', {
+    ...shop,
+    body: {
+      userId: staff.id,
+      nickname: staff.nickname || '员工',
+      positionId: staff.positionId,
+      creditSignProvided: true,
+      creditSignEnabled: true,
+      creditSignCap,
+    }
+  })
+  if (r.code !== 0) throw new Error(`开通挂账签单失败：${r.code} ${r.msg}`)
 }
 
 // 把店里一个员工的岗位清成空，变成"没分岗位"的人（这时什么都不能做，见 BarPermService）。

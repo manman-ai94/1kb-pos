@@ -85,11 +85,16 @@ public class BarStaffService {
 
     /** 每班赠送最多 10 万元，单位：分 */
     public static final int GIFT_CAP_MAX = 100_000_00;
+    /** 员工挂账签单在途上限最多 100 万元，单位：分 */
+    public static final int CREDIT_SIGN_CAP_MAX = 1_000_000_00;
+    private static final int VIEW_CATEGORY_JSON_MAX = 1000;
 
     @Resource
     private BarPositionMapper positionMapper;
     @Resource
     private BarStaffMapper staffMapper;
+    @Resource
+    private cn.iocoder.yudao.module.bar.dal.mysql.BarCategoryMapper categoryMapper;
     @Resource
     private AdminUserService userService;
     @Resource
@@ -412,7 +417,7 @@ public class BarStaffService {
         // 绕开数据范围：不然店长建账号时，底座查手机号重复、数名额都只看得到他自己
         Long userId = DataPermissionUtils.executeIgnore(() -> userService.createUser(reqVO));
         setPosition(userId, positionId, true);
-        assignDefaultMetaIfEmpty(userId, position);
+        assignDefaultMetaIfEmpty(userId, position, me);
         opLogService.record(cn.iocoder.yudao.module.bar.dal.dataobject.BarStaffOpLogDO.ACT_STAFF_PERM,
                 userId, "新增员工「" + nickname.trim() + "」");
         return userId;
@@ -435,8 +440,12 @@ public class BarStaffService {
         if (!me.isOwner() && !permService.within(me, position)) {
             throw exception(POSITION_ABOVE_ME);
         }
+        boolean creditOn = Boolean.TRUE.equals(cmd.creditSignEnabled());
         validateStaffOverridesWithin(me, cmd.giftProductIdsOverride(), cmd.monthlyGiftCap(), cmd.customGiftCap(),
-                true, cmd.viewDeptIds());
+                true, cmd.viewDeptIds(),
+                true, cmd.viewCategoryIds(),
+                creditOn || cmd.creditSignCap() != null, creditOn, cmd.creditSignCap());
+        String viewCategoryJson = normalizeAndValidateCategoryIdsJson(cmd.viewCategoryIds());
         requireQuota();
         String rawPwd = StrUtil.trim(cmd.password());
         boolean autoPwd = StrUtil.isBlank(rawPwd);
@@ -473,9 +482,13 @@ public class BarStaffService {
                     .set(BarStaffDO::getStaffNo, resolvedStaffNo)
                     .set(BarStaffDO::getStaffNoActive, resolvedStaffNo)
                     .set(BarStaffDO::getViewDeptIds, viewDeptJson)
+                    .set(BarStaffDO::getViewCategoryIds, viewCategoryJson)
                     .set(BarStaffDO::getGiftProductIdsOverride, giftOverrideJson)
                     .set(BarStaffDO::getCustomGiftCap, customCap ? 1 : 0)
-                    .set(BarStaffDO::getMonthlyGiftCap, effMonthlyCap));
+                    .set(BarStaffDO::getMonthlyGiftCap, effMonthlyCap)
+                    .set(BarStaffDO::getCreditSignEnabled, creditOn)
+                    .set(BarStaffDO::getCreditSignCap, cmd.creditSignCap())
+                    .set(BarStaffDO::getCreditInFlight, 0));
         } catch (org.springframework.dao.DuplicateKeyException e) {
             throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("工号「" + resolvedStaffNo + "」已被其他员工使用");
         }
@@ -492,8 +505,12 @@ public class BarStaffService {
         Perms me = permService.current();
         if (!owner) {
             validateStaffOverridesWithin(me, cmd.giftProductIdsOverride(), cmd.monthlyGiftCap(), cmd.customGiftCap(),
-                    cmd.viewDeptIdsProvided(), cmd.viewDeptIds());
+                    cmd.viewDeptIdsProvided(), cmd.viewDeptIds(),
+                    cmd.viewCategoryIdsProvided(), cmd.viewCategoryIds(),
+                    cmd.creditSignProvided(), Boolean.TRUE.equals(cmd.creditSignEnabled()), cmd.creditSignCap());
         }
+        String validatedViewCatJson = (!owner && cmd.viewCategoryIdsProvided())
+                ? normalizeAndValidateCategoryIdsJson(cmd.viewCategoryIds()) : null;
         BarStaffDO row = staffMapper.selectOne(BarStaffDO::getUserId, cmd.userId());
         if (row == null) {
             // 店主或历史无 bar_staff 行时补建档案行以保存工号与部门
@@ -518,6 +535,9 @@ public class BarStaffService {
         if (cmd.viewDeptIdsProvided()) {
             uw.set(BarStaffDO::getViewDeptIds, normalizeIdListJson(cmd.viewDeptIds(), false));
         }
+        if (!owner && cmd.viewCategoryIdsProvided()) {
+            uw.set(BarStaffDO::getViewCategoryIds, validatedViewCatJson);
+        }
         if (cmd.giftOverrideProvided()) {
             uw.set(BarStaffDO::getGiftProductIdsOverride,
                     cmd.giftProductIdsOverride() == null ? null : normalizeIdListJson(cmd.giftProductIdsOverride(), true));
@@ -528,6 +548,11 @@ public class BarStaffService {
             Integer capToStore = custom ? cmd.monthlyGiftCap() : (pos == null ? null : pos.getMonthlyGiftCap());
             uw.set(BarStaffDO::getCustomGiftCap, custom ? 1 : 0);
             uw.set(BarStaffDO::getMonthlyGiftCap, capToStore);
+        }
+        if (!owner && cmd.creditSignProvided()) {
+            boolean creditOn = Boolean.TRUE.equals(cmd.creditSignEnabled());
+            uw.set(BarStaffDO::getCreditSignEnabled, creditOn);
+            uw.set(BarStaffDO::getCreditSignCap, cmd.creditSignCap());
         }
         if (StrUtil.isNotBlank(uw.getSqlSet())) {
             try {
@@ -567,7 +592,7 @@ public class BarStaffService {
         Perms me = permService.current();
         Long myId = SecurityFrameworkUtils.getLoginUserId();
         if (!followPosition) {
-            validateStaffOverridesWithin(me, null, monthlyGiftCap, true, false, null);
+            validateStaffOverridesWithin(me, null, monthlyGiftCap, true, false, null, false, null, false, false, null);
         }
         List<Long> uniqIds = userIds.stream().filter(Objects::nonNull).distinct().sorted().toList();
         int updated = 0;
@@ -647,10 +672,22 @@ public class BarStaffService {
     }
 
     private void validateStaffOverridesWithin(Perms me, List<Long> giftOverride, Integer monthlyCap, Boolean customCap,
-                                              boolean viewDeptIdsProvided, List<Long> viewDeptIds) {
+                                              boolean viewDeptIdsProvided, List<Long> viewDeptIds,
+                                              boolean viewCategoryIdsProvided, List<Long> viewCategoryIds,
+                                              boolean creditSignProvided, boolean creditSignEnabled, Integer creditSignCap) {
         // Helium P2-12：统一校验个人独立月度赠额上下界（1 分 ~ 100 万元）
         if (Boolean.TRUE.equals(customCap) && monthlyCap != null && (monthlyCap < 1 || monthlyCap > GIFT_CAP_MAX * 10)) {
             throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("月度赠送额度须在 0.01 元到 100 万元之间");
+        }
+        // 1.3.0 Slice 2 (#14b)：校验员工挂账签单开关与额度（开启必设额度 0.01 元 ~ 100 万元）
+        if (creditSignProvided) {
+            if (creditSignEnabled) {
+                if (creditSignCap == null || creditSignCap < 1 || creditSignCap > CREDIT_SIGN_CAP_MAX) {
+                    throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("开启挂账签单须设置挂账额度（0.01 元到 100 万元）");
+                }
+            } else if (creditSignCap != null && (creditSignCap < 1 || creditSignCap > CREDIT_SIGN_CAP_MAX)) {
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("挂账额度须在 0.01 元到 100 万元之间");
+            }
         }
         if (me.isOwner()) return;
         if (Boolean.TRUE.equals(customCap) && me.getMonthlyGiftCap() != null
@@ -677,6 +714,53 @@ public class BarStaffService {
                 throw exception(PERM_GRANT_SWITCH, "超出本人可见范围的部门数据权限");
             }
         }
+        // 1.3.0 Slice 2 (#14a)：非店主且自身被限制了 viewCategoryIds 时，严禁授出全部分类或超出自己可见分类的范围
+        if (viewCategoryIdsProvided && me.getViewCategoryIds() != null && !me.getViewCategoryIds().isEmpty()) {
+            List<Long> targetCats = viewCategoryIds == null ? List.of() : viewCategoryIds.stream().filter(x -> x != null && x > 0).distinct().toList();
+            if (targetCats.isEmpty()) {
+                throw exception(PERM_GRANT_SWITCH, "全店商品分类数据范围（超过本人可见分类）");
+            }
+            Set<Long> myCats = new HashSet<>(me.getViewCategoryIds());
+            if (!myCats.containsAll(targetCats)) {
+                throw exception(PERM_GRANT_SWITCH, "超出本人可见范围的商品分类数据权限");
+            }
+        }
+        // 1.3.0 Slice 2 (#14b)：非店主不得给他人开通自己没有的挂账签单权，或授予超过本人挂账上限的额度
+        if (creditSignProvided && creditSignEnabled) {
+            if (!me.isCreditSignEnabled()) {
+                throw exception(PERM_GRANT_SWITCH, "员工挂账签单");
+            }
+            if (me.getCreditSignCap() != null && (creditSignCap == null || creditSignCap > me.getCreditSignCap())) {
+                throw exception(PERM_GRANT_SWITCH, "超出本人挂账上限（本人上限 ¥" + BarPermService.yuanText(me.getCreditSignCap()) + "）");
+            }
+        }
+    }
+
+    /** 校验商品分类 ID 均属于本店且未删，序列化后不超过 1000 字符（NULL/空代表全部分类；非正数直接报错不静默吞错） */
+    private String normalizeAndValidateCategoryIdsJson(List<Long> rawIds) {
+        if (rawIds == null || rawIds.isEmpty()) return null;
+        List<Long> clean = new ArrayList<>();
+        Set<Long> seen = new LinkedHashSet<>();
+        for (Long x : rawIds) {
+            if (x == null || x <= 0) {
+                throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("商品分类编号无效");
+            }
+            if (seen.add(x)) {
+                clean.add(x);
+            }
+        }
+        List<cn.iocoder.yudao.module.bar.dal.dataobject.BarCategoryDO> found = categoryMapper.selectList(
+                new LambdaQueryWrapperX<cn.iocoder.yudao.module.bar.dal.dataobject.BarCategoryDO>()
+                        .select(cn.iocoder.yudao.module.bar.dal.dataobject.BarCategoryDO::getId)
+                        .in(cn.iocoder.yudao.module.bar.dal.dataobject.BarCategoryDO::getId, clean));
+        if (found.size() != clean.size()) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("所选商品分类不存在");
+        }
+        String json = cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(clean);
+        if (json.length() > VIEW_CATEGORY_JSON_MAX) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.invalidParamException("可查看商品分类数量过多");
+        }
+        return json;
     }
 
     private Long resolveDeptId(Long deptId) {
@@ -729,18 +813,34 @@ public class BarStaffService {
         return cand;
     }
 
-    private void assignDefaultMetaIfEmpty(Long userId, BarPositionDO position) {
+    private void assignDefaultMetaIfEmpty(Long userId, BarPositionDO position, Perms creatorPerms) {
         BarStaffDO row = staffMapper.selectOne(BarStaffDO::getUserId, userId);
         if (row == null) return;
         String sn = StrUtil.isNotBlank(row.getStaffNo()) ? row.getStaffNo() : nextAutoStaffNo();
         Long did = row.getDeptId() != null ? row.getDeptId() : deptService.ensureDefaultDept();
-        staffMapper.update(null, new LambdaUpdateWrapper<BarStaffDO>()
+        // 防老接口 /bar/staff/create 绕过数据范围隔离：受限主管建号时自动继承自身部门/分类范围，且默认关闭挂账签单
+        String inheritDeptJson = (creatorPerms != null && !creatorPerms.isOwner()
+                && creatorPerms.getViewDeptIds() != null && !creatorPerms.getViewDeptIds().isEmpty())
+                ? normalizeIdListJson(creatorPerms.getViewDeptIds(), false) : null;
+        String inheritCatJson = (creatorPerms != null && !creatorPerms.isOwner()
+                && creatorPerms.getViewCategoryIds() != null && !creatorPerms.getViewCategoryIds().isEmpty())
+                ? normalizeIdListJson(creatorPerms.getViewCategoryIds(), false) : null;
+        LambdaUpdateWrapper<BarStaffDO> uw = new LambdaUpdateWrapper<BarStaffDO>()
                 .eq(BarStaffDO::getId, row.getId())
                 .set(BarStaffDO::getDeptId, did)
                 .set(BarStaffDO::getStaffNo, sn)
                 .set(BarStaffDO::getStaffNoActive, sn)
                 .set(BarStaffDO::getCustomGiftCap, 0)
-                .set(BarStaffDO::getMonthlyGiftCap, position == null ? null : position.getMonthlyGiftCap()));
+                .set(BarStaffDO::getMonthlyGiftCap, position == null ? null : position.getMonthlyGiftCap())
+                .set(BarStaffDO::getCreditSignEnabled, false)
+                .set(BarStaffDO::getCreditInFlight, 0);
+        if (inheritDeptJson != null) {
+            uw.set(BarStaffDO::getViewDeptIds, inheritDeptJson);
+        }
+        if (inheritCatJson != null) {
+            uw.set(BarStaffDO::getViewCategoryIds, inheritCatJson);
+        }
+        staffMapper.update(null, uw);
     }
 
     private static String normalizeIdListJson(List<Long> ids, boolean keepEmptyArray) {
@@ -759,15 +859,18 @@ public class BarStaffService {
     }
 
     public record CreateStaffV2Cmd(String nickname, String username, String password, String mobile, Long positionId,
-                                   Long deptId, String staffNo, List<Long> viewDeptIds, List<Long> giftProductIdsOverride,
-                                   Integer monthlyGiftCap, Boolean customGiftCap) {}
+                                   Long deptId, String staffNo, List<Long> viewDeptIds, List<Long> viewCategoryIds,
+                                   List<Long> giftProductIdsOverride, Integer monthlyGiftCap, Boolean customGiftCap,
+                                   Boolean creditSignEnabled, Integer creditSignCap) {}
 
     public record CreateStaffV2Result(Long userId, String username, String staffNo, String initPassword) {}
 
     public record UpdateStaffV2Cmd(Long userId, String nickname, String mobile, Long positionId, String password,
                                    Long deptId, String staffNo, boolean viewDeptIdsProvided, List<Long> viewDeptIds,
+                                   boolean viewCategoryIdsProvided, List<Long> viewCategoryIds,
                                    boolean giftOverrideProvided, List<Long> giftProductIdsOverride,
-                                   boolean monthlyCapProvided, Integer monthlyGiftCap, Boolean customGiftCap) {}
+                                   boolean monthlyCapProvided, Integer monthlyGiftCap, Boolean customGiftCap,
+                                   boolean creditSignProvided, Boolean creditSignEnabled, Integer creditSignCap) {}
 
     /**
      * 改名字、手机号、岗位；newPassword 不空的时候顺便重设密码（给别人重设的，他下次登录要先改密码），

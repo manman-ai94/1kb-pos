@@ -1,7 +1,7 @@
 // 0.6.10 防内鬼权限止血、跨账本扣卡口径拉齐与并发安全回归测试（F1/F2/F3/F4/F5/F7/F8/C1/C5）
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { call, createShops, addStaff, clearPosition, setModules, rid, sql, bizToday } from './lib.mjs'
+import { call, createShops, addStaff, enableCreditSign, clearPosition, setModules, rid, sql, bizToday } from './lib.mjs'
 
 const WX = 1, ALI = 2, CASH = 3
 const DENIED = 1100007000
@@ -31,6 +31,7 @@ before(async () => {
   cat = ok(await post(A, '/bar/category/create', { name: '特调' }), '建分类')
   p.gt = ok(await post(A, '/bar/product/create', { categoryId: cat, name: '金汤力', price: 6800 }), '建酒')
   cashier = await addStaff(A, '收银小周', { canShift: true, canSeeSales: true })
+  await enableCreditSign(A, cashier)
   waiterNoCash = await addStaff(A, '外场小陈', { canCash: false })
   manager = await addStaff(A, '店长老王', { canRefund: true, canShift: true, canAdmin: true, canSeeSales: true })
   marketer = await addStaff(A, '营销小李', { canCash: false })

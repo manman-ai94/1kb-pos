@@ -66,8 +66,12 @@ import static cn.iocoder.yudao.module.bar.enums.ErrorCodeConstants.*;
  * 平板上默认店员版、"这台是我自己的"只决定界面上显示哪一版；后端不认设备，照样按人给数。
  * 界面会按权限把按钮藏起来，但真正拦人的是这里：前端不藏，后端也照样拦。
  */
+@lombok.extern.slf4j.Slf4j
 @Service
 public class BarPermService {
+
+    /** 损坏 JSON fail-closed 哨兵 ID（绝不命中任何真实业务主键，避免异常降级为全量放行） */
+    private static final Long FAIL_CLOSED_SENTINEL_ID = -1L;
 
     @Resource
     private PermissionService permissionService;
@@ -95,10 +99,14 @@ public class BarPermService {
             return Perms.none();
         }
         Perms p = Perms.of(position);
-        // 1.1.0 Batch 2：合并员工级覆盖配置（部门、可看部门范围、个人赠品白名单、个人独立月度赠额）
+        // 1.1.0 Batch 2 & 1.3.0 Slice 2：合并员工级覆盖配置（部门、可看部门/分类范围、个人赠品白名单、个人独立月度赠额、挂账签单额度）
         if (staff != null) {
             p.setDeptId(staff.getDeptId());
-            p.setViewDeptIds(parseLongList(staff.getViewDeptIds()));
+            p.setViewDeptIds(parseLongListFailClosed(staff.getViewDeptIds()));
+            p.setViewCategoryIds(parseLongListFailClosed(staff.getViewCategoryIds()));
+            p.setCreditSignEnabled(Boolean.TRUE.equals(staff.getCreditSignEnabled()));
+            p.setCreditSignCap(staff.getCreditSignCap());
+            p.setCreditInFlight(staff.getCreditInFlight() == null ? 0 : Math.max(0, staff.getCreditInFlight()));
             if (staff.getGiftProductIdsOverride() != null) {
                 p.setGiftProductIds(parseLongList(staff.getGiftProductIdsOverride()));
             }
@@ -130,6 +138,33 @@ public class BarPermService {
     public boolean visiting() {
         LoginUser user = SecurityFrameworkUtils.getLoginUser();
         return user != null && user.getVisitTenantId() != null && !Objects.equals(user.getVisitTenantId(), user.getTenantId());
+    }
+
+    /**
+     * 1.3.0 Slice 2 (#14a)：统一商品分类数据范围解析（供报表与统计切片消费）。
+     * 店主、平台只读、或员工未配置 view_category_ids 时返回 null（代表全部分类不限）；
+     * 否则返回非空有序分类 ID 集合。
+     */
+    public static java.util.Set<Long> allowedCategoryIds(Perms p) {
+        if (p == null || p.isOwner() || p.isReadOnly()) {
+            return null;
+        }
+        java.util.List<Long> ids = p.getViewCategoryIds();
+        if (ids == null || ids.isEmpty()) {
+            return null;
+        }
+        java.util.Set<Long> out = new java.util.LinkedHashSet<>();
+        for (Long id : ids) {
+            if (id != null && id > 0) {
+                out.add(id);
+            }
+        }
+        // 非空但无任何合法正数 ID（例如 fail-closed 哨兵 -1L）时保持严格拒绝，绝不降级成 null（全放行）
+        return out.isEmpty() ? java.util.Set.of(FAIL_CLOSED_SENTINEL_ID) : out;
+    }
+
+    public java.util.Set<Long> allowedCategoryIds() {
+        return allowedCategoryIds(current());
     }
 
     /** 现在登录的这个人的权限。平台进店时是"平台只读" */
@@ -330,7 +365,31 @@ public class BarPermService {
         if (!permissionService.getUserRoleIdListByUserId(userId).isEmpty()) {
             return false;
         }
-        return within(me, position);
+        if (!within(me, position)) {
+            return false;
+        }
+        // 1.3.0 Slice 2 防越权：受限主管不得管理/重设密码/编辑拥有更宽分类范围或更高挂账额度的员工
+        BarStaffDO target = staffMapper.selectOne(BarStaffDO::getUserId, userId);
+        if (me.getViewCategoryIds() != null && !me.getViewCategoryIds().isEmpty()) {
+            java.util.List<Long> targetCats = target == null ? null : parseLongListFailClosed(target.getViewCategoryIds());
+            if (targetCats == null || targetCats.isEmpty()) {
+                return false;
+            }
+            java.util.Set<Long> myCats = new java.util.HashSet<>(me.getViewCategoryIds());
+            if (!myCats.containsAll(targetCats)) {
+                return false;
+            }
+        }
+        if (target != null && Boolean.TRUE.equals(target.getCreditSignEnabled())) {
+            if (!me.isCreditSignEnabled()) {
+                return false;
+            }
+            if (me.getCreditSignCap() != null
+                    && (target.getCreditSignCap() == null || target.getCreditSignCap() > me.getCreditSignCap())) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -438,7 +497,22 @@ public class BarPermService {
             java.util.List<Long> arr = cn.iocoder.yudao.framework.common.util.json.JsonUtils.parseArray(json, Long.class);
             return arr == null ? null : arr.stream().filter(Objects::nonNull).distinct().toList();
         } catch (Exception e) {
+            log.error("[parseLongList] JSON 解析失败: {}", json, e);
             return null;
+        }
+    }
+
+    /** Helium P2-5：数据范围 JSON 专用 fail-closed 解析——非空字符串若被损坏无法解析，返回 [-1L] 严禁降级为全量放行 */
+    public static java.util.List<Long> parseLongListFailClosed(String json) {
+        if (json == null || json.isBlank()) return null;
+        try {
+            java.util.List<Long> arr = cn.iocoder.yudao.framework.common.util.json.JsonUtils.parseArray(json, Long.class);
+            if (arr == null) return java.util.List.of(FAIL_CLOSED_SENTINEL_ID);
+            java.util.List<Long> clean = arr.stream().filter(Objects::nonNull).distinct().toList();
+            return clean.isEmpty() ? null : clean;
+        } catch (Exception e) {
+            log.error("[parseLongListFailClosed] 数据范围 JSON 损坏，已触发 fail-closed 拦截: {}", json, e);
+            return java.util.List.of(FAIL_CLOSED_SENTINEL_ID);
         }
     }
 
@@ -631,6 +705,14 @@ public class BarPermService {
         private Long deptId;
         /** 1.1.0 Batch 2：可查看数据的部门ID范围（null/空=按原有角色口径） */
         private java.util.List<Long> viewDeptIds;
+        /** 1.3.0 Slice 2 (#14a)：可查看数据的商品分类ID范围（null/空=全部分类） */
+        private java.util.List<Long> viewCategoryIds;
+        /** 1.3.0 Slice 2 (#14b)：员工级挂账签单开关（店主恒为 true） */
+        private boolean creditSignEnabled;
+        /** 1.3.0 Slice 2 (#14b)：员工级挂账签单在途上限（分，店主为 null 免限） */
+        private Integer creditSignCap;
+        /** 1.3.0 Slice 2 (#14b)：员工当前未回款在途挂账金额（分） */
+        private int creditInFlight;
         /** 1.1.0 Batch 2：6 大区精细权限矩阵（含 4 项金额隐私遮罩） */
         private ExtPerms extPerms;
 
@@ -642,6 +724,7 @@ public class BarPermService {
             p.canVoid = p.canGift = p.canRefund = p.canShift = true;
             p.canSeeSales = p.canSeeBooks = p.canPromo = p.canAdmin = true;
             p.canStoreWineDirect = p.canAuditWine = p.canViewAllWine = true;
+            p.creditSignEnabled = true;
             p.discountFloor = BarPositionDO.FLOOR_ANY;
             p.extPerms = ExtPerms.ownerAll();
             return p;

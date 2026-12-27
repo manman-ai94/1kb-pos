@@ -379,6 +379,8 @@ public interface ErrorCodeConstants {
     ErrorCode CREDIT_NOT_EXISTS = new ErrorCode(1_100_033_004, "这笔签单不存在");
     ErrorCode CREDIT_NOT_UNPAID = new ErrorCode(1_100_033_005, "这笔签单已经回款或者作废了");
     ErrorCode CREDIT_BLOCKS_REOPEN = new ErrorCode(1_100_033_006, "这张单有签单还没回款，不能反结账");
+    ErrorCode CREDIT_SIGN_DISABLED = new ErrorCode(1_100_033_007, "你尚未开通挂账签单权限，请联系店主在员工设置中开启");
+    ErrorCode CREDIT_SIGN_CAP_EXCEEDED = new ErrorCode(1_100_033_008, "超出个人挂账签单额度，当前可用剩余 {} 元");
 
     // ========== 6.2 按品分账 1_100_034_xxx ==========
     ErrorCode SPLIT_ITEMS_EMPTY = new ErrorCode(1_100_034_001, "请先勾选要分账结算的酒水");
@@ -632,5 +634,9 @@ public interface ErrorCodeConstants {
     ErrorCode MCP_CONFIRM_INVALID = new ErrorCode(1_100_058_004, "高危操作确认码无效、已过期或参数不匹配，请重新发起预演确认");
     ErrorCode MCP_WEBHOOK_URL_INVALID = new ErrorCode(1_100_058_005, "Webhook 地址不合规（仅允许公网 HTTPS 地址，禁止内网/本机地址）：{}");
     ErrorCode MCP_TOKEN_NOT_EXISTS = new ErrorCode(1_100_058_006, "MCP 接入密钥不存在");
+
+    // ========== 1.3.0 Slice 2 出品部门 1_100_059_xxx ==========
+    ErrorCode OUTPUT_DEPT_NOT_EXISTS = new ErrorCode(1_100_059_001, "出品部门不存在");
+    ErrorCode OUTPUT_DEPT_NAME_DUPLICATE = new ErrorCode(1_100_059_002, "已经有同名的出品部门");
 
 }

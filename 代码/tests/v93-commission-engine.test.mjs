@@ -9,7 +9,7 @@
 // 跑法：后端启动后，在 代码/ 里运行  node --test tests/
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { call, createShops, addStaff, setModules, rid, sql } from './lib.mjs'
+import { call, createShops, addStaff, enableCreditSign, setModules, rid, sql } from './lib.mjs'
 
 const WX = 1, CASH = 3
 let ctx, A, B, jie, admin
@@ -87,6 +87,7 @@ before(async () => {
   p.cig = ok(await post(A, '/bar/product/create', { categoryId: cat, name: '香烟', price: 4000, commissionable: false, requestId: rid() }), '建不计提商品')
   p.craft = ok(await post(A, '/bar/product/create', { categoryId: cat, name: '特调', price: 3000 }), '建固定提成商品')
   jie = await addStaff(A, '吧台阿杰', { canShift: true, canRefund: true, canVoid: true, canGift: true })
+  await enableCreditSign(A, jie)
   admin = await addStaff(A, '店长老王', { canAdmin: true, canSeeSales: true, canSeeBooks: true })
   ok(await post(A, '/bar/perf/rule-save', { rateBp: 1000, products: [{ productId: p.craft, amount: 500 }] }), '存提成规则：全店 10%，特调每份 5 元')
   // 大本金的卡（默认情况用），和"本金少、赠送多"的卡（本金赠送混扣用）

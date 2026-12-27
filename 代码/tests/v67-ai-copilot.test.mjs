@@ -10,7 +10,7 @@
 // 跑法：后端启动后，在 代码/ 里运行  node --test tests/
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { call, createShops, addStaff, setModules, rid, sql, bizToday, addDays } from './lib.mjs'
+import { call, createShops, addStaff, enableCreditSign, setModules, rid, sql, bizToday, addDays } from './lib.mjs'
 
 const WX = 1, ALI = 2, CASH = 3
 const DENIED = 1100007000
@@ -74,6 +74,7 @@ before(async () => {
   // 店长：能送、不限额；阿杰：收银，每班最多送 500；林夕：每班最多送 300；外场小陈：什么都没开
   boss = await addStaff(A, '店长老周', { canVoid: true, canGift: true, discountFloor: 70, canRefund: true, canShift: true, canSeeSales: true, canPromo: true, canAdmin: true })
   jie = await addStaff(A, '阿杰', { canShift: true, canRefund: true, canVoid: true, canGift: true, giftCap: 50000 })
+  await enableCreditSign(A, jie)
   xi = await addStaff(A, '林夕', { canGift: true, giftCap: 30000 })
   wai = await addStaff(A, '外场小陈', {})
   today = bizToday()

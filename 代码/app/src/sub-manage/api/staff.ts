@@ -88,11 +88,16 @@ export interface StaffRow {
   deptName?: string
   staffNo?: string | null
   viewDeptIds?: number[] | null
+  viewCategoryIds?: number[] | null
   giftProductIdsOverride?: number[] | null
   customGiftCap?: boolean
   monthlyGiftCap?: number | null
   monthlyGiftUsed?: number
   monthlyGiftLeft?: number | null
+  creditSignEnabled?: boolean
+  creditSignCap?: number | null
+  creditInFlight?: number
+  creditLeft?: number | null
   monthAmount?: number | null
   editable: boolean
 }
@@ -132,9 +137,12 @@ export const createStaffV2 = (body: {
   deptId?: number | null
   staffNo?: string
   viewDeptIds?: number[] | null
+  viewCategoryIds?: number[] | null
   giftProductIdsOverride?: number[] | null
   monthlyGiftCap?: number | null
   customGiftCap?: boolean
+  creditSignEnabled?: boolean
+  creditSignCap?: number | null
 }) => request<{ userId: number; username: string; staffNo: string; initPassword?: string | null }>('POST', '/bar/staff/create-v2', body)
 
 export const updateStaffV2 = (body: {
@@ -147,11 +155,16 @@ export const updateStaffV2 = (body: {
   staffNo?: string
   viewDeptIdsProvided?: boolean
   viewDeptIds?: number[] | null
+  viewCategoryIdsProvided?: boolean
+  viewCategoryIds?: number[] | null
   giftOverrideProvided?: boolean
   giftProductIdsOverride?: number[] | null
   monthlyCapProvided?: boolean
   monthlyGiftCap?: number | null
   customGiftCap?: boolean
+  creditSignProvided?: boolean
+  creditSignEnabled?: boolean
+  creditSignCap?: number | null
 }) => request<boolean>('POST', '/bar/staff/update-v2', body)
 
 export const setStaffStatus = (userId: number, status: number) => request<boolean>('POST', '/bar/staff/status', { userId, status })

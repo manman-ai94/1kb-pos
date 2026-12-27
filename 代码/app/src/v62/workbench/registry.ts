@@ -120,7 +120,7 @@ export const WB_FEATURES: WbFeatureDef[] = [
   { id: 'sms_log', group: 'shop', name: '短信记录', desc: '查看全量业务短信发送记录与 22 项开关', icon: 'sms_log', live: true, staff: false, needShopAdmin: true, liveOnly: true },
   { id: 'qr_order', group: 'shop', name: '扫码点单', desc: '生成桌贴码与客人端扫码点单开关', icon: 'qr_order', live: true, staff: false, needShopAdmin: true },
   { id: 'table_mgr', group: 'shop', name: '桌台管理', desc: '增改桌号、区域分组、低消与开台例送', icon: 'table_mgr', live: true, staff: false, needShopAdmin: true },
-  { id: 'out_dept', group: 'shop', name: '出品部门', desc: '拆分吧台与厨房出品分单归属', icon: 'out_dept', live: false, staff: false, needShopAdmin: true, plannedHint: '出品部门管理即将上线，开放后可按商品归属自动拆分吧台与厨房出品单。' },
+  { id: 'out_dept', group: 'shop', name: '出品部门', desc: '拆分吧台与厨房出品分单归属', icon: 'out_dept', live: true, staff: false, needShopAdmin: true },
   { id: 'printer', group: 'shop', name: '打印机设置', desc: '绑定云打印机与各出品口出票规则', icon: 'printer', live: false, staff: false, needShopAdmin: true, plannedHint: '云打印机设置（支持芯烨云 / 汉印 / 佳博云）即将上线，敬请期待。' },
 ]
 
@@ -445,6 +445,13 @@ export function dispatchWbFeature(f: WbFeatureDef): WbDispatchResult {
     case 'qr_order':
     case 'table_mgr':
       openShopScreen('tables')
+      return 'handled'
+    case 'out_dept':
+      if (!live.on) {
+        showToast('出品部门管理需登录真门店账号使用', true)
+        return 'handled'
+      }
+      uni.navigateTo({ url: '/sub-manage/output-dept/index' })
       return 'handled'
     default:
       return 'planned'

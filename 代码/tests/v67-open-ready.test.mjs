@@ -16,7 +16,7 @@
 // 跑法：后端启动后，在 代码/ 里运行  node --test tests/
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { call, createShops, addStaff, addGroupon, setModules, quota, rid, sql } from './lib.mjs'
+import { call, createShops, addStaff, enableCreditSign, addGroupon, setModules, quota, rid, sql } from './lib.mjs'
 
 const WX = 1, CASH = 3
 const FORBIDDEN = 403
@@ -95,6 +95,7 @@ before(async () => {
   // 店长：除了"看账和提成"都开；阿杰：收银，能送、每班最多送 500；外场小陈：什么都没开
   boss = await addStaff(A, '店长老周', { canVoid: true, canGift: true, discountFloor: 70, canRefund: true, canShift: true, canSeeSales: true, canPromo: true, canAdmin: true })
   jie = await addStaff(A, '阿杰', { canShift: true, canRefund: true, canVoid: true, canGift: true, giftCap: 50000 })
+  await enableCreditSign(A, jie)
   wai = await addStaff(A, '外场小陈', {})
 })
 after(async () => { await ctx.cleanup() })

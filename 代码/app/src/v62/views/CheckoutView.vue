@@ -6,6 +6,7 @@ defineOptions({ options: { virtualHost: true } })
 // - 现金按钮右侧配现金金额填写框；点现金弹确认结账框；输入部分现金后微信/支付宝实时扣减显示剩余金额
 // - 点会员卡进入手机号查余额 + 短信验证码核验扣款
 import { computed, ref, watch } from 'vue'
+import { me, markStale } from '@/utils/session'
 import { state as coreState, tmp as coreTmp, fmt, showToast } from '../core'
 import { calcCheckoutMetrics, toggleSplitPick, openWhiteQrPaymentModal, openCreditSignerModal, confirmCashCheckout, payCashPlusChannel, applyWipeAmount, requestCashierFromCheckout, payScanThenCallCash } from '../logic/checkout'
 import { canCash } from '../logic/tables63'
@@ -409,6 +410,22 @@ function onTapCredit() {
   if (m.value.groupDue > 0) return showToast('含未核销团购套餐，请先验券后再签单', true)
   if (m.value.linkedT) return showToast('联台合并结账不可直接签单，请先取消合并逐桌签单', true)
   if (state.checkout.splitMode && !state.checkout.splitSelected.length) return showToast('请先勾选要分账结算的酒水', true)
+  if (live.on && !me.owner) {
+    if (me.perms && me.perms.extPerms && me.perms.extPerms.tableCreditSign === false) {
+      return showToast('当前职位未开通签单挂账权限，请联系店主', true)
+    }
+    if (!me.perms || !me.perms.creditSignEnabled) {
+      return showToast('你尚未开通挂账签单权限，请联系店主在员工设置中开启', true)
+    }
+    if (me.perms.creditSignCap != null) {
+      const leftFen = Math.max(0, Number(me.perms.creditSignCap) - Number(me.perms.creditInFlight || 0))
+      const dueFen = Math.round(dueNum.value * 100)
+      if (dueFen > leftFen) {
+        markStale()
+        return showToast(`超出个人挂账额度，可用剩余 ¥${(leftFen / 100).toFixed(2).replace(/\.00$/, '')}`, true)
+      }
+    }
+  }
   openCreditSignerModal(dueNum.value)
 }
 

@@ -58,6 +58,11 @@ export interface Perms {
   monthlyGiftCap?: number | null
   deptId?: number | null
   viewDeptIds?: number[] | null
+  /** 1.3.0 Slice 2 (#14a/#14b)：商品分类数据范围 + 个人挂账签单开关与在途上限/已用（分） */
+  viewCategoryIds?: number[] | null
+  creditSignEnabled?: boolean
+  creditSignCap?: number | null
+  creditInFlight?: number
   extPerms?: {
     boardVisible?: boolean
     boardShowBizData?: boolean

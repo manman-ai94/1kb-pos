@@ -112,6 +112,10 @@ public class BarProductSaveReqVO {
     /** 1.0.5 出品档口：1 吧台（默认） 2 厨房/小吃 3 前厅/水吧 */
     @Min(1) @Max(3)
     private Integer stationId;
+    /** 1.3.0 Slice 2：出品部门 ID（单商品仅归属 1 个出品部门） */
+    private Long outputDeptId;
+    /** 修改时显式清空出品部门归属 */
+    private Boolean clearOutputDeptId;
     @Min(value = 0, message = "状态不对") @Max(value = 2, message = "状态不对")
     private Integer status = 0;
     private Integer sort = 0;

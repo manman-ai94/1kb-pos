@@ -177,6 +177,7 @@ public class BarStaffController {
             vo.setDeptName(did == null ? BarDeptService.DEFAULT_DEPT_NAME : deptNameMap.getOrDefault(did, BarDeptService.DEFAULT_DEPT_NAME));
             vo.setStaffNo(meta != null ? meta.getStaffNo() : null);
             vo.setViewDeptIds(meta == null ? null : BarPermService.parseLongList(meta.getViewDeptIds()));
+            vo.setViewCategoryIds(owner || meta == null ? null : BarPermService.parseLongList(meta.getViewCategoryIds()));
             vo.setGiftProductIdsOverride(meta == null ? null : BarPermService.parseLongList(meta.getGiftProductIdsOverride()));
             boolean customCap = meta != null && Integer.valueOf(1).equals(meta.getCustomGiftCap());
             vo.setCustomGiftCap(customCap);
@@ -185,6 +186,13 @@ public class BarStaffController {
             vo.setMonthlyGiftCap(effMonthlyCap);
             vo.setMonthlyGiftUsed(mUsed);
             vo.setMonthlyGiftLeft(effMonthlyCap == null ? null : Math.max(0, effMonthlyCap - mUsed));
+            boolean creditOn = owner || (meta != null && Boolean.TRUE.equals(meta.getCreditSignEnabled()));
+            Integer creditCap = owner ? null : (meta == null ? null : meta.getCreditSignCap());
+            int creditUsed = owner ? 0 : (meta != null && meta.getCreditInFlight() != null ? Math.max(0, meta.getCreditInFlight()) : 0);
+            vo.setCreditSignEnabled(creditOn);
+            vo.setCreditSignCap(creditCap);
+            vo.setCreditInFlight(creditUsed);
+            vo.setCreditLeft(owner || !creditOn || creditCap == null ? null : Math.max(0, creditCap - creditUsed));
             if (perf != null && (allowedPerfUsers == null || allowedPerfUsers.contains(u.getId()))) {
                 vo.setMonthAmount(perf.containsKey(u.getId()) ? perf.get(u.getId()).getAmount() : 0);
             }
@@ -194,23 +202,26 @@ public class BarStaffController {
     }
 
     @PostMapping("/create-v2")
-    @Operation(summary = "1.1.0 Batch 2：新建员工（手机号必填、密码留空生成安全初始密码、工号/部门/可看范围/独立月赠额）")
+    @Operation(summary = "1.1.0 Batch 2 & 1.3.0 Slice 2：新建员工（工号/部门/可看部门与分类范围/独立月赠额/挂账签单额度）")
     public CommonResult<BarStaffService.CreateStaffV2Result> createV2(@Valid @RequestBody CreateV2VO reqVO) {
         return success(staffService.createStaffV2(new BarStaffService.CreateStaffV2Cmd(
                 reqVO.getNickname(), reqVO.getUsername(), reqVO.getPassword(), reqVO.getMobile(),
                 reqVO.getPositionId(), reqVO.getDeptId(), reqVO.getStaffNo(), reqVO.getViewDeptIds(),
-                reqVO.getGiftProductIdsOverride(), reqVO.getMonthlyGiftCap(), reqVO.getCustomGiftCap())));
+                reqVO.getViewCategoryIds(), reqVO.getGiftProductIdsOverride(), reqVO.getMonthlyGiftCap(),
+                reqVO.getCustomGiftCap(), reqVO.getCreditSignEnabled(), reqVO.getCreditSignCap())));
     }
 
     @PostMapping("/update-v2")
-    @Operation(summary = "1.1.0 Batch 2：编辑员工扩展档案（部门/工号/可看部门范围/个人赠品白名单/独立月赠额）")
+    @Operation(summary = "1.1.0 Batch 2 & 1.3.0 Slice 2：编辑员工扩展档案（部门/工号/可看部门与分类范围/赠品白名单/月赠额/挂账签单额度）")
     public CommonResult<Boolean> updateV2(@Valid @RequestBody UpdateV2VO reqVO) {
         staffService.updateStaffV2(new BarStaffService.UpdateStaffV2Cmd(
                 reqVO.getUserId(), reqVO.getNickname(), reqVO.getMobile(), reqVO.getPositionId(), reqVO.getPassword(),
                 reqVO.getDeptId(), reqVO.getStaffNo(),
                 Boolean.TRUE.equals(reqVO.getViewDeptIdsProvided()), reqVO.getViewDeptIds(),
+                Boolean.TRUE.equals(reqVO.getViewCategoryIdsProvided()), reqVO.getViewCategoryIds(),
                 Boolean.TRUE.equals(reqVO.getGiftOverrideProvided()), reqVO.getGiftProductIdsOverride(),
-                Boolean.TRUE.equals(reqVO.getMonthlyCapProvided()), reqVO.getMonthlyGiftCap(), reqVO.getCustomGiftCap()));
+                Boolean.TRUE.equals(reqVO.getMonthlyCapProvided()), reqVO.getMonthlyGiftCap(), reqVO.getCustomGiftCap(),
+                Boolean.TRUE.equals(reqVO.getCreditSignProvided()), reqVO.getCreditSignEnabled(), reqVO.getCreditSignCap()));
         return success(true);
     }
 
@@ -356,11 +367,18 @@ public class BarStaffController {
         private String deptName;
         private String staffNo;
         private List<Long> viewDeptIds;
+        /** 1.3.0 Slice 2 (#14a)：可查看数据的商品分类 ID 范围（null/空=全部） */
+        private List<Long> viewCategoryIds;
         private List<Long> giftProductIdsOverride;
         private Boolean customGiftCap;
         private Integer monthlyGiftCap;
         private Integer monthlyGiftUsed;
         private Integer monthlyGiftLeft;
+        /** 1.3.0 Slice 2 (#14b)：员工挂账签单开关、在途上限、当前在途已用、可用剩余（单位：分） */
+        private Boolean creditSignEnabled;
+        private Integer creditSignCap;
+        private Integer creditInFlight;
+        private Integer creditLeft;
         /** 本月业绩（营业日的 1 号到今天），单位：分。没开通业绩和提成、或者看的人不能看营业数时是空 */
         private Integer monthAmount;
         /** 看的人能不能改他（名字、手机号、岗位、重设密码、停用启用）。平台进店时是假 */
@@ -383,10 +401,15 @@ public class BarStaffController {
         private Long positionId;
         private Long deptId;
         private String staffNo;
+        @Size(max = 500, message = "部门范围选择过多")
         private List<Long> viewDeptIds;
+        @Size(max = 500, message = "商品分类范围选择过多")
+        private List<Long> viewCategoryIds;
         private List<Long> giftProductIdsOverride;
         private Integer monthlyGiftCap;
         private Boolean customGiftCap;
+        private Boolean creditSignEnabled;
+        private Integer creditSignCap;
     }
 
     @Data
@@ -404,12 +427,19 @@ public class BarStaffController {
         private Long deptId;
         private String staffNo;
         private Boolean viewDeptIdsProvided;
+        @Size(max = 500, message = "部门范围选择过多")
         private List<Long> viewDeptIds;
+        private Boolean viewCategoryIdsProvided;
+        @Size(max = 500, message = "商品分类范围选择过多")
+        private List<Long> viewCategoryIds;
         private Boolean giftOverrideProvided;
         private List<Long> giftProductIdsOverride;
         private Boolean monthlyCapProvided;
         private Integer monthlyGiftCap;
         private Boolean customGiftCap;
+        private Boolean creditSignProvided;
+        private Boolean creditSignEnabled;
+        private Integer creditSignCap;
     }
 
     @Data

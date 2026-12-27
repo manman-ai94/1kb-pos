@@ -7,12 +7,16 @@ import { commitCreditTab } from '../logic/checkout'
 
 const props = defineProps<{ due: number; signers: string[] }>()
 import { computed, onMounted, ref } from 'vue'
+import { me } from '@/utils/session'
 import { live, creditSignerChips } from '../live'
 const name = ref('')
 // 0.6.7 常用签单人（门店管理里维护的名单）：排在最前面，点一下把名字填进下面的框；以前签过的人里跟它重名的不再列一遍
 const chips = ref<any[]>([])
 onMounted(async () => { if (live.on) chips.value = await creditSignerChips() })
 const rest = computed<string[]>(() => props.signers.filter((s) => !chips.value.some((c: any) => c.name === s)))
+const showQuota = computed(() => live.on && !me.owner && !!(me.perms && me.perms.creditSignEnabled && me.perms.creditSignCap != null))
+const creditCapYuan = computed(() => Number((me.perms && me.perms.creditSignCap) || 0) / 100)
+const creditLeftYuan = computed(() => Math.max(0, Number((me.perms && me.perms.creditSignCap) || 0) - Number((me.perms && me.perms.creditInFlight) || 0)) / 100)
 </script>
 
 <template>
@@ -23,6 +27,7 @@ const rest = computed<string[]>(() => props.signers.filter((s) => !chips.value.s
         <view>
           <view class="text-sm font-semibold">选择签单挂账人 · {{ fmt(due) }}</view>
           <view class="text-[10px] text-[#8E93A4] mt-0.5">签单记入未回款账本，绝不计入今日实收与结余</view>
+          <view v-if="showQuota" class="text-[10px] text-[#CFD6E6] mt-0.5 font-mono-num">个人挂账可用额度 {{ fmt(creditLeftYuan) }} / 总额 {{ fmt(creditCapYuan) }}</view>
         </view>
         <view class="as-btn-c w-8 h-8 rounded-full btn-dark text-xs text-center" @click="closeOverlay()">✕</view>
       </view>
